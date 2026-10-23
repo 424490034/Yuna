@@ -607,6 +607,8 @@ type Props = {
 	providerIdentity: ProviderIdentitySettings;
 	/** 平台（openclaw）只读提供商的身份预设覆盖层（key=ocp-<账户id>；本地提供商覆盖存 providers 内） */
 	providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
+	/** 平台（openclaw）只读提供商的代理覆盖层（key=ocp-<账户id>；主进程按同键消费） */
+	providerProxyOverrides?: Record<string, ProviderProxyOverride>;
 	/** 全局网络代理设置（通用面板持久化域：proxySettings） */
 	globalProxy: GlobalProxySettings;
 	/** 全局代理设置变更 */
@@ -616,6 +618,8 @@ type Props = {
 	onChangeProviderIdentity: (next: ProviderIdentitySettings) => void;
 	/** 平台提供商身份覆盖写入：next=undefined 表示删除覆盖（回退全局） */
 	onChangeProviderIdentityOverride?: (providerId: string, next: ProviderIdentitySettings | undefined) => void;
+	/** 平台提供商代理覆盖写入：next=undefined 表示删除覆盖（回退全局） */
+	onChangeProviderProxyOverride?: (providerId: string, next: ProviderProxyOverride | undefined) => void;
 	onPickDefaultModel: (id: string) => void;
 	agentCustomization: AgentCustomization;
 	onChangeAgentCustomization: (v: AgentCustomization) => void;
@@ -684,12 +688,14 @@ export function SettingsPage({
 	modelEntries,
 	providerIdentity,
 	providerIdentityOverrides,
+	providerProxyOverrides,
 	globalProxy,
 	onChangeGlobalProxy,
 	onChangeModelProviders,
 	onChangeModelEntries,
 	onChangeProviderIdentity,
 	onChangeProviderIdentityOverride,
+	onChangeProviderProxyOverride,
 	onPickDefaultModel,
 	agentCustomization,
 	onChangeAgentCustomization,
@@ -762,6 +768,8 @@ export function SettingsPage({
 	// info 平台表单开关与编辑目标（accountKey 为账户 id，非 ocp- 前缀 id）
 	const [openclawFormOpen, setOpenclawFormOpen] = useState(false);
 	const [editingOpenclawAccountId, setEditingOpenclawAccountId] = useState<string | null>(null);
+	// info 平台表单新建成功的账户 id 暂存（提交后按 ocp-<账户id> 写覆盖层；编辑分支走 payload.providerId）
+	const resultAccountIdRef = useRef<string | null>(null);
 	const editingOpenclawAccount = useMemo(
 		() =>
 			editingOpenclawAccountId
@@ -977,7 +985,7 @@ export function SettingsPage({
 		setOpenclawFormOpen(true);
 	}, []);
 
-	// info 平台表单提交：创建/更新 openclaw 账户并刷新只读分组
+	// info 平台表单提交：创建/更新 openclaw 账户 + 覆盖层写入（代理/身份按 ocp-<账户id>）并刷新只读分组
 	const handleOpenclawFormSubmit = useCallback(
 		async (payload: OpenClawFormSubmit) => {
 			if (payload.mode === 'create') {
@@ -985,6 +993,8 @@ export function SettingsPage({
 				if (!result.ok) {
 					throw new Error(result.error || '创建失败');
 				}
+				// info 新建 accountId 暂存 ref（覆盖层写入用；键=ocp-<账户id>）
+				resultAccountIdRef.current = result.accountId ?? null;
 				// info 首个账户自动设为平台默认（与主应用模型页一致）
 				if (!openclawDefaultAccountId && result.accountId) {
 					await openclawSetDefaultAccount(result.accountId);
@@ -999,6 +1009,18 @@ export function SettingsPage({
 					throw new Error(result.error || '更新失败');
 				}
 			}
+			// info 覆盖层写入：新增用返回的 accountId，编辑用目标账户 id（键=ocp-<账户id>，与主进程消费一致）
+			const accountKey =
+				payload.mode === 'update' ? payload.providerId : undefined;
+			const createdKey =
+				payload.mode === 'create' && resultAccountIdRef.current
+					? resultAccountIdRef.current
+					: accountKey;
+			if (createdKey) {
+				onChangeProviderProxyOverride?.(`ocp-${createdKey}`, payload.proxyOverride ?? undefined);
+				onChangeProviderIdentityOverride?.(`ocp-${createdKey}`, payload.identityOverride ?? undefined);
+				resultAccountIdRef.current = null;
+			}
 			setOpenclawFormOpen(false);
 			setEditingOpenclawAccountId(null);
 			void refreshOpenclawBridge();
@@ -1009,6 +1031,8 @@ export function SettingsPage({
 			openclawSetDefaultAccount,
 			openclawUpdateAccount,
 			refreshOpenclawBridge,
+			onChangeProviderProxyOverride,
+			onChangeProviderIdentityOverride,
 		],
 	);
 
@@ -1117,10 +1141,21 @@ export function SettingsPage({
 		return provider.providerIdentity.preset ?? resolveProviderIdentitySettings(provider.providerIdentity).preset;
 	}, []);
 
-	/** 读取每提供商代理覆盖模式（缺省 inherit 跟随全局） */
+	/** 读取每提供商代理覆盖模式（平台提供商优先读独立覆盖层，缺省 inherit 跟随全局） */
 	const providerProxyOverrideMode = useCallback((provider: UserLlmProvider): ProviderProxyOverride['mode'] => {
+		if (provider.id.startsWith(OPENCLAW_PROVIDER_ID_PREFIX)) {
+			return providerProxyOverrides?.[provider.id]?.mode ?? 'inherit';
+		}
 		return provider.proxy?.mode ?? 'inherit';
-	}, []);
+	}, [providerProxyOverrides]);
+
+	/** 读取每提供商代理自定义地址（平台提供商读覆盖层，本地读 provider 内） */
+	const providerProxyOverrideUrl = useCallback((provider: UserLlmProvider): string => {
+		if (provider.id.startsWith(OPENCLAW_PROVIDER_ID_PREFIX)) {
+			return providerProxyOverrides?.[provider.id]?.url ?? '';
+		}
+		return provider.proxy?.url ?? '';
+	}, [providerProxyOverrides]);
 
 	const patchProviderIdentityOverride = useCallback(
 		(providerId: string, patch: Partial<ProviderIdentitySettings>) => {
@@ -1145,12 +1180,16 @@ export function SettingsPage({
 		[modelProviders, patchProvider, providerIdentityOverrides, onChangeProviderIdentityOverride]
 	);
 
-	/** 写入每提供商代理覆盖：inherit 时清除覆盖（回退全局），其余整包写入 */
+	/** 写入每提供商代理覆盖：平台提供商走独立覆盖层（主进程按 ocp-<账户id> 消费），本地走 provider 对象 */
 	const patchProviderProxyOverride = useCallback(
 		(providerId: string, patch: Partial<ProviderProxyOverride>) => {
-			// info 平台（openclaw）只读提供商：本体只读，代理覆盖与身份预设同走 provider 对象写入通道受限，
-			// info 此处仅本地提供商可写（平台提供商代理由全局设置生效，覆盖层暂不开放）
 			if (providerId.startsWith(OPENCLAW_PROVIDER_ID_PREFIX)) {
+				const current = providerProxyOverrides?.[providerId] ?? {};
+				const next: ProviderProxyOverride = { ...current, ...patch };
+				onChangeProviderProxyOverride?.(
+					providerId,
+					next.mode === 'inherit' || (next.mode === undefined && !next.url) ? undefined : next,
+				);
 				return;
 			}
 			const current = modelProviders.find((provider) => provider.id === providerId)?.proxy ?? {};
@@ -1161,7 +1200,7 @@ export function SettingsPage({
 			}
 			patchProvider(providerId, { proxy: next });
 		},
-		[modelProviders, patchProvider]
+		[modelProviders, patchProvider, providerProxyOverrides, onChangeProviderProxyOverride]
 	);
 
 	const removeEntry = useCallback(
@@ -2001,6 +2040,16 @@ export function SettingsPage({
 									editing={editingOpenclawAccount}
 									onSubmit={handleOpenclawFormSubmit}
 									onValidate={openclawValidateKey}
+									initialProxyOverride={
+										editingOpenclawAccount
+											? providerProxyOverrides?.[`ocp-${editingOpenclawAccount.id}`]
+											: undefined
+									}
+									initialIdentityOverride={
+										editingOpenclawAccount
+											? providerIdentityOverrides?.[`ocp-${editingOpenclawAccount.id}`]
+											: undefined
+									}
 									onCancel={closeOpenclawForm}
 								/>
 							) : null}
@@ -2169,28 +2218,30 @@ export function SettingsPage({
 																		{ value: 'none', label: t('settings.providerProxyNone') },
 																		{ value: 'custom', label: t('settings.providerProxyCustom') },
 																	]}
-																	disabled={isPlatformManaged}
 																/>
 															</label>
-															{proxyMode === 'custom' ? (
-																<label className="ref-settings-field ref-settings-field--compact">
-																	<span>{t('settings.providerProxyCustomUrl')}</span>
-																	<input
-																		value={prov.proxy?.url ?? ''}
-																		onChange={(e) =>
-																			patchProviderProxyOverride(prov.id, { url: e.target.value })
-																		}
-																		autoComplete="off"
-																		spellCheck={false}
-																		placeholder="http://127.0.0.1:7890"
-																	/>
-																	{prov.proxy?.url?.trim() && !isValidProxyUrl(prov.proxy.url) ? (
-																		<p className="ref-settings-proxy-hint ref-settings-field-footnote">
-																			{t('settings.general.proxyUrlInvalid')}
-																		</p>
-																	) : null}
-																</label>
-															) : null}
+														{proxyMode === 'custom' ? (
+															<label className="ref-settings-field ref-settings-field--compact">
+																<span>{t('settings.providerProxyCustomUrl')}</span>
+																<input
+																	value={providerProxyOverrideUrl(prov)}
+																	onChange={(e) =>
+																		patchProviderProxyOverride(prov.id, { url: e.target.value })
+																	}
+																	autoComplete="off"
+																	spellCheck={false}
+																	placeholder="http://127.0.0.1:7890"
+																/>
+																<p className="ref-settings-proxy-hint ref-settings-field-footnote">
+																	{t('settings.providerProxyCustomUrlHint')}
+																</p>
+																{providerProxyOverrideUrl(prov).trim() && !isValidProxyUrl(providerProxyOverrideUrl(prov)) ? (
+																	<p className="ref-settings-proxy-hint ref-settings-field-footnote">
+																		{t('settings.general.proxyUrlInvalid')}
+																	</p>
+																) : null}
+															</label>
+														) : null}
 															<label className="ref-settings-field ref-settings-field--compact">
 															<span>{t('settings.providerIdentity')}</span>
 															<p className="ref-settings-proxy-hint ref-settings-field-footnote">

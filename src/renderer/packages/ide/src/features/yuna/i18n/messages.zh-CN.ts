@@ -2262,6 +2262,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.providerProxyCustom': '自定义代理',
   'settings.providerProxyOverrideHint': '仅覆盖此提供商的代理配置。',
   'settings.providerProxyCustomUrl': '自定义代理地址',
+  'settings.providerProxyCustomUrlHint': '支持 http/https/socks 协议或 host:port 形式；地址非法时自动回退跟随全局代理',
   'settings.modelsInProvider': '此提供商下的模型',
   'settings.addModelToProvider': '添加模型',
   'settings.providerUntitled': '未命名提供商',

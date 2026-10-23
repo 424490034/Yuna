@@ -24,6 +24,7 @@ import {
 	DEFAULT_GLOBAL_PROXY_SETTINGS,
 	sanitizeGlobalProxySettings,
 	type GlobalProxySettings,
+	type ProviderProxyOverride,
 } from '../../../../../../../shared/ide/proxySettings';
 import {
 	defaultAgentCustomization,
@@ -112,6 +113,8 @@ export type LoadedSettingsSnapshot = {
 		multimodalByModelId?: Record<string, unknown>;
 		/** 平台（openclaw）只读提供商的身份预设覆盖（key=ocp-<账户id>；本地提供商覆盖存 providers 内，不走此域） */
 		providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
+	/** 平台（openclaw）只读提供商的代理覆盖（key=ocp-<账户id>；本地提供商代理存 providers 内，不走此域） */
+	providerProxyOverrides?: Record<string, ProviderProxyOverride>;
 	};
 	agent?: AgentCustomization;
 	editor?: Partial<EditorSettings>;
@@ -158,6 +161,8 @@ export function useSettings(
 	const [providerIdentity, setProviderIdentity] = useState<ProviderIdentitySettings>(() => defaultProviderIdentitySettings());
 	// info 平台（openclaw）只读提供商的身份预设覆盖层（key=ocp-<账户id>）：平台提供商本体只读，覆盖单独落盘
 	const [providerIdentityOverrides, setProviderIdentityOverrides] = useState<Record<string, ProviderIdentitySettings>>({});
+	// info 平台（openclaw）只读提供商的代理覆盖层（key=ocp-<账户id>）：主进程按同键消费（models.providerProxyOverrides）
+	const [providerProxyOverrides, setProviderProxyOverrides] = useState<Record<string, ProviderProxyOverride>>({});
 	// info 全局网络代理设置（通用面板持久化域：proxySettings）
 	const [globalProxy, setGlobalProxy] = useState<GlobalProxySettings>(() => ({ ...DEFAULT_GLOBAL_PROXY_SETTINGS }));
 
@@ -483,6 +488,31 @@ export function useSettings(
 		[persistDomainDebounced]
 	);
 
+	// info 平台提供商代理覆盖变更即时落盘：inherit/清空传 undefined 删除该键，其余整包写入
+	const onChangeProviderProxyOverride = useCallback(
+		(providerId: string, next: ProviderProxyOverride | undefined) => {
+			setProviderProxyOverrides((prev) => {
+				if (next === undefined) {
+					if (!(providerId in prev)) {
+						return prev;
+					}
+					const rest = { ...prev };
+					delete rest[providerId];
+					persistDomainDebounced('models:providerProxyOverrides', {
+						models: { providerProxyOverrides: rest },
+					});
+					return rest;
+				}
+				const merged = { ...prev, [providerId]: next };
+				persistDomainDebounced('models:providerProxyOverrides', {
+					models: { providerProxyOverrides: merged },
+				});
+				return merged;
+			});
+		},
+		[persistDomainDebounced]
+	);
+
 	// info editorSettings 变更即时落盘
 	const onChangeEditorSettings = useCallback(
 		(next: EditorSettings) => {
@@ -691,6 +721,20 @@ export function useSettings(
 			setProviderIdentityOverrides(saneOverrides);
 		} else {
 			setProviderIdentityOverrides({});
+		}
+
+		// info 平台提供商代理覆盖层加载（宽松形状过滤：仅保留对象值）
+		const rawProxyOverrides = st?.models?.providerProxyOverrides;
+		if (rawProxyOverrides && typeof rawProxyOverrides === 'object' && !Array.isArray(rawProxyOverrides)) {
+			const saneProxyOverrides: Record<string, ProviderProxyOverride> = {};
+			for (const [key, value] of Object.entries(rawProxyOverrides)) {
+				if (key && value && typeof value === 'object' && !Array.isArray(value)) {
+					saneProxyOverrides[key] = value as ProviderProxyOverride;
+				}
+			}
+			setProviderProxyOverrides(saneProxyOverrides);
+		} else {
+			setProviderProxyOverrides({});
 		}
 
 		// info 全局代理设置回填（缺失或非法时回落默认：关闭代理）
@@ -949,6 +993,7 @@ export function useSettings(
 		multimodalByModelId, setMultimodalByModelId,
 		providerIdentity, setProviderIdentity,
 		providerIdentityOverrides, setProviderIdentityOverrides,
+		providerProxyOverrides, setProviderProxyOverrides,
 		globalProxy,
 		hasSelectedModel,
 		modelPickerItems,
@@ -992,6 +1037,7 @@ export function useSettings(
 		onChangeModelProviders,
 		onChangeProviderIdentity,
 		onChangeProviderIdentityOverride,
+		onChangeProviderProxyOverride,
 		onChangeGlobalProxy,
 		onChangeEditorSettings,
 		onChangeTeamSettings,

@@ -1,7 +1,7 @@
 /** 设置页导航类型与常量（设置 UI 面板在后续 change 迁移，此处仅保留类型契约） */
 import type { UserModelEntry, UserLlmProvider } from '../utils/modelCatalog';
 import type { ProviderIdentitySettings } from '../utils/providerIdentitySettings';
-import type { GlobalProxySettings } from '../../../../../../../shared/ide/proxySettings';
+import type { GlobalProxySettings, ProviderProxyOverride } from '../../../../../../../shared/ide/proxySettings';
 import type { AgentCustomization, RoleModelSettings, TeamSettings } from '../types/agentSettingsTypes';
 import type { BotIntegrationConfig } from '../types/botSettingsTypes';
 import type { EditorSettings } from '../components/editor/EditorSettingsPanel';
@@ -67,6 +67,8 @@ export type SettingsPageProps = {
   providerIdentity: ProviderIdentitySettings;
   /** 平台（openclaw）只读提供商的身份预设覆盖层（key=ocp-<账户id>；本地提供商覆盖存 providers 内） */
   providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
+  /** 平台（openclaw）只读提供商的代理覆盖层（key=ocp-<账户id>；本地提供商代理存 providers 内） */
+  providerProxyOverrides?: Record<string, ProviderProxyOverride>;
   /** 全局网络代理设置（通用面板持久化域：proxySettings） */
   globalProxy: GlobalProxySettings;
   /** 全局代理设置变更 */
@@ -76,6 +78,8 @@ export type SettingsPageProps = {
   onChangeProviderIdentity: (next: ProviderIdentitySettings) => void;
   /** 平台提供商身份覆盖写入：next=undefined 表示删除覆盖（回退全局） */
   onChangeProviderIdentityOverride?: (providerId: string, next: ProviderIdentitySettings | undefined) => void;
+  /** 平台提供商代理覆盖写入：next=undefined 表示删除覆盖（回退全局/直连语义由 mode 决定） */
+  onChangeProviderProxyOverride?: (providerId: string, next: ProviderProxyOverride | undefined) => void;
   onPickDefaultModel: (id: string) => void;
   agentCustomization: AgentCustomization;
   onChangeAgentCustomization: (v: AgentCustomization) => void;

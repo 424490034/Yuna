@@ -2299,6 +2299,7 @@ export const messagesEn: Record<string, string> = {
   'settings.providerProxyCustom': 'Custom proxy',
   'settings.providerProxyOverrideHint': 'Override the proxy configuration for this provider only.',
   'settings.providerProxyCustomUrl': 'Custom proxy URL',
+  'settings.providerProxyCustomUrlHint': 'Supports http/https/socks schemes or bare host:port; invalid URLs fall back to the global proxy',
   'settings.modelsInProvider': 'Models under this provider',
   'settings.addModelToProvider': 'Add model',
   'settings.providerUntitled': 'Untitled provider',
