@@ -550,6 +550,7 @@ import {
   appendTodoItems,
   formatTodoDiff,
   getTodos,
+  normalizeTodoContent,
   setTodos,
   setTodosNormalized,
   TODO_LIST_MAX,
@@ -7306,6 +7307,8 @@ export async function buildIdeToolSet(
             'Write the full list every time (op=replace, the default) so the list stays authoritative; ' +
             'op=append only adds new items without resending the whole list, and items are ' +
             'deduplicated by their normalized text (numbering differences do not create new items). ' +
+            'op=append also updates the status of items already on the list when you resend them ' +
+            'with the same normalized text, so you can mark a step completed without resending the whole list. ' +
             `The list holds at most ${TODO_LIST_MAX} items; extra items are dropped and reported back.`,
           inputSchema: z.object({
             // info 写入模式：replace 全量替换（默认）/ append 增量追加（不重发全表，省 token）
@@ -7332,7 +7335,7 @@ export async function buildIdeToolSet(
                 }),
               )
               .describe(
-                'Todo items (replace mode: full list; append mode: only new items to add)',
+                'Todo items (replace mode: full list; append mode: new items plus status updates for re-sent items)',
               ),
           }),
         })),
@@ -7344,7 +7347,7 @@ export async function buildIdeToolSet(
             activeForm?: string;
           }>;
         }): Promise<string> => {
-          // info append 模式：增量条目合并入既有列表（同内容项不重复），replace 走原全量路径
+          // info append 模式：增量条目合并入既有列表（同内容项回写状态不重复），replace 走原全量路径
           const { oldTodos, newTodos, truncated } =
             input.op === 'append'
               ? (() => {
@@ -7353,10 +7356,16 @@ export async function buildIdeToolSet(
                   if (merged.length > 0) {
                     setTodosNormalized(interaction.threadId, merged);
                   }
+                  // info 截断计数：入参中未落进最终列表的条目（非法/超上限），回告模型防误判全量生效
+                  const mergedKeys = new Set(
+                    merged.map((t) => normalizeTodoContent(t.content)),
+                  );
                   return {
                     oldTodos: existing,
                     newTodos: merged,
-                    truncated: 0,
+                    truncated: input.todos.filter(
+                      (t) => !mergedKeys.has(normalizeTodoContent(t.content)),
+                    ).length,
                   };
                 })()
               : setTodos(interaction.threadId, input.todos);
@@ -7370,7 +7379,7 @@ export async function buildIdeToolSet(
           // info 截断/丢弃回告：有项未被登记时显式声明防模型误判全量生效
           const truncatedNote =
             truncated > 0
-              ? `\n(note: ${truncated} item${truncated > 1 ? 's' : ''} dropped — invalid or over the 50-item limit)`
+              ? `\n(note: ${truncated} item${truncated > 1 ? 's' : ''} dropped — invalid or over the ${TODO_LIST_MAX}-item limit)`
               : '';
           return `ok: todo list updated\n${formatTodoDiff(oldTodos, newTodos)}${truncatedNote}`;
         },
@@ -13091,12 +13100,17 @@ export async function runIdeChatTurn(
           turnBuilder.appendText(evt.content);
           break;
         case 'think':
-          pushIdeChatEvent(yunaWinId, {
-            type: 'thinking_delta',
-            threadId,
-            text: evt.content,
-            ...(hasNonce ? { streamNonce } : {}),
-          });
+          // info 思考增量落库（thinking 模式要求历史 assistant 消息回传 reasoning_content）
+          turnBuilder.appendReasoning({ text: evt.content, signature: evt.signature, redactedData: evt.redactedData, model: resolution.config.modelId });
+          // info 空文本增量（Anthropic signature_delta）不推送 UI，避免无意义 thinking_delta
+          if (evt.content) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'thinking_delta',
+              threadId,
+              text: evt.content,
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+          }
           break;
         case 'tool-input-start': {
           // info 推测执行：read 类工具参数流起点登记（未启用会话时为 no-op）
@@ -13457,6 +13471,12 @@ export async function runIdeChatTurn(
       for await (const evt of events) {
         timeoutManager.onChunk();
         // info 恢复轮事件处理：与主循环同构（恢复轮主用例即工具执行，UI 透传不可省）
+        if (evt.type === 'step-start') {
+          // info 恢复轮是独立的模型响应：必须开启新的响应分组，
+          // info 否则本轮思考会并入上一轮思考块并覆盖其签名（Anthropic 会判定签名不匹配）
+          turnBuilder.markStepBoundary();
+          continue;
+        }
         if (evt.type === 'tool-call') {
           timeoutManager.pause();
           const argsJson = JSON.stringify(evt.args ?? {});
@@ -13579,12 +13599,17 @@ export async function runIdeChatTurn(
           continue;
         }
         if (evt.type === 'think') {
-          pushIdeChatEvent(yunaWinId, {
-            type: 'thinking_delta',
-            threadId,
-            text: evt.content,
-            ...(hasNonce ? { streamNonce } : {}),
-          });
+          // info 思考增量落库（thinking 模式要求历史 assistant 消息回传 reasoning_content）
+          turnBuilder.appendReasoning({ text: evt.content, signature: evt.signature, redactedData: evt.redactedData, model: resolution.config.modelId });
+          // info 空文本增量（Anthropic signature_delta）不推送 UI，避免无意义 thinking_delta
+          if (evt.content) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'thinking_delta',
+              threadId,
+              text: evt.content,
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+          }
           continue;
         }
         if (evt.type === 'error') {
@@ -13714,6 +13739,12 @@ export async function runIdeChatTurn(
         // info 续写轮事件处理：文本/思考透传（结构与主循环一致，但不涉审批门）；
         // info 工具事件不透传 UI 卡片（续写轮以补文本为主），但登记进结构化构建器——
         // info 「执行痕迹必须完整记录」：漏记会导致落库回放丢失该调用与结果
+        // info 续写轮是独立的模型响应：必须开启新的响应分组，
+        // info 否则本轮思考会并入上一轮思考块并覆盖其签名（Anthropic 会判定签名不匹配）
+        if (evt.type === 'step-start') {
+          turnBuilder.markStepBoundary();
+          continue;
+        }
         if (evt.type === 'tool-call') {
           timeoutManager.pause();
           turnBuilder.pushTool(
@@ -13756,12 +13787,17 @@ export async function runIdeChatTurn(
           continue;
         }
         if (evt.type === 'think') {
-          pushIdeChatEvent(yunaWinId, {
-            type: 'thinking_delta',
-            threadId,
-            text: evt.content,
-            ...(hasNonce ? { streamNonce } : {}),
-          });
+          // info 思考增量落库（thinking 模式要求历史 assistant 消息回传 reasoning_content）
+          turnBuilder.appendReasoning({ text: evt.content, signature: evt.signature, redactedData: evt.redactedData, model: resolution.config.modelId });
+          // info 空文本增量（Anthropic signature_delta）不推送 UI，避免无意义 thinking_delta
+          if (evt.content) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'thinking_delta',
+              threadId,
+              text: evt.content,
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+          }
           continue;
         }
         if (evt.type === 'error') {
@@ -13856,6 +13892,12 @@ export async function runIdeChatTurn(
       for await (const evt of asideEvents) {
         timeoutManager.onChunk();
         // info 折入轮事件处理：与续写轮同构（文本/思考透传；工具痕迹登记进结构化构建器）
+        // info 折入轮是独立的模型响应：必须开启新的响应分组，
+        // info 否则本轮思考会并入上一轮思考块并覆盖其签名（Anthropic 会判定签名不匹配）
+        if (evt.type === 'step-start') {
+          turnBuilder.markStepBoundary();
+          continue;
+        }
         if (evt.type === 'tool-call') {
           timeoutManager.pause();
           turnBuilder.pushTool(
@@ -13892,12 +13934,17 @@ export async function runIdeChatTurn(
           continue;
         }
         if (evt.type === 'think') {
-          pushIdeChatEvent(yunaWinId, {
-            type: 'thinking_delta',
-            threadId,
-            text: evt.content,
-            ...(hasNonce ? { streamNonce } : {}),
-          });
+          // info 思考增量落库（thinking 模式要求历史 assistant 消息回传 reasoning_content）
+          turnBuilder.appendReasoning({ text: evt.content, signature: evt.signature, redactedData: evt.redactedData, model: resolution.config.modelId });
+          // info 空文本增量（Anthropic signature_delta）不推送 UI，避免无意义 thinking_delta
+          if (evt.content) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'thinking_delta',
+              threadId,
+              text: evt.content,
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+          }
           continue;
         }
         if (evt.type === 'error') {
