@@ -13,6 +13,8 @@ describe('resolveBuiltinSlashCommand', () => {
     expect(resolveBuiltinSlashCommand('/导出')?.name).toBe('export');
     expect(resolveBuiltinSlashCommand('/share')?.name).toBe('share');
     expect(resolveBuiltinSlashCommand('/分享')?.name).toBe('share');
+    expect(resolveBuiltinSlashCommand('/speak')?.name).toBe('speak');
+    expect(resolveBuiltinSlashCommand('/朗读')?.name).toBe('speak');
   });
 
   it('保留参数并过滤空词元', () => {
@@ -42,6 +44,7 @@ describe('listBuiltinSlashCommands', () => {
       'context',
       'export',
       'share',
+      'speak',
     ]);
   });
 });

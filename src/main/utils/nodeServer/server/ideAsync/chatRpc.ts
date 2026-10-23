@@ -76,6 +76,8 @@ import {
 } from '../../../aiRuntime/ide/docs/sessionDocExportCore';
 // info 会话片段装配（脱敏、截断、有效期）
 import { createClipPayload } from '../../../aiRuntime/ide/docs/sessionClipCore';
+// info 系统朗读宿主（TTS，串行播放）
+import { systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
 // info 历史 token 估算（/compact 释放量回显与轮末压缩阈值判定）+ usage 锚定口径
 import {
   computeCompactTokenLimit,
@@ -4297,6 +4299,54 @@ function interceptShareCommand(
   return { ok: true };
 }
 
+/**
+ * /speak 内置命令：朗读最近一条助手回复（系统语音，串行播放）
+ */
+function interceptSpeakCommand(
+  yunaWinId: string,
+  threadId: string,
+  text: string,
+): IdeChatRpcResp {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  const history = snapshot.messages[threadId] ?? [];
+  snapshot.messages[threadId] = [
+    ...history,
+    { id: createIdeChatMessageId('user'), role: 'user', content: text },
+  ];
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+
+  const lastAssistant = [...history]
+    .reverse()
+    .find((message) => message.role === 'assistant' && message.content.trim().length > 0);
+  if (!lastAssistant) {
+    appendCompactCommandResult(yunaWinId, threadId, '暂无可朗读的助手回复');
+    return { ok: true };
+  }
+  const content = lastAssistant.content.trim().slice(0, 2000);
+  appendCompactCommandResult(
+    yunaWinId,
+    threadId,
+    `正在朗读最近一条回复（${content.length} 字）`,
+  );
+  void systemTtsHost.speak(content).catch((err) => {
+    aiLogger.warn(
+      `[ide-chat] /speak 失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    appendCompactCommandResult(
+      yunaWinId,
+      threadId,
+      `/speak 执行失败：${err instanceof Error ? err.message : String(err)}`,
+    );
+  });
+  return { ok: true };
+}
+
 /** /compact 异步执行体（错误不外抛，一律以结果消息回显） */async function runCompactCommandAsync(
   yunaWinId: string,
   threadId: string,
@@ -4565,6 +4615,9 @@ function startChatSend(
   }
   if (builtinCommand?.name === 'share' && builtinCommand.args.length === 0) {
     return interceptShareCommand(yunaWinId, threadId, text);
+  }
+  if (builtinCommand?.name === 'speak' && builtinCommand.args.length === 0) {
+    return interceptSpeakCommand(yunaWinId, threadId, text);
   }
   // info /goal 内置命令拦截：主进程直执行不进 LLM 流（异步处理，同步返回受理）
   if (isGoalCommandText(text)) {
