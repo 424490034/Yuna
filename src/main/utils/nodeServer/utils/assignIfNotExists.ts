@@ -12,5 +12,6 @@ export function assignIfNotExists<T, U extends Partial<T>>(
       (sourceObj as unknown as T)[key] = targetObj[key];
     }
   }
-  return { ...sourceObj, ...targetObj } as T & U;
+  // info 已存在配置优先，缺失配置使用默认值补齐
+  return { ...targetObj, ...sourceObj } as T & U;
 }
