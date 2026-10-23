@@ -91,3 +91,56 @@ describe('redactModelMessages', () => {
     expect(redactModelMessages(messages, [])).toBe(messages);
   });
 });
+
+describe('redactModelMessages（思考签名失配防护）', () => {
+  const secrets = collectSecretEntries(['sk-1234567890abcdef']);
+
+  it('reasoning part 正文命中脱敏 → 文本改写且移除 Anthropic 签名', () => {
+    // info 签名覆盖思考原文：正文改写后签名必然失配，保留会让 provider 拒绝整条链路
+    const messages = [
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'reasoning',
+            text: '读到密钥 sk-1234567890abcdef',
+            providerOptions: { anthropic: { signature: 'sig_1' } },
+          },
+          { type: 'text', text: 'done' },
+        ],
+      },
+    ];
+    const next = redactModelMessages(messages, secrets);
+    const parts = next[0].content as Array<Record<string, unknown>>;
+    expect(String(parts[0]?.text)).not.toContain('sk-1234567890abcdef');
+    const providerOptions = parts[0]?.providerOptions as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(providerOptions.anthropic).not.toHaveProperty('signature');
+    expect(parts[1]).toEqual({ type: 'text', text: 'done' });
+  });
+
+  it('reasoning part 正文未命中 → 签名原样保留', () => {
+    const messages = [
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'reasoning',
+            text: 'clean thinking',
+            providerOptions: { anthropic: { signature: 'sig_2' } },
+          },
+        ],
+      },
+    ];
+    const next = redactModelMessages(messages, secrets);
+    const parts = next[0].content as Array<Record<string, unknown>>;
+    expect(parts[0]).toEqual({
+      type: 'reasoning',
+      text: 'clean thinking',
+      providerOptions: { anthropic: { signature: 'sig_2' } },
+    });
+    expect(next).toBe(messages);
+  });
+});

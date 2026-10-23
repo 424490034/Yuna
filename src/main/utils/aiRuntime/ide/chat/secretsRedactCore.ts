@@ -75,9 +75,27 @@ interface TextPartLike {
   text?: unknown;
 }
 
+/** 移除 reasoning part 上的 Anthropic 签名（正文被改写后签名失配，保留反而会让 provider 拒绝整条链路） */
+function stripReasoningSignature(part: Record<string, unknown>): void {
+  if (part.type !== 'reasoning') {
+    return;
+  }
+  const providerOptions = part.providerOptions as
+    | Record<string, Record<string, unknown>>
+    | undefined;
+  const anthropic = providerOptions?.anthropic;
+  if (!anthropic || !('signature' in anthropic)) {
+    return;
+  }
+  const rest = { ...anthropic };
+  delete rest.signature;
+  part.providerOptions = { ...providerOptions, anthropic: rest };
+}
+
 /**
  * 对消息数组做密钥脱敏：
  * string content 直接替换；数组 content 逐 part 替换其 text 字段（其余 part 原样保留）。
+ * info reasoning part 的正文被改写时一并移除 Anthropic 签名（签名覆盖原文，改写后必然失配）。
  * 无任何命中时返回原数组引用（零拷贝，不破坏调用方等值判断）
  */
 export function redactModelMessages<T extends RedactableMessage>(
@@ -111,7 +129,13 @@ export function redactModelMessages<T extends RedactableMessage>(
         const redacted = redactSecrets((part as TextPartLike).text as string, secrets);
         if (redacted.redactedCount > 0) {
           partChanged = true;
-          return { ...(part as object), text: redacted.text };
+          const nextPart = { ...(part as object), text: redacted.text } as Record<
+            string,
+            unknown
+          >;
+          // info 正文改写使签名失配：移除签名让 provider 侧跳过该思考块，而非整条请求被拒
+          stripReasoningSignature(nextPart);
+          return nextPart;
         }
       }
       return part;
