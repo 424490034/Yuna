@@ -315,13 +315,7 @@ import { useI18n } from '../i18n';
 import { hideBootSplash } from '../utils/bootSplash';
 import { readYunaQueryFlag, readYunaQueryText } from '../utils/yunaQueryParams';
 import { diffCreatesNewFile, sameStringArray } from '../utils/appDiffUtils';
-import { useOpenClawCatalogBridge } from '../hooks/useOpenClawCatalogBridge';
 import { usePlatformModelSync } from '../hooks/usePlatformModelSync';
-import {
-  applyOpenClawCatalogSelection,
-  filterAddedCatalogItems,
-} from '../utils/openClawCatalog';
-import type { ModelPickerItem } from './menus/ModelPickerDropdown';
 import '../styles/editor-layout.css';
 
 /** 布局模式（agent / editor）别名 */
@@ -762,68 +756,6 @@ function AppMainWorkspaceInner() {
   /** 平台模型同步信号：models 域广播计数（驱动平台桥接落库重跑） */
   const [platformModelsSyncTick, setPlatformModelsSyncTick] = useState(0);
 
-  /** OpenClaw 模型目录桥：拉取主应用目录并映射为选择器条目（含 alreadyAdded 标记） */
-  const { catalogItems: openClawCatalogItems } =
-    useOpenClawCatalogBridge(modelEntries);
-  /** OpenClaw 目录分组（过滤已添加项，选择器内仅展示可添加项） */
-  const modelPickerCatalogItems = useMemo(
-    () => filterAddedCatalogItems(openClawCatalogItems),
-    [openClawCatalogItems],
-  );
-
-  /** 目录落地后的模型切换目标（会话级优先）：useThreads 就绪后重绑为会话级选择 */
-  const selectModelAfterCatalogRef = useRef<(id: string) => void>(() => {});
-
-  /**
-   * 选择 OpenClaw 目录模型：幂等落地 settings 快照 entry+provider（apiKey 留空，
-   * 后端未配置时会报「未配置 API Key」引导去主应用/设置页补全），随后切换生效模型
-   */
-  const onPickCatalogModel = useCallback(
-    (item: ModelPickerItem) => {
-      const catalogItem = openClawCatalogItems.find((i) => i.id === item.id);
-      if (!catalogItem) {
-        return;
-      }
-      const next = applyOpenClawCatalogSelection({
-        providers: modelProviders,
-        entries: modelEntries,
-        enabledIds: enabledModelIds,
-        catalog: {
-          id: catalogItem.catalogId,
-          name: catalogItem.label,
-          provider: catalogItem.provider,
-          ...(catalogItem.baseUrl ? { baseUrl: catalogItem.baseUrl } : {}),
-          // info 账户多模态桥接：落地 entry 时携带视觉能力标记（门控数据源）
-          ...(catalogItem.supportsVision ? { supportsVision: true } : {}),
-        },
-      });
-      if (!next.entryId || !shell) {
-        return;
-      }
-      // 直接 settings:set 持久化 models 域（provider+entry+enabledIds，浅合并不触碰其他设置域）
-      void shell.invoke('settings:set', {
-        models: {
-          providers: next.providers,
-          entries: next.entries,
-          enabledIds: next.enabledIds,
-        },
-      });
-      // 同步本地状态（onChangeModelEntries 内部已合并 enabledIds）后切换生效模型（会话级优先）
-      onChangeModelProviders(next.providers);
-      onChangeModelEntries(next.entries);
-      void selectModelAfterCatalogRef.current(next.entryId);
-    },
-    [
-      shell,
-      openClawCatalogItems,
-      modelProviders,
-      modelEntries,
-      enabledModelIds,
-      onChangeModelProviders,
-      onChangeModelEntries,
-    ],
-  );
-
   const {
     threads,
     setThreads,
@@ -914,13 +846,15 @@ function AppMainWorkspaceInner() {
     },
     [shell, currentIdRef, setThreads, onPickDefaultModel, refreshThreads],
   );
-  // info 目录落地模型切换重绑为会话级选择（当前会话记忆新模型，缺省回落全局默认）
-  selectModelAfterCatalogRef.current = handleSelectThreadModel;
 
-  /** 平台模型落库完成通知：对照最终条目集，主进程批量清除指向失效模型的会话覆盖 */
+  /** 平台模型落库完成通知：对照最终条目集清理失效会话覆盖与全局默认模型 */
   const handlePlatformModelsSettled = useCallback(
     (entries: { id?: string }[]) => {
       const validIds = entries.map((e) => String(e?.id ?? '').trim()).filter(Boolean);
+      // info 全局默认模型失效（条目被平台同步清理等）：清空回落显式选择，避免胶囊显示原始 id
+      if (defaultModel && !validIds.includes(defaultModel)) {
+        void onPickDefaultModel('');
+      }
       void shell
         ?.invoke('threads:clearStaleModelOverrides', validIds)
         .then((result) => {
@@ -933,7 +867,7 @@ function AppMainWorkspaceInner() {
           /* 清理失败保持现状：显示层失效回落兜底 */
         });
     },
-    [shell, refreshThreads],
+    [shell, refreshThreads, onPickDefaultModel, defaultModel],
   );
 
   // info 平台（OpenClaw）模型桥接落库：挂载与 models 域广播时同步，选择器/发送链即时跟随平台侧变更
@@ -9047,8 +8981,6 @@ function AppMainWorkspaceInner() {
             handleCloseModelPicker={handleCloseModelPicker}
             modelPickerAnchorRefForDropdown={modelPickerAnchorRefForDropdown}
             modelPickerItems={modelPickerItems}
-            modelPickerCatalogItems={modelPickerCatalogItems}
-            onPickCatalogModel={onPickCatalogModel}
             // info 模型选择器按会话显示与写入：会话覆盖优先，缺省回落全局默认
             defaultModel={currentThreadModelId || defaultModel}
             onPickDefaultModel={handleSelectThreadModel}

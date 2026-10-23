@@ -5,6 +5,8 @@
  * 将平台提供商与模型条目幂等合并进 settings.models 域（本地条目保留、平台条目整替）：
  * - 对话框模型选择器（modelPickerItems）与发送链因此实时反映平台侧提供商/模型的增删改；
  * - 平台条目 id 以 ocm-/ocp- 前缀命名，与本地手动条目天然隔离（设置页按前缀识别只读）。
+ * - 存量清理：旧目录链路落地副本（oc-<账户key> 提供商 + providerKey/modelId 复合条目）
+ *   在平台目录存在同账户同模型时移除，避免与平台条目重复展示；用户自建条目保留。
  * 桥接不可达时保持现状不写入（不误删已落库的平台条目）；
  * 磁盘快照与合并结果逐字节一致时跳过写入，阻断「落库 → 广播 → 再落库」回流。
  */
@@ -16,6 +18,8 @@ import type { UserLlmProvider, UserModelEntry } from '../utils/modelCatalog';
 const PLATFORM_PROVIDER_ID_PREFIX = 'ocp-';
 /** 平台模型条目稳定 id 前缀（与设置页桥接一致） */
 const PLATFORM_ENTRY_ID_PREFIX = 'ocm-';
+/** 旧目录链路本地副本提供商 id 前缀（ocp- 不以其开头，可安全区分） */
+const LEGACY_CATALOG_PROVIDER_ID_PREFIX = 'oc-';
 
 /** hook 入参 */
 interface UsePlatformModelSyncParams {
@@ -73,8 +77,44 @@ export function usePlatformModelSync(params: UsePlatformModelSyncParams): void {
 				const localEntries = diskEntries.filter(
 					(e) => !String(e?.id ?? '').startsWith(PLATFORM_ENTRY_ID_PREFIX),
 				);
-				const nextProviders = [...localProviders, ...bridge.providers];
-				const nextEntries = [...localEntries, ...bridge.entries];
+				// info 存量清理：旧目录链路副本条目（requestName=accountKey/modelId 且平台目录存在同账户同模型）移除
+				const legacyProviderIds = new Set(
+					localProviders
+						.filter((p) => String(p?.id ?? '').startsWith(LEGACY_CATALOG_PROVIDER_ID_PREFIX))
+						.map((p) => String(p?.id ?? '')),
+				);
+				const bridgeModelKeys = new Set(
+					bridge.entries.map((e) => `${e.providerId}/${e.requestName}`),
+				);
+				const keptLegacyProviderIds = new Set<string>();
+				const cleanedEntries: UserModelEntry[] = [];
+				for (const entry of localEntries) {
+					if (legacyProviderIds.has(entry.providerId)) {
+						const accountKey = entry.providerId.slice(LEGACY_CATALOG_PROVIDER_ID_PREFIX.length);
+						const separatorIndex = entry.requestName.indexOf('/');
+						const isCatalogCopy =
+							separatorIndex > 0 &&
+							entry.requestName.slice(0, separatorIndex) === accountKey &&
+							bridgeModelKeys.has(`${PLATFORM_PROVIDER_ID_PREFIX}${entry.requestName}`);
+						if (isCatalogCopy) {
+							continue;
+						}
+						keptLegacyProviderIds.add(entry.providerId);
+					}
+					cleanedEntries.push(entry);
+				}
+				// info 存量清理：无保留条目且平台存在对应账户的旧副本提供商移除（有保留条目则整体保留）
+				const bridgeAccountIds = new Set(bridge.providers.map((p) => p.id));
+				const cleanedProviders = localProviders.filter((p) => {
+					const id = String(p?.id ?? '');
+					return !(
+						id.startsWith(LEGACY_CATALOG_PROVIDER_ID_PREFIX) &&
+						!keptLegacyProviderIds.has(id) &&
+						bridgeAccountIds.has(`${PLATFORM_PROVIDER_ID_PREFIX}${id.slice(LEGACY_CATALOG_PROVIDER_ID_PREFIX.length)}`)
+					);
+				});
+				const nextProviders = [...cleanedProviders, ...bridge.providers];
+				const nextEntries = [...cleanedEntries, ...bridge.entries];
 				// info 磁盘已与桥接一致（本地保留+平台整替后逐字节相同）：跳过写入，避免广播回流
 				const diskSig = JSON.stringify([diskProviders, diskEntries]);
 				const nextSig = JSON.stringify([nextProviders, nextEntries]);

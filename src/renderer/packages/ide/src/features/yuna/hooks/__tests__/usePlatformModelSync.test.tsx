@@ -2,7 +2,9 @@
  * usePlatformModelSync 单测 — 平台（OpenClaw）模型桥接落库同步。
  *
  * 覆盖：挂载拉取并幂等落库（本地保留/平台整替）；签名一致跳过写入（广播回流阻断）；
- * 桥接不可达保持现状并按磁盘条目通知；设置读取失败静默跳过；settled 回调收口通知。
+ * 桥接不可达保持现状并按磁盘条目通知；设置读取失败静默跳过；settled 回调收口通知；
+ * 存量清理：旧目录链路副本（oc- 提供商 + 复合条目）在平台目录有对应账户/模型时移除，
+ * 用户自建条目（非复合 requestName 或平台无对应模型）与所属提供商保留。
  */
 import { renderHook, waitFor } from '@testing-library/react';
 import { usePlatformModelSync } from '../usePlatformModelSync';
@@ -35,6 +37,30 @@ const PLATFORM_ENTRY: UserModelEntry = {
 	providerId: 'ocp-zai',
 	displayName: 'GLM',
 	requestName: 'glm-5',
+};
+
+/** 旧目录链路副本提供商（oc- 前缀） */
+const LEGACY_PROVIDER: UserLlmProvider = { id: 'oc-zai', displayName: 'Zai', paradigm: 'openai-compatible' };
+/** 旧目录链路副本条目（requestName 为 providerKey/modelId 复合格式） */
+const LEGACY_ENTRY: UserModelEntry = {
+	id: 'legacy-entry-1',
+	providerId: 'oc-zai',
+	displayName: 'GLM 5',
+	requestName: 'zai/glm-5',
+};
+/** 旧链路提供商下用户自建条目（requestName 非复合格式） */
+const LEGACY_MANUAL_ENTRY: UserModelEntry = {
+	id: 'legacy-entry-manual',
+	providerId: 'oc-zai',
+	displayName: '自定义模型',
+	requestName: 'my-custom-model',
+};
+/** 平台无对应模型的旧链路条目（requestName 复合但平台目录不存在） */
+const LEGACY_ORPHAN_ENTRY: UserModelEntry = {
+	id: 'legacy-entry-orphan',
+	providerId: 'oc-zai',
+	displayName: '孤儿模型',
+	requestName: 'zai/glm-orphan',
 };
 
 jest.mock('../../components/settings/openclawModelBridge', () => ({
@@ -137,5 +163,53 @@ describe('usePlatformModelSync 平台模型落库同步', () => {
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(appliedEntries).toHaveLength(0);
 		expect(settledEntries).toHaveLength(0);
+	});
+
+	it('存量清理：平台有对应账户/模型的 oc- 副本提供商与条目被移除，平台条目整替落库', async () => {
+		diskSnapshot = {
+			models: {
+				providers: [LOCAL_PROVIDER, LEGACY_PROVIDER],
+				entries: [LOCAL_ENTRY, LEGACY_ENTRY],
+			},
+		};
+		bridgeResult = { providers: [PLATFORM_PROVIDER], entries: [PLATFORM_ENTRY] };
+		const { appliedProviders, appliedEntries } = renderSync(0);
+		await waitFor(() => {
+			expect(appliedEntries).toHaveLength(1);
+		});
+		expect(appliedProviders[0]).toEqual([LOCAL_PROVIDER, PLATFORM_PROVIDER]);
+		expect(appliedEntries[0]).toEqual([LOCAL_ENTRY, PLATFORM_ENTRY]);
+	});
+
+	it('存量清理：用户自建条目（平台无对应模型）保留，提供商因有条目保留', async () => {
+		diskSnapshot = {
+			models: {
+				providers: [LOCAL_PROVIDER, LEGACY_PROVIDER],
+				entries: [LOCAL_ENTRY, LEGACY_MANUAL_ENTRY],
+			},
+		};
+		bridgeResult = { providers: [PLATFORM_PROVIDER], entries: [PLATFORM_ENTRY] };
+		const { appliedProviders, appliedEntries } = renderSync(0);
+		await waitFor(() => {
+			expect(appliedEntries).toHaveLength(1);
+		});
+		expect(appliedProviders[0]).toEqual([LOCAL_PROVIDER, LEGACY_PROVIDER, PLATFORM_PROVIDER]);
+		expect(appliedEntries[0]).toEqual([LOCAL_ENTRY, LEGACY_MANUAL_ENTRY, PLATFORM_ENTRY]);
+	});
+
+	it('存量清理：复合 requestName 但平台目录无对应模型的条目保留', async () => {
+		diskSnapshot = {
+			models: {
+				providers: [LOCAL_PROVIDER, LEGACY_PROVIDER],
+				entries: [LOCAL_ENTRY, LEGACY_ORPHAN_ENTRY],
+			},
+		};
+		bridgeResult = { providers: [PLATFORM_PROVIDER], entries: [PLATFORM_ENTRY] };
+		const { appliedProviders, appliedEntries } = renderSync(0);
+		await waitFor(() => {
+			expect(appliedEntries).toHaveLength(1);
+		});
+		expect(appliedProviders[0]).toEqual([LOCAL_PROVIDER, LEGACY_PROVIDER, PLATFORM_PROVIDER]);
+		expect(appliedEntries[0]).toEqual([LOCAL_ENTRY, LEGACY_ORPHAN_ENTRY, PLATFORM_ENTRY]);
 	});
 });

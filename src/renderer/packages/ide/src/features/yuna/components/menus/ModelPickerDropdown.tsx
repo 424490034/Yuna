@@ -38,13 +38,9 @@ type Props = {
 	onClose: () => void;
 	anchorRef: React.RefObject<HTMLElement | null>;
 	items: ModelPickerItem[];
-	/** OpenClaw 目录分组条目（已由父组件完成已添加过滤） */
-	catalogItems?: ModelPickerItem[];
 	selectedId: string;
 	/** 点击某一模型行时切换当前对话模型 */
 	onSelectModel: (id: string) => void;
-	/** 点击 OpenClaw 目录条目：落地 settings entry+provider 后切换默认模型 */
-	onSelectCatalogModel?: (item: ModelPickerItem) => void;
 	/** 在右栏底部「管理模型…」进入设置（非「编辑」按钮） */
 	onNavigateToSettings: () => void;
 	onAddModels: () => void;
@@ -68,10 +64,8 @@ export function ModelPickerDropdown({
 	onClose,
 	anchorRef,
 	items,
-	catalogItems,
 	selectedId,
 	onSelectModel,
-	onSelectCatalogModel,
 	onNavigateToSettings,
 	onAddModels,
 	getThinkingLevel,
@@ -206,16 +200,10 @@ export function ModelPickerDropdown({
 		return null;
 	}
 
-	/** 目录分组条目（已添加项由父组件过滤，默认空数组保持无目录行为） */
-	const catalogList = catalogItems ?? [];
-	/** 是否展示 OpenClaw 目录分组（有条目且有落地回调时） */
-	const showCatalogGroup = catalogList.length > 0 && !!onSelectCatalogModel;
-
 	const focusId = optsOpen && optsModelId ? optsModelId : hoveredId ?? selectedId;
-	// 右栏聚焦项查找含目录分组条目（hover 目录行时展示其说明）
+	// 右栏聚焦项查找（hover 行时展示其说明）
 	const focusItem =
 		items.find((i) => i.id === focusId) ??
-		catalogList.find((i) => i.id === focusId) ??
 		items.find((i) => i.id === selectedId);
 
 	const setThinkingToggle = (modelId: string, on: boolean) => {
@@ -228,8 +216,8 @@ export function ModelPickerDropdown({
 		}
 	};
 
-	/** 渲染单个模型行：settings 与目录分组共用（目录行点击走目录落地回调） */
-	const renderPickerRow = (m: ModelPickerItem, fromCatalog: boolean) => {
+	/** 渲染单个模型行 */
+	const renderPickerRow = (m: ModelPickerItem) => {
 		const isSel = selectedId === m.id;
 		const rowThink = getThinkingLevel(m.id);
 		return (
@@ -243,20 +231,12 @@ export function ModelPickerDropdown({
 				onKeyDown={(e) => {
 					if (e.key === 'Enter' || e.key === ' ') {
 						e.preventDefault();
-						if (fromCatalog && onSelectCatalogModel) {
-							onSelectCatalogModel(m);
-						} else {
-							void onSelectModel(m.id);
-						}
+						void onSelectModel(m.id);
 						onClose();
 					}
 				}}
 				onClick={() => {
-					if (fromCatalog && onSelectCatalogModel) {
-						onSelectCatalogModel(m);
-					} else {
-						void onSelectModel(m.id);
-					}
+					void onSelectModel(m.id);
 					onClose();
 				}}
 			>
@@ -337,18 +317,7 @@ export function ModelPickerDropdown({
 								<p className="ref-model-dd-empty-text">{t('modelPicker.emptyHint')}</p>
 							</div>
 						) : null}
-						{items.map((m) => renderPickerRow(m, false))}
-						{showCatalogGroup ? (
-							<>
-								<div className="ref-model-dd-group-head" role="presentation">
-									<span className="ref-model-dd-group-title">{t('modelPicker.groupCatalog')}</span>
-									<span className="ref-model-dd-group-sub" title={t('modelPicker.catalogSubtitle')}>
-										{t('modelPicker.catalogSubtitle')}
-									</span>
-								</div>
-								{catalogList.map((m) => renderPickerRow(m, true))}
-							</>
-						) : null}
+						{items.map((m) => renderPickerRow(m))}
 					</div>
 					<div className="ref-model-dd-sep" role="separator" />
 					<button type="button" className="ref-model-dd-add" onClick={() => { onAddModels(); onClose(); }}>

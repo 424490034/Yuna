@@ -1369,8 +1369,6 @@ export const messagesZhCN: Record<string, string> = {
   'modelPicker.speed.medium': '中',
   'modelPicker.speed.high': '高',
   'modelPicker.groupSettings': '我的模型',
-  'modelPicker.groupCatalog': 'OpenClaw 目录',
-  'modelPicker.catalogSubtitle': '需在主应用配置凭据',
 
   // thinking（模型选择器右栏，参考 Cursor）
   'thinking.panelAria': '模型与思考选项',
@@ -2160,13 +2158,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.geminiKey': 'Google Gemini · API 密钥',
   'settings.modelCatalog': '模型目录',
   'settings.modelSearchPlaceholder': '按提供商、显示名、请求名或范式筛选',
-  'settings.addModel': '添加模型',
-  'settings.addProvider': '手动添加',
-  'settings.providerGroup.manual': '手动添加',
-  'settings.providerGroup.codex': 'Codex',
-  'settings.providerGroup.claude': 'Claude Code',
-  'settings.providerGroup.antigravity': 'Antigravity',
-  'settings.providerGroup.openclaw': '平台已配置',
+  'settings.providerGroup.added': '已添加',
   'settings.platformModelBadge': '平台模型',
   'settings.openclawFormAddProvider': '添加提供商',
   'settings.openclawFormAdd': '添加平台提供商',

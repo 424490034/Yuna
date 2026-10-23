@@ -135,35 +135,17 @@ type ProviderOAuthLoginState = {
 
 const PROVIDER_OAUTH_LOGIN_UI_TIMEOUT_MS = 5 * 60_000;
 const OAUTH_LOGIN_PROVIDERS: OAuthProviderKind[] = ['codex', 'claude', 'antigravity'];
-type ProviderGroupId = 'manual' | OAuthProviderKind | 'openclaw';
-
-const PROVIDER_GROUPS: {
-	id: ProviderGroupId;
-	labelKey: string;
-	oauthProvider?: OAuthProviderKind;
-}[] = [
-	{ id: 'manual', labelKey: 'settings.providerGroup.manual' },
-	{ id: 'codex', labelKey: 'settings.providerGroup.codex', oauthProvider: 'codex' },
-	{ id: 'claude', labelKey: 'settings.providerGroup.claude', oauthProvider: 'claude' },
-	{ id: 'antigravity', labelKey: 'settings.providerGroup.antigravity', oauthProvider: 'antigravity' },
-	{ id: 'openclaw', labelKey: 'settings.providerGroup.openclaw' },
-];
 
 /** 平台已配置提供商的稳定 id 前缀（由 openclawModelBridge 写入） */
 const OPENCLAW_PROVIDER_ID_PREFIX = 'ocp-';
 
-function providerGroupId(provider: UserLlmProvider): ProviderGroupId {
+/** 解析提供商关联的平台账户 key（ocp- 前缀取账户 id，已迁移取迁移目标账户；无关联返回 null） */
+function resolvePlatformAccountKey(provider: UserLlmProvider): string | null {
 	if (provider.id.startsWith(OPENCLAW_PROVIDER_ID_PREFIX)) {
-		return 'openclaw';
+		return provider.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length);
 	}
-	const oauthProvider = provider.oauthAuth?.provider;
-	if (oauthProvider === 'codex' || oauthProvider === 'claude' || oauthProvider === 'antigravity') {
-		return oauthProvider;
-	}
-	if (provider.codexAuth) {
-		return 'codex';
-	}
-	return 'manual';
+	const migrated = (provider.migratedToAccountId ?? '').trim();
+	return migrated || null;
 }
 
 type OAuthUsageDisplay = {
@@ -909,14 +891,8 @@ export function SettingsPage({
 		});
 	}, [deferredSearch, allModelEntries, allProviders, t]);
 
-	const groupedProviders = useMemo(
-		() =>
-			PROVIDER_GROUPS.map((group) => ({
-				...group,
-				providers: filteredProviders.filter((provider) => providerGroupId(provider) === group.id),
-			})).filter((group) => group.providers.length > 0),
-		[filteredProviders]
-	);
+	// info 统一「已添加」列表：平台（openclaw）/ OAuth 绑定 / 本地存量提供商平铺展示，不再分组
+	const visibleProviders = filteredProviders;
 
 	const modelsVisibleUnderProvider = useCallback(
 		(provider: UserLlmProvider) => {
@@ -2055,19 +2031,17 @@ export function SettingsPage({
 							) : null}
 
 							<div className="ref-settings-provider-groups" aria-label={t('settings.modelCatalog')}>
-									{groupedProviders.map((group) => (
-										<section key={group.id} className="ref-settings-provider-group">
-											<div className="ref-settings-provider-group-head">
-												<div className="ref-settings-provider-group-title-wrap">
-													{group.oauthProvider ? <OAuthProviderMark provider={group.oauthProvider} /> : null}
-													<h3 className="ref-settings-provider-group-title">{t(group.labelKey)}</h3>
-												</div>
-												<span className="ref-settings-provider-group-count">
-													{t('settings.providerGroupCount', { count: String(group.providers.length) })}
-												</span>
+									<section className="ref-settings-provider-group">
+										<div className="ref-settings-provider-group-head">
+											<div className="ref-settings-provider-group-title-wrap">
+												<h3 className="ref-settings-provider-group-title">{t('settings.providerGroup.added')}</h3>
 											</div>
-											<ul className="ref-settings-provider-root-list" aria-label={t(group.labelKey)}>
-												{group.providers.map((prov) => {
+											<span className="ref-settings-provider-group-count">
+												{t('settings.providerGroupCount', { count: String(visibleProviders.length) })}
+											</span>
+										</div>
+										<ul className="ref-settings-provider-root-list" aria-label={t('settings.providerGroup.added')}>
+											{visibleProviders.map((prov) => {
 										const subModels = modelsVisibleUnderProvider(prov);
 										const discoverState = providerDiscoverStateById[prov.id];
 										const providerExpanded = expandedProviderIds[prov.id] === true;
@@ -2372,12 +2346,28 @@ export function SettingsPage({
 																			: t('settings.searchProviderModels')}
 																	</button>
 																) : null}
-																{!isPlatformManaged ? (
-																<button type="button" className="ref-settings-add-model ref-settings-add-model--small" onClick={() => addModelToProvider(prov.id)}>
-																	{t('settings.addModelToProvider')}
-																</button>
-															) : null}
-															{!isPlatformManaged ? (
+															{(() => {
+																// info 添加模型分流：平台/已迁移提供商走平台账户表单（模型列表由平台承载），其余本地新增
+																const platformAccountKey = resolvePlatformAccountKey(prov);
+																return platformAccountKey ? (
+																	<button
+																		type="button"
+																		className="ref-settings-add-model ref-settings-add-model--small"
+																		onClick={() => handleEditPlatformProvider(platformAccountKey)}
+																	>
+																		{t('settings.addModelToProvider')}
+																	</button>
+																) : (
+																	<button
+																		type="button"
+																		className="ref-settings-add-model ref-settings-add-model--small"
+																		onClick={() => addModelToProvider(prov.id)}
+																	>
+																		{t('settings.addModelToProvider')}
+																	</button>
+																);
+															})()}
+														{!isPlatformManaged ? (
 																<button
 																	type="button"
 																	className="ref-settings-remove-model"
@@ -2563,10 +2553,9 @@ export function SettingsPage({
 												</div>
 											</li>
 										);
-												})}
-											</ul>
-										</section>
-									))}
+											})}
+										</ul>
+									</section>
 								</div>
 							</div>
 						) : null}
