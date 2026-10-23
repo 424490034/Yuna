@@ -4,6 +4,8 @@ import type { TerminalChatParams } from '../../../../aiRuntime/agents/terminal/t
 import type { EdgeChatSseEvent } from '../../../../aiRuntime/agents/edge/types';
 import { aiLogger } from '../../../../logger';
 import { runFeatureChatStream } from '../../ai/shared/streamChat';
+// info 批量路径同样剥离思考完整性字段（与 SSE 出口一致，渲染侧只见 content）
+import { stripThinkIntegrityFields } from '../../ai/shared/sseIntegrityStrip';
 
 // info 桌面管理对话请求
 interface DesktopChatRequest {
@@ -111,7 +113,7 @@ async function handleBatchChat(
 
   try {
     for await (const event of agent.chat(chatParams)) {
-      events.push(event);
+      events.push(stripThinkIntegrityFields(event));
 
       if (event.type === 'done' || event.type === 'error') {
         break;
