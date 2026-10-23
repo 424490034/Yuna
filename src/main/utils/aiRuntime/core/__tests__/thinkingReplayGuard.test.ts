@@ -4,10 +4,18 @@
 import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3Prompt } from '@ai-sdk/provider';
 import {
   createThinkingReplayGuard,
+  isThinkingReplayDisabled,
   isThinkingReplayRejection,
+  markThinkingReplayDisabled,
+  resetThinkingReplayLatchesForTests,
   stripAllReasoningIntegrity,
   stripCrossModelReasoningSignatures,
 } from '../thinkingReplayGuard';
+
+// info 闩锁为模块级端点记忆：每个用例前重置，防跨用例泄漏
+beforeEach(() => {
+  resetThinkingReplayLatchesForTests();
+});
 
 /** 含签名块（带签发戳）的 assistant 消息 */
 const assistantWithSigned = (issuingModel: string): LanguageModelV3Prompt[number] =>
@@ -207,5 +215,102 @@ describe('createThinkingReplayGuard（签名类 400 透明重试）', () => {
       model,
     });
     expect(transformed.prompt[0]).toBe(params.prompt[0]);
+  });
+});
+
+describe('端点级思考回放拒绝闩锁（钉住后后续轮次预剥，恢复稳定前缀）', () => {
+  const params = {
+    prompt: [assistantWithSigned('claude-a')],
+  } as unknown as LanguageModelV3CallOptions;
+
+  const makeModel = (modelId = 'claude-a'): LanguageModelV3 =>
+    ({
+      specificationVersion: 'v3',
+      modelId,
+      provider: 'anthropic',
+      doGenerate: jest.fn(),
+      doStream: jest.fn(),
+    }) as unknown as LanguageModelV3;
+
+  const wrapStreamOnce = async (model: LanguageModelV3): Promise<unknown> => {
+    const middleware = createThinkingReplayGuard();
+    return middleware.wrapStream!({
+      doStream: () => model.doStream(params),
+      doGenerate: () => model.doGenerate(params),
+      params,
+      model,
+    });
+  };
+
+  it('签名类 400 重试钉住闩锁：后续轮次 transformParams 预剥同模型签名块', async () => {
+    const model = makeModel();
+    (model.doStream as jest.Mock)
+      .mockRejectedValueOnce({
+        statusCode: 400,
+        message: 'invalid `signature` in `thinking` block',
+      })
+      .mockResolvedValueOnce({} as never);
+    await wrapStreamOnce(model);
+    expect(isThinkingReplayDisabled(model)).toBe(true);
+    // info 钉住后同模型签发的签名块也在发送前预剥：后续轮次前缀与成功重试一致，不再重复注定失败的 400 往返
+    const middleware = createThinkingReplayGuard();
+    const transformed = await middleware.transformParams!({
+      type: 'stream',
+      params,
+      model,
+    });
+    const part = (transformed.prompt[0]!.content as unknown as Array<Record<string, unknown>>)[0]!;
+    expect(part.providerOptions).not.toHaveProperty('anthropic');
+    expect(part.text).toBe('思考原文');
+  });
+
+  it('闩锁按 provider+modelId 隔离：claude-a 钉住不影响 claude-b', async () => {
+    const modelA = makeModel('claude-a');
+    (modelA.doStream as jest.Mock)
+      .mockRejectedValueOnce({
+        statusCode: 400,
+        message: 'invalid `signature` in `thinking` block',
+      })
+      .mockResolvedValueOnce({} as never);
+    await wrapStreamOnce(modelA);
+    const modelB = makeModel('claude-b');
+    const paramsB = {
+      prompt: [assistantWithSigned('claude-b')],
+    } as unknown as LanguageModelV3CallOptions;
+    const middleware = createThinkingReplayGuard();
+    const transformed = await middleware.transformParams!({
+      type: 'stream',
+      params: paramsB,
+      model: modelB,
+    });
+    const part = (transformed.prompt[0]!.content as unknown as Array<Record<string, unknown>>)[0]!;
+    expect(part.providerOptions).toHaveProperty('anthropic');
+  });
+
+  it('剥完整性重试仍失败 → 错误透传不循环，闩锁已钉（下轮预剥）', async () => {
+    const model = makeModel();
+    const failure = {
+      statusCode: 400,
+      message: 'invalid `signature` in `thinking` block',
+    };
+    (model.doStream as jest.Mock).mockRejectedValue(failure);
+    await expect(wrapStreamOnce(model)).rejects.toBe(failure);
+    expect(model.doStream).toHaveBeenCalledTimes(2);
+    expect(isThinkingReplayDisabled(model)).toBe(true);
+  });
+
+  it('非签名类错误不钉闩锁', async () => {
+    const model = makeModel();
+    (model.doStream as jest.Mock).mockRejectedValue({ statusCode: 500, message: 'upstream exploded' });
+    await expect(wrapStreamOnce(model)).rejects.toBeTruthy();
+    expect(isThinkingReplayDisabled(model)).toBe(false);
+  });
+
+  it('resetThinkingReplayLatchesForTests 清空闩锁', () => {
+    const model = makeModel();
+    markThinkingReplayDisabled(model);
+    expect(isThinkingReplayDisabled(model)).toBe(true);
+    resetThinkingReplayLatchesForTests();
+    expect(isThinkingReplayDisabled(model)).toBe(false);
   });
 });
