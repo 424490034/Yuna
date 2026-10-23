@@ -514,7 +514,10 @@ import {
 import { computeLineDelta } from './usageStatsCore';
 import { recordAgentLineDelta } from './usageStatsService';
 // info 调试会话工具（DAP 适配器 stdio 生命周期）
-import { runDapToolAction } from '../dap/dapToolSession';
+import {
+  DEBUG_READONLY_ACTIONS,
+  runDapToolAction,
+} from '../dap/dapToolSession';
 // info 运行时观测：轮次事件、耗时 span 与用量成本归因
 import {
   beginRuntimeSpan,
@@ -3626,9 +3629,13 @@ function resolveToolGateDecision(
   if (hasMatchingAskRule(call, safety.toolPermissionRules)) {
     return { action: 'ask', reason: `用户未批准此次操作（${toolName}）。` };
   }
-  // info 调试会话会启动外部调试进程：默认要求审批（显式 allow 规则已在上面放行）
-  if (toolName === 'debug_session') {
-    return { action: 'ask', reason: '调试会话会启动外部调试进程，需要确认。' };
+  // info 调试工具：只读动作免审批，执行类动作默认要求审批（显式 allow 规则已在上面放行）
+  if (toolName === 'debug') {
+    const rawAction = (args as { action?: unknown }).action;
+    const action = typeof rawAction === 'string' ? rawAction : '';
+    return DEBUG_READONLY_ACTIONS.has(action)
+      ? { action: 'pass' }
+      : { action: 'ask', reason: '调试执行类动作会操作目标进程，需要确认。' };
   }
   // info 二级：默认闸门（run_command 三档策略 / 写类工具确认开关 / terminal 命令三档与会话创建确认）
   if (toolName === 'run_command' && args.command !== undefined) {
@@ -9609,44 +9616,167 @@ export async function buildIdeToolSet(
   const speculativeKey = interaction?.agentId
     ? ''
     : speculativeReadCoordinatorKey(threadId);
-  // info 调试会话工具：启动内置适配器并执行断点/继续/调用栈（执行前需审批）
+  // info 调试工具：完整 DAP 动作集（只读动作免审批，执行类动作走审批门）
   if (workspaceRoot) {
-    set['debug_session'] = aiTool({
+    set['debug'] = aiTool({
       description:
-        'Control a debug session through a built-in DAP adapter. ' +
-        'Actions: start (launch program), breakpoints, continue, stack, stop. ' +
-        'Requires user approval because it launches an external debugger process.',
+        'Debug a running process through a DAP adapter. ' +
+        'Execution actions (launch/attach/continue/steps/pause/evaluate/breakpoint changes/memory writes) require approval; ' +
+        'read-only actions (output/threads/stack_trace/scopes/variables/disassemble/read_memory/loaded_sources/modules/sessions) do not.',
       inputSchema: z.object({
-        action: z.enum(['start', 'breakpoints', 'continue', 'stack', 'stop']),
-        program: z
-          .string()
-          .optional()
-          .describe('Workspace-relative program path (required for start)'),
-        adapter: z
-          .enum(['debugpy', 'dlv', 'lldb-dap', 'gdb'])
-          .optional()
-          .describe('Debug adapter id; inferred from the program extension when omitted'),
-        file: z.string().optional().describe('Workspace-relative source file for breakpoints'),
-        lines: z.array(z.number().int().positive()).optional().describe('Breakpoint lines'),
-        dapThreadId: z.number().int().positive().optional().describe('DAP thread id (default 1)'),
+        action: z.enum([
+          'launch',
+          'attach',
+          'set_breakpoint',
+          'remove_breakpoint',
+          'set_instruction_breakpoint',
+          'remove_instruction_breakpoint',
+          'data_breakpoint_info',
+          'set_data_breakpoint',
+          'remove_data_breakpoint',
+          'continue',
+          'step_over',
+          'step_in',
+          'step_out',
+          'pause',
+          'evaluate',
+          'stack_trace',
+          'threads',
+          'scopes',
+          'variables',
+          'disassemble',
+          'read_memory',
+          'write_memory',
+          'modules',
+          'loaded_sources',
+          'custom_request',
+          'output',
+          'terminate',
+          'sessions',
+        ]),
+        program: z.string().optional().describe('Debug target path (workspace-relative)'),
+        args: z.array(z.string()).optional().describe('Program arguments'),
+        adapter: z.string().optional().describe('Adapter id (debugpy/dlv/lldb-dap/gdb/...)'),
+        cwd: z.string().optional().describe('Working directory (workspace-relative)'),
+        file: z.string().optional().describe('Source file'),
+        line: z.number().int().positive().optional().describe('Source line'),
+        function: z.string().optional().describe('Function name'),
+        name: z.string().optional().describe('Variable or data name'),
+        condition: z.string().optional().describe('Breakpoint condition'),
+        hit_condition: z.string().optional().describe('Breakpoint hit condition'),
+        expression: z.string().optional().describe('Expression to evaluate'),
+        context: z.string().optional().describe('Evaluate context (watch/repl/hover/variables)'),
+        frame_id: z.number().int().optional().describe('Stack frame id'),
+        scope_id: z.number().int().optional().describe('Scope variables reference'),
+        variable_ref: z.number().int().optional().describe('Variables reference'),
+        pid: z.number().int().optional().describe('Process id for attach'),
+        port: z.number().int().optional().describe('Remote attach port'),
+        host: z.string().optional().describe('Remote attach host'),
+        levels: z.number().int().positive().optional().describe('Max stack frames'),
+        memory_reference: z.string().optional().describe('Memory reference or address'),
+        instruction_reference: z.string().optional().describe('Instruction reference'),
+        count: z.number().int().positive().optional().describe('Byte count or instruction count'),
+        instruction_count: z.number().int().positive().optional().describe('Instruction count'),
+        instruction_offset: z.number().int().optional().describe('Instruction offset'),
+        resolve_symbols: z.boolean().optional().describe('Resolve symbols in disassembly'),
+        allow_partial: z.boolean().optional().describe('Allow partial disassembly'),
+        data: z.string().optional().describe('Base64 memory payload'),
+        data_id: z.string().optional().describe('Data breakpoint id'),
+        access_type: z.string().optional().describe('read | write | readWrite'),
+        command: z.string().optional().describe('Custom DAP request command'),
+        arguments: z.record(z.string(), z.unknown()).optional().describe('Custom request arguments'),
+        offset: z.number().int().optional().describe('Memory or instruction offset'),
+        start_module: z.number().int().optional().describe('Module start index'),
+        module_count: z.number().int().positive().optional().describe('Module count'),
+        timeout: z.number().positive().optional().describe('Per-request timeout (seconds)'),
       }),
       execute: async (input: {
-        action: 'start' | 'breakpoints' | 'continue' | 'stack' | 'stop';
+        action: string;
         program?: string;
-        adapter?: 'debugpy' | 'dlv' | 'lldb-dap' | 'gdb';
+        args?: string[];
+        adapter?: string;
+        cwd?: string;
         file?: string;
-        lines?: number[];
-        dapThreadId?: number;
+        line?: number;
+        function?: string;
+        name?: string;
+        condition?: string;
+        hit_condition?: string;
+        expression?: string;
+        context?: string;
+        frame_id?: number;
+        scope_id?: number;
+        variable_ref?: number;
+        pid?: number;
+        port?: number;
+        host?: string;
+        levels?: number;
+        memory_reference?: string;
+        instruction_reference?: string;
+        count?: number;
+        instruction_count?: number;
+        instruction_offset?: number;
+        resolve_symbols?: boolean;
+        allow_partial?: boolean;
+        data?: string;
+        data_id?: string;
+        access_type?: string;
+        command?: string;
+        arguments?: Record<string, unknown>;
+        offset?: number;
+        start_module?: number;
+        module_count?: number;
+        timeout?: number;
       }) =>
         runDapToolAction({
           threadId: threadId ?? '',
           workspaceRoot,
           action: input.action,
           ...(input.program ? { program: input.program } : {}),
+          ...(input.args ? { args: input.args } : {}),
           ...(input.adapter ? { adapter: input.adapter } : {}),
+          ...(input.cwd ? { cwd: input.cwd } : {}),
           ...(input.file ? { file: input.file } : {}),
-          ...(input.lines ? { lines: input.lines } : {}),
-          ...(input.dapThreadId ? { dapThreadId: input.dapThreadId } : {}),
+          ...(input.line ? { line: input.line } : {}),
+          ...(input.function ? { functionName: input.function } : {}),
+          ...(input.name ? { name: input.name } : {}),
+          ...(input.condition ? { condition: input.condition } : {}),
+          ...(input.hit_condition ? { hitCondition: input.hit_condition } : {}),
+          ...(input.expression ? { expression: input.expression } : {}),
+          ...(input.context ? { context: input.context } : {}),
+          ...(input.frame_id !== undefined ? { frameId: input.frame_id } : {}),
+          ...(input.scope_id !== undefined ? { scopeId: input.scope_id } : {}),
+          ...(input.variable_ref !== undefined ? { variableRef: input.variable_ref } : {}),
+          ...(input.pid !== undefined ? { pid: input.pid } : {}),
+          ...(input.port !== undefined ? { port: input.port } : {}),
+          ...(input.host ? { host: input.host } : {}),
+          ...(input.levels !== undefined ? { levels: input.levels } : {}),
+          ...(input.memory_reference ? { memoryReference: input.memory_reference } : {}),
+          ...(input.instruction_reference
+            ? { instructionReference: input.instruction_reference }
+            : {}),
+          ...(input.count !== undefined ? { count: input.count } : {}),
+          ...(input.instruction_count !== undefined
+            ? { instructionCount: input.instruction_count }
+            : {}),
+          ...(input.instruction_offset !== undefined
+            ? { instructionOffset: input.instruction_offset }
+            : {}),
+          ...(input.resolve_symbols !== undefined
+            ? { resolveSymbols: input.resolve_symbols }
+            : {}),
+          ...(input.allow_partial !== undefined
+            ? { allowPartial: input.allow_partial }
+            : {}),
+          ...(input.data ? { data: input.data } : {}),
+          ...(input.data_id ? { dataId: input.data_id } : {}),
+          ...(input.access_type ? { accessType: input.access_type } : {}),
+          ...(input.command ? { command: input.command } : {}),
+          ...(input.arguments ? { arguments: input.arguments } : {}),
+          ...(input.offset !== undefined ? { offset: input.offset } : {}),
+          ...(input.start_module !== undefined ? { startModule: input.start_module } : {}),
+          ...(input.module_count !== undefined ? { moduleCount: input.module_count } : {}),
+          ...(input.timeout !== undefined ? { timeoutSec: input.timeout } : {}),
         }),
     });
   }

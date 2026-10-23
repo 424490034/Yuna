@@ -1,0 +1,888 @@
+/**
+ * DAP 会话管理
+ *
+ * 口径：
+ * - 每线程一个活跃调试会话，支持多会话并存查询；
+ * - 启动/附加均完成 initialize → 配置 → configurationDone 全流程；
+ * - 继续/步进等待 stopped 事件，超时返回 running 状态而不阻塞；
+ * - 反向 runInTerminal 直接拉起终端命令并返回进程号。
+ */
+
+import { spawn } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { startDapSession, type DapHostSession, type DapRequestOptions } from './dapHost';
+import {
+  findDapAdapter,
+  inferDapAdapter,
+  listAvailableDapAdapters,
+  resolveExecutable,
+  type DapAdapterDefinition,
+} from './dapAdapters';
+
+/** 会话状态 */
+export type DapState = 'launching' | 'configuring' | 'stopped' | 'running' | 'terminated';
+
+/** 会话摘要 */
+export interface DapSessionSummary {
+  /** 会话 id */
+  id: string;
+  /** 所属线程 */
+  threadId: string;
+  /** 适配器 id */
+  adapter: string;
+  /** 目标程序 */
+  program: string;
+  /** 状态 */
+  state: DapState;
+  /** 适配器能力 */
+  capabilities: Record<string, unknown>;
+  /** 停止原因 */
+  stopReason?: string;
+  /** 停止线程 */
+  dapThreadId?: number;
+  /** 停止帧 */
+  frameId?: number;
+  /** 指令指针 */
+  instructionPointerReference?: string;
+  /** 启动时间 */
+  startedAt: number;
+}
+
+/** 继续/步进结论 */
+export interface DapContinueOutcome {
+  /** 状态 */
+  state: DapState;
+  /** 是否超时（仍在运行） */
+  timedOut: boolean;
+  /** 停止原因 */
+  stopReason?: string;
+  /** 停止线程 */
+  dapThreadId?: number;
+  /** 停止帧 */
+  frameId?: number;
+}
+
+/** 断点输入 */
+export interface DapSourceBreakpointInput {
+  /** 源文件 */
+  file: string;
+  /** 行号 */
+  line: number;
+  /** 条件 */
+  condition?: string;
+  /** 命中条件 */
+  hitCondition?: string;
+}
+
+/** 启动输入 */
+export interface DapLaunchInput {
+  /** 所属线程 */
+  threadId: string;
+  /** 程序路径 */
+  program: string;
+  /** 程序参数 */
+  args?: readonly string[];
+  /** 工作目录 */
+  cwd: string;
+  /** 适配器 id */
+  adapter?: string;
+  /** 启动附加参数 */
+  launchArgs?: Record<string, unknown>;
+  /** 初始断点 */
+  breakpoints?: readonly DapSourceBreakpointInput[];
+  /** 函数断点 */
+  functionBreakpoints?: readonly string[];
+  /** 请求超时（毫秒） */
+  timeoutMs?: number;
+  /** 中止信号 */
+  signal?: AbortSignal;
+  /** 自定义适配器命令（覆盖内置登记表） */
+  customAdapter?: {
+    /** 可执行命令 */
+    command: string;
+    /** 固定参数 */
+    args?: readonly string[];
+    /** 传输模式 */
+    transport?: 'stdio' | 'socket';
+  };
+}
+
+/** 附加输入 */
+export interface DapAttachInput {
+  /** 所属线程 */
+  threadId: string;
+  /** 适配器 id */
+  adapter: string;
+  /** 工作目录 */
+  cwd: string;
+  /** 主机 */
+  host?: string;
+  /** 端口 */
+  port?: number;
+  /** 进程号 */
+  pid?: number;
+  /** 附加附加参数 */
+  attachArgs?: Record<string, unknown>;
+  /** 请求超时 */
+  timeoutMs?: number;
+  /** 中止信号 */
+  signal?: AbortSignal;
+}
+
+/** 托管会话 */
+interface ManagedSession {
+  /** 摘要 */
+  summary: DapSessionSummary;
+  /** 宿主 */
+  host: DapHostSession;
+  /** 工作目录 */
+  cwd: string;
+  /** 源断点（绝对路径 → 行断点） */
+  sourceBreakpoints: Map<string, DapSourceBreakpointInput[]>;
+  /** 函数断点 */
+  functionBreakpoints: Map<string, { condition?: string }>;
+  /** 指令断点 */
+  instructionBreakpoints: Map<string, { reference: string; offset: number; condition?: string }>;
+  /** 数据断点 */
+  dataBreakpoints: Map<string, { dataId: string; accessType: string; condition?: string }>;
+}
+
+/** 默认启动等待停止时长（毫秒） */
+const DEFAULT_STOP_WAIT_MS = 3000;
+
+/** 会话管理器 */
+export class DapSessionManager {
+  /** 线程 → 会话 */
+  private readonly sessions = new Map<string, ManagedSession>();
+  /** 活跃线程 */
+  private activeThreadId: string | undefined;
+
+  /** 读取活跃会话 */
+  getActiveSession(threadId?: string): DapSessionSummary | null {
+    const managed = this.resolveSession(threadId);
+    return managed ? { ...managed.summary } : null;
+  }
+
+  /** 列出全部会话 */
+  listSessions(): DapSessionSummary[] {
+    return [...this.sessions.values()].map((managed) => ({ ...managed.summary }));
+  }
+
+  /** 读取能力 */
+  getCapabilities(threadId?: string): Record<string, unknown> | null {
+    return this.resolveSession(threadId)?.summary.capabilities ?? null;
+  }
+
+  /** 启动调试 */
+  async launch(input: DapLaunchInput): Promise<DapSessionSummary> {
+    const adapter = input.customAdapter
+      ? {
+          id: 'custom',
+          command: input.customAdapter.command,
+          args: input.customAdapter.args ?? [],
+          fileTypes: [],
+          rootMarkers: [],
+          ...(input.customAdapter.transport
+            ? { transport: input.customAdapter.transport }
+            : {}),
+        }
+      : this.resolveAdapter(input.adapter, input.program);
+    const programPath = await this.validateProgram(input.program, input.cwd, adapter);
+    const commandPath = resolveExecutable(adapter.command);
+    if (!commandPath) {
+      throw new Error(`调试适配器不可用：${adapter.command}（请先安装 ${adapter.id}）`);
+    }
+    this.disposeThread(input.threadId);
+    const host = await startDapSession({
+      command: commandPath,
+      args: adapter.args,
+      program: programPath,
+      cwd: input.cwd,
+      autoHandshake: false,
+      ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
+      ...(adapter.transport ? { transport: adapter.transport } : {}),
+    });
+    const summary: DapSessionSummary = {
+      id: `${input.threadId}-${Date.now()}`,
+      threadId: input.threadId,
+      adapter: adapter.id,
+      program: programPath,
+      state: 'launching',
+      capabilities: {},
+      startedAt: Date.now(),
+    };
+    this.sessions.set(input.threadId, this.createManaged(summary, host, input.cwd));
+    this.activeThreadId = input.threadId;
+    this.installReverseHandlers(host, input.threadId);
+    try {
+      summary.state = 'configuring';
+      const init = await host.request(
+        'initialize',
+        {
+          clientID: 'yuna-ide',
+          adapterID: 'yuna-dap',
+          linesStartAt1: true,
+          columnsStartAt1: true,
+          pathFormat: 'path',
+          supportsRunInTerminalRequest: true,
+        },
+        { ...(input.signal ? { signal: input.signal } : {}) },
+      );
+      summary.capabilities = init.body ?? {};
+      for (const breakpoint of input.breakpoints ?? []) {
+        await this.setBreakpoint(
+          breakpoint.file,
+          breakpoint.line,
+          breakpoint.condition,
+          breakpoint.hitCondition,
+          input.threadId,
+        );
+      }
+      if (input.functionBreakpoints && input.functionBreakpoints.length > 0) {
+        await host.request('setFunctionBreakpoints', {
+          breakpoints: input.functionBreakpoints.map((name) => ({ name })),
+        });
+      }
+      await host.request('launch', {
+        ...(adapter.launchDefaults ?? {}),
+        ...(input.launchArgs ?? {}),
+        program: programPath,
+        cwd: input.cwd,
+        args: [...(input.args ?? [])],
+      });
+      await host.waitForEvent('initialized', 2000);
+      await host.request('configurationDone');
+      return await this.awaitStop(input.threadId, DEFAULT_STOP_WAIT_MS);
+    } catch (error) {
+      this.disposeThread(input.threadId);
+      throw error;
+    }
+  }
+
+  /** 附加调试 */
+  async attach(input: DapAttachInput): Promise<DapSessionSummary> {
+    const adapter = findDapAdapter(input.adapter);
+    if (!adapter) {
+      throw new Error(`未知调试适配器：${input.adapter}`);
+    }
+    const commandPath = listAvailableDapAdapters().find(
+      (entry) => entry.adapter.id === adapter.id,
+    )?.commandPath;
+    if (!commandPath) {
+      throw new Error(`调试适配器不可用：${adapter.command}（请先安装 ${adapter.id}）`);
+    }
+    this.disposeThread(input.threadId);
+    const host = await startDapSession({
+      command: commandPath,
+      args: adapter.args,
+      program: '',
+      cwd: input.cwd,
+      autoHandshake: false,
+      ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
+      ...(adapter.transport ? { transport: adapter.transport } : {}),
+    });
+    const summary: DapSessionSummary = {
+      id: `${input.threadId}-${Date.now()}`,
+      threadId: input.threadId,
+      adapter: adapter.id,
+      program: `${input.host ?? '127.0.0.1'}:${input.port ?? input.pid ?? 0}`,
+      state: 'launching',
+      capabilities: {},
+      startedAt: Date.now(),
+    };
+    this.sessions.set(input.threadId, this.createManaged(summary, host, input.cwd));
+    this.activeThreadId = input.threadId;
+    this.installReverseHandlers(host, input.threadId);
+    try {
+      summary.state = 'configuring';
+      const init = await host.request('initialize', {
+        clientID: 'yuna-ide',
+        adapterID: 'yuna-dap',
+        linesStartAt1: true,
+        columnsStartAt1: true,
+        pathFormat: 'path',
+        supportsRunInTerminalRequest: true,
+      });
+      summary.capabilities = init.body ?? {};
+      await host.request('attach', {
+        ...(adapter.launchDefaults ?? {}),
+        ...(input.attachArgs ?? {}),
+        ...(input.host ? { host: input.host } : {}),
+        ...(input.port ? { port: input.port } : {}),
+        ...(input.pid ? { pid: input.pid } : {}),
+      });
+      await host.waitForEvent('initialized', 1000);
+      await host.request('configurationDone');
+      return await this.awaitStop(input.threadId, DEFAULT_STOP_WAIT_MS);
+    } catch (error) {
+      this.disposeThread(input.threadId);
+      throw error;
+    }
+  }
+
+  /** 设置源断点（同文件同位置覆盖，保留其它行） */
+  async setBreakpoint(
+    file: string,
+    line: number,
+    condition?: string,
+    hitCondition?: string,
+    threadId?: string,
+  ): Promise<Record<string, unknown> | undefined> {
+    const managed = this.requireSession(threadId);
+    const absolute = path.resolve(managed.cwd, file);
+    const current = (managed.sourceBreakpoints.get(absolute) ?? []).filter(
+      (entry) => entry.line !== line,
+    );
+    current.push({
+      file: absolute,
+      line,
+      ...(condition ? { condition } : {}),
+      ...(hitCondition ? { hitCondition } : {}),
+    });
+    current.sort((left, right) => left.line - right.line);
+    const response = await this.syncSourceBreakpoints(managed, absolute, current);
+    return response;
+  }
+
+  /** 移除源断点（保留其它行） */
+  async removeBreakpoint(file: string, line: number, threadId?: string): Promise<void> {
+    const managed = this.requireSession(threadId);
+    const absolute = path.resolve(managed.cwd, file);
+    const current = (managed.sourceBreakpoints.get(absolute) ?? []).filter(
+      (entry) => entry.line !== line,
+    );
+    await this.syncSourceBreakpoints(managed, absolute, current);
+  }
+
+  /** 设置函数断点（同名覆盖） */
+  async setFunctionBreakpoint(name: string, condition?: string, threadId?: string) {
+    const managed = this.requireSession(threadId);
+    managed.functionBreakpoints.set(name, { ...(condition ? { condition } : {}) });
+    return this.syncFunctionBreakpoints(managed);
+  }
+
+  /** 移除函数断点（保留其它函数） */
+  async removeFunctionBreakpoint(name: string, threadId?: string) {
+    const managed = this.requireSession(threadId);
+    managed.functionBreakpoints.delete(name);
+    return this.syncFunctionBreakpoints(managed);
+  }
+
+  /** 设置指令断点（同引用同偏移覆盖） */
+  async setInstructionBreakpoint(reference: string, offset = 0, condition?: string, threadId?: string) {
+    const managed = this.requireSession(threadId);
+    const key = `${reference}\u0000${offset}`;
+    managed.instructionBreakpoints.set(key, {
+      reference,
+      offset,
+      ...(condition ? { condition } : {}),
+    });
+    return this.syncInstructionBreakpoints(managed);
+  }
+
+  /** 移除指令断点（同引用同偏移） */
+  async removeInstructionBreakpoint(reference: string, offset = 0, threadId?: string) {
+    const managed = this.requireSession(threadId);
+    managed.instructionBreakpoints.delete(`${reference}\u0000${offset}`);
+    return this.syncInstructionBreakpoints(managed);
+  }
+
+  /** 数据断点信息 */
+  async dataBreakpointInfo(name: string, frameId?: number, threadId?: string) {
+    const managed = this.requireSession(threadId);
+    const response = await managed.host.request('dataBreakpointInfo', {
+      name,
+      ...(frameId !== undefined ? { frameId } : {}),
+    });
+    return response.body;
+  }
+
+  /** 设置数据断点（同 dataId 覆盖） */
+  async setDataBreakpoint(dataId: string, accessType: string, condition?: string, threadId?: string) {
+    const managed = this.requireSession(threadId);
+    managed.dataBreakpoints.set(dataId, {
+      dataId,
+      accessType,
+      ...(condition ? { condition } : {}),
+    });
+    return this.syncDataBreakpoints(managed);
+  }
+
+  /** 移除数据断点（同 dataId） */
+  async removeDataBreakpoint(dataId: string, threadId?: string) {
+    const managed = this.requireSession(threadId);
+    managed.dataBreakpoints.delete(dataId);
+    return this.syncDataBreakpoints(managed);
+  }
+
+  /** 同步源断点并记录 */
+  private async syncSourceBreakpoints(
+    managed: ManagedSession,
+    absolute: string,
+    current: readonly DapSourceBreakpointInput[],
+  ): Promise<Record<string, unknown> | undefined> {
+    const response = await managed.host.request('setBreakpoints', {
+      source: { path: absolute, name: path.basename(absolute) },
+      breakpoints: current.map((entry) => ({
+        line: entry.line,
+        ...(entry.condition ? { condition: entry.condition } : {}),
+        ...(entry.hitCondition ? { hitCondition: entry.hitCondition } : {}),
+      })),
+    });
+    if (current.length === 0) {
+      managed.sourceBreakpoints.delete(absolute);
+    } else {
+      managed.sourceBreakpoints.set(absolute, [...current]);
+    }
+    return response.body;
+  }
+
+  /** 同步函数断点 */
+  private async syncFunctionBreakpoints(managed: ManagedSession) {
+    this.requireCapability(managed, 'supportsFunctionBreakpoints', '函数断点');
+    const current = [...managed.functionBreakpoints.entries()].sort(([left], [right]) =>
+      left.localeCompare(right),
+    );
+    const response = await managed.host.request('setFunctionBreakpoints', {
+      breakpoints: current.map(([name, value]) => ({
+        name,
+        ...(value.condition ? { condition: value.condition } : {}),
+      })),
+    });
+    return response.body;
+  }
+
+  /** 同步指令断点 */
+  private async syncInstructionBreakpoints(managed: ManagedSession) {
+    this.requireCapability(managed, 'supportsInstructionBreakpoints', '指令断点');
+    const current = [...managed.instructionBreakpoints.values()].sort((left, right) =>
+      left.reference.localeCompare(right.reference) || left.offset - right.offset,
+    );
+    const response = await managed.host.request('setInstructionBreakpoints', {
+      breakpoints: current.map((entry) => ({
+        instructionReference: entry.reference,
+        offset: entry.offset,
+        ...(entry.condition ? { condition: entry.condition } : {}),
+      })),
+    });
+    return response.body;
+  }
+
+  /** 同步数据断点 */
+  private async syncDataBreakpoints(managed: ManagedSession) {
+    this.requireCapability(managed, 'supportsDataBreakpoints', '数据断点');
+    const current = [...managed.dataBreakpoints.values()];
+    const response = await managed.host.request('setDataBreakpoints', {
+      breakpoints: current.map((entry) => ({
+        dataId: entry.dataId,
+        accessType: entry.accessType,
+        ...(entry.condition ? { condition: entry.condition } : {}),
+      })),
+    });
+    return response.body;
+  }
+
+  /** 反汇编 */
+  async disassemble(
+    memoryReference: string,
+    offset = 0,
+    count = 40,
+    threadId?: string,
+    options?: { resolveSymbols?: boolean; allowPartial?: boolean },
+  ) {
+    const managed = this.requireSession(threadId);
+    this.requireCapability(managed, 'supportsDisassembleRequest', '反汇编');
+    const response = await managed.host.request('disassemble', {
+      memoryReference,
+      offset,
+      instructionCount: count,
+      ...(options?.resolveSymbols !== undefined
+        ? { resolveSymbols: options.resolveSymbols }
+        : {}),
+      ...(options?.allowPartial !== undefined ? { allowPartial: options.allowPartial } : {}),
+    });
+    return response.body;
+  }
+
+  /** 读内存（返回 base64） */
+  async readMemory(memoryReference: string, count = 64, threadId?: string) {
+    const managed = this.requireSession(threadId);
+    this.requireCapability(managed, 'supportsReadMemoryRequest', '读取内存');
+    const response = await managed.host.request('readMemory', { memoryReference, count });
+    return response.body;
+  }
+
+  /** 写内存（base64 载荷） */
+  async writeMemory(
+    memoryReference: string,
+    data: string,
+    offset = 0,
+    threadId?: string,
+  ) {
+    const managed = this.requireSession(threadId);
+    this.requireCapability(managed, 'supportsWriteMemoryRequest', '写入内存');
+    const response = await managed.host.request('writeMemory', {
+      memoryReference,
+      data,
+      offset,
+    });
+    return response.body;
+  }
+
+  /** 模块列表 */
+  async modules(startModule = 0, moduleCount = 100, threadId?: string) {
+    const managed = this.requireSession(threadId);
+    this.requireCapability(managed, 'supportsModulesRequest', '模块列表');
+    const response = await managed.host.request('modules', { startModule, moduleCount });
+    return response.body;
+  }
+
+  /** 已加载源文件 */
+  async loadedSources(threadId?: string) {
+    const managed = this.requireSession(threadId);
+    this.requireCapability(managed, 'supportsLoadedSourcesRequest', '已加载源文件');
+    const response = await managed.host.request('loadedSources');
+    return response.body;
+  }
+
+  /** 自定义请求 */
+  async customRequest(command: string, args?: Record<string, unknown>, threadId?: string) {
+    const managed = this.requireSession(threadId);
+    const response = await managed.host.request(command, args);
+    return response.body;
+  }
+
+  /** 继续执行 */
+  continue(threadId?: string, timeoutMs = 30_000): Promise<DapContinueOutcome> {
+    return this.runAndAwaitStop('continue', threadId, timeoutMs);
+  }
+
+  /** 暂停 */
+  async pause(threadId?: string): Promise<DapSessionSummary> {
+    const managed = this.requireSession(threadId);
+    const dapThreadId = managed.summary.dapThreadId ?? 1;
+    // info 先注册停止等待，再发请求（适配器可能在响应同一帧后就发 stopped）
+    const stopped = managed.host.waitForEvent('stopped', DEFAULT_STOP_WAIT_MS);
+    await managed.host.request('pause', { threadId: dapThreadId });
+    const event = await stopped;
+    if (event) {
+      this.applyStopEvent(managed, event);
+    } else {
+      managed.summary.state = 'running';
+    }
+    return { ...managed.summary };
+  }
+
+  /** 单步跳过 */
+  stepOver(threadId?: string, timeoutMs = 30_000): Promise<DapContinueOutcome> {
+    return this.runAndAwaitStop('next', threadId, timeoutMs);
+  }
+
+  /** 单步进入 */
+  stepIn(threadId?: string, timeoutMs = 30_000): Promise<DapContinueOutcome> {
+    return this.runAndAwaitStop('stepIn', threadId, timeoutMs);
+  }
+
+  /** 单步跳出 */
+  stepOut(threadId?: string, timeoutMs = 30_000): Promise<DapContinueOutcome> {
+    return this.runAndAwaitStop('stepOut', threadId, timeoutMs);
+  }
+
+  /** 线程列表 */
+  async threads(threadId?: string) {
+    const managed = this.requireSession(threadId);
+    const response = await managed.host.request('threads');
+    return response.body;
+  }
+
+  /** 调用栈 */
+  async stackTrace(
+    dapThreadId = 1,
+    startFrame = 0,
+    levels = 20,
+    threadId?: string,
+  ) {
+    const managed = this.requireSession(threadId);
+    const response = await managed.host.request('stackTrace', {
+      threadId: dapThreadId,
+      startFrame,
+      levels,
+    });
+    return response.body;
+  }
+
+  /** 作用域 */
+  async scopes(frameId: number, threadId?: string) {
+    const managed = this.requireSession(threadId);
+    const response = await managed.host.request('scopes', { frameId });
+    return response.body;
+  }
+
+  /** 变量 */
+  async variables(variableReference: number, threadId?: string) {
+    const managed = this.requireSession(threadId);
+    const response = await managed.host.request('variables', { variablesReference: variableReference });
+    return response.body;
+  }
+
+  /** 求值 */
+  async evaluate(
+    expression: string,
+    frameId?: number,
+    context = 'repl',
+    threadId?: string,
+  ) {
+    const managed = this.requireSession(threadId);
+    const response = await managed.host.request('evaluate', {
+      expression,
+      context,
+      ...(frameId !== undefined ? { frameId } : {}),
+    });
+    return response.body;
+  }
+
+  /** 适配器输出 */
+  getOutput(threadId?: string): { text: string; truncated: boolean } {
+    return this.resolveSession(threadId)?.host.output() ?? { text: '', truncated: false };
+  }
+
+  /** 终止会话 */
+  async terminate(threadId?: string): Promise<void> {
+    const managed = this.resolveSession(threadId);
+    if (!managed) {
+      return;
+    }
+    try {
+      await managed.host.request('terminate', {}, { timeoutMs: 5000 });
+    } catch {
+      // info 适配器可能已退出
+    }
+    try {
+      await managed.host.request('disconnect', { terminateDebuggee: true }, { timeoutMs: 3000 });
+    } catch {
+      // info 忽略断开失败
+    }
+    this.disposeThread(managed.summary.threadId);
+  }
+
+  /** 终止全部会话 */
+  async terminateAll(): Promise<void> {
+    for (const threadId of [...this.sessions.keys()]) {
+      await this.terminate(threadId);
+    }
+  }
+
+  /** 清理线程会话 */
+  disposeThread(threadId: string): void {
+    const managed = this.sessions.get(threadId);
+    if (!managed) {
+      return;
+    }
+    managed.summary.state = 'terminated';
+    managed.host.dispose();
+    this.sessions.delete(threadId);
+    if (this.activeThreadId === threadId) {
+      this.activeThreadId = [...this.sessions.keys()][0];
+    }
+  }
+
+  /** 校验适配器能力 */
+  private requireCapability(
+    managed: ManagedSession,
+    capability: string,
+    label: string,
+  ): void {
+    if (managed.summary.capabilities[capability] === true) {
+      return;
+    }
+    throw new Error(`当前适配器不支持${label}（${capability}）`);
+  }
+
+  /** 创建托管会话记录 */
+  private createManaged(
+    summary: DapSessionSummary,
+    host: DapHostSession,
+    cwd: string,
+  ): ManagedSession {
+    return {
+      summary,
+      host,
+      cwd,
+      sourceBreakpoints: new Map(),
+      functionBreakpoints: new Map(),
+      instructionBreakpoints: new Map(),
+      dataBreakpoints: new Map(),
+    };
+  }
+
+  /** 安装反向请求处理器 */
+  private installReverseHandlers(host: DapHostSession, threadId: string): void {
+    host.onReverseRequest('runInTerminal', (args) => {
+      const command = typeof args?.args === 'object' && Array.isArray(args.args) ? args.args : [];
+      const [executable, ...rest] = command.map(String);
+      if (!executable) {
+        throw new Error('runInTerminal 缺少可执行命令');
+      }
+      const env = {
+        ...process.env,
+        ...(typeof args?.env === 'object' && args.env
+          ? (args.env as Record<string, string>)
+          : {}),
+      };
+      const cwd = typeof args?.cwd === 'string' ? args.cwd : undefined;
+      const shell = args?.argsCanBeInterpretedByShell === true;
+      const child = spawn(
+        shell ? [executable, ...rest].join(' ') : executable,
+        shell ? [] : rest,
+        {
+          ...(cwd ? { cwd } : {}),
+          env,
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+          ...(shell ? { shell: true } : {}),
+        },
+      );
+      child.unref();
+      return { processId: child.pid ?? 0 };
+    });
+    host.onReverseRequest('startDebugging', async (args) => {
+      const configuration =
+        typeof args?.configuration === 'object' && args.configuration
+          ? (args.configuration as Record<string, unknown>)
+          : {};
+      const program =
+        typeof configuration.program === 'string' ? configuration.program : '';
+      if (!program) {
+        throw new Error('startDebugging 缺少 program');
+      }
+      const parent = this.sessions.get(threadId);
+      const adapterId = parent?.summary.adapter;
+      if (!adapterId || adapterId === 'custom') {
+        throw new Error('当前会话不支持创建子调试会话');
+      }
+      await this.launch({
+        threadId: `${threadId}#child-${Date.now()}`,
+        program,
+        cwd:
+          typeof configuration.cwd === 'string' ? configuration.cwd : parent.cwd,
+        adapter: adapterId,
+        launchArgs: configuration,
+      });
+    });
+    // info 记录线程映射，便于排障
+    void threadId;
+  }
+
+  /** 发送继续/步进并等待停止 */
+  private async runAndAwaitStop(
+    command: string,
+    threadId: string | undefined,
+    timeoutMs: number,
+  ): Promise<DapContinueOutcome> {
+    const managed = this.requireSession(threadId);
+    const dapThreadId = managed.summary.dapThreadId ?? 1;
+    const requestOptions: DapRequestOptions = { timeoutMs };
+    managed.summary.state = 'running';
+    const stopped = managed.host.waitForEvent('stopped', timeoutMs);
+    await managed.host.request(
+      command,
+      command === 'pause' ? { threadId: dapThreadId } : { threadId: dapThreadId },
+      requestOptions,
+    );
+    const event = await stopped;
+    if (!event) {
+      return { state: 'running', timedOut: true };
+    }
+    this.applyStopEvent(managed, event);
+    return {
+      state: managed.summary.state,
+      timedOut: false,
+      ...(managed.summary.stopReason ? { stopReason: managed.summary.stopReason } : {}),
+      ...(managed.summary.dapThreadId !== undefined
+        ? { dapThreadId: managed.summary.dapThreadId }
+        : {}),
+      ...(managed.summary.frameId !== undefined ? { frameId: managed.summary.frameId } : {}),
+    };
+  }
+
+  /** 等待停止事件并更新摘要 */
+  private async awaitStop(threadId: string, timeoutMs: number): Promise<DapSessionSummary> {
+    const managed = this.requireSession(threadId);
+    const event = await managed.host.waitForEvent('stopped', timeoutMs);
+    if (event) {
+      this.applyStopEvent(managed, event);
+    } else {
+      managed.summary.state = 'running';
+    }
+    return { ...managed.summary };
+  }
+
+  /** 写入停止事件信息 */
+  private applyStopEvent(managed: ManagedSession, event: { body?: Record<string, unknown> }): void {
+    const body = event.body ?? {};
+    managed.summary.state = 'stopped';
+    managed.summary.stopReason =
+      typeof body.reason === 'string' ? body.reason : 'unknown';
+    managed.summary.dapThreadId =
+      typeof body.threadId === 'number' ? body.threadId : managed.summary.dapThreadId;
+    const frames = body.stackFrames;
+    if (Array.isArray(frames) && frames[0] && typeof frames[0] === 'object') {
+      const frame = frames[0] as Record<string, unknown>;
+      managed.summary.frameId = typeof frame.id === 'number' ? frame.id : undefined;
+      managed.summary.instructionPointerReference =
+        typeof frame.instructionPointerReference === 'string'
+          ? frame.instructionPointerReference
+          : undefined;
+    }
+  }
+
+  /** 解析适配器 */
+  private resolveAdapter(adapterId: string | undefined, program: string): DapAdapterDefinition {
+    const adapter = adapterId ? findDapAdapter(adapterId) : inferDapAdapter(program);
+    if (!adapter) {
+      throw new Error(
+        `无法推断调试适配器，请显式指定（${listAvailableDapAdapters()
+          .map((entry) => entry.adapter.id)
+          .join(' / ')}）`,
+      );
+    }
+    return adapter;
+  }
+
+  /** 校验程序路径 */
+  private async validateProgram(
+    program: string,
+    cwd: string,
+    adapter: DapAdapterDefinition,
+  ): Promise<string> {
+    const absolute = path.isAbsolute(program) ? path.normalize(program) : path.resolve(cwd, program);
+    const stat = await fs.stat(absolute).catch(() => null);
+    if (!stat) {
+      throw new Error(`调试目标不存在：${program}`);
+    }
+    if (stat.isDirectory() && adapter.acceptsDirectoryProgram !== true) {
+      throw new Error(`调试目标是目录：${program}（该适配器不支持目录）`);
+    }
+    return absolute;
+  }
+
+  /** 读取会话（无则抛错） */
+  private requireSession(threadId?: string): ManagedSession {
+    const managed = this.resolveSession(threadId);
+    if (!managed) {
+      throw new Error('当前线程没有调试会话，请先 launch 或 attach');
+    }
+    return managed;
+  }
+
+  /** 解析会话 */
+  private resolveSession(threadId?: string): ManagedSession | undefined {
+    const key = threadId ?? this.activeThreadId;
+    return key ? this.sessions.get(key) : undefined;
+  }
+}
+
+/** 进程级会话管理器 */
+export const dapSessionManager = new DapSessionManager();

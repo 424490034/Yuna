@@ -1,16 +1,28 @@
 /**
- * 调试会话工具动作
+ * 调试工具动作（完整 DAP 动作集）
  *
  * 口径：
- * - 每个会话线程最多一个调试会话；
- * - 动作：start / breakpoints / continue / stack / stop；
- * - 程序路径限制在工作区内，适配器来自内置登记表。
+ * - 动作与参考运行时保持一致：启动/附加、断点族、执行控制、状态读取、内存与自定义请求；
+ * - 只读动作不触发审批，执行类动作由上层审批门拦截；
+ * - 结果统一格式化为可读文本，超长截断。
  */
 
-import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { startDapSession, type DapHostSession } from './dapHost';
-import { findDapAdapter, inferDapAdapter, listDapAdapters } from './dapAdapters';
+import { dapSessionManager } from './dapSessionManager';
+
+/** 只读动作（不修改进程状态、不执行程序） */
+export const DEBUG_READONLY_ACTIONS: ReadonlySet<string> = new Set([
+  'output',
+  'threads',
+  'stack_trace',
+  'scopes',
+  'variables',
+  'disassemble',
+  'read_memory',
+  'loaded_sources',
+  'modules',
+  'sessions',
+]);
 
 /** 动作输入 */
 export interface DapToolActionInput {
@@ -19,31 +31,87 @@ export interface DapToolActionInput {
   /** 工作区根 */
   workspaceRoot: string;
   /** 动作 */
-  action: 'start' | 'breakpoints' | 'continue' | 'stack' | 'stop';
-  /** 程序路径（start） */
-  program?: string;
-  /** 适配器标识（start，可选） */
-  adapter?: string;
-  /** 源文件路径（breakpoints） */
-  file?: string;
-  /** 断点行号（breakpoints） */
-  lines?: readonly number[];
-  /** 调试线程号（continue / stack） */
-  dapThreadId?: number;
-}
-
-/** 活跃调试会话 */
-interface ActiveDapSession {
-  /** 会话 */
-  session: DapHostSession;
-  /** 适配器标识 */
-  adapter: string;
+  action: string;
   /** 程序路径 */
-  program: string;
+  program?: string;
+  /** 程序参数 */
+  args?: string[];
+  /** 适配器 */
+  adapter?: string;
+  /** 工作目录 */
+  cwd?: string;
+  /** 源文件 */
+  file?: string;
+  /** 行号 */
+  line?: number;
+  /** 函数名 */
+  functionName?: string;
+  /** 变量名 / 数据名 */
+  name?: string;
+  /** 条件 */
+  condition?: string;
+  /** 命中条件 */
+  hitCondition?: string;
+  /** 表达式 */
+  expression?: string;
+  /** 求值上下文 */
+  context?: string;
+  /** 帧 id */
+  frameId?: number;
+  /** 作用域引用 */
+  scopeId?: number;
+  /** 变量引用 */
+  variableRef?: number;
+  /** attach 进程号 */
+  pid?: number;
+  /** attach 端口 */
+  port?: number;
+  /** attach 主机 */
+  host?: string;
+  /** 栈帧上限 */
+  levels?: number;
+  /** 内存引用 */
+  memoryReference?: string;
+  /** 指令引用 */
+  instructionReference?: string;
+  /** 读取字节数 */
+  count?: number;
+  /** base64 写入载荷 */
+  data?: string;
+  /** 数据断点 id */
+  dataId?: string;
+  /** 访问类型 */
+  accessType?: string;
+  /** 自定义命令 */
+  command?: string;
+  /** 自定义参数 */
+  arguments?: Record<string, unknown>;
+  /** 偏移 */
+  offset?: number;
+  /** 指令条数 */
+  instructionCount?: number;
+  /** 指令偏移 */
+  instructionOffset?: number;
+  /** 解析符号 */
+  resolveSymbols?: boolean;
+  /** 允许部分结果 */
+  allowPartial?: boolean;
+  /** 模块起点 */
+  startModule?: number;
+  /** 模块数量 */
+  moduleCount?: number;
+  /** 等待超时（秒） */
+  timeoutSec?: number;
 }
 
-/** 线程 → 调试会话 */
-const sessionsByThread = new Map<string, ActiveDapSession>();
+/** 结果截断上限 */
+const RESULT_MAX_CHARS = 12_000;
+
+/** 格式化结果 */
+function format(value: unknown): string {
+  const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+  return text.length > RESULT_MAX_CHARS ? `${text.slice(0, RESULT_MAX_CHARS)}\n…（已截断）` : text;
+}
 
 /** 解析工作区内路径 */
 function resolveInsideWorkspace(workspaceRoot: string, input: string): string {
@@ -53,114 +121,293 @@ function resolveInsideWorkspace(workspaceRoot: string, input: string): string {
     : path.resolve(workspaceRoot, normalized);
   const relative = path.relative(workspaceRoot, absolute);
   if (relative.startsWith('..') || path.isAbsolute(relative)) {
-    throw new Error('调试程序必须在工作区内。');
+    throw new Error('路径必须在工作区内。');
   }
   return absolute;
 }
 
-/** 启动调试会话 */
-async function startSession(input: DapToolActionInput): Promise<string> {
-  if (!input.program) {
-    return 'error: start 需要 program 参数。';
-  }
-  if (sessionsByThread.has(input.threadId)) {
-    return 'error: 当前线程已有调试会话，请先执行 stop。';
-  }
-  const programPath = resolveInsideWorkspace(input.workspaceRoot, input.program);
-  const stat = await fs.stat(programPath).catch(() => null);
-  if (!stat?.isFile()) {
-    return `error: 程序不存在：${input.program}`;
-  }
-  const definition = input.adapter
-    ? findDapAdapter(input.adapter)
-    : inferDapAdapter(programPath);
-  if (!definition) {
-    return `error: 无法推断调试适配器，请显式指定（${listDapAdapters().map((item) => item.id).join(' / ')}）。`;
-  }
-  const session = await startDapSession({
-    command: definition.command,
-    args: definition.args,
-    program: programPath,
-    cwd: input.workspaceRoot,
-    ...(definition.launchDefaults ? { launch: definition.launchDefaults } : {}),
-  });
-  sessionsByThread.set(input.threadId, {
-    session,
-    adapter: definition.id,
-    program: programPath,
-  });
-  return `已启动调试会话：adapter=${definition.id} program=${path.relative(input.workspaceRoot, programPath)}`;
-}
-
-/** 执行调试动作 */
+/**
+ * 执行调试动作
+ *
+ * @param input 动作输入
+ * @returns 文本结果
+ */
 export async function runDapToolAction(input: DapToolActionInput): Promise<string> {
-  if (input.action === 'start') {
-    try {
-      return await startSession(input);
-    } catch (error) {
-      return `error: ${error instanceof Error ? error.message : String(error)}`;
-    }
-  }
-  const active = sessionsByThread.get(input.threadId);
-  if (!active) {
-    return 'error: 当前线程没有调试会话，请先执行 start。';
-  }
-  if (!active.session.alive) {
-    sessionsByThread.delete(input.threadId);
-    return 'error: 调试会话已断开，请重新 start。';
-  }
+  const timeoutMs = input.timeoutSec ? input.timeoutSec * 1000 : undefined;
   try {
-    if (input.action === 'stop') {
-      active.session.dispose();
-      sessionsByThread.delete(input.threadId);
-      return '调试会话已关闭。';
-    }
-    if (input.action === 'breakpoints') {
-      if (!input.file || !input.lines || input.lines.length === 0) {
-        return 'error: breakpoints 需要 file 与 lines。';
+    switch (input.action) {
+      case 'launch': {
+        if (!input.program) {
+          return 'error: launch 需要 program 参数。';
+        }
+        const program = resolveInsideWorkspace(input.workspaceRoot, input.program);
+        const cwd = input.cwd
+          ? resolveInsideWorkspace(input.workspaceRoot, input.cwd)
+          : input.workspaceRoot;
+        const summary = await dapSessionManager.launch({
+          threadId: input.threadId,
+          program,
+          cwd,
+          ...(input.adapter ? { adapter: input.adapter } : {}),
+          ...(input.args ? { args: input.args } : {}),
+          ...(timeoutMs ? { timeoutMs } : {}),
+        });
+        return format(summary);
       }
-      const filePath = resolveInsideWorkspace(input.workspaceRoot, input.file);
-      const body = await active.session.setBreakpoints(filePath, input.lines);
-      const breakpoints = Array.isArray(body?.breakpoints) ? body.breakpoints : [];
-      const verified = breakpoints.filter(
-        (item) => (item as { verified?: boolean }).verified === true,
-      ).length;
-      return `已设置 ${input.lines.length} 个断点（已验证 ${verified} 个）。`;
-    }
-    if (input.action === 'continue') {
-      const stoppedPromise = active.session.waitForEvent('stopped', 5000);
-      await active.session.continue(input.dapThreadId ?? 1);
-      const stopped = await stoppedPromise;
-      if (!stopped) {
-        return '已继续执行，5 秒内未收到停止事件。';
+      case 'attach': {
+        if (!input.adapter) {
+          return 'error: attach 需要 adapter 参数。';
+        }
+        const summary = await dapSessionManager.attach({
+          threadId: input.threadId,
+          adapter: input.adapter,
+          cwd: input.workspaceRoot,
+          ...(input.host ? { host: input.host } : {}),
+          ...(input.port ? { port: input.port } : {}),
+          ...(input.pid ? { pid: input.pid } : {}),
+          ...(timeoutMs ? { timeoutMs } : {}),
+        });
+        return format(summary);
       }
-      const reason =
-        stopped.body && typeof stopped.body.reason === 'string'
-          ? stopped.body.reason
-          : 'unknown';
-      return `程序已停止：reason=${reason}`;
+      case 'set_breakpoint': {
+        if (input.functionName) {
+          return format(
+            await dapSessionManager.setFunctionBreakpoint(
+              input.functionName,
+              input.condition,
+              input.threadId,
+            ),
+          );
+        }
+        if (!input.file || !input.line) {
+          return 'error: set_breakpoint 需要 file+line 或 function。';
+        }
+        const body = await dapSessionManager.setBreakpoint(
+          input.file,
+          input.line,
+          input.condition,
+          input.hitCondition,
+          input.threadId,
+        );
+        return format(body ?? { ok: true });
+      }
+      case 'remove_breakpoint': {
+        if (input.functionName) {
+          return format(
+            await dapSessionManager.removeFunctionBreakpoint(
+              input.functionName,
+              input.threadId,
+            ),
+          );
+        }
+        if (!input.file || !input.line) {
+          return 'error: remove_breakpoint 需要 file+line 或 function。';
+        }
+        await dapSessionManager.removeBreakpoint(input.file, input.line, input.threadId);
+        return '断点已移除。';
+      }
+      case 'set_instruction_breakpoint': {
+        if (!input.instructionReference) {
+          return 'error: set_instruction_breakpoint 需要 instruction_reference。';
+        }
+        return format(
+          await dapSessionManager.setInstructionBreakpoint(
+            input.instructionReference,
+            input.offset ?? 0,
+            input.condition,
+            input.threadId,
+          ),
+        );
+      }
+      case 'remove_instruction_breakpoint': {
+        if (!input.instructionReference) {
+          return 'error: remove_instruction_breakpoint 需要 instruction_reference。';
+        }
+        return format(
+          await dapSessionManager.removeInstructionBreakpoint(
+            input.instructionReference,
+            input.offset ?? 0,
+            input.threadId,
+          ),
+        );
+      }
+      case 'data_breakpoint_info': {
+        if (!input.name) {
+          return 'error: data_breakpoint_info 需要 name。';
+        }
+        return format(
+          await dapSessionManager.dataBreakpointInfo(input.name, input.frameId, input.threadId),
+        );
+      }
+      case 'set_data_breakpoint': {
+        if (!input.dataId || !input.accessType) {
+          return 'error: set_data_breakpoint 需要 data_id 与 access_type。';
+        }
+        return format(
+          await dapSessionManager.setDataBreakpoint(
+            input.dataId,
+            input.accessType,
+            input.condition,
+            input.threadId,
+          ),
+        );
+      }
+      case 'remove_data_breakpoint': {
+        if (!input.dataId) {
+          return 'error: remove_data_breakpoint 需要 data_id。';
+        }
+        return format(
+          await dapSessionManager.removeDataBreakpoint(input.dataId, input.threadId),
+        );
+      }
+      case 'continue':
+      case 'step_over':
+      case 'step_in':
+      case 'step_out': {
+        const outcome =
+          input.action === 'continue'
+            ? await dapSessionManager.continue(input.threadId, timeoutMs ?? 30_000)
+            : input.action === 'step_over'
+              ? await dapSessionManager.stepOver(input.threadId, timeoutMs ?? 30_000)
+              : input.action === 'step_in'
+                ? await dapSessionManager.stepIn(input.threadId, timeoutMs ?? 30_000)
+                : await dapSessionManager.stepOut(input.threadId, timeoutMs ?? 30_000);
+        return format(outcome);
+      }
+      case 'pause': {
+        return format(await dapSessionManager.pause(input.threadId));
+      }
+      case 'evaluate': {
+        if (!input.expression) {
+          return 'error: evaluate 需要 expression。';
+        }
+        return format(
+          await dapSessionManager.evaluate(
+            input.expression,
+            input.frameId,
+            input.context ?? 'repl',
+            input.threadId,
+          ),
+        );
+      }
+      case 'threads': {
+        return format(await dapSessionManager.threads(input.threadId));
+      }
+      case 'stack_trace': {
+        return format(
+          await dapSessionManager.stackTrace(1, 0, input.levels ?? 20, input.threadId),
+        );
+      }
+      case 'scopes': {
+        const summary = dapSessionManager.getActiveSession(input.threadId);
+        const frameId = input.frameId ?? summary?.frameId;
+        if (frameId === undefined) {
+          return 'error: scopes 需要 frame_id（当前无停止帧）。';
+        }
+        return format(await dapSessionManager.scopes(frameId, input.threadId));
+      }
+      case 'variables': {
+        const ref = input.variableRef ?? input.scopeId;
+        if (ref === undefined) {
+          return 'error: variables 需要 variable_ref 或 scope_id。';
+        }
+        return format(await dapSessionManager.variables(ref, input.threadId));
+      }
+      case 'disassemble': {
+        const summary = dapSessionManager.getActiveSession(input.threadId);
+        const reference = input.memoryReference ?? summary?.instructionPointerReference;
+        if (!reference) {
+          return 'error: disassemble 需要 memory_reference（当前无指令指针）。';
+        }
+        return format(
+          await dapSessionManager.disassemble(
+            reference,
+            input.instructionOffset ?? input.offset ?? 0,
+            input.instructionCount ?? input.count ?? 40,
+            input.threadId,
+            {
+              ...(input.resolveSymbols !== undefined
+                ? { resolveSymbols: input.resolveSymbols }
+                : {}),
+              ...(input.allowPartial !== undefined
+                ? { allowPartial: input.allowPartial }
+                : {}),
+            },
+          ),
+        );
+      }
+      case 'read_memory': {
+        if (!input.memoryReference) {
+          return 'error: read_memory 需要 memory_reference。';
+        }
+        return format(
+          await dapSessionManager.readMemory(
+            input.memoryReference,
+            input.count ?? 64,
+            input.threadId,
+          ),
+        );
+      }
+      case 'write_memory': {
+        if (!input.memoryReference || !input.data) {
+          return 'error: write_memory 需要 memory_reference 与 data。';
+        }
+        return format(
+          await dapSessionManager.writeMemory(
+            input.memoryReference,
+            input.data,
+            input.offset ?? 0,
+            input.threadId,
+          ),
+        );
+      }
+      case 'modules': {
+        return format(
+          await dapSessionManager.modules(
+            input.startModule ?? 0,
+            input.moduleCount ?? 100,
+            input.threadId,
+          ),
+        );
+      }
+      case 'loaded_sources': {
+        return format(await dapSessionManager.loadedSources(input.threadId));
+      }
+      case 'custom_request': {
+        if (!input.command) {
+          return 'error: custom_request 需要 command。';
+        }
+        return format(
+          await dapSessionManager.customRequest(
+            input.command,
+            input.arguments,
+            input.threadId,
+          ),
+        );
+      }
+      case 'output': {
+        const output = dapSessionManager.getOutput(input.threadId);
+        if (!output.text) {
+          return '（无输出）';
+        }
+        return output.truncated ? `${output.text}\n…（输出已截断）` : output.text;
+      }
+      case 'sessions': {
+        return format(dapSessionManager.listSessions());
+      }
+      case 'terminate': {
+        await dapSessionManager.terminate(input.threadId);
+        return '调试会话已终止。';
+      }
+      default:
+        return `error: 未知动作 ${input.action}`;
     }
-    const frames = await active.session.stackTrace(input.dapThreadId ?? 1);
-    if (frames.length === 0) {
-      return '调用栈为空。';
-    }
-    const lines = frames.slice(0, 20).map((frame) => {
-      const name = typeof frame.name === 'string' ? frame.name : '<anonymous>';
-      const line = typeof frame.line === 'number' ? frame.line : 0;
-      return `- ${name} (line ${line})`;
-    });
-    return `调用栈（前 ${lines.length} 帧）：\n${lines.join('\n')}`;
   } catch (error) {
     return `error: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
-/** 清理线程调试会话（线程删除时调用） */
+/** 清理线程调试会话 */
 export function disposeDapSession(threadId: string): void {
-  const active = sessionsByThread.get(threadId);
-  if (!active) {
-    return;
-  }
-  active.session.dispose();
-  sessionsByThread.delete(threadId);
+  dapSessionManager.disposeThread(threadId);
 }

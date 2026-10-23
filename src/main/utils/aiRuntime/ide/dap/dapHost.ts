@@ -1,20 +1,26 @@
 ﻿/**
- * DAP 标准输入输出宿主
+ * DAP 传输宿主
  *
  * 口径：
- * - 负责进程生命周期、帧写入与响应配对；
- * - 会话流程：initialize → launch → 等待 initialized → configurationDone；
- * - 事件按名称分发，等待方超时后自动释放。
+ * - 支持 stdio 与 TCP 连接两种传输；
+ * - 请求配对支持独立超时与中止信号；
+ * - 事件、反向请求与适配器输出均可订阅；
+ * - 反向请求未注册处理器时明确回失败，避免适配器挂起。
  */
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { connect as netConnect, createServer as netCreateServer, type Socket } from 'node:net';
 import {
   createDapClient,
   createDapFrameDecoder,
   type DapEvent,
   type DapMessage,
+  type DapRequest,
   type DapResponse,
 } from './dapProtocolCore';
+
+/** 传输模式 */
+export type DapTransportMode = 'stdio' | 'socket';
 
 /** 启动输入 */
 export interface DapStartInput {
@@ -28,29 +34,66 @@ export interface DapStartInput {
   cwd: string;
   /** 启动附加参数 */
   launch?: Record<string, unknown>;
-  /** 单请求超时（毫秒） */
+  /** 单请求默认超时（毫秒） */
   timeoutMs?: number;
+  /** 传输模式（socket 模式用于 dlv 等） */
+  transport?: DapTransportMode;
+  /** socket 模式下等待适配器监听的上限 */
+  socketTimeoutMs?: number;
+  /** 附加环境变量 */
+  env?: Record<string, string>;
+  /** 是否由宿主自动完成 initialize/launch/configurationDone（缺省 true） */
+  autoHandshake?: boolean;
 }
+
+/** 单次请求选项 */
+export interface DapRequestOptions {
+  /** 超时（毫秒） */
+  timeoutMs?: number;
+  /** 中止信号 */
+  signal?: AbortSignal;
+}
+
+/** 反向请求处理器 */
+export type DapReverseHandler = (
+  args: Record<string, unknown> | undefined,
+) => Promise<Record<string, unknown> | undefined> | Record<string, unknown> | undefined;
 
 /** 已启动的调试会话 */
 export interface DapHostSession {
   /** 通用请求 */
-  request(command: string, args?: Record<string, unknown>): Promise<DapResponse>;
-  /** 设置断点（返回适配器回执） */
+  request(
+    command: string,
+    args?: Record<string, unknown>,
+    options?: DapRequestOptions,
+  ): Promise<DapResponse>;
+  /** 设置断点 */
   setBreakpoints(
     sourcePath: string,
     lines: readonly number[],
+    options?: { conditions?: readonly string[]; hitConditions?: readonly string[] },
   ): Promise<Record<string, unknown> | undefined>;
   /** 继续执行 */
-  continue(threadId?: number): Promise<void>;
+  continue(threadId?: number, options?: DapRequestOptions): Promise<void>;
   /** 读取调用栈 */
-  stackTrace(threadId: number): Promise<Array<Record<string, unknown>>>;
-  /** 等待事件（超时返回 undefined） */
+  stackTrace(
+    threadId: number,
+    options?: { startFrame?: number; levels?: number } & DapRequestOptions,
+  ): Promise<Array<Record<string, unknown>>>;
+  /** 等待事件 */
   waitForEvent(event: string, timeoutMs?: number): Promise<DapEvent | undefined>;
-  /** 终止适配器进程 */
+  /** 订阅全部事件 */
+  onEvent(listener: (event: DapEvent) => void): () => void;
+  /** 订阅反向请求 */
+  onReverseRequest(command: string, handler: DapReverseHandler): () => void;
+  /** 适配器输出（stderr + DAP output 事件） */
+  output(): { text: string; truncated: boolean };
+  /** 终止适配器 */
   dispose(): void;
-  /** 进程是否仍在运行 */
+  /** 是否仍在运行 */
   readonly alive: boolean;
+  /** 实际端口（socket 模式） */
+  readonly port?: number;
 }
 
 /** 事件等待器 */
@@ -73,6 +116,42 @@ interface PendingResponse {
   timer: NodeJS.Timeout;
 }
 
+/** 输出缓冲上限 */
+const OUTPUT_MAX_CHARS = 64 * 1024;
+
+/** 取得空闲端口 */
+function reserveFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = netCreateServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+/** 等待 TCP 连接建立 */
+function connectWithRetry(port: number, timeoutMs: number): Promise<Socket> {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolve, reject) => {
+    const attempt = (): void => {
+      const socket = netConnect({ host: '127.0.0.1', port });
+      socket.once('connect', () => resolve(socket));
+      socket.once('error', () => {
+        socket.destroy();
+        if (Date.now() >= deadline) {
+          reject(new Error('连接调试适配器端口超时'));
+        } else {
+          setTimeout(attempt, 50);
+        }
+      });
+    };
+    attempt();
+  });
+}
+
 /**
  * 启动调试适配器并完成握手
  *
@@ -80,17 +159,67 @@ interface PendingResponse {
  * @returns 调试会话
  */
 export async function startDapSession(input: DapStartInput): Promise<DapHostSession> {
-  const timeoutMs = input.timeoutMs ?? 15_000;
-  const child: ChildProcessWithoutNullStreams = spawn(
-    input.command,
-    [...(input.args ?? [])],
-    { cwd: input.cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
-  );
+  const defaultTimeout = input.timeoutMs ?? 15_000;
+  const useSocket = input.transport === 'socket';
+  const socketPort = useSocket ? await reserveFreePort() : undefined;
+  const args = [...(input.args ?? [])];
+  if (useSocket && socketPort) {
+    args.push('--listen', `127.0.0.1:${socketPort}`);
+  }
+  const child: ChildProcessWithoutNullStreams = spawn(input.command, args, {
+    cwd: input.cwd,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+    env: { ...process.env, ...(input.env ?? {}) },
+  });
   const decoder = createDapFrameDecoder();
-  const client = createDapClient({ timeoutMs });
+  const client = createDapClient({ timeoutMs: defaultTimeout });
   const pending = new Map<number, PendingResponse>();
   const waiters = new Set<EventWaiter>();
+  const eventListeners = new Set<(event: DapEvent) => void>();
+  const reverseHandlers = new Map<string, DapReverseHandler>();
+  let outputText = '';
+  let outputTruncated = false;
+  let socket: Socket | undefined;
   let alive = true;
+
+  const appendOutput = (chunk: string): void => {
+    if (!chunk) {
+      return;
+    }
+    outputText += chunk;
+    if (outputText.length > OUTPUT_MAX_CHARS) {
+      outputText = outputText.slice(-OUTPUT_MAX_CHARS);
+      outputTruncated = true;
+    }
+  };
+
+  const writeFrame = (frame: string): void => {
+    if (socket) {
+      socket.write(frame);
+      return;
+    }
+    child.stdin.write(frame, 'utf8');
+  };
+
+  const sendResponse = (
+    request: DapRequest,
+    success: boolean,
+    body?: Record<string, unknown>,
+    message?: string,
+  ): void => {
+    const payload = {
+      seq: client.nextSeq(),
+      type: 'response',
+      request_seq: request.seq,
+      success,
+      command: request.command,
+      ...(body ? { body } : {}),
+      ...(message ? { message } : {}),
+    };
+    const json = JSON.stringify(payload);
+    writeFrame(`Content-Length: ${Buffer.byteLength(json, 'utf8')}\r\n\r\n${json}`);
+  };
 
   const settle = (message: DapResponse): void => {
     const record = pending.get(message.request_seq);
@@ -115,6 +244,15 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
       clearTimeout(waiter.timer);
       waiter.resolve(event);
     }
+    for (const listener of eventListeners) {
+      listener(event);
+    }
+    if (event.event === 'output') {
+      const chunk = event.body?.output;
+      if (typeof chunk === 'string') {
+        appendOutput(chunk);
+      }
+    }
   };
 
   const handleMessage = (message: DapMessage): void => {
@@ -124,14 +262,37 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
     }
     if (message.type === 'event') {
       emitEvent(message);
+      return;
     }
+    // info 反向请求：未注册处理器时回失败，避免适配器等待
+    const handler = reverseHandlers.get(message.command);
+    if (!handler) {
+      sendResponse(message, false, undefined, `未支持的反向请求：${message.command}`);
+      return;
+    }
+    void Promise.resolve(handler(message.arguments))
+      .then((body) => sendResponse(message, true, body))
+      .catch((error: unknown) =>
+        sendResponse(
+          message,
+          false,
+          undefined,
+          error instanceof Error ? error.message : String(error),
+        ),
+      );
   };
 
-  child.stdout.on('data', (chunk: Buffer) => {
+  const onData = (chunk: Buffer): void => {
     for (const message of decoder.push(chunk)) {
       handleMessage(message);
     }
-  });
+  };
+  child.stdout.on('data', onData);
+  child.stderr.on('data', (chunk: Buffer) => appendOutput(chunk.toString('utf8')));
+  if (useSocket && socketPort) {
+    socket = await connectWithRetry(socketPort, input.socketTimeoutMs ?? 10_000);
+    socket.on('data', onData);
+  }
 
   const failAll = (reason: string): void => {
     alive = false;
@@ -144,30 +305,60 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
       clearTimeout(waiter.timer);
     }
     waiters.clear();
+    eventListeners.clear();
     client.dispose(reason);
   };
 
   child.once('exit', () => failAll('调试适配器已退出'));
   child.once('error', (error) => failAll(error.message));
+  socket?.once('close', () => failAll('调试适配器连接已关闭'));
 
-  const request = (command: string, args?: Record<string, unknown>): Promise<DapResponse> => {
+  const request = (
+    command: string,
+    requestArgs?: Record<string, unknown>,
+    options?: DapRequestOptions,
+  ): Promise<DapResponse> => {
     if (!alive) {
       return Promise.reject(new Error('调试适配器未运行'));
     }
-    const frame = client.encodeRequest(command, args);
+    const frame = client.encodeRequest(command, requestArgs);
     const separator = frame.indexOf('\r\n\r\n');
     const payload = JSON.parse(frame.slice(separator + 4)) as { seq: number };
+    const timeoutMs = options?.timeoutMs ?? defaultTimeout;
     return new Promise<DapResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(payload.seq);
         reject(new Error(`${command} 超时`));
       }, timeoutMs);
-      pending.set(payload.seq, { resolve, reject, timer });
-      child.stdin.write(frame, 'utf8');
+      const onAbort = (): void => {
+        pending.delete(payload.seq);
+        clearTimeout(timer);
+        reject(new Error(`${command} 已取消`));
+      };
+      if (options?.signal) {
+        if (options.signal.aborted) {
+          clearTimeout(timer);
+          reject(new Error(`${command} 已取消`));
+          return;
+        }
+        options.signal.addEventListener('abort', onAbort, { once: true });
+      }
+      pending.set(payload.seq, {
+        resolve: (value) => {
+          options?.signal?.removeEventListener('abort', onAbort);
+          resolve(value);
+        },
+        reject: (error) => {
+          options?.signal?.removeEventListener('abort', onAbort);
+          reject(error);
+        },
+        timer,
+      });
+      writeFrame(frame);
     });
   };
 
-  const waitForEvent = (event: string, waitMs = timeoutMs): Promise<DapEvent | undefined> =>
+  const waitForEvent = (event: string, waitMs = defaultTimeout): Promise<DapEvent | undefined> =>
     new Promise((resolve) => {
       const timer = setTimeout(() => {
         waiters.delete(waiter);
@@ -180,18 +371,43 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
   const session: DapHostSession = {
     request,
     waitForEvent,
-    async setBreakpoints(sourcePath, lines) {
+    onEvent(listener) {
+      eventListeners.add(listener);
+      return () => eventListeners.delete(listener);
+    },
+    onReverseRequest(command, handler) {
+      reverseHandlers.set(command, handler);
+      return () => reverseHandlers.delete(command);
+    },
+    output() {
+      return { text: outputText, truncated: outputTruncated };
+    },
+    async setBreakpoints(sourcePath, lines, options) {
       const response = await request('setBreakpoints', {
         source: { path: sourcePath },
-        breakpoints: lines.map((line) => ({ line })),
+        breakpoints: lines.map((line, index) => ({
+          line,
+          ...(options?.conditions?.[index] ? { condition: options.conditions[index] } : {}),
+          ...(options?.hitConditions?.[index]
+            ? { hitCondition: options.hitConditions[index] }
+            : {}),
+        })),
       });
       return response.body;
     },
-    async continue(threadId = 1) {
-      await request('continue', { threadId });
+    async continue(threadId = 1, options) {
+      await request('continue', { threadId }, options);
     },
-    async stackTrace(threadId) {
-      const response = await request('stackTrace', { threadId });
+    async stackTrace(threadId, options) {
+      const response = await request(
+        'stackTrace',
+        {
+          threadId,
+          ...(options?.startFrame !== undefined ? { startFrame: options.startFrame } : {}),
+          ...(options?.levels !== undefined ? { levels: options.levels } : {}),
+        },
+        options,
+      );
       const frames = response.body?.stackFrames;
       return Array.isArray(frames) ? (frames as Array<Record<string, unknown>>) : [];
     },
@@ -201,6 +417,7 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
       }
       alive = false;
       failAll('调试会话已关闭');
+      socket?.destroy();
       try {
         child.kill();
       } catch {
@@ -210,22 +427,26 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
     get alive(): boolean {
       return alive;
     },
+    ...(socketPort ? { port: socketPort } : {}),
   };
 
   try {
+    if (input.autoHandshake === false) {
+      return session;
+    }
     await request('initialize', {
       clientID: 'yuna-ide',
       adapterID: 'yuna-dap',
       linesStartAt1: true,
       columnsStartAt1: true,
       pathFormat: 'path',
+      supportsRunInTerminalRequest: true,
     });
     await request('launch', {
       ...(input.launch ?? {}),
       program: input.program,
       cwd: input.cwd,
     });
-    // info 适配器可在 initialized 事件后再配置断点；未发事件时短暂等待不阻塞
     await waitForEvent('initialized', 2000);
     await request('configurationDone');
     return session;
