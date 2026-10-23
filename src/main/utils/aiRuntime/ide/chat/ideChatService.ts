@@ -513,6 +513,8 @@ import {
 } from './chatModeCore';
 import { computeLineDelta } from './usageStatsCore';
 import { recordAgentLineDelta } from './usageStatsService';
+// info 调试会话工具（DAP 适配器 stdio 生命周期）
+import { runDapToolAction } from '../dap/dapToolSession';
 // info 运行时观测：轮次事件、耗时 span 与用量成本归因
 import {
   beginRuntimeSpan,
@@ -3623,6 +3625,10 @@ function resolveToolGateDecision(
   // info ask 规则优先于默认闸门与 always 档：命中 ask 时强制审批（修正 ask 经 delegate 被静默忽略）
   if (hasMatchingAskRule(call, safety.toolPermissionRules)) {
     return { action: 'ask', reason: `用户未批准此次操作（${toolName}）。` };
+  }
+  // info 调试会话会启动外部调试进程：默认要求审批（显式 allow 规则已在上面放行）
+  if (toolName === 'debug_session') {
+    return { action: 'ask', reason: '调试会话会启动外部调试进程，需要确认。' };
   }
   // info 二级：默认闸门（run_command 三档策略 / 写类工具确认开关 / terminal 命令三档与会话创建确认）
   if (toolName === 'run_command' && args.command !== undefined) {
@@ -9603,6 +9609,47 @@ export async function buildIdeToolSet(
   const speculativeKey = interaction?.agentId
     ? ''
     : speculativeReadCoordinatorKey(threadId);
+  // info 调试会话工具：启动内置适配器并执行断点/继续/调用栈（执行前需审批）
+  if (workspaceRoot) {
+    set['debug_session'] = aiTool({
+      description:
+        'Control a debug session through a built-in DAP adapter. ' +
+        'Actions: start (launch program), breakpoints, continue, stack, stop. ' +
+        'Requires user approval because it launches an external debugger process.',
+      inputSchema: z.object({
+        action: z.enum(['start', 'breakpoints', 'continue', 'stack', 'stop']),
+        program: z
+          .string()
+          .optional()
+          .describe('Workspace-relative program path (required for start)'),
+        adapter: z
+          .enum(['debugpy', 'dlv', 'lldb-dap', 'gdb'])
+          .optional()
+          .describe('Debug adapter id; inferred from the program extension when omitted'),
+        file: z.string().optional().describe('Workspace-relative source file for breakpoints'),
+        lines: z.array(z.number().int().positive()).optional().describe('Breakpoint lines'),
+        dapThreadId: z.number().int().positive().optional().describe('DAP thread id (default 1)'),
+      }),
+      execute: async (input: {
+        action: 'start' | 'breakpoints' | 'continue' | 'stack' | 'stop';
+        program?: string;
+        adapter?: 'debugpy' | 'dlv' | 'lldb-dap' | 'gdb';
+        file?: string;
+        lines?: number[];
+        dapThreadId?: number;
+      }) =>
+        runDapToolAction({
+          threadId: threadId ?? '',
+          workspaceRoot,
+          action: input.action,
+          ...(input.program ? { program: input.program } : {}),
+          ...(input.adapter ? { adapter: input.adapter } : {}),
+          ...(input.file ? { file: input.file } : {}),
+          ...(input.lines ? { lines: input.lines } : {}),
+          ...(input.dapThreadId ? { dapThreadId: input.dapThreadId } : {}),
+        }),
+    });
+  }
   const speculativeBindings = new Map<string, SpeculativeReadToolBinding>();
   // info 用调度器的 wrapTool 手工展开初始集（等价 wrapToolsWithConcurrencySchedule，且保留单工具包装能力）
   // info 工具定义稳定序列化（orderedToolNamesForWire）：静态段排序在前、MCP 系动态段贴尾，
