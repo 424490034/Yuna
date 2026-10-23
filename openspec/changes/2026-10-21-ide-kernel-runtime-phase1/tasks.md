@@ -122,6 +122,7 @@
   - 证据：幂等不重复扣费；截断思考不触发 400；历史变换后 provider 可接受
   - 依赖：T2.5
   - 进展（2026-10-23）：思考内容回放子项已完成（reasoning[] 载荷落库与回放、Anthropic 签名与 redacted_thinking 链路、DeepSeek 全轮回传、TodoWrite append 语义，配套回归测试全绿）；同日完成对照基线补齐轮（跨模型签发戳与发送前门、签名类 400 透明重试、Responses 思考项端点门控、LiteLLM thinking_blocks、出口字段方言、历史思考文本回传、zai/zhipu 软回放）；同日完成遗留项闭环（思考块封块防签名内容失配、Responses 端点必回放思考项合成占位、completions 路径思考回放护栏、线程读取出口完整性净化）；幂等重试、消息历史变换子项未开始
+  - 进展（2026-10-23 缓存命中专项）：修复思考回放对 prompt cache 命中的两处退化——①签名类 400 重试新增端点级拒绝闩锁（按 provider+modelId 钉住，后续轮次发送前预剥，前缀恢复稳定，不再重复注定失败的 400 往返）；②思考块总量淘汰改为仅跳过超限无工具块（原 break 连坐丢弃更旧工具轮块，违反「工具轮次原样保留」不变量并致跨轮回放前缀分叉）。证据：thinkingReplayGuard 套件 20 用例全绿（含闩锁钉住/预剥/隔离/重置 5 例）、structuredReasoningReplay 套件 36 用例全绿（含淘汰不连坐用例）、core 目录 197 套件 2335 用例全绿、typecheck exit 0、eslint exit 0、rules:check 通过
 
 ## Wave 5 · 任务执行与编排（内核重写后的第二主线）
 
