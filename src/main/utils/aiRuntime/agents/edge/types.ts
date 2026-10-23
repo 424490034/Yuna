@@ -40,7 +40,15 @@ export interface BookmarkMetaResult {
 // info Edge AI 对话 SSE 流式事件类型
 export type EdgeChatSseEvent =
   | { type: 'text-delta'; content: string }
-  | { type: 'think'; content: string }
+    | {
+        type: 'think';
+        content: string;
+        // info provider 思考签名（Anthropic signature_delta）与脱敏思考密文（redacted_thinking）：
+        // info 仅主进程历史回放消费；SSE/JSON 出口统一剥离（sseIntegrityStrip），渲染侧只见 content
+        signature?: string;
+        // info 有值时 content 为空串，回放为 redacted_thinking 块（原思考正文不可还原，仅密文可回传）
+        redactedData?: string;
+      }
   // info 助手响应边界（AI SDK start-step 透传；供结构化构建器标记响应分组，护回放前缀缓存）
   | { type: 'step-start' }
   | {
