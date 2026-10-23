@@ -13,6 +13,8 @@ import path from 'node:path';
 import { shell } from 'electron';
 import SftpClient from 'ssh2-sftp-client';
 import { getTerminalProfilePassword } from './terminalProfileSecrets';
+// 连接池策略：并发上限、空闲回收与断链退避
+import { createSshPool } from '../ssh/sshPoolCore';
 
 /* eslint-disable @typescript-eslint/no-require-imports -- ssh2 常量为无类型声明的 CJS 模块，按要求以 require 方式加载 */
 const {
@@ -84,6 +86,14 @@ type TerminalSftpEditSession = {
 
 // 全部活跃 SFTP 连接
 const connections = new Map<string, TerminalSftpConnection>();
+// 连接池策略：同目标并发上限与空闲回收
+const sftpPool = createSshPool();
+// 空闲回收阈值（与连接池默认值一致）
+const SFTP_IDLE_EVICTION_MS = 10 * 60 * 1000;
+// connectionId -> 池内连接编号
+const poolLeaseByConnectionId = new Map<string, string>();
+// 池内连接编号 -> connectionId
+const connectionIdByPoolLease = new Map<string, string>();
 // 全部活跃远程编辑会话
 const editSessions = new Map<string, TerminalSftpEditSession>();
 // ssh2 支持的算法集合（用于过滤 Profile 中不支持的算法）
@@ -136,6 +146,16 @@ export async function openTerminalSftpConnection(
 	}
 
 	const client = new SftpClient(`ide-sftp:${profile.sshUser}@${profile.sshHost}`);
+	// info 连接池：先回收空闲连接，再申请并发名额，超限直接拒绝
+	await sweepIdleSftpConnections();
+	const lease = sftpPool.acquire({
+		host: profile.sshHost,
+		port: profile.sshPort,
+		user: profile.sshUser,
+	});
+	if (!lease) {
+		return { ok: false, error: '同一 SSH 目标的并发连接数已达上限。' };
+	}
 	try {
 		await client.connect(buildConnectionConfig(profile, identityFile, password, agent));
 		const initialPath = normalizeRemotePath((await client.cwd().catch(() => '/')) || '/');
@@ -146,8 +166,11 @@ export async function openTerminalSftpConnection(
 			profile,
 			editSessionIds: new Set(),
 		});
+		poolLeaseByConnectionId.set(connectionId, lease.connectionId);
+		connectionIdByPoolLease.set(lease.connectionId, connectionId);
 		return { ok: true, connectionId, initialPath };
 	} catch (error) {
+		sftpPool.release(lease.connectionId);
 		await safeEnd(client);
 		const message = error instanceof Error ? error.message : String(error);
 		if (isAuthenticationError(message)) {
@@ -175,6 +198,13 @@ export async function closeTerminalSftpConnection(connectionId: string): Promise
 		closeEditSession(editSessionId);
 	}
 	connections.delete(connectionId);
+	// info 归还池名额
+	const leaseId = poolLeaseByConnectionId.get(connectionId);
+	if (leaseId) {
+		sftpPool.release(leaseId);
+		poolLeaseByConnectionId.delete(connectionId);
+		connectionIdByPoolLease.delete(leaseId);
+	}
 	await safeEnd(connection.client);
 	return true;
 }
@@ -371,7 +401,46 @@ function requireConnection(connectionId: string): TerminalSftpConnection {
 	if (!connection) {
 		throw new Error('SFTP 连接已断开，请重新打开面板。');
 	}
+	// info 每次访问续期，避免活跃连接被空闲回收
+	const leaseId = poolLeaseByConnectionId.get(connectionId);
+	if (leaseId) {
+		sftpPool.keepAlive(leaseId);
+	}
 	return connection;
+}
+
+/**
+ * 回收空闲超时的 SFTP 连接
+ *
+ * 长连接在池内以「占用」状态存在（名额覆盖连接生命周期），
+ * 因此以最后使用时间判定空闲，而非池的空闲态回收。
+ *
+ * @param now 当前时间（可注入测试）
+ * @returns 实际关闭的连接数
+ */
+export async function sweepIdleSftpConnections(now = Date.now()): Promise<number> {
+	// info 先回收池内已空闲的短租约（保持策略层语义一致）
+	sftpPool.evictIdle(now);
+	let closed = 0;
+	for (const [leaseId, connectionId] of [...connectionIdByPoolLease.entries()]) {
+		const record = sftpPool.get(leaseId);
+		if (record && now - record.lastUsedAt < SFTP_IDLE_EVICTION_MS) {
+			continue;
+		}
+		const connection = connections.get(connectionId);
+		if (connection) {
+			for (const editSessionId of connection.editSessionIds) {
+				closeEditSession(editSessionId);
+			}
+			connections.delete(connectionId);
+			await safeEnd(connection.client);
+			closed += 1;
+		}
+		sftpPool.release(leaseId);
+		poolLeaseByConnectionId.delete(connectionId);
+		connectionIdByPoolLease.delete(leaseId);
+	}
+	return closed;
 }
 
 // 从 Profile 中解析第一个存在的私钥文件路径
