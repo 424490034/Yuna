@@ -37,6 +37,8 @@ jest.mock('ai', () => ({
       })(),
     };
   },
+  // info 生产链经 thinkingReplayGuard 包装模型；mock 透传恒等以保留被测行为
+  wrapLanguageModel: (opts: { model: unknown }) => opts.model,
   stepCountIs: (n: number) => `stepCountIs(${n})`,
 }));
 
