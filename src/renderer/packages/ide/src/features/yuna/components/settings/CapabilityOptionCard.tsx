@@ -4,8 +4,8 @@ import type { ReactNode } from 'react';
 
 /** 卡片公共外观属性 */
 interface CardVisualProps {
-	/** 选项图标地址 */
-	iconUrl: string;
+	/** 选项图标节点（内联 SVG，颜色由容器 color 令牌驱动，随主题切换） */
+	icon: ReactNode;
 	/** 选项名称 */
 	title: string;
 	/** 选项描述 */
@@ -16,8 +16,8 @@ interface CardVisualProps {
 
 /** 视觉外壳属性（图标 + 文案 + 右侧控件） */
 interface CardShellProps {
-	/** 选项图标地址 */
-	iconUrl: string;
+	/** 选项图标节点（内联 SVG，颜色由容器 color 令牌驱动，随主题切换） */
+	icon: ReactNode;
 	/** 选项名称 */
 	title: string;
 	/** 选项描述 */
@@ -28,7 +28,7 @@ interface CardShellProps {
 
 /** 卡片视觉外壳：图标 + 名称 + 描述 + 右侧控件（无控件时展示选中标记） */
 function CapabilityCardShell({
-	iconUrl,
+	icon,
 	title,
 	description,
 	control,
@@ -37,7 +37,7 @@ function CapabilityCardShell({
 	const selectionMark = <span className="ref-settings-capability-card-check" aria-hidden />;
 	return (
 		<>
-			<img className="ref-settings-capability-card-icon" src={iconUrl} alt="" aria-hidden />
+			<span className="ref-settings-capability-card-icon" aria-hidden>{icon}</span>
 			<span className="ref-settings-capability-card-text">
 				<span className="ref-settings-capability-card-title">{title}</span>
 				<span className="ref-settings-capability-card-desc">{description}</span>
@@ -59,7 +59,7 @@ interface RadioCardProps extends CardVisualProps {
 
 /** 单选卡：整卡即 role=radio 按钮，点击或方向键切换档位 */
 export function CapabilityRadioCard({
-	iconUrl,
+	icon,
 	title,
 	description,
 	selected,
@@ -78,7 +78,7 @@ export function CapabilityRadioCard({
 			onClick={onSelect}
 		>
 			<CapabilityCardShell
-				iconUrl={iconUrl}
+				icon={icon}
 				title={title}
 				description={description}
 			/>
@@ -96,7 +96,7 @@ interface ToggleCardProps extends CardVisualProps {
 
 /** 开关卡：卡片只承载信息，开关按钮独立承载交互（避免按钮嵌套） */
 export function CapabilityToggleCard({
-	iconUrl,
+	icon,
 	title,
 	description,
 	selected,
@@ -110,7 +110,7 @@ export function CapabilityToggleCard({
 			}`}
 		>
 			<CapabilityCardShell
-				iconUrl={iconUrl}
+				icon={icon}
 				title={title}
 				description={description}
 				control={

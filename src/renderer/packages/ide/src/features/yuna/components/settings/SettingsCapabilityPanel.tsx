@@ -11,8 +11,6 @@ import type {
 import { BROWSER_ENGINE_MODES } from '../../../../../../../../shared/ide/capabilitySettings';
 import { useI18n } from '../../i18n/I18nContext';
 import { CapabilityRadioCard, CapabilityToggleCard } from './CapabilityOptionCard';
-import browserIconUrl from '../../assets/providers/browser.svg';
-import desktopIconUrl from '../../assets/providers/desktop.svg';
 
 /** 方向键到步进方向的映射（单选组模式：←/↑ 上一档，→/↓ 下一档） */
 const ARROW_STEPS: Record<string, number> = {
@@ -51,6 +49,51 @@ function IconExternalCall({ className }: { className?: string }) {
 			<path d="M14 4h6v6" />
 			<path d="M20 4l-8.5 8.5" />
 			<path d="M19 14v4.5A1.5 1.5 0 0 1 17.5 20h-11A1.5 1.5 0 0 1 5 18.5v-11A1.5 1.5 0 0 1 6.5 6H11" />
+		</svg>
+	);
+}
+
+/** 浏览器引擎档位图标：浏览器窗 + 页面内容（stroke 跟随容器 color 令牌切换主题） */
+function IconBrowserEngine() {
+	return (
+		<svg
+			width="20"
+			height="20"
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			aria-hidden
+		>
+			<rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+			<path d="M3 9h18" />
+			<path d="M5.6 6.75h.01M8.2 6.75h.01" />
+			<circle cx="12" cy="14.25" r="2.75" />
+			<path d="M9.25 14.25h5.5" />
+			<path d="M12 11.5c.95 1.75.95 3.75 0 5.5M12 11.5c-.95 1.75-.95 3.75 0 5.5" />
+		</svg>
+	);
+}
+
+/** 电脑操作档位图标：桌面显示器（stroke 跟随容器 color 令牌切换主题） */
+function IconComputerDesktop() {
+	return (
+		<svg
+			width="20"
+			height="20"
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			aria-hidden
+		>
+			<rect x="2.5" y="4" width="19" height="12.5" rx="2" />
+			<path d="M12 16.5V20" />
+			<path d="M8.5 20h7" />
 		</svg>
 	);
 }
@@ -137,7 +180,7 @@ export function SettingsCapabilityPanel({ value, onChange }: Props) {
 						onKeyDown={handleEngineKeyDown}
 					>
 						<CapabilityRadioCard
-							iconUrl={browserIconUrl}
+							icon={<IconBrowserEngine />}
 							title={t('settings.general.browserEngineBuiltin')}
 							description={t('settings.general.browserEngineBuiltinDesc')}
 							selected={value.browserEngine === 'builtin'}
@@ -146,7 +189,7 @@ export function SettingsCapabilityPanel({ value, onChange }: Props) {
 							onSelect={() => handleEngineChange('builtin')}
 						/>
 						<CapabilityRadioCard
-							iconUrl={browserIconUrl}
+							icon={<IconBrowserEngine />}
 							title={t('settings.general.browserEngineExternal')}
 							description={t('settings.general.browserEngineExternalDesc')}
 							selected={value.browserEngine === 'external'}
@@ -162,7 +205,7 @@ export function SettingsCapabilityPanel({ value, onChange }: Props) {
 
 				<div className="ref-settings-capability-block">
 					<CapabilityToggleCard
-						iconUrl={desktopIconUrl}
+						icon={<IconComputerDesktop />}
 						title={t('settings.general.externalCallsComputer')}
 						description={t('settings.general.computerUseHint')}
 						selected={value.computerEnabled}

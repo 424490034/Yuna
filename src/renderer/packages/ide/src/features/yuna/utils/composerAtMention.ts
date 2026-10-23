@@ -28,6 +28,51 @@ function norm(s: string): string {
 	return s.toLowerCase().trim();
 }
 
+/** @ 菜单所处层级：static=顶层静态列表 / bases=知识库列表 / items=某库文档列表 */
+export type AtMenuViewLevel = 'static' | 'bases' | 'items';
+
+/** @ 菜单左右方向键导航决策 */
+export type AtMenuArrowNav =
+	/** 右键：知识库根项 → 进入知识库列表 */
+	| { kind: 'enter-knowledge' }
+	/** 右键：知识库行 → 进入该库文档列表 */
+	| { kind: 'enter-submenu'; item: AtMenuItem }
+	/** 左键：返回上一级（items → bases / bases → static） */
+	| { kind: 'back'; to: 'bases' | 'static' }
+	/** 无层级可动：不吞键（放行给输入框光标移动） */
+	| { kind: 'none' };
+
+/**
+ * @ 菜单左右方向键导航决策（纯函数）：
+ * 右键只对可下钻项生效（知识库根项 / 库行），左键逐级返回，顶层不吞键；
+ * 回车选择语义不受影响（本函数不处理 Enter）。
+ */
+export function resolveAtMenuArrowNav(opts: {
+	key: string;
+	view: AtMenuViewLevel;
+	item?: AtMenuItem;
+}): AtMenuArrowNav {
+	if (opts.key === 'ArrowRight') {
+		if (opts.view === 'static' && opts.item?.id === 'knowledge') {
+			return { kind: 'enter-knowledge' };
+		}
+		if (opts.view === 'bases' && opts.item?.id.startsWith('kb:')) {
+			return { kind: 'enter-submenu', item: opts.item };
+		}
+		return { kind: 'none' };
+	}
+	if (opts.key === 'ArrowLeft') {
+		if (opts.view === 'items') {
+			return { kind: 'back', to: 'bases' };
+		}
+		if (opts.view === 'bases') {
+			return { kind: 'back', to: 'static' };
+		}
+		return { kind: 'none' };
+	}
+	return { kind: 'none' };
+}
+
 export function filterAtMenuItems(items: AtMenuItem[], query: string): AtMenuItem[] {
 	const q = norm(query);
 	if (!q) {
@@ -45,6 +90,8 @@ export function buildStaticAtMenuItems(opts: {
 	workspaceOpen: boolean;
 	/** 电脑操作开关（开启时才提供该提及项） */
 	computerEnabled: boolean;
+	/** 外置浏览器引擎开关（开启时 Browser 项副标题切为外置语义） */
+	browserExternal: boolean;
 }): AtMenuItem[] {
 	const items: AtMenuItem[] = [
 		{
@@ -57,7 +104,10 @@ export function buildStaticAtMenuItems(opts: {
 		{
 			id: 'browser',
 			label: 'Browser',
-			subtitle: '引用内置浏览器当前页面',
+			// info 外置引擎下不再引用内置浏览器页面，副标题改为外置操作语义
+			subtitle: opts.browserExternal
+				? '使用外置浏览器执行网页操作'
+				: '引用内置浏览器当前页面',
 			insertText: '@Browser',
 			icon: 'browser',
 		},

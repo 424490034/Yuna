@@ -185,17 +185,33 @@ describe('SettingsCapabilityPanel 外部调用分组', () => {
 		expect(card?.className).toContain('is-selected');
 	});
 
-	it('外部调用分组文案在中英文案表齐备', () => {
+	it('外部调用分组文案在中英文案表齐备（面板实际使用的全部 12 个 key）', () => {
 		const keys = [
 			'settings.general.externalCalls',
 			'settings.general.externalCallsDesc',
 			'settings.general.externalCallsBrowser',
 			'settings.general.externalCallsComputer',
+			'settings.general.browserEngine',
+			'settings.general.browserEngineBuiltin',
+			'settings.general.browserEngineBuiltinDesc',
+			'settings.general.browserEngineExternal',
+			'settings.general.browserEngineExternalDesc',
+			'settings.general.browserEngineHint',
+			'settings.general.computerUse',
+			'settings.general.computerUseHint',
 		];
+		expect(keys).toHaveLength(12);
 		for (const key of keys) {
 			expect(messagesZhCN[key]).toBeTruthy();
 			expect(messagesEn[key]).toBeTruthy();
 		}
+	});
+
+	it('能力卡图标为内联 SVG（不以 <img> 引用位图，stroke 随主题令牌着色）', () => {
+		const { container } = renderPanel();
+		expect(container.querySelectorAll('img')).toHaveLength(0);
+		// 分组图标 + 两档单选卡 + 电脑操作开关卡 = 4 个内联 SVG
+		expect(container.querySelectorAll('svg').length).toBeGreaterThanOrEqual(4);
 	});
 });
 

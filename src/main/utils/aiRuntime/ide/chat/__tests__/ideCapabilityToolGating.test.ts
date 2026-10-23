@@ -259,6 +259,7 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
     signal?: AbortSignal,
     toolName = 'computer',
     shellPermissionMode: 'always' | 'rules' | 'ask_every_time' = 'always',
+    ruleContent?: string,
   ): Parameters<typeof buildIdeToolSet>[2] {
     return {
       yunaWinId: 'win-test',
@@ -275,7 +276,16 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
         skipSafeShellCommandsConfirm: false,
         shouldAvoidPermissionPrompts: false,
         toolPermissionRules:
-          behavior === 'none' ? [] : [{ behavior, toolName }],
+          behavior === 'none'
+            ? []
+            : [
+                {
+                  behavior,
+                  toolName,
+                  // info 可选内容约束：验证审批门以真实调用入参做 ruleContent 级命中
+                  ...(ruleContent !== undefined ? { ruleContent } : {}),
+                },
+              ],
       },
       notifyUserRejection: mockNotifyRejection,
     };
@@ -452,6 +462,36 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
     const result = await tool.execute({ action: 'open', url: 'https://example.com' });
     expect(result).toContain('error:');
     expect(mockWorkerCalls).toHaveLength(0);
+  });
+
+  it('浏览器带 ruleContent 的 deny 规则按真实入参命中：入参含该 URL 即拒绝', async () => {
+    mockCapabilitySettings.browserEngine = 'external';
+    const set = (await buildIdeToolSet(
+      workspaceRoot,
+      'thread-capability',
+      makeInteraction('deny', undefined, 'browser', 'always', 'https://example.com'),
+    )) as Record<string, unknown>;
+    const tool = set['browser'] as {
+      execute: (input: unknown) => Promise<string>;
+    };
+    const result = await tool.execute({ action: 'open', url: 'https://example.com/x' });
+    expect(result).toContain('error:');
+    expect(mockWorkerCalls).toHaveLength(0);
+  });
+
+  it('浏览器带 ruleContent 的 deny 规则入参不匹配：规则不生效，always 档放行到 worker', async () => {
+    mockCapabilitySettings.browserEngine = 'external';
+    const set = (await buildIdeToolSet(
+      workspaceRoot,
+      'thread-capability',
+      makeInteraction('deny', undefined, 'browser', 'always', 'https://blocked.example'),
+    )) as Record<string, unknown>;
+    const tool = set['browser'] as {
+      execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
+    };
+    const output = await tool.execute({ action: 'open', url: 'https://example.com' });
+    expect(output.value).toEqual([{ type: 'text', text: 'worker-ok' }]);
+    expect(mockWorkerCalls).toHaveLength(1);
   });
 
   it('浏览器标签列举为只读动作：不挂审批门直接放行', async () => {

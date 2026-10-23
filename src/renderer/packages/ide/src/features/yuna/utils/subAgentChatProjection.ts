@@ -1,10 +1,13 @@
 import type { AgentLifecycleStatus, AgentSessionSnapshotAgent } from '../types/agentSessionTypes';
-import { isAsideChatMessage, type ChatMessage } from '../types/threadTypes';
+import type { ChatMessage } from '../types/threadTypes';
 import type { TFunction } from '../i18n';
 import {
 	parseAgentAssistantPayload,
 	parseAgentAssistantPayloadRepaired,
 } from './agentStructuredMessage';
+
+// info 去重过滤已拆分至 subAgentReplyDedup，经本文件门面重导出保持既有 import 路径
+export { filterDuplicateSubAgentReplies } from './subAgentReplyDedup';
 
 /** 落库消息 id 中的时间戳片段（msg-<时间戳>-<角色>-<随机>） */
 const MESSAGE_ID_TIMESTAMP = /^msg-(\d{10,})-/;
@@ -159,95 +162,6 @@ export function findCompactionFallbackIndex(
 		return notAfterStart[0]!.index;
 	}
 	return candidates[0]!.index;
-}
-
-function normalizeReplyContent(content: string): string {
-	return content.replace(/\r\n?/g, '\n').trim();
-}
-
-function latestAssistantReply(agent: AgentSessionSnapshotAgent): string | null {
-	for (let i = agent.messages.length - 1; i >= 0; i--) {
-		const message = agent.messages[i];
-		if (message?.role !== 'assistant') {
-			continue;
-		}
-		const normalized = normalizeReplyContent(message.content);
-		if (normalized) {
-			return normalized;
-		}
-	}
-	return null;
-}
-
-function lastUserMessageIndex(messages: readonly ChatMessage[]): number {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const message = messages[i];
-		// info aside 投递消息不是真实用户消息，去重边界须落在真实用户消息上
-		if (message && message.role === 'user' && !isAsideChatMessage(message)) {
-			return i;
-		}
-	}
-	return -1;
-}
-
-/**
- * 找到当轮最后一条**有内容**的 assistant 消息下标（当轮结论）。
- * 空内容的尾消息（无文本收尾轮落下的空 assistant 消息）不充当结论，
- * 否则真正的输出会被判到结论之外而遭去重隐藏；一条都没有时返回 -1。
- */
-function lastAssistantMessageIndex(messages: readonly ChatMessage[]): number {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const message = messages[i];
-		if (message && message.role === 'assistant' && normalizeReplyContent(message.content)) {
-			return i;
-		}
-	}
-	return -1;
-}
-
-export function filterDuplicateSubAgentReplies(
-	messages: readonly ChatMessage[],
-	agentsById: Record<string, AgentSessionSnapshotAgent> | null | undefined
-): ChatMessage[] {
-	const agents = Object.values(agentsById ?? {});
-	if (agents.length === 0 || messages.length === 0) {
-		return messages as ChatMessage[];
-	}
-	const hiddenReplies = new Set<string>();
-	for (const agent of agents) {
-		// info 失败与中止是独立的生命周期事实，不参与去重隐藏：
-		// info 父级复述的失败/中止说明必须可见，否则用户只能从卡片标签得知子任务异常
-		if (agent.status === 'failed' || agent.status === 'stopped') {
-			continue;
-		}
-		const reply = latestAssistantReply(agent);
-		if (reply) {
-			hiddenReplies.add(reply);
-		}
-	}
-	if (hiddenReplies.size === 0) {
-		return messages as ChatMessage[];
-	}
-	const latestUserIndex = lastUserMessageIndex(messages);
-	// info 当轮结论必须可见：最后一条有内容的 assistant 消息即便与子智能体回复逐字相同也不隐藏，
-	// info 否则回合收尾瞬间整轮内容会被清空（切会话后子智能体快照为空，过滤失效又恢复显示）。
-	const conclusionIndex = lastAssistantMessageIndex(messages);
-	let changed = false;
-	const filtered = messages.filter((message, index) => {
-		if (index <= latestUserIndex || message.role !== 'assistant') {
-			return true;
-		}
-		if (index === conclusionIndex) {
-			return true;
-		}
-		const normalized = normalizeReplyContent(message.content);
-		if (normalized && hiddenReplies.has(normalized)) {
-			changed = true;
-			return false;
-		}
-		return true;
-	});
-	return changed ? filtered : messages as ChatMessage[];
 }
 
 export function subAgentCardBodyLabel(t: TFunction, status: AgentLifecycleStatus): string {

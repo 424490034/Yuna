@@ -1,4 +1,4 @@
-/* structure tokens (independent of light/dark mode) */
+﻿/* structure tokens (independent of light/dark mode) */
 :root {
   --void-ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
   --void-ease-spring: cubic-bezier(0.34, 1.2, 0.64, 1);
@@ -23491,10 +23491,15 @@ button.ref-scm-section-head--toggle:hover {
 }
 
 .ref-settings-capability-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 20px;
   height: 20px;
   flex-shrink: 0;
   opacity: 0.9;
+  /* 内联 SVG 图标色：跟随主题令牌切换，替代硬编码色值 */
+  color: var(--void-fg-2);
 }
 
 .ref-settings-capability-card-text {
