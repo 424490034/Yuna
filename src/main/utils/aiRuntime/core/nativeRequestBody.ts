@@ -5,6 +5,8 @@ import type {
   LanguageModelV3Prompt,
 } from '@ai-sdk/provider';
 import type { ModelCapabilities } from './types';
+// info 请求组装兼容层（视觉占位常量 / 输出上限钳制）
+import { NON_VISION_IMAGE_PLACEHOLDER, clampProviderOutputTokens } from './requestCompatCore';
 
 // info 将 assistant/tool 消息中的输出统一转为字符串
 function stringifyToolOutput(output: unknown): string {
@@ -201,11 +203,18 @@ export function toOpenAiMessages(
         );
 
       if (!hasImage) {
-        // info 纯文本（或非视觉模型）：保持字符串 content（图片 part 被丢弃，由文本中的附件路径供工具读取）
-        const content = message.content
+        // info 纯文本模型收到图片：剥离 image part 并注入占位文本（模型可感知图片被省略），
+        // info 比静默丢弃更好——模型能告知用户"看不到图"而非凭空作答
+        const sawImage = message.content.some(
+          (part) => part.type === 'file' && part.mediaType.startsWith('image/'),
+        );
+        const parts = message.content
           .filter((part) => part.type === 'text')
-          .map((part) => part.text)
-          .join('\n');
+          .map((part) => part.text);
+        if (sawImage) {
+          parts.push(NON_VISION_IMAGE_PLACEHOLDER);
+        }
+        const content = parts.join('\n');
 
         result.push({
           role: 'user',
@@ -436,7 +445,8 @@ export function toOpenAiTools(
 
 // info 根据模型能力清洗不兼容的请求参数
 // info 处理：temperature 不支持则移除、temperature 范围钳位、topP/topK 不支持则移除、tools 不支持则移除
-// info o1/o3/o4/gpt-5 系推理模型名判定（温度恒为 1，不依赖能力表）
+// info o1/o3/o4/gpt-5/gpt-6 系推理模型名判定（温度恒为 1，不依赖能力表）；
+// info gpt-6 系在部分网关（如 opencode Go）同样拒绝 temperature 参数（强制 1 也 400）
 export function isReasoningModelFixedTemperature(modelId: string): boolean {
   // info 剥 vendor 前缀（openai/o3-mini 类自定义 id），采用 sanitizeBodyForModel 的归一方式
   const name = modelId.trim().split('/').pop() ?? modelId.trim();
@@ -444,7 +454,7 @@ export function isReasoningModelFixedTemperature(modelId: string): boolean {
   if (/^gpt-5-chat/i.test(name)) {
     return false;
   }
-  return /^(o[134](-preview|-mini|-pro|-mini-high)?(-\d{4}-\d{2}-\d{2})?(?=$|[^.\d])|gpt-5($|[^.\d])|gpt-5\.\d)/i.test(
+  return /^(o[134](-preview|-mini|-pro|-mini-high)?(-\d{4}-\d{2}-\d{2})?(?=$|[^.\d])|gpt-5($|[^.\d])|gpt-5\.\d|gpt-6($|[^.\d])|gpt-6\.\d)/i.test(
     name,
   );
 }
@@ -547,31 +557,33 @@ export function buildChatCompletionsBody(
     }
   }
 
-  if (options.temperature !== undefined) {
-    // info o 系/GPT-5 推理模型仅支持默认温度 1（thinkingLevel 强制规则），
-    // info 经兼容网关下发其他温度值会 400（Unsupported value: temperature），不依赖能力表登记
-    if (isReasoningModelFixedTemperature(modelId)) {
-      body.temperature = 1;
-    } else {
-      body.temperature = options.temperature;
-    }
+  // info 采样参数整组门控：推理模型（o 系/GPT-5/GPT-6）对显式采样参数出现即 400（与值无关，
+  // info 显式 1 亦被严格网关拒绝），temperature/top_p 同组省略；常规模型照常透传。
+  // info 输出上限不受该门控影响：官方 API 对推理模型要求 max_completion_tokens 字段名（下方独立分支）
+  const supportsSamplingParams = !isReasoningModelFixedTemperature(modelId);
+  if (supportsSamplingParams && options.temperature !== undefined) {
+    body.temperature = options.temperature;
   }
 
-  if (options.topP !== undefined) {
+  if (supportsSamplingParams && options.topP !== undefined) {
     body.top_p = options.topP;
   }
 
   if (options.maxOutputTokens !== undefined) {
+    // info provider 级输出天花板钳制（目录 maxTokens 常为上下文窗口口径，超真实上限被上游 400）
+    const clamped = clampProviderOutputTokens(options.maxOutputTokens);
     // info o 系/GPT-5 推理模型官方 API 仅接受 max_completion_tokens，max_tokens 会被 400 拒绝
     if (isReasoningModelFixedTemperature(modelId)) {
-      body.max_completion_tokens = options.maxOutputTokens;
+      body.max_completion_tokens = clamped;
     } else {
-      body.max_tokens = options.maxOutputTokens;
+      body.max_tokens = clamped;
     }
   }
 
   if (options.stopSequences && options.stopSequences.length > 0) {
-    body.stop = options.stopSequences;
+    // info 单序列发字符串形态（严格端点挑剔数组）；多序列发数组并钳制官方硬上限 4 个
+    const sequences = options.stopSequences.slice(0, 4);
+    body.stop = sequences.length === 1 ? sequences[0] : sequences;
   }
 
   // info 根据模型能力清洗不兼容参数（温度范围钳位、移除不支持的 topP/topK/tools）

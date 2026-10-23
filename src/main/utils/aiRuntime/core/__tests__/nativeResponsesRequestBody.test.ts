@@ -286,3 +286,232 @@ describe('buildResponsesBody（必回放派生）', () => {
     expect(input.some((item) => item.type === 'reasoning')).toBe(false);
   });
 });
+
+describe('buildResponsesBody（上游参数兼容）', () => {
+  it('gpt-6 系推理模型 → 不携带 temperature（上游 400 Unsupported parameter）', () => {
+    const body = buildResponsesBody(
+      'gpt-6-luna',
+      {
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+        temperature: 0.7,
+        topP: 0.9,
+      } as unknown as LanguageModelV3CallOptions,
+      false,
+      'openai'
+    );
+    expect(body).not.toHaveProperty('temperature');
+    // info omp supports-sampling-params 整组省略语义：top_p 与 temperature 同门控
+    expect(body).not.toHaveProperty('top_p');
+  });
+
+  it('常规对话模型 → temperature 与 top_p 正常透传（回归）', () => {
+    const body = buildResponsesBody(
+      'deepseek-chat',
+      {
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+        temperature: 0.7,
+        topP: 0.9,
+      } as unknown as LanguageModelV3CallOptions,
+      false,
+      'deepseek'
+    );
+    expect(body).toHaveProperty('temperature', 0.7);
+    expect(body).toHaveProperty('top_p', 0.9);
+  });
+
+  it('strict 工具 schema 加固：根节点补 additionalProperties=false + required 全键', () => {
+    const body = buildResponsesBody(
+      'gpt-6-luna',
+      {
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+        tools: [
+          {
+            type: 'function',
+            name: 'TaskCreate',
+            description: '派发子任务',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                title: { type: 'string' },
+                detail: { type: 'object', properties: { text: { type: 'string' } } },
+              },
+            },
+          },
+        ],
+      } as unknown as LanguageModelV3CallOptions,
+      false,
+      'openai'
+    );
+    const tools = body.tools as Array<Record<string, unknown>>;
+    const params = tools[0].parameters as Record<string, unknown>;
+    expect(params).toHaveProperty('additionalProperties', false);
+    expect(params).toHaveProperty('required', ['title', 'detail']);
+    // info 嵌套 object 节点同样加固（strict 模式逐层校验）
+    const detail = (params.properties as Record<string, unknown>).detail as Record<string, unknown>;
+    expect(detail).toHaveProperty('additionalProperties', false);
+    expect(detail).toHaveProperty('required', ['text']);
+    expect(tools[0]).toHaveProperty('strict', true);
+  });
+
+  it('schema 内 anyOf/items 分支中的 object 节点同样加固', () => {
+    const body = buildResponsesBody(
+      'gpt-6-luna',
+      {
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+        tools: [
+          {
+            type: 'function',
+            name: 'Patch',
+            description: '补丁',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                payload: {
+                  anyOf: [
+                    { type: 'object', properties: { a: { type: 'string' } } },
+                    { type: 'array', items: { type: 'object', properties: { b: { type: 'string' } } } },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      } as unknown as LanguageModelV3CallOptions,
+      false,
+      'openai'
+    );
+    const tools = body.tools as Array<Record<string, unknown>>;
+    const params = tools[0].parameters as Record<string, unknown>;
+    const payload = (params.properties as Record<string, unknown>).payload as Record<string, unknown>;
+    const branches = payload.anyOf as Array<Record<string, unknown>>;
+    expect(branches[0]).toHaveProperty('additionalProperties', false);
+    expect(branches[1].items).toHaveProperty('additionalProperties', false);
+  });
+
+  it('显式 additionalProperties=true 的节点 → strict 规范强制统一为 false', () => {
+    const body = buildResponsesBody(
+      'gpt-6-luna',
+      {
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+        tools: [
+          {
+            type: 'function',
+            name: 'Open',
+            description: '开放',
+            inputSchema: {
+              type: 'object',
+              properties: { a: { type: 'string' } },
+              additionalProperties: true,
+            },
+          },
+        ],
+      } as unknown as LanguageModelV3CallOptions,
+      false,
+      'openai'
+    );
+    const tools = body.tools as Array<Record<string, unknown>>;
+    const params = tools[0].parameters as Record<string, unknown>;
+    // info strict:true 与 additionalProperties:true 是上游不允许的组合，统一加固为 false
+    expect(params).toHaveProperty('additionalProperties', false);
+    expect(params).toHaveProperty('required', ['a']);
+  });
+
+  it('strict 不支持的关键字（propertyNames 等）→ 递归剥离', () => {
+    const body = buildResponsesBody(
+      'gpt-6-luna',
+      {
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+        tools: [
+          {
+            type: 'function',
+            name: 'browser_control',
+            description: '控制',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                fingerprint: {
+                  type: 'object',
+                  properties: { id: { type: 'string', pattern: '^fp_' } },
+                  propertyNames: { pattern: '^[a-z]+$' },
+                },
+                mode: { type: 'string', format: 'ipv4' },
+              },
+            },
+          },
+        ],
+      } as unknown as LanguageModelV3CallOptions,
+      false,
+      'openai'
+    );
+    const tools = body.tools as Array<Record<string, unknown>>;
+    const params = tools[0].parameters as Record<string, unknown>;
+    const fingerprint = (params.properties as Record<string, unknown>).fingerprint as Record<string, unknown>;
+    expect(fingerprint).not.toHaveProperty('propertyNames');
+    expect(fingerprint).toHaveProperty('additionalProperties', false);
+    // info 标量约束（pattern/format 等 strict 不支持）同样剥离
+    const idNode = (fingerprint.properties as Record<string, unknown>).id as Record<string, unknown>;
+    expect(idNode).not.toHaveProperty('pattern');
+    const modeNode = (params.properties as Record<string, unknown>).mode as Record<string, unknown>;
+    expect(modeNode).not.toHaveProperty('format');
+    expect(modeNode).toHaveProperty('type', 'string');
+  });
+
+  it('type 数组联合（如 [string, null]）→ 规范化为首个受支持类型', () => {
+    const body = buildResponsesBody(
+      'gpt-6-luna',
+      {
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+        tools: [
+          {
+            type: 'function',
+            name: 'Set',
+            description: '设置',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                value: { type: ['string', 'null'] },
+              },
+            },
+          },
+        ],
+      } as unknown as LanguageModelV3CallOptions,
+      false,
+      'openai'
+    );
+    const tools = body.tools as Array<Record<string, unknown>>;
+    const params = tools[0].parameters as Record<string, unknown>;
+    const valueNode = (params.properties as Record<string, unknown>).value as Record<string, unknown>;
+    expect(valueNode).toHaveProperty('type', 'string');
+  });
+
+  it('无属性 object 节点 → 补空 properties + 空 required（上游 strict 要求字段齐全）', () => {
+    const body = buildResponsesBody(
+      'gpt-6-luna',
+      {
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+        tools: [
+          {
+            type: 'function',
+            name: 'Ping',
+            description: '探活',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                meta: { type: 'object' },
+              },
+            },
+          },
+        ],
+      } as unknown as LanguageModelV3CallOptions,
+      false,
+      'openai'
+    );
+    const tools = body.tools as Array<Record<string, unknown>>;
+    const params = tools[0].parameters as Record<string, unknown>;
+    const metaNode = (params.properties as Record<string, unknown>).meta as Record<string, unknown>;
+    expect(metaNode).toHaveProperty('type', 'object');
+    expect(metaNode).toHaveProperty('properties', {});
+    expect(metaNode).toHaveProperty('required', []);
+    expect(metaNode).toHaveProperty('additionalProperties', false);
+  });
+});

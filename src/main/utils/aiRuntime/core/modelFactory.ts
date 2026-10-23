@@ -19,6 +19,12 @@ import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { fetchWithTransportRetry } from './nativeLanguageModel';
 import { withLlmTransportRetry } from './llmTransportCore';
 import { createOpenAIResponsesLanguageModel } from './nativeResponsesLanguageModel';
+// info openai-responses 端点规范化 + opencode Go 网关会话头（纯函数，便于单测）
+import {
+  buildOpencodeSessionHeaders,
+  isOpencodeGatewayVendor,
+  resolveResponsesBaseUrl,
+} from './responsesEndpointCore';
 // info 思考回放护栏：跨模型签名预剥 + 签名类 400 透明重试
 import { withThinkingReplayGuard } from './thinkingReplayGuard';
 import { aiLogger } from '../../logger';
@@ -234,7 +240,18 @@ export function createLanguageModel(
     }
 
     case 'openai-responses': {
-      const resolvedBaseUrl = resolveBaseUrlWithFallback(baseUrl, vendorId);
+      // info 端点规范化：裸域名/无版本段自动补 /v1（如 https://opencode.ai/zen/go → /v1/responses），
+      // info 已含版本段或显式 /responses 路径原样保留（用户自拼完整路径优先）
+      const resolvedBaseUrl = resolveResponsesBaseUrl(
+        resolveBaseUrlWithFallback(baseUrl, vendorId)
+      );
+
+      // info opencode Go 网关强制 x-opencode-session 头（缺失返回 MissingSessionID）：
+      // info 按厂商/端点判定后自动注入；用户 headers（身份预设 opencode / 手动配置）中
+      // info 已显式携带同名字段时以用户值为准（置于 spread 后位覆盖自动注入）
+      const opencodeSessionHeaders = isOpencodeGatewayVendor(vendorId, resolvedBaseUrl)
+        ? buildOpencodeSessionHeaders(undefined, true)
+        : {};
 
       aiLogger.info(
         `[AiRuntimeCore] 使用 OpenAI Responses provider: vendor=${vendorId || 'openai'}, model=${modelId}, baseUrl=${resolvedBaseUrl}`,
@@ -244,7 +261,7 @@ export function createLanguageModel(
         modelId,
         apiKey,
         baseUrl: resolvedBaseUrl,
-        headers,
+        headers: { ...opencodeSessionHeaders, ...(headers ?? {}) },
         provider: vendorId || 'openai',
         traceContext,
         proxyUrl: config.proxyUrl,

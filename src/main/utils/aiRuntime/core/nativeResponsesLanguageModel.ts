@@ -11,6 +11,23 @@ import type {
 import type { FetchFunction } from '@ai-sdk/provider-utils';
 import { buildResponsesBody } from './nativeResponsesRequestBody';
 import { parseResponsesSseStream } from './nativeResponsesSseParser';
+import {
+  StripTemplateKwargReasoningEffort,
+  buildReasoningEffortRetryBody,
+  createReasoningEffortFallbackState,
+  demoteReasoningEffort,
+  getReasoningEffortFallback,
+  isReasoningEffortUnsupportedError,
+  rememberReasoningEffortFallback,
+} from './reasoningEffortFallbackCore';
+// info Responses 链式续接（previous_response_id 增量上传 + stale 断链自愈）
+import {
+  buildChainedResponsesInput,
+  createResponsesChainState,
+  registerChainStaleFailure,
+  updateChainAfterSuccess,
+  isStalePreviousResponseError,
+} from './responsesChainCore';
 import { aiLogger } from '../../logger';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { buildModelHttpError, fetchWithTransportRetry, resolveFetchFn } from './nativeLanguageModel';
@@ -89,6 +106,21 @@ interface ResponsesGenerateData {
     message?: string;
     code?: string;
   };
+}
+
+// info 流式响应 id 捕获：response-metadata part 携带 id，首个 id 回调链头更新（幂等，仅首个生效）
+async function* captureResponseIdForChain(
+  stream: AsyncIterable<LanguageModelV3StreamPart>,
+  onResponseId: (id: string) => void,
+): AsyncGenerator<LanguageModelV3StreamPart> {
+  let captured = false;
+  for await (const part of stream) {
+    if (!captured && part.type === 'response-metadata' && typeof part.id === 'string' && part.id) {
+      captured = true;
+      onResponseId(part.id);
+    }
+    yield part;
+  }
 }
 
 // info 将异步迭代器转为 ReadableStream
@@ -220,8 +252,7 @@ function parseNonStreamingResponse(data: ResponsesGenerateData): {
 // info 创建 OpenAI Responses API LanguageModelV3
 export function createOpenAIResponsesLanguageModel(
   config: OpenAIResponsesLanguageModelConfig,
-): LanguageModelV3 {
-  const cleanBaseUrl = config.baseUrl.replace(/\/+$/, '');
+): LanguageModelV3 {  const cleanBaseUrl = config.baseUrl.replace(/\/+$/, '');
   const responsesUrl = `${cleanBaseUrl}/responses`;
 
   // info 解析 fetch 实现 — 当 traceContext 存在时包装为 traced fetch
@@ -233,6 +264,118 @@ export function createOpenAIResponsesLanguageModel(
     config.proxyNoProxy,
   );
 
+  // info 会话级推理力度降级记忆：同模型踩过一次 400 后直接用降级档，不再重复踩
+  const effortFallbackState = createReasoningEffortFallbackState();
+  // info 模型降级记忆键（provider/modelId 归一，跨会话条目稳定）
+  const effortModelKey = `${config.provider}/${config.modelId}`;
+  // info 链式续接会话状态（previous_response_id 增量上传；stale 自愈；连续失效永久禁用）
+  const chainState = createResponsesChainState();
+
+  // info 带推理力度降级 + 链式续接的请求执行：
+  // info ① 上游 400 拒绝 reasoning_effort（值/参数/拼写变体）时按降级档重试一次并记忆；
+  // info ② 链可续（历史只增）时仅发增量 input + previous_response_id，省重复上传；
+  // info ③ 链失效（stale/端点不支持）自动断链全量重放，连续失效达上限永久禁用。
+  const postResponsesWithEffortFallback = async (
+    body: Record<string, unknown>,
+    isStream: boolean,
+    signal: AbortSignal | undefined,
+    label: string,
+  ): Promise<Response> => {
+    const post = (payload: Record<string, unknown>): Promise<Response> =>
+      fetchWithTransportRetry(
+        label,
+        responsesUrl,
+        {
+          method: 'POST',
+          headers: buildRequestHeaders(config, isStream),
+          body: JSON.stringify(payload),
+          signal,
+        },
+        fetchFn,
+      );
+
+    // info 会话记忆命中：直接应用降级档（若有）后首发
+    const remembered = getReasoningEffortFallback(effortFallbackState, effortModelKey);
+    let payload = remembered ? buildReasoningEffortRetryBody(body, remembered) : body;
+    // info 链式续接：input 为数组且链可续时截去已上报前缀（store 语义由端点侧决定，
+    // info 链式仅在端点接受 previous_response_id 时生效，stale 自愈保证首次尝试无副作用）
+    const rawInput = payload.input;
+    if (Array.isArray(rawInput)) {
+      chainInputCountRef.current = rawInput.length;
+      const chained = buildChainedResponsesInput(rawInput, chainState);
+      if (chained.previousResponseId) {
+        payload = { ...payload, input: chained.input, previous_response_id: chained.previousResponseId };
+        aiLogger.info(
+          `[ResponsesModel/${config.provider}] 链式续接: prev=${chained.previousResponseId}, 增量=${chained.input.length}/${rawInput.length}`,
+        );
+      } else {
+        payload = { ...payload, input: chained.input };
+      }
+    }
+    let response = await post(payload);
+
+    if (response.ok) {
+      // info 链续接成功占位：实际链头更新在响应解析处（doGenerate/doStream 拿到 id 后调用）
+      return response;
+    }
+    // info 链失效自愈：previous_response_id 类错误 → 断链全量重放一次（stale 计数达上限永久禁用）
+    if (response.status === 400) {
+      const staleBody = await response.text().catch(() => '');
+      if (isStalePreviousResponseError(new Error(staleBody)) && payload.previous_response_id) {
+        registerChainStaleFailure(chainState);
+        aiLogger.warn(
+          `[ResponsesModel/${config.provider}] 链式续接失效，断链全量重放: staleFailures=${chainState.staleFailures}, disabled=${chainState.disabled}`,
+        );
+        const replay = { ...payload };
+        delete replay.previous_response_id;
+        if (Array.isArray(rawInput)) {
+          replay.input = rawInput;
+        }
+        response = await post(replay);
+        return response;
+      }
+    }
+    // info 仅请求级 400 参与降级（429/5xx/401 走外层重试与 Key 轮转）
+    if (response.status !== 400) {
+      return response;
+    }
+    const errorBody = await response.text().catch(() => '');
+    if (!isReasoningEffortUnsupportedError(errorBody)) {
+      // info 非 reasoning 拒绝：抛带原始 body 的 HTTP 错误（与原行为一致）
+      throw buildModelHttpError(label, config, isStream ? 'doStream' : 'doGenerate', response, errorBody);
+    }
+    // info 首次踩坑：确定降级动作并记忆（值降级 / 模板 kwarg 拼写剥离）
+    const templateKwargRejected = errorBody.toLowerCase().includes('chat_template_kwargs');
+    const currentEffort =
+      (payload.reasoning as { effort?: string } | undefined)?.effort ??
+      (payload.chat_template_kwargs as { reasoning_effort?: string } | undefined)?.reasoning_effort ??
+      '';
+    const fallback = templateKwargRejected
+      ? StripTemplateKwargReasoningEffort
+      : demoteReasoningEffort(currentEffort);
+    if (fallback === null) {
+      // info 已是最低档仍被拒：原样抛出（无可降级）
+      throw buildModelHttpError(label, config, isStream ? 'doStream' : 'doGenerate', response, errorBody);
+    }
+    rememberReasoningEffortFallback(effortFallbackState, effortModelKey, fallback);
+    aiLogger.warn(
+      `[ResponsesModel/${config.provider}] reasoning_effort 被拒，降级重试: ${templateKwargRejected ? 'chat_template_kwargs 剥离' : `${currentEffort || '<none>'} → ${String(fallback)}`}`,
+    );
+    payload = buildReasoningEffortRetryBody(payload, fallback);
+    response = await post(payload);
+    return response;
+  };
+
+  // info 链式续接的 input 计数（doGenerate/doStream 内组装后暂存，成功回写链头用）
+  const chainInputCountRef = { current: 0 };
+
+  // info 链头更新（响应成功后调用）：记录响应 id 与 input 计数供下轮增量判定
+  const recordChainSuccess = (responseId: string | undefined): void => {
+    if (responseId && !chainState.disabled) {
+      updateChainAfterSuccess(chainState, responseId, chainInputCountRef.current, 0);
+    }
+  };
+
   return {
     specificationVersion: 'v3',
     provider: config.provider,
@@ -240,23 +383,18 @@ export function createOpenAIResponsesLanguageModel(
     supportedUrls: {},
 
     async doGenerate(options: LanguageModelV3CallOptions) {
-      const body = buildResponsesBody(config.modelId, options, false, config.provider);
+      const body = buildResponsesBody(config.modelId, options, false, config.provider, config.baseUrl);
 
       aiLogger.info(
         `[ResponsesModel/${config.provider}] doGenerate url=${responsesUrl}, bodyKeys=[${Object.keys(body).join(', ')}]`,
       );
 
-      // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）
-      const response = await fetchWithTransportRetry(
+      // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）+ 推理力度降级
+      const response = await postResponsesWithEffortFallback(
+        body,
+        false,
+        options.abortSignal,
         `ResponsesModel/${config.provider}`,
-        responsesUrl,
-        {
-          method: 'POST',
-          headers: buildRequestHeaders(config, false),
-          body: JSON.stringify(body),
-          signal: options.abortSignal,
-        },
-        fetchFn,
       );
 
       const responseHeaders: SharedV3Headers = Object.fromEntries(
@@ -275,6 +413,8 @@ export function createOpenAIResponsesLanguageModel(
 
       const data = (await response.json()) as ResponsesGenerateData;
       const parsed = parseNonStreamingResponse(data);
+      // info 链头更新：非流响应直接拿到响应 id，供下轮增量续接
+      recordChainSuccess(data.id);
 
       return {
         ...parsed,
@@ -290,7 +430,7 @@ export function createOpenAIResponsesLanguageModel(
     },
 
     async doStream(options: LanguageModelV3CallOptions) {
-      const body = buildResponsesBody(config.modelId, options, true, config.provider);
+      const body = buildResponsesBody(config.modelId, options, true, config.provider, config.baseUrl);
 
       aiLogger.info(
         `[ResponsesModel/${config.provider}] doStream url=${responsesUrl}, bodyKeys=[${Object.keys(body).join(', ')}]`,
@@ -302,17 +442,12 @@ export function createOpenAIResponsesLanguageModel(
         );
       }
 
-      // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）
-      const response = await fetchWithTransportRetry(
+      // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）+ 推理力度降级
+      const response = await postResponsesWithEffortFallback(
+        body,
+        true,
+        options.abortSignal,
         `ResponsesModel/${config.provider}`,
-        responsesUrl,
-        {
-          method: 'POST',
-          headers: buildRequestHeaders(config, true),
-          body: JSON.stringify(body),
-          signal: options.abortSignal,
-        },
-        fetchFn,
       );
 
       const responseHeaders: SharedV3Headers = Object.fromEntries(
@@ -329,8 +464,14 @@ export function createOpenAIResponsesLanguageModel(
         throw buildModelHttpError('ResponsesModel', config, 'doStream', response, errorBody);
       }
 
+      // info 链头更新：流式响应 id 从 SSE 流内捕获（response.created 事件首个 id 写入）
+      const streamWithChainUpdate = captureResponseIdForChain(
+        parseResponsesSseStream(response),
+        (id) => recordChainSuccess(id),
+      );
+
       return {
-        stream: asyncIterableToStream(parseResponsesSseStream(response)),
+        stream: asyncIterableToStream(streamWithChainUpdate),
         request: { body },
         response: {
           headers: responseHeaders,

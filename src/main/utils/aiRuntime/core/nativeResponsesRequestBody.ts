@@ -2,9 +2,17 @@ import type {
   LanguageModelV3CallOptions,
   LanguageModelV3Prompt,
 } from '@ai-sdk/provider';
+import type { ModelCapabilities } from './types';
 import { toOpenAiTools, toImageUrl, isReasoningModelFixedTemperature } from './nativeRequestBody';
 // info 端点思考密文能力（include 枚举门控，未知端点不带）
 import { resolveModelCapabilities } from './modelCapabilities';
+// info strict 工具 schema 预检隔离（坏工具单工具剔除，防整轮 400）
+import { quarantineInvalidTools } from './strictToolValidation';
+import { aiLogger } from '../../logger';
+// info 请求组装兼容层（视觉占位常量 / 输出上限钳制）
+import { NON_VISION_IMAGE_PLACEHOLDER, clampProviderOutputTokens } from './requestCompatCore';
+// info 网关路由与 store 检测（OpenRouter 路由字段 / 本地后端 store 规避）
+import { applyGatewayRoutingParams, isOpenRouterBaseUrl, supportsStoreParam } from './gatewayRoutingCore';
 
 // info 将工具返回输出转为 Responses API 可接收的字符串
 function stringifyToolOutput(output: unknown): string {
@@ -150,6 +158,8 @@ export function toResponsesInput(
   options?: {
     replayReasoningItems?: boolean;
     requiresReasoningItem?: 'allTurns' | 'toolTurns';
+    /** 端点能力位（supportsVision 视觉守卫判定；缺省视为不支持视觉） */
+    capabilities?: ModelCapabilities;
   },
 ): {
   instructions?: string;
@@ -159,6 +169,7 @@ export function toResponsesInput(
   const input: Array<Record<string, unknown>> = [];
   const replayReasoningItems = options?.replayReasoningItems === true;
   const requiresReasoningItem = options?.requiresReasoningItem;
+  const capabilities = options?.capabilities;
 
   for (const message of prompt) {
     if (message.role === 'system') {
@@ -170,19 +181,29 @@ export function toResponsesInput(
 
     if (message.role === 'user') {
       // info 多模态支持：文本 → input_text，图片 file part → input_image
-      // info 此前仅提取文本，图片被静默丢弃导致视觉请求失效
+      // info 视觉守卫：capabilities 未声明视觉的端点剥离 input_image 并注入占位文本
+      // info （模型可感知图片被省略，比静默丢弃或上游 400 更优）
+      const supportsVision = capabilities?.supportsVision === true;
       const content: Array<Record<string, unknown>> = [];
       const text = readTextParts(message.content, 'text');
       if (text) {
         content.push({ type: 'input_text', text });
       }
+      let sawImage = false;
       for (const part of message.content) {
         if (part.type === 'file' && part.mediaType.startsWith('image/')) {
+          if (!supportsVision) {
+            sawImage = true;
+            continue;
+          }
           content.push({
             type: 'input_image',
             image_url: toImageUrl(part.data, part.mediaType),
           });
         }
+      }
+      if (sawImage) {
+        content.push({ type: 'input_text', text: NON_VISION_IMAGE_PLACEHOLDER });
       }
       if (content.length > 0) {
         input.push({ role: 'user', content });
@@ -279,7 +300,15 @@ export function toResponsesTools(
   }
 
   const openAiTools = toOpenAiTools(tools).filter((tool) => tool.type === 'function');
-  return openAiTools.map((tool) => {
+  // info strict 预检隔离：坏 schema 工具（enum/const 与 type 矛盾）单工具剔除，
+  // info 防一个工具 400 掉整轮对话（隔离名单仅日志提示，不带工具继续请求）
+  const { tools: validatedTools, quarantined } = quarantineInvalidTools(openAiTools);
+  if (quarantined.length > 0) {
+    aiLogger.warn(
+      `[ResponsesTools] strict schema 预检隔离 ${quarantined.length} 个坏工具: [${quarantined.join(', ')}]`,
+    );
+  }
+  return validatedTools.map((tool) => {
     const fn = tool.function as {
       name?: string;
       description?: string;
@@ -290,10 +319,128 @@ export function toResponsesTools(
       type: 'function',
       name: fn.name ?? '',
       description: fn.description ?? '',
-      parameters: fn.parameters ?? {},
+      // info strict 模式 schema 加固（上游严格校验逐层要求 additionalProperties:false + required 全键）
+      parameters: hardenSchemaForStrictMode(fn.parameters),
       strict: true,
     };
   });
+}
+
+/**
+ * strict 模式 JSON Schema 加固（OpenAI Responses strict:true 硬性要求）：
+ * - 剥离 strict 不支持的关键字（propertyNames/patternProperties/unevaluatedProperties 等）；
+ * - 每个 object 节点强制 additionalProperties: false（strict 不允许开放对象）；
+ * - 每个 object 节点 required 补全为全部属性键（strict 模式不允许可选属性）；
+ * - 递归遍历 properties / items / anyOf / oneOf / allOf / $defs 分支；
+ * - 非对象输入原样返回（容错）。
+ */
+
+/** strict 模式不支持的结构校验关键字（上游 400 逐个实证 + OpenAI structured outputs 文档） */
+const STRICT_UNSUPPORTED_KEYWORDS = [
+	'propertyNames',
+	'patternProperties',
+	'unevaluatedProperties',
+	'unevaluatedItems',
+	'if',
+	'then',
+	'else',
+	'dependentSchemas',
+	'dependentRequired',
+	'contains',
+	'minProperties',
+	'maxProperties',
+	'pattern',
+	'format',
+	'minLength',
+	'maxLength',
+	'minimum',
+	'maximum',
+	'exclusiveMinimum',
+	'exclusiveMaximum',
+	'multipleOf',
+	'minItems',
+	'maxItems',
+	'uniqueItems',
+] as const;
+
+/** 判定 strict 模式支持的 JSON Schema 类型值（上游仅接受 string 形态的六基础类型） */
+function isSupportedSchemaType(type: unknown): boolean {
+	return (
+		type === 'string' ||
+		type === 'number' ||
+		type === 'boolean' ||
+		type === 'integer' ||
+		type === 'object' ||
+		type === 'array' ||
+		type === 'null'
+	);
+}
+
+/** 规范化 strict 不支持的 type 值：anyOf 联合类型 → 任一受支持类型；其余回退 string */
+function normalizeSchemaType(type: unknown): unknown {
+	if (isSupportedSchemaType(type)) {
+		return type;
+	}
+	if (Array.isArray(type)) {
+		const supported = type.find((item) => isSupportedSchemaType(item));
+		return supported ?? 'string';
+	}
+	return 'string';
+}
+
+function hardenSchemaForStrictMode(schema: unknown): unknown {
+	if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
+		return schema;
+	}
+	const node: Record<string, unknown> = {};
+	// info 先剥 strict 不支持的关键字，再拷贝剩余字段
+	for (const [key, value] of Object.entries(schema as Record<string, unknown>)) {
+		if ((STRICT_UNSUPPORTED_KEYWORDS as readonly string[]).includes(key)) {
+			continue;
+		}
+		node[key] = value;
+	}
+	if (node.type !== undefined) {
+		node.type = normalizeSchemaType(node.type);
+	}
+	if (node.type === 'object') {
+		// info strict 模式禁止开放对象：无论用户是否声明统一强制 false
+		node.additionalProperties = false;
+		const properties =
+			node.properties && typeof node.properties === 'object' && !Array.isArray(node.properties)
+				? (node.properties as Record<string, unknown>)
+				: undefined;
+		if (properties) {
+			// 递归加固每个属性子 schema
+			node.properties = Object.fromEntries(
+				Object.entries(properties).map(([key, value]) => [key, hardenSchemaForStrictMode(value)])
+			);
+		} else {
+			// info 无属性节点补空 properties（上游 strict 校验要求字段齐全）
+			node.properties = {};
+		}
+		// info required 恒生成（含空数组）：上游 strict 要求所有 object 节点显式携带 required
+		node.required = Object.keys(node.properties as Record<string, unknown>);
+	}
+  // info 分支/元素子 schema 递归（items 单 schema 或元组数组两种形态）
+  if (node.items !== undefined) {
+    node.items = Array.isArray(node.items)
+      ? node.items.map((item) => hardenSchemaForStrictMode(item))
+      : hardenSchemaForStrictMode(node.items);
+  }
+  for (const keyword of ['anyOf', 'oneOf', 'allOf'] as const) {
+    const branches = node[keyword];
+    if (Array.isArray(branches)) {
+      node[keyword] = branches.map((branch) => hardenSchemaForStrictMode(branch));
+    }
+  }
+  if (node.$defs && typeof node.$defs === 'object' && !Array.isArray(node.$defs)) {
+    const defs = node.$defs as Record<string, unknown>;
+    node.$defs = Object.fromEntries(
+      Object.entries(defs).map(([key, value]) => [key, hardenSchemaForStrictMode(value)])
+    );
+  }
+  return node;
 }
 
 // info 将 V3 tool choice 转为 Responses tool_choice
@@ -347,6 +494,7 @@ export function buildResponsesBody(
   options: LanguageModelV3CallOptions,
   stream: boolean,
   vendorId?: string,
+  baseUrl?: string,
 ): Record<string, unknown> {
   // info 端点思考密文能力（include 门控 + 请求侧思考项回放门控，同一个「端点认识 reasoning 项」声明）
   const capabilities = resolveModelCapabilities(modelId, vendorId ?? '');
@@ -363,14 +511,17 @@ export function buildResponsesBody(
   const { instructions, input } = toResponsesInput(options.prompt, {
     replayReasoningItems,
     requiresReasoningItem,
+    // info 视觉守卫：端点能力位透传（supportsVision 决定 input_image 是否内联）
+    capabilities,
   });
   const body: Record<string, unknown> = {
     model: modelId,
     input,
     stream,
     // info 关闭服务端留存（codexOAuthAdapter store:false）：官方 Responses API
-    // info store 默认 true 会在服务端保留输入输出副本
-    store: false,
+    // info store 默认 true 会在服务端保留输入输出副本；
+    // info 本地推理后端（转发上游未知）不发 store 字段（部分代理拒绝该字段）
+    ...(supportsStoreParam(baseUrl) ? { store: false } : {}),
   };
 
   // info 端点声明支持思考密文时携带 include：流式捕获密文 → 落库签名槽 → 后续轮次重建思考项回放
@@ -387,15 +538,15 @@ export function buildResponsesBody(
     body.tools = tools;
   }
 
-  if (options.temperature !== undefined) {
-    // info o 系/GPT-5 推理模型在 Responses API 上不接受 temperature 参数（强制 1 也拒绝，须整体移除）；
+  // info 采样参数整组门控：o 系/GPT-5/GPT-6 等固定温度
+  // info 推理模型对显式采样参数（temperature/top_p）整组拒绝（出现即 400，与值无关），
+  // info 门控命中时温度与核采样同组省略；常规模型正常透传
+  const supportsSamplingParams = !isReasoningModelFixedTemperature(modelId);
+  if (supportsSamplingParams && options.temperature !== undefined) {
     // info 非 0-2 钳位保持既有语义（此前 Math.min(…, 1) 限制上限导致高温度请求被静默改写）
-    if (!isReasoningModelFixedTemperature(modelId)) {
-      body.temperature = options.temperature;
-    }
+    body.temperature = options.temperature;
   }
-
-  if (options.topP !== undefined) {
+  if (supportsSamplingParams && options.topP !== undefined) {
     body.top_p = options.topP;
   }
 
@@ -409,13 +560,34 @@ export function buildResponsesBody(
     body.reasoning = { effort: reasoningEffort };
   }
 
-  if (options.maxOutputTokens !== undefined) {
-    body.max_output_tokens = options.maxOutputTokens;
+  // info service tier 透传（openai 家族：顶层 service_tier 字段；其余家族 Responses 路径不消费）
+  const serviceTier = providerOptions?.openai?.serviceTier;
+  if (typeof serviceTier === 'string' && serviceTier && serviceTier !== 'auto') {
+    body.service_tier = serviceTier;
   }
 
-  if (options.stopSequences && options.stopSequences.length > 0) {
-    body.stop = options.stopSequences;
+  // info OpenRouter 网关路由：顶层 provider 字段（order/only）+ session_id 粘性路由
+  // info （仅 OpenRouter host 生效；路由偏好来自 providerOptions.openrouter）
+  applyGatewayRoutingParams(
+    body,
+    {
+      isOpenRouterHost: isOpenRouterBaseUrl(baseUrl),
+      openRouterRouting: providerOptions?.openrouter as
+        | { order?: string[]; only?: string[] }
+        | undefined,
+    },
+    providerOptions?.openrouter && typeof providerOptions.openrouter === 'object'
+      ? String((providerOptions.openrouter as { sessionId?: unknown }).sessionId ?? '') || undefined
+      : undefined
+  );
+
+  if (options.maxOutputTokens !== undefined) {
+    // info provider 级输出天花板钳制（目录 maxTokens 常为上下文窗口口径，超真实上限被上游 400）
+    body.max_output_tokens = clampProviderOutputTokens(options.maxOutputTokens);
   }
+
+  // info Responses API 无 top-level stop 字段：stopSequences 有意丢弃
+  // info（上游不识别该字段；终止语义由模型自主结束或 max_output_tokens 承载）
 
   const toolChoice = toResponsesToolChoice(options.toolChoice);
   if (toolChoice) {
