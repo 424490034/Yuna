@@ -84,7 +84,7 @@ function buildUsage(usage?: ResponsesUsage): LanguageModelV3Usage {
 }
 
 // info 创建默认 Responses stream 状态
-function createStreamState(): ResponsesStreamState {
+export function createStreamState(): ResponsesStreamState {
   return {
     textId: 'text-0',
     textStarted: false,
@@ -187,6 +187,21 @@ function bindToolCallState(
   registerToolCallAliases(state, canonicalKey, keys);
 }
 
+// info 提取思考项 done 事件自带的摘要文本（此前无摘要增量时借它首吐，保证签名有正文可挂）
+function readReasoningSummaryText(item: Record<string, unknown>): string {
+  const summary = item.summary;
+  if (!Array.isArray(summary)) {
+    return '';
+  }
+  return summary
+    .map((entry) => {
+      const text = (entry as { text?: unknown } | null)?.text;
+      return typeof text === 'string' ? text : '';
+    })
+    .filter(Boolean)
+    .join('\n');
+}
+
 // info 从 Responses item 中读取工具调用状态
 function readToolCallFromItem(item: Record<string, unknown>): {
   id: string;
@@ -274,7 +289,7 @@ function* finishToolCall(
 }
 
 // info 处理 Responses SSE 单个事件
-function* handleResponsesEvent(
+export function* handleResponsesEvent(
   event: ResponsesSseEvent,
   state: ResponsesStreamState,
 ): Iterable<LanguageModelV3StreamPart> {
@@ -384,6 +399,25 @@ function* handleResponsesEvent(
       }
       const itemCall = readToolCallFromItem(event.item);
       if (!itemCall) {
+        // info 思考项完成且携带密文（include 生效）：以整项 JSON 走签名槽下发，
+        // info 回放时按整项重建 reasoning 输入项（id/encrypted_content 必须成对回传）；
+        // info 若此前无摘要增量，借 done 项自带 summary 首吐文本，避免空文本签名块被落库侧丢弃
+        if (event.item.type === 'reasoning') {
+          const encrypted = event.item.encrypted_content;
+          if (typeof encrypted === 'string' && encrypted) {
+            const alreadyStarted = state.reasoningStarted;
+            if (!alreadyStarted) {
+              yield { type: 'reasoning-start', id: state.reasoningId };
+              state.reasoningStarted = true;
+            }
+            yield {
+              type: 'reasoning-delta',
+              id: state.reasoningId,
+              delta: alreadyStarted ? '' : readReasoningSummaryText(event.item),
+              providerMetadata: { openai: { reasoningItem: event.item } },
+            } as LanguageModelV3StreamPart;
+          }
+        }
         return;
       }
       const toolCall = ensureToolCallState(state, event);
