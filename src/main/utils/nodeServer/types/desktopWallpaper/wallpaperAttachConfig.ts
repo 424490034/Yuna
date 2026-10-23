@@ -56,6 +56,10 @@ export type WallpaperAttachConfigType = {
   taskbarAccentColor: number;
   // info 是否启用任务栏内边距(壁纸是否避开任务栏)
   taskbarInsetsEnabled: boolean;
+  // info 快捷键是否对全部壁纸窗口生效
+  shortcutScopeAll: boolean;
+  // info 快捷键指定生效的壁纸窗口通信ID列表
+  shortcutScopeWindows: string[];
   // info 最后修改时间
   updateTime?: number;
   // info 创建时间
@@ -86,6 +90,9 @@ export const DefaultWallpaperAttachConfig: WallpaperAttachConfigType = {
   taskbarAccentColor: 0,
   // info 默认启用任务栏内边距，保持原有行为
   taskbarInsetsEnabled: true,
+  // info 默认对全部壁纸窗口生效
+  shortcutScopeAll: true,
+  shortcutScopeWindows: [],
 };
 
 // info 音量诊断结果类型
