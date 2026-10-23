@@ -13,10 +13,12 @@ import {
 } from '../../../../aiRuntime/core/tools/approvalWaiter';
 import { executeToolAndBuildResumeMessage } from '../../../../aiRuntime/core/tools/toolExecutor';
 import { markToolApproved } from '../../../../aiRuntime/core/toolAdapter';
+// info 出口剥离思考完整性字段（signature/redactedData 仅主进程回放消费）
+import { stripThinkIntegrityFields } from './sseIntegrityStrip';
 
-// info 将 SSE 事件序列化为标准 SSE 格式文本
+// info 将 SSE 事件序列化为标准 SSE 格式文本（序列化前剥离思考完整性字段，渲染侧只见 content）
 function formatSseEvent(event: EdgeChatSseEvent): string {
-  const data = JSON.stringify(event);
+  const data = JSON.stringify(stripThinkIntegrityFields(event));
   return `event: ${event.type}\ndata: ${data}\n\n`;
 }
 
