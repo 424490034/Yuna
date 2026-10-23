@@ -4586,6 +4586,80 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   background: color-mix(in srgb, var(--void-warning, #f59e0b) 12%, transparent);
 }
 
+/* ── 上下文压缩分隔线（折叠式锚线）：历史原文内联可见，压缩点仅渲染轻量锚线 ── */
+.ref-msg-compaction {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 4px 0;
+}
+
+/* 锚线行（展开/收起切换）：虚线 + 圆点 + 标题徽标，整行可点 */
+.ref-msg-compaction-anchor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 4px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ref-msg-compaction-anchor:hover {
+  background: var(--void-bg-3);
+}
+
+.ref-msg-compaction-anchor:focus-visible {
+  outline: 2px solid var(--void-ring);
+  outline-offset: 2px;
+}
+
+/* 锚线两侧虚线（flex 撑开） */
+.ref-msg-compaction-line {
+  flex: 1;
+  border-top: 1px dashed var(--void-border-soft);
+}
+
+/* 锚线圆点 */
+.ref-msg-compaction-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--void-fg-2);
+}
+
+/* 锚线标题：弱化于正文（分隔线语义，非对话内容） */
+.ref-msg-compaction-title {
+  flex: none;
+  color: var(--void-fg-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 展开态摘要正文：与卡片体系一致的弱化正文块 */
+.ref-msg-compaction-body {
+  margin: 4px 0 0;
+  padding: 10px 14px;
+  border: 1px dashed var(--void-border-soft);
+  border-radius: 10px;
+  background: var(--void-bg-1);
+  color: var(--void-fg-1);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 320px;
+  overflow: auto;
+}
+
 /* ── 工具调用结果卡片（ChatMarkdown tool_call 分支） ── */
 .ref-tool-card {
   margin: 4px 0;
@@ -8092,6 +8166,8 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   width: 100%;
   box-sizing: border-box;
   padding: 8px 10px;
+  /* info 与下方对话输入区保持 12px 呼吸间距 */
+  margin-bottom: 12px;
   border: 1px solid color-mix(in srgb, var(--void-border-soft) 78%, transparent);
   border-radius: 10px;
   /* info 先给确定主题底色作回退：color-mix 不可用时不至于透明露出画布 */
@@ -8242,7 +8318,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   }
 }
 
-/* 空态文案 */
+/* 正文/日志占位（data-kind='logs' 时为等宽日志正文） */
 .ref-service-list-empty {
   padding: 8px 4px;
   color: var(--void-fg-2);
@@ -23394,8 +23470,13 @@ button.ref-scm-section-head--toggle:hover {
 }
 
 /* info 外部调用分组：标题复用模型提供商分组的排版语言，卡片沿用同一套边框 / 圆角 / 底色令牌 */
+/* info 分组整体套卡片外壳（边框 / 圆角 / 底色），与通用面板「网络代理」卡片同构 */
 .ref-settings-capability-group {
   min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-1);
 }
 
 .ref-settings-capability-group-icon {
@@ -23418,7 +23499,8 @@ button.ref-scm-section-head--toggle:hover {
   margin: -2px 2px 14px;
   font-size: 13px;
   line-height: 1.55;
-  color: var(--void-fg-2);
+  color: var(--void-fg-1);
+  text-wrap: pretty;
 }
 
 .ref-settings-capability-block {
@@ -23482,7 +23564,7 @@ button.ref-scm-section-head--toggle:hover {
 .ref-settings-capability-card.is-selected {
   border-color: var(--void-accent);
   background: var(--void-accent-soft);
-  box-shadow: 0 0 0 1px var(--void-accent-glow);
+  box-shadow: 0 0 0 1.5px var(--void-accent-glow);
 }
 
 .ref-settings-capability-card:focus-visible {
@@ -23496,6 +23578,9 @@ button.ref-scm-section-head--toggle:hover {
   justify-content: center;
   width: 20px;
   height: 20px;
+  /* 图标顶端与标题首行平齐并微调基线差，避免与多行描述的卡片视觉中点错位 */
+  align-self: flex-start;
+  margin-top: -1px;
   flex-shrink: 0;
   opacity: 0.9;
   /* 内联 SVG 图标色：跟随主题令牌切换，替代硬编码色值 */
@@ -23507,7 +23592,7 @@ button.ref-scm-section-head--toggle:hover {
   flex: 1;
   min-width: 0;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .ref-settings-capability-card-title {
@@ -23522,7 +23607,8 @@ button.ref-scm-section-head--toggle:hover {
 .ref-settings-capability-card-desc {
   font-size: 12px;
   line-height: 1.45;
-  color: var(--void-fg-2);
+  color: var(--void-fg-1);
+  text-wrap: pretty;
 }
 
 /* info 选中标记：常态为空心圆环（对应单选语义），选中后填充强调色实心点（纯装饰） */
@@ -23542,11 +23628,18 @@ button.ref-scm-section-head--toggle:hover {
 }
 
 .ref-settings-capability-card--toggle {
-  cursor: default;
+  /* 整卡即开关按钮：指针 + hover 边框反馈与单选卡一致 */
+  cursor: pointer;
+}
+
+.ref-settings-capability-card--toggle:hover {
+  border-color: var(--void-accent);
 }
 
 .ref-settings-capability-card--toggle .ref-settings-toggle {
   flex-shrink: 0;
+  /* 开关仅为视觉轨道：点击统一由卡片按钮承载 */
+  pointer-events: none;
 }
 
 /* info 编码 CLI 工具行品牌图标（@lobehub/icons 单色 SVG，跟随主题强调色，亮暗主题自动切换） */
@@ -23730,6 +23823,12 @@ button.ref-scm-section-head--toggle:hover {
   font-size: 11px;
   line-height: 1.45;
   color: var(--void-fg-2);
+}
+
+/* info 外部调用分组内提示语提亮至次级前景色，并与其上方卡片拉开间距（基础负上边距针对输入框场景） */
+.ref-settings-capability-group .ref-settings-field-hint {
+  margin-top: 10px;
+  color: var(--void-fg-1);
 }
 
 .ref-settings-field input {

@@ -316,6 +316,7 @@ import { hideBootSplash } from '../utils/bootSplash';
 import { readYunaQueryFlag, readYunaQueryText } from '../utils/yunaQueryParams';
 import { diffCreatesNewFile, sameStringArray } from '../utils/appDiffUtils';
 import { useOpenClawCatalogBridge } from '../hooks/useOpenClawCatalogBridge';
+import { usePlatformModelSync } from '../hooks/usePlatformModelSync';
 import {
   applyOpenClawCatalogSelection,
   filterAddedCatalogItems,
@@ -756,6 +757,9 @@ function AppMainWorkspaceInner() {
     onChangeStartupWindowPreference,
   } = useAppShellSettings();
 
+  /** 平台模型同步信号：models 域广播计数（驱动平台桥接落库重跑） */
+  const [platformModelsSyncTick, setPlatformModelsSyncTick] = useState(0);
+
   /** OpenClaw 模型目录桥：拉取主应用目录并映射为选择器条目（含 alreadyAdded 标记） */
   const { catalogItems: openClawCatalogItems } =
     useOpenClawCatalogBridge(modelEntries);
@@ -861,10 +865,21 @@ function AppMainWorkspaceInner() {
   messagesThreadIdRef.current = messagesThreadId;
 
   /** 当前线程的模型覆盖（会话各自记忆；空 = 回落全局默认模型） */
-  const currentThreadModelId = useMemo(
+  const rawThreadModelId = useMemo(
     () => threads.find((t) => t.id === currentId)?.modelId?.trim() ?? '',
     [threads, currentId],
   );
+
+  /**
+   * 会话覆盖失效回落（显示/发送/胶囊同源）：覆盖的模型已不在全量模型列表
+   * （被删除/平台账户已移除）时视为空，自动回落全局默认，设置变更即时生效。
+   */
+  const currentThreadModelId = useMemo(() => {
+    if (!rawThreadModelId) {
+      return '';
+    }
+    return modelEntries.some((e) => e.id === rawThreadModelId) ? rawThreadModelId : '';
+  }, [rawThreadModelId, modelEntries]);
 
   /** 会话级模型选择：乐观更新本地线程行并持久化（threads:setModelId）；无线程时回落全局默认 */
   const handleSelectThreadModel = useCallback(
@@ -899,6 +914,34 @@ function AppMainWorkspaceInner() {
   );
   // info 目录落地模型切换重绑为会话级选择（当前会话记忆新模型，缺省回落全局默认）
   selectModelAfterCatalogRef.current = handleSelectThreadModel;
+
+  /** 平台模型落库完成通知：对照最终条目集，主进程批量清除指向失效模型的会话覆盖 */
+  const handlePlatformModelsSettled = useCallback(
+    (entries: { id?: string }[]) => {
+      const validIds = entries.map((e) => String(e?.id ?? '').trim()).filter(Boolean);
+      void shell
+        ?.invoke('threads:clearStaleModelOverrides', validIds)
+        .then((result) => {
+          if ((result as { cleared?: boolean })?.cleared) {
+            // info 有覆盖被清理：刷新线程行（当前会话覆盖回落后选择器/胶囊即时跟随）
+            void refreshThreads();
+          }
+        })
+        .catch(() => {
+          /* 清理失败保持现状：显示层失效回落兜底 */
+        });
+    },
+    [shell, refreshThreads],
+  );
+
+  // info 平台（OpenClaw）模型桥接落库：挂载与 models 域广播时同步，选择器/发送链即时跟随平台侧变更
+  usePlatformModelSync({
+    shell,
+    syncTick: platformModelsSyncTick,
+    onChangeModelProviders,
+    onChangeModelEntries,
+    onModelsSettled: handlePlatformModelsSettled,
+  });
 
   /** 会话生效模型的胶囊标签：会话覆盖优先，缺省回落全局默认模型的标签 */
   const effectiveModelPillLabel = useMemo(() => {
@@ -2562,11 +2605,16 @@ function AppMainWorkspaceInner() {
   ]);
 
   // info cfg:// 写后设置变更广播：重取设置快照并回显（设置面板/cfg 写结果跟随）
+  // info models 域变更同时递增平台同步信号：驱动平台桥接重拉落库（平台提供商/模型增删改即时跟随）
   useEffect(() => {
     if (!shell?.subscribeSettingsChanged) {
       return;
     }
-    return shell.subscribeSettingsChanged(() => {
+    return shell.subscribeSettingsChanged((payload) => {
+      const path = typeof payload?.path === 'string' ? payload.path : '';
+      if (path === 'models') {
+        setPlatformModelsSyncTick((tick) => tick + 1);
+      }
       void (async () => {
         try {
           const st = (await shell.invoke('settings:get')) as Parameters<typeof applyLoadedSettings>[0];

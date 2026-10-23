@@ -68,6 +68,7 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'threads:create',
   'threads:rename',
   'threads:setModelId',
+  'threads:clearStaleModelOverrides',
   'threads:delete',
   'threads:select',
   'threads:messages',
@@ -2546,6 +2547,11 @@ const invokeHandler = async (
         return rpc;
       }
       return { ok: false, error: 'browser-unavailable' };
+    }
+
+    // info 线程覆盖清理：浏览器 mock 无线程持久化，幂等无操作（避免每次落库同步产生告警噪音）
+    case channel === 'threads:clearStaleModelOverrides': {
+      return { ok: true, cleared: false };
     }
 
     default:

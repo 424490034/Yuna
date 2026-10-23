@@ -875,10 +875,11 @@ export function SettingsPage({
 		return [...local, ...remoteMerged.filter((p) => !known.has(p.id))];
 	}, [modelProviders, openclawBridge, providerIdentityOverrides]);
 
-	const allModelEntries = useMemo(
-		() => [...modelEntries, ...(openclawBridge?.entries ?? [])],
-		[modelEntries, openclawBridge]
-	);
+	// info 全量模型条目：本地持久化条目优先（平台条目落库后同 id 去重），桥接视图补足未落库增量
+	const allModelEntries = useMemo(() => {
+		const known = new Set(modelEntries.map((m) => m.id));
+		return [...modelEntries, ...(openclawBridge?.entries ?? []).filter((m) => !known.has(m.id))];
+	}, [modelEntries, openclawBridge]);
 
 	const filteredProviders = useMemo(() => {
 		const q = deferredSearch.trim().toLowerCase();
@@ -1165,6 +1166,10 @@ export function SettingsPage({
 
 	const removeEntry = useCallback(
 		(id: string) => {
+			// info 平台（openclaw）模型条目只读：不响应本地删除（与 patchEntry 护栏一致）
+			if (id.startsWith('ocm-')) {
+				return;
+			}
 			onChangeModelEntries(modelEntries.filter((e) => e.id !== id));
 			if (defaultModel === id) {
 				onPickDefaultModel('');

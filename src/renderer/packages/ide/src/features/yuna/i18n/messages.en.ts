@@ -1880,14 +1880,15 @@ export const messagesEn: Record<string, string> = {
   'settings.general.externalCallsComputer': 'Computer control',
   'settings.general.browserEngine': 'Browser Engine',
   'settings.general.browserEngineBuiltin': 'Built-in Browser',
-  'settings.general.browserEngineBuiltinDesc': 'Browser window shipped with the IDE',
+  'settings.general.browserEngineBuiltinDesc':
+    'Browser window shipped with the IDE; proxy and fingerprint settings apply to this mode only',
   'settings.general.browserEngineExternal': 'External Browser',
-  'settings.general.browserEngineExternalDesc': 'Standalone browser instance (visible window)',
-  'settings.general.browserEngineHint':
-  	'Applies to the next conversation turn: the built-in mode uses the IDE browser window (its proxy, fingerprint and header settings apply to the built-in mode only), the external mode uses a standalone browser instance (it reuses the system Chrome when installed and downloads a managed runtime otherwise).',
+  'settings.general.browserEngineExternalDesc':
+    'Standalone visible window; reuses system Chrome when available, downloads a runtime otherwise',
+  'settings.general.browserEngineHint': 'Applies from the next conversation turn.',
   'settings.general.computerUse': 'Computer Use',
   'settings.general.computerUseHint':
-  	'When enabled, type @ in the composer and pick "Computer Use" to let the model read displays and windows, take screenshots and drive mouse and keyboard input.',
+    'When enabled, type @ in the composer and pick "Computer Use" to let the AI read the screen and simulate mouse and keyboard input.',
   'settings.general.identityLead':
   	'Choose an identity preset for requests. You can use the Yuna default profile, switch to a Claude Code source-faithful profile, or pick Custom when you want to edit the exact values yourself.',
   'settings.general.identityPreset': 'Identity preset',
@@ -2962,7 +2963,6 @@ export const messagesEn: Record<string, string> = {
   'agentSettings.backgroundCommandTitle': 'Background commands',
   'agentSettings.backgroundCommandDesc': 'Let the agent move commands into background jobs (the result is delivered automatically when it finishes). When off, the agent no longer sees this capability.',
   'services.title': 'Persistent services',
-  'services.empty': 'No persistent services in this workspace',
   'services.noOutput': '(this service has not produced any output yet)',
   'services.unavailable': 'Service status unavailable: the daemon is not ready',
   'services.action.logs': 'Logs',

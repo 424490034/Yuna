@@ -229,14 +229,69 @@ describe('通用面板说明文字对比度', () => {
 		expect(hintBodies[0]).toContain('var(--void-fg-2)');
 	});
 
-	it('卡片描述文字沿用达标的次级前景色令牌', () => {
+	it('卡片描述文字沿用提亮后的次级前景色令牌（fg-1）', () => {
 		const css = readStyle('index.css');
 		const descBodies = collectRuleBodies(css, 'ref-settings-capability-card-desc');
 		expect(descBodies.length).toBeGreaterThan(0);
 		for (const body of descBodies) {
 			expect(body).not.toContain('--void-fg-3');
 		}
-		expect(descBodies[0]).toContain('var(--void-fg-2)');
+		expect(descBodies[0]).toContain('var(--void-fg-1)');
+	});
+
+	it('分组内提示语提亮至次级前景色（fg-1），修复暗色主题低对比度', () => {
+		const css = readStyle('index.css');
+		const overrideBodies = collectRuleBodies(
+			css,
+			'ref-settings-capability-group .ref-settings-field-hint'.replace(/\s+/g, '\\s+'),
+		);
+		// collectRuleBodies 按类名匹配，这里直接断言组合选择器规则存在且提亮
+		expect(overrideBodies.length).toBeGreaterThan(0);
+		for (const body of overrideBodies) {
+			expect(body).toContain('var(--void-fg-1)');
+			expect(body).not.toContain('--void-fg-3');
+		}
+	});
+
+	it('电脑操作整卡承载交互：卡片即 switch 按钮，开关轨道为纯视觉装饰', () => {
+		renderPanel();
+		const switchEl = screen.getByRole('switch', { name: /电脑操作/ });
+		expect(switchEl.tagName).toBe('BUTTON');
+		expect(switchEl.className).toContain('ref-settings-capability-card');
+		// 视觉开关轨道不单独承载交互（aria-hidden 纯装饰）
+		const visualToggle = switchEl.querySelector('.ref-settings-toggle');
+		expect(visualToggle).not.toBeNull();
+		expect(visualToggle).toHaveAttribute('aria-hidden', 'true');
+	});
+
+	it('整卡点击区域切换开关状态', () => {
+		const onChange = jest.fn();
+		renderPanel(DEFAULT_VALUE, onChange);
+		// 点击卡片文字区域（而非开关轨道）也能切换
+		fireEvent.click(screen.getByText('电脑操作', { selector: '.ref-settings-capability-card-title' }));
+		expect(onChange).toHaveBeenCalledWith(
+			expect.objectContaining({ computerEnabled: true }),
+		);
+	});
+
+	it('分组整体套卡片外壳（与网络代理卡片同构的边框 / 圆角 / 底色）', () => {
+		const css = readStyle('index.css');
+		const groupBodies = collectRuleBodies(css, 'ref-settings-capability-group');
+		const body = groupBodies.find((item) => item.includes('border'));
+		expect(body).toBeTruthy();
+		expect(body).toContain('border: 1px solid');
+		expect(body).toContain('border-radius');
+		expect(body).toContain('background');
+	});
+
+	it('单选卡与开关卡 hover 交互一致（均高亮强调色边框）', () => {
+		const css = readStyle('index.css');
+		const radioHover = collectRuleBodies(css, 'ref-settings-capability-card\\:is\\(button\\):hover');
+		const toggleHover = collectRuleBodies(css, 'ref-settings-capability-card--toggle:hover');
+		expect(radioHover.length).toBeGreaterThan(0);
+		expect(toggleHover.length).toBeGreaterThan(0);
+		expect(radioHover[0]).toContain('var(--void-accent)');
+		expect(toggleHover[0]).toContain('var(--void-accent)');
 	});
 
 	it('次级前景色令牌在深/浅主题下对面板底色的对比度均达 WCAG AA（≥4.5:1）', () => {

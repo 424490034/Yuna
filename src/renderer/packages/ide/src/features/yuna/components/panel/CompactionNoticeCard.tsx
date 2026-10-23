@@ -9,10 +9,14 @@ type Props = {
 	content: string;
 };
 
-/** 上下文压缩提示卡片（旁注消息）：默认收起，点击标题行切换展开摘要正文 */
+/**
+ * 上下文压缩分隔线（折叠式全量视图）：
+ * 历史原文始终内联可见，压缩点仅渲染一条轻量锚线；
+ * 默认收起，点击展开摘要正文——避免卡片刷屏干扰历史对话浏览
+ */
 export function CompactionNoticeCard({ meta, content }: Props) {
 	const { t } = useI18n();
-	/** 展开态：默认收起（避免长摘要刷屏，用户按需查看） */
+	/** 展开态：默认收起（摘要正文按需查看） */
 	const [expanded, setExpanded] = useState(false);
 
 	/** 切换展开/收起 */
@@ -36,21 +40,23 @@ export function CompactionNoticeCard({ meta, content }: Props) {
 
 	return (
 		<div
-			className="ref-msg-aside"
+			className="ref-msg-compaction"
 			role="note"
 			data-compaction-level={meta.level}
 			data-compaction-at={meta.at}
 			aria-label={t('agent.compaction.cardTitle')}
 		>
-			{/* 标题行即切换按钮：整行可点，右侧箭头指示当前状态 */}
+			{/* 锚线行即切换按钮：虚线 + 圆点 + 标题 + 徽标，整行可点 */}
 			<button
 				type="button"
-				className="ref-msg-aside-head"
+				className="ref-msg-compaction-anchor"
 				aria-expanded={expanded}
 				title={expanded ? t('agent.compaction.collapse') : t('agent.compaction.expand')}
 				onClick={toggleExpanded}
 			>
-				<span className="ref-msg-aside-title">{t('agent.compaction.cardTitle')}</span>
+				<span className="ref-msg-compaction-line" aria-hidden />
+				<span className="ref-msg-compaction-dot" aria-hidden />
+				<span className="ref-msg-compaction-title">{t('agent.compaction.cardTitle')}</span>
 				<span
 					className={`ref-msg-aside-badge ${
 						meta.deadEndWarning ? 'ref-msg-aside-badge--warn' : 'ref-msg-aside-badge--ok'
@@ -58,6 +64,8 @@ export function CompactionNoticeCard({ meta, content }: Props) {
 				>
 					{badge}
 				</span>
+				<span className="ref-msg-compaction-dot" aria-hidden />
+				<span className="ref-msg-compaction-line" aria-hidden />
 				<span
 					className={`ref-msg-aside-chevron${expanded ? ' ref-msg-aside-chevron--open' : ''}`}
 					aria-hidden
@@ -70,7 +78,7 @@ export function CompactionNoticeCard({ meta, content }: Props) {
 				</p>
 			) : null}
 			{/* 展开态正文：摘要/压缩标记全文，收起时隐藏 */}
-			{expanded && bodyText ? <pre className="ref-msg-aside-body">{bodyText}</pre> : null}
+			{expanded && bodyText ? <pre className="ref-msg-compaction-body">{bodyText}</pre> : null}
 		</div>
 	);
 }

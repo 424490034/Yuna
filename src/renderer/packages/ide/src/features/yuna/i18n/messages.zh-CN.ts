@@ -1847,14 +1847,13 @@ export const messagesZhCN: Record<string, string> = {
   'settings.general.externalCallsComputer': '电脑操作',
   'settings.general.browserEngine': '浏览器引擎',
   'settings.general.browserEngineBuiltin': '内置浏览器',
-  'settings.general.browserEngineBuiltinDesc': 'IDE 自带浏览器窗口',
+  'settings.general.browserEngineBuiltinDesc': 'IDE 自带浏览器窗口，代理 / 指纹等配置仅此模式生效',
   'settings.general.browserEngineExternal': '外置浏览器',
-  'settings.general.browserEngineExternalDesc': '独立浏览器实例（可见窗口）',
-  'settings.general.browserEngineHint':
-  	'切换后对下一轮对话生效：内置模式使用 IDE 自带浏览器窗口（其代理 / 指纹 / 请求头等配置仅在内置模式生效），外置模式使用独立浏览器实例（优先复用系统已安装的 Chrome，缺失时自动下载运行时）。',
+  'settings.general.browserEngineExternalDesc': '独立可见窗口，优先复用系统 Chrome，缺失时自动下载',
+  'settings.general.browserEngineHint': '切换后对下一轮对话生效。',
   'settings.general.computerUse': '电脑操作',
   'settings.general.computerUseHint':
-  	'开启后可在对话框输入 @ 选择「电脑操作」，由模型读取显示器与窗口、截屏并执行鼠标键盘输入。',
+  	'开启后可在对话框输入 @ 选择「电脑操作」，允许 AI 读取屏幕内容并模拟鼠标键盘操作。',
   'settings.general.identityLead':
   	'为请求选择一套身份信号预设。你可以直接使用 Yuna 默认方案，也可以切换到 Claude Code 预设方案；只有在选择“自定义”时才需要手动填写具体值。',
   'settings.general.identityPreset': '标识预设',
@@ -2894,7 +2893,6 @@ export const messagesZhCN: Record<string, string> = {
   'agentSettings.backgroundCommandTitle': '后台化命令',
   'agentSettings.backgroundCommandDesc': '允许智能体把命令转入后台任务（结果完成后自动送达）。关闭后智能体看不到该能力。',
   'services.title': '常驻服务',
-  'services.empty': '当前工作区没有常驻服务',
   'services.noOutput': '（该服务还没有输出）',
   'services.unavailable': '服务状态不可用：守护进程未就绪',
   'services.action.logs': '日志',

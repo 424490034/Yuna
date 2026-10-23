@@ -94,7 +94,7 @@ interface ToggleCardProps extends CardVisualProps {
 	onToggle: () => void;
 }
 
-/** 开关卡：卡片只承载信息，开关按钮独立承载交互（避免按钮嵌套） */
+/** 开关卡：整卡即 role=switch 按钮（与单选卡同构），右侧开关为纯视觉轨道 */
 export function CapabilityToggleCard({
 	icon,
 	title,
@@ -104,28 +104,29 @@ export function CapabilityToggleCard({
 	onToggle,
 }: ToggleCardProps) {
 	return (
-		<div
+		<button
+			type="button"
+			role="switch"
+			aria-checked={selected}
+			aria-label={ariaLabel}
 			className={`ref-settings-capability-card ref-settings-capability-card--toggle ${
 				selected ? 'is-selected' : ''
 			}`}
+			onClick={onToggle}
 		>
 			<CapabilityCardShell
 				icon={icon}
 				title={title}
 				description={description}
 				control={
-					<button
-						type="button"
+					<span
 						className={`ref-settings-toggle ${selected ? 'is-on' : ''}`}
-						role="switch"
-						aria-checked={selected}
-						aria-label={ariaLabel}
-						onClick={onToggle}
+						aria-hidden
 					>
 						<span className="ref-settings-toggle-knob" />
-					</button>
+					</span>
 				}
 			/>
-		</div>
+		</button>
 	);
 }
