@@ -181,17 +181,9 @@ export function createLanguageModel(
           : {
               fetch: oauthToken
                 ? createClaudeOAuthFetch(
-                    createSdkRetryFetch(
-                      'AnthropicSDK-OAuth',
-                      config.proxyUrl,
-                      config.proxyNoProxy,
-                    ),
+                    createSdkRetryFetch('AnthropicSDK-OAuth', config.proxyUrl),
                   )
-                : createSdkRetryFetch(
-                    'AnthropicSDK',
-                    config.proxyUrl,
-                    config.proxyNoProxy,
-                  ),
+                : createSdkRetryFetch('AnthropicSDK', config.proxyUrl),
             }),
       });
       // info 套思考回放护栏（签名卫生与 400 自恢复仅 Anthropic 路径需要）
