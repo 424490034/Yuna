@@ -127,6 +127,26 @@ interface PendingResponse {
 /** 输出缓冲上限（字节） */
 const OUTPUT_MAX_BYTES = 128 * 1024;
 
+/** 单帧写入超时（毫秒） */
+const WRITE_TIMEOUT_MS = 30_000;
+
+/** 适配器非交互环境默认值 */
+const DAP_ENV_DEFAULTS: Readonly<Record<string, string>> = {
+  PAGER: 'cat',
+  GIT_PAGER: 'cat',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_EDITOR: 'true',
+  TERM: 'dumb',
+  NO_COLOR: '1',
+  PYTHONUNBUFFERED: '1',
+  PIP_NO_INPUT: '1',
+  CI: 'true',
+  AGENT: '1',
+};
+
+/** 需要保留一次以上等待的事件 */
+const BACKLOG_EVENTS = new Set(['stopped', 'initialized', 'terminated', 'exited']);
+
 /** 取得空闲端口 */
 function reserveFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -172,22 +192,25 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
   const socketPort = useSocket ? await reserveFreePort() : undefined;
   const args = [...(input.args ?? [])];
   if (useSocket && socketPort) {
-    args.push(
-      ...(input.socketArgs
-        ? input.socketArgs(socketPort)
-        : ['--listen', `127.0.0.1:${socketPort}`]),
-    );
+    if (input.socketArgs) {
+      // info 自定义监听参数整体替换（如 js-debug 的 server port host、codelldb 的 --port）
+      args.length = 0;
+      args.push(...input.socketArgs(socketPort));
+    } else {
+      args.push('--listen', `127.0.0.1:${socketPort}`);
+    }
   }
   const child: ChildProcessWithoutNullStreams = spawn(input.command, args, {
     cwd: input.cwd,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
-    env: { ...process.env, ...(input.env ?? {}) },
+    env: { ...process.env, ...DAP_ENV_DEFAULTS, ...(input.env ?? {}) },
   });
   const decoder = createDapFrameDecoder();
   const client = createDapClient({ timeoutMs: defaultTimeout });
   const pending = new Map<number, PendingResponse>();
   const waiters = new Set<EventWaiter>();
+  const eventBacklog = new Map<string, DapEvent[]>();
   const eventListeners = new Set<(event: DapEvent) => void>();
   const reverseHandlers = new Map<string, DapReverseHandler>();
   let outputText = '';
@@ -218,7 +241,21 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
       socket.write(frame);
       return;
     }
-    child.stdin.write(frame, 'utf8');
+    const timer = setTimeout(() => {
+      failAll('调试适配器写入超时');
+      try {
+        child.kill();
+      } catch {
+        // info 进程可能已退出
+      }
+    }, WRITE_TIMEOUT_MS);
+    timer.unref?.();
+    child.stdin.write(frame, 'utf8', (error) => {
+      clearTimeout(timer);
+      if (error) {
+        failAll(`调试适配器写入失败：${error.message}`);
+      }
+    });
   };
 
   const sendResponse = (
@@ -255,6 +292,7 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
   };
 
   const emitEvent = (event: DapEvent): void => {
+    let delivered = false;
     for (const waiter of [...waiters]) {
       if (waiter.event !== event.event) {
         continue;
@@ -262,6 +300,16 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
       waiters.delete(waiter);
       clearTimeout(waiter.timer);
       waiter.resolve(event);
+      delivered = true;
+    }
+    // info 无等待者时保留一份，供随后注册的等待者消费（连续 stopped 事件不丢）
+    if (!delivered && BACKLOG_EVENTS.has(event.event)) {
+      const queue = eventBacklog.get(event.event) ?? [];
+      queue.push(event);
+      if (queue.length > 8) {
+        queue.shift();
+      }
+      eventBacklog.set(event.event, queue);
     }
     for (const listener of eventListeners) {
       listener(event);
@@ -324,6 +372,7 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
       clearTimeout(waiter.timer);
     }
     waiters.clear();
+    eventBacklog.clear();
     eventListeners.clear();
     client.dispose(reason);
   };
@@ -380,8 +429,16 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
     });
   };
 
-  const waitForEvent = (event: string, waitMs = defaultTimeout): Promise<DapEvent | undefined> =>
-    new Promise((resolve) => {
+  const waitForEvent = (event: string, waitMs = defaultTimeout): Promise<DapEvent | undefined> => {
+    const queued = eventBacklog.get(event);
+    const next = queued?.shift();
+    if (next) {
+      if (queued && queued.length === 0) {
+        eventBacklog.delete(event);
+      }
+      return Promise.resolve(next);
+    }
+    return new Promise((resolve) => {
       const timer = setTimeout(() => {
         waiters.delete(waiter);
         resolve(undefined);
@@ -389,6 +446,7 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
       const waiter: EventWaiter = { event, resolve: (value) => resolve(value), timer };
       waiters.add(waiter);
     });
+  };
 
   const session: DapHostSession = {
     request,

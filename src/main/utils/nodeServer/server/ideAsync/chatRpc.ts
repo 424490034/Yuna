@@ -357,6 +357,8 @@ import {
 // info 后台任务日志（进程重启后中断回执）：落盘记录 + 启动恢复规划
 import { createAsyncJobJournal } from '../../../aiRuntime/ide/chat/asyncJobJournalCore';
 import { createFileJournalStorage } from '../../../aiRuntime/ide/chat/asyncJobJournalFile';
+// info DAP 用户插件根注入（配置层不直接依赖 electron）
+import { setDapUserPluginsRoot } from '../../../aiRuntime/ide/dap/dapConfigCore';
 // info 投递消息身份常量（系统事件通知；落库 meta 与渲染层标注共用）
 import { ASYNC_RESULT_ORIGIN } from '../../../aiRuntime/ide/chat/asyncResultMessage';
 // info 消息等待队列纯逻辑（FIFO 入队 + 重排/删除/取出 + 终止全量取出 + 重启盾位对账）
@@ -2837,6 +2839,7 @@ function persistAsyncResultConsumedMessage(
 }
 
 // info 后台任务日志：单文件 JSON，写盘原子；路径不可用时降级为空存储
+setDapUserPluginsRoot(path.join(app.getPath('userData'), 'yuna-plugins'));
 const asyncJobJournal = (() => {
   try {
     return createAsyncJobJournal(

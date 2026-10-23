@@ -115,3 +115,69 @@ describe('startDapSession', () => {
     ).rejects.toThrow();
   });
 });
+
+/** 假 socket 适配器：监听指定端口并在套接字上收发 DAP 帧 */
+const FAKE_SOCKET_ADAPTER_SOURCE = String.raw`
+const net = require('node:net');
+const port = Number(process.argv[2]);
+const server = net.createServer((socket) => {
+  let buffer = Buffer.alloc(0);
+  const send = (payload) => {
+    const json = JSON.stringify(payload);
+    socket.write('Content-Length: ' + Buffer.byteLength(json, 'utf8') + '\r\n\r\n' + json);
+  };
+  socket.on('data', (chunk) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    for (;;) {
+      const sep = buffer.indexOf('\r\n\r\n');
+      if (sep < 0) break;
+      const match = /Content-Length:\s*(\d+)/i.exec(buffer.subarray(0, sep).toString('ascii'));
+      if (!match) break;
+      const length = Number(match[1]);
+      const start = sep + 4;
+      if (buffer.length < start + length) break;
+      const body = buffer.subarray(start, start + length).toString('utf8');
+      buffer = buffer.subarray(start + length);
+      const message = JSON.parse(body);
+      if (message.type !== 'request') continue;
+      const { seq, command } = message;
+      send({ seq: 0, type: 'response', request_seq: seq, success: true, command, body: { supportsConfigurationDoneRequest: true } });
+      if (command === 'initialize') {
+        send({ seq: 0, type: 'event', event: 'initialized' });
+      }
+      if (command === 'configurationDone') {
+        send({ seq: 0, type: 'event', event: 'stopped', body: { reason: 'entry', threadId: 1 } });
+      }
+    }
+  });
+});
+server.listen(port, '127.0.0.1');
+`;
+
+describe('startDapSession socket 模式', () => {
+  it('通过 TCP 完成握手并接收停止事件', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dap-socket-'));
+    const script = path.join(dir, 'socket-adapter.js');
+    writeFileSync(script, FAKE_SOCKET_ADAPTER_SOURCE, 'utf8');
+    const session = await startDapSession({
+      command: process.execPath,
+      args: [script],
+      program: 'main.py',
+      cwd: dir,
+      transport: 'socket',
+      socketArgs: (port) => [script, String(port)],
+      timeoutMs: 5000,
+    });
+    try {
+      const stopped = await session.waitForEvent('stopped', 3000);
+      expect(stopped?.body).toEqual({ reason: 'entry', threadId: 1 });
+    } finally {
+      session.dispose();
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+      } catch {
+        // ignore
+      }
+    }
+  }, 20_000);
+});

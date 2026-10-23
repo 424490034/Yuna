@@ -18,6 +18,14 @@ import {
   type DapAdapterDefinition,
 } from './dapAdapters';
 
+/** 用户数据插件根（由宿主注入；避免配置层依赖 electron） */
+let userPluginsRoot = '';
+
+/** 设置用户数据插件根 */
+export function setDapUserPluginsRoot(root: string): void {
+  userPluginsRoot = root.trim();
+}
+
 /** 配置源文件（按优先级从低到高） */
 export function dapConfigFilePaths(cwd: string): string[] {
   const filenames = ['dap.json', '.dap.json', 'dap.yaml', '.dap.yaml', 'dap.yml', '.dap.yml'];
@@ -45,6 +53,9 @@ export function dapConfigFilePaths(cwd: string): string[] {
     }
   };
   addPluginRoots(path.join(os.homedir(), '.yuna', 'plugins'));
+  if (userPluginsRoot) {
+    addPluginRoots(userPluginsRoot);
+  }
   addPluginRoots(path.join(cwd, '.yuna', 'plugins'));
   // info 项目级：项目配置目录高于用户级
   for (const name of ['.yuna', '.claude', '.codex', '.gemini']) {
