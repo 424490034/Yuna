@@ -31,7 +31,6 @@ export {
   computeCompactTokenLimit,
   computeEffectiveWindowTokens,
   computeReserveTokens,
-  COMPACTION_TRIGGER_RATIO,
   DEFAULT_RESERVE_TOKENS,
   RESERVE_WINDOW_RATIO,
 } from '../../../../../shared/ai/ideContextWindow';
@@ -186,6 +185,13 @@ export function shouldPersistBudgetTrim(
 ): boolean {
   return estimateBefore >= Math.floor(tokenLimit * BUDGET_PERSIST_MIN_EXCESS_RATIO);
 }
+
+/**
+ * 轮末压缩最小收益占比：本地历史（不含 system/工具定义前缀）须达到触发阈值的该比例
+ * 才允许触发历史压缩。prefix 主导会话（锚定估算因 system/工具定义超线而虚高）在
+ * 压缩历史后 prefix 不变、估算几乎不降——每轮重复压缩空转并堆叠卡片，必须短路。
+ */
+export const MIN_GAIN_COMPACTION_RATIO = 0.1;
 
 /**
  * 预算裁剪落库提示文本（写入压缩提示卡，标注被裁剪的工具结果规模）。

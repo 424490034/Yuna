@@ -44,9 +44,11 @@ import {
 // info /compact 命令判定 + 压缩后持久化重写纯核（与轮内 onCompactedHistory 共用）
 import {
   buildCompactionSummaryMessage,
+  hasCompactableRealMessages,
   isCompactCommandText,
   isRetainedFromValid,
   rewriteCompactedHistory,
+  stripKeptTailUsageAnchors,
   withCompactionTaskAnchors,
   type CompactionNoticeMeta,
 } from '../../../aiRuntime/ide/chat/compactCommandCore';
@@ -55,6 +57,7 @@ import {
   computeCompactTokenLimit,
   estimateHistoryTokens,
   estimateHistoryTokensAnchored,
+  MIN_GAIN_COMPACTION_RATIO,
 } from '../../../aiRuntime/ide/chat/chatContextCore';
 // info yuna 独立附件原语（粘贴/拖拽落 yuna 附件目录，与 aiRuntime 附件体系解耦）
 import {
@@ -182,6 +185,7 @@ import {
 import { settingsStore, readIdeSettingsFromDisk } from './settingsRpc';
 import { readIdeWorkspaceRoot, readIdeWorkspaceIdentity, registerIdentityMigrationSink } from './workspaceRpc';
 import { parseWorkspaceFileContent, WORKSPACE_FILE_EXT } from './workspaceFileCore';
+import { pruneStaleThreadModelOverrides } from './threadModelOverridePrune';
 import { handleGoalCommand, isGoalCommandText } from '../../../aiRuntime/ide/goals/goalRpcHost';
 import { ensureGoalRuntimeForThread, peekGoalModeStateForThread } from '../../../aiRuntime/ide/goals/goalModeHost';
 import {
@@ -452,6 +456,11 @@ interface IdeChatMessage {
   };
   /** 轮次 usage 锚（最后一条 assistant 消息挂载；锚定历史计量数据源） */
   usage?: { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
+}
+
+/** 判定落库消息是否为压缩提示卡（budget 卡替换不堆叠用；与渲染层/纯核判定同构） */
+function isIdeCompactionCard(message: IdeChatMessage | undefined): boolean {
+  return message?.role === 'user' && message.meta?.compaction != null;
 }
 
 /** 线程结构化 plan（宽松承载渲染层 ThreadPlanDraft；sourcePath 供编辑器定位） */
@@ -3707,7 +3716,8 @@ function dispatchTurn(
         if (appliedCount === 0) {
           return;
         }
-        // info 压缩提示卡作为独立旁注消息插在首条（原位回写不改变消息序列语义，故插在索引 0）
+        // info 压缩提示卡作为独立旁注消息插在首条（原位回写不改变消息序列语义，故插在索引 0）；
+        // info 首条已是压缩卡时原地替换（防重试链路反复 budget 落库堆叠卡片）
         const noticeMeta: CompactionNoticeMeta = {
           level: 'budget',
           compressedCount: plan.trimmedResultCount,
@@ -3716,14 +3726,18 @@ function dispatchTurn(
           at: Date.now(),
           ...(payload.deadEndWarning ? { deadEndWarning: payload.deadEndWarning } : {}),
         };
+        const budgetCard = buildCompactionSummaryMessage(
+          payload.summaryText,
+          createIdeChatMessageId,
+          noticeMeta,
+        );
+        const topIsCard = isIdeCompactionCard(merged[0]);
         next.messages[threadId] = [
-          buildCompactionSummaryMessage(
-            payload.summaryText,
-            createIdeChatMessageId,
-            noticeMeta,
-          ),
-          ...merged,
+          budgetCard,
+          ...(topIsCard ? merged.slice(1) : merged),
         ];
+        // info budget 裁剪后旧 usage 锚失效（锚含未裁剪前缀计量）：随落库剥离，防锚定估算虚高反复触发
+        next.messages[threadId] = stripKeptTailUsageAnchors(next.messages[threadId]);
         // info budget 无 LLM 摘要可复用：清除基线，下轮按新历史重新评估
         delete next.compactState[threadId];
         const budgetTarget = next.threads.find((t) => t.id === threadId);
@@ -3736,6 +3750,11 @@ function dispatchTurn(
         return;
       }
       // info summary / fallback：线程落库历史重写为 [摘要/占位消息, ...保留尾部]，上下文计量条随之真实收缩
+      // info 压缩幂等门禁：区间内只剩历史压缩卡（无真实消息）时跳过重写——
+      // 重试链路反复压缩同一段只会空跑摘要并堆叠卡片
+      if (!hasCompactableRealMessages(prev, payload.retainedFrom)) {
+        return;
+      }
       const keptTail = prev.slice(payload.retainedFrom);
       // info 压缩后历史体量（进压缩标记：磁盘侧可还原压缩后口径）
       const tokensAfter = estimateHistoryTokens([
@@ -4001,7 +4020,9 @@ async function runCompactCommandAsync(
   threadId: string,
 ): Promise<void> {
   try {
-    const result = await runCompactionForThread(yunaWinId, threadId);
+    // info notice=true 标记手动命令：runCompactionForThread 内部回显结果文案，
+    // 并豁免不可压缩死路守卫（用户显式 /compact 时即使死路也照常强制压缩）
+    const result = await runCompactionForThread(yunaWinId, threadId, { notice: true });
     if (result.error) {
       appendCompactCommandResult(yunaWinId, threadId, `/compact 执行失败：${result.error}`);
       return;
@@ -4012,11 +4033,8 @@ async function runCompactCommandAsync(
     }
     if (!result.compacted) {
       appendCompactCommandResult(yunaWinId, threadId, '当前对话无需压缩（未超过压缩阈值）');
-      return;
     }
-    if (result.noticeText) {
-      appendCompactCommandResult(yunaWinId, threadId, result.noticeText);
-    }
+    // info 压缩成功的结果文案已由 notice 回显路径输出，此处不再重复追加
   } catch (err) {
     aiLogger.error(
       `[ide-chat] /compact 命令执行失败: ${err instanceof Error ? err.message : String(err)}`,
@@ -4086,7 +4104,10 @@ async function runCompactionForThread(
       snapshot.compactState[threadId],
       undefined,
       runtime.runtime.maxOutputTokens,
+      // info 强制压缩（跳过未超限早退）；opts.notice=true 标记 /compact 手动命令，
+      // 自动路径（轮末调度/溢出恢复）不传 manualCommand——死路守卫照常生效
       true,
+      opts?.notice === true,
     );
     // info 压缩 LLM 调用期间可能已有轮次启动：改写前二次确认空闲，防与在跑轮次落库交错
     if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
@@ -4100,6 +4121,14 @@ async function runCompactionForThread(
       !summaryText ||
       !isRetainedFromValid(retainedFrom, prev.length)
     ) {
+      return { compacted: false };
+    }
+    // info 压缩幂等门禁：区间内只剩历史压缩卡（无真实消息）时跳过落库——
+    // 重试链路反复压缩同一段只会产出空收益重写并堆叠卡片
+    if (!hasCompactableRealMessages(prev, retainedFrom)) {
+      aiLogger.info(
+        `[ide-chat] 压缩跳过（区间无真实消息，防重复落库）: thread=${threadId} retainedFrom=${retainedFrom}`,
+      );
       return { compacted: false };
     }
     // info 持久化重写：线程落库历史替换为 [摘要消息, ...保留尾部]
@@ -4213,6 +4242,13 @@ function schedulePostTurnCompaction(
           runtime.runtime.contextWindowTokens,
           runtime.runtime.maxOutputTokens,
         );
+        // info 最小收益短路：本地历史（不含 prefix）占比过低时压缩无收益可谈——
+        // prefix 主导会话（system/工具定义占窗口大头）压历史只能空转并堆叠卡片，
+        // 该短路独立于 usage 锚（锚含 prefix 体量，可能因 prefix 本身超线而虚高触发）
+        const localHistoryTokens = estimateHistoryTokens(history);
+        if (localHistoryTokens < tokenLimit * MIN_GAIN_COMPACTION_RATIO) {
+          return;
+        }
         if (estimateHistoryTokensAnchored(history) <= tokenLimit) {
           return;
         }
@@ -4769,6 +4805,16 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       }
       writeSnapshot(snapshot);
       return { ok: true };
+    }
+    // info 批量清除指向失效模型的会话覆盖（模型被删/被禁用后：UI 回落全局默认 + 数据侧同步清理）
+    case 'threads:clearStaleModelOverrides': {
+      const validIds = Array.isArray(argAt(args, 0)) ? (argAt(args, 0) as unknown[]) : [];
+      const snapshot = readSnapshot();
+      const changed = pruneStaleThreadModelOverrides(snapshot.threads, validIds);
+      if (changed) {
+        writeSnapshot(snapshot);
+      }
+      return { ok: true, cleared: changed };
     }
     // info 删除线程（含消息清理与运行轮中止；团队会话联动取消）
     case 'threads:delete': {

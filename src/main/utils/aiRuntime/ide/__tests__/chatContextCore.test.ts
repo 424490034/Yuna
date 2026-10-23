@@ -428,27 +428,28 @@ describe('chatContextCore shouldRegenerateSummary', () => {
   });
 });
 
-/** computeCompactTokenLimit：60% 触发比例收紧 */
+/** computeCompactTokenLimit：触发线取窗口 85%（窗口−15% 预留，无比例上限收紧） */
 describe('chatContextCore computeCompactTokenLimit 触发比例', () => {
-  it('大窗口（1M）：受 60% 比例上限约束', () => {
-    // info 原实现 ≈ 1M − 13k ≈ 98.7 万；收紧后取 min(窗口−buffer, 窗口×0.6) = 60 万
-    expect(computeCompactTokenLimit(1_000_000)).toBe(600_000);
+  it('大窗口（1M）：触发线 = 有效窗口 − 预留（≈ 85% 窗口）', () => {
+    // info 1M：effective 1M（无输出预留），reserve = max(150k, 16.384k) = 150k → 850k
+    expect(computeCompactTokenLimit(1_000_000)).toBe(850_000);
   });
 
-  it('中窗口（128K）：受 60% 比例上限约束', () => {
-    expect(computeCompactTokenLimit(128_000)).toBe(76_800);
+  it('中窗口（128K）：触发线 = 窗口 − 15% 预留', () => {
+    // info 128k：reserve = max(19.2k, 16.384k) = 19.2k → 108.8k
+    expect(computeCompactTokenLimit(128_000)).toBe(108_800);
   });
 
   it('小窗口（32K）：受 reserve 绝对下限约束（预留 16384 高于窗口 15%）', () => {
     // info 32k：effective 32k，reserve = max(32k×15% = 4.8k, 16.384k) = 16.384k
-    // info → 窗口−reserve = 15.616k；ratioCap = 19.2k → 取较小值 15.616k
+    // info → 窗口−reserve = 15.616k；无比例上限收紧 → 取 15.616k
     // info 预留后仍高于最小压缩预算下限（2048），故不触发小窗口比例回退
     expect(computeCompactTokenLimit(32_000)).toBe(15_616);
   });
 
-  it('摘要输出预留从窗口扣除后再套比例上限', () => {
-    // info maxOutput 20k：effective 180k → base 167k；ratioCap 108k → 取 108k
-    expect(computeCompactTokenLimit(200_000, 20_000)).toBe(108_000);
+  it('摘要输出预留从窗口扣除后再计触发线', () => {
+    // info maxOutput 20k：effective 180k → reserve = max(27k, 16.384k) = 27k → 153k
+    expect(computeCompactTokenLimit(200_000, 20_000)).toBe(153_000);
   });
 
   it('结果不低于最小压缩下限', () => {

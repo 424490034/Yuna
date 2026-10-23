@@ -3,6 +3,7 @@ import { syncSavedProviderToRuntime, syncUpdatedProviderToRuntime } from '../../
 import { providerAccountToConfig } from '../../../../openclaw/services/providers/provider-store';
 import { getGatewayManager } from '../instance';
 import { refreshOpenClawAccountCache } from '../../../../aiRuntime/ide/chat/openclawAccountCache';
+import { broadcastYunaSettingsChanged } from '../../../../routerWin/ide/yunaAppWindow';
 import type { LogicFuncProps } from '../../../router';
 import type { ProviderAccount } from '../../../../openclaw/shared/providers/types';
 import type { ProviderConfig } from '../../../../openclaw/utils/secure-storage';
@@ -24,6 +25,8 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
       await syncSavedProviderToRuntime(providerAccountToConfig(account), body.apiKey, manager);
       // info 平台账户变更后刷新 IDE 侧账户缓存（同步解析路径依赖）
       void refreshOpenClawAccountCache();
+      // info 广播 models 域变更：IDE 各窗口重取设置，平台提供商/模型选择器即时跟随
+      broadcastYunaSettingsChanged('models');
       return { success: true, account };
     }
     if (body.providerId && body.updates) {
@@ -31,6 +34,8 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
       await syncUpdatedProviderToRuntime(providerAccountToConfig(nextAccount), body.apiKey, manager);
       // info 平台账户变更后刷新 IDE 侧账户缓存（同步解析路径依赖）
       void refreshOpenClawAccountCache();
+      // info 广播 models 域变更：IDE 各窗口重取设置，平台提供商/模型选择器即时跟随
+      broadcastYunaSettingsChanged('models');
       return { success: true, account: nextAccount };
     }
     if (body.config) {

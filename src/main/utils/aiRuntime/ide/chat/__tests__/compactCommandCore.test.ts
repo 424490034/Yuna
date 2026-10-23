@@ -1,9 +1,11 @@
 import {
   buildCompactionSummaryMessage,
   collectCompactedTaskCallIds,
+  hasCompactableRealMessages,
   isCompactCommandText,
   isRetainedFromValid,
   rewriteCompactedHistory,
+  stripKeptTailUsageAnchors,
   withCompactionTaskAnchors,
 } from '../compactCommandCore';
 
@@ -269,5 +271,78 @@ describe('withCompactionTaskAnchors 锚点并入压缩提示元数据', () => {
     const rewritten = rewriteCompactedHistory(prev, 2, '摘要', createId, meta);
     const first = rewritten![0];
     expect('meta' in first ? first.meta?.compaction.anchoredTaskCallIds : undefined).toEqual(['call-1']);
+  });
+});
+
+describe('stripKeptTailUsageAnchors 保留区 usage 锚剥离', () => {
+  /** 锚形状构造（与落库消息 usage 字段一致） */
+  const anchor = { inputTokens: 47_000, cacheReadTokens: 0, cacheWriteTokens: 0 };
+
+  it('保留区消息的 usage 锚被剥离（压缩后旧锚失效，防反复触发压缩）', () => {
+    const kept = [
+      { id: 'u1', role: 'user' as const, content: 'Q1' },
+      { id: 'a1', role: 'assistant' as const, content: 'A1', usage: anchor },
+      { id: 'a2', role: 'assistant' as const, content: 'A2' },
+    ];
+    const stripped = stripKeptTailUsageAnchors(kept);
+    // info 原 input 不被修改（纯函数）
+    expect(stripped).not.toBe(kept);
+    expect(kept[1].usage).toEqual(anchor);
+    expect(stripped[0].usage).toBeUndefined();
+    // info 有锚的条目被替换为无锚副本，其余条目保持原引用
+    expect(stripped[1]).not.toBe(kept[1]);
+    expect(stripped[1].usage).toBeUndefined();
+    expect(stripped[2]).toBe(kept[2]);
+  });
+
+  it('无锚历史原样返回（不产生新数组）', () => {
+    const kept = [
+      { id: 'u1', role: 'user' as const, content: 'Q1' },
+      { id: 'a1', role: 'assistant' as const, content: 'A1' },
+    ];
+    expect(stripKeptTailUsageAnchors(kept)).toBe(kept);
+  });
+});
+
+describe('hasCompactableRealMessages 压缩幂等门禁', () => {
+  it('压缩区间全是真实消息：可压缩', () => {
+    const prev = [
+      { id: 'u1', role: 'user' as const, content: 'Q1' },
+      { id: 'a1', role: 'assistant' as const, content: 'A1' },
+      { id: 'u2', role: 'user' as const, content: 'Q2' },
+    ];
+    expect(hasCompactableRealMessages(prev, 3)).toBe(true);
+  });
+
+  it('压缩区间含部分真实消息：可压缩', () => {
+    const prev = [
+      { id: 'card1', role: 'user' as const, content: '[旧摘要]', meta: { compaction: { level: 'summary' as const, compressedCount: 1, keptCount: 1, at: 1 } } },
+      { id: 'u1', role: 'user' as const, content: 'Q1' },
+      { id: 'u2', role: 'user' as const, content: 'Q2' },
+    ];
+    expect(hasCompactableRealMessages(prev, 3)).toBe(true);
+  });
+
+  it('压缩区间只有压缩卡（无真实消息）：不可压缩（幂等，防重试堆叠卡片）', () => {
+    const prev = [
+      { id: 'card1', role: 'user' as const, content: '[旧摘要]', meta: { compaction: { level: 'summary' as const, compressedCount: 1, keptCount: 1, at: 1 } } },
+      { id: 'card2', role: 'user' as const, content: '[更旧摘要]', meta: { compaction: { level: 'fallback' as const, compressedCount: 0, keptCount: 0, at: 2 } } },
+      { id: 'u1', role: 'user' as const, content: '保留消息' },
+    ];
+    expect(hasCompactableRealMessages(prev, 2)).toBe(false);
+  });
+
+  it('压缩区间为空（retainedFrom=0）：不可压缩', () => {
+    const prev = [{ id: 'u1', role: 'user' as const, content: 'Q' }];
+    expect(hasCompactableRealMessages(prev, 0)).toBe(false);
+  });
+
+  it('旧卡片消息被真实消息夹在中间：区间仍可压缩', () => {
+    const prev = [
+      { id: 'u1', role: 'user' as const, content: 'Q1' },
+      { id: 'card1', role: 'user' as const, content: '[旧摘要]', meta: { compaction: { level: 'summary' as const, compressedCount: 1, keptCount: 1, at: 1 } } },
+      { id: 'u2', role: 'user' as const, content: 'Q2' },
+    ];
+    expect(hasCompactableRealMessages(prev, 3)).toBe(true);
   });
 });

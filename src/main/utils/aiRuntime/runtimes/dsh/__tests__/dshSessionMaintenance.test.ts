@@ -98,20 +98,20 @@ describe('isContextOverflowError', () => {
 
 // info 自动压缩阈值解析
 describe('阈值解析', () => {
-  // info 测试用例: 压缩阈值 = min(窗口−预留, 窗口×60%)（与渲染层计量条 shared 公式同刻度）
-  it('压缩阈值 = min(窗口−预留, 窗口×60%)', () => {
-    // info 200k 窗口：预留 15%=30000，比例上限 120000 → 取 120000
-    expect(resolveAutoCompactThresholdTokens(200_000)).toBe(120_000);
-    // info 128k 窗口：预留 19200，比例上限 76800 → 取 76800
-    expect(resolveAutoCompactThresholdTokens(128_000)).toBe(76_800);
-    // info 10k 极小窗口：预留回退 1500，比例上限 6000 → 取 6000
-    expect(resolveAutoCompactThresholdTokens(10_000)).toBe(6_000);
+  // info 测试用例: 压缩阈值 = 窗口−预留（≈85% 窗口，与渲染层计量条 shared 公式同刻度）
+  it('压缩阈值 = 窗口−预留', () => {
+    // info 200k 窗口：预留 15%=30000 → 170000
+    expect(resolveAutoCompactThresholdTokens(200_000)).toBe(170_000);
+    // info 128k 窗口：预留 19200 → 108800
+    expect(resolveAutoCompactThresholdTokens(128_000)).toBe(108_800);
+    // info 10k 极小窗口：预留回退 1500 → 8500
+    expect(resolveAutoCompactThresholdTokens(10_000)).toBe(8_500);
   });
 
   // info 测试用例: 传入输出上限时先扣减摘要输出预留再套用同一公式
   it('传入输出上限时先扣减摘要输出预留', () => {
-    // info 200k 窗口 + 8192 输出上限：有效窗口 191808，比例上限 115084 → 取 115084
-    expect(resolveAutoCompactThresholdTokens(200_000, 8_192)).toBe(115_084);
+    // info 200k 窗口 + 8192 输出上限：有效窗口 191808，预留 28771 → 163037
+    expect(resolveAutoCompactThresholdTokens(200_000, 8_192)).toBe(163_037);
   });
 
   // info 测试用例: 非法窗口返回 0

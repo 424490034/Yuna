@@ -1871,6 +1871,12 @@ export async function compactHistoryForModelSend(
   maxOutputTokens?: number,
   /** 强制压缩（跳过未超限早退；供 /compact 命令与持久化压缩使用） */
   force?: boolean,
+  /**
+   * 手动命令豁免（/compact 用户显式触发）：
+   * 仅手动命令可豁免不可压缩死路守卫；force 的其他来源（轮末调度/溢出恢复）
+   * 属自动路径，死路时同样必须跳过压缩，防止 prefix 主导会话每轮重写历史
+   */
+  manualCommand?: boolean,
 ): Promise<{
   items: IdeChatHistoryItem[];
   level: 'none' | 'budget' | 'summary' | 'fallback';
@@ -1895,8 +1901,7 @@ export async function compactHistoryForModelSend(
   /** 非消息前缀（system prompt + 工具定义）token 估算（含 incompressible 早退时） */
   nonMessagePrefixTokens?: number;
 }> {
-  // info token 上限 = 有效上下文窗口（窗口 − 摘要输出预留 − 13k 预留 buffer；
-  // info 旧实现按 80% 折算会让 200k 窗口在 160k 提前触发压缩）
+  // info token 上限 = 有效上下文窗口（窗口 − 摘要输出预留 − 预留 buffer；约 85% 窗口触发）
   const tokenLimit = computeCompactTokenLimit(
     contextWindowTokens,
     maxOutputTokens,
@@ -1913,10 +1918,10 @@ export async function compactHistoryForModelSend(
   // info 不可压缩死路检测（omp promptBudgetTokens 兜底语义）：
   // 非消息前缀 + 压缩后最小体量（保留区预算 + 摘要开销）已超阈值时，
   // 压缩无论如何无法达标——每轮触发只会反复重写历史破坏前缀缓存。
-  // 此时跳过自动压缩（force /compact 豁免），计量条照常显示真实超限，
-  // 上层据 incompressible 标志推告警提示换大窗口模型或关闭扩展注入
+  // 守卫对所有自动路径生效（含 force 的轮末调度/溢出恢复），仅 /compact 手动命令豁免，
+  // 计量条照常显示真实超限，上层据 incompressible 标志推告警提示换大窗口模型或关闭扩展注入
   const incompressible =
-    !force &&
+    !manualCommand &&
     nonMessagePrefixTokens +
       Math.min(COMPACT_RECENT_KEEP_TOKENS, Math.floor(tokenLimit * 0.4)) +
       COMPACT_SUMMARY_OVERHEAD_TOKENS >
