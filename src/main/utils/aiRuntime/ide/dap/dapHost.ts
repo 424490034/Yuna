@@ -88,8 +88,10 @@ export interface DapHostSession {
   onEvent(listener: (event: DapEvent) => void): () => void;
   /** 订阅反向请求 */
   onReverseRequest(command: string, handler: DapReverseHandler): () => void;
-  /** 适配器输出（stderr + DAP output 事件） */
+  /** 适配器输出（stderr + DAP output 事件 + 终端回灌） */
   output(): { text: string; truncated: boolean };
+  /** 追加外部输出（终端会话回灌） */
+  noteOutput(chunk: string): void;
   /** 终止适配器 */
   dispose(): void;
   /** 是否仍在运行 */
@@ -387,6 +389,9 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
     },
     output() {
       return { text: outputText, truncated: outputTruncated };
+    },
+    noteOutput(chunk: string) {
+      appendOutput(chunk);
     },
     async setBreakpoints(sourcePath, lines, options) {
       const response = await request('setBreakpoints', {

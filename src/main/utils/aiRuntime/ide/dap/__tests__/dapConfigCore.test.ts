@@ -45,6 +45,17 @@ describe('dapConfigCore', () => {
     expect(configs.get('debugpy')?.args).toEqual(['-e', '0']);
   });
 
+  it('读取 YAML 配置覆盖', () => {
+    writeFileSync(
+      path.join(dir, 'dap.yaml'),
+      `adapters:\n  debugpy:\n    command: ${JSON.stringify(process.execPath)}\n    args: ["-c", "1"]\n`,
+      'utf8',
+    );
+    const configs = loadDapAdapterConfigs(dir);
+    expect(configs.get('debugpy')?.command).toBe(process.execPath);
+    expect(configs.get('debugpy')?.args).toEqual(['-c', '1']);
+  });
+
   it('按扩展名与根标记选择启动适配器', () => {
     mkdirSync(path.join(dir, 'src'));
     writeFileSync(path.join(dir, 'pyproject.toml'), '# py', 'utf8');

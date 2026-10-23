@@ -11,6 +11,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import {
   DAP_ADAPTERS,
   resolveExecutable,
@@ -19,15 +20,27 @@ import {
 
 /** 配置源文件（按优先级从低到高） */
 export function dapConfigFilePaths(cwd: string): string[] {
+  const filenames = ['dap.json', '.dap.json', 'dap.yaml', '.dap.yaml', 'dap.yml', '.dap.yml'];
   const paths: string[] = [];
   for (const dir of [os.homedir(), cwd]) {
-    paths.push(path.join(dir, 'dap.json'), path.join(dir, '.dap.json'));
+    for (const filename of filenames) {
+      paths.push(path.join(dir, filename));
+    }
   }
   const envPath = process.env.YUNA_DAP_CONFIG?.trim();
   if (envPath) {
     paths.push(path.resolve(cwd, envPath));
   }
   return paths;
+}
+
+/** 解析 JSON 或 YAML 配置 */
+function parseConfigFile(file: string): unknown {
+  const content = readFileSync(file, 'utf8');
+  if (file.endsWith('.yaml') || file.endsWith('.yml')) {
+    return parseYaml(content) as unknown;
+  }
+  return JSON.parse(content) as unknown;
 }
 
 /** 归一化字符串数组 */
@@ -107,6 +120,32 @@ function mergeAdapters(
 }
 
 /**
+ * 定位 js-debug 的 dapDebugServer.js
+ *
+ * @param cwd 工作目录
+ * @returns 服务端脚本路径；未找到返回 null
+ */
+function resolveJsDebugServerPath(cwd: string): string | null {
+  const dataHome = process.env.XDG_DATA_HOME ?? path.join(os.homedir(), '.local', 'share');
+  const configured = process.env.JS_DEBUG_DAP_SERVER?.trim();
+  const candidates = [
+    ...(configured ? [path.resolve(cwd, configured)] : []),
+    path.join(
+      dataHome,
+      'nvim',
+      'mason',
+      'packages',
+      'js-debug-adapter',
+      'js-debug',
+      'src',
+      'dapDebugServer.js',
+    ),
+    path.join(os.homedir(), '.local', 'opt', 'js-debug', 'src', 'dapDebugServer.js'),
+  ];
+  return candidates.find((candidate) => existsSync(candidate)) ?? null;
+}
+
+/**
  * 加载适配器配置
  *
  * @param cwd 工作目录
@@ -121,10 +160,22 @@ export function loadDapAdapterConfigs(
       continue;
     }
     try {
-      const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
-      mergeAdapters(adapters, parsed);
+      mergeAdapters(adapters, parseConfigFile(file));
     } catch {
       // info 配置损坏时跳过，保留上一优先级结果
+    }
+  }
+  // info js-debug 优先使用本地 dapDebugServer.js（参考实现同款定位顺序）
+  const jsDebug = adapters.get('js-debug-adapter');
+  if (jsDebug && jsDebug.command === 'js-debug-adapter') {
+    const server = resolveJsDebugServerPath(cwd);
+    if (server) {
+      adapters.set('js-debug-adapter', {
+        ...jsDebug,
+        command: process.execPath,
+        args: [server, '${port}', '127.0.0.1'],
+        transport: 'socket',
+      });
     }
   }
   return adapters;

@@ -74,6 +74,10 @@ export interface DapSourceBreakpointInput {
   condition?: string;
   /** 命中条件 */
   hitCondition?: string;
+  /** 适配器是否确认 */
+  verified?: boolean;
+  /** 未确认原因 */
+  message?: string;
 }
 
 /** 启动输入 */
@@ -155,6 +159,8 @@ interface ManagedSession {
   parentThreadId?: string;
   /** 子会话线程集合 */
   children: Set<string>;
+  /** 终端输出订阅清理 */
+  disposeOutput?: () => void;
 }
 
 /** 默认启动等待停止时长（毫秒） */
@@ -494,7 +500,22 @@ export class DapSessionManager {
     if (current.length === 0) {
       managed.sourceBreakpoints.delete(absolute);
     } else {
-      managed.sourceBreakpoints.set(absolute, [...current]);
+      const responseBreakpoints = Array.isArray(response.body?.breakpoints)
+        ? (response.body?.breakpoints as Array<Record<string, unknown>>)
+        : [];
+      managed.sourceBreakpoints.set(
+        absolute,
+        current.map((entry, index) => {
+          const adapterBreakpoint = responseBreakpoints[index];
+          return {
+            ...entry,
+            verified: adapterBreakpoint?.verified === true,
+            ...(typeof adapterBreakpoint?.message === 'string'
+              ? { message: adapterBreakpoint.message }
+              : {}),
+          };
+        }),
+      );
     }
     return response.body;
   }
@@ -744,6 +765,7 @@ export class DapSessionManager {
       this.disposeThread(child);
     }
     managed.summary.state = 'terminated';
+    managed.disposeOutput?.();
     managed.host.dispose();
     this.sessions.delete(threadId);
     if (managed.parentThreadId) {
@@ -814,7 +836,9 @@ export class DapSessionManager {
       }
       // info 优先在终端面板创建可见会话；失败时回退后台进程
       try {
-        const { createTerminalSession } = await import('../terminal/terminalSessionService');
+        const { createTerminalSession, observeSession } = await import(
+          '../terminal/terminalSessionService'
+        );
         const session = createTerminalSession({
           ...(cwd ? { cwd } : {}),
           title: `DAP: ${executable}`,
@@ -831,6 +855,15 @@ export class DapSessionManager {
             : { shell: executable, args: rest }),
           env: terminalEnv,
         });
+        const managed = this.sessions.get(threadId);
+        if (managed) {
+          const unsubscribe = observeSession(session.id, (chunk) => {
+            managed.host.noteOutput(chunk);
+          });
+          if (unsubscribe) {
+            managed.disposeOutput = unsubscribe;
+          }
+        }
         return { processId: 0, terminalSessionId: session.id };
       } catch {
         const child = spawn(
@@ -873,6 +906,8 @@ export class DapSessionManager {
         launchArgs: configuration,
         parentThreadId: threadId,
       });
+      // info 子会话不抢占父会话的激活状态
+      this.activeThreadId = threadId;
     });
     // info 记录线程映射，便于排障
     void threadId;
