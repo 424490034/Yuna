@@ -34,7 +34,7 @@ export interface DapSessionSummary {
   program: string;
   /** 状态 */
   state: DapState;
-  /** 状态别名（与参考实现字段一致） */
+  /** 状态别名（保持字段命名一致） */
   status: DapState;
   /** 工作目录 */
   cwd: string;
@@ -78,7 +78,7 @@ export interface DapSessionSummary {
   needsConfigurationDone: boolean;
   /** 父会话线程（子会话时存在） */
   parentThreadId?: string;
-  /** 子会话线程（与参考实现的 childSessionIds 对齐） */
+  /** 子会话线程（用于级联清理与激活回退） */
   childSessionIds?: string[];
 }
 

@@ -200,7 +200,7 @@ export function loadDapAdapterConfigs(
       // info 配置损坏时跳过，保留上一优先级结果
     }
   }
-  // info js-debug 优先使用本地 dapDebugServer.js（参考实现同款定位顺序）
+  // info js-debug 优先使用本地 dapDebugServer.js（按常见安装位置依次探测）
   const jsDebug = adapters.get('js-debug-adapter');
   if (jsDebug && jsDebug.command === 'js-debug-adapter') {
     const server = resolveJsDebugServerPath(cwd);
