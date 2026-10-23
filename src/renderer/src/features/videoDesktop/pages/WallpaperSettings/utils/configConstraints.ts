@@ -39,6 +39,9 @@ export const computeVisibility = (winVersion: WindowsVersionInfo | null) => {
     taskbarAccentColor: false,
     // info 任务栏内边距开关始终可见
     taskbarInsetsEnabled: true,
+    // info 快捷键配置始终可见
+    shortcutScopeAll: true,
+    shortcutScopeWindows: true,
   };
 };
 
@@ -74,6 +77,9 @@ export const computeDisabledState = (
     taskbarAccentColor: !config.taskbarAccent || isPowerSavingMode,
     // info 任务栏内边距开关始终可用，与性能模式无关
     taskbarInsetsEnabled: false,
+    // info 快捷键配置始终可用，与性能模式无关
+    shortcutScopeAll: false,
+    shortcutScopeWindows: false,
   };
 };
 

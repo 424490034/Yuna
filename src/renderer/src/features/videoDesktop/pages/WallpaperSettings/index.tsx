@@ -21,8 +21,23 @@ import { AutoPauseConfig } from './components/AutoPauseConfig';
 import { WallpaperVolumeConfig } from './components/WallpaperVolumeConfig';
 import { TaskbarAccentConfig } from './components/TaskbarAccentConfig';
 import { TaskbarInsetsConfig } from './components/TaskbarInsetsConfig';
+import { WallpaperShortcutConfig } from './components/WallpaperShortcutConfig';
 import { DiagnosticPanel } from './components/DiagnosticPanel';
 import { SettingsActionFooter } from './components/SettingsActionFooter';
+
+// info 快捷键生效范围由独立组件即时保存, 不参与壁纸设置表单提交
+// info 避免表单中的旧值覆盖刚刚保存的生效范围
+const omitShortcutScope = (
+  config: WallpaperAttachConfigType,
+): Partial<WallpaperAttachConfigType> => {
+  const {
+    shortcutScopeAll: _shortcutScopeAll,
+    shortcutScopeWindows: _shortcutScopeWindows,
+    ...rest
+  } = config;
+
+  return rest;
+};
 
 export const WallpaperSettingsPage = () => {
   const {
@@ -68,7 +83,7 @@ export const WallpaperSettingsPage = () => {
 
   // info 同步远端配置到表单
   useEffect(() => {
-    form.setFieldsValue(normalizedAttachConfig);
+    form.setFieldsValue(omitShortcutScope(normalizedAttachConfig));
   }, [form, normalizedAttachConfig]);
 
   // info 同步表单强制配置值
@@ -136,7 +151,7 @@ export const WallpaperSettingsPage = () => {
       );
       const defaults = { ...DefaultWallpaperAttachConfig, ...forced };
       await handleSaveConfig(defaults);
-      form.setFieldsValue(defaults);
+      form.setFieldsValue(omitShortcutScope(defaults));
       success('已恢复默认配置');
     } catch {
       error('恢复默认失败');
@@ -195,6 +210,7 @@ export const WallpaperSettingsPage = () => {
           visibility={visibility}
           disabledState={disabledState}
         />
+        <WallpaperShortcutConfig />
         <DiagnosticPanel
           onDiagnostic={handleDiagnostic}
           onReset={onReset}
