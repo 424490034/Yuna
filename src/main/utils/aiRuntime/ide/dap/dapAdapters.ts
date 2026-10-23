@@ -22,8 +22,12 @@ export interface DapAdapterDefinition {
   fileTypes: readonly string[];
   /** 项目根标记文件 */
   rootMarkers: readonly string[];
+  /** 适用语言（配置展示用） */
+  languages?: readonly string[];
   /** 启动默认参数 */
   launchDefaults?: Record<string, unknown>;
+  /** 附加默认参数 */
+  attachDefaults?: Record<string, unknown>;
   /** 是否接受目录作为启动目标 */
   acceptsDirectoryProgram?: boolean;
   /** 连接模式（socket 模式由适配器监听端口） */
@@ -41,6 +45,7 @@ export const DAP_ADAPTERS: readonly DapAdapterDefinition[] = [
     fileTypes: ['.py'],
     rootMarkers: ['pyproject.toml', 'requirements.txt', 'setup.py'],
     launchDefaults: { request: 'launch', justMyCode: false, stopOnEntry: true },
+    attachDefaults: { request: 'attach', justMyCode: false },
   },
   {
     id: 'dlv',
@@ -49,6 +54,7 @@ export const DAP_ADAPTERS: readonly DapAdapterDefinition[] = [
     fileTypes: ['.go'],
     rootMarkers: ['go.mod', 'go.work'],
     launchDefaults: { request: 'launch', mode: 'debug', stopOnEntry: true },
+    attachDefaults: { request: 'attach', mode: 'local' },
     acceptsDirectoryProgram: true,
     transport: 'socket',
   },
@@ -59,6 +65,7 @@ export const DAP_ADAPTERS: readonly DapAdapterDefinition[] = [
     fileTypes: ['.c', '.cc', '.cpp', '.m', '.mm', '.rs', '.swift', '.zig'],
     rootMarkers: ['Cargo.toml', 'CMakeLists.txt', 'Makefile', 'Package.swift'],
     launchDefaults: { request: 'launch', stopOnEntry: true },
+    attachDefaults: { request: 'attach' },
   },
   {
     id: 'gdb',
@@ -71,16 +78,17 @@ export const DAP_ADAPTERS: readonly DapAdapterDefinition[] = [
       stopOnEntry: true,
       stopAtBeginningOfMainSubprogram: true,
     },
+    attachDefaults: { request: 'attach' },
   },
   {
     id: 'codelldb',
     command: 'codelldb',
-    args: [],
+    args: ['--port', '${port}'],
     fileTypes: ['.c', '.cc', '.cpp', '.rs', '.zig'],
     rootMarkers: ['Cargo.toml', 'CMakeLists.txt', 'Makefile', 'build.zig'],
     launchDefaults: { request: 'launch', stopOnEntry: true },
+    attachDefaults: { request: 'attach' },
     transport: 'socket',
-    socketArgs: (port) => ['--port', String(port)],
   },
   {
     id: 'rdbg',

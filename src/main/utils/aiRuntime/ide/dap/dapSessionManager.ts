@@ -12,13 +12,12 @@ import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { startDapSession, type DapHostSession, type DapRequestOptions } from './dapHost';
+import { resolveExecutable, type DapAdapterDefinition } from './dapAdapters';
 import {
-  findDapAdapter,
-  inferDapAdapter,
-  listAvailableDapAdapters,
-  resolveExecutable,
-  type DapAdapterDefinition,
-} from './dapAdapters';
+  loadDapAdapterConfigs,
+  selectAttachAdapter,
+  selectLaunchAdapter,
+} from './dapConfigCore';
 
 /** 会话状态 */
 export type DapState = 'launching' | 'configuring' | 'stopped' | 'running' | 'terminated';
@@ -47,6 +46,8 @@ export interface DapSessionSummary {
   instructionPointerReference?: string;
   /** 启动时间 */
   startedAt: number;
+  /** 父会话线程（子会话时存在） */
+  parentThreadId?: string;
 }
 
 /** 继续/步进结论 */
@@ -106,14 +107,16 @@ export interface DapLaunchInput {
     /** 传输模式 */
     transport?: 'stdio' | 'socket';
   };
+  /** 父会话线程（适配器发起的子会话） */
+  parentThreadId?: string;
 }
 
 /** 附加输入 */
 export interface DapAttachInput {
   /** 所属线程 */
   threadId: string;
-  /** 适配器 id */
-  adapter: string;
+  /** 适配器 id（缺省按端口/附加默认值自动选择） */
+  adapter?: string;
   /** 工作目录 */
   cwd: string;
   /** 主机 */
@@ -128,6 +131,8 @@ export interface DapAttachInput {
   timeoutMs?: number;
   /** 中止信号 */
   signal?: AbortSignal;
+  /** 父会话线程 */
+  parentThreadId?: string;
 }
 
 /** 托管会话 */
@@ -146,6 +151,10 @@ interface ManagedSession {
   instructionBreakpoints: Map<string, { reference: string; offset: number; condition?: string }>;
   /** 数据断点 */
   dataBreakpoints: Map<string, { dataId: string; accessType: string; condition?: string }>;
+  /** 父会话线程 */
+  parentThreadId?: string;
+  /** 子会话线程集合 */
+  children: Set<string>;
 }
 
 /** 默认启动等待停止时长（毫秒） */
@@ -176,33 +185,62 @@ export class DapSessionManager {
 
   /** 启动调试 */
   async launch(input: DapLaunchInput): Promise<DapSessionSummary> {
-    const adapter = input.customAdapter
-      ? {
-          id: 'custom',
-          command: input.customAdapter.command,
-          args: input.customAdapter.args ?? [],
-          fileTypes: [],
-          rootMarkers: [],
-          ...(input.customAdapter.transport
-            ? { transport: input.customAdapter.transport }
-            : {}),
-        }
-      : this.resolveAdapter(input.adapter, input.program);
-    const programPath = await this.validateProgram(input.program, input.cwd, adapter);
-    const commandPath = resolveExecutable(adapter.command);
-    if (!commandPath) {
-      throw new Error(`调试适配器不可用：${adapter.command}（请先安装 ${adapter.id}）`);
+    const configs = loadDapAdapterConfigs(input.cwd);
+    let adapter: DapAdapterDefinition;
+    let commandPath: string;
+    if (input.customAdapter) {
+      const normalizedCommand = resolveExecutable(input.customAdapter.command);
+      if (!normalizedCommand) {
+        throw new Error(`调试适配器不可用：${input.customAdapter.command}`);
+      }
+      adapter = {
+        id: 'custom',
+        command: input.customAdapter.command,
+        args: input.customAdapter.args ?? [],
+        fileTypes: [],
+        rootMarkers: [],
+        ...(input.customAdapter.transport
+          ? { transport: input.customAdapter.transport }
+          : {}),
+      };
+      commandPath = normalizedCommand;
+    } else {
+      const selection = selectLaunchAdapter({
+        program: input.program,
+        cwd: input.cwd,
+        ...(input.adapter ? { adapterId: input.adapter } : {}),
+        configs,
+      });
+      if (selection.kind === 'none') {
+        throw new Error('未找到可用的调试适配器，请先安装（debugpy/dlv/gdb/lldb-dap 等）或在 dap.json 中配置');
+      }
+      if (selection.kind === 'unavailable') {
+        throw new Error(`调试适配器不可用：${selection.adapter.command}（请先安装 ${selection.adapter.id}）`);
+      }
+      adapter = selection.adapter;
+      commandPath = selection.commandPath;
     }
+    const programPath = await this.validateProgram(input.program, input.cwd, adapter);
     this.disposeThread(input.threadId);
+    const portToken = '${port}';
+    const hasPortToken = adapter.args.some((arg) => arg.includes(portToken));
+    const args = hasPortToken
+      ? adapter.args.filter((arg) => !arg.includes(portToken))
+      : adapter.args;
     const host = await startDapSession({
       command: commandPath,
-      args: adapter.args,
+      args,
       program: programPath,
       cwd: input.cwd,
       autoHandshake: false,
       ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
       ...(adapter.transport ? { transport: adapter.transport } : {}),
-      ...(adapter.socketArgs ? { socketArgs: adapter.socketArgs } : {}),
+      ...(hasPortToken
+        ? {
+            socketArgs: (port: number) =>
+              adapter.args.map((arg) => arg.replace(portToken, String(port))),
+          }
+        : {}),
     });
     const summary: DapSessionSummary = {
       id: `${input.threadId}-${Date.now()}`,
@@ -213,7 +251,10 @@ export class DapSessionManager {
       capabilities: {},
       startedAt: Date.now(),
     };
-    this.sessions.set(input.threadId, this.createManaged(summary, host, input.cwd));
+    this.sessions.set(
+      input.threadId,
+      this.createManaged(summary, host, input.cwd, input.parentThreadId),
+    );
     this.activeThreadId = input.threadId;
     this.installReverseHandlers(host, input.threadId);
     try {
@@ -263,26 +304,41 @@ export class DapSessionManager {
 
   /** 附加调试 */
   async attach(input: DapAttachInput): Promise<DapSessionSummary> {
-    const adapter = findDapAdapter(input.adapter);
-    if (!adapter) {
-      throw new Error(`未知调试适配器：${input.adapter}`);
+    const configs = loadDapAdapterConfigs(input.cwd);
+    const selection = selectAttachAdapter({
+      cwd: input.cwd,
+      ...(input.adapter ? { adapterId: input.adapter } : {}),
+      ...(input.port !== undefined ? { port: input.port } : {}),
+      configs,
+    });
+    if (selection.kind === 'none') {
+      throw new Error('未找到可用的附加适配器，请显式指定 adapter 或在 dap.json 中配置');
     }
-    const commandPath = listAvailableDapAdapters().find(
-      (entry) => entry.adapter.id === adapter.id,
-    )?.commandPath;
-    if (!commandPath) {
-      throw new Error(`调试适配器不可用：${adapter.command}（请先安装 ${adapter.id}）`);
+    if (selection.kind === 'unavailable') {
+      throw new Error(`调试适配器不可用：${selection.adapter.command}（请先安装 ${selection.adapter.id}）`);
     }
+    const adapter = selection.adapter;
+    const commandPath = selection.commandPath;
+    const portToken = '${port}';
+    const hasPortToken = adapter.args.some((arg) => arg.includes(portToken));
+    const args = hasPortToken
+      ? adapter.args.filter((arg) => !arg.includes(portToken))
+      : adapter.args;
     this.disposeThread(input.threadId);
     const host = await startDapSession({
       command: commandPath,
-      args: adapter.args,
+      args,
       program: '',
       cwd: input.cwd,
       autoHandshake: false,
       ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
       ...(adapter.transport ? { transport: adapter.transport } : {}),
-      ...(adapter.socketArgs ? { socketArgs: adapter.socketArgs } : {}),
+      ...(hasPortToken
+        ? {
+            socketArgs: (port: number) =>
+              adapter.args.map((arg) => arg.replace(portToken, String(port))),
+          }
+        : {}),
     });
     const summary: DapSessionSummary = {
       id: `${input.threadId}-${Date.now()}`,
@@ -293,7 +349,10 @@ export class DapSessionManager {
       capabilities: {},
       startedAt: Date.now(),
     };
-    this.sessions.set(input.threadId, this.createManaged(summary, host, input.cwd));
+    this.sessions.set(
+      input.threadId,
+      this.createManaged(summary, host, input.cwd, input.parentThreadId),
+    );
     this.activeThreadId = input.threadId;
     this.installReverseHandlers(host, input.threadId);
     try {
@@ -308,7 +367,7 @@ export class DapSessionManager {
       });
       summary.capabilities = init.body ?? {};
       await host.request('attach', {
-        ...(adapter.launchDefaults ?? {}),
+        ...(adapter.attachDefaults ?? {}),
         ...(input.attachArgs ?? {}),
         ...(input.host ? { host: input.host } : {}),
         ...(input.port ? { port: input.port } : {}),
@@ -675,15 +734,21 @@ export class DapSessionManager {
     }
   }
 
-  /** 清理线程会话 */
+  /** 清理线程会话（级联子会话） */
   disposeThread(threadId: string): void {
     const managed = this.sessions.get(threadId);
     if (!managed) {
       return;
     }
+    for (const child of [...managed.children]) {
+      this.disposeThread(child);
+    }
     managed.summary.state = 'terminated';
     managed.host.dispose();
     this.sessions.delete(threadId);
+    if (managed.parentThreadId) {
+      this.sessions.get(managed.parentThreadId)?.children.delete(threadId);
+    }
     if (this.activeThreadId === threadId) {
       this.activeThreadId = [...this.sessions.keys()][0];
     }
@@ -706,7 +771,12 @@ export class DapSessionManager {
     summary: DapSessionSummary,
     host: DapHostSession,
     cwd: string,
+    parentThreadId?: string,
   ): ManagedSession {
+    if (parentThreadId) {
+      summary.parentThreadId = parentThreadId;
+      this.sessions.get(parentThreadId)?.children.add(summary.threadId);
+    }
     return {
       summary,
       host,
@@ -715,12 +785,14 @@ export class DapSessionManager {
       functionBreakpoints: new Map(),
       instructionBreakpoints: new Map(),
       dataBreakpoints: new Map(),
+      children: new Set(),
+      ...(parentThreadId ? { parentThreadId } : {}),
     };
   }
 
   /** 安装反向请求处理器 */
   private installReverseHandlers(host: DapHostSession, threadId: string): void {
-    host.onReverseRequest('runInTerminal', (args) => {
+    host.onReverseRequest('runInTerminal', async (args) => {
       const command = typeof args?.args === 'object' && Array.isArray(args.args) ? args.args : [];
       const [executable, ...rest] = command.map(String);
       if (!executable) {
@@ -734,20 +806,48 @@ export class DapSessionManager {
       };
       const cwd = typeof args?.cwd === 'string' ? args.cwd : undefined;
       const shell = args?.argsCanBeInterpretedByShell === true;
-      const child = spawn(
-        shell ? [executable, ...rest].join(' ') : executable,
-        shell ? [] : rest,
-        {
+      const terminalEnv: Record<string, string> = {};
+      for (const [key, value] of Object.entries(env)) {
+        if (typeof value === 'string') {
+          terminalEnv[key] = value;
+        }
+      }
+      // info 优先在终端面板创建可见会话；失败时回退后台进程
+      try {
+        const { createTerminalSession } = await import('../terminal/terminalSessionService');
+        const session = createTerminalSession({
           ...(cwd ? { cwd } : {}),
-          env,
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: true,
-          ...(shell ? { shell: true } : {}),
-        },
-      );
-      child.unref();
-      return { processId: child.pid ?? 0 };
+          title: `DAP: ${executable}`,
+          origin: 'agent',
+          ownerWinId: null,
+          ...(shell
+            ? {
+                shell: process.platform === 'win32' ? process.env.ComSpec : 'bash',
+                args:
+                  process.platform === 'win32'
+                    ? ['/d', '/s', '/c', [executable, ...rest].join(' ')]
+                    : ['-lc', [executable, ...rest].join(' ')],
+              }
+            : { shell: executable, args: rest }),
+          env: terminalEnv,
+        });
+        return { processId: 0, terminalSessionId: session.id };
+      } catch {
+        const child = spawn(
+          shell ? [executable, ...rest].join(' ') : executable,
+          shell ? [] : rest,
+          {
+            ...(cwd ? { cwd } : {}),
+            env,
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+            ...(shell ? { shell: true } : {}),
+          },
+        );
+        child.unref();
+        return { processId: child.pid ?? 0 };
+      }
     });
     host.onReverseRequest('startDebugging', async (args) => {
       const configuration =
@@ -771,6 +871,7 @@ export class DapSessionManager {
           typeof configuration.cwd === 'string' ? configuration.cwd : parent.cwd,
         adapter: adapterId,
         launchArgs: configuration,
+        parentThreadId: threadId,
       });
     });
     // info 记录线程映射，便于排障
@@ -841,18 +942,6 @@ export class DapSessionManager {
   }
 
   /** 解析适配器 */
-  private resolveAdapter(adapterId: string | undefined, program: string): DapAdapterDefinition {
-    const adapter = adapterId ? findDapAdapter(adapterId) : inferDapAdapter(program);
-    if (!adapter) {
-      throw new Error(
-        `无法推断调试适配器，请显式指定（${listAvailableDapAdapters()
-          .map((entry) => entry.adapter.id)
-          .join(' / ')}）`,
-      );
-    }
-    return adapter;
-  }
-
   /** 校验程序路径 */
   private async validateProgram(
     program: string,

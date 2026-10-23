@@ -155,13 +155,10 @@ export async function runDapToolAction(input: DapToolActionInput): Promise<strin
         return format(summary);
       }
       case 'attach': {
-        if (!input.adapter) {
-          return 'error: attach 需要 adapter 参数。';
-        }
         const summary = await dapSessionManager.attach({
           threadId: input.threadId,
-          adapter: input.adapter,
           cwd: input.workspaceRoot,
+          ...(input.adapter ? { adapter: input.adapter } : {}),
           ...(input.host ? { host: input.host } : {}),
           ...(input.port ? { port: input.port } : {}),
           ...(input.pid ? { pid: input.pid } : {}),
