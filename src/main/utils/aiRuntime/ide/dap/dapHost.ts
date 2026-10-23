@@ -90,6 +90,8 @@ export interface DapHostSession {
   onReverseRequest(command: string, handler: DapReverseHandler): () => void;
   /** 适配器输出（stderr + DAP output 事件 + 终端回灌） */
   output(): { text: string; truncated: boolean };
+  /** 累计输出字节数（含已裁剪部分） */
+  outputTotalBytes(): number;
   /** 追加外部输出（终端会话回灌） */
   noteOutput(chunk: string): void;
   /** 终止适配器 */
@@ -122,8 +124,8 @@ interface PendingResponse {
   timer: NodeJS.Timeout;
 }
 
-/** 输出缓冲上限 */
-const OUTPUT_MAX_CHARS = 128 * 1024;
+/** 输出缓冲上限（字节） */
+const OUTPUT_MAX_BYTES = 128 * 1024;
 
 /** 取得空闲端口 */
 function reserveFreePort(): Promise<number> {
@@ -190,6 +192,7 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
   const reverseHandlers = new Map<string, DapReverseHandler>();
   let outputText = '';
   let outputTruncated = false;
+  let outputTotalBytes = 0;
   let socket: Socket | undefined;
   let alive = true;
   let lastExitCode: number | null = null;
@@ -198,9 +201,14 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
     if (!chunk) {
       return;
     }
+    const chunkBytes = Buffer.byteLength(chunk, 'utf8');
+    outputTotalBytes += chunkBytes;
     outputText += chunk;
-    if (outputText.length > OUTPUT_MAX_CHARS) {
-      outputText = outputText.slice(-OUTPUT_MAX_CHARS);
+    const bufferedBytes = Buffer.byteLength(outputText, 'utf8');
+    if (bufferedBytes > OUTPUT_MAX_BYTES) {
+      // info 按字节裁剪尾部，保留最近上限内的内容
+      const buffer = Buffer.from(outputText, 'utf8');
+      outputText = buffer.subarray(buffer.length - OUTPUT_MAX_BYTES).toString('utf8');
       outputTruncated = true;
     }
   };
@@ -395,6 +403,9 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
     },
     output() {
       return { text: outputText, truncated: outputTruncated };
+    },
+    outputTotalBytes() {
+      return outputTotalBytes;
     },
     noteOutput(chunk: string) {
       appendOutput(chunk);

@@ -8,7 +8,7 @@
  * - attach 支持按端口匹配附加默认值。
  */
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
@@ -32,6 +32,20 @@ export function dapConfigFilePaths(cwd: string): string[] {
   for (const name of ['.yuna', '.claude', '.codex', '.gemini']) {
     addDir(path.join(os.homedir(), name));
   }
+  // info 插件级：用户插件根与工作区插件子目录
+  const addPluginRoots = (base: string): void => {
+    try {
+      for (const entry of readdirSync(base, { withFileTypes: true })) {
+        if (entry.isDirectory() && !entry.name.startsWith('.')) {
+          addDir(path.join(base, entry.name));
+        }
+      }
+    } catch {
+      // info 插件目录不存在时跳过
+    }
+  };
+  addPluginRoots(path.join(os.homedir(), '.yuna', 'plugins'));
+  addPluginRoots(path.join(cwd, '.yuna', 'plugins'));
   // info 项目级：项目配置目录高于用户级
   for (const name of ['.yuna', '.claude', '.codex', '.gemini']) {
     addDir(path.join(cwd, name));

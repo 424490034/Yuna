@@ -199,6 +199,8 @@ interface ManagedSession {
   children: Set<string>;
   /** 终端输出订阅清理 */
   disposeOutput?: () => void;
+  /** 断点变更串行队列 */
+  breakpointQueue: Promise<void>;
 }
 
 /** 默认启动等待停止时长（毫秒） */
@@ -222,6 +224,15 @@ export class DapSessionManager {
   /** 列出全部会话 */
   listSessions(): DapSessionSummary[] {
     return [...this.sessions.values()].map((managed) => this.snapshot(managed));
+  }
+
+  /** 切换活跃会话（存在时生效） */
+  activateSession(threadId: string): boolean {
+    if (!this.sessions.has(threadId)) {
+      return false;
+    }
+    this.activeThreadId = threadId;
+    return true;
   }
 
   /** 读取能力 */
@@ -361,7 +372,7 @@ export class DapSessionManager {
           ...(input.launchArgs ?? {}),
           program: programPath,
           cwd: input.cwd,
-          args: [...(input.args ?? [])],
+          ...(input.args !== undefined ? { args: [...input.args] } : {}),
         },
         { ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}) },
       );
@@ -512,43 +523,50 @@ export class DapSessionManager {
     threadId?: string,
   ): Promise<Record<string, unknown> | undefined> {
     const managed = this.requireSession(threadId);
-    const absolute = path.resolve(managed.cwd, file);
-    const current = (managed.sourceBreakpoints.get(absolute) ?? []).filter(
-      (entry) => entry.line !== line,
-    );
-    current.push({
-      file: absolute,
-      line,
-      ...(condition ? { condition } : {}),
-      ...(hitCondition ? { hitCondition } : {}),
+    return this.enqueueBreakpoint(managed, async () => {
+      const absolute = path.resolve(managed.cwd, file);
+      const current = (managed.sourceBreakpoints.get(absolute) ?? []).filter(
+        (entry) => entry.line !== line,
+      );
+      current.push({
+        file: absolute,
+        line,
+        ...(condition ? { condition } : {}),
+        ...(hitCondition ? { hitCondition } : {}),
+      });
+      current.sort((left, right) => left.line - right.line);
+      return this.syncSourceBreakpoints(managed, absolute, current);
     });
-    current.sort((left, right) => left.line - right.line);
-    const response = await this.syncSourceBreakpoints(managed, absolute, current);
-    return response;
   }
 
   /** 移除源断点（保留其它行） */
   async removeBreakpoint(file: string, line: number, threadId?: string): Promise<void> {
     const managed = this.requireSession(threadId);
-    const absolute = path.resolve(managed.cwd, file);
-    const current = (managed.sourceBreakpoints.get(absolute) ?? []).filter(
-      (entry) => entry.line !== line,
-    );
-    await this.syncSourceBreakpoints(managed, absolute, current);
+    await this.enqueueBreakpoint(managed, async () => {
+      const absolute = path.resolve(managed.cwd, file);
+      const current = (managed.sourceBreakpoints.get(absolute) ?? []).filter(
+        (entry) => entry.line !== line,
+      );
+      await this.syncSourceBreakpoints(managed, absolute, current);
+    });
   }
 
   /** 设置函数断点（同名覆盖） */
   async setFunctionBreakpoint(name: string, condition?: string, threadId?: string) {
     const managed = this.requireSession(threadId);
-    managed.functionBreakpoints.set(name, { ...(condition ? { condition } : {}) });
-    return this.syncFunctionBreakpoints(managed);
+    return this.enqueueBreakpoint(managed, async () => {
+      managed.functionBreakpoints.set(name, { ...(condition ? { condition } : {}) });
+      return this.syncFunctionBreakpoints(managed);
+    });
   }
 
   /** 移除函数断点（保留其它函数） */
   async removeFunctionBreakpoint(name: string, threadId?: string) {
     const managed = this.requireSession(threadId);
-    managed.functionBreakpoints.delete(name);
-    return this.syncFunctionBreakpoints(managed);
+    return this.enqueueBreakpoint(managed, async () => {
+      managed.functionBreakpoints.delete(name);
+      return this.syncFunctionBreakpoints(managed);
+    });
   }
 
   /** 设置指令断点（同引用同偏移覆盖） */
@@ -560,21 +578,25 @@ export class DapSessionManager {
     threadId?: string,
   ) {
     const managed = this.requireSession(threadId);
-    const key = `${reference}\u0000${offset}`;
-    managed.instructionBreakpoints.set(key, {
-      reference,
-      offset,
-      ...(condition ? { condition } : {}),
-      ...(hitCondition ? { hitCondition } : {}),
+    return this.enqueueBreakpoint(managed, async () => {
+      const key = `${reference}\u0000${offset}`;
+      managed.instructionBreakpoints.set(key, {
+        reference,
+        offset,
+        ...(condition ? { condition } : {}),
+        ...(hitCondition ? { hitCondition } : {}),
+      });
+      return this.syncInstructionBreakpoints(managed);
     });
-    return this.syncInstructionBreakpoints(managed);
   }
 
   /** 移除指令断点（同引用同偏移） */
   async removeInstructionBreakpoint(reference: string, offset = 0, threadId?: string) {
     const managed = this.requireSession(threadId);
-    managed.instructionBreakpoints.delete(`${reference}\u0000${offset}`);
-    return this.syncInstructionBreakpoints(managed);
+    return this.enqueueBreakpoint(managed, async () => {
+      managed.instructionBreakpoints.delete(`${reference}\u0000${offset}`);
+      return this.syncInstructionBreakpoints(managed);
+    });
   }
 
   /** 数据断点信息 */
@@ -597,20 +619,24 @@ export class DapSessionManager {
     threadId?: string,
   ) {
     const managed = this.requireSession(threadId);
-    managed.dataBreakpoints.set(dataId, {
-      dataId,
-      accessType,
-      ...(condition ? { condition } : {}),
-      ...(hitCondition ? { hitCondition } : {}),
+    return this.enqueueBreakpoint(managed, async () => {
+      managed.dataBreakpoints.set(dataId, {
+        dataId,
+        accessType,
+        ...(condition ? { condition } : {}),
+        ...(hitCondition ? { hitCondition } : {}),
+      });
+      return this.syncDataBreakpoints(managed);
     });
-    return this.syncDataBreakpoints(managed);
   }
 
   /** 移除数据断点（同 dataId） */
   async removeDataBreakpoint(dataId: string, threadId?: string) {
     const managed = this.requireSession(threadId);
-    managed.dataBreakpoints.delete(dataId);
-    return this.syncDataBreakpoints(managed);
+    return this.enqueueBreakpoint(managed, async () => {
+      managed.dataBreakpoints.delete(dataId);
+      return this.syncDataBreakpoints(managed);
+    });
   }
 
   /** 收集会话树（父 + 全部子会话） */
@@ -1004,7 +1030,9 @@ export class DapSessionManager {
       this.sessions.get(managed.parentThreadId)?.children.delete(threadId);
     }
     if (this.activeThreadId === threadId) {
-      this.activeThreadId = [...this.sessions.keys()][0];
+      const remaining = [...this.sessions.values()];
+      const root = remaining.find((managed) => !managed.parentThreadId);
+      this.activeThreadId = (root ?? remaining[0])?.summary.threadId;
     }
   }
 
@@ -1064,7 +1092,7 @@ export class DapSessionManager {
       breakpointFiles: managed.sourceBreakpoints.size,
       breakpointCount,
       functionBreakpointCount: managed.functionBreakpoints.size,
-      outputBytes: Buffer.byteLength(output.text, 'utf8'),
+      outputBytes: managed.host.outputTotalBytes(),
       outputTruncated: output.truncated,
       exitCode: managed.host.exitCode(),
       ...(managed.children.size > 0 ? { childSessionIds: [...managed.children] } : {}),
@@ -1091,8 +1119,22 @@ export class DapSessionManager {
       instructionBreakpoints: new Map(),
       dataBreakpoints: new Map(),
       children: new Set(),
+      breakpointQueue: Promise.resolve(),
       ...(parentThreadId ? { parentThreadId } : {}),
     };
+  }
+
+  /** 断点变更串行执行 */
+  private enqueueBreakpoint<T>(
+    managed: ManagedSession,
+    action: () => Promise<T>,
+  ): Promise<T> {
+    const run = managed.breakpointQueue.then(action, action);
+    managed.breakpointQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   /** 安装反向请求处理器 */
