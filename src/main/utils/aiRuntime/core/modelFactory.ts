@@ -19,6 +19,8 @@ import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { fetchWithTransportRetry } from './nativeLanguageModel';
 import { withLlmTransportRetry } from './llmTransportCore';
 import { createOpenAIResponsesLanguageModel } from './nativeResponsesLanguageModel';
+// info 思考回放护栏：跨模型签名预剥 + 签名类 400 透明重试
+import { withThinkingReplayGuard } from './thinkingReplayGuard';
 import { aiLogger } from '../../logger';
 import { customFetch } from '../observability/customFetch';
 import { resolveProxyFetch } from './proxyFetch';
@@ -179,12 +181,21 @@ export function createLanguageModel(
           : {
               fetch: oauthToken
                 ? createClaudeOAuthFetch(
-                    createSdkRetryFetch('AnthropicSDK-OAuth', config.proxyUrl),
+                    createSdkRetryFetch(
+                      'AnthropicSDK-OAuth',
+                      config.proxyUrl,
+                      config.proxyNoProxy,
+                    ),
                   )
-                : createSdkRetryFetch('AnthropicSDK', config.proxyUrl),
+                : createSdkRetryFetch(
+                    'AnthropicSDK',
+                    config.proxyUrl,
+                    config.proxyNoProxy,
+                  ),
             }),
       });
-      return anthropic(modelId) as unknown as LanguageModelV3;
+      // info 套思考回放护栏（签名卫生与 400 自恢复仅 Anthropic 路径需要）
+      return withThinkingReplayGuard(anthropic(modelId) as unknown as LanguageModelV3);
     }
 
     case 'google-gemini': {
