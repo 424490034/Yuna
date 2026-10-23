@@ -66,7 +66,6 @@ describe('dapConfigCore', () => {
   it('显式指定不可用适配器时返回 unavailable', () => {
     const program = path.join(dir, 'main.py');
     writeFileSync(program, 'print(1)', 'utf8');
-    const configs = loadDapAdapterConfigs(dir);
     const selection = selectLaunchAdapter({
       program,
       cwd: dir,
