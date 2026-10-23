@@ -253,11 +253,12 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
   /** 用户拒绝回调计数 */
   const mockNotifyRejection = jest.fn();
 
-  /** 构造交互上下文（权限规则可配；none 表示不配任何规则） */
+  /** 构造交互上下文（权限规则与执行策略档位可配；none 表示不配任何规则） */
   function makeInteraction(
     behavior: 'deny' | 'ask' | 'none' | 'allow',
     signal?: AbortSignal,
     toolName = 'computer',
+    shellPermissionMode: 'always' | 'rules' | 'ask_every_time' = 'always',
   ): Parameters<typeof buildIdeToolSet>[2] {
     return {
       yunaWinId: 'win-test',
@@ -270,7 +271,7 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
         confirmWrites: false,
         mistakeLimitEnabled: false,
         mistakeThreshold: 3,
-        shellPermissionMode: 'always',
+        shellPermissionMode,
         skipSafeShellCommandsConfirm: false,
         shouldAvoidPermissionPrompts: false,
         toolPermissionRules:
@@ -347,15 +348,33 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
     expect(mockWorkerCalls).toHaveLength(0);
   });
 
-  it('无预授权规则时执行类动作逐次询问（不静默放行）', async () => {
-    // info 规格：无预授权规则时每个执行动作各自挂起询问，不因无规则而放行
+  it('总是执行档位下执行类动作直接放行（全局策略覆盖能力工具）', async () => {
+    // info 规格：全局执行策略为「总是执行」时，能力工具不再逐次弹审批卡
+    const set = (await buildIdeToolSet(
+      workspaceRoot,
+      'thread-capability',
+      makeInteraction('none'),
+    )) as Record<string, unknown>;
+    const tool = set['computer'] as {
+      execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
+    };
+    const output = await tool.execute({
+      action: 'call',
+      chain: [{ method: 'click', args: [1, 2] }],
+    });
+    expect(output.value).toEqual([{ type: 'text', text: 'worker-ok' }]);
+    expect(mockWorkerCalls).toHaveLength(1);
+  });
+
+  it('规则档位下无预授权规则时执行类动作逐次询问', async () => {
+    // info 规格：仅「总是执行」档放行；rules 档无预授权规则时每个执行动作各自挂起询问
     // info 用「轮次已中止」模拟用户未答复：审批门立即按未批准结算
     const controller = new AbortController();
     controller.abort();
     const set = (await buildIdeToolSet(
       workspaceRoot,
       'thread-capability',
-      makeInteraction('none', controller.signal),
+      makeInteraction('none', controller.signal, 'computer', 'rules'),
     )) as Record<string, unknown>;
     const tool = set['computer'] as {
       execute: (input: unknown) => Promise<string>;
@@ -392,7 +411,7 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
     const set = (await buildIdeToolSet(
       workspaceRoot,
       'thread-capability',
-      makeInteraction('none', controller.signal),
+      makeInteraction('none', controller.signal, 'computer', 'rules'),
     )) as Record<string, unknown>;
     const tool = set['computer'] as {
       execute: (input: unknown) => Promise<string>;

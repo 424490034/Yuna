@@ -193,6 +193,7 @@ function unitFollowedByToolLikeWork(
 // 这里 re-export 保持原有公共 API。
 export { splitPreflightAndOutcome, preflightHasContent } from '../../utils/preflightSplit';
 import { splitPreflightAndOutcome } from '../../utils/preflightSplit';
+import { shouldRenderToolCallSegment } from '../../utils/toolCallSegmentGate';
 
 /** 有 tool_input_delta 预览时，解析层也会生成 isStreaming 的 file_edit，避免与预览重复且保证预览优先显示 */
 function dropParsedStreamingFileEditWhilePreview(
@@ -745,7 +746,15 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					/>
 				);
 			case 'tool_call':
-				if (hidePendingActivityTextCluster && showAgentWorking) {
+				// info 渲染门抽为纯函数（utils/toolCallSegmentGate）：
+				// info live blocks 路径不丢弃，否则流式期间工具调用 UI 整体缺失、回合结束才恢复
+				if (
+					!shouldRenderToolCallSegment({
+						hidePendingActivityTextCluster,
+						showAgentWorking,
+						useLiveBlockRender,
+					})
+				) {
 					return null;
 				}
 				// info 设备调用投影：优先结果 details.xdev；缺失时从工具调用参数投影
@@ -877,6 +886,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 
 	if (renderMode === 'outcome') {
 		if (!hasOutcome) {
+			// info 回合已结束且无 outcome：不渲染带填充高度的占位块，否则末轮会留下一大片空白
+			// info 流式期间保留占位块（填充高度用于稳定布局，避免 outcome 到达时跳动）
+			if (!showAgentWorking && !preserveLivePreflight) {
+				return null;
+			}
 			return (
 				<div
 					className={agentRootClass}

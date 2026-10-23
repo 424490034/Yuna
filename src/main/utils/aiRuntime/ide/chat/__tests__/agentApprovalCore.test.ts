@@ -4,6 +4,12 @@ import {
   shouldGateShellCommand,
   shouldGateWriteTool,
   resolveApprovalUiKind,
+  resolveCapabilityToolGateAction,
+  resolveCapabilityToolGateDecision,
+  resolveEffectiveToolPermissionRules,
+  type AgentToolPermissionRule,
+  type ApprovalToolCall,
+  type InteractionSafetySettings,
 } from '../agentApprovalCore';
 
 /** resolveToolPermissionFromRules：deny > ask > allow 优先级与匹配语义 */
@@ -344,5 +350,202 @@ describe('resolveApprovalUiKind', () => {
 
   it('unknown tools fall back to write kind (path-based card)', () => {
     expect(resolveApprovalUiKind('mcp_x')).toBe('write');
+  });
+});
+
+/** 生效规则解析：实时读取器优先、读取异常回落轮次快照 */
+describe('resolveEffectiveToolPermissionRules', () => {
+  /** 轮次快照规则（冻结副本） */
+  const frozenRules: AgentToolPermissionRule[] = [
+    { behavior: 'allow', toolName: 'run_command' },
+  ];
+
+  it('实时读取器存在时以其结果为准', () => {
+    // info 审批卡「始终允许」写入的新规则当轮即生效：实时结果覆盖冻结快照
+    const liveRules: AgentToolPermissionRule[] = [
+      { behavior: 'allow', toolName: 'browser' },
+    ];
+    const rules = resolveEffectiveToolPermissionRules({
+      toolPermissionRules: frozenRules,
+      readLiveToolPermissionRules: () => liveRules,
+    });
+    expect(rules).toBe(liveRules);
+  });
+
+  it('实时读取器抛错时回落冻结快照规则', () => {
+    // info 读取异常不得打断审批门：回落快照规则继续判定
+    const rules = resolveEffectiveToolPermissionRules({
+      toolPermissionRules: frozenRules,
+      readLiveToolPermissionRules: () => {
+        throw new Error('settings store unavailable');
+      },
+    });
+    expect(rules).toBe(frozenRules);
+  });
+
+  it('无实时读取器时使用冻结快照规则', () => {
+    const rules = resolveEffectiveToolPermissionRules({
+      toolPermissionRules: frozenRules,
+    });
+    expect(rules).toBe(frozenRules);
+  });
+
+  it('实时读取器返回非数组时回落冻结快照规则', () => {
+    const rules = resolveEffectiveToolPermissionRules({
+      toolPermissionRules: frozenRules,
+      readLiveToolPermissionRules: () => undefined as unknown as AgentToolPermissionRule[],
+    });
+    expect(rules).toBe(frozenRules);
+  });
+});
+
+/** 能力工具默认闸门：always 档（总是执行）放行、其余档逐次询问 */
+describe('resolveCapabilityToolGateAction', () => {
+  /** 构造安全设置快照（默认 rules 档） */
+  function makeSafety(
+    overrides: Partial<InteractionSafetySettings> = {},
+  ): InteractionSafetySettings {
+    return {
+      confirmWrites: false,
+      mistakeLimitEnabled: true,
+      mistakeThreshold: 5,
+      shellPermissionMode: 'rules',
+      skipSafeShellCommandsConfirm: true,
+      shouldAvoidPermissionPrompts: false,
+      toolPermissionRules: [],
+      ...overrides,
+    };
+  }
+
+  it('always 档放行能力工具', () => {
+    const safety = makeSafety({ shellPermissionMode: 'always' });
+    expect(resolveCapabilityToolGateAction(safety, 'browser')).toBe('pass');
+    expect(resolveCapabilityToolGateAction(safety, 'computer')).toBe('pass');
+  });
+
+  it('rules 与 ask_every_time 档逐次询问能力工具', () => {
+    const rulesMode = makeSafety({ shellPermissionMode: 'rules' });
+    const askMode = makeSafety({ shellPermissionMode: 'ask_every_time' });
+    expect(resolveCapabilityToolGateAction(rulesMode, 'browser')).toBe('ask');
+    expect(resolveCapabilityToolGateAction(askMode, 'browser')).toBe('ask');
+    expect(resolveCapabilityToolGateAction(rulesMode, 'computer')).toBe('ask');
+    expect(resolveCapabilityToolGateAction(askMode, 'computer')).toBe('ask');
+  });
+});
+
+/** 能力工具审批门决策：规则优先、always 档放行、实时规则当轮生效 */
+describe('resolveCapabilityToolGateDecision', () => {
+  /** 构造安全设置快照（默认 rules 档 + 无规则） */
+  function makeSafety(
+    overrides: Partial<InteractionSafetySettings> = {},
+  ): InteractionSafetySettings {
+    return {
+      confirmWrites: false,
+      mistakeLimitEnabled: true,
+      mistakeThreshold: 5,
+      shellPermissionMode: 'rules',
+      skipSafeShellCommandsConfirm: true,
+      shouldAvoidPermissionPrompts: false,
+      toolPermissionRules: [],
+      ...overrides,
+    };
+  }
+
+  /** 构造能力工具调用形状（无参数） */
+  function makeCall(toolName: string): ApprovalToolCall {
+    return { name: toolName, arguments: {} };
+  }
+
+  it('always 档放行浏览器操作', () => {
+    const decision = resolveCapabilityToolGateDecision({
+      safety: makeSafety({ shellPermissionMode: 'always' }),
+      toolName: 'browser',
+      call: makeCall('browser'),
+    });
+    expect(decision.action).toBe('pass');
+  });
+
+  it('always 档放行桌面操作', () => {
+    const decision = resolveCapabilityToolGateDecision({
+      safety: makeSafety({ shellPermissionMode: 'always' }),
+      toolName: 'computer',
+      call: makeCall('computer'),
+    });
+    expect(decision.action).toBe('pass');
+  });
+
+  it('ask_every_time 档逐次询问浏览器操作', () => {
+    const decision = resolveCapabilityToolGateDecision({
+      safety: makeSafety({ shellPermissionMode: 'ask_every_time' }),
+      toolName: 'browser',
+      call: makeCall('browser'),
+    });
+    expect(decision.action).toBe('ask');
+  });
+
+  it('rules 档无匹配规则时询问浏览器操作', () => {
+    const decision = resolveCapabilityToolGateDecision({
+      safety: makeSafety({ shellPermissionMode: 'rules' }),
+      toolName: 'browser',
+      call: makeCall('browser'),
+    });
+    expect(decision.action).toBe('ask');
+  });
+
+  it('always 档下 deny 规则仍拒绝浏览器操作（规则优先于全局档位）', () => {
+    const safety = makeSafety({
+      shellPermissionMode: 'always',
+      toolPermissionRules: [{ behavior: 'deny', toolName: 'browser' }],
+    });
+    const decision = resolveCapabilityToolGateDecision({
+      safety,
+      toolName: 'browser',
+      call: makeCall('browser'),
+    });
+    expect(decision.action).toBe('reject');
+  });
+
+  it('always 档下 ask 规则仍强制询问浏览器操作', () => {
+    const safety = makeSafety({
+      shellPermissionMode: 'always',
+      toolPermissionRules: [{ behavior: 'ask', toolName: 'browser' }],
+    });
+    const decision = resolveCapabilityToolGateDecision({
+      safety,
+      toolName: 'browser',
+      call: makeCall('browser'),
+    });
+    expect(decision.action).toBe('ask');
+  });
+
+  it('实时规则命中 allow 时当轮放行（审批卡「始终允许」写入后即生效）', () => {
+    // info 快照规则为空：若只看冻结快照则仍会弹卡，实时规则须覆盖
+    const safety = makeSafety({
+      shellPermissionMode: 'ask_every_time',
+      readLiveToolPermissionRules: () => [
+        { behavior: 'allow', toolName: 'computer' },
+      ],
+    });
+    const decision = resolveCapabilityToolGateDecision({
+      safety,
+      toolName: 'computer',
+      call: makeCall('computer'),
+    });
+    expect(decision.action).toBe('pass');
+  });
+
+  it('实时规则命中 deny 时当轮拒绝', () => {
+    const safety = makeSafety({
+      shellPermissionMode: 'always',
+      readLiveToolPermissionRules: () => [
+        { behavior: 'deny', toolName: 'computer' },
+      ],
+    });
+    const decision = resolveCapabilityToolGateDecision({
+      safety,
+      toolName: 'computer',
+      call: makeCall('computer'),
+    });
+    expect(decision.action).toBe('reject');
   });
 });

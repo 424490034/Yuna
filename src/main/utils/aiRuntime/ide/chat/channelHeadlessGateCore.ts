@@ -9,6 +9,7 @@
 import type { HeadlessToolGate } from '../../core/types';
 import {
   isSafeShellCommandForAutoApprove,
+  resolveEffectiveToolPermissionRules,
   resolveToolPermissionFromRules,
   type AgentToolPermissionRule,
 } from './agentApprovalCore';
@@ -26,6 +27,8 @@ export interface ChannelGateSafetySettings {
   confirmWrites: boolean;
   shellPermissionMode: 'always' | 'rules' | 'ask_every_time';
   toolPermissionRules: AgentToolPermissionRule[];
+  /** 实时权限规则读取器（可选）：桌面端新增规则后渠道门当轮即生效 */
+  readLiveToolPermissionRules?: () => AgentToolPermissionRule[];
 }
 
 /** 解析渠道权限策略（非法/缺省值回落 readonly_auto） */
@@ -98,8 +101,11 @@ export function resolveChannelHeadlessDecision(args: {
   const { toolName, input, policy, safety } = args;
   const call = { name: toolName, arguments: input ?? {} };
 
+  // info 生效规则：优先实时读取器（桌面端新增规则后当轮即生效），失败回落轮次快照
+  const effectiveRules = resolveEffectiveToolPermissionRules(safety);
+
   // info 1. 权限规则引擎：deny 优先；无 UI 场景 ask 视为 deny（avoidPermissionPrompts）
-  const permission = resolveToolPermissionFromRules(call, safety.toolPermissionRules, {
+  const permission = resolveToolPermissionFromRules(call, effectiveRules, {
     avoidPermissionPrompts: true,
   });
   if (permission === 'deny') {

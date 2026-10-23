@@ -33,6 +33,19 @@ export interface InteractionSafetySettings {
   skipSafeShellCommandsConfirm: boolean;
   shouldAvoidPermissionPrompts: boolean;
   toolPermissionRules: AgentToolPermissionRule[];
+  /**
+   * 实时权限规则读取器（可选）：审批卡「始终允许」写入的新规则当轮即生效，
+   * 读取器缺省时退化为轮次开始时的快照规则。
+   */
+  readLiveToolPermissionRules?: () => AgentToolPermissionRule[];
+}
+
+/** 权限规则来源视图（快照规则 + 可选实时读取器） */
+export interface ToolPermissionRuleSource {
+  /** 轮次开始时冻结的权限规则快照 */
+  toolPermissionRules: AgentToolPermissionRule[];
+  /** 实时权限规则读取器（可选） */
+  readLiveToolPermissionRules?: () => AgentToolPermissionRule[];
 }
 
 /** 规则工具名别名表（小写键）：渲染层旧名/通用名 → 主进程实际工具名 */
@@ -217,6 +230,27 @@ export function hasMatchingAskRule(
   return collectMatchingRules(call, rules).some((r) => r.behavior === 'ask');
 }
 
+/**
+ * 取当前生效的工具权限规则：优先实时读取器（审批卡「始终允许」写入后当轮即生效），
+ * 读取异常或返回非数组时回落轮次快照，读取失败不外抛（不打断审批门判定）。
+ */
+export function resolveEffectiveToolPermissionRules(
+  source: ToolPermissionRuleSource,
+): AgentToolPermissionRule[] {
+  const live = source.readLiveToolPermissionRules;
+  if (typeof live === 'function') {
+    try {
+      const rules = live();
+      if (Array.isArray(rules)) {
+        return rules;
+      }
+    } catch {
+      // info 实时读取失败：回落轮次快照规则，判定流程不中断
+    }
+  }
+  return Array.isArray(source.toolPermissionRules) ? source.toolPermissionRules : [];
+}
+
 /** 低风险 shell 白名单：设置允许时跳过确认 */
 export function isSafeShellCommandForAutoApprove(cmd: string): boolean {
   const c = cmd.trim();
@@ -264,6 +298,83 @@ export function shouldGateWriteTool(settings: InteractionSafetySettings): boolea
 
 /** 审批卡片展示语义：shell 显示命令正文，write 显示路径正文 */
 export type ApprovalUiKind = 'shell' | 'write';
+
+/** 能力工具名集合：桌面控制与外置浏览器 */
+const CAPABILITY_GATE_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'computer',
+  'browser',
+]);
+
+/** 能力工具默认闸门动作：pass 放行 / ask 逐次询问 */
+export type CapabilityToolGateAction = 'pass' | 'ask';
+
+/** 工具门决策结果：pass 放行 / ask 走交互审批 / reject 直接拒绝（规则 deny） */
+export interface ToolGateDecision {
+  action: 'pass' | 'ask' | 'reject';
+  /** reject/ask 时的提示文案 */
+  reason?: string;
+}
+
+/** 能力工具审批门判定入参 */
+export interface CapabilityToolGateInput {
+  /** 安全设置快照（含实时规则读取器） */
+  safety: InteractionSafetySettings;
+  /** 能力工具名（computer / browser） */
+  toolName: string;
+  /** 工具调用形状（规则匹配用） */
+  call: ApprovalToolCall;
+}
+
+/** 是否能力工具名（桌面控制 / 外置浏览器） */
+export function isCapabilityGateToolName(toolName: string): boolean {
+  return CAPABILITY_GATE_TOOL_NAMES.has(toolName);
+}
+
+/**
+ * 能力工具（桌面 / 浏览器）默认闸门动作：
+ * always 档（总是执行）放行；rules 与 ask_every_time 档逐次询问。
+ */
+export function resolveCapabilityToolGateAction(
+  safety: Pick<InteractionSafetySettings, 'shellPermissionMode'>,
+  toolName: string,
+): CapabilityToolGateAction {
+  if (!isCapabilityGateToolName(toolName)) {
+    return 'pass';
+  }
+  return safety.shellPermissionMode === 'always' ? 'pass' : 'ask';
+}
+
+/**
+ * 能力工具（桌面 / 浏览器）审批门决策（纯函数）：
+ * 一级权限规则（deny 拒绝 > ask 询问 > allow 放行）→ 二级默认闸门（always 档放行，其余逐次询问）。
+ * 规则取实时读取器结果，审批卡「始终允许」写入后当轮即生效。
+ */
+export function resolveCapabilityToolGateDecision(
+  input: CapabilityToolGateInput,
+): ToolGateDecision {
+  const { safety, toolName, call } = input;
+  const rules = resolveEffectiveToolPermissionRules(safety);
+  const permission = resolveToolPermissionFromRules(call, rules, {
+    avoidPermissionPrompts: safety.shouldAvoidPermissionPrompts,
+  });
+  if (permission === 'deny') {
+    return { action: 'reject', reason: '工具调用被权限规则拒绝。' };
+  }
+  if (permission === 'allow') {
+    return { action: 'pass' };
+  }
+  // info ask 规则优先于默认闸门与 always 档：命中 ask 时强制审批
+  if (hasMatchingAskRule(call, rules)) {
+    return { action: 'ask', reason: `用户未批准此次操作（${toolName}）。` };
+  }
+  if (resolveCapabilityToolGateAction(safety, toolName) === 'pass') {
+    return { action: 'pass' };
+  }
+  return {
+    action: 'ask',
+    reason: `用户未批准此次${toolName === 'computer' ? '桌面' : '浏览器'}操作。`,
+  };
+}
 
 /**
  * 主进程工具名 → 审批卡片语义映射。

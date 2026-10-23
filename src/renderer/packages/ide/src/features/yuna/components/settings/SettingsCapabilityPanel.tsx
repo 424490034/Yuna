@@ -1,5 +1,5 @@
-// info 通用面板能力分组：浏览器引擎选择 + 电脑操作开关
-// info 视觉沿用既有设计语言（分段控件取值镜像浏览器设置面板）
+// info 通用面板「外部调用」分组：浏览器引擎（两档单选卡）+ 电脑操作（开关卡）
+// info 视觉沿用模型提供商分组：分组标题 + 卡片列表，卡片共用同一套边框 / 圆角 / 底色令牌
 
 import { useCallback, useRef } from 'react';
 import type { KeyboardEvent } from 'react';
@@ -10,6 +10,9 @@ import type {
 } from '../../../../../../../../shared/ide/capabilitySettings';
 import { BROWSER_ENGINE_MODES } from '../../../../../../../../shared/ide/capabilitySettings';
 import { useI18n } from '../../i18n/I18nContext';
+import { CapabilityRadioCard, CapabilityToggleCard } from './CapabilityOptionCard';
+import browserIconUrl from '../../assets/providers/browser.svg';
+import desktopIconUrl from '../../assets/providers/desktop.svg';
 
 /** 方向键到步进方向的映射（单选组模式：←/↑ 上一档，→/↓ 下一档） */
 const ARROW_STEPS: Record<string, number> = {
@@ -19,6 +22,9 @@ const ARROW_STEPS: Record<string, number> = {
 	ArrowUp: -1,
 };
 
+/** 分组标题 DOM id（供 section 的 aria-labelledby 引用） */
+const GROUP_TITLE_ID = 'settings-external-calls-title';
+
 /** 面板属性 */
 interface Props {
 	/** 当前能力设置 */
@@ -27,11 +33,33 @@ interface Props {
 	onChange: (next: CapabilitySettings) => void;
 }
 
-/** 通用面板能力分组 */
+/** 分组图标：跳出 IDE 的外部调用箭头 */
+function IconExternalCall({ className }: { className?: string }) {
+	return (
+		<svg
+			className={className}
+			width="16"
+			height="16"
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.8"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			aria-hidden
+		>
+			<path d="M14 4h6v6" />
+			<path d="M20 4l-8.5 8.5" />
+			<path d="M19 14v4.5A1.5 1.5 0 0 1 17.5 20h-11A1.5 1.5 0 0 1 5 18.5v-11A1.5 1.5 0 0 1 6.5 6H11" />
+		</svg>
+	);
+}
+
+/** 通用面板「外部调用」分组 */
 export function SettingsCapabilityPanel({ value, onChange }: Props) {
 	const { t } = useI18n();
 
-	/** 各档位按钮 DOM 引用（方向键切换后把焦点移到新选中项） */
+	/** 各档位卡片 DOM 引用（方向键切换后把焦点移到新选中项） */
 	const radioRefs = useRef<Record<BrowserEngineMode, HTMLButtonElement | null>>({
 		builtin: null,
 		external: null,
@@ -50,12 +78,12 @@ export function SettingsCapabilityPanel({ value, onChange }: Props) {
 		onChange({ ...value, computerEnabled: !value.computerEnabled });
 	}, [onChange, value]);
 
-	/** 绑定内置档位按钮引用 */
+	/** 绑定内置档位卡片引用 */
 	const setBuiltinRef = useCallback((el: HTMLButtonElement | null) => {
 		radioRefs.current.builtin = el;
 	}, []);
 
-	/** 绑定外置档位按钮引用 */
+	/** 绑定外置档位卡片引用 */
 	const setExternalRef = useCallback((el: HTMLButtonElement | null) => {
 		radioRefs.current.external = el;
 	}, []);
@@ -81,68 +109,68 @@ export function SettingsCapabilityPanel({ value, onChange }: Props) {
 
 	return (
 		<div className="ref-settings-panel">
-			<div className="ref-settings-field ref-settings-field--toggle">
-				<span>{t('settings.general.browserEngine')}</span>
-				<div
-					className="ref-settings-segmented"
-					role="radiogroup"
-					aria-label={t('settings.general.browserEngine')}
-					onKeyDown={handleEngineKeyDown}
-				>
-					<button
-						type="button"
-						role="radio"
-						aria-checked={value.browserEngine === 'builtin'}
-						tabIndex={value.browserEngine === 'builtin' ? 0 : -1}
-						ref={setBuiltinRef}
-						className={`ref-settings-segment ${
-							value.browserEngine === 'builtin' ? 'is-selected' : ''
-						}`}
-						onClick={() => handleEngineChange('builtin')}
-					>
-						<span className="ref-settings-segment-title">
-							{t('settings.general.browserEngineBuiltin')}
+			<section className="ref-settings-capability-group" aria-labelledby={GROUP_TITLE_ID}>
+				<div className="ref-settings-provider-group-head">
+					<div className="ref-settings-provider-group-title-wrap">
+						<span className="ref-settings-capability-group-icon" aria-hidden>
+							<IconExternalCall className="ref-settings-capability-group-glyph" />
 						</span>
-						<span className="ref-settings-segment-desc">
-							{t('settings.general.browserEngineBuiltinDesc')}
-						</span>
-					</button>
-					<button
-						type="button"
-						role="radio"
-						aria-checked={value.browserEngine === 'external'}
-						tabIndex={value.browserEngine === 'external' ? 0 : -1}
-						ref={setExternalRef}
-						className={`ref-settings-segment ${
-							value.browserEngine === 'external' ? 'is-selected' : ''
-						}`}
-						onClick={() => handleEngineChange('external')}
-					>
-						<span className="ref-settings-segment-title">
-							{t('settings.general.browserEngineExternal')}
-						</span>
-						<span className="ref-settings-segment-desc">
-							{t('settings.general.browserEngineExternalDesc')}
-						</span>
-					</button>
+						<h3 className="ref-settings-provider-group-title" id={GROUP_TITLE_ID}>
+							{t('settings.general.externalCalls')}
+						</h3>
+					</div>
 				</div>
-				<p className="ref-settings-field-hint">{t('settings.general.browserEngineHint')}</p>
-			</div>
+				<p className="ref-settings-capability-group-desc">
+					{t('settings.general.externalCallsDesc')}
+				</p>
 
-			<div className="ref-settings-field ref-settings-field--toggle">
-				<span>{t('settings.general.computerUse')}</span>
-				<button
-					type="button"
-					className={`ref-settings-toggle ${value.computerEnabled ? 'is-on' : ''}`}
-					role="switch"
-					aria-checked={value.computerEnabled}
-					aria-label={t('settings.general.computerUse')}
-					onClick={handleComputerToggle}
-				>
-					<span className="ref-settings-toggle-knob" />
-				</button>
-				<p className="ref-settings-field-hint">{t('settings.general.computerUseHint')}</p>
-			</div>
+				<div className="ref-settings-capability-block">
+					<div className="ref-settings-capability-block-head">
+						<h4 className="ref-settings-capability-block-title">
+							{t('settings.general.externalCallsBrowser')}
+						</h4>
+					</div>
+					<div
+						className="ref-settings-capability-list"
+						role="radiogroup"
+						aria-label={t('settings.general.browserEngine')}
+						onKeyDown={handleEngineKeyDown}
+					>
+						<CapabilityRadioCard
+							iconUrl={browserIconUrl}
+							title={t('settings.general.browserEngineBuiltin')}
+							description={t('settings.general.browserEngineBuiltinDesc')}
+							selected={value.browserEngine === 'builtin'}
+							tabIndex={value.browserEngine === 'builtin' ? 0 : -1}
+							buttonRef={setBuiltinRef}
+							onSelect={() => handleEngineChange('builtin')}
+						/>
+						<CapabilityRadioCard
+							iconUrl={browserIconUrl}
+							title={t('settings.general.browserEngineExternal')}
+							description={t('settings.general.browserEngineExternalDesc')}
+							selected={value.browserEngine === 'external'}
+							tabIndex={value.browserEngine === 'external' ? 0 : -1}
+							buttonRef={setExternalRef}
+							onSelect={() => handleEngineChange('external')}
+						/>
+					</div>
+					<p className="ref-settings-field-hint">
+						{t('settings.general.browserEngineHint')}
+					</p>
+				</div>
+
+				<div className="ref-settings-capability-block">
+					<CapabilityToggleCard
+						iconUrl={desktopIconUrl}
+						title={t('settings.general.externalCallsComputer')}
+						description={t('settings.general.computerUseHint')}
+						selected={value.computerEnabled}
+						ariaLabel={t('settings.general.computerUse')}
+						onToggle={handleComputerToggle}
+					/>
+				</div>
+			</section>
 		</div>
 	);
 }

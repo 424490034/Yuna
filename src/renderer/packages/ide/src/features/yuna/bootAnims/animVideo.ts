@@ -126,7 +126,7 @@ video.yuna-boot-contain{object-fit:contain}
 	};
 }
 
-/** DeepSeek 开机动画注册项（品牌片源四段） */
+/** DeepSeek 开机动画注册项（内置片源七段） */
 export const ANIM_DEEPSEEK: BootVideoAnimationDefinition = {
 	id: 'deepseek',
 	kind: 'video',
