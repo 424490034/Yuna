@@ -14,6 +14,7 @@ import {
   parseAgentAssistantPayload,
   parseAgentAssistantPayloadRepaired,
   dedupeToolUseIds,
+  type AgentAssistantReasoningBlock,
   type AgentAssistantToolPart,
   type AgentToolResultContentBlock,
 } from './structuredAssistantCore';
@@ -87,10 +88,57 @@ function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
   let assistantContent: Array<Record<string, unknown>> = [];
   /** 当前助手响应触发的工具结果块 */
   let toolResults: Array<Record<string, unknown>> = [];
+  /** 思考块按助手响应序号归组（回放时整体置于该响应正文之前） */
+  const reasoningByStep = new Map<number, AgentAssistantReasoningBlock[]>();
+  for (const block of payload.reasoning ?? []) {
+    const key = block.step ?? 0;
+    const bucket = reasoningByStep.get(key);
+    if (bucket) {
+      bucket.push(block);
+    } else {
+      reasoningByStep.set(key, [block]);
+    }
+  }
+  /** 思考块 → AI SDK reasoning part（Anthropic 必须携带 signature，否则 provider 端丢弃/报错） */
+  const reasoningPartsFor = (step: number | undefined): Array<Record<string, unknown>> => {
+    if (step === undefined) {
+      return [];
+    }
+    const blocks = reasoningByStep.get(step);
+    if (!blocks || blocks.length === 0) {
+      return [];
+    }
+    return blocks
+      .filter((block) => block.text || block.redactedData)
+      .map((block) => {
+        // info 完整性载荷：签名或脱敏密文（Anthropic 回放必需，缺失会被 provider 跳过）
+        const integrity = block.signature
+          ? { signature: block.signature }
+          : block.redactedData
+            ? { redactedData: block.redactedData }
+            : undefined;
+        if (!integrity) {
+          return { type: 'reasoning', text: block.text };
+        }
+        return {
+          type: 'reasoning',
+          text: block.text,
+          providerOptions: {
+            anthropic: integrity,
+            // info 签发模型戳（发送前门据此做跨模型签名剔除；SDK 只读 anthropic 键，其余命名空间忽略）
+            ...(block.model ? { yuna: { issuingModel: block.model } } : {}),
+          },
+        };
+      });
+  };
   /** 落定「一个助手响应 + 其工具结果」为一个 assistant 消息 + 一个 tool 消息（顺序：assistant 在前） */
-  const flushExchange = (): void => {
+  const flushExchange = (step: number | undefined): void => {
     if (assistantContent.length > 0) {
-      messages.push({ role: 'assistant', content: assistantContent as unknown } as ModelMessage);
+      // info thinking 模式要求历史 assistant 消息回传 reasoning：思考块必须位于内容首位
+      const reasoningParts = reasoningPartsFor(step);
+      const content =
+        reasoningParts.length > 0 ? [...reasoningParts, ...assistantContent] : assistantContent;
+      messages.push({ role: 'assistant', content: content as unknown } as ModelMessage);
       assistantContent = [];
     }
     if (toolResults.length > 0) {
@@ -106,7 +154,7 @@ function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
     // info（还原实时循环「同响应多工具 = 一条 assistant」/「跨响应 = 各自独立 assistant」）
     if (step !== undefined) {
       if (currentStep !== undefined && step !== currentStep) {
-        flushExchange();
+        flushExchange(currentStep);
       }
       currentStep = step;
     }
@@ -114,7 +162,7 @@ function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
       if (part.text) {
         // info 无 step（历史数据）兜底：工具结果之后的文本视为新响应
         if (step === undefined && toolResults.length > 0) {
-          flushExchange();
+          flushExchange(currentStep);
         }
         assistantContent.push({ type: 'text', text: part.text });
       }
@@ -145,7 +193,7 @@ function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
     });
   }
   // info 落定最后一个助手响应（ToolResultPart 不含观察性 input 字段，output 为标准联合类型，桥接保留类型安全的最小 cast）
-  flushExchange();
+  flushExchange(currentStep);
   return messages;
 }
 
