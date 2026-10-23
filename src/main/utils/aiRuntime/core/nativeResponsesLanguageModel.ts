@@ -20,6 +20,8 @@ export interface OpenAIResponsesLanguageModelConfig {
   modelId: string;
   // info OpenAI API Key
   apiKey: string;
+  // info 鉴权池候选 Key（同端点兄弟账户；缺省单 Key）
+  apiKeys?: readonly string[];
   // info OpenAI API baseUrl
   baseUrl: string;
   // info 自定义请求头
@@ -225,7 +227,12 @@ export function createOpenAIResponsesLanguageModel(
   // info 解析 fetch 实现 — 当 traceContext 存在时包装为 traced fetch
   // info 偏好关闭时回退到原生 fetch，避免任何 trace 开销
   // info 偏好启用且 traceContext 存在时，每个 HTTP 请求生成 http.request span
-  const fetchFn: FetchFunction = resolveFetchFn(config.traceContext, config.proxyUrl, config.provider);
+  const fetchFn: FetchFunction = resolveFetchFn(
+    config.traceContext,
+    config.proxyUrl,
+    config.provider,
+    config.apiKeys,
+  );
 
   return {
     specificationVersion: 'v3',

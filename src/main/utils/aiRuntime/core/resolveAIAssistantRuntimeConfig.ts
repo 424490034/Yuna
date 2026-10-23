@@ -9,7 +9,7 @@ import {
   AiRuntimeError,
   type AIAssistantRuntimeConfig,
 } from './types';
-import { parseModelRef, findProviderAccount } from './providerResolver';
+import { parseModelRef, findProviderAccount, findProviderSiblingAccounts } from './providerResolver';
 import { normalizeZhipuBaseUrl } from './zhipuTransport';
 import { resolveModelCapabilities, prewarmModelCache } from './modelCapabilities';
 import { overrideContextWindowCaps } from './userContextWindowOverride';
@@ -30,6 +30,42 @@ export async function resolveAccountApiKey(accountId: string, vendorId: string):
   // info electron-store miss → 回退 openclaw auth-profiles（openclaw.json key 可能与账户 id 不一致）
   const runtimeKey = getOpenClawProviderKeyForType(vendorId, accountId);
   return (await getProviderApiKeyFromOpenClaw(runtimeKey)) ?? '';
+}
+
+/**
+ * 收集同端点兄弟账户的 API Key（鉴权池候选）
+ *
+ * @param providerKey provider 运行时 key
+ * @param primaryAccountId 当前账户 id
+ * @param primaryKey 当前账户 API Key
+ * @returns 候选 Key 列表（去重且首位为当前 Key）；仅一个时返回 undefined
+ */
+async function resolveSiblingApiKeys(
+  providerKey: string,
+  primaryAccountId: string,
+  primaryKey: string,
+): Promise<string[] | undefined> {
+  try {
+    const siblings = await findProviderSiblingAccounts(providerKey);
+    if (siblings.length <= 1) {
+      return undefined;
+    }
+    const keys = await Promise.all(
+      siblings.map(async (sibling) => {
+        if (sibling.id === primaryAccountId) {
+          return primaryKey;
+        }
+        return resolveAccountApiKey(sibling.id, sibling.vendorId);
+      }),
+    );
+    const unique = [
+      ...new Set(keys.map((key) => key.trim()).filter((key) => key.length > 0)),
+    ];
+    return unique.length > 1 ? unique : undefined;
+  } catch {
+    // info 候选收集失败不影响主流程（单 Key 模式）
+    return undefined;
+  }
 }
 
 // info 解析安全的 baseUrl
@@ -188,6 +224,8 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
       `Provider "${account.label || providerKey}" 未配置 API Key`,
     );
   }
+  // info 鉴权池候选：同端点兄弟账户的 Key（首个为当前账户）
+  const apiKeys = await resolveSiblingApiKeys(providerKey, account.id, apiKey);
 
   // info 解析 baseUrl：优先使用账户配置，其次使用 ProviderDefinition 默认值
   const definition = getProviderDefinition(account.vendorId);
@@ -240,6 +278,7 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
     modelRef: `${providerKey}/${resolvedModelId}`,
     baseUrl,
     apiKey,
+    ...(apiKeys ? { apiKeys } : {}),
     apiProtocol,
     headers: account.headers,
     proxyUrl: account.proxyUrl,
@@ -360,6 +399,12 @@ export async function resolveRuntimeConfigForAccount(
     account.vendorId,
     account.id,
   );
+  // info 鉴权池候选：同端点兄弟账户的 Key（首个为当前账户）
+  const accountApiKeys = await resolveSiblingApiKeys(
+    providerKey,
+    account.id,
+    apiKey,
+  );
 
   aiLogger.info(
     `[aiRuntime] Resolved runtime config for account: accountId=${account.id}, ` +
@@ -374,6 +419,7 @@ export async function resolveRuntimeConfigForAccount(
     modelRef: `${providerKey}/${modelId}`,
     baseUrl,
     apiKey,
+    ...(accountApiKeys ? { apiKeys: accountApiKeys } : {}),
     apiProtocol,
     headers: account.headers,
     proxyUrl: account.proxyUrl,

@@ -1,0 +1,135 @@
+/**
+ * 鉴权池 fetch 单测（失败轮转、请求改写、请求体复用）
+ *
+ * @jest-environment node
+ */
+
+jest.mock('../../../logger', () => ({
+  aiLogger: {
+    info: jest.fn(),
+    warn: jest.fn(),
+    error: jest.fn(),
+    debug: jest.fn(),
+  },
+}));
+
+import {
+  clearAuthRotationState,
+  extractRequestKey,
+  isAuthFailureStatus,
+  withAuthKeyRotation,
+} from '../authRotationFetch';
+
+/** 构造按序返回状态码的假 fetch */
+function makeFetch(statuses: number[]): {
+  fetchImpl: typeof fetch;
+  calls: Request[];
+} {
+  const queue = [...statuses];
+  const calls: Request[] = [];
+  const impl = async (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ): Promise<Response> => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    calls.push(request.clone());
+    const status = queue.shift() ?? 200;
+    return new Response(status >= 400 ? 'error' : 'ok', { status });
+  };
+  return { fetchImpl: impl as typeof fetch, calls };
+}
+
+describe('authRotationFetch', () => {
+  beforeEach(() => {
+    clearAuthRotationState();
+  });
+
+  it('判定凭据失败状态', () => {
+    expect(isAuthFailureStatus(401)).toBe(true);
+    expect(isAuthFailureStatus(403)).toBe(true);
+    expect(isAuthFailureStatus(429)).toBe(true);
+    expect(isAuthFailureStatus(500)).toBe(false);
+    expect(isAuthFailureStatus(200)).toBe(false);
+  });
+
+  it('401 后轮转到下一个 Key 并成功', async () => {
+    const { fetchImpl, calls } = makeFetch([401, 200]);
+    const fetchWithRotation = withAuthKeyRotation('openai', ['k1', 'k2'], fetchImpl);
+    const response = await fetchWithRotation('https://api.test/v1/chat', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer k1' },
+      body: '{"a":1}',
+    });
+    expect(response.status).toBe(200);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.headers.get('authorization')).toBe('Bearer k1');
+    expect(calls[1]?.headers.get('authorization')).toBe('Bearer k2');
+  });
+
+  it('429 后轮转 x-api-key', async () => {
+    const { fetchImpl, calls } = makeFetch([429, 200]);
+    const fetchWithRotation = withAuthKeyRotation('anthropic', ['a1', 'a2'], fetchImpl);
+    await fetchWithRotation('https://api.test/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': 'a1' },
+      body: '{}',
+    });
+    expect(calls[1]?.headers.get('x-api-key')).toBe('a2');
+  });
+
+  it('非凭据失败不轮转', async () => {
+    const { fetchImpl, calls } = makeFetch([500]);
+    const fetchWithRotation = withAuthKeyRotation('openai', ['k1', 'k2'], fetchImpl);
+    const response = await fetchWithRotation('https://api.test/v1', {
+      headers: { Authorization: 'Bearer k1' },
+    });
+    expect(response.status).toBe(500);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('URL 查询参数中的 Key 也会轮转', async () => {
+    const { fetchImpl, calls } = makeFetch([403, 200]);
+    const fetchWithRotation = withAuthKeyRotation('google', ['g1', 'g2'], fetchImpl);
+    await fetchWithRotation('https://api.test/v1beta?key=g1', { method: 'GET' });
+    expect(new URL(calls[1]!.url).searchParams.get('key')).toBe('g2');
+  });
+
+  it('轮转时请求体保持一致', async () => {
+    const { fetchImpl, calls } = makeFetch([401, 200]);
+    const fetchWithRotation = withAuthKeyRotation('openai', ['k1', 'k2'], fetchImpl);
+    await fetchWithRotation('https://api.test/v1', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer k1', 'content-type': 'application/json' },
+      body: '{"message":"hi"}',
+    });
+    expect(await calls[1]?.text()).toBe('{"message":"hi"}');
+  });
+
+  it('成功后下一请求优先使用粘性 Key', async () => {
+    const { fetchImpl, calls } = makeFetch([401, 200, 200]);
+    const fetchWithRotation = withAuthKeyRotation('openai', ['k1', 'k2'], fetchImpl);
+    const init = {
+      method: 'POST',
+      headers: { Authorization: 'Bearer k1' },
+      body: '{}',
+    };
+    await fetchWithRotation('https://api.test/v1', init);
+    await fetchWithRotation('https://api.test/v1', init);
+    expect(calls[2]?.headers.get('authorization')).toBe('Bearer k2');
+  });
+
+  it('无法从请求中提取 Key 时原样透传', async () => {
+    const { fetchImpl, calls } = makeFetch([200]);
+    const fetchWithRotation = withAuthKeyRotation('openai', ['k1', 'k2'], fetchImpl);
+    await fetchWithRotation('https://api.test/v1', {
+      headers: { Authorization: 'Bearer unknown' },
+    });
+    expect(calls[0]?.headers.get('authorization')).toBe('Bearer unknown');
+  });
+
+  it('extractRequestKey 支持 URL 查询参数', () => {
+    expect(
+      extractRequestKey('https://api.test?key=g2', new Headers(), ['g1', 'g2']),
+    ).toBe('g2');
+  });
+});

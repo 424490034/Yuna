@@ -28,6 +28,8 @@ import {
 import { resolveProxyFetch } from './proxyFetch';
 // info provider 并发闸门（环境变量配置；未配置时零行为变化）
 import { withProviderConcurrencyFetch } from '../ide/chat/providerConcurrencyCore';
+// info 鉴权池轮转（凭据失败时切换同端点兄弟账户）
+import { withAuthKeyRotation } from './authRotationFetch';
 import {
   fetchWithHeadersTimeout,
   isRetryableTransportError,
@@ -48,6 +50,8 @@ export interface NativeModelTraceContext {
 export interface NativeLanguageModelConfig {
   modelId: string;
   apiKey: string;
+  // info 鉴权池候选 Key（同端点兄弟账户；缺省单 Key）
+  apiKeys?: readonly string[];
   baseUrl: string;
   headers?: Record<string, string>;
   provider: string;
@@ -430,6 +434,7 @@ export function resolveFetchFn(
   traceContext: NativeModelTraceContext | undefined,
   proxyUrl?: string,
   providerId?: string,
+  apiKeys?: readonly string[],
 ): FetchFunction {
   // info 无代理配置：保持零开销直连 customFetch（行为与历史版本完全一致）
   const hasProxy = Boolean(proxyUrl?.trim());
@@ -441,10 +446,15 @@ export function resolveFetchFn(
         return proxyFetch(input, init);
       })
     : customFetch) as FetchFunction;
+  // info 多凭据轮转：凭据失败时在同端点账户间切换（单 Key 时原样透传）
+  const authFetch =
+    providerId && apiKeys && apiKeys.length > 1
+      ? (withAuthKeyRotation(providerId, apiKeys, rawFetch) as FetchFunction)
+      : rawFetch;
   // info provider 并发闸门（未配置上限时原样返回，零行为变化）
   const baseFetch = providerId
-    ? (withProviderConcurrencyFetch(providerId, rawFetch) as FetchFunction)
-    : rawFetch;
+    ? (withProviderConcurrencyFetch(providerId, authFetch) as FetchFunction)
+    : authFetch;
   if (!traceContext) return baseFetch;
 
   // info 预构建 traced fetch — 内部已做错误兜底，不影响真实请求
@@ -511,7 +521,12 @@ export function createNativeLanguageModel(
   // info 偏好关闭时回退到原生 fetch，避免任何 trace 开销
   // info 偏好启用且 traceContext 存在时，每个 HTTP 请求生成 http.request span
   // info proxyUrl 存在时切换为 per-provider 代理 fetch（专项 F）
-  const fetchFn = resolveFetchFn(config.traceContext, config.proxyUrl, config.provider);
+  const fetchFn = resolveFetchFn(
+    config.traceContext,
+    config.proxyUrl,
+    config.provider,
+    config.apiKeys,
+  );
 
   return {
     specificationVersion: 'v3',

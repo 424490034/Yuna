@@ -24,6 +24,8 @@ import { customFetch } from '../observability/customFetch';
 import { resolveProxyFetch } from './proxyFetch';
 // info provider 并发闸门（环境变量配置；未配置时零行为变化）
 import { withProviderConcurrencyFetch } from '../ide/chat/providerConcurrencyCore';
+// info 鉴权池轮转（401/403/429 时切换到同端点兄弟账户）
+import { withAuthKeyRotation } from './authRotationFetch';
 import { createProviderCompatContext } from '../compat/providerCompatRegistry';
 import { getProviderBackendConfig } from '../../openclaw/shared/providers/registry';
 import {
@@ -92,7 +94,12 @@ type AnyEmbeddingModel = EmbeddingModelV2<string> | EmbeddingModelV3;
 // info 末参 fetch 用 customFetch（Electron net.fetch）：SDK 双协议与 OAuth 流量统一走 Chromium 网络栈继承系统代理，
 // info 修复系统代理环境下 OpenAI 系协议可用而 Claude/Gemini 直连失败的割裂
 // info proxyUrl 存在（专项 F）→ base fetch 切换为 per-provider 代理 fetch（惰性解析 + 缓存，失败回退 customFetch）
-function createSdkRetryFetch(label: string, proxyUrl?: string, providerId?: string): typeof fetch {
+function createSdkRetryFetch(
+  label: string,
+  proxyUrl?: string,
+  providerId?: string,
+  apiKeys?: readonly string[],
+): typeof fetch {
   // info per-provider 代理 fetch 惰性解析（Promise 复用，重复请求零重建开销）
   const hasProxy = Boolean(proxyUrl?.trim());
   const proxyFetchPromise = hasProxy ? resolveProxyFetch(proxyUrl) : null;
@@ -100,8 +107,13 @@ function createSdkRetryFetch(label: string, proxyUrl?: string, providerId?: stri
     url: string | URL | globalThis.Request,
     init?: RequestInit,
   ) => {
-    const baseFetch =
+    const rawFetch =
       (hasProxy ? await proxyFetchPromise : null) ?? customFetch;
+    // info 多凭据轮转：凭据失败时在同端点账户间切换（单 Key 时原样透传）
+    const baseFetch =
+      providerId && apiKeys && apiKeys.length > 1
+        ? withAuthKeyRotation(providerId, apiKeys, rawFetch as typeof fetch)
+        : rawFetch;
     return fetchWithTransportRetry(
       label,
       typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url,
@@ -123,7 +135,7 @@ export function createLanguageModel(
   config: AIAssistantRuntimeConfig,
   traceContext?: NativeModelTraceContext,
 ): LanguageModelV3 {
-  const { apiProtocol, apiKey, baseUrl, modelId, headers, vendorId } = config;
+  const { apiProtocol, apiKey, baseUrl, modelId, headers, vendorId, apiKeys } = config;
   const compatContext =
     config.compatContext ?? createProviderCompatContext(config);
 
@@ -185,9 +197,9 @@ export function createLanguageModel(
           : {
               fetch: oauthToken
                 ? createClaudeOAuthFetch(
-                    createSdkRetryFetch('AnthropicSDK-OAuth', config.proxyUrl, vendorId || 'anthropic'),
+                    createSdkRetryFetch('AnthropicSDK-OAuth', config.proxyUrl, vendorId || 'anthropic', apiKeys),
                   )
-                : createSdkRetryFetch('AnthropicSDK', config.proxyUrl, vendorId || 'anthropic'),
+                : createSdkRetryFetch('AnthropicSDK', config.proxyUrl, vendorId || 'anthropic', apiKeys),
             }),
       });
       return anthropic(modelId) as unknown as LanguageModelV3;
@@ -207,9 +219,9 @@ export function createLanguageModel(
               modelId,
               projectId: antigravityOauth.projectId ?? '',
               accessToken: antigravityOauth.accessToken,
-              baseFetch: createSdkRetryFetch('GeminiSDK-OAuth', config.proxyUrl, vendorId || 'gemini'),
+              baseFetch: createSdkRetryFetch('GeminiSDK-OAuth', config.proxyUrl, vendorId || 'gemini', apiKeys),
             })
-          : createSdkRetryFetch('GeminiSDK', config.proxyUrl, vendorId || 'gemini'),
+          : createSdkRetryFetch('GeminiSDK', config.proxyUrl, vendorId || 'gemini', apiKeys),
       });
       return google(modelId) as unknown as LanguageModelV3;
     }
@@ -221,10 +233,11 @@ export function createLanguageModel(
         `[AiRuntimeCore] 使用 OpenAI Responses provider: vendor=${vendorId || 'openai'}, model=${modelId}, baseUrl=${resolvedBaseUrl}`,
       );
 
-      return createOpenAIResponsesLanguageModel({
-        modelId,
-        apiKey,
-        baseUrl: resolvedBaseUrl,
+  return createOpenAIResponsesLanguageModel({
+    modelId,
+    apiKey,
+    ...(apiKeys ? { apiKeys } : {}),
+    baseUrl: resolvedBaseUrl,
         headers,
         provider: vendorId || 'openai',
         traceContext,
@@ -246,10 +259,11 @@ export function createLanguageModel(
         `[AiRuntimeCore] 使用原生 chat/completions provider: vendor=${vendorId || 'openai'}, model=${modelId}, baseUrl=${resolvedBaseUrl}`,
       );
 
-      return createNativeLanguageModel({
-        modelId,
-        apiKey,
-        baseUrl: resolvedBaseUrl,
+  return createNativeLanguageModel({
+    modelId,
+    apiKey,
+    ...(apiKeys ? { apiKeys } : {}),
+    baseUrl: resolvedBaseUrl,
         headers,
         provider: vendorId || 'openai-compatible',
         compatContext,
@@ -267,7 +281,7 @@ export function createLanguageModel(
 export function createEmbeddingModel(
   config: AIAssistantRuntimeConfig,
 ): AnyEmbeddingModel {
-  const { apiProtocol, apiKey, baseUrl, modelId, headers, vendorId } = config;
+  const { apiProtocol, apiKey, baseUrl, modelId, headers, vendorId, apiKeys } = config;
 
   switch (apiProtocol) {
     // info Google Gemini 原生的 text-embedding 接口
@@ -303,7 +317,7 @@ export function createEmbeddingModel(
         headers,
         // info 建连重试 + 响应头超时兜底（采用主链路 fetchWithTransportRetry 防护，此前仅 SDK 默认行为）
         // info proxyUrl 存在时走 per-provider 代理（专项 F）
-        fetch: createSdkRetryFetch('EmbeddingSDK', config.proxyUrl, vendorId || 'openai'),
+        fetch: createSdkRetryFetch('EmbeddingSDK', config.proxyUrl, vendorId || 'openai', apiKeys),
       });
       return openai.embedding(modelId) as unknown as EmbeddingModelV2<string>;
     }
