@@ -354,6 +354,34 @@ describe('思考块落库预算', () => {
     expect(payload.reasoning?.[0]?.text).toBe('正文思考');
     expect(payload.reasoning?.[0]?.signature).toBeUndefined();
   });
+
+  it('总量淘汰只跳过超限的无工具块，不连坐更旧的工具轮思考块', () => {
+    // info 稳定前缀不变量：工具轮思考块签名覆盖原文且 provider 要求工具块前置思考块，
+    // info 必须原样保留；淘汰越过某个超限无工具块时不得退出循环丢弃更旧的工具轮块
+    // info（历史思考块被连坐丢弃会令轮内已发送前缀与跨轮回放前缀分叉，缓存自该处起持续 miss）
+    const builder = createStructuredTurnBuilder();
+    // info step0 工具轮 16k + step1 无工具轮 16k + step2 工具轮 50k + step3 无工具终轮 16k = 98k > 64k 总量预算
+    builder.appendReasoning({ text: 'a'.repeat(REASONING_BLOCK_MAX_CHARS), signature: 'sig_a' });
+    builder.pushTool('call_0', 'read', { path: 'a' });
+    builder.markStepBoundary();
+    builder.appendReasoning({ text: 'b'.repeat(REASONING_BLOCK_MAX_CHARS) });
+    builder.markStepBoundary();
+    builder.appendReasoning({ text: 'c'.repeat(50_000), signature: 'sig_c' });
+    builder.pushTool('call_2', 'read', { path: 'c' });
+    builder.markStepBoundary();
+    builder.appendReasoning({ text: 'd'.repeat(REASONING_BLOCK_MAX_CHARS) });
+    const payload = parse(builder.serialize());
+    const blocks = payload.reasoning ?? [];
+    // info 超预算的无工具块（step1/b）被淘汰
+    expect(blocks.some((block) => block.text.startsWith('b'))).toBe(false);
+    // info 更旧的工具轮块（step0/a）不得被连坐丢弃
+    const toolBlockA = blocks.find((block) => block.text.startsWith('a'));
+    expect(toolBlockA).toBeDefined();
+    expect(toolBlockA?.signature).toBe('sig_a');
+    // info 较新的工具轮块与终轮块保留
+    expect(blocks.some((block) => block.text.startsWith('c'))).toBe(true);
+    expect(blocks.some((block) => block.text.startsWith('d'))).toBe(true);
+  });
 });
 
 describe('载荷改写（思考块不得丢失）', () => {

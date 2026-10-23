@@ -132,8 +132,10 @@ export function budgetReasoningBlocks(
       total += block.text.length;
       continue;
     }
+    // info 超限的无工具块仅跳过自身：退出循环会连坐丢弃更旧的工具轮块，
+    // info 违反「工具轮次原样保留」不变量，且令轮内已发送前缀与跨轮回放前缀分叉（缓存持续 miss）
     if (total + block.text.length > REASONING_TOTAL_MAX_CHARS) {
-      break;
+      continue;
     }
     kept.unshift(block);
     total += block.text.length;
