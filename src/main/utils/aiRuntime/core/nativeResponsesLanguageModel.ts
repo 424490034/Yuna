@@ -11,6 +11,9 @@ import type {
 import type { FetchFunction } from '@ai-sdk/provider-utils';
 import { buildResponsesBody } from './nativeResponsesRequestBody';
 import { parseResponsesSseStream } from './nativeResponsesSseParser';
+import { projectLeakedThinking } from './leakedThinkingCore';
+// info 流断后台轮询恢复（判定 + 响应解析）
+import { parsePolledResponse, shouldPollForRecovery, type PolledResponsesResult } from './streamPollRecoveryCore';
 import {
   StripTemplateKwargReasoningEffort,
   buildReasoningEffortRetryBody,
@@ -27,6 +30,7 @@ import {
   registerChainStaleFailure,
   updateChainAfterSuccess,
   isStalePreviousResponseError,
+  resolveChainEnabled,
 } from './responsesChainCore';
 import { aiLogger } from '../../logger';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
@@ -51,6 +55,8 @@ export interface OpenAIResponsesLanguageModelConfig {
   proxyUrl?: string;
   // info 代理绕过规则（proxyUrl 存在时生效：命中规则的目标直连不走代理）
   proxyNoProxy?: string[];
+  // info 出站凭证脱敏开关（缺省关闭）
+  credentialRedaction?: boolean;
 }
 
 interface ResponsesUsage {
@@ -108,18 +114,57 @@ interface ResponsesGenerateData {
   };
 }
 
-// info 流式响应 id 捕获：response-metadata part 携带 id，首个 id 回调链头更新（幂等，仅首个生效）
+// info 流式响应 id 捕获 + 流断恢复：
+// info response-metadata part 携带 id，首个 id 回调链头更新（幂等）；
+// info 流中途异常且首事件已到（服务端已受理）时按 id 轮询最终结果——挽回本轮产出
+// info （Responses background 语义：受理后服务端继续执行，轮询 completed 即拿全文）。
+// info 不可恢复（无 id/轮询失败/非 completed）时原样抛出保持既有失败路径。
 async function* captureResponseIdForChain(
   stream: AsyncIterable<LanguageModelV3StreamPart>,
   onResponseId: (id: string) => void,
+  recover?: (responseId: string) => Promise<LanguageModelV3StreamPart[]>,
 ): AsyncGenerator<LanguageModelV3StreamPart> {
   let captured = false;
-  for await (const part of stream) {
-    if (!captured && part.type === 'response-metadata' && typeof part.id === 'string' && part.id) {
-      captured = true;
-      onResponseId(part.id);
+  let firstEventSeen = false;
+  let responseId = '';
+  // info 恢复注入：正常路径done后直接结束；异常路径yield恢复事件序列
+  let recoveredParts: LanguageModelV3StreamPart[] | null = null;
+  let recoveredIndex = 0;
+  try {
+    for await (const part of stream) {
+      firstEventSeen = true;
+      if (!captured && part.type === 'response-metadata' && typeof part.id === 'string' && part.id) {
+        captured = true;
+        responseId = part.id;
+        onResponseId(part.id);
+      }
+      yield part;
     }
-    yield part;
+  } catch (error) {
+    if (
+      recover &&
+      shouldPollForRecovery(responseId || undefined, firstEventSeen)
+    ) {
+      try {
+        recoveredParts = await recover(responseId);
+        aiLogger.warn(
+          `[ResponsesModel] 流断恢复：按响应 id 轮询挽回产出 id=${responseId}, parts=${recoveredParts.length}`,
+        );
+      } catch (recoverError) {
+        aiLogger.warn(
+          `[ResponsesModel] 流断恢复失败（保留原错误）: ${recoverError instanceof Error ? recoverError.message : String(recoverError)}`,
+        );
+      }
+    }
+    if (!recoveredParts) {
+      throw error;
+    }
+  }
+  // info 恢复事件补发（thinking/text 正文 + finish）
+  if (recoveredParts) {
+    for (; recoveredIndex < recoveredParts.length; recoveredIndex++) {
+      yield recoveredParts[recoveredIndex];
+    }
   }
 }
 
@@ -270,6 +315,15 @@ export function createOpenAIResponsesLanguageModel(
   const effortModelKey = `${config.provider}/${config.modelId}`;
   // info 链式续接会话状态（previous_response_id 增量上传；stale 自愈；连续失效永久禁用）
   const chainState = createResponsesChainState();
+  // info 链式显式覆盖（providerOptions.openai.statefulResponses；缺省按端点基准判定）
+  const chainExplicitOverrideRef = { current: undefined as boolean | undefined };
+  // info 链式门控：官方端点默认开；第三方代理可能静默忽略该参数（丢上下文），默认关，显式覆盖可开
+  const chainEnabled = resolveChainEnabled(
+    config.baseUrl,
+    chainExplicitOverrideRef.current,
+  );
+  // info 官方端点复用标志（思考泄漏投影门控：官方结构化 thinking 不泄漏不包投影）
+  const chainLikeOfficialEndpointRef = { current: chainEnabled };
 
   // info 带推理力度降级 + 链式续接的请求执行：
   // info ① 上游 400 拒绝 reasoning_effort（值/参数/拼写变体）时按降级档重试一次并记忆；
@@ -297,10 +351,9 @@ export function createOpenAIResponsesLanguageModel(
     // info 会话记忆命中：直接应用降级档（若有）后首发
     const remembered = getReasoningEffortFallback(effortFallbackState, effortModelKey);
     let payload = remembered ? buildReasoningEffortRetryBody(body, remembered) : body;
-    // info 链式续接：input 为数组且链可续时截去已上报前缀（store 语义由端点侧决定，
-    // info 链式仅在端点接受 previous_response_id 时生效，stale 自愈保证首次尝试无副作用）
+    // info 链式续接（门控通过才执行）：input 为数组且链可续时截去已上报前缀
     const rawInput = payload.input;
-    if (Array.isArray(rawInput)) {
+    if (chainEnabled && Array.isArray(rawInput)) {
       chainInputCountRef.current = rawInput.length;
       const chained = buildChainedResponsesInput(rawInput, chainState);
       if (chained.previousResponseId) {
@@ -383,7 +436,7 @@ export function createOpenAIResponsesLanguageModel(
     supportedUrls: {},
 
     async doGenerate(options: LanguageModelV3CallOptions) {
-      const body = buildResponsesBody(config.modelId, options, false, config.provider, config.baseUrl);
+      const body = buildResponsesBody(config.modelId, options, false, config.provider, config.baseUrl, config.credentialRedaction);
 
       aiLogger.info(
         `[ResponsesModel/${config.provider}] doGenerate url=${responsesUrl}, bodyKeys=[${Object.keys(body).join(', ')}]`,
@@ -430,7 +483,7 @@ export function createOpenAIResponsesLanguageModel(
     },
 
     async doStream(options: LanguageModelV3CallOptions) {
-      const body = buildResponsesBody(config.modelId, options, true, config.provider, config.baseUrl);
+      const body = buildResponsesBody(config.modelId, options, true, config.provider, config.baseUrl, config.credentialRedaction);
 
       aiLogger.info(
         `[ResponsesModel/${config.provider}] doStream url=${responsesUrl}, bodyKeys=[${Object.keys(body).join(', ')}]`,
@@ -465,9 +518,47 @@ export function createOpenAIResponsesLanguageModel(
       }
 
       // info 链头更新：流式响应 id 从 SSE 流内捕获（response.created 事件首个 id 写入）
+      // info 思考泄漏自愈：非官方端点包投影层（官方结构化 thinking 不泄漏，防误伤合法围栏文本）
+      const sseStream = parseResponsesSseStream(response);
+      const healedStream = chainLikeOfficialEndpointRef.current
+        ? sseStream
+        : projectLeakedThinking(sseStream);
       const streamWithChainUpdate = captureResponseIdForChain(
-        parseResponsesSseStream(response),
+        healedStream,
         (id) => recordChainSuccess(id),
+        // info 流断恢复：按响应 id 轮询非流结果（completed 才注入恢复事件）
+        async (polledId) => {
+          const pollResponse = await fetchFn(`${cleanBaseUrl}/responses/${polledId}`, {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${config.apiKey}`,
+              ...(config.headers ?? {}),
+            },
+          });
+          if (!pollResponse.ok) {
+            throw new Error(`轮询响应失败: status=${pollResponse.status}`);
+          }
+          const body = (await pollResponse.json()) as PolledResponsesResult;
+          const parsed = parsePolledResponse(body);
+          if (!parsed) {
+            throw new Error(`轮询结果不可恢复: status=${body.status ?? '<unknown>'}`);
+          }
+          const parts: LanguageModelV3StreamPart[] = [];
+          if (parsed.text) {
+            parts.push({ type: 'text-start', id: 'recovered' } as unknown as LanguageModelV3StreamPart);
+            parts.push({
+              type: 'text-delta',
+              id: 'recovered',
+              delta: parsed.text,
+            } as unknown as LanguageModelV3StreamPart);
+            parts.push({ type: 'text-end', id: 'recovered' } as unknown as LanguageModelV3StreamPart);
+          }
+          parts.push({
+            type: 'finish',
+            finishReason: { unified: 'stop', raw: parsed.finishReason },
+          } as unknown as LanguageModelV3StreamPart);
+          return parts;
+        },
       );
 
       return {

@@ -7,6 +7,10 @@ import type {
 import type { ModelCapabilities } from './types';
 // info 请求组装兼容层（视觉占位常量 / 输出上限钳制）
 import { NON_VISION_IMAGE_PLACEHOLDER, clampProviderOutputTokens } from './requestCompatCore';
+// info 历史工具调用规范化（跨供应商重放 400 防护）
+import { sanitizeToolCallHistory } from './toolCallHistoryCore';
+// info 出站凭证脱敏（config 开关，copy-on-write）
+import { redactTextPartsInPrompt } from './credentialRedactionCore';
 
 // info 将 assistant/tool 消息中的输出统一转为字符串
 function stringifyToolOutput(output: unknown): string {
@@ -507,16 +511,21 @@ export function buildChatCompletionsBody(
   stream: boolean,
   capabilities?: ModelCapabilities,
   streamIncludeUsage = true,
+  credentialRedaction = false,
 ): Record<string, unknown> {
   // info 先解析工具定义：消息投影需据此判定是否强制回传历史思考（DeepSeek 带 tools 时强校验）
   const tools = toOpenAiTools(options.tools);
   const body: Record<string, unknown> = {
     model: modelId,
-    messages: toOpenAiMessages(options.prompt, {
-      capabilities,
-      hasTools: tools.length > 0,
-      modelId,
-    }),
+    messages: toOpenAiMessages(
+      // info 历史工具调用规范化（跨供应商重放 400 防护）+ 出站凭证脱敏（config 开关）
+      redactTextPartsInPrompt(sanitizeToolCallHistory(options.prompt), credentialRedaction),
+      {
+        capabilities,
+        hasTools: tools.length > 0,
+        modelId,
+      },
+    ),
     stream,
   };
 

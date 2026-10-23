@@ -7,11 +7,36 @@
 import {
 	OPENAI_RESPONSES_CHAIN_STALE_FAILURE_LIMIT,
 	buildChainedResponsesInput,
+	isOfficialOpenAIResponsesEndpoint,
 	isStalePreviousResponseError,
 	registerChainStaleFailure,
+	resolveChainEnabled,
 	shouldResumeChain,
 	type ResponsesChainState,
 } from '../responsesChainCore';
+
+describe('isOfficialOpenAIResponsesEndpoint / resolveChainEnabled（链式门控）', () => {
+	it('官方端点识别（api.openai.com / chatgpt.com 子域）', () => {
+		expect(isOfficialOpenAIResponsesEndpoint('https://api.openai.com/v1')).toBe(true);
+		expect(isOfficialOpenAIResponsesEndpoint('https://chatgpt.com/backend-api/codex')).toBe(true);
+		expect(isOfficialOpenAIResponsesEndpoint('https://us.chatgpt.com/v1')).toBe(true);
+	});
+
+	it('第三方端点不识别（含仿冒路径）', () => {
+		expect(isOfficialOpenAIResponsesEndpoint('https://opencode.ai/inference/go/v1')).toBe(false);
+		expect(isOfficialOpenAIResponsesEndpoint('https://api.openai.com.evil.io/v1')).toBe(false);
+		expect(isOfficialOpenAIResponsesEndpoint('')).toBe(false);
+		expect(isOfficialOpenAIResponsesEndpoint(undefined)).toBe(false);
+	});
+
+	it('门控判定：官方默认开、第三方默认关、显式覆盖优先', () => {
+		expect(resolveChainEnabled('https://api.openai.com/v1')).toBe(true);
+		expect(resolveChainEnabled('https://relay.example.com/v1')).toBe(false);
+		// info 忽略型代理的兜底：用户显式声明端点支持时强制开（风险自担）
+		expect(resolveChainEnabled('https://relay.example.com/v1', true)).toBe(true);
+		expect(resolveChainEnabled('https://api.openai.com/v1', false)).toBe(false);
+	});
+});
 
 describe('isStalePreviousResponseError（链失效错误识别）', () => {
 	it('previous_response_not_found 错误码 → 识别', () => {

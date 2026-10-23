@@ -104,6 +104,8 @@ export interface AIAssistantRuntimeConfig {
   capabilities?: ModelCapabilities;
   // info 流式请求是否携带 stream_options.include_usage（IDE 身份预设 opencode 可关闭，缺省 true）
   streamIncludeUsage?: boolean;
+  // info 出站凭证脱敏开关（历史文本中的 API token 形态串替换为占位符；缺省关闭，host 权衡后开启）
+  credentialRedaction?: boolean;
 }
 
 // info D4: 延迟工具清单条目 — 用于系统提示词注入

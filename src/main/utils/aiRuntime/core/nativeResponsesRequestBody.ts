@@ -8,6 +8,10 @@ import { toOpenAiTools, toImageUrl, isReasoningModelFixedTemperature } from './n
 import { resolveModelCapabilities } from './modelCapabilities';
 // info strict 工具 schema 预检隔离（坏工具单工具剔除，防整轮 400）
 import { quarantineInvalidTools } from './strictToolValidation';
+// info 历史工具调用规范化（跨供应商重放 400 防护）
+import { sanitizeToolCallHistory } from './toolCallHistoryCore';
+// info 出站凭证脱敏（config 开关，copy-on-write）
+import { redactTextPartsInPrompt } from './credentialRedactionCore';
 import { aiLogger } from '../../logger';
 // info 请求组装兼容层（视觉占位常量 / 输出上限钳制）
 import { NON_VISION_IMAGE_PLACEHOLDER, clampProviderOutputTokens } from './requestCompatCore';
@@ -495,6 +499,7 @@ export function buildResponsesBody(
   stream: boolean,
   vendorId?: string,
   baseUrl?: string,
+  credentialRedaction = false,
 ): Record<string, unknown> {
   // info 端点思考密文能力（include 门控 + 请求侧思考项回放门控，同一个「端点认识 reasoning 项」声明）
   const capabilities = resolveModelCapabilities(modelId, vendorId ?? '');
@@ -508,12 +513,16 @@ export function buildResponsesBody(
       : capabilities.requiresReasoningContentForToolCalls === true
         ? 'toolTurns'
         : undefined;
-  const { instructions, input } = toResponsesInput(options.prompt, {
-    replayReasoningItems,
-    requiresReasoningItem,
-    // info 视觉守卫：端点能力位透传（supportsVision 决定 input_image 是否内联）
-    capabilities,
-  });
+  const { instructions, input } = toResponsesInput(
+    // info 历史工具调用规范化（跨供应商重放 400 防护）+ 出站凭证脱敏（config 开关）
+    redactTextPartsInPrompt(sanitizeToolCallHistory(options.prompt), credentialRedaction),
+    {
+      replayReasoningItems,
+      requiresReasoningItem,
+      // info 视觉守卫：端点能力位透传（supportsVision 决定 input_image 是否内联）
+      capabilities,
+    },
+  );
   const body: Record<string, unknown> = {
     model: modelId,
     input,

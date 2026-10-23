@@ -30,6 +30,41 @@ export function createResponsesChainState(): ResponsesChainState {
 }
 
 /**
+ * 官方 OpenAI 端点判定（链式续接的默认门控基准）：
+ * 官方 api.openai.com 与第一方 OAuth 后端（chatgpt.com）可靠支持
+ * previous_response_id；第三方 /v1/responses 代理常忽略或拒绝该参数——
+ * 拒绝型有 stale 自愈兜底，**忽略型静默丢上下文**（每轮只发增量导致模型失忆），
+ * 故第三方端点默认关闭链式，仅显式覆盖（providerOptions）可开启。
+ */
+export function isOfficialOpenAIResponsesEndpoint(baseUrl: string | undefined): boolean {
+	if (!baseUrl) {
+		return false;
+	}
+	try {
+		const host = new URL(baseUrl).host.toLowerCase();
+		return (
+			host === 'api.openai.com' ||
+			host === 'chatgpt.com' ||
+			host.endsWith('.chatgpt.com')
+		);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * 链式续接启用判定：
+ * - 显式覆盖优先（true 强制开 / false 强制关）；
+ * - 无覆盖时按端点基准：官方端点默认开，第三方默认关。
+ */
+export function resolveChainEnabled(
+	baseUrl: string | undefined,
+	explicitOverride?: boolean
+): boolean {
+	return explicitOverride ?? isOfficialOpenAIResponsesEndpoint(baseUrl);
+}
+
+/**
  * 识别链失效类错误：
  * - 错误码 previous_response_not_found；
  * - 消息含 previous response 且带 not found/invalid/expired/stale/unsupported 语义
