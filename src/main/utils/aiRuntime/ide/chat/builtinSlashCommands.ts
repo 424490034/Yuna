@@ -13,7 +13,13 @@ import {
 } from './slashCommandRegistryCore';
 
 /** 内置命令规范名 */
-export type BuiltinSlashCommandName = 'compact' | 'context' | 'export' | 'share' | 'speak';
+export type BuiltinSlashCommandName =
+  | 'compact'
+  | 'context'
+  | 'export'
+  | 'share'
+  | 'speak'
+  | 'transcribe';
 
 /** 内置命令定义 */
 interface BuiltinCommandDefinition {
@@ -32,6 +38,7 @@ const BUILTIN_COMMANDS: readonly BuiltinCommandDefinition[] = [
   { name: 'export', aliases: ['导出'], description: '导出当前会话（md/json/docx/xlsx/pptx）' },
   { name: 'share', aliases: ['分享'], description: '生成脱敏会话片段并复制路径' },
   { name: 'speak', aliases: ['朗读'], description: '朗读最近一条助手回复' },
+  { name: 'transcribe', aliases: ['转写'], description: '转写工作区内音频文件为文本' },
 ];
 
 /** 命令注册表 */

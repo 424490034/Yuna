@@ -78,6 +78,8 @@ import {
 import { createClipPayload } from '../../../aiRuntime/ide/docs/sessionClipCore';
 // info 系统朗读宿主（TTS，串行播放）
 import { systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
+// info 语音转写（复用现有 GPT 音频代理）
+import { GPTAudioAgent } from '../../../aiAudio/gptAudio';
 // info 历史 token 估算（/compact 释放量回显与轮末压缩阈值判定）+ usage 锚定口径
 import {
   computeCompactTokenLimit,
@@ -4347,6 +4349,82 @@ function interceptSpeakCommand(
   return { ok: true };
 }
 
+/**
+ * /transcribe 内置命令：把工作区内音频文件转写为文本（异步回显，不进 LLM 流）
+ */
+function interceptTranscribeCommand(
+  yunaWinId: string,
+  threadId: string,
+  text: string,
+  args: readonly string[],
+): IdeChatRpcResp {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  const history = snapshot.messages[threadId] ?? [];
+  snapshot.messages[threadId] = [
+    ...history,
+    { id: createIdeChatMessageId('user'), role: 'user', content: text },
+  ];
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+
+  const rawPath = args.join(' ').trim();
+  if (!rawPath) {
+    appendCompactCommandResult(
+      yunaWinId,
+      threadId,
+      '用法：/transcribe <工作区内音频文件路径>（支持 mp3/wav/m4a 等）',
+    );
+    return { ok: true };
+  }
+  const workspaceRoot = resolveThreadWorkspaceRoot(
+    readSnapshot(),
+    threadId,
+    yunaWinId,
+  );
+  if (!workspaceRoot) {
+    appendCompactCommandResult(yunaWinId, threadId, '当前会话没有工作区，无法定位音频文件');
+    return { ok: true };
+  }
+  const absolute = path.isAbsolute(rawPath)
+    ? path.normalize(rawPath)
+    : path.resolve(workspaceRoot, rawPath);
+  const relative = path.relative(workspaceRoot, absolute);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    appendCompactCommandResult(yunaWinId, threadId, '音频文件必须在工作区内');
+    return { ok: true };
+  }
+
+  appendCompactCommandResult(yunaWinId, threadId, `正在转写：${rawPath}`);
+  void GPTAudioAgent.getInstance()
+    .speechToText(absolute)
+    .then((transcript) => {
+      const normalized = transcript.trim();
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        normalized
+          ? `转写结果：\n${normalized.slice(0, 4000)}`
+          : '转写结果为空（音频可能没有可识别语音）',
+      );
+    })
+    .catch((err) => {
+      aiLogger.warn(
+        `[ide-chat] /transcribe 失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        `/transcribe 执行失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
+  return { ok: true };
+}
+
 /** /compact 异步执行体（错误不外抛，一律以结果消息回显） */async function runCompactCommandAsync(
   yunaWinId: string,
   threadId: string,
@@ -4618,6 +4696,9 @@ function startChatSend(
   }
   if (builtinCommand?.name === 'speak' && builtinCommand.args.length === 0) {
     return interceptSpeakCommand(yunaWinId, threadId, text);
+  }
+  if (builtinCommand?.name === 'transcribe') {
+    return interceptTranscribeCommand(yunaWinId, threadId, text, builtinCommand.args);
   }
   // info /goal 内置命令拦截：主进程直执行不进 LLM 流（异步处理，同步返回受理）
   if (isGoalCommandText(text)) {

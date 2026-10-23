@@ -15,6 +15,8 @@ describe('resolveBuiltinSlashCommand', () => {
     expect(resolveBuiltinSlashCommand('/分享')?.name).toBe('share');
     expect(resolveBuiltinSlashCommand('/speak')?.name).toBe('speak');
     expect(resolveBuiltinSlashCommand('/朗读')?.name).toBe('speak');
+    expect(resolveBuiltinSlashCommand('/transcribe a.mp3')?.name).toBe('transcribe');
+    expect(resolveBuiltinSlashCommand('/转写 a.wav')?.name).toBe('transcribe');
   });
 
   it('保留参数并过滤空词元', () => {
@@ -45,6 +47,7 @@ describe('listBuiltinSlashCommands', () => {
       'export',
       'share',
       'speak',
+      'transcribe',
     ]);
   });
 });
