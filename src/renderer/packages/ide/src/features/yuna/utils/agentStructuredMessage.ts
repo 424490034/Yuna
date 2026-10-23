@@ -24,6 +24,8 @@ export type AgentAssistantPayload = {
 	_asyncAssistant: 1;
 	v: 1;
 	parts: AgentAssistantPart[];
+	/** provider 思考块（主进程历史回放用；渲染层仅透传不渲染，重序列化时不得丢失） */
+	reasoning?: Array<{ text: string; signature?: string; redactedData?: string; model?: string; step?: number }>;
 };
 
 function escapeToolResultForMarker(raw: string): string {
