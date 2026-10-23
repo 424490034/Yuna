@@ -3,6 +3,8 @@ import type {
   LanguageModelV3Prompt,
 } from '@ai-sdk/provider';
 import { toOpenAiTools, toImageUrl, isReasoningModelFixedTemperature } from './nativeRequestBody';
+// info 端点思考密文能力（include 枚举门控，未知端点不带）
+import { resolveModelCapabilities } from './modelCapabilities';
 
 // info 将工具返回输出转为 Responses API 可接收的字符串
 function stringifyToolOutput(output: unknown): string {
@@ -61,13 +63,50 @@ function readTextParts(
     .join('\n');
 }
 
+/**
+ * 从 reasoning part 的签名槽解析 Responses 思考输入项：
+ * 签名槽存的是思考项整项 JSON（含 id/encrypted_content，流式捕获时写入）；
+ * 非 JSON（Anthropic 签名）或 type 非 reasoning 的一律跳过——不构造端点可能拒绝的残缺思考项。
+ */
+function parseReasoningInputItem(
+  part: unknown,
+): Record<string, unknown> | undefined {
+  const options = (part as { providerOptions?: unknown }).providerOptions as
+    | Record<string, Record<string, unknown>>
+    | undefined;
+  const signature = options?.anthropic?.signature;
+  if (typeof signature !== 'string' || !signature) {
+    return undefined;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(signature);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return undefined;
+    }
+    const record = parsed as Record<string, unknown>;
+    if (record.type !== 'reasoning') {
+      return undefined;
+    }
+    return record;
+  } catch {
+    return undefined;
+  }
+}
+
 // info 将 V3 prompt 转为 Responses API instructions 与 input
-export function toResponsesInput(prompt: LanguageModelV3Prompt): {
+// info replayReasoningItems：端点声明支持 reasoning 输入项（requestsReasoningEncryptedContent）才回放，
+// info 未声明端点不认识该输入形态，回放会被拒（等效按端点过滤思考历史）
+export function toResponsesInput(
+  prompt: LanguageModelV3Prompt,
+  options?: { replayReasoningItems?: boolean },
+): {
   instructions?: string;
   input: Array<Record<string, unknown>>;
 } {
   const instructions: string[] = [];
   const input: Array<Record<string, unknown>> = [];
+  const replayReasoningItems = options?.replayReasoningItems === true;
 
   for (const message of prompt) {
     if (message.role === 'system') {
@@ -100,6 +139,20 @@ export function toResponsesInput(prompt: LanguageModelV3Prompt): {
     }
 
     if (message.role === 'assistant') {
+      // info 思考项回放：整项 JSON 签名重建 reasoning 输入项，置于该响应消息之前；
+      // info 端点未声明密文能力则整体不回放（防切换端点后被不认识的输入形态拒绝）
+      if (replayReasoningItems) {
+        for (const part of message.content) {
+          if (part.type !== 'reasoning') {
+            continue;
+          }
+          const reasoningItem = parseReasoningInputItem(part);
+          if (reasoningItem) {
+            input.push(reasoningItem);
+          }
+        }
+      }
+
       const text = readTextParts(message.content, 'text');
       if (text) {
         input.push({
@@ -215,12 +268,18 @@ function toResponsesTextFormat(
 }
 
 // info 构建 OpenAI Responses API 请求体
+// info vendorId 用于端点能力判定（思考密文 include 门控，缺省按无 vendor 处理）
 export function buildResponsesBody(
   modelId: string,
   options: LanguageModelV3CallOptions,
   stream: boolean,
+  vendorId?: string,
 ): Record<string, unknown> {
-  const { instructions, input } = toResponsesInput(options.prompt);
+  // info 端点思考密文能力（include 门控 + 请求侧思考项回放门控，同一个「端点认识 reasoning 项」声明）
+  const capabilities = resolveModelCapabilities(modelId, vendorId ?? '');
+  const { instructions, input } = toResponsesInput(options.prompt, {
+    replayReasoningItems: capabilities.requestsReasoningEncryptedContent === true,
+  });
   const body: Record<string, unknown> = {
     model: modelId,
     input,
@@ -229,6 +288,11 @@ export function buildResponsesBody(
     // info store 默认 true 会在服务端保留输入输出副本
     store: false,
   };
+
+  // info 端点声明支持思考密文时携带 include：流式捕获密文 → 落库签名槽 → 后续轮次重建思考项回放
+  if (capabilities.requestsReasoningEncryptedContent === true) {
+    body.include = ['reasoning.encrypted_content'];
+  }
 
   if (instructions) {
     body.instructions = instructions;

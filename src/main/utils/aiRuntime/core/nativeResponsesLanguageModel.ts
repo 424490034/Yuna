@@ -234,7 +234,7 @@ export function createOpenAIResponsesLanguageModel(
     supportedUrls: {},
 
     async doGenerate(options: LanguageModelV3CallOptions) {
-      const body = buildResponsesBody(config.modelId, options, false);
+      const body = buildResponsesBody(config.modelId, options, false, config.provider);
 
       aiLogger.info(
         `[ResponsesModel/${config.provider}] doGenerate url=${responsesUrl}, bodyKeys=[${Object.keys(body).join(', ')}]`,
@@ -284,7 +284,7 @@ export function createOpenAIResponsesLanguageModel(
     },
 
     async doStream(options: LanguageModelV3CallOptions) {
-      const body = buildResponsesBody(config.modelId, options, true);
+      const body = buildResponsesBody(config.modelId, options, true, config.provider);
 
       aiLogger.info(
         `[ResponsesModel/${config.provider}] doStream url=${responsesUrl}, bodyKeys=[${Object.keys(body).join(', ')}]`,
