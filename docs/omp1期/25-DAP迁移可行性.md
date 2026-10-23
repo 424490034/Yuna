@@ -77,3 +77,36 @@
 - **完整搬运不可取**：Bun 专属传输与内部工具包需要重写，直接复制还会违反本仓库脱敏规则。
 - **完整能力可达**：按上述四期改写，Node/Electron 环境可以覆盖参考实现的全部协议能力。
 - **建议路线**：先做 P0（socket + 反向请求 + 变量/求值/步进），可把当前「只能起停与断点」提升到「可日常调试」；UI 与多会话按产品节奏推进。
+
+## 7. 本轮实现状态（`c540d906` / `2b4ae58f`）
+
+| 能力 | 状态 |
+|---|---|
+| stdio 传输、帧编解码、请求配对、独立超时/中止 | 已实现 |
+| socket 传输（通用 `--listen` 与 codelldb `--port`） | 已实现 |
+| 反向请求 `runInTerminal`（含 shell 解释）、`startDebugging`（同适配器子会话） | 已实现 |
+| launch / attach / configurationDone | 已实现 |
+| 源断点（增删、条件、命中条件、集合语义） | 已实现 |
+| 函数 / 指令 / 数据断点（增删、集合语义） | 已实现 |
+| 继续、暂停、单步（over/in/out）、等待 stopped | 已实现 |
+| 线程、调用栈、作用域、变量、求值 | 已实现 |
+| 反汇编（含 resolveSymbols/allowPartial）、读/写内存 | 已实现 |
+| 模块、已加载源文件、自定义请求 | 已实现 |
+| 适配器输出采集（stderr + output 事件） | 已实现 |
+| 多会话（按线程）与 sessions 列表 | 已实现 |
+| 适配器能力门（模块/源文件/反汇编/内存/断点族） | 已实现 |
+| 内置适配器清单 | 已对齐：gdb / lldb-dap / codelldb / debugpy / dlv / js-debug / netcoredbg / kotlin / rdbg / php / bash / dart / flutter / elixir |
+
+## 8. 仍存差异（未声称完全一致）
+
+| 项 | 参考实现 | 当前 |
+|---|---|---|
+| 适配器配置源 | 读取 `dap.json` / `.vscode/launch.json`，按项目根与优先级选择 | 仅内置清单 + 扩展名推断 |
+| 适配器选择 | 按根标记、可用性、语言多候选回退 | 扩展名首个匹配；显式 adapter 可覆盖 |
+| 子会话树 | 根会话/子会话层级与激活切换 | 按线程存储；`startDebugging` 仅同适配器子会话 |
+| attach 选择 | 按端口/PID 与配置自动选择适配器 | 必须显式 adapter |
+| 终端呈现 | `runInTerminal` 输出接入终端面板 | 后台独立进程，无终端面板展示 |
+| 断点验证状态 | 记录 verified/message 并回写集合 | 以适配器响应为准，内部集合保留输入 |
+| 会话摘要 | 含当前帧、指令指针、线程、输出等完整快照 | 含 adapter/state/stopReason/frame/instructionPointer |
+
+上述差异属于产品入口与配置层，不影响 DAP 协议动作本身；如需完全对齐，下一步应实现「适配器配置源 + 根标记选择 + 终端呈现」。
