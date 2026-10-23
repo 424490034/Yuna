@@ -38,6 +38,8 @@ export interface DapStartInput {
   timeoutMs?: number;
   /** 传输模式（socket 模式用于 dlv 等） */
   transport?: DapTransportMode;
+  /** socket 模式下传给适配器的监听参数（缺省 --listen host:port） */
+  socketArgs?: (port: number) => string[];
   /** socket 模式下等待适配器监听的上限 */
   socketTimeoutMs?: number;
   /** 附加环境变量 */
@@ -164,7 +166,11 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
   const socketPort = useSocket ? await reserveFreePort() : undefined;
   const args = [...(input.args ?? [])];
   if (useSocket && socketPort) {
-    args.push('--listen', `127.0.0.1:${socketPort}`);
+    args.push(
+      ...(input.socketArgs
+        ? input.socketArgs(socketPort)
+        : ['--listen', `127.0.0.1:${socketPort}`]),
+    );
   }
   const child: ChildProcessWithoutNullStreams = spawn(input.command, args, {
     cwd: input.cwd,

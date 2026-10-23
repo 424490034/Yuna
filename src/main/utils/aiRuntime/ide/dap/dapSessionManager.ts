@@ -202,6 +202,7 @@ export class DapSessionManager {
       autoHandshake: false,
       ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
       ...(adapter.transport ? { transport: adapter.transport } : {}),
+      ...(adapter.socketArgs ? { socketArgs: adapter.socketArgs } : {}),
     });
     const summary: DapSessionSummary = {
       id: `${input.threadId}-${Date.now()}`,
@@ -281,6 +282,7 @@ export class DapSessionManager {
       autoHandshake: false,
       ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
       ...(adapter.transport ? { transport: adapter.transport } : {}),
+      ...(adapter.socketArgs ? { socketArgs: adapter.socketArgs } : {}),
     });
     const summary: DapSessionSummary = {
       id: `${input.threadId}-${Date.now()}`,

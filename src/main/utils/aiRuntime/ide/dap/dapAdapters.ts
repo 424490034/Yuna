@@ -28,6 +28,8 @@ export interface DapAdapterDefinition {
   acceptsDirectoryProgram?: boolean;
   /** 连接模式（socket 模式由适配器监听端口） */
   transport?: 'stdio' | 'socket';
+  /** socket 模式监听参数（缺省 --listen host:port） */
+  socketArgs?: (port: number) => string[];
 }
 
 /** 内置适配器 */
@@ -77,22 +79,85 @@ export const DAP_ADAPTERS: readonly DapAdapterDefinition[] = [
     fileTypes: ['.c', '.cc', '.cpp', '.rs', '.zig'],
     rootMarkers: ['Cargo.toml', 'CMakeLists.txt', 'Makefile', 'build.zig'],
     launchDefaults: { request: 'launch', stopOnEntry: true },
+    transport: 'socket',
+    socketArgs: (port) => ['--port', String(port)],
   },
   {
     id: 'rdbg',
     command: 'rdbg',
-    args: ['--open', '--sock-path', '-', '--command'],
-    fileTypes: ['.rb'],
-    rootMarkers: ['Gemfile', 'Rakefile'],
-    launchDefaults: { request: 'launch', stopOnEntry: true },
+    args: ['--open', '--command', '--'],
+    fileTypes: ['.rb', '.rake', '.gemspec'],
+    rootMarkers: ['Gemfile', 'Rakefile', '.ruby-version'],
+    launchDefaults: { request: 'launch', type: 'rdbg' },
   },
   {
     id: 'js-debug-adapter',
     command: 'js-debug-adapter',
     args: [],
-    fileTypes: ['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts'],
-    rootMarkers: ['package.json', 'tsconfig.json'],
+    fileTypes: ['.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts'],
+    rootMarkers: ['package.json', 'tsconfig.json', 'jsconfig.json'],
+    launchDefaults: { request: 'launch', type: 'pwa-node', stopOnEntry: true },
+  },
+  {
+    id: 'netcoredbg',
+    command: 'netcoredbg',
+    args: ['--interpreter=vscode'],
+    fileTypes: ['.cs', '.csx', '.fs', '.fsx'],
+    rootMarkers: ['*.sln', '*.csproj', '*.fsproj', 'global.json'],
+    launchDefaults: { request: 'launch', stopAtEntry: true },
+  },
+  {
+    id: 'kotlin-debug-adapter',
+    command: 'kotlin-debug-adapter',
+    args: [],
+    fileTypes: ['.kt', '.kts'],
+    rootMarkers: ['build.gradle', 'build.gradle.kts', 'pom.xml', 'settings.gradle'],
+    launchDefaults: { request: 'launch', mainClass: '', projectRoot: '' },
+  },
+  {
+    id: 'php-debug-adapter',
+    command: 'php-debug-adapter',
+    args: [],
+    fileTypes: ['.php', '.phtml'],
+    rootMarkers: ['composer.json', 'composer.lock'],
     launchDefaults: { request: 'launch', stopOnEntry: true },
+  },
+  {
+    id: 'bash-debug-adapter',
+    command: 'bash-debug-adapter',
+    args: [],
+    fileTypes: ['.sh', '.bash'],
+    rootMarkers: ['.git'],
+    launchDefaults: {
+      request: 'launch',
+      type: 'bashdb',
+      pathBashdb: 'bashdb',
+      pathBash: 'bash',
+    },
+  },
+  {
+    id: 'dart-debug-adapter',
+    command: 'dart',
+    args: ['debug_adapter'],
+    fileTypes: ['.dart'],
+    rootMarkers: ['pubspec.yaml', 'pubspec.lock'],
+    launchDefaults: { request: 'launch', stopOnEntry: true },
+  },
+  {
+    id: 'flutter-debug-adapter',
+    command: 'dart',
+    args: ['debug_adapter', '--flutter-sdk-path', ''],
+    fileTypes: ['.dart'],
+    rootMarkers: ['pubspec.yaml', 'android', 'ios', 'lib/main.dart'],
+    launchDefaults: { request: 'launch' },
+  },
+  {
+    id: 'elixir-ls-debugger',
+    command: 'elixir-ls-debugger',
+    args: [],
+    fileTypes: ['.ex', '.exs', '.heex', '.eex'],
+    rootMarkers: ['mix.exs', 'mix.lock'],
+    launchDefaults: { request: 'launch', type: 'mix_task', task: 'run', stopOnEntry: true },
   },
 ];
 
