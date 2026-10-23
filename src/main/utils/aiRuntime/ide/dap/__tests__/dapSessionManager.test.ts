@@ -218,6 +218,26 @@ describe('DapSessionManager', () => {
     expect((custom as { threads: unknown[] }).threads).toHaveLength(1);
   });
 
+  it('同一时间只允许一个根调试会话', async () => {
+    await launch();
+    await expect(
+      manager.launch({
+        threadId: 't2',
+        program,
+        cwd: dir,
+        customAdapter: { command: process.execPath, args: [script] },
+        timeoutMs: 5000,
+      }),
+    ).rejects.toThrow('仍活跃');
+  });
+
+  it('空闲超时会话被回收', async () => {
+    await launch();
+    const closed = manager.cleanupIdleSessions(Date.now() + 11 * 60 * 1000);
+    expect(closed).toBe(1);
+    expect(manager.listSessions()).toHaveLength(0);
+  });
+
   it('输出采集与终止清理', async () => {
     await launch();
     const output = manager.getOutput('t1');

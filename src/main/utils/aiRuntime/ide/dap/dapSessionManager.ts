@@ -232,6 +232,9 @@ export class DapSessionManager {
   /** 启动调试 */
   async launch(input: DapLaunchInput): Promise<DapSessionSummary> {
     this.ensureCleanupTimer();
+    if (!input.parentThreadId) {
+      this.ensureLaunchSlot();
+    }
     const configs = loadDapAdapterConfigs(input.cwd);
     let adapter: DapAdapterDefinition;
     let commandPath: string;
@@ -268,6 +271,14 @@ export class DapSessionManager {
       commandPath = selection.commandPath;
     }
     const programPath = await this.validateProgram(input.program, input.cwd, adapter);
+    // info dlv：目录或 .go 源文件按包调试，其余按已编译二进制运行
+    const programStat = await fs.stat(programPath).catch(() => null);
+    const launchOverrides =
+      adapter.id === 'dlv'
+        ? programStat?.isDirectory() || path.extname(programPath).toLowerCase() === '.go'
+          ? { mode: 'debug' }
+          : { mode: 'exec' }
+        : {};
     this.disposeThread(input.threadId);
     const portToken = '${port}';
     const hasPortToken = adapter.args.some((arg) => arg.includes(portToken));
@@ -323,6 +334,8 @@ export class DapSessionManager {
         { ...(input.signal ? { signal: input.signal } : {}) },
       );
       summary.capabilities = init.body ?? {};
+      summary.needsConfigurationDone =
+        summary.capabilities.supportsConfigurationDoneRequest === true;
       for (const breakpoint of input.breakpoints ?? []) {
         await this.setBreakpoint(
           breakpoint.file,
@@ -337,19 +350,36 @@ export class DapSessionManager {
           breakpoints: input.functionBreakpoints.map((name) => ({ name })),
         });
       }
-      await host.request('launch', {
-        ...(adapter.launchDefaults ?? {}),
-        ...(input.launchArgs ?? {}),
-        program: programPath,
-        cwd: input.cwd,
-        args: [...(input.args ?? [])],
-      });
-      await host.waitForEvent('initialized', 2000);
-      if (summary.capabilities.supportsConfigurationDoneRequest !== false) {
+      // info 先订阅停止事件与发起 launch，再完成配置握手，避免适配器等待 configurationDone 造成死锁
+      const initialStop = host.waitForEvent('stopped', 5000);
+      const initialized = host.waitForEvent('initialized', 2000);
+      const launchPromise = host.request(
+        'launch',
+        {
+          ...(adapter.launchDefaults ?? {}),
+          ...launchOverrides,
+          ...(input.launchArgs ?? {}),
+          program: programPath,
+          cwd: input.cwd,
+          args: [...(input.args ?? [])],
+        },
+        { ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}) },
+      );
+      launchPromise.catch(() => undefined);
+      await initialized;
+      if (summary.capabilities.supportsConfigurationDoneRequest === true) {
         await host.request('configurationDone');
       }
       summary.needsConfigurationDone = false;
-      return await this.awaitStop(input.threadId, DEFAULT_STOP_WAIT_MS);
+      await launchPromise;
+      const stopped = await initialStop;
+      const managed = this.requireSession(input.threadId);
+      if (stopped) {
+        await this.captureStop(managed, stopped);
+      } else {
+        summary.state = 'running';
+      }
+      return this.snapshot(managed);
     } catch (error) {
       this.disposeThread(input.threadId);
       throw error;
@@ -359,6 +389,9 @@ export class DapSessionManager {
   /** 附加调试 */
   async attach(input: DapAttachInput): Promise<DapSessionSummary> {
     this.ensureCleanupTimer();
+    if (!input.parentThreadId) {
+      this.ensureLaunchSlot();
+    }
     const configs = loadDapAdapterConfigs(input.cwd);
     const selection = selectAttachAdapter({
       cwd: input.cwd,
@@ -425,19 +458,45 @@ export class DapSessionManager {
         supportsInvalidatedEvent: true,
       });
       summary.capabilities = init.body ?? {};
-      await host.request('attach', {
-        ...(adapter.attachDefaults ?? {}),
-        ...(input.attachArgs ?? {}),
-        ...(input.host ? { host: input.host } : {}),
-        ...(input.port ? { port: input.port } : {}),
-        ...(input.pid ? { pid: input.pid } : {}),
-      });
-      await host.waitForEvent('initialized', 1000);
-      if (summary.capabilities.supportsConfigurationDoneRequest !== false) {
-        await host.request('configurationDone');
+      summary.needsConfigurationDone =
+        summary.capabilities.supportsConfigurationDoneRequest === true;
+      const initialStop = host.waitForEvent('stopped', 5000);
+      const initialized = host.waitForEvent('initialized', 1000);
+      if (adapter.attachDefaults?.skipAttachRequest !== true) {
+        const attachPromise = host.request(
+          'attach',
+          {
+            ...(adapter.attachDefaults ?? {}),
+            ...(input.attachArgs ?? {}),
+            cwd: input.cwd,
+            ...(input.pid !== undefined ? { pid: input.pid, processId: input.pid } : {}),
+            ...(input.port !== undefined ? { port: input.port } : {}),
+            ...(input.host ? { host: input.host } : {}),
+          },
+          { ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}) },
+        );
+        attachPromise.catch(() => undefined);
+        await initialized;
+        if (summary.capabilities.supportsConfigurationDoneRequest === true) {
+          await host.request('configurationDone');
+        }
+        summary.needsConfigurationDone = false;
+        await attachPromise;
+      } else {
+        await initialized;
+        if (summary.capabilities.supportsConfigurationDoneRequest === true) {
+          await host.request('configurationDone');
+        }
+        summary.needsConfigurationDone = false;
       }
-      summary.needsConfigurationDone = false;
-      return await this.awaitStop(input.threadId, DEFAULT_STOP_WAIT_MS);
+      const stopped = await initialStop;
+      const managed = this.requireSession(input.threadId);
+      if (stopped) {
+        await this.captureStop(managed, stopped);
+      } else {
+        summary.state = 'running';
+      }
+      return this.snapshot(managed);
     } catch (error) {
       this.disposeThread(input.threadId);
       throw error;
@@ -895,6 +954,19 @@ export class DapSessionManager {
       }
     }
     return closed;
+  }
+
+  /** 确保同一时间只有一个根调试会话 */
+  private ensureLaunchSlot(): void {
+    for (const [threadId, managed] of [...this.sessions.entries()]) {
+      if (managed.summary.state === 'terminated' || !managed.host.alive) {
+        this.disposeThread(threadId);
+      }
+    }
+    const root = [...this.sessions.values()].find((managed) => !managed.parentThreadId);
+    if (root) {
+      throw new Error(`调试会话 ${root.summary.id} 仍活跃，请先终止后再启动新会话`);
+    }
   }
 
   /** 确保空闲清理定时器已启动（不阻止进程退出） */
