@@ -11,6 +11,8 @@ describe('resolveBuiltinSlashCommand', () => {
     expect(resolveBuiltinSlashCommand('/上下文')?.name).toBe('context');
     expect(resolveBuiltinSlashCommand('/export')?.name).toBe('export');
     expect(resolveBuiltinSlashCommand('/导出')?.name).toBe('export');
+    expect(resolveBuiltinSlashCommand('/share')?.name).toBe('share');
+    expect(resolveBuiltinSlashCommand('/分享')?.name).toBe('share');
   });
 
   it('保留参数并过滤空词元', () => {
@@ -39,6 +41,7 @@ describe('listBuiltinSlashCommands', () => {
       'compact',
       'context',
       'export',
+      'share',
     ]);
   });
 });

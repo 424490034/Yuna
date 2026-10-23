@@ -13,7 +13,7 @@ import {
 } from './slashCommandRegistryCore';
 
 /** 内置命令规范名 */
-export type BuiltinSlashCommandName = 'compact' | 'context' | 'export';
+export type BuiltinSlashCommandName = 'compact' | 'context' | 'export' | 'share';
 
 /** 内置命令定义 */
 interface BuiltinCommandDefinition {
@@ -30,6 +30,7 @@ const BUILTIN_COMMANDS: readonly BuiltinCommandDefinition[] = [
   { name: 'compact', description: '压缩当前对话上下文' },
   { name: 'context', aliases: ['上下文'], description: '查看上下文来源占用' },
   { name: 'export', aliases: ['导出'], description: '导出当前会话（md/json/docx/xlsx/pptx）' },
+  { name: 'share', aliases: ['分享'], description: '生成脱敏会话片段并复制路径' },
 ];
 
 /** 命令注册表 */

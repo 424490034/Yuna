@@ -1,5 +1,5 @@
 import Store from 'electron-store';
-import { app } from 'electron';
+import { app, clipboard } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 // info 目录项类型（TTL 清理遍历用）
@@ -74,6 +74,8 @@ import {
   buildSessionPptx,
   buildSessionXlsx,
 } from '../../../aiRuntime/ide/docs/sessionDocExportCore';
+// info 会话片段装配（脱敏、截断、有效期）
+import { createClipPayload } from '../../../aiRuntime/ide/docs/sessionClipCore';
 // info 历史 token 估算（/compact 释放量回显与轮末压缩阈值判定）+ usage 锚定口径
 import {
   computeCompactTokenLimit,
@@ -4232,6 +4234,69 @@ function interceptExportCommand(
   return { ok: true };
 }
 
+/**
+ * /share 内置命令：生成脱敏会话片段并复制文件路径（本地分享，不进 LLM 流）
+ */
+function interceptShareCommand(
+  yunaWinId: string,
+  threadId: string,
+  text: string,
+): IdeChatRpcResp {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  const history = snapshot.messages[threadId] ?? [];
+  const shareable = toExportMessages(history);
+  snapshot.messages[threadId] = [
+    ...history,
+    { id: createIdeChatMessageId('user'), role: 'user', content: text },
+  ];
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+
+  if (shareable.length === 0) {
+    appendCompactCommandResult(yunaWinId, threadId, '当前会话暂无可分享的消息');
+    return { ok: true };
+  }
+
+  void (async () => {
+    // info 片段正文统一脱敏（凭据/邮箱/用户目录/绝对路径/私网地址）
+    const payload = createClipPayload(shareable, {
+      title: thread.title,
+      redact: (value) => anonymizeExport(value).text,
+      maxChars: 20000,
+    });
+    const dir = path.join(app.getPath('userData'), 'yuna-clips');
+    await fs.mkdir(dir, { recursive: true });
+    const file = path.join(dir, `${payload.id}.md`);
+    const header =
+      `# ${payload.title}\n\n` +
+      `> 片段 ${payload.id} · ${new Date(payload.createdAt).toISOString()} · ` +
+      `过期 ${new Date(payload.expiresAt).toISOString()}\n\n`;
+    await fs.writeFile(file, `${header}${payload.text}`, 'utf8');
+    // info 复制路径便于粘贴分发（片段正文不落剪贴板，避免大文本污染）
+    clipboard.writeText(file);
+    appendCompactCommandResult(
+      yunaWinId,
+      threadId,
+      `已生成会话片段（${payload.messageCount} 条${payload.truncated ? '，已截断' : ''}）并复制路径：${file}`,
+    );
+  })().catch((err) => {
+    aiLogger.warn(
+      `[ide-chat] /share 失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    appendCompactCommandResult(
+      yunaWinId,
+      threadId,
+      `/share 执行失败：${err instanceof Error ? err.message : String(err)}`,
+    );
+  });
+  return { ok: true };
+}
+
 /** /compact 异步执行体（错误不外抛，一律以结果消息回显） */async function runCompactCommandAsync(
   yunaWinId: string,
   threadId: string,
@@ -4497,6 +4562,9 @@ function startChatSend(
     if (exportCommand) {
       return interceptExportCommand(yunaWinId, threadId, text, exportCommand);
     }
+  }
+  if (builtinCommand?.name === 'share' && builtinCommand.args.length === 0) {
+    return interceptShareCommand(yunaWinId, threadId, text);
   }
   // info /goal 内置命令拦截：主进程直执行不进 LLM 流（异步处理，同步返回受理）
   if (isGoalCommandText(text)) {
