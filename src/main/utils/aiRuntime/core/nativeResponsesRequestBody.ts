@@ -94,12 +94,63 @@ function parseReasoningInputItem(
   }
 }
 
+/**
+ * 合成思考项（必回放占位）：正文取本轮存证思考，无可用正文给非空占位——
+ * 端点把「缺失思考项」与「空 reasoning_text」同等拒绝，故两者都必须补齐；
+ * 不伪造 id：伪造的 rs_ 前缀 id 会被按自有存储校验的端点判为不存在。
+ */
+function buildSyntheticReasoningItem(text: string): Record<string, unknown> {
+  return {
+    type: 'reasoning',
+    summary: [],
+    content: [{ type: 'reasoning_text', text }],
+  };
+}
+
+/**
+ * 必文填充：无密文且无非空 reasoning_text 的思考项，从 summary 补正文；
+ * 携带密文的项原样回放（密文是端点侧不透明原文，不可改写）。
+ */
+function withRequiredReasoningText(item: Record<string, unknown>): Record<string, unknown> {
+  if (typeof item.encrypted_content === 'string') {
+    return item;
+  }
+  const content = item.content;
+  if (Array.isArray(content)) {
+    const hasText = content.some((part) => {
+      const record = part as { type?: unknown; text?: unknown } | null;
+      return (
+        !!record &&
+        record.type === 'reasoning_text' &&
+        typeof record.text === 'string' &&
+        record.text.trim().length > 0
+      );
+    });
+    if (hasText) {
+      return item;
+    }
+  }
+  const summary = Array.isArray(item.summary) ? item.summary : [];
+  const summaryText = summary
+    .map((part) => (part as { text?: unknown } | null)?.text)
+    .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+    .join('\n\n');
+  return {
+    ...item,
+    content: [{ type: 'reasoning_text', text: summaryText || 'reasoning unavailable' }],
+  };
+}
+
 // info 将 V3 prompt 转为 Responses API instructions 与 input
 // info replayReasoningItems：端点声明支持 reasoning 输入项（requestsReasoningEncryptedContent）才回放，
 // info 未声明端点不认识该输入形态，回放会被拒（等效按端点过滤思考历史）
+// info requiresReasoningItem：端点硬性要求每轮/工具轮回传思考项（同 chat/completions 的 requires* 语义），缺失即合成占位项
 export function toResponsesInput(
   prompt: LanguageModelV3Prompt,
-  options?: { replayReasoningItems?: boolean },
+  options?: {
+    replayReasoningItems?: boolean;
+    requiresReasoningItem?: 'allTurns' | 'toolTurns';
+  },
 ): {
   instructions?: string;
   input: Array<Record<string, unknown>>;
@@ -107,6 +158,7 @@ export function toResponsesInput(
   const instructions: string[] = [];
   const input: Array<Record<string, unknown>> = [];
   const replayReasoningItems = options?.replayReasoningItems === true;
+  const requiresReasoningItem = options?.requiresReasoningItem;
 
   for (const message of prompt) {
     if (message.role === 'system') {
@@ -139,16 +191,30 @@ export function toResponsesInput(
     }
 
     if (message.role === 'assistant') {
+      // info 本响应轮起始位置（占位思考项按轮插到轮首，保持「思考在前」的输入序）
+      const turnStart = input.length;
+      let reasoningItemEmitted = false;
+      const carriedTexts: string[] = [];
+      const hasToolCall = message.content.some((part) => part.type === 'tool-call');
+      const requiresNow =
+        requiresReasoningItem === 'allTurns' ||
+        (requiresReasoningItem === 'toolTurns' && hasToolCall);
+
       // info 思考项回放：整项 JSON 签名重建 reasoning 输入项，置于该响应消息之前；
-      // info 端点未声明密文能力则整体不回放（防切换端点后被不认识的输入形态拒绝）
+      // info 端点未声明密文能力则整体不回放（防切换端点后被不认识的输入形态拒绝）；
+      // info 必回放时同步收集存证正文（供合成占位用）并对原生项做必文填充
       if (replayReasoningItems) {
         for (const part of message.content) {
           if (part.type !== 'reasoning') {
             continue;
           }
+          if (requiresNow && part.text) {
+            carriedTexts.push(part.text);
+          }
           const reasoningItem = parseReasoningInputItem(part);
           if (reasoningItem) {
-            input.push(reasoningItem);
+            input.push(requiresNow ? withRequiredReasoningText(reasoningItem) : reasoningItem);
+            reasoningItemEmitted = true;
           }
         }
       }
@@ -172,6 +238,13 @@ export function toResponsesInput(
           name: part.toolName,
           arguments: stringifyToolInput(part.input),
         });
+      }
+
+      // info 必回放合成：本轮产出过输入项而未发出思考项 → 按存证正文合成占位项插到轮首；
+      // info 无产出的空轮不合成（端点只校验有内容的续写轮）
+      if (requiresNow && !reasoningItemEmitted && input.length > turnStart) {
+        const carried = carriedTexts.join('\n');
+        input.splice(turnStart, 0, buildSyntheticReasoningItem(carried || 'reasoning unavailable'));
       }
       continue;
     }
@@ -277,8 +350,19 @@ export function buildResponsesBody(
 ): Record<string, unknown> {
   // info 端点思考密文能力（include 门控 + 请求侧思考项回放门控，同一个「端点认识 reasoning 项」声明）
   const capabilities = resolveModelCapabilities(modelId, vendorId ?? '');
+  // info 必回放派生：端点声明密文能力（认识思考项）且带 requires* 硬要求时启用；
+  // info allTurns 优先（其为工具轮语义的超集），未声明密文能力的端点绝不合成（不认识该项形态）
+  const replayReasoningItems = capabilities.requestsReasoningEncryptedContent === true;
+  const requiresReasoningItem: 'allTurns' | 'toolTurns' | undefined = !replayReasoningItems
+    ? undefined
+    : capabilities.requiresReasoningContentForAllAssistantTurns === true
+      ? 'allTurns'
+      : capabilities.requiresReasoningContentForToolCalls === true
+        ? 'toolTurns'
+        : undefined;
   const { instructions, input } = toResponsesInput(options.prompt, {
-    replayReasoningItems: capabilities.requestsReasoningEncryptedContent === true,
+    replayReasoningItems,
+    requiresReasoningItem,
   });
   const body: Record<string, unknown> = {
     model: modelId,

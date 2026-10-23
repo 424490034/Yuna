@@ -127,3 +127,162 @@ describe('resolveModelCapabilities（密文请求能力位）', () => {
     ).toBeUndefined();
   });
 });
+
+describe('toResponsesInput（必回放合成占位）', () => {
+  /** 仅工具调用的响应轮（无思考、无正文） */
+  const assistantToolTurn = {
+    role: 'assistant',
+    content: [
+      { type: 'tool-call', toolCallId: 'call_1', toolName: 'read', input: { path: 'a.ts' } },
+    ],
+  } as unknown as LanguageModelV3Prompt[number];
+
+  /** 仅正文的响应轮 */
+  const assistantTextTurn = {
+    role: 'assistant',
+    content: [{ type: 'text', text: '答复' }],
+  } as unknown as LanguageModelV3Prompt[number];
+
+  /** 带存证正文但签名为 Anthropic 不透明形态（不可解析为思考项） */
+  const assistantCarriedTurn = {
+    role: 'assistant',
+    content: [
+      { type: 'reasoning', text: '存证思考', providerOptions: { anthropic: { signature: 'sig_abc' } } },
+      { type: 'text', text: '答复' },
+    ],
+  } as unknown as LanguageModelV3Prompt[number];
+
+  const requiresAll = { replayReasoningItems: true, requiresReasoningItem: 'allTurns' as const };
+
+  it('allTurns：缺思考项的产出轮 → 轮首合成占位（无存证正文用非空占位）', () => {
+    const { input } = toResponsesInput([assistantToolTurn], requiresAll);
+    expect(input[0]).toEqual({
+      type: 'reasoning',
+      summary: [],
+      content: [{ type: 'reasoning_text', text: 'reasoning unavailable' }],
+    });
+    expect(input[1]).toHaveProperty('type', 'function_call');
+  });
+
+  it('allTurns：不可解析签名的存证正文 → 占位携带该正文（原生项不发）', () => {
+    const { input } = toResponsesInput([assistantCarriedTurn], requiresAll);
+    expect(input[0]).toEqual({
+      type: 'reasoning',
+      summary: [],
+      content: [{ type: 'reasoning_text', text: '存证思考' }],
+    });
+    expect(input[1]).toEqual({
+      role: 'assistant',
+      content: [{ type: 'output_text', text: '答复' }],
+    });
+    expect(input.some((item) => item.type === 'reasoning')).toBe(true);
+    expect(input).toHaveLength(2);
+  });
+
+  it('toolTurns：非工具轮不合成', () => {
+    const { input } = toResponsesInput([assistantTextTurn], {
+      replayReasoningItems: true,
+      requiresReasoningItem: 'toolTurns',
+    });
+    expect(input).toHaveLength(1);
+    expect(input[0]).not.toHaveProperty('type', 'reasoning');
+  });
+
+  it('toolTurns：工具轮合成', () => {
+    const { input } = toResponsesInput([assistantToolTurn], {
+      replayReasoningItems: true,
+      requiresReasoningItem: 'toolTurns',
+    });
+    expect(input[0]).toHaveProperty('type', 'reasoning');
+  });
+
+  it('未开启必回放 → 不合成（既有回放行为不变）', () => {
+    const { input } = toResponsesInput([assistantToolTurn], { replayReasoningItems: true });
+    expect(input).toHaveLength(1);
+    expect(input[0]).toHaveProperty('type', 'function_call');
+  });
+
+  it('空轮（无任何产出）不合成', () => {
+    const emptyTurn = {
+      role: 'assistant',
+      content: [],
+    } as unknown as LanguageModelV3Prompt[number];
+    const { input } = toResponsesInput([emptyTurn], requiresAll);
+    expect(input).toHaveLength(0);
+  });
+
+  it('必文填充：summary-only 原生项 → content 补 summary 正文', () => {
+    const summaryOnly = JSON.stringify({
+      type: 'reasoning',
+      id: 'rs_1',
+      summary: [{ type: 'summary_text', text: '摘要正文' }],
+    });
+    const turn = {
+      role: 'assistant',
+      content: [
+        { type: 'reasoning', text: 'x', providerOptions: { anthropic: { signature: summaryOnly } } },
+        { type: 'text', text: '答复' },
+      ],
+    } as unknown as LanguageModelV3Prompt[number];
+    const { input } = toResponsesInput([turn], requiresAll);
+    expect(input[0]).toEqual({
+      type: 'reasoning',
+      id: 'rs_1',
+      summary: [{ type: 'summary_text', text: '摘要正文' }],
+      content: [{ type: 'reasoning_text', text: '摘要正文' }],
+    });
+  });
+
+  it('必文填充：携带密文的原生项 → 原样回放不改写', () => {
+    const encrypted = JSON.stringify({
+      type: 'reasoning',
+      id: 'rs_2',
+      encrypted_content: 'enc_blob',
+      summary: [{ type: 'summary_text', text: '摘要' }],
+    });
+    const turn = {
+      role: 'assistant',
+      content: [
+        { type: 'reasoning', text: 'x', providerOptions: { anthropic: { signature: encrypted } } },
+        { type: 'text', text: '答复' },
+      ],
+    } as unknown as LanguageModelV3Prompt[number];
+    const { input } = toResponsesInput([turn], requiresAll);
+    expect(input[0]).not.toHaveProperty('content');
+    expect(input[0]).toHaveProperty('encrypted_content', 'enc_blob');
+    expect(input.some((item) => item.type === 'reasoning' && item.content !== undefined)).toBe(
+      false,
+    );
+  });
+});
+
+describe('buildResponsesBody（必回放派生）', () => {
+  /** 工具调用响应轮（缺思考项） */
+  const assistantToolTurn = {
+    role: 'assistant',
+    content: [
+      { type: 'tool-call', toolCallId: 'call_1', toolName: 'read', input: {} },
+    ],
+  } as unknown as LanguageModelV3Prompt[number];
+
+  it('deepseek 模型 + 协议端点双声明（requires+requests）→ allTurns 合成生效', () => {
+    // info 组合场景：深Seek 模型经 responses 协议的自定义端点（模型规则给 requires，openai vendor 给 requests）
+    const body = buildResponsesBody('deepseek-chat', opts([assistantToolTurn]), false, 'openai');
+    const input = body.input as Array<Record<string, unknown>>;
+    expect(input[0]).toHaveProperty('type', 'reasoning');
+    expect(input[1]).toHaveProperty('type', 'function_call');
+  });
+
+  it('openai 原生（仅 requests 无 requires）→ 不合成', () => {
+    const body = buildResponsesBody('gpt-5', opts([assistantToolTurn]), false, 'openai');
+    const input = body.input as Array<Record<string, unknown>>;
+    expect(input.some((item) => item.type === 'reasoning')).toBe(false);
+    expect(input[0]).toHaveProperty('type', 'function_call');
+  });
+
+  it('未声明 requests 的端点 → 即使有 requires 也不合成（防不认识的输入形态）', () => {
+    const body = buildResponsesBody('deepseek-chat', opts([assistantToolTurn]), false, 'deepseek');
+    const input = body.input as Array<Record<string, unknown>>;
+    expect(input.some((item) => item.type === 'reasoning')).toBe(false);
+  });
+});
