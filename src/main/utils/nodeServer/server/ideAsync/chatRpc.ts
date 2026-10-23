@@ -66,6 +66,8 @@ import { parseIdeComposerMode } from '../../../aiRuntime/ide/chat/chatModeCore';
 // info history:// 数据源接线（会话快照 → internal-URL 历史提供方）
 import { createHistoryRecordProvider } from '../../../aiRuntime/ide/chat/ideXdevProvidersCore';
 import { setHistoryRecordProvider } from '../../../aiRuntime/ide/chat/ideHistoryUrlCore';
+// info 读取出口净化：载荷出主进程前移除思考完整性字段（渲染侧仅消费正文）
+import { stripReasoningIntegrityFromPayloadJson } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
 // info agent:// 写投递信号seam（IRC 总线 + 发送提供方）。
 import { setIrcSendProvider } from '../../../aiRuntime/ide/chat/ideAgentUrlCore';
 // info memory:// 多后端寻址装配。
@@ -4861,10 +4863,13 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       return {
         ok: true,
         // info UI 恒用全量视图：压缩区间原文内联可见（模型上下文仍走 snapshot 折叠投影）
-        messages: (await loadThreadTranscriptMessages(
-          threadId,
-          snapshot.messages[threadId] ?? [],
-        )) as IdeChatMessage[],
+        messages: (
+          await loadThreadTranscriptMessages(threadId, snapshot.messages[threadId] ?? [])
+        ).map((message) =>
+          typeof message.content === 'string'
+            ? { ...message, content: stripReasoningIntegrityFromPayloadJson(message.content) }
+            : message,
+        ) as IdeChatMessage[],
         agentSession: sessionEntry
           ? attachSubAgentLiveOutput(
               buildAgentSessionSnapshot(threadId, sessionEntry),
