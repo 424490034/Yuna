@@ -96,6 +96,8 @@ export interface DapHostSession {
   dispose(): void;
   /** 是否仍在运行 */
   readonly alive: boolean;
+  /** 适配器退出码（未退出为 null） */
+  exitCode(): number | null;
   /** 实际端口（socket 模式） */
   readonly port?: number;
 }
@@ -121,7 +123,7 @@ interface PendingResponse {
 }
 
 /** 输出缓冲上限 */
-const OUTPUT_MAX_CHARS = 64 * 1024;
+const OUTPUT_MAX_CHARS = 128 * 1024;
 
 /** 取得空闲端口 */
 function reserveFreePort(): Promise<number> {
@@ -190,6 +192,7 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
   let outputTruncated = false;
   let socket: Socket | undefined;
   let alive = true;
+  let lastExitCode: number | null = null;
 
   const appendOutput = (chunk: string): void => {
     if (!chunk) {
@@ -317,7 +320,10 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
     client.dispose(reason);
   };
 
-  child.once('exit', () => failAll('调试适配器已退出'));
+  child.once('exit', (code) => {
+    lastExitCode = typeof code === 'number' ? code : null;
+    failAll('调试适配器已退出');
+  });
   child.once('error', (error) => failAll(error.message));
   socket?.once('close', () => failAll('调试适配器连接已关闭'));
 
@@ -437,6 +443,9 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
     },
     get alive(): boolean {
       return alive;
+    },
+    exitCode(): number | null {
+      return lastExitCode;
     },
     ...(socketPort ? { port: socketPort } : {}),
   };

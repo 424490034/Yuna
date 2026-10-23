@@ -212,6 +212,7 @@ export async function runDapToolAction(input: DapToolActionInput): Promise<strin
             input.instructionReference,
             input.offset ?? 0,
             input.condition,
+            input.hitCondition,
             input.threadId,
           ),
         );
@@ -245,6 +246,7 @@ export async function runDapToolAction(input: DapToolActionInput): Promise<strin
             input.dataId,
             input.accessType,
             input.condition,
+            input.hitCondition,
             input.threadId,
           ),
         );

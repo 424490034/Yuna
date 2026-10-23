@@ -22,11 +22,21 @@ import {
 export function dapConfigFilePaths(cwd: string): string[] {
   const filenames = ['dap.json', '.dap.json', 'dap.yaml', '.dap.yaml', 'dap.yml', '.dap.yml'];
   const paths: string[] = [];
-  for (const dir of [os.homedir(), cwd]) {
+  const addDir = (dir: string): void => {
     for (const filename of filenames) {
       paths.push(path.join(dir, filename));
     }
+  };
+  // info 用户级（低优先级）：家目录、工具配置目录
+  addDir(os.homedir());
+  for (const name of ['.yuna', '.claude', '.codex', '.gemini']) {
+    addDir(path.join(os.homedir(), name));
   }
+  // info 项目级：项目配置目录高于用户级
+  for (const name of ['.yuna', '.claude', '.codex', '.gemini']) {
+    addDir(path.join(cwd, name));
+  }
+  addDir(cwd);
   const envPath = process.env.YUNA_DAP_CONFIG?.trim();
   if (envPath) {
     paths.push(path.resolve(cwd, envPath));

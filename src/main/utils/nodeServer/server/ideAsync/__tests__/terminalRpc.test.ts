@@ -156,6 +156,7 @@ describe('terminalRpc 终端三动作', () => {
       alive: true,
       bufferBytes: 0,
       createdAt: 1,
+      pid: 1234,
       origin: 'window' as const,
       ownerWinId: 'win-1',
     };

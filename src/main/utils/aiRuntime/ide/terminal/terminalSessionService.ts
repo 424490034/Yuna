@@ -68,6 +68,8 @@ export type TerminalSessionInfo = {
 	alive: boolean;
 	bufferBytes: number;
 	createdAt: number;
+	/** 终端进程号 */
+	pid: number;
 	/** 会话来源：window=窗口 UI 创建；agent=agent 工具创建 */
 	origin: TerminalSessionOrigin;
 	/** 归属窗口 id（窗口会话为创建窗口；agent 会话为派发窗口；未知为 null） */
@@ -892,6 +894,7 @@ function toInfo(s: Session): TerminalSessionInfo {
 		alive: s.alive,
 		bufferBytes: Buffer.byteLength(s.buffer, 'utf8'),
 		createdAt: s.createdAt,
+		pid: s.pty.pid,
 		origin: s.origin,
 		ownerWinId: s.ownerWinId,
 	};

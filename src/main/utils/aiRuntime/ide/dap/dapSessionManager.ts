@@ -34,20 +34,52 @@ export interface DapSessionSummary {
   program: string;
   /** 状态 */
   state: DapState;
+  /** 状态别名（与参考实现字段一致） */
+  status: DapState;
+  /** 工作目录 */
+  cwd: string;
+  /** 启动时间（ISO） */
+  launchedAt: string;
+  /** 最近使用时间（ISO） */
+  lastUsedAt: string;
   /** 适配器能力 */
   capabilities: Record<string, unknown>;
   /** 停止原因 */
   stopReason?: string;
+  /** 停止说明 */
+  stopDescription?: string;
   /** 停止线程 */
   dapThreadId?: number;
   /** 停止帧 */
   frameId?: number;
+  /** 停止帧名 */
+  frameName?: string;
+  /** 停止源文件 */
+  source?: string;
+  /** 停止行号 */
+  line?: number;
+  /** 停止列号 */
+  column?: number;
   /** 指令指针 */
   instructionPointerReference?: string;
-  /** 启动时间 */
-  startedAt: number;
+  /** 断点文件数 */
+  breakpointFiles: number;
+  /** 源断点总数 */
+  breakpointCount: number;
+  /** 函数断点总数 */
+  functionBreakpointCount: number;
+  /** 输出字节数 */
+  outputBytes: number;
+  /** 输出是否截断 */
+  outputTruncated: boolean;
+  /** 适配器退出码 */
+  exitCode: number | null;
+  /** 是否仍需 configurationDone */
+  needsConfigurationDone: boolean;
   /** 父会话线程（子会话时存在） */
   parentThreadId?: string;
+  /** 子会话线程（与参考实现的 childSessionIds 对齐） */
+  childSessionIds?: string[];
 }
 
 /** 继续/步进结论 */
@@ -152,9 +184,15 @@ interface ManagedSession {
   /** 函数断点 */
   functionBreakpoints: Map<string, { condition?: string }>;
   /** 指令断点 */
-  instructionBreakpoints: Map<string, { reference: string; offset: number; condition?: string }>;
+  instructionBreakpoints: Map<
+    string,
+    { reference: string; offset: number; condition?: string; hitCondition?: string }
+  >;
   /** 数据断点 */
-  dataBreakpoints: Map<string, { dataId: string; accessType: string; condition?: string }>;
+  dataBreakpoints: Map<
+    string,
+    { dataId: string; accessType: string; condition?: string; hitCondition?: string }
+  >;
   /** 父会话线程 */
   parentThreadId?: string;
   /** 子会话线程集合 */
@@ -172,16 +210,18 @@ export class DapSessionManager {
   private readonly sessions = new Map<string, ManagedSession>();
   /** 活跃线程 */
   private activeThreadId: string | undefined;
+  /** 空闲清理定时器 */
+  private cleanupTimer: NodeJS.Timeout | undefined;
 
   /** 读取活跃会话 */
   getActiveSession(threadId?: string): DapSessionSummary | null {
     const managed = this.resolveSession(threadId);
-    return managed ? { ...managed.summary } : null;
+    return managed ? this.snapshot(managed) : null;
   }
 
   /** 列出全部会话 */
   listSessions(): DapSessionSummary[] {
-    return [...this.sessions.values()].map((managed) => ({ ...managed.summary }));
+    return [...this.sessions.values()].map((managed) => this.snapshot(managed));
   }
 
   /** 读取能力 */
@@ -191,6 +231,7 @@ export class DapSessionManager {
 
   /** 启动调试 */
   async launch(input: DapLaunchInput): Promise<DapSessionSummary> {
+    this.ensureCleanupTimer();
     const configs = loadDapAdapterConfigs(input.cwd);
     let adapter: DapAdapterDefinition;
     let commandPath: string;
@@ -248,15 +289,13 @@ export class DapSessionManager {
           }
         : {}),
     });
-    const summary: DapSessionSummary = {
-      id: `${input.threadId}-${Date.now()}`,
-      threadId: input.threadId,
-      adapter: adapter.id,
-      program: programPath,
-      state: 'launching',
-      capabilities: {},
-      startedAt: Date.now(),
-    };
+    const summary = this.initialSummary(
+      input.threadId,
+      adapter.id,
+      programPath,
+      input.cwd,
+      input.parentThreadId,
+    );
     this.sessions.set(
       input.threadId,
       this.createManaged(summary, host, input.cwd, input.parentThreadId),
@@ -269,11 +308,17 @@ export class DapSessionManager {
         'initialize',
         {
           clientID: 'yuna-ide',
-          adapterID: 'yuna-dap',
+          clientName: 'yuna-ide',
+          adapterID: adapter.id,
+          locale: 'zh-CN',
           linesStartAt1: true,
           columnsStartAt1: true,
           pathFormat: 'path',
           supportsRunInTerminalRequest: true,
+          supportsStartDebuggingRequest: true,
+          supportsMemoryReferences: true,
+          supportsVariableType: true,
+          supportsInvalidatedEvent: true,
         },
         { ...(input.signal ? { signal: input.signal } : {}) },
       );
@@ -300,7 +345,10 @@ export class DapSessionManager {
         args: [...(input.args ?? [])],
       });
       await host.waitForEvent('initialized', 2000);
-      await host.request('configurationDone');
+      if (summary.capabilities.supportsConfigurationDoneRequest !== false) {
+        await host.request('configurationDone');
+      }
+      summary.needsConfigurationDone = false;
       return await this.awaitStop(input.threadId, DEFAULT_STOP_WAIT_MS);
     } catch (error) {
       this.disposeThread(input.threadId);
@@ -310,6 +358,7 @@ export class DapSessionManager {
 
   /** 附加调试 */
   async attach(input: DapAttachInput): Promise<DapSessionSummary> {
+    this.ensureCleanupTimer();
     const configs = loadDapAdapterConfigs(input.cwd);
     const selection = selectAttachAdapter({
       cwd: input.cwd,
@@ -346,15 +395,13 @@ export class DapSessionManager {
           }
         : {}),
     });
-    const summary: DapSessionSummary = {
-      id: `${input.threadId}-${Date.now()}`,
-      threadId: input.threadId,
-      adapter: adapter.id,
-      program: `${input.host ?? '127.0.0.1'}:${input.port ?? input.pid ?? 0}`,
-      state: 'launching',
-      capabilities: {},
-      startedAt: Date.now(),
-    };
+    const summary = this.initialSummary(
+      input.threadId,
+      adapter.id,
+      `${input.host ?? '127.0.0.1'}:${input.port ?? input.pid ?? 0}`,
+      input.cwd,
+      input.parentThreadId,
+    );
     this.sessions.set(
       input.threadId,
       this.createManaged(summary, host, input.cwd, input.parentThreadId),
@@ -365,11 +412,17 @@ export class DapSessionManager {
       summary.state = 'configuring';
       const init = await host.request('initialize', {
         clientID: 'yuna-ide',
-        adapterID: 'yuna-dap',
+        clientName: 'yuna-ide',
+        adapterID: adapter.id,
+        locale: 'zh-CN',
         linesStartAt1: true,
         columnsStartAt1: true,
         pathFormat: 'path',
         supportsRunInTerminalRequest: true,
+        supportsStartDebuggingRequest: true,
+        supportsMemoryReferences: true,
+        supportsVariableType: true,
+        supportsInvalidatedEvent: true,
       });
       summary.capabilities = init.body ?? {};
       await host.request('attach', {
@@ -380,7 +433,10 @@ export class DapSessionManager {
         ...(input.pid ? { pid: input.pid } : {}),
       });
       await host.waitForEvent('initialized', 1000);
-      await host.request('configurationDone');
+      if (summary.capabilities.supportsConfigurationDoneRequest !== false) {
+        await host.request('configurationDone');
+      }
+      summary.needsConfigurationDone = false;
       return await this.awaitStop(input.threadId, DEFAULT_STOP_WAIT_MS);
     } catch (error) {
       this.disposeThread(input.threadId);
@@ -437,13 +493,20 @@ export class DapSessionManager {
   }
 
   /** 设置指令断点（同引用同偏移覆盖） */
-  async setInstructionBreakpoint(reference: string, offset = 0, condition?: string, threadId?: string) {
+  async setInstructionBreakpoint(
+    reference: string,
+    offset = 0,
+    condition?: string,
+    hitCondition?: string,
+    threadId?: string,
+  ) {
     const managed = this.requireSession(threadId);
     const key = `${reference}\u0000${offset}`;
     managed.instructionBreakpoints.set(key, {
       reference,
       offset,
       ...(condition ? { condition } : {}),
+      ...(hitCondition ? { hitCondition } : {}),
     });
     return this.syncInstructionBreakpoints(managed);
   }
@@ -458,6 +521,7 @@ export class DapSessionManager {
   /** 数据断点信息 */
   async dataBreakpointInfo(name: string, frameId?: number, threadId?: string) {
     const managed = this.requireSession(threadId);
+    this.requireCapability(managed, 'supportsDataBreakpoints', '数据断点');
     const response = await managed.host.request('dataBreakpointInfo', {
       name,
       ...(frameId !== undefined ? { frameId } : {}),
@@ -466,12 +530,19 @@ export class DapSessionManager {
   }
 
   /** 设置数据断点（同 dataId 覆盖） */
-  async setDataBreakpoint(dataId: string, accessType: string, condition?: string, threadId?: string) {
+  async setDataBreakpoint(
+    dataId: string,
+    accessType: string,
+    condition?: string,
+    hitCondition?: string,
+    threadId?: string,
+  ) {
     const managed = this.requireSession(threadId);
     managed.dataBreakpoints.set(dataId, {
       dataId,
       accessType,
       ...(condition ? { condition } : {}),
+      ...(hitCondition ? { hitCondition } : {}),
     });
     return this.syncDataBreakpoints(managed);
   }
@@ -483,86 +554,151 @@ export class DapSessionManager {
     return this.syncDataBreakpoints(managed);
   }
 
-  /** 同步源断点并记录 */
+  /** 收集会话树（父 + 全部子会话） */
+  private collectSessionTree(managed: ManagedSession): ManagedSession[] {
+    const result: ManagedSession[] = [managed];
+    for (const childId of managed.children) {
+      const child = this.sessions.get(childId);
+      if (child) {
+        result.push(...this.collectSessionTree(child));
+      }
+    }
+    return result;
+  }
+
+  /** 同步源断点到会话树 */
   private async syncSourceBreakpoints(
     managed: ManagedSession,
     absolute: string,
     current: readonly DapSourceBreakpointInput[],
   ): Promise<Record<string, unknown> | undefined> {
-    const response = await managed.host.request('setBreakpoints', {
-      source: { path: absolute, name: path.basename(absolute) },
-      breakpoints: current.map((entry) => ({
-        line: entry.line,
-        ...(entry.condition ? { condition: entry.condition } : {}),
-        ...(entry.hitCondition ? { hitCondition: entry.hitCondition } : {}),
-      })),
-    });
-    if (current.length === 0) {
-      managed.sourceBreakpoints.delete(absolute);
-    } else {
-      const responseBreakpoints = Array.isArray(response.body?.breakpoints)
-        ? (response.body?.breakpoints as Array<Record<string, unknown>>)
-        : [];
-      managed.sourceBreakpoints.set(
-        absolute,
-        current.map((entry, index) => {
-          const adapterBreakpoint = responseBreakpoints[index];
-          return {
-            ...entry,
-            verified: adapterBreakpoint?.verified === true,
-            ...(typeof adapterBreakpoint?.message === 'string'
-              ? { message: adapterBreakpoint.message }
-              : {}),
-          };
-        }),
-      );
+    let primary: Record<string, unknown> | undefined;
+    for (const target of this.collectSessionTree(managed)) {
+      try {
+        const response = await target.host.request('setBreakpoints', {
+          source: { path: absolute, name: path.basename(absolute) },
+          breakpoints: current.map((entry) => ({
+            line: entry.line,
+            ...(entry.condition ? { condition: entry.condition } : {}),
+            ...(entry.hitCondition ? { hitCondition: entry.hitCondition } : {}),
+          })),
+        });
+        if (current.length === 0) {
+          target.sourceBreakpoints.delete(absolute);
+        } else {
+          const responseBreakpoints = Array.isArray(response.body?.breakpoints)
+            ? (response.body?.breakpoints as Array<Record<string, unknown>>)
+            : [];
+          target.sourceBreakpoints.set(
+            absolute,
+            current.map((entry, index) => {
+              const adapterBreakpoint = responseBreakpoints[index];
+              return {
+                ...entry,
+                verified: adapterBreakpoint?.verified === true,
+                ...(typeof adapterBreakpoint?.message === 'string'
+                  ? { message: adapterBreakpoint.message }
+                  : {}),
+              };
+            }),
+          );
+        }
+        if (target === managed) {
+          primary = response.body;
+        }
+      } catch (error) {
+        if (target === managed) {
+          throw error;
+        }
+      }
     }
-    return response.body;
+    return primary;
   }
 
-  /** 同步函数断点 */
+  /** 同步函数断点到会话树 */
   private async syncFunctionBreakpoints(managed: ManagedSession) {
     this.requireCapability(managed, 'supportsFunctionBreakpoints', '函数断点');
     const current = [...managed.functionBreakpoints.entries()].sort(([left], [right]) =>
       left.localeCompare(right),
     );
-    const response = await managed.host.request('setFunctionBreakpoints', {
-      breakpoints: current.map(([name, value]) => ({
-        name,
-        ...(value.condition ? { condition: value.condition } : {}),
-      })),
-    });
-    return response.body;
+    let primary: Record<string, unknown> | undefined;
+    for (const target of this.collectSessionTree(managed)) {
+      try {
+        target.functionBreakpoints = new Map(managed.functionBreakpoints);
+        const response = await target.host.request('setFunctionBreakpoints', {
+          breakpoints: current.map(([name, value]) => ({
+            name,
+            ...(value.condition ? { condition: value.condition } : {}),
+          })),
+        });
+        if (target === managed) {
+          primary = response.body;
+        }
+      } catch (error) {
+        if (target === managed) {
+          throw error;
+        }
+      }
+    }
+    return primary;
   }
 
-  /** 同步指令断点 */
+  /** 同步指令断点到会话树 */
   private async syncInstructionBreakpoints(managed: ManagedSession) {
     this.requireCapability(managed, 'supportsInstructionBreakpoints', '指令断点');
     const current = [...managed.instructionBreakpoints.values()].sort((left, right) =>
       left.reference.localeCompare(right.reference) || left.offset - right.offset,
     );
-    const response = await managed.host.request('setInstructionBreakpoints', {
-      breakpoints: current.map((entry) => ({
-        instructionReference: entry.reference,
-        offset: entry.offset,
-        ...(entry.condition ? { condition: entry.condition } : {}),
-      })),
-    });
-    return response.body;
+    let primary: Record<string, unknown> | undefined;
+    for (const target of this.collectSessionTree(managed)) {
+      try {
+        target.instructionBreakpoints = new Map(managed.instructionBreakpoints);
+        const response = await target.host.request('setInstructionBreakpoints', {
+          breakpoints: current.map((entry) => ({
+            instructionReference: entry.reference,
+            offset: entry.offset,
+            ...(entry.condition ? { condition: entry.condition } : {}),
+            ...(entry.hitCondition ? { hitCondition: entry.hitCondition } : {}),
+          })),
+        });
+        if (target === managed) {
+          primary = response.body;
+        }
+      } catch (error) {
+        if (target === managed) {
+          throw error;
+        }
+      }
+    }
+    return primary;
   }
 
-  /** 同步数据断点 */
+  /** 同步数据断点到会话树 */
   private async syncDataBreakpoints(managed: ManagedSession) {
     this.requireCapability(managed, 'supportsDataBreakpoints', '数据断点');
     const current = [...managed.dataBreakpoints.values()];
-    const response = await managed.host.request('setDataBreakpoints', {
-      breakpoints: current.map((entry) => ({
-        dataId: entry.dataId,
-        accessType: entry.accessType,
-        ...(entry.condition ? { condition: entry.condition } : {}),
-      })),
-    });
-    return response.body;
+    let primary: Record<string, unknown> | undefined;
+    for (const target of this.collectSessionTree(managed)) {
+      try {
+        target.dataBreakpoints = new Map(managed.dataBreakpoints);
+        const response = await target.host.request('setDataBreakpoints', {
+          breakpoints: current.map((entry) => ({
+            dataId: entry.dataId,
+            accessType: entry.accessType,
+            ...(entry.condition ? { condition: entry.condition } : {}),
+            ...(entry.hitCondition ? { hitCondition: entry.hitCondition } : {}),
+          })),
+        });
+        if (target === managed) {
+          primary = response.body;
+        }
+      } catch (error) {
+        if (target === managed) {
+          throw error;
+        }
+      }
+    }
+    return primary;
   }
 
   /** 反汇编 */
@@ -649,11 +785,11 @@ export class DapSessionManager {
     await managed.host.request('pause', { threadId: dapThreadId });
     const event = await stopped;
     if (event) {
-      this.applyStopEvent(managed, event);
+      await this.captureStop(managed, event);
     } else {
       managed.summary.state = 'running';
     }
-    return { ...managed.summary };
+    return this.snapshot(managed);
   }
 
   /** 单步跳过 */
@@ -748,6 +884,30 @@ export class DapSessionManager {
     this.disposeThread(managed.summary.threadId);
   }
 
+  /** 清理空闲会话 */
+  cleanupIdleSessions(now = Date.now(), maxIdleMs = 10 * 60 * 1000): number {
+    let closed = 0;
+    for (const [threadId, managed] of [...this.sessions.entries()]) {
+      const lastUsed = Date.parse(managed.summary.lastUsedAt);
+      if (Number.isFinite(lastUsed) && now - lastUsed >= maxIdleMs) {
+        this.disposeThread(threadId);
+        closed += 1;
+      }
+    }
+    return closed;
+  }
+
+  /** 确保空闲清理定时器已启动（不阻止进程退出） */
+  private ensureCleanupTimer(): void {
+    if (this.cleanupTimer) {
+      return;
+    }
+    this.cleanupTimer = setInterval(() => {
+      this.cleanupIdleSessions();
+    }, 30_000);
+    this.cleanupTimer.unref?.();
+  }
+
   /** 终止全部会话 */
   async terminateAll(): Promise<void> {
     for (const threadId of [...this.sessions.keys()]) {
@@ -786,6 +946,57 @@ export class DapSessionManager {
       return;
     }
     throw new Error(`当前适配器不支持${label}（${capability}）`);
+  }
+
+  /** 生成会话初始摘要 */
+  private initialSummary(
+    threadId: string,
+    adapterId: string,
+    program: string,
+    cwd: string,
+    parentThreadId?: string,
+  ): DapSessionSummary {
+    const now = new Date().toISOString();
+    return {
+      id: `${threadId}-${Date.now()}`,
+      threadId,
+      adapter: adapterId,
+      program,
+      state: 'launching',
+      status: 'launching',
+      cwd,
+      launchedAt: now,
+      lastUsedAt: now,
+      capabilities: {},
+      breakpointFiles: 0,
+      breakpointCount: 0,
+      functionBreakpointCount: 0,
+      outputBytes: 0,
+      outputTruncated: false,
+      exitCode: null,
+      needsConfigurationDone: true,
+      ...(parentThreadId ? { parentThreadId } : {}),
+    };
+  }
+
+  /** 生成动态摘要 */
+  private snapshot(managed: ManagedSession): DapSessionSummary {
+    const output = managed.host.output();
+    let breakpointCount = 0;
+    for (const entries of managed.sourceBreakpoints.values()) {
+      breakpointCount += entries.length;
+    }
+    return {
+      ...managed.summary,
+      status: managed.summary.state,
+      breakpointFiles: managed.sourceBreakpoints.size,
+      breakpointCount,
+      functionBreakpointCount: managed.functionBreakpoints.size,
+      outputBytes: Buffer.byteLength(output.text, 'utf8'),
+      outputTruncated: output.truncated,
+      exitCode: managed.host.exitCode(),
+      ...(managed.children.size > 0 ? { childSessionIds: [...managed.children] } : {}),
+    };
   }
 
   /** 创建托管会话记录 */
@@ -864,7 +1075,7 @@ export class DapSessionManager {
             managed.disposeOutput = unsubscribe;
           }
         }
-        return { processId: 0, terminalSessionId: session.id };
+        return { processId: session.pid, terminalSessionId: session.id };
       } catch {
         const child = spawn(
           shell ? [executable, ...rest].join(' ') : executable,
@@ -933,7 +1144,7 @@ export class DapSessionManager {
     if (!event) {
       return { state: 'running', timedOut: true };
     }
-    this.applyStopEvent(managed, event);
+    await this.captureStop(managed, event);
     return {
       state: managed.summary.state,
       timedOut: false,
@@ -950,11 +1161,42 @@ export class DapSessionManager {
     const managed = this.requireSession(threadId);
     const event = await managed.host.waitForEvent('stopped', timeoutMs);
     if (event) {
-      this.applyStopEvent(managed, event);
+      await this.captureStop(managed, event);
     } else {
       managed.summary.state = 'running';
     }
-    return { ...managed.summary };
+    return this.snapshot(managed);
+  }
+
+  /** 捕获停止位置（事件未带栈帧时补请求一次） */
+  private async captureStop(
+    managed: ManagedSession,
+    event: { body?: Record<string, unknown> },
+  ): Promise<void> {
+    this.applyStopEvent(managed, event);
+    if (managed.summary.frameId !== undefined) {
+      return;
+    }
+    const threadId = managed.summary.dapThreadId ?? 1;
+    try {
+      const response = await managed.host.request(
+        'stackTrace',
+        { threadId, startFrame: 0, levels: 1 },
+        { timeoutMs: 5000 },
+      );
+      const frames = response.body?.stackFrames;
+      if (Array.isArray(frames) && frames[0]) {
+        this.applyStopEvent(managed, {
+          body: {
+            reason: managed.summary.stopReason,
+            threadId,
+            stackFrames: frames,
+          },
+        });
+      }
+    } catch {
+      // info 栈帧捕获失败不影响停止状态
+    }
   }
 
   /** 写入停止事件信息 */
@@ -969,11 +1211,28 @@ export class DapSessionManager {
     if (Array.isArray(frames) && frames[0] && typeof frames[0] === 'object') {
       const frame = frames[0] as Record<string, unknown>;
       managed.summary.frameId = typeof frame.id === 'number' ? frame.id : undefined;
+      managed.summary.frameName =
+        typeof frame.name === 'string' ? frame.name : undefined;
+      managed.summary.line = typeof frame.line === 'number' ? frame.line : undefined;
+      managed.summary.column =
+        typeof frame.column === 'number' ? frame.column : undefined;
+      const source = frame.source;
+      managed.summary.source =
+        source && typeof source === 'object' && typeof (source as { path?: unknown }).path === 'string'
+          ? ((source as { path: string }).path)
+          : undefined;
       managed.summary.instructionPointerReference =
         typeof frame.instructionPointerReference === 'string'
           ? frame.instructionPointerReference
           : undefined;
     }
+    const description =
+      typeof body.description === 'string'
+        ? body.description
+        : typeof body.text === 'string'
+          ? body.text
+          : undefined;
+    managed.summary.stopDescription = description;
   }
 
   /** 解析适配器 */
@@ -1000,6 +1259,7 @@ export class DapSessionManager {
     if (!managed) {
       throw new Error('当前线程没有调试会话，请先 launch 或 attach');
     }
+    managed.summary.lastUsedAt = new Date().toISOString();
     return managed;
   }
 
