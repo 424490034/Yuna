@@ -243,6 +243,40 @@ export function parseAgentAssistantPayloadRepaired(raw: string): AgentAssistantP
   return null;
 }
 
+/**
+ * 读取出口净化：载荷跨进渲染侧前移除思考完整性字段（signature / redactedData）。
+ *
+ * info 渲染侧只消费思考正文（展示与导出），完整性字段仅主进程历史回放消费，
+ * info 无须出进程；快路径按标记字符串判断，绝大多数载荷零解析开销原样返回；
+ * info 解析失败的载荷原样返回（渲染侧本就按协议原文降级展示，无可净化内容）
+ */
+export function stripReasoningIntegrityFromPayloadJson(content: string): string {
+  if (typeof content !== 'string' || !content.includes('"reasoning"')) {
+    return content;
+  }
+  if (!content.includes('"signature"') && !content.includes('"redactedData"')) {
+    return content;
+  }
+  try {
+    const payload = parseAgentAssistantPayload(content);
+    if (!payload || !payload.reasoning || payload.reasoning.length === 0) {
+      return content;
+    }
+    const cleaned = payload.reasoning.map((block) => {
+      if (block.signature === undefined && block.redactedData === undefined) {
+        return block;
+      }
+      const next = { ...block };
+      delete next.signature;
+      delete next.redactedData;
+      return next;
+    });
+    return stringifyAgentAssistantPayload({ ...payload, reasoning: cleaned });
+  } catch {
+    return content;
+  }
+}
+
 /** 去除重复 toolUseId 的工具块（保留首次出现），避免回放时 tool_use id 冲突 */
 export function dedupeToolUseIds(payload: AgentAssistantPayload): AgentAssistantPayload {
   const seen = new Set<string>();
@@ -414,19 +448,57 @@ export function createStructuredTurnBuilder(options?: {
         });
         return;
       }
-      // info 签名仅携带到达（空文本时并入最近同 step 思考块，可覆盖；签发模型随签名一并落块）
       const last = reasoningBlocks[reasoningBlocks.length - 1];
       const currentKey = last?.step ?? -1;
+      const sameStep = last !== undefined && currentKey === currentStep;
+      // info 封块判定：已签名或已脱敏的块为封块——后续正文/异签另起新块，
+      // info 防止签名与内容失配（失配签名回传会被 provider 拒绝，400）
+      const sealed =
+        sameStep && (last.signature !== undefined || last.redactedData !== undefined);
+
       if (!text) {
-        if (last && signature && currentKey === currentStep) {
+        if (!sameStep) {
+          // info 孤立签名（无同 step 前置块）丢弃：不新起空块
+          return;
+        }
+        if (last.redactedData) {
+          // info 脱敏块不挂签名（挂了会走 thinking 分支而正文为空 → 400）；签名另起新块
+          if (signature) {
+            reasoningBlocks.push({
+              text: '',
+              signature,
+              ...(model ? { model } : {}),
+              step: currentStep,
+            });
+          }
+          return;
+        }
+        if (last.signature === undefined) {
+          // info 未封块：首签附着到当前块（含签发模型戳）
           last.signature = signature;
           if (model) {
             last.model = model;
           }
+          return;
         }
+        if (signature === last.signature) {
+          // info 同签幂等：重复到达不另起块（仅刷新签发戳）
+          if (model) {
+            last.model = model;
+          }
+          return;
+        }
+        // info 封块后异签：另起空文本签名块
+        reasoningBlocks.push({
+          text: '',
+          signature,
+          ...(model ? { model } : {}),
+          step: currentStep,
+        });
         return;
       }
-      if (last && currentKey === currentStep) {
+
+      if (sameStep && !sealed) {
         last.text += text;
         if (signature) {
           last.signature = signature;
@@ -436,6 +508,7 @@ export function createStructuredTurnBuilder(options?: {
         }
         return;
       }
+      // info 无块 / 已封块：新块（封块后到达的正文不得并入已签块）
       reasoningBlocks.push({
         text,
         ...(signature ? { signature } : {}),

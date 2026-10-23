@@ -7,6 +7,7 @@ import {
   createStructuredTurnBuilder,
   parseAgentAssistantPayload,
   stringifyAgentAssistantPayload,
+  stripReasoningIntegrityFromPayloadJson,
   REASONING_BLOCK_MAX_CHARS,
   REASONING_SIGNATURE_MAX_CHARS,
   REASONING_TOTAL_MAX_CHARS,
@@ -125,6 +126,127 @@ describe('createStructuredTurnBuilder（思考块落库）', () => {
     const payload = parse(builder.serialize());
     expect(payload.reasoning?.[0]?.signature).toBe('sig_2');
     expect(payload.reasoning?.[0]?.model).toBe('claude-b');
+  });
+});
+
+describe('思考块封块规则（签名/脱敏后另起新块）', () => {
+  it('封块后到达的正文另起新块（防签名与内容失配 400）', () => {
+    const builder = createStructuredTurnBuilder();
+    builder.appendReasoning({ text: '已签思考', signature: 'sig_1' });
+    builder.appendReasoning({ text: '封块后正文' });
+    builder.appendText('正文');
+    const payload = parse(builder.serialize());
+    expect(payload.reasoning).toEqual([
+      { text: '已签思考', signature: 'sig_1', step: 0 },
+      { text: '封块后正文', step: 0 },
+    ]);
+  });
+
+  it('封块后异签另起空文本签名块', () => {
+    const builder = createStructuredTurnBuilder();
+    builder.appendReasoning({ text: '思考A', signature: 'sig_a' });
+    builder.appendReasoning({ text: '', signature: 'sig_b' });
+    builder.appendText('正文');
+    const payload = parse(builder.serialize());
+    expect(payload.reasoning).toEqual([
+      { text: '思考A', signature: 'sig_a', step: 0 },
+      { text: '', signature: 'sig_b', step: 0 },
+    ]);
+  });
+
+  it('同签幂等：重复到达不另起块', () => {
+    const builder = createStructuredTurnBuilder();
+    builder.appendReasoning({ text: '思考', signature: 'sig_x' });
+    builder.appendReasoning({ text: '', signature: 'sig_x' });
+    builder.appendText('正文');
+    const payload = parse(builder.serialize());
+    expect(payload.reasoning).toHaveLength(1);
+    expect(payload.reasoning?.[0]?.signature).toBe('sig_x');
+  });
+
+  it('脱敏块不挂签名：签名另起新块（防空正文 thinking 块 400）', () => {
+    const builder = createStructuredTurnBuilder();
+    builder.appendReasoning({ text: '', redactedData: 'red_blob' });
+    builder.appendReasoning({ text: '', signature: 'sig_1' });
+    builder.appendText('正文');
+    const payload = parse(builder.serialize());
+    expect(payload.reasoning).toEqual([
+      { text: '', redactedData: 'red_blob', step: 0 },
+      { text: '', signature: 'sig_1', step: 0 },
+    ]);
+  });
+
+  it('脱敏块后到达的正文另起新块', () => {
+    const builder = createStructuredTurnBuilder();
+    builder.appendReasoning({ text: '', redactedData: 'red_blob' });
+    builder.appendReasoning({ text: '后续正文' });
+    builder.appendText('正文');
+    const payload = parse(builder.serialize());
+    expect(payload.reasoning).toEqual([
+      { text: '', redactedData: 'red_blob', step: 0 },
+      { text: '后续正文', step: 0 },
+    ]);
+  });
+
+  it('封块规则下的回放：多块同 step 各成独立 reasoning part', () => {
+    const builder = createStructuredTurnBuilder();
+    builder.appendReasoning({ text: '已签思考', signature: 'sig_1' });
+    builder.appendReasoning({ text: '封块后正文' });
+    builder.appendText('正文');
+    const parts = contentOfAll(builder.serialize());
+    const assistantParts = parts[0]!;
+    expect(assistantParts[0]).toEqual({
+      type: 'reasoning',
+      text: '已签思考',
+      providerOptions: { anthropic: { signature: 'sig_1' } },
+    });
+    expect(assistantParts[1]).toEqual({ type: 'reasoning', text: '封块后正文' });
+    expect(assistantParts[2]).toEqual({ type: 'text', text: '正文' });
+  });
+});
+
+describe('stripReasoningIntegrityFromPayloadJson（读取出口净化）', () => {
+  it('含签名与脱敏密文 → 出口剥除完整性字段，正文与结构保留', () => {
+    const builder = createStructuredTurnBuilder();
+    builder.appendReasoning({ text: '签块思考', signature: 'sig_out', model: 'claude-a' });
+    builder.appendReasoning({ text: '', redactedData: 'red_out' });
+    builder.appendText('正文');
+    const raw = builder.serialize();
+    expect(raw).toContain('"signature"');
+    const out = stripReasoningIntegrityFromPayloadJson(raw);
+    expect(out).not.toContain('sig_out');
+    expect(out).not.toContain('red_out');
+    expect(out).not.toContain('"signature"');
+    expect(out).not.toContain('"redactedData"');
+    // info 净化后仍可解析：正文/step/结构完整（渲染侧仅需这些）
+    const payload = parseAgentAssistantPayload(out);
+    expect(payload).not.toBeNull();
+    expect(payload?.reasoning).toEqual([
+      { text: '签块思考', model: 'claude-a', step: 0 },
+      { text: '', step: 0 },
+    ]);
+    expect(payload?.parts).toEqual([{ type: 'text', text: '正文', step: 0 }]);
+  });
+
+  it('无 reasoning 字段的载荷 → 原样返回（零解析）', () => {
+    const raw = stringifyAgentAssistantPayload({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [{ type: 'text', text: '普通消息' }],
+    });
+    expect(stripReasoningIntegrityFromPayloadJson(raw)).toBe(raw);
+  });
+
+  it('reasoning 无完整性字段 → 原样返回', () => {
+    const builder = createStructuredTurnBuilder();
+    builder.appendReasoning({ text: '纯正文思考' });
+    builder.appendText('正文');
+    const raw = builder.serialize();
+    expect(stripReasoningIntegrityFromPayloadJson(raw)).toBe(raw);
+  });
+
+  it('非结构化字符串 → 原样返回', () => {
+    expect(stripReasoningIntegrityFromPayloadJson('普通文本消息')).toBe('普通文本消息');
   });
 });
 
