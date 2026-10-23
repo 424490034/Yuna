@@ -287,6 +287,8 @@ export interface CodeCliToolState {
   current: string | null;
   terminal?: string;
   directory?: string;
+  // info 启动副指令（追加在启动命令后的快捷参数，如 --auto；空串/缺省表示未配置）
+  parameters?: string;
   version?: string;
   latestVersion?: string;
   // info 二进制自报版本（安装/升级后执行 --version 取回；与 version 不一致说明原生二进制被替换）

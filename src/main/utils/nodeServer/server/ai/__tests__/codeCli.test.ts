@@ -340,6 +340,47 @@ describe('getConfigHandler / saveConfigHandler', () => {
     saved = mockBinaryPreferenceStore.edit.mock.calls[1][0].toolStates['claude-code'];
     expect(saved.acpEnabled).toBe(false);
   });
+
+  it('保存配置字段级合并：入参 parameters 持久化/保留/清空（启动副指令跟随工具配置）', async () => {
+    const existing = {
+      'claude-code': {
+        providers: {},
+        current: null,
+        installStatus: 'installed' as const,
+        parameters: '--old',
+      },
+    };
+    mockBinaryPreferenceStore.getToolStates.mockResolvedValue(existing);
+
+    // info 入参带新 parameters → 覆盖 store 现值
+    await saveConfigHandler(
+      makeRequest({
+        'claude-code': { parameters: '--auto' },
+      } as unknown as CodeCliConfigs),
+    );
+    let saved = mockBinaryPreferenceStore.edit.mock.calls[0][0].toolStates['claude-code'];
+    expect(saved.parameters).toBe('--auto');
+    // info 后端维护字段仍保护
+    expect(saved.installStatus).toBe('installed');
+
+    // info 入参不带 parameters → 保留 store 现值
+    await saveConfigHandler(
+      makeRequest({
+        'claude-code': { current: 'p1' },
+      } as unknown as CodeCliConfigs),
+    );
+    saved = mockBinaryPreferenceStore.edit.mock.calls[1][0].toolStates['claude-code'];
+    expect(saved.parameters).toBe('--old');
+
+    // info 入参 parameters 为空串 → 清空（?? 仅回退 null/undefined，空串为显式清空）
+    await saveConfigHandler(
+      makeRequest({
+        'claude-code': { parameters: '' },
+      } as unknown as CodeCliConfigs),
+    );
+    saved = mockBinaryPreferenceStore.edit.mock.calls[2][0].toolStates['claude-code'];
+    expect(saved.parameters).toBe('');
+  });
 });
 
 describe('resolveProviderHandler', () => {

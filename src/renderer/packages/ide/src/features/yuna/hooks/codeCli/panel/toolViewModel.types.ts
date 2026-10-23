@@ -100,6 +100,10 @@ export interface ToolViewModel {
   launchModelOptions: { id: string; name: string }[];
   // info 启动对话框模型选择回调（写入本次启动模型）
   onSelectLaunchModel: (modelId: string) => void;
+  // info 启动副指令草稿（LaunchDialog 受控输入值）
+  launchParametersDraft: string;
+  // info 启动副指令草稿变更回调
+  onChangeLaunchParameters: (value: string) => void;
   // info 连接对账不一致警示数据
   connectionMismatch: { currentModel: string; onDiskModel: string | null } | null;
   // info 连接对账手动刷新
