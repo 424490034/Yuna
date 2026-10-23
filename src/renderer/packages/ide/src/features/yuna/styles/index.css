@@ -23720,6 +23720,11 @@ button.ref-scm-section-head--toggle:hover {
   color: var(--void-fg-2);
 }
 
+/* 卡片内首个字段与卡片标题拉开间距（替代旧版内联 marginTop） */
+.ref-settings-field--card-lead {
+  margin-top: 18px;
+}
+
 .ref-settings-field-hint {
   margin: -2px 0 0;
   font-size: 11px;

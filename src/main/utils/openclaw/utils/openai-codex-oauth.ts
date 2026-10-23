@@ -295,11 +295,22 @@ function startLocalOAuthServer(state: string): Promise<OpenAICodexLocalServer | 
   })();
 }
 
+/** OAuth token 交换 fetch 形状（调用方可注入提供商代理 fetch；缺省走系统代理感知 fetch） */
+type OAuthFetchLike = (
+  input: RequestInfo | URL,
+  init?: RequestInit,
+) => Promise<Response>;
+
 async function exchangeAuthorizationCode(
   code: string,
   verifier: string,
+  fetchImpl: OAuthFetchLike = (input, init) =>
+    proxyAwareFetch(
+      typeof input === 'string' || input instanceof URL ? input : input.url,
+      init,
+    ),
 ): Promise<{ access: string; refresh: string; expires: number; idToken?: string }> {
-  const response = await proxyAwareFetch(TOKEN_URL, {
+  const response = await fetchImpl(TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -343,6 +354,8 @@ export async function loginOpenAICodexOAuth(options: {
   callbackTimeoutMs?: number;
   /** 硬取消探针（返回 true 时立即停止等待） */
   shouldAbort?: () => boolean;
+  /** token 交换 fetch 注入（IDE 登录传提供商代理 fetch；缺省系统代理感知 fetch） */
+  tokenFetch?: OAuthFetchLike;
 }): Promise<OpenAICodexOAuthCredentials> {
   const { verifier, state, url } = await createAuthorizationFlow();
   options.onProgress?.('Opening OpenAI sign-in page…');
@@ -388,7 +401,7 @@ export async function loginOpenAICodexOAuth(options: {
       throw new Error('Missing OpenAI authorization code');
     }
 
-    const token = await exchangeAuthorizationCode(code, verifier);
+    const token = await exchangeAuthorizationCode(code, verifier, options.tokenFetch);
     const accountId = getAccountIdFromAccessToken(token.access);
     if (!accountId) {
       throw new Error('Failed to extract OpenAI accountId from token');

@@ -40,6 +40,13 @@ import { getProviderIconUrl } from '../../utils/providerIcons';
 import { SettingsRoleModelsPanel } from './SettingsRoleModelsPanel';
 import { SettingsCapabilityPanel } from './SettingsCapabilityPanel';
 import type { CapabilitySettings } from '../../../../../../../../shared/ide/capabilitySettings';
+import {
+	isValidProxyUrl,
+	type GlobalProxySettings,
+	type ProviderProxyOverride,
+} from '../../../../../../../../shared/ide/proxySettings';
+import type { StartupWindowPreference } from '../../utils/preferencesSettings';
+import { SettingsPreferencesSection } from './SettingsPreferencesSection';
 
 const SettingsAgentPanel = lazy(() => import('./SettingsAgentPanel').then((m) => ({ default: m.SettingsAgentPanel })));
 const SettingsAgentBehaviorPanel = lazy(() =>
@@ -600,6 +607,10 @@ type Props = {
 	providerIdentity: ProviderIdentitySettings;
 	/** 平台（openclaw）只读提供商的身份预设覆盖层（key=ocp-<账户id>；本地提供商覆盖存 providers 内） */
 	providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
+	/** 全局网络代理设置（通用面板持久化域：proxySettings） */
+	globalProxy: GlobalProxySettings;
+	/** 全局代理设置变更 */
+	onChangeGlobalProxy: (next: GlobalProxySettings) => void;
 	onChangeModelProviders: (providers: UserLlmProvider[]) => void;
 	onChangeModelEntries: (entries: UserModelEntry[]) => void;
 	onChangeProviderIdentity: (next: ProviderIdentitySettings) => void;
@@ -618,6 +629,10 @@ type Props = {
 	capabilitySettings: CapabilitySettings;
 	/** 工具能力设置变更 */
 	onChangeCapabilitySettings: (v: CapabilitySettings) => void;
+	/** 默认启动窗口偏好（偏好设置区块） */
+	startupWindowPreference: StartupWindowPreference;
+	/** 默认启动窗口偏好变更 */
+	onChangeStartupWindowPreference: (next: StartupWindowPreference) => void;
 	/** 打开 Skill Creator：新建对话并发送引导消息 */
 	onOpenSkillCreator?: () => void | Promise<void>;
 	/** 在编辑器中打开工作区内的 SKILL.md（设置里磁盘技能卡片） */
@@ -669,6 +684,8 @@ export function SettingsPage({
 	modelEntries,
 	providerIdentity,
 	providerIdentityOverrides,
+	globalProxy,
+	onChangeGlobalProxy,
 	onChangeModelProviders,
 	onChangeModelEntries,
 	onChangeProviderIdentity,
@@ -682,6 +699,8 @@ export function SettingsPage({
 	onChangeRoleModelSettings,
 	capabilitySettings,
 	onChangeCapabilitySettings,
+	startupWindowPreference,
+	onChangeStartupWindowPreference,
 	botIntegrations,
 	onChangeBotIntegrations,
 	onOpenSkillCreator,
@@ -1097,6 +1116,11 @@ export function SettingsPage({
 		return provider.providerIdentity.preset ?? resolveProviderIdentitySettings(provider.providerIdentity).preset;
 	}, []);
 
+	/** 读取每提供商代理覆盖模式（缺省 inherit 跟随全局） */
+	const providerProxyOverrideMode = useCallback((provider: UserLlmProvider): ProviderProxyOverride['mode'] => {
+		return provider.proxy?.mode ?? 'inherit';
+	}, []);
+
 	const patchProviderIdentityOverride = useCallback(
 		(providerId: string, patch: Partial<ProviderIdentitySettings>) => {
 			// info 平台（openclaw）只读提供商：覆盖写入独立覆盖层（不触碰平台配置），inherit 回退全局即删除
@@ -1118,6 +1142,25 @@ export function SettingsPage({
 			patchProvider(providerId, { providerIdentity: next });
 		},
 		[modelProviders, patchProvider, providerIdentityOverrides, onChangeProviderIdentityOverride]
+	);
+
+	/** 写入每提供商代理覆盖：inherit 时清除覆盖（回退全局），其余整包写入 */
+	const patchProviderProxyOverride = useCallback(
+		(providerId: string, patch: Partial<ProviderProxyOverride>) => {
+			// info 平台（openclaw）只读提供商：本体只读，代理覆盖与身份预设同走 provider 对象写入通道受限，
+			// info 此处仅本地提供商可写（平台提供商代理由全局设置生效，覆盖层暂不开放）
+			if (providerId.startsWith(OPENCLAW_PROVIDER_ID_PREFIX)) {
+				return;
+			}
+			const current = modelProviders.find((provider) => provider.id === providerId)?.proxy ?? {};
+			const next: ProviderProxyOverride = { ...current, ...patch };
+			if (next.mode === 'inherit' || (next.mode === undefined && !next.url)) {
+				patchProvider(providerId, { proxy: undefined });
+				return;
+			}
+			patchProvider(providerId, { proxy: next });
+		},
+		[modelProviders, patchProvider]
 	);
 
 	const removeEntry = useCallback(
@@ -1482,6 +1525,11 @@ export function SettingsPage({
 									/>
 								</div>
 
+								<SettingsPreferencesSection
+									value={startupWindowPreference}
+									onChange={onChangeStartupWindowPreference}
+								/>
+
 								<section className="ref-settings-section">
 									<h2 className="ref-settings-subhead">{t('settings.general.identityTitle')}</h2>
 									<div className="ref-settings-agent-card">
@@ -1763,6 +1811,77 @@ export function SettingsPage({
 									</div>
 								</section>
 
+								<section className="ref-settings-section">
+									<h2 className="ref-settings-subhead">{t('settings.general.proxyTitle')}</h2>
+									<div className="ref-settings-agent-card">
+										<div className="ref-settings-agent-card-title">{t('settings.general.proxyTitle')}</div>
+										<p className="ref-settings-agent-card-desc" style={{ marginTop: 8 }}>
+											{t('settings.general.proxyLead')}
+										</p>
+
+										<div className="ref-settings-field ref-settings-field--toggle" style={{ marginTop: 18 }}>
+											<span>{t('settings.general.proxyEnable')}</span>
+											<button
+												type="button"
+												className={`ref-settings-toggle ${globalProxy.enabled ? 'is-on' : ''}`}
+												role="switch"
+												aria-checked={globalProxy.enabled}
+												onClick={() =>
+													onChangeGlobalProxy({ ...globalProxy, enabled: !globalProxy.enabled })
+												}
+											>
+												<span className="ref-settings-toggle-knob" />
+											</button>
+											<p className="ref-settings-field-hint">
+												{t('settings.general.proxyEnableHint')}
+											</p>
+										</div>
+
+										{globalProxy.enabled ? (
+											<>
+												<div className="ref-settings-field">
+													<span>{t('settings.general.proxyUrl')}</span>
+													<input
+														type="text"
+														value={globalProxy.url}
+														spellCheck={false}
+														placeholder="http://127.0.0.1:7890"
+														aria-label={t('settings.general.proxyUrl')}
+														onChange={(event) =>
+															onChangeGlobalProxy({ ...globalProxy, url: event.target.value })
+														}
+													/>
+													<p className="ref-settings-field-hint">
+														{t('settings.general.proxyUrlHint')}
+													</p>
+													{globalProxy.url.trim() && !isValidProxyUrl(globalProxy.url) ? (
+														<p className="ref-settings-field-hint ref-settings-field-hint--error">
+															{t('settings.general.proxyUrlInvalid')}
+														</p>
+													) : null}
+												</div>
+
+												<div className="ref-settings-field">
+													<span>{t('settings.general.proxyNoProxy')}</span>
+													<input
+														type="text"
+														value={globalProxy.noProxy}
+														spellCheck={false}
+														placeholder="localhost, 192.168.0.0/16"
+														aria-label={t('settings.general.proxyNoProxy')}
+														onChange={(event) =>
+															onChangeGlobalProxy({ ...globalProxy, noProxy: event.target.value })
+														}
+													/>
+													<p className="ref-settings-field-hint">
+														{t('settings.general.proxyNoProxyHint')}
+													</p>
+												</div>
+											</>
+										) : null}
+									</div>
+								</section>
+
 								<SettingsCapabilityPanel
 									value={capabilitySettings}
 									onChange={onChangeCapabilitySettings}
@@ -1900,8 +2019,9 @@ export function SettingsPage({
 										const providerExpanded = expandedProviderIds[prov.id] === true;
 										const isPlatformManaged = prov.id.startsWith(OPENCLAW_PROVIDER_ID_PREFIX);
 										const providerBodyId = `settings-provider-body-${prov.id.replace(/[^A-Za-z0-9_-]/g, '-')}`;
-										const identityPreset = providerIdentityOverridePreset(prov);
-										const providerIdentityResolved =
+									const identityPreset = providerIdentityOverridePreset(prov);
+									const proxyMode = providerProxyOverrideMode(prov);
+									const providerIdentityResolved =
 											identityPreset === 'inherit'
 												? resolveProviderIdentityWithOverride(providerIdentity, prov.providerIdentity)
 												: resolveProviderIdentitySettings(prov.providerIdentity);
@@ -2024,16 +2144,46 @@ export function SettingsPage({
 																	/>
 																</label>
 															) : null}
-															{prov.paradigm === 'openai-compatible' ? (
+															<label className="ref-settings-field ref-settings-field--compact">
+																<span>{t('settings.providerProxy')}</span>
+																<p className="ref-settings-proxy-hint ref-settings-field-footnote">
+																	{proxyMode === 'inherit'
+																		? t('settings.providerProxyInheritHint')
+																		: t('settings.providerProxyOverrideHint')}
+																</p>
+																<VoidSelect
+																	ariaLabel={t('settings.providerProxy')}
+																	value={proxyMode ?? 'inherit'}
+																	onChange={(next) =>
+																		patchProviderProxyOverride(prov.id, {
+																			mode: next as ProviderProxyOverride['mode'],
+																		})
+																	}
+																	options={[
+																		{ value: 'inherit', label: t('settings.providerProxyInherit') },
+																		{ value: 'none', label: t('settings.providerProxyNone') },
+																		{ value: 'custom', label: t('settings.providerProxyCustom') },
+																	]}
+																	disabled={isPlatformManaged}
+																/>
+															</label>
+															{proxyMode === 'custom' ? (
 																<label className="ref-settings-field ref-settings-field--compact">
-																	<span>{t('settings.proxy')}</span>
-																	<p className="ref-settings-proxy-hint ref-settings-field-footnote">{t('settings.proxyHint')}</p>
+																	<span>{t('settings.providerProxyCustomUrl')}</span>
 																	<input
-																		value={prov.proxyUrl ?? ''}
-																		onChange={(e) => patchProvider(prov.id, { proxyUrl: e.target.value })}
+																		value={prov.proxy?.url ?? ''}
+																		onChange={(e) =>
+																			patchProviderProxyOverride(prov.id, { url: e.target.value })
+																		}
 																		autoComplete="off"
+																		spellCheck={false}
 																		placeholder="http://127.0.0.1:7890"
 																	/>
+																	{prov.proxy?.url?.trim() && !isValidProxyUrl(prov.proxy.url) ? (
+																		<p className="ref-settings-proxy-hint ref-settings-field-footnote">
+																			{t('settings.general.proxyUrlInvalid')}
+																		</p>
+																	) : null}
 																</label>
 															) : null}
 															<label className="ref-settings-field ref-settings-field--compact">

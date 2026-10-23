@@ -1865,6 +1865,13 @@ export const messagesEn: Record<string, string> = {
   'settings.general.lead2': ', open ',
   'settings.general.leadBold2': 'Models',
   'settings.general.lead3': ' in the sidebar.',
+  'settings.general.preferencesTitle': 'Preferences',
+  'settings.general.preferencesLead': 'App-level behavior preferences. Changes apply immediately and save automatically.',
+  'settings.general.startupWindow': 'Default startup window',
+  'settings.general.startupWindowHint': 'Choose which window opens on next launch.',
+  'settings.general.startupWindowSystem': 'System default (follow last session)',
+  'settings.general.startupWindowAgent': 'Agent window',
+  'settings.general.startupWindowEditor': 'Editor window',
   'settings.general.identityTitle': 'Provider Identity',
   'settings.general.externalCalls': 'External Calls',
   'settings.general.externalCallsDesc':

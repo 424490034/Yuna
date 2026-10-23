@@ -92,10 +92,16 @@ type AnyEmbeddingModel = EmbeddingModelV2<string> | EmbeddingModelV3;
 // info 末参 fetch 用 customFetch（Electron net.fetch）：SDK 双协议与 OAuth 流量统一走 Chromium 网络栈继承系统代理，
 // info 修复系统代理环境下 OpenAI 系协议可用而 Claude/Gemini 直连失败的割裂
 // info proxyUrl 存在（专项 F）→ base fetch 切换为 per-provider 代理 fetch（惰性解析 + 缓存，失败回退 customFetch）
-function createSdkRetryFetch(label: string, proxyUrl?: string): typeof fetch {
+function createSdkRetryFetch(
+  label: string,
+  proxyUrl?: string,
+  proxyNoProxy?: string[],
+): typeof fetch {
   // info per-provider 代理 fetch 惰性解析（Promise 复用，重复请求零重建开销）
   const hasProxy = Boolean(proxyUrl?.trim());
-  const proxyFetchPromise = hasProxy ? resolveProxyFetch(proxyUrl) : null;
+  const proxyFetchPromise = hasProxy
+    ? resolveProxyFetch(proxyUrl, proxyNoProxy)
+    : null;
   return (async (
     url: string | URL | globalThis.Request,
     init?: RequestInit,
@@ -181,9 +187,17 @@ export function createLanguageModel(
           : {
               fetch: oauthToken
                 ? createClaudeOAuthFetch(
-                    createSdkRetryFetch('AnthropicSDK-OAuth', config.proxyUrl),
+                    createSdkRetryFetch(
+                      'AnthropicSDK-OAuth',
+                      config.proxyUrl,
+                      config.proxyNoProxy,
+                    ),
                   )
-                : createSdkRetryFetch('AnthropicSDK', config.proxyUrl),
+                : createSdkRetryFetch(
+                    'AnthropicSDK',
+                    config.proxyUrl,
+                    config.proxyNoProxy,
+                  ),
             }),
       });
       // info 套思考回放护栏（签名卫生与 400 自恢复仅 Anthropic 路径需要）
@@ -204,9 +218,17 @@ export function createLanguageModel(
               modelId,
               projectId: antigravityOauth.projectId ?? '',
               accessToken: antigravityOauth.accessToken,
-              baseFetch: createSdkRetryFetch('GeminiSDK-OAuth', config.proxyUrl),
+              baseFetch: createSdkRetryFetch(
+                'GeminiSDK-OAuth',
+                config.proxyUrl,
+                config.proxyNoProxy,
+              ),
             })
-          : createSdkRetryFetch('GeminiSDK', config.proxyUrl),
+          : createSdkRetryFetch(
+              'GeminiSDK',
+              config.proxyUrl,
+              config.proxyNoProxy,
+            ),
       });
       return google(modelId) as unknown as LanguageModelV3;
     }
@@ -226,6 +248,7 @@ export function createLanguageModel(
         provider: vendorId || 'openai',
         traceContext,
         proxyUrl: config.proxyUrl,
+        proxyNoProxy: config.proxyNoProxy,
       });
     }
 
@@ -256,6 +279,7 @@ export function createLanguageModel(
           capabilities: config.capabilities,
           traceContext,
           proxyUrl: config.proxyUrl,
+          proxyNoProxy: config.proxyNoProxy,
           streamIncludeUsage: config.streamIncludeUsage,
         }),
       );
@@ -304,7 +328,11 @@ export function createEmbeddingModel(
         headers,
         // info 建连重试 + 响应头超时兜底（采用主链路 fetchWithTransportRetry 防护，此前仅 SDK 默认行为）
         // info proxyUrl 存在时走 per-provider 代理（专项 F）
-        fetch: createSdkRetryFetch('EmbeddingSDK', config.proxyUrl),
+        fetch: createSdkRetryFetch(
+          'EmbeddingSDK',
+          config.proxyUrl,
+          config.proxyNoProxy,
+        ),
       });
       return openai.embedding(modelId) as unknown as EmbeddingModelV2<string>;
     }
@@ -323,6 +351,8 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
   private readonly headers?: Record<string, string>;
   // info Provider 级 HTTP(S) 代理（专项 F）：存在时请求走专用代理 fetch
   private readonly proxyUrl?: string;
+  // info 代理绕过规则（proxyUrl 存在时生效：命中规则的目标直连不走代理）
+  private readonly proxyNoProxy?: string[];
 
   constructor(
     modelId: string,
@@ -332,6 +362,7 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
       apiKey?: string;
       headers?: Record<string, string>;
       proxyUrl?: string;
+      proxyNoProxy?: string[];
     },
   ) {
     this.modelId = modelId;
@@ -340,6 +371,7 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
     this.apiKey = config.apiKey;
     this.headers = config.headers;
     this.proxyUrl = config.proxyUrl;
+    this.proxyNoProxy = config.proxyNoProxy;
   }
 
   async doRerank(
@@ -355,7 +387,7 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
     // info 传输重试包装（采用主链路防护）：网络异常/429/5xx 指数退避；abort 时立即中断；
     // info fetch 走 customFetch（Electron net.fetch）继承系统代理；proxyUrl 存在时切换 per-provider 代理 fetch
     const proxyFetchPromise = this.proxyUrl?.trim()
-      ? resolveProxyFetch(this.proxyUrl)
+      ? resolveProxyFetch(this.proxyUrl, this.proxyNoProxy)
       : null;
     const response = await withLlmTransportRetry(
       async () => {
@@ -437,5 +469,6 @@ export function createRerankModel(
     apiKey,
     headers,
     proxyUrl: config.proxyUrl,
+    proxyNoProxy: config.proxyNoProxy,
   });
 }

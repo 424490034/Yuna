@@ -22,11 +22,13 @@ import type { McpServerConfig, McpServerStatus } from '../../types/mcpTypes';
 import {
 	clampSidebarLayout,
 	readSidebarLayout,
+	readStoredShellLayoutModeFromKey,
 	syncDesktopShellLayoutMode,
 	syncDesktopSidebarLayout,
 	writeStoredShellLayoutMode,
 	type ShellLayoutMode,
 } from './shellLayoutStorage';
+import { normalizeStartupWindowPreference } from '../../utils/preferencesSettings';
 
 type SettingsGetPayload = LoadedSettingsSnapshot & {
 	language?: string;
@@ -47,6 +49,9 @@ type SettingsGetPayload = LoadedSettingsSnapshot & {
 		codeFontSize?: unknown;
 		layoutMode?: string;
 		bootAnimation?: { disabled?: unknown; animId?: unknown; mode?: unknown };
+	};
+	preferences?: {
+		startupWindow?: unknown;
 	};
 };
 
@@ -163,9 +168,13 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 		syncDesktopSidebarLayout(shell, clampSidebarLayout(s0.left, s0.right));
 	}
 	if (!layoutPinnedBySurface) {
-		setLayoutMode('agent');
-		writeStoredShellLayoutMode('agent', shellLayoutStorageKey);
-		syncDesktopShellLayoutMode(shell, 'agent');
+		// info 默认启动窗口偏好：agent/editor 固定启动布局；system 跟随上次关闭（读本地布局记录，无记录回落 agent）
+		const startupPref = normalizeStartupWindowPreference(st.preferences?.startupWindow);
+		const nextMode: ShellLayoutMode =
+			startupPref === 'system' ? readStoredShellLayoutModeFromKey(shellLayoutStorageKey) : startupPref;
+		setLayoutMode(nextMode);
+		writeStoredShellLayoutMode(nextMode, shellLayoutStorageKey);
+		syncDesktopShellLayoutMode(shell, nextMode);
 	}
 	applyLoadedSettings(st);
 	const cmRaw = st.ui?.colorMode;

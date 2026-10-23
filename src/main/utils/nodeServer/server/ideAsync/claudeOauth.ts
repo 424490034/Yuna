@@ -244,17 +244,20 @@ export function startClaudeLocalServer(
 }
 
 /** 授权码换 token */
-export async function exchangeClaudeCode(input: {
-  code: string;
-  verifier: string;
-  state: string;
-}): Promise<{
+export async function exchangeClaudeCode(
+  input: {
+    code: string;
+    verifier: string;
+    state: string;
+  },
+  fetchImpl: typeof globalThis.fetch = globalThis.fetch,
+): Promise<{
   accessToken: string;
   refreshToken: string;
   expiresAtMs: number;
   scopes?: string[];
 }> {
-  const response = await fetch(TOKEN_URL, {
+  const response = await fetchImpl(TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -287,9 +290,10 @@ export async function exchangeClaudeCode(input: {
 /** 拉取用户 email（失败不阻断主流程） */
 export async function fetchClaudeEmail(
   accessToken: string,
+  fetchImpl: typeof globalThis.fetch = globalThis.fetch,
 ): Promise<string | undefined> {
   try {
-    const response = await fetch(PROFILE_URL, {
+    const response = await fetchImpl(PROFILE_URL, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (!response.ok) {

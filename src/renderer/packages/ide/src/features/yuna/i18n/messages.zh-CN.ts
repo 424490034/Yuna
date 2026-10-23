@@ -1832,6 +1832,13 @@ export const messagesZhCN: Record<string, string> = {
   'settings.general.lead2': ' 请在左侧选择 ',
   'settings.general.leadBold2': '模型',
   'settings.general.lead3': ' 配置。',
+  'settings.general.preferencesTitle': '偏好设置',
+  'settings.general.preferencesLead': '应用级行为偏好，更改即时生效并自动保存。',
+  'settings.general.startupWindow': '默认启动窗口',
+  'settings.general.startupWindowHint': '选择下次启动时打开的窗口。',
+  'settings.general.startupWindowSystem': '系统默认（跟随上次关闭）',
+  'settings.general.startupWindowAgent': 'Agent 窗口',
+  'settings.general.startupWindowEditor': 'Editor 窗口',
   'settings.general.identityTitle': '模型提供商标识',
   'settings.general.externalCalls': '外部调用',
   'settings.general.externalCallsDesc':

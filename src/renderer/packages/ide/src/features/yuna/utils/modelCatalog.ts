@@ -1,5 +1,6 @@
 import type { ModelRequestParadigm } from '../types/llmProvider';
 import type { ProviderIdentitySettings } from '../utils/providerIdentitySettings';
+import type { ProviderProxyOverride } from '../../../../../../../shared/ide/proxySettings';
 
 export type OAuthProviderKind = 'codex' | 'claude' | 'antigravity';
 
@@ -12,7 +13,6 @@ export type UserLlmProvider = {
 	paradigm: ModelRequestParadigm;
 	apiKey?: string;
 	baseURL?: string;
-	proxyUrl?: string;
 	/** 存量迁移标记：已迁移到的平台（OpenClaw）账户 id（主进程迁移写入，只读展示） */
 	migratedToAccountId?: string;
 	/**
@@ -20,6 +20,11 @@ export type UserLlmProvider = {
 	 * `undefined` (or `{ preset: 'inherit' }`) means: follow the global setting.
 	 */
 	providerIdentity?: ProviderIdentitySettings;
+	/**
+	 * Per-provider override of the global network proxy.
+	 * `undefined` (or `{ mode: 'inherit' }`) means: follow the global proxy setting.
+	 */
+	proxy?: ProviderProxyOverride;
 	/**
 	 * Optional ChatGPT-login OAuth credentials. Populated by the in-app
 	 * "Codex login" flow. When present, `apiKey` is the access token issued

@@ -58,6 +58,8 @@ export interface NativeLanguageModelConfig {
   traceContext?: NativeModelTraceContext;
   // info Provider 级 HTTP(S) 代理（专项 F）：存在时请求走专用代理 session，空走默认 fetch 链
   proxyUrl?: string;
+  // info 代理绕过规则（proxyUrl 存在时生效：命中规则的目标直连不走代理）
+  proxyNoProxy?: string[];
   // info 流式请求是否携带 stream_options.include_usage（缺省 true，行为不变）
   streamIncludeUsage?: boolean;
 }
@@ -427,11 +429,14 @@ function describeRequestBodyForLog(body: Record<string, unknown>): string {
 export function resolveFetchFn(
   traceContext: NativeModelTraceContext | undefined,
   proxyUrl?: string,
+  proxyNoProxy?: string[],
 ): FetchFunction {
   // info 无代理配置：保持零开销直连 customFetch（行为与历史版本完全一致）
   const hasProxy = Boolean(proxyUrl?.trim());
   // info per-provider 代理 fetch 惰性解析（Promise 缓存，重复请求零重建开销）；失败自动回退 customFetch
-  const proxyFetchPromise = hasProxy ? resolveProxyFetch(proxyUrl) : null;
+  const proxyFetchPromise = hasProxy
+    ? resolveProxyFetch(proxyUrl, proxyNoProxy)
+    : null;
   const baseFetch = (hasProxy
     ? (async (input: RequestInfo | URL, init?: RequestInit) => {
         const proxyFetch = (await proxyFetchPromise) ?? customFetch;
@@ -504,7 +509,11 @@ export function createNativeLanguageModel(
   // info 偏好关闭时回退到原生 fetch，避免任何 trace 开销
   // info 偏好启用且 traceContext 存在时，每个 HTTP 请求生成 http.request span
   // info proxyUrl 存在时切换为 per-provider 代理 fetch（专项 F）
-  const fetchFn = resolveFetchFn(config.traceContext, config.proxyUrl);
+  const fetchFn = resolveFetchFn(
+    config.traceContext,
+    config.proxyUrl,
+    config.proxyNoProxy,
+  );
 
   return {
     specificationVersion: 'v3',

@@ -88,6 +88,9 @@ export interface AIAssistantRuntimeConfig {
   // info Provider 级 HTTP(S) 代理（如 http://127.0.0.1:7890 / socks5://host:port）
   // info 存在时该 provider 的全部 AI 请求走专用代理 session；空则走 session 默认代理策略
   proxyUrl?: string;
+  // info 代理绕过规则（本地/元数据主机与 NO_PROXY 列表合并后的 token 数组）
+  // info 仅在 proxyUrl 存在时生效：命中规则的目标直连不走代理
+  proxyNoProxy?: string[];
   // info OAuth 凭证（claude/codex/antigravity 登录 provider；存在时请求走 OAuth 形态适配）
   oauthAuth?: {
     provider: 'claude' | 'codex' | 'antigravity';

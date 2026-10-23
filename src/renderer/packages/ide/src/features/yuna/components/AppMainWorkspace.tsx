@@ -43,8 +43,10 @@ import {
   DEFAULT_SIDEBAR_LAYOUT_KEY,
   clampSidebarLayout,
   readSidebarLayout,
+  readStoredShellLayoutModeFromKey,
   type ShellLayoutMode,
 } from './shell/shellLayoutStorage';
+import { readStartupWindowPreference } from '../utils/preferencesSettings';
 import { isEditorOpenEntryLayout } from '../utils/openEntryRouting';
 import {
   AppShellProviders,
@@ -702,6 +704,7 @@ function AppMainWorkspaceInner() {
     setMultimodalByModelId,
     providerIdentity,
     providerIdentityOverrides,
+    globalProxy,
     hasSelectedModel,
     modelPickerItems,
     modelPillLabel,
@@ -730,6 +733,7 @@ function AppMainWorkspaceInner() {
     onChangeModelProviders,
     onChangeProviderIdentity,
     onChangeProviderIdentityOverride,
+    onChangeGlobalProxy,
     onChangeEditorSettings,
     onChangeTeamSettings,
     onChangeRoleModelSettings,
@@ -748,6 +752,8 @@ function AppMainWorkspaceInner() {
     setBotIntegrations,
     capabilitySettings,
     setCapabilitySettings,
+    startupWindowPreference,
+    onChangeStartupWindowPreference,
   } = useAppShellSettings();
 
   /** OpenClaw 模型目录桥：拉取主应用目录并映射为选择器条目（含 alreadyAdded 标记） */
@@ -1409,10 +1415,18 @@ function AppMainWorkspaceInner() {
     codeCliAcpBindingsRef,
   });
 
-  /** 当前布局模式（agent / editor） */
-  const [layoutModeState, setLayoutModeState] = useState<LayoutMode>(() =>
-    layoutPinnedBySurface && appSurface ? appSurface : 'agent',
-  );
+  /** 当前布局模式（agent / editor）：非 surface 窗口首帧按启动偏好同步解析（防首帧闪切） */
+  const [layoutModeState, setLayoutModeState] = useState<LayoutMode>(() => {
+    if (layoutPinnedBySurface && appSurface) {
+      return appSurface;
+    }
+    const pref = readStartupWindowPreference();
+    if (pref === 'agent' || pref === 'editor') {
+      return pref;
+    }
+    // info system（跟随上次关闭）：读本地布局记录，无记录回落 agent
+    return readStoredShellLayoutModeFromKey(shellLayoutStorageKey);
+  });
   // info surface 窗口布局固定：任何运行时切换（打开文件/恢复会话等）在 surface 窗口一律不生效，
   // 修复「agent surface 窗口被启动期链路切成 editor 布局」的回归
   const setLayoutMode = useCallback<React.Dispatch<React.SetStateAction<LayoutMode>>>(
@@ -6023,6 +6037,8 @@ function AppMainWorkspaceInner() {
       editorPreviewFile: editorSidebarSelectedRel,
       // info 电脑操作开启时 @ 菜单提供「电脑操作」提及项
       computerEnabled: capabilitySettings.computerEnabled,
+      // info 外置浏览器引擎下 @Browser 跳过内置浏览器查询，直接提示模型走外置浏览器
+      browserExternal: capabilitySettings.browserEngine === 'external',
     },
   );
   /** 合并菜单分组标题（memo 化避免击穿 slashCommand 内部 memo 链） */
@@ -8560,10 +8576,12 @@ function AppMainWorkspaceInner() {
       modelEntries,
       providerIdentity,
       providerIdentityOverrides,
+      globalProxy,
       onChangeProviderIdentityOverride,
       onChangeModelProviders,
       onChangeModelEntries,
       onChangeProviderIdentity,
+      onChangeGlobalProxy,
       onPickDefaultModel: (id) => void onPickDefaultModel(id),
       agentCustomization: mergedAgentCustomization,
       onChangeAgentCustomization: onChangeMergedAgentCustomization,
@@ -8575,6 +8593,8 @@ function AppMainWorkspaceInner() {
       onChangeBotIntegrations,
       capabilitySettings,
       onChangeCapabilitySettings: setCapabilitySettings,
+      startupWindowPreference,
+      onChangeStartupWindowPreference,
       editorSettings,
       onChangeEditorSettings,
       onPersistLanguage: (loc) => void onPersistLanguage(loc),
@@ -8614,10 +8634,12 @@ function AppMainWorkspaceInner() {
       modelEntries,
       providerIdentity,
       providerIdentityOverrides,
+      globalProxy,
       onChangeProviderIdentityOverride,
       onChangeModelProviders,
       onChangeModelEntries,
       onChangeProviderIdentity,
+      onChangeGlobalProxy,
       onPickDefaultModel,
       mergedAgentCustomization,
       onChangeMergedAgentCustomization,
@@ -8628,6 +8650,8 @@ function AppMainWorkspaceInner() {
       botIntegrations,
       capabilitySettings,
       setCapabilitySettings,
+      startupWindowPreference,
+      onChangeStartupWindowPreference,
       editorSettings,
       onChangeEditorSettings,
       onPersistLanguage,

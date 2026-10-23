@@ -1,6 +1,7 @@
 /** 设置页导航类型与常量（设置 UI 面板在后续 change 迁移，此处仅保留类型契约） */
 import type { UserModelEntry, UserLlmProvider } from '../utils/modelCatalog';
 import type { ProviderIdentitySettings } from '../utils/providerIdentitySettings';
+import type { GlobalProxySettings } from '../../../../../../../shared/ide/proxySettings';
 import type { AgentCustomization, RoleModelSettings, TeamSettings } from '../types/agentSettingsTypes';
 import type { BotIntegrationConfig } from '../types/botSettingsTypes';
 import type { EditorSettings } from '../components/editor/EditorSettingsPanel';
@@ -9,6 +10,7 @@ import type { McpServerConfig, McpServerStatus } from '../types/mcpTypes';
 import type { AppLocale } from '../i18n';
 import type { AppAppearanceSettings } from '../utils/appearanceSettings';
 import type { CapabilitySettings } from '../../../../../../../shared/ide/capabilitySettings';
+import type { StartupWindowPreference } from '../utils/preferencesSettings';
 
 /** 设置页导航 id */
 export type SettingsNavId =
@@ -65,6 +67,10 @@ export type SettingsPageProps = {
   providerIdentity: ProviderIdentitySettings;
   /** 平台（openclaw）只读提供商的身份预设覆盖层（key=ocp-<账户id>；本地提供商覆盖存 providers 内） */
   providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
+  /** 全局网络代理设置（通用面板持久化域：proxySettings） */
+  globalProxy: GlobalProxySettings;
+  /** 全局代理设置变更 */
+  onChangeGlobalProxy: (next: GlobalProxySettings) => void;
   onChangeModelProviders: (providers: UserLlmProvider[]) => void;
   onChangeModelEntries: (entries: UserModelEntry[]) => void;
   onChangeProviderIdentity: (next: ProviderIdentitySettings) => void;
@@ -84,6 +90,10 @@ export type SettingsPageProps = {
   capabilitySettings: CapabilitySettings;
   /** 工具能力设置变更 */
   onChangeCapabilitySettings: (v: CapabilitySettings) => void;
+  /** 默认启动窗口偏好（偏好设置区块） */
+  startupWindowPreference: StartupWindowPreference;
+  /** 默认启动窗口偏好变更 */
+  onChangeStartupWindowPreference: (next: StartupWindowPreference) => void;
   /** 打开 Skill Creator：新建对话并发送引导消息 */
   onOpenSkillCreator?: () => void | Promise<void>;
   /** 在编辑器中打开工作区内的 SKILL.md（设置里磁盘技能卡片） */

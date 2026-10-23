@@ -771,13 +771,19 @@ import {
   resolveProviderIdentityWithOverride,
   type ProviderIdentitySettings,
 } from './providerIdentityRuntime';
+import { resolveIdeProviderProxy } from './ideProviderProxyStore';
+import type { ResolvedProviderProxy } from '../../../../../shared/ide/proxySettings';
 import {
   resolveToolPermissionFromRules,
   hasMatchingAskRule,
   shouldGateShellCommand,
   shouldGateWriteTool,
+  resolveEffectiveToolPermissionRules,
+  resolveCapabilityToolGateDecision,
+  isCapabilityGateToolName,
   type InteractionSafetySettings,
   type AgentToolPermissionRule,
+  type ToolGateDecision,
 } from './agentApprovalCore';
 // info 设置注册表：能力开关缺省值单一真源
 import { lookupSetting } from '../settings/settingsRegistryCore';
@@ -2099,6 +2105,8 @@ export interface IdeLlmProviderSnapshot {
   oauthAuth?: unknown;
   /** 每提供商身份预设覆盖（渲染层模型提供商卡片写入；inherit/缺省跟随全局） */
   providerIdentity?: unknown;
+  /** 每提供商代理覆盖（渲染层模型提供商卡片写入；inherit/缺省跟随全局代理） */
+  proxy?: unknown;
 }
 
 /** IDE 设置快照中模型条目形状（与渲染层 UserModelEntry 一致） */
@@ -2128,6 +2136,8 @@ export interface IdeModelSettingsSnapshot {
     multimodalByModelId?: Record<string, unknown>;
     /** 平台（openclaw）只读提供商的身份预设覆盖（渲染层设置页写入；key=ocp-<账户id>，providers 内不含此配置） */
     providerIdentityOverrides?: Record<string, unknown>;
+    /** 平台（openclaw）只读提供商的代理覆盖（渲染层设置页写入；key=ocp-<账户id>，providers 内不含此配置） */
+    providerProxyOverrides?: Record<string, unknown>;
   };
 }
 
@@ -3425,15 +3435,7 @@ export interface IdeInteractionContext {
 
 /** 读取交互与安全设置（写确认/错误上限 + Bash 三档策略/规则引擎入参，宽松归一） */
 // info 导出供渠道无头权限门（ChannelAdapterRegistry）复用同一设置源
-export function readIdeInteractionSettings(): {
-  confirmWrites: boolean;
-  mistakeLimitEnabled: boolean;
-  mistakeThreshold: number;
-  shellPermissionMode: 'always' | 'rules' | 'ask_every_time';
-  skipSafeShellCommandsConfirm: boolean;
-  shouldAvoidPermissionPrompts: boolean;
-  toolPermissionRules: AgentToolPermissionRule[];
-} {
+export function readIdeInteractionSettings(): InteractionSafetySettings {
   const agent = readAgentSettingsSnapshot();
   const rawMode = agent.shellPermissionMode;
   // info 存量数据旧字段推断：仅当模式未设置时生效，
@@ -3464,6 +3466,11 @@ export function readIdeInteractionSettings(): {
     toolPermissionRules: Array.isArray(rawRules)
       ? (rawRules as AgentToolPermissionRule[])
       : [],
+    // info 实时规则读取器：每次调用重读设置快照，审批卡「始终允许」写入后当轮即生效
+    readLiveToolPermissionRules: () => {
+      const live = readAgentSettingsSnapshot().toolPermissionRules;
+      return Array.isArray(live) ? (live as AgentToolPermissionRule[]) : [];
+    },
   };
 }
 
@@ -3548,39 +3555,53 @@ function consumeGateResumePlanQuestion(
   return { answerText, skipped };
 }
 
-/** 工具门决策结果：pass 放行 / ask 走交互审批 / reject 直接拒绝（规则 deny） */
-interface ToolGateDecision {
-  action: 'pass' | 'ask' | 'reject';
-  /** reject/ask 时的提示文案 */
-  reason?: string;
+/**
+ * 能力调用入参 → 审批门参数对象（AI SDK 已按工具 schema 校验入参；
+ * 防御性兜底：非对象入参回落空对象，不让门判定抛错）。
+ */
+function toGateCallArgs(input: unknown): Record<string, unknown> {
+  if (typeof input === 'object' && input !== null && !Array.isArray(input)) {
+    return input as Record<string, unknown>;
+  }
+  return {};
 }
 
 /**
  * 工具执行前统一审批决策（规则引擎 → 默认闸门两级判定）。
- * shell 写法兼容旧 Bash 工具名；写类工具 path 取 file_path/path 宽松字段。
+ * shell 写法兼容旧 Bash 工具名；写类工具 path 取 file_path/path 宽松字段；
+ * 能力工具（computer/browser）以完整调用入参装配，ruleContent 可按入参内容级命中。
  */
 function resolveToolGateDecision(
   interaction: IdeInteractionContext,
   toolName: string,
-  args: { command?: string; path?: string; file_path?: string },
+  args: Record<string, unknown>,
 ): ToolGateDecision {
   const safety = interaction.safety;
+  // info 能力工具分支：完整入参进一级规则（ruleContent 走 JSON 子串匹配），
+  // info 该分支自带规则判定（deny 拒绝 / allow 放行 / ask 询问），不走下方通用规则引擎
+  if (isCapabilityGateToolName(toolName)) {
+    return resolveCapabilityToolGateDecision({
+      safety,
+      toolName,
+      call: { name: toolName, arguments: args },
+    });
+  }
+  // info 非能力工具保持历史语义：仅抽取 command / path 参与规则匹配
+  const rawPath = args.file_path ?? args.path;
   const call = {
     name: toolName,
     arguments: {
-      ...(args.command !== undefined ? { command: args.command } : {}),
-      ...(args.path !== undefined || args.file_path !== undefined
-        ? { path: args.file_path ?? args.path }
-        : {}),
+      ...(typeof args.command === 'string' ? { command: args.command } : {}),
+      ...(typeof rawPath === 'string' ? { path: rawPath } : {}),
     },
   };
+  // info 生效规则：优先实时读取器（审批卡「始终允许」写入后当轮即生效），失败回落轮次快照
+  const effectiveRules = resolveEffectiveToolPermissionRules(safety);
   // info 一级：细粒度权限规则（deny 优先；ask 无 UI 降级 deny）
   // info allow 在 ask_every_time 档不直接放行（allow 压不过全局每次询问）
-  const perm = resolveToolPermissionFromRules(
-    call,
-    safety.toolPermissionRules,
-    { avoidPermissionPrompts: safety.shouldAvoidPermissionPrompts },
-  );
+  const perm = resolveToolPermissionFromRules(call, effectiveRules, {
+    avoidPermissionPrompts: safety.shouldAvoidPermissionPrompts,
+  });
   if (perm === 'deny') {
     return { action: 'reject', reason: '工具调用被权限规则拒绝。' };
   }
@@ -3595,19 +3616,21 @@ function resolveToolGateDecision(
     }
   }
   // info ask 规则优先于默认闸门与 always 档：命中 ask 时强制审批（修正 ask 经 delegate 被静默忽略）
-  if (hasMatchingAskRule(call, safety.toolPermissionRules)) {
+  if (hasMatchingAskRule(call, effectiveRules)) {
     return { action: 'ask', reason: `用户未批准此次操作（${toolName}）。` };
   }
+  // info shell 命令参数（run_command / terminal 三档判定用；非字符串视为未携带，与历史可选语义一致）
+  const shellCommand = typeof args.command === 'string' ? args.command : undefined;
   // info 二级：默认闸门（run_command 三档策略 / 写类工具确认开关 / terminal 命令三档与会话创建确认）
-  if (toolName === 'run_command' && args.command !== undefined) {
-    return shouldGateShellCommand(safety, args.command)
+  if (toolName === 'run_command' && shellCommand !== undefined) {
+    return shouldGateShellCommand(safety, shellCommand)
       ? { action: 'ask', reason: '用户未批准此次命令执行。' }
       : { action: 'pass' };
   }
   if (toolName === 'terminal') {
     // info terminal 写入/run/exec 视同 shell 命令走三档；open 会话创建在规则未放行时恒确认
-    if (args.command !== undefined) {
-      return shouldGateShellCommand(safety, args.command)
+    if (shellCommand !== undefined) {
+      return shouldGateShellCommand(safety, shellCommand)
         ? { action: 'ask', reason: '用户未批准此次终端命令执行。' }
         : { action: 'pass' };
     }
@@ -3628,14 +3651,6 @@ function resolveToolGateDecision(
     return safety.shellPermissionMode === 'always'
       ? { action: 'pass' }
       : { action: 'ask', reason: '用户未批准此次调试操作。' };
-  }
-  if (toolName === 'computer' || toolName === 'browser') {
-    // info 能力工具默认逐次询问：桌面与浏览器操作作用于用户真实环境，无预授权规则时不静默放行
-    // info 规则优先级仍在上游判定（deny 拒绝 / allow 放行 / ask 询问），此处只补默认档
-    return {
-      action: 'ask',
-      reason: `用户未批准此次${toolName === 'computer' ? '桌面' : '浏览器'}操作。`,
-    };
   }
   return { action: 'pass' };
 }
@@ -8830,7 +8845,8 @@ export async function buildIdeToolSet(
           if (!interaction) {
             return 'error: 当前会话缺少交互上下文，无法执行浏览器操作。';
           }
-          const gate = resolveToolGateDecision(interaction, 'browser', {});
+          // info 审批门携带真实调用入参：带 ruleContent 的能力规则可按 URL / 动作内容命中
+          const gate = resolveToolGateDecision(interaction, 'browser', toGateCallArgs(input));
           const approved =
             gate.action !== 'ask'
               ? gate.action === 'pass'
@@ -8897,7 +8913,8 @@ export async function buildIdeToolSet(
           if (!interaction) {
             return 'error: 当前会话缺少交互上下文，无法执行桌面操作。';
           }
-          const gate = resolveToolGateDecision(interaction, 'computer', {});
+          // info 审批门携带真实调用入参：带 ruleContent 的能力规则可按动作 / 窗口内容命中
+          const gate = resolveToolGateDecision(interaction, 'computer', toGateCallArgs(input));
           const approved =
             gate.action !== 'ask'
               ? gate.action === 'pass'
@@ -10534,12 +10551,19 @@ function buildIdeMultimodalCapabilities(
   };
 }
 
+/**
+ * 有效代理归并解析已下沉至 ideProviderProxyStore（叶模块，供聊天/刷新/发现等
+ * 多链共享，避免反向依赖本文件造成循环引用）。此处保留重导出兼容既有消费方。
+ */
+export { resolveIdeProviderProxy } from './ideProviderProxyStore';
+
 /** 平台账户解析产出 → IdeModelResolution（参数叠加层沿用条目本地配置） */
 function buildIdePlatformResolution(
   snapshot: IdeModelSettingsSnapshot | undefined,
   entry: IdeModelEntrySnapshot,
   platform: IdePlatformResolveResult,
   providerIdentity?: ProviderIdentitySettings,
+  proxy?: ResolvedProviderProxy | null,
 ): IdeModelResolution {
   const rawThinkingLevel = snapshot?.models?.thinkingByModelId?.[entry.id];
   // info 多模态开关（渲染层写入 models.multimodalByModelId）：开启时图片走多模态通道
@@ -10562,6 +10586,10 @@ function buildIdePlatformResolution(
         platform.apiProtocol as AIAssistantRuntimeConfig['apiProtocol'],
       // info 账户自定义请求头透传（与主路径 resolveAIAssistantRuntimeConfig 同语义）
       ...(platform.headers ? { headers: platform.headers } : {}),
+      // info 有效代理透传（启用时代理 fetch 层消费 proxyUrl + 绕过规则）
+      ...(proxy?.enabled && proxy.url
+        ? { proxyUrl: proxy.url, proxyNoProxy: proxy.noProxyRules }
+        : {}),
       // info 多模态开关开启时注入视觉能力（关闭时不注入，图片走纯文本通道）
       ...(multimodalCapabilities
         ? { capabilities: multimodalCapabilities }
@@ -10737,8 +10765,26 @@ export function resolveIdeModelRuntimeConfig(
     const effectiveStreamIncludeUsage = accountOverride
       ? resolveProviderIdentitySettings(effectiveIdentity).streamIncludeUsage
       : streamIncludeUsage;
+    // info 平台账户代理覆盖（key=ocp-<账户id>）优先，否则回退本地 provider 内覆盖与全局
+    const proxyOverrides = snapshot?.models?.providerProxyOverrides;
+    const accountProxyOverrideRaw =
+      proxyOverrides && typeof proxyOverrides === 'object' && !Array.isArray(proxyOverrides)
+        ? proxyOverrides[`ocp-${platformConfig.accountId}`]
+        : undefined;
+    const effectiveProxy = resolveIdeProviderProxy(
+      provider?.proxy,
+      accountProxyOverrideRaw,
+      // info env 键段：平台账户取目录 vendorId（anthropic/openai/zai…），本地记录回退 paradigm
+      platformConfig.vendorId || provider?.paradigm || undefined,
+    );
     return applyIdentityHeadersToResolution(
-      buildIdePlatformResolution(snapshot, entry, platformConfig, effectiveIdentity),
+      buildIdePlatformResolution(
+        snapshot,
+        entry,
+        platformConfig,
+        effectiveIdentity,
+        effectiveProxy,
+      ),
       effectiveHeaders,
       effectiveStreamIncludeUsage,
     );
@@ -10830,6 +10876,14 @@ export function resolveIdeModelRuntimeConfig(
     resolveIdeContextWindowTokens(entry, snapshot),
   );
 
+  // info 本地提供商有效代理归并（每提供商覆盖优先，其次全局设置，再次 env 链；未启用时不注入）
+  const effectiveProxy = resolveIdeProviderProxy(
+    provider.proxy,
+    undefined,
+    // info env 键段取请求范式（anthropic/gemini/openai-compatible），与 oauthKindProviderKey 同空间
+    provider.paradigm || undefined,
+  );
+
   return applyIdentityHeadersToResolution(
     {
       ok: true,
@@ -10846,6 +10900,13 @@ export function resolveIdeModelRuntimeConfig(
         vendorId: 'custom',
         ...(oauthConfig ? { oauthAuth: oauthConfig } : {}),
         ...(oauthHeaders ? { headers: oauthHeaders } : {}),
+        // info 有效代理透传（启用时代理 fetch 层消费 proxyUrl + 绕过规则）
+        ...(effectiveProxy?.enabled && effectiveProxy.url
+          ? {
+              proxyUrl: effectiveProxy.url,
+              proxyNoProxy: effectiveProxy.noProxyRules,
+            }
+          : {}),
         // info 多模态开关开启时注入视觉能力（关闭时不注入，图片走纯文本通道）
         ...(multimodalCapabilities
           ? { capabilities: multimodalCapabilities }
