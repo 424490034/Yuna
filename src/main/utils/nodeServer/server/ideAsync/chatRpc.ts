@@ -44,13 +44,13 @@ import {
 // info /compact 命令判定 + 压缩后持久化重写纯核（与轮内 onCompactedHistory 共用）
 import {
   buildCompactionSummaryMessage,
-  isCompactCommandText,
-  isContextCommandText,
   isRetainedFromValid,
   rewriteCompactedHistory,
   withCompactionTaskAnchors,
   type CompactionNoticeMeta,
 } from '../../../aiRuntime/ide/chat/compactCommandCore';
+// info 内置斜杠命令注册表解析（compact / context / export）
+import { resolveBuiltinSlashCommand } from '../../../aiRuntime/ide/chat/builtinSlashCommands';
 // info 上下文来源报告（/context 命令：按消息拆分 token 占用并输出占比）
 import {
   buildContextReport,
@@ -4484,18 +4484,19 @@ function startChatSend(
   if (!threadId || (!text.trim() && !(creatorRole && creatorUserNote.trim()))) {
     return { ok: false, error: 'invalid-chat-send-payload' };
   }
-  // info /compact 内置命令拦截：主进程直执行持久化压缩不进 LLM 流（异步处理，同步返回受理）
-  if (isCompactCommandText(text)) {
+  // info 内置斜杠命令统一走注册表解析：compact / context 不接受参数，export 允许格式参数
+  const builtinCommand = resolveBuiltinSlashCommand(text);
+  if (builtinCommand?.name === 'compact' && builtinCommand.args.length === 0) {
     return interceptCompactCommand(yunaWinId, threadId, text);
   }
-  // info /context 内置命令拦截：主进程直接生成上下文来源占用报告，不进 LLM 流
-  if (isContextCommandText(text)) {
+  if (builtinCommand?.name === 'context' && builtinCommand.args.length === 0) {
     return interceptContextCommand(yunaWinId, threadId, text);
   }
-  // info /export 内置命令拦截：主进程导出当前会话到用户数据目录，不进 LLM 流
-  const exportCommand = parseExportCommand(text);
-  if (exportCommand) {
-    return interceptExportCommand(yunaWinId, threadId, text, exportCommand);
+  if (builtinCommand?.name === 'export') {
+    const exportCommand = parseExportCommand(text);
+    if (exportCommand) {
+      return interceptExportCommand(yunaWinId, threadId, text, exportCommand);
+    }
   }
   // info /goal 内置命令拦截：主进程直执行不进 LLM 流（异步处理，同步返回受理）
   if (isGoalCommandText(text)) {

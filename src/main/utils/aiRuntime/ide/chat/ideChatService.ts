@@ -188,6 +188,8 @@ import {
   truncateEntrypointContent,
 } from '../memory/memdir';
 import { parseMemoryType } from '../memory/memoryTypesCore';
+// info 抽取结果巩固：相似条目归并、按配额裁剪并保留写盘字段
+import { consolidateExtractedNotes } from '../memory/memoryConsolidationAdapter';
 import { enqueueDecisionDeltasFromNotes } from '../memory/decisionDeltaService';
 import { drainDecisionQueue } from '../memory/decisionDeltaQueue';
 import { truncateMemoryBody } from '../memory/relevantMemoryCore';
@@ -11311,7 +11313,13 @@ async function extractMemoriesAfterTurn(params: {
         await forgetMemoryFiles(memoryDir, forget);
       }
       // info 子目录文件名（category 合法性由 appendMemoryNotes 防穿越保障）
-      const notesWithCategory = notes.map((n) => ({
+      const consolidated = consolidateExtractedNotes(notes);
+      if (consolidated.result.merged.length > 0 || consolidated.result.dropped.length > 0) {
+        aiLogger.info(
+          `[ide-agent] 记忆巩固: kept=${consolidated.notes.length}, merged=${consolidated.result.merged.length}, dropped=${consolidated.result.dropped.length}`,
+        );
+      }
+      const notesWithCategory = consolidated.notes.map((n) => ({
         ...n,
         category: (n as { category?: string }).category,
       }));

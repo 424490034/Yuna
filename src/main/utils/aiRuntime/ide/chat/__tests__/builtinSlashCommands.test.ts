@@ -1,0 +1,44 @@
+/**
+ * 内置斜杠命令解析单测（规范名、别名、参数）
+ */
+
+import { listBuiltinSlashCommands, resolveBuiltinSlashCommand } from '../builtinSlashCommands';
+
+describe('resolveBuiltinSlashCommand', () => {
+  it('识别规范名与别名', () => {
+    expect(resolveBuiltinSlashCommand('/compact')?.name).toBe('compact');
+    expect(resolveBuiltinSlashCommand('/context')?.name).toBe('context');
+    expect(resolveBuiltinSlashCommand('/上下文')?.name).toBe('context');
+    expect(resolveBuiltinSlashCommand('/export')?.name).toBe('export');
+    expect(resolveBuiltinSlashCommand('/导出')?.name).toBe('export');
+  });
+
+  it('保留参数并过滤空词元', () => {
+    expect(resolveBuiltinSlashCommand('/export  json ')).toEqual({
+      name: 'export',
+      args: ['json'],
+    });
+    expect(resolveBuiltinSlashCommand('/compact  ')).toEqual({ name: 'compact', args: [] });
+  });
+
+  it('非内置命令返回 null', () => {
+    expect(resolveBuiltinSlashCommand('/unknown')).toBeNull();
+    expect(resolveBuiltinSlashCommand('compact')).toBeNull();
+    expect(resolveBuiltinSlashCommand('/')).toBeNull();
+    expect(resolveBuiltinSlashCommand('   ')).toBeNull();
+  });
+
+  it('大小写不敏感', () => {
+    expect(resolveBuiltinSlashCommand('/EXPORT json')?.name).toBe('export');
+  });
+});
+
+describe('listBuiltinSlashCommands', () => {
+  it('按规范名升序返回', () => {
+    expect(listBuiltinSlashCommands().map((item) => item.name)).toEqual([
+      'compact',
+      'context',
+      'export',
+    ]);
+  });
+});
