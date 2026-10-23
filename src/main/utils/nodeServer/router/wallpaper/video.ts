@@ -19,6 +19,7 @@ import DesktopWallpaperAttachConfigEditFunc from '../../server/desktopWallpaper/
 import DesktopWallpaperAttachConfigDiagnosticFunc from '../../server/desktopWallpaper/attachConfig/diagnostic';
 import DesktopWallpaperAttachConfigRebuildWindowFunc from '../../server/desktopWallpaper/attachConfig/rebuildWindow';
 import DesktopWallpaperWindowsVersionQueryFunc from '../../server/desktopWallpaper/attachConfig/windowsVersion';
+import DesktopWallpaperWindowsQueryFunc from '../../server/desktopWallpaper/window/query';
 
 // info 乐享壁纸模块 - 壁纸窗口通信
 export default {
@@ -58,4 +59,7 @@ export default {
     DesktopWallpaperAttachConfigRebuildWindowFunc,
   [NodeIPCServerUrl.DesktopWallpaperWindowsVersionQuery]:
     DesktopWallpaperWindowsVersionQueryFunc,
+  // info 壁纸窗口列表
+  [NodeIPCServerUrl.DesktopWallpaperWindowsQuery]:
+    DesktopWallpaperWindowsQueryFunc,
 };

@@ -422,6 +422,9 @@ export enum NodeIPCServerUrl {
   DesktopWallpaperAttachConfigRebuildWindow = '/desktop/wallpaper/attachConfig/rebuildWindow',
   DesktopWallpaperWindowsVersionQuery = '/desktop/wallpaper/attachConfig/windowsVersion',
 
+  // info 乐享壁纸模块 - 壁纸窗口列表
+  DesktopWallpaperWindowsQuery = '/desktop/wallpaper/windows/query',
+
   // info 系统快捷打开模块
   SystemFileQuickAdd = '/systemFile/quickAdd',
   SystemFileQuickQuery = '/systemFile/quickQuery',
