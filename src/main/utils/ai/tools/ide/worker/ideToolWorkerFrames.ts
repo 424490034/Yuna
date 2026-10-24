@@ -206,12 +206,13 @@ export function createFrameHandlers(context: WorkerFrameContext): {
     content: string;
     sessionKey: string;
     kind: 'write' | 'edit';
+    flush: boolean;
   }): Promise<void> => {
     try {
-      // info 写路径主入口：内联诊断直回，超时转延迟通道（lsp-event 帧按 sessionKey 异步回推）
+      // info flush=false 时仅直写同步（批量写延迟采集）；flush=true 内联诊断直回，超时转延迟通道
       const result = await context
         .getLspCapability()
-        .handleSyncWithDeferral(frame.cwd, frame.absPath, frame.content, frame.sessionKey, frame.kind);
+        .handleSyncWithDeferral(frame.cwd, frame.absPath, frame.content, frame.sessionKey, frame.kind, frame.flush);
       context.send({ type: 'lsp-manage-result', id: frame.id, ok: true, result });
     } catch (error) {
       context.send({

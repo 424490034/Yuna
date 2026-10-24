@@ -122,6 +122,19 @@ declare module '@oh-my-pi/pi-coding-agent/lsp' {
 
   /** 关停全部 LSP 客户端（worker 退出清理） */
   export function shutdownAll(): Promise<void>;
+
+  /** 关停配置已被替换的旧客户端（identity-aware key 失配实例；返回被关停名称） */
+  export function shutdownStaleClients(
+    cwd: string,
+    activeServers: Array<[string, unknown]>,
+    signal?: AbortSignal,
+  ): Promise<string[]>;
+
+  /** 清理指定服务器的初始化失败负缓存（reload 后允许重试） */
+  export function clearInitializationFailure(config: unknown, cwd: string): void;
+
+  /** 同步当前存活客户端与空闲回收器状态 */
+  export function reconcileIdleChecker(): void;
 }
 
 // info 内核 LSP 子路径声明（server/config/diagnostics 细分模块；能力域 sync/save 链使用）
@@ -146,13 +159,31 @@ declare module '@oh-my-pi/pi-coding-agent/lsp/servers' {
 }
 
 declare module '@oh-my-pi/pi-coding-agent/lsp/config' {
-  /** 读取 cwd 生效的 LSP 配置（defaults + 各级文件配置合并） */
+  /** 读取 cwd 生效的 LSP 配置（defaults + 各级文件配置合并；带 per-cwd 缓存） */
   export function getConfig(cwd: string): unknown;
   /** 取匹配文件的服务器列表（按扩展名/文件名路由） */
   export function getServersForFile(config: unknown, filePath: string): Array<[string, unknown]>;
+  /** 取配置内全部启用服务器（workspace 级操作用） */
+  export function getLspServers(config: unknown): Array<[string, unknown]>;
+  /** 按 cwd 缓存的配置表（reload 时删除对应键使磁盘变更可见） */
+  export const configCache: Map<string, unknown>;
 }
 
 declare module '@oh-my-pi/pi-coding-agent/lsp/diagnostics' {
+  /** 延迟诊断等待预算（max(12s, requestTimeout*1000)；冷启动慢服务器晚到而非丢弃） */
+  export function deferredDiagnosticsWaitMs(requestTimeoutSec: number | undefined): number;
+
+  /** 会话级诊断账本（按文件记录已见诊断身份；reduce 只返回新增） */
+  export class DiagnosticsLedger {
+    /** 折叠已展示诊断（fresh 为新增加权消息；全空清账） */
+    reduce(absPath: string, result: { server?: string; messages: string[]; summary: string; errored: boolean }): {
+      server?: string;
+      messages: string[];
+      summary: string;
+      errored: boolean;
+    };
+  }
+
   /** 单文件诊断采集（内联等待预算内返回；无服务器时 undefined） */
   export function getDiagnosticsForFile(
     absolutePath: string,

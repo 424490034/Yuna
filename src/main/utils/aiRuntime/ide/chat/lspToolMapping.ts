@@ -4,6 +4,11 @@
 import { z } from 'zod';
 
 import { getIdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
+import {
+  registerLspWrite,
+  shouldFlushImmediately,
+  takeLspWriteBatch,
+} from './lspWriteBatchCore';
 
 /** omp lspSchema 全部 14 action（与上游 lsp 工具契约一致） */
 export const LSP_ACTION_ENUM = [
@@ -58,7 +63,10 @@ export const lspToolInputSchema = z.object({
   new_name: z.string().optional().describe('New name (rename action)'),
   apply: z.boolean().optional().describe('Apply edits (rename/code_actions); default true'),
   timeout: z.number().optional().describe('Timeout in seconds (5-300)'),
-  payload: z.unknown().optional().describe('JSON params (request action)'),
+  payload: z
+    .string()
+    .optional()
+    .describe('JSON params for raw request action (JSON-serialized string, e.g. "{\\"textDocument\\":...}")'),
 });
 
 /** lsp 工具入参类型（schema 推导） */
@@ -133,7 +141,7 @@ export interface LspSyncOutcomeLite {
   } | null;
 }
 
-/** 写盘/编辑落盘后的内核 LSP 回注（直写同步 + 格式化 + 诊断采集） */
+/** 写盘/编辑落盘后的内核 LSP 回注（直写同步 + 格式化 + 诊断采集；同轮多写自动聚合到轮末 flush） */
 export async function runLspWriteThroughNotice(params: {
   /** 工作区根 */
   cwd: string;
@@ -141,6 +149,8 @@ export async function runLspWriteThroughNotice(params: {
   absPath: string;
   /** 落盘后的全文内容 */
   content: string;
+  /** 线程 id（写批聚合键） */
+  threadId: string;
   /** 会话键（延迟诊断路由） */
   sessionKey: string;
   /** 写入类型（write/edit；决定诊断开关档位） */
@@ -149,40 +159,86 @@ export async function runLspWriteThroughNotice(params: {
   onFormatted: (finalContent: string) => Promise<string>;
 }): Promise<string | null> {
   try {
-    const result = (await getIdeToolWorkerClient().lspSync(
+    // info G4 批量写：登记本写 → 批内仅本文件时立即采集，否则仅直写同步（诊断延到轮末统一 flush）
+    registerLspWrite(params.threadId, {
+      cwd: params.cwd,
+      absPath: params.absPath,
+      content: params.content,
+      kind: params.kind,
+      sessionKey: params.sessionKey,
+    });
+    const immediate = shouldFlushImmediately(params.threadId, params.absPath);
+    const outcome = (await getIdeToolWorkerClient().lspSync(
       params.cwd,
       params.absPath,
       params.content,
       params.sessionKey,
       params.kind,
+      immediate,
     )) as LspSyncOutcomeLite | null;
-    if (!result) {
+    if (!outcome) {
       return null;
     }
     // info 格式化重写：磁盘与内核内存态均已是格式化内容，二次 sync 触发诊断采集
-    if (result.formatted && result.finalContent && result.finalContent !== params.content) {
-      await params.onFormatted(result.finalContent);
+    if (outcome.formatted && outcome.finalContent && outcome.finalContent !== params.content) {
+      await params.onFormatted(outcome.finalContent);
       const second = (await getIdeToolWorkerClient().lspSync(
         params.cwd,
         params.absPath,
-        result.finalContent,
+        outcome.finalContent,
         params.sessionKey,
         params.kind,
+        immediate,
       )) as LspSyncOutcomeLite | null;
       if (!second?.diagnostics || second.diagnostics.errored || second.diagnostics.messages.length === 0) {
         return null;
       }
       return `LSP diagnostics:\n${second.diagnostics.messages.join('\n')}\n${second.diagnostics.summary}`;
     }
-    if (!result.diagnostics || result.diagnostics.errored || result.diagnostics.messages.length === 0) {
-      return null;
+    if (immediate) {
+      // info 立即采集分支：直写完成即回诊断（原单写语义）
+      if (!outcome.diagnostics || outcome.diagnostics.errored || outcome.diagnostics.messages.length === 0) {
+        return null;
+      }
+      return `LSP diagnostics:\n${outcome.diagnostics.messages.join('\n')}\n${outcome.diagnostics.summary}`;
     }
-    // info 诊断文本为 omp 已格式化消息（file:line:col [severity] msg），拼装为回注提示
-    return `LSP diagnostics:\n${result.diagnostics.messages.join('\n')}\n${result.diagnostics.summary}`;
+    // info 延迟分支：诊断由轮末 flushLspWriteBatch 统一采集注入
+    return null;
   } catch {
     // info 内核不可达/超时：回注静默降级（写盘结果不受影响）
     return null;
   }
+}
+
+/** 轮末统一 flush：采集本线程批内全部文件的最终态诊断（omp 批次 flush 等价物；返回可注入的诊断文本） */
+export async function flushLspWriteBatch(threadId: string): Promise<string | null> {
+  const entries = takeLspWriteBatch(threadId);
+  if (entries.length === 0) {
+    return null;
+  }
+  const blocks: string[] = [];
+  for (const entry of entries) {
+    try {
+      // info 采集用 sync-only 调用（文件内容已同步过，flush=true 强制走诊断管线；formatOnWrite 已在登记时处理）
+      const outcome = (await getIdeToolWorkerClient().lspSync(
+        entry.cwd,
+        entry.absPath,
+        entry.content,
+        entry.sessionKey,
+        entry.kind,
+        true,
+      )) as LspSyncOutcomeLite | null;
+      if (outcome?.diagnostics && !outcome.diagnostics.errored && outcome.diagnostics.messages.length > 0) {
+        blocks.push(`${entry.absPath}\n${outcome.diagnostics.messages.join('\n')}\n${outcome.diagnostics.summary}`);
+      }
+    } catch {
+      /* info 单文件 flush 失败不阻塞其余文件 */
+    }
+  }
+  if (blocks.length === 0) {
+    return null;
+  }
+  return `LSP diagnostics:\n${blocks.join('\n')}`;
 }
 
 /** 格式化重写后的保存通知（didSave 扇出）；尽力而为不抛出 */

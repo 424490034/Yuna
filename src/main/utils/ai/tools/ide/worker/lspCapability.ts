@@ -51,8 +51,15 @@ export interface LspCapability {
   getOmpOverrides: () => Record<string, unknown>;
   /** 处理 lsp-manage 帧（warmup/status/reload/shutdown），返回结果载荷 */
   handleManage: (manageOp: string, cwd?: string) => Promise<unknown>;
-  /** 落盘后 LSP 直写同步 + 格式化 + 诊断采集（主进程 write_file/edit_file 回注链；kind 区分开关）；null 表示静默跳过 */
-  handleSync: (cwd: string, absPath: string, content: string, kind: 'write' | 'edit') => Promise<LspSyncOutcome | null>;
+  /** 落盘后 LSP 直写同步 + 格式化 + 诊断采集（flush=false 时仅直写与格式化，跳过诊断采集）；null 表示静默跳过 */
+  handleSync: (
+    cwd: string,
+    absPath: string,
+    content: string,
+    kind: 'write' | 'edit',
+    sessionKey: string,
+    flush: boolean,
+  ) => Promise<LspSyncOutcome | null>;
   /** 落盘直写 + 内联未取到诊断时转延迟通道回推（写路径主入口；sessionKey 供线程路由） */
   handleSyncWithDeferral: (
     cwd: string,
@@ -60,6 +67,7 @@ export interface LspCapability {
     content: string,
     sessionKey: string,
     kind: 'write' | 'edit',
+    flush: boolean,
   ) => Promise<LspSyncOutcome | null>;
   /** 格式化重写后的保存通知（didSave）；尽力而为 */
   handleSave: (cwd: string, absPath: string) => Promise<void>;
@@ -95,6 +103,27 @@ async function ensureOmpTheme(): Promise<void> {
 
 /** 创建 LSP 能力域（每次进程启动一次，宿主持有） */
 export function createLspCapability(deps: LspCapabilityDeps): LspCapability {
+  /** 会话级诊断账本（按 sessionKey 持有；已展示诊断折叠，只回传新增） */
+  const ledgerByKey = new Map<
+    string,
+    import('@oh-my-pi/pi-coding-agent/lsp/diagnostics').DiagnosticsLedger
+  >();
+
+  /** 取指定会话的账本（懒创建；deduplicate 关闭时不建账本返回 undefined） */
+  const getLedger = async (
+    sessionKey: string,
+  ): Promise<import('@oh-my-pi/pi-coding-agent/lsp/diagnostics').DiagnosticsLedger | undefined> => {
+    if (deps.getOverrides()?.diagnosticsDeduplicate === false) {
+      return undefined;
+    }
+    const existing = ledgerByKey.get(sessionKey);
+    if (existing) return existing;
+    const mod = await import('@oh-my-pi/pi-coding-agent/lsp/diagnostics');
+    const ledger = new mod.DiagnosticsLedger();
+    ledgerByKey.set(sessionKey, ledger);
+    return ledger;
+  };
+
 /** 激活：按 overrides 接线 omp 共享开关 + theme 全局初始化（幂等），完成后上报 startup 事件 */
 const activate = (): void => {
   void ensureOmpTheme();
@@ -144,11 +173,25 @@ const activate = (): void => {
         return { discovered, started };
       }
       case 'reload': {
-        // info 重载：共享开关按最新 overrides 重新接线；服务器实例按 omp 惰性语义在下次调用时按新配置解析
+        // info 重载按 omp reload action 同款语义：清 per-cwd 配置缓存（磁盘变更可见）
+        // info → 关停配置已替换的旧客户端（identity-aware key 失配）→ 清负缓存 → 重建（预热）
+        if (cwd) {
+          const configMod = await import('@oh-my-pi/pi-coding-agent/lsp/config');
+          configMod.configCache.delete(cwd);
+          const refreshed = configMod.getConfig(cwd);
+          const servers = configMod.getLspServers(refreshed);
+          await lsp.shutdownStaleClients(cwd, servers);
+          for (const [, serverConfig] of servers) {
+            lsp.clearInitializationFailure(serverConfig, cwd);
+          }
+        }
         const shared = deps.getOverrides()?.shared;
         lsp.setSharedLspEnabled(shared ?? true);
-        await lsp.shutdownAll();
-        return { reloaded: true };
+        // info 无 cwd 的全局 reload：全量关停（下次调用按新配置重建；有 cwd 时保留存活实例，仅替换失配项）
+        if (!cwd) {
+          await lsp.shutdownAll();
+        }
+        return { reloaded: true, ...(cwd ? { cwd } : {}) };
       }
       case 'shutdown': {
         await lsp.shutdownAll();
@@ -170,6 +213,8 @@ const activate = (): void => {
     absPath: string,
     content: string,
     kind: 'write' | 'edit',
+    sessionKey: string,
+    flush: boolean,
   ): Promise<LspSyncOutcome | null> => {
     if (deps.getOverrides()?.enabled === false) {
       return null;
@@ -199,6 +244,10 @@ const activate = (): void => {
         }
       }
       await notifyFileSaved(absPath, cwd, servers);
+      // info flush=false：批量写延迟采集模式，仅完成直写+didSave，诊断由轮末 flush 调用采集（G4）
+      if (!flush) {
+        return { formatted: false, diagnostics: null };
+      }
       // info 诊断开关：write 档 diagnosticsOnWrite / edit 档 diagnosticsOnEdit（关闭即静默跳过采集）
       const overrides = deps.getOverrides();
       const diagnosticsEnabled =
@@ -210,13 +259,26 @@ const activate = (): void => {
       if (!result) {
         return null;
       }
+      // info 账本去重（G7）：已展示诊断折叠，只回传新增（deduplicate 关闭时直通）
+      const ledger = await getLedger(sessionKey);
+      const reduced = ledger
+        ? ledger.reduce(absPath, {
+            server: result.server,
+            messages: result.messages,
+            summary: result.summary,
+            errored: result.errored,
+          })
+        : result;
+      if (reduced.messages.length === 0) {
+        return { formatted: false, diagnostics: null };
+      }
       return {
         formatted: false,
         diagnostics: {
-          server: result.server,
-          messages: result.messages,
-          summary: result.summary,
-          errored: result.errored,
+          server: reduced.server,
+          messages: reduced.messages,
+          summary: reduced.summary,
+          errored: reduced.errored,
         },
       };
     } catch {
@@ -232,8 +294,9 @@ const activate = (): void => {
     content: string,
     sessionKey: string,
     kind: 'write' | 'edit',
+    flush: boolean,
   ): Promise<LspSyncOutcome | null> => {
-    const inline = await handleSync(cwd, absPath, content, kind);
+    const inline = await handleSync(cwd, absPath, content, kind, sessionKey, flush);
     if (inline) {
       // info 格式化重写场景：诊断延后到主进程二次 sync（此处直接返回，不走延迟通道）
       return inline;
@@ -241,10 +304,12 @@ const activate = (): void => {
     const overrides = deps.getOverrides();
     const diagnosticsEnabled =
       kind === 'write' ? overrides?.diagnosticsOnWrite !== false : overrides?.diagnosticsOnEdit === true;
-    if (!diagnosticsEnabled) {
+    if (!diagnosticsEnabled || !flush) {
+      // info flush=false（批量写延迟模式）不走延迟通道：诊断由轮末 flush 调用统一采集
       return null;
     }
-    // info 内联窗口未取到诊断：后台再等一轮（12s 预算），到达后经 lsp-event 帧回推主进程
+    // info 内联窗口未取到诊断：后台再等一轮（延迟预算 = max(12s, requestTimeout)，omp 同款语义），
+    // 到达后经 lsp-event 帧回推主进程
     void (async () => {
       try {
         const [serversMod, diagnosticsMod] = await Promise.all([
@@ -256,8 +321,9 @@ const activate = (): void => {
         if (servers.length === 0) {
           return;
         }
+        const deferredMs = diagnosticsMod.deferredDiagnosticsWaitMs(deps.getOverrides()?.requestTimeout);
         const result = await diagnosticsMod.getDiagnosticsForFile(absPath, cwd, servers, {
-          timeoutMs: 12_000,
+          timeoutMs: deferredMs,
         });
         if (result && result.messages.length > 0) {
           emitDeferredDiagnostics({

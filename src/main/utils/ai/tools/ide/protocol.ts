@@ -119,6 +119,8 @@ export type IdeLspSyncFrame = {
   sessionKey: string;
   /** 写入类型（write=整文件写 / edit=局部编辑；决定诊断开关档位） */
   kind: 'write' | 'edit';
+  /** true=本次强制采集诊断（单写或轮末 flush）；false=仅直写同步（批量写延迟采集） */
+  flush: boolean;
 };
 
 /** 主进程 → worker：格式化重写后的保存通知（didSave） */
@@ -286,7 +288,8 @@ export function isMainToWorkerFrame(
         typeof frame.absPath === 'string' &&
         typeof frame.content === 'string' &&
         typeof frame.sessionKey === 'string' &&
-        (frame.kind === 'write' || frame.kind === 'edit')
+        (frame.kind === 'write' || frame.kind === 'edit') &&
+        typeof frame.flush === 'boolean'
       );
     case 'lsp-save':
       return (
