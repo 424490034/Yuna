@@ -4565,14 +4565,31 @@ async function waitForSpawnSlot(threadId: string): Promise<{ allowed: boolean; e
     subAgentRegistry
       .list(threadId)
       .filter((task) => task.status === 'running' || task.status === 'waiting_input').length;
-  let decision = policy.decide({ depth: 0, requested: 1, activeCount: activeCount() });
+  // info 预算闸：环境变量提供剩余预算与单任务估算时参与判定（缺省不限）
+  const remainingBudget = Number(process.env.YUAN_SUBAGENT_REMAINING_BUDGET);
+  const perTaskBudget = Number(process.env.YUAN_SUBAGENT_TASK_BUDGET);
+  const budgetFields = {
+    ...(Number.isFinite(remainingBudget) && remainingBudget >= 0 ? { remainingBudget } : {}),
+    ...(Number.isFinite(perTaskBudget) && perTaskBudget > 0 ? { perTaskBudget } : {}),
+  };
+  let decision = policy.decide({
+    depth: 0,
+    requested: 1,
+    activeCount: activeCount(),
+    ...budgetFields,
+  });
   // info 并发回压：等待在跑子任务释放槽位（上限 30s），超时按拒绝返回 explanation
   if (!decision.allowed && decision.backpressure) {
     const deadline = Date.now() + 30_000;
     aiLogger.info(`[ide-agent] 子任务派发回压: ${decision.explanation}`);
     while (!decision.allowed && decision.backpressure && Date.now() < deadline) {
       await new Promise<void>((resolve) => setTimeout(resolve, 500));
-      decision = policy.decide({ depth: 0, requested: 1, activeCount: activeCount() });
+      decision = policy.decide({
+        depth: 0,
+        requested: 1,
+        activeCount: activeCount(),
+        ...budgetFields,
+      });
     }
   }
   return { allowed: decision.allowed, explanation: decision.explanation };
