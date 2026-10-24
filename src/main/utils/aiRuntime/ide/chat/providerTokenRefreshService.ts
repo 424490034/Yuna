@@ -11,6 +11,10 @@ import { aiLogger } from '../../../logger';
 import { customFetch } from '../../observability/customFetch';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import {
+  oauthKindProviderKey,
+  resolveIdeProviderFetch,
+} from './ideProviderProxyStore';
+import {
   isTokenExpiring,
   refreshAntigravityToken,
   refreshClaudeToken,
@@ -179,24 +183,46 @@ function extractRefreshTarget(
   return null;
 }
 
-/** 按通道分发刷新调用（fetchImpl 注入 customFetch：OAuth 刷新走 Chromium 网络栈继承系统代理，
- * 修复系统代理环境下 token 刷新直连失败导致登录态中断） */
+/** 按通道分发刷新调用（fetchImpl 由调用方注入：默认 customFetch 走 Chromium 网络栈
+ * 继承系统代理；启用提供商代理时代理 fetch 优先生效 —— 流式与刷新同走代理，
+ * 避免区域封锁时刷新 403 导致凭证死亡） */
 async function dispatchRefresh(
   kind: OauthKind,
   refreshToken: string,
+  fetchImpl: typeof globalThis.fetch,
 ): Promise<ProviderTokenRefreshResult> {
   if (kind === 'codex') {
-    return refreshCodexToken(refreshToken, customFetch);
+    return refreshCodexToken(refreshToken, fetchImpl);
   }
   if (kind === 'claude') {
-    return refreshClaudeToken(refreshToken, customFetch);
+    return refreshClaudeToken(refreshToken, fetchImpl);
   }
-  return refreshAntigravityToken(refreshToken, customFetch);
+  return refreshAntigravityToken(refreshToken, fetchImpl);
 }
 
 /** 刷新并写回 store（RMW；同 provider 单点更新；派生字段随刷新重解析回写） */
 async function refreshAndPersist(providerId: string, kind: OauthKind, refreshToken: string): Promise<void> {
-  const result = await dispatchRefresh(kind, refreshToken);
+  // info 先定位 provider：代理解析（每提供商覆盖）与写回共用同一记录
+  const preSnapshot = readSnapshot();
+  const preProviders = Array.isArray(preSnapshot.models?.providers)
+    ? (preSnapshot.models.providers as ProviderRecord[])
+    : [];
+  const provider = preProviders.find((p) => p.id === providerId);
+  if (!provider) {
+    return;
+  }
+  // info 目标 provider 的有效代理（覆盖 + 全局 + env 链归并）；未启用回退 customFetch
+  // info env 键段优先取记录 paradigm（anthropic/gemini/openai-compatible），旧记录缺省按通道派生
+  const providerKey =
+    typeof provider.paradigm === 'string' && provider.paradigm.trim()
+      ? provider.paradigm.trim()
+      : oauthKindProviderKey(kind);
+  const refreshFetch = await resolveIdeProviderFetch(
+    provider.proxy,
+    customFetch,
+    providerKey,
+  );
+  const result = await dispatchRefresh(kind, refreshToken, refreshFetch);
   const now = Date.now();
   // info 派生字段重解析（刷新后重取语义）：codex 从新 id_token/access_token claims 取账户/档位；
   // info antigravity 重取 projectId（project 漂移/缺失时自愈）
@@ -207,7 +233,11 @@ async function refreshAndPersist(providerId: string, kind: OauthKind, refreshTok
   let antigravityProjectId: string | undefined;
   if (kind === 'antigravity') {
     try {
-      antigravityProjectId = await fetchAntigravityProjectId(result.accessToken);
+      // info project 重取同走该 provider 的代理（与刷新同链路，同被区域封锁时同步可达）
+      antigravityProjectId = await fetchAntigravityProjectId(
+        result.accessToken,
+        refreshFetch,
+      );
     } catch {
       /* project 重取失败不阻断写回（沿用旧 project） */
     }
@@ -216,15 +246,15 @@ async function refreshAndPersist(providerId: string, kind: OauthKind, refreshTok
   const providers = Array.isArray(snapshot.models?.providers)
     ? (snapshot.models.providers as ProviderRecord[])
     : [];
-  const provider = providers.find((p) => p.id === providerId);
-  if (!provider) {
+  const latestProvider = providers.find((p) => p.id === providerId);
+  if (!latestProvider) {
     return;
   }
   // info apiKey 即消费字段（resolveIdeModelRuntimeConfig 读取），与 accessToken 同步更新
-  provider.apiKey = result.accessToken;
-  if (kind === 'codex' && provider.codexAuth && typeof provider.codexAuth === 'object') {
-    provider.codexAuth = {
-      ...provider.codexAuth,
+  latestProvider.apiKey = result.accessToken;
+  if (kind === 'codex' && latestProvider.codexAuth && typeof latestProvider.codexAuth === 'object') {
+    latestProvider.codexAuth = {
+      ...latestProvider.codexAuth,
       accessToken: result.accessToken,
       refreshToken: result.refreshToken ?? refreshToken,
       expiresAt: result.expiresAtMs,
@@ -235,9 +265,9 @@ async function refreshAndPersist(providerId: string, kind: OauthKind, refreshTok
       ...(codexDerived.planType ? { planType: codexDerived.planType } : {}),
       ...(codexDerived.email ? { email: codexDerived.email } : {}),
     };
-  } else if (kind !== 'codex' && provider.oauthAuth && typeof provider.oauthAuth === 'object') {
-    provider.oauthAuth = {
-      ...provider.oauthAuth,
+  } else if (kind !== 'codex' && latestProvider.oauthAuth && typeof latestProvider.oauthAuth === 'object') {
+    latestProvider.oauthAuth = {
+      ...latestProvider.oauthAuth,
       accessToken: result.accessToken,
       refreshToken: result.refreshToken ?? refreshToken,
       expiresAt: result.expiresAtMs,

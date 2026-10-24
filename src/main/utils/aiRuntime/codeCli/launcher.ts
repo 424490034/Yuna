@@ -15,6 +15,7 @@ import {
   dedupePathSegments,
 } from '../../binary/binaryEnv';
 import { isShellSafeModelId, posixQuote, escapeBatchText } from './shellQuote';
+import { isSafeLaunchParameters } from '../../../../shared/utils/launchParameters';
 import { getShellEnv } from '../../shellEnv';
 import {
   buildEnvPrefix,
@@ -59,20 +60,21 @@ function scheduleBatCleanup(batPath: string): void {
   }, BAT_LIFETIME_MS).unref();
 }
 
-/** 启动参数安全正则（白名单：字母数字/空白/CLI 常见字符，不含换行与 shell 元字符，防命令注入） */
-const SAFE_PARAMETERS = /^[A-Za-z0-9 \t\-_.:/=@,]+$/;
-
-/** 判断启动参数是否仅含安全字符（采用 isShellSafeModelId 的白名单校验风格） */
-function isShellSafeParameters(value: string): boolean {
-  return SAFE_PARAMETERS.test(value);
+/** 启动参数安全校验：win32 与 POSIX 统一先校验再拼接（不安全直接拒绝，防命令注入） */
+function assertSafeParameters(params: string): void {
+  if (params && !isSafeLaunchParameters(params)) {
+    throw new Error('不安全的启动参数');
+  }
 }
 
-/** 组装 CLI 基础命令（win32 裸名补 .exe + %% 转义，POSIX 单引号包裹 + 参数白名单校验） */
+/** 组装 CLI 基础命令（两平台先过白名单校验：win32 裸名补 .exe + %% 转义，POSIX 单引号包裹） */
 function buildBaseCommand(
   input: LaunchToolInput,
   platform: NodeJS.Platform,
 ): string {
   const params = (input.parameters ?? '').trim();
+  // info 统一校验：此前仅 POSIX 分支校验、win32 只转义，两侧白名单行为不一致
+  assertSafeParameters(params);
   if (platform === 'win32') {
     // info 系统安装启动为探测绝对路径（可能是 npm 的 .cmd/.bat shim），路径形态原样使用；
     // info 仅裸名（托管安装 mise shim 为 .exe）补 .exe：cmd 对带显式扩展名的命令不再按
@@ -87,10 +89,7 @@ function buildBaseCommand(
     const paramsEscaped = params ? escapeBatchText(params) : '';
     return `call "${exeEscaped}"${paramsEscaped ? ` ${paramsEscaped}` : ''}`;
   }
-  // info POSIX 分支：参数原样拼接进 bash/zsh -lc 脚本，先做白名单校验，不合法直接拒绝（win32 分支已走 escapeBatchText）
-  if (params && !isShellSafeParameters(params)) {
-    throw new Error('不安全的启动参数');
-  }
+  // info POSIX 分支：参数已通过统一白名单校验，原样拼接进 bash/zsh -lc 脚本（win32 分支额外走 escapeBatchText）
   const quoted = posixQuote(input.executable);
   return params ? `${quoted} ${params}` : quoted;
 }

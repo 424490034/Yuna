@@ -35,6 +35,8 @@ export interface ListModelsConfig {
   headers?: Record<string, string>;
   // info 厂商 ID（可选，用于日志区分）
   vendorId?: string;
+  // info fetch 注入（可选；调用方传提供商代理 fetch，缺省走全局 fetch）
+  fetchImpl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 }
 
 // info Anthropic API 版本号
@@ -243,7 +245,8 @@ export async function listModels(
   const vendorLabel = config.vendorId || config.apiProtocol;
 
   try {
-    const response = await fetch(url, {
+    const doFetch = config.fetchImpl ?? fetch;
+    const response = await doFetch(url, {
       method: 'GET',
       headers,
       signal: abortSignal,

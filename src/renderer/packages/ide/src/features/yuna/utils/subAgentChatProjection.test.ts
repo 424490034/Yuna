@@ -28,8 +28,8 @@ function makeAside(): ChatMessage {
 	});
 }
 
-/** 构造子 Agent 快照条目（携带一条 assistant 回复，用于去重匹配） */
-function makeAgent(reply: string): AgentSessionSnapshotAgent {
+/** 构造子 Agent 快照条目（携带一条 assistant 回复，用于去重匹配）；status 缺省为正常完成态 */
+function makeAgent(reply: string, status: AgentSessionSnapshotAgent['status'] = 'completed'): AgentSessionSnapshotAgent {
 	return {
 		id: 'ta-1',
 		parentAgentId: null,
@@ -37,7 +37,7 @@ function makeAgent(reply: string): AgentSessionSnapshotAgent {
 		title: 'task',
 		runProfile: 'full',
 		background: true,
-		status: 'completed',
+		status,
 		lastOutputSummary: '',
 		lastInputSummary: '',
 		lastResultSummary: '',
@@ -72,6 +72,83 @@ describe('filterDuplicateSubAgentReplies', () => {
 	it('无子 Agent 时原样返回同一引用', () => {
 		const messages: ChatMessage[] = [makeMsg({ role: 'user', content: 'Q' })];
 		expect(filterDuplicateSubAgentReplies(messages, {})).toBe(messages);
+	});
+
+	it('当轮结论与子智能体回复重复时保留（末轮不得被清空）', () => {
+		// info 回归：末轮结论与子智能体回复逐字相同时，隐藏它会让整轮内容在收尾瞬间消失，
+		// info 而切换会话后子智能体快照为空、过滤失效又恢复显示 —— 表现为「回合结束突然空白」
+		const reply = '子任务回复';
+		const messages: ChatMessage[] = [
+			makeMsg({ role: 'user', content: 'Q' }),
+			makeMsg({ role: 'assistant', content: reply }),
+		];
+		const filtered = filterDuplicateSubAgentReplies(messages, { 'ta-1': makeAgent(reply) });
+		expect(filtered.some((m) => m.content === reply)).toBe(true);
+		expect(filtered.length).toBe(messages.length);
+	});
+
+	it('当轮结论之后仍有后续回复时，重复的中间回复照常隐藏', () => {
+		// info 去重职责不变：非结论位置的重复回复仍然隐藏
+		const reply = '子任务回复';
+		const messages: ChatMessage[] = [
+			makeMsg({ role: 'user', content: 'Q' }),
+			makeMsg({ role: 'assistant', content: reply }),
+			makeMsg({ role: 'assistant', content: '收尾总结' }),
+		];
+		const filtered = filterDuplicateSubAgentReplies(messages, { 'ta-1': makeAgent(reply) });
+		expect(filtered.some((m) => m.content === reply)).toBe(false);
+		expect(filtered.some((m) => m.content === '收尾总结')).toBe(true);
+	});
+
+	it('子智能体失败（failed）时，父级复述其失败说明不隐藏', () => {
+		// info 失败是独立生命周期事实：去重只针对正常完成的回复，
+		// info 失败说明若被隐藏，用户只能从卡片标签得知子任务已失败
+		const reply = '子任务执行失败：超时退出';
+		const messages: ChatMessage[] = [
+			makeMsg({ role: 'user', content: 'Q' }),
+			makeMsg({ role: 'assistant', content: reply }),
+			makeMsg({ role: 'assistant', content: '收尾总结' }),
+		];
+		const filtered = filterDuplicateSubAgentReplies(messages, { 'ta-1': makeAgent(reply, 'failed') });
+		expect(filtered.some((m) => m.content === reply)).toBe(true);
+		expect(filtered.some((m) => m.content === '收尾总结')).toBe(true);
+	});
+
+	it('子智能体中止（stopped）时，父级复述其中止说明不隐藏', () => {
+		const reply = '子任务已中止';
+		const messages: ChatMessage[] = [
+			makeMsg({ role: 'user', content: 'Q' }),
+			makeMsg({ role: 'assistant', content: reply }),
+			makeMsg({ role: 'assistant', content: '收尾总结' }),
+		];
+		const filtered = filterDuplicateSubAgentReplies(messages, { 'ta-1': makeAgent(reply, 'stopped') });
+		expect(filtered.some((m) => m.content === reply)).toBe(true);
+	});
+
+	it('尾部存在空内容 assistant 消息时，结论取最后一条有内容的消息', () => {
+		// info 无文本收尾轮会落一条空 assistant 消息（终答为空串），
+		// info 结论不能落在该空消息上，否则真正有内容的输出仍会被去重隐藏
+		const reply = '子任务回复';
+		const messages: ChatMessage[] = [
+			makeMsg({ role: 'user', content: 'Q' }),
+			makeMsg({ role: 'assistant', content: reply }),
+			makeMsg({ role: 'assistant', content: '' }),
+		];
+		const filtered = filterDuplicateSubAgentReplies(messages, { 'ta-1': makeAgent(reply) });
+		expect(filtered.some((m) => m.content === reply)).toBe(true);
+	});
+
+	it('尾部空消息不改变去重：非结论位置的重复回复仍隐藏', () => {
+		const reply = '子任务回复';
+		const messages: ChatMessage[] = [
+			makeMsg({ role: 'user', content: 'Q' }),
+			makeMsg({ role: 'assistant', content: reply }),
+			makeMsg({ role: 'assistant', content: '收尾总结' }),
+			makeMsg({ role: 'assistant', content: '' }),
+		];
+		const filtered = filterDuplicateSubAgentReplies(messages, { 'ta-1': makeAgent(reply) });
+		expect(filtered.some((m) => m.content === reply)).toBe(false);
+		expect(filtered.some((m) => m.content === '收尾总结')).toBe(true);
 	});
 });
 

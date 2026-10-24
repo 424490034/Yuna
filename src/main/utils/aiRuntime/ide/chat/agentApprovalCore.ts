@@ -1,221 +1,39 @@
 /**
- * IDE agent 工具审批决策纯核心：权限规则引擎（deny > ask > allow）、
- * Bash 三档策略、低风险命令白名单与审批卡片语义映射。
+ * IDE agent 工具审批决策纯核心：shell 三档策略、低风险命令白名单与审批卡片语义映射。
+ * 权限规则引擎拆分于 toolPermissionRuleEngine（名称/内容匹配 + deny > ask > allow 解析），
+ * 能力工具门拆分于 capabilityGateCore（computer / browser 两级判定），两者经本文件门面重导出，
+ * 既有调用方 import 路径保持不变。
  * 无 IO / 无事件，便于单测；调用方（ideChatService）负责交互门与事件推送。
  */
 
-/** 工具权限规则（渲染层 settings.agent.toolPermissionRules 元素） */
-export interface AgentToolPermissionRule {
-  id?: string;
-  behavior: 'allow' | 'deny' | 'ask';
-  toolName: string;
-  ruleContent?: string;
-}
+import type { InteractionSafetySettings } from './toolPermissionRuleEngine';
 
-/** 审批决策用的工具调用形状（宽松） */
-export interface ApprovalToolCall {
-  name: string;
-  arguments: Record<string, unknown>;
-}
+// info 权限规则引擎门面：规则形状、名称/内容匹配与三级优先级解析
+export type {
+  AgentToolPermissionRule,
+  ApprovalToolCall,
+  ResolvedToolPermission,
+  ShellPermissionMode,
+  InteractionSafetySettings,
+  ToolPermissionRuleSource,
+} from './toolPermissionRuleEngine';
+export {
+  resolveToolPermissionFromRules,
+  hasMatchingAskRule,
+  resolveEffectiveToolPermissionRules,
+} from './toolPermissionRuleEngine';
 
-/** 规则解析结果：allow 直接放行 / deny 拒绝 / delegate 交给默认闸门 */
-export type ResolvedToolPermission = 'allow' | 'deny' | 'delegate';
-
-/** Bash 三档策略（settings.agent.shellPermissionMode） */
-export type ShellPermissionMode = 'always' | 'rules' | 'ask_every_time';
-
-/** 交互与安全设置快照（readIdeInteractionSettings 归一结果） */
-export interface InteractionSafetySettings {
-  confirmWrites: boolean;
-  mistakeLimitEnabled: boolean;
-  mistakeThreshold: number;
-  shellPermissionMode: ShellPermissionMode;
-  skipSafeShellCommandsConfirm: boolean;
-  shouldAvoidPermissionPrompts: boolean;
-  toolPermissionRules: AgentToolPermissionRule[];
-}
-
-/** 规则工具名别名表（小写键）：渲染层旧名/通用名 → 主进程实际工具名 */
-const TOOL_NAME_ALIASES: Record<string, readonly string[]> = {
-  bash: ['run_command', 'terminal'],
-  write: ['write_file'],
-  edit: ['edit_file'],
-};
-
-/** 规则工具名匹配：空或 * 通配任意；尾部 * 前缀匹配；别名归一（Bash/Write/Edit 等） */
-function toolNameMatches(callName: string, ruleToolName: string): boolean {
-  const r = ruleToolName.trim();
-  if (!r || r === '*') return true;
-  if (callName === r) return true;
-  // info 别名归一：设置页默认名/旧名（Bash/Write/Edit）等价主进程实际工具名，
-  // 否则按默认名配置的 allow/deny 规则永不命中
-  const aliases = TOOL_NAME_ALIASES[r.toLowerCase()];
-  if (aliases?.includes(callName)) return true;
-  if (r.endsWith('*')) {
-    return callName.startsWith(r.slice(0, -1));
-  }
-  return false;
-}
-
-/**
- * 轻量 glob 匹配（支持 * ? ** [seq] [!seq]，忽略大小写）。
- * 采用 minimatch nocase+dot 语义：单 '*'/'?' 不跨越路径分隔符 '/'（单段匹配），
- * 双星 '**' 跨目录段（后随分隔符时可匹配零个目录段）；规则匹配场景（路径/命令）够用且零依赖。
- */
-function globMatch(pattern: string, value: string): boolean {
-  let re = '';
-  for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i] ?? '';
-    if (ch === '*') {
-      if (pattern[i + 1] === '*') {
-        // info '**' 跨目录段：'**/' 吞并分隔符（可匹配零段），独立 '**' 匹配任意字符
-        if (pattern[i + 2] === '/') {
-          re += '(?:.*/)?';
-          i += 2;
-        } else {
-          re += '.*';
-          i += 1;
-        }
-      } else {
-        // info 单 '*' 不跨 '/'（minimatch 单段语义，防止 allow 规则意外放行多段路径）
-        re += '[^/]*';
-      }
-    } else if (ch === '?') {
-      // info 单 '?' 不跨 '/'（minimatch 单段语义）
-      re += '[^/]';
-    } else if (ch === '[') {
-      const close = pattern.indexOf(']', i + 1);
-      if (close === -1) {
-        re += '\\[';
-      } else {
-        let seq = pattern.slice(i + 1, close);
-        const negated = seq.startsWith('!');
-        if (negated) seq = seq.slice(1);
-        re += `[${negated ? '^' : ''}${seq.replace(/[\\\]]/g, '\\$&')}]`;
-        i = close;
-      }
-    } else {
-      re += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-    }
-  }
-  return new RegExp(`^${re}$`, 'i').test(value);
-}
-
-/** 规则内容匹配：Bash 匹配命令、写工具匹配路径、其余 JSON 子串 */
-function ruleContentMatches(
-  call: ApprovalToolCall,
-  ruleContent: string | undefined,
-): boolean {
-  if (ruleContent == null || ruleContent === '') return true;
-  const rc = ruleContent.trim();
-
-  // info terminal 与 run_command 同为 shell 通道：Bash 规则的命令匹配语义对两者一致
-  if (
-    call.name === 'run_command' ||
-    call.name === 'Bash' ||
-    call.name === 'terminal'
-  ) {
-    const cmd = String(call.arguments.command ?? '').trim();
-    if (!cmd) return false;
-    if (rc.includes('*') || rc.includes('?') || rc.includes('[')) {
-      return globMatch(rc, cmd);
-    }
-    return cmd === rc || cmd.startsWith(`${rc} `);
-  }
-
-  if (
-    call.name === 'write_file' ||
-    call.name === 'edit_file' ||
-    call.name === 'Write' ||
-    call.name === 'Edit'
-  ) {
-    // info 路径字段兼容：IDE 自建写类工具参数名为 relPath，与 file_path/path 变体一并识别
-    const rel = String(
-      call.arguments.file_path ??
-        call.arguments.path ??
-        call.arguments.relPath ??
-        call.arguments.rel_path ??
-        '',
-    ).replace(/\\/g, '/');
-    if (!rel) return false;
-    if (rc.includes('*') || rc.includes('?') || rc.includes('[')) {
-      return globMatch(rc, rel);
-    }
-    return rel === rc || rel.endsWith(`/${rc}`) || rel.endsWith(rc);
-  }
-
-  // info debug（DAP）：ruleContent 匹配 params.action——取 rc 首个空格前 token（「始终允许」
-  // info 落库的 ruleContent 为审批摘要串，首 token 即 action），实现 action 级豁免粒度：
-  // info 允许 launch 不豁免 evaluate/terminate；rc 为 '*' 豁免全部执行类 action
-  if (call.name === 'debug') {
-    // info 兼容 action / command 两种承载（装配侧 gate 以 command 传 action，单测以 action 传）
-    const action = String(call.arguments.action ?? call.arguments.command ?? '').trim();
-    if (!action) return false;
-    if (rc === '*') return true;
-    return action === rc.split(/\s+/)[0];
-  }
-
-  try {
-    return JSON.stringify(call.arguments).includes(rc);
-  } catch {
-    return false;
-  }
-}
-
-/** 收集与调用匹配的全部规则 */
-function collectMatchingRules(
-  call: ApprovalToolCall,
-  rules: AgentToolPermissionRule[] | undefined,
-): AgentToolPermissionRule[] {
-  if (!rules?.length) return [];
-  return rules.filter(
-    (r) =>
-      toolNameMatches(call.name, r.toolName) &&
-      ruleContentMatches(call, r.ruleContent),
-  );
-}
-
-/**
- * 按 toolPermissionRules 解析权限：deny 优先，其次 ask，最后 allow；
- * 无匹配规则返回 delegate（交给三档/写确认等默认闸门）。
- * avoidPrompt 时 ask 视为 deny（无 UI 后台场景）。
- */
-export function resolveToolPermissionFromRules(
-  call: ApprovalToolCall,
-  rules: AgentToolPermissionRule[] | undefined,
-  opts?: { avoidPermissionPrompts?: boolean },
-): ResolvedToolPermission {
-  const matching = collectMatchingRules(call, rules);
-  if (matching.length === 0) return 'delegate';
-
-  let hasDeny = false;
-  let hasAsk = false;
-  let hasAllow = false;
-  for (const r of matching) {
-    if (r.behavior === 'deny') hasDeny = true;
-    else if (r.behavior === 'ask') hasAsk = true;
-    else hasAllow = true;
-  }
-
-  if (hasDeny) return 'deny';
-  if (hasAsk) {
-    return opts?.avoidPermissionPrompts ? 'deny' : 'delegate';
-  }
-  if (hasAllow) return 'allow';
-  return 'delegate';
-}
-
-/**
- * 是否存在命中调用的 ask 规则。
- * 用于区分「无匹配规则 delegate」与「命中 ask 规则 delegate」——
- * 后者在 URL 设备写等无默认闸门的工具名上需强制审批，避免 ask 被静默忽略。
- */
-export function hasMatchingAskRule(
-  call: ApprovalToolCall,
-  rules: AgentToolPermissionRule[] | undefined,
-): boolean {
-  return collectMatchingRules(call, rules).some((r) => r.behavior === 'ask');
-}
+// info 能力工具门门面：computer / browser 的两级判定（权限规则 → always 档）
+export type {
+  CapabilityToolGateAction,
+  CapabilityToolGateInput,
+  ToolGateDecision,
+} from './capabilityGateCore';
+export {
+  isCapabilityGateToolName,
+  resolveCapabilityToolGateAction,
+  resolveCapabilityToolGateDecision,
+} from './capabilityGateCore';
 
 /** 低风险 shell 白名单：设置允许时跳过确认 */
 export function isSafeShellCommandForAutoApprove(cmd: string): boolean {

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * turnPrimitives 原语契约测试（mock 'ai' SDK：流式请求聚合 + 工具调用分发）
  */
 
@@ -49,6 +49,8 @@ jest.mock('ai', () => {
       lastParams = null;
     },
     tool: (def: unknown) => def,
+    // info 生产链经 thinkingReplayGuard 包装模型；mock 透传恒等以保留被测行为
+    wrapLanguageModel: (opts: { model: unknown }) => opts.model,
   };
 });
 

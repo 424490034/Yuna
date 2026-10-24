@@ -51,3 +51,49 @@ describe('describeStreamError 上游详情透出', () => {
     expect(desc.detail).toContain('stream aborted by provider');
   });
 });
+
+describe('describeStreamError 上游错误壳解析', () => {
+  it('Anthropic 壳（无状态码）→ 用户消息携带上游 type 与 message 原文', () => {
+    const raw =
+      '{"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model does not support this protocol."}}';
+    const desc = describeStreamError(raw);
+    expect(desc.message).toContain('ModelProtocolUnsupported');
+    expect(desc.message).toContain('Model does not support this protocol.');
+    // info detail 保留原始 JSON 全文，界面展开可回溯
+    expect(desc.detail).toContain('ModelProtocolUnsupported');
+  });
+
+  it('403 + RegionError 壳 → 认证分类保持，消息透出地区原因', () => {
+    const raw =
+      'HTTP 403: {"type":"error","error":{"type":"RegionError","message":"This model is not available in your country"}}';
+    const desc = describeStreamError(errWithStatus(403, raw));
+    expect(desc.code).toBe('AIRUNTIME_UNAUTHORIZED');
+    expect(desc.statusCode).toBe(403);
+    expect(desc.message).toContain('RegionError');
+    expect(desc.message).toContain('This model is not available in your country');
+  });
+
+  it('OpenAI 壳（400）→ 消息携带上游 server_error 明细', () => {
+    const raw =
+      '{"error":{"type":"server_error","message":"Upstream request failed: Invalid credential"}}';
+    const desc = describeStreamError(errWithStatus(400, raw));
+    expect(desc.statusCode).toBe(400);
+    expect(desc.message).toContain('server_error');
+    expect(desc.message).toContain('Upstream request failed: Invalid credential');
+  });
+
+  it('429 限流 + 错误壳 → 分类码不变，壳信息进 detail', () => {
+    const raw =
+      '{"error":{"type":"rate_limit_error","message":"Too many requests"}}';
+    const desc = describeStreamError(errWithStatus(429, raw));
+    expect(desc.code).toBe('AIRUNTIME_RATE_LIMITED');
+    expect(desc.retryable).toBe(true);
+    expect(desc.detail).toContain('rate_limit_error');
+  });
+
+  it('非 JSON 普通错误 → 行为不变（回归）', () => {
+    const desc = describeStreamError(errWithStatus(400, 'plain bad request text'));
+    expect(desc.message).toContain('HTTP 400');
+    expect(desc.detail).toBe('plain bad request text');
+  });
+});

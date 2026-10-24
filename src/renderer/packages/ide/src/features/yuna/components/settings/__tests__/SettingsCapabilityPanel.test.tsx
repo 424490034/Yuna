@@ -1,24 +1,27 @@
 /**
  * SettingsCapabilityPanel.test — 通用面板能力分组契约测试
  *
- * 覆盖：浏览器引擎两档分段控件 / 电脑操作开关 / 变更回调载荷
- *      单选组键盘契约（方向键移动选中项 + roving tabindex）
+ * 覆盖：外部调用分组（标题 + 说明）/ 浏览器引擎两档单选卡 / 电脑操作开关卡
+ *      变更回调载荷 / 单选组键盘契约（方向键移动选中项 + roving tabindex）
  *      面板说明文字与提示语的对比度守卫
  */
 import { createEvent, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import React from 'react';
 import { I18nProvider } from '../../../i18n';
+import { messagesZhCN } from '../../../i18n/messages.zh-CN';
+import { messagesEn } from '../../../i18n/messages.en';
 import { SettingsCapabilityPanel } from '../SettingsCapabilityPanel';
 import type { CapabilitySettings } from '../../../../../../../../../shared/ide/capabilitySettings';
+import {
+	collectRuleBodies,
+	contrastRatio,
+	readStyle,
+	readToken,
+} from './helpers/capabilityStyleGuard';
 
 /** 默认能力设置 */
 const DEFAULT_VALUE: CapabilitySettings = { browserEngine: 'builtin', computerEnabled: false };
-
-/** 样式表目录（相对仓库根） */
-const STYLE_DIR = 'src/renderer/packages/ide/src/features/yuna/styles';
 
 /** 渲染面板（包 i18n Provider） */
 function renderPanel(
@@ -47,61 +50,14 @@ function renderControlled(initial: CapabilitySettings = DEFAULT_VALUE) {
 	);
 }
 
-/** 读取样式表文本 */
-function readStyle(file: string): string {
-	return readFileSync(join(STYLE_DIR, file), 'utf8');
+/** 断言某个引擎档位的选中态 */
+function expectEngineChecked(name: RegExp, checked: boolean): void {
+	expect(screen.getByRole('radio', { name })).toHaveAttribute('aria-checked', String(checked));
 }
 
-/** 收集样式表中所有命中某类名的规则体 */
-function collectRuleBodies(css: string, className: string): string[] {
-	const re = new RegExp(`\\.${className}[^\\{]*\\{([^}]*)\\}`, 'g');
-	const bodies: string[] = [];
-	let match = re.exec(css);
-	while (match) {
-		bodies.push(match[1]);
-		match = re.exec(css);
-	}
-	return bodies;
-}
-
-/** 读取某主题根块内的 token 色值 */
-function readToken(css: string, rootSelector: string, token: string): string {
-	const escaped = rootSelector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-	const block = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(css);
-	if (!block) {
-		return '';
-	}
-	const tokenMatch = new RegExp(`${token}\\s*:\\s*(#[0-9a-fA-F]{3,8})`).exec(block[1]);
-	return tokenMatch ? tokenMatch[1] : '';
-}
-
-/** 相对亮度（WCAG 2.x） */
-function relativeLuminance(hex: string): number {
-	const raw = hex.replace('#', '');
-	const full =
-		raw.length === 3
-			? raw
-					.split('')
-					.map((c) => c + c)
-					.join('')
-			: raw.slice(0, 6);
-	/** 单通道线性化 */
-	const channel = (value: number) => {
-		const s = value / 255;
-		return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-	};
-	const r = channel(parseInt(full.slice(0, 2), 16));
-	const g = channel(parseInt(full.slice(2, 4), 16));
-	const b = channel(parseInt(full.slice(4, 6), 16));
-	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-/** 对比度（WCAG 2.x） */
-function contrastRatio(fg: string, bg: string): number {
-	const l1 = relativeLuminance(fg);
-	const l2 = relativeLuminance(bg);
-	const [hi, lo] = l1 > l2 ? [l1, l2] : [l2, l1];
-	return (hi + 0.05) / (lo + 0.05);
+/** 断言某个引擎档位的 Tab 停靠点 */
+function expectEngineTabStop(name: RegExp, tabIndex: number): void {
+	expect(screen.getByRole('radio', { name })).toHaveAttribute('tabindex', String(tabIndex));
 }
 
 describe('SettingsCapabilityPanel', () => {
@@ -137,14 +93,8 @@ describe('SettingsCapabilityPanel', () => {
 
 	it('当前引擎档位标记为选中', () => {
 		renderPanel({ browserEngine: 'external', computerEnabled: true });
-		expect(screen.getByRole('radio', { name: /外置浏览器/ })).toHaveAttribute(
-			'aria-checked',
-			'true',
-		);
-		expect(screen.getByRole('radio', { name: /内置浏览器/ })).toHaveAttribute(
-			'aria-checked',
-			'false',
-		);
+		expectEngineChecked(/外置浏览器/, true);
+		expectEngineChecked(/内置浏览器/, false);
 		expect(screen.getByRole('switch', { name: /电脑操作/ })).toHaveAttribute(
 			'aria-checked',
 			'true',
@@ -157,30 +107,18 @@ describe('SettingsCapabilityPanel 单选组键盘契约', () => {
 		renderControlled();
 		const group = screen.getByRole('radiogroup', { name: /浏览器引擎/ });
 		fireEvent.keyDown(group, { key: 'ArrowRight' });
-		expect(screen.getByRole('radio', { name: /外置浏览器/ })).toHaveAttribute(
-			'aria-checked',
-			'true',
-		);
+		expectEngineChecked(/外置浏览器/, true);
 		fireEvent.keyDown(group, { key: 'ArrowLeft' });
-		expect(screen.getByRole('radio', { name: /内置浏览器/ })).toHaveAttribute(
-			'aria-checked',
-			'true',
-		);
+		expectEngineChecked(/内置浏览器/, true);
 	});
 
 	it('上下方向键同样可移动选中项', () => {
 		renderControlled();
 		const group = screen.getByRole('radiogroup', { name: /浏览器引擎/ });
 		fireEvent.keyDown(group, { key: 'ArrowDown' });
-		expect(screen.getByRole('radio', { name: /外置浏览器/ })).toHaveAttribute(
-			'aria-checked',
-			'true',
-		);
+		expectEngineChecked(/外置浏览器/, true);
 		fireEvent.keyDown(group, { key: 'ArrowUp' });
-		expect(screen.getByRole('radio', { name: /内置浏览器/ })).toHaveAttribute(
-			'aria-checked',
-			'true',
-		);
+		expectEngineChecked(/内置浏览器/, true);
 	});
 
 	it('方向键事件阻止默认滚动行为', () => {
@@ -193,28 +131,87 @@ describe('SettingsCapabilityPanel 单选组键盘契约', () => {
 
 	it('单选组只保留一个 Tab 停靠点（roving tabindex）', () => {
 		renderPanel();
-		expect(screen.getByRole('radio', { name: /内置浏览器/ })).toHaveAttribute(
-			'tabindex',
-			'0',
-		);
-		expect(screen.getByRole('radio', { name: /外置浏览器/ })).toHaveAttribute(
-			'tabindex',
-			'-1',
-		);
+		expectEngineTabStop(/内置浏览器/, 0);
+		expectEngineTabStop(/外置浏览器/, -1);
 	});
 
 	it('方向键切换后 Tab 停靠点跟随选中项', () => {
 		renderControlled();
 		const group = screen.getByRole('radiogroup', { name: /浏览器引擎/ });
 		fireEvent.keyDown(group, { key: 'ArrowRight' });
-		expect(screen.getByRole('radio', { name: /外置浏览器/ })).toHaveAttribute(
-			'tabindex',
-			'0',
+		expectEngineTabStop(/外置浏览器/, 0);
+		expectEngineTabStop(/内置浏览器/, -1);
+	});
+});
+
+describe('SettingsCapabilityPanel 外部调用分组', () => {
+	it('渲染外部调用分组标题与说明', () => {
+		renderPanel();
+		expect(screen.getByRole('heading', { name: '外部调用' })).toBeInTheDocument();
+		expect(screen.getByText(/这些能力让智能体跳出 IDE/)).toBeInTheDocument();
+	});
+
+	it('浏览器引擎以单选卡片形式呈现两个档位', () => {
+		renderPanel();
+		expect(screen.getByRole('radiogroup', { name: /浏览器引擎/ })).toBeInTheDocument();
+		expect(screen.getAllByRole('radio')).toHaveLength(2);
+		expect(screen.getByRole('radio', { name: /内置浏览器/ })).toBeInTheDocument();
+		expect(screen.getByRole('radio', { name: /外置浏览器/ })).toBeInTheDocument();
+	});
+
+	it('电脑操作以开关卡片形式呈现', () => {
+		renderPanel();
+		expect(screen.getByRole('switch', { name: /电脑操作/ })).toBeInTheDocument();
+		expect(
+			screen.getByText('电脑操作', { selector: '.ref-settings-capability-card-title' }),
+		).toBeInTheDocument();
+	});
+
+	it('选中档位的卡片带选中态标记', () => {
+		renderPanel({ browserEngine: 'external', computerEnabled: true });
+		expect(screen.getByRole('radio', { name: /外置浏览器/ }).className).toContain(
+			'is-selected',
 		);
-		expect(screen.getByRole('radio', { name: /内置浏览器/ })).toHaveAttribute(
-			'tabindex',
-			'-1',
+		expect(screen.getByRole('radio', { name: /内置浏览器/ }).className).not.toContain(
+			'is-selected',
 		);
+	});
+
+	it('电脑操作开关卡片在开启态带选中态标记', () => {
+		renderPanel({ browserEngine: 'builtin', computerEnabled: true });
+		const card = screen.getByRole('switch', { name: /电脑操作/ }).closest(
+			'.ref-settings-capability-card',
+		);
+		expect(card?.className).toContain('is-selected');
+	});
+
+	it('外部调用分组文案在中英文案表齐备（面板实际使用的全部 12 个 key）', () => {
+		const keys = [
+			'settings.general.externalCalls',
+			'settings.general.externalCallsDesc',
+			'settings.general.externalCallsBrowser',
+			'settings.general.externalCallsComputer',
+			'settings.general.browserEngine',
+			'settings.general.browserEngineBuiltin',
+			'settings.general.browserEngineBuiltinDesc',
+			'settings.general.browserEngineExternal',
+			'settings.general.browserEngineExternalDesc',
+			'settings.general.browserEngineHint',
+			'settings.general.computerUse',
+			'settings.general.computerUseHint',
+		];
+		expect(keys).toHaveLength(12);
+		for (const key of keys) {
+			expect(messagesZhCN[key]).toBeTruthy();
+			expect(messagesEn[key]).toBeTruthy();
+		}
+	});
+
+	it('能力卡图标为内联 SVG（不以 <img> 引用位图，stroke 随主题令牌着色）', () => {
+		const { container } = renderPanel();
+		expect(container.querySelectorAll('img')).toHaveLength(0);
+		// 分组图标 + 两档单选卡 + 电脑操作开关卡 = 4 个内联 SVG
+		expect(container.querySelectorAll('svg').length).toBeGreaterThanOrEqual(4);
 	});
 });
 
@@ -230,6 +227,71 @@ describe('通用面板说明文字对比度', () => {
 		}
 		expect(descBodies[0]).toContain('var(--void-fg-2)');
 		expect(hintBodies[0]).toContain('var(--void-fg-2)');
+	});
+
+	it('卡片描述文字沿用提亮后的次级前景色令牌（fg-1）', () => {
+		const css = readStyle('index.css');
+		const descBodies = collectRuleBodies(css, 'ref-settings-capability-card-desc');
+		expect(descBodies.length).toBeGreaterThan(0);
+		for (const body of descBodies) {
+			expect(body).not.toContain('--void-fg-3');
+		}
+		expect(descBodies[0]).toContain('var(--void-fg-1)');
+	});
+
+	it('分组内提示语提亮至次级前景色（fg-1），修复暗色主题低对比度', () => {
+		const css = readStyle('index.css');
+		const overrideBodies = collectRuleBodies(
+			css,
+			'ref-settings-capability-group .ref-settings-field-hint'.replace(/\s+/g, '\\s+'),
+		);
+		// collectRuleBodies 按类名匹配，这里直接断言组合选择器规则存在且提亮
+		expect(overrideBodies.length).toBeGreaterThan(0);
+		for (const body of overrideBodies) {
+			expect(body).toContain('var(--void-fg-1)');
+			expect(body).not.toContain('--void-fg-3');
+		}
+	});
+
+	it('电脑操作整卡承载交互：卡片即 switch 按钮，开关轨道为纯视觉装饰', () => {
+		renderPanel();
+		const switchEl = screen.getByRole('switch', { name: /电脑操作/ });
+		expect(switchEl.tagName).toBe('BUTTON');
+		expect(switchEl.className).toContain('ref-settings-capability-card');
+		// 视觉开关轨道不单独承载交互（aria-hidden 纯装饰）
+		const visualToggle = switchEl.querySelector('.ref-settings-toggle');
+		expect(visualToggle).not.toBeNull();
+		expect(visualToggle).toHaveAttribute('aria-hidden', 'true');
+	});
+
+	it('整卡点击区域切换开关状态', () => {
+		const onChange = jest.fn();
+		renderPanel(DEFAULT_VALUE, onChange);
+		// 点击卡片文字区域（而非开关轨道）也能切换
+		fireEvent.click(screen.getByText('电脑操作', { selector: '.ref-settings-capability-card-title' }));
+		expect(onChange).toHaveBeenCalledWith(
+			expect.objectContaining({ computerEnabled: true }),
+		);
+	});
+
+	it('分组整体套卡片外壳（与网络代理卡片同构的边框 / 圆角 / 底色）', () => {
+		const css = readStyle('index.css');
+		const groupBodies = collectRuleBodies(css, 'ref-settings-capability-group');
+		const body = groupBodies.find((item) => item.includes('border'));
+		expect(body).toBeTruthy();
+		expect(body).toContain('border: 1px solid');
+		expect(body).toContain('border-radius');
+		expect(body).toContain('background');
+	});
+
+	it('单选卡与开关卡 hover 交互一致（均高亮强调色边框）', () => {
+		const css = readStyle('index.css');
+		const radioHover = collectRuleBodies(css, 'ref-settings-capability-card\\:is\\(button\\):hover');
+		const toggleHover = collectRuleBodies(css, 'ref-settings-capability-card--toggle:hover');
+		expect(radioHover.length).toBeGreaterThan(0);
+		expect(toggleHover.length).toBeGreaterThan(0);
+		expect(radioHover[0]).toContain('var(--void-accent)');
+		expect(toggleHover[0]).toContain('var(--void-accent)');
 	});
 
 	it('次级前景色令牌在深/浅主题下对面板底色的对比度均达 WCAG AA（≥4.5:1）', () => {

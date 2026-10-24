@@ -18,6 +18,8 @@ import {
 } from '../../core/modelPredicates';
 import { getThinkingBudget } from '../../core/reasoningBudget';
 import { EFFORT_RATIO } from '../../core/reasoningConstants';
+// info 推理模型固定温度判定单一权威（与请求组装层同口径，避免多处正则分叉漂移）
+import { isReasoningModelFixedTemperature } from '../../core/nativeRequestBody';
 
 /** IDE 渲染层思考档位（与渲染层 ThinkingLevel 一致；auto = 主模型分类器自适应档） */
 export type IdeThinkingLevel = 'auto' | 'off' | 'low' | 'medium' | 'high' | 'max';
@@ -64,14 +66,10 @@ export function coerceIdeThinkingLevel(value: unknown): IdeThinkingLevel {
     : IDE_THINKING_DEFAULT_LEVEL;
 }
 
-/**
- * OpenAI 推理模型温度强制判定（thinkingLevel openAICompatibleEffectiveTemperature）：
- * gpt-5/o1/o3/o4 系列 API 仅接受 temperature=1，非 1 值官方端点 400
- */
-export function isReasoningModelFixedTemperature(modelId: string): boolean {
-  const id = modelId.toLowerCase();
-  return /gpt-5|o1|o3|o4/.test(id);
-}
+// info OpenAI 推理模型温度强制判定改为复用 core 层单一权威实现（上方 import），
+// info 覆盖 o 系/GPT-5/GPT-6 系代际并带词边界（此处原独立正则缺 gpt-6 且子串匹配有误命中风险）
+// info re-export 维持既有消费方（ideChatService / 子代理）导入路径不变
+export { isReasoningModelFixedTemperature };
 
 /** thinking 预算降级用的窗口空间信息（contextWindow 与估算 prompt tokens 齐备时启用降级） */
 export type IdeThinkingWindowInfo = {

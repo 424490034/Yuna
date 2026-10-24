@@ -19,6 +19,14 @@ import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { fetchWithTransportRetry } from './nativeLanguageModel';
 import { withLlmTransportRetry } from './llmTransportCore';
 import { createOpenAIResponsesLanguageModel } from './nativeResponsesLanguageModel';
+// info openai-responses 端点规范化 + opencode Go 网关会话头（纯函数，便于单测）
+import {
+  buildOpencodeSessionHeaders,
+  isOpencodeGatewayVendor,
+  resolveResponsesBaseUrl,
+} from './responsesEndpointCore';
+// info 思考回放护栏：跨模型签名预剥 + 签名类 400 透明重试
+import { withThinkingReplayGuard } from './thinkingReplayGuard';
 import { aiLogger } from '../../logger';
 import { customFetch } from '../observability/customFetch';
 import { resolveProxyFetch } from './proxyFetch';
@@ -97,12 +105,15 @@ type AnyEmbeddingModel = EmbeddingModelV2<string> | EmbeddingModelV3;
 function createSdkRetryFetch(
   label: string,
   proxyUrl?: string,
+  proxyNoProxy?: string[],
   providerId?: string,
   apiKeys?: readonly string[],
 ): typeof fetch {
   // info per-provider 代理 fetch 惰性解析（Promise 复用，重复请求零重建开销）
   const hasProxy = Boolean(proxyUrl?.trim());
-  const proxyFetchPromise = hasProxy ? resolveProxyFetch(proxyUrl) : null;
+  const proxyFetchPromise = hasProxy
+    ? resolveProxyFetch(proxyUrl, proxyNoProxy)
+    : null;
   const retryFetch = (async (
     url: string | URL | globalThis.Request,
     init?: RequestInit,
@@ -197,12 +208,25 @@ export function createLanguageModel(
           : {
               fetch: oauthToken
                 ? createClaudeOAuthFetch(
-                    createSdkRetryFetch('AnthropicSDK-OAuth', config.proxyUrl, vendorId || 'anthropic', apiKeys),
+                    createSdkRetryFetch(
+                      'AnthropicSDK-OAuth',
+                      config.proxyUrl,
+                      config.proxyNoProxy,
+                      vendorId || 'anthropic',
+                      apiKeys,
+                    ),
                   )
-                : createSdkRetryFetch('AnthropicSDK', config.proxyUrl, vendorId || 'anthropic', apiKeys),
+                : createSdkRetryFetch(
+                    'AnthropicSDK',
+                    config.proxyUrl,
+                    config.proxyNoProxy,
+                    vendorId || 'anthropic',
+                    apiKeys,
+                  ),
             }),
       });
-      return anthropic(modelId) as unknown as LanguageModelV3;
+      // info 套思考回放护栏（签名卫生与 400 自恢复仅 Anthropic 路径需要）
+      return withThinkingReplayGuard(anthropic(modelId) as unknown as LanguageModelV3);
     }
 
     case 'google-gemini': {
@@ -219,29 +243,53 @@ export function createLanguageModel(
               modelId,
               projectId: antigravityOauth.projectId ?? '',
               accessToken: antigravityOauth.accessToken,
-              baseFetch: createSdkRetryFetch('GeminiSDK-OAuth', config.proxyUrl, vendorId || 'gemini', apiKeys),
+              baseFetch: createSdkRetryFetch(
+                'GeminiSDK-OAuth',
+                config.proxyUrl,
+                config.proxyNoProxy,
+                vendorId || 'gemini',
+                apiKeys,
+              ),
             })
-          : createSdkRetryFetch('GeminiSDK', config.proxyUrl, vendorId || 'gemini', apiKeys),
+          : createSdkRetryFetch(
+              'GeminiSDK',
+              config.proxyUrl,
+              config.proxyNoProxy,
+              vendorId || 'gemini',
+              apiKeys,
+            ),
       });
       return google(modelId) as unknown as LanguageModelV3;
     }
 
     case 'openai-responses': {
-      const resolvedBaseUrl = resolveBaseUrlWithFallback(baseUrl, vendorId);
+      // info 端点规范化：裸域名/无版本段自动补 /v1（如 https://opencode.ai/zen/go → /v1/responses），
+      // info 已含版本段或显式 /responses 路径原样保留（用户自拼完整路径优先）
+      const resolvedBaseUrl = resolveResponsesBaseUrl(
+        resolveBaseUrlWithFallback(baseUrl, vendorId)
+      );
+
+      // info opencode Go 网关强制 x-opencode-session 头（缺失返回 MissingSessionID）：
+      // info 按厂商/端点判定后自动注入；用户 headers（身份预设 opencode / 手动配置）中
+      // info 已显式携带同名字段时以用户值为准（置于 spread 后位覆盖自动注入）
+      const opencodeSessionHeaders = isOpencodeGatewayVendor(vendorId, resolvedBaseUrl)
+        ? buildOpencodeSessionHeaders(undefined, true)
+        : {};
 
       aiLogger.info(
         `[AiRuntimeCore] 使用 OpenAI Responses provider: vendor=${vendorId || 'openai'}, model=${modelId}, baseUrl=${resolvedBaseUrl}`,
       );
 
-  return createOpenAIResponsesLanguageModel({
-    modelId,
-    apiKey,
-    ...(apiKeys ? { apiKeys } : {}),
-    baseUrl: resolvedBaseUrl,
-        headers,
+      return createOpenAIResponsesLanguageModel({
+        modelId,
+        apiKey,
+        ...(apiKeys ? { apiKeys } : {}),
+        baseUrl: resolvedBaseUrl,
+        headers: { ...opencodeSessionHeaders, ...(headers ?? {}) },
         provider: vendorId || 'openai',
         traceContext,
         proxyUrl: config.proxyUrl,
+        proxyNoProxy: config.proxyNoProxy,
       });
     }
 
@@ -259,19 +307,24 @@ export function createLanguageModel(
         `[AiRuntimeCore] 使用原生 chat/completions provider: vendor=${vendorId || 'openai'}, model=${modelId}, baseUrl=${resolvedBaseUrl}`,
       );
 
-  return createNativeLanguageModel({
-    modelId,
-    apiKey,
-    ...(apiKeys ? { apiKeys } : {}),
-    baseUrl: resolvedBaseUrl,
-        headers,
-        provider: vendorId || 'openai-compatible',
-        compatContext,
-        capabilities: config.capabilities,
-        traceContext,
-        proxyUrl: config.proxyUrl,
-        streamIncludeUsage: config.streamIncludeUsage,
-      });
+      // info 套思考回放护栏：completions 出口同样可能携带签名块（LiteLLM 类端点转发 Anthropic 历史），
+      // info 同模型前缀改写后的失配签名 400 由护栏剥完整性重试（跨模型预剥同 Anthropic 分支）
+      return withThinkingReplayGuard(
+        createNativeLanguageModel({
+          modelId,
+          apiKey,
+          ...(apiKeys ? { apiKeys } : {}),
+          baseUrl: resolvedBaseUrl,
+          headers,
+          provider: vendorId || 'openai-compatible',
+          compatContext,
+          capabilities: config.capabilities,
+          traceContext,
+          proxyUrl: config.proxyUrl,
+          proxyNoProxy: config.proxyNoProxy,
+          streamIncludeUsage: config.streamIncludeUsage,
+        }),
+      );
     }
   }
 }
@@ -317,7 +370,13 @@ export function createEmbeddingModel(
         headers,
         // info 建连重试 + 响应头超时兜底（采用主链路 fetchWithTransportRetry 防护，此前仅 SDK 默认行为）
         // info proxyUrl 存在时走 per-provider 代理（专项 F）
-        fetch: createSdkRetryFetch('EmbeddingSDK', config.proxyUrl, vendorId || 'openai', apiKeys),
+        fetch: createSdkRetryFetch(
+          'EmbeddingSDK',
+          config.proxyUrl,
+          config.proxyNoProxy,
+          vendorId || 'openai',
+          apiKeys,
+        ),
       });
       return openai.embedding(modelId) as unknown as EmbeddingModelV2<string>;
     }
@@ -336,6 +395,8 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
   private readonly headers?: Record<string, string>;
   // info Provider 级 HTTP(S) 代理（专项 F）：存在时请求走专用代理 fetch
   private readonly proxyUrl?: string;
+  // info 代理绕过规则（proxyUrl 存在时生效：命中规则的目标直连不走代理）
+  private readonly proxyNoProxy?: string[];
 
   constructor(
     modelId: string,
@@ -345,6 +406,7 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
       apiKey?: string;
       headers?: Record<string, string>;
       proxyUrl?: string;
+      proxyNoProxy?: string[];
     },
   ) {
     this.modelId = modelId;
@@ -353,6 +415,7 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
     this.apiKey = config.apiKey;
     this.headers = config.headers;
     this.proxyUrl = config.proxyUrl;
+    this.proxyNoProxy = config.proxyNoProxy;
   }
 
   async doRerank(
@@ -368,7 +431,7 @@ class OpenAICompatibleRerankingModel implements RerankingModelV3 {
     // info 传输重试包装（采用主链路防护）：网络异常/429/5xx 指数退避；abort 时立即中断；
     // info fetch 走 customFetch（Electron net.fetch）继承系统代理；proxyUrl 存在时切换 per-provider 代理 fetch
     const proxyFetchPromise = this.proxyUrl?.trim()
-      ? resolveProxyFetch(this.proxyUrl)
+      ? resolveProxyFetch(this.proxyUrl, this.proxyNoProxy)
       : null;
     const response = await withLlmTransportRetry(
       async () => {
@@ -450,5 +513,6 @@ export function createRerankModel(
     apiKey,
     headers,
     proxyUrl: config.proxyUrl,
+    proxyNoProxy: config.proxyNoProxy,
   });
 }

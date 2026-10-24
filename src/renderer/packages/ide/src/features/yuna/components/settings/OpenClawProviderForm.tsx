@@ -10,20 +10,30 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { getProviderIconUrl } from '../../utils/providerIcons';
+import type { ProviderIdentityPreset, ProviderIdentitySettings } from '../../utils/providerIdentitySettings';
+import type { ProviderProxyOverride } from '../../../../../../../../shared/ide/proxySettings';
 import type {
 	OpenClawAccountItem,
 	OpenClawAccountPayload,
 	OpenClawVendorItem,
 } from '../../hooks/useOpenClawAccounts';
 
-/** 保存载荷（新增走 account+apiKey，编辑走 providerId+updates+apiKey） */
+/** 保存载荷（新增走 account+apiKey，编辑走 providerId+updates+apiKey；proxyOverride/identityOverride 提交后由父组件写入覆盖层） */
 export type OpenClawFormSubmit =
-	| { mode: 'create'; account: OpenClawAccountPayload; apiKey?: string }
+	| {
+			mode: 'create';
+			account: OpenClawAccountPayload;
+			apiKey?: string;
+			proxyOverride?: ProviderProxyOverride;
+			identityOverride?: ProviderIdentitySettings;
+	  }
 	| {
 			mode: 'update';
 			providerId: string;
 			updates: Partial<OpenClawAccountPayload>;
 			apiKey?: string;
+			proxyOverride?: ProviderProxyOverride;
+			identityOverride?: ProviderIdentitySettings;
 	  };
 
 export interface OpenClawProviderFormProps {
@@ -40,6 +50,10 @@ export interface OpenClawProviderFormProps {
 		baseUrl?: string;
 		apiProtocol?: string;
 	}) => Promise<{ valid: boolean; error?: string }>;
+	/** 编辑态初始代理覆盖（父组件覆盖层回读） */
+	initialProxyOverride?: ProviderProxyOverride;
+	/** 编辑态初始身份预设覆盖（父组件覆盖层回读） */
+	initialIdentityOverride?: ProviderIdentitySettings;
 	onCancel: () => void;
 }
 
@@ -76,6 +90,8 @@ export function OpenClawProviderForm({
 	editing,
 	onSubmit,
 	onValidate,
+	initialProxyOverride,
+	initialIdentityOverride,
 	onCancel,
 }: OpenClawProviderFormProps) {
 	const { t } = useI18n();
@@ -94,6 +110,30 @@ export function OpenClawProviderForm({
 	);
 	const [enableVision, setEnableVision] = useState(
 		(editing?.metadata?.enableVision as boolean | undefined) === true,
+	);
+	// info 代理覆盖（复刻手动面板：跟随全局/直连/自定义 + 自定义地址）
+	const [proxyMode, setProxyMode] = useState<ProviderProxyOverride['mode']>(
+		initialProxyOverride?.mode ?? 'inherit',
+	);
+	const [proxyUrl, setProxyUrl] = useState(initialProxyOverride?.url ?? '');
+	// info 模型提供商标识覆盖（复刻手动面板：继承全局 + 6 预设）
+	const [identityPreset, setIdentityPreset] = useState<ProviderIdentityPreset>(
+		initialIdentityOverride?.preset ?? 'inherit',
+	);
+	const [identityUserAgentProduct, setIdentityUserAgentProduct] = useState(
+		initialIdentityOverride?.userAgentProduct ?? '',
+	);
+	const [identityEntrypoint, setIdentityEntrypoint] = useState(
+		initialIdentityOverride?.entrypoint ?? '',
+	);
+	const [identityAppHeaderValue, setIdentityAppHeaderValue] = useState(
+		initialIdentityOverride?.appHeaderValue ?? '',
+	);
+	const [identityClientAppValue, setIdentityClientAppValue] = useState(
+		initialIdentityOverride?.clientAppValue ?? '',
+	);
+	const [identityStreamIncludeUsage, setIdentityStreamIncludeUsage] = useState(
+		initialIdentityOverride?.streamIncludeUsage !== false,
 	);
 	const [testing, setTesting] = useState(false);
 	const [saving, setSaving] = useState(false);
@@ -171,6 +211,26 @@ export function OpenClawProviderForm({
 		}
 		setSaving(true);
 		setError(null);
+		// info 覆盖层载荷：inherit 归一为 undefined（父组件删除键回退全局），custom 时携带自定义地址
+		const proxyOverride: ProviderProxyOverride | undefined =
+			proxyMode === 'inherit' || (proxyMode === undefined && !proxyUrl)
+				? undefined
+				: { mode: proxyMode, ...(proxyMode === 'custom' && proxyUrl.trim() ? { url: proxyUrl.trim() } : {}) };
+		// info 身份覆盖载荷：inherit 归一 undefined；custom 携带可编辑字段；opencode 携带用量开关
+		const identityOverride: ProviderIdentitySettings | undefined =
+			identityPreset === 'inherit'
+				? undefined
+				: identityPreset === 'custom'
+					? {
+							preset: identityPreset,
+							userAgentProduct: identityUserAgentProduct,
+							entrypoint: identityEntrypoint,
+							appHeaderValue: identityAppHeaderValue,
+							clientAppValue: identityClientAppValue,
+						}
+					: identityPreset === 'opencode'
+						? { preset: identityPreset, streamIncludeUsage: identityStreamIncludeUsage }
+						: { preset: identityPreset };
 		try {
 			if (editing?.id) {
 				const metadata = {
@@ -189,6 +249,8 @@ export function OpenClawProviderForm({
 						metadata,
 					},
 					apiKey: trimmedKey || undefined,
+					proxyOverride,
+					identityOverride,
 				});
 			} else {
 				const now = new Date().toISOString();
@@ -216,6 +278,8 @@ export function OpenClawProviderForm({
 					apiKey:
 						trimmedKey ||
 						(selectedVendorId === 'ollama' ? 'ollama-local' : undefined),
+					proxyOverride,
+					identityOverride,
 				});
 			}
 		} catch (err) {
@@ -239,6 +303,14 @@ export function OpenClawProviderForm({
 		showBaseUrl,
 		showModelId,
 		requiresKey,
+		proxyMode,
+		proxyUrl,
+		identityPreset,
+		identityUserAgentProduct,
+		identityEntrypoint,
+		identityAppHeaderValue,
+		identityClientAppValue,
+		identityStreamIncludeUsage,
 		t,
 	]);
 
@@ -408,6 +480,148 @@ export function OpenClawProviderForm({
 								))}
 							</div>
 						</div>
+					) : null}
+					<label className="ref-settings-field ref-settings-field--compact">
+						<span>{t('settings.providerProxy')}</span>
+						<p className="ref-settings-proxy-hint ref-settings-field-footnote">
+							{proxyMode === 'inherit'
+								? t('settings.providerProxyInheritHint')
+								: t('settings.providerProxyOverrideHint')}
+						</p>
+						<div className="ref-settings-ocp-protocols">
+							{(['inherit', 'none', 'custom'] as const).map((mode) => (
+								<button
+									key={mode}
+									type="button"
+									className={`ref-settings-ocp-card is-compact ${
+										proxyMode === mode ? 'is-active' : ''
+									}`}
+									onClick={() => setProxyMode(mode)}
+								>
+									{mode === 'inherit'
+										? t('settings.providerProxyInherit')
+										: mode === 'none'
+											? t('settings.providerProxyNone')
+											: t('settings.providerProxyCustom')}
+								</button>
+							))}
+						</div>
+					</label>
+					{proxyMode === 'custom' ? (
+						<label className="ref-settings-field ref-settings-field--compact">
+							<span>{t('settings.providerProxyCustomUrl')}</span>
+							<input
+								value={proxyUrl}
+								onChange={(e) => setProxyUrl(e.target.value)}
+								autoComplete="off"
+								spellCheck={false}
+								placeholder="http://127.0.0.1:7890"
+							/>
+							<p className="ref-settings-proxy-hint ref-settings-field-footnote">
+								{t('settings.providerProxyCustomUrlHint')}
+							</p>
+						</label>
+					) : null}
+					<label className="ref-settings-field ref-settings-field--compact">
+						<span>{t('settings.providerIdentity')}</span>
+						<p className="ref-settings-proxy-hint ref-settings-field-footnote">
+							{identityPreset === 'inherit'
+								? t('settings.providerIdentityInheritHint')
+								: t('settings.providerIdentityOverrideHint')}
+						</p>
+						<div className="ref-settings-ocp-protocols">
+							{(
+								[
+									'inherit',
+									'yuna-default',
+									'claude-code',
+									'codex',
+									'antigravity',
+									'opencode',
+									'custom',
+								] as const
+							).map((preset) => (
+								<button
+									key={preset}
+									type="button"
+									className={`ref-settings-ocp-card is-compact ${
+										identityPreset === preset ? 'is-active' : ''
+									}`}
+									onClick={() => setIdentityPreset(preset)}
+								>
+									{preset === 'inherit'
+										? t('settings.providerIdentityInherit')
+										: preset === 'yuna-default'
+											? t('settings.general.identityPreset.yuna')
+											: preset === 'claude-code'
+												? t('settings.general.identityPreset.claudeCode')
+												: preset === 'codex'
+													? t('settings.general.identityPreset.codex')
+													: preset === 'antigravity'
+														? t('settings.general.identityPreset.antigravity')
+														: preset === 'opencode'
+															? t('settings.general.identityPreset.opencode')
+															: t('settings.general.identityPreset.custom')}
+								</button>
+							))}
+						</div>
+					</label>
+					{identityPreset === 'custom' ? (
+						<div className="ref-settings-provider-identity-custom">
+							<label className="ref-settings-field ref-settings-field--compact">
+								<span>{t('settings.general.identityUserAgentProduct')}</span>
+								<input
+									type="text"
+									value={identityUserAgentProduct}
+									spellCheck={false}
+									onChange={(e) => setIdentityUserAgentProduct(e.target.value)}
+								/>
+							</label>
+							<label className="ref-settings-field ref-settings-field--compact">
+								<span>{t('settings.general.identityEntrypoint')}</span>
+								<input
+									type="text"
+									value={identityEntrypoint}
+									spellCheck={false}
+									onChange={(e) => setIdentityEntrypoint(e.target.value)}
+								/>
+							</label>
+							<label className="ref-settings-field ref-settings-field--compact">
+								<span>{t('settings.general.identityAppHeader')}</span>
+								<input
+									type="text"
+									value={identityAppHeaderValue}
+									spellCheck={false}
+									onChange={(e) => setIdentityAppHeaderValue(e.target.value)}
+								/>
+							</label>
+							<label className="ref-settings-field ref-settings-field--compact">
+								<span>{t('settings.general.identityClientApp')}</span>
+								<input
+									type="text"
+									value={identityClientAppValue}
+									spellCheck={false}
+									onChange={(e) => setIdentityClientAppValue(e.target.value)}
+								/>
+							</label>
+						</div>
+					) : null}
+					{identityPreset === 'opencode' ? (
+						<label className="ref-settings-field ref-settings-field--compact ref-settings-field--toggle">
+							<span>{t('settings.general.identityStreamIncludeUsage')}</span>
+							<button
+								type="button"
+								className={`ref-settings-toggle ${identityStreamIncludeUsage ? 'is-on' : ''}`}
+								role="switch"
+								aria-checked={identityStreamIncludeUsage}
+								onClick={() => setIdentityStreamIncludeUsage(!identityStreamIncludeUsage)}
+							>
+								<span className="ref-settings-toggle-knob" />
+							</button>
+							<p className="ref-settings-proxy-hint ref-settings-field-footnote">
+								{t('settings.general.identityStreamIncludeUsageHint')}
+							</p>
+						</label>
 					) : null}
 					<label className="ref-settings-ocp-vision">
 						<input

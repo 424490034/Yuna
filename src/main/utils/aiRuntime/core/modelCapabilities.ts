@@ -54,10 +54,16 @@ const PATTERN_RULES: PatternRule[] = [
   // ── DeepSeek ──
   // info deepseek-v4 系列实际有效上下文窗口为 200K；声明 1M 会使压缩阈值按 80% 抬到 800K
   // info 导致生产会话远超有效上限也不触发压缩（上下文计量 UI 与真实注入同时失真）
-  { patterns: ['deepseek-v4*'], caps: { contextWindow: 200_000, supportsReasoning: true, maxOutputTokens: 32_000 } },
-  { patterns: ['deepseek-v3*'], caps: { contextWindow: 128_000, maxOutputTokens: 8_000 } },
-  { patterns: ['deepseek-r1*'], caps: { contextWindow: 128_000, supportsReasoning: true, supportsTopP: false, supportsTopK: false } },
-  { patterns: ['deepseek-*'], caps: { contextWindow: 128_000 } },
+  // info 思考模式（V4 默认开启）要求历史 assistant 消息回传 reasoning_content：带 tools 时所有轮次都必须有该键，
+  // info 缺键直接 400「The reasoning_content in the thinking mode must be passed back to the API」
+  // info 官方口径：请求带 tools 时所有历史轮次都要回传（未发生工具调用的轮次同样要带）；不带 tools 时该字段被忽略
+  { patterns: ['deepseek-v4*'], caps: { contextWindow: 200_000, supportsReasoning: true, maxOutputTokens: 32_000, requiresReasoningContentForToolCalls: true, requiresReasoningContentForAllAssistantTurns: true, syntheticReasoningContentFallback: '' } },
+  { patterns: ['deepseek-v3*'], caps: { contextWindow: 128_000, maxOutputTokens: 8_000, requiresReasoningContentForToolCalls: true, requiresReasoningContentForAllAssistantTurns: true, syntheticReasoningContentFallback: '' } },
+  // info R1 系列（含 deepseek-reasoner 别名）同样是思考模型：多轮场景必须回传 reasoning_content，
+  // info 该 400 正是「未回传」导致，R1 并不排斥该字段
+  { patterns: ['deepseek-r1*', 'deepseek-reasoner*'], caps: { contextWindow: 128_000, supportsReasoning: true, supportsTopP: false, supportsTopK: false, requiresReasoningContentForToolCalls: true, requiresReasoningContentForAllAssistantTurns: true, syntheticReasoningContentFallback: '' } },
+  // info deepseek-chat / deepseek-flash 等别名：思考模式默认开启，同样按带 tools 时全轮回传处理
+  { patterns: ['deepseek-*'], caps: { contextWindow: 128_000, requiresReasoningContentForToolCalls: true, requiresReasoningContentForAllAssistantTurns: true, syntheticReasoningContentFallback: '' } },
 
   // ── Qwen（通义千问）──
   { patterns: ['qwen3*'], caps: { contextWindow: 1_000_000, supportsReasoning: true, supportsVision: true, temperatureRange: [0, 2] } },
@@ -74,7 +80,8 @@ const PATTERN_RULES: PatternRule[] = [
   { patterns: ['minimax-*', 'minimax*'], caps: { contextWindow: 1_000_000, supportsVision: true, maxOutputTokens: 16_000 } },
 
   // ── Kimi（月之暗面）──
-  { patterns: ['kimi-k2*', 'kimi*'], caps: { contextWindow: 128_000, supportsReasoning: true, supportsVision: true, maxOutputTokens: 8_000 } },
+  // info Kimi 不强校验历史思考，但接受 reasoning_content 作为续写提示（软性回放，缺失不合成占位）
+  { patterns: ['kimi-k2*', 'kimi*'], caps: { contextWindow: 128_000, supportsReasoning: true, supportsVision: true, maxOutputTokens: 8_000, replayReasoningContentWhenAvailable: true } },
 
   // ── GLM（智谱）──
   { patterns: ['glm-5*'], caps: { contextWindow: 128_000, supportsReasoning: true, supportsVision: true } },
@@ -98,6 +105,62 @@ function globMatch(pattern: string, text: string): boolean {
   } catch {
     return false;
   }
+}
+
+// info 取纯模型名：代理路由的模型 id 形如 'deepseek/deepseek-chat'，按纯名匹配才能命中能力规则
+function pureModelName(modelId: string): string {
+  const slashIdx = modelId.lastIndexOf('/');
+  return slashIdx >= 0 ? modelId.slice(slashIdx + 1) : modelId;
+}
+
+// info 思考回传能力字段（协议级要求/软性回放/密文请求，与上下文/尺寸能力解耦）
+const REASONING_CAPABILITY_KEYS = [
+  'requiresReasoningContentForToolCalls',
+  'requiresReasoningContentForAllAssistantTurns',
+  'syntheticReasoningContentFallback',
+  'replayReasoningContentWhenAvailable',
+  'requestsReasoningEncryptedContent',
+  'reasoningContentField',
+  'requiresThinkingAsText',
+] as const satisfies ReadonlyArray<keyof ModelCapabilities>;
+
+// info 抽取规则中的思考回传能力字段
+function extractReasoningCapabilities(
+  caps: Partial<ModelCapabilities>,
+): Partial<ModelCapabilities> | undefined {
+  const picked: Partial<ModelCapabilities> = {};
+  for (const key of REASONING_CAPABILITY_KEYS) {
+    const value = caps[key];
+    if (value !== undefined) {
+      Object.assign(picked, { [key]: value });
+    }
+  }
+  return Object.keys(picked).length > 0 ? picked : undefined;
+}
+
+// info 思考回传能力独立解析：代理路由缓存的尺寸能力不得覆盖协议级要求，
+// info 且模型 id 带厂商前缀时按纯模型名兜底匹配（'deepseek/deepseek-chat' → 'deepseek-chat'）
+function inferReasoningCapabilities(
+  modelId: string,
+  vendorId?: string,
+): Partial<ModelCapabilities> {
+  const candidates = [modelId, pureModelName(modelId)];
+  for (const rule of PATTERN_RULES) {
+    if (rule.vendorIds && !rule.vendorIds.includes(vendorId ?? '')) {
+      continue;
+    }
+    const matched = rule.patterns.some((pattern) =>
+      candidates.some((candidate) => globMatch(pattern, candidate)),
+    );
+    if (!matched) {
+      continue;
+    }
+    const reasoningCaps = extractReasoningCapabilities(rule.caps);
+    if (reasoningCaps) {
+      return reasoningCaps;
+    }
+  }
+  return {};
 }
 
 // info 通过模式规则推断模型能力
@@ -135,6 +198,8 @@ const VENDOR_DEFAULT_CAPABILITIES: Record<string, Partial<ModelCapabilities>> = 
     contextWindow: 128_000,
     supportsVision: true,
     temperatureRange: [0, 2],
+    // info 官方 Responses API 支持 include 返回思考密文（自定义 baseUrl 端点由各自 vendor 声明，缺省不带）
+    requestsReasoningEncryptedContent: true,
   },
   google: {
     contextWindow: 1_000_000,
@@ -150,10 +215,14 @@ const VENDOR_DEFAULT_CAPABILITIES: Record<string, Partial<ModelCapabilities>> = 
     contextWindow: 128_000,
     supportsReasoning: true,
     supportsVision: true,
+    // info Z.AI 系接受 reasoning_content 作为续写提示（软性回放，缺失不合成占位）
+    replayReasoningContentWhenAvailable: true,
   },
   zhipu: {
     contextWindow: 128_000,
     supportsVision: true,
+    // info 智谱 GLM 系同样接受 reasoning_content 提示（软性回放）
+    replayReasoningContentWhenAvailable: true,
   },
   qwen: {
     contextWindow: 1_000_000,
@@ -166,6 +235,8 @@ const VENDOR_DEFAULT_CAPABILITIES: Record<string, Partial<ModelCapabilities>> = 
     supportsReasoning: true,
     supportsVision: true,
     maxOutputTokens: 16_000,
+    // info Mistral 历史思考按文本回传（该系端点不收思考字段，文本定界并入正文）
+    requiresThinkingAsText: true,
   },
   minimax: {
     contextWindow: 1_000_000,
@@ -178,12 +249,15 @@ const VENDOR_DEFAULT_CAPABILITIES: Record<string, Partial<ModelCapabilities>> = 
     supportsReasoning: true,
     supportsVision: true,
     maxOutputTokens: 8_000,
+    replayReasoningContentWhenAvailable: true,
   },
   openrouter: {
     contextWindow: 128_000,
     supportsVision: true,
     supportsReasoning: true,
     temperatureRange: [0, 2],
+    // info OpenRouter 托管推理模型软性回放真实思考（透传给上游，端点不校验也不合成）
+    replayReasoningContentWhenAvailable: true,
   },
 };
 
@@ -327,6 +401,9 @@ export function resolveModelCapabilities(
   modelId: string,
   vendorId: string,
 ): ModelCapabilities {
+  // info 思考回传能力（协议级要求）始终独立解析：代理路由缓存的尺寸能力不得把它覆盖掉
+  const reasoningCaps = inferReasoningCapabilities(modelId, vendorId);
+
   // info 第 1 层：OpenRouter 缓存（最准，但需要先 fetch 过）
   if (isOpenRouter(vendorId) && !isCacheStale()) {
     const openRouterCaps = getOpenRouterCachedCaps(modelId);
@@ -336,6 +413,7 @@ export function resolveModelCapabilities(
         ...DEFAULT_CAPABILITIES,
         ...vendorCaps,
         ...openRouterCaps,
+        ...reasoningCaps,
       };
     }
   }
@@ -351,5 +429,6 @@ export function resolveModelCapabilities(
     ...DEFAULT_CAPABILITIES,
     ...vendorCaps,
     ...patternCaps,
+    ...reasoningCaps,
   };
 }

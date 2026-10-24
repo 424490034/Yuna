@@ -2,6 +2,7 @@ import { AiRuntimeError } from './types';
 import { aiLogger } from '../../logger';
 import { getHeadersFromError, getRetryAfterMsFromHeaders } from './retryAfterCore';
 import { extractQuotaResetMs } from './fetchRetryQuotaCore';
+import { buildStreamErrorFlags, type StreamErrorFlags } from './streamErrorFlags';
 
 /** AI SDK 错误可能携带的 HTTP 结构化字段（类型安全替代 as any） */
 interface HttpErrorFields {
@@ -58,6 +59,75 @@ function extractErrorBodyText(error: unknown): string | undefined {
   return typeof error === 'string' ? error : undefined;
 }
 
+/** 上游错误壳解析产物（type/message 提取自常见 JSON 错误信封） */
+interface UpstreamErrorShell {
+  /** 上游错误类型（如 ModelProtocolUnsupported / RegionError / server_error） */
+  type?: string;
+  /** 上游错误消息原文 */
+  message?: string;
+}
+
+/**
+ * 从错误文本中解析上游 JSON 错误壳：
+ * - Anthropic 形态 {"type":"error","error":{"type":X,"message":Y}}；
+ * - OpenAI 形态 {"error":{"type":X,"message":Y}}；
+ * - 兼容 "HTTP xxx: " 前缀（SDK 包装后 message 携带状态行 + JSON 体）。
+ * 非命中形态返回空对象（调用方保持原行为）。
+ */
+export function parseUpstreamErrorShell(text: string | undefined): UpstreamErrorShell {
+  if (typeof text !== 'string' || !text) {
+    return {};
+  }
+  // info 取文本中首个 { 到末个 } 之间的 JSON 片段（容忍前缀/尾随日志）
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) {
+    return {};
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text.slice(start, end + 1));
+  } catch {
+    return {};
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {};
+  }
+  const root = parsed as { error?: unknown; type?: unknown; message?: unknown };
+  // info Anthropic 顶层壳：{"type":"error","error":{...}} → 取 error 子对象
+  const payload =
+    root.error && typeof root.error === 'object' && !Array.isArray(root.error)
+      ? (root.error as { type?: unknown; message?: unknown })
+      : root;
+  const type = typeof payload.type === 'string' ? payload.type.trim() : '';
+  const message = typeof payload.message === 'string' ? payload.message.trim() : '';
+  // info 过滤噪声：顶层 "type":"error" 是信封标识而非错误类型，不得回填
+  const effectiveType = type && type !== 'error' ? type : '';
+  if (!effectiveType && !message) {
+    return {};
+  }
+  return {
+    ...(effectiveType ? { type: effectiveType } : {}),
+    ...(message ? { message } : {}),
+  };
+}
+
+/**
+ * 上游错误壳合成用户可读消息：
+ * - type + message 齐全 → `上游错误类型: 消息原文`；
+ * - 仅其一 → 原样透出；
+ * - 无壳 → 返回 null（调用方保持分类默认文案）。
+ */
+export function formatUpstreamShellMessage(shell: UpstreamErrorShell): string | null {
+  const parts = [shell.type, shell.message].filter(
+    (part): part is string => typeof part === 'string' && part.length > 0
+  );
+  if (parts.length === 0) {
+    return null;
+  }
+  return parts.join(': ');
+}
+
 // info 从 Error 对象中提取 Retry-After 头（ms）
 // info 来源优先级：结构化字段 → 响应头（retry-after-ms / Retry-After / x-ratelimit-reset*）→ 错误体配额文案
 function extractRetryAfterMs(error: unknown): number | undefined {
@@ -81,6 +151,9 @@ function extractRetryAfterMs(error: unknown): number | undefined {
 
 // info 纯分类（无副作用、不抛出）：错误 → 分类后的 AiRuntimeError
 // info 分支优先级：HTTP 状态码优先，回退文本匹配（formatLlmSdkError 分类语义）
+// info 上游 JSON 错误壳（{type:error,error:{type,message}} 等）提取后：
+//   - 用户可读消息追加 `上游类型: 消息原文`，避免笼统文案掩盖真实原因；
+//   - 分类码/重试判定仍按状态码与原文关键词（壳不改变语义）。
 function buildClassifiedError(error: unknown): AiRuntimeError {
   if (error instanceof AiRuntimeError) {
     return error;
@@ -95,12 +168,18 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
   const statusCode = extractStatusCode(error);
   const retryAfterMs = extractRetryAfterMs(error);
 
+  // info 上游错误壳增强（仅增强消息与 detail，不影响分类分支判定）
+  const shell = parseUpstreamErrorShell(errorMsg);
+  const shellText = formatUpstreamShellMessage(shell);
+  // info detail = 壳提炼行 + 原始文本（有壳时），供界面展开与日志回溯
+  const detailWithShell = shellText ? `${shellText}\n${errorMsg}` : errorMsg;
+
   // info 按 HTTP 状态码分类（结构化，优先级高于文本匹配）
   if (statusCode === 429) {
     return new AiRuntimeError(
       'AIRUNTIME_RATE_LIMITED',
       'AI 请求过于频繁，请稍后重试',
-      errorMsg,
+      detailWithShell,
       true,
       429,
       retryAfterMs,
@@ -110,8 +189,10 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
   if (statusCode === 401 || statusCode === 403) {
     return new AiRuntimeError(
       'AIRUNTIME_UNAUTHORIZED',
-      'AI 服务认证失败，请检查 API Key',
-      errorMsg,
+      shellText
+        ? `AI 请求被上游拒绝（HTTP ${statusCode} · ${shellText}）`
+        : 'AI 服务认证失败，请检查 API Key',
+      detailWithShell,
       false,
       statusCode,
     );
@@ -122,7 +203,7 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
     return new AiRuntimeError(
       'AIRUNTIME_SERVER_ERROR',
       'AI 服务暂时不可用，请稍后重试',
-      errorMsg,
+      detailWithShell,
       true,
       statusCode,
       retryAfterMs,
@@ -134,8 +215,10 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
   if (statusCode && statusCode >= 400 && statusCode < 500) {
     return new AiRuntimeError(
       'AIRUNTIME_BAD_REQUEST',
-      `AI 请求被拒绝（HTTP ${statusCode}）`,
-      errorMsg,
+      shellText
+        ? `AI 请求被上游拒绝（HTTP ${statusCode} · ${shellText}）`
+        : `AI 请求被拒绝（HTTP ${statusCode}）`,
+      detailWithShell,
       false,
       statusCode,
     );
@@ -153,7 +236,7 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
     return new AiRuntimeError(
       'AIRUNTIME_NETWORK_ERROR',
       'AI 调用超时，请检查网络后重试',
-      errorMsg,
+      detailWithShell,
       true,
     );
   }
@@ -163,7 +246,7 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
     return new AiRuntimeError(
       'AIRUNTIME_SERVER_ERROR',
       'AI 服务暂时不可用，请稍后重试',
-      errorMsg,
+      detailWithShell,
       true,
     );
   }
@@ -175,7 +258,7 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
     return new AiRuntimeError(
       'AIRUNTIME_RATE_LIMITED',
       'AI 请求过于频繁，请稍后重试',
-      errorMsg,
+      detailWithShell,
       true,
     );
   }
@@ -187,14 +270,15 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
     return new AiRuntimeError(
       'AIRUNTIME_UNAUTHORIZED',
       'AI 服务认证失败，请检查 API Key',
-      errorMsg,
+      detailWithShell,
     );
   }
 
+  // info 无状态码且无关键词命中：有壳时透出壳原文（如 ModelProtocolUnsupported），否则通用失败文案
   return new AiRuntimeError(
     'AIRUNTIME_TOOL_CALL_FAILED',
-    'AI 调用失败，请重试',
-    errorMsg,
+    shellText ? `AI 调用失败（${shellText}）` : 'AI 调用失败，请重试',
+    detailWithShell,
   );
 }
 
@@ -215,7 +299,9 @@ export function classifyStreamError(
 
 /**
  * 非抛出版错误描述（主进程侧 formatLlmSdkError 友好化语义）：
- * 分类错误 → 用户可读中文消息 + 结构化字段，供事件推送路径（不抛出场景）复用
+ * 分类错误 → 用户可读中文消息 + 结构化字段，供事件推送路径（不抛出场景）复用。
+ * flags 为结构化处置标志（usageLimit/authError/rateLimited/validation），
+ * 与中文分类互补：分类回答"用户看到什么"，flags 回答"系统如何处置"。
  */
 export function describeStreamError(error: unknown): {
   message: string;
@@ -224,6 +310,8 @@ export function describeStreamError(error: unknown): {
   statusCode?: number;
   /** 上游原始错误详情（供事件透传与界面展开，与日志同源） */
   detail?: string;
+  /** 结构化处置标志（供回退链判定与界面分类消费） */
+  flags?: StreamErrorFlags;
 } {
   const classified = buildClassifiedError(error);
   return {
@@ -232,5 +320,6 @@ export function describeStreamError(error: unknown): {
     retryable: classified.retryable,
     statusCode: classified.statusCode,
     detail: classified.detail,
+    flags: buildStreamErrorFlags(classified.detail ?? classified.message),
   };
 }

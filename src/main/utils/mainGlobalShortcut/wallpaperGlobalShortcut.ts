@@ -13,6 +13,7 @@ import {
 import { ElectronControlModel } from '../nodeServer/store/electron/control';
 import { ElectronControlKey } from '../nodeServer/types/electron/control';
 import { ShortcutStartMap } from '../nodeServer/types/desktopLnk/ShortcutStartMap';
+import { WallpaperAttachConfigStore } from '../nodeServer/store/desktopWallpaper/wallpaperAttachConfig';
 import { IpcMainKey } from '../../consts';
 import { isExistFolder } from '../node/utils';
 import { DesktopAppShortcutList } from '../nodeServer/store/desktopLnk/shortcut';
@@ -26,6 +27,18 @@ export type RegisterWindowProps = {
   mainWindow: BrowserWindow;
   registerCallback: (id: number, status: number) => void;
   id?: number;
+};
+
+// info 读取快捷键生效的壁纸窗口范围(undefined 表示全部生效)
+const getShortcutScope = (): string[] | undefined => {
+  const config = WallpaperAttachConfigStore.query();
+
+  // info 兼容旧数据: 未开启指定范围时视为全部生效
+  if (!config || config.shortcutScopeAll !== false) {
+    return undefined;
+  }
+
+  return config.shortcutScopeWindows ?? [];
 };
 
 export function registerWindowMinOrShow({
@@ -103,7 +116,7 @@ export function registerWallpaperLastShortcut({
       ElectronControlKey.IsOpenVideoWallPaper,
     );
     if (isOpenVideoWallPaper) {
-      LastVideo();
+      LastVideo(getShortcutScope());
     }
   });
 
@@ -126,7 +139,7 @@ export function registerWallpaperNextShortcut({
       ElectronControlKey.IsOpenVideoWallPaper,
     );
     if (isOpenVideoWallPaper) {
-      NextVideo();
+      NextVideo(getShortcutScope());
     }
   });
 
@@ -148,7 +161,7 @@ export function registerWallpaperBackShortcut({
       ElectronControlKey.IsOpenVideoWallPaper,
     );
     if (isOpenVideoWallPaper) {
-      backVideoPlayer('back');
+      backVideoPlayer('back', getShortcutScope());
     }
   });
 
@@ -172,7 +185,7 @@ export function registerWallpaperForWardShortcut({
       ElectronControlKey.IsOpenVideoWallPaper,
     );
     if (isOpenVideoWallPaper) {
-      backVideoPlayer('next');
+      backVideoPlayer('next', getShortcutScope());
     }
   });
 
@@ -191,7 +204,7 @@ export function registerWallpaperPlayOrPauseShortcut({
       ElectronControlKey.IsOpenVideoWallPaper,
     );
     if (isOpenVideoWallPaper) {
-      VideoPlayOrPause();
+      VideoPlayOrPause(undefined, getShortcutScope());
     }
   });
 

@@ -44,6 +44,8 @@ type ProviderPayload = {
   paradigm?: unknown;
   apiKey?: unknown;
   baseURL?: unknown;
+  /** 每提供商代理覆盖（discover 时按覆盖 + 全局归并解析代理） */
+  proxy?: unknown;
 };
 
 /** IDE paradigm → listModels ApiProtocol 映射 */
@@ -167,6 +169,18 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
         const { readProviderIdentitySettings } = await import(
           '../../../aiRuntime/ide/chat/ideChatService'
         );
+        // info 提供商有效代理（覆盖 + 全局 + env 链归并；未启用回退全局 fetch）
+        const { resolveIdeProviderFetch } = await import(
+          '../../../aiRuntime/ide/chat/ideProviderProxyStore'
+        );
+        const discoveryFetch = await resolveIdeProviderFetch(
+          provider.proxy,
+          globalThis.fetch,
+          // info env 键段取请求范式（anthropic/gemini/openai-compatible）
+          typeof provider.paradigm === 'string' && provider.paradigm.trim()
+            ? provider.paradigm.trim()
+            : undefined,
+        );
         const items = await listModels({
           apiProtocol: toApiProtocol(provider.paradigm),
           ...(baseURL ? { baseUrl: baseURL } : {}),
@@ -176,6 +190,7 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
             readProviderIdentitySettings(),
             app.getVersion(),
           ),
+          fetchImpl: discoveryFetch,
         });
         const models = items
           .filter((m) => typeof m.id === 'string' && m.id.length > 0)

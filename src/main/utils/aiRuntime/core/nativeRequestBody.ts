@@ -7,6 +7,12 @@ import type {
 import type { ModelCapabilities } from './types';
 // info 非视觉模型丢弃图片时统一追加省略占位，避免模型误以为用户没有发图
 import { joinTextWithImagePlaceholder } from './visionGuardCore';
+// info 请求组装兼容层（输出上限钳制）
+import { clampProviderOutputTokens } from './requestCompatCore';
+// info 历史工具调用规范化（跨供应商重放 400 防护）
+import { sanitizeToolCallHistory } from './toolCallHistoryCore';
+// info 出站凭证脱敏（config 开关，copy-on-write）
+import { redactTextPartsInPrompt } from './credentialRedactionCore';
 
 // info 将 assistant/tool 消息中的输出统一转为字符串
 function stringifyToolOutput(output: unknown): string {
@@ -70,12 +76,118 @@ export function toImageUrl(
   return `data:${mediaType};base64,${Buffer.from(data).toString('base64')}`;
 }
 
+// info 判定某条历史 assistant 消息是否必须回传 reasoning_content 键
+// info 背景：思考模式下 provider 校验「键必须存在」，缺失即 400；空串即可通过该 schema 校验
+// info 判定依据完全来自能力位：是否要求（requires*）决定补不补，补齐文本取自 syntheticReasoningContentFallback（缺省空串）
+export function needsReasoningContent(
+  capabilities: ModelCapabilities | undefined,
+  hasTools: boolean,
+  hasToolCalls: boolean,
+): boolean {
+  if (!capabilities) {
+    return false;
+  }
+  if (capabilities.requiresReasoningContentForAllAssistantTurns === true && hasTools) {
+    return true;
+  }
+  return capabilities.requiresReasoningContentForToolCalls === true && hasToolCalls;
+}
+
+// info 该 provider 是否在请求体回放 reasoning 字段（仅能力位声明的 provider 才写真实思考正文；
+// info 未声明的 OpenAI 兼容端点可能拒绝未知消息字段，此前该写入为死路径，能力位启用后必须同样受控；
+// info requires* 为硬性校验要求；replayReasoningContentWhenAvailable 为软性回放（只写真实思考，不合成占位）
+function requiresReasoningContentReplay(
+  capabilities: ModelCapabilities | undefined,
+): boolean {
+  if (!capabilities) {
+    return false;
+  }
+  return (
+    capabilities.requiresReasoningContentForToolCalls === true ||
+    capabilities.requiresReasoningContentForAllAssistantTurns === true ||
+    capabilities.replayReasoningContentWhenAvailable === true
+  );
+}
+
+/** 判断签名槽是否为 Responses 思考项整项 JSON（该形态不可透传给 LiteLLM 类端点） */
+function isResponsesReasoningSlotJson(signature: string): boolean {
+  if (!signature.startsWith('{')) {
+    return false;
+  }
+  try {
+    const parsed: unknown = JSON.parse(signature);
+    return (
+      !!parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      (parsed as { type?: unknown }).type === 'reasoning'
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 组装 LiteLLM thinking_blocks（真实 Anthropic 签名块 + 脱敏块透传）：
+ * 仅签发模型与当前模型一致时透传（跨模型签名/密文回传会失配被拒）；
+ * Responses 签名槽、无签发戳旧数据一律跳过（防引入新的失配面）
+ */
+function buildLiteLLMThinkingBlocks(
+  content: LanguageModelV3Prompt[number]['content'],
+  modelId?: string,
+): Array<Record<string, unknown>> | undefined {
+  if (!modelId || !Array.isArray(content)) {
+    return undefined;
+  }
+  const blocks: Array<Record<string, unknown>> = [];
+  for (const part of content) {
+    if (part.type !== 'reasoning') {
+      continue;
+    }
+    const options = (part as { providerOptions?: unknown }).providerOptions as
+      | { anthropic?: Record<string, unknown>; yuna?: { issuingModel?: unknown } }
+      | undefined;
+    const anthropic = options?.anthropic;
+    if (!anthropic) {
+      continue;
+    }
+    // info 签发戳必须与当前模型一致（无戳旧数据同样跳过，待新落库数据自然覆盖）
+    if (options?.yuna?.issuingModel !== modelId) {
+      continue;
+    }
+    const redactedData = anthropic.redactedData;
+    if (typeof redactedData === 'string' && redactedData) {
+      blocks.push({ type: 'redacted_thinking', data: redactedData });
+      continue;
+    }
+    const signature = anthropic.signature;
+    if (
+      typeof signature === 'string' &&
+      signature &&
+      !isResponsesReasoningSlotJson(signature)
+    ) {
+      blocks.push({ type: 'thinking', thinking: part.text, signature });
+    }
+  }
+  return blocks.length > 0 ? blocks : undefined;
+}
+
 // info 将 V3 prompt 转为 OpenAI chat/completions 消息格式
 // info capabilities.supportsVision 决定 user 消息是否内联 image_url：视觉模型内联，纯文本模型丢弃图片（仅保留文本）
+// info hasTools 表示本次请求是否带 tools：部分 provider（DeepSeek V4）只在带 tools 时强校验历史思考回传
+// info modelId 用于 LiteLLM thinking_blocks 的签发比对（跨模型签名不透传）
 export function toOpenAiMessages(
   prompt: LanguageModelV3Prompt,
-  capabilities?: ModelCapabilities,
+  options: {
+    /** 端点能力位 */
+    capabilities?: ModelCapabilities;
+    /** 本次请求是否携带 tools */
+    hasTools?: boolean;
+    /** 当前模型 id（签发比对用） */
+    modelId?: string;
+  } = {},
 ): Array<Record<string, unknown>> {
+  const { capabilities, hasTools = false, modelId } = options;
   const result: Array<Record<string, unknown>> = [];
 
   for (const message of prompt) {
@@ -168,8 +280,26 @@ export function toOpenAiMessages(
         content: textContent || '',
       };
 
-      if (reasoningContent) {
-        assistantMessage.reasoning_content = reasoningContent;
+      // info 出口思考字段名（能力位方言，默认 reasoning_content；个别端点声明其它字段名）
+      const reasoningField = capabilities?.reasoningContentField ?? 'reasoning_content';
+
+      if (reasoningContent && capabilities?.requiresThinkingAsText === true) {
+        // info 历史思考按文本形态回传（该系端点不收思考字段）：定界包裹后并入正文，不写思考字段
+        const demoted = `<thinking>\n${reasoningContent}\n</thinking>`;
+        assistantMessage.content = textContent ? `${demoted}\n\n${textContent}` : demoted;
+      } else if (reasoningContent && requiresReasoningContentReplay(capabilities)) {
+        // info 回放真实思考正文：仅能力位声明回放的 provider 才写入（其余端点不写，维持改动前行为）
+        assistantMessage[reasoningField] = reasoningContent;
+      } else if (needsReasoningContent(capabilities, hasTools, toolCalls.length > 0)) {
+        // info 历史轮次缺失思考正文（旧版本未落库）时补声明文本：provider 只校验键是否存在
+        assistantMessage[reasoningField] =
+          capabilities?.syntheticReasoningContentFallback ?? '';
+      }
+
+      // info LiteLLM 类端点的历史思考透传字段（仅签发比对通过的真实签名块/脱敏块）
+      const thinkingBlocks = buildLiteLLMThinkingBlocks(message.content, modelId);
+      if (thinkingBlocks) {
+        assistantMessage.thinking_blocks = thinkingBlocks;
       }
 
       if (toolCalls.length > 0) {
@@ -318,7 +448,8 @@ export function toOpenAiTools(
 
 // info 根据模型能力清洗不兼容的请求参数
 // info 处理：temperature 不支持则移除、temperature 范围钳位、topP/topK 不支持则移除、tools 不支持则移除
-// info o1/o3/o4/gpt-5 系推理模型名判定（温度恒为 1，不依赖能力表）
+// info o1/o3/o4/gpt-5/gpt-6 系推理模型名判定（温度恒为 1，不依赖能力表）；
+// info gpt-6 系在部分网关（如 opencode Go）同样拒绝 temperature 参数（强制 1 也 400）
 export function isReasoningModelFixedTemperature(modelId: string): boolean {
   // info 剥 vendor 前缀（openai/o3-mini 类自定义 id），采用 sanitizeBodyForModel 的归一方式
   const name = modelId.trim().split('/').pop() ?? modelId.trim();
@@ -326,7 +457,7 @@ export function isReasoningModelFixedTemperature(modelId: string): boolean {
   if (/^gpt-5-chat/i.test(name)) {
     return false;
   }
-  return /^(o[134](-preview|-mini|-pro|-mini-high)?(-\d{4}-\d{2}-\d{2})?(?=$|[^.\d])|gpt-5($|[^.\d])|gpt-5\.\d)/i.test(
+  return /^(o[134](-preview|-mini|-pro|-mini-high)?(-\d{4}-\d{2}-\d{2})?(?=$|[^.\d])|gpt-5($|[^.\d])|gpt-5\.\d|gpt-6($|[^.\d])|gpt-6\.\d)/i.test(
     name,
   );
 }
@@ -379,10 +510,21 @@ export function buildChatCompletionsBody(
   stream: boolean,
   capabilities?: ModelCapabilities,
   streamIncludeUsage = true,
+  credentialRedaction = false,
 ): Record<string, unknown> {
+  // info 先解析工具定义：消息投影需据此判定是否强制回传历史思考（DeepSeek 带 tools 时强校验）
+  const tools = toOpenAiTools(options.tools);
   const body: Record<string, unknown> = {
     model: modelId,
-    messages: toOpenAiMessages(options.prompt, capabilities),
+    messages: toOpenAiMessages(
+      // info 历史工具调用规范化（跨供应商重放 400 防护）+ 出站凭证脱敏（config 开关）
+      redactTextPartsInPrompt(sanitizeToolCallHistory(options.prompt), credentialRedaction),
+      {
+        capabilities,
+        hasTools: tools.length > 0,
+        modelId,
+      },
+    ),
     stream,
   };
 
@@ -392,7 +534,6 @@ export function buildChatCompletionsBody(
     body.stream_options = { include_usage: true };
   }
 
-  const tools = toOpenAiTools(options.tools);
   if (tools.length > 0) {
     body.tools = tools;
   }
@@ -424,31 +565,33 @@ export function buildChatCompletionsBody(
     }
   }
 
-  if (options.temperature !== undefined) {
-    // info o 系/GPT-5 推理模型仅支持默认温度 1（thinkingLevel 强制规则），
-    // info 经兼容网关下发其他温度值会 400（Unsupported value: temperature），不依赖能力表登记
-    if (isReasoningModelFixedTemperature(modelId)) {
-      body.temperature = 1;
-    } else {
-      body.temperature = options.temperature;
-    }
+  // info 采样参数整组门控：推理模型（o 系/GPT-5/GPT-6）对显式采样参数出现即 400（与值无关，
+  // info 显式 1 亦被严格网关拒绝），temperature/top_p 同组省略；常规模型照常透传。
+  // info 输出上限不受该门控影响：官方 API 对推理模型要求 max_completion_tokens 字段名（下方独立分支）
+  const supportsSamplingParams = !isReasoningModelFixedTemperature(modelId);
+  if (supportsSamplingParams && options.temperature !== undefined) {
+    body.temperature = options.temperature;
   }
 
-  if (options.topP !== undefined) {
+  if (supportsSamplingParams && options.topP !== undefined) {
     body.top_p = options.topP;
   }
 
   if (options.maxOutputTokens !== undefined) {
+    // info provider 级输出天花板钳制（目录 maxTokens 常为上下文窗口口径，超真实上限被上游 400）
+    const clamped = clampProviderOutputTokens(options.maxOutputTokens);
     // info o 系/GPT-5 推理模型官方 API 仅接受 max_completion_tokens，max_tokens 会被 400 拒绝
     if (isReasoningModelFixedTemperature(modelId)) {
-      body.max_completion_tokens = options.maxOutputTokens;
+      body.max_completion_tokens = clamped;
     } else {
-      body.max_tokens = options.maxOutputTokens;
+      body.max_tokens = clamped;
     }
   }
 
   if (options.stopSequences && options.stopSequences.length > 0) {
-    body.stop = options.stopSequences;
+    // info 单序列发字符串形态（严格端点挑剔数组）；多序列发数组并钳制官方硬上限 4 个
+    const sequences = options.stopSequences.slice(0, 4);
+    body.stop = sequences.length === 1 ? sequences[0] : sequences;
   }
 
   // info 根据模型能力清洗不兼容参数（温度范围钳位、移除不支持的 topP/topK/tools）

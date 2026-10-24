@@ -66,4 +66,22 @@ describe('LaunchDialog 启动对话框（自定义工具名）', () => {
     fireEvent.click(launchBtn);
     expect(onLaunch).toHaveBeenCalled();
   });
+
+  it('启动参数输入展示草稿值，输入时回调 onChangeParameters', () => {
+    const onChangeParameters = jest.fn();
+    renderLaunchDialog({
+      open: true,
+      parameters: '--auto',
+      onChangeParameters,
+    });
+    const input = screen.getByPlaceholderText('例如：--auto');
+    expect(input).toHaveValue('--auto');
+    fireEvent.change(input, { target: { value: '--auto --verbose' } });
+    expect(onChangeParameters).toHaveBeenCalledWith('--auto --verbose');
+  });
+
+  it('启动中时启动参数输入禁用（防请求期间编辑）', () => {
+    renderLaunchDialog({ open: true, parameters: '--auto', launching: true });
+    expect(screen.getByPlaceholderText('例如：--auto')).toBeDisabled();
+  });
 });

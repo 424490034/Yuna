@@ -16,7 +16,7 @@ jest.mock('electron-store', () => ({
 }));
 
 jest.mock('../../../../logger', () => ({
-  aiLogger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+  aiLogger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
 }));
 
 import {

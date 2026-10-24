@@ -121,13 +121,14 @@ describe('ServiceListPanel 常驻服务列表', () => {
 		expect(container.querySelectorAll('.ref-service-list-btn')).toHaveLength(6);
 	});
 
-	it('无服务时展示空态', async () => {
+	it('无服务且无错误时整卡隐藏（不再展示空态文案）', async () => {
 		responses['services:list'] = { ok: true, services: [] };
 		const { container } = renderPanel();
 		await waitFor(() => {
-			expect(screen.getByTestId('service-list-empty')).toBeTruthy();
+			expect(calls.some((call) => call.action === 'services:list')).toBe(true);
 		});
-		expect(container.querySelector('.ref-service-list-empty')).toBeTruthy();
+		expect(container.querySelector('[data-testid="service-list-panel"]')).toBeNull();
+		expect(container.querySelector('.ref-service-list-empty')).toBeNull();
 	});
 
 	it('守护进程不可用时展示错误原因', async () => {

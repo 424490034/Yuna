@@ -1,4 +1,4 @@
-// info idePlatformModelResolver 纯函数单测：复合 id 拆分 / 触发条件 / 账户解析与兜底
+// info idePlatformModelResolver 纯函数单测：复合 id 拆分 / 触发条件 / 账户解析与兜底 / ocm- 条目 id 解析
 import {
 	resolveIdeModelFromPlatformAccounts,
 	shouldResolveViaPlatformAccount,
@@ -151,5 +151,75 @@ describe('resolveIdeModelFromPlatformAccounts', () => {
 				[makeAccount({})],
 			),
 		).toBeNull();
+	});
+});
+
+describe('resolveIdeModelFromPlatformAccounts — ocm- 条目 id 解析', () => {
+	it('ocm-<accountKey>-<requestName> 按账户 id 最长前缀定位账户', () => {
+		const result = resolveIdeModelFromPlatformAccounts(
+			{
+				entry: { id: 'ocm-custom-abc12345-model-x', requestName: 'model-x' },
+				provider: { providerId: 'ocp-custom-abc12345' },
+			},
+			[makeAccount({})],
+		);
+		expect(result).toEqual(
+			expect.objectContaining({
+				accountId: 'custom-abc12345',
+				modelId: 'model-x',
+				modelRef: 'custom-abc12345/model-x',
+				apiKey: 'sk-test',
+			}),
+		);
+	});
+
+	it('requestName 含 - 时按运行时 key 最长匹配不被误切', () => {
+		const result = resolveIdeModelFromPlatformAccounts(
+			{
+				entry: { id: 'ocm-minimax-portal-cn-1a2b3c4d-MiniMax-M3', requestName: 'MiniMax-M3' },
+				provider: { providerId: 'ocp-minimax-portal-cn-1a2b3c4d' },
+			},
+			[
+				makeAccount({ id: 'minimax-portal-cn-1a2b3c4d', runtimeKey: 'minimax-portal' }),
+			],
+		);
+		expect(result?.accountId).toBe('minimax-portal-cn-1a2b3c4d');
+		expect(result?.modelId).toBe('MiniMax-M3');
+		expect(result?.modelRef).toBe('minimax-portal/MiniMax-M3');
+	});
+
+	it('账户无 key 时返回 null（回退本地解析）', () => {
+		expect(
+			resolveIdeModelFromPlatformAccounts(
+				{
+					entry: { id: 'ocm-custom-abc12345-model-x', requestName: 'model-x' },
+					provider: { providerId: 'ocp-custom-abc12345' },
+				},
+				[makeAccount({ apiKey: '' })],
+			),
+		).toBeNull();
+	});
+
+	it('无账户命中时返回 null', () => {
+		expect(
+			resolveIdeModelFromPlatformAccounts(
+				{
+					entry: { id: 'ocm-gone-account-model-x', requestName: 'model-x' },
+					provider: { providerId: 'ocp-gone-account' },
+				},
+				[makeAccount({})],
+			),
+		).toBeNull();
+	});
+
+	it('非 ocm- 条目不受 entry id 影响（既有行为不变）', () => {
+		const result = resolveIdeModelFromPlatformAccounts(
+			{
+				entry: { id: 'entry-1', requestName: 'zai/glm' },
+				provider: { providerId: 'ocp-zai' },
+			},
+			[makeAccount({ id: 'zai', runtimeKey: 'zai' })],
+		);
+		expect(result?.modelId).toBe('glm');
 	});
 });

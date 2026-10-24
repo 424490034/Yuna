@@ -31,9 +31,6 @@ export function clampIdeMaxOutputTokens(configuredMaxOutputTokens?: number): num
 /** 最小压缩预算下限（token）：极小窗口兜底 */
 const MIN_COMPACT_TOKEN_LIMIT = 2_048;
 
-/** 压缩触发比例：历史估算超过有效窗口的该比例即触发压缩（收紧大窗口下历史贴满增长） */
-export const COMPACTION_TRIGGER_RATIO = 0.6;
-
 /** 预留 token 缺省值 */
 export const DEFAULT_RESERVE_TOKENS = 16_384;
 
@@ -76,8 +73,8 @@ export function computeEffectiveWindowTokens(
 
 /**
  * 计算历史压缩触发上限（token）：
- * 有效窗口 = 窗口 − 摘要输出预留（≤20k）；上限 = min(有效窗口 − 预留 buffer, 有效窗口 × 60%)，
- * 双重上限防大窗口（如开启"更大上下文"扩到 1M）下历史贴满导致单请求 token 无节制增长。
+ * 有效窗口 = 窗口 − 摘要输出预留（≤20k）；上限 = 有效窗口 − 预留 buffer（≈ 85% 窗口触发）。
+ * 触发线取窗口满量前预留带（窗口 85% 语义），
  * 渲染层计量条以该值作为环形进度上限，使「已用到达上限」与「主进程即将压缩」严格同一刻度。
  */
 export function computeCompactTokenLimit(
@@ -87,14 +84,9 @@ export function computeCompactTokenLimit(
 ): number {
   const effectiveWindow = computeEffectiveWindowTokens(contextWindowTokens, maxOutputTokens);
   const reserveBuffer = computeReserveTokens(effectiveWindow, configuredReserveTokens);
-  // info 双重上限：窗口−buffer 与 窗口×触发比例 取较小值
-  const ratioCap = Math.max(
-    MIN_COMPACT_TOKEN_LIMIT,
-    Math.floor(effectiveWindow * COMPACTION_TRIGGER_RATIO),
-  );
   return Math.max(
     MIN_COMPACT_TOKEN_LIMIT,
-    Math.min(Math.floor(effectiveWindow - reserveBuffer), ratioCap),
+    Math.floor(effectiveWindow - reserveBuffer),
   );
 }
 

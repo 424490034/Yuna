@@ -83,6 +83,42 @@ export const ConfigHint = styled.div`
   padding-left: 4px;
 `;
 
+// info 快捷键行控件容器
+export const ShortcutControl = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+`;
+
+// info 快捷键名称列
+export const ShortcutName = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 120px;
+
+  .name {
+    font-size: ${FontSize.Medium};
+    font-weight: ${FontWeight.Regular};
+    color: ${VideoDesktopColor.TitleColor};
+  }
+
+  .desc {
+    font-size: ${FontSize.Small};
+    color: rgba(255, 255, 255, 0.5);
+  }
+`;
+
+// info 快捷键错误提示容器
+export const ShortcutErrorWrapper = styled.span`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: ${FontSize.XLarge};
+`;
+
 // info 滑块容器
 export const SliderWrapper = styled.div`
   display: flex;

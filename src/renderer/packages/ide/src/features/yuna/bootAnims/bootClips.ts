@@ -11,13 +11,19 @@ import clipBrandUrl from '../../../../../../../../assets/boot-clips/boot-clip-br
 import clipCyberpunkUrl from '../../../../../../../../assets/boot-clips/boot-clip-cyberpunk.mp4';
 import clipAwakeningUrl from '../../../../../../../../assets/boot-clips/boot-clip-awakening.mp4';
 import clipStartupUrl from '../../../../../../../../assets/boot-clips/boot-clip-startup.mp4';
+import clipMaidHologramUrl from '../../../../../../../../assets/boot-clips/boot-clip-maid-hologram.mp4';
+import clipMaidAbyssUrl from '../../../../../../../../assets/boot-clips/boot-clip-maid-abyss.mp4';
+import clipMaidGazeUrl from '../../../../../../../../assets/boot-clips/boot-clip-maid-gaze.mp4';
 
-/** 片库（4 段内置片源；id 用于偏好持久化，不可变更） */
+/** 片库（7 段内置片源；id 用于偏好持久化，不可变更） */
 export const BOOT_CLIPS: readonly BootClipInfo[] = [
 	{ id: 'brand', src: clipBrandUrl },
 	{ id: 'cyberpunk', src: clipCyberpunkUrl },
 	{ id: 'awakening', src: clipAwakeningUrl },
 	{ id: 'startup', src: clipStartupUrl },
+	{ id: 'maid-hologram', src: clipMaidHologramUrl },
+	{ id: 'maid-abyss', src: clipMaidAbyssUrl },
+	{ id: 'maid-gaze', src: clipMaidGazeUrl },
 ];
 
 /** 默认片源 id（用户未选择时播放） */

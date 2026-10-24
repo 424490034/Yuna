@@ -250,6 +250,55 @@ describe('launchTool', () => {
     }
   });
 
+  it('win32 参数含危险字符拒绝启动（与 POSIX 统一白名单）', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      const result = await launchTool(
+        { toolId: 'claude-code', executable: 'claude', directory: 'D:\\work', terminal: 'CMD', parameters: '--print; calc' },
+        { PATH: '' }
+      );
+      expect(result.success).toBe(false);
+      expect(result.message).toContain('不安全的启动参数');
+      expect(mockSpawn).not.toHaveBeenCalled();
+      expect(mockWriteFileSync).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('win32 快捷指令 --auto 拼入 bat（统一白名单放行）', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      const result = await launchTool(
+        { toolId: 'opencode', executable: 'opencode', directory: 'D:\\work', terminal: 'CMD', parameters: '--auto' },
+        { PATH: '' }
+      );
+      expect(result.success).toBe(true);
+      const content = String(mockWriteFileSync.mock.calls[0][1]);
+      expect(content).toContain('call "opencode.exe" --auto');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
+  it('POSIX 快捷指令 --auto 拼入终端脚本', async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    try {
+      const result = await launchTool(
+        { toolId: 'opencode', executable: 'opencode', directory: '/work', terminal: 'gnome-terminal', parameters: '--auto' },
+        { PATH: '' }
+      );
+      expect(result.success).toBe(true);
+      const args = mockSpawn.mock.calls[0][1] as string[];
+      expect(args.join(' ')).toContain("'opencode' --auto");
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
   it('工作目录不存在返回失败', async () => {
     (existsSync as jest.Mock).mockReturnValue(false);
     const result = await launchTool(

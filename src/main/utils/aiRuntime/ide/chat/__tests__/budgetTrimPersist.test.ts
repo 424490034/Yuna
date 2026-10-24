@@ -233,7 +233,7 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
     // info 在压缩区间内插入一条 TaskCreate 消息（原消息会被整条丢弃的场景）
     const history: Array<{ role: 'user' | 'assistant'; content: string }> = [
       { role: 'user', content: '任务开始' },
-      ...Array.from({ length: 20 }, (_, i) => toolMsg('r'.repeat(TOOL_BODY_CHARS), i + 1)),
+      ...Array.from({ length: 28 }, (_, i) => toolMsg('r'.repeat(TOOL_BODY_CHARS), i + 1)),
       {
         role: 'assistant',
         content: JSON.stringify({
@@ -272,8 +272,8 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
 
   it('轻度超限（<1.5 倍阈值）不落库 budget：不回传 retainedFrom（保原文，走 LLM 摘要）', async () => {
     const tokenLimit = computeCompactTokenLimit(CONTEXT_WINDOW, MAX_OUTPUT);
-    // info 16 条大工具结果 ≈ 150k token，落在 (阈值, 阈值×1.5) 的轻度超限区
-    const history = historyWithBigToolResults(16);
+    // info 17 条大工具结果 ≈ 171k token，落在 (阈值 163200, 阈值×1.5) 的轻度超限区
+    const history = historyWithBigToolResults(17);
     const estimateBefore = estimateHistoryTokens(history);
     // 前置断言：确实落在轻度超限区间且预算裁剪后可达标，否则本用例覆盖不到门限分支
     expect(estimateBefore).toBeGreaterThan(tokenLimit);
@@ -325,14 +325,14 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
   it('不可压缩死路：prefix + 保留区下限超阈值时跳过自动压缩（防每轮重写破坏缓存）', async () => {
     // 历史极小（本地几百 token），锚挂最后 assistant：
     // 锚计量 ≈ system+tools（prefix 主导），压缩后最小体量 = prefix + 保留区预算 + 摘要开销
-    // 100k 窗口下阈值 50169 < prefix 46k + 20k + 1k → 必然死路，不得触发压缩
+    // 100k 窗口下阈值 75616（窗口−预留）< prefix 57k + 20k + 1k → 必然死路，不得触发压缩
     const anchoredHistory = (() => {
       const items: Array<{ role: 'user' | 'assistant'; content: string; usage?: { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number } }> = [];
       for (let i = 0; i < 6; i += 1) {
         items.push({ role: 'user', content: `问题${i}` });
         items.push(
           i === 5
-            ? { role: 'assistant', content: `回答${i}`, usage: { inputTokens: 47_000, cacheReadTokens: 0, cacheWriteTokens: 0 } }
+            ? { role: 'assistant', content: `回答${i}`, usage: { inputTokens: 58_000, cacheReadTokens: 0, cacheWriteTokens: 0 } }
             : { role: 'assistant', content: `回答${i}` },
         );
       }
@@ -351,17 +351,17 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
     // 原文原样返回（不重写、不产生落库数据）
     expect(compacted.items).toBe(anchoredHistory as never);
     expect(compacted.retainedFrom).toBeUndefined();
-    expect(compacted.nonMessagePrefixTokens).toBeGreaterThan(40_000);
+    expect(compacted.nonMessagePrefixTokens).toBeGreaterThan(50_000);
   });
 
-  it('force（/compact）豁免不可压缩死路：用户显式要求时照常压缩', async () => {
+  it('force（自动路径：轮末调度/溢出恢复）不再豁免死路：prefix 主导会话不反复压缩', async () => {
     const anchoredHistory = (() => {
       const items: Array<{ role: 'user' | 'assistant'; content: string; usage?: { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number } }> = [];
       for (let i = 0; i < 6; i += 1) {
         items.push({ role: 'user', content: `问题${i}` });
         items.push(
           i === 5
-            ? { role: 'assistant', content: `回答${i}`, usage: { inputTokens: 47_000, cacheReadTokens: 0, cacheWriteTokens: 0 } }
+            ? { role: 'assistant', content: `回答${i}`, usage: { inputTokens: 58_000, cacheReadTokens: 0, cacheWriteTokens: 0 } }
             : { role: 'assistant', content: `回答${i}` },
         );
       }
@@ -374,6 +374,34 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
       undefined,
       undefined,
       MAX_OUTPUT,
+      true,
+    );
+    expect(compacted.incompressible).toBe(true);
+    expect(compacted.level).toBe('none');
+    expect(compacted.retainedFrom).toBeUndefined();
+  });
+
+  it('manualCommand（/compact 手动命令）豁免死路：用户显式要求时照常压缩', async () => {
+    const anchoredHistory = (() => {
+      const items: Array<{ role: 'user' | 'assistant'; content: string; usage?: { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number } }> = [];
+      for (let i = 0; i < 6; i += 1) {
+        items.push({ role: 'user', content: `问题${i}` });
+        items.push(
+          i === 5
+            ? { role: 'assistant', content: `回答${i}`, usage: { inputTokens: 58_000, cacheReadTokens: 0, cacheWriteTokens: 0 } }
+            : { role: 'assistant', content: `回答${i}` },
+        );
+      }
+      return items;
+    })();
+    const compacted = await compactHistoryForModelSend(
+      anchoredHistory,
+      summaryConfig,
+      100_000,
+      undefined,
+      undefined,
+      MAX_OUTPUT,
+      true,
       true,
     );
     expect(compacted.incompressible).toBeUndefined();

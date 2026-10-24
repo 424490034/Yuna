@@ -21,6 +21,12 @@ import {
 	type ProviderIdentitySettings,
 } from '../utils/providerIdentitySettings';
 import {
+	DEFAULT_GLOBAL_PROXY_SETTINGS,
+	sanitizeGlobalProxySettings,
+	type GlobalProxySettings,
+	type ProviderProxyOverride,
+} from '../../../../../../../shared/ide/proxySettings';
+import {
 	defaultAgentCustomization,
 	isAnyDiskImportedSkill,
 	isPlatformInheritedSkill,
@@ -43,6 +49,11 @@ import type { TFunction } from '../i18n';
 import { normalizeTeamSettings } from '../utils/teamPresetCatalog';
 import type { PromptTemplateMenuItem } from '../utils/composerSlashCommands';
 import { EMPTY_PLUGIN_RUNTIME_STATE, type PluginRuntimeState } from '../types/pluginRuntimeTypes';
+import {
+	normalizeStartupWindowPreference,
+	writeStartupWindowPreference,
+	type StartupWindowPreference,
+} from '../utils/preferencesSettings';
 
 /* ── Project agent slice ── */
 
@@ -89,6 +100,8 @@ function scheduleIdleWorkspaceLoad(fn: () => void): () => void {
 
 export type LoadedSettingsSnapshot = {
 	providerIdentity?: ProviderIdentitySettings;
+	/** 全局网络代理设置（快照顶层 proxySettings 键） */
+	proxySettings?: GlobalProxySettings;
 	defaultModel?: string;
 	models?: {
 		providers?: UserLlmProvider[];
@@ -100,6 +113,8 @@ export type LoadedSettingsSnapshot = {
 		multimodalByModelId?: Record<string, unknown>;
 		/** 平台（openclaw）只读提供商的身份预设覆盖（key=ocp-<账户id>；本地提供商覆盖存 providers 内，不走此域） */
 		providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
+	/** 平台（openclaw）只读提供商的代理覆盖（key=ocp-<账户id>；本地提供商代理存 providers 内，不走此域） */
+	providerProxyOverrides?: Record<string, ProviderProxyOverride>;
 	};
 	agent?: AgentCustomization;
 	editor?: Partial<EditorSettings>;
@@ -116,6 +131,10 @@ export type LoadedSettingsSnapshot = {
 	};
 	/** 工具能力设置（浏览器引擎 + 电脑操作开关） */
 	capabilities?: CapabilitySettings;
+	/** 偏好设置（默认启动窗口等） */
+	preferences?: {
+		startupWindow?: unknown;
+	};
 };
 
 export function tagProjectOrigin<T extends { origin?: AgentItemOrigin }>(items: T[] | undefined): T[] {
@@ -142,6 +161,10 @@ export function useSettings(
 	const [providerIdentity, setProviderIdentity] = useState<ProviderIdentitySettings>(() => defaultProviderIdentitySettings());
 	// info 平台（openclaw）只读提供商的身份预设覆盖层（key=ocp-<账户id>）：平台提供商本体只读，覆盖单独落盘
 	const [providerIdentityOverrides, setProviderIdentityOverrides] = useState<Record<string, ProviderIdentitySettings>>({});
+	// info 平台（openclaw）只读提供商的代理覆盖层（key=ocp-<账户id>）：主进程按同键消费（models.providerProxyOverrides）
+	const [providerProxyOverrides, setProviderProxyOverrides] = useState<Record<string, ProviderProxyOverride>>({});
+	// info 全局网络代理设置（通用面板持久化域：proxySettings）
+	const [globalProxy, setGlobalProxy] = useState<GlobalProxySettings>(() => ({ ...DEFAULT_GLOBAL_PROXY_SETTINGS }));
 
 	// ── Agent customization ──
 	const [agentCustomization, setAgentCustomization] = useState<AgentCustomization>(() => defaultAgentCustomization());
@@ -177,6 +200,8 @@ export function useSettings(
 	const [capabilitySettings, setCapabilitySettingsState] = useState<CapabilitySettings>(
 		DEFAULT_CAPABILITY_SETTINGS,
 	);
+	// info 偏好设置：默认启动窗口（system=跟随上次关闭，agent/editor=固定窗口）
+	const [startupWindowPreference, setStartupWindowPreference] = useState<StartupWindowPreference>('system');
 
 	// ── Settings page UI ──
 	const [settingsPageOpen, setSettingsPageOpen] = useState(false);
@@ -463,11 +488,45 @@ export function useSettings(
 		[persistDomainDebounced]
 	);
 
+	// info 平台提供商代理覆盖变更即时落盘：inherit/清空传 undefined 删除该键，其余整包写入
+	const onChangeProviderProxyOverride = useCallback(
+		(providerId: string, next: ProviderProxyOverride | undefined) => {
+			setProviderProxyOverrides((prev) => {
+				if (next === undefined) {
+					if (!(providerId in prev)) {
+						return prev;
+					}
+					const rest = { ...prev };
+					delete rest[providerId];
+					persistDomainDebounced('models:providerProxyOverrides', {
+						models: { providerProxyOverrides: rest },
+					});
+					return rest;
+				}
+				const merged = { ...prev, [providerId]: next };
+				persistDomainDebounced('models:providerProxyOverrides', {
+					models: { providerProxyOverrides: merged },
+				});
+				return merged;
+			});
+		},
+		[persistDomainDebounced]
+	);
+
 	// info editorSettings 变更即时落盘
 	const onChangeEditorSettings = useCallback(
 		(next: EditorSettings) => {
 			setEditorSettings(next);
 			persistDomainDebounced('editor', { editor: next });
+		},
+		[persistDomainDebounced]
+	);
+
+	// info 全局代理设置变更即时落盘（与关闭设置页时的全量保存配合）
+	const onChangeGlobalProxy = useCallback(
+		(next: GlobalProxySettings) => {
+			setGlobalProxy(next);
+			persistDomainDebounced('proxySettings', { proxySettings: next });
 		},
 		[persistDomainDebounced]
 	);
@@ -496,6 +555,16 @@ export function useSettings(
 			const normalized = normalizeCapabilitySettings(next);
 			setCapabilitySettingsState(normalized);
 			persistDomainDebounced('capabilities', { capabilities: normalized });
+		},
+		[persistDomainDebounced]
+	);
+
+	// info 默认启动窗口偏好变更：preferences 域即时落盘 + 本地缓存同步双写（首帧防闪切）
+	const onChangeStartupWindowPreference = useCallback(
+		(next: StartupWindowPreference) => {
+			setStartupWindowPreference(next);
+			writeStartupWindowPreference(next);
+			persistDomainDebounced('preferences', { preferences: { startupWindow: next } });
 		},
 		[persistDomainDebounced]
 	);
@@ -654,6 +723,23 @@ export function useSettings(
 			setProviderIdentityOverrides({});
 		}
 
+		// info 平台提供商代理覆盖层加载（宽松形状过滤：仅保留对象值）
+		const rawProxyOverrides = st?.models?.providerProxyOverrides;
+		if (rawProxyOverrides && typeof rawProxyOverrides === 'object' && !Array.isArray(rawProxyOverrides)) {
+			const saneProxyOverrides: Record<string, ProviderProxyOverride> = {};
+			for (const [key, value] of Object.entries(rawProxyOverrides)) {
+				if (key && value && typeof value === 'object' && !Array.isArray(value)) {
+					saneProxyOverrides[key] = value as ProviderProxyOverride;
+				}
+			}
+			setProviderProxyOverrides(saneProxyOverrides);
+		} else {
+			setProviderProxyOverrides({});
+		}
+
+		// info 全局代理设置回填（缺失或非法时回落默认：关闭代理）
+		setGlobalProxy(sanitizeGlobalProxySettings(st?.proxySettings));
+
 		const defs = defaultAgentCustomization();
 		const ag = st?.agent;
 		setAgentCustomization({
@@ -697,6 +783,8 @@ export function useSettings(
 		setBotIntegrations(Array.isArray(st?.bots?.integrations) ? st!.bots!.integrations : []);
 		// info 能力设置回填（缺失或非法时回落默认：内置引擎 + 电脑操作关闭）
 		setCapabilitySettingsState(normalizeCapabilitySettings(st?.capabilities));
+		// info 偏好设置回填（默认启动窗口；缺失或非法时回落 system=跟随上次关闭）
+		setStartupWindowPreference(normalizeStartupWindowPreference(st?.preferences?.startupWindow));
 		// info 洋葱圈：读取 IDE 专属 MCP 域（ideServers + overrides；旧版 mcp.servers 数据不读取，避免误读为 IDE 专属）
 		setIdeMcpServers(Array.isArray(st?.mcp?.ideServers) ? st.mcp.ideServers : []);
 		setMcpOverrides(st?.mcp?.overrides && typeof st.mcp.overrides === 'object' ? st.mcp.overrides : {});
@@ -907,6 +995,8 @@ export function useSettings(
 		multimodalByModelId, setMultimodalByModelId,
 		providerIdentity, setProviderIdentity,
 		providerIdentityOverrides, setProviderIdentityOverrides,
+		providerProxyOverrides, setProviderProxyOverrides,
+		globalProxy,
 		hasSelectedModel,
 		modelPickerItems,
 		modelPillLabel,
@@ -936,6 +1026,8 @@ export function useSettings(
 		botIntegrations, setBotIntegrations,
 		// 工具能力（浏览器引擎 + 电脑操作开关）
 		capabilitySettings, setCapabilitySettings,
+		// 偏好设置（默认启动窗口）
+		startupWindowPreference, onChangeStartupWindowPreference,
 		// Settings page
 		settingsPageOpen, setSettingsPageOpen,
 		settingsInitialNav,
@@ -947,6 +1039,8 @@ export function useSettings(
 		onChangeModelProviders,
 		onChangeProviderIdentity,
 		onChangeProviderIdentityOverride,
+		onChangeProviderProxyOverride,
+		onChangeGlobalProxy,
 		onChangeEditorSettings,
 		onChangeTeamSettings,
 		onChangeRoleModelSettings,

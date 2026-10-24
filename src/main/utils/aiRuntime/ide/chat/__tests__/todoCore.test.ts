@@ -83,4 +83,50 @@ describe('appendTodoItems', () => {
     const out = appendTodoItems(existing, [{ content: 'new', status: 'pending' }]);
     expect(out.length).toBe(20);
   });
+
+  it('同 content 的既有项回写状态（completed 必须落地）', () => {
+    // info 修复点：此前同 content 一律丢弃入参，模型标记完成永远不生效 → 续跑判定一直读到未完成待办
+    const existing = [item('a', 'in_progress'), item('b', 'pending')];
+    const out = appendTodoItems(existing, [
+      { content: 'a', status: 'completed' },
+      { content: 'b', status: 'in_progress' },
+    ]);
+    expect(out.map((t) => t.content)).toEqual(['a', 'b']);
+    expect(out.map((t) => t.status)).toEqual(['completed', 'in_progress']);
+  });
+
+  it('同 content 回写状态时保留既有 activeForm 措辞', () => {
+    const existing: TodoItem[] = [{ content: 'a', status: 'pending', activeForm: '正在处理 a' }];
+    const out = appendTodoItems(existing, [{ content: 'a', status: 'in_progress' }]);
+    expect(out[0]?.activeForm).toBe('正在处理 a');
+  });
+
+  it('同 content 回写后全部 completed → 不再提升 in_progress', () => {
+    const existing = [item('a', 'in_progress')];
+    const out = appendTodoItems(existing, [{ content: 'a', status: 'completed' }]);
+    expect(out.map((t) => t.status)).toEqual(['completed']);
+  });
+
+  it('入参同批重复 content 只回写一次且不新增条目', () => {
+    const existing = [item('a', 'pending')];
+    const out = appendTodoItems(existing, [
+      { content: 'a', status: 'completed' },
+      { content: 'a', status: 'pending' },
+    ]);
+    expect(out.map((t) => t.content)).toEqual(['a']);
+    expect(out[0]?.status).toBe('completed');
+  });
+
+  it('入参未显式携带 status → 既有状态不被降级', () => {
+    // info sanitize 会把缺失状态退化为 pending，若直接回写会把既有 completed 降级
+    const existing = [item('a', 'completed')];
+    const out = appendTodoItems(existing, [{ content: 'a' }]);
+    expect(out[0]?.status).toBe('completed');
+  });
+
+  it('入参显式携带非法 status → 既有状态不被降级', () => {
+    const existing = [item('a', 'in_progress')];
+    const out = appendTodoItems(existing, [{ content: 'a', status: 'bogus' }]);
+    expect(out[0]?.status).toBe('in_progress');
+  });
 });

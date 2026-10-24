@@ -116,6 +116,9 @@ export type AppShellSettingsValue = Pick<
 	| 'setProviderIdentity'
 	| 'providerIdentityOverrides'
 	| 'setProviderIdentityOverrides'
+	| 'providerProxyOverrides'
+	| 'setProviderProxyOverrides'
+	| 'globalProxy'
 	| 'hasSelectedModel'
 	| 'modelPickerItems'
 	| 'modelPillLabel'
@@ -149,6 +152,8 @@ export type AppShellSettingsValue = Pick<
 	| 'onChangeModelProviders'
 	| 'onChangeProviderIdentity'
 	| 'onChangeProviderIdentityOverride'
+	| 'onChangeProviderProxyOverride'
+	| 'onChangeGlobalProxy'
 	| 'onChangeEditorSettings'
 	| 'onChangeTeamSettings'
 	| 'onChangeRoleModelSettings'
@@ -172,6 +177,8 @@ export type AppShellSettingsValue = Pick<
 	| 'setBotIntegrations'
 	| 'capabilitySettings'
 	| 'setCapabilitySettings'
+	| 'startupWindowPreference'
+	| 'onChangeStartupWindowPreference'
 > & { openSettingsPageBase: SettingsHook['openSettingsPage'] };
 
 export type AppShellFoundationMerged = AppShellChromeValue &

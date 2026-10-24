@@ -97,6 +97,33 @@ function readDeltaText(part: unknown): string {
   return '';
 }
 
+// info 从 reasoning part 读取思考签名：Anthropic 以「空文本 reasoning-delta + providerMetadata.anthropic.signature」
+// info 下发 signature_delta，漏掉该增量会导致历史回放丢失签名（thinking 模式回传校验失败）；
+// info Responses 路径以 providerMetadata.openai.reasoningItem（思考项整项 JSON，含密文）入同一签名槽
+function readReasoningSignature(part: unknown): string | undefined {
+  const record = toRecord(part);
+  const metadata = toRecord(record?.providerMetadata) ?? toRecord(record?.providerOptions);
+  const anthropic = toRecord(metadata?.anthropic);
+  const signature = anthropic?.signature;
+  if (typeof signature === 'string' && signature) {
+    return signature;
+  }
+  const reasoningItem = toRecord(metadata?.openai)?.reasoningItem;
+  if (reasoningItem) {
+    return JSON.stringify(reasoningItem);
+  }
+  return undefined;
+}
+
+// info 从 reasoning-start part 读取脱敏思考密文：Anthropic redacted_thinking 整块到达，无 delta、元数据只在 start 上
+function readReasoningRedactedData(part: unknown): string | undefined {
+  const record = toRecord(part);
+  const metadata = toRecord(record?.providerMetadata) ?? toRecord(record?.providerOptions);
+  const anthropic = toRecord(metadata?.anthropic);
+  const data = anthropic?.redactedData;
+  return typeof data === 'string' && data ? data : undefined;
+}
+
 // info 将 tool-call 输入统一解析为对象参数
 function readToolArgs(input: unknown): Record<string, unknown> {
   const inputRecord = toRecord(input);
@@ -279,15 +306,24 @@ export async function* adaptChatStream(
         continue;
       }
 
-      // info 新思考块开始：重置标题 runaway 计数（按思考块独立判定）
+      // info 新思考块开始：重置标题 runaway 计数（按思考块独立判定）；脱敏思考块同时捕获密文
       if (part.type === 'reasoning-start') {
         headerRunDetector.reset();
+        const redactedData = readReasoningRedactedData(part);
+        if (redactedData) {
+          yield { type: 'think', content: '', redactedData };
+        }
         continue;
       }
 
       if (part.type === 'reasoning-delta') {
         const rawText = readDeltaText(part);
         const text = rawText ? transformText(rawText) : '';
+        const signature = readReasoningSignature(part);
+        // info 签名单独到达（空文本增量）也必须透传，否则思考块无法合法回传
+        if (!text && !signature) {
+          continue;
+        }
         if (text) {
           // info 思考死循环检测：命中即停流并产出可读错误（命中增量不再转发）
           const loopReason = detectThinkingLoop(rawText);
@@ -304,8 +340,8 @@ export async function* adaptChatStream(
             return;
           }
           accumulator?.appendReasoning(text);
-          yield { type: 'think', content: text };
         }
+        yield { type: 'think', content: text, signature };
         continue;
       }
 

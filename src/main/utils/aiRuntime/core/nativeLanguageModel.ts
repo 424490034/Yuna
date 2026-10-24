@@ -68,8 +68,12 @@ export interface NativeLanguageModelConfig {
   traceContext?: NativeModelTraceContext;
   // info Provider 级 HTTP(S) 代理（专项 F）：存在时请求走专用代理 session，空走默认 fetch 链
   proxyUrl?: string;
+  // info 代理绕过规则（proxyUrl 存在时生效：命中规则的目标直连不走代理）
+  proxyNoProxy?: string[];
   // info 流式请求是否携带 stream_options.include_usage（缺省 true，行为不变）
   streamIncludeUsage?: boolean;
+  // info 出站凭证脱敏开关（缺省关闭）
+  credentialRedaction?: boolean;
 }
 
 function asyncIterableToStream(
@@ -437,13 +441,16 @@ function describeRequestBodyForLog(body: Record<string, unknown>): string {
 export function resolveFetchFn(
   traceContext: NativeModelTraceContext | undefined,
   proxyUrl?: string,
+  proxyNoProxy?: string[],
   providerId?: string,
   apiKeys?: readonly string[],
 ): FetchFunction {
   // info 无代理配置：保持零开销直连 customFetch（行为与历史版本完全一致）
   const hasProxy = Boolean(proxyUrl?.trim());
   // info per-provider 代理 fetch 惰性解析（Promise 缓存，重复请求零重建开销）；失败自动回退 customFetch
-  const proxyFetchPromise = hasProxy ? resolveProxyFetch(proxyUrl) : null;
+  const proxyFetchPromise = hasProxy
+    ? resolveProxyFetch(proxyUrl, proxyNoProxy)
+    : null;
   const rawFetch = (hasProxy
     ? (async (input: RequestInfo | URL, init?: RequestInit) => {
         const proxyFetch = (await proxyFetchPromise) ?? customFetch;
@@ -532,6 +539,7 @@ export function createNativeLanguageModel(
   const fetchFn = resolveFetchFn(
     config.traceContext,
     config.proxyUrl,
+    config.proxyNoProxy,
     config.provider,
     config.apiKeys,
   );
@@ -543,7 +551,7 @@ export function createNativeLanguageModel(
     supportedUrls: {},
 
     async doGenerate(options: LanguageModelV3CallOptions) {
-      const body = buildChatCompletionsBody(config.modelId, options, false, config.capabilities, config.streamIncludeUsage);
+      const body = buildChatCompletionsBody(config.modelId, options, false, config.capabilities, config.streamIncludeUsage, config.credentialRedaction);
       const reasoningEffort = resolveReasoningEffort(options, config);
       if (reasoningEffort && config.capabilities?.supportsReasoning !== false) {
         body.reasoning_effort = reasoningEffort;
@@ -620,7 +628,7 @@ export function createNativeLanguageModel(
     },
 
     async doStream(options: LanguageModelV3CallOptions) {
-      const body = buildChatCompletionsBody(config.modelId, options, true, config.capabilities, config.streamIncludeUsage);
+      const body = buildChatCompletionsBody(config.modelId, options, true, config.capabilities, config.streamIncludeUsage, config.credentialRedaction);
       const reasoningEffort = resolveReasoningEffort(options, config);
       if (reasoningEffort && config.capabilities?.supportsReasoning !== false) {
         body.reasoning_effort = reasoningEffort;

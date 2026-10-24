@@ -250,11 +250,14 @@ export function startAntigravityLocalServer(state: string): Promise<AntigravityL
 }
 
 /** 授权码换 token */
-export async function exchangeAntigravityCode(input: {
-  code: string;
-  verifier: string;
-}): Promise<{ accessToken: string; refreshToken: string; expiresAtMs: number }> {
-  const response = await fetch(TOKEN_URL, {
+export async function exchangeAntigravityCode(
+  input: {
+    code: string;
+    verifier: string;
+  },
+  fetchImpl: typeof globalThis.fetch = globalThis.fetch,
+): Promise<{ accessToken: string; refreshToken: string; expiresAtMs: number }> {
+  const response = await fetchImpl(TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -282,9 +285,12 @@ export async function exchangeAntigravityCode(input: {
 }
 
 /** 拉取用户 email */
-export async function fetchAntigravityEmail(accessToken: string): Promise<string | undefined> {
+export async function fetchAntigravityEmail(
+  accessToken: string,
+  fetchImpl: typeof globalThis.fetch = globalThis.fetch,
+): Promise<string | undefined> {
   try {
-    const response = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+    const response = await fetchImpl('https://www.googleapis.com/oauth2/v2/userinfo', {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (!response.ok) {
@@ -298,9 +304,12 @@ export async function fetchAntigravityEmail(accessToken: string): Promise<string
 }
 
 /** 查询 Cloud Code Assist projectId（失败返回 undefined，不阻断登录） */
-export async function fetchAntigravityProjectId(accessToken: string): Promise<string | undefined> {
+export async function fetchAntigravityProjectId(
+  accessToken: string,
+  fetchImpl: typeof globalThis.fetch = globalThis.fetch,
+): Promise<string | undefined> {
   try {
-    const response = await fetch(LOAD_CODE_ASSIST_URL, {
+    const response = await fetchImpl(LOAD_CODE_ASSIST_URL, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${accessToken}`,

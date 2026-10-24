@@ -12,6 +12,12 @@ import {
   truncateAssistantPayloadParts,
   type StructuredImageSpiller,
 } from './assistantPayloadSpillCore';
+// info 思考块定义/校验/落库预算/畸形急救（独立模块，本文件仅做载荷组装并再导出）
+import {
+  budgetReasoningBlocks,
+  salvageReasoningBlocks,
+  type AgentAssistantReasoningBlock,
+} from './reasoningBlocksCore';
 
 /** 结构化结果文本块 */
 export type AgentToolResultTextBlock = { type: 'text'; text: string };
@@ -59,11 +65,32 @@ export type AgentAssistantToolPart = {
 /** 协议块联合 */
 export type AgentAssistantPart = AgentAssistantTextPart | AgentAssistantToolPart;
 
-/** 结构化助手消息载荷 */
+/**
+ * 思考块（provider 原生 reasoning 原文，按助手响应分组）：
+ * 仅用于跨轮请求回传（thinking 模式要求历史 assistant 消息带回 reasoning），
+ * 不参与正文渲染、不进入可读轨迹与压缩摘要。
+ *
+ * info 定义、校验与落库预算独立成模块（reasoningBlocksCore），本模块仅做载荷组装与再导出
+ */
+export type { AgentAssistantReasoningBlock } from './reasoningBlocksCore';
+export { isValidReasoningBlocks } from './reasoningBlocksCore';
+export {
+  REASONING_BLOCK_MAX_CHARS,
+  REASONING_SIGNATURE_MAX_CHARS,
+  REASONING_TOTAL_MAX_CHARS,
+} from './reasoningBlocksCore';
+
+/**
+ * 结构化助手消息载荷。
+ * reasoning 为可选增量字段：旧版载荷无此字段（视为该轮无思考），
+ * 未识别该字段的消费方（渲染层解析、压缩、摘要）按 parts 工作即可，互不影响。
+ */
 export type AgentAssistantPayload = {
   _asyncAssistant: 1;
   v: 1;
   parts: AgentAssistantPart[];
+  /** 各助手响应的思考块（think 事件累积）；缺失表示该轮无思考或旧版数据 */
+  reasoning?: AgentAssistantReasoningBlock[];
 };
 
 /** 快速判定：字符串是否为结构化助手消息 */
@@ -148,6 +175,15 @@ export function parseAgentAssistantPayload(raw: string): AgentAssistantPayload |
         return null;
       }
     }
+    // info 可选思考块急救：单条畸形只丢该块（无合法块则删键），不连坐整个载荷
+    if (o.reasoning !== undefined) {
+      const salvaged = salvageReasoningBlocks(o.reasoning);
+      if (salvaged) {
+        o.reasoning = salvaged;
+      } else {
+        delete o.reasoning;
+      }
+    }
     return d as AgentAssistantPayload;
   } catch {
     return null;
@@ -205,6 +241,40 @@ export function parseAgentAssistantPayloadRepaired(raw: string): AgentAssistantP
     }
   }
   return null;
+}
+
+/**
+ * 读取出口净化：载荷跨进渲染侧前移除思考完整性字段（signature / redactedData）。
+ *
+ * info 渲染侧只消费思考正文（展示与导出），完整性字段仅主进程历史回放消费，
+ * info 无须出进程；快路径按标记字符串判断，绝大多数载荷零解析开销原样返回；
+ * info 解析失败的载荷原样返回（渲染侧本就按协议原文降级展示，无可净化内容）
+ */
+export function stripReasoningIntegrityFromPayloadJson(content: string): string {
+  if (typeof content !== 'string' || !content.includes('"reasoning"')) {
+    return content;
+  }
+  if (!content.includes('"signature"') && !content.includes('"redactedData"')) {
+    return content;
+  }
+  try {
+    const payload = parseAgentAssistantPayload(content);
+    if (!payload || !payload.reasoning || payload.reasoning.length === 0) {
+      return content;
+    }
+    const cleaned = payload.reasoning.map((block) => {
+      if (block.signature === undefined && block.redactedData === undefined) {
+        return block;
+      }
+      const next = { ...block };
+      delete next.signature;
+      delete next.redactedData;
+      return next;
+    });
+    return stringifyAgentAssistantPayload({ ...payload, reasoning: cleaned });
+  } catch {
+    return content;
+  }
 }
 
 /** 去除重复 toolUseId 的工具块（保留首次出现），避免回放时 tool_use id 冲突 */
@@ -293,6 +363,22 @@ export function budgetToolResults(
 export interface StructuredTurnBuilder {
   /** 追加文本增量（相邻文本合并进同一文本块） */
   appendText(text: string): void;
+  /**
+   * 追加思考块（同 step 的思考合并进同一块）；
+   * text 仅携带到达（signature/redactedData 为空文本增量时并入当前思考块，可多块）；
+   * redactedData 到达时独立成块（脱敏思考无正文，不与普通思考混块）；
+   * model 为签名/密文签发模型（回放发送前据此做跨模型签名剔除）
+   */
+  appendReasoning(options: {
+    /** 思考正文增量（空串 = 仅携带签名到达） */
+    text: string;
+    /** provider 思考签名（Anthropic signature_delta） */
+    signature?: string;
+    /** provider 脱敏思考密文（Anthropic redacted_thinking） */
+    redactedData?: string;
+    /** 签名/密文的签发模型 id */
+    model?: string;
+  }): void;
   /** 标记新一次助手响应开始（响应边界；后续 part 归属新 step） */
   markStepBoundary(): void;
   /** 登记一次工具调用（参数为已解析对象） */
@@ -325,6 +411,8 @@ export function createStructuredTurnBuilder(options?: {
 }): StructuredTurnBuilder {
   /** 内部累积的块序列 */
   const parts: AgentAssistantPart[] = [];
+  /** 内部累积的思考块序列（按助手响应分组，落库为 payload.reasoning） */
+  const reasoningBlocks: AgentAssistantReasoningBlock[] = [];
   /** 当前助手响应序号（markStepBoundary 递增；part 打标供回放还原响应边界） */
   let currentStep = 0;
 
@@ -342,6 +430,91 @@ export function createStructuredTurnBuilder(options?: {
         return;
       }
       parts.push({ type: 'text', text, step: currentStep });
+    },
+    appendReasoning(options: {
+      text: string;
+      signature?: string;
+      redactedData?: string;
+      model?: string;
+    }): void {
+      const { text, signature, redactedData, model } = options;
+      // info 脱敏思考独立成块（正文为空、不带签名，回放为 redacted_thinking，不与普通思考混块）
+      if (redactedData) {
+        reasoningBlocks.push({
+          text: '',
+          redactedData,
+          ...(model ? { model } : {}),
+          step: currentStep,
+        });
+        return;
+      }
+      const last = reasoningBlocks[reasoningBlocks.length - 1];
+      const currentKey = last?.step ?? -1;
+      const sameStep = last !== undefined && currentKey === currentStep;
+      // info 封块判定：已签名或已脱敏的块为封块——后续正文/异签另起新块，
+      // info 防止签名与内容失配（失配签名回传会被 provider 拒绝，400）
+      const sealed =
+        sameStep && (last.signature !== undefined || last.redactedData !== undefined);
+
+      if (!text) {
+        if (!sameStep) {
+          // info 孤立签名（无同 step 前置块）丢弃：不新起空块
+          return;
+        }
+        if (last.redactedData) {
+          // info 脱敏块不挂签名（挂了会走 thinking 分支而正文为空 → 400）；签名另起新块
+          if (signature) {
+            reasoningBlocks.push({
+              text: '',
+              signature,
+              ...(model ? { model } : {}),
+              step: currentStep,
+            });
+          }
+          return;
+        }
+        if (last.signature === undefined) {
+          // info 未封块：首签附着到当前块（含签发模型戳）
+          last.signature = signature;
+          if (model) {
+            last.model = model;
+          }
+          return;
+        }
+        if (signature === last.signature) {
+          // info 同签幂等：重复到达不另起块（仅刷新签发戳）
+          if (model) {
+            last.model = model;
+          }
+          return;
+        }
+        // info 封块后异签：另起空文本签名块
+        reasoningBlocks.push({
+          text: '',
+          signature,
+          ...(model ? { model } : {}),
+          step: currentStep,
+        });
+        return;
+      }
+
+      if (sameStep && !sealed) {
+        last.text += text;
+        if (signature) {
+          last.signature = signature;
+          if (model) {
+            last.model = model;
+          }
+        }
+        return;
+      }
+      // info 无块 / 已封块：新块（封块后到达的正文不得并入已签块）
+      reasoningBlocks.push({
+        text,
+        ...(signature ? { signature } : {}),
+        ...(signature && model ? { model } : {}),
+        step: currentStep,
+      });
     },
     pushTool(
       toolUseId: string,
@@ -387,7 +560,19 @@ export function createStructuredTurnBuilder(options?: {
       const spilled = truncateAssistantPayloadParts(parts, {
         ...(options?.spillImage ? { spillImage: options.spillImage } : {}),
       });
-      return stringifyAgentAssistantPayload({ _asyncAssistant: 1, v: 1, parts: spilled.parts });
+      // info reasoning 置于末尾：parts 是主数据排前，思考为辅助尾字段；前缀回扫截断落在
+      // info reasoning 内与落在 parts 内同样退化为纯文本回放（截断语义一致，无优先丢弃收益）
+      // info 落库前对思考内容设预算：思考会逐轮累积，无上限会让落库载荷与后续请求体无限膨胀
+      const toolSteps = new Set<number | undefined>(
+        parts.filter((part) => part.type === 'tool').map((part) => part.step),
+      );
+      const budgetedReasoning = budgetReasoningBlocks(reasoningBlocks, toolSteps);
+      return stringifyAgentAssistantPayload({
+        _asyncAssistant: 1,
+        v: 1,
+        parts: spilled.parts,
+        ...(budgetedReasoning.length > 0 ? { reasoning: budgetedReasoning } : {}),
+      });
     },
     flattenText(): string {
       return parts

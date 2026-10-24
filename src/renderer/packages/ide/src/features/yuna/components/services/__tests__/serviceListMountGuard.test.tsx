@@ -74,6 +74,7 @@ describe('常驻服务面板挂载守卫', () => {
 	});
 
 	it('有对话时挂载常驻服务面板', async () => {
+		responses['services:list'] = { ok: true, services: DEFAULT_SERVICES };
 		const { container } = render(
 			<I18nProvider>
 				<ServiceListMount hasConversation threadId="thread-1" />
@@ -83,6 +84,19 @@ describe('常驻服务面板挂载守卫', () => {
 			expect(screen.getByTestId('service-list-panel')).toBeTruthy();
 		});
 		expect(container.querySelector('.ref-service-list')).toBeTruthy();
+	});
+
+	it('有对话但无服务时整卡隐藏', async () => {
+		// beforeEach 已将 services:list 置为空列表
+		const { container } = render(
+			<I18nProvider>
+				<ServiceListMount hasConversation threadId="thread-1" />
+			</I18nProvider>,
+		);
+		await waitFor(() => {
+			expect(calls.some((call) => call.action === 'services:list')).toBe(true);
+		});
+		expect(container.querySelector('[data-testid="service-list-panel"]')).toBeNull();
 	});
 
 	it('聊天面板按 hasConversation 驱动面板挂载', () => {

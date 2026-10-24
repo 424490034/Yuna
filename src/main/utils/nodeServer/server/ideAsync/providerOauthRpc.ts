@@ -13,6 +13,10 @@ import { shell } from 'electron';
 import type { LogicFuncProps } from '../../router';
 import { loginOpenAICodexOAuth } from '../../../openclaw/utils/openai-codex-oauth';
 import {
+  oauthKindProviderKey,
+  resolveIdeProviderFetch,
+} from '../../../aiRuntime/ide/chat/ideProviderProxyStore';
+import {
   CLAUDE_OAUTH_MODELS,
   codexOAuthModelsForPlan,
   discoverModelsForOAuthKind,
@@ -73,6 +77,24 @@ export type IdeProviderOauthRpcResp = {
   message?: string;
   [key: string]: unknown;
 };
+
+/**
+ * 解析 OAuth 通道的有效代理 fetch（登录交换/邮箱拉取/模型发现/用量探测统一入口）：
+ * 优先按 oauth kind 命中已有 provider 的代理覆盖（重登录场景），否则回退全局代理；
+ * 未启用代理返回 globalThis.fetch（裸 fetch 默认链）。
+ */
+async function resolveOauthKindFetch(
+  providers: ProviderLike[],
+  kind: 'codex' | 'claude' | 'antigravity',
+): Promise<typeof globalThis.fetch> {
+  const target = providers.find((p) => p.oauthAuth?.provider === kind);
+  // info env 键段：已有记录取其 paradigm，首登（无记录）按通道派生同空间键
+  const providerKey =
+    typeof target?.paradigm === 'string' && target.paradigm.trim()
+      ? target.paradigm.trim()
+      : oauthKindProviderKey(kind);
+  return resolveIdeProviderFetch(target?.proxy, globalThis.fetch, providerKey);
+}
 
 type Props = LogicFuncProps<IdeProviderOauthRpcReq, IdeProviderOauthRpcResp>;
 
@@ -244,16 +266,19 @@ async function runCodexLogin(payload: Record<string, unknown>): Promise<IdeProvi
   const seq = ++activeLoginSeq;
 
   try {
+    // info codex token 交换同走该通道代理（重登录时命中 provider 覆盖，首登回退全局）
+    const tokenFetch = await resolveOauthKindFetch(providers, 'codex');
     const credentials = await loginOpenAICodexOAuth({
       openUrl: async (url) => {
         await shell.openExternal(url);
       },
-      // info 透传 UI 超时（下限 30s），回调等待与 UI 等待一致
+      // info 透传 UI 超时（默认 30s，回调等待由 UI 等待一致）
       callbackTimeoutMs:
         typeof payload.timeoutMs === 'number' && Number.isFinite(payload.timeoutMs)
           ? Math.max(30_000, payload.timeoutMs)
           : undefined,
       shouldAbort: createAbortProbe(seq),
+      tokenFetch,
     });
     if (createAbortProbe(seq)()) {
       return { ok: false, error: 'cancelled' };
@@ -328,8 +353,13 @@ async function runClaudeLogin(payload: Record<string, unknown>): Promise<IdeProv
       if (!code) {
         return { ok: false, error: 'callback-timeout', message: 'Claude 授权超时（5 分钟）未收到回调' };
       }
-      const token = await exchangeClaudeCode({ code, verifier: flow.verifier, state: flow.state });
-      const email = await fetchClaudeEmail(token.accessToken);
+      // info 登录交换与邮箱拉取同走该通道代理（区域封锁时授权端点同样受限）
+      const loginFetch = await resolveOauthKindFetch(providers, 'claude');
+      const token = await exchangeClaudeCode(
+        { code, verifier: flow.verifier, state: flow.state },
+        loginFetch,
+      );
+      const email = await fetchClaudeEmail(token.accessToken, loginFetch);
       return await finishOauthLogin(providers, entries, 'claude', payload, {
         accessToken: token.accessToken,
         refreshToken: token.refreshToken,
@@ -369,9 +399,14 @@ async function runAntigravityLogin(payload: Record<string, unknown>): Promise<Id
       if (!code) {
         return { ok: false, error: 'callback-timeout', message: 'Antigravity 授权超时（5 分钟）未收到回调' };
       }
-      const token = await exchangeAntigravityCode({ code, verifier: flow.verifier });
-      const email = await fetchAntigravityEmail(token.accessToken);
-      const projectId = await fetchAntigravityProjectId(token.accessToken);
+      // info 登录交换/邮箱/projectId 拉取同走该通道代理
+      const loginFetch = await resolveOauthKindFetch(providers, 'antigravity');
+      const token = await exchangeAntigravityCode(
+        { code, verifier: flow.verifier },
+        loginFetch,
+      );
+      const email = await fetchAntigravityEmail(token.accessToken, loginFetch);
+      const projectId = await fetchAntigravityProjectId(token.accessToken, loginFetch);
       return await finishOauthLogin(providers, entries, 'antigravity', payload, {
         accessToken: token.accessToken,
         refreshToken: token.refreshToken,
@@ -434,21 +469,34 @@ async function finishOauthLogin(
   const providerId = String(nextProviders.find((p) => p.oauthAuth?.provider === kind)?.id ?? '');
 
   // 模型发现：claude 用静态全表，antigravity 走 API（失败回落 gemini-3-pro 单项）
+  // info 发现与用量探测同走该通道代理（与登录交换同链路；裸 fetch 默认链兜底）
+  const discoveryFetch =
+    kind === 'claude'
+      ? globalThis.fetch
+      : await resolveOauthKindFetch(nextProviders, kind);
   let discoveredModels: ProviderOAuthDiscoveredModel[];
   if (kind === 'claude') {
     discoveredModels = CLAUDE_OAUTH_MODELS;
   } else {
     try {
-      discoveredModels = await discoverModelsForOAuthKind('antigravity', {
-        accessToken: credentials.accessToken,
-        projectId: credentials.projectId,
-      });
+      discoveredModels = await discoverModelsForOAuthKind(
+        'antigravity',
+        {
+          accessToken: credentials.accessToken,
+          projectId: credentials.projectId,
+        },
+        discoveryFetch,
+      );
     } catch {
       discoveredModels = [{ id: 'gemini-3-pro', displayName: 'gemini-3-pro' }];
     }
     // 用量摘要查询失败不影响登录主流程
     try {
-      const usage = await fetchUsageSummaryForOAuthKind('antigravity', credentials.accessToken);
+      const usage = await fetchUsageSummaryForOAuthKind(
+        'antigravity',
+        credentials.accessToken,
+        discoveryFetch,
+      );
       if (usage) {
         oauthAuth.usage = usage;
       }

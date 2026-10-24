@@ -52,8 +52,9 @@ describe('contextBandCore 阈值口径', () => {
     expect(COMPACT_BAND_SUMMARY_RATIO).toBe(0.95);
   });
 
-  it('压缩阈值与共享模块同源（200k 窗口 / 16k 输出 → 110169）', () => {
-    expect(resolveCompactThreshold(200_000, 16_384)).toBe(110_169);
+  it('压缩阈值与共享模块同源（200k 窗口 / 16k 输出 → 156074）', () => {
+    // info 新口径：有效窗口 183616 − 预留 27542 = 156074（≈85% 窗口）
+    expect(resolveCompactThreshold(200_000, 16_384)).toBe(156_074);
   });
 
   it('预留 token 按有效窗口 15% 与 16384 取大者', () => {

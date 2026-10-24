@@ -3,7 +3,8 @@
  *
  * 列出当前会话的常驻服务（名称、状态、生命周期模式、就绪信息），并提供「读日志 / 停止 / 重启」动作；
  * 数据经 nodeServer 的常驻服务 RPC 通道获取；呈现走工作区主题体系（ref-service-list* class + --void-* 令牌）。
- * 面板是会话私有视图：会话切换时复位上一会话的条目 / 日志 / 错误与在途状态。
+ * 面板是会话私有视图：会话切换时复位上一会话的条目 / 日志 / 错误与在途状态；
+ * 无服务且无错误时整卡隐藏（错误时仍展示错误卡，避免用户无从感知面板为何消失）。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -204,7 +205,8 @@ export function ServiceListPanel({ threadId }: { threadId?: string }) {
 		));
 	}, [services, busy, t, handleReadLogs, handleRestart, handleStop]);
 
-	if (enabled !== true) {
+	/** 无服务且无错误时整卡隐藏（错误仍展示错误卡） */
+	if (enabled !== true || (services.length === 0 && !error)) {
 		return null;
 	}
 
@@ -214,11 +216,6 @@ export function ServiceListPanel({ threadId }: { threadId?: string }) {
 				<span>{t('services.title')}</span>
 			</div>
 			{error ? <div className="ref-service-list-error" data-testid="service-list-error">{error}</div> : null}
-			{services.length === 0 && !error ? (
-				<div className="ref-service-list-empty" data-testid="service-list-empty">
-					{t('services.empty')}
-				</div>
-			) : null}
 			{items}
 			{logText !== null ? (
 				<div className="ref-service-list-empty" data-kind="logs" data-testid="service-list-logs">{logText || t('services.noOutput')}</div>

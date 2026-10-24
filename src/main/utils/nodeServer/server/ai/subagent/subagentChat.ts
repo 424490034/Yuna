@@ -5,6 +5,8 @@ import { RequestContext } from '@mastra/core/request-context';
 import { ensureMastra, getMastra } from '../../../../aiRuntime/mastra/mastraInstance';
 import { getSubagentRegistry } from '../../../../aiRuntime/agents/subagents/SubagentRegistry';
 import { aiLogger } from '../../../../logger';
+// info 中继到渲染侧前剥离思考完整性元数据（signature/redactedData 仅主进程回放消费）
+import { stripSdkReasoningIntegrity } from '../shared/sseIntegrityStrip';
 
 // info 子智能体 SSE 流式对话
 // info @param agentId 子智能体标识（builtin:xxx / custom:xxx）
@@ -53,7 +55,7 @@ export async function runSubagentChat(
       while (reading) {
         const { done, value } = await reader.read();
         if (done) { reading = false; break; }
-        res.write(`event: ${value.type}\ndata: ${JSON.stringify(value)}\n\n`);
+        res.write(`event: ${value.type}\ndata: ${JSON.stringify(stripSdkReasoningIntegrity(value))}\n\n`);
       }
     }
 

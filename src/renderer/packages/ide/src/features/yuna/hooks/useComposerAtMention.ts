@@ -3,6 +3,8 @@ import {
 	buildStaticAtMenuItems,
 	filterAtMenuItems,
 	getAtMentionRange,
+	resolveAtMenuArrowNav,
+	type AtMenuViewLevel,
 	type AtMenuItem,
 	knowledgeBasesToMenuItems,
 	knowledgeItemsToMenuItems,
@@ -75,6 +77,8 @@ export function useComposerAtMention(
 		editorPreviewFile?: string;
 		/** 电脑操作开关（开启时 @ 菜单提供「电脑操作」提及项） */
 		computerEnabled?: boolean;
+		/** 外置浏览器引擎开关（开启时 @Browser 跳过内置浏览器查询，仅提示模型走外置浏览器） */
+		browserExternal?: boolean;
 	}
 ) {
 	const atSlotRef = useRef<AtComposerSlot>('bottom');
@@ -97,6 +101,9 @@ export function useComposerAtMention(
 
 	/** @ 选中整库后回调（取局部引用，避免 opts 对象整体进入依赖数组导致回调频繁重建） */
 	const onKnowledgeBaseChipAdd = opts.onKnowledgeBaseChipAdd;
+
+	/** 外置浏览器引擎开关（取局部引用，避免 opts 对象整体进入依赖数组） */
+	const browserExternal = opts.browserExternal === true;
 
 	/** 进入库列表子视图时拉取知识库列表 */
 	useEffect(() => {
@@ -163,8 +170,9 @@ export function useComposerAtMention(
 				currentThreadTitle: opts.currentThreadTitle,
 				workspaceOpen: opts.workspaceOpen,
 				computerEnabled: opts.computerEnabled === true,
+				browserExternal: opts.browserExternal === true,
 			}),
-		[opts.currentThreadTitle, opts.workspaceOpen, opts.computerEnabled]
+		[opts.currentThreadTitle, opts.workspaceOpen, opts.computerEnabled, opts.browserExternal]
 	);
 
 	// ── 文件搜索（按需 IPC，不依赖预加载的全量文件列表）──────────────────────
@@ -289,10 +297,13 @@ export function useComposerAtMention(
 
 	const filteredRef = useRef(filtered);
 	const highlightRef = useRef(atHighlight);
+	/** 菜单层级 ref（键盘导航读取，避免 handleAtKeyDown 因层级变化重建） */
+	const knowledgeViewRef = useRef<AtMenuViewLevel>('static');
 	useEffect(() => {
 		filteredRef.current = filtered;
 		highlightRef.current = atHighlight;
-	}, [filtered, atHighlight]);
+		knowledgeViewRef.current = atKnowledgeView ? atKnowledgeView.kind : 'static';
+	}, [filtered, atHighlight, atKnowledgeView]);
 
 	const closeAtMenu = useCallback(() => {
 		lastSyncedAtQueryRef.current = null;
@@ -483,8 +494,9 @@ export function useComposerAtMention(
 				closeAtMenu();
 				return;
 			}
-			if (item.id === 'browser') {
-				// info @Browser：查询独立浏览器窗活动标签页，注入页面 url/title 上下文
+			if (item.id === 'browser' && !browserExternal) {
+				// info @Browser（内置引擎）：查询独立浏览器窗活动标签页，注入页面 url/title 上下文
+				// info 外置引擎跳过该分支：不发内置浏览器 IPC，落入下方默认插入裸 @Browser
 				closeAtMenu();
 				void (async () => {
 					let insert: string;
@@ -538,7 +550,7 @@ export function useComposerAtMention(
 			applyStaticMentionInsert(root, insert, h);
 			closeAtMenu();
 		},
-		[closeAtMenu, getRich, makeDomHandlers, atKnowledgeView, onKnowledgeBaseChipAdd]
+		[closeAtMenu, getRich, makeDomHandlers, atKnowledgeView, onKnowledgeBaseChipAdd, browserExternal]
 	);
 
 	/** 避免 applyAtSelection 随 onFileChipPreview 等抖动 → handleAtKeyDown 重建 → sharedComposerProps 连带失效 */
@@ -576,6 +588,30 @@ export function useComposerAtMention(
 		(e: React.KeyboardEvent): boolean => {
 			if (!atOpen) {
 				return false;
+			}
+			// info 左右方向键：右键下钻（知识库根项 / 库行），左键返回上一级；
+			// info 无层级可动时不吞键，放行给输入框光标移动；回车选择语义不变
+			if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+				const list = filteredRef.current;
+				const it = list.length ? list[Math.min(highlightRef.current, list.length - 1)] : undefined;
+				const nav = resolveAtMenuArrowNav({
+					key: e.key,
+					view: knowledgeViewRef.current,
+					item: it,
+				});
+				if (nav.kind !== 'none') {
+					e.preventDefault();
+					if (nav.kind === 'enter-knowledge') {
+						setAtKnowledgeView({ kind: 'bases' });
+						setAtHighlight(0);
+					} else if (nav.kind === 'enter-submenu') {
+						openAtSubmenu(nav.item);
+					} else {
+						setAtKnowledgeView(nav.to === 'bases' ? { kind: 'bases' } : null);
+						setAtHighlight(0);
+					}
+					return true;
+				}
 			}
 			if (filteredRef.current.length === 0) {
 				if (e.key === 'Escape') {
@@ -618,7 +654,7 @@ export function useComposerAtMention(
 			}
 			return false;
 		},
-		[atOpen, closeAtMenu]
+		[atOpen, closeAtMenu, openAtSubmenu]
 	);
 
 	return {

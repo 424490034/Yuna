@@ -40,6 +40,13 @@ import { getProviderIconUrl } from '../../utils/providerIcons';
 import { SettingsRoleModelsPanel } from './SettingsRoleModelsPanel';
 import { SettingsCapabilityPanel } from './SettingsCapabilityPanel';
 import type { CapabilitySettings } from '../../../../../../../../shared/ide/capabilitySettings';
+import {
+	isValidProxyUrl,
+	type GlobalProxySettings,
+	type ProviderProxyOverride,
+} from '../../../../../../../../shared/ide/proxySettings';
+import type { StartupWindowPreference } from '../../utils/preferencesSettings';
+import { SettingsPreferencesSection } from './SettingsPreferencesSection';
 
 const SettingsAgentPanel = lazy(() => import('./SettingsAgentPanel').then((m) => ({ default: m.SettingsAgentPanel })));
 const SettingsAgentBehaviorPanel = lazy(() =>
@@ -128,35 +135,17 @@ type ProviderOAuthLoginState = {
 
 const PROVIDER_OAUTH_LOGIN_UI_TIMEOUT_MS = 5 * 60_000;
 const OAUTH_LOGIN_PROVIDERS: OAuthProviderKind[] = ['codex', 'claude', 'antigravity'];
-type ProviderGroupId = 'manual' | OAuthProviderKind | 'openclaw';
-
-const PROVIDER_GROUPS: {
-	id: ProviderGroupId;
-	labelKey: string;
-	oauthProvider?: OAuthProviderKind;
-}[] = [
-	{ id: 'manual', labelKey: 'settings.providerGroup.manual' },
-	{ id: 'codex', labelKey: 'settings.providerGroup.codex', oauthProvider: 'codex' },
-	{ id: 'claude', labelKey: 'settings.providerGroup.claude', oauthProvider: 'claude' },
-	{ id: 'antigravity', labelKey: 'settings.providerGroup.antigravity', oauthProvider: 'antigravity' },
-	{ id: 'openclaw', labelKey: 'settings.providerGroup.openclaw' },
-];
 
 /** 平台已配置提供商的稳定 id 前缀（由 openclawModelBridge 写入） */
 const OPENCLAW_PROVIDER_ID_PREFIX = 'ocp-';
 
-function providerGroupId(provider: UserLlmProvider): ProviderGroupId {
+/** 解析提供商关联的平台账户 key（ocp- 前缀取账户 id，已迁移取迁移目标账户；无关联返回 null） */
+function resolvePlatformAccountKey(provider: UserLlmProvider): string | null {
 	if (provider.id.startsWith(OPENCLAW_PROVIDER_ID_PREFIX)) {
-		return 'openclaw';
+		return provider.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length);
 	}
-	const oauthProvider = provider.oauthAuth?.provider;
-	if (oauthProvider === 'codex' || oauthProvider === 'claude' || oauthProvider === 'antigravity') {
-		return oauthProvider;
-	}
-	if (provider.codexAuth) {
-		return 'codex';
-	}
-	return 'manual';
+	const migrated = (provider.migratedToAccountId ?? '').trim();
+	return migrated || null;
 }
 
 type OAuthUsageDisplay = {
@@ -578,11 +567,19 @@ type Props = {
 	providerIdentity: ProviderIdentitySettings;
 	/** 平台（openclaw）只读提供商的身份预设覆盖层（key=ocp-<账户id>；本地提供商覆盖存 providers 内） */
 	providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
+	/** 平台（openclaw）只读提供商的代理覆盖层（key=ocp-<账户id>；主进程按同键消费） */
+	providerProxyOverrides?: Record<string, ProviderProxyOverride>;
+	/** 全局网络代理设置（通用面板持久化域：proxySettings） */
+	globalProxy: GlobalProxySettings;
+	/** 全局代理设置变更 */
+	onChangeGlobalProxy: (next: GlobalProxySettings) => void;
 	onChangeModelProviders: (providers: UserLlmProvider[]) => void;
 	onChangeModelEntries: (entries: UserModelEntry[]) => void;
 	onChangeProviderIdentity: (next: ProviderIdentitySettings) => void;
 	/** 平台提供商身份覆盖写入：next=undefined 表示删除覆盖（回退全局） */
 	onChangeProviderIdentityOverride?: (providerId: string, next: ProviderIdentitySettings | undefined) => void;
+	/** 平台提供商代理覆盖写入：next=undefined 表示删除覆盖（回退全局） */
+	onChangeProviderProxyOverride?: (providerId: string, next: ProviderProxyOverride | undefined) => void;
 	onPickDefaultModel: (id: string) => void;
 	agentCustomization: AgentCustomization;
 	onChangeAgentCustomization: (v: AgentCustomization) => void;
@@ -596,6 +593,10 @@ type Props = {
 	capabilitySettings: CapabilitySettings;
 	/** 工具能力设置变更 */
 	onChangeCapabilitySettings: (v: CapabilitySettings) => void;
+	/** 默认启动窗口偏好（偏好设置区块） */
+	startupWindowPreference: StartupWindowPreference;
+	/** 默认启动窗口偏好变更 */
+	onChangeStartupWindowPreference: (next: StartupWindowPreference) => void;
 	/** 打开 Skill Creator：新建对话并发送引导消息 */
 	onOpenSkillCreator?: () => void | Promise<void>;
 	/** 在编辑器中打开工作区内的 SKILL.md（设置里磁盘技能卡片） */
@@ -647,10 +648,14 @@ export function SettingsPage({
 	modelEntries,
 	providerIdentity,
 	providerIdentityOverrides,
+	providerProxyOverrides,
+	globalProxy,
+	onChangeGlobalProxy,
 	onChangeModelProviders,
 	onChangeModelEntries,
 	onChangeProviderIdentity,
 	onChangeProviderIdentityOverride,
+	onChangeProviderProxyOverride,
 	onPickDefaultModel,
 	agentCustomization,
 	onChangeAgentCustomization,
@@ -660,6 +665,8 @@ export function SettingsPage({
 	onChangeRoleModelSettings,
 	capabilitySettings,
 	onChangeCapabilitySettings,
+	startupWindowPreference,
+	onChangeStartupWindowPreference,
 	botIntegrations,
 	onChangeBotIntegrations,
 	onOpenSkillCreator,
@@ -721,6 +728,8 @@ export function SettingsPage({
 	// info 平台表单开关与编辑目标（accountKey 为账户 id，非 ocp- 前缀 id）
 	const [openclawFormOpen, setOpenclawFormOpen] = useState(false);
 	const [editingOpenclawAccountId, setEditingOpenclawAccountId] = useState<string | null>(null);
+	// info 平台表单新建成功的账户 id 暂存（提交后按 ocp-<账户id> 写覆盖层；编辑分支走 payload.providerId）
+	const resultAccountIdRef = useRef<string | null>(null);
 	const editingOpenclawAccount = useMemo(
 		() =>
 			editingOpenclawAccountId
@@ -834,10 +843,11 @@ export function SettingsPage({
 		return [...local, ...remoteMerged.filter((p) => !known.has(p.id))];
 	}, [modelProviders, openclawBridge, providerIdentityOverrides]);
 
-	const allModelEntries = useMemo(
-		() => [...modelEntries, ...(openclawBridge?.entries ?? [])],
-		[modelEntries, openclawBridge]
-	);
+	// info 全量模型条目：本地持久化条目优先（平台条目落库后同 id 去重），桥接视图补足未落库增量
+	const allModelEntries = useMemo(() => {
+		const known = new Set(modelEntries.map((m) => m.id));
+		return [...modelEntries, ...(openclawBridge?.entries ?? []).filter((m) => !known.has(m.id))];
+	}, [modelEntries, openclawBridge]);
 
 	const filteredProviders = useMemo(() => {
 		const q = deferredSearch.trim().toLowerCase();
@@ -859,14 +869,8 @@ export function SettingsPage({
 		});
 	}, [deferredSearch, allModelEntries, allProviders, t]);
 
-	const groupedProviders = useMemo(
-		() =>
-			PROVIDER_GROUPS.map((group) => ({
-				...group,
-				providers: filteredProviders.filter((provider) => providerGroupId(provider) === group.id),
-			})).filter((group) => group.providers.length > 0),
-		[filteredProviders]
-	);
+	// info 统一「已添加」列表：平台（openclaw）/ OAuth 绑定 / 本地存量提供商平铺展示，不再分组
+	const visibleProviders = filteredProviders;
 
 	const modelsVisibleUnderProvider = useCallback(
 		(provider: UserLlmProvider) => {
@@ -935,7 +939,7 @@ export function SettingsPage({
 		setOpenclawFormOpen(true);
 	}, []);
 
-	// info 平台表单提交：创建/更新 openclaw 账户并刷新只读分组
+	// info 平台表单提交：创建/更新 openclaw 账户 + 覆盖层写入（代理/身份按 ocp-<账户id>）并刷新只读分组
 	const handleOpenclawFormSubmit = useCallback(
 		async (payload: OpenClawFormSubmit) => {
 			if (payload.mode === 'create') {
@@ -943,6 +947,8 @@ export function SettingsPage({
 				if (!result.ok) {
 					throw new Error(result.error || '创建失败');
 				}
+				// info 新建 accountId 暂存 ref（覆盖层写入用；键=ocp-<账户id>）
+				resultAccountIdRef.current = result.accountId ?? null;
 				// info 首个账户自动设为平台默认（与主应用模型页一致）
 				if (!openclawDefaultAccountId && result.accountId) {
 					await openclawSetDefaultAccount(result.accountId);
@@ -957,6 +963,18 @@ export function SettingsPage({
 					throw new Error(result.error || '更新失败');
 				}
 			}
+			// info 覆盖层写入：新增用返回的 accountId，编辑用目标账户 id（键=ocp-<账户id>，与主进程消费一致）
+			const accountKey =
+				payload.mode === 'update' ? payload.providerId : undefined;
+			const createdKey =
+				payload.mode === 'create' && resultAccountIdRef.current
+					? resultAccountIdRef.current
+					: accountKey;
+			if (createdKey) {
+				onChangeProviderProxyOverride?.(`ocp-${createdKey}`, payload.proxyOverride ?? undefined);
+				onChangeProviderIdentityOverride?.(`ocp-${createdKey}`, payload.identityOverride ?? undefined);
+				resultAccountIdRef.current = null;
+			}
 			setOpenclawFormOpen(false);
 			setEditingOpenclawAccountId(null);
 			void refreshOpenclawBridge();
@@ -967,6 +985,8 @@ export function SettingsPage({
 			openclawSetDefaultAccount,
 			openclawUpdateAccount,
 			refreshOpenclawBridge,
+			onChangeProviderProxyOverride,
+			onChangeProviderIdentityOverride,
 		],
 	);
 
@@ -1075,6 +1095,22 @@ export function SettingsPage({
 		return provider.providerIdentity.preset ?? resolveProviderIdentitySettings(provider.providerIdentity).preset;
 	}, []);
 
+	/** 读取每提供商代理覆盖模式（平台提供商优先读独立覆盖层，缺省 inherit 跟随全局） */
+	const providerProxyOverrideMode = useCallback((provider: UserLlmProvider): ProviderProxyOverride['mode'] => {
+		if (provider.id.startsWith(OPENCLAW_PROVIDER_ID_PREFIX)) {
+			return providerProxyOverrides?.[provider.id]?.mode ?? 'inherit';
+		}
+		return provider.proxy?.mode ?? 'inherit';
+	}, [providerProxyOverrides]);
+
+	/** 读取每提供商代理自定义地址（平台提供商读覆盖层，本地读 provider 内） */
+	const providerProxyOverrideUrl = useCallback((provider: UserLlmProvider): string => {
+		if (provider.id.startsWith(OPENCLAW_PROVIDER_ID_PREFIX)) {
+			return providerProxyOverrides?.[provider.id]?.url ?? '';
+		}
+		return provider.proxy?.url ?? '';
+	}, [providerProxyOverrides]);
+
 	const patchProviderIdentityOverride = useCallback(
 		(providerId: string, patch: Partial<ProviderIdentitySettings>) => {
 			// info 平台（openclaw）只读提供商：覆盖写入独立覆盖层（不触碰平台配置），inherit 回退全局即删除
@@ -1098,8 +1134,35 @@ export function SettingsPage({
 		[modelProviders, patchProvider, providerIdentityOverrides, onChangeProviderIdentityOverride]
 	);
 
+	/** 写入每提供商代理覆盖：平台提供商走独立覆盖层（主进程按 ocp-<账户id> 消费），本地走 provider 对象 */
+	const patchProviderProxyOverride = useCallback(
+		(providerId: string, patch: Partial<ProviderProxyOverride>) => {
+			if (providerId.startsWith(OPENCLAW_PROVIDER_ID_PREFIX)) {
+				const current = providerProxyOverrides?.[providerId] ?? {};
+				const next: ProviderProxyOverride = { ...current, ...patch };
+				onChangeProviderProxyOverride?.(
+					providerId,
+					next.mode === 'inherit' || (next.mode === undefined && !next.url) ? undefined : next,
+				);
+				return;
+			}
+			const current = modelProviders.find((provider) => provider.id === providerId)?.proxy ?? {};
+			const next: ProviderProxyOverride = { ...current, ...patch };
+			if (next.mode === 'inherit' || (next.mode === undefined && !next.url)) {
+				patchProvider(providerId, { proxy: undefined });
+				return;
+			}
+			patchProvider(providerId, { proxy: next });
+		},
+		[modelProviders, patchProvider, providerProxyOverrides, onChangeProviderProxyOverride]
+	);
+
 	const removeEntry = useCallback(
 		(id: string) => {
+			// info 平台（openclaw）模型条目只读：不响应本地删除（与 patchEntry 护栏一致）
+			if (id.startsWith('ocm-')) {
+				return;
+			}
 			onChangeModelEntries(modelEntries.filter((e) => e.id !== id));
 			if (defaultModel === id) {
 				onPickDefaultModel('');
@@ -1458,6 +1521,11 @@ export function SettingsPage({
 									/>
 								</div>
 
+								<SettingsPreferencesSection
+									value={startupWindowPreference}
+									onChange={onChangeStartupWindowPreference}
+								/>
+
 								<section className="ref-settings-section">
 									<h2 className="ref-settings-subhead">{t('settings.general.identityTitle')}</h2>
 									<div className="ref-settings-agent-card">
@@ -1739,6 +1807,77 @@ export function SettingsPage({
 									</div>
 								</section>
 
+								<section className="ref-settings-section">
+									<h2 className="ref-settings-subhead">{t('settings.general.proxyTitle')}</h2>
+									<div className="ref-settings-agent-card">
+										<div className="ref-settings-agent-card-title">{t('settings.general.proxyTitle')}</div>
+										<p className="ref-settings-agent-card-desc" style={{ marginTop: 8 }}>
+											{t('settings.general.proxyLead')}
+										</p>
+
+										<div className="ref-settings-field ref-settings-field--toggle" style={{ marginTop: 18 }}>
+											<span>{t('settings.general.proxyEnable')}</span>
+											<button
+												type="button"
+												className={`ref-settings-toggle ${globalProxy.enabled ? 'is-on' : ''}`}
+												role="switch"
+												aria-checked={globalProxy.enabled}
+												onClick={() =>
+													onChangeGlobalProxy({ ...globalProxy, enabled: !globalProxy.enabled })
+												}
+											>
+												<span className="ref-settings-toggle-knob" />
+											</button>
+											<p className="ref-settings-field-hint">
+												{t('settings.general.proxyEnableHint')}
+											</p>
+										</div>
+
+										{globalProxy.enabled ? (
+											<>
+												<div className="ref-settings-field">
+													<span>{t('settings.general.proxyUrl')}</span>
+													<input
+														type="text"
+														value={globalProxy.url}
+														spellCheck={false}
+														placeholder="http://127.0.0.1:7890"
+														aria-label={t('settings.general.proxyUrl')}
+														onChange={(event) =>
+															onChangeGlobalProxy({ ...globalProxy, url: event.target.value })
+														}
+													/>
+													<p className="ref-settings-field-hint">
+														{t('settings.general.proxyUrlHint')}
+													</p>
+													{globalProxy.url.trim() && !isValidProxyUrl(globalProxy.url) ? (
+														<p className="ref-settings-field-hint ref-settings-field-hint--error">
+															{t('settings.general.proxyUrlInvalid')}
+														</p>
+													) : null}
+												</div>
+
+												<div className="ref-settings-field">
+													<span>{t('settings.general.proxyNoProxy')}</span>
+													<input
+														type="text"
+														value={globalProxy.noProxy}
+														spellCheck={false}
+														placeholder="localhost, 192.168.0.0/16"
+														aria-label={t('settings.general.proxyNoProxy')}
+														onChange={(event) =>
+															onChangeGlobalProxy({ ...globalProxy, noProxy: event.target.value })
+														}
+													/>
+													<p className="ref-settings-field-hint">
+														{t('settings.general.proxyNoProxyHint')}
+													</p>
+												</div>
+											</>
+										) : null}
+									</div>
+								</section>
+
 								<SettingsCapabilityPanel
 									value={capabilitySettings}
 									onChange={onChangeCapabilitySettings}
@@ -1853,31 +1992,40 @@ export function SettingsPage({
 									editing={editingOpenclawAccount}
 									onSubmit={handleOpenclawFormSubmit}
 									onValidate={openclawValidateKey}
+									initialProxyOverride={
+										editingOpenclawAccount
+											? providerProxyOverrides?.[`ocp-${editingOpenclawAccount.id}`]
+											: undefined
+									}
+									initialIdentityOverride={
+										editingOpenclawAccount
+											? providerIdentityOverrides?.[`ocp-${editingOpenclawAccount.id}`]
+											: undefined
+									}
 									onCancel={closeOpenclawForm}
 								/>
 							) : null}
 
 							<div className="ref-settings-provider-groups" aria-label={t('settings.modelCatalog')}>
-									{groupedProviders.map((group) => (
-										<section key={group.id} className="ref-settings-provider-group">
-											<div className="ref-settings-provider-group-head">
-												<div className="ref-settings-provider-group-title-wrap">
-													{group.oauthProvider ? <OAuthProviderMark provider={group.oauthProvider} /> : null}
-													<h3 className="ref-settings-provider-group-title">{t(group.labelKey)}</h3>
-												</div>
-												<span className="ref-settings-provider-group-count">
-													{t('settings.providerGroupCount', { count: String(group.providers.length) })}
-												</span>
+									<section className="ref-settings-provider-group">
+										<div className="ref-settings-provider-group-head">
+											<div className="ref-settings-provider-group-title-wrap">
+												<h3 className="ref-settings-provider-group-title">{t('settings.providerGroup.added')}</h3>
 											</div>
-											<ul className="ref-settings-provider-root-list" aria-label={t(group.labelKey)}>
-												{group.providers.map((prov) => {
+											<span className="ref-settings-provider-group-count">
+												{t('settings.providerGroupCount', { count: String(visibleProviders.length) })}
+											</span>
+										</div>
+										<ul className="ref-settings-provider-root-list" aria-label={t('settings.providerGroup.added')}>
+											{visibleProviders.map((prov) => {
 										const subModels = modelsVisibleUnderProvider(prov);
 										const discoverState = providerDiscoverStateById[prov.id];
 										const providerExpanded = expandedProviderIds[prov.id] === true;
 										const isPlatformManaged = prov.id.startsWith(OPENCLAW_PROVIDER_ID_PREFIX);
 										const providerBodyId = `settings-provider-body-${prov.id.replace(/[^A-Za-z0-9_-]/g, '-')}`;
-										const identityPreset = providerIdentityOverridePreset(prov);
-										const providerIdentityResolved =
+									const identityPreset = providerIdentityOverridePreset(prov);
+									const proxyMode = providerProxyOverrideMode(prov);
+									const providerIdentityResolved =
 											identityPreset === 'inherit'
 												? resolveProviderIdentityWithOverride(providerIdentity, prov.providerIdentity)
 												: resolveProviderIdentitySettings(prov.providerIdentity);
@@ -2000,18 +2148,50 @@ export function SettingsPage({
 																	/>
 																</label>
 															) : null}
-															{prov.paradigm === 'openai-compatible' ? (
-																<label className="ref-settings-field ref-settings-field--compact">
-																	<span>{t('settings.proxy')}</span>
-																	<p className="ref-settings-proxy-hint ref-settings-field-footnote">{t('settings.proxyHint')}</p>
-																	<input
-																		value={prov.proxyUrl ?? ''}
-																		onChange={(e) => patchProvider(prov.id, { proxyUrl: e.target.value })}
-																		autoComplete="off"
-																		placeholder="http://127.0.0.1:7890"
-																	/>
-																</label>
-															) : null}
+															<label className="ref-settings-field ref-settings-field--compact">
+																<span>{t('settings.providerProxy')}</span>
+																<p className="ref-settings-proxy-hint ref-settings-field-footnote">
+																	{proxyMode === 'inherit'
+																		? t('settings.providerProxyInheritHint')
+																		: t('settings.providerProxyOverrideHint')}
+																</p>
+																<VoidSelect
+																	ariaLabel={t('settings.providerProxy')}
+																	value={proxyMode ?? 'inherit'}
+																	onChange={(next) =>
+																		patchProviderProxyOverride(prov.id, {
+																			mode: next as ProviderProxyOverride['mode'],
+																		})
+																	}
+																	options={[
+																		{ value: 'inherit', label: t('settings.providerProxyInherit') },
+																		{ value: 'none', label: t('settings.providerProxyNone') },
+																		{ value: 'custom', label: t('settings.providerProxyCustom') },
+																	]}
+																/>
+															</label>
+														{proxyMode === 'custom' ? (
+															<label className="ref-settings-field ref-settings-field--compact">
+																<span>{t('settings.providerProxyCustomUrl')}</span>
+																<input
+																	value={providerProxyOverrideUrl(prov)}
+																	onChange={(e) =>
+																		patchProviderProxyOverride(prov.id, { url: e.target.value })
+																	}
+																	autoComplete="off"
+																	spellCheck={false}
+																	placeholder="http://127.0.0.1:7890"
+																/>
+																<p className="ref-settings-proxy-hint ref-settings-field-footnote">
+																	{t('settings.providerProxyCustomUrlHint')}
+																</p>
+																{providerProxyOverrideUrl(prov).trim() && !isValidProxyUrl(providerProxyOverrideUrl(prov)) ? (
+																	<p className="ref-settings-proxy-hint ref-settings-field-footnote">
+																		{t('settings.general.proxyUrlInvalid')}
+																	</p>
+																) : null}
+															</label>
+														) : null}
 															<label className="ref-settings-field ref-settings-field--compact">
 															<span>{t('settings.providerIdentity')}</span>
 															<p className="ref-settings-proxy-hint ref-settings-field-footnote">
@@ -2142,12 +2322,28 @@ export function SettingsPage({
 																			: t('settings.searchProviderModels')}
 																	</button>
 																) : null}
-																{!isPlatformManaged ? (
-																<button type="button" className="ref-settings-add-model ref-settings-add-model--small" onClick={() => addModelToProvider(prov.id)}>
-																	{t('settings.addModelToProvider')}
-																</button>
-															) : null}
-															{!isPlatformManaged ? (
+															{(() => {
+																// info 添加模型分流：平台/已迁移提供商走平台账户表单（模型列表由平台承载），其余本地新增
+																const platformAccountKey = resolvePlatformAccountKey(prov);
+																return platformAccountKey ? (
+																	<button
+																		type="button"
+																		className="ref-settings-add-model ref-settings-add-model--small"
+																		onClick={() => handleEditPlatformProvider(platformAccountKey)}
+																	>
+																		{t('settings.addModelToProvider')}
+																	</button>
+																) : (
+																	<button
+																		type="button"
+																		className="ref-settings-add-model ref-settings-add-model--small"
+																		onClick={() => addModelToProvider(prov.id)}
+																	>
+																		{t('settings.addModelToProvider')}
+																	</button>
+																);
+															})()}
+														{!isPlatformManaged ? (
 																<button
 																	type="button"
 																	className="ref-settings-remove-model"
@@ -2333,10 +2529,9 @@ export function SettingsPage({
 												</div>
 											</li>
 										);
-												})}
-											</ul>
-										</section>
-									))}
+											})}
+										</ul>
+									</section>
 								</div>
 							</div>
 						) : null}

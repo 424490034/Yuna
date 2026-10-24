@@ -1,10 +1,13 @@
 import type { AgentLifecycleStatus, AgentSessionSnapshotAgent } from '../types/agentSessionTypes';
-import { isAsideChatMessage, type ChatMessage } from '../types/threadTypes';
+import type { ChatMessage } from '../types/threadTypes';
 import type { TFunction } from '../i18n';
 import {
 	parseAgentAssistantPayload,
 	parseAgentAssistantPayloadRepaired,
 } from './agentStructuredMessage';
+
+// info 去重过滤已拆分至 subAgentReplyDedup，经本文件门面重导出保持既有 import 路径
+export { filterDuplicateSubAgentReplies } from './subAgentReplyDedup';
 
 /** 落库消息 id 中的时间戳片段（msg-<时间戳>-<角色>-<随机>） */
 const MESSAGE_ID_TIMESTAMP = /^msg-(\d{10,})-/;
@@ -159,69 +162,6 @@ export function findCompactionFallbackIndex(
 		return notAfterStart[0]!.index;
 	}
 	return candidates[0]!.index;
-}
-
-function normalizeReplyContent(content: string): string {
-	return content.replace(/\r\n?/g, '\n').trim();
-}
-
-function latestAssistantReply(agent: AgentSessionSnapshotAgent): string | null {
-	for (let i = agent.messages.length - 1; i >= 0; i--) {
-		const message = agent.messages[i];
-		if (message?.role !== 'assistant') {
-			continue;
-		}
-		const normalized = normalizeReplyContent(message.content);
-		if (normalized) {
-			return normalized;
-		}
-	}
-	return null;
-}
-
-function lastUserMessageIndex(messages: readonly ChatMessage[]): number {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const message = messages[i];
-		// info aside 投递消息不是真实用户消息，去重边界须落在真实用户消息上
-		if (message && message.role === 'user' && !isAsideChatMessage(message)) {
-			return i;
-		}
-	}
-	return -1;
-}
-
-export function filterDuplicateSubAgentReplies(
-	messages: readonly ChatMessage[],
-	agentsById: Record<string, AgentSessionSnapshotAgent> | null | undefined
-): ChatMessage[] {
-	const agents = Object.values(agentsById ?? {});
-	if (agents.length === 0 || messages.length === 0) {
-		return messages as ChatMessage[];
-	}
-	const hiddenReplies = new Set<string>();
-	for (const agent of agents) {
-		const reply = latestAssistantReply(agent);
-		if (reply) {
-			hiddenReplies.add(reply);
-		}
-	}
-	if (hiddenReplies.size === 0) {
-		return messages as ChatMessage[];
-	}
-	const latestUserIndex = lastUserMessageIndex(messages);
-	let changed = false;
-	const filtered = messages.filter((message, index) => {
-		if (index <= latestUserIndex || message.role !== 'assistant') {
-			return true;
-		}
-		const normalized = normalizeReplyContent(message.content);
-		if (normalized && hiddenReplies.has(normalized)) {
-			changed = true;
-			return false;
-		}
-		return true;
-	});
-	return changed ? filtered : messages as ChatMessage[];
 }
 
 export function subAgentCardBodyLabel(t: TFunction, status: AgentLifecycleStatus): string {

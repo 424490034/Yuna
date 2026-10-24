@@ -171,5 +171,65 @@ export function rewriteCompactedHistory<T extends { id: string; role: 'user' | '
   if (!isRetainedFromValid(retainedFrom, prev.length)) {
     return null;
   }
-  return [buildCompactionSummaryMessage(summaryText, createId, meta), ...prev.slice(retainedFrom)];
+  // info 保留区 usage 锚随重写剥离：锚描述的是重写前的旧请求前缀计量，
+  // 重写后已失效——若保留，下一轮锚定估算 = 旧锚（大）+ 重写后历史（小）仍虚高超限，
+  // 再次触发压缩形成循环（与发送路径 stripStaleUsageAnchors 同语义）
+  return [
+    buildCompactionSummaryMessage(summaryText, createId, meta),
+    ...stripKeptTailUsageAnchors(prev.slice(retainedFrom)),
+  ];
+}
+
+/** 可剥离 usage 锚的落库消息最小形状（锚字段与落库域键名一致） */
+type UsageAnchorCarrier = {
+  role: 'user' | 'assistant';
+  content: string;
+  usage?: { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
+};
+
+/**
+ * 剥离保留区消息上的 usage 锚（纯函数）：
+ * 锚是压缩前整次请求的 provider 计量（含已被压缩掉的前缀），重写后继续沿用会让
+ * 锚定估算虚高、每轮重复触发压缩；压缩摘要消息自身不带锚，天然不受影响。
+ * 无锚历史原样返回（不产生新数组，满足幂等语义）。
+ */
+export function stripKeptTailUsageAnchors<T extends UsageAnchorCarrier>(keptTail: readonly T[]): T[] {
+  if (!keptTail.some((m) => m.usage)) {
+    return keptTail as T[];
+  }
+  return keptTail.map((m) => (m.usage ? { ...m, usage: undefined } : m));
+}
+
+/**
+ * 压缩幂等门禁（纯函数）：压缩区间 [0, retainedFrom) 内必须存在至少一条真实消息。
+ * 区间只剩历史压缩卡时（重试链路反复压缩的形态），再压只会产出空收益的重写并堆叠卡片——
+ * 调用方据此跳过落库，保证同一压缩点不会追加重复 compaction entry。
+ */
+export function hasCompactableRealMessages<T extends { role: 'user' | 'assistant' }>(
+  prev: readonly T[],
+  retainedFrom: number,
+): boolean {
+  if (!Number.isInteger(retainedFrom) || retainedFrom <= 0) {
+    return false;
+  }
+  for (let i = 0; i < retainedFrom && i < prev.length; i += 1) {
+    const message = prev[i];
+    if (message && !isCompactionNoticeShape(message)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 判定消息是否为压缩卡形状（role=user 且 meta.compaction 存在；与渲染层判定同构） */
+function isCompactionNoticeShape(message: { role: 'user' | 'assistant'; meta?: unknown }): boolean {
+  if (message.role !== 'user') {
+    return false;
+  }
+  const meta = message.meta;
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
+    return false;
+  }
+  const compaction = (meta as { compaction?: unknown }).compaction;
+  return compaction !== null && compaction !== undefined;
 }

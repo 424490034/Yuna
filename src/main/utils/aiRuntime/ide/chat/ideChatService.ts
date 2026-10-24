@@ -638,6 +638,7 @@ import {
   appendTodoItems,
   formatTodoDiff,
   getTodos,
+  normalizeTodoContent,
   setTodos,
   setTodosNormalized,
   TODO_LIST_MAX,
@@ -874,13 +875,19 @@ import {
   resolveProviderIdentityWithOverride,
   type ProviderIdentitySettings,
 } from './providerIdentityRuntime';
+import { resolveIdeProviderProxy } from './ideProviderProxyStore';
+import type { ResolvedProviderProxy } from '../../../../../shared/ide/proxySettings';
 import {
   resolveToolPermissionFromRules,
   hasMatchingAskRule,
   shouldGateShellCommand,
   shouldGateWriteTool,
+  resolveEffectiveToolPermissionRules,
+  resolveCapabilityToolGateDecision,
+  isCapabilityGateToolName,
   type InteractionSafetySettings,
   type AgentToolPermissionRule,
+  type ToolGateDecision,
 } from './agentApprovalCore';
 // info 设置注册表：能力开关缺省值单一真源
 import { lookupSetting } from '../settings/settingsRegistryCore';
@@ -2152,6 +2159,12 @@ export async function compactHistoryForModelSend(
   maxOutputTokens?: number,
   /** 强制压缩（跳过未超限早退；供 /compact 命令与持久化压缩使用） */
   force?: boolean,
+  /**
+   * 手动命令豁免（/compact 用户显式触发）：
+   * 仅手动命令可豁免不可压缩死路守卫；force 的其他来源（轮末调度/溢出恢复）
+   * 属自动路径，死路时同样必须跳过压缩，防止 prefix 主导会话每轮重写历史
+   */
+  manualCommand?: boolean,
   /** 原生压缩同源前缀（live system/tools；缺省时仅历史） */
   prefixContext?: { system?: string; tools?: readonly unknown[] },
 ): Promise<{
@@ -2184,8 +2197,7 @@ export async function compactHistoryForModelSend(
   /** 非消息前缀（system prompt + 工具定义）token 估算（含 incompressible 早退时） */
   nonMessagePrefixTokens?: number;
 }> {
-  // info token 上限 = 有效上下文窗口（窗口 − 摘要输出预留 − 13k 预留 buffer；
-  // info 旧实现按 80% 折算会让 200k 窗口在 160k 提前触发压缩）
+  // info token 上限 = 有效上下文窗口（窗口 − 摘要输出预留 − 预留 buffer；约 85% 窗口触发）
   const tokenLimit = computeCompactTokenLimit(
     contextWindowTokens,
     maxOutputTokens,
@@ -2207,10 +2219,10 @@ export async function compactHistoryForModelSend(
   // info 不可压缩死路检测（omp promptBudgetTokens 兜底语义）：
   // 非消息前缀 + 压缩后最小体量（保留区预算 + 摘要开销）已超阈值时，
   // 压缩无论如何无法达标——每轮触发只会反复重写历史破坏前缀缓存。
-  // 此时跳过自动压缩（force /compact 豁免），计量条照常显示真实超限，
-  // 上层据 incompressible 标志推告警提示换大窗口模型或关闭扩展注入
+  // 守卫对所有自动路径生效（含 force 的轮末调度/溢出恢复），仅 /compact 手动命令豁免，
+  // 计量条照常显示真实超限，上层据 incompressible 标志推告警提示换大窗口模型或关闭扩展注入
   const incompressible =
-    !force &&
+    !manualCommand &&
     nonMessagePrefixTokens +
       Math.min(COMPACT_RECENT_KEEP_TOKENS, Math.floor(tokenLimit * 0.4)) +
       COMPACT_SUMMARY_OVERHEAD_TOKENS >
@@ -2472,6 +2484,8 @@ export interface IdeLlmProviderSnapshot {
   oauthAuth?: unknown;
   /** 每提供商身份预设覆盖（渲染层模型提供商卡片写入；inherit/缺省跟随全局） */
   providerIdentity?: unknown;
+  /** 每提供商代理覆盖（渲染层模型提供商卡片写入；inherit/缺省跟随全局代理） */
+  proxy?: unknown;
 }
 
 /** IDE 设置快照中模型条目形状（与渲染层 UserModelEntry 一致） */
@@ -2501,6 +2515,8 @@ export interface IdeModelSettingsSnapshot {
     multimodalByModelId?: Record<string, unknown>;
     /** 平台（openclaw）只读提供商的身份预设覆盖（渲染层设置页写入；key=ocp-<账户id>，providers 内不含此配置） */
     providerIdentityOverrides?: Record<string, unknown>;
+    /** 平台（openclaw）只读提供商的代理覆盖（渲染层设置页写入；key=ocp-<账户id>，providers 内不含此配置） */
+    providerProxyOverrides?: Record<string, unknown>;
   };
 }
 
@@ -3829,15 +3845,7 @@ export interface IdeInteractionContext {
 
 /** 读取交互与安全设置（写确认/错误上限 + Bash 三档策略/规则引擎入参，宽松归一） */
 // info 导出供渠道无头权限门（ChannelAdapterRegistry）复用同一设置源
-export function readIdeInteractionSettings(): {
-  confirmWrites: boolean;
-  mistakeLimitEnabled: boolean;
-  mistakeThreshold: number;
-  shellPermissionMode: 'always' | 'rules' | 'ask_every_time';
-  skipSafeShellCommandsConfirm: boolean;
-  shouldAvoidPermissionPrompts: boolean;
-  toolPermissionRules: AgentToolPermissionRule[];
-} {
+export function readIdeInteractionSettings(): InteractionSafetySettings {
   const agent = readAgentSettingsSnapshot();
   const rawMode = agent.shellPermissionMode;
   // info 存量数据旧字段推断：仅当模式未设置时生效，
@@ -3868,6 +3876,11 @@ export function readIdeInteractionSettings(): {
     toolPermissionRules: Array.isArray(rawRules)
       ? (rawRules as AgentToolPermissionRule[])
       : [],
+    // info 实时规则读取器：每次调用重读设置快照，审批卡「始终允许」写入后当轮即生效
+    readLiveToolPermissionRules: () => {
+      const live = readAgentSettingsSnapshot().toolPermissionRules;
+      return Array.isArray(live) ? (live as AgentToolPermissionRule[]) : [];
+    },
   };
 }
 
@@ -3952,39 +3965,53 @@ function consumeGateResumePlanQuestion(
   return { answerText, skipped };
 }
 
-/** 工具门决策结果：pass 放行 / ask 走交互审批 / reject 直接拒绝（规则 deny） */
-interface ToolGateDecision {
-  action: 'pass' | 'ask' | 'reject';
-  /** reject/ask 时的提示文案 */
-  reason?: string;
+/**
+ * 能力调用入参 → 审批门参数对象（AI SDK 已按工具 schema 校验入参；
+ * 防御性兜底：非对象入参回落空对象，不让门判定抛错）。
+ */
+function toGateCallArgs(input: unknown): Record<string, unknown> {
+  if (typeof input === 'object' && input !== null && !Array.isArray(input)) {
+    return input as Record<string, unknown>;
+  }
+  return {};
 }
 
 /**
  * 工具执行前统一审批决策（规则引擎 → 默认闸门两级判定）。
- * shell 写法兼容旧 Bash 工具名；写类工具 path 取 file_path/path 宽松字段。
+ * shell 写法兼容旧 Bash 工具名；写类工具 path 取 file_path/path 宽松字段；
+ * 能力工具（computer/browser）以完整调用入参装配，ruleContent 可按入参内容级命中。
  */
 function resolveToolGateDecision(
   interaction: IdeInteractionContext,
   toolName: string,
-  args: { command?: string; path?: string; file_path?: string },
+  args: Record<string, unknown>,
 ): ToolGateDecision {
   const safety = interaction.safety;
+  // info 能力工具分支：完整入参进一级规则（ruleContent 走 JSON 子串匹配），
+  // info 该分支自带规则判定（deny 拒绝 / allow 放行 / ask 询问），不走下方通用规则引擎
+  if (isCapabilityGateToolName(toolName)) {
+    return resolveCapabilityToolGateDecision({
+      safety,
+      toolName,
+      call: { name: toolName, arguments: args },
+    });
+  }
+  // info 非能力工具保持历史语义：仅抽取 command / path 参与规则匹配
+  const rawPath = args.file_path ?? args.path;
   const call = {
     name: toolName,
     arguments: {
-      ...(args.command !== undefined ? { command: args.command } : {}),
-      ...(args.path !== undefined || args.file_path !== undefined
-        ? { path: args.file_path ?? args.path }
-        : {}),
+      ...(typeof args.command === 'string' ? { command: args.command } : {}),
+      ...(typeof rawPath === 'string' ? { path: rawPath } : {}),
     },
   };
+  // info 生效规则：优先实时读取器（审批卡「始终允许」写入后当轮即生效），失败回落轮次快照
+  const effectiveRules = resolveEffectiveToolPermissionRules(safety);
   // info 一级：细粒度权限规则（deny 优先；ask 无 UI 降级 deny）
   // info allow 在 ask_every_time 档不直接放行（allow 压不过全局每次询问）
-  const perm = resolveToolPermissionFromRules(
-    call,
-    safety.toolPermissionRules,
-    { avoidPermissionPrompts: safety.shouldAvoidPermissionPrompts },
-  );
+  const perm = resolveToolPermissionFromRules(call, effectiveRules, {
+    avoidPermissionPrompts: safety.shouldAvoidPermissionPrompts,
+  });
   if (perm === 'deny') {
     return { action: 'reject', reason: '工具调用被权限规则拒绝。' };
   }
@@ -3999,7 +4026,7 @@ function resolveToolGateDecision(
     }
   }
   // info ask 规则优先于默认闸门与 always 档：命中 ask 时强制审批（修正 ask 经 delegate 被静默忽略）
-  if (hasMatchingAskRule(call, safety.toolPermissionRules)) {
+  if (hasMatchingAskRule(call, effectiveRules)) {
     return { action: 'ask', reason: `用户未批准此次操作（${toolName}）。` };
   }
   // info 调试工具：只读动作免审批，执行类动作默认要求审批（显式 allow 规则已在上面放行）
@@ -4010,16 +4037,18 @@ function resolveToolGateDecision(
       ? { action: 'pass' }
       : { action: 'ask', reason: '调试执行类动作会操作目标进程，需要确认。' };
   }
+  // info shell 命令参数（run_command / terminal 三档判定用；非字符串视为未携带，与历史可选语义一致）
+  const shellCommand = typeof args.command === 'string' ? args.command : undefined;
   // info 二级：默认闸门（run_command 三档策略 / 写类工具确认开关 / terminal 命令三档与会话创建确认）
-  if (toolName === 'run_command' && args.command !== undefined) {
-    return shouldGateShellCommand(safety, args.command)
+  if (toolName === 'run_command' && shellCommand !== undefined) {
+    return shouldGateShellCommand(safety, shellCommand)
       ? { action: 'ask', reason: '用户未批准此次命令执行。' }
       : { action: 'pass' };
   }
   if (toolName === 'terminal') {
     // info terminal 写入/run/exec 视同 shell 命令走三档；open 会话创建在规则未放行时恒确认
-    if (args.command !== undefined) {
-      return shouldGateShellCommand(safety, args.command)
+    if (shellCommand !== undefined) {
+      return shouldGateShellCommand(safety, shellCommand)
         ? { action: 'ask', reason: '用户未批准此次终端命令执行。' }
         : { action: 'pass' };
     }
@@ -7984,6 +8013,8 @@ export async function buildIdeToolSet(
             'Write the full list every time (op=replace, the default) so the list stays authoritative; ' +
             'op=append only adds new items without resending the whole list, and items are ' +
             'deduplicated by their normalized text (numbering differences do not create new items). ' +
+            'op=append also updates the status of items already on the list when you resend them ' +
+            'with the same normalized text, so you can mark a step completed without resending the whole list. ' +
             `The list holds at most ${TODO_LIST_MAX} items; extra items are dropped and reported back.`,
           inputSchema: z.object({
             // info 写入模式：replace 全量替换（默认）/ append 增量追加（不重发全表，省 token）
@@ -8010,7 +8041,7 @@ export async function buildIdeToolSet(
                 }),
               )
               .describe(
-                'Todo items (replace mode: full list; append mode: only new items to add)',
+                'Todo items (replace mode: full list; append mode: new items plus status updates for re-sent items)',
               ),
           }),
         })),
@@ -8022,7 +8053,7 @@ export async function buildIdeToolSet(
             activeForm?: string;
           }>;
         }): Promise<string> => {
-          // info append 模式：增量条目合并入既有列表（同内容项不重复），replace 走原全量路径
+          // info append 模式：增量条目合并入既有列表（同内容项回写状态不重复），replace 走原全量路径
           const { oldTodos, newTodos, truncated } =
             input.op === 'append'
               ? (() => {
@@ -8031,10 +8062,16 @@ export async function buildIdeToolSet(
                   if (merged.length > 0) {
                     setTodosNormalized(interaction.threadId, merged);
                   }
+                  // info 截断计数：入参中未落进最终列表的条目（非法/超上限），回告模型防误判全量生效
+                  const mergedKeys = new Set(
+                    merged.map((t) => normalizeTodoContent(t.content)),
+                  );
                   return {
                     oldTodos: existing,
                     newTodos: merged,
-                    truncated: 0,
+                    truncated: input.todos.filter(
+                      (t) => !mergedKeys.has(normalizeTodoContent(t.content)),
+                    ).length,
                   };
                 })()
               : setTodos(interaction.threadId, input.todos);
@@ -8048,7 +8085,7 @@ export async function buildIdeToolSet(
           // info 截断/丢弃回告：有项未被登记时显式声明防模型误判全量生效
           const truncatedNote =
             truncated > 0
-              ? `\n(note: ${truncated} item${truncated > 1 ? 's' : ''} dropped — invalid or over the 50-item limit)`
+              ? `\n(note: ${truncated} item${truncated > 1 ? 's' : ''} dropped — invalid or over the ${TODO_LIST_MAX}-item limit)`
               : '';
           return `ok: todo list updated\n${formatTodoDiff(oldTodos, newTodos)}${truncatedNote}`;
         },
@@ -9625,7 +9662,8 @@ export async function buildIdeToolSet(
           if (!interaction) {
             return 'error: 当前会话缺少交互上下文，无法执行浏览器操作。';
           }
-          const gate = resolveToolGateDecision(interaction, 'browser', {});
+          // info 审批门携带真实调用入参：带 ruleContent 的能力规则可按 URL / 动作内容命中
+          const gate = resolveToolGateDecision(interaction, 'browser', toGateCallArgs(input));
           const approved =
             gate.action !== 'ask'
               ? gate.action === 'pass'
@@ -9692,7 +9730,8 @@ export async function buildIdeToolSet(
           if (!interaction) {
             return 'error: 当前会话缺少交互上下文，无法执行桌面操作。';
           }
-          const gate = resolveToolGateDecision(interaction, 'computer', {});
+          // info 审批门携带真实调用入参：带 ruleContent 的能力规则可按动作 / 窗口内容命中
+          const gate = resolveToolGateDecision(interaction, 'computer', toGateCallArgs(input));
           const approved =
             gate.action !== 'ask'
               ? gate.action === 'pass'
@@ -11540,12 +11579,19 @@ function buildIdeMultimodalCapabilities(
   };
 }
 
+/**
+ * 有效代理归并解析已下沉至 ideProviderProxyStore（叶模块，供聊天/刷新/发现等
+ * 多链共享，避免反向依赖本文件造成循环引用）。此处保留重导出兼容既有消费方。
+ */
+export { resolveIdeProviderProxy } from './ideProviderProxyStore';
+
 /** 平台账户解析产出 → IdeModelResolution（参数叠加层沿用条目本地配置） */
 function buildIdePlatformResolution(
   snapshot: IdeModelSettingsSnapshot | undefined,
   entry: IdeModelEntrySnapshot,
   platform: IdePlatformResolveResult,
   providerIdentity?: ProviderIdentitySettings,
+  proxy?: ResolvedProviderProxy | null,
 ): IdeModelResolution {
   const rawThinkingLevel = snapshot?.models?.thinkingByModelId?.[entry.id];
   // info 多模态开关（渲染层写入 models.multimodalByModelId）：开启时图片走多模态通道
@@ -11568,6 +11614,10 @@ function buildIdePlatformResolution(
         platform.apiProtocol as AIAssistantRuntimeConfig['apiProtocol'],
       // info 账户自定义请求头透传（与主路径 resolveAIAssistantRuntimeConfig 同语义）
       ...(platform.headers ? { headers: platform.headers } : {}),
+      // info 有效代理透传（启用时代理 fetch 层消费 proxyUrl + 绕过规则）
+      ...(proxy?.enabled && proxy.url
+        ? { proxyUrl: proxy.url, proxyNoProxy: proxy.noProxyRules }
+        : {}),
       // info 多模态开关开启时注入视觉能力（关闭时不注入，图片走纯文本通道）
       ...(multimodalCapabilities
         ? { capabilities: multimodalCapabilities }
@@ -11743,8 +11793,26 @@ export function resolveIdeModelRuntimeConfig(
     const effectiveStreamIncludeUsage = accountOverride
       ? resolveProviderIdentitySettings(effectiveIdentity).streamIncludeUsage
       : streamIncludeUsage;
+    // info 平台账户代理覆盖（key=ocp-<账户id>）优先，否则回退本地 provider 内覆盖与全局
+    const proxyOverrides = snapshot?.models?.providerProxyOverrides;
+    const accountProxyOverrideRaw =
+      proxyOverrides && typeof proxyOverrides === 'object' && !Array.isArray(proxyOverrides)
+        ? proxyOverrides[`ocp-${platformConfig.accountId}`]
+        : undefined;
+    const effectiveProxy = resolveIdeProviderProxy(
+      provider?.proxy,
+      accountProxyOverrideRaw,
+      // info env 键段：平台账户取目录 vendorId（anthropic/openai/zai…），本地记录回退 paradigm
+      platformConfig.vendorId || provider?.paradigm || undefined,
+    );
     return applyIdentityHeadersToResolution(
-      buildIdePlatformResolution(snapshot, entry, platformConfig, effectiveIdentity),
+      buildIdePlatformResolution(
+        snapshot,
+        entry,
+        platformConfig,
+        effectiveIdentity,
+        effectiveProxy,
+      ),
       effectiveHeaders,
       effectiveStreamIncludeUsage,
     );
@@ -11836,6 +11904,14 @@ export function resolveIdeModelRuntimeConfig(
     resolveIdeContextWindowTokens(entry, snapshot),
   );
 
+  // info 本地提供商有效代理归并（每提供商覆盖优先，其次全局设置，再次 env 链；未启用时不注入）
+  const effectiveProxy = resolveIdeProviderProxy(
+    provider.proxy,
+    undefined,
+    // info env 键段取请求范式（anthropic/gemini/openai-compatible），与 oauthKindProviderKey 同空间
+    provider.paradigm || undefined,
+  );
+
   return applyIdentityHeadersToResolution(
     {
       ok: true,
@@ -11852,6 +11928,13 @@ export function resolveIdeModelRuntimeConfig(
         vendorId: 'custom',
         ...(oauthConfig ? { oauthAuth: oauthConfig } : {}),
         ...(oauthHeaders ? { headers: oauthHeaders } : {}),
+        // info 有效代理透传（启用时代理 fetch 层消费 proxyUrl + 绕过规则）
+        ...(effectiveProxy?.enabled && effectiveProxy.url
+          ? {
+              proxyUrl: effectiveProxy.url,
+              proxyNoProxy: effectiveProxy.noProxyRules,
+            }
+          : {}),
         // info 多模态开关开启时注入视觉能力（关闭时不注入，图片走纯文本通道）
         ...(multimodalCapabilities
           ? { capabilities: multimodalCapabilities }
@@ -14049,6 +14132,7 @@ export async function runIdeChatTurn(
               controller.signal,
               maxOutputTokens,
               true,
+              undefined,
               {
                 // info 原生压缩前缀与 live 请求同源（system / tools 取自本轮实际装配）
                 system:
@@ -14401,12 +14485,17 @@ export async function runIdeChatTurn(
           turnBuilder.appendText(evt.content);
           break;
         case 'think':
-          pushIdeChatEvent(yunaWinId, {
-            type: 'thinking_delta',
-            threadId,
-            text: evt.content,
-            ...(hasNonce ? { streamNonce } : {}),
-          });
+          // info 思考增量落库（thinking 模式要求历史 assistant 消息回传 reasoning_content）
+          turnBuilder.appendReasoning({ text: evt.content, signature: evt.signature, redactedData: evt.redactedData, model: resolution.config.modelId });
+          // info 空文本增量（Anthropic signature_delta）不推送 UI，避免无意义 thinking_delta
+          if (evt.content) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'thinking_delta',
+              threadId,
+              text: evt.content,
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+          }
           break;
         case 'tool-input-start': {
           // info 推测执行：read 类工具参数流起点登记（未启用会话时为 no-op）
@@ -14779,6 +14868,12 @@ export async function runIdeChatTurn(
       for await (const evt of events) {
         timeoutManager.onChunk();
         // info 恢复轮事件处理：与主循环同构（恢复轮主用例即工具执行，UI 透传不可省）
+        if (evt.type === 'step-start') {
+          // info 恢复轮是独立的模型响应：必须开启新的响应分组，
+          // info 否则本轮思考会并入上一轮思考块并覆盖其签名（Anthropic 会判定签名不匹配）
+          turnBuilder.markStepBoundary();
+          continue;
+        }
         if (evt.type === 'tool-call') {
           timeoutManager.pause();
           const argsJson = JSON.stringify(evt.args ?? {});
@@ -14901,12 +14996,17 @@ export async function runIdeChatTurn(
           continue;
         }
         if (evt.type === 'think') {
-          pushIdeChatEvent(yunaWinId, {
-            type: 'thinking_delta',
-            threadId,
-            text: evt.content,
-            ...(hasNonce ? { streamNonce } : {}),
-          });
+          // info 思考增量落库（thinking 模式要求历史 assistant 消息回传 reasoning_content）
+          turnBuilder.appendReasoning({ text: evt.content, signature: evt.signature, redactedData: evt.redactedData, model: resolution.config.modelId });
+          // info 空文本增量（Anthropic signature_delta）不推送 UI，避免无意义 thinking_delta
+          if (evt.content) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'thinking_delta',
+              threadId,
+              text: evt.content,
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+          }
           continue;
         }
         if (evt.type === 'error') {
@@ -15037,6 +15137,12 @@ export async function runIdeChatTurn(
         // info 续写轮事件处理：文本/思考透传（结构与主循环一致，但不涉审批门）；
         // info 工具事件不透传 UI 卡片（续写轮以补文本为主），但登记进结构化构建器——
         // info 「执行痕迹必须完整记录」：漏记会导致落库回放丢失该调用与结果
+        // info 续写轮是独立的模型响应：必须开启新的响应分组，
+        // info 否则本轮思考会并入上一轮思考块并覆盖其签名（Anthropic 会判定签名不匹配）
+        if (evt.type === 'step-start') {
+          turnBuilder.markStepBoundary();
+          continue;
+        }
         if (evt.type === 'tool-call') {
           timeoutManager.pause();
           turnBuilder.pushTool(
@@ -15079,12 +15185,17 @@ export async function runIdeChatTurn(
           continue;
         }
         if (evt.type === 'think') {
-          pushIdeChatEvent(yunaWinId, {
-            type: 'thinking_delta',
-            threadId,
-            text: evt.content,
-            ...(hasNonce ? { streamNonce } : {}),
-          });
+          // info 思考增量落库（thinking 模式要求历史 assistant 消息回传 reasoning_content）
+          turnBuilder.appendReasoning({ text: evt.content, signature: evt.signature, redactedData: evt.redactedData, model: resolution.config.modelId });
+          // info 空文本增量（Anthropic signature_delta）不推送 UI，避免无意义 thinking_delta
+          if (evt.content) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'thinking_delta',
+              threadId,
+              text: evt.content,
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+          }
           continue;
         }
         if (evt.type === 'error') {
@@ -15180,6 +15291,12 @@ export async function runIdeChatTurn(
       for await (const evt of asideEvents) {
         timeoutManager.onChunk();
         // info 折入轮事件处理：与续写轮同构（文本/思考透传；工具痕迹登记进结构化构建器）
+        // info 折入轮是独立的模型响应：必须开启新的响应分组，
+        // info 否则本轮思考会并入上一轮思考块并覆盖其签名（Anthropic 会判定签名不匹配）
+        if (evt.type === 'step-start') {
+          turnBuilder.markStepBoundary();
+          continue;
+        }
         if (evt.type === 'tool-call') {
           timeoutManager.pause();
           turnBuilder.pushTool(
@@ -15216,12 +15333,17 @@ export async function runIdeChatTurn(
           continue;
         }
         if (evt.type === 'think') {
-          pushIdeChatEvent(yunaWinId, {
-            type: 'thinking_delta',
-            threadId,
-            text: evt.content,
-            ...(hasNonce ? { streamNonce } : {}),
-          });
+          // info 思考增量落库（thinking 模式要求历史 assistant 消息回传 reasoning_content）
+          turnBuilder.appendReasoning({ text: evt.content, signature: evt.signature, redactedData: evt.redactedData, model: resolution.config.modelId });
+          // info 空文本增量（Anthropic signature_delta）不推送 UI，避免无意义 thinking_delta
+          if (evt.content) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'thinking_delta',
+              threadId,
+              text: evt.content,
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+          }
           continue;
         }
         if (evt.type === 'error') {

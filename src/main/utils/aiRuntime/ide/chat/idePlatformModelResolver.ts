@@ -32,8 +32,8 @@ export interface PlatformAccountLike {
 
 /** 平台解析输入（条目 + provider 快照的最小形状） */
 export interface IdePlatformResolveInput {
-  /** 模型条目快照 */
-  entry: { requestName?: string };
+  /** 模型条目快照（ocm- 桥接条目依赖 id 定位账户与模型） */
+  entry: { id?: string; requestName?: string };
   /** 条目归属 provider 快照（可能缺失） */
   provider: {
     /** 本地 provider id（桥接条目带 ocp-/oc- 前缀） */
@@ -83,6 +83,49 @@ export function splitPlatformModelRef(
   };
 }
 
+/** 平台只读分组条目的 entry id 前缀（ocm-<accountKey>-<requestName>，由设置页桥接生成） */
+const PLATFORM_ENTRY_ID_PREFIX = 'ocm-';
+/** 平台只读分组条目 id 中 accountKey 与 requestName 的分隔符（requestName 可含 -，须最长匹配账户） */
+const PLATFORM_ENTRY_ID_ACCOUNT_SEPARATOR = '-';
+
+/**
+ * 解析 ocm- 条目 id 的账户与模型段（ocm-<accountKey>-<requestName>）。
+ * requestName 本身可含 -，按「账户 id/runtimeKey 最长前缀匹配」切分账户与模型名；
+ * 无账户命中时返回 null，由调用方回退本地解析。
+ */
+function splitPlatformEntryId(
+  entryId: string,
+  accounts: PlatformAccountLike[],
+): { account: PlatformAccountLike; modelId: string } | null {
+  const rest = entryId.slice(PLATFORM_ENTRY_ID_PREFIX.length);
+  // info 账户段候选：账户 id 或运行时 key 均为合法前缀，取最长匹配避免 requestName 含 - 被误切
+  let best: { account: PlatformAccountLike; index: number } | null = null;
+  for (const candidate of accounts) {
+    for (const key of new Set([candidate.id, candidate.runtimeKey])) {
+      if (!key) {
+        continue;
+      }
+      const withSep = `${key}${PLATFORM_ENTRY_ID_ACCOUNT_SEPARATOR}`;
+      if (rest.startsWith(withSep)) {
+        const index = withSep.length;
+        if (!best || index > best.index) {
+          best = { account: candidate, index };
+        }
+      }
+    }
+  }
+  if (best) {
+    // info 模型段为空（如磁盘脏数据 ocm-<key>-）时视为不可解析，避免产出空模型引用
+    const modelId = rest.slice(best.index);
+    if (!modelId) {
+      return null;
+    }
+    return { account: best.account, modelId };
+  }
+  // info 无账户命中（含 requestName 缺失场景）：无法确定请求目标，返回 null 由调用方回退本地解析
+  return null;
+}
+
 /** 判定条目是否应尝试平台账户解析 */
 export function shouldResolveViaPlatformAccount(
   input: IdePlatformResolveInput,
@@ -116,6 +159,26 @@ export function resolveIdeModelFromPlatformAccounts(
 
   let account: PlatformAccountLike | undefined;
   let modelId = '';
+
+  // info 平台只读分组条目（ocm-<accountKey>-<requestName>）：entry id 携带账户与模型段，按最长前缀定位账户
+  const entryId = (input.entry.id ?? '').trim();
+  if (entryId.startsWith(PLATFORM_ENTRY_ID_PREFIX)) {
+    const parsed = splitPlatformEntryId(entryId, accounts);
+    if (!parsed || !parsed.account.apiKey.trim()) {
+      return null;
+    }
+    return {
+      providerKey: parsed.account.runtimeKey || parsed.account.id,
+      accountId: parsed.account.id,
+      vendorId: parsed.account.vendorId,
+      modelId: parsed.modelId,
+      modelRef: `${parsed.account.runtimeKey || parsed.account.id}/${parsed.modelId}`,
+      baseUrl: parsed.account.baseUrl,
+      apiKey: parsed.account.apiKey,
+      apiProtocol: parsed.account.apiProtocol,
+      ...(parsed.account.headers ? { headers: parsed.account.headers } : {}),
+    };
+  }
 
   if (input.provider?.migratedToAccountId) {
     // info 迁移条目：按迁移目标账户 id 精确匹配，requestName 即裸模型 id

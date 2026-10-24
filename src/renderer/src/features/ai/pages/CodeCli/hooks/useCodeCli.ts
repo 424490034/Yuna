@@ -174,6 +174,9 @@ export function useCodeCli() {
   // info 当前工具的工作目录
   const directory = currentToolState.directory;
 
+  // info 当前工具的启动副指令（持久化值，启动时追加在启动命令后）
+  const launchParameters = currentToolState.parameters;
+
   // info 当前工具的 provider 配置表
   const providerConfigs = currentToolState.providers;
 
@@ -278,6 +281,17 @@ export function useCodeCli() {
     [patchToolState, selectedCliTool],
   );
 
+  // info 设置启动副指令（空串表示清空）
+  const setLaunchParameters = useCallback(
+    async (value: string) => {
+      await patchToolState(selectedCliTool, (prev) => ({
+        ...prev,
+        parameters: value,
+      }));
+    },
+    [patchToolState, selectedCliTool],
+  );
+
   // info 打开系统目录选择器并写入工作目录（走主进程 dialog:open IPC）
   const selectFolder = useCallback(async (): Promise<string | null> => {
     const result = (await window.electron?.ipcRenderer.invokeMessage(
@@ -315,6 +329,8 @@ export function useCodeCli() {
     togglePinTool,
     setTerminal,
     setDirectory,
+    setLaunchParameters,
+    launchParameters,
     selectFolder,
     refreshConfigs,
   };
