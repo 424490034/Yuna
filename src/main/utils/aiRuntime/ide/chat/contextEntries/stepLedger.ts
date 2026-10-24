@@ -69,14 +69,18 @@ function findOverlap(
     blocks: MessageContextEntry['blocks'];
   }[],
 ): number {
-  const max = Math.min(entries.length, projected.length);
+  // info 只比较消息条目：steer/notice 等插入记录不打断历史重合判定，
+  // info 否则插入一条记录会把重合度归零，导致整段历史重复追加
+  const messageEntries = entries.filter(
+    (entry): entry is MessageContextEntry => entry.kind === 'message',
+  );
+  const max = Math.min(messageEntries.length, projected.length);
   for (let size = max; size > 0; size -= 1) {
     let matched = true;
     for (let index = 0; index < size; index += 1) {
-      const entry = entries[entries.length - size + index];
+      const entry = messageEntries[messageEntries.length - size + index];
       const target = projected[index];
       if (
-        entry.kind !== 'message' ||
         entry.role !== target.role ||
         JSON.stringify(entry.blocks ?? []) !== JSON.stringify(target.blocks ?? [])
       ) {

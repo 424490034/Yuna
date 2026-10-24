@@ -10,7 +10,7 @@ import type { LanguageModelV3CallOptions, LanguageModelV3StreamPart } from '@ai-
 import type { ModelMessage } from 'ai';
 import { z } from 'zod';
 import { initEntryLedger } from '../sendPathWiring';
-import { appendStepMessages } from '../stepLedger';
+import { appendStepMessages, appendSteerEntry } from '../stepLedger';
 import type { ContextEntry } from '../types';
 import { deriveStepMessages } from '../sendPathWiring';
 
@@ -111,5 +111,30 @@ describe('step 账本集成', () => {
     const firstSize = ledger.length;
     ledger = appendStepMessages(ledger, stepMessages, 3000);
     expect(ledger).toHaveLength(firstSize);
+  });
+
+  it('插入 steer 记录后仍按消息序列跳过历史前缀', () => {
+    let ledger = initEntryLedger(
+      [
+        { role: 'user', content: '查询' },
+        { role: 'assistant', content: '已有回答' },
+      ],
+      1000,
+    );
+    ledger = appendSteerEntry(ledger, '纠偏指令', 1500);
+    ledger = appendStepMessages(
+      ledger,
+      [
+        { role: 'user', content: '查询' },
+        { role: 'assistant', content: '已有回答' },
+        { role: 'assistant', content: '新增回答' },
+      ],
+      2000,
+    );
+    const messages = ledger.filter((entry) => entry.kind === 'message');
+    expect(messages).toHaveLength(3);
+    expect(messages[messages.length - 1]).toEqual(
+      expect.objectContaining({ role: 'assistant', content: '新增回答' }),
+    );
   });
 });

@@ -1862,6 +1862,8 @@ async function generateHistorySummary(
     promptCacheKey: `history-summary:${config.modelId}`,
   });
   try {
+    // info 暂停期间不发起后台摘要调用
+    await waitBeforeModelCall({ ...(signal ? { signal } : {}) });
     // info 传输重试与主循环同源（仅瞬时错误重试）；确定性输出（temp 0）+ 60s 超时防挂起；
     // info 轮次中止信号联动：用户中止后摘要立即取消，不再空跑满 60s + 重试
     const res = await withLlmTransportRetry(
@@ -1944,6 +1946,7 @@ async function extendHistorySummary(
       ? `${rendered.slice(0, HISTORY_SUMMARY_INPUT_MAX_CHARS)}\n\n…（超长部分已省略）`
       : rendered;
   try {
+    await waitBeforeModelCall({ ...(signal ? { signal } : {}) });
     const res = await withLlmTransportRetry(
       async () =>
         generateText({
@@ -2825,6 +2828,8 @@ export async function generateIdeThreadTitle(
   assistantPreview?: string,
 ): Promise<string | null> {
   try {
+    // info 暂停期间不生成标题
+    await waitBeforeModelCall({});
     // info OAuth 凭证临期时先刷新（threadTitle 主链与团队路径；失败不阻断）
     await ensureFreshIdeProviderToken(modelId);
     // info 标题角色模型优先（设置页 roleModels.title），未配置回退调用方透传的会话模型
@@ -12436,6 +12441,8 @@ async function extractMemoriesAfterTurn(params: {
     }
     let outcome: MemoryExtractionOutcome = 'failed';
     try {
+      // info 暂停期间不抽取记忆
+      await waitBeforeModelCall({ threadId: params.threadKey });
       const sourceText = params.sourceMessages
         .map((m) => `### ${m.role}\n${m.content}`)
         .join('\n\n')
@@ -12543,6 +12550,8 @@ async function distillAgentMemoryEntries(params: {
   resultText: string;
 }): Promise<string[] | null> {
   try {
+    // info 暂停期间不蒸馏子代理记忆
+    await waitBeforeModelCall({});
     const result = await generateText({
       model: createLanguageModel(params.config),
       system: catalogPromptText(
@@ -16403,13 +16412,16 @@ const btwRunner = createBtwTurnRunner({
     resolveIdeModelRuntimeConfig(modelId, threadId) as unknown as BtwModelResolution,
   createModel: (config) =>
     createLanguageModel(config as Parameters<typeof createLanguageModel>[0]),
-  generate: (options) =>
-    generateText({
+  generate: async (options) => {
+    // info 暂停期间不发起侧路问答
+    await waitBeforeModelCall({ ...(options.abortSignal ? { signal: options.abortSignal } : {}) });
+    return generateText({
       model: options.model as Parameters<typeof generateText>[0]['model'],
       system: options.system,
       messages: options.messages,
       abortSignal: options.abortSignal,
-    }) as unknown as Promise<{ text?: string }>,
+    }) as unknown as Promise<{ text?: string }>;
+  },
 });
 
 /**
