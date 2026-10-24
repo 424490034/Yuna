@@ -18,6 +18,10 @@ export interface MockOmpWorker {
   emitError(id: number, code: IdeToolRpcErrorCode, message: string, recoverable: boolean): void;
   /** 发送流式增量帧 */
   emitUpdate(id: number, partial: unknown): void;
+  /** 发送内核 LSP 管理应答帧 */
+  emitLspManageResult(id: number, ok: boolean, result?: unknown, error?: string): void;
+  /** 发送内核 LSP 事件帧 */
+  emitLspEvent(event: 'deferred-diagnostics' | 'startup', payload: unknown): void;
   /** 发送任意原始 stdout 文本（含损坏行） */
   emitRaw(text: string): void;
   /** 发送 stderr 输出 */
@@ -61,7 +65,7 @@ export function createMockOmpWorker(): { worker: MockOmpWorker; spawnImpl: IdeTo
       } catch {
         continue;
       }
-      if (state.autoReply && typeof frame.id === 'number' && (frame.op === 'call' || frame.op === 'dispose')) {
+      if (state.autoReply && typeof frame.id === 'number' && (frame.op === 'call' || frame.op === 'dispose' || frame.op === 'lsp-manage')) {
         // info 异步回包，模拟真实执行延迟
         setTimeout(() => emitLine(encodeOmpFrame({ type: 'ok', id: frame.id as number, result: { auto: true } })), 0);
       }
@@ -108,6 +112,12 @@ export function createMockOmpWorker(): { worker: MockOmpWorker; spawnImpl: IdeTo
     },
     emitUpdate: (id, partial) => {
       emitLine(encodeOmpFrame({ type: 'update', id, partial }));
+    },
+    emitLspManageResult: (id, ok, result, error) => {
+      emitLine(encodeOmpFrame({ type: 'lsp-manage-result', id, ok, ...(result !== undefined ? { result } : {}), ...(error !== undefined ? { error } : {}) }));
+    },
+    emitLspEvent: (event, payload) => {
+      emitLine(encodeOmpFrame({ type: 'lsp-event', event, payload }));
     },
     emitRaw: emitLine,
     emitStderr: (text) => {

@@ -1,0 +1,185 @@
+// info worker 侧 LSP 能力域：yuna 设置映射 + omp LSP 管理操作封装 + 事件回推
+// info omp lsp 子系统经 '@oh-my-pi/pi-coding-agent/lsp' 依赖集成（18.12.5+）
+// info 管理操作动态 import，映射/守卫为纯函数可单测；import 失败降级为错误文本不抛出
+
+import { isLspManageOp, type IdeLspEventType } from '../protocol';
+import {
+  isYunaLspOverrides,
+  mapYunaLspOverridesToOmp,
+  type YunaLspOverrides,
+} from '../lspSettingsRuntime';
+
+/** 共享映射/守卫 re-export（worker 侧调用面） */
+export { isYunaLspOverrides, mapYunaLspOverridesToOmp };
+export type { YunaLspOverrides };
+
+/** 文件诊断结果（内核轨主进程消费形状） */
+export interface YunaLspFileDiagnostics {
+  /** 服务器名称（存在时） */
+  server?: string;
+  /** 格式化诊断消息列表（file:line:col [severity] msg） */
+  messages: string[];
+  /** 汇总行（N error(s), M warning(s) / OK） */
+  summary: string;
+  /** 采集过程是否出错（出错时 messages 不可信） */
+  errored: boolean;
+}
+
+/** LSP 能力域依赖（帧写出与当前 overrides 读取由宿主注入） */
+export interface LspCapabilityDeps {
+  /** 写出帧到主进程 */
+  send: (frame: { type: 'lsp-event'; event: IdeLspEventType; payload: unknown }) => void;
+  /** 读取当前生效的 yuna lsp overrides（设置变更时返回新值） */
+  getOverrides: () => YunaLspOverrides | undefined;
+}
+
+/** LSP 能力域对外能力 */
+export interface LspCapability {
+  /** 会话创建时注入：Settings.isolated overrides + setSharedLspEnabled 接线（幂等） */
+  activate: () => void;
+  /** 取当前 overrides 的 omp 点分键形态（供 Settings.isolated 使用） */
+  getOmpOverrides: () => Record<string, unknown>;
+  /** 处理 lsp-manage 帧（warmup/status/reload/shutdown），返回结果载荷 */
+  handleManage: (manageOp: string, cwd?: string) => Promise<unknown>;
+  /** 落盘后 LSP 直写同步 + 诊断采集（主进程 write_file/edit_file 回注链）；失败返回 null 不阻塞落盘 */
+  handleSync: (cwd: string, absPath: string, content: string) => Promise<YunaLspFileDiagnostics | null>;
+  /** 格式化重写后的保存通知（didSave）；尽力而为 */
+  handleSave: (cwd: string, absPath: string) => Promise<void>;
+  /** 延迟诊断回推（writethrough onDeferredDiagnostics 回调转发点） */
+  emitDeferredDiagnostics: (payload: unknown) => void;
+  /** worker 退出清理（shutdownAll） */
+  dispose: () => Promise<void>;
+}
+
+/** 模块级单例标记：setSharedLspEnabled 只需在首次 getOrCreateClient 前调用一次 */
+let sharedLspApplied = false;
+
+/** 创建 LSP 能力域（每次进程启动一次，宿主持有） */
+export function createLspCapability(deps: LspCapabilityDeps): LspCapability {
+  /** 激活：按 overrides 接线 omp 共享开关（幂等；仅首次或值变化时应用） */
+  const activate = (): void => {
+    const shared = deps.getOverrides()?.shared;
+    if (!sharedLspApplied || shared !== undefined) {
+      void import('@oh-my-pi/pi-coding-agent/lsp')
+        .then((lsp) => {
+          lsp.setSharedLspEnabled(shared ?? true);
+          sharedLspApplied = true;
+        })
+        .catch(() => {
+          /* info omp lsp 加载失败时保持默认私有 spawn，不阻断 worker */
+        });
+    }
+  };
+
+  /** 取 omp 点分键形态的 overrides */
+  const getOmpOverrides = (): Record<string, unknown> => mapYunaLspOverridesToOmp(deps.getOverrides());
+
+  /** 处理管理操作：动态 import omp lsp，失败降级为错误文本 */
+  const handleManage = async (manageOp: string, cwd?: string): Promise<unknown> => {
+    if (!isLspManageOp(manageOp)) {
+      throw new Error(`未知 LSP 管理操作: ${manageOp}`);
+    }
+    const lsp = await import('@oh-my-pi/pi-coding-agent/lsp');
+    switch (manageOp) {
+      case 'warmup': {
+        if (!cwd) throw new Error('warmup 需要 cwd（工作区根）');
+        const result = await lsp.warmupLspServers(cwd);
+        return result;
+      }
+      case 'status': {
+        // info 状态 = 发现（配置面）+ 存活（进程面）；发现以 cwd 为准，未传 cwd 时仅报存活
+        const started = lsp.getLspStatus();
+        if (!cwd) return { started };
+        const discovered = await lsp.discoverStartupLspServers(cwd);
+        return { discovered, started };
+      }
+      case 'reload': {
+        // info 重载：共享开关按最新 overrides 重新接线；服务器实例按 omp 惰性语义在下次调用时按新配置解析
+        const shared = deps.getOverrides()?.shared;
+        lsp.setSharedLspEnabled(shared ?? true);
+        await lsp.shutdownAll();
+        return { reloaded: true };
+      }
+      case 'shutdown': {
+        await lsp.shutdownAll();
+        return { stopped: true };
+      }
+      default:
+        throw new Error(`未知 LSP 管理操作: ${manageOp}`);
+    }
+  };
+
+  /** 延迟诊断经 lsp-event 帧回推主进程 */
+  const emitDeferredDiagnostics = (payload: unknown): void => {
+    deps.send({ type: 'lsp-event', event: 'deferred-diagnostics', payload });
+  };
+
+  /** 落盘后 LSP 直写同步 + 诊断采集；lsp.enabled=false 或采集异常时返回 null（主进程静默跳过回注） */
+  const handleSync = async (
+    cwd: string,
+    absPath: string,
+    content: string,
+  ): Promise<YunaLspFileDiagnostics | null> => {
+    if (deps.getOverrides()?.enabled === false) {
+      return null;
+    }
+    try {
+      const [serversMod, diagnosticsMod] = await Promise.all([
+        import('@oh-my-pi/pi-coding-agent/lsp/config'),
+        import('@oh-my-pi/pi-coding-agent/lsp/diagnostics'),
+      ]);
+      const config = serversMod.getConfig(cwd);
+      const servers = serversMod.getServersForFile(config, absPath);
+      if (servers.length === 0) {
+        return null;
+      }
+      // info 全文直写（didOpen/didChange）+ didSave；诊断走单文件采集管线（3s 内联预算）
+      const { syncFileContent, notifyFileSaved } = await import(
+        '@oh-my-pi/pi-coding-agent/lsp/servers'
+      );
+      await syncFileContent(absPath, content, cwd, servers);
+      await notifyFileSaved(absPath, cwd, servers);
+      const result = await diagnosticsMod.getDiagnosticsForFile(absPath, cwd, servers);
+      if (!result) {
+        return null;
+      }
+      return {
+        server: result.server,
+        messages: result.messages,
+        summary: result.summary,
+        errored: result.errored,
+      };
+    } catch {
+      // info 内核未就绪/服务器不可用：静默跳过回注（写盘不受影响）
+      return null;
+    }
+  };
+
+  /** 格式化重写后的保存通知（didSave 扇出到同文件服务器）；尽力而为 */
+  const handleSave = async (cwd: string, absPath: string): Promise<void> => {
+    try {
+      const [serversMod, configMod] = await Promise.all([
+        import('@oh-my-pi/pi-coding-agent/lsp/servers'),
+        import('@oh-my-pi/pi-coding-agent/lsp/config'),
+      ]);
+      const config = configMod.getConfig(cwd);
+      const servers = configMod.getServersForFile(config, absPath);
+      if (servers.length === 0) return;
+      await serversMod.notifyFileSaved(absPath, cwd, servers);
+    } catch {
+      /* info 保存通知失败不阻断主进程写盘结果 */
+    }
+  };
+
+  /** 退出清理：关停全部语言服务器进程 */
+  const dispose = async (): Promise<void> => {
+    try {
+      const lsp = await import('@oh-my-pi/pi-coding-agent/lsp');
+      await lsp.shutdownAll();
+    } catch {
+      /* info 清理路径尽力而为，不阻断 worker 退出 */
+    }
+  };
+
+  return { activate, getOmpOverrides, handleManage, handleSync, handleSave, emitDeferredDiagnostics, dispose };
+}

@@ -66,9 +66,6 @@ jest.mock('../../../../aiRuntime/ide/memory/memdir', () => ({
   MEMORY_ENTRYPOINT_NAME: 'AGENTS.md',
   scanMemoryTopicFiles: jest.fn(() => []),
 }));
-jest.mock('../../../../aiRuntime/ide/lsp/LspService', () => ({
-  lspService: { syncDocument: jest.fn(() => Promise.resolve()) },
-}));
 jest.mock('../../../../aiRuntime/ide/chat/gitContextBlock', () => ({
   clearGitContextCacheForRoot: jest.fn(),
 }));

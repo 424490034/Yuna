@@ -1,0 +1,161 @@
+// info 主进程 lsp 工具映射层：omp lspSchema 14 action 契约（枚举/守卫/只读分级/超时解析/worker 转发）
+// info 执行体位于 Bun worker 内核（omp LspTool），本模块仅做注册面校验与 RPC 转发
+
+import { z } from 'zod';
+
+import { getIdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
+
+/** omp lspSchema 全部 14 action（与上游 lsp 工具契约一致） */
+export const LSP_ACTION_ENUM = [
+  'diagnostics',
+  'definition',
+  'references',
+  'hover',
+  'symbols',
+  'rename',
+  'rename_file',
+  'code_actions',
+  'type_definition',
+  'implementation',
+  'status',
+  'reload',
+  'capabilities',
+  'request',
+] as const;
+
+/** lsp action 类型 */
+export type LspAction = (typeof LSP_ACTION_ENUM)[number];
+
+/** 只读 action 集合（审批分级 read；与上游 LSP_READONLY_ACTIONS 一致） */
+export const LSP_ACTIONS_READONLY: ReadonlySet<string> = new Set([
+  'diagnostics',
+  'definition',
+  'type_definition',
+  'implementation',
+  'references',
+  'hover',
+  'symbols',
+  'status',
+  'capabilities',
+]);
+
+/** 判定值是否为合法 lsp action */
+export function isLspAction(value: unknown): value is LspAction {
+  return typeof value === 'string' && (LSP_ACTION_ENUM as readonly string[]).includes(value);
+}
+
+/** lsp 工具入参 schema（action/file/line/character/symbol/query/new_name/apply/timeout/payload） */
+export const lspToolInputSchema = z.object({
+  action: z.enum(LSP_ACTION_ENUM).describe('Language-service operation'),
+  file: z
+    .string()
+    .optional()
+    .describe('File path (workspace-relative or absolute; "*" for workspace-wide diagnostics)'),
+  line: z.number().optional().describe('1-based line number'),
+  character: z.number().optional().describe('1-based column number'),
+  symbol: z.string().optional().describe('Symbol name at position (required for project-aware servers)'),
+  query: z.string().optional().describe('Query text (workspace symbol search / code action filter / raw request method)'),
+  new_name: z.string().optional().describe('New name (rename action)'),
+  apply: z.boolean().optional().describe('Apply edits (rename/code_actions); default true'),
+  timeout: z.number().optional().describe('Timeout in seconds (5-300)'),
+  payload: z.unknown().optional().describe('JSON params (request action)'),
+});
+
+/** lsp 工具入参类型（schema 推导） */
+export type LspToolInput = z.infer<typeof lspToolInputSchema>;
+
+/** 默认 action 超时（毫秒；与既有工具调用默认一致） */
+const DEFAULT_LSP_ACTION_TIMEOUT_MS = 60_000;
+
+/** action 超时下限（毫秒） */
+const MIN_LSP_ACTION_TIMEOUT_MS = 5_000;
+
+/** action 超时上限（毫秒） */
+const MAX_LSP_ACTION_TIMEOUT_MS = 300_000;
+
+/** 解析 action 超时（秒转毫秒并钳制 5s-300s） */
+export function resolveLspActionTimeoutMs(timeout: number | undefined): number {
+  if (timeout === undefined || !Number.isFinite(timeout)) {
+    return DEFAULT_LSP_ACTION_TIMEOUT_MS;
+  }
+  const ms = timeout * 1000;
+  return Math.min(MAX_LSP_ACTION_TIMEOUT_MS, Math.max(MIN_LSP_ACTION_TIMEOUT_MS, ms));
+}
+
+/** 判定 action 是否只读（审批分级用） */
+export function isReadonlyLspAction(action: LspAction): boolean {
+  return LSP_ACTIONS_READONLY.has(action);
+}
+
+/** 经 worker call 帧转发 lsp action 到内核执行（omp LspTool 已格式化文本直接透传） */
+export async function executeLspAction(params: {
+  /** worker 会话键 */
+  sessionKey: string;
+  /** 工作区根 */
+  cwd: string;
+  /** lsp 工具入参 */
+  input: LspToolInput;
+}): Promise<string> {
+  const output = await getIdeToolWorkerClient().call({
+    sessionKey: params.sessionKey,
+    cwd: params.cwd,
+    tool: 'lsp',
+    params: params.input,
+    timeoutMs: resolveLspActionTimeoutMs(params.input.timeout),
+  });
+  return toLspActionText(output);
+}
+
+/** worker 返回内容转为模型可见文本（omp 工具结果 content 块拼接；已格式化文本直接透传） */
+function toLspActionText(output: unknown): string {
+  const result = output as { content?: { type: string; text?: string }[] } | null;
+  if (!result?.content) {
+    return typeof output === 'string' ? output : JSON.stringify(output);
+  }
+  return result.content
+    .map((block) => (block.type === 'text' ? (block.text ?? '') : ''))
+    .filter((text) => text.length > 0)
+    .join('\n');
+}
+
+/** 落盘诊断回注结果（worker lsp-sync 返回形状） */
+export interface LspSyncDiagnostics {
+  /** 服务器名称（存在时） */
+  server?: string;
+  /** 格式化诊断消息列表 */
+  messages: string[];
+  /** 汇总行 */
+  summary: string;
+  /** 采集过程是否出错 */
+  errored: boolean;
+}
+
+/** 写盘/编辑落盘后的内核 LSP 回注（直写同步 + 诊断采集）；返回附注文本或 null（内核关闭/无服务器/失败静默） */
+export async function runLspWriteThroughNotice(
+  cwd: string,
+  absPath: string,
+  content: string,
+): Promise<string | null> {
+  try {
+    const result = (await getIdeToolWorkerClient().lspSync(cwd, absPath, content)) as
+      | LspSyncDiagnostics
+      | null;
+    if (!result || result.errored || result.messages.length === 0) {
+      return null;
+    }
+    // info 诊断文本为 omp 已格式化消息（file:line:col [severity] msg），拼装为回注提示
+    return `LSP diagnostics:\n${result.messages.join('\n')}\n${result.summary}`;
+  } catch {
+    // info 内核不可达/超时：回注静默降级（写盘结果不受影响）
+    return null;
+  }
+}
+
+/** 格式化重写后的保存通知（didSave 扇出）；尽力而为不抛出 */
+export async function notifyLspSaved(cwd: string, absPath: string): Promise<void> {
+  try {
+    await getIdeToolWorkerClient().lspSave(cwd, absPath);
+  } catch {
+    /* info 保存通知失败静默 */
+  }
+}

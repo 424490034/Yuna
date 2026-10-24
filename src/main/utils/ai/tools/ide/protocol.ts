@@ -2,7 +2,7 @@
 // info 帧格式：每行一个 JSON 对象（JSON.stringify 保证值内无裸换行），\n 分隔，容忍 \r\n
 // info 差异点：init 帧并入 worker 启动即发的 ready 帧
 
-/** IDE 工具白名单（文件套件 + 扩展 ast_grep/bash/think/debug，与工具引擎白名单保持一致） */
+/** IDE 工具白名单（文件套件 + 内核 LSP + 扩展 ast_grep/bash/think/debug，与工具引擎白名单保持一致） */
 export const IDE_TOOL_NAMES = [
   'read',
   'write',
@@ -11,6 +11,7 @@ export const IDE_TOOL_NAMES = [
   'glob',
   'ast_grep',
   'bash',
+  'lsp',
   'think',
   'debug',
 ] as const;
@@ -70,13 +71,72 @@ export type IdeToolCancelFrame = { op: 'cancel'; targetId: number };
 // info 主进程 → worker：存活探测
 export type IdeToolPingFrame = { op: 'ping'; id: number };
 
+/** LSP 管理操作类型（内核 LSP 生命周期管理） */
+export type IdeLspManageOp = 'warmup' | 'status' | 'reload' | 'shutdown';
+
+/** 主进程 → worker：内核 LSP 管理操作（预热/状态/重载/关停） */
+export type IdeLspManageFrame = {
+  op: 'lsp-manage';
+  id: number;
+  /** 管理操作 */
+  manageOp: IdeLspManageOp;
+  /** 工作区根（warmup 必需，其余可省） */
+  cwd?: string;
+};
+
+/** LSP 事件类型（worker → 主进程异步上报） */
+export type IdeLspEventType = 'deferred-diagnostics' | 'startup';
+
+/** worker → 主进程：内核 LSP 事件（延迟诊断回推 / 启动上报） */
+export type IdeLspEventFrame = {
+  type: 'lsp-event';
+  /** 事件类型 */
+  event: IdeLspEventType;
+  /** 事件载荷（deferred-diagnostics 为文件诊断结果；startup 为服务器状态列表） */
+  payload: unknown;
+};
+
+/** worker → 主进程：内核 LSP 管理操作应答（与 lsp-manage/lsp-sync/lsp-save 帧按 id 关联） */
+export type IdeLspManageResultFrame = {
+  type: 'lsp-manage-result';
+  id: number;
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+};
+
+/** 主进程 → worker：落盘后 LSP 直写同步（全文直写 + 格式化（可选）+ 诊断采集） */
+export type IdeLspSyncFrame = {
+  op: 'lsp-sync';
+  id: number;
+  /** 工作区根 */
+  cwd: string;
+  /** 文件绝对路径 */
+  absPath: string;
+  /** 落盘后的全文内容 */
+  content: string;
+};
+
+/** 主进程 → worker：格式化重写后的保存通知（didSave） */
+export type IdeLspSaveFrame = {
+  op: 'lsp-save';
+  id: number;
+  /** 工作区根 */
+  cwd: string;
+  /** 文件绝对路径 */
+  absPath: string;
+};
+
 export type IdeToolMainToWorkerFrame =
   | IdeToolCallFrame
   | IdeToolDescribeFrame
   | IdeToolDisposeFrame
   | IdeToolFreezeFrame
   | IdeToolCancelFrame
-  | IdeToolPingFrame;
+  | IdeToolPingFrame
+  | IdeLspManageFrame
+  | IdeLspSyncFrame
+  | IdeLspSaveFrame;
 
 // info worker → 主进程：启动握手（版本 + 工具清单）
 export type IdeToolReadyFrame = {
@@ -108,7 +168,29 @@ export type IdeToolLogFrame = {
 };
 
 export type IdeToolWorkerToMainFrame =
-  IdeToolReadyFrame | IdeToolOkFrame | IdeToolUpdateFrame | IdeToolErrorFrame | IdeToolLogFrame;
+  | IdeToolReadyFrame
+  | IdeToolOkFrame
+  | IdeToolUpdateFrame
+  | IdeToolErrorFrame
+  | IdeToolLogFrame
+  | IdeLspEventFrame
+  | IdeLspManageResultFrame;
+
+/** LSP 管理操作白名单 */
+const LSP_MANAGE_OPS: readonly string[] = ['warmup', 'status', 'reload', 'shutdown'];
+
+/** LSP 事件类型白名单 */
+const LSP_EVENT_TYPES: readonly string[] = ['deferred-diagnostics', 'startup'];
+
+/** 判定值是否为合法 LSP 管理操作 */
+export function isLspManageOp(value: unknown): value is IdeLspManageOp {
+  return typeof value === 'string' && LSP_MANAGE_OPS.includes(value);
+}
+
+/** 判定值是否为合法 LSP 事件类型 */
+export function isLspEventType(value: unknown): value is IdeLspEventType {
+  return typeof value === 'string' && LSP_EVENT_TYPES.includes(value);
+}
 
 /** 判定值是否为 IDE 白名单工具名 */
 export function isIdeToolName(value: unknown): value is IdeToolName {
@@ -146,6 +228,14 @@ export function isWorkerToMainFrame(
       );
     case 'log':
       return typeof frame.message === 'string';
+    case 'lsp-event':
+      return (
+        typeof frame.event === 'string' &&
+        LSP_EVENT_TYPES.includes(frame.event) &&
+        'payload' in frame
+      );
+    case 'lsp-manage-result':
+      return typeof frame.id === 'number' && typeof frame.ok === 'boolean';
     default:
       return false;
   }
@@ -183,6 +273,21 @@ export function isMainToWorkerFrame(
       return typeof frame.targetId === 'number';
     case 'ping':
       return typeof frame.id === 'number';
+    case 'lsp-manage':
+      return typeof frame.id === 'number' && isLspManageOp(frame.manageOp);
+    case 'lsp-sync':
+      return (
+        typeof frame.id === 'number' &&
+        typeof frame.cwd === 'string' &&
+        typeof frame.absPath === 'string' &&
+        typeof frame.content === 'string'
+      );
+    case 'lsp-save':
+      return (
+        typeof frame.id === 'number' &&
+        typeof frame.cwd === 'string' &&
+        typeof frame.absPath === 'string'
+      );
     default:
       return false;
   }

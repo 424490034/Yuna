@@ -54,6 +54,8 @@ export interface IdeToolWorkerClientOptions {
   sessionLimit?: number;
   /** 诊断日志回调（log 帧 / 协议异常） */
   onLog?: (level: 'debug' | 'info' | 'warn' | 'error', message: string) => void;
+  /** 内核 LSP 会话设置 overrides（启动时经 env 注入 worker；缺省保持上游默认值） */
+  lspOverrides?: Readonly<Record<string, unknown>>;
 }
 
 /** 单次工具调用入参 */
@@ -87,14 +89,19 @@ export const IDE_TOOL_WORKER_ENV_KEYS = [
   'APPDATA',
   'LOCALAPPDATA',
   'HOME',
+  /** 内核 LSP 会话设置（JSON 扁平形状，worker 启动时解析注入） */
+  'YUNA_LSP_OVERRIDES',
 ] as const;
 
-/** 构造 worker 子进程最小 env（仅 OS 基础变量，存在才透传） */
-export function buildWorkerEnv(): NodeJS.ProcessEnv {
+/** 构造 worker 子进程最小 env（仅 OS 基础变量 + 内核 LSP overrides，存在才透传） */
+export function buildWorkerEnv(lspOverrides?: Readonly<Record<string, unknown>>): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const key of IDE_TOOL_WORKER_ENV_KEYS) {
     const value = process.env[key];
     if (value !== undefined) env[key] = value;
+  }
+  if (lspOverrides) {
+    env.YUNA_LSP_OVERRIDES = JSON.stringify(lspOverrides);
   }
   return env;
 }

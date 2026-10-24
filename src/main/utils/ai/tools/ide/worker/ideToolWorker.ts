@@ -65,6 +65,21 @@ function send(frame: IdeToolWorkerToMainFrame): void {
   process.stdout.write(encodeOmpFrame(frame));
 }
 
+/** yuna lsp overrides 环境变量键（主进程 spawn 时注入，JSON 扁平形状） */
+const LSP_OVERRIDES_ENV_KEY = 'YUNA_LSP_OVERRIDES';
+
+/** 从环境变量读取 yuna lsp overrides（解析失败返回 undefined，保持 omp 默认值） */
+function readLspOverridesFromEnv(): import('./lspCapability').YunaLspOverrides | undefined {
+  const raw = Bun.env[LSP_OVERRIDES_ENV_KEY];
+  if (!raw) return undefined;
+  try {
+    return JSON.parse(raw) as import('./lspCapability').YunaLspOverrides;
+  } catch {
+    process.stderr.write(`[ide-tool-worker][lsp] overrides 环境变量解析失败，忽略\n`);
+    return undefined;
+  }
+}
+
 /** 主循环：stdin 字节流 → 流式解码 → 逐帧分发 */
 async function main(): Promise<void> {
   const decoder = new TextDecoder('utf-8');
@@ -81,7 +96,7 @@ async function main(): Promise<void> {
 }
 
 /** worker 运行时（帧分发与会话管理） */
-const runtime = createWorkerRuntime(send);
+const runtime = createWorkerRuntime(send, readLspOverridesFromEnv);
 
 // info 入口自调度：命中选择器时本进程即该 worker（不启动 IDE worker 主流程）
 // info 不声明 worker 宿主入口（workerHostEntry）：置位该标志会让浏览器切到需要 daemon
@@ -92,6 +107,12 @@ const dispatched = await dispatchWorkerSelector();
 if (!dispatched) {
   // info 启动即发握手帧（版本 + 工具清单），主进程以此为就绪标记
   send({ type: 'ready', ideToolVersion: VERSION, tools: runtime.readyTools() });
+  // info 内核 LSP：按 overrides 接线共享开关（mux 客户端路径；首次 getOrCreateClient 前生效）
+  runtime.getLspCapability().activate();
+  // info 退出清理：关停全部语言服务器进程（正常退出与 Ctrl+C 同路径）
+  process.on('beforeExit', () => {
+    void runtime.getLspCapability().dispose();
+  });
   void main().catch((error: unknown) => {
     process.stderr.write(`[ide-tool-worker][fatal] ${String(error)}\n`);
     process.exit(1);

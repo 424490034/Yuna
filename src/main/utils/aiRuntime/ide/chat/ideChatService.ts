@@ -106,13 +106,19 @@ import { preprocessImageForSend } from './imagePreprocessCore';
 import { persistLargeToolResultIfNeeded } from './toolResultPersistenceCore';
 import { buildSyntaxGuardNotice, guardFileSyntax } from './editSyntaxGuardCore';
 import { truncateToolOutput } from './toolOutputMetaCore';
-import { formatLspDiagnosticsNoticeIfReady } from './lspDiagnosticsNoticeCore';
 import {
-  describeDiagnosticsSuppression,
-  evaluateDiagnosticsTrust,
-  LSP_WARMING_HINT,
-  shouldEmitLspDiagnostics,
-} from '../lsp/lspDiagnosticsReadiness';
+  executeLspAction,
+  lspToolInputSchema,
+  runLspWriteThroughNotice,
+  type LspToolInput,
+} from './lspToolMapping';
+import {
+  clearKernelDeferredDiagnostics,
+  formatKernelDiagnosticsMessage,
+  pushKernelDeferredDiagnostics,
+  takeKernelDeferredDiagnostics,
+} from './kernelDeferredDiagnostics';
+import { resolveYunaLspSettings } from '../settings/lspSettings';
 import { ReadLoopTracker } from './readLoopGuardCore';
 import {
   clampEditResultText,
@@ -211,7 +217,6 @@ import { enqueueDecisionDeltasFromNotes } from '../memory/decisionDeltaService';
 import { drainDecisionQueue } from '../memory/decisionDeltaQueue';
 import { truncateMemoryBody } from '../memory/relevantMemoryCore';
 import { buildRelevantMemoryContext } from '../memory/findRelevantMemories';
-import { lspService } from '../lsp/LspService';
 import { mergeAgentWithPluginRuntime } from '../plugins/pluginRuntimeService';
 import {
   ensureHooksApproved,
@@ -1398,9 +1403,6 @@ function persistSubagentState(
 
 /** IDE 渲染层聊天事件推送通道（webContents.send） */
 export const IDE_CHAT_EVENT_CHANNEL = 'ide-chat:event';
-
-/** LSP 诊断支持的源文件扩展名（仅 TS/JS 族文件走 LSP 诊断） */
-const LSP_DIAGNOSTICS_FILE_EXT_RE = /\.(ts|tsx|js|jsx|mjs|cjs)$/i;
 
 /** 计划执行模式计划全文注入上限（字符） */
 const PLAN_EXECUTE_INJECT_MAX_CHARS = 200_000;
@@ -5365,251 +5367,49 @@ export async function buildIdeToolSet(
         return clipped ? `${clipped.body}\n${clipped.notice}` : combined;
       },
     });
-    // info LSP 诊断工具：agent 写码后自查 TypeScript 编译错误（语法 + 语义）
+    // info 内核 LSP 诊断工具：agent 写码后自查语言服务器诊断（全语言；执行体在 Bun worker 内核）
     set['lsp_diagnostics'] = aiTool({
       ...toolDefs.get('lsp_diagnostics', () => ({
         description:
-          'Get TypeScript/JavaScript diagnostics (syntax + semantic errors) for a workspace file. ' +
+          'Get language-server diagnostics (syntax + semantic errors) for a file via the kernel LSP. ' +
           'Use it after editing code to verify there are no compile errors.',
         inputSchema: z.object({
           relPath: z
             .string()
             .min(1)
             .describe(
-              'Workspace-relative file path to check, e.g. "src/utils/index.ts"',
+              'File path to check (workspace-relative or absolute), e.g. "src/utils/index.ts"',
             ),
         }),
       })),
       execute: async (input: { relPath: string }): Promise<string> => {
-        // info 前置校验：文件不存在或非 TS/JS 源文件时直接报错（LSP 对此类输入恒返回空诊断，会造成假阴性）
-        const absPath = path.resolve(workspaceRoot, input.relPath);
-        if (!nodeFsExistsSync(absPath)) {
+        if (!nodeFsExistsSync(path.resolve(workspaceRoot, input.relPath))) {
           return `error: file not found: ${input.relPath}`;
         }
-        if (!LSP_DIAGNOSTICS_FILE_EXT_RE.test(input.relPath)) {
-          return `error: lsp diagnostics only supports TypeScript/JavaScript files (.ts/.tsx/.js/.jsx/.mjs/.cjs), got: ${input.relPath}`;
-        }
-        try {
-          const report = await lspService.diagnosticsReport(
-            workspaceRoot,
-            input.relPath,
-            { fastFailWhenWarming: true },
-          );
-          // info 预热窗口：不阻塞等待预热完成，快速弱提示引导稍后重试
-          if (report.warming) {
-            return LSP_WARMING_HINT;
-          }
-          // info 就绪门禁：工程上下文未就绪时不下发，避免不可信诊断被当作真实错误
-          const trust = evaluateDiagnosticsTrust(report.context);
-          if (!shouldEmitLspDiagnostics(trust)) {
-            return `lsp diagnostics suppressed: ${describeDiagnosticsSuppression(trust) ?? 'context not ready'}; project context not ready yet, retry after the workspace/tsconfig is loaded.`;
-          }
-          if (report.diagnostics.length === 0) {
-            return 'No diagnostics. The file passes TypeScript syntax and semantic checks.';
-          }
-          return report.diagnostics
-            .map(
-              (d) =>
-                `${input.relPath}:${d.line}:${d.character} - ${d.severity} TS${d.code ?? ''}: ${d.message}`,
-            )
-            .join('\n');
-        } catch (err) {
-          return `lsp diagnostics unavailable: ${err instanceof Error ? err.message : String(err)}`;
-        }
+        return executeLspAction({
+          sessionKey: resolveCapabilitySessionKey(threadId, interaction),
+          cwd: workspaceRoot,
+          input: { action: 'diagnostics', file: input.relPath },
+        });
       },
     });
     set['lsp'] = aiTool({
       ...toolDefs.get('lsp', () => ({
         description:
-          'TypeScript/JavaScript language-service operations. ' +
-          'diagnostics: syntax+semantic errors for a file; definition/references/implementation: resolve positions (1-based line/character); ' +
-          'hover: type info at a position; symbols: workspace-wide symbol search by name query; ' +
-          'documentSymbol: list symbols (name/line/kind) inside a file.',
-        inputSchema: z.object({
-          operation: z
-            .enum([
-              'diagnostics',
-              'definition',
-              'references',
-              'implementation',
-              'hover',
-              'symbols',
-              'documentSymbol',
-            ])
-            .describe('Language-service operation'),
-          relPath: z
-            .string()
-            .optional()
-            .describe(
-              'Workspace-relative file (required for all except symbols)',
-            ),
-          line: z
-            .number()
-            .optional()
-            .describe(
-              '1-based line (definition/references/implementation/hover)',
-            ),
-          character: z
-            .number()
-            .optional()
-            .describe(
-              '1-based column (definition/references/implementation/hover)',
-            ),
-          query: z
-            .string()
-            .optional()
-            .describe('Symbol name query (symbols operation)'),
-        }),
+          'Kernel LSP (language server protocol) operations across all languages. ' +
+          'Actions: diagnostics (errors for a file or "*"-workspace), definition/type_definition/implementation, ' +
+          'references, hover, symbols (file or workspace symbol search), rename/rename_file, code_actions, ' +
+          'status, reload, capabilities, request (raw LSP method). ' +
+          'Positions are 1-based line/character. Read actions: diagnostics/definition/references/hover/symbols/' +
+          'type_definition/implementation/status/capabilities; other actions may modify files.',
+        inputSchema: lspToolInputSchema,
       })),
-      execute: async (input: {
-        operation:
-          | 'diagnostics'
-          | 'definition'
-          | 'references'
-          | 'implementation'
-          | 'hover'
-          | 'symbols'
-          | 'documentSymbol';
-        relPath?: string;
-        line?: number;
-        character?: number;
-        query?: string;
-      }): Promise<string> => {
-        try {
-          // info symbols：工作区级操作，无需文件
-          if (input.operation === 'symbols') {
-            const items = await lspService.symbols(
-              workspaceRoot,
-              input.query ?? '',
-              60,
-            );
-            if (items.length === 0) {
-              return `No symbols found for query "${input.query ?? ''}".`;
-            }
-            return items
-              .map((it) => `${it.path}:${it.line} [${it.kind}] ${it.name}`)
-              .join('\n');
-          }
-          if (!input.relPath) {
-            return `error: relPath is required for operation "${input.operation}"`;
-          }
-          switch (input.operation) {
-            case 'diagnostics': {
-              // info 前置校验：文件不存在或非 TS/JS 源文件时直接报错（LSP 对此类输入恒返回空诊断，会造成假阴性）
-              const diagAbsPath = path.resolve(workspaceRoot, input.relPath);
-              if (!nodeFsExistsSync(diagAbsPath)) {
-                return `error: file not found: ${input.relPath}`;
-              }
-              if (!LSP_DIAGNOSTICS_FILE_EXT_RE.test(input.relPath)) {
-                return `error: lsp diagnostics only supports TypeScript/JavaScript files (.ts/.tsx/.js/.jsx/.mjs/.cjs), got: ${input.relPath}`;
-              }
-              const report = await lspService.diagnosticsReport(
-                workspaceRoot,
-                input.relPath,
-                { fastFailWhenWarming: true },
-              );
-              // info 预热窗口：不阻塞等待预热完成，快速弱提示引导稍后重试
-              if (report.warming) {
-                return LSP_WARMING_HINT;
-              }
-              // info 就绪门禁：工程上下文未就绪时不下发，避免不可信诊断被当作真实错误
-              const trust = evaluateDiagnosticsTrust(report.context);
-              if (!shouldEmitLspDiagnostics(trust)) {
-                return `lsp diagnostics suppressed: ${describeDiagnosticsSuppression(trust) ?? 'context not ready'}; project context not ready yet, retry after the workspace/tsconfig is loaded.`;
-              }
-              if (report.diagnostics.length === 0) {
-                return 'No diagnostics. The file passes TypeScript syntax and semantic checks.';
-              }
-              return report.diagnostics
-                .map(
-                  (d) =>
-                    `${input.relPath}:${d.line}:${d.character} - ${d.severity} TS${d.code ?? ''}: ${d.message}`,
-                )
-                .join('\n');
-            }
-            case 'definition':
-            case 'references':
-            case 'implementation': {
-              const line = Math.max(1, Math.floor(input.line ?? 1));
-              const character = Math.max(1, Math.floor(input.character ?? 1));
-              const locations =
-                input.operation === 'definition'
-                  ? await lspService.definition(
-                      workspaceRoot,
-                      input.relPath,
-                      line,
-                      character,
-                    )
-                  : input.operation === 'references'
-                    ? await lspService.references(
-                        workspaceRoot,
-                        input.relPath,
-                        line,
-                        character,
-                      )
-                    : await lspService.implementation(
-                        workspaceRoot,
-                        input.relPath,
-                        line,
-                        character,
-                      );
-              if (locations.length === 0) {
-                return `No ${input.operation} found at ${input.relPath}:${line}:${character}.`;
-              }
-              // info 引用数量提示（references 结果可能很多）
-              const head = locations.slice(0, 50);
-              return (
-                locations
-                  .map((l) => `${l.path}:${l.line}:${l.character}`)
-                  .slice(0, 50)
-                  .join('\n') +
-                (locations.length > head.length
-                  ? `\n(${locations.length} locations total; showing ${head.length})`
-                  : '')
-              );
-            }
-            case 'hover': {
-              const line = Math.max(1, Math.floor(input.line ?? 1));
-              const character = Math.max(1, Math.floor(input.character ?? 1));
-              const h = await lspService.hover(
-                workspaceRoot,
-                input.relPath,
-                line,
-                character,
-              );
-              if (!h) {
-                return `No hover info at ${input.relPath}:${line}:${character}.`;
-              }
-              return `${h.display}${h.documentation ? `\n${h.documentation}` : ''}`;
-            }
-            case 'documentSymbol': {
-              // info 前置校验：与 diagnostics 一致，仅支持 TS/JS 源文件
-              if (
-                !nodeFsExistsSync(path.resolve(workspaceRoot, input.relPath))
-              ) {
-                return `error: file not found: ${input.relPath}`;
-              }
-              if (!LSP_DIAGNOSTICS_FILE_EXT_RE.test(input.relPath)) {
-                return `error: documentSymbol only supports TypeScript/JavaScript files, got: ${input.relPath}`;
-              }
-              const syms = await lspService.documentSymbol(
-                workspaceRoot,
-                input.relPath,
-                60,
-              );
-              if (syms.length === 0) {
-                return `No symbols found in file ${input.relPath}.`;
-              }
-              return syms
-                .map((it) => `${it.path}:${it.line} [${it.kind}] ${it.name}`)
-                .join('\n');
-            }
-            default:
-              return `error: unknown operation`;
-          }
-        } catch (err) {
-          return `lsp ${input.operation} unavailable: ${err instanceof Error ? err.message : String(err)}`;
-        }
+      execute: async (input: LspToolInput): Promise<string> => {
+        return executeLspAction({
+          sessionKey: resolveCapabilitySessionKey(threadId, interaction),
+          cwd: workspaceRoot,
+          input,
+        });
       },
     });
     // info 命令执行工具（Bash 等价）：副作用守卫 + 审批门常开 + 超时钳制 + 输出封顶
@@ -7700,23 +7500,13 @@ export async function buildIdeToolSet(
               recordAgentLineDelta(Date.now(), delta.add, delta.del);
             }
           }
-          // info 写入后同步 LSP 置存文档（诊断即时可用）
-          let writeLspNotice: string | null = null;
-          try {
-            await lspService.syncDocument(rootAbs, normalized, input.content);
-            // info LSP 语义诊断回注（F4）：sync 后拉取 error/warning 级诊断附于成功文本
-            // info 就绪门禁：工程上下文未就绪时静默，避免不可信诊断误报触发无效自修复
-            if (LSP_DIAGNOSTICS_FILE_EXT_RE.test(normalized)) {
-              const report = await lspService.diagnosticsReport(rootAbs, normalized);
-              writeLspNotice = formatLspDiagnosticsNoticeIfReady(
-                normalized,
-                report.diagnostics,
-                report.context,
-              );
-            }
-          } catch {
-            /* LSP 未就绪时静默 */
-          }
+          // info 写入后经内核 LSP 直写同步（didChange+didSave+诊断采集），诊断以回注提示附于成功文本
+          // info 内核关闭/无匹配服务器/采集失败时静默（写盘结果不受影响）
+          const writeLspNotice = await runLspWriteThroughNotice(
+            rootAbs,
+            abs,
+            input.content,
+          );
           // info 写后语法回归检查（B1）：JSON 精确/脚本编译器诊断/括号启发式分层，
           // 检出问题以提示性警告附于成功文本（不硬失败），主模型下一步自修复
           const writeGuard = await guardFileSyntax(normalized, input.content);
@@ -7941,30 +7731,20 @@ export async function buildIdeToolSet(
               recordAgentLineDelta(Date.now(), delta.add, delta.del);
             }
           }
-          // info 编辑后同步 LSP 置存文档（诊断即时可用；参考根写入按其自身根同步）
+          // info 编辑后经内核 LSP 直写同步（didChange+didSave+诊断采集），诊断以回注提示附于成功文本
+          // info 参考根写入按其自身根同步；内核关闭/无匹配服务器/采集失败时静默
           let editLspNotice: string | null = null;
-          try {
+          {
             const syncRoot = inMainRoot
               ? rootAbs
               : (writableExtraRoots ?? []).find((r) => r && isPathInsideRoot(r, abs));
             if (syncRoot) {
-              const syncRel = inMainRoot
-                ? normalized
-                : path.relative(path.resolve(syncRoot), abs).replace(/\\/g, '/');
-              await lspService.syncDocument(syncRoot, syncRel, nextContent);
-              // info LSP 语义诊断回注（F4）：sync 后拉取 error/warning 级诊断附于成功文本
-              // info 就绪门禁：工程上下文未就绪时静默，避免不可信诊断误报触发无效自修复
-              if (LSP_DIAGNOSTICS_FILE_EXT_RE.test(syncRel)) {
-                const report = await lspService.diagnosticsReport(syncRoot, syncRel);
-                editLspNotice = formatLspDiagnosticsNoticeIfReady(
-                  syncRel,
-                  report.diagnostics,
-                  report.context,
-                );
-              }
+              editLspNotice = await runLspWriteThroughNotice(
+                path.resolve(syncRoot),
+                abs,
+                nextContent,
+              );
             }
-          } catch {
-            /* LSP 未就绪时静默 */
           }
           // info 编辑成功信息附命中策略（容差命中的可观测性）
           const strategySuffix =
@@ -10990,6 +10770,45 @@ function takePendingLoopRedirect(threadId: string): string | undefined {
   return text;
 }
 
+/** 内核 LSP 事件订阅是否已挂接（进程级一次性；deferred-diagnostics → 线程缓冲） */
+let kernelLspEventWired = false;
+
+/** 挂接内核 LSP 事件订阅（worker lsp-event 帧广播 → 按线程路由缓冲；幂等） */
+function ensureKernelLspEventWired(): void {
+  if (kernelLspEventWired) {
+    return;
+  }
+  kernelLspEventWired = true;
+  getIdeToolWorkerClient().onLspEvent((frame) => {
+    if (frame.event !== 'deferred-diagnostics') {
+      return;
+    }
+    // info worker 载荷形状：{ sessionKey（主轮即 threadId）, entry: { path, summary, messages, errored } }
+    const payload = frame.payload as {
+      sessionKey?: string;
+      entry?: { path?: string; summary?: string; messages?: string[]; errored?: boolean };
+    } | null;
+    const entry = payload?.entry;
+    const threadKey = payload?.sessionKey;
+    if (!threadKey || threadKey === 'IDE-capability-shared' || !entry?.path || !Array.isArray(entry.messages)) {
+      return;
+    }
+    pushKernelDeferredDiagnostics(threadKey, [
+      {
+        path: entry.path,
+        summary: entry.summary ?? '',
+        messages: entry.messages,
+        errored: entry.errored ?? false,
+      },
+    ]);
+  });
+}
+
+/** 清理线程内核 LSP 延迟诊断缓冲（会话中止/删除时调用） */
+export function resetThreadKernelDiagnostics(threadId: string): void {
+  clearKernelDeferredDiagnostics(threadId);
+}
+
 /** 清理线程跨轮循环防护状态（中止/删除时调用：断连续序列，防陈旧状态跨会话残留） */
 export function resetThreadLoopGuard(threadId: string): void {
   toolLoopGuardByThread.delete(threadId);
@@ -13435,10 +13254,17 @@ export async function runIdeChatTurn(
   // info 且重放在途的旧预热器不得与新轮次请求产生键竞争）
   cancelPromptCacheWarmer(threadId);
 
-  // info 轮次兜底预热语言服务（幂等单飞；覆盖 worker 空闲回收后回冷态的场景，供本轮的
-  // info lsp 诊断工具与写后回注即刻可用；失败退避静默，不影响轮次）
+  // info 内核 LSP 事件订阅（进程级一次性；deferred-diagnostics → 线程缓冲供本轮/后续轮注入）
+  ensureKernelLspEventWired();
+
+  // info 内核 LSP 预热（lazy=false 时轮次兜底；幂等由内核侧 warmup 单飞保证，失败静默）
   if (workspaceRoot) {
-    void lspService.warm(workspaceRoot);
+    const lspSettings = resolveYunaLspSettings();
+    if (lspSettings.enabled && !lspSettings.lazy) {
+      void getIdeToolWorkerClient()
+        .lspManage('warmup', workspaceRoot)
+        .catch(() => undefined);
+    }
   }
 
   // info goal 记账轮开始（PAR-14/48 turn_start 挂点）：
@@ -14432,6 +14258,14 @@ export async function runIdeChatTurn(
           consumedLoopRedirectTexts.push(loopRedirect);
           contextEntries = appendPendingSteer(contextEntries, loopRedirect);
           aiLogger.warn(`[ide-agent] 跨轮循环重定向注入: threadId=${threadId}`);
+        }
+        // info 内核 LSP 延迟诊断注入：原子取出本线程缓冲的迟到诊断（edit/write 后慢服务器回推），追加为旁注
+        const kernelDiagnostics = takeKernelDeferredDiagnostics(threadId);
+        if (kernelDiagnostics.length > 0) {
+          consumedAsyncResultTexts.push(formatKernelDiagnosticsMessage(kernelDiagnostics));
+          aiLogger.info(
+            `[ide-agent] 内核延迟诊断注入: threadId=${threadId}, files=${kernelDiagnostics.length}`,
+          );
         }
         // info 中途待办校准提醒：消费新完成 step 的工具结果累积突变，达阈值且存在未完成待办时注入一次
         if (Array.isArray(stepList)) {

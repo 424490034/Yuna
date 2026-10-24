@@ -12,9 +12,6 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   ATTACHMENT_RELPATH_PREFIX: '.yuna/attachments/',
   getAttachmentDir: jest.fn(() => '/tmp/ws-identity-test-attachments'),
 }));
-jest.mock('../../../../aiRuntime/ide/lsp/LspService', () => ({
-  lspService: { syncDocument: jest.fn(() => Promise.resolve()) },
-}));
 jest.mock('../../../../aiRuntime/ide/chat/gitContextBlock', () => ({
   clearGitContextCacheForRoot: jest.fn(),
 }));

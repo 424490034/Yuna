@@ -6,6 +6,19 @@ import { persistGlobalSetting, readGlobalSettingsLayer } from './settingsStoreBa
 // info 会话设置注册表：threadId → 分层视图
 const sessionSettings = new Map<string, LayeredSettings>();
 
+// info lsp 段设置变更监听（回调由装配侧注入，避免本模块反向依赖 worker 客户端）
+let lspSettingsChangeListener: ((id: string) => void) | null = null;
+
+/** 注册 lsp 段设置变更监听（幂等覆盖；装配侧启动时调用一次） */
+export function setLspSettingsChangeListener(listener: (id: string) => void): void {
+  lspSettingsChangeListener = listener;
+}
+
+/** 判定是否为 lsp 段设置 id */
+function isLspSettingId(id: string): boolean {
+  return id === 'lsp.servers' || id.startsWith('lsp.');
+}
+
 // info 构造带磁盘真源的分层视图（全局层水合 + 全局写入落盘）
 function createSessionSettings(): LayeredSettings {
   return createLayeredSettings({
@@ -14,6 +27,14 @@ function createSessionSettings(): LayeredSettings {
       const handle = lookupSetting(id);
       if (handle) {
         persistGlobalSetting(handle, value);
+        // info 内核 LSP 配置变更：通知装配侧重载 worker 内核配置（尽力而为）
+        if (isLspSettingId(id)) {
+          try {
+            lspSettingsChangeListener?.(id);
+          } catch {
+            /* info 监听器异常不阻断设置写入 */
+          }
+        }
       }
     },
   });

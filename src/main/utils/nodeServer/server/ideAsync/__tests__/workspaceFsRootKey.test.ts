@@ -16,13 +16,10 @@ import path from 'node:path';
 // info 必须先于 workspaceRpc 依赖链执行（undici 7 需要 MessagePort 全局）
 import './helpers/messagePortPolyfill';
 
-// info 隔离重依赖链：ideChatService→LspService→p-queue(ESM) 无法被 jest 解析，且本测试仅消费附件常量与 LSP 同步接口
+// info 隔离重依赖链：ideChatService→p-queue(ESM) 无法被 jest 解析，且本测试仅消费附件常量与工作区接口
 jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   ATTACHMENT_RELPATH_PREFIX: '.yuna/attachments/',
   getAttachmentDir: jest.fn(() => '/tmp/ws-rootkey-test-attachments'),
-}));
-jest.mock('../../../../aiRuntime/ide/lsp/LspService', () => ({
-  lspService: { syncDocument: jest.fn(() => Promise.resolve()), warm: jest.fn(() => Promise.resolve()) },
 }));
 // info 以下均为 workspaceRpc 直接导入的边缘能力，本测试不触达其内部行为，仅隔离其传递依赖链
 jest.mock('../../../../aiRuntime/ide/chat/gitContextBlock', () => ({
@@ -52,7 +49,6 @@ jest.mock('../../../utils/getAppToolPath', () => ({
 import workspaceRpc from '../workspaceRpc';
 import { workspaceStore } from '../workspaceSnapshot';
 import { settingsStore } from '../settingsRpc';
-import { lspService } from '../../../../aiRuntime/ide/lsp/LspService';
 import { StoreStorageKey } from '../../../../../consts';
 
 type Props = Parameters<typeof workspaceRpc>[0];
@@ -306,8 +302,6 @@ describe('fs 新通道（createEntry/trashEntry/copyEntry/moveEntry）', () => {
   });
 
   it('watchSync 接受 folder 摘要并返回 ok', async () => {
-    const warmMock = lspService.warm as unknown as jest.Mock;
-    warmMock.mockClear();
     const r = await workspaceRpc(
       makeProps('fs:watchSync', [
         [
@@ -317,9 +311,6 @@ describe('fs 新通道（createEntry/trashEntry/copyEntry/moveEntry）', () => {
       ]),
     );
     expect(r.ok).toBe(true);
-    // info 打开工作区即预热语言服务：仅取首个存在的根（LSP 单根 last-win，参考项目不触发预热）
-    expect(warmMock).toHaveBeenCalledTimes(1);
-    expect(warmMock).toHaveBeenCalledWith(mainRoot);
   });
 });
 
@@ -381,14 +372,11 @@ describe('fs ext 通道（工作区外文件原地读写）', () => {
   });
 
   it('ext 写入不触发工作区 LSP 文档同步（无归属根）', async () => {
-    const lsp = jest.requireMock('../../../../aiRuntime/ide/lsp/LspService').lspService as {
-      syncDocument: jest.Mock;
-    };
-    lsp.syncDocument.mockClear();
+    // info ext 根无归属工作区：写盘路径不进入 LSP 同步分支，写入成功即语义保持
     const outside = path.join(outsideDir(), 'outside-lsp.txt');
     const r = await workspaceRpc(makeProps('fs:writeFile', [outside, 'x', '', { rootKey: 'ext' }]));
     expect(r.ok).toBe(true);
-    expect(lsp.syncDocument).not.toHaveBeenCalled();
+    await expect(fs.readFile(outside, 'utf-8')).resolves.toBe('x');
   });
 
   it('未知 rootKey 传绝对路径仍拒绝（ext 之外沙箱语义不放松）', async () => {
@@ -398,3 +386,4 @@ describe('fs ext 通道（工作区外文件原地读写）', () => {
     expect(r).toMatchObject({ ok: false, error: 'path-outside-workspace' });
   });
 });
+
