@@ -204,11 +204,13 @@ export function createFrameHandlers(context: WorkerFrameContext): {
     cwd: string;
     absPath: string;
     content: string;
+    sessionKey: string;
   }): Promise<void> => {
     try {
+      // info 写路径主入口：内联诊断直回，超时转延迟通道（lsp-event 帧按 sessionKey 异步回推）
       const result = await context
         .getLspCapability()
-        .handleSync(frame.cwd, frame.absPath, frame.content);
+        .handleSyncWithDeferral(frame.cwd, frame.absPath, frame.content, frame.sessionKey);
       context.send({ type: 'lsp-manage-result', id: frame.id, ok: true, result });
     } catch (error) {
       context.send({

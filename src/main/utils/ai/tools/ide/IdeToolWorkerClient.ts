@@ -8,6 +8,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { resolveDshBunRuntime } from '../../../aiRuntime/runtimes/dsh/bunRuntime';
 import { mapYunaLspOverridesToOmp } from './lspSettingsRuntime';
 import { resolveYunaLspSettings } from '../../../aiRuntime/ide/settings/lspSettings';
+import { writeKernelLspConfigFile } from '../../../aiRuntime/ide/chat/kernelLspConfigBridge';
 import {
   buildWorkerEnv,
   IdeToolRpcError,
@@ -177,10 +178,10 @@ export class IdeToolWorkerClient {
   }
 
   /** 落盘后 LSP 直写同步 + 诊断采集（诊断结果由 lspCapability.handleSync 产出；失败由调用方捕获降级） */
-  async lspSync(cwd: string, absPath: string, content: string): Promise<unknown> {
+  async lspSync(cwd: string, absPath: string, content: string, sessionKey: string): Promise<unknown> {
     await this.ensureReady();
     return this.sendRequest(
-      (id) => ({ op: 'lsp-sync', id, cwd, absPath, content }),
+      (id) => ({ op: 'lsp-sync', id, cwd, absPath, content, sessionKey }),
       this.options.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
     );
   }
@@ -412,6 +413,8 @@ export function getIdeToolWorkerClient(): IdeToolWorkerClient {
     // info 设置读取失败时保持上游默认值（内核轨开关缺省开启）
     let lspOverrides: Record<string, unknown> | undefined;
     try {
+      // info servers 先落内核原生用户配置文件（内核 getConfigDirPaths 原生读取，同名覆盖内置默认）
+      syncYunaLspServersToKernelFile();
       lspOverrides = mapYunaLspOverridesToOmp(resolveYunaLspSettingsForWorker());
     } catch {
       lspOverrides = undefined;
@@ -419,6 +422,14 @@ export function getIdeToolWorkerClient(): IdeToolWorkerClient {
     singleton = new IdeToolWorkerClient({ lspOverrides });
   }
   return singleton;
+}
+
+/** 把 yuna settings lsp.servers 原子写入内核用户级 lsp.json（失败降级为仅扁平设置生效） */
+function syncYunaLspServersToKernelFile(): void {
+  const settings = resolveYunaLspSettings();
+  if (Object.keys(settings.servers).length > 0) {
+    writeKernelLspConfigFile(settings.servers);
+  }
 }
 
 /** 读取 yuna lsp 设置为扁平 overrides 形状（enabled/lazy/... 8 项，出现项才收集） */

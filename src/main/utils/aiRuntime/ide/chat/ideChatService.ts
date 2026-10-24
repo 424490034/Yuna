@@ -108,6 +108,7 @@ import { buildSyntaxGuardNotice, guardFileSyntax } from './editSyntaxGuardCore';
 import { truncateToolOutput } from './toolOutputMetaCore';
 import {
   executeLspAction,
+  isReadonlyLspAction,
   lspToolInputSchema,
   runLspWriteThroughNotice,
   type LspToolInput,
@@ -5367,33 +5368,35 @@ export async function buildIdeToolSet(
         return clipped ? `${clipped.body}\n${clipped.notice}` : combined;
       },
     });
-    // info 内核 LSP 诊断工具：agent 写码后自查语言服务器诊断（全语言；执行体在 Bun worker 内核）
-    set['lsp_diagnostics'] = aiTool({
-      ...toolDefs.get('lsp_diagnostics', () => ({
-        description:
-          'Get language-server diagnostics (syntax + semantic errors) for a file via the kernel LSP. ' +
-          'Use it after editing code to verify there are no compile errors.',
-        inputSchema: z.object({
-          relPath: z
-            .string()
-            .min(1)
-            .describe(
-              'File path to check (workspace-relative or absolute), e.g. "src/utils/index.ts"',
-            ),
-        }),
-      })),
-      execute: async (input: { relPath: string }): Promise<string> => {
-        if (!nodeFsExistsSync(path.resolve(workspaceRoot, input.relPath))) {
-          return `error: file not found: ${input.relPath}`;
-        }
-        return executeLspAction({
-          sessionKey: resolveCapabilitySessionKey(threadId, interaction),
-          cwd: workspaceRoot,
-          input: { action: 'diagnostics', file: input.relPath },
-        });
-      },
-    });
-    set['lsp'] = aiTool({
+    // info 内核 LSP 工具注册（enabled=false 时不注册：agent 侧工具面整体下线，内核轨关闭）
+    if (resolveYunaLspSettings().enabled) {
+      // info 内核 LSP 诊断工具：agent 写码后自查语言服务器诊断（全语言；执行体在 Bun worker 内核）
+      set['lsp_diagnostics'] = aiTool({
+        ...toolDefs.get('lsp_diagnostics', () => ({
+          description:
+            'Get language-server diagnostics (syntax + semantic errors) for a file via the kernel LSP. ' +
+            'Use it after editing code to verify there are no compile errors.',
+          inputSchema: z.object({
+            relPath: z
+              .string()
+              .min(1)
+              .describe(
+                'File path to check (workspace-relative or absolute), e.g. "src/utils/index.ts"',
+              ),
+          }),
+        })),
+        execute: async (input: { relPath: string }): Promise<string> => {
+          if (!nodeFsExistsSync(path.resolve(workspaceRoot, input.relPath))) {
+            return `error: file not found: ${input.relPath}`;
+          }
+          return executeLspAction({
+            sessionKey: resolveCapabilitySessionKey(threadId, interaction),
+            cwd: workspaceRoot,
+            input: { action: 'diagnostics', file: input.relPath },
+          });
+        },
+      });
+      set['lsp'] = aiTool({
       ...toolDefs.get('lsp', () => ({
         description:
           'Kernel LSP (language server protocol) operations across all languages. ' +
@@ -5405,13 +5408,44 @@ export async function buildIdeToolSet(
         inputSchema: lspToolInputSchema,
       })),
       execute: async (input: LspToolInput): Promise<string> => {
+        // info 审批分级：只读 action 直接放行；写 action（rename/code_actions 等）按写类审批闸判定
+        if (!isReadonlyLspAction(input.action) && interaction) {
+          const gate = resolveToolGateDecision(interaction, 'lsp', {
+            path: input.file ?? '',
+            action: input.action,
+          });
+          const approved =
+            gate.action !== 'ask'
+              ? gate.action === 'pass'
+              : consumeGateResumeApproval(interaction) ??
+                (await waitToolApproval({
+                  threadId: interaction.threadId,
+                  signal: interaction.signal,
+                  emit: (req) =>
+                    pushIdeChatEvent(interaction.yunaWinId, {
+                      type: 'tool_approval_request',
+                      threadId: interaction.threadId,
+                      ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                      ...req,
+                    }),
+                  toolName: 'lsp',
+                  path: input.file ?? input.action,
+                  ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                  decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+                }));
+          if (!approved) {
+            interaction.notifyUserRejection?.();
+            return `error: ${gate.reason ?? '用户未批准此次 LSP 写操作。'}`;
+          }
+        }
         return executeLspAction({
           sessionKey: resolveCapabilitySessionKey(threadId, interaction),
           cwd: workspaceRoot,
           input,
         });
       },
-    });
+      });
+    }
     // info 命令执行工具（Bash 等价）：副作用守卫 + 审批门常开 + 超时钳制 + 输出封顶
     set['run_command'] = aiTool({
       ...toolDefs.get('run_command', () => ({
@@ -7506,6 +7540,7 @@ export async function buildIdeToolSet(
             rootAbs,
             abs,
             input.content,
+            resolveCapabilitySessionKey(threadId, interaction),
           );
           // info 写后语法回归检查（B1）：JSON 精确/脚本编译器诊断/括号启发式分层，
           // 检出问题以提示性警告附于成功文本（不硬失败），主模型下一步自修复
@@ -7743,6 +7778,7 @@ export async function buildIdeToolSet(
                 path.resolve(syncRoot),
                 abs,
                 nextContent,
+                resolveCapabilitySessionKey(threadId, interaction),
               );
             }
           }
@@ -10780,6 +10816,12 @@ function ensureKernelLspEventWired(): void {
   }
   kernelLspEventWired = true;
   getIdeToolWorkerClient().onLspEvent((frame) => {
+    if (frame.event === 'startup') {
+      // info 内核启动上报：存活服务器面写入诊断日志（观测内核就绪状态）
+      const started = (frame.payload as { started?: unknown[] } | null)?.started ?? [];
+      aiLogger.info(`[ide-agent] 内核 LSP 启动上报: 存活服务器 ${started.length} 个`);
+      return;
+    }
     if (frame.event !== 'deferred-diagnostics') {
       return;
     }

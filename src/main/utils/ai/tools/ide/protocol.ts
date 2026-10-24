@@ -105,7 +105,7 @@ export type IdeLspManageResultFrame = {
   error?: string;
 };
 
-/** 主进程 → worker：落盘后 LSP 直写同步（全文直写 + 格式化（可选）+ 诊断采集） */
+/** 主进程 → worker：落盘后 LSP 直写同步（全文直写 + 诊断采集） */
 export type IdeLspSyncFrame = {
   op: 'lsp-sync';
   id: number;
@@ -115,6 +115,8 @@ export type IdeLspSyncFrame = {
   absPath: string;
   /** 落盘后的全文内容 */
   content: string;
+  /** 会话键（延迟诊断回推时按线程路由） */
+  sessionKey: string;
 };
 
 /** 主进程 → worker：格式化重写后的保存通知（didSave） */
@@ -280,7 +282,8 @@ export function isMainToWorkerFrame(
         typeof frame.id === 'number' &&
         typeof frame.cwd === 'string' &&
         typeof frame.absPath === 'string' &&
-        typeof frame.content === 'string'
+        typeof frame.content === 'string' &&
+        typeof frame.sessionKey === 'string'
       );
     case 'lsp-save':
       return (

@@ -135,9 +135,10 @@ export async function runLspWriteThroughNotice(
   cwd: string,
   absPath: string,
   content: string,
+  sessionKey: string,
 ): Promise<string | null> {
   try {
-    const result = (await getIdeToolWorkerClient().lspSync(cwd, absPath, content)) as
+    const result = (await getIdeToolWorkerClient().lspSync(cwd, absPath, content, sessionKey)) as
       | LspSyncDiagnostics
       | null;
     if (!result || result.errored || result.messages.length === 0) {

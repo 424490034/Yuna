@@ -43,6 +43,13 @@ export interface LspCapability {
   handleManage: (manageOp: string, cwd?: string) => Promise<unknown>;
   /** 落盘后 LSP 直写同步 + 诊断采集（主进程 write_file/edit_file 回注链）；失败返回 null 不阻塞落盘 */
   handleSync: (cwd: string, absPath: string, content: string) => Promise<YunaLspFileDiagnostics | null>;
+  /** 落盘直写 + 内联未取到诊断时转延迟通道回推（写路径主入口；sessionKey 供线程路由） */
+  handleSyncWithDeferral: (
+    cwd: string,
+    absPath: string,
+    content: string,
+    sessionKey: string,
+  ) => Promise<YunaLspFileDiagnostics | null>;
   /** 格式化重写后的保存通知（didSave）；尽力而为 */
   handleSave: (cwd: string, absPath: string) => Promise<void>;
   /** 延迟诊断回推（writethrough onDeferredDiagnostics 回调转发点） */
@@ -56,7 +63,7 @@ let sharedLspApplied = false;
 
 /** 创建 LSP 能力域（每次进程启动一次，宿主持有） */
 export function createLspCapability(deps: LspCapabilityDeps): LspCapability {
-  /** 激活：按 overrides 接线 omp 共享开关（幂等；仅首次或值变化时应用） */
+  /** 激活：按 overrides 接线 omp 共享开关（幂等；仅首次或值变化时应用），完成后上报 startup 事件 */
   const activate = (): void => {
     const shared = deps.getOverrides()?.shared;
     if (!sharedLspApplied || shared !== undefined) {
@@ -64,6 +71,16 @@ export function createLspCapability(deps: LspCapabilityDeps): LspCapability {
         .then((lsp) => {
           lsp.setSharedLspEnabled(shared ?? true);
           sharedLspApplied = true;
+          // info startup 事件：上报当前存活面（主进程日志观测内核就绪状态；不启动进程）
+          try {
+            deps.send({
+              type: 'lsp-event',
+              event: 'startup',
+              payload: { started: lsp.getLspStatus() },
+            });
+          } catch {
+            /* info 状态采集失败不阻断激活 */
+          }
         })
         .catch(() => {
           /* info omp lsp 加载失败时保持默认私有 spawn，不阻断 worker */
@@ -155,6 +172,50 @@ export function createLspCapability(deps: LspCapabilityDeps): LspCapability {
     }
   };
 
+  /** 落盘后 LSP 直写同步 + 延迟诊断回推（诊断超时时转 lsp-event 帧异步回推，不阻塞返回） */
+  const handleSyncWithDeferral = async (
+    cwd: string,
+    absPath: string,
+    content: string,
+    sessionKey: string,
+  ): Promise<YunaLspFileDiagnostics | null> => {
+    const inline = await handleSync(cwd, absPath, content);
+    if (inline) {
+      return inline;
+    }
+    // info 内联窗口未取到诊断：后台再等一轮（12s 预算），到达后经 lsp-event 帧回推主进程
+    void (async () => {
+      try {
+        const [serversMod, diagnosticsMod] = await Promise.all([
+          import('@oh-my-pi/pi-coding-agent/lsp/config'),
+          import('@oh-my-pi/pi-coding-agent/lsp/diagnostics'),
+        ]);
+        const config = serversMod.getConfig(cwd);
+        const servers = serversMod.getServersForFile(config, absPath);
+        if (servers.length === 0) {
+          return;
+        }
+        const result = await diagnosticsMod.getDiagnosticsForFile(absPath, cwd, servers, {
+          timeoutMs: 12_000,
+        });
+        if (result && result.messages.length > 0) {
+          emitDeferredDiagnostics({
+            sessionKey,
+            entry: {
+              path: absPath,
+              summary: result.summary,
+              messages: result.messages,
+              errored: result.errored,
+            },
+          });
+        }
+      } catch {
+        /* info 延迟采集失败静默 */
+      }
+    })();
+    return null;
+  };
+
   /** 格式化重写后的保存通知（didSave 扇出到同文件服务器）；尽力而为 */
   const handleSave = async (cwd: string, absPath: string): Promise<void> => {
     try {
@@ -181,5 +242,5 @@ export function createLspCapability(deps: LspCapabilityDeps): LspCapability {
     }
   };
 
-  return { activate, getOmpOverrides, handleManage, handleSync, handleSave, emitDeferredDiagnostics, dispose };
+  return { activate, getOmpOverrides, handleManage, handleSync, handleSyncWithDeferral, handleSave, emitDeferredDiagnostics, dispose };
 }
