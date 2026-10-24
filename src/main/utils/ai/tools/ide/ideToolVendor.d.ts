@@ -50,6 +50,9 @@ declare module '@oh-my-pi/pi-coding-agent' {
   /** IDE Settings；isolated() 返回与宿主配置隔离的设置实例（overrides 以点分键覆盖，如 'lsp.enabled'） */
   export const Settings: { isolated(overrides?: Readonly<Record<string, unknown>>): unknown };
 
+  /** 同步确保 omp theme 全局就绪（LspTool 等工具渲染面依赖；无头宿主须显式调用） */
+  export function ensureThemeSync(): void;
+
   /** IDE 版本号（pi-utils re-export） */
   export const VERSION: string;
 }

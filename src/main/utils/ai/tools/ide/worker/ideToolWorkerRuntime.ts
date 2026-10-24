@@ -163,6 +163,10 @@ export function createWorkerRuntime(
   ): Promise<IdeToolVendorTool> => {
     const cached = entry.tools.get(toolName);
     if (cached) return cached;
+    // info 内核 LSP 工具渲染面依赖 omp theme 全局（无头 worker 未初始化会抛运行时异常）
+    if (toolName === 'lsp') {
+      await lspCapability.ensureOmpThemePublic();
+    }
     // info 隐藏工具（think 等）不在 BUILTIN_TOOLS 中，回退 HIDDEN_TOOLS
     const factory = BUILTIN_TOOLS[toolName] ?? HIDDEN_TOOLS[toolName];
     if (typeof factory !== 'function') {

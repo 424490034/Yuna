@@ -4204,6 +4204,13 @@ function resolveToolGateDecision(
       reason: `用户未批准此次${toolName === 'computer' ? '桌面' : '浏览器'}操作。`,
     };
   }
+  if (toolName === 'lsp') {
+    // info 内核 LSP 写 action（rename/code_actions/request 等）：always 档放行；其余档默认 ask
+    // info 只读 action（diagnostics/definition 等）在调用方 isReadonlyLspAction 已分流，不进本门
+    return safety.shellPermissionMode === 'always'
+      ? { action: 'pass' }
+      : { action: 'ask', reason: '用户未批准此次 LSP 写操作。' };
+  }
   return { action: 'pass' };
 }
 

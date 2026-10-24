@@ -54,6 +54,8 @@ export interface LspCapability {
   handleSave: (cwd: string, absPath: string) => Promise<void>;
   /** 延迟诊断回推（writethrough onDeferredDiagnostics 回调转发点） */
   emitDeferredDiagnostics: (payload: unknown) => void;
+  /** 确保 omp theme 全局就绪（lsp 工具工厂调用前兜底；幂等） */
+  ensureOmpThemePublic: () => Promise<void>;
   /** worker 退出清理（shutdownAll） */
   dispose: () => Promise<void>;
 }
@@ -61,11 +63,31 @@ export interface LspCapability {
 /** 模块级单例标记：setSharedLspEnabled 只需在首次 getOrCreateClient 前调用一次 */
 let sharedLspApplied = false;
 
+/** omp pi-tui theme 已初始化标记（LspTool 渲染面依赖 theme 全局；无头 worker 需显式初始化） */
+let ompThemeApplied = false;
+
+/**
+ * 确保 omp theme 全局就绪（幂等；LspTool 的格式化路径读取 theme.status 等字段，未初始化会抛运行时异常）。
+ * 经 omp 主入口取 ensureThemeSync：与 BUILTIN_TOOLS 同一模块图（bundle 内同实例），
+ * 避免运行时 import 解析到 node_modules 独立副本导致初始化作用错位。
+ */
+async function ensureOmpTheme(): Promise<void> {
+  if (ompThemeApplied) return;
+  try {
+    const omp = await import('@oh-my-pi/pi-coding-agent');
+    omp.ensureThemeSync?.();
+    ompThemeApplied = true;
+  } catch {
+    // info theme 初始化失败不阻断 LSP 功能本体（仅影响 omp 工具的着色渲染面）
+  }
+}
+
 /** 创建 LSP 能力域（每次进程启动一次，宿主持有） */
 export function createLspCapability(deps: LspCapabilityDeps): LspCapability {
-  /** 激活：按 overrides 接线 omp 共享开关（幂等；仅首次或值变化时应用），完成后上报 startup 事件 */
-  const activate = (): void => {
-    const shared = deps.getOverrides()?.shared;
+/** 激活：按 overrides 接线 omp 共享开关 + theme 全局初始化（幂等），完成后上报 startup 事件 */
+const activate = (): void => {
+  void ensureOmpTheme();
+  const shared = deps.getOverrides()?.shared;
     if (!sharedLspApplied || shared !== undefined) {
       void import('@oh-my-pi/pi-coding-agent/lsp')
         .then((lsp) => {
@@ -242,5 +264,5 @@ export function createLspCapability(deps: LspCapabilityDeps): LspCapability {
     }
   };
 
-  return { activate, getOmpOverrides, handleManage, handleSync, handleSyncWithDeferral, handleSave, emitDeferredDiagnostics, dispose };
+  return { activate, getOmpOverrides, handleManage, handleSync, handleSyncWithDeferral, handleSave, emitDeferredDiagnostics, ensureOmpThemePublic: ensureOmpTheme, dispose };
 }

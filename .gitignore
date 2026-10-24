@@ -120,3 +120,4 @@ build/ide-tool-poc/ws/
 build/omp-poc/
 generated/
 omp-*.txt
+output-debug*.txt
