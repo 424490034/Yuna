@@ -57,7 +57,6 @@ import {
 import {
   buildCompactionSummaryMessage,
   hasCompactableRealMessages,
-  isCompactCommandText,
   isRetainedFromValid,
   rewriteCompactedHistory,
   stripKeptTailUsageAnchors,
