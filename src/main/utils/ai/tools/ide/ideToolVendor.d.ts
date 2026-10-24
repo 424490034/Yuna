@@ -168,6 +168,15 @@ declare module '@oh-my-pi/pi-coding-agent/lsp/diagnostics' {
       }
     | undefined
   >;
+
+  /** LSP/CLI 格式化（isLinter 服务器优先；无 formatter 时 unsupported） */
+  export function formatContent(
+    absolutePath: string,
+    content: string,
+    cwd: string,
+    servers: Array<[string, unknown]>,
+    signal?: AbortSignal,
+  ): Promise<{ content: string; failed: boolean; unsupported: boolean; formatter?: string }>;
 }
 
 // info 外置浏览器宿主能力声明（独立 Chromium 实例；上游为宿主动作桥，非语言内核）

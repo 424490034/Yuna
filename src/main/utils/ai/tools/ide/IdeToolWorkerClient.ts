@@ -177,11 +177,17 @@ export class IdeToolWorkerClient {
     );
   }
 
-  /** 落盘后 LSP 直写同步 + 诊断采集（诊断结果由 lspCapability.handleSync 产出；失败由调用方捕获降级） */
-  async lspSync(cwd: string, absPath: string, content: string, sessionKey: string): Promise<unknown> {
+  /** 落盘后 LSP 直写同步（格式化/诊断由 kind 档位决定；失败由调用方捕获降级） */
+  async lspSync(
+    cwd: string,
+    absPath: string,
+    content: string,
+    sessionKey: string,
+    kind: 'write' | 'edit',
+  ): Promise<unknown> {
     await this.ensureReady();
     return this.sendRequest(
-      (id) => ({ op: 'lsp-sync', id, cwd, absPath, content, sessionKey }),
+      (id) => ({ op: 'lsp-sync', id, cwd, absPath, content, sessionKey, kind }),
       this.options.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
     );
   }

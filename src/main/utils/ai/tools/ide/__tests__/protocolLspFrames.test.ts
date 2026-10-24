@@ -11,14 +11,19 @@ import {
 
 // info lsp-manage 帧守卫校验
 describe('lsp-sync / lsp-save 帧', () => {
-  it('lsp-sync 帧合法（absPath/content/sessionKey）', () => {
-    const frame = { op: 'lsp-sync', id: 10, absPath: 'D:/w/a.ts', content: 'export {};\n', cwd: 'D:/w', sessionKey: 't1' };
+  it('lsp-sync 帧合法（write/edit kind）', () => {
+    const frame = { op: 'lsp-sync', id: 10, absPath: 'D:/w/a.ts', content: 'export {};\n', cwd: 'D:/w', sessionKey: 't1', kind: 'write' };
     expect(isMainToWorkerFrame(frame)).toBe(true);
+    expect(isMainToWorkerFrame({ ...frame, kind: 'edit', id: 12 })).toBe(true);
   });
 
-  it('lsp-sync 缺 sessionKey 拒绝', () => {
-    const frame = { op: 'lsp-sync', id: 11, absPath: 'D:/w/a.ts', content: 'x', cwd: 'D:/w' };
-    expect(isMainToWorkerFrame(frame)).toBe(false);
+  it('lsp-sync 缺 sessionKey 或 kind 拒绝', () => {
+    expect(
+      isMainToWorkerFrame({ op: 'lsp-sync', id: 11, absPath: 'D:/w/a.ts', content: 'x', cwd: 'D:/w' }),
+    ).toBe(false);
+    expect(
+      isMainToWorkerFrame({ op: 'lsp-sync', id: 13, absPath: 'D:/w/a.ts', content: 'x', cwd: 'D:/w', sessionKey: 't1' }),
+    ).toBe(false);
   });
 
   it('lsp-save 帧合法', () => {

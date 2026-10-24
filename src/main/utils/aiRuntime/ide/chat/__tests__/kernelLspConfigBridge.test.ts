@@ -1,24 +1,16 @@
-// info 内核 LSP 服务器配置桥测试：文件路径、载荷归一、原子写入
+// info 内核 LSP 服务器配置桥测试：~/.omp/agent 路径、载荷归一（fileTypes/rootMarkers 缺省补全）、原子写入
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import {
-  kernelLspConfigFilePath,
   toKernelConfigPayload,
   writeKernelLspConfigFile,
 } from '../kernelLspConfigBridge';
 
-describe('kernelLspConfigFilePath', () => {
-  it('落在指定 userData 下的 lsp/config/lsp.json', async () => {
-    const p = await kernelLspConfigFilePath('D:/tmp/userdata-x');
-    expect(p.replace(/\\/g, '/')).toBe('D:/tmp/userdata-x/lsp/config/lsp.json');
-  });
-});
-
 describe('toKernelConfigPayload', () => {
-  it('仅保留可直传字段', () => {
+  it('完整字段直传', () => {
     const payload = toKernelConfigPayload({
       gopls: {
         command: 'gopls',
@@ -45,6 +37,17 @@ describe('toKernelConfigPayload', () => {
     });
   });
 
+  it('fileTypes/rootMarkers 缺省补内核通配值（空数组会被内核判 invalid 剔除）', () => {
+    const payload = toKernelConfigPayload({
+      custom: { command: 'my-lsp' },
+    });
+    expect(payload.servers.custom).toEqual({
+      command: 'my-lsp',
+      fileTypes: ['.'],
+      rootMarkers: ['.'],
+    });
+  });
+
   it('空 servers 输出空映射', () => {
     expect(toKernelConfigPayload({})).toEqual({ servers: {} });
   });
@@ -58,12 +61,13 @@ describe('writeKernelLspConfigFile', () => {
         { pyright: { command: 'pyright-langserver', fileTypes: ['py'] } },
         dir,
       );
-      const filePath = await kernelLspConfigFilePath(dir);
+      const filePath = path.join(dir, 'lsp.json');
       const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as {
-        servers: Record<string, { command: string }>;
+        servers: Record<string, { command: string; fileTypes: string[] }>;
       };
       expect(parsed.servers.pyright.command).toBe('pyright-langserver');
-      expect(fs.readdirSync(path.dirname(filePath)).some((n) => n.endsWith('.tmp'))).toBe(false);
+      expect(parsed.servers.pyright.fileTypes).toEqual(['py']);
+      expect(fs.readdirSync(dir).some((n) => n.endsWith('.tmp'))).toBe(false);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

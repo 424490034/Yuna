@@ -198,19 +198,20 @@ export function createFrameHandlers(context: WorkerFrameContext): {
     }
   };
 
-  /** 处理落盘后 LSP 直写同步：分派能力域并回 lsp-manage-result 帧（诊断结果或 null） */
+  /** 处理落盘后 LSP 直写同步：分派能力域并回 lsp-manage-result 帧（格式化重写/诊断或 null） */
   const handleLspSync = async (frame: {
     id: number;
     cwd: string;
     absPath: string;
     content: string;
     sessionKey: string;
+    kind: 'write' | 'edit';
   }): Promise<void> => {
     try {
       // info 写路径主入口：内联诊断直回，超时转延迟通道（lsp-event 帧按 sessionKey 异步回推）
       const result = await context
         .getLspCapability()
-        .handleSyncWithDeferral(frame.cwd, frame.absPath, frame.content, frame.sessionKey);
+        .handleSyncWithDeferral(frame.cwd, frame.absPath, frame.content, frame.sessionKey, frame.kind);
       context.send({ type: 'lsp-manage-result', id: frame.id, ok: true, result });
     } catch (error) {
       context.send({

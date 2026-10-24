@@ -1,37 +1,25 @@
 // info 内核 LSP 服务器配置桥：把 yuna settings lsp.servers 写为内核原生用户级配置文件
-// info（同名覆盖内置 defaults；内核 configCache 重载时自动重读，无需独立注入协议）
-// info 文件路径：<userData>/lsp/config/lsp.json（内核 getConfigDirPaths(user) 原生读取路径）
-// info 仅主进程使用（electron app 依赖）；worker bundle 不含本模块
+// info 内核用户层读取栈（omp getConfigDirs user 分支）：~/.omp/agent、~/.claude、~/.codex、~/.gemini + home 根
+// info 本桥写 ~/.omp/agent/lsp.json（优先级最高的内核原生目录；同名覆盖内置 defaults）
+// info fileTypes 缺省写 ['.'] 通配——空数组会被内核 normalizeStringArray 判 invalid 剔除整条配置
+// info 仅主进程使用；worker bundle 不含本模块
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import type { YunaLspServerConfig } from '../settings/lspSettings';
 
-/** userData 目录读取器（electron app 懒取；测试可注入固定目录） */
-async function resolveUserDataDir(fallback?: string): Promise<string> {
-  if (fallback) return fallback;
-  try {
-    // info 动态加载 electron：避免模块加载期触碰运行时（worker/测试环境无 app）
-    const electron = (await import('electron')) as unknown as {
-      app?: { getPath: (name: string) => string };
-    };
-    return electron.app?.getPath('userData') ?? '';
-  } catch {
-    return '';
-  }
-}
-
-/** 取内核用户级 lsp.json 路径（<userData>/lsp/config/lsp.json） */
+/** 取内核用户级 lsp.json 路径（~/.omp/agent/lsp.json；测试可注入覆盖目录） */
 export async function kernelLspConfigFilePath(userDataDir?: string): Promise<string> {
-  const base = await resolveUserDataDir(userDataDir);
-  if (!base) {
-    throw new Error('userData 目录不可用（electron 未就绪或测试环境未注入）');
+  // info 测试注入 userDataDir 时写到 <dir>/lsp.json；生产恒为 ~/.omp/agent/lsp.json
+  if (userDataDir) {
+    return path.join(userDataDir, 'lsp.json');
   }
-  return path.join(base, 'lsp', 'config', 'lsp.json');
+  return path.join(os.homedir(), '.omp', 'agent', 'lsp.json');
 }
 
-/** 把 yuna servers 映射归一为内核配置文件形状（仅保留可直传字段） */
+/** 把 yuna servers 映射归一为内核配置文件形状（仅保留可直传字段；缺省字段补内核必需值） */
 export function toKernelConfigPayload(
   servers: Record<string, YunaLspServerConfig>,
 ): { servers: Record<string, unknown> } {
@@ -39,10 +27,15 @@ export function toKernelConfigPayload(
   for (const [name, config] of Object.entries(servers)) {
     out[name] = {
       command: config.command,
-      ...(config.args ? { args: config.args } : {}),
-      ...(config.fileTypes ? { fileTypes: config.fileTypes } : {}),
+      ...(config.args && config.args.length > 0 ? { args: config.args } : {}),
+      // info 内核 normalizeStringArray 空数组判 invalid 剔除整条配置：缺省补 ['.']（rootMarkers 同款通配语义）
+      ...(config.fileTypes && config.fileTypes.length > 0
+        ? { fileTypes: config.fileTypes }
+        : { fileTypes: ['.'] }),
+      ...(config.rootMarkers && config.rootMarkers.length > 0
+        ? { rootMarkers: config.rootMarkers }
+        : { rootMarkers: ['.'] }),
       ...(config.languageId ? { languageId: config.languageId } : {}),
-      ...(config.rootMarkers ? { rootMarkers: config.rootMarkers } : {}),
       ...(config.initOptions !== undefined ? { initOptions: config.initOptions } : {}),
       ...(config.settings !== undefined ? { settings: config.settings } : {}),
       ...(typeof config.disabled === 'boolean' ? { disabled: config.disabled } : {}),

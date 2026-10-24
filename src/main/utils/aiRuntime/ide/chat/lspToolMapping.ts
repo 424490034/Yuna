@@ -119,33 +119,66 @@ function toLspActionText(output: unknown): string {
 }
 
 /** 落盘诊断回注结果（worker lsp-sync 返回形状） */
-export interface LspSyncDiagnostics {
-  /** 服务器名称（存在时） */
-  server?: string;
-  /** 格式化诊断消息列表 */
-  messages: string[];
-  /** 汇总行 */
-  summary: string;
-  /** 采集过程是否出错 */
-  errored: boolean;
+export interface LspSyncOutcomeLite {
+  /** formatOnWrite 生效且内容被格式化改写 */
+  formatted?: boolean;
+  /** 格式化后的全文（formatted=true 时存在） */
+  finalContent?: string;
+  /** 诊断结果（开关关闭或延后时为 null） */
+  diagnostics: {
+    server?: string;
+    messages: string[];
+    summary: string;
+    errored: boolean;
+  } | null;
 }
 
-/** 写盘/编辑落盘后的内核 LSP 回注（直写同步 + 诊断采集）；返回附注文本或 null（内核关闭/无服务器/失败静默） */
-export async function runLspWriteThroughNotice(
-  cwd: string,
-  absPath: string,
-  content: string,
-  sessionKey: string,
-): Promise<string | null> {
+/** 写盘/编辑落盘后的内核 LSP 回注（直写同步 + 格式化 + 诊断采集） */
+export async function runLspWriteThroughNotice(params: {
+  /** 工作区根 */
+  cwd: string;
+  /** 文件绝对路径 */
+  absPath: string;
+  /** 落盘后的全文内容 */
+  content: string;
+  /** 会话键（延迟诊断路由） */
+  sessionKey: string;
+  /** 写入类型（write/edit；决定诊断开关档位） */
+  kind: 'write' | 'edit';
+  /** 格式化重写回调（formatted=true 时主进程用它重写磁盘；返回重写后的文本用于诊断采集） */
+  onFormatted: (finalContent: string) => Promise<string>;
+}): Promise<string | null> {
   try {
-    const result = (await getIdeToolWorkerClient().lspSync(cwd, absPath, content, sessionKey)) as
-      | LspSyncDiagnostics
-      | null;
-    if (!result || result.errored || result.messages.length === 0) {
+    const result = (await getIdeToolWorkerClient().lspSync(
+      params.cwd,
+      params.absPath,
+      params.content,
+      params.sessionKey,
+      params.kind,
+    )) as LspSyncOutcomeLite | null;
+    if (!result) {
+      return null;
+    }
+    // info 格式化重写：磁盘与内核内存态均已是格式化内容，二次 sync 触发诊断采集
+    if (result.formatted && result.finalContent && result.finalContent !== params.content) {
+      await params.onFormatted(result.finalContent);
+      const second = (await getIdeToolWorkerClient().lspSync(
+        params.cwd,
+        params.absPath,
+        result.finalContent,
+        params.sessionKey,
+        params.kind,
+      )) as LspSyncOutcomeLite | null;
+      if (!second?.diagnostics || second.diagnostics.errored || second.diagnostics.messages.length === 0) {
+        return null;
+      }
+      return `LSP diagnostics:\n${second.diagnostics.messages.join('\n')}\n${second.diagnostics.summary}`;
+    }
+    if (!result.diagnostics || result.diagnostics.errored || result.diagnostics.messages.length === 0) {
       return null;
     }
     // info 诊断文本为 omp 已格式化消息（file:line:col [severity] msg），拼装为回注提示
-    return `LSP diagnostics:\n${result.messages.join('\n')}\n${result.summary}`;
+    return `LSP diagnostics:\n${result.diagnostics.messages.join('\n')}\n${result.diagnostics.summary}`;
   } catch {
     // info 内核不可达/超时：回注静默降级（写盘结果不受影响）
     return null;

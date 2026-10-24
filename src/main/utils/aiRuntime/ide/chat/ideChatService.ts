@@ -7541,14 +7541,21 @@ export async function buildIdeToolSet(
               recordAgentLineDelta(Date.now(), delta.add, delta.del);
             }
           }
-          // info 写入后经内核 LSP 直写同步（didChange+didSave+诊断采集），诊断以回注提示附于成功文本
+          // info 写入后经内核 LSP 直写同步（didChange+formatOnWrite+didSave+诊断采集），诊断以回注提示附于成功文本
+          // info 格式化重写时主进程同步重写磁盘（keep 内核内存态与磁盘一致）再二次采集
           // info 内核关闭/无匹配服务器/采集失败时静默（写盘结果不受影响）
-          const writeLspNotice = await runLspWriteThroughNotice(
-            rootAbs,
-            abs,
-            input.content,
-            resolveCapabilitySessionKey(threadId, interaction),
-          );
+          const writeLspNotice = await runLspWriteThroughNotice({
+            cwd: rootAbs,
+            absPath: abs,
+            content: input.content,
+            sessionKey: resolveCapabilitySessionKey(threadId, interaction),
+            kind: 'write',
+            onFormatted: async (finalContent) => {
+              writeTextFileAtomicSync(abs, finalContent, writeEncoding);
+              invalidateCachedFileText(abs);
+              return finalContent;
+            },
+          });
           // info 写后语法回归检查（B1）：JSON 精确/脚本编译器诊断/括号启发式分层，
           // 检出问题以提示性警告附于成功文本（不硬失败），主模型下一步自修复
           const writeGuard = await guardFileSyntax(normalized, input.content);
@@ -7774,19 +7781,25 @@ export async function buildIdeToolSet(
             }
           }
           // info 编辑后经内核 LSP 直写同步（didChange+didSave+诊断采集），诊断以回注提示附于成功文本
-          // info 参考根写入按其自身根同步；内核关闭/无匹配服务器/采集失败时静默
+          // info 参考根写入按其自身根同步；格式化重写时主进程同步重写磁盘；内核关闭/采集失败时静默
           let editLspNotice: string | null = null;
           {
             const syncRoot = inMainRoot
               ? rootAbs
               : (writableExtraRoots ?? []).find((r) => r && isPathInsideRoot(r, abs));
             if (syncRoot) {
-              editLspNotice = await runLspWriteThroughNotice(
-                path.resolve(syncRoot),
-                abs,
-                nextContent,
-                resolveCapabilitySessionKey(threadId, interaction),
-              );
+              editLspNotice = await runLspWriteThroughNotice({
+                cwd: path.resolve(syncRoot),
+                absPath: abs,
+                content: nextContent,
+                sessionKey: resolveCapabilitySessionKey(threadId, interaction),
+                kind: 'edit',
+                onFormatted: async (finalContent) => {
+                  writeTextFileAtomicSync(abs, finalContent, meta.encoding);
+                  invalidateCachedFileText(abs);
+                  return finalContent;
+                },
+              });
             }
           }
           // info 编辑成功信息附命中策略（容差命中的可观测性）

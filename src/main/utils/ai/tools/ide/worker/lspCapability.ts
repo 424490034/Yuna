@@ -25,6 +25,16 @@ export interface YunaLspFileDiagnostics {
   errored: boolean;
 }
 
+/** 落盘直写同步结果（格式化重写 or 诊断回注） */
+export interface LspSyncOutcome {
+  /** formatOnWrite 生效且内容被格式化改写（finalContent 需主进程重写磁盘） */
+  formatted: boolean;
+  /** 格式化后的全文（formatted=true 时存在） */
+  finalContent?: string;
+  /** 诊断结果（开关关闭或延后时为 null） */
+  diagnostics: YunaLspFileDiagnostics | null;
+}
+
 /** LSP 能力域依赖（帧写出与当前 overrides 读取由宿主注入） */
 export interface LspCapabilityDeps {
   /** 写出帧到主进程 */
@@ -41,15 +51,16 @@ export interface LspCapability {
   getOmpOverrides: () => Record<string, unknown>;
   /** 处理 lsp-manage 帧（warmup/status/reload/shutdown），返回结果载荷 */
   handleManage: (manageOp: string, cwd?: string) => Promise<unknown>;
-  /** 落盘后 LSP 直写同步 + 诊断采集（主进程 write_file/edit_file 回注链）；失败返回 null 不阻塞落盘 */
-  handleSync: (cwd: string, absPath: string, content: string) => Promise<YunaLspFileDiagnostics | null>;
+  /** 落盘后 LSP 直写同步 + 格式化 + 诊断采集（主进程 write_file/edit_file 回注链；kind 区分开关）；null 表示静默跳过 */
+  handleSync: (cwd: string, absPath: string, content: string, kind: 'write' | 'edit') => Promise<LspSyncOutcome | null>;
   /** 落盘直写 + 内联未取到诊断时转延迟通道回推（写路径主入口；sessionKey 供线程路由） */
   handleSyncWithDeferral: (
     cwd: string,
     absPath: string,
     content: string,
     sessionKey: string,
-  ) => Promise<YunaLspFileDiagnostics | null>;
+    kind: 'write' | 'edit',
+  ) => Promise<LspSyncOutcome | null>;
   /** 格式化重写后的保存通知（didSave）；尽力而为 */
   handleSave: (cwd: string, absPath: string) => Promise<void>;
   /** 延迟诊断回推（writethrough onDeferredDiagnostics 回调转发点） */
@@ -153,12 +164,13 @@ const activate = (): void => {
     deps.send({ type: 'lsp-event', event: 'deferred-diagnostics', payload });
   };
 
-  /** 落盘后 LSP 直写同步 + 诊断采集；lsp.enabled=false 或采集异常时返回 null（主进程静默跳过回注） */
+  /** 落盘后 LSP 直写同步 + 格式化 + 诊断采集；返回 null 表示无服务器/静默跳过 */
   const handleSync = async (
     cwd: string,
     absPath: string,
     content: string,
-  ): Promise<YunaLspFileDiagnostics | null> => {
+    kind: 'write' | 'edit',
+  ): Promise<LspSyncOutcome | null> => {
     if (deps.getOverrides()?.enabled === false) {
       return null;
     }
@@ -172,21 +184,40 @@ const activate = (): void => {
       if (servers.length === 0) {
         return null;
       }
-      // info 全文直写（didOpen/didChange）+ didSave；诊断走单文件采集管线（3s 内联预算）
+      // info 全文直写（didOpen/didChange）；诊断采集按写/编辑开关判定（G3）
       const { syncFileContent, notifyFileSaved } = await import(
         '@oh-my-pi/pi-coding-agent/lsp/servers'
       );
       await syncFileContent(absPath, content, cwd, servers);
+      // info formatOnWrite（G2）：LSP/linter 格式化；内容变更时返回主进程重写，诊断延后到二次 sync 采集
+      if (deps.getOverrides()?.formatOnWrite === true) {
+        const format = await diagnosticsMod.formatContent(absPath, content, cwd, servers);
+        if (!format.unsupported && !format.failed && format.content !== content) {
+          // info 把格式化后内容同步给内核（内存态），主进程随后重写磁盘并触发二次 sync/诊断
+          await syncFileContent(absPath, format.content, cwd, servers);
+          return { formatted: true, finalContent: format.content, diagnostics: null };
+        }
+      }
       await notifyFileSaved(absPath, cwd, servers);
+      // info 诊断开关：write 档 diagnosticsOnWrite / edit 档 diagnosticsOnEdit（关闭即静默跳过采集）
+      const overrides = deps.getOverrides();
+      const diagnosticsEnabled =
+        kind === 'write' ? overrides?.diagnosticsOnWrite !== false : overrides?.diagnosticsOnEdit === true;
+      if (!diagnosticsEnabled) {
+        return { formatted: false, diagnostics: null };
+      }
       const result = await diagnosticsMod.getDiagnosticsForFile(absPath, cwd, servers);
       if (!result) {
         return null;
       }
       return {
-        server: result.server,
-        messages: result.messages,
-        summary: result.summary,
-        errored: result.errored,
+        formatted: false,
+        diagnostics: {
+          server: result.server,
+          messages: result.messages,
+          summary: result.summary,
+          errored: result.errored,
+        },
       };
     } catch {
       // info 内核未就绪/服务器不可用：静默跳过回注（写盘不受影响）
@@ -200,10 +231,18 @@ const activate = (): void => {
     absPath: string,
     content: string,
     sessionKey: string,
-  ): Promise<YunaLspFileDiagnostics | null> => {
-    const inline = await handleSync(cwd, absPath, content);
+    kind: 'write' | 'edit',
+  ): Promise<LspSyncOutcome | null> => {
+    const inline = await handleSync(cwd, absPath, content, kind);
     if (inline) {
+      // info 格式化重写场景：诊断延后到主进程二次 sync（此处直接返回，不走延迟通道）
       return inline;
+    }
+    const overrides = deps.getOverrides();
+    const diagnosticsEnabled =
+      kind === 'write' ? overrides?.diagnosticsOnWrite !== false : overrides?.diagnosticsOnEdit === true;
+    if (!diagnosticsEnabled) {
+      return null;
     }
     // info 内联窗口未取到诊断：后台再等一轮（12s 预算），到达后经 lsp-event 帧回推主进程
     void (async () => {
