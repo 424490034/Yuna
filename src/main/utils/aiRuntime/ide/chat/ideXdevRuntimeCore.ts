@@ -109,13 +109,9 @@ export function ensureRouterRegistered(): void {
 	registerCoreSettings();
 	// info 内核 LSP 设置变更监听：servers 落内核原生配置文件 + 触发 worker 内核配置重载（尽力而为不阻断写入）
 	setLspSettingsChangeListener(() => {
-		try {
-			const settings = resolveYunaLspSettings();
-			if (Object.keys(settings.servers).length > 0) {
-				writeKernelLspConfigFile(settings.servers);
-			}
-		} catch {
-			/* info 配置文件写入失败不阻断 reload 通知 */
+		const settings = resolveYunaLspSettings();
+		if (Object.keys(settings.servers).length > 0) {
+			void writeKernelLspConfigFile(settings.servers).catch(() => undefined);
 		}
 		void getIdeToolWorkerClient()
 			.lspManage('reload')

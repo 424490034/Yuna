@@ -27,6 +27,9 @@ function fingerprintEntry(entry: KernelDeferredDiagnosticsEntry): string {
   return `${entry.path}::${entry.messages.join('|')}`;
 }
 
+/** 单线程待投递缓冲上限（防异常风暴撑爆内存；超出丢弃最旧） */
+const MAX_PENDING_PER_THREAD = 64;
+
 /** 追加延迟诊断（同线程内指纹去重；与已投递记忆比对防重复注入） */
 export function pushKernelDeferredDiagnostics(
   threadId: string,
@@ -48,8 +51,10 @@ export function pushKernelDeferredDiagnostics(
       draft.push(entry);
     }
   });
-  if (next.length > 0) {
-    pendingByThread.set(threadId, next);
+  // info 上限保护：异常风暴时丢弃最旧条目（保最新诊断可见性）
+  const trimmed = next.length > MAX_PENDING_PER_THREAD ? next.slice(-MAX_PENDING_PER_THREAD) : next;
+  if (trimmed.length > 0) {
+    pendingByThread.set(threadId, trimmed);
   }
 }
 

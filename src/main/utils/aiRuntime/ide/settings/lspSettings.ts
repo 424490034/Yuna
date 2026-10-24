@@ -1,6 +1,8 @@
 // info yuna settings lsp 段：8 项会话设置 + servers 映射（直传覆盖层，形状与内核 ServerConfig 字段同名）
-// info 校验策略：宽松归一（非法字段回落默认/剔除），不阻断设置读取；servers 同名覆盖上游 defaults
+// info 存储位置：ide-yuna-settings electron-store 的 lsp 域（实时读取，用户/会话层写入即刻生效）
 
+import { StoreStorageKey } from '../../../../consts';
+import { getIdeYunaSettingsStore } from '../chat/ideYunaSettingsStore';
 import { lookupSetting } from './settingsRegistryCore';
 
 /** yuna LSP 服务器配置（内核 ServerConfig 可直传字段子集，字段同名） */
@@ -103,8 +105,28 @@ function normalizeServers(value: unknown): Record<string, YunaLspServerConfig> {
   return out;
 }
 
-/** 从分层设置读取值（设置注册表未接线时返回 undefined，测试可注入覆盖读取器） */
+/** 读取 ide-yuna-settings store 的 lsp 域快照（缺失/非法时返回空对象；实时读取即刻生效） */
+function readLspStoreDomain(): Record<string, unknown> {
+  try {
+    const stored = getIdeYunaSettingsStore().get(
+      StoreStorageKey.IdeYunaSettingsStore,
+    ) as Record<string, unknown> | undefined;
+    const domain = stored?.lsp;
+    if (!domain || typeof domain !== 'object' || Array.isArray(domain)) {
+      return {};
+    }
+    return domain as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+/** 从分层设置读取值（store lsp 域优先；注册表未接线时回落 default，测试可注入 overrides） */
 function readSettingValue(id: string): unknown {
+  const storeValue = readLspStoreDomain()[id.replace(/^lsp\./, '')];
+  if (storeValue !== undefined) {
+    return storeValue;
+  }
   return lookupSetting(id)?.default;
 }
 

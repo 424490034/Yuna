@@ -84,7 +84,7 @@ function uriToAbsPath(uri: string): string {
   } catch {
     /* info 非法编码原样保留 */
   }
-  return rest.replace(/\//g, path.sep) === rest ? rest : rest;
+  return rest;
 }
 
 /** 绝对路径 → 契约路径：根内转相对（POSIX），根外保留绝对（跨根跳转） */

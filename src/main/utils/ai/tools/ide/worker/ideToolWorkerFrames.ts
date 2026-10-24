@@ -222,10 +222,15 @@ export function createFrameHandlers(context: WorkerFrameContext): {
     }
   };
 
-  /** 处理格式化重写后的保存通知（didSave） */
+  /** 处理格式化重写后的保存通知（didSave；失败回 ok 但带 saved:false，不让 rejection 逃逸） */
   const handleLspSave = async (frame: { id: number; cwd: string; absPath: string }): Promise<void> => {
-    await context.getLspCapability().handleSave(frame.cwd, frame.absPath);
-    context.send({ type: 'lsp-manage-result', id: frame.id, ok: true, result: { saved: true } });
+    let saved = true;
+    try {
+      await context.getLspCapability().handleSave(frame.cwd, frame.absPath);
+    } catch {
+      saved = false;
+    }
+    context.send({ type: 'lsp-manage-result', id: frame.id, ok: true, result: { saved } });
   };
 
   /** 帧分发（异步处理器 fire-and-forget，异常兜底回 PROTOCOL 帧） */

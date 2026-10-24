@@ -11,8 +11,8 @@ import {
 } from '../kernelLspConfigBridge';
 
 describe('kernelLspConfigFilePath', () => {
-  it('落在指定 userData 下的 lsp/config/lsp.json', () => {
-    const p = kernelLspConfigFilePath('D:/tmp/userdata-x');
+  it('落在指定 userData 下的 lsp/config/lsp.json', async () => {
+    const p = await kernelLspConfigFilePath('D:/tmp/userdata-x');
     expect(p.replace(/\\/g, '/')).toBe('D:/tmp/userdata-x/lsp/config/lsp.json');
   });
 });
@@ -51,14 +51,14 @@ describe('toKernelConfigPayload', () => {
 });
 
 describe('writeKernelLspConfigFile', () => {
-  it('写入 JSON 文件且无临时残留', () => {
+  it('写入 JSON 文件且无临时残留', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kernel-lsp-'));
     try {
-      writeKernelLspConfigFile(
+      await writeKernelLspConfigFile(
         { pyright: { command: 'pyright-langserver', fileTypes: ['py'] } },
         dir,
       );
-      const filePath = kernelLspConfigFilePath(dir);
+      const filePath = await kernelLspConfigFilePath(dir);
       const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as {
         servers: Record<string, { command: string }>;
       };

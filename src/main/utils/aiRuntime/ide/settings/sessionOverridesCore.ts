@@ -16,7 +16,7 @@ export function setLspSettingsChangeListener(listener: (id: string) => void): vo
 
 /** 判定是否为 lsp 段设置 id */
 function isLspSettingId(id: string): boolean {
-  return id === 'lsp.servers' || id.startsWith('lsp.');
+  return id.startsWith('lsp.');
 }
 
 // info 构造带磁盘真源的分层视图（全局层水合 + 全局写入落盘）
