@@ -56,7 +56,7 @@ export interface NativeCompactionSupport {
   /** 是否支持服务端压缩 */
   supported: boolean;
   /** 压缩线路标识 */
-  line: 'anthropic-messages' | 'bedrock-converse' | 'none';
+  line: 'anthropic-messages' | 'bedrock-converse' | 'responses' | 'none';
   /** 不可用原因（用于可观测） */
   reason?: string;
 }
@@ -130,6 +130,15 @@ export function judgeNativeCompaction(
 
   if (input.remoteCompactionEnabled === false) {
     return unsupported(NativeCompactionReason.RemoteDisabled);
+  }
+
+  // info Responses 线路：官方 OpenAI 端点或显式声明支持的端点可用，避免默认向未支持端点发送 compaction_trigger
+  if (
+    apiProtocol === 'openai-responses' &&
+    (input.remoteCompactionEnabled === true ||
+      (input.baseUrl ?? '').toLowerCase().includes('api.openai.com'))
+  ) {
+    return { supported: true, line: 'responses' };
   }
 
   if (apiProtocol !== ANTHROPIC_MESSAGES_PROTOCOL && apiProtocol !== BEDROCK_CONVERSE_PROTOCOL) {

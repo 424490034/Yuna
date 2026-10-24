@@ -60,7 +60,11 @@ export function parseCompactionOutputItems(
         items.push({
           type: 'compaction',
           ...(typeof record.summary === 'string' ? { summary: record.summary } : {}),
-          ...(typeof record.signature === 'string' ? { signature: record.signature } : {}),
+          ...(typeof record.signature === 'string' && record.signature
+            ? { signature: record.signature }
+            : typeof record.encrypted_content === 'string' && record.encrypted_content
+              ? { signature: record.encrypted_content }
+              : {}),
           ...(typeof record.kept_tokens === 'number' ? { keptTokens: record.kept_tokens } : {}),
           raw: record,
         });
@@ -71,7 +75,11 @@ export function parseCompactionOutputItems(
       items.push({
         type: 'compaction',
         ...(typeof payload.summary === 'string' ? { summary: payload.summary } : {}),
-        ...(typeof payload.signature === 'string' ? { signature: payload.signature } : {}),
+        ...(typeof payload.signature === 'string' && payload.signature
+          ? { signature: payload.signature }
+          : typeof payload.encrypted_content === 'string' && payload.encrypted_content
+            ? { signature: payload.encrypted_content }
+            : {}),
         ...(typeof payload.kept_tokens === 'number' ? { keptTokens: payload.kept_tokens } : {}),
         raw: payload,
       });

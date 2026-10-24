@@ -338,6 +338,7 @@ import {
 import { arbitrateCompactionLine } from './nativeCompaction/nativeCompactionArbitration';
 import { judgeNativeCompaction } from './nativeCompaction/nativeCompactionCapability';
 import { resolveNativeCompactionBaseUrl } from './nativeCompaction/nativeCompactionEndpointCore';
+import { executeResponsesCompaction } from './nativeCompaction/responsesCompactionClientCore';
 import { splitCompactionPrefix } from './nativeCompaction/anthropicCompactionPrefixCore';
 // info 思考回放：丢弃无签名/截断思考块，避免 Anthropic 400
 import { planThinkingReplay } from '../../core/thinkingReplayCore';
@@ -2009,6 +2010,51 @@ type NativeCompactionOutcome =
   | null;
 
 /**
+ * 收敛原生压缩结果：签名校验、线路仲裁、缓存写入
+ *
+ * @param result 线路原始结果
+ * @param cacheKey 复用缓存键
+ * @returns 统一结果
+ */
+function finalizeNativeCompactionResult(
+  result: {
+    ok: boolean;
+    summary?: string;
+    signature?: string;
+    usage?: { inputTokens?: number; outputTokens?: number };
+    failure?: string;
+  },
+  cacheKey: string,
+): NativeCompactionOutcome {
+  const decision = arbitrateCompactionLine({
+    nativeSupported: true,
+    nativeResult: result as unknown as Parameters<
+      typeof arbitrateCompactionLine
+    >[0]['nativeResult'],
+  });
+  aiLogger.info(
+    `[ide-agent] 压缩线路: line=${decision.line} fallback=${decision.fallback}${decision.reason ? ` reason=${decision.reason}` : ''}`,
+  );
+  // info 原生线路必须带可回放签名/加密块；缺失则按失败回退本地摘要，避免产生不可回放的压缩
+  if (!(decision.line === 'native' && result.ok && result.summary && result.signature)) {
+    return {
+      ok: false,
+      reason:
+        decision.line === 'native' && result.ok && result.summary
+          ? 'missing-signature'
+          : (decision.reason ?? result.failure ?? 'native-failed'),
+    };
+  }
+  const payload = {
+    summary: result.summary,
+    signature: result.signature,
+    ...(result.usage ? { usage: result.usage } : {}),
+  };
+  nativeCompactionReuseCache.set(cacheKey, payload);
+  return { ok: true, ...payload, reused: false };
+}
+
+/**
  * 尝试原生压缩（能力门控 + 凭据；失败返回原因供回退本地摘要）
  *
  * @param input 压缩输入（配置 / 历史 / 同源 system+tools / 取消信号）
@@ -2038,7 +2084,7 @@ async function tryNativeCompaction(input: {
     ...(input.config.baseUrl ? { baseUrl: input.config.baseUrl } : {}),
     nativeCompactionEnabled: true,
   });
-  if (!support.supported || support.line !== 'anthropic-messages') {
+  if (!support.supported || support.line === 'none') {
     return null;
   }
   const baseUrl = resolveNativeCompactionBaseUrl({
@@ -2071,6 +2117,39 @@ async function tryNativeCompaction(input: {
   if (input.signal?.aborted) {
     throw new Error('原生压缩已取消');
   }
+  // info 压缩请求复用 provider 代理通道（与主对话同源）
+  const proxyFetch = input.config.proxyUrl
+    ? await resolveProxyFetch(input.config.proxyUrl, input.config.proxyNoProxy)
+    : undefined;
+  if (support.line === 'responses') {
+    const responsesInput = prefix.history.map((item) => ({
+      role: item.role === 'assistant' ? 'assistant' : 'user',
+      content: [
+        {
+          type: item.role === 'assistant' ? 'output_text' : 'input_text',
+          text: String(item.content ?? ''),
+        },
+      ],
+    }));
+    const result = await executeResponsesCompaction(
+      {
+        baseUrl,
+        apiKey: input.config.apiKey,
+        model: input.config.modelId,
+        input: responsesInput,
+        ...(prefix.system ? { instructions: prefix.system } : {}),
+        ...(prefix.tools.length > 0 ? { tools: prefix.tools } : {}),
+        ...(input.headers ? { headers: input.headers } : {}),
+      },
+      {
+        timeoutMs: 120_000,
+        maxAttempts: 2,
+        ...(proxyFetch ? { fetchImpl: proxyFetch } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
+      },
+    );
+    return finalizeNativeCompactionResult(result, cacheKey);
+  }
   const request = buildAnthropicCompactionRequest({
     baseUrl,
     apiKey: input.config.apiKey,
@@ -2082,10 +2161,6 @@ async function tryNativeCompaction(input: {
     tools: prefix.tools,
     messages: prefix.history,
   });
-  // info 压缩请求复用 provider 代理通道（与主对话同源）
-  const proxyFetch = input.config.proxyUrl
-    ? await resolveProxyFetch(input.config.proxyUrl, input.config.proxyNoProxy)
-    : undefined;
   const result = await executeAnthropicCompaction(
     {
       baseUrl,
@@ -2098,27 +2173,7 @@ async function tryNativeCompaction(input: {
     },
     request,
   );
-  const decision = arbitrateCompactionLine({ nativeSupported: true, nativeResult: result });
-  aiLogger.info(
-    `[ide-agent] 压缩线路: line=${decision.line} fallback=${decision.fallback}${decision.reason ? ` reason=${decision.reason}` : ''}`,
-  );
-  // info 原生线路必须带可回放签名/加密块；缺失则按失败回退本地摘要，避免产生不可回放的压缩
-  if (!(decision.line === 'native' && result.ok && result.summary && result.signature)) {
-    return {
-      ok: false,
-      reason:
-        decision.line === 'native' && result.ok && result.summary
-          ? 'missing-signature'
-          : (decision.reason ?? result.failure ?? 'native-failed'),
-    };
-  }
-  const payload = {
-    summary: result.summary,
-    ...(result.signature ? { signature: result.signature } : {}),
-    ...(result.usage ? { usage: result.usage } : {}),
-  };
-  nativeCompactionReuseCache.set(cacheKey, payload);
-  return { ok: true, ...payload, reused: false };
+  return finalizeNativeCompactionResult(result, cacheKey);
 }
 
 /**
