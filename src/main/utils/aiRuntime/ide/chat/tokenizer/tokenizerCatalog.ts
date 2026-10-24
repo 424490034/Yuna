@@ -12,6 +12,28 @@
 import { resolveTokenizerFamily } from './tokenizerTableCore';
 import type { TokenMeterLevel, TokenizerFamily } from './tokenizerTypes';
 
+/** 模型目录（按前缀声明编码族）：命中优先于厂商正则 */
+const MODEL_CATALOG_ENTRIES: readonly { prefix: string; family: TokenizerFamily }[] = [
+  { prefix: 'claude-', family: 'anthropic' },
+  { prefix: 'gpt-', family: 'openai' },
+  { prefix: 'chatgpt-', family: 'openai' },
+  { prefix: 'o1', family: 'openai' },
+  { prefix: 'o3', family: 'openai' },
+  { prefix: 'o4', family: 'openai' },
+  { prefix: 'deepseek-', family: 'deepseek' },
+  { prefix: 'qwen', family: 'qwen' },
+  { prefix: 'qwq-', family: 'qwen' },
+  { prefix: 'kimi-', family: 'kimi' },
+  { prefix: 'moonshot-', family: 'kimi' },
+  { prefix: 'glm-', family: 'glm' },
+  { prefix: 'chatglm-', family: 'glm' },
+];
+
+/** 模型目录（长前缀优先匹配） */
+const MODEL_CATALOG = [...MODEL_CATALOG_ENTRIES].sort(
+  (left, right) => right.prefix.length - left.prefix.length,
+);
+
 /** 计量路由决策 */
 export interface TokenizerRoute {
   /** 编码族 */
@@ -76,14 +98,38 @@ const ROUTE_TABLE: Record<
 };
 
 /**
- * 判定编码族
+ * 判断族
  *
  * @param modelId 模型 id
- * @param vendorId 厂商 id（缺省时按模型 id 推断）
- * @returns 编码族
+ * @param vendorId 厂商标识（缺省时由模型 id 推断）
+ * @returns 族
  */
 export function resolveFamily(modelId: string, vendorId?: string): TokenizerFamily {
-  return resolveTokenizerFamily(modelId, vendorId);
+  return resolveFamilyWithSource(modelId, vendorId).family;
+}
+
+/** 族解析来源 */
+export type TokenizerFamilySource = 'model-catalog' | 'routed';
+
+/**
+ * 判断族并返回来源
+ *
+ * 解析顺序：模型目录（按前缀声明）→ 既有厂商/模型路由（降级链）。
+ *
+ * @param modelId 模型 id
+ * @param vendorId 厂商标识
+ * @returns 族与来源
+ */
+export function resolveFamilyWithSource(
+  modelId: string,
+  vendorId?: string,
+): { family: TokenizerFamily; source: TokenizerFamilySource } {
+  const normalized = modelId.trim().toLowerCase();
+  const catalog = MODEL_CATALOG.find((entry) => normalized.startsWith(entry.prefix));
+  if (catalog) {
+    return { family: catalog.family, source: 'model-catalog' };
+  }
+  return { family: resolveTokenizerFamily(modelId, vendorId), source: 'routed' };
 }
 
 /**

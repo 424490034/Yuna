@@ -3,10 +3,10 @@
  *
  * 口径：
  * - 协议标记只应出现在「模型到工具的调用通道」，出现在用户可见文本里即为泄漏；
- * - 检出后做**确定性修复**：完整调用块整段移除；未闭合的尾部标记移除；
- * - 修复不改变其余文本（除块内内容外不做任何归一化）。
+ * - 检出后做确定性修复：完整块整段移除，未闭合的尾部标记移除；
+ * - 多个方言块与目录块可能互相包含，修复前先合并重叠区间，避免重复删除破坏正文。
  */
-import { DIALECT_MARKERS } from './types';
+import { ALL_DIALECT_PROFILES, DIALECT_MARKERS } from './types';
 
 /** 泄漏类型 */
 export type LeakKind = 'tool-call-block' | 'catalog-block' | 'partial-marker';
@@ -23,52 +23,76 @@ export interface LeakSegment {
   raw: string;
 }
 
+/** 原始区间（合并前） */
+interface RawSegment {
+  start: number;
+  end: number;
+  kind: LeakKind;
+}
+
+/** 收集指定开始/结束标记的区间 */
+function collectPairs(
+  text: string,
+  open: string,
+  close: string,
+  kind: LeakKind,
+  out: RawSegment[],
+): void {
+  let cursor = 0;
+  while (cursor < text.length) {
+    const start = text.indexOf(open, cursor);
+    if (start < 0) {
+      return;
+    }
+    const closeIndex = text.indexOf(close, start + open.length);
+    if (closeIndex < 0) {
+      out.push({ start, end: text.length, kind: 'partial-marker' });
+      return;
+    }
+    out.push({ start, end: closeIndex + close.length, kind });
+    cursor = closeIndex + close.length;
+  }
+}
+
+/** 合并重叠或相邻区间（按 start 升序；重叠时保留更早的 kind） */
+function mergeSegments(segments: readonly RawSegment[]): RawSegment[] {
+  if (segments.length === 0) {
+    return [];
+  }
+  const sorted = [...segments].sort((left, right) => left.start - right.start || right.end - left.end);
+  const merged: RawSegment[] = [];
+  for (const segment of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && segment.start <= last.end) {
+      last.end = Math.max(last.end, segment.end);
+      if (last.kind === 'partial-marker' && segment.kind !== 'partial-marker') {
+        last.kind = segment.kind;
+      }
+      continue;
+    }
+    merged.push({ ...segment });
+  }
+  return merged;
+}
+
 /**
  * 检出文本中的协议泄漏
  *
  * @param text 可见文本
- * @returns 泄漏片段（按位置升序）
+ * @returns 泄漏片段（按位置升序、区间互不重叠）
  */
 export function findLeaks(text: string): LeakSegment[] {
-  const leaks: LeakSegment[] = [];
-
-  // info 完整调用块
-  let cursor = 0;
-  while (cursor < text.length) {
-    const open = text.indexOf(DIALECT_MARKERS.callOpen, cursor);
-    if (open < 0) {
-      break;
-    }
-    const close = text.indexOf(DIALECT_MARKERS.callClose, open);
-    if (close < 0) {
-      leaks.push({ kind: 'partial-marker', start: open, end: text.length, raw: text.slice(open) });
-      cursor = text.length;
-      break;
-    }
-    const end = close + DIALECT_MARKERS.callClose.length;
-    leaks.push({ kind: 'tool-call-block', start: open, end, raw: text.slice(open, end) });
-    cursor = end;
+  const raw: RawSegment[] = [];
+  for (const profile of ALL_DIALECT_PROFILES) {
+    collectPairs(text, profile.callOpen, profile.callClose, 'tool-call-block', raw);
   }
-
-  // info 完整目录块
-  cursor = 0;
-  while (cursor < text.length) {
-    const open = text.indexOf(DIALECT_MARKERS.catalogOpen, cursor);
-    if (open < 0) {
-      break;
-    }
-    const close = text.indexOf(DIALECT_MARKERS.catalogClose, open);
-    const end = close < 0 ? text.length : close + DIALECT_MARKERS.catalogClose.length;
-    leaks.push({
-      kind: close < 0 ? 'partial-marker' : 'catalog-block',
-      start: open,
-      end,
-      raw: text.slice(open, end),
-    });
-    cursor = end;
-  }
-
-  return leaks.sort((left, right) => left.start - right.start);
+  collectPairs(text, DIALECT_MARKERS.catalogOpen, DIALECT_MARKERS.catalogClose, 'catalog-block', raw);
+  return mergeSegments(raw).map((segment) => ({
+    kind: segment.kind,
+    start: segment.start,
+    end: segment.end,
+    raw: text.slice(segment.start, segment.end),
+  }));
 }
 
 /** 修复结论 */
@@ -93,7 +117,6 @@ export function repairLeaks(text: string): LeakRepairResult {
     return { text, repaired: false, leakCount: 0 };
   }
   let output = text;
-  // info 从后向前删除，避免下标漂移
   for (let index = leaks.length - 1; index >= 0; index -= 1) {
     const leak = leaks[index];
     output = `${output.slice(0, leak.start)}${output.slice(leak.end)}`;

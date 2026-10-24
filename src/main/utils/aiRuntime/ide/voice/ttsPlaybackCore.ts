@@ -15,6 +15,8 @@ export interface SpeechSegment {
   text: string;
   /** 优先级（数值越大越先播，缺省 0） */
   priority?: number;
+  /** 音色 / 语速（可选） */
+  options?: { voice?: string; rate?: number };
 }
 
 /** 播放队列 */

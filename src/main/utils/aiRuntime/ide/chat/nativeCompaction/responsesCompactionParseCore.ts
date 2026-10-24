@@ -52,6 +52,21 @@ export function parseCompactionOutputItems(
     if (!type) {
       continue;
     }
+    // info Responses 流：压缩项嵌在 output_item.done.item 内
+    if (type === 'response.output_item.done') {
+      const item = payload.item;
+      if (item && typeof item === 'object' && (item as { type?: unknown }).type === 'compaction') {
+        const record = item as Record<string, unknown>;
+        items.push({
+          type: 'compaction',
+          ...(typeof record.summary === 'string' ? { summary: record.summary } : {}),
+          ...(typeof record.signature === 'string' ? { signature: record.signature } : {}),
+          ...(typeof record.kept_tokens === 'number' ? { keptTokens: record.kept_tokens } : {}),
+          raw: record,
+        });
+      }
+      continue;
+    }
     if (type === 'compaction') {
       items.push({
         type: 'compaction',

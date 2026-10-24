@@ -43,6 +43,8 @@ export interface ChatStreamAdapterOptions {
   firstItemTimeoutMs?: number;
   // info 终态宽限（ms），0 表示禁用，默认 1.5s
   terminalGraceMs?: number;
+  // info 入站文本变换（仅作用于模型自产内容：正文、思考、工具参数），用于占位还原
+  transformText?: (text: string) => string;
 }
 
 // info 文本累加器（调用方传入可变引用以追踪完整回复文本）
@@ -57,6 +59,24 @@ function toRecord(value: unknown): Record<string, unknown> | undefined {
   }
 
   return value as Record<string, unknown>;
+}
+
+// info 递归变换对象中的字符串值（工具参数占位还原）
+function transformDeepStrings(value: unknown, transform: (text: string) => string): unknown {
+  if (typeof value === 'string') {
+    return transform(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => transformDeepStrings(item, transform));
+  }
+  if (value && typeof value === 'object') {
+    const result: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      result[key] = transformDeepStrings(item, transform);
+    }
+    return result;
+  }
+  return value;
 }
 
 // info 从流事件中读取文本增量，兼容 text 与 delta 两种字段
@@ -169,6 +189,8 @@ export async function* adaptChatStream(
   );
   // info 终态宽限：已见终态 part 后不再等满空闲超时
   const terminalGraceMs = options.terminalGraceMs ?? DEFAULT_TERMINAL_GRACE_MS;
+  // info 入站文本变换：缺省恒等；开启脱敏还原时只改模型自产内容
+  const transformText = options.transformText ?? ((text: string) => text);
 
   // info 本次流停滞的判定阶段（首事件 / 一般空闲），供错误文案区分
   // info 用可变对象承载：闭包内赋值不会被 TS 控制流窄化掉联合类型
@@ -247,7 +269,8 @@ export async function* adaptChatStream(
       }
 
       if (part.type === 'text-delta') {
-        const text = readDeltaText(part);
+        const rawText = readDeltaText(part);
+        const text = rawText ? transformText(rawText) : '';
         if (text) {
           textAcc.text += text;
           accumulator?.appendText(text);
@@ -263,10 +286,11 @@ export async function* adaptChatStream(
       }
 
       if (part.type === 'reasoning-delta') {
-        const text = readDeltaText(part);
+        const rawText = readDeltaText(part);
+        const text = rawText ? transformText(rawText) : '';
         if (text) {
           // info 思考死循环检测：命中即停流并产出可读错误（命中增量不再转发）
-          const loopReason = detectThinkingLoop(text);
+          const loopReason = detectThinkingLoop(rawText);
           if (loopReason) {
             const report = buildThinkingLoopError(loopReason);
             aiLogger.warn(`[chatStreamAdapter] ${report.errorMessage}`);
@@ -316,7 +340,8 @@ export async function* adaptChatStream(
       }
 
       if (part.type === 'tool-call') {
-        const args = readToolArgs(part.input);
+        // info 工具参数为模型自产内容：完整参数一次性还原占位，避免流式半帧误伤
+        const args = transformDeepStrings(readToolArgs(part.input), transformText) as Record<string, unknown>;
         // info 参数流结束：清空活跃工具名槽（与调用侧 activeStreamingToolCallId 重置语义一致）
         activeStreamingToolName = '';
         // info P0-D: 累加器记录 tool-call（含 toolCallId 供后续 tool-result 关联）

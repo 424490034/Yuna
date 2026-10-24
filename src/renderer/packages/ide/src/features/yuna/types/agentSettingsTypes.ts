@@ -213,6 +213,12 @@ export type AgentCustomization = {
 	subagentCompletionProbe?: boolean;
 	/** workpool 并发上限（keep-alive 子代理池 worker 数；未设置默认 4） */
 	workpoolMaxConcurrency?: number;
+	/** provider 并发上限（同一 provider 在途请求数；0=不限，未设置=不限，环境变量优先） */
+	providerMaxConcurrency?: number;
+	/** 工作区钩子开关（`.yuna/hooks.json`，默认关闭；首次执行需会话内审批） */
+	hooksEnabled?: boolean;
+	/** 重启后后台子代理复活策略（discard=丢弃并回执；resume=按转录冷恢复） */
+	backgroundTaskRevive?: 'resume' | 'discard';
 	/** 模型回退：主模型不可用（限流/容量/服务端/用量上限）时自动切换到的模型条目 id；空=关闭 */
 	retryFallbackModel?: string;
 	/** 模型回退触发策略（any=任意可切换错误；usage-limit=仅用量上限；except-usage-limit=除用量上限外） */
@@ -258,6 +264,12 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	subagentCompletionProbe: true,
 	// info workpool 并发上限默认 4
 	workpoolMaxConcurrency: 4,
+	// info provider 并发上限默认 4（0=不限；环境变量优先）
+	providerMaxConcurrency: 4,
+	// info 工作区钩子默认关闭（开启后首次执行需会话内审批）
+	hooksEnabled: false,
+	// info 重启后台任务默认丢弃（不隐式调用模型）；可在「智能体行为」改为 resume
+	backgroundTaskRevive: 'discard',
 });
 
 /** 主进程从 `.claude` / `.cursor` / `.yuna` 的 skills 目录扫描出的项，id 形如 `ws-skill-*`；不应写入 settings 或 `.yuna/agent.json`。 */

@@ -181,3 +181,50 @@ describe('startDapSession socket 模式', () => {
     }
   }, 20_000);
 });
+
+describe('DAP 生命周期', () => {
+  it('适配器退出时等待者立即结算', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dap-exit-'));
+    const session = await startDapSession({
+      command: process.execPath,
+      args: ['-e', 'setTimeout(() => process.exit(0), 80)'],
+      program: 'main.js',
+      cwd: dir,
+      autoHandshake: false,
+      timeoutMs: 1000,
+    });
+    try {
+      const started = Date.now();
+      const result = await Promise.race([
+        session.waitForEvent('initialized', 5000),
+        new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 2000)),
+      ]);
+      expect(result).not.toBe('timeout');
+      expect(result).toBeUndefined();
+      expect(Date.now() - started).toBeLessThan(1500);
+    } finally {
+      session.dispose();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    }
+  }, 10_000);
+
+  it('socket 启动失败快速拒绝', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dap-socket-fail-'));
+    try {
+      await expect(
+        startDapSession({
+          command: process.execPath,
+          args: ['-e', 'setInterval(() => {}, 1000)'],
+          program: 'main.js',
+          cwd: dir,
+          transport: 'socket',
+          socketTimeoutMs: 300,
+          autoHandshake: false,
+          timeoutMs: 1000,
+        }),
+      ).rejects.toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    }
+  }, 10_000);
+});

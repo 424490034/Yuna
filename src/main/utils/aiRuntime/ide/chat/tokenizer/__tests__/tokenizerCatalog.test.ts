@@ -29,6 +29,12 @@ describe('编码族判定', () => {
     expect(resolveFamily('gpt-4o', 'custom')).toBe('openai');
   });
 
+  it('模型目录优先于厂商正则', () => {
+    expect(resolveFamily('deepseek-chat', 'openai')).toBe('deepseek');
+    expect(resolveFamily('claude-sonnet-4', 'openrouter')).toBe('anthropic');
+    expect(resolveFamily('qwen3-32b', 'custom')).toBe('qwen');
+  });
+
   it('无法判定时归入 unknown', () => {
     expect(resolveFamily('mystery-model-1')).toBe('unknown');
     expect(resolveFamily('')).toBe('unknown');

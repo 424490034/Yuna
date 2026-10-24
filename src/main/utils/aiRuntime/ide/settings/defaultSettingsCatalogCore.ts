@@ -11,6 +11,10 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.confirmShellCommands', type: 'boolean', default: false, description: '确认 shell 命令' },
   { id: 'agent.skipSafeShellCommandsConfirm', type: 'boolean', default: true, description: '安全命令免确认' },
   { id: 'agent.shouldAvoidPermissionPrompts', type: 'boolean', default: false, description: '避免权限提示' },
+  // info 工作区钩子（默认关闭；首次执行需会话内审批）
+  { id: 'agent.hooksEnabled', type: 'boolean', default: false, description: '工作区钩子开关' },
+  // info 重启后台子代理复活策略（默认丢弃；resume 时按转录冷恢复）
+  { id: 'agent.backgroundTaskRevive', type: 'enum', default: 'discard', enumValues: ['resume', 'discard'], description: '后台任务复活策略' },
   // info 错误上限
   { id: 'agent.maxConsecutiveMistakes', type: 'number', default: 5, description: '最大连续错误数' },
   { id: 'agent.mistakeLimitEnabled', type: 'boolean', default: true, description: '错误上限启用' },

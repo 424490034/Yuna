@@ -45,6 +45,10 @@ export interface AnthropicCountTokensBackendOptions {
   timeoutMs?: number;
   /** 请求实现（可注入替身，不触网） */
   fetchImpl?: AnthropicFetchImpl;
+  /** 系统提示（与常规轮同源） */
+  system?: string;
+  /** 工具定义（与常规轮同源） */
+  tools?: readonly unknown[];
 }
 
 /** 官方端点后端（异步计数，含降级结论） */
@@ -218,6 +222,8 @@ export function createAnthropicCountTokensBackend(
         apiKey,
         model: context.modelId || defaultModelId,
         messages: countable,
+        ...(options.system ? { system: options.system } : {}),
+        ...(options.tools && options.tools.length > 0 ? { tools: options.tools } : {}),
       });
       const execution = await executeCountTokensRequest(request, fetchImpl, timeoutMs);
       if (execution.success) {

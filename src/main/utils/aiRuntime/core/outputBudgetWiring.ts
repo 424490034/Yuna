@@ -109,6 +109,12 @@ export interface OutputBudgetFacts {
   messages: readonly unknown[];
   // info 调用方请求的输出上限
   maxTokens?: number;
+  // info 最近一次 provider usage 锚（prompt 消息下标 + 输入 token）
+  usageAnchor?: { index: number; tokens: number };
+  // info 宿主在上下文窗口处停止生成（true 时不做拟合）
+  stopsOutputAtContextWindow?: boolean;
+  // info 始终显式发送输出上限（影响 OpenRouter 省略 cap 判定）
+  alwaysSendMaxTokens?: boolean;
 }
 
 /**
@@ -124,11 +130,14 @@ export function fitRuntimeOutputTokens(facts: OutputBudgetFacts): number | undef
     contextWindow,
     // info OpenRouter 承载时省略默认 cap（由上游自限）
     isOpenRouterHost: facts.vendorId === 'openrouter',
+    ...(facts.stopsOutputAtContextWindow === true ? { stopsOutputAtContextWindow: true } : {}),
+    ...(facts.alwaysSendMaxTokens === true ? { alwaysSendMaxTokens: true } : {}),
   };
   const prompt: OutputBudgetPrompt = {
     systemPrompt: facts.systemPrompt ? [facts.systemPrompt] : [],
     tools: toolDefinitionFragments(facts.tools),
     messages: facts.messages,
+    ...(facts.usageAnchor ? { usageAnchor: facts.usageAnchor } : {}),
   };
   // info 文本计数走统一计量门面（提供模型上下文时）；无上下文时回退字符级估算
   const counter = createMeteredTokenCounter(

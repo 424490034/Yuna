@@ -1,0 +1,167 @@
+/**
+ * 方言解码、泄漏修复与流转换单测。
+ */
+
+import { createIncrementalToolCallDecoder, parseToolCalls, safeVisibleCut } from '../decoder';
+import { findLeaks, repairLeaks } from '../leakGuard';
+import type { LanguageModelV3StreamPart } from '@ai-sdk/provider';
+import { createInlineProviderStreamTransform, createInlineStreamDecoder } from '../streamTransformCore';
+import { DIALECT_MARKERS, escapeDialectText, getDialectProfile } from '../types';
+
+describe('decoder · yuan 形状', () => {
+  it('完整块解析为调用并保留正文', () => {
+    const result = parseToolCalls('前<tool_call name="read">{"p":"a"}</tool_call>后');
+    expect(result.incomplete).toBe(false);
+    expect(result.text).toBe('前后');
+    expect(result.calls).toEqual([{ name: 'read', args: { p: 'a' }, valid: true }]);
+  });
+
+  it('半截开始标记留缓冲，不提前输出可见文本', () => {
+    const decoder = createIncrementalToolCallDecoder('yuan');
+    const first = decoder.push('前<tool_ca');
+    expect(first.text).toBe('前');
+    expect(first.incomplete).toBe(false);
+    const second = decoder.push('ll name="read">{"p":"a"}</tool_call>后');
+    expect(second.calls).toHaveLength(1);
+    expect(second.text).toBe('后');
+    expect(decoder.buffered()).toBe('');
+  });
+
+  it('未闭合调用块保持 incomplete 并留缓冲', () => {
+    const decoder = createIncrementalToolCallDecoder('yuan');
+    decoder.push('<tool_call name="read">{"p":');
+    const flushed = decoder.flush();
+    expect(flushed.incomplete).toBe(true);
+    expect(flushed.calls).toEqual([]);
+  });
+
+  it('safeVisibleCut 保留任意标记的半帧', () => {
+    expect(safeVisibleCut('abc</tool_ca')).toBe(3);
+    expect(safeVisibleCut('abc<invo')).toBe(3);
+  });
+});
+
+describe('decoder · 常用 provider 方言', () => {
+  it('anthropic invoke/parameter 解析', () => {
+    const text =
+      '<function_calls><invoke name="read"><parameter name="path">a.ts</parameter>' +
+      '<parameter name="limit">10</parameter></invoke></function_calls>';
+    const result = parseToolCalls(text, 'anthropic');
+    expect(result.calls).toEqual([
+      { name: 'read', args: { path: 'a.ts', limit: 10 }, valid: true },
+    ]);
+  });
+
+  it('qwen/hermes JSON 标签解析并跳过半帧包装', () => {
+    const decoder = createIncrementalToolCallDecoder('qwen');
+    const first = decoder.push('<tool_call>{"name":"grep","arguments":{"q":');
+    expect(first.calls).toEqual([]);
+    const second = decoder.push('"abc"}}</tool_call>');
+    expect(second.calls).toEqual([{ name: 'grep', args: { q: 'abc' }, valid: true }]);
+  });
+});
+
+describe('leakGuard', () => {
+  it('目录块包含调用块时合并区间，不重复删除', () => {
+    const text =
+      '开始<tool_catalog><tool_call name="read">{"p":"a"}</tool_call></tool_catalog>结束';
+    const leaks = findLeaks(text);
+    expect(leaks).toHaveLength(1);
+    expect(leaks[0].kind).toBe('catalog-block');
+    expect(repairLeaks(text).text).toBe('开始结束');
+  });
+
+  it('尾部半截标记作为 partial-marker 移除', () => {
+    const repaired = repairLeaks('正文<tool_call name="read">{"p":');
+    expect(repaired.text).toBe('正文');
+    expect(repaired.leakCount).toBe(1);
+  });
+
+  it('多种方言标记同文本只删除一次', () => {
+    const text = '<invoke name="a"><parameter name="x">1</parameter></invoke>';
+    expect(repairLeaks(text).text).toBe('');
+  });
+});
+
+describe('streamTransformCore', () => {
+  it('内联解码产出文本与工具调用，未知工具按泄漏丢弃', () => {
+    const decoder = createInlineStreamDecoder({
+      dialectId: 'yuan',
+      toolNames: new Set(['read']),
+    });
+    const parts = decoder.feed('hi <tool_call name="read">{"p":"a"}</tool_call>');
+    expect(parts).toEqual([
+      { type: 'text', text: 'hi ' },
+      { type: 'tool-call', toolCallId: 'inline-tc-1', toolName: 'read', input: { p: 'a' } },
+    ]);
+    expect(decoder.feed('<tool_call name="unknown">{}</tool_call>')).toEqual([]);
+  });
+
+  it('provider 流转换保留正文顺序并插入 tool-call', async () => {
+    const transform = createInlineProviderStreamTransform({
+      dialectId: 'yuan',
+      toolNames: new Set(['read']),
+    });
+    const source = new ReadableStream<LanguageModelV3StreamPart>({
+      start(controller) {
+        const parts: LanguageModelV3StreamPart[] = [
+          { type: 'stream-start', warnings: [] },
+          { type: 'text-start', id: 'up' },
+          {
+            type: 'text-delta',
+            id: 'up',
+            delta: '前<tool_call name="read">{"p":"a"}</tool_call>后',
+          },
+          { type: 'text-end', id: 'up' },
+          {
+            type: 'finish',
+            finishReason: { unified: 'stop', raw: 'stop' },
+            usage: {
+              inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 1, text: 1, reasoning: 0 },
+            },
+          },
+        ];
+        for (const part of parts) {
+          controller.enqueue(part);
+        }
+        controller.close();
+      },
+    });
+    const reader = source.pipeThrough(transform).getReader();
+    const parts: LanguageModelV3StreamPart[] = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      parts.push(value);
+    }
+    const types = parts.map((part) => part.type);
+    expect(types).toEqual([
+      'stream-start',
+      'text-start',
+      'text-delta',
+      'text-end',
+      'tool-call',
+      'text-start',
+      'text-delta',
+      'text-end',
+      'finish',
+    ]);
+    expect(parts.filter((part) => part.type === 'tool-call')).toHaveLength(1);
+    const finish = parts.find((part) => part.type === 'finish');
+    expect(finish && finish.type === 'finish' ? finish.finishReason.unified : '').toBe('tool-calls');
+  });
+});
+
+describe('encoder 转义', () => {
+  it('参数中的结束标记被转义后可原样解析', () => {
+    const profile = getDialectProfile('qwen');
+    const raw = JSON.stringify({ text: `x${DIALECT_MARKERS.callClose}y` });
+    const escaped = escapeDialectText(raw, profile);
+    expect(escaped).not.toContain(DIALECT_MARKERS.callClose);
+    const decoded = JSON.parse(escaped) as { text: string };
+    expect(decoded.text).toContain(DIALECT_MARKERS.callClose);
+  });
+});

@@ -98,4 +98,38 @@ describe('fitRuntimeOutputTokens', () => {
     expect(typeof fitted).toBe('number');
     expect(fitted).toBeGreaterThanOrEqual(1024);
   });
+  it('usage 锚命中时仅计尾部，不全量重算', () => {
+    const fitted = fitRuntimeOutputTokens({
+      contextWindow: 1000,
+      maxOutputTokens: 4096,
+      vendorId: 'deepseek',
+      messages: [userMessage(200_000)],
+      maxTokens: 4096,
+      usageAnchor: { index: -1, tokens: 100 },
+    });
+    expect(fitted).toBe(1024);
+  });
+
+  it('stopsOutputAtContextWindow 时不拟合', () => {
+    const fitted = fitRuntimeOutputTokens({
+      contextWindow: 800,
+      maxOutputTokens: 4096,
+      vendorId: 'deepseek',
+      messages: [userMessage(200_000)],
+      maxTokens: 4096,
+      stopsOutputAtContextWindow: true,
+    });
+    expect(fitted).toBe(4096);
+  });
+
+  it('alwaysSendMaxTokens 时 OpenRouter 不省略 cap', () => {
+    const fitted = fitRuntimeOutputTokens({
+      contextWindow: 200_000,
+      maxOutputTokens: 4096,
+      vendorId: 'openrouter',
+      messages: [userMessage(400)],
+      alwaysSendMaxTokens: true,
+    });
+    expect(fitted).toBe(4096);
+  });
 });

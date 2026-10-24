@@ -16,6 +16,8 @@ import {
 } from './systemPromptGovernanceCore';
 
 /** 磁盘技能条目（扫描结果宽松形状） */
+import { resolveRuleBuckets } from './contextEntries/ruleBucketsCore';
+
 export type AgentPrepSkill = {
   /** 技能 slug（目录名） */
   slug: string;
@@ -115,26 +117,64 @@ export function renderDirContextBlock(entries: string[]): string | null {
  * @param budgetBytes 聚合预算（缺省 64KB）
  * @returns 预算内规则、降级条目列表与降级数量
  */
+/**
+ * 按全局分桶预算挑选条目（token 口径；超预算条目降级）
+ *
+ * @param items 待挑选条目
+ * @param budgetBytes 聚合预算（字节，内部按 4 字符≈1 token 换算）
+ * @param sourceOf 来源标识（用于稳定排序与观测）
+ * @returns 接受与降级条目
+ */
+function pickByRuleBuckets<T>(
+  items: readonly T[],
+  budgetBytes: number,
+  sourceOf: (item: T, index: number) => string,
+  tokensOf: (item: T) => number,
+): { accepted: T[]; demoted: T[] } {
+  if (items.length === 0) {
+    return { accepted: [], demoted: [] };
+  }
+  const totalBudget = Math.max(1, Math.floor(budgetBytes / 4));
+  const result = resolveRuleBuckets(
+    items.map((item, index) => ({
+      kind: 'rule' as const,
+      source: sourceOf(item, index),
+      tokens: tokensOf(item),
+    })),
+    { totalBudget, defaultBudgets: { rule: totalBudget }, strategy: 'trim-newest' },
+  );
+  // info 分桶结果按来源回填：未命中接受的条目降级为索引；
+  // info 首条恒保留（单条即超预算时仍注入，避免规则完全失效）
+  const acceptedSources = new Set(result.accepted.map((entry) => entry.source));
+  if (acceptedSources.size === 0 && items.length > 0) {
+    acceptedSources.add(sourceOf(items[0], 0));
+  }
+  const accepted: T[] = [];
+  const demoted: T[] = [];
+  items.forEach((item, index) => {
+    if (acceptedSources.has(sourceOf(item, index))) {
+      accepted.push(item);
+    } else {
+      demoted.push(item);
+    }
+  });
+  return { accepted, demoted };
+}
+
 export function enforceRulesTotalBudget(
   rules: AgentPrepRule[],
   budgetBytes = RULES_TOTAL_BUDGET_BYTES,
 ): { rules: AgentPrepRule[]; droppedCount: number; demotedRules: AgentPrepRule[] } {
-  const out: AgentPrepRule[] = [];
-  const demotedRules: AgentPrepRule[] = [];
-  let used = 0;
-  let droppedCount = 0;
-  for (const rule of rules) {
-    const cost = Buffer.byteLength(rule.content, 'utf8') + Buffer.byteLength(rule.relPath, 'utf8') + 8;
-    if (used + cost > budgetBytes && out.length > 0) {
-      // info 超限条目降级为索引条目（正文可经 read_file 回读），不再静默丢弃
-      demotedRules.push(rule);
-      droppedCount += 1;
-      continue;
-    }
-    out.push(rule);
-    used += cost;
-  }
-  return { rules: out, droppedCount, demotedRules };
+  const { accepted, demoted } = pickByRuleBuckets(
+    rules,
+    budgetBytes,
+    (rule) => rule.relPath,
+    (rule) =>
+      Math.ceil(
+        (Buffer.byteLength(rule.content, 'utf8') + Buffer.byteLength(rule.relPath, 'utf8') + 8) / 4,
+      ),
+  );
+  return { rules: accepted, droppedCount: demoted.length, demotedRules: demoted };
 }
 
 /** 系统提示端到端总预算（字节；各段独立护栏之外的最终断路器，防新增注入块无声绕过） */
@@ -985,24 +1025,18 @@ export function enforceConfiguredRuleBlocksBudget(
   if (blocks.length === 0) {
     return blocks;
   }
-  const out: string[] = [];
-  let used = 0;
-  let dropped = 0;
-  for (const block of blocks) {
-    const cost = Buffer.byteLength(block, 'utf8');
-    if (out.length > 0 && used + cost > budgetBytes) {
-      dropped += 1;
-      continue;
-    }
-    out.push(block);
-    used += cost + 2;
-  }
-  if (dropped > 0) {
-    out.push(
-      `…（设置规则总预算 ${Math.round(budgetBytes / 1024)}KB 已超，省略 ${dropped} 条规则块；请在设置中启停规则或精简内容）`,
+  const { accepted, demoted } = pickByRuleBuckets(
+    blocks,
+    budgetBytes,
+    (_block, index) => String(index),
+    (block) => Math.ceil(Buffer.byteLength(block, 'utf8') / 4),
+  );
+  if (demoted.length > 0) {
+    accepted.push(
+      `…（设置规则总预算 ${Math.round(budgetBytes / 1024)}KB 已超，省略 ${demoted.length} 条规则块；请在设置中启停规则或精简内容）`,
     );
   }
-  return out;
+  return accepted;
 }
 
 /** always 规则块渲染（仅 enabled+always） */

@@ -33,6 +33,32 @@ export interface ConsolidatedMemoryNotes {
   result: ConsolidationResult;
 }
 
+/** 合并后正文最大长度（字符） */
+const MERGED_CONTENT_MAX_CHARS = 4000;
+
+/**
+ * 合并正文（去重行，保留先出现顺序）
+ *
+ * @param primary 保留条目正文
+ * @param absorbed 被归并条目正文
+ * @returns 合并正文
+ */
+function mergeContent(primary: string, absorbed: readonly string[]): string {
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const source of [primary, ...absorbed]) {
+    for (const raw of source.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || seen.has(line)) {
+        continue;
+      }
+      seen.add(line);
+      lines.push(line);
+    }
+  }
+  return lines.join('\n').slice(0, MERGED_CONTENT_MAX_CHARS);
+}
+
 /**
  * 巩固一批抽取条目
  *
@@ -62,8 +88,47 @@ export function consolidateExtractedNotes(
     ...options,
   });
   const keptIds = new Set(result.kept.map((candidate) => candidate.id));
+  // info 被归并条目按存活条目聚合：正文与分类写回存活条目，避免合并只留最长一条
+  const absorbedBySurvivor = new Map<string, number[]>();
+  for (const record of result.merged) {
+    const survivorId = record.into.id;
+    const bucket = absorbedBySurvivor.get(survivorId) ?? [];
+    for (const fromId of record.fromIds) {
+      if (fromId === survivorId) {
+        continue;
+      }
+      const index = Number(fromId.replace(/^note-/, ''));
+      if (Number.isInteger(index) && notes[index]) {
+        bucket.push(index);
+      }
+    }
+    absorbedBySurvivor.set(survivorId, bucket);
+  }
   return {
-    notes: notes.filter((_, index) => keptIds.has(`note-${index}`)),
+    notes: notes
+      .map((note, index) => {
+        const id = `note-${index}`;
+        if (!keptIds.has(id)) {
+          return null;
+        }
+        const absorbed = absorbedBySurvivor.get(id);
+        if (!absorbed || absorbed.length === 0) {
+          return note;
+        }
+        const mergedContent = mergeContent(
+          note.content,
+          absorbed.map((absorbedIndex) => notes[absorbedIndex].content),
+        );
+        const category =
+          note.category ??
+          absorbed.map((absorbedIndex) => notes[absorbedIndex].category).find(Boolean);
+        return {
+          ...note,
+          content: mergedContent,
+          ...(category ? { category } : {}),
+        };
+      })
+      .filter((note): note is MemoryNoteInput => note !== null),
     result,
   };
 }

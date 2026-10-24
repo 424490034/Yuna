@@ -80,23 +80,27 @@ interface TextPartLike {
  * string content 直接替换；数组 content 逐 part 替换其 text 字段（其余 part 原样保留）。
  * 无任何命中时返回原数组引用（零拷贝，不破坏调用方等值判断）
  */
-export function redactModelMessages<T extends RedactableMessage>(
-  messages: T[],
-  secrets: SecretEntry[],
+/**
+ * 按文本变换遍历消息（string content 与 content part 的 text 字段）
+ *
+ * @param messages 消息序列
+ * @param transform 文本变换
+ * @returns 变更后的消息序列（无变化时返回原引用）
+ */
+export function transformModelMessages<T extends RedactableMessage>(
+  messages: readonly T[],
+  transform: (text: string) => string,
 ): T[] {
-  if (secrets.length === 0) {
-    return messages;
-  }
   let changed = false;
   const next = messages.map((message) => {
     const { content } = message;
     if (typeof content === 'string') {
-      const redacted = redactSecrets(content, secrets);
-      if (redacted.redactedCount === 0) {
+      const transformed = transform(content);
+      if (transformed === content) {
         return message;
       }
       changed = true;
-      return { ...message, content: redacted.text } as T;
+      return { ...message, content: transformed } as T;
     }
     if (!Array.isArray(content)) {
       return message;
@@ -108,10 +112,11 @@ export function redactModelMessages<T extends RedactableMessage>(
         typeof part === 'object' &&
         typeof (part as TextPartLike).text === 'string'
       ) {
-        const redacted = redactSecrets((part as TextPartLike).text as string, secrets);
-        if (redacted.redactedCount > 0) {
+        const current = (part as TextPartLike).text as string;
+        const transformed = transform(current);
+        if (transformed !== current) {
           partChanged = true;
-          return { ...(part as object), text: redacted.text };
+          return { ...(part as object), text: transformed };
         }
       }
       return part;
@@ -122,5 +127,25 @@ export function redactModelMessages<T extends RedactableMessage>(
     changed = true;
     return { ...message, content: nextParts } as T;
   });
-  return changed ? next : messages;
+  return changed ? next : (messages as T[]);
+}
+
+/**
+ * 对消息正文中的密钥值做占位替换
+ *
+ * string content 直接替换；数组 content 替换 part 的 text 字段，其余 part 原样保留。
+ * 无任何命中时返回原引用（调用方可用引用判断是否发生变化）。
+ *
+ * @param messages 消息序列
+ * @param secrets 密钥条目
+ * @returns 替换后的消息序列
+ */
+export function redactModelMessages<T extends RedactableMessage>(
+  messages: readonly T[],
+  secrets: SecretEntry[],
+): T[] {
+  if (secrets.length === 0) {
+    return messages as T[];
+  }
+  return transformModelMessages(messages, (text) => redactSecrets(text, secrets).text);
 }

@@ -230,6 +230,16 @@ describe('SSH 连接池', () => {
     expect(pool.nextRetryDelay(key)).toBe(250);
   });
 
+  it('按目标读取退避：连接移出池后仍可生效', () => {
+    const pool = createSshPool({ reconnectBaseMs: 100, reconnectMaxMs: 250 });
+    const lease = pool.acquire(target, 1);
+    pool.markBroken(lease!.connectionId, 2);
+    expect(pool.nextRetryDelayForTarget(target)).toBe(100);
+    const second = pool.acquire(target, 3);
+    pool.markBroken(second!.connectionId, 4);
+    expect(pool.nextRetryDelayForTarget(target)).toBe(200);
+  });
+
   it('空闲超时回收，占用连接不回收', () => {
     const pool = createSshPool({ idleEvictionMs: 100, maxPerTarget: 2 });
     const busy = pool.acquire(target, 0);

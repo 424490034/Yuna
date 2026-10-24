@@ -122,6 +122,10 @@ export interface CountTokensRequestParams {
   model: string;
   /** 已过滤的消息体 */
   messages: readonly AnthropicCountMessage[];
+  /** 系统提示（与常规轮同源，参与官方计量） */
+  system?: string;
+  /** 工具定义（与常规轮同源，参与官方计量） */
+  tools?: readonly unknown[];
 }
 
 /**
@@ -135,7 +139,12 @@ export function buildCountTokensRequest(params: CountTokensRequestParams): Count
       'x-api-key': params.apiKey,
       'anthropic-version': ANTHROPIC_COUNT_TOKENS_API_VERSION,
     },
-    body: JSON.stringify({ model: params.model, messages: params.messages }),
+    body: JSON.stringify({
+      model: params.model,
+      messages: params.messages,
+      ...(params.system ? { system: params.system } : {}),
+      ...(params.tools && params.tools.length > 0 ? { tools: params.tools } : {}),
+    }),
   };
 }
 

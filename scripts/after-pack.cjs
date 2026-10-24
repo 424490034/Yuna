@@ -545,6 +545,17 @@ module.exports = async function afterPack(context) {
   } else {
     resourcesDir = join(appOutDir, 'resources');
   }
+  // 复制国产 tokenizer 词表（若已构建）；缺失不阻塞打包，运行期缺表会显式报错并给出安装指引
+  const tokenizerTablesSrc = join(projectRoot, 'node_modules', '.cache', 'yuna', 'tokenizer-tables');
+  const tokenizerTablesDest = join(resourcesDir, 'tokenizer-tables');
+  if (existsSync(tokenizerTablesSrc)) {
+    mkdirSync(tokenizerTablesDest, { recursive: true });
+    cpSync(tokenizerTablesSrc, tokenizerTablesDest, { recursive: true });
+    console.log('[after-pack] ✅ tokenizer tables copied.');
+  } else {
+    console.warn('[after-pack] ⚠️  tokenizer tables not found; run scripts/build-tokenizer-tables.mjs before packaging.');
+  }
+
   const openclawRoot = join(resourcesDir, 'openclaw');
   const dest = join(openclawRoot, 'node_modules');
   const nodeModulesRoot = join(projectRoot, 'node_modules');

@@ -218,6 +218,14 @@ type ChatStreamPayloadCore =
 	  }
 	| {
 			threadId: string;
+			type: 'agent_ui_hint';
+			/** 是否成功（false 用警示色） */
+			ok?: boolean;
+			/** 提示正文（侧路问答结果 / 自动重置建议） */
+			message: string;
+	  }
+	| {
+			threadId: string;
 			type: 'continuation_scheduled';
 			/** 本轮为第几次自动续跑（用户消息之间计数） */
 			round: number;

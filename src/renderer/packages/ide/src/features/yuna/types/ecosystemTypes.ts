@@ -1,0 +1,114 @@
+/**
+ * 生态面板类型契约（与主进程 `/ide/ecosystem/rpc` 响应一致）。
+ */
+
+/** 条目类型 */
+export type EcosystemItemKind = 'skill' | 'command' | 'agent' | 'plugin';
+
+/** 来源层级 */
+export type EcosystemSource = 'builtin' | 'plugin' | 'user' | 'project';
+
+/** 发现条目 */
+export interface EcosystemItem {
+	/** 类型 */
+	kind: EcosystemItemKind;
+	/** 名称 */
+	name: string;
+	/** 来源 */
+	source: EcosystemSource;
+	/** 路径或命令标识 */
+	path: string;
+	/** 版本（可选） */
+	version?: string;
+	/** 描述（可选） */
+	description?: string;
+}
+
+/** 覆盖记录 */
+export interface EcosystemDuplicate {
+	/** 类型 */
+	kind: EcosystemItemKind;
+	/** 名称 */
+	name: string;
+	/** 保留项 */
+	kept: EcosystemItem;
+	/** 被覆盖项 */
+	dropped: EcosystemItem[];
+}
+
+/** 发现快照 */
+export interface EcosystemDiscoverySnapshot {
+	/** 工作区根 */
+	workspaceRoot: string | null;
+	/** 扫描时间戳 */
+	scannedAt: number;
+	/** 条目 */
+	items: EcosystemItem[];
+	/** 覆盖记录 */
+	duplicates: EcosystemDuplicate[];
+	/** 统计 */
+	summary: {
+		/** 总数 */
+		total: number;
+		/** 按类型 */
+		byKind: Record<string, number>;
+		/** 按来源 */
+		bySource: Record<string, number>;
+	};
+	/** 扫描错误 */
+	errors: string[];
+}
+
+/** 钩子类型 */
+export type EcosystemHookKind = 'pre-tool' | 'post-tool' | 'session-end';
+
+/** 钩子配置条目 */
+export interface EcosystemHookEntry {
+	/** 名称 */
+	name: string;
+	/** 类型 */
+	kind: EcosystemHookKind;
+	/** 工具匹配器 */
+	matcher: string;
+	/** 子进程命令 */
+	command: string;
+	/** 超时（毫秒） */
+	timeoutMs: number;
+	/** 是否启用 */
+	enabled: boolean;
+}
+
+/** 工作区钩子状态 */
+export interface EcosystemHooksStatus {
+	/** 工作区根 */
+	workspaceRoot: string | null;
+	/** 配置文件路径 */
+	configPath: string | null;
+	/** 文件是否存在 */
+	exists: boolean;
+	/** 设置开关 */
+	enabled: boolean;
+	/** 当前配置是否已审批 */
+	approved: boolean;
+	/** 配置指纹 */
+	configHash: string;
+	/** 钩子条目 */
+	hooks: EcosystemHookEntry[];
+	/** 解析错误 */
+	errors: string[];
+}
+
+/** RPC 响应 */
+export interface EcosystemRpcResponse {
+	/** 是否成功 */
+	ok: boolean;
+	/** 错误说明 */
+	error?: string;
+	/** 发现快照 */
+	discovery?: EcosystemDiscoverySnapshot;
+	/** 钩子状态 */
+	hooks?: EcosystemHooksStatus;
+}
+
+/** RPC 动作 */
+export type EcosystemRpcAction = 'getState' | 'refresh' | 'clearHooksApproval';

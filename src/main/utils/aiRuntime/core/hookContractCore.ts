@@ -28,6 +28,8 @@ export interface HookPayload {
   toolName?: string;
   /** 入参 / 结果 */
   input?: unknown;
+  /** 工具执行结果（仅后置钩子） */
+  result?: unknown;
   /** 会话 id */
   sessionId?: string;
 }

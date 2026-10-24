@@ -9,6 +9,7 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { decodeTextBuffer } from '../../core/textEncoding';
+import { redactMemoryTextFields } from './memoryRuntimeCore';
 import {
   normalizeTrustTier,
   parseTrustTierFromFrontmatter,
@@ -160,6 +161,29 @@ function slugify(title: string): string {
 }
 
 /**
+ * 合并记忆正文（跨会话同标题写入时去重合并，保留历史行）
+ *
+ * @param existing 既有正文
+ * @param incoming 新正文
+ * @returns 合并正文（上限 4000 字符）
+ */
+function mergeMemoryBody(existing: string, incoming: string): string {
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const source of [existing, incoming]) {
+    for (const raw of source.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || seen.has(line)) {
+        continue;
+      }
+      seen.add(line);
+      lines.push(line);
+    }
+  }
+  return lines.join('\n').slice(0, 4000);
+}
+
+/**
  * 写入记忆条目并重建入口索引。
  * 支持可选 category 子目录（单层、清洗后合法名，防穿越）；单次上限 5 条。
  * 返回本次新写入的相对文件名列表；失败抛出由调用方兜底。
@@ -172,26 +196,29 @@ export async function appendMemoryNotes(
   await fs.mkdir(memoryDir, { recursive: true });
   const written: string[] = [];
   for (const note of notes.slice(0, 5)) {
-    // info 子目录清洗：仅保留单词字符与连字符，拒绝空段与穿越
+    // info 落盘前统一脱敏，避免密钥写入记忆并回注上下文
+    const safeTitle = redactMemoryTextFields(note.title.replace(/\r?\n/g, ' ').trim());
+    const safeDescription = redactMemoryTextFields(note.description.replace(/\r?\n/g, ' ').trim());
+    const safeContent = redactMemoryTextFields(note.content.trim());
+    // info 子目录清洗：仅保留安全字符，拒绝空目录穿越
     const category = (note.category ?? '').trim().replace(/[^\w-]+/g, '-');
     const targetDir = category && category !== '-' ? path.join(memoryDir, category) : memoryDir;
     if (!targetDir.startsWith(memoryDir)) {
       continue;
     }
     await fs.mkdir(targetDir, { recursive: true });
-    // info 确定性文件名（标题 slug，模型 filename 同名覆盖语义）：
-    // info 旧实现日期+随机串命名导致同主题记忆每轮新建重复文件、索引无限膨胀
+    // info 文件名由脱敏后的标题 slug 生成，避免敏感片段进入路径
     const filename = category
-      ? `${category}/${slugify(note.title)}.md`
-      : `${slugify(note.title)}.md`;
+      ? `${category}/${slugify(safeTitle)}.md`
+      : `${slugify(safeTitle)}.md`;
     // info 写入可信度分级：来源推导 trustTier，抽取类默认 inferred（语义未经用户直述确认）
     const source = note.source ?? 'extraction';
     const trustTier = normalizeTrustTier(undefined, source);
     const veracity = note.veracity ?? veracityFromSource(source);
     const frontmatter =
       `---\n` +
-      `name: ${note.title.replace(/\r?\n/g, ' ').trim()}\n` +
-      `description: ${note.description.replace(/\r?\n/g, ' ').trim()}\n` +
+      `name: ${safeTitle}\n` +
+      `description: ${safeDescription}\n` +
       (note.type ? `type: ${note.type.trim()}\n` : '') +
       `veracity: ${veracity}\n` +
       `trustTier: ${trustTier}\n` +
@@ -199,9 +226,21 @@ export async function appendMemoryNotes(
       `---\n\n`;
     // info 原子写入（临时文件 + rename）：写入中断不留半写主题文件
     const targetPath = path.join(memoryDir, filename);
+    // info 跨会话同标题写入：与既有正文去重合并，避免后写覆盖历史记忆
+    let content = safeContent;
+    try {
+      const existing = await fs.readFile(targetPath, 'utf-8');
+      const matched = existing.match(/^---[\s\S]*?\n---\n\n([\s\S]*)$/);
+      const existingBody = matched?.[1] ?? '';
+      if (existingBody.trim()) {
+        content = mergeMemoryBody(existingBody, safeContent);
+      }
+    } catch {
+      // info 文件不存在即首次写入
+    }
     const tmpPath = `${targetPath}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
     try {
-      await fs.writeFile(tmpPath, `${frontmatter}${note.content.trim()}\n`, 'utf-8');
+      await fs.writeFile(tmpPath, `${frontmatter}${content}\n`, 'utf-8');
       await fs.rename(tmpPath, targetPath);
     } catch (err) {
       await fs.rm(tmpPath, { force: true }).catch(() => undefined);

@@ -84,6 +84,8 @@ export interface SshPool {
   evictIdle(now?: number): string[];
   /** 读取重连延迟 */
   nextRetryDelay(connectionId: string): number;
+  /** 按目标读取重连延迟（断链后连接已移出池，按目标键退避） */
+  nextRetryDelayForTarget(target: SshTarget): number;
   /** 读取统计 */
   stats(key?: string): SshPoolStats;
   /** 读取连接 */
@@ -209,6 +211,14 @@ export function createSshPool(options: SshPoolOptions = {}): SshPool {
     return jitter ? jitter(delay) : delay;
   };
 
+  /** 按目标读取重连延迟（不依赖连接是否仍在池内） */
+  const nextRetryDelayForTarget = (target: SshTarget): number => {
+    const key = sshTargetKey(target);
+    const attempt = Math.max(1, failureCounters.get(key) ?? 1);
+    const delay = Math.min(reconnectMaxMs, reconnectBaseMs * 2 ** (attempt - 1));
+    return jitter ? jitter(delay) : delay;
+  };
+
   /** 读取统计 */
   const stats = (key?: string): SshPoolStats => {
     const source = key ? listByKey(key) : [...connections.values()];
@@ -227,6 +237,7 @@ export function createSshPool(options: SshPoolOptions = {}): SshPool {
     keepAlive,
     evictIdle,
     nextRetryDelay,
+    nextRetryDelayForTarget,
     stats,
     get: (connectionId) => {
       const connection = connections.get(connectionId);

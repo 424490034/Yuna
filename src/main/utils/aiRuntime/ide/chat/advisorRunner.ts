@@ -8,6 +8,7 @@ import { generateText, stepCountIs, type ToolSet } from 'ai';
 import type { AIAssistantRuntimeConfig } from '../../core/types';
 import { createLanguageModel } from '../../core/modelFactory';
 import { buildAdvisorReviewInput, parseAdvisorNotes, type AdvisorNote } from './advisorCore';
+import { waitBeforeModelCall } from '../../core/pause/pauseBoundary';
 
 /** advisor 审阅选项 */
 export interface AdvisorReviewOptions {
@@ -27,6 +28,10 @@ export interface AdvisorReviewOptions {
   maxOutputTokens?: number;
   /** 单次审阅超时（默认 60s） */
   timeoutMs?: number;
+  /** 线程 id，用于暂停门控 */
+  threadId?: string;
+  /** 外部取消信号 */
+  signal?: AbortSignal;
 }
 
 /** 默认工具步数上限 */
@@ -43,6 +48,12 @@ const ADVISOR_DEFAULT_TIMEOUT_MS = 60_000;
 export async function runAdvisorReview(options: AdvisorReviewOptions): Promise<AdvisorNote[]> {
   try {
     const transcript = buildAdvisorReviewInput(options.transcript);
+    // info 暂停门控：用户暂停时不在后台继续消耗模型调用
+    await waitBeforeModelCall({
+      ...(options.threadId ? { threadId: options.threadId } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? ADVISOR_DEFAULT_TIMEOUT_MS);
     const result = await generateText({
       model: createLanguageModel(options.modelConfig),
       system: options.systemPrompt,
@@ -52,7 +63,9 @@ export async function runAdvisorReview(options: AdvisorReviewOptions): Promise<A
         : {}),
       maxOutputTokens: options.maxOutputTokens ?? ADVISOR_DEFAULT_MAX_OUTPUT_TOKENS,
       temperature: 0,
-      abortSignal: AbortSignal.timeout(options.timeoutMs ?? ADVISOR_DEFAULT_TIMEOUT_MS),
+      abortSignal: options.signal
+        ? AbortSignal.any([options.signal, timeoutSignal])
+        : timeoutSignal,
     });
     return parseAdvisorNotes(result.text, options.previouslySeen);
   } catch {

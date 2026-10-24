@@ -146,6 +146,9 @@ export function fitOutputTokensToContextWindow(
   if (model.stopsOutputAtContextWindow === true) return maxTokens;
 
   const room = contextWindow - countPromptTokens(prompt, counter) - OUTPUT_FIT_HEADWAY_TOKENS;
-  if (room >= requested) return maxTokens;
+  if (room >= requested) {
+    // info 始终显式发送上限的宿主：未给定 maxTokens 时补上模型默认值，而非省略
+    return maxTokens ?? (model.alwaysSendMaxTokens === true ? requested : undefined);
+  }
   return Math.max(MIN_FITTED_OUTPUT_TOKENS, room);
 }

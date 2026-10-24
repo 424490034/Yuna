@@ -382,6 +382,13 @@ function* handleResponsesEvent(
       if (!event.item) {
         return;
       }
+      // info 原生压缩项：记录可观测摘要长度，不当作工具调用继续下发
+      if (event.item.type === 'compaction') {
+        aiLogger.info(
+          `[responses] 原生压缩项: summaryLen=${typeof event.item.summary === 'string' ? event.item.summary.length : 0}`,
+        );
+        return;
+      }
       const itemCall = readToolCallFromItem(event.item);
       if (!itemCall) {
         return;

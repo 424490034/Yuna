@@ -4,6 +4,7 @@ import * as path from 'node:path';
 
 import {
   appendBranchEntry,
+  appendBudgetTrimEntry,
   appendCompactionEntry,
   appendMessageEntry,
   loadSession,
@@ -99,6 +100,54 @@ describe('sessionStoreCore', () => {
     expect(entries.map((e) => e.kind)).toEqual(['message', 'message', 'compaction']);
     const view = deriveCurrentView(entries);
     expect(view.messages.map((m) => m.content)).toEqual(['摘要', '世界']);
+  });
+
+  it('appendCompactionEntry：压缩线路/签名/用量/工具修订号落盘可回放', async () => {
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't2b', messages });
+    await appendCompactionEntry({
+      root,
+      meta,
+      threadId: 't2b',
+      summary: '原生摘要',
+      firstKeptEntryId: 'm2',
+      tokensBefore: 120,
+      tokensAfter: 40,
+      method: 'summary',
+      line: 'native',
+      signature: 'sig-1',
+      toolsRevision: 'tools-rev-1',
+      usage: { inputTokens: 120, outputTokens: 40 },
+      now: () => 9100,
+    });
+    const entries = await readSessionEntries(
+      sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't2b' }),
+    );
+    const compaction = entries[entries.length - 1];
+    expect(compaction).toMatchObject({
+      kind: 'compaction',
+      line: 'native',
+      signature: 'sig-1',
+      toolsRevision: 'tools-rev-1',
+      usage: { inputTokens: 120, outputTokens: 40 },
+    });
+  });
+
+  it('appendBudgetTrimEntry：裁剪记录覆盖正文且原文条目保留', async () => {
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't2c', messages });
+    await appendBudgetTrimEntry({
+      root,
+      meta,
+      threadId: 't2c',
+      changes: [{ entryId: 'm1', content: '[已裁剪]' }],
+      now: () => 9200,
+    });
+    const entries = await readSessionEntries(
+      sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't2c' }),
+    );
+    expect(entries.some((entry) => entry.kind === 'budget_trim')).toBe(true);
+    expect(entries[0]).toMatchObject({ kind: 'message', content: '你好' });
+    const view = deriveCurrentView(entries);
+    expect(view.messages.map((message) => message.content)).toEqual(['[已裁剪]', '世界']);
   });
 
   it('appendBranchEntry：分叉后派生视图不含被弃消息', async () => {

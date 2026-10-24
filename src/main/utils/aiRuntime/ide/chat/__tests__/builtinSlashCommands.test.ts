@@ -42,9 +42,14 @@ describe('resolveBuiltinSlashCommand', () => {
 describe('listBuiltinSlashCommands', () => {
   it('按规范名升序返回', () => {
     expect(listBuiltinSlashCommands().map((item) => item.name)).toEqual([
+      'btw',
       'compact',
       'context',
+      'debugbundle',
       'export',
+      'pause',
+      'resume',
+      'rewind',
       'share',
       'speak',
       'transcribe',

@@ -26,6 +26,14 @@ export interface CompactionPersistDeps {
     warning?: string;
     /** 压缩来源（可缺省） */
     method?: 'summary' | 'fallback';
+    /** 压缩线路（可缺省） */
+    line?: 'native' | 'local-summary';
+    /** 原生压缩签名块（可缺省） */
+    signature?: string;
+    /** 工具集修订号（可缺省） */
+    toolsRevision?: string;
+    /** provider 报告用量（可缺省） */
+    usage?: { inputTokens?: number; outputTokens?: number };
   }) => Promise<{ id: string; parentId: string | null; ok: boolean }>;
 }
 
@@ -45,6 +53,14 @@ export interface CompactionPersistInput {
   warning?: string;
   /** 压缩来源（可缺省，进压缩标记） */
   method?: 'summary' | 'fallback';
+  /** 压缩线路（可缺省，进持久层供回放） */
+  line?: 'native' | 'local-summary';
+  /** 原生压缩签名块（可缺省） */
+  signature?: string;
+  /** 工具集修订号（可缺省，工具变更后原生回放失效） */
+  toolsRevision?: string;
+  /** provider 报告用量（可缺省） */
+  usage?: { inputTokens?: number; outputTokens?: number };
 }
 
 /**
@@ -96,6 +112,10 @@ export async function persistCompactionEntryCore(
     ...(input.tokensAfter !== undefined ? { tokensAfter: input.tokensAfter } : {}),
     ...(input.warning ? { warning: input.warning } : {}),
     ...(input.method ? { method: input.method } : {}),
+    ...(input.line ? { line: input.line } : {}),
+    ...(input.signature ? { signature: input.signature } : {}),
+    ...(input.toolsRevision ? { toolsRevision: input.toolsRevision } : {}),
+    ...(input.usage ? { usage: input.usage } : {}),
   });
   if (!result.ok) {
     return {};

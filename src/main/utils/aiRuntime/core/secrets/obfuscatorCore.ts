@@ -1,0 +1,141 @@
+/**
+ * 密钥脱敏器（obfuscate / replace 双模式）
+ *
+ * 口径：
+ * - `obfuscate`：以 HMAC(key, value) 生成稳定占位，可逆；占位跨会话稳定；
+ * - `replace`：单向替换为固定标记，不可逆；
+ * - 入站还原只认本实例生成的占位，用户/工具原文中的伪造占位不会被还原。
+ */
+import { createHmac } from 'node:crypto';
+
+/** 脱敏模式 */
+export type SecretTransformMode = 'obfuscate' | 'replace';
+
+/** 脱敏开关（含关闭态） */
+export type SecretTransformSetting = SecretTransformMode | 'off';
+
+/** 脱敏开关环境变量 */
+export const SECRET_TRANSFORM_ENV = 'YUAN_SECRET_TRANSFORM';
+
+/**
+ * 解析脱敏开关
+ *
+ * @param env 环境变量（缺省取进程环境）
+ * @returns 开关（非法值按关闭处理）
+ */
+export function resolveSecretTransformSetting(
+  env: NodeJS.ProcessEnv = process.env,
+): SecretTransformSetting {
+  const raw = (env[SECRET_TRANSFORM_ENV] ?? '').trim().toLowerCase();
+  if (raw === 'obfuscate' || raw === 'replace') {
+    return raw;
+  }
+  return 'off';
+}
+
+/** 密钥条目 */
+export interface SecretObfuscatorSecret {
+  /** 名称（用于占位可读性） */
+  name: string;
+  /** 明文值 */
+  value: string;
+}
+
+/** 构造选项 */
+export interface SecretObfuscatorOptions {
+  /** 模式 */
+  mode: SecretTransformMode;
+  /** 密钥条目 */
+  secrets: readonly SecretObfuscatorSecret[];
+  /** 占位密钥（十六进制） */
+  key: string;
+  /** 最小脱敏长度（缺省 12） */
+  minLength?: number;
+}
+
+/** 脱敏器 */
+export interface SecretObfuscator {
+  /** 模式 */
+  readonly mode: SecretTransformMode;
+  /** 本实例生成的占位（供流式还原识别半帧） */
+  readonly placeholders: readonly string[];
+  /** 出站变换 */
+  transform(text: string): string;
+  /** 入站还原（replace 模式为空操作） */
+  restore(text: string): string;
+}
+
+/** 缺省最小脱敏长度 */
+const DEFAULT_MIN_LENGTH = 12;
+
+/** 占位标签清洗：仅保留小写字母、数字与连字符 */
+function sanitizeLabel(name: string): string {
+  const label = name.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+  return label || 'secret';
+}
+
+/** 生成稳定摘要 */
+function digest(key: string, value: string): string {
+  return createHmac('sha256', key).update(value).digest('hex').slice(0, 16);
+}
+
+/**
+ * 创建密钥脱敏器
+ *
+ * @param options 选项
+ * @returns 脱敏器
+ */
+export function createSecretObfuscator(options: SecretObfuscatorOptions): SecretObfuscator {
+  const minLength = options.minLength ?? DEFAULT_MIN_LENGTH;
+  /** 占位 → 原文（仅还原本实例生成的占位） */
+  const restoreMap = new Map<string, string>();
+  /** 脱敏条目（按值长度降序，避免短值先替换长值） */
+  const mappings: Array<{ value: string; replacement: string }> = [];
+  const placeholders: string[] = [];
+
+  for (const secret of options.secrets) {
+    const value = secret.value.trim();
+    if (value.length < minLength) {
+      continue;
+    }
+    const label = sanitizeLabel(secret.name);
+    if (options.mode === 'replace') {
+      mappings.push({ value, replacement: `[REDACTED:${label}]` });
+      continue;
+    }
+    const placeholder = `<secret:${label}:${digest(options.key, value)}>`;
+    if (restoreMap.has(placeholder)) {
+      continue;
+    }
+    restoreMap.set(placeholder, value);
+    placeholders.push(placeholder);
+    mappings.push({ value, replacement: placeholder });
+  }
+  mappings.sort((a, b) => b.value.length - a.value.length);
+
+  return {
+    mode: options.mode,
+    placeholders,
+    transform: (text) => {
+      let output = text;
+      for (const mapping of mappings) {
+        if (output.includes(mapping.value)) {
+          output = output.split(mapping.value).join(mapping.replacement);
+        }
+      }
+      return output;
+    },
+    restore: (text) => {
+      if (options.mode !== 'obfuscate' || restoreMap.size === 0) {
+        return text;
+      }
+      let output = text;
+      for (const [placeholder, value] of restoreMap) {
+        if (output.includes(placeholder)) {
+          output = output.split(placeholder).join(value);
+        }
+      }
+      return output;
+    },
+  };
+}

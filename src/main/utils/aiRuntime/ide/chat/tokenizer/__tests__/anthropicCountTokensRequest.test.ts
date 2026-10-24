@@ -64,6 +64,23 @@ describe('buildCountTokensRequest · 请求构造', () => {
     expect(body.model).toBe('claude-sonnet-4-6');
     expect(body.messages).toHaveLength(1);
   });
+
+  it('请求体包含 system 与 tools（与常规轮同源）', () => {
+    const request = buildCountTokensRequest({
+      baseUrl: BASE_URL,
+      apiKey: 'sk-test',
+      model: 'claude-sonnet-4-6',
+      messages: [textMessage('计量层')],
+      system: '你是助手',
+      tools: [{ name: 'read', description: '读文件', input_schema: { type: 'object' } }],
+    });
+    const body = JSON.parse(request.body) as {
+      system?: string;
+      tools?: Array<{ name: string }>;
+    };
+    expect(body.system).toBe('你是助手');
+    expect(body.tools?.[0]?.name).toBe('read');
+  });
 });
 
 describe('parseInputTokens · 响应解析', () => {

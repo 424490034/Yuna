@@ -678,6 +678,8 @@ export function useSettings(
 			serviceRegistryLimit: ag?.serviceRegistryLimit ?? defs.serviceRegistryLimit,
 			toolPermissionRules: Array.isArray(ag?.toolPermissionRules) ? ag.toolPermissionRules : [],
 			shouldAvoidPermissionPrompts: ag?.shouldAvoidPermissionPrompts ?? defs.shouldAvoidPermissionPrompts,
+			hooksEnabled: ag?.hooksEnabled ?? defs.hooksEnabled,
+			backgroundTaskRevive: ag?.backgroundTaskRevive ?? defs.backgroundTaskRevive,
 			memoryExtraction: ag?.memoryExtraction !== undefined ? { ...ag.memoryExtraction } : undefined,
 		});
 

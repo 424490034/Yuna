@@ -11,35 +11,13 @@ import {
   createSlashCommandRegistry,
   normalizeCommandName,
 } from './slashCommandRegistryCore';
+import {
+  YUNA_BUILTIN_SLASH_COMMANDS,
+  type YunaBuiltinSlashCommandName,
+} from '../../../../../shared/ai/agentSlashCommands';
 
 /** 内置命令规范名 */
-export type BuiltinSlashCommandName =
-  | 'compact'
-  | 'context'
-  | 'export'
-  | 'share'
-  | 'speak'
-  | 'transcribe';
-
-/** 内置命令定义 */
-interface BuiltinCommandDefinition {
-  /** 规范名 */
-  name: BuiltinSlashCommandName;
-  /** 别名（含中文命令名） */
-  aliases?: readonly string[];
-  /** 说明 */
-  description: string;
-}
-
-/** 内置命令清单 */
-const BUILTIN_COMMANDS: readonly BuiltinCommandDefinition[] = [
-  { name: 'compact', description: '压缩当前对话上下文' },
-  { name: 'context', aliases: ['上下文'], description: '查看上下文来源占用' },
-  { name: 'export', aliases: ['导出'], description: '导出当前会话（md/json/docx/xlsx/pptx）' },
-  { name: 'share', aliases: ['分享'], description: '生成脱敏会话片段并复制路径' },
-  { name: 'speak', aliases: ['朗读'], description: '朗读最近一条助手回复' },
-  { name: 'transcribe', aliases: ['转写'], description: '转写工作区内音频文件为文本' },
-];
+export type BuiltinSlashCommandName = YunaBuiltinSlashCommandName;
 
 /** 命令注册表 */
 const registry = createSlashCommandRegistry();
@@ -47,7 +25,7 @@ const registry = createSlashCommandRegistry();
 /** 别名 → 规范名 */
 const canonicalNameByAlias = new Map<string, BuiltinSlashCommandName>();
 
-for (const command of BUILTIN_COMMANDS) {
+for (const command of YUNA_BUILTIN_SLASH_COMMANDS) {
   const names = [command.name, ...(command.aliases ?? [])];
   for (const name of names) {
     registry.register({ name, source: 'builtin', description: command.description });
@@ -95,7 +73,7 @@ export function listBuiltinSlashCommands(): Array<{
   name: BuiltinSlashCommandName;
   description: string;
 }> {
-  return [...BUILTIN_COMMANDS]
+  return [...YUNA_BUILTIN_SLASH_COMMANDS]
     .map((command) => ({ name: command.name, description: command.description }))
     .sort((left, right) => left.name.localeCompare(right.name));
 }

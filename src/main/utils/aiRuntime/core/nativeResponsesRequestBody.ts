@@ -215,6 +215,8 @@ function toResponsesTextFormat(
 }
 
 // info 构建 OpenAI Responses API 请求体
+import { appendCompactionTrigger } from '../ide/chat/nativeCompaction/responsesCompactionRequestCore';
+
 export function buildResponsesBody(
   modelId: string,
   options: LanguageModelV3CallOptions,
@@ -263,6 +265,13 @@ export function buildResponsesBody(
 
   if (options.maxOutputTokens !== undefined) {
     body.max_output_tokens = options.maxOutputTokens;
+  }
+
+  // info 原生压缩触发：开关开启时向请求追加 compaction_trigger
+  if (
+    ['1', 'true', 'on'].includes((process.env.YUAN_NATIVE_COMPACTION ?? '').trim().toLowerCase())
+  ) {
+    return appendCompactionTrigger({ body, enabled: true });
   }
 
   if (options.stopSequences && options.stopSequences.length > 0) {

@@ -3495,11 +3495,11 @@ function AppMainWorkspaceInner() {
     [openSettingsPage],
   );
   const handleOpenSettingsRules = useCallback(
-    () => openSettingsPage('rules'),
+    () => openSettingsPage('ecosystem'),
     [openSettingsPage],
   );
   const handleOpenSettingsTools = useCallback(
-    () => openSettingsPage('tools'),
+    () => openSettingsPage('ecosystem'),
     [openSettingsPage],
   );
   const handleOpenAutoUpdate = useCallback(

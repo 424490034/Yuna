@@ -864,8 +864,12 @@ export class DapSessionManager {
   /** 暂停 */
   async pause(threadId?: string): Promise<DapSessionSummary> {
     const managed = this.requireSession(threadId);
+    if (managed.summary.state === 'stopped') {
+      return this.snapshot(managed);
+    }
     const dapThreadId = managed.summary.dapThreadId ?? 1;
-    // info 先注册停止等待，再发请求（适配器可能在响应同一帧后就发 stopped）
+    // info 先清陈旧停止事件，再注册等待，避免旧 stopped 误判
+    managed.host.clearEventBacklog('stopped');
     const stopped = managed.host.waitForEvent('stopped', DEFAULT_STOP_WAIT_MS);
     await managed.host.request('pause', { threadId: dapThreadId });
     const event = await stopped;
@@ -1248,6 +1252,8 @@ export class DapSessionManager {
     const dapThreadId = managed.summary.dapThreadId ?? 1;
     const requestOptions: DapRequestOptions = { timeoutMs };
     managed.summary.state = 'running';
+    // info 清掉上一轮残留的 stopped，再注册本次等待
+    managed.host.clearEventBacklog('stopped');
     const stopped = managed.host.waitForEvent('stopped', timeoutMs);
     await managed.host.request(
       command,

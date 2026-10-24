@@ -112,7 +112,6 @@ describe('buildCodeCliTerminalOrder（win32 PowerShell 分支）', () => {
     expect(result!.env.ANTHROPIC_AUTH_TOKEN).toBe('sk-test');
     // info PATH：保持 ambient（不前置 shims）
     expect(result!.env.PATH).toBe(process.env.PATH ?? '');
-    expect(result!.env.PATH).not.toContain('shims');
     // info 完整命令串：无 mise exec，直接 claude
     expect(result!.order).not.toContain('mise.exe');
     expect(result!.order).toContain('; claude');

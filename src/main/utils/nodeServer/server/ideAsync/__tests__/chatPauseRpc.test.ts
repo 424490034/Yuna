@@ -4,7 +4,11 @@
  * 覆盖 pause / resume / pauseStatus 三个动作的返回形状与幂等语义。
  */
 import { agentPauseGate } from '../../../../aiRuntime/core/pause/agentPauseGate';
-import { handlePauseRpcAction, isPauseRpcAction } from '../chatPauseRpc';
+import {
+  handlePauseRpcAction,
+  isPauseRpcAction,
+  releasePauseForHolder,
+} from '../chatPauseRpc';
 
 /** 每个用例结束后释放暂停门，避免跨用例泄漏 */
 afterEach(() => {
@@ -74,5 +78,33 @@ describe('暂停门 RPC · pauseStatus', () => {
     expect(result.holds?.[0]?.threadId).toBe('t-1');
     agentPauseGate.resume();
     await pending;
+  });
+});
+
+describe('暂停持有者与释放', () => {
+  it('持有者不一致时拒绝恢复，销毁持有者窗口可强制释放', () => {
+    handlePauseRpcAction('pause', { holder: 'win-1' });
+    const denied = handlePauseRpcAction('resume', { holder: 'win-2' });
+    expect(denied.ok).toBe(false);
+    expect(denied.error).toBe('holder-mismatch');
+    expect(releasePauseForHolder('win-2')).toBe(false);
+    expect(releasePauseForHolder('win-1')).toBe(true);
+    expect(agentPauseGate.paused).toBe(false);
+  });
+
+  it('重复暂停且持有者不同时返回 held-by-other', () => {
+    handlePauseRpcAction('pause', { holder: 'win-1' });
+    const result = handlePauseRpcAction('pause', { holder: 'win-2' });
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe('held-by-other');
+    expect(result.paused).toBe(true);
+  });
+
+  it('状态包含持有者与超时标记', () => {
+    handlePauseRpcAction('pause', { holder: 'win-1' });
+    const status = handlePauseRpcAction('pauseStatus');
+    expect(status.holder).toBe('win-1');
+    expect(status.overdue).toBe(false);
+    expect(typeof status.pausedForMs).toBe('number');
   });
 });

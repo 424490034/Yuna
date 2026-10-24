@@ -79,4 +79,33 @@ describe('memdir 会话记忆管线', () => {
     expect(lines[1]).toContain('[B]');
     expect(lines[0]).toContain('desc-a');
   });
+
+  it('同标题重复写入时合并正文且不丢历史', async () => {
+    const [first] = await appendMemoryNotes(root, [
+      { title: '构建约定', description: '构建说明', content: '项目使用 pnpm 构建。' },
+    ]);
+    const [second] = await appendMemoryNotes(root, [
+      { title: '构建约定', description: '构建说明', content: '构建前需先安装依赖。' },
+    ]);
+    expect(second).toBe(first);
+    const raw = await fs.readFile(path.join(root, MEMORY_DIR, first), 'utf-8');
+    expect(raw).toContain('项目使用 pnpm 构建。');
+    expect(raw).toContain('构建前需先安装依赖。');
+  });
+
+  it('落盘前脱敏密钥', async () => {
+    await appendMemoryNotes(root, [
+      {
+        title: '密钥 sk-abcdefgh12345678',
+        description: 'token=supersecretvalue',
+        content: '请记住 sk-abcdefgh12345678 与 eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.signature123',
+      },
+    ]);
+    const files = await fs.readdir(path.join(root, MEMORY_DIR));
+    const raw = await fs.readFile(path.join(root, MEMORY_DIR, files[0]), 'utf-8');
+    expect(raw).not.toContain('sk-abcdefgh12345678');
+    expect(raw).not.toContain('supersecretvalue');
+    expect(raw).not.toContain('eyJhbGciOiJIUzI1NiJ9');
+    expect(raw).toContain('[redacted');
+  });
 });

@@ -209,6 +209,8 @@ const reapOrphanTerminalSessions = (): void => {
 /** 窗口关闭时清理注册表与 host 索引 */
 const cleanupEntry = (entry: YunaWindowEntry): void => {
   entriesByYunaId.delete(entry.yunaWinId);
+  // info 窗口销毁即释放其持有的进程级暂停，避免暂停门永久泄漏
+  releaseWindowPause(entry.yunaWinId);
   // info 注销窗口工作区根与 watcher 业主身份：窗口销毁后其挂载语义随之失效
   // info （注册表按无根窗口处理；该根无其他业主时关闭文件监听）
   unregisterWindowRoot(entry.yunaWinId);
@@ -222,6 +224,16 @@ const cleanupEntry = (entry: YunaWindowEntry): void => {
     }
   }
   reapOrphanTerminalSessions();
+};
+
+/**
+ * 释放窗口持有的暂停门（窗口关闭时调用）：
+ * 动态 import 规避窗口工厂与 RPC 模块的静态循环依赖。
+ */
+const releaseWindowPause = (yunaWinId: string): void => {
+  void import('../../nodeServer/server/ideAsync/chatPauseRpc')
+    .then((m) => m.releasePauseForHolder(yunaWinId))
+    .catch(() => undefined);
 };
 
 /**
@@ -272,6 +284,8 @@ export const registerYunaHostWindow = (win: BrowserWindow): string => {
   const hostSeed = readWorkspaceSnapshotV2();
   registerWindowRoot(yunaWinId, hostSeed.root, resolveStartupConfigPath(hostSeed));
   win.once('closed', () => {
+    // info 关闭即释放本窗口持有的暂停门
+    releaseWindowPause(yunaWinId);
     // info 关闭时把本窗口工作区写回全局「上次工作区」，作为下次启动的恢复种子
     persistHostWorkspaceSeed(yunaWinId);
     unregisterWindowRoot(yunaWinId);

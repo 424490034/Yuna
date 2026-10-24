@@ -71,10 +71,17 @@ export class AgentPauseGate {
   #holds = new Map<number, PauseHoldInfo>();
   /** 驻留序号自增器 */
   #holdSeq = 0;
+  /** 暂停持有者（窗口/入口标识；缺省表示系统级） */
+  #holder: string | undefined;
 
   /** 当前是否处于暂停 */
   get paused(): boolean {
     return this.#gate !== undefined;
+  }
+
+  /** 暂停持有者；未暂停时为 undefined */
+  get holder(): string | undefined {
+    return this.#gate ? this.#holder : undefined;
   }
 
   /** 本次暂停起始时刻（毫秒）；未暂停时为 undefined */
@@ -87,13 +94,24 @@ export class AgentPauseGate {
     return this.#holds.size;
   }
 
-  /** 开启暂停；已暂停时返回 false（幂等，不计数、不刷新起始时刻） */
-  pause(): boolean {
+  /** 已暂停时长（毫秒）；未暂停时为 0 */
+  pausedForMs(now: number = Date.now()): number {
+    return this.#gate ? Math.max(0, now - this.#pausedAt) : 0;
+  }
+
+  /**
+   * 开启暂停（幂等）
+   *
+   * @param holder 持有者标识（窗口/入口）；缺省表示系统级
+   * @returns 是否本次实际开启
+   */
+  pause(holder?: string): boolean {
     if (this.#gate) {
       return false;
     }
     this.#gate = createPauseGateLatch();
     this.#pausedAt = Date.now();
+    this.#holder = holder;
     this.#notify(true);
     return true;
   }
@@ -105,9 +123,44 @@ export class AgentPauseGate {
       return undefined;
     }
     this.#gate = undefined;
+    this.#holder = undefined;
     gate.release();
     this.#notify(false);
     return Date.now() - this.#pausedAt;
+  }
+
+  /**
+   * 按持有者解除暂停
+   *
+   * @param holder 调用者标识；双方均有标识且不一致时拒绝
+   * @returns 解除结果
+   */
+  resumeByHolder(holder?: string): 'ok' | 'not-paused' | 'holder-mismatch' {
+    if (!this.#gate) {
+      return 'not-paused';
+    }
+    if (holder && this.#holder && holder !== this.#holder) {
+      return 'holder-mismatch';
+    }
+    this.resume();
+    return 'ok';
+  }
+
+  /**
+   * 持有者失效时强制释放（窗口销毁等）
+   *
+   * @param holder 失效的持有者标识
+   * @returns 是否释放了暂停
+   */
+  releaseIfHolder(holder: string): boolean {
+    if (!this.#gate) {
+      return false;
+    }
+    if (this.#holder && this.#holder !== holder) {
+      return false;
+    }
+    this.resume();
+    return true;
   }
 
   /** 订阅状态变化；返回退订闭包 */

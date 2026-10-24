@@ -12,6 +12,7 @@ import {
   CONTEXT_ENTRY_VERSION,
   type ContextEntry,
 } from './types';
+import { blocksFromText, hasNonTextBlocks, parseMessageBlocks } from './messageBlocks';
 
 /** 参考形状条目基类 */
 export interface OmpEntryBase {
@@ -113,7 +114,14 @@ export function toOmpEntry(entry: ContextEntry): OmpSessionEntry {
     return {
       ...base,
       type: 'message',
-      message: { role: entry.role, content: entry.content },
+      // info 结构化条目优先输出块，纯文本仍输出字符串以保持参考形状
+      message: {
+        role: entry.role,
+        content:
+          entry.kind === 'message' && entry.blocks && hasNonTextBlocks(entry.blocks)
+            ? entry.blocks
+            : entry.content,
+      },
     };
   }
   if (entry.kind === 'compaction') {
@@ -165,7 +173,10 @@ export function fromOmpEntry(raw: unknown): ContextEntry | null {
       role === 'user' || role === 'assistant' || role === 'tool' || role === 'system' ? role : 'user';
     const content =
       typeof message.content === 'string' ? message.content : JSON.stringify(message.content ?? '');
-    return { ...base, kind: 'message', role: safeRole, content };
+    // info 参考形状的数组内容按结构化块解析，解析失败退回文本投影
+    const blocks =
+      parseMessageBlocks(message.content) ?? blocksFromText(content);
+    return { ...base, kind: 'message', role: safeRole, content, blocks };
   }
   if (type === 'compaction') {
     return {

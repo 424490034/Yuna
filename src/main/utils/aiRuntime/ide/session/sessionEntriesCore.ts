@@ -124,6 +124,7 @@ export interface ModeChangeEntry extends EntryBase {
 // info 会话 entry 判别联合
 export type SessionEntry =
   | MessageEntry
+  | BudgetTrimEntry
   | ModelUsageEntry
   | ThinkingLevelChangeEntry
   | ModelChangeEntry
@@ -135,6 +136,14 @@ export type SessionEntry =
   | LabelEntry
   | TitleChangeEntry
   | ModeChangeEntry;
+
+// info 预算裁剪 entry（追加式：记录被裁剪条目的新正文，不改动原消息条目）
+export interface BudgetTrimEntry extends EntryBase {
+  // info 判别
+  kind: 'budget_trim';
+  // info 变更列表（entry id → 新正文）
+  changes: Array<{ entryId: string; content: string }>;
+}
 
 // info 会话消息最小形状（history:// 与压缩消费）
 export interface SessionChatMessage {
@@ -211,6 +220,29 @@ export function entriesToMessages(entries: readonly SessionEntry[]): SessionChat
 }
 
 // info entry 是否为合法判别联合成员（形状守卫；读盘容错用）
+/**
+ * 旧格式会话 entry 迁移（type 别名 + ISO 时间戳）
+ *
+ * @param value 原始 entry
+ * @returns 迁移后的 entry；仍不合法返回 null
+ */
+export function migrateLegacySessionEntry(value: unknown): SessionEntry | null {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record: Record<string, unknown> = { ...(value as Record<string, unknown>) };
+  if (typeof record.kind !== 'string' && typeof record.type === 'string') {
+    record.kind = record.type;
+  }
+  if (typeof record.timestamp === 'string') {
+    const parsed = Date.parse(record.timestamp);
+    if (Number.isFinite(parsed)) {
+      record.timestamp = parsed;
+    }
+  }
+  return isSessionEntry(record) ? record : null;
+}
+
 export function isSessionEntry(value: unknown): value is SessionEntry {
   if (!value || typeof value !== 'object') {
     return false;

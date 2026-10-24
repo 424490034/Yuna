@@ -23,7 +23,8 @@ import {
   resetReconnectStormState,
 } from './reconnectStormGuardCore';
 import { computeReconnectDelayMs, isRemoteTransport } from './mcpReconnectLadderCore';
-import { isMcpUnauthorizedError, getMcpAuthChallenge, shouldRetryAfterAuthError } from './mcpAuthRetryCore';
+import { getMcpAuthChallenge } from './mcpAuthRetryCore';
+import { extractAuthStatusFromError, planAuthRetry } from '../core/authRetryPolicyCore';
 import {
   buildMcpToolErrorMessage,
   classifyMcpToolError,
@@ -978,15 +979,20 @@ class McpClientRuntimeClass {
           requestOptions,
         );
       } catch (callErr) {
-        // info 会话中 401（token 过期）：静默重连一次触发 SDK transport 层 refresh_token 刷新后重试；
-        // info 重试仍失败上抛原错误（单次上限，防 401 死循环拖垮会话）
+        // info 会话中鉴权失败（401/403/429）：按 a/b/c 策略决策；单凭据场景仅 401 原地刷新后重试一次
+        const authPlan = planAuthRetry({
+          status: extractAuthStatusFromError(callErr),
+          attempt: 0,
+          hasSibling: false,
+        });
         if (
-          shouldRetryAfterAuthError(0) &&
-          isMcpUnauthorizedError(callErr) &&
+          authPlan.action === 'retry-same' &&
           !ctrl.signal.aborted &&
           (managed.config.transport === 'sse' || managed.config.transport === 'streamableHttp')
         ) {
-          aiLogger.warn(`[McpRuntime] ${managed.config.name} 工具调用遇 401，刷新凭据后重试: ${toolName}`);
+          aiLogger.warn(
+            `[McpRuntime] ${managed.config.name} 工具调用遇鉴权失败（${authPlan.reason}），刷新凭据后重试: ${toolName}`,
+          );
           mcpServerLogBuffer.append(serverId, {
             timestamp: Date.now(), level: 'warn',
             message: `工具调用遇 401，尝试凭据刷新后重试: ${toolName}`,

@@ -134,6 +134,14 @@ export function resolveTokenizerTableDir(): string {
   if (custom) {
     return path.resolve(custom);
   }
+  // info 安装包内词表随 resources 分发，优先于仓库缓存目录
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resourcesPath) {
+    const packaged = path.join(resourcesPath, 'tokenizer-tables');
+    if (existsSync(packaged)) {
+      return packaged;
+    }
+  }
   return path.join(resolveRepoRoot(), 'node_modules', '.cache', 'yuna', 'tokenizer-tables');
 }
 

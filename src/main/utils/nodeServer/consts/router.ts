@@ -1448,6 +1448,8 @@ export enum NodeIPCServerUrl {
   IdeExtensionsRpc = '/ide/extensions/rpc',
   // info IDE 扩展文件原始字节（扩展宿主按需 fetch 扩展代码与资源，注册阶段不预读）
   IdeExtensionFile = '/ide/extensions/file',
+  // info IDE 生态 RPC（发现清单 + 工作区钩子状态/审批）
+  IdeEcosystemRpc = '/ide/ecosystem/rpc',
 }
 
 export enum RequestRequestEnum {

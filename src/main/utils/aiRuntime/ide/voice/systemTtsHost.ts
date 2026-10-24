@@ -4,10 +4,12 @@
  * 口径：
  * - 复用播放队列保证串行，后到文本排队；
  * - Windows 走 PowerShell + System.Speech，macOS 走 say，Linux 走 spd-say；
- * - 文本通过 stdin 传入（Windows）或参数传入（macOS/Linux），不拼接 shell 命令。
+ * - 文本通过 stdin 传入（Windows）或参数传入（macOS/Linux），不拼接 shell 命令；
+ * - 中断 `stop` 需同时杀掉正在朗读的子进程，避免「已停止但仍在出声」；
+ * - 单段失败通过 `onError` 上报，不阻断后续片段。
  */
 
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   createTtsPlaybackQueue,
@@ -15,17 +17,37 @@ import {
   type TtsPlaybackQueue,
 } from './ttsPlaybackCore';
 
-/** 单段朗读执行器（可注入测试） */
-export type TtsSegmentRunner = (text: string) => Promise<void>;
+/** 单段朗读参数（音色 / 语速） */
+export interface TtsSegmentOptions {
+  /** 音色名（平台相关；空值用系统默认） */
+  voice?: string;
+  /** 语速（-10 ~ 10，0 为默认） */
+  rate?: number;
+}
+
+/** 单段朗读执行器（可注入测试；`stop` 用于中断当前进程） */
+export type TtsSegmentRunner = ((
+  text: string,
+  options?: TtsSegmentOptions,
+) => Promise<void>) & {
+  /** 杀掉当前正在朗读的进程 */
+  stop?: () => void;
+};
 
 /** 朗读宿主 */
 export interface SystemTtsHost {
   /** 朗读文本（返回本段播放完成） */
-  speak(text: string, priority?: number): Promise<void>;
+  speak(text: string, priority?: number, options?: TtsSegmentOptions): Promise<void>;
   /** 中断并清空队列 */
   stop(): void;
   /** 播放队列（只读用途） */
   readonly queue: TtsPlaybackQueue;
+}
+
+/** 朗读宿主可选钩子 */
+export interface SystemTtsHostHooks {
+  /** 单段失败上报（错误不阻断队列） */
+  onError?: (error: unknown, text: string) => void;
 }
 
 /** Windows PowerShell 朗读脚本（文本从 stdin 读取，避免命令注入） */
@@ -33,18 +55,49 @@ const WINDOWS_SPEAK_SCRIPT = [
   'Add-Type -AssemblyName System.Speech;',
   '$text = [Console]::In.ReadToEnd();',
   '$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer;',
+  'if ($env:TTS_VOICE) { $synth.SelectVoice($env:TTS_VOICE) };',
+  'if ($env:TTS_RATE) { $synth.Rate = [int]$env:TTS_RATE };',
   '$synth.Speak($text);',
 ].join(' ');
 
+/** 当前正在朗读的子进程（stop 时杀掉） */
+let activeTtsChild: ChildProcess | null = null;
+
+/** 杀掉当前朗读进程 */
+function killActiveTtsChild(): void {
+  if (!activeTtsChild) {
+    return;
+  }
+  try {
+    activeTtsChild.kill();
+  } catch {
+    // info 进程已退出
+  }
+  activeTtsChild = null;
+}
+
 /** 等待子进程结束 */
-function waitForExit(command: string, args: string[], input?: string): Promise<void> {
+function waitForExit(
+  command: string,
+  args: string[],
+  input?: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       stdio: [input === undefined ? 'ignore' : 'pipe', 'ignore', 'ignore'],
       windowsHide: true,
+      ...(env ? { env } : {}),
     });
-    child.once('error', reject);
+    activeTtsChild = child;
+    child.once('error', (error) => {
+      activeTtsChild = null;
+      reject(error);
+    });
     child.once('close', (code) => {
+      if (activeTtsChild === child) {
+        activeTtsChild = null;
+      }
       if (code === 0) {
         resolve();
       } else {
@@ -57,31 +110,68 @@ function waitForExit(command: string, args: string[], input?: string): Promise<v
   });
 }
 
+/** 归一化语速到平台可接受区间 */
+function clampRate(rate: number | undefined): number | undefined {
+  if (rate === undefined || !Number.isFinite(rate)) {
+    return undefined;
+  }
+  return Math.max(-10, Math.min(10, Math.round(rate)));
+}
+
 /** 默认执行器：按平台调用系统语音 */
-export const defaultTtsSegmentRunner: TtsSegmentRunner = async (text) => {
+export const defaultTtsSegmentRunner: TtsSegmentRunner = async (text, options) => {
+  const rate = clampRate(options?.rate);
   if (process.platform === 'win32') {
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    if (options?.voice) {
+      env.TTS_VOICE = options.voice;
+    }
+    if (rate !== undefined) {
+      env.TTS_RATE = String(rate);
+    }
     await waitForExit(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_SPEAK_SCRIPT],
       text,
+      env,
     );
     return;
   }
   if (process.platform === 'darwin') {
-    await waitForExit('say', [text]);
+    const args = ['say'];
+    if (options?.voice) {
+      args.push('-v', options.voice);
+    }
+    if (rate !== undefined) {
+      args.push('-r', String(180 + rate * 20));
+    }
+    args.push(text);
+    await waitForExit('say', args);
     return;
   }
-  await waitForExit('spd-say', [text]);
+  const args = ['spd-say'];
+  if (rate !== undefined) {
+    args.push('-r', String(rate * 10));
+  }
+  if (options?.voice) {
+    args.push('-l', options.voice);
+  }
+  args.push(text);
+  await waitForExit('spd-say', args);
 };
+
+defaultTtsSegmentRunner.stop = killActiveTtsChild;
 
 /**
  * 创建朗读宿主
  *
  * @param runner 单段执行器
+ * @param hooks 可选钩子（错误上报）
  * @returns 朗读宿主
  */
 export function createSystemTtsHost(
   runner: TtsSegmentRunner = defaultTtsSegmentRunner,
+  hooks?: SystemTtsHostHooks,
 ): SystemTtsHost {
   const queue = createTtsPlaybackQueue();
   const waiters = new Map<string, () => void>();
@@ -100,9 +190,10 @@ export function createSystemTtsHost(
         }
         queue.begin();
         try {
-          await runner(segment.text);
-        } catch {
-          // info 单段失败不阻断后续片段
+          await runner(segment.text, segment.options);
+        } catch (error) {
+          // info 单段失败不阻断后续片段，错误经钩子上报
+          hooks?.onError?.(error, segment.text);
         } finally {
           queue.end();
           waiters.get(segment.id)?.();
@@ -115,12 +206,17 @@ export function createSystemTtsHost(
   };
 
   return {
-    speak(text: string, priority = 0): Promise<void> {
+    speak(text: string, priority = 0, options?: TtsSegmentOptions): Promise<void> {
       const trimmed = text.trim();
       if (!trimmed) {
         return Promise.resolve();
       }
-      const segment: SpeechSegment = { id: randomUUID(), text: trimmed, priority };
+      const segment: SpeechSegment = {
+        id: randomUUID(),
+        text: trimmed,
+        priority,
+        ...(options ? { options } : {}),
+      };
       queue.enqueue(segment);
       const done = new Promise<void>((resolve) => {
         waiters.set(segment.id, resolve);
@@ -130,6 +226,7 @@ export function createSystemTtsHost(
     },
     stop(): void {
       queue.stop();
+      runner.stop?.();
       for (const resolve of waiters.values()) {
         resolve();
       }
@@ -139,5 +236,9 @@ export function createSystemTtsHost(
   };
 }
 
-/** 进程级朗读宿主 */
-export const systemTtsHost = createSystemTtsHost();
+/** 进程级朗读宿主（失败仅记录日志，不影响调用方） */
+export const systemTtsHost = createSystemTtsHost(undefined, {
+  onError: (error) => {
+    console.warn('[tts] 朗读失败:', error);
+  },
+});

@@ -831,6 +831,16 @@ app.on('before-quit', async (event) => {
       log.error(`[shutdown] 刷新 IDE 会话快照失败: ${flushErr}`);
     }
 
+    // info 退出前终止全部调试会话，避免适配器与被调试进程孤儿化
+    try {
+      const { dapSessionManager } = await import(
+        './utils/aiRuntime/ide/dap/dapSessionManager'
+      );
+      await dapSessionManager.terminateAll();
+    } catch (dapErr) {
+      log.error(`[shutdown] 终止调试会话失败: ${dapErr}`);
+    }
+
     // info 编码 CLI ACP 会话收割（killOnDrop：全部 CLI 子进程强杀，防退出后残留）
     try {
       const { acpDisposeHandler } = await import(

@@ -1,0 +1,91 @@
+/**
+ * 子代理冷恢复执行核心单测。
+ */
+
+import { reviveSubagentWithDeps } from '../subagentReviveService';
+import type { SubagentInitRecord } from '../subagentInitCore';
+
+/** 构造记录 */
+function makeRecord(overrides: Partial<SubagentInitRecord> = {}): SubagentInitRecord {
+  return {
+    version: 1,
+    threadId: 'thread-1',
+    agentId: 'ta-1',
+    createdAt: 1,
+    updatedAt: 1,
+    status: 'running',
+    task: '继续整理仓库',
+    subagentType: 'explore',
+    workspaceRoot: '/ws',
+    ...overrides,
+  };
+}
+
+describe('reviveSubagentWithDeps', () => {
+  it('派发新任务并回写 resumed 与新任务 id', async () => {
+    const tasks = ['ta-1'];
+    const resumed: Array<{ record: SubagentInitRecord; taskId?: string }> = [];
+    let receivedPrompt = '';
+    const result = await reviveSubagentWithDeps({
+      record: makeRecord(),
+      deps: {
+        tools: {
+          TaskCreate: {
+            execute: async (input: Record<string, unknown>) => {
+              receivedPrompt = String(input.prompt);
+              tasks.push('ta-2');
+              return 'task created: ta-2';
+            },
+          },
+        },
+        listTaskIds: () => [...tasks],
+        markResumed: async (record, taskId) => {
+          resumed.push({ record, taskId });
+        },
+      },
+    });
+    expect(result).toEqual({ ok: true, taskId: 'ta-2' });
+    expect(receivedPrompt).toBe('继续整理仓库');
+    expect(resumed[0]?.taskId).toBe('ta-2');
+  });
+
+  it('TaskCreate 缺失或返回 error 时不回写', async () => {
+    const missing = await reviveSubagentWithDeps({
+      record: makeRecord(),
+      deps: { tools: {}, listTaskIds: () => [], markResumed: async () => undefined },
+    });
+    expect(missing.ok).toBe(false);
+
+    let marked = false;
+    const failed = await reviveSubagentWithDeps({
+      record: makeRecord(),
+      deps: {
+        tools: { TaskCreate: { execute: async () => 'error: spawn denied' } },
+        listTaskIds: () => ['ta-1'],
+        markResumed: async () => {
+          marked = true;
+        },
+      },
+    });
+    expect(failed).toEqual({ ok: false, error: 'error: spawn denied' });
+    expect(marked).toBe(false);
+  });
+
+  it('执行抛错收敛为失败原因', async () => {
+    const result = await reviveSubagentWithDeps({
+      record: makeRecord(),
+      deps: {
+        tools: {
+          TaskCreate: {
+            execute: async () => {
+              throw new Error('model unavailable');
+            },
+          },
+        },
+        listTaskIds: () => ['ta-1'],
+        markResumed: async () => undefined,
+      },
+    });
+    expect(result).toEqual({ ok: false, error: 'model unavailable' });
+  });
+});

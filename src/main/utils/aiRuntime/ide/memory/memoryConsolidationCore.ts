@@ -125,9 +125,35 @@ export function trustWeight(candidate: MemoryCandidate, options: ConsolidationOp
 }
 
 /** 合并候选（保留更长正文、取最大置信度、标签并集；以置信度更高者为基） */
+/** 归并后正文最大长度（字符；防合并长文撑爆记忆文件） */
+const MERGED_TEXT_MAX_CHARS = 4000;
+
+/**
+ * 合并两段记忆正文（去重行，保留先出现顺序）
+ *
+ * @param primary 主条目正文
+ * @param other 被归并条目正文
+ * @returns 合并正文
+ */
+function unionMemoryText(primary: string, other: string): string {
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const source of [primary, other]) {
+    for (const raw of source.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || seen.has(line)) {
+        continue;
+      }
+      seen.add(line);
+      lines.push(line);
+    }
+  }
+  return lines.join('\n').slice(0, MERGED_TEXT_MAX_CHARS);
+}
+
 function mergePair(primary: MemoryCandidate, other: MemoryCandidate): MemoryCandidate {
   const base = (other.confidence ?? 0.5) > (primary.confidence ?? 0.5) ? other : primary;
-  const text = primary.text.length >= other.text.length ? primary.text : other.text;
+  const text = unionMemoryText(primary.text, other.text);
   const tags = [...new Set([...(primary.tags ?? []), ...(other.tags ?? [])])];
   return {
     ...base,

@@ -20,6 +20,7 @@ import {
   readCachedTokenizerTable,
   resolveTokenizerFamily,
   resolveTokenizerTablePath,
+  verifyTokenizerTable,
   writeCachedTokenizerTable,
 } from './tokenizerTableCore';
 import type { TokenCountContext, TokenCounterBackend, TokenizerFamily } from './tokenizerTypes';
@@ -44,6 +45,9 @@ interface TokenizerModuleExport {
 
 /** 词表模块缓存（undefined 表示尚未加载） */
 let tokenizerModuleCache: TokenizerModuleExport | null | undefined;
+
+/** 已通过摘要校验的词表路径（每进程每文件只校验一次） */
+const verifiedTablePaths = new Set<string>();
 
 /**
  * 创建项目级 require 上下文
@@ -96,7 +100,28 @@ function readTokenizerTableFile(filePath: string): Record<string, unknown> {
 }
 
 /**
- * 加载指定族的本地词表并构造分词器（同一路径只加载一次）
+ * 校验词表摘要，失败时抛出带修复指引的错误
+ */
+function ensureTableIntegrity(family: TokenizerFamily, filePath: string): void {
+  if (verifiedTablePaths.has(filePath)) {
+    return;
+  }
+  const entry = listTokenizerTableEntries().find((item) => item.family === family);
+  if (!entry) {
+    return;
+  }
+  const result = verifyTokenizerTable(entry);
+  if (!result.ok) {
+    throw new Error(
+      `词表完整性校验失败：${family} 表（${result.reason ?? 'unknown'}），` +
+        `请执行 ${describeTokenizerTableInstallCommand(family)} 重新安装`,
+    );
+  }
+  verifiedTablePaths.add(filePath);
+}
+
+/**
+ * 加载指定族的本地词表（同进程同一路径只加载一次）
  */
 function loadTokenizer(family: TokenizerFamily): TokenizerLike {
   const filePath = resolveTokenizerTablePath(family);
@@ -106,6 +131,7 @@ function loadTokenizer(family: TokenizerFamily): TokenizerLike {
         `请先执行 ${describeTokenizerTableInstallCommand(family)} 完成安装`,
     );
   }
+  ensureTableIntegrity(family, filePath);
   const cached = readCachedTokenizerTable<TokenizerLike>(filePath);
   if (cached) {
     return cached;

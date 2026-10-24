@@ -4,6 +4,47 @@ import log from 'electron-log';
 import is from 'electron-is';
 import path from 'node:path';
 import { LOG_PATH } from '../config/folderAssets';
+import { redactCredentials } from './aiRuntime/core/credentialPatternsCore';
+
+/** 递归清洗日志参数中的凭据（字符串/数组/对象/错误） */
+export function sanitizeLogValue(value: unknown, depth = 0): unknown {
+  if (depth > 4) {
+    return '[depth-limit]';
+  }
+  if (typeof value === 'string') {
+    return redactCredentials(value).text;
+  }
+  if (value instanceof Error) {
+    const cleaned = new Error(redactCredentials(value.message).text);
+    cleaned.name = value.name;
+    cleaned.stack = value.stack ? redactCredentials(value.stack).text : undefined;
+    return cleaned;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeLogValue(item, depth + 1));
+  }
+  if (value && typeof value === 'object') {
+    const result: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      result[key] = sanitizeLogValue(item, depth + 1);
+    }
+    return result;
+  }
+  return value;
+}
+
+/** 为 logger 挂载凭据清洗钩子 */
+function attachCredentialRedaction(logger: { hooks: unknown[] }): void {
+  // info 测试替身可能不实现 hooks，缺失时跳过（真实运行必存在）
+  if (!Array.isArray(logger.hooks)) {
+    return;
+  }
+  logger.hooks.push((message: { data: unknown[] }) => ({
+    ...message,
+    data: message.data.map((item) => sanitizeLogValue(item)),
+  }));
+}
+
 import {
   formatErrorForLog,
   formatErrorForJson,
@@ -78,6 +119,15 @@ aiToolsLogger.transports.file.resolvePathFn = () =>
   path.join(logFolder, 'aiTools.log');
 aiToolsLogger.info('[Yuna-aiTools] aiToolsLogger init');
 
+// info 日志出口统一脱敏：凭据形态在写入文件前替换，避免密钥出现在日志明文
+attachCredentialRedaction(log);
+attachCredentialRedaction(aiLogger);
+attachCredentialRedaction(debugLogger);
+attachCredentialRedaction(errorLogger);
+attachCredentialRedaction(ffmpegLogger);
+attachCredentialRedaction(aria2Logger);
+attachCredentialRedaction(aiToolsLogger);
+
 const electronLog = log;
 // info error 错误日志打印
 // info warn 警告日志
@@ -118,6 +168,7 @@ export const dynamicLogCreate = (name: string) => {
 
   // info aria2的日志文件
   const dynamicLogger = log.create({ logId: name });
+  attachCredentialRedaction(dynamicLogger);
 
   const dynamicFolder = path.join(logFolder, 'dynamic');
 

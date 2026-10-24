@@ -16,7 +16,6 @@ import {
   renderAsciiBar,
 } from '../contextReportCore';
 import { StablePrefixCache } from '../contextEntries/stablePrefix';
-import { createLiveSteeringChannel, type SteerChannelMessage } from '../streamingSteer/liveSteeringChannel';
 import { probeRemoteCompactionInputBudget } from '../nativeCompaction/responsesCompactionParseCore';
 
 describe('规则分桶 · omp 口径', () => {
@@ -234,75 +233,6 @@ describe('稳定前缀容器 · omp 口径', () => {
     expect(cache.built).toBe(false);
     expect(cache.version).toBe(before + 1);
     expect(cache.fingerprint).toBe('<unbuilt>');
-  });
-});
-
-describe('流式 steering 通道 · omp 口径', () => {
-  /** 构造可控队列 */
-  function makeQueue(): {
-    source: Parameters<typeof createLiveSteeringChannel<SteerChannelMessage>>[0];
-    push: (messages: SteerChannelMessage[]) => void;
-    providerAvailable: { value: boolean };
-  } {
-    const pending: SteerChannelMessage[][] = [];
-    const providerAvailable = { value: true };
-    return {
-      providerAvailable,
-      push: (messages) => pending.push(messages),
-      source: {
-        wait: async () => undefined,
-        take: async () => pending.shift() ?? [],
-        toProvider: async (messages) => (providerAvailable.value ? messages : undefined),
-      },
-    };
-  }
-
-  it('接受后进入 accepted', async () => {
-    const queue = makeQueue();
-    queue.push([{ role: 'user', content: '纠偏' }]);
-    const channel = createLiveSteeringChannel(queue.source);
-    const claim = await channel.claim(new AbortController().signal);
-    claim?.accept();
-    expect(channel.accepted).toHaveLength(1);
-    expect(channel.deferred).toHaveLength(0);
-  });
-
-  it('拒绝后进入 deferred，后续不再实时投递', async () => {
-    const queue = makeQueue();
-    queue.push([{ role: 'user', content: '第一条' }]);
-    const channel = createLiveSteeringChannel(queue.source);
-    const claim = await channel.claim(new AbortController().signal);
-    claim?.reject();
-    queue.push([{ role: 'user', content: '第二条' }]);
-    expect(await channel.claim(new AbortController().signal)).toBeUndefined();
-    expect(channel.deferred.map((message) => message.content)).toEqual(['第一条']);
-  });
-
-  it('提供方视图不可用时整批延期', async () => {
-    const queue = makeQueue();
-    queue.providerAvailable.value = false;
-    queue.push([{ role: 'user', content: '甲' }]);
-    const channel = createLiveSteeringChannel(queue.source);
-    expect(await channel.claim(new AbortController().signal)).toBeUndefined();
-    expect(channel.deferred.map((message) => message.content)).toEqual(['甲']);
-  });
-
-  it('已有延期时 wait 等到中止才返回', async () => {
-    const queue = makeQueue();
-    queue.providerAvailable.value = false;
-    queue.push([{ role: 'user', content: '甲' }]);
-    const channel = createLiveSteeringChannel(queue.source);
-    await channel.claim(new AbortController().signal);
-    const controller = new AbortController();
-    let released = false;
-    const waiting = channel.wait(controller.signal).then(() => {
-      released = true;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(released).toBe(false);
-    controller.abort();
-    await waiting;
-    expect(released).toBe(true);
   });
 });
 

@@ -2,6 +2,7 @@ import {
   buildBranch,
   entriesToMessages,
   inferLeaf,
+  migrateLegacySessionEntry,
   type SessionEntry,
 } from './sessionEntriesCore';
 
@@ -50,5 +51,23 @@ describe('sessionEntriesCore', () => {
     const messages = entriesToMessages(entries);
     expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
     expect(messages[2].content).toBe('c');
+  });
+});
+
+describe('migrateLegacySessionEntry', () => {
+  it('type 别名与 ISO 时间戳迁移为规范 entry', () => {
+    const entry = migrateLegacySessionEntry({
+      id: 'e1',
+      type: 'message',
+      role: 'user',
+      content: 'a',
+      timestamp: '2026-01-01T00:00:00.000Z',
+    });
+    expect(entry).toMatchObject({ kind: 'message', timestamp: Date.parse('2026-01-01T00:00:00.000Z') });
+  });
+
+  it('非法条目返回 null', () => {
+    expect(migrateLegacySessionEntry({ id: 'x' })).toBeNull();
+    expect(migrateLegacySessionEntry(null)).toBeNull();
   });
 });

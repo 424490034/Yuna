@@ -2,7 +2,7 @@
 import * as fs from 'node:fs';
 
 import { deriveCurrentView } from './sessionContextCore';
-import { isSessionEntry, type SessionEntry } from './sessionEntriesCore';
+import { isSessionEntry, migrateLegacySessionEntry, type SessionEntry } from './sessionEntriesCore';
 import type { SessionStoreMessage } from './sessionStoreCore';
 
 // info 流式读取会话文件 entries（fs.createReadStream 增量分帧；首行 header 跳过；坏行容忍）
@@ -23,8 +23,9 @@ export async function visitEntriesFromFileStream(
       }
       try {
         const parsed: unknown = JSON.parse(line);
-        if (isSessionEntry(parsed)) {
-          visit(parsed);
+        const entry = isSessionEntry(parsed) ? parsed : migrateLegacySessionEntry(parsed);
+        if (entry) {
+          visit(entry);
         }
       } catch {
         // info 坏行跳过不中断

@@ -26,16 +26,20 @@ function makeMessages(count: number): ModelMessage[] {
 }
 
 describe('发送路径 · 模式解析', () => {
-  it('缺省为旧路径', () => {
-    expect(resolveSendPathMode({} as NodeJS.ProcessEnv)).toBe('legacy');
+  it('缺省为条目路径', () => {
+    expect(resolveSendPathMode({} as NodeJS.ProcessEnv)).toBe('entry');
+  });
+
+  it('显式配置旧路径可回退', () => {
+    expect(resolveSendPathMode({ [SEND_PATH_ENV]: 'legacy' } as NodeJS.ProcessEnv)).toBe('legacy');
   });
 
   it('显式配置条目路径时生效', () => {
     expect(resolveSendPathMode({ [SEND_PATH_ENV]: 'entry' } as NodeJS.ProcessEnv)).toBe('entry');
   });
 
-  it('非法取值回退旧路径', () => {
-    expect(resolveSendPathMode({ [SEND_PATH_ENV]: 'weird' } as NodeJS.ProcessEnv)).toBe('legacy');
+  it('非法取值回退条目路径', () => {
+    expect(resolveSendPathMode({ [SEND_PATH_ENV]: 'weird' } as NodeJS.ProcessEnv)).toBe('entry');
   });
 });
 

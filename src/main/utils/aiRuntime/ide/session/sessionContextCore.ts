@@ -3,6 +3,7 @@
 import {
   buildBranch,
   type BranchSummaryEntry,
+  type BudgetTrimEntry,
   type CompactionEntry,
   type SessionEntry,
 } from './sessionEntriesCore';
@@ -82,9 +83,40 @@ function buildSummaryMessage(
 }
 
 // info 沿当前分支折叠为当前视图（compaction 保留 firstKeptEntryId 起尾部；branch_summary 保留到分叉点；reset_boundary 清空）
+/** 应用预算裁剪记录：按 entry id 覆盖正文（条目链与原文保留） */
+function applyBudgetTrims(
+  items: CurrentViewItem[],
+  trims: readonly BudgetTrimEntry[],
+): CurrentViewItem[] {
+  if (trims.length === 0) {
+    return items;
+  }
+  const indexById = new Map<string, number>();
+  items.forEach((item, index) => {
+    if (!indexById.has(item.entryId)) {
+      indexById.set(item.entryId, index);
+    }
+  });
+  for (const trim of trims) {
+    for (const change of trim.changes) {
+      const index = indexById.get(change.entryId);
+      if (index === undefined) {
+        continue;
+      }
+      items[index] = {
+        ...items[index],
+        message: { ...items[index].message, content: change.content },
+      };
+    }
+  }
+  return items;
+}
+
 export function deriveCurrentView(entries: readonly SessionEntry[]): SessionCurrentView {
   const branch = buildBranch(entries);
   let items: CurrentViewItem[] = [];
+  /** 预算裁剪记录（追加式，最后统一覆盖正文） */
+  const trims: BudgetTrimEntry[] = [];
   for (const entry of branch) {
     if (entry.kind === 'message' || entry.kind === 'custom_message') {
       items.push({ entryId: entry.id, message: entryToStoreMessage(entry) });
@@ -132,9 +164,14 @@ export function deriveCurrentView(entries: readonly SessionEntry[]): SessionCurr
       items = [];
       continue;
     }
+    if (entry.kind === 'budget_trim') {
+      trims.push(entry);
+      continue;
+    }
     // info 其余标记类 entry（model_change / label 等）不参与消息投影
   }
-  return { items, messages: items.map((it) => it.message) };
+  const trimmedItems = applyBudgetTrims(items, trims);
+  return { items: trimmedItems, messages: trimmedItems.map((it) => it.message) };
 }
 
 // info 全量视图（transcript）：压缩/分叉区间不折叠，原消息与摘要卡按分支顺序内联
@@ -156,6 +193,8 @@ export interface SessionTranscriptView {
 export function deriveTranscriptView(entries: readonly SessionEntry[]): SessionTranscriptView {
   const branch = buildBranch(entries);
   const items: CurrentViewItem[] = [];
+  /** 预算裁剪记录（全量视图同样按记录覆盖正文） */
+  const trims: BudgetTrimEntry[] = [];
   // info 活动压缩（分支上最后一次压缩）：其摘要保留真实正文，
   // info 历史压缩的摘要降级为占位，避免多次压缩的线程重复展示大段摘要
   let latestCompactionId: string | undefined;
@@ -209,7 +248,12 @@ export function deriveTranscriptView(entries: readonly SessionEntry[]): SessionT
       // info 全量视图不做丢弃，边界前消息仍可见
       continue;
     }
+    if (entry.kind === 'budget_trim') {
+      trims.push(entry);
+      continue;
+    }
     // info 其余标记类 entry（model_change / label 等）不参与消息投影
   }
-  return { items, messages: items.map((it) => it.message) };
+  const trimmedItems = applyBudgetTrims(items, trims);
+  return { items: trimmedItems, messages: trimmedItems.map((it) => it.message) };
 }

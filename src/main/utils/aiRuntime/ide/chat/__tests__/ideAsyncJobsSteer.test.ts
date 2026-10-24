@@ -77,4 +77,22 @@ describe('ideAsyncJobs live steering 去重', () => {
     await new Promise((r) => setTimeout(r, 700));
     expect(h.dispatched.map((e) => e.text)).toEqual(['后台任务结果']);
   });
+  it('多条 steer 在运行中按入队顺序被取走（accepted 顺序）', () => {
+    const h = createHarness();
+    h.setRunning(true);
+    void enqueueFollowUpAndWaitIdle(steerEntry('t4', 'first'));
+    void enqueueFollowUpAndWaitIdle(steerEntry('t4', 'second'));
+    expect(takeSteerFollowUp('t4')?.text).toBe('first');
+    expect(takeSteerFollowUp('t4')?.text).toBe('second');
+    expect(takeSteerFollowUp('t4')).toBeNull();
+  });
+
+  it('空闲时 steer 延后到下一轮派发（deferred 语义）', async () => {
+    const h = createHarness();
+    h.setRunning(false);
+    void enqueueFollowUpAndWaitIdle(steerEntry('t5', 'later'));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(h.dispatched.map((entry) => entry.text)).toEqual(['later']);
+  });
+
 });

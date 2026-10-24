@@ -4,7 +4,7 @@
  * @jest-environment node
  */
 
-import { createSystemTtsHost } from '../systemTtsHost';
+import { createSystemTtsHost, type TtsSegmentRunner } from '../systemTtsHost';
 
 describe('systemTtsHost', () => {
   it('多段朗读严格串行', async () => {
@@ -41,15 +41,37 @@ describe('systemTtsHost', () => {
     expect(host.queue.pending()).toHaveLength(0);
   });
 
+  it('中断同时停止执行器（杀掉当前进程）', async () => {
+    const stop = jest.fn();
+    const runner = Object.assign(
+      jest.fn().mockImplementation(() => new Promise<void>(() => undefined)),
+      { stop },
+    ) as TtsSegmentRunner;
+    const host = createSystemTtsHost(runner);
+    const pending = host.speak('正在播');
+    host.stop();
+    await pending;
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
   it('单段失败不阻断后续片段', async () => {
+    const onError = jest.fn();
     const runner = jest
       .fn()
       .mockRejectedValueOnce(new Error('boom'))
       .mockResolvedValueOnce(undefined);
-    const host = createSystemTtsHost(runner);
+    const host = createSystemTtsHost(runner, { onError });
     await host.speak('会失败');
     await host.speak('应成功');
     expect(runner).toHaveBeenCalledTimes(2);
     expect(host.queue.playedCount).toBe(2);
+    expect(onError).toHaveBeenCalledWith(expect.any(Error), '会失败');
+  });
+
+  it('音色与语速透传执行器', async () => {
+    const runner = jest.fn().mockResolvedValue(undefined);
+    const host = createSystemTtsHost(runner);
+    await host.speak('你好', 0, { voice: 'zh-CN-Xiaoxiao', rate: 2 });
+    expect(runner).toHaveBeenCalledWith('你好', { voice: 'zh-CN-Xiaoxiao', rate: 2 });
   });
 });

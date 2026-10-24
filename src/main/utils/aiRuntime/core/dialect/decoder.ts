@@ -4,10 +4,20 @@
  * 口径：
  * - 流式到达时逐块解析：只有「开始标记 + 结束标记」都到齐才产出调用，半截不得误判；
  * - 未闭合的调用块留在缓冲区等待后续块（`incomplete` 为 true）；
- * - 参数 JSON 解析失败不丢调用，标记 `valid: false` 交由调用方拒绝或重试；
- * - 非协议文本原样保留为可见文本。
+ * - 参数解析失败不丢调用，标记 `valid: false` 交由调用方拒绝或重试；
+ * - 非协议文本原样保留为可见文本，片段保持原有顺序。
  */
-import { DIALECT_MARKERS, type DialectToolCall } from './types';
+import {
+  getDialectProfile,
+  type DialectId,
+  type DialectProfile,
+  type DialectToolCall,
+} from './types';
+
+/** 解析片段（保持文本与调用的原始顺序） */
+export type DialectSegment =
+  | { type: 'text'; text: string }
+  | { type: 'call'; call: DialectToolCall };
 
 /** 单次解析结论 */
 export interface DialectParseResult {
@@ -17,22 +27,130 @@ export interface DialectParseResult {
   text: string;
   /** 缓冲区是否仍有未闭合的调用块 */
   incomplete: boolean;
+  /** 保持顺序的文本/调用片段（流式接线使用） */
+  segments: DialectSegment[];
 }
 
-/** 调用开始标记（带工具名前缀） */
-const CALL_OPEN_PREFIX = DIALECT_MARKERS.callOpen;
+/** 需要暂留半帧的标记前缀（含多方言包装标签） */
+const HOLD_PREFIXES = [
+  '<tool_catalog>',
+  '<tool_call',
+  '<tool_call name="',
+  '<tool_call>',
+  '</tool_call>',
+  '<invoke',
+  '<invoke name="',
+  '</invoke>',
+  '<function_calls',
+  '</function_calls>',
+  '<tool_calls',
+  '</tool_calls>',
+  '<antml:invoke',
+  '</antml:invoke>',
+  '<antml:function_calls',
+  '</antml:function_calls>',
+] as const;
 
-/** 组装调用（参数 JSON 解析失败时保留原文） */
-function toCall(name: string, rawArgs: string): DialectToolCall {
+/** 包装标签（非可见文本，解析时丢弃） */
+const WRAPPER_TOKENS = [
+  '<function_calls>',
+  '</function_calls>',
+  '<tool_calls>',
+  '</tool_calls>',
+  '<antml:function_calls>',
+  '</antml:function_calls>',
+  '<antml:tool_calls>',
+  '</antml:tool_calls>',
+] as const;
+
+/** 解析 JSON 参数（失败保留原文） */
+function toJsonCall(name: string, rawArgs: string): DialectToolCall {
   const trimmed = rawArgs.trim();
   if (!trimmed) {
     return { name, args: {}, valid: true };
   }
   try {
-    const parsed: unknown = JSON.parse(trimmed);
-    return { name, args: parsed, valid: true };
+    return { name, args: JSON.parse(trimmed) as unknown, valid: true };
   } catch {
     return { name, args: trimmed, valid: false };
+  }
+}
+
+/** 解析 JSON 标签形状（qwen/hermes：`<tool_call>{"name":..,"arguments":..}</tool_call>`） */
+function parseJsonTagBody(rawArgs: string): DialectToolCall | null {
+  const trimmed = rawArgs.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    const name = typeof parsed.name === 'string' ? parsed.name : '';
+    if (!name) {
+      return null;
+    }
+    const args = parsed.arguments ?? parsed.parameters ?? {};
+    return { name, args, valid: true };
+  } catch {
+    return null;
+  }
+}
+
+/** 反转义 XML 文本 */
+function unescapeXml(text: string): string {
+  return text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
+/** anthropic 形状：`<invoke name="X"><parameter name="k">v</parameter>...</invoke>` */
+function parseAnthropicInvoke(name: string, body: string): DialectToolCall {
+  const args: Record<string, unknown> = {};
+  const pattern = /<parameter\s+name="([^"]+)">([\s\S]*?)<\/parameter>/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(body)) !== null) {
+    const key = match[1];
+    const rawValue = unescapeXml(match[2]).trim();
+    try {
+      args[key] = JSON.parse(rawValue) as unknown;
+    } catch {
+      args[key] = rawValue;
+    }
+  }
+  if (Object.keys(args).length === 0) {
+    return toJsonCall(name, body);
+  }
+  return { name, args, valid: true };
+}
+
+/** 提取开始标记后的名字与正文起点 */
+function readHeader(
+  text: string,
+  openIndex: number,
+  profile: DialectProfile,
+): { name: string; bodyStart: number } | null {
+  if (profile.shape === 'json-tag') {
+    return { name: '', bodyStart: openIndex + profile.callOpen.length };
+  }
+  const prefixEnd = openIndex + profile.callOpen.length;
+  const headerEnd = text.indexOf('">', prefixEnd);
+  if (headerEnd < 0) {
+    return null;
+  }
+  return { name: text.slice(prefixEnd, headerEnd), bodyStart: headerEnd + 2 };
+}
+
+/** 移除包装标签 */
+function stripWrappers(text: string): string {
+  let output = text;
+  for (const token of WRAPPER_TOKENS) {
+    output = output.split(token).join('');
+  }
+  return output;
+}
+
+/** 追加可见文本片段（空文本跳过） */
+function pushText(segments: DialectSegment[], text: string): void {
+  const stripped = stripWrappers(text);
+  if (stripped) {
+    segments.push({ type: 'text', text: stripped });
   }
 }
 
@@ -40,54 +158,71 @@ function toCall(name: string, rawArgs: string): DialectToolCall {
  * 从完整文本解析调用（非增量）
  *
  * @param text 文本
+ * @param dialectId 方言标识（缺省本仓默认）
  * @returns 解析结论
  */
-export function parseToolCalls(text: string): DialectParseResult {
+export function parseToolCalls(text: string, dialectId: DialectId = 'yuan'): DialectParseResult {
+  const profile = getDialectProfile(dialectId);
   const calls: DialectToolCall[] = [];
+  const segments: DialectSegment[] = [];
   let cursor = 0;
   let visible = '';
 
   while (cursor < text.length) {
-    const openIndex = text.indexOf(CALL_OPEN_PREFIX, cursor);
+    const openIndex = text.indexOf(profile.callOpen, cursor);
     if (openIndex < 0) {
       visible += text.slice(cursor);
+      pushText(segments, text.slice(cursor));
       break;
     }
     visible += text.slice(cursor, openIndex);
-    const headerEnd = text.indexOf('">', openIndex + CALL_OPEN_PREFIX.length);
-    if (headerEnd < 0) {
-      return { calls, text: visible, incomplete: true };
+    pushText(segments, text.slice(cursor, openIndex));
+    const header = readHeader(text, openIndex, profile);
+    if (!header) {
+      return { calls, text: stripWrappers(visible), incomplete: true, segments };
     }
-    const name = text.slice(openIndex + CALL_OPEN_PREFIX.length, headerEnd);
-    const bodyStart = headerEnd + 2;
-    const closeIndex = text.indexOf(DIALECT_MARKERS.callClose, bodyStart);
+    const closeIndex = text.indexOf(profile.callClose, header.bodyStart);
     if (closeIndex < 0) {
-      return { calls, text: visible, incomplete: true };
+      return { calls, text: stripWrappers(visible), incomplete: true, segments };
     }
-    calls.push(toCall(name, text.slice(bodyStart, closeIndex)));
-    cursor = closeIndex + DIALECT_MARKERS.callClose.length;
+    const body = text.slice(header.bodyStart, closeIndex);
+    const call =
+      profile.shape === 'json-tag'
+        ? parseJsonTagBody(body)
+        : profile.shape === 'anthropic-xml'
+          ? parseAnthropicInvoke(header.name, body)
+          : toJsonCall(header.name, body);
+    if (call) {
+      calls.push(call);
+      segments.push({ type: 'call', call });
+    }
+    cursor = closeIndex + profile.callClose.length;
   }
 
-  return { calls, text: visible, incomplete: false };
+  return { calls, text: stripWrappers(visible), incomplete: false, segments };
 }
 
 /**
  * 计算可安全输出的可见文本长度
  *
- * 尾部若正好是调用开始标记的前缀（例如流式切在 `<tool_ca`），必须留在缓冲里，
+ * 尾部若正好是任一标记的前缀（例如流式切在 `<tool_ca`），必须留在缓冲里，
  * 否则会先吐出半截标记、下一块又拼出完整标记，造成重复可见文本。
  *
  * @param buffer 当前缓冲
  * @returns 可安全输出的长度
  */
 export function safeVisibleCut(buffer: string): number {
-  const maxProbe = Math.min(CALL_OPEN_PREFIX.length - 1, buffer.length);
-  for (let length = maxProbe; length > 0; length -= 1) {
-    if (CALL_OPEN_PREFIX.startsWith(buffer.slice(buffer.length - length))) {
-      return buffer.length - length;
+  let cut = buffer.length;
+  for (const marker of HOLD_PREFIXES) {
+    const maxProbe = Math.min(marker.length - 1, buffer.length);
+    for (let length = maxProbe; length > 0; length -= 1) {
+      if (marker.startsWith(buffer.slice(buffer.length - length))) {
+        cut = Math.min(cut, buffer.length - length);
+        break;
+      }
     }
   }
-  return buffer.length;
+  return cut;
 }
 
 /** 增量解码器 */
@@ -103,31 +238,47 @@ export interface IncrementalToolCallDecoder {
 /**
  * 创建增量解码器
  *
+ * @param dialectId 方言标识
  * @returns 解码器实例
  */
-export function createIncrementalToolCallDecoder(): IncrementalToolCallDecoder {
+export function createIncrementalToolCallDecoder(
+  dialectId: DialectId = 'yuan',
+): IncrementalToolCallDecoder {
+  const profile = getDialectProfile(dialectId);
   let buffer = '';
 
   /** 解析缓冲，保留未完成部分 */
   const consume = (): DialectParseResult => {
-    const openIndex = buffer.indexOf(CALL_OPEN_PREFIX);
+    const openIndex = buffer.indexOf(profile.callOpen);
     if (openIndex < 0) {
       const cut = safeVisibleCut(buffer);
       const text = buffer.slice(0, cut);
       buffer = buffer.slice(cut);
-      return { calls: [], text, incomplete: false };
+      const segments: DialectSegment[] = [];
+      pushText(segments, text);
+      return { calls: [], text: stripWrappers(text), incomplete: false, segments };
     }
 
     // info 标记之前的文本可安全输出；标记起的部分单独解析
     const leading = buffer.slice(0, openIndex);
     const tail = buffer.slice(openIndex);
-    const tailResult = parseToolCalls(tail);
+    const tailResult = parseToolCalls(tail, dialectId);
     if (tailResult.incomplete) {
       buffer = tail;
-      return { calls: [], text: leading, incomplete: true };
+      const segments: DialectSegment[] = [];
+      pushText(segments, leading);
+      return { calls: [], text: stripWrappers(leading), incomplete: true, segments };
     }
     buffer = '';
-    return { calls: tailResult.calls, text: leading + tailResult.text, incomplete: false };
+    const segments: DialectSegment[] = [];
+    pushText(segments, leading);
+    segments.push(...tailResult.segments);
+    return {
+      calls: tailResult.calls,
+      text: stripWrappers(leading + tailResult.text),
+      incomplete: false,
+      segments,
+    };
   };
 
   return {
@@ -138,7 +289,7 @@ export function createIncrementalToolCallDecoder(): IncrementalToolCallDecoder {
     },
     /** 冲刷剩余缓冲 */
     flush(): DialectParseResult {
-      const result = parseToolCalls(buffer);
+      const result = parseToolCalls(buffer, dialectId);
       buffer = '';
       return result;
     },

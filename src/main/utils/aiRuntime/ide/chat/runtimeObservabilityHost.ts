@@ -26,6 +26,50 @@ import { aiLogger } from '../../../logger';
 /** 事件总线实例 */
 export const runtimeEvents: EventBus = createEventBus({ recentLimit: 300 });
 
+/** 每会话最近一轮摘要（订阅者维护，供诊断与调试包读取） */
+const lastTurnByThread = new Map<
+  string,
+  {
+    at: number;
+    durationMs: number;
+    inputTokens: number;
+    outputTokens: number;
+    cost: number;
+  }
+>();
+
+// info 内置订阅者：标记 chat.turn.end 为已处理，并保留最近一轮摘要
+runtimeEvents.on<{
+  threadId?: string;
+  durationMs?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cost?: number;
+}>('chat.turn.end', (payload) => {
+  const threadId = payload?.threadId;
+  if (!threadId) {
+    return;
+  }
+  lastTurnByThread.set(threadId, {
+    at: Date.now(),
+    durationMs: payload.durationMs ?? 0,
+    inputTokens: payload.inputTokens ?? 0,
+    outputTokens: payload.outputTokens ?? 0,
+    cost: payload.cost ?? 0,
+  });
+});
+
+/** 读取会话最近一轮摘要 */
+export function readLastTurnSummary(threadId: string): {
+  at: number;
+  durationMs: number;
+  inputTokens: number;
+  outputTokens: number;
+  cost: number;
+} | undefined {
+  return lastTurnByThread.get(threadId);
+}
+
 /** 剖析器实例 */
 export const runtimeProfiler: Profiler = createProfiler({ limit: 500 });
 
@@ -122,6 +166,8 @@ export interface RuntimeDebugBundleInput {
   usage?: unknown;
   /** 备注（可选） */
   notes?: readonly string[];
+  /** 落盘目录覆盖（命令入口显式指定时优先于环境变量） */
+  dir?: string;
 }
 
 /** 是否启用调试包落盘 */
@@ -138,10 +184,19 @@ export function isRuntimeDebugEnabled(): boolean {
 export async function writeRuntimeDebugBundle(
   input: RuntimeDebugBundleInput,
 ): Promise<string | null> {
-  const dir = process.env[RUNTIME_DEBUG_DIR_ENV]?.trim();
+  const dir = input.dir?.trim() || process.env[RUNTIME_DEBUG_DIR_ENV]?.trim();
   if (!dir) {
     return null;
   }
+  const summary = readLastTurnSummary(input.threadId);
+  const summaryNotes = summary
+    ? [
+        `lastTurn.durationMs=${summary.durationMs}`,
+        `lastTurn.inputTokens=${summary.inputTokens}`,
+        `lastTurn.outputTokens=${summary.outputTokens}`,
+        `lastTurn.cost=${summary.cost}`,
+      ]
+    : [];
   const bundle = buildDebugBundle({
     versions: {
       app: process.env.npm_package_version ?? 'unknown',
@@ -154,7 +209,7 @@ export async function writeRuntimeDebugBundle(
     events: readRecentRuntimeEvents(),
     spans: readRuntimeProfileAggregate(),
     usage: input.usage,
-    notes: [`thread=${input.threadId}`, `model=${input.modelId}`, ...(input.notes ?? [])],
+    notes: [`thread=${input.threadId}`, `model=${input.modelId}`, ...summaryNotes, ...(input.notes ?? [])],
   });
   await mkdir(dir, { recursive: true });
   const file = path.join(dir, `${input.threadId}-${Date.now()}.json`);

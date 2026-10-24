@@ -7,8 +7,20 @@
  * 同输入必得同输出（可快照）：不读时钟、不读随机数、不修改入参。 */
 import type { ModelMessage } from 'ai';
 import { BUDGET_TRIM_PLACEHOLDER } from './applyBudgetTrim';
+import {
+  hasNonTextBlocks,
+  resolveMessageBlocks,
+  toAssistantContent,
+  toToolContent,
+  toUserContent,
+} from './messageBlocks';
 import { auditToolPairs } from './toolPairAuditCore';
-import { isMessageEntry, type CompactionContextEntry, type ContextEntry } from './types';
+import {
+  isMessageEntry,
+  type CompactionContextEntry,
+  type ContextEntry,
+  type MessageContentBlock,
+} from './types';
 
 export { BUDGET_TRIM_PLACEHOLDER };
 
@@ -35,6 +47,8 @@ export interface ContextViewItem {
   role: 'user' | 'assistant' | 'tool' | 'system';
   /** 正文（发送视图口径） */
   content: string;
+  /** 结构化内容块（缺省按正文投影为文本块） */
+  blocks?: MessageContentBlock[];
   /** 正文是否已被裁剪占位替换 */
   trimmed: boolean;
   /** 是否为压缩摘要投影 */
@@ -83,8 +97,14 @@ export interface BuildContextResult extends ContextDerivationMeta {
 type TrimRecord = { id: string; targets: readonly string[]; placeholder: string };
 
 /** 构造发送视图消息项 */
-function createViewItem(entryId: string, role: ContextViewItem['role'], content: string, summary = false): ContextViewItem {
-  return { entryId, role, content, trimmed: false, summary };
+function createViewItem(
+  entryId: string,
+  role: ContextViewItem['role'],
+  content: string,
+  summary = false,
+  blocks?: MessageContentBlock[],
+): ContextViewItem {
+  return { entryId, role, content, trimmed: false, summary, ...(blocks ? { blocks } : {}) };
 }
 
 /** 按压缩记录折叠发送视图（摘要置顶，被覆盖的消息条目遮蔽） */
@@ -117,7 +137,7 @@ function applyTrimRecords(items: ContextViewItem[], trims: readonly TrimRecord[]
       if (index === undefined) continue;
       const current = items[index];
       if (current.summary) continue;
-      items[index] = { ...current, content: trim.placeholder, trimmed: true };
+      items[index] = { ...current, content: trim.placeholder, trimmed: true, blocks: undefined };
       trimmed.add(targetId);
       changed = true;
     }
@@ -130,17 +150,29 @@ function applyTrimRecords(items: ContextViewItem[], trims: readonly TrimRecord[]
 
 /** 视图项 → 模型消息 */
 function toModelMessage(item: ContextViewItem): ModelMessage {
+  /** 仅在未被裁剪/摘要替换且存在非文本块时使用结构化内容 */
+  const structured =
+    !item.trimmed && !item.summary && item.blocks !== undefined && hasNonTextBlocks(item.blocks);
   if (item.role === 'system') {
     return { role: 'system', content: item.content };
   }
   if (item.role === 'assistant') {
-    return { role: 'assistant', content: item.content };
+    return {
+      role: 'assistant',
+      content: structured && item.blocks ? toAssistantContent(item.blocks) : item.content,
+    };
   }
-  // info tool 角色条目按正文原样投影（条目模型的工具结果为纯文本，尚未展开为 tool-result 块）
   if (item.role === 'tool') {
+    if (structured && item.blocks) {
+      return { role: 'tool', content: toToolContent(item.blocks) };
+    }
+    // info 纯文本工具条目保持旧投影，结构化条目才展开为 tool-result 块
     return { role: 'tool', content: item.content } as unknown as ModelMessage;
   }
-  return { role: 'user', content: item.content };
+  return {
+    role: 'user',
+    content: structured && item.blocks ? toUserContent(item.blocks) : item.content,
+  };
 }
 
 /**
@@ -163,7 +195,7 @@ export function deriveContextView(entries: readonly ContextEntry[], options: Bui
   // info 第一遍：压缩折叠（其余条目类型不产出消息）
   for (const entry of entries) {
     if (isMessageEntry(entry)) {
-      items.push(createViewItem(entry.id, entry.role, entry.content));
+      items.push(createViewItem(entry.id, entry.role, entry.content, false, resolveMessageBlocks(entry)));
       continue;
     }
     if (entry.kind === 'compaction') {

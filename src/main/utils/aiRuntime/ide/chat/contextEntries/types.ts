@@ -44,14 +44,76 @@ export interface ContextEntryBase {
   version: number;
 }
 
+/** 文本块 */
+export interface TextContentBlock {
+  /** 判别 */
+  type: 'text';
+  /** 正文 */
+  text: string;
+}
+
+/** 思考块（签名按原样保存，回放时禁止归一化） */
+export interface ThinkingContentBlock {
+  /** 判别 */
+  type: 'thinking';
+  /** 思考正文 */
+  text: string;
+  /** 厂商签名（Anthropic 等需要原样回传） */
+  signature?: string;
+}
+
+/** 工具调用块 */
+export interface ToolCallContentBlock {
+  /** 判别 */
+  type: 'tool-call';
+  /** 调用 id（与结果配对） */
+  toolCallId: string;
+  /** 工具名 */
+  toolName: string;
+  /** 入参 */
+  input: unknown;
+}
+
+/** 工具结果块 */
+export interface ToolResultContentBlock {
+  /** 判别 */
+  type: 'tool-result';
+  /** 调用 id（与调用配对） */
+  toolCallId: string;
+  /** 工具名 */
+  toolName: string;
+  /** 结果载荷 */
+  output: unknown;
+}
+
+/** 图片块（data 为 base64 或 http(s) 地址） */
+export interface ImageContentBlock {
+  /** 判别 */
+  type: 'image';
+  /** MIME 类型 */
+  mediaType: string;
+  /** 数据（base64 / 地址） */
+  data: string;
+}
+
+/** 消息内容块 */
+export type MessageContentBlock =
+  | TextContentBlock
+  | ThinkingContentBlock
+  | ToolCallContentBlock
+  | ToolResultContentBlock
+  | ImageContentBlock;
+
 /** 消息条目 */
 export interface MessageContextEntry extends ContextEntryBase {
   /** 判别 */
   kind: 'message';
   /** 角色 */
   role: 'user' | 'assistant' | 'tool' | 'system';
-  /** 正文 */
+  /** 正文（文本投影，供旧消费方与纯文本场景使用） */
   content: string;
+  /** 结构化内容块（缺省时按 content 投影为单个文本块） */
+  blocks?: MessageContentBlock[];
   /** 状态标注 */
   status?: string;
 }

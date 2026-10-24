@@ -43,6 +43,7 @@ import {
   type RevisionCandidateTask,
 } from './teamCore';
 import { isSimpleGoal } from './simpleGoalCore';
+import { waitBeforeModelCall } from '../../core/pause/pauseBoundary';
 import { isDiscussIntentGoal } from './discussIntentCore';
 import { rankReadyTasks } from './teamSchedulerCore';
 import { extractRevisionFeedback, parseReviewVerdict } from './teamReviewCore';
@@ -1002,6 +1003,7 @@ async function runLeadPlanningWithClarification(
       // info 思考参数按请求注入（与主对话同语义；含 Anthropic 联动：温度强制 1、上限抬升）
       const thinkingOptions = thinkingOptionsForResolution(resolution);
       // info 传输重试与主循环同源：建连瞬时失败（429/5xx/连接错误）指数退避重试
+      await waitBeforeModelCall({ threadId: ctx.record.threadId, signal: ctx.controller.signal });
       const res = await withLlmTransportRetry(
         async () =>
           generateText({
@@ -1180,6 +1182,7 @@ async function runExpertCompletion(
     // info 思考参数按请求注入（与主对话同语义；含 Anthropic 联动：温度强制 1、上限抬升）
     const thinkingOptions = thinkingOptionsForResolution(resolution);
     // info 传输重试与主循环同源：建连瞬时失败指数退避重试（agentLoop 每轮重试）
+    await waitBeforeModelCall({ threadId: ctx.record.threadId, signal: ctx.controller.signal });
     const result = await withLlmTransportRetry(
       async () =>
         generateText({
@@ -1215,6 +1218,7 @@ async function runExpertCompletion(
         .flatMap((step) => (step.toolCalls ?? []).map((c) => c.toolName))
         .filter(Boolean);
       // info 收尾同样走传输重试（无工具纯文本调用，重试无副作用）
+      await waitBeforeModelCall({ threadId: ctx.record.threadId, signal: ctx.controller.signal });
       const wrapUp = await withLlmTransportRetry(
         async () =>
           generateText({
@@ -1571,6 +1575,7 @@ async function runExpertTask(
     const thinkingOptions = thinkingOptionsForResolution(resolution);
     // info 流超时配置（团队专家与主对话同源设置；idle 档 + watchdog 开关）
     const expertTimeoutConfig = resolveStreamTimeoutConfig(readAgentSettingsSnapshot());
+    await waitBeforeModelCall({ threadId: ctx.record.threadId, signal: ctx.controller.signal });
     const streamResult = await withLlmTransportRetry(
       async () =>
         streamText({
@@ -1790,6 +1795,7 @@ async function runExpertTask(
           teamRoleScope: scope,
         });
         // info 收尾走传输重试 + 600s 超时兜底（与 completion 收尾同语义，内部一致）
+        await waitBeforeModelCall({ threadId: ctx.record.threadId, signal: ctx.controller.signal });
         const wrapUp = await withLlmTransportRetry(
           async () =>
             generateText({

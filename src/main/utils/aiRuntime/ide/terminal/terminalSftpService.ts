@@ -79,6 +79,7 @@ type TerminalSftpEditSession = {
 	connectionId: string;
 	remotePath: string;
 	localPath: string;
+	tempRoot: string;
 	mode: number | null;
 	watcher: FSWatcher;
 	timer: NodeJS.Timeout | null;
@@ -111,7 +112,12 @@ export async function openTerminalSftpConnection(
 	options?: { passwordOverride?: string | null }
 ): Promise<
 	| { ok: true; connectionId: string; initialPath: string }
-	| { ok: false; error: string; authRequired?: { kind: 'password' | 'passphrase'; prompt: string } }
+	| {
+			ok: false;
+			error: string;
+			authRequired?: { kind: 'password' | 'passphrase'; prompt: string };
+			retryAfterMs?: number;
+		}
 > {
 	if (!profile || profile.kind !== 'ssh') {
 		return { ok: false, error: 'SFTP 仅支持 SSH 连接。' };
@@ -169,11 +175,11 @@ export async function openTerminalSftpConnection(
 		poolLeaseByConnectionId.set(connectionId, lease.connectionId);
 		connectionIdByPoolLease.set(lease.connectionId, connectionId);
 		return { ok: true, connectionId, initialPath };
-	} catch (error) {
-		sftpPool.release(lease.connectionId);
+  } catch (error) {
 		await safeEnd(client);
 		const message = error instanceof Error ? error.message : String(error);
 		if (isAuthenticationError(message)) {
+			sftpPool.release(lease.connectionId);
 			const authKind = identityFile && (profile.sshAuthMode === 'publicKey' || profile.sshAuthMode === 'auto') ? 'passphrase' : 'password';
 			return {
 				ok: false,
@@ -184,7 +190,17 @@ export async function openTerminalSftpConnection(
 				},
 			};
 		}
-		return { ok: false, error: message };
+		// info 连接失败按目标累计退避，调用方据此延迟重试
+		sftpPool.markBroken(lease.connectionId);
+		return {
+			ok: false,
+			error: message,
+			retryAfterMs: sftpPool.nextRetryDelayForTarget({
+				host: profile.sshHost,
+				port: profile.sshPort,
+				user: profile.sshUser,
+			}),
+		};
 	}
 }
 
@@ -339,6 +355,7 @@ export async function startTerminalSftpEditSession(
 		connectionId,
 		remotePath: normalizeRemotePath(remotePath),
 		localPath,
+		tempRoot,
 		mode: typeof mode === 'number' ? mode : null,
 		watcher: watch(localPath, () => {
 			scheduleEditSessionUpload(editSessionId);
@@ -393,6 +410,8 @@ function closeEditSession(editSessionId: string): void {
 	editSessions.delete(editSessionId);
 	const connection = connections.get(editSession.connectionId);
 	connection?.editSessionIds.delete(editSessionId);
+	// info 清理远程编辑临时目录，避免本地残留
+	void fs.rm(editSession.tempRoot, { recursive: true, force: true }).catch(() => undefined);
 }
 
 // 获取连接，不存在时抛错

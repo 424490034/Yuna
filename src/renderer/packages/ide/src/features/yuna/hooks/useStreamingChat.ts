@@ -1059,6 +1059,14 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				);
 				return;
 			}
+			if (payload.type === 'agent_ui_hint') {
+				// info 通用轻提示（侧路问答 / 自动重置建议）：仅当前线程展示，不写入会话历史
+				if (payload.threadId !== rt.currentIdRef.current) {
+					return;
+				}
+				rt.showTransientToast(payload.ok !== false, String(payload.message ?? ''));
+				return;
+			}
 			if (payload.type === 'advisor_note') {
 				// info advisor 旁路审阅旁注：仅当前查看线程提示；含 blocker 以警示色（ok=false）
 				if (payload.threadId !== rt.currentIdRef.current) {

@@ -12,6 +12,7 @@ import {
   type ContextEntry,
   type ContextEntryKind,
 } from './types';
+import { blocksFromText, parseMessageBlocks } from './messageBlocks';
 
 /** 条目原始形状（读盘容错视角） */
 type RawEntry = Record<string, unknown>;
@@ -100,11 +101,15 @@ function migrateEntry(record: RawEntry): ContextEntry | null {
       const safeRole: 'user' | 'assistant' | 'tool' | 'system' =
         role === 'user' || role === 'assistant' || role === 'tool' || role === 'system' ? role : 'user';
       const status = readString(record, 'status');
+      // info 结构化块优先；旧数据只有字符串时投影为单个文本块
+      const rawContent = readString(record, 'content');
+      const blocks = parseMessageBlocks(record.blocks) ?? blocksFromText(rawContent);
       return {
         ...base,
         kind: 'message',
         role: safeRole,
-        content: readString(record, 'content'),
+        content: rawContent,
+        blocks,
         ...(status ? { status } : {}),
       };
     }

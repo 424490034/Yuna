@@ -52,7 +52,7 @@ function makeContext(modelId: string, vendorId?: string): TokenCountContext {
 beforeAll(() => {
   tableDir = mkdtempSync(path.join(tmpdir(), 'yuan-tokenizer-tables-'));
   writeFileSync(
-    path.join(tableDir, 'qwen-tokenizer.json'),
+    path.join(tableDir, 'kimi-tokenizer.json'),
     JSON.stringify(MINI_TOKENIZER_JSON),
     'utf-8',
   );
@@ -84,33 +84,33 @@ describe('hfTokenizerCounter · 后端契约', () => {
 
 describe('hfTokenizerCounter · 词表就绪', () => {
   it('目标族词表就绪时判定为可用', () => {
-    expect(hfTokenizerCounter.isAvailable(makeContext('qwen3-8b'))).toBe(true);
-    expect(hfTokenizerCounter.isAvailable(makeContext('qwen-plus', 'dashscope'))).toBe(true);
+    expect(hfTokenizerCounter.isAvailable(makeContext('kimi-k2'))).toBe(true);
+    expect(hfTokenizerCounter.isAvailable(makeContext('kimi-k2', 'moonshot'))).toBe(true);
   });
 
   it('整段文本按一段输入计数', () => {
-    const tokens = hfTokenizerCounter.count(['hello world'], makeContext('qwen3-8b'));
+    const tokens = hfTokenizerCounter.count(['hello world'], makeContext('kimi-k2'));
     expect(tokens).toBe(2);
   });
 
   it('中英文混合文本同样按词元计数', () => {
-    const tokens = hfTokenizerCounter.count(['你好 world'], makeContext('qwen3-8b'));
+    const tokens = hfTokenizerCounter.count(['你好 world'], makeContext('kimi-k2'));
     expect(tokens).toBe(2);
   });
 
   it('多段计数等于各段计数之和', () => {
     const texts = ['hello', 'world', '你好'];
     const expected = 1 + 1 + 1;
-    expect(hfTokenizerCounter.count(texts, makeContext('qwen3-8b'))).toBe(expected);
+    expect(hfTokenizerCounter.count(texts, makeContext('kimi-k2'))).toBe(expected);
   });
 
   it('空数组返回 0', () => {
-    expect(hfTokenizerCounter.count([], makeContext('qwen3-8b'))).toBe(0);
+    expect(hfTokenizerCounter.count([], makeContext('kimi-k2'))).toBe(0);
   });
 
   it('同一路径的词表只加载一次（缓存命中）', () => {
-    const first = hfTokenizerCounter.count(['hello world'], makeContext('qwen3-8b'));
-    const second = hfTokenizerCounter.count(['hello world'], makeContext('qwen3-8b'));
+    const first = hfTokenizerCounter.count(['hello world'], makeContext('kimi-k2'));
+    const second = hfTokenizerCounter.count(['hello world'], makeContext('kimi-k2'));
     expect(second).toBe(first);
   });
 });
@@ -118,7 +118,6 @@ describe('hfTokenizerCounter · 词表就绪', () => {
 describe('hfTokenizerCounter · 词表缺失降级', () => {
   it('缺少目标族词表时判定为不可用', () => {
     expect(hfTokenizerCounter.isAvailable(makeContext('deepseek-chat'))).toBe(false);
-    expect(hfTokenizerCounter.isAvailable(makeContext('kimi-k2'))).toBe(false);
     expect(hfTokenizerCounter.isAvailable(makeContext('glm-4.9'))).toBe(false);
   });
 
@@ -131,12 +130,23 @@ describe('hfTokenizerCounter · 词表缺失降级', () => {
   it('错误信息包含族名与安装指引', () => {
     let message = '';
     try {
-      hfTokenizerCounter.count(['hello'], makeContext('kimi-k2'));
+      hfTokenizerCounter.count(['hello'], makeContext('glm-4.9'));
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);
     }
-    expect(message).toContain('kimi');
+    expect(message).toContain('glm');
     expect(message).toContain('build-tokenizer-tables.mjs');
+  });
+
+  it('已登记摘要的词表被篡改时拒绝加载', () => {
+    writeFileSync(
+      path.join(tableDir, 'qwen-tokenizer.json'),
+      JSON.stringify(MINI_TOKENIZER_JSON),
+      'utf-8',
+    );
+    expect(() => hfTokenizerCounter.count(['hello'], makeContext('qwen3-8b'))).toThrow(
+      /完整性校验失败/,
+    );
   });
 
   it('未知族同样判定为不可用并抛错', () => {

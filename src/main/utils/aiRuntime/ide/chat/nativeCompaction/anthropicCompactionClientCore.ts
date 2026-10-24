@@ -26,6 +26,8 @@ export interface AnthropicCompactionRequestInput {
   messages: readonly unknown[];
   /** 工具定义（可选，必须与常规轮同源） */
   tools?: readonly unknown[];
+  /** 压缩指令 */
+  instructions?: string;
   /** 输出上限 */
   maxTokens?: number;
 }
@@ -51,6 +53,8 @@ export interface AnthropicCompactionResult {
   summary?: string;
   /** 签名块（原样回放） */
   signature?: string;
+  /** 压缩报告用量（provider 返回时） */
+  usage?: { inputTokens?: number; outputTokens?: number };
   /** 失败分类 */
   failure?: CompactionFailureKind;
   /** HTTP 状态码（网络异常为 0） */
@@ -89,6 +93,10 @@ export interface AnthropicCompactionClientOptions {
   timeoutMs?: number;
   /** 退避基数（毫秒） */
   backoffMs?: number;
+  /** 幂等键（可选，重试不重复计费） */
+  idempotencyKey?: string;
+  /** 取消信号 */
+  signal?: AbortSignal;
   /** 请求实现 */
   fetchImpl?: CompactionFetchImpl;
   /** 退避等待（可注入，测试用） */
@@ -110,6 +118,10 @@ export function buildAnthropicCompactionRequest(
   const body: Record<string, unknown> = {
     model: input.model,
     messages: input.messages,
+    compaction: {
+      type: 'summarize',
+      ...(input.instructions ? { instructions: input.instructions } : {}),
+    },
     ...(input.maxTokens ? { max_tokens: input.maxTokens } : {}),
     ...(input.system ? { system: input.system } : {}),
     ...(input.tools && input.tools.length > 0 ? { tools: input.tools } : {}),
@@ -166,11 +178,24 @@ export function parseCompactionResponse(
     if (!block || typeof block !== 'object') {
       continue;
     }
-    const record = block as { type?: unknown; summary?: unknown; text?: unknown; signature?: unknown };
+    const record = block as {
+      type?: unknown;
+      content?: unknown;
+      summary?: unknown;
+      text?: unknown;
+      signature?: unknown;
+    };
     if (record.type !== 'compaction') {
       continue;
     }
-    const summary = typeof record.summary === 'string' ? record.summary : typeof record.text === 'string' ? record.text : '';
+    const summary =
+      typeof record.content === 'string'
+        ? record.content
+        : typeof record.summary === 'string'
+          ? record.summary
+          : typeof record.text === 'string'
+            ? record.text
+            : '';
     if (!summary) {
       continue;
     }
@@ -180,6 +205,30 @@ export function parseCompactionResponse(
     };
   }
   return null;
+}
+
+/** 解析压缩响应中的用量（缺失时返回 undefined） */
+function parseCompactionUsage(
+  payload: string,
+): { inputTokens?: number; outputTokens?: number } | undefined {
+  try {
+    const parsed: unknown = JSON.parse(payload);
+    if (!parsed || typeof parsed !== 'object') {
+      return undefined;
+    }
+    const usage = (parsed as { usage?: unknown }).usage;
+    if (!usage || typeof usage !== 'object') {
+      return undefined;
+    }
+    const record = usage as { input_tokens?: unknown; output_tokens?: unknown };
+    const inputTokens = typeof record.input_tokens === 'number' ? record.input_tokens : undefined;
+    const outputTokens = typeof record.output_tokens === 'number' ? record.output_tokens : undefined;
+    return inputTokens === undefined && outputTokens === undefined
+      ? undefined
+      : { ...(inputTokens === undefined ? {} : { inputTokens }), ...(outputTokens === undefined ? {} : { outputTokens }) };
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -204,12 +253,19 @@ export async function executeAnthropicCompaction(
   let lastMessage = '';
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    if (options.signal?.aborted) {
+      throw new Error('原生压缩已取消');
+    }
     const controller = new AbortController();
+    const onAbort = (): void => controller.abort();
+    options.signal?.addEventListener('abort', onAbort, { once: true });
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetchImpl(request.url, {
         method: 'POST',
-        headers: request.headers,
+        headers: options.idempotencyKey
+          ? { ...request.headers, 'idempotency-key': options.idempotencyKey }
+          : request.headers,
         body: request.body,
         signal: controller.signal,
       });
@@ -248,11 +304,17 @@ export async function executeAnthropicCompaction(
         ok: true,
         summary: compaction.summary,
         ...(compaction.signature ? { signature: compaction.signature } : {}),
+        ...(parseCompactionUsage(payload)
+          ? { usage: parseCompactionUsage(payload) as { inputTokens?: number; outputTokens?: number } }
+          : {}),
         status: lastStatus,
         attempts: attempt,
         message: '原生压缩成功',
       };
     } catch (error) {
+      if (options.signal?.aborted) {
+        throw error instanceof Error ? error : new Error('原生压缩已取消');
+      }
       lastFailure = 'network-error';
       lastMessage = error instanceof Error ? error.message : String(error);
       if (attempt < maxAttempts) {
@@ -260,6 +322,7 @@ export async function executeAnthropicCompaction(
         continue;
       }
     } finally {
+      options.signal?.removeEventListener('abort', onAbort);
       clearTimeout(timer);
     }
   }

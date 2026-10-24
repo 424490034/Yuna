@@ -97,3 +97,20 @@ export function isMainHistoryEntry(entry: SideTurnEntry, mainTurnId?: string): b
   }
   return entry.turnId === mainTurnId;
 }
+
+/**
+ * 构造侧路轮模型消息（仅侧路历史 + 当前问题，不含主历史）
+ *
+ * @param entries 该线程既有侧路轮条目
+ * @param question 当前问题
+ * @returns 角色消息数组
+ */
+export function buildSideTurnMessages(
+  entries: readonly SideTurnEntry[],
+  question: string,
+): Array<{ role: 'user' | 'assistant'; content: string }> {
+  const history = [...entries]
+    .sort((left, right) => left.createdAt - right.createdAt)
+    .map((entry) => ({ role: entry.role, content: entry.content }));
+  return [...history, { role: 'user' as const, content: question }];
+}

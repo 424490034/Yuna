@@ -3,6 +3,45 @@
 
 import type { SlashCommand } from './slashCommands';
 
+/** 平台内置命令名 */
+export type YunaBuiltinSlashCommandName =
+  | 'compact'
+  | 'context'
+  | 'export'
+  | 'share'
+  | 'speak'
+  | 'transcribe'
+  | 'debugbundle'
+  | 'pause'
+  | 'resume'
+  | 'rewind'
+  | 'btw';
+
+/** 平台内置命令定义（渲染层菜单与主进程解析共用） */
+export interface YunaBuiltinSlashCommandDefinition {
+  /** 规范名（不带前导 /） */
+  name: YunaBuiltinSlashCommandName;
+  /** 别名（含中文命令名） */
+  aliases?: readonly string[];
+  /** 说明 */
+  description: string;
+}
+
+/** 平台内置命令清单 */
+export const YUNA_BUILTIN_SLASH_COMMANDS: readonly YunaBuiltinSlashCommandDefinition[] = [
+  { name: 'compact', description: '压缩当前对话上下文' },
+  { name: 'context', aliases: ['上下文'], description: '查看上下文来源占用' },
+  { name: 'export', aliases: ['导出'], description: '导出当前会话（md/json/docx/xlsx/pptx）' },
+  { name: 'share', aliases: ['分享'], description: '生成脱敏会话片段并复制路径' },
+  { name: 'speak', aliases: ['朗读'], description: '朗读最近一条助手回复' },
+  { name: 'transcribe', aliases: ['转写'], description: '转写工作区内音频文件为文本' },
+  { name: 'debugbundle', aliases: ['调试包'], description: '生成运行时调试包（事件/耗时/用量）' },
+  { name: 'pause', aliases: ['暂停'], description: '暂停全部模型与工具调用' },
+  { name: 'resume', aliases: ['恢复'], description: '恢复被暂停的模型与工具调用' },
+  { name: 'rewind', aliases: ['回退'], description: '回退会话到指定消息（序号或消息 id）' },
+  { name: 'btw', aliases: ['侧问'], description: '侧路提问（不写入主会话历史，仅保留侧路问答）' },
+];
+
 // info Claude Code 内置命令列表
 // info 参考 https://code.claude.com/docs/en/commands
 const CLAUDE_CODE_BUILTIN_COMMANDS: SlashCommand[] = [
@@ -12,8 +51,19 @@ const CLAUDE_CODE_BUILTIN_COMMANDS: SlashCommand[] = [
   { command: '/usage', description: 'Show session cost, plan usage limits, and activity stats' },
 ];
 
+/** 平台内置命令转为菜单条目（带前导 /） */
+function yunaMenuCommands(): SlashCommand[] {
+  return YUNA_BUILTIN_SLASH_COMMANDS.map((command) => ({
+    command: `/${command.name}`,
+    description: command.description,
+  }));
+}
+
 // info 根据 Agent 类型获取内置斜杠命令
 export function getBuiltinSlashCommands(agentType: string | undefined): SlashCommand[] {
-  if (agentType === 'claude-code') return CLAUDE_CODE_BUILTIN_COMMANDS;
-  return [];
+  if (agentType === 'claude-code') {
+    return CLAUDE_CODE_BUILTIN_COMMANDS;
+  }
+  // info 非 Claude Code 会话（含团队模式）统一展示平台内置命令，避免菜单为空
+  return yunaMenuCommands();
 }

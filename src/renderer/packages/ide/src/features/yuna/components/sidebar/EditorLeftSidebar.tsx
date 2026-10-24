@@ -1123,7 +1123,7 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 					className="ref-editor-sidebar-tab"
 					title={t('settings.nav.plugins')}
 					aria-label={t('settings.nav.plugins')}
-					onClick={() => openSettingsPage('plugins')}
+					onClick={() => openSettingsPage('ecosystem')}
 				>
 					<IconPlugin />
 				</button>

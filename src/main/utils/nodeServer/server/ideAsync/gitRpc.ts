@@ -53,9 +53,26 @@ import {
 } from './gitRpcReadActions';
 import { aiLogger } from '../../../logger';
 // info 智能 commit 信息生成（F5）：辅助角色模型解析与语言模型工厂（同进程复用 aiRuntime 单例链）
-import { catalogPromptText, resolveIdeAuxiliaryModelConfig } from '../../../aiRuntime/ide/chat/ideChatService';
+import { catalogPromptText, resolveIdeAuxiliaryModelConfig, readAgentSettingsSnapshot } from '../../../aiRuntime/ide/chat/ideChatService';
 import { createLanguageModel } from '../../../aiRuntime/core/modelFactory';
 import { COMMIT_MESSAGE_SYSTEM_FALLBACK } from '../../../git/commitMessageService';
+// info 提交预检（凭据/禁止路径/提交信息）与 SARIF、provenance 产出
+import {
+  createCommitMessageCheck,
+  createForbiddenPathCheck,
+  createSecretScanCheck,
+  runPreflight,
+} from '../../../aiRuntime/core/preflightGuardCore';
+import {
+  exportFindingsToSarif,
+  type SecurityFinding,
+} from '../../../aiRuntime/core/sarifCore';
+import { findCredentials } from '../../../aiRuntime/core/credentialPatternsCore';
+import {
+  createSecurityProvenance,
+  createWorkflowFingerprint,
+} from '../../../aiRuntime/core/provenanceCore';
+import { app } from 'electron';
 
 /** 写操作失败重试最大次数（索引锁竞争等瞬时失败的退避重试上限） */
 const WRITE_RETRY_MAX_ATTEMPTS = 10;
@@ -335,6 +352,98 @@ async function collectGitStatus(root: string): Promise<IdeGitRpcResp> {
 }
 
 /** /ide/git/rpc 入口：IDE 工作区 Git 状态、diff 预览与分支/提交/推送操作 */
+/** 提交预检：暂存内容凭据扫描 + 禁止路径 + 提交信息格式 */
+async function runCommitPreflight(input: {
+  topLevel: string;
+  rootKey: string;
+  message: string;
+}): Promise<{
+  ok: boolean;
+  message?: string;
+  sarifPath?: string;
+  provenance?: Record<string, unknown>;
+}> {
+  const listed = await runGit(input.topLevel, ['diff', '--cached', '--name-only'], {
+    rootKey: input.rootKey,
+  });
+  if (!listed.ok) {
+    // info 无法读取暂存清单时不阻断提交（预检为增强能力，失败不制造新的失败面）
+    return { ok: true };
+  }
+  const files = listed.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, 200);
+  const contents: Array<{ path: string; content: string }> = [];
+  for (const file of files) {
+    const blob = await runGit(input.topLevel, ['show', `:${file}`], { rootKey: input.rootKey });
+    if (!blob.ok) {
+      continue;
+    }
+    contents.push({ path: file, content: blob.stdout.slice(0, 200_000) });
+  }
+  const report = await runPreflight([
+    createSecretScanCheck({ files: contents }),
+    createForbiddenPathCheck({
+      files,
+      patterns: ['**/.env', '**/*.pem', '**/*.key', '**/id_rsa', '**/*.p12', '**/*.keystore'],
+    }),
+    createCommitMessageCheck(input.message),
+  ]);
+  const workflowFingerprint = createWorkflowFingerprint([...files, input.message]);
+  const provenance = createSecurityProvenance({
+    account: {},
+    planFingerprint: workflowFingerprint,
+    workflowFingerprint,
+  }) as unknown as Record<string, unknown>;
+  if (report.ok) {
+    return { ok: true, provenance };
+  }
+  // info 阻断项转 SARIF（仅凭据命中可精确到文件；其余以文件级发现呈现）
+  const findings: SecurityFinding[] = [];
+  for (const file of contents) {
+    for (const hit of findCredentials(file.content)) {
+      findings.push({
+        id: `${hit.name}:${file.path}`,
+        ruleId: `credential/${hit.name}`,
+        title: `疑似凭据：${hit.name}`,
+        summary: '提交预检在暂存内容中发现疑似凭据，请移除或改用环境变量。',
+        severity: { level: 'high' },
+        locations: [{ path: file.path }],
+        fingerprint: `${hit.name}:${file.path}`,
+        category: 'credential',
+        disposition: 'blocked',
+      });
+    }
+  }
+  let sarifPath: string | undefined;
+  if (findings.length > 0) {
+    try {
+      const doc = exportFindingsToSarif({
+        scan: {
+          producer: { name: 'yuna-preflight', version: process.env.npm_package_version ?? 'unknown' },
+          target: { repositoryRoot: input.topLevel },
+        },
+        findings,
+      });
+      const dir = path.join(app.getPath('userData'), 'security');
+      await fs.mkdir(dir, { recursive: true });
+      sarifPath = path.join(dir, `preflight-${Date.now()}.sarif`);
+      await fs.writeFile(sarifPath, JSON.stringify(doc, null, 2), 'utf8');
+    } catch {
+      // info SARIF 落盘失败不覆盖原始阻断结论
+      sarifPath = undefined;
+    }
+  }
+  return {
+    ok: false,
+    message: [...report.blocked, ...report.warnings].join('；'),
+    ...(sarifPath ? { sarifPath } : {}),
+    provenance,
+  };
+}
+
 export default async function (props: Props): Promise<IdeGitRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
   const action = asString(body.action);
@@ -569,6 +678,8 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
         all?: unknown;
         /** 是否跳过提交钩子校验（--no-verify） */
         noVerify?: unknown;
+        /** 是否跳过提交前预检（凭据/禁止路径） */
+        skipPreflight?: unknown;
       };
       const amend = options.amend === true;
       // info 修补上次提交时消息可为空（沿用原提交信息）
@@ -602,6 +713,28 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
             ...gitFailureResp(addAll),
             error: addAll.errorCode ?? 'git command failed',
             message: readableError(addAll.stderr),
+          };
+        }
+      }
+      // info 提交前预检：设置 `agent.commitPreflight` 开启后拦截暂存区凭据/禁止路径，
+      // info 阻断时输出 SARIF 与 provenance；默认关闭，避免误伤既有提交习惯
+      if (
+        options.skipPreflight !== true &&
+        !amend &&
+        readAgentSettingsSnapshot().commitPreflight === true
+      ) {
+        const preflight = await runCommitPreflight({
+          topLevel: probe.topLevel,
+          rootKey,
+          message,
+        });
+        if (!preflight.ok) {
+          return {
+            ok: false,
+            error: 'preflight-blocked',
+            message: preflight.message ?? '提交预检未通过',
+            ...(preflight.sarifPath ? { sarifPath: preflight.sarifPath } : {}),
+            ...(preflight.provenance ? { provenance: preflight.provenance } : {}),
           };
         }
       }

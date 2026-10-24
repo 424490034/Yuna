@@ -15,7 +15,11 @@
 export type RuleBucketKind = 'skill' | 'rule' | 'subagent-index' | 'memory' | 'knowledge' | 'other';
 
 /** 降级策略（桶内超额时的处理方式） */
-export type RuleBucketStrategy = 'trim-oldest' | 'trim-largest' | 'reject-overflow';
+export type RuleBucketStrategy =
+  | 'trim-oldest'
+  | 'trim-newest'
+  | 'trim-largest'
+  | 'reject-overflow';
 
 /** 桶种类枚举（固定顺序，保证输出顺序稳定） */
 export const RULE_BUCKET_KINDS: readonly RuleBucketKind[] = [
@@ -170,7 +174,9 @@ function pickBucketItems(items: BucketItem[], budget: number, strategy: RuleBuck
   const ordered =
     strategy === 'trim-largest'
       ? [...items].sort((left, right) => left.tokens - right.tokens || left.order - right.order)
-      : [...items].sort((left, right) => right.order - left.order);
+      : strategy === 'trim-newest'
+        ? [...items].sort((left, right) => left.order - right.order)
+        : [...items].sort((left, right) => right.order - left.order);
   const accepted: BucketItem[] = [];
   let remaining = budget;
   for (const item of ordered) {

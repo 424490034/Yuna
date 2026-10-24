@@ -1,5 +1,62 @@
 import * as fs from 'fs';
+import * as path from 'path';
 import { AIControlModel } from '../nodeServer/store/ai/control';
+import { classifyAuthFailure } from '../aiRuntime/core/authRetryPolicyCore';
+
+/**
+ * 发送请求并在鉴权失败时用最新配置重试一次
+ *
+ * @param url 请求地址
+ * @param init 请求初始化（Authorization 由本函数注入）
+ * @param apiKey 首次使用的密钥
+ * @param resolveKey 重新读取密钥
+ * @returns 响应
+ */
+async function fetchWithAuthRetry(params: {
+  url: string;
+  init: Omit<RequestInit, 'headers'> & { headers: Record<string, string> };
+  apiKey: string;
+  resolveKey: () => string;
+}): Promise<Response> {
+  const send = (key: string): Promise<Response> =>
+    fetch(params.url, {
+      ...params.init,
+      headers: { ...params.init.headers, Authorization: `Bearer ${key}` },
+    });
+  const first = await send(params.apiKey);
+  if (classifyAuthFailure(first.status) === 'none') {
+    return first;
+  }
+  const nextKey = params.resolveKey();
+  if (!nextKey || nextKey === params.apiKey) {
+    return first;
+  }
+  console.warn('[GPTAudioAgent] 鉴权失败，使用刷新后的账户配置重试');
+  return send(nextKey);
+}
+
+
+/** 音频单次上传大小上限（base64 膨胀前；防止内存与请求体过大） */
+const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
+
+/** 语音请求超时（毫秒） */
+const AUDIO_REQUEST_TIMEOUT_MS = 120_000;
+
+/** 扩展名到 provider 音频格式的映射（仅支持 wav/mp3） */
+const AUDIO_FORMAT_BY_EXTENSION: Readonly<Record<string, 'wav' | 'mp3'>> = {
+  '.mp3': 'mp3',
+  '.wav': 'wav',
+};
+
+/** 解析音频格式：按扩展名映射，未知扩展名直接拒绝而非错标 mp3 */
+function resolveAudioFormat(audioPath: string): 'wav' | 'mp3' {
+  const extension = path.extname(audioPath).toLowerCase();
+  const format = AUDIO_FORMAT_BY_EXTENSION[extension];
+  if (!format) {
+    throw new Error(`不支持的音频格式：${extension || '（无扩展名）'}，仅支持 mp3/wav`);
+  }
+  return format;
+}
 
 export interface GPTAudioOptions {
   voice?:
@@ -47,6 +104,32 @@ export class GPTAudioAgent {
   }
 
   /**
+   * 读取音频文件并校验大小/格式
+   *
+   * @param audioPath 音频文件路径
+   * @returns Base64 音频与 provider 格式
+   */
+  private async readAudioInput(
+    audioPath: string,
+  ): Promise<{ base64Audio: string; format: 'wav' | 'mp3' }> {
+    if (!fs.existsSync(audioPath)) {
+      throw new Error(`音频文件不存在：${audioPath}`);
+    }
+    const format = resolveAudioFormat(audioPath);
+    const stat = await fs.promises.stat(audioPath);
+    if (stat.size > MAX_AUDIO_BYTES) {
+      throw new Error(
+        `音频文件过大：${(stat.size / 1024 / 1024).toFixed(1)}MB，上限 ${MAX_AUDIO_BYTES / 1024 / 1024}MB`,
+      );
+    }
+    if (stat.size === 0) {
+      throw new Error('音频文件为空');
+    }
+    const fileBuffer = await fs.promises.readFile(audioPath);
+    return { base64Audio: fileBuffer.toString('base64'), format };
+  }
+
+  /**
    * 语音转文本 (使用 GPT-4o-Audio 理解)
    * 原理：发送音频文件（Base64），要求模型转录或理解。
    * 注意：此方法不仅能转录，还能直接进行语音对话。如果仅需转录，建议在 Prompt 中明确指示。
@@ -58,12 +141,7 @@ export class GPTAudioAgent {
     const { baseUrl, apiKey } = this.getConfig();
     const url = `${baseUrl}/chat/completions`;
 
-    if (!fs.existsSync(audioPath)) {
-      throw new Error(`Audio file not found: ${audioPath}`);
-    }
-
-    const fileBuffer = await fs.promises.readFile(audioPath);
-    const base64Audio = fileBuffer.toString('base64');
+    const { base64Audio, format } = await this.readAudioInput(audioPath);
 
     const body = {
       model: 'gpt-4o-mini-audio-preview',
@@ -91,7 +169,7 @@ Rules:
               type: 'input_audio',
               input_audio: {
                 data: base64Audio,
-                format: 'mp3',
+                format,
               },
             },
           ],
@@ -101,13 +179,16 @@ Rules:
 
     try {
       console.log(`[GPTAudioAgent] STT Request: ${url}`);
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
+      const response = await fetchWithAuthRetry({
+        url,
+        init: {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(AUDIO_REQUEST_TIMEOUT_MS),
         },
-        body: JSON.stringify(body),
+        apiKey,
+        resolveKey: () => this.getConfig().apiKey,
       });
 
       if (!response.ok) {
@@ -143,12 +224,7 @@ Rules:
     const { baseUrl, apiKey } = this.getConfig();
     const url = `${baseUrl}/chat/completions`;
 
-    if (!fs.existsSync(audioPath)) {
-      throw new Error(`Audio file not found: ${audioPath}`);
-    }
-
-    const fileBuffer = await fs.promises.readFile(audioPath);
-    const base64Audio = fileBuffer.toString('base64');
+    const { base64Audio, format } = await this.readAudioInput(audioPath);
 
     const body = {
       model: 'gpt-4o-mini-audio-preview',
@@ -175,7 +251,7 @@ Rules:
               type: 'input_audio',
               input_audio: {
                 data: base64Audio,
-                format: 'mp3',
+                format,
               },
             },
           ],
@@ -192,6 +268,7 @@ Rules:
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(AUDIO_REQUEST_TIMEOUT_MS),
       });
 
       if (!response.ok) {
@@ -271,6 +348,7 @@ Rules:
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(AUDIO_REQUEST_TIMEOUT_MS),
       });
 
       if (!response.ok) {

@@ -21,6 +21,14 @@ export interface SessionDocMessage {
   at?: number;
 }
 
+/** 导出前统一脱敏消息正文与标题 */
+export function anonymizeDocMessages(
+  messages: readonly SessionDocMessage[],
+  anonymize: (text: string) => string,
+): SessionDocMessage[] {
+  return messages.map((message) => ({ ...message, content: anonymize(message.content) }));
+}
+
 /** 角色显示名 */
 const ROLE_LABEL: Record<string, string> = {
   user: '用户',

@@ -1,0 +1,218 @@
+/**
+ * 工具钩子接线内核：把工作区钩子包装进工具集执行边界。
+ *
+ * 口径：
+ * - 仅包装带 `execute` 的工具，其余属性原样保留；
+ * - 首次执行前先过审批门，未批准时钩子整体跳过（工具仍可执行）；
+ * - 前置钩子可拒绝或改写入参，后置钩子只追加标注；钩子异常不阻断工具。
+ */
+
+import { runHooks, type HookDefinition } from '../../core/hookContractCore';
+import { selectHooksForTool, type HookConfigEntry, type HooksConfig } from './hooksConfigCore';
+import type { HookExecutor } from './hooksRunCore';
+import { buildHookDefinitions } from './hooksService';
+
+/** 工具执行函数签名 */
+export type ToolExecute = (input: unknown, options?: unknown) => Promise<unknown>;
+
+/** 可包装工具形状 */
+export interface WrappableTool {
+  /** 执行函数 */
+  execute?: ToolExecute;
+  /** 其他透传字段 */
+  [key: string]: unknown;
+}
+
+/** 工具钩子运行态 */
+export interface ToolHookRuntime {
+  /** 包装工具集 */
+  wrap(tools: Record<string, unknown>): Record<string, unknown>;
+  /** 执行会话结束钩子 */
+  runSessionEnd(): Promise<{ errors: Array<{ name: string; message: string }>; notes: string[] }>;
+}
+
+/** 创建运行态入参 */
+export interface CreateToolHookRuntimeParams {
+  /** 归一化钩子配置 */
+  config: HooksConfig;
+  /** 工作区根 */
+  workspaceRoot: string;
+  /** 会话 id */
+  sessionId: string;
+  /** 轮次中止信号 */
+  signal?: AbortSignal;
+  /** 首次执行审批请求（返回 true 视为批准） */
+  ensureApproved: () => Promise<boolean>;
+  /** 执行器（测试替换） */
+  executor?: HookExecutor;
+  /** 观测日志 */
+  log?: (message: string, data?: Record<string, unknown>) => void;
+}
+
+/** 单工具钩子集合 */
+interface ToolHookSet {
+  /** 前置钩子 */
+  pre: HookDefinition[];
+  /** 后置钩子 */
+  post: HookDefinition[];
+}
+
+/**
+ * 追加后置钩子标注到工具结果
+ *
+ * @param result 原始工具结果
+ * @param notes 标注文本
+ * @returns 追加标注后的结果
+ */
+export function appendHookNotes(result: unknown, notes: readonly string[]): unknown {
+  if (notes.length === 0) {
+    return result;
+  }
+  const block = notes.map((note) => `[hook] ${note}`).join('\n');
+  if (typeof result === 'string') {
+    return `${result}\n\n${block}`;
+  }
+  if (result && typeof result === 'object' && !Array.isArray(result)) {
+    return { ...result, hookNotes: notes };
+  }
+  return `${String(result)}\n\n${block}`;
+}
+
+/**
+ * 创建工具钩子运行态
+ *
+ * @param params 配置、工作区、会话与审批调用
+ * @returns 运行态；无启用钩子时返回 null
+ */
+export function createToolHookRuntime(params: CreateToolHookRuntimeParams): ToolHookRuntime | null {
+  const activeHooks = params.config.hooks.filter((hook) => hook.enabled);
+  if (activeHooks.length === 0) {
+    return null;
+  }
+  const definitionCache = new Map<string, ToolHookSet>();
+  let approvalPromise: Promise<boolean> | null = null;
+
+  /** 读取或发起首次审批 */
+  const ensureApproved = (): Promise<boolean> => {
+    approvalPromise ??= params.ensureApproved().catch((error: unknown) => {
+      params.log?.('hooks approval failed', { error: error instanceof Error ? error.message : String(error) });
+      return false;
+    });
+    return approvalPromise;
+  };
+
+  /** 取指定工具命中的钩子定义（按工具名缓存） */
+  const hooksForTool = (toolName: string): ToolHookSet => {
+    const cached = definitionCache.get(toolName);
+    if (cached) {
+      return cached;
+    }
+    const entryKey = `${toolName}`;
+    const preEntries: HookConfigEntry[] = selectHooksForTool(params.config, 'pre-tool', toolName);
+    const postEntries: HookConfigEntry[] = selectHooksForTool(params.config, 'post-tool', toolName);
+    const set: ToolHookSet = {
+      pre: preEntries.length
+        ? buildHookDefinitions({
+            entries: preEntries,
+            workspaceRoot: params.workspaceRoot,
+            sessionId: params.sessionId,
+            ...(params.executor ? { executor: params.executor } : {}),
+            ...(params.signal ? { signal: params.signal } : {}),
+          })
+        : [],
+      post: postEntries.length
+        ? buildHookDefinitions({
+            entries: postEntries,
+            workspaceRoot: params.workspaceRoot,
+            sessionId: params.sessionId,
+            ...(params.executor ? { executor: params.executor } : {}),
+            ...(params.signal ? { signal: params.signal } : {}),
+          })
+        : [],
+    };
+    definitionCache.set(entryKey, set);
+    return set;
+  };
+
+  /** 包装单个工具 */
+  const wrapOne = (toolName: string, tool: WrappableTool): WrappableTool => {
+    const original = tool.execute;
+    if (typeof original !== 'function') {
+      return tool;
+    }
+    const hookSet = hooksForTool(toolName);
+    if (hookSet.pre.length === 0 && hookSet.post.length === 0) {
+      return tool;
+    }
+    return {
+      ...tool,
+      execute: async (input: unknown, options?: unknown): Promise<unknown> => {
+        const approved = await ensureApproved();
+        if (!approved) {
+          return original(input, options);
+        }
+        const pre = await runHooks('pre-tool', hookSet.pre, {
+          toolName,
+          input,
+          sessionId: params.sessionId,
+        });
+        if (pre.errors.length > 0) {
+          params.log?.('pre-tool hook errors', { toolName, errors: pre.errors });
+        }
+        if (!pre.allowed) {
+          throw new Error(
+            `Hook "${pre.blockedBy ?? 'unknown'}" blocked tool "${toolName}": ${pre.reason ?? 'no reason'}`,
+          );
+        }
+        const outcome = await original(pre.input, options);
+        const post = await runHooks('post-tool', hookSet.post, {
+          toolName,
+          input: pre.input,
+          result: outcome,
+          sessionId: params.sessionId,
+        });
+        if (post.errors.length > 0) {
+          params.log?.('post-tool hook errors', { toolName, errors: post.errors });
+        }
+        return appendHookNotes(outcome, post.notes);
+      },
+    };
+  };
+
+  return {
+    wrap(tools: Record<string, unknown>): Record<string, unknown> {
+      const wrapped: Record<string, unknown> = {};
+      for (const [name, tool] of Object.entries(tools)) {
+        wrapped[name] = tool && typeof tool === 'object'
+          ? wrapOne(name, tool as WrappableTool)
+          : tool;
+      }
+      return wrapped;
+    },
+    async runSessionEnd(): Promise<{ errors: Array<{ name: string; message: string }>; notes: string[] }> {
+      const entries = selectHooksForTool(params.config, 'session-end', '');
+      if (entries.length === 0) {
+        return { errors: [], notes: [] };
+      }
+      const approved = await ensureApproved();
+      if (!approved) {
+        return { errors: [], notes: [] };
+      }
+      const definitions = buildHookDefinitions({
+        entries,
+        workspaceRoot: params.workspaceRoot,
+        sessionId: params.sessionId,
+        ...(params.executor ? { executor: params.executor } : {}),
+        ...(params.signal ? { signal: params.signal } : {}),
+      });
+      const result = await runHooks('session-end', definitions, { sessionId: params.sessionId });
+      if (result.errors.length > 0) {
+        params.log?.('session-end hook errors', { errors: result.errors });
+      }
+      const notes = result.results
+        .map((entry) => entry.result?.note)
+        .filter((note): note is string => typeof note === 'string' && note.length > 0);
+      return { errors: result.errors, notes };
+    },
+  };
+}

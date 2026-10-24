@@ -15,6 +15,7 @@ import type { ModelMessage } from 'ai';
 import { buildContext } from './buildContext';
 import { createBudgetTrimEntry } from './applyBudgetTrim';
 import { applyCompaction } from './applyCompaction';
+import { blocksFromModelMessage } from './messageBlocks';
 import {
   CONTEXT_ENTRY_VERSION,
   type ContextEntry,
@@ -35,16 +36,17 @@ export const SEND_PATH_ENV = 'YUAN_CONTEXT_SEND_PATH';
  */
 export function resolveSendPathMode(env: NodeJS.ProcessEnv = process.env): SendPathMode {
   const raw = (env[SEND_PATH_ENV] ?? '').trim().toLowerCase();
-  return raw === 'entry' ? 'entry' : 'legacy';
+  // info 缺省条目路径；显式 legacy 可回退（等价测试通过后切换默认）
+  return raw === 'legacy' ? 'legacy' : 'entry';
 }
 
-/** 消息正文投影（非字符串内容转 JSON 文本） */
+/** 消息正文投影（结构化内容按块投影为文本） */
 function projectContent(message: ModelMessage): string {
-  return typeof message.content === 'string' ? message.content : JSON.stringify(message.content);
+  return blocksFromModelMessage(message).content;
 }
 
 /** 角色投影（条目模型支持的角色集合） */
-function projectRole(message: ModelMessage): MessageContextEntry['role'] {
+export function projectMessageRole(message: ModelMessage): MessageContextEntry['role'] {
   const role = message.role;
   if (role === 'assistant' || role === 'tool' || role === 'system') {
     return role;
@@ -65,14 +67,17 @@ export function initEntryLedger(
 ): ContextEntry[] {
   const entries: ContextEntry[] = [];
   messages.forEach((message, index) => {
+    // info 结构与正文同源投影：块用于发送回放，正文用于旧消费方与定位
+    const projected = blocksFromModelMessage(message);
     entries.push({
       id: `m_${index}_${now.toString(36)}`,
       parentId: index === 0 ? null : `m_${index - 1}_${now.toString(36)}`,
       timestamp: now + index,
       version: CONTEXT_ENTRY_VERSION,
       kind: 'message',
-      role: projectRole(message),
-      content: projectContent(message),
+      role: projectMessageRole(message),
+      content: projected.content,
+      blocks: projected.blocks,
     });
   });
   return entries;
@@ -147,6 +152,41 @@ export function deriveStepMessages(input: {
     return input.legacyMessages as ModelMessage[];
   }
   return buildContext(input.entries).messages;
+}
+
+/**
+ * 装配一次 step 请求消息
+ *
+ * 旧路径：传入消息直接使用并追加尾注；条目路径：只读账本派生，
+ * 尾注若未作为待注入条目登记则在此补在末尾（保证两条路径同序）。
+ *
+ * @param input 装配输入（模式 / 账本 / 旧路径消息 / 尾注）
+ * @returns 请求消息
+ */
+export function buildStepRequestMessages(input: {
+  mode: SendPathMode;
+  entries: readonly ContextEntry[];
+  legacyMessages: readonly ModelMessage[];
+  trailingNotices?: readonly string[];
+}): ModelMessage[] {
+  const notices = (input.trailingNotices ?? []).filter((text) => text.trim().length > 0);
+  if (input.mode === 'legacy') {
+    return [
+      ...input.legacyMessages,
+      ...notices.map((text) => ({ role: 'user' as const, content: text }) as ModelMessage),
+    ];
+  }
+  const messages = buildContext(input.entries).messages;
+  const pending = new Set(
+    input.entries.flatMap((entry) =>
+      entry.kind === 'steer' && entry.consumed !== true ? [entry.content] : [],
+    ),
+  );
+  const missing = notices.filter((text) => !pending.has(text));
+  return [
+    ...messages,
+    ...missing.map((text) => ({ role: 'user' as const, content: text }) as ModelMessage),
+  ];
 }
 
 /**

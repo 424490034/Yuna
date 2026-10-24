@@ -26,8 +26,12 @@ import {
   isTracePreferenceEnabled,
 } from '../observability';
 import { resolveProxyFetch } from './proxyFetch';
-// info provider 并发闸门（环境变量配置；未配置时零行为变化）
-import { withProviderConcurrencyFetch } from '../ide/chat/providerConcurrencyCore';
+// info provider 并发闸门（缺省上限生效，环境变量可覆盖；排队期支持取消）
+import {
+  DEFAULT_PROVIDER_CONCURRENCY_LIMIT,
+  readProviderConcurrencyLimit,
+  withProviderConcurrencyFetch,
+} from '../ide/chat/providerConcurrencyCore';
 // info 鉴权池轮转（凭据失败时切换同端点兄弟账户）
 import { withAuthKeyRotation } from './authRotationFetch';
 import {
@@ -451,9 +455,13 @@ export function resolveFetchFn(
     providerId && apiKeys && apiKeys.length > 1
       ? (withAuthKeyRotation(providerId, apiKeys, rawFetch) as FetchFunction)
       : rawFetch;
-  // info provider 并发闸门（未配置上限时原样返回，零行为变化）
+  // info provider 并发闸门：缺省上限生效，环境变量可覆盖；排队期透传中止信号
   const baseFetch = providerId
-    ? (withProviderConcurrencyFetch(providerId, authFetch) as FetchFunction)
+    ? (withProviderConcurrencyFetch(
+        providerId,
+        authFetch,
+        readProviderConcurrencyLimit(providerId) ?? DEFAULT_PROVIDER_CONCURRENCY_LIMIT,
+      ) as FetchFunction)
     : authFetch;
   if (!traceContext) return baseFetch;
 

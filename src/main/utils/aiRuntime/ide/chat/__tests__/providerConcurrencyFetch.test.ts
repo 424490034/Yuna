@@ -6,6 +6,7 @@
 import {
   PROVIDER_CONCURRENCY_ENV,
   readProviderConcurrencyLimit,
+  setConfiguredProviderConcurrencyLimit,
   withProviderConcurrencyFetch,
   type ProviderFetchLike,
 } from '../providerConcurrencyCore';
@@ -33,8 +34,8 @@ describe('readProviderConcurrencyLimit', () => {
     delete process.env[scopedKey];
   });
 
-  it('未配置返回 undefined', () => {
-    expect(readProviderConcurrencyLimit('some-vendor')).toBeUndefined();
+  it('未配置时使用默认上限', () => {
+    expect(readProviderConcurrencyLimit('some-vendor')).toBe(4);
   });
 
   it('全局上限生效', async () => {
@@ -58,12 +59,34 @@ describe('readProviderConcurrencyLimit', () => {
       expect(readProviderConcurrencyLimit('some-vendor')).toBeUndefined();
     });
   });
+
+  it('设置域上限在环境变量缺省时生效', () => {
+    setConfiguredProviderConcurrencyLimit(3);
+    try {
+      expect(readProviderConcurrencyLimit('some-vendor')).toBe(3);
+    } finally {
+      setConfiguredProviderConcurrencyLimit(0);
+    }
+  });
+
+  it('环境变量优先于设置域上限', async () => {
+    setConfiguredProviderConcurrencyLimit(3);
+    try {
+      await withEnv({ [PROVIDER_CONCURRENCY_ENV]: '5' }, () => {
+        expect(readProviderConcurrencyLimit('some-vendor')).toBe(5);
+      });
+    } finally {
+      setConfiguredProviderConcurrencyLimit(0);
+    }
+  });
 });
 
 describe('withProviderConcurrencyFetch', () => {
-  it('未配置上限时原样返回', () => {
-    const base: ProviderFetchLike = async () => new Response('ok');
-    expect(withProviderConcurrencyFetch('no-limit-provider', base)).toBe(base);
+  it('显式关闭限流时原样返回', async () => {
+    await withEnv({ [PROVIDER_CONCURRENCY_ENV]: '0' }, () => {
+      const base: ProviderFetchLike = async () => new Response('ok');
+      expect(withProviderConcurrencyFetch('no-limit-provider', base)).toBe(base);
+    });
   });
 
   it('并发不超过上限', async () => {

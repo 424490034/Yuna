@@ -439,11 +439,27 @@ export type ProviderFetchLike = (
 /** 全局并发上限环境变量 */
 export const PROVIDER_CONCURRENCY_ENV = 'YUNA_PROVIDER_MAX_CONCURRENCY';
 
+/** 缺省 provider 并发上限（未配置环境变量时生效） */
+export const DEFAULT_PROVIDER_CONCURRENCY_LIMIT = 4;
+
+/** 设置域配置的上限（环境变量优先；0/负值表示不限） */
+let configuredDefaultLimit = DEFAULT_PROVIDER_CONCURRENCY_LIMIT;
+
+/**
+ * 设置设置域 provider 并发上限（环境变量未配置时生效）
+ *
+ * @param limit 上限（0 或负数表示不限）
+ */
+export function setConfiguredProviderConcurrencyLimit(limit: number): void {
+  configuredDefaultLimit =
+    Number.isFinite(limit) && limit > 0 ? Math.max(1, Math.floor(limit)) : 0;
+}
+
 /**
  * 读取 provider 并发上限
  *
  * 口径：`YUNA_PROVIDER_MAX_CONCURRENCY_<VENDOR>` 优先，其次全局 `YUNA_PROVIDER_MAX_CONCURRENCY`；
- * 未设置、非正数或非法值均视为不限。
+ * 再次取设置域配置；都未设置、非正数或非法值均视为不限。
  *
  * @param providerId 厂商标识
  * @returns 上限（undefined 表示不限）
@@ -452,9 +468,14 @@ export function readProviderConcurrencyLimit(providerId: string): number | undef
   const key = providerId.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_');
   const scoped = key ? process.env[`${PROVIDER_CONCURRENCY_ENV}_${key}`] : undefined;
   const raw = scoped ?? process.env[PROVIDER_CONCURRENCY_ENV];
-  if (!raw) return undefined;
+  if (raw === undefined) {
+    return configuredDefaultLimit > 0 ? configuredDefaultLimit : undefined;
+  }
   const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+  // info 显式 0/负数/非法值：按不限处理（用户显式关闭限流）
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return undefined;
+  }
   return Math.max(1, Math.floor(parsed));
 }
 
@@ -480,7 +501,8 @@ export function withProviderConcurrencyFetch(
   }
   const semaphore = getProviderSemaphore(providerId, limit);
   return async (input, init) => {
-    await semaphore.acquire();
+    // info 排队期可取消：透传请求中止信号
+    await semaphore.acquire(init?.signal ?? undefined);
     let released = false;
     /** 幂等释放 */
     const release = (): void => {

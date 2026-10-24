@@ -6,7 +6,14 @@
  * - 工具调用编码为固定结构的文本块，参数为单行 JSON（便于增量解析）；
  * - 工具名做白名单字符校验，避免把用户输入拼进标记属性。
  */
-import { DIALECT_MARKERS, type DialectToolCall, type DialectToolDefinition } from './types';
+import {
+  DIALECT_MARKERS,
+  escapeDialectText,
+  getDialectProfile,
+  type DialectId,
+  type DialectToolCall,
+  type DialectToolDefinition,
+} from './types';
 
 /** 工具名合法形态 */
 const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -64,35 +71,52 @@ function stableJson(value: unknown): string {
 
 /**
  * 编码一次工具调用
- *
  * @param call 工具调用
+ * @param dialectId 方言标识（决定参数转义规则）
  * @returns 文本块
  */
-export function encodeToolCall(call: DialectToolCall): string {
+export function encodeToolCall(call: DialectToolCall, dialectId: DialectId = 'yuan'): string {
   if (!isValidToolName(call.name)) {
     throw new Error(`非法工具名：${call.name}`);
   }
-  const args = typeof call.args === 'string' ? call.args : JSON.stringify(call.args ?? {});
-  return `${DIALECT_MARKERS.callOpen}${call.name}">\n${args}\n${DIALECT_MARKERS.callClose}`;
+  const profile = getDialectProfile(dialectId);
+  const rawArgs = typeof call.args === 'string' ? call.args : JSON.stringify(call.args ?? {});
+  const args = escapeDialectText(rawArgs, profile);
+  if (profile.shape === 'json-tag') {
+    return `${profile.callOpen}${JSON.stringify({ name: call.name, arguments: args })}\n${profile.callClose}`;
+  }
+  return `${profile.callOpen}${call.name}">\n${args}\n${profile.callClose}`;
 }
 
 /**
  * 构造注入系统提示的工具协议段
- *
  * @param tools 工具定义
+ * @param dialectId 方言标识
  * @returns 提示词片段（无工具时为空串）
  */
-export function buildDialectSystemSection(tools: readonly DialectToolDefinition[]): string {
+export function buildDialectSystemSection(
+  tools: readonly DialectToolDefinition[],
+  dialectId: DialectId = 'yuan',
+): string {
   const catalog = renderToolCatalog(tools);
   if (!catalog) {
     return '';
   }
+  const profile = getDialectProfile(dialectId);
+  const example =
+    profile.shape === 'json-tag'
+      ? [`${profile.callOpen}`, '{"name":"工具名","arguments":{"参数":"值"}}', profile.callClose]
+      : [
+          `${profile.callOpen}工具名">`,
+          profile.shape === 'anthropic-xml'
+            ? '<parameter name="参数">值</parameter>'
+            : '{"参数":"值"}',
+          profile.callClose,
+        ];
   return [
-    '若需调用工具，请使用下面的文本协议；每次调用一个块，参数为单行 JSON：',
+    '若需调用工具，请使用下面的文本协议；每次调用一个块，参数为单行 JSON。',
     catalog,
     '调用示例：',
-    `${DIALECT_MARKERS.callOpen}工具名">`,
-    '{"参数":"值"}',
-    DIALECT_MARKERS.callClose,
+    ...example,
   ].join('\n');
 }

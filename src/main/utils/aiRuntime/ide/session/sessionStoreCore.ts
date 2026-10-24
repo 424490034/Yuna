@@ -6,7 +6,9 @@ import { randomUUID } from 'node:crypto';
 
 import {
   isSessionEntry,
+  migrateLegacySessionEntry,
   type BranchSummaryEntry,
+  type BudgetTrimEntry,
   type CompactionEntry,
   type CustomMessageEntry,
   type MessageEntry,
@@ -212,8 +214,9 @@ export async function loadSession(input: {
     const read = await readEntries(file);
     const entries: SessionEntry[] = [];
     for (const raw of read.entries) {
-      if (isSessionEntry(raw)) {
-        entries.push(raw);
+      const entry = isSessionEntry(raw) ? raw : migrateLegacySessionEntry(raw);
+      if (entry) {
+        entries.push(entry);
       }
     }
     return { messages: entriesToStoreMessages(entries), entries, source: 'jsonl' };
@@ -267,8 +270,9 @@ export async function readSessionEntries(file: string): Promise<SessionEntry[]> 
     const read = await readEntries(file);
     const entries: SessionEntry[] = [];
     for (const raw of read.entries) {
-      if (isSessionEntry(raw)) {
-        entries.push(raw);
+      const entry = isSessionEntry(raw) ? raw : migrateLegacySessionEntry(raw);
+      if (entry) {
+        entries.push(entry);
       }
     }
     return entries;
@@ -316,6 +320,14 @@ export async function appendCompactionEntry(input: {
   warning?: string;
   // info 压缩来源（可缺省）
   method?: 'summary' | 'fallback';
+  // info 压缩线路（native / local-summary，可缺省）
+  line?: 'native' | 'local-summary';
+  // info 原生压缩签名块（可缺省）
+  signature?: string;
+  // info 压缩时工具集修订号（可缺省）
+  toolsRevision?: string;
+  // info provider 报告用量（可缺省）
+  usage?: { inputTokens?: number; outputTokens?: number };
   // info 显式父 entry id（缺省取当前末条）
   parentId?: string | null;
   // info 时间基准注入（测试用）
@@ -342,6 +354,46 @@ export async function appendCompactionEntry(input: {
       ...(input.tokensAfter !== undefined ? { tokensAfter: input.tokensAfter } : {}),
       ...(input.warning ? { warning: input.warning } : {}),
       ...(input.method ? { method: input.method } : {}),
+      ...(input.line ? { line: input.line } : {}),
+      ...(input.signature ? { signature: input.signature } : {}),
+      ...(input.toolsRevision ? { toolsRevision: input.toolsRevision } : {}),
+      ...(input.usage ? { usage: input.usage } : {}),
+    };
+    fallback = { id: entry.id, parentId, ok: false };
+    const result = await appendEntries(file, [entry], size);
+    if (result.conflict) continue;
+    cacheThreadSessionEntries(input.threadId, [...entries, entry]);
+    return { id: entry.id, parentId, ok: result.ok };
+  }
+  return fallback;
+}
+
+// info 追加预算裁剪 entry（追加式：按实际变更记录新正文，原消息条目保留）
+export async function appendBudgetTrimEntry(input: {
+  // info 会话存储根
+  root: string;
+  // info 线程元数据
+  meta: SessionThreadMeta;
+  // info 线程 id
+  threadId: string;
+  // info 变更列表（entry id → 新正文）
+  changes: ReadonlyArray<{ entryId: string; content: string }>;
+  // info 显式父 entry id（缺省取当前末条）
+  parentId?: string | null;
+  // info 时间基准注入（测试用）
+  now?: () => number;
+}): Promise<{ id: string; parentId: string | null; ok: boolean }> {
+  const file = await ensureSessionFile(input);
+  let fallback: { id: string; parentId: string | null; ok: boolean } = { id: '', parentId: null, ok: false };
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { entries, size } = await readEntriesWithSize(file);
+    const parentId = input.parentId ?? (entries.length > 0 ? entries[entries.length - 1].id : null);
+    const entry: BudgetTrimEntry = {
+      id: makeEntryId('btrim'),
+      parentId,
+      timestamp: input.now ? input.now() : Date.now(),
+      kind: 'budget_trim',
+      changes: input.changes.map((change) => ({ entryId: change.entryId, content: change.content })),
     };
     fallback = { id: entry.id, parentId, ok: false };
     const result = await appendEntries(file, [entry], size);

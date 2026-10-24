@@ -84,6 +84,8 @@ export interface DapHostSession {
   ): Promise<Array<Record<string, unknown>>>;
   /** 等待事件 */
   waitForEvent(event: string, timeoutMs?: number): Promise<DapEvent | undefined>;
+  /** 清空指定事件的陈旧队列 */
+  clearEventBacklog(event: string): void;
   /** 订阅全部事件 */
   onEvent(listener: (event: DapEvent) => void): () => void;
   /** 订阅反向请求 */
@@ -109,7 +111,7 @@ interface EventWaiter {
   /** 事件名 */
   event: string;
   /** 完成回调 */
-  resolve: (event: DapEvent) => void;
+  resolve: (event: DapEvent | undefined) => void;
   /** 定时器 */
   timer: NodeJS.Timeout;
 }
@@ -134,14 +136,44 @@ const WRITE_TIMEOUT_MS = 30_000;
 const DAP_ENV_DEFAULTS: Readonly<Record<string, string>> = {
   PAGER: 'cat',
   GIT_PAGER: 'cat',
-  GIT_TERMINAL_PROMPT: '0',
-  GIT_EDITOR: 'true',
+  MANPAGER: 'cat',
+  SYSTEMD_PAGER: 'cat',
+  BAT_PAGER: 'cat',
+  DELTA_PAGER: 'cat',
+  GH_PAGER: 'cat',
+  GLAB_PAGER: 'cat',
+  PSQL_PAGER: 'cat',
+  MYSQL_PAGER: 'cat',
+  HOMEBREW_PAGER: 'cat',
+  LESS: 'FRX',
   TERM: 'dumb',
   NO_COLOR: '1',
   PYTHONUNBUFFERED: '1',
-  PIP_NO_INPUT: '1',
+  GIT_EDITOR: 'true',
+  VISUAL: 'true',
+  EDITOR: 'true',
+  GIT_TERMINAL_PROMPT: '0',
+  SSH_ASKPASS: 'false',
   CI: 'true',
   AGENT: '1',
+  npm_config_yes: 'true',
+  npm_config_update_notifier: 'false',
+  npm_config_fund: 'false',
+  npm_config_audit: 'false',
+  npm_config_progress: 'false',
+  PNPM_DISABLE_SELF_UPDATE_CHECK: 'true',
+  PNPM_UPDATE_NOTIFIER: 'false',
+  YARN_ENABLE_TELEMETRY: '0',
+  YARN_ENABLE_PROGRESS_BARS: '0',
+  CARGO_TERM_PROGRESS_WHEN: 'never',
+  DEBIAN_FRONTEND: 'noninteractive',
+  PIP_NO_INPUT: '1',
+  PIP_DISABLE_PIP_VERSION_CHECK: '1',
+  TF_INPUT: '0',
+  TF_IN_AUTOMATION: '1',
+  GH_PROMPT_DISABLED: '1',
+  COMPOSER_NO_INTERACTION: '1',
+  CLOUDSDK_CORE_DISABLE_PROMPTS: '1',
 };
 
 /** 需要保留一次以上等待的事件 */
@@ -220,6 +252,24 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
   let alive = true;
   let lastExitCode: number | null = null;
 
+  // info 统一失败结算：请求 reject、事件等待者 resolve(undefined)，避免适配器退出后悬挂
+  const failAll = (reason: string): void => {
+    alive = false;
+    for (const [seq, record] of pending) {
+      clearTimeout(record.timer);
+      record.reject(new Error(reason));
+      pending.delete(seq);
+    }
+    for (const waiter of waiters) {
+      clearTimeout(waiter.timer);
+      waiter.resolve(undefined);
+    }
+    waiters.clear();
+    eventBacklog.clear();
+    eventListeners.clear();
+    client.dispose(reason);
+  };
+
   const appendOutput = (chunk: string): void => {
     if (!chunk) {
       return;
@@ -238,7 +288,14 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
 
   const writeFrame = (frame: string): void => {
     if (socket) {
-      socket.write(frame);
+      const timer = setTimeout(() => failAll('调试适配器写入超时'), WRITE_TIMEOUT_MS);
+      timer.unref?.();
+      socket.write(frame, 'utf8', (error?: Error | null) => {
+        clearTimeout(timer);
+        if (error) {
+          failAll(`调试适配器写入失败：${error.message}`);
+        }
+      });
       return;
     }
     const timer = setTimeout(() => {
@@ -354,35 +411,37 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
       handleMessage(message);
     }
   };
-  child.stdout.on('data', onData);
-  child.stderr.on('data', (chunk: Buffer) => appendOutput(chunk.toString('utf8')));
-  if (useSocket && socketPort) {
-    socket = await connectWithRetry(socketPort, input.socketTimeoutMs ?? 10_000);
-    socket.on('data', onData);
+  // info stdio 模式解析 stdout；socket 模式 stdout 仅作为日志输出
+  if (useSocket) {
+    child.stdout.on('data', (chunk: Buffer) => appendOutput(chunk.toString('utf8')));
+  } else {
+    child.stdout.on('data', onData);
   }
+  child.stderr.on('data', (chunk: Buffer) => appendOutput(chunk.toString('utf8')));
 
-  const failAll = (reason: string): void => {
-    alive = false;
-    for (const [seq, record] of pending) {
-      clearTimeout(record.timer);
-      record.reject(new Error(reason));
-      pending.delete(seq);
-    }
-    for (const waiter of waiters) {
-      clearTimeout(waiter.timer);
-    }
-    waiters.clear();
-    eventBacklog.clear();
-    eventListeners.clear();
-    client.dispose(reason);
-  };
-
+  // info 先注册退出/错误监听，避免启动阶段异常无人处理
   child.once('exit', (code) => {
     lastExitCode = typeof code === 'number' ? code : null;
     failAll('调试适配器已退出');
   });
   child.once('error', (error) => failAll(error.message));
-  socket?.once('close', () => failAll('调试适配器连接已关闭'));
+
+  if (useSocket && socketPort) {
+    try {
+      socket = await connectWithRetry(socketPort, input.socketTimeoutMs ?? 10_000);
+      socket.on('data', onData);
+      socket.once('close', () => failAll('调试适配器连接已关闭'));
+    } catch (error) {
+      failAll(error instanceof Error ? error.message : String(error));
+      socket?.destroy();
+      try {
+        child.kill();
+      } catch {
+        // info 进程可能已退出
+      }
+      throw error;
+    }
+  }
 
   const request = (
     command: string,
@@ -451,6 +510,9 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
   const session: DapHostSession = {
     request,
     waitForEvent,
+    clearEventBacklog(event) {
+      eventBacklog.delete(event);
+    },
     onEvent(listener) {
       eventListeners.add(listener);
       return () => eventListeners.delete(listener);

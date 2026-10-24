@@ -234,6 +234,8 @@ export function useSettingsPersistence(
 				roundHardTimeoutMs: agentCustomization.roundHardTimeoutMs,
 				toolPermissionRules: agentCustomization.toolPermissionRules ?? [],
 				shouldAvoidPermissionPrompts: agentCustomization.shouldAvoidPermissionPrompts,
+				hooksEnabled: agentCustomization.hooksEnabled,
+				backgroundTaskRevive: agentCustomization.backgroundTaskRevive,
 				memoryExtraction: agentCustomization.memoryExtraction,
 				diskSkillEnabledOverrides: agentCustomization.diskSkillEnabledOverrides,
 				inheritedSkillOverrides: agentCustomization.inheritedSkillOverrides,

@@ -22,11 +22,9 @@ export type SettingsNavId =
   | 'agents'
   | 'models'
   | 'codeCli'
-  | 'plugins'
+  | 'ecosystem'
   | 'languageServers'
   | 'prompts'
-  | 'rules'
-  | 'tools'
   | 'indexing'
   | 'autoUpdate'
   | 'browser'
@@ -40,16 +38,14 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'search',
   'models',
   'codeCli',
-  'plugins',
+  'ecosystem',
   'languageServers',
   'prompts',
   'agents',
   'bots',
-  'rules',
   'indexing',
   'autoUpdate',
   'browser',
-  'tools',
   'plan',
   'team',
   'diagnostics',

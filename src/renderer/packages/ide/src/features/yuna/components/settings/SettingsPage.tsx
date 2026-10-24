@@ -57,6 +57,10 @@ const SettingsTeamPanel = lazy(() => import('./SettingsTeamPanel').then((m) => (
 const SettingsBotsPanel = lazy(() => import('./SettingsBotsPanel').then((m) => ({ default: m.SettingsBotsPanel })));
 const SettingsBrowserPanel = lazy(() => import('./SettingsBrowserPanel').then((m) => ({ default: m.SettingsBrowserPanel })));
 const SettingsPluginsPanel = lazy(() => import('./SettingsPluginsPanel').then((m) => ({ default: m.SettingsPluginsPanel })));
+const EcosystemPanel = lazy(() => import('./ecosystem/EcosystemPanel').then((m) => ({ default: m.EcosystemPanel })));
+const EcosystemSkillsTab = lazy(() =>
+	import('./ecosystem/EcosystemSkillsTab').then((m) => ({ default: m.EcosystemSkillsTab }))
+);
 const SettingsLanguageServersPanel = lazy(() => import('./SettingsLanguageServersPanel').then((m) => ({ default: m.SettingsLanguageServersPanel })));
 const SettingsPromptPanelContainer = lazy(() =>
 	import('./SettingsPromptPanelContainer').then((m) => ({ default: m.SettingsPromptPanelContainer }))
@@ -76,11 +80,9 @@ export type SettingsNavId =
 	| 'agents'
 	| 'models'
 	| 'codeCli'
-	| 'plugins'
+	| 'ecosystem'
 	| 'languageServers'
 	| 'prompts'
-	| 'rules'
-	| 'tools'
 	| 'indexing'
 	| 'autoUpdate'
 	| 'browser'
@@ -94,16 +96,14 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
 	'search',
 	'models',
 	'codeCli',
-	'plugins',
+	'ecosystem',
 	'languageServers',
 	'prompts',
 	'agents',
 	'bots',
-	'rules',
 	'indexing',
 	'autoUpdate',
 	'browser',
-	'tools',
 	'plan',
 	'team',
 	'diagnostics',
@@ -240,16 +240,14 @@ function navItemsForT(t: (key: string) => string): NavItem[] {
 		{ id: 'search', label: t('settings.nav.search') },
 		{ id: 'models', label: t('settings.nav.models') },
 		{ id: 'codeCli', label: t('settings.codeCli.navLabel') },
-		{ id: 'plugins', label: t('settings.nav.plugins') },
+		{ id: 'ecosystem', label: t('settings.nav.ecosystem') },
 		{ id: 'languageServers', label: t('settings.nav.languageServers') },
 		{ id: 'prompts', label: t('settings.nav.prompts') },
 		{ id: 'agents', label: t('settings.nav.agents') },
 		{ id: 'bots', label: t('settings.nav.bots') },
-		{ id: 'rules', label: t('settings.nav.rules') },
 		{ id: 'indexing', label: t('settings.nav.indexing') },
 		{ id: 'autoUpdate', label: t('settings.nav.autoUpdate') },
 		{ id: 'browser', label: t('settings.nav.browser') },
-		{ id: 'tools', label: t('settings.nav.tools') },
   { id: 'plan', label: t('settings.nav.plan') },
   { id: 'team', label: t('settings.nav.team') },
   { id: 'diagnostics', label: t('settings.nav.diagnostics') },
@@ -416,14 +414,6 @@ function IconBack({ className }: { className?: string }) {
 	);
 }
 
-function IconPlug({ className }: { className?: string }) {
-	return (
-		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-			<path d="M12 22v-6M9 8V2M15 8V2M12 16a4 4 0 00-4-4V8h8v4a4 4 0 00-4 4z" strokeLinecap="round" />
-		</svg>
-	);
-}
-
 function IconEditor({ className }: { className?: string }) {
 	return (
 		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
@@ -449,14 +439,6 @@ function IconTeamNav({ className }: { className?: string }) {
 			<circle cx="12" cy="7" r="2" />
 			<circle cx="17" cy="9" r="2" />
 			<path d="M4 18a3 3 0 0 1 6 0M9 18a3 3 0 0 1 6 0M14 18a3 3 0 0 1 6 0" strokeLinecap="round" />
-		</svg>
-	);
-}
-
-function IconListChecks({ className }: { className?: string }) {
-	return (
-		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-			<path d="m4 7 2 2 3-3M4 17 6 19 9 16M13 7h7M13 17h7" strokeLinecap="round" strokeLinejoin="round" />
 		</svg>
 	);
 }
@@ -547,10 +529,8 @@ function navIcon(id: SettingsNavId) {
 			return <IconChip />;
 		case 'codeCli':
 			return <IconTerminalNav />;
-		case 'rules':
-			return <IconListChecks />;
-		case 'tools':
-			return <IconPlug />;
+		case 'ecosystem':
+			return <IconPuzzle />;
 		case 'indexing':
 			return <IconDatabase />;
 		case 'autoUpdate':
@@ -561,8 +541,6 @@ function navIcon(id: SettingsNavId) {
 			);
 		case 'browser':
 			return <IconBrowserNav />;
-		case 'plugins':
-			return <IconPuzzle />;
 		case 'plan':
 			return <IconBarChart />;
 		case 'team':
@@ -1432,10 +1410,9 @@ export function SettingsPage({
 								{nav === 'agents' ? t('settings.title.agents') : null}
 								{nav === 'models' ? t('settings.title.models') : null}
 								{nav === 'codeCli' ? t('settings.title.codeCli') : null}
-								{nav === 'rules' ? t('settings.title.rules') : null}
+								{nav === 'ecosystem' ? t('settings.title.ecosystem') : null}
 								{nav === 'editor' ? t('settings.title.editor') : null}
 								{nav === 'search' ? t('settings.title.search') : null}
-								{nav === 'tools' ? t('settings.title.tools') : null}
 								{nav === 'indexing' ? t('settings.title.indexing') : null}
 								{nav === 'autoUpdate' ? t('settings.title.autoUpdate') : null}
 								{nav === 'browser' ? t('settings.title.browser') : null}
@@ -1443,7 +1420,6 @@ export function SettingsPage({
 								{nav === 'team' ? t('settings.title.team') : null}
 				{nav === 'diagnostics' ? t('settings.title.diagnostics') : null}
 								{nav === 'bots' ? t('settings.title.bots') : null}
-								{nav === 'plugins' ? t('settings.title.plugins') : null}
 								{nav === 'languageServers' ? t('settings.title.languageServers') : null}
 							{nav === 'prompts' ? t('settings.title.prompts') : null}
 							</h1>
@@ -2371,23 +2347,6 @@ export function SettingsPage({
 							</Suspense>
 						) : null}
 
-						{nav === 'rules' ? (
-							<Suspense fallback={<SettingsPanelSkeleton />}>
-								<SettingsAgentPanel
-									value={agentCustomization}
-									onChange={onChangeAgentCustomization}
-									locale={locale}
-									workspaceOpen={workspaceOpen}
-									onOpenSkillCreator={onOpenSkillCreator}
-									onOpenWorkspaceSkillFile={onOpenWorkspaceSkillFile}
-									onDeleteWorkspaceSkillDisk={onDeleteWorkspaceSkillDisk}
-									onRefreshDiskSkills={onRefreshDiskSkills}
-									onRefreshGlobalSkills={onRefreshGlobalSkills}
-									shell={shell}
-								/>
-							</Suspense>
-						) : null}
-
 						{nav === 'editor' ? (
 							<Suspense fallback={<SettingsPanelSkeleton />}>
 								<EditorSettingsPanel value={editorSettings} onChange={onChangeEditorSettings} />
@@ -2446,30 +2405,54 @@ export function SettingsPage({
 							</Suspense>
 						) : null}
 
-						{nav === 'tools' ? (
+						{nav === 'ecosystem' ? (
 							<Suspense fallback={<SettingsPanelSkeleton />}>
-								<SettingsMcpPanel
-									servers={mcpServers}
-									statuses={mcpStatuses}
-									onChangeServers={onChangeMcpServers}
-									onRefreshStatuses={onRefreshMcpStatuses}
-									onStartServer={onStartMcpServer}
-									onStopServer={onStopMcpServer}
-									onRestartServer={onRestartMcpServer}
-									inheritedServers={inheritedMcpServers}
-									inheritedStatuses={inheritedMcpStatuses}
-									inheritedOverrides={inheritedMcpOverrides}
-									onToggleInheritedServer={onToggleInheritedMcpServer}
-									onRefreshInheritedStatuses={onRefreshInheritedMcpStatuses}
-									onRefreshInheritedServers={onRefreshInheritedMcpServers}
-									shell={shell}
+								<EcosystemPanel
+									value={agentCustomization}
+									onChange={onChangeAgentCustomization}
+									renderSkills={() => (
+										<EcosystemSkillsTab
+											value={agentCustomization}
+											onChange={onChangeAgentCustomization}
+											workspaceOpen={workspaceOpen}
+											{...(onOpenSkillCreator ? { onOpenSkillCreator } : {})}
+											{...(onOpenWorkspaceSkillFile ? { onOpenWorkspaceSkillFile } : {})}
+											{...(onDeleteWorkspaceSkillDisk ? { onDeleteWorkspaceSkillDisk } : {})}
+											{...(onRefreshDiskSkills ? { onRefreshDiskSkills } : {})}
+											{...(onRefreshGlobalSkills ? { onRefreshGlobalSkills } : {})}
+											shell={shell}
+										/>
+									)}
+									renderPlugins={() => (
+										<SettingsPluginsPanel shell={shell} workspaceOpen={workspaceOpen} />
+									)}
+									renderMcp={() => (
+										<SettingsMcpPanel
+											servers={mcpServers}
+											statuses={mcpStatuses}
+											onChangeServers={onChangeMcpServers}
+											onRefreshStatuses={onRefreshMcpStatuses}
+											onStartServer={onStartMcpServer}
+											onStopServer={onStopMcpServer}
+											onRestartServer={onRestartMcpServer}
+											inheritedServers={inheritedMcpServers}
+											inheritedStatuses={inheritedMcpStatuses}
+											inheritedOverrides={inheritedMcpOverrides}
+											onToggleInheritedServer={onToggleInheritedMcpServer}
+											onRefreshInheritedStatuses={onRefreshInheritedMcpStatuses}
+											onRefreshInheritedServers={onRefreshInheritedMcpServers}
+											shell={shell}
+										/>
+									)}
+									renderRules={() => (
+										<SettingsAgentPanel
+											value={agentCustomization}
+											onChange={onChangeAgentCustomization}
+											locale={locale}
+											workspaceOpen={workspaceOpen}
+										/>
+									)}
 								/>
-							</Suspense>
-						) : null}
-
-						{nav === 'plugins' ? (
-							<Suspense fallback={<SettingsPanelSkeleton />}>
-								<SettingsPluginsPanel shell={shell} workspaceOpen={workspaceOpen} />
 							</Suspense>
 						) : null}
 
@@ -2491,15 +2474,13 @@ export function SettingsPage({
 						nav !== 'bots' &&
 						nav !== 'models' &&
 						nav !== 'codeCli' &&
-						nav !== 'rules' &&
+						nav !== 'ecosystem' &&
 						nav !== 'editor' &&
-						nav !== 'tools' &&
 						nav !== 'indexing' &&
 						nav !== 'autoUpdate' &&
 						nav !== 'browser' &&
 						nav !== 'plan' &&
 						nav !== 'team' &&
-						nav !== 'plugins' &&
 						nav !== 'languageServers' &&
 						nav !== 'prompts' ? (
 							<div className="ref-settings-panel">

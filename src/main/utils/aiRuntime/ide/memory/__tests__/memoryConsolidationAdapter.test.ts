@@ -47,4 +47,26 @@ describe('consolidateExtractedNotes', () => {
     ]);
     expect(result.notes.map((item) => item.title)).toEqual(['第一条', '第二条']);
   });
+
+  it('归并条目正文与分类写回存活条目', () => {
+    const first: MemoryNoteInput = {
+      title: '构建命令',
+      description: '构建命令 描述',
+      content: '项目使用 pnpm 构建',
+      type: 'project',
+      category: 'build',
+    };
+    const second: MemoryNoteInput = {
+      title: '构建命令',
+      description: '构建命令 描述',
+      content: '构建命令需要先安装依赖',
+      type: 'project',
+      category: 'tooling',
+    };
+    const result = consolidateExtractedNotes([first, second], { mergeThreshold: 0.2 });
+    expect(result.notes).toHaveLength(1);
+    expect(result.notes[0]?.content).toContain('项目使用 pnpm 构建');
+    expect(result.notes[0]?.content).toContain('构建命令需要先安装依赖');
+    expect(result.notes[0]?.category).toBe('build');
+  });
 });

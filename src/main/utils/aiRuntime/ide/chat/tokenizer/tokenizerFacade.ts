@@ -40,6 +40,10 @@ export interface OfficialEndpointConfig {
   timeoutMs?: number;
   /** 请求实现（可注入替身，便于测试与离线环境） */
   fetchImpl?: AnthropicFetchImpl;
+  /** 系统提示（与常规轮同源，参与官方计量） */
+  system?: string;
+  /** 工具定义（与常规轮同源，参与官方计量） */
+  tools?: readonly unknown[];
 }
 
 /** 计量请求入参 */
@@ -100,7 +104,7 @@ export function configureOfficialEndpoint(config: OfficialEndpointConfig | null)
     invalidateEstimateCache();
     return;
   }
-  const key = `${config.baseUrl}|${config.apiKey}`;
+  const key = `${config.baseUrl}|${config.apiKey}|${config.system ?? ''}|${config.tools?.length ?? 0}`;
   if (officialBackend && officialBackendKey === key) {
     return;
   }
@@ -110,6 +114,8 @@ export function configureOfficialEndpoint(config: OfficialEndpointConfig | null)
     minIntervalMs: config.minIntervalMs,
     timeoutMs: config.timeoutMs,
     fetchImpl: config.fetchImpl,
+    ...(config.system ? { system: config.system } : {}),
+    ...(config.tools ? { tools: config.tools } : {}),
   });
   officialBackendKey = key;
   invalidateEstimateCache();

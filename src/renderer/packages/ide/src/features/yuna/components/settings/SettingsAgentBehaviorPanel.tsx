@@ -622,6 +622,43 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						]}
 					/>
 				</label>
+				{/* info provider 并发上限：同一 provider 在途请求数（0=不限；环境变量优先） */}
+				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+					<span>{t('agentSettings.providerConcurrencyLabel')}</span>
+					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+						{t('agentSettings.providerConcurrencyDesc')}
+					</p>
+					<VoidSelect
+						ariaLabel={t('agentSettings.providerConcurrencyLabel')}
+						value={String(v.providerMaxConcurrency ?? 4)}
+						onChange={(next) => patch({ providerMaxConcurrency: Number(next) })}
+						options={[
+							{ value: '0', label: t('agentSettings.providerConcurrencyUnlimited') },
+							{ value: '1', label: '1' },
+							{ value: '2', label: '2' },
+							{ value: '3', label: '3' },
+							{ value: '4', label: '4' },
+							{ value: '6', label: '6' },
+							{ value: '8', label: '8' },
+						]}
+					/>
+				</label>
+				{/* info 重启后台子代理复活策略：默认丢弃，resume 时按转录冷恢复（隐式模型调用） */}
+				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+					<span>{t('agentSettings.backgroundTaskReviveLabel')}</span>
+					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+						{t('agentSettings.backgroundTaskReviveDesc')}
+					</p>
+					<VoidSelect
+						ariaLabel={t('agentSettings.backgroundTaskReviveLabel')}
+						value={v.backgroundTaskRevive ?? 'discard'}
+						onChange={(next) => patch({ backgroundTaskRevive: next === 'resume' ? 'resume' : 'discard' })}
+						options={[
+							{ value: 'discard', label: t('agentSettings.backgroundTaskReviveDiscard') },
+							{ value: 'resume', label: t('agentSettings.backgroundTaskReviveResume') },
+						]}
+					/>
+				</label>
 				{/* info 模型回退：主模型不可用（限流/容量/服务端/用量上限）时自动切换（空=关闭） */}
 				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
 					<span>{t('agentSettings.retryFallbackLabel')}</span>

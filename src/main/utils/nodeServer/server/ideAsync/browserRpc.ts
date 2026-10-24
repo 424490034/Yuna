@@ -20,7 +20,7 @@ const SETTINGS_NAV_WHITELIST = new Set([
   'browser',
   'terminal',
   'mcp',
-  'plugins',
+  'ecosystem',
   'about',
 ]);
 
