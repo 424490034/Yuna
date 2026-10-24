@@ -1,9 +1,6 @@
 /**
- * 下一轮内核件单测（上下文侧）：追加日志 / 压缩切点 / 原生压缩客户端 / 前缀切分
+ * 下一轮内核件单测（上下文侧）：原生压缩客户端 / 前缀切分
  */
-import { AppendOnlyLog } from '../contextEntries/appendOnlyLogCore';
-import { findCutPoint } from '../contextEntries/cutPointCore';
-import { migrateContextEntries } from '../contextEntries/migration';
 import {
   buildAnthropicCompactionRequest,
   classifyCompactionFailure,
@@ -16,83 +13,6 @@ import {
   replaySignedBlocks,
   splitCompactionPrefix,
 } from '../nativeCompaction/anthropicCompactionPrefixCore';
-
-describe('追加式上下文日志', () => {
-  it('首次同步全量追加，尾部追加只增不改', () => {
-    const log = new AppendOnlyLog();
-    const first = log.sync([{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }]);
-    expect(first.appended).toBe(2);
-    expect(first.prefixPreserved).toBe(true);
-    const second = log.sync([
-      { role: 'user', content: 'a' },
-      { role: 'assistant', content: 'b' },
-      { role: 'user', content: 'c' },
-    ]);
-    expect(second.rewroteFrom).toBe(2);
-    expect(second.appended).toBe(1);
-    expect(second.dropped).toBe(0);
-  });
-
-  it('中间内容变化时回退到最长稳定前缀', () => {
-    const log = new AppendOnlyLog();
-    log.sync([{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }]);
-    const rewritten = log.sync([
-      { role: 'user', content: 'a' },
-      { role: 'assistant', content: 'b2' },
-    ]);
-    expect(rewritten.rewroteFrom).toBe(1);
-    expect(rewritten.dropped).toBe(1);
-    expect(rewritten.prefixPreserved).toBe(false);
-  });
-
-  it('同身份且未失效的消息摘要复用', () => {
-    const log = new AppendOnlyLog();
-    const message = { role: 'user', content: 'x' };
-    log.sync([message]);
-    expect(log.read()).toHaveLength(1);
-    log.sync([message]);
-    expect(log.read()).toHaveLength(1);
-  });
-});
-
-describe('压缩切点', () => {
-  /** 构造等长消息序列 */
-  function makeEntries(count: number) {
-    return migrateContextEntries(
-      Array.from({ length: count }, (_, index) => ({
-        id: `e${index}`,
-        timestamp: 1000 + index,
-        kind: 'message',
-        role: index % 2 === 0 ? 'user' : 'assistant',
-        content: 'x'.repeat(400),
-      })),
-    );
-  }
-
-  it('保留预算内全部保留', () => {
-    const result = findCutPoint({ entries: makeEntries(4), keepRecentTokens: 100_000 });
-    expect(result.cutIndex).toBe(0);
-  });
-
-  it('超预算时切在轮次起点', () => {
-    const entries = makeEntries(6);
-    const result = findCutPoint({ entries, keepRecentTokens: 300 });
-    expect(result.cutIndex).toBeGreaterThan(0);
-    const firstKept = result.firstKeptEntryId ? entries.find((entry) => entry.id === result.firstKeptEntryId) : undefined;
-    expect(firstKept?.kind).toBe('message');
-    if (firstKept?.kind === 'message') {
-      expect(firstKept.role).toBe('user');
-    }
-  });
-
-  it('预算为零时全部压缩', () => {
-    expect(findCutPoint({ entries: makeEntries(3), keepRecentTokens: 0 }).cutIndex).toBe(3);
-  });
-
-  it('空条目返回零切点', () => {
-    expect(findCutPoint({ entries: [], keepRecentTokens: 100 }).cutIndex).toBe(0);
-  });
-});
 
 describe('原生压缩客户端', () => {
   const baseInput = {

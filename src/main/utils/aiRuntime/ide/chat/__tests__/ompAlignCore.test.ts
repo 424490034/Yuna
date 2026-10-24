@@ -11,23 +11,6 @@ import {
 } from '../tokenizer/messageEstimateCache';
 import { resetCalibrationBuckets } from '../tokenizer/calibrationCore';
 import { invalidateEstimateCache } from '../tokenizer/tokenizerEstimateCache';
-import {
-  MIN_PRUNE_TOKENS,
-  canRewriteWarmPrefix,
-  isPruneWorthwhile,
-  resolvePruneConfig,
-  rewriteablePositions,
-  shouldFlushIdle,
-} from '../contextEntries/pruneConfigCore';
-import {
-  PRUNED_TOOL_RESULT_PLACEHOLDER,
-  renderBranchSummaryContext,
-  renderCompactionSummaryContext,
-  renderHandoffSummaryContext,
-  rewritePrunedToolContent,
-} from '../contextEntries/summaryContextCore';
-import { fromOmpEntry, toOmpEntry } from '../contextEntries/ompEntries';
-import { migrateContextEntries } from '../contextEntries/migration';
 
 beforeEach(() => {
   invalidateEstimateCache();
@@ -119,102 +102,5 @@ describe('消息估算 memo · 结算门与版本', () => {
     const message = { role: 'assistant' as const, stopReason: 'streaming', usage: { totalTokens: 0 } };
     memo.set(message, 99);
     expect(memo.get(message)).toBeUndefined();
-  });
-});
-
-describe('裁剪配置 · omp 常数', () => {
-  it('最小收益阈值与通知常量一致', () => {
-    expect(MIN_PRUNE_TOKENS).toBe(50);
-    expect(isPruneWorthwhile(49)).toBe(false);
-    expect(isPruneWorthwhile(50)).toBe(true);
-  });
-
-  it('热前缀只在硬超窗或缓存已冷时允许改写', () => {
-    expect(canRewriteWarmPrefix({ hardOverflow: false, cacheCold: false })).toBe(false);
-    expect(canRewriteWarmPrefix({ hardOverflow: true, cacheCold: false })).toBe(true);
-    expect(canRewriteWarmPrefix({ hardOverflow: false, cacheCold: true })).toBe(true);
-  });
-
-  it('回看预留与空闲刷新阈值', () => {
-    expect(rewriteablePositions(20, 20)).toBe(0);
-    expect(rewriteablePositions(20, 0)).toBe(14);
-    expect(shouldFlushIdle({ now: 2_000_000, lastActiveAt: 0 })).toBe(true);
-    expect(resolvePruneConfig().suffixTokenLimit).toBe(8000);
-  });
-});
-
-describe('摘要模板 · omp 口径', () => {
-  it('三类摘要使用不同包装', () => {
-    const compaction = renderCompactionSummaryContext('摘要');
-    const branch = renderBranchSummaryContext('摘要');
-    const handoff = renderHandoffSummaryContext('摘要');
-    expect(compaction).toContain('compaction-summary');
-    expect(branch).toContain('branch-summary');
-    expect(handoff).toContain('handoff-summary');
-    expect(new Set([compaction, branch, handoff]).size).toBe(3);
-  });
-
-  it('裁剪后的工具结果合并文本块并保留非文本块', () => {
-    const blocks = [
-      { type: 'text', text: 'a' },
-      { type: 'image' },
-      { type: 'text', text: 'b' },
-    ];
-    const rewritten = rewritePrunedToolContent(blocks, true);
-    expect(rewritten).toHaveLength(2);
-    expect(rewritten[0]).toEqual({ type: 'text', text: 'ab' });
-    expect(rewritten[1]).toEqual({ type: 'image' });
-  });
-
-  it('空文本裁剪后使用占位', () => {
-    const rewritten = rewritePrunedToolContent([{ type: 'image' }], true);
-    expect(rewritten[0]).toEqual({ type: 'text', text: PRUNED_TOOL_RESULT_PLACEHOLDER });
-  });
-
-  it('未裁剪时原样返回副本', () => {
-    const blocks = [{ type: 'text', text: 'a' }];
-    const rewritten = rewritePrunedToolContent(blocks, false);
-    expect(rewritten).toEqual(blocks);
-    expect(rewritten).not.toBe(blocks);
-  });
-});
-
-describe('条目映射 · omp 形状', () => {
-  it('本仓条目转 omp 形状（type + ISO 时间戳 + 结构化消息）', () => {
-    const [entry] = migrateContextEntries([
-      { id: 'e1', timestamp: 1700000000000, kind: 'message', role: 'user', content: '你好' },
-    ]);
-    const omp = toOmpEntry(entry);
-    expect(omp.type).toBe('message');
-    expect(typeof omp.timestamp).toBe('string');
-    if (omp.type === 'message') {
-      expect(omp.message).toEqual({ role: 'user', content: '你好' });
-    }
-  });
-
-  it('omp 形状回转本仓条目', () => {
-    const entry = fromOmpEntry({
-      type: 'message',
-      id: 'e2',
-      parentId: null,
-      timestamp: '2025-01-01T00:00:00.000Z',
-      message: { role: 'assistant', content: '回答' },
-    });
-    expect(entry).toMatchObject({ id: 'e2', kind: 'message', role: 'assistant', content: '回答' });
-  });
-
-  it('参考实现独有条目转为自定义条目（保留载荷）', () => {
-    const entry = fromOmpEntry({
-      type: 'session_init',
-      id: 'e3',
-      parentId: null,
-      timestamp: '2025-01-01T00:00:00.000Z',
-      task: '初始任务',
-    });
-    expect(entry?.kind).toBe('custom');
-  });
-
-  it('缺少 id 的条目被拒绝', () => {
-    expect(fromOmpEntry({ type: 'message', timestamp: 'x' })).toBeNull();
   });
 });

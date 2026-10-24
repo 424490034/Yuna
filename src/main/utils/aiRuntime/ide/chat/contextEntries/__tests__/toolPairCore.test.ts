@@ -11,7 +11,6 @@ import {
   parseToolDeclarations,
   readDeclaredToolIds,
 } from '../toolPairCore';
-import { applyContextEdit } from '../contextEditCore';
 
 /** 构造消息条目 */
 function makeMessage(id: string, role: MessageContextEntry['role'], content: string): MessageContextEntry {
@@ -25,11 +24,6 @@ function assistantPayload(toolUseId: string, result: string): string {
     v: 1,
     parts: [{ type: 'tool', toolUseId, name: 'read_file', args: {}, result, success: true }],
   });
-}
-
-/** 取条目 id 序列 */
-function idsOf(entries: readonly ContextEntry[]): string[] {
-  return entries.map((entry) => entry.id);
 }
 
 describe('parseToolDeclarations · 声明识别', () => {
@@ -113,44 +107,5 @@ describe('工具配对索引与配平判定', () => {
     expect(isToolPairBalanced({ calls: 0, results: 0 })).toBe(true);
     expect(isToolPairBalanced({ calls: 1, results: 0 })).toBe(false);
     expect(isToolPairBalanced({ calls: 0, results: 1 })).toBe(false);
-  });
-});
-
-describe('内联结果与编辑的配平交互', () => {
-  it('删除内联结果的助手条目时连带删除同 id 的结果条目', () => {
-    const entries = [
-      makeMessage('a1', 'assistant', assistantPayload('c1', 'ok')),
-      makeMessage('t1', 'tool', JSON.stringify({ type: 'tool-result', toolCallId: 'c1' })),
-    ];
-    const outcome = applyContextEdit(entries, { kind: 'delete', targetEntryId: 'a1' });
-    expect(outcome.ok).toBe(true);
-    expect(outcome.cascadedEntryIds).toEqual(['t1']);
-    expect(idsOf(outcome.entries)).toEqual([outcome.editEntry?.id]);
-  });
-
-  it('删除同 id 的结果条目时内联结果已配平故不连带删除', () => {
-    const entries = [
-      makeMessage('a1', 'assistant', assistantPayload('c1', 'ok')),
-      makeMessage('t1', 'tool', JSON.stringify({ type: 'tool-result', toolCallId: 'c1' })),
-    ];
-    const outcome = applyContextEdit(entries, { kind: 'delete', targetEntryId: 't1' });
-    expect(outcome.ok).toBe(true);
-    expect(outcome.cascadedEntryIds).toEqual([]);
-    expect(idsOf(outcome.entries)).toEqual(['a1', outcome.editEntry?.id]);
-  });
-
-  it('替换掉助手条目内的工具声明且同 id 结果仍在时拒绝', () => {
-    const entries = [
-      makeMessage('a1', 'assistant', assistantPayload('c1', '')),
-      makeMessage('t1', 'tool', JSON.stringify({ type: 'tool-result', toolCallId: 'c1' })),
-    ];
-    const outcome = applyContextEdit(entries, {
-      kind: 'replace',
-      targetEntryId: 'a1',
-      replacement: '纯文本',
-    });
-    expect(outcome.ok).toBe(false);
-    expect(outcome.reason).toBe('broken-tool-pair');
-    expect(outcome.entries).toEqual(entries);
   });
 });

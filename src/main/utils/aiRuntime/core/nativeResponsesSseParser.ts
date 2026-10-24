@@ -5,6 +5,10 @@ import type {
   LanguageModelV3Usage,
 } from '@ai-sdk/provider';
 import { aiLogger } from '../../logger';
+import {
+  parseCompactionOutputItems,
+  validateCompactionItems,
+} from '../ide/chat/nativeCompaction/responsesCompactionParseCore';
 
 // info B-P2-13: SSE 分帧 buffer 上限（字符）— 超过后强制按行切分，防止无界增长
 const MAX_SSE_BUFFER_CHARS = 1024 * 1024;
@@ -382,10 +386,20 @@ function* handleResponsesEvent(
       if (!event.item) {
         return;
       }
-      // info 原生压缩项：记录可观测摘要长度，不当作工具调用继续下发
+      // info 原生压缩项：经解析/校验内核确认唯一性与保留内容，不当作工具调用继续下发
       if (event.item.type === 'compaction') {
+        const parsed = parseCompactionOutputItems([
+          { type: 'response.output_item.done', item: event.item },
+        ]);
+        const validation = validateCompactionItems(parsed.items, undefined, false);
+        if (!validation.ok) {
+          aiLogger.warn(`[responses] 原生压缩项校验失败: ${validation.reason ?? 'unknown'}`);
+          return;
+        }
         aiLogger.info(
-          `[responses] 原生压缩项: summaryLen=${typeof event.item.summary === 'string' ? event.item.summary.length : 0}`,
+          `[responses] 原生压缩项: summaryLen=${
+            typeof event.item.summary === 'string' ? event.item.summary.length : 0
+          }`,
         );
         return;
       }
