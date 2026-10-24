@@ -225,6 +225,23 @@ type ChatStreamPayloadCore =
 			message: string;
 	  }
 	| {
+			type: 'agent_pause_state';
+			/** 关联线程（进程级事件缺省为空） */
+			threadId?: string;
+			/** 是否成功 */
+			ok: boolean;
+			/** 是否处于暂停态 */
+			paused: boolean;
+			/** 当前驻留中的运行数 */
+			activeHolds?: number;
+			/** 已暂停时长（毫秒） */
+			pausedForMs?: number;
+			/** 是否超时告警 */
+			overdue?: boolean;
+			/** 失败原因 */
+			error?: string;
+	  }
+	| {
 			threadId: string;
 			type: 'continuation_scheduled';
 			/** 本轮为第几次自动续跑（用户消息之间计数） */

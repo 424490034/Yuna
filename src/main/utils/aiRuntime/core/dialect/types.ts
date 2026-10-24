@@ -123,12 +123,13 @@ export function resolveDialectIdForModel(vendorId?: string, modelId?: string): D
   if (probe.includes('anthropic') || probe.includes('claude')) {
     return 'anthropic';
   }
-  if (probe.includes('qwen') || probe.includes('deepseek') || probe.includes('glm') || probe.includes('kimi')) {
+  if (probe.includes('qwen')) {
     return 'qwen';
   }
   if (probe.includes('hermes') || probe.includes('nous')) {
     return 'hermes';
   }
+  // info deepseek/glm/kimi 的调用形状尚未登记，回落本仓默认协议（避免误按 qwen JSON 解析）
   return 'yuan';
 }
 

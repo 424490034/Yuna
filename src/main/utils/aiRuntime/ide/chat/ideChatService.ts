@@ -8665,7 +8665,11 @@ export async function buildIdeToolSet(
                     prepareStep: async (
                       params: Parameters<typeof budgetPrepareStep>[0],
                     ): Promise<ReturnType<typeof budgetPrepareStep>> => {
-                      await waitBeforeModelCall({ threadId, signal: controller.signal });
+        await waitBeforeModelCall({ threadId, signal: controller.signal });
+        // info 中止后不得继续出队 steer/后台结果（否则消息被消费却不发送）
+        if (controller.signal.aborted) {
+          controller.signal.throwIfAborted();
+        }
                       return budgetPrepareStep(params);
                     },
                   };
@@ -8947,7 +8951,9 @@ export async function buildIdeToolSet(
               const keepAlive = task.keepAlive === true;
               // info 排队输入续跑判定（managedSubagents 流结束检查 queuedInputs）：
               // info 非空则将排队消息入对话骨架并进入下一轮（不落 completed 终态）
-              const queuedFollowUps = subAgentRegistry.drainQueuedInputs(task.id);
+              const queuedFollowUps = controller.signal.aborted
+                ? []
+                : subAgentRegistry.drainQueuedInputs(task.id);
               if (
                 queuedFollowUps.length > 0 &&
                 (keepAlive || subRound < SUB_AGENT_ROUND_MAX)
@@ -9081,8 +9087,25 @@ export async function buildIdeToolSet(
                   `[ide-agent] 子代理失败重试: task=${task.id} attempt=${subAgentFailureRetries}/2 backoff=${backoffMs}ms`,
                 );
                 subAgentRegistry.clearLive(task.id);
-                await new Promise<void>((resolve) => setTimeout(resolve, backoffMs));
-                continue;
+                // info 退避可中止：用户中止后不再等待并重跑
+                await new Promise<void>((resolve) => {
+                  if (controller.signal.aborted) {
+                    resolve();
+                    return;
+                  }
+                  const timer = setTimeout(() => {
+                    controller.signal.removeEventListener('abort', onAbort);
+                    resolve();
+                  }, backoffMs);
+                  const onAbort = (): void => {
+                    clearTimeout(timer);
+                    resolve();
+                  };
+                  controller.signal.addEventListener('abort', onAbort, { once: true });
+                });
+                if (!controller.signal.aborted) {
+                  continue;
+                }
               }
               // info interrupt 型中止识别（send_input 抢占）：队列非空且任务仍 running（未被 TaskStop/
               // stopThread 落终态）→ 保留排队消息进入续跑轮，不误报 failed（abort 抢占语义）

@@ -1059,6 +1059,17 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				);
 				return;
 			}
+			if (payload.type === 'agent_pause_state') {
+				// info 进程级暂停状态提示（无 threadId：暂停作用于全部会话）
+				const text =
+					payload.ok === false
+						? `暂停操作失败：${payload.error ?? '未知原因'}`
+						: payload.paused
+							? `已暂停${payload.activeHolds ? `（驻留 ${payload.activeHolds} 个任务）` : ''}`
+							: '已恢复';
+				rt.showTransientToast(payload.ok !== false, text);
+				return;
+			}
 			if (payload.type === 'agent_ui_hint') {
 				// info 通用轻提示（侧路问答 / 自动重置建议）：仅当前线程展示，不写入会话历史
 				if (payload.threadId !== rt.currentIdRef.current) {
