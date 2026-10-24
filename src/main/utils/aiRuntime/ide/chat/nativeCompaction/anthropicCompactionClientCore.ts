@@ -192,6 +192,7 @@ export function parseCompactionResponse(
       summary?: unknown;
       text?: unknown;
       signature?: unknown;
+      encrypted_content?: unknown;
     };
     if (record.type !== 'compaction') {
       continue;
@@ -207,9 +208,15 @@ export function parseCompactionResponse(
     if (!summary) {
       continue;
     }
+    const signature =
+      typeof record.signature === 'string' && record.signature
+        ? record.signature
+        : typeof record.encrypted_content === 'string' && record.encrypted_content
+          ? record.encrypted_content
+          : undefined;
     return {
       summary,
-      ...(typeof record.signature === 'string' ? { signature: record.signature } : {}),
+      ...(signature ? { signature } : {}),
     };
   }
   return null;

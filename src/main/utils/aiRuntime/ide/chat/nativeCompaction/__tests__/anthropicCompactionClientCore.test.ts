@@ -41,4 +41,11 @@ describe('anthropicCompactionClientCore', () => {
     });
     expect(parseCompactionResponse(payload)).toEqual({ summary: '压缩摘要', signature: 'sig-1' });
   });
+
+  it('解析压缩块的 encrypted_content 作为回放签名', () => {
+    const payload = JSON.stringify({
+      content: [{ type: 'compaction', content: '加密摘要', encrypted_content: 'enc-1' }],
+    });
+    expect(parseCompactionResponse(payload)).toEqual({ summary: '加密摘要', signature: 'enc-1' });
+  });
 });

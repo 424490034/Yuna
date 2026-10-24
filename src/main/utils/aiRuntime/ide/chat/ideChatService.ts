@@ -33,6 +33,7 @@ import type { StreamTextResult } from 'ai';
 import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
 import { createLanguageModel } from '../../core/modelFactory';
+import { resolveProxyFetch } from '../../core/proxyFetch';
 import { createBtwTurnRunner, type BtwModelResolution, type BtwTurnRunner } from './btwTurnService';
 import { resolveAutoReset } from '../session/autoResetCore';
 import { buildDialectSystemSection } from '../../core/dialect/encoder';
@@ -2081,6 +2082,10 @@ async function tryNativeCompaction(input: {
     tools: prefix.tools,
     messages: prefix.history,
   });
+  // info 压缩请求复用 provider 代理通道（与主对话同源）
+  const proxyFetch = input.config.proxyUrl
+    ? await resolveProxyFetch(input.config.proxyUrl, input.config.proxyNoProxy)
+    : undefined;
   const result = await executeAnthropicCompaction(
     {
       baseUrl,
@@ -2088,6 +2093,7 @@ async function tryNativeCompaction(input: {
       timeoutMs: 120_000,
       maxAttempts: 2,
       idempotencyKey: cacheKey.slice(0, 32),
+      ...(proxyFetch ? { fetchImpl: proxyFetch } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
     },
     request,
@@ -2096,8 +2102,15 @@ async function tryNativeCompaction(input: {
   aiLogger.info(
     `[ide-agent] 压缩线路: line=${decision.line} fallback=${decision.fallback}${decision.reason ? ` reason=${decision.reason}` : ''}`,
   );
-  if (!(decision.line === 'native' && result.ok && result.summary)) {
-    return { ok: false, reason: decision.reason ?? result.failure ?? 'native-failed' };
+  // info 原生线路必须带可回放签名/加密块；缺失则按失败回退本地摘要，避免产生不可回放的压缩
+  if (!(decision.line === 'native' && result.ok && result.summary && result.signature)) {
+    return {
+      ok: false,
+      reason:
+        decision.line === 'native' && result.ok && result.summary
+          ? 'missing-signature'
+          : (decision.reason ?? result.failure ?? 'native-failed'),
+    };
   }
   const payload = {
     summary: result.summary,
