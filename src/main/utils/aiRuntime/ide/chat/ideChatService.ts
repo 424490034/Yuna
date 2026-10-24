@@ -327,7 +327,6 @@ import {
 import { computeStablePrefix } from './contextEntries/stablePrefix';
 // info 发送前双向核验（条目账本 vs 派生视图；不一致只告警）
 import { checkEntryConsistency } from './contextEntries/entryConsistency';
-import { buildContextMessages } from './contextEntries/buildContext';
 // info 会话回退工具桥接（落盘由存储层执行，避免循环依赖）
 import { requestRewind } from './rewindHost';
 // info 原生压缩：能力门控 + 前缀同源 + 失败回退本地摘要
@@ -2367,7 +2366,10 @@ export async function compactHistoryForModelSend(
     summaryText: null,
     force,
   });
-  if (!force && afterBudget.level === 'budget') {
+  // info 裁剪后复估：仅当预算裁剪已降到阈值内才按 budget 收尾；
+  // info 仍超限时继续走摘要压缩，避免「裁剪看似成功、发送仍溢出」
+  const afterBudgetStillOver = estimateHistoryTokens(afterBudget.items) > tokenLimit;
+  if (!force && afterBudget.level === 'budget' && !afterBudgetStillOver) {
     // info 压缩区间首条索引（缺省或 0 表示无可落库区间）
     const trimStart = afterBudget.budgetTrimStart ?? 0;
     // info budget 落库门限：仅当存在压缩区间、且原始估算达到阈值 × BUDGET_PERSIST_MIN_EXCESS_RATIO 时才允许落库。
@@ -14109,11 +14111,11 @@ export async function runIdeChatTurn(
               ...(budgetNotice ? { trailingNotices: [budgetNotice] } : {}),
             }),
           );
-        // info 发送前双向核验：条目账本与派生视图不一致只告警不阻断（entry 路径）
+        // info 发送前双向核验：用真实本步出站消息（含尾部合并/滚动断点）对照账本，避免同源自证
         if (sendPathMode === 'entry') {
           const consistency = checkEntryConsistency(
             contextEntries,
-            buildContextMessages(contextEntries),
+            finalizeStepMessages(stepMessages),
           );
           if (!consistency.ok) {
             aiLogger.warn(
