@@ -1,6 +1,8 @@
 // info 内核 LSP 延迟诊断缓冲：worker lsp-event 帧到达后按线程暂存，下一轮 prepareStep 折入注入
 // info 复用 advisor 旁注的双去重缓冲模式（同线程待投递指纹去重 + 已投递指纹记忆）
 
+import { produce } from 'immer';
+
 /** 延迟诊断条目（worker DeferredDiagnosticsEntry 形状的线程侧最小面） */
 export interface KernelDeferredDiagnosticsEntry {
   /** 诊断归属文件（绝对路径） */
@@ -39,16 +41,17 @@ export function pushKernelDeferredDiagnostics(
   const existing = pendingByThread.get(threadId) ?? [];
   const seenPending = new Set(existing.map(fingerprintEntry));
   const seenBefore = seenByThread.get(threadId);
-  // info 纯数组追加（无 immer：produce 对纯 push 无结构共享收益，手写避免打包 external 依赖）
-  const next = [...existing];
-  for (const entry of entries) {
-    const fingerprint = fingerprintEntry(entry);
-    if (!fingerprint || seenPending.has(fingerprint) || seenBefore?.has(fingerprint)) {
-      continue;
+  // info produce 结构共享 + 产物冻结（防外部意外突变污染缓冲）
+  const next = produce(existing, (draft) => {
+    for (const entry of entries) {
+      const fingerprint = fingerprintEntry(entry);
+      if (!fingerprint || seenPending.has(fingerprint) || seenBefore?.has(fingerprint)) {
+        continue;
+      }
+      seenPending.add(fingerprint);
+      draft.push(entry);
     }
-    seenPending.add(fingerprint);
-    next.push(entry);
-  }
+  });
   // info 上限保护：异常风暴时丢弃最旧条目（保最新诊断可见性）
   const trimmed = next.length > MAX_PENDING_PER_THREAD ? next.slice(-MAX_PENDING_PER_THREAD) : next;
   if (trimmed.length > 0) {

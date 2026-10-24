@@ -271,6 +271,9 @@ importers:
       iconv-lite:
         specifier: ^0.6.3
         version: 0.6.3
+      immer:
+        specifier: ^11.1.4
+        version: 11.1.11
       ipaddr.js:
         specifier: ^2.3.0
         version: 2.4.0
@@ -1001,9 +1004,6 @@ importers:
       identity-obj-proxy:
         specifier: ^3.0.0
         version: 3.0.0
-      immer:
-        specifier: ^11.1.4
-        version: 11.1.11
       jest:
         specifier: ^29.7.0
         version: 29.7.0(@types/node@22.20.0)(babel-plugin-macros@3.1.0)(ts-node@10.9.2(@types/node@22.20.0)(typescript@5.9.3))
