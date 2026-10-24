@@ -247,7 +247,9 @@ export function countTokensSync(input: TokenCountInput): TokenCountOutcome {
       degradeReason = degradeReason ?? TokenDegradeReason.BackendUnavailable;
       continue;
     }
-    const cached = readEstimateCache(input.modelId, level, input.texts);
+    // info 缓存键纳入 vendor/messageCount，避免同名模型跨厂商互相污染
+    const estimateKey = `${input.vendorId ?? ''}|${input.modelId}|${input.messageCount ?? 0}`;
+    const cached = readEstimateCache(estimateKey, level, input.texts);
     if (cached !== undefined) {
       return withMinLevelCheck(
         {
@@ -261,7 +263,7 @@ export function countTokensSync(input: TokenCountInput): TokenCountOutcome {
     }
     try {
       const tokens = backend.count(input.texts, context);
-      writeEstimateCache(input.modelId, level, input.texts, tokens);
+      writeEstimateCache(estimateKey, level, input.texts, tokens);
       return withMinLevelCheck(
         {
           tokens,
