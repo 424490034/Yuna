@@ -155,10 +155,36 @@ export function deriveStepMessages(input: {
 }
 
 /**
+ * 合并旧路径轮内追加的尾部消息（续写指令 / salvage 合成结果 / 停止边界旁路）
+ *
+ * 条目账本只登记模型步进与工具边界，轮内直接改 `turnMessages` 的尾部消息不在账本中；
+ * 从旧路径末尾向前收集「账本中不存在」的连续尾部，避免整段历史重复。
+ *
+ * @param entryMessages 条目派生消息
+ * @param legacyMessages 旧路径当前消息
+ * @returns 需要追加到条目消息之后的尾部
+ */
+export function mergeLegacyTail(
+  entryMessages: readonly ModelMessage[],
+  legacyMessages: readonly ModelMessage[],
+): ModelMessage[] {
+  const known = new Set(entryMessages.map((message) => JSON.stringify(message)));
+  const tail: ModelMessage[] = [];
+  for (let index = legacyMessages.length - 1; index >= 0; index -= 1) {
+    const message = legacyMessages[index];
+    if (known.has(JSON.stringify(message))) {
+      break;
+    }
+    tail.push(message);
+  }
+  return tail.reverse();
+}
+
+/**
  * 装配一次 step 请求消息
  *
  * 旧路径：传入消息直接使用并追加尾注；条目路径：只读账本派生，
- * 尾注若未作为待注入条目登记则在此补在末尾（保证两条路径同序）。
+ * 并合并轮内直接追加到旧路径的尾部消息，保证续写/salvage 不丢失。
  *
  * @param input 装配输入（模式 / 账本 / 旧路径消息 / 尾注）
  * @returns 请求消息
@@ -183,9 +209,14 @@ export function buildStepRequestMessages(input: {
     ),
   );
   const missing = notices.filter((text) => !pending.has(text));
+  const legacyTail = mergeLegacyTail(messages, input.legacyMessages);
+  const known = new Set([...messages, ...legacyTail].map((message) => JSON.stringify(message)));
   return [
     ...messages,
-    ...missing.map((text) => ({ role: 'user' as const, content: text }) as ModelMessage),
+    ...legacyTail,
+    ...missing
+      .map((text) => ({ role: 'user' as const, content: text }) as ModelMessage)
+      .filter((message) => !known.has(JSON.stringify(message))),
   ];
 }
 

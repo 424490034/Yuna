@@ -999,6 +999,10 @@ function persistCompactionEntry(input: {
         ...(input.tokensAfter !== undefined ? { tokensAfter: input.tokensAfter } : {}),
         ...(input.warning ? { warning: input.warning } : {}),
         ...(input.method ? { method: input.method } : {}),
+        ...(input.line ? { line: input.line } : {}),
+        ...(input.signature ? { signature: input.signature } : {}),
+        ...(input.toolsRevision ? { toolsRevision: input.toolsRevision } : {}),
+        ...(input.usage ? { usage: input.usage } : {}),
       },
     );
   });
@@ -4969,6 +4973,9 @@ async function runCompactionForThread(
       tokensBefore: beforeTokens,
       tokensAfter,
       method: compacted.level === 'summary' ? 'summary' : 'fallback',
+      ...(compacted.line ? { line: compacted.line } : {}),
+      ...(compacted.signature ? { signature: compacted.signature } : {}),
+      ...(compacted.usage ? { usage: compacted.usage } : {}),
     });
     const noticeText = `已从模型上下文移除最旧的 ${noticeMeta.compressedCount} 条消息（原文仍可查看），保留最近 ${noticeMeta.keptCount} 条；估算释放约 ${noticeMeta.freedTokens ?? 0} tokens`;
     echo(noticeText);

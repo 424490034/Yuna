@@ -501,6 +501,8 @@ export function buildResponsesBody(
   vendorId?: string,
   baseUrl?: string,
   credentialRedaction = false,
+  /** 专用压缩请求开关（普通对话请求恒 false，避免每轮触发压缩丢答案） */
+  enableCompactionTrigger = false,
 ): Record<string, unknown> {
   // info 端点思考密文能力（include 门控 + 请求侧思考项回放门控，同一个「端点认识 reasoning 项」声明）
   const capabilities = resolveModelCapabilities(modelId, vendorId ?? '');
@@ -609,8 +611,9 @@ export function buildResponsesBody(
     body.text = textFormat;
   }
 
-  // info 原生压缩触发：开关开启时向请求追加 compaction_trigger
+  // info 原生压缩触发：仅专用压缩请求（enableCompactionTrigger=true）且开关开启时追加
   if (
+    enableCompactionTrigger &&
     ['1', 'true', 'on'].includes((process.env.YUAN_NATIVE_COMPACTION ?? '').trim().toLowerCase())
   ) {
     return appendCompactionTrigger({ body, enabled: true });

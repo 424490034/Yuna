@@ -2019,6 +2019,12 @@ async function tryNativeCompaction(input: {
   system?: string;
   tools?: readonly unknown[];
   signal?: AbortSignal;
+  /** 压缩输出上限（Messages API 必填） */
+  maxTokens?: number;
+  /** provider 自定义请求头 */
+  headers?: Record<string, string>;
+  /** Claude OAuth access token（存在时使用 Authorization Bearer） */
+  oauthToken?: string;
 }): Promise<NativeCompactionOutcome> {
   if (!isNativeCompactionEnabled() || !input.config.apiKey?.trim()) {
     return null;
@@ -2068,6 +2074,9 @@ async function tryNativeCompaction(input: {
     baseUrl,
     apiKey: input.config.apiKey,
     model: input.config.modelId,
+    ...(input.maxTokens ? { maxTokens: input.maxTokens } : {}),
+    ...(input.headers ? { headers: input.headers } : {}),
+    ...(input.oauthToken ? { oauthToken: input.oauthToken } : {}),
     system: prefix.system,
     tools: prefix.tools,
     messages: prefix.history,
@@ -2320,6 +2329,13 @@ export async function compactHistoryForModelSend(
     signal,
     ...(prefixContext?.system ? { system: prefixContext.system } : {}),
     ...(prefixContext?.tools ? { tools: prefixContext.tools } : {}),
+    ...(typeof maxOutputTokens === 'number' && maxOutputTokens > 0
+      ? { maxTokens: maxOutputTokens }
+      : {}),
+    ...(config.headers ? { headers: config.headers } : {}),
+    ...(config.oauthAuth?.provider === 'claude' && config.oauthAuth.accessToken
+      ? { oauthToken: config.oauthAuth.accessToken }
+      : {}),
   });
   if (nativeOutcome?.ok) {
     const nativeSend = compactHistoryForSend(history, {

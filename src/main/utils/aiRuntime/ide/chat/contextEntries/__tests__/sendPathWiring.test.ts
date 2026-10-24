@@ -7,6 +7,7 @@
 import type { ModelMessage } from 'ai';
 import {
   deriveStepMessages,
+  mergeLegacyTail,
   entryIdAt,
   initEntryLedger,
   recordCompactionIntoLedger,
@@ -142,5 +143,35 @@ describe('旧会话兼容', () => {
     const result = readLegacySessionEntries([]);
     expect(result.degraded).toBe(false);
     expect(result.entries).toEqual([]);
+  });
+});
+
+describe('发送路径 · legacy 尾部合并', () => {
+  it('只追加账本中不存在的尾部消息', () => {
+    const entryMessages: ModelMessage[] = [
+      { role: 'user', content: '历史' },
+      { role: 'assistant', content: '回答' },
+    ];
+    const legacy: ModelMessage[] = [
+      ...entryMessages,
+      { role: 'user', content: '继续生成' },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'c1',
+            toolName: 'read',
+            output: { type: 'text', value: 'ok' },
+          },
+        ],
+      },
+    ];
+    expect(mergeLegacyTail(entryMessages, legacy)).toEqual(legacy.slice(2));
+  });
+
+  it('尾部消息已在账本中时不重复追加', () => {
+    const messages: ModelMessage[] = [{ role: 'user', content: '仅一条' }];
+    expect(mergeLegacyTail(messages, messages)).toEqual([]);
   });
 });

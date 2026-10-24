@@ -6,6 +6,7 @@
  * - 5xx / 429 走退避重试（上限可配），4xx 判失败不重试；
  * - 返回值区分「成功」「可重试失败」「不可重试失败」，调用方据此决定回退本地摘要。
  */
+import { customFetch } from '../../../observability/customFetch';
 import {
   ANTHROPIC_API_VERSION,
   ANTHROPIC_COMPACTION_BETA,
@@ -30,6 +31,10 @@ export interface AnthropicCompactionRequestInput {
   instructions?: string;
   /** 输出上限 */
   maxTokens?: number;
+  /** 透传自定义请求头（provider headers） */
+  headers?: Record<string, string>;
+  /** OAuth access token（存在时使用 Authorization Bearer，不再发送 x-api-key） */
+  oauthToken?: string;
 }
 
 /** 压缩请求 */
@@ -104,7 +109,7 @@ export interface AnthropicCompactionClientOptions {
 }
 
 /** 默认请求实现 */
-const defaultFetchImpl: CompactionFetchImpl = (url, init) => globalThis.fetch(url, init);
+const defaultFetchImpl: CompactionFetchImpl = (url, init) => customFetch(url, init);
 
 /**
  * 构造原生压缩请求
@@ -122,7 +127,7 @@ export function buildAnthropicCompactionRequest(
       type: 'summarize',
       ...(input.instructions ? { instructions: input.instructions } : {}),
     },
-    ...(input.maxTokens ? { max_tokens: input.maxTokens } : {}),
+    max_tokens: input.maxTokens ?? 8192,
     ...(input.system ? { system: input.system } : {}),
     ...(input.tools && input.tools.length > 0 ? { tools: input.tools } : {}),
   };
@@ -130,9 +135,12 @@ export function buildAnthropicCompactionRequest(
     url: buildAnthropicMessagesUrl(input.baseUrl),
     headers: {
       'content-type': 'application/json',
-      'x-api-key': input.apiKey,
+      ...(input.oauthToken
+        ? { authorization: `Bearer ${input.oauthToken}` }
+        : { 'x-api-key': input.apiKey }),
       'anthropic-version': ANTHROPIC_API_VERSION,
       'anthropic-beta': ANTHROPIC_COMPACTION_BETA,
+      ...(input.headers ?? {}),
     },
     body: JSON.stringify(body),
   };

@@ -12,8 +12,27 @@ describe('anthropicCompactionClientCore', () => {
       messages: [{ role: 'user', content: 'hi' }],
       instructions: '保留工具调用',
     });
-    const body = JSON.parse(request.body) as { compaction?: { type?: string; instructions?: string } };
+    const body = JSON.parse(request.body) as {
+      compaction?: { type?: string; instructions?: string };
+      max_tokens?: number;
+    };
     expect(body.compaction).toEqual({ type: 'summarize', instructions: '保留工具调用' });
+    // info Messages API 必填 max_tokens，缺省也必须带上
+    expect(body.max_tokens).toBe(8192);
+  });
+
+  it('OAuth token 使用 Bearer 头并合并 provider 自定义头', () => {
+    const request = buildAnthropicCompactionRequest({
+      baseUrl: 'https://api.anthropic.com',
+      apiKey: 'oauth-token',
+      oauthToken: 'oauth-token',
+      model: 'claude-test',
+      messages: [],
+      headers: { 'x-custom': '1' },
+    });
+    expect(request.headers.authorization).toBe('Bearer oauth-token');
+    expect(request.headers['x-api-key']).toBeUndefined();
+    expect(request.headers['x-custom']).toBe('1');
   });
 
   it('解析压缩块的 content 与 signature', () => {
