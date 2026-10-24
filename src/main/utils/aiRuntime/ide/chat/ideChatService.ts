@@ -13276,6 +13276,36 @@ export async function runIdeChatTurn(
     const maxOutputTokens = threadRuntime.ok
       ? threadRuntime.runtime.maxOutputTokens
       : resolution.maxOutputTokens;
+    const baseSystemFingerprint = [
+      threadId,
+      workspaceRoot ?? '',
+      options.mode ?? '',
+      options.builtinRole ?? '',
+      options.planExecute?.fromAbsPath ?? '',
+      options.planExecute?.planTitle ?? '',
+      options.planExecute?.inlineMarkdown ?? '',
+      JSON.stringify(options.creatorDetail ?? null),
+      (options.referenceRoots ?? []).join(','),
+      (options.knowledgeBaseIds ?? []).join(','),
+      (options.knowledgeItemIds ?? []).join(','),
+      JSON.stringify(resolution.providerIdentity ?? null),
+    ].join('\u0001');
+    const baseSystem = await threadBaseSystemCache.get(baseSystemFingerprint, async () =>
+      prependProviderIdentitySystemPrompt(
+        resolution.providerIdentity,
+        await buildIdeSystemPrompt(
+          threadId,
+          workspaceRoot,
+          options.planExecute,
+          options.builtinRole,
+          options.mode,
+          options.creatorDetail,
+          options.referenceRoots,
+          options.knowledgeBaseIds,
+          options.knowledgeItemIds,
+        ),
+      ),
+    );
     const compacted = await compactHistoryForModelSend(
       history,
       // info 摘要角色模型优先（设置页 roleModels.summary，仅用于摘要 LLM 调用）；
@@ -13285,6 +13315,9 @@ export async function runIdeChatTurn(
       options.compactState,
       controller.signal,
       maxOutputTokens,
+      undefined,
+      undefined,
+      { system: baseSystem },
     );
     const compactedHistory = compacted.items;
     // info 计量口径前缀（与 compactHistoryForModelSend 内部门禁推导同源；锚定差值一次求值复用）
@@ -13503,36 +13536,6 @@ export async function runIdeChatTurn(
     // info 身份预设 systemPromptPrefix 前置（覆盖归并后的身份域；重复前缀幂等跳过）
     // info baseSystem 冻结：按输入指纹复用同一字符串引用，
     // info 同输入跨轮逐字节恒定；设置/覆盖变更经 clearThreadWorkspaceContextCache 失效
-    const baseSystemFingerprint = [
-      threadId,
-      workspaceRoot ?? '',
-      options.mode ?? '',
-      options.builtinRole ?? '',
-      options.planExecute?.fromAbsPath ?? '',
-      options.planExecute?.planTitle ?? '',
-      options.planExecute?.inlineMarkdown ?? '',
-      JSON.stringify(options.creatorDetail ?? null),
-      (options.referenceRoots ?? []).join(','),
-      (options.knowledgeBaseIds ?? []).join(','),
-      (options.knowledgeItemIds ?? []).join(','),
-      JSON.stringify(resolution.providerIdentity ?? null),
-    ].join('\u0001');
-    const baseSystem = await threadBaseSystemCache.get(baseSystemFingerprint, async () =>
-      prependProviderIdentitySystemPrompt(
-        resolution.providerIdentity,
-        await buildIdeSystemPrompt(
-          threadId,
-          workspaceRoot,
-          options.planExecute,
-          options.builtinRole,
-          options.mode,
-          options.creatorDetail,
-          options.referenceRoots,
-          options.knowledgeBaseIds,
-          options.knowledgeItemIds,
-        ),
-      ),
-    );
     // info system 静态/动态分块（composeSystemSections + buildAnthropicSystemForApi）：
     // info baseSystem 为静态段挂缓存；动态段（轮次注入的技能/规则/git 快照/记忆 + MCP 指引）不挂缓存，
     // info 防任一动态源漂移令整个 system 缓存失效
