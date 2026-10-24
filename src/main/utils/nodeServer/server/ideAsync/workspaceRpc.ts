@@ -2060,7 +2060,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         // info 写盘后经内核 LSP 直写同步（fire-and-forget；worker 不可用时静默；外部文件不参与）
         if (targetFolder) {
           void getIdeToolWorkerClient()
-            .lspSync(targetFolder.absPath, abs, content, 'workspace-fs-write')
+            .lspSync(targetFolder.absPath, abs, content, 'workspace-fs-write', 'write', true)
             .catch(() => undefined);
         }
         return { ok: true };

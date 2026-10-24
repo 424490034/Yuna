@@ -7548,6 +7548,7 @@ export async function buildIdeToolSet(
             cwd: rootAbs,
             absPath: abs,
             content: input.content,
+            threadId,
             sessionKey: resolveCapabilitySessionKey(threadId, interaction),
             kind: 'write',
             onFormatted: async (finalContent) => {
@@ -7792,6 +7793,7 @@ export async function buildIdeToolSet(
                 cwd: path.resolve(syncRoot),
                 absPath: abs,
                 content: nextContent,
+                threadId,
                 sessionKey: resolveCapabilitySessionKey(threadId, interaction),
                 kind: 'edit',
                 onFormatted: async (finalContent) => {
