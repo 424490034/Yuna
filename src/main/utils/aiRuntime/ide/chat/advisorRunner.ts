@@ -63,6 +63,14 @@ export async function runAdvisorReview(options: AdvisorReviewOptions): Promise<A
         : {}),
       maxOutputTokens: options.maxOutputTokens ?? ADVISOR_DEFAULT_MAX_OUTPUT_TOKENS,
       temperature: 0,
+      // info 多步审阅每步前同样驻留，避免暂停期间后台继续调用模型
+      prepareStep: async () => {
+        await waitBeforeModelCall({
+          ...(options.threadId ? { threadId: options.threadId } : {}),
+          ...(options.signal ? { signal: options.signal } : {}),
+        });
+        return {};
+      },
       abortSignal: options.signal
         ? AbortSignal.any([options.signal, timeoutSignal])
         : timeoutSignal,

@@ -1013,6 +1013,11 @@ async function runLeadPlanningWithClarification(
             messages,
             tools: planToolSet as ToolSet,
             // info 规划步数与专家同档（规划走完整 agent loop；大仓库探查 6 步不够拆准计划）
+            // info 每步前驻留：暂停期间不继续发起模型调用
+            prepareStep: async () => {
+              await waitBeforeModelCall({ threadId: ctx.record.threadId, signal: ctx.controller.signal });
+              return {};
+            },
             stopWhen: stepCountIs(resolveExpertMaxSteps()),
             // info 非流式请求超时兜底（600s）：规划挂起不再阻塞团队状态机
             abortSignal: AbortSignal.any([
@@ -1192,6 +1197,11 @@ async function runExpertCompletion(
           ...(tools ? { tools } : {}),
           // info 工具步数：缺省 3（peer 咨询/升级直答小步快跑）；评审/预检/简单直答/重规划等
           // info 探查型调用由调用方放宽至专家同档（resolveExpertMaxSteps），与完整 agent 循环语义一致
+          // info 每步前驻留：暂停期间不继续发起模型调用
+          prepareStep: async () => {
+            await waitBeforeModelCall({ threadId: ctx.record.threadId, signal: ctx.controller.signal });
+            return {};
+          },
           stopWhen: stepCountIs(opts?.maxSteps ?? 3),
           abortSignal: timeoutSignal,
           // info 团队模式采样温度（team=0.4；Anthropic thinking 开启时强制 1）
@@ -1613,6 +1623,11 @@ async function runExpertTask(
               `【工具步数预算】你有最多 ${maxSteps} 步工具调用；请规划好探查节奏，无论探查是否完备，最终必须输出完整结论文本。`,
             ].join('\n'),
           tools,
+          // info 每步前驻留：暂停期间不继续发起模型调用
+          prepareStep: async () => {
+            await waitBeforeModelCall({ threadId: ctx.record.threadId, signal: ctx.controller.signal });
+            return {};
+          },
           stopWhen: stepCountIs(maxSteps),
           abortSignal: ctx.controller.signal,
           // info 团队模式采样温度（team=0.4；Anthropic thinking 开启时强制 1）
