@@ -484,6 +484,15 @@ import {
 import { getWorkspaceFileIndex, invalidateWorkspaceFileIndex } from './workspaceFileIndexSingleton';
 import type { WalkRunOptions } from './workspaceWalkCore';
 import { buildReadOutline } from './tools/readIntegration';
+import {
+  checkEditNoop,
+  editStoreBucket,
+  editStoreFor,
+  registerEditSnapshot,
+  registerReadSeen,
+  resetEditNoop,
+  resolveEditAnchor,
+} from './tools/editIntegration';
 import { runRgSearchStreaming, type RgSearchMatch } from '../../../nodeServer/server/ideAsync/searchRgCore';
 import { buildGrepRgSearchParams, collectExplicitFileTargets, GREP_RG_MAX_FILE_BYTES, resolveGrepPathForRoot, splitGrepPathList } from './tools/grepRgArgsCore';
 import { defaultGrepPathProbe, defaultPathInputContext, resolveGrepPathInput } from './tools/grepPathResolve';
@@ -4983,7 +4992,14 @@ export async function buildIdeToolSet(
           // info 重读环路提示（K2）：同路径连续相同输出达阈值注入指引（防连环重读烧 token；
           // info tracker 会话级跨轮存活，内容变化即重置）；
           // info 推测读作用域内跳过（认领提交时由绑定回调补记，丢弃则不记）
-          const readOutput = `${header}${rendered.text}${footer}`;
+          // info hashline：登记全文版本与本次展示行，签发段头内容标签（read → edit 溯源链路）
+          const editStore = editStoreFor(editStoreBucket(threadId, workspaceRoot));
+          const shownLines: number[] = [];
+          for (let line = offset; line <= shownEnd; line += 1) {
+            shownLines.push(line);
+          }
+          const contentTag = registerReadSeen(editStore, normalized, meta.text, shownLines);
+          const readOutput = `${header}[${normalized}#${contentTag}]\n${rendered.text}${footer}`;
           const loopNotice = isSpeculativeReadScopeActive()
             ? null
             : getReadLoopTracker(threadId ?? '').record(
@@ -7734,8 +7750,12 @@ export async function buildIdeToolSet(
           onFileTouch?.(normalized);
           const lineCount = input.content.split('\n').length;
           const verb = previousBuffer ? 'updated' : 'created';
+          // info hashline：登记写后全文版本并签发内容标签，后续 edit 可直接复用段头
+          const editStore = editStoreFor(editStoreBucket(threadId, workspaceRoot));
+          const contentTag = registerEditSnapshot(editStore, normalized, input.content);
+          resetEditNoop(editStore, normalized);
           const writeNotices = [writeGuardNotice, writeLspNotice].filter(Boolean).join('\n');
-          return `ok: ${verb} ${normalized} (${lineCount} line${lineCount === 1 ? '' : 's'}, ${input.content.length} chars)${writeNotices ? `\n${writeNotices}` : ''}`;
+          return `ok: ${verb} ${normalized} (${lineCount} line${lineCount === 1 ? '' : 's'}, ${input.content.length} chars)\n[${normalized}#${contentTag}]${writeNotices ? `\n${writeNotices}` : ''}`;
         },
       });
       // info 精确编辑工具：字符串替换（老内容必须唯一或 replace_all；走 write_file 同款审批/快照/统计路径）
@@ -7815,23 +7835,41 @@ export async function buildIdeToolSet(
             return `error: ${msg}`;
           }
           const current = meta.text;
+          // info hashline 编辑会话存储（线程 + 工作区分桶）：read 登记的展示行与内容标签在此溯源
+          const editStore = editStoreFor(editStoreBucket(threadId, workspaceRoot));
+          // info hashline 段头/行锚校验：有段头时比对全文内容标签并做 seen-lines 溯源；
+          // info 无段头时原样透传，保留既有精确/容差匹配路径（普通 old_string 兼容）
+          const anchorResult = resolveEditAnchor({
+            oldString: input.old_string,
+            fileText: current,
+            path: normalized,
+            store: editStore,
+          });
+          if (!anchorResult.ok) {
+            return anchorResult.message;
+          }
+          const effectiveOld = anchorResult.oldString;
           // info old==new 校验（无意义编辑显式报错；replace_all 时放行——
           // 统一行尾风格等场景 old/new 相同但有替换价值）
-          if (input.old_string === input.new_string && !input.replace_all) {
+          if (effectiveOld === input.new_string && !input.replace_all) {
+            const noop = checkEditNoop(editStore, normalized, effectiveOld, input.new_string);
+            if (noop.escalate) {
+              return `error: no-op edit repeated ${noop.count} times for ${normalized}; the file content did not change. Read the file and make a different change, or stop.`;
+            }
             return 'error: old_string and new_string are identical; nothing to change';
           }
           // info 四层降级匹配（exact/crlf/lf-normalized/trailing-trimmed）
           const match = resolveEditMatch(
             current,
-            input.old_string,
+            effectiveOld,
             input.new_string,
           );
           if (!match) {
             // info 未命中错误附 old_string 200 字符预览与 CRLF 提示（错误增强）
             const preview =
-              input.old_string.length > 200
-                ? `${input.old_string.slice(0, 200)}…`
-                : input.old_string;
+              effectiveOld.length > 200
+                ? `${effectiveOld.slice(0, 200)}…`
+                : effectiveOld;
             const crlfHint = current.includes('\r\n')
               ? ' (hint: the file uses CRLF line endings)'
               : '';
@@ -7847,6 +7885,15 @@ export async function buildIdeToolSet(
           const nextContent = input.replace_all
             ? current.split(match.matchedOld).join(match.matchedNew)
             : current.replace(match.matchedOld, match.matchedNew);
+          // info 无变更 no-op 守卫：替换结果与当前全文一致时不落盘；
+          // info 同 payload 连续第 3 次升级为错误，阻断无效编辑循环
+          if (nextContent === current) {
+            const noop = checkEditNoop(editStore, normalized, effectiveOld, input.new_string);
+            if (noop.escalate) {
+              return `error: no-op edit repeated ${noop.count} times for ${normalized}; the file content did not change. Read the file and make a different change, or stop.`;
+            }
+            return `No changes in ${normalized}: the replacement produced identical content (${noop.count} consecutive no-op${noop.count === 1 ? '' : 's'}). Read the file and make a different change, or stop.`;
+          }
           if (interaction) {
             const gate = resolveToolGateDecision(interaction, 'edit_file', {
               path: normalized,
@@ -7956,10 +8003,13 @@ export async function buildIdeToolSet(
               : 0;
           // info 线程文件触碰登记（侧栏文件数徽标数据源）
           onFileTouch?.(normalized);
+          // info hashline：登记编辑后的新全文版本并签发段头标签，同时重置 no-op 计数
+          const nextTag = registerEditSnapshot(editStore, normalized, nextContent);
+          resetEditNoop(editStore, normalized);
           const editNotices = [editGuardNotice, editLspNotice].filter(Boolean).join('\n');
           // info 结果预算钳制（K8b）：notices 膨胀时截断附标注，防单条工具结果撑爆上下文
           return clampEditResultText(
-            `ok: edited ${normalized} at line ${firstLine} (${occurrences} occurrence${occurrences > 1 ? 's' : ''} replaced)${strategySuffix}${editNotices ? `\n${editNotices}` : ''}`,
+            `ok: edited ${normalized} at line ${firstLine} (${occurrences} occurrence${occurrences > 1 ? 's' : ''} replaced)${strategySuffix}\n[${normalized}#${nextTag}]${editNotices ? `\n${editNotices}` : ''}`,
           );
         },
       });

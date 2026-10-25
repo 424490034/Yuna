@@ -16,8 +16,8 @@ export const MAX_SNAPSHOT_FILE_BYTES = 4 * 1024 * 1024;
 /** 同 payload 连续 no-op 升级阈值 */
 export const NOOP_HARD_LIMIT = 3;
 
-/** seen-lines 行首前缀正则（`1:` / `*20-30:` / ` 7:` 形态） */
-const SEEN_LINE_PREFIX_RE = /^[ *]?(\d+)(?:-(\d+))?:/;
+/** seen-lines 行首前缀正则（`1:` / `*20-30:` / ` 7:` 形态；行号可带前导空格补齐） */
+const SEEN_LINE_PREFIX_RE = /^\s*[* ]?(\d+)(?:-(\d+))?:/;
 
 /** FNV-1a 32 位哈希（内容标签口径；非密码学用途） */
 export function fnv1a32(text: string): number {
