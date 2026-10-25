@@ -216,6 +216,9 @@ export const messagesEn: Record<string, string> = {
   'app.universalTerminalSftpEditLocal': 'Edit locally',
   'app.universalTerminalSftpDeleteConfirm': 'Delete {{fullPath}}?',
   'app.universalTerminalSftpWorking': 'Working',
+  'app.universalTerminalSftpReconnectWait': 'Reconnecting in {{seconds}}s',
+  'app.universalTerminalSftpRetryNow': 'Retry now',
+  'app.universalTerminalSftpDisconnected': 'Disconnected',
   'app.universalTerminalStartPageCopy':
   	'Launch a fresh shell, jump into an SSH target, or tweak your terminal setup before opening the next session.',
   'app.universalTerminalStartPageDefaultHint': 'Starts {{name}} · {{target}}',

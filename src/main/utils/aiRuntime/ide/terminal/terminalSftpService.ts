@@ -174,6 +174,12 @@ export async function openTerminalSftpConnection(
 		});
 		poolLeaseByConnectionId.set(connectionId, lease.connectionId);
 		connectionIdByPoolLease.set(lease.connectionId, connectionId);
+		// info 运行期断连：标记连接池失败并清理映射，渲染层可据此显示退避倒计时
+		const onLost = (): void => handleConnectionLost(connectionId);
+		if (typeof client.on === 'function') {
+			client.on('error', onLost);
+			client.on('close', onLost);
+		}
 		return { ok: true, connectionId, initialPath };
   } catch (error) {
 		await safeEnd(client);
@@ -202,6 +208,39 @@ export async function openTerminalSftpConnection(
 			}),
 		};
 	}
+}
+
+// 运行期连接丢失：标记池内失败并移除会话映射，保留退避计数供 UI 读取
+function handleConnectionLost(connectionId: string): void {
+	const connection = connections.get(connectionId);
+	if (!connection) {
+		return;
+	}
+	for (const editSessionId of connection.editSessionIds) {
+		closeEditSession(editSessionId);
+	}
+	connections.delete(connectionId);
+	const leaseId = poolLeaseByConnectionId.get(connectionId);
+	if (leaseId) {
+		sftpPool.markBroken(leaseId);
+		poolLeaseByConnectionId.delete(connectionId);
+		connectionIdByPoolLease.delete(leaseId);
+	}
+	void safeEnd(connection.client);
+}
+
+// 读取目标当前退避延迟（毫秒），供渲染层显示倒计时与手动重试
+export function getTerminalSftpReconnectDelay(
+	profile: TerminalSftpProfileSnapshot,
+): number {
+	if (!profile || profile.kind !== 'ssh') {
+		return 0;
+	}
+	return sftpPool.nextRetryDelayForTarget({
+		host: profile.sshHost,
+		port: profile.sshPort,
+		user: profile.sshUser,
+	});
 }
 
 // 关闭 SFTP 连接并级联关闭其编辑会话
