@@ -6,6 +6,7 @@ import { createIncrementalToolCallDecoder, parseToolCalls, safeVisibleCut } from
 import { findLeaks, hasLeak, repairLeaks } from '../dialect/leakGuard';
 import {
   accountScopedKeysOf,
+  resetAccountScopedProviderSessionRecord,
   resetAccountScopedProviderSessionState,
 } from '../providerSessionStateCore';
 import {
@@ -143,6 +144,26 @@ describe('provider 会话状态', () => {
 
   it('未知 provider 无账号级登记', () => {
     expect(accountScopedKeysOf('unknown')).toEqual([]);
+  });
+
+  it('单条记录按账号级清理并保留端点级字段', () => {
+    const record: Record<string, unknown> = {
+      previousResponseId: 'r1',
+      responseChainBaseline: 8,
+      replayWarmup: true,
+    };
+    const cleared = resetAccountScopedProviderSessionRecord(
+      'openai-responses',
+      record,
+    );
+    expect(cleared).toBe(2);
+    expect(record).toEqual({ replayWarmup: true });
+  });
+
+  it('账号级字段缺失时清理数为 0', () => {
+    const record: Record<string, unknown> = { replayWarmup: true };
+    expect(resetAccountScopedProviderSessionRecord('anthropic', record)).toBe(0);
+    expect(record).toEqual({ replayWarmup: true });
   });
 });
 

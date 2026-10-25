@@ -162,10 +162,17 @@ async function normalizeRequest(
  * @param baseFetch 基础 fetch
  * @returns 带鉴权轮转的 fetch
  */
+// info 账号切换回调选项（供调用方清理账号级会话状态）
+export interface AuthRotationOptions {
+  // info 实际切换到兄弟账号时触发（from/to 为 API Key）
+  onAccountSwitch?: (fromKey: string, toKey: string) => void;
+}
+
 export function withAuthKeyRotation(
   providerId: string,
   keys: readonly string[],
   baseFetch: typeof fetch,
+  options?: AuthRotationOptions,
 ): typeof fetch {
   const uniqueKeys = [...new Set(keys.map((key) => key.trim()).filter((key) => key.length > 0))];
   // info 单 Key 但存在 OAuth 刷新实现时仍需包装，用于 401 原地刷新后重试
@@ -186,6 +193,7 @@ export function withAuthKeyRotation(
     const affinity = lastGoodKeyByProvider.get(providerId) ?? sdkKey;
     const preferred = pool.select({ affinityAccountId: affinity }).accountId ?? sdkKey;
     if (preferred !== sdkKey) {
+      options?.onAccountSwitch?.(sdkKey, preferred);
       const rewritten = rewriteRequestKey(request.url, request.headers, sdkKey, preferred);
       request.url = rewritten.url;
       request.headers = rewritten.headers;
@@ -197,6 +205,7 @@ export function withAuthKeyRotation(
     if (response.status === 401) {
       const refreshed = await refreshAccessTokenForProvider(providerId);
       if (refreshed && refreshed !== current) {
+        options?.onAccountSwitch?.(current, refreshed);
         await response.body?.cancel().catch(() => undefined);
         aiLogger.info(`[aiRuntime] 401 原地刷新凭据后重试: provider=${providerId}`);
         const rewritten = rewriteRequestKey(request.url, request.headers, current, refreshed);
@@ -220,6 +229,7 @@ export function withAuthKeyRotation(
       aiLogger.info(
         `[aiRuntime] 凭据轮转: provider=${providerId} status=${response.status}`,
       );
+      options?.onAccountSwitch?.(current, next);
       const rewritten = rewriteRequestKey(request.url, request.headers, current, next);
       request.url = rewritten.url;
       request.headers = rewritten.headers;

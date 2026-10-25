@@ -31,7 +31,13 @@ import {
   updateChainAfterSuccess,
   isStalePreviousResponseError,
   resolveChainEnabled,
+  type ResponsesChainState,
 } from './responsesChainCore';
+// info 账号级会话状态清理（切换兄弟账号时丢弃上一账号的链基线）
+import {
+  resetAccountScopedProviderSessionRecord,
+  type ProviderSessionRecord,
+} from './providerSessionStateCore';
 import { aiLogger } from '../../logger';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { buildModelHttpError, fetchWithTransportRetry, resolveFetchFn } from './nativeLanguageModel';
@@ -302,6 +308,43 @@ export function createOpenAIResponsesLanguageModel(
 ): LanguageModelV3 {  const cleanBaseUrl = config.baseUrl.replace(/\/+$/, '');
   const responsesUrl = `${cleanBaseUrl}/responses`;
 
+  // info 各兄弟账号独立的链式会话状态（账号级隔离，避免跨账号复用 previous_response_id）
+  const chainStateByAccount = new Map<string, ResponsesChainState>();
+  // info 当前实际使用的账号 Key（authRotationFetch 轮转到兄弟账号时更新）
+  let activeAccountKey = config.apiKey;
+
+  // info 获取当前账号的链状态（不存在时创建）
+  const activeChainState = (): ResponsesChainState => {
+    const existing = chainStateByAccount.get(activeAccountKey);
+    if (existing) {
+      return existing;
+    }
+    const created = createResponsesChainState();
+    chainStateByAccount.set(activeAccountKey, created);
+    return created;
+  };
+
+  // info 账号切换时清理上一账号的账号级会话状态（端点级字段保留）
+  const handleAccountSwitch = (fromKey: string, toKey: string): void => {
+    const previous = chainStateByAccount.get(fromKey);
+    if (previous) {
+      const record: ProviderSessionRecord = {
+        previousResponseId: previous.lastResponseId,
+        responseChainBaseline: previous.lastInputCount,
+      };
+      const cleared = resetAccountScopedProviderSessionRecord(
+        config.provider,
+        record,
+      );
+      if (cleared > 0) {
+        previous.lastResponseId = undefined;
+        previous.lastInputCount = undefined;
+        previous.lastResponseItemCount = undefined;
+      }
+    }
+    activeAccountKey = toKey;
+  };
+
   // info 解析 fetch 实现 — 当 traceContext 存在时包装为 traced fetch
   // info 偏好关闭时回退到原生 fetch，避免任何 trace 开销
   // info 偏好启用且 traceContext 存在时，每个 HTTP 请求生成 http.request span
@@ -311,14 +354,13 @@ export function createOpenAIResponsesLanguageModel(
     config.proxyNoProxy,
     config.provider,
     config.apiKeys,
+    handleAccountSwitch,
   );
 
   // info 会话级推理力度降级记忆：同模型踩过一次 400 后直接用降级档，不再重复踩
   const effortFallbackState = createReasoningEffortFallbackState();
   // info 模型降级记忆键（provider/modelId 归一，跨会话条目稳定）
   const effortModelKey = `${config.provider}/${config.modelId}`;
-  // info 链式续接会话状态（previous_response_id 增量上传；stale 自愈；连续失效永久禁用）
-  const chainState = createResponsesChainState();
   // info 链式显式覆盖（providerOptions.openai.statefulResponses；缺省按端点基准判定）
   const chainExplicitOverrideRef = { current: undefined as boolean | undefined };
   // info 链式门控：官方端点默认开；第三方代理可能静默忽略该参数（丢上下文），默认关，显式覆盖可开
@@ -359,7 +401,7 @@ export function createOpenAIResponsesLanguageModel(
     const rawInput = payload.input;
     if (chainEnabled && Array.isArray(rawInput)) {
       chainInputCountRef.current = rawInput.length;
-      const chained = buildChainedResponsesInput(rawInput, chainState);
+      const chained = buildChainedResponsesInput(rawInput, activeChainState());
       if (chained.previousResponseId) {
         payload = { ...payload, input: chained.input, previous_response_id: chained.previousResponseId };
         aiLogger.info(
@@ -379,9 +421,11 @@ export function createOpenAIResponsesLanguageModel(
     if (response.status === 400) {
       const staleBody = await response.text().catch(() => '');
       if (isStalePreviousResponseError(new Error(staleBody)) && payload.previous_response_id) {
-        registerChainStaleFailure(chainState);
+        // info 账号可能已在请求期间切换，按当前账号记录失效（避免污染上一账号）
+        const staleChainState = activeChainState();
+        registerChainStaleFailure(staleChainState);
         aiLogger.warn(
-          `[ResponsesModel/${config.provider}] 链式续接失效，断链全量重放: staleFailures=${chainState.staleFailures}, disabled=${chainState.disabled}`,
+          `[ResponsesModel/${config.provider}] 链式续接失效，断链全量重放: staleFailures=${staleChainState.staleFailures}, disabled=${staleChainState.disabled}`,
         );
         const replay = { ...payload };
         delete replay.previous_response_id;
@@ -428,8 +472,15 @@ export function createOpenAIResponsesLanguageModel(
 
   // info 链头更新（响应成功后调用）：记录响应 id 与 input 计数供下轮增量判定
   const recordChainSuccess = (responseId: string | undefined): void => {
-    if (responseId && !chainState.disabled) {
-      updateChainAfterSuccess(chainState, responseId, chainInputCountRef.current, 0);
+    // info 响应归属当前实际账号，成功后写入该账号的独立链状态
+    const currentChainState = activeChainState();
+    if (responseId && !currentChainState.disabled) {
+      updateChainAfterSuccess(
+        currentChainState,
+        responseId,
+        chainInputCountRef.current,
+        0,
+      );
     }
   };
 
