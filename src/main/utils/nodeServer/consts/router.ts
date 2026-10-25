@@ -13,6 +13,8 @@ export enum NodeIPCServerUrl {
   SystemGlobalGetTraceData = '/system/global/get/trace/data',
   // info 清空本地 trace 数据（内存 + 磁盘文件）
   SystemGlobalCleanTraceData = '/system/global/clean/trace/data',
+  // info 查询子 agent 活动尾流（transcript 增量行窗口）
+  SystemGlobalGetActivityTail = '/system/global/get/activity/tail',
 
   // info AI配置相关接口
   AIControlQuery = '/ai/control/query',

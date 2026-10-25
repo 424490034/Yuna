@@ -171,8 +171,10 @@ export class IncrementalJsonlTail {
 
 /** 按 \n 拆行并去掉行尾 \r */
 function splitLines(buffer: Buffer): string[] {
-  return buffer
-    .toString('utf8')
-    .split('\n')
-    .map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
+  const lines = buffer.toString('utf8').split('\n');
+  // info 完整块以换行结尾时会多出末尾空串，不属于一行，移除后偏移计算才准确
+  if (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  return lines.map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
 }

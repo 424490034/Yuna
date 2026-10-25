@@ -50,6 +50,14 @@ jest.mock('../../traceNode/nodeTracer', () => ({
   },
 }));
 
+// info mock OTLP 摄取（避免测试启动真实 HTTP 桥）
+const mockStartOtlpIngest = jest.fn(async () => true);
+const mockStopOtlpIngest = jest.fn(async () => {});
+jest.mock('../../../runtime/observability/ClaudeCodeOtlpIngestService', () => ({
+  startClaudeCodeOtlpIngest: mockStartOtlpIngest,
+  stopClaudeCodeOtlpIngest: mockStopOtlpIngest,
+}));
+
 import type { TraceStorageService } from '../../storage/TraceStorageService';
 import { getNodeTraceService, resetNodeTraceService } from '../NodeTraceService';
 
@@ -90,6 +98,7 @@ describe('NodeTraceService', () => {
     expect(mockNodeTracerInit).toHaveBeenCalledTimes(1);
     expect(mockStorage.setActivated).toHaveBeenCalledWith(true);
     expect(mockStorage.setActivated).toHaveBeenCalledTimes(1);
+    expect(mockStartOtlpIngest).toHaveBeenCalledWith(mockStorage);
     expect(service.isInitialized()).toBe(true);
   });
 
@@ -105,10 +114,12 @@ describe('NodeTraceService', () => {
     expect(service.isInitialized()).toBe(false);
     expect(mockStorage.setActivated).toHaveBeenCalledWith(false);
     expect(mockNodeTracerShutdown).toHaveBeenCalled();
+    expect(mockStopOtlpIngest).toHaveBeenCalled();
 
     await service.init();
     expect(service.isInitialized()).toBe(true);
     expect(mockNodeTracerInit).toHaveBeenCalledTimes(2);
+    expect(mockStartOtlpIngest).toHaveBeenCalledTimes(2);
   });
 
   // info AC-03: activated 状态管理 — init 激活、shutdown 停用 traceStorage
@@ -133,6 +144,7 @@ describe('NodeTraceService', () => {
 
     expect(mockNodeTracerInit).not.toHaveBeenCalled();
     expect(mockStorage.setActivated).not.toHaveBeenCalled();
+    expect(mockStartOtlpIngest).not.toHaveBeenCalled();
     expect(service.isInitialized()).toBe(false);
   });
 
