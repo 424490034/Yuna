@@ -77,3 +77,21 @@ export function configureInferenceWorkerProxy(
     };
   }
 }
+
+// info Worker eval 源码片段：在 Worker 内配置 undici 代理（Worker 不继承主进程 dispatcher）
+export const inferenceWorkerProxySource = `
+function configureInferenceWorkerProxy() {
+  const httpProxy = process.env.http_proxy ?? process.env.HTTP_PROXY
+  const httpsProxy = process.env.https_proxy ?? process.env.HTTPS_PROXY
+  if (!httpProxy && !httpsProxy) return
+  try {
+    const { createRequire } = require('node:module')
+    const projectRequire = createRequire((appPath || process.cwd()) + '/')
+    const { EnvHttpProxyAgent, setGlobalDispatcher } = projectRequire('undici')
+    setGlobalDispatcher(new EnvHttpProxyAgent())
+  } catch (error) {
+    console.warn('[inference-worker] 代理配置失败，回退直连', error)
+  }
+}
+configureInferenceWorkerProxy()
+`;

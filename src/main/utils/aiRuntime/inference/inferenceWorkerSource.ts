@@ -1,4 +1,5 @@
 import { l2normalize } from './pooling'
+import { inferenceWorkerProxySource } from './inferenceWorkerProxy'
 
 // 推理 Worker 源码
 // 以 eval'd worker_threads 源码字符串形式运行
@@ -12,6 +13,8 @@ let transformers = null
 let ppu = null
 const pipelines = new Map()
 const paddleServices = new Map()
+
+${inferenceWorkerProxySource}
 
 const l2normalize = ${l2normalize.toString()}
 
@@ -135,6 +138,7 @@ parentPort.on('message', (msg) => {
   if (msg.type === 'init') {
     cacheDir = msg.cacheDir
     appPath = msg.appPath
+    configureInferenceWorkerProxy()
     if (msg.onnxRuntimeBindingPath) process.env.YUAN_ONNXRUNTIME_BINDING_PATH = msg.onnxRuntimeBindingPath
     return
   }
