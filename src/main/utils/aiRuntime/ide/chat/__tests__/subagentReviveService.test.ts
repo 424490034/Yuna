@@ -72,6 +72,69 @@ describe('reviveSubagentWithDeps', () => {
     expect(receivedPrompt).toContain('已完成步骤 A');
   });
 
+  it('恢复父任务关联：沿用原 TaskCreate 调用 id', async () => {
+    let receivedToolCallId = '';
+    const result = await reviveSubagentWithDeps({
+      record: makeRecord({ parentToolCallId: 'call-parent-1' }),
+      deps: {
+        tools: {
+          TaskCreate: {
+            execute: async (_input: Record<string, unknown>, options: { toolCallId: string }) => {
+              receivedToolCallId = options.toolCallId;
+              return 'task created: ta-2';
+            },
+          },
+        },
+        listTaskIds: () => ['ta-1'],
+        markResumed: async () => undefined,
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(receivedToolCallId).toBe('call-parent-1');
+  });
+
+  it('旧记录缺少父调用 id 时降级为恢复专用 id', async () => {
+    let receivedToolCallId = '';
+    await reviveSubagentWithDeps({
+      record: makeRecord(),
+      deps: {
+        tools: {
+          TaskCreate: {
+            execute: async (_input: Record<string, unknown>, options: { toolCallId: string }) => {
+              receivedToolCallId = options.toolCallId;
+              return 'task created: ta-2';
+            },
+          },
+        },
+        listTaskIds: () => ['ta-1'],
+        markResumed: async () => undefined,
+      },
+    });
+    expect(receivedToolCallId).toBe('restore-ta-1');
+  });
+
+  it('转录只剩孤立结果时不重派（防重复执行）', async () => {
+    let executed = false;
+    const result = await reviveSubagentWithDeps({
+      record: makeRecord(),
+      deps: {
+        tools: {
+          TaskCreate: {
+            execute: async () => {
+              executed = true;
+              return 'task created: ta-2';
+            },
+          },
+        },
+        listTaskIds: () => ['ta-1'],
+        readTranscript: async () => '[result] run_command success=true',
+        markResumed: async () => undefined,
+      },
+    });
+    expect(result).toEqual({ ok: false, error: '转录无可续跑内容' });
+    expect(executed).toBe(false);
+  });
+
   it('TaskCreate 缺失或返回 error 时不回写', async () => {    const missing = await reviveSubagentWithDeps({
       record: makeRecord(),
       deps: { tools: {}, listTaskIds: () => [], markResumed: async () => undefined },
