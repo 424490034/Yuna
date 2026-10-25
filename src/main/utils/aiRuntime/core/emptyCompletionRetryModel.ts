@@ -221,10 +221,19 @@ export function withEmptyCompletionRetryModel(
   model: LanguageModelV3,
   options: EmptyCompletionRetryModelOptions = {},
 ): LanguageModelV3 {
-  const wrapped = Object.create(model) as LanguageModelV3;
-  // info readonly 字段用 defineProperty 覆盖，其余字段经原型委托
-  Object.defineProperty(wrapped, 'doStream', {
-    value: async (callOptions: LanguageModelV3CallOptions) => {
+  // info 显式委托字段并绑定 this，避免类实例私有字段在包装对象上失效
+  type SupportedUrls = LanguageModelV3['supportedUrls'];
+  const supportedUrls: SupportedUrls =
+    typeof model.supportedUrls === 'function'
+      ? (((model.supportedUrls as unknown as () => SupportedUrls).bind(model)) as unknown as SupportedUrls)
+      : model.supportedUrls;
+  return {
+    specificationVersion: model.specificationVersion,
+    provider: model.provider,
+    modelId: model.modelId,
+    supportedUrls,
+    doGenerate: model.doGenerate.bind(model),
+    doStream: async (callOptions: LanguageModelV3CallOptions) => {
       // info 已中止：不包装重试，保持既有中止语义
       if (options.signal?.aborted) {
         return model.doStream(callOptions);
@@ -238,7 +247,5 @@ export function withEmptyCompletionRetryModel(
       );
       return { ...firstResult, stream };
     },
-    enumerable: true,
-  });
-  return wrapped;
+  };
 }
