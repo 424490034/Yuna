@@ -20,6 +20,16 @@ import {
 import { PersistCadence } from './persistCadenceCore';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import { notifyUsageStatsChanged } from '../stats/usageStatsPush';
+import type { UsageEventFacts } from '../stats/usageRollupCore';
+import {
+  EMPTY_ROLLUP_STATE,
+  markRollupHourDirty,
+  normalizeRollupState,
+  readUsageRange,
+  rebuildDirtyRollups,
+  type UsageRollupState,
+  type UsageRangeRead,
+} from '../stats/usageRollupStore';
 
 /** Token 用量事件（形状与渲染端 UsageStatsTokenEvent 一致） */
 export interface IdeUsageEvent {
@@ -52,10 +62,28 @@ const usageStore = new Store<Record<string, unknown>>({
 /** IDE 设置存储实例（与 settingsRpc/ideChatService 共享进程级单例，读取 usageStats 域） */
 const ideSettingsReader = getIdeYunaSettingsStore();
 
-/** 用量快照形状（tokenEvents + agentLineByDay） */
+/** 用量快照形状（tokenEvents + agentLineByDay + 小时 rollup 状态） */
 interface UsageStoreShape {
   tokenEvents: IdeUsageEvent[];
   agentLineByDay: AgentLineByDay;
+  /** 小时 rollup 持久化状态 */
+  rollupState?: UsageRollupState;
+}
+
+/** 快照中读取/初始化 rollup 状态 */
+function rollupStateOf(shape: UsageStoreShape): UsageRollupState {
+  return normalizeRollupState(shape.rollupState ?? EMPTY_ROLLUP_STATE);
+}
+
+/** 用量事件 → rollup 事件事实 */
+function toRollupEvent(event: IdeUsageEvent): UsageEventFacts {
+  return {
+    at: event.at,
+    input: event.input,
+    output: event.output,
+    cacheRead: event.cacheRead,
+    cacheWrite: event.cacheWrite,
+  };
 }
 
 /** 读取用量统计设置（settings.usageStats；与 ideChatService readIdeUsageStatsSetting 同语义，避免反向依赖） */
@@ -111,9 +139,10 @@ function readShapeFromFile(file: string): UsageStoreShape {
       agentLineByDay: raw?.agentLineByDay && typeof raw.agentLineByDay === 'object'
         ? (raw.agentLineByDay as AgentLineByDay)
         : {},
+      rollupState: normalizeRollupState(raw?.rollupState as Partial<UsageRollupState> | undefined),
     };
   } catch {
-    return { tokenEvents: [], agentLineByDay: {} };
+    return { tokenEvents: [], agentLineByDay: {}, rollupState: EMPTY_ROLLUP_STATE };
   }
 }
 
@@ -133,7 +162,7 @@ function writeShapeToFile(file: string, shape: UsageStoreShape): void {
 function readUsageSnapshot(): UsageStoreShape {
   const target = resolveStorageTarget();
   if (target.mode === 'disabled') {
-    return { tokenEvents: [], agentLineByDay: {} };
+    return { tokenEvents: [], agentLineByDay: {}, rollupState: EMPTY_ROLLUP_STATE };
   }
   if (pendingShape) {
     return pendingShape;
@@ -149,6 +178,7 @@ function readUsageSnapshot(): UsageStoreShape {
     agentLineByDay: raw?.agentLineByDay && typeof raw.agentLineByDay === 'object'
       ? (raw.agentLineByDay as AgentLineByDay)
       : {},
+    rollupState: normalizeRollupState(raw?.rollupState),
   };
 }
 
@@ -179,6 +209,11 @@ const usagePersistCadence = new PersistCadence({
     const shape = pendingShape;
     pendingShape = null;
     if (shape) {
+      // info 落盘前按原始事件重建脏小时 rollup（查询侧脏小时回扫与持久 rollup 同源）
+      shape.rollupState = rebuildDirtyRollups(
+        rollupStateOf(shape),
+        shape.tokenEvents.map(toRollupEvent),
+      );
       writeUsageSnapshot(shape);
     }
   },
@@ -267,7 +302,8 @@ export function computeThreadCacheMetrics(threadId: string): ThreadCacheMetrics 
 }
 
 /** 追加一条 Token 用量事件（超额淘汰最旧 + 30 天保留窗口；节奏控制延迟落盘） */
-export function recordUsageEvent(event: IdeUsageEvent): void {  if (resolveStorageTarget().mode === 'disabled') {
+export function recordUsageEvent(event: IdeUsageEvent): void {
+  if (resolveStorageTarget().mode === 'disabled') {
     return;
   }
   const cutoff = retentionCutoffMs();
@@ -275,10 +311,28 @@ export function recordUsageEvent(event: IdeUsageEvent): void {  if (resolveStora
   shape.tokenEvents = [...shape.tokenEvents, event]
     .filter((e) => typeof e.at !== 'number' || e.at >= cutoff)
     .slice(-MAX_USAGE_EVENTS);
+  // info 当前小时标脏：查询侧即使在落盘前也能回扫原始行拿到精确值
+  shape.rollupState = markRollupHourDirty(rollupStateOf(shape), event.at);
   pendingShape = shape;
   usagePersistCadence.schedule();
   // info 用量数据变更：请求版本递增（节流合并后广播给渲染层）
   notifyUsageStatsChanged();
+}
+
+/**
+ * 范围用量读取（小时 rollup + 脏小时回扫）。
+ * @param fromMs 范围起点（含）
+ * @param toMs 范围终点（含）
+ * @returns 范围事实、派生指标与精确性
+ */
+export function readUsageStatsRange(fromMs: number, toMs: number): UsageRangeRead {
+  const shape = readUsageSnapshot();
+  return readUsageRange(
+    rollupStateOf(shape),
+    shape.tokenEvents.map(toRollupEvent),
+    fromMs,
+    toMs,
+  );
 }
 
 /** 读取 agent 行变更按日统计（热力图数据源；30 天外旧日期淘汰） */

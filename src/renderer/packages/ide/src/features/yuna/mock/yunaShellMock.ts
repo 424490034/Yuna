@@ -118,6 +118,7 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   // info 首包预警决策响应通道：与 mistakeLimitRespond 同走 IdeChatRpc，未注册会落到 default 分支返回 null
   'agent:firstChunkGateRespond',
   'usageStats:get',
+  'usageStats:range',
 ]);
 
 /** 平台 Electron preload 最小接口（clipboard/openExternal/store） */
@@ -2523,6 +2524,7 @@ const invokeHandler = async (
     case channel === 'plugins:refreshMarketplace':
       return { ok: false, error: 'mock 环境不支持刷新市场' };
     case channel === 'usageStats:get':
+    case channel === 'usageStats:range':
       return { ok: false, reason: 'no-directory' };
     case channel === 'team:getBuiltinCatalog':
       return { ok: false, error: 'mock 环境无内置团队目录' };

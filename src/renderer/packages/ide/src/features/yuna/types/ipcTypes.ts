@@ -546,6 +546,51 @@ export type UsageStatsGetResponse =
 	| { ok: false; reason: 'disabled' }
 	| { ok: false; reason: 'no-directory' };
 
+/** `usageStats:range` 范围事实（与主进程 UsageFacts 契约一致） */
+export type UsageStatsRangeFacts = {
+	requests: number;
+	failed: number;
+	inputTokens: number;
+	outputTokens: number;
+	cacheReadTokens: number;
+	cacheWriteTokens: number;
+	totalTokens: number;
+	costTotal: number;
+	noCacheInputCost: number;
+	cachedPromptCost: number;
+	ttftSum: number;
+	ttftN: number;
+	durationSum: number;
+	durationN: number;
+	tpsSum: number;
+	tpsN: number;
+};
+
+/** `usageStats:range` 派生指标 */
+export type UsageStatsRangeMetrics = {
+	tokensPerSecond: number | null;
+	cacheRate: number | null;
+	cacheSavings: number | null;
+	errorRate: number | null;
+	avgLatencyMs: number | null;
+	avgTtftMs: number | null;
+};
+
+/** `usageStats:range` 主进程返回 */
+export type UsageStatsRangeResponse =
+	| {
+			ok: true;
+			fromMs: number;
+			toMs: number;
+			facts: UsageStatsRangeFacts;
+			metrics: UsageStatsRangeMetrics;
+			exact: boolean;
+			dirtyHours: number[];
+	  }
+	| { ok: false; reason: 'disabled' }
+	| { ok: false; reason: 'no-directory' }
+	| { ok: false; error: string };
+
 /** 自动更新状态（与 main-src/autoUpdate.ts 保持一致） */
 export type AutoUpdateStatus =
 	| { state: 'idle' }

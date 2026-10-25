@@ -10,7 +10,12 @@ import {
 	YAxis,
 } from 'recharts';
 import { useI18n } from '../../i18n';
-import type { UsageStatsAgentDay, UsageStatsGetResponse, UsageStatsTokenEvent } from '../../types/ipcTypes';
+import type {
+	UsageStatsAgentDay,
+	UsageStatsGetResponse,
+	UsageStatsRangeResponse,
+	UsageStatsTokenEvent,
+} from '../../types/ipcTypes';
 import type { UserLlmProvider, UserModelEntry } from '../../utils/modelCatalog';
 import { providerDisplayLabel } from '../../utils/modelCatalog';
 
@@ -210,6 +215,8 @@ export function SettingsUsageStatsPanel({ shell, modelEntries, modelProviders }:
 		dataDir: '',
 	});
 	const [data, setData] = useState<UsageStatsGetResponse | null>(null);
+	// info 区间指标（小时 rollup + 脏小时回扫的真实查询结果）
+	const [rangeData, setRangeData] = useState<UsageStatsRangeResponse | null>(null);
 	const [loading, setLoading] = useState(false);
 	const [periodDays, setPeriodDays] = useState<1 | 7 | 30>(30);
 	const [selectDirBeforeEnableHint, setSelectDirBeforeEnableHint] = useState(false);
@@ -259,6 +266,32 @@ export function SettingsUsageStatsPanel({ shell, modelEntries, modelProviders }:
 	useEffect(() => {
 		void refresh();
 	}, [refresh]);
+
+	/** 拉取选中区间的小时 rollup 指标（主进程脏小时回扫保证精确） */
+	const refreshRange = useCallback(async () => {
+		if (!shell) {
+			setRangeData(null);
+			return;
+		}
+		const end = startOfLocalDay(new Date());
+		end.setHours(23, 59, 59, 999);
+		const start = new Date(end);
+		start.setDate(start.getDate() - (periodDays - 1));
+		start.setHours(0, 0, 0, 0);
+		try {
+			const r = (await shell.invoke('usageStats:range', {
+				fromMs: start.getTime(),
+				toMs: end.getTime(),
+			})) as UsageStatsRangeResponse;
+			setRangeData(r);
+		} catch {
+			setRangeData(null);
+		}
+	}, [shell, periodDays]);
+
+	useEffect(() => {
+		void refreshRange();
+	}, [refreshRange, data]);
 
 	// info 订阅用量版本变更：主进程写入后版本递增，本面板据此重取（节流合并高频写入）
 	useEffect(() => {
@@ -480,6 +513,12 @@ export function SettingsUsageStatsPanel({ shell, modelEntries, modelProviders }:
 		return { rows, modelCols };
 	}, [filteredEvents, rangeStart, rangeEnd, chartModels]);
 
+	// info 区间指标仅在查询成功时展示（失败/无目录保持面板原样）
+	const rangeMetrics = useMemo(
+		() => (rangeData?.ok ? rangeData.metrics : null),
+		[rangeData]
+	);
+
 	const chartColors = useMemo(
 		() => [
 			'var(--ref-usage-chart-0)',
@@ -693,6 +732,34 @@ export function SettingsUsageStatsPanel({ shell, modelEntries, modelProviders }:
 						{t('settings.usage.chartByModel')} · {t('settings.usage.metricTokens')} · {t('settings.usage.cumulative')}
 					</span>
 				</div>
+				{rangeMetrics ? (
+					<div className="ref-settings-usage-kpis" aria-label={t('settings.usage.rangeMetricsTitle')}>
+						<div>
+							<div className="ref-settings-usage-kpi-label">{t('settings.usage.metricTokensPerSecond')}</div>
+							<div className="ref-settings-usage-kpi-val">
+								{rangeMetrics.tokensPerSecond === null ? '—' : `${rangeMetrics.tokensPerSecond.toFixed(1)}/s`}
+							</div>
+						</div>
+						<div>
+							<div className="ref-settings-usage-kpi-label">{t('settings.usage.metricCacheRate')}</div>
+							<div className="ref-settings-usage-kpi-val">
+								{rangeMetrics.cacheRate === null ? '—' : `${rangeMetrics.cacheRate.toFixed(1)}%`}
+							</div>
+						</div>
+						<div>
+							<div className="ref-settings-usage-kpi-label">{t('settings.usage.metricErrorRate')}</div>
+							<div className="ref-settings-usage-kpi-val">
+								{rangeMetrics.errorRate === null ? '—' : `${rangeMetrics.errorRate.toFixed(1)}%`}
+							</div>
+						</div>
+						<div>
+							<div className="ref-settings-usage-kpi-label">{t('settings.usage.metricAvgLatency')}</div>
+							<div className="ref-settings-usage-kpi-val">
+								{rangeMetrics.avgLatencyMs === null ? '—' : `${Math.round(rangeMetrics.avgLatencyMs)} ms`}
+							</div>
+						</div>
+					</div>
+				) : null}
 				<div className="ref-settings-usage-chart-wrap">
 					{chartRows.rows.length > 0 && chartRows.modelCols.length > 0 ? (
 						<ResponsiveContainer width="100%" height={280}>

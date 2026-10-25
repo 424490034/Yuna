@@ -344,7 +344,7 @@ import {
   searchSessionHistory,
   type SessionSearchMessage,
 } from '../../../aiRuntime/ide/chat/sessionSearchCore';
-import { computeThreadCacheMetrics, readAgentLineByDay, recordAgentLineDelta } from '../../../aiRuntime/ide/chat/usageStatsService';
+import { computeThreadCacheMetrics, readAgentLineByDay, readUsageStatsRange, recordAgentLineDelta } from '../../../aiRuntime/ide/chat/usageStatsService';
 // info cache_control 拒绝学习（端点拒绝 prompt cache 时闩锁，后续该模型退化为无断点请求）
 import {
   isCacheControlRejectionError,
@@ -7005,6 +7005,32 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         dataDir,
         agentLineByDay: readAgentLineByDay(),
         tokenEvents: readIdeUsageEvents(),
+      };
+    }
+    // info 范围用量（小时 rollup + 脏小时回扫；面板区间指标数据源）
+    case 'usageStats:range': {
+      const setting = readIdeUsageStatsSetting();
+      if (!setting.enabled) {
+        return { ok: false, reason: 'disabled' };
+      }
+      if (!setting.dataDir.trim()) {
+        return { ok: false, reason: 'no-directory' };
+      }
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const fromMs = typeof payload.fromMs === 'number' ? payload.fromMs : Number.NaN;
+      const toMs = typeof payload.toMs === 'number' ? payload.toMs : Number.NaN;
+      if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs > toMs) {
+        return { ok: false, error: 'invalid-range' };
+      }
+      const range = readUsageStatsRange(fromMs, toMs);
+      return {
+        ok: true,
+        fromMs,
+        toMs,
+        facts: range.facts,
+        metrics: range.metrics,
+        exact: range.exact,
+        dirtyHours: range.dirtyHoursInRange,
       };
     }
     // info 逐会话缓存效果指标（核对 90-95% 命中率：hitRate=cacheRead/input）

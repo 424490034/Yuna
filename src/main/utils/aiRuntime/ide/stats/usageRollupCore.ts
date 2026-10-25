@@ -220,12 +220,14 @@ export function readUsageFactsRange(input: RollupRangeInput): UsageFacts {
   const toBucket = hourBucketOf(input.toMs);
   const dirty = new Set(input.dirtyHours.filter((hour) => hour >= fromBucket && hour <= toBucket));
   const exact = dirty.size <= EXACT_DIRTY_LIMIT;
+  const partialStart = input.fromMs > fromBucket;
   let facts = EMPTY_USAGE_FACTS;
   for (const [bucket, value] of input.rollup) {
     if (bucket < fromBucket || bucket > toBucket) {
       continue;
     }
-    if (exact && dirty.has(bucket)) {
+    // info 脏小时与起点残小时统一用原始行替换，避免 rollup 与原始行重复累加
+    if (exact && (dirty.has(bucket) || (partialStart && bucket === fromBucket))) {
       continue;
     }
     facts = addUsageFacts(facts, value);
@@ -234,7 +236,6 @@ export function readUsageFactsRange(input: RollupRangeInput): UsageFacts {
     return facts;
   }
   // info 起点残小时：该小时可能已有部分数据被 rollup 记录，脏标记未必覆盖，统一用原始行替换
-  const partialStart = input.fromMs > fromBucket;
   for (const bucket of new Set([...dirty, ...(partialStart ? [fromBucket] : [])])) {
     const raw = input.raw.get(bucket);
     if (raw) {
