@@ -89,7 +89,7 @@ describe('sessionJsonlCore', () => {
     });
     expect(conflicted.ok).toBe(false);
     expect(conflicted.conflict).toBe(true);
-    expect(conflicted.check?.reason).toBe('version-mismatch');
+    expect(conflicted.check?.reason).toBe('size-mismatch');
     const read = await readEntries(file);
     expect(read.entries.map((entry) => entry.id)).toEqual(['e1']);
   });

@@ -145,7 +145,9 @@ export async function appendEntriesGuarded(input: {
   const sessionId = input.sessionId ?? input.file;
   let current: SessionFileSnapshot;
   try {
-    current = await readSessionSnapshot(input.file);
+    // info 并发校验只需 stat（体积+mtime），避免每次追加重读全文；version=-1 表示未校验条数
+    const stat = await fs.stat(input.file);
+    current = { version: -1, sizeBytes: stat.size, updatedAt: stat.mtimeMs };
   } catch {
     // info 快照读取失败：按冲突处理，交由调用方重读重试
     return { ok: false, length: 0, conflict: true };

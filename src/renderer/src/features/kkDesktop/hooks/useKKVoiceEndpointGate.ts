@@ -9,6 +9,7 @@ const ENDPOINT_OPTIONS = {
   minSpeechMs: 400,
   speechThreshold: 0.03,
   silenceThreshold: 0.015,
+  adaptiveThreshold: true,
 } as const;
 
 /** 结束判定 */
@@ -20,9 +21,9 @@ interface UseKKVoiceEndpointGateParams {
   onSpeechEnd: () => void;
 }
 
-/** 端点门控返回�?*/
+/** 端点门控返回�?*/
 export interface KKVoiceEndpointGate {
-  /** 开始逐帧检测（传入麦克风流�?*/
+  /** 开始逐帧检测（传入麦克风流�?*/
   start: (stream: MediaStream) => Promise<boolean>;
   /** 结束检测并返回是否包含有效语音 */
   finish: () => Promise<KKVoiceEndpointVerdict>;
@@ -30,7 +31,7 @@ export interface KKVoiceEndpointGate {
   dispose: () => void;
 }
 
-/** 取浏览器 AudioContext 构造器（兼容旧 webkit 前缀�?*/
+/** 取浏览器 AudioContext 构造器（兼容旧 webkit 前缀�?*/
 function getAudioContextCtor(): typeof AudioContext | null {
   if (typeof window === 'undefined') {
     return null;
@@ -42,7 +43,7 @@ function getAudioContextCtor(): typeof AudioContext | null {
   return candidate.AudioContext ?? candidate.webkitAudioContext ?? null;
 }
 
-/** 计算时域帧能量（RMS�?~1�?*/
+/** 计算时域帧能量（RMS�?~1�?*/
 function frameEnergy(samples: Float32Array): number {
   let sum = 0;
   for (const sample of samples) {
@@ -53,19 +54,19 @@ function frameEnergy(samples: Float32Array): number {
 
 /**
  * STT 端点门控：录音期间按帧能量调用主进程端点检测，
- * 静音切句自动停录，过短语音判为噪声丢弃�? */
+ * 静音切句自动停录，过短语音判为噪声丢弃�? */
 export function useKKVoiceEndpointGate({
   onSpeechEnd,
 }: UseKKVoiceEndpointGateParams): KKVoiceEndpointGate {
-  /** 端点检�?RPC */
+  /** 端点检�?RPC */
   const [, pushEndpoint] = useAIAudioSTTEndpoint();
-  /** 音频上下�?*/
+  /** 音频上下�?*/
   const contextRef = useRef<AudioContext | null>(null);
   /** 分析节点 */
   const analyserRef = useRef<AnalyserNode | null>(null);
-  /** 帧采样缓�?*/
+  /** 帧采样缓�?*/
   const samplesRef = useRef<Float32Array<ArrayBuffer> | null>(null);
-  /** 采样定时�?*/
+  /** 采样定时�?*/
   const timerRef = useRef<number | null>(null);
   /** 会话 id */
   const sessionRef = useRef('');
@@ -75,13 +76,13 @@ export function useKKVoiceEndpointGate({
   const speechDetectedRef = useRef(false);
   /** 是否收到有效结束边界 */
   const validEndRef = useRef(false);
-  /** 自动停录是否已触�?*/
+  /** 自动停录是否已触�?*/
   const autoStopFiredRef = useRef(false);
-  /** 结束回调引用（避免重建采样器�?*/
+  /** 结束回调引用（避免重建采样器�?*/
   const onSpeechEndRef = useRef(onSpeechEnd);
   onSpeechEndRef.current = onSpeechEnd;
 
-  /** 停止采样并释放音频节�?*/
+  /** 停止采样并释放音频节�?*/
   const teardownAudio = useCallback(() => {
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
@@ -132,7 +133,7 @@ export function useKKVoiceEndpointGate({
     [handleEvents, pushEndpoint],
   );
 
-  /** 开始端点检�?*/
+  /** 开始端点检�?*/
   const start = useCallback(
     async (stream: MediaStream): Promise<boolean> => {
       teardownAudio();
@@ -185,7 +186,7 @@ export function useKKVoiceEndpointGate({
     [pushEndpoint, pushFrames, teardownAudio],
   );
 
-  /** 结束端点检�?*/
+  /** 结束端点检�?*/
   const finish = useCallback(async (): Promise<KKVoiceEndpointVerdict> => {
     const sessionId = sessionRef.current;
     teardownAudio();

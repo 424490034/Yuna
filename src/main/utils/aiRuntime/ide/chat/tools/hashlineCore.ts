@@ -10,10 +10,10 @@
 export const HL_FILE_HASH_EXAMPLES = ['A1B2', '0F3C'] as const;
 
 /** 段头正则：`[path#TAG]`（path 不含 `]` `[` 换行 `#`） */
-const HASHLINE_HEADER_RE = /^\s*\[([^\][\n#]+)#([^\][\n]+)\]/;
+const HASHLINE_HEADER_RE = /^\s*\[([^\][\n#]+)#([0-9A-Fa-f]{4})\]/;
 
 /** 裸行号引用正则（可带 `>`/`+`/`-`/`*` 装饰前缀） */
-const LINE_REF_RE = /^\s*[>+\-*]*\s*(\d+)(?::.*)?\s*$/;
+const LINE_REF_RE = /^\s*[>+*]*\s*(\d+)(?::.*)?\s*$/;
 
 /** 编辑协议错误（解析/校验失败） */
 export class EditProtocolError extends Error {

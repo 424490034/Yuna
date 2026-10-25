@@ -43,7 +43,7 @@ export function checkSessionWrite(
   if (!current) {
     return { allowed: true };
   }
-  if (current.version !== expected.version) {
+  if (expected.version >= 0 && current.version >= 0 && current.version !== expected.version) {
     return {
       allowed: false,
       reason: 'version-mismatch',

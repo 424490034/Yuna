@@ -20,6 +20,8 @@ export interface SttEndpointOptions {
   silenceMs?: number;
   /** 最短语音时长（缺省 300ms） */
   minSpeechMs?: number;
+  /** 是否启用自适应阈值（按环境噪声浮动，缺省 false） */
+  adaptiveThreshold?: boolean;
 }
 
 /** 端点事件 */
@@ -49,19 +51,42 @@ export function createSttEndpointDetector(options: SttEndpointOptions = {}): Stt
   const silenceThreshold = options.silenceThreshold ?? 0.08;
   const silenceFrames = Math.max(1, Math.ceil((options.silenceMs ?? 600) / frameMs));
   const minSpeechFrames = Math.max(1, Math.ceil((options.minSpeechMs ?? 300) / frameMs));
+  const adaptive = options.adaptiveThreshold === true;
 
   let frameIndex = 0;
   let speaking = false;
-  let speechFrames = 0;
   let silenceRun = 0;
   let speechStartMs = 0;
+  // info 自适应噪声底：仅用低于静音阈值的环境帧更新，避免把轻声说话计入噪声
+  let noiseFloor = 0;
+
+  /** 解析当前帧语音阈值（自适应时随噪声底浮动，下限防止漏检低声） */
+  const resolveSpeechThreshold = (): number => {
+    if (!adaptive) {
+      return speechThreshold;
+    }
+    // info 噪声底 1.5 倍加偏置，并夹在 [0.006, 配置阈值 2 倍] 之间
+    return Math.min(Math.max(noiseFloor * 1.5 + 0.004, 0.006), Math.max(speechThreshold, 0.06));
+  };
+
+  /** 解析当前帧静音阈值（自适应时随噪声底浮动） */
+  const resolveSilenceThreshold = (): number => {
+    if (!adaptive) {
+      return silenceThreshold;
+    }
+    return Math.min(Math.max(noiseFloor * 1.5, 0.004), resolveSpeechThreshold() * 0.8);
+  };
+
+  /** 非语音环境帧更新噪声底（指数平滑） */
+  const updateNoiseFloor = (energy: number): void => {
+    noiseFloor = noiseFloor === 0 ? energy : noiseFloor * 0.95 + energy * 0.05;
+  };
 
   /** 结束当前语音段并产出事件 */
   const endSpeech = (): SttEndpointEvent[] => {
     const atMs = frameIndex * frameMs;
     const durationMs = atMs - speechStartMs;
     speaking = false;
-    speechFrames = 0;
     silenceRun = 0;
     return durationMs >= minSpeechFrames * frameMs
       ? [{ type: 'speech-end', atMs, durationMs }]
@@ -73,12 +98,17 @@ export function createSttEndpointDetector(options: SttEndpointOptions = {}): Stt
     push(energy: number): SttEndpointEvent[] {
       const events: SttEndpointEvent[] = [];
       const atMs = frameIndex * frameMs;
-      const isSpeech = energy >= speechThreshold;
-      const isSilence = energy <= silenceThreshold;
+      const speechLimit = resolveSpeechThreshold();
+      const silenceLimit = resolveSilenceThreshold();
+      const isSpeech = energy >= speechLimit;
+      const isSilence = energy <= silenceLimit;
+      // info 只在明确的环境静音帧更新噪声底
+      if (adaptive && isSilence && !speaking) {
+        updateNoiseFloor(energy);
+      }
 
       if (isSpeech) {
         silenceRun = 0;
-        speechFrames += 1;
         if (!speaking) {
           speaking = true;
           speechStartMs = atMs;

@@ -43,12 +43,12 @@ describe('usageStatsService 用量统计 Service 层', () => {
     expect(events[0].modelId).toBe('new');
   });
 
-  it('MAX_USAGE_EVENTS 为 500（与面板文案一致）', () => {
-    expect(MAX_USAGE_EVENTS).toBe(500);
+  it('MAX_USAGE_EVENTS 为 20000（降低淘汰导致的 rollup 失真）', () => {
+    expect(MAX_USAGE_EVENTS).toBe(20000);
   });
 
-  it('写入超过 500 条后仅保留最近 500 条且保留的是最新的', () => {
-    // info 写入 505 条事件，at 从当前时间起逐条递增（保留窗口内）模拟时间推进
+  it('写入超过上限后仅保留最新事件', () => {
+    // info 写入上限+5 条事件，at 从当前时间起逐条递增（保留窗口内）模拟时间推进
     const total = MAX_USAGE_EVENTS + 5;
     const base = Date.now();
     for (let i = 1; i <= total; i += 1) {

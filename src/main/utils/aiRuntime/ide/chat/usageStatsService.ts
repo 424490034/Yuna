@@ -49,7 +49,7 @@ export interface IdeUsageEvent {
 }
 
 /** 用量事件保留上限（超出淘汰最旧） */
-export const MAX_USAGE_EVENTS = 500;
+export const MAX_USAGE_EVENTS = 20000;
 
 /** 用量保留天数（30 天裁剪） */
 const USAGE_RETENTION_DAYS = 30;
