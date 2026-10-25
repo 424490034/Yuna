@@ -196,6 +196,15 @@ function extractRouterCapabilities(
   };
 }
 
+/** 剔除历史变换用的内部 id，保持 provider 线格式 */
+function stripMessageIds(list: ModelMessage[]): ModelMessage[] {
+  return list.map((message) => {
+    const copy: Record<string, unknown> = { ...message };
+    delete copy.id;
+    return copy as unknown as ModelMessage;
+  });
+}
+
 export async function buildMessages(
   params: AiRuntimeStreamParams,
 ): Promise<ModelMessage[]> {
@@ -205,7 +214,8 @@ export async function buildMessages(
     // info 请求前历史变换在卫生清洗之前执行：先按 id 去重补 id，再修复 tool 配对
     const transformed = transformContextMessages([...params.contextMessages]);
     // info P0-G: 走卫生清洗，避免空 content / 连续同 role / 孤儿 tool-result 导致 SDK 报错
-    messages.push(...sanitizeContextMessages(transformed));
+    // info 历史变换生成的 id 仅用于去重，不能进入 provider 线格式
+    messages.push(...stripMessageIds(sanitizeContextMessages(transformed)));
   }
 
   // info P0-C: 归一化 userMessage 为 UserContent

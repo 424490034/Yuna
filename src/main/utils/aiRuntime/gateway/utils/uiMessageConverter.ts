@@ -34,13 +34,7 @@ export function uiMessagesToModelMessages(messages: UIMessage[]): ModelMessage[]
   return result;
 }
 
-// info 将 UIMessage 的 id 透传到 ModelMessage（请求前历史去重依据；请求装配后剔除）
-function withMessageId(message: ModelMessage, id: string): ModelMessage {
-  if (!id) return message;
-  const carrier: Record<string, unknown> = { ...message };
-  carrier.id = id;
-  return carrier as unknown as ModelMessage;
-}
+// info 请求前历史变换依赖消息 id；转换结果保持 provider 线格式，不在网关层注入 id
 
 // info 将单条 UIMessage 转换为 ModelMessage
 // info system → { role:'system', content: text }；user/assistant → parts 逐项映射
@@ -53,7 +47,7 @@ function uiMessageToModelMessage(msg: UIMessage): ModelMessage | null {
       .filter((p): p is TextUIPart => p.type === 'text')
       .map((p) => p.text)
       .join('\n');
-    return text ? withMessageId({ role: 'system', content: text }, msg.id) : null;
+    return text ? { role: 'system', content: text } : null;
   }
 
   const content: (
@@ -112,9 +106,9 @@ function uiMessageToModelMessage(msg: UIMessage): ModelMessage | null {
   if (content.length === 0) return null;
   // info 单一文本 part → 字符串形式（ModelMessage content 支持 string，更简洁且与上游一致）
   if (content.length === 1 && content[0].type === 'text') {
-    return withMessageId({ role: msg.role, content: content[0].text } as ModelMessage, msg.id);
+    return { role: msg.role, content: content[0].text } as ModelMessage;
   }
-  return withMessageId({ role: msg.role, content } as ModelMessage, msg.id);
+  return { role: msg.role, content } as ModelMessage;
 }
 
 // info 从 UIMessage 提取多模态用户内容（UserContent）
