@@ -285,6 +285,29 @@ export function buildAuthErrorResponse(
 }
 
 /**
+ * 构建限流（429）的方言错误信封。
+ * 与认证失败共用路径方言判定，保证三种 SDK 都能解析。
+ */
+export function buildRateLimitErrorResponse(
+  request: Request,
+  retryAfterSeconds: number,
+): Record<string, unknown> {
+  const message = `Rate limit exceeded. Retry after ${retryAfterSeconds}s.`
+  const dialect = dialectForPath(request)
+  if (dialect === 'anthropic') {
+    return anthropicEnvelope('rate_limit_error', message)
+  }
+  if (dialect === 'google') {
+    return googleEnvelope(429, message)
+  }
+  if (dialect === 'openai') {
+    const { type, code } = openaiTypeAndCodeForStatus(429)
+    return openaiEnvelope(type, message, code)
+  }
+  return restEnvelope('RATE_LIMITED', message)
+}
+
+/**
  * 根错误处理器，根据请求路径选择方言。
  */
 export function gatewayErrorHandler(ctx: GatewayErrorContext) {

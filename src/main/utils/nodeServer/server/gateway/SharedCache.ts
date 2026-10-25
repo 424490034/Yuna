@@ -16,6 +16,8 @@ interface CacheEntry<T> {
   timestamp: number;
   // info 是否持久化
   persistent: boolean;
+  // info 过期时间戳（缺省表示永不过期）
+  expiresAt?: number;
 }
 
 // info 共享缓存
@@ -39,15 +41,23 @@ export class SharedCache<T = unknown> {
   get(key: string): T | undefined {
     const entry = this.cache.get(key);
     if (!entry) return undefined;
+    // info 过期条目按未命中处理并清理
+    if (this.isExpired(entry)) {
+      this.cache.delete(key);
+      return undefined;
+    }
     return entry.value;
   }
 
-  // info 设置缓存值
-  set(key: string, value: T, persistent = true): void {
+  // info 设置缓存值（ttlMs 为正数时按毫秒过期）
+  set(key: string, value: T, persistent = true, ttlMs?: number): void {
     const entry: CacheEntry<T> = {
       value,
       timestamp: Date.now(),
       persistent,
+      ...(typeof ttlMs === 'number' && ttlMs > 0
+        ? { expiresAt: Date.now() + ttlMs }
+        : {}),
     };
     this.cache.set(key, entry);
 
@@ -66,7 +76,13 @@ export class SharedCache<T = unknown> {
 
   // info 检查缓存是否存在
   has(key: string): boolean {
-    return this.cache.has(key);
+    const entry = this.cache.get(key);
+    if (!entry) return false;
+    if (this.isExpired(entry)) {
+      this.cache.delete(key);
+      return false;
+    }
+    return true;
   }
 
   // info 清空缓存
@@ -81,11 +97,15 @@ export class SharedCache<T = unknown> {
 
   // info 获取所有缓存条目
   entries(): Array<{ key: string; value: T; timestamp: number }> {
-    return Array.from(this.cache.entries()).map(([key, entry]) => ({
-      key,
-      value: entry.value,
-      timestamp: entry.timestamp,
-    }));
+    const result: Array<{ key: string; value: T; timestamp: number }> = [];
+    for (const [key, entry] of this.cache) {
+      if (this.isExpired(entry)) {
+        this.cache.delete(key);
+        continue;
+      }
+      result.push({ key, value: entry.value, timestamp: entry.timestamp });
+    }
+    return result;
   }
 
   // info 获取缓存大小
@@ -99,6 +119,11 @@ export class SharedCache<T = unknown> {
     return () => {
       this.listeners.delete(callback);
     };
+  }
+
+  // info 判断缓存条目是否已过期
+  private isExpired(entry: CacheEntry<T>): boolean {
+    return entry.expiresAt !== undefined && entry.expiresAt <= Date.now();
   }
 
   // info 通知所有监听器
@@ -116,6 +141,10 @@ export class SharedCache<T = unknown> {
   getPersistentData(): Record<string, T> {
     const data: Record<string, T> = {};
     for (const [key, entry] of this.cache) {
+      if (this.isExpired(entry)) {
+        this.cache.delete(key);
+        continue;
+      }
       if (entry.persistent) {
         data[key] = entry.value;
       }

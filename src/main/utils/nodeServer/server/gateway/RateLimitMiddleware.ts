@@ -1,6 +1,16 @@
 import type { Request, Response, NextFunction } from 'express';
 import type { GatewayError } from './types';
 
+// info 速率限制判定结果
+export interface RateLimitDecision {
+  // info 是否放行
+  allowed: boolean;
+  // info 剩余令牌数
+  remaining: number;
+  // info 被拒绝时建议的重试等待秒数
+  retryAfterSeconds: number;
+}
+
 // info Token Bucket 速率限制
 class TokenBucket {
   // info 当前令牌数
@@ -31,6 +41,20 @@ class TokenBucket {
     return false;
   }
 
+  // info 当前剩余令牌数（取整）
+  remaining(): number {
+    this.refill();
+    return Math.floor(this.tokens);
+  }
+
+  // info 距离下一个令牌可用的等待秒数（至少 1 秒）
+  retryAfterSeconds(): number {
+    this.refill();
+    const missing = Math.max(0, 1 - this.tokens);
+    const seconds = this.refillRate > 0 ? missing / this.refillRate : 60;
+    return Math.max(1, Math.ceil(seconds));
+  }
+
   // info 填充令牌
   private refill(): void {
     const now = Date.now();
@@ -53,6 +77,31 @@ class RateLimitMiddleware {
   // info 按 keyId 存储 Token Bucket
   private buckets: Map<string, TokenBucket> = new Map();
 
+  // info 框架无关的限流判定 — 返回是否放行与等待时间
+  // info limitPerMinute 缺省或非正数表示不限制（静态网关 key 不受限）
+  check(keyId: string, limitPerMinute?: number): RateLimitDecision {
+    if (typeof limitPerMinute !== 'number' || limitPerMinute <= 0) {
+      return { allowed: true, remaining: Number.POSITIVE_INFINITY, retryAfterSeconds: 0 };
+    }
+
+    const bucketKey = `${keyId}:${limitPerMinute}`;
+    let bucket = this.buckets.get(bucketKey);
+    if (!bucket) {
+      bucket = new TokenBucket(limitPerMinute, limitPerMinute / 60);
+      this.buckets.set(bucketKey, bucket);
+    }
+
+    if (bucket.consume()) {
+      return { allowed: true, remaining: bucket.remaining(), retryAfterSeconds: 0 };
+    }
+
+    return {
+      allowed: false,
+      remaining: 0,
+      retryAfterSeconds: bucket.retryAfterSeconds(),
+    };
+  }
+
   // info Express 中间件
   middleware(req: Request, res: Response, next: NextFunction): void {
     // info 从请求中获取 keyId（由 ApiAuthMiddleware 设置）
@@ -64,19 +113,14 @@ class RateLimitMiddleware {
       return;
     }
 
-    // info 获取或创建 Token Bucket
-    let bucket = this.buckets.get(keyId);
-    if (!bucket) {
-      bucket = new TokenBucket(rateLimit, rateLimit / 60);
-      this.buckets.set(keyId, bucket);
-    }
-
-    if (!bucket.consume()) {
+    const decision = this.check(keyId, rateLimit);
+    if (!decision.allowed) {
       const error: GatewayError = {
         status: 429,
         type: 'rate_limit',
         message: 'Rate limit exceeded. Please try again later.',
       };
+      res.setHeader('Retry-After', String(decision.retryAfterSeconds));
       res.status(429).json({
         error: {
           message: error.message,
@@ -89,11 +133,13 @@ class RateLimitMiddleware {
     next();
   }
 
-  // info 重置某 key 的桶
+  // info 重置某 key 的桶（移除所有限额档位）
   reset(keyId: string): void {
-    const bucket = this.buckets.get(keyId);
-    if (bucket) {
-      bucket.reset();
+    for (const [bucketKey, bucket] of this.buckets) {
+      if (bucketKey.startsWith(`${keyId}:`)) {
+        bucket.reset();
+        this.buckets.delete(bucketKey);
+      }
     }
   }
 }

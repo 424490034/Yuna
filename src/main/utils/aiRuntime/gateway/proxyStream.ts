@@ -22,7 +22,11 @@ import type {
 } from './adapters';
 import { MessageConverterFactory, StreamAdapterFactory } from './adapters';
 import { buildStreamErrorFrame } from './errors';
-import { resolveGatewayModelAddress } from './utils/models';
+import { resolveGatewayModelAddressCached } from './utils/modelAddressCache';
+import {
+  resolveProtocolAdapter,
+  type GatewayProtocolAdapter,
+} from '../../nodeServer/server/gateway/ProtocolAdapterRegistry';
 // info P0-3: UIMessage → ModelMessage 正确结构转换（此前强转导致多轮历史被 sanitize 过滤）
 import {
   uiMessagesToModelMessages,
@@ -106,10 +110,88 @@ export interface MessageConfig {
 }
 
 /**
- * 处理网关消息请求。
- * 返回 Web Response（SSE 流或 JSON）。
+ * 从任意错误提取 HTTP 状态码（上游优先，缺省按网关客户端错误 400）。
+ */
+function resolveErrorStatus(error: unknown): number {
+  const status =
+    typeof (error as { status?: unknown })?.status === 'number'
+      ? (error as { status: number }).status
+      : typeof (error as { statusCode?: unknown })?.statusCode === 'number'
+        ? (error as { statusCode: number }).statusCode
+        : undefined;
+  return status !== undefined && status >= 400 ? status : 400;
+}
+
+/**
+ * 将 HTTP 状态码映射为协议适配器的错误分类。
+ */
+function toGatewayErrorType(
+  status: number,
+): 'invalid_request' | 'authentication' | 'rate_limit' | 'not_found' | 'server_error' {
+  if (status === 401 || status === 403) return 'authentication';
+  if (status === 404) return 'not_found';
+  if (status === 429) return 'rate_limit';
+  if (status >= 500) return 'server_error';
+  return 'invalid_request';
+}
+
+/**
+ * 按输出协议构造错误响应（复用协议适配器的 formatError）。
+ * 未识别协议时返回 null，由调用方沿用既有错误处理。
+ */
+export function buildProtocolErrorResponse(
+  outputFormat: OutputFormat,
+  error: unknown,
+): Response | null {
+  const adapter: GatewayProtocolAdapter | undefined =
+    resolveProtocolAdapter(outputFormat);
+  if (!adapter) {
+    return null;
+  }
+
+  const status = resolveErrorStatus(error);
+  const message =
+    error instanceof Error && error.message
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : 'Internal server error';
+  const formatted = adapter.formatError({
+    status,
+    type: toGatewayErrorType(status),
+    message,
+  });
+
+  return new Response(JSON.stringify(formatted.body), {
+    status: formatted.status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+/**
+ * 处理网关消息请求（对外入口）。
+ * 统一把处理期错误转换为协议一致的错误响应。
  */
 export async function processMessage(config: MessageConfig): Promise<Response> {
+  try {
+    return await handleMessage(config);
+  } catch (error) {
+    const response = buildProtocolErrorResponse(
+      config.outputFormat ?? 'anthropic',
+      error,
+    );
+    if (response) {
+      return response;
+    }
+    throw error;
+  }
+}
+
+/**
+ * 处理网关消息请求（内部实现）。
+ * 返回 Web Response（SSE 流或 JSON）。
+ */
+async function handleMessage(config: MessageConfig): Promise<Response> {
   const {
     inputFormat = 'anthropic',
     outputFormat = 'anthropic',
@@ -138,10 +220,15 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
     return err;
   };
 
+  // info 按请求协议选择适配器并解析原始请求体（协议适配器选择入口）
+  const requestAdapter = resolveProtocolAdapter(inputFormat);
+  const parsedGatewayRequest = requestAdapter?.parseRequest(params);
+
   // 1. 解析模型地址
   // info gemini 入口统一剥离哨兵后缀：无论路由或兼容模式进入，解析侧只见真实地址
   const rawModelString =
     config.modelString ??
+    parsedGatewayRequest?.externalModel ??
     ('model' in params ? (params as { model?: string }).model : undefined);
   const modelString =
     typeof rawModelString === 'string'
@@ -160,7 +247,7 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
     (config.headers?.['X-Yuan-Provider-Key'] as string | undefined);
 
   let resolvedAddress:
-    | Awaited<ReturnType<typeof resolveGatewayModelAddress>>
+    | Awaited<ReturnType<typeof resolveGatewayModelAddressCached>>
     | undefined;
   try {
     if (headerProviderKey) {
@@ -173,7 +260,8 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
       };
     } else {
       // info 兼容模式：从 body.model 解析 providerId:modelId（并校验 provider 真实存在）
-      resolvedAddress = await resolveGatewayModelAddress(modelString);
+      // info 走共享缓存：同一模型地址在 TTL 内复用，避免重复扫描账户与密钥
+      resolvedAddress = await resolveGatewayModelAddressCached(modelString);
     }
   } catch (error) {
     throw asClientError(error);
@@ -187,6 +275,7 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
 
   const isStreaming =
     config.streaming ??
+    parsedGatewayRequest?.stream ??
     ('stream' in params && (params as { stream?: boolean }).stream === true);
 
   // info 根据 providerKey 解析真实 provider 配置（apiKey、baseUrl 等）

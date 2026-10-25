@@ -11,7 +11,8 @@ import { Elysia } from 'elysia'
 import { v4 as uuidv4 } from 'uuid'
 
 import { gatewayErrorHandler, buildAuthErrorResponse } from './errors'
-import { authorizeApiRequest } from './middleware/auth'
+import { authorizeApiRequestDetailed } from './middleware/auth'
+import { applyGatewayRateLimit } from './middleware/rateLimit'
 import { screenRequestSource } from './middleware/sourceGuard'
 import { chatRoutes } from './routes/chat'
 import { geminiRoutes } from './routes/gemini'
@@ -35,11 +36,20 @@ const v1Routes = new Elysia({ prefix: '/v1' })
         headers['x-goog-api-key'] ??
         new URL(request.url).searchParams.get('key') ??
         undefined
-      const failure = authorizeApiRequest(headers['x-api-key'], bearer, googleApiKey)
-      if (!failure) return undefined
-      set.status = failure.status
-      // info P2-8: 按请求路径 dialect 输出规范错误信封，兼容 Anthropic/OpenAI SDK 解析
-      return buildAuthErrorResponse(request, failure.status, failure.error)
+      const decision = authorizeApiRequestDetailed(headers['x-api-key'], bearer, googleApiKey)
+      if (!decision.allowed) {
+        set.status = decision.failure.status
+        // info P2-8: 按请求路径 dialect 输出规范错误信封，兼容 Anthropic/OpenAI SDK 解析
+        return buildAuthErrorResponse(request, decision.failure.status, decision.failure.error)
+      }
+      // info 按 API Key 身份执行限流：拒绝时返回 429 + Retry-After + 方言错误信封
+      const rejection = applyGatewayRateLimit(request, decision.identity)
+      if (rejection) {
+        set.status = 429
+        set.headers['retry-after'] = String(rejection.retryAfterSeconds)
+        return rejection.body
+      }
+      return undefined
     },
   })
   .use(messagesRoutes)
