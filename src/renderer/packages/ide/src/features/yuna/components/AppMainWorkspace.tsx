@@ -5208,6 +5208,29 @@ function AppMainWorkspaceInner() {
     [showTransientToast],
   );
 
+  // info 大文件导入进度：主进程按百分比节流推送，复用轻提示通道展示
+  useEffect(() => {
+    if (!shell?.subscribeWorkspaceTransferProgress) {
+      return undefined;
+    }
+    const unsubscribe = shell.subscribeWorkspaceTransferProgress((payload) => {
+      if (!payload || typeof payload.percent !== 'number') {
+        return;
+      }
+      const name = payload.name ?? '';
+      if (payload.phase === 'done') {
+        flashComposerInfo(t('explorer.transferDone', { name }));
+        return;
+      }
+      flashComposerInfo(
+        t('explorer.transferProgress', { name, percent: String(Math.round(payload.percent)) }),
+      );
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [flashComposerInfo, shell, t]);
+
   const workspaceExplorerActions = useWorkspaceExplorerActions({
     shell,
     workspace,
