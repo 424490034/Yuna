@@ -62,14 +62,52 @@ function normalizeCandidates(modelId: string, fallbackModelIds: readonly string[
   return out;
 }
 
-/** 渲染尝试链文案 */
-function renderChain(attempts: readonly OverflowAttempt[]): string {
+/** 渲染尝试链文案（供调用点日志与告警复用） */
+export function renderOverflowAttemptChain(attempts: readonly OverflowAttempt[]): string {
   if (attempts.length === 0) {
     return '（无失败记录）';
   }
   return attempts
     .map((item, index) => `${index + 1}) ${item.modelId}: ${item.reason}`)
     .join('；');
+}
+
+/**
+ * 构造统一尝试计划：首选模型在前，候选去空、去重后按给定顺序追加。
+ * 调用点据此逐个真实尝试，而不是只取首个候选。
+ */
+export function buildOverflowAttemptPlan(
+  modelId: string,
+  candidateModelIds?: readonly string[],
+): string[] {
+  return [modelId, ...normalizeCandidates(modelId, candidateModelIds)];
+}
+
+/** 追加一条失败尝试（返回新数组，便于跨轮递归透传） */
+export function appendOverflowAttempt(
+  attempts: readonly OverflowAttempt[] | undefined,
+  attempt: OverflowAttempt,
+): OverflowAttempt[] {
+  return [...(attempts ?? []), attempt];
+}
+
+/** 从统一计划中取下一个未尝试模型（按计划顺序，跳过已尝试集合） */
+export function pickNextOverflowModel(
+  plan: readonly string[],
+  triedModelIds: readonly string[],
+): string | undefined {
+  const tried = new Set(triedModelIds.map((id) => id.trim()));
+  for (const candidate of plan) {
+    if (!tried.has(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+/** 构造兜底失败告警（含完整尝试链，便于用户与日志定位每个候选的失败原因） */
+export function buildOverflowExhaustedWarning(attempts: readonly OverflowAttempt[]): string {
+  return `上下文超限兜底失败，全部候选模型均未成功；尝试链：${renderOverflowAttemptChain(attempts)}`;
 }
 
 /** 压缩并重试：压缩失败仅记录原因，不阻断重试 */
@@ -121,7 +159,7 @@ export async function runOverflowFallback(
         degraded: true,
         finalModelId: candidate,
         attempts,
-        warning: `上下文超限，已降级切换模型：${preferred} → ${candidate}；尝试链：${renderChain(attempts)}`,
+        warning: `上下文超限，已降级切换模型：${preferred} → ${candidate}；尝试链：${renderOverflowAttemptChain(attempts)}`,
       };
     }
   }
@@ -130,6 +168,6 @@ export async function runOverflowFallback(
     degraded,
     finalModelId: preferred,
     attempts,
-    warning: `上下文超限兜底失败，全部候选模型均未成功；尝试链：${renderChain(attempts)}`,
+    warning: buildOverflowExhaustedWarning(attempts),
   };
 }

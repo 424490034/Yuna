@@ -72,6 +72,7 @@ import { registerRewindHandler, type RewindResult } from '../../../aiRuntime/ide
 import {
   shouldRestoreInterruptedTurn,
   buildInterruptedTurnMessage,
+  buildInterruptedTurnTranscript,
 } from '../../../aiRuntime/ide/chat/restoreInterruptedTurnCore';
 import {
   clearTurnCheckpoint,
@@ -1327,7 +1328,9 @@ async function hydrateSnapshotFromJsonl(): Promise<void> {
       // info 单线程 JSONL 读取失败不影响其余
     }
   }
-  // info 中断轮恢复：把未完成轮的 partial 追加为 failed 消息（不丢已产出内容）
+  // info 中断轮恢复：把未完成轮的 partial 追加为 failed 消息（不丢已产出内容），
+  // info 并在窗口可用时按转录续跑未完成轮次（复用冷恢复转录注入，不重复已完成步骤）
+  const pendingResumes: Array<{ threadId: string; transcript: string }> = [];
   try {
     const checkpoints = await readTurnCheckpoints();
     for (const checkpoint of checkpoints) {
@@ -1352,6 +1355,11 @@ async function hydrateSnapshotFromJsonl(): Promise<void> {
         } as IdeChatMessage);
         changed = true;
       }
+      // info 续跑转录：结构化工具轨迹优先，旧记录降级纯文本；缺失则不自动续跑
+      const transcript = buildInterruptedTurnTranscript(checkpoint);
+      if (transcript && !duplicate) {
+        pendingResumes.push({ threadId: checkpoint.threadId, transcript });
+      }
       await clearTurnCheckpoint(checkpoint.threadId);
     }
   } catch {
@@ -1359,6 +1367,23 @@ async function hydrateSnapshotFromJsonl(): Promise<void> {
   }
   if (changed) {
     chatSnapshotPersist.push(snapshot);
+  }
+  // info 续跑派发：仅窗口仍可见时自动开轮（无窗口降级为仅落库失败消息，避免不可见空跑）
+  for (const item of pendingResumes) {
+    const winId = readThreadWin(item.threadId);
+    if (!winId || isIdeChatRunning(item.threadId)) {
+      aiLogger.info(
+        `[ide-chat] 中断轮续跑跳过（无可用窗口）: threadId=${item.threadId}`,
+      );
+      continue;
+    }
+    const threadModelId = snapshot.threads.find((thread) => thread.id === item.threadId)?.modelId;
+    dispatchTurn(winId, item.threadId, '', {
+      continuation: true,
+      continuationReason: 'unexpected-stop',
+      resumeTranscript: item.transcript,
+      ...(threadModelId ? { modelId: threadModelId } : {}),
+    });
   }
 }
 
@@ -3866,6 +3891,8 @@ function dispatchTurn(
     // info 通用续跑轮标记透传（调度器派发：注入段追加续跑 nudge；快照不落用户气泡）
     continuation: payload.continuation === true,
     continuationReason: asContinuationReason(payload.continuationReason),
+    // info 重启续跑转录（仅恢复流程传入；瞬态注入不落用户气泡）
+    resumeTranscript: asString(payload.resumeTranscript) || undefined,
     continuationRound:
       typeof payload.continuationRound === 'number' ? payload.continuationRound : undefined,
     continuationMaxRounds:

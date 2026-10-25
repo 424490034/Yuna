@@ -3,6 +3,7 @@
  */
 import {
   buildInterruptedTurnMessage,
+  buildInterruptedTurnTranscript,
   shouldRestoreInterruptedTurn,
   INTERRUPTED_TURN_RESTORE_WINDOW_MS,
 } from '../restoreInterruptedTurnCore';
@@ -40,5 +41,64 @@ describe('shouldRestoreInterruptedTurn', () => {
     expect(message.status).toBe('failed');
     expect(message.content).toContain('半截产出');
     expect(message.content).toContain('中断');
+  });
+});
+
+describe('buildInterruptedTurnMessage · 结构化优先', () => {
+  /** 含未完成工具调用的结构化载荷 */
+  const structured = JSON.stringify({
+    _asyncAssistant: 1,
+    v: 1,
+    parts: [
+      { type: 'text', text: '已读取入口文件' },
+      {
+        type: 'tool',
+        toolUseId: 'call-1',
+        name: 'read_file',
+        args: { path: 'a.ts' },
+        result: '',
+        success: false,
+      },
+    ],
+  });
+
+  it('保留结构化工具块（未完成调用由回放层合成结果）', () => {
+    const message = buildInterruptedTurnMessage({
+      threadId: 't1',
+      updatedAt: 1,
+      text: '已读取入口文件',
+      structured,
+    });
+    expect(message.content).toBe(structured);
+    expect(message.status).toBe('failed');
+  });
+
+  it('旧记录缺少结构化字段时降级纯文本产出', () => {
+    const message = buildInterruptedTurnMessage({
+      threadId: 't1',
+      updatedAt: 1,
+      text: '半截产出',
+      structured: '{ broken',
+    });
+    expect(message.content).toContain('半截产出');
+    expect(message.content).toContain('中断');
+  });
+
+  it('续跑转录由结构化工具轨迹生成并标注未完成调用', () => {
+    const transcript = buildInterruptedTurnTranscript({
+      threadId: 't1',
+      updatedAt: 1,
+      text: '已读取入口文件',
+      structured,
+    });
+    expect(transcript).toContain('[tool] read_file');
+    expect(transcript).not.toContain('[result] read_file');
+  });
+
+  it('缺少结构化时以纯文本作为续跑转录', () => {
+    expect(
+      buildInterruptedTurnTranscript({ threadId: 't1', updatedAt: 1, text: '半截产出' }),
+    ).toBe('半截产出');
+    expect(buildInterruptedTurnTranscript({ threadId: 't1', updatedAt: 1, text: '  ' })).toBeNull();
   });
 });
