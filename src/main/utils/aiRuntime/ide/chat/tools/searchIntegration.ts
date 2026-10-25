@@ -23,6 +23,42 @@ const FUZZY_SUGGEST_MAX = 5;
 /** glob 通配符判定：含通配符的模式不产建议（通配模式无「拼写错误」语义） */
 const GLOB_META_RE = /[*?[\]{}()!+@]/;
 
+/** 有界收集流（批量投递 + 背压；供 grep 命中/输出行等通用条目使用） */
+export interface BoundedCollector<T> {
+  /** 投递单条 */
+  push(item: T): Promise<void>;
+  /** 投递多条（保持顺序） */
+  pushMany(items: readonly T[]): Promise<void>;
+  /** 等待全部在途批次完成 */
+  finish(): Promise<BoundedStreamStats>;
+}
+
+/** 创建有界收集流：emit 同步写入 sink，按投递顺序追加 */
+export function createBoundedCollector<T>(sink: T[]): BoundedCollector<T> {
+  const stream = new BoundedMatchStream<T>({
+    batchSize: STREAM_BATCH,
+    queueLimit: STREAM_QUEUE,
+    emit: (batch) => {
+      for (const item of batch) {
+        sink.push(item);
+      }
+    },
+  });
+  return {
+    async push(item: T): Promise<void> {
+      await stream.push(item);
+    },
+    async pushMany(items: readonly T[]): Promise<void> {
+      for (const item of items) {
+        await stream.push(item);
+      }
+    },
+    async finish(): Promise<BoundedStreamStats> {
+      return stream.finish();
+    },
+  };
+}
+
 /** 命中收集流（push 逐文件投递命中，finish 等待全部在途批完成） */
 export interface GrepHitStream {
   push(hits: readonly GrepHit[]): Promise<void>;
@@ -34,23 +70,13 @@ export interface GrepHitStream {
  * 多批并发时仍按投递顺序追加（微任务按创建顺序执行），因此输出顺序与直接收集一致。
  */
 export function createGrepHitStream(sink: GrepHit[]): GrepHitStream {
-  const stream = new BoundedMatchStream<GrepHit>({
-    batchSize: STREAM_BATCH,
-    queueLimit: STREAM_QUEUE,
-    emit: (batch) => {
-      for (const hit of batch) {
-        sink.push(hit);
-      }
-    },
-  });
+  const collector = createBoundedCollector<GrepHit>(sink);
   return {
     async push(hits: readonly GrepHit[]): Promise<void> {
-      for (const hit of hits) {
-        await stream.push(hit);
-      }
+      await collector.pushMany(hits);
     },
     async finish(): Promise<BoundedStreamStats> {
-      const stats = await stream.finish();
+      const stats = await collector.finish();
       if (stats.batches > 1) {
         aiLogger.info(
           `[ide-agent] grep 命中经有界流分 ${stats.batches} 批回传（共 ${stats.delivered} 条）`,

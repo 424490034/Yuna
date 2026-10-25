@@ -493,6 +493,7 @@ import {
   resetEditNoop,
   resolveEditAnchor,
 } from './tools/editIntegration';
+import { createBoundedCollector, suggestPathsForLiteralPattern } from './tools/searchIntegration';
 import { runRgSearchStreaming, type RgSearchMatch } from '../../../nodeServer/server/ideAsync/searchRgCore';
 import { buildGrepRgSearchParams, collectExplicitFileTargets, GREP_RG_MAX_FILE_BYTES, resolveGrepPathForRoot, splitGrepPathList } from './tools/grepRgArgsCore';
 import { defaultGrepPathProbe, defaultPathInputContext, resolveGrepPathInput } from './tools/grepPathResolve';
@@ -5168,7 +5169,16 @@ export async function buildIdeToolSet(
         const sortedHits = sortPathsByMtimeDesc(hitsWithMtime);
         const hits = sortedHits.slice(0, GLOB_MAX_RESULTS);
         if (hits.length === 0) {
-          return 'No files matched. Check the pattern spelling or broaden the glob (e.g. use ** to cross directories).';
+          // info 字面路径无命中：按模糊路径打分给出最接近的候选（通配模式不产建议）
+          const suggestions = suggestPathsForLiteralPattern(
+            candidateGroups.flat(),
+            effectivePattern,
+          );
+          const suggestionBlock =
+            suggestions.length > 0
+              ? `\nDid you mean:\n${suggestions.map((match) => `- ${match.path}`).join('\n')}`
+              : '';
+          return `No files matched. Check the pattern spelling or broaden the glob (e.g. use ** to cross directories).${suggestionBlock}`;
         }
         const header =
           totalMatches > hits.length
@@ -5251,6 +5261,9 @@ export async function buildIdeToolSet(
           return abs;
         };
         const collected: RgSearchMatch[] = [];
+        // info 命中经有界批式流回传（批 1024 / 在途队列 8）：慢消费者背压生产者，输出顺序不变
+        const hitCollector = createBoundedCollector<RgSearchMatch>(collected);
+        const hitPushes: Array<Promise<void>> = [];
         // info path 归一化 + 存在性分区（非理性输入归一；全缺失报错 / 部分缺失提示）
         const pathCtx = defaultPathInputContext();
         const resolvedInput = await resolveGrepPathInput(input.path, roots, pathCtx, defaultGrepPathProbe);
@@ -5312,10 +5325,12 @@ export async function buildIdeToolSet(
               mapped.rg,
               (event) => {
                 if (event.type === 'match') {
-                  collected.push({
-                    ...event.match,
-                    filePath: toDisplayPath(root, event.match.filePath),
-                  });
+                  hitPushes.push(
+                    hitCollector.push({
+                      ...event.match,
+                      filePath: toDisplayPath(root, event.match.filePath),
+                    }),
+                  );
                 }
               },
               controller.signal,
@@ -5327,6 +5342,9 @@ export async function buildIdeToolSet(
         } finally {
           clearTimeout(timer);
         }
+        // info 等待全部命中投递完成再选样渲染（顺序与直接收集一致）
+        await Promise.all(hitPushes);
+        await hitCollector.finish();
         // info 存在搜索根但 path 条目全部越界：显式报错而非静默「无命中」（防误判不存在）
         if (roots.length > 0 && !anyRootSearched) {
           return `error: path is outside the workspace (${input.path ?? ''})`;
