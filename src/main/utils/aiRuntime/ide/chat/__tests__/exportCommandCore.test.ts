@@ -31,6 +31,12 @@ describe('parseExportCommand', () => {
     expect(parseExportCommand('/export ppt')?.format).toBe('pptx');
   });
 
+  it('识别 html / epub 与别名', () => {
+    expect(parseExportCommand('/export html')?.format).toBe('html');
+    expect(parseExportCommand('/export htm')?.format).toBe('html');
+    expect(parseExportCommand('/export epub')?.format).toBe('epub');
+  });
+
   it('未知格式只回显用法', () => {
     const parsed = parseExportCommand('/export pdf');
     expect(parsed?.format).toBe('markdown');
@@ -56,6 +62,8 @@ describe('文件命名', () => {
     expect(exportFileExtension('docx')).toBe('docx');
     expect(exportFileExtension('xlsx')).toBe('xlsx');
     expect(exportFileExtension('pptx')).toBe('pptx');
+    expect(exportFileExtension('html')).toBe('html');
+    expect(exportFileExtension('epub')).toBe('epub');
   });
 
   it('文件名含线程 id 与可读时间戳，且过滤非法字符', () => {

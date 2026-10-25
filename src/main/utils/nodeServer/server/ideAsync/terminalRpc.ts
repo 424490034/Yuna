@@ -275,6 +275,14 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
       )) as IdeTerminalRpcResp;
     case 'sftpDisconnect':
       return { ok: await sftpService.closeTerminalSftpConnection(str(0)) };
+    case 'sftpReconnectDelay':
+      // info 连接中断后读取目标退避延迟，渲染层据此显示倒计时
+      return {
+        ok: true,
+        retryAfterMs: sftpService.getTerminalSftpReconnectDelay(
+          arg(0) as Parameters<typeof sftpService.getTerminalSftpReconnectDelay>[0],
+        ),
+      };
     case 'sftpList':
       return { ok: true, entries: await sftpService.listTerminalSftpDirectory(str(0), str(1)) };
     case 'sftpStat':

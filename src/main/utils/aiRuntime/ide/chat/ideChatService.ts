@@ -554,6 +554,7 @@ import {
 } from '../../inference/judgmentAnswerCache';
 import { quarantineSubagentOutput } from './outputQuarantineCore';
 import {
+  collectEnvironmentSecretEntries,
   collectSecretEntries,
   redactModelMessages,
   transformModelMessages,
@@ -597,6 +598,7 @@ import {
   DEBUG_READONLY_ACTIONS,
   runDapToolAction,
 } from '../dap/dapToolSession';
+import type { DapProcessApprovalRequest } from '../dap/dapSessionManager';
 // info 运行时观测：轮次事件、耗时 span 与用量成本归因
 import {
   beginRuntimeSpan,
@@ -2658,6 +2660,35 @@ export {
 export type { IdeUsageEvent } from './usageStatsService';
 
 /** 读取用量统计开关设置（settings.usageStats） */
+/** 收集 settings 中全部 provider 的凭据值（运行期脱敏范围含未选中 provider） */
+function collectConfiguredProviderSecrets(): string[] {
+  const snapshot = ideSettingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
+    | { models?: { providers?: unknown } }
+    | undefined;
+  const providers = Array.isArray(snapshot?.models?.providers)
+    ? (snapshot.models.providers as Array<Record<string, unknown>>)
+    : [];
+  const values: string[] = [];
+  for (const provider of providers) {
+    if (typeof provider.apiKey === 'string') {
+      values.push(provider.apiKey);
+    }
+    for (const key of ['codexAuth', 'oauthAuth'] as const) {
+      const auth = provider[key];
+      if (!auth || typeof auth !== 'object') {
+        continue;
+      }
+      const record = auth as Record<string, unknown>;
+      for (const field of ['accessToken', 'refreshToken', 'idToken'] as const) {
+        if (typeof record[field] === 'string') {
+          values.push(record[field]);
+        }
+      }
+    }
+  }
+  return values;
+}
+
 export function readIdeUsageStatsSetting(): {
   enabled: boolean;
   dataDir: string;
@@ -10714,6 +10745,30 @@ export async function buildIdeToolSet(
           threadId: threadId ?? '',
           workspaceRoot,
           action: input.action,
+          // info launch/attach 已由 ideNativeTools 的 debug 审批门禁确认
+          processApproved: true,
+          // info 反向请求（runInTerminal/startDebugging）在进程边界再次请求用户批准
+          ...(interaction
+            ? {
+                approveReverseRequest: async (request: DapProcessApprovalRequest) =>
+                  waitToolApproval({
+                    threadId: interaction.threadId,
+                    signal: interaction.signal,
+                    emit: (req) =>
+                      pushIdeChatEvent(interaction.yunaWinId, {
+                        type: 'tool_approval_request',
+                        threadId: interaction.threadId,
+                        ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                        ...(req as Record<string, unknown>),
+                        toolName: 'debug',
+                      }),
+                    toolName: 'debug',
+                    command: `${request.action} ${request.summary}`,
+                    ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                    decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+                  }),
+              }
+            : {}),
           ...(input.program ? { program: input.program } : {}),
           ...(input.args ? { args: input.args } : {}),
           ...(input.adapter ? { adapter: input.adapter } : {}),
@@ -13973,7 +14028,12 @@ export async function runIdeChatTurn(
     }
     // info 运行期 secrets 占位脱敏：provider 可见内容中的密钥值替换为稳定占位符
     // info （防密钥经消息正文回显泄漏；同一密钥恒映射同一占位，前缀缓存不受影响）
-    const runtimeSecrets = collectSecretEntries([resolution.config.apiKey]);
+    // info 运行期脱敏覆盖：当前 provider、全部已配置 provider、环境变量中的凭据
+    const runtimeSecrets = [
+      ...collectSecretEntries([resolution.config.apiKey], 'api-key'),
+      ...collectSecretEntries(collectConfiguredProviderSecrets(), 'provider-secret'),
+      ...collectEnvironmentSecretEntries(),
+    ];
     // info 密钥脱敏：默认关闭；开启后出站以稳定占位替换密钥，入站只还原本实例生成的占位
     const secretTransformSetting = resolveSecretTransformSetting();
     const secretObfuscator =

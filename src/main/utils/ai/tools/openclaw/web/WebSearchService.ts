@@ -29,6 +29,33 @@ import {
   selectMultiSourceCandidates,
   type MultiSourceProviderResult,
 } from './multiSourceSearchCore';
+import { classifyAuthFailure } from '../../../../aiRuntime/core/authRetryPolicyCore';
+import { aiLogger } from '../../../../logger';
+
+/** 支持多 Key 轮转的驱动能力 */
+type KeyRotatableDriver = {
+  /** 可用 Key 数量 */
+  getApiKeyCount?: () => number;
+};
+
+/** 从 provider 错误中提取 HTTP 状态码 */
+function extractHttpStatus(error: unknown): number | undefined {
+  if (!error || typeof error !== 'object') {
+    return undefined;
+  }
+  const record = error as {
+    status?: unknown;
+    statusCode?: unknown;
+    response?: { status?: unknown };
+  };
+  const candidates = [record.status, record.statusCode, record.response?.status];
+  for (const value of candidates) {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return value;
+    }
+  }
+  return undefined;
+}
 
 // 默认 Provider 映射
 const DEFAULT_PROVIDER_MAP: Partial<
@@ -79,6 +106,38 @@ export class WebSearchService {
   private providerCache = new Map<string, WebSearchProviderDriver>();
 
   /**
+   * 鉴权失败时按配置的多 Key 轮转重试
+   *
+   * @param driver Provider 驱动
+   * @param run 单次请求
+   * @returns 请求结果
+   */
+  private async runWithApiKeyRetry<T>(
+    driver: WebSearchProviderDriver,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const keyCount = (driver as KeyRotatableDriver).getApiKeyCount?.() ?? 1;
+    if (keyCount <= 1) {
+      return run();
+    }
+    let attempt = 0;
+    for (;;) {
+      try {
+        return await run();
+      } catch (error) {
+        const status = extractHttpStatus(error);
+        if (classifyAuthFailure(status) === 'none' || attempt >= keyCount - 1) {
+          throw error;
+        }
+        attempt += 1;
+        aiLogger.warn(
+          `[webSearch:${driver.providerId}] 鉴权失败(${status})，切换备用 Key 重试 ${attempt}/${keyCount - 1}`,
+        );
+      }
+    }
+  }
+
+  /**
    * 搜索关键词
    */
   async searchKeywords(
@@ -111,7 +170,9 @@ export class WebSearchService {
     // 扇出执行：多个关键词并行搜索
     const settledResults = await Promise.allSettled(
       keywords.map((keyword) =>
-        driver.searchKeywords!(keyword, executionConfig, httpOptions),
+        this.runWithApiKeyRetry(driver, () =>
+          driver.searchKeywords!(keyword, executionConfig, httpOptions),
+        ),
       ),
     );
 
@@ -187,7 +248,9 @@ export class WebSearchService {
         // info 已成功关键词的结果，仅整源全失败才以 reject 上报（mergeSearchSettled 归集）
         const perKeyword = await Promise.allSettled(
           keywords.map((keyword) =>
-            driver.searchKeywords!(keyword, executionConfig, httpOptions),
+            this.runWithApiKeyRetry(driver, () =>
+              driver.searchKeywords!(keyword, executionConfig, httpOptions),
+            ),
           ),
         );
         const sourceResults: WebSearchResult[] = [];
@@ -259,7 +322,11 @@ export class WebSearchService {
 
     // 扇出执行：多个 URL 并行抓取
     const settledResults = await Promise.allSettled(
-      urls.map((url) => driver.fetchUrls!(url, executionConfig, httpOptions)),
+      urls.map((url) =>
+        this.runWithApiKeyRetry(driver, () =>
+          driver.fetchUrls!(url, executionConfig, httpOptions),
+        ),
+      ),
     );
 
     const allResults: WebSearchResult[] = [];

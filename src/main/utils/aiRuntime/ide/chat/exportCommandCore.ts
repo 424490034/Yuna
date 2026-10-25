@@ -8,7 +8,7 @@
  */
 
 /** 导出格式 */
-export type ExportFormat = 'markdown' | 'json' | 'docx' | 'xlsx' | 'pptx';
+export type ExportFormat = 'markdown' | 'json' | 'docx' | 'xlsx' | 'pptx' | 'html' | 'epub';
 
 /** 命令解析结论 */
 export interface ParsedExportCommand {
@@ -48,9 +48,15 @@ export function parseExportCommand(text: string): ParsedExportCommand | null {
   if (arg === 'pptx' || arg === 'ppt') {
     return { format: 'pptx' };
   }
+  if (arg === 'html' || arg === 'htm') {
+    return { format: 'html' };
+  }
+  if (arg === 'epub') {
+    return { format: 'epub' };
+  }
   return {
     format: 'markdown',
-    error: `未知导出格式：${arg}（支持 md / json / docx / xlsx / pptx）`,
+    error: `未知导出格式：${arg}（支持 md / json / docx / xlsx / pptx / html / epub）`,
   };
 }
 
@@ -62,7 +68,7 @@ export function isExportCommandText(text: string): boolean {
 /** 导出文件扩展名 */
 export function exportFileExtension(
   format: ExportFormat,
-): 'md' | 'json' | 'docx' | 'xlsx' | 'pptx' {
+): 'md' | 'json' | 'docx' | 'xlsx' | 'pptx' | 'html' | 'epub' {
   if (format === 'markdown') {
     return 'md';
   }

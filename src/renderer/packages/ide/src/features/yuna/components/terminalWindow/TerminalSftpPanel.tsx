@@ -60,8 +60,44 @@ export const TerminalSftpPanel = memo(function TerminalSftpPanel({
 	const [busyMessage, setBusyMessage] = useState('');
 	const [authPrompt, setAuthPrompt] = useState<{ prompt: string; kind: 'password' | 'passphrase' } | null>(null);
 	const [autoConnectAttempted, setAutoConnectAttempted] = useState(false);
+	const [reconnectAt, setReconnectAt] = useState<number | null>(null);
+	const [retryCountdown, setRetryCountdown] = useState(0);
 	const requestSeqRef = useRef(0);
 	const panelRef = useRef<HTMLDivElement | null>(null);
+	const connectRef = useRef<(() => Promise<void>) | null>(null);
+	const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+	const cancelReconnect = useCallback(() => {
+		if (reconnectTimerRef.current) {
+			clearTimeout(reconnectTimerRef.current);
+			reconnectTimerRef.current = null;
+		}
+		if (countdownTimerRef.current) {
+			clearInterval(countdownTimerRef.current);
+			countdownTimerRef.current = null;
+		}
+		setReconnectAt(null);
+		setRetryCountdown(0);
+	}, []);
+
+	const scheduleReconnect = useCallback((delayMs: number) => {
+		if (!Number.isFinite(delayMs) || delayMs <= 0) {
+			return;
+		}
+		cancelReconnect();
+		const deadline = Date.now() + delayMs;
+		setReconnectAt(deadline);
+		setRetryCountdown(Math.max(1, Math.ceil(delayMs / 1000)));
+		countdownTimerRef.current = setInterval(() => {
+			const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+			setRetryCountdown(remaining);
+		}, 250);
+		reconnectTimerRef.current = setTimeout(() => {
+			cancelReconnect();
+			void connectRef.current?.();
+		}, delayMs);
+	}, [cancelReconnect]);
 
 	useEffect(() => {
 		if (!path) {
@@ -116,15 +152,26 @@ export const TerminalSftpPanel = memo(function TerminalSftpPanel({
 				setShowFilter(false);
 				setFilterText('');
 			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
 				setEntries([]);
-				setErrorText(error instanceof Error ? error.message : String(error));
+				setErrorText(message);
+				// info 连接已丢失时读取目标退避延迟，安排自动重连并保留手动重试入口
+				if (/断开|disconnected|connection.*closed/i.test(message)) {
+					setConnectionId(null);
+					const delay = (await shell
+						.invoke('term:sftpReconnectDelay', profile)
+						.catch(() => null)) as { ok?: boolean; retryAfterMs?: number } | null;
+					if (delay?.ok && typeof delay.retryAfterMs === 'number' && delay.retryAfterMs > 0) {
+						scheduleReconnect(delay.retryAfterMs);
+					}
+				}
 			} finally {
 				if (requestSeqRef.current === requestSeq) {
 					setLoading(false);
 				}
 			}
 		},
-		[connectionId, onPathChange, shell]
+		[connectionId, onPathChange, profile, scheduleReconnect, shell]
 	);
 
 	const connect = useCallback(
@@ -132,6 +179,7 @@ export const TerminalSftpPanel = memo(function TerminalSftpPanel({
 			setAutoConnectAttempted(true);
 			setConnecting(true);
 			setErrorText('');
+			cancelReconnect();
 			if (passwordOverride) {
 				setAuthPrompt(null);
 			}
@@ -140,13 +188,23 @@ export const TerminalSftpPanel = memo(function TerminalSftpPanel({
 					passwordOverride: passwordOverride || null,
 				})) as
 					| { ok: true; connectionId: string; initialPath: string }
-					| { ok: false; error?: string; authRequired?: { kind: 'password' | 'passphrase'; prompt: string } };
+					| {
+							ok: false;
+							error?: string;
+							authRequired?: { kind: 'password' | 'passphrase'; prompt: string };
+							retryAfterMs?: number;
+					  };
 				if (!result.ok) {
 					if (result.authRequired) {
 						setAuthPrompt(result.authRequired);
 						return;
 					}
-					throw new Error(result.error || 'SFTP connect failed');
+					setErrorText(result.error || 'SFTP connect failed');
+					// info 连接失败按主进程退避值安排自动重连
+					if (typeof result.retryAfterMs === 'number' && result.retryAfterMs > 0) {
+						scheduleReconnect(result.retryAfterMs);
+					}
+					return;
 				}
 				if (passwordOverride) {
 					await shell
@@ -165,21 +223,37 @@ export const TerminalSftpPanel = memo(function TerminalSftpPanel({
 				setConnecting(false);
 			}
 		},
-		[loadDirectory, path, profile, shell]
+		[cancelReconnect, loadDirectory, path, profile, scheduleReconnect, shell]
 	);
+	connectRef.current = connect;
+
+	const retryNow = useCallback(() => {
+		cancelReconnect();
+		void connectRef.current?.();
+	}, [cancelReconnect]);
 
 	useEffect(() => {
 		if (!visible) {
 			setContextMenu(null);
 			setAuthPrompt(null);
 			setAutoConnectAttempted(false);
+			cancelReconnect();
 			void disconnect();
 			return;
 		}
 		if (!connectionId && !connecting && !authPrompt && !autoConnectAttempted) {
 			void connect();
 		}
-	}, [authPrompt, autoConnectAttempted, connect, connecting, connectionId, disconnect, visible]);
+	}, [
+		authPrompt,
+		autoConnectAttempted,
+		cancelReconnect,
+		connect,
+		connecting,
+		connectionId,
+		disconnect,
+		visible,
+	]);
 
 	useEffect(() => {
 		if (!visible) {
@@ -194,7 +268,13 @@ export const TerminalSftpPanel = memo(function TerminalSftpPanel({
 		return () => window.removeEventListener('mousedown', onPointerDown);
 	}, [visible]);
 
-	useEffect(() => () => void disconnect(), [disconnect]);
+	useEffect(
+		() => () => {
+			cancelReconnect();
+			void disconnect();
+		},
+		[cancelReconnect, disconnect]
+	);
 
 	const filteredEntries = useMemo(() => {
 		if (!entries) {
@@ -211,11 +291,15 @@ export const TerminalSftpPanel = memo(function TerminalSftpPanel({
 	const hasFilterQuery = showFilter && filterText.trim().length > 0;
 	const connectionBadgeLabel = connecting
 		? t('app.universalTerminalSftpConnecting')
-		: loading
-			? t('app.universalTerminalSftpLoading')
-			: busyMessage
-				? t('app.universalTerminalSftpWorking')
-				: t('app.universalTerminalSftpConnected');
+		: reconnectAt
+			? t('app.universalTerminalSftpReconnectWait', { seconds: String(retryCountdown) })
+			: loading
+				? t('app.universalTerminalSftpLoading')
+				: busyMessage
+					? t('app.universalTerminalSftpWorking')
+					: connectionId
+						? t('app.universalTerminalSftpConnected')
+						: t('app.universalTerminalSftpDisconnected');
 	const entrySummaryLabel =
 		entries === null
 			? t('app.universalTerminalSftpEntrySummaryPending')
@@ -675,7 +759,26 @@ export const TerminalSftpPanel = memo(function TerminalSftpPanel({
 			</div>
 
 			<div className="ref-uterm-sftp-body">
-				{errorText ? <div className="ref-uterm-sftp-alert">{errorText}</div> : null}
+				{errorText ? (
+					<div className="ref-uterm-sftp-alert">
+						<span>{errorText}</span>
+						{reconnectAt ? (
+							<>
+								<span>
+									{t('app.universalTerminalSftpReconnectWait', { seconds: String(retryCountdown) })}
+								</span>
+								<button
+									type="button"
+									className="ref-uterm-sftp-head-btn ref-uterm-sftp-head-btn--primary"
+									onClick={retryNow}
+									disabled={connecting}
+								>
+									{t('app.universalTerminalSftpRetryNow')}
+								</button>
+							</>
+						) : null}
+					</div>
+				) : null}
 				{connecting ? <div className="ref-uterm-sftp-state">{t('app.universalTerminalSftpConnecting')}</div> : null}
 				{!connecting && loading ? <div className="ref-uterm-sftp-state">{t('app.universalTerminalSftpLoading')}</div> : null}
 				{!connecting && !loading && entries ? (

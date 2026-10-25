@@ -1,3 +1,6 @@
+// info 错误出口复用统一外发闸，避免客户端错误信息泄露运行期凭据
+import { guardOutbound } from '../../aiRuntime/core/outboundGuardCore';
+
 export type ErrorCode =
   | 'UNKNOWN'
   | 'NOT_FOUND'
@@ -186,7 +189,12 @@ export function redactSensitiveInfo(input: string): string {
     }
   }
 
-  return result;
+  // info 再走统一外发闸，覆盖 GitHub/AWS/JWT/私钥等前缀凭据
+  return guardOutbound({
+    text: result,
+    channel: 'error-report',
+    policy: { defaultAction: 'redact' },
+  }).text;
 }
 
 export function sanitizeErrorForClient(error: unknown): {

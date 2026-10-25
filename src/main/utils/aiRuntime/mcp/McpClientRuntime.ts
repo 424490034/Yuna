@@ -604,11 +604,30 @@ class McpClientRuntimeClass {
   // info 无需用户交互。失败返回 false（调用方上抛原错误），不影响主流程
   private async reconnectForAuthRefresh(serverId: string): Promise<boolean> {
     try {
+      // info 401 先在原地用 refresh_token 刷新并持久化，再重连使 transport 拿到新 token
+      const managed = this.servers.get(serverId);
+      const config = managed?.config;
+      if (config && config.baseUrl) {
+        const provider = await this.loadPersistentAuthProvider(config);
+        if (provider) {
+          try {
+            const { auth } = await import('@modelcontextprotocol/sdk/client/auth');
+            const result = await auth(provider, { serverUrl: new URL(config.baseUrl) });
+            aiLogger.info(
+              `[McpRuntime] ${config.name} OAuth 原地刷新结果: ${result}`,
+            );
+          } catch (refreshErr) {
+            aiLogger.warn(
+              `[McpRuntime] ${config.name} OAuth 原地刷新失败，回退重连: ${refreshErr instanceof Error ? refreshErr.message : String(refreshErr)}`,
+            );
+          }
+        }
+      }
       await this.disconnect(serverId);
       const info = await this.connect(serverId);
       return info.status === 'connected';
     } catch (err) {
-      aiLogger.warn(`[McpRuntime] 凭据刷新重连失败: ${err instanceof Error ? err.message : String(err)}`);
+      aiLogger.warn(`[McpRuntime] 凭证刷新重连失败: ${err instanceof Error ? err.message : String(err)}`);
       return false;
     }
   }

@@ -164,16 +164,16 @@ export class AIAudioAgent {
   }
 
   /**
-   * 语音转文本 (STT) - 代理到 GPTAudioAgent (GPT-4o-Audio)
+   * 语音转文本 (STT) - 优先标准 transcriptions，回退对话式 audio 输入
    * @param audioPath 音频文件路径
-   * @param options 选项 (目前 GPTAudioAgent 实现暂忽略这些选项，使用默认的严格转录模式)
-   * @returns 转录的文本
+   * @param options 转写选项（模型/语言/提示词）
+   * @returns 转录后的文本
    */
   public async speechToText(
     audioPath: string,
-    _options: STTOptions = {},
+    options: STTOptions = {},
   ): Promise<string> {
     console.log('[AIAudioAgent] STT delegating to GPTAudioAgent...');
-    return GPTAudioAgent.getInstance().speechToText(audioPath);
+    return GPTAudioAgent.getInstance().speechToText(audioPath, options);
   }
 }

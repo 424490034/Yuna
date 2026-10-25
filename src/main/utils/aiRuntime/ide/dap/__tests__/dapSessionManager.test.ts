@@ -151,6 +151,7 @@ describe('DapSessionManager', () => {
       cwd: dir,
       customAdapter: { command: process.execPath, args: [script] },
       timeoutMs: 5000,
+      processApproved: true,
     });
     expect(summary.state).toBe('stopped');
   }
@@ -162,6 +163,7 @@ describe('DapSessionManager', () => {
       cwd: dir,
       customAdapter: { command: process.execPath, args: [script] },
       timeoutMs: 5000,
+      processApproved: true,
     });
     expect(summary.stopReason).toBe('breakpoint');
     expect(summary.frameId).toBe(7);
@@ -227,6 +229,7 @@ describe('DapSessionManager', () => {
         cwd: dir,
         customAdapter: { command: process.execPath, args: [script] },
         timeoutMs: 5000,
+        processApproved: true,
       }),
     ).rejects.toThrow('仍活跃');
   });

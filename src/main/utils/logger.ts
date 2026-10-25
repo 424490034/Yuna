@@ -4,7 +4,16 @@ import log from 'electron-log';
 import is from 'electron-is';
 import path from 'node:path';
 import { LOG_PATH } from '../config/folderAssets';
-import { redactCredentials } from './aiRuntime/core/credentialPatternsCore';
+import { guardOutbound } from './aiRuntime/core/outboundGuardCore';
+
+/** 日志出口统一过外发闸（命中凭据即脱敏，避免日志落盘泄露） */
+function guardLogText(text: string): string {
+  return guardOutbound({
+    text,
+    channel: 'log',
+    policy: { defaultAction: 'redact' },
+  }).text;
+}
 
 /** 递归清洗日志参数中的凭据（字符串/数组/对象/错误） */
 export function sanitizeLogValue(value: unknown, depth = 0): unknown {
@@ -12,12 +21,12 @@ export function sanitizeLogValue(value: unknown, depth = 0): unknown {
     return '[depth-limit]';
   }
   if (typeof value === 'string') {
-    return redactCredentials(value).text;
+    return guardLogText(value);
   }
   if (value instanceof Error) {
-    const cleaned = new Error(redactCredentials(value.message).text);
+    const cleaned = new Error(guardLogText(value.message));
     cleaned.name = value.name;
-    cleaned.stack = value.stack ? redactCredentials(value.stack).text : undefined;
+    cleaned.stack = value.stack ? guardLogText(value.stack) : undefined;
     return cleaned;
   }
   if (Array.isArray(value)) {

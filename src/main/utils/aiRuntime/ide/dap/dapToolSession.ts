@@ -8,7 +8,7 @@
  */
 
 import path from 'node:path';
-import { dapSessionManager } from './dapSessionManager';
+import { dapSessionManager, type DapProcessApproval } from './dapSessionManager';
 
 /** 只读动作（不修改进程状态、不执行程序） */
 export const DEBUG_READONLY_ACTIONS: ReadonlySet<string> = new Set([
@@ -102,6 +102,10 @@ export interface DapToolActionInput {
   moduleCount?: number;
   /** 等待超时（秒） */
   timeoutSec?: number;
+  /** 上游已完成用户审批（聊天工具门禁通过后置 true） */
+  processApproved?: boolean;
+  /** 反向请求审批回调（runInTerminal/startDebugging） */
+  approveReverseRequest?: DapProcessApproval;
 }
 
 /** 结果截断上限 */
@@ -134,6 +138,10 @@ function resolveInsideWorkspace(workspaceRoot: string, input: string): string {
  */
 export async function runDapToolAction(input: DapToolActionInput): Promise<string> {
   const timeoutMs = input.timeoutSec ? input.timeoutSec * 1000 : undefined;
+  // info 每次工具调用刷新反向请求审批回调，避免沿用上一轮已中止的交互上下文
+  if (input.approveReverseRequest) {
+    dapSessionManager.setReverseApproval(input.threadId, input.approveReverseRequest);
+  }
   try {
     switch (input.action) {
       case 'launch': {
@@ -144,6 +152,7 @@ export async function runDapToolAction(input: DapToolActionInput): Promise<strin
         const cwd = input.cwd
           ? resolveInsideWorkspace(input.workspaceRoot, input.cwd)
           : input.workspaceRoot;
+        // info 上游聊天门禁已确认，进程边界携带审批标记
         const summary = await dapSessionManager.launch({
           threadId: input.threadId,
           program,
@@ -151,6 +160,10 @@ export async function runDapToolAction(input: DapToolActionInput): Promise<strin
           ...(input.adapter ? { adapter: input.adapter } : {}),
           ...(input.args ? { args: input.args } : {}),
           ...(timeoutMs ? { timeoutMs } : {}),
+          processApproved: input.processApproved === true,
+          ...(input.approveReverseRequest
+            ? { approveReverseRequest: input.approveReverseRequest }
+            : {}),
         });
         return format(summary);
       }
@@ -163,6 +176,10 @@ export async function runDapToolAction(input: DapToolActionInput): Promise<strin
           ...(input.port ? { port: input.port } : {}),
           ...(input.pid ? { pid: input.pid } : {}),
           ...(timeoutMs ? { timeoutMs } : {}),
+          processApproved: input.processApproved === true,
+          ...(input.approveReverseRequest
+            ? { approveReverseRequest: input.approveReverseRequest }
+            : {}),
         });
         return format(summary);
       }
