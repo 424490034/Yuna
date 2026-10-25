@@ -861,7 +861,12 @@ import {
   type TranscriptAppender,
 } from './subAgentTranscriptCore';
 import { getAgentTombstonePath, serializeTombstoneRecord } from './subagentTombstoneCore';
-import { defaultSubagentTranscriptRoot, updateSubagentInit, writeSubagentInit } from './subagentInitStore';
+import {
+  defaultSubagentTranscriptRoot,
+  readSubagentTranscript,
+  updateSubagentInit,
+  writeSubagentInit,
+} from './subagentInitStore';
 import type { SubagentInitRecord, SubagentPersistStatus } from './subagentInitCore';
 import { reviveSubagentWithDeps } from './subagentReviveService';
 // info 子代理终态 sidecar 配对落盘（md 正文 + JSON 结果）
@@ -16481,6 +16486,9 @@ export async function resumeSubagentFromInit(params: {
     deps: {
       tools: tools as unknown as Record<string, unknown>,
       listTaskIds: () => subAgentRegistry.list(record.threadId).map((task) => task.id),
+      // info 冷恢复读取上次转录，按进度续跑
+      readTranscript: async (target) =>
+        root ? readSubagentTranscript(root, target.threadId, target.agentId) : null,
       markResumed: async (target, resumedTaskId) => {
         if (!root) {
           return;

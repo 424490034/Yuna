@@ -18,6 +18,8 @@ export interface SubagentReviveDeps {
   tools: Record<string, unknown>;
   /** 线程当前任务 id 列表 */
   listTaskIds: () => string[];
+  /** 读取上次执行转录（可选；存在时按进度续跑） */
+  readTranscript?: (record: SubagentInitRecord) => Promise<string | null>;
   /** 回写恢复结果（新任务 id） */
   markResumed: (record: SubagentInitRecord, resumedTaskId?: string) => Promise<void>;
 }
@@ -49,9 +51,15 @@ export async function reviveSubagentWithDeps(params: {
   }
   const before = new Set(deps.listTaskIds());
   try {
+    // info 冷恢复：有转录时携带上次进度，避免从初始任务重派重复副作用
+    const transcript = deps.readTranscript ? await deps.readTranscript(record) : null;
+    const resumeContext =
+      transcript && transcript.trim()
+        ? `\n\n【上次执行进度（从此继续，不要重复已完成步骤）】\n${transcript.slice(-12000)}`
+        : '';
     const text = await taskCreate.execute(
       {
-        prompt: record.task,
+        prompt: `${record.task}${resumeContext}`,
         ...(record.subagentType ? { subagentType: record.subagentType } : {}),
         ...(record.keepAlive === true ? { keepAlive: true } : {}),
       },

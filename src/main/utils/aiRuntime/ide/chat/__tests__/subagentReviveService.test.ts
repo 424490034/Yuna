@@ -49,8 +49,30 @@ describe('reviveSubagentWithDeps', () => {
     expect(resumed[0]?.taskId).toBe('ta-2');
   });
 
-  it('TaskCreate 缺失或返回 error 时不回写', async () => {
-    const missing = await reviveSubagentWithDeps({
+  it('存在转录时携带上次进度续跑', async () => {
+    let receivedPrompt = '';
+    const result = await reviveSubagentWithDeps({
+      record: makeRecord(),
+      deps: {
+        tools: {
+          TaskCreate: {
+            execute: async (input: Record<string, unknown>) => {
+              receivedPrompt = String(input.prompt);
+              return 'task created: ta-2';
+            },
+          },
+        },
+        listTaskIds: () => ['ta-1'],
+        readTranscript: async () => '已完成步骤 A；下一步 B',
+        markResumed: async () => undefined,
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(receivedPrompt).toContain('继续整理仓库');
+    expect(receivedPrompt).toContain('已完成步骤 A');
+  });
+
+  it('TaskCreate 缺失或返回 error 时不回写', async () => {    const missing = await reviveSubagentWithDeps({
       record: makeRecord(),
       deps: { tools: {}, listTaskIds: () => [], markResumed: async () => undefined },
     });
