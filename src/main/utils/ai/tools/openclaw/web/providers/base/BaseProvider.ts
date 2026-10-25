@@ -66,9 +66,19 @@ export abstract class BaseWebSearchProvider {
     return key;
   }
 
+  /** 读取可用 API Key 数量（含去空） */
+  getApiKeyCount(): number {
+    return this.providerConfig.apiKeys.filter((key) => key.trim() !== '').length;
+  }
+
+  /** 重置轮转下标（手动重试前回到首个 Key） */
+  resetApiKeyRotation(): void {
+    this.currentKeyIndex = 0;
+  }
+
   /**
-   * 验证 Provider 连接
-   * @param capability - 需要检查的能力
+   * 验证 Provider 配置
+   * @param capability - 需要的能力
    * @returns 验证结果
    */
   abstract checkProvider(capability: WebSearchCapability): Promise<WebSearchCheckProviderResponse>;

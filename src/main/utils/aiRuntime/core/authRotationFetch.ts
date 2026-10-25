@@ -9,6 +9,10 @@
  */
 
 import { createAuthPool, type AuthPool } from './authPoolCore';
+import {
+  hasAccessTokenRefreshHandler,
+  refreshAccessTokenForProvider,
+} from './providerTokenRefreshHook';
 import { aiLogger } from '../../logger';
 
 /** 单个 provider 的鉴权池 */
@@ -164,7 +168,8 @@ export function withAuthKeyRotation(
   baseFetch: typeof fetch,
 ): typeof fetch {
   const uniqueKeys = [...new Set(keys.map((key) => key.trim()).filter((key) => key.length > 0))];
-  if (!providerId || uniqueKeys.length <= 1) {
+  // info 单 Key 但存在 OAuth 刷新实现时仍需包装，用于 401 原地刷新后重试
+  if (!providerId || (uniqueKeys.length <= 1 && !hasAccessTokenRefreshHandler(providerId))) {
     return baseFetch;
   }
   const pool = poolFor(providerId, uniqueKeys);
@@ -188,6 +193,20 @@ export function withAuthKeyRotation(
     const tried = new Set<string>([preferred]);
     let current = preferred;
     let response = await baseFetch(buildRequest(request));
+    // info 401 优先原地刷新同一凭据，刷新成功后再重试一次，失败才进入 Key 轮转
+    if (response.status === 401) {
+      const refreshed = await refreshAccessTokenForProvider(providerId);
+      if (refreshed && refreshed !== current) {
+        await response.body?.cancel().catch(() => undefined);
+        aiLogger.info(`[aiRuntime] 401 原地刷新凭据后重试: provider=${providerId}`);
+        const rewritten = rewriteRequestKey(request.url, request.headers, current, refreshed);
+        request.url = rewritten.url;
+        request.headers = rewritten.headers;
+        current = refreshed;
+        tried.add(refreshed);
+        response = await baseFetch(buildRequest(request));
+      }
+    }
     while (
       isAuthFailureStatus(response.status) &&
       tried.size < uniqueKeys.length

@@ -21,6 +21,7 @@ import {
   refreshCodexToken,
   type ProviderTokenRefreshResult,
 } from './providerTokenRefreshCore';
+import { registerAccessTokenRefreshHandler } from '../../core/providerTokenRefreshHook';
 import { fetchAntigravityProjectId } from '../../../nodeServer/server/ideAsync/antigravityOauth';
 import { stripLeakedMockModels } from '../../../nodeServer/server/ideAsync/settingsSnapshotSanitize';
 
@@ -323,7 +324,52 @@ export async function ensureFreshIdeProviderToken(modelId?: string): Promise<voi
     inflight.set(provider.id as string, task);
     await task;
   } catch (err) {
-    // info 刷新链路任何异常不阻断对话轮
-    aiLogger.warn(`[ide-token] 凭证刷新流程异常: ${err instanceof Error ? err.message : String(err)}`);
+    // info 刷新链路任何异常都兜底对话层
+    aiLogger.warn(`[ide-token] 凭证刷新服务异常: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
+
+/**
+ * 立即刷新指定 provider 的 OAuth access token（401 原地刷新入口）
+ *
+ * @param providerId provider 标识
+ * @returns 刷新后的 apiKey；无 OAuth 凭据或失败返回 null
+ */
+export async function refreshIdeProviderTokenNow(
+  providerId: string,
+): Promise<string | null> {
+  const snapshot = readSnapshot();
+  const providers = Array.isArray(snapshot.models?.providers)
+    ? (snapshot.models.providers as ProviderRecord[])
+    : [];
+  const provider = providers.find((entry) => entry.id === providerId);
+  if (!provider) {
+    return null;
+  }
+  const target = extractRefreshTarget(provider);
+  if (!target) {
+    return null;
+  }
+  const existing = inflight.get(providerId);
+  if (existing) {
+    await existing;
+  } else {
+    const task = refreshAndPersist(providerId, target.kind, target.refreshToken).finally(() => {
+      inflight.delete(providerId);
+    });
+    inflight.set(providerId, task);
+    await task;
+  }
+  const latest = readSnapshot().models?.providers;
+  const refreshed = Array.isArray(latest)
+    ? (latest as ProviderRecord[]).find((entry) => entry.id === providerId)
+    : undefined;
+  return typeof refreshed?.apiKey === 'string' && refreshed.apiKey.trim()
+    ? refreshed.apiKey
+    : null;
+}
+
+// info 注册核心层 401 原地刷新钩子（通配：按实际 providerId 即时定位 OAuth 凭据）
+registerAccessTokenRefreshHandler('*', (providerId) =>
+  refreshIdeProviderTokenNow(providerId),
+);

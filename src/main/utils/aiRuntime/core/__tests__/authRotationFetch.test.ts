@@ -19,6 +19,10 @@ import {
   isAuthFailureStatus,
   withAuthKeyRotation,
 } from '../authRotationFetch';
+import {
+  clearAccessTokenRefreshHandlers,
+  registerAccessTokenRefreshHandler,
+} from '../providerTokenRefreshHook';
 
 /** 构造按序返回状态码的假 fetch */
 function makeFetch(statuses: number[]): {
@@ -42,6 +46,7 @@ function makeFetch(statuses: number[]): {
 describe('authRotationFetch', () => {
   beforeEach(() => {
     clearAuthRotationState();
+    clearAccessTokenRefreshHandlers();
   });
 
   it('判定凭据失败状态', () => {
@@ -63,6 +68,20 @@ describe('authRotationFetch', () => {
     expect(response.status).toBe(200);
     expect(calls).toHaveLength(2);
     expect(calls[0]?.headers.get('authorization')).toBe('Bearer k1');
+    expect(calls[1]?.headers.get('authorization')).toBe('Bearer k2');
+  });
+
+  it('401 先原地刷新同一凭据再重试（单 Key 也生效）', async () => {
+    registerAccessTokenRefreshHandler('openai', async () => 'k2');
+    const { fetchImpl, calls } = makeFetch([401, 200]);
+    const fetchWithRotation = withAuthKeyRotation('openai', ['k1'], fetchImpl);
+    const response = await fetchWithRotation('https://api.test/v1/chat', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer k1' },
+      body: '{}',
+    });
+    expect(response.status).toBe(200);
+    expect(calls).toHaveLength(2);
     expect(calls[1]?.headers.get('authorization')).toBe('Bearer k2');
   });
 
