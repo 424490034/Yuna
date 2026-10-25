@@ -6,6 +6,7 @@ import { Elysia } from 'elysia'
 import { AIKnowledgeStore } from '../../../nodeServer/store/ai/knowledge'
 import { KnowledgeSearchService } from '../../../ai/tools/repository/KnowledgeSearchService'
 import { EmbeddingService } from '../../../ai/tools/repository/EmbeddingService'
+import { KnowledgeSnapshotReader } from '../../core/KnowledgeSnapshotReader'
 import {
   mergeSearchResults,
   normalizeKnowledgeSearchRequest,
@@ -90,5 +91,17 @@ export const knowledgeRoutes = new Elysia({ prefix: '/knowledge-bases' })
         error: { message: `Knowledge base not found: ${id}`, type: 'invalid_request_error' },
       })
     }
-    return toKnowledgeBaseSummary(detail)
+    // info 索引快照：读取向量库配置与索引元数据，读取失败不阻断详情返回
+    const snapshot = await KnowledgeSnapshotReader.readSnapshot(id)
+    return {
+      ...toKnowledgeBaseSummary(detail),
+      indexSnapshot: snapshot.success && snapshot.data
+        ? {
+            config: snapshot.data.config,
+            indexMetadata: snapshot.data.indexMetadata,
+            chunkCount: snapshot.data.chunkCount,
+            readAt: snapshot.data.readAt,
+          }
+        : null,
+    }
   })

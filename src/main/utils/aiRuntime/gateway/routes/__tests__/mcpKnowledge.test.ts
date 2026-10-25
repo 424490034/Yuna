@@ -57,11 +57,17 @@ jest.mock('../../../../logger', () => ({
   aiLogger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
 }));
 
+// info 知识库索引快照桩（避免测试拉起 better-sqlite3）
+jest.mock('../../../core/KnowledgeSnapshotReader', () => ({
+  KnowledgeSnapshotReader: { readSnapshot: jest.fn() },
+}));
+
 import { bearer } from '@elysia/bearer';
 import { Elysia } from 'elysia';
 
 import { authorizeApiRequest } from '../../middleware/auth';
 import { screenRequestSource } from '../../middleware/sourceGuard';
+import { KnowledgeSnapshotReader } from '../../../core/KnowledgeSnapshotReader';
 import { knowledgeRoutes } from '../knowledge';
 import { mcpRoutes } from '../mcp';
 
@@ -146,6 +152,22 @@ function seedKnowledge(): void {
   mockGetKnowledgeList.mockResolvedValue({ list: [base] });
   mockGetKnowledgeDetail.mockResolvedValue(base);
   mockGetIndexedBases.mockResolvedValue([base]);
+  // info 索引快照默认返回成功数据
+  (KnowledgeSnapshotReader.readSnapshot as jest.Mock).mockResolvedValue({
+    success: true,
+    data: {
+      config: { totalDocs: 3, dimension: 1536, metric: 'cosine', docCount: 3 },
+      indexMetadata: {
+        version: 1,
+        totalChunks: 12,
+        indexedChunks: 12,
+        failedChunks: 0,
+        status: 'healthy',
+      },
+      chunkCount: 12,
+      readAt: 1_700_000_000_000,
+    },
+  });
   mockSearch.mockResolvedValue([
     {
       chunkId: 'c1',
@@ -267,6 +289,19 @@ describe('网关 MCP / 知识库路由', () => {
     mockGetKnowledgeDetail.mockResolvedValue(null);
     const response = await app.handle(makeRequest('/v1/knowledge-bases/9'));
     expect(response.status).toBe(404);
+  });
+
+  // info 详情返回索引快照（配置 + 索引元数据）
+  it('GET /v1/knowledge-bases/:id 返回索引快照', async () => {
+    const response = await app.handle(makeRequest('/v1/knowledge-bases/1'));
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      id: number;
+      indexSnapshot: { chunkCount: number; indexMetadata: { status: string } } | null;
+    };
+    expect(payload.id).toBe(1);
+    expect(payload.indexSnapshot?.chunkCount).toBe(12);
+    expect(payload.indexSnapshot?.indexMetadata.status).toBe('healthy');
   });
 
   it('POST /v1/knowledge-bases/search 跨库检索并排序', async () => {
