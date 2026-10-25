@@ -45,6 +45,14 @@ export interface CompactionNoticeMeta {
   freedTokens?: number;
   /** 压缩发生时间戳（毫秒） */
   at: number;
+  /** 压缩线路（原生压缩时携带签名，供跨轮回放） */
+  line?: 'native' | 'local-summary';
+  /** 原生压缩签名块 */
+  signature?: string;
+  /** 产生签名的模型 id */
+  modelId?: string;
+  /** 工具集修订号 */
+  toolsRevision?: string;
   /**
    * 被压缩区间内 TaskCreate 工具调用 id 集合（子 Agent 卡片锚点）。
    * 压缩会整条丢弃原 assistant 消息，卡片锚点随之丢失；此处随摘要消息保留，
