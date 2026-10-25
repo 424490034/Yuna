@@ -324,7 +324,7 @@ import {
   recordThreadContextSnapshot,
 } from './contextAttributionStore';
 // info 稳定前缀指纹：真实 wire tools/system 字节一致性可观测（工具变更即失效）
-import { computeStablePrefix } from './contextEntries/stablePrefix';
+import { computeStablePrefix, createStablePrefixFreezer } from './contextEntries/stablePrefix';
 // info 发送前双向核验（条目账本 vs 派生视图；不一致只告警）
 import { checkEntryConsistency } from './contextEntries/entryConsistency';
 // info 会话回退工具桥接（落盘由存储层执行，避免循环依赖）
@@ -339,6 +339,9 @@ import { judgeNativeCompaction } from './nativeCompaction/nativeCompactionCapabi
 import { resolveNativeCompactionBaseUrl } from './nativeCompaction/nativeCompactionEndpointCore';
 import { executeResponsesCompaction } from './nativeCompaction/responsesCompactionClientCore';
 import { buildCompactionReplayMessage } from './compactionReplayCore';
+import { CompactionAbortError, isCompactionAbort } from './compactionAbortCore';
+import { nextSpawnDepth } from './spawnDepthCore';
+import { createCompactionPreserveStore } from './nativeCompaction/compactionPreserveStore';
 import { splitCompactionPrefix } from './nativeCompaction/anthropicCompactionPrefixCore';
 // info 思考回放：丢弃无签名/截断思考块，避免 Anthropic 400
 import { planThinkingReplay } from '../../core/thinkingReplayCore';
@@ -1988,11 +1991,15 @@ async function extendHistorySummary(
 /** 原生压缩开关环境变量 */
 const NATIVE_COMPACTION_ENV = 'YUAN_NATIVE_COMPACTION';
 
-/** 原生压缩结果复用缓存（同前缀指纹只压缩一次，preserveData 语义） */
-const nativeCompactionReuseCache = new Map<
-  string,
-  { summary: string; signature?: string; usage?: { inputTokens?: number; outputTokens?: number } }
->();
+/** 原生压缩结果复用缓存（同前缀指纹只压缩一次，preserveData 语义；有界 LRU） */
+const nativeCompactionReuseCache = createCompactionPreserveStore<{
+  summary: string;
+  signature?: string;
+  usage?: { inputTokens?: number; outputTokens?: number };
+}>();
+
+/** 稳定前缀冻结（线程+模型作用域，指纹一致复用同一对象） */
+const stablePrefixFreezer = createStablePrefixFreezer();
 
 /** 原生压缩是否开启 */
 function isNativeCompactionEnabled(): boolean {
@@ -2118,7 +2125,7 @@ async function tryNativeCompaction(input: {
     return { ok: true, ...cached, reused: true };
   }
   if (input.signal?.aborted) {
-    throw new Error('原生压缩已取消');
+    throw new CompactionAbortError();
   }
   // info 压缩请求复用 provider 代理通道（与主对话同源）
   const proxyFetch = input.config.proxyUrl
@@ -3923,6 +3930,8 @@ export interface IdeInteractionContext {
   agentTitle?: string;
   /** 子代理会话标记（嵌套子 agent 工具集构建时打标；主轮/团队专家不传） */
   subagent?: boolean;
+  /** 当前子代理派生深度（主轮为 0；嵌套派生 +1） */
+  agentDepth?: number;
   /**
    * 用户拒绝审批回调（轮次启动时由事件循环注入，拒绝计入错误上限计数）。
    * 工具 execute 作用域无法直接访问事件循环的计数闭包，经此回调桥接。
@@ -4557,7 +4566,18 @@ async function finalizeTaskWorktree(taskId: string, success: boolean): Promise<v
  * @param threadId 线程 id
  * @returns 是否允许派生与解释
  */
-async function waitForSpawnSlot(threadId: string): Promise<{ allowed: boolean; explanation: string }> {
+/** 读取子代理任务运行期深度（缺省 0） */
+function readTaskDepth(task: SubAgentTask): number {
+  const runtime = task.runtime as { depth?: unknown } | undefined;
+  return typeof runtime?.depth === 'number' && Number.isFinite(runtime.depth)
+    ? runtime.depth
+    : 0;
+}
+
+async function waitForSpawnSlot(
+  threadId: string,
+  depth = 0,
+): Promise<{ allowed: boolean; explanation: string }> {
   const configured = Number(process.env.YUAN_SUBAGENT_MAX_CONCURRENCY);
   const policy = createSpawnPolicyCore({
     maxDepth: 3,
@@ -4576,7 +4596,7 @@ async function waitForSpawnSlot(threadId: string): Promise<{ allowed: boolean; e
     ...(Number.isFinite(perTaskBudget) && perTaskBudget > 0 ? { perTaskBudget } : {}),
   };
   let decision = policy.decide({
-    depth: 0,
+    depth,
     requested: 1,
     activeCount: activeCount(),
     ...budgetFields,
@@ -4588,7 +4608,7 @@ async function waitForSpawnSlot(threadId: string): Promise<{ allowed: boolean; e
     while (!decision.allowed && decision.backpressure && Date.now() < deadline) {
       await new Promise<void>((resolve) => setTimeout(resolve, 500));
       decision = policy.decide({
-        depth: 0,
+        depth,
         requested: 1,
         activeCount: activeCount(),
         ...budgetFields,
@@ -8308,7 +8328,8 @@ export async function buildIdeToolSet(
               ? renderForkContext(threadRecentMessages.get(threadId))
               : '';
           // info 派生闸：深度/并发/预算三闸；超限回压等待后仍不可用则拒绝并带解释
-          const spawn = await waitForSpawnSlot(threadId);
+          const childDepth = nextSpawnDepth(interaction?.agentDepth ?? 0);
+          const spawn = await waitForSpawnSlot(threadId, childDepth);
           if (!spawn.allowed) {
             return `error: ${spawn.explanation}`;
           }
@@ -8321,7 +8342,7 @@ export async function buildIdeToolSet(
             ]
               .filter(Boolean)
               .join('\n\n'),
-            { controller },
+            { controller, depth: childDepth },
           );
           // info 持久化初始记录：重启冷恢复按此重建未完成轮次
           const taskPrompt = task.prompt;
@@ -8530,6 +8551,8 @@ export async function buildIdeToolSet(
                       signal: controller.signal,
                       // info 子代理标记：settingsApproval 门禁据此判子代理（用户未驱动）
                       subagent: true,
+                      // info 嵌套派生深度：TaskCreate 据此计算子任务深度并进入派生闸
+                      agentDepth: readTaskDepth(task),
                     }
                   : interaction,
                 undefined,
@@ -9168,6 +9191,7 @@ export async function buildIdeToolSet(
               const rawMessage =
                 err instanceof Error ? err.message : String(err);
               const isAbortLike =
+                isCompactionAbort(err) ||
                 (err instanceof Error && err.name === 'AbortError') ||
                 rawMessage.includes('aborted') ||
                 rawMessage.includes('已中止');
@@ -14520,17 +14544,21 @@ export async function runIdeChatTurn(
         .slice(0, 10);
       const systemHash = createHash('sha1').update(cacheSystem as string).digest('hex').slice(0, 10);
       // info 稳定前缀指纹：以真实 wire tools/system 字节计算，跨轮一致性与工具变更失效可观测
-      const stablePrefix = computeStablePrefix({
-        system:
-          typeof cacheSystem === 'string'
-            ? cacheSystem
-            : [baseSystem, finalDynamicTail].filter(Boolean).join('\n\n'),
-        tools: toolNames.map((name) => {
-          const tool = (sendTools as Record<string, unknown>)[name];
-          return { name, ...(tool && typeof tool === 'object' ? tool : {}) };
-        }),
-        toolsRevision: toolsHash,
-      });
+      const stablePrefix = stablePrefixFreezer.get(
+        `${threadId}|${resolution.config.modelId}`,
+        () =>
+          computeStablePrefix({
+            system:
+              typeof cacheSystem === 'string'
+                ? cacheSystem
+                : [baseSystem, finalDynamicTail].filter(Boolean).join('\n\n'),
+            tools: toolNames.map((name) => {
+              const tool = (sendTools as Record<string, unknown>)[name];
+              return { name, ...(tool && typeof tool === 'object' ? tool : {}) };
+            }),
+            toolsRevision: toolsHash,
+          }),
+      );
       const msgHashes = turnMessages.map((m, i) => {
         const h = shortHash(stableStringify({ r: m.role, c: m.content }));
         const len = typeof m.content === 'string' ? m.content.length : JSON.stringify(m.content ?? null).length;
