@@ -2,7 +2,13 @@
  * contextOverflowFallbackCore 单测：
  * 超限 → 压缩 → 重试 → 降级换模型 的三段链路与全失败告警。
  */
-import { runOverflowFallback } from '../contextOverflowFallbackCore';
+import {
+  appendOverflowAttempt,
+  buildOverflowAttemptPlan,
+  buildOverflowExhaustedWarning,
+  pickNextOverflowModel,
+  runOverflowFallback,
+} from '../contextOverflowFallbackCore';
 
 /** 记录调用顺序的重试替身 */
 function createRetryStub(
@@ -176,5 +182,33 @@ describe('runOverflowFallback · 全链路失败', () => {
 
     expect(stub.calls).toEqual(['model-a', 'model-a', 'model-b']);
     expect(result.attempts.map((item) => item.modelId)).toEqual(['model-a', 'model-a', 'model-b']);
+  });
+});
+
+describe('overflow attempt plan helpers', () => {
+  it('构造统一计划：首选在前、候选去重保序', () => {
+    expect(buildOverflowAttemptPlan('model-a', ['model-b', 'model-a', 'model-b', 'model-c'])).toEqual([
+      'model-a',
+      'model-b',
+      'model-c',
+    ]);
+    expect(buildOverflowAttemptPlan('model-a')).toEqual(['model-a']);
+  });
+
+  it('按计划顺序返回下一个未尝试模型', () => {
+    const plan = ['model-a', 'model-b', 'model-c'];
+    expect(pickNextOverflowModel(plan, ['model-a'])).toBe('model-b');
+    expect(pickNextOverflowModel(plan, ['model-a', 'model-b'])).toBe('model-c');
+    expect(pickNextOverflowModel(plan, ['model-a', 'model-b', 'model-c'])).toBeUndefined();
+  });
+
+  it('追加失败尝试并渲染含每个失败原因的尝试链', () => {
+    const first = appendOverflowAttempt(undefined, { modelId: 'model-a', reason: '超限' });
+    const second = appendOverflowAttempt(first, { modelId: 'model-b', reason: '压缩失败' });
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(2);
+    const warning = buildOverflowExhaustedWarning(second);
+    expect(warning).toContain('model-a: 超限');
+    expect(warning).toContain('model-b: 压缩失败');
   });
 });
