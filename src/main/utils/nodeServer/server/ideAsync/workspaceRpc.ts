@@ -7,6 +7,8 @@ import { randomUUID } from 'node:crypto';
 import type { LogicFuncProps } from '../../router';
 import { clearGitContextCacheForRoot } from '../../../aiRuntime/ide/chat/gitContextBlock';
 import { copyIntoYunaAttachments } from './yunaImageAttachmentCore';
+import { copyFileChunked } from '../../../aiRuntime/ide/transfer/blobChunkTransfer';
+import { pushWorkspaceTransferProgress } from '../../../aiRuntime/ide/transfer/transferProgressPush';
 import {
   buildMemoryEntrypoint,
   MEMORY_DIR,
@@ -117,6 +119,9 @@ const MAX_LIST_FILES = 5000;
 const MAX_SEARCH_FILES = 50000;
 /** 文本预览默认字节上限（消费端可通过 args.maxBytes 覆盖） */
 const MAX_PREVIEW_BYTES = 1_500_000;
+
+/** 大文件分片复制阈值（字节）：超过后走断点续传 + 摘要校验 + 进度广播 */
+const LARGE_FILE_CHUNK_THRESHOLD = 4 * 1024 * 1024;
 
 /** 最近工作区列表上限：读 workspace 设置域 recentsLimit（clamp 10..500，缺省 20，settings 分层唯一权威来源） */
 const recentsLimit = (): number => readWorkspaceSettingsFromDisk().recentsLimit;
@@ -2377,12 +2382,47 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           continue;
         }
         try {
-          // info force=false + errorOnExist=true：绝不静默覆盖同名条目（探测与落盘间存在竞态时以失败上报）
-          await fs.cp(srcAbs, path.join(dest.abs, finalName), {
-            recursive: srcStat.isDirectory(),
-            errorOnExist: true,
-            force: false,
-          });
+          const targetAbs = path.join(dest.abs, finalName);
+          if (srcStat.isFile() && srcStat.size >= LARGE_FILE_CHUNK_THRESHOLD) {
+            // info 大文件走分片复制：断点续传 + 摘要校验，并按百分比节流广播进度
+            const transferId = randomUUID();
+            let lastBucket = -1;
+            let lastPhase = '';
+            await copyFileChunked(srcAbs, targetAbs, {
+              onProgress: (progress) => {
+                const bucket =
+                  progress.phase === 'verify' ? 100 : Math.floor(progress.percent / 10) * 10;
+                if (progress.phase === lastPhase && bucket === lastBucket) {
+                  return;
+                }
+                lastPhase = progress.phase;
+                lastBucket = bucket;
+                pushWorkspaceTransferProgress({
+                  id: transferId,
+                  name: finalName,
+                  copiedBytes: progress.copiedBytes,
+                  totalBytes: progress.totalBytes,
+                  percent: progress.phase === 'verify' ? 99 : progress.percent,
+                  phase: progress.phase,
+                });
+              },
+            });
+            pushWorkspaceTransferProgress({
+              id: transferId,
+              name: finalName,
+              copiedBytes: srcStat.size,
+              totalBytes: srcStat.size,
+              percent: 100,
+              phase: 'done',
+            });
+          } else {
+            // info force=false + errorOnExist=true：绝不静默覆盖同名条目（探测与落盘间存在竞态时以失败上报）
+            await fs.cp(srcAbs, targetAbs, {
+              recursive: srcStat.isDirectory(),
+              errorOnExist: true,
+              force: false,
+            });
+          }
           imported.push({
             name: finalName,
             rel: destDirRel ? `${destDirRel}/${finalName}` : finalName,

@@ -2619,6 +2619,11 @@ export const createYunaShellMock = () => ({
     subscribePlatformChannel('yuna-shell:workspaceFsChanged', (payload) =>
       callback((payload ?? {}) as { rootKey?: string }),
     ),
+  // info 主进程大文件导入进度广播（分片复制/校验阶段）
+  subscribeWorkspaceTransferProgress: (callback: (payload: unknown) => void) =>
+    subscribePlatformChannel('yuna-shell:workspaceTransferProgress', (payload) =>
+      callback(payload ?? {}),
+    ),
   // info 主进程用量统计版本变更广播（用量数据写入后版本递增；用量面板据此重取）
   subscribeUsageStatsChanged: (callback: (payload: { version?: number }) => void) =>
     subscribePlatformChannel('yuna-shell:usageStatsChanged', (payload) =>

@@ -977,6 +977,8 @@ export const messagesZhCN: Record<string, string> = {
   'explorer.errReadonly': '参考项目为只读，无法导入。',
   'explorer.imported': '已导入 {{count}} 个项目。',
   'explorer.importedPartial': '已导入 {{count}} 个项目，跳过 {{skipped}} 个。',
+  'explorer.transferProgress': '正在导入 {{name}} · {{percent}}%',
+  'explorer.transferDone': '已导入 {{name}}',
   'explorer.collapseAllTitle': '折叠资源管理器中的文件夹',
   'explorer.searchScopeLabel': '目录: {{dir}}',
   'explorer.searchScopeEmpty': '目录内无匹配文件',

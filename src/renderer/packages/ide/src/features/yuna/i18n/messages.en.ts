@@ -993,6 +993,8 @@ export const messagesEn: Record<string, string> = {
   'explorer.errReadonly': 'Reference projects are read-only; import was blocked.',
   'explorer.imported': 'Imported {{count}} item(s).',
   'explorer.importedPartial': 'Imported {{count}} item(s), skipped {{skipped}}.',
+  'explorer.transferProgress': 'Importing {{name}} · {{percent}}%',
+  'explorer.transferDone': 'Imported {{name}}',
   'explorer.collapseAllTitle': 'Collapse Folders in Explorer',
   'explorer.searchScopeLabel': 'Folder: {{dir}}',
   'explorer.searchScopeEmpty': 'No matching files in folder',

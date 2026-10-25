@@ -74,6 +74,17 @@ export interface YunaShellAPI {
   ): () => void;
   /** 用量统计版本变更推送（用量数据写入后版本递增；用量面板据此重取） */
   subscribeUsageStatsChanged?(callback: (payload: { version?: number }) => void): () => void;
+  /** 工作区大文件导入进度推送（分片复制/校验阶段） */
+  subscribeWorkspaceTransferProgress?(
+    callback: (payload: {
+      id?: string;
+      name?: string;
+      copiedBytes?: number;
+      totalBytes?: number;
+      percent?: number;
+      phase?: 'copy' | 'verify' | 'done';
+    }) => void,
+  ): () => void;
   /** LSP 诊断推送（语言服务器 publishDiagnostics 实时广播；uri 为 file 协议，诊断 1 起始坐标） */
   subscribeLspDiagnostics?(
     callback: (payload: {
