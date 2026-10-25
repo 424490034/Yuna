@@ -149,6 +149,8 @@ export interface AiRuntimeStreamParams {
   maxSteps?: number;
   // info 中止信号
   abortSignal?: AbortSignal;
+  // info 显式接受空响应（true 时跳过空完成重试，正常空 stop 可能是合法结果）
+  acceptEmptyResponse?: boolean;
   // info 温度参数（0-2，默认取 Provider 默认值）
   temperature?: number;
   // info Top-P 采样参数（0-1，默认取 Provider 默认值）

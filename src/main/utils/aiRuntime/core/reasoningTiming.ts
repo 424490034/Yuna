@@ -43,7 +43,7 @@ function isReasoningEnd(type: string): boolean {
 
 // info 判断 chunk 是否暗示推理结束（切换到文本或完成）
 function isReasoningImplicitEnd(type: string): boolean {
-  return type === 'text-delta' || type === 'done';
+  return type === 'text-delta' || type === 'done' || type === 'finish';
 }
 
 // info 包装异步迭代器，在流消费过程中追踪推理时序元数据
@@ -51,66 +51,77 @@ function isReasoningImplicitEnd(type: string): boolean {
 export function withReasoningTimingMetadata<T extends { type: string }>(
   source: AsyncIterable<T>,
 ): ReasoningTimedStream<T> {
-  // info 可变时序状态 - 流处理过程中持续更新
-  const metadata: ReasoningTimingMetadata = {};
+  // info 复用逐事件追踪器，保证与监听器路径同一判据
+  const tracker = createReasoningTimingTracker();
 
   // info 包装为 async generator
   async function* wrapped(): AsyncIterable<T> {
     for await (const chunk of source) {
-      const type = chunk.type;
-
-      // info 推理开始：记录开始时间（仅第一次）
-      if (isReasoningStart(type) && metadata.reasoningStartedAt === undefined) {
-        metadata.reasoningStartedAt = Date.now();
-      } else if (
-        isReasoningDelta(type) &&
-        metadata.reasoningStartedAt === undefined
-      ) {
-        // info 无 reasoning-start 信号时，首个 delta 也作为开始
-        metadata.reasoningStartedAt = Date.now();
-      }
-
-      // info 推理结束：显式 reasoning-end 信号
-      if (
-        isReasoningEnd(type) &&
-        metadata.reasoningStartedAt !== undefined &&
-        metadata.reasoningEndedAt === undefined
-      ) {
-        finalizeReasoning(metadata);
-      } else if (
-        isReasoningImplicitEnd(type) &&
-        metadata.reasoningStartedAt !== undefined &&
-        metadata.reasoningEndedAt === undefined
-      ) {
-        // info 推理结束后切换到文本/完成 - 隐式结束
-        finalizeReasoning(metadata);
-      }
-
+      tracker.observe(chunk.type);
       yield chunk;
     }
-
-    // info 流结束时若推理仍未关闭（无 reasoning-end/text-delta/done），用当前时间兜底
-    if (
-      metadata.reasoningStartedAt !== undefined &&
-      metadata.reasoningEndedAt === undefined
-    ) {
-      finalizeReasoning(metadata);
-    }
+    // info 流结束时若推理仍未关闭，用当前时间兜底
+    tracker.finalize();
   }
 
   return {
     stream: wrapped(),
-    metadata,
+    metadata: tracker.metadata,
   };
 }
 
 // info 结束推理计时并计算持续时长
-function finalizeReasoning(metadata: ReasoningTimingMetadata): void {
+function finalizeReasoning(metadata: ReasoningTimingMetadata, now: number = Date.now()): void {
   if (metadata.reasoningStartedAt === undefined) return;
 
-  metadata.reasoningEndedAt = Date.now();
+  metadata.reasoningEndedAt = now;
   metadata.reasoningDurationMs =
     metadata.reasoningEndedAt - metadata.reasoningStartedAt;
+}
+
+// info 逐事件推理时序追踪器（供监听器/执行器在逐 chunk 路径复用同一判据）
+export interface ReasoningTimingTracker {
+  // info 当前时序元数据（实时更新）
+  readonly metadata: ReasoningTimingMetadata;
+  // info 观察一个流事件类型
+  observe(type: string, now?: number): void;
+  // info 强制结束计时（幂等）
+  finalize(now?: number): void;
+  // info 重置（新一轮/重试复用）
+  reset(): void;
+}
+
+// info 创建时序追踪器
+export function createReasoningTimingTracker(): ReasoningTimingTracker {
+  const metadata: ReasoningTimingMetadata = {};
+  return {
+    metadata,
+    observe(type: string, now: number = Date.now()): void {
+      if (
+        (isReasoningStart(type) || isReasoningDelta(type)) &&
+        metadata.reasoningStartedAt === undefined
+      ) {
+        metadata.reasoningStartedAt = now;
+      }
+      if (
+        (isReasoningEnd(type) || isReasoningImplicitEnd(type)) &&
+        metadata.reasoningStartedAt !== undefined &&
+        metadata.reasoningEndedAt === undefined
+      ) {
+        finalizeReasoning(metadata, now);
+      }
+    },
+    finalize(now: number = Date.now()): void {
+      if (metadata.reasoningEndedAt === undefined) {
+        finalizeReasoning(metadata, now);
+      }
+    },
+    reset(): void {
+      delete metadata.reasoningStartedAt;
+      delete metadata.reasoningEndedAt;
+      delete metadata.reasoningDurationMs;
+    },
+  };
 }
 
 // info 从未知对象中安全提取推理时序元数据

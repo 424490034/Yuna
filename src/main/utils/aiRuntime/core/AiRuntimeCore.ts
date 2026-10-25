@@ -43,6 +43,7 @@ import { collectFileAttachments, type FileAttachmentRef } from './attachmentRout
 import { UsageAccumulator } from './usageObserver';
 import { buildTelemetry } from '../observability/runtime/buildTelemetry';
 import { prepareRuntime } from './prepareRuntime';
+import { withEmptyCompletionRetryModel } from './emptyCompletionRetryModel';
 
 // info AiRuntimeCore 统一 AI 运行时核心类
 // info 整合 Provider 配置解析、模型创建、ToolLoopAgent 调用、Skills 加载、工具适配
@@ -476,7 +477,14 @@ export class AiRuntimeCore {
                   modelName: runtimeConfig.modelId,
                 }
               : undefined;
-          const model = this.createModel(runtimeConfig, traceContext);
+          // info 空完成重试：包装模型流，预输出阶段丢弃空完成并重发（提交后保持实时）
+          const model = withEmptyCompletionRetryModel(
+            this.createModel(runtimeConfig, traceContext),
+            {
+              signal: params.abortSignal,
+              acceptEmptyResponse: params.acceptEmptyResponse,
+            },
+          );
 
           // info P0-OTel: 构建 telemetry 配置（dev-only 启用）
           // info IDE 灰度：按本轮活跃模型刷新 IDE 代理工具分档描述（edit hashline/replace 变体，fail-open）

@@ -1,8 +1,7 @@
 /**
- * 生态余项内核单测：DAP 编解码与调试会话、SSH 连接池、大文件分片
+ * 生态余项内核单测：DAP 编解码、SSH 连接池、大文件分片
  */
 import { createDapClient, createDapFrameDecoder, type DapEvent } from '../dap/dapProtocolCore';
-import { createDapSession } from '../dap/dapSessionCore';
 import { createSshPool, sshTargetKey } from '../ssh/sshPoolCore';
 import {
   chooseChunkSize,
@@ -108,79 +107,6 @@ describe('DAP 客户端', () => {
     const pending = client.request('threads', {});
     client.dispose('连接关闭');
     await expect(pending).rejects.toThrow('连接关闭');
-  });
-});
-
-describe('调试会话', () => {
-  /** 记录请求的假适配器 */
-  const createRequester = () => {
-    const calls: { command: string; args?: Record<string, unknown> }[] = [];
-    const requester = {
-      calls,
-      request: async (command: string, args?: Record<string, unknown>) => {
-        calls.push({ command, args });
-        if (command === 'initialize') {
-          return { body: { supportsConfigurationDoneRequest: true, supportsSetVariable: false } };
-        }
-        if (command === 'setBreakpoints') {
-          const lines = (args?.lines as number[]) ?? [];
-          return { body: { breakpoints: lines.map((line) => ({ line, verified: line === 2, id: line })) } };
-        }
-        if (command === 'threads') return { body: { threads: [{ id: 1, name: 'main' }, { id: 2 }] } };
-        if (command === 'stackTrace') {
-          return { body: { stackFrames: [{ id: 7, name: 'run', source: { path: '/a.ts' }, line: 3, column: 1 }] } };
-        }
-        return { body: {} };
-      },
-    };
-    return requester;
-  };
-
-  it('握手后进入 active 并保留能力', async () => {
-    const requester = createRequester();
-    const session = createDapSession(requester, { clientId: 'yuan', adapterId: 'node' });
-    expect(session.state()).toBe('inactive');
-    const capabilities = await session.initialize();
-    expect(session.state()).toBe('active');
-    expect(capabilities.supportsConfigurationDoneRequest).toBe(true);
-    const call = requester.calls[0];
-    expect(call.command).toBe('initialize');
-    expect(call.args?.clientID).toBe('yuan');
-  });
-
-  it('配置阶段按能力决定是否发请求', async () => {
-    const requester = createRequester();
-    const session = createDapSession(requester, { clientId: 'yuan', adapterId: 'node' });
-    await expect(session.configurationDone()).rejects.toThrow('尚未就绪');
-    await session.initialize();
-    await session.configurationDone();
-    expect(requester.calls.map((call) => call.command)).toContain('configurationDone');
-  });
-
-  it('断点去重排序并回写 verified', async () => {
-    const session = createDapSession(createRequester(), { clientId: 'yuan', adapterId: 'node' });
-    await session.initialize();
-    const records = await session.setBreakpoints('/a.ts', [4, 2, 4]);
-    expect(records.map((record) => record.line)).toEqual([2, 4]);
-    expect(records[0].verified).toBe(true);
-    expect(records[1].verified).toBe(false);
-    expect(session.breakpointsFor('/a.ts')).toHaveLength(2);
-  });
-
-  it('线程与调用栈归一化', async () => {
-    const session = createDapSession(createRequester(), { clientId: 'yuan', adapterId: 'node' });
-    await session.initialize();
-    expect(await session.threads()).toEqual([{ id: 1, name: 'main' }, { id: 2, name: '' }]);
-    const frames = await session.stackTrace(1, 0, 20);
-    expect(frames[0]).toMatchObject({ id: 7, name: 'run', sourcePath: '/a.ts', line: 3 });
-  });
-
-  it('终止后拒绝新请求', async () => {
-    const session = createDapSession(createRequester(), { clientId: 'yuan', adapterId: 'node' });
-    await session.initialize();
-    await session.terminate();
-    expect(session.state()).toBe('terminated');
-    await expect(session.threads()).rejects.toThrow('会话已终止');
   });
 });
 

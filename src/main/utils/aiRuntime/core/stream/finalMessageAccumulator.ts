@@ -1,5 +1,5 @@
 // info P0-D: 结构化 finalMessage 累加器
-// info  pipeStreamLoop 的 finalMessage 模式：
+// info 流消费的 finalMessage 模式：
 // info 在流消费过程中维护一个完整 assistant 消息快照（text + tool-call + reasoning + error）
 // info 错误/中止时把已累积的内容 fold 进 finalMessage，避免丢失部分输出
 // info 不引入 stream.tee 双消费，单消费者即可满足当前需求

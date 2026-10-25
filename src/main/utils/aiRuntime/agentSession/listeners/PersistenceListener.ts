@@ -7,6 +7,7 @@
 // info   - 轮次生命周期的持久化事件绑定
 
 import { aiLogger } from '../../../logger';
+import { createReasoningTimingTracker } from '../../core/reasoningTiming';
 import type { AgentSessionMessageEntity } from '../persistence/AgentSessionMessageBackend';
 import type { AgentSessionSqliteBackend } from '../persistence/AgentSessionSqliteBackend';
 import type { UIMessageChunk } from 'ai';
@@ -51,8 +52,8 @@ export class PersistenceListener {
 
   // info 语义时间追踪
   private firstTextAt: number | undefined;
-  private reasoningStartedAt: number | undefined;
-  private reasoningEndedAt: number | undefined;
+  // info 推理时序（与核心流包装共用同一判据）
+  private readonly reasoningTiming = createReasoningTimingTracker();
   private toolCallStartedAt: number | undefined;
   private toolCallEndedAt: number | undefined;
   private streamingStartedAt: number | undefined;
@@ -85,9 +86,9 @@ export class PersistenceListener {
     // 更新语义时间
     if (chunk.type === 'text-delta' && !this.firstTextAt) {
       this.firstTextAt = Date.now();
-    } else if ((chunk.type === 'reasoning-start' || chunk.type === 'reasoning-delta') && !this.reasoningStartedAt) {
-      this.reasoningStartedAt = Date.now();
     }
+    // info 推理开始/结束统一交给核心追踪器判定
+    this.reasoningTiming.observe(chunk.type);
 
     // 更新统计
     if (chunk.type === 'text-delta') {
@@ -120,7 +121,7 @@ export class PersistenceListener {
 
   // info 标记推理结束
   onReasoningEnd(): void {
-    this.reasoningEndedAt = Date.now();
+    this.reasoningTiming.finalize();
   }
 
   // info 获取收集到的块
@@ -132,8 +133,8 @@ export class PersistenceListener {
   getSemanticTimings(): AgentSessionMessageEntity['semanticTimings'] {
     return {
       firstTextAt: this.firstTextAt,
-      reasoningStartedAt: this.reasoningStartedAt,
-      reasoningEndedAt: this.reasoningEndedAt,
+      reasoningStartedAt: this.reasoningTiming.metadata.reasoningStartedAt,
+      reasoningEndedAt: this.reasoningTiming.metadata.reasoningEndedAt,
       toolCallStartedAt: this.toolCallStartedAt,
       toolCallEndedAt: this.toolCallEndedAt,
       streamingStartedAt: this.streamingStartedAt,
@@ -208,8 +209,7 @@ export class PersistenceListener {
   reset(): void {
     this.buffer.length = 0;
     this.firstTextAt = undefined;
-    this.reasoningStartedAt = undefined;
-    this.reasoningEndedAt = undefined;
+    this.reasoningTiming.reset();
     this.toolCallStartedAt = undefined;
     this.toolCallEndedAt = undefined;
     this.stats = {

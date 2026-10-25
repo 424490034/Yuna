@@ -1,6 +1,7 @@
 // info 推理时序元数据测试
 // info 验证 withReasoningTimingMetadata 流中间件的时序追踪与 chunk 透传
 import {
+  createReasoningTimingTracker,
   extractReasoningTiming,
   withReasoningTimingMetadata,
 } from '../reasoningTiming';
@@ -279,5 +280,39 @@ describe('extractReasoningTiming', () => {
       extracted!.reasoningStartedAt!,
     );
     expect(extracted!.reasoningDurationMs).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('createReasoningTimingTracker', () => {
+  // info 与流包装器同判据：reasoning-start 开始、text-delta 隐式结束
+  it('should observe start and implicit end from chunk types', () => {
+    const tracker = createReasoningTimingTracker();
+    tracker.observe('reasoning-start', 1000);
+    expect(tracker.metadata.reasoningStartedAt).toBe(1000);
+    expect(tracker.metadata.reasoningEndedAt).toBeUndefined();
+
+    tracker.observe('text-delta', 1400);
+    expect(tracker.metadata.reasoningEndedAt).toBe(1400);
+    expect(tracker.metadata.reasoningDurationMs).toBe(400);
+  });
+
+  // info finalize 幂等，不覆盖已记录的结束时间
+  it('should finalize only once', () => {
+    const tracker = createReasoningTimingTracker();
+    tracker.observe('reasoning-delta', 2000);
+    tracker.finalize(2500);
+    tracker.finalize(3000);
+    expect(tracker.metadata.reasoningEndedAt).toBe(2500);
+  });
+
+  // info reset 后可复用新一轮
+  it('should clear metadata on reset', () => {
+    const tracker = createReasoningTimingTracker();
+    tracker.observe('reasoning-start', 1000);
+    tracker.finalize(1200);
+    tracker.reset();
+    expect(tracker.metadata.reasoningStartedAt).toBeUndefined();
+    expect(tracker.metadata.reasoningEndedAt).toBeUndefined();
+    expect(tracker.metadata.reasoningDurationMs).toBeUndefined();
   });
 });
