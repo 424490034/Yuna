@@ -4717,7 +4717,16 @@ function interceptSpeakCommand(
     threadId,
     `正在朗读最近一条回复（${content.length} 字）`,
   );
-  void systemTtsHost.speak(content).catch((err) => {
+  // info 语音参数：设置页未接入前先读环境变量（voice/rate），空值不覆盖系统默认
+  const ttsVoice = (process.env.YUAN_TTS_VOICE ?? '').trim();
+  const ttsRateRaw = Number(process.env.YUAN_TTS_RATE);
+  const ttsRate = Number.isFinite(ttsRateRaw) ? ttsRateRaw : undefined;
+  void systemTtsHost
+    .speak(content, 0, {
+      ...(ttsVoice ? { voice: ttsVoice } : {}),
+      ...(ttsRate !== undefined ? { rate: ttsRate } : {}),
+    })
+    .catch((err) => {
     aiLogger.warn(
       `[ide-chat] /speak 失败: ${err instanceof Error ? err.message : String(err)}`,
     );
