@@ -10,6 +10,12 @@ import {
   type IdeAsyncJobJournalHooks,
 } from './asyncJobManagerCore';
 import { DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS } from './asyncAutoBackground';
+// info 暂停门与排队语义：暂停期 steer 保持排队，恢复后按入队序号 FIFO 投递
+import { agentPauseGate } from '../../core/pause/agentPauseGate';
+import {
+  selectPendingSteerDeliveries,
+  shouldDeferSteerDelivery,
+} from '../../core/pause/pauseQueueSemantics';
 // info 轮内产出队列内核：批量聚合 + 流式折入 / 空闲兜底
 import { ASIDE_COMMIT, YieldQueue, type AsideSettlement } from './asyncYieldQueue';
 // info 批量结果投递消息构建（单条沿用既有模板、多条合并为一条）
@@ -31,6 +37,8 @@ export interface IdeFollowUpEntry {
   threadId: string;
   /** 派发文本（投递=结果 notice；steer=用户消息原文） */
   text: string;
+  /** 入队序号（单调递增；恢复后按此顺序派发，未显式提供时由入队函数分配） */
+  sequence?: number;
   /** async_result 附带的任务快照（aside 消息 meta 数据源） */
   job?: Pick<
     IdeAsyncJob,
@@ -91,6 +99,8 @@ let manager: IdeAsyncJobManagerCore | null = null;
 const steerControllersByThread = new Map<string, Set<AbortController>>();
 /** 每线程后续轮队列 */
 const followUpQueue = new Map<string, IdeFollowUpEntry[]>();
+/** 后续轮入队序号自增器（恢复后 FIFO 排序依据） */
+let followUpSequence = 0;
 /** 每线程派发泵占用标记（单消费者防重复派发） */
 const pumpBusy = new Set<string>();
 /** 每线程轮内产出队列（后台结果在轮内折入 / 空闲兜底唤起后续轮，线程级隔离） */
@@ -421,11 +431,25 @@ export function fireSteer(threadId: string): boolean {
  * 泵侧以「dispatch 前队首重校验」防双消费。无 steer 条目返回 null。
  */
 export function takeSteerFollowUp(threadId: string): IdeFollowUpEntry | null {
+  // info 暂停期保持排队：出队动作被显式门控（不再依赖「驻留点恰好在前」的隐式顺序）
+  if (shouldDeferSteerDelivery(agentPauseGate.paused)) {
+    return null;
+  }
   const queue = followUpQueue.get(threadId);
   if (!queue || queue.length === 0) {
     return null;
   }
-  const index = queue.findIndex((entry) => entry.kind === 'steer');
+  // info 恢复后按入队序号投递：显式排序原语替代对数组插入序的隐式依赖
+  const steerEntries = queue.filter(
+    (entry): entry is IdeFollowUpEntry & { sequence: number } =>
+      entry.kind === 'steer' && entry.sequence !== undefined,
+  );
+  const pending = selectPendingSteerDeliveries(steerEntries, new Set<number>());
+  const next = pending[0];
+  if (!next) {
+    return null;
+  }
+  const index = queue.indexOf(next);
   if (index < 0) {
     return null;
   }
@@ -453,7 +477,10 @@ export async function enqueueFollowUpAndWaitIdle(
   entry: IdeFollowUpEntry,
 ): Promise<void> {
   const queue = followUpQueue.get(entry.threadId) ?? [];
-  queue.push(entry);
+  // info 分配单调入队序号：恢复后 FIFO 排序不再依赖数组 push 顺序
+  const sequenced: IdeFollowUpEntry =
+    entry.sequence === undefined ? { ...entry, sequence: followUpSequence++ } : entry;
+  queue.push(sequenced);
   followUpQueue.set(entry.threadId, queue);
   await pumpFollowUps(entry.threadId);
 }

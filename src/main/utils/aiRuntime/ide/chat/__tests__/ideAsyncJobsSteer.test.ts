@@ -2,6 +2,7 @@
  * ideAsyncJobs live steering 去重测试：
  * 运行中轮取走 steer 条目后，空闲泵不得重复派发同一条（防双消费）。
  */
+import { agentPauseGate } from '../../../core/pause/agentPauseGate';
 import {
   enqueueFollowUpAndWaitIdle,
   initIdeAsyncJobs,
@@ -9,6 +10,11 @@ import {
   type IdeAsyncJobsWiring,
   type IdeFollowUpEntry,
 } from '../ideAsyncJobs';
+
+/** 每个用例结束后解除暂停门，避免跨用例泄漏 */
+afterEach(() => {
+  agentPauseGate.resume();
+});
 
 /** 构造 steer 条目 */
 const steerEntry = (threadId: string, text: string): IdeFollowUpEntry => ({
@@ -85,6 +91,32 @@ describe('ideAsyncJobs live steering 去重', () => {
     expect(takeSteerFollowUp('t4')?.text).toBe('first');
     expect(takeSteerFollowUp('t4')?.text).toBe('second');
     expect(takeSteerFollowUp('t4')).toBeNull();
+  });
+
+  it('暂停期 steer 保持排队，恢复后按入队顺序取走', () => {
+    const h = createHarness();
+    h.setRunning(true);
+    agentPauseGate.pause();
+    void enqueueFollowUpAndWaitIdle(steerEntry('t6', 'first'));
+    void enqueueFollowUpAndWaitIdle(steerEntry('t6', 'second'));
+    // info 暂停期出队入口被门控：条目原样留在队列
+    expect(takeSteerFollowUp('t6')).toBeNull();
+    expect(takeSteerFollowUp('t6')).toBeNull();
+    agentPauseGate.resume();
+    expect(takeSteerFollowUp('t6')?.text).toBe('first');
+    expect(takeSteerFollowUp('t6')?.text).toBe('second');
+    expect(takeSteerFollowUp('t6')).toBeNull();
+  });
+
+  it('暂停期恢复前的异步等待中不丢条目', async () => {
+    const h = createHarness();
+    h.setRunning(true);
+    agentPauseGate.pause();
+    void enqueueFollowUpAndWaitIdle(steerEntry('t7', 'queued'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(takeSteerFollowUp('t7')).toBeNull();
+    agentPauseGate.resume();
+    expect(takeSteerFollowUp('t7')?.text).toBe('queued');
   });
 
   it('空闲时 steer 延后到下一轮派发（deferred 语义）', async () => {
