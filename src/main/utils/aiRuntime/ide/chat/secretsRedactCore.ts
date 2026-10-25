@@ -47,6 +47,30 @@ export function collectSecretEntries(
   return entries.sort((a, b) => b.value.length - a.value.length);
 }
 
+/** 环境变量中按名称识别凭据的模式 */
+const ENV_SECRET_NAME_PATTERN = /(API[_-]?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE[_-]?KEY)/i;
+
+/**
+ * 收集环境变量中的运行期凭据值
+ *
+ * @param env 环境变量（可注入）
+ * @returns 凭据条目
+ */
+export function collectEnvironmentSecretEntries(
+  env: NodeJS.ProcessEnv = process.env,
+): SecretEntry[] {
+  const values: string[] = [];
+  for (const [key, value] of Object.entries(env)) {
+    if (!value || value.length < MIN_SECRET_VALUE_LENGTH) {
+      continue;
+    }
+    if (ENV_SECRET_NAME_PATTERN.test(key)) {
+      values.push(value);
+    }
+  }
+  return collectSecretEntries(values, 'env-secret');
+}
+
 /** 对单段文本做占位替换（无条目或无命中时原文返回） */
 export function redactSecrets(text: string, secrets: SecretEntry[]): RedactResult {
   let out = text;

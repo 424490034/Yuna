@@ -2,6 +2,7 @@
  * secretsRedactCore 测试 — 密钥收集、占位替换与消息脱敏语义
  */
 import {
+  collectEnvironmentSecretEntries,
   collectSecretEntries,
   redactModelMessages,
   redactSecrets,
@@ -25,6 +26,17 @@ describe('collectSecretEntries', () => {
 
   it('长度门槛常量语义', () => {
     expect(MIN_SECRET_VALUE_LENGTH).toBe(12);
+  });
+
+  it('环境变量按名称收集凭据值', () => {
+    const entries = collectEnvironmentSecretEntries({
+      OPENAI_API_KEY: 'sk-1234567890abcdef',
+      NORMAL_VALUE: 'not-a-secret-but-long',
+      SHORT_TOKEN: 'abc',
+    } as NodeJS.ProcessEnv);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.name).toBe('env-secret');
+    expect(entries[0]?.value).toBe('sk-1234567890abcdef');
   });
 });
 

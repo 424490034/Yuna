@@ -39,6 +39,7 @@ describe('dapToolSession', () => {
       threadId: 'thread-guard',
       workspaceRoot: workspace,
       action: 'launch',
+      processApproved: true,
       program: 'missing.py',
     });
     expect(result).toContain('不存在');

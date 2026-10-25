@@ -112,6 +112,19 @@ export interface DapSourceBreakpointInput {
   message?: string;
 }
 
+/** DAP 进程拉起审批请求 */
+export interface DapProcessApprovalRequest {
+  /** 动作类型 */
+  action: 'launch' | 'attach' | 'runInTerminal' | 'startDebugging';
+  /** 展示摘要（命令/目标/端口/进程号） */
+  summary: string;
+}
+
+/** DAP 进程拉起审批回调：返回 true 才允许创建进程 */
+export type DapProcessApproval = (
+  request: DapProcessApprovalRequest,
+) => Promise<boolean>;
+
 /** 启动输入 */
 export interface DapLaunchInput {
   /** 所属线程 */
@@ -145,6 +158,10 @@ export interface DapLaunchInput {
   };
   /** 父会话线程（适配器发起的子会话） */
   parentThreadId?: string;
+  /** 上游已完成用户审批（聊天工具门禁通过后置 true） */
+  processApproved?: boolean;
+  /** 反向请求审批回调（runInTerminal/startDebugging） */
+  approveReverseRequest?: DapProcessApproval;
 }
 
 /** 附加输入 */
@@ -169,6 +186,10 @@ export interface DapAttachInput {
   signal?: AbortSignal;
   /** 父会话线程 */
   parentThreadId?: string;
+  /** 上游已完成用户审批（聊天工具门禁通过后置 true） */
+  processApproved?: boolean;
+  /** 反向请求审批回调（runInTerminal/startDebugging） */
+  approveReverseRequest?: DapProcessApproval;
 }
 
 /** 托管会话 */
@@ -195,6 +216,8 @@ interface ManagedSession {
   >;
   /** 父会话线程 */
   parentThreadId?: string;
+  /** 反向请求审批回调（runInTerminal/startDebugging） */
+  approveReverseRequest?: DapProcessApproval;
   /** 子会话线程集合 */
   children: Set<string>;
   /** 终端输出订阅清理 */
@@ -240,8 +263,20 @@ export class DapSessionManager {
     return this.resolveSession(threadId)?.summary.capabilities ?? null;
   }
 
+  /** 刷新会话的反向请求审批回调（每轮工具调用注入最新交互上下文） */
+  setReverseApproval(threadId: string, handler: DapProcessApproval): void {
+    const managed = this.sessions.get(threadId);
+    if (managed) {
+      managed.approveReverseRequest = handler;
+    }
+  }
+
   /** 启动调试 */
   async launch(input: DapLaunchInput): Promise<DapSessionSummary> {
+    // info 进程边界审批：未经上游用户确认不得静默拉起调试进程
+    if (input.processApproved !== true) {
+      throw new Error('DAP 启动需要用户审批');
+    }
     this.ensureCleanupTimer();
     if (!input.parentThreadId) {
       this.ensureLaunchSlot();
@@ -320,7 +355,15 @@ export class DapSessionManager {
     );
     this.sessions.set(
       input.threadId,
-      this.createManaged(summary, host, input.cwd, input.parentThreadId),
+      this.createManaged({
+        summary,
+        host,
+        cwd: input.cwd,
+        ...(input.parentThreadId ? { parentThreadId: input.parentThreadId } : {}),
+        ...(input.approveReverseRequest
+          ? { approveReverseRequest: input.approveReverseRequest }
+          : {}),
+      }),
     );
     this.activeThreadId = input.threadId;
     this.installReverseHandlers(host, input.threadId);
@@ -399,6 +442,10 @@ export class DapSessionManager {
 
   /** 附加调试 */
   async attach(input: DapAttachInput): Promise<DapSessionSummary> {
+    // info 进程边界审批：附加同样会拉起适配器进程，必须经用户确认
+    if (input.processApproved !== true) {
+      throw new Error('DAP 附加需要用户审批');
+    }
     this.ensureCleanupTimer();
     if (!input.parentThreadId) {
       this.ensureLaunchSlot();
@@ -448,7 +495,15 @@ export class DapSessionManager {
     );
     this.sessions.set(
       input.threadId,
-      this.createManaged(summary, host, input.cwd, input.parentThreadId),
+      this.createManaged({
+        summary,
+        host,
+        cwd: input.cwd,
+        ...(input.parentThreadId ? { parentThreadId: input.parentThreadId } : {}),
+        ...(input.approveReverseRequest
+          ? { approveReverseRequest: input.approveReverseRequest }
+          : {}),
+      }),
     );
     this.activeThreadId = input.threadId;
     this.installReverseHandlers(host, input.threadId);
@@ -1104,20 +1159,22 @@ export class DapSessionManager {
   }
 
   /** 创建托管会话记录 */
-  private createManaged(
-    summary: DapSessionSummary,
-    host: DapHostSession,
-    cwd: string,
-    parentThreadId?: string,
-  ): ManagedSession {
+  private createManaged(input: {
+    summary: DapSessionSummary;
+    host: DapHostSession;
+    cwd: string;
+    parentThreadId?: string;
+    approveReverseRequest?: DapProcessApproval;
+  }): ManagedSession {
+    const { summary, parentThreadId } = input;
     if (parentThreadId) {
       summary.parentThreadId = parentThreadId;
       this.sessions.get(parentThreadId)?.children.add(summary.threadId);
     }
     return {
       summary,
-      host,
-      cwd,
+      host: input.host,
+      cwd: input.cwd,
       sourceBreakpoints: new Map(),
       functionBreakpoints: new Map(),
       instructionBreakpoints: new Map(),
@@ -1125,6 +1182,9 @@ export class DapSessionManager {
       children: new Set(),
       breakpointQueue: Promise.resolve(),
       ...(parentThreadId ? { parentThreadId } : {}),
+      ...(input.approveReverseRequest
+        ? { approveReverseRequest: input.approveReverseRequest }
+        : {}),
     };
   }
 
@@ -1143,11 +1203,34 @@ export class DapSessionManager {
 
   /** 安装反向请求处理器 */
   private installReverseHandlers(host: DapHostSession, threadId: string): void {
+    // info 反向请求统一走审批：无回调时拒绝，避免适配器静默拉起进程
+    const approve = async (
+      action: DapProcessApprovalRequest['action'],
+      summary: string,
+    ): Promise<boolean> => {
+      const managed = this.sessions.get(threadId);
+      const handler = managed?.approveReverseRequest;
+      if (!handler) {
+        return false;
+      }
+      try {
+        return await handler({ action, summary });
+      } catch {
+        return false;
+      }
+    };
     host.onReverseRequest('runInTerminal', async (args) => {
       const command = typeof args?.args === 'object' && Array.isArray(args.args) ? args.args : [];
       const [executable, ...rest] = command.map(String);
       if (!executable) {
         throw new Error('runInTerminal 缺少可执行命令');
+      }
+      const approved = await approve(
+        'runInTerminal',
+        `runInTerminal ${[executable, ...rest].join(' ')}`.slice(0, 400),
+      );
+      if (!approved) {
+        throw new Error('DAP 反向终端命令未获用户批准');
       }
       const env = {
         ...process.env,
@@ -1226,6 +1309,13 @@ export class DapSessionManager {
       if (!adapterId || adapterId === 'custom') {
         throw new Error('当前会话不支持创建子调试会话');
       }
+      const approved = await approve(
+        'startDebugging',
+        `startDebugging ${adapterId} ${program}`.slice(0, 400),
+      );
+      if (!approved) {
+        throw new Error('DAP 子调试会话未获用户批准');
+      }
       await this.launch({
         threadId: `${threadId}#child-${Date.now()}`,
         program,
@@ -1234,6 +1324,10 @@ export class DapSessionManager {
         adapter: adapterId,
         launchArgs: configuration,
         parentThreadId: threadId,
+        processApproved: true,
+        ...(parent?.approveReverseRequest
+          ? { approveReverseRequest: parent.approveReverseRequest }
+          : {}),
       });
       // info 子会话不抢占父会话的激活状态
       this.activeThreadId = threadId;
