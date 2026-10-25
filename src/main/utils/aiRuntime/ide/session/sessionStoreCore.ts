@@ -14,7 +14,8 @@ import {
   type MessageEntry,
   type SessionEntry,
 } from './sessionEntriesCore';
-import { appendEntries, readEntries, writeSessionFile } from './sessionJsonlCore';
+import { appendEntriesGuarded, readEntries, writeSessionFile, type SessionFileSnapshot } from './sessionJsonlCore';
+import { aiLogger } from '../../../logger';
 
 // info 迁移/回退使用的消息最小形状（含渲染层附加字段，保证历史回放保真）
 export interface SessionStoreMessage {
@@ -281,10 +282,24 @@ export async function readSessionEntries(file: string): Promise<SessionEntry[]> 
   }
 }
 
-// info 读取 entries 与读取时文件体积（并发写校验基准）
-async function readEntriesWithSize(file: string): Promise<{ entries: SessionEntry[]; size: number }> {
+// info 读取 entries 与读取时文件快照（并发写校验基准：条数/体积/mtime）
+async function readEntriesWithSize(
+  file: string,
+): Promise<{ entries: SessionEntry[]; snapshot: SessionFileSnapshot }> {
   const stat = await fs.stat(file);
-  return { entries: await readSessionEntries(file), size: stat.size };
+  const read = await readEntries(file);
+  const entries: SessionEntry[] = [];
+  for (const raw of read.entries) {
+    const entry = isSessionEntry(raw) ? raw : migrateLegacySessionEntry(raw);
+    if (entry) {
+      entries.push(entry);
+    }
+  }
+  return {
+    entries,
+    // info 版本按原始行数计（与 appendEntriesGuarded 的当前快照同口径）
+    snapshot: { version: read.entries.length, sizeBytes: stat.size, updatedAt: stat.mtimeMs },
+  };
 }
 
 // info 进程级线程 entries 内存缓存（history://current/full 同步数据源）
@@ -337,7 +352,7 @@ export async function appendCompactionEntry(input: {
   let fallback: { id: string; parentId: string | null; ok: boolean } = { id: '', parentId: null, ok: false };
   // info 并发追加冲突时重读一次，按最新末条重定父节点
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const { entries, size } = await readEntriesWithSize(file);
+    const { entries, snapshot } = await readEntriesWithSize(file);
     // info 末条非压缩卡 entry：卡片是 compaction entry 的投影，压缩标记挂在其上会让卡片留在活动分支上重复渲染
     const lastReal = [...entries].reverse().find(
       (candidate) => !(candidate.kind === 'message' && isCompactionNoticeMessage(candidate as { meta?: unknown })),
@@ -360,8 +375,13 @@ export async function appendCompactionEntry(input: {
       ...(input.usage ? { usage: input.usage } : {}),
     };
     fallback = { id: entry.id, parentId, ok: false };
-    const result = await appendEntries(file, [entry], size);
-    if (result.conflict) continue;
+    const result = await appendEntriesGuarded({ file, entries: [entry], expected: snapshot });
+    if (result.conflict) {
+      aiLogger.warn(
+        `[ide-agent] 会话写入冲突（compaction）: thread=${input.threadId}, reason=${result.check?.reason ?? 'snapshot-unreadable'}，重读后重试`,
+      );
+      continue;
+    }
     cacheThreadSessionEntries(input.threadId, [...entries, entry]);
     return { id: entry.id, parentId, ok: result.ok };
   }
@@ -386,7 +406,7 @@ export async function appendBudgetTrimEntry(input: {
   const file = await ensureSessionFile(input);
   let fallback: { id: string; parentId: string | null; ok: boolean } = { id: '', parentId: null, ok: false };
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const { entries, size } = await readEntriesWithSize(file);
+    const { entries, snapshot } = await readEntriesWithSize(file);
     const parentId = input.parentId ?? (entries.length > 0 ? entries[entries.length - 1].id : null);
     const entry: BudgetTrimEntry = {
       id: makeEntryId('btrim'),
@@ -396,8 +416,13 @@ export async function appendBudgetTrimEntry(input: {
       changes: input.changes.map((change) => ({ entryId: change.entryId, content: change.content })),
     };
     fallback = { id: entry.id, parentId, ok: false };
-    const result = await appendEntries(file, [entry], size);
-    if (result.conflict) continue;
+    const result = await appendEntriesGuarded({ file, entries: [entry], expected: snapshot });
+    if (result.conflict) {
+      aiLogger.warn(
+        `[ide-agent] 会话写入冲突（budget_trim）: thread=${input.threadId}, reason=${result.check?.reason ?? 'snapshot-unreadable'}，重读后重试`,
+      );
+      continue;
+    }
     cacheThreadSessionEntries(input.threadId, [...entries, entry]);
     return { id: entry.id, parentId, ok: result.ok };
   }
@@ -420,18 +445,31 @@ export async function appendBranchEntry(input: {
   now?: () => number;
 }): Promise<{ id: string; parentId: string | null; ok: boolean }> {
   const file = await ensureSessionFile(input);
-  const entry: BranchSummaryEntry = {
-    id: makeEntryId('br'),
-    parentId: input.fromEntryId,
-    timestamp: input.now ? input.now() : Date.now(),
-    kind: 'branch_summary',
-    summary: input.summary ?? '',
-  };
-  const result = await appendEntries(file, [entry]);
-  if (result.ok) {
-    cacheThreadSessionEntries(input.threadId, await readSessionEntries(file));
+  let fallback: { id: string; parentId: string | null; ok: boolean } = { id: '', parentId: null, ok: false };
+  // info 并发分叉写入同样做快照校验；冲突时重读后重试
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { snapshot } = await readEntriesWithSize(file);
+    const entry: BranchSummaryEntry = {
+      id: makeEntryId('br'),
+      parentId: input.fromEntryId,
+      timestamp: input.now ? input.now() : Date.now(),
+      kind: 'branch_summary',
+      summary: input.summary ?? '',
+    };
+    fallback = { id: entry.id, parentId: input.fromEntryId, ok: false };
+    const result = await appendEntriesGuarded({ file, entries: [entry], expected: snapshot });
+    if (result.conflict) {
+      aiLogger.warn(
+        `[ide-agent] 会话写入冲突（branch_summary）: thread=${input.threadId}, reason=${result.check?.reason ?? 'snapshot-unreadable'}，重读后重试`,
+      );
+      continue;
+    }
+    if (result.ok) {
+      cacheThreadSessionEntries(input.threadId, await readSessionEntries(file));
+    }
+    return { id: entry.id, parentId: input.fromEntryId, ok: result.ok };
   }
-  return { id: entry.id, parentId: input.fromEntryId, ok: result.ok };
+  return fallback;
 }
 
 // info 追加用户消息 entry（分叉重发用；parentId 缺省指向本 entry 之前末条）
@@ -453,7 +491,7 @@ export async function appendMessageEntry(input: {
   let fallback: { id: string; parentId: string | null; ok: boolean } = { id: '', parentId: null, ok: false };
   // info 并发追加冲突时重读一次，按最新末条重定父节点
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const { entries, size } = await readEntriesWithSize(file);
+    const { entries, snapshot } = await readEntriesWithSize(file);
     const parentId = input.parentId ?? (entries.length > 0 ? entries[entries.length - 1].id : null);
     const entry: StoredMessageEntry = {
       id: input.message.id || makeEntryId('msg'),
@@ -470,8 +508,13 @@ export async function appendMessageEntry(input: {
       raw: input.message,
     };
     fallback = { id: entry.id, parentId, ok: false };
-    const result = await appendEntries(file, [entry], size);
-    if (result.conflict) continue;
+    const result = await appendEntriesGuarded({ file, entries: [entry], expected: snapshot });
+    if (result.conflict) {
+      aiLogger.warn(
+        `[ide-agent] 会话写入冲突（message）: thread=${input.threadId}, reason=${result.check?.reason ?? 'snapshot-unreadable'}，重读后重试`,
+      );
+      continue;
+    }
     cacheThreadSessionEntries(input.threadId, [...entries, entry]);
     return { id: entry.id, parentId, ok: result.ok };
   }

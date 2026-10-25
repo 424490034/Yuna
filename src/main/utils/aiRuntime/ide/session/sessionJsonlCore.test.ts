@@ -5,9 +5,11 @@ import * as path from 'node:path';
 import {
   SESSION_HEADER_SLOT_BYTES,
   appendEntries,
+  appendEntriesGuarded,
   encodeHeaderLine,
   parseHeaderLine,
   readEntries,
+  readSessionSnapshot,
   writeSessionFile,
 } from './sessionJsonlCore';
 
@@ -71,5 +73,38 @@ describe('sessionJsonlCore', () => {
     const r = await appendEntries(file, [cyclic as never]);
     expect(r.ok).toBe(false);
     expect(fs.statSync(file).size).toBe(before);
+  });
+
+  it('快照校验：外部追加后旧快照写入被判冲突且不落盘', async () => {
+    await writeSessionFile(file, { threadId: 't1', workspaceKey: 'w', title: 'x', createdAt: 1 }, []);
+    const stale = await readSessionSnapshot(file);
+    // info 模拟另一写方在快照之后追加 entry
+    await appendEntries(file, [
+      { id: 'e1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'a' } as never,
+    ]);
+    const conflicted = await appendEntriesGuarded({
+      file,
+      entries: [{ id: 'e2', parentId: 'e1', timestamp: 2, kind: 'message', role: 'assistant', content: 'b' } as never],
+      expected: stale,
+    });
+    expect(conflicted.ok).toBe(false);
+    expect(conflicted.conflict).toBe(true);
+    expect(conflicted.check?.reason).toBe('version-mismatch');
+    const read = await readEntries(file);
+    expect(read.entries.map((entry) => entry.id)).toEqual(['e1']);
+  });
+
+  it('快照校验：一致时正常追加并推进版本', async () => {
+    await writeSessionFile(file, { threadId: 't1', workspaceKey: 'w', title: 'x', createdAt: 1 }, []);
+    const snapshot = await readSessionSnapshot(file);
+    const appended = await appendEntriesGuarded({
+      file,
+      entries: [{ id: 'e1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'a' } as never],
+      expected: snapshot,
+    });
+    expect(appended.ok).toBe(true);
+    const next = await readSessionSnapshot(file);
+    expect(next.version).toBe(snapshot.version + 1);
+    expect(next.sizeBytes).toBeGreaterThan(snapshot.sizeBytes);
   });
 });

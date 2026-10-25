@@ -2,6 +2,11 @@
 // info 写失败回滚长度；尾行 torn 丢弃；读路径坏行容忍
 import * as fs from 'node:fs/promises';
 
+import {
+  checkSessionWrite,
+  type SessionWriteCheck,
+} from './sessionWriteGuardCore';
+
 // info header title slot 定宽字节数
 export const SESSION_HEADER_SLOT_BYTES = 256;
 
@@ -95,6 +100,65 @@ export async function writeSessionFile(
 
 // info 进程内按文件的追加串行链（跨进程仍由 expectedSize 体积校验兜底）
 const appendLocks = new Map<string, Promise<void>>();
+
+// info 会话文件写入快照（版本=entry 条数；体积与 mtime 取自文件 stat）
+export interface SessionFileSnapshot {
+  // info 版本号（entry 条数）
+  version: number;
+  // info 文件体积（字节）
+  sizeBytes: number;
+  // info 修改时间（毫秒）
+  updatedAt: number;
+}
+
+// info 读取当前写入快照（文件缺失/损坏时抛错，由调用方判定冲突）
+export async function readSessionSnapshot(file: string): Promise<SessionFileSnapshot> {
+  const stat = await fs.stat(file);
+  const read = await readEntries(file);
+  return {
+    version: read.entries.length,
+    sizeBytes: stat.size,
+    updatedAt: stat.mtimeMs,
+  };
+}
+
+// info 带乐观并发校验的追加：期望快照与当前快照不一致时判定冲突，不写入
+export async function appendEntriesGuarded(input: {
+  // info 会话文件路径
+  file: string;
+  // info 待追加 entry
+  entries: readonly object[];
+  // info 调用方读取时的快照
+  expected: SessionFileSnapshot;
+  // info 会话 id（日志/冲突说明用；缺省取文件路径）
+  sessionId?: string;
+}): Promise<{
+  // info 是否写入成功
+  ok: boolean;
+  // info 写入后长度（冲突时为当前长度）
+  length: number;
+  // info 是否并发冲突
+  conflict?: boolean;
+  // info 冲突明细
+  check?: SessionWriteCheck;
+}> {
+  const sessionId = input.sessionId ?? input.file;
+  let current: SessionFileSnapshot;
+  try {
+    current = await readSessionSnapshot(input.file);
+  } catch {
+    // info 快照读取失败：按冲突处理，交由调用方重读重试
+    return { ok: false, length: 0, conflict: true };
+  }
+  const check = checkSessionWrite(
+    { sessionId, ...input.expected },
+    { sessionId, ...current },
+  );
+  if (!check.allowed) {
+    return { ok: false, length: current.sizeBytes, conflict: true, check };
+  }
+  return appendEntries(input.file, input.entries, current.sizeBytes);
+}
 
 // info 追加 entry 行（写失败回滚到原长度；expectedSize 用于跨写方并发校验）
 export async function appendEntries(
