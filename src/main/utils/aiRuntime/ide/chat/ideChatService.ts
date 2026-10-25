@@ -338,6 +338,7 @@ import { arbitrateCompactionLine } from './nativeCompaction/nativeCompactionArbi
 import { judgeNativeCompaction } from './nativeCompaction/nativeCompactionCapability';
 import { resolveNativeCompactionBaseUrl } from './nativeCompaction/nativeCompactionEndpointCore';
 import { executeResponsesCompaction } from './nativeCompaction/responsesCompactionClientCore';
+import { buildCompactionReplayMessage } from './compactionReplayCore';
 import { splitCompactionPrefix } from './nativeCompaction/anthropicCompactionPrefixCore';
 // info 思考回放：丢弃无签名/截断思考块，避免 Anthropic 400
 import { planThinkingReplay } from '../../core/thinkingReplayCore';
@@ -11432,6 +11433,13 @@ export interface IdeChatHistoryItem {
     cacheReadTokens: number;
     cacheWriteTokens: number;
   };
+  /** 原生压缩摘要回放载荷（签名存在且模型一致时作为 compaction 块发送） */
+  compaction?: {
+    summary: string;
+    signature?: string;
+    modelId?: string;
+    toolsRevision?: string;
+  };
 }
 
 /** 渲染层结构化 part 的最小读取形状（宽松承载） */
@@ -12230,6 +12238,8 @@ export interface IdeChatTurnOptions {
     line?: 'native' | 'local-summary';
     /** 原生压缩签名块 */
     signature?: string;
+    /** 产生签名的模型 id（模型切换后禁止回放） */
+    modelId?: string;
     /** 工具集修订号（工具变更后原生回放失效判定） */
     toolsRevision?: string;
     /** provider 报告用量 */
@@ -13477,7 +13487,10 @@ export async function runIdeChatTurn(
           summaryText: durableSummary,
           level: compactLevel,
           deadEndWarning: buildCompactionDeadEndWarning(compacted.progress),
-          ...(compactLevel === 'summary' ? { line: 'local-summary' as const } : {}),
+          line: compacted.line ?? 'local-summary',
+          modelId: resolution.config.modelId,
+          ...(compacted.signature ? { signature: compacted.signature } : {}),
+          ...(compacted.usage ? { usage: compacted.usage } : {}),
         });
       }
     } else if (compacted.summarizedUpTo !== undefined && options.onCompactState) {
@@ -13599,6 +13612,23 @@ export async function runIdeChatTurn(
         i === lastUserIdx
           ? { ...goalInjectedHistory[i], modelContent: undefined }
           : goalInjectedHistory[i];
+      // info 原生压缩签名回放：同模型时以 compaction 块发送，模型切换则退化为摘要文本
+      const compactionReplay = item.compaction
+        ? buildCompactionReplayMessage({
+            summary: item.compaction.summary,
+            ...(item.compaction.signature ? { signature: item.compaction.signature } : {}),
+            ...(item.compaction.modelId ? { modelId: item.compaction.modelId } : {}),
+            ...(item.compaction.toolsRevision
+              ? { toolsRevision: item.compaction.toolsRevision }
+              : {}),
+            currentModelId: resolution.config.modelId,
+            apiProtocol: resolution.config.apiProtocol,
+          })
+        : null;
+      if (compactionReplay) {
+        messages.push(compactionReplay);
+        continue;
+      }
       if (item.role === 'assistant') {
         const builtAssistant = buildAssistantModelMessages(item.content, seenToolCallIds);
         messages.push(

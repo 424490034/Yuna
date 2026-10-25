@@ -3812,6 +3812,19 @@ function dispatchTurn(
       ? { modelContent: modelContentByMessage[m.id] }
       : {}),
     ...(m.usage ? { usage: m.usage } : {}),
+    // info 原生压缩签名回放源：签名随摘要卡持久化，跨轮按同模型回放
+    ...(m.role === 'user' && m.meta?.compaction?.signature
+      ? {
+          compaction: {
+            summary: m.content,
+            signature: m.meta.compaction.signature,
+            ...(m.meta.compaction.modelId ? { modelId: m.meta.compaction.modelId } : {}),
+            ...(m.meta.compaction.toolsRevision
+              ? { toolsRevision: m.meta.compaction.toolsRevision }
+              : {}),
+          },
+        }
+      : {}),
   }));
 
   // info 本轮发起消息判定：是否由后台任务投递发起（末条 user 消息带 asyncJob 旁注）。
@@ -4129,6 +4142,10 @@ function dispatchTurn(
           keptCount: keptTail.length,
           freedTokens: Math.max(0, estimateHistoryTokens(prev) - tokensAfter),
           at: Date.now(),
+          ...(payload.line ? { line: payload.line } : {}),
+          ...(payload.signature ? { signature: payload.signature } : {}),
+          ...(payload.modelId ? { modelId: payload.modelId } : {}),
+          ...(payload.toolsRevision ? { toolsRevision: payload.toolsRevision } : {}),
           ...(payload.deadEndWarning ? { deadEndWarning: payload.deadEndWarning } : {}),
         },
         prev,
@@ -4922,6 +4939,8 @@ async function runCompactionForThread(
         keptCount: keptTail.length,
         freedTokens: Math.max(0, beforeTokens - tokensAfter),
         at: Date.now(),
+        ...(compacted.line ? { line: compacted.line } : {}),
+        ...(compacted.signature ? { signature: compacted.signature } : {}),
       },
       prevPersisted,
       retainedFrom,
