@@ -53,6 +53,7 @@ import * as AIKKFunc from '../../server/ai/aiKK';
 
 import AIAudioTTSFunc from '../../server/ai/audio/tts';
 import AIAudioSTTFunc from '../../server/ai/audio/stt';
+import AIAudioSTTEndpointFunc from '../../server/ai/audio/sttEndpoint';
 import AIAudioEnhancePromptFunc from '../../server/ai/audio/enhancePrompt';
 
 import AIImageEnhancePromptFunc from '../../server/ai/image/enhancePrompt';
@@ -114,6 +115,7 @@ import { NodeIPCServerUrl } from '../../consts/router';
 export default {
   [NodeIPCServerUrl.AIAudioTTS]: AIAudioTTSFunc,
   [NodeIPCServerUrl.AIAudioSTT]: AIAudioSTTFunc,
+  [NodeIPCServerUrl.AIAudioSTTEndpoint]: AIAudioSTTEndpointFunc,
   [NodeIPCServerUrl.AIAudioEnhancePrompt]: AIAudioEnhancePromptFunc,
 
   [NodeIPCServerUrl.AIImageEnhancePrompt]: AIImageEnhancePromptFunc,

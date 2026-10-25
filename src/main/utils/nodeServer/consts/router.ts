@@ -25,6 +25,7 @@ export enum NodeIPCServerUrl {
   // info AI对话相关接口
   AIAudioTTS = '/ai/audio/tts',
   AIAudioSTT = '/ai/audio/stt',
+  AIAudioSTTEndpoint = '/ai/audio/sttEndpoint',
   AIAudioEnhancePrompt = '/ai/audio/enhancePrompt',
 
   // info AI图片生成接口

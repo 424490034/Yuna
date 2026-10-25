@@ -16,6 +16,7 @@ import {
   KK_VOICE_OWNER,
   processSpeechToText,
 } from '../utils/voiceInput';
+import { useKKVoiceEndpointGate } from './useKKVoiceEndpointGate';
 
 /** 使用 KK 语音输入 */
 export const useKKVoiceInput = ({
@@ -43,6 +44,16 @@ export const useKKVoiceInput = ({
   const [, renewSession] = useAIKKRecordingSessionRenew();
   /** 语音转写 */
   const [, triggerSpeechToText] = useAIAudioToSTT();
+  /** 停止录音引用（端点自动切句回调使用，避免闭包顺序问题） */
+  const stopRecordingRef = useRef<() => void>(() => {});
+  /** 丢弃下次停止结果（过短语音/噪声） */
+  const discardNextStopRef = useRef(false);
+  /** 端点门控：逐帧能量检测，静音自动切句，过短语音丢弃 */
+  const endpointGate = useKKVoiceEndpointGate({
+    onSpeechEnd: useCallback(() => {
+      stopRecordingRef.current();
+    }, []),
+  });
 
   /** 是否正在录音 */
   const recording = status === 'recording';
@@ -84,6 +95,16 @@ export const useKKVoiceInput = ({
   /** 处理录音停止 */
   const handleRecorderStop = useCallback(async () => {
     try {
+      // info 端点判定为噪声：丢弃本次录音，不进入转写
+      if (discardNextStopRef.current) {
+        discardNextStopRef.current = false;
+        chunksRef.current = [];
+        onStatusTextChange('未识别到语音内容');
+        setStatus('idle');
+        await releaseRecordingSession('manual');
+        cleanupRecorder();
+        return;
+      }
       const chunks = chunksRef.current;
       if (!chunks.length) {
         onStatusTextChange('未识别到语音内容');
@@ -159,6 +180,8 @@ export const useKKVoiceInput = ({
       recorder.addEventListener('stop', () => { void handleRecorderStop(); });
       recorder.start();
       startRenew();
+      // info 启动逐帧端点检测（失败时降级为纯手动停止，不影响录音）
+      await endpointGate.start(stream);
       setStatus('recording');
       onStatusTextChange('正在聆听');
     } catch {
@@ -174,27 +197,41 @@ export const useKKVoiceInput = ({
     occupiedByOther,
     occupiedText,
     onStatusTextChange,
+    endpointGate,
     releaseRecordingSession,
     startRenew,
     status,
     thinking,
   ]);
 
-  /** 停止录音 */
-  const stopRecording = useCallback(() => {
+  /** 停止录音（先收尾端点检测：过短语音判为噪声丢弃） */
+  const stopRecording = useCallback(async () => {
     if (!recorderRef.current || status !== 'recording') {
       return;
     }
     setStatus('stopping');
     onStatusTextChange('正在停止录音');
+    const verdict = await endpointGate.finish();
+    if (!recorderRef.current) {
+      return;
+    }
+    if (verdict === 'noise') {
+      discardNextStopRef.current = true;
+      chunksRef.current = [];
+    }
     recorderRef.current.stop();
     streamRef.current?.getTracks().forEach((track) => track.stop());
-  }, [onStatusTextChange, status]);
+  }, [endpointGate, onStatusTextChange, status]);
+
+  // info 端点自动切句回调经 ref 调用最新停止逻辑
+  stopRecordingRef.current = () => {
+    void stopRecording();
+  };
 
   /** 切换录音 */
   const handleToggle = useCallback(() => {
     if (recording) {
-      stopRecording();
+      void stopRecording();
       return;
     }
     void startRecording();
@@ -205,6 +242,7 @@ export const useKKVoiceInput = ({
   cleanupRef.current = () => {
     void releaseRecordingSession('unmount');
     stopRenew();
+    endpointGate.dispose();
     cleanupRecorder();
   };
 
