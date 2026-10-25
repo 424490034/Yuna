@@ -55,6 +55,8 @@ export interface MemoryNoteInput {
   source?: string;
   /** 显式语义可信度（缺省按来源推导：抽取类为 inferred） */
   veracity?: Veracity;
+  /** 显式来源可信度分层（缺省按来源推导；重写保留原层级） */
+  trustTier?: TrustTier;
 }
 
 /** 解析 markdown frontmatter 简单键值（name/title/description/type） */
@@ -77,9 +79,10 @@ function parseMemoryFrontmatter(head: string): Record<string, string> {
   return out;
 }
 
-/** 递归收集记忆目录下主题文件（排除入口 MEMORY.md，上限截断） */
+/** 递归收集记忆目录下主题文件（排除入口 MEMORY.md，默认按索引上限截断） */
 export async function scanMemoryTopicFiles(
   memoryDir: string,
+  limit: number = MAX_MEMORY_FILES,
 ): Promise<MemoryHeader[]> {
   const walk = async (relDir: string): Promise<string[]> => {
     let entries;
@@ -105,7 +108,7 @@ export async function scanMemoryTopicFiles(
     }
     return out;
   };
-  const relativeFiles = (await walk('')).slice(0, MAX_MEMORY_FILES);
+  const relativeFiles = (await walk('')).slice(0, limit);
   const settled = await Promise.allSettled(
     relativeFiles.map(async (filename): Promise<MemoryHeader> => {
       const filePath = path.join(memoryDir, filename);
@@ -130,7 +133,7 @@ export async function scanMemoryTopicFiles(
     .filter((r): r is PromiseFulfilledResult<MemoryHeader> => r.status === 'fulfilled')
     .map((r) => r.value)
     .sort((a, b) => b.mtimeMs - a.mtimeMs)
-    .slice(0, MAX_MEMORY_FILES);
+    .slice(0, limit);
 }
 
 /** 由主题文件头生成入口索引（按 type 分组排序，`- [title](path) - hook` 行） */
@@ -213,7 +216,7 @@ export async function appendMemoryNotes(
       : `${slugify(safeTitle)}.md`;
     // info 写入可信度分级：来源推导 trustTier，抽取类默认 inferred（语义未经用户直述确认）
     const source = note.source ?? 'extraction';
-    const trustTier = normalizeTrustTier(undefined, source);
+    const trustTier = normalizeTrustTier(note.trustTier, source);
     const veracity = note.veracity ?? veracityFromSource(source);
     const frontmatter =
       `---\n` +
@@ -257,6 +260,76 @@ export async function appendMemoryNotes(
     );
   }
   return written;
+}
+
+/** 重建入口索引（主题文件变更后统一调用） */
+export async function rebuildMemoryIndex(root: string): Promise<void> {
+  const memoryDir = path.join(root, MEMORY_DIR);
+  const headers = await scanMemoryTopicFiles(memoryDir);
+  await fs.writeFile(
+    path.join(memoryDir, MEMORY_ENTRYPOINT_NAME),
+    buildMemoryEntrypoint(headers),
+    'utf-8',
+  );
+}
+
+/**
+ * 覆盖写入单个记忆主题文件（重写管线使用，不与既有正文合并）
+ *
+ * @param root 工作区根
+ * @param filename 记忆目录内相对文件名
+ * @param note 记忆条目
+ * @returns 是否写入成功
+ */
+export async function writeMemoryTopicFile(
+  root: string,
+  filename: string,
+  note: MemoryNoteInput,
+): Promise<boolean> {
+  const normalized = filename.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (
+    !normalized ||
+    normalized.includes('..') ||
+    !normalized.toLowerCase().endsWith('.md') ||
+    normalized.toUpperCase() === MEMORY_ENTRYPOINT_NAME ||
+    normalized.toUpperCase() === 'USER.MD'
+  ) {
+    return false;
+  }
+  const memoryDir = path.join(root, MEMORY_DIR);
+  const targetPath = path.resolve(memoryDir, normalized);
+  const dirWithSep = memoryDir.endsWith(path.sep) ? memoryDir : memoryDir + path.sep;
+  if (!targetPath.startsWith(dirWithSep)) {
+    return false;
+  }
+  await fs.mkdir(path.dirname(targetPath), { recursive: true });
+  const safeTitle = redactMemoryTextFields(note.title.replace(/\r?\n/g, ' ').trim());
+  const safeDescription = redactMemoryTextFields(
+    note.description.replace(/\r?\n/g, ' ').trim(),
+  );
+  const safeContent = redactMemoryTextFields(note.content.trim());
+  const source = note.source ?? 'extraction';
+  const trustTier = normalizeTrustTier(note.trustTier, source);
+  const veracity = note.veracity ?? veracityFromSource(source);
+  const frontmatter =
+    `---\n` +
+    `name: ${safeTitle}\n` +
+    `description: ${safeDescription}\n` +
+    (note.type ? `type: ${note.type.trim()}\n` : '') +
+    `veracity: ${veracity}\n` +
+    `trustTier: ${trustTier}\n` +
+    `updated: ${new Date().toISOString()}\n` +
+    `---\n\n`;
+  const tmpPath = `${targetPath}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  try {
+    await fs.writeFile(tmpPath, `${frontmatter}${safeContent}\n`, 'utf-8');
+    await fs.rename(tmpPath, targetPath);
+  } catch (err) {
+    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    throw err;
+  }
+  await rebuildMemoryIndex(root);
+  return true;
 }
 
 /** 删除指定记忆文件（防穿越校验；仅限记忆目录内），返回实际删除数 */
