@@ -96,6 +96,23 @@ describe('authRotationFetch', () => {
     expect(calls[1]?.headers.get('x-api-key')).toBe('a2');
   });
 
+  it('轮转到兄弟账号时触发账号切换回调', async () => {
+    const { fetchImpl } = makeFetch([401, 200]);
+    const onAccountSwitch = jest.fn();
+    const fetchWithRotation = withAuthKeyRotation(
+      'openai',
+      ['k1', 'k2'],
+      fetchImpl,
+      { onAccountSwitch },
+    );
+    await fetchWithRotation('https://api.test/v1/chat', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer k1' },
+      body: '{}',
+    });
+    expect(onAccountSwitch).toHaveBeenCalledWith('k1', 'k2');
+  });
+
   it('非凭据失败不轮转', async () => {
     const { fetchImpl, calls } = makeFetch([500]);
     const fetchWithRotation = withAuthKeyRotation('openai', ['k1', 'k2'], fetchImpl);

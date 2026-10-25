@@ -375,6 +375,43 @@ describe('buildToolPermissions 工具权限', () => {
 
     expect(() => buildToolPermissions('plan', customRules)).not.toThrow();
   });
+
+  // info 测试用例 4: 运行时工具条件禁用合并进 disallowedTools
+  it('将运行时条件禁用合并进 disallowedTools', () => {
+    const result = buildToolPermissions('plan', undefined, {
+      toolDefs: [
+        {
+          name: 'DangerousTool',
+          description: '危险工具',
+          exposure: 'disabled',
+          category: 'shell',
+          inputSchema: {},
+        },
+      ],
+    });
+
+    expect(result.disallowedTools).toContain('DangerousTool');
+  });
+
+  // info 测试用例 5: 显式禁用与运行时条件去重合并
+  it('显式禁用与运行时条件去重合并', () => {
+    const result = buildToolPermissions('plan', undefined, {
+      disabledTools: ['ExplicitTool'],
+      toolDefs: [
+        {
+          name: 'DangerousTool',
+          description: '危险工具',
+          exposure: 'disabled',
+          category: 'shell',
+          inputSchema: {},
+        },
+      ],
+    });
+
+    expect(result.disallowedTools).toEqual(
+      expect.arrayContaining(['DangerousTool', 'ExplicitTool']),
+    );
+  });
 });
 
 // info AC-04b: 断裂点 2.3 - buildToolPermissions 传递 sessionId 注册 steerHook

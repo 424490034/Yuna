@@ -444,6 +444,7 @@ export function resolveFetchFn(
   proxyNoProxy?: string[],
   providerId?: string,
   apiKeys?: readonly string[],
+  onAccountSwitch?: (fromKey: string, toKey: string) => void,
 ): FetchFunction {
   // info 无代理配置：保持零开销直连 customFetch（行为与历史版本完全一致）
   const hasProxy = Boolean(proxyUrl?.trim());
@@ -460,7 +461,9 @@ export function resolveFetchFn(
   // info 多凭据轮转：凭据失败时在同端点账户间切换（单 Key 时原样透传）
   const authFetch =
     providerId && apiKeys && apiKeys.length > 1
-      ? (withAuthKeyRotation(providerId, apiKeys, rawFetch) as FetchFunction)
+      ? (withAuthKeyRotation(providerId, apiKeys, rawFetch, {
+          onAccountSwitch,
+        }) as FetchFunction)
       : rawFetch;
   // info provider 并发闸门：缺省上限生效，环境变量可覆盖；排队期透传中止信号
   const baseFetch = providerId

@@ -41,11 +41,27 @@ export function resetAccountScopedProviderSessionState(
 ): number {
   let cleared = 0;
   for (const [providerId, record] of states) {
-    for (const key of accountScopedKeysOf(providerId)) {
-      if (key in record) {
-        delete record[key];
-        cleared += 1;
-      }
+    cleared += resetAccountScopedProviderSessionRecord(providerId, record);
+  }
+  return cleared;
+}
+
+/**
+ * 重置单条会话记录的账号级字段（保留端点级事实）
+ *
+ * @param providerId provider 标识
+ * @param record 会话状态记录
+ * @returns 实际清理的字段数
+ */
+export function resetAccountScopedProviderSessionRecord(
+  providerId: string,
+  record: ProviderSessionRecord,
+): number {
+  let cleared = 0;
+  for (const key of accountScopedKeysOf(providerId)) {
+    if (key in record) {
+      delete record[key];
+      cleared += 1;
     }
   }
   return cleared;

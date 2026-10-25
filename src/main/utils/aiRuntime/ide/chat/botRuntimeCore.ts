@@ -226,17 +226,26 @@ export function buildBotSkillsPromptFragment(
 }
 
 /**
- * 生成工作目录提示词片段：把允许访问的目录告知模型，
+ * 解析 Bot 允许访问的工作目录根列表。
+ * 显式白名单优先，其次默认工作目录；均未配置时返回空数组。
+ */
+export function resolveBotWorkspaceRoots(
+  profile: BotRuntimeProfile,
+): string[] {
+  if (profile.workspaceRoots.length > 0) {
+    return [...profile.workspaceRoots];
+  }
+  return profile.defaultWorkspaceRoot ? [profile.defaultWorkspaceRoot] : [];
+}
+
+/**
+ * 生成工作目录提示词片段：把允许访问的目录告知模型。
  * 便于无头会话在多工作区场景下选对根目录。无配置时返回空串。
  */
 export function buildBotWorkspacePromptFragment(
   profile: BotRuntimeProfile,
 ): string {
-  const roots = profile.workspaceRoots.length > 0
-    ? profile.workspaceRoots
-    : profile.defaultWorkspaceRoot
-      ? [profile.defaultWorkspaceRoot]
-      : [];
+  const roots = resolveBotWorkspaceRoots(profile);
   if (roots.length === 0) {
     return '';
   }
