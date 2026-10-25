@@ -9,6 +9,8 @@ import {
   buildSessionPptx,
   buildSessionXlsx,
 } from '../sessionDocExportCore';
+import { buildSessionHtml } from '../htmlBuildCore';
+import { buildSessionEpub } from '../epubBuildCore';
 
 /** 样例会话 */
 const messages = [
@@ -33,6 +35,21 @@ describe('sessionDocExportCore', () => {
 
   it('PPTX 生成 ZIP 容器', () => {
     expectZip(buildSessionPptx(messages, '会话导出'));
+  });
+
+  it('HTML 输出带标题与消息分段', () => {
+    const html = buildSessionHtml(messages, '会话导出');
+    expect(html).toContain('<!DOCTYPE html>');
+    expect(html).toContain('会话导出');
+    expect(html).toContain('助手');
+    expect(html).toContain('第二点');
+  });
+
+  it('EPUB 产出 ZIP 包且 mimetype 首条', () => {
+    const epub = buildSessionEpub(messages, '会话导出');
+    expectZip(epub);
+    // info store 模式首条文件名紧跟 30 字节本地头
+    expect(epub.subarray(30, 30 + 8).toString('utf8')).toBe('mimetype');
   });
 
   it('空会话仍可生成三类文档', () => {
