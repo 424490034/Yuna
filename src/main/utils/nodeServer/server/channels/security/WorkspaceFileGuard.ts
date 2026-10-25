@@ -35,6 +35,174 @@ function inferMimeType(filename: string): string {
   return mimeMap[ext] || 'application/octet-stream';
 }
 
+// info 文件类工具名集合（读写、编辑、列目录、搜索）
+const FILE_ACCESS_TOOLS: ReadonlySet<string> = new Set([
+  'Read',
+  'read_file',
+  'readFile',
+  'readWorkspaceText',
+  'readWorkspaceBinary',
+  'Write',
+  'write_file',
+  'writeFile',
+  'appendFile',
+  'Edit',
+  'edit_file',
+  'MultiEdit',
+  'NotebookEdit',
+  'deletePath',
+  'movePath',
+  'copyPath',
+  'createDirectories',
+  'downloadFile',
+  'listDirectory',
+  'listFiles',
+  'Glob',
+  'Grep',
+  'searchInFiles',
+  'searchInFilesRg',
+  'checkPathExists',
+]);
+
+// info 工具输入中的路径字段（按优先级依次提取）
+const TOOL_PATH_FIELDS: readonly string[] = [
+  'file_path',
+  'path',
+  'notebook_path',
+  'source',
+  'destination',
+  'from',
+  'to',
+  'target',
+  'outputPath',
+  'relPath',
+  'dirPath',
+];
+
+// info 渠道工具文件守卫结果
+export type WorkspaceToolGuardDecision =
+  | { proceed: true }
+  | { proceed: false; rejectionMessage: string };
+
+// info 判断工具是否属于文件访问面
+export function isWorkspaceFileTool(toolName: string): boolean {
+  return FILE_ACCESS_TOOLS.has(toolName);
+}
+
+// info 提取工具输入中的所有路径候选
+function extractToolPaths(input: Record<string, unknown>): string[] {
+  const paths: string[] = [];
+  for (const field of TOOL_PATH_FIELDS) {
+    const value = input[field];
+    if (typeof value === 'string' && value.trim().length > 0) {
+      paths.push(value.trim());
+    }
+  }
+  return paths;
+}
+
+// info 解析真实路径；目标不存在时回退到最近已存在祖先并拼接剩余后缀
+async function resolveRealOrNearest(targetPath: string): Promise<string> {
+  const resolved = path.resolve(targetPath);
+  try {
+    return await fs.realpath(resolved);
+  } catch {
+    let current = path.dirname(resolved);
+    while (current.length > 0) {
+      try {
+        const realAncestor = await fs.realpath(current);
+        return path.resolve(realAncestor, path.relative(current, resolved));
+      } catch {
+        // info 当前层级不可解析，继续向上查找
+      }
+      const parent = path.dirname(current);
+      if (parent === current) {
+        break;
+      }
+      current = parent;
+    }
+    return resolved;
+  }
+}
+
+// info 判断目标是否位于根目录内
+function isInsideRoot(root: string, target: string): boolean {
+  const relative = path.relative(root, target);
+  return (
+    relative === '' ||
+    (relative !== '..' &&
+      !relative.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relative))
+  );
+}
+
+// info 归一化工作区根目录（空配置回退进程当前目录，保持既有可达性）
+export async function resolveWorkspaceToolRoots(
+  workspaceRoots: readonly string[] | undefined,
+): Promise<string[]> {
+  const configured = (workspaceRoots ?? [])
+    .map((root) => root.trim())
+    .filter((root) => root.length > 0);
+  const candidates = configured.length > 0 ? configured : [process.cwd()];
+  const roots: string[] = [];
+  for (const candidate of candidates) {
+    const resolved = await resolveRealOrNearest(candidate);
+    if (!roots.includes(resolved)) {
+      roots.push(resolved);
+    }
+  }
+  return roots;
+}
+
+// info 渠道文件工具读写边界守卫：所有文件类工具执行前校验路径是否在允许根内
+export async function guardChannelToolFileAccess(args: {
+  toolName: string;
+  input: Record<string, unknown>;
+  workspaceRoots: readonly string[] | undefined;
+}): Promise<WorkspaceToolGuardDecision> {
+  const { toolName, input, workspaceRoots } = args;
+  // info 非文件类工具直接放行
+  if (!isWorkspaceFileTool(toolName)) {
+    return { proceed: true };
+  }
+
+  const paths = extractToolPaths(input);
+  // info 未提供路径（如 Glob/Grep 从默认目录搜索）时交由工具自身处理
+  if (paths.length === 0) {
+    return { proceed: true };
+  }
+
+  try {
+    const roots = await resolveWorkspaceToolRoots(workspaceRoots);
+    const primaryRoot = roots[0];
+    for (const rawPath of paths) {
+      const candidate = path.isAbsolute(rawPath)
+        ? path.resolve(rawPath)
+        : path.resolve(primaryRoot, rawPath);
+      const realCandidate = await resolveRealOrNearest(candidate);
+      const allowed = roots.some((root) => isInsideRoot(root, realCandidate));
+      if (!allowed) {
+        aiLogger.warn(
+          `[WorkspaceFileGuard] 渠道工具越界拦截: tool=${toolName} path=${rawPath} roots=${roots.join(', ')}`,
+        );
+        return {
+          proceed: false,
+          rejectionMessage: `文件访问被拒绝：路径越界（仅允许访问工作目录: ${roots.join(', ')}）`,
+        };
+      }
+    }
+    return { proceed: true };
+  } catch (err) {
+    aiLogger.warn(
+      `[WorkspaceFileGuard] 渠道工具路径校验失败: tool=${toolName} err=${String(err)}`,
+    );
+    return {
+      proceed: false,
+      rejectionMessage: `文件访问被拒绝：路径校验失败（${err instanceof Error ? err.message : String(err)}）`,
+    };
+  }
+}
+
 export async function resolveWorkspaceFile(
   workspaceRoot: string,
   userPath: string,

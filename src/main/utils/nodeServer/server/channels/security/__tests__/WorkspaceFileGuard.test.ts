@@ -6,7 +6,12 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
-import { resolveWorkspaceFile } from '../WorkspaceFileGuard';
+import {
+  guardChannelToolFileAccess,
+  isWorkspaceFileTool,
+  resolveWorkspaceFile,
+  resolveWorkspaceToolRoots,
+} from '../WorkspaceFileGuard';
 
 describe('WorkspaceFileGuard', () => {
   let tmpDir: string;
@@ -60,5 +65,110 @@ describe('WorkspaceFileGuard', () => {
     await fs.writeFile(filePath, 'unknown type');
     const result = await resolveWorkspaceFile(tmpDir, 'file.xyz');
     expect(result.media_type).toBe('application/octet-stream');
+  });
+});
+
+// info 渠道文件工具读写边界守卫
+describe('WorkspaceFileGuard 渠道工具路径守卫', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ws-guard-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  test('识别文件访问类工具', () => {
+    expect(isWorkspaceFileTool('read_file')).toBe(true);
+    expect(isWorkspaceFileTool('listDirectory')).toBe(true);
+    expect(isWorkspaceFileTool('Bash')).toBe(false);
+  });
+
+  test('工作区根归一化用于边界比较', async () => {
+    const roots = await resolveWorkspaceToolRoots([tmpDir]);
+    expect(roots).toHaveLength(1);
+    expect(path.resolve(roots[0])).toBe(path.resolve(tmpDir));
+  });
+
+  test('允许读取工作区内文件', async () => {
+    const decision = await guardChannelToolFileAccess({
+      toolName: 'read_file',
+      input: { path: path.join(tmpDir, 'a.txt') },
+      workspaceRoots: [tmpDir],
+    });
+    expect(decision).toEqual({ proceed: true });
+  });
+
+  test('拒绝读取工作区外文件', async () => {
+    const outsidePath = path.join(tmpDir, '..', 'outside.txt');
+    const decision = await guardChannelToolFileAccess({
+      toolName: 'read_file',
+      input: { path: outsidePath },
+      workspaceRoots: [tmpDir],
+    });
+    expect(decision.proceed).toBe(false);
+    if (!decision.proceed) {
+      expect(decision.rejectionMessage).toContain('路径越界');
+    }
+  });
+
+  test('允许写入工作区内尚不存在的文件', async () => {
+    const decision = await guardChannelToolFileAccess({
+      toolName: 'write_file',
+      input: { path: path.join(tmpDir, 'new', 'a.txt') },
+      workspaceRoots: [tmpDir],
+    });
+    expect(decision).toEqual({ proceed: true });
+  });
+
+  test('拒绝写盘绝对路径逃逸', async () => {
+    const outsidePath = path.join(tmpDir, '..', 'escape.txt');
+    const decision = await guardChannelToolFileAccess({
+      toolName: 'write_file',
+      input: { path: outsidePath },
+      workspaceRoots: [tmpDir],
+    });
+    expect(decision.proceed).toBe(false);
+  });
+
+  test('允许列工作区内目录', async () => {
+    const decision = await guardChannelToolFileAccess({
+      toolName: 'listDirectory',
+      input: { path: tmpDir },
+      workspaceRoots: [tmpDir],
+    });
+    expect(decision).toEqual({ proceed: true });
+  });
+
+  test('拒绝移动操作的越界目标', async () => {
+    const decision = await guardChannelToolFileAccess({
+      toolName: 'movePath',
+      input: {
+        source: path.join(tmpDir, 'a.txt'),
+        destination: path.join(tmpDir, '..', 'b.txt'),
+      },
+      workspaceRoots: [tmpDir],
+    });
+    expect(decision.proceed).toBe(false);
+  });
+
+  test('非文件工具直接放行', async () => {
+    const decision = await guardChannelToolFileAccess({
+      toolName: 'WebSearch',
+      input: { query: 'test' },
+      workspaceRoots: [tmpDir],
+    });
+    expect(decision).toEqual({ proceed: true });
+  });
+
+  test('文件工具未提供路径时放行', async () => {
+    const decision = await guardChannelToolFileAccess({
+      toolName: 'Glob',
+      input: { pattern: '**/*.ts' },
+      workspaceRoots: [tmpDir],
+    });
+    expect(decision).toEqual({ proceed: true });
   });
 });

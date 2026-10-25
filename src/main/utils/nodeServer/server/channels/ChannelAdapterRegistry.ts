@@ -24,7 +24,9 @@ import {
   buildBotSkillsPromptFragment,
   buildBotWorkspacePromptFragment,
   isUserAllowedByBotProfile,
+  resolveBotWorkspaceRoots,
 } from '../../../aiRuntime/ide/chat/botRuntimeCore';
+import { guardChannelToolFileAccess } from './security/WorkspaceFileGuard';
 import { store } from '../../store/basicsModel';
 import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
@@ -444,10 +446,31 @@ class ChannelAdapterRegistry {
         );
         // info 档位复用：绑定 Agent 的 permissionMode 映射为渠道三档策略；
         // info 未绑定 Agent 时不传 policy，沿用门控缺省 readonly_auto
-        const headlessToolGate = createChannelHeadlessGate(
+        const baseHeadlessToolGate = createChannelHeadlessGate(
           readIdeInteractionSettings(),
           profile.policy ?? undefined,
         );
+
+        // info 文件读写边界：权限门放行后再校验路径，越界直接返回可读拒绝原因
+        const channelWorkspaceRoots = resolveBotWorkspaceRoots(profile);
+        const headlessToolGate = async (
+          toolName: string,
+          toolInput: unknown,
+        ) => {
+          const baseDecision = await baseHeadlessToolGate(toolName, toolInput);
+          if (!baseDecision.proceed) {
+            return baseDecision;
+          }
+          const inputRecord =
+            toolInput && typeof toolInput === 'object' && !Array.isArray(toolInput)
+              ? (toolInput as Record<string, unknown>)
+              : {};
+          return guardChannelToolFileAccess({
+            toolName,
+            input: inputRecord,
+            workspaceRoots: channelWorkspaceRoots,
+          });
+        };
 
         // info 创建 AbortController 并注册会话运行时
         const { agentSessionRuntimeService } =
