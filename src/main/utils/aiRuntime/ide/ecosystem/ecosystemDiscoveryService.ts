@@ -63,6 +63,13 @@ export function createEcosystemScanSources(workspaceRoot: string | null): Ecosys
       skillsRoot: path.join(home, '.yuna', 'skills'),
       commandsRoot: path.join(home, '.yuna', 'commands'),
     },
+    // info 兼容其他生态：用户级 .claude 技能/命令/代理
+    {
+      source: 'user',
+      skillsRoot: path.join(home, '.claude', 'skills'),
+      commandsRoot: path.join(home, '.claude', 'commands'),
+      agentsRoot: path.join(home, '.claude', 'agents'),
+    },
   ];
   if (workspaceRoot?.trim()) {
     const root = path.resolve(workspaceRoot);
@@ -71,6 +78,13 @@ export function createEcosystemScanSources(workspaceRoot: string | null): Ecosys
       skillsRoot: path.join(root, '.yuna', 'skills'),
       commandsRoot: path.join(root, '.yuna', 'commands'),
       agentsRoot: path.join(root, '.yuna', 'agents'),
+    });
+    // info 兼容其他生态：项目级 .claude 技能/命令/代理
+    sources.push({
+      source: 'project',
+      skillsRoot: path.join(root, '.claude', 'skills'),
+      commandsRoot: path.join(root, '.claude', 'commands'),
+      agentsRoot: path.join(root, '.claude', 'agents'),
     });
   }
   return sources;
