@@ -19,6 +19,10 @@ import {
   type CostUsageSample,
   type ModelPrice,
 } from '../stats/costAttributionCore';
+import {
+  IncrementalJsonlTail,
+  type TailReadResult,
+} from '../../observability/activityTail';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { aiLogger } from '../../../logger';
@@ -151,6 +155,34 @@ export function readRuntimeSpans(): ProfileSpan[] {
 /** 读取剖析聚合（按名称） */
 export function readRuntimeProfileAggregate(): ProfileAggregate[] {
   return runtimeProfiler.aggregate();
+}
+
+/** 活动尾流读取器（按文件维护字节偏移与行窗口） */
+const activityTailReader = new IncrementalJsonlTail({ maxLines: 200 });
+
+/**
+ * 读取活动尾流窗口（子 agent transcript 增量）
+ *
+ * @param transcriptPath transcript 文件绝对路径
+ * @returns 行窗口、重置标记与新增行数
+ */
+export async function readRuntimeActivityTail(
+  transcriptPath: string,
+): Promise<TailReadResult> {
+  const result = await activityTailReader.readWindow(transcriptPath);
+  // info 读取动作写入事件总线，供调试包与问题复盘追踪
+  emitRuntimeEvent('activity.tail.read', {
+    transcriptPath,
+    added: result.added,
+    lines: result.lines.length,
+    reset: result.reset,
+  });
+  return result;
+}
+
+/** 丢弃指定 transcript 的尾流读取状态（会话结束/文件删除） */
+export function forgetRuntimeActivityTail(transcriptPath: string): void {
+  activityTailReader.forget(transcriptPath);
 }
 
 /** 调试包落盘目录环境变量（未设置即关闭） */

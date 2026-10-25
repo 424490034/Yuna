@@ -4,6 +4,7 @@ import UpdateAppShortcutFunc from '../../server/systemGlobalControl/appShortcut/
 import UpdateTraceFunc from '../../server/systemGlobalControl/trace/update';
 import GetTraceDataFunc from '../../server/systemGlobalControl/trace/getData';
 import CleanTraceDataFunc from '../../server/systemGlobalControl/trace/cleanLocalData';
+import GetActivityTailFunc from '../../server/systemGlobalControl/activity/getTail';
 
 export default {
   [NodeIPCServerUrl.SystemGlobalQuery]: QueryControlFunc,
@@ -11,4 +12,5 @@ export default {
   [NodeIPCServerUrl.SystemGlobalUpdateTrace]: UpdateTraceFunc,
   [NodeIPCServerUrl.SystemGlobalGetTraceData]: GetTraceDataFunc,
   [NodeIPCServerUrl.SystemGlobalCleanTraceData]: CleanTraceDataFunc,
+  [NodeIPCServerUrl.SystemGlobalGetActivityTail]: GetActivityTailFunc,
 };

@@ -30,16 +30,28 @@ const isValidToken = (token: string, apiKey: string): boolean => {
 
 export type AuthFailure = { status: 401 | 403; error: string }
 
+// info 认证通过后的网关身份（用于限流等后续中间件）
+export interface GatewayAuthIdentity {
+  // info 网关内部 key 标识
+  keyId: string;
+  // info 每分钟速率限制（缺省表示不限制）
+  rateLimitPerMinute?: number;
+}
+
+// info 认证判定结果
+export type AuthDecision =
+  | { allowed: true; identity: GatewayAuthIdentity }
+  | { allowed: false; failure: AuthFailure };
+
 /**
- * 验证 API 请求的认证凭据。
+ * 验证 API 请求的认证凭据，并返回调用方身份。
  * 支持三种凭据格式：x-api-key（Anthropic）、Bearer token（OpenAI）、x-goog-api-key（Gemini）。
- * 返回 AuthFailure 表示拒绝请求，undefined 表示放行。
  */
-export const authorizeApiRequest = (
+export const authorizeApiRequestDetailed = (
   xApiKey: string | undefined,
   bearerToken: string | undefined,
   googleApiKey?: string,
-): AuthFailure | undefined => {
+): AuthDecision => {
   const token = xApiKey?.trim() || bearerToken?.trim() || googleApiKey?.trim()
 
   const apiKey = getApiKey()
@@ -47,23 +59,50 @@ export const authorizeApiRequest = (
   // info fail-closed：未配置 API Key 时拒绝所有请求
   // info 防止 Gateway 在无认证状态下暴露 AI 能力
   if (!apiKey) {
-    return { status: 401, error: 'Unauthorized: gateway API key not configured' }
+    return {
+      allowed: false,
+      failure: { status: 401, error: 'Unauthorized: gateway API key not configured' },
+    }
   }
 
   if (!token) {
-    return { status: 401, error: 'Unauthorized: missing credentials' }
+    return {
+      allowed: false,
+      failure: { status: 401, error: 'Unauthorized: missing credentials' },
+    }
   }
 
   if (isValidToken(token, apiKey)) {
-    return undefined
+    // info 静态网关 key 由设置注入，不限速（避免打断 CLI 长会话）
+    return { allowed: true, identity: { keyId: 'gateway-static' } }
   }
 
   // info P2-key: 明文 key 校验失败时，追加校验 nodeServer ApiKeyManager 管理的哈希 key
   // info 双套 key 体系互斥兼容：ApiKeyManager 由 backgroundInit 完成 init，此处只读校验，
   // info 不修改其状态，不影响 nodeServer 管理面（apiKeyList/Create/Revoke）
-  if (apiKeyManager.verify(token)?.valid) {
-    return undefined
+  const managed = apiKeyManager.verify(token)
+  if (managed?.valid) {
+    return {
+      allowed: true,
+      identity: {
+        keyId: managed.keyId,
+        rateLimitPerMinute: managed.rateLimitPerMinute,
+      },
+    }
   }
 
-  return { status: 403, error: 'Forbidden' }
+  return { allowed: false, failure: { status: 403, error: 'Forbidden' } }
+}
+
+/**
+ * 验证 API 请求的认证凭据。
+ * 返回 AuthFailure 表示拒绝请求，undefined 表示放行。
+ */
+export const authorizeApiRequest = (
+  xApiKey: string | undefined,
+  bearerToken: string | undefined,
+  googleApiKey?: string,
+): AuthFailure | undefined => {
+  const decision = authorizeApiRequestDetailed(xApiKey, bearerToken, googleApiKey)
+  return decision.allowed ? undefined : decision.failure
 }

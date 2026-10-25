@@ -16,15 +16,17 @@ jest.mock('../../../../logger', () => ({
 import {
   beginRuntimeSpan,
   emitRuntimeEvent,
+  forgetRuntimeActivityTail,
   RUNTIME_DEBUG_DIR_ENV,
   readRecentRuntimeEvents,
+  readRuntimeActivityTail,
   readRuntimeSpans,
   recordTurnUsage,
   runtimeEvents,
   writeRuntimeDebugBundle,
 } from '../runtimeObservabilityHost';
 
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -113,5 +115,24 @@ describe('runtimeObservabilityHost', () => {
     expect(raw).not.toContain('sk-ant-api03');
     await rm(dir, { recursive: true, force: true });
     delete process.env[RUNTIME_DEBUG_DIR_ENV];
+  });
+
+  it('活动尾流可增量查询并保留最近行窗口', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'runtime-activity-'));
+    const file = path.join(dir, 'agent.md');
+    await writeFile(file, '第一行\n第二行\n', 'utf8');
+
+    const first = await readRuntimeActivityTail(file);
+    expect(first.lines).toEqual(['第一行', '第二行']);
+    expect(first.added).toBe(2);
+
+    await appendFile(file, '第三行\n', 'utf8');
+    const second = await readRuntimeActivityTail(file);
+    expect(second.lines).toEqual(['第一行', '第二行', '第三行']);
+    expect(second.added).toBe(1);
+
+    expect(readRecentRuntimeEvents().some((item) => item.event === 'activity.tail.read')).toBe(true);
+    forgetRuntimeActivityTail(file);
+    await rm(dir, { recursive: true, force: true });
   });
 });

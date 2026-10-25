@@ -9,6 +9,10 @@ import http from 'node:http';
 import { createGunzip } from 'node:zlib';
 
 import { aiLogger } from '../../../logger';
+import {
+  ClaudeCodeOtlpAdapter,
+  type ClaudeCodeOtlpParseResult,
+} from './ClaudeCodeOtlpAdapter';
 
 // info 默认监听端口（0 表示由操作系统自动分配可用端口）
 const DEFAULT_PORT = 0;
@@ -56,6 +60,8 @@ export interface TraceBridgeConfig {
   maxBodyBytes?: number;
   // info trace 上下文存活时间（毫秒，默认 30 分钟）
   contextTtlMs?: number;
+  // info 是否要求 DEVELOPER_MODE 才允许启动（默认 true，显式配置开启时可关闭）
+  requireDeveloperMode?: boolean;
 }
 
 // info Claude Code Trace Bridge 服务
@@ -79,11 +85,17 @@ export class ClaudeCodeTraceBridgeService {
   // info trace 上下文存活时间
   private contextTtlMs: number;
 
+  // info 是否要求 DEVELOPER_MODE
+  private requireDeveloperMode: boolean;
+
+  // info OTLP 载荷解析器
+  private readonly otlpAdapter = new ClaudeCodeOtlpAdapter();
+
   // info 活跃的 trace 上下文（traceparent → context）
   private activeContexts: Map<string, ClaudeCodeTraceContext> = new Map();
 
-  // info trace 数据回调
-  private onTraceData?: (data: unknown) => void;
+  // info OTLP 解析结果回调
+  private onTraceData?: (data: ClaudeCodeOtlpParseResult) => void;
 
   // info 构造函数
   constructor(config?: TraceBridgeConfig) {
@@ -91,6 +103,7 @@ export class ClaudeCodeTraceBridgeService {
     this.host = config?.host ?? DEFAULT_HOST;
     this.maxBodyBytes = config?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
     this.contextTtlMs = config?.contextTtlMs ?? DEFAULT_CONTEXT_TTL_MS;
+    this.requireDeveloperMode = config?.requireDeveloperMode ?? true;
     // info 注册当前实例到静态引用
     ClaudeCodeTraceBridgeService.instance = this;
   }
@@ -101,11 +114,16 @@ export class ClaudeCodeTraceBridgeService {
   }
 
   // info 启动 HTTP 服务器，返回实际监听的端口和主机
+  // info requireDeveloperMode 为 false 时由调用方以显式配置（trace 偏好）作为启动门控
   async start(
-    onTraceData?: (data: unknown) => void,
+    onTraceData?: (data: ClaudeCodeOtlpParseResult) => void,
+    options?: { requireDeveloperMode?: boolean },
   ): Promise<{ port: number; host: string }> {
-    // info developer mode 未启用时拒绝启动
-    if (!this.isTraceModeEnabled()) {
+    const requireDeveloperMode =
+      options?.requireDeveloperMode ?? this.requireDeveloperMode;
+
+    // info developer mode 未启用（且未被显式配置豁免）时拒绝启动
+    if (requireDeveloperMode && !this.isTraceModeEnabled()) {
       aiLogger.warn(
         '[TraceBridge] Developer mode 未启用，Trace Bridge 服务不会启动',
       );
@@ -337,17 +355,10 @@ export class ClaudeCodeTraceBridgeService {
       this.sweepExpiredContexts();
     }
 
-    // info 尝试解析 body 为 JSON 并触发回调
-    try {
-      const bodyStr = body.toString();
-      const parsed = JSON.parse(bodyStr);
-      if (this.onTraceData) {
-        this.onTraceData(parsed);
-      }
-    } catch (err: unknown) {
-      // info JSON 解析失败时仅记录日志，仍然返回 200 避免客户端重试风暴
-      aiLogger.warn('[TraceBridge] body JSON 解析失败', err);
-    }
+    // info 解析 OTLP JSON 并触发回调（解析失败由适配器记录，不影响响应）
+    const bodyStr = body.toString();
+    const parsed = this.otlpAdapter.parse(bodyStr);
+    this.onTraceData?.(parsed);
 
     // info 返回 200 OK
     res.writeHead(200, { 'Content-Type': 'application/json' });

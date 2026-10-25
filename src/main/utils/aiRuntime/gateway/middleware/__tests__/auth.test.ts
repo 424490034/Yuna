@@ -13,12 +13,18 @@ jest.mock('../../apiKeyStore', () => ({
 // info mock ApiKeyManager（与 auth.ts import 解析到同一真实模块：
 // info 从本测试文件相对解析为 src/main/utils/nodeServer/server/gateway/ApiKeyManager）
 // info P2-key 双套 key 体系：明文 key 校验失败时追加校验 ApiKeyManager 管理的哈希 key
-const mockVerifyApiKey = jest.fn((_token: string) => ({ valid: false }));
+const mockVerifyApiKey = jest.fn(
+  (
+    _token: string,
+  ): { valid: boolean; keyId?: string; rateLimitPerMinute?: number } => ({
+    valid: false,
+  }),
+);
 jest.mock('../../../../nodeServer/server/gateway/ApiKeyManager', () => ({
   apiKeyManager: { verify: mockVerifyApiKey },
 }));
 
-import { authorizeApiRequest } from '../auth';
+import { authorizeApiRequest, authorizeApiRequestDetailed } from '../auth';
 
 describe('authorizeApiRequest', () => {
   beforeEach(() => {
@@ -81,6 +87,32 @@ describe('authorizeApiRequest', () => {
     expect(result).toEqual({
       status: 401,
       error: 'Unauthorized: gateway API key not configured',
+    });
+  });
+
+  // info 详细判定：静态网关 key 返回不限速身份
+  it('静态网关 key 返回不限速身份', () => {
+    const decision = authorizeApiRequestDetailed('sk-yuna-gateway-key', undefined);
+
+    expect(decision).toEqual({
+      allowed: true,
+      identity: { keyId: 'gateway-static' },
+    });
+  });
+
+  // info 详细判定：托管 key 返回 keyId 与每分钟限额，供限流中间件使用
+  it('托管 key 返回限流身份', () => {
+    mockVerifyApiKey.mockReturnValue({
+      valid: true,
+      keyId: 'key-abc',
+      rateLimitPerMinute: 30,
+    });
+
+    const decision = authorizeApiRequestDetailed('sk-managed-hash-key', undefined);
+
+    expect(decision).toEqual({
+      allowed: true,
+      identity: { keyId: 'key-abc', rateLimitPerMinute: 30 },
     });
   });
 });

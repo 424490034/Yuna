@@ -29,6 +29,10 @@ import { CacheBatchSpanProcessor } from '../traceCore/processors/CacheSpanProces
 import { NodeTracer } from '../traceNode/nodeTracer';
 import type { TraceStorageService } from '../storage/TraceStorageService';
 import type { SpanEntity } from '../traceCore/types/config';
+import {
+  startClaudeCodeOtlpIngest,
+  stopClaudeCodeOtlpIngest,
+} from '../../runtime/observability/ClaudeCodeOtlpIngestService';
 import { isTracePreferenceEnabled } from './tracePreference';
 
 // info NodeTraceService 单例
@@ -116,6 +120,9 @@ export class NodeTraceService {
       processor,
     );
 
+    // info 按 trace 配置启动 Claude Code OTLP 摄取（写入同一 TraceStorageService）
+    await startClaudeCodeOtlpIngest(this.traceStorageService);
+
     this.initialized = true;
     aiLogger.info('[NodeTraceService] OTel tracer 已初始化（trace 偏好已启用）');
   }
@@ -125,6 +132,8 @@ export class NodeTraceService {
   async shutdown(): Promise<void> {
     if (!this.initialized) return;
     try {
+      // info 先停止 OTLP 摄取，避免关闭存储后仍有写入
+      await stopClaudeCodeOtlpIngest();
       await NodeTracer.shutdown();
       this.traceStorageService.setActivated(false);
       aiLogger.info('[NodeTraceService] OTel tracer 已关闭');
