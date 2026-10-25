@@ -50,6 +50,8 @@ describe('createGitWorktreeRunner', () => {
     expect(result.ok).toBe(true);
     expect(result.branch).toBeTruthy();
     expect(repo.run(['branch', '--list', result.branch as string]).trim()).toContain(result.branch as string);
+    // info 分支模式成功后应已合回主分支
+    expect(existsSync(path.join(repo.dir, 'b.txt'))).toBe(true);
   });
 
   it('失败时保留工作树', async () => {

@@ -132,6 +132,8 @@ export function createGitWorktreeRunner(options: GitWorktreeRunnerOptions): GitW
         if (mode === 'branch') {
           await git(input.dir, ['checkout', '-b', branch]);
           await git(input.dir, ['commit', '-m', `yuna: ${input.taskId}`]);
+          // info 分支模式成功后合回主分支；冲突/非快进由外层 catch 保留工作树
+          await git(mainRoot, ['merge', '--no-edit', branch]);
         } else if (patch.trim()) {
           await git(mainRoot, ['apply', '--whitespace=nowarn', patchPath]);
         }
@@ -146,7 +148,7 @@ export function createGitWorktreeRunner(options: GitWorktreeRunnerOptions): GitW
           ...(mode === 'branch' ? { branch } : {}),
           message:
             mode === 'branch'
-              ? `已创建隔离分支 ${branch}，工作树${cleanupOnSuccess ? '已清理' : '保留'}`
+              ? `已合并隔离分支 ${branch} 到主分支，工作树${cleanupOnSuccess ? '已清理' : '保留'}`
               : `已合入 patch${cleanupOnSuccess ? '并清理工作树' : '，工作树保留'}`,
           retained: !cleanupOnSuccess,
         };
