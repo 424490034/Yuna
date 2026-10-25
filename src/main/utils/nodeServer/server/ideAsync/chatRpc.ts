@@ -97,6 +97,8 @@ import {
 import { exportSession } from '../../../aiRuntime/core/sessionExportCore';
 // info 导出前脱敏（凭据、邮箱、用户目录、绝对路径、私网地址）
 import { anonymizeExport } from '../../../aiRuntime/core/exportAnonymizeCore';
+// info 外发闸：导出出口统一做凭据识别与处置
+import { guardOutbound } from '../../../aiRuntime/core/outboundGuardCore';
 // info 会话文稿导出（DOCX / XLSX / PPTX 字节装配）
 import {
   anonymizeDocMessages,
@@ -104,6 +106,9 @@ import {
   buildSessionPptx,
   buildSessionXlsx,
 } from '../../../aiRuntime/ide/docs/sessionDocExportCore';
+// info 会话 HTML / EPUB 导出（单文件 HTML 与 EPUB 3 包）
+import { buildSessionHtml } from '../../../aiRuntime/ide/docs/htmlBuildCore';
+import { buildSessionEpub } from '../../../aiRuntime/ide/docs/epubBuildCore';
 // info 会话片段装配（脱敏、截断、有效期）
 import { createClipPayload } from '../../../aiRuntime/ide/docs/sessionClipCore';
 // info 系统朗读宿主（TTS，串行播放）
@@ -4511,7 +4516,13 @@ function interceptExportCommand(
         format: parsed.format,
         anonymize: (value) => anonymizeExport(value).text,
       });
-      await fs.writeFile(file, result.text, 'utf8');
+      // info 导出是外发出口：文本再走外发闸，命中运行期凭据强制脱敏
+      const guarded = guardOutbound({
+        text: result.text,
+        channel: 'export',
+        policy: { defaultAction: 'redact' },
+      });
+      await fs.writeFile(file, guarded.text, 'utf8');
       appendCompactCommandResult(
         yunaWinId,
         threadId,
@@ -4519,17 +4530,32 @@ function interceptExportCommand(
       );
       return;
     }
-    // info 文稿导出：office 三种格式直接写二进制容器
-    // info 文稿导出与文本导出口径一致：先统一脱敏再构建，避免 Office 绕过
-    const anonymizeText = (value: string): string => anonymizeExport(value).text;
+    // info 文稿导出：office/HTML/EPUB 统一先脱敏再构建
+    const anonymizeText = (value: string): string =>
+      guardOutbound({
+        text: anonymizeExport(value).text,
+        channel: 'export',
+        policy: { defaultAction: 'redact' },
+      }).text;
     const safeTitle = anonymizeText(thread.title);
     const safeExportable = anonymizeDocMessages(exportable, anonymizeText);
+    if (parsed.format === 'html') {
+      await fs.writeFile(file, buildSessionHtml(safeExportable, safeTitle), 'utf8');
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        `已导出 ${exportable.length} 条消息：${file}`,
+      );
+      return;
+    }
     const buffer =
       parsed.format === 'docx'
         ? buildSessionDocx(safeExportable, safeTitle)
         : parsed.format === 'xlsx'
           ? buildSessionXlsx(safeExportable, safeTitle)
-          : buildSessionPptx(safeExportable, safeTitle);
+          : parsed.format === 'pptx'
+            ? buildSessionPptx(safeExportable, safeTitle)
+            : buildSessionEpub(safeExportable, safeTitle);
     await fs.writeFile(file, buffer);
     appendCompactCommandResult(
       yunaWinId,

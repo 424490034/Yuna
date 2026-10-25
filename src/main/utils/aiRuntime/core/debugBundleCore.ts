@@ -7,6 +7,8 @@
  * - 输出为纯 JSON 友好结构（可直接落盘或随问题反馈提交）。
  */
 
+import { guardOutbound } from './outboundGuardCore';
+
 /** 敏感键名匹配（大小写无关子串） */
 const SENSITIVE_KEY_PATTERNS = ['apikey', 'api_key', 'secret', 'token', 'password', 'authorization', 'cookie'];
 
@@ -112,5 +114,11 @@ export function buildDebugBundle(input: DebugBundleInput, now: () => number = Da
  * @returns JSON 文本
  */
 export function serializeDebugBundle(bundle: DebugBundle): string {
-  return JSON.stringify(bundle, null, 2);
+  const serialized = JSON.stringify(bundle, null, 2);
+  // info 调试包是外发出口：统一过外发闸，命中运行期凭据即脱敏
+  return guardOutbound({
+    text: serialized,
+    channel: 'debug-bundle',
+    policy: { defaultAction: 'redact' },
+  }).text;
 }
