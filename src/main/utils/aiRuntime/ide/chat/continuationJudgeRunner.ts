@@ -9,6 +9,7 @@ import { generateText } from 'ai';
 
 import type { AIAssistantRuntimeConfig } from '../../core/types';
 import { createLanguageModel } from '../../core/modelFactory';
+import { isRetryableOneshotError, runOneshotRetry } from '../../core/oneshotRetryCore';
 import {
   buildUnexpectedStopJudgePrompt,
   parseUnexpectedStopAnswer,
@@ -75,13 +76,19 @@ export async function runUnexpectedStopJudge(
     }
   }
   try {
-    const result = await generateText({
-      model: createLanguageModel(options.modelConfig),
-      prompt: buildUnexpectedStopJudgePrompt({ message: options.message }),
-      maxOutputTokens: options.maxOutputTokens ?? JUDGE_DEFAULT_MAX_OUTPUT_TOKENS,
-      temperature: 0,
-      abortSignal: AbortSignal.timeout(options.timeoutMs ?? JUDGE_DEFAULT_TIMEOUT_MS),
+    // info 一次性判定幂等：瞬态失败重试一次，超时信号按每次尝试重建
+    const retried = await runOneshotRetry({
+      run: () =>
+        generateText({
+          model: createLanguageModel(options.modelConfig),
+          prompt: buildUnexpectedStopJudgePrompt({ message: options.message }),
+          maxOutputTokens: options.maxOutputTokens ?? JUDGE_DEFAULT_MAX_OUTPUT_TOKENS,
+          temperature: 0,
+          abortSignal: AbortSignal.timeout(options.timeoutMs ?? JUDGE_DEFAULT_TIMEOUT_MS),
+        }),
+      isRetryable: isRetryableOneshotError,
     });
+    const result = retried.value;
     const verdict = parseUnexpectedStopAnswer(result.text);
     if (verdict !== undefined && useCache) {
       writeJudgeCache(cacheKey, verdict);

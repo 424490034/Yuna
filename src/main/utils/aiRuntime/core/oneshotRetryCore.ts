@@ -77,3 +77,37 @@ export async function runOneshotRetry<T>(input: OneshotRetryInput<T>): Promise<O
     return { value, attempts: 2, retried: true };
   }
 }
+
+// info 判断 unknown 是否为携带 HTTP 状态码的错误对象
+function readStatus(error: unknown): number | undefined {
+  if (typeof error !== 'object' || error === null) return undefined;
+  const record = error as { status?: unknown; statusCode?: unknown };
+  for (const value of [record.status, record.statusCode]) {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return undefined;
+}
+
+// info 提取错误可读文本（含 cause 链）
+function readErrorMessage(error: unknown): string {
+  if (!(error instanceof Error)) return typeof error === 'string' ? error : '';
+  const cause = (error as { cause?: unknown }).cause;
+  const causeText = cause instanceof Error ? cause.message : '';
+  return error.message + ' ' + causeText;
+}
+
+// info 一次性重试的错误可重试判据：瞬时限流/服务端错误/网络抖动可重试，中止与 4xx 不重试
+export function isRetryableOneshotError(error: unknown): boolean {
+  // info 中止/超时属于调用方意图，不重试
+  if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+    return false;
+  }
+  const status = readStatus(error);
+  if (status === 429) return true;
+  if (status !== undefined && status >= 500) return true;
+  if (status !== undefined && status >= 400) return false;
+  // info 无状态码时按瞬态文案识别（网络层错误、网关过载等）
+  return /overloaded|rate.?limit|too many requests|timed? ?out|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|network|temporar|unavailable|gateway/i.test(
+    readErrorMessage(error),
+  );
+}

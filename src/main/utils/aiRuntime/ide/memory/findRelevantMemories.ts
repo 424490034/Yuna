@@ -11,6 +11,7 @@ import { generateText } from 'ai';
 
 import { aiLogger } from '../../../logger';
 import { createLanguageModel } from '../../core/modelFactory';
+import { isRetryableOneshotError, runOneshotRetry } from '../../core/oneshotRetryCore';
 import type { AIAssistantRuntimeConfig } from '../../core/types';
 import {
   scanMemoryTopicFiles,
@@ -153,22 +154,28 @@ async function selectByLlm(
           : `- [${c.type}] ${display} (${ts})`;
       })
       .join('\n');
-    const result = await generateText({
-      model: createLanguageModel(config),
-      // info 系统提示：精确优先/禁止编造文件名/无相关返回空数组
-      system:
-        "You are selecting memory files that will be useful to an agent handling the user's current request.\n" +
-        'Rules: select at most 5 files; only choose files that are clearly useful right now; ' +
-        'prefer precision over recall; if nothing looks clearly useful, return an empty array; ' +
-        'do not invent filenames that are not in the manifest.\n' +
-        '只输出严格 JSON：{"files": ["path/to/file.md", ...]}。禁止其他文本。',
-      prompt: `【当前查询】\n${query.slice(0, 4000)}\n\n【记忆清单】\n${listText}`,
-      // info 输出预算上限 256
-      maxOutputTokens: 256,
-      // info 检索任务确定性输出（temp 0）
-      temperature: 0,
-      abortSignal: AbortSignal.timeout(LLM_SELECT_TIMEOUT_MS),
+    // info 文件名精选为幂等一次性调用：瞬态失败重试一次，超时信号按每次尝试重建
+    const retried = await runOneshotRetry({
+      run: () =>
+        generateText({
+          model: createLanguageModel(config),
+          // info 系统提示：精确优先/禁止编造文件名/无相关返回空数组
+          system:
+            "You are selecting memory files that will be useful to an agent handling the user's current request.\n" +
+            'Rules: select at most 5 files; only choose files that are clearly useful right now; ' +
+            'prefer precision over recall; if nothing looks clearly useful, return an empty array; ' +
+            'do not invent filenames that are not in the manifest.\n' +
+            '只输出严格 JSON：{"files": ["path/to/file.md", ...]}。禁止其他文本。',
+          prompt: `【当前查询】\n${query.slice(0, 4000)}\n\n【记忆清单】\n${listText}`,
+          // info 输出预算上限 256
+          maxOutputTokens: 256,
+          // info 检索任务确定性输出（temp 0）
+          temperature: 0,
+          abortSignal: AbortSignal.timeout(LLM_SELECT_TIMEOUT_MS),
+        }),
+      isRetryable: isRetryableOneshotError,
     });
+    const result = retried.value;
     const match = /\{[\s\S]*\}/.exec(result.text);
     if (!match) {
       return null;
