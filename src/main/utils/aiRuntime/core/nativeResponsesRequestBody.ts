@@ -505,7 +505,7 @@ export function buildResponsesBody(
   enableCompactionTrigger = false,
 ): Record<string, unknown> {
   // info 端点思考密文能力（include 门控 + 请求侧思考项回放门控，同一个「端点认识 reasoning 项」声明）
-  const capabilities = resolveModelCapabilities(modelId, vendorId ?? '');
+  const capabilities = resolveModelCapabilities(modelId, vendorId ?? '', 'openai-responses');
   // info 必回放派生：端点声明密文能力（认识思考项）且带 requires* 硬要求时启用；
   // info allTurns 优先（其为工具轮语义的超集），未声明密文能力的端点绝不合成（不认识该项形态）
   const replayReasoningItems = capabilities.requestsReasoningEncryptedContent === true;

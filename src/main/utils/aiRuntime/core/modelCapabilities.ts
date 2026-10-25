@@ -1,5 +1,6 @@
 import type { ModelCapabilities } from './types';
 import { aiLogger } from '../../logger';
+import { PROTOCOL_CAPABILITY_MATRIX, resolveProtocolCapabilities } from './protocolCapabilityMatrix';
 
 // ─── 全局默认能力 ───
 
@@ -397,9 +398,26 @@ export async function prewarmModelCache(
 // info   4. 全局默认值
 // info
 // info 此函数是同步的。OpenRouter API 获取为后台异步，不会阻塞首次调用
+// info 协议能力矩阵门控：仅对已登记协议收紧能力位，未知协议保持既有推断
+function applyProtocolCapabilities(
+  caps: ModelCapabilities,
+  apiProtocol?: string,
+): ModelCapabilities {
+  if (!apiProtocol) return caps;
+  const key = apiProtocol.trim().toLowerCase();
+  if (!(key in PROTOCOL_CAPABILITY_MATRIX)) return caps;
+  const protocolCaps = resolveProtocolCapabilities(key);
+  return {
+    ...caps,
+    supportsTools: caps.supportsTools && protocolCaps.tools,
+    supportsVision: caps.supportsVision && protocolCaps.vision,
+  };
+}
+
 export function resolveModelCapabilities(
   modelId: string,
   vendorId: string,
+  apiProtocol?: string,
 ): ModelCapabilities {
   // info 思考回传能力（协议级要求）始终独立解析：代理路由缓存的尺寸能力不得把它覆盖掉
   const reasoningCaps = inferReasoningCapabilities(modelId, vendorId);
@@ -409,12 +427,15 @@ export function resolveModelCapabilities(
     const openRouterCaps = getOpenRouterCachedCaps(modelId);
     if (openRouterCaps) {
       const vendorCaps = VENDOR_DEFAULT_CAPABILITIES[vendorId] ?? {};
-      return {
-        ...DEFAULT_CAPABILITIES,
-        ...vendorCaps,
-        ...openRouterCaps,
-        ...reasoningCaps,
-      };
+      return applyProtocolCapabilities(
+        {
+          ...DEFAULT_CAPABILITIES,
+          ...vendorCaps,
+          ...openRouterCaps,
+          ...reasoningCaps,
+        },
+        apiProtocol,
+      );
     }
   }
 
@@ -425,10 +446,13 @@ export function resolveModelCapabilities(
   const vendorCaps = VENDOR_DEFAULT_CAPABILITIES[vendorId] ?? {};
 
   // info 第 4 层：合并返回（越靠前优先级越高）
-  return {
-    ...DEFAULT_CAPABILITIES,
-    ...vendorCaps,
-    ...patternCaps,
-    ...reasoningCaps,
-  };
+  return applyProtocolCapabilities(
+    {
+      ...DEFAULT_CAPABILITIES,
+      ...vendorCaps,
+      ...patternCaps,
+      ...reasoningCaps,
+    },
+    apiProtocol,
+  );
 }
