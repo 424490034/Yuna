@@ -44,6 +44,7 @@ import {
   RECALL_STATS_FILENAME,
   type RecallStatsFile,
 } from './recallStatsCore';
+import { applyMemoryRecallGate } from './memoryRecallGate';
 
 /** 每轮精选记忆条数上限 */
 const RELEVANT_MEMORY_TOP_K = 5;
@@ -105,6 +106,8 @@ export type FindRelevantMemoriesInput = {
   config?: AIAssistantRuntimeConfig;
   /** 记忆目录覆盖（子代理记忆域精选用；缺省为工作区 .yuna/memory） */
   memoryDirOverride?: string;
+  /** 召回 token 预算（按序累计，超预算丢尾；缺省 4000） */
+  tokenBudget?: number;
 };
 
 /** 从指定记忆目录读取主题文件（路径逃逸校验；override 目录数据源） */
@@ -277,7 +280,15 @@ export async function findRelevantMemoriesInDir(
             entry.mtimeMs = mtimeMs;
           }
         }
-        return cachedEntries;
+        // info 缓存命中也必须过召回门控：可信阈值/条数/token 配额对缓存结果同样生效
+        return applyMemoryRecallGate({
+          entries: cachedEntries,
+          candidates,
+          query: input.query,
+          maxItems: RELEVANT_MEMORY_TOP_K,
+          maxTokens: input.tokenBudget ?? DEFAULT_RECALL_TOKEN_BUDGET,
+          now,
+        }).entries;
       }
     }
     // info 预筛：启发式 topN（确定性）作为 LLM 候选集；LLM 在小清单上更准且请求体大幅缩小
@@ -325,7 +336,15 @@ export async function findRelevantMemoriesInDir(
         entry.mtimeMs = mtimeMs;
       }
     }
-    return entries;
+    // info 真实召回输出统一过门控：低可信过滤 + 相关度排序 + 条数/token 配额
+    return applyMemoryRecallGate({
+      entries,
+      candidates,
+      query: input.query,
+      maxItems: RELEVANT_MEMORY_TOP_K,
+      maxTokens: input.tokenBudget ?? DEFAULT_RECALL_TOKEN_BUDGET,
+      now,
+    }).entries;
   } catch (err) {
     aiLogger.warn(
       `[ide-agent] 相关性记忆检索失败: ${err instanceof Error ? err.message : String(err)}`,
@@ -338,8 +357,6 @@ export async function findRelevantMemoriesInDir(
 export type BuildRelevantMemoryContextInput = FindRelevantMemoriesInput & {
   /** 注入块标签（子代理记忆域区分） */
   label?: string;
-  /** 召回 token 预算（按序累计，超预算丢尾；缺省 4000） */
-  tokenBudget?: number;
 };
 
 /**
