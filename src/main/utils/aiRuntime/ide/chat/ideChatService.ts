@@ -203,6 +203,8 @@ import {
 import { parseMemoryType } from '../memory/memoryTypesCore';
 // info 抽取结果巩固：相似条目归并、按配额裁剪并保留写盘字段
 import { consolidateExtractedNotes } from '../memory/memoryConsolidationAdapter';
+// info 记忆目录 LLM 重写：相近主题合并、冲突裁决、超限淘汰（失败降级规则合并）
+import { consolidateMemoryDirectory } from '../memory/memoryRewriteService';
 import { enqueueDecisionDeltasFromNotes } from '../memory/decisionDeltaService';
 import { drainDecisionQueue } from '../memory/decisionDeltaQueue';
 import { truncateMemoryBody } from '../memory/relevantMemoryCore';
@@ -12685,6 +12687,36 @@ async function extractMemoriesAfterTurn(params: {
         sessionId: params.threadKey,
       });
       await drainDecisionQueue(memoryDir);
+      // info 记忆目录巩固重写：仅在存在相近主题或超长文件时调用模型；失败自动降级规则合并
+      try {
+        const consolidation = await consolidateMemoryDirectory({
+          root: params.root,
+          generate: async (input) => {
+            const rewritten = await generateText({
+              model: createLanguageModel(params.config),
+              system: input.system,
+              prompt: input.prompt,
+              maxOutputTokens: input.maxOutputTokens,
+              temperature: input.temperature,
+            });
+            return rewritten.text;
+          },
+        });
+        if (
+          consolidation.rewritten > 0 ||
+          consolidation.evicted > 0 ||
+          consolidation.llmFailures > 0
+        ) {
+          aiLogger.info(
+            `[ide-agent] 记忆巩固重写: rewritten=${consolidation.rewritten}, merged=${consolidation.mergedFiles}, evicted=${consolidation.evicted}, llmCalls=${consolidation.llmCalls}, llmFailures=${consolidation.llmFailures}, fallback=${consolidation.fallbackUsed}`,
+          );
+        }
+      } catch (err) {
+        // info 重写失败不阻断抽取结算（目录保持原状，下轮重试）
+        aiLogger.warn(
+          `[ide-agent] 记忆巩固重写失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
       // info 结局判定（纯核心统一口径）：写入或遗忘任一发生 = success，否则 empty
       outcome = resolveMemoryExtractionOutcome({
         writtenCount: written.length,
