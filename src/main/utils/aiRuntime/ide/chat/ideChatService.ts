@@ -344,6 +344,12 @@ import { nextSpawnDepth } from './spawnDepthCore';
 import { commandTouchesGuardedPath } from './planCommandGuardCore';
 import { createCompactionPreserveStore } from './nativeCompaction/compactionPreserveStore';
 import { splitCompactionPrefix } from './nativeCompaction/anthropicCompactionPrefixCore';
+// info 压缩前缀装配：system/tools 与常规轮线上形状同源（压缩请求不自行补字段或重排）
+import {
+  buildCompactionPrefixContext,
+  renderCompactionSystemText,
+  toAnthropicCompactionTools,
+} from './nativeCompaction/compactionPrefixContextCore';
 // info 思考回放：丢弃无签名/截断思考块，避免 Anthropic 400
 import { planThinkingReplay } from '../../core/thinkingReplayCore';
 // info read_file 指纹缓存（LRU + mtime/size 校验）：edit 前强制重读命中缓存，省重复 IO
@@ -374,6 +380,16 @@ import {
   resolveFallbackChain,
   shouldTriggerFallback,
 } from './fallbackChainCore';
+// info 上下文溢出统一尝试链：计划/候选选择/尝试链记录全链路共享纯核心
+import {
+  appendOverflowAttempt,
+  buildOverflowAttemptPlan,
+  buildOverflowExhaustedWarning,
+  pickNextOverflowModel,
+  type OverflowAttempt,
+} from './contextOverflowFallbackCore';
+// info 重启续跑转录注入：与子代理冷恢复共用同一整理逻辑（去孤立 result / 标注未完成调用）
+import { buildTranscriptResumeContext } from './transcriptResumeCore';
 // info 用量上限类错误细分（回退触发策略 usage-limit 判据）
 import { isUsageLimitOutcome } from '../../core/llmErrorClassifyCore';
 // info 媒体型载荷拒绝死路识别（图片数量/尺寸超限类错误压缩无法恢复，跳过溢出恢复链直接终态）
@@ -2110,10 +2126,14 @@ async function tryNativeCompaction(input: {
   if (!baseUrl) {
     return null;
   }
-  // info 前缀与 live 请求同源：system / tools / history / thinking 四段切分
-  const prefix = splitCompactionPrefix({
+  // info 前缀与 live 请求同源：先按线上形状归一 system/tools，再做四段切分
+  const prefixSource = buildCompactionPrefixContext({
     ...(input.system ? { system: input.system } : {}),
-    tools: input.tools ?? [],
+    ...(input.tools ? { tools: input.tools } : {}),
+  });
+  const prefix = splitCompactionPrefix({
+    ...(prefixSource.system ? { system: prefixSource.system } : {}),
+    tools: prefixSource.tools,
     messages: input.history.map((item) => ({ role: item.role, content: item.content })),
   });
   const cacheKey = createHash('sha256')
@@ -11685,24 +11705,29 @@ async function buildModelMessage(
 }
 
 /**
- * 溢出 promote：选择上下文窗口更大的可用模型
+ * 溢出兜底候选：统一顺序 = 更大窗口模型（设置顺序）→ 配置的模型回退链。
+ *
+ * 候选去重且剔除当前模型；调用点按此顺序逐个真实尝试，失败继续下一个。
  *
  * @param currentModelId 当前模型 id
  * @param threadId 线程 id
- * @returns 更大的窗口模型 id；无候选返回 undefined
+ * @returns 有序候选模型 id 列表（可能为空）
  */
-function resolvePromotedOverflowModel(
+function resolveOverflowFallbackCandidates(
   currentModelId: string,
   threadId: string,
-): string | undefined {
+): string[] {
   const snapshot = ideSettingsStore.get(
     StoreStorageKey.IdeYunaSettingsStore,
   ) as IdeModelSettingsSnapshot | undefined;
   const currentWindow =
     resolveModelContextWindow(currentModelId, undefined) ??
     DEFAULT_CONTEXT_WINDOW_TOKENS;
+  const seen = new Set<string>([currentModelId]);
+  const candidates: string[] = [];
+  // info 提窗优先：收集全部更大窗口模型，而非只取首个命中项
   for (const entry of snapshot?.models?.entries ?? []) {
-    if (!entry?.id || entry.id === currentModelId) {
+    if (!entry?.id || seen.has(entry.id)) {
       continue;
     }
     const resolution = resolveIdeModelRuntimeConfig(entry.id, threadId);
@@ -11714,10 +11739,23 @@ function resolvePromotedOverflowModel(
       resolveModelContextWindow(resolution.config.modelId, undefined) ??
       0;
     if (window > currentWindow) {
-      return entry.id;
+      seen.add(entry.id);
+      candidates.push(entry.id);
     }
   }
-  return undefined;
+  // info 回退链补位：溢出错误同样按配置顺序尝试链中模型（去重防重复调用）
+  const fallbackSettings = readIdeRetryFallbackSettings();
+  const chain = resolveFallbackChain({
+    chains: {},
+    globalChain: fallbackSettings.globalChain,
+  });
+  for (const candidate of orderFallbackCandidates(chain, currentModelId)) {
+    if (candidate && !seen.has(candidate)) {
+      seen.add(candidate);
+      candidates.push(candidate);
+    }
+  }
+  return candidates;
 }
 
 /** 模型运行时配置解析结果 */
@@ -12312,8 +12350,14 @@ export interface IdeChatTurnOptions {
    * 回调缺省时恢复链跳过（行为与引入前一致：错误直接上抛收尾）。
    */
   onOverflowRecovery?: () => Promise<boolean>;
-  /** 溢出恢复尝试计数（内部递归透传；上限 IDE_OVERFLOW_RECOVERY_MAX） */
+  /** 溢出恢复尝试计数（内部递归透传；当前模型压缩重试上限 IDE_OVERFLOW_RECOVERY_MAX，切换模型后重置） */
   recoveryAttempt?: number;
+  /** 溢出兜底统一尝试计划（内部递归透传；首选 + 有序候选，避免只尝试首个候选） */
+  overflowPlan?: string[];
+  /** 溢出兜底已记录的失败尝试链（内部递归透传；含每个模型的失败原因） */
+  overflowAttempts?: OverflowAttempt[];
+  /** 溢出兜底已尝试切换过的模型 id（内部递归透传；防重复降级同一模型） */
+  overflowTriedModelIds?: string[];
   /** 模型回退尝试计数（内部递归透传；上限 RETRY_FALLBACK_MAX_ATTEMPTS） */
   fallbackAttempt?: number;
   /** 本轮已作为主模型使用过的模型条目 id（回退链去重，防反复切换同一模型） */
@@ -12333,6 +12377,8 @@ export interface IdeChatTurnOptions {
   continuation?: boolean;
   /** 通用续跑原因（决定 nudge 文案档位） */
   continuationReason?: ContinuationReason;
+  /** 重启续跑转录（冷恢复注入：已完成步骤 + 未完成调用；缺省不注入） */
+  resumeTranscript?: string;
   /** 通用续跑已用轮次（nudge 阶梯标注） */
   continuationRound?: number;
   /** 通用续跑上限（nudge 阶梯标注） */
@@ -13441,111 +13487,9 @@ export async function runIdeChatTurn(
         ),
       ),
     );
-    const compacted = await compactHistoryForModelSend(
-      history,
-      // info 摘要角色模型优先（设置页 roleModels.summary，仅用于摘要 LLM 调用）；
-      // info 上下文窗口仍按主模型计（compactHistoryForModelSend 的 config 只进摘要请求）
-      summaryConfig,
-      contextWindowTokens,
-      options.compactState,
-      controller.signal,
-      maxOutputTokens,
-      undefined,
-      undefined,
-      { system: baseSystem },
-    );
-    const compactedHistory = compacted.items;
-    // info 计量口径前缀（与 compactHistoryForModelSend 内部门禁推导同源；锚定差值一次求值复用）
-    const nonMessagePrefixTokensForMeter = deriveNonMessagePrefixTokens(history, tokenContext);
-    // info 计量条 usedTokens：压缩清锚后用「本地历史 + 非消息前缀」真实残余口径，归因快照同源复用
-    const meterUsedTokens = estimateHistoryTokensAnchored(
-      compacted.items,
-      compacted.nonMessagePrefixTokens,
-      tokenContext,
-    );
-    // info 权威上下文用量下发：used/threshold/window 三值与本次压缩判定同源同刻度，
-    // info 渲染层计量条优先消费该事件，避免 UI 侧二次估算与主进程压缩口径分叉
-    pushIdeChatEvent(yunaWinId, {
-      type: 'context_usage',
-      threadId,
-      // info 会话生效模型条目 id：渲染层据此判定旧用量是否仍可采信（模型切换后作废）
-      modelId: modelId ?? '',
-      // info usedTokens 与触发判定同刻度：压缩清锚后用「本地历史 + 非消息前缀」真实残余口径，
-      // info 避免计量条在压缩后低估至接近零（回退估算缺前缀部分）
-      usedTokens: meterUsedTokens,
-      preCompactTokens: estimateHistoryTokensAnchored(
-        history,
-        nonMessagePrefixTokensForMeter,
-        tokenContext,
-      ),
-      thresholdTokens: computeCompactTokenLimit(contextWindowTokens, maxOutputTokens),
-      windowTokens: contextWindowTokens,
-      level: compacted.level,
-    });
-    if (compacted.level !== 'none') {
-      aiLogger.info(
-        `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${computeCompactTokenLimit(contextWindowTokens, maxOutputTokens)} tokens`,
-      );
-    }
-    // info 不可压缩死路：system/工具定义主导窗口，压缩无法达标——推超限事件供渲染层告警
-    // （计量条照常显示真实超限；提示用户换大窗口模型或精简注入，而非反复压缩）
-    if (compacted.incompressible) {
-      aiLogger.warn(
-        `[ide-agent] 上下文不可压缩: threadId=${threadId}, prefix=${compacted.nonMessagePrefixTokens} tokens 已超压缩阈值 ${computeCompactTokenLimit(contextWindowTokens, maxOutputTokens)}（system prompt/工具定义主导），跳过自动压缩`,
-      );
-      pushIdeChatEvent(yunaWinId, {
-        type: 'context_budget_exceeded',
-        threadId,
-        modelId: modelId ?? '',
-        kind: 'incompressible-prefix',
-      });
-    }
-    // info 持久化压缩优先：summary/fallback 需 retainedFrom + 摘要文本；budget 走原位裁剪计划
-    const compactLevel = compacted.level;
-    if (compactLevel === 'budget' && compacted.budgetTrimPlan && options.onCompactedHistory) {
-      // info budget 落库：原位回写裁剪结果，消息条数不变（retainedFrom 传 0 标记「非丢条重写」）
-      options.onCompactedHistory({
-        retainedFrom: 0,
-        summaryText: buildBudgetTrimMarker(
-          compacted.budgetTrimPlan.trimmedResultCount,
-          compacted.budgetTrimPlan.freedTokens,
-          compacted.budgetTrimPlan.changes.length,
-        ),
-        level: 'budget',
-        budgetTrimPlan: compacted.budgetTrimPlan,
-        deadEndWarning: buildCompactionDeadEndWarning(compacted.progress),
-      });
-    } else if (
-      compacted.retainedFrom !== undefined &&
-      (compactLevel === 'summary' || compactLevel === 'fallback') &&
-      options.onCompactedHistory
-    ) {
-      // info summary 用 LLM 摘要；fallback 用注入的占位说明文本
-      const durableSummary =
-        compactLevel === 'summary' ? compacted.lastSummary : compacted.droppedMarker;
-      if (durableSummary) {
-        options.onCompactedHistory?.({
-          retainedFrom: compacted.retainedFrom,
-          summaryText: durableSummary,
-          level: compactLevel,
-          deadEndWarning: buildCompactionDeadEndWarning(compacted.progress),
-          line: compacted.line ?? 'local-summary',
-          modelId: resolution.config.modelId,
-          ...(compacted.signature ? { signature: compacted.signature } : {}),
-          ...(compacted.usage ? { usage: compacted.usage } : {}),
-        });
-      }
-    } else if (compacted.summarizedUpTo !== undefined && options.onCompactState) {
-      options.onCompactState({
-        summarizedUpTo: compacted.summarizedUpTo,
-        ...(compacted.lastSummary
-          ? { lastSummary: compacted.lastSummary }
-          : {}),
-      });
-    }
     // info 轮次预处理：技能 ./slug 触发 / 斜杠命令模板展开 / 规则全文（基于末条用户文本）
     const lastUserText =
-      [...compactedHistory].reverse().find((h) => h.role === 'user')?.content ??
+      [...history].reverse().find((h) => h.role === 'user')?.content ??
       '';
     // info 轮内单次枚举：prep（@ 匹配/规则 glob）与 @ 引用展开共用（同轮文件系统不变，结果等价；失败降级为各自自枚举）
     // info 走 30s 缓存枚举（与工具侧 glob/grep 的实时枚举解耦）：消除每轮同步全树重扫对主进程事件循环的阻塞，
@@ -13581,112 +13525,6 @@ export async function runIdeChatTurn(
           readableRoots: [],
         };
     turnUsedSkillSlug = prep.usedSkillSlug;
-    // info @ 引用展开：最后一条 user 消息中的 @工作区文件 注入文件内容（仅影响发往模型的副本）
-    const expandedHistory = cloneMessagesWithExpandedLastUser(
-      compactedHistory,
-      workspaceRoot,
-      turnWorkspaceFiles,
-      options.referenceRoots,
-    );
-    // info 消息落库副本不变；template 命令整段替换仅作用于发往模型的副本
-    const modelHistory =
-      workspaceRoot && prep.preparedUserText !== lastUserText
-        ? expandedHistory.map((h, i, arr) =>
-            i === arr.length - 1 && h.role === 'user'
-              ? { ...h, content: prep.preparedUserText }
-              : h,
-          )
-        : expandedHistory;
-    // info 轮次上下文注入（git 快照/记忆召回）：追加到最后一条 user 消息而非 system，
-    // info provider 前缀缓存可命中 [system][上一轮 user 消息之前] 的全部前缀，每轮重算收敛为单轮
-    const turnContextSection = buildTurnContextSection(prep.turnContextBlocks);
-    const contextInjectedHistory = turnContextSection
-      ? appendTurnContextToLastUser(modelHistory, turnContextSection)
-      : modelHistory;
-    // info goal 模式注入（PAR-47 已确认差异：追加 last user 尾部保 deepseek 前缀缓存）：
-    // info 线程挂 enabled goal 时拼 <goal-mode-context>（active/budget-limit）；续跑轮追加 <goal-continuation>
-    const goalRuntimeRef = getGoalModeRuntimeForThread(threadId);
-    const goalSection = goalRuntimeRef
-      ? buildGoalInjectionSection(goalRuntimeRef.peekState(), options.goalContinuation === true)
-      : '';
-    // info 通用续跑 nudge 段（续跑轮非空）：与 goal 段并列注入最后一条 user 消息（transient，不落历史）
-    const continuationSection = buildContinuationNudgeSection(options);
-    const turnInjectSection = [goalSection, continuationSection].filter(Boolean).join('\n\n');
-    const goalInjectedHistory = turnInjectSection
-      ? appendTurnContextToLastUser(contextInjectedHistory, turnInjectSection)
-      : contextInjectedHistory;
-    // info 历史转 ModelMessage：user 多模态走既有构建，assistant 结构化走回放置核（原生 tool 序列 + 配对修复）
-    const messages: ModelMessage[] = [];
-    // info 历史回放协议判定（Anthropic 需过滤无签名思考块）
-    const anthropicProtocolForHistory = resolution.config.apiProtocol === 'anthropic-messages';
-    // info 最近一次 provider usage 锚（最后一条带用量的 assistant 消息下标 + 输入 token），供输出预算命中
-    let promptUsageAnchor: { index: number; tokens: number } | undefined;
-    // info 跨消息 toolCallId 全局去重集合（整轮回放共享，防分支/恢复场景重复 id 触发 provider 冲突）
-    const seenToolCallIds = new Set<string>();
-    // info 末条 user 消息 = 本轮实时增强副本（@ 展开 + 模板 + 轮次注入）；其历史 modelContent 作废，改用增强内容
-    let lastUserIdx = -1;
-    for (let i = goalInjectedHistory.length - 1; i >= 0; i -= 1) {
-      if (goalInjectedHistory[i].role === 'user') {
-        lastUserIdx = i;
-        break;
-      }
-    }
-    // info 上报本轮「模型实际看到的末条 user 内容」供存储层落库（下一轮按同字节回放，护前缀缓存）；
-    // info 续跑/目标续跑轮为瞬态注入不落库；带附件（图片/文件引用）的消息按 parts 构建多模态，不经此字段
-    const lastUserParts =
-      lastUserIdx >= 0 && Array.isArray(goalInjectedHistory[lastUserIdx].parts)
-        ? (goalInjectedHistory[lastUserIdx].parts as IdeRefPart[])
-        : undefined;
-    const lastUserHasAttachment =
-      Array.isArray(lastUserParts) &&
-      lastUserParts.some((p) => p?.kind === 'image_ref' || p?.kind === 'file_ref');
-    if (
-      lastUserIdx >= 0 &&
-      options.onModelUserMessage &&
-      !lastUserHasAttachment &&
-      !options.continuation &&
-      !options.goalContinuation
-    ) {
-      options.onModelUserMessage(goalInjectedHistory[lastUserIdx].content);
-    }
-    for (let i = 0; i < goalInjectedHistory.length; i += 1) {
-      const item =
-        i === lastUserIdx
-          ? { ...goalInjectedHistory[i], modelContent: undefined }
-          : goalInjectedHistory[i];
-      // info 原生压缩签名回放：同模型时以 compaction 块发送，模型切换则退化为摘要文本
-      const compactionReplay = item.compaction
-        ? buildCompactionReplayMessage({
-            summary: item.compaction.summary,
-            ...(item.compaction.signature ? { signature: item.compaction.signature } : {}),
-            ...(item.compaction.modelId ? { modelId: item.compaction.modelId } : {}),
-            ...(item.compaction.toolsRevision
-              ? { toolsRevision: item.compaction.toolsRevision }
-              : {}),
-            currentModelId: resolution.config.modelId,
-            apiProtocol: resolution.config.apiProtocol,
-          })
-        : null;
-      if (compactionReplay) {
-        messages.push(compactionReplay);
-        continue;
-      }
-      if (item.role === 'assistant') {
-        const builtAssistant = buildAssistantModelMessages(item.content, seenToolCallIds);
-        messages.push(
-          ...(anthropicProtocolForHistory
-            ? filterAnthropicThinkingMessages(builtAssistant)
-            : builtAssistant),
-        );
-        // info 记录 usage 锚：输出预算用「锚 + 尾部计数」替代全量重算
-        const anchorUsage = (item as unknown as { usage?: { inputTokens?: number } }).usage;
-        if (anchorUsage && typeof anchorUsage.inputTokens === 'number' && anchorUsage.inputTokens > 0) {
-          promptUsageAnchor = { index: messages.length - 1, tokens: anchorUsage.inputTokens };
-        }
-        continue;
-      }
-      messages.push(await buildModelMessage(item));
-    }
     // info 系统提示词动态注入计划执行上下文与工作区记忆索引；工具集按工作区注册（含线程快照写文件工具）
     // info 身份预设 systemPromptPrefix 前置（覆盖归并后的身份域；重复前缀幂等跳过）
     // info baseSystem 冻结：按输入指纹复用同一字符串引用，
@@ -13910,6 +13748,229 @@ export async function runIdeChatTurn(
       : finalDynamicTail
         ? `${cacheHeadContent}\n\n${finalDynamicTail}`
         : cacheHeadContent;
+    // info 压缩前缀（本轮实际线上形状）：system 与 tools 同一来源，压缩请求不再自行拼装
+    const compactionSystem = renderCompactionSystemText(cacheSystem);
+    const compactionTools = toAnthropicCompactionTools(sendTools);
+    const compacted = await compactHistoryForModelSend(
+      history,
+      // info 摘要角色模型优先（设置页 roleModels.summary，仅用于摘要 LLM 调用）；
+      // info 上下文窗口仍按主模型计（compactHistoryForModelSend 的 config 只进摘要请求）
+      summaryConfig,
+      contextWindowTokens,
+      options.compactState,
+      controller.signal,
+      maxOutputTokens,
+      undefined,
+      undefined,
+      // info 压缩前缀与本轮实际发送前缀同源：system 取 cacheSystem（含稳定段/动态尾），
+      // info tools 取 sendTools（已含只读模式剥离与缓存断点标记）
+      {
+        ...(compactionSystem ? { system: compactionSystem } : {}),
+        tools: compactionTools,
+      },
+    );
+    const compactedHistory = compacted.items;
+    // info 计量口径前缀（与 compactHistoryForModelSend 内部门禁推导同源；锚定差值一次求值复用）
+    const nonMessagePrefixTokensForMeter = deriveNonMessagePrefixTokens(history, tokenContext);
+    // info 计量条 usedTokens：压缩清锚后用「本地历史 + 非消息前缀」真实残余口径，归因快照同源复用
+    const meterUsedTokens = estimateHistoryTokensAnchored(
+      compacted.items,
+      compacted.nonMessagePrefixTokens,
+      tokenContext,
+    );
+    // info 权威上下文用量下发：used/threshold/window 三值与本次压缩判定同源同刻度，
+    // info 渲染层计量条优先消费该事件，避免 UI 侧二次估算与主进程压缩口径分叉
+    pushIdeChatEvent(yunaWinId, {
+      type: 'context_usage',
+      threadId,
+      // info 会话生效模型条目 id：渲染层据此判定旧用量是否仍可采信（模型切换后作废）
+      modelId: modelId ?? '',
+      // info usedTokens 与触发判定同刻度：压缩清锚后用「本地历史 + 非消息前缀」真实残余口径，
+      // info 避免计量条在压缩后低估至接近零（回退估算缺前缀部分）
+      usedTokens: meterUsedTokens,
+      preCompactTokens: estimateHistoryTokensAnchored(
+        history,
+        nonMessagePrefixTokensForMeter,
+        tokenContext,
+      ),
+      thresholdTokens: computeCompactTokenLimit(contextWindowTokens, maxOutputTokens),
+      windowTokens: contextWindowTokens,
+      level: compacted.level,
+    });
+    if (compacted.level !== 'none') {
+      aiLogger.info(
+        `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${computeCompactTokenLimit(contextWindowTokens, maxOutputTokens)} tokens`,
+      );
+    }
+    // info 不可压缩死路：system/工具定义主导窗口，压缩无法达标——推超限事件供渲染层告警
+    // （计量条照常显示真实超限；提示用户换大窗口模型或精简注入，而非反复压缩）
+    if (compacted.incompressible) {
+      aiLogger.warn(
+        `[ide-agent] 上下文不可压缩: threadId=${threadId}, prefix=${compacted.nonMessagePrefixTokens} tokens 已超压缩阈值 ${computeCompactTokenLimit(contextWindowTokens, maxOutputTokens)}（system prompt/工具定义主导），跳过自动压缩`,
+      );
+      pushIdeChatEvent(yunaWinId, {
+        type: 'context_budget_exceeded',
+        threadId,
+        modelId: modelId ?? '',
+        kind: 'incompressible-prefix',
+      });
+    }
+    // info 持久化压缩优先：summary/fallback 需 retainedFrom + 摘要文本；budget 走原位裁剪计划
+    const compactLevel = compacted.level;
+    if (compactLevel === 'budget' && compacted.budgetTrimPlan && options.onCompactedHistory) {
+      // info budget 落库：原位回写裁剪结果，消息条数不变（retainedFrom 传 0 标记「非丢条重写」）
+      options.onCompactedHistory({
+        retainedFrom: 0,
+        summaryText: buildBudgetTrimMarker(
+          compacted.budgetTrimPlan.trimmedResultCount,
+          compacted.budgetTrimPlan.freedTokens,
+          compacted.budgetTrimPlan.changes.length,
+        ),
+        level: 'budget',
+        budgetTrimPlan: compacted.budgetTrimPlan,
+        deadEndWarning: buildCompactionDeadEndWarning(compacted.progress),
+      });
+    } else if (
+      compacted.retainedFrom !== undefined &&
+      (compactLevel === 'summary' || compactLevel === 'fallback') &&
+      options.onCompactedHistory
+    ) {
+      // info summary 用 LLM 摘要；fallback 用注入的占位说明文本
+      const durableSummary =
+        compactLevel === 'summary' ? compacted.lastSummary : compacted.droppedMarker;
+      if (durableSummary) {
+        options.onCompactedHistory?.({
+          retainedFrom: compacted.retainedFrom,
+          summaryText: durableSummary,
+          level: compactLevel,
+          deadEndWarning: buildCompactionDeadEndWarning(compacted.progress),
+          line: compacted.line ?? 'local-summary',
+          modelId: resolution.config.modelId,
+          ...(compacted.signature ? { signature: compacted.signature } : {}),
+          ...(compacted.usage ? { usage: compacted.usage } : {}),
+        });
+      }
+    } else if (compacted.summarizedUpTo !== undefined && options.onCompactState) {
+      options.onCompactState({
+        summarizedUpTo: compacted.summarizedUpTo,
+        ...(compacted.lastSummary
+          ? { lastSummary: compacted.lastSummary }
+          : {}),
+      });
+    }
+    // info @ 引用展开：最后一条 user 消息中的 @工作区文件 注入文件内容（仅影响发往模型的副本）
+    const expandedHistory = cloneMessagesWithExpandedLastUser(
+      compactedHistory,
+      workspaceRoot,
+      turnWorkspaceFiles,
+      options.referenceRoots,
+    );
+    // info 消息落库副本不变；template 命令整段替换仅作用于发往模型的副本
+    const modelHistory =
+      workspaceRoot && prep.preparedUserText !== lastUserText
+        ? expandedHistory.map((h, i, arr) =>
+            i === arr.length - 1 && h.role === 'user'
+              ? { ...h, content: prep.preparedUserText }
+              : h,
+          )
+        : expandedHistory;
+    // info 轮次上下文注入（git 快照/记忆召回）：追加到最后一条 user 消息而非 system，
+    // info provider 前缀缓存可命中 [system][上一轮 user 消息之前] 的全部前缀，每轮重算收敛为单轮
+    const turnContextSection = buildTurnContextSection(prep.turnContextBlocks);
+    const contextInjectedHistory = turnContextSection
+      ? appendTurnContextToLastUser(modelHistory, turnContextSection)
+      : modelHistory;
+    // info goal 模式注入（PAR-47 已确认差异：追加 last user 尾部保 deepseek 前缀缓存）：
+    // info 线程挂 enabled goal 时拼 <goal-mode-context>（active/budget-limit）；续跑轮追加 <goal-continuation>
+    const goalRuntimeRef = getGoalModeRuntimeForThread(threadId);
+    const goalSection = goalRuntimeRef
+      ? buildGoalInjectionSection(goalRuntimeRef.peekState(), options.goalContinuation === true)
+      : '';
+    // info 通用续跑 nudge 段（续跑轮非空）：与 goal 段并列注入最后一条 user 消息（transient，不落历史）
+    const continuationSection = buildContinuationNudgeSection(options);
+    // info 重启续跑转录：带上次已产出进度与未完成调用，明确不重复已完成步骤
+    const resumeTranscriptSection = options.resumeTranscript
+      ? buildTranscriptResumeContext(options.resumeTranscript)
+      : null;
+    const turnInjectSection = [goalSection, continuationSection, resumeTranscriptSection]
+      .filter(Boolean)
+      .join('\n\n');
+    const goalInjectedHistory = turnInjectSection
+      ? appendTurnContextToLastUser(contextInjectedHistory, turnInjectSection)
+      : contextInjectedHistory;
+    // info 历史转 ModelMessage：user 多模态走既有构建，assistant 结构化走回放置核（原生 tool 序列 + 配对修复）
+    const messages: ModelMessage[] = [];
+    // info 历史回放协议判定（Anthropic 需过滤无签名思考块）
+    const anthropicProtocolForHistory = resolution.config.apiProtocol === 'anthropic-messages';
+    // info 最近一次 provider usage 锚（最后一条带用量的 assistant 消息下标 + 输入 token），供输出预算命中
+    let promptUsageAnchor: { index: number; tokens: number } | undefined;
+    // info 跨消息 toolCallId 全局去重集合（整轮回放共享，防分支/恢复场景重复 id 触发 provider 冲突）
+    const seenToolCallIds = new Set<string>();
+    // info 末条 user 消息 = 本轮实时增强副本（@ 展开 + 模板 + 轮次注入）；其历史 modelContent 作废，改用增强内容
+    let lastUserIdx = -1;
+    for (let i = goalInjectedHistory.length - 1; i >= 0; i -= 1) {
+      if (goalInjectedHistory[i].role === 'user') {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    // info 上报本轮「模型实际看到的末条 user 内容」供存储层落库（下一轮按同字节回放，护前缀缓存）；
+    // info 续跑/目标续跑轮为瞬态注入不落库；带附件（图片/文件引用）的消息按 parts 构建多模态，不经此字段
+    const lastUserParts =
+      lastUserIdx >= 0 && Array.isArray(goalInjectedHistory[lastUserIdx].parts)
+        ? (goalInjectedHistory[lastUserIdx].parts as IdeRefPart[])
+        : undefined;
+    const lastUserHasAttachment =
+      Array.isArray(lastUserParts) &&
+      lastUserParts.some((p) => p?.kind === 'image_ref' || p?.kind === 'file_ref');
+    if (
+      lastUserIdx >= 0 &&
+      options.onModelUserMessage &&
+      !lastUserHasAttachment &&
+      !options.continuation &&
+      !options.goalContinuation &&
+      !options.resumeTranscript
+    ) {
+      options.onModelUserMessage(goalInjectedHistory[lastUserIdx].content);
+    }
+    for (let i = 0; i < goalInjectedHistory.length; i += 1) {
+      const item =
+        i === lastUserIdx
+          ? { ...goalInjectedHistory[i], modelContent: undefined }
+          : goalInjectedHistory[i];
+      // info 原生压缩签名回放：同模型时以 compaction 块发送，模型切换则退化为摘要文本
+      const compactionReplay = item.compaction
+        ? buildCompactionReplayMessage({
+            summary: item.compaction.summary,
+            ...(item.compaction.signature ? { signature: item.compaction.signature } : {}),
+            ...(item.compaction.modelId ? { modelId: item.compaction.modelId } : {}),
+            ...(item.compaction.toolsRevision
+              ? { toolsRevision: item.compaction.toolsRevision }
+              : {}),
+            currentModelId: resolution.config.modelId,
+            apiProtocol: resolution.config.apiProtocol,
+          })
+        : null;
+      if (compactionReplay) {
+        messages.push(compactionReplay);
+        continue;
+      }
+      if (item.role === 'assistant') {
+        const builtAssistant = buildAssistantModelMessages(item.content, seenToolCallIds);
+        messages.push(
+          ...(anthropicProtocolForHistory
+            ? filterAnthropicThinkingMessages(builtAssistant)
+            : builtAssistant),
+        );
+        // info 记录 usage 锚：输出预算用「锚 + 尾部计数」替代全量重算
+        const anchorUsage = (item as unknown as { usage?: { inputTokens?: number } }).usage;
+        if (anchorUsage && typeof anchorUsage.inputTokens === 'number' && anchorUsage.inputTokens > 0) {
+          promptUsageAnchor = { index: messages.length - 1, tokens: anchorUsage.inputTokens };
+        }
+        continue;
+      }
+      messages.push(await buildModelMessage(item));
+    }
     // info 运行期 secrets 占位脱敏：provider 可见内容中的密钥值替换为稳定占位符
     // info （防密钥经消息正文回显泄漏；同一密钥恒映射同一占位，前缀缓存不受影响）
     const runtimeSecrets = collectSecretEntries([resolution.config.apiKey]);
@@ -13949,18 +14010,8 @@ export async function runIdeChatTurn(
             baseUrl: resolution.config.baseUrl,
             apiKey: resolution.config.apiKey,
             timeoutMs: 5000,
-            system:
-              typeof cacheSystem === 'string'
-                ? cacheSystem
-                : [baseSystem, finalDynamicTail].filter(Boolean).join('\n\n'),
-            tools: Object.entries(sendTools).map(([name, definition]) => {
-              const record = definition as { description?: string; inputSchema?: unknown };
-              return {
-                name,
-                description: record.description ?? '',
-                input_schema: record.inputSchema ?? { type: 'object' },
-              };
-            }),
+            ...(compactionSystem ? { system: compactionSystem } : {}),
+            tools: compactionTools,
           }
         : null,
     );
@@ -14309,6 +14360,7 @@ export async function runIdeChatTurn(
         lastStepPromptEstimate = stepUsedTokens;
         // info 轮内真压缩（摘要档）：把最旧可安全转写的纯文本段摘要成一条消息，替换本轮基线
         // info 每轮只做一次（避免反复摘要同一段）；选段遇工具消息即停，保证工具配对不破
+        const midTurnCompactionSystem = renderCompactionSystemText(cacheSystem);
         if (!midTurnSummarized && resolveCompactBand(stepUsedTokens, stepTokenLimit) === 'summary') {
           const selection = selectMidTurnCompactionRange(
             withSteer.map((m) => ({
@@ -14345,11 +14397,8 @@ export async function runIdeChatTurn(
               undefined,
               {
                 // info 原生压缩前缀与 live 请求同源（system / tools 取自本轮实际装配）
-                system:
-                  typeof cacheSystem === 'string'
-                    ? cacheSystem
-                    : [baseSystem, finalDynamicTail].filter(Boolean).join('\n\n'),
-                tools: Object.values(sendTools),
+                ...(midTurnCompactionSystem ? { system: midTurnCompactionSystem } : {}),
+                tools: toAnthropicCompactionTools(sendTools),
               },
             );
             const segmentSummary =
@@ -16275,65 +16324,98 @@ export async function runIdeChatTurn(
         `[ide-agent] 载荷拒绝判定（阻断自动续跑）: thread=${threadId} reason=${payloadRejection.reason}`,
       );
     }
-    // info 溢出 promote：优先切到更大上下文窗口模型（压缩前先尝试提窗）
-    if (
-      isContextOverflowError(err) &&
-      !payloadRejection.blockAutoContinue &&
-      (options.recoveryAttempt ?? 0) === 0
-    ) {
-      const promotedModelId = resolvePromotedOverflowModel(resolution.config.modelId, threadId);
-      if (promotedModelId) {
-        aiLogger.warn(
-          `[ide-agent] 上下文溢出 promote: thread=${threadId} model=${promotedModelId}`,
+    // info 溢出统一尝试链：当前轮失败（记录原因）→ 压缩后重试当前模型 → 按统一候选顺序逐个降级；
+    // info 每次失败都把模型与原因写入尝试链，候选耗尽后带完整链条收尾（不再用旧模型错误重复降级）
+    let overflowExhaustedWarning: string | undefined;
+    if (isContextOverflowError(err) && !payloadRejection.blockAutoContinue) {
+      const currentModelId = resolution.config.modelId;
+      const triedModelIds = options.overflowTriedModelIds ?? [currentModelId];
+      const plan =
+        options.overflowPlan ??
+        buildOverflowAttemptPlan(
+          currentModelId,
+          resolveOverflowFallbackCandidates(currentModelId, threadId),
         );
+      const attempts = appendOverflowAttempt(options.overflowAttempts, {
+        modelId: currentModelId,
+        reason: describeStreamError(err).message,
+      });
+      const recoveryAttempt = options.recoveryAttempt ?? 0;
+      let compacted = false;
+      if (
+        typeof options.onOverflowRecovery === 'function' &&
+        recoveryAttempt < IDE_OVERFLOW_RECOVERY_MAX
+      ) {
+        const attempt = recoveryAttempt + 1;
+        aiLogger.warn(
+          `[ide-agent] 上下文溢出自动恢复: thread=${threadId} model=${currentModelId} attempt=${attempt}/${IDE_OVERFLOW_RECOVERY_MAX}`,
+        );
+        try {
+          compacted = await options.onOverflowRecovery();
+        } catch (recoveryErr) {
+          attempts.push(
+            {
+              modelId: currentModelId,
+              reason: `上下文压缩失败：${recoveryErr instanceof Error ? recoveryErr.message : String(recoveryErr)}`,
+            },
+          );
+          aiLogger.warn(
+            `[ide-agent] 溢出恢复压缩失败: thread=${threadId} err=${recoveryErr instanceof Error ? recoveryErr.message : String(recoveryErr)}`,
+          );
+        }
+        if (compacted) {
+          pushIdeChatEvent(yunaWinId, {
+            type: 'context_overflow_recovered',
+            threadId,
+            ...(currentModelId ? { modelId: currentModelId } : {}),
+            attempt,
+            ...(hasNonce ? { streamNonce } : {}),
+          });
+          // info 重跑同参轮次（runningTurns 由 finally 已摘除；重入安全），保留统一计划与尝试链
+          return runIdeChatTurn({
+            ...options,
+            recoveryAttempt: attempt,
+            overflowPlan: plan,
+            overflowAttempts: attempts,
+            overflowTriedModelIds: triedModelIds,
+          });
+        }
+        attempts.push({ modelId: currentModelId, reason: '上下文压缩未生效' });
+        aiLogger.warn(
+          `[ide-agent] 溢出恢复压缩未生效: thread=${threadId} model=${currentModelId} attempt=${attempt}`,
+        );
+      }
+      const nextModelId = pickNextOverflowModel(plan, triedModelIds);
+      if (nextModelId) {
+        aiLogger.warn(
+          `[ide-agent] 上下文溢出降级: thread=${threadId} from=${currentModelId} to=${nextModelId} attempt=${triedModelIds.length}/${plan.length}`,
+        );
+        const nextTried = [...triedModelIds, nextModelId];
         pushIdeChatEvent(yunaWinId, {
-          type: 'context_overflow_promoted',
+          type: 'model_fallback',
           threadId,
-          fromModelId: resolution.config.modelId,
-          toModelId: promotedModelId,
+          ...(currentModelId ? { fromModelId: currentModelId } : {}),
+          toModelId: nextModelId,
+          attempt: triedModelIds.length,
           ...(hasNonce ? { streamNonce } : {}),
         });
         return runIdeChatTurn({
           ...options,
-          modelId: promotedModelId,
-          recoveryAttempt: 1,
+          modelId: nextModelId,
+          // info 切换模型后重置压缩重试计数：新模型按同一策略重新压缩后重试
+          recoveryAttempt: 0,
+          overflowPlan: plan,
+          overflowAttempts: attempts,
+          overflowTriedModelIds: nextTried,
+          fallbackTriedModelIds: [
+            ...(options.fallbackTriedModelIds ?? (options.modelId ? [options.modelId] : [])),
+            nextModelId,
+          ],
         });
       }
-    }
-    // info 溢出自动恢复链：错误签名命中溢出且回调可用时，强制压缩后重跑同参轮次（上限 3 次）。
-    // info 失败轮的 assistant 产出尚未经 onFinish 落库（catch 路径仅 partial 落库失败态），
-    // info 落库历史即干净重试基线，无需移除消息；回调缺省/压缩未发生/超限时原样上抛（不劣于引入前）
-    if (
-      isContextOverflowError(err) &&
-      !payloadRejection.blockAutoContinue &&
-      typeof options.onOverflowRecovery === 'function' &&
-      (options.recoveryAttempt ?? 0) < IDE_OVERFLOW_RECOVERY_MAX
-    ) {
-      const attempt = (options.recoveryAttempt ?? 0) + 1;
-      aiLogger.warn(
-        `[ide-agent] 上下文溢出自动恢复: thread=${threadId} attempt=${attempt}/${IDE_OVERFLOW_RECOVERY_MAX}`,
-      );
-      let compacted = false;
-      try {
-        compacted = await options.onOverflowRecovery();
-      } catch (recoveryErr) {
-        aiLogger.warn(
-          `[ide-agent] 溢出恢复压缩失败: thread=${threadId} err=${recoveryErr instanceof Error ? recoveryErr.message : String(recoveryErr)}`,
-        );
-      }
-      if (compacted) {
-        pushIdeChatEvent(yunaWinId, {
-          type: 'context_overflow_recovered',
-          threadId,
-          ...(resolution.config.modelId ? { modelId: resolution.config.modelId } : {}),
-          attempt,
-          ...(hasNonce ? { streamNonce } : {}),
-        });
-        // info 重跑同参轮次（runningTurns 由 finally 已摘除；重入安全）
-        return runIdeChatTurn({ ...options, recoveryAttempt: attempt });
-      }
-      aiLogger.warn(
-        `[ide-agent] 溢出恢复压缩未生效，按原错误收尾: thread=${threadId} attempt=${attempt}`,
+      overflowExhaustedWarning = buildOverflowExhaustedWarning(attempts);
+      aiLogger.error(
+        `[ide-agent] ${overflowExhaustedWarning} thread=${threadId}`,
       );
     }
     // info 模型回退链：错误可切换（限流/容量/服务端/用量上限）且配置了回退链时，
@@ -16349,6 +16431,8 @@ export async function runIdeChatTurn(
     const fallbackTriedModelIds =
       options.fallbackTriedModelIds ?? (options.modelId ? [options.modelId] : []);
     if (
+      // info 溢出统一尝试链已耗尽时不再走通用回退链：候选与失败原因已在溢出链内统一处理
+      !overflowExhaustedWarning &&
       canAttemptFallback(fallbackAttempt) &&
       shouldTriggerFallback({
         fallbackOn: fallbackSettings.fallbackOn,
@@ -16386,7 +16470,10 @@ export async function runIdeChatTurn(
     }
     // info 错误友好化：分类后中文消息推送，原始信息留 detail/日志
     const errorDesc = describeStreamError(err);
-    const message = errorDesc.message;
+    // info 溢出兜底耗尽：最终错误文案附带完整尝试链，用户可看到每个候选的失败原因
+    const message = overflowExhaustedWarning
+      ? `${errorDesc.message}\n\n${overflowExhaustedWarning}`
+      : errorDesc.message;
     aiLogger.error(
       `[ide-agent] 对话轮失败: threadId=${threadId}, error=${err instanceof Error ? err.message : String(err)}`,
     );
