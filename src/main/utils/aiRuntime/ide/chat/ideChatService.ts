@@ -341,6 +341,7 @@ import { executeResponsesCompaction } from './nativeCompaction/responsesCompacti
 import { buildCompactionReplayMessage } from './compactionReplayCore';
 import { CompactionAbortError, isCompactionAbort } from './compactionAbortCore';
 import { nextSpawnDepth } from './spawnDepthCore';
+import { commandTouchesGuardedPath } from './planCommandGuardCore';
 import { createCompactionPreserveStore } from './nativeCompaction/compactionPreserveStore';
 import { splitCompactionPrefix } from './nativeCompaction/anthropicCompactionPrefixCore';
 // info 思考回放：丢弃无签名/截断思考块，避免 Anthropic 400
@@ -5612,10 +5613,13 @@ export async function buildIdeToolSet(
         if (legacyTimeoutMs !== undefined) {
           return 'error: 参数 timeoutMs 已废弃，请使用 timeout（单位：秒）。';
         }
+        // info 计划执行期：命令文本命中计划路径直接拒绝，防止绕过写类工具保护
+        if (commandTouchesGuardedPath(input.command, planGuardRoots)) {
+          return 'error: 计划执行期不可改写计划文件。';
+        }
         const guard = checkCommandSideEffects(input.command);
         if (guard) {
-          return `error: ${guard}`;
-        }
+          return `error: ${guard}`;        }
         // info CRITICAL 危险模式检测（rm -rf 根路径/dd 写盘/fork 炸弹/远程脚本执行/关机等）
         const criticalReason = detectCriticalShellCommand(input.command);
         // info 工作目录解析：显式 cwd 优先；未给时对前导 `cd X &&` 做兜底归一（仅工作区内且存在时生效）
@@ -6415,6 +6419,15 @@ export async function buildIdeToolSet(
         timeout_ms?: number;
         run_in_background?: boolean;
       }): Promise<string> => {
+        // info 计划执行期：run/exec/write 文本命中计划路径直接拒绝
+        if (
+          commandTouchesGuardedPath(
+            [input.command, input.data].filter(Boolean).join('\n'),
+            planGuardRoots,
+          )
+        ) {
+          return 'error: 计划执行期不可改写计划文件。';
+        }
         // info 延迟加载终端服务与 profile 注册表（规避工具集构建期重量级依赖）
         const svc = await import('../terminal/terminalSessionService');
         const store = await import('../terminal/terminalProfileStore');
