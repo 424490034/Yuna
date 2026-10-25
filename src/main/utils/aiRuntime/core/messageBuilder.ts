@@ -16,6 +16,8 @@ import { fixMessages } from './messageRules';
 import { getDeferredToolsSystemPrompt } from './deferredToolsPrompt';
 import { createAiRepair } from './tools/repairToolCall';
 import { META_TOOL_NAMES } from './tools/meta';
+import { transformMessages, type TransformableMessage } from './transformMessagesCore';
+import { aiLogger } from '../../logger';
 
 // info 默认最大步数
 export const DEFAULT_MAX_STEPS = 10;
@@ -152,6 +154,34 @@ function sanitizeContextMessages(messages: ModelMessage[]): ModelMessage[] {
 // info 根据参数构建消息列表
 // info P0-C: 异步入口 — 多模态 part 中的本地文件路径需读取为 data URL 内联
 
+// info 请求前历史变换：重复 id 保留最后一条、缺 id 生成稳定 id、保持顺序
+// info 变换后剔除内部 id，保持 provider 线格式不变；工具配对由后续卫生清洗兜底
+function transformContextMessages(messages: ModelMessage[]): ModelMessage[] {
+  if (messages.length === 0) return messages;
+  const transformable = messages.map((message) => {
+    const carrier = message as { id?: unknown };
+    const id = typeof carrier.id === 'string' && carrier.id.trim() ? carrier.id : undefined;
+    return { ...message, ...(id ? { id } : {}) } as ModelMessage & TransformableMessage;
+  });
+  const result = transformMessages(transformable);
+  if (result.dedupedCount > 0) {
+    aiLogger.info(
+      `[ai-runtime] 消息历史变换: deduped=${result.dedupedCount}, assignedId=${result.assignedIdCount}, ` +
+        `in=${messages.length}, out=${result.messages.length}`,
+    );
+  } else if (result.assignedIdCount > 0) {
+    // info 仅补 id 不改条数时降为 debug，避免每轮请求刷日志
+    aiLogger.debug(
+      `[ai-runtime] 消息历史补 id: assignedId=${result.assignedIdCount}, total=${messages.length}`,
+    );
+  }
+  return result.messages.map((message) => {
+    const clone: Record<string, unknown> = { ...message };
+    delete clone.id;
+    return clone as unknown as ModelMessage;
+  });
+}
+
 // info 从运行时配置中提取附件路由所需的模型能力
 function extractRouterCapabilities(
   params: AiRuntimeStreamParams,
@@ -172,8 +202,10 @@ export async function buildMessages(
   const messages: ModelMessage[] = [];
 
   if (params.contextMessages && params.contextMessages.length > 0) {
+    // info 请求前历史变换在卫生清洗之前执行：先按 id 去重补 id，再修复 tool 配对
+    const transformed = transformContextMessages([...params.contextMessages]);
     // info P0-G: 走卫生清洗，避免空 content / 连续同 role / 孤儿 tool-result 导致 SDK 报错
-    messages.push(...sanitizeContextMessages(params.contextMessages));
+    messages.push(...sanitizeContextMessages(transformed));
   }
 
   // info P0-C: 归一化 userMessage 为 UserContent
