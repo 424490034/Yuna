@@ -17,6 +17,8 @@ import { toolApprovalRegistry } from './ToolApprovalRegistry';
 import { with1mSuffix } from './contextWindowSuffix';
 import { askUserPreToolHook } from './askUserPreToolHook';
 import { normalizeClaudePermissionMode } from './normalizeClaudePermissionMode';
+import { resolveDisallowedTools } from './toolConditions';
+import type { ClaudeToolDescriptorDef } from './toolRegistry';
 import type { PreToolUseHook } from './types';
 import {
   buildDynamicSystemPrompt,
@@ -509,16 +511,47 @@ export async function buildMcpServers(
   return Object.keys(servers).length > 0 ? servers : undefined;
 }
 
+// info 工具权限构建可选参数
+interface ToolPermissionOptions {
+  // info 会话 ID
+  sessionId?: string;
+  // info 会话工作目录（运行时工具条件判定依据）
+  cwd?: string;
+  // info 调用方显式禁用的工具
+  disabledTools?: string[];
+  // info 工具描述符覆盖（测试或自定义注册表注入）
+  toolDefs?: ClaudeToolDescriptorDef[];
+}
+
+// info 计算运行时禁用工具集合（条件推导 + 调用方显式禁用）
+function resolveRuntimeDisallowedTools(
+  options?: ToolPermissionOptions,
+): string[] {
+  const cwd = options?.cwd ?? process.cwd();
+  // info 运行时上下文：工作目录与是否为 git 仓库（供工具启用谓词消费）
+  const runtimeDisabled = resolveDisallowedTools(
+    {
+      cwd,
+      hasGitRepository: existsSync(path.join(cwd, '.git')),
+    },
+    options?.toolDefs,
+  );
+  const explicitDisabled = options?.disabledTools ?? [];
+  return [...new Set([...runtimeDisabled, ...explicitDisabled])];
+}
+
 // info 构建工具权限控制
 // info 返回 canUseTool 回调、PreToolUse hooks 和 disallowedTools
 // info options.sessionId 传递给 buildPreToolUseHooks，启用 steerHook 注册
 export function buildToolPermissions(
   permissionMode: string,
   agentRules?: import('../../../ai/tools/_shared/approvalTypes').ToolPolicyRule[],
-  options?: { sessionId?: string },
+  options?: ToolPermissionOptions,
 ): Pick<Options, 'canUseTool' | 'hooks'> & { disallowedTools?: string[] } {
   // info 构建 ToolPolicySnapshot（含 agent 自定义规则）
   const policy = buildToolPolicy(permissionMode, agentRules);
+  // info 合并运行时条件与显式禁用，作为 SDK 禁用列表与 hook 判定依据
+  const disallowedTools = resolveRuntimeDisallowedTools(options);
 
   // info 创建 canUseTool 回调，传入 sessionId 通过闭包绑定到审批注册条目
   const canUseTool = createCanUseToolCallback(
@@ -531,11 +564,14 @@ export function buildToolPermissions(
   // info 传入 sessionId 以启用 steerHook，支持运行中重定向消息注入
   const hooks = buildPreToolUseHooks(permissionMode, {
     sessionId: options?.sessionId,
+    cwd: options?.cwd,
+    disabledTools: disallowedTools,
   });
 
   return {
     canUseTool: canUseTool as unknown as Options['canUseTool'],
     hooks: hooks as unknown as Options['hooks'],
+    ...(disallowedTools.length > 0 ? { disallowedTools } : {}),
   };
 }
 
@@ -611,11 +647,15 @@ export function buildToolPermissionsWithHeadless(
   permissionMode: string,
   headless: boolean,
   toolPolicyRules?: import('../../../ai/tools/_shared/approvalTypes').ToolPolicyRule[],
-  options?: { sessionId?: string },
+  options?: ToolPermissionOptions,
 ): Pick<Options, 'canUseTool' | 'hooks'> & { disallowedTools?: string[] } {
+  // info 合并运行时条件与显式禁用，作为 SDK 禁用列表与 hook 判定依据
+  const disallowedTools = resolveRuntimeDisallowedTools(options);
   // info 获取 PreToolUse hooks 对象，传入 sessionId 以启用 steerHook
   const { PreToolUse: hooks } = buildPreToolUseHooks(permissionMode, {
     sessionId: options?.sessionId,
+    cwd: options?.cwd,
+    disabledTools: disallowedTools,
   });
 
   // info headless 模式下追加拦截 hooks（在尾部追加，确保最后执行）
@@ -632,10 +672,15 @@ export function buildToolPermissionsWithHeadless(
     { sessionId: options?.sessionId },
   );
 
+  // info 合并策略禁用与运行时条件，去重后交给 SDK 执行
+  const mergedDisallowed = [
+    ...new Set([...(policy.disabledTools ?? []), ...disallowedTools]),
+  ];
+
   return {
     canUseTool: canUseTool as unknown as Options['canUseTool'],
     hooks: { PreToolUse: hooks } as unknown as Options['hooks'],
-    disallowedTools: policy.disabledTools ?? [],
+    disallowedTools: mergedDisallowed,
   };
 }
 
@@ -1864,7 +1909,7 @@ export async function buildClaudeCodeSessionSettings(
   const toolPermissions = buildToolPermissions(
     permissionMode ?? 'default',
     toolPolicyRules,
-    { sessionId: params.sessionId },
+    { sessionId: params.sessionId, cwd, disabledTools: disallowedTools },
   );
 
   // info 注册 askUserPreToolHook 到 PreToolUse 链
@@ -1958,8 +2003,15 @@ export async function buildClaudeCodeSessionSettings(
   if (effectiveAllowedTools.length > 0) {
     result.allowedTools = effectiveAllowedTools;
   }
-  if (disallowedTools && disallowedTools.length > 0) {
-    result.disallowedTools = disallowedTools;
+  // info 合并运行时条件禁用与调用方显式禁用，避免 SDK 绕过条件判定
+  const mergedDisallowedTools = [
+    ...new Set([
+      ...(toolPermissions.disallowedTools ?? []),
+      ...(disallowedTools ?? []),
+    ]),
+  ];
+  if (mergedDisallowedTools.length > 0) {
+    result.disallowedTools = mergedDisallowedTools;
   }
   if (skills && skills.length > 0) {
     result.skills = skills;

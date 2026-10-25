@@ -9,6 +9,11 @@ import { getToolRegistry } from '../../core/tools';
 import { getSteerHolder, type PreToolUseHook } from './types';
 import type { ToolPolicySnapshot } from './types';
 import { wrapSteerReminder } from './steerReminder';
+import {
+  DENY_REASON_GLOBAL_INSTALL,
+  dependencyGuardReason,
+} from './dependencyGuard';
+import { resolveClaudeToolInvocationAccess } from './toolRules';
 import { aiLogger } from '../../../logger';
 
 const logger = aiLogger;
@@ -449,6 +454,22 @@ export function createCanUseToolCallback(
       return { behavior: 'allow' };
     }
 
+    // info Claude Code 规则过滤：deny 直接拒绝，allow 覆盖审批（如 acceptEdits 安全 Bash）
+    const ruleDecision = resolveClaudeToolInvocationAccess(
+      toolName,
+      input,
+      policy.getPermissionMode(),
+    );
+    if (ruleDecision === 'deny') {
+      return {
+        behavior: 'deny',
+        message: '工具调用被 Claude Code 当前权限模式拒绝',
+      };
+    }
+    if (ruleDecision === 'allow') {
+      return { behavior: 'allow' };
+    }
+
     // info 需要审批时，注册到 ToolApprovalRegistry 等待用户确认
     return new Promise<PermissionResult>((resolve) => {
       const approvalId = `approval_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -508,24 +529,6 @@ function extractFilePath(
   }
 
   return undefined;
-}
-
-// info 检测全局依赖安装命令（npm install -g / pip install --user / uv tool install 等）
-function isGlobalDependencyInstall(command: string): boolean {
-  const patterns = [
-    /\bnpm\s+install\s+.*-g\b/,
-    /\bnpm\s+install\s+.*--global\b/,
-    /\bnpm\s+i\s+.*-g\b/,
-    /\bpip\s+install\s+.*--user\b/,
-    /\bpip\s+install\s+.*-g\b/,
-    /\bpipx\s+install\b/,
-    /\buv\s+tool\s+install\b/,
-    /\byarn\s+global\s+add\b/,
-    /\bpnpm\s+add\s+.*-g\b/,
-    /\bpnpm\s+install\s+.*-g\b/,
-  ];
-
-  return patterns.some((pattern) => pattern.test(command));
 }
 
 // info Hook 1: 禁用工具检测
@@ -600,12 +603,14 @@ function dependencyIsolationHook(): PreToolUseHook {
       return undefined;
     }
 
-    if (isGlobalDependencyInstall(command)) {
+    // info 复用依赖隔离核心：命中全局安装规则时返回可读原因
+    const dependencyReason = dependencyGuardReason(command);
+    if (dependencyReason) {
       return {
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
           permissionDecision: 'deny',
-          permissionDecisionReason: '禁止全局依赖安装，请使用项目级依赖',
+          permissionDecisionReason: `${DENY_REASON_GLOBAL_INSTALL}（${dependencyReason}）`,
         },
       };
     }
