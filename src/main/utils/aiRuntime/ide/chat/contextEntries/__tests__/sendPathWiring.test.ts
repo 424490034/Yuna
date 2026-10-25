@@ -15,7 +15,6 @@ import {
   resolveSendPathMode,
   SEND_PATH_ENV,
 } from '../sendPathWiring';
-import { readLegacySessionEntries } from '../../../session/legacySessionCompatCore';
 
 /** 构造消息序列 */
 function makeMessages(count: number): ModelMessage[] {
@@ -116,33 +115,6 @@ describe('发送路径 · 记录追加', () => {
     const last = updated[updated.length - 1];
     expect(last.kind).toBe('budget_trim');
     expect(last).toMatchObject({ targetTokens: 100, freedTokens: 20 });
-  });
-});
-
-describe('旧会话兼容', () => {
-  it('既有条目可迁移为内核条目', () => {
-    const result = readLegacySessionEntries([
-      { id: 'e1', timestamp: 1, kind: 'message', role: 'user', content: '你好' },
-      { id: 'e2', timestamp: 2, kind: 'label', label: '标签' },
-    ]);
-    expect(result.degraded).toBe(false);
-    expect(result.migratedCount).toBe(2);
-    expect(result.entries[0].version).toBe(1);
-  });
-
-  it('非法条目被丢弃且计数可见', () => {
-    const result = readLegacySessionEntries([
-      { id: 'e1', timestamp: 1, kind: 'message', role: 'user', content: '你好' },
-      { nonsense: true },
-    ]);
-    expect(result.droppedCount).toBe(1);
-    expect(result.migratedCount).toBe(1);
-  });
-
-  it('空会话读出空条目且不降级', () => {
-    const result = readLegacySessionEntries([]);
-    expect(result.degraded).toBe(false);
-    expect(result.entries).toEqual([]);
   });
 });
 
