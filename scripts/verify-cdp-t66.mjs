@@ -2,19 +2,27 @@
 /**
  * T6.6 CDP 实机复验脚本（attach 模式）
  *
- * 前置：另开终端执行 `pnpm run start:debug`，等待
- * `node_modules/.cache/yuna-debug/ready.json` 出现。
+ * 前置：主窗口执行 `pnpm run start:debug`（ready.json），
+ * IDE 窗口执行 `pnpm run start:debug:ide`（ready-ide.json）。
  *
- * 用法：node scripts/verify-cdp-t66.mjs
- * 产物：node_modules/.cache/yuna-debug/t66-evidence.json
- *       node_modules/.cache/yuna-debug/t66-evidence.png
+ * 用法：node scripts/verify-cdp-t66.mjs         # 主窗口
+ *       node scripts/verify-cdp-t66.mjs --ide   # IDE 窗口
+ * 产物：node_modules/.cache/yuna-debug/t66-evidence[-ide].json
+ *       node_modules/.cache/yuna-debug/t66-evidence[-ide].png
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 
-// 调试就绪文件（与 src/main/utils/debugReady.ts 约定一致）
-const READY_FILE = path.resolve(process.cwd(), 'node_modules/.cache/yuna-debug/ready.json');
+// 就绪文件名与启动脚本对应：start:debug:ide 写 ready-ide.json
+const MODE = process.argv.includes('--ide') ? 'ide' : 'main';
+const READY_FILE = path.resolve(
+  process.cwd(),
+  'node_modules/.cache/yuna-debug',
+  MODE === 'ide' ? 'ready-ide.json' : 'ready.json',
+);
+// 证据文件后缀
+const EVIDENCE_SUFFIX = MODE === 'ide' ? '-ide' : '';
 // 证据输出目录
 const OUT_DIR = path.dirname(READY_FILE);
 // 单次 CDP 调用超时（毫秒）
@@ -88,6 +96,7 @@ async function main() {
       expression: 'document.title',
       returnByValue: true,
     });
+    const bodyText = await call('Runtime.evaluate', { expression: 'document.body.innerText.slice(0, 500)', returnByValue: true });
     const bodyLength = await call('Runtime.evaluate', {
       expression: 'document.body.innerText.length',
       returnByValue: true,
@@ -98,7 +107,7 @@ async function main() {
     try {
       await call('Page.enable');
       const shot = await call('Page.captureScreenshot', { format: 'png' });
-      shotPath = path.join(OUT_DIR, 't66-evidence.png');
+      shotPath = path.join(OUT_DIR, `t66-evidence${EVIDENCE_SUFFIX}.png`);
       fs.writeFileSync(shotPath, Buffer.from(shot.data, 'base64'));
     } catch (error) {
       screenshotError = error instanceof Error ? error.message : String(error);
@@ -111,11 +120,12 @@ async function main() {
       runtime: {
         title: title.result?.value ?? null,
         bodyLength: bodyLength.result?.value ?? null,
+        bodyText: bodyText.result?.value ?? null,
       },
       screenshot: shotPath,
       screenshotError,
     };
-    const evidencePath = path.join(OUT_DIR, 't66-evidence.json');
+    const evidencePath = path.join(OUT_DIR, `t66-evidence${EVIDENCE_SUFFIX}.json`);
     fs.writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`);
     console.log(
       JSON.stringify(
