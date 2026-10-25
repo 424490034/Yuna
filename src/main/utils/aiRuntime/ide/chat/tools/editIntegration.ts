@@ -156,8 +156,10 @@ export function resolveEditAnchor(input: {
       };
     }
     // info seen-lines 溯源：载荷行锚须落在文件内且已由 read_file 展示过
+    // info 必须在剥离行锚前扫描原始载荷，否则锚点信息已被丢弃
+    const anchoredBody = rawLines.slice(1).join('\n');
     const seen = input.store.head(input.path)?.seenLines ?? new Set<number>();
-    for (const anchor of seenLinesFromBody(canonicalizeLinePrefixes(body))) {
+    for (const anchor of seenLinesFromBody(canonicalizeLinePrefixes(anchoredBody))) {
       if (!anchorWithinFile(anchor, fileLines.length)) {
         return {
           ok: false,
