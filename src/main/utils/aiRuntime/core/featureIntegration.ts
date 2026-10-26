@@ -9,7 +9,7 @@ import type { FeatureContributions } from '../../aiHelper/ai/feature/collectFrom
 import { resolveCapabilities } from '../../aiHelper/ai/feature/resolveCapabilities';
 import type { RequestScope, ModelCapabilities } from '../../aiHelper/ai/feature/scope';
 import type { AIAssistantRuntimeConfig, AiRuntimeStreamParams } from './types';
-import { getFeatureSettings } from './featureSettings';
+import { isFeatureEnabled } from './featureSettings';
 import { getToolRegistry } from './tools';
 import { aiLogger } from '../../logger';
 
@@ -76,14 +76,11 @@ export function buildRequestScope(
 
 // info 过滤适用的 Feature
 export function filterApplicableFeatures(scope: RequestScope): RequestFeature[] {
-  const settings = getFeatureSettings();
   const applicable: RequestFeature[] = [];
 
   for (const feature of INTERNAL_FEATURES) {
-    if (settings.disableAll) continue;
-
-    const featureSetting = settings.features[feature.name];
-    if (featureSetting?.enabled === false) continue;
+    // info 统一走用户级开关：全局禁用与单 Feature 开关同源
+    if (!isFeatureEnabled(feature.name)) continue;
 
     if (feature.applies) {
       try {

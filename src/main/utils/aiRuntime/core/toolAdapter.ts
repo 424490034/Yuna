@@ -366,14 +366,6 @@ export function clearTools(): void {
   toolRegistry.clear();
 }
 
-// info 获取已注册工具的 ToolSet 格式（用于 ToolLoopAgent）
-export function getRegisteredToolSet(
-  compatContext?: AiRuntimeProviderCompatContext,
-): ToolSet {
-  const tools = listTools();
-  return createToolAdapter(tools, compatContext);
-}
-
 // info 工具执行钩子类型（避免直接依赖 HooksRunner 造成循环引用）
 export interface ToolExecutionHooks {
   runOnToolExecutionStart?: (event: {

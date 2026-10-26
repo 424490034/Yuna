@@ -66,16 +66,3 @@ export function planThinkingReplay(
   return { replayable, droppedCount, reasons: [...reasons] };
 }
 
-/**
- * 判定思考块是否可原样回放
- *
- * @param block 思考块
- * @param options 选项
- * @returns 是否可回放
- */
-export function isReplayableThinking(
-  block: ThinkingBlock,
-  options?: { requireSignature?: boolean },
-): boolean {
-  return planThinkingReplay([block], options).replayable.length === 1;
-}

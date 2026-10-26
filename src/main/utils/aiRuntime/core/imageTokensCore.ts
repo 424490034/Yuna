@@ -172,10 +172,3 @@ export function dataUrlImageSize(url: string): ImageSize | null {
   return base64ImageSize(url.slice(comma + 1));
 }
 
-/** 对内存中图片块计价（{@link estimateImageTokens} 便捷入口） */
-export function estimateImageContentTokens(
-  image: { data: string; detail?: ImageDetail },
-  rule: ImageTokenRule = DEFAULT_IMAGE_TOKEN_RULE,
-): number {
-  return estimateImageTokens(base64ImageSize(image.data), image.detail, rule);
-}
