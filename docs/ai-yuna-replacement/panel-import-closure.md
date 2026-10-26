@@ -8,7 +8,10 @@
 | --- | --- |
 | 闭包文件数 | 227 |
 | CSS import 数 | 0 |
-| 顶层副作用文件数（不含 css-import） | 37 |
+| module-load-calls 文件数 / 总调用数 | 37 / 91 |
+| real-side-effects 文件数 / 总位置数 | 5 / 16 |
+| 其中 document/window 副作用位置数 | 3 |
+| context 覆盖数 | 7 |
 | 外部包数 | 37 |
 | 递归上限 | 2000（未截断） |
 
@@ -16,99 +19,74 @@
 
 无 CSS 自 import。
 
-## 3. 顶层副作用清单
+## 3. 模块加载期调用（module-load-calls）
 
-| 文件 | 类型 | 行号 |
-| --- | --- | --- |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatPanel.tsx` | top-level-exec | 342 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/ChatMarkdown.tsx` | top-level-exec | 427 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/ChatMarkdown.tsx` | top-level-exec | 442 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentActivityGroup.tsx` | top-level-exec | 49 |
-| `src/renderer/packages/ide/src/features/yuna/i18n/createTranslate.ts` | top-level-exec | 25 |
-| `src/renderer/packages/ide/src/features/yuna/i18n/I18nContext.tsx` | top-level-exec | 22 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentResultCard.tsx` | top-level-exec | 28 |
-| `src/renderer/packages/ide/src/features/yuna/utils/monacoSetup.ts` | top-level-exec | 12 |
-| `src/renderer/packages/ide/src/features/yuna/utils/monacoSetup.ts` | top-level-exec | 103 |
-| `src/renderer/packages/ide/src/features/yuna/utils/monacoSetup.ts` | top-level-exec | 104 |
-| `src/renderer/packages/ide/src/features/yuna/utils/monacoEnvironment.ts` | top-level-exec | 81 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentPreflightShell.tsx` | top-level-exec | 60 |
-| `src/shared/data/presets/codeCliTools.ts` | top-level-exec | 31 |
-| `src/shared/data/presets/codeCliTools.ts` | top-level-exec | 61 |
-| `src/shared/data/presets/codeCliTools.ts` | top-level-exec | 90 |
-| `src/shared/data/presets/codeCliTools.ts` | top-level-exec | 114 |
-| `src/shared/data/presets/codeCliTools.ts` | top-level-exec | 128 |
-| `src/shared/data/presets/codeCliTools.ts` | top-level-exec | 152 |
-| `src/shared/data/presets/codeCliTools.ts` | top-level-exec | 173 |
-| `src/shared/data/presets/codeCliTools.ts` | top-level-exec | 185 |
-| `src/shared/data/presets/codeCliTools.ts` | top-level-exec | 208 |
-| `src/shared/data/presets/codeCliTools.ts` | top-level-exec | 232 |
-| `src/shared/data/presets/codeCliTools.ts` | top-level-exec | 256 |
-| `src/shared/data/presets/codeCliTools.ts` | top-level-exec | 269 |
-| `src/shared/data/presets/codeCliTools.ts` | top-level-exec | 291 |
-| `src/shared/data/presets/codeCliTools.ts` | top-level-exec | 292 |
-| `src/shared/data/presets/codeCliTools.ts` | top-level-exec | 293 |
-| `src/shared/data/presets/codeCliTools.ts` | top-level-exec | 294 |
-| `src/renderer/packages/ide/src/features/yuna/utils/composerSegments.ts` | top-level-exec | 30 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/PreflightThinkingItem.tsx` | top-level-exec | 22 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/XdevToolCallCard.tsx` | top-level-exec | 88 |
-| `src/renderer/packages/ide/src/styles/Color.ts` | top-level-exec | 208 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentDiffCard.tsx` | top-level-exec | 65 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentEditCard.tsx` | top-level-exec | 49 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentToolCard.tsx` | top-level-exec | 129 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/debugCard/AgentDebugCard.tsx` | top-level-exec | 40 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentBottomTodoPanel.tsx` | top-level-exec | 43 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentBottomQueuePanel.tsx` | top-level-exec | 57 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentBottomQueueItemRow.tsx` | top-level-exec | 35 |
-| `src/renderer/packages/ide/src/config/setupAxios.ts` | top-level-exec | 23 |
-| `src/renderer/packages/ide/src/config/setupAxios.ts` | top-level-exec | 24 |
-| `src/renderer/packages/ide/src/config/setupAxios.ts` | top-level-exec | 30 |
-| `src/renderer/packages/ide/src/config/setupAxios.ts` | top-level-exec | 59 |
-| `src/renderer/packages/ide/src/utils/backendReady.ts` | top-level-window | 24 |
-| `src/renderer/packages/ide/src/utils/backendReady.ts` | top-level-exec | 25 |
-| `src/renderer/packages/ide/src/utils/backendReady.ts` | top-level-window | 25 |
-| `src/renderer/packages/ide/src/utils/backendReady.ts` | top-level-exec | 26 |
-| `src/renderer/packages/ide/src/utils/backendReady.ts` | top-level-window | 26 |
-| `src/renderer/packages/ide/src/features/yuna/components/services/ServiceListItemRow.tsx` | top-level-exec | 62 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpStream.tsx` | top-level-exec | 97 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpToolCard.tsx` | top-level-exec | 19 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpPermissionCard.tsx` | top-level-exec | 28 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpPermissionCard.tsx` | top-level-exec | 102 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpStatusCard.tsx` | top-level-exec | 22 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpQueueBar.tsx` | top-level-exec | 22 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpQueueBar.tsx` | top-level-exec | 125 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/ComposerGitBranchRow.tsx` | top-level-exec | 46 |
-| `src/renderer/packages/ide/src/features/yuna/components/shell/appShellContexts.tsx` | top-level-exec | 189 |
-| `src/renderer/packages/ide/src/features/yuna/components/shell/appShellContexts.tsx` | top-level-exec | 190 |
-| `src/renderer/packages/ide/src/features/yuna/components/shell/appShellContexts.tsx` | top-level-exec | 191 |
-| `src/renderer/packages/ide/src/features/yuna/components/shell/appShellContexts.tsx` | top-level-exec | 192 |
-| `src/renderer/packages/ide/src/features/yuna/components/shell/appShellContexts.tsx` | top-level-exec | 193 |
-| `src/renderer/packages/ide/src/features/yuna/components/shell/appShellContexts.tsx` | top-level-exec | 194 |
-| `src/renderer/packages/ide/src/features/yuna/components/shell/appShellContexts.tsx` | top-level-exec | 195 |
-| `src/renderer/packages/ide/src/features/yuna/components/shell/appShellContexts.tsx` | top-level-exec | 196 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | top-level-exec | 324 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | top-level-exec | 334 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | top-level-exec | 344 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | top-level-exec | 360 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | top-level-exec | 376 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | top-level-exec | 392 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | top-level-exec | 409 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | top-level-exec | 419 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | top-level-exec | 429 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | top-level-exec | 439 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | top-level-exec | 449 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | top-level-exec | 466 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | top-level-exec | 476 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | top-level-exec | 486 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | top-level-exec | 496 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | top-level-exec | 506 |
-| `src/renderer/packages/ide/src/features/yuna/extensions/extHostEntry.ts` | top-level-exec | 230 |
-| `src/renderer/packages/ide/src/features/yuna/components/shell/ComposerActionsContext.tsx` | top-level-exec | 21 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamRoleAvatarUrls.ts` | top-level-exec | 1 |
-| `src/renderer/packages/ide/src/features/yuna/utils/teamRoleAvatarUrls.ts` | top-level-exec | 7 |
-| `src/renderer/packages/ide/src/features/yuna/components/panel/TurnTimeline.tsx` | top-level-exec | 144 |
-| `src/renderer/packages/ide/src/features/yuna/utils/streamingStore.ts` | top-level-exec | 25 |
+> 口径：模块顶层执行的全部调用，含声明初始化（`const x = f()`）、IIFE 与语句级调用；其中大量为 `memo` / `styled` / `define*` 等纯初始化包装，不等同副作用。
 
-## 4. Context 依赖聚合
+| 文件 | 调用数 |
+| --- | --- |
+| `src/shared/data/presets/codeCliTools.ts` | 17 |
+| `src/renderer/packages/ide/src/features/yuna/utils/teamPresetCatalog.ts` | 16 |
+| `src/renderer/packages/ide/src/features/yuna/components/shell/appShellContexts.tsx` | 8 |
+| `src/renderer/packages/ide/src/features/yuna/utils/monacoSetup.ts` | 5 |
+| `src/renderer/packages/ide/src/config/setupAxios.ts` | 4 |
+| `src/renderer/packages/ide/src/features/yuna/utils/teamRoleAvatarUrls.ts` | 4 |
+| `src/renderer/packages/ide/src/utils/backendReady.ts` | 4 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpPermissionCard.tsx` | 2 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpQueueBar.tsx` | 2 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/ChatMarkdown.tsx` | 2 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentActivityGroup.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentBottomQueueItemRow.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentBottomQueuePanel.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentBottomTodoPanel.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpStatusCard.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpStream.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpToolCard.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatPanel.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentDiffCard.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentEditCard.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentPreflightShell.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentResultCard.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/AgentToolCard.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/ComposerGitBranchRow.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/debugCard/AgentDebugCard.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/PreflightThinkingItem.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/TurnTimeline.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/panel/XdevToolCallCard.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/services/ServiceListItemRow.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/components/shell/ComposerActionsContext.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/extensions/extHostEntry.ts` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/i18n/createTranslate.ts` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/i18n/I18nContext.tsx` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/utils/composerSegments.ts` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/utils/monacoEnvironment.ts` | 1 |
+| `src/renderer/packages/ide/src/features/yuna/utils/streamingStore.ts` | 1 |
+| `src/renderer/packages/ide/src/styles/Color.ts` | 1 |
+
+## 4. 真实副作用清单（real-side-effects）
+
+> 口径：在 module-load-calls 基础上，仅保留 document/window/globalThis 访问与写入、事件/IPC 注册、axios/monaco 等库级注册。
+
+| 文件 | 行号 | 类型 | callee |
+| --- | --- | --- | --- |
+| `src/renderer/packages/ide/src/features/yuna/i18n/I18nContext.tsx` | 23 | global-write | - |
+| `src/renderer/packages/ide/src/features/yuna/utils/monacoSetup.ts` | 12 | library-config | `loader.config` |
+| `src/renderer/packages/ide/src/features/yuna/utils/monacoSetup.ts` | 103 | theme-register | `monaco.editor.defineTheme` |
+| `src/renderer/packages/ide/src/features/yuna/utils/monacoSetup.ts` | 103 | nested-call | `buildVoidThemeData` |
+| `src/renderer/packages/ide/src/features/yuna/utils/monacoSetup.ts` | 104 | theme-register | `monaco.editor.defineTheme` |
+| `src/renderer/packages/ide/src/features/yuna/utils/monacoSetup.ts` | 104 | nested-call | `buildVoidThemeData` |
+| `src/renderer/packages/ide/src/features/yuna/utils/monacoEnvironment.ts` | 81 | module-init | `installMonacoEnvironment` |
+| `src/renderer/packages/ide/src/config/setupAxios.ts` | 23 | axios-create | `axios.create` |
+| `src/renderer/packages/ide/src/config/setupAxios.ts` | 24 | nested-call | `getBaseURL` |
+| `src/renderer/packages/ide/src/config/setupAxios.ts` | 30 | axios-interceptor | `axiosInstance.interceptors.response.use` |
+| `src/renderer/packages/ide/src/config/setupAxios.ts` | 59 | axios-interceptor | `axiosInstance.interceptors.request.use` |
+| `src/renderer/packages/ide/src/utils/backendReady.ts` | 24 | window-access | - |
+| `src/renderer/packages/ide/src/utils/backendReady.ts` | 25 | global-register | `window.electron.ipcRenderer.once` |
+| `src/renderer/packages/ide/src/utils/backendReady.ts` | 25 | window-access | `window.electron.ipcRenderer.once` |
+| `src/renderer/packages/ide/src/utils/backendReady.ts` | 26 | window-access | - |
+| `src/renderer/packages/ide/src/utils/backendReady.ts` | 27 | ipc-invoke | `window.electron.ipcRenderer.invokeMessage` |
+
+## 5. Context 依赖聚合
 
 | Context | 调用文件 |
 | --- | --- |
@@ -117,9 +95,10 @@
 | `useAppShellGitFiles` | `src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatPanel.tsx` |
 | `useAppShellGitMeta` | `src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatPanel.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/ComposerGitBranchRow.tsx` |
 | `useAppShellSettings` | `src/renderer/packages/ide/src/features/yuna/components/panel/ComposerGitBranchRow.tsx` |
-| `useI18n` | `src/renderer/packages/ide/src/features/yuna/components/panel/AgentToolCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AsyncJobAsideCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/CompactionNoticeCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/services/ServiceListPanel.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/ToolApprovalCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AgentMistakeLimitDialog.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AgentFirstChunkGateDialog.tsx` |
+| `useI18n` | `src/renderer/packages/ide/src/features/yuna/components/panel/ChatMarkdown.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AgentPreflightShell.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/menus/ComposerPlusMenu.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/PreflightThinkingItem.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AgentCommandCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AgentEditCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AgentToolCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/debugCard/AgentDebugCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/debugCard/DebugSectionRenderer.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/ComposerThoughtBlock.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AsyncJobAsideCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/CompactionNoticeCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/ChangeReviewBar.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/ChangeSummaryBar.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/services/ServiceListPanel.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpStream.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpPlanCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatTerminalCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpPermissionCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpStatusCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpQueueBar.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatUsageBar.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AgentChatAcpBadge.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/ChatComposer.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/editor/EditorSettingsPanel.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/menus/ModelPickerDropdown.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/PlanQuestionDialog.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/UserInputRequestDialog.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/SkillScopeDialog.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/RuleWizardDialog.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/SubagentScopeDialog.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/ToolApprovalCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/CfgApprovalCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AgentMistakeLimitDialog.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/AgentFirstChunkGateDialog.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/PlanReviewPanel.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/TeamPlanReviewPanel.tsx`<br>`src/renderer/packages/ide/src/features/yuna/components/panel/TeamPlanRevisionCard.tsx`<br>`src/renderer/packages/ide/src/features/yuna/hooks/useBottomQueueActions.ts` |
+| `useI18nOptional` | `src/renderer/packages/ide/src/features/yuna/hooks/useTeamSession.ts` |
 
-## 5. 外部依赖 Top 20
+## 6. 外部依赖 Top 20
 
 | 包名 | 直接导入文件数 |
 | --- | --- |
@@ -144,8 +123,14 @@
 | `@codingame/monaco-vscode-css-default-extension` | 1 |
 | `@codingame/monaco-vscode-editor-api` | 1 |
 
-## 6. 结论
+## 7. 结论
 
-结论：与 design.md §9.3 不一致——发现 CSS 自 import 0 处、顶层副作用文件 37 个，需按第 2、3 节清单在适配层或迁移阶段处理。
+对照依据：`docs/ai-yuna-replacement/design.md:32`（决策 2）承诺「面板依赖树自 import CSS：0 处、模块级 document/window 副作用：0 处」。
 
-Context 依赖共 6 项；若包含 `appShellContexts` 系列，需在适配层以 props / 默认值补位。
+- CSS 自 import：0 处 ✅ 与 design.md:32 一致。
+- 模块级 document/window 副作用：3 处 ❌ 与 design.md:32 不一致；backendReady.ts 在模块加载期访问 window 并注册 IPC 监听。
+- 其他真实副作用：13 处（axios/monaco/globalThis 等）；design.md:32 未逐项承诺为 0，但 import 时即执行，属于嵌入适配风险。
+
+准确表述：面板依赖树自 import CSS 0 处；模块级 document/window 副作用 3 处；真实模块初始化副作用 16 处。module-load-calls 的 37 个文件仅为加载期调用（多为 memo/styled/define*），不能等同副作用。不能表述为「import 组件本身不引入任何样式或副作用」。
+
+Context 依赖共 7 项；若包含 `appShellContexts` 系列，需在适配层以 props / 默认值补位；`useI18n` 对应必需 I18nContext。
