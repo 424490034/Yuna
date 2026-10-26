@@ -16,6 +16,7 @@ import {
   normalizeSegment,
   trigramShingles,
 } from './thinkingLoopCore';
+import type { ThinkingLoopProfile } from './thinkingLoopCore';
 
 /** 保留用于相似度比较的最近实质段数 */
 const SEGMENT_WINDOW = 16;
@@ -39,7 +40,8 @@ const CODE_LINE =
 
 /**
  * 有状态思考环检测器。喂入流式思考增量，首次识别到环形态时返回可读原因。
- * 语义启发式（近重复 / 词表停滞）可按需关闭，精确后缀环始终启用。
+ * 语义启发式（近重复 / 词表停滞）可按需关闭，精确后缀环始终启用；
+ * 正文通道以独立实例复用（档位 profile 防正文合法重复结构误杀）。
  */
 export class ThinkingLoopDetector {
   // info 精确后缀环滚动尾部
@@ -59,7 +61,11 @@ export class ThinkingLoopDetector {
   // info 最近段落的锚点集（≤ LEX_NOVELTY_WINDOW）
   private anchorWindow: Set<string>[] = [];
 
-  constructor(private readonly semanticHeuristics = true) {}
+  constructor(
+    private readonly semanticHeuristics = true,
+    // info 环判定档位：正文通道传 shortCycle=false 降低合法重复结构误杀
+    private readonly profile?: ThinkingLoopProfile,
+  ) {}
 
   /** 喂入思考增量；命中返回原因，未命中返回 null */
   push(delta: string): string | null {
@@ -69,7 +75,7 @@ export class ThinkingLoopDetector {
     this.exactScannedAt += delta.length;
     if (this.exactScannedAt >= THINKING_CHECK_STRIDE || delta.length >= THINKING_CHECK_STRIDE) {
       this.exactScannedAt = 0;
-      const exact = detectExactSuffixCycle(this.tail);
+      const exact = detectExactSuffixCycle(this.tail, this.profile);
       if (exact) return `repeated an exact ${exact[0].length}-character cycle ${exact[1]}× back-to-back`;
     }
     if (!this.semanticHeuristics) return null;
@@ -98,7 +104,7 @@ export class ThinkingLoopDetector {
 
   /** 处理未终止的尾段（思考块结束时调用，避免漏掉构成重复簇的最后一段） */
   flush(): string | null {
-    const exact = detectExactSuffixCycle(this.tail);
+    const exact = detectExactSuffixCycle(this.tail, this.profile);
     if (exact) return `repeated an exact ${exact[0].length}-character cycle ${exact[1]}× back-to-back`;
     if (!this.semanticHeuristics || !this.pending) return null;
     let rest = this.pending;
