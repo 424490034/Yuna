@@ -56,6 +56,17 @@ export interface ModelCapabilities {
    * info 该系端点不收思考字段，但历史思考作为上下文仍有价值。
    */
   requiresThinkingAsText?: boolean;
+  /**
+   * info 声明端点接受 gzip 压缩请求体（Content-Encoding: gzip）：
+   * info 仅官方/已验证端点声明；声明后大请求体自动压缩上传，
+   * info 且需同时命中 provider 自身端点（网关/中转 host 永不压缩）；缺省不声明即零变化。
+   */
+  supportsRequestBodyCompression?: boolean;
+  /**
+   * info 声明允许连接预热（无凭据 HEAD 探活，复用连接池跳过建连握手）：
+   * info 仅官方直连端点声明，且需命中 provider 自身端点；缺省不声明即零网络行为。
+   */
+  supportsConnectionPrewarm?: boolean;
 }
 
 // info AI 运行时配置（从 OpenClaw Provider 配置层解析）
