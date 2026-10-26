@@ -13,6 +13,10 @@ import fs from 'node:fs/promises';
 import type { LogicFuncProps } from '../../router';
 import { listModels } from '../../../aiHelper/ai/provider/listModels';
 import { readIdeRootForWindow } from './workspaceWindowRoots';
+import {
+	discoverOAuthProviderModels,
+	resolveProviderOauthKind,
+} from './oauthModelDiscover';
 import { buildProviderIdentityHeaders } from '../../../aiRuntime/ide/chat/providerIdentityRuntime';
 import { normalizeSubagent } from '../../../aiRuntime/ide/subagents/subagentProfileCore';
 import { normalizeConfiguredRulesFromOrigin } from '../../../aiRuntime/ide/chat/agentMessagePrepCore';
@@ -162,6 +166,11 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
     // info 模型发现：调 provider /models 接口（无 baseURL 时用协议默认端点）
     case 'settings:discoverProviderModels': {
       const provider = (payload.provider ?? {}) as ProviderPayload;
+      // info OAuth 提供商改走通道权威发现（标准 /models 端点不接受 OAuth token，直打必 401）
+      const oauthKind = resolveProviderOauthKind(provider);
+      if (oauthKind) {
+        return await discoverOAuthProviderModels(provider, oauthKind);
+      }
       const apiKey = typeof provider.apiKey === 'string' ? provider.apiKey.trim() : '';
       const baseURL = typeof provider.baseURL === 'string' ? provider.baseURL.trim() : '';
       try {
