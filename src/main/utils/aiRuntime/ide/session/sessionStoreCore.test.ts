@@ -7,6 +7,8 @@ import {
   appendBudgetTrimEntry,
   appendCompactionEntry,
   appendMessageEntry,
+  appendRewindRemounts,
+  buildRewindRemountMessage,
   loadSession,
   migrateSnapshotToJsonl,
   readSessionEntries,
@@ -16,6 +18,7 @@ import {
   type SessionThreadMeta,
 } from './sessionStoreCore';
 import { deriveCurrentView } from './sessionContextCore';
+import type { SessionEntry } from './sessionEntriesCore';
 
 describe('sessionStoreCore', () => {
   let root = '';
@@ -309,5 +312,83 @@ describe('sessionStoreCore', () => {
     expect(entries.map((e) => e.id)).toEqual(['m1', 'm2', 'm3', entries[3].id]);
     const view = deriveCurrentView(entries);
     expect(view.messages.map((m) => m.content)).toEqual(['摘要', 'b', 'c']);
+  });
+
+  it('buildRewindRemountMessage：工具结果 entry 生成新 id 副本，非工具 entry 拒绝', () => {
+    const toolEntry: SessionEntry = {
+      id: 't1',
+      parentId: 'a1',
+      timestamp: 3,
+      kind: 'message',
+      role: 'tool',
+      content: JSON.stringify({ toolCallId: 'call-1' }),
+    };
+    const copy = buildRewindRemountMessage(toolEntry);
+    expect(copy).toMatchObject({ id: 'rea-t1', role: 'tool', content: toolEntry.content });
+    expect(copy?.id).not.toBe(toolEntry.id);
+    const assistantEntry: SessionEntry = {
+      id: 'a1',
+      parentId: 'u1',
+      timestamp: 2,
+      kind: 'message',
+      role: 'assistant',
+      content: '执行',
+    };
+    expect(buildRewindRemountMessage(assistantEntry)).toBeNull();
+    expect(buildRewindRemountMessage({
+      id: 'br1',
+      parentId: 'a1',
+      timestamp: 4,
+      kind: 'branch_summary',
+      summary: '分叉',
+    })).toBeNull();
+  });
+
+  it('appendRewindRemounts：sibling 工具结果按链追加到分支后并进入派生视图', async () => {
+    const prev: SessionStoreMessage[] = [
+      { id: 'm1', role: 'user', content: '查一下' },
+      { id: 'm2', role: 'assistant', content: '执行' },
+      { id: 'm3', role: 'tool', content: JSON.stringify({ toolCallId: 'call-1' }) },
+    ];
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't11', messages: prev });
+    const br = await appendBranchEntry({ root, meta, threadId: 't11', fromEntryId: 'm2', summary: '回退' });
+    const toolEntries = (await readSessionEntries(
+      sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't11' }),
+    )).filter((entry) => entry.kind === 'message' && entry.role === 'tool');
+    const r = await appendRewindRemounts({
+      root,
+      meta,
+      threadId: 't11',
+      parentId: br.id,
+      entries: toolEntries,
+    });
+    expect(r.appended).toBe(1);
+    expect(r.lastParentId).not.toBeNull();
+    const entries = await readSessionEntries(
+      sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't11' }),
+    );
+    // info 重挂副本挂在 branch entry 之后（新 id 防与原 entry 冲突）
+    const remount = entries[entries.length - 1];
+    expect(remount).toMatchObject({ kind: 'message', role: 'tool', parentId: br.id });
+    expect(remount.id).toBe('rea-m3');
+    const view = deriveCurrentView(entries);
+    expect(view.messages.map((m) => m.content)).toEqual(['查一下', '执行', '回退', prev[2].content]);
+    // info 幂等保护：同 id 副本已存在时跳过，不产生重复 entry
+    const again = await appendRewindRemounts({
+      root,
+      meta,
+      threadId: 't11',
+      parentId: br.id,
+      entries: toolEntries,
+    });
+    expect(again.appended).toBe(0);
+    expect(again.lastParentId).toBeNull();
+  });
+
+  it('appendRewindRemounts：空清单直接返回零追加', async () => {
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't12', messages });
+    const r = await appendRewindRemounts({ root, meta, threadId: 't12', parentId: null, entries: [] });
+    expect(r.appended).toBe(0);
+    expect(r.lastParentId).toBeNull();
   });
 });

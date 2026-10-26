@@ -37,6 +37,24 @@ describe('planRewind', () => {
     expect(plan.reattachedToolCallIds).toEqual(['call-1']);
   });
 
+  it('计划携带同批 sibling 工具结果 entry（供落库重挂）', () => {
+    const plan = planRewind({ entries: chain(), targetEntryId: 't1' });
+    expect(plan.ok).toBe(true);
+    expect(plan.reattachedEntries?.map((entry) => entry.id)).toEqual(['t1']);
+  });
+
+  it('回退到 assistant：其后同批工具结果 entry 一并进入重挂清单', () => {
+    const plan = planRewind({ entries: chain(), targetEntryId: 'a1' });
+    expect(plan.ok).toBe(true);
+    expect(plan.reattachedEntries?.map((entry) => entry.id)).toEqual(['t1']);
+  });
+
+  it('锚点后无工具结果时重挂清单为空', () => {
+    const plan = planRewind({ entries: chain(), targetEntryId: 'a2' });
+    expect(plan.ok).toBe(true);
+    expect(plan.reattachedEntries).toEqual([]);
+  });
+
   it('目标不存在或非消息 entry 时拒绝', () => {
     expect(planRewind({ entries: chain(), targetEntryId: 'missing' })).toMatchObject({
       ok: false,

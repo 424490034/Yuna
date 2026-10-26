@@ -132,6 +132,81 @@ export function entryToStoreMessage(entry: MessageEntry | CustomMessageEntry): S
   };
 }
 
+// info 回退重挂副本 id 前缀（rea-<原 entry id>；与原 entry 区分防镜像同步误判）
+const REMOUNT_ID_PREFIX = 'rea-';
+
+/**
+ * 构建回退重挂消息副本（sibling 工具结果 → 新 id 存储消息）
+ *
+ * @param entry 待重挂 entry
+ * @returns 新 id 副本；非工具消息 entry 返回 null
+ */
+export function buildRewindRemountMessage(entry: SessionEntry): SessionStoreMessage | null {
+  if (entry.kind !== 'message' || entry.role !== 'tool') {
+    return null;
+  }
+  const stored = entryToStoreMessage(entry);
+  return {
+    // info 新 id（rea-<原 id>）：与原 entry 区分，镜像同步按 id 去重不会重复追加
+    id: `${REMOUNT_ID_PREFIX}${entry.id}`,
+    role: stored.role,
+    content: stored.content,
+    ...(stored.status !== undefined ? { status: stored.status } : {}),
+    ...(stored.parts !== undefined ? { parts: stored.parts } : {}),
+    ...(stored.meta !== undefined ? { meta: stored.meta } : {}),
+    ...(stored.usage !== undefined ? { usage: stored.usage } : {}),
+  };
+}
+
+/**
+ * 回退 sibling 重挂：把同批工具结果副本按链追加到分支点之后（新分支保留已完成工作）
+ *
+ * @param input 重挂输入
+ * @returns 追加数量与末条副本 id（零追加时为 null）
+ */
+export async function appendRewindRemounts(input: {
+  // info 会话存储根
+  root: string;
+  // info 线程元数据
+  meta: SessionThreadMeta;
+  // info 线程 id
+  threadId: string;
+  // info 链式追加起点（branch entry id）
+  parentId: string | null;
+  // info 待重挂的同批工具结果 entry
+  entries: readonly SessionEntry[];
+}): Promise<{ appended: number; lastParentId: string | null }> {
+  if (input.entries.length === 0) {
+    return { appended: 0, lastParentId: null };
+  }
+  // info 幂等保护：已存在同 id 副本时跳过，防重复回退产生重复 entry
+  const file = sessionFilePath({ root: input.root, workspaceKey: input.meta.workspaceKey, threadId: input.threadId });
+  const seen = new Set((await readSessionEntries(file)).map((entry) => entry.id));
+  let parentId = input.parentId;
+  let appended = 0;
+  for (const entry of input.entries) {
+    const message = buildRewindRemountMessage(entry);
+    if (!message || seen.has(message.id)) {
+      continue;
+    }
+    const result = await appendMessageEntry({
+      root: input.root,
+      meta: input.meta,
+      threadId: input.threadId,
+      message,
+      parentId,
+    });
+    if (!result.ok) {
+      // info 追加失败即止：重挂属增强语义，失败不阻断回退主流程
+      break;
+    }
+    seen.add(message.id);
+    parentId = result.id;
+    appended += 1;
+  }
+  return { appended, lastParentId: appended > 0 ? parentId : null };
+}
+
 // info 判定压缩提示卡（compaction/budget 的派生投影，非历史消息）
 // info 卡片正文已由 compaction entry 的 summary 承载，落盘会与之重复出现
 export function isCompactionNoticeMessage(message: Pick<SessionStoreMessage, 'meta'>): boolean {
