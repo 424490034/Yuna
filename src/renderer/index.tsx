@@ -18,6 +18,11 @@ import { injectBrowserMock } from './browserMock';
 injectBrowserMock();
 
 import './index.css';
+import '@fontsource/inter/400.css';
+import '@fontsource/inter/500.css';
+import '@fontsource/inter/600.css';
+import '@fontsource/inter/700.css';
+import 'virtual:yuna-scope.css';
 import 'tailwindcss/tailwind.css';
 import dayjs from 'dayjs';
 import { createRoot } from 'react-dom/client';
