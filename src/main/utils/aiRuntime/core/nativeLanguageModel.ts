@@ -42,6 +42,10 @@ import {
 } from './llmTransportCore';
 import { applyRetryTemperatureJitter } from './retryTemperatureJitter';
 import { dumpWireRequest } from '../ide/chat/prefixDumpCore';
+// info 请求体压缩（能力位声明 + provider 自身端点驱动，代理拒绝自动未压缩重发）
+import { wrapFetchForRequestCompression } from './requestCompressionFetch';
+// info LLM 连接预热（模型就绪后后台探活，复用连接池跳过建连握手）
+import { prewarmConnectionInBackground } from './connectionPrewarmCore';
 
 // info HTTP 请求 trace 上下文（用于在 native model 中包装 fetch 生成 http.request span）
 // info topicId: 会话 ID — span 归属的会话
@@ -552,6 +556,23 @@ export function createNativeLanguageModel(
     },
   );
 
+  // info 请求体压缩包装：仅对声明压缩能力且命中 provider 自身端点的大请求体生效，
+  // info 未声明时透传零变化；代理/host 拒绝压缩体时自动未压缩重发并锁存记忆
+  const compressionFetch = wrapFetchForRequestCompression(fetchFn, {
+    vendorId: config.provider,
+    capabilities: config.capabilities,
+    label: `NativeModel/${config.provider}`,
+  }) as unknown as FetchFunction;
+
+  // info 模型就绪后台预热连接（fire-and-forget；未声明预热能力时内部零网络行为）
+  void prewarmConnectionInBackground({
+    vendorId: config.provider,
+    capabilities: config.capabilities,
+    url: chatUrl,
+    proxyUrl: config.proxyUrl,
+    proxyNoProxy: config.proxyNoProxy,
+  });
+
   return {
     specificationVersion: 'v3',
     provider: config.provider,
@@ -594,6 +615,7 @@ export function createNativeLanguageModel(
       );
 
       // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）
+      // info compressionFetch：大请求体按声明压缩上传（流式与非流式同链路一致）
       const requestHeaders = buildRequestHeaders(config);
       const response = await fetchWithTransportRetry(
         `NativeModel/${config.provider}`,
@@ -604,7 +626,7 @@ export function createNativeLanguageModel(
           body: JSON.stringify(finalBody),
           signal: options.abortSignal,
         },
-        fetchFn,
+        compressionFetch,
       );
 
       const responseHeaders: SharedV3Headers = Object.fromEntries(
@@ -671,6 +693,7 @@ export function createNativeLanguageModel(
       );
 
       // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）
+      // info compressionFetch：大请求体按声明压缩上传（流式与非流式同链路一致）
       const requestHeaders = buildRequestHeaders(config);
       const response = await fetchWithTransportRetry(
         `NativeModel/${config.provider}`,
@@ -681,7 +704,7 @@ export function createNativeLanguageModel(
           body: JSON.stringify(finalBody),
           signal: options.abortSignal,
         },
-        fetchFn,
+        compressionFetch,
       );
 
       const responseHeaders: SharedV3Headers = Object.fromEntries(

@@ -41,6 +41,10 @@ import {
   createClaudeOAuthFetch,
   isClaudeOAuthAccessToken,
 } from './oauthRequestAdapter';
+// info 请求体压缩（能力位声明 + provider 自身端点驱动，代理拒绝自动未压缩重发）
+import { wrapFetchForRequestCompression } from './requestCompressionFetch';
+// info LLM 连接预热（模型就绪后后台探活，复用连接池跳过建连握手）
+import { prewarmConnectionInBackground } from './connectionPrewarmCore';
 
 // info 厂商默认 baseUrl（当 ProviderDefinition 无配置时作为回退）
 const VENDOR_DEFAULT_BASE_URLS: Record<string, string> = {
@@ -194,6 +198,34 @@ export function createLanguageModel(
         modelId,
         { id: vendorId || 'anthropic' },
       );
+      // info 传输层 fetch：OAuth 场景请求形态改写在内层（压缩层置于其外，
+      // info 保证改写器看到未压缩字节）；调试 dump 场景不压缩（dump 需见原始 body）
+      const anthropicSdkFetch =
+        debugFetch ??
+        wrapFetchForRequestCompression(
+          oauthToken
+            ? createClaudeOAuthFetch(
+                createSdkRetryFetch(
+                  'AnthropicSDK-OAuth',
+                  config.proxyUrl,
+                  config.proxyNoProxy,
+                  vendorId || 'anthropic',
+                  apiKeys,
+                ),
+              )
+            : createSdkRetryFetch(
+                'AnthropicSDK',
+                config.proxyUrl,
+                config.proxyNoProxy,
+                vendorId || 'anthropic',
+                apiKeys,
+              ),
+          {
+            vendorId: vendorId || 'anthropic',
+            capabilities: config.capabilities,
+            label: 'AnthropicSDK',
+          },
+        );
       const anthropic = createAnthropic({
         apiKey,
         baseURL: resolvedBaseUrl,
@@ -203,27 +235,15 @@ export function createLanguageModel(
         },
         // info 建连重试兜底（SDK 路径此前无传输层重试）；OAuth 时外层再包 claude OAuth 请求形态改写；
         // info 调试 dump 内层复用同款重试 fetch；proxyUrl 存在时走 per-provider 代理（专项 F）
-        ...(debugFetch
-          ? { fetch: debugFetch }
-          : {
-              fetch: oauthToken
-                ? createClaudeOAuthFetch(
-                    createSdkRetryFetch(
-                      'AnthropicSDK-OAuth',
-                      config.proxyUrl,
-                      config.proxyNoProxy,
-                      vendorId || 'anthropic',
-                      apiKeys,
-                    ),
-                  )
-                : createSdkRetryFetch(
-                    'AnthropicSDK',
-                    config.proxyUrl,
-                    config.proxyNoProxy,
-                    vendorId || 'anthropic',
-                    apiKeys,
-                  ),
-            }),
+        fetch: anthropicSdkFetch as unknown as typeof fetch,
+      });
+      // info 官方端点后台预热连接（fire-and-forget；未声明预热能力时内部零网络行为）
+      void prewarmConnectionInBackground({
+        vendorId: vendorId || 'anthropic',
+        capabilities: config.capabilities,
+        url: resolvedBaseUrl,
+        proxyUrl: config.proxyUrl,
+        proxyNoProxy: config.proxyNoProxy,
       });
       // info 套思考回放护栏（签名卫生与 400 自恢复仅 Anthropic 路径需要）
       return withThinkingReplayGuard(anthropic(modelId) as unknown as LanguageModelV3);
