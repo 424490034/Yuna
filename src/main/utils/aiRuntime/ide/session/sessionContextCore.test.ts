@@ -35,6 +35,18 @@ describe('sessionContextCore.deriveCurrentView', () => {
     expect(view.messages.map((m) => m.content)).toEqual(['a', '分叉摘要', 'd']);
   });
 
+  it('branch_summary 空摘要且零丢弃时不生成压缩卡', () => {
+    const entries: SessionEntry[] = [
+      { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'a' },
+      { id: 'm2', parentId: 'm1', timestamp: 2, kind: 'message', role: 'assistant', content: 'b' },
+      { id: 'br', parentId: 'm2', timestamp: 3, kind: 'branch_summary', summary: '' },
+      { id: 'm4', parentId: 'br', timestamp: 4, kind: 'message', role: 'user', content: 'edited' },
+    ];
+    const view = deriveCurrentView(entries);
+    expect(view.messages.map((m) => m.content)).toEqual(['a', 'b', 'edited']);
+    expect(view.messages.some((m) => Boolean((m.meta as { compaction?: unknown } | undefined)?.compaction))).toBe(false);
+  });
+
   it('reset_boundary：丢弃其之前全部', () => {
     const entries: SessionEntry[] = [
       { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'a' },
