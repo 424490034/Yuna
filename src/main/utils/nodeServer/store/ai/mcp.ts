@@ -479,6 +479,33 @@ class McpServerStoreClass extends ListModel {
       }
     }
 
+    // info 遗留内置行物理删除：builtinId 已不在当前 seed 的行没有工厂与连接路径，
+    // info 内置保护又禁止手动连接/删除，只会以「未创建且不可连接」永久占据活跃名单逐轮告警
+    // info（如已被替代的旧内置 server）。seed 加载失败（defs 为空）时跳过，防误删全部内置行
+    if (defs.length > 0) {
+      const seedBuiltinIds = new Set<string>(defs.map((def) => def.builtinId));
+      for (const row of existing) {
+        if (!row.isBuiltin) {
+          continue;
+        }
+        if (row.builtinId && seedBuiltinIds.has(row.builtinId)) {
+          continue;
+        }
+        try {
+          await this.deleteSql({ name: this.modelKey, where: ['serverId', row.id] });
+          // eslint-disable-next-line no-console
+          console.info(
+            `[McpServerStore] 已删除遗留内置 server: ${row.name} (${row.builtinId ?? '<无 builtinId>'})`,
+          );
+        } catch (err) {
+          // eslint-disable-next-line no-console
+          console.error(
+            `[McpServerStore] 遗留内置 server 删除失败 ${row.name}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    }
+
     if (updated.length > 0) {
       // eslint-disable-next-line no-console
       console.info(`[McpServerStore] 已修复 ${updated.length} 个内置 server 名称: ${updated.join(', ')}`);
