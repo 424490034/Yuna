@@ -31,16 +31,27 @@ interface MonacoEnvironment {
 	getWorkerOptions?(workerId: string, label: string): WorkerOptions | undefined;
 }
 
+/** MonacoEnvironment 安装幂等守卫挂载的全局键 */
+type MonacoEnvironmentGlobal = {
+	/** 是否已完成一次 MonacoEnvironment 安装 */
+	__yunaMonacoEnvironmentInstalled?: boolean;
+	/** 运行时由 Monaco 读取的 worker 分发配置 */
+	MonacoEnvironment?: MonacoEnvironment;
+};
+
 /** 安装 MonacoEnvironment（幂等：重复调用不覆盖） */
-function installMonacoEnvironment(): void {
-	const globalObj = typeof self !== 'undefined' ? self : globalThis;
-	const candidate = globalObj as unknown as {
-		MonacoEnvironment?: MonacoEnvironment;
-	};
-	if (candidate.MonacoEnvironment) {
+export function installMonacoEnvironment(): void {
+	const globalObj = (typeof self !== 'undefined' ? self : globalThis) as unknown as MonacoEnvironmentGlobal;
+	/* 已完成安装时直接返回，避免重复创建 worker 工厂 */
+	if (globalObj.__yunaMonacoEnvironmentInstalled) {
 		return;
 	}
-	candidate.MonacoEnvironment = {
+	/* 已有外部实现时仅记录标记，保持原有不覆盖语义 */
+	if (globalObj.MonacoEnvironment) {
+		globalObj.__yunaMonacoEnvironmentInstalled = true;
+		return;
+	}
+	globalObj.MonacoEnvironment = {
 		getWorker(_workerId: string, label: string): Worker {
 			// info json/ts worker 的调用方是同窗口内使用官方 monaco 的编辑器（协议按官方包实现）
 			if (label === 'json') {

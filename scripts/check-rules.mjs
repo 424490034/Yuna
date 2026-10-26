@@ -23,7 +23,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execSync } from 'node:child_process';
+import { execSync, spawnSync } from 'node:child_process';
 
 /* 当前文件所在目录 */
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -147,6 +147,34 @@ async function checkAgentsCoreSections() {
 }
 
 /**
+ * 运行 Yuna 面板深链检查（主应用仅允许从 features/yuna/panelEntry 引入）
+ * @returns {{passed: boolean}} 检查结果
+ */
+function runYunaDeepImportCheck() {
+  /* 使用 node 执行 tsx 包内 CLI，避免 Windows 下 spawn .cmd 的平台差异 */
+  const tsxCli = join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  const script = join(ROOT, 'scripts', 'check-yuna-deep-import.ts');
+  if (!existsSync(tsxCli)) {
+    console.error(`[rules:check] 无法运行 Yuna 深链检查：未找到 ${tsxCli}`);
+    return { passed: false };
+  }
+  const result = spawnSync(process.execPath, [tsxCli, script], {
+    cwd: ROOT,
+    stdio: 'inherit',
+  });
+  /* 区分进程启动失败（如 tsx 缺失、权限问题）与检查本身失败 */
+  if (result.error) {
+    console.error(`[rules:check] 无法启动 Yuna 深链检查：${result.error.message}`);
+    return { passed: false };
+  }
+  if (result.status !== 0) {
+    console.error(`[rules:check] Yuna 深链检查失败，退出码 ${result.status ?? 'unknown'}`);
+    return { passed: false };
+  }
+  return { passed: true };
+}
+
+/**
  * 主校验流程
  * @returns {Promise<{passed: boolean, violations: Array}>} 校验结果
  */
@@ -197,6 +225,15 @@ async function main() {
     violations.push({
       file: 'AGENTS.md',
       reason: `核心章节缺失: ${missingSections.join(', ')}`,
+    });
+  }
+
+  /* 校验主应用仅从 panelEntry 引用 Yuna 面板 */
+  const deepImportResult = runYunaDeepImportCheck();
+  if (!deepImportResult.passed) {
+    violations.push({
+      file: 'src/renderer/src',
+      reason: '存在 Yuna 面板深链引用（仅允许 features/yuna/panelEntry）',
     });
   }
 
