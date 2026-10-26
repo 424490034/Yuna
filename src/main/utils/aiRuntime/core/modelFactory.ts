@@ -289,6 +289,8 @@ export function createLanguageModel(
         baseUrl: resolvedBaseUrl,
         headers: { ...opencodeSessionHeaders, ...(headers ?? {}) },
         provider: vendorId || 'openai',
+        // info 目录侧能力位透传（supportsTools=false 时 Responses 请求体剥离原生工具）
+        capabilities: config.capabilities,
         traceContext,
         proxyUrl: config.proxyUrl,
         proxyNoProxy: config.proxyNoProxy,

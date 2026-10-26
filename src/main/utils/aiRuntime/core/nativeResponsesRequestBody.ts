@@ -17,6 +17,8 @@ import { aiLogger } from '../../logger';
 import { NON_VISION_IMAGE_PLACEHOLDER, clampProviderOutputTokens } from './requestCompatCore';
 // info 网关路由与 store 检测（OpenRouter 路由字段 / 本地后端 store 规避）
 import { applyGatewayRoutingParams, isOpenRouterBaseUrl, supportsStoreParam } from './gatewayRoutingCore';
+// info 原生工具能力剥离（能力位驱动，三条请求构建路径共用）
+import { shouldStripNativeTools, stripNativeToolsFromBody } from './toolCapabilityStrip';
 
 // info 将工具返回输出转为 Responses API 可接收的字符串
 function stringifyToolOutput(output: unknown): string {
@@ -503,9 +505,15 @@ export function buildResponsesBody(
   credentialRedaction = false,
   /** 专用压缩请求开关（普通对话请求恒 false，避免每轮触发压缩丢答案） */
   enableCompactionTrigger = false,
+  /** 目录侧声明的端点能力位（supportsTools=false 时与内部解析取交集，驱动工具剥离） */
+  declaredCapabilities?: ModelCapabilities,
 ): Record<string, unknown> {
   // info 端点思考密文能力（include 门控 + 请求侧思考项回放门控，同一个「端点认识 reasoning 项」声明）
-  const capabilities = resolveModelCapabilities(modelId, vendorId ?? '', 'openai-responses');
+  const resolved = resolveModelCapabilities(modelId, vendorId ?? '', 'openai-responses');
+  // info 工具能力取交集：目录声明不支持原生工具时强制关闭（声明驱动，不依赖协议推断）
+  const capabilities = shouldStripNativeTools(declaredCapabilities)
+    ? { ...resolved, supportsTools: false }
+    : resolved;
   // info 必回放派生：端点声明密文能力（认识思考项）且带 requires* 硬要求时启用；
   // info allTurns 优先（其为工具轮语义的超集），未声明密文能力的端点绝不合成（不认识该项形态）
   const replayReasoningItems = capabilities.requestsReasoningEncryptedContent === true;
@@ -610,6 +618,9 @@ export function buildResponsesBody(
   if (textFormat) {
     body.text = textFormat;
   }
+
+  // info 工具能力剥离：端点不支持原生 function calling 时移除 tools 与 tool_choice
+  stripNativeToolsFromBody(body, capabilities);
 
   // info 原生压缩触发：仅专用压缩请求（enableCompactionTrigger=true）且开关开启时追加
   if (
