@@ -211,6 +211,46 @@ describe('agentMessagePrepCore 注入总量护栏', () => {
     expect(out.rules).toHaveLength(0);
     expect(out.droppedCount).toBe(0);
     expect(out.demotedRules).toHaveLength(0);
+    expect(out.degradations).toEqual([]);
+  });
+
+  it('enforceRulesTotalBudget 超预算回传降级文案（类目标注 rule）', () => {
+    const rules = [
+      { relPath: 'a.md', content: 'x'.repeat(6_000) },
+      { relPath: 'b.md', content: 'y'.repeat(6_000) },
+      { relPath: 'c.md', content: 'z'.repeat(6_000) },
+    ];
+    const out = enforceRulesTotalBudget(rules, 8_000);
+    expect(out.degradations.length).toBeGreaterThan(0);
+    expect(out.degradations[0]).toContain('rule');
+    expect(out.degradations[0]).toContain('降级');
+  });
+
+  it('prepareAgentUserTurn 汇总规则预算降级文案进装配结果', () => {
+    const bigRules = [
+      { relPath: 'a.md', content: 'x'.repeat(60_000) },
+      { relPath: 'b.md', content: 'y'.repeat(60_000) },
+    ];
+    const prep = prepareAgentUserTurn({
+      userText: '正常提问',
+      commands: [],
+      skills: [],
+      rules: bigRules,
+    });
+    expect(prep.ruleBudgetDegradations.length).toBeGreaterThan(0);
+    // info 首条恒保留，超预算条目仍索引化（注入判定结果不变）
+    expect(prep.rulesSystemBlock).toContain('a.md');
+    expect(prep.rulesIndexBlock).toContain('b.md');
+  });
+
+  it('prepareAgentUserTurn 预算内降级文案为空', () => {
+    const prep = prepareAgentUserTurn({
+      userText: '正常提问',
+      commands: [],
+      skills: [],
+      rules: [{ relPath: '.yuna/rules/Style.md', content: '使用中文注释' }],
+    });
+    expect(prep.ruleBudgetDegradations).toEqual([]);
   });
 
   it('renderDiskAlwaysRulesBlock 恒注入桶先去重再预算（被包含副本不注入）', () => {
@@ -248,21 +288,23 @@ describe('agentMessagePrepCore 注入总量护栏', () => {
     expect(enforceSystemPromptBudget([])).toEqual([]);
   });
 
-  it('enforceConfiguredRuleBlocksBudget 预算内全保留', () => {
+  it('enforceConfiguredRuleBlocksBudget 预算内全保留且无降级文案', () => {
     const blocks = ['#### Rule: 甲\n短规则', '#### Rule: 乙\n短规则'];
     const out = enforceConfiguredRuleBlocksBudget(blocks);
-    expect(out).toEqual(blocks);
+    expect(out.blocks).toEqual(blocks);
+    expect(out.degradations).toEqual([]);
   });
 
-  it('enforceConfiguredRuleBlocksBudget 超预算丢弃后续块并附提示', () => {
+  it('enforceConfiguredRuleBlocksBudget 超预算丢弃后续块并回传降级文案', () => {
     const blocks = [
       `#### Rule: 甲\n${'a'.repeat(30_000)}`,
       `#### Rule: 乙\n${'b'.repeat(30_000)}`,
     ];
     const out = enforceConfiguredRuleBlocksBudget(blocks, 40_000);
-    expect(out.some((b) => b.includes('甲'))).toBe(true);
-    expect(out.some((b) => b.includes('乙'))).toBe(false);
-    expect(out[out.length - 1]).toContain('设置规则总预算');
+    expect(out.blocks.some((b) => b.includes('甲'))).toBe(true);
+    expect(out.blocks.some((b) => b.includes('乙'))).toBe(false);
+    expect(out.blocks[out.blocks.length - 1]).toContain('设置规则总预算');
+    expect(out.degradations.length).toBeGreaterThan(0);
   });
 
   it('prepareAgentUserTurn 超长 always 规则正文被截断', () => {
