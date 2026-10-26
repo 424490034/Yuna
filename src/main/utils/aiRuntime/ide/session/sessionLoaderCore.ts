@@ -2,10 +2,12 @@
 import * as fs from 'node:fs';
 
 import { deriveCurrentView } from './sessionContextCore';
-import { isSessionEntry, migrateLegacySessionEntry, type SessionEntry } from './sessionEntriesCore';
+import type { SessionEntry } from './sessionEntriesCore';
+import { createSessionEntryLoader } from './sessionMigrationCore';
+import { parseHeaderLine } from './sessionJsonlCore';
 import type { SessionStoreMessage } from './sessionStoreCore';
 
-// info 流式读取会话文件 entries（fs.createReadStream 增量分帧；首行 header 跳过；坏行容忍）
+// info 流式读取会话文件 entries（fs.createReadStream 增量分帧；首行 header 消费版本号；坏行容忍）
 export async function visitEntriesFromFileStream(
   file: string,
   visit: (entry: SessionEntry) => void,
@@ -14,16 +16,29 @@ export async function visitEntriesFromFileStream(
     const stream = fs.createReadStream(file, { encoding: 'utf-8' });
     let buffer = '';
     let lineIndex = 0;
-    // info 处理整行（首行 header/title slot 跳过；坏行静默容忍）
+    // info 单条装载管线（缺省按旧版迁移口径；首行 header 解析后按实际版本重建）
+    let loadEntry = createSessionEntryLoader({ headerVersion: 0 });
+    // info 处理整行（首行 header 消费版本号；坏行静默容忍；载荷校验失败丢弃并告警）
     const handleLine = (line: string): void => {
       const current = lineIndex;
       lineIndex += 1;
-      if (current === 0 || !line.trim()) {
+      if (!line.trim()) {
+        return;
+      }
+      if (current === 0) {
+        // info 首行 header：仅消费 schema 版本（无 header 旧文件解析失败按旧版 0 处理）
+        let headerVersion = 0;
+        try {
+          headerVersion = parseHeaderLine(line).version;
+        } catch {
+          // info 首行非 JSON：按旧版口径迁移后续条目
+        }
+        loadEntry = createSessionEntryLoader({ headerVersion });
         return;
       }
       try {
         const parsed: unknown = JSON.parse(line);
-        const entry = isSessionEntry(parsed) ? parsed : migrateLegacySessionEntry(parsed);
+        const entry = loadEntry(parsed);
         if (entry) {
           visit(entry);
         }

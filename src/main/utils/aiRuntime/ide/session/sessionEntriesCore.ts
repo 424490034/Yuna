@@ -246,10 +246,35 @@ export function migrateLegacySessionEntry(value: unknown): SessionEntry | null {
   return isSessionEntry(record) ? record : null;
 }
 
+// info 按 kind 分派最小载荷校验（仅校验任务点名的必需字段；未知 kind 前向兼容放行）
+function hasValidEntryPayload(entry: SessionEntryBase): boolean {
+  if (entry.kind === 'message' || entry.kind === 'custom_message') {
+    return typeof entry.role === 'string' && typeof entry.content === 'string';
+  }
+  if (entry.kind === 'compaction') {
+    return typeof entry.summary === 'string' && typeof entry.firstKeptEntryId === 'string';
+  }
+  if (entry.kind === 'branch_summary') {
+    // info 根分叉（parentId null）合法：生成端恒写入 parentId 键，键缺失即载荷残缺
+    return 'parentId' in entry && (typeof entry.parentId === 'string' || entry.parentId === null)
+      && typeof entry.summary === 'string';
+  }
+  // info reset_boundary 等其余 kind 无额外载荷要求
+  return true;
+}
+
+// info entry 是否为合法判别联合成员（基础字段 + 按 kind 分派的最小载荷校验；读盘容错用）
 export function isSessionEntry(value: unknown): value is SessionEntry {
   if (!value || typeof value !== 'object') {
     return false;
   }
   const shaped = value as Partial<SessionEntryBase>;
-  return typeof shaped.id === 'string' && typeof shaped.timestamp === 'number' && typeof shaped.kind === 'string';
+  if (
+    typeof shaped.id !== 'string'
+    || typeof shaped.timestamp !== 'number'
+    || typeof shaped.kind !== 'string'
+  ) {
+    return false;
+  }
+  return hasValidEntryPayload(shaped as SessionEntryBase);
 }

@@ -79,6 +79,47 @@ describe('migrateLegacySessionEntry', () => {
   });
 });
 
+describe('isSessionEntry 载荷校验', () => {
+  // info 构造带基础字段的条目（id/timestamp/kind 齐全）
+  function base(kind: string, extra: Record<string, unknown>): Record<string, unknown> {
+    return { id: 'e1', parentId: null, timestamp: 1, kind, ...extra };
+  }
+
+  it('message：缺 role 或 content 判非法，空串合法', () => {
+    expect(isSessionEntry(base('message', { role: 'user' }))).toBe(false);
+    expect(isSessionEntry(base('message', { content: 'a' }))).toBe(false);
+    expect(isSessionEntry(base('message', { role: 'user', content: '' }))).toBe(true);
+    expect(isSessionEntry(base('message', { role: 'user', content: 'a' }))).toBe(true);
+  });
+
+  it('compaction：缺 summary 或 firstKeptEntryId 判非法', () => {
+    expect(isSessionEntry(base('compaction', { summary: 's' }))).toBe(false);
+    expect(isSessionEntry(base('compaction', { firstKeptEntryId: 'e1' }))).toBe(false);
+    expect(isSessionEntry(base('compaction', { summary: 's', firstKeptEntryId: 'e1', tokensBefore: 1 }))).toBe(true);
+  });
+
+  it('branch_summary：根分叉（parentId null）合法，缺 summary 或缺 parentId 键判非法', () => {
+    // info 根分叉（parentId null）为生成端合法形状
+    expect(isSessionEntry({ id: 'e1', parentId: null, timestamp: 1, kind: 'branch_summary', summary: 's' })).toBe(true);
+    // info 缺 summary 判非法
+    expect(isSessionEntry({ id: 'e1', parentId: 'p1', timestamp: 1, kind: 'branch_summary' })).toBe(false);
+    // info 缺 parentId 键判非法（生成端恒写入该键）
+    expect(isSessionEntry({ id: 'e1', timestamp: 1, kind: 'branch_summary', summary: 's' })).toBe(false);
+  });
+
+  it('reset_boundary：无额外载荷要求', () => {
+    expect(isSessionEntry(base('reset_boundary', {}))).toBe(true);
+  });
+
+  it('未知 kind：仅基础字段校验（前向兼容）', () => {
+    expect(isSessionEntry(base('future_kind', { payload: { x: 1 } }))).toBe(true);
+  });
+
+  it('基础字段缺失仍判非法', () => {
+    expect(isSessionEntry({ id: 'e1', timestamp: 1 })).toBe(false);
+  });
+});
+
 describe('sessionMessageBlocksCore', () => {
   it('parseMessageBlocks：七类块容错解析，非法块丢弃', () => {
     const blocks = parseMessageBlocks([

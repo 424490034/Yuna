@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import {
+  SESSION_FILE_VERSION,
   SESSION_HEADER_SLOT_BYTES,
   appendEntries,
   appendEntriesGuarded,
@@ -36,6 +37,31 @@ describe('sessionJsonlCore', () => {
     // info title slot 字节数恒等（含 padding）
     const titleSlotBytes = Buffer.byteLength(parsed.rawTitle ?? '', 'utf-8');
     expect(titleSlotBytes).toBe(SESSION_HEADER_SLOT_BYTES);
+  });
+
+  it('encodeHeaderLine：header 携带当前会话文件版本', () => {
+    const line = encodeHeaderLine({ threadId: 't1', workspaceKey: 'w', title: 'x', createdAt: 1 });
+    expect(JSON.parse(line).v).toBe(SESSION_FILE_VERSION);
+    expect(parseHeaderLine(line).version).toBe(SESSION_FILE_VERSION);
+  });
+
+  it('parseHeaderLine：v 缺省或非法视为版本 0（旧版会话）', () => {
+    const legacy = parseHeaderLine(JSON.stringify({ threadId: 't1', workspaceKey: 'w', createdAt: 1, title: 'x' }));
+    expect(legacy.version).toBe(0);
+    const invalid = parseHeaderLine(JSON.stringify({ v: 'x', threadId: 't1', workspaceKey: 'w', createdAt: 1, title: 'x' }));
+    expect(invalid.version).toBe(0);
+  });
+
+  it('parseHeaderLine：前向版本号原样保留', () => {
+    const forward = parseHeaderLine(JSON.stringify({ v: 2, threadId: 't1', workspaceKey: 'w', createdAt: 1, title: 'x' }));
+    expect(forward.version).toBe(2);
+  });
+
+  it('readEntries：返回 header 版本与文件体积基线（无额外 IO）', async () => {
+    await writeSessionFile(file, { threadId: 't1', workspaceKey: 'w', title: 'x', createdAt: 1 }, []);
+    const read = await readEntries(file);
+    expect(read.header.version).toBe(SESSION_FILE_VERSION);
+    expect(read.sizeBytes).toBe(fs.statSync(file).size);
   });
 
   it('写两条 entry 读回顺序一致', async () => {

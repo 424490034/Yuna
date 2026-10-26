@@ -20,6 +20,7 @@ import {
   type SessionThreadMeta,
   type StoredMessageEntry,
 } from './sessionStoreCore';
+import { SESSION_FILE_VERSION } from './sessionJsonlCore';
 import type { MessageContentBlock } from './sessionMessageBlocksCore';
 import { deriveCurrentView } from './sessionContextCore';
 import type { SessionEntry } from './sessionEntriesCore';
@@ -531,5 +532,67 @@ describe('sessionStoreCore', () => {
     });
     expect(copy).toMatchObject({ id: 'rea-t1', role: 'tool', content: '结果' });
     expect(copy?.blocks).toEqual(blocks);
+  });
+
+  describe('会话版本迁移收口（装载链路接线）', () => {
+    // info 写入旧版会话文件（header 缺 v + 旧格式 entry 行）
+    function writeLegacyFile(target: string, entryLines: string[]): void {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      const header = JSON.stringify({ threadId: 't20', workspaceKey: meta.workspaceKey, createdAt: 1000, title: '会话' });
+      fs.writeFileSync(target, [header, ...entryLines].map((line) => `${line}\n`).join(''), 'utf-8');
+    }
+
+    it('loadSession：旧版（缺 v）会话装载执行迁移并回写当前版本 header', async () => {
+      const file = sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't20' });
+      writeLegacyFile(file, [
+        JSON.stringify({ id: 'm1', parentId: null, type: 'message', role: 'user', content: '你好', timestamp: '2026-01-01T00:00:00.000Z' }),
+      ]);
+      const loaded = await loadSession({ root, meta, threadId: 't20' });
+      expect(loaded.source).toBe('jsonl');
+      expect(loaded.entries[0]).toMatchObject({
+        id: 'm1',
+        kind: 'message',
+        timestamp: Date.parse('2026-01-01T00:00:00.000Z'),
+      });
+      // info 回写后 header 带当前版本，entry 已规范落盘
+      const lines = fs.readFileSync(file, 'utf-8').trimEnd().split('\n');
+      expect(JSON.parse(lines[0]).v).toBe(SESSION_FILE_VERSION);
+      expect(JSON.parse(lines[1]).kind).toBe('message');
+    });
+
+    it('loadSession：当前版本（v1）会话不回写（文件字节不变）', async () => {
+      await migrateSnapshotToJsonl({ root, meta, threadId: 't21', messages });
+      const file = sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't21' });
+      const before = fs.readFileSync(file, 'utf-8');
+      await loadSession({ root, meta, threadId: 't21' });
+      expect(fs.readFileSync(file, 'utf-8')).toBe(before);
+    });
+
+    it('loadSession：载荷非法 entry 丢弃不崩溃，合法条目照常返回', async () => {
+      await migrateSnapshotToJsonl({ root, meta, threadId: 't22', messages });
+      const file = sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't22' });
+      // info 追加缺 content 的 message entry（载荷非法）
+      fs.appendFileSync(file, `${JSON.stringify({ id: 'bad', parentId: 'm2', timestamp: 3, kind: 'message', role: 'user' })}\n`);
+      const loaded = await loadSession({ root, meta, threadId: 't22' });
+      expect(loaded.entries.map((e) => e.id)).toEqual(['m1', 'm2']);
+      expect(loaded.messages.map((m) => m.id)).toEqual(['m1', 'm2']);
+    });
+
+    it('loadSession：无 header 旧文件内存迁移且不回写（首行 entry 不被覆盖）', async () => {
+      const file = sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't23' });
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const legacyLines = [
+        JSON.stringify({ id: 'm1', parentId: null, type: 'message', role: 'user', content: '你好', timestamp: '2026-01-01T00:00:00.000Z' }),
+        JSON.stringify({ id: 'm2', parentId: 'm1', type: 'message', role: 'assistant', content: '世界', timestamp: '2026-01-01T00:00:01.000Z' }),
+      ];
+      const raw = legacyLines.map((line) => `${line}\n`).join('');
+      fs.writeFileSync(file, raw, 'utf-8');
+      const loaded = await loadSession({ root, meta, threadId: 't23' });
+      // info 首行按既有语义被消费为退化 header，第二行迁移为规范 entry
+      expect(loaded.entries).toHaveLength(1);
+      expect(loaded.entries[0]).toMatchObject({ id: 'm2', kind: 'message' });
+      // info 无 header 文件禁止回写（避免合成 header 覆盖首行 entry）
+      expect(fs.readFileSync(file, 'utf-8')).toBe(raw);
+    });
   });
 });

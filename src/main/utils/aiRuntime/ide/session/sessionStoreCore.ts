@@ -5,8 +5,6 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 import {
-  isSessionEntry,
-  migrateLegacySessionEntry,
   type BranchSummaryEntry,
   type BudgetTrimEntry,
   type CompactionEntry,
@@ -15,7 +13,16 @@ import {
   type SessionEntry,
 } from './sessionEntriesCore';
 import { refBlocksFromParts, type MessageContentBlock } from './sessionMessageBlocksCore';
-import { appendEntriesGuarded, readEntries, writeSessionFile, type SessionFileSnapshot } from './sessionJsonlCore';
+import {
+  appendEntriesGuarded,
+  type ParsedSessionHeader,
+  readEntries,
+  rewriteSessionFileMigrated,
+  SESSION_FILE_VERSION,
+  writeSessionFile,
+  type SessionFileSnapshot,
+} from './sessionJsonlCore';
+import { loadValidatedSessionEntries } from './sessionMigrationCore';
 import { aiLogger } from '../../../logger';
 
 // info 迁移/回退使用的消息最小形状（含渲染层附加字段，保证历史回放保真）
@@ -294,6 +301,39 @@ export async function migrateSnapshotToJsonl(input: {
   return { migrated: true, file };
 }
 
+// info 迁移后回写：旧版会话装载即升级 header 至当前版本（原子替换；无 header 旧文件跳过防覆盖首行）
+async function maybeRewriteMigratedSession(input: {
+  // info 会话文件路径
+  file: string;
+  // info 装载解析出的 header
+  header: ParsedSessionHeader;
+  // info 装载读取时的体积基线
+  expectedSize: number;
+  // info 迁移后的完整 entry 序列
+  entries: readonly SessionEntry[];
+}): Promise<void> {
+  // info 当前/前向版本不回写；无 header 旧文件（首行非 header）禁止回写覆盖
+  if (input.header.version >= SESSION_FILE_VERSION || input.header.threadId === '') {
+    return;
+  }
+  const rewritten = await rewriteSessionFileMigrated({
+    file: input.file,
+    expectedSize: input.expectedSize,
+    meta: {
+      threadId: input.header.threadId,
+      workspaceKey: input.header.workspaceKey,
+      title: input.header.title,
+      createdAt: input.header.createdAt,
+    },
+    entries: input.entries,
+  });
+  if (rewritten) {
+    aiLogger.info(
+      `[ide-agent] 会话版本迁移回写完成: thread=${input.header.threadId}, v${input.header.version}→v${SESSION_FILE_VERSION}`,
+    );
+  }
+}
+
 // info 加载：JSONL 优先，缺失/损坏回退快照
 export async function loadSession(input: {
   // info 会话存储根
@@ -310,14 +350,10 @@ export async function loadSession(input: {
   const file = sessionFilePath({ root: input.root, workspaceKey: input.meta.workspaceKey, threadId: input.threadId });
   try {
     const read = await readEntries(file);
-    const entries: SessionEntry[] = [];
-    for (const raw of read.entries) {
-      const entry = isSessionEntry(raw) ? raw : migrateLegacySessionEntry(raw);
-      if (entry) {
-        entries.push(entry);
-      }
-    }
-    return { messages: entriesToStoreMessages(entries), entries, source: 'jsonl' };
+    // info 装载管线：先版本迁移再载荷校验（旧版会话随后回写当前版本 header）
+    const pipeline = loadValidatedSessionEntries({ headerVersion: read.header.version, rawEntries: read.entries });
+    await maybeRewriteMigratedSession({ file, header: read.header, expectedSize: read.sizeBytes, entries: pipeline.entries });
+    return { messages: entriesToStoreMessages(pipeline.entries), entries: pipeline.entries, source: 'jsonl' };
   } catch {
     // info 磁盘缺失/损坏：回退内存快照
     const snapshot = input.snapshotMessages ?? [];
@@ -362,18 +398,11 @@ async function ensureSessionFile(input: {
   return file;
 }
 
-// info 读取会话文件 entries（缺失/损坏返回空数组）
+// info 读取会话文件 entries（缺失/损坏返回空数组；装载管线：迁移 + 载荷校验）
 export async function readSessionEntries(file: string): Promise<SessionEntry[]> {
   try {
     const read = await readEntries(file);
-    const entries: SessionEntry[] = [];
-    for (const raw of read.entries) {
-      const entry = isSessionEntry(raw) ? raw : migrateLegacySessionEntry(raw);
-      if (entry) {
-        entries.push(entry);
-      }
-    }
-    return entries;
+    return loadValidatedSessionEntries({ headerVersion: read.header.version, rawEntries: read.entries }).entries;
   } catch {
     return [];
   }
@@ -385,13 +414,7 @@ async function readEntriesWithSize(
 ): Promise<{ entries: SessionEntry[]; snapshot: SessionFileSnapshot }> {
   const stat = await fs.stat(file);
   const read = await readEntries(file);
-  const entries: SessionEntry[] = [];
-  for (const raw of read.entries) {
-    const entry = isSessionEntry(raw) ? raw : migrateLegacySessionEntry(raw);
-    if (entry) {
-      entries.push(entry);
-    }
-  }
+  const entries = loadValidatedSessionEntries({ headerVersion: read.header.version, rawEntries: read.entries }).entries;
   return {
     entries,
     // info 版本按原始行数计（与 appendEntriesGuarded 的当前快照同口径）
