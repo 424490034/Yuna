@@ -825,6 +825,8 @@ import {
   createGitWorktreeRunner,
   type GitWorktreeRunner,
 } from '../worktree/gitWorktreeIsolation';
+// info 遗留工作树清扫（首用对账清理崩溃遗留目录）
+import { resolveWorktreeBaseDir, sweepOrphanWorktrees } from '../worktree/worktreeCleanup';
 // info 子代理步数软预算（接近硬上限时每步注入收尾引导，防硬截断丢产出）
 import { buildSubagentBudgetPrepareStep } from '../subagents/subagentBudgetCore';
 // info 主对话步数软预算（80%/95% 两档收尾引导，防主轮硬截断丢产出）
@@ -4720,6 +4722,28 @@ function resolveCapabilitySessionKey(
 
 /** 运行中的隔离工作树（taskId → 运行器与目录） */
 const activeWorktrees = new Map<string, { runner: GitWorktreeRunner; dir: string }>();
+
+/** 遗留工作树清扫缓存（进程内仅执行一次，失败允许下次重试） */
+let worktreeSweepPromise: Promise<void> | null = null;
+
+/**
+ * 工作树功能首用清扫：与管理目录遗留工作树对账清理
+ *
+ * @param mainRoot 主工作区根
+ */
+function ensureWorktreeStartupSweep(mainRoot: string): Promise<void> {
+  if (!worktreeSweepPromise) {
+    worktreeSweepPromise = (async () => {
+      // 与进程内活跃工作树对账：活跃条目绝不删除
+      const activeDirs = new Set([...activeWorktrees.values()].map((entry) => entry.dir));
+      await sweepOrphanWorktrees({ mainRoot, baseDir: resolveWorktreeBaseDir(mainRoot), activeDirs });
+    })().catch((error) => {
+      worktreeSweepPromise = null;
+      aiLogger.warn(`[ide-agent] 遗留工作树清扫失败: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
+  return worktreeSweepPromise;
+}
 
 /** 子任务工作树隔离开关 */
 function isWorktreeIsolationEnabled(): boolean {
@@ -8797,6 +8821,8 @@ export async function buildIdeToolSet(
               // info 子任务工作树隔离：开启且主工作区为 git 仓库时，工具面切到隔离目录
               let subWorkspaceRoot = workspaceRoot;
               if (workspaceRoot && isWorktreeIsolationEnabled()) {
+                // info 首用清扫：清理崩溃遗留工作树（对账后绝不误删在用目录）
+                await ensureWorktreeStartupSweep(workspaceRoot);
                 const runner = createGitWorktreeRunner({ mainRoot: workspaceRoot });
                 const preparedWorktree = await runner.prepare(task.id);
                 if (preparedWorktree.ok && preparedWorktree.dir) {
