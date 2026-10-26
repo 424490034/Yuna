@@ -49,6 +49,8 @@ export interface OpenClawProviderFormProps {
 		apiKey?: string;
 		baseUrl?: string;
 		apiProtocol?: string;
+		/** 探测用真实模型 id（优先级：模型 ID 字段 → 模型列表首项），避免假模型被端点 404 误判 */
+		modelId?: string;
 	}) => Promise<{ valid: boolean; error?: string }>;
 	/** 编辑态初始代理覆盖（父组件覆盖层回读） */
 	initialProxyOverride?: ProviderProxyOverride;
@@ -168,7 +170,7 @@ export function OpenClawProviderForm({
 		[],
 	);
 
-	/** 测试密钥（新增=按预设验证；编辑=按目标账户验证） */
+	/** 测试密钥（新增=按预设验证；编辑=按目标账户验证；探测模型优先取表单真实模型） */
 	const handleTest = useCallback(async () => {
 		if (!selectedVendor) {
 			return;
@@ -176,11 +178,14 @@ export function OpenClawProviderForm({
 		setTesting(true);
 		setTestHint(null);
 		try {
+			// info 探测模型 id：模型 ID 字段优先，回落多模型列表首项（均无则不传，由后端兜底）
+			const probeModelId = modelId.trim() || normalizeModelsText(modelsText)[0] || undefined;
 			const result = await onValidate({
 				providerId: editing?.id || selectedVendor.id,
 				apiKey: apiKey.trim() || undefined,
 				baseUrl: baseUrl.trim() || undefined,
 				apiProtocol: isCustomish ? apiProtocol : undefined,
+				modelId: probeModelId,
 			});
 			setTestHint(
 				result.valid
@@ -192,7 +197,7 @@ export function OpenClawProviderForm({
 		} finally {
 			setTesting(false);
 		}
-	}, [apiKey, apiProtocol, baseUrl, editing?.id, isCustomish, onValidate, selectedVendor, t]);
+	}, [apiKey, apiProtocol, baseUrl, editing?.id, isCustomish, modelId, modelsText, onValidate, selectedVendor, t]);
 
 	/** 提交保存（新增/编辑共用，字段校验沿用 openclaw 规则） */
 	const handleSubmit = useCallback(async () => {
