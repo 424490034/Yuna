@@ -160,18 +160,27 @@ export interface UselessElisionInput {
   lookback?: number;
   /** 会话是否已闲置超过 provider 缓存生命周期 */
   idledPastCacheLifetime: boolean;
-  /** 后缀 token 估算（超 USELESS_SUFFIX_MAX_TOKENS 即不置空） */
+  /** 后缀 token 估算（超热前缀阈值即不置空） */
   suffixTokens?: number;
   /** 结果本身小于占位文本（无收益） */
   smallerThanNotice?: boolean;
-  /** 受保护结果（技能/计划引用等） */
+  /** 受保护结果（技能/计划引用等），永不置空 */
   protectedResult?: boolean;
+  /**
+   * 热前缀后缀 token 阈值（轮内裁剪守卫口径）：
+   * undefined = 取 USELESS_SUFFIX_MAX_TOKENS 缺省；null = 无 token 守卫。
+   */
+  warmSuffixTokens?: number | null;
+  /** 已允许改写热前缀（硬超窗等由上层判定）：跳过 lookback/热前缀守卫直接置空 */
+  allowWarmRewrite?: boolean;
+  /** 回看位置余量（缺省 PROMPT_CACHE_LOOKBACK_MARGIN；轮内裁剪传 1 与既有判定同源） */
+  lookbackMargin?: number;
 }
 
 /**
  * 无用结果置空判定（纯函数）：
- * 受保护结果或小于占位文本的结果永不置空；已闲置超过缓存生命周期时可置空；
- * 已知回看窗口时要求后缀规模不大且位置落在回看窗口内（保留 6 个位置余量）。
+ * 受保护结果或小于占位文本的结果永不置空；已闲置超过缓存生命周期或已允许改写热前缀时可直接置空；
+ * 否则受热前缀 token 阈值与回看窗口位置约束（余量缺省 6 个位置，可按管线口径覆盖）。
  */
 export function shouldElideUselessResult(input: UselessElisionInput): boolean {
   if (input.protectedResult || input.smallerThanNotice) {
@@ -180,12 +189,28 @@ export function shouldElideUselessResult(input: UselessElisionInput): boolean {
   if (input.idledPastCacheLifetime) {
     return true;
   }
+  // info 硬超窗/缓存冷视角：改写热前缀的代价可接受，跳过全部缓存守卫
+  if (input.allowWarmRewrite === true) {
+    return true;
+  }
+  // info 缺省口径：未显式传入阈值时取 USELESS_SUFFIX_MAX_TOKENS（null 在下方短路跳过守卫）
+  const warmTokens = input.warmSuffixTokens ?? USELESS_SUFFIX_MAX_TOKENS;
+  // info 无任何守卫参数：不做位置/规模约束
+  if (input.lookback === undefined && input.warmSuffixTokens === undefined) {
+    return true;
+  }
+  // info 热前缀 token 守卫：后缀规模超阈值即属已发缓存前缀，不置空（null 显式关闭该守卫）
+  if (
+    input.warmSuffixTokens !== null &&
+    typeof input.suffixTokens === 'number' &&
+    input.suffixTokens > warmTokens
+  ) {
+    return false;
+  }
   // info 无已知回看窗口：不做位置约束
   if (input.lookback === undefined) {
     return true;
   }
-  if (typeof input.suffixTokens === 'number' && input.suffixTokens > USELESS_SUFFIX_MAX_TOKENS) {
-    return false;
-  }
-  return input.suffixPositions <= input.lookback - PROMPT_CACHE_LOOKBACK_MARGIN;
+  const margin = input.lookbackMargin ?? PROMPT_CACHE_LOOKBACK_MARGIN;
+  return input.suffixPositions <= input.lookback - margin;
 }

@@ -367,6 +367,13 @@ import { buildCompactionReplayMessage } from './compactionReplayCore';
 import { CompactionAbortError, isCompactionAbort } from './compactionAbortCore';
 import { nextSpawnDepth } from './spawnDepthCore';
 import { commandTouchesGuardedPath } from './planCommandGuardCore';
+// info 计划文件目录常量（执行期写保护根与压缩读保护根共用同源口径）
+import { WORKSPACE_PLAN_DIR } from './planFileStore';
+// info 子代理计划 handoff（TaskCreate 派发时注入计划摘要块；摘要级截断）
+import {
+  buildPlanHandoffBlock,
+  resolvePlanHandoffSummary,
+} from './planHandoffCore';
 import { createCompactionPreserveStore } from './nativeCompaction/compactionPreserveStore';
 import {
   buildCompactionToolsRevision,
@@ -4844,6 +4851,50 @@ function isPlanGuardedPath(absPath: string, roots?: readonly string[]): boolean 
   });
 }
 
+/** 计划执行期保护根：计划目录 + 既有计划文件绝对路径（写保护与压缩读保护共用同源口径） */
+function buildPlanGuardRoots(
+  workspaceRoot: string,
+  planExecute: IdePlanExecutePayload,
+): string[] {
+  return [
+    path.join(workspaceRoot, WORKSPACE_PLAN_DIR),
+    ...(planExecute.fromAbsPath?.trim() ? [planExecute.fromAbsPath.trim()] : []),
+  ];
+}
+
+/**
+ * 构建子代理计划 handoff 注入块（TaskCreate 派发路径专用）：
+ * 正文读盘优先（与主轮计划注入同源），读盘失败回落内联快照；无工作区/无计划/空正文返回空串（零变化）。
+ */
+async function buildActivePlanHandoffBlock(
+  workspaceRoot: string | undefined,
+  activePlan: IdePlanExecutePayload | undefined,
+): Promise<string> {
+  if (!workspaceRoot || !activePlan) {
+    return '';
+  }
+  let markdown = activePlan.inlineMarkdown ?? '';
+  const fromPath = activePlan.fromAbsPath?.trim() ?? '';
+  if (fromPath) {
+    try {
+      markdown = await fs.readFile(fromPath, 'utf-8');
+    } catch {
+      // info 读盘失败回落内联快照（与主轮计划注入回退语义一致）
+    }
+  }
+  if (!markdown.trim()) {
+    return '';
+  }
+  return buildPlanHandoffBlock(
+    resolvePlanHandoffSummary({
+      workspaceRoot,
+      markdown,
+      ...(activePlan.planTitle?.trim() ? { title: activePlan.planTitle.trim() } : {}),
+      ...(fromPath ? { absPath: fromPath } : {}),
+    }),
+  );
+}
+
 export async function buildIdeToolSet(
   workspaceRoot?: string,
   threadId?: string,
@@ -4872,6 +4923,8 @@ export async function buildIdeToolSet(
   referenceRoots?: string[],
   /** 计划执行期写保护根（计划文件目录/既有计划路径；写类工具拒绝改动） */
   planGuardRoots?: string[],
+  /** 活动计划载荷（存在时 TaskCreate 派发子代理注入计划摘要块；无计划零变化） */
+  activePlan?: IdePlanExecutePayload,
 ): Promise<ToolSet> {
   // info Web 工具条目单次构建复用（name 与 tool 同源产物，避免重复构建）
   const webSearchEntry = createWebSearchToolEntry();
@@ -8619,6 +8672,11 @@ export async function buildIdeToolSet(
             input.fork_context && threadId
               ? renderForkContext(threadRecentMessages.get(threadId))
               : '';
+          // info 计划 handoff：存在活动计划时注入计划摘要块（只读感知计划约束；摘要级截断不整文转存）
+          const planHandoffBlock = await buildActivePlanHandoffBlock(
+            workspaceRoot,
+            activePlan,
+          );
           // info 派生闸：深度/并发/预算三闸；超限回压等待后仍不可用则拒绝并带解释
           const childDepth = nextSpawnDepth(interaction?.agentDepth ?? 0);
           const spawn = await waitForSpawnSlot(threadId, childDepth);
@@ -8631,6 +8689,7 @@ export async function buildIdeToolSet(
               input.prompt,
               input.context ? `【共享上下文】\n${input.context}` : '',
               forkBlock,
+              planHandoffBlock,
             ]
               .filter(Boolean)
               .join('\n\n'),
@@ -13934,6 +13993,11 @@ export async function runIdeChatTurn(
     );
     // info 后台子任务结束事件发射器：仅主循环传入（嵌套调用不传，避免事件风暴）
     // info ToolSearch 跨轮名单与发现回调：runIdeChatTurn 侧透传（存储层快照读写，子 agent 嵌套调用不传）
+    // info 计划执行期保护根（写保护 + 轮内压缩读保护共用；无计划执行时为 undefined）
+    const planExecuteRoots =
+      options.planExecute && workspaceRoot
+        ? buildPlanGuardRoots(workspaceRoot, options.planExecute)
+        : undefined;
     const tools = await buildIdeToolSet(
       workspaceRoot,
       threadId,
@@ -13964,12 +14028,9 @@ export async function runIdeChatTurn(
       // info 多根参考项目根透传：glob/grep 候选扩展与工具描述呈现
       options.referenceRoots,
       // info 计划执行期写保护：计划文件目录与既有计划路径
-      options.planExecute && workspaceRoot
-        ? [
-            path.join(workspaceRoot, '.yuna', 'plans'),
-            ...(options.planExecute.fromAbsPath ? [options.planExecute.fromAbsPath] : []),
-          ]
-        : undefined,
+      planExecuteRoots,
+      // info 活动计划透传：TaskCreate 派发子代理时注入计划摘要块（无计划零变化）
+      options.planExecute,
     );
     // info 非全量模式只读硬约束（仅 agent/team 挂全量工具池）：
     // info plan/ask/debug 统一剥离写类工具（write_file/edit_file/命令/终端/子任务族/playwright），
@@ -14914,6 +14975,10 @@ export async function runIdeChatTurn(
           ...(isAnthropicProtocol
             ? { cacheLookbackPositions: ANTHROPIC_CACHE_LOOKBACK_POSITIONS }
             : {}),
+          // info 计划执行期读保护：计划文件相关读取结果不参与轮内置空（压缩期计划正文幸存）
+          ...(planExecuteRoots && workspaceRoot
+            ? { planProtection: { workspaceRoot, planRoots: planExecuteRoots } }
+            : {}),
         });
         if (!trimmed) {
           // info 无需裁剪但有 steer 注入：仍需返回覆盖消息（否则注入不生效）
@@ -14954,6 +15019,10 @@ export async function runIdeChatTurn(
             cacheCold: true,
             ...(isAnthropicProtocol
               ? { cacheLookbackPositions: ANTHROPIC_CACHE_LOOKBACK_POSITIONS }
+              : {}),
+            // info 计划执行期读保护：强制降级同样保留计划文件相关读取结果
+            ...(planExecuteRoots && workspaceRoot
+              ? { planProtection: { workspaceRoot, planRoots: planExecuteRoots } }
               : {}),
           });
           const deadEndAction = resolveMidTurnDeadEndAction({
