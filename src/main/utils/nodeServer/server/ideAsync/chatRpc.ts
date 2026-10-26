@@ -45,6 +45,13 @@ import {
   resumeSubagentFromInit,
   runBtwQuestion,
 } from '../../../aiRuntime/ide/chat/ideChatService';
+import {
+  applyCompactionReusePatch,
+  normalizeCompactionReuseStateMap,
+  type CompactionReusePatch,
+  type CompactionReuseRuntime,
+  type ThreadCompactionReuseState,
+} from '../../../aiRuntime/ide/chat/nativeCompaction/compactionReusePersistCore';
 // info 子代理冷恢复：启动扫描 init sidecar + 墓碑，按策略续跑未完成轮次
 import { planSubagentRestore } from '../../../aiRuntime/ide/chat/subagentInitCore';
 import {
@@ -585,6 +592,8 @@ interface IdeChatSnapshot {
   agentSessions: Record<string, IdeAgentSessionEntry>;
   /** 每线程上下文压缩基线（summary 级别触发时记录；lastSummary 供跨轮复用摘要跳过 LLM） */
   compactState: Record<string, { summarizedUpTo: number; lastSummary?: string; lastSummaryAt?: number }>;
+  /** 每线程压缩复用快照（preserve 落库 + 中止续压缩锚点；与 compactState 同链路持久化） */
+  compactionReuse: Record<string, ThreadCompactionReuseState>;
   /**
    * user 消息「模型实际看到的字节」落库快照（messageId → 内容）。
    * 由 dispatchTurn 在轮首增强后回写；构建历史时按此回放历史 user 消息，
@@ -634,6 +643,7 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
   memoryState: {},
   agentSessions: {},
   compactState: {},
+  compactionReuse: {},
   discoveredTools: {},
   skillToolState: {},
   subAgentTasks: {},
@@ -673,6 +683,26 @@ const chatSnapshotPersist = createDebouncedPersist<IdeChatSnapshot>(
 /** 内存权威快照（惰性首载；readSnapshot/writeSnapshot 均走此缓存，防抖窗口内读-改-写不丢更新） */
 let snapshotCache: IdeChatSnapshot | null = null;
 
+/** 压缩复用快照回写通道（读-改-写合并补丁；空态删除键防残留） */
+function emitCompactionReusePatch(threadId: string, patch: CompactionReusePatch): void {
+  const next = readSnapshot();
+  const merged = applyCompactionReusePatch(next.compactionReuse[threadId], patch);
+  if (merged.preserve || merged.abort) {
+    next.compactionReuse[threadId] = merged;
+  } else {
+    delete next.compactionReuse[threadId];
+  }
+  writeSnapshot(next);
+}
+
+/** 构造压缩复用快照运行时接线（恢复数据取当前快照；回写经合并补丁通道） */
+function buildCompactionReuseRuntime(threadId: string): CompactionReuseRuntime {
+  return {
+    restore: readSnapshot().compactionReuse[threadId],
+    emit: (patch) => emitCompactionReusePatch(threadId, patch),
+  };
+}
+
 /** 从磁盘加载快照（缺省字段兜底，防历史脏数据缺键） */
 function loadSnapshotFromStore(): IdeChatSnapshot {
   const raw = chatStore.get(StoreStorageKey.IdeYunaChatStore) as
@@ -688,6 +718,7 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
     memoryState: raw?.memoryState ?? EMPTY_SNAPSHOT().memoryState,
     agentSessions: raw?.agentSessions ?? EMPTY_SNAPSHOT().agentSessions,
     compactState: raw?.compactState ?? EMPTY_SNAPSHOT().compactState,
+    compactionReuse: normalizeCompactionReuseStateMap(raw?.compactionReuse),
     discoveredTools: raw?.discoveredTools ?? EMPTY_SNAPSHOT().discoveredTools,
     skillToolState:
       raw?.skillToolState && typeof raw.skillToolState === 'object'
@@ -3954,6 +3985,10 @@ function dispatchTurn(
     history: historyItems,
     // info 跨轮摘要缓存读取透传（复用命中时服务层跳过 LLM 摘要；旧数据无 lastSummary 自动走生成分支）
     compactState: snapshot.compactState[threadId],
+    // info 压缩复用快照透传（重启后 preserve 复用与中止续接数据源）
+    compactionReuse: snapshot.compactionReuse[threadId],
+    // info 压缩复用快照回写（preserve 落库/中止快照/失效清理；合并进线程快照随防抖落盘）
+    onCompactionReuse: (patch) => emitCompactionReusePatch(threadId, patch),
     // info 轮首增强后回写末条 user 的「模型实际字节」快照（下一轮按同字节回放历史 user，护前缀缓存）；
     // info 陈旧条目按仍存活的消息 id 裁剪，防快照无界增长
     onModelUserMessage: (content) => {
@@ -4164,6 +4199,8 @@ function dispatchTurn(
         next.messages[threadId] = stripKeptTailUsageAnchors(next.messages[threadId]);
         // info budget 无 LLM 摘要可复用：清除基线，下轮按新历史重新评估
         delete next.compactState[threadId];
+        // info budget 原位回写改变历史内容：旧前缀指纹失效，同步清理压缩复用快照
+        delete next.compactionReuse[threadId];
         const budgetTarget = next.threads.find((t) => t.id === threadId);
         if (budgetTarget) {
           budgetTarget.updatedAt = Date.now();
@@ -4235,6 +4272,8 @@ function dispatchTurn(
       } else {
         delete next.compactState[threadId];
       }
+      // info summary/fallback 重写使旧前缀指纹失效：同步清理压缩复用快照
+      delete next.compactionReuse[threadId];
       // 压缩重写收缩落库消息数：记忆抽取基线按新数组长度钳制，防基线错位导致抽取停摆
       const memory = next.memoryState[threadId];
       if (memory) {
@@ -4991,6 +5030,8 @@ async function runCompactionForThread(
       // 自动路径（轮末调度/溢出恢复）不传 manualCommand——死路守卫照常生效
       true,
       opts?.notice === true,
+      // info 压缩复用快照接线：重启后 /compact、轮末调度、溢出恢复经此恢复 preserve/中止锚点并回写
+      { reuse: buildCompactionReuseRuntime(threadId) },
     );
     // info 压缩 LLM 调用期间可能已有轮次启动：改写前二次确认空闲，防与在跑轮次落库交错
     if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
@@ -5058,6 +5099,8 @@ async function runCompactionForThread(
     } else {
       delete next.compactState[threadId];
     }
+    // info 压缩重写使旧前缀指纹失效：同步清理压缩复用快照（preserve/中止锚点不再可命中）
+    delete next.compactionReuse[threadId];
     // 压缩重写收缩落库消息数：记忆抽取基线按新数组长度钳制，防基线错位导致抽取停摆
     const memory = next.memoryState[threadId];
     if (memory) {
@@ -5823,6 +5866,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       delete snapshot.executedPlanKeys[threadId];
       // info 联动清理轮次扩展状态（压缩基线/已发现工具/会话快照/实时输出缓冲）
       delete snapshot.compactState[threadId];
+      // info 联动清理压缩复用快照（线程已删，preserve/中止锚点随之失效）
+      delete snapshot.compactionReuse[threadId];
       delete snapshot.discoveredTools[threadId];
       delete snapshot.skillToolState[threadId];
       delete snapshot.agentSessions[threadId];
@@ -6810,6 +6855,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       snapshot.messages[threadId] = nextHistory;
       // info 重发截断后压缩基线失效：旧 summarizedUpTo 可能指向已删除的消息，删除缓存强制下轮重新生成摘要
       delete snapshot.compactState[threadId];
+      // info 重发截断使旧前缀指纹失效：同步清理压缩复用快照
+      delete snapshot.compactionReuse[threadId];
       // info 重发即对话边界：作废本线程的异步投递代次。
       // info 截断前的后台任务属于旧对话前缀，其回执不得再进入新对话的模型上下文，
       // info 否则模型会对着旧 job 的输出重新决策（重写前启动的旧 job 回执影响模型输出）。

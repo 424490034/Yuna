@@ -360,6 +360,15 @@ import { CompactionAbortError, isCompactionAbort } from './compactionAbortCore';
 import { nextSpawnDepth } from './spawnDepthCore';
 import { commandTouchesGuardedPath } from './planCommandGuardCore';
 import { createCompactionPreserveStore } from './nativeCompaction/compactionPreserveStore';
+import {
+  buildCompactionToolsRevision,
+  isCompactionAbortResumable,
+  isCompactionPreserveReusable,
+  type CompactionReuseGuard,
+  type CompactionReusePatch,
+  type CompactionReuseRuntime,
+  type ThreadCompactionReuseState,
+} from './nativeCompaction/compactionReusePersistCore';
 import { splitCompactionPrefix } from './nativeCompaction/anthropicCompactionPrefixCore';
 // info 压缩前缀装配：system/tools 与常规轮线上形状同源（压缩请求不自行补字段或重排）
 import {
@@ -2121,6 +2130,37 @@ function finalizeNativeCompactionResult(
 }
 
 /**
+ * 原生压缩成功后回写 preserve 快照（并消费中止快照）
+ *
+ * @param input outcome/guard/hooks 聚合入参
+ * @returns 原样透传 outcome
+ */
+function emitPreserveOnNativeSuccess(input: {
+  outcome: NativeCompactionOutcome;
+  guard: CompactionReuseGuard;
+  hooks?: CompactionReuseRuntime;
+  /** 存在未消费中止快照时随成功一并清理 */
+  abortPending?: boolean;
+}): NativeCompactionOutcome {
+  const { outcome, guard, hooks } = input;
+  if (hooks && outcome?.ok && !outcome.reused) {
+    hooks.emit?.({
+      preserve: {
+        cacheKey: guard.cacheKey,
+        summary: outcome.summary,
+        ...(outcome.signature ? { signature: outcome.signature } : {}),
+        ...(outcome.usage ? { usage: outcome.usage } : {}),
+        modelId: guard.modelId,
+        toolsRevision: guard.toolsRevision,
+        at: Date.now(),
+      },
+      ...(input.abortPending ? { clearAbort: true } : {}),
+    });
+  }
+  return outcome;
+}
+
+/**
  * 尝试原生压缩（能力门控 + 凭据；失败返回原因供回退本地摘要）
  *
  * @param input 压缩输入（配置 / 历史 / 同源 system+tools / 取消信号）
@@ -2138,6 +2178,8 @@ async function tryNativeCompaction(input: {
   headers?: Record<string, string>;
   /** Claude OAuth access token（存在时使用 Authorization Bearer） */
   oauthToken?: string;
+  /** 压缩复用快照接线（持久化恢复 + 回写通道；缺省不恢复不落库） */
+  reuse?: CompactionReuseRuntime;
 }): Promise<NativeCompactionOutcome> {
   if (!isNativeCompactionEnabled() || !input.config.apiKey?.trim()) {
     return null;
@@ -2180,11 +2222,56 @@ async function tryNativeCompaction(input: {
       }),
     )
     .digest('hex');
+  // info 工具集修订（复用门禁之一）：归一化工具序列指纹，漂移即失效
+  const toolsRevision = buildCompactionToolsRevision(prefix.tools);
+  // info 复用门禁（前缀指纹 + 压缩模型 + 工具集修订）
+  const reuseGuard: CompactionReuseGuard = {
+    cacheKey,
+    modelId: input.config.modelId,
+    toolsRevision,
+  };
+  const reuseHooks = input.reuse;
+  // info 持久化恢复：LRU 未命中时回灌重启前 preserve（门禁一致才复用，漂移即失效清理）
+  const restoredPreserve = reuseHooks?.restore?.preserve;
+  if (restoredPreserve) {
+    if (isCompactionPreserveReusable(restoredPreserve, reuseGuard)) {
+      nativeCompactionReuseCache.set(restoredPreserve.cacheKey, {
+        summary: restoredPreserve.summary,
+        ...(restoredPreserve.signature ? { signature: restoredPreserve.signature } : {}),
+        ...(restoredPreserve.usage ? { usage: restoredPreserve.usage } : {}),
+      });
+    } else {
+      reuseHooks?.emit?.({ clearPreserve: true });
+    }
+  }
+  // info 中止快照续接：门禁一致则续接（幂等键延续，避免从零重压），漂移即过期清理
+  const restoredAbort = reuseHooks?.restore?.abort;
+  if (restoredAbort) {
+    if (isCompactionAbortResumable(restoredAbort, reuseGuard)) {
+      aiLogger.info(
+        `[ide-agent] 续接上次中止的压缩: fingerprint=${cacheKey.slice(0, 8)}`,
+      );
+    } else {
+      reuseHooks?.emit?.({ clearAbort: true });
+    }
+  }
+  // info 中止前快照落库：此刻该指纹复用数据为空（有则已提前返回），仅锚点续接
+  const emitAbortSnapshot = (): void => {
+    reuseHooks?.emit?.({
+      abort: {
+        cacheKey,
+        modelId: input.config.modelId,
+        toolsRevision,
+        at: Date.now(),
+      },
+    });
+  };
   const cached = nativeCompactionReuseCache.get(cacheKey);
   if (cached) {
     return { ok: true, ...cached, reused: true };
   }
   if (input.signal?.aborted) {
+    emitAbortSnapshot();
     throw new CompactionAbortError();
   }
   // info 压缩请求复用 provider 代理通道（与主对话同源）
@@ -2218,7 +2305,14 @@ async function tryNativeCompaction(input: {
         ...(input.signal ? { signal: input.signal } : {}),
       },
     );
-    return finalizeNativeCompactionResult(result, cacheKey);
+    // info 中止语义统一：用户取消时落中止快照并抛专用类型，不再回退本地摘要
+    if (!result.ok && input.signal?.aborted) {
+      emitAbortSnapshot();
+      throw new CompactionAbortError();
+    }
+    return emitPreserveOnNativeSuccess(
+      { outcome: finalizeNativeCompactionResult(result, cacheKey), guard: reuseGuard, hooks: reuseHooks, abortPending: !!restoredAbort },
+    );
   }
   const request = buildAnthropicCompactionRequest({
     baseUrl,
@@ -2231,19 +2325,31 @@ async function tryNativeCompaction(input: {
     tools: prefix.tools,
     messages: prefix.history,
   });
-  const result = await executeAnthropicCompaction(
-    {
-      baseUrl,
-      apiKey: input.config.apiKey,
-      timeoutMs: 120_000,
-      maxAttempts: 2,
-      idempotencyKey: cacheKey.slice(0, 32),
-      ...(proxyFetch ? { fetchImpl: proxyFetch } : {}),
-      ...(input.signal ? { signal: input.signal } : {}),
-    },
-    request,
+  let result;
+  try {
+    result = await executeAnthropicCompaction(
+      {
+        baseUrl,
+        apiKey: input.config.apiKey,
+        timeoutMs: 120_000,
+        maxAttempts: 2,
+        idempotencyKey: cacheKey.slice(0, 32),
+        ...(proxyFetch ? { fetchImpl: proxyFetch } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
+      },
+      request,
+    );
+  } catch (err) {
+    // info 请求中途中止：落中止快照并统一为专用取消类型
+    if (input.signal?.aborted) {
+      emitAbortSnapshot();
+      throw new CompactionAbortError();
+    }
+    throw err;
+  }
+  return emitPreserveOnNativeSuccess(
+    { outcome: finalizeNativeCompactionResult(result, cacheKey), guard: reuseGuard, hooks: reuseHooks, abortPending: !!restoredAbort },
   );
-  return finalizeNativeCompactionResult(result, cacheKey);
 }
 
 export async function compactHistoryForModelSend(
@@ -2264,8 +2370,15 @@ export async function compactHistoryForModelSend(
    * 属自动路径，死路时同样必须跳过压缩，防止 prefix 主导会话每轮重写历史
    */
   manualCommand?: boolean,
-  /** 原生压缩同源前缀（live system/tools；缺省时仅历史） */
-  prefixContext?: { system?: string; tools?: readonly unknown[] },
+  /**
+   * 原生压缩同源前缀（live system/tools；缺省时仅历史）；
+   * reuse 为压缩复用快照接线（持久化恢复 + preserve 落库/中止快照回写通道）
+   */
+  prefixContext?: {
+    system?: string;
+    tools?: readonly unknown[];
+    reuse?: CompactionReuseRuntime;
+  },
 ): Promise<{
   items: IdeChatHistoryItem[];
   level: 'none' | 'budget' | 'summary' | 'fallback';
@@ -2422,6 +2535,7 @@ export async function compactHistoryForModelSend(
     signal,
     ...(prefixContext?.system ? { system: prefixContext.system } : {}),
     ...(prefixContext?.tools ? { tools: prefixContext.tools } : {}),
+    ...(prefixContext?.reuse ? { reuse: prefixContext.reuse } : {}),
     ...(typeof maxOutputTokens === 'number' && maxOutputTokens > 0
       ? { maxTokens: maxOutputTokens }
       : {}),
@@ -12366,6 +12480,10 @@ export interface IdeChatTurnOptions {
   history: IdeChatHistoryItem[];
   /** 跨轮摘要缓存（存储层从 compactState 快照读取传入；复用命中时跳过 LLM 摘要） */
   compactState?: SummaryCache;
+  /** 压缩复用快照（存储层从线程快照读取传入；重启后 preserve 复用与中止续接数据源） */
+  compactionReuse?: ThreadCompactionReuseState;
+  /** 压缩复用快照回写（preserve 落库/中止快照/失效清理；存储层合并进线程快照） */
+  onCompactionReuse?: (patch: CompactionReusePatch) => void;
   /** 本轮结束后回调（结构化落库内容 + 纯文本摘要；用于存储层收尾与自动命名） */
   onFinish?: (structuredContent: string, flattenedText: string) => void;
   /**
@@ -13970,6 +14088,15 @@ export async function runIdeChatTurn(
       {
         ...(compactionSystem ? { system: compactionSystem } : {}),
         tools: compactionTools,
+        // info 压缩复用快照接线：重启恢复数据 + preserve 落库/中止快照/失效清理回写通道
+        ...(options.compactionReuse || options.onCompactionReuse
+          ? {
+              reuse: {
+                ...(options.compactionReuse ? { restore: options.compactionReuse } : {}),
+                ...(options.onCompactionReuse ? { emit: options.onCompactionReuse } : {}),
+              },
+            }
+          : {}),
       },
     );
     const compactedHistory = compacted.items;
