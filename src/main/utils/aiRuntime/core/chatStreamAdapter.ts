@@ -8,6 +8,10 @@ import {
   iterateWithIdleTimeout,
 } from './streamIdleIteratorCore';
 import { iterateWithTerminalGrace } from './streamTerminalGraceCore';
+import {
+  createKeepaliveBudget,
+  isKeepalivePart,
+} from './streamKeepaliveCore';
 import { ThinkingLoopDetector } from './thinkingLoopDetectorCore';
 import {
   GEMINI_HEADER_RUNAWAY_THRESHOLD,
@@ -30,7 +34,7 @@ const STREAM_STALL_CODE = 'STREAM_IDLE_TIMEOUT';
 // info 思考死循环错误码 — 命中即停流，供前端与重试层识别
 const THINKING_LOOP_CODE = 'STREAM_THINKING_LOOP';
 
-// info 合成标记 part：不满足首事件、也不续期空闲截止（否则 Provider 心跳可无限续命卡死的流）
+// info 合成标记 part：不满足首事件、也不续期空闲截止（Provider 心跳走保活预算专用通道续期）
 const SYNTHETIC_PART_TYPES = new Set(['start', 'start-step']);
 
 // info 流式输出处理选项
@@ -45,6 +49,8 @@ export interface ChatStreamAdapterOptions {
   terminalGraceMs?: number;
   // info 入站文本变换（仅作用于模型自产内容：正文、思考、工具参数），用于占位还原
   transformText?: (text: string) => string;
+  // info 心跳续期回调：确认为保活语义且在预算内的帧触发（供外层超时管理器同源续期）
+  onKeepalive?: () => void;
 }
 
 // info 文本累加器（调用方传入可变引用以追踪完整回复文本）
@@ -218,6 +224,25 @@ export async function* adaptChatStream(
   const terminalGraceMs = options.terminalGraceMs ?? DEFAULT_TERMINAL_GRACE_MS;
   // info 入站文本变换：缺省恒等；开启脱敏还原时只改模型自产内容
   const transformText = options.transformText ?? ((text: string) => text);
+  // info 心跳续期预算：真实产出后保活帧方可续期空闲截止（预算 = 空闲超时 × 3），防僵死上游无限续命
+  const keepaliveBudget = createKeepaliveBudget(idleTimeoutMs);
+
+  // info 语义进度判定（看门狗专用）：真实产出续期并刷新心跳预算；
+  // info 保活帧仅在预算内续期（不满足首事件，前置静默仍按首事件超时中止）；
+  // info 未确认保活语义的原始 chunk 与合成标记 part 均不算进度
+  const progressPredicate = (part: unknown): boolean => {
+    if (isKeepalivePart(part)) {
+      return keepaliveBudget.allowsRenewal();
+    }
+    if (toRecord(part)?.type === 'raw') {
+      return false;
+    }
+    if (isProgressPart(part)) {
+      keepaliveBudget.noteRealProgress();
+      return true;
+    }
+    return false;
+  };
 
   // info 本次流停滞的判定阶段（首事件 / 一般空闲），供错误文案区分
   // info 用可变对象承载：闭包内赋值不会被 TS 控制流窄化掉联合类型
@@ -251,7 +276,7 @@ export async function* adaptChatStream(
           errorMessage: `Stream idle timeout after ${idleTimeoutMs}ms`,
           firstItemErrorMessage: `Stream first-event timeout after ${firstItemTimeoutMs}ms`,
           // info 合成标记 part 不算进度：不满足首事件也不续期空闲截止
-          isProgressItem: isProgressPart,
+          isProgressItem: progressPredicate,
           abortSignal: options.signal,
           onIdle: () => {
             stallStage.current = 'idle';
@@ -286,6 +311,14 @@ export async function* adaptChatStream(
         accumulator?.setError('请求已取消', 'ABORTED');
         yield { type: 'error', message: '请求已取消', code: 'ABORTED' };
         break;
+      }
+
+      // info 保活帧：不产出事件；预算内回调外层超时管理器同源续期（超预算时不续，停滞兜底接管）
+      if (isKeepalivePart(part)) {
+        if (keepaliveBudget.allowsRenewal()) {
+          options.onKeepalive?.();
+        }
+        continue;
       }
 
       // info 助手响应边界（AI SDK start-step）：透传给调用侧标记结构化构建器的响应分组，
@@ -472,7 +505,16 @@ export async function* adaptChatStream(
         accumulator?.setError(msg);
         // info 从 AiRuntimeError 提取结构化字段（classifyStreamError 已分类过）
         const errorCode = err instanceof AiRuntimeError ? err.code : 'PROVIDER_ERROR';
-        const statusCode = err instanceof AiRuntimeError ? err.statusCode : undefined;
+        // info 非 AiRuntimeError 透传其携带的 HTTP 状态码（SSE in-band 错误帧/HTTP 错误 part 同源），
+        // info 供下游既有错误分类判定可重试性（429/5xx 可重试）
+        const errRecord = toRecord(err);
+        const plainStatusCode =
+          typeof errRecord?.statusCode === 'number'
+            ? errRecord.statusCode
+            : typeof errRecord?.status === 'number'
+              ? errRecord.status
+              : undefined;
+        const statusCode = err instanceof AiRuntimeError ? err.statusCode : plainStatusCode;
         const retryable = err instanceof AiRuntimeError ? err.retryable : undefined;
         const retryAfterMs = err instanceof AiRuntimeError ? err.retryAfterMs : undefined;
         // info 上游原始错误详情（与日志同源），供事件透传到界面展开
