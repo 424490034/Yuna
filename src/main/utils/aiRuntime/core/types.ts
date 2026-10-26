@@ -272,8 +272,10 @@ export class AiRuntimeError extends Error {
     retryable = false,
     statusCode?: number,
     retryAfterMs?: number,
+    // 底层原始错误（cause 链保留；序列化层输出有界摘要，detail 行为不变）
+    cause?: unknown,
   ) {
-    super(message);
+    super(message, cause === undefined ? undefined : { cause });
     this.name = 'AiRuntimeError';
     this.code = code;
     this.detail = detail;

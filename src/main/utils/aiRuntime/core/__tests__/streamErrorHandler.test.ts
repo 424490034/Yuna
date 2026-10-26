@@ -4,7 +4,7 @@
 // info streamErrorHandler 单元测试
 // info 覆盖：上游原始错误详情（detail）与状态码透出，供错误事件与界面和日志同源展示
 
-import { describeStreamError } from '../streamErrorHandler';
+import { classifyStreamError, describeStreamError } from '../streamErrorHandler';
 import { AiRuntimeError } from '../types';
 
 /** 构造带状态码的错误对象（模拟 SDK 抛出的 HTTP 错误） */
@@ -95,5 +95,73 @@ describe('describeStreamError 上游错误壳解析', () => {
     const desc = describeStreamError(errWithStatus(400, 'plain bad request text'));
     expect(desc.message).toContain('HTTP 400');
     expect(desc.detail).toBe('plain bad request text');
+  });
+});
+
+describe('describeStreamError 网络错误文案区分（A2.5）', () => {
+  it('DNS 解析失败（ENOTFOUND）→ 域名解析专属文案，不再是通用超时文案', () => {
+    const cause = new TypeError('getaddrinfo ENOTFOUND api.example.com');
+    (cause as Error & { code?: string }).code = 'ENOTFOUND';
+    const wrapped = new TypeError('fetch failed');
+    (wrapped as { cause?: unknown }).cause = cause;
+    const desc = describeStreamError(wrapped);
+    expect(desc.code).toBe('AIRUNTIME_NETWORK_ERROR');
+    expect(desc.message).toContain('域名解析失败');
+    expect(desc.message).not.toContain('AI 调用超时');
+  });
+
+  it('连接拒绝（ECONNREFUSED）→ 拒绝连接专属文案', () => {
+    const err = new Error('connect ECONNREFUSED 127.0.0.1:443');
+    (err as Error & { code?: string }).code = 'ECONNREFUSED';
+    const desc = describeStreamError(err);
+    expect(desc.code).toBe('AIRUNTIME_NETWORK_ERROR');
+    expect(desc.message).toContain('拒绝连接');
+  });
+
+  it('网络不可达（ENETUNREACH）→ 离线专属文案', () => {
+    const desc = describeStreamError(new Error('connect ENETUNREACH 1.2.3.4:443'));
+    expect(desc.code).toBe('AIRUNTIME_NETWORK_ERROR');
+    expect(desc.message).toContain('网络不可达');
+  });
+
+  it('超时（timeout 文案）→ 保持既有通用超时文案', () => {
+    const desc = describeStreamError(new Error('Request timed out'));
+    expect(desc.message).toBe('AI 调用超时，请检查网络后重试');
+  });
+
+  it('不可判定网络错误（裸 fetch failed）→ 回落既有通用文案', () => {
+    const desc = describeStreamError(new TypeError('fetch failed'));
+    expect(desc.code).toBe('AIRUNTIME_NETWORK_ERROR');
+    expect(desc.message).toBe('AI 调用超时，请检查网络后重试');
+  });
+
+  it('分类码与重试判定不回归：网络错误仍 AIRUNTIME_NETWORK_ERROR 且可重试', () => {
+    const desc = describeStreamError(new Error('getaddrinfo EAI_AGAIN api.example.com'));
+    expect(desc.code).toBe('AIRUNTIME_NETWORK_ERROR');
+    expect(desc.retryable).toBe(true);
+  });
+
+  it('cause 链保留：classifyStreamError 抛出的分类错误挂底层原始错误', () => {
+    const cause = new TypeError('getaddrinfo ENOTFOUND api.example.com');
+    (cause as Error & { code?: string }).code = 'ENOTFOUND';
+    const wrapped = new TypeError('fetch failed');
+    (wrapped as { cause?: unknown }).cause = cause;
+    expect(() => classifyStreamError(wrapped, 100)).toThrow(AiRuntimeError);
+    let thrown: unknown;
+    try {
+      classifyStreamError(wrapped, 100);
+    } catch (e) {
+      thrown = e;
+    }
+    const classified = thrown as AiRuntimeError;
+    expect(classified.cause).toBe(wrapped);
+    expect((classified.cause as { cause?: unknown }).cause).toBe(cause);
+    expect(classified.message).toContain('域名解析失败');
+  });
+
+  it('detail 行为兼容：网络错误 detail 含原始错误全文', () => {
+    const raw = 'connect ECONNREFUSED 127.0.0.1:443';
+    const desc = describeStreamError(new Error(raw));
+    expect(desc.detail).toBe(raw);
   });
 });

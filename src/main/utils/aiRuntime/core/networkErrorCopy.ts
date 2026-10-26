@@ -1,0 +1,150 @@
+/**
+ * networkErrorCopy — 网络类传输失败的类别判定与用户文案纯核心
+ * 1. 从错误码 / 文案 / cause 链判定网络失败类别：DNS 解析失败、连接拒绝、网络不可达（离线）、超时
+ * 2. 文案构造收口单一出口（供错误分类与日志共用）；不可判定返回 undefined，由调用方回落通用文案
+ * 3. 纯函数无副作用；cause 链走查有界（深度 / 分支 / 链节上限）且循环引用安全
+ */
+
+/** 网络失败类别（可判定的四类） */
+export type NetworkFailureKind = 'dns' | 'refused' | 'offline' | 'timeout';
+
+/** 网络失败判定结果（类别 + 结构化错误码；文案命中时缺省 code） */
+export interface NetworkFailure {
+  /** 失败类别 */
+  kind: NetworkFailureKind;
+  /** 命中的底层错误码（如 ENOTFOUND；仅结构化字段命中时存在） */
+  code?: string;
+}
+
+/** cause 链走查上限：深度 8、聚合分支 4、总链节 16（防循环引用与超长链） */
+const MAX_CAUSE_DEPTH = 8;
+const MAX_AGGREGATE_BRANCH = 4;
+const MAX_LINKS = 16;
+
+/** 错误码精确匹配表（按类别优先级排列：dns > refused > offline > timeout） */
+const KIND_CODE_PATTERNS: ReadonlyArray<readonly [NetworkFailureKind, RegExp]> = [
+  ['dns', /^(?:ENOTFOUND|EAI_AGAIN)$/i],
+  ['refused', /^(?:ECONNREFUSED|ConnectionRefused)$/i],
+  ['offline', /^(?:ENETUNREACH|EHOSTUNREACH)$/i],
+  ['timeout', /^(?:ETIMEDOUT|ETIMEOUT)$/i],
+];
+
+/** 错误文案关键词匹配表（词边界匹配，与错误码表同序） */
+const KIND_TEXT_PATTERNS: ReadonlyArray<readonly [NetworkFailureKind, RegExp]> = [
+  ['dns', /\b(?:ENOTFOUND|EAI_AGAIN)\b|\bgetaddrinfo\b/i],
+  ['refused', /\bECONNREFUSED\b|\bConnectionRefused\b|\bUnable to connect\b/i],
+  [
+    'offline',
+    /\b(?:ENETUNREACH|EHOSTUNREACH)\b|\bnetwork is unreachable\b|\bFailedToOpenSocket\b/i,
+  ],
+  ['timeout', /\bETIMEDOUT\b|\bRequest timed out\b|\btimeout\b|\btimed out\b/i],
+];
+
+/** 各类别用户文案（timeout 与既有通用网络文案保持一致，作为回落基础） */
+const KIND_MESSAGES: Record<NetworkFailureKind, string> = {
+  dns: 'AI 服务域名解析失败，请检查网络、DNS 或代理设置',
+  refused: 'AI 服务拒绝连接，请检查服务地址、端口与代理配置',
+  offline: '网络不可达，请检查本机网络连接后重试',
+  timeout: 'AI 调用超时，请检查网络后重试',
+};
+
+// 按类别优先级匹配错误码（大小写不敏感精确匹配）
+function matchByCode(code: string | undefined): NetworkFailureKind | undefined {
+  if (!code) {
+    return undefined;
+  }
+  for (const [kind, pattern] of KIND_CODE_PATTERNS) {
+    if (pattern.test(code)) {
+      return kind;
+    }
+  }
+  return undefined;
+}
+
+// 按类别优先级匹配错误文案（词边界关键词）
+function matchByText(message: string | undefined): NetworkFailureKind | undefined {
+  if (!message) {
+    return undefined;
+  }
+  for (const [kind, pattern] of KIND_TEXT_PATTERNS) {
+    if (pattern.test(message)) {
+      return kind;
+    }
+  }
+  return undefined;
+}
+
+/** cause 链走查队列链节（错误值 + 当前深度） */
+interface CauseLink {
+  value: unknown;
+  depth: number;
+}
+
+/**
+ * 判定网络失败类别：BFS 走查 cause / errors 链（外层优先），有界且循环安全。
+ * 单链节先匹配结构化错误码、再匹配文案；全部链节未命中返回 undefined。
+ * @param error 原始错误（Error / 伪错误对象 / 字符串均可）
+ */
+export function classifyNetworkFailure(error: unknown): NetworkFailure | undefined {
+  // 已访问集合：防循环引用重复走查
+  const seen = new Set<object>();
+  const queue: CauseLink[] = [{ value: error, depth: 0 }];
+  let links = 0;
+
+  while (links < MAX_LINKS) {
+    const link = queue.shift();
+    if (!link) {
+      break;
+    }
+    links += 1;
+    const { value, depth } = link;
+
+    // 字符串链节直接按文案判定
+    if (typeof value === 'string') {
+      const textHit = matchByText(value);
+      if (textHit) {
+        return { kind: textHit };
+      }
+      continue;
+    }
+    if (typeof value !== 'object' || value === null || seen.has(value)) {
+      continue;
+    }
+    seen.add(value);
+
+    const record = value as Record<string, unknown>;
+    const code = typeof record.code === 'string' ? record.code : undefined;
+    const message = typeof record.message === 'string' ? record.message : undefined;
+    const kind = matchByCode(code) ?? matchByText(message);
+    if (kind) {
+      return code ? { kind, code } : { kind };
+    }
+    if (depth >= MAX_CAUSE_DEPTH) {
+      continue;
+    }
+    // cause 单链 + errors 聚合分支（聚合分支数量有界）
+    if ('cause' in record) {
+      queue.push({ value: record.cause, depth: depth + 1 });
+    }
+    if (Array.isArray(record.errors)) {
+      for (const nested of record.errors.slice(0, MAX_AGGREGATE_BRANCH)) {
+        queue.push({ value: nested, depth: depth + 1 });
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 网络失败用户文案（单一出口）：类别中文文案 + 底层错误码摘要（仅结构化命中时附加）。
+ * 不可判定返回 undefined，由调用方回落通用文案。
+ * @param error 原始错误
+ */
+export function buildNetworkFailureMessage(error: unknown): string | undefined {
+  const failure = classifyNetworkFailure(error);
+  if (!failure) {
+    return undefined;
+  }
+  const base = KIND_MESSAGES[failure.kind];
+  return failure.code ? `${base}（${failure.code}）` : base;
+}
