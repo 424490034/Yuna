@@ -3968,6 +3968,10 @@ async function buildTurnSystemAppend(
       // info 溢出保底阶梯：恒注入规则强制降级为索引（规则全文块置空）
       degradeRulesToIndex: opts?.degradeRulesToIndex === true,
     });
+    // info 规则预算降级文案观测：降级条目已索引化注入（rulesIndexBlock），此处汇总留痕
+    if (prep.ruleBudgetDegradations.length > 0) {
+      aiLogger.warn(`[ide-agent] 规则预算降级: ${prep.ruleBudgetDegradations.join('；')}`);
+    }
     // info 显式 ./slug 技能触发：fire-and-forget 更新使用统计（uses_count/last_used，失败静默）
     const skillHitForStats = matchSkillPrefix(userText, skills);
     if (skillHitForStats) {
