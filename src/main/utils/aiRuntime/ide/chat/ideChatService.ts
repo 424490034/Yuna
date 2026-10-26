@@ -14522,6 +14522,9 @@ export async function runIdeChatTurn(
       system: cacheSystem,
       tools: pauseAwareTools,
       stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
+      // info 心跳透传：provider 保活帧（SSE 注释/ping）以 raw part 抵达 fullStream，
+      // info 供流适配器看门狗续期（长静默期上游只发心跳不被误杀）
+      includeRawChunks: true,
       // info 轮内 step 边界轻量裁剪（每步 provider 请求前的轻量治理位）：
       // info 纯本地 L1 预算裁剪（工具结果正文占位替换，绝不丢消息、无 LLM 不阻塞）；
       // info 未超限零成本返回 undefined（消息原样发送），超限时 copy-on-write 覆盖本步请求
@@ -15050,6 +15053,8 @@ export async function runIdeChatTurn(
           ? streamTimeoutConfig.idleMs
           : 0,
         ...(secretObfuscator ? { transformText: secretObfuscator.restore } : {}),
+        // info 心跳续期：保活帧预算内回调外层超时管理器同源续期（内层空闲截止由适配器自续）
+        onKeepalive: () => timeoutManager.onChunk(),
       },
       textAcc,
     );
@@ -15432,6 +15437,8 @@ export async function runIdeChatTurn(
             ? streamTimeoutConfig.idleMs
             : 0,
         ...(secretObfuscator ? { transformText: secretObfuscator.restore } : {}),
+          // info 心跳续期：保活帧预算内回调外层超时管理器同源续期
+          onKeepalive: () => timeoutManager.onChunk(),
         },
         textAcc,
       );
@@ -15684,6 +15691,8 @@ export async function runIdeChatTurn(
             ? streamTimeoutConfig.idleMs
             : 0,
         ...(secretObfuscator ? { transformText: secretObfuscator.restore } : {}),
+          // info 心跳续期：保活帧预算内回调外层超时管理器同源续期
+          onKeepalive: () => timeoutManager.onChunk(),
         },
         textAcc,
       );
@@ -15835,6 +15844,8 @@ export async function runIdeChatTurn(
             ? streamTimeoutConfig.idleMs
             : 0,
         ...(secretObfuscator ? { transformText: secretObfuscator.restore } : {}),
+          // info 心跳续期：保活帧预算内回调外层超时管理器同源续期
+          onKeepalive: () => timeoutManager.onChunk(),
         },
         textAcc,
       );

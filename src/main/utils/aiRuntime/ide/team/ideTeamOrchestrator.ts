@@ -1591,6 +1591,9 @@ async function runExpertTask(
         streamText({
           model: createLanguageModel(resolution.config),
           system: buildExpertSystemPrompt(expert),
+          // info 心跳透传：provider 保活帧（SSE 注释/ping）以 raw part 抵达 fullStream，
+          // info 供流适配器看门狗续期（专家执行长静默期上游只发心跳不被误杀）
+          includeRawChunks: true,
           // info 完整任务包：用户请求/计划摘要/全计划分解/任务/验收/依赖 handoffs
           prompt:
             [
