@@ -2,6 +2,7 @@
 // info 管理 MCP Client 生命周期：连接、断开、工具发现、健康检查、重连、通知、资源/提示管理
 
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { EventEmitter } from 'node:events';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import {
@@ -24,6 +25,19 @@ import {
 } from './reconnectStormGuardCore';
 import { computeReconnectDelayMs, isRemoteTransport } from './mcpReconnectLadderCore';
 import { getMcpAuthChallenge } from './mcpAuthRetryCore';
+import {
+  buildMcpReplayBlockedMessage,
+  classifyMcpReplayRisk,
+  extractToolAnnotations,
+  isMcpToolReadonly,
+  shouldBlockReplay,
+} from './mcpReplayGuardCore';
+import {
+  isFinalProgressFrame,
+  shouldBroadcastProgressFrame,
+  MCP_PROGRESS_THROTTLE_MS,
+} from './mcpProgressThrottleCore';
+import { formatMcpProgressText } from './mcpProgressDisplayCore';
 import { extractAuthStatusFromError, planAuthRetry } from '../core/authRetryPolicyCore';
 import {
   buildMcpToolErrorMessage,
@@ -50,6 +64,8 @@ import type {
   McpServerRuntimeState,
   McpServerRuntimeInfo,
   McpTool,
+  McpToolAnnotations,
+  McpToolProgressPayload,
   McpCallToolResponse,
   McpResource,
   McpResourceContent,
@@ -57,6 +73,14 @@ import type {
   McpPromptContent,
   McpServerLogEntry,
 } from './types';
+
+// info 进度节流记账条目（每工具调用独立窗口）
+interface McpProgressThrottleEntry {
+  // info 最近一次实际广播时间戳
+  lastSentAt: number;
+  // info 窗口内待发帧（末帧或调用结束冲刷时补发）
+  pending: McpToolProgressPayload | null;
+}
 
 // info 托管的 server 实例
 interface ManagedServer {
@@ -113,6 +137,9 @@ class McpClientRuntimeClass {
   private ephemeralConfigs = new Map<string, McpServerConfig>();
   // info 活跃的工具调用 (callId → AbortController)
   private activeToolCalls = new Map<string, AbortController>();
+
+  // info 进度广播节流记账（serverId:callId → 窗口状态；调用结束冲刷并清理）
+  private progressThrottleStates = new Map<string, McpProgressThrottleEntry>();
 
   // info 工具列表变更回调（由 McpService 注册，通知 ToolRegistry 同步）
   private onToolListChangedCallback: ((serverId: string) => void) | null = null;
@@ -775,7 +802,7 @@ class McpClientRuntimeClass {
 
       // info 发现工具（cursor 循环分页聚合，：单次请求在 server 自定义
       // pageSize 时静默缺工具）
-      const allTools: Array<{ name: string; description?: string; inputSchema?: unknown }> = [];
+      const allTools: Array<{ name: string; description?: string; inputSchema?: unknown; annotations?: unknown }> = [];
       let toolsCursor: string | undefined = undefined;
       do {
         const toolsResult = await client.listTools({ cursor: toolsCursor });
@@ -788,6 +815,8 @@ class McpClientRuntimeClass {
         // info 畸形 schema 兜底：undefined 与非对象真值（字符串/布尔）
         // 均替换为空 object schema，防直通 jsonSchema() 抛错致整轮 MCP 工具全灭
         inputSchema: normalizeMcpInputSchema(t.inputSchema),
+        // info 注解提取（readOnlyHint 供防重放只读判定；畸形输入回退 undefined）
+        annotations: extractToolAnnotations(t.annotations),
         serverId: config.id,
         serverName: config.name,
       })));
@@ -848,7 +877,7 @@ class McpClientRuntimeClass {
       if (managed?.client) {
         try {
           // info cursor 分页聚合（与 doConnect 同语义）
-          const all: Array<{ name: string; description?: string; inputSchema?: unknown }> = [];
+          const all: Array<{ name: string; description?: string; inputSchema?: unknown; annotations?: unknown }> = [];
           let cursor: string | undefined = undefined;
           do {
             const result = await managed.client.listTools({ cursor });
@@ -860,6 +889,8 @@ class McpClientRuntimeClass {
             name: t.name,
             description: t.description,
             inputSchema: normalizeMcpInputSchema(t.inputSchema),
+            // info 注解提取（与连接时工具发现同语义）
+            annotations: extractToolAnnotations(t.annotations),
             serverId: managed.config.id,
             serverName: managed.config.name,
           })));
@@ -973,14 +1004,34 @@ class McpClientRuntimeClass {
       onprogress: (progress: Progress) => {
         // info 计算进度比率（0-1）；total 缺失/为 0 时分母退化 + clamp 防越界（total 可靠时恒 ≤1）
         const ratio = Math.min(1, Math.max(0, progress.progress / (progress.total || 1)));
-        // info 通知调用方回调（如 StreamManager）
+        // info 通知调用方回调（如 StreamManager；逐帧可达，不受节流影响）
         try {
           onProgress?.(ratio);
         } catch (error) {
           aiLogger.warn('[McpClientRuntime] onProgress 回调异常', { error: String(error) });
         }
-        // info IPC 广播进度到渲染进程
-        void this.broadcastToolCallProgress({ callId: toolCallId, progress: ratio });
+        // info 进度帧预处理：消息折叠单行 + home 缩写 + 行宽截断（计数后缀保可见）
+        const frame: McpToolProgressPayload = {
+          callId: toolCallId,
+          progress: ratio,
+          ...(progress.total !== undefined ? { total: progress.total } : {}),
+          ...(progress.message !== undefined
+            ? {
+                message: formatMcpProgressText({
+                  progress: progress.progress,
+                  total: progress.total,
+                  message: progress.message,
+                  homeDir: os.homedir(),
+                }),
+              }
+            : {}),
+        };
+        // info IPC 广播节流：窗口内合并，末帧必达
+        this.emitToolCallProgressThrottled({
+          serverId,
+          final: isFinalProgressFrame({ progress: progress.progress, total: progress.total }),
+          frame,
+        });
       },
     };
 
@@ -1064,6 +1115,23 @@ class McpClientRuntimeClass {
     } catch (err) {
       // info 超时/取消分层转译：取消优先于超时判定，避免用户中止被误报成超时（或反之）
       const kind = classifyMcpToolError(err, ctrl.signal.aborted);
+      // info 防重放判定：请求已发出且响应未达（超时/连接中断）时，
+      // 副作用工具可能已在服务端执行，不自动重发并返回明确错误
+      const replayRisk = classifyMcpReplayRisk(err, kind);
+      if (
+        shouldBlockReplay({
+          readonlyTool: isMcpToolReadonly(this.findToolAnnotations(serverId, toolName)),
+          risk: replayRisk,
+        })
+      ) {
+        const replayMsg = buildMcpReplayBlockedMessage(toolName, replayRisk);
+        aiLogger.warn(`[McpRuntime] ${managed.config.name} 防重放拦截: ${replayMsg}`);
+        mcpServerLogBuffer.append(serverId, {
+          timestamp: Date.now(), level: 'error',
+          message: replayMsg,
+        });
+        throw new Error(replayMsg);
+      }
       if (kind !== 'other') {
         const rawMsg = err instanceof Error ? err.message : String(err);
         const msg = buildMcpToolErrorMessage(kind, timeoutMs, toolName, rawMsg);
@@ -1076,13 +1144,67 @@ class McpClientRuntimeClass {
       throw err;
     } finally {
       this.activeToolCalls.delete(toolCallId);
+      // info 冲刷进度节流残留帧并清理窗口记账（防吞尾帧）
+      this.flushToolCallProgress(serverId, toolCallId);
+    }
+  }
+
+  // info 查找工具注解（防重放只读判定用；未发现的工具按副作用处理）
+  private findToolAnnotations(serverId: string, toolName: string): McpToolAnnotations | undefined {
+    const managed = this.servers.get(serverId);
+    return managed?.tools.find((tool) => tool.name === toolName)?.annotations;
+  }
+
+  // info 进度广播节流发送：首帧/窗口外帧/末帧立即广播，窗口内帧合并为最新待发帧
+  private emitToolCallProgressThrottled(payload: {
+    // info 所属 server ID（与 callId 组成节流键）
+    serverId: string;
+    // info 是否末帧（完成帧必达）
+    final: boolean;
+    // info 广播载荷
+    frame: McpToolProgressPayload;
+  }): void {
+    const key = `${payload.serverId}:${payload.frame.callId}`;
+    const now = Date.now();
+    const state = this.progressThrottleStates.get(key);
+    const shouldSend = shouldBroadcastProgressFrame({
+      lastSentAt: state?.lastSentAt ?? null,
+      now,
+      final: payload.final,
+      windowMs: MCP_PROGRESS_THROTTLE_MS,
+    });
+    if (shouldSend) {
+      if (state) {
+        state.lastSentAt = now;
+        state.pending = null;
+      } else {
+        this.progressThrottleStates.set(key, { lastSentAt: now, pending: null });
+      }
+      void this.broadcastToolCallProgress(payload.frame);
+      return;
+    }
+    // info 窗口内合并：仅记录最新帧，等待末帧或调用结束冲刷
+    if (state) {
+      state.pending = payload.frame;
+    } else {
+      this.progressThrottleStates.set(key, { lastSentAt: now, pending: payload.frame });
+    }
+  }
+
+  // info 冲刷指定调用的进度节流残留帧并清理记账（调用结束时调用）
+  private flushToolCallProgress(serverId: string, callId: string): void {
+    const key = `${serverId}:${callId}`;
+    const state = this.progressThrottleStates.get(key);
+    this.progressThrottleStates.delete(key);
+    if (state?.pending) {
+      void this.broadcastToolCallProgress(state.pending);
     }
   }
 
   // info 广播工具调用进度到所有渲染窗口
-  // info 参考 LocalModelDownloadService.onProgress 的 BrowserWindow.getAllWindows 模式
+  // info 节流后的帧经此触达全部窗口（跨窗口广播既有行为保持）
   // info 测试环境无 electron 时静默跳过（动态 import 避免 jest 崩溃）
-  private async broadcastToolCallProgress(payload: { callId: string; progress: number }): Promise<void> {
+  private async broadcastToolCallProgress(payload: McpToolProgressPayload): Promise<void> {
     try {
       const { BrowserWindow } = await import('electron');
       for (const win of BrowserWindow.getAllWindows()) {
