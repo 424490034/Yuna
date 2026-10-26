@@ -15,8 +15,8 @@
 - [x] P0-8 **yuna browser 动作缺口确认**（✅ 已对表）：缺 `drag` / `dialog` 两个 action，另 `fill` 与旧逐字 `type` 存在语义差异 → P2 补齐 1~2 天，未补齐不得删 G3a
 - [x] P0-9 **OpenClaw 渠道执行链路确认**（✅ 实证无需切换）：`server/openclaw/**` 对 agentSession/claudeCode/runtimeDriver 零引用；渠道仅用 `core/stream/types`（纯类型）+ `services/agentSessionRuntimeService`（空闲 TTL 登记，不执行）
 - [ ] P0-10 门禁评审：四项污染检测全绿 + PoC 面板可用 + 契约确认 + 退役清单签字，**通过后才进 P1**
-- [ ] P0-12 **副作用隔离（决策 9）**：`setupAxios` 改惰性代理 + `ensureAxios()`；`backendReady` 顶层 IPC 移入 `ensureBackendReady()`；`utils/request.ts` 签名不变（TDD，含「import 面板无 IPC / 无 axios.create」测试）
-- [ ] P0-13 **入口收敛**：新增 `packages/ide/src/features/yuna/panelEntry.ts`；Monaco loader/环境注册加幂等守卫；深链检查脚本接入 `rules:check`
+- [x] P0-12 **副作用隔离（决策 9）**：`setupAxios` 改惰性代理 + `ensureAxios()`；`backendReady` 顶层 IPC 移入 `ensureBackendReady()`；`utils/request.ts` 签名不变（TDD，含「import 面板无 IPC / 无 axios.create」测试）
+- [x] P0-13 **入口收敛**：新增 `packages/ide/src/features/yuna/panelEntry.ts`；Monaco loader/环境注册加幂等守卫；深链检查脚本接入 `rules:check`
 - [ ] P0-14 **副作用基线复跑**：`scanPanelImports` 中 `backendReady` / `setupAxios` 归零，Monaco 与 I18n 标记 `accepted-global`，更新 `panel-import-closure.md`
 
 ## Phase 1：组件落位与插槽
@@ -25,7 +25,7 @@
 
 - [ ] P1-1 `AgentChatPanelProps` 新增 4 个可选插槽：`headerExtra` / `senderPrefix` / `aboveMessages` / `footer`，透传链路（含 `SharedComposerProps` → `ChatComposer`）实现
 - [ ] P1-2 插槽回归：IDE 侧布局与行为无变化（yuna 既有 185 测试全绿 + 手动核对 editor/agent 两布局）
-- [ ] P1-3 插槽渲染断言 Jest 用例（4 插槽注入与缺省不渲染）
+- [x] P1-3 插槽渲染断言 Jest 用例（4 插槽注入与缺省不渲染）
 
 ### 主应用侧（src/renderer/src）
 
@@ -88,6 +88,8 @@
 
 - [ ] Q2-1 Edge 点选元素交互移植：`elementSelectionScript` / `highlightScript` / `ElementSummaryCard` 移入 `AgentBrowserWindowSurface`
 - [ ] Q2-2 旧会话数据如需回捞，另行评估导出/转换方案
+
+
 
 
 
