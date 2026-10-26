@@ -19,6 +19,8 @@ const YUNA_STYLE_DIR = path.join(
   ROOT_DIR,
   'src/renderer/packages/ide/src/features/yuna/styles',
 );
+// 源目录规范化路径前缀（带分隔符，避免同名前缀目录误命中）
+const STYLE_DIR_PREFIX = `${path.resolve(YUNA_STYLE_DIR)}${path.sep}`;
 // 参与作用域改写的 8 个源文件名（与 CLI 保持一致）
 const SOURCE_FILE_NAMES = [
   'index',
@@ -82,8 +84,14 @@ export function yunaScopePlugin(): Plugin {
       server.watcher.add(YUNA_STYLE_DIR);
       // 处理源文件变化
       const handleChange = (file: string): void => {
+        // 规范化事件路径，兼容 Windows 反斜杠与相对路径
+        const normalized = path.resolve(file);
+        // 仅响应 yuna 源目录内的变化，避免降级宿主样式的原生 HMR
+        if (!normalized.startsWith(STYLE_DIR_PREFIX)) {
+          return;
+        }
         // 仅响应 CSS 变化
-        if (path.extname(file).toLowerCase() !== '.css') {
+        if (path.extname(normalized).toLowerCase() !== '.css') {
           return;
         }
         // 清空缓存，下次加载重新改写
