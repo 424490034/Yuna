@@ -88,6 +88,38 @@ function incomingMissesOnlyTrailingAssistantError(prev: ChatMessage[], incoming:
 	return true;
 }
 
+/** loadMessages 可选行为（终态终答守卫等） */
+export type LoadMessagesOptions = {
+	/**
+	 * done 终态刷新专用：incoming 恰好缺失 prev 尾部的正常终答时保留 prev，
+	 * 防止落库写队列时序导致的旧转录把刚追加的终答覆盖为空白（切出切回才恢复）。
+	 * 仅 done 路径携带；rewind/压缩等真实截短不带该标记，不受影响。
+	 */
+	preserveTrailingFinal?: boolean;
+};
+
+/**
+ * 判定 incoming 是否恰好缺失 prev 尾部的正常终答：
+ * 长度恰差 1、前缀全等（chatMessagesListEqual）、尾部为非失败且非空的 assistant。
+ */
+function incomingMissesTrailingFinalAssistant(
+	prev: ChatMessage[],
+	incoming: ChatMessage[],
+): boolean {
+	if (prev.length !== incoming.length + 1 || prev.length === 0) {
+		return false;
+	}
+	const last = prev[prev.length - 1];
+	if (!last || last.role !== 'assistant' || last.status === 'failed') {
+		return false;
+	}
+	// info 空终答无保留价值（真实截短/空轮丢弃场景走正常替换）
+	if (typeof last.content === 'string' && last.content.trim() === '') {
+		return false;
+	}
+	return chatMessagesListEqual(prev.slice(0, -1), incoming);
+}
+
 /**
  * 管理线程列表、当前线程、消息及导航历史。
  * 暴露 resetThreadState() 供切换工作区时统一清空。
@@ -278,7 +310,8 @@ export function useThreads(shell: Shell | undefined) {
 				msgs: ChatMessage[],
 				threadId: string,
 				extra?: { teamSession?: unknown; agentSession?: unknown; codeCliAcpBinding?: unknown }
-			) => void
+			) => void,
+			opts?: LoadMessagesOptions,
 		) => {
 			if (!shell) return;
 			let inflight = loadMessagesInflightByIdRef.current.get(id);
@@ -324,15 +357,24 @@ export function useThreads(shell: Shell | undefined) {
 							// 状态与 messages 在同一批次渲染，消除 useLayoutEffect 级联的额外 render 轮次。
 							startTransition(() => {
 								const incoming = r.messages!;
-								setMsgState((prev) => {
-									if (prev.threadId === id && chatMessagesListEqual(prev.messages, incoming)) {
-										return prev;
-									}
-									if (
-										prev.threadId === id &&
-										incomingMissesOnlyTrailingAssistantError(prev.messages, incoming)
-									) {
-										return prev;
+							setMsgState((prev) => {
+								if (prev.threadId === id && chatMessagesListEqual(prev.messages, incoming)) {
+									return prev;
+								}
+								if (
+									prev.threadId === id &&
+									incomingMissesOnlyTrailingAssistantError(prev.messages, incoming)
+								) {
+									return prev;
+								}
+								// info 终态终答守卫（仅 done 刷新携带 preserveTrailingFinal 时生效）：
+								// info incoming 缺本轮终答（落库时序旧转录）时保留 prev，防终答被覆盖为空白
+								if (
+									prev.threadId === id &&
+									opts?.preserveTrailingFinal &&
+									incomingMissesTrailingFinalAssistant(prev.messages, incoming)
+								) {
+									return prev;
 								}
 								return { messages: incoming, threadId: id };
 							});

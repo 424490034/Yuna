@@ -40,6 +40,7 @@ import { overlayPlanTodoStatuses, type ExecutionTodoItem } from '../utils/planTo
 import { clearPersistedAgentFileChanges } from '../utils/agentFileChangesPersist';
 import { translateChatError, type TFunction } from '../i18n';
 import type { ChatMessage, ChatMessageErrorInfo } from '../types/threadTypes';
+import type { LoadMessagesOptions } from './useThreads';
 import {
 	normalizePlanDraftSubmission,
 	planDraftToParsedPlan,
@@ -90,7 +91,15 @@ type StreamingSendRuntime = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
 	currentId: string | null;
 	setCurrentId: (id: string) => void;
-	loadMessages: (threadId: string) => Promise<unknown>;
+	loadMessages: (
+		threadId: string,
+		onLoad?: (
+			msgs: ChatMessage[],
+			threadId: string,
+			extra?: { teamSession?: unknown; agentSession?: unknown; codeCliAcpBinding?: unknown }
+		) => void,
+		opts?: LoadMessagesOptions,
+	) => Promise<unknown>;
 	refreshThreads: () => Promise<unknown> | void;
 	restoreAgentSession: (threadId: string, snapshot: AgentSessionSnapshot | null | undefined) => void;
 	defaultModel: string;
@@ -224,7 +233,15 @@ type StreamingSubscriptionRuntime = {
 	reconcilePlanFromExecutionTodos: (execTodos: readonly ExecutionTodoItem[] | null) => void;
 	setPlanFilePath: Dispatch<SetStateAction<string | null>>;
 	setPlanFileRelPath: Dispatch<SetStateAction<string | null>>;
-	loadMessages: (threadId: string) => Promise<unknown>;
+	loadMessages: (
+		threadId: string,
+		onLoad?: (
+			msgs: ChatMessage[],
+			threadId: string,
+			extra?: { teamSession?: unknown; agentSession?: unknown; codeCliAcpBinding?: unknown }
+		) => void,
+		opts?: LoadMessagesOptions,
+	) => Promise<unknown>;
 	refreshThreads: () => Promise<unknown> | void;
 	applyTeamPayload: (payload: ChatStreamPayload) => void;
 	/** 漂移同步：主进程 team_session_sync 推送消费（仅挂起提案 id 不一致时重建，防陈旧审批卡） */
@@ -1636,7 +1653,9 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					}
 				}
 
-				void rt.loadMessages(payload.threadId);
+				// info done 终态刷新携带 preserveTrailingFinal：落库写队列时序造成的旧转录
+				// info 若缺本轮终答则保留当前视图（终答刚本地追加），防结果展示为空白
+				void rt.loadMessages(payload.threadId, undefined, { preserveTrailingFinal: true });
 				void rt.refreshThreads();
 			} else if (payload.type === 'error') {
 				rt.recordThoughtSeconds(payload.threadId, 0.3);
@@ -1696,6 +1715,9 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 					// info 错误行已落位当前视图：同步绑定线程，避免报错后 messagesThreadId 仍为 null
 					// info 导致「加载消息 / Plan 对账」两个 effect 永久互相激活触发 Maximum update depth
 					rt.setMessagesThreadId(payload.threadId);
+					// info 立即回读线程消息：主进程已在推 error 前落库 partial 与错误原因行，
+					// info 刷新后已流出内容随错误气泡一并展示（否则内容丢失、需切出切回才恢复）
+					void rt.loadMessages(payload.threadId);
 				} else {
 					void rt.loadMessages(payload.threadId);
 				}
