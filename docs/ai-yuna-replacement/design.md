@@ -10,7 +10,7 @@ canonical_spec: openspec
 
 ## 决策 1：样式隔离 = 复制 CSS + `.yuna-scope` 作用域改写
 
-- **选择**：把 yuna 的 8 个入口级样式文件（`ideEntry.tsx` 第 52-60 行加载清单，另含第 48-51 行 4 个 `@fontsource/inter`）复制到 `src/renderer/src/styles/yuna/`，用 postcss 脚本机械改写后引入；面板挂载根加 `yuna-scope` 类。
+- **选择**：构建期由 postcss 插件读取 yuna 的 8 个入口级样式文件（`ideEntry.tsx` 第 52-60 行加载清单，另含第 48-51 行 4 个 `@fontsource/inter`），机械改写为 `.yuna-scope` 作用域副本并以虚拟模块注入主应用 `index` 入口，**产物不入库**；面板挂载根加 `yuna-scope` 类。
 - **不选原样引入**：实测三个污染源——
   1. `styles/index.css` 含 `* {}` / `html, body {}` / `html[data-theme-switching]` 根级全局重置（`index.css:180-197`）；
   2. 70+ 处 `.ant-*` 引用（`.ant-btn / .ant-modal / .ant-input` 等，`index.css` 53 行、`terminal-window.css` 10 行等）会改写主应用所有 antd 实例外观；
@@ -29,7 +29,7 @@ canonical_spec: openspec
 - **已验证的可行性**：
   - 同一 Vite 工程多入口（`vite.config.ts:521-527`：`index` 与 `ide` 同一 config、同一依赖树、同一 React 19/antd 版本），无版本冲突；
   - `packages/ide` 无独立 package.json，`tsconfig.json` 为 `paths: { "*": ["./*"] }`，源码一律相对路径导入；
-  - 面板依赖树（panel/shell/sidebar/hooks/utils）**自 import CSS：0 处、模块级 document/window 副作用：0 处**——import 组件本身不引入任何样式或副作用；
+  - 面板依赖树（panel/shell/sidebar/hooks/utils）**自 import CSS：0 处**（A5 实测确认）；**模块级副作用：非 0**——A5 实测真实副作用 5 文件 / 16 处（`backendReady` IPC 注册、`setupAxios` axios 实例与拦截器、Monaco loader/环境注册、`I18nContext` globalThis 写入），故 import 面板前必须先做副作用隔离（见决策 9）；
   - 依赖树中会自拖样式的是 `AppMainWorkspace / EditorMainPanel / AppWorkspaceWelcome / EditorLeftSidebar`（自 import `editor-layout.css` 79KB），**四个都不是本方案嵌入目标**，组合组件时避开。
 - **代价与接受**：主应用与 ide「完全独立」的边界打开一个受控口子；换取单份维护、yuna 更新自动生效。
 
@@ -253,4 +253,23 @@ P0 技术验证（门禁）→ P1 组件落位 → P2 域管道与域行为重�
 | R16 | 构建期 CSS 插件影响 HMR 与首屏构建耗时 | 中 | 虚拟模块 + 缓存；P0 实测 dev 启动与热更 |
 | R17 | ACP 模式在非 IDE 窗口的会话/审批交互缺失 | 中 | P2 与终端抽屉联调，审批闸门沿用既有实现 |
 | R18 | `drag` / `dialog` 在真实站点兼容性不足 | 中 | P2 行为测试 + 真实站点抽样；未通过不得删 G3a |
+
+## 决策 9：面板副作用隔离（A5 实测定稿）
+
+> 依据：`docs/ai-yuna-replacement/panel-import-closure.md`（227 文件闭包；CSS 0 处；真实副作用 5 文件 / 16 处）。原「import 面板无副作用」的假设被证伪。
+
+- **必须切断（I/O 与可冲突注册）**：
+  1. `packages/ide/src/config/setupAxios.ts`：`axiosInstance` 改为**惰性代理**（首次属性访问时创建实例并安装拦截器），新增 `ensureAxios()` 幂等入口；模块加载不再 `axios.create`。
+  2. `packages/ide/src/utils/backendReady.ts`：顶层 `ipcRenderer.once('backend:ready')` 与 `invokeMessage` 移入 `ensureBackendReady()`，由 `ensureAxios()` 首调时触发；模块加载零 IPC。
+  3. `utils/request.ts` 的 `export const request = axiosInstance` 保持签名不变（代理对象），调用方无感。
+- **幂等守卫（保留 eager，登记为已接受）**：
+  1. `monacoSetup.ts` 的 `loader.config({ monaco })` 与 `monacoEnvironment.ts` 的 `installMonacoEnvironment()` 加 `globalThis` 单次守卫；重复 import 不产生第二次注册。
+  2. `I18nContext.tsx` 的 `globalThis.__yunaI18nContext` 写入是 Fast Refresh 安全模式，非 I/O，保留。
+- **入口收敛**：新增 `packages/ide/src/features/yuna/panelEntry.ts`，主应用仅从此入口 import 面板/侧栏/中心列与必要类型，禁止深链引用 `features/yuna/**`；由检查脚本在 `rules:check` 中拦截深链。
+- **验收**：
+  1. 新增 Jest：`import '../panelEntry'` 后断言无 `window.electron.ipcRenderer.once/invokeMessage` 调用、无 `axios.create` 调用、Monaco 配置最多一次。
+  2. `scanPanelImports` 真实副作用基线中，`backendReady` / `setupAxios` 两类归零；Monaco 与 I18n 标记为 `accepted-global`。
+  3. IDE 侧既有行为不回退（185 测试全绿）。
+- **不选「独立窗口/进程承载」**：thread 共享与交互成本高，且当前副作用可在模块层收敛。
+- **不选「主应用侧幂等兜底」单独使用**：会保留隐式耦合，且双 axios 实例在主应用已有 `setupAxios` 的前提下难以保证拦截器顺序。
 

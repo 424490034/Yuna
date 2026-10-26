@@ -4,17 +4,20 @@
 
 ## Phase 0：技术验证（spike，不写产品代码）
 
-- [ ] P0-1 编写 `.yuna-scope` 作用域化脚本（postcss）：类选择器前缀、`html/body/*` 重置剥离、`:root[data-ui-style]` 变量选择器改写、`.ant-*` 前缀化，输出选择器统计报告
+- [x] P0-1 编写 `.yuna-scope` 作用域化脚本（postcss）：类选择器前缀、`html/body/*` 重置剥离、`:root[data-ui-style]` 变量选择器改写、`.ant-*` 前缀化，输出选择器统计报告
 - [ ] P0-2 冲突检测：改写产物与 `src/renderer/index.css`、Tailwind 工具类做选择器交集比对，产出残留冲突清单并处理
-- [ ] P0-3 核对字体：主应用 `index.tsx` 的 `@fontsource/inter` 引入情况，决定复用或补引
+- [x] P0-3 核对字体：主应用 `index.tsx` 的 `@fontsource/inter` 引入情况，决定复用或补引
 - [ ] P0-4 `AgentChatPanel` 挂载 PoC：在终端抽屉内以 `.yuna-scope` 根 + I18nContext 包装渲染，验证样式完整、无主应用观感污染（含面板内 antd 实例）
-- [ ] P0-5 盘点 `AgentChatPanel` 实际 import 闭包（`useAgentChatPanelProps` 组装链），确认 shell context（`appShellContexts` 等）依赖点与 props 替代方案
-- [ ] P0-11 Vite 接入验证：虚拟模块注入作用域 CSS，dev/build 同源、产物不入库，实测 HMR 与首屏构建耗时
+- [x] P0-5 盘点 `AgentChatPanel` 实际 import 闭包（`useAgentChatPanelProps` 组装链），确认 shell context（`appShellContexts` 等）依赖点与 props 替代方案
+- [x] P0-11 Vite 接入验证：虚拟模块注入作用域 CSS，dev/build 同源、产物不入库，实测 HMR 与首屏构建耗时（插件与单测已落地：scripts/yuna-scope/plugin.ts；真实 dev 注入/HMR 端到端待 P0-4 验证）
 - [x] P0-6 `featureType` 契约定稿：`FeatureEnvelope` payload、`chatRpc` 路由规则、流式事件契约（文档落 `docs/ai-yuna-replacement/` 增补）
 - [x] P0-7 **旧体系退役面确认清单**（✅ 已产出）：G1 `runtimes/claudeCode` / G2 旧域 agent 聊天装配层 / G3a `edgePlaywright/tools` / G3b `core/stream` 执行链 / G4 `mastra` + subagents 的 Mastra 专属部分；另有降级冻结清单（D3 agentSession、D4 subagent 注册表、D5 gateway、D6 core 共用模块）与保留清单（design.md 决策 8）
 - [x] P0-8 **yuna browser 动作缺口确认**（✅ 已对表）：缺 `drag` / `dialog` 两个 action，另 `fill` 与旧逐字 `type` 存在语义差异 → P2 补齐 1~2 天，未补齐不得删 G3a
 - [x] P0-9 **OpenClaw 渠道执行链路确认**（✅ 实证无需切换）：`server/openclaw/**` 对 agentSession/claudeCode/runtimeDriver 零引用；渠道仅用 `core/stream/types`（纯类型）+ `services/agentSessionRuntimeService`（空闲 TTL 登记，不执行）
 - [ ] P0-10 门禁评审：四项污染检测全绿 + PoC 面板可用 + 契约确认 + 退役清单签字，**通过后才进 P1**
+- [ ] P0-12 **副作用隔离（决策 9）**：`setupAxios` 改惰性代理 + `ensureAxios()`；`backendReady` 顶层 IPC 移入 `ensureBackendReady()`；`utils/request.ts` 签名不变（TDD，含「import 面板无 IPC / 无 axios.create」测试）
+- [ ] P0-13 **入口收敛**：新增 `packages/ide/src/features/yuna/panelEntry.ts`；Monaco loader/环境注册加幂等守卫；深链检查脚本接入 `rules:check`
+- [ ] P0-14 **副作用基线复跑**：`scanPanelImports` 中 `backendReady` / `setupAxios` 归零，Monaco 与 I18n 标记 `accepted-global`，更新 `panel-import-closure.md`
 
 ## Phase 1：组件落位与插槽
 
@@ -85,3 +88,7 @@
 
 - [ ] Q2-1 Edge 点选元素交互移植：`elementSelectionScript` / `highlightScript` / `ElementSummaryCard` 移入 `AgentBrowserWindowSurface`
 - [ ] Q2-2 旧会话数据如需回捞，另行评估导出/转换方案
+
+
+
+
