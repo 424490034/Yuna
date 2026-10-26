@@ -2,6 +2,10 @@
 /**
  * 思考回放护栏 — Anthropic 路径发送前签名卫生 + 签名类 400 透明重试 + 端点级拒绝闩锁
  *
+ * 回放阶梯（逐级降级，高一级失败才升下一级）：
+ * 0. 发送前序列化层已跳过无签名思考块（SDK 告警不上线、native 路径不组装）——
+ *    无签名块天然不进请求体，历史层不做预剥：预剥会每轮刷观测告警，
+ *    且按「有无 signature」一刀切会误删仅含脱敏密文的合法思考块；
  * 1. 跨模型预剥：历史思考块携带签发模型戳，与当前模型不一致时发送前移除完整性载荷
  *    （签名/脱敏密文均绑定签发模型，跨模型回传会被 provider 判为失配）；
  * 2. 签名类 400 自恢复：命中「签名无效/签名必填」特征时剥除全部思考完整性载荷重试一次
@@ -10,6 +14,7 @@
  *    后续轮次发送前直接预剥——前缀与成功重试形态一致，prompt cache 恢复稳定命中，
  *    不再对注定失败的签名回放重复付出 400 往返。闩锁按端点身份键控：
  *    本中间件可见身份为 provider+modelId，作为 (baseUrl, modelId) 的最近似键。
+ * 拒绝告警仅在闩锁切换时报一次（warn），后续轮次静默预剥。
  */
 import { wrapLanguageModel, type LanguageModelMiddleware } from 'ai';
 import type { LanguageModelV3, LanguageModelV3Prompt, SharedV3ProviderOptions } from '@ai-sdk/provider';
