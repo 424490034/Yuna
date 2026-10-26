@@ -14744,6 +14744,7 @@ export async function runIdeChatTurn(
         )
         .digest('hex')
         .slice(0, 10);
+      // info cacheSystem 可能是字符串或 system 消息数组，hash 前统一经 cacheSystemText 渲染（与 4 处 dump 同源）
       const systemHash = createHash('sha1').update(cacheSystemText).digest('hex').slice(0, 10);
       // info 稳定前缀指纹：以真实 wire tools/system 字节计算，跨轮一致性与工具变更失效可观测
       const stablePrefix = stablePrefixFreezer.get(
@@ -16677,7 +16678,7 @@ export async function runIdeChatTurn(
       ? `${errorDesc.message}\n\n${overflowExhaustedWarning}`
       : errorDesc.message;
     aiLogger.error(
-      `[ide-agent] 对话轮失败: threadId=${threadId}, error=${err instanceof Error ? err.message : String(err)}`,
+      `[ide-agent] 对话轮失败: threadId=${threadId}, error=${err instanceof Error ? err.message : String(err)} stack=${err instanceof Error ? err.stack?.replace(/\s+/g, ' | ') : ''}`,
     );
     // info 先落库（partial + 错误原因行）再推 error：渲染层收到 error 后会立即回读线程消息
     // info 恢复已流出 partial，顺序倒挂会让回读命中落库前的旧转录，内容只能切出切回才恢复

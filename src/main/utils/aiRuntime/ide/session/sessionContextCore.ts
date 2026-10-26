@@ -147,6 +147,11 @@ export function deriveCurrentView(entries: readonly SessionEntry[]): SessionCurr
       const idx = entry.parentId ? items.findIndex((it) => it.entryId === entry.parentId) : -1;
       const kept = idx >= 0 ? items.slice(0, idx + 1) : entry.parentId ? items : [];
       const dropped = items.length - kept.length;
+      // info 编辑重发等空分叉：无摘要或未丢弃消息时不生成压缩卡
+      if (!entry.summary.trim()) {
+        items = kept;
+        continue;
+      }
       items = [
         ...kept,
         buildSummaryMessage(entry, {
@@ -233,6 +238,10 @@ export function deriveTranscriptView(entries: readonly SessionEntry[]): SessionT
       const forkIdx = entry.parentId ? items.findIndex((it) => it.entryId === entry.parentId) : -1;
       const kept = forkIdx >= 0 ? forkIdx + 1 : beforeCount;
       const dropped = Math.max(0, beforeCount - kept);
+      // info 全量视图同样不为空分叉生成压缩卡
+      if (!entry.summary.trim()) {
+        continue;
+      }
       items.push(
         buildSummaryMessage(entry, {
           summary: entry.summary,
