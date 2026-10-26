@@ -8,13 +8,20 @@
  *    且按「有无 signature」一刀切会误删仅含脱敏密文的合法思考块；
  * 1. 跨模型预剥：历史思考块携带签发模型戳，与当前模型不一致时发送前移除完整性载荷
  *    （签名/脱敏密文均绑定签发模型，跨模型回传会被 provider 判为失配）；
- * 2. 签名类 400 自恢复：命中「签名无效/签名必填」特征时剥除全部思考完整性载荷重试一次
- *    （SDK 对无签名思考块仅告警跳过，重试请求不再触发失配校验）；
+ * 2. 400 自恢复（按拒绝分型，各重试一次）：
+ *    2a. 签名类：命中「签名无效/签名必填」特征时剥除全部思考完整性载荷重试一次
+ *        （SDK 对无签名思考块仅告警跳过，重试请求不再触发失配校验）；
+ *    2b. 前缀绑定失配：签名特征与「会话前缀已改写」特征同时命中时，同样剥完整性重试一次；
+ *        分型仅用于日志与观测计数——中间件层没有块级会话记忆，两类拒绝的恢复动作一致；
+ *    压缩类错误（compaction_* 字样）一律排除：其 400 文案可能夹带 signature 字样，
+ *    归入回放族会误剥完整性并误钉闩锁；
  * 3. 端点级拒绝闩锁：重试决策同时按（provider, modelId）钉住「该端点拒绝思考回放」，
  *    后续轮次发送前直接预剥——前缀与成功重试形态一致，prompt cache 恢复稳定命中，
  *    不再对注定失败的签名回放重复付出 400 往返。闩锁按端点身份键控：
  *    本中间件可见身份为 provider+modelId，作为 (baseUrl, modelId) 的最近似键。
  * 拒绝告警仅在闩锁切换时报一次（warn），后续轮次静默预剥。
+ * 4. 观测反馈环：预剥块数与 400 恢复次数写入进程级计数，轮次收尾按增量汇总打点，
+ *    静默降级不再只存在于单条 warn 里。
  */
 import { wrapLanguageModel, type LanguageModelMiddleware } from 'ai';
 import type { LanguageModelV3, LanguageModelV3Prompt, SharedV3ProviderOptions } from '@ai-sdk/provider';
@@ -25,6 +32,61 @@ const THINKING_REPLAY_REJECTION_PATTERNS: RegExp[] = [
   /invalid\s+`?signature`?\s+in\s+`?thinking`?(?:\s+block)?/i,
   /thinking\.signature\b[^"'\n]{0,32}\brequired\b/i,
 ];
+
+// info 前缀绑定失配特征（会话前缀被改写后，provider 拒绝已绑定的历史思考块）
+const THINKING_PREFIX_BINDING_PATTERN =
+  /(?:bound to a different conversation|block_binding\.prefix_mismatch_behavior|prefix_mismatch_behavior)/i;
+
+// info 压缩类错误特征：压缩 400 可能夹带 signature 字样，不得归入回放族
+const THINKING_COMPACTION_PATTERN = /\bcompaction_[a-z_]+\b/i;
+
+/** 思考回放拒绝分型（前缀绑定失配先于签名档判定，仅用于日志与观测） */
+export type ThinkingReplayRejectionKind = 'prefix-binding' | 'signature';
+
+/** 护栏观测计数（进程级累加，轮次收尾按增量读取） */
+export interface ThinkingReplayGuardStats {
+  /** 跨模型签发剔除块数 */
+  crossModelStripped: number;
+  /** 闩锁预剥块数 */
+  latchPreStripped: number;
+  /** 签名类 400 自恢复次数 */
+  signatureRecovered: number;
+  /** 前缀绑定失配自恢复次数 */
+  prefixBindingRecovered: number;
+}
+
+// info 观测计数（进程级；仅累计，轮次侧读增量）
+const guardStats: ThinkingReplayGuardStats = {
+  crossModelStripped: 0,
+  latchPreStripped: 0,
+  signatureRecovered: 0,
+  prefixBindingRecovered: 0,
+};
+
+/** 读取护栏观测计数快照（副本，防外部改写） */
+export function getThinkingReplayGuardStats(): ThinkingReplayGuardStats {
+  return { ...guardStats };
+}
+
+/** 计算相对快照的增量（轮次收尾打点用） */
+export function diffThinkingReplayGuardStats(
+  since: ThinkingReplayGuardStats,
+): ThinkingReplayGuardStats {
+  return {
+    crossModelStripped: guardStats.crossModelStripped - since.crossModelStripped,
+    latchPreStripped: guardStats.latchPreStripped - since.latchPreStripped,
+    signatureRecovered: guardStats.signatureRecovered - since.signatureRecovered,
+    prefixBindingRecovered: guardStats.prefixBindingRecovered - since.prefixBindingRecovered,
+  };
+}
+
+/** 重置护栏观测计数（测试用） */
+export function resetThinkingReplayGuardStatsForTests(): void {
+  guardStats.crossModelStripped = 0;
+  guardStats.latchPreStripped = 0;
+  guardStats.signatureRecovered = 0;
+  guardStats.prefixBindingRecovered = 0;
+}
 
 // info 端点级思考回放拒绝闩锁（provider+modelId 键控；进程生命周期内存态，随重启自然清空）
 const thinkingReplayDisabledEndpoints = new Set<string>();
@@ -73,15 +135,38 @@ function readErrorTexts(error: unknown): { statusCode?: number; texts: string[] 
   return { statusCode: record.statusCode, texts };
 }
 
-/** 判断是否为思考签名类拒绝（已知 400 状态时必须命中特征；无状态信息时仅凭高特异性特征判定） */
-export function isThinkingReplayRejection(error: unknown): boolean {
+/**
+ * 判定思考回放拒绝并分型（已知 400 状态时必须命中特征；无状态信息时仅凭高特异性特征判定）。
+ * 前缀绑定失配要求签名特征与绑定失配特征同时命中（避免把普通文案误判为回放族）；
+ * 压缩类错误一律排除。
+ */
+export function classifyThinkingReplayRejection(
+  error: unknown,
+): ThinkingReplayRejectionKind | undefined {
   const { statusCode, texts } = readErrorTexts(error);
   if (statusCode !== undefined && statusCode !== 400) {
-    return false;
+    return undefined;
   }
-  return texts.some((text) =>
-    THINKING_REPLAY_REJECTION_PATTERNS.some((pattern) => pattern.test(text)),
-  );
+  let kind: ThinkingReplayRejectionKind | undefined;
+  for (const text of texts) {
+    if (THINKING_COMPACTION_PATTERN.test(text)) {
+      continue;
+    }
+    const hasSignature = THINKING_REPLAY_REJECTION_PATTERNS.some((pattern) => pattern.test(text));
+    if (!hasSignature) {
+      continue;
+    }
+    if (THINKING_PREFIX_BINDING_PATTERN.test(text)) {
+      return 'prefix-binding';
+    }
+    kind = 'signature';
+  }
+  return kind;
+}
+
+/** 判断是否为思考回放族拒绝（签名类或前缀绑定失配） */
+export function isThinkingReplayRejection(error: unknown): boolean {
+  return classifyThinkingReplayRejection(error) !== undefined;
 }
 
 /** 读取 reasoning part 的 providerOptions（缺失返回 undefined） */
@@ -161,11 +246,52 @@ export function stripAllReasoningIntegrity(prompt: LanguageModelV3Prompt): Langu
   return changed ? next : prompt;
 }
 
+/** 统计 prompt 中携带 anthropic 完整性载荷的 reasoning part 数（观测计数用） */
+export function countReasoningIntegrityParts(prompt: LanguageModelV3Prompt): number {
+  let count = 0;
+  for (const message of prompt) {
+    if (message.role !== 'assistant' || !Array.isArray(message.content)) {
+      continue;
+    }
+    for (const part of message.content) {
+      if (part.type !== 'reasoning') {
+        continue;
+      }
+      const options = readReasoningOptions(part);
+      if (options && 'anthropic' in options) {
+        count += 1;
+      }
+    }
+  }
+  return count;
+}
+
 /** 取错误可读摘要（日志用） */
 function describeError(error: unknown): string {
   const { statusCode, texts } = readErrorTexts(error);
   const head = texts[0] ?? String(error);
   return `status=${statusCode ?? '?'} ${head.slice(0, 300)}`;
+}
+
+/** 记录一次 400 自恢复：钉闩锁 + 分型计数 + 单条告警（两类拒绝恢复动作一致，仅文案分型） */
+function recoverFromThinkingReplayRejection(
+  kind: ThinkingReplayRejectionKind,
+  error: unknown,
+  model: Pick<LanguageModelV3, 'provider' | 'modelId'>,
+): void {
+  // info 先钉后重试：重试即便再失败，下轮也预剥，不再重复注定失败的往返
+  markThinkingReplayDisabled(model);
+  if (kind === 'prefix-binding') {
+    guardStats.prefixBindingRecovered += 1;
+    aiLogger.warn(
+      `[thinkingReplayGuard] 思考前缀绑定失配（会话前缀改写），钉住端点回放闩锁并剥完整性重试一次：${describeError(error)}`,
+    );
+    return;
+  }
+  guardStats.signatureRecovered += 1;
+  aiLogger.warn(
+    `[thinkingReplayGuard] 思考签名类拒绝，钉住端点回放闩锁并剥完整性重试一次：${describeError(error)}`,
+  );
 }
 
 /** 创建思考回放护栏中间件（跨模型预剥 + 签名类 400 去完整性透明重试一次） */
@@ -183,35 +309,35 @@ export function createThinkingReplayGuard(): LanguageModelMiddleware {
       // info 闩锁预剥：该端点+模型已学习到拒绝思考回放，后续轮次直接剥完整性载荷，
       // info 前缀与成功重试形态一致——prompt cache 恢复稳定命中，不再重复注定失败的 400 往返
       if (isThinkingReplayDisabled(model)) {
+        const preStripCount = countReasoningIntegrityParts(nextPrompt);
         const preStripped = stripAllReasoningIntegrity(nextPrompt);
         if (preStripped !== nextPrompt) {
           nextPrompt = preStripped;
           changed = true;
+          guardStats.latchPreStripped += preStripCount;
         }
       }
       if (!changed) {
         return params;
       }
       if (strippedCount > 0) {
+        guardStats.crossModelStripped += strippedCount;
         aiLogger.warn(
           `[thinkingReplayGuard] 跨模型思考完整性剔除 ${strippedCount} 块（签发与当前 ${model.modelId} 不一致）`,
         );
       }
       return { ...params, prompt: nextPrompt };
     },
-    // info 流式：签名类 400 → 先钉闩锁再剥完整性重试一次（单次，不循环）
+    // info 流式：回放族 400 → 先钉闩锁再剥完整性重试一次（单次，不循环）
     async wrapStream({ doStream, params, model }) {
       try {
         return await doStream();
       } catch (error) {
-        if (!isThinkingReplayRejection(error)) {
+        const kind = classifyThinkingReplayRejection(error);
+        if (!kind) {
           throw error;
         }
-        // info 先钉后重试：重试即便再失败，下轮也预剥，不再重复注定失败的往返
-        markThinkingReplayDisabled(model);
-        aiLogger.warn(
-          `[thinkingReplayGuard] 思考签名类拒绝，钉住端点回放闩锁并剥完整性重试一次：${describeError(error)}`,
-        );
+        recoverFromThinkingReplayRejection(kind, error, model);
         return await model.doStream({
           ...params,
           prompt: stripAllReasoningIntegrity(params.prompt),
@@ -223,14 +349,11 @@ export function createThinkingReplayGuard(): LanguageModelMiddleware {
       try {
         return await doGenerate();
       } catch (error) {
-        if (!isThinkingReplayRejection(error)) {
+        const kind = classifyThinkingReplayRejection(error);
+        if (!kind) {
           throw error;
         }
-        // info 先钉后重试：重试即便再失败，下轮也预剥，不再重复注定失败的往返
-        markThinkingReplayDisabled(model);
-        aiLogger.warn(
-          `[thinkingReplayGuard] 思考签名类拒绝，钉住端点回放闩锁并剥完整性重试一次：${describeError(error)}`,
-        );
+        recoverFromThinkingReplayRejection(kind, error, model);
         return await model.doGenerate({
           ...params,
           prompt: stripAllReasoningIntegrity(params.prompt),

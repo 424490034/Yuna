@@ -57,6 +57,8 @@ import {
 import { readAgentBehavior } from '../prompts/agentBehaviorCore';
 import { collectStreamResult } from '../../core/streamCollector';
 import { extractStepUsage } from '../../core/usageObserver';
+// info 思考回放护栏观测：轮首快照、轮尾按增量汇总（静默降级可观测）
+import { diffThinkingReplayGuardStats, getThinkingReplayGuardStats } from '../../core/thinkingReplayGuard';
 // info provider usage 回流：实测输入 token 校准本地估算
 import { recordMeasuredUsage } from './tokenizer/tokenizerFacade';
 // info 官方 count_tokens 端点：预算临界复核（失败自动降级本地）
@@ -14304,6 +14306,8 @@ export async function runIdeChatTurn(
       threadId,
       modelId: resolution.config.modelId,
     });
+    // info 思考回放护栏轮首快照：轮尾按增量打点，护栏预剥/自恢复不再静默
+    const replayStatsAtTurnStart = getThinkingReplayGuardStats();
     const prevTurnAt = threadLastTurnAt.get(threadId) ?? 0;
     const ideCacheCold =
       prevTurnAt > 0 && turnStartedAt - prevTurnAt > MID_TURN_TRIM_IDLE_FLUSH_MS;
@@ -15869,6 +15873,18 @@ export async function runIdeChatTurn(
     aiLogger.info(
       `[ide-agent] 对话轮完成: threadId=${threadId}, finishReason=${summary.finishReason ?? 'unknown'}, toolCalls=${summary.toolCalls.length}, chars=${summary.text.length}`,
     );
+    // info 思考回放护栏本轮增量：任一计数非零时补一条汇总，静默降级可观测
+    const replayDelta = diffThinkingReplayGuardStats(replayStatsAtTurnStart);
+    const replayTotal =
+      replayDelta.crossModelStripped +
+      replayDelta.latchPreStripped +
+      replayDelta.signatureRecovered +
+      replayDelta.prefixBindingRecovered;
+    if (replayTotal > 0) {
+      aiLogger.info(
+        `[ide-agent] 思考回放护栏本轮: 跨模型剔除=${replayDelta.crossModelStripped}, 闩锁预剥=${replayDelta.latchPreStripped}, 签名类恢复=${replayDelta.signatureRecovered}, 前缀失配恢复=${replayDelta.prefixBindingRecovered}`,
+      );
+    }
     // info 回合结束冻结外部浏览器标签页（停止动画页的 CPU/GPU 占用；上游同款语义，尽力而为不阻断收尾）
     if (resolveCapabilityToolPlan(readCapabilitySettings()).browserTool) {
       void getIdeToolWorkerClient()

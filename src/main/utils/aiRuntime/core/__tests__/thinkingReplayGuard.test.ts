@@ -3,18 +3,24 @@
  */
 import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3Prompt } from '@ai-sdk/provider';
 import {
+  classifyThinkingReplayRejection,
+  countReasoningIntegrityParts,
   createThinkingReplayGuard,
+  diffThinkingReplayGuardStats,
+  getThinkingReplayGuardStats,
   isThinkingReplayDisabled,
   isThinkingReplayRejection,
   markThinkingReplayDisabled,
+  resetThinkingReplayGuardStatsForTests,
   resetThinkingReplayLatchesForTests,
   stripAllReasoningIntegrity,
   stripCrossModelReasoningSignatures,
 } from '../thinkingReplayGuard';
 
-// info 闩锁为模块级端点记忆：每个用例前重置，防跨用例泄漏
+// info 闩锁与观测计数为模块级状态：每个用例前重置，防跨用例泄漏
 beforeEach(() => {
   resetThinkingReplayLatchesForTests();
+  resetThinkingReplayGuardStatsForTests();
 });
 
 /** 含签名块（带签发戳）的 assistant 消息 */
@@ -312,5 +318,151 @@ describe('端点级思考回放拒绝闩锁（钉住后后续轮次预剥，恢�
     expect(isThinkingReplayDisabled(model)).toBe(true);
     resetThinkingReplayLatchesForTests();
     expect(isThinkingReplayDisabled(model)).toBe(false);
+  });
+});
+
+describe('classifyThinkingReplayRejection（拒绝分型与压缩排除）', () => {
+  it('400 + 签名特征 + 前缀绑定特征 → prefix-binding', () => {
+    expect(
+      classifyThinkingReplayRejection({
+        statusCode: 400,
+        message:
+          "invalid `signature` in `thinking` block: thinking block is bound to a different conversation",
+      }),
+    ).toBe('prefix-binding');
+  });
+
+  it('400 + 仅签名特征 → signature', () => {
+    expect(
+      classifyThinkingReplayRejection({
+        statusCode: 400,
+        message: 'invalid `signature` in `thinking` block',
+      }),
+    ).toBe('signature');
+  });
+
+  it('400 + 仅前缀绑定特征（无签名特征） → 不归类', () => {
+    expect(
+      classifyThinkingReplayRejection({
+        statusCode: 400,
+        message: 'block is bound to a different conversation',
+      }),
+    ).toBeUndefined();
+  });
+
+  it('400 + compaction_ 错误夹带 signature 字样 → 不归类（防误剥误钉）', () => {
+    expect(
+      classifyThinkingReplayRejection({
+        statusCode: 400,
+        message: 'compaction_beta_failed: invalid `signature` in `thinking` block',
+      }),
+    ).toBeUndefined();
+  });
+
+  it('非 400 状态 → 不归类', () => {
+    expect(
+      classifyThinkingReplayRejection({
+        statusCode: 429,
+        message: 'invalid `signature` in `thinking` block',
+      }),
+    ).toBeUndefined();
+  });
+});
+
+describe('护栏观测反馈环（GAP-2 计数增量）', () => {
+  const makeModel = (modelId = 'claude-a'): LanguageModelV3 =>
+    ({
+      specificationVersion: 'v3',
+      modelId,
+      provider: 'anthropic',
+      doGenerate: jest.fn(),
+      doStream: jest.fn(),
+    }) as unknown as LanguageModelV3;
+
+  it('前缀绑定 400 → 剥完整性重试一次，计数落到 prefixBindingRecovered', async () => {
+    const model = makeModel();
+    const params = {
+      prompt: [assistantWithSigned('claude-a')],
+    } as unknown as LanguageModelV3CallOptions;
+    (model.doStream as jest.Mock)
+      .mockRejectedValueOnce({
+        statusCode: 400,
+        message:
+          "invalid `signature` in `thinking` block: thinking block is bound to a different conversation",
+      })
+      .mockResolvedValueOnce({ ok: true } as never);
+    const middleware = createThinkingReplayGuard();
+    await middleware.wrapStream!({
+      doStream: () => model.doStream(params),
+      doGenerate: () => model.doGenerate(params),
+      params,
+      model,
+    });
+    expect(model.doStream).toHaveBeenCalledTimes(2);
+    const stats = getThinkingReplayGuardStats();
+    expect(stats.prefixBindingRecovered).toBe(1);
+    expect(stats.signatureRecovered).toBe(0);
+    expect(isThinkingReplayDisabled(model)).toBe(true);
+  });
+
+  it('compaction_ 400 → 不重试不钉闩锁不计恢复', async () => {
+    const model = makeModel();
+    const params = {
+      prompt: [assistantWithSigned('claude-a')],
+    } as unknown as LanguageModelV3CallOptions;
+    const failure = {
+      statusCode: 400,
+      message: 'compaction_beta_failed: invalid `signature` in `thinking` block',
+    };
+    (model.doStream as jest.Mock).mockRejectedValue(failure);
+    const middleware = createThinkingReplayGuard();
+    await expect(
+      middleware.wrapStream!({
+        doStream: () => model.doStream(params),
+        doGenerate: () => model.doGenerate(params),
+        params,
+        model,
+      }),
+    ).rejects.toBe(failure);
+    expect(model.doStream).toHaveBeenCalledTimes(1);
+    expect(isThinkingReplayDisabled(model)).toBe(false);
+    const stats = getThinkingReplayGuardStats();
+    expect(stats.signatureRecovered + stats.prefixBindingRecovered).toBe(0);
+  });
+
+  it('transformParams 跨模型剔除与闩锁预剥分别计数，diff 返回增量', async () => {
+    const model = makeModel();
+    const params = {
+      prompt: [assistantWithSigned('claude-old')],
+    } as unknown as LanguageModelV3CallOptions;
+    const middleware = createThinkingReplayGuard();
+    const before = getThinkingReplayGuardStats();
+    await middleware.transformParams!({ type: 'stream', params, model });
+    const midDelta = diffThinkingReplayGuardStats(before);
+    expect(midDelta.crossModelStripped).toBe(1);
+    expect(midDelta.latchPreStripped).toBe(0);
+    markThinkingReplayDisabled(model);
+    const sameModelParams = {
+      prompt: [assistantWithSigned('claude-a')],
+    } as unknown as LanguageModelV3CallOptions;
+    await middleware.transformParams!({ type: 'stream', params: sameModelParams, model });
+    const afterDelta = diffThinkingReplayGuardStats(before);
+    expect(afterDelta.latchPreStripped).toBe(1);
+    expect(afterDelta.crossModelStripped).toBe(1);
+  });
+
+  it('countReasoningIntegrityParts 只数带 anthropic 载荷的 reasoning part', () => {
+    const prompt = [
+      {
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: 'A', providerOptions: { anthropic: { signature: 's1' } } },
+          { type: 'reasoning', text: 'B' },
+          { type: 'text', text: '正文' },
+        ],
+      },
+      { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+    ] as unknown as LanguageModelV3Prompt;
+    expect(countReasoningIntegrityParts(prompt)).toBe(1);
   });
 });
