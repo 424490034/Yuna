@@ -176,6 +176,7 @@ function degradeToApproximation(
     tokens: approximation.tokens,
     level: 'local-approx',
     exact: false,
+    source: 'bpe-lite',
     degradeReason: reason,
   };
 }
@@ -227,7 +228,7 @@ export function createAnthropicCountTokensBackend(
       });
       const execution = await executeCountTokensRequest(request, fetchImpl, timeoutMs);
       if (execution.success) {
-        return { tokens: execution.tokens, level: 'official-api', exact: true };
+        return { tokens: execution.tokens, level: 'official-api', exact: true, source: 'anthropic-count-tokens' };
       }
       logCountTokensFailure(execution.kind);
       const reason =
