@@ -17,8 +17,10 @@ import {
 import { gptTokenizerCounter } from './gptTokenizerCounter';
 import { hfTokenizerCounter } from './hfTokenizerCounter';
 import { localApproximationCore } from './localApproximationCore';
-import { resolveTokenizerRoute } from './tokenizerCatalog';
+import { resolveTokenizerRoute, type TokenizerRoute } from './tokenizerCatalog';
+import { warnTokenizerDegradeOnce } from './tokenizerDegradeLog';
 import { invalidateEstimateCache, readEstimateCache, writeEstimateCache } from './tokenizerEstimateCache';
+import { isTokenizerTableProvidedForTableId } from './tokenizerTableCore';
 import {
   TokenDegradeReason,
   TOKEN_METER_LEVEL_PRECEDENCE,
@@ -155,7 +157,7 @@ function buildContext(input: TokenCountInput): TokenCountContext {
 /** 校准层计数 */
 function countByCalibration(input: TokenCountInput): TokenCountOutcome {
   const tokens = estimateCalibratedTokens(input.texts, input.modelId, input.messageCount ?? 0);
-  return { tokens, level: 'calibrated', exact: false };
+  return { tokens, level: 'calibrated', exact: false, source: 'calibration' };
 }
 
 /**
@@ -182,6 +184,41 @@ function meetsMinLevel(level: TokenMeterLevel, minLevel: TokenMeterLevel | undef
 /** 判定该层级是否为精确计数（近似层与校准层都不精确） */
 function isExactLevel(level: TokenMeterLevel): boolean {
   return level === 'local-exact' || level === 'local-hf-exact' || level === 'official-api';
+}
+
+/** 输出降级告警（同表同原因仅首次） */
+function warnDegrade(route: TokenizerRoute, reason: string): void {
+  warnTokenizerDegradeOnce(
+    `${route.family}|${route.tableId ?? ''}|${reason}`,
+    `编码族 ${route.family} 计数降级：${reason}`,
+  );
+}
+
+/** 判定版本级表是否缺位（目录按版本声明但本地未提供该表） */
+function isFamilyLevelPending(route: TokenizerRoute): boolean {
+  return route.tableId !== undefined && !isTokenizerTableProvidedForTableId(route.tableId);
+}
+
+/**
+ * 收敛同步计数结论：先补最低层级校验，再补 family-level 标注
+ *
+ * 版本级表缺位时计数只能落在族级路径上，结论需携带 family-level 原因；
+ * 已有更具体降级原因时不覆盖。
+ */
+function finalizeSyncOutcome(
+  outcome: TokenCountOutcome,
+  route: TokenizerRoute,
+  minLevel: TokenMeterLevel | undefined,
+): TokenCountOutcome {
+  const checked = withMinLevelCheck(outcome, minLevel);
+  if (checked.degradeReason || checked.level === 'official-api' || !isFamilyLevelPending(route)) {
+    return checked;
+  }
+  warnTokenizerDegradeOnce(
+    `${route.family}|${route.tableId ?? ''}|${TokenDegradeReason.FamilyLevel}`,
+    `编码族 ${route.family} 按版本声明词表（${route.tableId}）但本地未提供版本级表，计数按族级路径降级`,
+  );
+  return { ...checked, degradeReason: TokenDegradeReason.FamilyLevel };
 }
 
 /** 补齐最低层级不满足时的降级标记 */
@@ -212,6 +249,7 @@ export function countTokensSync(input: TokenCountInput): TokenCountOutcome {
       tokens: byteUpperBound(input.texts),
       level: route.level,
       exact: false,
+      source: 'byte-upperbound',
       degradeReason: 'upperbound-mode',
     };
   }
@@ -231,11 +269,12 @@ export function countTokensSync(input: TokenCountInput): TokenCountOutcome {
     if (level === 'calibrated') {
       const outcome = countByCalibration(input);
       const reason = degradeReason ?? (route.family === 'unknown' ? TokenDegradeReason.UnknownFamily : undefined);
-      return withMinLevelCheck(
+      return finalizeSyncOutcome(
         {
           ...outcome,
           ...(reason ? { degradeReason: reason } : {}),
         },
+        route,
         minLevel,
       );
     }
@@ -244,37 +283,50 @@ export function countTokensSync(input: TokenCountInput): TokenCountOutcome {
       continue;
     }
     if (!backend.isAvailable(context)) {
-      degradeReason = degradeReason ?? TokenDegradeReason.BackendUnavailable;
+      const specific = backend.describeUnavailable?.(context);
+      const previous = degradeReason;
+      degradeReason = degradeReason ?? specific ?? TokenDegradeReason.BackendUnavailable;
+      if (degradeReason !== previous) {
+        warnDegrade(route, degradeReason);
+      }
       continue;
     }
     // info 缓存键纳入 vendor/messageCount，避免同名模型跨厂商互相污染
     const estimateKey = `${input.vendorId ?? ''}|${input.modelId}|${input.messageCount ?? 0}`;
     const cached = readEstimateCache(estimateKey, level, input.texts);
     if (cached !== undefined) {
-      return withMinLevelCheck(
+      return finalizeSyncOutcome(
         {
           tokens: cached,
           level,
           exact: isExactLevel(level),
+          source: backend.id,
           ...(degradeReason ? { degradeReason } : {}),
         },
+        route,
         minLevel,
       );
     }
     try {
       const tokens = backend.count(input.texts, context);
       writeEstimateCache(estimateKey, level, input.texts, tokens);
-      return withMinLevelCheck(
+      return finalizeSyncOutcome(
         {
           tokens,
           level,
           exact: isExactLevel(level),
+          source: backend.id,
           ...(degradeReason ? { degradeReason } : {}),
         },
+        route,
         minLevel,
       );
     } catch {
+      const previous = degradeReason;
       degradeReason = degradeReason ?? TokenDegradeReason.BackendError;
+      if (degradeReason !== previous) {
+        warnDegrade(route, degradeReason);
+      }
     }
   }
   const outcome = countByCalibration(input);
@@ -284,14 +336,16 @@ export function countTokensSync(input: TokenCountInput): TokenCountOutcome {
       tokens: byteUpperBound(input.texts),
       level: route.level,
       exact: false,
+      source: 'byte-upperbound',
       degradeReason: degradeReason ?? 'strict-fallback-upperbound',
     };
   }
-  return withMinLevelCheck(
+  return finalizeSyncOutcome(
     {
       ...outcome,
       degradeReason: degradeReason ?? TokenDegradeReason.UnknownFamily,
     },
+    route,
     minLevel,
   );
 }

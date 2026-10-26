@@ -11,6 +11,10 @@
  *
  * 词表缺失属于正常情况（本机可能未下载词表）：此时后端判定为不可用，
  * 计数时抛出可识别错误（消息含「词表缺失」、族名与安装指引），由计量门面统一降级。
+ *
+ * SHA 严格校验：文件就位但登记摘要为空（未验证）或与实际内容不符（被篡改 /
+ * 上游变更）时，同样判定为不可用，原因经 `describeUnavailable` 上报门面，
+ * 由门面降级到近似层并携带 `table-unverified` / `sha-mismatch` 可观测原因。
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -22,8 +26,9 @@ import {
   resolveTokenizerTablePath,
   verifyTokenizerTable,
   writeCachedTokenizerTable,
+  type TokenizerTableVerifyResult,
 } from './tokenizerTableCore';
-import type { TokenCountContext, TokenCounterBackend, TokenizerFamily } from './tokenizerTypes';
+import { TokenDegradeReason, type TokenCountContext, type TokenCounterBackend, type TokenizerFamily } from './tokenizerTypes';
 
 /** 分词器实例的最小形态（只用到 encode） */
 interface TokenizerLike {
@@ -46,8 +51,36 @@ interface TokenizerModuleExport {
 /** 词表模块缓存（undefined 表示尚未加载） */
 let tokenizerModuleCache: TokenizerModuleExport | null | undefined;
 
-/** 已通过摘要校验的词表路径（每进程每文件只校验一次） */
-const verifiedTablePaths = new Set<string>();
+/** 词表校验结论缓存（每进程每路径一次，避免热路径反复读盘哈希） */
+const tableVerdicts = new Map<string, TokenizerTableVerifyResult>();
+
+/**
+ * 清空词表校验结论缓存（测试与词表热更新场景使用）
+ */
+export function clearTokenizerVerificationCache(): void {
+  tableVerdicts.clear();
+}
+
+/**
+ * 校验指定族的词表（结论按路径缓存；族未登记词表时返回 null）
+ */
+function verifyFamilyTable(family: TokenizerFamily): TokenizerTableVerifyResult | null {
+  const entry = listTokenizerTableEntries().find((item) => item.family === family);
+  if (!entry) {
+    return null;
+  }
+  const filePath = resolveTokenizerTablePath(family);
+  if (!filePath) {
+    return null;
+  }
+  const cached = tableVerdicts.get(filePath);
+  if (cached) {
+    return cached;
+  }
+  const verdict = verifyTokenizerTable(entry);
+  tableVerdicts.set(filePath, verdict);
+  return verdict;
+}
 
 /**
  * 创建项目级 require 上下文
@@ -100,24 +133,17 @@ function readTokenizerTableFile(filePath: string): Record<string, unknown> {
 }
 
 /**
- * 校验词表摘要，失败时抛出带修复指引的错误
+ * 校验词表完整性，失败时抛出带原因与修复指引的错误
  */
-function ensureTableIntegrity(family: TokenizerFamily, filePath: string): void {
-  if (verifiedTablePaths.has(filePath)) {
+function ensureTableIntegrity(family: TokenizerFamily): void {
+  const result = verifyFamilyTable(family);
+  if (!result || result.ok) {
     return;
   }
-  const entry = listTokenizerTableEntries().find((item) => item.family === family);
-  if (!entry) {
-    return;
-  }
-  const result = verifyTokenizerTable(entry);
-  if (!result.ok) {
-    throw new Error(
-      `词表完整性校验失败：${family} 表（${result.reason ?? 'unknown'}），` +
-        `请执行 ${describeTokenizerTableInstallCommand(family)} 重新安装`,
-    );
-  }
-  verifiedTablePaths.add(filePath);
+  throw new Error(
+    `词表完整性校验失败：${family} 表（${result.reason ?? 'unknown'}），` +
+      `请执行 ${describeTokenizerTableInstallCommand(family)} 重新安装`,
+  );
 }
 
 /**
@@ -131,7 +157,7 @@ function loadTokenizer(family: TokenizerFamily): TokenizerLike {
         `请先执行 ${describeTokenizerTableInstallCommand(family)} 完成安装`,
     );
   }
-  ensureTableIntegrity(family, filePath);
+  ensureTableIntegrity(family);
   const cached = readCachedTokenizerTable<TokenizerLike>(filePath);
   if (cached) {
     return cached;
@@ -154,11 +180,11 @@ function loadTokenizer(family: TokenizerFamily): TokenizerLike {
 }
 
 /**
- * 判断指定族的词表文件是否就位
+ * 判定指定族是否通过完整性校验（文件就位且 SHA 严格匹配登记值）
  */
-function isTableReady(family: TokenizerFamily): boolean {
-  const filePath = resolveTokenizerTablePath(family);
-  return filePath !== null && existsSync(filePath);
+function isTableVerified(family: TokenizerFamily): boolean {
+  const verdict = verifyFamilyTable(family);
+  return verdict !== null && verdict.ok;
 }
 
 /**
@@ -172,13 +198,33 @@ export const hfTokenizerCounter: TokenCounterBackend = {
   /** 计量层级 */
   level: 'local-hf-exact',
   /**
-   * 目标族词表就位即判定为可用；未指定上下文时任一族就位即视为可用
+   * 目标族词表通过完整性校验才判定为可用（空登记摘要视为未验证）；
+   * 未指定上下文时任一族通过校验即视为可用
    */
   isAvailable(context?: TokenCountContext): boolean {
     if (context?.modelId) {
-      return isTableReady(resolveTokenizerFamily(context.modelId, context.vendorId));
+      return isTableVerified(resolveTokenizerFamily(context.modelId, context.vendorId));
     }
-    return listTokenizerTableEntries().some((entry) => isTableReady(entry.family));
+    return listTokenizerTableEntries().some((entry) => isTableVerified(entry.family));
+  },
+  /**
+   * 不可用原因映射：未验证 / 摘要不符可观测，缺失沿用门面缺省原因
+   */
+  describeUnavailable(context?: TokenCountContext): string | undefined {
+    if (!context?.modelId) {
+      return undefined;
+    }
+    const verdict = verifyFamilyTable(resolveTokenizerFamily(context.modelId, context.vendorId));
+    if (!verdict || verdict.ok) {
+      return undefined;
+    }
+    if (verdict.reason === TokenDegradeReason.TableUnverified) {
+      return TokenDegradeReason.TableUnverified;
+    }
+    if (verdict.reason === TokenDegradeReason.ShaMismatch) {
+      return TokenDegradeReason.ShaMismatch;
+    }
+    return undefined;
   },
   /**
    * 逐段计数求和

@@ -138,7 +138,12 @@ describe('createAnthropicCountTokensBackend · 成功路径', () => {
   it('解析 input_tokens 并给出精确结论', async () => {
     const { backend, calls } = createBackend([okResponse(42)]);
     const outcome = await backend.countMessages([textMessage('计量层')], CONTEXT);
-    expect(outcome).toEqual({ tokens: 42, level: 'official-api', exact: true });
+    expect(outcome).toEqual({
+      tokens: 42,
+      level: 'official-api',
+      exact: true,
+      source: 'anthropic-count-tokens',
+    });
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe('https://api.anthropic.com/v1/messages/count_tokens');
     expect(calls[0].init.method).toBe('POST');
