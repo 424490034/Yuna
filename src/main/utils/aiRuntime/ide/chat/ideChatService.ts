@@ -352,8 +352,6 @@ import {
   renderCompactionSystemText,
   toAnthropicCompactionTools,
 } from './nativeCompaction/compactionPrefixContextCore';
-// info 思考回放：丢弃无签名/截断思考块，避免 Anthropic 400
-import { planThinkingReplay } from '../../core/thinkingReplayCore';
 // info read_file 指纹缓存（LRU + mtime/size 校验）：edit 前强制重读命中缓存，省重复 IO
 import {
   hasSeenCurrentVersion,
@@ -382,6 +380,12 @@ import {
   resolveFallbackChain,
   shouldTriggerFallback,
 } from './fallbackChainCore';
+// info 同模型自动重试重放安全门：仅无可见产出的瞬态失败退避后重跑，有产出绝不重放
+import {
+  IDE_TURN_AUTO_RETRY_MAX,
+  computeTurnAutoRetryDelayMs,
+  shouldAutoRetryTurn,
+} from './autoRetryGateCore';
 // info 上下文溢出统一尝试链：计划/候选选择/尝试链记录全链路共享纯核心
 import {
   appendOverflowAttempt,
@@ -531,6 +535,7 @@ import {
   isAnthropicPromptCachingEnabled,
   isCacheControlRejected,
   markLastToolCacheBreakpoint,
+  renderCacheSystemText,
   type PromptCacheTtlMode,
 } from './anthropicCacheCore';
 import { PromptCacheWarmer } from './promptCacheWarmer';
@@ -2224,54 +2229,6 @@ async function tryNativeCompaction(input: {
     request,
   );
   return finalizeNativeCompactionResult(result, cacheKey);
-}
-
-/**
- * Anthropic 思考回放过滤：丢弃无签名/截断/空思考块（保留正文与工具块）
- *
- * @param messages 已构建的 assistant 消息
- * @returns 过滤后的消息（无变化时返回原引用）
- */
-function filterAnthropicThinkingMessages(messages: readonly ModelMessage[]): ModelMessage[] {
-  let changed = false;
-  const next = messages.map((message) => {
-    if (message.role !== 'assistant' || !Array.isArray(message.content)) {
-      return message;
-    }
-    const reasoning = message.content.filter((part) => part.type === 'reasoning') as Array<{
-      type: 'reasoning';
-      text: string;
-      providerOptions?: { anthropic?: { signature?: string } };
-    }>;
-    if (reasoning.length === 0) {
-      return message;
-    }
-    const plan = planThinkingReplay(
-      reasoning.map((part) => ({
-        text: part.text,
-        ...(part.providerOptions?.anthropic?.signature
-          ? { signature: part.providerOptions.anthropic.signature }
-          : {}),
-      })),
-      { requireSignature: true },
-    );
-    if (plan.droppedCount === 0) {
-      return message;
-    }
-    changed = true;
-    const keptSignatures = new Set(plan.replayable.map((block) => block.signature));
-    const content = message.content.filter(
-      (part) =>
-        part.type !== 'reasoning' ||
-        Boolean(part.providerOptions?.anthropic?.signature) &&
-          keptSignatures.has(part.providerOptions?.anthropic?.signature as string),
-    );
-    aiLogger.warn(
-      `[ide-agent] 思考回放丢弃 ${plan.droppedCount} 个不可回放块: ${plan.reasons.join(',')}`,
-    );
-    return { ...message, content };
-  });
-  return changed ? next : (messages as ModelMessage[]);
 }
 
 export async function compactHistoryForModelSend(
@@ -10412,14 +10369,8 @@ export async function buildIdeToolSet(
     aiLogger.info(
       `[ide-agent] MCP 工具注入：候选 ${tools.length} 个 → 注入 ${registeredMcpMeta.length} 个（其中需审批 ${approvalGatedCount} 个），活跃 server ${servers.length} 个`,
     );
-    // info 未贡献任何工具的 server 单独告警（未连接/工具列表为空/被源级禁用）：模型与用户可据此定位
-    for (const s of servers) {
-      if (!tools.some((t) => t.serverId === s.id)) {
-        aiLogger.warn(
-          `[ide-agent] MCP server "${s.name}" 未提供任何工具（未连接或工具列表为空），其工具对 Agent 不可见`,
-        );
-      }
-    }
+    // info 零工具 server 的分级诊断由 resolveAssistantMcpTools 按状态迁移上报
+    // info（休眠/连接中=info、已连接却空=warn，同档位只报一次），此处不再逐轮重复告警
     // info MCP 工具超阈值时转延迟发现：初始集瘦身防 schema 爆炸（阈值 10）。
     // info xd:// 挂载语义（agent.xdevTools 开启）：MCP 恒 discoverable 恒挂载为设备，
     // read xd:// 同轮发现替代关键词检索——跳过延迟装配与 tool_search 注入（无「下一轮」语义）
@@ -12487,6 +12438,8 @@ export interface IdeChatTurnOptions {
   fallbackAttempt?: number;
   /** 本轮已作为主模型使用过的模型条目 id（回退链去重，防反复切换同一模型） */
   fallbackTriedModelIds?: string[];
+  /** 同模型自动重试计数（内部递归透传；重放安全门预算 IDE_TURN_AUTO_RETRY_MAX） */
+  autoRetryAttempt?: number;
   /**
    * 轮末压缩调度回调（usage 背书溢出臂 force 触发；调用方静默压缩+落库）。
    * 缺省时溢出后置臂跳过（仅事件可感知）。
@@ -13597,6 +13550,29 @@ export async function runIdeChatTurn(
   // 同步抛错进入 catch，catch 分支不再二次推 done/落库/settle
   let abortDonePushed = false;
 
+  // info 失败轮统一落库：partial（有可见产出时）+ 错误原因行，恒在推送 error 事件**之前**执行。
+  // info 渲染层收到 error 后会立即回读线程消息恢复 partial，先推后落会让回读命中旧转录，
+  // info 已流出内容只能切出切回才恢复；错误行与渲染层实时追加的错误气泡同文案，刷新后不丢。
+  const persistFailedTurn = (failMessage: string, failDetail?: string): void => {
+    try {
+      if (!turnBuilder.isEmpty()) {
+        onPersistPartial?.(
+          turnBuilder.serialize(),
+          turnBuilder.flattenText(),
+          'failed',
+        );
+      }
+      const errorText = buildFailedTurnErrorText(failMessage, failDetail);
+      onPersistPartial?.(
+        buildFailedTurnStructuredContent(errorText),
+        errorText,
+        'failed',
+      );
+    } catch {
+      /* 落库失败静默（不阻塞错误事件推送） */
+    }
+  };
+
   try {
     // info 三级压缩：估算超限 → 预算裁剪 → 仍超限且允许摘要时 LLM 生成摘要替换 → 兜底丢最旧
     // info 只作用于发往模型副本，落库原文不变（纯函数不修改输入数组）
@@ -13903,6 +13879,9 @@ export async function runIdeChatTurn(
       : finalDynamicTail
         ? `${cacheHeadContent}\n\n${finalDynamicTail}`
         : cacheHeadContent;
+    // info cacheSystem 文本形态：Anthropic 缓存开启时为 system blocks 数组，
+    // info 前缀指纹哈希与请求快照 dump 等诊断路径统一经此取字符串（数组直喂 hash.update 会被 Node 拒绝）
+    const cacheSystemText = renderCacheSystemText(cacheSystem);
     // info 压缩前缀（本轮实际线上形状）：system 与 tools 同一来源，压缩请求不再自行拼装
     const compactionSystem = renderCompactionSystemText(cacheSystem);
     const compactionTools = toAnthropicCompactionTools(sendTools);
@@ -14055,8 +14034,6 @@ export async function runIdeChatTurn(
       : contextInjectedHistory;
     // info 历史转 ModelMessage：user 多模态走既有构建，assistant 结构化走回放置核（原生 tool 序列 + 配对修复）
     const messages: ModelMessage[] = [];
-    // info 历史回放协议判定（Anthropic 需过滤无签名思考块）
-    const anthropicProtocolForHistory = resolution.config.apiProtocol === 'anthropic-messages';
     // info 最近一次 provider usage 锚（最后一条带用量的 assistant 消息下标 + 输入 token），供输出预算命中
     let promptUsageAnchor: { index: number; tokens: number } | undefined;
     // info 跨消息 toolCallId 全局去重集合（整轮回放共享，防分支/恢复场景重复 id 触发 provider 冲突）
@@ -14111,12 +14088,10 @@ export async function runIdeChatTurn(
         continue;
       }
       if (item.role === 'assistant') {
+        // info 思考回放原样下发：无签名块由序列化层跳过（SDK 告警不入线上下文），
+        // info 签名类 400 交由 thinkingReplayGuard 反应式剥完整性重试 + 端点闩锁（避免每轮预剥刷屏）
         const builtAssistant = buildAssistantModelMessages(item.content, seenToolCallIds);
-        messages.push(
-          ...(anthropicProtocolForHistory
-            ? filterAnthropicThinkingMessages(builtAssistant)
-            : builtAssistant),
-        );
+        messages.push(...builtAssistant);
         // info 记录 usage 锚：输出预算用「锚 + 尾部计数」替代全量重算
         const anchorUsage = (item as unknown as { usage?: { inputTokens?: number } }).usage;
         if (anchorUsage && typeof anchorUsage.inputTokens === 'number' && anchorUsage.inputTokens > 0) {
@@ -14769,7 +14744,7 @@ export async function runIdeChatTurn(
         )
         .digest('hex')
         .slice(0, 10);
-      const systemHash = createHash('sha1').update(cacheSystem as string).digest('hex').slice(0, 10);
+      const systemHash = createHash('sha1').update(cacheSystemText).digest('hex').slice(0, 10);
       // info 稳定前缀指纹：以真实 wire tools/system 字节计算，跨轮一致性与工具变更失效可观测
       const stablePrefix = stablePrefixFreezer.get(
         `${threadId}|${resolution.config.modelId}`,
@@ -14803,7 +14778,7 @@ export async function runIdeChatTurn(
       modelId: resolution.config.modelId,
       apiProtocol: resolution.config.apiProtocol,
       tools: sendTools as Record<string, unknown>,
-      system: cacheSystem as string,
+      system: cacheSystemText,
       messages: turnMessages,
       params: {
         temperature: streamBaseParams.temperature,
@@ -15128,6 +15103,8 @@ export async function runIdeChatTurn(
           });
           // info 推测执行：失败轮关闭会话（未认领候选全部丢弃并中止在途暂存读）
           speculativeSession?.close('stream failed');
+          // info 先落库（partial + 错误原因行）再推 error：渲染层收到后立即回读恢复 partial
+          persistFailedTurn(streamErrMessage, evt.detail);
           pushIdeChatEvent(yunaWinId, {
             type: 'error',
             threadId,
@@ -15143,23 +15120,6 @@ export async function runIdeChatTurn(
             suggestions: failureAttribution.suggestions,
             ...(hasNonce ? { streamNonce } : {}),
           });
-          // info 失败轮：部分内容落库（结构化非空时，标记 failed）+ 快照收尾
-          if (!turnBuilder.isEmpty()) {
-            onPersistPartial?.(
-              turnBuilder.serialize(),
-              turnBuilder.flattenText(),
-              'failed',
-            );
-          } else {
-            // info 起步即失败（模型 4xx/5xx 无任何产出）也落一条终态 failed 消息：
-            // info 否则刷新后错误行消失，且线程末条仍是 user → 侧栏会话永久 loading
-            const errorText = buildFailedTurnErrorText(streamErrMessage, evt.detail);
-            onPersistPartial?.(
-              buildFailedTurnStructuredContent(errorText),
-              errorText,
-              'failed',
-            );
-          }
           onSettled?.('failed', turnBuilder.flattenText());
           return;
         }
@@ -15262,7 +15222,7 @@ export async function runIdeChatTurn(
         modelId: resolution.config.modelId,
         apiProtocol: resolution.config.apiProtocol,
         tools: sendTools as Record<string, unknown>,
-        system: cacheSystem as string,
+        system: cacheSystemText,
         messages: turnMessages,
         params: {
           temperature: streamBaseParams.temperature,
@@ -15448,6 +15408,8 @@ export async function runIdeChatTurn(
             break;
           }
           const reSalvageErrMessage = formatIdeStreamErrorMessage(evt);
+          // info 先落库（partial + 错误原因行）再推 error：渲染层收到后立即回读恢复 partial
+          persistFailedTurn(reSalvageErrMessage, evt.detail);
           pushIdeChatEvent(yunaWinId, {
             type: 'error',
             threadId,
@@ -15459,23 +15421,6 @@ export async function runIdeChatTurn(
             ...(evt.detail ? { detail: evt.detail } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
-          // info 失败轮：部分内容落库（结构化非空时，标记 failed）+ 快照收尾
-          if (!turnBuilder.isEmpty()) {
-            onPersistPartial?.(
-              turnBuilder.serialize(),
-              turnBuilder.flattenText(),
-              'failed',
-            );
-          } else {
-            // info 起步即失败（模型 4xx/5xx 无任何产出）也落一条终态 failed 消息：
-            // info 否则刷新后错误行消失，且线程末条仍是 user → 侧栏会话永久 loading
-            const errorText = buildFailedTurnErrorText(reSalvageErrMessage, evt.detail);
-            onPersistPartial?.(
-              buildFailedTurnStructuredContent(errorText),
-              errorText,
-              'failed',
-            );
-          }
           onSettled?.('failed', turnBuilder.flattenText());
           return;
         }
@@ -15528,7 +15473,7 @@ export async function runIdeChatTurn(
         modelId: resolution.config.modelId,
         apiProtocol: resolution.config.apiProtocol,
         tools: sendTools as Record<string, unknown>,
-        system: cacheSystem as string,
+        system: cacheSystemText,
         messages: turnMessages,
         params: {
           temperature: streamBaseParams.temperature,
@@ -15626,20 +15571,15 @@ export async function runIdeChatTurn(
           if (evt.code === 'ABORTED') {
             break;
           }
+          const contErrMessage = formatIdeStreamErrorMessage(evt);
+          // info 先落库（partial + 错误原因行）再推 error：渲染层收到后立即回读恢复 partial
+          persistFailedTurn(contErrMessage, evt.detail);
           pushIdeChatEvent(yunaWinId, {
             type: 'error',
             threadId,
-            message: formatIdeStreamErrorMessage(evt),
+            message: contErrMessage,
             ...(hasNonce ? { streamNonce } : {}),
           });
-          // info 失败轮：部分内容落库（结构化非空时，标记 failed）+ 快照收尾
-          if (!turnBuilder.isEmpty()) {
-            onPersistPartial?.(
-              turnBuilder.serialize(),
-              turnBuilder.flattenText(),
-              'failed',
-            );
-          }
           onSettled?.('failed', turnBuilder.flattenText());
           return;
         }
@@ -15685,7 +15625,7 @@ export async function runIdeChatTurn(
         modelId: resolution.config.modelId,
         apiProtocol: resolution.config.apiProtocol,
         tools: sendTools as Record<string, unknown>,
-        system: cacheSystem as string,
+        system: cacheSystemText,
         messages: turnMessages,
         params: {
           temperature: streamBaseParams.temperature,
@@ -15774,20 +15714,16 @@ export async function runIdeChatTurn(
           if (evt.code === 'ABORTED') {
             break;
           }
+          const salvageErrMessage = formatIdeStreamErrorMessage(evt);
+          // info 先落库（partial + 错误原因行）再推 error：渲染层收到后立即回读恢复 partial，
+          // info 顺序倒挂会让回读漏掉本轮 partial，已流出内容只能切出切回才恢复
+          persistFailedTurn(salvageErrMessage);
           pushIdeChatEvent(yunaWinId, {
             type: 'error',
             threadId,
-            message: formatIdeStreamErrorMessage(evt),
+            message: salvageErrMessage,
             ...(hasNonce ? { streamNonce } : {}),
           });
-          // info 失败轮：部分内容落库（结构化非空时，标记 failed）+ 快照收尾
-          if (!turnBuilder.isEmpty()) {
-            onPersistPartial?.(
-              turnBuilder.serialize(),
-              turnBuilder.flattenText(),
-              'failed',
-            );
-          }
           onSettled?.('failed', turnBuilder.flattenText());
           return;
         }
@@ -15830,10 +15766,56 @@ export async function runIdeChatTurn(
           /* 补丁生成失败不阻塞中止收尾 */
         }
       }
+      // info 中止轮：先落库再推 done/error（渲染层收到终态事件后立即回读线程消息，
+      // info 顺序倒挂会让回读漏掉 partial，已流出内容只能切出切回才恢复）；
+      // info 部分落盘保留已产生轨迹，未闭合工具由回放层合成结果；标记 aborted/failed；
+      // info 收尾自身抛错不再外抛（catch 内异常会成为未处理 rejection），降级为仅记账
+      // info 中止终态文案：超限/超时带具体原因（与随后推送的 error 事件同文案，落库与视图同源）；
+      // info 用户中止且无产出时用通用中止文案——空轮也保留一条带原因的终态消息，
+      // info 否则 UI 占位由渲染层合成、与 store 不同源，切出会话后展示不一致
+      const deadEndNoticeText =
+        '上下文超限：轮内压缩未能腾出空间，本轮已停止发送超限请求。请精简上下文或改用更大窗口模型。';
+      const timeoutNoticeText = formatTurnTimeoutMessage();
+      const abortStatus = timedOut ? 'failed' : 'aborted';
+      const abortNoticeText = midTurnDeadEnd
+        ? deadEndNoticeText
+        : timedOut && !userAbortedAtFirstChunkGate
+          ? timeoutNoticeText
+          : '本回合已中止（未产生正文）';
+      try {
+        if (!turnBuilder.isEmpty()) {
+          onPersistPartial?.(
+            turnBuilder.serialize(),
+            turnBuilder.flattenText(),
+            abortStatus,
+          );
+          // info 超限/超时中止补落原因行（error 事件随后推送；落库先于推送，刷新后原因不丢）
+          if (midTurnDeadEnd || (timedOut && !userAbortedAtFirstChunkGate)) {
+            const noticeText = midTurnDeadEnd ? deadEndNoticeText : timeoutNoticeText;
+            onPersistPartial?.(
+              buildFailedTurnStructuredContent(noticeText),
+              noticeText,
+              abortStatus,
+            );
+          }
+        } else {
+          // info 空轮中止同样落一条带原因的终态消息（无产出轮也保留可回读的终态记录）
+          onPersistPartial?.(
+            buildFailedTurnStructuredContent(abortNoticeText),
+            abortNoticeText,
+            abortStatus,
+          );
+        }
+      } catch {
+        /* 落库失败静默 */
+      }
       abortDonePushed = true;
-      // info 中止轮 done 与落库同源：推结构化内容而非 textAcc 纯文本，
-      // 否则渲染层用纯文本覆盖消息会让已执行工具行退化为空白横线（落库刷新后又被结构化内容纠正）
-      const abortedStructured = turnBuilder.serialize();
+      // info 中止轮 done 与落库同源：非空推结构化内容而非 textAcc 纯文本，
+      // 否则渲染层用纯文本覆盖消息会让已执行工具行退化为空白横线（落库刷新后又被结构化内容纠正）；
+      // info 空轮推中止原因文本，本地 append 与 store 落库同源
+      const abortedStructured = turnBuilder.isEmpty()
+        ? buildFailedTurnStructuredContent(abortNoticeText)
+        : turnBuilder.serialize();
       pushIdeChatEvent(yunaWinId, {
         type: 'done',
         threadId,
@@ -15848,8 +15830,7 @@ export async function runIdeChatTurn(
         pushIdeChatEvent(yunaWinId, {
           type: 'error',
           threadId,
-          message:
-            '上下文超限：轮内压缩未能腾出空间，本轮已停止发送超限请求。请精简上下文或改用更大窗口模型。',
+          message: deadEndNoticeText,
           ...(hasNonce ? { streamNonce } : {}),
         });
       }
@@ -15859,7 +15840,7 @@ export async function runIdeChatTurn(
         pushIdeChatEvent(yunaWinId, {
           type: 'error',
           threadId,
-          message: formatTurnTimeoutMessage(),
+          message: timeoutNoticeText,
           ...(hasNonce ? { streamNonce } : {}),
         });
         // info 首包超时 = 网关零字节挂死特征：计入网关健康连续失败（达阈值触发冷却）
@@ -15867,21 +15848,8 @@ export async function runIdeChatTurn(
           recordGatewayZeroByteTimeout(resolution.config.baseUrl);
         }
       }
-      // info 中止轮：部分落盘（保留已产生轨迹，未闭合工具由回放层合成结果；标记 aborted/failed）；
-      // info 收尾自身抛错不再外抛（catch 内异常会成为未处理 rejection），降级为仅记账
       try {
-        if (!turnBuilder.isEmpty()) {
-          onPersistPartial?.(
-            turnBuilder.serialize(),
-            turnBuilder.flattenText(),
-            timedOut ? 'failed' : 'aborted',
-          );
-        }
-      } catch {
-        /* 落库失败静默 */
-      }
-      try {
-        onSettled?.(timedOut ? 'failed' : 'aborted', turnBuilder.flattenText());
+        onSettled?.(abortStatus, turnBuilder.flattenText());
       } catch {
         /* 记账失败静默 */
       }
@@ -16104,6 +16072,9 @@ export async function runIdeChatTurn(
     // info 渲染层据此保持等待态，避免「已结束又插入新轮」的割裂等待
     const awaitingAsyncWork =
       hasRunningAsyncJobsForThread(threadId) || hasPendingFollowUps(threadId);
+    // info 先落库再推 done：渲染层收到 done 后会立即回读 threads:messages，
+    // info 顺序倒挂会让回读命中落库前的旧转录，把刚追加的终答覆盖为空白（切出切回才恢复）
+    onFinish?.(turnBuilder.serialize(), turnBuilder.flattenText());
     pushIdeChatEvent(yunaWinId, {
       type: 'done',
       threadId,
@@ -16113,7 +16084,6 @@ export async function runIdeChatTurn(
       ...(awaitingAsyncWork ? { awaitingAsyncWork } : {}),
       ...(hasNonce ? { streamNonce } : {}),
     });
-    onFinish?.(turnBuilder.serialize(), turnBuilder.flattenText());
     // info 结束边界富信号（通用续跑判定输入）：finishReason='tool-calls' 视为含工具调用 + 步数耗尽
     const completionSignal: TurnCompletionSignal = {
       outcome: 'completed',
@@ -16407,8 +16377,44 @@ export async function runIdeChatTurn(
           /* 补丁生成失败不阻塞中止收尾 */
         }
       }
-      // info 中止异常路径与主中止分支同源：done 推结构化内容，避免工具行退化为空白横线
-      const abortedStructuredOnThrow = turnBuilder.serialize();
+      // info 中止异常路径与主中止分支同源：先落库再推 done（渲染层收到终态事件后立即回读，
+      // info 顺序倒挂会让回读漏掉 partial）；done 推结构化内容，避免工具行退化为空白横线；
+      // info 中止轮：部分落盘（保留已产生轨迹，未闭合工具由回放层合成结果；标记 aborted/failed）；
+      // info 空轮也落一条带中止原因的终态消息（视图与持久化同源，与主中止分支一致）
+      // info catch 内收尾抛错会成为未处理 rejection，降级为静默
+      const abortTimeoutNoticeText = formatTurnTimeoutMessage();
+      const abortThrowStatus = timedOut ? 'failed' : 'aborted';
+      const abortThrowNoticeText = timedOut
+        ? abortTimeoutNoticeText
+        : '本回合已中止（未产生正文）';
+      try {
+        if (!turnBuilder.isEmpty()) {
+          onPersistPartial?.(
+            turnBuilder.serialize(),
+            turnBuilder.flattenText(),
+            abortThrowStatus,
+          );
+          // info 超时中止补落原因行（error 事件随后推送；落库先于推送，刷新后原因不丢）
+          if (timedOut) {
+            onPersistPartial?.(
+              buildFailedTurnStructuredContent(abortTimeoutNoticeText),
+              abortTimeoutNoticeText,
+              abortThrowStatus,
+            );
+          }
+        } else {
+          onPersistPartial?.(
+            buildFailedTurnStructuredContent(abortThrowNoticeText),
+            abortThrowNoticeText,
+            abortThrowStatus,
+          );
+        }
+      } catch {
+        /* 落库失败静默 */
+      }
+      const abortedStructuredOnThrow = turnBuilder.isEmpty()
+        ? buildFailedTurnStructuredContent(abortThrowNoticeText)
+        : turnBuilder.serialize();
       pushIdeChatEvent(yunaWinId, {
         type: 'done',
         threadId,
@@ -16423,25 +16429,12 @@ export async function runIdeChatTurn(
         pushIdeChatEvent(yunaWinId, {
           type: 'error',
           threadId,
-          message: formatTurnTimeoutMessage(),
+          message: abortTimeoutNoticeText,
           ...(hasNonce ? { streamNonce } : {}),
         });
       }
-      // info 中止轮：部分落盘（保留已产生轨迹，未闭合工具由回放层合成结果；标记 aborted/failed）；
-      // info catch 内收尾抛错会成为未处理 rejection，降级为静默
       try {
-        if (!turnBuilder.isEmpty()) {
-          onPersistPartial?.(
-            turnBuilder.serialize(),
-            turnBuilder.flattenText(),
-            timedOut ? 'failed' : 'aborted',
-          );
-        }
-      } catch {
-        /* 落库失败静默 */
-      }
-      try {
-        onSettled?.(timedOut ? 'failed' : 'aborted', turnBuilder.flattenText());
+        onSettled?.(abortThrowStatus, turnBuilder.flattenText());
       } catch {
         /* 记账失败静默 */
       }
@@ -16453,18 +16446,67 @@ export async function runIdeChatTurn(
       aiLogger.warn(
         `[ide-agent] 媒体限制死路（压缩无法恢复）: threadId=${threadId}, error=${err instanceof Error ? err.message : String(err)}`,
       );
+      const mediaLimitMessage = describeMediaLimitDeadEndMessage(resolution.config.modelId);
+      // info 先落库（partial + 错误原因行）再推 error（渲染层收到后立即回读，顺序倒挂会漏掉 partial）
+      persistFailedTurn(mediaLimitMessage);
       pushIdeChatEvent(yunaWinId, {
         type: 'error',
         threadId,
-        message: describeMediaLimitDeadEndMessage(resolution.config.modelId),
+        message: mediaLimitMessage,
         ...(hasNonce ? { streamNonce } : {}),
       });
-      // info 失败轮兜底：部分内容落库（结构化非空时，标记 failed）+ 快照收尾
-      if (!turnBuilder.isEmpty()) {
-        onPersistPartial?.(turnBuilder.serialize(), turnBuilder.flattenText(), 'failed');
-      }
       onSettled?.('failed', turnBuilder.flattenText());
       return;
+    }
+    // info 同模型自动重试（重放安全门）：仅「本轮无任何可见产出」的瞬态失败退避后重跑整轮；
+    // info 已有可见文本/工具产出绝不重放（防重复内容）——保留 partial 落库 + 手动「重试本轮」；
+    // info 用量上限类不重跑（同模型必复现，交给后续回退链切换模型）
+    {
+      const autoRetryDesc = describeStreamError(err);
+      const autoRetryAttempt = options.autoRetryAttempt ?? 0;
+      const usageLimitFailure = isUsageLimitOutcome(
+        autoRetryDesc.statusCode,
+        `${autoRetryDesc.code ?? ''} ${autoRetryDesc.message}`,
+      );
+      if (
+        shouldAutoRetryTurn({
+          aborted: controller.signal.aborted,
+          hasVisibleOutput: !turnBuilder.isEmpty(),
+          retryable: autoRetryDesc.retryable === true,
+          usageLimit: usageLimitFailure,
+          attempt: autoRetryAttempt,
+        })
+      ) {
+        const autoRetryDelayMs = computeTurnAutoRetryDelayMs(autoRetryAttempt);
+        aiLogger.warn(
+          `[ide-agent] 轮次瞬态失败自动重试: thread=${threadId} attempt=${autoRetryAttempt + 1}/${IDE_TURN_AUTO_RETRY_MAX} delay=${autoRetryDelayMs}ms error=${err instanceof Error ? err.message : String(err)}`,
+        );
+        // info 退避等待可被中止打断（中止优先于重试）：abort 先到即提前结束等待
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, autoRetryDelayMs);
+          const onAbort = (): void => {
+            clearTimeout(timer);
+            resolve();
+          };
+          if (controller.signal.aborted) {
+            onAbort();
+            return;
+          }
+          controller.signal.addEventListener('abort', onAbort, { once: true });
+        });
+        // info 中止优先：放弃重跑，按中止语义收尾（重跑轮无可见产出，无 partial 可留）
+        if (controller.signal.aborted) {
+          pushIdeChatEvent(yunaWinId, {
+            type: 'done',
+            threadId,
+            text: '',
+            ...(hasNonce ? { streamNonce } : {}),
+          });
+          onSettled?.('aborted', '');
+          return;
+        }
+        return runIdeChatTurn({ ...options, autoRetryAttempt: autoRetryAttempt + 1 });
+      }
     }
     // info 载荷拒绝区分：已知窗口下本地估算仍有 ≥10% 余量、且错误带 413/请求体过大证据时，
     // info 判为载荷预算拒绝——压缩上下文无法提高该上限，阻断自动续跑（避免重发未变历史空转）
@@ -16637,6 +16679,9 @@ export async function runIdeChatTurn(
     aiLogger.error(
       `[ide-agent] 对话轮失败: threadId=${threadId}, error=${err instanceof Error ? err.message : String(err)}`,
     );
+    // info 先落库（partial + 错误原因行）再推 error：渲染层收到 error 后会立即回读线程消息
+    // info 恢复已流出 partial，顺序倒挂会让回读命中落库前的旧转录，内容只能切出切回才恢复
+    persistFailedTurn(message, errorDesc.detail);
     pushIdeChatEvent(yunaWinId, {
       type: 'error',
       threadId,
@@ -16648,23 +16693,6 @@ export async function runIdeChatTurn(
       ...(errorDesc.detail ? { detail: errorDesc.detail } : {}),
       ...(hasNonce ? { streamNonce } : {}),
     });
-    // info 失败轮兜底：部分内容落库（结构化非空时，标记 failed）+ 快照收尾
-    if (!turnBuilder.isEmpty()) {
-      onPersistPartial?.(
-        turnBuilder.serialize(),
-        turnBuilder.flattenText(),
-        'failed',
-      );
-    } else {
-      // info 起步即失败（如模型 400 无任何产出）也落一条终态 assistant 错误消息：
-      // info 否则线程末条仍是 user，threadListSummary.isAwaitingReply 恒 true → 侧栏会话永久 loading
-      const errorText = buildFailedTurnErrorText(message, errorDesc.detail);
-      onPersistPartial?.(
-        buildFailedTurnStructuredContent(errorText),
-        errorText,
-        'failed',
-      );
-    }
     onSettled?.('failed', turnBuilder.flattenText());
     // info 失败轮同样清残留主轮门（与完成轮同款终态语义，防死审批卡残留）
     abortMainThreadWaitersForThread(threadId);
