@@ -244,3 +244,22 @@ export function applyAnthropicCacheBreakpoints<T extends CacheBreakpointMessage>
     } as T;
   });
 }
+
+/**
+ * cacheSystem 文本形态归一化：
+ * Anthropic prompt cache 开启时 cacheSystem 为 system blocks 数组（每块承载一段正文），
+ * 关闭时为普通字符串。前缀指纹哈希与请求快照 dump 等诊断路径只接受字符串——
+ * 把数组直接喂给 hash.update 会被 Node 以 ERR_INVALID_ARG_TYPE 拒绝
+ * （Received an instance of Array），此函数是这些路径的统一入口。
+ */
+export function renderCacheSystemText(
+  cacheSystem: string | readonly CacheBreakpointMessage[],
+): string {
+  if (typeof cacheSystem === 'string') {
+    return cacheSystem;
+  }
+  return cacheSystem
+    .map((block) => (typeof block.content === 'string' ? block.content : ''))
+    .filter((text) => text.length > 0)
+    .join('\n\n');
+}
