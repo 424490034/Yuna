@@ -56,6 +56,17 @@ function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.trim().replace(/\/+$/, '');
 }
 
+// info 判定 URL 是否已含版本段（/v1、/v1beta、/v2024-02-01 等，与运行时端点规范化同策略）
+function hasApiVersionSegment(url: string): boolean {
+  return /\/v\d+([a-z.]*)?(\/|$)/.test(url) || /\/v\d{4}-\d{2}-\d{2}(\/|$)/.test(url);
+}
+
+// info 归一化探测根地址：无版本段的裸域名补 /v1（chat/responses 端点补 /v1 同规则）
+function normalizeProbeRootBase(baseUrl: string): string {
+  const trimmed = normalizeBaseUrl(baseUrl);
+  return hasApiVersionSegment(trimmed) ? trimmed : `${trimmed}/v1`;
+}
+
 function buildOpenAiModelsUrl(baseUrl: string): string {
   return `${normalizeBaseUrl(baseUrl)}/models?limit=1`;
 }
@@ -66,7 +77,10 @@ function resolveOpenAiProbeUrls(
 ): { modelsUrl: string; probeUrl: string } {
   const normalizedBase = normalizeBaseUrl(baseUrl);
   const endpointSuffixPattern = /(\/responses?|\/chat\/completions)$/;
-  const rootBase = normalizedBase.replace(endpointSuffixPattern, '');
+  // info 端点规范化规则：剥掉显式端点后无版本段则补 /v1，避免裸域名探测打到网关根路径 404
+  const rootBase = normalizeProbeRootBase(
+    normalizedBase.replace(endpointSuffixPattern, ''),
+  );
   const modelsUrl = buildOpenAiModelsUrl(rootBase);
 
   if (apiProtocol === 'openai-responses') {
@@ -169,6 +183,13 @@ function classifyAuthResponse(
       ? `Invalid API key (${code})`
       : msg || 'Invalid API key';
     return { valid: false, error, authFailure: true };
+  }
+  // info 404 且响应体无明确消息（HTML/空体）→ 补充排查提示，避免只显示裸 404 无法定位
+  if (status === 404 && msg === `API error: ${status}`) {
+    return {
+      valid: false,
+      error: 'API error: 404（端点不存在，请检查 Base URL 是否缺少 /v1 或路径拼写）',
+    };
   }
 
   return { valid: false, error: msg };
@@ -296,14 +317,17 @@ async function performAnthropicMessagesProbe(
   providerLabel: string,
   url: string,
   headers: Record<string, string>,
+  modelId?: string,
 ): Promise<ValidationResult> {
   try {
     logValidationRequest(providerLabel, 'POST', url, headers);
+    // info 优先使用调用方传入的 modelId 探测（与 openai 分支同语义），避免假模型被端点 404 误判
+    const probeModel = modelId?.trim() || 'validation-probe';
     const response = await proxyAwareFetch(url, {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'validation-probe',
+        model: probeModel,
         messages: [{ role: 'user', content: 'hi' }],
         max_tokens: 1,
       }),
@@ -333,6 +357,7 @@ async function validateAnthropicHeaderKey(
   providerType: string,
   apiKey: string,
   baseUrl?: string,
+  modelId?: string,
 ): Promise<ValidationResult> {
   const rawBase = normalizeBaseUrl(baseUrl || 'https://api.anthropic.com/v1');
   const base = rawBase.endsWith('/v1') ? rawBase : `${rawBase}/v1`;
@@ -355,7 +380,7 @@ async function validateAnthropicHeaderKey(
       `[yuanx-validate] ${providerType} /models returned error, falling back to /messages probe`,
     );
     const messagesUrl = `${base}/messages`;
-    return await performAnthropicMessagesProbe(providerType, messagesUrl, headers);
+    return await performAnthropicMessagesProbe(providerType, messagesUrl, headers, modelId);
   }
 
   return modelsResult;
@@ -408,7 +433,12 @@ export async function validateApiKeyWithProvider(
       case 'google-query-key':
         return await validateGoogleQueryKey(providerType, trimmedKey, resolvedBaseUrl);
       case 'anthropic-header':
-        return await validateAnthropicHeaderKey(providerType, trimmedKey, resolvedBaseUrl);
+        return await validateAnthropicHeaderKey(
+          providerType,
+          trimmedKey,
+          resolvedBaseUrl,
+          options?.modelId,
+        );
       case 'openrouter':
         return await validateOpenRouterKey(providerType, trimmedKey);
       default:
