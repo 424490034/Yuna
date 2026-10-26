@@ -97,7 +97,10 @@ import {
   formatContextSourceReport,
 } from '../../../aiRuntime/ide/chat/contextReportCore';
 // info 上下文归因快照（六类来源 + 窗口/缓冲/剩余，与计量条同源）
-import { buildThreadContextBreakdown } from '../../../aiRuntime/ide/chat/contextAttributionStore';
+import {
+  buildThreadContextBreakdown,
+  markThreadContextSteerPending,
+} from '../../../aiRuntime/ide/chat/contextAttributionStore';
 // info 会话导出命令（/export [md|json]）：解析、文件名与消息装配
 import {
   buildExportFileName,
@@ -6494,6 +6497,12 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       resetGenericContinuation(threadId);
       // info 唤醒该线程全部在等 run_command 前台等待（无等待者时 no-op，仅续跑轮）
       fireSteer(threadId);
+      // info steer 初始计量：入队即按估算门面给出初始占用（复用 tokenizer 估算缓存），
+      // info 注入时经归因增量链路吸收该初始估算，不双算
+      markThreadContextSteerPending(
+        threadId,
+        estimateHistoryTokens([{ role: 'system', content: text }], resolveThreadTokenContext(threadId)),
+      );
       // info steer 消息以普通 user 消息入队，当前轮结束后经空闲泵派发续跑轮
       void enqueueFollowUpAndWaitIdle({ kind: 'steer', threadId, text });
       return { ok: true, queued: true };

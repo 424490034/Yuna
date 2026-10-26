@@ -235,6 +235,77 @@ export function computeContextBreakdown(input: {
   };
 }
 
+/** 分解偏差告警相对阈值（本地合计与锚定总量偏差占比） */
+const BREAKDOWN_DRIFT_WARN_RATIO = 0.1;
+
+/** 分解偏差告警绝对下限（token），防小总量误报 */
+const BREAKDOWN_DRIFT_WARN_FLOOR_TOKENS = 64;
+
+/**
+ * 判定分解偏差是否超阈值（一致性校验，防口径漂移）
+ *
+ * @param localSum 六类目本地估算合计
+ * @param anchoredTotal usage 锚定 usedTokens
+ * @returns 偏差超过 max(绝对下限, 总量×相对阈值) 时为 true
+ */
+export function isContextBreakdownDriftOverThreshold(
+  localSum: number,
+  anchoredTotal: number,
+): boolean {
+  const deviation = Math.abs(localSum - anchoredTotal);
+  return deviation > Math.max(
+    BREAKDOWN_DRIFT_WARN_FLOOR_TOKENS,
+    Math.max(0, anchoredTotal) * BREAKDOWN_DRIFT_WARN_RATIO,
+  );
+}
+
+/**
+ * 按本地估算占比把锚定总量分摊到各类目（展示层 Σ类目 == 总量）
+ *
+ * 口径：usage 锚定 usedTokens 为权威总量，各类目按本地估算占比向下取整分摊，
+ * 余数（小于类目数）归入最大本地估算类目；本地估算全为零时总量归入首类目。
+ *
+ * @param input 分摊输入
+ * @returns 分摊后类目（合计恒等于总量，±0 舍入误差）
+ */
+export function allocateContextCategories(input: {
+  total: number;
+  categories: readonly ContextBreakdownCategory[];
+}): ContextBreakdownCategory[] {
+  const total = Math.max(0, Math.floor(input.total));
+  const safeCategories = input.categories.map((category) => ({
+    label: category.label,
+    tokens: Math.max(0, Math.floor(category.tokens)),
+  }));
+  const localSum = safeCategories.reduce((sum, category) => sum + category.tokens, 0);
+  if (total === 0) {
+    return safeCategories.map((category) => ({ label: category.label, tokens: 0 }));
+  }
+  if (localSum <= 0) {
+    // 本地估算全为零：总量整体归入首类目（system），保证合计恒等于总量
+    return safeCategories.map((category, index) => ({
+      label: category.label,
+      tokens: index === 0 ? total : 0,
+    }));
+  }
+  const floored = safeCategories.map((category) => ({
+    label: category.label,
+    tokens: Math.floor((category.tokens * total) / localSum),
+  }));
+  // 余数 = 总量 - 各类目向下取整合计（非负且小于类目数）
+  const remainder = total - floored.reduce((sum, category) => sum + category.tokens, 0);
+  let largestIndex = 0;
+  for (let i = 1; i < safeCategories.length; i += 1) {
+    if (safeCategories[i].tokens > safeCategories[largestIndex].tokens) {
+      largestIndex = i;
+    }
+  }
+  return floored.map((category, index) => ({
+    label: category.label,
+    tokens: index === largestIndex ? category.tokens + remainder : category.tokens,
+  }));
+}
+
 /** ASCII 进度条宽度 */
 const ASCII_BAR_WIDTH = 10;
 
