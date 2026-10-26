@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createTempGitRepo, type TempGitRepo } from '../../../testing/tempGitRepo';
+import { aiLogger } from '../../../../logger';
 import { sweepOrphanWorktrees } from '../worktreeCleanup';
 import { createGitWorktreeRunner } from '../gitWorktreeIsolation';
 
@@ -30,14 +31,31 @@ describe('sweepOrphanWorktrees', () => {
     rmSync(baseDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   });
 
-  it('清理未注册孤儿目录', async () => {
+  it('清理含 .git 特征的未注册孤儿目录', async () => {
     const orphan = path.join(baseDir, 'task-orphan-12345678');
     mkdirSync(orphan, { recursive: true });
+    // 链接工作树遗留特征：.git 为指向真实 git 目录的文件
+    writeFileSync(path.join(orphan, '.git'), 'gitdir: ../.git/worktrees/task-orphan\n', 'utf8');
     writeFileSync(path.join(orphan, 'x.txt'), 'x', 'utf8');
     ageDir(orphan);
     const result = await sweepOrphanWorktrees({ mainRoot: repo.dir, baseDir, activeDirs: new Set() });
     expect(result.removed).toEqual([orphan]);
     expect(existsSync(orphan)).toBe(false);
+  });
+
+  it('无 .git 特征的管理命名目录保留并告警', async () => {
+    const warnSpy = jest.spyOn(aiLogger, 'warn').mockImplementation(() => undefined);
+    // 命中管理命名正则但为外部自建目录（无 .git 特征），不应被递归删除
+    const backup = path.join(baseDir, 'backup-20261027');
+    mkdirSync(backup, { recursive: true });
+    writeFileSync(path.join(backup, 'keep.txt'), 'keep', 'utf8');
+    ageDir(backup);
+    const result = await sweepOrphanWorktrees({ mainRoot: repo.dir, baseDir, activeDirs: new Set() });
+    expect(result.removed).toEqual([]);
+    expect(result.kept).toContain(backup);
+    expect(existsSync(backup)).toBe(true);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining(backup));
+    warnSpy.mockRestore();
   });
 
   it('清理已注册但无活跃会话的遗留工作树', async () => {

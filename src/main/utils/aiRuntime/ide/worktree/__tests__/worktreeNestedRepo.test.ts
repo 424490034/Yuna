@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createTempGitRepo, type TempGitRepo } from '../../../testing/tempGitRepo';
-import { gitIn, initNestedRepo } from './helpers/gitTestHelper';
+import { gitIn, initNestedRepo, initUnbornNestedRepo } from './helpers/gitTestHelper';
 import { applyNestedPatchesToRoot, collectNestedPatches } from '../worktreeNestedRepo';
 import { discoverNestedRepos } from '../worktreeBaseline';
 import { resolveGitCommonDir } from '../worktreeGit';
@@ -90,6 +90,42 @@ describe('worktreeNestedRepo', () => {
     // 基线后的提交与未提交改动都纳入 patch
     expect(patches[0]?.patch).toContain('new.txt');
     expect(patches[0]?.patch).toContain('wip.txt');
+  });
+
+  it('collectNestedPatches 会话内新建仓（有提交）提交内容全量进入 patch', async () => {
+    const dir = await prepareIsolation('n5');
+    // 会话内新建嵌套仓（无基线）：unborn 初始化后产生会话内提交与未提交改动
+    initUnbornNestedRepo(path.join(dir, 'vendor', 'lib'));
+    writeFileSync(path.join(dir, 'vendor', 'lib', 'committed.txt'), 'committed\n', 'utf8');
+    gitIn(path.join(dir, 'vendor', 'lib'), ['add', '-A']);
+    gitIn(path.join(dir, 'vendor', 'lib'), ['commit', '-m', 'session commit']);
+    writeFileSync(path.join(dir, 'vendor', 'lib', 'wip.txt'), 'wip\n', 'utf8');
+    const patches = await collectNestedPatches({
+      isolationDir: dir,
+      nestedPaths: ['vendor/lib'],
+      baseline: undefined,
+    });
+    // 基线缺失即会话新建仓：提交与未提交内容全量纳入 patch
+    expect(patches).toHaveLength(1);
+    expect(patches[0]?.relativePath).toBe('vendor/lib');
+    expect(patches[0]?.patch).toContain('committed.txt');
+    expect(patches[0]?.patch).toContain('wip.txt');
+  });
+
+  it('collectNestedPatches 会话内新建仓（零提交）未提交内容全量进入 patch', async () => {
+    const dir = await prepareIsolation('n6');
+    // 会话内新建零提交嵌套仓（unborn HEAD）：仅遗留未提交文件
+    initUnbornNestedRepo(path.join(dir, 'vendor', 'lib'));
+    writeFileSync(path.join(dir, 'vendor', 'lib', 'draft.txt'), 'draft\n', 'utf8');
+    const patches = await collectNestedPatches({
+      isolationDir: dir,
+      nestedPaths: ['vendor/lib'],
+      baseline: undefined,
+    });
+    // unborn HEAD 不应整仓跳过，未提交内容全量纳入 patch
+    expect(patches).toHaveLength(1);
+    expect(patches[0]?.relativePath).toBe('vendor/lib');
+    expect(patches[0]?.patch).toContain('draft.txt');
   });
 
   it('applyNestedPatchesToRoot 合入提交并保留用户进行中改动', async () => {

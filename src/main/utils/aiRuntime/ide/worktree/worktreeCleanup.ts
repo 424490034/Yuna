@@ -3,7 +3,7 @@
  *
  * 启动/工作树首用时扫描管理目录，清理不属于任何活跃会话的崩溃遗留：
  * 已注册但无进程内活跃会话且超过时限的链接工作树走 git worktree remove，
- * 未注册的孤儿目录直接删除；每步动作均记录日志。
+ * 未注册孤儿目录校验 .git 特征（git 工作树标志）后删除，无特征目录保留并告警；每步动作均记录日志。
  */
 import type { Dirent } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -120,7 +120,17 @@ export async function sweepOrphanWorktrees(
           await fs.rm(dir, { recursive: true, force: true });
         });
       } else {
-        // info 未注册孤儿目录：直接删除
+        // info 未注册孤儿目录：先校验 git 工作树特征（.git 文件/目录），避免误删用户自建目录
+        const hasGitEntry = await fs
+          .access(path.join(dir, '.git'))
+          .then(() => true)
+          .catch(() => false);
+        if (!hasGitEntry) {
+          // info 命中管理命名但缺少 .git 特征：非本机制产物，保留并告警
+          kept.push(dir);
+          aiLogger.warn(`[ide-agent] 目录命中管理命名但缺少 .git 特征，跳过清理并保留: ${dir}`);
+          continue;
+        }
         await fs.rm(dir, { recursive: true, force: true });
       }
       removed.push(dir);

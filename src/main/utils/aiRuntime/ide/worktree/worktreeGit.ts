@@ -49,7 +49,10 @@ export async function resolveGitCommonDir(dir: string): Promise<string | undefin
 }
 
 /**
- * 将 patch 文本写入临时文件并应用到目标仓库工作区
+ * 将 patch 文本写入临时文件并以三方合并应用到目标仓库
+ *
+ * 全量 patch 与目标已有同内容文件重叠时三方合并自动消解；
+ * 存在真实内容冲突（未合并条目）时抛出，由调用方保留现场。
  *
  * @param cwd 仓库目录
  * @param patch patch 文本
@@ -58,7 +61,19 @@ export async function applyGitPatch(cwd: string, patch: string): Promise<void> {
   const file = path.join(os.tmpdir(), `yuna-wt-patch-${Date.now()}-${Math.random().toString(36).slice(2)}.patch`);
   await fs.writeFile(file, patch, 'utf8');
   try {
-    await runGit(cwd, ['apply', '--whitespace=nowarn', file]);
+    // info 三方合并应用：同内容重叠自动消解，真实冲突以未合并条目呈现
+    await runGit(cwd, ['apply', '--whitespace=nowarn', '--3way', file]);
+    // info 仍存在未合并条目即视为应用失败（真实内容冲突）
+    const unmerged = (await runGit(cwd, ['ls-files', '-u', '-z'])).trim();
+    if (unmerged) {
+      const paths = unmerged
+        .split('\0')
+        .filter(Boolean)
+        .map((line) => line.split('\t')[1] ?? '')
+        .filter(Boolean)
+        .join(', ');
+      throw new Error(`patch 三方合并存在冲突，未合并: ${paths}`);
+    }
   } finally {
     await fs.rm(file, { force: true });
   }

@@ -21,11 +21,12 @@ export interface NestedRepoPatch {
 /**
  * 采集隔离内嵌套仓库的变更 patch（仅返回有变更的条目）
  *
- * 有基线条目的嵌套仓按基线差减；隔离内新建的嵌套仓以空树为起点，全量视为会话变更。
+ * 有基线条目的嵌套仓按基线差减；基线缺失即隔离会话内新建仓（含零提交 unborn 状态），
+ * 不再回落当前 HEAD——以空树为差减起点，提交与未提交内容全量视为会话变更。
  *
  * @param input.isolationDir 隔离工作树目录
  * @param input.nestedPaths 隔离内嵌套仓库相对路径列表
- * @param input.baseline 隔离基线（prepare 记录；缺失时逐仓回落当前 HEAD）
+ * @param input.baseline 隔离基线（prepare 记录；缺失条目按会话内新建仓全量采集）
  * @returns 嵌套仓库 patch 列表
  */
 export async function collectNestedPatches(input: {
@@ -39,11 +40,11 @@ export async function collectNestedPatches(input: {
   for (const relativePath of nestedPaths) {
     const nestedDir = path.join(isolationDir, relativePath);
     try {
-      // info 基线缺失：隔离内新建仓以空树为差减起点；存量仓回落当前 HEAD（仅未提交改动）
-      const fallback = (await runGit(nestedDir, ['rev-parse', 'HEAD'])).trim();
+      // info 基线缺失即会话内新建仓：以空树为差减起点全量采集；
+      // 存量仓 prepare 时必有基线条目，不在此路径，unborn HEAD 也不会再触发 rev-parse 失败跳过
       const patch = await captureRepoDeltaPatch({
         repoDir: nestedDir,
-        baselineHead: baselineByPath.get(relativePath) ?? (fallback || EMPTY_TREE_SHA),
+        baselineHead: baselineByPath.get(relativePath) ?? EMPTY_TREE_SHA,
         excludePaths: [],
       });
       if (patch.trim()) {
