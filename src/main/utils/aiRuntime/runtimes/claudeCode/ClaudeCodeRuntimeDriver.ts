@@ -1650,6 +1650,7 @@ export class ClaudeCodeRuntimeDriver {
         const port = instance.getPort();
         if (port) {
           const endpoint = `http://127.0.0.1:${port}`;
+          const authToken = instance.getAuthToken();
           logger.info(
             '[ClaudeCodeRuntimeDriver] 已检测到运行中的 trace bridge 服务',
             {
@@ -1662,6 +1663,9 @@ export class ClaudeCodeRuntimeDriver {
             OTEL_SERVICE_NAME: `claude-code-session-${this.sessionId.slice(0, 8)}`,
             OTEL_TRACES_EXPORTER: 'otlp',
             OTEL_EXPORTER_OTLP_PROTOCOL: 'http/protobuf',
+            ...(authToken
+              ? { OTEL_EXPORTER_OTLP_HEADERS: `authorization=Bearer ${authToken}` }
+              : {}),
           };
         }
       }

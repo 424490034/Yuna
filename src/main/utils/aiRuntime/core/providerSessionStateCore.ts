@@ -77,3 +77,41 @@ export function resetAccountScopedProviderSessionRecord(
 export function isAccountScopedKey(providerId: string, key: string): boolean {
   return accountScopedKeysOf(providerId).includes(key);
 }
+
+/** 账号切换时需要清理的已注册状态（按 provider 归组） */
+const registeredResetters = new Map<string, Set<() => void>>();
+
+/**
+ * 注册账号级状态清���器（返回注销函数）
+ * @param providerId provider 标识
+ * @param reset 清理动作
+ * @returns 注销函数
+ */
+export function registerAccountScopedStateResetter(
+  providerId: string,
+  reset: () => void,
+): () => void {
+  const key = providerId.trim().toLowerCase();
+  const set = registeredResetters.get(key) ?? new Set<() => void>();
+  set.add(reset);
+  registeredResetters.set(key, set);
+  return () => {
+    set.delete(reset);
+  };
+}
+
+/**
+ * 清理指定 provider 已注册的账号级状态
+ * @param providerId provider 标识
+ * @returns 执行清理的注册项数
+ */
+export function resetRegisteredAccountScopedState(providerId: string): number {
+  const reset = registeredResetters.get(providerId.trim().toLowerCase());
+  if (!reset) {
+    return 0;
+  }
+  for (const action of reset) {
+    action();
+  }
+  return reset.size;
+}

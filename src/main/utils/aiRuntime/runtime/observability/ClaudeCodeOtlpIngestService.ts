@@ -166,6 +166,8 @@ export async function startClaudeCodeOtlpIngest(
   }
 
   try {
+    // info 启用本机 OTLP 鉴权，避免其他进程伪造 span
+    bridge.enableAuth();
     await bridge.start(
       (result) => persistOtlpResult(result),
       { requireDeveloperMode: false },

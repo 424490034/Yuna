@@ -172,3 +172,41 @@ describe('WorkspaceFileGuard 渠道工具路径守卫', () => {
     expect(decision).toEqual({ proceed: true });
   });
 });
+describe('WorkspaceFileGuard · shell 与空根目录', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ws-shell-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  test('未配置工作目录时拒绝文件访问', async () => {
+    const decision = await guardChannelToolFileAccess({
+      toolName: 'read_file',
+      input: { path: 'a.txt' },
+      workspaceRoots: [],
+    });
+    expect(decision.proceed).toBe(false);
+  });
+
+  test('Bash 越界绝对路径被拦截', async () => {
+    const decision = await guardChannelToolFileAccess({
+      toolName: 'Bash',
+      input: { command: 'cat /etc/passwd' },
+      workspaceRoots: [tmpDir],
+    });
+    expect(decision.proceed).toBe(false);
+  });
+
+  test('Bash 工作区内路径放行', async () => {
+    const decision = await guardChannelToolFileAccess({
+      toolName: 'Bash',
+      input: { command: `cat ${path.join(tmpDir, 'a.txt')}` },
+      workspaceRoots: [tmpDir],
+    });
+    expect(decision).toEqual({ proceed: true });
+  });
+});

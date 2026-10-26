@@ -74,7 +74,8 @@ export const authorizeApiRequestDetailed = (
 
   if (isValidToken(token, apiKey)) {
     // info 静态网关 key 由设置注入，不限速（避免打断 CLI 长会话）
-    return { allowed: true, identity: { keyId: 'gateway-static' } }
+    // info 静态 key 也套用默认限流，避免无上限使用
+    return { allowed: true, identity: { keyId: 'gateway-static', rateLimitPerMinute: 600 } }
   }
 
   // info P2-key: 明文 key 校验失败时，追加校验 nodeServer ApiKeyManager 管理的哈希 key

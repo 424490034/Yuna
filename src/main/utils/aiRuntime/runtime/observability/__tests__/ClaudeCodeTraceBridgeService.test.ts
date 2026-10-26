@@ -83,3 +83,30 @@ describe('ClaudeCodeTraceBridgeService', () => {
     expect(service.isRunning()).toBe(false);
   });
 });
+
+describe('ClaudeCodeTraceBridgeService · 本机鉴权', () => {
+  it('启用鉴权后校验 Bearer 令牌', async () => {
+    const service = new ClaudeCodeTraceBridgeService({
+      port: 0,
+      requireDeveloperMode: false,
+    });
+    const token = service.enableAuth();
+    const { port } = await service.start();
+    const unauthorized = await fetch(`http://127.0.0.1:${port}/v1/traces`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(unauthorized.status).toBe(401);
+    const authorized = await fetch(`http://127.0.0.1:${port}/v1/traces`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+      },
+      body: '{}',
+    });
+    expect(authorized.status).toBe(200);
+    await service.stop();
+  });
+});

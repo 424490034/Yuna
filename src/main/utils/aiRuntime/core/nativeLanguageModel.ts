@@ -11,6 +11,7 @@ import type {
 import type { FetchFunction } from '@ai-sdk/provider-utils';
 import { buildChatCompletionsBody } from './nativeRequestBody';
 import { parseSseStream } from './nativeSseParser';
+import { resetRegisteredAccountScopedState } from './providerSessionStateCore';
 import { aiLogger } from '../../logger';
 import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTypes';
 import { AiRuntimeError, type ModelCapabilities } from './types';
@@ -545,6 +546,10 @@ export function createNativeLanguageModel(
     config.proxyNoProxy,
     config.provider,
     config.apiKeys,
+    () => {
+      // info 账号切换：清理该 provider 已注册的账号级状态，未注册时无副作用
+      resetRegisteredAccountScopedState(config.provider);
+    },
   );
 
   return {

@@ -1,5 +1,6 @@
 import * as path from 'path';
 import * as fs from 'fs/promises';
+import * as os from 'os';
 import { aiLogger } from '../../../../logger';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
@@ -125,6 +126,30 @@ async function resolveRealOrNearest(targetPath: string): Promise<string> {
   }
 }
 
+// info 命令执行类工具名集合（Shell 内文件操作需额外解析路径）
+const SHELL_TOOLS: ReadonlySet<string> = new Set([
+  'Bash',
+  'bash',
+  'run_command',
+  'executeCommand',
+  'exec',
+  'shell',
+  'terminal',
+]);
+
+// info 从 shell 命令提取可能的文件路径（绝对路径、父目录逃逸、家目录）
+function extractShellPaths(command: string): string[] {
+  const tokens = command.match(/(?:[A-Za-z]:[\\/][^\s"'|&;<>]+|\/[^\s"'|&;<>]+|\.\.[\\/][^\s"'|&;<>]*|~[\\/][^\s"'|&;<>]*)/g) ?? [];
+  return tokens
+    .map((token) => token.replace(/[),]+$/, ''))
+    .filter((token) => token.length > 1);
+}
+
+// info 判断工具是否文件类（含 shell）
+function isPathSensitiveTool(toolName: string): boolean {
+  return FILE_ACCESS_TOOLS.has(toolName) || SHELL_TOOLS.has(toolName);
+}
+
 // info 判断目标是否位于根目录内
 function isInsideRoot(root: string, target: string): boolean {
   const relative = path.relative(root, target);
@@ -136,16 +161,18 @@ function isInsideRoot(root: string, target: string): boolean {
   );
 }
 
-// info 归一化工作区根目录（空配置回退进程当前目录，保持既有可达性）
+// info 归一化工作区根目录（未配置时返回空，调用方必须拒绝而不是回退进程目录）
 export async function resolveWorkspaceToolRoots(
   workspaceRoots: readonly string[] | undefined,
 ): Promise<string[]> {
   const configured = (workspaceRoots ?? [])
     .map((root) => root.trim())
     .filter((root) => root.length > 0);
-  const candidates = configured.length > 0 ? configured : [process.cwd()];
+  if (configured.length === 0) {
+    return [];
+  }
   const roots: string[] = [];
-  for (const candidate of candidates) {
+  for (const candidate of configured) {
     const resolved = await resolveRealOrNearest(candidate);
     if (!roots.includes(resolved)) {
       roots.push(resolved);
@@ -161,24 +188,36 @@ export async function guardChannelToolFileAccess(args: {
   workspaceRoots: readonly string[] | undefined;
 }): Promise<WorkspaceToolGuardDecision> {
   const { toolName, input, workspaceRoots } = args;
-  // info 非文件类工具直接放行
-  if (!isWorkspaceFileTool(toolName)) {
+  // info 非文件/命令类工具直接放行
+  if (!isPathSensitiveTool(toolName)) {
     return { proceed: true };
   }
 
-  const paths = extractToolPaths(input);
-  // info 未提供路径（如 Glob/Grep 从默认目录搜索）时交由工具自身处理
+  // info shell 命令解析命令字段中的路径；文件工具按字段提取
+  const paths = SHELL_TOOLS.has(toolName)
+    ? extractShellPaths(typeof input.command === 'string' ? input.command : '')
+    : extractToolPaths(input);
+  // info 未提供路径（如 Glob/Grep 从默认目录搜索）时交由工具自身处理；shell 无路径同样放行
   if (paths.length === 0) {
     return { proceed: true };
   }
 
   try {
     const roots = await resolveWorkspaceToolRoots(workspaceRoots);
+    if (roots.length === 0) {
+      return {
+        proceed: false,
+        rejectionMessage: '文件访问被拒绝：未配置渠道工作目录',
+      };
+    }
     const primaryRoot = roots[0];
     for (const rawPath of paths) {
-      const candidate = path.isAbsolute(rawPath)
-        ? path.resolve(rawPath)
-        : path.resolve(primaryRoot, rawPath);
+      const expanded = rawPath.startsWith('~')
+        ? path.join(os.homedir(), rawPath.slice(1))
+        : rawPath;
+      const candidate = path.isAbsolute(expanded)
+        ? path.resolve(expanded)
+        : path.resolve(primaryRoot, expanded);
       const realCandidate = await resolveRealOrNearest(candidate);
       const allowed = roots.some((root) => isInsideRoot(root, realCandidate));
       if (!allowed) {

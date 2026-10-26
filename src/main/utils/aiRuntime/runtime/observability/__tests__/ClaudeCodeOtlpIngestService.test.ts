@@ -21,6 +21,8 @@ const mockBridge = {
     mockBridge.isRunning.mockReturnValue(false);
   }),
   getPort: jest.fn(() => 1234),
+  enableAuth: jest.fn(() => 'test-token'),
+  getAuthToken: jest.fn(() => 'test-token'),
 };
 jest.mock('../ClaudeCodeTraceBridgeService', () => ({
   getClaudeCodeTraceBridgeService: () => mockBridge,

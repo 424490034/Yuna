@@ -6,6 +6,7 @@
 // info   - 仅在 developer mode 启用时才允许启动
 // info   - 提取 W3C traceparent 头并缓存活跃 trace 上下文
 import http from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { createGunzip } from 'node:zlib';
 
 import { aiLogger } from '../../../logger';
@@ -87,6 +88,9 @@ export class ClaudeCodeTraceBridgeService {
 
   // info 是否要求 DEVELOPER_MODE
   private requireDeveloperMode: boolean;
+
+  // info 可选的 Bearer 令牌（启用后 OTLP 请求必须携带）
+  private authToken?: string;
 
   // info OTLP 载荷解析器
   private readonly otlpAdapter = new ClaudeCodeOtlpAdapter();
@@ -208,6 +212,19 @@ export class ClaudeCodeTraceBridgeService {
     return this.port;
   }
 
+  // info 启用本机 OTLP 鉴权并返回令牌（幂等）
+  enableAuth(): string {
+    if (!this.authToken) {
+      this.authToken = randomUUID();
+    }
+    return this.authToken;
+  }
+
+  // info 返回当前鉴权令牌（未启用时 undefined）
+  getAuthToken(): string | undefined {
+    return this.authToken;
+  }
+
   // info 获取指定 traceparent 对应的 trace 上下文
   getTraceContext(
     traceparent: string,
@@ -233,6 +250,10 @@ export class ClaudeCodeTraceBridgeService {
     env.OTEL_SERVICE_NAME = 'claude-code-session';
     env.OTEL_TRACES_EXPORTER = 'otlp';
     env.OTEL_EXPORTER_OTLP_PROTOCOL = 'http/protobuf';
+    // info 启用鉴权时注入 Bearer 头，阻止本机其他进程写入
+    if (this.authToken) {
+      env.OTEL_EXPORTER_OTLP_HEADERS = `authorization=Bearer ${this.authToken}`;
+    }
 
     // 启用 Claude Code SDK telemetry
     env.CLAUDE_CODE_ENABLE_TELEMETRY = 'true';
@@ -281,6 +302,16 @@ export class ClaudeCodeTraceBridgeService {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'not found' }));
       return;
+    }
+
+    // info 启用鉴权后校验 Bearer 头，拒绝本机其他进程写入
+    if (this.authToken) {
+      const authorization = req.headers['authorization'] ?? '';
+      if (authorization !== `Bearer ${this.authToken}`) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'unauthorized' }));
+        return;
+      }
     }
 
     // info 读取 Content-Type 并校验白名单

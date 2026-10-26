@@ -96,7 +96,7 @@ describe('authorizeApiRequest', () => {
 
     expect(decision).toEqual({
       allowed: true,
-      identity: { keyId: 'gateway-static' },
+      identity: { keyId: 'gateway-static', rateLimitPerMinute: 600 },
     });
   });
 
