@@ -14769,7 +14769,10 @@ export async function runIdeChatTurn(
         )
         .digest('hex')
         .slice(0, 10);
-      const systemHash = createHash('sha1').update(cacheSystem as string).digest('hex').slice(0, 10);
+      // info cacheSystem 可能是字符串或 system 消息数组，hash 前统一序列化
+      const systemHashText =
+        typeof cacheSystem === 'string' ? cacheSystem : JSON.stringify(cacheSystem ?? '');
+      const systemHash = createHash('sha1').update(systemHashText).digest('hex').slice(0, 10);
       // info 稳定前缀指纹：以真实 wire tools/system 字节计算，跨轮一致性与工具变更失效可观测
       const stablePrefix = stablePrefixFreezer.get(
         `${threadId}|${resolution.config.modelId}`,
@@ -16635,7 +16638,7 @@ export async function runIdeChatTurn(
       ? `${errorDesc.message}\n\n${overflowExhaustedWarning}`
       : errorDesc.message;
     aiLogger.error(
-      `[ide-agent] 对话轮失败: threadId=${threadId}, error=${err instanceof Error ? err.message : String(err)}`,
+      `[ide-agent] 对话轮失败: threadId=${threadId}, error=${err instanceof Error ? err.message : String(err)} stack=${err instanceof Error ? err.stack?.replace(/\s+/g, ' | ') : ''}`,
     );
     pushIdeChatEvent(yunaWinId, {
       type: 'error',
