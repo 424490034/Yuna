@@ -111,6 +111,9 @@ Thumbs.db
 desktop.ini
 .tmp_asar/
 
+# Git worktree 本地隔离工作区（不入仓库）
+.worktree/
+
 # omp 打包产物与 POC 本地依赖（脚本入库，产物不入库）
 build/ide/
 build/omp/
