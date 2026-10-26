@@ -63,6 +63,7 @@ import { diffThinkingReplayGuardStats, getThinkingReplayGuardStats } from '../..
 import { recordMeasuredUsage } from './tokenizer/tokenizerFacade';
 // info 官方 count_tokens 端点：预算临界复核（失败自动降级本地）
 import { configureOfficialEndpoint, countTokensAsync } from './tokenizer/tokenizerFacade';
+import { buildBlockCountMessages } from './tokenizer/anthropicCountBlockMessages';
 // info 溢出错误签名归类（27 正则 + 413 no body + cause 链；DSH 侧同源复用）
 import { isContextOverflowError } from '../../runtimes/dsh/dshSessionMaintenance';
 // info 线程 entries 进程缓存读取（history://current/full 数据源）
@@ -2342,15 +2343,31 @@ export async function compactHistoryForModelSend(
         baseUrl: config.baseUrl ?? '',
         apiKey: config.apiKey,
         timeoutMs: 5000,
+        ...(prefixContext?.system ? { system: prefixContext.system } : {}),
+        ...(prefixContext?.tools && prefixContext.tools.length > 0
+          ? { tools: prefixContext.tools }
+          : {}),
       });
+      // info 块结构优先：经真实发送同源回放保留 tool_use/tool_result 块，计数口径与线上请求一致；
+      // info 构造失败回退字符串口径并把降级原因写入日志（可观测）
+      const built = buildBlockCountMessages(history);
+      if (built.fallbackReason) {
+        aiLogger.debug(
+          `[ide-agent] 官方 count_tokens 块结构构造失败，回退字符串口径: ${built.fallbackReason}`,
+        );
+      }
       const official = await countTokensAsync({
         modelId: config.modelId,
         ...(config.vendorId ? { vendorId: config.vendorId } : {}),
         texts: [],
-        messages: history.map((item) => ({
-          role: item.role === 'assistant' ? ('assistant' as const) : ('user' as const),
-          content: item.content,
-        })),
+        messages:
+          built.fallbackReason || built.messages.length === 0
+            ? history.map((item) => ({
+                role: item.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+                content: item.content,
+              }))
+            : built.messages,
+        ...(signal ? { signal } : {}),
       });
       if (official.exact) {
         estimateBefore = official.tokens;

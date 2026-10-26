@@ -162,8 +162,8 @@ describe('createAnthropicCountTokensBackend · 成功路径', () => {
 });
 
 describe('createAnthropicCountTokensBackend · 失败降级', () => {
-  it('4xx、429 与 5xx 一律降级到本地近似层', async () => {
-    for (const status of [400, 401, 403, 404, 429, 500, 503]) {
+  it('4xx 与 5xx 一律单次降级到本地近似层', async () => {
+    for (const status of [400, 401, 403, 404, 500, 503]) {
       const { backend, calls } = createBackend([errorResponse(status)]);
       const outcome = await backend.countMessages([textMessage('计量层')], CONTEXT);
       expect(outcome.exact).toBe(false);
@@ -250,5 +250,79 @@ describe('createAnthropicCountTokensBackend · 限流', () => {
     ]);
     expect(calls).toHaveLength(2);
     expect(calls[1].startedAt - calls[0].startedAt).toBeGreaterThanOrEqual(50);
+  });
+});
+
+describe('createAnthropicCountTokensBackend · 429 退避重试', () => {
+  it('429 后指数退避重试并最终成功', async () => {
+    const { backend, calls } = createBackend(
+      [errorResponse(429), errorResponse(429), okResponse(33)],
+      { retry429: { maxRetries: 3, baseDelayMs: 1 } },
+    );
+    const outcome = await backend.countMessages([textMessage('计量层')], CONTEXT);
+    expect(outcome).toEqual({
+      tokens: 33,
+      level: 'official-api',
+      exact: true,
+      source: 'anthropic-count-tokens',
+    });
+    expect(calls).toHaveLength(3);
+  });
+
+  it('重试耗尽后降级本地近似层', async () => {
+    const { backend, calls } = createBackend(
+      [errorResponse(429), errorResponse(429), errorResponse(429), errorResponse(429)],
+      { retry429: { maxRetries: 3, baseDelayMs: 1 } },
+    );
+    const outcome = await backend.countMessages([textMessage('计量层')], CONTEXT);
+    expect(outcome.exact).toBe(false);
+    expect(outcome.level).toBe('local-approx');
+    expect(outcome.degradeReason).toBe(TokenDegradeReason.OfficialApiError);
+    expect(calls).toHaveLength(4);
+  });
+
+  it('中止信号在退避等待期间打断重试且不再发起请求', async () => {
+    const controller = new AbortController();
+    const { backend, calls } = createBackend(
+      [errorResponse(429), okResponse(9)],
+      { retry429: { maxRetries: 3, baseDelayMs: 5000 } },
+    );
+    /** 请求替身返回后立即中止（模拟退避等待期间用户取消） */
+    const abortDuringBackoff = async (): Promise<void> => {
+      controller.abort();
+    };
+    const pending = backend.countMessages(
+      [textMessage('计量层')],
+      CONTEXT,
+      { signal: controller.signal },
+    );
+    void abortDuringBackoff();
+    const outcome = await pending;
+    expect(outcome.exact).toBe(false);
+    expect(outcome.level).toBe('local-approx');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('调用前已中止则不发起任何请求', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { backend, calls } = createBackend([okResponse(9)]);
+    const outcome = await backend.countMessages(
+      [textMessage('计量层')],
+      CONTEXT,
+      { signal: controller.signal },
+    );
+    expect(calls).toHaveLength(0);
+    expect(outcome.exact).toBe(false);
+    expect(outcome.level).toBe('local-approx');
+  });
+
+  it('非 429 失败不触发重试', async () => {
+    const { backend, calls } = createBackend([errorResponse(500), okResponse(9)], {
+      retry429: { maxRetries: 3, baseDelayMs: 1 },
+    });
+    const outcome = await backend.countMessages([textMessage('计量层')], CONTEXT);
+    expect(outcome.exact).toBe(false);
+    expect(calls).toHaveLength(1);
   });
 });
