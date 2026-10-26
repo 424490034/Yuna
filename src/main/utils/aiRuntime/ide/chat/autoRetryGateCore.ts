@@ -1,0 +1,68 @@
+/**
+ * autoRetryGateCore — 轮次同模型自动重试的重放安全门（洋葱圈纯核心）。
+ *
+ * 口径：先判定是否可安全重放、再谈重试：
+ * - 仅「本轮无任何可见产出」（无正文、无工具产出）且错误被判为瞬态可重试时，
+ *   才允许同模型退避后重跑整轮；
+ * - 已有可见产出绝不重放——重发整轮会重复展示/重复执行，改为保留 partial 交由
+ *   用户手动「重试本轮」；
+ * - 用量上限类失败不参与同模型重跑（同模型重试必然复现，应交给模型回退链/凭据轮换）；
+ * - 退避 500ms 起倍增、封顶 8s、75-100% 抖动（防并发请求同时重试形成尖峰）。
+ */
+
+/** 同模型自动重试预算（含首轮；耗尽后进入既有回退链/终态收尾） */
+export const IDE_TURN_AUTO_RETRY_MAX = 3;
+
+/** 首次退避基数（毫秒） */
+export const AUTO_RETRY_BASE_DELAY_MS = 500;
+
+/** 纯退避增长封顶（毫秒；provider retry-after 提示可另行覆盖） */
+export const AUTO_RETRY_BACKOFF_CEILING_MS = 8_000;
+
+/** 重放安全门判定入参 */
+export interface AutoRetryGateInput {
+  /** 用户中止 / 超时中止的轮次不重跑（中止语义优先） */
+  aborted: boolean;
+  /** 本轮是否已产出可见内容（正文或工具调用） */
+  hasVisibleOutput: boolean;
+  /** 错误分类是否标记为可重试（瞬态网络/5xx/429 等） */
+  retryable: boolean;
+  /** 是否为用量上限类失败（同模型重跑无意义） */
+  usageLimit: boolean;
+  /** 已消耗的自动重试次数（0 = 首次失败） */
+  attempt: number;
+  /** 预算上限（缺省 IDE_TURN_AUTO_RETRY_MAX，注入便于测试） */
+  maxAttempts?: number;
+}
+
+/** 重放安全门结论：是否执行同模型自动重跑 */
+export function shouldAutoRetryTurn(input: AutoRetryGateInput): boolean {
+  if (input.aborted) {
+    return false;
+  }
+  if (input.hasVisibleOutput) {
+    return false;
+  }
+  if (!input.retryable || input.usageLimit) {
+    return false;
+  }
+  return input.attempt < (input.maxAttempts ?? IDE_TURN_AUTO_RETRY_MAX);
+}
+
+/**
+ * 计算第 attempt 次失败后的退避时长（毫秒）。
+ *
+ * @param attempt 已消耗的重试次数（0 = 首次失败）
+ * @param random 随机源（注入便于测试；缺省 Math.random）
+ * @returns 500ms 起倍增、封顶 8s、再乘 75-100% 抖动后的时长
+ */
+export function computeTurnAutoRetryDelayMs(
+  attempt: number,
+  random: () => number = Math.random,
+): number {
+  const growth = Math.min(
+    AUTO_RETRY_BASE_DELAY_MS * 2 ** Math.max(0, attempt),
+    AUTO_RETRY_BACKOFF_CEILING_MS,
+  );
+  return Math.round(growth * (0.75 + random() * 0.25));
+}
