@@ -76,6 +76,86 @@ export interface ResolvedMcpTools {
   readonly tools: McpTool[];
 }
 
+// info server 工具缺口分级:决定日志档位与是否触发按需连接
+// info connected-empty=已连接但零工具(真异常,唯一保留 warn 的档)
+// info policy-disabled=工具全被源级策略禁用(用户显式选择,静默)
+// info connecting=连接进行中(等下一轮,静默)
+// info dormant-builtin=内置休眠(autoStart=false,需先完成内置配置,info)
+// info builtin-not-ready=内置启动期未就绪(仅信息留痕)
+// info untrusted=stdio 未信任(等用户确认,info)
+// info cold-connect=启用但未连接:触发按需连接(info)
+type McpToolGapKind =
+  | 'connected-empty'
+  | 'policy-disabled'
+  | 'connecting'
+  | 'dormant-builtin'
+  | 'builtin-not-ready'
+  | 'untrusted'
+  | 'cold-connect';
+
+// info 缺口日志转换去重:同一 server 同一档位只报一次,档位变化(如休眠→连接中→空工具)才再报
+// info 与连接状态事件同语义——告警跟随状态迁移,不随对话轮次重复刷屏
+const reportedToolGaps = new Map<string, McpToolGapKind>();
+
+/**
+ * 分级判定 server 的工具缺口并输出对应档位日志
+ *
+ * @param server server 配置
+ * @param rawCount 运行时原始工具数(源级策略过滤前;进入本判定时过滤后必为 0)
+ */
+function reportToolGap(
+  server: McpServerConfig,
+  rawCount: number,
+): void {
+  const runtime = McpClientRuntime.getRuntimeInfo(server.id);
+  const kind: McpToolGapKind = ((): McpToolGapKind => {
+    if (runtime.status === 'connected') {
+      // info 已连接但连原始工具都没有 = tools/list 空或失败,真异常;
+      // info 有原始工具却全被过滤 = 源级策略全禁用(用户显式选择,静默)
+      return rawCount === 0 ? 'connected-empty' : 'policy-disabled';
+    }
+    if (runtime.status === 'connecting') {
+      return 'connecting';
+    }
+    if (server.isBuiltin) {
+      // info 内置休眠(autoStart=false,seed 明示「需配置密钥默认不注册」):不发起注定失败的连接
+      return server.autoStart ? 'builtin-not-ready' : 'dormant-builtin';
+    }
+    if (server.transport === 'stdio' && !server.isTrusted) {
+      return 'untrusted';
+    }
+    return 'cold-connect';
+  })();
+
+  // info 按需连接(冷的非内置启用 server):连接去重与失败退避由运行时 warmToolsCache 负责
+  if (kind === 'cold-connect') {
+    void McpClientRuntime.warmToolsCache(server.id).catch(() => {
+      // info 失败已由运行时打点,此处静默
+    });
+  }
+
+  // info 转换去重:同档位静默(首轮报一次,状态迁移才再报)
+  if (reportedToolGaps.get(server.id) === kind) {
+    return;
+  }
+  reportedToolGaps.set(server.id, kind);
+
+  const reasonText: Record<McpToolGapKind, string> = {
+    'connected-empty': '已连接但工具列表为空(tools/list 无结果),其工具对 Agent 不可见',
+    'policy-disabled': '工具已被源级策略全部禁用,按用户配置不对 Agent 暴露',
+    connecting: '连接进行中,工具将在就绪后对 Agent 可见',
+    'dormant-builtin': '内置休眠(autoStart=false,需先完成内置配置后重连),其工具本轮不可用',
+    'builtin-not-ready': '内置 server 启动期未就绪,其工具本轮不可用',
+    untrusted: 'stdio server 未信任,等待用户在 MCP 管理页确认后才可连接',
+    'cold-connect': '已启用但未连接,已触发按需连接(就绪后下一轮生效)',
+  };
+  if (kind === 'connected-empty') {
+    aiLogger.warn(`[ide-agent] MCP server "${server.name}" ${reasonText[kind]}`);
+    return;
+  }
+  aiLogger.info(`[ide-agent] MCP server "${server.name}" ${reasonText[kind]}`);
+}
+
 // info 从 agent 配置解析可用的 MCP 工具集
 // info 当请求未显式携带 mcpToolIds 时,用于推断默认 MCP 工具列表
 // info @param config agent MCP 配置
@@ -116,9 +196,14 @@ export async function resolveAssistantMcpTools(
   // info 并发读取各 server 的工具列表
   const perServerResults = await Promise.allSettled(
     servers.map(async (server) => {
-      const tools = McpClientRuntime.getTools(server.id);
+      const raw = McpClientRuntime.getTools(server.id);
       // info 源级策略过滤: 移除被禁用的工具
-      return tools.filter((tool) => !isToolDisabled(server, tool));
+      const tools = raw.filter((tool) => !isToolDisabled(server, tool));
+      // info 零工具缺口分级上报(转换去重),并按档位触发按需连接
+      if (tools.length === 0) {
+        reportToolGap(server, raw.length);
+      }
+      return tools;
     }),
   );
 
