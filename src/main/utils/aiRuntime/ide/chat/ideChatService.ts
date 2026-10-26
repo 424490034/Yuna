@@ -412,6 +412,13 @@ import {
   resolveFallbackChain,
   shouldTriggerFallback,
 } from './fallbackChainCore';
+// info 模型解析纯核心：凭据感知候选排序/回退编排 + 子代理思考档位开关合并
+import {
+  buildCredentialAwareCandidateOrder,
+  orchestrateCredentialFallback,
+  resolveEffectiveSubagentThinkingLevel,
+  type ModelResolveFailureKind,
+} from './modelResolveCore';
 // info 同模型自动重试重放安全门：仅无可见产出的瞬态失败退避后重跑，有产出绝不重放
 import {
   IDE_TURN_AUTO_RETRY_MAX,
@@ -9055,13 +9062,20 @@ export async function buildIdeToolSet(
                 // info 子代理继承采样温度/thinking 档位/输出上限（managedSubagents 继承语义；
                 // info Anthropic thinking 联动与主对话同款：开启思考时温度强制 1、输出上限抬到 budget 之上）
                 ...(() => {
+                  // info 设置档该模型原始思考档位（effort 开关判定数据源；undefined=未配置）
+                  const settingRawLevel = readIdeThinkingSettingRawValue(
+                    resolution.entryId,
+                  );
                   // info 定义 thinkingLevel 非空且合法时覆盖主对话档位（子代理独立思考档；
-                  // info coerce 对非法值回落默认档，与原值恒等判定即合法性校验）
+                  // info coerce 对非法值回落默认档，与原值恒等判定即合法性校验；
+                  // info 设置档显式 off 时忽略定义档位：思考开关关闭以设置档为准）
                   const definedLevel = matchedDef?.thinkingLevel ?? '';
                   const effectiveThinkingLevel =
-                    definedLevel && coerceIdeThinkingLevel(definedLevel) === definedLevel
-                      ? coerceIdeThinkingLevel(definedLevel)
-                      : resolution.thinkingLevel;
+                    resolveEffectiveSubagentThinkingLevel({
+                      settingRawLevel,
+                      definedLevel,
+                      fallbackLevel: resolution.thinkingLevel,
+                    });
                   const thinkingApply = buildIdeThinkingApply(
                     effectiveThinkingLevel,
                     resolution.config.apiProtocol,
@@ -11936,7 +11950,8 @@ function resolveOverflowFallbackCandidates(
     if (!entry?.id || seen.has(entry.id)) {
       continue;
     }
-    const resolution = resolveIdeModelRuntimeConfig(entry.id, threadId);
+    // info 溢出兜底按条目自身解析判定（不走凭据回退链）：候选窗口必须来自该条目本身
+    const resolution = resolveIdeEntryRuntimeConfig(entry, threadId);
     if (!resolution.ok) {
       continue;
     }
@@ -11968,6 +11983,8 @@ function resolveOverflowFallbackCandidates(
 type IdeModelResolution =
   | {
       ok: true;
+      /** 解析命中的模型条目 id（降级后为实际选中的条目；消费点读取设置档开关用） */
+      entryId: string;
       config: AIAssistantRuntimeConfig;
       maxOutputTokens?: number;
       /** 上下文窗口（输入 token；未配置时 undefined，压缩侧用 100k 缺省） */
@@ -11977,7 +11994,12 @@ type IdeModelResolution =
       /** 身份原始设置（覆盖归并后：该模型所属提供商覆盖优先，否则全局；双缺 undefined） */
       providerIdentity?: ProviderIdentitySettings;
     }
-  | { ok: false; error: string };
+  | {
+      ok: false;
+      error: string;
+      /** 失败类别（凭据缺失为唯一可自动恢复、触发回退链的类别） */
+      failureKind: ModelResolveFailureKind;
+    };
 
 /**
  * 组装多模态开关开启时的运行时能力对象；开关关闭返回 undefined（不注入 capabilities）。
@@ -12027,6 +12049,8 @@ function buildIdePlatformResolution(
   );
   return {
     ok: true,
+    // info 解析命中条目 id（平台路径与本地路径一致透传；消费点读取设置档开关用）
+    entryId: entry.id,
     config: {
       providerKey: platform.providerKey,
       accountId: platform.accountId,
@@ -12059,13 +12083,23 @@ function buildIdePlatformResolution(
   };
 }
 
-/** 从 IDE 设置解析指定模型（未指定时回退默认模型）的运行时配置 */
 /** 读取 IDE 设置快照中辅助角色模型域（归一化清洗，坏数据不进解析链） */
 function readIdeRoleModelsSnapshot(): IdeAuxiliaryRoleModels {
   const snapshot = ideSettingsStore.get(
     StoreStorageKey.IdeYunaSettingsStore,
   ) as IdeModelSettingsSnapshot | undefined;
   return normalizeRoleModels(snapshot?.roleModels);
+}
+
+/**
+ * 读取设置档指定模型条目的原始思考档位（models.thinkingByModelId[id]）：
+ * 不做缺省回退（undefined=未配置），供思考开关语义判定区分「未配置」与「显式 off」
+ */
+function readIdeThinkingSettingRawValue(entryId: string): unknown {
+  const snapshot = ideSettingsStore.get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as IdeModelSettingsSnapshot | undefined;
+  return snapshot?.models?.thinkingByModelId?.[entryId];
 }
 
 /**
@@ -12118,6 +12152,11 @@ function applyIdentityHeadersToResolution(
   };
 }
 
+/**
+ * 从 IDE 设置解析指定模型的运行时配置（未指定时回退默认模型）：
+ * 解析链「显式 id → 默认模型 → 配置表顺序」，首选模型无凭据（apiKey 空）时
+ * 依次尝试其余配置模型，全部不可用返回聚合错误（列出各模型与失败原因）
+ */
 export function resolveIdeModelRuntimeConfig(
   modelId?: string,
   threadId?: string,
@@ -12126,16 +12165,65 @@ export function resolveIdeModelRuntimeConfig(
     StoreStorageKey.IdeYunaSettingsStore,
   ) as IdeModelSettingsSnapshot | undefined;
   const entries = snapshot?.models?.entries ?? [];
+  // info 条目展示名（聚合错误与降级日志文案用；缺失时回退条目 id）
+  const displayNameOf = (entryId: string): string => {
+    const found = entries.find((e) => e.id === entryId);
+    return found?.displayName?.trim() || entryId;
+  };
+  // info 编排产出解包：聚合失败时 failureKind 仅内部信号，归入凭据缺失（聚合主因）
+  const outcome = orchestrateCredentialFallback<IdeModelResolution>({
+    candidates: buildCredentialAwareCandidateOrder({
+      explicitModelId: modelId,
+      defaultModelId: snapshot?.defaultModel,
+      entryIds: entries.map((e) => e.id),
+    }),
+    displayNameOf,
+    noCandidateError: 'IDE 设置中尚未配置任何模型',
+    attempt: (candidateId) => {
+      const candidateEntry = entries.find((e) => e.id === candidateId);
+      if (!candidateEntry) {
+        return {
+          ok: false,
+          failure: {
+            kind: 'no-entry',
+            reason: `模型条目 ${candidateId} 不存在`,
+          },
+        };
+      }
+      const resolution = resolveIdeEntryRuntimeConfig(candidateEntry, threadId);
+      if (resolution.ok) {
+        return { ok: true, value: resolution };
+      }
+      return {
+        ok: false,
+        failure: { kind: resolution.failureKind, reason: resolution.error },
+      };
+    },
+    // info 降级成功记录日志：明示实际使用的模型与首选目标的差异
+    onDegraded: ({ fromId, toId }) => {
+      aiLogger.warn(
+        `[ide-agent] 模型「${displayNameOf(fromId)}」无可用凭据，降级使用模型「${displayNameOf(toId)}」`,
+      );
+    },
+  });
+  return outcome.ok
+    ? outcome.value
+    : { ok: false, error: outcome.error, failureKind: 'credential-missing' };
+}
+
+/**
+ * 解析单个模型条目的运行时配置（完整解析链，不含凭据回退编排；
+ * 回退由 resolveIdeModelRuntimeConfig 统一调度，溢出兜底等场景直用本函数）
+ */
+function resolveIdeEntryRuntimeConfig(
+  entry: IdeModelEntrySnapshot,
+  threadId?: string,
+): IdeModelResolution {
+  const snapshot = ideSettingsStore.get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as IdeModelSettingsSnapshot | undefined;
   const providers = snapshot?.models?.providers ?? [];
 
-  // info 按显式 modelId → 默认模型 → 首个条目的顺序解析
-  const entry =
-    entries.find((e) => e.id === modelId?.trim()) ??
-    entries.find((e) => e.id === snapshot?.defaultModel?.trim()) ??
-    entries[0];
-  if (!entry) {
-    return { ok: false, error: 'IDE 设置中尚未配置任何模型' };
-  }
   const provider = providers.find((p) => p.id === entry.providerId);
 
   // info 身份原始设置按覆盖语义归并：该提供商覆盖优先，否则回退通用全局身份（inherit/缺省跟随全局）
@@ -12247,6 +12335,7 @@ export function resolveIdeModelRuntimeConfig(
     return {
       ok: false,
       error: `模型「${entry.displayName || entry.id}」缺少 Provider 配置`,
+      failureKind: 'provider-missing',
     };
   }
   const apiKey =
@@ -12255,6 +12344,7 @@ export function resolveIdeModelRuntimeConfig(
     return {
       ok: false,
       error: `Provider「${provider.displayName || provider.id}」未配置 API Key`,
+      failureKind: 'credential-missing',
     };
   }
   const requestName = (entry.requestName ?? '').trim();
@@ -12262,6 +12352,7 @@ export function resolveIdeModelRuntimeConfig(
     return {
       ok: false,
       error: `模型「${entry.displayName || entry.id}」未配置请求名称`,
+      failureKind: 'request-name-missing',
     };
   }
 
@@ -12340,6 +12431,8 @@ export function resolveIdeModelRuntimeConfig(
   return applyIdentityHeadersToResolution(
     {
       ok: true,
+      // info 解析命中条目 id（消费点读取设置档思考开关等 per-entry 配置用）
+      entryId: entry.id,
       config: {
         providerKey: provider.id,
         accountId: entry.id,
