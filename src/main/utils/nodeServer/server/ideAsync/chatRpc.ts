@@ -1455,6 +1455,10 @@ async function loadThreadTranscriptMessages(
   threadId: string,
   fallback: readonly IdeChatMessage[],
 ): Promise<readonly IdeChatMessage[]> {
+  // info 读前冲刷该线程挂起的 JSONL 写队列：终态事件（done/error）与落库同拍后，
+  // info 渲染层会立即回读本函数；不等队列会命中写入前的旧 entries 缓存，
+  // info 刚落库的终答/partial 在视图中丢失（需切出会话再切回才恢复）
+  await jsonlWriteChains.get(threadId);
   const cached = getCachedSessionEntries(threadId);
   if (cached && cached.length > 0) {
     return deriveTranscriptView(cached).messages as unknown as IdeChatMessage[];
