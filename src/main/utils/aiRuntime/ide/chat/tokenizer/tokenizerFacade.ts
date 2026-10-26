@@ -13,8 +13,7 @@ import {
   type AnthropicCountMessage,
   type AnthropicCountTokensBackend,
   type AnthropicFetchImpl,
-} from './anthropicCountTokensCore';
-import { gptTokenizerCounter } from './gptTokenizerCounter';
+} from './anthropicCountTokensCore';import { gptTokenizerCounter } from './gptTokenizerCounter';
 import { hfTokenizerCounter } from './hfTokenizerCounter';
 import { localApproximationCore } from './localApproximationCore';
 import { resolveTokenizerRoute, type TokenizerRoute } from './tokenizerCatalog';
@@ -88,6 +87,8 @@ export interface TokenBudgetCheck {
 export interface AsyncTokenCountInput extends TokenCountInput {
   /** 官方端点计数用的消息体（缺省时把文本拼成一条 user 消息） */
   messages?: readonly AnthropicCountMessage[];
+  /** 中止信号（透传官方端点调用；中止后停止重试并降级近似层） */
+  signal?: AbortSignal;
 }
 
 /** 官方端点后端（懒创建，未配置时为 null） */
@@ -366,7 +367,9 @@ export async function countTokensAsync(input: AsyncTokenCountInput): Promise<Tok
   const route = resolveTokenizerRoute(input.modelId, input.vendorId);
   if (route.level === 'official-api' && officialBackend?.isAvailable(buildContext(input))) {
     const messages = input.messages ?? buildFallbackMessages(input.texts);
-    const outcome = await officialBackend.countMessages(messages, buildContext(input));
+    const outcome = await officialBackend.countMessages(messages, buildContext(input), {
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
     if (outcome.level === 'official-api') {
       return outcome;
     }
