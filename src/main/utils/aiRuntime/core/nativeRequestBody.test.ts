@@ -46,6 +46,51 @@ function makeImageOptions(): LanguageModelV3CallOptions {
   };
 }
 
+/** 构造带工具与 tool_choice 的调用选项 */
+function makeToolOptions(): LanguageModelV3CallOptions {
+  return {
+    prompt: [
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'hi' }],
+      },
+    ],
+    tools: [
+      {
+        type: 'function',
+        name: 'read',
+        description: 'r',
+        inputSchema: { type: 'object', properties: {} },
+      },
+    ],
+  };
+}
+
+/** 工具能力剥离（能力位驱动）：supportsTools=false 时 tools/tool_choice 一并移除 */
+describe('buildChatCompletionsBody 工具能力剥离', () => {
+  it('supportsTools=false 移除 tools 与 tool_choice', () => {
+    const body = buildChatCompletionsBody('m', makeToolOptions(), false, {
+      contextWindow: 128_000,
+      supportsTools: false,
+      supportsReasoning: false,
+      supportsVision: false,
+    });
+    expect(body.tools).toBeUndefined();
+    expect(body.tool_choice).toBeUndefined();
+  });
+
+  it('supportsTools=true 保持原生工具发送', () => {
+    const body = buildChatCompletionsBody('m', makeToolOptions(), false, {
+      contextWindow: 128_000,
+      supportsTools: true,
+      supportsReasoning: false,
+      supportsVision: false,
+    });
+    expect(Array.isArray(body.tools)).toBe(true);
+    expect(body.tool_choice).toBe('auto');
+  });
+});
+
 /** 视觉能力守卫：非视觉模型丢弃图片并以占位文本告知，视觉模型保持 image_url */
 describe('buildChatCompletionsBody 视觉效果守卫', () => {
   it('非视觉模型：图片不内联且追加省略占位', () => {

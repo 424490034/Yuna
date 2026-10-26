@@ -11,6 +11,7 @@ import {
   escapeDialectText,
   getDialectProfile,
   type DialectId,
+  type DialectProfile,
   type DialectToolCall,
   type DialectToolDefinition,
 } from './types';
@@ -85,7 +86,40 @@ export function encodeToolCall(call: DialectToolCall, dialectId: DialectId = 'yu
   if (profile.shape === 'json-tag') {
     return `${profile.callOpen}${JSON.stringify({ name: call.name, arguments: args })}\n${profile.callClose}`;
   }
+  if (profile.shape === 'deepseek-token') {
+    return `${profile.callOpen}${call.name}${profile.argSeparator}${args}${profile.callClose}`;
+  }
+  if (profile.shape === 'kimi-token') {
+    return `${profile.callOpen}functions.${call.name}:0${profile.argSeparator}${args}${profile.callClose}`;
+  }
+  if (profile.shape === 'glm-key-value') {
+    return `${profile.callOpen}${call.name}\n${encodeGlmPairs(args, profile)}${profile.callClose}`;
+  }
   return `${profile.callOpen}${call.name}">\n${args}\n${profile.callClose}`;
+}
+
+/** 将单 JSON 参数对象编码为 glm 键值对（值为 JSON 形态，与解码规则对称） */
+function encodeGlmPairs(rawArgs: string, profile: DialectProfile): string {
+  let parsed: Record<string, unknown>;
+  try {
+    const value: unknown = JSON.parse(rawArgs);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return rawArgs;
+    }
+    parsed = value as Record<string, unknown>;
+  } catch {
+    return rawArgs;
+  }
+  const argKeyOpen = profile.argKeyOpen ?? '<arg_key>';
+  const argKeyClose = profile.argKeyClose ?? '</arg_key>';
+  const argValueOpen = profile.argValueOpen ?? '<arg_value>';
+  const argValueClose = profile.argValueClose ?? '</arg_value>';
+  return Object.entries(parsed)
+    .map(
+      ([key, value]) =>
+        `${argKeyOpen}${key}${argKeyClose}${argValueOpen}${JSON.stringify(value ?? null)}${argValueClose}`,
+    )
+    .join('');
 }
 
 /**
@@ -103,20 +137,37 @@ export function buildDialectSystemSection(
     return '';
   }
   const profile = getDialectProfile(dialectId);
-  const example =
-    profile.shape === 'json-tag'
-      ? [`${profile.callOpen}`, '{"name":"工具名","arguments":{"参数":"值"}}', profile.callClose]
-      : [
-          `${profile.callOpen}工具名">`,
-          profile.shape === 'anthropic-xml'
-            ? '<parameter name="参数">值</parameter>'
-            : '{"参数":"值"}',
-          profile.callClose,
-        ];
+  const example = buildDialectExample(profile);
   return [
     '若需调用工具，请使用下面的文本协议；每次调用一个块，参数为单行 JSON。',
     catalog,
     '调用示例：',
     ...example,
   ].join('\n');
+}
+
+/** 按方言形状构造调用示例（模型据此学习输出形状） */
+function buildDialectExample(profile: DialectProfile): string[] {
+  switch (profile.shape) {
+    case 'json-tag':
+      return [`${profile.callOpen}`, '{"name":"工具名","arguments":{"参数":"值"}}', profile.callClose];
+    case 'deepseek-token':
+      return [`${profile.callOpen}工具名${profile.argSeparator}{"参数":"值"}`, profile.callClose];
+    case 'kimi-token':
+      return [`${profile.callOpen}functions.工具名:0${profile.argSeparator}{"参数":"值"}`, profile.callClose];
+    case 'glm-key-value':
+      return [
+        `${profile.callOpen}工具名`,
+        `${profile.argKeyOpen}参数${profile.argKeyClose}${profile.argValueOpen}值${profile.argValueClose}`,
+        profile.callClose,
+      ];
+    default:
+      return [
+        `${profile.callOpen}工具名">`,
+        profile.shape === 'anthropic-xml'
+          ? '<parameter name="参数">值</parameter>'
+          : '{"参数":"值"}',
+        profile.callClose,
+      ];
+  }
 }

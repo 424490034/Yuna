@@ -13,6 +13,8 @@ import { clampProviderOutputTokens } from './requestCompatCore';
 import { sanitizeToolCallHistory } from './toolCallHistoryCore';
 // info 出站凭证脱敏（config 开关，copy-on-write）
 import { redactTextPartsInPrompt } from './credentialRedactionCore';
+// info 原生工具能力剥离（能力位驱动，三条请求构建路径共用）
+import { stripNativeToolsFromBody } from './toolCapabilityStrip';
 
 // info 将 assistant/tool 消息中的输出统一转为字符串
 function stringifyToolOutput(output: unknown): string {
@@ -497,10 +499,8 @@ function sanitizeBodyWithCapabilities(
     delete body.top_k;
   }
 
-  // info tools 处理：模型不支持 function calling 则移除
-  if (body.tools !== undefined && capabilities.supportsTools === false) {
-    delete body.tools;
-  }
+  // info tools 处理：模型不支持 function calling 则移除 tools 与 tool_choice（能力位驱动共用剥离）
+  stripNativeToolsFromBody(body, capabilities);
 }
 
 // info 构建干净的 chat/completions 请求体，仅保留白名单字段
