@@ -137,6 +137,18 @@ yuna 侧对应类出现在已作用域化规则中（如 `terminal-window.css:48
 - **口径修正**：`docs/ai-yuna-replacement/yuna-scope-report.md` 的「提取口径」改为「除属性选择器与引号文本外，任意位置的 `.class` 均计入 class 集合（含 `:not()` / `:is()` / `:has()` / `:where()` 等函数型伪类参数）」，与实现一致（实现未剥离这些函数参数）；同时在 3.2 工具类小节补充「候选级提示，来源为字符串字面量启发式提取」说明。
 - **裁决记录**：简报语义 5（去掉 `:not(...)` 参数）与用例 6（参数内 class 参与比较）冲突，评审裁决以用例 6 为准；实现与测试保持不变，本报告第 6 节同步记录裁决结论。
 - **命令与结果**：
-  - `pnpm exec tsx scripts/yuna-scope/cli.ts` → `文件数=8，泄漏数=0，冲突数=6（host=4，tailwind=2）`，退出码 1；重跑前后报告文件 SHA256 均为 `08D1E2C37E40BC8C2D8BB33A1CA2A8E29443433312F3E089DFCEA880FF962412`，产物内容无变化，可确认本轮修改全部为文档性质。
+  - `pnpm exec tsx scripts/yuna-scope/cli.ts` → `文件数=8，泄漏数=0，冲突数=6（host=4，tailwind=2）`，退出码 1；该次重跑前后报告文件 SHA256 均为 `08D1E2C37E40BC8C2D8BB33A1CA2A8E29443433312F3E089DFCEA880FF962412`，说明的是**旧口径产物**在重跑前后的幂等性，不能证明本轮修正内容可由生成器产出（当时修正为手工编辑，该缺陷已在 Fix round 2 修复）。
   - 未修改 `scripts/yuna-scope` 任何代码与测试，故未重跑单测（无代码变更）；本轮无新增依赖、未改 lock。
-- **遗留**：上述口径与 tailwind 说明由 `scripts/yuna-scope/cli.ts` 的 `renderReport` 生成，下一轮 CLI 运行会用旧文案覆盖本文件的手工修正；本次受「不改代码」约束未同步 `cli.ts`，需在后续任务将两处文案回写到生成逻辑。
+- **遗留**：上述口径与 tailwind 说明由 `scripts/yuna-scope/cli.ts` 的 `renderReport` 生成，下一轮 CLI 运行会用旧文案覆盖本文件的手工修正；本次受「不改代码」约束未同步 `cli.ts`，需在后续任务将两处文案回写到生成逻辑（已在 Fix round 2 完成回写，产物改为纯生成）。
+
+## 9. Fix round 2（生成器同步，消除手工产物）
+
+- **问题**：fix round 1 只改了产物文档，未回写 `scripts/yuna-scope/cli.ts` 的 `renderReport` 文案，导致下次 CLI 运行会覆盖修正内容，产物不可持久。
+- **修改文件**：
+  - `scripts/yuna-scope/cli.ts`：`renderReport` 中「提取口径」第 1 条改为「除属性选择器与引号文本外，任意位置的 `.class` 均计入 class 集合（含 `:not()` / `:is()` / `:has()` / `:where()` 等函数型伪类参数），仅排除作用域类名 `yuna-scope`」；`3.2 工具类` 小节补入「tailwind 组为候选级提示，来源为字符串字面量启发式提取」说明。仅文案变更，检测逻辑未动。
+  - `docs/ai-yuna-replacement/yuna-scope-report.md`：由更新后的 CLI 重新生成，生成器为唯一真源，不再手工编辑产物。
+- **命令与结果**：
+  - `pnpm exec tsx scripts/yuna-scope/cli.ts` → `文件数=8，泄漏数=0，冲突数=6（host=4，tailwind=2）`，退出码 1（4 条真实 host 入站冲突，属预期）；复跑前（fix round 1 手工修正版）与复跑后产物 SHA256 均为 `CD3B5B4DA9C8EF1EE5D18C2B7B6FF385D276F265BA6A814A0D2E0A4E9B2CF232`，且 `git diff` 为空，证明生成器输出与修正后产物逐字一致。
+  - `pnpm jest scripts/yuna-scope --runInBand` → `Test Suites: 3 passed, 3 total / Tests: 33 passed, 33 total`。
+  - `pnpm exec tsc --noEmit --strict --skipLibCheck --target ES2022 --module commonjs --moduleResolution node --esModuleInterop <scripts/yuna-scope/*.ts 展开>` → 退出码 0；`pnpm exec eslint --no-ignore scripts/yuna-scope --ext .ts` → 退出码 0。
+- **结果**：生成器与产物口径一致，后续任意一次 CLI 运行均可稳定复现当前报告；无新增依赖、未改 lock。
