@@ -85,6 +85,10 @@ export function findLeaks(text: string): LeakSegment[] {
   const raw: RawSegment[] = [];
   for (const profile of ALL_DIALECT_PROFILES) {
     collectPairs(text, profile.callOpen, profile.callClose, 'tool-call-block', raw);
+    // info 区段包装标记对：无主区段同样按泄漏整段修复（deepseek/kimi 结构块）
+    for (const [open, close] of profile.wrappers ?? []) {
+      collectPairs(text, open, close, 'tool-call-block', raw);
+    }
   }
   collectPairs(text, DIALECT_MARKERS.catalogOpen, DIALECT_MARKERS.catalogClose, 'catalog-block', raw);
   return mergeSegments(raw).map((segment) => ({
