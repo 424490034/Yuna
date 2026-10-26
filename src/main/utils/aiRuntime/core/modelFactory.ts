@@ -264,9 +264,11 @@ export function createLanguageModel(
 
     case 'openai-responses': {
       // info 端点规范化：裸域名/无版本段自动补 /v1（如 https://opencode.ai/zen/go → /v1/responses），
-      // info 已含版本段或显式 /responses 路径原样保留（用户自拼完整路径优先）
+      // info 已含版本段或显式 /responses 路径原样保留（用户自拼完整路径优先）；
+      // info codex OAuth 后端固定路径豁免（补 /v1 会 404），由 oauthAuth 标记透传判定
       const resolvedBaseUrl = resolveResponsesBaseUrl(
-        resolveBaseUrlWithFallback(baseUrl, vendorId)
+        resolveBaseUrlWithFallback(baseUrl, vendorId),
+        { oauthProvider: config.oauthAuth?.provider },
       );
 
       // info opencode Go 网关强制 x-opencode-session 头（缺失返回 MissingSessionID）：

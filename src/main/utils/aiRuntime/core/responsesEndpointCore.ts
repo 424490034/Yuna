@@ -15,13 +15,21 @@ function hasVersionSegment(trimmed: string): boolean {
 /**
  * 规范化 openai-responses 请求 baseUrl：
  * - trim 尾部斜杠；
+ * - codex OAuth 后端（登录流程写入的固定路径，无版本段）→ 原样保留，补 /v1 会 404；
  * - 已含版本段（/v1 等）或显式 /responses 路径 → 原样保留（用户自拼完整路径优先）；
  * - 其余（裸域名/无版本段路径）自动补 /v1，与 Anthropic 分支 resolveAnthropicBaseUrl 同策略；
  * - 空串原样返回（由调用方回退厂商默认端点后再处理）。
  */
-export function resolveResponsesBaseUrl(baseUrl: string): string {
+export function resolveResponsesBaseUrl(
+	baseUrl: string,
+	options?: { oauthProvider?: string }
+): string {
 	const trimmed = (baseUrl ?? '').replace(/\/+$/, '');
 	if (!trimmed) {
+		return trimmed;
+	}
+	// info codex OAuth 后端地址为固定形态（/backend-api/codex，无版本段），补 /v1 会 404，原样保留
+	if (options?.oauthProvider === 'codex') {
 		return trimmed;
 	}
 	if (hasVersionSegment(trimmed)) {

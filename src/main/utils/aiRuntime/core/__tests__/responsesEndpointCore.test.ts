@@ -52,6 +52,38 @@ describe('resolveResponsesBaseUrl（openai-responses 端点自动补 /v1）', ()
 	});
 });
 
+describe('resolveResponsesBaseUrl（codex OAuth 后端豁免补 /v1）', () => {
+	it('codex OAuth 标记 + chatgpt 后端固定路径 → 原样保留（补 /v1 会 404）', () => {
+		expect(
+			resolveResponsesBaseUrl('https://chatgpt.com/backend-api/codex/', {
+				oauthProvider: 'codex',
+			})
+		).toBe('https://chatgpt.com/backend-api/codex');
+	});
+
+	it('无 OAuth 标记的同地址 → 保持既有补 /v1 行为', () => {
+		expect(
+			resolveResponsesBaseUrl('https://chatgpt.com/backend-api/codex')
+		).toBe('https://chatgpt.com/backend-api/codex/v1');
+	});
+
+	it('codex OAuth 标记但地址为其他形态 → 一律原样保留（不猜测 OAuth 后端路径）', () => {
+		expect(
+			resolveResponsesBaseUrl('https://relay.example.com', {
+				oauthProvider: 'codex',
+			})
+		).toBe('https://relay.example.com');
+	});
+
+	it('非 codex 的 OAuth 标记（claude 等）→ 不豁免，仍走补 /v1 逻辑', () => {
+		expect(
+			resolveResponsesBaseUrl('https://relay.example.com', {
+				oauthProvider: 'claude',
+			})
+		).toBe('https://relay.example.com/v1');
+	});
+});
+
 describe('isOpencodeGatewayVendor（opencode Go 网关判定）', () => {
 	it('vendor 含 opencode 关键字 → true', () => {
 		expect(isOpencodeGatewayVendor('opencode')).toBe(true);
