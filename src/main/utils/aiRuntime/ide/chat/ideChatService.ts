@@ -328,7 +328,9 @@ import {
   recordThreadContextSnapshot,
 } from './contextAttributionStore';
 // info 稳定前缀指纹：真实 wire tools/system 字节一致性可观测（工具变更即失效）
-import { computeStablePrefix, createStablePrefixFreezer } from './contextEntries/stablePrefix';
+import { computeStablePrefix } from './contextEntries/stablePrefix';
+// info 稳定前缀轮次复用（生产接线）：冻结前缀 + 压缩前缀产物驻留复用
+import { createStablePrefixTurnReuser } from './contextEntries/stablePrefixTurnReuse';
 // info 发送前双向核验（条目账本 vs 派生视图；不一致只告警）
 import { checkEntryConsistency } from './contextEntries/entryConsistency';
 // info 会话回退工具桥接（落盘由存储层执行，避免循环依赖）
@@ -2046,8 +2048,8 @@ const nativeCompactionReuseCache = createCompactionPreserveStore<{
   usage?: { inputTokens?: number; outputTokens?: number };
 }>();
 
-/** 稳定前缀冻结（线程+模型作用域，指纹一致复用同一对象） */
-const stablePrefixFreezer = createStablePrefixFreezer();
+/** 稳定前缀轮次复用（线程+模型作用域：指纹一致复用冻结前缀与压缩前缀产物） */
+const stablePrefixTurnReuser = createStablePrefixTurnReuser();
 
 /** 原生压缩是否开启 */
 function isNativeCompactionEnabled(): boolean {
@@ -13900,9 +13902,52 @@ export async function runIdeChatTurn(
     // info cacheSystem 文本形态：Anthropic 缓存开启时为 system blocks 数组，
     // info 前缀指纹哈希与请求快照 dump 等诊断路径统一经此取字符串（数组直喂 hash.update 会被 Node 拒绝）
     const cacheSystemText = renderCacheSystemText(cacheSystem);
-    // info 压缩前缀（本轮实际线上形状）：system 与 tools 同一来源，压缩请求不再自行拼装
-    const compactionSystem = renderCompactionSystemText(cacheSystem);
-    const compactionTools = toAnthropicCompactionTools(sendTools);
+    // info 稳定前缀身份素材：wire 工具名序与展开定义（与实际发送的 sendTools 同源）
+    const toolNames = orderedToolNamesForWire(Object.keys(sendTools));
+    const wireTools = toolNames.map((name) => {
+      const tool = (sendTools as Record<string, unknown>)[name];
+      return { name, ...(tool && typeof tool === 'object' ? tool : {}) };
+    });
+    // info 稳定前缀轮次复用（主轮装配路径真实消费位）：
+    // info 前缀指纹一致且工具序一致时复用冻结的压缩前缀产物（跳过 system 渲染与 tools 线上形状重建），
+    // info 指纹变化时现算并替换冻结；前缀身份取 cacheSystemText（含稳定段，与线上 system 全量同源）
+    const frozenTurnPrefix = stablePrefixTurnReuser.get(
+      {
+        scope: `${threadId}|${resolution.config.modelId}`,
+        system: cacheSystemText,
+        tools: wireTools,
+      },
+      {
+        buildPrefix: (identityInput) => {
+          // 重建路径（仅身份漂移轮执行）：工具内容哈希 + 前缀字节冻结
+          const toolsHash = createHash('sha1')
+            .update(
+              toolNames
+                .map((n) => {
+                  const t = (sendTools as Record<string, unknown>)[n] as
+                    | { description?: unknown; inputSchema?: unknown; parameters?: unknown }
+                    | undefined;
+                  return `${n}:${JSON.stringify(t?.description ?? '')}:${JSON.stringify(t?.inputSchema ?? t?.parameters ?? '')}`;
+                })
+                .join('\u0000'),
+            )
+            .digest('hex')
+            .slice(0, 10);
+          return computeStablePrefix({
+            system: identityInput.system,
+            tools: [...identityInput.tools],
+            toolsRevision: toolsHash,
+          });
+        },
+        buildCompaction: () => ({
+          system: renderCompactionSystemText(cacheSystem),
+          tools: toAnthropicCompactionTools(sendTools),
+        }),
+      },
+    );
+    // info 压缩前缀（本轮实际线上形状）：经冻结复用供给（指纹一致时零重建），压缩请求不再自行拼装
+    const compactionSystem = frozenTurnPrefix.compaction.system;
+    const compactionTools = frozenTurnPrefix.compaction.tools;
     const compacted = await compactHistoryForModelSend(
       history,
       // info 摘要角色模型优先（设置页 roleModels.summary，仅用于摘要 LLM 调用）；
@@ -14743,52 +14788,24 @@ export async function runIdeChatTurn(
     // info 首轮流（续写轮判定 finishReason=length 后重建替换）
     // info 登记线程最近消息（子代理 TaskCreate fork_context 上下文复制数据源）
     registerThreadRecentMessages(threadId, turnMessages);
-    // info 前缀稳定性观测（诊断日志，零行为影响）：前缀缓存命中依赖 [tools → system → messages]
-    // 逐字节稳定。此处按段计量：tools 静态/动态段数量与整体序列化 hash、system 缓存头/动态尾 hash、
-    // 逐条消息内容 hash（对象递归键排序后序列化）。前缀缓存骤降时对照相邻轮逐条 hash，
-    // 精确定位漂移消息（哪个位置 hash 变了，前缀就从那条消息起失效）。
+    // info 稳定前缀观测（消费主轮装配已取得的冻结复用结果，不重复判定）：
+    // info reuse=hit（身份命中，本轮零重算）/miss:<first-build|drift-align|drift-replace>（未复用原因）；
+    // info compReuse=hit（压缩前缀产物复用，零重建）/miss:<prefix-miss|order-drift|slot-miss>（未复用原因）。
+    // info 段计量：tools 静态/动态段数量、工具内容哈希（冻结或重建产物携带）、
+    // info system 哈希、逐条消息内容 hash（对象递归键排序后序列化）。
+    // info 前缀缓存骤降时对照相邻轮逐条 hash，精确定位漂移消息（哪个位置 hash 变了，前缀就从那条消息起失效）。
     {
-      const toolNames = orderedToolNamesForWire(Object.keys(sendTools));
       const staticCount = toolNames.filter((n) => !isDynamicTailToolName(n)).length;
       const dynamicCount = toolNames.length - staticCount;
-      const toolsHash = createHash('sha1')
-        .update(
-          toolNames
-            .map((n) => {
-              const t = (sendTools as Record<string, unknown>)[n] as
-                | { description?: unknown; inputSchema?: unknown; parameters?: unknown }
-                | undefined;
-              return `${n}:${JSON.stringify(t?.description ?? '')}:${JSON.stringify(t?.inputSchema ?? t?.parameters ?? '')}`;
-            })
-            .join('\u0000'),
-        )
-        .digest('hex')
-        .slice(0, 10);
       // info cacheSystem 可能是字符串或 system 消息数组，hash 前统一经 cacheSystemText 渲染（与 4 处 dump 同源）
       const systemHash = createHash('sha1').update(cacheSystemText).digest('hex').slice(0, 10);
-      // info 稳定前缀指纹：以真实 wire tools/system 字节计算，跨轮一致性与工具变更失效可观测
-      const stablePrefix = stablePrefixFreezer.get(
-        `${threadId}|${resolution.config.modelId}`,
-        () =>
-          computeStablePrefix({
-            system:
-              typeof cacheSystem === 'string'
-                ? cacheSystem
-                : [baseSystem, finalDynamicTail].filter(Boolean).join('\n\n'),
-            tools: toolNames.map((name) => {
-              const tool = (sendTools as Record<string, unknown>)[name];
-              return { name, ...(tool && typeof tool === 'object' ? tool : {}) };
-            }),
-            toolsRevision: toolsHash,
-          }),
-      );
       const msgHashes = turnMessages.map((m, i) => {
         const h = shortHash(stableStringify({ r: m.role, c: m.content }));
         const len = typeof m.content === 'string' ? m.content.length : JSON.stringify(m.content ?? null).length;
         return `${i}:${m.role[0]}${len}#${h}`;
       });
       aiLogger.info(
-        `[prefix-watch] thread=${threadId} tools=${staticCount}+${dynamicCount} toolsHash=${toolsHash} sysHash=${systemHash} prefix=${stablePrefix.fingerprint} prefixBytes=${stablePrefix.byteLength} msgs=${turnMessages.length} ${msgHashes.join(' ')}`,
+        `[prefix-watch] thread=${threadId} tools=${staticCount}+${dynamicCount} toolsHash=${frozenTurnPrefix.prefix.toolsRevision} sysHash=${systemHash} prefix=${frozenTurnPrefix.prefix.fingerprint} prefixBytes=${frozenTurnPrefix.prefix.byteLength} reuse=${frozenTurnPrefix.reused ? 'hit' : `miss:${frozenTurnPrefix.reason}`} compReuse=${frozenTurnPrefix.compactionReused ? 'hit' : `miss:${frozenTurnPrefix.compactionReason}`} msgs=${turnMessages.length} ${msgHashes.join(' ')}`,
       );
     }
     // info streamText 同步返回且网络错误走 error part，外层传输重试对其无效；
