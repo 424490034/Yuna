@@ -1,6 +1,7 @@
 import {
 	type Dispatch,
 	type KeyboardEvent,
+	type ReactNode,
 	type RefObject,
 	type SetStateAction,
 	useContext,
@@ -85,6 +86,10 @@ interface ChatComposerProps {
 	urlCompletionKeyDown: (e: KeyboardEvent<HTMLDivElement>) => boolean;
 	/** 输入历史浏览（↑/↓ 切换最近输入；结构化 parts 模型，chip 随历史恢复；sharedComposerProps 注入） */
 	onComposerHistory?: (dir: 1 | -1, current: UserMessagePart[]) => UserMessagePart[] | null;
+	/** 输入框左侧前缀（宿主定制，如终端模式选择器） */
+	senderPrefix?: ReactNode;
+	/** 输入区底部扩展（宿主定制，不传时不渲染） */
+	footer?: ReactNode;
 }
 
 export function ChatComposer({
@@ -135,6 +140,8 @@ export function ChatComposer({
 	atMentionKeyDown,
 	urlCompletionKeyDown,
 	onComposerHistory,
+	senderPrefix,
+	footer,
 }: ChatComposerProps) {
 	const { t } = useI18n();
 	const injected = useContext(ComposerActionsContext);
@@ -255,6 +262,9 @@ export function ChatComposer({
 			</div>
 			<div className={isHero ? 'ref-capsule-bar ref-capsule-bar--editor-rail' : 'ref-capsule-bar ref-capsule-bar--stacked'}>
 				<div className={isHero ? 'ref-editor-rail-bar-left' : 'ref-capsule-bar-start'}>
+					{senderPrefix != null ? (
+						<div className="ref-composer-sender-prefix">{senderPrefix}</div>
+					) : null}
 					<div className="ref-plus-anchor ref-editor-rail-mode-cluster" ref={plusRef}>
 						<button
 							type="button"
@@ -344,8 +354,18 @@ export function ChatComposer({
 		</div>
 	);
 
+	/** 输入区底部扩展：宿主未传时不产生任何节点 */
+	const footerSlot = footer != null ? <div className="ref-composer-footer">{footer}</div> : null;
+
 	if (slot !== 'bottom' || !showGitBranchRow) {
-		return capsule;
+		return footerSlot ? (
+			<>
+				{capsule}
+				{footerSlot}
+			</>
+		) : (
+			capsule
+		);
 	}
 
 	return (
@@ -356,6 +376,7 @@ export function ChatComposer({
 				onBeforeToggleGitBranchPicker={onBeforeToggleGitBranchPicker}
 				contextMeter={composerContextMeter}
 			/>
+			{footerSlot}
 		</div>
 	);
 }

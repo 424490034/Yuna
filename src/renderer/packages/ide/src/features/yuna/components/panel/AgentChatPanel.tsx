@@ -90,6 +90,7 @@ import { type AgentPendingPatch, type TurnTokenUsage } from '../../types/ipcType
 import { extractTodosFromLiveBlocks } from '../../utils/liveAgentBlocks';
 import { shouldShowBottomTodoPanel } from '../../utils/bottomTodoVisibility';
 import { debugLog } from '../../utils/debugLog';
+import { isDevEnv } from './devEnv';
 import { IconArrowDown, IconChevron, IconDoc, IconRefresh } from '../common/icons';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
 import { isAsideChatMessage, type ChatMessage } from '../../types/threadTypes';
@@ -110,11 +111,27 @@ import {
 
 type SharedComposerProps = Omit<
 	ComponentProps<typeof ChatComposer>,
-	'slot' | 'variant' | 'segments' | 'setSegments' | 'canSend' | 'extraClass' | 'showGitBranchRow'
+	| 'slot'
+	| 'variant'
+	| 'segments'
+	| 'setSegments'
+	| 'canSend'
+	| 'extraClass'
+	| 'showGitBranchRow'
+	| 'senderPrefix'
+	| 'footer'
 >;
 
 export type AgentChatPanelProps = {
 	layout?: 'agent-center' | 'editor-rail';
+	/** 面板头部扩展（宿主定制，不传时不渲染） */
+	headerExtra?: ReactNode;
+	/** 输入框前缀（宿主定制，如终端模式选择器） */
+	senderPrefix?: ReactNode;
+	/** 消息区上方条（宿主定制，不传时不渲染） */
+	aboveMessages?: ReactNode;
+	/** 输入区下方 footer（宿主定制，不传时不渲染） */
+	footer?: ReactNode;
 	t: TFunction;
 	hasConversation: boolean;
 	/** 持久化的历史消息；live 助手气泡由面板内部通过 streamingStore 订阅合成，不从这里传入 */
@@ -341,6 +358,10 @@ type ChatRenderRow = TurnFocusRow & {
 
 export const AgentChatPanel = memo(function AgentChatPanel({
 	layout = 'agent-center',
+	headerExtra,
+	senderPrefix,
+	aboveMessages,
+	footer,
 	t,
 	hasConversation,
 	persistedMessages,
@@ -680,7 +701,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		subAgentAssistantMessageTimes,
 		subAgentCompactionIndices,
 	]);
-	if (import.meta.env.DEV) {
+	if (isDevEnv) {
 		debugLog(`[perf] AgentChatPanel render: thread=${messagesThreadId}, messages=${displayMessages.length}, hasConv=${hasConversation}`);
 	}
 	const { shell: appShell } = useAppShellChromeCore();
@@ -2081,7 +2102,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	};
 
 	const buildFlatMessageRows = (): ChatRenderRow[] => {
-		const t0 = import.meta.env.DEV ? performance.now() : 0;
+		const t0 = isDevEnv ? performance.now() : 0;
 		const rows: ChatRenderRow[] = [];
 		let turnOwnerUserIndex: number | null = null;
 		for (let i = messageStartIndex - 1; i >= 0; i--) {
@@ -2128,7 +2149,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				rows.push(buildSubAgentTaskCardsRow(turnOwnerUserIndex, subAgentTaskCardsByAnchor.latest, 'latest'));
 			}
 		}
-		if (import.meta.env.DEV) {
+		if (isDevEnv) {
 			const elapsed = performance.now() - t0;
 			if (elapsed > 12) {
 				debugLog(
@@ -2609,6 +2630,15 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			messagesEl
 		);
 
+	/** 面板头部扩展：宿主未传时不产生任何节点 */
+	const headerExtraSlot = headerExtra != null ? (
+		<div className="ref-chat-header-extra">{headerExtra}</div>
+	) : null;
+	/** 消息区上方条：宿主未传时不产生任何节点 */
+	const aboveMessagesSlot = aboveMessages != null ? (
+		<div className="ref-chat-above-messages">{aboveMessages}</div>
+	) : null;
+
 	const editorRailHeroComposer =
 		isEditorRail && !hasConversation ? (
 			<ChatComposer
@@ -2619,6 +2649,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				setSegments={setComposerSegments}
 				canSend={canSendComposer}
 				showGitBranchRow={false}
+				senderPrefix={senderPrefix}
+				footer={footer}
 			/>
 		) : null;
 
@@ -2839,6 +2871,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					setSegments={setComposerSegments}
 					canSend={canSendComposer}
 					showGitBranchRow={!isEditorRail}
+					senderPrefix={senderPrefix}
+					footer={footer}
 				/>
 			) : null}
 		</div>
@@ -2856,16 +2890,19 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					onDrop={onChatPanelDrop}
 				>
 					<div className="ref-editor-chat-body">
+						{headerExtraSlot}
 						{!hasConversation ? (
 							<>
 								{/* info 空状态贴底布局：上下文条居顶充当欢迎位，弹簧居中吸走剩余空间，hero 输入栏沉底（与主流 AI 聊天面板与有会话态一致） */}
 								{editorContextStrip}
+								{aboveMessagesSlot}
 								<div className="ref-editor-rail-message-spring" aria-hidden />
 								{editorRailHeroComposer}
 							</>
 						) : (
 							<>
 								{editorContextStrip}
+								{aboveMessagesSlot}
 								{messagesWithTimeline}
 							</>
 						)}
@@ -2887,6 +2924,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				onDropCapture={onChatPanelDropCapture}
 				onDrop={onChatPanelDrop}
 			>
+				{headerExtraSlot}
+				{aboveMessagesSlot}
 				{messagesWithTimeline}
 				{!hasConversation ? <div className="ref-hero-spacer" /> : null}
 				{sharedOverlays}
