@@ -2,9 +2,16 @@ import {
   buildBranch,
   entriesToMessages,
   inferLeaf,
+  isSessionEntry,
   migrateLegacySessionEntry,
   type SessionEntry,
 } from './sessionEntriesCore';
+import {
+  blocksFromText,
+  hasNonTextBlocks,
+  parseMessageBlocks,
+  textOfBlocks,
+} from './sessionMessageBlocksCore';
 
 /** 构造线性 entry 链 e1 <- e2 <- e3 */
 function linearChain(): SessionEntry[] {
@@ -69,5 +76,66 @@ describe('migrateLegacySessionEntry', () => {
   it('非法条目返回 null', () => {
     expect(migrateLegacySessionEntry({ id: 'x' })).toBeNull();
     expect(migrateLegacySessionEntry(null)).toBeNull();
+  });
+});
+
+describe('sessionMessageBlocksCore', () => {
+  it('parseMessageBlocks：七类块容错解析，非法块丢弃', () => {
+    const blocks = parseMessageBlocks([
+      { type: 'text', text: '正文' },
+      { type: 'thinking', text: '思考', signature: 'sig-1' },
+      { type: 'tool-call', toolCallId: 'call-1', toolName: 'read', input: { path: 'a.ts' } },
+      { type: 'tool-result', toolCallId: 'call-1', toolName: 'read', output: 'ok' },
+      { type: 'image', mediaType: 'image/png', data: 'aGVsbG8=' },
+      { type: 'image-ref', relPath: '.yuna/attachments/a.png', sha256: 'sha-1' },
+      { type: 'file-ref', relPath: 'docs/b.md' },
+      { type: 'unknown' },
+      'bad',
+    ]);
+    expect(blocks).toEqual([
+      { type: 'text', text: '正文' },
+      { type: 'thinking', text: '思考', signature: 'sig-1' },
+      { type: 'tool-call', toolCallId: 'call-1', toolName: 'read', input: { path: 'a.ts' } },
+      { type: 'tool-result', toolCallId: 'call-1', toolName: 'read', output: 'ok' },
+      { type: 'image', mediaType: 'image/png', data: 'aGVsbG8=' },
+      { type: 'image-ref', relPath: '.yuna/attachments/a.png', sha256: 'sha-1' },
+      { type: 'file-ref', relPath: 'docs/b.md' },
+    ]);
+  });
+
+  it('parseMessageBlocks：非数组或全非法返回 null', () => {
+    expect(parseMessageBlocks('bad')).toBeNull();
+    expect(parseMessageBlocks([{ type: 'unknown' }])).toBeNull();
+  });
+
+  it('blocksFromText：文本投影为单个文本块', () => {
+    expect(blocksFromText('你好')).toEqual([{ type: 'text', text: '你好' }]);
+  });
+
+  it('textOfBlocks：块序列投影为可读文本', () => {
+    expect(textOfBlocks([{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }])).toBe('a\nb');
+    expect(
+      textOfBlocks([{ type: 'image-ref', relPath: '.yuna/attachments/a.png' }]),
+    ).toBe('[image-ref:.yuna/attachments/a.png]');
+    expect(textOfBlocks([{ type: 'file-ref', relPath: 'docs/b.md' }])).toBe('[file-ref:docs/b.md]');
+  });
+
+  it('hasNonTextBlocks：含非文本块时为真', () => {
+    expect(hasNonTextBlocks([{ type: 'text', text: 'a' }])).toBe(false);
+    expect(hasNonTextBlocks([{ type: 'text', text: 'a' }, { type: 'thinking', text: 't' }])).toBe(true);
+  });
+
+  it('MessageEntry.blocks：携带 blocks 的 entry 通过形状守卫', () => {
+    const entry: SessionEntry = {
+      id: 'e1',
+      parentId: null,
+      timestamp: 1,
+      kind: 'message',
+      role: 'user',
+      content: '看图',
+      blocks: [{ type: 'image-ref', relPath: '.yuna/attachments/a.png' }],
+    };
+    expect(isSessionEntry(entry)).toBe(true);
+    expect(entry.kind === 'message' && entry.blocks?.[0]?.type).toBe('image-ref');
   });
 });

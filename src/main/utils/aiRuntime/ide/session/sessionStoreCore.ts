@@ -14,6 +14,7 @@ import {
   type MessageEntry,
   type SessionEntry,
 } from './sessionEntriesCore';
+import { refBlocksFromParts, type MessageContentBlock } from './sessionMessageBlocksCore';
 import { appendEntriesGuarded, readEntries, writeSessionFile, type SessionFileSnapshot } from './sessionJsonlCore';
 import { aiLogger } from '../../../logger';
 
@@ -29,6 +30,8 @@ export interface SessionStoreMessage {
   status?: string;
   // info 结构化附加字段（图片/文件引用等）
   parts?: unknown[];
+  // info 结构化内容块（可选；旧消息无此字段，读取端按 parts 回退）
+  blocks?: MessageContentBlock[];
   // info 旁注元数据
   meta?: unknown;
   // info 轮次用量锚
@@ -45,8 +48,8 @@ export interface SessionThreadMeta {
   createdAt: number;
 }
 
-// info 存储消息 entry（在 message 基础上保留渲染层附加字段）
-interface StoredMessageEntry extends MessageEntry {
+// info 存储消息 entry（在 message 基础上保留渲染层附加字段；blocks 继承自 MessageEntry）
+export interface StoredMessageEntry extends MessageEntry {
   // info 结构化附加字段
   parts?: unknown[];
   // info 旁注元数据
@@ -85,6 +88,37 @@ export function sessionFilePath(input: {
   return path.join(input.root, sanitizeSegment(input.workspaceKey), `${sanitizeSegment(input.threadId)}.jsonl`);
 }
 
+// info 单一映射：存储消息 → 存储消息 entry（迁移补链与镜像追加共用，字段映射只维护这一处）
+export function storedEntryFromMessage(input: {
+  // info 待落库消息
+  message: SessionStoreMessage;
+  // info 消息缺 id 时的兜底 entry id
+  fallbackId: string;
+  // info 父 entry id（根为 null）
+  parentId: string | null;
+  // info 时间戳
+  timestamp: number;
+}): StoredMessageEntry {
+  const message = input.message;
+  // info 引用块优先取消息自带 blocks；缺省时由附件引用 parts 派生（引用同一结构，不复制大负载）
+  const blocks = message.blocks ?? refBlocksFromParts(message.parts) ?? undefined;
+  return {
+    id: message.id || input.fallbackId,
+    parentId: input.parentId,
+    timestamp: input.timestamp,
+    kind: 'message',
+    role: message.role as MessageEntry['role'],
+    content: message.content,
+    ...(message.status ? { status: message.status } : {}),
+    ...(message.parts ? { parts: message.parts } : {}),
+    ...(blocks ? { blocks } : {}),
+    ...(message.meta !== undefined ? { meta: message.meta } : {}),
+    ...(message.usage !== undefined ? { usage: message.usage } : {}),
+    // info 完整消息原文（无损还原用）
+    raw: message,
+  };
+}
+
 // info 快照消息 → 线性 parentId 链 entries（时间戳按基准 + 序号递增）
 export function buildEntriesFromMessages(
   messages: readonly SessionStoreMessage[],
@@ -93,22 +127,11 @@ export function buildEntriesFromMessages(
   const entries: SessionEntry[] = [];
   let prevId: string | null = null;
   messages.forEach((message, index) => {
+    // info 兜底 id 与既有迁移口径一致（mig-<序号>）
     const id = message.id || `mig-${index}`;
-    const entry: StoredMessageEntry = {
-      id,
-      parentId: prevId,
-      timestamp: baseTimestamp + index,
-      kind: 'message',
-      role: message.role as MessageEntry['role'],
-      content: message.content,
-      ...(message.status ? { status: message.status } : {}),
-      ...(message.parts ? { parts: message.parts } : {}),
-      ...(message.meta !== undefined ? { meta: message.meta } : {}),
-      ...(message.usage !== undefined ? { usage: message.usage } : {}),
-      // info 完整消息原文（无损还原用）
-      raw: message,
-    };
-    entries.push(entry);
+    entries.push(
+      storedEntryFromMessage({ message, fallbackId: id, parentId: prevId, timestamp: baseTimestamp + index }),
+    );
     prevId = id;
   });
   return entries;
@@ -119,7 +142,9 @@ export function entryToStoreMessage(entry: MessageEntry | CustomMessageEntry): S
   const stored = entry as StoredMessageEntry;
   // info 无损还原：raw 存在时直接返回完整消息原文（含渲染层附加字段）
   if (stored.raw && typeof stored.raw === 'object' && !Array.isArray(stored.raw)) {
-    return stored.raw as SessionStoreMessage;
+    const raw = stored.raw as SessionStoreMessage;
+    // info blocks 补全：旧 raw 镜像早于 blocks 字段时由 entry 层补齐（round-trip 不丢块）；两者并存以 raw 为准
+    return !raw.blocks && stored.blocks ? { ...raw, blocks: stored.blocks } : raw;
   }
   return {
     id: entry.id,
@@ -127,6 +152,7 @@ export function entryToStoreMessage(entry: MessageEntry | CustomMessageEntry): S
     content: entry.content,
     ...(('status' in entry && typeof entry.status === 'string') ? { status: entry.status } : {}),
     ...(stored.parts ? { parts: stored.parts } : {}),
+    ...(stored.blocks ? { blocks: stored.blocks } : {}),
     ...(stored.meta !== undefined ? { meta: stored.meta } : {}),
     ...(stored.usage ? { usage: stored.usage } : {}),
   };
@@ -145,16 +171,12 @@ export function buildRewindRemountMessage(entry: SessionEntry): SessionStoreMess
   if (entry.kind !== 'message' || entry.role !== 'tool') {
     return null;
   }
+  // info 投影复用 entryToStoreMessage 单一映射（含 blocks/附加字段），仅覆盖重挂 id 前缀
   const stored = entryToStoreMessage(entry);
   return {
     // info 新 id（rea-<原 id>）：与原 entry 区分，镜像同步按 id 去重不会重复追加
+    ...stored,
     id: `${REMOUNT_ID_PREFIX}${entry.id}`,
-    role: stored.role,
-    content: stored.content,
-    ...(stored.status !== undefined ? { status: stored.status } : {}),
-    ...(stored.parts !== undefined ? { parts: stored.parts } : {}),
-    ...(stored.meta !== undefined ? { meta: stored.meta } : {}),
-    ...(stored.usage !== undefined ? { usage: stored.usage } : {}),
   };
 }
 
@@ -568,20 +590,13 @@ export async function appendMessageEntry(input: {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const { entries, snapshot } = await readEntriesWithSize(file);
     const parentId = input.parentId ?? (entries.length > 0 ? entries[entries.length - 1].id : null);
-    const entry: StoredMessageEntry = {
-      id: input.message.id || makeEntryId('msg'),
+    // info 字段映射走 storedEntryFromMessage 单一出口（与迁移补链同构，blocks 随行落库）
+    const entry = storedEntryFromMessage({
+      message: input.message,
+      fallbackId: input.message.id || makeEntryId('msg'),
       parentId,
       timestamp: input.now ? input.now() : Date.now(),
-      kind: 'message',
-      role: input.message.role as MessageEntry['role'],
-      content: input.message.content,
-      ...(input.message.status ? { status: input.message.status } : {}),
-      ...(input.message.parts ? { parts: input.message.parts } : {}),
-      ...(input.message.meta !== undefined ? { meta: input.message.meta } : {}),
-      ...(input.message.usage !== undefined ? { usage: input.message.usage } : {}),
-      // info 完整消息原文（无损还原用）
-      raw: input.message,
-    };
+    });
     fallback = { id: entry.id, parentId, ok: false };
     const result = await appendEntriesGuarded({ file, entries: [entry], expected: snapshot });
     if (result.conflict) {

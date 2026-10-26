@@ -75,7 +75,7 @@ import {
 import { describeStreamError } from '../../core/streamErrorHandler';
 import { resolveIdeContextWindowTokens } from './modelContextWindowCore';
 import { resolveIdeMultimodalVisionOverride } from './modelMultimodalCore';
-import { isVirtualAttachmentRef, stripInlineImageRefTokens } from './attachmentRefTextCore';
+import { stripInlineImageRefTokens } from './attachmentRefTextCore';
 import { resolveIdeSendMaxOutputTokens } from './ideOutputBudgetCore';
 import { resolveMidTurnDeadEndAction } from './midTurnDeadEndCore';
 import { resolveCompactTrigger } from './compactTriggerCore';
@@ -340,6 +340,13 @@ import { computeStablePrefix } from './contextEntries/stablePrefix';
 import { createStablePrefixTurnReuser } from './contextEntries/stablePrefixTurnReuse';
 // info 发送前双向核验（条目账本 vs 派生视图；不一致只告警）
 import { checkEntryConsistency } from './contextEntries/entryConsistency';
+// info 附件引用读取：blocks 优先、parts 回退（发送路径两条读法同清单同文案）
+import {
+  attachmentRefsFromBlocks,
+  attachmentRefsFromParts,
+} from './contextEntries/attachmentBlocks';
+// info 结构化内容块类型（持久层唯一定义；历史条目与条目视图共用）
+import type { MessageContentBlock } from '../session/sessionMessageBlocksCore';
 // info 会话回退工具桥接（落盘由存储层执行，避免循环依赖）
 import {
   hasPendingInTurnRewind,
@@ -11706,11 +11713,15 @@ export interface IdeChatAsyncJobMeta {
   initiatesTurn?: boolean;
 }
 
-/** 对话历史条目（content 为可见文本；parts 可选承载渲染层结构化消息；meta 承载 aside 标记） */
+/** 对话历史条目（content 为可见文本；parts/blocks 可选承载结构化内容，blocks 优先消费） */
 export interface IdeChatHistoryItem {
   role: 'user' | 'assistant';
   content: string;
   parts?: unknown[];
+  /**
+   * 结构化内容块（落库引用块回读；附件引用优先按块构建多模态，无 blocks 回退 parts）
+   */
+  blocks?: MessageContentBlock[];
   /**
    * 模型实际看到的 user 内容（@ 展开 + 模板展开 + 轮次上下文注入的落库快照）。
    * 落库后跨轮字节稳定，供历史 user 消息回放复用；缺省回退 content。
@@ -11732,18 +11743,6 @@ export interface IdeChatHistoryItem {
     modelId?: string;
     toolsRevision?: string;
   };
-}
-
-/** 渲染层结构化 part 的最小读取形状（宽松承载） */
-interface IdeRefPart {
-  kind?: unknown;
-  relPath?: unknown;
-  /** 归属工作区根键（缺省/'main' 为主项目；参考项目为规范化绝对路径键） */
-  rootKey?: unknown;
-  /** 目录引用标记（file_ref 指向文件夹时为 true） */
-  isDir?: unknown;
-  /** 附加时的图片内容指纹（渲染层写入；与磁盘不符说明附件文件在附加后已被修改） */
-  sha256?: unknown;
 }
 
 /**
@@ -11845,14 +11844,13 @@ async function dumpRequestSnapshot(input: {
 async function buildModelMessage(
   item: IdeChatHistoryItem,
 ): Promise<ModelMessage> {
-  // info 历史消息带附件（图片/文件引用）按 parts 构建多模态，不经 modelContent
-  const hasAttachment =
-    item.role === 'user' &&
-    Array.isArray(item.parts) &&
-    item.parts.some((p) => {
-      const k = (p as IdeRefPart)?.kind;
-      return k === 'image_ref' || k === 'file_ref';
-    });
+  // info 附件引用读取：blocks 优先（落库引用块回读），无 blocks 回退 parts 扫描（旧记录兼容）
+  const refs =
+    item.blocks && item.blocks.length > 0
+      ? attachmentRefsFromBlocks(item.blocks)
+      : attachmentRefsFromParts(item.parts);
+  // info 历史消息带附件（图片/文件引用）按引用构建多模态，不经 modelContent
+  const hasAttachment = item.role === 'user' && refs.hasAny;
   // info 历史 user 消息优先用落库的「模型实际字节」（含 @ 展开/模板/轮次注入），
   // info 保证跨轮前缀字节稳定（护前缀缓存）
   if (
@@ -11862,39 +11860,13 @@ async function buildModelMessage(
   ) {
     return { role: 'user', content: item.modelContent };
   }
-  if (
-    item.role !== 'user' ||
-    !Array.isArray(item.parts) ||
-    item.parts.length === 0
-  ) {
+  if (item.role !== 'user' || !refs.hasAny) {
     return { role: item.role, content: item.content };
   }
-  const imageRefs: Array<{ relPath: string; sha256?: string }> = [];
-  const notes: string[] = [];
+  const imageRefs = refs.imageRefs;
+  const notes = refs.notes;
   // info 附件虚拟路径（非工作区真实文件）：其 `@虚拟路径` token 不得作为工作区路径暴露给模型
-  const virtualFileRefPaths: string[] = [];
-  for (const part of item.parts) {
-    const p = part as IdeRefPart;
-    if (p && p.kind === 'image_ref' && typeof p.relPath === 'string') {
-      imageRefs.push({
-        relPath: p.relPath,
-        ...(typeof p.sha256 === 'string' && p.sha256
-          ? { sha256: p.sha256 }
-          : {}),
-      });
-    } else if (p && p.kind === 'file_ref' && typeof p.relPath === 'string') {
-      if (isVirtualAttachmentRef(p.relPath)) {
-        // info 虚拟附件：剔除路径 token，仅以文件名提示，避免模型按工作区路径检索磁盘
-        virtualFileRefPaths.push(p.relPath);
-        notes.push(`[附件文件: ${p.relPath.split('/').pop() ?? p.relPath}（附件目录，非工作区路径）]`);
-      } else {
-        notes.push(`[附件文件: ${p.relPath}]`);
-      }
-    }
-  }
-  if (imageRefs.length === 0 && notes.length === 0) {
-    return { role: 'user', content: item.content };
-  }
+  const virtualFileRefPaths = refs.virtualFileRefPaths;
   const sections: UserContent = [{ type: 'text', text: item.content }];
   for (const note of notes) {
     sections.push({ type: 'text', text: note });
@@ -14260,14 +14232,14 @@ export async function runIdeChatTurn(
       }
     }
     // info 上报本轮「模型实际看到的末条 user 内容」供存储层落库（下一轮按同字节回放，护前缀缓存）；
-    // info 续跑/目标续跑轮为瞬态注入不落库；带附件（图片/文件引用）的消息按 parts 构建多模态，不经此字段
-    const lastUserParts =
-      lastUserIdx >= 0 && Array.isArray(goalInjectedHistory[lastUserIdx].parts)
-        ? (goalInjectedHistory[lastUserIdx].parts as IdeRefPart[])
-        : undefined;
-    const lastUserHasAttachment =
-      Array.isArray(lastUserParts) &&
-      lastUserParts.some((p) => p?.kind === 'image_ref' || p?.kind === 'file_ref');
+    // info 续跑/目标续跑轮为瞬态注入不落库；带附件（图片/文件引用）的消息按引用构建多模态，不经此字段
+    // info 附件判定与 buildModelMessage 同口径：blocks 优先、parts 回退
+    const lastUserItem = lastUserIdx >= 0 ? goalInjectedHistory[lastUserIdx] : undefined;
+    const lastUserHasAttachment = lastUserItem
+      ? lastUserItem.blocks && lastUserItem.blocks.length > 0
+        ? attachmentRefsFromBlocks(lastUserItem.blocks).hasAny
+        : attachmentRefsFromParts(lastUserItem.parts).hasAny
+      : false;
     if (
       lastUserIdx >= 0 &&
       options.onModelUserMessage &&

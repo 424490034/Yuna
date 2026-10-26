@@ -1,5 +1,6 @@
 // info 会话 entry 类型与树：判别联合 + parentId 链推断 leaf/branch
 import type { SessionEntryBase } from './sessionJsonlCore';
+import type { MessageContentBlock } from './sessionMessageBlocksCore';
 
 // info entry 基类
 interface EntryBase {
@@ -19,6 +20,8 @@ export interface MessageEntry extends EntryBase {
   role: 'user' | 'assistant' | 'tool' | 'system';
   // info 正文
   content: string;
+  // info 结构化内容块（可选；旧记录无此字段，读取端按 content/parts 回退）
+  blocks?: MessageContentBlock[];
   // info 状态标注
   status?: string;
 }

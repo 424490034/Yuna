@@ -184,6 +184,8 @@ import {
   type SessionStoreMessage,
   type SessionThreadMeta,
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
+// info 结构化内容块类型（持久层唯一定义；消息记录与发送路径共用）
+import type { MessageContentBlock } from '../../../aiRuntime/ide/session/sessionMessageBlocksCore';
 // info 会话文件维护（磁盘扫描 → GC 判定 → 续跑规划；活跃线程由在途写入判定）
 import { runSessionMaintenance } from '../../../aiRuntime/ide/session/sessionMaintenanceHost';
 // info 当前视图折叠（JSONL 权威读取时按 compaction/branch 折叠为当前视图）
@@ -530,7 +532,7 @@ interface IdeChatThread {
   workspaceRoot?: string | null;
 }
 
-/** 消息记录（形状与渲染层 ChatMessage 契约一致；parts 承载图片/文件引用元数据） */
+/** 消息记录（形状与渲染层 ChatMessage 契约一致；parts 承载图片/文件引用元数据，blocks 承载落库引用块） */
 interface IdeChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -538,6 +540,8 @@ interface IdeChatMessage {
   /** 部分落盘轮的终态标记（failed/aborted）；正常完成轮无此字段（渲染层据其渲染失败态与重试） */
   status?: 'failed' | 'aborted';
   parts?: unknown[];
+  /** 结构化内容块（落库引用块回读；附件消息经 JSONL 权威恢复时携带，发送路径优先消费） */
+  blocks?: MessageContentBlock[];
   /** 旁注标记（后台任务结果投递 / 上下文压缩提示；渲染层据此渲染系统卡片而非普通用户气泡） */
   meta?: {
     asyncJob?: IdeChatAsyncJobMeta;
@@ -3892,12 +3896,13 @@ function dispatchTurn(
   // info creator 向导载荷映射内置角色（skill/rule/subagent 创建向导由渲染层 sending 前收集）
   const builtinRole = resolveCreatorBuiltinRole(payload);
 
-  // info 历史转对话条目（assistant 工具标记文本直接作为上下文回放；parts/usage 锚透传供多模态构建与锚定计量）
+  // info 历史转对话条目（assistant 工具标记文本直接作为上下文回放；parts/usage 锚透传供多模态构建与锚定计量；blocks 引用块优先消费）
   const modelContentByMessage = snapshot.modelContentByMessage ?? {};
   const historyItems = history.map((m) => ({
     role: m.role,
     content: m.content,
     ...(m.parts ? { parts: m.parts } : {}),
+    ...(m.blocks ? { blocks: m.blocks } : {}),
     // info user 消息「模型实际看到的字节」回放源（上一轮落库快照；护前缀缓存）
     ...(m.role === 'user' && modelContentByMessage[m.id]
       ? { modelContent: modelContentByMessage[m.id] }

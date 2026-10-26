@@ -9,14 +9,18 @@ import {
   appendMessageEntry,
   appendRewindRemounts,
   buildRewindRemountMessage,
+  entryToStoreMessage,
   loadSession,
   migrateSnapshotToJsonl,
   readSessionEntries,
   sessionFilePath,
+  storedEntryFromMessage,
   syncSnapshotToJsonl,
   type SessionStoreMessage,
   type SessionThreadMeta,
+  type StoredMessageEntry,
 } from './sessionStoreCore';
+import type { MessageContentBlock } from './sessionMessageBlocksCore';
 import { deriveCurrentView } from './sessionContextCore';
 import type { SessionEntry } from './sessionEntriesCore';
 
@@ -390,5 +394,142 @@ describe('sessionStoreCore', () => {
     const r = await appendRewindRemounts({ root, meta, threadId: 't12', parentId: null, entries: [] });
     expect(r.appended).toBe(0);
     expect(r.lastParentId).toBeNull();
+  });
+
+  it('storedEntryFromMessage：消息含 blocks 时随 entry 落库', () => {
+    const blocks: MessageContentBlock[] = [{ type: 'image-ref', relPath: '.yuna/attachments/a.png', sha256: 'sha-1' }];
+    const entry = storedEntryFromMessage({
+      message: { id: 'm1', role: 'user', content: '看图', parts: [{ kind: 'image_ref', relPath: '.yuna/attachments/a.png', sha256: 'sha-1' }], blocks },
+      fallbackId: 'm1',
+      parentId: null,
+      timestamp: 1000,
+    });
+    expect(entry.blocks).toEqual(blocks);
+    expect(entry.parts).toEqual([{ kind: 'image_ref', relPath: '.yuna/attachments/a.png', sha256: 'sha-1' }]);
+  });
+
+  it('storedEntryFromMessage：消息无 blocks 且带附件引用 parts 时派生引用块', () => {
+    const entry = storedEntryFromMessage({
+      message: {
+        id: 'm1',
+        role: 'user',
+        content: '看图',
+        parts: [
+          { kind: 'image_ref', relPath: '.yuna/attachments/a.png', sha256: 'sha-1' },
+          { kind: 'file_ref', relPath: 'docs/b.md' },
+          { type: 'text', text: '非附件分片忽略' },
+        ],
+      },
+      fallbackId: 'm1',
+      parentId: 'p1',
+      timestamp: 1000,
+    });
+    expect(entry.blocks).toEqual([
+      { type: 'image-ref', relPath: '.yuna/attachments/a.png', sha256: 'sha-1' },
+      { type: 'file-ref', relPath: 'docs/b.md' },
+    ]);
+  });
+
+  it('storedEntryFromMessage：纯文本消息不派生 blocks（避免与 content 双写）', () => {
+    const entry = storedEntryFromMessage({
+      message: { id: 'm1', role: 'user', content: '你好' },
+      fallbackId: 'm1',
+      parentId: null,
+      timestamp: 1000,
+    });
+    expect(entry.blocks).toBeUndefined();
+    expect('blocks' in entry).toBe(false);
+  });
+
+  it('appendMessageEntry：blocks 落盘 JSONL 并经 loadSession 回读', async () => {
+    const blocks: MessageContentBlock[] = [{ type: 'image-ref', relPath: '.yuna/attachments/a.png', sha256: 'sha-1' }];
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't13', messages });
+    await appendMessageEntry({
+      root,
+      meta,
+      threadId: 't13',
+      parentId: 'm2',
+      message: { id: 'm3', role: 'user', content: '看图', parts: [{ kind: 'image_ref', relPath: '.yuna/attachments/a.png', sha256: 'sha-1' }], blocks },
+    });
+    const file = sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't13' });
+    const entries = await readSessionEntries(file);
+    const target = entries.find((e) => e.id === 'm3');
+    expect(target && target.kind === 'message' ? target.blocks : undefined).toEqual(blocks);
+    const loaded = await loadSession({ root, meta, threadId: 't13' });
+    expect(loaded.messages[2].blocks).toEqual(blocks);
+  });
+
+  it('旧记录无 blocks 字段照常读取（向后兼容）', async () => {
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't14', messages });
+    const file = sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't14' });
+    const entries = await readSessionEntries(file);
+    expect(entries[0].kind === 'message' && entries[0].blocks).toBeUndefined();
+    const loaded = await loadSession({ root, meta, threadId: 't14' });
+    expect(loaded.messages[0].blocks).toBeUndefined();
+  });
+
+  it('entryToStoreMessage：raw 早于 blocks 字段时由 entry 层补全（round-trip 不丢块）', () => {
+    const blocks: MessageContentBlock[] = [{ type: 'image-ref', relPath: '.yuna/attachments/a.png' }];
+    const message = entryToStoreMessage({
+      id: 'm1',
+      parentId: null,
+      timestamp: 1,
+      kind: 'message',
+      role: 'user',
+      content: '看图',
+      blocks,
+      raw: { id: 'm1', role: 'user', content: '看图' },
+    } as StoredMessageEntry);
+    expect(message.blocks).toEqual(blocks);
+    expect(message.content).toBe('看图');
+  });
+
+  it('entryToStoreMessage：raw 与 entry 均带 blocks 时以 raw 为准（无损原文优先）', () => {
+    const entryBlocks: MessageContentBlock[] = [{ type: 'image-ref', relPath: '.yuna/attachments/a.png' }];
+    const rawBlocks: MessageContentBlock[] = [{ type: 'image-ref', relPath: '.yuna/attachments/b.png' }];
+    const message = entryToStoreMessage({
+      id: 'm1',
+      parentId: null,
+      timestamp: 1,
+      kind: 'message',
+      role: 'user',
+      content: '看图',
+      blocks: entryBlocks,
+      raw: { id: 'm1', role: 'user', content: '看图', blocks: rawBlocks },
+    } as StoredMessageEntry);
+    expect(message.blocks).toEqual(rawBlocks);
+  });
+
+  it('syncSnapshotToJsonl：blocks 消息幂等镜像不双写且块保留', async () => {
+    const blocks: MessageContentBlock[] = [{ type: 'image-ref', relPath: '.yuna/attachments/a.png' }];
+    const withBlocks: SessionStoreMessage[] = [
+      ...messages,
+      { id: 'm3', role: 'user', content: '看图', parts: [{ kind: 'image_ref', relPath: '.yuna/attachments/a.png' }], blocks },
+    ];
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't15', messages: [messages[0]] });
+    await syncSnapshotToJsonl({ root, meta, threadId: 't15', messages: withBlocks });
+    const second = await syncSnapshotToJsonl({ root, meta, threadId: 't15', messages: withBlocks });
+    expect(second.appended).toBe(0);
+    const file = sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't15' });
+    const lines = fs.readFileSync(file, 'utf-8').trimEnd().split('\n');
+    expect(lines.length).toBe(4);
+    const entries = await readSessionEntries(file);
+    const target = entries.find((e) => e.id === 'm3');
+    expect(target && target.kind === 'message' ? target.blocks : undefined).toEqual(blocks);
+  });
+
+  it('buildRewindRemountMessage：重挂副本携带 blocks', () => {
+    const blocks: MessageContentBlock[] = [{ type: 'image-ref', relPath: '.yuna/attachments/a.png' }];
+    const copy = buildRewindRemountMessage({
+      id: 't1',
+      parentId: 'a1',
+      timestamp: 3,
+      kind: 'message',
+      role: 'tool',
+      content: '结果',
+      blocks,
+    });
+    expect(copy).toMatchObject({ id: 'rea-t1', role: 'tool', content: '结果' });
+    expect(copy?.blocks).toEqual(blocks);
   });
 });
