@@ -152,4 +152,37 @@ describe('serializeError', () => {
     expect(serialized.statusCode).toBe(429);
     expect(serialized.isRetryable).toBe(true);
   });
+
+  // info A2.5: cause 摘要 — Error cause 输出 type+message+code 有界摘要
+  it('should summarize Error cause as bounded type+message+code', () => {
+    const cause = new TypeError('getaddrinfo ENOTFOUND api.example.com');
+    (cause as Error & { code?: string }).code = 'ENOTFOUND';
+    const err = new Error('outer');
+    err.cause = cause;
+    const serialized = serializeError(err);
+    expect(serialized.cause).toContain('TypeError');
+    expect(serialized.cause).toContain('getaddrinfo ENOTFOUND');
+    expect(serialized.cause).toContain('code=ENOTFOUND');
+  });
+
+  // info A2.5: cause 摘要有界 — 超长 message 截断防体积膨胀
+  it('should truncate oversized cause message', () => {
+    const cause = new Error('x'.repeat(2000));
+    const err = new Error('outer');
+    err.cause = cause;
+    const serialized = serializeError(err);
+    expect(serialized.cause).toBeDefined();
+    expect((serialized.cause as string).length).toBeLessThanOrEqual(400);
+  });
+
+  // info A2.5: cause 循环引用安全 — 不抛出、不膨胀
+  it('should handle circular cause chain safely', () => {
+    const a = new Error('a');
+    const b = new Error('b');
+    a.cause = b;
+    b.cause = a;
+    const serialized = serializeError(a);
+    expect(serialized.message).toBe('a');
+    expect(serialized.cause).toContain('b');
+  });
 });

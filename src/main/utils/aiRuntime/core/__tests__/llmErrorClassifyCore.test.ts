@@ -13,6 +13,7 @@ import {
   isUsageLimitOutcome,
   parseRateLimitReason,
 } from '../llmErrorClassifyCore';
+import { buildNetworkFailureMessage, classifyNetworkFailure } from '../networkErrorCopy';
 
 /** 构造带状态码的错误对象 */
 function errWithStatus(status: number, message: string): Error {
@@ -196,5 +197,108 @@ describe('decideTransportRetry 传输层重试统一决策', () => {
       retryable: false,
       reason: 'UNKNOWN',
     });
+  });
+});
+
+// info 构造带底层错误码的错误对象（模拟 Node 网络栈 errno 形态）
+function errWithCode(code: string, message: string): TypeError {
+  const e = new TypeError(message);
+  (e as Error & { code?: string }).code = code;
+  return e;
+}
+
+describe('classifyNetworkFailure 网络失败类别判定', () => {
+  it('undici fetch failed + cause ENOTFOUND → dns（沿 cause 链走查）', () => {
+    const cause = errWithCode('ENOTFOUND', 'getaddrinfo ENOTFOUND api.example.com');
+    const wrapped = new TypeError('fetch failed');
+    (wrapped as { cause?: unknown }).cause = cause;
+    expect(classifyNetworkFailure(wrapped)).toEqual({ kind: 'dns', code: 'ENOTFOUND' });
+  });
+
+  it('EAI_AGAIN 文案命中 → dns（DNS 暂时性失败归域名解析）', () => {
+    expect(classifyNetworkFailure(new Error('getaddrinfo EAI_AGAIN api.example.com'))).toEqual({
+      kind: 'dns',
+    });
+  });
+
+  it('ECONNREFUSED 错误码 → refused', () => {
+    expect(classifyNetworkFailure(errWithCode('ECONNREFUSED', 'connect ECONNREFUSED 127.0.0.1:443'))).toEqual({
+      kind: 'refused',
+      code: 'ECONNREFUSED',
+    });
+  });
+
+  it('ENETUNREACH 文案命中 → offline（网络不可达）', () => {
+    expect(classifyNetworkFailure(new Error('connect ENETUNREACH 1.2.3.4:443'))).toEqual({
+      kind: 'offline',
+    });
+  });
+
+  it('AggregateError branches 含 ECONNREFUSED → refused（聚合分支走查）', () => {
+    const branch = errWithCode('ECONNREFUSED', 'connect ECONNREFUSED 127.0.0.1:8080');
+    const aggregate = new AggregateError([branch], 'fetch failed');
+    expect(classifyNetworkFailure(aggregate)).toEqual({ kind: 'refused', code: 'ECONNREFUSED' });
+  });
+
+  it('ETIMEDOUT 错误码 → timeout', () => {
+    expect(classifyNetworkFailure(errWithCode('ETIMEDOUT', 'connect ETIMEDOUT 1.2.3.4:443'))).toEqual({
+      kind: 'timeout',
+      code: 'ETIMEDOUT',
+    });
+  });
+
+  it('响应头超时文案 → timeout（无结构化错误码时不带 code）', () => {
+    expect(classifyNetworkFailure(new Error('LLM response headers timeout after 600000ms'))).toEqual({
+      kind: 'timeout',
+    });
+  });
+
+  it('裸 fetch failed 无 cause → 不可判定（回落通用文案）', () => {
+    expect(classifyNetworkFailure(new TypeError('fetch failed'))).toBeUndefined();
+  });
+
+  it('ECONNRESET 不属四类 → 不可判定（保持回落语义）', () => {
+    expect(classifyNetworkFailure(errWithCode('ECONNRESET', 'socket hang up'))).toBeUndefined();
+  });
+
+  it('cause 循环引用不死循环（返回 undefined）', () => {
+    const a: Error & { cause?: unknown } = new Error('a');
+    const b: Error & { cause?: unknown } = new Error('b');
+    a.cause = b;
+    b.cause = a;
+    expect(classifyNetworkFailure(a)).toBeUndefined();
+  });
+
+  it('非 Error 字符串文案仍可判定', () => {
+    expect(classifyNetworkFailure('getaddrinfo ENOTFOUND api.example.com')).toEqual({ kind: 'dns' });
+  });
+});
+
+describe('buildNetworkFailureMessage 网络失败用户文案（单一出口）', () => {
+  it('dns 类 → 域名解析文案并附底层错误码', () => {
+    const cause = errWithCode('ENOTFOUND', 'getaddrinfo ENOTFOUND api.example.com');
+    const wrapped = new TypeError('fetch failed');
+    (wrapped as { cause?: unknown }).cause = cause;
+    const msg = buildNetworkFailureMessage(wrapped);
+    expect(msg).toContain('域名解析失败');
+    expect(msg).toContain('ENOTFOUND');
+  });
+
+  it('refused 类 → 连接拒绝文案', () => {
+    expect(buildNetworkFailureMessage(errWithCode('ECONNREFUSED', 'connect ECONNREFUSED 127.0.0.1:443'))).toContain(
+      '拒绝连接',
+    );
+  });
+
+  it('offline 类 → 网络不可达文案', () => {
+    expect(buildNetworkFailureMessage(new Error('connect ENETUNREACH 1.2.3.4:443'))).toContain('网络不可达');
+  });
+
+  it('timeout 类 → 调用超时文案（与既有通用超时文案一致）', () => {
+    expect(buildNetworkFailureMessage(new Error('Request timed out'))).toBe('AI 调用超时，请检查网络后重试');
+  });
+
+  it('不可判定 → undefined（由调用方回落通用文案）', () => {
+    expect(buildNetworkFailureMessage(new TypeError('fetch failed'))).toBeUndefined();
   });
 });
