@@ -67,7 +67,11 @@ import {
 import { resolveBuiltinSlashCommand } from '../../../aiRuntime/ide/chat/builtinSlashCommands';
 // info 会话回退（rewind）：核心计划 + 宿主桥接注册
 import { buildRewindSummary, planRewind } from '../../../aiRuntime/ide/chat/rewindCore';
-import { registerRewindHandler, type RewindResult } from '../../../aiRuntime/ide/chat/rewindHost';
+import {
+  registerInTurnRewindExecutor,
+  registerRewindHandler,
+  type RewindResult,
+} from '../../../aiRuntime/ide/chat/rewindHost';
 // info 中断轮恢复：启动时读取轮检查点并补写 failed 消息
 import {
   shouldRestoreInterruptedTurn,
@@ -162,6 +166,7 @@ import {
   appendBudgetTrimEntry,
   appendCompactionEntry,
   appendMessageEntry,
+  appendRewindRemounts,
   cacheThreadSessionEntries,
   getCachedSessionEntries,
   loadSession,
@@ -1393,7 +1398,7 @@ async function hydrateSnapshotFromJsonl(): Promise<void> {
 }
 
 /**
- * 回退线程到指定消息（追加 branch entry，快照重写为该分支视图）
+ * 回退线程到指定消息（追加 branch entry + 重挂同批工具结果，快照重写为该分支视图）
  *
  * @param threadId 线程 id
  * @param targetMessageId 目标消息 entry id
@@ -1434,6 +1439,15 @@ async function rewindThreadToMessage(
   if (!branch.ok) {
     return { ok: false, error: 'branch-failed' };
   }
+  // info sibling 重挂：同批已完成工具结果副本链式追加到分支点之后，
+  // 分支切换后已完成工作仍在活动分支上（模型上下文配对完整，不依赖回放层合成兜底）
+  await appendRewindRemounts({
+    root: ctx.root,
+    meta: ctx.meta,
+    threadId,
+    parentId: branch.id,
+    entries: plan.reattachedEntries ?? [],
+  });
   const reloaded = await readSessionEntries(file);
   const view = deriveCurrentView(reloaded);
   const next = readSnapshot();
@@ -1491,6 +1505,18 @@ function ensureHistoryProviderWired(): void {
   registerRewindHandler((request) =>
     rewindThreadToMessage(request.threadId, request.targetMessageId),
   );
+  // info 轮内回退执行器：中止收敛后执行，先等该线程 JSONL 写链排空（中止轮部分落盘先于分支追加），
+  // info 结果经紧凑命令结果通道落库并推 done（渲染层随即回读回退后的视图）
+  registerInTurnRewindExecutor(async (request) => {
+    await jsonlWriteChains.get(request.threadId);
+    const result = await rewindThreadToMessage(request.threadId, request.targetMessageId);
+    appendCompactCommandResult(
+      request.yunaWinId,
+      request.threadId,
+      result.ok ? `已回退：${result.report ?? ''}` : `回退失败：${result.error ?? 'unknown'}`,
+    );
+    return result;
+  });
   setHistoryRecordProvider(
     createHistoryRecordProvider({
       listThreads: () =>
