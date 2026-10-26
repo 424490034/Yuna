@@ -322,6 +322,12 @@ import {
   appendPendingSteer,
   appendStepMessages,
 } from './contextEntries/stepLedger';
+// info 派生后预算重算：轮内压缩/裁剪改变派生视图后按区段增量重估（不整段重算历史）
+import {
+  projectStepEstimateItem,
+  reestimateAfterSegmentReplace,
+  reestimateAfterTrimmedView,
+} from './contextEntries/stepBudgetReestimate';
 // info 上下文归因快照：六类来源与计量条同源，供 /context 与调试观测
 import {
   addThreadContextSteerTokens,
@@ -14549,11 +14555,9 @@ export async function runIdeChatTurn(
           contextWindowTokens,
           maxOutputTokens,
         );
-        const stepUsedTokens = estimateHistoryTokens(
-          withSteer.map((m) => ({
-            role: m.role,
-            content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
-          })),
+        // info 基线估算与增量重算共用同一投影口径（字符串直取 / 结构化序列化），保证差值校正不失真
+        let stepUsedTokens = estimateHistoryTokens(
+          withSteer.map(projectStepEstimateItem),
           tokenContext,
         );
         // info 记录本步请求估算，供 onStepFinish 与 provider usage 回流校准
@@ -14609,6 +14613,10 @@ export async function runIdeChatTurn(
               aiLogger.info(
                 `[ide-agent] 轮内压缩摘要完成: threadId=${threadId}, from=${selection.startIndex}, to=${selection.endIndex}, chars=${selection.charCount}`,
               );
+              // info 摘要替换前的区段投影（与基线估算同口径，供差值扣减）
+              const removedSegment = withSteer
+                .slice(selection.startIndex, selection.endIndex + 1)
+                .map(projectStepEstimateItem);
               withSteer.splice(
                 selection.startIndex,
                 selection.endIndex - selection.startIndex + 1,
@@ -14626,6 +14634,14 @@ export async function runIdeChatTurn(
                 tokensBefore: stepUsedTokens,
                 method: 'summary',
               });
+              // info 派生后预算重算：摘要替换区段后按区段增量重估（账本 tokensBefore 保持压缩前口径）
+              stepUsedTokens = reestimateAfterSegmentReplace({
+                baselineTokens: stepUsedTokens,
+                removed: removedSegment,
+                replacements: [{ role: 'user', content: `[历史摘要]\n${segmentSummary}` }],
+                context: tokenContext,
+              });
+              lastStepPromptEstimate = stepUsedTokens;
             }
           }
         }
@@ -14674,6 +14690,15 @@ export async function runIdeChatTurn(
             .slice(0, trimmed.trimmedResultCount)
             .map((entry) => entry.id),
         });
+        // info 派生后预算重算：以裁剪前基线快照校正占位替换差值（forced 降级路径复用同一起点，差值不叠加）
+        const preTrimTokens = stepUsedTokens;
+        stepUsedTokens = reestimateAfterTrimmedView({
+          before: withSteer,
+          after: trimmed.messages,
+          baselineTokens: preTrimTokens,
+          context: tokenContext,
+        });
+        lastStepPromptEstimate = stepUsedTokens;
         if (trimmed.deadEnd) {
           // info 二次强制降级：按缓存已冷视角放开热前缀改写限制再裁一次
           const forced = compactModelMessagesForStep(withSteer, {
@@ -14695,6 +14720,14 @@ export async function runIdeChatTurn(
             forcedDeadEnd: forced?.deadEnd ?? true,
           });
           if (deadEndAction === 'use-forced' && forced) {
+            // info 强制降级基于裁剪前视图重估（forced 与首次裁剪同源，以 preTrimTokens 为起点防差值叠加）
+            stepUsedTokens = reestimateAfterTrimmedView({
+              before: withSteer,
+              after: forced.messages,
+              baselineTokens: preTrimTokens,
+              context: tokenContext,
+            });
+            lastStepPromptEstimate = stepUsedTokens;
             aiLogger.info(
               `[ide-agent] 轮内压缩死路降级成功: threadId=${threadId}, stepTrimmed=${forced.trimmedResultCount}, freed=${forced.freedTokens} tokens`,
             );

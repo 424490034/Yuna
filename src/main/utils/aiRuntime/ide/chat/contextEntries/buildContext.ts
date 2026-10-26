@@ -6,6 +6,7 @@
  * 压缩与裁剪都不丢条目（原条目仍留在库中，发送视图只是它们的投影）；
  * 同输入必得同输出（可快照）：不读时钟、不读随机数、不修改入参。 */
 import type { ModelMessage } from 'ai';
+import { decideBranchFold } from '../../session/branchFoldCore';
 import { BUDGET_TRIM_PLACEHOLDER } from './applyBudgetTrim';
 import {
   hasNonTextBlocks,
@@ -201,6 +202,21 @@ export function deriveContextView(entries: readonly ContextEntry[], options: Bui
     if (entry.kind === 'compaction') {
       compactionCount += 1;
       foldByCompaction(items, entry, shadowed);
+      continue;
+    }
+    if (entry.kind === 'branch_summary') {
+      // info 分叉投影走共享判定核心（与会话视图层折叠规则同源；空摘要不生成卡片）
+      const decision = decideBranchFold(items, entry, (item) => item.entryId);
+      for (const droppedItem of items.slice(decision.kept.length)) {
+        if (!droppedItem.summary) {
+          shadowed.add(droppedItem.entryId);
+        }
+      }
+      items.length = 0;
+      items.push(...decision.kept);
+      if (decision.card) {
+        items.push(createViewItem(entry.id, 'user', entry.summary, true));
+      }
       continue;
     }
     if (entry.kind === 'budget_trim') {
