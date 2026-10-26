@@ -122,22 +122,37 @@ function isRootResetSelector(selector: string): boolean {
   if (FUNCTIONAL_PSEUDO_PATTERN.test(selector)) {
     return false;
   }
-  // 剥离属性选择器与根级伪元素后检查剩余 token
-  const stripped = selector
-    .replace(/\[[^\]]*\]/g, '')
-    .replace(ROOT_PSEUDO_PATTERN, '');
+  // 仅剥离伪元素，保留属性选择器参与判定
+  const stripped = selector.replace(ROOT_PSEUDO_PATTERN, '');
   // 剩余内容仍含具体选择器标记时不视为重置
   if (/[.#:()]/.test(stripped)) {
     return false;
   }
-  // 提取剩余 token
+  // 提取 token
   const tokens = stripped.split(/[\s>+~]+/).filter(Boolean);
-  // 空 token 说明只剩属性或伪元素，按重置处理
+  // 无 token 时无法确认为根级重置，按普通选择器处理
   if (tokens.length === 0) {
-    return true;
+    return false;
   }
-  // 所有 token 均为根级元素或通配符时视为重置
-  return tokens.every((token) => RESET_TOKENS.has(token));
+  // 是否至少存在一个根级元素 token
+  let hasElementToken = false;
+  // 逐个检查 token 的基础元素部分
+  for (const token of tokens) {
+    // 剥离属性后得到基础元素
+    const base = token.replace(/\[[^\]]*\]/g, '');
+    // 纯属性选择器不属于根级重置
+    if (base === '') {
+      return false;
+    }
+    // 出现非根级元素时不视为重置
+    if (!RESET_TOKENS.has(base)) {
+      return false;
+    }
+    // 记录已出现根级元素
+    hasElementToken = true;
+  }
+  // 仅在存在根级元素 token 时才允许丢弃
+  return hasElementToken;
 }
 
 // 改写单个选择器的 :root、html、body token 并补齐作用域前缀
