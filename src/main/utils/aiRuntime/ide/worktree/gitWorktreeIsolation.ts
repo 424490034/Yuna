@@ -1,16 +1,17 @@
 /**
  * Git 工作树隔离（子任务并行隔离）
  *
- * 生命周期：prepare（git worktree add）→ 子任务运行 → finalize（采集 patch / 建分支）→ 清理。
+ * 生命周期：prepare（git worktree add + 记录基线）→ 子任务运行 →
+ * finalize（按基线采集差异 patch / 建分支合回）→ 清理。
  * 失败时默认保留工作树供排查；非 git 仓库返回明确原因，不做伪隔离。
  */
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
-
-const execFileAsync = promisify(execFile);
+import { resolveGitCommonDir, runGit } from './worktreeGit';
+import { captureRepoDeltaPatch, captureWorktreeBaseline, discoverNestedRepos, type WorktreeBaseline } from './worktreeBaseline';
+import { applyNestedPatchesToRoot, collectNestedPatches, type NestedRepoPatch } from './worktreeNestedRepo';
+import { resolveWorktreeBaseDir } from './worktreeCleanup';
 
 /** 合入模式 */
 export type WorktreeMergeMode = 'patch' | 'branch';
@@ -53,20 +54,10 @@ export interface WorktreeFinalizeResult {
 
 /** Git 工作树运行器 */
 export interface GitWorktreeRunner {
-  /** 准备隔离工作树 */
+  /** 准备隔离工作树（创建即记录隔离基线） */
   prepare(taskId: string): Promise<WorktreePrepareResult>;
-  /** 收尾（成功合入并清理；失败保留） */
+  /** 收尾（成功按基线合入并清理；失败保留） */
   finalize(input: { dir: string; taskId: string; success: boolean }): Promise<WorktreeFinalizeResult>;
-}
-
-/** 执行 git 命令 */
-async function git(cwd: string, args: readonly string[]): Promise<string> {
-  const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {
-    maxBuffer: 32 * 1024 * 1024,
-    windowsHide: true,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-  });
-  return stdout;
 }
 
 /** 目录名片段清洗 */
@@ -89,20 +80,35 @@ export function createGitWorktreeRunner(options: GitWorktreeRunnerOptions): GitW
   const mainRoot = path.resolve(options.mainRoot);
   const mode = options.mode ?? 'patch';
   const cleanupOnSuccess = options.cleanupOnSuccess !== false;
-  const baseDir = options.baseDir ?? path.join(path.dirname(mainRoot), '.yuna-worktrees');
+  const baseDir = options.baseDir ?? resolveWorktreeBaseDir(mainRoot);
+  // 隔离基线（prepare 成功时记录，finalize 消费）
+  let baseline: WorktreeBaseline | undefined;
+
+  /**
+   * 收集自身仓库公共 git 目录集合（隔离目录与主工作区）
+   *
+   * @param isolationDir 隔离目录
+   * @returns 公共 git 目录集合
+   */
+  const collectOwnCommonDirs = async (isolationDir: string): Promise<Set<string>> => {
+    const dirs = await Promise.all([resolveGitCommonDir(isolationDir), resolveGitCommonDir(mainRoot)]);
+    return new Set(dirs.filter((dir): dir is string => Boolean(dir)));
+  };
 
   return {
     async prepare(taskId) {
       try {
         // info 非 git 仓库不做伪隔离
-        await git(mainRoot, ['rev-parse', '--git-dir']);
+        await runGit(mainRoot, ['rev-parse', '--git-dir']);
       } catch {
         return { ok: false, reason: 'not-git-repo' };
       }
       const dir = path.join(baseDir, `${sanitize(taskId)}-${shortHash(taskId)}`);
       try {
         await fs.mkdir(baseDir, { recursive: true });
-        await git(mainRoot, ['worktree', 'add', '--detach', dir, 'HEAD']);
+        await runGit(mainRoot, ['worktree', 'add', '--detach', dir, 'HEAD']);
+        // info 隔离创建即记录基线：HEAD 快照 + 隔离内嵌套仓，收尾按基线判定会话变更
+        baseline = await captureWorktreeBaseline({ isolationDir: dir, ownCommonDirs: await collectOwnCommonDirs(dir) });
         return { ok: true, dir };
       } catch (error) {
         return {
@@ -123,33 +129,55 @@ export function createGitWorktreeRunner(options: GitWorktreeRunnerOptions): GitW
             retained: true,
           };
         }
-        await git(input.dir, ['add', '-A']);
-        const patch = await git(input.dir, ['diff', '--cached', '--binary']);
-        const patchDir = path.join(mainRoot, '.yuna', 'worktree-patches');
-        await fs.mkdir(patchDir, { recursive: true });
-        const patchPath = path.join(patchDir, `${sanitize(input.taskId)}-${shortHash(input.taskId)}.patch`);
-        await fs.writeFile(patchPath, patch, 'utf8');
-        if (mode === 'branch') {
-          await git(input.dir, ['checkout', '-b', branch]);
-          await git(input.dir, ['commit', '-m', `yuna: ${input.taskId}`]);
-          // info 分支模式成功后合回主分支；冲突/非快进由外层 catch 保留工作树
-          await git(mainRoot, ['merge', '--no-edit', branch]);
-        } else if (patch.trim()) {
-          await git(mainRoot, ['apply', '--whitespace=nowarn', patchPath]);
+        const ownCommonDirs = await collectOwnCommonDirs(input.dir);
+        // info 嵌套仓变更穿透采集（独立 patch，随后直接合入主区对应嵌套仓）
+        const nestedPaths = await discoverNestedRepos({ root: input.dir, ownCommonDirs });
+        const nestedPatches = await collectNestedPatches({ isolationDir: input.dir, nestedPaths, baseline });
+        // info 根仓库按基线采集差异：只携带基线之后的提交与未提交改动
+        const baselineHead =
+          baseline?.root.headCommit ?? (await runGit(input.dir, ['rev-parse', 'HEAD'])).trim();
+        const rootPatch = await captureRepoDeltaPatch({
+          repoDir: input.dir,
+          baselineHead,
+          excludePaths: nestedPaths,
+        });
+        const hasRootChanges = rootPatch.trim().length > 0;
+        let patchPath: string | undefined;
+        if (hasRootChanges) {
+          const patchDir = path.join(mainRoot, '.yuna', 'worktree-patches');
+          await fs.mkdir(patchDir, { recursive: true });
+          patchPath = path.join(patchDir, `${sanitize(input.taskId)}-${shortHash(input.taskId)}.patch`);
+          await fs.writeFile(patchPath, rootPatch, 'utf8');
         }
+        // info 分支模式合回主分支；patch 模式把基线差异应用到主工作区
+        const branchCreated = await mergeToMainBranch(input, { branch, hasRootChanges });
+        if (mode === 'patch' && patchPath) {
+          await runGit(mainRoot, ['apply', '--whitespace=nowarn', patchPath]);
+        }
+        // info 嵌套仓 patch 直接合入主区对应嵌套仓（主仓库 git 无法跟踪嵌套仓内部文件）
+        const nestedWarnings = await applyNestedPatchesToRoot({
+          mainRoot,
+          patches: nestedPatches,
+          taskId: input.taskId,
+        });
         if (cleanupOnSuccess) {
-          await git(mainRoot, ['worktree', 'remove', '--force', input.dir]).catch(async () => {
+          await runGit(mainRoot, ['worktree', 'remove', '--force', input.dir]).catch(async () => {
             await fs.rm(input.dir, { recursive: true, force: true });
           });
         }
         return {
           ok: true,
-          patchPath,
-          ...(mode === 'branch' ? { branch } : {}),
-          message:
-            mode === 'branch'
-              ? `已合并隔离分支 ${branch} 到主分支，工作树${cleanupOnSuccess ? '已清理' : '保留'}`
-              : `已合入 patch${cleanupOnSuccess ? '并清理工作树' : '，工作树保留'}`,
+          ...(patchPath ? { patchPath } : {}),
+          ...(branchCreated ? { branch } : {}),
+          message: composeFinalizeMessage({
+            mode,
+            branch,
+            branchCreated,
+            hasRootChanges,
+            nestedPatches,
+            nestedWarnings,
+            cleanupOnSuccess,
+          }),
           retained: !cleanupOnSuccess,
         };
       } catch (error) {
@@ -161,4 +189,62 @@ export function createGitWorktreeRunner(options: GitWorktreeRunnerOptions): GitW
       }
     },
   };
+
+  /**
+   * 分支模式合回主分支（分支自基线创建，合回只携带基线之后的变化）
+   *
+   * @param input 收尾入参
+   * @param context 合回上下文
+   * @returns 是否创建了分支
+   */
+  async function mergeToMainBranch(
+    input: { dir: string; taskId: string; success: boolean },
+    context: { branch: string; hasRootChanges: boolean },
+  ): Promise<boolean> {
+    if (mode !== 'branch' || !context.hasRootChanges) {
+      return false;
+    }
+    await runGit(input.dir, ['checkout', '-b', context.branch]);
+    // info 根仓采集已把全部改动入索引，仅存在未提交改动时补一次提交
+    const staged = (await runGit(input.dir, ['diff', '--cached', '--shortstat'])).trim();
+    if (staged) {
+      await runGit(input.dir, ['commit', '-m', `yuna: ${input.taskId}`]);
+    }
+    // info 分支模式成功后合回主分支；冲突/非快进由外层 catch 保留工作树
+    await runGit(mainRoot, ['merge', '--no-edit', context.branch]);
+    return true;
+  }
+}
+
+/**
+ * 组装收尾说明
+ *
+ * @param context 说明上下文
+ * @returns 说明文本
+ */
+function composeFinalizeMessage(context: {
+  mode: WorktreeMergeMode;
+  branch: string;
+  branchCreated: boolean;
+  hasRootChanges: boolean;
+  nestedPatches: readonly NestedRepoPatch[];
+  nestedWarnings: readonly string[];
+  cleanupOnSuccess: boolean;
+}): string {
+  const parts: string[] = [];
+  if (context.hasRootChanges && context.mode === 'branch' && context.branchCreated) {
+    parts.push(`已合并隔离分支 ${context.branch} 到主分支`);
+  } else if (context.hasRootChanges) {
+    parts.push('已合入 patch');
+  } else {
+    parts.push('隔离会话无变更');
+  }
+  if (context.nestedPatches.length > 0) {
+    parts.push(`合入嵌套仓库变更 ${context.nestedPatches.length} 处`);
+  }
+  if (context.nestedWarnings.length > 0) {
+    parts.push(`嵌套仓提示: ${context.nestedWarnings.join('; ')}`);
+  }
+  parts.push(`工作树${context.cleanupOnSuccess ? '已清理' : '保留'}`);
+  return parts.join('，');
 }
