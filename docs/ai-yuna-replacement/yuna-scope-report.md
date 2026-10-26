@@ -36,6 +36,8 @@
 
 ### 3.2 工具类（source=tailwind，前 50 条）
 
+> 说明：tailwind 组为候选级提示，来源为字符串字面量启发式提取，不构成确定性污染结论。
+
 | # | selector |
 | --- | --- |
 | 1 | `.active` |
@@ -43,7 +45,7 @@
 
 ## 4. 提取口径
 
-- 比较单位为 class token：剥离属性选择器与引号文本后提取 `.class` 名称，排除作用域类名 `yuna-scope`；`:not(...)` 参数内的类名参与比较，其余伪类不产生 token。
+- 比较单位为 class token：除属性选择器与引号文本外，任意位置的 `.class` 均计入 class 集合（含 `:not()` / `:is()` / `:has()` / `:where()` 等函数型伪类参数），仅排除作用域类名 `yuna-scope`。
 - 冲突粒度：每个命中的类名输出一条（`selector` 形如 `.active`），同名类按来源去重，host 保留宿主文件出现顺序，tailwind 保留候选类排序。
 - 工具类候选提取：递归扫描 `src/renderer/src/**/*.{ts,tsx}` 的全部字符串字面量（含 `className` 值与模板字面量片段），按空白拆分后仅保留白名单 token。
 - 泄漏判定：以 `transformCss` 改写后的 8 个文件拼接产物为输入，逐条逗号拆分后的选择器判定，`@keyframes` 与 `@font-face` 内部除外。
