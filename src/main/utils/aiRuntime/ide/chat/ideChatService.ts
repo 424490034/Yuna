@@ -332,7 +332,12 @@ import { computeStablePrefix, createStablePrefixFreezer } from './contextEntries
 // info 发送前双向核验（条目账本 vs 派生视图；不一致只告警）
 import { checkEntryConsistency } from './contextEntries/entryConsistency';
 // info 会话回退工具桥接（落盘由存储层执行，避免循环依赖）
-import { requestRewind } from './rewindHost';
+import {
+  hasPendingInTurnRewind,
+  pendInTurnRewind,
+  requestRewind,
+  settleInTurnRewind,
+} from './rewindHost';
 // info 原生压缩：能力门控 + 前缀同源 + 失败回退本地摘要
 import {
   buildAnthropicCompactionRequest,
@@ -8332,6 +8337,14 @@ export async function buildIdeToolSet(
           }),
         })),
         execute: async (input: { targetMessageId: string }): Promise<string> => {
+          // info 轮内回退：主轮运行中改为「受理 + 中止当前轮」，
+          // info 落库与视图重写延后到轮次收敛（rewindThreadToMessage 的运行门禁在轮内恒命中，
+          // info 直调必失败；中止复用现有 abort 管线，收敛后由轮次收尾统一执行回退）
+          if (!interaction.subagent && isIdeChatRunning(interaction.threadId)) {
+            pendInTurnRewind(interaction.threadId, input.targetMessageId, interaction.yunaWinId);
+            abortIdeChat(interaction.threadId);
+            return 'ok: rewind accepted — current turn aborting, rewind applies once it settles';
+          }
           const result = await requestRewind({
             threadId: interaction.threadId,
             targetMessageId: input.targetMessageId,
@@ -13209,6 +13222,9 @@ export async function resumeIdeTurnFromGate(params: {
     return { ok: false, error: 'resume-failed' };
   } finally {
     runningTurns.delete(threadId);
+    // info 轮内回退收口（续跑轮兜底）：门续跑重建工具集可能重执行 rewind 工具，
+    // info 中止收敛后同样需要消费登记执行回退，防登记残留
+    await settleInTurnRewind(threadId);
   }
 }
 
@@ -15747,11 +15763,15 @@ export async function runIdeChatTurn(
     // info done 事件仍需推送：渲染层 abort 流程「由后端 done/error 收尾正文流式状态」，部分产出
     // info 提交进消息列表、文件变更审阅卡也依赖该事件；onSettled('aborted') 保证轮次记账不记 completed
     if (controller.signal.aborted) {
+      // info 轮内回退触发的中止：与用户中止区分（终止原因写入日志与用户可见提示）
+      const rewindAbort = hasPendingInTurnRewind(threadId);
       if (midTurnDeadEnd) {
         // info 轮内压缩死路终止：与用户中止区分（原因写入日志与用户可见提示）
         aiLogger.warn(
           `[ide-agent] 对话轮因上下文超限终止: threadId=${threadId}（轮内压缩未能腾出空间，已停止发送超限请求）`,
         );
+      } else if (rewindAbort) {
+        aiLogger.info(`[ide-agent] 对话轮因会话回退终止: threadId=${threadId}（回退在轮次收敛后执行）`);
       } else {
         aiLogger.info(
           `[ide-agent] 对话轮${timedOut ? '流超时自动中止' : '被用户中止'}: threadId=${threadId}`,
@@ -15781,12 +15801,15 @@ export async function runIdeChatTurn(
       const deadEndNoticeText =
         '上下文超限：轮内压缩未能腾出空间，本轮已停止发送超限请求。请精简上下文或改用更大窗口模型。';
       const timeoutNoticeText = formatTurnTimeoutMessage();
+      const rewindAbortNoticeText = '本回合已中止：模型请求会话回退，回退将在收尾后生效。';
       const abortStatus = timedOut ? 'failed' : 'aborted';
       const abortNoticeText = midTurnDeadEnd
         ? deadEndNoticeText
-        : timedOut && !userAbortedAtFirstChunkGate
-          ? timeoutNoticeText
-          : '本回合已中止（未产生正文）';
+        : rewindAbort
+          ? rewindAbortNoticeText
+          : timedOut && !userAbortedAtFirstChunkGate
+            ? timeoutNoticeText
+            : '本回合已中止（未产生正文）';
       try {
         if (!turnBuilder.isEmpty()) {
           onPersistPartial?.(
@@ -16403,7 +16426,9 @@ export async function runIdeChatTurn(
       const abortThrowStatus = timedOut ? 'failed' : 'aborted';
       const abortThrowNoticeText = timedOut
         ? abortTimeoutNoticeText
-        : '本回合已中止（未产生正文）';
+        : hasPendingInTurnRewind(threadId)
+          ? '本回合已中止：模型请求会话回退，回退将在收尾后生效。'
+          : '本回合已中止（未产生正文）';
       try {
         if (!turnBuilder.isEmpty()) {
           onPersistPartial?.(
@@ -16727,6 +16752,8 @@ export async function runIdeChatTurn(
     runningTurns.delete(threadId);
     // info 轮终态：清理中断检查点（异常退出时由恢复链路接管）
     void clearTurnCheckpoint(threadId);
+    // info 轮内回退收口：中止收敛后执行待执行回退（落库与视图重写由存储层执行器完成）
+    await settleInTurnRewind(threadId);
   }
 }
 

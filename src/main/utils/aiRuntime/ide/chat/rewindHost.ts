@@ -23,6 +23,12 @@ export interface RewindResult {
   report?: string;
 }
 
+/** 轮内回退请求（附带发起窗口 id，供执行器回填结果） */
+export interface InTurnRewindRequest extends RewindRequest {
+  /** 发起窗口 id（结果落库与事件推送用） */
+  yunaWinId: string;
+}
+
 /** 已注册执行器 */
 let rewindHandler: ((request: RewindRequest) => Promise<RewindResult>) | null = null;
 
@@ -48,4 +54,59 @@ export async function requestRewind(request: RewindRequest): Promise<RewindResul
     return { ok: false, error: 'rewind-unavailable' };
   }
   return rewindHandler(request);
+}
+
+// info 轮内待执行回退表（threadId → 请求）：工具受理后登记，轮次收敛后由收尾点消费执行
+const pendingInTurnRewinds = new Map<string, InTurnRewindRequest>();
+
+/** 轮内回退执行器（存储层注册；含 JSONL 写链等待与结果回填） */
+let inTurnRewindExecutor: ((request: InTurnRewindRequest) => Promise<RewindResult>) | null = null;
+
+/**
+ * 注册轮内回退执行器（存储层在 RPC 入口接入；传 null 解绑）
+ *
+ * @param handler 执行器
+ */
+export function registerInTurnRewindExecutor(
+  handler: ((request: InTurnRewindRequest) => Promise<RewindResult>) | null,
+): void {
+  inTurnRewindExecutor = handler;
+}
+
+/**
+ * 受理轮内回退：登记待执行目标（不落库；先中止当前轮，收敛后由收尾点消费执行）
+ *
+ * @param threadId 线程 id
+ * @param targetMessageId 目标消息 entry id
+ * @param yunaWinId 发起窗口 id
+ */
+export function pendInTurnRewind(threadId: string, targetMessageId: string, yunaWinId: string): void {
+  pendingInTurnRewinds.set(threadId, { threadId, targetMessageId, yunaWinId });
+}
+
+/**
+ * 查询线程是否存在待执行轮内回退（中止收尾判定终止原因用；不消费）
+ *
+ * @param threadId 线程 id
+ */
+export function hasPendingInTurnRewind(threadId: string): boolean {
+  return pendingInTurnRewinds.has(threadId);
+}
+
+/**
+ * 收口执行轮内回退（轮次收敛后调用；消费登记并交执行器落库）
+ *
+ * @param threadId 线程 id
+ * @returns 无登记返回 null；有登记返回执行结果（执行器未注册时为不可用）
+ */
+export async function settleInTurnRewind(threadId: string): Promise<RewindResult | null> {
+  const request = pendingInTurnRewinds.get(threadId);
+  if (!request) {
+    return null;
+  }
+  pendingInTurnRewinds.delete(threadId);
+  if (!inTurnRewindExecutor) {
+    return { ok: false, error: 'rewind-unavailable' };
+  }
+  return inTurnRewindExecutor(request);
 }
