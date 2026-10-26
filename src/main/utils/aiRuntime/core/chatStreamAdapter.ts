@@ -254,6 +254,10 @@ export async function* adaptChatStream(
   const thinkingLoopDetector = new ThinkingLoopDetector();
   // info 摘要标题 runaway 检测器（Gemini 类连续标题形态）
   const headerRunDetector = new GeminiHeaderRunDetector();
+  // info 正文死循环检测器（并列实例）：与思考通道独立计数，正文复述思考不构成跨通道重复
+  const textLoopDetector = new ThinkingLoopDetector(true, { shortCycle: false });
+  // info 正文检测武装位：正文增量启用；出现工具调用后永久解除（工具轮间样板正文不累计）
+  let textLoopArmed = true;
 
   // info 思考增量检测：命中返回可读原因，未命中返回 null
   const detectThinkingLoop = (delta: string): string | null => {
@@ -265,6 +269,19 @@ export async function* adaptChatStream(
       return `${GEMINI_HEADER_RUNAWAY_THRESHOLD} consecutive reasoning-summary headers without tool use`;
     }
     return null;
+  };
+
+  // info 合成思考环错误事件：写累加器、记日志（思考 / 正文检测共用同一 STREAM_THINKING_LOOP 链路）
+  const emitThinkingLoopEvent = (reason: string): EdgeChatSseEvent => {
+    const report = buildThinkingLoopError(reason);
+    aiLogger.warn(`[chatStreamAdapter] ${report.errorMessage}`);
+    accumulator?.setError(report.errorMessage, THINKING_LOOP_CODE);
+    return {
+      type: 'error',
+      message: report.errorMessage,
+      code: THINKING_LOOP_CODE,
+      retryable: true,
+    };
   };
 
   // info 双看门狗（首事件 + 空闲）：Provider 无数据时中止迭代而非永久挂起
@@ -331,6 +348,14 @@ export async function* adaptChatStream(
       if (part.type === 'text-delta') {
         const rawText = readDeltaText(part);
         const text = rawText ? transformText(rawText) : '';
+        // info 正文死循环检测：命中即停流并产出可重试错误（命中增量不再转发，与思考环同一链路）
+        if (rawText && textLoopArmed) {
+          const loopReason = textLoopDetector.push(rawText);
+          if (loopReason) {
+            yield emitThinkingLoopEvent(loopReason);
+            return;
+          }
+        }
         if (text) {
           textAcc.text += text;
           accumulator?.appendText(text);
@@ -361,15 +386,7 @@ export async function* adaptChatStream(
           // info 思考死循环检测：命中即停流并产出可读错误（命中增量不再转发）
           const loopReason = detectThinkingLoop(rawText);
           if (loopReason) {
-            const report = buildThinkingLoopError(loopReason);
-            aiLogger.warn(`[chatStreamAdapter] ${report.errorMessage}`);
-            accumulator?.setError(report.errorMessage, THINKING_LOOP_CODE);
-            yield {
-              type: 'error',
-              message: report.errorMessage,
-              code: THINKING_LOOP_CODE,
-              retryable: true,
-            };
+            yield emitThinkingLoopEvent(loopReason);
             return;
           }
           accumulator?.appendReasoning(text);
@@ -380,6 +397,8 @@ export async function* adaptChatStream(
 
       // info 工具参数流式开始（供调用侧节流判定与进度展示；AI SDK 字段 id 即 toolCallId）
       if (part.type === 'tool-input-start') {
+        // info 工具调用开始：正文死循环检测解除（工具轮间样板正文不参与累计）
+        textLoopArmed = false;
         // info 同步登记活跃工具名（tool-input-delta 事件的 toolName 回填数据源）
         activeStreamingToolName = part.toolName;
         yield {
@@ -392,6 +411,8 @@ export async function* adaptChatStream(
 
       // info 工具参数流式增量（截断防护由调用侧字符上限控制）
       if (part.type === 'tool-input-delta') {
+        // info 工具调用进行中：正文死循环检测解除
+        textLoopArmed = false;
         // info delta 字段按 AI SDK 实测读取（text 兜底走既有助手，兼容 provider 差异）
         const delta = readDeltaText(part);
         if (delta) {
@@ -411,6 +432,8 @@ export async function* adaptChatStream(
       if (part.type === 'tool-call') {
         // info 工具参数为模型自产内容：完整参数一次性还原占位，避免流式半帧误伤
         const args = transformDeepStrings(readToolArgs(part.input), transformText) as Record<string, unknown>;
+        // info 工具调用落地：正文死循环检测解除（非流式 tool-call 可能未经 input-delta）
+        textLoopArmed = false;
         // info 参数流结束：清空活跃工具名槽（与调用侧 activeStreamingToolCallId 重置语义一致）
         activeStreamingToolName = '';
         // info P0-D: 累加器记录 tool-call（含 toolCallId 供后续 tool-result 关联）
@@ -528,6 +551,14 @@ export async function* adaptChatStream(
           retryAfterMs,
           detail,
         };
+        return;
+      }
+    }
+    // info 流正常收尾：武装中的正文检测器做收尾扫描（尾段可能补全重复簇，不漏判）
+    if (textLoopArmed) {
+      const tailReason = textLoopDetector.flush();
+      if (tailReason) {
+        yield emitThinkingLoopEvent(tailReason);
         return;
       }
     }
