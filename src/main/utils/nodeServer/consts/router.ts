@@ -1042,6 +1042,8 @@ export enum NodeIPCServerUrl {
   McpGetDescription = '/mcp/get-description',
   McpUploadPackage = '/mcp/upload-package',
   McpReorderServers = '/mcp/reorder-servers',
+  // info MCP 连接状态 SSE 事件流（首帧全量快照 + 后续增量推送）
+  McpStatusEvents = '/mcp/status/events',
 
   // info Feature 设置
   FeatureListSettings = '/ai/feature/list-settings',

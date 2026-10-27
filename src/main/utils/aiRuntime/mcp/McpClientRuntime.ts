@@ -49,6 +49,7 @@ import type {
   McpServerConfig,
   McpServerRuntimeState,
   McpServerRuntimeInfo,
+  McpStatusEvent,
   McpTool,
   McpCallToolResponse,
   McpResource,
@@ -123,6 +124,9 @@ class McpClientRuntimeClass {
   // info 工具缓存内容变更监听器（与 toolListChanged 不同:缓存写入完成后触发,消费者只读不写）
   private toolsCacheUpdatedListeners: Array<(serverId: string) => void> = [];
 
+  // info 连接状态变更监听器（SSE /mcp/status/events 订阅；状态收敛到 setStatus 后统一触发）
+  private statusChangedListeners: Array<(event: McpStatusEvent) => void> = [];
+
   // info 预热去重:同一 server 的并发预热只执行一次
   private warmRefreshInFlight = new Map<string, Promise<void>>();
 
@@ -185,6 +189,51 @@ class McpClientRuntimeClass {
         });
       }
     }
+  }
+
+  // info 订阅连接状态变更事件（SSE /mcp/status/events 等消费方用）
+  // info 返回取消订阅函数
+  onStatusChanged(listener: (event: McpStatusEvent) => void): () => void {
+    this.statusChangedListeners.push(listener);
+    // info 返回取消订阅函数
+    return () => {
+      const index = this.statusChangedListeners.indexOf(listener);
+      if (index !== -1) {
+        this.statusChangedListeners.splice(index, 1);
+      }
+    };
+  }
+
+  // info 触发连接状态变更通知（单个监听器异常不影响其余订阅者）
+  private notifyStatusChanged(event: McpStatusEvent): void {
+    for (const listener of this.statusChangedListeners) {
+      try {
+        listener(event);
+      } catch (error) {
+        aiLogger.error('[McpClientRuntime] 状态变更监听器异常', {
+          serverId: event.serverId,
+          error: String(error),
+        });
+      }
+    }
+  }
+
+  // info 状态赋值统一出口：收敛 managed.status 写入并在状态实际变化时推送事件
+  // info 消费方据 {serverId,state,toolCount,error} 实时更新 UI，避免轮询
+  private setStatus(managed: ManagedServer, next: McpServerRuntimeState): void {
+    const prev = managed.status;
+    managed.status = next;
+    // info 同态重复赋值不重复推送（重连梯子可能短时间多次置 reconnecting）
+    if (prev === next) {
+      return;
+    }
+    this.notifyStatusChanged({
+      serverId: managed.config.id,
+      state: next,
+      toolCount: managed.tools.length,
+      // info error 可选：仅在存在错误时携带（connected/disconnected 等无错态不带 error 字段）
+      ...(managed.lastError ? { error: managed.lastError } : {}),
+    });
   }
 
   // info 统一的工具缓存写入入口
@@ -506,8 +555,8 @@ class McpClientRuntimeClass {
 
     // info Server 信任机制：stdio server 未信任时不启动子进程
     if (config.transport === 'stdio' && !config.isTrusted && !config.isBuiltin) {
-      managed.status = 'pending-trust';
       managed.lastError = '等待用户确认信任';
+      this.setStatus(managed, 'pending-trust');
       return {
         serverId: config.id,
         status: 'pending-trust',
@@ -619,7 +668,9 @@ class McpClientRuntimeClass {
       }
       managed.client = null;
     }
-    managed.status = 'disconnected';
+    // info 主动断开清除残留错误，避免旧 error 污染下次连接前的 UI 展示
+    managed.lastError = null;
+    this.setStatus(managed, 'disconnected');
     // info 通过统一写入入口清空缓存,触发 onToolsCacheUpdated 事件
     this.writeToolsCache(serverId, []);
     managed.resources = [];
@@ -708,7 +759,7 @@ class McpClientRuntimeClass {
     const { config } = managed;
 
     try {
-      managed.status = 'connecting';
+      this.setStatus(managed, 'connecting');
       aiLogger.info(`[McpRuntime] 正在连接 ${config.name} (${config.id})...`);
       mcpServerLogBuffer.append(config.id, { timestamp: Date.now(), level: 'info', message: '正在连接...' });
 
@@ -743,7 +794,7 @@ class McpClientRuntimeClass {
         }
         aiLogger.warn(`[McpRuntime] ${config.name} 连接关闭（transport onclose）`);
         mcpServerLogBuffer.append(config.id, { timestamp: Date.now(), level: 'warn', message: '连接关闭（transport onclose）' });
-        m.status = 'disconnected';
+        this.setStatus(m, 'disconnected');
         m.client = null;
         this.scheduleReconnect(m);
       };
@@ -838,9 +889,10 @@ class McpClientRuntimeClass {
       // info 发现提示模板
       managed.prompts = await this.listDiscoveredPrompts(config.id);
 
-      managed.status = 'connected';
-      managed.reconnectAttempts = 0;
+      // info 连接成功清除残留错误，先置 lastError 再 setStatus 保证事件携带正确 error
       managed.lastError = null;
+      this.setStatus(managed, 'connected');
+      managed.reconnectAttempts = 0;
       // info 内置 server 跳过健康检查(inMemory transport 一次性,ping 失败重连会破坏 transport)
       if (!skipHealthCheck && !config.isBuiltin) {
         this.startHealthCheck(managed);
@@ -857,8 +909,9 @@ class McpClientRuntimeClass {
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
       aiLogger.error(`[McpRuntime] ${config.name} 连接失败: ${errorMsg}`);
-      managed.status = 'error';
+      // info 先置 lastError 再 setStatus，保证状态事件携带正确 error
       managed.lastError = errorMsg;
+      this.setStatus(managed, 'error');
       mcpServerLogBuffer.append(config.id, { timestamp: Date.now(), level: 'error', message: `连接失败: ${errorMsg}` });
       // info 重连链续接（修复退避第一步即断）：健康检查/断线触发的重连失败继续按退避序列重试直至 crashed；
       // 手动首连（reconnectAttempts=0）不自动续接，由调用方决策
@@ -1275,7 +1328,7 @@ class McpClientRuntimeClass {
       } catch {
         aiLogger.warn(`[McpRuntime] ${managed.config.name} 健康检查失败，触发重连`);
         mcpServerLogBuffer.append(managed.config.id, { timestamp: Date.now(), level: 'warn', message: '健康检查失败，触发重连' });
-        managed.status = 'reconnecting';
+        this.setStatus(managed, 'reconnecting');
         this.scheduleReconnect(managed);
       } finally {
         clearTimeout(pingTimeout);
@@ -1298,16 +1351,18 @@ class McpClientRuntimeClass {
     // info 重连风暴熔断：滑动窗口内失联次数超限即停止自动重连（成功重连不清零，防「握手成功即退出」fork 风暴）
     const verdict = recordCrashAndCheck(managed.stormState, Date.now());
     if (!verdict.allowed) {
-      managed.status = 'crashed';
+      // info 先置 lastError 再 setStatus，保证状态事件携带正确 error
       managed.lastError = `重连风暴防护：${verdict.windowMs / 1000}s 内失联 ${verdict.recentCount} 次，已停止自动重连（请检查 server 配置后手动重连）`;
+      this.setStatus(managed, 'crashed');
       mcpServerLogBuffer.append(managed.config.id, { timestamp: Date.now(), level: 'error', message: managed.lastError });
       aiLogger.warn(`[McpRuntime] ${managed.config.name} 触发重连风暴熔断`);
       return;
     }
 
     if (!isRemoteTransport(managed.config.transport) && managed.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-      managed.status = 'crashed';
+      // info 先置 lastError 再 setStatus，保证状态事件携带正确 error
       managed.lastError = `重连失败，已尝试 ${MAX_RECONNECT_ATTEMPTS} 次`;
+      this.setStatus(managed, 'crashed');
       mcpServerLogBuffer.append(managed.config.id, { timestamp: Date.now(), level: 'error', message: managed.lastError });
       return;
     }
@@ -1324,7 +1379,7 @@ class McpClientRuntimeClass {
       computeReconnectDelayMs(managed.config.transport, managed.reconnectAttempts) ??
       MAX_RECONNECT_ATTEMPTS * 1000;
     managed.reconnectAttempts += 1;
-    managed.status = 'reconnecting';
+    this.setStatus(managed, 'reconnecting');
 
     mcpServerLogBuffer.append(managed.config.id, {
       timestamp: Date.now(), level: 'info',

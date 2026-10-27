@@ -25,6 +25,7 @@ import {
   mcpBuiltinUpdateSettingHandler,
   mcpReorderServersHandler,
 } from '../../server/ai/mcp';
+import mcpStatusEventsHandler from '../../server/ai/mcpStatusEvents';
 
 export default {
   [NodeIPCServerUrl.McpListServers]: mcpListServersHandler,
@@ -50,4 +51,5 @@ export default {
   [NodeIPCServerUrl.McpBuiltinListSettings]: mcpBuiltinListSettingsHandler,
   [NodeIPCServerUrl.McpBuiltinUpdateSetting]: mcpBuiltinUpdateSettingHandler,
   [NodeIPCServerUrl.McpReorderServers]: mcpReorderServersHandler,
+  [NodeIPCServerUrl.McpStatusEvents]: mcpStatusEventsHandler,
 };

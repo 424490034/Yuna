@@ -259,6 +259,8 @@ type Props = {
 	onOpenSkillSettings?: () => void;
 	mcpServers?: ComposerPlusMcpItem[];
 	onToggleMcpServer?: (id: string, nextEnabled: boolean) => Promise<void> | void;
+	// info 重试单个 MCP server 连接（错误项可点重试，复用宿主 /mcp/retry 端点）
+	onRetryMcpServer?: (id: string) => Promise<void> | void;
 	onOpenMcpSettings?: () => void;
 	knowledgeBases?: ComposerPlusKnowledgeBaseItem[];
 	selectedKnowledgeBaseIds?: number[];
@@ -285,6 +287,7 @@ export function ComposerPlusMenu({
 	onOpenSkillSettings,
 	mcpServers = [],
 	onToggleMcpServer,
+	onRetryMcpServer,
 	onOpenMcpSettings,
 	knowledgeBases = [],
 	selectedKnowledgeBaseIds = [],
@@ -494,6 +497,22 @@ export function ComposerPlusMenu({
 			}
 		},
 		[busyMcpIds, onToggleMcpServer]
+	);
+
+	// info 重试单个错误 MCP server 连接（复用 /mcp/retry；请求期间置忙防重复点击）
+	const handleRetryMcp = useCallback(
+		async (id: string) => {
+			if (!onRetryMcpServer || busyMcpIds.includes(id)) {
+				return;
+			}
+			setBusyMcpIds((prev) => [...prev, id]);
+			try {
+				await Promise.resolve(onRetryMcpServer(id));
+			} finally {
+				setBusyMcpIds((prev) => prev.filter((entry) => entry !== id));
+			}
+		},
+		[busyMcpIds, onRetryMcpServer]
 	);
 
 	if (!rendered) {
@@ -828,7 +847,20 @@ export function ComposerPlusMenu({
 														{server.toolsCount > 0 ? t('mcp.toolsCount', { count: server.toolsCount }) : t('mcp.noTools')}
 													</div>
 													{server.error ? (
-														<div className="ref-plus-mcp-item-error">{server.error}</div>
+														<div className="ref-plus-mcp-item-error">
+															{server.error}
+															{onRetryMcpServer ? (
+																<button
+																	type="button"
+																	className="ref-link-ghost"
+																	disabled={busy}
+																	aria-busy={busy}
+																	onClick={() => void handleRetryMcp(server.id)}
+																>
+																	{t('extensions.retry')}
+																</button>
+															) : null}
+														</div>
 													) : null}
 												</div>
 												<label className={`ref-plus-switch ${busy ? 'is-busy' : ''}`}>

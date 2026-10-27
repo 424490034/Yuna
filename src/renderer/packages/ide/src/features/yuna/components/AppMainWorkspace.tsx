@@ -189,6 +189,7 @@ import {
   adoptRunningAgentTurn,
 } from '../hooks/useStreamingChat';
 import { useMenubarMenuReducer } from '../hooks/useMenubarMenuReducer';
+import { useMcpStatusEvents } from '../hooks/useMcpStatusEvents';
 import { useWizardPending } from '../hooks/useWizardPending';
 import {
   gitErrorDocKeyOf,
@@ -8696,6 +8697,9 @@ function AppMainWorkspaceInner() {
     ],
   );
 
+  /** MCP 连接状态实时事件订阅（SSE；首帧全量快照 + 增量 upsert，驱动侧栏状态点实时刷新） */
+  const { statuses: liveMcpStatuses, retryServer: retryLiveMcpServer } = useMcpStatusEvents();
+
   /** Plus 菜单 MCP 服务器列表（洋葱圈合并：IDE 专属 + 继承带覆盖，均带运行状态） */
   const composerPlusMcpServers = useMemo(() => {
     const statusById = new Map(
@@ -8709,14 +8713,16 @@ function AppMainWorkspaceInner() {
     }) => {
       const status = statusById.get(server.id);
       const enabled = server.enabled !== false;
+      // info SSE 实时状态优先于一次性轮询快照（连接/重连/错误变化即时反映到侧栏状态点）
+      const live = liveMcpStatuses[server.id];
       return {
         id: server.id,
         name: server.name,
         enabled,
         transport: server.transport,
-        status: status?.status ?? (enabled ? 'not_started' : 'disabled'),
-        error: status?.error,
-        toolsCount: status?.tools.length ?? 0,
+        status: live?.status ?? status?.status ?? (enabled ? 'not_started' : 'disabled'),
+        error: live?.error ?? status?.error,
+        toolsCount: live?.toolCount ?? status?.tools.length ?? 0,
       };
     };
     // info IDE 专属 server 直接映射
@@ -8730,7 +8736,7 @@ function AppMainWorkspaceInner() {
       return toItem({ ...server, enabled });
     });
     return [...ideOwned, ...inherited];
-  }, [mcpServers, mcpStatuses, mcpOverrides, ideMcpServers, ideMcpStatuses]);
+  }, [mcpServers, mcpStatuses, mcpOverrides, ideMcpServers, ideMcpStatuses, liveMcpStatuses]);
 
   return (
     <AppProvider shell={shell} workspace={workspace} t={t}>
@@ -8981,6 +8987,7 @@ function AppMainWorkspaceInner() {
             handleOpenSettingsRules={handleOpenSettingsRules}
             composerPlusMcpServers={composerPlusMcpServers}
             onComposerToggleMcpServer={toggleComposerMcpServerEnabled}
+            onComposerRetryMcpServer={(id) => void retryLiveMcpServer(id)}
             handleOpenSettingsTools={handleOpenSettingsTools}
             composerKnowledgeBases={composerKnowledgeBases.bases}
             selectedKnowledgeBaseIds={composerKnowledgeBases.selectedIds}
