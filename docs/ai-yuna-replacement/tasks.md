@@ -60,12 +60,18 @@
 - [x] P1-17b 门审批续跑写 thinking：`persistResumedTurn` / `replayPartsIntoBuilder` 当前丢弃 reasoning（P1-17 登记）
 - [x] P2-5b dialog 预注册与队列：page 级监听/队列、全动作让出、fill/navigate/drag 赛跑（hover/scroll 过程弹窗接受风险）
 - [x] P1-12 **antd 弹层作用域收敛**：面板内 Select/Dropdown/Modal 设 getPopupContainer 到 .yuna-scope，避免 portal 逃逸作用域
-- [ ] P1-12b VoidSelect 弹层作用域（PlanReviewPanel，主应用内 portal body 逃逸）
+- [x] P1-12b VoidSelect 弹层作用域（PlanReviewPanel，主应用内 portal body 逃逸）
 - [ ] P1-13 **面板失败态与配色**：生成失败的空 assistant 气泡改为错误提示/重试；浅色面板叠暗色抽屉壳的配色统一
 - [ ] P1-11 **终端抽屉能力补齐**：thinking/toolParts/files/tokenUsage 投影、附件/图片、模型选择、消息重发、Shift+Tab loading、尾部空 assistant 过滤（B3 登记）
+- [ ] P2-11a 结构化 segments 发送（知识库/文件元数据）
+- [ ] P2-11b Composer 浮层装配（+/@/斜杠/URL）
+- [ ] P2-11c 平台模型同步订阅（嵌入桥不陈旧）
+- [ ] P2-11d 附件/图片/拖拽
+- [ ] P2-11e 知识库/技能选择器
+- [ ] P2-12d-b Agent 其余配置（permissionMode/envVars/maxTurns/planModelRef）
 - [ ] P2-12 **四入口发送链路切 yuna chat:send（旧内核退役前置）**：终端/壁纸/Edge/AgentManager 由旧 `useAiChat` / `useChatWithHistory` 切到 yuna `useStreamingChat` + `threads:*`，发送携带 `featureType`/`featureContext`；否则 P2-8/P2-9 路由休眠、P4 无法删除旧内核
-- [ ] P2-10 模型选择对表：四入口新面板模型/知识库选择读 yuna 设置（`useSettings` / `modelCatalog`），确认与管理页 openclaw 配置并存行为
-- [ ] P2-11 知识库 / 技能 / 联网开关逐项对表（yuna composer 原生能力核验，缺口清单）
+- [x] P2-10 模型选择对表：四入口新面板模型/知识库选择读 yuna 设置（`useSettings` / `modelCatalog`），确认与管理页 openclaw 配置并存行为
+- [x] P2-11 知识库 / 技能 / 联网开关逐项对表（yuna composer 原生能力核验，缺口清单）
 
 ## Phase 3：操作台重建与管理页切源
 
