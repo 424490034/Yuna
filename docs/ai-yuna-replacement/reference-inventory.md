@@ -1,0 +1,287 @@
+# P4-1 引用分层盘点（components/ai/shared）
+
+> 性质：只读分析产物。未修改任何源码、openspec 或其它 docs；未执行 `git add` / `git commit` / `git push`。
+> 分支：`vite` ｜ 基线提交：`22fe648f3dce36544d89af0260c7b4be7e1d1393`（B3 已提交）
+> 扫描时间：2026-10-27 10:57:44 +08:00（fix round 2 重新冻结）
+> 基线数量：**36 个文件**。`git grep -l "components/ai/shared" -- src/renderer/src` 返回 **36 个 tracked**；加 `--untracked` 同为 36（无未跟踪差异）。
+> re-review 时快照为「35 tracked + 1 untracked」（`TerminalAiDrawer.test.tsx`）；该文件已随 `12c7cb42`（终端抽屉接入 yuna 面板）入库，当前 HEAD=`22fe648` 下为 tracked，故本轮统一按 **36 tracked** 冻结并逐条列出。
+
+本轮变化（相对 fix round 1）：
+
+1. **文件身份变化**：`TerminalPanel.test.tsx` 已重写为不再引用 `components/ai/shared`，移出清单；清单第 36 个引用改为 `TerminalAiDrawer/__tests__/TerminalAiDrawer.test.tsx`（第 21、67 行，test-only）。总数仍为 36。
+2. `TerminalAiDrawer/index.tsx` 已随终端抽屉 yuna 化提交，shared 引用固定为 2 处（第 4、5 行：`ResizableAiDrawer` / `UseAiChatResult` type）。
+3. 保留上一轮已通过的修订：`AiFloatingButton` 四入口专用=**否**；两个会话 hook 保留类型后再删；`point-to-yuna` 行含 `yuna target` 列；引入 design 8.5；新增 composer 能力行。
+
+## 0. 生成方式（可机械复现）
+
+```powershell
+# 引用文件全集（36 个 tracked；当前工作区结果，HEAD=22fe648）
+git grep -l "components/ai/shared" -- src/renderer/src
+
+# 含未跟踪文件复核（结果同为 36，无差异）
+git grep -l --untracked "components/ai/shared" -- src/renderer/src
+
+# 逐文件 import 行号与符号
+git grep -n "components/ai/shared" -- src/renderer/src
+```
+
+补充事实：
+
+- `src/renderer/src` 之外的仓库范围（含 `src/renderer/packages/ide`，即 yuna）对 `components/ai/shared` 的引用数为 **0**，两套体系无交叉 import。
+- 36 个文件中 **4 个为注释命中、无真实 import**（见 §7）。
+- `TerminalPanel.test.tsx` 仍存在，但已无 shared 引用，**不计入**本清单；其同目录的 `TerminalAiDrawer.test.tsx` 是本轮第 36 个引用。
+- 命中路径同时包含 `../../components/ai/shared`、`components/ai/shared/...` 与 barrel `components/ai/shared`，未发现 `@/` 别名或二次 barrel 转发导致的漏扫。
+- 索引状态说明：`git status` 中新增文件的 `A` 标记是控制器为生成 review package 执行 `git add -N`（intent-to-add）所致，**不是本代理操作**；本代理全程只写本文件。
+
+## 1. 分类口径与判定规则
+
+| 分类 | 判定规则（本次执行口径） |
+| --- | --- |
+| `delete-with-old` | 引用方本身属于旧入口实现/旧组件自身/旧 AI API 胶水层；旧实现退场后该引用随之消失（文件删除或被整体重写） |
+| `point-to-yuna` | 引用方是长期保留的页面/宿主/管理页，引用符号必须改指 yuna 面板或 yuna 内核（逐行给出 `yuna target`） |
+| `keep-for-management` | 引用方是保留的管理页，或终端/桌面等长期 UI，或仍需保留类型的会话 hook；被引符号需保留/抽取/重写后再删（逐行写清保留符号） |
+| `test-only` | 仅测试文件引用/mock，随被测实现迁移或删除 |
+| 疑似误判 | 扫描命中但无真实 import（仅注释/路径头），无法归入上述四类 |
+
+> 说明：入口抽屉/侧栏的「重写」按建单口径视为旧实现退场（`delete-with-old`）；但被明确要求复用/保留的容器、类型与触发按钮，相应符号在能力聚合与备注中单列。
+
+## 2. 全量分类总表（36/36）
+
+> 表内按 `git grep -l` 的路径序排列。re-review 指出的第 36 个引用 `TerminalAiDrawer.test.tsx` 落在 **#27**（`__tests__` 目录排在 `hooks`/`index.tsx` 之前）；**#36** 仍为 `videoDesktop/layout/index.tsx`。全表共 36 行，与 §9 清单逐行对应。
+
+| # | 文件（相对仓库根） | import 行号 | 导入符号 | 分类 | yuna target | P4 处置/备注 |
+| ---: | --- | --- | --- | --- | --- | --- |
+| 1 | `src/renderer/src/apis/aiRuntime/desktop.ts` | 4 | `AiChatSseEvent`（type） | delete-with-old | — | 旧 desktop SSE 解析，仓库内零消费，随旧 API 删除 |
+| 2 | `src/renderer/src/apis/aiRuntime/edge.ts` | 28 | `AiChatSseEvent`（type） | delete-with-old | — | 仅被 `shared/V2ChatContent` 与 `EdgeSkillPicker` 消费，随旧 API 删除 |
+| 3 | `src/renderer/src/components/ai/shared/Messages/Inputbar/composer/tools/components/__tests__/KnowledgeBaseButton.test.tsx` | 1 | 无（文件路径注释） | 疑似误判 | — | 从引用统计剔除；该测试随 `KnowledgeBaseButton` 在 P4 删除 |
+| 4 | `src/renderer/src/components/ai/shared/Messages/Inputbar/composer/tools/definitions/executionModeTool.tsx` | 71 | 无（说明性注释） | 疑似误判 | — | 从引用统计剔除；文件本身按 P4-4 随执行模式渲染层删除 |
+| 5 | `src/renderer/src/components/ai/shared/providers/AiSharedThemeProvider.tsx` | 1 | 无（文件头注释） | 疑似误判 | — | 从引用统计剔除；符号级保留需求由 C4「主题 Provider」承接 |
+| 6 | `src/renderer/src/features/ai/pages/AgentManager/components/AgentChatContent.tsx` | 12, 13, 14, 15, 16 | `ChatShell`、`V2ChatContentChat`、`AiChatPanelConfig`（type）、`AiSharedThemeProvider`、`XProviderWrapper` | point-to-yuna | `panelEntry.AgentChatPanel` + `AgentChatPanelProps`；壳上下文用 `AppShellProviders` / `I18nProvider`；会话走 yuna thread + `chatRpc` | 与 design 8.5 一致；P3-5 先迁 yuna，P4 才能删 shared |
+| 7 | `src/renderer/src/features/ai/pages/AgentManager/components/__tests__/AgentChatContent.test.tsx` | 16, 27, 62, 72 | `jest.mock`：`ChatShell`、`V2ChatContentChat`、`AiSharedThemeProvider`、`XProviderWrapper` | test-only | `panelEntry.AgentChatPanel` mock | 随 `AgentChatContent` 迁移改 mock 目标 |
+| 8 | `src/renderer/src/features/ai/pages/CodeCli/components/InstallSettingsDialog.tsx` | 18 | `usePreference` | keep-for-management | — | 保留符号 `usePreference`；抽取到通用 hooks 后再删（仅依赖 `NodeIPCServerUrl` + `useRequest`） |
+| 9 | `src/renderer/src/features/ai/pages/McpManager/components/McpServerDetailDrawer.tsx` | 15 | `Markdown` | keep-for-management | — | 保留符号 `Markdown`；抽取（依赖 `CodeBlock`/`Link`，均为 react-markdown + 样式） |
+| 10 | `src/renderer/src/features/ai/pages/McpManager/components/__tests__/McpServerDetailDrawer.test.tsx` | 37 | `jest.mock`：`Markdown` | test-only | — | 随 `Markdown` 抽取改 mock 路径 |
+| 11 | `src/renderer/src/features/ai/pages/OperatingFloor/hooks/useAppAiPanel.ts` | 3–6, 7, 9, 10, 11 | `useAiChat`、`UseAiChatResult`（type）、`useEnsureActiveSessionSend`、`useConversationSessions`、`ChatMessage`（type）、`FileUIPart`（type） | delete-with-old | — | 随操作台重写删除（改用 yuna thread/`chatRpc`） |
+| 12 | `src/renderer/src/features/ai/pages/OperatingFloor/index.tsx` | 10, 11, 12, 13, 14, 15, 22, 23, 25, 26 | `UnifiedAiChatPanel`、`ChatShell`、`ConversationsResourceList`、`RightPanel`、`RightPanelProvider`、`RightPanelContentCard`、`AiSharedThemeProvider`、`XProviderWrapper`、`RightPanelCapability`（type）、`TraceTab` | delete-with-old | — | 随操作台重构删除；trace 由 yuna/ TraceSettings 承接 |
+| 13 | `src/renderer/src/features/ai/pages/Translate/index.tsx` | 18 | `useSmoothStream` | keep-for-management | — | 保留符号 `useSmoothStream`；抽取到通用 hooks（仅依赖 react） |
+| 14 | `src/renderer/src/features/ai/pages/Translate/components/TranslateOutputPane.tsx` | 6 | `SafeMarkdown` | keep-for-management | — | 保留符号 `SafeMarkdown`（依赖 `AiSharedThemeProvider`，需先解耦主题） |
+| 15 | `src/renderer/src/features/edge/components/AiSidebar/EdgeChatPanel.tsx` | 7, 8, 9 | `UnifiedAiChatPanel`、`AiSharedThemeProvider`、`XProviderWrapper` | delete-with-old | — | 随 Edge 侧栏重写删除 |
+| 16 | `src/renderer/src/features/edge/components/AiSidebar/components/AiToggleButton.tsx` | 1 | `AiFloatingButton` | keep-for-management | — | 保留符号 `AiFloatingButton`；抽取为通用按钮（纯 antd + styled，无共享状态） |
+| 17 | `src/renderer/src/features/edge/components/AiSidebar/components/EdgeContextInfo.tsx` | 4 | `ContextCard` | delete-with-old | — | 随 Edge 侧栏重写删除 |
+| 18 | `src/renderer/src/features/edge/components/AiSidebar/components/EdgeSkillPicker.tsx` | 3, 4 | `SkillInfo`（type）、`SkillPicker` | delete-with-old | — | 随 Edge 侧栏重写删除；技能选择由 yuna composer 承接 |
+| 19 | `src/renderer/src/features/edge/components/AiSidebar/hooks/useEdgeAiPanel.ts` | 7 | `useUnifiedStreamSendingStore` | delete-with-old | — | 随 Edge 侧栏重写删除 |
+| 20 | `src/renderer/src/features/edge/components/AiSidebar/hooks/useEdgeConversationSessions.ts` | 6 | `useConversationSessions` | delete-with-old | — | 随 Edge 侧栏重写删除（无保留类型被外部引用） |
+| 21 | `src/renderer/src/features/edge/components/AiSidebar/types.ts` | 26–39 | 12 个 `ChatElement*` 类型（语义属性/状态/关系/页面上下文/意图/动作等） | delete-with-old | — | 元素选择属 Q2 延后；删除前确认 Edge 元素选择入口已下线 |
+| 22 | `src/renderer/src/features/edge/layout/Content/index.tsx` | 11 | `AiPanelLayout` | point-to-yuna | `AgentLeftSidebar` + `AgentAgentCenterColumn` / `AgentChatPanel`（`.yuna-scope` 容器） | Edge 布局保留，面板部分改 yuna |
+| 23 | `src/renderer/src/features/edgeElectron/index.tsx` | 25, 26–29 | `useUnifiedStreamSendingStore`、`hasUnifiedStreamSender`、`sendViaUnifiedStream` | point-to-yuna | `useYunaPanelProps`；发送改 `chatRpc`（`chat:send`）+ yuna thread store | 删除 `edge-ai-stream:*` 通道（P4-3）后改指 |
+| 24 | `src/renderer/src/features/openclaw/stores/chat-compat.ts` | 10 | 无（说明性注释） | 疑似误判 | — | 从引用统计剔除；该 store 属 OpenClaw 兼容层，与本轮清退无关 |
+| 25 | `src/renderer/src/features/terminal/components/ToolBar/index.tsx` | 13 | `AiFloatingButton` | keep-for-management | — | 保留符号 `AiFloatingButton`；先抽取，否则降级为 delete-with-old |
+| 26 | `src/renderer/src/features/terminal/index.tsx` | 21, 22 | `useAiChat`、`useEnsureActiveSessionSend` | point-to-yuna | `useYunaPanelProps` + `chatRpc`（terminal `featureType`） | 宿主页保留，会话源改 yuna |
+| 27 | `src/renderer/src/features/terminal/shared/components/TerminalAiDrawer/__tests__/TerminalAiDrawer.test.tsx` | 21, 67 | `jest.mock`：`ResizableAiDrawer`；`import()` 类型 `UseAiChatResult` | test-only | — | 本轮第 36 个引用（B3 后已入库）；随抽屉 yuna 化；`ResizableAiDrawer` 抽取后改 mock 路径、`UseAiChatResult` 改 `YunaPanelChatSource`。注：同目录 `TerminalPanel.test.tsx` 已无 shared 引用，不在清单内 |
+| 28 | `src/renderer/src/features/terminal/shared/components/TerminalAiDrawer/hooks/useTerminalConversationSessions.ts` | 5, 6 | `useConversationSessions`、`UseAiChatResult`（type） | keep-for-management | — | **重写/抽取类型后再删**：保留导出类型 `TerminalConversationSessions`（被 `TerminalAiDrawer/index.tsx:6` 引用）；旧 `useConversationSessions` 运行时实现随 P4 删除 |
+| 29 | `src/renderer/src/features/terminal/shared/components/TerminalAiDrawer/index.tsx` | 4, 5 | `ResizableAiDrawer`、`UseAiChatResult`（type） | point-to-yuna | `ResizableAiDrawer` 抽取为通用抽屉壳；`UseAiChatResult` → `YunaPanelChatSource`（`features/ai/yunaPanel/types`）；面板已由 `adapters/TerminalPanel` 挂 `AgentChatPanel` | 已部分完成 yuna 化，P4 前只剩 2 处 shared 依赖 |
+| 30 | `src/renderer/src/features/terminalIntegration/components/TerminalIntegrationTitleBar.tsx` | 5 | `AiFloatingButton` | keep-for-management | — | 保留符号 `AiFloatingButton`；先抽取 |
+| 31 | `src/renderer/src/features/terminalIntegration/components/TerminalPane.tsx` | 7 | `AiFloatingButton` | keep-for-management | — | 保留符号 `AiFloatingButton`；先抽取 |
+| 32 | `src/renderer/src/features/terminalIntegration/index.tsx` | 26–29, 30, 31 | `useAiChat`、`AiChatMessage`（type）、`useEnsureActiveSessionSend`、`FileUIPart`（type） | point-to-yuna | `useYunaPanelProps` + `chatRpc`（terminal `featureType`） | 宿主页保留，会话源改 yuna |
+| 33 | `src/renderer/src/features/videoDesktop/components/WallpaperAiDrawer/hooks/useWallpaperConversationSessions.ts` | 5, 6 | `useConversationSessions`、`UseAiChatResult`（type） | keep-for-management | — | **重写/抽取类型后再删**：保留导出类型 `WallpaperConversationSessions`（被 `WallpaperAiDrawer/index.tsx:15` 引用）；旧运行时实现随 P4 删除 |
+| 34 | `src/renderer/src/features/videoDesktop/components/WallpaperAiDrawer/index.tsx` | 4–7, 8, 9, 10, 13, 14 | `UnifiedAiChatPanel`、`FeatureSlots`（type）、`PromptGroupConfig`（type）、`ResizableAiDrawer`、`AiSharedThemeProvider`、`UseAiChatResult`（type）、`FileUIPart`（type） | point-to-yuna | `AgentChatPanel` + 4 插槽；`PromptGroupConfig` → yuna `promptGroups`；`ResizableAiDrawer` 抽取；`UseAiChatResult` → `YunaPanelChatSource` | P1-6 重写抽屉内容 |
+| 35 | `src/renderer/src/features/videoDesktop/layout/DesktopToolBar.tsx` | 8 | `AiFloatingButton` | keep-for-management | — | 保留符号 `AiFloatingButton`；先抽取 |
+| 36 | `src/renderer/src/features/videoDesktop/layout/index.tsx` | 9, 10, 13 | `useAiChat`、`useEnsureActiveSessionSend`、`FileUIPart`（type） | point-to-yuna | `useYunaPanelProps` + `chatRpc`（wallpaper `featureType`） | 宿主页保留，会话源改 yuna |
+
+## 3. 分类汇总
+
+| 分类 | 数量 | 占比 |
+| --- | ---: | ---: |
+| delete-with-old | 10 | 27.8% |
+| point-to-yuna | 8 | 22.2% |
+| keep-for-management | 11 | 30.6% |
+| test-only | 3 | 8.3% |
+| 疑似误判（无真实 import） | 4 | 11.1% |
+| **合计** | **36** | 100% |
+
+按目录分布：
+
+| 目录 | 文件数 |
+| --- | ---: |
+| `features/edge/**`（AiSidebar + edge layout） | 8 |
+| `features/terminal/**` + `features/terminalIntegration/**` | 8（含 1 个测试） |
+| `features/videoDesktop/**` | 4 |
+| `features/ai/pages/OperatingFloor/**` | 2 |
+| `features/ai/pages/AgentManager/**` | 2 |
+| `features/ai/pages/{McpManager,Translate,CodeCli}/**` | 5 |
+| `apis/aiRuntime/**` | 2 |
+| `components/ai/shared/**`（自引用/注释） | 3 |
+| `features/openclaw/**`（注释） | 1 |
+| `features/edgeElectron/**` | 1 |
+| **合计** | **36** |
+
+## 4. 按能力聚合
+
+> 同一文件可跨能力重复计数；「四入口专用」指是否仅服务被替换的四个入口。
+
+| # | 能力 | 引用文件数 | 涉及符号 | 是否四入口专用 | P4 处置建议 |
+| ---: | --- | ---: | --- | --- | --- |
+| C1 | 聊天气泡与面板装配 | 7 | `UnifiedAiChatPanel`、`ChatShell`、`V2ChatContentChat`、`AiChatPanelConfig`、`PromptGroupConfig`、`FeatureSlots`、`ConversationsResourceList`、`ResizableAiDrawer` | 否（含管理页 `AgentChatContent`） | 面板整体随四入口重写删除；`ResizableAiDrawer`（+`ChatShell/useResizeDrag`）先抽取；`AgentChatContent` 先切 yuna |
+| C2 | 会话状态与流式 Hook | 12 | `useAiChat`、`UseAiChatResult`、`AiChatMessage`、`AiChatSseEvent`、`useEnsureActiveSessionSend`、`useConversationSessions`、`ChatMessage` | 是（含各入口宿主页与测试） | 整体删除；入口改 yuna thread + `chatRpc`；drawer 内部用 `YunaPanelChatSource` 适配 |
+| C3 | 传输层（统一流式发送） | 2 | `useUnifiedStreamSendingStore`、`hasUnifiedStreamSender`、`sendViaUnifiedStream` | 是（Edge 侧栏/Electron 宿主） | 删除；P4-3 的 `edge-ai-stream:*` IPC 通道同步下线 |
+| C4 | 主题/Provider 包裹 | 6 | `AiSharedThemeProvider`、`XProviderWrapper` | 否（含管理页） | 由 yuna `.yuna-scope` + 自身主题承接；`AgentChatContent` 迁移后随删 |
+| C5 | 消息渲染（Markdown） | 3 | `Markdown`、`SafeMarkdown` | 否（McpManager、Translate） | 抽取 `Markdown`；`SafeMarkdown` 另需解除对 `useAiSharedThemeContext` 的依赖（`SafeMarkdown.tsx:10,164`） |
+| C6 | 右栏与追踪面板 | 1 | `RightPanel`、`RightPanelProvider`、`RightPanelContentCard`、`RightPanelCapability`、`TraceTab` | 是（仅 OperatingFloor） | 随操作台重写删除；TraceSettings 页自身保留，trace 展示由 yuna 侧提供 |
+| C7 | 入口触发按钮 | 5 | `AiFloatingButton` | **否**（5 处长期 UI：Edge 开关、终端工具栏/标题栏/窗格、桌面工具栏） | 抽取为通用按钮；不抽取则 5 处触发入口随 shared 一并失效 |
+| C8 | Edge 上下文卡 / 技能选择 / 面板布局 / 元素语义类型 | 4 | `ContextCard`、`SkillPicker`、`SkillInfo`、`AiPanelLayout`、12 个 `ChatElement*` 类型 | 是（仅 Edge） | 随 Edge 侧栏重写删除；技能选择由 yuna composer 承接；元素选择属 Q2 延后项 |
+| C9 | 流式平滑渲染 | 1 | `useSmoothStream` | 否（Translate） | 抽取到通用 hooks（仅依赖 react） |
+| C10 | 偏好持久化 | 1 | `usePreference` | 否（CodeCli） | 抽取到通用 hooks（仅依赖 `NodeIPCServerUrl` + `useRequest`） |
+| C11 | Composer（`Messages/Inputbar/composer/**`） | 1 | `usePreference` | 否（仅 CodeCli） | 外部直接 import 仅 `usePreference` 一条，**确认无漏项**；composer 其余部分（工具卡/执行模式/知识库按钮等）仅 shared 内部引用，随 P4 整目录删除 |
+| C12 | 自引用注释（无 import） | 4 | — | — | 从依赖图剔除，不参与删除决策 |
+
+## 5. 四个入口的直接依赖清单
+
+### 5.1 Edge 入口（AiSidebar，9 个文件）
+
+| 文件 | 行号 | 符号 |
+| --- | --- | --- |
+| `features/edge/components/AiSidebar/EdgeChatPanel.tsx` | 7 / 8 / 9 | `UnifiedAiChatPanel` / `AiSharedThemeProvider` / `XProviderWrapper` |
+| `features/edge/components/AiSidebar/components/AiToggleButton.tsx` | 1 | `AiFloatingButton` |
+| `features/edge/components/AiSidebar/components/EdgeContextInfo.tsx` | 4 | `ContextCard` |
+| `features/edge/components/AiSidebar/components/EdgeSkillPicker.tsx` | 3 / 4 | `SkillInfo` / `SkillPicker` |
+| `features/edge/components/AiSidebar/hooks/useEdgeAiPanel.ts` | 7 | `useUnifiedStreamSendingStore` |
+| `features/edge/components/AiSidebar/hooks/useEdgeConversationSessions.ts` | 6 | `useConversationSessions` |
+| `features/edge/components/AiSidebar/types.ts` | 26–39 | 12 个 `ChatElement*` 类型 |
+| `features/edge/layout/Content/index.tsx` | 11 | `AiPanelLayout` |
+| `features/edgeElectron/index.tsx` | 25 / 26–29 | `useUnifiedStreamSendingStore` / `hasUnifiedStreamSender`、`sendViaUnifiedStream` |
+
+> 间接宿主：`features/edge/index.tsx` 组装 `AiSidebar`/`AiToggleButton`/`useEdgeAiPanel`，但自身无 `components/ai/shared` 直接 import，故不在 36 内。
+
+### 5.2 TerminalAiDrawer（终端 AI 抽屉，8 个文件，含 1 个测试）
+
+| 文件 | 行号 | 符号 |
+| --- | --- | --- |
+| `features/terminal/shared/components/TerminalAiDrawer/index.tsx` | 4 / 5 | `ResizableAiDrawer` / `UseAiChatResult`（type） |
+| `features/terminal/shared/components/TerminalAiDrawer/hooks/useTerminalConversationSessions.ts` | 5 / 6 | `useConversationSessions` / `UseAiChatResult`（type） |
+| `features/terminal/shared/components/TerminalAiDrawer/__tests__/TerminalAiDrawer.test.tsx` | 21 / 67 | `jest.mock` `ResizableAiDrawer` / `import()` 类型 `UseAiChatResult`（同目录 `TerminalPanel.test.tsx` 已无 shared 引用，不计入） |
+| `features/terminal/index.tsx` | 21 / 22 | `useAiChat` / `useEnsureActiveSessionSend` |
+| `features/terminal/components/ToolBar/index.tsx` | 13 | `AiFloatingButton` |
+| `features/terminalIntegration/index.tsx` | 26–29 / 30 / 31 | `useAiChat`、`AiChatMessage` / `useEnsureActiveSessionSend` / `FileUIPart` |
+| `features/terminalIntegration/components/TerminalIntegrationTitleBar.tsx` | 5 | `AiFloatingButton` |
+| `features/terminalIntegration/components/TerminalPane.tsx` | 7 | `AiFloatingButton` |
+
+### 5.3 WallpaperAiDrawer（壁纸 AI 抽屉，4 个文件）
+
+| 文件 | 行号 | 符号 |
+| --- | --- | --- |
+| `features/videoDesktop/components/WallpaperAiDrawer/index.tsx` | 4–7 / 8 / 9 / 10 / 13 / 14 | `UnifiedAiChatPanel`、`FeatureSlots` / `PromptGroupConfig` / `ResizableAiDrawer` / `AiSharedThemeProvider` / `UseAiChatResult` / `FileUIPart` |
+| `features/videoDesktop/components/WallpaperAiDrawer/hooks/useWallpaperConversationSessions.ts` | 5 / 6 | `useConversationSessions` / `UseAiChatResult` |
+| `features/videoDesktop/layout/index.tsx` | 9 / 10 / 13 | `useAiChat` / `useEnsureActiveSessionSend` / `FileUIPart` |
+| `features/videoDesktop/layout/DesktopToolBar.tsx` | 8 | `AiFloatingButton` |
+
+### 5.4 OperatingFloor（操作台，2 个文件）
+
+| 文件 | 行号 | 符号 |
+| --- | --- | --- |
+| `features/ai/pages/OperatingFloor/index.tsx` | 10 / 11 / 12 / 13 / 14 / 15 / 22 / 23 / 25 / 26 | `UnifiedAiChatPanel` / `ChatShell` / `ConversationsResourceList` / `RightPanel` / `RightPanelProvider` / `RightPanelContentCard` / `AiSharedThemeProvider` / `XProviderWrapper` / `RightPanelCapability` / `TraceTab` |
+| `features/ai/pages/OperatingFloor/hooks/useAppAiPanel.ts` | 3–6 / 7 / 9 / 10 / 11 | `useAiChat`、`UseAiChatResult` / `useEnsureActiveSessionSend` / `useConversationSessions` / `ChatMessage` / `FileUIPart` |
+
+## 6. 与 `design.md` 决策 8.2 / 8.5 交叉核对
+
+| 核对项 | 结论 |
+| --- | --- |
+| 8.2 保留清单是否包含 `components/ai/shared` 任一条目 | 否。8.2 条目本身均为 `src/main` 主进程路径（`aiRuntime/**`、`nodeServer/**`），本清单与「必保项」无直接冲突；但需修正表述：8.2 的保留**理由**关联到渲染层管理页——`aiRuntime/codeCli/**` 服务 CodeCli 设置页、`aiRuntime/observability/**` 服务 TraceSettings 页，因此这两页依赖的主进程底座不受本次删除影响，不代表渲染层 shared 能力也被保留 |
+| 8.5 管理页处置口径 | 8.5 明确「管理页不下线，但需按新内核调整数据来源」，并直接点名 **AgentManager 的 `AgentChatContent`（ai/shared 5 处）→ 聊天内容迁 yuna 面板**，与本报告 `point-to-yuna` 判定一致；同时列出 FeatureSettings / TraceSettings / CodeCli / Translate 等 13 页。但 8.5 未展开 CodeCli / Translate 的 shared 依赖（`usePreference`、`Markdown`、`SafeMarkdown`、`useSmoothStream`），这些仍需按 §8 前置抽取 |
+| 8.3 / 8.4 是否影响本清单 | 8.3 为降级冻结（主进程耦合），8.4 为浏览器 action 缺口，二者均不直接引用 `components/ai/shared`，无新增冲突 |
+| 8.2 保留 `core/stream/types.ts` 是否影响本清单 | 否。渲染侧 `AiChatSseEvent` 定义在待删的 `components/ai/shared/hooks/useAiChat.ts:42`，与主进程 `core/stream/types.ts` 不同源；`apis/aiRuntime/{desktop,edge}.ts` 必须与 shared 同批删除 |
+| 与 proposal「13 管理页不下线」的冲突 | **存在 4 处能力缺口**：`Markdown`（McpManager）、`SafeMarkdown` + `useSmoothStream`（Translate）、`usePreference`（CodeCli）。design 8.2/8.5 未覆盖渲染侧共享渲染/hook 能力，直接整目录删除会误删管理页依赖 |
+| 与「终端/壁纸抽屉复用容器」的冲突 | **存在 1 处**：`ResizableAiDrawer` 被 `TerminalAiDrawer`/`WallpaperAiDrawer` 复用（任务 P1-5/P1-6 明确），且其自身依赖 `ChatShell/useResizeDrag`，需在 P4 前抽取 |
+| 与「入口触发按钮保留」的冲突 | **存在 1 处**：`AiFloatingButton` 被 5 处长期 UI 引用（Edge 开关、终端工具栏/标题栏/窗格、桌面工具栏），design 未列，需先抽取 |
+
+## 7. 疑似误判清单（无真实 import，需人工确认）
+
+| # | 文件 | 行号 | 命中内容 | 判定 | 建议 |
+| ---: | --- | --- | --- | --- | --- |
+| 1 | `src/renderer/src/components/ai/shared/Messages/Inputbar/composer/tools/components/__tests__/KnowledgeBaseButton.test.tsx` | 1 | 首行文件路径注释 | 注释命中 | 从引用统计剔除；该测试随 `KnowledgeBaseButton` 在 P4 删除 |
+| 2 | `src/renderer/src/components/ai/shared/Messages/Inputbar/composer/tools/definitions/executionModeTool.tsx` | 71 | 「优先使用 featureType（components/ai/shared 独立体系的内置 Agent）」说明注释 | 注释命中 | 从引用统计剔除；文件本身按 P4-4 随执行模式渲染层删除 |
+| 3 | `src/renderer/src/components/ai/shared/providers/AiSharedThemeProvider.tsx` | 1 | 文件头注释 | 注释命中 | 从引用统计剔除；符号级保留需求由 C4「主题 Provider」承接 |
+| 4 | `src/renderer/src/features/openclaw/stores/chat-compat.ts` | 10 | 模块说明注释（OpenClaw composer 兼容层来源说明） | 注释命中 | 从引用统计剔除；该 store 属 OpenClaw 兼容层，与本轮清退无关 |
+
+### 7.1 分类边界项（已归类，但建议 P4 执行前确认）
+
+| 文件 | 当前归类 | 争议点 | 建议 |
+| --- | --- | --- | --- |
+| `features/edge/components/AiSidebar/components/AiToggleButton.tsx` | keep-for-management | 文件位于将重写的 `AiSidebar` 目录内，但开关按钮本身长期保留 | 若 `AiFloatingButton` 抽取，则本文件改为本地实现；否则随 AiSidebar 重写删除 |
+| `features/terminal/components/ToolBar/index.tsx`、`TerminalIntegrationTitleBar.tsx`、`TerminalPane.tsx`、`videoDesktop/layout/DesktopToolBar.tsx` | keep-for-management | 触发按钮非管理页能力，但属长期 UI | 优先抽取 `AiFloatingButton`；不抽取则降级为 `delete-with-old` |
+| `TerminalAiDrawer/index.tsx` | point-to-yuna | 已重写为 yuna 适配层，仅剩 `ResizableAiDrawer` + `UseAiChatResult`；若容器不抽取则无法退场 | 先抽取 `ResizableAiDrawer`，再用 `YunaPanelChatSource` 替换 `UseAiChatResult` |
+| `WallpaperAiDrawer/index.tsx` | point-to-yuna | 抽屉文件在 P1 被重写，旧实现整体消失，亦可判 `delete-with-old` | 以「文件保留 + 符号改指 yuna」为准；`ResizableAiDrawer` 单独抽取 |
+| `useTerminalConversationSessions.ts`、`useWallpaperConversationSessions.ts` | keep-for-management | 文件本身属旧会话实现，但导出类型仍被保留抽屉引用 | 抽取 `TerminalConversationSessions` / `WallpaperConversationSessions` 类型（或重写 hook 为 yuna thread 会话管理）后再删旧实现 |
+| `AgentChatContent.tsx` | point-to-yuna | 管理页保留，但聊天区整体替换，也可判 `delete-with-old` 后新建组件 | 需 P3-5 先切 yuna，P4 才能删除其 5 个 shared 依赖 |
+
+## 8. 主要风险与 P4 前置动作
+
+| 优先级 | 风险 | 依据 | 前置动作 |
+| --- | --- | --- | --- |
+| P0 | `AgentChatContent`（AgentManager 管理页）直接依赖旧聊天引擎 `V2ChatContentChat` + `ChatShell` + 主题 Provider；若先删 shared，Agent 管理页聊天预览不可用 | `AgentChatContent.tsx:12–16`；design 8.5 | P3-5 完成 AgentManager 切 yuna 后再删 |
+| P0 | 三张管理页共享能力未在 8.2/8.5 展开：`Markdown`、`SafeMarkdown`（依赖主题上下文）、`useSmoothStream`、`usePreference` | 总表 #8/#9/#13/#14；C5/C9/C10/C11 | P4 前抽取到 `components/common` 或 `hooks`，并解除 `SafeMarkdown` → `AiSharedThemeProvider` 依赖 |
+| P1 | 终端/壁纸抽屉复用 `ResizableAiDrawer`，其依赖 `ChatShell/useResizeDrag` | 总表 #27/#29/#34；`ResizableAiDrawer/index.tsx:18` | 与 `useResizeDrag` 一并抽取为独立组件；同步改 `TerminalAiDrawer.test.tsx:21` mock 路径 |
+| P1 | 5 处长期 UI 使用 `AiFloatingButton` | 总表 #16/#25/#30/#31/#35 | 抽取为通用按钮组件（当前实现仅 antd + styled，无共享状态） |
+| P1 | 抽屉会话 hook 的类型被保留抽屉直接引用，直接删除旧实现会导致 typecheck 失败 | 总表 #28/#33；`TerminalAiDrawer/index.tsx:6`、`WallpaperAiDrawer/index.tsx:15` | 抽取/重写 `TerminalConversationSessions`、`WallpaperConversationSessions` 类型后再删旧实现 |
+| P2 | Edge 元素选择类型（12 个 `ChatElement*`）随 `AiSidebar/types.ts` 删除，`edge/layout/Content` 仍 import `CapturedElement` | `edge/layout/Content/index.tsx:12`（间接） | 与 Q2「元素选择延后」保持一致，删除前确认 Edge 元素选择入口已下线 |
+| P2 | 操作台右栏 `TraceTab` 删除后，操作台 trace 视图空缺 | 总表 #12 | 由 yuna panel 或 TraceSettings 页承接，P3-1 重写时确认 |
+
+## 9. 附录：36 个引用文件全量清单（对照组）
+
+> 与 `git grep -l "components/ai/shared" -- src/renderer/src` 输出逐行一致（36 tracked / 36）；`--untracked` 复核同为 36（无差异）。
+
+```text
+src/renderer/src/apis/aiRuntime/desktop.ts
+src/renderer/src/apis/aiRuntime/edge.ts
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/tools/components/__tests__/KnowledgeBaseButton.test.tsx
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/tools/definitions/executionModeTool.tsx
+src/renderer/src/components/ai/shared/providers/AiSharedThemeProvider.tsx
+src/renderer/src/features/ai/pages/AgentManager/components/AgentChatContent.tsx
+src/renderer/src/features/ai/pages/AgentManager/components/__tests__/AgentChatContent.test.tsx
+src/renderer/src/features/ai/pages/CodeCli/components/InstallSettingsDialog.tsx
+src/renderer/src/features/ai/pages/McpManager/components/McpServerDetailDrawer.tsx
+src/renderer/src/features/ai/pages/McpManager/components/__tests__/McpServerDetailDrawer.test.tsx
+src/renderer/src/features/ai/pages/OperatingFloor/hooks/useAppAiPanel.ts
+src/renderer/src/features/ai/pages/OperatingFloor/index.tsx
+src/renderer/src/features/ai/pages/Translate/components/TranslateOutputPane.tsx
+src/renderer/src/features/ai/pages/Translate/index.tsx
+src/renderer/src/features/edge/components/AiSidebar/EdgeChatPanel.tsx
+src/renderer/src/features/edge/components/AiSidebar/components/AiToggleButton.tsx
+src/renderer/src/features/edge/components/AiSidebar/components/EdgeContextInfo.tsx
+src/renderer/src/features/edge/components/AiSidebar/components/EdgeSkillPicker.tsx
+src/renderer/src/features/edge/components/AiSidebar/hooks/useEdgeAiPanel.ts
+src/renderer/src/features/edge/components/AiSidebar/hooks/useEdgeConversationSessions.ts
+src/renderer/src/features/edge/components/AiSidebar/types.ts
+src/renderer/src/features/edge/layout/Content/index.tsx
+src/renderer/src/features/edgeElectron/index.tsx
+src/renderer/src/features/openclaw/stores/chat-compat.ts
+src/renderer/src/features/terminal/components/ToolBar/index.tsx
+src/renderer/src/features/terminal/index.tsx
+src/renderer/src/features/terminal/shared/components/TerminalAiDrawer/__tests__/TerminalAiDrawer.test.tsx
+src/renderer/src/features/terminal/shared/components/TerminalAiDrawer/hooks/useTerminalConversationSessions.ts
+src/renderer/src/features/terminal/shared/components/TerminalAiDrawer/index.tsx
+src/renderer/src/features/terminalIntegration/components/TerminalIntegrationTitleBar.tsx
+src/renderer/src/features/terminalIntegration/components/TerminalPane.tsx
+src/renderer/src/features/terminalIntegration/index.tsx
+src/renderer/src/features/videoDesktop/components/WallpaperAiDrawer/hooks/useWallpaperConversationSessions.ts
+src/renderer/src/features/videoDesktop/components/WallpaperAiDrawer/index.tsx
+src/renderer/src/features/videoDesktop/layout/DesktopToolBar.tsx
+src/renderer/src/features/videoDesktop/layout/index.tsx
+```
+
+## 10. 校验记录
+
+| 项 | 值 |
+| --- | --- |
+| 生成命令 | `git grep -l "components/ai/shared" -- src/renderer/src`；含未跟踪复核 `git grep -l --untracked ...`（行号取自 `git grep -n` 同命令） |
+| 生成时间 | 2026-10-27 10:57:44 +08:00 |
+| 生成时分支 / 提交 | `vite` / `22fe648f3dce36544d89af0260c7b4be7e1d1393`（B3 已提交） |
+| 命令返回文件数 | 36 tracked；`--untracked` 同为 36（无未跟踪差异） |
+| 报告 §2 数据行数 | 36 |
+| 报告 §9 清单条数 | 36 |
+| 一一对应校验 | 通过（`Compare-Object` 无差异；逐文件行号覆盖校验通过） |
+| 分类合计 | 10 + 8 + 11 + 3 + 4 = 36 |
+| 与 re-review 快照的差异 | re-review 时 `TerminalAiDrawer.test.tsx` 为 untracked（35 tracked + 1 untracked）；该文件已在 `12c7cb42` 入库，当前为 tracked，故本轮统一按 36 tracked 冻结，文件身份与行号保持一致（21、67） |
+| 复核时间 | 2026-10-27 10:59:29 +08:00（tracked 36 / `--untracked` 36，清单未变） |
+| git 索引状态 | 仅本报告显示 `A`，系控制器执行 `git add -N` 生成 review package 所致，非本代理操作；本代理未执行 git add/commit/push |
+
+> 注意：扫描期间仍有子代理在改终端抽屉与 wallpaper 域代码。本报告为上述提交与时间点的只读快照；P4 执行前应以同一命令（含 `--untracked`）复核一次。

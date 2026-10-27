@@ -232,7 +232,7 @@ interface FeatureEnvelope {
 
 设计要点（P0 定稿）：
 - `featureContext` 白名单解析参照 `chatRpc` 现有 `parseKnowledgeBaseIds` 模式；
-- 旧 `executionMode`（app/terminal: `default｜plan`；edge: `auto｜explore｜ask`）与 `planModelId` / `smallModelId` 随 FeatureAgents 退场，**不为 terminal/wallpaper 重建**；FeatureSettings 的执行模式下拉改映射到 yuna 的计划流程（`planDraftCore` / `PlanReviewPanel`）或下线该项；
+- 旧 `executionMode`（app/terminal: `default｜plan`；edge: `auto｜explore｜ask`）与 `planModelId` / `smallModelId` 随 FeatureAgents 退场，**不为 terminal/wallpaper 重建**；**基线核对**：FeatureSettings 页本无执行模式配置（执行模式入口在 composer `executionModeTool`，持久化 `claude_permission_mode`），故该页只需回归测试锁定，执行模式 UI 随 `ai/shared` 在 P4-4 退场；
 - 旧 plan 渲染层（`ExitPlanModeToolRenderer` / `executionModeTool` / `permissionModeTool`）随 `ai/shared` 删除。
 
 ### 5.5 数据层
