@@ -226,7 +226,11 @@ export function createLanguageModel(
             }),
       });
       // info 套思考回放护栏（签名卫生与 400 自恢复仅 Anthropic 路径需要）
-      return withThinkingReplayGuard(anthropic(modelId) as unknown as LanguageModelV3);
+      // info 传入 resolvedBaseUrl 作为端点身份并入闩锁键（换端点自然分新键）
+      return withThinkingReplayGuard(
+        anthropic(modelId) as unknown as LanguageModelV3,
+        resolvedBaseUrl,
+      );
     }
 
     case 'google-gemini': {
@@ -311,6 +315,7 @@ export function createLanguageModel(
 
       // info 套思考回放护栏：completions 出口同样可能携带签名块（LiteLLM 类端点转发 Anthropic 历史），
       // info 同模型前缀改写后的失配签名 400 由护栏剥完整性重试（跨模型预剥同 Anthropic 分支）
+      // info 传入 resolvedBaseUrl 作为端点身份并入闩锁键（换端点自然分新键）
       return withThinkingReplayGuard(
         createNativeLanguageModel({
           modelId,
@@ -326,6 +331,7 @@ export function createLanguageModel(
           proxyNoProxy: config.proxyNoProxy,
           streamIncludeUsage: config.streamIncludeUsage,
         }),
+        resolvedBaseUrl,
       );
     }
   }

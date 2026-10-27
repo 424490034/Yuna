@@ -88,26 +88,38 @@ export function resetThinkingReplayGuardStatsForTests(): void {
   guardStats.prefixBindingRecovered = 0;
 }
 
-// info 端点级思考回放拒绝闩锁（provider+modelId 键控；进程生命周期内存态，随重启自然清空）
+// info 端点级思考回放拒绝闩锁（端点身份键控：provider+modelId+baseUrl；进程生命周期内存态，随重启自然清空）
 const thinkingReplayDisabledEndpoints = new Set<string>();
 
-/** 闩锁键（provider+modelId，端点身份的中间件可见近似键） */
-function thinkingReplayLatchKey(model: Pick<LanguageModelV3, 'provider' | 'modelId'>): string {
-  return `${model.provider} / ${model.modelId}`;
+/**
+ * 闩锁键（端点身份：provider+modelId+baseUrl）。
+ * 并入 baseUrl 得到端点级 subkey（anthropic-messages 键段）：
+ * - 同 baseUrl 换 key（兄弟账号轮换）键不变 → 闩锁保留（端点是签名代理，与账号无关）；
+ * - 换 baseUrl（换端点）键变 → 旧端点的失效态不带入新端点。
+ * endpointKey 缺省时退化为 provider+modelId（历史键，测试/未注入端点时兼容）。
+ */
+function thinkingReplayLatchKey(
+  model: Pick<LanguageModelV3, 'provider' | 'modelId'>,
+  endpointKey?: string,
+): string {
+  const endpoint = endpointKey ? ` @ ${endpointKey}` : '';
+  return `${model.provider} / ${model.modelId}${endpoint}`;
 }
 
 /** 该端点+模型是否已学习到拒绝思考回放 */
 export function isThinkingReplayDisabled(
   model: Pick<LanguageModelV3, 'provider' | 'modelId'>,
+  endpointKey?: string,
 ): boolean {
-  return thinkingReplayDisabledEndpoints.has(thinkingReplayLatchKey(model));
+  return thinkingReplayDisabledEndpoints.has(thinkingReplayLatchKey(model, endpointKey));
 }
 
 /** 标记端点+模型拒绝思考回放（闩锁；后续该组合发送前预剥完整性载荷） */
 export function markThinkingReplayDisabled(
   model: Pick<LanguageModelV3, 'provider' | 'modelId'>,
+  endpointKey?: string,
 ): void {
-  thinkingReplayDisabledEndpoints.add(thinkingReplayLatchKey(model));
+  thinkingReplayDisabledEndpoints.add(thinkingReplayLatchKey(model, endpointKey));
 }
 
 /** 重置拒绝闩锁（测试用） */
@@ -278,9 +290,10 @@ function recoverFromThinkingReplayRejection(
   kind: ThinkingReplayRejectionKind,
   error: unknown,
   model: Pick<LanguageModelV3, 'provider' | 'modelId'>,
+  endpointKey?: string,
 ): void {
   // info 先钉后重试：重试即便再失败，下轮也预剥，不再重复注定失败的往返
-  markThinkingReplayDisabled(model);
+  markThinkingReplayDisabled(model, endpointKey);
   if (kind === 'prefix-binding') {
     guardStats.prefixBindingRecovered += 1;
     aiLogger.warn(
@@ -294,8 +307,11 @@ function recoverFromThinkingReplayRejection(
   );
 }
 
-/** 创建思考回放护栏中间件（跨模型预剥 + 签名类 400 去完整性透明重试一次） */
-export function createThinkingReplayGuard(): LanguageModelMiddleware {
+/**
+ * 创建思考回放护栏中间件（跨模型预剥 + 签名类 400 去完整性透明重试一次）
+ * @param endpointKey 端点身份（baseUrl）；并入闩锁键得到端点级 subkey，换端点自然分新
+ */
+export function createThinkingReplayGuard(endpointKey?: string): LanguageModelMiddleware {
   return {
     specificationVersion: 'v3',
     // info 发送前：跨模型签名剔除 + 闩锁预剥（含观测日志，剔除即打点）
@@ -308,7 +324,7 @@ export function createThinkingReplayGuard(): LanguageModelMiddleware {
       let changed = strippedCount > 0;
       // info 闩锁预剥：该端点+模型已学习到拒绝思考回放，后续轮次直接剥完整性载荷，
       // info 前缀与成功重试形态一致——prompt cache 恢复稳定命中，不再重复注定失败的 400 往返
-      if (isThinkingReplayDisabled(model)) {
+      if (isThinkingReplayDisabled(model, endpointKey)) {
         const preStripCount = countReasoningIntegrityParts(nextPrompt);
         const preStripped = stripAllReasoningIntegrity(nextPrompt);
         if (preStripped !== nextPrompt) {
@@ -337,7 +353,7 @@ export function createThinkingReplayGuard(): LanguageModelMiddleware {
         if (!kind) {
           throw error;
         }
-        recoverFromThinkingReplayRejection(kind, error, model);
+        recoverFromThinkingReplayRejection(kind, error, model, endpointKey);
         return await model.doStream({
           ...params,
           prompt: stripAllReasoningIntegrity(params.prompt),
@@ -353,7 +369,7 @@ export function createThinkingReplayGuard(): LanguageModelMiddleware {
         if (!kind) {
           throw error;
         }
-        recoverFromThinkingReplayRejection(kind, error, model);
+        recoverFromThinkingReplayRejection(kind, error, model, endpointKey);
         return await model.doGenerate({
           ...params,
           prompt: stripAllReasoningIntegrity(params.prompt),
@@ -363,10 +379,16 @@ export function createThinkingReplayGuard(): LanguageModelMiddleware {
   };
 }
 
-/** 包装语言模型（anthropic 路径入口使用：跨模型预剥 + 签名类 400 自恢复 + 端点级回放闩锁） */
-export function withThinkingReplayGuard(model: LanguageModelV3): LanguageModelV3 {
+/**
+ * 包装语言模型（anthropic 路径入口使用：跨模型预剥 + 签名类 400 自恢复 + 端点级回放闩锁）
+ * @param endpointKey 端点身份（baseUrl）；并入闩锁键，换端点自然分新（端点级 subkey）
+ */
+export function withThinkingReplayGuard(
+  model: LanguageModelV3,
+  endpointKey?: string,
+): LanguageModelV3 {
   return wrapLanguageModel({
     model,
-    middleware: createThinkingReplayGuard(),
+    middleware: createThinkingReplayGuard(endpointKey),
   });
 }

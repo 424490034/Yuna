@@ -451,6 +451,16 @@ export class ProviderService {
       } else {
         await deleteApiKey(accountId);
       }
+      // info 凭据轮换：换 key 后重置账号级状态（清 runtimeConfig 缓存 + 鉴权轮换态），
+      // info 避免换 key 后仍沿用旧失效配置/模型目录（GAP-6）。
+      // info 动态 import 断循环依赖（AiRuntimeCore → resolveRuntimeConfig → 本模块）；fire-and-forget 不阻塞保存
+      void import('../../../aiRuntime/core/credentialRotationReset')
+        .then(({ resetAccountStateOnCredentialChange }) => {
+          resetAccountStateOnCredentialChange('provider-service.updateAccount');
+        })
+        .catch(() => {
+          // info 重置失败不阻断凭据保存主流程（下次 resolve 仍会自然重读）
+        });
     }
 
     return (await getProviderAccount(accountId)) ?? nextAccount;
