@@ -1,14 +1,17 @@
 /**
  * Proxy Stream Service
  *
- * 将 API Gateway 请求通过 SystemAiAgent.streamChat() 路由到 AI 运行时。
- * 适配：移除 AiStreamManager.streamPrompt() 和 SseListener，
- * 改为调用 SystemAiAgent.streamChat()。
+ * 将 API Gateway 请求通过系统轮次装配层路由到 AI 运行时。
+ * 适配：不依赖旧域 Agent，直接复用 core 压缩/提示词组装/streamChat 管线。
  */
 
 import { aiLogger } from '../../logger';
 import { resolveRuntimeConfigForAccount } from '../core/resolveAIAssistantRuntimeConfig';
-import { SystemAiAgent, type SystemChatOptions } from '../agents/SystemAiAgent';
+import {
+  createSystemToolSet,
+  streamSystemTurn,
+  type SystemTurnOptions,
+} from './systemTurnCore';
 import type { AnyAgentTool } from '../../ai/tools/_shared/toolTypes';
 import type { ModelMessage, ToolSet, ToolChoice, UIMessage, UIMessageChunk } from 'ai';
 import { v4 as uuidv4 } from 'uuid';
@@ -336,12 +339,8 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
     params,
   );
 
-  // 4. 调用 SystemAiAgent
-  const agent = SystemAiAgent.getInstance();
-
-  // 构建工具适配器（内置工具 + 客户端透传工具）
-  const rawTools: AnyAgentTool[] = [];
-  const builtinToolSet = agent.createToolAdapter(rawTools, {
+  // 4. 组装请求级运行时配置（按请求指定账户，跳过全局配置解析）
+  const runtimeConfig = {
     ...providerRuntimeConfig,
     providerKey: providerId,
     modelId,
@@ -351,13 +350,17 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
     apiKey: providerRuntimeConfig.apiKey,
     apiProtocol: providerRuntimeConfig.apiProtocol,
     vendorId: providerRuntimeConfig.vendorId,
-  });
+  };
+
+  // 构建工具适配器（内置工具 + 客户端透传工具）
+  const rawTools: AnyAgentTool[] = [];
+  const builtinToolSet = createSystemToolSet(rawTools, runtimeConfig);
   const toolSet: ToolSet = clientToolSet
     ? { ...builtinToolSet, ...clientToolSet }
     : builtinToolSet;
 
-  // info P0-2 组装透传给 SystemAiAgent 的生成参数
-  const chatOptions: SystemChatOptions = {
+  // info P0-2 组装透传给系统轮次的生成参数
+  const chatOptions: SystemTurnOptions = {
     temperature: streamOptions.temperature,
     topP: streamOptions.topP,
     maxTokens: streamOptions.maxOutputTokens,
@@ -513,33 +516,21 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
         }, STARTUP_TIMEOUT_MS);
 
         try {
-          // 调用 SystemAiAgent.streamChat，使用组合信号（HTTP 请求信号 + 流取消信号）
+          // 调用系统轮次装配层，使用组合信号（HTTP 请求信号 + 流取消信号）
           const combinedSignal =
             signal && streamSignal
               ? AbortSignal.any([signal, streamSignal])
               : (signal ?? streamSignal);
-          const { streamResult } = await agent.streamChat(
+          const { streamResult } = await streamSystemTurn({
             systemPrompt,
             userMessage,
-            toolSet,
-            combinedSignal,
+            tools: toolSet,
+            signal: combinedSignal,
             contextMessages,
-            {
-              ...providerRuntimeConfig,
-              providerKey: providerId,
-              modelId,
-              accountId: providerRuntimeConfig.accountId,
-              modelRef: `${providerId}/${modelId}`,
-              baseUrl: providerRuntimeConfig.baseUrl,
-              apiKey: providerRuntimeConfig.apiKey,
-              apiProtocol: providerRuntimeConfig.apiProtocol,
-              vendorId: providerRuntimeConfig.vendorId,
-            },
+            runtimeConfig,
             rawTools,
-            undefined,
-            undefined,
-            chatOptions,
-          );
+            options: chatOptions,
+          });
 
           // 从 fullStream 读取并转换为 UIMessageChunk 格式
           let textId = `text-${uuidv4().slice(0, 8)}`;
@@ -743,28 +734,16 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
 
   // 非流式响应
   try {
-    const { streamResult, collectResult } = await agent.streamChat(
+    const { streamResult, collectResult } = await streamSystemTurn({
       systemPrompt,
       userMessage,
-      toolSet,
+      tools: toolSet,
       signal,
       contextMessages,
-      {
-        ...providerRuntimeConfig,
-        providerKey: providerId,
-        modelId,
-        accountId: providerRuntimeConfig.accountId,
-        modelRef: `${providerId}/${modelId}`,
-        baseUrl: providerRuntimeConfig.baseUrl,
-        apiKey: providerRuntimeConfig.apiKey,
-        apiProtocol: providerRuntimeConfig.apiProtocol,
-        vendorId: providerRuntimeConfig.vendorId,
-      },
+      runtimeConfig,
       rawTools,
-      undefined,
-      undefined,
-      chatOptions,
-    );
+      options: chatOptions,
+    });
 
     // 消费流：将 fullStream 事件喂给适配器
     for await (const part of streamResult.fullStream) {
