@@ -51,13 +51,13 @@
 - [ ] P2-7c **`rawTools` 空值单点风险（P2-7a 评审登记）**：`streamChat` 仅在 `params.rawTools` 非空时重建内置/Registry 工具集，调用方漏传 `rawTools` 会整体丢失内置工具；需在 core 统一兜底或显式断言
 - [x] P2-8 终端三模式分流：claude/opencode 走 yuna ACP 原生（`codeCliAcp`），resident 走 ide 轮次
 - [x] P2-8a **信封覆盖补齐（R19）**：`cwd`/`terminalTitle`/`sessionKey` 白名单 + `chat:editResend`/`team`/`queue` 承载均已完成
-- [ ] P2-9 浏览器域接入：yuna 内置浏览器 `screenshotPage`/`capturePage` 产物注册为 `screenshotId`；Edge 侧栏当前标签 `{url,title}` 进 `featureContext.browserTab`
+- [ ] P2-9 浏览器域接入：rowserTab 已随 P2-12c 接线；screenshotId（yuna 内置浏览器产物）仍待接
 - [x] P1-14 **旧内核事件映射（阻断验收）**：pendingApprovals → 审批卡、thinking/toolParts/files/tokenUsage → 面板投影、过滤尾部空 assistant；三入口共用 helper
 - [x] P1-17 **thinking 结构化渲染（需改 packages/ide）**：yuna 持久化 `ChatMessage` 增加 `thinking` 字段，`ChatMarkdown`/消息行渲染结构化思考折叠块；完成后移除 P1-14 的引用块临时降级，统一持久化 thinking 与 live streamingStore 渲染
 - [x] P1-15 **模型与设置注入**：defaultModel/modelPickerItems/pplyLoadedSettings 在无 window.yunaShell 时的降级与桥接
 - [x] P1-16 **模型选择浮层**：四入口宿主接 `modelPickerOpen` + 模型锚点 ref + `onModelChange` + `ModelPickerDropdown`（panelEntry 门面导出）；弹层 `getContainer` 固定到 `.yuna-scope`，避免 portal 逃逸/被其他窗口遮挡
 - [ ] P1-16b **Composer 其余浮层装配**：从 panelEntry 暴露 +/@/斜杠/知识库/技能/图片/拖拽所需门面
-- [ ] P1-17b 门审批续跑写 thinking：`persistResumedTurn` / `replayPartsIntoBuilder` 当前丢弃 reasoning（P1-17 登记）
+- [x] P1-17b 门审批续跑写 thinking：`persistResumedTurn` / `replayPartsIntoBuilder` 当前丢弃 reasoning（P1-17 登记）
 - [x] P2-5b dialog 预注册与队列：page 级监听/队列、全动作让出、fill/navigate/drag 赛跑（hover/scroll 过程弹窗接受风险）
 - [x] P1-12 **antd 弹层作用域收敛**：面板内 Select/Dropdown/Modal 设 getPopupContainer 到 .yuna-scope，避免 portal 逃逸作用域
 - [ ] P1-12b VoidSelect 弹层作用域（PlanReviewPanel，主应用内 portal body 逃逸）
