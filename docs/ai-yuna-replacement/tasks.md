@@ -44,15 +44,17 @@
 - [x] P2-3 **terminal 域行为重建**：三模式系统提示词（resident/claude/opencode 三个 md）迁 ide 侧 + cwd/terminalTitle 上下文拼接 + `terminalTools`(10.3KB) 接入 ide 工具集 + `terminalIpcBridge`(6.9KB) 快照注入（复用既有 `terminalSnapshot` 管线）
 - [x] P2-4 **wallpaper 域行为重建**：系统提示词迁 ide 侧 + 5 个壁纸工具（`ai/tools/wallpaper/*`，实现不删）注册进 ide 工具集
 - [x] P2-5 **yuna browser 动作补齐**：`playwrightTool.ts` 新增 `drag`（对照 `pageDragTool`，可复用 `humanizedActions` 的 mouse.down/up 序列）与 `dialog`（对照 `pageHandleDialogTool`，接 `page.on('dialog')`），含行为测试；并验证 `fill` 与旧逐字 `type` 的语义差异可接受
-- [ ] P2-6 **核心共用模块改造（D6）**：`core/agentLifecycle.ts` / `core/promptAssembler.ts` / `core/tools/toolExecutor.ts` / `core/stream/context/{EdgeChatContextProvider,edgeSteerContinuation}.ts` / `nodeServer/server/ai/shared/streamChat.ts` / `nodeServer/router/terminal/sessions.ts` / `nodeServer/server/ai/sessions.ts` 改指 yuna 或裁剪旧分支
-- [ ] P2-7 **gateway 摘除旧域 agent 依赖（D5）**：`gateway/proxyStream.ts` 依赖 `agents/SystemAiAgent` → 换 yuna 等价链路或裁剪旧分支
+- [x] P2-6 **核心共用模块改造（D6）**：`core/agentLifecycle.ts` / `core/promptAssembler.ts` / `core/tools/toolExecutor.ts` / `core/stream/context/{EdgeChatContextProvider,edgeSteerContinuation}.ts` / `nodeServer/server/ai/shared/streamChat.ts` / `nodeServer/router/terminal/sessions.ts` / `nodeServer/server/ai/sessions.ts` 改指 yuna 或裁剪旧分支
+- [x] P2-7 **gateway 摘除旧域 agent 依赖（D5）**：`gateway/proxyStream.ts` 依赖 `agents/SystemAiAgent` → 换 yuna 等价链路或裁剪旧分支
+- [ ] P2-7a **Gateway 客户端工具透传（P2-7 登记）**：`AiRuntimeCore.streamChat` 在 `rawTools` 非空时按其重建 ToolSet，`params.tools` 中 `converter.toAiSdkTools` 产出的客户端工具被忽略；需合并 `params.tools` 或转 `AnyAgentTool` 透传，并补网关工具调用端到端回归
 - [ ] P2-8 终端三模式分流：claude/opencode 走 yuna ACP 原生（`codeCliAcp`），resident 走 ide 轮次
 - [x] P2-8a **信封覆盖补齐（R19）**：`cwd`/`terminalTitle`/`sessionKey` 白名单 + `chat:editResend`/`team`/`queue` 承载均已完成
 - [ ] P2-9 浏览器域接入：yuna 内置浏览器 `screenshotPage`/`capturePage` 产物注册为 `screenshotId`；Edge 侧栏当前标签 `{url,title}` 进 `featureContext.browserTab`
 - [x] P1-14 **旧内核事件映射（阻断验收）**：pendingApprovals → 审批卡、thinking/toolParts/files/tokenUsage → 面板投影、过滤尾部空 assistant；三入口共用 helper
 - [x] P1-17 **thinking 结构化渲染（需改 packages/ide）**：yuna 持久化 `ChatMessage` 增加 `thinking` 字段，`ChatMarkdown`/消息行渲染结构化思考折叠块；完成后移除 P1-14 的引用块临时降级，统一持久化 thinking 与 live streamingStore 渲染
-- [ ] P1-15 **模型与设置注入**：defaultModel/modelPickerItems/pplyLoadedSettings 在无 window.yunaShell 时的降级与桥接
-- [ ] P1-16 **Composer 浮层装配**：从 panelEntry 暴露 +/@/斜杠/知识库/技能/图片/拖拽所需门面
+- [x] P1-15 **模型与设置注入**：defaultModel/modelPickerItems/pplyLoadedSettings 在无 window.yunaShell 时的降级与桥接
+- [ ] P1-16 **模型选择浮层**：四入口宿主接 `modelPickerOpen` + 模型锚点 ref + `onModelChange` + `ModelPickerDropdown`（panelEntry 门面导出）；弹层 `getContainer` 固定到 `.yuna-scope`，避免 portal 逃逸/被其他窗口遮挡
+- [ ] P1-16b **Composer 其余浮层装配**：从 panelEntry 暴露 +/@/斜杠/知识库/技能/图片/拖拽所需门面
 - [ ] P1-17b 门审批续跑写 thinking：`persistResumedTurn` / `replayPartsIntoBuilder` 当前丢弃 reasoning（P1-17 登记）
 - [x] P2-5b dialog 预注册与队列：page 级监听/队列、全动作让出、fill/navigate/drag 赛跑（hover/scroll 过程弹窗接受风险）
 - [ ] P1-12 **antd 弹层作用域收敛**：面板内 Select/Dropdown/Modal 设 getPopupContainer 到 .yuna-scope，避免 portal 逃逸作用域
@@ -82,9 +84,9 @@
 ### 主进程（G1-G4 分组，按依赖顺序，每组删除前跑 import 图校验 + 全量测试）
 
 - [ ] P4-5 **G1**：`aiRuntime/runtimes/claudeCode/**`（49 文件 ~935KB）+ `registerDrivers` 移除该 driver；**前置**：`aiRuntime/agentSession/**` 的 4 处 claudeCode 耦合（types / ToolApprovalRegistry / queryOptions.cleanupSession / sessionFileSweep）已摘除或整体退场（D3）
-- [ ] P4-6 **G2**：旧域 agent 聊天装配层（6 个 `*AiAgent.ts` + `createFeatureAgent.ts` + `featureAgentModelResolution.ts` + `agents/shared/{featureAgent,featureChatParams}`）+ `nodeServer/server/{edge,terminal,wallpaper,desktop,app}/ai/chat.ts` + `nodeServer/server/ai/{sessions,unifiedStreamChat,featureAgent,agentSession*,subagent}` 路由；**前置**：P2-6 core 共用模块改造完成；**保留** `agents/{wallpaper,desktop}/*Tools` 与非聊天 AI 路由（壁纸分类/推荐/风格匹配、桌面整理/建议）
+- [ ] P4-6 **G2**：旧域 agent 聊天装配层（6 个 `*AiAgent.ts` + `createFeatureAgent.ts` + `featureAgentModelResolution.ts` + `agents/shared/{featureAgent,featureChatParams}`）+ `nodeServer/server/{edge,terminal,wallpaper,desktop,app}/ai/chat.ts` + `nodeServer/server/ai/{sessions,unifiedStreamChat,featureAgent,agentSession*,subagent}` 路由；**前置**：P2-6 core 共用模块改造完成；**同时前置**：① `agents/edge/types.ts` 的 `FeatureChatParams` 类型来源随本组迁移（其 re-export 会使 `core/promptAssembler.ts` / `ai/shared/streamChat.ts` 静态编译链在 G2 后断裂）；② G3b（P4-8）需前置或同批（`EdgeChatContextProvider` 运行时依赖 `agents/EdgeAiAgent`，无法在不改 `dispatch` 装配的前提下解耦）；**保留** `agents/{wallpaper,desktop}/*Tools` 与非聊天 AI 路由（壁纸分类/推荐/风格匹配、桌面整理/建议）
 - [ ] P4-7 **G3a**（前置补充：dialog 需在 click/press_key 预注册并做真实站点抽样，见 R18）：`agents/edge/edgePlaywright/tools/**`（10 个 page 工具）+ `promptTemplates.ts` + `elementContext.ts`；**前置**：P2-5 `drag`/`dialog` 已补齐并通过行为测试；**保留** edgePlaywright 浏览器底座（`edgeViewRegistry`（`main.ts:39` import）/ `edgePlaywrightWire`（`main.ts:907` + `edge/settings.ts`）/ `edgeSession` / `edgeViewGroup` / inspector / debugger / networkFilter 等 ~20 文件）
-- [ ] P4-8 **G3b**：`core/stream/**` 执行链（StreamManager / ChatContextProvider / AgentChatContextProvider / dispatch / edgeSteerContinuation / listeners / lifecycle / pipeStreamLoop / compactReplay / chunkConverter 等 34 文件 ~313KB）；**保留** `core/stream/types.ts`（`ai/utils/interaction.ts`、`channels/ChannelAdapterListener.ts`、`edge/ai/streamInspect.ts` 三处纯类型引用）
+- [ ] P4-8 **G3b**：`core/stream/**` 执行链（StreamManager / ChatContextProvider / AgentChatContextProvider / dispatch / edgeSteerContinuation / listeners / lifecycle / pipeStreamLoop / compactReplay / chunkConverter 等 34 文件 ~313KB）；**前置/同批**：与 G2（P4-6）同步执行（`EdgeChatContextProvider` 运行时依赖 `EdgeAiAgent`，必须随执行链删除而非解耦）；**保留** `core/stream/types.ts`（`ai/utils/interaction.ts`、`channels/ChannelAdapterListener.ts`、`edge/ai/streamInspect.ts` 三处纯类型引用）
 - [ ] P4-9 **G4**：`aiRuntime/mastra/**`（实测仅 `mastraInstance.ts`）+ `agents/subagents` 的 Mastra 专属部分（`mastraAgentFactory` / `mastraToolAdapter` / `mastraProviderRegistry` / `mastraModelResolver`，共 5 文件）；**前置**：P2-7 gateway 已摘除 `SystemAiAgent` 依赖；**保留** subagent 注册表本体（`SkillService` + AgentManager 依赖）
 - [ ] P4-10 **保留清单校验**：按 import 图自动校验 `codeCli` / `gateway` / `observability` / `mcp` / `channels` / `core/stream/types` / `edgeIpc` / `edgePlaywright` 浏览器底座 / `agents/{wallpaper,desktop}/*Tools` + `ai/tools/{wallpaper,desktop}/*` / `runtimes/dsh` / `core/{session,sessionManager,tools,types}` / `agents/subagents` 注册表 零误删
 
