@@ -23,6 +23,14 @@ import {
   type FeatureEnvelopeQueueItem,
   type FeatureTurnInput,
 } from './featureRouting';
+// info 终端域 claude/opencode 分流到 yuna ACP（resident/非终端保持 ide 轮次）
+import {
+  closeTerminalAcpSession,
+  isTerminalAcpTurnActive,
+  resolveTerminalChatRoute,
+  startTerminalAcpChat,
+  stopTerminalAcpChat,
+} from './terminalAcpRouting';
 import {
   abortIdeChat,
   compactHistoryForModelSend,
@@ -1418,7 +1426,7 @@ async function rewindThreadToMessage(
   threadId: string,
   targetMessageId: string,
 ): Promise<RewindResult> {
-  if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+  if (isThreadBusyIncludingAcp(threadId)) {
     return { ok: false, error: 'chat-in-flight' };
   }
   const ctx = sessionStoreContext(threadId);
@@ -3219,10 +3227,15 @@ function hasActiveSubAgentTaskForThread(threadId: string): boolean {
   );
 }
 
+/** 判定线程是否有进行中的写回合（ide 轮 / 团队 / 终端 ACP；并发写 thread/JSONL 的统一守卫） */
+function isThreadBusyIncludingAcp(threadId: string): boolean {
+  return isIdeChatRunning(threadId) || isTeamSessionRunning(threadId) || isTerminalAcpTurnActive(threadId);
+}
+
 /** 判定线程是否完全空闲（最严齐活：出队唯一放行条件；默认拒绝） */
 function isThreadFullyIdle(threadId: string): boolean {
-  // info 对话轮 / 团队会话运行中
-  if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+  // info 对话轮 / 团队会话 / 终端 ACP 会话运行中
+  if (isThreadBusyIncludingAcp(threadId)) {
     return false;
   }
   // info 运行中后台任务未结算
@@ -3260,7 +3273,7 @@ function isThreadFullyIdle(threadId: string): boolean {
  * 返回 null 表示可持续出队。
  */
 function describePersistentDrainBlocker(threadId: string): string | null {
-  if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+  if (isThreadBusyIncludingAcp(threadId)) {
     return 'turn';
   }
   if (hasActiveSubAgentTaskForThread(threadId)) {
@@ -3310,7 +3323,7 @@ function scheduleQueueDrain(threadId: string, attempt = 0): void {
       return;
     }
     // info 仅对「运行态尚未摘除」重试：其余阻塞源（后台任务/后续轮/子 Agent/门）均有各自触发
-    if (attempt < 20 && (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId))) {
+    if (attempt < 20 && isThreadBusyIncludingAcp(threadId)) {
       scheduleQueueDrain(threadId, attempt + 1);
     }
   }, attempt === 0 ? 0 : 250);
@@ -3554,7 +3567,7 @@ function readContinuationChannelFlags(threadId: string): {
     snap.pendingInteractions[threadId] ?? [],
   );
   return {
-    isRunning: isIdeChatRunning(threadId) || isTeamSessionRunning(threadId),
+    isRunning: isThreadBusyIncludingAcp(threadId),
     hasPendingUserInput: hasQueuedUserInput || (!!last && last.role === 'user'),
     hasRunningAsyncJobs: hasRunningAsyncJobsForThread(threadId),
     hasPendingFollowUps: hasPendingFollowUps(threadId),
@@ -4971,7 +4984,7 @@ async function runCompactionForThread(
     // info 恢复链（ignoreRunningGuard）豁免首道守卫：压缩由失败轮自身发起，无交错对象
     if (
       !opts?.ignoreRunningGuard &&
-      (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId))
+      isThreadBusyIncludingAcp(threadId)
     ) {
       return { compacted: false, blockedReason: '当前会话正在运行，请等待本轮完成后再次执行 /compact' };
     }
@@ -5004,7 +5017,7 @@ async function runCompactionForThread(
       opts?.notice === true,
     );
     // info 压缩 LLM 调用期间可能已有轮次启动：改写前二次确认空闲，防与在跑轮次落库交错
-    if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+    if (isThreadBusyIncludingAcp(threadId)) {
       return { compacted: false, blockedReason: '当前会话已开始新的轮次，请稍后再次执行' };
     }
     const retainedFrom = compacted.retainedFrom;
@@ -5121,8 +5134,8 @@ function schedulePostTurnCompaction(
 ): void {
   void (async () => {
     try {
-      // info 竞态防护：线程已有进行中轮次时跳过（发送前压缩兜底）
-      if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+      // info 竞态防护：线程已有进行中轮次（含终端 ACP）时跳过（发送前压缩兜底）
+      if (isThreadBusyIncludingAcp(threadId)) {
         return;
       }
       if (!opts?.force) {
@@ -5289,7 +5302,7 @@ function startChatSend(
   if (isGoalCommandText(text)) {
     return interceptGoalCommand(yunaWinId, threadId, text);
   }
-  if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+  if (isThreadBusyIncludingAcp(threadId)) {
     // info 上轮 abort 语义的保守版：团队收尾窗口（delivering→onFinish 落库间）
     // info 拒绝并发 agent 轮，避免新轮写库与团队 onFinish 落库交错乱序
     return { ok: false, error: 'chat-in-flight' };
@@ -5299,6 +5312,27 @@ function startChatSend(
   const thread = snapshot.threads.find((t) => t.id === threadId);
   if (!thread) {
     return { ok: false, error: 'thread-not-found' };
+  }
+
+  // info 终端域 claude/opencode 分流到 yuna ACP：会话复用 threadId，用户消息与事件由 ACP 层承载；
+  // info resident / 非终端 / 缺失 mode 保持原 ide 轮次（行为不变）
+  const terminalRoute = resolveTerminalChatRoute(
+    featureEnvelope.value.featureType,
+    featureEnvelope.value.featureContext,
+  );
+  if (terminalRoute.engine === 'acp') {
+    // info 记住派发窗口：队列出队等旁路派发时事件仍能回到发起窗口
+    rememberThreadWin(threadId, yunaWinId);
+    return startTerminalAcpChat({
+      threadId,
+      yunaWinId,
+      mode: terminalRoute.mode,
+      text: creatorRole && !text.trim() ? creatorUserNote : text,
+      // info 终端 cwd 优先（信封），缺省回落到线程工作区根
+      cwd:
+        featureEnvelope.value.featureContext?.cwd ??
+        resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId),
+    });
   }
 
   // info 落库门
@@ -5825,6 +5859,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       abortTeamSessionIfRunning(threadId);
       // info 联动删除团队持久化记录（避免恢复链路读到孤儿团队快照）
       removeIdeTeamSessionRecord(threadId);
+      // info 终端域 ACP 会话联动关闭（无渲染层 binding 时同样需要；解除进程级路由标记）
+      closeTerminalAcpSession(threadId);
       // info 联动解锁挂起交互门（abortIdeChat 已触发 abort 信号，此处兜底清理注册表）
       abortInteractionWaitersForThread(threadId);
       // info 联动清理线程快照（磁盘快照残留会导致误回滚）
@@ -6402,6 +6438,10 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         queueAbortPolicyByThread.set(threadId, 'keep-head');
         abortIdeChat(threadId);
         abortTeamSessionIfRunning(threadId);
+      } else if (isTerminalAcpTurnActive(threadId)) {
+        // info 终端 ACP 回合：停止后由队列调度/看门狗续发队首（ACP 无 onSettled 钩子可承载 keep-head）
+        stopTerminalAcpChat(threadId);
+        scheduleQueueDrain(threadId);
       } else {
         abortIdeChat(threadId);
         scheduleQueueDrain(threadId);
@@ -6438,6 +6478,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       resetThreadLoopGuard(threadId);
       // info 团队会话联动取消（无团队会话时 no-op）
       abortTeamSessionIfRunning(threadId);
+      // info 终端域 ACP 回合联动取消（中止后终态映射为 done，不弹错误气泡）
+      stopTerminalAcpChat(threadId);
       return { ok: true };
     }
     // info 进程级暂停门：开启暂停（幂等；已暂停时返回当前态）
@@ -6809,8 +6851,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       if (!threadId || !Number.isInteger(visibleIndex) || visibleIndex < 0) {
         return { ok: false, error: 'invalid-resend-payload' };
       }
-      // info 与 chat:send 同款运行中守卫：进行中重发会截断历史造成孤儿消息/乱序（含团队会话）
-      if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+      // info 与 chat:send 同款运行中守卫：进行中重发会截断历史造成孤儿消息/乱序（含团队/终端 ACP）
+      if (isThreadBusyIncludingAcp(threadId)) {
         return { ok: false, error: 'chat-in-flight' };
       }
       const snapshot = readSnapshot();

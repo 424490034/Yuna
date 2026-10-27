@@ -29,6 +29,30 @@ export function setAcpEventPublisher(publish: (payload: AcpEventPayload) => void
   eventPublisher = publish;
 }
 
+// info ACP 事件旁路监听（终端域路由桥接消费；与窗口广播并行）
+const eventTaps = new Set<(payload: AcpEventPayload) => void>();
+
+// info 注册 ACP 事件监听（返回退订函数）
+export function addAcpEventTap(tap: (payload: AcpEventPayload) => void): () => void {
+  eventTaps.add(tap);
+  return () => {
+    eventTaps.delete(tap);
+  };
+}
+
+// info 终端域路由线程集合（这类线程不写渲染层可见 binding，终端面板继续消费 chat 事件契约）
+const terminalRoutedThreads = new Set<string>();
+
+// info 标记线程走终端域 ACP 路由
+export function markTerminalRoutedThread(threadId: string): void {
+  terminalRoutedThreads.add(threadId);
+}
+
+// info 解除终端域路由标记（会话关闭/线程删除联动；防进程级粘滞）
+export function unmarkTerminalRoutedThread(threadId: string): void {
+  terminalRoutedThreads.delete(threadId);
+}
+
 // info 启动接线：广播注入 + 孤儿进程收割（应用启动时调用一次）
 export async function initCodeCliAcp(): Promise<void> {
   // info 广播：复用 yuna 多窗口广播通道（ide-chat:event 消费端按 source 过滤）
@@ -91,9 +115,23 @@ export async function initCodeCliAcp(): Promise<void> {
 function getService(): CodeCliAcpService {
   if (!serviceInstance) {
     serviceInstance = new CodeCliAcpService({
-      publish: (payload) => eventPublisher(payload),
+      publish: (payload) => {
+        eventPublisher(payload);
+        // info 旁路监听：事件桥接映射为 chat 流事件（异常不影响窗口广播）
+        for (const tap of [...eventTaps]) {
+          try {
+            tap(payload);
+          } catch {
+            // info 监听异常静默（不阻塞其它消费者）
+          }
+        }
+      },
       // info T20：binding 变更回写会话存储（sid 固化/gen 递增/配置变更）
       onBindingPersist: (binding) => {
+        // info 终端域路由线程不暴露 binding：渲染层仍按 chat:send 契约消费事件
+        if (terminalRoutedThreads.has(binding.threadId)) {
+          return;
+        }
         try {
           // eslint-disable-next-line @typescript-eslint/no-require-imports
           const { persistIdeAcpBinding } = require('../ideAsync/chatRpc') as typeof import('../ideAsync/chatRpc');
@@ -545,6 +583,8 @@ export async function acpCloseHandler(rawInput: unknown): Promise<{ ok: true } |
     const input = unwrapInput<{ threadId: string }>(rawInput);
     const threadId = requireThreadId(input?.threadId);
     await getService().closeSession(threadId);
+    // info 终端域路由标记随会话关闭解除（防进程级粘滞抑制后续 binding 持久化）
+    unmarkTerminalRoutedThread(threadId);
     // info T20：关闭会话解除线程绑定（会话锁定语义 = 删除会话才解绑）
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -612,4 +652,55 @@ export function setAcpServiceForTest(service: CodeCliAcpService | null): void {
 // info 供测试探针：合成 spawn 规格（覆盖安装态分支 envMode 产出断言）
 export function getSpawnSpecForTest(cliId: CodeCli): Promise<CliSpawnSpec> {
   return getSpawnSpecInternal(cliId);
+}
+
+// info 终端域 ACP：确保会话（复用 yuna threadId 作为 ACP 会话键；不写渲染层可见 binding）
+export async function acpEnsureTerminalSession(
+  threadId: string,
+  cliId: CodeCli,
+  cwd?: string,
+): Promise<AcpSessionInit> {
+  const checkedThreadId = requireThreadId(threadId);
+  // info 显式 cwd 必须存在（非法直接拒绝，防 CLI 工具链整体错位）；缺省由 spawn 规格兜底
+  let resolvedCwd: string | undefined;
+  if (typeof cwd === 'string' && cwd.length > 0) {
+    if (!existsSync(cwd)) {
+      throw new AcpServiceError('unknown', `工作目录不存在: ${cwd}`);
+    }
+    resolvedCwd = cwd;
+  }
+  markTerminalRoutedThread(checkedThreadId);
+  return getService().ensureSession(checkedThreadId, cliId, resolvedCwd);
+}
+
+// info 终端域 ACP：开回合（promise 随回合终结收敛；终态经 turn_finished 事件承载）
+export function acpPromptTerminal(threadId: string, text: string): Promise<void> {
+  const service = getService();
+  const checkedThreadId = requireThreadId(threadId);
+  // info 会话缺失属启动阶段失败：上抛给路由层显式报错（不静默等待）
+  if (!service.getSnapshot(checkedThreadId)) {
+    return Promise.reject(new AcpServiceError('unknown', 'no acp session'));
+  }
+  return service.prompt(checkedThreadId, [{ type: 'text', text }]).then(() => undefined);
+}
+
+// info 终端域 ACP：停止回合（cancel + 3s 升级 kill 由 service 处理）
+export function acpStopTerminal(threadId: string): void {
+  getService().stopTurn(threadId);
+}
+
+// info 终端域 ACP：关闭会话（线程删除等联动；kill 进程 + 解除路由标记）
+export async function acpCloseTerminal(threadId: string): Promise<void> {
+  unmarkTerminalRoutedThread(threadId);
+  await getService().closeSession(threadId);
+}
+
+// info 终端域 ACP：权限应答（epoch 校验由权限路由器完成）
+export function acpAnswerTerminalPermission(
+  threadId: string,
+  toolCallId: string,
+  optionId: string,
+  epoch: number,
+): boolean {
+  return getService().answerPermission(threadId, toolCallId, optionId, epoch);
 }

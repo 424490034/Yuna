@@ -9,11 +9,25 @@ import './helpers/messagePortPolyfill';
 // info mock 必须先于 chatRpc 引入
 import './helpers/chatRpcMockEnv';
 
+// info ACP 层替身：terminal+claude 出队改走 ACP（回合悬挂模拟真实长回合）
+jest.mock('../../ai/codeCliAcp', () => ({
+  addAcpEventTap: jest.fn(() => () => undefined),
+  acpEnsureTerminalSession: jest.fn(async () => undefined),
+  acpPromptTerminal: jest.fn(() => new Promise<void>(() => undefined)),
+  acpStopTerminal: jest.fn(),
+  acpCloseTerminal: jest.fn(async () => undefined),
+  acpAnswerTerminalPermission: jest.fn(() => true),
+  markTerminalRoutedThread: jest.fn(),
+}));
+
+import { CodeCli } from '../../../../../../shared/types/codeCli';
 import chatRpc, { clearIdeChatStore } from '../chatRpc';
 import {
   runIdeChatTurn,
   isIdeChatRunning,
 } from '../../../../aiRuntime/ide/chat/ideChatService';
+import { acpEnsureTerminalSession, acpPromptTerminal } from '../../ai/codeCliAcp';
+import { clearTerminalAcpTurn } from '../terminalAcpRouting';
 import { readFeatureEnvelopeFields } from '../featureRouting';
 
 type ChatProps = Parameters<typeof chatRpc>[0];
@@ -49,12 +63,6 @@ const TERMINAL_ENVELOPE = {
   },
 } as const;
 
-/** 取最近一次轮次派发选项 */
-function lastTurnOptions(): EnvelopeCarrier {
-  const call = (runIdeChatTurn as jest.Mock).mock.calls.at(-1);
-  return (call?.[0] ?? {}) as EnvelopeCarrier;
-}
-
 let threadId = '';
 
 beforeEach(async () => {
@@ -82,10 +90,13 @@ describe('queue:enqueue → 出队信封保真', () => {
 
     (isIdeChatRunning as jest.Mock).mockReturnValue(false);
     await chatRpc(makeChatProps('queue:resume', [{ threadId }]));
+    await new Promise((resolve) => setImmediate(resolve));
 
-    const options = lastTurnOptions();
-    expect(options.featureType).toBe('terminal');
-    expect(options.featureContext).toEqual(TERMINAL_ENVELOPE.featureContext);
+    // info terminal+claude 出队走 ACP：信封 cwd 透传，正文进入 ACP prompt，不派发 ide 轮次
+    expect(runIdeChatTurn).not.toHaveBeenCalled();
+    expect(acpEnsureTerminalSession).toHaveBeenCalledWith(threadId, CodeCli.CLAUDE_CODE, 'd:/repo');
+    expect(acpPromptTerminal).toHaveBeenCalledWith(threadId, '排队消息');
+    clearTerminalAcpTurn(threadId);
   });
 
   it('非法信封拒绝入队且队列保持为空', async () => {
