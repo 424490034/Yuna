@@ -1,4 +1,4 @@
-// info 旧内核消息内容编码：思考块 / 工具协议 / 附件 / Token 用量
+// info 旧内核消息内容编码：思考字段 / 工具协议 / 附件 / Token 用量
 import type { AgentChatPanelProps } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import type { YuanMessagePart } from '../../../components/ai/shared/types/parts';
 import type { YunaPanelChatMessage, YunaPanelTokenUsage } from './types';
@@ -32,8 +32,7 @@ interface ToolPartView {
   data: ToolPartDataView;
 }
 
-// info 思考块标题（面板无持久化 thinking 字段，按引用块投影）
-const THINKING_HEADER = '> **思考**';
+// info 思考字段由面板折叠块渲染，内容层不再做引用块投影
 // info 工具结果闭合标记（面板协议解析边界）
 const TOOL_RESULT_CLOSE = '</tool_result>';
 // info 工具结果闭合标记安全替换（零宽非连接符隔断）
@@ -51,16 +50,6 @@ function stringifyToolArgs(args: Record<string, unknown> | undefined): string {
 // info 转义工具名引号（避免破坏协议属性）
 function escapeToolName(name: string): string {
   return name.replace(/"/g, '&quot;');
-}
-
-// info 临时降级：面板 ChatMessage 无 thinking 字段，先投影为引用块；
-// info 结构化思考渲染待 P1-17 扩展 packages/ide 的 ChatMessage + ChatMarkdown
-function toThinkingBlock(thinking: string): string {
-  // info 去除首尾空行后的思考行
-  const lines = thinking.trim().split(/\r?\n/);
-  // info 逐行加引用前缀
-  const quoted = lines.map((line) => (line ? `> ${line}` : '>'));
-  return `${THINKING_HEADER}\n${quoted.join('\n')}`;
 }
 
 // info 读取工具 part 类型与载荷（兼容 data- 前缀旧格式）
@@ -168,13 +157,12 @@ export function mapTokenUsage(usage: YunaPanelTokenUsage | undefined): PanelUsag
     : mapped;
 }
 
-// info 单条消息转面板消息（思考 / 工具 / 正文 / 附件 / 错误）
+// info 单条消息转面板消息（思考字段透传 / 工具 / 正文 / 附件 / 错误）
 export function toPanelMessage(message: YunaPanelChatMessage): PanelMessage {
-  // info 拼接顺序：思考、工具过程、最终正文
+  // info 拼接顺序：工具过程、最终正文（思考走独立字段，由面板折叠块渲染）
   const blocks: string[] = [];
-  if (message.thinking?.trim()) {
-    blocks.push(toThinkingBlock(message.thinking));
-  }
+  // info 思考文本（去空白后透传给面板，空串不写字段）
+  const thinkingText = message.thinking?.trim() ?? '';
   // info 工具协议文本
   const protocol = toolPartsToProtocol(message.toolParts ?? []);
   if (protocol) {
@@ -202,6 +190,7 @@ export function toPanelMessage(message: YunaPanelChatMessage): PanelMessage {
     id: message.id,
     role: message.role,
     content: blocks.join('\n\n'),
+    ...(thinkingText ? { thinking: thinkingText } : {}),
     ...(errorText ? { status: 'failed' as const, error: { detail: errorText, retryable: true } } : {}),
     ...(parts ? { parts } : {}),
   };

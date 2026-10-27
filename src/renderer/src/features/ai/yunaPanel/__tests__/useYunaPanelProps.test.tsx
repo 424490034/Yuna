@@ -116,8 +116,9 @@ describe('useYunaPanelProps', () => {
     const { result } = renderHook(() => useYunaPanelProps({ chat }));
 
     expect(result.current.persistedMessages).toHaveLength(2);
-    expect(result.current.persistedMessages[1]?.content).toContain('> **思考**');
-    expect(result.current.persistedMessages[1]?.content).toContain('答案');
+    expect(result.current.persistedMessages[1]?.thinking).toBe('先想一下');
+    expect(result.current.persistedMessages[1]?.content).not.toContain('> **思考**');
+    expect(result.current.persistedMessages[1]?.content).toBe('答案');
     expect(result.current.lastTurnUsage).toEqual({ inputTokens: 3, outputTokens: 4 });
     expect(result.current.awaitingReply).toBe(false);
   });

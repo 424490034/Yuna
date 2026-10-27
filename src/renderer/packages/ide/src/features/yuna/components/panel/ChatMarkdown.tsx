@@ -46,6 +46,7 @@ import { useTypewriter } from '../../hooks/useTypewriter';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
 import { liveBlocksToAssistantSegments, type LiveAgentBlocksState } from '../../utils/liveAgentBlocks';
 import { debugLog } from '../../utils/debugLog';
+import { isDevEnv } from './devEnv';
 
 type ThinkingSegment = Extract<AssistantSegment, { type: 'thinking' }>;
 type RenderUnit =
@@ -206,6 +207,8 @@ function dropParsedStreamingFileEditWhilePreview(
 
 type Props = {
 	content: string;
+	/** 历史消息思考纯文本（折叠块数据源；实时思考仍走 liveThoughtMeta 通道） */
+	thinking?: string;
 	agentUi?: boolean;
 	planUi?: boolean;
 	workspaceRoot?: string | null;
@@ -441,6 +444,7 @@ const TypewriterMd = memo(function TypewriterMd({
 
 export const ChatMarkdown = memo(function ChatMarkdown({
 	content,
+	thinking,
 	agentUi = false,
 	planUi = false,
 	workspaceRoot,
@@ -470,6 +474,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 
 	const forcePlainMarkdown = assistantBubbleVariant === 'error';
 	const agentMarkdown = agentUi && !forcePlainMarkdown;
+	// info 历史消息思考正文（渲染层折叠块数据源；空串视为无思考）
+	const historyThinking = thinking?.trim() ?? '';
 
 	const useLiveBlockRender =
 		agentMarkdown &&
@@ -494,7 +500,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		const t0 = performance.now();
 		if (useLiveBlockRender && liveAgentBlocksState) {
 			const result = liveBlocksToAssistantSegments(liveAgentBlocksState.blocks, t);
-			if (import.meta.env.DEV) {
+			if (isDevEnv) {
 				const elapsed = performance.now() - t0;
 				if (elapsed > 8) {
 					debugLog(
@@ -505,7 +511,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 			return result;
 		}
 		const result = segmentAssistantContentUnified(parseInput, { t, planUi });
-		if (import.meta.env.DEV) {
+		if (isDevEnv) {
 			const elapsed = performance.now() - t0;
 			if (elapsed > 8) {
 				debugLog(
@@ -528,6 +534,20 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 			? ([] as AssistantSegment[])
 			: buildStreamingToolSegments(streamingToolPreview, { t });
 		const segs: AssistantSegment[] = [...filtered, ...streamingSegments];
+		// info 历史思考折叠块：实时思考通道无内容时用持久化 thinking 补位（历史已完成，计时归零）
+		if (
+			historyThinking &&
+			!liveThoughtMeta?.streamingThinking?.trim() &&
+			!segs.some((s) => s.type === 'thinking' && s.text.trim().length > 0)
+		) {
+			segs.unshift({
+				type: 'thinking',
+				id: 'history-thinking',
+				text: historyThinking,
+				startedAt: 0,
+				endedAt: 0,
+			});
+		}
 		if (
 			useLiveBlockRender &&
 			liveThoughtMeta &&
@@ -550,7 +570,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 			});
 		}
 		return segs;
-	}, [agentMarkdown, parsedSegments, t, streamingToolPreview, showAgentWorking, useLiveBlockRender, liveThoughtMeta]);
+	}, [agentMarkdown, parsedSegments, t, streamingToolPreview, showAgentWorking, useLiveBlockRender, liveThoughtMeta, historyThinking]);
 
 	const renderUnits = useMemo(() => {
 		const out: RenderUnit[] = [];
@@ -592,6 +612,15 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		turnFocusFillPx > 0 ? String(Math.max(0, turnFocusFillPx)) : undefined;
 	const rootTurnFocusFillStyle =
 		turnFocusFillPx > 0 ? { paddingBottom: `${Math.max(0, turnFocusFillPx)}px` } : undefined;
+	// info 非 agent 渲染路径的思考折叠块（错误气泡保持纯错误文案，不混入思考）
+	const historyThoughtNode =
+		historyThinking && !forcePlainMarkdown ? (
+			<ComposerThoughtBlock
+				phase="done"
+				elapsedSeconds={0}
+				chunks={[{ id: 'history-thinking', text: historyThinking }]}
+			/>
+		) : null;
 
 	if (!agentMarkdown) {
 		// info 协议原文防御：failed/error 变体等非 agent 渲染路径收到包络时改渲染可读文本，防 JSON 直出
@@ -607,6 +636,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
 					style={rootTurnFocusFillStyle}
 				>
+					{historyThoughtNode}
 					<TypewriterMd
 						text={envelopeText || t('agent.emptyStructuredReply')}
 						enabled={false}
@@ -624,6 +654,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
 				style={rootTurnFocusFillStyle}
 			>
+				{historyThoughtNode}
 				<TypewriterMd text={content} enabled={typewriter} />
 			</div>
 		);

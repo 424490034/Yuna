@@ -27,6 +27,8 @@ export interface SessionStoreMessage {
   content: string;
   // info 终态标记
   status?: string;
+  // info 本轮思考纯文本（历史折叠块数据源；旧数据缺省）
+  thinking?: string;
   // info 结构化附加字段（图片/文件引用等）
   parts?: unknown[];
   // info 旁注元数据
@@ -47,6 +49,8 @@ export interface SessionThreadMeta {
 
 // info 存储消息 entry（在 message 基础上保留渲染层附加字段）
 interface StoredMessageEntry extends MessageEntry {
+  // info 本轮思考纯文本
+  thinking?: string;
   // info 结构化附加字段
   parts?: unknown[];
   // info 旁注元数据
@@ -102,6 +106,7 @@ export function buildEntriesFromMessages(
       role: message.role as MessageEntry['role'],
       content: message.content,
       ...(message.status ? { status: message.status } : {}),
+      ...(message.thinking ? { thinking: message.thinking } : {}),
       ...(message.parts ? { parts: message.parts } : {}),
       ...(message.meta !== undefined ? { meta: message.meta } : {}),
       ...(message.usage !== undefined ? { usage: message.usage } : {}),
@@ -126,6 +131,7 @@ export function entryToStoreMessage(entry: MessageEntry | CustomMessageEntry): S
     role: entry.role,
     content: entry.content,
     ...(('status' in entry && typeof entry.status === 'string') ? { status: entry.status } : {}),
+    ...(stored.thinking ? { thinking: stored.thinking } : {}),
     ...(stored.parts ? { parts: stored.parts } : {}),
     ...(stored.meta !== undefined ? { meta: stored.meta } : {}),
     ...(stored.usage ? { usage: stored.usage } : {}),
@@ -501,6 +507,7 @@ export async function appendMessageEntry(input: {
       role: input.message.role as MessageEntry['role'],
       content: input.message.content,
       ...(input.message.status ? { status: input.message.status } : {}),
+      ...(input.message.thinking ? { thinking: input.message.thinking } : {}),
       ...(input.message.parts ? { parts: input.message.parts } : {}),
       ...(input.message.meta !== undefined ? { meta: input.message.meta } : {}),
       ...(input.message.usage !== undefined ? { usage: input.message.usage } : {}),

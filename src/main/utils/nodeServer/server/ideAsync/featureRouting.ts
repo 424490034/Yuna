@@ -5,6 +5,7 @@ import {
   type FeatureEnvelopeResult,
   type FeatureType,
 } from './featureEnvelope';
+import type { IdeChatQueueItem } from '../../../aiRuntime/ide/chat/ideChatQueue';
 
 /** 轮次特性输入（chatRpc 透传给 ide 轮次上下文的类型化载体） */
 export interface FeatureTurnInput {
@@ -13,6 +14,12 @@ export interface FeatureTurnInput {
   /** 特性上下文（仅白名单字段） */
   featureContext?: FeatureContext;
 }
+
+/** 信封可持久化字段（无信封请求为空对象，保持旧数据形状兼容） */
+export type FeatureEnvelopeFields = Partial<FeatureEnvelope>;
+
+/** 队列项信封扩展（队列项类型未纳入信封字段，按结构扩展承载并随快照持久化） */
+export type FeatureEnvelopeQueueItem = IdeChatQueueItem & FeatureEnvelopeFields;
 
 /** 终端快照注入上限（防超长快照挤占轮次上下文） */
 const TERMINAL_SNAPSHOT_INJECT_LIMIT = 4_000;
@@ -96,4 +103,61 @@ export function buildFeatureTurnContextBlock(envelope: FeatureEnvelope): string 
     null,
     2,
   )}\n</feature-context>`;
+}
+
+/**
+ * 把已解析信封转为可持久化字段
+ * 缺省 app 且无上下文时不落字段（无信封请求零变更，旧数据形状兼容）。
+ * @param envelope 已解析的信封（缺省不写字段）
+ */
+export function toFeatureEnvelopeFields(
+  envelope: FeatureEnvelope | undefined,
+): FeatureEnvelopeFields {
+  if (!envelope) {
+    return {};
+  }
+  // info app 且无上下文即无信封语义，不写入冗余字段
+  if (envelope.featureType === 'app' && !envelope.featureContext) {
+    return {};
+  }
+
+  return {
+    featureType: envelope.featureType,
+    ...(envelope.featureContext ? { featureContext: envelope.featureContext } : {}),
+  };
+}
+
+/**
+ * 从持久化记录（队列项 / 快照脏数据）读回信封字段
+ * 非法或空信封返回空对象（重载期脏数据不阻断队列，保持 app 缺省）。
+ * @param record 队列项等持久化记录（未知形状）
+ */
+export function readFeatureEnvelopeFields(record: unknown): FeatureEnvelopeFields {
+  /** 记录信封解析结果 */
+  const extracted = extractFeatureTurnInput(record);
+  if (!extracted.ok) {
+    return {};
+  }
+
+  return toFeatureEnvelopeFields(extracted.value);
+}
+
+/**
+ * 拼装团队规划上下文：特性块前置，历史文本随后
+ * 下游按头部截断（clampTeamPacketText 取前 N 字符），尾部追加会被裁掉；
+ * 无特性上下文时原样返回历史文本（不注入、不改写）。
+ * @param historyText 线程对话历史文本（可缺省）
+ * @param featureTurn 已校验的特性信封（可缺省）
+ */
+export function composeTeamPlanningText(
+  historyText: string | undefined,
+  featureTurn: FeatureTurnInput | undefined,
+): string | undefined {
+  /** 特性上下文注入块（无上下文为 null） */
+  const block = featureTurn ? buildFeatureTurnContextBlock(featureTurn) : null;
+  if (!block) {
+    return historyText;
+  }
+
+  return historyText ? `${block}\n\n${historyText}` : block;
 }

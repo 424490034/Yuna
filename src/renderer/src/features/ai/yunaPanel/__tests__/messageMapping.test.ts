@@ -115,8 +115,9 @@ describe('消息字段投影', () => {
       { kind: 'text', text: '看附件' },
       { kind: 'file_ref', relPath: '/tmp/a.png', label: 'a.png' },
     ]);
-    expect(persistedMessages[1]?.content).toContain('> **思考**');
-    expect(persistedMessages[1]?.content).toContain('> 先分析');
+    expect(persistedMessages[1]?.content).not.toContain('> **思考**');
+    expect(persistedMessages[1]?.content).not.toContain('先分析');
+    expect(persistedMessages[1]?.thinking).toBe('先分析\n再执行');
     expect(persistedMessages[1]?.content).toContain('<tool_call tool="Bash">{"command":"ls"}</tool_call>');
     expect(persistedMessages[1]?.content).toContain('</tool\u200c_result>');
     expect(persistedMessages[1]?.content).toContain('结果');
@@ -124,6 +125,30 @@ describe('消息字段投影', () => {
       inputTokens: 10,
       outputTokens: 20,
       cacheReadTokens: 5,
+    });
+  });
+
+  it('无 thinking 的老数据不注入字段（向后兼容）', () => {
+    const { persistedMessages } = toPanelChatMessages({
+      messages: [
+        { id: 'u1', role: 'user', content: '问题' },
+        { id: 'a1', role: 'assistant', content: '答案' },
+      ],
+    });
+
+    expect(persistedMessages[1]?.thinking).toBeUndefined();
+    expect(persistedMessages[1]?.content).toBe('答案');
+  });
+
+  it('四入口共用映射透传 thinking 字段到面板消息', () => {
+    const { persistedMessages } = toPanelChatMessages({
+      messages: [{ id: 'a1', role: 'assistant', content: '答案', thinking: '入口侧思考' }],
+    });
+
+    expect(persistedMessages[0]).toMatchObject({
+      role: 'assistant',
+      content: '答案',
+      thinking: '入口侧思考',
     });
   });
 

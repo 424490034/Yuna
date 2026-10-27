@@ -28,7 +28,7 @@ export interface YunaPanelChatMessage {
   role: 'user' | 'assistant';
   // info 消息正文
   content: string;
-  // info 旧内核思考内容（映射为面板可读的引用块）
+  // info 旧内核思考内容（透传面板折叠块渲染）
   thinking?: string;
   // info 旧内核工具调用/结果 parts（映射为面板工具协议）
   toolParts?: ReadonlyArray<YuanMessagePart>;

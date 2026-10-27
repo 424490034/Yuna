@@ -1866,6 +1866,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						) : (
 							<ChatMarkdown
 								content={m.content}
+								thinking={m.thinking}
 								agentUi={
 									composerMode === 'plan' ||
 									composerMode === 'agent' ||
@@ -1995,6 +1996,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					<div className="ref-msg-assistant-body">
 						<ChatMarkdown
 							content={m.content}
+							thinking={m.thinking}
 							agentUi
 							planUi={composerMode === 'plan'}
 							workspaceRoot={workspace}
