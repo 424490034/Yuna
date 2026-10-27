@@ -1,80 +1,78 @@
-// info AgentChatContent — Agent 聊天内容组件（单会话模式）
-// info 使用 V2ChatContentChat 独立模式渲染消息区与输入栏
-// info 通过 IpcChatTransport（POST AIStreamOpen + IPC 流事件）接收助手流式回复与工具审批请求
-
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+// info AgentChatContent — AgentManager 聊天视图，装配 yuna AgentChatPanel
+// info 每个 Agent 固定一个确定性会话：resolve(agentId) → sessionId → agent-session:<id>
+// info 消息经独立 Chat 实例（IpcChatTransport）流式接收，历史经 sessions/get 线性链回填
+import React, { useMemo } from 'react';
 import styled from 'styled-components';
-import { ArrowLeftOutlined, MessageOutlined } from '@ant-design/icons';
 import { Button, Spin } from 'antd';
+import {
+  AgentChatPanel,
+  AppShellProviders,
+} from '../../../../../../packages/ide/src/features/yuna/panelEntry';
+import { YunaScope } from '../../../yunaScope/YunaScope';
+import { YunaI18nProvider } from '../../../yunaScope/YunaI18nProvider';
+import { useYunaPanelProps } from '../../../yunaPanel/useYunaPanelProps';
+import { useYunaShellProviders } from '../../../yunaPanel/useYunaShellProviders';
+import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
-import { FontWeight } from '../../../../../styles/FontWeight';
-import { ChatShell } from '../../../../../components/ai/shared/ChatShell/ChatShell';
-import { V2ChatContentChat } from '../../../../../components/ai/shared/V2ChatContent/V2ChatContentChat';
-import type { AiChatPanelConfig } from '../../../../../components/ai/shared/AiChatPanel/types';
-import { AiSharedThemeProvider } from '../../../../../components/ai/shared/providers/AiSharedThemeProvider';
-import { XProviderWrapper } from '../../../../../components/ai/shared/providers/XProviderWrapper';
-import {
-  useAgentSessionPrewarm,
-  useAgentSessionResolve,
-} from '../../../../../apis/aiRuntime/agentSession';
-import { NodeIPCServerUrl } from '../../../../../consts/request';
-import { getServePort } from '../../../../../../setupAxios';
+import type { Theme } from '../../../../../consts/theme';
+import { useAgentSessionInit } from '../hooks/useAgentSessionInit';
+import { useAgentChatSource } from '../hooks/useAgentChatSource';
+import { AgentChatHeader } from './AgentChatHeader';
 
-// info 主容器
-const Wrapper = styled.div`
+// info 面板根容器：撑满页面并让 yuna 作用域参与纵向布局
+const PanelFrame = styled.div`
   display: flex;
   flex-direction: column;
   height: 100%;
   width: 100%;
+  min-height: 0;
   overflow: hidden;
+
+  > .yuna-scope {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
 `;
 
-// info 导航栏
-const Navbar = styled.div`
+// info 面板主体：让 AgentChatPanel 撑满可用高度
+const PanelSurface = styled.div`
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 0.5px solid var(--border-color, #e5e7eb);
-  flex-shrink: 0;
-  min-height: 48px;
-  background: var(--card);
-`;
-
-// info Agent 名称标题
-const AgentTitle = styled.h2`
-  font-size: ${FontSize.Large};
-  font-weight: ${FontWeight.SemiBold};
-  color: ${Color.TextColor};
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-`;
-
-// info 标题图标
-const TitleIcon = styled(MessageOutlined)`
-  font-size: 16px;
-`;
-
-// info 返回按钮
-const BackButton = styled(Button)`
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: ${FontSize.Medium};
-`;
-
-// info 中心内容区
-const CenterWrapper = styled.div`
-  display: flex;
+  flex: 1;
   flex-direction: column;
-  height: 100%;
-  overflow: hidden;
+  min-height: 0;
 `;
 
-// info 会话初始化加载态
+// info 历史加载提示条
+const HistoryLoadingBar = styled.div`
+  padding: 8px 16px;
+  font-size: ${FontSize.Small};
+  color: ${Color.TextSecondary};
+`;
+
+// info 对话错误提示条（含重试动作）
+const ErrorBar = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 16px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: ${Color.BackgroundRed};
+  color: ${Color.Error};
+  font-size: ${FontSize.Small};
+`;
+
+// info 错误文案
+const ErrorText = styled.span`
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+`;
+
+// info 会话解析加载态
 const LoadingWrapper = styled.div`
   flex: 1;
   display: flex;
@@ -82,7 +80,7 @@ const LoadingWrapper = styled.div`
   justify-content: center;
 `;
 
-// info 会话初始化失败态
+// info 会话解析失败态
 const ErrorWrapper = styled.div`
   flex: 1;
   display: flex;
@@ -95,165 +93,121 @@ const ErrorWrapper = styled.div`
 `;
 
 // info AgentChatContent Props
-interface AgentChatContentProps {
+export interface AgentChatContentProps {
   // info Agent ID
   agentId: string;
   // info Agent 名称
   agentName: string;
   // info Agent 类型（默认 claudeCode，与主进程 AgentChatContextProvider 默认一致）
   agentType?: string;
-  // info 返回回调（可选，用于从管理页面导航回来）
+  // info 返回回调（用于从聊天视图返回列表）
   onBack?: () => void;
 }
 
-/**
- * AgentChatContent — Agent 聊天内容组件
- */
-export const AgentChatContent: React.FC<AgentChatContentProps> = ({
-  agentId,
-  agentName,
-  agentType = 'claudeCode',
-  onBack,
-}) => {
-  // info 会话 ID（由 resolve 按 agentId 生成确定性会话，单会话模式）
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  // info 会话初始化是否失败（失败时展示重试入口）
-  const [initFailed, setInitFailed] = useState(false);
-  // info 是否已执行过初始化（防止 effect 因 fetch 引用变化重复触发）
-  const initialized = useRef(false);
+// info 面板内部主体：必须在 YunaI18nProvider 内读取翻译并组装面板 props
+const AgentChatBody: React.FC<
+  AgentChatContentProps & { theme: Theme }
+> = ({ agentId, agentName, agentType = 'claudeCode', onBack, theme }) => {
+  // info 会话解析（每 Agent 一个确定性会话）
+  const { sessionId, phase, retry } = useAgentSessionInit(agentId);
+  // info 真实对话数据源（历史 + 实时消息、审批与重试）
+  const { source, historyLoading, retryLastTurn } = useAgentChatSource({
+    sessionId,
+    agentId,
+    agentType,
+  });
 
-  // info AgentSession API hooks（resolve 获取会话 ID + prewarm 预热连接）
-  const [, prewarmFetch] = useAgentSessionPrewarm();
-  const [, resolveFetch] = useAgentSessionResolve();
+  // info 面板必填 props（真实会话数据 + yuna 约定空值）
+  const panelProps = useYunaPanelProps({ chat: source });
+  // info 面板所需真实壳上下文
+  const shellProviders = useYunaShellProviders({ theme });
 
-  // info 初始化会话：resolve 获取确定性 sessionId 并预热连接
-  const initSession = useCallback(async () => {
-    setInitFailed(false);
-    try {
-      const resolveRes = await resolveFetch({ data: { agentId } });
-      const resolvedSessionId = resolveRes?.data?.data?.sessionId ?? '';
-      if (!resolvedSessionId) {
-        setInitFailed(true);
-        return;
-      }
-      setSessionId(resolvedSessionId);
-      await prewarmFetch({ data: { sessionId: resolvedSessionId } });
-    } catch {
-      // info resolve/prewarm 失败时展示重试入口
-      setInitFailed(true);
-    }
-  }, [agentId, resolveFetch, prewarmFetch]);
-
-  // info 挂载时初始化一次会话连接
-  useEffect(() => {
-    if (initialized.current) return;
-    initialized.current = true;
-    void initSession();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentId]);
-
-  // info V2ChatContentChat 配置（复用 AiChatPanelConfig，Agent 场景无模型菜单与附件能力）
-  const chatConfig = useMemo<AiChatPanelConfig>(
-    () => ({
-      title: agentName,
-      contentRenderer: (content: string) => content,
-      placeholder: {
-        welcomeTitle: `与 ${agentName} 对话`,
-        welcomeDescription: '输入消息开始对话，工具调用会弹出审批卡片',
-        promptGroups: [],
-        extractPromptText: (info) =>
-          info.data?.description as string | undefined,
-      },
-      onRegenerate: () => {},
-      sender: {
-        modelMenuItems: [],
-        selectedModelId: '',
-        onModelChange: () => {},
-        isVisionModel: false,
-      },
-    }),
-    [agentName],
+  // info 头部插槽：返回 + Agent 名称 + 生成状态
+  const headerExtra = useMemo(
+    () => (
+      <AgentChatHeader
+        agentName={agentName}
+        onBack={onBack}
+        streaming={source.isStreaming}
+      />
+    ),
+    [agentName, onBack, source.isStreaming],
   );
 
-  // info 发送消息扩展体：Agent Session 参数（IpcChatTransport 据此构造 agent-session:<sessionId> 主题）
-  const sendExtraBody = useMemo<Record<string, unknown>>(
-    () => ({
-      agentSessionParams: {
-        agentId,
-        agentType,
-        sessionId: sessionId ?? '',
-      },
-    }),
-    [agentId, agentType, sessionId],
-  );
-
-  // info 历史加载端点：agent-session 线性链读取（sessions/get 前缀分流，useTopicMessages 固定 POST topicId）
-  const messagesEndpoint = useMemo<string | null>(() => {
-    if (!sessionId) return null;
-    return `http://localhost:${getServePort()}/api${NodeIPCServerUrl.EdgeAISessionsGet}`;
-  }, [sessionId]);
-
-  // info 历史加载主题：agent-session:<sessionId>（与 IpcChatTransport 写入侧同一前缀约定）
-  const historyTopic = useMemo<string | null>(() => {
-    if (!sessionId) return null;
-    return `agent-session:${sessionId}`;
-  }, [sessionId]);
-
-  // info 中心内容区
-  const center = (
-    <CenterWrapper>
-      {/* 导航栏 */}
-      <Navbar>
-        <AgentTitle>
-          {onBack && (
-            <BackButton onClick={onBack} data-testid="back-btn">
-              <ArrowLeftOutlined />
-              返回
-            </BackButton>
-          )}
-          <TitleIcon />
-          {agentName}
-        </AgentTitle>
-      </Navbar>
-
-      {/* 会话初始化失败态（提供重试入口） */}
-      {initFailed ? (
-        <ErrorWrapper>
-          <span>会话初始化失败，请重试</span>
-          <Button type="primary" onClick={() => void initSession()}>
+  // info 消息区上方提示：流式错误（可重试）/ 历史加载
+  const aboveMessages = useMemo(() => {
+    if (source.errorMessage) {
+      return (
+        <ErrorBar data-testid="agent-chat-error">
+          <ErrorText>{source.errorMessage}</ErrorText>
+          <Button
+            size="small"
+            onClick={retryLastTurn}
+            disabled={source.isStreaming}
+            data-testid="agent-chat-retry"
+          >
             重试
           </Button>
-        </ErrorWrapper>
-      ) : sessionId ? (
-        // info 会话就绪：V2ChatContentChat 独立模式渲染消息区与输入栏
-        // info 历史加载：agent-session 线性链经 sessions/get 分流返回（重启后完整回显）
-        <V2ChatContentChat
-          chatId={sessionId}
-          config={chatConfig}
-          sendExtraBody={sendExtraBody}
-          topicId={historyTopic ?? undefined}
-          messagesEndpoint={messagesEndpoint}
-        />
-      ) : (
-        // info 会话解析中：展示加载态
-        <LoadingWrapper>
-          <Spin />
-        </LoadingWrapper>
-      )}
-    </CenterWrapper>
-  );
+        </ErrorBar>
+      );
+    }
+    if (historyLoading) {
+      return (
+        <HistoryLoadingBar data-testid="agent-history-loading">
+          正在加载历史消息…
+        </HistoryLoadingBar>
+      );
+    }
+    return null;
+  }, [historyLoading, retryLastTurn, source.errorMessage, source.isStreaming]);
+
+  // info 会话解析失败：展示错误态与重试入口
+  if (phase === 'error') {
+    return (
+      <ErrorWrapper>
+        <span>会话初始化失败，请重试</span>
+        <Button type="primary" onClick={retry} data-testid="session-retry">
+          重试
+        </Button>
+      </ErrorWrapper>
+    );
+  }
+
+  // info 会话解析/预热中：展示加载态
+  if (phase !== 'ready' || !sessionId) {
+    return (
+      <LoadingWrapper data-testid="agent-session-loading">
+        <Spin />
+      </LoadingWrapper>
+    );
+  }
 
   return (
-    <Wrapper>
-      <AiSharedThemeProvider>
-        <XProviderWrapper>
-          <ChatShell
-            center={center}
-            storageKeyPrefix={`AGENT_CHAT_${agentId}`}
-          />
-        </XProviderWrapper>
-      </AiSharedThemeProvider>
-    </Wrapper>
+    <AppShellProviders {...shellProviders}>
+      <PanelSurface>
+        <AgentChatPanel
+          {...panelProps}
+          headerExtra={headerExtra}
+          aboveMessages={aboveMessages}
+        />
+      </PanelSurface>
+    </AppShellProviders>
+  );
+};
+
+// info Agent 聊天视图：作用域 + 翻译 + 面板主体
+export const AgentChatContent: React.FC<AgentChatContentProps> = (props) => {
+  // info 当前应用主题（用于 yuna 作用域配色）
+  const { theme } = useUserThemeContext();
+
+  return (
+    <PanelFrame>
+      <YunaScope theme={theme}>
+        <YunaI18nProvider>
+          <AgentChatBody {...props} theme={theme} />
+        </YunaI18nProvider>
+      </YunaScope>
+    </PanelFrame>
   );
 };
 
