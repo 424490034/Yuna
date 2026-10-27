@@ -63,9 +63,9 @@
 - [x] P1-12b VoidSelect 弹层作用域（PlanReviewPanel，主应用内 portal body 逃逸）
 - [ ] P1-13 **面板失败态与配色**：生成失败的空 assistant 气泡改为错误提示/重试；浅色面板叠暗色抽屉壳的配色统一
 - [ ] P1-11 **终端抽屉能力补齐**：thinking/toolParts/files/tokenUsage 投影、附件/图片、模型选择、消息重发、Shift+Tab loading、尾部空 assistant 过滤（B3 登记）
-- [ ] P2-11a 结构化 segments 发送（知识库/文件元数据）
+- [x] P2-11a 结构化 segments 发送（知识库/文件元数据）
 - [ ] P2-11b Composer 浮层装配（+/@/斜杠/URL）
-- [ ] P2-11c 平台模型同步订阅（嵌入桥不陈旧）
+- [x] P2-11c 平台模型同步订阅（嵌入桥不陈旧）
 - [ ] P2-11d 附件/图片/拖拽
 - [ ] P2-11e 知识库/技能选择器
 - [ ] P2-12d-b Agent 其余配置（permissionMode/envVars/maxTurns/planModelRef）
