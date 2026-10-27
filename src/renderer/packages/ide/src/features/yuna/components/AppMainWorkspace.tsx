@@ -98,8 +98,8 @@ import {
   type TurnTokenUsage,
 } from '../types/ipcTypes';
 import {
-  ALL_SETTINGS_NAV_IDS,
-  type SettingsNavId,
+  type SettingsNavRequest,
+  isKnownSettingsNavRequest,
   type SettingsPageProps,
 } from '../types/settingsNav';
 import { agentChangeKeyFromDiff } from '../utils/agentChatSegments';
@@ -1834,9 +1834,9 @@ function AppMainWorkspaceInner() {
   // setComposerMode 已在 useComposer 内按会话槽持久化，直接别名复用
   const setComposerModePersist = setComposerMode;
 
-  /** 打开设置页并收起弹出菜单 */
+  /** 打开设置页并收起弹出菜单（nav 可为新/旧导航 id，重定向在设置页内解析） */
   const openSettingsPage = useCallback(
-    (nav: SettingsNavId) => {
+    (nav: SettingsNavRequest) => {
       setModelPickerOpen(false);
       setPlusMenuOpen(false);
       openSettingsPageBase(nav);
@@ -1844,23 +1844,17 @@ function AppMainWorkspaceInner() {
     [openSettingsPageBase],
   );
 
-  /** 合法设置导航 id 集合（校验外部跳转请求） */
-  const settingsNavIdSet = useMemo(
-    () => new Set<string>(ALL_SETTINGS_NAV_IDS),
-    [],
-  );
-
-  /** 订阅外部（托盘/主进程）打开设置页指定导航的请求 */
+  /** 订阅外部（托盘/主进程）打开设置页指定导航的请求（新/旧 id 均接受，重定向在设置页内解析） */
   useEffect(() => {
     const unsub = window.yunaShell?.subscribeOpenSettingsNav?.((nav) => {
-      if (typeof nav === 'string' && settingsNavIdSet.has(nav)) {
-        openSettingsPage(nav as SettingsNavId);
+      if (typeof nav === 'string' && isKnownSettingsNavRequest(nav)) {
+        openSettingsPage(nav);
       }
     });
     return () => {
       unsub?.();
     };
-  }, [openSettingsPage, settingsNavIdSet]);
+  }, [openSettingsPage]);
 
   /** 订阅托盘命令（新建会话 / 打开设置） */
   useEffect(() => {
@@ -3977,12 +3971,12 @@ function AppMainWorkspaceInner() {
     };
   }, [refreshThreads, setCurrentId, loadMessages]);
 
-  /** 订阅打开设置页事件（ACP 状态卡「打开编码 CLI 设置」等内嵌入口发起） */
+  /** 订阅打开设置页事件（ACP 状态卡「打开编码 CLI 设置」等内嵌入口发起；旧 id 经重定向映射解析） */
   useEffect(() => {
     const handler = (event: Event) => {
       const nav = (event as CustomEvent<{ nav?: string }>).detail?.nav;
-      if (!nav) return;
-      openSettingsPage(nav as Parameters<typeof openSettingsPage>[0]);
+      if (!nav || !isKnownSettingsNavRequest(nav)) return;
+      openSettingsPage(nav);
     };
     window.addEventListener('yuna-shell:openSettings', handler);
     return () => {

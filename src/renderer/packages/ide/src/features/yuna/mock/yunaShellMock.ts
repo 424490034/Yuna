@@ -2053,9 +2053,11 @@ const invokeHandler = async (
     }
     case channel === 'app:requestOpenSettings': {
       // info 平台环境：跨窗口通知宿主打开设置页；服务不可达时显式失败（假成功会让点击无反应）
-      const rpc = await invokeBrowserRpc('requestOpenSettings', [
-        args[0] ?? 'general',
-      ]);
+      // info 载荷兼容两种形态：字符串 nav 或 { nav } 对象（浏览器窗口联动入口传对象）
+      const request = args[0];
+      const navArg =
+        typeof request === 'string' ? request : ((request as { nav?: string } | undefined)?.nav ?? 'general');
+      const rpc = await invokeBrowserRpc('requestOpenSettings', [navArg]);
       return rpc ?? { ok: false, error: 'browser-rpc-unreachable' };
     }
     case channel === 'composer:appendDraft': {
