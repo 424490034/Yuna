@@ -2345,6 +2345,8 @@ async function tryNativeCompaction(input: {
     ...(input.maxTokens ? { maxTokens: input.maxTokens } : {}),
     ...(input.headers ? { headers: input.headers } : {}),
     ...(input.oauthToken ? { oauthToken: input.oauthToken } : {}),
+    // info 接口版本覆盖（provider 配置 anthropicApiVersion 时生效；缺省 2023-06-01 零变化）
+    ...(input.config.anthropicApiVersion ? { apiVersion: input.config.anthropicApiVersion } : {}),
     system: prefix.system,
     tools: prefix.tools,
     messages: prefix.history,
@@ -12148,6 +12150,8 @@ function buildIdePlatformResolution(
         platform.apiProtocol as AIAssistantRuntimeConfig['apiProtocol'],
       // info 账户自定义请求头透传（与主路径 resolveAIAssistantRuntimeConfig 同语义）
       ...(platform.headers ? { headers: platform.headers } : {}),
+      // info Anthropic 接口版本覆盖透传（opt-in；SDK 与压缩路径同源消费）
+      ...(platform.anthropicApiVersion ? { anthropicApiVersion: platform.anthropicApiVersion } : {}),
       // info 有效代理透传（启用时代理 fetch 层消费 proxyUrl + 绕过规则）
       ...(proxy?.enabled && proxy.url
         ? { proxyUrl: proxy.url, proxyNoProxy: proxy.noProxyRules }

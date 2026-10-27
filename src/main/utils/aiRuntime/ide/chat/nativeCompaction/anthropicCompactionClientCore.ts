@@ -7,8 +7,9 @@
  * - 返回值区分「成功」「可重试失败」「不可重试失败」，调用方据此决定回退本地摘要。
  */
 import { customFetch } from '../../../observability/customFetch';
+// info 接口版本单一出口：与压缩探针/SDK 路径共用解析（缺省 2023-06-01，可配覆盖）
+import { resolveAnthropicApiVersion } from '../../../core/anthropicApiVersionCore';
 import {
-  ANTHROPIC_API_VERSION,
   ANTHROPIC_COMPACTION_BETA,
   buildAnthropicMessagesUrl,
 } from './anthropicCompactionProbe';
@@ -35,6 +36,8 @@ export interface AnthropicCompactionRequestInput {
   headers?: Record<string, string>;
   /** OAuth access token（存在时使用 Authorization Bearer，不再发送 x-api-key） */
   oauthToken?: string;
+  /** 接口版本覆盖（provider 配置 anthropicApiVersion 时透传；缺省 2023-06-01） */
+  apiVersion?: string;
 }
 
 /** 压缩请求 */
@@ -138,7 +141,7 @@ export function buildAnthropicCompactionRequest(
       ...(input.oauthToken
         ? { authorization: `Bearer ${input.oauthToken}` }
         : { 'x-api-key': input.apiKey }),
-      'anthropic-version': ANTHROPIC_API_VERSION,
+      'anthropic-version': resolveAnthropicApiVersion(input.apiVersion),
       'anthropic-beta': ANTHROPIC_COMPACTION_BETA,
       ...(input.headers ?? {}),
     },

@@ -21,6 +21,38 @@ describe('anthropicCompactionClientCore', () => {
     expect(body.max_tokens).toBe(8192);
   });
 
+  it('未配置版本时 anthropic-version 头保持缺省值', () => {
+    const request = buildAnthropicCompactionRequest({
+      baseUrl: 'https://api.anthropic.com',
+      apiKey: 'test-key',
+      model: 'claude-test',
+      messages: [],
+    });
+    expect(request.headers['anthropic-version']).toBe('2023-06-01');
+  });
+
+  it('配置版本覆盖时 anthropic-version 头使用覆盖版本', () => {
+    const request = buildAnthropicCompactionRequest({
+      baseUrl: 'https://api.anthropic.com',
+      apiKey: 'test-key',
+      model: 'claude-test',
+      messages: [],
+      apiVersion: '2026-10-21',
+    });
+    expect(request.headers['anthropic-version']).toBe('2026-10-21');
+  });
+
+  it('非法版本覆盖时 anthropic-version 头回退缺省值', () => {
+    const request = buildAnthropicCompactionRequest({
+      baseUrl: 'https://api.anthropic.com',
+      apiKey: 'test-key',
+      model: 'claude-test',
+      messages: [],
+      apiVersion: '2099-01-01',
+    });
+    expect(request.headers['anthropic-version']).toBe('2023-06-01');
+  });
+
   it('OAuth token 使用 Bearer 头并合并 provider 自定义头', () => {
     const request = buildAnthropicCompactionRequest({
       baseUrl: 'https://api.anthropic.com',
