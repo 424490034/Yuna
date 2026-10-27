@@ -5,13 +5,14 @@ import styled from 'styled-components';
 import {
   AgentChatPanel,
   AppShellProviders,
+  useI18n,
 } from '../../../../../../../packages/ide/src/features/yuna/panelEntry';
 import { YunaScope } from '../../../../../ai/yunaScope/YunaScope';
 import { YunaI18nProvider } from '../../../../../ai/yunaScope/YunaI18nProvider';
+import { useYunaEmbeddedChat } from '../../../../../ai/yunaPanel/useYunaEmbeddedChat';
 import { useYunaPanelProps } from '../../../../../ai/yunaPanel/useYunaPanelProps';
 import { useYunaShellProviders } from '../../../../../ai/yunaPanel/useYunaShellProviders';
 import { sendWithSelectedModel } from '../../../../../ai/yunaPanel/modelBridge';
-import type { YunaPanelChatSource } from '../../../../../ai/yunaPanel/types';
 import { QuickActions } from '../../../../../ai/components/QuickActions';
 import type { QuickActionGroup } from '../../../../../ai/components/QuickActions';
 import { useUserThemeContext } from '../../../../../../providers/userThemeConfig';
@@ -63,10 +64,8 @@ const TERMINAL_QUICK_ACTION_GROUPS: QuickActionGroup[] = [
   },
 ];
 
-// info 组件 Props（透传抽屉真实对话与模式状态）
+// info 组件 Props（抽屉只传终端上下文，会话数据由 yuna threads 自管理）
 export interface TerminalPanelProps {
-  // info 宿主真实对话数据源
-  chat: YunaPanelChatSource;
   // info 抽屉可见性（收起时对辅助技术隐藏内容）
   visible: boolean;
   // info 当前工作模式
@@ -79,21 +78,39 @@ export interface TerminalPanelProps {
   terminalTitle?: string;
   // info 当前终端工作目录
   workspacePath?: string;
+  // info 当前终端会话标识（featureContext.sessionKey）
+  terminalSessionKey?: string;
+  // info 读取当前终端输出快照（取不到时返回空串/undefined）
+  getTerminalSnapshot?: () => string | undefined;
 }
 
 // info 面板内部主体：必须在 YunaI18nProvider 内才能读取翻译
 const TerminalPanelBody: React.FC<Omit<TerminalPanelProps, 'visible'> & { theme: ReturnType<typeof useUserThemeContext>['theme'] }> = ({
-  chat,
   mode,
   onModeChange,
   onClose,
   terminalTitle,
   workspacePath,
+  terminalSessionKey,
+  getTerminalSnapshot,
   theme,
 }) => {
   // info 当前生效模式：父级受控优先，否则使用抽屉内部状态
   const [innerMode, setInnerMode] = useState<TerminalAiMode>(mode ?? 'resident');
   const activeMode = mode ?? innerMode;
+  // info 面板翻译函数（yuna I18n 作用域内）
+  const { t } = useI18n();
+
+  // info 嵌入会话：yuna threads + chat:send 流式，携带终端 feature 信封
+  const embedded = useYunaEmbeddedChat({
+    mode: activeMode,
+    cwd: workspacePath,
+    getTerminalSnapshot,
+    sessionKey: terminalSessionKey,
+    t,
+  });
+  // info 面板对话数据源
+  const chat = embedded.source;
 
   // info 快捷指令发送中状态（首问建会期间防重）
   const [quickActionPending, setQuickActionPending] = useState(false);
@@ -161,7 +178,7 @@ const TerminalPanelBody: React.FC<Omit<TerminalPanelProps, 'visible'> & { theme:
   // info 欢迎态快捷指令：仅在无对话时展示，点击异步发送
   const aboveMessages = useMemo(
     () =>
-      chat.messages.length === 0 && !chat.isStreaming ? (
+      embedded.native.persistedMessages.length === 0 && !chat.isStreaming ? (
         <QuickActionsGuard
           data-testid="quick-actions-guard"
           $pending={quickActionPending}
@@ -176,11 +193,11 @@ const TerminalPanelBody: React.FC<Omit<TerminalPanelProps, 'visible'> & { theme:
           />
         </QuickActionsGuard>
       ) : null,
-    [chat.isStreaming, chat.messages.length, handleQuickAction, quickActionPending],
+    [chat.isStreaming, embedded.native.persistedMessages.length, handleQuickAction, quickActionPending],
   );
 
   // info 面板必填 props（真实数据 + yuna 约定空值）
-  const panelProps = useYunaPanelProps({ chat, workspacePath });
+  const panelProps = useYunaPanelProps({ chat, native: embedded.native, workspacePath });
   // info 面板所需真实壳上下文
   const shellProviders = useYunaShellProviders({ theme, workspacePath });
 

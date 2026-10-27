@@ -1,0 +1,122 @@
+// info 嵌入会话线程管理：复用 yuna threads 新建/切换/加载，供终端入口共享 IDE 会话
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useThreads } from '../../../../packages/ide/src/features/yuna/panelEntry';
+
+// info 平台 yuna 壳类型
+type YunaShell = NonNullable<Window['yunaShell']>;
+
+// info hook 输入
+export interface UseYunaEmbeddedThreadsParams {
+  // info 平台壳（未安装时为空）
+  shell: YunaShell | undefined;
+  // info 切线程时清理流式运行态
+  resetStreamingSession: () => void;
+  // info 终端当前工作目录（建会时作为线程工作区根）
+  cwd?: string;
+}
+
+// info hook 输出
+export interface YunaEmbeddedThreadsApi {
+  // info yuna 线程状态与管理方法
+  threads: ReturnType<typeof useThreads>;
+  // info 线程列表/切换加载中
+  loading: boolean;
+  // info 新建线程并切换
+  createThread: () => Promise<void>;
+  // info 确保存在可发送线程（无则自动建会），失败返回 null
+  ensureThread: () => Promise<string | null>;
+  // info 切换线程并加载消息
+  selectThread: (threadId: string) => Promise<void>;
+}
+
+// info 读取 threads:create 返回的线程 id
+function readCreatedThreadId(value: unknown): string | null {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const id = (value as { id?: unknown }).id;
+  return typeof id === 'string' && id.length > 0 ? id : null;
+}
+
+// info 终端嵌入会话的线程域
+export function useYunaEmbeddedThreads(
+  params: UseYunaEmbeddedThreadsParams,
+): YunaEmbeddedThreadsApi {
+  const { shell, resetStreamingSession, cwd } = params;
+  // info yuna 线程/消息状态（与 IDE 共享存储）
+  const threads = useThreads(shell);
+  const threadsRef = useRef(threads);
+  threadsRef.current = threads;
+  // info 线程加载中
+  const [loading, setLoading] = useState(false);
+
+  // info 创建线程：cwd 作为线程工作区根（无 cwd 回落窗口登记种子），返回新线程 id
+  const createThreadInternal = useCallback(async (): Promise<string | null> => {
+    if (!shell) {
+      return null;
+    }
+    setLoading(true);
+    try {
+      const createArgs = cwd && cwd.trim() ? [cwd.trim()] : [];
+      const threadId = readCreatedThreadId(await shell.invoke('threads:create', ...createArgs));
+      if (!threadId) {
+        return null;
+      }
+      await threadsRef.current.refreshThreads();
+      threadsRef.current.setCurrentId(threadId);
+      resetStreamingSession();
+      await threadsRef.current.loadMessages(threadId);
+      return threadId;
+    } finally {
+      setLoading(false);
+    }
+  }, [cwd, shell, resetStreamingSession]);
+
+  // info 新建线程（显式新建按钮）
+  const createThread = useCallback(async (): Promise<void> => {
+    await createThreadInternal();
+  }, [createThreadInternal]);
+
+  // info 确保存在可发送线程：已有当前线程直接复用，否则自动建会
+  const ensureThread = useCallback(async (): Promise<string | null> => {
+    const existing = threadsRef.current.currentId;
+    if (existing) {
+      return existing;
+    }
+    return createThreadInternal();
+  }, [createThreadInternal]);
+
+  // info 切换线程：服务端登记焦点后加载消息
+  const selectThread = useCallback(
+    async (threadId: string): Promise<void> => {
+      if (!shell || threadId.length === 0) {
+        return;
+      }
+      setLoading(true);
+      try {
+        await shell.invoke('threads:select', threadId);
+        threadsRef.current.setCurrentId(threadId);
+        resetStreamingSession();
+        await threadsRef.current.loadMessages(threadId);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [shell, resetStreamingSession],
+  );
+
+  // info 挂载时刷新共享线程列表
+  useEffect(() => {
+    void threadsRef.current.refreshThreads();
+  }, [shell]);
+
+  // info 当前线程变化时补齐消息加载（setCurrentId 后回合渲染再拉取）
+  useEffect(() => {
+    const current = threadsRef.current;
+    if (current.currentId && current.messagesThreadId !== current.currentId) {
+      void current.loadMessages(current.currentId);
+    }
+  }, [threads.currentId, threads.messagesThreadId]);
+
+  return { threads, loading, createThread, ensureThread, selectThread };
+}

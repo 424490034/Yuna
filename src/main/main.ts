@@ -113,6 +113,7 @@ import {
   openIdeWin,
   openIdeWinForWorkspaceFileArgv,
 } from './utils/routerWin/ide/win';
+import { registerYunaPlatformWindow } from './utils/routerWin/ide/yunaAppWindow';
 import {
   clearYunaQuitInProgress,
   isYunaQuitInProgress,
@@ -484,6 +485,14 @@ const createWindow = async () => {
     },
   });
 
+  // info 主窗口登记为 yuna 平台窗口：终端 AI 抽屉发送 chat:send 后，
+  // info ide-chat 流式/审批事件可凭 URL 中的 yunaWinId 定向投递回本窗口
+  const mainWindowUrl = registerYunaPlatformWindow(
+    mainWindow,
+    'host',
+    resolveHtmlPath('index.html'),
+  ).url;
+
   // info 先注册 ready-to-show 事件，再 loadURL，确保能捕获到事件
   mainWindow.once('ready-to-show', async () => {
     if (!mainWindow) {
@@ -578,7 +587,7 @@ const createWindow = async () => {
   });
 
   // info 立即加载页面（先显示开机动画，后台再初始化后端服务）
-  mainWindow.loadURL(resolveHtmlPath('index.html'));
+  mainWindow.loadURL(mainWindowUrl);
 
   // info 后台初始化：创建程序目录 + DB + Express（保持顺序，DB 建表后 Express 才能用）
   await createProgramFolder();

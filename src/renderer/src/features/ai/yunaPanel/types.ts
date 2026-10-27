@@ -96,10 +96,40 @@ export interface YunaPanelChatSource {
   canRegenerateFrom?: (messageId: string) => boolean;
 }
 
+// info 原生 yuna 会话运行态：终端入口直接消费 thread 消息与 chat 事件，不再经旧内核投影
+export interface YunaPanelNativeRuntime {
+  // info 当前线程持久化消息（yuna ChatMessage 结构）
+  persistedMessages: YunaPanelProps['persistedMessages'];
+  // info 消息列表所属线程
+  messagesThreadId: string | null;
+  // info 当前线程
+  currentId: string | null;
+  // info 是否正在等待模型输出
+  awaitingReply: boolean;
+  // info 最后一轮 Token 用量
+  lastTurnUsage: YunaPanelProps['lastTurnUsage'];
+  // info 各线程思考耗时
+  thoughtSecondsByThread: Record<string, number>;
+  // info 流式开始时间引用
+  streamStartedAtRef: YunaPanelProps['streamStartedAtRef'];
+  // info 首 token 时间引用
+  firstTokenAtRef: YunaPanelProps['firstTokenAtRef'];
+  // info 面板审批卡数据源（tool_approval_request）
+  toolApprovalRequest: YunaPanelProps['toolApprovalRequest'];
+  // info 审批决策回写
+  respondToolApproval: YunaPanelProps['respondToolApproval'];
+  // info 失败轮重试入口
+  onRetryFailedAssistant?: YunaPanelProps['onRetryFailedAssistant'];
+  // info 面板输入模式（原生会话默认 ask）
+  composerMode?: YunaPanelProps['composerMode'];
+}
+
 // info useYunaPanelProps 的输入参数
 export interface UseYunaPanelPropsParams {
   // info 宿主真实对话数据源
   chat: YunaPanelChatSource;
+  // info 原生 yuna 运行态（提供时跳过旧内核消息投影）
+  native?: YunaPanelNativeRuntime;
   // info 当前工作区/终端目录
   workspacePath?: string;
   // info 点击消息内文件引用时的打开回调

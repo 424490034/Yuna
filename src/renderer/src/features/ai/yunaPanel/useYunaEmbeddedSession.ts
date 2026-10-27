@@ -1,0 +1,250 @@
+// info 嵌入会话运行态：复用 yuna chat:send 流式订阅、审批回写与发送控制
+import { useCallback, useRef, useState } from 'react';
+import type { SetStateAction } from 'react';
+import {
+  streamingStore,
+  useStreamingChat,
+  useStreamingChatControls,
+  useStreamingChatSubscription,
+  useThreads,
+} from '../../../../packages/ide/src/features/yuna/panelEntry';
+import type { ChatMessage } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import { readSelectedModelId } from './modelBridge';
+import { buildYunaEmbeddedRuntime } from './yunaEmbeddedRuntime';
+import { useYunaUnsupportedGates } from './useYunaUnsupportedGates';
+import type { YunaPanelProps } from './types';
+// info 平台 yuna 壳类型
+type YunaShell = NonNullable<Window['yunaShell']>;
+// info yuna 流式运行态
+type StreamingState = ReturnType<typeof useStreamingChat>;
+// info yuna 线程状态
+type ThreadsState = ReturnType<typeof useThreads>;
+// info hook 输入
+export interface UseYunaEmbeddedSessionParams {
+  // info 注入 feature 信封的平台壳
+  shell: YunaShell | undefined;
+  // info 流式运行态
+  streaming: StreamingState;
+  // info 线程状态
+  threads: ThreadsState;
+  // info 确保存在可发送线程（无则自动建会）
+  ensureThread: () => Promise<string | null>;
+  // info 翻译函数
+  t: YunaPanelProps['t'];
+  // info 当前工作区根
+  workspaceRoot?: string;
+}
+
+// info hook 输出
+export interface YunaEmbeddedSessionApi {
+  // info 审批卡数据源
+  toolApprovalRequest: YunaPanelProps['toolApprovalRequest'];
+  // info 审批回写
+  respondToolApproval: YunaPanelProps['respondToolApproval'];
+  // info 最后一轮 Token 用量
+  lastTurnUsage: YunaPanelProps['lastTurnUsage'];
+  // info 发送（带所选模型，无会话自动建会）
+  handleSend: (text: string, modelId?: string) => void;
+  // info 中止生成
+  stopGeneration: () => void;
+  // info 失败轮重试
+  onRetryFailedAssistant: (assistantIndex: number) => void;
+}
+// info 终端嵌入会话运行态
+export function useYunaEmbeddedSession(
+  params: UseYunaEmbeddedSessionParams,
+): YunaEmbeddedSessionApi {
+  const { shell, streaming, threads, ensureThread, t, workspaceRoot } = params;
+  const threadsRef = useRef(threads);
+  threadsRef.current = threads;
+  // info 审批卡（tool_approval_request 事件驱动）
+  const [toolApprovalRequest, setToolApprovalRequest] =
+    useState<YunaPanelProps['toolApprovalRequest']>(null);
+  // info 最后一轮 Token 用量
+  const [lastTurnUsage, setLastTurnUsage] = useState<YunaPanelProps['lastTurnUsage']>(null);
+  // info 工具参数预览清理计时器（订阅契约要求）
+  const streamingToolPreviewClearTimerRef = useRef<number | null>(null);
+  // info 计划执行标记（终端不承载，保持空值）
+  const planBuildPendingMarkerRef = useRef<{ threadId: string; pathKey: string } | null>(null);
+  // info 流式思考文本写入
+  const setStreamingThinking = useCallback(
+    (updater: SetStateAction<string>) => streamingStore.setStreamingThinking(updater),
+    [],
+  );
+  // info 立即清理工具参数预览
+  const clearStreamingToolPreviewNow = useCallback(() => {
+    streamingStore.setStreamingToolPreview(null);
+  }, []);
+  // info 清空实时工具块
+  const resetLiveAgentBlocks = useCallback(() => {
+    streamingStore.resetLiveBlocks();
+  }, []);
+
+  // info 发送失败可见化：追加失败气泡（与 yuna 错误行同形）
+  const flashComposerAttachErr = useCallback((message: string) => {
+    const current = threadsRef.current;
+    current.setMessages((prev: ChatMessage[]) => [
+      ...prev,
+      { role: 'assistant', content: message, status: 'failed', error: { detail: message, retryable: true } },
+    ]);
+    current.setMessagesThreadId(current.currentIdRef.current);
+  }, []);
+
+  // info 审批回写：主进程受理后按 approvalId 精确清卡
+  const approvalRef = useRef(toolApprovalRequest);
+  approvalRef.current = toolApprovalRequest;
+  const respondToolApproval = useCallback(
+    async (approved: boolean): Promise<void> => {
+      const request = approvalRef.current;
+      if (!shell || !request) {
+        return;
+      }
+      try {
+        const result = (await shell.invoke('agent:toolApprovalRespond', {
+          approvalId: request.approvalId,
+          approved,
+        })) as { ok?: boolean } | null | undefined;
+        if (result?.ok !== false) {
+          setToolApprovalRequest((prev) =>
+            prev && prev.approvalId === request.approvalId ? null : prev,
+          );
+        }
+      } catch {
+        // info 回写失败保留审批卡，用户可重试
+      }
+    },
+    [shell],
+  );
+
+  // info 交互门降级：无 UI 的审批/提问/错误上限/首包预警直接终止本轮并提示
+  const notifyGateDegrade = useCallback(
+    (label: string) => {
+      flashComposerAttachErr(
+        `终端面板暂不支持${label}，已终止本轮；请在 IDE 窗口继续。`,
+      );
+    },
+    [flashComposerAttachErr],
+  );
+  // info 终止指定线程当前轮
+  const abortTurn = useCallback(
+    (threadId: string) => {
+      void shell?.invoke('chat:abort', threadId);
+    },
+    [shell],
+  );
+  // info 读取当前线程 id
+  const readCurrentThreadId = useCallback(() => threadsRef.current.currentId, []);
+  // info 四个交互门的降级 setter
+  const gates = useYunaUnsupportedGates({
+    notify: notifyGateDegrade,
+    abortTurn,
+    currentThreadId: readCurrentThreadId,
+  });
+
+  // info 流式/发送运行时（composerMode=agent：resident 保留完整工具）
+  const runtime = buildYunaEmbeddedRuntime({
+    shell,
+    currentId: threads.currentId,
+    setCurrentId: threads.setCurrentId,
+    loadMessages: threads.loadMessages,
+    refreshThreads: threads.refreshThreads,
+    setMessages: threads.setMessages,
+    setMessagesThreadId: threads.setMessagesThreadId,
+    setStreamingThinking,
+    clearStreamingToolPreviewNow,
+    resetLiveAgentBlocks,
+    beginStream: streaming.beginStream,
+    resetStreamingSession: streaming.resetStreamingSession,
+    clearInFlightIpcRouting: streaming.clearInFlightIpcRouting,
+    ipcInFlightChatThreadIdRef: streaming.ipcInFlightChatThreadIdRef,
+    ipcStreamNonceRef: streaming.ipcStreamNonceRef,
+    offThreadStreamDraftsRef: streaming.offThreadStreamDraftsRef,
+    flashComposerAttachErr,
+    t,
+    planBuildPendingMarkerRef,
+    setAwaitingReply: streaming.setAwaitingReply,
+    setStreamingThreadId: streaming.setStreamingThreadId,
+    streamingThreadId: streaming.streamingThreadId,
+    streamStartedAtRef: streaming.streamStartedAtRef,
+    markAwaitingAsyncWork: streaming.markAwaitingAsyncWork,
+    markFirstToken: streaming.markFirstToken,
+    setStreaming: streaming.setStreaming,
+    streamingToolPreviewClearTimerRef,
+    streamThreadRef: streaming.streamThreadRef,
+    setToolApprovalRequest,
+    setLastTurnUsage,
+    recordThoughtSeconds: streaming.recordThoughtSeconds,
+    currentIdRef: threads.currentIdRef,
+    workspaceRoot: workspaceRoot ?? null,
+    setCfgApprovalRequest: gates.setCfgApprovalRequest,
+    setRootUserInputRequest: gates.setRootUserInputRequest,
+    setMistakeLimitRequest: gates.setMistakeLimitRequest,
+    setFirstChunkGateRequest: gates.setFirstChunkGateRequest,
+  });
+
+  // info 发送/中止控制器
+  const { sendMessage, abortActiveStream } = useStreamingChatControls(runtime);
+  // info 流式事件订阅（delta/tool/done/error/审批/交互门）
+  useStreamingChatSubscription(runtime);
+
+  // info 发送：无会话先自动建会，失败给出可见错误
+  const handleSend = useCallback(
+    async (text: string, modelId?: string): Promise<void> => {
+      const trimmed = text.trim();
+      if (!trimmed) {
+        return;
+      }
+      let threadId = threadsRef.current.currentId;
+      if (!threadId) {
+        try {
+          threadId = await ensureThread();
+        } catch {
+          threadId = null;
+        }
+        if (!threadId) {
+          flashComposerAttachErr(t('app.chatSendFailed'));
+          return;
+        }
+      }
+      gates.resetGateDegrade();
+      await sendMessage(trimmed, {
+        threadId,
+        ...(modelId ? { modelIdOverride: modelId } : {}),
+      });
+    },
+    [ensureThread, flashComposerAttachErr, gates, sendMessage, t],
+  );
+
+  // info 中止当前生成
+  const stopGeneration = useCallback((): void => {
+    void abortActiveStream();
+  }, [abortActiveStream]);
+
+  // info 失败轮重试：定位失败 assistant 前最近的用户正文并重发
+  const onRetryFailedAssistant = useCallback(
+    (assistantIndex: number): void => {
+      const messages = threadsRef.current.messagesRef.current;
+      for (let i = Math.min(assistantIndex, messages.length) - 1; i >= 0; i -= 1) {
+        const message = messages[i];
+        if (!message || message.role !== 'user') {
+          continue;
+        }
+        const text = message.content.trim();
+        if (text) {
+          void handleSend(text, readSelectedModelId() || undefined);
+          return;
+        }
+      }
+    },
+    [handleSend],
+  );
+
+  return {
+    toolApprovalRequest,
+    respondToolApproval,
+    lastTurnUsage,
+    handleSend,
+    stopGeneration,
+    onRetryFailedAssistant,
+  };
+}

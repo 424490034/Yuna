@@ -22,16 +22,6 @@ import {
 } from './utils/terminalPane';
 import { useProjectList } from '../project/apis/project';
 import { TerminalAiDrawer } from '../terminal/shared/components/TerminalAiDrawer';
-import { useTerminalConversationSessions } from '../terminal/shared/components/TerminalAiDrawer/hooks/useTerminalConversationSessions';
-import {
-  useAiChat,
-  type AiChatMessage,
-} from '../../components/ai/shared/hooks/useAiChat';
-import { useEnsureActiveSessionSend } from '../../components/ai/shared/hooks/useEnsureActiveSessionSend';
-import type { FileUIPart } from '../../components/ai/shared/Messages/Inputbar/types';
-// import type { TerminalChatMessage } from '../terminal/shared/types/terminalAi';
-import { fetchTerminalAiStream } from '../../apis/aiRuntime/terminal';
-import type { TerminalChatRequest } from '../terminal/shared/types/terminalAi';
 import { useTerminalIpc } from '../terminal/shared/hooks/useTerminalIpc';
 import type { TerminalReadyHandle } from '../../components/Terminal';
 
@@ -145,14 +135,8 @@ export const TerminalIntegrationPage = () => {
     'resident',
   );
 
-  // info 会话内存槽位 Key（由会话管理器驱动切换，确保新建/切换会话时 useAiChat 使用独立 storeKey）
-  const [sessionKey, setSessionKey] = useState('default');
-
   // info 当前 AI 抽屉对应的窗格 ID
   const [activeAiPaneId, setActiveAiPaneId] = useState<string>('');
-
-  // info 每窗格 AI 消息缓存（paneId → 消息列表）
-  const aiMessageCacheRef = useRef<Map<string, AiChatMessage[]>>(new Map());
 
   // info 终止 IPC 桥 Hook
   const terminalHandleMapRef = useRef<Map<string, TerminalReadyHandle>>(
@@ -160,8 +144,7 @@ export const TerminalIntegrationPage = () => {
   );
 
   // info 终端 IPC 桥 Hook
-  const { registerTerminal, unregisterTerminal, unlockAllTerminals } =
-    useTerminalIpc();
+  const { registerTerminal, unregisterTerminal } = useTerminalIpc();
 
   // info 获取指定窗格的终端输出
   const getTerminalOutput = useCallback(() => {
@@ -178,11 +161,6 @@ export const TerminalIntegrationPage = () => {
     [registerTerminal],
   );
 
-  // info 获取当前 AI 窗格的缓存消息
-  const initialAiMessages = useMemo(() => {
-    return aiMessageCacheRef.current.get(activeAiPaneId) || [];
-  }, [activeAiPaneId]);
-
   // info 获取当前 AI 窗格的项目工作区路径（用于 AI 文件操作上下文）
   const activeAiPane = useMemo(() => {
     return panes.find((p) => p.id === activeAiPaneId);
@@ -190,76 +168,16 @@ export const TerminalIntegrationPage = () => {
 
   const activeAiCwd = activeAiPane?.path || undefined;
 
-  // info AI 面板状态管理 — 直接使用共享 useAiChat
-  // info sessionKey 从状态动态读取，当会话切换或新建时由 onSessionChange 驱动 setSessionKey 切换 storeKey
-  const activeSessionIdRef = useRef<string>('default');
-  const chat = useAiChat({
-    // info featureType='terminal'：与 terminal 同 Agent，共享同一会话槽，避免与 edge/app 串台
-    featureType: 'terminal',
-    sessionKey,
-    apiCall: fetchTerminalAiStream,
-    buildParams: (message: string, modelId?: string, files?: FileUIPart[], capabilities?: Record<string, unknown>): TerminalChatRequest => ({
-      message,
-      terminalOutput: getTerminalOutput(),
-      terminalKey: activeAiPaneId || 'none',
-      terminalType: 'terminalIntegration' as const,
-      cwd: activeAiCwd,
-      terminalTitle: activeAiPane?.title,
-      conversationId: activeSessionIdRef.current,
-      modelId,
-      stream: true,
-      mode: aiMode,
-      ...(files?.length ? { files } : {}),
-      ...(capabilities?.permissionMode ? { permissionMode: capabilities.permissionMode as 'default' | 'plan' } : {}),
-      // info 分支消息父锚点 ID（regenerate/resend 时使用）
-      ...(capabilities?.parentAnchorId ? { parentAnchorId: capabilities.parentAnchorId as string } : {}),
-      // info 透传知识库 ID 列表和实体引用
-      ...(capabilities?.knowledgeBaseIds ? { knowledgeBaseIds: capabilities.knowledgeBaseIds as number[] } : {}),
-      ...(capabilities?.references ? { references: capabilities.references as { id: string; promptText: string }[] } : {}),
-      // info 透传网络搜索开关
-      ...(capabilities?.webSearch ? { webSearch: capabilities.webSearch as boolean } : {}),
-    }),
-    onUnlockInput: unlockAllTerminals,
-    initialMessages: initialAiMessages as AiChatMessage[],
-  });
-
-  // info 终端集成 AI 会话状态管理器（featureType='terminal'，与会话历史保持一致）
-  const conversationSessions = useTerminalConversationSessions(chat, (id) => {
-    setSessionKey(id);
-  });
-  activeSessionIdRef.current = conversationSessions.activeSessionId ?? '';
-  const { messages, stopGeneration } = chat;
-
-  // info 保持 messages / stopGeneration 最新引用
-  const messagesRef = useRef(messages);
-  messagesRef.current = messages;
-
-  const stopGenerationRef = useRef(stopGeneration);
-  stopGenerationRef.current = stopGeneration;
-
-  // info 统一首问自动建会 + 发送包装（公共 hook，避免重复实现）
-  const { handleSendMessage: customSendMessage } = useEnsureActiveSessionSend({
-    chat,
-    conversationSessions,
-    activeSessionIdRef,
-  });
-
   // info AI 按钮点击处理（支持 Grid 模式每窗格独立切换）
   const handlePaneAiToggle = useCallback(
     (paneId: string) => {
-      // 同一窗格且抽屉已打开 → 保存消息并关闭
+      // 同一窗格且抽屉已打开 → 关闭
       if (activeAiPaneId === paneId && aiDrawerVisible) {
-        aiMessageCacheRef.current.set(paneId, messagesRef.current);
         setAiDrawerVisible(false);
         return;
       }
 
-      // 不同窗格切换 → 保存当前窗格消息，停止生成，切换到新窗格
-      if (activeAiPaneId && activeAiPaneId !== paneId) {
-        aiMessageCacheRef.current.set(activeAiPaneId, messagesRef.current);
-        stopGenerationRef.current?.();
-      }
-
+      // 不同窗格切换 → 仅切换 AI 上下文（yuna 线程流式不打断）
       setActiveAiPaneId(paneId);
       setAiDrawerVisible(true);
     },
@@ -296,10 +214,6 @@ export const TerminalIntegrationPage = () => {
         aiDrawerVisible &&
         activeAiPaneId !== paneId
       ) {
-        if (activeAiPaneId) {
-          aiMessageCacheRef.current.set(activeAiPaneId, messagesRef.current);
-        }
-        stopGenerationRef.current?.();
         setActiveAiPaneId(paneId);
       }
 
@@ -452,12 +366,8 @@ export const TerminalIntegrationPage = () => {
       unregisterTerminal(paneId);
       terminalHandleMapRef.current.delete(paneId);
 
-      // info 清理 AI 消息缓存
-      aiMessageCacheRef.current.delete(paneId);
-
       // info 如果关闭的窗格正在 AI 抽屉中展示，复位
       if (activeAiPaneId === paneId) {
-        stopGenerationRef.current?.();
         setAiDrawerVisible(false);
         setActiveAiPaneId('');
       }
@@ -629,11 +539,10 @@ export const TerminalIntegrationPage = () => {
 
             <TerminalAiDrawer
               visible={aiDrawerVisible}
-              chat={chat}
-              conversationSessions={conversationSessions}
-              customSendMessage={customSendMessage}
               workspacePath={activeAiCwd}
               terminalTitle={activeAiPane?.title}
+              terminalSessionKey={activeAiPaneId}
+              getTerminalSnapshot={getTerminalOutput}
               mode={aiMode}
               onModeChange={setAiMode}
               onClose={() => setAiDrawerVisible(false)}

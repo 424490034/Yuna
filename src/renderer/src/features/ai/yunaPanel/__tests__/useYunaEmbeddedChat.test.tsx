@@ -1,0 +1,240 @@
+// info 终端嵌入会话测试：三模式信封、流式事件、线程新建/切换、审批回写
+import { act, renderHook } from '@testing-library/react';
+import { embeddedChatState } from './helpers/embeddedChatStore';
+
+/*
+ * panelEntry 闭包含 import.meta.env / worker 动态导入，ts-jest 无法加载；
+ * 以契约同形的最小实现替代：线程/流式/订阅/发送均走真实调用路径语义。
+ */
+jest.mock(
+  '../../../../../packages/ide/src/features/yuna/panelEntry',
+  () => jest.requireActual('./helpers/embeddedChatPanelEntry'),
+);
+
+// info 模型桥桩：固定默认模型 id
+jest.mock('../modelBridge', () => ({ readSelectedModelId: () => 'model-default' }));
+
+import { useYunaEmbeddedChat } from '../useYunaEmbeddedChat';
+
+// info 事件监听
+type ShellListener = (payload: unknown) => void;
+// info 假壳
+interface MockShell {
+  // info 通道调用
+  invoke: jest.Mock<Promise<unknown>, [string, ...unknown[]]>;
+  // info 事件订阅
+  subscribeChat: (listener: ShellListener) => () => void;
+}
+// info 当前假壳
+let shell: MockShell;
+// info 事件监听集合
+let listeners: Set<ShellListener>;
+// info 建会失败开关
+let failCreate = false;
+
+// info 构造假壳并安装到 window
+function installShell(): void {
+  listeners = new Set<ShellListener>();
+  const invoke = jest.fn(async (channel: string, ...args: unknown[]) => {
+    if (channel === 'threads:listLight') {
+      return { threads: embeddedChatState.threads, currentId: embeddedChatState.currentId };
+    }
+    if (channel === 'threads:messages') {
+      return { ok: true, messages: [{ role: 'user', content: `msg-${String(args[0])}` }] };
+    }
+    if (channel === 'threads:create') {
+      if (failCreate) {
+        return { ok: false, error: 'thread-create-failed' };
+      }
+      embeddedChatState.threads = [{ id: 't2', title: '新会话' }, ...embeddedChatState.threads];
+      return { id: 't2' };
+    }
+    if (channel === 'threads:select' || channel === 'chat:send' || channel === 'chat:abort') {
+      return { ok: true };
+    }
+    if (channel === 'agent:toolApprovalRespond') {
+      return { ok: true };
+    }
+    return {};
+  });
+  shell = {
+    invoke,
+    subscribeChat: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  (window as unknown as { yunaShell: unknown }).yunaShell = shell;
+}
+
+// info 触发一次流式事件
+function emit(payload: unknown): void {
+  act(() => {
+    listeners.forEach((listener) => listener(payload));
+  });
+}
+
+// info 读取 chat:send 载荷
+function sentPayload(): Record<string, unknown> {
+  const call = shell.invoke.mock.calls.find(([channel]) => channel === 'chat:send');
+  if (!call) {
+    throw new Error('chat:send 未被调用');
+  }
+  return call[1] as Record<string, unknown>;
+}
+
+describe('useYunaEmbeddedChat', () => {
+  beforeEach(() => {
+    embeddedChatState.streaming = '';
+    embeddedChatState.threads = [{ id: 't1', title: '会话一' }];
+    embeddedChatState.currentId = 't1';
+    embeddedChatState.toolApproval = null;
+    failCreate = false;
+    installShell();
+  });
+
+  it.each(['resident', 'claude', 'opencode'] as const)(
+    '%s 模式发送携带 featureType/featureContext（含快照/cwd/sessionKey）',
+    async (mode) => {
+      const { result } = renderHook(() =>
+        useYunaEmbeddedChat({
+          mode,
+          cwd: 'D:/work/demo',
+          getTerminalSnapshot: () => 'snap',
+          sessionKey: 'term-1',
+          t: (key: string) => key,
+        }),
+      );
+
+      await act(async () => {
+        result.current.source.sendMessage('hello', 'model-1');
+      });
+
+      // info 真实载荷逐字段断言：resident 必须用 agent 模式（ask 会剥工具）
+      const payload = sentPayload();
+      expect(payload.threadId).toBe('t1');
+      expect(payload.text).toBe('hello');
+      expect(payload.modelId).toBe('model-1');
+      expect(payload.mode).toBe('agent');
+      expect(payload.featureType).toBe('terminal');
+      expect(payload.featureContext).toEqual({
+        mode,
+        terminalSnapshot: 'snap',
+        cwd: 'D:/work/demo',
+        sessionKey: 'term-1',
+      });
+      // info 只读模式（plan/ask/debug）才会剥工具，终端 resident 不得落入
+      expect(['plan', 'ask', 'debug']).not.toContain(payload.mode);
+    },
+  );
+
+  it('流式 delta 写入面板流式区，done 落库为持久化消息', async () => {
+    const { result } = renderHook(() =>
+      useYunaEmbeddedChat({ mode: 'resident', t: (key: string) => key }),
+    );
+
+    await act(async () => {
+      result.current.source.sendMessage('hello');
+    });
+    expect(result.current.native.awaitingReply).toBe(true);
+
+    emit({ type: 'delta', threadId: 't1', text: '部分' });
+    expect(embeddedChatState.streaming).toBe('部分');
+
+    emit({ type: 'done', threadId: 't1', text: '完整回复' });
+    expect(result.current.native.awaitingReply).toBe(false);
+    expect(result.current.native.persistedMessages.at(-1)?.content).toBe('完整回复');
+  });
+
+  it('新建/切换线程调用 yuna threads 并切换当前线程', async () => {
+    const { result } = renderHook(() =>
+      useYunaEmbeddedChat({ mode: 'claude', t: (key: string) => key }),
+    );
+
+    await act(async () => {
+      await result.current.source.createSession?.();
+    });
+    expect(shell.invoke).toHaveBeenCalledWith('threads:create');
+    expect(shell.invoke).toHaveBeenCalledWith('threads:messages', 't2');
+    expect(result.current.native.currentId).toBe('t2');
+
+    await act(async () => {
+      await result.current.source.selectSession?.('t1');
+    });
+    expect(shell.invoke).toHaveBeenCalledWith('threads:select', 't1');
+    expect(result.current.native.currentId).toBe('t1');
+  });
+
+  it('tool_approval_request 渲染审批卡并回写 agent:toolApprovalRespond', async () => {
+    const { result } = renderHook(() =>
+      useYunaEmbeddedChat({ mode: 'opencode', t: (key: string) => key }),
+    );
+
+    emit({ type: 'tool_approval_request', threadId: 't1', approvalId: 'a1', toolName: 'Bash' });
+    expect(result.current.native.toolApprovalRequest).toEqual({
+      approvalId: 'a1',
+      toolName: 'Bash',
+    });
+
+    await act(async () => {
+      await result.current.native.respondToolApproval(true);
+    });
+    expect(shell.invoke).toHaveBeenCalledWith('agent:toolApprovalRespond', {
+      approvalId: 'a1',
+      approved: true,
+    });
+    expect(result.current.native.toolApprovalRequest).toBeNull();
+  });
+
+  it('无会话发送自动建会（cwd 作为线程根）后再发送', async () => {
+    embeddedChatState.threads = [];
+    embeddedChatState.currentId = null;
+    const { result } = renderHook(() =>
+      useYunaEmbeddedChat({ mode: 'resident', cwd: 'D:/work/demo', t: (key: string) => key }),
+    );
+
+    await act(async () => {
+      result.current.source.sendMessage('hello');
+    });
+
+    const channels = shell.invoke.mock.calls.map(([channel]) => channel);
+    expect(channels).toContain('threads:create');
+    expect(channels.indexOf('threads:create')).toBeLessThan(channels.indexOf('chat:send'));
+    expect(shell.invoke).toHaveBeenCalledWith('threads:create', 'D:/work/demo');
+    expect(sentPayload().threadId).toBe('t2');
+    expect(sentPayload().mode).toBe('agent');
+  });
+
+  it('建会失败给出可见错误且不发送', async () => {
+    embeddedChatState.threads = [];
+    embeddedChatState.currentId = null;
+    failCreate = true;
+    const { result } = renderHook(() =>
+      useYunaEmbeddedChat({ mode: 'resident', t: (key: string) => key }),
+    );
+
+    await act(async () => {
+      result.current.source.sendMessage('hello');
+    });
+
+    const channels = shell.invoke.mock.calls.map(([channel]) => channel);
+    expect(channels).not.toContain('chat:send');
+    expect(result.current.native.persistedMessages.at(-1)?.content).toBe('app.chatSendFailed');
+  });
+
+  it.each([
+    ['cfg_approval_request', { type: 'cfg_approval_request', threadId: 't1', approvalId: 'c1' }],
+    ['user_input_request', { type: 'user_input_request', threadId: 't1', request: { requestId: 'u1' } }],
+    ['agent_mistake_limit', { type: 'agent_mistake_limit', threadId: 't1', recoveryId: 'm1' }],
+    ['agent_first_chunk_gate', { type: 'agent_first_chunk_gate', threadId: 't1', gateId: 'g1' }],
+  ])('%s 交互门可见降级并终止本轮（不无声挂起）', async (_name, event) => {
+    const { result } = renderHook(() =>
+      useYunaEmbeddedChat({ mode: 'resident', t: (key: string) => key }),
+    );
+
+    emit(event);
+
+    expect(shell.invoke).toHaveBeenCalledWith('chat:abort', 't1');
+    expect(result.current.native.persistedMessages.at(-1)?.content).toContain('IDE 窗口');
+  });
+});

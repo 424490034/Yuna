@@ -18,11 +18,6 @@ import styled from 'styled-components';
 import { useResizeDetector } from 'react-resize-detector';
 import { WinContentWrapper } from '../../components/winContentWrapper';
 import { TerminalAiDrawer } from './shared/components/TerminalAiDrawer';
-import { useAiChat } from '../../components/ai/shared/hooks/useAiChat';
-import { useEnsureActiveSessionSend } from '../../components/ai/shared/hooks/useEnsureActiveSessionSend';
-import { fetchTerminalAiStream } from '../../apis/aiRuntime/terminal';
-import type { TerminalChatRequest } from './shared/types/terminalAi';
-import { useTerminalConversationSessions } from './shared/components/TerminalAiDrawer/hooks/useTerminalConversationSessions';
 import { useTerminalIpc } from './shared/hooks/useTerminalIpc';
 import { ConfigProvider, theme as antdTheme } from 'antd';
 import { XProvider } from '@ant-design/x';
@@ -61,9 +56,6 @@ export const WnTerminal = () => {
   // info AI 工作模式（resident 常驻 / claude Claude Code / opencode OpenCode）
   const [aiMode, setAiMode] = useState<'resident' | 'claude' | 'opencode'>('resident');
 
-  // info 会话内存槽位 Key（由会话管理器驱动切换，确保新建/切换会话时 useAiChat 使用独立 storeKey）
-  const [sessionKey, setSessionKey] = useState('default');
-
   // info 切换 AI 面板
   const handleAiPanelToggle = useCallback(() => {
     setAiPanelVisible((prev) => !prev);
@@ -75,8 +67,7 @@ export const WnTerminal = () => {
   );
 
   // info 终端 IPC 桥 Hook
-  const { registerTerminal, unregisterTerminal, unlockAllTerminals } =
-    useTerminalIpc();
+  const { registerTerminal, unregisterTerminal } = useTerminalIpc();
 
   // info 终端 Tab 列表（按索引命名"终端 N"，仅剩一个时不可关闭）
   const tabs = useMemo(() => {
@@ -111,43 +102,6 @@ export const WnTerminal = () => {
   const cwd = useMemo(() => {
     return terminalGlobalList.find((t) => t.id === terminalKey)?.projectPath;
   }, [terminalGlobalList, terminalKey]);
-
-  // info AI 面板状态管理 — 直接使用共享 useAiChat
-  // info sessionKey 从状态动态读取，当会话切换或新建时由 onSessionChange 驱动 setSessionKey 切换 storeKey
-  const activeSessionIdRef = useRef<string>('default');
-  const terminalChat = useAiChat({
-    // info featureType='terminal'：按 Agent 隔离共享 hook 的模块级会话内存态，避免与 edge/app 串台
-    featureType: 'terminal',
-    sessionKey,
-    apiCall: fetchTerminalAiStream,
-    buildParams: (message, modelId?, files?, capabilities?): TerminalChatRequest => ({
-      message, terminalOutput: getTerminalOutput(), terminalKey, terminalType: 'terminal' as const,
-      cwd, terminalTitle, conversationId: activeSessionIdRef.current, modelId, stream: true, mode: aiMode,
-      ...(files?.length ? { files } : {}),
-      ...(capabilities?.permissionMode ? { permissionMode: capabilities.permissionMode as 'default' | 'plan' } : {}),
-      // info 分支消息父锚点 ID（regenerate/resend 时使用）
-      ...(capabilities?.parentAnchorId ? { parentAnchorId: capabilities.parentAnchorId as string } : {}),
-      // info 透传知识库 ID 列表和实体引用
-      ...(capabilities?.knowledgeBaseIds ? { knowledgeBaseIds: capabilities.knowledgeBaseIds as number[] } : {}),
-      ...(capabilities?.references ? { references: capabilities.references as { id: string; promptText: string }[] } : {}),
-      // info 透传网络搜索开关
-      ...(capabilities?.webSearch ? { webSearch: capabilities.webSearch as boolean } : {}),
-    }),
-    onUnlockInput: unlockAllTerminals,
-  });
-
-  // info 终端 AI 会话状态管理器（featureType='terminal'，协调 activeSessionId + 历史切换）
-  const conversationSessions = useTerminalConversationSessions(terminalChat, (id) => {
-    setSessionKey(id);
-  });
-  activeSessionIdRef.current = conversationSessions.activeSessionId ?? '';
-
-  // info 统一首问自动建会 + 发送包装（公共 hook，避免重复实现）
-  const { handleSendMessage } = useEnsureActiveSessionSend({
-    chat: terminalChat,
-    conversationSessions,
-    activeSessionIdRef,
-  });
 
   const terminalList = useMemo((): TerminalType[] => {
     return terminalGlobalList;
@@ -250,11 +204,10 @@ export const WnTerminal = () => {
             </WinContentWrapper>
             <TerminalAiDrawer
               visible={aiPanelVisible}
-              chat={terminalChat}
-              customSendMessage={handleSendMessage}
-              conversationSessions={conversationSessions}
               workspacePath={cwd}
               terminalTitle={terminalTitle}
+              terminalSessionKey={terminalKey}
+              getTerminalSnapshot={getTerminalOutput}
               mode={aiMode}
               onModeChange={setAiMode}
               onClose={() => setAiPanelVisible(false)}

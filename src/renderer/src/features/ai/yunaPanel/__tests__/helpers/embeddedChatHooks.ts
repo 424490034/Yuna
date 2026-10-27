@@ -1,0 +1,263 @@
+// info 嵌入会话测试桩 hooks：线程/流式/发送/订阅按真实契约最小实现
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import {
+  applyUpdater,
+  embeddedChatState,
+  embeddedChatStreamingStore,
+} from './embeddedChatStore';
+import type { EmbeddedChatMessage, EmbeddedThreadRow } from './embeddedChatStore';
+
+// info 最小壳契约
+interface StubShell {
+  // info 通道调用
+  invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
+  // info 事件订阅
+  subscribeChat?: (listener: (payload: unknown) => void) => () => void;
+}
+
+// info 线程状态桩
+export function useThreads(shell: StubShell | undefined) {
+  const [threads, setThreads] = useState<EmbeddedThreadRow[]>(embeddedChatState.threads);
+  const [currentId, setCurrentId] = useState<string | null>(embeddedChatState.currentId);
+  const [msgState, setMsgState] = useState({
+    messages: embeddedChatState.messages,
+    threadId: embeddedChatState.messagesThreadId,
+  });
+  const currentIdRef = useRef(currentId);
+  currentIdRef.current = currentId;
+  const messagesRef = useRef(msgState.messages);
+  messagesRef.current = msgState.messages;
+  // info 按线程拉取消息
+  const loadMessages = useCallback(
+    async (id: string) => {
+      const raw = await shell?.invoke('threads:messages', id);
+      const messages =
+        raw && typeof raw === 'object' && Array.isArray((raw as { messages?: unknown[] }).messages)
+          ? ((raw as { messages: EmbeddedChatMessage[] }).messages)
+          : [];
+      setMsgState({ messages, threadId: id });
+      embeddedChatState.currentId = id;
+    },
+    [shell],
+  );
+  // info 刷新线程列表
+  const refreshThreads = useCallback(async () => {
+    const raw = await shell?.invoke('threads:listLight');
+    const rows =
+      raw && typeof raw === 'object'
+        ? (raw as { threads?: EmbeddedThreadRow[] }).threads
+        : undefined;
+    if (Array.isArray(rows)) {
+      embeddedChatState.threads = rows;
+      setThreads(rows);
+    }
+    return embeddedChatState.currentId;
+  }, [shell]);
+  // info 写入消息
+  const setMessages = useCallback(
+    (updater: EmbeddedChatMessage[] | ((prev: EmbeddedChatMessage[]) => EmbeddedChatMessage[])) => {
+      setMsgState((prev) => ({ ...prev, messages: applyUpdater(prev.messages, updater) }));
+    },
+    [],
+  );
+  // info 写入消息所属线程
+  const setMessagesThreadId = useCallback(
+    (updater: string | null | ((prev: string | null) => string | null)) => {
+      setMsgState((prev) => ({ ...prev, threadId: applyUpdater(prev.threadId, updater) }));
+    },
+    [],
+  );
+  // info 切换当前线程（同步共享状态）
+  const setCurrentIdWithState = useCallback((id: string | null) => {
+    embeddedChatState.currentId = id;
+    setCurrentId(id);
+  }, []);
+  return {
+    threads,
+    currentId,
+    messages: msgState.messages,
+    messagesThreadId: msgState.threadId,
+    messagesRef,
+    currentIdRef,
+    setCurrentId: setCurrentIdWithState,
+    loadMessages,
+    refreshThreads,
+    setMessages,
+    setMessagesThreadId,
+  };
+}
+
+// info 流式运行态桩
+export function useStreamingChat() {
+  const [awaitingReply, setAwaitingReply] = useState(embeddedChatState.awaitingReply);
+  const [streamingThreadId, setStreamingThreadId] = useState(embeddedChatState.streamingThreadId);
+  const [thoughtSecondsByThread, setThoughtSecondsByThread] = useState(
+    embeddedChatState.thoughtSeconds,
+  );
+  const ipcInFlightChatThreadIdRef = useRef(new Set<string>());
+  const ipcStreamNonceRef = useRef(new Map<string, number>());
+  const offThreadStreamDraftsRef = useRef<Record<string, unknown>>({});
+  const streamThreadRef = useRef<string | null>(null);
+  const streamStartedAtRef = useRef<number | null>(null);
+  const firstTokenAtRef = useRef<number | null>(null);
+  // info 写入流式正文
+  const setStreaming = useCallback(
+    (updater: string | ((prev: string) => string)) =>
+      embeddedChatStreamingStore.setStreaming(updater),
+    [],
+  );
+  // info 开轮：登记 in-flight 与等待态
+  const beginStream = useCallback((threadId: string) => {
+    streamThreadRef.current = threadId;
+    ipcInFlightChatThreadIdRef.current.add(threadId);
+    embeddedChatState.streaming = '';
+    setAwaitingReply(true);
+    setStreamingThreadId(threadId);
+    return (ipcStreamNonceRef.current.get(threadId) ?? 0) + 1;
+  }, []);
+  // info 收敛流式态
+  const resetStreamingSession = useCallback(() => {
+    embeddedChatState.streaming = '';
+    setAwaitingReply(false);
+    setStreamingThreadId(null);
+  }, []);
+  // info 空实现：路由清理/首 token/后台标记
+  const noop = useCallback(() => undefined, []);
+  // info 记录思考耗时
+  const recordThoughtSeconds = useCallback((threadId: string, seconds: number) => {
+    setThoughtSecondsByThread((prev) => ({ ...prev, [threadId]: seconds }));
+    return seconds;
+  }, []);
+  return {
+    setStreaming,
+    awaitingReply,
+    setAwaitingReply,
+    streamingThreadId,
+    setStreamingThreadId,
+    thoughtSecondsByThread,
+    beginStream,
+    resetStreamingSession,
+    clearInFlightIpcRouting: noop,
+    ipcInFlightChatThreadIdRef,
+    ipcStreamNonceRef,
+    offThreadStreamDraftsRef,
+    streamThreadRef,
+    streamStartedAtRef,
+    firstTokenAtRef,
+    markFirstToken: noop,
+    markAwaitingAsyncWork: noop,
+    recordThoughtSeconds,
+  };
+}
+
+// info 发送控制桩：调用运行时壳的 chat:send
+export function useStreamingChatControls(runtime: {
+  shell?: StubShell;
+  currentId: string | null;
+  composerMode: string;
+  beginStream: (id: string) => number;
+}) {
+  const runtimeRef = useRef(runtime);
+  runtimeRef.current = runtime;
+  // info 发送一条消息
+  const sendMessage = useCallback(
+    async (text: string, opts?: { threadId?: string; modelIdOverride?: string }) => {
+      const rt = runtimeRef.current;
+      const threadId = opts?.threadId ?? rt.currentId;
+      if (!rt.shell || !threadId) {
+        return;
+      }
+      const streamNonce = rt.beginStream(threadId);
+      await rt.shell.invoke('chat:send', {
+        threadId,
+        text,
+        mode: rt.composerMode,
+        ...(opts?.modelIdOverride ? { modelId: opts.modelIdOverride } : {}),
+        streamNonce,
+      });
+    },
+    [],
+  );
+  // info 中止当前轮
+  const abortActiveStream = useCallback(async () => {
+    await runtimeRef.current.shell?.invoke('chat:abort', runtimeRef.current.currentId);
+  }, []);
+  return { sendMessage, abortActiveStream };
+}
+
+// info 事件订阅桩：按 chat 事件契约写入运行时
+export function useStreamingChatSubscription(runtime: { shell?: StubShell }) {
+  const runtimeRef = useRef(runtime);
+  runtimeRef.current = runtime;
+  useEffect(() => {
+    const shell = runtime.shell;
+    if (!shell?.subscribeChat) {
+      return undefined;
+    }
+    return shell.subscribeChat((raw) => {
+      const rt = runtimeRef.current as unknown as {
+        setStreaming: (updater: (prev: string) => string) => void;
+        setMessages: (updater: (prev: EmbeddedChatMessage[]) => EmbeddedChatMessage[]) => void;
+        setMessagesThreadId: (id: string) => void;
+        setAwaitingReply: (value: boolean) => void;
+        resetStreamingSession: () => void;
+        setToolApprovalRequest: (request: typeof embeddedChatState.toolApproval) => void;
+        setLastTurnUsage: (usage: unknown) => void;
+        setCfgApprovalRequest: (value: unknown) => void;
+        setRootUserInputRequest: (threadId: string, request: unknown) => void;
+        setMistakeLimitRequest: (value: unknown) => void;
+        setFirstChunkGateRequest: (value: unknown) => void;
+      };
+      const event = raw as {
+        type?: string;
+        text?: string;
+        threadId?: string;
+        approvalId?: string;
+        toolName?: string;
+        usage?: unknown;
+        request?: unknown;
+      };
+      if (event.type === 'delta' && typeof event.text === 'string') {
+        rt.setStreaming((prev) => prev + event.text);
+        return;
+      }
+      if (event.type === 'done') {
+        rt.setMessages((prev) => [...prev, { role: 'assistant', content: event.text ?? '' }]);
+        rt.setMessagesThreadId(event.threadId ?? '');
+        if (event.usage) {
+          rt.setLastTurnUsage(event.usage);
+        }
+        rt.resetStreamingSession();
+        return;
+      }
+      if (event.type === 'tool_approval_request' && event.approvalId) {
+        rt.setToolApprovalRequest({
+          approvalId: event.approvalId,
+          toolName: event.toolName ?? 'tool',
+        });
+        return;
+      }
+      // info 交互门：直接转交运行时（适配层负责降级）
+      if (event.type === 'cfg_approval_request') {
+        rt.setCfgApprovalRequest(event);
+        return;
+      }
+      if (event.type === 'user_input_request') {
+        rt.setRootUserInputRequest(event.threadId ?? '', event.request);
+        return;
+      }
+      if (event.type === 'agent_mistake_limit') {
+        rt.setMistakeLimitRequest(event);
+        return;
+      }
+      if (event.type === 'agent_first_chunk_gate') {
+        rt.setFirstChunkGateRequest(event);
+      }
+    });
+  }, [runtime.shell]);
+}

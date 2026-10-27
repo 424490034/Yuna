@@ -333,7 +333,11 @@ import { evaluateLoopGuard } from '../../../aiRuntime/ide/chat/loopGuardCore';
 import { getTodos } from '../../../aiRuntime/ide/chat/todoCore';
 // info 正文内联 edit 载荷检测（通用续跑 inline-edit 原因判据）
 import { extractInlineSloppyEditPayloads } from '../../../aiRuntime/ide/chat/inlineSloppyEditCore';
-import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindowRoots';
+import {
+  readIdeIdentityForWindow,
+  readIdeRootForWindow,
+  registerWindowRoot,
+} from './workspaceWindowRoots';
 import {
   readRefsForIdentityWithFile,
   readWorkspaceSnapshotV2,
@@ -5852,16 +5856,21 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
     case 'threads:create': {
       const snapshot = readSnapshot();
       const now = Date.now();
+      // info 可选建会根：终端入口传当前 cwd，先登记窗口根再派生身份（不改全局工作区）
+      const requestedRoot = asString(argAt(args, 0)).trim();
+      if (requestedRoot) {
+        registerWindowRoot(yunaWinId, requestedRoot);
+      }
       const thread: IdeChatThread = {
-        // info id 附加随机后缀，避免同毫秒并发创建产生重复 id
+        // info id 带时间戳后缀，避免同毫秒并发创建重复 id
         id: `thread-${now}-${randomUUID().slice(0, 6)}`,
         title: DEFAULT_THREAD_TITLE,
         createdAt: now,
         updatedAt: now,
         previewCount: 0,
         hasUserMessages: false,
-        // info 归属创建时工作区身份键（folder:/untitled:/file: 前缀；身份即隔离边界）；
-        // info 身份按调用窗口解析（editor 窗口建线程归属其自身项目）；主进程权威为准
+        // info 建会时按调用窗口工作区派生身份（folder:/untitled:/file: 前缀，隔离数据边界）；
+        // info 工作区调用窗口进行区分，editor 窗口建线程归属其项目，agent 窗口以窗口作用域为准
         workspaceRoot: readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId),
       };
       snapshot.threads.unshift(thread);

@@ -180,11 +180,10 @@ describe('尾部空 assistant 过滤', () => {
   });
 });
 
-describe('三入口适配器共用 helper', () => {
-  it('终端 / 壁纸 / Edge 适配器均引用同一映射 helper', () => {
-    // info 三个入口适配器源文件
+describe('旧内核适配器共用 helper', () => {
+  it('壁纸 / Edge 适配器仍引用同一旧内核映射 helper', () => {
+    // info 仍走旧内核投影的适配器源码文件
     const files = [
-      'src/renderer/src/features/terminal/shared/components/TerminalAiDrawer/index.tsx',
       'src/renderer/src/features/videoDesktop/components/WallpaperAiDrawer/index.tsx',
       'src/renderer/src/features/edge/components/AiSidebar/EdgeChatPanel.tsx',
     ];
@@ -195,5 +194,18 @@ describe('三入口适配器共用 helper', () => {
       expect(source).toMatch(/yunaPanel\/messageMapping/);
       expect(source).toMatch(/projectLegacyMessages/);
     }
+  });
+
+  it('终端入口已切 yuna 原生消息，不再引用旧内核投影', () => {
+    // info 终端抽屉源码
+    const source = readFileSync(
+      resolve(
+        process.cwd(),
+        'src/renderer/src/features/terminal/shared/components/TerminalAiDrawer/index.tsx',
+      ),
+      'utf8',
+    );
+    expect(source).not.toMatch(/yunaPanel\/messageMapping/);
+    expect(source).not.toMatch(/projectLegacyMessages/);
   });
 });

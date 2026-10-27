@@ -33,6 +33,24 @@ export type WindowRootEntry = {
 /** 窗口根注册表（yunaWinId → 条目；进程内存态，随窗口生命周期注册/注销） */
 const windowRootsByYunaWinId = new Map<string, WindowRootEntry>();
 
+/** 平台窗口 id 集合（主窗口/终端集成窗口只借用身份解析，不参与业主查询） */
+const platformWinIds = new Set<string>();
+
+/** 标记平台窗口（登记 yuna 身份时调用） */
+export function markPlatformWindow(yunaWinId: string): void {
+  platformWinIds.add(yunaWinId);
+}
+
+/** 取消平台窗口标记（窗口关闭时调用） */
+export function unmarkPlatformWindow(yunaWinId: string): void {
+  platformWinIds.delete(yunaWinId);
+}
+
+/** 是否为平台窗口（不参与业主查询） */
+export function isPlatformWindow(yunaWinId: string): boolean {
+  return platformWinIds.has(yunaWinId);
+}
+
 /** 注册窗口工作区根（窗口创建/挂载/关闭工作区时调用；仅内存态，不触碰全局快照） */
 export function registerWindowRoot(
   yunaWinId: string,
@@ -143,6 +161,10 @@ export function hasOtherWindowHoldingIdentity(
   exceptWinId: string,
 ): boolean {
   for (const [winId, entry] of windowRootsByYunaWinId) {
+    // info 平台窗口仅借用身份解析，不作为其他业主参与判定
+    if (isPlatformWindow(winId)) {
+      continue;
+    }
     if (winId !== exceptWinId && windowIdentityOf(entry) === identity) {
       return true;
     }
@@ -154,6 +176,10 @@ export function hasOtherWindowHoldingIdentity(
 export function findWindowRootByPath(absRoot: string): string | null {
   const target = normRootKey(path.resolve(absRoot));
   for (const [winId, entry] of windowRootsByYunaWinId) {
+    // info 平台窗口不作为打开/聚焦目标
+    if (isPlatformWindow(winId)) {
+      continue;
+    }
     if (entry.root && normRootKey(entry.root) === target) {
       return winId;
     }
@@ -165,6 +191,10 @@ export function findWindowRootByPath(absRoot: string): string | null {
 export function findWindowRootContainingFile(absFile: string): string | null {
   const fileNorm = normRootKey(path.resolve(absFile));
   for (const [winId, entry] of windowRootsByYunaWinId) {
+    // info 平台窗口不作为打开/聚焦目标
+    if (isPlatformWindow(winId)) {
+      continue;
+    }
     if (!entry.root) {
       continue;
     }
@@ -333,4 +363,5 @@ export function resolveTerminalCwdForWindow(rawCwd: string, yunaWinId?: string):
 /** 清空注册表（仅测试使用；生产窗口生命周期由窗口工厂维护） */
 export function clearWindowRootsForTest(): void {
   windowRootsByYunaWinId.clear();
+  platformWinIds.clear();
 }

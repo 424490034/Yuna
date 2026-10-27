@@ -23,3 +23,14 @@ export type { ModelPickerItem } from './components/menus/ModelPickerDropdown';
 export { segmentsToWireText } from './utils/composerSegments';
 export { defaultAppearanceSettingsForScheme } from './utils/appearanceSettings';
 export { useMessagesScroll } from './hooks/useMessagesScroll';
+// 嵌入宿主会话：线程/流式/事件订阅与流式状态仓库（终端入口切 yuna chat:send 复用）
+export { useThreads } from './hooks/useThreads';
+export type { ChatMessage, ThreadInfo } from './types/threadTypes';
+export {
+  useStreamingChat,
+  useStreamingChatControls,
+  useStreamingChatSubscription,
+} from './hooks/useStreamingChat';
+export { streamingStore } from './utils/streamingStore';
+// 非 yuna 窗口（主窗口/终端集成窗口）安装平台壳，供嵌入面板调用 threads/chat 通道
+export { installPlatformYunaShell } from './shell/platformYunaShell';

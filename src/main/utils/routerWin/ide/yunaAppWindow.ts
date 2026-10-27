@@ -12,10 +12,12 @@ import { IpcMainKey } from '../../../consts';
 import { pickYunaUiAppearance } from './yunaUiAppearanceBroadcast';
 import { isGoogleLoginUrl } from './googleLoginHosts';
 import {
+  markPlatformWindow,
   registerWindowRoot,
   readIdeRootForWindow,
   readInheritedWorkspaceSeed,
   readWindowRootEntry,
+  unmarkPlatformWindow,
   unregisterWindowRoot,
 } from '../../nodeServer/server/ideAsync/workspaceWindowRoots';
 import { WORKSPACE_FILE_EXT } from '../../nodeServer/server/ideAsync/workspaceFileCore';
@@ -63,6 +65,9 @@ const entriesByYunaId = new Map<string, YunaWindowEntry>();
 
 /** 每 host 子窗口索引（hostYunaWinId → 子窗口 key → yunaWinId） */
 const childIdsByHost = new Map<string, Map<string, string>>();
+
+/** 平台窗口 → yunaWinId 映射（幂等登记；同时用于 IDE 退出时排除平台窗口） */
+const platformWindowIds = new WeakMap<BrowserWindow, string>();
 
 /** 子窗口复用 key：layout 按 surface 区分，其余按 kind 区分 */
 const resolveChildKey = (
@@ -295,6 +300,62 @@ export const registerYunaHostWindow = (win: BrowserWindow): string => {
     reapOrphanTerminalSessions();
   });
   return yunaWinId;
+};
+
+/** 平台窗口登记结果：窗口身份与带 yunaWinId 的加载地址 */
+export type YunaPlatformWindowBinding = {
+  /** 窗口唯一 id（写入 URL query yunaWinId） */
+  yunaWinId: string;
+  /** 追加 yunaWinId 后的加载地址 */
+  url: string;
+};
+
+/**
+ * 登记平台窗口（主窗口 / 终端集成窗口）为 yuna 窗口：
+ * nodeServer 的 ide-chat 事件按 yunaWinId 定向投递，平台窗口需进入同一注册表才能接收；
+ * 这类窗口不参与 IDE「退出」关闭，也不登记窗口工作区根（沿用 kind=terminal 的空根语义）。
+ * 同一 BrowserWindow 重复调用复用同一 id，避免重复注册与重复事件监听。
+ */
+export const registerYunaPlatformWindow = (
+  win: BrowserWindow,
+  kind: Extract<YunaWindowKind, 'host' | 'terminal'>,
+  baseUrl: string,
+): YunaPlatformWindowBinding => {
+  // info 幂等：同一窗口已登记时直接复用身份与地址
+  const existing = platformWindowIds.get(win);
+  if (existing) {
+    return { yunaWinId: existing, url: withYunaWinIdParam(baseUrl, existing) };
+  }
+  const yunaWinId = randomUUID();
+  entriesByYunaId.set(yunaWinId, {
+    win,
+    yunaWinId,
+    kind,
+    surface: null,
+    hostYunaWinId: yunaWinId,
+  });
+  platformWindowIds.set(win, yunaWinId);
+  // info 标记为平台窗口：仅参与身份解析与事件投递，不作为工作区业主参与打开/聚焦判定
+  markPlatformWindow(yunaWinId);
+  // info 以全局「上次工作区」为种子登记窗口根：threads:/workspace: RPC 按窗口解析，
+  // info 平台窗口共享 IDE 当前工作区的会话列表；关闭时不回写全局种子（避免终端窗口反向覆盖）
+  const seed = readWorkspaceSnapshotV2();
+  registerWindowRoot(yunaWinId, seed.root, resolveStartupConfigPath(seed));
+  win.once('closed', () => {
+    platformWindowIds.delete(win);
+    unmarkPlatformWindow(yunaWinId);
+    unregisterWindowRoot(yunaWinId);
+    entriesByYunaId.delete(yunaWinId);
+    childIdsByHost.delete(yunaWinId);
+  });
+  return { yunaWinId, url: withYunaWinIdParam(baseUrl, yunaWinId) };
+};
+
+/** 在加载地址上追加 yunaWinId（保留既有 query，例如终端窗口的 hashRouter） */
+const withYunaWinIdParam = (baseUrl: string, yunaWinId: string): string => {
+  const url = new URL(baseUrl);
+  url.searchParams.set('yunaWinId', yunaWinId);
+  return url.toString();
 };
 
 /** 创建 async 独立窗口（统一窗口工厂） */
@@ -686,6 +747,10 @@ export const broadcastToYunaWindows = (
 export const closeAllYunaWindows = (): void => {
   // 快照后关闭：close 触发 closed 事件同步清理注册表，避免遍历中修改集合
   for (const entry of Array.from(entriesByYunaId.values())) {
+    // info 平台窗口（主窗口/终端集成窗口）只借道 yuna 事件投递，不随 IDE 退出关闭
+    if (platformWindowIds.has(entry.win)) {
+      continue;
+    }
     if (!entry.win.isDestroyed()) {
       entry.win.close();
     }

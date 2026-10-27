@@ -1,7 +1,7 @@
 // info useYunaPanelProps 集成单测：审批绑定、消息投影、错误重试与 Token 用量
 import type { JSX } from 'react';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
-import type { YunaPanelChatSource } from '../types';
+import type { YunaPanelChatSource, YunaPanelNativeRuntime } from '../types';
 import { useYunaPanelProps } from '../useYunaPanelProps';
 
 // info 模型桥桩：测试内可切换是否有可用模型
@@ -355,5 +355,39 @@ describe('useYunaPanelProps', () => {
     expect(denyApproval).toHaveBeenCalledWith('a1');
     fireEvent.click(screen.getByText('always'));
     expect(alwaysAllowApproval).toHaveBeenCalledWith('a1');
+  });
+
+  it('native 运行态优先：直接消费 yuna 消息/等待态/审批，不投影旧内核', () => {
+    // info 旧内核错误源（native 存在时不应参与投影）
+    const chat = createSource({
+      messages: [{ id: 'legacy', role: 'assistant', content: '' }],
+      errorMessage: '旧内核错误',
+      isStreaming: true,
+    });
+    // info 原生运行态
+    const native: YunaPanelNativeRuntime = {
+      persistedMessages: [{ role: 'user', content: '原生消息' }],
+      messagesThreadId: 'thread-native',
+      currentId: 'thread-native',
+      awaitingReply: true,
+      lastTurnUsage: null,
+      thoughtSecondsByThread: { 'thread-native': 3 },
+      streamStartedAtRef: { current: null },
+      firstTokenAtRef: { current: null },
+      toolApprovalRequest: { approvalId: 'native-a1', toolName: 'Bash' },
+      respondToolApproval: jest.fn(),
+      onRetryFailedAssistant: jest.fn(),
+    };
+
+    const { result } = renderHook(() => useYunaPanelProps({ chat, native }));
+
+    // info 原生消息与等待态直连面板
+    expect(result.current.persistedMessages).toEqual([{ role: 'user', content: '原生消息' }]);
+    expect(result.current.messagesThreadId).toBe('thread-native');
+    expect(result.current.currentId).toBe('thread-native');
+    expect(result.current.awaitingReply).toBe(true);
+    expect(result.current.hasConversation).toBe(true);
+    // info 原生审批卡优先，不回落旧内核 pendingApprovals
+    expect(result.current.toolApprovalRequest?.approvalId).toBe('native-a1');
   });
 });
