@@ -255,6 +255,13 @@ import {
 } from './speculativeReadSession';
 import { buildIdeNativeToolEntries, clearIdeNativeDescribeCache, isIdeNativeToolMode, resolveOmpTierModelName } from './ideNativeTools';
 import type { IdeNativeToolOptions } from './ideNativeTools';
+import {
+  applyIdeAgentToolPolicy,
+  buildIdeAgentPromptSection,
+  loadIdeAgentTurnProfile,
+  resolveIdeAgentModelId,
+} from './ideAgentProfileCore';
+import type { IdeAgentTurnProfile } from './ideAgentProfileCore';
 // info xd:// 装配运行时：挂载计划 + 设备状态编译 + 协议路由接线（agent.xdevTools 开关消费点）
 import {
   buildIdeXdevRuntime,
@@ -5115,6 +5122,8 @@ export async function buildIdeToolSet(
   planGuardRoots?: string[],
   /** 活动计划载荷（存在时 TaskCreate 派发子代理注入计划摘要块；无计划零变化） */
   activePlan?: IdePlanExecutePayload,
+  /** 智能体工具策略（在 xd 挂载计划前应用，防设备池绕过禁用/白名单） */
+  agentToolPolicy?: Pick<IdeAgentTurnProfile, 'disabledTools' | 'mcps'> | null,
 ): Promise<ToolSet> {
   // info Web 工具条目单次构建复用（name 与 tool 同源产物，避免重复构建）
   const webSearchEntry = createWebSearchToolEntry();
@@ -10956,6 +10965,11 @@ export async function buildIdeToolSet(
     };
     Object.assign(set, await buildIdeNativeToolEntries(nativeOptions));
   }
+  // info 智能体策略必须在 xd 挂载计划前应用：设备清单/mountedNames/isActive/mcpGuidance
+  // info 全部从过滤后的工具集派生，避免禁用工具经 xd:// 设备池重新暴露
+  if (agentToolPolicy) {
+    applyIdeAgentToolPolicy(set as Record<string, unknown>, agentToolPolicy);
+  }
   // info xd:// 挂载计划（agent.xdevTools 开启时）：discoverable 全部移出顶层为设备，
   // essential/顶层豁免/传输工具（read/write）留顶层；键序保持不重排（前缀缓存字节稳定）。
   // info 灰度回退：关闭时 buildIdeXdevRuntime 返回 null（原集保持，tool_search 延迟装配照旧）。
@@ -11803,9 +11817,15 @@ async function buildIdeSystemPrompt(
   referenceRoots?: string[],
   knowledgeBaseIds?: number[],
   knowledgeItemIds?: string[],
+  agentProfile?: IdeAgentTurnProfile | null,
 ): Promise<string> {
   const baseSection = catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT);
   const sections: string[] = [baseSection];
+  // info 智能体专属身份提示：紧随通用基座注入，明确本轮以该智能体身份执行
+  const agentPromptSection = agentProfile ? buildIdeAgentPromptSection(agentProfile) : null;
+  if (agentPromptSection) {
+    sections.push(agentPromptSection);
+  }
   // info 记忆后端系统提示追加段（memory.backend 解析；local 注入 memdir 入口，off 无追加）
   if (workspaceRoot) {
     try {
@@ -12815,6 +12835,10 @@ export interface IdeChatTurnOptions {
   featureType?: FeatureType;
   /** 本轮特性上下文（终端快照/浏览器标签页等白名单字段；存在时注入轮次上下文） */
   featureContext?: FeatureContext;
+  /** 智能体标识（AgentManager 入口；存在时按该配置注入提示词/工具/MCP/模型） */
+  agentId?: string;
+  /** 智能体运行时类型（与 agentId 一同透传，本轮仅作身份标识） */
+  agentType?: string;
   /** 渲染层流序号（事件透传，迟到事件由渲染层丢弃） */
   streamNonce?: number;
   /** 当前工作区根（记忆注入/读取与抽取依赖；无工作区时相关能力关闭） */
@@ -13930,7 +13954,6 @@ export async function runIdeChatTurn(
   const {
     yunaWinId,
     threadId,
-    modelId,
     streamNonce,
     history,
     onFinish,
@@ -13938,6 +13961,13 @@ export async function runIdeChatTurn(
     onSettled,
   } = options;
   const workspaceRoot = options.workspaceRoot;
+  // info 智能体配置：仅 app 域且显式携带 agentId 时加载（读取失败回退 IDE 默认行为）
+  const agentProfile =
+    options.featureType === 'app'
+      ? await loadIdeAgentTurnProfile(options.agentId)
+      : null;
+  // info 生效模型：面板显式选择优先，其次智能体偏好模型，最后回退全局默认
+  const modelId = resolveIdeAgentModelId(options.modelId, agentProfile);
 
   // info OAuth 凭证临期时先刷新（失败不阻断轮次，沿用旧 token）
   await ensureFreshIdeProviderToken(modelId);
@@ -14181,6 +14211,10 @@ export async function runIdeChatTurn(
       (options.knowledgeBaseIds ?? []).join(','),
       (options.knowledgeItemIds ?? []).join(','),
       JSON.stringify(resolution.providerIdentity ?? null),
+      // info 智能体提示词参与缓存指纹：配置变更后新轮重建 system，不复用旧身份提示
+      agentProfile?.agentId ?? '',
+      agentProfile?.name ?? '',
+      agentProfile?.systemPrompt ?? '',
     ].join('\u0001');
     const baseSystem = await threadBaseSystemCache.get(baseSystemFingerprint, async () =>
       prependProviderIdentitySystemPrompt(
@@ -14195,6 +14229,7 @@ export async function runIdeChatTurn(
           options.referenceRoots,
           options.knowledgeBaseIds,
           options.knowledgeItemIds,
+          agentProfile,
         ),
       ),
     );
@@ -14316,8 +14351,8 @@ export async function runIdeChatTurn(
         }),
       options.discoveredTools,
       options.onDiscoverTools,
-      // info 本轮模型 id 透传：子代理未指定模型时继承主对话模型（options 透传）
-      options.modelId,
+      // info 本轮模型 id 透传：子代理未指定模型时继承主对话模型（agent 解析后的 modelId）
+      modelId,
       // info 写类工具触碰登记透传：侧栏文件数徽标数据源
       options.onFileTouch,
       // info 会话模式透传：plan_submit_draft 仅 plan 模式可用（按模式注册）
@@ -14332,6 +14367,8 @@ export async function runIdeChatTurn(
       planExecuteRoots,
       // info 活动计划透传：TaskCreate 派发子代理时注入计划摘要块（无计划零变化）
       options.planExecute,
+      // info 智能体工具策略：必须在 xd 挂载前生效（防设备池绕过）
+      agentProfile,
     );
     // info 终端域工具注册：门控与终端提示词同源（只读模式已在决策层排除）
     if (terminalDomain) {
@@ -14370,6 +14407,10 @@ export async function runIdeChatTurn(
           delete readonlyToolSet[toolName];
         }
       }
+    }
+    // info 智能体工具策略：禁用名单精确剔除，MCP 白名单收敛外部工具并移除延迟发现入口
+    if (agentProfile) {
+      applyIdeAgentToolPolicy(tools as Record<string, unknown>, agentProfile);
     }
     // info system 指引段（互斥双态）：
     // info xdev 开启 → xd docs 段（设备目录/内联文档 + promptDoc 文档面 + MCP 路由投影），
@@ -14420,7 +14461,7 @@ export async function runIdeChatTurn(
       (dynamicTail ? Buffer.byteLength(dynamicTail, 'utf8') : 0);
     // info 窗口三级解析一次求值（条目手填 → 运行时透传 → 家族元数据推断）
     const budgetWindow =
-      readIdeEntryContextWindowTokens(options.modelId) ??
+      readIdeEntryContextWindowTokens(modelId) ??
       (typeof resolution.contextWindowTokens === 'number' &&
       resolution.contextWindowTokens > 0
         ? resolution.contextWindowTokens

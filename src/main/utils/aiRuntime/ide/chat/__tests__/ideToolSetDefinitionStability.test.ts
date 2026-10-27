@@ -30,7 +30,17 @@ jest.mock('../../../skills/SkillManagerService', () => ({
   getInheritedSkillsForConsumer: jest.fn(async () => []),
 }));
 jest.mock('../../../mcp/McpClientRuntime', () => ({
-  McpClientRuntime: { getAllRuntimeInfos: () => ({}) },
+  McpClientRuntime: {
+    getAllRuntimeInfos: () => ({}),
+    callTool: jest.fn(async () => ({
+      isError: false,
+      content: [{ type: 'text', text: 'ok' }],
+    })),
+    abortTool: jest.fn(),
+    listDiscoveredResources: jest.fn(async () => []),
+    listDiscoveredResourceTemplates: jest.fn(async () => []),
+    readResource: jest.fn(async () => ({ contents: [] })),
+  },
 }));
 jest.mock('../../../../nodeServer/store/ai/mcp', () => ({
   McpServerStore: { getAll: jest.fn(async () => []) },
@@ -50,12 +60,15 @@ jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
   resolveYunaWindowHostId: () => 'host-test',
 }));
 
-// info MCP 工具注入受控：mock 解析层按用例动态返回工具清单（默认空）
+// info MCP 工具注入受控：mock 解析层按用例动态返回服务器/工具清单（默认空）
 const mockMcpTools: { current: Array<Record<string, unknown>> } = { current: [] };
+const mockMcpServers: { current: Array<{ id: string; name: string }> } = {
+  current: [{ id: 's1', name: 'demo' }],
+};
 jest.mock('../../../core/tools/mcp/resolveAssistantMcpTools', () => ({
   ...jest.requireActual('../../../core/tools/mcp/resolveAssistantMcpTools'),
   resolveAssistantMcpTools: jest.fn(async () => ({
-    servers: [{ id: 's1', name: 'demo' }],
+    servers: mockMcpServers.current,
     tools: mockMcpTools.current,
   })),
 }));
@@ -87,6 +100,14 @@ import { asSchema } from 'ai';
 import { z } from 'zod';
 
 import { buildIdeToolSet } from '../ideChatService';
+import { createMcpToolName } from '../../../core/tools/mcp/mcpTools';
+import { dispatchXdevTool } from '../ideXdevCore';
+import {
+  buildXdevDocsSection,
+  clearThreadXdevRuntime,
+  getThreadXdevRuntime,
+} from '../ideXdevRuntimeCore';
+import { writeIdeXdevEnabled } from '../ideXdevSettingsCore';
 
 /** 工具定义序列化视图（与请求装配同源：description + jsonSchema 字节） */
 function defSignature(tool: unknown): string {
@@ -100,6 +121,11 @@ function defSignature(tool: unknown): string {
 describe('buildIdeToolSet 定义稳定性', () => {
   beforeEach(() => {
     mockMcpTools.current = [];
+    mockMcpServers.current = [{ id: 's1', name: 'demo' }];
+  });
+
+  afterEach(() => {
+    clearThreadXdevRuntime('thread-agent-xdev');
   });
 
   it('同指纹二次构建：键序与工具定义逐字节相等', async () => {
@@ -187,6 +213,73 @@ describe('buildIdeToolSet 定义稳定性', () => {
     // info 顶层豁免与传输工具仍在位（read/write essential）
     expect(set.read).toBeDefined();
     expect(set.write).toBeDefined();
+  });
+
+  it('Agent 策略在 xd 挂载前生效：禁用工具与非白名单 MCP 不可见/不可执行', async () => {
+    writeIdeXdevEnabled(true);
+    mockMcpServers.current = [
+      { id: 'git', name: 'git' },
+      { id: 'jira', name: 'jira' },
+    ];
+    mockMcpTools.current = [
+      {
+        serverId: 'git',
+        name: 'status',
+        description: 'Git status',
+        inputSchema: { type: 'object', properties: {} },
+      },
+      {
+        serverId: 'jira',
+        name: 'issue',
+        description: 'Jira issue',
+        inputSchema: { type: 'object', properties: {} },
+      },
+    ];
+
+    const gitToolName = createMcpToolName('git', 'status');
+    const jiraToolName = createMcpToolName('jira', 'issue');
+    const set = (await buildIdeToolSet(
+      os.tmpdir(),
+      'thread-agent-xdev',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { disabledTools: ['write'], mcps: ['git'] },
+    )) as Record<string, unknown>;
+
+    // info 顶层与 xd 设备池均无被禁/非白名单工具
+    expect(set.write).toBeUndefined();
+    expect(set[jiraToolName]).toBeUndefined();
+    const runtime = getThreadXdevRuntime('thread-agent-xdev');
+    expect(runtime).toBeTruthy();
+    expect(runtime?.state.tools.has('write')).toBe(false);
+    expect(runtime?.state.isActive('write')).toBe(false);
+    expect(runtime?.state.tools.has(jiraToolName)).toBe(false);
+    expect(runtime?.state.mountedNames.has(jiraToolName)).toBe(false);
+    // info 提示词只广告白名单 MCP
+    expect(runtime?.mcpGuidance).toContain(gitToolName);
+    expect(runtime?.mcpGuidance).not.toContain('jira');
+    const docsSection = runtime ? buildXdevDocsSection(runtime) : '';
+    expect(docsSection).toContain(gitToolName);
+    expect(docsSection).not.toContain('jira');
+
+    // info xd:// 执行面：被禁工具与非白名单 MCP 失败，白名单内可用
+    const blockedWrite = await dispatchXdevTool(runtime!.state, 'write', '{}');
+    expect(blockedWrite.result.isError).toBe(true);
+    const blockedJira = await dispatchXdevTool(runtime!.state, jiraToolName, '{}');
+    expect(blockedJira.result.isError).toBe(true);
+    const allowedGit = await dispatchXdevTool(runtime!.state, gitToolName, '{}');
+    expect(allowedGit.result.isError).not.toBe(true);
+    expect(allowedGit.result.text).toContain('ok');
   });
 
   it('MCP 工具超阈值：挂载语义下顶层同样无 mcp__ 且无 tool_search（同轮发现替代延迟装配）', async () => {

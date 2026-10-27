@@ -126,6 +126,28 @@ describe('parseFeatureEnvelope 上下文校验', () => {
     expectError({ featureContext: { sessionKey: ['s-1'] } }, 'invalid_context');
   });
 
+  it('智能体身份字段按白名单解析并限制长度', () => {
+    expect(
+      parseFeatureEnvelope({
+        featureContext: { agentId: 'custom:reviewer', agentType: 'claudeCode' },
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        featureType: 'app',
+        featureContext: { agentId: 'custom:reviewer', agentType: 'claudeCode' },
+      },
+    });
+    expect(
+      parseFeatureEnvelope({ featureContext: { agentId: text(500), agentType: text(100) } }).ok,
+    ).toBe(true);
+    expectError({ featureContext: { agentId: text(501) } }, 'invalid_context');
+    expectError({ featureContext: { agentType: text(101) } }, 'invalid_context');
+    expectError({ featureContext: { agentId: 1 } }, 'invalid_context');
+    expectError({ featureContext: { agentType: ['claudeCode'] } }, 'invalid_context');
+    expectError({ featureContext: { agentId: null } }, 'invalid_context');
+  });
+
   it('拒绝上下文中的越界字段', () => {
     expectError({ featureContext: { foo: 1 } }, 'invalid_context');
   });

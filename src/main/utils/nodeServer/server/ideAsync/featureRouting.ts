@@ -97,6 +97,13 @@ export function buildFeatureTurnContextBlock(envelope: FeatureEnvelope): string 
   }
   // info 会话标识仅用于目标终端寻址，不注入模型可见上下文
   delete injectContext.sessionKey;
+  // info 智能体身份仅用于主进程配置路由，不注入模型可见上下文
+  delete injectContext.agentId;
+  delete injectContext.agentType;
+  // info 去除寻址/身份字段后无任何可注入上下文时跳过整块（避免空上下文噪声）
+  if (Object.keys(injectContext).length === 0) {
+    return null;
+  }
 
   return `<feature-context feature="${envelope.featureType}">\n${JSON.stringify(
     injectContext,

@@ -66,6 +66,14 @@ describe('extractFeatureTurnInput 信封提取', () => {
     });
   });
 
+  it('智能体身份上下文（agentId/agentType）原样提取', () => {
+    const context = { agentId: 'custom:reviewer', agentType: 'claudeCode' } as const;
+    expect(extractFeatureTurnInput({ featureType: 'app', featureContext: context })).toEqual({
+      ok: true,
+      value: { featureType: 'app', featureContext: context },
+    });
+  });
+
   it('browser 上下文（标签页信息）原样提取', () => {
     expect(
       extractFeatureTurnInput({
@@ -217,13 +225,35 @@ describe('buildFeatureTurnContextBlock 轮次上下文块', () => {
     expect(block).toContain('d:/repo');
     expect(block).toContain('build');
     expect(block).not.toContain('s-1');
-    /** 浏览域上下文块（无 mode/快照） */
+    /** 浏览域上下文块（无 mode/快照，且去除寻址字段后无内容） */
     const plain = buildFeatureTurnContextBlock({
       featureType: 'browser',
       featureContext: { cwd: 'd:/repo', terminalTitle: 'build' },
     });
-    expect(plain).not.toContain('d:/repo');
-    expect(plain).not.toContain('build');
+    expect(plain).toBeNull();
+  });
+
+  it('智能体身份仅用于主进程路由，不注入模型可见上下文', () => {
+    const block = buildFeatureTurnContextBlock({
+      featureType: 'app',
+      featureContext: {
+        agentId: 'custom:reviewer',
+        agentType: 'claudeCode',
+        quickActions: ['解释'],
+      },
+    });
+    expect(block).toContain('解释');
+    expect(block).not.toContain('custom:reviewer');
+    expect(block).not.toContain('claudeCode');
+  });
+
+  it('仅含智能体身份时不注入空上下文块', () => {
+    expect(
+      buildFeatureTurnContextBlock({
+        featureType: 'app',
+        featureContext: { agentId: 'custom:reviewer', agentType: 'claudeCode' },
+      }),
+    ).toBeNull();
   });
 
   it('超长终端快照按上限截断并标注', () => {

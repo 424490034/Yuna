@@ -31,7 +31,11 @@ interface TurnOptions {
     cwd?: string;
     terminalTitle?: string;
     sessionKey?: string;
+    agentId?: string;
+    agentType?: string;
   };
+  agentId?: string;
+  agentType?: string;
 }
 
 /** 构造 chatRpc 入参（与 nodeServer 请求信封同构） */
@@ -130,6 +134,63 @@ describe('chat:editResend 信封承载', () => {
     const options = lastTurnOptions();
     expect(options.featureType).toBe('app');
     expect(options.featureContext).toBeUndefined();
+  });
+});
+
+describe('chat:send 智能体身份透传', () => {
+  it('agent 信封的 agentId/agentType 进入轮次选项', async () => {
+    const result = await chatRpc(
+      makeChatProps('chat:send', [
+        {
+          threadId,
+          text: '以智能体身份回答',
+          featureType: 'app',
+          featureContext: { agentId: 'custom:reviewer', agentType: 'claudeCode' },
+        },
+      ]),
+    );
+
+    expect(result).toMatchObject({ ok: true });
+    const options = lastTurnOptions();
+    expect(options.featureType).toBe('app');
+    expect(options.featureContext).toEqual({
+      agentId: 'custom:reviewer',
+      agentType: 'claudeCode',
+    });
+    expect(options.agentId).toBe('custom:reviewer');
+    expect(options.agentType).toBe('claudeCode');
+  });
+
+  it('无智能体身份时轮次选项不带 agent 字段', async () => {
+    await chatRpc(makeChatProps('chat:send', [{ threadId, text: '普通消息' }]));
+
+    const options = lastTurnOptions();
+    expect(options.featureType).toBe('app');
+    expect(options.agentId).toBeUndefined();
+    expect(options.agentType).toBeUndefined();
+  });
+
+  it('非 app 域剥离 agent 身份，不允许 terminal/browser 激活 Agent 配置', async () => {
+    await chatRpc(
+      makeChatProps('chat:send', [
+        {
+          threadId,
+          text: '终端消息',
+          featureType: 'terminal',
+          featureContext: {
+            mode: 'resident',
+            agentId: 'custom:reviewer',
+            agentType: 'claudeCode',
+          },
+        },
+      ]),
+    );
+
+    const options = lastTurnOptions();
+    expect(options.featureType).toBe('terminal');
+    expect(options.featureContext).toEqual({ mode: 'resident' });
+    expect(options.agentId).toBeUndefined();
+    expect(options.agentType).toBeUndefined();
   });
 });
 

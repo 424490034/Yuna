@@ -3901,6 +3901,13 @@ function dispatchTurn(
   }
   const snapshot = readSnapshot();
   const history = snapshot.messages[threadId] ?? [];
+  // info 智能体身份仅 app 域生效：非 app 域剥离 agent 字段，避免 terminal/browser 激活 Agent 配置
+  const agentFeatureActive = featureTurn?.featureType === 'app';
+  const featureContext = featureTurn?.featureContext ? { ...featureTurn.featureContext } : undefined;
+  if (featureContext && !agentFeatureActive) {
+    delete featureContext.agentId;
+    delete featureContext.agentType;
+  }
 
   // info 记忆抽取节奏判定：首抽与两次抽取间分别满足消息阈值与工具调用阈值才派发抽取
   // info 工作区根按线程归属解析：切工作区不漂移记忆作用域
@@ -4012,7 +4019,14 @@ function dispatchTurn(
     mode: parseIdeComposerMode(payload.mode),
     // info 特性归属与上下文透传（信封解析结果；缺省 app 且无上下文时不注入）
     ...(featureTurn ? { featureType: featureTurn.featureType } : {}),
-    ...(featureTurn?.featureContext ? { featureContext: featureTurn.featureContext } : {}),
+    ...(featureContext ? { featureContext } : {}),
+    // info 智能体身份透传（仅 app 域；terminal/browser 等入口不允许激活 Agent 配置）
+    ...(agentFeatureActive && featureContext?.agentId
+      ? { agentId: featureContext.agentId }
+      : {}),
+    ...(agentFeatureActive && featureContext?.agentType
+      ? { agentType: featureContext.agentType }
+      : {}),
     // info goal 续跑轮标记透传（调度器派发：注入段追加 continuation；快照不落用户气泡）
     goalContinuation: payload.goalContinuation === true,
     // info 通用续跑轮标记透传（调度器派发：注入段追加续跑 nudge；快照不落用户气泡）

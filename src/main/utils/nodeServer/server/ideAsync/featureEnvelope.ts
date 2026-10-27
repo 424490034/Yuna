@@ -17,6 +17,10 @@ export interface FeatureContext {
   cwd?: string;
   terminalTitle?: string;
   sessionKey?: string;
+  /** 智能体标识（AgentManager 入口按此加载提示词/工具/MCP/模型） */
+  agentId?: string;
+  /** 智能体运行时类型（与智能体标识一同透传，仅用于身份识别） */
+  agentType?: string;
 }
 /** 特性信封（chatRpc解析后的契约载体） */
 export interface FeatureEnvelope {
@@ -40,7 +44,14 @@ type ContextParseResult = { ok: true; value: FeatureContext } | { ok: false; err
 type BrowserTabParseResult = { url: string; title: string } | null;
 
 /** 白名单字符串字段（仅允许字符串取值的上下文字段） */
-type StringContextField = 'terminalSnapshot' | 'screenshotId' | 'cwd' | 'terminalTitle' | 'sessionKey';
+type StringContextField =
+  | 'terminalSnapshot'
+  | 'screenshotId'
+  | 'cwd'
+  | 'terminalTitle'
+  | 'sessionKey'
+  | 'agentId'
+  | 'agentType';
 
 /** 合法特性类型集合 */
 const FEATURE_TYPES: ReadonlySet<string> = new Set<FeatureType>(['app', 'terminal', 'wallpaper', 'browser']);
@@ -61,6 +72,8 @@ const CONTEXT_KEYS: ReadonlySet<string> = new Set([
   'cwd',
   'terminalTitle',
   'sessionKey',
+  'agentId',
+  'agentType',
 ]);
 
 /** 字符串字段长度上限（字段名 → 最大字符数） */
@@ -70,6 +83,8 @@ const STRING_FIELDS: ReadonlyArray<readonly [StringContextField, number]> = [
   ['cwd', 2_000],
   ['terminalTitle', 500],
   ['sessionKey', 500],
+  ['agentId', 500],
+  ['agentType', 100],
 ];
 
 /** 浏览器标签页白名单键名 */
