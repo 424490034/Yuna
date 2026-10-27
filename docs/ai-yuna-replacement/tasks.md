@@ -62,6 +62,7 @@
 - [ ] P1-12 **antd 弹层作用域收敛**：面板内 Select/Dropdown/Modal 设 getPopupContainer 到 .yuna-scope，避免 portal 逃逸作用域
 - [ ] P1-13 **面板失败态与配色**：生成失败的空 assistant 气泡改为错误提示/重试；浅色面板叠暗色抽屉壳的配色统一
 - [ ] P1-11 **终端抽屉能力补齐**：thinking/toolParts/files/tokenUsage 投影、附件/图片、模型选择、消息重发、Shift+Tab loading、尾部空 assistant 过滤（B3 登记）
+- [ ] P2-12 **四入口发送链路切 yuna chat:send（旧内核退役前置）**：终端/壁纸/Edge/AgentManager 由旧 `useAiChat` / `useChatWithHistory` 切到 yuna `useStreamingChat` + `threads:*`，发送携带 `featureType`/`featureContext`；否则 P2-8/P2-9 路由休眠、P4 无法删除旧内核
 - [ ] P2-10 模型选择对表：四入口新面板模型/知识库选择读 yuna 设置（`useSettings` / `modelCatalog`），确认与管理页 openclaw 配置并存行为
 - [ ] P2-11 知识库 / 技能 / 联网开关逐项对表（yuna composer 原生能力核验，缺口清单）
 
