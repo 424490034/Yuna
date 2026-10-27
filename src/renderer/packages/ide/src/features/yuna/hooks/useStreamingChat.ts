@@ -254,6 +254,14 @@ type StreamingSubscriptionRuntime = {
 	workspaceRoot: string | null;
 	/** 编码 CLI ACP 绑定表（T21 事件 gen 门控初始值；与发送分流共用同一 ref） */
 	codeCliAcpBindingsRef?: MutableRefObject<Record<string, CodeCliAcpBinding>>;
+	/**
+	 * 外部焦点登记同步（threads_focus_changed 定向推送消费）：
+	 * 同步改写 currentIdRef 让后续门事件立即命中，并更新 currentId 状态
+	 * 触发 loadMessages → 待决交互恢复（覆盖事件先于焦点同步到达的丢弃场景）
+	 */
+	applyExternalFocus: (threadId: string | null) => void;
+	/** 待决交互兜底拉取（挂载时以当前线程调用一次；宿主幂等可重复执行） */
+	recoverPendingInteractions: (threadId: string | null) => void;
 };
 
 function humanizeBuiltinExpertId(expertId: string): string {
@@ -965,6 +973,12 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 			}
 			if (payload.type === 'thread_title_updated') {
 				refreshThreadsThrottled();
+				return;
+			}
+			if (payload.type === 'threads_focus_changed') {
+				// info 本窗口焦点登记变更（外部直连 select 的定向推送）：同步改写焦点并触发
+				// 待决交互恢复；同值时宿主侧 React bail out 无副作用，与 UI 选择路径幂等收敛
+				rt.applyExternalFocus(payload.threadId);
 				return;
 			}
 			if (payload.type === 'context_overflow_recovered') {
@@ -1736,4 +1750,11 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 			}
 		};
 	}, [runtime.shell]);
+
+	// info 挂载兜底：订阅建立即以当前线程拉取一次待决交互（审批/提问等门卡补渲染，
+	// 幂等去重由宿主 hydrate 保证），覆盖「门事件已丢、焦点后才就绪」的恢复窗口
+	useEffect(() => {
+		const rt = runtimeRef.current;
+		rt.recoverPendingInteractions(rt.currentIdRef.current);
+	}, []);
 }

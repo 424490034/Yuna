@@ -268,6 +268,11 @@ type ChatStreamPayloadCore =
 	  }
 	| {
 			threadId: string;
+			type: 'threads_focus_changed';
+			/** 本窗口焦点登记变更后的线程（自动化/调试直连 select 后定向推送；渲染层据此同步 currentId） */
+	  }
+	| {
+			threadId: string;
 			type: 'async_job_update';
 			/** 事件类别：async_result=结果投递派发 / steer=续跑轮派发 / job_settled=任务结算通知 */
 			kind: 'async_result' | 'steer' | 'job_settled';

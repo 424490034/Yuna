@@ -1248,12 +1248,6 @@ function AppMainWorkspaceInner() {
     ],
   );
 
-  /** 清空 Plan 澄清问题及其请求 id */
-  const clearPlanQuestion = useCallback(() => {
-    setPlanQuestion(null);
-    setPlanQuestionRequestId(null);
-  }, [setPlanQuestion, setPlanQuestionRequestId]);
-
   /** 设置某线程的用户输入请求 */
   const setRootUserInputRequest = useCallback(
     (threadId: string, request: AgentUserInputRequest | null) => {
@@ -1289,6 +1283,200 @@ function AppMainWorkspaceInner() {
     },
     [setRootUserInputRequest],
   );
+
+  /** 挂起交互门快照（与主进程 agentInteractionCore.PendingInteractionSnapshot 形状一致） */
+  type PendingInteractionSnapshot =
+    | {
+        kind: 'tool_approval';
+        id: string;
+        threadId: string;
+        createdAt: number;
+        request: {
+          approvalId: string;
+          toolName: string;
+          command?: string;
+          path?: string;
+        };
+        agentId?: string;
+        interrupted?: boolean;
+        interruptedReason?: string;
+      }
+    | {
+        kind: 'user_input';
+        id: string;
+        threadId: string;
+        createdAt: number;
+        request: import('../types/agentSessionTypes').AgentUserInputRequest;
+        interrupted?: boolean;
+        interruptedReason?: string;
+      }
+    | {
+        kind: 'plan_question';
+        id: string;
+        threadId: string;
+        createdAt: number;
+        request: { requestId: string; question: PlanQuestion };
+        interrupted?: boolean;
+        interruptedReason?: string;
+      }
+    | {
+        kind: 'mistake_limit';
+        id: string;
+        threadId: string;
+        createdAt: number;
+        request: {
+          recoveryId: string;
+          consecutiveFailures: number;
+          threshold: number;
+        };
+        interrupted?: boolean;
+        interruptedReason?: string;
+      }
+    | {
+        kind: 'first_chunk_gate';
+        id: string;
+        threadId: string;
+        createdAt: number;
+        request: {
+          gateId: string;
+          warnMs: number;
+          terminateMs: number;
+        };
+        interrupted?: boolean;
+        interruptedReason?: string;
+      };
+
+  /**
+   * 拉取并恢复当前线程的挂起交互门（跨线程切换/窗口刷新后审批卡重绘的数据源）。
+   * 空档位时清上一线程残留卡；await 期间线程已切换时丢弃结果（与 loadMessages stale 语义一致）。
+   */
+  const hydratePendingInteractions = useCallback(
+    async (threadId: string) => {
+      if (!shell || !threadId) {
+        return;
+      }
+      /** 门恢复态标注（interrupted/降级原因；仅快照恢复态条目携带，活 waiter 不带） */
+      const interruptedFields = (item: PendingInteractionSnapshot) => ({
+        ...(item.interrupted ? { interrupted: true } : {}),
+        ...(item.interruptedReason
+          ? { interruptedReason: item.interruptedReason }
+          : {}),
+      });
+      let r: { ok?: boolean; items?: PendingInteractionSnapshot[] } | null =
+        null;
+      try {
+        r = (await shell.invoke('chat:pendingInteractions', threadId)) as {
+          ok?: boolean;
+          items?: PendingInteractionSnapshot[];
+        } | null;
+      } catch {
+        return;
+      }
+      if (!r?.ok || !Array.isArray(r.items)) {
+        return;
+      }
+      if (currentIdRef.current !== threadId) {
+        return;
+      }
+      const kinds = new Set<string>();
+      for (const item of r.items) {
+        kinds.add(item.kind);
+        if (item.kind === 'tool_approval') {
+          setToolApprovalRequest({
+            approvalId: item.request.approvalId,
+            toolName: item.request.toolName,
+            ...(item.request.command ? { command: item.request.command } : {}),
+            ...(item.request.path ? { path: item.request.path } : {}),
+            ...(item.agentId ? { agentId: item.agentId } : {}),
+            ...interruptedFields(item),
+          });
+        } else if (item.kind === 'plan_question') {
+          setPlanQuestion({
+            ...item.request.question,
+            ...interruptedFields(item),
+          });
+          setPlanQuestionRequestId(item.request.requestId);
+        } else if (item.kind === 'user_input') {
+          setRootUserInputRequest(threadId, {
+            ...item.request,
+            ...interruptedFields(item),
+          });
+        } else if (item.kind === 'mistake_limit') {
+          setMistakeLimitRequest({
+            ...item.request,
+            ...interruptedFields(item),
+          });
+        } else if (item.kind === 'first_chunk_gate') {
+          setFirstChunkGateRequest({
+            ...item.request,
+            ...interruptedFields(item),
+          });
+        }
+      }
+      // info 竞态保护：查询响应返回时若本线程仍有活流（in-flight 路由表含本线程），跳过「清空缺失门」。
+      // info 活流事件（审批/提问/错误上限）可能在查询发出后到达并置门，无条件清除会抹掉新置的门；
+      // info 非活流场景（线程切换/窗口刷新/空闲线程）保留原「清上一线程残留卡」语义。
+      if (!ipcInFlightChatThreadIdRef.current.has(threadId)) {
+        if (!kinds.has('tool_approval')) {
+          setToolApprovalRequest(null);
+        }
+        if (!kinds.has('plan_question')) {
+          setPlanQuestion(null);
+          setPlanQuestionRequestId(null);
+        }
+        if (!kinds.has('user_input')) {
+          setRootUserInputRequest(threadId, null);
+        }
+        if (!kinds.has('mistake_limit')) {
+          setMistakeLimitRequest(null);
+        }
+        if (!kinds.has('first_chunk_gate')) {
+          setFirstChunkGateRequest(null);
+        }
+      }
+    },
+    [
+      shell,
+      currentIdRef,
+      ipcInFlightChatThreadIdRef,
+      setToolApprovalRequest,
+      setPlanQuestion,
+      setPlanQuestionRequestId,
+      setRootUserInputRequest,
+      setMistakeLimitRequest,
+      setFirstChunkGateRequest,
+    ],
+  );
+
+  /**
+   * 外部焦点登记同步（threads_focus_changed 定向推送消费）：同步改写 currentIdRef
+   * 让后续门事件立即命中门控，并更新 currentId 状态触发 loadMessages → 待决交互恢复；
+   * 空值直接忽略（焦点清空登记不迁移本地展示），同值 setState 由 React bail out 幂等收敛
+   */
+  const applyExternalFocus = useCallback(
+    (threadId: string | null) => {
+      if (!threadId) {
+        return;
+      }
+      currentIdRef.current = threadId;
+      setCurrentId(threadId);
+    },
+    [setCurrentId, currentIdRef],
+  );
+
+  /** 待决交互兜底拉取（订阅层挂载时调用一次；hydrate 幂等可重复执行） */
+  const recoverPendingInteractions = useCallback(
+    (threadId: string | null) => {
+      void hydratePendingInteractions(threadId ?? '');
+    },
+    [hydratePendingInteractions],
+  );
+
+  /** 清空 Plan 澄清问题及其请求 id */
+  const clearPlanQuestion = useCallback(() => {
+    setPlanQuestion(null);
+    setPlanQuestionRequestId(null);
+  }, [setPlanQuestion, setPlanQuestionRequestId]);
 
   const { sendMessage, abortActiveStream } = useStreamingChatControls({
     shell,
@@ -1391,6 +1579,9 @@ function AppMainWorkspaceInner() {
     syncTeamSessionIfDrifted,
     markThreadUnread: markAgentThreadUnread,
     workspaceRoot: workspace,
+    // info 外部焦点登记同步（threads_focus_changed 消费）与挂载待决交互兜底拉取
+    applyExternalFocus,
+    recoverPendingInteractions,
     // info 编码 CLI ACP 事件接入（T21：gen 门控初始值；折叠写入 acpStreamStore，T22 订阅组件消费）
     codeCliAcpBindingsRef,
   });
@@ -2725,170 +2916,6 @@ function AppMainWorkspaceInner() {
       void refreshRevertableSnapshots(currentId);
     }
   }, [awaitingReply, currentId, refreshRevertableSnapshots]);
-
-  /** 挂起交互门快照（与主进程 agentInteractionCore.PendingInteractionSnapshot 形状一致） */
-  type PendingInteractionSnapshot =
-    | {
-        kind: 'tool_approval';
-        id: string;
-        threadId: string;
-        createdAt: number;
-        request: {
-          approvalId: string;
-          toolName: string;
-          command?: string;
-          path?: string;
-        };
-        agentId?: string;
-        interrupted?: boolean;
-        interruptedReason?: string;
-      }
-    | {
-        kind: 'user_input';
-        id: string;
-        threadId: string;
-        createdAt: number;
-        request: import('../types/agentSessionTypes').AgentUserInputRequest;
-        interrupted?: boolean;
-        interruptedReason?: string;
-      }
-    | {
-        kind: 'plan_question';
-        id: string;
-        threadId: string;
-        createdAt: number;
-        request: { requestId: string; question: PlanQuestion };
-        interrupted?: boolean;
-        interruptedReason?: string;
-      }
-    | {
-        kind: 'mistake_limit';
-        id: string;
-        threadId: string;
-        createdAt: number;
-        request: {
-          recoveryId: string;
-          consecutiveFailures: number;
-          threshold: number;
-        };
-        interrupted?: boolean;
-        interruptedReason?: string;
-      }
-    | {
-        kind: 'first_chunk_gate';
-        id: string;
-        threadId: string;
-        createdAt: number;
-        request: {
-          gateId: string;
-          warnMs: number;
-          terminateMs: number;
-        };
-        interrupted?: boolean;
-        interruptedReason?: string;
-      };
-
-  /**
-   * 拉取并恢复当前线程的挂起交互门（跨线程切换/窗口刷新后审批卡重绘的数据源）。
-   * 空档位时清上一线程残留卡；await 期间线程已切换时丢弃结果（与 loadMessages stale 语义一致）。
-   */
-  const hydratePendingInteractions = useCallback(
-    async (threadId: string) => {
-      if (!shell || !threadId) {
-        return;
-      }
-      /** 门恢复态标注（interrupted/降级原因；仅快照恢复态条目携带，活 waiter 不带） */
-      const interruptedFields = (item: PendingInteractionSnapshot) => ({
-        ...(item.interrupted ? { interrupted: true } : {}),
-        ...(item.interruptedReason
-          ? { interruptedReason: item.interruptedReason }
-          : {}),
-      });
-      let r: { ok?: boolean; items?: PendingInteractionSnapshot[] } | null =
-        null;
-      try {
-        r = (await shell.invoke('chat:pendingInteractions', threadId)) as {
-          ok?: boolean;
-          items?: PendingInteractionSnapshot[];
-        } | null;
-      } catch {
-        return;
-      }
-      if (!r?.ok || !Array.isArray(r.items)) {
-        return;
-      }
-      if (currentIdRef.current !== threadId) {
-        return;
-      }
-      const kinds = new Set<string>();
-      for (const item of r.items) {
-        kinds.add(item.kind);
-        if (item.kind === 'tool_approval') {
-          setToolApprovalRequest({
-            approvalId: item.request.approvalId,
-            toolName: item.request.toolName,
-            ...(item.request.command ? { command: item.request.command } : {}),
-            ...(item.request.path ? { path: item.request.path } : {}),
-            ...(item.agentId ? { agentId: item.agentId } : {}),
-            ...interruptedFields(item),
-          });
-        } else if (item.kind === 'plan_question') {
-          setPlanQuestion({
-            ...item.request.question,
-            ...interruptedFields(item),
-          });
-          setPlanQuestionRequestId(item.request.requestId);
-        } else if (item.kind === 'user_input') {
-          setRootUserInputRequest(threadId, {
-            ...item.request,
-            ...interruptedFields(item),
-          });
-        } else if (item.kind === 'mistake_limit') {
-          setMistakeLimitRequest({
-            ...item.request,
-            ...interruptedFields(item),
-          });
-        } else if (item.kind === 'first_chunk_gate') {
-          setFirstChunkGateRequest({
-            ...item.request,
-            ...interruptedFields(item),
-          });
-        }
-      }
-      // info 竞态保护：查询响应返回时若本线程仍有活流（in-flight 路由表含本线程），跳过「清空缺失门」。
-      // info 活流事件（审批/提问/错误上限）可能在查询发出后到达并置门，无条件清除会抹掉新置的门；
-      // info 非活流场景（线程切换/窗口刷新/空闲线程）保留原「清上一线程残留卡」语义。
-      if (!ipcInFlightChatThreadIdRef.current.has(threadId)) {
-        if (!kinds.has('tool_approval')) {
-          setToolApprovalRequest(null);
-        }
-        if (!kinds.has('plan_question')) {
-          setPlanQuestion(null);
-          setPlanQuestionRequestId(null);
-        }
-        if (!kinds.has('user_input')) {
-          setRootUserInputRequest(threadId, null);
-        }
-        if (!kinds.has('mistake_limit')) {
-          setMistakeLimitRequest(null);
-        }
-        if (!kinds.has('first_chunk_gate')) {
-          setFirstChunkGateRequest(null);
-        }
-      }
-    },
-    [
-      shell,
-      currentIdRef,
-      ipcInFlightChatThreadIdRef,
-      setToolApprovalRequest,
-      setPlanQuestion,
-      setPlanQuestionRequestId,
-      setRootUserInputRequest,
-      setMistakeLimitRequest,
-      setFirstChunkGateRequest,
-    ],
-  );
 
   /** 消息加载完成回调：恢复 fileChanges、撤销快照、Team/Agent 会话快照 */
   const onMessagesLoaded = useCallback(

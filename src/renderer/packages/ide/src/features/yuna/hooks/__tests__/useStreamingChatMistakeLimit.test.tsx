@@ -110,6 +110,8 @@ function buildSubscriptionRuntime(options: { inFlight: string | null; current: s
     syncTeamSessionIfDrifted: jest.fn(),
     markThreadUnread: jest.fn(),
     workspaceRoot: null,
+    applyExternalFocus: jest.fn(),
+    recoverPendingInteractions: jest.fn(),
   } as unknown as SubscriptionRuntime;
   return {
     runtime,
