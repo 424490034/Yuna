@@ -6,9 +6,12 @@
  * 上下文 token 估算若仍按「思考全文计入」就会虚高——估算与实际发送内容不一致，
  * 会导致 thinking budget 压档与压缩触发判定提前误动作。
  *
- * 口径：能力位声明回放（requires 系 / replay 系 / thinkingAsText / 密文请求）→ 思考全文计入；
- * 未声明 → 思考内容不计入（排除出估算），并对首次差值打一条 info 日志（防刷屏）。
+ * 口径：协议矩阵标定思考回放（anthropic-messages 等）的协议恒计入，能力位不参与；
+ * 其余协议按能力位判定——声明回放（requires 系 / replay 系 / thinkingAsText / 密文请求）→
+ * 思考全文计入；未声明 → 思考内容不计入（排除出估算），并对首次差值打一条 info 日志（防刷屏）。
  */
+
+import { supportsProtocolCapability } from '../../core/protocolCapabilityMatrix';
 
 /** 估算口径所需的思考回传能力位（与 ModelCapabilities 思考族字段同形状） */
 export interface ThinkingReplayCapabilityLike {
@@ -32,10 +35,29 @@ export interface ReasoningStripDecision {
   strippedChars: number;
 }
 
-/** 判定端点是否会把历史思考回传（能力位任一声明的即回放） */
+/** 单条消息投影时的思考剥离判定入参 */
+export interface ReasoningStripInput {
+  /** 端点思考回传能力位 */
+  capabilities: ThinkingReplayCapabilityLike | undefined;
+  /** 投影内容（字符串正文或 JSON 序列化 content） */
+  content: string;
+  /** API 协议标识（协议矩阵标定思考回放的协议恒计入；缺省跳过协议判定） */
+  apiProtocol?: string;
+}
+
+/**
+ * 判定端点是否会把历史思考回传：
+ * 1. 协议维度：协议矩阵标定 thinkingReplay 的协议（anthropic-messages/bedrock-converse 等）
+ *    思考真实上送，无论能力位如何恒视为回放（不排除）；
+ * 2. 能力位维度：其余协议按回放能力位判定（缺省协议参数时仅走该判定，既有口径不变）。
+ */
 export function endpointReplaysThinking(
   capabilities: ThinkingReplayCapabilityLike | undefined,
+  apiProtocol?: string,
 ): boolean {
+  if (apiProtocol && supportsProtocolCapability(apiProtocol, 'thinkingReplay')) {
+    return true;
+  }
   if (!capabilities) {
     return false;
   }
@@ -50,17 +72,12 @@ export function endpointReplaysThinking(
 
 /**
  * 投影单条消息的思考剥离决策：
- * 端点回放思考 → 全文计入；不回放 → 排除并统计被排除的字符数。
+ * 协议标定回放或能力位声明回放 → 全文计入；否则排除并统计被排除的字符数。
  * reasoning 内容取自消息 content 数组中 type=reasoning 块的 text 字段（宽松投影）。
- * @param message 已摊平为字符串的投影内容（JSON.stringify 产物）
+ * @param input 含能力位、投影内容与协议标识
  */
-export function decideReasoningStripForProjection(input: {
-  /** 端点思考回传能力位 */
-  capabilities: ThinkingReplayCapabilityLike | undefined;
-  /** 投影内容（字符串正文或 JSON 序列化 content） */
-  content: string;
-}): ReasoningStripDecision {
-  if (endpointReplaysThinking(input.capabilities)) {
+export function decideReasoningStripForProjection(input: ReasoningStripInput): ReasoningStripDecision {
+  if (endpointReplaysThinking(input.capabilities, input.apiProtocol)) {
     return { countReasoning: true, strippedChars: 0 };
   }
   // info 宽松投影中的思考文本从序列化 content 提取：

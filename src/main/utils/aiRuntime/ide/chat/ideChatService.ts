@@ -14706,10 +14706,12 @@ export async function runIdeChatTurn(
       );
     }
     // info 窗口感知降级：窗口与 system+历史估算齐备时，空间不足压 budget/关闭 thinking（参数缺省行为不变）
-    // info 估算口径与实际发送一致：端点无思考回放能力位时，历史 reasoning 发送即剥离，估算同步排除
-    // info （模型切换后旧模型思考不再虚占窗口预算；排除差值首次打点，防刷屏）
+    // info 估算口径与实际发送一致：协议未标定思考回放且能力位未声明时，历史 reasoning 发送即剥离，
+    // info 估算同步排除（模型切换后旧模型思考不再虚占窗口预算；排除差值打点，防刷屏）。
+    // info 协议豁免：协议矩阵标定 thinkingReplay 的协议（anthropic-messages 等）思考真实上送，恒计入不排除
     const thinkingReplayCaps: ThinkingReplayCapabilityLike = resolution.config.capabilities ?? {};
-    const endpointReplays = endpointReplaysThinking(thinkingReplayCaps);
+    const thinkingApiProtocol: string = resolution.config.apiProtocol;
+    const endpointReplays = endpointReplaysThinking(thinkingReplayCaps, thinkingApiProtocol);
     let strippedReasoningCharsTotal = 0;
     const thinkingWindowInfo =
       typeof budgetWindow === 'number' && budgetWindow > 0
@@ -14730,6 +14732,7 @@ export async function runIdeChatTurn(
                     const decision = decideReasoningStripForProjection({
                       capabilities: thinkingReplayCaps,
                       content: projected,
+                      apiProtocol: thinkingApiProtocol,
                     });
                     if (decision.strippedChars > 0) {
                       strippedReasoningCharsTotal += decision.strippedChars;
