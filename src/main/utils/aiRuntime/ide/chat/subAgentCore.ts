@@ -54,6 +54,8 @@ export interface SubAgentTask {
   queuedInputs?: string[];
   /** keep-alive worker（workpool）：轮末无输入时驻留等待下一批，而非终态 */
   keepAlive?: boolean;
+  /** 只读会话标记（策略层派发时写入；随快照持久化，供查询工具与渲染层数据面） */
+  readOnly?: boolean;
   /** 运行期完成度自评（0–100；周期探测回填，进程内存态，快照剥离不持久化） */
   completionPercent?: number;
   /** 执行上下文（Service 层持有：AbortController 等，Core 不解读） */
@@ -556,6 +558,8 @@ export type SubAgentTaskView = {
   prompt: string;
   /** 委派目标定义名（subagentType 委派时存在） */
   subagentType?: string;
+  /** 只读会话标记（只读聚焦会话任务为 true） */
+  readOnly?: boolean;
   result?: string;
   createdAt: number;
   updatedAt?: number;
@@ -577,6 +581,7 @@ export function toSubAgentTaskView(task: SubAgentTask): SubAgentTaskView {
     status: task.status,
     prompt: task.prompt,
     ...(task.subagentType ? { subagentType: task.subagentType } : {}),
+    ...(task.readOnly === true ? { readOnly: true } : {}),
     ...(task.result !== undefined ? { result: task.result } : {}),
     createdAt: task.createdAt,
     ...(task.updatedAt !== undefined ? { updatedAt: task.updatedAt } : {}),

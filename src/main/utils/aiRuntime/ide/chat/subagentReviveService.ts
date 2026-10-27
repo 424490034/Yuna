@@ -5,6 +5,7 @@
  */
 
 import type { SubagentInitRecord } from './subagentInitCore';
+import { resolveSeanceReviveContract } from '../subagents/seancePolicyCore';
 import {
   buildTranscriptResumeContext,
   hasResumableTranscript,
@@ -37,6 +38,8 @@ export interface SubagentReviveResult {
   taskId?: string;
   /** 失败原因 */
   error?: string;
+  /** 只读聚焦会话标记（复活契约命中时携带） */
+  readOnly?: boolean;
 }
 
 /**
@@ -50,6 +53,8 @@ export async function reviveSubagentWithDeps(params: {
   deps: SubagentReviveDeps;
 }): Promise<SubagentReviveResult> {
   const { record, deps } = params;
+  // info 只读聚焦会话复活契约：声明只读的记录恢复后策略必须仍生效（委派类型由契约声明）
+  const seanceContract = resolveSeanceReviveContract(record);
   const taskCreate = deps.tools.TaskCreate as TaskCreateLike | undefined;
   if (typeof taskCreate?.execute !== 'function') {
     return { ok: false, error: 'TaskCreate 不可用' };
@@ -70,7 +75,10 @@ export async function reviveSubagentWithDeps(params: {
     const text = await taskCreate.execute(
       {
         prompt: resumeContext ? `${record.task}\n\n${resumeContext}` : record.task,
-        ...(record.subagentType ? { subagentType: record.subagentType } : {}),
+        // info 委派类型优先取复活契约声明（只读聚焦会话恢复后策略不丢失），回退原记录
+        ...(record.subagentType || seanceContract
+          ? { subagentType: seanceContract?.agentName ?? record.subagentType }
+          : {}),
         ...(record.keepAlive === true ? { keepAlive: true } : {}),
       },
       // info 父任务关联恢复：沿用原 TaskCreate 调用 id，重启后的子任务仍锚定原父消息；
@@ -85,5 +93,9 @@ export async function reviveSubagentWithDeps(params: {
   }
   const created = deps.listTaskIds().find((id) => !before.has(id));
   await deps.markResumed(record, created).catch(() => undefined);
-  return { ok: true, ...(created ? { taskId: created } : {}) };
+  return {
+    ok: true,
+    ...(created ? { taskId: created } : {}),
+    ...(seanceContract ? { readOnly: seanceContract.readOnly } : {}),
+  };
 }

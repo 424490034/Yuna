@@ -823,6 +823,13 @@ import {
   filterToolsForProfile,
 } from '../subagents/delegationCore';
 import { loadDiskSubagents } from '../subagents/diskScan';
+// info 只读聚焦会话策略：别名判定/工具面收敛/派发契约校验（策略层独立模块，装配处钩子接入）
+import {
+  SEANCE_SYSTEM_PROMPT,
+  filterToolsForSeance,
+  resolveSeanceProfile,
+  validateSeanceDispatchInput,
+} from '../subagents/seancePolicyCore';
 // info 子任务派生闸：深度/并发/预算三闸，超限回压并带解释
 import { createSpawnPolicyCore } from '../subagents/spawnPolicyCore';
 // info 失败归因：工具/模型/环境三维（主轮失败事件附带建议）
@@ -8670,7 +8677,8 @@ export async function buildIdeToolSet(
               .string()
               .optional()
               .describe(
-                'Name of a configured subagent (from the Subagents section); "explore" runs a read-only exploration agent without configuration',
+                'Name of a configured subagent (from the Subagents section); "explore" runs a read-only exploration agent without configuration; ' +
+                  '"seance" runs a focused read-only session (read/search tools only)',
               ),
             // info 上下文继承委派：复制父对话可见历史进子代理 prompt
             fork_context: z
@@ -8703,6 +8711,19 @@ export async function buildIdeToolSet(
             : null;
           const matchedDef = matched?.def ?? null;
           const matchedMemoryBlock = matched?.memoryBlock ?? '';
+          // info 只读聚焦会话：裸别名（无匹配定义）激活只读策略；派发契约校验先行（不产生孤儿任务）
+          const seanceActive = resolveSeanceProfile({
+            hasMatchedDefinition: matchedDef !== null,
+            subagentType: input.subagentType,
+          });
+          if (seanceActive) {
+            const seanceRejection = validateSeanceDispatchInput({
+              keepAlive: input.keepAlive,
+            });
+            if (seanceRejection) {
+              return `error: ${seanceRejection}`;
+            }
+          }
           // info 嵌套事件推送窗口（interaction 未挂载时事件推送静默丢弃，仅保留快照累积）
           const nestedWinId = interaction?.yunaWinId ?? '';
           const controller = new AbortController();
@@ -8767,6 +8788,10 @@ export async function buildIdeToolSet(
           }
           // info 记录创建工具调用 id：渲染层卡片按其锚定到创建它的消息（缺失回落空串 → 最新轮兜底）
           task.parentToolCallId = options.toolCallId || '';
+          // info 只读聚焦会话标记：任务契约数据面（查询工具与渲染层读取）
+          if (seanceActive) {
+            task.readOnly = true;
+          }
           // info 嵌套事件父 id：优先真实 toolCallId（渲染层按其分流嵌套事件），异常缺失时按任务 id 合成兜底
           const nestedParentId = options.toolCallId || `sub-${task.id}`;
           // info 登记子代理身份（IRC 对等通信 / listVisibleTo 可见性 / 终态 park）
@@ -8992,6 +9017,17 @@ export async function buildIdeToolSet(
               ]) {
                 delete subToolSet[nested];
               }
+              // info 只读聚焦会话：工具面收窄为只读检索白名单（交集语义，先于 explore/定义白名单收敛）
+              if (seanceActive) {
+                const seanceAllowed = new Set(
+                  filterToolsForSeance(Object.keys(subToolSet)),
+                );
+                for (const key of Object.keys(subToolSet)) {
+                  if (!seanceAllowed.has(key)) {
+                    delete subToolSet[key];
+                  }
+                }
+              }
               // info 子代理 profile：定义 name 为 explore 或裸 subagentType=explore 别名（
               // info explore/explore_agent/codebase_explore 无需配置定义即只读）按只读白名单二次收敛
               const exploreProfileActive =
@@ -9098,17 +9134,22 @@ export async function buildIdeToolSet(
                       matchedMemoryBlock,
                       workspaceRoot,
                     )
-                  : exploreProfileActive
+                  : seanceActive
                     ? catalogPromptText(
-                        'runtime.readonlySubagent.system',
-                        '你是工作区内的只读探查子 agent。你只有读取类工具（read_file/glob/grep/lsp/web 等），' +
-                        '不要尝试修改任何文件；在最终回复中汇总你的探查发现（结论 + 关键证据/路径列表）。',
+                        'runtime.seanceSubagent.system',
+                        SEANCE_SYSTEM_PROMPT,
                       )
-                    : catalogPromptText(
-                        'runtime.execSubagent.system',
-                        '你是工作区内执行的子 agent，独立完成分配的任务。' +
-                        '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
-                      ),
+                    : exploreProfileActive
+                      ? catalogPromptText(
+                          'runtime.readonlySubagent.system',
+                          '你是工作区内的只读探查子 agent。你只有读取类工具（read_file/glob/grep/lsp/web 等），' +
+                          '不要尝试修改任何文件；在最终回复中汇总你的探查发现（结论 + 关键证据/路径列表）。',
+                        )
+                      : catalogPromptText(
+                          'runtime.execSubagent.system',
+                          '你是工作区内执行的子 agent，独立完成分配的任务。' +
+                          '可用工作区工具读写与检索；完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
+                        ),
                 // info 子代理轻量完成契约：要求末行输出 [status: done|partial|blocked]
                 SUBAGENT_STATUS_INSTRUCTION,
                 relevantAgentMemories || null,
@@ -9715,7 +9756,9 @@ export async function buildIdeToolSet(
           // info 完成任务终态：停止完成度探测定时器（探测侧轮回调已按 running 过滤）
           probeAbort.abort();
           })();
-          return `ok: 子任务已派发（taskId=${task.id}），完成后可用 TaskOutput 读取结果`;
+          return `ok: 子任务已派发（taskId=${task.id}）${
+            seanceActive ? '（只读聚焦会话：工具面已收窄为只读）' : ''
+          }，完成后可用 TaskOutput 读取结果`;
         },
       });
       set['TaskList'] = aiTool({
@@ -9795,6 +9838,8 @@ export async function buildIdeToolSet(
           if (!task) {
             return `error: task not found (${input.taskId})`;
           }
+          // info 只读聚焦会话标记：出参首行声明只读契约（模型与渲染层数据面）
+          const readonlyTag = task.readOnly === true ? '【只读聚焦会话】\n' : '';
           if (task.status === 'running') {
             // info running 不再拒绝（可查 partial output）：返回实时增量轨迹
             // info 优先 liveOutput（纯文本）；liveAssistantContent 含 legacy 工具标记不作返回体
@@ -9803,26 +9848,29 @@ export async function buildIdeToolSet(
               task.liveAssistantContent?.trim() ||
               '';
             if (!partial) {
-              return `running: ${task.id} 尚未产出内容（可用 TaskStop 停止）`;
+              return `${readonlyTag}running: ${task.id} 尚未产出内容（可用 TaskStop 停止）`;
             }
             // info 20k 尾部截断（侧栏 tailText 语义）：防超长子代理输出撑爆主上下文
             if (partial.length > 20_000) {
-              return `running (partial, tail only):\n${quarantineSubagentReturn(partial.slice(-20_000))}`;
+              return `${readonlyTag}running (partial, tail only):\n${quarantineSubagentReturn(partial.slice(-20_000))}`;
             }
-            return `running (partial):\n${quarantineSubagentReturn(partial)}`;
+            return `${readonlyTag}running (partial):\n${quarantineSubagentReturn(partial)}`;
           }
           // info 完成读取与完成通知同一口径：全部 assistant 轮产出（统一出口函数提取）
           const assistantOutputs = listSubagentAssistantOutputs(task.messages);
           if (assistantOutputs.length === 0) {
-            return quarantineSubagentReturn(formatSubagentResultForModel(task.result ?? '（无输出）'));
+            return readonlyTag + quarantineSubagentReturn(formatSubagentResultForModel(task.result ?? '（无输出）'));
           }
           // info last 按消息条数截取（messages.slice(-tail)）
           const tailN =
             typeof input.last === 'number' && input.last > 0
               ? Math.floor(input.last)
               : assistantOutputs.length;
-          return quarantineSubagentReturn(
-            formatSubagentResultForModel(assistantOutputs.slice(-tailN).join('\n\n')),
+          return (
+            readonlyTag +
+            quarantineSubagentReturn(
+              formatSubagentResultForModel(assistantOutputs.slice(-tailN).join('\n\n')),
+            )
           );
         },
       });
@@ -9912,7 +9960,10 @@ export async function buildIdeToolSet(
                 task.messages,
                 task.result || '（无输出）',
               );
-              return `ok: task completed\n${quarantineSubagentReturn(formatSubagentResultForModel(report))}`;
+              // info 只读聚焦会话标记：等待结果同步声明只读契约（数据面）
+              return `ok: task completed${
+                task.readOnly === true ? '（只读聚焦会话）' : ''
+              }\n${quarantineSubagentReturn(formatSubagentResultForModel(report))}`;
             }
             if (task.status === 'failed' || task.status === 'stopped') {
               return `error: task ${task.status}: ${task.result ?? '(no detail)'}`;
