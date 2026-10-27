@@ -542,8 +542,9 @@ import {
   type PromptCacheTtlMode,
 } from './anthropicCacheCore';
 import { PromptCacheWarmer } from './promptCacheWarmer';
-// info 缓存预热双相位模式（off/streaming/idle 三态 + 相位决策）
+// info 缓存预热双相位模式（off/streaming/idle 三态 + 相位决策）与短档 TTL 常量
 import {
+  ANTHROPIC_PROMPT_CACHE_TTL_MS,
   parseCacheWarmingMode,
   type PromptCacheWarmingMode,
   type PromptCacheWarmingPhase,
@@ -14890,6 +14891,8 @@ export async function runIdeChatTurn(
         getPromptTokens: () => promptTokensByThread.get(threadId) ?? 0,
         // info 模式实时读取：设置页中途改动即时生效（off 即停、streaming 到 settle 即停）
         getMode: () => parseCacheWarmingMode(readAgentSettingsSnapshot().cacheWarmingMode),
+        // info 条目 TTL 跟随设置域 promptCacheTtl（长档按 1h 排程；长条目被 30 分钟空闲窗自然排除，仅轮内续热）
+        getTtlMs: () => (promptCacheTtl === 'long' ? 60 * 60_000 : ANTHROPIC_PROMPT_CACHE_TTL_MS),
         replay: async () => {
           // info 重放请求须与真实请求逐字节一致（model/system/tools/消息断点预算）：
           // info 差异会导致重放只预热头部条目而非尾部条目，报「命中」但下一轮尾部仍失效
@@ -15246,6 +15249,15 @@ export async function runIdeChatTurn(
             pendingMalformedContinueReason = evt.message || evt.code || 'malformed function call';
             break;
           }
+          // info 畸形纠正计数为连续语义：非畸形错误归零、超帽告警后归零（同源实现），只计连续畸形
+          if (!timedOut && !isMalformedFunctionCallError(salvageReasonText)) {
+            malformedContinueRound = 0;
+          } else if (isMalformedFunctionCallError(salvageReasonText)) {
+            aiLogger.warn(
+              `[ide-agent] 畸形工具调用纠正续跑超帽: threadId=${threadId}, attempts=${malformedContinueRound}`,
+            );
+            malformedContinueRound = 0;
+          }
           if (
             streamSalvageRound < IDE_STREAM_SALVAGE_MAX &&
             openToolCalls.length > 0 &&
@@ -15582,6 +15594,15 @@ export async function runIdeChatTurn(
             pendingMalformedContinueReason = evt.message || evt.code || 'malformed function call';
             break;
           }
+          // info 连续畸形语义：非畸形错误归零、超帽告警后归零（与主循环同规）
+          if (!timedOut && !isMalformedFunctionCallError(reSalvageText)) {
+            malformedContinueRound = 0;
+          } else if (isMalformedFunctionCallError(reSalvageText)) {
+            aiLogger.warn(
+              `[ide-agent] 畸形工具调用纠正续跑超帽: threadId=${threadId}, attempts=${malformedContinueRound}`,
+            );
+            malformedContinueRound = 0;
+          }
           if (
             streamSalvageRound < IDE_STREAM_SALVAGE_MAX &&
             openToolCalls.length > 0 &&
@@ -15745,6 +15766,15 @@ export async function runIdeChatTurn(
           ) {
             pendingMalformedContinueReason = evt.message || evt.code || 'malformed function call';
             break;
+          }
+          // info 连续畸形语义：非畸形错误归零、超帽告警后归零（与主循环同规）
+          if (!isMalformedFunctionCallError(dropReText)) {
+            malformedContinueRound = 0;
+          } else {
+            aiLogger.warn(
+              `[ide-agent] 畸形工具调用纠正续跑超帽: threadId=${threadId}, attempts=${malformedContinueRound}`,
+            );
+            malformedContinueRound = 0;
           }
           if (
             canContinueStreamStall(streamStallBudget, 'text') &&

@@ -312,3 +312,45 @@ describe('缓存预热双相位（设置域 cacheWarmingMode 三态）', () => {
     expect(MAX_WARMING_AGE_MS).toBe(60 * 60_000);
   });
 });
+
+describe('缓存条目 TTL 跟随设置（短/长档排程）', () => {
+  const HIT: CacheWarmReplayResult = { cachedTokens: 250_000, cachedWriteTokens: 0 };
+
+  it('getTtlMs 长档（1h）按 90% 排程到 3240s，且流式相位 60 分钟窗内可排', () => {
+    let currentTime = 0;
+    let timerFn: (() => void) | null = null;
+    const warmer = new PromptCacheWarmer({
+      getPromptTokens: () => 300_000,
+      getTtlMs: () => 60 * 60_000,
+      replay: async () => HIT,
+      now: () => currentTime,
+      setTimer: (fn, ms) => {
+        timerFn = fn;
+        currentTime = 0;
+        return ms;
+      },
+      clearTimer: () => {
+        timerFn = null;
+      },
+    });
+    warmer.start('streaming');
+    expect(warmer.status.state).toBe('scheduled');
+    expect(warmer.status.nextWarmAt).toBe(3_240_000);
+    expect(timerFn).not.toBeNull();
+    warmer.cancel();
+  });
+
+  it('缺省（未注入 getTtlMs）仍按短档 5 分钟排程到 270s', () => {
+    const currentTime = 0;
+    const warmer = new PromptCacheWarmer({
+      getPromptTokens: () => 300_000,
+      replay: async () => HIT,
+      now: () => currentTime,
+      setTimer: (_fn, ms) => ms,
+      clearTimer: () => undefined,
+    });
+    warmer.start('streaming');
+    expect(warmer.status.nextWarmAt).toBe(270_000);
+    warmer.cancel();
+  });
+});

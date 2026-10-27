@@ -26,6 +26,8 @@ export interface PromptCacheWarmerDeps {
   getPromptTokens: () => number;
   /** 预热模式（实时读取，设置改动即时生效；缺省 idle） */
   getMode?: () => PromptCacheWarmingMode;
+  /** 缓存条目 TTL（实时读取，跟随设置域 promptCacheTtl 短/长档；缺省 5 分钟短档） */
+  getTtlMs?: () => number;
   /** 时钟注入（测试用；缺省 Date.now） */
   now?: () => number;
   /** 定时器创建注入（测试用；缺省 setTimeout） */
@@ -84,6 +86,11 @@ export class PromptCacheWarmer {
     return this.deps.getMode?.() ?? 'idle';
   }
 
+  /** 读取缓存条目 TTL（宿主缺省短档 5 分钟；长档 1h 跟随设置域） */
+  private get ttlMs(): number {
+    return this.deps.getTtlMs?.() ?? ANTHROPIC_PROMPT_CACHE_TTL_MS;
+  }
+
   /**
    * 启动预热：mode=off 直接停；经济性评估通过后按指定相位排程
    * （重复调用先清理上一轮调度）
@@ -96,7 +103,7 @@ export class PromptCacheWarmer {
       return;
     }
     this.phase = phase;
-    const delay = getCacheWarmingDelayMs(ANTHROPIC_PROMPT_CACHE_TTL_MS);
+    const delay = getCacheWarmingDelayMs(this.ttlMs);
     if (delay === undefined) {
       this.stop('cache lifetime unavailable');
       return;
@@ -218,7 +225,7 @@ export class PromptCacheWarmer {
       return;
     }
     this.state = 'scheduled';
-    this.arm(getCacheWarmingDelayMs(ANTHROPIC_PROMPT_CACHE_TTL_MS) as number);
+    this.arm(getCacheWarmingDelayMs(this.ttlMs) as number);
   }
 
   /** 进入终态（清定时器、记录原因） */
