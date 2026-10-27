@@ -45,6 +45,8 @@ import {
 import { wrapFetchForRequestCompression } from './requestCompressionFetch';
 // info LLM 连接预热（模型就绪后后台探活，复用连接池跳过建连握手）
 import { prewarmConnectionInBackground } from './connectionPrewarmCore';
+// info Anthropic 接口版本覆盖（opt-in；未配置零注入保持 SDK 内置缺省）
+import { buildAnthropicApiVersionHeaders } from './anthropicApiVersionCore';
 
 // info 厂商默认 baseUrl（当 ProviderDefinition 无配置时作为回退）
 const VENDOR_DEFAULT_BASE_URLS: Record<string, string> = {
@@ -232,6 +234,8 @@ export function createLanguageModel(
         headers: {
           ...headers,
           ...(betaFlags.length > 0 ? { 'anthropic-beta': betaFlags.join(',') } : {}),
+          // info 版本覆盖（opt-in）：摊开序在 SDK 内置 anthropic-version 之后，配置时覆盖、未配置零注入
+          ...buildAnthropicApiVersionHeaders(config.anthropicApiVersion),
         },
         // info 建连重试兜底（SDK 路径此前无传输层重试）；OAuth 时外层再包 claude OAuth 请求形态改写；
         // info 调试 dump 内层复用同款重试 fetch；proxyUrl 存在时走 per-provider 代理（专项 F）

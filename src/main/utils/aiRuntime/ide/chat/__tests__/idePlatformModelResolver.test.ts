@@ -152,6 +152,28 @@ describe('resolveIdeModelFromPlatformAccounts', () => {
 			),
 		).toBeNull();
 	});
+
+	it('账户配置 anthropicApiVersion 时透传到解析产出', () => {
+		const result = resolveIdeModelFromPlatformAccounts(
+			{
+				entry: { requestName: 'custom-abc12345/model-x' },
+				provider: { providerId: 'ocp-custom-abc12345' },
+			},
+			[makeAccount({ anthropicApiVersion: '2026-10-21' })],
+		);
+		expect(result?.anthropicApiVersion).toBe('2026-10-21');
+	});
+
+	it('账户未配置 anthropicApiVersion 时产出不含该字段', () => {
+		const result = resolveIdeModelFromPlatformAccounts(
+			{
+				entry: { requestName: 'custom-abc12345/model-x' },
+				provider: { providerId: 'ocp-custom-abc12345' },
+			},
+			[makeAccount({})],
+		);
+		expect(result?.anthropicApiVersion).toBeUndefined();
+	});
 });
 
 describe('resolveIdeModelFromPlatformAccounts — ocm- 条目 id 解析', () => {

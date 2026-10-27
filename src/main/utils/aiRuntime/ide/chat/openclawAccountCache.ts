@@ -31,6 +31,8 @@ export interface CachedOpenClawAccount {
   runtimeKey: string;
   /** 自定义请求头（账户 headers 原样透传，主路径 resolveAIAssistantRuntimeConfig 同语义） */
   headers?: Record<string, string>;
+  /** Anthropic 接口版本覆盖（opt-in；账户配置时透传，缺省 2023-06-01） */
+  anthropicApiVersion?: string;
 }
 
 /** 缓存 TTL：超期后由下次同步读取触发后台刷新 */
@@ -73,6 +75,7 @@ export async function refreshOpenClawAccountCache(): Promise<void> {
           apiKey,
           runtimeKey: getOpenClawProviderKeyForType(account.vendorId, account.id),
           ...(account.headers ? { headers: account.headers } : {}),
+          ...(account.anthropicApiVersion ? { anthropicApiVersion: account.anthropicApiVersion } : {}),
         });
       }
       cacheEntries = entries;

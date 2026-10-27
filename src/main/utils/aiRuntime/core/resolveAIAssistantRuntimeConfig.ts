@@ -282,6 +282,8 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
     apiProtocol,
     headers: account.headers,
     proxyUrl: account.proxyUrl,
+    // info Anthropic 接口版本覆盖（opt-in；未配置缺省 2023-06-01 零行为变化）
+    ...(account.anthropicApiVersion ? { anthropicApiVersion: account.anthropicApiVersion } : {}),
     // info 视觉能力以账户「多模态」开关为准（默认关闭），覆盖模式匹配的不可靠推断
     // info 上下文窗口：用户在 IDE 设置中的显式配置优先于模式规则推断（中转自定义模型的可信来源）
     capabilities: {
@@ -423,6 +425,8 @@ export async function resolveRuntimeConfigForAccount(
     apiProtocol,
     headers: account.headers,
     proxyUrl: account.proxyUrl,
+    // info Anthropic 接口版本覆盖（opt-in；未配置缺省 2023-06-01 零行为变化）
+    ...(account.anthropicApiVersion ? { anthropicApiVersion: account.anthropicApiVersion } : {}),
     // info 视觉能力以账户「多模态」开关为准（默认关闭），覆盖模式匹配的不可靠推断
     // info 上下文窗口：用户在 IDE 设置中的显式配置优先于模式规则推断（中转自定义模型的可信来源）
     capabilities: {

@@ -111,6 +111,9 @@ export interface AIAssistantRuntimeConfig {
   };
   // info Provider 兼容上下文
   compatContext?: AiRuntimeProviderCompatContext;
+  // info Anthropic 接口版本覆盖（opt-in，如 2026-10-21；缺省 2023-06-01 零行为变化）
+  // info 生效面：SDK 路径请求头 + 原生压缩（探针/客户端）anthropic-version 头
+  anthropicApiVersion?: string;
   // info 模型能力（用于参数验证和工具 defer）
   capabilities?: ModelCapabilities;
   // info 流式请求是否携带 stream_options.include_usage（IDE 身份预设 opencode 可关闭，缺省 true）

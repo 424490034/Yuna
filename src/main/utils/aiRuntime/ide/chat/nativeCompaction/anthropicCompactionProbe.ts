@@ -8,12 +8,14 @@ import {
   parseAnthropicCompactionProbeResponse,
   type AnthropicCompactionProbeResult,
 } from './anthropicCompactionProbeResponseCore';
+// info 接口版本单一出口：与压缩客户端/SDK 路径共用解析（缺省 2023-06-01，可配覆盖）
+import { ANTHROPIC_API_VERSION_DEFAULT, resolveAnthropicApiVersion } from '../../../core/anthropicApiVersionCore';
 
 /** 压缩 beta 标志 */
 export const ANTHROPIC_COMPACTION_BETA = 'compact-2026-09-04';
 
-/** Anthropic 接口版本 */
-export const ANTHROPIC_API_VERSION = '2023-06-01';
+/** Anthropic 接口版本缺省值（版本解析统一走 anthropicApiVersionCore） */
+export const ANTHROPIC_API_VERSION = ANTHROPIC_API_VERSION_DEFAULT;
 
 /** 探针请求构造参数 */
 export interface AnthropicCompactionProbeRequestParams {
@@ -25,6 +27,8 @@ export interface AnthropicCompactionProbeRequestParams {
   model: string;
   /** 端点形态标识（落档用，不含完整地址） */
   endpointKind: string;
+  /** 接口版本覆盖（provider 配置 anthropicApiVersion 时透传；缺省 2023-06-01） */
+  apiVersion?: string;
 }
 
 /** 探针请求描述 */
@@ -69,7 +73,7 @@ export function buildAnthropicCompactionProbeRequest(
     headers: {
       'content-type': 'application/json',
       'x-api-key': params.apiKey,
-      'anthropic-version': ANTHROPIC_API_VERSION,
+      'anthropic-version': resolveAnthropicApiVersion(params.apiVersion),
       'anthropic-beta': ANTHROPIC_COMPACTION_BETA,
     },
     body: {
