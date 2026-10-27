@@ -3366,10 +3366,12 @@ function resolveModelPrices(): Readonly<Record<string, ModelPrice>> {
       continue;
     }
     const cacheRead = Number(entry.cacheReadPerMillion);
+    const cacheWrite = Number(entry.cacheWritePerMillion);
     prices[modelId] = {
       inputPerMillion: input,
       outputPerMillion: output,
       ...(Number.isFinite(cacheRead) ? { cacheReadPerMillion: cacheRead } : {}),
+      ...(Number.isFinite(cacheWrite) ? { cacheWritePerMillion: cacheWrite } : {}),
     };
   }
   return prices;
@@ -16585,7 +16587,7 @@ export async function runIdeChatTurn(
         outputTokens: usage.outputTokens,
         totalTokens: usage.inputTokens + usage.outputTokens,
       });
-      // info 成本归因：按模型/会话/用途拆分本轮用量（单价缺省为 0，仅统计 token）
+      // info 成本归因：按模型/会话/用途拆分本轮用量（目录优先，未登记回落设置单价，均未命中记 0）
       const attribution = recordTurnUsage({
         modelId: resolution.config.modelId,
         threadId,
@@ -16593,6 +16595,7 @@ export async function runIdeChatTurn(
           inputTokens: usage.inputTokens,
           outputTokens: usage.outputTokens,
           cacheReadTokens: usage.cacheReadTokens,
+          cacheWriteTokens: usage.cacheWriteTokens,
         },
         purpose: 'turn',
         prices: resolveModelPrices(),
