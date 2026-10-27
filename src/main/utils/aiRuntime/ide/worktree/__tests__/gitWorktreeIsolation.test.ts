@@ -113,6 +113,7 @@ describe('createGitWorktreeRunner', () => {
     expect(existsSync(dir)).toBe(false);
   });
 
+  // info 全量套件并行时真实 git 嵌套仓采集易超 5s 默认预算，放宽到 30s
   it('patch 模式：嵌套仓变更采集并合入主区嵌套仓', async () => {
     // 主工作区先存在嵌套仓库（合入目标）
     const lib = path.join(repo.dir, 'vendor', 'lib');
@@ -131,5 +132,5 @@ describe('createGitWorktreeRunner', () => {
     const status = gitIn(lib, ['status', '--porcelain']);
     expect(status).not.toContain('agent.txt');
     expect(gitIn(lib, ['log', '--oneline'])).toContain('yuna: task-nested');
-  });
+  }, 30_000);
 });
