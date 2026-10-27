@@ -5,6 +5,7 @@ import type {
   LanguageModelV3Usage,
 } from '@ai-sdk/provider';
 import { aiLogger } from '../../logger';
+import type { SseKeepaliveMarker } from './streamKeepaliveCore';
 
 // info B-P2-13: SSE 分帧 buffer 上限（字符）— 超过后强制按行切分，防止无界增长
 const MAX_SSE_BUFFER_CHARS = 1024 * 1024;
@@ -36,6 +37,8 @@ interface SseChunk {
     completion_tokens?: number;
     total_tokens?: number;
   };
+  // info in-band 错误帧载荷（HTTP 200 流内的 {"error":...}，Ollama 类网关形态）
+  error?: unknown;
 }
 
 interface ToolCallState {
@@ -114,6 +117,47 @@ function createErrorPart(error: unknown): LanguageModelV3StreamPart {
     type: 'error',
     error,
   };
+}
+
+// info 将未知值安全收窄为对象
+function toRecord(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  return value as Record<string, unknown>;
+}
+
+// info 从 in-band 错误帧载荷提取 HTTP 状态码（仅接受 100-599 数字或三位数字串，不得从文案杜撰）
+function readInBandStatus(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 599) {
+    return value;
+  }
+  if (typeof value === 'string' && /^\d{3}$/.test(value.trim())) {
+    const parsed = Number(value.trim());
+    return parsed >= 100 && parsed <= 599 ? parsed : undefined;
+  }
+  return undefined;
+}
+
+// info 构建 in-band 错误帧的流错误：字符串载荷直接作消息；对象载荷取 message 并随行状态码，
+// info 可重试性判定沿用下游既有错误分类链路（本层不自行发明重试语义）
+function buildInBandStreamError(payload: unknown): Error {
+  if (typeof payload === 'string' && payload.trim()) {
+    return new Error(payload);
+  }
+  const record = toRecord(payload);
+  const message =
+    typeof record?.message === 'string' && record.message
+      ? record.message
+      : JSON.stringify(payload ?? null).substring(0, 200);
+  const error = new Error(message);
+  const status = readInBandStatus(record?.status) ?? readInBandStatus(record?.code);
+  if (status !== undefined) {
+    // info 与既有非 2xx 错误 part 同形态：状态码随错误对象携带供下游分类识别
+    (error as unknown as Record<string, unknown>).statusCode = status;
+    (error as unknown as Record<string, unknown>).status = status;
+  }
+  return error;
 }
 
 const THINK_OPEN = '<think>';
@@ -253,6 +297,8 @@ export async function* parseSseStream(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  // info in-band 错误帧终止标记：命中后停止读取后续帧（错误 part 即终态，与既有非 2xx 路径同语义）
+  let terminated = false;
 
   // info 处理一个完整 SSE 事件块（块间以空行分隔），多行 data 按规范以 \n 拼接后解析
   function* handleEventBlock(block: string): Generator<LanguageModelV3StreamPart, void> {
@@ -271,6 +317,18 @@ export async function* parseSseStream(
       }
     }
 
+    // info 无 data 行的注释块（: 开头行）为 provider 保活心跳：产出保活标记 part 供看门狗续期
+    if (dataLines.length === 0) {
+      const hasComment = trimmed
+        .split('\n')
+        .some((line) => line.trimStart().startsWith(':'));
+      if (hasComment) {
+        const marker: SseKeepaliveMarker = { sseKeepalive: true };
+        yield { type: 'raw', rawValue: marker };
+      }
+      return;
+    }
+
     // info 多行 data 按 SSE 规范以 \n 拼接为一条
     const joinedData = dataLines.join('\n');
     if (!joinedData || joinedData === '[DONE]') {
@@ -284,6 +342,17 @@ export async function* parseSseStream(
       aiLogger.warn(
         `[NativeSSE] JSON 解析失败: ${String(error)}, data=${joinedData.substring(0, 200)}`,
       );
+      return;
+    }
+
+    // info in-band 错误帧（HTTP 200 流内的 {"error":...}）— 解析为错误 part 上抛，
+    // info 不再静默跳过导致上游失败不可见；命中即终止后续读取（错误 part 为终态）
+    if (chunk.error !== undefined) {
+      aiLogger.warn(
+        `[NativeSSE] 流内错误帧: ${joinedData.substring(0, 200)}`,
+      );
+      terminated = true;
+      yield createErrorPart(buildInBandStreamError(chunk.error));
       return;
     }
 
@@ -415,6 +484,9 @@ export async function* parseSseStream(
 
   try {
     while (true) {
+      if (terminated) {
+        break;
+      }
       const { done, value } = await reader.read();
       if (done) {
         break;
@@ -428,11 +500,14 @@ export async function* parseSseStream(
 
       for (const event of events) {
         yield* handleEventBlock(event);
+        if (terminated) {
+          break;
+        }
       }
 
       // info B-P2-13: 分帧 buffer 无界增长防御 — 上游持续输出 data 行但无空行分隔时，
       // info buffer 会无限增长；超过上限后按行强制切分（单行 data 可被 handleEventBlock 解析）
-      if (buffer.length > MAX_SSE_BUFFER_CHARS) {
+      if (!terminated && buffer.length > MAX_SSE_BUFFER_CHARS) {
         aiLogger.warn(
           `[NativeSSE] 分帧 buffer 超过 ${MAX_SSE_BUFFER_CHARS} 字符，强制按行切分（上游可能缺少空行分隔符）`,
         );
@@ -440,12 +515,15 @@ export async function* parseSseStream(
         buffer = lines.pop() ?? '';
         for (const line of lines) {
           yield* handleEventBlock(line);
+          if (terminated) {
+            break;
+          }
         }
       }
     }
 
     // info 流结束 flush 尾部未以空行结尾的残留数据
-    if (buffer.trim()) {
+    if (!terminated && buffer.trim()) {
       yield* handleEventBlock(buffer);
       buffer = '';
     }
@@ -454,6 +532,11 @@ export async function* parseSseStream(
     state.finishReason = { unified: 'error', raw: 'stream_error' };
   } finally {
     reader.releaseLock();
+  }
+
+  // info in-band 错误帧已上抛：错误 part 即终态，跳过内容收尾与 finish（与既有非 2xx 路径同语义）
+  if (terminated) {
+    return;
   }
 
   if (state.textStarted) {

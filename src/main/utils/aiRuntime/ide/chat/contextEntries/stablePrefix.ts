@@ -82,7 +82,7 @@ function stableStringify(value: unknown): string {
  * @param tool 工具定义
  * @returns 工具名（缺失时为空串）
  */
-function readToolName(tool: unknown): string {
+export function readToolName(tool: unknown): string {
   if (!isRecord(tool)) {
     return '';
   }
@@ -95,7 +95,7 @@ function readToolName(tool: unknown): string {
  * @param tool 工具定义
  * @returns 工具描述（缺失时为空串）
  */
-function readToolDescription(tool: unknown): string {
+export function readToolDescription(tool: unknown): string {
   if (!isRecord(tool)) {
     return '';
   }
@@ -108,7 +108,7 @@ function readToolDescription(tool: unknown): string {
  * @param tool 工具定义
  * @returns schema（缺失时为 null）
  */
-function readToolSchema(tool: unknown): unknown {
+export function readToolSchema(tool: unknown): unknown {
   if (!isRecord(tool)) {
     return null;
   }
@@ -167,42 +167,6 @@ function hashText(text: string): string {
  */
 export function buildToolSetFingerprint(tools: unknown[]): string {
   return hashText(serializeTools(tools).join(SEGMENT_SEPARATOR));
-}
-
-/**
- * 计算稳定前缀（冻结字节序列）
- *
- * @param input 稳定前缀入参
- * @returns 稳定前缀快照
- */
-/**
- * 稳定前缀冻结器
- *
- * 口径：同 scope（线程+模型）且指纹一致时复用同一对象；指纹变化即替换。
- */
-export interface StablePrefixFreezer {
-  /** 读取或构建冻结前缀 */
-  get(scope: string, build: () => StablePrefix): StablePrefix;
-}
-
-/**
- * 创建稳定前缀冻结器
- *
- * @returns 冻结器实例
- */
-export function createStablePrefixFreezer(): StablePrefixFreezer {
-  const cache = new Map<string, StablePrefix>();
-  return {
-    get(scope: string, build: () => StablePrefix): StablePrefix {
-      const next = build();
-      const prev = cache.get(scope);
-      if (prev && prev.fingerprint === next.fingerprint) {
-        return prev;
-      }
-      cache.set(scope, next);
-      return next;
-    },
-  };
 }
 
 /**

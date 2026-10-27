@@ -25,6 +25,38 @@ describe('detectExactSuffixCycle', () => {
   it('非重复短文本返回 null', () => {
     expect(detectExactSuffixCycle('the model keeps thinking about this problem')).toBeNull();
   });
+
+  it('标点环达长环字符量级命中', () => {
+    const result = detectExactSuffixCycle('?!'.repeat(512));
+    expect(result).not.toBeNull();
+    expect(result?.[0]).toBe('?!');
+  });
+
+  it('中文标点环达长环字符量级命中', () => {
+    const result = detectExactSuffixCycle('。'.repeat(1024));
+    expect(result).not.toBeNull();
+    expect(result?.[0]).toBe('。。');
+  });
+
+  it('标点环未达 1024 字符不触发（省略号/分隔线防线）', () => {
+    expect(detectExactSuffixCycle('?!'.repeat(511))).toBeNull();
+    expect(detectExactSuffixCycle('。'.repeat(1023))).toBeNull();
+    expect(detectExactSuffixCycle(`${'-'.repeat(60)}\n`.repeat(3))).toBeNull();
+  });
+
+  it('数字串不拦截（零填充/字面量属正常输出）', () => {
+    expect(detectExactSuffixCycle('1'.repeat(2000))).toBeNull();
+    expect(detectExactSuffixCycle('0'.repeat(2000))).toBeNull();
+  });
+
+  it('空白与数字空白混合不拦截', () => {
+    expect(detectExactSuffixCycle(' '.repeat(2000))).toBeNull();
+    expect(detectExactSuffixCycle('12 '.repeat(500))).toBeNull();
+  });
+
+  it('标点空白混合环达量级命中（同一空白模式无限重复）', () => {
+    expect(detectExactSuffixCycle('= '.repeat(600))).not.toBeNull();
+  });
 });
 
 describe('ThinkingLoopDetector', () => {
@@ -72,6 +104,21 @@ describe('ThinkingLoopDetector', () => {
 
   it('空增量返回 null', () => {
     expect(new ThinkingLoopDetector().push('')).toBeNull();
+  });
+
+  it('正文档位（shortCycle 关闭）短字母环不触发', () => {
+    const detector = new ThinkingLoopDetector(true, { shortCycle: false });
+    expect(detector.push('ab'.repeat(120))).toBeNull();
+  });
+
+  it('正文档位长字母环仍命中', () => {
+    const detector = new ThinkingLoopDetector(true, { shortCycle: false });
+    expect(detector.push('abc'.repeat(360))).toContain('repeated an exact');
+  });
+
+  it('正文档位下标点环仍拦截', () => {
+    const detector = new ThinkingLoopDetector(true, { shortCycle: false });
+    expect(detector.push('。'.repeat(1024))).toContain('repeated an exact');
   });
 });
 

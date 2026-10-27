@@ -3,6 +3,7 @@ import { aiLogger } from '../../logger';
 import { getHeadersFromError, getRetryAfterMsFromHeaders } from './retryAfterCore';
 import { extractQuotaResetMs } from './fetchRetryQuotaCore';
 import { buildStreamErrorFlags, type StreamErrorFlags } from './streamErrorFlags';
+import { buildNetworkFailureMessage } from './networkErrorCopy';
 
 /** AI SDK 错误可能携带的 HTTP 结构化字段（类型安全替代 as any） */
 interface HttpErrorFields {
@@ -174,6 +175,10 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
   // info detail = 壳提炼行 + 原始文本（有壳时），供界面展开与日志回溯
   const detailWithShell = shellText ? `${shellText}\n${errorMsg}` : errorMsg;
 
+  // info A2.5 网络类文案区分：按 DNS/拒绝/离线/超时给出专属文案，不可判定回落通用文案
+  const networkFallbackMessage = 'AI 调用超时，请检查网络后重试';
+  const networkMessage = buildNetworkFailureMessage(error) ?? networkFallbackMessage;
+
   // info 按 HTTP 状态码分类（结构化，优先级高于文本匹配）
   if (statusCode === 429) {
     return new AiRuntimeError(
@@ -183,6 +188,7 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
       true,
       429,
       retryAfterMs,
+      error,
     );
   }
 
@@ -195,6 +201,8 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
       detailWithShell,
       false,
       statusCode,
+      undefined,
+      error,
     );
   }
 
@@ -207,6 +215,7 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
       true,
       statusCode,
       retryAfterMs,
+      error,
     );
   }
 
@@ -221,23 +230,36 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
       detailWithShell,
       false,
       statusCode,
+      undefined,
+      error,
     );
   }
 
   // info 回退到文本匹配（兼容无状态码的错误，如 DNS/网络错误）
+  // info A2.5: 关键词覆盖四类网络失败（DNS/拒绝/离线/超时），文案由 classifier 区分
   if (
     errorMsg.includes('timeout') ||
+    errorMsg.includes('timed out') ||
     errorMsg.includes('ETIMEDOUT') ||
     errorMsg.includes('ECONNRESET') ||
     errorMsg.includes('ECONNREFUSED') ||
     errorMsg.includes('ENOTFOUND') ||
+    errorMsg.includes('EAI_AGAIN') ||
+    errorMsg.includes('ENETUNREACH') ||
+    errorMsg.includes('EHOSTUNREACH') ||
+    errorMsg.includes('network is unreachable') ||
+    errorMsg.includes('Unable to connect') ||
+    errorMsg.includes('FailedToOpenSocket') ||
     errorMsg.includes('fetch failed')
   ) {
     return new AiRuntimeError(
       'AIRUNTIME_NETWORK_ERROR',
-      'AI 调用超时，请检查网络后重试',
+      networkMessage,
       detailWithShell,
       true,
+      undefined,
+      undefined,
+      error,
     );
   }
 
@@ -269,6 +291,9 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
       'AI 服务暂时不可用，请稍后重试',
       detailWithShell,
       true,
+      undefined,
+      undefined,
+      error,
     );
   }
 
@@ -281,6 +306,9 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
       'AI 请求过于频繁，请稍后重试',
       detailWithShell,
       true,
+      undefined,
+      undefined,
+      error,
     );
   }
 
@@ -292,6 +320,10 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
       'AIRUNTIME_UNAUTHORIZED',
       'AI 服务认证失败，请检查 API Key',
       detailWithShell,
+      false,
+      undefined,
+      undefined,
+      error,
     );
   }
 
@@ -300,6 +332,10 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
     'AIRUNTIME_TOOL_CALL_FAILED',
     shellText ? `AI 调用失败（${shellText}）` : 'AI 调用失败，请重试',
     detailWithShell,
+    false,
+    undefined,
+    undefined,
+    error,
   );
 }
 

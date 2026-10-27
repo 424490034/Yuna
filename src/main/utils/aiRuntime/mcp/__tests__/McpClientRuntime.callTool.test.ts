@@ -253,7 +253,12 @@ describe('P1-1: callTool 进度上报', () => {
     await McpClientRuntime.callTool('srv-prog-4', 'longTask', {}, 'call-broadcast', () => {});
 
     expect(broadcastSpy).toHaveBeenCalledTimes(1);
-    expect(broadcastSpy).toHaveBeenCalledWith({ callId: 'call-broadcast', progress: 0.25 });
+    // info 载荷含比率与服务端 total（展示计数用）
+    expect(broadcastSpy).toHaveBeenCalledWith({
+      callId: 'call-broadcast',
+      progress: 0.25,
+      total: 100,
+    });
   });
 
   // info 测试用例 5: onProgress 回调抛错时不影响后续广播与调用结果

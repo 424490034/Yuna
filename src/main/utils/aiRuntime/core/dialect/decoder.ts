@@ -8,11 +8,18 @@
  * - 非协议文本原样保留为可见文本，片段保持原有顺序。
  */
 import {
+  DIALECT_PROFILES,
   getDialectProfile,
   type DialectId,
   type DialectProfile,
   type DialectToolCall,
 } from './types';
+import { createDeepSeekToolCallDecoder } from './deepseekDecoder';
+import {
+  parseDeepSeekCallBody,
+  parseGlmCallBody,
+  parseKimiCallBody,
+} from './tokenJsonShape';
 
 /** 解析片段（保持文本与调用的原始顺序） */
 export type DialectSegment =
@@ -31,28 +38,37 @@ export interface DialectParseResult {
   segments: DialectSegment[];
 }
 
-/** 需要暂留半帧的标记前缀（含多方言包装标签） */
-const HOLD_PREFIXES = [
-  '<tool_catalog>',
-  '<tool_call',
-  '<tool_call name="',
-  '<tool_call>',
-  '</tool_call>',
-  '<invoke',
-  '<invoke name="',
-  '</invoke>',
-  '<function_calls',
-  '</function_calls>',
-  '<tool_calls',
-  '</tool_calls>',
-  '<antml:invoke',
-  '</antml:invoke>',
-  '<antml:function_calls',
-  '</antml:function_calls>',
-] as const;
+/** 需要暂留半帧的标记前缀（含多方言包装标签与登记方言的结构标记） */
+const HOLD_PREFIXES: readonly string[] = Array.from(
+  new Set([
+    '<tool_catalog>',
+    '<tool_call',
+    '<tool_call name="',
+    '<tool_call>',
+    '</tool_call>',
+    '<invoke',
+    '<invoke name="',
+    '</invoke>',
+    '<function_calls',
+    '</function_calls>',
+    '<tool_calls',
+    '</tool_calls>',
+    '<antml:invoke',
+    '</antml:invoke>',
+    '<antml:function_calls',
+    '</antml:function_calls>',
+    // info 登记方言的全部结构标记（声明驱动，新增方言自动纳入半帧保留）
+    ...Object.values(DIALECT_PROFILES).flatMap((profile) => [
+      profile.callOpen,
+      profile.callClose,
+      ...(profile.argSeparator ? [profile.argSeparator] : []),
+      ...(profile.wrappers ?? []).flat(),
+    ]),
+  ]),
+);
 
 /** 包装标签（非可见文本，解析时丢弃） */
-const WRAPPER_TOKENS = [
+const WRAPPER_TOKENS: readonly string[] = [
   '<function_calls>',
   '</function_calls>',
   '<tool_calls>',
@@ -61,7 +77,10 @@ const WRAPPER_TOKENS = [
   '</antml:function_calls>',
   '<antml:tool_calls>',
   '</antml:tool_calls>',
-] as const;
+  // info kimi 区段包装（deepseek 由专用解码器消化，不经此处）
+  '<|tool_calls_section_begin|>',
+  '<|tool_calls_section_end|>',
+];
 
 /** 解析 JSON 参数（失败保留原文） */
 function toJsonCall(name: string, rawArgs: string): DialectToolCall {
@@ -100,6 +119,28 @@ function unescapeXml(text: string): string {
   return text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
 
+/** 按方言形状解析调用体（声明驱动分发） */
+function parseCallBody(
+  body: string,
+  headerName: string,
+  profile: DialectProfile,
+): DialectToolCall | null {
+  switch (profile.shape) {
+    case 'json-tag':
+      return parseJsonTagBody(body);
+    case 'anthropic-xml':
+      return parseAnthropicInvoke(headerName, body);
+    case 'deepseek-token':
+      return parseDeepSeekCallBody(body, profile);
+    case 'kimi-token':
+      return parseKimiCallBody(body, profile);
+    case 'glm-key-value':
+      return parseGlmCallBody(body, profile);
+    default:
+      return toJsonCall(headerName, body);
+  }
+}
+
 /** anthropic 形状：`<invoke name="X"><parameter name="k">v</parameter>...</invoke>` */
 function parseAnthropicInvoke(name: string, body: string): DialectToolCall {
   const args: Record<string, unknown> = {};
@@ -120,13 +161,18 @@ function parseAnthropicInvoke(name: string, body: string): DialectToolCall {
   return { name, args, valid: true };
 }
 
-/** 提取开始标记后的名字与正文起点 */
+/** 提取开始标记后的名字与正文起点（令牌/键值形状名字在调用体内，先留空） */
 function readHeader(
   text: string,
   openIndex: number,
   profile: DialectProfile,
 ): { name: string; bodyStart: number } | null {
-  if (profile.shape === 'json-tag') {
+  if (
+    profile.shape === 'json-tag' ||
+    profile.shape === 'deepseek-token' ||
+    profile.shape === 'kimi-token' ||
+    profile.shape === 'glm-key-value'
+  ) {
     return { name: '', bodyStart: openIndex + profile.callOpen.length };
   }
   const prefixEnd = openIndex + profile.callOpen.length;
@@ -162,6 +208,18 @@ function pushText(segments: DialectSegment[], text: string): void {
  * @returns 解析结论
  */
 export function parseToolCalls(text: string, dialectId: DialectId = 'yuan'): DialectParseResult {
+  if (dialectId === 'deepseek') {
+    // info 专用解码器承载修复语义，非增量入口复用同一条解析链
+    const decoder = createDeepSeekToolCallDecoder();
+    const pushed = decoder.push(text);
+    const flushed = decoder.flush();
+    return {
+      calls: [...pushed.calls, ...flushed.calls],
+      text: pushed.text + flushed.text,
+      incomplete: pushed.incomplete || flushed.incomplete,
+      segments: [...pushed.segments, ...flushed.segments],
+    };
+  }
   const profile = getDialectProfile(dialectId);
   const calls: DialectToolCall[] = [];
   const segments: DialectSegment[] = [];
@@ -186,12 +244,7 @@ export function parseToolCalls(text: string, dialectId: DialectId = 'yuan'): Dia
       return { calls, text: stripWrappers(visible), incomplete: true, segments };
     }
     const body = text.slice(header.bodyStart, closeIndex);
-    const call =
-      profile.shape === 'json-tag'
-        ? parseJsonTagBody(body)
-        : profile.shape === 'anthropic-xml'
-          ? parseAnthropicInvoke(header.name, body)
-          : toJsonCall(header.name, body);
+    const call = parseCallBody(body, header.name, profile);
     if (call) {
       calls.push(call);
       segments.push({ type: 'call', call });
@@ -244,6 +297,9 @@ export interface IncrementalToolCallDecoder {
 export function createIncrementalToolCallDecoder(
   dialectId: DialectId = 'yuan',
 ): IncrementalToolCallDecoder {
+  if (dialectId === 'deepseek') {
+    return createDeepSeekToolCallDecoder();
+  }
   const profile = getDialectProfile(dialectId);
   let buffer = '';
 

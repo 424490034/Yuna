@@ -9,6 +9,7 @@ export const WEB_SEARCH_PROVIDER_IDS = [
   'querit',
   'fetch',
   'jina',
+  'deepseek',
 ] as const;
 
 // 网页搜索 Provider 类型

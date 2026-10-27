@@ -10,6 +10,9 @@ import {
 // info header title slot 定宽字节数
 export const SESSION_HEADER_SLOT_BYTES = 256;
 
+// info 会话文件当前 schema 版本（header v 字段；0/缺省=旧版会话）
+export const SESSION_FILE_VERSION = 1;
+
 // info 会话 header 元数据
 export interface SessionHeaderMeta {
   // info 线程 id
@@ -26,6 +29,8 @@ export interface SessionHeaderMeta {
 export interface ParsedSessionHeader extends SessionHeaderMeta {
   // info 定宽 title slot 原文（含 padding）
   rawTitle?: string;
+  // info 会话文件 schema 版本（缺省 0=旧版）
+  version: number;
 }
 
 // info entry 基类（判别联合在 sessionEntriesCore 细化）
@@ -58,10 +63,10 @@ function padTitle(title: string): string {
   return decoded + ' '.repeat(Math.max(0, pad));
 }
 
-// info 编码 header 行（JSON + 定宽 title slot；含尾随换行）
+// info 编码 header 行（JSON + 定宽 title slot；含尾随换行；带当前 schema 版本）
 export function encodeHeaderLine(meta: SessionHeaderMeta): string {
   const payload = {
-    v: 1,
+    v: SESSION_FILE_VERSION,
     threadId: meta.threadId,
     workspaceKey: meta.workspaceKey,
     createdAt: meta.createdAt,
@@ -70,16 +75,20 @@ export function encodeHeaderLine(meta: SessionHeaderMeta): string {
   return `${JSON.stringify(payload)}\n`;
 }
 
-// info 解析 header 行（去尾空白标题；保留定宽原文）
+// info 解析 header 行（去尾空白标题；保留定宽原文；消费 v 版本号，缺省/非法视为旧版 0）
 export function parseHeaderLine(line: string): ParsedSessionHeader {
   const parsed = JSON.parse(line.trim()) as {
+    v?: unknown;
     threadId?: unknown;
     workspaceKey?: unknown;
     createdAt?: unknown;
     title?: unknown;
   };
   const rawTitle = typeof parsed.title === 'string' ? parsed.title : '';
+  const version =
+    typeof parsed.v === 'number' && Number.isInteger(parsed.v) && parsed.v >= 0 ? parsed.v : 0;
   return {
+    version,
     threadId: typeof parsed.threadId === 'string' ? parsed.threadId : '',
     workspaceKey: typeof parsed.workspaceKey === 'string' ? parsed.workspaceKey : '',
     createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : 0,
@@ -98,7 +107,7 @@ export async function writeSessionFile(
   await fs.writeFile(file, lines.join(''), 'utf-8');
 }
 
-// info 进程内按文件的追加串行链（跨进程仍由 expectedSize 体积校验兜底）
+// info 进程内按文件的写入串行链（追加与迁移回写共用；跨进程仍由 expectedSize 体积校验兜底）
 const appendLocks = new Map<string, Promise<void>>();
 
 // info 会话文件写入快照（版本=entry 条数；体积与 mtime 取自文件 stat）
@@ -162,14 +171,10 @@ export async function appendEntriesGuarded(input: {
   return appendEntries(input.file, input.entries, current.sizeBytes);
 }
 
-// info 追加 entry 行（写失败回滚到原长度；expectedSize 用于跨写方并发校验）
-export async function appendEntries(
-  file: string,
-  entries: readonly object[],
-  expectedSize?: number,
-): Promise<{ ok: boolean; length: number; conflict?: boolean }> {
+// info 进程内按文件入队写入任务（追加与迁移回写共用同一串行链）
+function enqueueFileWriteTask<T>(file: string, task: () => Promise<T>): Promise<T> {
   const prev = appendLocks.get(file) ?? Promise.resolve();
-  const run = prev.then(() => appendEntriesUnlocked(file, entries, expectedSize));
+  const run = prev.then(task);
   const tail = run.then(
     () => undefined,
     () => undefined,
@@ -181,6 +186,43 @@ export async function appendEntries(
     }
   });
   return run;
+}
+
+// info 追加 entry 行（写失败回滚到原长度；expectedSize 用于跨写方并发校验）
+export async function appendEntries(
+  file: string,
+  entries: readonly object[],
+  expectedSize?: number,
+): Promise<{ ok: boolean; length: number; conflict?: boolean }> {
+  return enqueueFileWriteTask(file, () => appendEntriesUnlocked(file, entries, expectedSize));
+}
+
+// info 迁移回写：串行链上以临时文件原子替换（体积基线不符说明有并发追加，放弃交由下次装载重试）
+export async function rewriteSessionFileMigrated(input: {
+  // info 会话文件路径
+  file: string;
+  // info 装载读取时的文件体积基线
+  expectedSize: number;
+  // info 重写 header 元数据（取自被迁移文件 header）
+  meta: SessionHeaderMeta;
+  // info 迁移后的完整 entry 序列
+  entries: readonly object[];
+}): Promise<boolean> {
+  return enqueueFileWriteTask(input.file, async () => {
+    try {
+      const current = (await fs.stat(input.file)).size;
+      if (current !== input.expectedSize) {
+        return false;
+      }
+      const tmp = `${input.file}.migrate-tmp`;
+      await writeSessionFile(tmp, input.meta, input.entries);
+      await fs.rename(tmp, input.file);
+      return true;
+    } catch {
+      // info 回写失败容忍：旧文件仍在，内存迁移结果已生效，下次装载重试
+      return false;
+    }
+  });
 }
 
 // info 实际追加（调用方已在进程内串行）
@@ -222,10 +264,10 @@ async function appendEntriesUnlocked(
   }
 }
 
-// info 读会话文件（header + entries；尾行 torn 丢弃）
+// info 读会话文件（header + entries；尾行 torn 丢弃；sizeBytes 为体积基线，供迁移回写并发校验）
 export async function readEntries(
   file: string,
-): Promise<{ header: ParsedSessionHeader; entries: SessionEntryBase[]; tornTail: boolean }> {
+): Promise<{ header: ParsedSessionHeader; entries: SessionEntryBase[]; tornTail: boolean; sizeBytes: number }> {
   const text = await fs.readFile(file, 'utf-8');
   if (text.length === 0) {
     throw new Error('session file empty (missing header)');
@@ -252,5 +294,5 @@ export async function readEntries(
       }
     }
   }
-  return { header, entries, tornTail };
+  return { header, entries, tornTail, sizeBytes: Buffer.byteLength(text, 'utf-8') };
 }

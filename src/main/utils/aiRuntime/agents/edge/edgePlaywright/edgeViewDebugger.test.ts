@@ -6,12 +6,14 @@
 import { EdgeViewDebugger, EdgeDebuggerTransport } from './edgeViewDebugger';
 import { EDGE_CDP_MESSAGE_INVALID, EdgeCDPTargetInfo } from './types';
 
-// info 构造一个可注入的伪 transport：记录透传命令，并可模拟底层 CDP 事件回流
+// info 构造一个可注入的伪 transport：记录透传命令，并可模拟底层 CDP 事件回流与外部 detach
 function createFakeTransport(): EdgeDebuggerTransport & {
   sent: Array<{ method: string; params?: unknown; sessionId?: string }>;
   emitMessage(method: string, params?: unknown, sessionId?: string): void;
+  emitDetach(reason: string): void;
 } {
   const listeners = new Set<(method: string, params: unknown, sessionId?: string) => void>();
+  const detachListeners = new Set<(reason: string) => void>();
   const sent: Array<{ method: string; params?: unknown; sessionId?: string }> = [];
   return {
     isAttached: () => true,
@@ -31,10 +33,21 @@ function createFakeTransport(): EdgeDebuggerTransport & {
     offMessage: (listener) => {
       listeners.delete(listener);
     },
+    onDetach: (listener) => {
+      detachListeners.add(listener);
+    },
+    offDetach: (listener) => {
+      detachListeners.delete(listener);
+    },
     sent,
     emitMessage: (method: string, params?: unknown, sessionId?: string) => {
       for (const listener of Array.from(listeners)) {
         listener(method, params, sessionId);
+      }
+    },
+    emitDetach: (reason: string) => {
+      for (const listener of Array.from(detachListeners)) {
+        listener(reason);
       }
     },
   };
@@ -155,5 +168,62 @@ describe('EdgeViewDebugger（根会话分发）', () => {
     transport.emitMessage('Runtime.executionContextCreated', { id: 1 }, undefined);
     expect(roots).toHaveLength(0);
     await expect(dbg.attachMainSession()).resolves.toBeUndefined();
+  });
+});
+
+describe('EdgeViewDebugger（外部 detach 级联失效）', () => {
+  test('外部 detach 后全部会话即刻失效且重连后目标重新发现', async () => {
+    const transport = createFakeTransport();
+    transport.isAttached = () => false;
+    const dbg = new EdgeViewDebugger(transport);
+    const discovered: string[] = [];
+    const closes: string[] = [];
+    dbg.onTargetDiscovered((info: EdgeCDPTargetInfo) => discovered.push(info.targetId));
+    await dbg.attach();
+    const targetInfo: EdgeCDPTargetInfo = {
+      targetId: 't-1',
+      type: 'iframe',
+      title: '',
+      url: '',
+      attached: true,
+      canAccessOpener: true,
+    };
+    transport.emitMessage('Target.attachedToTarget', {
+      sessionId: 's-1',
+      targetInfo,
+      waitingForDebugger: false,
+    });
+    // info 捕获已建会话的关闭通知
+    dbg.onSessionCreated(({ session }) => {
+      session.onClose(() => closes.push(session.sessionId));
+    });
+    transport.emitMessage('Target.attachedToTarget', {
+      sessionId: 's-2',
+      targetInfo,
+      waitingForDebugger: false,
+    });
+    expect(discovered).toEqual(['t-1']);
+    expect(closes).toEqual([]);
+
+    // info 外部 detach（DevTools 接管/目标关闭）：会话应即刻失效
+    transport.emitDetach('target closed');
+    expect(closes).toEqual(['s-2']);
+
+    // info 已知目标表清空：重连后同一目标触发重新发现（检查器据此重绑会话）
+    transport.emitMessage('Target.attachedToTarget', {
+      sessionId: 's-3',
+      targetInfo,
+      waitingForDebugger: false,
+    });
+    expect(discovered).toEqual(['t-1', 't-1']);
+  });
+
+  test('dispose 后外部 detach 事件安全忽略', async () => {
+    const transport = createFakeTransport();
+    transport.isAttached = () => false;
+    const dbg = new EdgeViewDebugger(transport);
+    await dbg.attach();
+    dbg.dispose();
+    expect(() => transport.emitDetach('target closed')).not.toThrow();
   });
 });

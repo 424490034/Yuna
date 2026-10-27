@@ -1382,6 +1382,123 @@ describe('compactModelMessagesForStep', () => {
     });
     expect(result).toBeNull();
   });
+
+  // info 构造带配对 tool-call 的消息对（assistant 调用 + tool 结果；计划保护需按参数判定）
+  const pairedToolMessages = (
+    callId: string,
+    toolName: string,
+    input: Record<string, unknown>,
+    value: string,
+  ): [ModelMessage, ModelMessage] => [
+    {
+      role: 'assistant',
+      content: [{ type: 'tool-call', toolCallId: callId, toolName, input }],
+    },
+    {
+      role: 'tool',
+      content: [
+        { type: 'tool-result', toolCallId: callId, toolName, output: { type: 'text', value } },
+      ],
+    },
+  ];
+
+  // info 计划读保护上下文（与 ideChatService 主轮装配同构）
+  const planProtection = {
+    workspaceRoot: '/ws',
+    planRoots: ['/ws/.yuna/plans', '/ws/.yuna/plans/approved.md'],
+  };
+
+  it('计划保护：唯一候选为计划文件读取时不裁剪（返回 null）', () => {
+    const [planCall, planResult] = pairedToolMessages(
+      'call-plan',
+      'read_file',
+      { relPath: '.yuna/plans/approved.md' },
+      '计'.repeat(40_000),
+    );
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '按计划执行' },
+      planCall,
+      planResult,
+      pairedToolMessages('call-tail', 'read_file', { relPath: 'src/tail.ts' }, 't'.repeat(100))[1],
+    ];
+    // info 无保护时该候选会被裁剪（对照：既有行为不变）
+    expect(
+      compactModelMessagesForStep(messages, {
+        tokenLimit: 1_000_000,
+        toolResultBudgetTokens: 5_000,
+      }),
+    ).not.toBeNull();
+    // info 有保护时计划读取结果保留 → 无候选可裁 → 返回 null
+    expect(
+      compactModelMessagesForStep(messages, {
+        tokenLimit: 1_000_000,
+        toolResultBudgetTokens: 5_000,
+        planProtection,
+      }),
+    ).toBeNull();
+  });
+
+  it('计划保护：计划文件读取保留，普通读取照常裁剪', () => {
+    const [plainCall, plainResult] = pairedToolMessages(
+      'call-plain',
+      'read_file',
+      { relPath: 'src/app.ts' },
+      'p'.repeat(40_000),
+    );
+    const [planCall, planResult] = pairedToolMessages(
+      'call-plan',
+      'read_file',
+      { relPath: '.yuna/plans/approved.md' },
+      '计'.repeat(40_000),
+    );
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '按计划执行' },
+      plainCall,
+      plainResult,
+      planCall,
+      planResult,
+      pairedToolMessages('call-tail', 'read_file', { relPath: 'src/tail.ts' }, 't'.repeat(100))[1],
+    ];
+    const result = compactModelMessagesForStep(messages, {
+      tokenLimit: 1_000_000,
+      toolResultBudgetTokens: 12_000,
+      planProtection,
+    });
+    expect(result).not.toBeNull();
+    expect(result!.trimmedResultCount).toBe(1);
+    // info 普通读取被替换为占位
+    const trimmedMsg = result!.messages[2] as Extract<ModelMessage, { role: 'tool' }>;
+    const trimmedPart = trimmedMsg.content[0];
+    expect(
+      trimmedPart.type === 'tool-result' &&
+        trimmedPart.output.type === 'text' &&
+        trimmedPart.output.value.includes('[tool result trimmed]'),
+    ).toBe(true);
+    // info 计划读取保持原引用（copy-on-write 未触碰）
+    expect(result!.messages[4]).toBe(messages[4]);
+  });
+
+  it('计划保护：计划路径命令产物不裁剪', () => {
+    const [cmdCall, cmdResult] = pairedToolMessages(
+      'call-cmd',
+      'run_command',
+      { command: 'cat /ws/.yuna/plans/approved.md' },
+      'c'.repeat(40_000),
+    );
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '查看计划' },
+      cmdCall,
+      cmdResult,
+      pairedToolMessages('call-tail', 'run_command', { command: 'pnpm test' }, 'o'.repeat(10))[1],
+    ];
+    expect(
+      compactModelMessagesForStep(messages, {
+        tokenLimit: 1_000_000,
+        toolResultBudgetTokens: 5_000,
+        planProtection,
+      }),
+    ).toBeNull();
+  });
 });
 
 describe('deferredMcpTools 延迟装配', () => {

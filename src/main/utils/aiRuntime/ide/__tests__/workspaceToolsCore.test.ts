@@ -68,6 +68,20 @@ describe('workspaceToolsCore 读/搜工具纯核心', () => {
     expect(small.charsTruncated).toBe(false);
   });
 
+  it('字符闸截断行中时 lastCompleteLine 停在截断点前的完整行', () => {
+    // info 多行文件，每行 2 万字符：字符闸 5 万约容下 2 行（含行号前缀），第 3 行被拦腰截断
+    const lines = Array.from({ length: 6 }, (_, i) => `${'b'.repeat(20_000)}-${i + 1}`);
+    const out = renderReadFileWithLineNumbers(lines.join('\n'), 1, 2000);
+    expect(out.charsTruncated).toBe(true);
+    // info 半截行不完整：完整展示的末行号早于行数窗口末行（6）
+    expect(out.lastCompleteLine).toBeLessThan(6);
+    expect(out.lastCompleteLine).toBeGreaterThanOrEqual(1);
+    // info 无字符截断时完整末行 = 窗口末行
+    const normal = renderReadFileWithLineNumbers('a\nb\nc', 1, 2000);
+    expect(normal.charsTruncated).toBe(false);
+    expect(normal.lastCompleteLine).toBe(3);
+  });
+
   it('matchGlobPattern 支持 ** 与单段 *', () => {
     expect(matchGlobPattern('src/a/b.ts', 'src/**/*.ts')).toBe(true);
     expect(matchGlobPattern('src/b.ts', 'src/**/*.ts')).toBe(true);

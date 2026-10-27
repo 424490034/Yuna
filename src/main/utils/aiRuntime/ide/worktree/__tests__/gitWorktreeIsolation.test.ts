@@ -1,10 +1,11 @@
 /**
- * Git 工作树隔离测试（W5.2）
+ * Git 工作树隔离测试（W5.2 / A4.1）
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createTempGitRepo, type TempGitRepo } from '../../../testing/tempGitRepo';
+import { gitIn, initNestedRepo } from './helpers/gitTestHelper';
 import { createGitWorktreeRunner } from '../gitWorktreeIsolation';
 
 describe('createGitWorktreeRunner', () => {
@@ -72,5 +73,63 @@ describe('createGitWorktreeRunner', () => {
     } finally {
       rmSync(plain, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
     }
+  });
+
+  it('patch 模式：基线后提交与未提交改动均纳入 patch', async () => {
+    const runner = createGitWorktreeRunner({ mainRoot: repo.dir, mode: 'patch', baseDir });
+    const prepared = await runner.prepare('task-base');
+    expect(prepared.ok).toBe(true);
+    const dir = prepared.dir as string;
+    // 隔离内提交一个文件，再遗留一个未提交文件
+    writeFileSync(path.join(dir, 'committed.txt'), 'c\n', 'utf8');
+    gitIn(dir, ['add', '-A']);
+    gitIn(dir, ['commit', '-m', 'agent commit']);
+    writeFileSync(path.join(dir, 'dirty.txt'), 'd\n', 'utf8');
+    const result = await runner.finalize({ dir, taskId: 'task-base', success: true });
+    expect(result.ok).toBe(true);
+    // 基线之后的变化（含隔离内提交）都应回到主工作区
+    expect(existsSync(path.join(repo.dir, 'committed.txt'))).toBe(true);
+    expect(existsSync(path.join(repo.dir, 'dirty.txt'))).toBe(true);
+  });
+
+  it('patch 模式：无变更时收尾成功且不产出 patch', async () => {
+    const runner = createGitWorktreeRunner({ mainRoot: repo.dir, mode: 'patch', baseDir });
+    const prepared = await runner.prepare('task-empty');
+    const dir = prepared.dir as string;
+    const result = await runner.finalize({ dir, taskId: 'task-empty', success: true });
+    expect(result.ok).toBe(true);
+    expect(result.patchPath).toBeUndefined();
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it('branch 模式：无变更时不建分支不合并', async () => {
+    const runner = createGitWorktreeRunner({ mainRoot: repo.dir, mode: 'branch', baseDir });
+    const prepared = await runner.prepare('task-noflush');
+    const dir = prepared.dir as string;
+    const result = await runner.finalize({ dir, taskId: 'task-noflush', success: true });
+    expect(result.ok).toBe(true);
+    expect(result.branch).toBeUndefined();
+    expect(result.message).toContain('无变更');
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it('patch 模式：嵌套仓变更采集并合入主区嵌套仓', async () => {
+    // 主工作区先存在嵌套仓库（合入目标）
+    const lib = path.join(repo.dir, 'vendor', 'lib');
+    initNestedRepo(lib);
+    const runner = createGitWorktreeRunner({ mainRoot: repo.dir, mode: 'patch', baseDir });
+    const prepared = await runner.prepare('task-nested');
+    expect(prepared.ok).toBe(true);
+    const dir = prepared.dir as string;
+    // 隔离内出现同名嵌套仓并产生变更
+    initNestedRepo(path.join(dir, 'vendor', 'lib'));
+    writeFileSync(path.join(dir, 'vendor', 'lib', 'agent.txt'), 'a\n', 'utf8');
+    const result = await runner.finalize({ dir, taskId: 'task-nested', success: true });
+    expect(result.ok).toBe(true);
+    // 嵌套仓变更已合入主区嵌套仓并提交（主区嵌套仓状态干净）
+    expect(existsSync(path.join(lib, 'agent.txt'))).toBe(true);
+    const status = gitIn(lib, ['status', '--porcelain']);
+    expect(status).not.toContain('agent.txt');
+    expect(gitIn(lib, ['log', '--oneline'])).toContain('yuna: task-nested');
   });
 });

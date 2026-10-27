@@ -135,6 +135,30 @@ describe('reviveSubagentWithDeps', () => {
     expect(executed).toBe(false);
   });
 
+  it('转录仅工具簿记（未见过 assistant 产出）时不携带进度续跑', async () => {
+    let executed = false;
+    const result = await reviveSubagentWithDeps({
+      record: makeRecord(),
+      deps: {
+        tools: {
+          TaskCreate: {
+            execute: async () => {
+              executed = true;
+              return 'task created: ta-2';
+            },
+          },
+        },
+        listTaskIds: () => ['ta-1'],
+        readTranscript: async () =>
+          '[tool] read_file {"path":"a"}\n[result] read_file success=true',
+        markResumed: async () => undefined,
+      },
+    });
+    // info 未见过 assistant 消息产出：无可打捞进度，拒绝续跑（防重复执行副作用）
+    expect(result).toEqual({ ok: false, error: '转录无可续跑内容' });
+    expect(executed).toBe(false);
+  });
+
   it('TaskCreate 缺失或返回 error 时不回写', async () => {    const missing = await reviveSubagentWithDeps({
       record: makeRecord(),
       deps: { tools: {}, listTaskIds: () => [], markResumed: async () => undefined },

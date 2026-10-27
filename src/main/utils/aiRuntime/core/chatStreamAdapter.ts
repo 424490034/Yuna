@@ -8,6 +8,10 @@ import {
   iterateWithIdleTimeout,
 } from './streamIdleIteratorCore';
 import { iterateWithTerminalGrace } from './streamTerminalGraceCore';
+import {
+  createKeepaliveBudget,
+  isKeepalivePart,
+} from './streamKeepaliveCore';
 import { ThinkingLoopDetector } from './thinkingLoopDetectorCore';
 import {
   GEMINI_HEADER_RUNAWAY_THRESHOLD,
@@ -30,7 +34,7 @@ const STREAM_STALL_CODE = 'STREAM_IDLE_TIMEOUT';
 // info 思考死循环错误码 — 命中即停流，供前端与重试层识别
 const THINKING_LOOP_CODE = 'STREAM_THINKING_LOOP';
 
-// info 合成标记 part：不满足首事件、也不续期空闲截止（否则 Provider 心跳可无限续命卡死的流）
+// info 合成标记 part：不满足首事件、也不续期空闲截止（Provider 心跳走保活预算专用通道续期）
 const SYNTHETIC_PART_TYPES = new Set(['start', 'start-step']);
 
 // info 流式输出处理选项
@@ -45,6 +49,8 @@ export interface ChatStreamAdapterOptions {
   terminalGraceMs?: number;
   // info 入站文本变换（仅作用于模型自产内容：正文、思考、工具参数），用于占位还原
   transformText?: (text: string) => string;
+  // info 心跳续期回调：确认为保活语义且在预算内的帧触发（供外层超时管理器同源续期）
+  onKeepalive?: () => void;
 }
 
 // info 文本累加器（调用方传入可变引用以追踪完整回复文本）
@@ -218,6 +224,25 @@ export async function* adaptChatStream(
   const terminalGraceMs = options.terminalGraceMs ?? DEFAULT_TERMINAL_GRACE_MS;
   // info 入站文本变换：缺省恒等；开启脱敏还原时只改模型自产内容
   const transformText = options.transformText ?? ((text: string) => text);
+  // info 心跳续期预算：真实产出后保活帧方可续期空闲截止（预算 = 空闲超时 × 3），防僵死上游无限续命
+  const keepaliveBudget = createKeepaliveBudget(idleTimeoutMs);
+
+  // info 语义进度判定（看门狗专用）：真实产出续期并刷新心跳预算；
+  // info 保活帧仅在预算内续期（不满足首事件，前置静默仍按首事件超时中止）；
+  // info 未确认保活语义的原始 chunk 与合成标记 part 均不算进度
+  const progressPredicate = (part: unknown): boolean => {
+    if (isKeepalivePart(part)) {
+      return keepaliveBudget.allowsRenewal();
+    }
+    if (toRecord(part)?.type === 'raw') {
+      return false;
+    }
+    if (isProgressPart(part)) {
+      keepaliveBudget.noteRealProgress();
+      return true;
+    }
+    return false;
+  };
 
   // info 本次流停滞的判定阶段（首事件 / 一般空闲），供错误文案区分
   // info 用可变对象承载：闭包内赋值不会被 TS 控制流窄化掉联合类型
@@ -229,6 +254,10 @@ export async function* adaptChatStream(
   const thinkingLoopDetector = new ThinkingLoopDetector();
   // info 摘要标题 runaway 检测器（Gemini 类连续标题形态）
   const headerRunDetector = new GeminiHeaderRunDetector();
+  // info 正文死循环检测器（并列实例）：与思考通道独立计数，正文复述思考不构成跨通道重复
+  const textLoopDetector = new ThinkingLoopDetector(true, { shortCycle: false });
+  // info 正文检测武装位：正文增量启用；出现工具调用后永久解除（工具轮间样板正文不累计）
+  let textLoopArmed = true;
 
   // info 思考增量检测：命中返回可读原因，未命中返回 null
   const detectThinkingLoop = (delta: string): string | null => {
@@ -242,6 +271,19 @@ export async function* adaptChatStream(
     return null;
   };
 
+  // info 合成思考环错误事件：写累加器、记日志（思考 / 正文检测共用同一 STREAM_THINKING_LOOP 链路）
+  const emitThinkingLoopEvent = (reason: string): EdgeChatSseEvent => {
+    const report = buildThinkingLoopError(reason);
+    aiLogger.warn(`[chatStreamAdapter] ${report.errorMessage}`);
+    accumulator?.setError(report.errorMessage, THINKING_LOOP_CODE);
+    return {
+      type: 'error',
+      message: report.errorMessage,
+      code: THINKING_LOOP_CODE,
+      retryable: true,
+    };
+  };
+
   // info 双看门狗（首事件 + 空闲）：Provider 无数据时中止迭代而非永久挂起
   const guardedStream =
     idleTimeoutMs > 0 || firstItemTimeoutMs > 0
@@ -251,7 +293,7 @@ export async function* adaptChatStream(
           errorMessage: `Stream idle timeout after ${idleTimeoutMs}ms`,
           firstItemErrorMessage: `Stream first-event timeout after ${firstItemTimeoutMs}ms`,
           // info 合成标记 part 不算进度：不满足首事件也不续期空闲截止
-          isProgressItem: isProgressPart,
+          isProgressItem: progressPredicate,
           abortSignal: options.signal,
           onIdle: () => {
             stallStage.current = 'idle';
@@ -288,6 +330,14 @@ export async function* adaptChatStream(
         break;
       }
 
+      // info 保活帧：不产出事件；预算内回调外层超时管理器同源续期（超预算时不续，停滞兜底接管）
+      if (isKeepalivePart(part)) {
+        if (keepaliveBudget.allowsRenewal()) {
+          options.onKeepalive?.();
+        }
+        continue;
+      }
+
       // info 助手响应边界（AI SDK start-step）：透传给调用侧标记结构化构建器的响应分组，
       // info 使「同响应的多工具并行」与「跨响应各自独立」在回放时字节一致（护前缀缓存）
       if (part.type === 'start-step') {
@@ -298,6 +348,14 @@ export async function* adaptChatStream(
       if (part.type === 'text-delta') {
         const rawText = readDeltaText(part);
         const text = rawText ? transformText(rawText) : '';
+        // info 正文死循环检测：命中即停流并产出可重试错误（命中增量不再转发，与思考环同一链路）
+        if (rawText && textLoopArmed) {
+          const loopReason = textLoopDetector.push(rawText);
+          if (loopReason) {
+            yield emitThinkingLoopEvent(loopReason);
+            return;
+          }
+        }
         if (text) {
           textAcc.text += text;
           accumulator?.appendText(text);
@@ -328,15 +386,7 @@ export async function* adaptChatStream(
           // info 思考死循环检测：命中即停流并产出可读错误（命中增量不再转发）
           const loopReason = detectThinkingLoop(rawText);
           if (loopReason) {
-            const report = buildThinkingLoopError(loopReason);
-            aiLogger.warn(`[chatStreamAdapter] ${report.errorMessage}`);
-            accumulator?.setError(report.errorMessage, THINKING_LOOP_CODE);
-            yield {
-              type: 'error',
-              message: report.errorMessage,
-              code: THINKING_LOOP_CODE,
-              retryable: true,
-            };
+            yield emitThinkingLoopEvent(loopReason);
             return;
           }
           accumulator?.appendReasoning(text);
@@ -347,6 +397,8 @@ export async function* adaptChatStream(
 
       // info 工具参数流式开始（供调用侧节流判定与进度展示；AI SDK 字段 id 即 toolCallId）
       if (part.type === 'tool-input-start') {
+        // info 工具调用开始：正文死循环检测解除（工具轮间样板正文不参与累计）
+        textLoopArmed = false;
         // info 同步登记活跃工具名（tool-input-delta 事件的 toolName 回填数据源）
         activeStreamingToolName = part.toolName;
         yield {
@@ -359,6 +411,8 @@ export async function* adaptChatStream(
 
       // info 工具参数流式增量（截断防护由调用侧字符上限控制）
       if (part.type === 'tool-input-delta') {
+        // info 工具调用进行中：正文死循环检测解除
+        textLoopArmed = false;
         // info delta 字段按 AI SDK 实测读取（text 兜底走既有助手，兼容 provider 差异）
         const delta = readDeltaText(part);
         if (delta) {
@@ -378,6 +432,8 @@ export async function* adaptChatStream(
       if (part.type === 'tool-call') {
         // info 工具参数为模型自产内容：完整参数一次性还原占位，避免流式半帧误伤
         const args = transformDeepStrings(readToolArgs(part.input), transformText) as Record<string, unknown>;
+        // info 工具调用落地：正文死循环检测解除（非流式 tool-call 可能未经 input-delta）
+        textLoopArmed = false;
         // info 参数流结束：清空活跃工具名槽（与调用侧 activeStreamingToolCallId 重置语义一致）
         activeStreamingToolName = '';
         // info P0-D: 累加器记录 tool-call（含 toolCallId 供后续 tool-result 关联）
@@ -472,7 +528,16 @@ export async function* adaptChatStream(
         accumulator?.setError(msg);
         // info 从 AiRuntimeError 提取结构化字段（classifyStreamError 已分类过）
         const errorCode = err instanceof AiRuntimeError ? err.code : 'PROVIDER_ERROR';
-        const statusCode = err instanceof AiRuntimeError ? err.statusCode : undefined;
+        // info 非 AiRuntimeError 透传其携带的 HTTP 状态码（SSE in-band 错误帧/HTTP 错误 part 同源），
+        // info 供下游既有错误分类判定可重试性（429/5xx 可重试）
+        const errRecord = toRecord(err);
+        const plainStatusCode =
+          typeof errRecord?.statusCode === 'number'
+            ? errRecord.statusCode
+            : typeof errRecord?.status === 'number'
+              ? errRecord.status
+              : undefined;
+        const statusCode = err instanceof AiRuntimeError ? err.statusCode : plainStatusCode;
         const retryable = err instanceof AiRuntimeError ? err.retryable : undefined;
         const retryAfterMs = err instanceof AiRuntimeError ? err.retryAfterMs : undefined;
         // info 上游原始错误详情（与日志同源），供事件透传到界面展开
@@ -486,6 +551,14 @@ export async function* adaptChatStream(
           retryAfterMs,
           detail,
         };
+        return;
+      }
+    }
+    // info 流正常收尾：武装中的正文检测器做收尾扫描（尾段可能补全重复簇，不漏判）
+    if (textLoopArmed) {
+      const tailReason = textLoopDetector.flush();
+      if (tailReason) {
+        yield emitThinkingLoopEvent(tailReason);
         return;
       }
     }

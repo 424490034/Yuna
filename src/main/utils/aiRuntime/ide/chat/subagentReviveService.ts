@@ -5,7 +5,12 @@
  */
 
 import type { SubagentInitRecord } from './subagentInitCore';
-import { buildTranscriptResumeContext, hasResumableTranscript } from './transcriptResumeCore';
+import { resolveSeanceReviveContract } from '../subagents/seancePolicyCore';
+import {
+  buildTranscriptResumeContext,
+  hasResumableTranscript,
+  hasSeenAssistantTranscript,
+} from './transcriptResumeCore';
 
 /** TaskCreate 工具最小形状 */
 interface TaskCreateLike {
@@ -33,6 +38,8 @@ export interface SubagentReviveResult {
   taskId?: string;
   /** 失败原因 */
   error?: string;
+  /** 只读聚焦会话标记（复活契约命中时携带） */
+  readOnly?: boolean;
 }
 
 /**
@@ -46,6 +53,8 @@ export async function reviveSubagentWithDeps(params: {
   deps: SubagentReviveDeps;
 }): Promise<SubagentReviveResult> {
   const { record, deps } = params;
+  // info 只读聚焦会话复活契约：声明只读的记录恢复后策略必须仍生效（委派类型由契约声明）
+  const seanceContract = resolveSeanceReviveContract(record);
   const taskCreate = deps.tools.TaskCreate as TaskCreateLike | undefined;
   if (typeof taskCreate?.execute !== 'function') {
     return { ok: false, error: 'TaskCreate 不可用' };
@@ -54,15 +63,22 @@ export async function reviveSubagentWithDeps(params: {
   try {
     // info 冷恢复：有转录时携带上次进度，避免从初始任务重派重复副作用
     const transcript = deps.readTranscript ? await deps.readTranscript(record) : null;
-    // info 可续跑轮次校验：转录非空但无正文/未闭合调用时不再重派，防重复执行已完成步骤
-    if (transcript?.trim() && !hasResumableTranscript(transcript)) {
+    // info 可续跑轮次校验：转录须含正文或未闭合调用，且须见过 assistant 消息产出
+    // info （纯工具簿记转录代表模型从未产出消息，续跑无进度可衔接，防重复执行副作用）
+    if (
+      transcript?.trim() &&
+      !(hasResumableTranscript(transcript) && hasSeenAssistantTranscript(transcript))
+    ) {
       return { ok: false, error: '转录无可续跑内容' };
     }
     const resumeContext = buildTranscriptResumeContext(transcript);
     const text = await taskCreate.execute(
       {
         prompt: resumeContext ? `${record.task}\n\n${resumeContext}` : record.task,
-        ...(record.subagentType ? { subagentType: record.subagentType } : {}),
+        // info 委派类型优先取复活契约声明（只读聚焦会话恢复后策略不丢失），回退原记录
+        ...(record.subagentType || seanceContract
+          ? { subagentType: seanceContract?.agentName ?? record.subagentType }
+          : {}),
         ...(record.keepAlive === true ? { keepAlive: true } : {}),
       },
       // info 父任务关联恢复：沿用原 TaskCreate 调用 id，重启后的子任务仍锚定原父消息；
@@ -77,5 +93,9 @@ export async function reviveSubagentWithDeps(params: {
   }
   const created = deps.listTaskIds().find((id) => !before.has(id));
   await deps.markResumed(record, created).catch(() => undefined);
-  return { ok: true, ...(created ? { taskId: created } : {}) };
+  return {
+    ok: true,
+    ...(created ? { taskId: created } : {}),
+    ...(seanceContract ? { readOnly: seanceContract.readOnly } : {}),
+  };
 }

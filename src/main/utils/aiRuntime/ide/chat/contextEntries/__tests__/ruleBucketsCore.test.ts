@@ -1,63 +1,53 @@
 /**
- * 规则分桶与配额单测
+ * 规则分类漏斗单测
  *
- * 覆盖：各桶独立预算、三种降级策略、默认预算常量锁定、降级文案可观测。
+ * 覆盖：类目分桶（类目→条目集）、类目级预算上限、四种降级策略、
+ * 降级文案可观测、接受/降级条目全局输入序、旧配额死参数已删除。
  */
+import * as ruleBucketsModule from '../ruleBucketsCore';
 import {
   resolveRuleBuckets,
-  RULE_BUCKET_DEFAULT_BUDGET_RATIO,
-  RULE_BUCKET_DEFAULT_TOTAL_BUDGET,
   RULE_BUCKET_KINDS,
+  type RuleBucketCategory,
   type RuleBucketInput,
+  type RuleBucketResult,
 } from '../ruleBucketsCore';
 
-/** 构造单条规则输入 */
-function makeInput(overrides: Partial<RuleBucketInput> = {}): RuleBucketInput {
+/** 构造单条漏斗输入（payload 为来源标识，便于断言透传） */
+function makeInput(overrides: Partial<RuleBucketInput<string>> = {}): RuleBucketInput<string> {
   return {
-    kind: 'skill',
+    kind: 'rule',
     source: 'a.md',
     tokens: 100,
+    payload: 'a.md',
     ...overrides,
   };
 }
 
-/** 取指定桶的状态 */
-function stateOf(
-  result: ReturnType<typeof resolveRuleBuckets>,
-  kind: RuleBucketInput['kind'],
-): { kind: string; budget: number; used: number; overflow: number; count: number; degraded: boolean } {
-  const state = result.states.find((item) => item.kind === kind);
-  if (!state) {
-    throw new Error(`未找到桶状态：${kind}`);
+/** 取指定类目的漏斗结果 */
+function categoryOf(
+  result: RuleBucketResult<string>,
+  kind: RuleBucketInput<string>['kind'],
+): RuleBucketCategory<string> {
+  const category = result.categories.find((item) => item.kind === kind);
+  if (!category) {
+    throw new Error(`未找到类目结果：${kind}`);
   }
-  return state;
+  return category;
 }
 
-describe('规则分桶 · 默认预算常量', () => {
-  it('各桶默认占比锁定为 30/30/15/15/5/5', () => {
-    expect(RULE_BUCKET_DEFAULT_BUDGET_RATIO).toEqual({
-      skill: 0.3,
-      rule: 0.3,
-      'subagent-index': 0.15,
-      memory: 0.15,
-      knowledge: 0.05,
-      other: 0.05,
-    });
-  });
-
-  it('各桶默认占比合计为 1', () => {
-    const sum = RULE_BUCKET_KINDS.reduce(
-      (total, kind) => total + RULE_BUCKET_DEFAULT_BUDGET_RATIO[kind],
-      0,
-    );
-    expect(sum).toBeCloseTo(1, 10);
-  });
-
-  it('总额外预算缺省为 1000 token', () => {
-    expect(RULE_BUCKET_DEFAULT_TOTAL_BUDGET).toBe(1000);
-  });
-
-  it('桶种类固定为六类且顺序稳定', () => {
+describe('规则漏斗 · 类目分桶', () => {
+  it('多类目输入产出类目→条目集且类目顺序稳定', () => {
+    const result = resolveRuleBuckets<string>([
+      makeInput({ kind: 'memory', source: 'm1', payload: 'm1' }),
+      makeInput({ kind: 'skill', source: 's1', payload: 's1' }),
+      makeInput({ kind: 'rule', source: 'r1', payload: 'r1' }),
+      makeInput({ kind: 'skill', source: 's2', payload: 's2' }),
+    ]);
+    expect(result.categories.map((c) => c.kind)).toEqual(['skill', 'rule', 'memory']);
+    expect(categoryOf(result, 'skill').entries).toEqual(['s1', 's2']);
+    expect(categoryOf(result, 'rule').entries).toEqual(['r1']);
+    expect(categoryOf(result, 'memory').entries).toEqual(['m1']);
     expect(RULE_BUCKET_KINDS).toEqual([
       'skill',
       'rule',
@@ -67,148 +57,179 @@ describe('规则分桶 · 默认预算常量', () => {
       'other',
     ]);
   });
-});
 
-describe('规则分桶 · 各桶独立预算', () => {
-  it('缺省按占比切分总额预算', () => {
-    const result = resolveRuleBuckets([
-      makeInput({ kind: 'skill', tokens: 100 }),
-      makeInput({ kind: 'rule', tokens: 100 }),
+  it('接受条目按输入顺序透传 payload', () => {
+    const result = resolveRuleBuckets<string>([
+      makeInput({ source: 'a', payload: 'a', tokens: 10 }),
+      makeInput({ source: 'b', payload: 'b', tokens: 20 }),
+      makeInput({ source: 'c', payload: 'c', tokens: 30 }),
     ]);
-    expect(stateOf(result, 'skill').budget).toBe(300);
-    expect(stateOf(result, 'rule').budget).toBe(300);
-    expect(result.totalBudget).toBe(600);
+    expect(result.accepted).toEqual(['a', 'b', 'c']);
+    expect(result.demoted).toEqual([]);
   });
 
-  it('某桶超额不影响其它桶', () => {
-    const result = resolveRuleBuckets([
-      makeInput({ kind: 'skill', source: 'big.md', tokens: 900 }),
-      makeInput({ kind: 'rule', source: 'r.md', tokens: 100 }),
-    ]);
-    expect(stateOf(result, 'skill').degraded).toBe(true);
-    expect(stateOf(result, 'rule').degraded).toBe(false);
-    expect(stateOf(result, 'rule').used).toBe(100);
+  it('空输入返回空漏斗', () => {
+    const result = resolveRuleBuckets<string>([]);
+    expect(result.categories).toEqual([]);
+    expect(result.accepted).toEqual([]);
+    expect(result.demoted).toEqual([]);
+    expect(result.degradations).toEqual([]);
+    expect(result.totalUsed).toBe(0);
+    expect(result.overflow).toBe(0);
   });
 
-  it('条目自带预算优先于占比', () => {
-    const result = resolveRuleBuckets([makeInput({ kind: 'skill', tokens: 100, budget: 50 })]);
-    expect(stateOf(result, 'skill').budget).toBe(50);
-  });
-
-  it('各桶默认预算覆盖占比', () => {
-    const result = resolveRuleBuckets([makeInput({ kind: 'skill', tokens: 100 })], {
-      defaultBudgets: { skill: 42 },
+  it('demoted 与 accepted 不重叠且并集为全量输入', () => {
+    const inputs = [
+      makeInput({ source: 'a', payload: 'a' }),
+      makeInput({ source: 'b', payload: 'b' }),
+      makeInput({ source: 'c', payload: 'c' }),
+    ];
+    const result = resolveRuleBuckets<string>(inputs, {
+      defaultBudgets: { rule: 150 },
+      strategy: 'trim-newest',
     });
-    expect(stateOf(result, 'skill').budget).toBe(42);
-  });
-
-  it('总额预算参数生效', () => {
-    const result = resolveRuleBuckets([makeInput({ kind: 'skill', tokens: 100 })], {
-      totalBudget: 2000,
-    });
-    expect(stateOf(result, 'skill').budget).toBe(600);
+    expect(result.accepted).toEqual(['a']);
+    expect(result.demoted).toEqual(['b', 'c']);
+    expect([...result.accepted, ...result.demoted]).toEqual(inputs.map((i) => i.payload));
   });
 });
 
-describe('规则分桶 · 降级策略', () => {
-  it('trim-oldest 保留靠后的条目', () => {
-    const result = resolveRuleBuckets(
+describe('规则漏斗 · 类目级预算', () => {
+  it('未配置类目预算时不设上限全量接受', () => {
+    const result = resolveRuleBuckets<string>([
+      makeInput({ source: 'a', payload: 'a', tokens: 5000 }),
+    ]);
+    const category = categoryOf(result, 'rule');
+    expect(category.budget).toBeNull();
+    expect(category.degraded).toBe(false);
+    expect(category.entries).toEqual(['a']);
+    expect(result.degradations).toEqual([]);
+  });
+
+  it('defaultBudgets 类目上限生效并超额降级', () => {
+    const result = resolveRuleBuckets<string>(
       [
-        makeInput({ source: 'a', tokens: 100 }),
-        makeInput({ source: 'b', tokens: 250 }),
-        makeInput({ source: 'c', tokens: 300 }),
+        makeInput({ source: 'a', payload: 'a' }),
+        makeInput({ source: 'b', payload: 'b' }),
+        makeInput({ kind: 'memory', source: 'm', payload: 'm' }),
       ],
-      { defaultBudgets: { skill: 400 } },
+      { defaultBudgets: { rule: 150 } },
     );
-    const state = stateOf(result, 'skill');
-    expect(state.used).toBe(400);
-    expect(state.overflow).toBe(250);
-    expect(state.degraded).toBe(true);
-    expect(result.accepted.map((item) => item.source)).toEqual(['a', 'c']);
+    const ruleCategory = categoryOf(result, 'rule');
+    expect(ruleCategory.budget).toBe(150);
+    expect(ruleCategory.used).toBe(100);
+    expect(ruleCategory.overflow).toBe(100);
+    expect(ruleCategory.degraded).toBe(true);
+    // info 未配置预算的 memory 类目不受影响
+    expect(categoryOf(result, 'memory').budget).toBeNull();
+    expect(categoryOf(result, 'memory').degraded).toBe(false);
+  });
+
+  it('条目自带预算优先于类目默认', () => {
+    const result = resolveRuleBuckets<string>(
+      [makeInput({ source: 'a', payload: 'a', tokens: 100, budget: 50 })],
+      { defaultBudgets: { rule: 400 } },
+    );
+    expect(categoryOf(result, 'rule').budget).toBe(50);
+  });
+
+  it('类目预算为 0 时该类目条目全量降级', () => {
+    const result = resolveRuleBuckets<string>(
+      [makeInput({ source: 'a', payload: 'a' })],
+      { defaultBudgets: { rule: 0 } },
+    );
+    const category = categoryOf(result, 'rule');
+    expect(category.used).toBe(0);
+    expect(category.count).toBe(0);
+    expect(category.degraded).toBe(true);
+    expect(result.accepted).toEqual([]);
+    expect(result.demoted).toEqual(['a']);
+  });
+
+  it('总额口径与各类目累加一致', () => {
+    const result = resolveRuleBuckets<string>([
+      makeInput({ kind: 'skill', source: 'a', payload: 'a', tokens: 500 }),
+      makeInput({ kind: 'rule', source: 'b', payload: 'b', tokens: 100 }),
+    ]);
+    expect(result.totalUsed).toBe(
+      result.categories.reduce((total, category) => total + category.used, 0),
+    );
+    expect(result.overflow).toBe(
+      result.categories.reduce((total, category) => total + category.overflow, 0),
+    );
+  });
+});
+
+describe('规则漏斗 · 降级策略', () => {
+  const threeInputs = [
+    makeInput({ source: 'a', payload: 'a', tokens: 100 }),
+    makeInput({ source: 'b', payload: 'b', tokens: 250 }),
+    makeInput({ source: 'c', payload: 'c', tokens: 300 }),
+  ];
+
+  it('trim-newest 保留靠前条目（缺省类目级上限下消费方常用）', () => {
+    const result = resolveRuleBuckets<string>(threeInputs, {
+      defaultBudgets: { rule: 400 },
+      strategy: 'trim-newest',
+    });
+    expect(result.accepted).toEqual(['a', 'b']);
+    expect(categoryOf(result, 'rule').overflow).toBe(300);
   });
 
   it('trim-largest 保留 token 小的条目', () => {
-    const result = resolveRuleBuckets(
-      [
-        makeInput({ source: 'a', tokens: 100 }),
-        makeInput({ source: 'b', tokens: 250 }),
-        makeInput({ source: 'c', tokens: 300 }),
-      ],
-      { defaultBudgets: { skill: 400 }, strategy: 'trim-largest' },
-    );
-    const state = stateOf(result, 'skill');
-    expect(state.used).toBe(350);
-    expect(state.overflow).toBe(300);
-    expect(result.accepted.map((item) => item.source)).toEqual(['a', 'b']);
+    const result = resolveRuleBuckets<string>(threeInputs, {
+      defaultBudgets: { rule: 400 },
+      strategy: 'trim-largest',
+    });
+    expect(result.accepted).toEqual(['a', 'b']);
+    expect(categoryOf(result, 'rule').used).toBe(350);
   });
 
-  it('reject-overflow 整桶拒绝且 used 记 0', () => {
-    const result = resolveRuleBuckets([makeInput({ source: 'a', tokens: 500 })], {
-      strategy: 'reject-overflow',
-    });
-    const state = stateOf(result, 'skill');
-    expect(state.used).toBe(0);
-    expect(state.overflow).toBe(500);
-    expect(state.count).toBe(0);
-    expect(state.degraded).toBe(true);
+  it('reject-overflow 整类目拒绝且 used 记 0', () => {
+    const result = resolveRuleBuckets<string>(
+      [makeInput({ source: 'a', payload: 'a', tokens: 500 })],
+      { strategy: 'reject-overflow', defaultBudgets: { rule: 400 } },
+    );
+    const category = categoryOf(result, 'rule');
+    expect(category.used).toBe(0);
+    expect(category.overflow).toBe(500);
+    expect(category.count).toBe(0);
     expect(result.accepted).toEqual([]);
+    expect(result.demoted).toEqual(['a']);
   });
 
   it('未超额时不降级且全部接受', () => {
-    const result = resolveRuleBuckets([makeInput({ source: 'a', tokens: 120 })]);
-    const state = stateOf(result, 'skill');
-    expect(state.degraded).toBe(false);
-    expect(state.overflow).toBe(0);
-    expect(state.count).toBe(1);
+    const result = resolveRuleBuckets<string>(
+      [makeInput({ source: 'a', payload: 'a', tokens: 120 })],
+      { defaultBudgets: { rule: 200 } },
+    );
+    const category = categoryOf(result, 'rule');
+    expect(category.degraded).toBe(false);
+    expect(category.overflow).toBe(0);
+    expect(category.count).toBe(1);
     expect(result.degradations).toEqual([]);
   });
 });
 
-describe('规则分桶 · 结果可观测', () => {
-  it('降级文案含桶名与释放量', () => {
-    const result = resolveRuleBuckets([
-      makeInput({ source: 'a', tokens: 200 }),
-      makeInput({ source: 'b', tokens: 200 }),
-    ]);
-    expect(stateOf(result, 'skill').overflow).toBe(200);
+describe('规则漏斗 · 降级文案可观测', () => {
+  it('降级文案含类目名与超额量', () => {
+    const result = resolveRuleBuckets<string>(
+      [
+        makeInput({ source: 'a', payload: 'a', tokens: 200 }),
+        makeInput({ source: 'b', payload: 'b', tokens: 200 }),
+      ],
+      { defaultBudgets: { rule: 200 }, strategy: 'trim-newest' },
+    );
     expect(result.degradations).toHaveLength(1);
-    expect(result.degradations[0]).toContain('skill');
+    expect(result.degradations[0]).toContain('rule');
     expect(result.degradations[0]).toContain('200');
   });
+});
 
-  it('接受条目按输入顺序输出', () => {
-    const result = resolveRuleBuckets([
-      makeInput({ source: 'a', tokens: 10 }),
-      makeInput({ source: 'b', tokens: 20 }),
-      makeInput({ source: 'c', tokens: 30 }),
-    ]);
-    expect(result.accepted).toEqual([
-      { kind: 'skill', source: 'a', tokens: 10 },
-      { kind: 'skill', source: 'b', tokens: 20 },
-      { kind: 'skill', source: 'c', tokens: 30 },
-    ]);
-  });
-
-  it('总量口径与各桶累加一致', () => {
-    const result = resolveRuleBuckets([
-      makeInput({ kind: 'skill', source: 'a', tokens: 500 }),
-      makeInput({ kind: 'rule', source: 'b', tokens: 100 }),
-    ]);
-    expect(result.totalUsed).toBe(
-      result.states.reduce((total, state) => total + state.used, 0),
-    );
-    expect(result.overflow).toBe(
-      result.states.reduce((total, state) => total + state.overflow, 0),
-    );
-  });
-
-  it('空输入返回空结果', () => {
-    const result = resolveRuleBuckets([]);
-    expect(result.states).toEqual([]);
-    expect(result.accepted).toEqual([]);
-    expect(result.totalBudget).toBe(0);
-    expect(result.totalUsed).toBe(0);
-    expect(result.overflow).toBe(0);
-    expect(result.degradations).toEqual([]);
+describe('规则漏斗 · 旧配额死参数删除', () => {
+  it('占比表与总额预算缺省常量已删除', () => {
+    const mod = ruleBucketsModule as Record<string, unknown>;
+    expect(mod.RULE_BUCKET_DEFAULT_BUDGET_RATIO).toBeUndefined();
+    expect(mod.RULE_BUCKET_DEFAULT_TOTAL_BUDGET).toBeUndefined();
   });
 });

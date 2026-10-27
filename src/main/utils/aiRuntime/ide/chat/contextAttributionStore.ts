@@ -4,12 +4,15 @@
  * 口径：
  * - 轮内装配时记录六类来源（system/tools/rules/memory/history/steer）的 token 估算；
  * - 记录值与计量条 usedTokens 同源（同一 history、同一 tokenizer 上下文）；
- * - `/context` 命令读取快照生成占用分解，避免事后二次估算口径分叉。
- */
+ * - `/context` 命令读取快照生成占用分解，避免事后二次估算口径分叉；
+ * - 分解以 usage 锚定 usedTokens 为权威总量，六类目按本地估算占比分摊，Σ类目恒等于总量。 */
 import {
+  allocateContextCategories,
   computeContextBreakdown,
+  isContextBreakdownDriftOverThreshold,
   type ContextBreakdown,
 } from './contextReportCore';
+import { aiLogger } from '../../../logger';
 
 /** 六类来源用量 */
 export interface ThreadContextAttribution {
@@ -37,6 +40,8 @@ export interface ThreadContextSnapshot {
   contextWindow: number;
   /** 自动压缩缓冲 */
   bufferTokens: number;
+  /** 待注入 steer 初始估算（内部记账；注入时吸收防双算） */
+  pendingSteerTokens?: number;
   /** 记录时间 */
   at: number;
 }
@@ -64,11 +69,20 @@ export function recordThreadContextSnapshot(
   threadId: string,
   snapshot: Omit<ThreadContextSnapshot, 'at'>,
 ): void {
-  snapshots.set(threadId, { ...snapshot, at: Date.now() });
+  // info 新轮快照重置待注入初始估算：跨轮残留的入队占位不得泄漏到新轮归因
+  snapshots.set(threadId, { ...snapshot, pendingSteerTokens: 0, at: Date.now() });
 }
 
-/** 追加 steer 用量（轮内注入发生时累加） */
-export function addThreadContextSteerTokens(threadId: string, tokens: number): void {
+/**
+ * 标记 steer 入队初始估算（入队即给出初始占用，注入前 /context 可见非零 steer）
+ *
+ * 初始估算只进 parts.steer 展示位，不改 usedTokens（计量条仍以 usage 锚定为准）；
+ * 注入时经 addThreadContextSteerTokens 吸收，不双算。
+ *
+ * @param threadId 线程 id
+ * @param tokens 初始估算（估算门面同源产出）
+ */
+export function markThreadContextSteerPending(threadId: string, tokens: number): void {
   const current = snapshots.get(threadId);
   if (!current || tokens <= 0) {
     return;
@@ -76,7 +90,27 @@ export function addThreadContextSteerTokens(threadId: string, tokens: number): v
   snapshots.set(threadId, {
     ...current,
     parts: { ...current.parts, steer: current.parts.steer + tokens },
+    pendingSteerTokens: (current.pendingSteerTokens ?? 0) + tokens,
+  });
+}
+
+/**
+ * 追加 steer 注入实际用量（轮内注入发生时累加）
+ *
+ * 入队期初始估算被本次实际估算吸收：同文本同门面时增量对冲为零，不双算。
+ */
+export function addThreadContextSteerTokens(threadId: string, tokens: number): void {
+  const current = snapshots.get(threadId);
+  if (!current || tokens <= 0) {
+    return;
+  }
+  const pending = Math.max(0, current.pendingSteerTokens ?? 0);
+  const absorbed = Math.min(pending, tokens);
+  snapshots.set(threadId, {
+    ...current,
+    parts: { ...current.parts, steer: Math.max(0, current.parts.steer - absorbed + tokens) },
     usedTokens: current.usedTokens + tokens,
+    pendingSteerTokens: pending - absorbed,
   });
 }
 
@@ -93,6 +127,9 @@ export function clearThreadContextSnapshot(threadId: string): void {
 /**
  * 由快照生成占用分解
  *
+ * 口径：以 usage 锚定 usedTokens 为权威总量，六类目按本地估算占比分摊，
+ * 保证展示层 Σ类目 == usedTokens；本地合计与总量偏差超阈值时告警防口径漂移。
+ *
  * @param threadId 线程 id
  * @returns 占用分解；无快照返回 null
  */
@@ -101,13 +138,25 @@ export function buildThreadContextBreakdown(threadId: string): ContextBreakdown 
   if (!snapshot) {
     return null;
   }
+  const localCategories = CATEGORY_LABELS.map(({ key, label }) => ({
+    label,
+    tokens: Math.max(0, snapshot.parts[key]),
+  }));
+  // 一致性校验：本地估算合计与 usage 锚定总量偏差超阈值时告警一条，防未来口径漂移
+  const localSum = localCategories.reduce((sum, category) => sum + category.tokens, 0);
+  if (isContextBreakdownDriftOverThreshold(localSum, snapshot.usedTokens)) {
+    aiLogger.warn(
+      `[context-attribution] 分解合计与 usedTokens 偏差超阈值: threadId=${threadId}, localSum=${localSum}, usedTokens=${snapshot.usedTokens}`,
+    );
+  }
   return computeContextBreakdown({
     contextWindow: snapshot.contextWindow,
     usedTokens: snapshot.usedTokens,
-    categories: CATEGORY_LABELS.map(({ key, label }) => ({
-      label,
-      tokens: Math.max(0, snapshot.parts[key]),
-    })),
+    // 分解口径：以锚定总量为权威，按本地估算占比分摊（余数归最大类目）
+    categories: allocateContextCategories({
+      total: snapshot.usedTokens,
+      categories: localCategories,
+    }),
     autoCompactBufferTokens: snapshot.bufferTokens,
   });
 }

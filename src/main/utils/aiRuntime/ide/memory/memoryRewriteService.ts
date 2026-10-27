@@ -3,9 +3,12 @@
  *
  * 真实链路：抽取写入后按需触发；LLM 输出经校验覆盖目标文件并删除被归并文件，
  * 模型不可用时走确定性合并，任何情况下都不阻断会话主链路。
+ * 注入有界重试设置时，单组重写按指数退避重试，预算跨组共享固定总额，
+ * 耗尽后直达确定性降级；重试观测整轮只输出一条汇总日志。
  */
 
 import path from 'node:path';
+import { aiLogger } from '../../../logger';
 import {
   MEMORY_DIR,
   forgetMemoryFiles,
@@ -15,6 +18,12 @@ import {
   writeMemoryTopicFile,
 } from './memdir';
 import { planMemoryEviction } from './memoryEvictionCore';
+import {
+  createMemoryRetryBudget,
+  formatMemoryRetrySummary,
+  runWithMemoryRetry,
+  type MemoryBoundedRetrySettings,
+} from './memoryRetryCore';
 import {
   REWRITE_MAX_CHARS,
   REWRITE_MAX_GROUPS,
@@ -68,6 +77,8 @@ export interface MemoryConsolidationInput {
   now?: number;
   /** 巩固选项 */
   options?: MemoryConsolidationOptions;
+  /** 有界重试设置（后台链路注入；缺省保持单次尝试语义） */
+  retry?: MemoryBoundedRetrySettings;
 }
 
 /** 巩固统计 */
@@ -164,22 +175,39 @@ export async function consolidateMemoryDirectory(
     similarity: options.similarity ?? REWRITE_SIMILARITY,
     maxGroups: options.maxGroups ?? REWRITE_MAX_GROUPS,
   });
+  // info 重试观测累加（整轮一条汇总日志，防逐组刷屏）
+  const retryNotes: string[] = [];
   for (const group of groups) {
     let note: MemoryRewriteNote | null = null;
     if (input.generate) {
-      stats.llmCalls += 1;
-      try {
-        const text = await input.generate({
-          ...buildMemoryRewritePrompt(group, options),
-          maxOutputTokens: REWRITE_MAX_OUTPUT_TOKENS,
-          temperature: 0,
-        });
-        note = parseMemoryRewriteResponse(text);
+      const generate = input.generate;
+      // info 有界重试：指数退避可中止；注入 retry 时缺省标准额度，未注入时按单次预算保持既有语义
+      const outcome = await runWithMemoryRetry({
+        budget: input.retry
+          ? (input.retry.budget ?? createMemoryRetryBudget())
+          : createMemoryRetryBudget(1),
+        attempt: () =>
+          generate({
+            ...buildMemoryRewritePrompt(group, options),
+            maxOutputTokens: REWRITE_MAX_OUTPUT_TOKENS,
+            temperature: 0,
+          }),
+        ...(input.retry?.signal ? { signal: input.retry.signal } : {}),
+        ...(input.retry?.baseDelayMs !== undefined ? { baseDelayMs: input.retry.baseDelayMs } : {}),
+        ...(input.retry?.sleep ? { sleep: input.retry.sleep } : {}),
+      });
+      // info 预算归零后进入的组零尝试：不计 LLM 调用与失败（直达确定性降级）
+      if (outcome.attempts > 0) {
+        stats.llmCalls += 1;
+        const text = outcome.ok ? outcome.value : null;
+        note = typeof text === 'string' ? parseMemoryRewriteResponse(text) : null;
         if (!note) {
           stats.llmFailures += 1;
         }
-      } catch {
-        stats.llmFailures += 1;
+      }
+      // info 仅真实重试（>1 次）与预算饿死（0 次）进汇总：单次失败沿用既有统计口径
+      if (outcome.attempts !== 1) {
+        retryNotes.push(formatMemoryRetrySummary(group.target.filename, outcome));
       }
     }
     if (!note) {
@@ -205,6 +233,10 @@ export async function consolidateMemoryDirectory(
         absorbed,
       );
     }
+  }
+  // info 重试汇总单条落日志（含次数/原因/最后错误；无重试不输出）
+  if (retryNotes.length > 0) {
+    aiLogger.info(`[ide-agent] 记忆巩固重试汇总: ${retryNotes.join('; ')}`);
   }
   const refreshed = await readSnapshots(input.root);
   const evicted = planMemoryEviction(

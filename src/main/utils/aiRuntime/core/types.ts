@@ -56,6 +56,17 @@ export interface ModelCapabilities {
    * info 该系端点不收思考字段，但历史思考作为上下文仍有价值。
    */
   requiresThinkingAsText?: boolean;
+  /**
+   * info 声明端点接受 gzip 压缩请求体（Content-Encoding: gzip）：
+   * info 仅官方/已验证端点声明；声明后大请求体自动压缩上传，
+   * info 且需同时命中 provider 自身端点（网关/中转 host 永不压缩）；缺省不声明即零变化。
+   */
+  supportsRequestBodyCompression?: boolean;
+  /**
+   * info 声明允许连接预热（无凭据 HEAD 探活，复用连接池跳过建连握手）：
+   * info 仅官方直连端点声明，且需命中 provider 自身端点；缺省不声明即零网络行为。
+   */
+  supportsConnectionPrewarm?: boolean;
 }
 
 // info AI 运行时配置（从 OpenClaw Provider 配置层解析）
@@ -75,6 +86,8 @@ export interface AIAssistantRuntimeConfig {
   // info L6: 多 API Key 池（可选）— 启用后 429/配额超限时自动轮转
   // info 优先于 apiKey 使用；若为空则降级到单 Key 模式
   apiKeys?: string[];
+  // info 主 Key 回收开关（opt-in，默认关）：开启后轮转出去的流量在主 Key 排名胜出（恢复健康）时回切
+  rotationReclaimPrimaryKey?: boolean;
   // info API 协议
   apiProtocol:
     | 'openai-completions'
@@ -100,6 +113,9 @@ export interface AIAssistantRuntimeConfig {
   };
   // info Provider 兼容上下文
   compatContext?: AiRuntimeProviderCompatContext;
+  // info Anthropic 接口版本覆盖（opt-in，如 2026-10-21；缺省 2023-06-01 零行为变化）
+  // info 生效面：SDK 路径请求头 + 原生压缩（探针/客户端）anthropic-version 头
+  anthropicApiVersion?: string;
   // info 模型能力（用于参数验证和工具 defer）
   capabilities?: ModelCapabilities;
   // info 流式请求是否携带 stream_options.include_usage（IDE 身份预设 opencode 可关闭，缺省 true）
@@ -272,8 +288,10 @@ export class AiRuntimeError extends Error {
     retryable = false,
     statusCode?: number,
     retryAfterMs?: number,
+    // 底层原始错误（cause 链保留；序列化层输出有界摘要，detail 行为不变）
+    cause?: unknown,
   ) {
-    super(message);
+    super(message, cause === undefined ? undefined : { cause });
     this.name = 'AiRuntimeError';
     this.code = code;
     this.detail = detail;

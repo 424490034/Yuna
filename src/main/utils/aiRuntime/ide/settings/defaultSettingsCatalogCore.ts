@@ -44,6 +44,9 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 工具能力（浏览器引擎 + 电脑操作开关）
   { id: 'capabilities.browserEngine', type: 'enum', default: 'builtin', enumValues: ['builtin', 'external'], description: '浏览器引擎' },
   { id: 'capabilities.computerEnabled', type: 'boolean', default: false, description: '电脑操作开关' },
+  // info TTS 朗读（/speak 与系统朗读宿主共享解析；voice/rate 未设置时回落环境变量）
+  { id: 'tts.voice', type: 'string', default: '', description: '朗读音色' },
+  { id: 'tts.rate', type: 'number', default: 0, description: '朗读语速' },
   // info 凭证类（脱敏）
   { id: 'openAI.apiKey', type: 'string', default: '', description: 'OpenAI API Key', credential: true },
   { id: 'anthropic.apiKey', type: 'string', default: '', description: 'Anthropic API Key', credential: true },

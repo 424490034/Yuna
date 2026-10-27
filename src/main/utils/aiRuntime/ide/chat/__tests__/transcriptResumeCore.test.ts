@@ -4,6 +4,7 @@
 import {
   buildTranscriptResumeContext,
   hasResumableTranscript,
+  hasSeenAssistantTranscript,
   reconcileTranscriptToolPairs,
 } from '../transcriptResumeCore';
 
@@ -54,5 +55,26 @@ describe('buildTranscriptResumeContext', () => {
   it('仅有孤立结果时视为无可续跑内容', () => {
     expect(hasResumableTranscript('[result] run_command success=true')).toBe(false);
     expect(buildTranscriptResumeContext('[result] run_command success=true')).toBeNull();
+  });
+});
+
+describe('hasSeenAssistantTranscript', () => {
+  it('有正文（文本/思考产出）：视为见过 assistant 消息', () => {
+    expect(hasSeenAssistantTranscript('正在分析目录结构')).toBe(true);
+    expect(
+      hasSeenAssistantTranscript('[tool] read_file {"path":"a"}\n[result] read_file success=true\n正文产出'),
+    ).toBe(true);
+  });
+
+  it('仅工具簿记行（无正文）：视为未见过 assistant 消息', () => {
+    expect(
+      hasSeenAssistantTranscript('[tool] read_file {"path":"a"}\n[result] read_file success=true'),
+    ).toBe(false);
+    expect(hasSeenAssistantTranscript('[result] run_command success=true')).toBe(false);
+  });
+
+  it('空或纯空白转录：未见过 assistant 消息', () => {
+    expect(hasSeenAssistantTranscript('')).toBe(false);
+    expect(hasSeenAssistantTranscript('   \n  ')).toBe(false);
   });
 });

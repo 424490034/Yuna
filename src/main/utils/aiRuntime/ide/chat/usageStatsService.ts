@@ -384,3 +384,8 @@ export function clearIdeUsageStore(): void {
     }
   }
 }
+
+/** 退出前强制落盘（before-quit 兜底：有未落盘脏数据时同步写入，防最近用量丢失） */
+export function flushIdeUsageStore(): void {
+  usagePersistCadence.flushNow();
+}

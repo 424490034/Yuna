@@ -5,9 +5,11 @@
  * - 回退点落在目标消息；目标若是工具调用/结果，锚点提升到其所属 assistant 消息，
  *   同批 sibling 工具调用与结果一并保留（不丢失已完成工作）；
  * - 产出可读 report：回退点、丢弃条数、重挂 sibling 工具调用；
- * - 只计算计划，落盘由存储层按 branch entry 执行。
+ * - 只计算计划，落盘由存储层按 branch entry 执行；
+ * - 计划携带同批 sibling 工具结果 entry（reattachedEntries），由存储层重挂到新分支，
+ *   保证分支切换后已完成工具结果仍在活动分支上（模型上下文与视图不丢已完成工作）。
  */
-import type { SessionEntry } from '../session/sessionEntriesCore';
+import type { MessageEntry, SessionEntry } from '../session/sessionEntriesCore';
 
 /** 回退请求 */
 export interface RewindPlanInput {
@@ -31,6 +33,8 @@ export interface RewindPlan {
   droppedCount?: number;
   /** 同批重挂的 sibling 工具调用 id */
   reattachedToolCallIds?: string[];
+  /** 同批重挂的 sibling 工具结果 entry（供落库重挂到新分支） */
+  reattachedEntries?: SessionEntry[];
   /** 可读报告 */
   report?: string;
 }
@@ -73,7 +77,10 @@ export function planRewind(input: RewindPlanInput): RewindPlan {
     return { ok: false, error: 'anchor-not-found' };
   }
   const droppedCount = Math.max(0, input.entries.length - anchorIndex - 1);
-  const reattachedToolCallIds = collectSiblingToolCallIds(input.entries, anchor.id);
+  const reattachedEntries = collectSiblingToolEntries(input.entries, anchor.id);
+  const reattachedToolCallIds = [
+    ...new Set(reattachedEntries.map((entry) => parseToolCallId(entry.content)).filter((id) => id !== undefined)),
+  ];
   const report = [
     `回退到 ${targetId}`,
     `丢弃后续 ${droppedCount} 条 entry`,
@@ -87,13 +94,14 @@ export function planRewind(input: RewindPlanInput): RewindPlan {
     targetEntryId: targetId,
     droppedCount,
     reattachedToolCallIds,
+    reattachedEntries,
     report,
   };
 }
 
-/** 统计锚点 assistant 消息内的工具调用 id（tool-call → toolCallId 存在 content JSON 中时尽力解析） */
-function collectSiblingToolCallIds(entries: readonly SessionEntry[], anchorId: string): string[] {
-  const ids: string[] = [];
+/** 收集锚点后紧邻的同批工具结果 entry（sibling 重挂数据源；首个非工具 entry 即止） */
+function collectSiblingToolEntries(entries: readonly SessionEntry[], anchorId: string): MessageEntry[] {
+  const collected: MessageEntry[] = [];
   let collecting = false;
   for (const entry of entries) {
     if (entry.id === anchorId) {
@@ -104,15 +112,12 @@ function collectSiblingToolCallIds(entries: readonly SessionEntry[], anchorId: s
       continue;
     }
     if (entry.kind === 'message' && entry.role === 'tool') {
-      const parsed = parseToolCallId(entry.content);
-      if (parsed) {
-        ids.push(parsed);
-      }
+      collected.push(entry);
       continue;
     }
     break;
   }
-  return [...new Set(ids)];
+  return collected;
 }
 
 /** 从工具结果正文中解析 toolCallId（JSON 文本优先） */

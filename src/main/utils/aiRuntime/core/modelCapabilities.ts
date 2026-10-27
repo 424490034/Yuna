@@ -194,6 +194,9 @@ const VENDOR_DEFAULT_CAPABILITIES: Record<string, Partial<ModelCapabilities>> = 
     supportsTopP: false,
     supportsTopK: false,
     maxOutputTokens: 8_000,
+    // info 官方端点已验证接受 gzip 请求体与 HEAD 探活（压缩被拒时自动未压缩重发兜底）
+    supportsRequestBodyCompression: true,
+    supportsConnectionPrewarm: true,
   },
   openai: {
     contextWindow: 128_000,
@@ -201,6 +204,8 @@ const VENDOR_DEFAULT_CAPABILITIES: Record<string, Partial<ModelCapabilities>> = 
     temperatureRange: [0, 2],
     // info 官方 Responses API 支持 include 返回思考密文（自定义 baseUrl 端点由各自 vendor 声明，缺省不带）
     requestsReasoningEncryptedContent: true,
+    // info 官方直连端点允许连接预热（压缩未验证，暂不声明）
+    supportsConnectionPrewarm: true,
   },
   google: {
     contextWindow: 1_000_000,
@@ -211,6 +216,8 @@ const VENDOR_DEFAULT_CAPABILITIES: Record<string, Partial<ModelCapabilities>> = 
   deepseek: {
     contextWindow: 128_000,
     supportsReasoning: false,
+    // info 官方直连端点允许连接预热（压缩未验证，暂不声明）
+    supportsConnectionPrewarm: true,
   },
   zai: {
     contextWindow: 128_000,
@@ -218,6 +225,8 @@ const VENDOR_DEFAULT_CAPABILITIES: Record<string, Partial<ModelCapabilities>> = 
     supportsVision: true,
     // info Z.AI 系接受 reasoning_content 作为续写提示（软性回放，缺失不合成占位）
     replayReasoningContentWhenAvailable: true,
+    // info 官方直连端点允许连接预热（压缩未验证，暂不声明）
+    supportsConnectionPrewarm: true,
   },
   zhipu: {
     contextWindow: 128_000,

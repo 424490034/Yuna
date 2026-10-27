@@ -12,6 +12,12 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { LogicFuncProps } from '../../router';
 import { listModels } from '../../../aiHelper/ai/provider/listModels';
+import type { ProviderModelCatalog } from '../../../aiHelper/ai/provider/providerModelCatalogCore';
+import {
+  catalogToModelItems,
+  readProviderModelCatalog,
+  recordProviderModelDiscovery,
+} from '../../../aiHelper/ai/provider/providerModelCatalogStore';
 import { readIdeRootForWindow } from './workspaceWindowRoots';
 import {
 	discoverOAuthProviderModels,
@@ -62,6 +68,17 @@ function toApiProtocol(paradigm: unknown): 'openai-completions' | 'anthropic-mes
     return 'google-gemini';
   }
   return 'openai-completions';
+}
+
+/** 发现条目形状（渲染层消费） */
+type DiscoveredModel = { id: string; displayName: string };
+
+/** 目录条目转发现条目（displayName 缺省回退 id） */
+function catalogToDiscoverModels(catalog: ProviderModelCatalog): DiscoveredModel[] {
+  return catalogToModelItems(catalog).map((item) => ({
+    id: item.id,
+    displayName: item.name ?? item.id,
+  }));
 }
 
 /** 从目录解析 SKILL.md（name/description/slug/content） */
@@ -173,6 +190,9 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       }
       const apiKey = typeof provider.apiKey === 'string' ? provider.apiKey.trim() : '';
       const baseURL = typeof provider.baseURL === 'string' ? provider.baseURL.trim() : '';
+      // info 权威缓存键：provider 标识（缺省回退通用标识）
+      const providerId =
+        typeof provider.id === 'string' && provider.id.trim() ? provider.id.trim() : 'ide-custom';
       try {
         // info 身份预设请求头（跨模块延迟加载，避免 IDE 聊天服务重依赖链进入本 RPC 静态图）
         const { readProviderIdentitySettings } = await import(
@@ -194,21 +214,30 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
           apiProtocol: toApiProtocol(provider.paradigm),
           ...(baseURL ? { baseUrl: baseURL } : {}),
           ...(apiKey ? { apiKey } : {}),
-          vendorId: typeof provider.id === 'string' ? provider.id : 'ide-custom',
+          vendorId: providerId,
           headers: buildProviderIdentityHeaders(
             readProviderIdentitySettings(),
             app.getVersion(),
           ),
           fetchImpl: discoveryFetch,
         });
-        const models = items
-          .filter((m) => typeof m.id === 'string' && m.id.length > 0)
-          .map((m) => ({
-            id: m.id,
-            displayName: m.name ?? m.id,
-          }));
-        return { ok: true, models };
+        // info 权威刷新：成功即合并落库（drop-list 保留），返回合并后目录
+        const catalog = recordProviderModelDiscovery(providerId, items);
+        return { ok: true, models: catalogToDiscoverModels(catalog) };
       } catch (err) {
+        // info 刷新失败：回落上次权威缓存并标注 stale（staleAt 为上次成功时间）
+        const catalog = readProviderModelCatalog(providerId);
+        if (catalog && catalog.models.length > 0) {
+          const reason = err instanceof Error ? err.message : String(err);
+          return {
+            ok: true,
+            models: catalogToDiscoverModels(catalog),
+            stale: true,
+            staleAt: catalog.updatedAt,
+            message: `模型列表刷新失败，已展示上次缓存：${reason}`,
+          };
+        }
+        // info 无缓存：维持失败语义
         return {
           ok: false,
           message: err instanceof Error ? err.message : String(err),

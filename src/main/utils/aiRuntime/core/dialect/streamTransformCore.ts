@@ -15,6 +15,7 @@ import type {
 } from '@ai-sdk/provider';
 import { createIncrementalToolCallDecoder } from './decoder';
 import { repairLeaks } from './leakGuard';
+import { stripNativeToolsFromCallOptions } from '../toolCapabilityStrip';
 import type { DialectId, DialectToolCall } from './types';
 
 /** 解码后的流片段 */
@@ -216,6 +217,9 @@ export function wrapModelWithInlineTools(
     model,
     middleware: {
       specificationVersion: 'v3',
+      // info 原生工具剥离：内联包装即能力边界（supportsTools=false 才会包装），
+      // info SDK 协议路径（Anthropic/Gemini）不向端点注入原生 tools 参数
+      transformParams: async ({ params }) => stripNativeToolsFromCallOptions(params),
       wrapStream: async ({ doStream }) => {
         const result = await doStream();
         return {

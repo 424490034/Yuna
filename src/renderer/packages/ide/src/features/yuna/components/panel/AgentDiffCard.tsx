@@ -5,6 +5,7 @@ import {
 	extractDiffDisplayPath,
 	firstHunkNewStartLine,
 } from '../../utils/agentChatSegments';
+import { classifyUnifiedDiffLines, type UnifiedDiffLineKind } from '../../utils/unifiedDiffLines';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { countAgentDiffLinesForPreviewPx } from '../../utils/pretextLayout';
 
@@ -27,24 +28,15 @@ function IconChevronDiff({ expanded, className }: { expanded: boolean; className
 	);
 }
 
-function lineClassName(line: string): string {
-	let mod = 'ref-agent-diff-line';
-	if (line.startsWith('+') && !line.startsWith('+++')) {
-		mod += ' is-add';
-	} else if (line.startsWith('-') && !line.startsWith('---')) {
-		mod += ' is-del';
-	} else if (line.startsWith('@@')) {
-		mod += ' is-hunk';
-	} else if (
-		line.startsWith('diff ') ||
-		line.startsWith('index ') ||
-		line.startsWith('--- ') ||
-		line.startsWith('+++ ')
-	) {
-		mod += ' is-meta';
-	}
-	return mod;
-}
+/** diff 行分类到样式的映射：hunk 内内容行（含裸 --/++ 与 ---/+++ 前缀内容）按种类着色 */
+const DIFF_LINE_CLASS_BY_KIND: Record<UnifiedDiffLineKind, string> = {
+	meta: 'ref-agent-diff-line is-meta',
+	hunk: 'ref-agent-diff-line is-hunk',
+	add: 'ref-agent-diff-line is-add',
+	del: 'ref-agent-diff-line is-del',
+	context: 'ref-agent-diff-line',
+	skip: 'ref-agent-diff-line is-meta',
+};
 
 /** 折叠预览区大致像素上限（长行折行后由 Pretext 按真实排版高度截断，替代固定行数） */
 const DIFF_PREVIEW_MAX_BODY_PX = 240;
@@ -69,6 +61,8 @@ export const AgentDiffCard = memo(function AgentDiffCard({ diff, workspaceRoot, 
 	const base = openTarget.split('/').pop() || rawPath.replace(/\\/g, '/').split('/').pop() || rawPath;
 	const { additions, deletions } = countDiffAddDel(diff);
 	const lines = useMemo(() => diff.split('\n'), [diff]);
+	// 行分类与 lines 按位置一一对应：hunk 内 ---/+++ 内容行按增删着色而非元信息
+	const lineKinds = useMemo(() => classifyUnifiedDiffLines(lines), [lines]);
 	const [expanded, setExpanded] = useState(false);
 	const revealLine = firstHunkNewStartLine(diff);
 	const linesMeasureRef = useRef<HTMLDivElement>(null);
@@ -159,7 +153,7 @@ export const AgentDiffCard = memo(function AgentDiffCard({ diff, workspaceRoot, 
 			>
 				<div ref={linesMeasureRef} className="ref-agent-diff-lines" role="region" aria-label="Unified diff">
 					{visibleLines.map((line, i) => (
-						<div key={i} className={lineClassName(line)}>
+						<div key={i} className={DIFF_LINE_CLASS_BY_KIND[lineKinds[i] ?? 'context']}>
 							{line || '\u00a0'}
 						</div>
 					))}

@@ -101,6 +101,8 @@ export function renderReadFileWithLineNumbers(
   pastEnd: boolean;
   /** 字符闸截断（行数上限对超长单行内容无效时的兜底标记） */
   charsTruncated: boolean;
+  /** 完整展示的末行号（字符闸截断发生在行中时为截断点前一行；正常分页时为窗口末行） */
+  lastCompleteLine: number;
 } {
   const lines = content.split(/\r?\n/);
   const start = Math.max(0, Math.floor(offset) - 1);
@@ -113,6 +115,22 @@ export function renderReadFileWithLineNumbers(
     text = text.slice(0, READ_OUTPUT_MAX_CHARS);
     charsTruncated = true;
   }
+  // info 字符闸截断发生在某行中间时该行不完整：定位截断点前最后一个完整的行前缀。
+  // info 该行不可登记为「模型已见」（seen-lines 溯源据此拒绝以半截行内容锚定的编辑）。
+  let lastCompleteLine = start + slice.length;
+  if (charsTruncated) {
+    const cutText = text.slice(0, READ_OUTPUT_MAX_CHARS);
+    lastCompleteLine = start;
+    let cursor = 0;
+    for (let i = 0; i < slice.length; i += 1) {
+      const rendered = `${String(start + i + 1).padStart(6, ' ')}|${slice[i]}`;
+      if (cursor + rendered.length > cutText.length) {
+        break;
+      }
+      cursor += rendered.length + 1;
+      lastCompleteLine = start + i + 1;
+    }
+  }
   return {
     text,
     truncated: start + slice.length < lines.length,
@@ -120,6 +138,7 @@ export function renderReadFileWithLineNumbers(
     // info 起始行超过文件总行数（非空文件）视为越界
     pastEnd: lines.length > 0 && start >= lines.length,
     charsTruncated,
+    lastCompleteLine,
   };
 }
 

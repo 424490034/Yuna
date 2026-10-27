@@ -831,6 +831,20 @@ app.on('before-quit', async (event) => {
       log.error(`[shutdown] 刷新 IDE 会话快照失败: ${flushErr}`);
     }
 
+    // info 用量统计退出兜底：强制落盘未写入数据并释放版本推送节流器挂起定时器
+    try {
+      const { flushIdeUsageStore } = await import(
+        './utils/aiRuntime/ide/chat/usageStatsService'
+      );
+      const { disposeUsageStatsPush } = await import(
+        './utils/aiRuntime/ide/stats/usageStatsPush'
+      );
+      flushIdeUsageStore();
+      disposeUsageStatsPush();
+    } catch (usageErr) {
+      log.error(`[shutdown] 用量统计清理失败: ${usageErr}`);
+    }
+
     // info 退出前终止全部调试会话，避免适配器与被调试进程孤儿化
     try {
       const { dapSessionManager } = await import(

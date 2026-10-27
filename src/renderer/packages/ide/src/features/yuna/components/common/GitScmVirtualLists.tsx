@@ -13,6 +13,7 @@ import {
 	type GitSidebarDiffLineRender,
 } from '../../utils/agentFilePreviewShiki';
 import { useDomColorScheme } from '../../utils/useDomColorScheme';
+import { classifyUnifiedDiffLines, type UnifiedDiffLineKind } from '../../utils/unifiedDiffLines';
 
 /** 达到条数后 Agent 侧栏 Git 卡片使用虚拟列表（卡片含 diff，高度由 measureElement 测量） */
 export const AGENT_GIT_SCM_VIRTUAL_THRESHOLD = 8;
@@ -36,36 +37,54 @@ function useAgentGitAccordion(paths: string[]) {
 	return { expandedRel, toggleRel };
 }
 
-function trimGitDiffForSidebarCard(raw: string): string {
-	const lines = raw.split('\n');
-	const idx = lines.findIndex((l) => l.startsWith('@@'));
-	if (idx < 0) {
-		return raw;
-	}
-	const body = lines.slice(idx).filter((l) => !l.startsWith('@@'));
-	return body.join('\n');
-}
+/** diff 行分类到样式的映射：hunk 内内容行（含 ---/+++ 前缀内容）按增删着色，其余保留既有观感 */
+const GIT_SIDEBAR_LINE_CLASS_BY_KIND: Record<UnifiedDiffLineKind, string> = {
+	meta: 'ref-git-diff-line is-meta',
+	hunk: 'ref-git-diff-line',
+	add: 'ref-git-diff-line is-add',
+	del: 'ref-git-diff-line is-del',
+	context: 'ref-git-diff-line',
+	skip: 'ref-git-diff-line is-meta',
+};
 
-function gitSidebarDiffLineClass(line: string): string {
-	const base = 'ref-git-diff-line';
-	if (line.startsWith('+') && !line.startsWith('+++')) {
-		return `${base} is-add`;
+/** 侧栏 diff 卡片最大渲染行数 */
+const GIT_SIDEBAR_MAX_LINES = 120;
+
+/** 展示行集合：从首个 hunk 之后取行（跳过 hunk 头），类名数组与展示行一一对应 */
+type GitDiffDisplay = {
+	lines: string[];
+	classes: string[];
+};
+
+/**
+ * 构建侧栏 diff 卡片的展示行：hunk 内内容行按分类着色，
+ * 使以 ---/+++ 开头的内容行（SQL 注释、Markdown 分隔线）按增删着色而非元信息。
+ * @param diff 单文件 unified diff 原文
+ * @returns 展示行与一一对应的类名数组
+ */
+function buildGitDiffDisplay(diff: string): GitDiffDisplay {
+	const fullLines = diff.split('\n');
+	const kinds = classifyUnifiedDiffLines(fullLines);
+	const firstHunk = kinds.indexOf('hunk');
+	const lines: string[] = [];
+	const classes: string[] = [];
+	if (firstHunk === -1) {
+		// 无 hunk 头（非 unified 格式）：整段展示，按前缀宽松着色
+		for (let i = 0; i < Math.min(fullLines.length, GIT_SIDEBAR_MAX_LINES); i++) {
+			lines.push(fullLines[i] ?? '');
+			classes.push(GIT_SIDEBAR_LINE_CLASS_BY_KIND[kinds[i] ?? 'context']);
+		}
+		return { lines, classes };
 	}
-	if (line.startsWith('-') && !line.startsWith('---')) {
-		return `${base} is-del`;
+	for (let i = firstHunk + 1; i < fullLines.length && lines.length < GIT_SIDEBAR_MAX_LINES; i++) {
+		const kind = kinds[i];
+		if (kind === 'hunk') {
+			continue;
+		}
+		lines.push(fullLines[i] ?? '');
+		classes.push(GIT_SIDEBAR_LINE_CLASS_BY_KIND[kind ?? 'context']);
 	}
-	if (
-		line.startsWith('diff --git') ||
-		line.startsWith('index ') ||
-		line.startsWith('--- ') ||
-		line.startsWith('+++ ') ||
-		line.startsWith('Binary files ') ||
-		line.startsWith('GIT binary patch') ||
-		line.startsWith('\\')
-	) {
-		return `${base} is-meta`;
-	}
-	return base;
+	return { lines, classes };
 }
 
 const GitDiffLines = memo(function GitDiffLines({
@@ -79,8 +98,7 @@ const GitDiffLines = memo(function GitDiffLines({
 	t: TFunction;
 }) {
 	const colorScheme = useDomColorScheme();
-	const trimmed = useMemo(() => trimGitDiffForSidebarCard(diff), [diff]);
-	const lines = useMemo(() => trimmed.split('\n').slice(0, 120), [trimmed]);
+	const { lines, classes } = useMemo(() => buildGitDiffDisplay(diff), [diff]);
 	const [views, setViews] = useState<GitSidebarDiffLineRender[] | null>(null);
 
 	useEffect(() => {
@@ -96,8 +114,8 @@ const GitDiffLines = memo(function GitDiffLines({
 				if (cancelled) {
 					return;
 				}
-				const next = lines.map((line) =>
-					buildGitSidebarDiffLineRender(h, lang, line, gitSidebarDiffLineClass(line), colorScheme)
+				const next = lines.map((line, i) =>
+					buildGitSidebarDiffLineRender(h, lang, line, classes[i] ?? 'ref-git-diff-line', colorScheme)
 				);
 				if (!cancelled) {
 					setViews(next);
@@ -112,13 +130,13 @@ const GitDiffLines = memo(function GitDiffLines({
 		return () => {
 			cancelled = true;
 		};
-	}, [lines, relPath, colorScheme]);
+	}, [lines, classes, relPath, colorScheme]);
 
 	return (
 		<div className="ref-git-card-diff" role="region" aria-label={t('git.diffPreview')}>
 			{views === null
 				? lines.map((line, i) => (
-						<div key={i} className={gitSidebarDiffLineClass(line)}>
+						<div key={i} className={classes[i] ?? 'ref-git-diff-line'}>
 							{line || '\u00a0'}
 						</div>
 					))

@@ -15,6 +15,8 @@ import { resetRegisteredAccountScopedState } from './providerSessionStateCore';
 import { aiLogger } from '../../logger';
 import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTypes';
 import { AiRuntimeError, type ModelCapabilities } from './types';
+// info in-band 方言解析（supportsTools=false 时按厂商/模型解析历史编码方言）
+import { resolveDialectIdForModel, type DialectId } from './dialect/types';
 import {
   prepareRuntimeExtraParams,
   resolveRuntimeThinkingProfile,
@@ -34,7 +36,10 @@ import {
   withProviderConcurrencyFetch,
 } from '../ide/chat/providerConcurrencyCore';
 // info 鉴权池轮转（凭据失败时切换同端点兄弟账户）
-import { withAuthKeyRotation } from './authRotationFetch';
+import {
+  withAuthKeyRotation,
+  type AuthRotationOptions,
+} from './authRotationFetch';
 import {
   fetchWithHeadersTimeout,
   isRetryableTransportError,
@@ -42,6 +47,10 @@ import {
 } from './llmTransportCore';
 import { applyRetryTemperatureJitter } from './retryTemperatureJitter';
 import { dumpWireRequest } from '../ide/chat/prefixDumpCore';
+// info 请求体压缩（能力位声明 + provider 自身端点驱动，代理拒绝自动未压缩重发）
+import { wrapFetchForRequestCompression } from './requestCompressionFetch';
+// info LLM 连接预热（模型就绪后后台探活，复用连接池跳过建连握手）
+import { prewarmConnectionInBackground } from './connectionPrewarmCore';
 
 // info HTTP 请求 trace 上下文（用于在 native model 中包装 fetch 生成 http.request span）
 // info topicId: 会话 ID — span 归属的会话
@@ -57,6 +66,8 @@ export interface NativeLanguageModelConfig {
   apiKey: string;
   // info 鉴权池候选 Key（同端点兄弟账户；缺省单 Key）
   apiKeys?: readonly string[];
+  // info 主 Key 回收开关（opt-in，默认关）：开启后轮转出去的流量在主 Key 排名胜出时回切
+  rotationReclaimPrimaryKey?: boolean;
   baseUrl: string;
   headers?: Record<string, string>;
   provider: string;
@@ -445,7 +456,7 @@ export function resolveFetchFn(
   proxyNoProxy?: string[],
   providerId?: string,
   apiKeys?: readonly string[],
-  onAccountSwitch?: (fromKey: string, toKey: string) => void,
+  rotation?: AuthRotationOptions,
 ): FetchFunction {
   // info 无代理配置：保持零开销直连 customFetch（行为与历史版本完全一致）
   const hasProxy = Boolean(proxyUrl?.trim());
@@ -462,9 +473,7 @@ export function resolveFetchFn(
   // info 多凭据轮转：凭据失败时在同端点账户间切换（单 Key 时原样透传）
   const authFetch =
     providerId && apiKeys && apiKeys.length > 1
-      ? (withAuthKeyRotation(providerId, apiKeys, rawFetch, {
-          onAccountSwitch,
-        }) as FetchFunction)
+      ? (withAuthKeyRotation(providerId, apiKeys, rawFetch, rotation) as FetchFunction)
       : rawFetch;
   // info provider 并发闸门：缺省上限生效，环境变量可覆盖；排队期透传中止信号
   const baseFetch = providerId
@@ -518,6 +527,14 @@ function resolveReasoningEffort(
   });
 }
 
+// info in-band 历史编码方言解析：仅无原生工具能力的模型启用（能力位声明驱动，其余路径零变化）
+function resolveInlineHistoryDialect(config: NativeLanguageModelConfig): DialectId | undefined {
+  if (config.capabilities?.supportsTools !== false) {
+    return undefined;
+  }
+  return resolveDialectIdForModel(config.provider, config.modelId);
+}
+
 export function createNativeLanguageModel(
   config: NativeLanguageModelConfig,
 ): LanguageModelV3 {
@@ -546,11 +563,34 @@ export function createNativeLanguageModel(
     config.proxyNoProxy,
     config.provider,
     config.apiKeys,
-    () => {
-      // info 账号切换：清理该 provider 已注册的账号级状态，未注册时无副作用
-      resetRegisteredAccountScopedState(config.provider);
+    {
+      onAccountSwitch: () => {
+        // info 账号切换：清理该 provider 已注册的账号级状态，未注册时无副作用
+        resetRegisteredAccountScopedState(config.provider);
+      },
+      // info 主 Key 回收（opt-in）：账户声明开启时传给轮转层，默认关零变化
+      ...(config.rotationReclaimPrimaryKey === true
+        ? { reclaimPrimaryKey: true }
+        : {}),
     },
   );
+
+  // info 请求体压缩包装：仅对声明压缩能力且命中 provider 自身端点的大请求体生效，
+  // info 未声明时透传零变化；代理/host 拒绝压缩体时自动未压缩重发并锁存记忆
+  const compressionFetch = wrapFetchForRequestCompression(fetchFn, {
+    vendorId: config.provider,
+    capabilities: config.capabilities,
+    label: `NativeModel/${config.provider}`,
+  }) as unknown as FetchFunction;
+
+  // info 模型就绪后台预热连接（fire-and-forget；未声明预热能力时内部零网络行为）
+  void prewarmConnectionInBackground({
+    vendorId: config.provider,
+    capabilities: config.capabilities,
+    url: chatUrl,
+    proxyUrl: config.proxyUrl,
+    proxyNoProxy: config.proxyNoProxy,
+  });
 
   return {
     specificationVersion: 'v3',
@@ -559,7 +599,19 @@ export function createNativeLanguageModel(
     supportedUrls: {},
 
     async doGenerate(options: LanguageModelV3CallOptions) {
-      const body = buildChatCompletionsBody(config.modelId, options, false, config.capabilities, config.streamIncludeUsage, config.credentialRedaction);
+      const body = buildChatCompletionsBody(
+        config.modelId,
+        options,
+        false,
+        config.capabilities,
+        config.streamIncludeUsage,
+        config.credentialRedaction,
+        (() => {
+          // info in-band 方言声明：supportsTools=false 时历史 tool_calls 以文本回放
+          const dialectId = resolveInlineHistoryDialect(config);
+          return dialectId ? { dialectId } : undefined;
+        })(),
+      );
       const reasoningEffort = resolveReasoningEffort(options, config);
       if (reasoningEffort && config.capabilities?.supportsReasoning !== false) {
         body.reasoning_effort = reasoningEffort;
@@ -594,6 +646,7 @@ export function createNativeLanguageModel(
       );
 
       // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）
+      // info compressionFetch：大请求体按声明压缩上传（流式与非流式同链路一致）
       const requestHeaders = buildRequestHeaders(config);
       const response = await fetchWithTransportRetry(
         `NativeModel/${config.provider}`,
@@ -604,7 +657,7 @@ export function createNativeLanguageModel(
           body: JSON.stringify(finalBody),
           signal: options.abortSignal,
         },
-        fetchFn,
+        compressionFetch,
       );
 
       const responseHeaders: SharedV3Headers = Object.fromEntries(
@@ -636,7 +689,19 @@ export function createNativeLanguageModel(
     },
 
     async doStream(options: LanguageModelV3CallOptions) {
-      const body = buildChatCompletionsBody(config.modelId, options, true, config.capabilities, config.streamIncludeUsage, config.credentialRedaction);
+      const body = buildChatCompletionsBody(
+        config.modelId,
+        options,
+        true,
+        config.capabilities,
+        config.streamIncludeUsage,
+        config.credentialRedaction,
+        (() => {
+          // info in-band 方言声明：supportsTools=false 时历史 tool_calls 以文本回放
+          const dialectId = resolveInlineHistoryDialect(config);
+          return dialectId ? { dialectId } : undefined;
+        })(),
+      );
       const reasoningEffort = resolveReasoningEffort(options, config);
       if (reasoningEffort && config.capabilities?.supportsReasoning !== false) {
         body.reasoning_effort = reasoningEffort;
@@ -671,6 +736,7 @@ export function createNativeLanguageModel(
       );
 
       // info 建连阶段带传输重试（429/5xx/网络异常指数退避；流开始后不重试）
+      // info compressionFetch：大请求体按声明压缩上传（流式与非流式同链路一致）
       const requestHeaders = buildRequestHeaders(config);
       const response = await fetchWithTransportRetry(
         `NativeModel/${config.provider}`,
@@ -681,7 +747,7 @@ export function createNativeLanguageModel(
           body: JSON.stringify(finalBody),
           signal: options.abortSignal,
         },
-        fetchFn,
+        compressionFetch,
       );
 
       const responseHeaders: SharedV3Headers = Object.fromEntries(

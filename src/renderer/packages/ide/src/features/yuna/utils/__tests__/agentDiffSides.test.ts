@@ -52,6 +52,31 @@ describe('splitUnifiedDiffToSides', () => {
 		expect(sides.modified).toBe('new1\nnew2');
 	});
 
+	it('hunk 内以 ---/+++ 开头的内容行不被当作文件头丢弃', () => {
+		const diff = [
+			'diff --git a/q.sql b/q.sql',
+			'index 1..2 100644',
+			'--- a/q.sql',
+			'+++ b/q.sql',
+			'@@ -1,3 +1,3 @@',
+			' context',
+			'--- old comment',
+			'+++ new heading',
+			'-select 1;',
+			'+select 2;',
+		].join('\n');
+		const sides = splitUnifiedDiffToSides(diff);
+		expect(sides.original).toBe('context\n-- old comment\nselect 1;');
+		expect(sides.modified).toBe('context\n++ new heading\nselect 2;');
+	});
+
+	it('hunk 内裸 --/++ 行归位进对应侧', () => {
+		const diff = ['@@ -1,2 +1,2 @@', '--', '++'].join('\n');
+		const sides = splitUnifiedDiffToSides(diff);
+		expect(sides.original).toBe('-');
+		expect(sides.modified).toBe('+');
+	});
+
 	it('无 hunk 头（非 unified 格式）返回空对', () => {
 		expect(splitUnifiedDiffToSides('just some text')).toEqual({ original: '', modified: '' });
 	});

@@ -168,4 +168,71 @@ describe('authRotationFetch', () => {
       extractRequestKey('https://api.test?key=g2', new Headers(), ['g1', 'g2']),
     ).toBe('g2');
   });
+
+  describe('主 Key 回收（opt-in）', () => {
+    const ROTATION_URL = 'https://api.test/v1/chat';
+    /** 构造携带主 Key 的请求初始化 */
+    const makeInit = (primaryKey: string) => ({
+      method: 'POST' as const,
+      headers: { Authorization: `Bearer ${primaryKey}` },
+      body: '{}',
+    });
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('开启后主 Key 冷却期间不回切（兄弟 Key 继续承接）', async () => {
+      const { fetchImpl, calls } = makeFetch([401, 200, 200]);
+      const fetchWithRotation = withAuthKeyRotation(
+        'openai',
+        ['k1', 'k2'],
+        fetchImpl,
+        { reclaimPrimaryKey: true },
+      );
+      // info 第一轮：主 Key k1 失败进冷却，轮转到 k2 成功
+      await fetchWithRotation(ROTATION_URL, makeInit('k1'));
+      jest.advanceTimersByTime(1_000);
+      // info 第二轮：k1 仍在冷却，回收判定不胜出，流量粘在 k2
+      await fetchWithRotation(ROTATION_URL, makeInit('k1'));
+      expect(calls[2]?.headers.get('authorization')).toBe('Bearer k2');
+    });
+
+    it('开启后主 Key 排名胜出（恢复健康）时回切主 Key', async () => {
+      const { fetchImpl, calls } = makeFetch([401, 200, 200]);
+      const fetchWithRotation = withAuthKeyRotation(
+        'openai',
+        ['k1', 'k2'],
+        fetchImpl,
+        { reclaimPrimaryKey: true },
+      );
+      // info 第一轮：主 Key k1 失败进冷却，轮转到 k2 成功
+      await fetchWithRotation(ROTATION_URL, makeInit('k1'));
+      // info 越过冷却期（30s 基数），主 Key 恢复健康
+      jest.advanceTimersByTime(31_000);
+      // info 第二轮：k1 恢复即粘性排名胜出，流量回收回主 Key
+      await fetchWithRotation(ROTATION_URL, makeInit('k1'));
+      expect(calls[2]?.headers.get('authorization')).toBe('Bearer k1');
+    });
+
+    it('未开启（默认）时主 Key 恢复也不回切，保持粘性零变化', async () => {
+      const { fetchImpl, calls } = makeFetch([401, 200, 200]);
+      const fetchWithRotation = withAuthKeyRotation(
+        'openai',
+        ['k1', 'k2'],
+        fetchImpl,
+      );
+      // info 第一轮：主 Key k1 失败进冷却，轮转到 k2 成功
+      await fetchWithRotation(ROTATION_URL, makeInit('k1'));
+      jest.advanceTimersByTime(31_000);
+      // info 第二轮：默认粘性优先上次成功 Key，k1 恢复也不回切
+      await fetchWithRotation(ROTATION_URL, makeInit('k1'));
+      expect(calls[2]?.headers.get('authorization')).toBe('Bearer k2');
+    });
+  });
 });

@@ -4,6 +4,7 @@ import { resolveToolInputSchema } from '../../ai/tools/_shared/schemaResolver';
 import { aiLogger } from '../../logger';
 import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTypes';
 import type { ToolPolicySnapshot } from './tools/ToolPolicySnapshot';
+import { hasSessionApproval } from './tools/approvalSessionMemory';
 import { getRequestContext } from './requestContext';
 
 // info 工具注册表，存储已注册的 AnyAgentTool 实例
@@ -131,9 +132,14 @@ export function createNeedsApproval(
         );
         if (needApproval) {
           // info 危险动作需审批：先查会话缓存（用户审批过同类可放行），无则需审批
+          // info 会话缓存命中两形态：整工具放行（markToolApproved）/ 工具+参数模式（approve-for-session）
           const conversationId =
             conversationIdFromAdapter ?? getConversationIdFromContext();
-          if (conversationId && isToolApproved(conversationId, toolName)) {
+          if (
+            conversationId &&
+            (isToolApproved(conversationId, toolName) ||
+              hasSessionApproval(conversationId, toolName, input))
+          ) {
             aiLogger.info(
               `[ToolAdapter] 命中会话审批缓存，自动放行: conversationId=${conversationId}, tool=${toolName}`,
             );
@@ -156,13 +162,27 @@ export function createNeedsApproval(
       return true;
     }
 
+    // info approve-for-session 会话记忆命中 → 自动放行
+    // info 会话记忆仅在用户显式会话范围决策后产生，优先级高于 fail-closed 默认
+    const conversationIdForSession =
+      conversationIdFromAdapter ?? getConversationIdFromContext();
+    if (
+      conversationIdForSession &&
+      hasSessionApproval(conversationIdForSession, toolName, input)
+    ) {
+      aiLogger.info(
+        `[ToolAdapter] 命中会话范围审批记忆，自动放行: conversationId=${conversationIdForSession}, tool=${toolName}`,
+      );
+      return false;
+    }
+
     // info 无策略快照 → fail-closed，默认需审批
     if (!globalPolicySnapshot) {
       return true;
     }
 
     // info 会话级已审批缓存命中 → 自动放行（SDK 执行工具）
-    // info conversationId 优先使用闭包注入值（来自 createToolAdapter 调用），后备走 AsyncLocalStorage
+    // info conversationId 优先使用闭包注入值（来自 createToolAdapter 调用方），后备走 AsyncLocalStorage
     const conversationId =
       conversationIdFromAdapter ?? getConversationIdFromContext();
     if (conversationId && isToolApproved(conversationId, toolName)) {

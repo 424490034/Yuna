@@ -7,6 +7,7 @@ import {
   type CompactionEntry,
   type SessionEntry,
 } from './sessionEntriesCore';
+import { decideBranchFold } from './branchFoldCore';
 import { entryToStoreMessage, type SessionStoreMessage } from './sessionStoreCore';
 
 // info 当前视图条目（保留源 entry id，供写路径按渲染下标回指 entry）
@@ -143,25 +144,20 @@ export function deriveCurrentView(entries: readonly SessionEntry[]): SessionCurr
       continue;
     }
     if (entry.kind === 'branch_summary') {
-      // info 分叉：保留到分叉点（parentId）为止，摘要接在其后；parentId 为 null 视为从根分叉（丢弃全部）
-      const idx = entry.parentId ? items.findIndex((it) => it.entryId === entry.parentId) : -1;
-      const kept = idx >= 0 ? items.slice(0, idx + 1) : entry.parentId ? items : [];
-      const dropped = items.length - kept.length;
-      // info 编辑重发等空分叉：无摘要或未丢弃消息时不生成压缩卡
-      if (!entry.summary.trim()) {
-        items = kept;
-        continue;
-      }
-      items = [
-        ...kept,
-        buildSummaryMessage(entry, {
-          summary: entry.summary,
-          level: 'branch',
-          compressedCount: dropped,
-          keptCount: kept.length,
-          superseded: false,
-        }),
-      ];
+      // info 分叉折叠走共享判定核心（锚点定位 / 保留区 / 空摘要跳过唯一语义源）
+      const decision = decideBranchFold(items, entry, (item) => item.entryId);
+      items = decision.card
+        ? [
+            ...decision.kept,
+            buildSummaryMessage(entry, {
+              summary: entry.summary,
+              level: 'branch',
+              compressedCount: decision.card.compressedCount,
+              keptCount: decision.card.keptCount,
+              superseded: false,
+            }),
+          ]
+        : [...decision.kept];
       continue;
     }
     if (entry.kind === 'reset_boundary') {

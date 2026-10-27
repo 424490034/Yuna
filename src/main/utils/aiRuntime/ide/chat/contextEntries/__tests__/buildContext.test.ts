@@ -180,6 +180,111 @@ describe('buildContext · 压缩遮蔽', () => {
   });
 });
 
+describe('buildContext · 分叉投影', () => {
+  /** 构造「分叉前消息 + 被弃消息 + 分叉记录 + 新分支消息」的条目序列 */
+  function branchEntries(summary: string): ContextEntry[] {
+    return [
+      messageEntry('m1', 'user', '分叉前的提问'),
+      messageEntry('m2', 'assistant', '被弃的回答'),
+      messageEntry('m3', 'user', '被弃的追问'),
+      {
+        id: 'br',
+        parentId: 'm1',
+        timestamp: 4,
+        version: 1,
+        kind: 'branch_summary',
+        summary,
+      },
+      messageEntry('m4', 'user', '新分支的提问'),
+    ];
+  }
+
+  it('分叉点之后的消息被摘要卡替换，新分支消息保留', () => {
+    const result = buildContext(branchEntries('分叉摘要'));
+    expect(result.messages).toEqual([
+      { role: 'user', content: '分叉前的提问' },
+      { role: 'user', content: '分叉摘要' },
+      { role: 'user', content: '新分支的提问' },
+    ]);
+  });
+
+  it('被弃的非摘要条目进入遮蔽清单且原条目仍在库中', () => {
+    const entries = branchEntries('分叉摘要');
+    const result = buildContext(entries);
+    expect(result.shadowedEntryIds).toEqual(['m2', 'm3']);
+    expect(entries).toHaveLength(5);
+  });
+
+  it('摘要卡归属分叉条目（appliedEntryIds 含 br 且不含被弃条目）', () => {
+    const result = buildContext(branchEntries('分叉摘要'));
+    expect(result.appliedEntryIds).toEqual(['m1', 'br', 'm4']);
+  });
+
+  it('parentId 为 null 时从根分叉（仅摘要卡与新分支消息）', () => {
+    const entries: ContextEntry[] = [
+      messageEntry('m1', 'user', '旧提问'),
+      { id: 'br', parentId: null, timestamp: 2, version: 1, kind: 'branch_summary', summary: '根分叉摘要' },
+      messageEntry('m2', 'user', '新提问'),
+    ];
+    const result = buildContext(entries);
+    expect(result.messages).toEqual([
+      { role: 'user', content: '根分叉摘要' },
+      { role: 'user', content: '新提问' },
+    ]);
+    expect(result.shadowedEntryIds).toEqual(['m1']);
+  });
+
+  it('空摘要分叉不生成卡片（仅截断到分叉点）', () => {
+    const result = buildContext(branchEntries('   '));
+    expect(result.messages).toEqual([
+      { role: 'user', content: '分叉前的提问' },
+      { role: 'user', content: '新分支的提问' },
+    ]);
+    expect(result.shadowedEntryIds).toEqual(['m2', 'm3']);
+  });
+
+  it('parentId 未命中时全保留且追加摘要卡（不静默失效）', () => {
+    const entries: ContextEntry[] = [
+      messageEntry('m1', 'user', '旧提问'),
+      { id: 'br', parentId: 'ghost', timestamp: 2, version: 1, kind: 'branch_summary', summary: '幽灵分叉摘要' },
+    ];
+    const result = buildContext(entries);
+    expect(result.messages).toEqual([
+      { role: 'user', content: '旧提问' },
+      { role: 'user', content: '幽灵分叉摘要' },
+    ]);
+    expect(result.shadowedEntryIds).toEqual([]);
+  });
+
+  it('分叉投影与压缩折叠叠加时保持派生纯函数语义', () => {
+    const entries: ContextEntry[] = [
+      messageEntry('m1', 'user', '旧提问'),
+      messageEntry('m2', 'assistant', '旧回答'),
+      {
+        id: 'k1',
+        parentId: 'm2',
+        timestamp: 3,
+        version: 1,
+        kind: 'compaction',
+        summary: '历史摘要',
+        firstKeptEntryId: 'm2',
+        tokensBefore: 900,
+      },
+      { id: 'br', parentId: 'k1', timestamp: 4, version: 1, kind: 'branch_summary', summary: '分叉摘要' },
+      messageEntry('m3', 'user', '新提问'),
+    ];
+    const first = buildContext(entries);
+    const second = buildContext(entries);
+    expect(first).toEqual(second);
+    expect(first.messages).toEqual([
+      { role: 'user', content: '历史摘要' },
+      { role: 'user', content: '分叉摘要' },
+      { role: 'user', content: '新提问' },
+    ]);
+    expect(first.shadowedEntryIds).toEqual(['m1', 'm2']);
+  });
+});
+
 describe('buildContext · 裁剪替换', () => {
   /** 构造「一条消息 + 一条裁剪记录」的条目序列 */
   function trimEntries(placeholder?: string): ContextEntry[] {

@@ -14,12 +14,14 @@ import {
 import { countApproxTokensDetailed } from './localApproximationCore';
 import {
   buildCountTokensRequest,
+  createAbortableDelay,
   createRateLimiter,
   defaultFetchImpl,
   executeCountTokensRequest,
   type AnthropicCountContentBlock,
   type AnthropicCountMessage,
   type AnthropicFetchImpl,
+  type CountTokensExecution,
   type CountTokensFailureKind,
 } from './anthropicCountTokensRequest';
 
@@ -30,6 +32,20 @@ const SERVER_TOOL_TYPE_PREFIXES: readonly string[] = [
   'code_execution',
   'tool_search',
 ];
+
+/** 429 退避重试配置 */
+export interface CountTokensRetry429Options {
+  /** 最大重试次数（不含首次请求） */
+  maxRetries?: number;
+  /** 退避基数（毫秒；第 n 次重试等待 基数 × 2^(n-1)） */
+  baseDelayMs?: number;
+}
+
+/** 429 退避重试默认值（基数 500ms、上限 3 次） */
+const DEFAULT_RETRY_429: Required<CountTokensRetry429Options> = {
+  maxRetries: 3,
+  baseDelayMs: 500,
+};
 
 /** 官方端点后端构造参数 */
 export interface AnthropicCountTokensBackendOptions {
@@ -49,6 +65,14 @@ export interface AnthropicCountTokensBackendOptions {
   system?: string;
   /** 工具定义（与常规轮同源） */
   tools?: readonly unknown[];
+  /** 429 退避重试配置（缺省用默认值） */
+  retry429?: CountTokensRetry429Options;
+}
+
+/** 单次调用附加选项 */
+export interface CountMessagesCallOptions {
+  /** 外部中止信号（中止后停止重试并降级） */
+  signal?: AbortSignal;
 }
 
 /** 官方端点后端（异步计数，含降级结论） */
@@ -57,6 +81,7 @@ export interface AnthropicCountTokensBackend extends Omit<TokenCounterBackend, '
   countMessages(
     messages: readonly AnthropicCountMessage[],
     context: TokenCountContext,
+    callOptions?: CountMessagesCallOptions,
   ): Promise<TokenCountOutcome>;
 }
 
@@ -176,19 +201,22 @@ function degradeToApproximation(
     tokens: approximation.tokens,
     level: 'local-approx',
     exact: false,
+    source: 'bpe-lite',
     degradeReason: reason,
   };
 }
 
-/** 记录失败分类（只输出分类，不输出凭据与请求体） */
-function logCountTokensFailure(kind: CountTokensFailureKind): void {
-  console.debug(`[tokenizer] 官方 count_tokens 调用失败：${kind}`);
+/** 记录失败分类（只输出分类与重试次数，不输出凭据与请求体） */
+function logCountTokensFailure(kind: CountTokensFailureKind, retryCount: number): void {
+  const retryNote = retryCount > 0 ? `（429 退避重试 ${retryCount} 次后仍失败）` : '';
+  console.debug(`[tokenizer] 官方 count_tokens 调用失败：${kind}${retryNote}`);
 }
 
 /**
  * 创建官方计数端点后端
  *
- * 限流闸在实例内共享，超时与失败统一降级到本地近似层。
+ * 限流闸在实例内共享；429 时在限流闸外层做指数退避重试（可被中止信号打断），
+ * 重试耗尽才降级；超时与其他失败统一降级到本地近似层。
  */
 export function createAnthropicCountTokensBackend(
   options: AnthropicCountTokensBackendOptions,
@@ -199,6 +227,7 @@ export function createAnthropicCountTokensBackend(
   const minIntervalMs = options.minIntervalMs ?? 1000;
   const timeoutMs = options.timeoutMs ?? 5000;
   const fetchImpl = options.fetchImpl ?? defaultFetchImpl;
+  const retry429 = { ...DEFAULT_RETRY_429, ...options.retry429 };
   const acquireSlot = createRateLimiter(minIntervalMs);
 
   const backend: AnthropicCountTokensBackend = {
@@ -208,28 +237,54 @@ export function createAnthropicCountTokensBackend(
     isAvailable(): boolean {
       return baseUrl.trim().length > 0 && apiKey.trim().length > 0;
     },
-    async countMessages(messages, context) {
+    async countMessages(messages, context, callOptions) {
+      const signal = callOptions?.signal;
       if (!backend.isAvailable(context)) {
         return degradeToApproximation(messages, TokenDegradeReason.BackendUnavailable);
+      }
+      if (signal?.aborted) {
+        return degradeToApproximation(messages, TokenDegradeReason.OfficialApiError);
       }
       const countable = filterCountableMessages(messages);
       if (countable.length === 0) {
         return degradeToApproximation(messages, TokenDegradeReason.OfficialApiError);
       }
-      await acquireSlot();
-      const request = buildCountTokensRequest({
-        baseUrl,
-        apiKey,
-        model: context.modelId || defaultModelId,
-        messages: countable,
-        ...(options.system ? { system: options.system } : {}),
-        ...(options.tools && options.tools.length > 0 ? { tools: options.tools } : {}),
-      });
-      const execution = await executeCountTokensRequest(request, fetchImpl, timeoutMs);
-      if (execution.success) {
-        return { tokens: execution.tokens, level: 'official-api', exact: true };
+      /** 单次尝试：固定间隔限流闸 + 请求执行（退避重试在其外层） */
+      const attemptOnce = async (): Promise<CountTokensExecution> => {
+        await acquireSlot();
+        const request = buildCountTokensRequest({
+          baseUrl,
+          apiKey,
+          model: context.modelId || defaultModelId,
+          messages: countable,
+          ...(options.system ? { system: options.system } : {}),
+          ...(options.tools && options.tools.length > 0 ? { tools: options.tools } : {}),
+        });
+        return executeCountTokensRequest({
+          request,
+          fetchImpl,
+          timeoutMs,
+          ...(signal ? { signal } : {}),
+        });
+      };
+      let execution = await attemptOnce();
+      let retryCount = 0;
+      while (execution.kind === 'rate-limited' && retryCount < retry429.maxRetries) {
+        // info 指数退避（基数 × 2^(n-1)），等待期间或等待后被中止即停止重试
+        const completed = await createAbortableDelay(
+          retry429.baseDelayMs * 2 ** retryCount,
+          signal,
+        );
+        if (!completed) {
+          break;
+        }
+        retryCount += 1;
+        execution = await attemptOnce();
       }
-      logCountTokensFailure(execution.kind);
+      if (execution.success) {
+        return { tokens: execution.tokens, level: 'official-api', exact: true, source: 'anthropic-count-tokens' };
+      }
+      logCountTokensFailure(execution.kind, retryCount);
       const reason =
         execution.kind === 'timeout'
           ? TokenDegradeReason.OfficialApiTimeout

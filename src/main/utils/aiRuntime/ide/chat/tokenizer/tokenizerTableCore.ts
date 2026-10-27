@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import type { TokenizerFamily } from './tokenizerTypes';
+import { TokenDegradeReason, type TokenizerFamily } from './tokenizerTypes';
 
 /** 词表缓存目录环境变量名 */
 export const TOKENIZER_TABLE_DIR_ENV = 'YUAN_TOKENIZER_TABLE_DIR';
@@ -27,15 +27,17 @@ export interface TokenizerTableEntry {
   fileName: string;
   /** 官方下载地址 */
   url: string;
-  /** 登记的 SHA-256 摘要（空串表示未登记） */
+  /** 登记的 SHA-256 摘要（空串表示未登记，表视为未验证） */
   sha256: string;
+  /** 版本级表 id（缺省以族名作为表 id；目录路由按该 id 声明） */
+  tableId?: string;
 }
 
 /** 词表校验结论 */
 export interface TokenizerTableVerifyResult {
   /** 是否校验通过 */
   ok: boolean;
-  /** 未通过原因（missing / sha256-mismatch） */
+  /** 未通过原因（missing / table-unverified / sha-mismatch） */
   reason?: string;
 }
 
@@ -171,7 +173,10 @@ export function computeFileSha256(filePath: string): string {
 }
 
 /**
- * 校验指定族的词表：文件缺失判为 missing，摘要不符判为 sha256-mismatch
+ * 校验指定族的词表：文件缺失判为 missing，摘要未登记判为未验证，摘要不符判为不符
+ *
+ * 空 SHA 不再视为校验通过：未登记摘要的表一律按未验证处理，
+ * 由计量门面降级到近似层并携带可观测原因。
  */
 export function verifyTokenizerTable(entry: TokenizerTableEntry): TokenizerTableVerifyResult {
   const filePath = resolveTokenizerTablePath(entry.family);
@@ -179,13 +184,39 @@ export function verifyTokenizerTable(entry: TokenizerTableEntry): TokenizerTable
     return { ok: false, reason: 'missing' };
   }
   if (!entry.sha256) {
-    return { ok: true };
+    return { ok: false, reason: TokenDegradeReason.TableUnverified };
   }
   const actual = computeFileSha256(filePath);
   if (actual !== entry.sha256) {
-    return { ok: false, reason: 'sha256-mismatch' };
+    return { ok: false, reason: TokenDegradeReason.ShaMismatch };
   }
   return { ok: true };
+}
+
+/**
+ * 按表 id 查找表项（未显式声明 tableId 的族级表以族名作为表 id）
+ */
+export function findTokenizerTableEntryByTableId(tableId: string): TokenizerTableEntry | null {
+  const normalized = tableId.trim().toLowerCase();
+  const entry = TOKENIZER_TABLE_ENTRIES.find(
+    (item) => (item.tableId ?? item.family) === normalized,
+  );
+  return entry ? { ...entry } : null;
+}
+
+/**
+ * 判定表 id 对应的本地词表是否就位
+ *
+ * 用于观测「目录按版本声明」与「本地实际提供」的差异：
+ * 未登记本地表项的表 id（如 Claude 版本级表）恒为未提供。
+ */
+export function isTokenizerTableProvidedForTableId(tableId: string): boolean {
+  const entry = findTokenizerTableEntryByTableId(tableId);
+  if (!entry) {
+    return false;
+  }
+  const filePath = resolveTokenizerTablePath(entry.family);
+  return filePath !== null && existsSync(filePath);
 }
 
 /**

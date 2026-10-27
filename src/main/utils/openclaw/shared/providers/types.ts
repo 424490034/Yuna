@@ -66,6 +66,8 @@ export interface ProviderConfig {
   headers?: Record<string, string>;
   // info Provider 级 HTTP(S) 代理（如 http://127.0.0.1:7890 / socks5://host:port；空走 session 默认代理）
   proxyUrl?: string;
+  // info Anthropic 接口版本覆盖（opt-in，如 2026-10-21；缺省 2023-06-01）
+  anthropicApiVersion?: string;
   model?: string;
   fallbackModels?: string[];
   fallbackProviderIds?: string[];
@@ -140,6 +142,8 @@ export interface ProviderAccount {
   headers?: Record<string, string>;
   // info Provider 级 HTTP(S) 代理（如 http://127.0.0.1:7890 / socks5://host:port；空走 session 默认代理）
   proxyUrl?: string;
+  // info Anthropic 接口版本覆盖（opt-in，如 2026-10-21；缺省 2023-06-01）
+  anthropicApiVersion?: string;
   model?: string;
   fallbackModels?: string[];
   fallbackAccountIds?: string[];
@@ -154,6 +158,10 @@ export interface ProviderAccount {
     enableVision?: boolean;
     /** IDE 存量迁移标记：来源本地 provider id（yunaProviderMigration 写入） */
     migratedFromProviderId?: string;
+    /** 轮转白名单（opt-in）：声明的账户 id 集合外，兄弟账户不参与鉴权轮转 */
+    rotationKeyAllowlist?: string[];
+    /** 主 Key 回收开关（opt-in）：轮转出去的流量在主 Key 排名胜出（恢复健康）时回切 */
+    rotationReclaimPrimaryKey?: boolean;
   };
   createdAt: string;
   updatedAt: string;

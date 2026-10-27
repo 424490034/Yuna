@@ -73,7 +73,30 @@ async function readHeaderLine(file: string): Promise<string> {
   }
 }
 
-/** 枚举会话文件 */
+/** 解析真实路径（不可解析时回落绝对路径解析，供去重键兜底） */
+async function realpathOrResolve(target: string): Promise<string> {
+  try {
+    return await fs.realpath(target);
+  } catch {
+    return path.resolve(target);
+  }
+}
+
+/** 判定子路径真实路径是否位于根真实路径内（相等视为不在内） */
+function isInsideRoot(rootReal: string, childReal: string): boolean {
+  const rel = path.relative(rootReal, childReal);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+/**
+ * 枚举会话文件
+ *
+ * 符号链接口径：
+ * - 桶级（workspaceKey）：目录链接按 realpath 跟随，同一真实目录只扫一次；
+ *   真实路径越出根（指向根外）即跳过，防符号链接导致越界列举；
+ * - 文件级（转录）：符号链接转录正常发现（不因 isFile 失败漏掉），
+ *   同一物理文件经多个路径可达时按 realpath 只保留首个。
+ */
 async function listSessionFiles(root: string): Promise<string[]> {
   const files: string[] = [];
   let workspaces: Dirent[];
@@ -82,9 +105,27 @@ async function listSessionFiles(root: string): Promise<string[]> {
   } catch {
     return files;
   }
+  // 根真实路径：越界判定与去重的基准
+  const rootReal = await realpathOrResolve(root);
+  // 已扫描桶的真实路径集合（别名桶去重）
+  const seenBuckets = new Set<string>();
+  // 已接受文件的真实路径集合（别名转录去重）
+  const seenFiles = new Set<string>();
   for (const workspace of workspaces) {
-    if (!workspace.isDirectory()) continue;
+    // 目录与目录符号链接均为合法桶；其余类型跳过
+    if (!workspace.isDirectory() && !workspace.isSymbolicLink()) continue;
     const dir = path.join(root, workspace.name);
+    // 桶真实路径：不可解析（悬空）或越出根即跳过
+    let bucketReal: string;
+    try {
+      bucketReal = await fs.realpath(dir);
+    } catch {
+      continue;
+    }
+    if (!isInsideRoot(rootReal, bucketReal)) continue;
+    // 同一真实目录已被扫描（桶别名）即跳过
+    if (seenBuckets.has(bucketReal)) continue;
+    seenBuckets.add(bucketReal);
     let entries: Dirent[];
     try {
       entries = await fs.readdir(dir, { withFileTypes: true });
@@ -92,9 +133,15 @@ async function listSessionFiles(root: string): Promise<string[]> {
       continue;
     }
     for (const entry of entries) {
-      if (entry.isFile() && entry.name.endsWith('.jsonl')) {
-        files.push(path.join(dir, entry.name));
-      }
+      // 普通文件与文件符号链接均为合法转录
+      if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+      if (!entry.name.endsWith('.jsonl')) continue;
+      const file = path.join(dir, entry.name);
+      // 同一物理文件（含符号链接别名）只保留首个路径
+      const fileReal = await realpathOrResolve(file);
+      if (seenFiles.has(fileReal)) continue;
+      seenFiles.add(fileReal);
+      files.push(file);
     }
   }
   return files;

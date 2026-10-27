@@ -6,6 +6,8 @@
  * 这里按 hunk 行前缀（空格上下文 / - 旧 / + 新）重建两侧全文。
  */
 
+import { classifyUnifiedDiffLines } from './unifiedDiffLines';
+
 export type AgentDiffSides = {
 	original: string;
 	modified: string;
@@ -17,36 +19,33 @@ export const EMPTY_AGENT_DIFF_SIDES: AgentDiffSides = { original: '', modified: 
 /**
  * 从 unified diff 文本重建 original / modified。
  * 仅取第一个文件的 patch（git:diffPreview 按单文件返回）；
+ * 行归属由 hunk 感知分类给出：hunk 内以 `---`/`+++` 开头的内容行（SQL 注释、
+ * Markdown 分隔线等）按删除/新增归侧，不会被误当作文件头丢弃；
  * 非 unified 格式或无 hunk 时返回空对。
+ * @param diffText 单文件 unified diff 文本
+ * @returns 两侧全文对
  */
 export function splitUnifiedDiffToSides(diffText: string): AgentDiffSides {
 	const lines = diffText.split('\n');
+	const kinds = classifyUnifiedDiffLines(lines);
+	const firstHunkIndex = kinds.indexOf('hunk');
+	if (firstHunkIndex === -1) {
+		return EMPTY_AGENT_DIFF_SIDES;
+	}
 	const originalLines: string[] = [];
 	const modifiedLines: string[] = [];
-	let sawHunkHeader = false;
-	let sawFileContent = false;
-
-	for (const line of lines) {
-		if (line.startsWith('diff --git ') || line.startsWith('index ') || line.startsWith('--- ') || line.startsWith('+++ ')) {
+	for (let i = firstHunkIndex + 1; i < lines.length; i++) {
+		const kind = kinds[i];
+		const line = lines[i] ?? '';
+		// 后续 hunk 头与元信息行不参与重建；hunk 内容行按种类归侧
+		if (kind === 'hunk' || kind === 'meta' || kind === 'skip') {
 			continue;
 		}
-		if (line.startsWith('@@')) {
-			sawHunkHeader = true;
-			sawFileContent = true;
-			continue;
-		}
-		if (!sawHunkHeader) {
-			continue;
-		}
-		// info "\ No newline at end of file" 标记不影响行内容重建
-		if (line.startsWith('\\')) {
-			continue;
-		}
-		if (line.startsWith('+')) {
+		if (kind === 'add') {
 			modifiedLines.push(line.slice(1));
 			continue;
 		}
-		if (line.startsWith('-')) {
+		if (kind === 'del') {
 			originalLines.push(line.slice(1));
 			continue;
 		}
@@ -55,8 +54,7 @@ export function splitUnifiedDiffToSides(diffText: string): AgentDiffSides {
 		originalLines.push(contextText);
 		modifiedLines.push(contextText);
 	}
-
-	if (!sawFileContent) {
+	if (originalLines.length === 0 && modifiedLines.length === 0) {
 		return EMPTY_AGENT_DIFF_SIDES;
 	}
 	return {

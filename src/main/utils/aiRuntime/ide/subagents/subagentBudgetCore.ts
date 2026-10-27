@@ -85,17 +85,24 @@ interface BudgetPrepareStepResult {
  * - 预算禁用时返回 undefined（调用方条件展开，不挂 prepareStep）
  * - 达到通知起点后每步请求尾部追加收尾通知（每步重复注入保证存在，
  *   因 prepareStep 修改不落对话历史，仅注入当步请求）
+ * - 可选 priorSteps 供给跨轮已消耗步数（yield 恢复续跑后预算延续累计，
+ *   纯等待轮不计入，由调用方账本保证）
  * @param maxSteps 解析后的工具步数上限
+ * @param options 跨轮累计选项（priorSteps：已完成轮的消耗步数供给器）
  */
 export function buildSubagentBudgetPrepareStep(
   maxSteps: number,
+  options?: { priorSteps?: () => number },
 ): ((params: BudgetPrepareStepParams) => BudgetPrepareStepResult | undefined) | undefined {
   const budget = resolveSubagentStepBudget(maxSteps);
   if (!budget) {
     return undefined;
   }
   return ({ messages, steps }) => {
-    const completedSteps = Array.isArray(steps) ? steps.length : 0;
+    // info 通知判定按累计消耗步数（跨轮延续；未供 priorSteps 时与单轮语义一致）
+    const priorSteps = options?.priorSteps?.() ?? 0;
+    const completedSteps =
+      priorSteps + (Array.isArray(steps) ? steps.length : 0);
     if (!shouldInjectSubagentBudgetNotice(completedSteps, budget)) {
       return undefined;
     }
@@ -106,5 +113,71 @@ export function buildSubagentBudgetPrepareStep(
         { role: 'user', content: buildSubagentBudgetNotice(completedSteps, budget) },
       ],
     };
+  };
+}
+
+/** 跨轮步预算只读快照 */
+export interface SubagentRoundBudgetSnapshot {
+  /** 已消耗步数（跨轮累计；纯等待轮不计） */
+  consumedSteps: number;
+  /** yield 待决中（轮末产出等待调用方取回） */
+  yieldPending: boolean;
+  /** 已发生的 yield 恢复续跑轮数 */
+  yieldResumedRounds: number;
+}
+
+/** 跨轮步预算账本（yield 待决暂停计数：纯等待轮不计步，恢复后继续累计） */
+export interface SubagentCrossRoundBudget {
+  /** 记录一轮实际执行的步数（yield 待决期间不计入，纯等待轮不计步） */
+  recordRound(completedSteps: number): void;
+  /** 当前累计消耗步数 */
+  consumedSteps(): number;
+  /** 进入 yield 待决（轮末产出等待调用方取回） */
+  beginYieldPending(): void;
+  /** 结束 yield 待决（恢复执行） */
+  endYieldPending(): void;
+  /** yield 恢复续跑许可（硬上限内占用一个名额；超限返回 false，防无限 yield 循环） */
+  tryResumeAfterYield(): boolean;
+  /** 导出只读快照 */
+  snapshot(): SubagentRoundBudgetSnapshot;
+}
+
+/**
+ * 创建子代理跨轮步预算账本
+ * @param maxYieldResumedRounds yield 恢复续跑轮数硬上限（防无限 yield 循环）
+ */
+export function createSubagentCrossRoundBudget(
+  maxYieldResumedRounds: number,
+): SubagentCrossRoundBudget {
+  let consumed = 0;
+  let yieldPending = false;
+  let resumedRounds = 0;
+  return {
+    recordRound(completedSteps) {
+      // info 待决期间的记录直接忽略：等待调用方取回产出的纯等待轮不消耗预算
+      if (yieldPending || !Number.isFinite(completedSteps) || completedSteps <= 0) {
+        return;
+      }
+      consumed += Math.floor(completedSteps);
+    },
+    consumedSteps: () => consumed,
+    beginYieldPending: () => {
+      yieldPending = true;
+    },
+    endYieldPending: () => {
+      yieldPending = false;
+    },
+    tryResumeAfterYield() {
+      if (resumedRounds >= Math.max(0, Math.floor(maxYieldResumedRounds))) {
+        return false;
+      }
+      resumedRounds += 1;
+      return true;
+    },
+    snapshot: () => ({
+      consumedSteps: consumed,
+      yieldPending,
+      yieldResumedRounds: resumedRounds,
+    }),
   };
 }

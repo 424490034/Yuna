@@ -8,6 +8,7 @@ import { BochaProvider } from './api/BochaProvider';
 import { QueritProvider } from './api/QueritProvider';
 import { FetchProvider } from './api/FetchProvider';
 import { JinaProvider } from './api/JinaProvider';
+import { DeepseekProvider } from './api/DeepseekProvider';
 
 /**
  * Provider 构造函数类型
@@ -28,4 +29,5 @@ export const WEB_SEARCH_PROVIDER_REGISTRY: Record<WebSearchProviderId, WebSearch
   querit: QueritProvider,
   fetch: FetchProvider,
   jina: JinaProvider,
+  deepseek: DeepseekProvider,
 };

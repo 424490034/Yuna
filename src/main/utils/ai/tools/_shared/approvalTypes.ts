@@ -85,4 +85,6 @@ export interface ToolApprovalRespondPayload {
   toolName?: string;
   // info 原始工具入参（registry 路径恢复对话时透传）
   toolArgs?: Record<string, unknown>;
+  // info 审批作用域（session=本会话内同类操作免审批；缺省 once 仅本次生效）
+  scope?: 'session';
 }

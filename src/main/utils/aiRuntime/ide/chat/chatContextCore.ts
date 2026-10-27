@@ -19,6 +19,10 @@ import {
   DEFAULT_PROTECTED_TRIM_MATCHERS,
   isProtectedTrimResult,
 } from './toolTrimGuardCore';
+// info 无用结果置空判定（protectedResult 在轮内裁剪 elide 决策点消费；计划读保护经该入口接线）
+import { shouldElideUselessResult } from './compactionGuardCore';
+// info 计划相关工具结果保护（计划族工具/计划路径读取/计划路径命令产物）
+import { isPlanProtectedToolResult } from './planProtectedResultCore';
 // info AI SDK 消息类型（仅类型导入；轮内 step 边界裁剪作用于 ModelMessage 形态）
 import type { ModelMessage } from 'ai';
 // info @import 路径解析与 home 基准（纯路径运算 + 环境读取；文件 IO 经 loader 注入）
@@ -1079,6 +1083,21 @@ export const MID_TURN_TRIM_CACHE_WARM_SUFFIX_TOKENS = 8_000;
 /** 轮内裁剪热前缀空闲冲刷窗口（缓存 TTL 之外才允许改写热前缀；90min > Anthropic 1h 保留） */
 export const MID_TURN_TRIM_IDLE_FLUSH_MS = 90 * 60_000;
 
+/**
+ * 轮内裁剪回看位置余量（1）：
+ * 与既有 lookbackMinIdx 判定同源（候选 msgIdx ≥ messages.length - lookback 才允许改写），
+ * 经 shouldElideUselessResult 的 lookbackMargin 参数复现，保证非计划内容裁剪行为零变化。
+ */
+export const MID_TURN_TRIM_LOOKBACK_MARGIN = 1;
+
+/** 轮内裁剪计划读保护上下文（存在时计划相关工具结果不参与置空） */
+export interface MidTurnTrimPlanProtection {
+  /** 工作区根（相对路径解析基准） */
+  workspaceRoot: string;
+  /** 计划保护根（计划目录/既有计划文件绝对路径） */
+  planRoots: readonly string[];
+}
+
 /** 轮内裁剪入参（token 上限与工具结果总预算，与轮启动压缩同口径） */
 export interface MidTurnTrimOptions {
   /** 历史发送 token 上限（computeCompactTokenLimit 结果） */
@@ -1103,6 +1122,8 @@ export interface MidTurnTrimOptions {
    * undefined = 无约束。
    */
   cacheLookbackPositions?: number;
+  /** 计划读保护上下文（计划执行期传入；缺省时无计划保护，行为与既有完全一致） */
+  planProtection?: MidTurnTrimPlanProtection;
 }
 
 /** 轮内裁剪结果（copy-on-write：仅被裁剪的消息替换为新引用，其余消息保持原引用） */
@@ -1147,9 +1168,24 @@ export function compactModelMessagesForStep(
     toolName: string;
     tokens: number;
     chars: number;
+    /** 配对 tool-call 的调用参数（计划读保护按参数判定；缺省形态无参数） */
+    args?: Record<string, unknown>;
   }
   const candidates: ToolCandidate[] = [];
   let toolResultTokens = 0;
+  // info 工具调用参数索引（toolCallId → input）：计划读保护需读路径参数，
+  // info 仅计划保护上下文存在时构建（无保护路径零开销，行为与既有完全一致）
+  const callInputsById = new Map<string, unknown>();
+  if (options.planProtection) {
+    for (const m of messages) {
+      if (m.role !== 'assistant' || typeof m.content === 'string') continue;
+      for (const part of m.content) {
+        if (part.type === 'tool-call') {
+          callInputsById.set(part.toolCallId, part.input);
+        }
+      }
+    }
+  }
   // info 最后一条 tool 消息的下标（其全部结果视为最新轮，恒保留不裁）
   let lastToolMessageIdx = -1;
   for (let i = 0; i < messages.length; i += 1) {
@@ -1160,12 +1196,16 @@ export function compactModelMessagesForStep(
       if (part.type !== 'tool-result' || part.output.type !== 'text') return;
       toolResultTokens += estimateTextTokens(part.output.value);
       if (part.output.value.startsWith(MID_TURN_TRIM_MARKER)) return;
+      const rawInput = callInputsById.get(part.toolCallId);
       candidates.push({
         msgIdx: i,
         partIdx: j,
         toolName: part.toolName,
         tokens: estimateTextTokens(part.output.value),
         chars: part.output.value.length,
+        ...(rawInput !== undefined && typeof rawInput === 'object' && rawInput !== null
+          ? { args: rawInput as Record<string, unknown> }
+          : {}),
       });
     });
   }
@@ -1193,10 +1233,6 @@ export function compactModelMessagesForStep(
   // info 允许改写热前缀：硬超窗（必须腾空间）或缓存已冷（空闲超 TTL，改写免费）
   const allowWarm = hardOver || options.cacheCold === true;
   // info lookback 下限：仅允许改写最近 cacheLookbackPositions 条之内的候选（保下一请求缓存查找可达）
-  const lookbackMinIdx =
-    options.cacheLookbackPositions !== undefined
-      ? Math.max(0, messages.length - options.cacheLookbackPositions)
-      : 0;
   // info 后缀 token 表：suffix[i] = 下标 i 之后全部消息 token 合计（自尾向前累加）
   const suffixTokens: number[] | null =
     warmThreshold === undefined
@@ -1220,14 +1256,33 @@ export function compactModelMessagesForStep(
     ) {
       break;
     }
-    // info 缓存冷时改写免费：跳过一切缓存守卫（lookback/热前缀）激进裁剪
-    if (
-      !allowWarm &&
-      (cand.msgIdx < lookbackMinIdx ||
-        (suffixTokens !== null &&
-          suffixTokens[cand.msgIdx] > (warmThreshold as number)))
-    ) {
-      // info 热前缀候选 / lookback 之外 + 缓存热：跳过（仅裁冷尾部，避免改写已发缓存前缀）
+    // info 无用结果置空判定（纯函数，elide 决策点）：
+    // info 计划读保护（protectedResult）+ 热前缀守卫 + lookback 约束统一收敛；
+    // info 守卫口径经 warmSuffixTokens/lookbackMargin 显式透传，非计划内容决策与既有实现逐字节一致
+    const elide = shouldElideUselessResult({
+      // 候选之后剩余位置数（provider 位置计数口径的消息数近似）
+      suffixPositions: messages.length - 1 - cand.msgIdx,
+      ...(options.cacheLookbackPositions !== undefined
+        ? { lookback: options.cacheLookbackPositions }
+        : {}),
+      idledPastCacheLifetime: options.cacheCold === true,
+      ...(suffixTokens !== null ? { suffixTokens: suffixTokens[cand.msgIdx] } : {}),
+      // 计划保护：计划族工具/计划路径读取/计划路径命令产物永不置空（缺省无保护上下文即 false）
+      protectedResult: isPlanProtectedToolResult({
+        tool: cand.toolName,
+        ...(cand.args ? { args: cand.args } : {}),
+        ...(options.planProtection?.workspaceRoot !== undefined
+          ? { workspaceRoot: options.planProtection.workspaceRoot }
+          : {}),
+        ...(options.planProtection ? { planRoots: options.planProtection.planRoots } : {}),
+      }),
+      // 轮内守卫口径：阈值显式透传（null=无守卫），余量 1 与既有 lookbackMinIdx 判定同源
+      warmSuffixTokens: warmThreshold === undefined ? null : warmThreshold,
+      ...(allowWarm ? { allowWarmRewrite: true } : {}),
+      lookbackMargin: MID_TURN_TRIM_LOOKBACK_MARGIN,
+    });
+    if (!elide) {
+      // info 受保护结果 / 热前缀候选 / lookback 之外：跳过（仅裁冷尾部，避免改写已发缓存前缀）
       continue;
     }
     const placeholder = buildMidTurnTrimPlaceholder(cand.toolName, cand.chars);
