@@ -4,6 +4,8 @@
 // info L6: 配合 retryAsync 使用，streamChat 每次重试时读取当前 Key
 
 import { aiLogger } from '../../logger';
+// info 池相关日志脱敏（key 仅保留尾 4 位）
+import { maskKeyTail } from './keyPrivacy';
 
 // info Key 健康状态
 interface KeyState {
@@ -173,12 +175,12 @@ export class ApiKeyRotator {
     }).length;
   }
 
-  // info 调试用：获取所有 Key 状态（脱敏，仅前 8 字符）
-  debugState(): Array<{ index: number; keyPrefix: string; failures: number; lastFailedAgoMs: number }> {
+  // info 调试用：获取所有 Key 状态（脱敏，仅尾 4 位）
+  debugState(): Array<{ index: number; keyTail: string; failures: number; lastFailedAgoMs: number }> {
     const now = Date.now();
     return this.states.map((s, i) => ({
       index: i,
-      keyPrefix: s.key.slice(0, 8) + '***',
+      keyTail: maskKeyTail(s.key),
       failures: s.failureCount,
       lastFailedAgoMs: s.lastFailedAt > 0 ? now - s.lastFailedAt : 0,
     }));
