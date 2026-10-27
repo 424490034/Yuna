@@ -8,7 +8,9 @@
 // info 结构化轮次协议（partialTurn 序列化形态；纯协议模块无 IO 依赖）
 import {
 	parseAgentAssistantPayload,
+	type AgentAssistantPart,
 	type AgentAssistantPayload,
+	type AgentAssistantReasoningBlock,
 	type AgentAssistantToolPart,
 	type AgentToolResultContent,
 } from './structuredAssistantCore';
@@ -284,6 +286,13 @@ export function reconcilePendingInteractions(
 /** 回放目标构建器最小结构接口（与 StructuredTurnBuilder 结构兼容，避免模块耦合） */
 export type GateResumeReplayBuilder = {
 	appendText(text: string): void;
+	appendReasoning(options: {
+		text: string;
+		signature?: string;
+		redactedData?: string;
+		model?: string;
+	}): void;
+	markStepBoundary(): void;
 	pushTool(
 		toolUseId: string,
 		name: string,
@@ -318,9 +327,47 @@ export function findPendingToolPart(
 	return null;
 }
 
+/** 读取回放项步号（畸形/缺省按 0；构建器步号从 0 起） */
+function replayStepOf(item: { step?: number }): number {
+	const step = item.step;
+	return typeof step === 'number' && Number.isFinite(step) ? step : 0;
+}
+
+/** 回放单个 part（文本合并与工具登记/结果回填；未完成块保持中断语义） */
+function replayPartIntoBuilder(
+	builder: GateResumeReplayBuilder,
+	part: AgentAssistantPart,
+): void {
+	if (part.type === 'text') {
+		builder.appendText(part.text);
+		return;
+	}
+	builder.pushTool(part.toolUseId, part.name, part.args, part.resultStructured);
+	if (part.result !== '') {
+		builder.fillResult(part.toolUseId, part.result, part.success, part.resultStructured);
+	}
+}
+
+/** 回放单个 reasoning 块（原文/签名/脱敏密文/签发模型原样透传） */
+function replayReasoningIntoBuilder(
+	builder: GateResumeReplayBuilder,
+	block: AgentAssistantReasoningBlock,
+): void {
+	builder.appendReasoning({
+		text: block.text,
+		...(block.signature !== undefined ? { signature: block.signature } : {}),
+		...(block.redactedData !== undefined ? { redactedData: block.redactedData } : {}),
+		...(block.model !== undefined ? { model: block.model } : {}),
+	});
+}
+
 /**
  * 将持久化轮次载荷回放进新构建器（恢复 turnBuilder 状态）：
- * 文本块 appendText；工具块 pushTool 后按已存结果 fillResult（未完成块保持中断语义）
+ * 文本块 appendText；工具块 pushTool 后按已存结果 fillResult（未完成块保持中断语义）；
+ * reasoning 块按原字段回放，响应边界经 markStepBoundary 重建（续跑落库的思考与正文分组保真）。
+ *
+ * info 构建器步号只能前进，故按 step 分组升序回放；仅按分组推进边界（不还原缺号/畸形步值，
+ * info 防超大 step 造成循环次数放大），正常连续步号与原始序列化逐字节一致
  */
 export function replayPartsIntoBuilder(
 	builder: GateResumeReplayBuilder,
@@ -329,14 +376,41 @@ export function replayPartsIntoBuilder(
 	if (!payload) {
 		return;
 	}
-	for (const p of payload.parts) {
-		if (p.type === 'text') {
-			builder.appendText(p.text);
-			continue;
+	const partsByStep = new Map<number, AgentAssistantPart[]>();
+	for (const part of payload.parts) {
+		const step = replayStepOf(part);
+		const list = partsByStep.get(step);
+		if (list) {
+			list.push(part);
+		} else {
+			partsByStep.set(step, [part]);
 		}
-		builder.pushTool(p.toolUseId, p.name, p.args, p.resultStructured);
-		if (p.result !== '') {
-			builder.fillResult(p.toolUseId, p.result, p.success, p.resultStructured);
+	}
+	const reasoningByStep = new Map<number, AgentAssistantReasoningBlock[]>();
+	for (const block of payload.reasoning ?? []) {
+		const step = replayStepOf(block);
+		const list = reasoningByStep.get(step);
+		if (list) {
+			list.push(block);
+		} else {
+			reasoningByStep.set(step, [block]);
+		}
+	}
+	const steps = [...new Set([...partsByStep.keys(), ...reasoningByStep.keys()])].sort(
+		(a, b) => a - b,
+	);
+	let started = false;
+	for (const step of steps) {
+		// info 相邻分组之间补一次响应边界（首个分组不补，避免序列化尾部空步）
+		if (started) {
+			builder.markStepBoundary();
+		}
+		started = true;
+		for (const part of partsByStep.get(step) ?? []) {
+			replayPartIntoBuilder(builder, part);
+		}
+		for (const block of reasoningByStep.get(step) ?? []) {
+			replayReasoningIntoBuilder(builder, block);
 		}
 	}
 }

@@ -2000,10 +2000,13 @@ function respondRestoredGate(
         return;
       }
       const assistantMessages = next.messages[foundThreadId] ?? [];
+      // info 续跑轮次思考落库（回放后的 reasoning 与正常轮同源提取；旧记录无 reasoning 不写字段）
+      const resumedThinking = extractTurnThinking(structuredContent);
       assistantMessages.push({
         id: createIdeChatMessageId('assistant'),
         role: 'assistant',
         content: structuredContent,
+        ...(resumedThinking ? { thinking: resumedThinking } : {}),
       });
       next.messages[foundThreadId] = assistantMessages;
       target.updatedAt = Date.now();

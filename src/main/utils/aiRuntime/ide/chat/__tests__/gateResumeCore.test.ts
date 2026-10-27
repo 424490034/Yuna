@@ -313,6 +313,59 @@ describe('replayPartsIntoBuilder', () => {
 		const tool = parsed?.parts[0];
 		expect(tool).toMatchObject({ type: 'tool', toolUseId: 't1', result: '', success: false });
 	});
+
+	it('回放 reasoning 与 step，续跑序列化保留思考（P1-17b）', () => {
+		const reasoning = [
+			{ text: '先分析', step: 0 },
+			{ text: '再执行', signature: 'sig_x', model: 'model-a', step: 1 },
+			{ text: '', redactedData: 'redacted_blob', model: 'model-a', step: 1 },
+		];
+		const raw = JSON.stringify({
+			_asyncAssistant: 1,
+			v: 1,
+			parts: [
+				{ type: 'text', text: '第一段', step: 0 },
+				{ type: 'tool', toolUseId: 't1', name: 'write_file', args: { relPath: 'a' }, result: '', success: false, step: 0 },
+				{ type: 'text', text: '第二段', step: 1 },
+			],
+			reasoning,
+		});
+		const builder = createStructuredTurnBuilder();
+		replayPartsIntoBuilder(builder, parseAgentAssistantPayload(raw));
+		const parsed = parseAgentAssistantPayload(builder.serialize());
+		expect(parsed?.reasoning).toEqual(reasoning);
+		// info step 边界同样保真：续跑后的历史回放按同 step 组装思考与正文
+		expect(parsed?.parts.map((part) => part.step)).toEqual([0, 0, 1]);
+	});
+
+	it('无 reasoning 的旧记录回放后不写 reasoning 字段（P1-17b）', () => {
+		const raw = JSON.stringify({
+			_asyncAssistant: 1,
+			v: 1,
+			parts: [{ type: 'text', text: 'a', step: 0 }],
+		});
+		const builder = createStructuredTurnBuilder();
+		replayPartsIntoBuilder(builder, parseAgentAssistantPayload(raw));
+		expect(parseAgentAssistantPayload(builder.serialize())?.reasoning).toBeUndefined();
+	});
+
+	it('超大 step 按分组重编号回放，不放大处理次数', () => {
+		const raw = JSON.stringify({
+			_asyncAssistant: 1,
+			v: 1,
+			parts: [
+				{ type: 'text', text: 'a', step: 1_000_000_000 },
+				{ type: 'text', text: 'b', step: 1_000_000_000 },
+			],
+			reasoning: [{ text: '思考', step: 1_000_000_000 }],
+		});
+		const builder = createStructuredTurnBuilder();
+		replayPartsIntoBuilder(builder, parseAgentAssistantPayload(raw));
+		const parsed = parseAgentAssistantPayload(builder.serialize());
+		// info 同 step 文本合并为单块（构建器语义），步号重编号为 0
+		expect(parsed?.parts).toEqual([{ type: 'text', text: 'ab', step: 0 }]);
+		expect(parsed?.reasoning).toEqual([{ text: '思考', step: 0 }]);
+	});
 });
 
 describe('markGateRecordDegraded', () => {
