@@ -28,6 +28,10 @@ export interface EdgeDebuggerTransport {
   onMessage(listener: (method: string, params: unknown, sessionId?: string) => void): void;
   // info 移除底层消息回流监听
   offMessage(listener: (method: string, params: unknown, sessionId?: string) => void): void;
+  // info 注册外部 detach 监听（连接被第三方断开时回调 reason）
+  onDetach(listener: (reason: string) => void): void;
+  // info 移除外部 detach 监听
+  offDetach(listener: (reason: string) => void): void;
 }
 
 // info 命令拦截器：返回 undefined 放行透传；返回 Promise 则短路，其解析值作为命令响应
@@ -127,11 +131,16 @@ export class EdgeViewDebugger {
   private readonly disposeListeners = new Set<() => void>();
 
   private readonly messageHandler: (method: string, params: unknown, sessionId?: string) => void;
+  // info 外部 detach 事件桥接（transport 层回调 → 级联失效处理）
+  private readonly detachHandler: (reason: string) => void;
   private disposed = false;
 
   constructor(transport: EdgeDebuggerTransport) {
     this.transport = transport;
     this.messageHandler = (method, params, sessionId) => this.routeCDPMessage(method, params, sessionId);
+    // info 外部 detach（DevTools 接管/目标关闭）：会话表即刻失效并清空已知目标，等待下次附加重新发现
+    this.detachHandler = () => this.handleDebuggerDetached();
+    this.transport.onDetach(this.detachHandler);
   }
 
   // info 已知目标表：已发现 targetId → 目标信息
@@ -277,6 +286,18 @@ export class EdgeViewDebugger {
       });
   }
 
+  // info 外部 detach 级联失效：会话全部关闭（等价逐会话 detachedFromTarget）、
+  // info 已知目标表清空（重连后 setAutoAttach 重新发现，检查器据此重绑子目标会话）
+  private handleDebuggerDetached(): void {
+    if (this.disposed) {
+      return;
+    }
+    for (const sessionId of Array.from(this.sessions.keys())) {
+      this.closeSession(sessionId);
+    }
+    this._knownTargets.clear();
+  }
+
   // info 路由底层回流消息：识别目标/会话生命周期事件，并将普通事件转发至对应会话
   private routeCDPMessage(method: string, params: unknown, sessionId?: string): void {
     if (method === 'Target.attachedToTarget') {
@@ -376,6 +397,7 @@ export class EdgeViewDebugger {
       return;
     }
     this.disposed = true;
+    this.transport.offDetach(this.detachHandler);
     this.mainSession?.dispose();
     this.mainSession = undefined;
     this.transport.detach();
