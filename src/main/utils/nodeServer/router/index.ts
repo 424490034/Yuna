@@ -515,6 +515,9 @@ export const NeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
   // info 工作区文件按需读取：file:// 方案下工作台/扩展宿主 GET 原始字节或元信息
   [NodeIPCServerUrl.IdeWorkspaceFile]: RequestRequestEnum.Get,
 
+  // info MCP 连接状态 SSE 事件流：仅 GET（EventSource 只支持 GET），首帧全量快照 + 后续增量
+  [NodeIPCServerUrl.McpStatusEvents]: RequestRequestEnum.Get,
+
   // [NodeIPCServerUrl.CpuInfo]: RequestRequestEnum.Get,
 };
 

@@ -91,6 +91,18 @@ export interface McpServerRuntimeInfo {
   tools?: McpTool[];
 }
 
+// info 连接状态变更事件（SSE /mcp/status/events 增量推送体）
+export interface McpStatusEvent {
+  // info server ID
+  serverId: string;
+  // info 变更后状态
+  state: McpServerRuntimeState;
+  // info 工具数量
+  toolCount: number;
+  // info 错误信息（仅 error/crashed 等异常态携带）
+  error?: string;
+}
+
 // info MCP 列表 API 响应
 export interface McpListResponse {
   // info 配置列表

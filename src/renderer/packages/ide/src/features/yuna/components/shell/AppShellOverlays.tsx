@@ -154,6 +154,8 @@ export type AppShellOverlaysProps = {
 	handleOpenSettingsRules: () => void;
 	composerPlusMcpServers: ComposerPlusMcpItem[];
 	onComposerToggleMcpServer: (id: string, nextEnabled: boolean) => Promise<void> | void;
+	// info 重试单个错误 MCP server 连接（侧栏错误项可点重试，复用宿主 /mcp/retry 端点）
+	onComposerRetryMcpServer?: (id: string) => Promise<void> | void;
 	handleOpenSettingsTools: () => void;
 	/** Composer 知识库多选：可选列表 / 已选 id / 切换回调 */
 	composerKnowledgeBases: ComposerPlusKnowledgeBaseItem[];
@@ -282,6 +284,7 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	handleOpenSettingsRules,
 	composerPlusMcpServers,
 	onComposerToggleMcpServer,
+	onComposerRetryMcpServer,
 	handleOpenSettingsTools,
 	composerKnowledgeBases,
 	selectedKnowledgeBaseIds,
@@ -526,6 +529,7 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				onOpenSkillSettings={handleOpenSettingsRules}
 				mcpServers={composerPlusMcpServers}
 				onToggleMcpServer={onComposerToggleMcpServer}
+				onRetryMcpServer={onComposerRetryMcpServer}
 				onOpenMcpSettings={handleOpenSettingsTools}
 				knowledgeBases={composerKnowledgeBases}
 				selectedKnowledgeBaseIds={selectedKnowledgeBaseIds}
