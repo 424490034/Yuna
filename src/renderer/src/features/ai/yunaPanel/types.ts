@@ -134,6 +134,8 @@ export interface UseYunaPanelPropsParams {
   workspacePath?: string;
   // info 点击消息内文件引用时的打开回调
   onOpenWorkspaceFile?: (rel: string) => void;
+  // info 输入区锁定（快捷指令建会等宿主忙碌期间禁止发送，防并发建会）
+  composerLocked?: boolean;
 }
 
 // info 面板公共插槽由宿主注入，这里只产出其余必填 props

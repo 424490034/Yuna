@@ -38,6 +38,8 @@ export interface UseYunaComposerPropsParams {
   modelPillLabel: string;
   // info 设置加载/保存失败原因（非阻塞提示）
   modelError: string | null;
+  // info 输入区锁定（快捷指令建会等宿主忙碌期间禁止发送，防并发建会）
+  composerLocked?: boolean;
 }
 
 // info 输入区状态与 sharedComposerProps 的组装结果
@@ -74,6 +76,7 @@ export function useYunaComposerProps(
     hasModelOptions,
     modelPillLabel,
     modelError,
+    composerLocked = false,
   } = params;
 
   // info 真实回调使用 ref 固定，避免父级重渲染导致输入区属性失效
@@ -85,6 +88,9 @@ export function useYunaComposerProps(
   createRef.current = createSession;
   const openFileRef = useRef(openFile);
   openFileRef.current = openFile;
+  // info 锁定态使用 ref：发送回调不因锁定变化重建
+  const lockedRef = useRef(composerLocked);
+  lockedRef.current = composerLocked;
 
   // info 输入区持有的 DOM 引用
   const composerRichHeroRef = useRef<HTMLDivElement | null>(null);
@@ -105,14 +111,18 @@ export function useYunaComposerProps(
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
 
-  // info 当前输入是否可发送：只校验文本，无模型时允许由旧内核取默认账户
+  // info 当前输入是否可发送：只校验文本，无模型时允许由旧内核取默认账户；锁定态禁止发送
   const canSendComposer = useMemo(
-    () => segmentsToWireText(composerSegments).trim().length > 0,
-    [composerSegments],
+    () => !composerLocked && segmentsToWireText(composerSegments).trim().length > 0,
+    [composerLocked, composerSegments],
   );
 
   // info 发送：结构化片段转 wire 文本后交给宿主真实发送
   const handleSend = useCallback(() => {
+    // info 锁定期间忽略发送（防快捷指令建会与输入区并发发送）
+    if (lockedRef.current) {
+      return;
+    }
     const text = segmentsToWireText(composerSegments).trim();
     if (!text) {
       return;

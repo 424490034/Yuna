@@ -1,4 +1,4 @@
-// info 嵌入 yuna 会话：终端入口复用 yuna threads/chat:send 流式链路，不再经旧内核 useAiChat
+// info 嵌入 yuna 会话：终端/壁纸入口复用 yuna threads/chat:send 流式链路，不再经旧内核 useAiChat
 import { useMemo, useRef } from 'react';
 import {
   installPlatformYunaShell,
@@ -15,8 +15,8 @@ type YunaShell = NonNullable<Window['yunaShell']>;
 
 // info hook 输入
 export interface UseYunaEmbeddedChatParams {
-  // info 终端工作模式（ACP 分流依据）
-  mode: TerminalAiMode;
+  // info 终端工作模式（ACP 分流依据）；非终端入口省略
+  mode?: TerminalAiMode;
   // info 终端工作目录
   cwd?: string;
   // info 读取终端快照（发送时惰性取，取不到时省略）
@@ -25,6 +25,10 @@ export interface UseYunaEmbeddedChatParams {
   sessionKey?: string;
   // info 面板翻译函数
   t: YunaPanelProps['t'];
+  // info 交互门降级文案中的面板名称（缺省终端面板）
+  panelLabel?: string;
+  // info 自定义平台壳信封装饰（壁纸等非终端入口注入自己的 feature 信封）；缺省注入终端信封
+  createEnvelopeShell?: (baseShell: YunaShell) => YunaShell;
 }
 
 // info hook 输出
@@ -35,9 +39,9 @@ export interface YunaEmbeddedChatResult {
   native: YunaPanelNativeRuntime;
 }
 
-// info 组装终端嵌入会话（threads + 流式事件 + 审批 + feature 信封）
+// info 组装嵌入会话（threads + 流式事件 + 审批 + feature 信封）
 export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbeddedChatResult {
-  const { mode, cwd, getTerminalSnapshot, sessionKey, t } = params;
+  const { mode = 'resident', cwd, getTerminalSnapshot, sessionKey, t, panelLabel, createEnvelopeShell } = params;
 
   // info 平台壳：主窗口/终端窗口首次使用即安装（幂等），提供 threads/chat 真实通道
   const shell = useMemo<YunaShell | undefined>(() => {
@@ -60,14 +64,20 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
   snapshotReaderRef.current = getTerminalSnapshot;
   // info 信封壳：拦截 chat:send/queue:enqueue/editResend 注入 featureType/featureContext
   const envelopeShell = useMemo(
-    () =>
-      shell
-        ? createTerminalEnvelopeShell(shell, (): TerminalFeatureContextInput => ({
-            ...contextRef.current,
-            terminalSnapshot: snapshotReaderRef.current?.(),
-          }))
-        : undefined,
-    [shell],
+    () => {
+      if (!shell) {
+        return undefined;
+      }
+      // info 调用方自带信封装饰时优先使用（壁纸等非终端入口）
+      if (createEnvelopeShell) {
+        return createEnvelopeShell(shell);
+      }
+      return createTerminalEnvelopeShell(shell, (): TerminalFeatureContextInput => ({
+        ...contextRef.current,
+        terminalSnapshot: snapshotReaderRef.current?.(),
+      }));
+    },
+    [createEnvelopeShell, shell],
   );
 
   // info 流式运行态（in-flight 路由、nonce、等待态）
@@ -86,6 +96,7 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
     ensureThread: threadsApi.ensureThread,
     t,
     workspaceRoot: cwd,
+    panelLabel,
   });
 
   // info 会话列表项（线程即会话）

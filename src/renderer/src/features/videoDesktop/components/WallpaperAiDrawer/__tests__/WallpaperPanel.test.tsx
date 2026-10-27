@@ -1,88 +1,28 @@
+// info 壁纸抽屉测试：yuna 嵌入会话驱动消息/审批/发送，壳与头部保持既有行为
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { YunaPanelChatSource } from '../../../../ai/yunaPanel/types';
 import { WallpaperPanel } from '../adapters/WallpaperPanel';
-import {
-  createWallpaperRegenerateFrom,
-  createWallpaperSendMessage,
-  WallpaperAiDrawer,
-} from '..';
+import { WallpaperAiDrawer } from '..';
 import {
   resetYunaModelBridgeForTests,
   setYunaModelBridgeSelectionForTests,
 } from '../../../../ai/yunaPanel/__tests__/helpers/modelBridgeTestUtils';
+import { mockEmbeddedState, resetEmbeddedState } from './helpers/wallpaperPanelState';
 
-// info panelEntry 完整闭包依赖 import.meta.env 与 worker 动态导入，ts-jest 无法加载，此处以最小契约替代
-jest.mock('../../../../../../packages/ide/src/features/yuna/panelEntry', () => {
-  const ReactActual = jest.requireActual<typeof import('react')>('react');
-  // info 模型目录纯函数桩：满足面板模型桥的模块级依赖
-  const modelCatalogMock = jest.requireActual<
-    typeof import('../../../../ai/yunaPanel/__tests__/helpers/modelCatalogMock')
-  >('../../../../ai/yunaPanel/__tests__/helpers/modelCatalogMock');
-  // info 以具名导出整体并入 panelEntry 契约
-  // info 面板桩：把关键 props 暴露为 data 属性，并渲染四类插槽
-  const MockAgentChatPanel = (props: {
-    headerExtra?: import('react').ReactNode;
-    senderPrefix?: import('react').ReactNode;
-    aboveMessages?: import('react').ReactNode;
-    persistedMessages?: ReadonlyArray<unknown>;
-    awaitingReply?: boolean;
-    toolApprovalRequest?: { approvalId?: string } | null;
-  }) =>
-    ReactActual.createElement(
-      'div',
-      {
-        'data-testid': 'agent-chat-panel',
-        'data-messages': String(props.persistedMessages?.length ?? 0),
-        'data-awaiting': String(props.awaitingReply === true),
-        'data-approval': props.toolApprovalRequest?.approvalId ?? '',
-        // info 模拟面板渲染规则：awaitingReply 且无实时文本时会追加一条空 assistant
-        'data-bubbles': String(
-          (props.persistedMessages?.length ?? 0) + (props.awaitingReply === true ? 1 : 0),
-        ),
-      },
-      ReactActual.createElement('div', { 'data-testid': 'slot-header' }, props.headerExtra),
-      ReactActual.createElement('div', { 'data-testid': 'slot-prefix' }, props.senderPrefix),
-      ReactActual.createElement('div', { 'data-testid': 'slot-above' }, props.aboveMessages),
-    );
-  // info 最小 I18n 上下文：提供 t / locale / setLocale
-  const MockI18nContext = ReactActual.createContext<null | {
-    t: (key: string) => string;
-    locale: string;
-    setLocale: (locale: string) => void;
-  }>(null);
-  return {
-    ...modelCatalogMock,
-    I18nProvider: ({ children }: { children?: import('react').ReactNode }) =>
-      ReactActual.createElement(
-        MockI18nContext.Provider,
-        { value: { t: (key: string) => key, locale: 'zh-CN', setLocale: () => undefined } },
-        children,
-      ),
-    useI18n: () => {
-      const value = ReactActual.useContext(MockI18nContext);
-      if (!value) {
-        throw new Error('useI18n must be used within I18nProvider');
-      }
-      return value;
-    },
-    AgentChatPanel: MockAgentChatPanel,
-    AppShellProviders: ({ children }: { children?: import('react').ReactNode }) => children,
-    useSettings: () => ({ openSettingsPage: () => undefined }),
-    useWorkspaceManager: () => ({ workspace: null }),
-    segmentsToWireText: (segments: ReadonlyArray<{ kind: string; text?: string }>) =>
-      segments.map((segment) => (segment.kind === 'text' ? segment.text ?? '' : '')).join(''),
-    defaultAppearanceSettingsForScheme: () => ({}),
-    useMessagesScroll: () => ({
-      messagesViewportRef: { current: null },
-      messagesTrackRef: { current: null },
-      showScrollToBottomButton: false,
-      onMessagesScroll: () => undefined,
-      scrollMessagesToBottom: () => undefined,
-      scheduleMessagesScrollToBottom: () => undefined,
-    }),
-  };
-});
+// info 嵌入会话 hook 桩：记录输入参数并返回可替换状态
+const mockUseYunaEmbeddedChat = jest.fn();
+
+jest.mock('../../../../ai/yunaPanel/useYunaEmbeddedChat', () => ({
+  useYunaEmbeddedChat: (params: unknown) => mockUseYunaEmbeddedChat(params),
+}));
+
+// info panelEntry 桩：闭包依赖 import.meta.env/worker，测试以等价最小契约替代
+jest.mock(
+  '../../../../../../packages/ide/src/features/yuna/panelEntry',
+  () =>
+    jest.requireActual('../../../../ai/yunaPanel/__tests__/helpers/terminalPanelEntryMock')
+      .terminalPanelEntryMock,
+);
 
 // info antd Select 桩：避免弹层/虚拟列表在 jsdom 留下未释放句柄
 jest.mock('antd', () => {
@@ -142,71 +82,77 @@ jest.mock('../../../../../components/ai/shared/ResizableAiDrawer', () => {
   };
 });
 
-// info 构造真实形态的对话源
-function createSource(overrides: Partial<YunaPanelChatSource> = {}): YunaPanelChatSource {
-  return {
-    messages: [],
-    isStreaming: false,
-    sendMessage: jest.fn(),
-    stopGeneration: jest.fn(),
-    activeSessionId: 'session-1',
-    createSession: jest.fn(),
-    sessions: [{ id: 'session-1', title: '会话一' }],
-    ...overrides,
-  };
-}
-
+// info 重建可替换的对话数据源
 beforeEach(() => {
   resetYunaModelBridgeForTests();
+  resetEmbeddedState();
+  mockUseYunaEmbeddedChat.mockReset();
+  mockUseYunaEmbeddedChat.mockReturnValue(mockEmbeddedState);
 });
 
 describe('WallpaperPanel', () => {
-  it('渲染 yuna 作用域、面板、壁纸标题与快捷指令', () => {
-    const { container } = render(
-      <WallpaperPanel chat={createSource()} visible onClose={jest.fn()} />,
-    );
+  it('渲染 yuna 作用域、壁纸标题与快捷指令，并注入壁纸信封壳', () => {
+    const { container } = render(<WallpaperPanel visible onClose={jest.fn()} />);
 
     expect(container.querySelector('.yuna-scope')).not.toBeNull();
     expect(screen.getByTestId('agent-chat-panel')).toBeInTheDocument();
     expect(screen.getByText('壁纸 AI 助手')).toBeInTheDocument();
     expect(screen.getByText('📁 批量添加壁纸')).toBeInTheDocument();
+    // info 嵌入会话必须挂载壁纸 feature 信封装饰与壁纸面板文案标签
+    expect(mockUseYunaEmbeddedChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        t: expect.any(Function),
+        panelLabel: '壁纸面板',
+        createEnvelopeShell: expect.any(Function),
+      }),
+    );
   });
 
-  it('生成中不追加空 assistant 气泡，并保留进度文案', () => {
-    render(
-      <WallpaperPanel
-        chat={createSource({
-          messages: [{ id: 'm1', role: 'user', content: '你好' }],
-          isStreaming: true,
-        })}
-        visible
-      />,
-    );
+  it('原生消息/等待态直连面板，有对话时隐藏快捷指令', () => {
+    mockEmbeddedState.source.isStreaming = true;
+    mockEmbeddedState.native.persistedMessages = [{ role: 'user', content: '你好' }];
+    mockEmbeddedState.native.awaitingReply = true;
+
+    render(<WallpaperPanel visible />);
 
     const panel = screen.getByTestId('agent-chat-panel');
     expect(panel).toHaveAttribute('data-messages', '1');
-    expect(panel).toHaveAttribute('data-awaiting', 'false');
-    expect(panel).toHaveAttribute('data-bubbles', '1');
-    expect(screen.getByText('生成中…')).toBeInTheDocument();
-    // info 有对话时不展示欢迎快捷指令
-    expect(screen.queryByText('📁 批量添加壁纸')).toBeNull();
+    expect(panel).toHaveAttribute('data-awaiting', 'true');
+    expect(panel).toHaveAttribute('data-thread', 't1');
+    expect(screen.queryByTestId('quick-actions-guard')).toBeNull();
   });
 
-  it('快捷指令发送期间禁止重复点击，完成后恢复', async () => {
+  it('tool_approval_request 审批卡直连面板并回写', () => {
+    mockEmbeddedState.native.toolApprovalRequest = { approvalId: 'a1', toolName: 'Bash' };
+
+    render(<WallpaperPanel visible />);
+
+    const panel = screen.getByTestId('agent-chat-panel');
+    expect(panel).toHaveAttribute('data-approval', 'a1');
+
+    fireEvent.click(screen.getByText('approve'));
+    expect(mockEmbeddedState.native.respondToolApproval).toHaveBeenCalledWith(true);
+  });
+
+  it('快捷指令发送期间防重，并按当前模型透传 modelId', async () => {
+    setYunaModelBridgeSelectionForTests('model-w');
     let resolveSend: () => void = () => undefined;
     const pending = new Promise<void>((resolve) => {
       resolveSend = resolve;
     });
     const sendMessage = jest.fn(() => pending);
-    const source = createSource({ sendMessage });
+    mockEmbeddedState.source.sendMessage = sendMessage;
 
-    render(<WallpaperPanel chat={source} visible />);
+    render(<WallpaperPanel visible />);
 
     fireEvent.click(screen.getByText('📁 批量添加壁纸'));
     fireEvent.click(screen.getByText('📁 批量添加壁纸'));
 
     expect(sendMessage).toHaveBeenCalledTimes(1);
-    expect(sendMessage).toHaveBeenCalledWith('帮我添加这个文件夹里的所有视频作为壁纸');
+    expect(sendMessage).toHaveBeenCalledWith(
+      '帮我添加这个文件夹里的所有视频作为壁纸',
+      'model-w',
+    );
     expect(screen.getByTestId('quick-actions-guard')).toHaveAttribute('aria-busy', 'true');
 
     resolveSend();
@@ -215,130 +161,37 @@ describe('WallpaperPanel', () => {
     );
   });
 
-  it('快捷指令按当前选中模型透传 modelId', async () => {
-    setYunaModelBridgeSelectionForTests('model-w');
-    const sendMessage = jest.fn();
-    render(<WallpaperPanel chat={createSource({ sendMessage })} visible />);
+  it('新建/切换会话调用 yuna threads 入口', async () => {
+    mockEmbeddedState.source.sessions = [
+      { id: 't1', title: '会话一' },
+      { id: 't2', title: '会话二' },
+    ];
+    mockEmbeddedState.source.activeSessionId = 't1';
 
-    await act(async () => {
-      fireEvent.click(screen.getByText('📁 批量添加壁纸'));
-    });
-
-    expect(sendMessage).toHaveBeenCalledWith(
-      '帮我添加这个文件夹里的所有视频作为壁纸',
-      'model-w',
-    );
-  });
-
-  it('新建会话在后端调用期间展示 loading 并禁用', async () => {
-    let resolveCreate: () => void = () => undefined;
-    const pending = new Promise<void>((resolve) => {
-      resolveCreate = resolve;
-    });
-    const createSession = jest.fn(() => pending);
-
-    render(<WallpaperPanel chat={createSource({ createSession })} visible />);
+    render(<WallpaperPanel visible />);
 
     fireEvent.click(screen.getByText('新建会话'));
-    expect(createSession).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('创建中…')).toBeDisabled();
+    expect(mockEmbeddedState.source.createSession).toHaveBeenCalledTimes(1);
 
-    resolveCreate();
-    await waitFor(() => expect(screen.getByText('新建会话')).toBeInTheDocument());
+    await act(async () => {
+      fireEvent.change(screen.getByTestId('session-select'), { target: { value: 't2' } });
+    });
+    expect(mockEmbeddedState.source.selectSession).toHaveBeenCalledWith('t2');
   });
 });
 
 describe('WallpaperAiDrawer', () => {
-  it('继续使用既有宽度 key，并向面板透传可见性与关闭回调', () => {
+  it('仅透传可见性与关闭回调，并继续使用既有宽度 key', () => {
     const onClose = jest.fn();
-    const { container } = render(
-      <WallpaperAiDrawer
-        visible
-        chat={
-          createSource() as unknown as import('../../../../../components/ai/shared/hooks/useAiChat').UseAiChatResult
-        }
-        conversationSessions={
-          {
-            activeSessionId: 'session-1',
-            createNew: async () => undefined,
-            list: [],
-            loading: false,
-            select: async () => undefined,
-          } as unknown as import('../hooks/useWallpaperConversationSessions').WallpaperConversationSessions
-        }
-        onClose={onClose}
-      />,
-    );
+    const { container } = render(<WallpaperAiDrawer visible onClose={onClose} />);
 
     const shell = screen.getByTestId('drawer-shell');
     expect(shell).toHaveAttribute('data-storage-key', 'wallpaper-ai-drawer-width');
     expect(shell).toHaveAttribute('data-visible', 'true');
     expect(shell).toHaveAttribute('data-feature-label', 'WallpaperAiDrawer');
 
-    // info 面板已挂载在壳内，且关闭回调可回传
     expect(container.querySelector('.yuna-scope')).not.toBeNull();
     fireEvent.click(screen.getByLabelText('关闭 AI 助手'));
     expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it('待审批工具经适配器映射为面板审批卡 props', () => {
-    // info 带待审批项的旧内核对话源
-    const chat = {
-      ...createSource(),
-      pendingApprovals: [
-        { approvalId: 'a1', toolName: 'Bash', toolArgs: { command: 'ls' } },
-      ],
-    };
-
-    render(
-      <WallpaperAiDrawer
-        visible
-        chat={
-          chat as unknown as import('../../../../../components/ai/shared/hooks/useAiChat').UseAiChatResult
-        }
-        conversationSessions={
-          {
-            activeSessionId: 'session-1',
-            createNew: async () => undefined,
-            list: [],
-            loading: false,
-            select: async () => undefined,
-          } as unknown as import('../hooks/useWallpaperConversationSessions').WallpaperConversationSessions
-        }
-      />,
-    );
-
-    expect(screen.getByTestId('agent-chat-panel')).toHaveAttribute('data-approval', 'a1');
-  });
-});
-
-describe('createWallpaperSendMessage', () => {
-  it('有自定义发送时透传模型 id 到首问建会包装', async () => {
-    const rawSendMessage = jest.fn();
-    const customSendMessage = jest.fn();
-    const sendMessage = createWallpaperSendMessage(rawSendMessage, customSendMessage);
-
-    await sendMessage('带模型发送', 'model-w');
-
-    expect(customSendMessage).toHaveBeenCalledWith('带模型发送', 'model-w');
-    expect(rawSendMessage).not.toHaveBeenCalled();
-  });
-
-  it('无自定义发送时透传模型 id 到旧内核真实发送', async () => {
-    const rawSendMessage = jest.fn();
-    const sendMessage = createWallpaperSendMessage(rawSendMessage);
-
-    await sendMessage('带模型发送', 'model-w');
-
-    expect(rawSendMessage).toHaveBeenCalledWith('带模型发送', 'model-w');
-  });
-
-  it('锚点重试透传模型 id 到旧内核', () => {
-    const regenerateFrom = jest.fn();
-    const wrapped = createWallpaperRegenerateFrom(regenerateFrom);
-
-    wrapped?.('u1', 'model-r');
-
-    expect(regenerateFrom).toHaveBeenCalledWith('u1', 'model-r');
   });
 });

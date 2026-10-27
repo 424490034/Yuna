@@ -357,6 +357,26 @@ describe('useYunaPanelProps', () => {
     expect(alwaysAllowApproval).toHaveBeenCalledWith('a1');
   });
 
+  it('composerLocked 期间禁止输入区发送，解锁后恢复', () => {
+    // info 快捷指令建会期间锁输入区，避免并发建会
+    const sendMessage = jest.fn();
+    const chat = createSource({ sendMessage });
+    const { result, rerender } = renderHook(
+      ({ locked }: { locked: boolean }) => useYunaPanelProps({ chat, composerLocked: locked }),
+      { initialProps: { locked: true } },
+    );
+
+    act(() => result.current.setComposerSegments([{ id: 's1', kind: 'text', text: '你好' }]));
+    expect(result.current.canSendComposer).toBe(false);
+    act(() => result.current.sharedComposerProps.onSend?.());
+    expect(sendMessage).not.toHaveBeenCalled();
+
+    rerender({ locked: false });
+    expect(result.current.canSendComposer).toBe(true);
+    act(() => result.current.sharedComposerProps.onSend?.());
+    expect(sendMessage).toHaveBeenCalledWith('你好', 'model-1');
+  });
+
   it('native 运行态优先：直接消费 yuna 消息/等待态/审批，不投影旧内核', () => {
     // info 旧内核错误源（native 存在时不应参与投影）
     const chat = createSource({

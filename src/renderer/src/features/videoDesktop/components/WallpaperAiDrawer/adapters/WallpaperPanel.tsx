@@ -1,21 +1,23 @@
 // info WallpaperPanel — 壁纸 AI 抽屉内容：YunaScope + I18n + AgentChatPanel 插槽装配
-// info 复用宿主真实壁纸对话内核；快捷指令点击直接由真实发送回调触发，不伪造消息数据
+// info 会话/流式/历史全部走 yuna threads + chat:send，并携带壁纸 feature 信封；快捷指令直接走同一发送路径
 import React, { useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import {
   AgentChatPanel,
   AppShellProviders,
+  useI18n,
 } from '../../../../../../packages/ide/src/features/yuna/panelEntry';
 import { YunaScope } from '../../../../ai/yunaScope/YunaScope';
 import { YunaI18nProvider } from '../../../../ai/yunaScope/YunaI18nProvider';
+import { useYunaEmbeddedChat } from '../../../../ai/yunaPanel/useYunaEmbeddedChat';
 import { useYunaPanelProps } from '../../../../ai/yunaPanel/useYunaPanelProps';
 import { useYunaShellProviders } from '../../../../ai/yunaPanel/useYunaShellProviders';
 import { sendWithSelectedModel } from '../../../../ai/yunaPanel/modelBridge';
-import type { YunaPanelChatSource } from '../../../../ai/yunaPanel/types';
 import { QuickActions } from '../../../../ai/components/QuickActions';
 import type { QuickActionGroup } from '../../../../ai/components/QuickActions';
 import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
 import { WALLPAPER_QUICK_ACTIONS } from '../consts';
+import { createWallpaperEnvelopeShell } from '../wallpaperFeatureEnvelope';
 import { WallpaperPanelHeader } from './WallpaperPanelHeader';
 
 // info 面板根容器：撑满抽屉并纵向排列
@@ -61,10 +63,8 @@ const WALLPAPER_QUICK_ACTION_GROUPS: QuickActionGroup[] = [
   },
 ];
 
-// info 组件 Props（透传抽屉真实对话与关闭回调）
+// info 组件 Props（抽屉只传可见性与关闭回调，会话数据由 yuna threads 自管理）
 export interface WallpaperPanelProps {
-  // info 宿主真实对话数据源
-  chat: YunaPanelChatSource;
   // info 抽屉可见性（收起时对辅助技术隐藏内容）
   visible: boolean;
   // info 关闭面板回调
@@ -76,14 +76,26 @@ const WallpaperPanelBody: React.FC<
   Omit<WallpaperPanelProps, 'visible'> & {
     theme: ReturnType<typeof useUserThemeContext>['theme'];
   }
-> = ({ chat, onClose, theme }) => {
+> = ({ onClose, theme }) => {
+  // info 面板翻译函数（yuna I18n 作用域内）
+  const { t } = useI18n();
+
+  // info 嵌入会话：yuna threads + chat:send 流式，携带壁纸 feature 信封（快捷动作上下文）
+  const embedded = useYunaEmbeddedChat({
+    t,
+    panelLabel: '壁纸面板',
+    createEnvelopeShell: createWallpaperEnvelopeShell,
+  });
+  // info 面板对话数据源
+  const chat = embedded.source;
+
   // info 快捷指令发送中状态（首问建会期间防重）
   const [quickActionPending, setQuickActionPending] = useState(false);
 
   // info 提取发送回调，避免 deps 直接引用 chat 对象
   const sendMessage = chat.sendMessage;
 
-  // info 点击快捷指令：异步发送期间禁止重复点击
+  // info 点击快捷指令：自动建会 → 发送同一路径，异步期间禁止重复点击
   const handleQuickAction = useCallback(
     async (prompt: string) => {
       if (quickActionPending) {
@@ -126,7 +138,7 @@ const WallpaperPanelBody: React.FC<
   // info 欢迎态快捷指令：仅在无对话时展示，点击异步发送
   const aboveMessages = useMemo(
     () =>
-      chat.messages.length === 0 && !chat.isStreaming ? (
+      embedded.native.persistedMessages.length === 0 && !chat.isStreaming ? (
         <QuickActionsGuard
           data-testid="quick-actions-guard"
           $pending={quickActionPending}
@@ -141,11 +153,11 @@ const WallpaperPanelBody: React.FC<
           />
         </QuickActionsGuard>
       ) : null,
-    [chat.isStreaming, chat.messages.length, handleQuickAction, quickActionPending],
+    [chat.isStreaming, embedded.native.persistedMessages.length, handleQuickAction, quickActionPending],
   );
 
-  // info 面板必填 props（真实数据 + yuna 约定空值）
-  const panelProps = useYunaPanelProps({ chat });
+  // info 面板必填 props（yuna 原生消息 + 审批 + 重试，真实数据；快捷指令建会期间锁输入区）
+  const panelProps = useYunaPanelProps({ chat, native: embedded.native, composerLocked: quickActionPending });
   // info 面板所需真实壳上下文
   const shellProviders = useYunaShellProviders({ theme });
 
@@ -166,7 +178,7 @@ export const WallpaperPanel: React.FC<WallpaperPanelProps> = (props) => {
     <PanelFrame aria-hidden={!props.visible}>
       <YunaScope theme={theme}>
         <YunaI18nProvider>
-          <WallpaperPanelBody chat={props.chat} onClose={props.onClose} theme={theme} />
+          <WallpaperPanelBody onClose={props.onClose} theme={theme} />
         </YunaI18nProvider>
       </YunaScope>
     </PanelFrame>

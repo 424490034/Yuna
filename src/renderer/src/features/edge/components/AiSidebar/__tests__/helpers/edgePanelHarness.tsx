@@ -1,9 +1,11 @@
-// info edgePanelHarness — 真实 void 发送契约的 Edge 面板测试挂载器
-// info send 返回 void，由宿主状态推进流式，与 Edge 统一流内核形态一致
+// info edgePanelHarness — Edge 面板视图的 void 发送契约测试工具
+// info send 返回 void：由视图内流式状态推进（与 Edge 原生等待态一致）
 import React, { useCallback, useMemo, useState } from 'react';
 import type { YunaPanelChatSource } from '../../../../../ai/yunaPanel/types';
 import type { EdgeTabInfo } from '../../types';
-import { EdgePanel } from '../../adapters/EdgePanel';
+import { Theme } from '../../../../../../consts/theme';
+import { YunaI18nProvider } from '../../../../../ai/yunaScope/YunaI18nProvider';
+import { EdgePanelView } from '../../adapters/EdgePanelView';
 
 // info 测试用标签页上下文
 const TAB_INFO: EdgeTabInfo = {
@@ -12,24 +14,24 @@ const TAB_INFO: EdgeTabInfo = {
   url: 'https://example.com/docs/page?q=1',
 };
 
-// info 真实契约挂载器 Props
+// info 真实契约的发送 Props
 export interface VoidSendHarnessProps {
   // info 记录实际发送次数
   onSend: () => void;
 }
 
-// info 真实契约挂载器
+// info 真实契约测试工具
 export const VoidSendHarness: React.FC<VoidSendHarnessProps> = ({ onSend }) => {
   // info 模拟内核流式状态
   const [isStreaming, setIsStreaming] = useState(false);
 
-  // info void 发送：立即触发宿主流式状态
+  // info void 发送：立即推进流式状态
   const sendMessage = useCallback(() => {
     onSend();
     setIsStreaming(true);
   }, [onSend]);
 
-  // info 结束流式（模拟内核输出完成；保留空消息以观察欢迎态门闩释放）
+  // info 结束流式（模拟内核回合完成）
   const handleFinish = useCallback(() => {
     setIsStreaming(false);
   }, []);
@@ -49,11 +51,11 @@ export const VoidSendHarness: React.FC<VoidSendHarnessProps> = ({ onSend }) => {
   );
 
   return (
-    <>
+    <YunaI18nProvider>
       <button type="button" onClick={handleFinish}>
         结束流式
       </button>
-      <EdgePanel chat={chat} tabInfo={TAB_INFO} />
-    </>
+      <EdgePanelView chat={chat} tabInfo={TAB_INFO} theme={Theme.Dark} />
+    </YunaI18nProvider>
   );
 };

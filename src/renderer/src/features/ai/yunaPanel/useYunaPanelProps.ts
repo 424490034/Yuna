@@ -12,7 +12,7 @@ import type { UseYunaPanelPropsParams, YunaPanelProps } from './types';
 export function useYunaPanelProps(
   params: UseYunaPanelPropsParams,
 ): YunaPanelProps {
-  const { chat, native, workspacePath, onOpenWorkspaceFile } = params;
+  const { chat, native, workspacePath, onOpenWorkspaceFile, composerLocked = false } = params;
   const { t } = useI18n();
   // info 真实模型目录与发送桥（无模型时省略 modelId，由旧内核取默认账户）
   const { model, bridgedChat } = useYunaPanelModelSend({ chat, t });
@@ -115,6 +115,7 @@ export function useYunaPanelProps(
     hasModelOptions: modelPickerItems.length > 0,
     modelPillLabel: selectedModelLabel,
     modelError,
+    composerLocked,
   });
 
   // info 组装面板必填 props；终端不承载的能力保持 yuna 约定的空值

@@ -236,5 +236,9 @@ describe('useYunaEmbeddedChat', () => {
 
     expect(shell.invoke).toHaveBeenCalledWith('chat:abort', 't1');
     expect(result.current.native.persistedMessages.at(-1)?.content).toContain('IDE 窗口');
+    // info 终端入口缺省文案使用终端面板标签
+    expect(result.current.native.persistedMessages.at(-1)?.content).toContain(
+      '终端面板暂不支持',
+    );
   });
 });

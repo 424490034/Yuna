@@ -33,6 +33,8 @@ export interface UseYunaEmbeddedSessionParams {
   t: YunaPanelProps['t'];
   // info 当前工作区根
   workspaceRoot?: string;
+  // info 交互门降级文案中的面板名称（缺省终端面板）
+  panelLabel?: string;
 }
 
 // info hook 输出
@@ -54,7 +56,7 @@ export interface YunaEmbeddedSessionApi {
 export function useYunaEmbeddedSession(
   params: UseYunaEmbeddedSessionParams,
 ): YunaEmbeddedSessionApi {
-  const { shell, streaming, threads, ensureThread, t, workspaceRoot } = params;
+  const { shell, streaming, threads, ensureThread, t, workspaceRoot, panelLabel = '终端面板' } = params;
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
   // info 审批卡（tool_approval_request 事件驱动）
@@ -119,11 +121,9 @@ export function useYunaEmbeddedSession(
   // info 交互门降级：无 UI 的审批/提问/错误上限/首包预警直接终止本轮并提示
   const notifyGateDegrade = useCallback(
     (label: string) => {
-      flashComposerAttachErr(
-        `终端面板暂不支持${label}，已终止本轮；请在 IDE 窗口继续。`,
-      );
+      flashComposerAttachErr(`${panelLabel}暂不支持${label}，已终止本轮；请在 IDE 窗口继续。`);
     },
-    [flashComposerAttachErr],
+    [flashComposerAttachErr, panelLabel],
   );
   // info 终止指定线程当前轮
   const abortTurn = useCallback(

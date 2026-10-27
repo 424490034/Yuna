@@ -181,31 +181,27 @@ describe('尾部空 assistant 过滤', () => {
 });
 
 describe('旧内核适配器共用 helper', () => {
-  it('壁纸 / Edge 适配器仍引用同一旧内核映射 helper', () => {
+  it('AgentManager 适配器仍引用同一旧内核映射 helper', () => {
     // info 仍走旧内核投影的适配器源码文件
+    const file = 'src/renderer/src/features/ai/pages/AgentManager/hooks/useAgentChatSource.ts';
+    // info 当前适配器源码
+    const source = readFileSync(resolve(process.cwd(), file), 'utf8');
+    expect(source).toMatch(/yunaPanel\/messageMapping/);
+    expect(source).toMatch(/projectLegacyMessages/);
+  });
+
+  it('壁纸 / 终端 / Edge 入口已切 yuna 原生消息，不再引用旧内核投影', () => {
+    // info 已切 yuna 原生消息的抽屉入口
     const files = [
       'src/renderer/src/features/videoDesktop/components/WallpaperAiDrawer/index.tsx',
+      'src/renderer/src/features/terminal/shared/components/TerminalAiDrawer/index.tsx',
       'src/renderer/src/features/edge/components/AiSidebar/EdgeChatPanel.tsx',
     ];
 
     for (const file of files) {
-      // info 当前适配器源码
       const source = readFileSync(resolve(process.cwd(), file), 'utf8');
-      expect(source).toMatch(/yunaPanel\/messageMapping/);
-      expect(source).toMatch(/projectLegacyMessages/);
+      expect(source).not.toMatch(/yunaPanel\/messageMapping/);
+      expect(source).not.toMatch(/projectLegacyMessages/);
     }
-  });
-
-  it('终端入口已切 yuna 原生消息，不再引用旧内核投影', () => {
-    // info 终端抽屉源码
-    const source = readFileSync(
-      resolve(
-        process.cwd(),
-        'src/renderer/src/features/terminal/shared/components/TerminalAiDrawer/index.tsx',
-      ),
-      'utf8',
-    );
-    expect(source).not.toMatch(/yunaPanel\/messageMapping/);
-    expect(source).not.toMatch(/projectLegacyMessages/);
   });
 });

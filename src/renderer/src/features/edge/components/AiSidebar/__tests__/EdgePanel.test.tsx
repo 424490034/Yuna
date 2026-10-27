@@ -1,13 +1,18 @@
+// info EdgePanel 集成测试：面板容器、原生消息/审批、快捷指令与 I18n 接线
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { YunaPanelChatSource } from '../../../../ai/yunaPanel/types';
+import type {
+  YunaPanelChatSource,
+  YunaPanelNativeRuntime,
+  YunaPanelProps,
+} from '../../../../ai/yunaPanel/types';
 import type { EdgeTabInfo } from '../types';
-import { EdgePanel } from '../adapters/EdgePanel';
 import {
   resetYunaModelBridgeForTests,
   setYunaModelBridgeSelectionForTests,
 } from '../../../../ai/yunaPanel/__tests__/helpers/modelBridgeTestUtils';
 import { VoidSendHarness } from './helpers/edgePanelHarness';
+import { createNative, createSource, createTabInfo } from './helpers/edgePanelFixtures';
 
 // info panelEntry 完整闭包依赖 import.meta.env 与 worker，测试以最小契约替代
 jest.mock('../../../../../../packages/ide/src/features/yuna/panelEntry', () => {
@@ -27,49 +32,59 @@ jest.mock('antd', () => {
   return createAntdSelectMock(ReactActual);
 });
 
-// info 构造真实形态的 Edge 对话源
-function createSource(overrides: Partial<YunaPanelChatSource> = {}): YunaPanelChatSource {
-  return {
-    messages: [],
-    isStreaming: false,
-    sendMessage: jest.fn(),
-    stopGeneration: jest.fn(),
-    activeSessionId: 'session-1',
-    createSession: jest.fn(),
-    sessions: [{ id: 'session-1', title: '会话一' }],
-    ...overrides,
-  };
-}
+// info 嵌入会话桩：容器内部创建，测试通过该桩注入数据源与翻译
+const mockEmbedded: {
+  source: YunaPanelChatSource;
+  native: YunaPanelNativeRuntime;
+} = {
+  source: {} as YunaPanelChatSource,
+  native: {} as YunaPanelNativeRuntime,
+};
 
-// info 构造标签页上下文
-function createTabInfo(overrides: Partial<EdgeTabInfo> = {}): EdgeTabInfo {
-  return {
-    id: 'tab-1',
-    title: '示例页面',
-    url: 'https://example.com/docs/page?q=1',
-    ...overrides,
-  };
+// info hook 入参捕获
+const mockHookState: {
+  tabInfo: EdgeTabInfo | null;
+  t: YunaPanelProps['t'] | null;
+} = { tabInfo: null, t: null };
+
+jest.mock('../hooks/useEdgeYunaChat', () => ({
+  useEdgeYunaChat: (params: { tabInfo: EdgeTabInfo | null; t: YunaPanelProps['t'] }) => {
+    mockHookState.tabInfo = params.tabInfo;
+    mockHookState.t = params.t;
+    return mockEmbedded;
+  },
+}));
+
+import { EdgePanel } from '../adapters/EdgePanel';
+
+// info 渲染面板容器（数据源由 hook 桩提供）
+function renderPanel(tabInfo: EdgeTabInfo | null = createTabInfo(), title?: string) {
+  return render(<EdgePanel tabInfo={tabInfo} title={title} onClose={jest.fn()} />);
 }
 
 describe('EdgePanel', () => {
   beforeEach(() => {
     resetYunaModelBridgeForTests();
+    mockHookState.tabInfo = null;
+    mockHookState.t = null;
+    mockEmbedded.source = createSource();
+    mockEmbedded.native = createNative();
   });
 
   it('渲染 yuna 作用域、面板与 Edge 默认快捷分组', () => {
-    const { container } = render(
-      <EdgePanel chat={createSource()} tabInfo={createTabInfo()} onClose={jest.fn()} />,
-    );
+    const { container } = renderPanel();
 
     expect(container.querySelector('.yuna-scope')).not.toBeNull();
     expect(screen.getByTestId('agent-chat-panel')).toBeInTheDocument();
     expect(screen.getByText('快捷操作')).toBeInTheDocument();
     expect(screen.getByText('功能指南')).toBeInTheDocument();
+    expect(mockHookState.tabInfo).toMatchObject({ url: 'https://example.com/docs/page?q=1' });
   });
 
   it('点击快捷指令回填并发送对应 prompt', () => {
     const sendMessage = jest.fn();
-    render(<EdgePanel chat={createSource({ sendMessage })} tabInfo={createTabInfo()} />);
+    mockEmbedded.source = createSource({ sendMessage });
+    renderPanel();
 
     fireEvent.click(screen.getByText('总结页面'));
 
@@ -80,7 +95,8 @@ describe('EdgePanel', () => {
   it('快捷指令按当前选中模型透传 modelId', () => {
     setYunaModelBridgeSelectionForTests('model-q');
     const sendMessage = jest.fn();
-    render(<EdgePanel chat={createSource({ sendMessage })} tabInfo={createTabInfo()} />);
+    mockEmbedded.source = createSource({ sendMessage });
+    renderPanel();
 
     fireEvent.click(screen.getByText('总结页面'));
 
@@ -88,22 +104,20 @@ describe('EdgePanel', () => {
   });
 
   it('头部展示当前标签页的 URL 主机名与标题', () => {
-    render(<EdgePanel chat={createSource()} tabInfo={createTabInfo()} />);
+    renderPanel();
 
     expect(screen.getByText('example.com')).toBeInTheDocument();
     expect(screen.getByText('示例页面')).toBeInTheDocument();
   });
 
   it('无标签页上下文时使用标题兜底', () => {
-    render(<EdgePanel chat={createSource()} tabInfo={null} title="Edge AI 助手" />);
+    renderPanel(null, 'Edge AI 助手');
 
     expect(screen.getByText('Edge AI 助手')).toBeInTheDocument();
   });
 
   it('不再渲染元素选择、高亮与截图入口', () => {
-    const { container } = render(
-      <EdgePanel chat={createSource()} tabInfo={createTabInfo()} />,
-    );
+    const { container } = renderPanel();
 
     const panel = screen.getByTestId('agent-chat-panel');
     expect(panel).toHaveAttribute('data-has-prefix', 'false');
@@ -115,21 +129,18 @@ describe('EdgePanel', () => {
     expect(container.querySelector('.anticon-camera')).toBeNull();
   });
 
-  it('生成中不追加空 assistant 气泡，并隐藏快捷指令', () => {
-    render(
-      <EdgePanel
-        chat={createSource({
-          messages: [{ id: 'm1', role: 'user', content: '你好' }],
-          isStreaming: true,
-        })}
-        tabInfo={createTabInfo()}
-      />,
-    );
+  it('生成中按原生等待态渲染并隐藏快捷指令', () => {
+    mockEmbedded.source = createSource({ messages: [], isStreaming: true });
+    mockEmbedded.native = createNative({
+      persistedMessages: [{ role: 'user', content: '你好' }],
+      awaitingReply: true,
+    });
+    renderPanel();
 
     const panel = screen.getByTestId('agent-chat-panel');
     expect(panel).toHaveAttribute('data-messages', '1');
-    expect(panel).toHaveAttribute('data-awaiting', 'false');
-    expect(panel).toHaveAttribute('data-bubbles', '1');
+    expect(panel).toHaveAttribute('data-awaiting', 'true');
+    expect(panel).toHaveAttribute('data-bubbles', '2');
     expect(screen.queryByText('快捷操作')).toBeNull();
   });
 
@@ -166,8 +177,8 @@ describe('EdgePanel', () => {
       resolveCreate = resolve;
     });
     const createSession = jest.fn(() => pending);
-
-    render(<EdgePanel chat={createSource({ createSession })} tabInfo={createTabInfo()} />);
+    mockEmbedded.source = createSource({ createSession });
+    renderPanel();
 
     fireEvent.click(screen.getByText('新建会话'));
     expect(createSession).toHaveBeenCalledTimes(1);
@@ -178,5 +189,52 @@ describe('EdgePanel', () => {
       await pending;
     });
     await waitFor(() => expect(screen.getByText('新建会话')).toBeInTheDocument());
+  });
+
+  it('原生会话无消息时展示快捷指令并走同一发送入口', () => {
+    const sendMessage = jest.fn();
+    mockEmbedded.source = createSource({ sendMessage });
+    renderPanel();
+
+    fireEvent.click(screen.getByText('总结页面'));
+
+    expect(sendMessage).toHaveBeenCalledWith('请总结当前页面的核心内容');
+  });
+
+  it('原生会话消息驱动面板并隐藏欢迎态快捷指令', () => {
+    mockEmbedded.source = createSource({ messages: [] });
+    mockEmbedded.native = createNative({
+      persistedMessages: [
+        { role: 'user', content: '页面总结' },
+        { role: 'assistant', content: '总结结果' },
+      ],
+    });
+    renderPanel();
+
+    const panel = screen.getByTestId('agent-chat-panel');
+    expect(panel).toHaveAttribute('data-messages', '2');
+    expect(panel).toHaveAttribute('data-has-conversation', 'true');
+    expect(screen.queryByText('快捷操作')).toBeNull();
+  });
+
+  it('原生审批卡回写到 yuna 审批通道', () => {
+    const respondToolApproval = jest.fn();
+    mockEmbedded.native = createNative({
+      toolApprovalRequest: { approvalId: 'a1', toolName: 'Bash' },
+      respondToolApproval,
+    });
+    renderPanel();
+
+    expect(screen.getByTestId('agent-chat-panel')).toHaveAttribute('data-approval', 'a1');
+    fireEvent.click(screen.getByText('批准工具'));
+    expect(respondToolApproval).toHaveBeenCalledWith(true);
+  });
+
+  it('嵌入会话使用 yuna I18n 翻译函数而非原始 key', () => {
+    renderPanel();
+
+    expect(mockHookState.t).not.toBeNull();
+    expect(mockHookState.t?.('app.noModelSelected')).toBe('请选择模型后重试');
+    expect(mockHookState.t?.('app.noModelSelected')).not.toBe('app.noModelSelected');
   });
 });

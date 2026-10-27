@@ -1,0 +1,257 @@
+// info Edge 侧栏嵌入会话测试：browser 信封、流式事件、自动建会、审批回写与降级
+import { act, renderHook } from '@testing-library/react';
+import { embeddedChatState } from '../../../../ai/yunaPanel/__tests__/helpers/embeddedChatStore';
+import type { EdgeTabInfo } from '../types';
+
+// info panelEntry 完整闭包依赖 import.meta.env 与 worker，测试以契约桩替代
+jest.mock(
+  '../../../../../../packages/ide/src/features/yuna/panelEntry',
+  () => jest.requireActual('../../../../ai/yunaPanel/__tests__/helpers/embeddedChatPanelEntry'),
+);
+
+import { useEdgeYunaChat } from '../hooks/useEdgeYunaChat';
+
+// info 事件监听器
+type ShellListener = (payload: unknown) => void;
+// info 测试壳
+interface MockShell {
+  // info 通道调用
+  invoke: jest.Mock<Promise<unknown>, [string, ...unknown[]]>;
+  // info 事件订阅
+  subscribeChat: (listener: ShellListener) => () => void;
+}
+
+// info 当前测试壳
+let shell: MockShell;
+// info 事件监听集合
+let listeners: Set<ShellListener>;
+// info 建会失败开关
+let failCreate = false;
+
+// info 当前标签
+const TAB: EdgeTabInfo = { id: 'tab-1', title: '示例页', url: 'https://example.com/a' };
+
+// info 安装测试壳到 window
+function installShell(): void {
+  listeners = new Set<ShellListener>();
+  const invoke = jest.fn(async (channel: string, ..._args: unknown[]) => {
+    if (channel === 'threads:listLight') {
+      return { threads: embeddedChatState.threads, currentId: embeddedChatState.currentId };
+    }
+    if (channel === 'threads:messages') {
+      return { ok: true, messages: embeddedChatState.messages };
+    }
+    if (channel === 'threads:create') {
+      if (failCreate) {
+        return { ok: false };
+      }
+      embeddedChatState.threads = [{ id: 't2', title: '新会话' }, ...embeddedChatState.threads];
+      return { id: 't2' };
+    }
+    return { ok: true };
+  });
+  shell = {
+    invoke,
+    subscribeChat: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  (window as unknown as { yunaShell: unknown }).yunaShell = shell;
+}
+
+// info 触发一条流式事件
+function emit(payload: unknown): void {
+  act(() => {
+    listeners.forEach((listener) => listener(payload));
+  });
+}
+
+// info 读取 chat:send 载荷
+function sentPayload(): Record<string, unknown> {
+  const call = shell.invoke.mock.calls.find(([channel]) => channel === 'chat:send');
+  if (!call) {
+    throw new Error('chat:send 未触发');
+  }
+  return call[1] as Record<string, unknown>;
+}
+
+// info 读取调用通道序列
+function channels(): string[] {
+  return shell.invoke.mock.calls.map(([channel]) => channel);
+}
+
+// info 测试用翻译函数：建会失败给出可读文案
+const T = (key: string): string =>
+  key === 'app.chatSendFailed' ? '无法开始对话，请重试。' : key;
+
+// info 渲染 hook 并等首轮线程刷新落地，避免跨 act 的状态更新告警
+async function renderChatHook(tabInfo: EdgeTabInfo | null, t: (key: string) => string = T) {
+  const rendered = renderHook(() => useEdgeYunaChat({ tabInfo, t }));
+  await act(async () => undefined);
+  return rendered;
+}
+
+describe('useEdgeYunaChat', () => {
+  beforeEach(() => {
+    embeddedChatState.streaming = '';
+    embeddedChatState.thinking = '';
+    embeddedChatState.awaitingReply = false;
+    embeddedChatState.streamingThreadId = null;
+    embeddedChatState.thoughtSeconds = {};
+    embeddedChatState.threads = [{ id: 't1', title: '会话一' }];
+    embeddedChatState.currentId = 't1';
+    embeddedChatState.messages = [];
+    embeddedChatState.messagesThreadId = 't1';
+    embeddedChatState.toolApproval = null;
+    embeddedChatState.lastTurnUsage = null;
+    failCreate = false;
+    installShell();
+  });
+
+  it('发送时携带 browser 信封与当前标签页上下文', async () => {
+    const { result } = await renderChatHook(TAB);
+
+    await act(async () => {
+      await result.current.source.sendMessage('你好', 'model-1');
+    });
+
+    expect(sentPayload()).toEqual({
+      threadId: 't1',
+      text: '你好',
+      mode: 'agent',
+      modelId: 'model-1',
+      streamNonce: expect.any(Number),
+      featureType: 'browser',
+      featureContext: { browserTab: { url: TAB.url, title: TAB.title } },
+    });
+  });
+
+  it('无当前标签时省略 featureContext', async () => {
+    const { result } = await renderChatHook(null);
+
+    await act(async () => {
+      await result.current.source.sendMessage('你好');
+    });
+
+    const payload = sentPayload();
+    expect(payload.featureType).toBe('browser');
+    expect(payload).not.toHaveProperty('featureContext');
+  });
+
+  it('发送时读取最新标签页，切换标签后使用新上下文', async () => {
+    const { result, rerender } = renderHook(
+      ({ tabInfo }: { tabInfo: EdgeTabInfo | null }) => useEdgeYunaChat({ tabInfo, t: T }),
+      { initialProps: { tabInfo: TAB } },
+    );
+    await act(async () => undefined);
+    rerender({
+      tabInfo: { id: 'tab-2', title: '新页面', url: 'https://example.com/b' },
+    });
+
+    await act(async () => {
+      await result.current.source.sendMessage('切换标签');
+    });
+
+    expect(sentPayload().featureContext).toEqual({
+      browserTab: { url: 'https://example.com/b', title: '新页面' },
+    });
+  });
+
+  it('无会话时先自动建会再发送', async () => {
+    embeddedChatState.threads = [];
+    embeddedChatState.currentId = null;
+    const { result } = await renderChatHook(TAB);
+
+    await act(async () => {
+      await result.current.source.sendMessage('首问');
+    });
+
+    const called = channels();
+    expect(called).toContain('threads:create');
+    expect(called.indexOf('threads:create')).toBeLessThan(called.indexOf('chat:send'));
+    expect(sentPayload().threadId).toBe('t2');
+    expect(result.current.native.currentId).toBe('t2');
+  });
+
+  it('建会失败时给出可读的本地化错误且不发送', async () => {
+    embeddedChatState.threads = [];
+    embeddedChatState.currentId = null;
+    failCreate = true;
+    const localizedT = (key: string): string =>
+      key === 'app.chatSendFailed' ? '建会失败-本地化文案' : key;
+    const { result } = await renderChatHook(TAB, localizedT);
+
+    await act(async () => {
+      await result.current.source.sendMessage('首问');
+    });
+
+    expect(channels()).not.toContain('chat:send');
+    const content = result.current.native.persistedMessages.at(-1)?.content;
+    expect(content).toBe('建会失败-本地化文案');
+    expect(content).not.toBe('app.chatSendFailed');
+  });
+
+  it('delta 驱动流式态，done 落库并释放等待态', async () => {
+    const { result } = await renderChatHook(TAB);
+
+    await act(async () => {
+      await result.current.source.sendMessage('你好');
+    });
+    expect(result.current.native.awaitingReply).toBe(true);
+
+    emit({ type: 'delta', threadId: 't1', text: '片段' });
+    expect(embeddedChatState.streaming).toBe('片段');
+
+    emit({ type: 'done', threadId: 't1', text: '回答' });
+    expect(result.current.native.awaitingReply).toBe(false);
+    expect(result.current.native.persistedMessages.at(-1)?.content).toBe('回答');
+  });
+
+  it('tool_approval_request 展示审批卡并回写决策', async () => {
+    const { result } = await renderChatHook(TAB);
+
+    emit({ type: 'tool_approval_request', threadId: 't1', approvalId: 'a1', toolName: 'Bash' });
+    expect(result.current.native.toolApprovalRequest).toEqual({
+      approvalId: 'a1',
+      toolName: 'Bash',
+    });
+
+    await act(async () => {
+      await result.current.native.respondToolApproval(true);
+    });
+    expect(shell.invoke).toHaveBeenCalledWith('agent:toolApprovalRespond', {
+      approvalId: 'a1',
+      approved: true,
+    });
+    expect(result.current.native.toolApprovalRequest).toBeNull();
+  });
+
+  it('失败轮重试沿用发送路径并携带当前标签', async () => {
+    embeddedChatState.messages = [
+      { role: 'user', content: '重试问题' },
+      { role: 'assistant', content: '' },
+    ];
+    embeddedChatState.messagesThreadId = 't1';
+    const { result } = await renderChatHook(TAB);
+
+    await act(async () => {
+      result.current.native.onRetryFailedAssistant?.(1);
+      await Promise.resolve();
+    });
+
+    expect(sentPayload().text).toBe('重试问题');
+    expect(sentPayload().featureContext).toEqual({
+      browserTab: { url: TAB.url, title: TAB.title },
+    });
+  });
+
+  it('交互门无 UI 时给出可见降级并终止本轮', async () => {
+    const { result } = await renderChatHook(TAB);
+
+    emit({ type: 'cfg_approval_request', threadId: 't1', approvalId: 'c1' });
+
+    expect(shell.invoke).toHaveBeenCalledWith('chat:abort', 't1');
+    expect(result.current.native.persistedMessages.at(-1)?.content).toContain('IDE 窗口');
+  });
+});
