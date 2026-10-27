@@ -351,6 +351,36 @@ class McpClientRuntimeClass {
     }
   }
 
+  // info 等待 server 就绪:供工具调用前使用,避免"缓存工具可见但一调用就失败"
+  // info 未连接时先触发按需连接,连接中则轮询状态,超时或失败抛可读错误
+  // info @param serverId server id
+  // info @param timeoutMs 等待上限(毫秒)
+  async waitForReady(serverId: string, timeoutMs = 30000): Promise<McpServerRuntimeInfo> {
+    const deadline = Date.now() + timeoutMs;
+    // info 冷启动:未连接则先触发一次按需连接(去重与失败退避由 warmToolsCache 负责)
+    if (this.getRuntimeInfo(serverId).status !== 'connected') {
+      await this.warmToolsCache(serverId, timeoutMs).catch(() => {
+        // info 失败原因已由运行时打点,此处交由状态判定抛出
+      });
+    }
+    // info 轮询至就绪/失败/超时
+    for (;;) {
+      const info = this.getRuntimeInfo(serverId);
+      if (info.status === 'connected') {
+        return info;
+      }
+      if (info.status !== 'connecting') {
+        throw new Error(
+          `MCP server 连接失败(${info.status}${info.error ? `: ${info.error}` : ''})`,
+        );
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`MCP server 连接超时(${timeoutMs}ms)`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+  }
+
   getRuntimeInfo(serverId: string): McpServerRuntimeInfo {
     const managed = this.servers.get(serverId);
     if (!managed) return { serverId, status: 'disconnected' };
