@@ -50,6 +50,8 @@ export interface OpenAIResponsesLanguageModelConfig {
   apiKey: string;
   // info 鉴权池候选 Key（同端点兄弟账户；缺省单 Key）
   apiKeys?: readonly string[];
+  // info 主 Key 回收开关（opt-in，默认关）：开启后轮转出去的流量在主 Key 排名胜出时回切
+  rotationReclaimPrimaryKey?: boolean;
   // info OpenAI API baseUrl
   baseUrl: string;
   // info 自定义请求头
@@ -357,7 +359,13 @@ export function createOpenAIResponsesLanguageModel(
     config.proxyNoProxy,
     config.provider,
     config.apiKeys,
-    handleAccountSwitch,
+    {
+      onAccountSwitch: handleAccountSwitch,
+      // info 主 Key 回收（opt-in）：账户声明开启时传给轮转层，默认关零变化
+      ...(config.rotationReclaimPrimaryKey === true
+        ? { reclaimPrimaryKey: true }
+        : {}),
+    },
   );
 
   // info 会话级推理力度降级记忆：同模型踩过一次 400 后直接用降级档，不再重复踩

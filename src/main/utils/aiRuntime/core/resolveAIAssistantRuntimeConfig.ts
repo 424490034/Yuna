@@ -10,6 +10,11 @@ import {
   type AIAssistantRuntimeConfig,
 } from './types';
 import { parseModelRef, findProviderAccount, findProviderSiblingAccounts } from './providerResolver';
+// info 轮转池策略：白名单过滤（opt-in，未声明零变化）+ 池日志 key 脱敏
+import {
+  filterRotationAccountsByAllowlist,
+  parseRotationKeyAllowlist,
+} from './accountPoolPolicy';
 import { normalizeZhipuBaseUrl } from './zhipuTransport';
 import { resolveModelCapabilities, prewarmModelCache } from './modelCapabilities';
 import { overrideContextWindowCaps } from './userContextWindowOverride';
@@ -50,8 +55,26 @@ async function resolveSiblingApiKeys(
     if (siblings.length <= 1) {
       return undefined;
     }
+    // info 轮转白名单（opt-in）：主账户 metadata 显式声明时，仅白名单内账户参与轮转；
+    // info 未声明零变化；非法配置视为未声明并告警（校验一次，避免坏配置扩大故障面）
+    const primary = siblings.find((sibling) => sibling.id === primaryAccountId);
+    const { allowlist, invalidReason } = parseRotationKeyAllowlist(primary?.metadata);
+    if (invalidReason) {
+      aiLogger.warn(`[aiRuntime] 轮转白名单配置无效，按未声明处理: ${invalidReason}`);
+    }
+    const { kept, excluded } = filterRotationAccountsByAllowlist(siblings, allowlist);
+    if (excluded.length > 0) {
+      aiLogger.info(
+        `[aiRuntime] 轮转白名单过滤: provider=${providerKey} 排除 ${excluded.length} 个池外候选（${excluded
+          .map((account) => account.id)
+          .join(',')}）`,
+      );
+    }
+    if (kept.length <= 1) {
+      return undefined;
+    }
     const keys = await Promise.all(
-      siblings.map(async (sibling) => {
+      kept.map(async (sibling) => {
         if (sibling.id === primaryAccountId) {
           return primaryKey;
         }
@@ -279,6 +302,10 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
     baseUrl,
     apiKey,
     ...(apiKeys ? { apiKeys } : {}),
+    // info 主 Key 回收（opt-in）：账户声明开启时透传给鉴权轮转层
+    ...(account.metadata?.rotationReclaimPrimaryKey === true
+      ? { rotationReclaimPrimaryKey: true }
+      : {}),
     apiProtocol,
     headers: account.headers,
     proxyUrl: account.proxyUrl,
@@ -422,6 +449,10 @@ export async function resolveRuntimeConfigForAccount(
     baseUrl,
     apiKey,
     ...(accountApiKeys ? { apiKeys: accountApiKeys } : {}),
+    // info 主 Key 回收（opt-in）：账户声明开启时透传给鉴权轮转层
+    ...(account.metadata?.rotationReclaimPrimaryKey === true
+      ? { rotationReclaimPrimaryKey: true }
+      : {}),
     apiProtocol,
     headers: account.headers,
     proxyUrl: account.proxyUrl,

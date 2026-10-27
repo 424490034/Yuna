@@ -158,6 +158,10 @@ export interface ProviderAccount {
     enableVision?: boolean;
     /** IDE 存量迁移标记：来源本地 provider id（yunaProviderMigration 写入） */
     migratedFromProviderId?: string;
+    /** 轮转白名单（opt-in）：声明的账户 id 集合外，兄弟账户不参与鉴权轮转 */
+    rotationKeyAllowlist?: string[];
+    /** 主 Key 回收开关（opt-in）：轮转出去的流量在主 Key 排名胜出（恢复健康）时回切 */
+    rotationReclaimPrimaryKey?: boolean;
   };
   createdAt: string;
   updatedAt: string;

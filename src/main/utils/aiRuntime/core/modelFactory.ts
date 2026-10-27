@@ -114,6 +114,7 @@ function createSdkRetryFetch(
   proxyNoProxy?: string[],
   providerId?: string,
   apiKeys?: readonly string[],
+  rotationReclaimPrimaryKey?: boolean,
 ): typeof fetch {
   // info per-provider 代理 fetch 惰性解析（Promise 复用，重复请求零重建开销）
   const hasProxy = Boolean(proxyUrl?.trim());
@@ -129,7 +130,10 @@ function createSdkRetryFetch(
     // info 多凭据轮转：凭据失败时在同端点账户间切换（单 Key 时原样透传）
     const baseFetch =
       providerId && apiKeys && apiKeys.length > 1
-        ? withAuthKeyRotation(providerId, apiKeys, rawFetch as typeof fetch)
+        ? withAuthKeyRotation(providerId, apiKeys, rawFetch as typeof fetch, {
+            // info 主 Key 回收（opt-in）：账户声明开启时传给轮转层，默认关零变化
+            ...(rotationReclaimPrimaryKey ? { reclaimPrimaryKey: true } : {}),
+          })
         : rawFetch;
     return fetchWithTransportRetry(
       label,
@@ -213,6 +217,7 @@ export function createLanguageModel(
                   config.proxyNoProxy,
                   vendorId || 'anthropic',
                   apiKeys,
+                  config.rotationReclaimPrimaryKey === true,
                 ),
               )
             : createSdkRetryFetch(
@@ -221,6 +226,7 @@ export function createLanguageModel(
                 config.proxyNoProxy,
                 vendorId || 'anthropic',
                 apiKeys,
+                config.rotationReclaimPrimaryKey === true,
               ),
           {
             vendorId: vendorId || 'anthropic',
@@ -273,6 +279,7 @@ export function createLanguageModel(
                 config.proxyNoProxy,
                 vendorId || 'gemini',
                 apiKeys,
+                config.rotationReclaimPrimaryKey === true,
               ),
             })
           : createSdkRetryFetch(
@@ -281,6 +288,7 @@ export function createLanguageModel(
               config.proxyNoProxy,
               vendorId || 'gemini',
               apiKeys,
+              config.rotationReclaimPrimaryKey === true,
             ),
       });
       return google(modelId) as unknown as LanguageModelV3;
@@ -310,6 +318,10 @@ export function createLanguageModel(
         modelId,
         apiKey,
         ...(apiKeys ? { apiKeys } : {}),
+        // info 主 Key 回收（opt-in）：账户声明开启时透传给鉴权轮转层
+        ...(config.rotationReclaimPrimaryKey === true
+          ? { rotationReclaimPrimaryKey: true }
+          : {}),
         baseUrl: resolvedBaseUrl,
         headers: { ...opencodeSessionHeaders, ...(headers ?? {}) },
         provider: vendorId || 'openai',
@@ -342,6 +354,10 @@ export function createLanguageModel(
           modelId,
           apiKey,
           ...(apiKeys ? { apiKeys } : {}),
+          // info 主 Key 回收（opt-in）：账户声明开启时透传给鉴权轮转层
+          ...(config.rotationReclaimPrimaryKey === true
+            ? { rotationReclaimPrimaryKey: true }
+            : {}),
           baseUrl: resolvedBaseUrl,
           headers,
           provider: vendorId || 'openai-compatible',
@@ -404,6 +420,7 @@ export function createEmbeddingModel(
           config.proxyNoProxy,
           vendorId || 'openai',
           apiKeys,
+          config.rotationReclaimPrimaryKey === true,
         ),
       });
       return openai.embedding(modelId) as unknown as EmbeddingModelV2<string>;
