@@ -82,4 +82,18 @@ describe('renderGrepSelection', () => {
     expect(text).not.toContain('# ');
     expect(text).toContain('*1|x');
   });
+
+  it('无命中且存在大文件部分覆盖 → headline 声明仅检索前 4MB 而非"不存在"', () => {
+    const text = renderGrepSelection(sel({}), {
+      isMultiScope: false,
+      partialCoverageNote: 'large.txt (only first 4MB searched)',
+    });
+    expect(text).not.toBe(GREP_RG_NO_MATCHES);
+    expect(text).toContain('No matches in searched content');
+    expect(text).toContain('large.txt (only first 4MB searched)');
+  });
+
+  it('无命中且无部分覆盖 → 维持既有固定文案', () => {
+    expect(renderGrepSelection(sel({}), { isMultiScope: false })).toBe(GREP_RG_NO_MATCHES);
+  });
 });

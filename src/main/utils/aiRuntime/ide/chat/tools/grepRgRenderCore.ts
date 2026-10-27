@@ -14,10 +14,19 @@ import type { GrepFileGroup, GrepSelection } from './grepRgSelectCore';
 export const GREP_RG_NO_MATCHES =
   'No matches found. Check spelling or broaden the pattern / path-glob / type filters.';
 
+/** 无命中且存在大文件部分覆盖的固定前缀（明示检索窗口，防误判"无命中=不存在"） */
+export const GREP_RG_NO_MATCHES_PARTIAL_PREFIX = 'No matches in searched content';
+
 /** 渲染选项 */
 export interface GrepRenderOptions {
   /** 是否多文件 scope（决定是否渲染路径树分组头） */
   isMultiScope: boolean;
+  /**
+   * 大文件部分覆盖说明（如 `large.txt (only first 4MB searched)`）：
+   * 显式文件目标超过单文件检索窗口时声明「仅前 4MB 参与检索」，
+   * 无命中 headline 从"不存在"降格为"检索过的内容中没有"，防止模型误判。
+   */
+  partialCoverageNote?: string;
 }
 
 /** 路径树节点（目录子表 + 叶子分组） */
@@ -102,6 +111,10 @@ function renderTree(node: RenderNode, depth: number, out: string[], state: { emi
  */
 export function renderGrepSelection(selection: GrepSelection, opts: GrepRenderOptions): string {
   if (selection.files.length === 0) {
+    // info 大文件部分覆盖：无命中 headline 声明检索窗口（说明"没搜全"而非"不存在"）
+    if (opts.partialCoverageNote) {
+      return `${GREP_RG_NO_MATCHES_PARTIAL_PREFIX} (large files limited to first 4MB: ${opts.partialCoverageNote}). Check spelling or broaden the pattern / path-glob / type filters.`;
+    }
     return GREP_RG_NO_MATCHES;
   }
   const out: string[] = [];
