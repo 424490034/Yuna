@@ -894,6 +894,13 @@ import {
   resolveAnthropicThinkingConstraints,
   type IdeThinkingLevel,
 } from './thinkingProviderOptionsCore';
+// info 思考块估算口径：无回放能力端点发送即剥离，估算同步排除（与实际请求体一致）
+import {
+  decideReasoningStripForProjection,
+  endpointReplaysThinking,
+  stripReasoningFromProjection,
+  type ThinkingReplayCapabilityLike,
+} from './thinkingEstimateCore';
 // info max_tokens 截断续写（P3.1）：续写消息构造与轮数上限（CONTINUATION_INSTRUCTION 供目录 fallback）
 import {
   buildContinuationMessages,
@@ -5209,9 +5216,13 @@ export async function buildIdeToolSet(
           // info tracker 会话级跨轮存活，内容变化即重置）；
           // info 推测读作用域内跳过（认领提交时由绑定回调补记，丢弃则不记）
           // info hashline：登记全文版本与本次展示行，签发段头内容标签（read → edit 溯源链路）
+          // info 字符闸截断的半截行不计入已见（模型未完整看到该行，禁止据此锚定编辑）
           const editStore = editStoreFor(editStoreBucket(threadId, workspaceRoot));
+          const seenCompleteEnd = rendered.charsTruncated
+            ? rendered.lastCompleteLine
+            : shownEnd;
           const shownLines: number[] = [];
-          for (let line = offset; line <= shownEnd; line += 1) {
+          for (let line = offset; line <= seenCompleteEnd; line += 1) {
             shownLines.push(line);
           }
           const contentTag = registerReadSeen(editStore, normalized, meta.text, shownLines);
@@ -5280,10 +5291,10 @@ export async function buildIdeToolSet(
             if (!pre.ok) {
               return `error: 图片过大（${stat.size} 字节 > ${VIEW_IMAGE_MAX_BYTES}），且压缩失败（${pre.kind}: ${pre.detail}），请缩小后重试`;
             }
-            return buildImageToolResultContent(
-              normalized,
-              pre.buffer.toString('base64'),
-            );
+            // info 压缩重编码后格式可能变化（PNG→JPEG）：源格式与展示格式双标注
+            return buildImageToolResultContent(normalized, pre.buffer.toString('base64'), {
+              displayMediaType: pre.mimeType,
+            });
           }
           return buildImageToolResultContent(
             normalized,
@@ -5579,13 +5590,8 @@ export async function buildIdeToolSet(
                 }
                 return m.isContext !== true && isLineInRanges(m.line, ranges);
               });
-        const selection = selectGrepMatches({ matches, isMultiScope, skip: input.skip });
-        const rendered = renderGrepSelection(selection, { isMultiScope });
-        // info 超时显式声明（结果不完整非不存在，防误判已看全）
-        const timeoutNote = timedOut
-          ? `\n(scan timed out after ${Math.round(GREP_RG_TIMEOUT_MS / 1000)}s — results are INCOMPLETE, not proof of absence; narrow paths/pattern)`
-          : '';
-        // info 显式文件目标超 4MiB：仅前 4MiB 参与检索，附部分覆盖提示（防误判「无命中=不存在」）
+        // info 显式文件目标超 4MiB：仅前 4MiB 参与检索（防误判「无命中=不存在」）；
+        // info 先收集再选样渲染：无命中时该语义进 headline，有命中时附尾注
         const oversizedTargets: string[] = [];
         for (const rel of collectExplicitFileTargets(input.path)) {
           // info 与检索同口径：绝对目标仅对「包含它的根」生效（越界跳过），显示路径同投影
@@ -5606,8 +5612,20 @@ export async function buildIdeToolSet(
             }
           }
         }
+        // info 大文件部分覆盖说明（无命中时进 headline；有命中时附尾注）
+        const oversizedCoverageNote =
+          oversizedTargets.length > 0 ? oversizedTargets.join(', ') : undefined;
+        const selection = selectGrepMatches({ matches, isMultiScope, skip: input.skip });
+        const rendered = renderGrepSelection(selection, {
+          isMultiScope,
+          ...(oversizedCoverageNote ? { partialCoverageNote: oversizedCoverageNote } : {}),
+        });
+        // info 超时显式声明（结果不完整非不存在，防误判已看全）
+        const timeoutNote = timedOut
+          ? `\n(scan timed out after ${Math.round(GREP_RG_TIMEOUT_MS / 1000)}s — results are INCOMPLETE, not proof of absence; narrow paths/pattern)`
+          : '';
         const oversizedNote =
-          oversizedTargets.length > 0
+          oversizedTargets.length > 0 && matches.length > 0
             ? `\n(Searched only the first ${Math.floor(GREP_RG_MAX_FILE_BYTES / (1024 * 1024))}MB of large files: ${oversizedTargets.join(', ')})`
             : '';
         // info 部分位置条目不存在：附「已跳过」提示（部分缺失不报错，仅提示不中断）
@@ -14688,6 +14706,11 @@ export async function runIdeChatTurn(
       );
     }
     // info 窗口感知降级：窗口与 system+历史估算齐备时，空间不足压 budget/关闭 thinking（参数缺省行为不变）
+    // info 估算口径与实际发送一致：端点无思考回放能力位时，历史 reasoning 发送即剥离，估算同步排除
+    // info （模型切换后旧模型思考不再虚占窗口预算；排除差值首次打点，防刷屏）
+    const thinkingReplayCaps: ThinkingReplayCapabilityLike = resolution.config.capabilities ?? {};
+    const endpointReplays = endpointReplaysThinking(thinkingReplayCaps);
+    let strippedReasoningCharsTotal = 0;
     const thinkingWindowInfo =
       typeof budgetWindow === 'number' && budgetWindow > 0
         ? {
@@ -14696,19 +14719,39 @@ export async function runIdeChatTurn(
               estimateSystemTokens(systemTotalBytes) +
               // info ModelMessage 宽松投影（content 摊平为字符串近似计量；usage 锚透传）
               estimateHistoryTokensAnchored(
-                messages.map((m) => ({
-                  role: m.role,
-                  content:
+                messages.map((m) => {
+                  const projected =
                     typeof m.content === 'string'
                       ? m.content
-                      : JSON.stringify(m.content),
-                  usage: (m as { usage?: HistoryUsageAnchor }).usage,
-                })),
+                      : JSON.stringify(m.content);
+                  let content = projected;
+                  if (!endpointReplays && m.role === 'assistant') {
+                    // info 发送时剥离的思考块不计入估算（估算与实际请求体一致）
+                    const decision = decideReasoningStripForProjection({
+                      capabilities: thinkingReplayCaps,
+                      content: projected,
+                    });
+                    if (decision.strippedChars > 0) {
+                      strippedReasoningCharsTotal += decision.strippedChars;
+                      content = stripReasoningFromProjection(projected);
+                    }
+                  }
+                  return {
+                    role: m.role,
+                    content,
+                    usage: (m as { usage?: HistoryUsageAnchor }).usage,
+                  };
+                }),
                 undefined,
                 tokenContext,
               ),
           }
         : undefined;
+    if (strippedReasoningCharsTotal > 0) {
+      aiLogger.info(
+        `[ide-agent] 上下文估算排除已剥离思考: model=${resolution.config.modelId}, chars=${strippedReasoningCharsTotal}（端点不回放历史思考，估算与发送对齐）`,
+      );
+    }
     const thinkingProviderOptions = buildIdeThinkingProviderOptions(
       effectiveThinkingLevel,
       resolution.config.apiProtocol,
