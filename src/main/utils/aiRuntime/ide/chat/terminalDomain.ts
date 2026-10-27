@@ -22,6 +22,8 @@ export interface TerminalDomainInput {
   cwd?: string;
   /** 终端标签名（缺省不注入） */
   terminalTitle?: string;
+  /** 目标终端会话标识（缺省按 cwd/最近存活会话启发式选择） */
+  sessionKey?: string;
   /** 发送时冻结的终端快照（缺省不注入） */
   terminalSnapshot?: string;
 }
@@ -93,12 +95,16 @@ export function resolveTerminalDomainInput(params: {
   if (params.featureType !== 'terminal' && !mode) {
     return null;
   }
+  /** 终端工作目录（信封优先，其次调用方工作区根） */
+  const cwd = params.featureContext?.cwd ?? params.cwd;
+  /** 信封携带的终端寻址字段（缺省不注入） */
+  const { terminalTitle, sessionKey, terminalSnapshot } = params.featureContext ?? {};
   return {
     mode: mode ?? 'resident',
-    ...(params.cwd ? { cwd: params.cwd } : {}),
-    ...(params.featureContext?.terminalSnapshot
-      ? { terminalSnapshot: params.featureContext.terminalSnapshot }
-      : {}),
+    ...(cwd ? { cwd } : {}),
+    ...(terminalTitle ? { terminalTitle } : {}),
+    ...(sessionKey ? { sessionKey } : {}),
+    ...(terminalSnapshot ? { terminalSnapshot } : {}),
   };
 }
 
@@ -226,7 +232,9 @@ export function isTerminalSnapshotOnlyContext(context?: FeatureContext): boolean
   if (!context) {
     return true;
   }
-  return Object.keys(context).every((key) => key === 'mode' || key === 'terminalSnapshot');
+  return Object.keys(context).every((key) =>
+    ['mode', 'terminalSnapshot', 'cwd', 'terminalTitle', 'sessionKey'].includes(key),
+  );
 }
 
 /**

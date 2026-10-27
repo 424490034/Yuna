@@ -13,8 +13,11 @@ export interface FeatureContext {
   browserTab?: { url: string; title: string };
   /** 截图标识 */
   screenshotId?: string;
+  /** 终端会话寻址（工作目录 / 标签名 / 会话标识） */
+  cwd?: string;
+  terminalTitle?: string;
+  sessionKey?: string;
 }
-
 /** 特性信封（chatRpc解析后的契约载体） */
 export interface FeatureEnvelope {
   /** 特性类型 */
@@ -22,7 +25,6 @@ export interface FeatureEnvelope {
   /** 特性上下文 */
   featureContext?: FeatureContext;
 }
-
 /** 信封解析错误码 */
 export type FeatureEnvelopeError = 'invalid_feature_type' | 'invalid_context';
 
@@ -36,6 +38,9 @@ type ContextParseResult = { ok: true; value: FeatureContext } | { ok: false; err
 
 /** 浏览器标签页解析结果 */
 type BrowserTabParseResult = { url: string; title: string } | null;
+
+/** 白名单字符串字段（仅允许字符串取值的上下文字段） */
+type StringContextField = 'terminalSnapshot' | 'screenshotId' | 'cwd' | 'terminalTitle' | 'sessionKey';
 
 /** 合法特性类型集合 */
 const FEATURE_TYPES: ReadonlySet<string> = new Set<FeatureType>(['app', 'terminal', 'wallpaper', 'browser']);
@@ -53,7 +58,19 @@ const CONTEXT_KEYS: ReadonlySet<string> = new Set([
   'quickActions',
   'browserTab',
   'screenshotId',
+  'cwd',
+  'terminalTitle',
+  'sessionKey',
 ]);
+
+/** 字符串字段长度上限（字段名 → 最大字符数） */
+const STRING_FIELDS: ReadonlyArray<readonly [StringContextField, number]> = [
+  ['terminalSnapshot', 200_000],
+  ['screenshotId', 200],
+  ['cwd', 2_000],
+  ['terminalTitle', 500],
+  ['sessionKey', 500],
+];
 
 /** 浏览器标签页白名单键名 */
 const BROWSER_TAB_KEYS: ReadonlySet<string> = new Set(['url', 'title']);
@@ -63,16 +80,12 @@ const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor',
 
 /** 字段长度与数量上限 */
 const LIMITS: Readonly<Record<string, number>> = {
-  /** 终端快照最大字符数 */
-  terminalSnapshot: 200_000,
   /** 快捷动作最大项数 */
   quickActions: 20,
   /** 快捷动作单项最大字符数 */
   quickActionItem: 200,
   /** 浏览器标签页字段最大字符数 */
   browserTabText: 2_000,
-  /** 截图标识最大字符数 */
-  screenshotId: 200,
 };
 
 /** 判断值是否为普通对象（仅接受对象字面量与null原型对象，拒绝Date/Map/类实例） */
@@ -80,31 +93,25 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
   }
-
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
-
 /** 读取对象自有键名（含不可枚举键，不含Symbol键） */
 function ownKeys(target: Record<string, unknown>): string[] {
   return Object.getOwnPropertyNames(target);
 }
-
 /** 判断键名列表是否命中危险键 */
 function hasForbiddenKey(keys: string[]): boolean {
   return keys.some((key) => FORBIDDEN_KEYS.has(key));
 }
-
 /** 判断键名列表是否超出白名单 */
 function hasOutOfWhitelistKey(keys: string[], whitelist: ReadonlySet<string>): boolean {
   return keys.some((key) => !whitelist.has(key));
 }
-
 /** 判断字段是否被视为已提供（自有键且值非undefined；undefined裁决为缺省，JSON通道不会产生undefined） */
 function isProvided(target: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(target, key) && target[key] !== undefined;
 }
-
 /** 判断值是否为长度受限的字符串 */
 function isBoundedText(value: unknown, maxLength: number): value is string {
   return typeof value === 'string' && value.length <= maxLength;
@@ -174,12 +181,15 @@ function parseFeatureContext(raw: unknown): ContextParseResult {
     context.mode = mode as NonNullable<FeatureContext['mode']>;
   }
 
-  if (isProvided(raw, 'terminalSnapshot')) {
-    const snapshot = raw.terminalSnapshot;
-    if (!isBoundedText(snapshot, LIMITS.terminalSnapshot)) {
+  /** 白名单字符串字段（快照 / 截图标识 / 终端会话寻址） */
+  for (const [field, maxLength] of STRING_FIELDS) {
+    if (!isProvided(raw, field)) continue;
+    /** 字段原始值 */
+    const fieldValue = raw[field];
+    if (!isBoundedText(fieldValue, maxLength)) {
       return { ok: false, error: 'invalid_context' };
     }
-    context.terminalSnapshot = snapshot;
+    context[field] = fieldValue;
   }
 
   if (isProvided(raw, 'quickActions')) {
@@ -198,14 +208,6 @@ function parseFeatureContext(raw: unknown): ContextParseResult {
       return { ok: false, error: 'invalid_context' };
     }
     context.browserTab = tab;
-  }
-
-  if (isProvided(raw, 'screenshotId')) {
-    const screenshotId = raw.screenshotId;
-    if (!isBoundedText(screenshotId, LIMITS.screenshotId)) {
-      return { ok: false, error: 'invalid_context' };
-    }
-    context.screenshotId = screenshotId;
   }
 
   return { ok: true, value: context };

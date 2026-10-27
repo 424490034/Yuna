@@ -18,6 +18,8 @@ const mockTerminalService = {
 };
 
 jest.mock('../../terminal/terminalSessionService', () => mockTerminalService);
+/** 定时器替身：命令写入后的稳定等待不参与用例时长 */
+jest.mock('node:timers/promises', () => ({ setTimeout: jest.fn(() => Promise.resolve()) }));
 import {
   applyTerminalDomainToolGating,
   applyThreadTerminalCliModeGating,
@@ -103,8 +105,8 @@ describe('终端域上下文块', () => {
       terminalSnapshot: 'npm test',
     });
     expect(isTerminalSnapshotOnlyContext({ mode: 'claude', quickActions: ['a'] })).toBe(false);
+    expect(isTerminalSnapshotOnlyContext({ mode: 'claude', cwd: 'd:/repo', terminalTitle: 'build', sessionKey: 's-1' })).toBe(true);
   });
-
   it('超长快照按上限截断并标注', () => {
     /** 超长快照 */
     const snapshot = 'a'.repeat(TERMINAL_SNAPSHOT_CONTEXT_LIMIT + 1_000);
@@ -116,48 +118,49 @@ describe('终端域上下文块', () => {
     expect(injected.endsWith('…（终端快照已截断）')).toBe(true);
   });
 });
-
 describe('终端域判定', () => {
   it('非 terminal 特性返回 null', () => {
     expect(resolveTerminalDomainInput({})).toBeNull();
     expect(resolveTerminalDomainInput({ featureType: 'app' })).toBeNull();
-    expect(
-      resolveTerminalDomainInput({ featureType: 'browser', featureContext: {} }),
-    ).toBeNull();
+    expect(resolveTerminalDomainInput({ featureType: 'browser', featureContext: {} })).toBeNull();
   });
-
-  it('featureType=terminal 缺省 resident；featureContext.mode 生效并透传快照与 cwd', () => {
+  it('featureType=terminal 缺省 resident；mode 生效并透传快照与寻址字段', () => {
     expect(resolveTerminalDomainInput({ featureType: 'terminal' })).toEqual({ mode: 'resident' });
+    /** 信封无 cwd 时使用调用方 cwd 兜底 */
+    expect(resolveTerminalDomainInput({ featureType: 'terminal', cwd: 'd:/repo' })).toEqual({ mode: 'resident', cwd: 'd:/repo' });
     expect(
       resolveTerminalDomainInput({
         featureType: 'app',
-        featureContext: { mode: 'claude', terminalSnapshot: 'tail' },
+        featureContext: {
+          mode: 'claude',
+          terminalSnapshot: 'tail',
+          cwd: 'd:/term',
+          terminalTitle: 'build',
+          sessionKey: 's-1',
+        },
         cwd: 'd:/repo',
       }),
-    ).toEqual({ mode: 'claude', terminalSnapshot: 'tail', cwd: 'd:/repo' });
+    ).toEqual({
+      mode: 'claude',
+      terminalSnapshot: 'tail',
+      cwd: 'd:/term',
+      terminalTitle: 'build',
+      sessionKey: 's-1',
+    });
   });
 });
-
 describe('终端域门控（提示词与工具同源）', () => {
-  it.each([
-    ['plan', false],
-    ['ask', false],
-    ['debug', false],
-    ['agent', true],
-    ['team', true],
-  ] as const)('%s 模式门控', (mode, expected) => {
-    expect(shouldRegisterTerminalTools(mode)).toBe(expected);
-    expect(
-      resolveTerminalDomainTurn({ featureType: 'terminal', composerMode: mode }) !== null,
-    ).toBe(expected);
-  });
-
-  it('缺省模式解析，非 terminal 特性不解析', () => {
+  it('模式门控：只读模式不解析，非 terminal 特性不解析', () => {
+    /** 会话模式与期望门控结果 */
+    const modes = [['plan', false], ['ask', false], ['debug', false], ['agent', true], ['team', true]] as const;
+    for (const [mode, expected] of modes) {
+      expect(shouldRegisterTerminalTools(mode)).toBe(expected);
+      expect(resolveTerminalDomainTurn({ featureType: 'terminal', composerMode: mode }) !== null).toBe(expected);
+    }
     expect(resolveTerminalDomainTurn({ featureType: 'terminal' })).not.toBeNull();
     expect(resolveTerminalDomainTurn({ featureType: 'app', composerMode: 'agent' })).toBeNull();
   });
 });
-
 describe('终端域工具注册', () => {
   it.each([
     ['resident', ['readTerminalOutput', 'writeCommand']],
@@ -166,30 +169,42 @@ describe('终端域工具注册', () => {
   ] as const)('%s 模式构建对应工具清单', (mode, names) => {
     expect(Object.keys(buildTerminalDomainToolSet({ mode })).sort()).toEqual([...names].sort());
   });
-
   it('readTerminalOutput 读取轮次快照', async () => {
     /** 带快照工具集 */
     const set = buildTerminalDomainToolSet({ mode: 'resident', terminalSnapshot: 'snapshot-text' });
     await expect(getExecute(set, 'readTerminalOutput').execute({})).resolves.toBe('snapshot-text');
   });
-
-  it('writeCommand 空命令回车、破坏性命令拒绝、cwd 选择会话', async () => {
+  it('writeCommand：空命令回车、破坏性命令拒绝、sessionKey/cwd 选会话', async () => {
     /** 工具集 */
     const set = buildTerminalDomainToolSet({ mode: 'claude' });
-    await expect(getExecute(set, 'writeCommand').execute({ command: '' })).resolves.toBe(
-      'mock-output',
-    );
+    await expect(getExecute(set, 'writeCommand').execute({ command: '' })).resolves.toBe('mock-output');
     expect(mockTerminalService.writeTerminalLine).toHaveBeenCalledWith('s-1', '');
     mockTerminalService.writeTerminalLine.mockClear();
     /** 破坏性命令结果 */
     const blocked = await getExecute(set, 'writeCommand').execute({ command: 'rm -rf /' });
     expect(String(blocked)).toContain('安全策略阻止');
     expect(mockTerminalService.writeTerminalLine).not.toHaveBeenCalled();
-    mockSessions.push({ id: 's-2', cwd: 'd:/other', alive: true });
-    /** 同 cwd 工具集 */
-    const scoped = buildTerminalDomainToolSet({ mode: 'resident', cwd: 'D:\\repo' });
+    mockSessions.push({ id: 's-2', cwd: 'd:/other', alive: true }, { id: 's-dead', cwd: 'd:/repo', alive: false });
+    /** 同 cwd 会话（s-1）更早、异 cwd 会话（s-2）更晚：命中较早的同 cwd 会话，区分「最近存活」分支；Windows 下额外覆盖反斜杠归一化 */
+    const sameCwd = process.platform === 'win32' ? 'D:\\repo' : 'd:/repo';
+    const scoped = buildTerminalDomainToolSet({ mode: 'resident', cwd: sameCwd });
     await getExecute(scoped, 'writeCommand').execute({ command: 'pnpm test' });
     expect(mockTerminalService.writeTerminalLine).toHaveBeenCalledWith('s-1', 'pnpm test');
+    mockTerminalService.writeTerminalLine.mockClear();
+    /** sessionKey 精确命中：cwd 不匹配也优先 */
+    const byKey = buildTerminalDomainToolSet({ mode: 'resident', cwd: 'd:/other', sessionKey: 's-1' });
+    await getExecute(byKey, 'writeCommand').execute({ command: 'pnpm test' });
+    expect(mockTerminalService.writeTerminalLine).toHaveBeenCalledWith('s-1', 'pnpm test');
+    mockTerminalService.writeTerminalLine.mockClear();
+    /** sessionKey 命中已退出会话：回退 cwd 启发式（同 cwd 存活的 s-1） */
+    const deadKey = buildTerminalDomainToolSet({ mode: 'resident', cwd: 'd:/repo', sessionKey: 's-dead' });
+    await getExecute(deadKey, 'writeCommand').execute({ command: 'pnpm test' });
+    expect(mockTerminalService.writeTerminalLine).toHaveBeenCalledWith('s-1', 'pnpm test');
+    mockTerminalService.writeTerminalLine.mockClear();
+    /** 缺失 sessionKey 与 cwd：回落最近存活会话（s-2 晚于 s-1） */
+    const fallback = buildTerminalDomainToolSet({ mode: 'resident' });
+    await getExecute(fallback, 'writeCommand').execute({ command: 'pnpm test' });
+    expect(mockTerminalService.writeTerminalLine).toHaveBeenCalledWith('s-2', 'pnpm test');
   });
 });
 
@@ -201,9 +216,7 @@ describe('非 resident 模式工具面收敛（独立期望键集）', () => {
   it('claude/opencode 剥离基础与派发族，仅保留终端域工具', () => {
     for (const mode of ['claude', 'opencode'] as const) {
       /** 独立构造的工具面（含终端域工具，模拟真实并集） */
-      const face: Record<string, unknown> = Object.fromEntries(
-        EXPECTED_STRIPPED.map((key) => [key, {}]),
-      );
+      const face: Record<string, unknown> = Object.fromEntries(EXPECTED_STRIPPED.map((key) => [key, {}]));
       face.readTerminalOutput = {};
       applyTerminalDomainToolGating(face, { mode });
       expect(Object.keys(face)).toEqual(['readTerminalOutput']);
@@ -213,16 +226,12 @@ describe('非 resident 模式工具面收敛（独立期望键集）', () => {
 
   it('resident 保留全部工具；线程登记后重建工具面同样被剥离', () => {
     /** resident 工具面 */
-    const residentFace: Record<string, unknown> = Object.fromEntries(
-      EXPECTED_STRIPPED.map((key) => [key, {}]),
-    );
+    const residentFace: Record<string, unknown> = Object.fromEntries(EXPECTED_STRIPPED.map((key) => [key, {}]));
     applyTerminalDomainToolGating(residentFace, { mode: 'resident' });
     expect(Object.keys(residentFace).length).toBe(EXPECTED_STRIPPED.length);
     setThreadTerminalCliMode('thread-cli', true);
     /** 重建工具面（门恢复/子代理旁路） */
-    const rebuilt: Record<string, unknown> = Object.fromEntries(
-      EXPECTED_STRIPPED.map((key) => [key, {}]),
-    );
+    const rebuilt: Record<string, unknown> = Object.fromEntries(EXPECTED_STRIPPED.map((key) => [key, {}]));
     applyThreadTerminalCliModeGating(rebuilt, 'thread-cli');
     expect(Object.keys(rebuilt)).toEqual([]);
     setThreadTerminalCliMode('thread-cli', false);
@@ -232,13 +241,7 @@ describe('非 resident 模式工具面收敛（独立期望键集）', () => {
 describe('退役隔离', () => {
   it('终端域模块不 import 旧 agents 目录', () => {
     /** 待核对文件（相对 ide/chat） */
-    const files = [
-      'terminalDomain.ts',
-      'terminal/terminalDomainTools.ts',
-      'terminal/prompts/resident.ts',
-      'terminal/prompts/claude.ts',
-      'terminal/prompts/opencode.ts',
-    ];
+    const files = ['terminalDomain.ts', 'terminal/terminalDomainTools.ts', 'terminal/prompts/resident.ts', 'terminal/prompts/claude.ts', 'terminal/prompts/opencode.ts'];
     for (const file of files) {
       expect(fs.readFileSync(path.join(__dirname, '..', file), 'utf8')).not.toMatch(
         /from\s+['"][^'"]*agents\//,

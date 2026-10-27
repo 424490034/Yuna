@@ -81,6 +81,15 @@ export function buildFeatureTurnContextBlock(envelope: FeatureEnvelope): string 
       TERMINAL_SNAPSHOT_INJECT_LIMIT,
     )}\n…（终端快照已截断）`;
   }
+  /** 是否终端域上下文（有模式或快照才注入终端寻址字段） */
+  const isTerminalContext =
+    injectContext.mode !== undefined || injectContext.terminalSnapshot !== undefined;
+  if (!isTerminalContext) {
+    delete injectContext.cwd;
+    delete injectContext.terminalTitle;
+  }
+  // info 会话标识仅用于目标终端寻址，不注入模型可见上下文
+  delete injectContext.sessionKey;
 
   return `<feature-context feature="${envelope.featureType}">\n${JSON.stringify(
     injectContext,

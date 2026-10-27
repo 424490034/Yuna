@@ -34,7 +34,6 @@ const CLI_INSTALL_URLS: Record<string, string> = {
   claude: 'https://docs.anthropic.com/en/docs/claude-code/overview',
   opencode: 'https://opencode.ai/docs/installation',
 };
-
 /**
  * 终端回读输出尾部截断
  * @param text 终端文本
@@ -51,7 +50,6 @@ export function truncateTerminalOutput(
   return OUTPUT_TRUNCATED_PREFIX.replace('{dropped}', String(text.length - maxChars)) +
     text.slice(-maxChars);
 }
-
 /**
  * 路径同源比较（分隔符归一 + Windows 大小写不敏感）
  * @param left 左路径
@@ -66,19 +64,27 @@ function samePath(left: string, right: string): boolean {
   };
   return normalize(left) === normalize(right);
 }
-
 /**
  * 选择目标终端会话
- * 给定 cwd 时优先同目录的最近会话，否则取最近创建的存活会话。
+ * 给定 sessionKey 时优先精确命中该会话，其次按 cwd 取同目录最近会话，最后取最近创建的存活会话。
  * @param sessions 会话列表（创建顺序）
  * @param cwd 目标工作目录
+ * @param sessionKey 目标终端会话标识
  */
 function resolveActiveSession(
   sessions: readonly { id: string; cwd: string; alive: boolean }[],
   cwd?: string,
+  sessionKey?: string,
 ): { id: string; cwd: string; alive: boolean } | null {
   /** 存活会话（保持创建顺序） */
   const alive = sessions.filter((session) => session.alive);
+  if (sessionKey) {
+    /** 精确命中的存活会话 */
+    const keyed = [...alive].reverse().find((session) => session.id === sessionKey);
+    if (keyed) {
+      return keyed;
+    }
+  }
   if (cwd) {
     /** 同目录的最近存活会话 */
     const matched = [...alive].reverse().find((session) => samePath(session.cwd, cwd));
@@ -88,7 +94,6 @@ function resolveActiveSession(
   }
   return alive.length > 0 ? alive[alive.length - 1] : null;
 }
-
 /**
  * 向当前终端会话写入命令并回读输出
  * 空命令按「回车」语义处理（TUI 审批确认）；危险命令命中即拒绝。
@@ -117,7 +122,7 @@ async function writeCommandToActiveSession(
   /** 终端会话服务（动态加载：避免主进程模块进入测试/启动链） */
   const sessionService = await import('../../terminal/terminalSessionService');
   /** 目标会话 */
-  const target = resolveActiveSession(sessionService.listTerminalSessions(), input.cwd);
+  const target = resolveActiveSession(sessionService.listTerminalSessions(), input.cwd, input.sessionKey);
   if (!target) {
     return 'error: 当前没有存活的终端会话，无法写入命令';
   }
@@ -135,7 +140,6 @@ async function writeCommandToActiveSession(
   }
   return hasCommand ? '命令已执行（终端当前无输出）' : '已触发回车（终端当前无新输出）';
 }
-
 /**
  * 检查 CLI 是否已安装（运行 --version）
  * Windows 走 shell 以解析 npm/pnpm 全局安装的 .cmd 包装器。
@@ -177,7 +181,6 @@ function checkCliInstalledVersion(
     });
   });
 }
-
 /**
  * 构造终端域工具集
  * resident 注册读写当前终端两件套；claude/opencode 追加 CLI 检查与安装指引。

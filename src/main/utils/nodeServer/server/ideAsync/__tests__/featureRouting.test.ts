@@ -37,17 +37,20 @@ describe('extractFeatureTurnInput 信封提取', () => {
   );
 
   it('terminal 上下文（模式 + 终端快照）原样提取', () => {
-    expect(
-      extractFeatureTurnInput({
-        featureType: 'terminal',
-        featureContext: { mode: 'claude', terminalSnapshot: '$ pnpm test' },
-      }),
-    ).toEqual({
+    /** 终端上下文 */
+    const context = { mode: 'claude', terminalSnapshot: '$ pnpm test' } as const;
+    expect(extractFeatureTurnInput({ featureType: 'terminal', featureContext: context })).toEqual({
       ok: true,
-      value: {
-        featureType: 'terminal',
-        featureContext: { mode: 'claude', terminalSnapshot: '$ pnpm test' },
-      },
+      value: { featureType: 'terminal', featureContext: context },
+    });
+  });
+
+  it('terminal 寻址字段（cwd/terminalTitle/sessionKey）原样提取', () => {
+    /** 终端寻址上下文 */
+    const context = { mode: 'claude', cwd: 'd:/repo', terminalTitle: 'build', sessionKey: 's-1' } as const;
+    expect(extractFeatureTurnInput({ featureType: 'terminal', featureContext: context })).toEqual({
+      ok: true,
+      value: { featureType: 'terminal', featureContext: context },
     });
   });
 
@@ -203,6 +206,24 @@ describe('buildFeatureTurnContextBlock 轮次上下文块', () => {
     });
     expect(block).toContain('https://example.com');
     expect(block).toContain('示例页');
+  });
+
+  it('terminal 域块注入 cwd/终端名且不外泄会话标识，非终端上下文不注入', () => {
+    /** 终端域上下文块 */
+    const block = buildFeatureTurnContextBlock({
+      featureType: 'terminal',
+      featureContext: { mode: 'claude', cwd: 'd:/repo', terminalTitle: 'build', sessionKey: 's-1' },
+    });
+    expect(block).toContain('d:/repo');
+    expect(block).toContain('build');
+    expect(block).not.toContain('s-1');
+    /** 浏览域上下文块（无 mode/快照） */
+    const plain = buildFeatureTurnContextBlock({
+      featureType: 'browser',
+      featureContext: { cwd: 'd:/repo', terminalTitle: 'build' },
+    });
+    expect(plain).not.toContain('d:/repo');
+    expect(plain).not.toContain('build');
   });
 
   it('超长终端快照按上限截断并标注', () => {

@@ -89,6 +89,9 @@ describe('parseFeatureEnvelope 上下文校验', () => {
         quickActions: ['run', 'stop'],
         browserTab: { url: 'https://a.example', title: 'A' },
         screenshotId: 'shot-1',
+        cwd: 'd:/repo',
+        terminalTitle: 'build',
+        sessionKey: 's-1',
       },
     });
     expect(result).toEqual({
@@ -101,9 +104,26 @@ describe('parseFeatureEnvelope 上下文校验', () => {
           quickActions: ['run', 'stop'],
           browserTab: { url: 'https://a.example', title: 'A' },
           screenshotId: 'shot-1',
+          cwd: 'd:/repo',
+          terminalTitle: 'build',
+          sessionKey: 's-1',
         },
       },
     });
+  });
+
+  it('终端寻址字段必须为受限字符串', () => {
+    expect(
+      parseFeatureEnvelope({
+        featureContext: { cwd: text(2_000), terminalTitle: text(500), sessionKey: text(500) },
+      }).ok,
+    ).toBe(true);
+    expectError({ featureContext: { cwd: text(2_001) } }, 'invalid_context');
+    expectError({ featureContext: { terminalTitle: text(501) } }, 'invalid_context');
+    expectError({ featureContext: { sessionKey: text(501) } }, 'invalid_context');
+    expectError({ featureContext: { cwd: 1 } }, 'invalid_context');
+    expectError({ featureContext: { terminalTitle: null } }, 'invalid_context');
+    expectError({ featureContext: { sessionKey: ['s-1'] } }, 'invalid_context');
   });
 
   it('拒绝上下文中的越界字段', () => {
