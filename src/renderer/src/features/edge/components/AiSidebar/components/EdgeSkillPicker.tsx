@@ -1,3 +1,4 @@
+// info [P4 待删除] 当前无引用：Edge 侧栏已切换 yuna 面板，技能选择器保留至 P4 清理
 import { useCallback, useMemo, type JSX } from 'react';
 import { useEdgeAISkills } from '../../../../../apis/aiRuntime/edge';
 import type { SkillInfo } from '../../../../../components/ai/shared/types';

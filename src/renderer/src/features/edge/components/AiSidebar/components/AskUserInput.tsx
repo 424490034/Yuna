@@ -1,3 +1,4 @@
+// info [P4 待删除] 当前无引用：Edge 侧栏已切换 yuna 面板，问题输入框保留至 P4 清理
 // info P2 修复: ask_user 问题输入框组件
 // info 模型提问后前端展示问题 + 输入框，用户回复后调用 onSubmit
 import { useState } from 'react';

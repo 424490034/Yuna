@@ -1,3 +1,4 @@
+// info [P4 待删除] 当前无引用：仅供已无引用的 EdgeSenderFooter / EdgeContextInfo 使用，保留至 P4 清理
 import styled from 'styled-components';
 import { FontSize } from '../../../../styles/FontSize';
 

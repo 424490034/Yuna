@@ -1,3 +1,4 @@
+// info [P4 待删除] 当前无引用：快捷指令已由 QuickActions 默认分组承载，保留至 P4 清理
 import {
   FileSearchOutlined,
   GlobalOutlined,
