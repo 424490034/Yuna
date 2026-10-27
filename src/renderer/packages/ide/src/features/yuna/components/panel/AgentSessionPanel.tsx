@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentLifecycleStatus, AgentSessionSnapshotAgent } from '../../types/agentSessionTypes';
 import type { TFunction } from '../../i18n';
 import { ChatMarkdown } from './ChatMarkdown';
+import { AgentReadOnlyBadge } from './AgentReadOnlyBadge';
 import { IconArchive, IconCheckCircle, IconCloseSmall, IconPause, IconStop, IconSync } from '../common/icons';
 import type { AgentSessionState } from '../../hooks/useAgentSession';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
@@ -419,6 +420,9 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 												>
 													{statusLabel(t, agent.status)}
 												</span>
+												{agent.readOnly ? (
+													<AgentReadOnlyBadge label={t('agent.session.readOnly')} />
+												) : null}
 												{agent.status === 'running' && agent.completionPercent !== undefined ? (
 													<span className="ref-agent-session-agent-row-pct">
 														{t('agent.session.progressLabel', { percent: agent.completionPercent })}
@@ -452,6 +456,9 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 						<span className={`ref-agent-session-status ref-agent-session-status--${selectedAgent.status}`}>
 							{statusLabel(t, selectedAgent.status)}
 						</span>
+						{selectedAgent.readOnly ? (
+							<AgentReadOnlyBadge label={t('agent.session.readOnly')} />
+						) : null}
 						{selectedAgent.usage ? (
 							<span className="ref-agent-session-usage" title={t('agent.session.usageTitle')}>
 								{t('agent.session.usageLabel', {

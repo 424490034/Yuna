@@ -1215,6 +1215,8 @@ export type SubAgentSnapshotView = {
   updatedAt: number;
   /** 任务派发时间（渲染层子任务卡片排序依据） */
   startedAt: number;
+  /** 只读会话标记（只读聚焦会话任务为 true；渲染层只读徽标数据源） */
+  readOnly?: boolean;
 };
 
 /** live 尾部截断（上限 20_000 字符） */
@@ -1266,6 +1268,8 @@ export function getSubAgentSnapshotView(
       : tailLiveText(task.liveAssistantContent ?? ''),
     updatedAt: task.updatedAt ?? task.finishedAt ?? task.createdAt,
     startedAt: task.createdAt,
+    // info 只读标记透传（渲染层只读徽标数据源；普通任务缺省不写字段）
+    ...(task.readOnly === true ? { readOnly: true } : {}),
   };
 }
 

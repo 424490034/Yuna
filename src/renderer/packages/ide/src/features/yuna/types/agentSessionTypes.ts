@@ -68,6 +68,8 @@ export type AgentSessionSnapshotAgent = {
 	};
 	/** 完成度自评（0–100；周期探测回填，仅运行中透传） */
 	completionPercent?: number;
+	/** 只读会话标记（只读聚焦会话任务为 true；渲染层只读徽标数据源） */
+	readOnly?: boolean;
 	messages: AgentSessionMessage[];
 	liveThinking?: string;
 	liveOutput?: string;

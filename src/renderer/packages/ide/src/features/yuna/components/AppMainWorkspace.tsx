@@ -1681,9 +1681,9 @@ function AppMainWorkspaceInner() {
   const [modelPickerAnchorSlot, setModelPickerAnchorSlot] =
     useState<ComposerAnchorSlot>('bottom');
 
-  /** 回应工具审批请求（同意/拒绝） */
+  /** 回应工具审批请求（同意/拒绝；scope 存在时主进程记录会话内同类操作免审批） */
   const respondToolApproval = useCallback(
-    async (approved: boolean) => {
+    async (approved: boolean, scope?: 'session') => {
       if (!shell) {
         return;
       }
@@ -1695,6 +1695,7 @@ function AppMainWorkspaceInner() {
         const resp = (await shell.invoke('agent:toolApprovalRespond', {
           approvalId: req.approvalId,
           approved,
+          ...(scope ? { scope } : {}),
         })) as { ok?: boolean } | null;
         // info 主进程确认响应成功后才清卡（函数式更新按 id 匹配，防误清活门提升后的新卡）；失败保留卡供重试
         if (resp?.ok !== false) {

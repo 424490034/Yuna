@@ -192,8 +192,12 @@ export interface UseChatWithHistoryReturn {
   deleteMessage: (messageId: string) => Promise<void>;
   // info 待审批工具列表（AI SDK 无法解析自定义审批 chunk，由 hook 维护）
   pendingApprovals: ChatPendingApproval[];
-  // info 批准审批
-  approveApproval: (approvalId: string, updatedInput?: Record<string, unknown>) => void;
+  // info 批准审批（scope 存在时主进程记录会话内同类操作免审批）
+  approveApproval: (
+    approvalId: string,
+    updatedInput?: Record<string, unknown>,
+    scope?: 'session',
+  ) => void;
   // info 拒绝审批
   denyApproval: (approvalId: string) => void;
   // info 会话级自动审批开关（勾选后本次会话后续审批默认自动通过）
@@ -364,8 +368,14 @@ export function useChatWithHistory(
   }, [transport, chatId]);
 
   // info 提交审批响应（批准/拒绝）并移除对应待审批项
+  // info scope 存在时载荷透传会话范围（主进程记忆后同会话同类操作免审批；拒绝路径不产生记忆）
   const respondApproval = useCallback(
-    async (approvalId: string, approved: boolean, updatedInput?: Record<string, unknown>) => {
+    async (
+      approvalId: string,
+      approved: boolean,
+      updatedInput?: Record<string, unknown>,
+      scope?: 'session',
+    ) => {
       try {
         // info 从待审批列表查找对应条目，透传 toolName/toolArgs（审批通过后主动执行工具所需）
         const pending = pendingApprovals.find(
@@ -378,6 +388,7 @@ export function useChatWithHistory(
           ...(updatedInput ? { updatedInput } : {}),
           ...(pending?.toolName ? { toolName: pending.toolName } : {}),
           ...(pending?.toolArgs ? { toolArgs: pending.toolArgs } : {}),
+          ...(scope ? { scope } : {}),
         });
         setPendingApprovals((prev) =>
           prev.filter((a) => a.approvalId !== approvalId),
@@ -389,10 +400,14 @@ export function useChatWithHistory(
     [chatId, pendingApprovals],
   );
 
-  // info 批准审批
+  // info 批准审批（scope 存在时透传会话范围）
   const approveApproval = useCallback(
-    (approvalId: string, updatedInput?: Record<string, unknown>) => {
-      void respondApproval(approvalId, true, updatedInput);
+    (
+      approvalId: string,
+      updatedInput?: Record<string, unknown>,
+      scope?: 'session',
+    ) => {
+      void respondApproval(approvalId, true, updatedInput, scope);
     },
     [respondApproval],
   );

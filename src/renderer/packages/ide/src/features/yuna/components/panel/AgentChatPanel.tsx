@@ -44,6 +44,8 @@ import { RuleWizardDialog } from './RuleWizardDialog';
 import { SubagentScopeDialog } from './SubagentScopeDialog';
 import { ToolApprovalInlineCard, type ToolApprovalPayload } from './ToolApprovalCard';
 import { CfgApprovalCard, type CfgApprovalDecision, type CfgApprovalPayload } from './CfgApprovalCard';
+// info 只读会话徽标（只读聚焦会话子任务标识；子任务卡与右侧栏共用）
+import { AgentReadOnlyBadge } from './AgentReadOnlyBadge';
 import { AgentMistakeLimitDialog, type MistakeLimitPayload } from './AgentMistakeLimitDialog';
 import { AgentFirstChunkGateDialog, type FirstChunkGatePayload } from './AgentFirstChunkGateDialog';
 import { PlanReviewPanel } from './PlanReviewPanel';
@@ -197,7 +199,9 @@ export type AgentChatPanelProps = {
 	onPlanReviewClose: () => void;
 	onPlanTodoToggle: (id: string) => void;
 	toolApprovalRequest: ToolApprovalPayload | null;
-	respondToolApproval: (allow: boolean) => void;
+
+	/** 回应工具审批（allow=false 拒绝；scope 存在时主进程记录会话内同类操作免审批） */
+	respondToolApproval: (allow: boolean, scope?: 'session') => void;
 	/** cfg:// 设置写审批请求（三态卡数据源） */
 	cfgApprovalRequest: CfgApprovalPayload | null;
 	/** cfg 设置写审批决策回调（once/session/deny） */
@@ -623,6 +627,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							<span className={`ref-agent-session-status ref-agent-session-status--${agent.status}`}>
 								{agentStatusLabel(t, agent.status)}
 							</span>
+							{agent.readOnly ? <AgentReadOnlyBadge label={t('agent.session.readOnly')} /> : null}
 							<span className="ref-sub-agent-task-card-title">{agent.title}</span>
 							<span className="ref-sub-agent-task-card-elapsed">
 								{formatTaskElapsed(agent.startedAt, agent.closedAt)}
@@ -2746,7 +2751,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			{toolApprovalRequest ? (
 				<ToolApprovalInlineCard
 					payload={toolApprovalRequest}
-					onAllow={() => void respondToolApproval(true)}
+					onAllow={(scope) => void respondToolApproval(true, scope)}
 					onDeny={() => void respondToolApproval(false)}
 					// info shell 类工具（run_command/terminal/旧 Bash）展示命令审批标题；
 					// info mcp__ 前缀为 MCP 工具调用审批；debug 为调试操作审批；其余为写入审批

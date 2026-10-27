@@ -142,9 +142,10 @@ export interface UseAiChatResult {
   approveApproval: (
     approvalId: string,
     updatedInput?: Record<string, unknown>,
+    scope?: 'session',
   ) => void;
-  denyApproval: (approvalId: string) => void;
-  alwaysAllowApproval: (approvalId: string) => void;
+  denyApproval: (approvalId: string, scope?: 'session') => void;
+  alwaysAllowApproval: (approvalId: string, scope?: 'session') => void;
   // info 会话级自动审批开关（勾选后本次会话后续审批默认自动通过）
   sessionAutoApprove: boolean;
   setSessionAutoApprove: (enabled: boolean) => void;
@@ -800,9 +801,13 @@ export function useAiChat<TParams = Record<string, unknown>>(
     [],
   );
 
-  // info 审批操作
+  // info 审批操作（scope 存在时载荷透传会话范围，主进程记忆后同会话同类操作免审批）
   const approveApproval = useCallback(
-    async (approvalId: string, updatedInput?: Record<string, unknown>) => {
+    async (
+      approvalId: string,
+      updatedInput?: Record<string, unknown>,
+      scope?: 'session',
+    ) => {
       const s = sessionStore.get(storeKeyRef.current);
       if (!s) return;
       // info 从 pendingApprovals 查找对应条目，透传 toolName/toolArgs
@@ -818,6 +823,7 @@ export function useAiChat<TParams = Record<string, unknown>>(
           topicId: sessionKeyRef.current,
           toolName: approval?.toolName,
           toolArgs: approval?.toolArgs,
+          ...(scope ? { scope } : {}),
         });
         s.pendingApprovals = s.pendingApprovals.filter(
           (a) => a.approvalId !== approvalId,
@@ -831,7 +837,7 @@ export function useAiChat<TParams = Record<string, unknown>>(
   );
 
   const denyApproval = useCallback(
-    async (approvalId: string) => {
+    async (approvalId: string, scope?: 'session') => {
       const s = sessionStore.get(storeKeyRef.current);
       if (!s) return;
       const approval = s.pendingApprovals.find(
@@ -844,6 +850,7 @@ export function useAiChat<TParams = Record<string, unknown>>(
           topicId: sessionKeyRef.current,
           toolName: approval?.toolName,
           toolArgs: approval?.toolArgs,
+          ...(scope ? { scope } : {}),
         });
         s.pendingApprovals = s.pendingApprovals.filter(
           (a) => a.approvalId !== approvalId,
@@ -857,7 +864,7 @@ export function useAiChat<TParams = Record<string, unknown>>(
   );
 
   const alwaysAllowApproval = useCallback(
-    async (approvalId: string) => {
+    async (approvalId: string, scope?: 'session') => {
       const s = sessionStore.get(storeKeyRef.current);
       if (!s) return;
       const approval = s.pendingApprovals.find(
@@ -883,6 +890,7 @@ export function useAiChat<TParams = Record<string, unknown>>(
           approvalId,
           approved: true,
           topicId: sessionKeyRef.current,
+          ...(scope ? { scope } : {}),
         });
         s.pendingApprovals = s.pendingApprovals.filter(
           (a) => a.approvalId !== approvalId,
