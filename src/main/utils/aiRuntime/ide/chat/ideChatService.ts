@@ -153,6 +153,7 @@ import {
 } from './ideToolCallLoopGuard';
 import {
   normalizeRoleModels,
+  resolveIdeRoleModelId,
   type IdeAuxiliaryRole,
   type IdeAuxiliaryRoleModels,
 } from './ideRoleModels';
@@ -541,6 +542,12 @@ import {
   type PromptCacheTtlMode,
 } from './anthropicCacheCore';
 import { PromptCacheWarmer } from './promptCacheWarmer';
+// info 缓存预热双相位模式（off/streaming/idle 三态 + 相位决策）
+import {
+  parseCacheWarmingMode,
+  type PromptCacheWarmingMode,
+  type PromptCacheWarmingPhase,
+} from './cacheWarmerCore';
 import { reviewSummaryDraft } from './summaryQualityCore';
 // info 压缩守卫纯核：载荷拒绝区分（阻断无效自动续跑）+ 不完整输出恢复次数预算
 import {
@@ -555,6 +562,7 @@ import {
   classifyStreamStallKind,
   createStreamStallBudget,
   recordStreamStallContinue,
+  TEXT_STREAM_STALL_MAX,
 } from './retryRecoveryCore';
 // info 交接侧请求管线：系统提示与缓存键沿用主链路口径，指令置尾部 user 消息，产物只取文本块
 import {
@@ -841,11 +849,20 @@ import {
   type IdeThinkingLevel,
 } from './thinkingProviderOptionsCore';
 // info max_tokens 截断续写（P3.1）：续写消息构造与轮数上限（CONTINUATION_INSTRUCTION 供目录 fallback）
+// info transient 断流续写：半截文本 + 断流续写指令重建流（保留半截产出，指令约束不重复）
+// info 畸形工具调用纠正续跑：识别 + 纠正指令（畸形调用纠正语义）
 import {
   buildContinuationMessages,
+  buildMalformedFunctionCallInstruction,
+  buildStreamDropContinueInstruction,
+  buildStreamDropContinueMessages,
   CONTINUATION_INSTRUCTION,
   IDE_CHAT_CONTINUATION_MAX,
+  isMalformedFunctionCallError,
+  MALFORMED_FUNCTION_CALL_MAX_RETRIES,
 } from './chatContinuationCore';
+// info 一次性重试：auto-thinking 分类器与辅助 judge 同构（网关 200 非 JSON 抖动重试一次）
+import { isRetryableOneshotError, runOneshotRetry } from '../../core/oneshotRetryCore';
 // info 平台（OpenClaw）账户解析：账户缓存 + 纯函数解析（桥接/已迁移/无本地凭证条目）
 import {
   ensureOpenClawAccountCacheFresh,
@@ -1740,8 +1757,31 @@ function buildSummaryQualitySource(history: CompactHistoryItem[]): string {
     .join('\n\n');
 }
 
-/** 每线程提示词缓存预热器注册表（轮末空闲期续期缓存条目；新轮次开始即替换） */
+/** 每线程提示词缓存预热器注册表（双相位：轮内 streaming 续期 + 轮末 settle 转 idle；新轮次开始即替换） */
 const promptCacheWarmers = new Map<string, PromptCacheWarmer>();
+
+/**
+ * 每线程最近一次真实请求的前缀体积（inputTokens 已含 cacheRead/cacheWrite）。
+ * streaming 相位在轮开始排程时读取（当前轮用量尚未聚合，取上一轮值近似同前缀规模，
+ * 取最近一次真实请求的 prompt 体积）；轮末写入当轮值。
+ */
+const promptTokensByThread = new Map<string, number>();
+
+/** promptTokensByThread 容量上限（FIFO 淘汰最早条目，防线程泄漏增长） */
+const PROMPT_TOKENS_BY_THREAD_MAX = 1000;
+
+/** 记录线程最近请求前缀体积（超容量 FIFO 淘汰） */
+function rememberThreadPromptTokens(threadId: string, tokens: number): void {
+  promptTokensByThread.delete(threadId);
+  promptTokensByThread.set(threadId, tokens);
+  while (promptTokensByThread.size > PROMPT_TOKENS_BY_THREAD_MAX) {
+    const oldest = promptTokensByThread.keys().next();
+    if (oldest.done) {
+      break;
+    }
+    promptTokensByThread.delete(oldest.value);
+  }
+}
 
 /** 取消线程的缓存预热器（新轮次开始时调用；幂等） */
 function cancelPromptCacheWarmer(threadId: string): void {
@@ -1783,68 +1823,102 @@ const AUTO_THINKING_JUDGMENT_QUESTIONS = {
 } as const;
 
 /**
- * auto-thinking 难度分类 LLM 调用（主模型、temperature 0、200 token、10s 超时）：
- * 失败/空响应回退缺省档位 high（保持既有缺省行为），不阻塞主流程。
- * 判定答案按「预处理后输入 + 模型」缓存；候选被 401/402/403 直接拒绝时进入冷却。
+ * auto-thinking 难度分类 LLM 调用（judge 角色候选链语义）：
+ * 候选顺序 = 设置页 roleModels.judge 专设判定模型（快链路，可路由到低成本端点）→ 会话模型（末位兜底）；
+ * 逐候选尝试：答案按「预处理后输入 + 候选模型」缓存命中即复用；候选被 401/402/403 直接拒绝时
+ * 进入 5min 冷却并切换下一候选（每次判定重建候选链不重复付费空转）；
+ * 全部候选失败回退缺省档位 high（保持既有缺省行为），不阻塞主流程。
+ * 判定温度 0、200 token 输出、10s 超时。
  */
 async function classifyAutoThinkingLevelViaLlm(
   config: AIAssistantRuntimeConfig,
   lastUserText: string,
+  threadId: string,
 ): Promise<'low' | 'medium' | 'high'> {
-  const modelId = config.modelId;
-  // info 候选冷却：判定模型被凭据类状态码拒绝后 5min 内直接回退缺省档位（不重建候选链空转）
-  if (autoThinkingCandidateCooldown.isCoolingDown(modelId)) {
-    return 'high';
-  }
   // info 小模型输入预处理：剥 ANSI/配对 XML 标签/围栏代码并做中段截断（小模型会照抄噪声且头部截断丢意图）
   const preprocessed = preprocessTinyMessage(lastUserText);
   const stateKey = canonicalStateKey({ text: preprocessed });
-  const cached = autoThinkingAnswerCache.lookup(
-    stateKey,
-    modelId,
-    AUTO_THINKING_JUDGMENT_QUESTIONS,
+  // info 候选链：judge 角色模型优先（显式配置且非会话模型时入链），会话模型恒为末位候选
+  const judgeModelId = resolveIdeRoleModelId(readAgentSettingsSnapshot(), 'judge');
+  const candidates: Array<{ config: AIAssistantRuntimeConfig; role: 'judge' | 'session' }> = [];
+  if (judgeModelId && judgeModelId !== config.modelId) {
+    const judgeResolution = resolveIdeModelRuntimeConfig(judgeModelId, threadId);
+    if (judgeResolution.ok) {
+      candidates.push({ config: judgeResolution.config, role: 'judge' });
+    }
+  }
+  candidates.push({ config, role: 'session' });
+  // info 拒绝冷却过滤：401/402/403 冷却中的候选直接跳过（凭据类拒绝后 5 分钟内不再发起）
+  const available = candidates.filter(
+    (c) => !autoThinkingCandidateCooldown.isCoolingDown(c.config.modelId),
   );
-  const cachedLevel = cached.answers.difficulty;
-  // info 缓存命中：同状态同模型已判定过，直接复用（不再发往 provider）
-  if (cachedLevel === 'low' || cachedLevel === 'medium' || cachedLevel === 'high') {
-    return cachedLevel;
-  }
-  try {
-    const res = await generateText({
-      model: createLanguageModel(config),
-      system: AUTO_THINKING_CLASSIFIER_SYSTEM_PROMPT,
-      prompt: buildAutoThinkingClassifierPrompt(preprocessed),
-      maxOutputTokens: AUTO_THINKING_CLASSIFIER_MAX_OUTPUT_TOKENS,
-      temperature: 0,
-      abortSignal: AbortSignal.timeout(AUTO_THINKING_CLASSIFIER_TIMEOUT_MS),
-    });
-    const text = res.text.trim();
-    // info 空响应按失败处理回退 high（parse 的 medium 缺省用于「有输出但无法归类」场景）
-    if (!text) {
-      return 'high';
+  for (const candidate of available) {
+    // info 缓存命中：同状态同候选模型已判定过，直接复用（不再发往 provider）
+    const cached = autoThinkingAnswerCache.lookup(
+      stateKey,
+      candidate.config.modelId,
+      AUTO_THINKING_JUDGMENT_QUESTIONS,
+    );
+    const cachedLevel = cached.answers.difficulty;
+    if (cachedLevel === 'low' || cachedLevel === 'medium' || cachedLevel === 'high') {
+      return cachedLevel;
     }
-    const level = resolveAutoThinkingLevel(parseAutoThinkingDifficulty(text));
-    autoThinkingAnswerCache.record(stateKey, modelId, AUTO_THINKING_JUDGMENT_QUESTIONS, {
-      difficulty: level,
-    });
-    return level;
-  } catch (err) {
-    // info 凭据类状态码（401/402/403）直接拒绝：候选进入冷却，冷却期内不再发起判定
-    const status =
-      err instanceof Error
-        ? ((err as { status?: unknown; statusCode?: unknown }).status ??
-          (err as { statusCode?: unknown }).statusCode)
-        : undefined;
-    if (
-      typeof status === 'number' &&
-      autoThinkingCandidateCooldown.markRejected(modelId, status)
-    ) {
-      aiLogger.warn(
-        `[ide-agent] auto-thinking 判定模型进入冷却: model=${modelId}, status=${status}`,
-      );
+    try {
+      // info 走流式通道采集：部分兼容网关对 stream:false 应答返回非 JSON（Invalid JSON response），
+      // info 而 SSE 流式应答正常——判定输出仅一个单词，流式拼接成本可忽略
+      // info 一次性重试：网关偶发抖动重试一次，与辅助 judge 同构
+      const retried = await runOneshotRetry({
+        run: async () => {
+          const streamResult = streamText({
+            model: createLanguageModel(candidate.config),
+            system: AUTO_THINKING_CLASSIFIER_SYSTEM_PROMPT,
+            prompt: buildAutoThinkingClassifierPrompt(preprocessed),
+            maxOutputTokens: AUTO_THINKING_CLASSIFIER_MAX_OUTPUT_TOKENS,
+            temperature: 0,
+            abortSignal: AbortSignal.timeout(AUTO_THINKING_CLASSIFIER_TIMEOUT_MS),
+          });
+          return { text: await streamResult.text };
+        },
+        isRetryable: isRetryableOneshotError,
+      });
+      const text = retried.value.text.trim();
+      // info 空响应按失败处理：交下一候选，全部候选耗尽后回退 high
+      if (!text) {
+        continue;
+      }
+      const level = resolveAutoThinkingLevel(parseAutoThinkingDifficulty(text));
+      autoThinkingAnswerCache.record(stateKey, candidate.config.modelId, AUTO_THINKING_JUDGMENT_QUESTIONS, {
+        difficulty: level,
+      });
+      if (candidate.role === 'judge') {
+        aiLogger.info(
+          `[ide-agent] auto-thinking 走 judge 角色模型: model=${candidate.config.modelId}, level=${level}`,
+        );
+      }
+      return level;
+    } catch (err) {
+      // info 凭据类状态码（401/402/403）直接拒绝：该候选进入冷却，切换下一候选继续
+      const status =
+        err instanceof Error
+          ? ((err as { status?: unknown; statusCode?: unknown }).status ??
+            (err as { statusCode?: unknown }).statusCode)
+          : undefined;
+      if (
+        typeof status === 'number' &&
+        autoThinkingCandidateCooldown.markRejected(candidate.config.modelId, status)
+      ) {
+        aiLogger.warn(
+          `[ide-agent] auto-thinking 判定候选进入冷却: model=${candidate.config.modelId}, status=${status}`,
+        );
+      } else {
+        aiLogger.warn(
+          `[ide-agent] auto-thinking 判定候选失败，尝试下一候选: model=${candidate.config.modelId}, err=${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
-    return 'high';
   }
+  // info 全部候选失败/冷却/空响应回退缺省档位（判定抛错时回退缺省档位）
+  return 'high';
 }
 
 /**
@@ -2302,7 +2376,7 @@ export async function compactHistoryForModelSend(
   // info 非消息前缀（system prompt + 工具定义）估算：从历史内锚一次推导，
   // 与 compactHistoryForSend 内部推导同源（同为锚定差值），供门禁与残余守卫共用
   const nonMessagePrefixTokens = deriveNonMessagePrefixTokens(history);
-  // info 不可压缩死路检测（omp promptBudgetTokens 兜底语义）：
+  // info 不可压缩死路检测（前缀已超阈值时消息历史整体不可压缩）：
   // 非消息前缀 + 压缩后最小体量（保留区预算 + 摘要开销）已超阈值时，
   // 压缩无论如何无法达标——每轮触发只会反复重写历史破坏前缀缓存。
   // 守卫对所有自动路径生效（含 force 的轮末调度/溢出恢复），仅 /compact 手动命令豁免，
@@ -4707,7 +4781,7 @@ export async function buildIdeToolSet(
   if (workspaceRoot) {
     // info goal 工具条件注册判定（IDE #enterGoalMode 动态并集等价，PAR-56）：定义层缓存需先解析启用态
     const goalRuntimeEntry = threadId ? getGoalModeRuntimeForThread(threadId) : null;
-    // info 定义层缓存（线程×指纹，omp createTools 每会话构建一次的等价映射）：
+    // info 定义层缓存（线程×指纹，每线程只构建一次）：
     // info description/inputSchema 按指纹缓存跨轮复用（护 provider 前缀缓存字节稳定）；
     // info 执行器仍每轮重建（承载 interaction/中止信号/回调等轮次态闭包）
     // info 能力开关影响 run_command 的参数集合（能力关闭时对应参数不暴露），必须进指纹
@@ -14182,13 +14256,14 @@ export async function runIdeChatTurn(
     });
 
     // info thinking 按请求接入（P3.3）：模型条目思考档位 → 请求级 providerOptions（off 返回 undefined 不注入）。
-    // info auto 档位：主模型分类器判定请求难度 → 映射低/中/高三档（失败/空输入回退缺省 high）；
-    // info auto 不升 max（max 是用户显式选择档），解析后的具体档位供本请求全部 thinking 判定使用
+    // info auto 档位：judge 角色候选链判定请求难度（roleModels.judge → 会话模型）→ 映射低/中/高三档
+    // info （全部候选失败回退缺省 high）；auto 不升 max（max 是用户显式选择档），解析档位供本请求全部 thinking 判定使用
     let effectiveThinkingLevel: IdeThinkingLevel = resolution.thinkingLevel;
     if (effectiveThinkingLevel === 'auto' && lastUserText.trim()) {
       effectiveThinkingLevel = await classifyAutoThinkingLevelViaLlm(
         resolution.config,
         lastUserText,
+        threadId,
       );
       aiLogger.info(
         `[ide-agent] auto-thinking 分类: threadId=${threadId}, level=${effectiveThinkingLevel}`,
@@ -14799,6 +14874,66 @@ export async function runIdeChatTurn(
     // info 各轮流结果收集（续写时末轮 collectStreamResult 只含末轮，正文/工具记录需跨轮合并）
     const allStreamResults: StreamTextResult<ToolSet, never>[] = [streamResult];
 
+    // info 提示词缓存预热（双相位，设置域 cacheWarmingMode 三态）：
+    // info 工厂复用轮内 streaming 启动与轮末 idle 兜底两条路径；thinking 轮不预热
+    // info（thinking 参数会改变请求缓存键，重放无法命中——重放安全保守策略，重放键会漂移即不预热）
+    const cacheWarmingMode: PromptCacheWarmingMode = parseCacheWarmingMode(
+      readAgentSettingsSnapshot().cacheWarmingMode,
+    );
+    const createPromptCacheWarmer = (phase: PromptCacheWarmingPhase): void => {
+      if (!anthropicCacheEnabled || thinkingProviderOptions || anthropicThinkingConstraints) {
+        return;
+      }
+      cancelPromptCacheWarmer(threadId);
+      const warmer = new PromptCacheWarmer({
+        // info prompt token = 最近一次真实请求的完整前缀体积（轮开始取上一轮值，轮末由宿主写入当轮值）
+        getPromptTokens: () => promptTokensByThread.get(threadId) ?? 0,
+        // info 模式实时读取：设置页中途改动即时生效（off 即停、streaming 到 settle 即停）
+        getMode: () => parseCacheWarmingMode(readAgentSettingsSnapshot().cacheWarmingMode),
+        replay: async () => {
+          // info 重放请求须与真实请求逐字节一致（model/system/tools/消息断点预算）：
+          // info 差异会导致重放只预热头部条目而非尾部条目，报「命中」但下一轮尾部仍失效
+          const res = await generateText({
+            model: createLanguageModel(resolution.config),
+            system: cacheSystem,
+            tools: sendTools,
+            messages: applyAnthropicCacheBreakpoints(
+              turnMessages,
+              anthropicMessageCacheOpts,
+            ) as typeof turnMessages,
+            maxOutputTokens: 1,
+            abortSignal: AbortSignal.timeout(30_000),
+          });
+          const replayUsage = extractStepUsage({ usage: res.usage });
+          if (replayUsage) {
+            // info 预热请求用量入遥测（threadId + purpose=cache-warm）；命中即 cacheRead>0
+            recordUsageEvent({
+              at: Date.now(),
+              modelId: resolution.config.modelId,
+              threadId,
+              purpose: 'cache-warm',
+              input: replayUsage.inputTokens,
+              cacheRead: replayUsage.cachedTokens,
+              cacheWrite: replayUsage.cachedWriteTokens,
+            });
+          }
+          return replayUsage
+            ? {
+                cachedTokens: replayUsage.cachedTokens,
+                cachedWriteTokens: replayUsage.cachedWriteTokens,
+              }
+            : null;
+        },
+      });
+      promptCacheWarmers.set(threadId, warmer);
+      warmer.start(phase);
+    };
+    // info streaming 相位：首个请求发出即排程（90% TTL、续接概率按必然计）——
+    // info 长工具执行期间前缀条目过期是「多步轮内 0 缓存」主因（轮内相位续热语义）
+    if (cacheWarmingMode !== 'off') {
+      createPromptCacheWarmer('streaming');
+    }
+
     // info 交互统计：连续工具失败计数（成功清零；用户拒绝同样计数；达阈值触发错误上限门暂停等用户决策）
     let consecutiveToolFailures = 0;
     // info 门观察者读取当前连续失败数（门挂起时刻快照进 turnMeta）
@@ -14858,6 +14993,17 @@ export async function runIdeChatTurn(
     let pendingSalvageReason: string | null = null;
     // info 当前轮流错误恢复已用次数（上限 IDE_STREAM_SALVAGE_MAX，防异常 Provider 无限循环）
     let streamSalvageRound = 0;
+    // info 流停续跑预算：文本半截保留续跑（每 prompt 上限 3）与仅思考丢弃重试（上限 1）分桶计数；
+    // info 断流文本续写与 max_tokens 截断续写共用 text 桶，防止两类续写叠加超限
+    const streamStallBudget = createStreamStallBudget();
+    // info 待执行的断流文本续写原因（transient 断流且已提交可见文本时记录，重建流续跑）
+    let pendingStreamDropContinueReason: string | null = null;
+    // info 待执行的畸形工具调用纠正续跑原因（上游拒绝文本化调用时记录，附纠正指令重建流）
+    let pendingMalformedContinueReason: string | null = null;
+    // info 畸形工具调用纠正续跑已用次数（每 prompt 上限 MALFORMED_FUNCTION_CALL_MAX_RETRIES）
+    let malformedContinueRound = 0;
+    // info 当前流起始时刻的已产出文本长度（断流时据此切出「本步半截文本」，避免与历史重复）
+    let currentStreamStartTextLen = 0;
     timeoutManager.start();
     let events = adaptChatStream(
       streamResult,
@@ -14871,6 +15017,7 @@ export async function runIdeChatTurn(
       },
       textAcc,
     );
+    currentStreamStartTextLen = textAcc.text.length;
     for await (const evt of events) {
       timeoutManager.onChunk();
       switch (evt.type) {
@@ -15087,15 +15234,36 @@ export async function runIdeChatTurn(
           }
           // info transient 流错误就地恢复（与 IDE recoverTransientErrorToolTurn salvage 思想一致）：
           // info 传输/流读取类可恢复故障且存在未回结果的工具调用时，记录断流原因走恢复路径——
-          // info 保留断流前已完成的探索产出（已读文件/已产出文本），模型从断点续跑而非整轮重来；
-          // info 纯文本轮断流不恢复（当前 step 部分文本无法精确续位，恢复会整段重复输出）
+          // info 保留断流前已完成的探索产出（已读文件/已产出文本），模型从断点续跑而非整轮重来
           const salvageReasonText = `${evt.code ?? ''} ${evt.message}`;
+          // info 畸形工具调用纠正续跑（上游拒绝文本化调用时）：
+          // info 上游拒绝「写成文本」的调用（未执行、无需回滚），保留已产出附纠正指令重建流续跑
+          if (
+            !timedOut &&
+            malformedContinueRound < MALFORMED_FUNCTION_CALL_MAX_RETRIES &&
+            isMalformedFunctionCallError(salvageReasonText)
+          ) {
+            pendingMalformedContinueReason = evt.message || evt.code || 'malformed function call';
+            break;
+          }
           if (
             streamSalvageRound < IDE_STREAM_SALVAGE_MAX &&
             openToolCalls.length > 0 &&
             isTransientIdeStreamError(salvageReasonText)
           ) {
             pendingSalvageReason = evt.message || evt.code || 'stream error';
+            break;
+          }
+          // info transient 断流文本续写：无未回工具调用但本步已提交可见文本时，保留半截文本重建流续跑
+          // info （网关提前关流/HTTP2 重置等长输出中断场景；watchdog 超时已中止 controller 不可续）
+          if (
+            !timedOut &&
+            openToolCalls.length === 0 &&
+            canContinueStreamStall(streamStallBudget, 'text') &&
+            isTransientIdeStreamError(salvageReasonText) &&
+            textAcc.text.slice(currentStreamStartTextLen).trim().length > 0
+          ) {
+            pendingStreamDropContinueReason = evt.message || evt.code || 'stream error';
             break;
           }
           const streamErrMessage = formatIdeStreamErrorMessage(evt);
@@ -15253,6 +15421,7 @@ export async function runIdeChatTurn(
         },
         textAcc,
       );
+      currentStreamStartTextLen = textAcc.text.length;
       for await (const evt of events) {
         timeoutManager.onChunk();
         // info 恢复轮事件处理：与主循环同构（恢复轮主用例即工具执行，UI 透传不可省）
@@ -15404,12 +15573,32 @@ export async function runIdeChatTurn(
           }
           // info 恢复轮再断流：轮数内且存在未回结果调用时递归恢复，否则失败收尾
           const reSalvageText = `${evt.code ?? ''} ${evt.message}`;
+          // info 恢复轮内畸形工具调用：同主循环纠正续跑语义（预算共用 malformed 计数）
+          if (
+            !timedOut &&
+            malformedContinueRound < MALFORMED_FUNCTION_CALL_MAX_RETRIES &&
+            isMalformedFunctionCallError(reSalvageText)
+          ) {
+            pendingMalformedContinueReason = evt.message || evt.code || 'malformed function call';
+            break;
+          }
           if (
             streamSalvageRound < IDE_STREAM_SALVAGE_MAX &&
             openToolCalls.length > 0 &&
             isTransientIdeStreamError(reSalvageText)
           ) {
             pendingSalvageReason = evt.message || evt.code || 'stream error';
+            break;
+          }
+          // info 恢复轮内再断流且本步已提交可见文本：转断流文本续写（预算共用流停 text 桶）
+          if (
+            !timedOut &&
+            openToolCalls.length === 0 &&
+            canContinueStreamStall(streamStallBudget, 'text') &&
+            isTransientIdeStreamError(reSalvageText) &&
+            textAcc.text.slice(currentStreamStartTextLen).trim().length > 0
+          ) {
+            pendingStreamDropContinueReason = evt.message || evt.code || 'stream error';
             break;
           }
           const reSalvageErrMessage = formatIdeStreamErrorMessage(evt);
@@ -15432,14 +15621,167 @@ export async function runIdeChatTurn(
       }
     }
 
+    // info transient 断流文本续写 + 畸形工具调用纠正续跑：历史 + 本步产出(assistant) + 对应指令(user) 重建流续跑；
+    // info 断流预算与 max_tokens 截断续写共用流停 text 桶（每 prompt 上限 TEXT_STREAM_STALL_MAX），
+    // info 畸形纠正独立计数（每 prompt 上限 MALFORMED_FUNCTION_CALL_MAX_RETRIES）
+    while (
+      (pendingStreamDropContinueReason !== null || pendingMalformedContinueReason !== null) &&
+      !controller.signal.aborted &&
+      !timedOut
+    ) {
+      const malformedMode = pendingStreamDropContinueReason === null;
+      let continueAttempt: number;
+      let continueInstruction: string;
+      if (malformedMode) {
+        malformedContinueRound += 1;
+        continueAttempt = malformedContinueRound;
+        continueInstruction = buildMalformedFunctionCallInstruction(
+          continueAttempt,
+          MALFORMED_FUNCTION_CALL_MAX_RETRIES,
+        );
+        pendingMalformedContinueReason = null;
+      } else {
+        if (!canContinueStreamStall(streamStallBudget, 'text')) {
+          pendingStreamDropContinueReason = null;
+          break;
+        }
+        recordStreamStallContinue(streamStallBudget, 'text');
+        continueAttempt = streamStallBudget.text;
+        continueInstruction = buildStreamDropContinueInstruction(
+          continueAttempt,
+          TEXT_STREAM_STALL_MAX,
+        );
+        pendingStreamDropContinueReason = null;
+      }
+      const partialStepText = textAcc.text.slice(currentStreamStartTextLen);
+      aiLogger.info(
+        `[ide-agent] ${malformedMode ? '畸形工具调用纠正续跑' : 'transient 断流文本续写'}: threadId=${threadId}, attempt=${continueAttempt}, partialLen=${partialStepText.length}`,
+      );
+      // info 本轮已完成步骤产出（error 时通常为空数组；有产出时一并接入避免丢失）
+      const dropPriorMessages = await Promise.resolve(streamResult.response)
+        .then((res) => res.messages as ModelMessage[])
+        .catch(() => [] as ModelMessage[]);
+      turnMessages = buildStreamDropContinueMessages(
+        turnMessages,
+        dropPriorMessages,
+        partialStepText,
+        continueInstruction,
+      );
+      registerThreadRecentMessages(threadId, turnMessages);
+      // info 同首轮流：建连重试已在 native model 内部，不包 withLlmTransportRetry
+      void dumpRequestSnapshot({
+        threadId,
+        label: 'stream-drop-continue',
+        modelId: resolution.config.modelId,
+        apiProtocol: resolution.config.apiProtocol,
+        tools: sendTools as Record<string, unknown>,
+        system: cacheSystemText,
+        messages: turnMessages,
+        params: {
+          temperature: streamBaseParams.temperature,
+          maxRetries: streamBaseParams.maxRetries,
+          providerOptions: streamBaseParams.providerOptions,
+          maxOutputTokens: sendMaxOutputTokens,
+        },
+      }).catch(() => undefined);
+      streamResult = streamText({
+        ...streamBaseParams,
+        messages: turnMessages,
+      });
+      // info 登记续写轮流结果（summary/usage 跨轮合并数据源）
+      allStreamResults.push(streamResult);
+      const dropEvents = adaptChatStream(
+        streamResult,
+        {
+          signal: controller.signal,
+          // info idle 同源（与首轮流一致）
+          idleTimeoutMs: streamTimeoutConfig.idleWatchdogEnabled
+            ? streamTimeoutConfig.idleMs
+            : 0,
+          ...(secretObfuscator ? { transformText: secretObfuscator.restore } : {}),
+        },
+        textAcc,
+      );
+      currentStreamStartTextLen = textAcc.text.length;
+      // info 续写轮以补文本为主：仅消费 text/think/step-start/error（与截断续写同取舍，
+      // info 工具事件不消费——续写指令约束模型纯续文本；再断流且预算内时回到本循环续接）
+      for await (const evt of dropEvents) {
+        timeoutManager.onChunk();
+        if (evt.type === 'step-start') {
+          turnBuilder.markStepBoundary();
+          continue;
+        }
+        if (evt.type === 'text-delta') {
+          pushIdeChatEvent(yunaWinId, {
+            type: 'delta',
+            threadId,
+            text: evt.content,
+            ...(hasNonce ? { streamNonce } : {}),
+          });
+          turnBuilder.appendText(evt.content);
+          continue;
+        }
+        if (evt.type === 'think') {
+          turnBuilder.appendReasoning({ text: evt.content, signature: evt.signature, redactedData: evt.redactedData, model: resolution.config.modelId });
+          if (evt.content) {
+            pushIdeChatEvent(yunaWinId, {
+              type: 'thinking_delta',
+              threadId,
+              text: evt.content,
+              ...(hasNonce ? { streamNonce } : {}),
+            });
+          }
+          continue;
+        }
+        if (evt.type === 'error') {
+          if (evt.code === 'ABORTED') {
+            break;
+          }
+          const dropReText = `${evt.code ?? ''} ${evt.message}`;
+          // info 续写轮内再出畸形工具调用：预算内转纠正续跑
+          if (
+            malformedContinueRound < MALFORMED_FUNCTION_CALL_MAX_RETRIES &&
+            isMalformedFunctionCallError(dropReText)
+          ) {
+            pendingMalformedContinueReason = evt.message || evt.code || 'malformed function call';
+            break;
+          }
+          if (
+            canContinueStreamStall(streamStallBudget, 'text') &&
+            isTransientIdeStreamError(dropReText) &&
+            textAcc.text.slice(currentStreamStartTextLen).trim().length > 0
+          ) {
+            pendingStreamDropContinueReason = evt.message || evt.code || 'stream error';
+            break;
+          }
+          const dropErrMessage = formatIdeStreamErrorMessage(evt);
+          aiLogger.warn(
+            `[ide-agent] 断流续写仍失败: threadId=${threadId}, attempt=${continueAttempt}, error=${dropErrMessage}`,
+          );
+          // info 先落库（partial + 错误原因行）再推 error：渲染层收到后立即回读恢复 partial
+          persistFailedTurn(dropErrMessage, evt.detail);
+          pushIdeChatEvent(yunaWinId, {
+            type: 'error',
+            threadId,
+            message: dropErrMessage,
+            ...(evt.statusCode !== undefined ? { statusCode: evt.statusCode } : {}),
+            ...(evt.code ? { errorCode: evt.code } : {}),
+            ...(evt.retryable !== undefined ? { retryable: evt.retryable } : {}),
+            ...(evt.detail ? { detail: evt.detail } : {}),
+            ...(hasNonce ? { streamNonce } : {}),
+          });
+          onSettled?.('failed', turnBuilder.flattenText());
+          return;
+        }
+      }
+    }
+
     // info max_tokens 截断自动续写（P3.1）：finishReason=length 且未中止时，
     // info 以「历史 + 已产出文本(assistant) + 继续指令(user)」重建流续写（最多 3 轮）
     // info 范围裁剪：续写轮仅处理 text-delta/think/error 事件——截断续写以补文本为主，
     // info 工具循环中途截断续写属罕见组合（续写轮丢弃 tool-input/tool-call 事件，重建审批门/错误上限门），
     // info 该取舍记录于 task-4-report.md；usage/summary 仅收末轮（collectStreamResult 语义不变）
     let continuationCount = 0;
-    // info 流停续跑预算：文本半截保留续跑（每 prompt 上限 3）与仅思考丢弃重试（上限 1）分桶计数
-    const streamStallBudget = createStreamStallBudget();
     // info 不完整输出恢复预算：连续无产出恢复上限 3，出现可执行产出即清零
     const incompleteRecovery = createIncompleteRecoveryState();
     while (
@@ -16219,52 +16561,19 @@ export async function runIdeChatTurn(
       }
     }
 
-    // info 提示词缓存预热（fire-and-forget；仅 Anthropic 协议且 cache 未关闭时启用）：
-    // info 空闲期在 TTL 过期前重放最近一次请求（maxOutputTokens=1）续期服务端缓存条目，
-    // info 经济性达标才预热（token 成本单位估算），未命中/新轮次/30 分钟窗口外自动停止；
-    // info thinking 轮不预热（thinking 参数会改变请求缓存键，重放无法命中——重放安全保守策略）
-    if (anthropicCacheEnabled && !thinkingProviderOptions && !anthropicThinkingConstraints) {
-      cancelPromptCacheWarmer(threadId);
-      const warmer = new PromptCacheWarmer({
-        // info prompt token = provider 输入总量（inputTokens 已含 cacheRead/cacheWrite，勿再加）
-        getPromptTokens: () => (lastStepUsage ? lastStepUsage.inputTokens : 0),
-        replay: async () => {
-          // info 重放请求须与真实请求逐字节一致（model/system/tools/消息断点预算）：
-          // info 差异会导致重放只预热头部条目而非尾部条目，报「命中」但下一轮尾部仍失效
-          const res = await generateText({
-            model: createLanguageModel(resolution.config),
-            system: cacheSystem,
-            tools: sendTools,
-            messages: applyAnthropicCacheBreakpoints(
-              turnMessages,
-              anthropicMessageCacheOpts,
-            ) as typeof turnMessages,
-            maxOutputTokens: 1,
-            abortSignal: AbortSignal.timeout(30_000),
-          });
-          const replayUsage = extractStepUsage({ usage: res.usage });
-          if (replayUsage) {
-            // info 预热请求用量入遥测（threadId + purpose=cache-warm）；命中即 cacheRead>0
-            recordUsageEvent({
-              at: Date.now(),
-              modelId: resolution.config.modelId,
-              threadId,
-              purpose: 'cache-warm',
-              input: replayUsage.inputTokens,
-              cacheRead: replayUsage.cachedTokens,
-              cacheWrite: replayUsage.cachedWriteTokens,
-            });
-          }
-          return replayUsage
-            ? {
-                cachedTokens: replayUsage.cachedTokens,
-                cachedWriteTokens: replayUsage.cachedWriteTokens,
-              }
-            : null;
-        },
-      });
-      promptCacheWarmers.set(threadId, warmer);
-      warmer.start();
+    // info 轮末回写当轮前缀体积（下一轮 streaming 相位与 idle 兜底创建的经济性输入）
+    if (lastStepUsage) {
+      rememberThreadPromptTokens(threadId, lastStepUsage.inputTokens);
+    }
+    // info 提示词缓存预热收口（轮结束收口）：
+    // info 轮内已建 streaming 预热器 → settle()：mode=streaming 即停（仅保护活跃轮期），
+    // info mode=idle 转空闲相位继续在 TTL 过期前续热（经济性达标才预热，未命中/新轮次/30 分钟窗口外自动停止）；
+    // info 轮内未建（thinking 轮 / 非 Anthropic / mode=off）时，idle 模式下按既有语义兜底创建空闲预热器
+    const activeTurnWarmer = promptCacheWarmers.get(threadId);
+    if (activeTurnWarmer) {
+      activeTurnWarmer.settle();
+    } else if (cacheWarmingMode === 'idle') {
+      createPromptCacheWarmer('idle');
     }
 
     // info 技能触发轮次成功：回写 success_rate EMA（fire-and-forget，botRuntime 按结果调用）

@@ -4,6 +4,7 @@ import {
 	createEmptyUserModel,
 	DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
 	mergeDiscoveredProviderModels,
+	providerDisplayLabel,
 	type DiscoveredProviderModel,
 	type OAuthProviderKind,
 	type UserLlmProvider,
@@ -894,6 +895,19 @@ export function SettingsPage({
 		[allModelEntries, deferredSearch, t]
 	);
 
+	// info IDE 全局默认模型下拉选项：合并本地与平台全部模型，标签带提供商前缀便于区分
+	const globalDefaultModelOptions = useMemo(() => {
+		const modelOptions = allModelEntries.map((m) => {
+			const providerName = providerDisplayLabel(m.providerId, allProviders);
+			const modelName = (m.displayName ?? '').trim() || m.requestName || m.id;
+			return {
+				value: m.id,
+				label: providerName ? `${providerName} · ${modelName}` : modelName,
+			};
+		});
+		return [{ value: '', label: t('settings.globalDefaultModelNone') }, ...modelOptions];
+	}, [allModelEntries, allProviders, t]);
+
 	const patchProvider = useCallback(
 		(id: string, patch: Partial<UserLlmProvider>) => {
 			// info 平台（openclaw）提供商只读，不做本地补丁
@@ -1002,15 +1016,19 @@ export function SettingsPage({
 		setOpenclawFormOpen(true);
 	}, []);
 
-	// info 删除平台提供商（确认后执行并刷新分组）
+	// info 删除平台提供商（确认后执行并刷新分组；默认模型指向其模型时一并清空）
 	const handleDeletePlatformProvider = useCallback(
 		(accountKey: string) => {
 			if (!window.confirm(t('settings.openclawDeleteConfirm'))) {
 				return;
 			}
+			// info 平台模型 id 形如 ocm-<账户id>-<请求名>，账户删除后默认模型不可再用
+			if (defaultModel.startsWith(`ocm-${accountKey}-`)) {
+				onPickDefaultModel('');
+			}
 			void openclawDeleteAccount(accountKey).then(() => refreshOpenclawBridge());
 		},
-		[openclawDeleteAccount, refreshOpenclawBridge, t],
+		[openclawDeleteAccount, refreshOpenclawBridge, t, defaultModel, onPickDefaultModel],
 	);
 
 	// info 设为平台默认账户
@@ -1089,11 +1107,20 @@ export function SettingsPage({
 	);
 
 	const providerIdentityOverridePreset = useCallback((provider: UserLlmProvider): ProviderIdentityPreset => {
+		// info 平台（openclaw）提供商身份覆盖存独立覆盖层（键=ocp-<账户id>），与写入路径同源读取，
+		// info 避免依赖 allProviders 合并结果，覆盖层变更即时回显（防止下拉选择后弹回「跟随全局」）
+		if (provider.id.startsWith(OPENCLAW_PROVIDER_ID_PREFIX)) {
+			const override = providerIdentityOverrides?.[provider.id];
+			if (override) {
+				return override.preset ?? resolveProviderIdentitySettings(override).preset;
+			}
+			return 'inherit';
+		}
 		if (!provider.providerIdentity) {
 			return 'inherit';
 		}
 		return provider.providerIdentity.preset ?? resolveProviderIdentitySettings(provider.providerIdentity).preset;
-	}, []);
+	}, [providerIdentityOverrides]);
 
 	/** 读取每提供商代理覆盖模式（平台提供商优先读独立覆盖层，缺省 inherit 跟随全局） */
 	const providerProxyOverrideMode = useCallback((provider: UserLlmProvider): ProviderProxyOverride['mode'] => {
@@ -2016,6 +2043,19 @@ export function SettingsPage({
 												{t('settings.providerGroupCount', { count: String(visibleProviders.length) })}
 											</span>
 										</div>
+										{/* info IDE 全局默认模型：新建会话默认选中该模型（含平台模型），绑定 defaultModel 持久化 */}
+										<div className="ref-settings-global-default-model">
+											<label className="ref-settings-field ref-settings-field--compact">
+												<span>{t('settings.globalDefaultModel')}</span>
+												<VoidSelect
+													ariaLabel={t('settings.globalDefaultModel')}
+													value={defaultModel}
+													onChange={(v) => onPickDefaultModel(v)}
+													options={globalDefaultModelOptions}
+												/>
+											</label>
+											<p className="ref-settings-field-hint">{t('settings.globalDefaultModelHint')}</p>
+										</div>
 										<ul className="ref-settings-provider-root-list" aria-label={t('settings.providerGroup.added')}>
 											{visibleProviders.map((prov) => {
 										const subModels = modelsVisibleUnderProvider(prov);
@@ -2025,10 +2065,14 @@ export function SettingsPage({
 										const providerBodyId = `settings-provider-body-${prov.id.replace(/[^A-Za-z0-9_-]/g, '-')}`;
 									const identityPreset = providerIdentityOverridePreset(prov);
 									const proxyMode = providerProxyOverrideMode(prov);
+									// info 身份解析取值源：平台提供商读独立覆盖层（与 preset 回显同源），本地读 provider 内嵌字段
+									const identityOverrideSource = isPlatformManaged
+										? providerIdentityOverrides?.[prov.id]
+										: prov.providerIdentity;
 									const providerIdentityResolved =
-											identityPreset === 'inherit'
-												? resolveProviderIdentityWithOverride(providerIdentity, prov.providerIdentity)
-												: resolveProviderIdentitySettings(prov.providerIdentity);
+										identityPreset === 'inherit'
+											? resolveProviderIdentityWithOverride(providerIdentity, identityOverrideSource)
+											: resolveProviderIdentitySettings(identityOverrideSource);
 										const oauthUsage = providerOAuthUsageDisplay(prov, locale, t);
 										return (
 											<li key={prov.id} className="ref-settings-provider-shell">
@@ -2389,9 +2433,11 @@ export function SettingsPage({
 																				/>
 																			</label>
 																			<div className="ref-settings-model-v2-actions">
+																				{/* info 平台模型保留「平台」徽标，同时开放「设为默认」（IDE 全局默认模型可用平台模型） */}
 																				{isPlatformModel ? (
 																					<span className="ref-settings-default-pill">{t('settings.platformModelBadge')}</span>
-																				) : defaultModel === m.id ? (
+																				) : null}
+																				{defaultModel === m.id ? (
 																					<span className="ref-settings-default-pill">{t('settings.defaultChat')}</span>
 																				) : (
 																					<button type="button" className="ref-settings-set-default" onClick={() => onPickDefaultModel(m.id)}>

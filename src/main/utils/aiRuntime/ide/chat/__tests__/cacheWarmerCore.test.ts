@@ -1,19 +1,23 @@
 /**
- * cacheWarmerCore 测试 — 假时钟驱动验证延迟计算、经济性决策与预热器生命周期
+ * cacheWarmerCore 测试 — 假时钟驱动验证延迟计算、经济性决策与预热器双相位生命周期
  */
 import {
   getCacheWarmingDelayMs,
   evaluateCacheWarmingDecision,
+  parseCacheWarmingMode,
   MAX_IDLE_WARMING_AGE_MS,
+  MAX_WARMING_AGE_MS,
   MIN_EXPECTED_SAVINGS_TOKEN_UNITS,
   type CacheWarmReplayResult,
+  type PromptCacheWarmingMode,
 } from '../cacheWarmerCore';
 import { PromptCacheWarmer } from '../promptCacheWarmer';
 
-/** 预热器假时钟测试环境 */
+/** 预热器假时钟测试环境（mode 缺省 idle） */
 function createWarmerHarness(
   replayResults: Array<CacheWarmReplayResult | null | 'throw'>,
   promptTokens: number,
+  mode: PromptCacheWarmingMode = 'idle',
 ) {
   let currentTime = 0;
   let timerFn: (() => void) | null = null;
@@ -21,6 +25,7 @@ function createWarmerHarness(
   let replayIndex = 0;
   const warmer = new PromptCacheWarmer({
     getPromptTokens: () => promptTokens,
+    getMode: () => mode,
     replay: async () => {
       const item = replayResults[Math.min(replayIndex, replayResults.length - 1)];
       replayIndex += 1;
@@ -116,7 +121,7 @@ describe('PromptCacheWarmer', () => {
 
   it('经济性达标 → scheduled，命中重放后续期重排', async () => {
     const h = createWarmerHarness([HIT, HIT], 300_000);
-    h.warmer.start();
+    h.warmer.start('idle');
     expect(h.warmer.status.state).toBe('scheduled');
     expect(h.warmer.status.nextWarmAt).toBe(270_000);
     h.advance(270_000);
@@ -129,7 +134,7 @@ describe('PromptCacheWarmer', () => {
 
   it('未命中（带写入）→ 停止且不再重放', async () => {
     const h = createWarmerHarness([MISS], 300_000);
-    h.warmer.start();
+    h.warmer.start('idle');
     h.advance(270_000);
     await h.settle();
     expect(h.warmer.status.state).toBe('inactive');
@@ -140,7 +145,7 @@ describe('PromptCacheWarmer', () => {
 
   it('重放抛错 → 停止（refresh failed）', async () => {
     const h = createWarmerHarness(['throw'], 300_000);
-    h.warmer.start();
+    h.warmer.start('idle');
     h.advance(270_000);
     await h.settle();
     expect(h.warmer.status.state).toBe('inactive');
@@ -149,7 +154,7 @@ describe('PromptCacheWarmer', () => {
 
   it('重放返回 null（失败）→ 停止', async () => {
     const h = createWarmerHarness([null], 300_000);
-    h.warmer.start();
+    h.warmer.start('idle');
     h.advance(270_000);
     await h.settle();
     expect(h.warmer.status.stopReason).toBe('refresh failed');
@@ -157,7 +162,7 @@ describe('PromptCacheWarmer', () => {
 
   it('小前缀经济性不达标 → 不安排任何重放', async () => {
     const h = createWarmerHarness([HIT], 100_000);
-    h.warmer.start();
+    h.warmer.start('idle');
     expect(h.warmer.status.state).toBe('inactive');
     expect(h.warmer.status.stopReason).toBe('expected savings below threshold');
     h.advance(600_000);
@@ -170,7 +175,7 @@ describe('PromptCacheWarmer', () => {
       Array(8).fill(HIT) as CacheWarmReplayResult[],
       300_000,
     );
-    h.warmer.start();
+    h.warmer.start('idle');
     for (let i = 0; i < 6; i += 1) {
       h.advance(270_000);
       await h.settle();
@@ -201,7 +206,7 @@ describe('PromptCacheWarmer', () => {
         timerFn = null;
       },
     });
-    warmer.start();
+    warmer.start('idle');
     currentTime = 270_000;
     // info 触发挂起定时器（闭包读取规避 TS 对捕获 let 的 CFA 窄化误判）
     const firePendingTimer = (): void => {
@@ -225,11 +230,85 @@ describe('PromptCacheWarmer', () => {
 
   it('重复 start 清理上一轮调度（替换语义）', async () => {
     const h = createWarmerHarness([HIT], 300_000);
-    h.warmer.start();
-    h.warmer.start();
+    h.warmer.start('idle');
+    h.warmer.start('idle');
     h.advance(270_000);
     await h.settle();
     // info 只有一次重放（首 start 的定时器已被二次 start 清除）
     expect(h.replayCount).toBe(1);
+  });
+});
+
+
+describe('parseCacheWarmingMode', () => {
+  it('合法值原样返回，非法/缺失回退 idle', () => {
+    expect(parseCacheWarmingMode('off')).toBe('off');
+    expect(parseCacheWarmingMode('streaming')).toBe('streaming');
+    expect(parseCacheWarmingMode('idle')).toBe('idle');
+    expect(parseCacheWarmingMode('bogus')).toBe('idle');
+    expect(parseCacheWarmingMode(undefined)).toBe('idle');
+    expect(parseCacheWarmingMode(42)).toBe('idle');
+  });
+});
+
+describe('缓存预热双相位（设置域 cacheWarmingMode 三态）', () => {
+  const HIT: CacheWarmReplayResult = { cachedTokens: 250_000, cachedWriteTokens: 0 };
+
+  it('经济性决策按相位取概率：streaming 缺省概率 1，idle 缺省 0.15', () => {
+    const streaming = evaluateCacheWarmingDecision(50_000, { phase: 'streaming' });
+    expect(streaming.continuationProbability).toBe(1);
+    expect(streaming.phase).toBe('streaming');
+    expect(streaming.action).toBe('warm');
+    const idle = evaluateCacheWarmingDecision(50_000, { phase: 'idle' });
+    expect(idle.continuationProbability).toBeCloseTo(0.15);
+    expect(idle.action).toBe('stop');
+  });
+
+  it('streaming 启动：状态相位 streaming，settle 后按 mode 分流', async () => {
+    // info mode=streaming：轮结束即停（仅保护活跃轮期）
+    const streamingMode = createWarmerHarness([HIT], 300_000, 'streaming');
+    streamingMode.warmer.start('streaming');
+    expect(streamingMode.warmer.status.state).toBe('scheduled');
+    expect(streamingMode.warmer.status.phase).toBe('streaming');
+    streamingMode.warmer.settle();
+    expect(streamingMode.warmer.status.state).toBe('inactive');
+    expect(streamingMode.warmer.status.stopReason).toBe('agent run settled');
+
+    // info mode=idle：轮结束转空闲相位，定时器保留继续续热
+    const idleMode = createWarmerHarness([HIT], 300_000, 'idle');
+    idleMode.warmer.start('streaming');
+    idleMode.warmer.settle();
+    expect(idleMode.warmer.status.state).toBe('scheduled');
+    expect(idleMode.warmer.status.phase).toBe('idle');
+    idleMode.advance(270_000);
+    await idleMode.settle();
+    expect(idleMode.replayCount).toBe(1);
+    expect(idleMode.warmer.status.state).toBe('scheduled');
+  });
+
+  it('mode=off：启动即停且不安排重放', () => {
+    const h = createWarmerHarness([HIT], 300_000, 'off');
+    h.warmer.start('streaming');
+    expect(h.warmer.status.state).toBe('inactive');
+    expect(h.warmer.status.stopReason).toBe('cache warming disabled');
+    h.advance(600_000);
+    expect(h.replayCount).toBe(0);
+  });
+
+  it('streaming 相位 60 分钟安全窗：超窗停止', async () => {
+    // info 3600s 窗口 ÷ 270s 周期：第 14 轮重排 nextWarmAt=3780s 已超窗
+    const h = createWarmerHarness(
+      Array(20).fill(HIT) as CacheWarmReplayResult[],
+      300_000,
+      'streaming',
+    );
+    h.warmer.start('streaming');
+    for (let i = 0; i < 14; i += 1) {
+      h.advance(270_000);
+      await h.settle();
+    }
+    expect(h.warmer.status.state).toBe('inactive');
+    expect(h.warmer.status.stopReason).toBe('one-hour safety limit reached');
+    expect(MAX_WARMING_AGE_MS).toBe(60 * 60_000);
   });
 });
