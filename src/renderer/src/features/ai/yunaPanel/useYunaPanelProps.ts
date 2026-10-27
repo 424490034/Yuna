@@ -6,6 +6,7 @@ import {
   useMessagesScroll,
 } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import { useYunaComposerProps } from './useYunaComposerProps';
+import { useYunaLegacyBridge } from './useYunaLegacyBridge';
 import type {
   UseYunaPanelPropsParams,
   YunaPanelProps,
@@ -19,9 +20,6 @@ const NOOP_ASYNC = async (): Promise<void> => undefined;
 
 // info 共享只读空集合，避免每次渲染创建新引用
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set<string>();
-
-// info 共享空 token 用量表
-const EMPTY_NUMBER_RECORD: Record<string, number> = {};
 
 // info 派生工作区目录名（兼容 Windows 与 POSIX 分隔符）
 function workspaceBasenameOf(pathValue: string | undefined): string {
@@ -47,10 +45,8 @@ export function useYunaPanelProps(
     openFileRef.current?.(rel);
   }, []);
 
-  // info 消息区引用与流式时间引用
+  // info 消息区引用
   const inlineResendRootRef = useRef<HTMLDivElement | null>(null);
-  const streamStartedAtRef = useRef<number | null>(null);
-  const firstTokenAtRef = useRef<number | null>(null);
 
   // info 当前会话标识：消息滚动 hook 需要 ref 与其保持同步
   const currentId = chat.activeSessionId ?? null;
@@ -59,15 +55,18 @@ export function useYunaPanelProps(
   const messagesThreadIdRef = useRef<string | null>(currentId);
   messagesThreadIdRef.current = currentId;
 
-  // info 宿主真实消息映射为 yuna ChatMessage（保留 id/role/content）
-  const persistedMessages = useMemo<YunaPanelProps['persistedMessages']>(
-    () => chat.messages.map((message) => ({
-      id: message.id,
-      role: message.role,
-      content: message.content,
-    })),
-    [chat.messages],
-  );
+  // info 旧内核运行态桥接：消息投影、Token 用量、耗时、审批与重试
+  const {
+    persistedMessages,
+    lastTurnUsage,
+    thoughtSecondsByThread,
+    streamStartedAtRef,
+    firstTokenAtRef,
+    toolApprovalRequest,
+    respondToolApproval,
+    onAllowAlwaysToolApproval,
+    onRetryFailedAssistant,
+  } = useYunaLegacyBridge({ chat });
 
   // info 真实消息滚动：贴底跟随、用户上滚后暂停、布局变化重算
   const {
@@ -122,8 +121,8 @@ export function useYunaPanelProps(
     awaitingReply: false,
     streamStartedAtRef,
     firstTokenAtRef,
-    thoughtSecondsByThread: EMPTY_NUMBER_RECORD,
-    lastTurnUsage: null,
+    thoughtSecondsByThread,
+    lastTurnUsage,
     composerMode: 'ask',
     workspace: workspacePath ?? null,
     workspaceBasename: workspaceBasenameOf(workspacePath),
@@ -139,6 +138,7 @@ export function useYunaPanelProps(
     canSendInlineResend: false,
     sharedComposerProps,
     onStartInlineResend: NOOP,
+    onRetryFailedAssistant,
     onOpenWorkspaceFile: handleOpenFile,
     onOpenAgentConversationFile: handleOpenFile,
     onRunCommand: NOOP,
@@ -171,8 +171,9 @@ export function useYunaPanelProps(
     onPlanBuild: NOOP,
     onPlanReviewClose: NOOP,
     onPlanTodoToggle: NOOP,
-    toolApprovalRequest: null,
-    respondToolApproval: NOOP,
+    toolApprovalRequest,
+    respondToolApproval,
+    onAllowAlwaysToolApproval,
     cfgApprovalRequest: null,
     respondCfgApproval: NOOP,
     cfgApprovalSubmitting: false,
@@ -204,20 +205,28 @@ export function useYunaPanelProps(
     chat.messages,
     composerSegments,
     currentId,
+    firstTokenAtRef,
     handleOpenFile,
     inlineResendSegments,
+    lastTurnUsage,
     messagesViewportRef,
     messagesTrackRef,
+    onAllowAlwaysToolApproval,
     onMessagesScroll,
+    onRetryFailedAssistant,
     persistedMessages,
     resendFromUserIndex,
+    respondToolApproval,
     scheduleMessagesScrollToBottom,
     scrollMessagesToBottom,
     setComposerSegments,
     setInlineResendSegments,
     sharedComposerProps,
     showScrollToBottomButton,
+    streamStartedAtRef,
     t,
+    thoughtSecondsByThread,
+    toolApprovalRequest,
     workspacePath,
   ]);
 }

@@ -2,7 +2,23 @@
 import type { ComponentProps } from 'react';
 import type { AgentChatPanel } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import type { AgentChatPanelProps } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import type { YuanMessagePart } from '../../../components/ai/shared/types/parts';
+import type { FileUIPart } from '../../../components/ai/shared/Messages/Inputbar/types';
 import type { Theme } from '../../../consts/theme';
+
+// info 旧内核单条消息的 Token 用量（字段与 useAiChat 同名）
+export interface YunaPanelTokenUsage {
+  // info 输入 token
+  inputTokens?: number;
+  // info 输出 token
+  outputTokens?: number;
+  // info 缓存命中 token
+  cachedTokens?: number;
+  // info 推理 token
+  reasoningTokens?: number;
+  // info 总 token
+  totalTokens?: number;
+}
 
 // info 宿主侧真实消息（终端/壁纸等旧对话内核的通用视图）
 export interface YunaPanelChatMessage {
@@ -12,6 +28,28 @@ export interface YunaPanelChatMessage {
   role: 'user' | 'assistant';
   // info 消息正文
   content: string;
+  // info 旧内核思考内容（映射为面板可读的引用块）
+  thinking?: string;
+  // info 旧内核工具调用/结果 parts（映射为面板工具协议）
+  toolParts?: ReadonlyArray<YuanMessagePart>;
+  // info 用户消息附件（映射为面板文件 chip）
+  files?: ReadonlyArray<Pick<FileUIPart, 'name' | 'path'>>;
+  // info 本条消息 Token 用量
+  tokenUsage?: YunaPanelTokenUsage;
+}
+
+// info 旧内核待审批工具（与 useAiChat/useChatWithHistory 结构一致）
+export interface YunaPanelPendingApproval {
+  // info 审批唯一标识
+  approvalId: string;
+  // info 工具调用唯一标识
+  toolCallId?: string;
+  // info 工具名称
+  toolName: string;
+  // info 工具参数
+  toolArgs?: Record<string, unknown>;
+  // info 工具所属服务器名称
+  serverName?: string;
 }
 
 // info 宿主会话列表项
@@ -42,6 +80,20 @@ export interface YunaPanelChatSource {
   selectSession?: (id: string) => void | Promise<void>;
   // info 会话列表加载中
   sessionsLoading?: boolean;
+  // info 旧内核待审批工具列表（首个映射为面板审批卡）
+  pendingApprovals?: ReadonlyArray<YunaPanelPendingApproval>;
+  // info 批准指定审批（回写旧内核，流继续）
+  approveApproval?: (approvalId: string) => void;
+  // info 拒绝指定审批
+  denyApproval?: (approvalId: string) => void;
+  // info 始终允许该工具（旧内核支持时提供）
+  alwaysAllowApproval?: (approvalId: string) => void;
+  // info 旧内核流式错误文案（映射为失败气泡与重试入口）
+  errorMessage?: string | null;
+  // info 从指定用户消息重新生成（失败重试优先走该能力，避免重复追加用户消息）
+  regenerateFrom?: (messageId: string) => void;
+  // info 判断锚点是否在当前内核可用（历史-only 锚点需降级为重发）
+  canRegenerateFrom?: (messageId: string) => boolean;
 }
 
 // info useYunaPanelProps 的输入参数

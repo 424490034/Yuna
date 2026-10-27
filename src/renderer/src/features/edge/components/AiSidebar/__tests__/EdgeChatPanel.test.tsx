@@ -9,7 +9,20 @@ const mockKernelState: {
   status: 'ready' | 'submitted' | 'streaming' | 'error';
   sendMessage: jest.Mock;
   stop: jest.Mock;
-} = { messages: [], status: 'ready', sendMessage: jest.fn(), stop: jest.fn() };
+  pendingApprovals: Array<{ approvalId: string; toolCallId: string; toolName: string }>;
+  error: { message: string } | undefined;
+  approveApproval: jest.Mock;
+  denyApproval: jest.Mock;
+} = {
+  messages: [],
+  status: 'ready',
+  sendMessage: jest.fn(),
+  stop: jest.fn(),
+  pendingApprovals: [],
+  error: undefined,
+  approveApproval: jest.fn(),
+  denyApproval: jest.fn(),
+};
 
 // info 历史消息桩
 const mockTopicState: { uiMessages: Array<{ id: string; role: string; content: string }> } = {
@@ -87,6 +100,10 @@ describe('EdgeChatPanel', () => {
     mockKernelState.status = 'ready';
     mockKernelState.sendMessage = jest.fn();
     mockKernelState.stop = jest.fn();
+    mockKernelState.pendingApprovals = [];
+    mockKernelState.error = undefined;
+    mockKernelState.approveApproval = jest.fn();
+    mockKernelState.denyApproval = jest.fn();
     mockTopicState.uiMessages = [];
     mockTransportState.sender = null;
     mockReduxState.apps.edge = {
@@ -211,6 +228,16 @@ describe('EdgeChatPanel', () => {
     const panel = screen.getByTestId('edge-panel');
     expect(panel).toHaveAttribute('data-messages', '2');
     expect(panel).toHaveAttribute('data-contents', 'h1:历史（新）|l1:实时');
+  });
+
+  it('待审批工具透传到面板数据源', () => {
+    mockKernelState.pendingApprovals = [
+      { approvalId: 'a1', toolCallId: 't1', toolName: 'Bash' },
+    ];
+
+    render(<EdgeChatPanel {...createProps(createTestSessions())} />);
+
+    expect(screen.getByTestId('edge-panel')).toHaveAttribute('data-approvals', '1');
   });
 });
 

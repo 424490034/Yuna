@@ -5,6 +5,7 @@ import { ResizableAiDrawer } from '../../../../../components/ai/shared/Resizable
 import type { UseAiChatResult } from '../../../../../components/ai/shared/hooks/useAiChat';
 import type { TerminalConversationSessions } from './hooks/useTerminalConversationSessions';
 import type { YunaPanelChatSource } from '../../../../ai/yunaPanel/types';
+import { projectLegacyMessages } from '../../../../ai/yunaPanel/messageMapping';
 import { TerminalPanel } from './adapters/TerminalPanel';
 import type { TerminalAiMode } from './adapters/TerminalModeSelect';
 
@@ -48,7 +49,18 @@ export function TerminalAiDrawer(props: TerminalAiDrawerProps): JSX.Element {
   } = props;
 
   // info 拆出稳定字段，避免 conversationSessions / chat 对象整体进入依赖
-  const { messages, isStreaming, sendMessage: rawSendMessage, stopGeneration } = chat;
+  const {
+    messages,
+    isStreaming,
+    sendMessage: rawSendMessage,
+    stopGeneration,
+    chatError,
+    pendingApprovals,
+    approveApproval,
+    denyApproval,
+    alwaysAllowApproval,
+    regenerateFrom,
+  } = chat;
   const {
     activeSessionId,
     createNew,
@@ -63,14 +75,27 @@ export function TerminalAiDrawer(props: TerminalAiDrawerProps): JSX.Element {
     [customSendMessage, rawSendMessage],
   );
 
+  // info 统一投影旧内核消息（思考/工具/附件/用量与尾部空 assistant 过滤）
+  const panelMessages = useMemo(
+    () =>
+      projectLegacyMessages(
+        messages.map((message) => ({
+          id: message.id,
+          role: message.role,
+          content: message.content,
+          thinking: message.thinking,
+          toolParts: message.toolParts,
+          files: message.files,
+          tokenUsage: message.tokenUsage,
+        })),
+      ),
+    [messages],
+  );
+
   // info 把旧对话内核适配为 yuna 面板所需的数据源
   const source = useMemo<YunaPanelChatSource>(
     () => ({
-      messages: messages.map((message) => ({
-        id: message.id,
-        role: message.role,
-        content: message.content,
-      })),
+      messages: panelMessages,
       isStreaming,
       sendMessage,
       stopGeneration,
@@ -79,12 +104,24 @@ export function TerminalAiDrawer(props: TerminalAiDrawerProps): JSX.Element {
       sessions: (sessionList ?? []).map((session) => ({ id: session.id, title: session.title })),
       selectSession,
       sessionsLoading,
+      pendingApprovals,
+      approveApproval,
+      denyApproval,
+      alwaysAllowApproval,
+      errorMessage: chatError,
+      regenerateFrom,
     }),
     [
       activeSessionId,
+      alwaysAllowApproval,
+      approveApproval,
+      chatError,
       createNew,
+      denyApproval,
       isStreaming,
-      messages,
+      panelMessages,
+      pendingApprovals,
+      regenerateFrom,
       selectSession,
       sendMessage,
       sessionList,

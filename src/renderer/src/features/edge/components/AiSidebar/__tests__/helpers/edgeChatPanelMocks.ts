@@ -31,6 +31,7 @@ export function createEdgePanelMock(
         'data-tab-title': props.tabInfo?.title ?? '',
         'data-messages': String(props.chat.messages.length),
         'data-contents': contents,
+        'data-approvals': String(props.chat.pendingApprovals?.length ?? 0),
         'data-sessions': String(props.chat.sessions?.length ?? 0),
         'data-send-result': sendResult,
       },

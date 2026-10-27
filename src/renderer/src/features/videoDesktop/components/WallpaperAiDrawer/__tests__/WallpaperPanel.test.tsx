@@ -14,6 +14,7 @@ jest.mock('../../../../../../packages/ide/src/features/yuna/panelEntry', () => {
     aboveMessages?: import('react').ReactNode;
     persistedMessages?: ReadonlyArray<unknown>;
     awaitingReply?: boolean;
+    toolApprovalRequest?: { approvalId?: string } | null;
   }) =>
     ReactActual.createElement(
       'div',
@@ -21,6 +22,7 @@ jest.mock('../../../../../../packages/ide/src/features/yuna/panelEntry', () => {
         'data-testid': 'agent-chat-panel',
         'data-messages': String(props.persistedMessages?.length ?? 0),
         'data-awaiting': String(props.awaitingReply === true),
+        'data-approval': props.toolApprovalRequest?.approvalId ?? '',
         // info 模拟面板渲染规则：awaitingReply 且无实时文本时会追加一条空 assistant
         'data-bubbles': String(
           (props.persistedMessages?.length ?? 0) + (props.awaitingReply === true ? 1 : 0),
@@ -244,5 +246,35 @@ describe('WallpaperAiDrawer', () => {
     expect(container.querySelector('.yuna-scope')).not.toBeNull();
     fireEvent.click(screen.getByLabelText('关闭 AI 助手'));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('待审批工具经适配器映射为面板审批卡 props', () => {
+    // info 带待审批项的旧内核对话源
+    const chat = {
+      ...createSource(),
+      pendingApprovals: [
+        { approvalId: 'a1', toolName: 'Bash', toolArgs: { command: 'ls' } },
+      ],
+    };
+
+    render(
+      <WallpaperAiDrawer
+        visible
+        chat={
+          chat as unknown as import('../../../../../components/ai/shared/hooks/useAiChat').UseAiChatResult
+        }
+        conversationSessions={
+          {
+            activeSessionId: 'session-1',
+            createNew: async () => undefined,
+            list: [],
+            loading: false,
+            select: async () => undefined,
+          } as unknown as import('../hooks/useWallpaperConversationSessions').WallpaperConversationSessions
+        }
+      />,
+    );
+
+    expect(screen.getByTestId('agent-chat-panel')).toHaveAttribute('data-approval', 'a1');
   });
 });

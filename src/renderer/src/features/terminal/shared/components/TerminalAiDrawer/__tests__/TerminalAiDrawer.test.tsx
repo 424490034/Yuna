@@ -7,12 +7,22 @@ jest.mock('../adapters/TerminalPanel', () => {
   // 取真实 React 构造面板节点
   const ReactActual = jest.requireActual<typeof import('react')>('react');
   return {
-    TerminalPanel: (props: { visible: boolean; mode?: string; terminalTitle?: string }) =>
+    TerminalPanel: (props: {
+      visible: boolean;
+      mode?: string;
+      terminalTitle?: string;
+      chat?: {
+        pendingApprovals?: ReadonlyArray<unknown>;
+        errorMessage?: string | null;
+      };
+    }) =>
       ReactActual.createElement('div', {
         'data-testid': 'terminal-panel',
         'data-visible': String(props.visible),
         'data-mode': props.mode ?? '',
         'data-title': props.terminalTitle ?? '',
+        'data-approvals': String(props.chat?.pendingApprovals?.length ?? 0),
+        'data-error': props.chat?.errorMessage ?? '',
       }),
   };
 });
@@ -84,5 +94,29 @@ describe('TerminalAiDrawer', () => {
     expect(panel).toHaveAttribute('data-visible', 'true');
     expect(panel).toHaveAttribute('data-mode', 'resident');
     expect(panel).toHaveAttribute('data-title', '命令提示符');
+  });
+
+  it('待审批工具与错误态透传到面板数据源', () => {
+    const chat = {
+      ...CHAT,
+      pendingApprovals: [{ approvalId: 'a1', toolName: 'Bash' }],
+      chatError: '服务不可用',
+    };
+
+    render(
+      <TerminalAiDrawer
+        visible
+        chat={
+          chat as unknown as import('../../../../../../components/ai/shared/hooks/useAiChat').UseAiChatResult
+        }
+        conversationSessions={
+          SESSIONS as unknown as import('../hooks/useTerminalConversationSessions').TerminalConversationSessions
+        }
+      />,
+    );
+
+    const panel = screen.getByTestId('terminal-panel');
+    expect(panel).toHaveAttribute('data-approvals', '1');
+    expect(panel).toHaveAttribute('data-error', '服务不可用');
   });
 });

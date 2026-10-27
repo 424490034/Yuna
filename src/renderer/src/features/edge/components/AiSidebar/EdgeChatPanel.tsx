@@ -17,6 +17,7 @@ import type {
   YunaPanelChatMessage,
   YunaPanelChatSource,
 } from '../../../ai/yunaPanel/types';
+import { projectLegacyMessages } from '../../../ai/yunaPanel/messageMapping';
 import { useTabContext } from './hooks/useTabContext';
 import type { EdgeConversationSessions } from './hooks/useEdgeConversationSessions';
 import { mergePanelMessages, projectHistoryMessages } from './utils/panelSource';
@@ -83,19 +84,15 @@ export function EdgeChatPanel(props: EdgeChatPanelProps): JSX.Element {
     [topicMessages.uiMessages],
   );
 
-  // info 本次会话内存消息投影
+  // info 本次会话内存消息投影（保留思考与工具过程）
   const liveMessages = useMemo<YunaPanelChatMessage[]>(
-    () => chat.messages.map((message) => ({
-      id: message.id,
-      role: message.role,
-      content: message.content,
-    })),
+    () => chat.messages.map((message) => ({ ...message })),
     [chat.messages],
   );
 
-  // info 面板消息 = 历史 + 内存（去重合并）
+  // info 面板消息 = 历史 + 内存（去重合并后统一过滤尾部空 assistant）
   const messages = useMemo<YunaPanelChatMessage[]>(
-    () => mergePanelMessages(historyMessages, liveMessages),
+    () => projectLegacyMessages(mergePanelMessages(historyMessages, liveMessages)),
     [historyMessages, liveMessages],
   );
 
@@ -215,12 +212,25 @@ export function EdgeChatPanel(props: EdgeChatPanelProps): JSX.Element {
     sessions,
     selectSession: conversationSessions.select,
     sessionsLoading: conversationSessions.loading,
+    pendingApprovals: chat.pendingApprovals,
+    approveApproval: chat.approveApproval,
+    denyApproval: chat.denyApproval,
+    errorMessage: chat.error?.message ?? null,
+    regenerateFrom: chat.regenerateFrom,
+    canRegenerateFrom: (messageId: string) =>
+      chat.messages.some((message) => message.id === messageId),
   }), [
     activeSessionId,
+    chat.approveApproval,
+    chat.denyApproval,
+    chat.error,
+    chat.messages,
+    chat.pendingApprovals,
     chat.stop,
     conversationSessions.createNew,
     conversationSessions.loading,
     conversationSessions.select,
+    chat.regenerateFrom,
     isStreaming,
     messages,
     sendMessage,
