@@ -5,7 +5,11 @@
  */
 
 import type { SubagentInitRecord } from './subagentInitCore';
-import { buildTranscriptResumeContext, hasResumableTranscript } from './transcriptResumeCore';
+import {
+  buildTranscriptResumeContext,
+  hasResumableTranscript,
+  hasSeenAssistantTranscript,
+} from './transcriptResumeCore';
 
 /** TaskCreate 工具最小形状 */
 interface TaskCreateLike {
@@ -54,8 +58,12 @@ export async function reviveSubagentWithDeps(params: {
   try {
     // info 冷恢复：有转录时携带上次进度，避免从初始任务重派重复副作用
     const transcript = deps.readTranscript ? await deps.readTranscript(record) : null;
-    // info 可续跑轮次校验：转录非空但无正文/未闭合调用时不再重派，防重复执行已完成步骤
-    if (transcript?.trim() && !hasResumableTranscript(transcript)) {
+    // info 可续跑轮次校验：转录须含正文或未闭合调用，且须见过 assistant 消息产出
+    // info （纯工具簿记转录代表模型从未产出消息，续跑无进度可衔接，防重复执行副作用）
+    if (
+      transcript?.trim() &&
+      !(hasResumableTranscript(transcript) && hasSeenAssistantTranscript(transcript))
+    ) {
       return { ok: false, error: '转录无可续跑内容' };
     }
     const resumeContext = buildTranscriptResumeContext(transcript);

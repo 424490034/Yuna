@@ -1,5 +1,7 @@
 import {
+  buildSubagentFinalReport,
   createSubAgentRegistry,
+  listSubagentAssistantOutputs,
   toSubAgentTaskView,
 } from '../chat/subAgentCore';
 
@@ -91,5 +93,37 @@ describe('subAgentCore 子 agent 任务注册表', () => {
     registry.queueInput(t.id, '排队消息');
     const entry = registry.snapshot().t1[0];
     expect('queuedInputs' in entry).toBe(false);
+  });
+});
+
+describe('subAgentCore 报告口径统一', () => {
+  it('listSubagentAssistantOutputs 只取非空 assistant 轮产出', () => {
+    const outputs = listSubagentAssistantOutputs([
+      { role: 'user', content: '任务' },
+      { role: 'assistant', content: '第一轮产出' },
+      { role: 'user', content: '继续' },
+      { role: 'assistant', content: '   ' },
+      { role: 'assistant', content: '第二轮产出' },
+    ]);
+    expect(outputs).toEqual(['第一轮产出', '第二轮产出']);
+    expect(listSubagentAssistantOutputs(undefined)).toEqual([]);
+  });
+
+  it('buildSubagentFinalReport 全 assistant 轮 join（跨轮产出统一口径）', () => {
+    const report = buildSubagentFinalReport(
+      [
+        { role: 'user', content: '任务' },
+        { role: 'assistant', content: '第一轮产出' },
+        { role: 'user', content: '继续' },
+        { role: 'assistant', content: '第二轮产出' },
+      ],
+      '终态结果',
+    );
+    expect(report).toBe('第一轮产出\n\n第二轮产出');
+  });
+
+  it('buildSubagentFinalReport 无 assistant 产出时回退终态结果文本', () => {
+    expect(buildSubagentFinalReport([{ role: 'user', content: '任务' }], '终态结果')).toBe('终态结果');
+    expect(buildSubagentFinalReport(undefined, '  ')).toBe('');
   });
 });

@@ -524,6 +524,31 @@ export function createSubAgentRegistry(): SubAgentRegistry {
   return registry;
 }
 
+/**
+ * 提取子代理全部 assistant 轮产出（跨轮/跨 yield 产出统一口径的唯一出口）
+ * @param messages 子代理对话骨架
+ */
+export function listSubagentAssistantOutputs(
+  messages: Array<{ role: 'user' | 'assistant'; content: string }> | undefined,
+): string[] {
+  return (messages ?? [])
+    .filter((m) => m.role === 'assistant' && m.content.trim())
+    .map((m) => m.content);
+}
+
+/**
+ * 子代理最终报告口径：全部 assistant 轮产出 join（完成通知与读取两侧同源）
+ * @param messages 子代理对话骨架
+ * @param fallback 无 assistant 产出时的回退文本（终态结果等）
+ */
+export function buildSubagentFinalReport(
+  messages: Array<{ role: 'user' | 'assistant'; content: string }> | undefined,
+  fallback?: string,
+): string {
+  const joined = listSubagentAssistantOutputs(messages).join('\n\n');
+  return joined || (fallback ?? '').trim();
+}
+
 /** 任务状态视图（工具出参形状；runtime 不外泄） */
 export type SubAgentTaskView = {
   id: string;

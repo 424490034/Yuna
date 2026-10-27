@@ -742,7 +742,9 @@ import {
   buildSkillCreatorPrompt,
 } from './creatorPrompts';
 import {
+  buildSubagentFinalReport,
   createSubAgentRegistry,
+  listSubagentAssistantOutputs,
   subAgentTaskTitle,
   toSubAgentTaskView,
   type SubAgentTask,
@@ -835,7 +837,13 @@ import {
 // info 遗留工作树清扫（首用对账清理崩溃遗留目录）
 import { resolveWorktreeBaseDir, sweepOrphanWorktrees } from '../worktree/worktreeCleanup';
 // info 子代理步数软预算（接近硬上限时每步注入收尾引导，防硬截断丢产出）
-import { buildSubagentBudgetPrepareStep } from '../subagents/subagentBudgetCore';
+// info 跨轮预算账本：yield 待决期间暂停计数（纯等待轮不计步），恢复后继续累计
+import {
+  buildSubagentBudgetPrepareStep,
+  createSubagentCrossRoundBudget,
+} from '../subagents/subagentBudgetCore';
+// info 子代理 wake salvage 门控：失败重试仅在已见过 assistant 消息产出时启用
+import { shouldSalvageRetrySubagent } from './subAgentWakeSalvageCore';
 // info 主对话步数软预算（80%/95% 两档收尾引导，防主轮硬截断丢产出）
 import {
   buildMainTurnBudgetNotice,
@@ -8610,6 +8618,8 @@ export async function buildIdeToolSet(
     const SUB_AGENT_ROUND_MAX = 5;
     // info 子代理强制收尾阶梯上限（步数耗尽且无产出时逼出最终报告的续跑轮数）
     const SUB_AGENT_YIELD_MAX_RETRIES = 3;
+    // info 子代理 yield 恢复续跑轮数硬上限（keepAlive worker 轮末驻留-恢复循环的总轮数封顶，防无限 yield 循环）
+    const SUB_AGENT_YIELD_RESUME_MAX = 20;
     if (threadId && workspaceRoot) {
       set['TaskCreate'] = aiTool({
         ...toolDefs.get('TaskCreate', () => ({
@@ -8776,6 +8786,14 @@ export async function buildIdeToolSet(
             let subAgentYieldRetries = 0;
             // info 子代理失败自动重试计数（最多 2 次，指数退避）
             let subAgentFailureRetries = 0;
+            // info 跨轮步预算账本：yield 待决期间暂停计数（纯等待轮不计步），恢复后继续累计；
+            // info yield 恢复续跑受硬上限约束（防无限 yield 循环）
+            const roundBudget = createSubagentCrossRoundBudget(
+              SUB_AGENT_YIELD_RESUME_MAX,
+            );
+            // info wake salvage 门控状态：本次运行是否已见过 assistant 消息产出
+            // info （首响应即失败的请求无产出可打捞，不做无意义 salvage 重试）
+            let sawAssistantOutput = false;
             // info 完成度探测：探测上下文逐轮刷新（system/model），生成中工具调用表随流维护
             const probeCtx: {
               /** 本轮系统提示（侧轮复用，命中前缀缓存） */
@@ -9125,6 +9143,8 @@ export async function buildIdeToolSet(
                 ...((() => {
                   const budgetPrepareStep = buildSubagentBudgetPrepareStep(
                     resolveIdeAgentMaxSteps(),
+                    // info 通知判定按跨轮累计消耗步数（yield 等待轮不计步，恢复后预算延续）
+                    { priorSteps: () => roundBudget.consumedSteps() },
                   );
                   if (!budgetPrepareStep) {
                     return {};
@@ -9209,6 +9229,8 @@ export async function buildIdeToolSet(
                     if (!delta) {
                       continue;
                     }
+                    // info 已见过 assistant 消息产出（wake salvage 门控依据）
+                    sawAssistantOutput = true;
                     subAgentRegistry.appendLive(task.id, {
                       output: delta,
                       assistant: delta,
@@ -9237,6 +9259,8 @@ export async function buildIdeToolSet(
                     if (!think) {
                       continue;
                     }
+                    // info 思考产出同为 assistant 消息内容（wake salvage 门控依据）
+                    sawAssistantOutput = true;
                     subAgentRegistry.appendLive(task.id, { thinking: think });
                     appendTranscript(threadId, task.id, think);
                     subAgentLiveTextSink?.(nestedWinId, threadId, task.id, {
@@ -9288,6 +9312,8 @@ export async function buildIdeToolSet(
                     const name =
                       (part as unknown as { toolName?: string }).toolName ?? '';
                     const argsJson = JSON.stringify(args);
+                    // info 工具调用为 assistant 消息组成部分（wake salvage 门控依据）
+                    sawAssistantOutput = true;
                     subAgentRegistry.appendLive(task.id, {
                       assistant: toolCallMarkerLegacy(
                         name,
@@ -9388,6 +9414,9 @@ export async function buildIdeToolSet(
               subRoundActive = false;
               // info final 文本为 PromiseLike：await 拿稳定全文（流已耗尽，立即 resolve）
               const subResult = await subStream;
+              // info 记录本轮实际执行步数（跨轮预算账本累计；yield 纯等待轮不经过此处自然不计步）
+              const roundSteps = await subResult.steps;
+              roundBudget.recordRound(roundSteps.length);
               const finalText = await subResult.text;
               // info 多步任务全文用 liveOutput（text-delta 跨步累积，onTextDelta 跨轮累积）：
               // info subStream.text 仅最后一步文本，中间步会从 messages 骨架丢失
@@ -9434,6 +9463,10 @@ export async function buildIdeToolSet(
                 queuedFollowUps.length > 0 &&
                 (keepAlive || subRound < SUB_AGENT_ROUND_MAX)
               ) {
+                // info 跨轮产出入对话骨架：中间轮文本不丢（完成通知/TaskOutput 统一口径数据源）
+                if (resultText !== '（子 agent 无输出）') {
+                  subAgentRegistry.appendAssistantMessage(task.id, resultText);
+                }
                 subAgentRegistry.appendUserMessages(task.id, queuedFollowUps);
                 // info live 三字段跨轮衔接：清空本轮流文本，下一轮 text-delta 从头累积新一轮产出
                 subAgentRegistry.clearLive(task.id);
@@ -9466,14 +9499,27 @@ export async function buildIdeToolSet(
               // info 空输入 = worker 被停止/池关闭 → 走终态收敛
               if (keepAlive) {
                 subAgentRegistry.pushRoundResult(task.id, { text: resultText });
+                // info yield 待决：等待调用方取回本轮产出，期间暂停步预算计数（纯等待轮不计步）
+                roundBudget.beginYieldPending();
                 const nextInputs = await subAgentRegistry.waitForInput(
                   task.id,
                   controller.signal,
                 );
+                roundBudget.endYieldPending();
                 if (nextInputs.length > 0 && task.status === 'running') {
-                  subAgentRegistry.appendUserMessages(task.id, nextInputs);
-                  subAgentRegistry.clearLive(task.id);
-                  continue;
+                  // info yield 恢复续跑须在硬上限内（防无限 yield 循环；超限落终态收敛）
+                  if (roundBudget.tryResumeAfterYield()) {
+                    // info 跨轮产出入对话骨架：yield 前本轮文本不丢（统一口径数据源）
+                    if (resultText !== '（子 agent 无输出）') {
+                      subAgentRegistry.appendAssistantMessage(task.id, resultText);
+                    }
+                    subAgentRegistry.appendUserMessages(task.id, nextInputs);
+                    subAgentRegistry.clearLive(task.id);
+                    continue;
+                  }
+                  aiLogger.warn(
+                    `[ide-agent] 子代理 yield 恢复轮数达硬上限 ${SUB_AGENT_YIELD_RESUME_MAX}，落终态: taskId=${task.id}`,
+                  );
                 }
               }
               // info 子 agent 自身对话骨架回填（快照 messages 渲染 + TaskOutput 读取数据源）
@@ -9538,10 +9584,12 @@ export async function buildIdeToolSet(
                 }
               }
               // info 通知宿主窗口：后台子任务完成（渲染层 toast + 线程刷新）
+              // info 完成通知与 wait_agent/TaskOutput 同一口径：全部 assistant 轮产出 join
+              // info （跨轮/跨 yield 产出不丢；事件发射侧 500 字符截断仅为展示摘要）
               onBackgroundTaskDone?.({
                 agentId: task.id,
                 success: true,
-                result: resultText,
+                result: buildSubagentFinalReport(task.messages, resultText),
               });
             } catch (err) {
               // info 异常路径清理：停止超时计时器
@@ -9556,8 +9604,16 @@ export async function buildIdeToolSet(
                 rawMessage.includes('aborted') ||
                 rawMessage.includes('已中止');
               const failedMessage = isAbortLike ? '已由用户中断' : formatSubagentFailureDetail(rawMessage);
-              // info 子代理自动重试：非中止失败按指数退避重跑当前轮（上限 2 次）
-              if (!isAbortLike && subAgentFailureRetries < 2) {
+              // info 子代理失败重试（wake salvage）：仅非中止且已见过 assistant 消息产出时启用
+              // info （首响应即失败的请求无产出可打捞，salvage 重试属无意义动作，直接落失败终态）
+              if (
+                shouldSalvageRetrySubagent({
+                  abortLike: isAbortLike,
+                  sawAssistantMessage: sawAssistantOutput,
+                  retriesUsed: subAgentFailureRetries,
+                  maxRetries: 2,
+                })
+              ) {
                 subAgentFailureRetries += 1;
                 const backoffMs = 1000 * 2 ** (subAgentFailureRetries - 1);
                 aiLogger.warn(
@@ -9591,6 +9647,11 @@ export async function buildIdeToolSet(
                 task.status === 'running' &&
                 subAgentRegistry.peekQueuedInputs(task.id).length > 0
               ) {
+                // info 中断前部分产出入对话骨架（跨轮统一口径不丢），随后清零进入续跑轮
+                const partialText = (task.liveOutput ?? '').trim();
+                if (partialText) {
+                  subAgentRegistry.appendAssistantMessage(task.id, partialText);
+                }
                 // info 产出累积清零（liveOutput 跨轮语义：下一轮从空累计，上一轮文本已入 subTurnMessages）
                 subAgentRegistry.clearLive(task.id);
                 continue;
@@ -9721,10 +9782,8 @@ export async function buildIdeToolSet(
             }
             return `running (partial):\n${quarantineSubagentReturn(partial)}`;
           }
-          // info ：优先拼接子 agent 自身对话骨架的 assistant 输出（多轮任务可读全过程）
-          const assistantOutputs = (task.messages ?? [])
-            .filter((m) => m.role === 'assistant')
-            .map((m) => m.content);
+          // info 完成读取与完成通知同一口径：全部 assistant 轮产出（统一出口函数提取）
+          const assistantOutputs = listSubagentAssistantOutputs(task.messages);
           if (assistantOutputs.length === 0) {
             return quarantineSubagentReturn(formatSubagentResultForModel(task.result ?? '（无输出）'));
           }
@@ -9819,10 +9878,12 @@ export async function buildIdeToolSet(
               return `error: task not found (${input.taskId})`;
             }
             if (task.status === 'completed') {
-              const outputs = (task.messages ?? [])
-                .filter((m) => m.role === 'assistant')
-                .map((m) => m.content);
-              return `ok: task completed\n${quarantineSubagentReturn(formatSubagentResultForModel(outputs.join('\n\n') || task.result || '（无输出）'))}`;
+              // info 完成读取与完成通知同一口径：全部 assistant 轮产出 join（跨轮产出不丢）
+              const report = buildSubagentFinalReport(
+                task.messages,
+                task.result || '（无输出）',
+              );
+              return `ok: task completed\n${quarantineSubagentReturn(formatSubagentResultForModel(report))}`;
             }
             if (task.status === 'failed' || task.status === 'stopped') {
               return `error: task ${task.status}: ${task.result ?? '(no detail)'}`;
