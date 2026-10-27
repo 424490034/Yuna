@@ -14,6 +14,8 @@ import {
 import { randomUUID } from 'node:crypto';
 import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
+// info 特性信封提取（chat:send 载荷 → 轮次特性归属与上下文）
+import { extractFeatureTurnInput, type FeatureTurnInput } from './featureRouting';
 import {
   abortIdeChat,
   compactHistoryForModelSend,
@@ -3778,6 +3780,7 @@ function dispatchTurn(
   threadId: string,
   text: string,
   payload: Record<string, unknown>,
+  featureTurn?: FeatureTurnInput,
 ): IdeChatRpcResp {
   rememberThreadWin(threadId, yunaWinId);
   // info 非续跑轮（用户发送 / 队列出队 / 后台结果后续轮）重置通用续跑计数并取消待派发定时：
@@ -3895,6 +3898,9 @@ function dispatchTurn(
     modelId: asString(payload.modelId) || undefined,
     // info 模式透传（plan/ask/debug 生效；team 已在入口分流到团队编排器；非法值回退 agent）
     mode: parseIdeComposerMode(payload.mode),
+    // info 特性归属与上下文透传（信封解析结果；缺省 app 且无上下文时不注入）
+    ...(featureTurn ? { featureType: featureTurn.featureType } : {}),
+    ...(featureTurn?.featureContext ? { featureContext: featureTurn.featureContext } : {}),
     // info goal 续跑轮标记透传（调度器派发：注入段追加 continuation；快照不落用户气泡）
     goalContinuation: payload.goalContinuation === true,
     // info 通用续跑轮标记透传（调度器派发：注入段追加续跑 nudge；快照不落用户气泡）
@@ -5149,6 +5155,11 @@ function startChatSend(
   if (!threadId || (!text.trim() && !(creatorRole && creatorUserNote.trim()))) {
     return { ok: false, error: 'invalid-chat-send-payload' };
   }
+  // info 特性信封解析：非法信封返回可区分错误（不落用户消息、不静默降级为 app）
+  const featureEnvelope = extractFeatureTurnInput(payload);
+  if (!featureEnvelope.ok) {
+    return { ok: false, error: `invalid-feature-envelope:${featureEnvelope.error}` };
+  }
   // info 内置斜杠命令统一走注册表解析：compact / context 不接受参数，export 允许格式参数
   const builtinCommand = resolveBuiltinSlashCommand(text);
   if (builtinCommand?.name === 'compact' && builtinCommand.args.length === 0) {
@@ -5286,6 +5297,7 @@ function startChatSend(
     threadId,
     creatorRole && !text.trim() ? creatorUserNote : text,
     payload,
+    featureEnvelope.value,
   );
 }
 

@@ -507,6 +507,9 @@ import {
 } from './tools/editIntegration';
 import { createBoundedCollector, suggestPathsForLiteralPattern } from './tools/searchIntegration';
 import { runRgSearchStreaming, type RgSearchMatch } from '../../../nodeServer/server/ideAsync/searchRgCore';
+// info 特性上下文轮次注入块（信封解析结果落地到本轮上下文）
+import { buildFeatureTurnContextBlock } from '../../../nodeServer/server/ideAsync/featureRouting';
+import type { FeatureContext, FeatureType } from '../../../nodeServer/server/ideAsync/featureEnvelope';
 import { buildGrepRgSearchParams, collectExplicitFileTargets, GREP_RG_MAX_FILE_BYTES, resolveGrepPathForRoot, splitGrepPathList } from './tools/grepRgArgsCore';
 import { defaultGrepPathProbe, defaultPathInputContext, resolveGrepPathInput } from './tools/grepPathResolve';
 import { selectGrepMatches } from './tools/grepRgSelectCore';
@@ -12193,6 +12196,10 @@ export interface IdeChatTurnOptions {
   modelId?: string;
   /** 对话模式（plan=计划模式：只读工具 + 澄清/草稿工作流；ask=问答模式；debug=调试模式；缺省 agent） */
   mode?: IdeComposerMode;
+  /** 本轮特性归属（chatRpc 信封解析透传；缺省 app，且无上下文时不注入） */
+  featureType?: FeatureType;
+  /** 本轮特性上下文（终端快照/浏览器标签页等白名单字段；存在时注入轮次上下文） */
+  featureContext?: FeatureContext;
   /** 渲染层流序号（事件透传，迟到事件由渲染层丢弃） */
   streamNonce?: number;
   /** 当前工作区根（记忆注入/读取与抽取依赖；无工作区时相关能力关闭） */
@@ -13548,6 +13555,14 @@ export async function runIdeChatTurn(
           readableRoots: [],
         };
     turnUsedSkillSlug = prep.usedSkillSlug;
+    // info 特性上下文注入（终端快照/浏览器标签页等）：归入轮次易变块，随末条 user 消息下发
+    const featureContextBlock = buildFeatureTurnContextBlock({
+      featureType: options.featureType ?? 'app',
+      ...(options.featureContext ? { featureContext: options.featureContext } : {}),
+    });
+    if (featureContextBlock) {
+      prep.turnContextBlocks.push(featureContextBlock);
+    }
     // info 系统提示词动态注入计划执行上下文与工作区记忆索引；工具集按工作区注册（含线程快照写文件工具）
     // info 身份预设 systemPromptPrefix 前置（覆盖归并后的身份域；重复前缀幂等跳过）
     // info baseSystem 冻结：按输入指纹复用同一字符串引用，
