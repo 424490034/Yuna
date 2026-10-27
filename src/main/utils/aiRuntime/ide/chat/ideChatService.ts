@@ -683,6 +683,9 @@ import {
   setThreadTerminalCliMode,
 } from './terminalDomain';
 import { buildTerminalDomainToolSet } from './terminal/terminalDomainTools';
+// info 壁纸特性域：提示词解析与写类工具门控（仅 wallpaper 特性轮次生效）
+import { resolveWallpaperDomainTurn } from './wallpaperDomain';
+import { buildWallpaperDomainToolSet, isWallpaperWriteToolName } from './wallpaper/tools';
 // info 会话内执行：完成探针、串行队列
 import { detectShellFamily } from '../terminal/terminalCommandRunnerCore';
 import {
@@ -4211,6 +4214,12 @@ function resolveToolGateDecision(
       ? { action: 'ask', reason: '用户未批准此次文件写入。' }
       : { action: 'pass' };
   }
+  if (isWallpaperWriteToolName(toolName)) {
+    // info 壁纸写类工具（切换/批量添加/修改设置）与写文件同一写类闸门：always 免审 / 其余档按开关询问
+    return shouldGateWriteTool(interaction.safety)
+      ? { action: 'ask', reason: '用户未批准此次壁纸操作。' }
+      : { action: 'pass' };
+  }
   if (toolName === 'computer' || toolName === 'browser') {
     // info 能力工具默认逐次询问：桌面与浏览器操作作用于用户真实环境，无预授权规则时不静默放行
     // info 规则优先级仍在上游判定（deny 拒绝 / allow 放行 / ask 询问），此处只补默认档
@@ -4227,6 +4236,47 @@ function resolveToolGateDecision(
       : { action: 'ask', reason: '用户未批准此次 LSP 写操作。' };
   }
   return { action: 'pass' };
+}
+
+/**
+ * 内置写类工具审批（规则引擎 → 审批卡等待 → 续跑响应）
+ * 供壁纸写类工具复用写类闸门语义；拒绝时同步登记用户拒绝（错误上限门数据源）。
+ * @param interaction 交互上下文
+ * @param toolName 工具注册名（审批卡展示用）
+ * @param fallbackReason 拒绝兜底文案
+ * @returns 是否放行与拒绝原因
+ */
+async function requestBuiltinWriteApproval(
+  interaction: IdeInteractionContext,
+  toolName: string,
+  fallbackReason: string,
+): Promise<{ approved: boolean; reason: string }> {
+  // info 壁纸工具入参不含 command/path，规则引擎按工具名与全局开关判定
+  const gate = resolveToolGateDecision(interaction, toolName, {});
+  if (gate.action !== 'ask') {
+    return { approved: gate.action === 'pass', reason: gate.reason ?? fallbackReason };
+  }
+  // info 续跑响应优先（避免二次挂起），否则挂审批卡等待用户决策
+  const approved =
+    consumeGateResumeApproval(interaction) ??
+    (await waitToolApproval({
+      threadId: interaction.threadId,
+      signal: interaction.signal,
+      emit: (req) =>
+        pushIdeChatEvent(interaction.yunaWinId, {
+          type: 'tool_approval_request',
+          threadId: interaction.threadId,
+          ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+          ...req,
+        }),
+      toolName,
+      ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+      decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+    }));
+  if (!approved) {
+    interaction.notifyUserRejection?.();
+  }
+  return { approved, reason: gate.reason ?? fallbackReason };
 }
 
 /** 多根工作区 glob/grep 候选枚举选项（与主根枚举语义一致：点目录纳入 + 忽略构建产物） */
@@ -13573,6 +13623,13 @@ export async function runIdeChatTurn(
     });
     // info 终端域轮次产物（未生效时为 null）
     const terminalDomainTurn = terminalDomain?.turn ?? null;
+    // info 壁纸特性域：特性判定 + 会话模式门控（只读模式整域不生效，与终端域一致）
+    const wallpaperDomain = resolveWallpaperDomainTurn({
+      ...(options.featureType ? { featureType: options.featureType } : {}),
+      ...(options.mode ? { composerMode: options.mode } : {}),
+    });
+    // info 壁纸域轮次产物（未生效时为 null）
+    const wallpaperDomainTurn = wallpaperDomain?.turn ?? null;
     // info 登记线程 CLI 域状态：门恢复/子代理重建等旁路重建工具面时据此补齐门控
     setThreadTerminalCliMode(
       threadId,
@@ -13662,6 +13719,20 @@ export async function runIdeChatTurn(
         terminalDomain.input,
       );
     }
+    // info 壁纸域工具注册：写类工具执行前必经审批闸门（提示词与工具同源门控）
+    if (wallpaperDomain) {
+      Object.assign(
+        tools,
+        await buildWallpaperDomainToolSet({
+          approveWrite: async (toolName) =>
+            requestBuiltinWriteApproval(
+              interaction,
+              toolName,
+              `用户未批准此次壁纸操作（${toolName}）。`,
+            ),
+        }),
+      );
+    }
     // info 非全量模式只读硬约束（仅 agent/team 挂全量工具池）：
     // info plan/ask/debug 统一剥离写类工具（write_file/edit_file/命令/终端/子任务族/playwright），
     // info 同时剥离 MCP 动态工具与 tool_search（不挂载外部能力）；
@@ -13707,8 +13778,9 @@ export async function runIdeChatTurn(
     let stableAppendForHead = [prep.systemAppendStable, systemHintBlock]
       .filter(Boolean)
       .join('\n\n');
-    // info 终端域提示词片段置于动态尾首部（模式静态文本，不参与缓存头指纹）
+    // info 终端/壁纸域提示词片段置于动态尾首部（域静态文本，不参与缓存头指纹）
     const dynamicTail = [
+      wallpaperDomainTurn?.systemPromptFragment,
       terminalDomainTurn?.systemPromptFragment,
       prep.systemAppend,
       mountNotice,
@@ -13759,8 +13831,9 @@ export async function runIdeChatTurn(
       stableAppendForHead = [degraded?.systemAppendStable, systemHintBlock]
         .filter(Boolean)
         .join('\n\n');
-      // info 降级后仍保留终端域提示词（模式能力声明不能因溢出降级丢失）
+      // info 降级后仍保留终端/壁纸域提示词（域能力声明不能因溢出降级丢失）
       finalDynamicTail = [
+        wallpaperDomainTurn?.systemPromptFragment,
         terminalDomainTurn?.systemPromptFragment,
         degradedTail,
         buildContextBudgetNotice('over'),
