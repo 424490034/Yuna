@@ -1,4 +1,7 @@
 // info panelEntry mock 工厂：仅暴露本页消费的最小契约
+import * as modelCatalogMock from '../../../../../yunaPanel/__tests__/helpers/modelCatalogMock';
+
+// info 生成 panelEntry 模块桩
 export function createPanelEntryMock(): Record<string, unknown> {
   // info 取真实 React，保持 hooks 与 JSX 运行时一致
   const ReactActual = jest.requireActual<typeof import('react')>('react');
@@ -44,6 +47,7 @@ export function createPanelEntryMock(): Record<string, unknown> {
   }>(null);
 
   return {
+    ...modelCatalogMock,
     I18nProvider: ({ children }: { children?: import('react').ReactNode }) =>
       ReactActual.createElement(
         MockI18nContext.Provider,
