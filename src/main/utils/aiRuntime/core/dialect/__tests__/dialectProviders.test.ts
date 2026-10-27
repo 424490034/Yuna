@@ -15,7 +15,6 @@ import {
   getDialectProfile,
   resolveDialectIdForModel,
 } from '../types';
-
 /** deepseek 单调用完整区段文本 */
 const DS_CALL =
   '<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>read_file<｜tool▁sep｜>{"path":"a.ts"}<｜tool▁call▁end｜><｜tool▁calls▁end｜>';
@@ -266,3 +265,128 @@ describe('新方言提示词示例与调用编码', () => {
     );
   });
 });
+
+describe('方言探测 · 第二阶段六方言', () => {
+  it('mistral 系模型名命中 mistral 方言', () => {
+    expect(resolveDialectIdForModel('mistral', 'mistral-large-4')).toBe('mistral');
+    expect(resolveDialectIdForModel('', 'mixtral-8x22b')).toBe('mistral');
+    expect(resolveDialectIdForModel('openrouter', 'pixtral-12b')).toBe('mistral');
+  });
+
+  it('llama 系模型名命中 llama 方言', () => {
+    expect(resolveDialectIdForModel('meta', 'llama-3.3-70b')).toBe('llama');
+    expect(resolveDialectIdForModel('ollama', 'llama4-scout')).toBe('llama');
+  });
+
+  it('phi 系模型名命中 phi 方言', () => {
+    expect(resolveDialectIdForModel('microsoft', 'phi-4')).toBe('phi');
+    expect(resolveDialectIdForModel('', 'phi3-mini')).toBe('phi');
+    expect(resolveDialectIdForModel('', 'phi4-reasoning')).toBe('phi');
+  });
+
+  it('含 phi 字样的无关模型名不误判', () => {
+    expect(resolveDialectIdForModel('', 'dolphin-mix')).toBe('yuan');
+    expect(resolveDialectIdForModel('', 'sophia-chat')).toBe('yuan');
+  });
+
+  it('gemma 模型命中 gemma 方言', () => {
+    expect(resolveDialectIdForModel('google', 'gemma-3-27b')).toBe('gemma');
+  });
+
+  it('cohere 系模型名命中 cohere 方言', () => {
+    expect(resolveDialectIdForModel('cohere', 'command-r-plus')).toBe('cohere');
+    expect(resolveDialectIdForModel('', 'command-a-03')).toBe('cohere');
+  });
+
+  it('aly 独立词命中 aly 方言（未知形状回落声明）', () => {
+    expect(resolveDialectIdForModel('aly', 'aly-1')).toBe('aly');
+    expect(resolveDialectIdForModel('gateway', 'aly')).toBe('aly');
+    expect(resolveDialectIdForModel('', 'totality-9')).toBe('yuan');
+  });
+
+  it('同构方言（llama/phi）命中 json-tag 形状全量语义', () => {
+    expect(getDialectProfile('llama').shape).toBe('json-tag');
+    expect(getDialectProfile('phi').shape).toBe('json-tag');
+  });
+
+  it('异构方言（mistral/gemma/cohere/aly）回落声明为默认协议形状', () => {
+    expect(getDialectProfile('mistral').shape).toBe('attribute-xml');
+    expect(getDialectProfile('gemma').shape).toBe('attribute-xml');
+    expect(getDialectProfile('cohere').shape).toBe('attribute-xml');
+    expect(getDialectProfile('aly').shape).toBe('attribute-xml');
+  });
+
+  it('第二阶段既有方言探测零回归', () => {
+    expect(resolveDialectIdForModel('deepseek', 'deepseek-chat')).toBe('deepseek');
+    expect(resolveDialectIdForModel('zhipu', 'glm-5.1')).toBe('glm');
+    expect(resolveDialectIdForModel('moonshot', 'kimi-k2')).toBe('kimi');
+    expect(resolveDialectIdForModel('anthropic', 'claude-sonnet-4-6')).toBe('anthropic');
+    expect(resolveDialectIdForModel('', 'qwen3-max')).toBe('qwen');
+    expect(resolveDialectIdForModel('', 'hermes-3')).toBe('hermes');
+    expect(resolveDialectIdForModel('openai', 'gpt-5')).toBe('yuan');
+  });
+});
+
+describe('llama/phi 参数化解码与编码（复用通用链路）', () => {
+  it('llama 标签 JSON 调用解析', () => {
+    const text = '<tool_call>{"name":"read_file","arguments":{"path":"a.ts"}}</tool_call>';
+    const result = parseToolCalls(text, 'llama');
+    expect(result.calls).toEqual([
+      { name: 'read_file', args: { path: 'a.ts' }, valid: true },
+    ]);
+    expect(result.text).toBe('');
+  });
+
+  it('phi 跨 chunk 安全：半截开始标记不提前输出', () => {
+    const decoder = createIncrementalToolCallDecoder('phi');
+    const first = decoder.push('前<tool_ca');
+    expect(first.text).toBe('前');
+    const second = decoder.push(
+      'll>{"name":"echo","arguments":{"x":1}}</tool_call>后',
+    );
+    expect(second.calls).toEqual([{ name: 'echo', args: { x: 1 }, valid: true }]);
+    expect(second.text).toBe('后');
+  });
+
+  it('encodeToolCall 按标签形状编码（与 qwen 同构）', () => {
+    const call = { name: 'read', args: { p: 'a' }, valid: true };
+    expect(encodeToolCall(call, 'llama')).toBe(
+      '<tool_call>{"name":"read","arguments":{"p":"a"}}\n</tool_call>',
+    );
+    expect(encodeToolCall(call, 'phi')).toBe(
+      '<tool_call>{"name":"read","arguments":{"p":"a"}}\n</tool_call>',
+    );
+  });
+
+  it('llama/phi 提示词示例含标签形态', () => {
+    expect(buildDialectSystemSection([{ name: 'read' }], 'llama')).toContain(
+      '<tool_call>\n{"name":"工具名","arguments":{"参数":"值"}}\n</tool_call>',
+    );
+    expect(buildDialectSystemSection([{ name: 'read' }], 'phi')).toContain('<tool_call>');
+  });
+
+  it('异构方言回落默认协议：解析走 attribute-xml 形状', () => {
+    const text = '<tool_call name="read">\n{"path":"a.ts"}\n</tool_call>';
+    expect(parseToolCalls(text, 'mistral').calls).toEqual([
+      { name: 'read', args: { path: 'a.ts' }, valid: true },
+    ]);
+  });
+});
+
+describe('第二阶段异构方言原生标记泄漏修复', () => {
+  it('mistral 原生数组前缀块整段修复', () => {
+    expect(repairLeaks('[TOOL_CALLS][{"name":"a","arguments":{}}]').text).toBe('');
+    expect(findLeaks('[TOOL_CALLS][{"name":"a"}]')).toHaveLength(1);
+  });
+
+  it('gemma 令牌块整段修复且正文保留', () => {
+    expect(repairLeaks('前<|tool_call>call:a{}<tool_call|>后').text).toBe('前后');
+  });
+
+  it('cohere 原生 JSON 字典块整段修复', () => {
+    expect(
+      repairLeaks('前{"tool_calls":[{"name":"a","parameters":{}}]}后').text,
+    ).toBe('前后');
+  });
+});
+
