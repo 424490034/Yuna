@@ -1,55 +1,84 @@
-// info 壁纸 AI 抽屉 — UnifiedAiChatPanel 的壁纸适配层
-// info refactor-edge-agent-shared-base：抽屉壳（拖宽/宽度记忆/错误边界）迁移至共享 ResizableAiDrawer
-import { useCallback, type JSX } from 'react';
-import {
-  UnifiedAiChatPanel,
-  type FeatureSlots,
-} from '../../../../components/ai/shared/UnifiedAiChatPanel';
-import type { PromptGroupConfig } from '../../../../components/ai/shared/AiChatPanel/types';
+// info 壁纸 AI 抽屉 — 共享 ResizableAiDrawer 壳 + yuna AgentChatPanel 壁纸适配
+// info 壳（拖宽/宽度记忆/错误边界）保持不变，内容交由 WallpaperPanel 装配
+import { useMemo, type JSX } from 'react';
 import { ResizableAiDrawer } from '../../../../components/ai/shared/ResizableAiDrawer';
-import { AiSharedThemeProvider } from '../../../../components/ai/shared/providers/AiSharedThemeProvider';
-import { useModelSelection } from '../../../openclaw/hooks/useModelSelection';
-import { WALLPAPER_QUICK_ACTIONS } from './consts';
 import type { UseAiChatResult } from '../../../../components/ai/shared/hooks/useAiChat';
 import type { FileUIPart } from '../../../../components/ai/shared/Messages/Inputbar/types';
+import type { YunaPanelChatSource } from '../../../ai/yunaPanel/types';
 import type { WallpaperConversationSessions } from './hooks/useWallpaperConversationSessions';
-
-// info 壁纸快捷操作分组（包成数组以匹配 promptGroups.items 结构）
-const WALLPAPER_PROMPT_ITEMS = [WALLPAPER_QUICK_ACTIONS];
+import { WallpaperPanel } from './adapters/WallpaperPanel';
 
 // info 抽屉宽度本地持久化 key（同一用户的所有壁纸抽屉共享）
 const DRAWER_WIDTH_STORAGE_KEY = 'wallpaper-ai-drawer-width';
 
+// info 抽屉 Props（与既有调用方保持兼容）
 interface WallpaperAiDrawerProps {
+  // info 抽屉可见性
   visible: boolean;
+  // info 宿主真实对话状态
   chat: UseAiChatResult;
+  // info 壁纸会话管理（首问建会与历史切换）
   conversationSessions: WallpaperConversationSessions;
-  // info 自定义发送（首问自动建会），透传给 UnifiedAiChatPanel
-  customSendMessage?: (message: string, modelId?: string, files?: FileUIPart[]) => void;
+  // info 自定义发送（首问自动建会；异步期间由快捷指令防重）
+  customSendMessage?: (
+    message: string,
+    modelId?: string,
+    files?: FileUIPart[],
+  ) => void | Promise<void>;
   // info 关闭面板回调
   onClose?: () => void;
 }
 
+// info 壁纸 AI 抽屉：仅保留壳与数据源适配，内容全部交给 yuna 面板
 export function WallpaperAiDrawer(props: WallpaperAiDrawerProps): JSX.Element {
   const { visible, chat, conversationSessions, customSendMessage, onClose } = props;
 
+  // info 拆出稳定字段，避免 conversationSessions / chat 对象整体进入依赖
+  const { messages, isStreaming, sendMessage: rawSendMessage, stopGeneration } = chat;
   const {
-    modelMenuItems,
-    selectedModelId,
-    isVisionModel,
-    handleModelChange: onMenuModelChange,
-  } = useModelSelection();
+    activeSessionId,
+    createNew,
+    list: sessionList,
+    loading: sessionsLoading,
+    select: selectSession,
+  } = conversationSessions;
 
-  // info 将 antd MenuClickEventHandler 适配为 (modelId: string) => void
-  const handleModelChange = useCallback(
-    (modelId: string) => {
-      onMenuModelChange({ key: modelId, keyPath: [modelId] } as never);
-    },
-    [onMenuModelChange],
+  // info 真实发送回调：优先走首问自动建会包装
+  const sendMessage = useMemo<YunaPanelChatSource['sendMessage']>(
+    () => (message: string) =>
+      customSendMessage ? customSendMessage(message) : rawSendMessage(message),
+    [customSendMessage, rawSendMessage],
   );
 
-  // info 壁纸场景无需 headerExtra / senderPrefix，featureSlots 传空对象
-  const featureSlots: FeatureSlots = {};
+  // info 把旧壁纸对话内核适配为 yuna 面板所需的数据源
+  const source = useMemo<YunaPanelChatSource>(
+    () => ({
+      messages: messages.map((message) => ({
+        id: message.id,
+        role: message.role,
+        content: message.content,
+      })),
+      isStreaming,
+      sendMessage,
+      stopGeneration,
+      activeSessionId: activeSessionId || null,
+      createSession: createNew,
+      sessions: (sessionList ?? []).map((session) => ({ id: session.id, title: session.title })),
+      selectSession,
+      sessionsLoading,
+    }),
+    [
+      activeSessionId,
+      createNew,
+      isStreaming,
+      messages,
+      selectSession,
+      sendMessage,
+      sessionList,
+      sessionsLoading,
+      stopGeneration,
+    ],
+  );
 
   return (
     <ResizableAiDrawer
@@ -57,30 +86,7 @@ export function WallpaperAiDrawer(props: WallpaperAiDrawerProps): JSX.Element {
       visible={visible}
       featureLabel="WallpaperAiDrawer"
     >
-      {/* info 局部主题 Provider：注入 CSS 变量集并提供可用的 updateTheme（缺失时主题按钮为 no-op） */}
-      <AiSharedThemeProvider>
-        <UnifiedAiChatPanel
-          featureType="wallpaper"
-          featureSlots={featureSlots}
-          chat={chat}
-          conversationSessions={conversationSessions}
-          customSendMessage={customSendMessage}
-          title="壁纸 AI 助手"
-          welcomeTitle="壁纸 AI 助手"
-          welcomeDescription="我可以帮你批量添加壁纸、切换壁纸、调整壁纸设置，直接输入需求开始对话"
-          promptGroups={[
-            {
-              items: WALLPAPER_PROMPT_ITEMS as unknown as PromptGroupConfig['items'],
-              className: 'wallpaper-ai-prompt',
-            },
-          ]}
-          modelMenuItems={modelMenuItems}
-          selectedModelId={selectedModelId}
-          isVisionModel={isVisionModel}
-          onModelChange={handleModelChange}
-          onClose={onClose}
-        />
-      </AiSharedThemeProvider>
+      <WallpaperPanel chat={source} visible={visible} onClose={onClose} />
     </ResizableAiDrawer>
   );
 }

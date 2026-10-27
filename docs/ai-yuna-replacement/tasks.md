@@ -49,6 +49,9 @@
 - [ ] P2-8 终端三模式分流：claude/opencode 走 yuna ACP 原生（`codeCliAcp`），resident 走 ide 轮次
 - [ ] P2-8a **信封覆盖补齐（R19）**：cwd/	erminalTitle/sessionKey 白名单已补；仍待 chat:editResend/	eam/queue 承载信封：`chat:editResend`、`chat:send` 的 `mode='team'` 分支、`queue:enqueue` 出队重建均需校验并承载 `featureContext`，补端到端用例
 - [ ] P2-9 浏览器域接入：yuna 内置浏览器 `screenshotPage`/`capturePage` 产物注册为 `screenshotId`；Edge 侧栏当前标签 `{url,title}` 进 `featureContext.browserTab`
+- [ ] P1-14 **旧内核事件映射（阻断验收）**：pendingApprovals → 审批卡、thinking/toolParts/files/tokenUsage → 面板投影、过滤尾部空 assistant；三入口共用 helper
+- [ ] P1-15 **模型与设置注入**：defaultModel/modelPickerItems/pplyLoadedSettings 在无 window.yunaShell 时的降级与桥接
+- [ ] P1-16 **Composer 浮层装配**：从 panelEntry 暴露 +/@/斜杠/知识库/技能/图片/拖拽所需门面
 - [ ] P1-12 **antd 弹层作用域收敛**：面板内 Select/Dropdown/Modal 设 getPopupContainer 到 .yuna-scope，避免 portal 逃逸作用域
 - [ ] P1-13 **面板失败态与配色**：生成失败的空 assistant 气泡改为错误提示/重试；浅色面板叠暗色抽屉壳的配色统一
 - [ ] P1-11 **终端抽屉能力补齐**：thinking/toolParts/files/tokenUsage 投影、附件/图片、模型选择、消息重发、Shift+Tab loading、尾部空 assistant 过滤（B3 登记）
@@ -92,6 +95,7 @@
 
 - [ ] Q2-1 Edge 点选元素交互移植：`elementSelectionScript` / `highlightScript` / `ElementSummaryCard` 移入 `AgentBrowserWindowSurface`
 - [ ] Q2-2 旧会话数据如需回捞，另行评估导出/转换方案
+
 
 
 

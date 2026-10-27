@@ -1,0 +1,173 @@
+// info WallpaperPanel — 壁纸 AI 抽屉内容：YunaScope + I18n + AgentChatPanel 插槽装配
+// info 复用宿主真实壁纸对话内核；快捷指令点击直接由真实发送回调触发，不伪造消息数据
+import React, { useCallback, useMemo, useState } from 'react';
+import styled from 'styled-components';
+import {
+  AgentChatPanel,
+  AppShellProviders,
+} from '../../../../../../packages/ide/src/features/yuna/panelEntry';
+import { YunaScope } from '../../../../ai/yunaScope/YunaScope';
+import { YunaI18nProvider } from '../../../../ai/yunaScope/YunaI18nProvider';
+import { useYunaPanelProps } from '../../../../ai/yunaPanel/useYunaPanelProps';
+import { useYunaShellProviders } from '../../../../ai/yunaPanel/useYunaShellProviders';
+import type { YunaPanelChatSource } from '../../../../ai/yunaPanel/types';
+import { QuickActions } from '../../../../ai/components/QuickActions';
+import type { QuickActionGroup } from '../../../../ai/components/QuickActions';
+import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
+import { WALLPAPER_QUICK_ACTIONS } from '../consts';
+import { WallpaperPanelHeader } from './WallpaperPanelHeader';
+
+// info 面板根容器：撑满抽屉并纵向排列
+const PanelFrame = styled.div`
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+
+  > .yuna-scope {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+`;
+
+// info 面板主体：让 AgentChatPanel 在抽屉内撑满可用高度
+const PanelSurface = styled.div`
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+`;
+
+// info 快捷指令防重容器：发送期间降透明度并阻止鼠标交互
+const QuickActionsGuard = styled.div<{ $pending: boolean }>`
+  position: relative;
+  opacity: ${({ $pending }) => ($pending ? 0.6 : 1)};
+  pointer-events: ${({ $pending }) => ($pending ? 'none' : 'auto')};
+`;
+
+// info 壁纸快捷指令 → QuickActions 分组（description 即发送文本）
+const WALLPAPER_QUICK_ACTION_GROUPS: QuickActionGroup[] = [
+  {
+    key: WALLPAPER_QUICK_ACTIONS.key,
+    title: WALLPAPER_QUICK_ACTIONS.label,
+    items: WALLPAPER_QUICK_ACTIONS.children.map((item) => ({
+      key: item.key,
+      label: item.label,
+      prompt: item.description,
+    })),
+  },
+];
+
+// info 组件 Props（透传抽屉真实对话与关闭回调）
+export interface WallpaperPanelProps {
+  // info 宿主真实对话数据源
+  chat: YunaPanelChatSource;
+  // info 抽屉可见性（收起时对辅助技术隐藏内容）
+  visible: boolean;
+  // info 关闭面板回调
+  onClose?: () => void;
+}
+
+// info 面板内部主体：必须在 YunaI18nProvider 内才能读取翻译
+const WallpaperPanelBody: React.FC<
+  Omit<WallpaperPanelProps, 'visible'> & {
+    theme: ReturnType<typeof useUserThemeContext>['theme'];
+  }
+> = ({ chat, onClose, theme }) => {
+  // info 快捷指令发送中状态（首问建会期间防重）
+  const [quickActionPending, setQuickActionPending] = useState(false);
+
+  // info 提取发送回调，避免 deps 直接引用 chat 对象
+  const sendMessage = chat.sendMessage;
+
+  // info 点击快捷指令：异步发送期间禁止重复点击
+  const handleQuickAction = useCallback(
+    async (prompt: string) => {
+      if (quickActionPending) {
+        return;
+      }
+      setQuickActionPending(true);
+      try {
+        await sendMessage(prompt);
+      } finally {
+        setQuickActionPending(false);
+      }
+    },
+    [quickActionPending, sendMessage],
+  );
+
+  // info 头部插槽：壁纸标题、生成状态、会话切换、新建与关闭
+  const headerExtra = useMemo(
+    () => (
+      <WallpaperPanelHeader
+        isStreaming={chat.isStreaming}
+        sessions={chat.sessions ?? []}
+        activeSessionId={chat.activeSessionId ?? null}
+        sessionsLoading={chat.sessionsLoading}
+        onCreateSession={chat.createSession}
+        onSelectSession={chat.selectSession}
+        onClose={onClose}
+      />
+    ),
+    [
+      chat.activeSessionId,
+      chat.createSession,
+      chat.isStreaming,
+      chat.selectSession,
+      chat.sessions,
+      chat.sessionsLoading,
+      onClose,
+    ],
+  );
+
+  // info 欢迎态快捷指令：仅在无对话时展示，点击异步发送
+  const aboveMessages = useMemo(
+    () =>
+      chat.messages.length === 0 && !chat.isStreaming ? (
+        <QuickActionsGuard
+          data-testid="quick-actions-guard"
+          $pending={quickActionPending}
+          aria-busy={quickActionPending}
+          inert={quickActionPending ? true : undefined}
+        >
+          <QuickActions
+            groups={WALLPAPER_QUICK_ACTION_GROUPS}
+            onSelect={(prompt) => {
+              void handleQuickAction(prompt);
+            }}
+          />
+        </QuickActionsGuard>
+      ) : null,
+    [chat.isStreaming, chat.messages.length, handleQuickAction, quickActionPending],
+  );
+
+  // info 面板必填 props（真实数据 + yuna 约定空值）
+  const panelProps = useYunaPanelProps({ chat });
+  // info 面板所需真实壳上下文
+  const shellProviders = useYunaShellProviders({ theme });
+
+  return (
+    <AppShellProviders {...shellProviders}>
+      <PanelSurface>
+        <AgentChatPanel {...panelProps} headerExtra={headerExtra} aboveMessages={aboveMessages} />
+      </PanelSurface>
+    </AppShellProviders>
+  );
+};
+
+// info 壁纸面板：作用域 + I18n + 主体
+export const WallpaperPanel: React.FC<WallpaperPanelProps> = (props) => {
+  const { theme } = useUserThemeContext();
+
+  return (
+    <PanelFrame aria-hidden={!props.visible}>
+      <YunaScope theme={theme}>
+        <YunaI18nProvider>
+          <WallpaperPanelBody chat={props.chat} onClose={props.onClose} theme={theme} />
+        </YunaI18nProvider>
+      </YunaScope>
+    </PanelFrame>
+  );
+};
