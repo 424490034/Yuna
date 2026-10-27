@@ -10,6 +10,8 @@ export interface ApprovalWaiterResult {
   approved: boolean;
   reason?: string;
   updatedInput?: Record<string, unknown>;
+  // info 审批作用域（session=本会话内同类操作免审批）
+  scope?: 'session';
 }
 
 // info 审批等待器
