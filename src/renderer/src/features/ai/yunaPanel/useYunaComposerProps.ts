@@ -1,0 +1,180 @@
+// info useYunaComposerProps — 组装 AgentChatPanel 输入区（sharedComposerProps）与草稿状态
+// info 发送/中止/新建会话均回落到宿主真实回调，终端暂不支持的菜单/图片入口保持禁用
+import { useCallback, useMemo, useRef, useState } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
+import { segmentsToWireText } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import type { YunaPanelProps } from './types';
+
+// info 组件片段类型（与 AgentChatPanelProps 契约同源）
+export type YunaComposerSegment = YunaPanelProps['composerSegments'][number];
+
+// info 空实现：宿主未承载的输入区交互
+const NOOP = (): void => undefined;
+
+// info 空附件落盘：终端面板暂不支持附件持久化
+const NOOP_PERSIST_ATTACHMENTS = async (): Promise<[]> => [];
+
+// info useYunaComposerProps 输入参数
+export interface UseYunaComposerPropsParams {
+  // info 翻译函数
+  t: YunaPanelProps['t'];
+  // info 宿主是否正在等待模型输出
+  isStreaming: boolean;
+  // info 宿主是否已有消息（决定占位文案）
+  hasConversation: boolean;
+  // info 真实发送
+  sendMessage: (text: string) => void | Promise<void>;
+  // info 真实中止
+  stopGeneration: () => void;
+  // info 新建会话（可选）
+  createSession?: () => void | Promise<void>;
+  // info 打开消息内文件引用（可选）
+  openFile?: (rel: string) => void;
+}
+
+// info 输入区状态与 sharedComposerProps 的组装结果
+export interface YunaComposerResult {
+  // info 输入片段
+  composerSegments: YunaComposerSegment[];
+  // info 更新输入片段
+  setComposerSegments: Dispatch<SetStateAction<YunaComposerSegment[]>>;
+  // info 内联重发片段
+  inlineResendSegments: YunaComposerSegment[];
+  // info 更新内联重发片段
+  setInlineResendSegments: Dispatch<SetStateAction<YunaComposerSegment[]>>;
+  // info 当前重发锚点
+  resendFromUserIndex: number | null;
+  // info 当前输入是否可发送
+  canSendComposer: boolean;
+  // info 输入区共享属性
+  sharedComposerProps: YunaPanelProps['sharedComposerProps'];
+}
+
+// info 组装输入区状态与共享属性
+export function useYunaComposerProps(
+  params: UseYunaComposerPropsParams,
+): YunaComposerResult {
+  const { t, isStreaming, hasConversation, sendMessage, stopGeneration, createSession, openFile } = params;
+
+  // info 真实回调使用 ref 固定，避免父级重渲染导致输入区属性失效
+  const sendRef = useRef(sendMessage);
+  sendRef.current = sendMessage;
+  const stopRef = useRef(stopGeneration);
+  stopRef.current = stopGeneration;
+  const createRef = useRef(createSession);
+  createRef.current = createSession;
+  const openFileRef = useRef(openFile);
+  openFileRef.current = openFile;
+
+  // info 输入区持有的 DOM 引用
+  const composerRichHeroRef = useRef<HTMLDivElement | null>(null);
+  const composerRichBottomRef = useRef<HTMLDivElement | null>(null);
+  const composerRichInlineRef = useRef<HTMLDivElement | null>(null);
+  const plusAnchorHeroRef = useRef<HTMLDivElement | null>(null);
+  const plusAnchorBottomRef = useRef<HTMLDivElement | null>(null);
+  const plusAnchorInlineRef = useRef<HTMLDivElement | null>(null);
+  const modelPillHeroRef = useRef<HTMLDivElement | null>(null);
+  const modelPillBottomRef = useRef<HTMLDivElement | null>(null);
+  const modelPillInlineRef = useRef<HTMLDivElement | null>(null);
+  const composerGitBranchAnchorRef = useRef<HTMLButtonElement | null>(null);
+
+  // info 草稿与临时 UI 状态
+  const [composerSegments, setComposerSegments] = useState<YunaComposerSegment[]>([]);
+  const [inlineResendSegments, setInlineResendSegments] = useState<YunaComposerSegment[]>([]);
+  const [resendFromUserIndex, setResendFromUserIndex] = useState<number | null>(null);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+
+  // info 当前输入是否可发送
+  const canSendComposer = useMemo(
+    () => segmentsToWireText(composerSegments).trim().length > 0,
+    [composerSegments],
+  );
+
+  // info 发送：结构化片段转 wire 文本后交给宿主真实发送
+  const handleSend = useCallback(() => {
+    const text = segmentsToWireText(composerSegments).trim();
+    if (!text) {
+      return;
+    }
+    setComposerSegments([]);
+    sendRef.current(text);
+  }, [composerSegments]);
+
+  // info 中止生成
+  const handleAbort = useCallback(() => {
+    stopRef.current();
+  }, []);
+
+  // info 新建会话：宿主提供时才生效
+  const handleNewThread = useCallback(() => {
+    createRef.current?.();
+  }, []);
+
+  // info 打开消息内文件引用
+  const handleOpenFile = useCallback((rel: string) => {
+    openFileRef.current?.(rel);
+  }, []);
+
+  // info 输入区共享属性
+  const sharedComposerProps = useMemo<YunaPanelProps['sharedComposerProps']>(() => ({
+    composerRichHeroRef,
+    composerRichBottomRef,
+    composerRichInlineRef,
+    plusAnchorHeroRef,
+    plusAnchorBottomRef,
+    plusAnchorInlineRef,
+    modelPillHeroRef,
+    modelPillBottomRef,
+    modelPillInlineRef,
+    composerMode: 'ask',
+    hasConversation,
+    composerPlaceholder: t('composer.placeholder.agent'),
+    followUpComposerPlaceholder: t('composer.followup.default'),
+    plusMenuOpen,
+    modelPickerOpen,
+    modelPillLabel: t('modelPicker.selectModel'),
+    awaitingReply: isStreaming,
+    resendFromUserIndex,
+    composerGitBranchAnchorRef,
+    setPlusMenuAnchorSlot: NOOP,
+    setModelPickerOpen,
+    setPlusMenuOpen,
+    setModelPickerAnchorSlot: NOOP,
+    onAbort: handleAbort,
+    onSend: handleSend,
+    onNewThread: handleNewThread,
+    onExplorerOpenFile: handleOpenFile,
+    onPickImages: NOOP,
+    imageUploadSupported: false,
+    pickingImages: false,
+    persistComposerAttachments: NOOP_PERSIST_ATTACHMENTS,
+    syncComposerOverlays: NOOP,
+    setResendFromUserIndex,
+    setInlineResendSegments,
+    slashCommandKeyDown: () => false,
+    atMentionKeyDown: () => false,
+    urlCompletionKeyDown: () => false,
+  }), [
+    handleAbort,
+    handleNewThread,
+    handleOpenFile,
+    handleSend,
+    hasConversation,
+    isStreaming,
+    modelPickerOpen,
+    plusMenuOpen,
+    resendFromUserIndex,
+    t,
+  ]);
+
+  return {
+    composerSegments,
+    setComposerSegments,
+    inlineResendSegments,
+    setInlineResendSegments,
+    resendFromUserIndex,
+    canSendComposer,
+    sharedComposerProps,
+  };
+}

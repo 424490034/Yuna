@@ -7,3 +7,10 @@ export { AgentLeftSidebar } from './components/sidebar/AgentLeftSidebar';
 export { AgentAgentCenterColumn } from './components/shell/AgentAgentCenterColumn';
 export { I18nProvider, useI18n } from './i18n/I18nContext';
 export type I18nContextValue = ReturnType<typeof useI18n>;
+// 嵌入宿主所需的最小运行时能力：壳上下文、设置与工作区真实数据、输入片段转换、外观默认值
+export { AppShellProviders } from './components/shell/appShellContexts';
+export { useSettings } from './hooks/useSettings';
+export { useWorkspaceManager } from './hooks/useWorkspaceManager';
+export { segmentsToWireText } from './utils/composerSegments';
+export { defaultAppearanceSettingsForScheme } from './utils/appearanceSettings';
+export { useMessagesScroll } from './hooks/useMessagesScroll';
