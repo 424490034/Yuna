@@ -111,6 +111,13 @@
 
 验证不通过则标记为阻塞，升级至产品经理和架构师处理。
 
+## 三·2、ide yuna 调试与上下文缓存验证规则
+
+> 适用范围：ide yuna 相关改动（`src/main/utils/aiRuntime/ide/`、`src/renderer/packages/ide/` 等）。
+
+1. **调试入口（强制）**：ide yuna 的改动如需调试，统一使用 `pnpm run start:debug:ide` 进行调试。该命令为 ide 专用调试入口（独立 CDP 端口 9223、Inspector 9230、独立 userdata 与 ide 启动参数），禁止与主入口 `pnpm run start:debug`（9222/9229）混用，避免端口与 userdata 串扰。
+2. **上下文缓存实机验证（强制）**：涉及 ide yuna 模型调用内核的改动，如果影响到了模型上下文缓存（上下文装配、压缩配对、缓存命中口径等），必须通过 CDP 实际调用模型进行检查，确认改动是否影响模型的上下文缓存；单测通过不作为免检依据。验证项的生成与证据落档参照 [idea-preflight.md](./idea-preflight.md) §3 的 CDP 验证规则执行。
+
 ## 四、开发过程中的文档更新
 
 开发过程中发现设计文档存在偏差时：

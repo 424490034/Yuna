@@ -154,6 +154,7 @@ pnpm run rules:check
 
 # CDP 实机
 pnpm run start:debug     # 就绪探测见 docs/agent-debug.md
+pnpm run start:debug:ide # ide yuna 改动调试必用（独立 CDP 9223 / Inspector 9230 + ide 启动）
 ```
 
 ---

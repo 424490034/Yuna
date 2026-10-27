@@ -31,6 +31,7 @@ src/
 - pnpm run install:all # 安装全部依赖
 - pnpm run start # 启动开发服务器
 - pnpm start:debug # 模型自主调试模式（CDP/Inspector 端口 + ready.json 就绪探测，SOP 见 docs/agent-debug.md）
+- pnpm run start:debug:ide # ide yuna 调试模式（独立 CDP 9223/Inspector 9230 + ide 启动，ide yuna 改动调试必用）
 - pnpm run package # 生产打包
 - pnpm run lint # ESLint 检查
 - pnpm run typecheck # TypeScript 类型检查
@@ -225,7 +226,7 @@ Idea 提供 Shell 脚本辅助状态管理（位于 .trae/skills/idea/scripts/�
 | 需求与评审 | [docs/rules/requirements.md](./docs/rules/requirements.md)           | 撰写 proposal.md、需求评审、/spec Phase 0~1                  |
 | 角色与治理 | [docs/rules/governance.md](./docs/rules/governance.md)               | 变更启动选治理模式、设计评审门控、/spec Phase 4              |
 | 迭代管理   | [docs/rules/iteration.md](./docs/rules/iteration.md)                 | 新建变更目录、tasks.md 维护、变更回顾                        |
-| 开发流程   | [docs/rules/development.md](./docs/rules/development.md)             | 子任务启动开发、TDD 编码、判定轻量变更 hotfix/tweak/solution |
+| 开发流程   | [docs/rules/development.md](./docs/rules/development.md)             | 子任务启动开发、TDD 编码、ide yuna 调试与上下文缓存验证、判定轻量变更 hotfix/tweak/solution |
 | 分支管理   | [docs/rules/branch.md](./docs/rules/branch.md)                       | 创建分支、PR 合并、文档快照                                  |
 | 评审与验收 | [docs/rules/review-acceptance.md](./docs/rules/review-acceptance.md) | 提交 PR、代码审查、功能验收、登记技术债、DoD                 |
 | 文档治理   | [docs/rules/doc-governance.md](./docs/rules/doc-governance.md)       | CI 校验、文档完整性检查、归档/状态查询命令、.pulse.yaml      |
