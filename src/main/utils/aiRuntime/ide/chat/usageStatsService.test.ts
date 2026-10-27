@@ -11,9 +11,11 @@ import {
   readAgentLineByDay,
   clearIdeUsageStore,
   overrideUsageSettingReaderForTest,
-  MAX_USAGE_EVENTS,
   type IdeUsageEvent,
 } from './usageStatsService';
+
+/** 与实现内常量同口径的上限（实现不导出，测试以行为断言锁定） */
+const MAX_USAGE_EVENTS = 20000;
 
 /** 当前测试的统计开关状态（经设置读取钩子注入） */
 let usageEnabled = true;
