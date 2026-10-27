@@ -57,3 +57,8 @@ export function notifyUsageStatsChanged(): void {
   ensureAttached();
   usageVersionThrottle.request();
 }
+
+/** 释放用量版本节流器（退出前清理挂起定时器与订阅者，防退出后残留回调） */
+export function disposeUsageStatsPush(): void {
+  usageVersionThrottle.dispose();
+}

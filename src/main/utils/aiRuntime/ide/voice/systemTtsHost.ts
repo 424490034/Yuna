@@ -16,6 +16,7 @@ import {
   type SpeechSegment,
   type TtsPlaybackQueue,
 } from './ttsPlaybackCore';
+import { resolveTtsOptions } from './ttsSettingsCore';
 
 /** 单段朗读参数（音色 / 语速） */
 export interface TtsSegmentOptions {
@@ -44,10 +45,12 @@ export interface SystemTtsHost {
   readonly queue: TtsPlaybackQueue;
 }
 
-/** 朗读宿主可选钩子 */
-export interface SystemTtsHostHooks {
+/** 朗读宿主可选依赖 */
+export interface SystemTtsHostDeps {
   /** 单段失败上报（错误不阻断队列） */
   onError?: (error: unknown, text: string) => void;
+  /** 默认参数解析钩子：未显式指定字段时按设置/环境变量补齐 */
+  resolveDefaults?: () => TtsSegmentOptions;
 }
 
 /** Windows PowerShell 朗读脚本（文本从 stdin 读取，避免命令注入） */
@@ -166,12 +169,12 @@ defaultTtsSegmentRunner.stop = killActiveTtsChild;
  * 创建朗读宿主
  *
  * @param runner 单段执行器
- * @param hooks 可选钩子（错误上报）
+ * @param deps 可选依赖（错误上报 + 默认参数解析钩子）
  * @returns 朗读宿主
  */
 export function createSystemTtsHost(
   runner: TtsSegmentRunner = defaultTtsSegmentRunner,
-  hooks?: SystemTtsHostHooks,
+  deps?: SystemTtsHostDeps,
 ): SystemTtsHost {
   const queue = createTtsPlaybackQueue();
   const waiters = new Map<string, () => void>();
@@ -193,7 +196,7 @@ export function createSystemTtsHost(
           await runner(segment.text, segment.options);
         } catch (error) {
           // info 单段失败不阻断后续片段，错误经钩子上报
-          hooks?.onError?.(error, segment.text);
+          deps?.onError?.(error, segment.text);
         } finally {
           queue.end();
           waiters.get(segment.id)?.();
@@ -211,11 +214,20 @@ export function createSystemTtsHost(
       if (!trimmed) {
         return Promise.resolve();
       }
+      // info 参数合并：默认解析（设置项 > 环境变量）打底，显式传参逐字段覆盖
+      const defaults = deps?.resolveDefaults?.() ?? {};
+      const merged: TtsSegmentOptions = {
+        ...(defaults.voice ? { voice: defaults.voice } : {}),
+        ...(defaults.rate !== undefined ? { rate: defaults.rate } : {}),
+        ...(options?.voice ? { voice: options.voice } : {}),
+        ...(options?.rate !== undefined ? { rate: options.rate } : {}),
+      };
+      const hasOptions = Object.keys(merged).length > 0;
       const segment: SpeechSegment = {
         id: randomUUID(),
         text: trimmed,
         priority,
-        ...(options ? { options } : {}),
+        ...(hasOptions ? { options: merged } : {}),
       };
       queue.enqueue(segment);
       const done = new Promise<void>((resolve) => {
@@ -236,9 +248,10 @@ export function createSystemTtsHost(
   };
 }
 
-/** 进程级朗读宿主（失败仅记录日志，不影响调用方） */
+/** 进程级朗读宿主（失败仅记录日志，不影响调用方；参数按设置/环境变量统一解析） */
 export const systemTtsHost = createSystemTtsHost(undefined, {
   onError: (error) => {
     console.warn('[tts] 朗读失败:', error);
   },
+  resolveDefaults: () => resolveTtsOptions(),
 });

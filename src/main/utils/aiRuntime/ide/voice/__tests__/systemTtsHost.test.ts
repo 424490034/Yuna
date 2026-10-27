@@ -74,4 +74,31 @@ describe('systemTtsHost', () => {
     await host.speak('你好', 0, { voice: 'zh-CN-Xiaoxiao', rate: 2 });
     expect(runner).toHaveBeenCalledWith('你好', { voice: 'zh-CN-Xiaoxiao', rate: 2 });
   });
+
+  it('未显式传参时按解析钩子补默认参数', async () => {
+    const runner = jest.fn().mockResolvedValue(undefined);
+    const host = createSystemTtsHost(runner, {
+      resolveDefaults: () => ({ voice: '默认音色', rate: 2 }),
+    });
+    await host.speak('你好');
+    expect(runner).toHaveBeenCalledWith('你好', { voice: '默认音色', rate: 2 });
+  });
+
+  it('显式传参逐字段优先于解析默认', async () => {
+    const runner = jest.fn().mockResolvedValue(undefined);
+    const host = createSystemTtsHost(runner, {
+      resolveDefaults: () => ({ voice: '默认音色', rate: 2 }),
+    });
+    await host.speak('只覆盖音色', 0, { voice: '显式音色' });
+    expect(runner).toHaveBeenCalledWith('只覆盖音色', { voice: '显式音色', rate: 2 });
+    await host.speak('只覆盖语速', 0, { rate: -1 });
+    expect(runner).toHaveBeenCalledWith('只覆盖语速', { voice: '默认音色', rate: -1 });
+  });
+
+  it('解析默认为空时不携带参数（保持系统默认）', async () => {
+    const runner = jest.fn().mockResolvedValue(undefined);
+    const host = createSystemTtsHost(runner, { resolveDefaults: () => ({}) });
+    await host.speak('你好');
+    expect(runner).toHaveBeenCalledWith('你好', undefined);
+  });
 });
