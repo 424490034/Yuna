@@ -36,7 +36,8 @@ import { AgentChatAcpQueueBar } from './AgentChatAcpQueueBar';
 import { AgentChatUsageBar } from './AgentChatUsageBar';
 // info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
 import { AgentChatAcpBadge } from './AgentChatAcpBadge';
-import { ChatComposer } from './ChatComposer';
+import { ChatComposer, type ComposerAnchorSlot } from './ChatComposer';
+import { ModelPickerPopover } from './ModelPickerPopover';
 import { PlanQuestionDialog } from './PlanQuestionDialog';
 import { UserInputRequestDialog } from './UserInputRequestDialog';
 import { SkillScopeDialog } from './SkillScopeDialog';
@@ -209,6 +210,8 @@ export type AgentChatPanelProps = {
 	planFilePath: string | null;
 	defaultModel: string;
 	modelPickerItems: ComponentProps<typeof PlanReviewPanel>['modelItems'];
+	/** 选择模型：仅四入口宿主传入时面板接管模型浮层（IDE 自带全局浮层，不传则行为不变） */
+	onModelChange?: (modelId: string) => void;
 	planReviewIsBuilt: boolean;
 	onPlanBuild: (modelId: string) => void;
 	onPlanReviewClose: () => void;
@@ -423,6 +426,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	planFilePath,
 	defaultModel,
 	modelPickerItems,
+	onModelChange,
 	planReviewIsBuilt,
 	onPlanBuild,
 	onPlanReviewClose,
@@ -750,6 +754,30 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const [reviewBarExpanded, setReviewBarExpanded] = useState(true);
 	// 撤销失败提示归属的轮 id（提示条只显示在对应折叠条上）
 	const [turnNoticeSourceId, setTurnNoticeSourceId] = useState<string | null>(null);
+	// info 面板内模型浮层：仅宿主传入 onModelChange 时接管（IDE 有全局浮层，不传保持原逻辑）
+	const modelPickerEnabled = typeof onModelChange === 'function';
+	// info 当前模型胶囊所在输入槽位（hero/bottom/inline）
+	const [modelPickerAnchorSlot, setModelPickerAnchorSlot] = useState<ComposerAnchorSlot>('bottom');
+	/** 记录模型胶囊槽位：面板接管浮层时需要定位对应锚点 */
+	const handleModelPickerAnchorSlot = useCallback((slot: ComposerAnchorSlot) => {
+		setModelPickerAnchorSlot(slot);
+	}, []);
+	/** 关闭面板内模型浮层：复用输入区共享的受控状态 */
+	const handleModelPickerClose = useCallback(() => {
+		sharedComposerProps.setModelPickerOpen(false);
+	}, [sharedComposerProps]);
+	/** 选择模型：回写宿主后立即关闭浮层 */
+	const handleModelPickerSelect = useCallback(
+		(modelId: string) => {
+			onModelChange?.(modelId);
+			sharedComposerProps.setModelPickerOpen(false);
+		},
+		[onModelChange, sharedComposerProps]
+	);
+	// info 接管浮层时覆盖 ChatComposer 的槽位记录器；未接管时沿用宿主注入
+	const modelPickerComposerProps = modelPickerEnabled
+		? { setModelPickerAnchorSlot: handleModelPickerAnchorSlot }
+		: null;
 
 	/** 切换折叠条展开态 */
 	const toggleTurnBarExpanded = useCallback((turnId: string) => {
@@ -1766,6 +1794,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					<div ref={inlineResendRootRef} className="ref-msg-slot ref-msg-slot--composer">
 						<ChatComposer
 							{...sharedComposerProps}
+							{...modelPickerComposerProps}
 							slot="inline"
 							segments={inlineResendSegments}
 							setSegments={setInlineResendSegments}
@@ -2641,10 +2670,30 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		<div className="ref-chat-above-messages">{aboveMessages}</div>
 	) : null;
 
+	// info 面板内模型浮层：锚点按当前胶囊槽位选择，浮层挂载到 .yuna-scope
+	const modelPickerOverlay = modelPickerEnabled ? (
+		<ModelPickerPopover
+			open={sharedComposerProps.modelPickerOpen}
+			anchorRef={
+				modelPickerAnchorSlot === 'hero'
+					? sharedComposerProps.modelPillHeroRef
+					: modelPickerAnchorSlot === 'inline'
+						? sharedComposerProps.modelPillInlineRef
+						: sharedComposerProps.modelPillBottomRef
+			}
+			items={modelPickerItems}
+			selectedId={defaultModel}
+			emptyHint={t('app.noModelSelected')}
+			onSelectModel={handleModelPickerSelect}
+			onClose={handleModelPickerClose}
+		/>
+	) : null;
+
 	const editorRailHeroComposer =
 		isEditorRail && !hasConversation ? (
 			<ChatComposer
 				{...sharedComposerProps}
+				{...modelPickerComposerProps}
 				slot="hero"
 				variant="editor-hero"
 				segments={composerSegments}
@@ -2772,6 +2821,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					onTodoToggle={onPlanTodoToggle}
 				/>
 			) : null}
+			{modelPickerOverlay}
 		</>
 	);
 
@@ -2868,6 +2918,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			{hasConversation || !isEditorRail ? (
 				<ChatComposer
 					{...sharedComposerProps}
+					{...modelPickerComposerProps}
 					slot="bottom"
 					segments={composerSegments}
 					setSegments={setComposerSegments}

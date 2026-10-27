@@ -260,6 +260,20 @@ describe('useYunaPanelProps', () => {
     expect(sendMessage).toHaveBeenCalledWith('你好', 'model-1');
   });
 
+  it('模型胶囊浮层受控开合，模型 props 与回写回调透传面板', () => {
+    // info 面板模型浮层由宿主状态控制，选择结果回写 yuna 设置
+    const { result } = renderHook(() => useYunaPanelProps({ chat: createSource() }));
+
+    expect(result.current.onModelChange).toBe(mockModelBridgeState.onModelChange);
+    expect(result.current.sharedComposerProps.modelPickerOpen).toBe(false);
+
+    act(() => result.current.sharedComposerProps.setModelPickerOpen(true));
+    expect(result.current.sharedComposerProps.modelPickerOpen).toBe(true);
+
+    act(() => result.current.onModelChange?.('model-2'));
+    expect(mockModelBridgeState.onModelChange).toHaveBeenCalledWith('model-2');
+  });
+
   it('无可用模型时仍可发送，且请求不含 modelId', () => {
     // info 无模型空态：发送不阻断，交由旧内核取默认账户
     mockModelBridgeState.modelPickerItems = [];
