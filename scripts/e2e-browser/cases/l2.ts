@@ -2,6 +2,7 @@
 import {
   chatStream,
   getSessionDetail,
+  getYunaThreadMessages,
   waitChatDone,
   listEdgeSessions,
 } from '../harness/client';
@@ -71,7 +72,8 @@ async function waitSessionQuiet(
   while (Date.now() < deadline) {
     // info 目标会话：优先引导写入的 uiSid；缺失时回退扫描「本轮新建」会话（排除历史残留）
     let sid = uiSid;
-    if (!sid) {
+    // info 已有 yuna 线程 id 时无需扫描旧 Edge 新会话（旧会话可能为空）
+    if (!sid && !ctx.yunaThreadId) {
       const sessions = await listEdgeSessions(ctx.servePort);
       const fresh = sessions.find((s) => {
         const id = s.id ?? s.conversationId ?? '';
@@ -83,10 +85,16 @@ async function waitSessionQuiet(
         continue;
       }
     }
-    const detail = await getSessionDetail(ctx.servePort, sid);
-    const dump = JSON.stringify(
-      (detail.messages?.messages ?? []).map((m) => m.message),
-    );
+    // info 优先读 yuna 线程消息（UI 发送已切 yuna）；无 yuna 线程 id 时回退旧 Edge 会话明细
+    let dump: string;
+    if (ctx.yunaThreadId) {
+      dump = JSON.stringify(await getYunaThreadMessages(ctx.servePort, ctx.yunaThreadId));
+    } else {
+      const detail = await getSessionDetail(ctx.servePort, sid);
+      dump = JSON.stringify(
+        (detail.messages?.messages ?? []).map((m) => m.message),
+      );
+    }
     if (dump.length > lastLen) {
       if (lastLen >= 0) sawGrowth = true;
       quietCount = 0;
@@ -252,6 +260,8 @@ export async function runL2Case(
       // info 走真实后端模型管线在真实网页执行。返回引导实际发送的会话 id 供精确轮询
       // info 显式传入真实模型 id：引导经 handleSendMessage 发送时指定真实账户，避免 agent 默认模型不响应
       uiSid = await ctx.driver.openAiDrawer(modelId);
+      // info UI 发送已切 yuna：记录 yuna 线程 id 供 waitSessionQuiet 读取线程消息
+      ctx.yunaThreadId = ctx.driver.getProbeYunaThreadId();
       // info 引导可能新建会话或复用既有会话，UI 模式断言不依赖 topicId（置空避免误导）
       topicId = '';
       console.log(

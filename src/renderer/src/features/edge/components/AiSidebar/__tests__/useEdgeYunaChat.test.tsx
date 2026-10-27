@@ -1,6 +1,11 @@
 // info Edge 侧栏嵌入会话测试：browser 信封、流式事件、自动建会、审批回写与降级
 import { act, renderHook } from '@testing-library/react';
 import { embeddedChatState } from '../../../../ai/yunaPanel/__tests__/helpers/embeddedChatStore';
+import {
+  STRUCTURED_BASE_IDS,
+  STRUCTURED_ITEM_IDS,
+  STRUCTURED_SEND_SEGMENTS,
+} from '../../../../ai/yunaPanel/__tests__/helpers/sendSegmentsFixture';
 import type { EdgeTabInfo } from '../types';
 
 // info panelEntry 完整闭包依赖 import.meta.env 与 worker，测试以契约桩替代
@@ -125,6 +130,40 @@ describe('useEdgeYunaChat', () => {
       featureType: 'browser',
       featureContext: { browserTab: { url: TAB.url, title: TAB.title } },
     });
+  });
+
+  it('结构化片段随 chat:send 透传 parts 与知识库 id（browser 信封不丢字段）', async () => {
+    const { result } = await renderChatHook(TAB);
+
+    await act(async () => {
+      await result.current.source.sendMessage(
+        '请结合 总结',
+        'model-1',
+        STRUCTURED_SEND_SEGMENTS,
+      );
+    });
+
+    const payload = sentPayload();
+    expect(payload.featureType).toBe('browser');
+    expect(payload.featureContext).toEqual({ browserTab: { url: TAB.url, title: TAB.title } });
+    expect(payload.parts).toEqual([
+      { kind: 'text', text: '请结合' },
+      { kind: 'knowledge_base_ref', baseId: 12, name: '产品库' },
+      { kind: 'file_ref', relPath: 'docs/spec.md', label: '规格说明' },
+      {
+        kind: 'image_ref',
+        relPath: 'assets/shot.png',
+        mimeType: 'image/png',
+        sizeBytes: 1024,
+        width: 320,
+        height: 200,
+        sha256: 'sha-fixture',
+      },
+      { kind: 'knowledge_item_ref', itemId: 'item-9', baseId: 12, name: '接口文档' },
+      { kind: 'text', text: '总结' },
+    ]);
+    expect(payload.knowledgeBaseIds).toEqual(STRUCTURED_BASE_IDS);
+    expect(payload.knowledgeItemIds).toEqual(STRUCTURED_ITEM_IDS);
   });
 
   it('无当前标签时省略 featureContext', async () => {

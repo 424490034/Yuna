@@ -13,6 +13,10 @@ import {
 } from '../../../../ai/yunaPanel/__tests__/helpers/modelBridgeTestUtils';
 import { VoidSendHarness } from './helpers/edgePanelHarness';
 import { createNative, createSource, createTabInfo } from './helpers/edgePanelFixtures';
+import {
+  readEdgeYunaProbe,
+  resetEdgeYunaProbeForTests,
+} from '../utils/edgeYunaProbe';
 
 // info panelEntry 完整闭包依赖 import.meta.env 与 worker，测试以最小契约替代
 jest.mock('../../../../../../packages/ide/src/features/yuna/panelEntry', () => {
@@ -36,9 +40,17 @@ jest.mock('antd', () => {
 const mockEmbedded: {
   source: YunaPanelChatSource;
   native: YunaPanelNativeRuntime;
+  sendWithCapabilities: jest.Mock<Promise<void>, [string, string?, Record<string, unknown>?]>;
+  autoApproveActive: boolean;
+  unsupportedCapabilities: readonly string[];
 } = {
   source: {} as YunaPanelChatSource,
   native: {} as YunaPanelNativeRuntime,
+  sendWithCapabilities: jest.fn<Promise<void>, [string, string?, Record<string, unknown>?]>(
+    async () => undefined,
+  ),
+  autoApproveActive: false,
+  unsupportedCapabilities: [],
 };
 
 // info hook 入参捕获
@@ -46,6 +58,24 @@ const mockHookState: {
   tabInfo: EdgeTabInfo | null;
   t: YunaPanelProps['t'] | null;
 } = { tabInfo: null, t: null };
+
+// info 统一流发送槽捕获（验证 capabilities 透传）
+const mockSenderState: {
+  sender:
+    | ((text: string, modelId?: string, capabilities?: Record<string, unknown>) => void)
+    | null;
+} = { sender: null };
+
+jest.mock('../../../../../components/ai/shared/transport/unifiedStreamSender', () => ({
+  registerUnifiedStreamSender: (
+    sender: (text: string, modelId?: string, capabilities?: Record<string, unknown>) => void,
+  ) => {
+    mockSenderState.sender = sender;
+  },
+  unregisterUnifiedStreamSender: () => {
+    mockSenderState.sender = null;
+  },
+}));
 
 jest.mock('../hooks/useEdgeYunaChat', () => ({
   useEdgeYunaChat: (params: { tabInfo: EdgeTabInfo | null; t: YunaPanelProps['t'] }) => {
@@ -58,17 +88,36 @@ jest.mock('../hooks/useEdgeYunaChat', () => ({
 import { EdgePanel } from '../adapters/EdgePanel';
 
 // info 渲染面板容器（数据源由 hook 桩提供）
-function renderPanel(tabInfo: EdgeTabInfo | null = createTabInfo(), title?: string) {
-  return render(<EdgePanel tabInfo={tabInfo} title={title} onClose={jest.fn()} />);
+function renderPanel(
+  tabInfo: EdgeTabInfo | null = createTabInfo(),
+  title?: string,
+  legacySessionId?: string,
+) {
+  return render(
+    <EdgePanel
+      tabInfo={tabInfo}
+      legacySessionId={legacySessionId}
+      title={title}
+      onClose={jest.fn()}
+    />,
+  );
 }
 
 describe('EdgePanel', () => {
   beforeEach(() => {
     resetYunaModelBridgeForTests();
+    resetEdgeYunaProbeForTests();
     mockHookState.tabInfo = null;
     mockHookState.t = null;
     mockEmbedded.source = createSource();
     mockEmbedded.native = createNative();
+    mockEmbedded.sendWithCapabilities = jest.fn<
+      Promise<void>,
+      [string, string?, Record<string, unknown>?]
+    >(async () => undefined);
+    mockEmbedded.autoApproveActive = false;
+    mockEmbedded.unsupportedCapabilities = [];
+    mockSenderState.sender = null;
   });
 
   it('渲染 yuna 作用域、面板与 Edge 默认快捷分组', () => {
@@ -228,6 +277,28 @@ describe('EdgePanel', () => {
     expect(screen.getByTestId('agent-chat-panel')).toHaveAttribute('data-approval', 'a1');
     fireEvent.click(screen.getByText('批准工具'));
     expect(respondToolApproval).toHaveBeenCalledWith(true);
+  });
+
+  it('诊断探针同时保留旧会话 id 与 yuna 线程 id', () => {
+    renderPanel(createTabInfo(), undefined, 'legacy-1');
+
+    expect(readEdgeYunaProbe()).toMatchObject({
+      legacySessionId: 'legacy-1',
+      yunaThreadId: 't1',
+    });
+  });
+
+  it('统一流发送槽透传 capabilities 到嵌入会话', () => {
+    renderPanel();
+
+    expect(mockSenderState.sender).not.toBeNull();
+    mockSenderState.sender?.('引导消息', 'model-x', { permissionMode: 'auto' });
+
+    expect(mockEmbedded.sendWithCapabilities).toHaveBeenCalledWith(
+      '引导消息',
+      'model-x',
+      { permissionMode: 'auto' },
+    );
   });
 
   it('嵌入会话使用 yuna I18n 翻译函数而非原始 key', () => {

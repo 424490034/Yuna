@@ -12,7 +12,8 @@ import type { ChatMessage } from '../../../../packages/ide/src/features/yuna/pan
 import { readSelectedModelId } from './modelBridge';
 import { buildYunaEmbeddedRuntime } from './yunaEmbeddedRuntime';
 import { useYunaUnsupportedGates } from './useYunaUnsupportedGates';
-import type { YunaPanelProps } from './types';
+import { buildYunaSendRequest } from './yunaSendAdapter';
+import type { YunaPanelProps, YunaPanelSendSegments } from './types';
 // info 平台 yuna 壳类型
 type YunaShell = NonNullable<Window['yunaShell']>;
 // info yuna 流式运行态
@@ -45,8 +46,8 @@ export interface YunaEmbeddedSessionApi {
   respondToolApproval: YunaPanelProps['respondToolApproval'];
   // info 最后一轮 Token 用量
   lastTurnUsage: YunaPanelProps['lastTurnUsage'];
-  // info 发送（带所选模型，无会话自动建会）
-  handleSend: (text: string, modelId?: string) => void;
+  // info 发送（带所选模型与结构化片段，无会话自动建会）
+  handleSend: (text: string, modelId?: string, segments?: YunaPanelSendSegments) => void;
   // info 中止生成
   stopGeneration: () => void;
   // info 失败轮重试
@@ -187,11 +188,11 @@ export function useYunaEmbeddedSession(
   // info 流式事件订阅（delta/tool/done/error/审批/交互门）
   useStreamingChatSubscription(runtime);
 
-  // info 发送：无会话先自动建会，失败给出可见错误
+  // info 发送：无会话先自动建会，失败给出可见错误，片段随行透传
   const handleSend = useCallback(
-    async (text: string, modelId?: string): Promise<void> => {
-      const trimmed = text.trim();
-      if (!trimmed) {
+    async (text: string, modelId?: string, segments?: YunaPanelSendSegments): Promise<void> => {
+      const request = buildYunaSendRequest(text, segments);
+      if (!request) {
         return;
       }
       let threadId = threadsRef.current.currentId;
@@ -207,9 +208,10 @@ export function useYunaEmbeddedSession(
         }
       }
       gates.resetGateDegrade();
-      await sendMessage(trimmed, {
+      await sendMessage(request.text, {
         threadId,
         ...(modelId ? { modelIdOverride: modelId } : {}),
+        ...(request.segments ? { segments: request.segments } : {}),
       });
     },
     [ensureThread, flashComposerAttachErr, gates, sendMessage, t],

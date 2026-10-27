@@ -3,6 +3,7 @@ import type { JSX } from 'react';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import type { YunaPanelChatSource, YunaPanelNativeRuntime } from '../types';
 import { useYunaPanelProps } from '../useYunaPanelProps';
+import { STRUCTURED_SEND_SEGMENTS } from './helpers/sendSegmentsFixture';
 
 // info 模型桥桩：测试内可切换是否有可用模型
 const mockModelBridgeState = {
@@ -23,6 +24,10 @@ jest.mock('../modelBridge', () => ({
 
 // info panelEntry 闭包依赖 import.meta.env，测试以最小契约替代
 jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
+  // info 真实 wire 文本序列化器（纯函数，不依赖 import.meta）
+  const composerSegments = jest.requireActual<
+    typeof import('../../../../../packages/ide/src/features/yuna/utils/composerSegments')
+  >('../../../../../packages/ide/src/features/yuna/utils/composerSegments');
   // info I18n 上下文桩
   const I18nContext = jest.requireActual<typeof import('react')>('react').createContext(null);
   return {
@@ -45,8 +50,7 @@ jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
       scrollMessagesToBottom: () => undefined,
       scheduleMessagesScrollToBottom: () => undefined,
     }),
-    segmentsToWireText: (segments: ReadonlyArray<{ kind: string; text?: string }>) =>
-      segments.map((segment) => (segment.kind === 'text' ? segment.text ?? '' : '')).join(''),
+    segmentsToWireText: composerSegments.segmentsToWireText,
   };
 });
 
@@ -258,6 +262,24 @@ describe('useYunaPanelProps', () => {
     act(() => result.current.sharedComposerProps.onSend?.());
 
     expect(sendMessage).toHaveBeenCalledWith('你好', 'model-1');
+  });
+
+  it('输入区结构化片段随发送透传到宿主 sendMessage（不降级为纯文本）', () => {
+    // info 旧内核发送回调：断言片段作为第三参透传
+    const sendMessage = jest.fn();
+    const chat = createSource({ sendMessage });
+
+    const { result } = renderHook(() => useYunaPanelProps({ chat }));
+    act(() => result.current.setComposerSegments(STRUCTURED_SEND_SEGMENTS));
+    act(() => result.current.sharedComposerProps.onSend?.());
+
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    // info wire 文本保留知识库/文件引用，结构化片段随第三参透传
+    const text = String(sendMessage.mock.calls[0]?.[0]);
+    expect(text).toContain('@kb:12');
+    expect(text).toContain('@docs/spec.md');
+    expect(text).toContain('@assets/shot.png');
+    expect(sendMessage).toHaveBeenCalledWith(text, 'model-1', STRUCTURED_SEND_SEGMENTS);
   });
 
   it('模型胶囊浮层受控开合，模型 props 与回写回调透传面板', () => {

@@ -1,7 +1,15 @@
-// info yuna 模型桥核心：nodeServer 设置读写与共享状态（无 React 依赖）
+// info yuna 模型桥核心：nodeServer 设置读写、平台目录合并与共享状态（无 React 依赖）
 import type { LoadedSettingsSnapshot } from '../../../../packages/ide/src/features/yuna/panelEntry';
-import { NodeIPCServerUrl } from '../../../consts/request';
-import { axiosInstance } from '../../../../setupAxios';
+import {
+  canUseYunaSettingsTransport,
+  isRecord,
+  postSettingsRpc,
+} from './modelBridgeRpc';
+import {
+  fetchPlatformModelBridge,
+  mergePlatformModelCatalog,
+} from './modelBridgePlatform';
+import type { PlatformModelBridgeData } from './modelBridgePlatform';
 import { resolveDefaultModel } from './modelBridgeCatalog';
 
 // info 模型桥状态机
@@ -11,22 +19,12 @@ export type YunaModelBridgeStatus = 'idle' | 'loading' | 'ready' | 'error';
 export interface BridgeState {
   // info 加载状态
   status: YunaModelBridgeStatus;
-  // info 已加载的 yuna 设置快照
+  // info 已加载的 yuna 设置快照（含平台模型合并结果）
   snapshot: LoadedSettingsSnapshot | null;
   // info 当前默认模型 id
   defaultModel: string;
   // info 失败原因
   error: string | null;
-}
-
-// info nodeServer 设置 RPC 响应
-interface SettingsRpcResponse {
-  // info 是否成功
-  ok: boolean;
-  // info 设置快照
-  settings: Record<string, unknown> | null;
-  // info 失败原因
-  error?: string;
 }
 
 // info 初始状态
@@ -44,29 +42,13 @@ let bridgeState: BridgeState = INITIAL_STATE;
 const listeners = new Set<() => void>();
 
 // info 当前加载中的 Promise（并发去重）
-let inFlight: Promise<void> | null = null;
+let activeLoad: Promise<void> | null = null;
 
-// info 读取当前窗口 yunaWinId（主进程按窗口解析工作区覆盖层）
-function readYunaWinId(): string | undefined {
-  try {
-    const value = new URLSearchParams(window.location.search).get('yunaWinId');
-    return value && value.length > 0 ? value : undefined;
-  } catch {
-    return undefined;
-  }
-}
-// info 判断是否为普通对象
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+// info 加载期间又收到强制刷新时的排队标记
+let pendingReload = false;
 
-// info 是否具备真实设置通道（Electron preload 或 yuna 独立窗口壳）
-export function canUseYunaSettingsTransport(): boolean {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  return Boolean(window.yunaShell || window.electron?.ipcRenderer);
-}
+// info 最近一次成功的平台目录（平台瞬时不可达时沿用，避免已选平台模型失效）
+let lastPlatformBridge: PlatformModelBridgeData | null = null;
 
 // info 通知订阅者状态变化
 function emit(): void {
@@ -92,70 +74,80 @@ export function getBridgeState(): BridgeState {
   return bridgeState;
 }
 
-// info 调用 nodeServer 设置 RPC（失败返回 null，不伪造数据）
-async function postSettingsRpc(
-  body: Record<string, unknown>,
-): Promise<SettingsRpcResponse | null> {
-  try {
-    const yunaWinId = readYunaWinId();
-    const response = await axiosInstance.post(NodeIPCServerUrl.IdeSettingsRpc, {
-      ...body,
-      ...(yunaWinId ? { yunaWinId } : {}),
-    });
-    const data: unknown = response?.data;
-    if (!isRecord(data)) {
-      return null;
-    }
-    return {
-      ok: data.ok === true,
-      settings: isRecord(data.settings) ? data.settings : null,
-      error: typeof data.error === 'string' ? data.error : undefined,
-    };
-  } catch {
-    return null;
+// info 加载设置并合并平台目录；刷新失败时保留既有快照避免发送中断
+async function loadBridgeState(): Promise<void> {
+  const hadSnapshot = bridgeState.snapshot !== null;
+  if (!hadSnapshot) {
+    updateState({ status: 'loading', snapshot: null, defaultModel: '', error: null });
   }
+  // info 首次请求失败后立即重试一次，避免瞬时不可达导致设置永久缺失
+  let response = await postSettingsRpc({ action: 'get' });
+  if (!response || !response.ok) {
+    response = await postSettingsRpc({ action: 'get' });
+  }
+  if (!response || !response.ok) {
+    if (hadSnapshot) {
+      return;
+    }
+    updateState({
+      status: 'error',
+      snapshot: null,
+      defaultModel: '',
+      error: response?.error ?? 'settings-service-unreachable',
+    });
+    return;
+  }
+  const base = (response.settings ?? {}) as LoadedSettingsSnapshot;
+  // info 平台目录不可达时沿用上次成功结果；仍无数据则仅用设置快照，发送回退不受影响
+  const platform = await fetchPlatformModelBridge();
+  if (platform) {
+    lastPlatformBridge = platform;
+  }
+  const effectivePlatform = platform ?? lastPlatformBridge;
+  const snapshot = effectivePlatform
+    ? mergePlatformModelCatalog(base, effectivePlatform)
+    : base;
+  const defaultModel = resolveDefaultModel(snapshot);
+  // info 状态未变化时跳过通知，阻断「读取 → 广播 → 再读取」的重复渲染
+  if (
+    bridgeState.status === 'ready' &&
+    bridgeState.defaultModel === defaultModel &&
+    JSON.stringify(bridgeState.snapshot) === JSON.stringify(snapshot)
+  ) {
+    return;
+  }
+  updateState({ status: 'ready', snapshot, defaultModel, error: null });
 }
 
-// info 首次挂载触发设置加载；并发请求复用同一 Promise，失败自动重试一次
+// info 串行加载：并发请求复用同一 Promise；强制刷新排队补一轮，避免中途丢信号
+function startLoad(force: boolean): Promise<void> {
+  if (activeLoad) {
+    if (force) {
+      pendingReload = true;
+    }
+    return activeLoad;
+  }
+  activeLoad = loadBridgeState().finally(() => {
+    activeLoad = null;
+    if (pendingReload) {
+      pendingReload = false;
+      void startLoad(true);
+    }
+  });
+  return activeLoad;
+}
+
+// info 首次挂载触发设置加载；并发请求复用同一 Promise
 export function ensureYunaSettingsLoaded(): Promise<void> {
   if (bridgeState.status === 'ready') {
     return Promise.resolve();
   }
-  if (inFlight) {
-    return inFlight;
-  }
-  updateState({
-    status: 'loading',
-    snapshot: bridgeState.snapshot,
-    defaultModel: bridgeState.defaultModel,
-    error: null,
-  });
-  inFlight = (async (): Promise<void> => {
-    // info 首次请求失败后立即重试一次，避免瞬时不可达导致设置永久缺失
-    let response = await postSettingsRpc({ action: 'get' });
-    if (!response || !response.ok) {
-      response = await postSettingsRpc({ action: 'get' });
-    }
-    if (!response || !response.ok) {
-      updateState({
-        status: 'error',
-        snapshot: null,
-        defaultModel: '',
-        error: response?.error ?? 'settings-service-unreachable',
-      });
-      return;
-    }
-    const snapshot = (response.settings ?? {}) as LoadedSettingsSnapshot;
-    updateState({
-      status: 'ready',
-      snapshot,
-      defaultModel: resolveDefaultModel(snapshot),
-      error: null,
-    });
-  })().finally(() => {
-    inFlight = null;
-  });
-  return inFlight;
+  return startLoad(false);
+}
+
+// info 设置/模型变更后强制重取设置并重新合并平台目录
+export function refreshYunaSettings(): Promise<void> {
+  return startLoad(true);
 }
 
 // info 读取当前选中的模型 id（发送链路同步读取，悬空/未启用时回退为空）
@@ -206,7 +198,9 @@ export function sendWithSelectedModel(
 
 // info 供测试重置模块级状态
 export function resetYunaModelBridgeForTests(): void {
-  inFlight = null;
+  activeLoad = null;
+  pendingReload = false;
+  lastPlatformBridge = null;
   updateState(INITIAL_STATE);
 }
 
@@ -248,3 +242,6 @@ export function createYunaSettingsShell(): NonNullable<Window['yunaShell']> {
     subscribeChat: () => () => undefined,
   };
 }
+
+// info 对外导出设置通道能力判断（保持既有导入点稳定）
+export { canUseYunaSettingsTransport };

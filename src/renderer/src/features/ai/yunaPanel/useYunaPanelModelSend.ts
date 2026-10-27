@@ -2,7 +2,8 @@
 import { useCallback, useMemo } from 'react';
 import { readSelectedModelId, useYunaModelBridge } from './modelBridge';
 import type { YunaModelBridgeResult } from './modelBridge';
-import type { YunaPanelChatSource } from './types';
+import { buildYunaSendRequest, dispatchYunaSend } from './yunaSendAdapter';
+import type { YunaPanelChatSource, YunaPanelSendSegments } from './types';
 import type { YunaPanelProps } from './types';
 
 // info 模型与发送桥返回
@@ -25,11 +26,15 @@ export function useYunaPanelModelSend(params: {
   // info 真实模型目录：无 yunaShell 时由 nodeServer 设置桥加载
   const model = useYunaModelBridge({ t });
 
-  // info 发送包装：有有效模型时追加 modelId，否则交由旧内核取默认账户
+  // info 发送包装：有有效模型时追加 modelId，并原样透传结构化片段
   const sendMessageWithModel = useCallback(
-    (text: string): void | Promise<void> => {
-      const modelId = readSelectedModelId();
-      return modelId ? chat.sendMessage(text, modelId) : chat.sendMessage(text);
+    (text: string, _modelId?: string, segments?: YunaPanelSendSegments): void | Promise<void> => {
+      const request = buildYunaSendRequest(text, segments);
+      if (!request) {
+        return;
+      }
+      const selectedModelId = readSelectedModelId();
+      return dispatchYunaSend(chat.sendMessage, request, selectedModelId || undefined);
     },
     [chat],
   );

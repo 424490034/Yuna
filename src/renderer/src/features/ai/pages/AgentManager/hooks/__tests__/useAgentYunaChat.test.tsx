@@ -1,6 +1,11 @@
 // info AgentManager yuna 会话测试：app 信封、流式、自动建会、审批、切 Agent 线程
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { embeddedChatState } from '../../../../yunaPanel/__tests__/helpers/embeddedChatStore';
+import {
+  STRUCTURED_BASE_IDS,
+  STRUCTURED_ITEM_IDS,
+  STRUCTURED_SEND_SEGMENTS,
+} from '../../../../yunaPanel/__tests__/helpers/sendSegmentsFixture';
 
 // info panelEntry 闭包含 import.meta.env，使用契约同形桩
 jest.mock(
@@ -125,6 +130,46 @@ describe('useAgentYunaChat', () => {
       agentId: 'agent-a',
       agentType: 'claudeCode',
     });
+  });
+
+  it('结构化片段随 chat:send 透传 parts 与知识库 id（app 信封不丢字段）', async () => {
+    const { result } = renderHook(() =>
+      useAgentYunaChat({ agentId: 'agent-a', t: (key: string) => key }),
+    );
+    await waitFor(() => expect(result.current.phase).toBe('ready'));
+
+    await act(async () => {
+      await result.current.source.sendMessage(
+        '请结合 总结',
+        'model-1',
+        STRUCTURED_SEND_SEGMENTS,
+      );
+    });
+
+    const payload = sentPayload();
+    expect(payload.featureType).toBe('app');
+    expect(payload.featureContext).toEqual({
+      agentId: 'agent-a',
+      agentType: 'claudeCode',
+    });
+    expect(payload.parts).toEqual([
+      { kind: 'text', text: '请结合' },
+      { kind: 'knowledge_base_ref', baseId: 12, name: '产品库' },
+      { kind: 'file_ref', relPath: 'docs/spec.md', label: '规格说明' },
+      {
+        kind: 'image_ref',
+        relPath: 'assets/shot.png',
+        mimeType: 'image/png',
+        sizeBytes: 1024,
+        width: 320,
+        height: 200,
+        sha256: 'sha-fixture',
+      },
+      { kind: 'knowledge_item_ref', itemId: 'item-9', baseId: 12, name: '接口文档' },
+      { kind: 'text', text: '总结' },
+    ]);
+    expect(payload.knowledgeBaseIds).toEqual(STRUCTURED_BASE_IDS);
+    expect(payload.knowledgeItemIds).toEqual(STRUCTURED_ITEM_IDS);
   });
 
   it('流式 delta 写入流式区，done 落库为持久化消息', async () => {

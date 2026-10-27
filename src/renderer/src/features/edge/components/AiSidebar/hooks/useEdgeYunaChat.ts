@@ -1,10 +1,9 @@
 // info Edge 侧栏嵌入会话：复用 yuna threads/chat:send 流式链路，携带 browser 信封
-import { useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import {
   installPlatformYunaShell,
   useStreamingChat,
 } from '../../../../../../packages/ide/src/features/yuna/panelEntry';
-import type { YunaEmbeddedChatResult } from '../../../../ai/yunaPanel/useYunaEmbeddedChat';
 import { useYunaEmbeddedThreads } from '../../../../ai/yunaPanel/useYunaEmbeddedThreads';
 import type {
   YunaPanelChatSource,
@@ -13,7 +12,7 @@ import type {
 } from '../../../../ai/yunaPanel/types';
 import { createBrowserEnvelopeShell } from '../utils/browserFeatureEnvelope';
 import type { BrowserFeatureContextInput } from '../utils/browserFeatureEnvelope';
-import type { EdgeTabInfo } from '../types';
+import type { EdgeTabInfo, EdgeYunaChatResult } from '../types';
 import { useEdgeYunaSession } from './useEdgeYunaSession';
 
 // info 平台 yuna 壳类型
@@ -27,8 +26,8 @@ export interface UseEdgeYunaChatParams {
   t: YunaPanelProps['t'];
 }
 
-// info 组装 Edge 侧栏嵌入会话（threads + 流式事件 + 审批 + browser 信封）
-export function useEdgeYunaChat(params: UseEdgeYunaChatParams): YunaEmbeddedChatResult {
+// info 组装 Edge 侧栏嵌入会话（threads + 流式事件 + 审批 + browser 信封 + capabilities）
+export function useEdgeYunaChat(params: UseEdgeYunaChatParams): EdgeYunaChatResult {
   const { tabInfo, t } = params;
 
   // info 平台壳：主窗口首次使用即安装（幂等），提供 threads/chat 真实通道
@@ -66,6 +65,16 @@ export function useEdgeYunaChat(params: UseEdgeYunaChatParams): YunaEmbeddedChat
     ensureThread: threadsApi.ensureThread,
     t,
   });
+
+  // info 嵌入会话发送入口（稳定引用）
+  const sessionHandleSend = session.handleSend;
+
+  // info capabilities 发送入口（第三参为 capabilities，片段不参与 E2E 引导）
+  const sendWithCapabilities = useCallback(
+    (text: string, modelId?: string, capabilities?: Record<string, unknown>) =>
+      sessionHandleSend(text, modelId, undefined, capabilities),
+    [sessionHandleSend],
+  );
 
   // info 会话列表项（线程即会话）
   const sessions = useMemo(
@@ -129,5 +138,11 @@ export function useEdgeYunaChat(params: UseEdgeYunaChatParams): YunaEmbeddedChat
     ],
   );
 
-  return { source, native };
+  return {
+    source,
+    native,
+    sendWithCapabilities,
+    autoApproveActive: session.autoApproveActive,
+    unsupportedCapabilities: session.unsupportedCapabilities,
+  };
 }

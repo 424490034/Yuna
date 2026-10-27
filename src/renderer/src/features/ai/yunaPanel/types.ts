@@ -66,8 +66,12 @@ export interface YunaPanelChatSource {
   messages: ReadonlyArray<YunaPanelChatMessage>;
   // info 是否正在等待模型输出
   isStreaming: boolean;
-  // info 发送一条文本消息并透传模型 id（可为异步，用于首问建会期间防重）
-  sendMessage: (text: string, modelId?: string) => void | Promise<void>;
+  // info 发送一条消息并透传模型 id 与结构化片段（片段保留知识库/文件/图片元数据）
+  sendMessage: (
+    text: string,
+    modelId?: string,
+    segments?: YunaPanelSendSegments,
+  ) => void | Promise<void>;
   // info 中止当前生成
   stopGeneration: () => void;
   // info 当前活跃会话标识（无会话时为空）
@@ -146,6 +150,12 @@ export type YunaPanelProps = Omit<
   // info 选择模型回调（写 yuna 设置并同步旧内核发送字段）
   onModelChange?: (modelId: string) => void;
 };
+
+// info 单个发送片段（与 yuna ComposerSegment 契约同源）
+export type YunaPanelSendSegment = YunaPanelProps['composerSegments'][number];
+
+// info 发送片段列表
+export type YunaPanelSendSegments = YunaPanelSendSegment[];
 
 // info 壳上下文 Provider 的完整参数（由真实 yuna hooks 组装，children 由宿主渲染时注入）
 export type YunaShellProviderProps = Omit<

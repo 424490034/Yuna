@@ -1,6 +1,7 @@
 // info modelBridge 单测：设置快照加载、模型派生、模型选择写回与 settings 注入
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { axiosInstance } from '../../../../../setupAxios';
+import { fetchOpenClawModelBridge } from '../../../../../packages/ide/src/features/yuna/panelEntry';
 import {
   buildModelPickerItems,
   ensureYunaSettingsLoaded,
@@ -16,6 +17,7 @@ import type { LoadedSettingsSnapshot } from '../../../../../packages/ide/src/fea
 
 // info panelEntry 闭包在测试环境依赖 import.meta.env，这里桩出模型目录纯函数
 jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => ({
+  fetchOpenClawModelBridge: jest.fn(),
   mergeEnabledIdsWithAllModels: (
     entries: Array<{ id: string }>,
     preferred?: string[] | null,
@@ -77,18 +79,32 @@ const SNAPSHOT: LoadedSettingsSnapshot = {
   },
 };
 
-// info axios post 桩
+// info axios 桩
 const postMock = jest.mocked(axiosInstance.post);
+const fetchPlatformMock = jest.mocked(fetchOpenClawModelBridge);
 
-// info 按 action 返回真实形状的 RPC 响应
+// info 按路由返回真实形状的设置 RPC 响应（平台桥接默认空目录）
 function mockSettingsRpc(): void {
-  postMock.mockImplementation(async (_url: string, body?: unknown) => {
-    const action = (body as { action?: string } | undefined)?.action;
-    if (action === 'get') {
-      return { data: { ok: true, settings: SNAPSHOT } } as never;
+  postMock.mockImplementation(async (url: string, body?: unknown) => {
+    if (url === '/ide/settings/rpc') {
+      const action = (body as { action?: string } | undefined)?.action;
+      if (action === 'get') {
+        return { data: { ok: true, settings: SNAPSHOT } } as never;
+      }
+      return { data: { ok: true } } as never;
     }
     return { data: { ok: true } } as never;
   });
+  fetchPlatformMock.mockResolvedValue({ providers: [], entries: [] });
+}
+
+// info 统计设置读取 RPC 调用次数（平台目录调用不计入）
+function settingsGetCount(): number {
+  return postMock.mock.calls.filter(
+    ([url, body]) =>
+      url === '/ide/settings/rpc' &&
+      (body as { action?: string } | undefined)?.action === 'get',
+  ).length;
 }
 
 beforeEach(() => {
@@ -99,6 +115,8 @@ beforeEach(() => {
   });
   resetYunaModelBridgeForTests();
   postMock.mockReset();
+  fetchPlatformMock.mockReset();
+  fetchPlatformMock.mockResolvedValue({ providers: [], entries: [] });
 });
 
 afterEach(() => {
@@ -187,17 +205,28 @@ describe('modelBridge', () => {
     await ensureYunaSettingsLoaded();
     await ensureYunaSettingsLoaded();
 
-    expect(postMock).toHaveBeenCalledTimes(1);
+    expect(settingsGetCount()).toBe(1);
   });
 
   it('首次加载失败时自动重试一次', async () => {
-    postMock
-      .mockResolvedValueOnce({ data: { ok: false, error: 'settings-down' } } as never)
-      .mockResolvedValueOnce({ data: { ok: true, settings: SNAPSHOT } } as never);
+    let attempts = 0;
+    postMock.mockImplementation(async (url: string, body?: unknown) => {
+      if (url !== '/ide/settings/rpc') {
+        return { data: { result: [] } } as never;
+      }
+      const action = (body as { action?: string } | undefined)?.action;
+      if (action !== 'get') {
+        return { data: { ok: true } } as never;
+      }
+      attempts += 1;
+      return attempts === 1
+        ? ({ data: { ok: false, error: 'settings-down' } } as never)
+        : ({ data: { ok: true, settings: SNAPSHOT } } as never);
+    });
 
     await ensureYunaSettingsLoaded();
 
-    expect(postMock).toHaveBeenCalledTimes(2);
+    expect(settingsGetCount()).toBe(2);
     expect(readSelectedModelId()).toBe('m1');
   });
 });

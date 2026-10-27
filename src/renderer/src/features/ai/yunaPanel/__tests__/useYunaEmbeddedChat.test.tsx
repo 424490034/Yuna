@@ -1,6 +1,11 @@
 // info 终端嵌入会话测试：三模式信封、流式事件、线程新建/切换、审批回写
 import { act, renderHook } from '@testing-library/react';
 import { embeddedChatState } from './helpers/embeddedChatStore';
+import {
+  STRUCTURED_BASE_IDS,
+  STRUCTURED_ITEM_IDS,
+  STRUCTURED_SEND_SEGMENTS,
+} from './helpers/sendSegmentsFixture';
 
 /*
  * panelEntry 闭包含 import.meta.env / worker 动态导入，ts-jest 无法加载；
@@ -127,6 +132,41 @@ describe('useYunaEmbeddedChat', () => {
       expect(['plan', 'ask', 'debug']).not.toContain(payload.mode);
     },
   );
+
+  it('结构化片段随 chat:send 透传 parts 与知识库 id（终端信封不丢字段）', async () => {
+    const { result } = renderHook(() =>
+      useYunaEmbeddedChat({ mode: 'resident', t: (key: string) => key }),
+    );
+
+    await act(async () => {
+      await result.current.source.sendMessage(
+        '请结合 总结',
+        'model-1',
+        STRUCTURED_SEND_SEGMENTS,
+      );
+    });
+
+    const payload = sentPayload();
+    expect(payload.featureType).toBe('terminal');
+    expect(payload.parts).toEqual([
+      { kind: 'text', text: '请结合' },
+      { kind: 'knowledge_base_ref', baseId: 12, name: '产品库' },
+      { kind: 'file_ref', relPath: 'docs/spec.md', label: '规格说明' },
+      {
+        kind: 'image_ref',
+        relPath: 'assets/shot.png',
+        mimeType: 'image/png',
+        sizeBytes: 1024,
+        width: 320,
+        height: 200,
+        sha256: 'sha-fixture',
+      },
+      { kind: 'knowledge_item_ref', itemId: 'item-9', baseId: 12, name: '接口文档' },
+      { kind: 'text', text: '总结' },
+    ]);
+    expect(payload.knowledgeBaseIds).toEqual(STRUCTURED_BASE_IDS);
+    expect(payload.knowledgeItemIds).toEqual(STRUCTURED_ITEM_IDS);
+  });
 
   it('流式 delta 写入面板流式区，done 落库为持久化消息', async () => {
     const { result } = renderHook(() =>

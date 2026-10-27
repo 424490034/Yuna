@@ -22,11 +22,12 @@ import { AiSidebar } from '../edge/components/AiSidebar';
 import { AiToggleButton } from '../edge/components/AiSidebar/components/AiToggleButton';
 import { useEdgeAiPanel } from '../edge/components/AiSidebar/hooks/useEdgeAiPanel';
 import { useTabContext } from '../edge/components/AiSidebar/hooks/useTabContext';
-import { useUnifiedStreamSendingStore } from '../../components/ai/shared/stores/unifiedStreamSending';
+import { readEdgeYunaProbe } from '../edge/components/AiSidebar/utils/edgeYunaProbe';
 import {
   hasUnifiedStreamSender,
   sendViaUnifiedStream,
 } from '../../components/ai/shared/transport/unifiedStreamSender';
+import { buildEdgeE2EDiagnostics } from './utils/e2eDiagnostics';
 import type { EdgeWebViewRef } from '../edge/components/EdgeWebView';
 
 // ─── E2E UI 自检引导（模块级，仅检测到 <body data-yuna-e2e-probe> 标记时启用；生产零影响）───
@@ -39,9 +40,11 @@ interface E2EGuideSender {
     message: string,
     capabilities?: Record<string, unknown>,
   ) => Promise<void>;
-  // info 取当前活跃会话 id（发送成功后写回供 driver 轮询）
+  // info 取旧 Edge 会话 id（保持既有 harness/诊断字段语义）
   getActiveSessionId: () => string;
-  // info 发送前诊断快照（chat.isStreaming 等，定位 sendMessage 静默失败）
+  // info 取当前 yuna 线程 id（新增字段，供 yuna 线程消息查询）
+  getYunaThreadId: () => string;
+  // info 发送前诊断快照（yuna 流式/线程状态，定位 sendMessage 静默失败）
   getDiagnostics: () => string;
 }
 
@@ -100,6 +103,7 @@ function installE2EGuideSender(sender: E2EGuideSender): void {
     setAttr('data-yuna-e2e-sent', '');
     setAttr('data-yuna-e2e-error', '');
     setAttr('data-yuna-e2e-session', '');
+    setAttr('data-yuna-e2e-yuna-thread', '');
     setAttr('data-yuna-e2e-diag', senderRef.getDiagnostics());
     // info 透传 permissionMode=auto：模型调用工具时自动放行（与 E2E L1 一致）。
     // info 缺省无权限模式会触发工具审批，无人审批则流挂起 → 「正在连接服务器/长时间未响应」
@@ -112,6 +116,11 @@ function installE2EGuideSender(sender: E2EGuideSender): void {
         const deadline = Date.now() + 3000;
         const pollSession = (): void => {
           const sid = e2eGuideState.sender?.getActiveSessionId() ?? '';
+          // info yuna 线程 id 与新诊断字段同步写回（旧 harness 仍读 session 字段）
+          const yunaThreadId = e2eGuideState.sender?.getYunaThreadId() ?? '';
+          if (yunaThreadId) {
+            setAttr('data-yuna-e2e-yuna-thread', yunaThreadId);
+          }
           if (sid) {
             setAttr('data-yuna-e2e-session', sid);
             setAttr('data-yuna-e2e-sent', '1');
@@ -232,14 +241,6 @@ export const EdgeElectronPage = () => {
     },
   });
 
-  // info 统一流发送状态（E2E 诊断源，与 useChatWithHistory 的 per-topic 状态同步保持一致）
-  const e2eTopicId = conversationSessions.activeSessionId
-    ? `edge:${conversationSessions.activeSessionId}`
-    : '';
-  const e2eUnifiedSending = useUnifiedStreamSendingStore((s) =>
-    e2eTopicId ? (s.sendingByTopic[e2eTopicId] ?? false) : false,
-  );
-
   // info 注册 E2E 引导发送器（模块级 watcher 已启动；每次渲染覆盖为最新引用）
   installE2EGuideSender({
     // info 发送经共享层注册点（unifiedStreamSender）：V2ChatContentChat 独立模式挂载时注册，
@@ -252,14 +253,17 @@ export const EdgeElectronPage = () => {
           capabilities,
         ),
       ),
-    getActiveSessionId: () => conversationSessions.activeSessionId ?? '',
+    // info 旧会话 id 保持既有语义（E2E harness 的 /edge/ai/sessions/get 仍可定位）
+    getActiveSessionId: () => readEdgeYunaProbe().legacySessionId,
+    // info yuna 线程 id 单独输出，供 harness 查询 yuna 线程消息
+    getYunaThreadId: () => readEdgeYunaProbe().yunaThreadId,
     getDiagnostics: () =>
-      JSON.stringify({
-        isStreaming: e2eUnifiedSending,
-        activeSessionId: conversationSessions.activeSessionId ?? '',
-        localListLen: conversationSessions.list?.length ?? -1,
-        senderReady: hasUnifiedStreamSender(),
-      }),
+      JSON.stringify(
+        buildEdgeE2EDiagnostics({
+          probe: readEdgeYunaProbe(),
+          senderReady: hasUnifiedStreamSender(),
+        }),
+      ),
   });
 
   /** 创建新标签页 */

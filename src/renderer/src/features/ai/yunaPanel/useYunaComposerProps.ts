@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { segmentsToWireText } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import { buildYunaSendRequest, dispatchYunaSend } from './yunaSendAdapter';
 import type { YunaPanelProps } from './types';
 
 // info 组件片段类型（与 AgentChatPanelProps 契约同源）
@@ -22,8 +23,12 @@ export interface UseYunaComposerPropsParams {
   isStreaming: boolean;
   // info 宿主是否已有消息（决定占位文案）
   hasConversation: boolean;
-  // info 真实发送
-  sendMessage: (text: string, modelId?: string) => void | Promise<void>;
+  // info 真实发送（第三参透传结构化片段）
+  sendMessage: (
+    text: string,
+    modelId?: string,
+    segments?: YunaComposerSegment[],
+  ) => void | Promise<void>;
   // info 真实中止
   stopGeneration: () => void;
   // info 新建会话（可选）
@@ -117,18 +122,21 @@ export function useYunaComposerProps(
     [composerLocked, composerSegments],
   );
 
-  // info 发送：结构化片段转 wire 文本后交给宿主真实发送
+  // info 发送：wire 文本与结构化片段同源交给宿主，片段不降级为纯文本
   const handleSend = useCallback(() => {
     // info 锁定期间忽略发送（防快捷指令建会与输入区并发发送）
     if (lockedRef.current) {
       return;
     }
-    const text = segmentsToWireText(composerSegments).trim();
-    if (!text) {
+    const request = buildYunaSendRequest(
+      segmentsToWireText(composerSegments),
+      composerSegments,
+    );
+    if (!request) {
       return;
     }
     setComposerSegments([]);
-    sendRef.current(text);
+    dispatchYunaSend(sendRef.current, request);
   }, [composerSegments]);
 
   // info 中止生成

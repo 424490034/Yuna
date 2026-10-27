@@ -17,6 +17,11 @@ jest.mock('../../../../ai/yunaPanel/modelBridge', () => ({
 }));
 
 import { useYunaEmbeddedChat } from '../../../../ai/yunaPanel/useYunaEmbeddedChat';
+import {
+  STRUCTURED_BASE_IDS,
+  STRUCTURED_ITEM_IDS,
+  STRUCTURED_SEND_SEGMENTS,
+} from '../../../../ai/yunaPanel/__tests__/helpers/sendSegmentsFixture';
 import { WALLPAPER_QUICK_ACTIONS } from '../consts';
 import { createWallpaperEnvelopeShell } from '../wallpaperFeatureEnvelope';
 
@@ -132,6 +137,39 @@ describe('壁纸嵌入会话', () => {
     // info 壁纸不是终端：不得伪造终端模式/快照字段
     expect(payload.featureContext).not.toHaveProperty('mode');
     expect(payload.featureContext).not.toHaveProperty('terminalSnapshot');
+  });
+
+  it('结构化片段随 chat:send 透传 parts 与知识库 id（壁纸信封不丢字段）', async () => {
+    const { result } = renderWallpaperChat();
+
+    await act(async () => {
+      await result.current.source.sendMessage(
+        '请结合 总结',
+        'model-w',
+        STRUCTURED_SEND_SEGMENTS,
+      );
+    });
+
+    const payload = sentPayload();
+    expect(payload.featureType).toBe('wallpaper');
+    expect(payload.parts).toEqual([
+      { kind: 'text', text: '请结合' },
+      { kind: 'knowledge_base_ref', baseId: 12, name: '产品库' },
+      { kind: 'file_ref', relPath: 'docs/spec.md', label: '规格说明' },
+      {
+        kind: 'image_ref',
+        relPath: 'assets/shot.png',
+        mimeType: 'image/png',
+        sizeBytes: 1024,
+        width: 320,
+        height: 200,
+        sha256: 'sha-fixture',
+      },
+      { kind: 'knowledge_item_ref', itemId: 'item-9', baseId: 12, name: '接口文档' },
+      { kind: 'text', text: '总结' },
+    ]);
+    expect(payload.knowledgeBaseIds).toEqual(STRUCTURED_BASE_IDS);
+    expect(payload.knowledgeItemIds).toEqual(STRUCTURED_ITEM_IDS);
   });
 
   it('流式 delta 写入流式区，done 落库为持久化消息', async () => {

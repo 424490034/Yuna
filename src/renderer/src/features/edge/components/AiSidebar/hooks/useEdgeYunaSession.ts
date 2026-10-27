@@ -12,8 +12,13 @@ import type { ChatMessage } from '../../../../../../packages/ide/src/features/yu
 import { readSelectedModelId } from '../../../../ai/yunaPanel/modelBridge';
 import { buildYunaEmbeddedRuntime } from '../../../../ai/yunaPanel/yunaEmbeddedRuntime';
 import { useYunaUnsupportedGates } from '../../../../ai/yunaPanel/useYunaUnsupportedGates';
-import type { YunaEmbeddedSessionApi } from '../../../../ai/yunaPanel/useYunaEmbeddedSession';
-import type { YunaPanelProps } from '../../../../ai/yunaPanel/types';
+import { buildYunaSendRequest } from '../../../../ai/yunaPanel/yunaSendAdapter';
+import type { YunaPanelProps, YunaPanelSendSegments } from '../../../../ai/yunaPanel/types';
+import type { EdgeYunaSessionApi } from '../types';
+import {
+  isAutoApprovePermissionMode,
+  useEdgeYunaApproval,
+} from './useEdgeYunaApproval';
 
 // info 平台 yuna 壳类型
 type YunaShell = NonNullable<Window['yunaShell']>;
@@ -36,16 +41,19 @@ export interface UseEdgeYunaSessionParams {
   t: YunaPanelProps['t'];
 }
 
-// info Edge 嵌入会话运行态（浏览器域）
+// info Edge 嵌入会话运行态（浏览器域，capabilities 走审批策略）
 export function useEdgeYunaSession(
   params: UseEdgeYunaSessionParams,
-): YunaEmbeddedSessionApi {
+): EdgeYunaSessionApi {
   const { shell, streaming, threads, ensureThread, t } = params;
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
-  // info 审批卡（tool_approval_request 事件驱动）
-  const [toolApprovalRequest, setToolApprovalRequest] =
-    useState<YunaPanelProps['toolApprovalRequest']>(null);
+  // info 读取当前线程 id（审批策略与交互门共用）
+  const readCurrentThreadId = useCallback(() => threadsRef.current.currentId, []);
+  // info 审批策略（tool_approval_request + capabilities 自动放行）
+  const approval = useEdgeYunaApproval({ shell, readCurrentThreadId });
+  // info 稳定引用：capabilities 归一化与自动审批绑定
+  const { applyCapabilities, activateAutoApprove } = approval;
   // info 最后一轮 Token 用量
   const [lastTurnUsage, setLastTurnUsage] = useState<YunaPanelProps['lastTurnUsage']>(null);
   // info 工具参数预览清理计时器（订阅契约要求）
@@ -81,32 +89,6 @@ export function useEdgeYunaSession(
     current.setMessagesThreadId(current.currentIdRef.current);
   }, []);
 
-  // info 审批回写：主进程受理后按 approvalId 精确清卡
-  const approvalRef = useRef(toolApprovalRequest);
-  approvalRef.current = toolApprovalRequest;
-  const respondToolApproval = useCallback(
-    async (approved: boolean): Promise<void> => {
-      const request = approvalRef.current;
-      if (!shell || !request) {
-        return;
-      }
-      try {
-        const result = (await shell.invoke('agent:toolApprovalRespond', {
-          approvalId: request.approvalId,
-          approved,
-        })) as { ok?: boolean } | null | undefined;
-        if (result?.ok !== false) {
-          setToolApprovalRequest((prev) =>
-            prev && prev.approvalId === request.approvalId ? null : prev,
-          );
-        }
-      } catch {
-        // info 回写失败保留审批卡，用户可重试
-      }
-    },
-    [shell],
-  );
-
   // info 交互门降级：无 UI 的审批/提问/错误上限/首包预警直接终止本轮并提示
   const notifyGateDegrade = useCallback(
     (label: string) => {
@@ -121,8 +103,6 @@ export function useEdgeYunaSession(
     },
     [shell],
   );
-  // info 读取当前线程 id
-  const readCurrentThreadId = useCallback(() => threadsRef.current.currentId, []);
   // info 四个交互门的降级 setter
   const gates = useYunaUnsupportedGates({
     notify: notifyGateDegrade,
@@ -162,7 +142,7 @@ export function useEdgeYunaSession(
     setStreaming: streaming.setStreaming,
     streamingToolPreviewClearTimerRef,
     streamThreadRef: streaming.streamThreadRef,
-    setToolApprovalRequest,
+    setToolApprovalRequest: approval.setToolApprovalRequest,
     setLastTurnUsage,
     recordThoughtSeconds: streaming.recordThoughtSeconds,
     currentIdRef: threads.currentIdRef,
@@ -178,13 +158,20 @@ export function useEdgeYunaSession(
   // info 流式事件订阅（delta/tool/done/error/审批/交互门）
   useStreamingChatSubscription(runtime);
 
-  // info 发送：无会话先自动建会，失败给出可见错误
+  // info 发送：无会话先自动建会，失败给出可见错误，片段与 capabilities 随行处理
   const handleSend = useCallback(
-    async (text: string, modelId?: string): Promise<void> => {
-      const trimmed = text.trim();
-      if (!trimmed) {
+    async (
+      text: string,
+      modelId?: string,
+      segments?: YunaPanelSendSegments,
+      capabilities?: Record<string, unknown>,
+    ): Promise<void> => {
+      const request = buildYunaSendRequest(text, segments);
+      if (!request) {
         return;
       }
+      // info capabilities 归一化（未支持字段显式上报）
+      const policy = applyCapabilities(capabilities);
       let threadId = threadsRef.current.currentId;
       if (!threadId) {
         try {
@@ -197,13 +184,24 @@ export function useEdgeYunaSession(
           return;
         }
       }
+      // info 仅对显式 permissionMode=auto 的线程启用自动审批
+      activateAutoApprove(threadId, isAutoApprovePermissionMode(policy.permissionMode));
       resetGateDegrade();
-      await sendMessage(trimmed, {
+      await sendMessage(request.text, {
         threadId,
         ...(modelId ? { modelIdOverride: modelId } : {}),
+        ...(request.segments ? { segments: request.segments } : {}),
       });
     },
-    [ensureThread, flashComposerAttachErr, resetGateDegrade, sendMessage, t],
+    [
+      activateAutoApprove,
+      applyCapabilities,
+      ensureThread,
+      flashComposerAttachErr,
+      resetGateDegrade,
+      sendMessage,
+      t,
+    ],
   );
 
   // info 中止当前生成
@@ -231,11 +229,13 @@ export function useEdgeYunaSession(
   );
 
   return {
-    toolApprovalRequest,
-    respondToolApproval,
+    toolApprovalRequest: approval.toolApprovalRequest,
+    respondToolApproval: approval.respondToolApproval,
     lastTurnUsage,
     handleSend,
     stopGeneration,
     onRetryFailedAssistant,
+    autoApproveActive: approval.autoApproveActive,
+    unsupportedCapabilities: approval.unsupportedCapabilities,
   };
 }

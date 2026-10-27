@@ -9,6 +9,8 @@ interface ElectronBridge {
 export class AppDriver {
   private browser: import('playwright-core').Browser | null = null;
   private edgePage: Page | null = null;
+  // info 最近一次引导发送命中的 yuna 线程 id（openAiDrawer 时读取）
+  private lastProbeYunaThreadId = '';
 
   // info 遍历所有 context 的页面（新窗口可能落在任一 context）
   private collectPages(): Page[] {
@@ -299,6 +301,7 @@ export class AppDriver {
         b.setAttribute('data-yuna-e2e-sent', '');
         b.setAttribute('data-yuna-e2e-error', '');
         b.setAttribute('data-yuna-e2e-session', '');
+        b.setAttribute('data-yuna-e2e-yuna-thread', '');
         b.setAttribute('data-yuna-e2e-model', mid ?? '');
       }, modelId ?? '')
       .catch(() => undefined);
@@ -315,7 +318,9 @@ export class AppDriver {
     );
     if (openVisible) {
       await this.waitProbeSent(page);
-      return this.readProbeSession(page);
+      const sid = await this.readProbeSession(page);
+      await this.readProbeYunaThread(page);
+      return sid;
     }
     // info 点击工具栏 AI 按钮（aria-label=Tooltip 文本「Edge AI 助手」）
     const toggle = page.locator('button[aria-label="Edge AI 助手"]');
@@ -328,7 +333,9 @@ export class AppDriver {
     // info 等待应用引导逻辑自动发起对话（edge/index.tsx 检测标记 + 抽屉打开后经
     // info handleSendMessage 发出；轮询 window.__YUNA_E2E_PROBE_SENT__ 确认生效）
     await this.waitProbeSent(page);
-    return this.readProbeSession(page);
+    const sid = await this.readProbeSession(page);
+    await this.readProbeYunaThread(page);
+    return sid;
   }
 
   // info 轮询引导发送结果：sent=1 表示发送已提交；error 非空则上报失败详情
@@ -373,6 +380,7 @@ export class AppDriver {
           error: b.getAttribute('data-yuna-e2e-error') ?? '',
           trace: b.getAttribute('data-yuna-e2e-trace') ?? '',
           session: b.getAttribute('data-yuna-e2e-session') ?? '',
+          yunaThread: b.getAttribute('data-yuna-e2e-yuna-thread') ?? '',
           diag: b.getAttribute('data-yuna-e2e-diag') ?? '',
           moduleLoaded: w.__YUNA_EDGE_PAGE_MODULE_LOADED__ ?? 0,
           aiOpen: document.querySelectorAll('[data-e2e="ai-panel-open"]').length,
@@ -401,6 +409,29 @@ export class AppDriver {
       console.warn('[e2e][driver] 引导未写入会话 id，UI 用例将回退到最新会话定位');
     }
     return sid;
+  }
+
+  // info 读取引导写入的 yuna 线程 id（新增诊断字段，供线程消息查询）
+  private async readProbeYunaThread(page: Page): Promise<string> {
+    // info yuna 线程 id 与旧会话 id 异步落定顺序不固定，短暂轮询避免误读空值
+    const deadline = Date.now() + 3000;
+    let threadId = '';
+    while (Date.now() < deadline) {
+      threadId = await page
+        .evaluate(
+          () => document.body.getAttribute('data-yuna-e2e-yuna-thread') ?? '',
+        )
+        .catch(() => '');
+      if (threadId) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    this.lastProbeYunaThreadId = threadId;
+    return threadId;
+  }
+
+  // info 返回最近一次引导发送的 yuna 线程 id
+  getProbeYunaThreadId(): string {
+    return this.lastProbeYunaThreadId;
   }
 
   // info 返回渲染进程 console 缓冲（失败诊断用）

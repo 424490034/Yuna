@@ -41,7 +41,7 @@ function useActiveBrowserTab(): BrowserTab | null {
 
 // info Edge AI 侧栏：当前标签页上下文 + yuna 面板容器
 export function EdgeChatPanel(props: EdgeChatPanelProps): JSX.Element {
-  const { className, onClose, title } = props;
+  const { conversationSessions, className, onClose, title } = props;
 
   // info 当前标签页上下文（头部展示 URL 主机名与标题，同时作为 browser 信封输入）
   const activeTab = useActiveBrowserTab();
@@ -51,6 +51,8 @@ export function EdgeChatPanel(props: EdgeChatPanelProps): JSX.Element {
     <EdgePanel
       className={className}
       tabInfo={tabInfo}
+      // info 旧会话 id 仅用于 E2E harness 临时兼容（P4 迁移到 yuna threads 后删除）
+      legacySessionId={conversationSessions?.activeSessionId ?? ''}
       title={title}
       onClose={onClose}
     />

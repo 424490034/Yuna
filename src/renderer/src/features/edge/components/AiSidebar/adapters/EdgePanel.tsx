@@ -1,6 +1,6 @@
 // info EdgePanel — Edge AI 侧栏容器：作用域 + I18n + 嵌入会话数据源
 // info 嵌入会话在 I18n Provider 内创建，保证失败/无模型等提示使用 yuna 本地化文案
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import styled from 'styled-components';
 import { useI18n } from '../../../../../../packages/ide/src/features/yuna/panelEntry';
 import { YunaScope } from '../../../../ai/yunaScope/YunaScope';
@@ -11,6 +11,10 @@ import {
 } from '../../../../../components/ai/shared/transport/unifiedStreamSender';
 import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
 import { useEdgeYunaChat } from '../hooks/useEdgeYunaChat';
+import {
+  clearEdgeYunaProbe,
+  setEdgeYunaProbe,
+} from '../utils/edgeYunaProbe';
 import type { EdgeTabInfo } from '../types';
 import { EdgePanelView } from './EdgePanelView';
 
@@ -35,6 +39,8 @@ export interface EdgePanelProps {
   tabInfo: EdgeTabInfo | null;
   // info 无标签页上下文时的兜底标题
   title?: string;
+  // info 旧 Edge 会话 id（临时兼容 E2E harness，P4 迁移到 yuna 后删除）
+  legacySessionId?: string;
   // info 自定义类名（沿用侧栏外层样式）
   className?: string;
   // info 关闭面板回调
@@ -50,6 +56,7 @@ type EdgePanelHostProps = EdgePanelProps & {
 // info 容器宿主：在 yuna I18n 内创建嵌入会话并注册统一流发送槽
 const EdgePanelHost: React.FC<EdgePanelHostProps> = ({
   tabInfo,
+  legacySessionId = '',
   title,
   onClose,
   theme,
@@ -58,16 +65,48 @@ const EdgePanelHost: React.FC<EdgePanelHostProps> = ({
   const { t } = useI18n();
   // info 嵌入会话（yuna threads + chat:send + browser 信封）
   const embedded = useEdgeYunaChat({ tabInfo, t });
-  const sendMessage = embedded.source.sendMessage;
+  const { sendWithCapabilities } = embedded;
+  // info 探针属主：防旧面板卸载时误清空新面板快照
+  const probeOwnerRef = useRef<object>({});
 
-  // info 注册统一流发送槽（外部引导发送器/E2E 经此触达当前会话）
+  // info 注册统一流发送槽（外部引导发送器/E2E 经此触达当前会话，capabilities 原样透传）
   useEffect(() => {
-    const sender = (text: string, modelId?: string): void => {
-      void sendMessage(text, modelId);
+    const sender = (
+      text: string,
+      modelId?: string,
+      capabilities?: Record<string, unknown>,
+    ): void => {
+      void sendWithCapabilities(text, modelId, capabilities);
     };
     registerUnifiedStreamSender(sender);
     return () => unregisterUnifiedStreamSender(sender);
-  }, [sendMessage]);
+  }, [sendWithCapabilities]);
+
+  // info 同步 yuna 线程/流式状态到 E2E 诊断探针（旧会话 id 仅作兼容字段）
+  const { currentId, awaitingReply, persistedMessages } = embedded.native;
+  useEffect(() => {
+    setEdgeYunaProbe(probeOwnerRef.current, {
+      legacySessionId,
+      yunaThreadId: currentId ?? '',
+      isStreaming: awaitingReply,
+      messageCount: persistedMessages.length,
+      autoApprove: embedded.autoApproveActive,
+      unsupportedCapabilities: embedded.unsupportedCapabilities,
+    });
+  }, [
+    awaitingReply,
+    currentId,
+    embedded.autoApproveActive,
+    embedded.unsupportedCapabilities,
+    legacySessionId,
+    persistedMessages.length,
+  ]);
+
+  // info 卸载时仅清空本面板写入的探针
+  useEffect(() => {
+    const owner = probeOwnerRef.current;
+    return () => clearEdgeYunaProbe(owner);
+  }, []);
 
   return (
     <EdgePanelView
@@ -91,6 +130,7 @@ export const EdgePanel: React.FC<EdgePanelProps> = (props) => {
         <YunaI18nProvider>
           <EdgePanelHost
             tabInfo={props.tabInfo}
+            legacySessionId={props.legacySessionId}
             title={props.title}
             onClose={props.onClose}
             theme={theme}

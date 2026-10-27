@@ -11,6 +11,8 @@ import {
   embeddedChatStreamingStore,
 } from './embeddedChatStore';
 import type { EmbeddedChatMessage, EmbeddedThreadRow } from './embeddedChatStore';
+import { buildStubStructuredSendPayload } from './stubChatSendPayload';
+import type { YunaPanelSendSegments } from '../../types';
 
 // info 最小壳契约
 interface StubShell {
@@ -164,19 +166,25 @@ export function useStreamingChatControls(runtime: {
 }) {
   const runtimeRef = useRef(runtime);
   runtimeRef.current = runtime;
-  // info 发送一条消息
+  // info 发送一条消息：结构化片段按真实契约派生 parts 与知识库 id
   const sendMessage = useCallback(
-    async (text: string, opts?: { threadId?: string; modelIdOverride?: string }) => {
+    async (
+      text: string,
+      opts?: { threadId?: string; modelIdOverride?: string; segments?: YunaPanelSendSegments },
+    ) => {
       const rt = runtimeRef.current;
       const threadId = opts?.threadId ?? rt.currentId;
       if (!rt.shell || !threadId) {
         return;
       }
+      // info 结构化字段按真实发送契约派生（parts + 知识库 id）
+      const structured = buildStubStructuredSendPayload(opts?.segments);
       const streamNonce = rt.beginStream(threadId);
       await rt.shell.invoke('chat:send', {
         threadId,
         text,
         mode: rt.composerMode,
+        ...structured,
         ...(opts?.modelIdOverride ? { modelId: opts.modelIdOverride } : {}),
         streamNonce,
       });

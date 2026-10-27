@@ -11,6 +11,8 @@ import {
 import type { YunaModelBridgeStatus } from './modelBridgeCore';
 import { buildModelPickerItems } from './modelBridgeCatalog';
 import type { Translate } from './modelBridgeCatalog';
+import { stripPlatformModelsFromSnapshot } from './modelBridgePlatform';
+import { subscribeYunaModelRefresh } from './modelBridgeRefresh';
 import type { YunaPanelProps } from './types';
 
 // info 模型桥对外返回
@@ -45,6 +47,9 @@ export function useYunaModelBridge(params: {
       void ensureYunaSettingsLoaded();
     }
   }, []);
+
+  // info 订阅设置/模型变更广播，卸载时取消（多组件共享一份壳订阅）
+  useEffect(() => subscribeYunaModelRefresh(), []);
 
   // info 派生模型选择项
   const modelPickerItems = useMemo(
@@ -95,10 +100,13 @@ export function useYunaSettingsBootstrap(params: {
     }
   }, []);
 
-  // info 快照就绪后注入 yuna settings（模型/Agent/外观等域全部生效）
+  // info 订阅设置/模型变更广播，卸载时取消（多组件共享一份壳订阅）
+  useEffect(() => subscribeYunaModelRefresh(), []);
+
+  // info 快照就绪后注入 yuna settings（模型/Agent/外观等域全部生效）；平台派生条目剥离，避免回灌落盘
   useEffect(() => {
     if (state.snapshot) {
-      applyLoadedSettings?.(state.snapshot);
+      applyLoadedSettings?.(stripPlatformModelsFromSnapshot(state.snapshot));
     }
   }, [state.snapshot, applyLoadedSettings]);
 }
@@ -114,7 +122,9 @@ export {
   createYunaSettingsShell,
   ensureYunaSettingsLoaded,
   readSelectedModelId,
+  refreshYunaSettings,
   sendWithSelectedModel,
   setYunaDefaultModel,
 } from './modelBridgeCore';
+export { subscribeYunaModelRefresh } from './modelBridgeRefresh';
 export { buildModelPickerItems, resolveDefaultModel } from './modelBridgeCatalog';

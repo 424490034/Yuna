@@ -11,6 +11,9 @@ export type I18nContextValue = ReturnType<typeof useI18n>;
 export { AppShellProviders } from './components/shell/appShellContexts';
 export { useSettings } from './hooks/useSettings';
 export type { LoadedSettingsSnapshot } from './hooks/useSettings';
+// 主应用嵌入桥复用平台模型目录桥接（避免深链 IDE 内部模块，保持同一实现口径）
+export { fetchOpenClawModelBridge } from './components/settings/openclawModelBridge';
+export type { OpenClawModelBridgeData } from './components/settings/openclawModelBridge';
 export { useWorkspaceManager } from './hooks/useWorkspaceManager';
 // 嵌入宿主模型桥接所需的最小模型目录能力（与设置页同一套解析语义）
 export {
