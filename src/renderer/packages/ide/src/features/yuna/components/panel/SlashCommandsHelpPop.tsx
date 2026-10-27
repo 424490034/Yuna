@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import { YunaScopedPortal } from '../../utils/YunaScopedPortal';
 import { computeClampedPopoverLayout, POPOVER_VIEW_MARGIN } from '../../utils/anchorPopoverLayout';
 import type { SlashCommandListRow } from '../../utils/composerSlashCommands';
 import { useI18n } from '../../i18n';
@@ -61,39 +61,40 @@ export function SlashCommandsHelpPop({ open, anchorRect, rows, onClose }: Props)
 		posStyle.bottom = layout.bottom;
 	}
 
-	return createPortal(
-		<div
-			ref={menuRef}
-			className="ref-slash-menu ref-slash-help-menu"
-			style={posStyle}
-			role="dialog"
-			aria-label={t('slashCmd.helpTitle')}
-		>
-			<div className="ref-slash-help-head">{t('slashCmd.helpTitle')}</div>
-			<div className="ref-slash-help-list">
-				{rows.length === 0 ? (
-					<div className="ref-slash-help-empty">{t('slashCmd.helpEmpty')}</div>
-				) : (
-					rows.map((r, i) => (
-						<div key={`${r.label}-${i}`} className="ref-slash-help-row">
-							<div className="ref-slash-help-row-label">
-								<code>{r.label}</code>
-								{r.source === 'builtin' ? (
-									<span className="ref-slash-help-badge">{t('slashCmd.helpBuiltin')}</span>
-								) : (
-									<span className="ref-slash-help-badge ref-slash-help-badge--user">
-										{t('slashCmd.helpUser')}
-									</span>
-								)}
+	return (
+		<YunaScopedPortal>
+			<div
+				ref={menuRef}
+				className="ref-slash-menu ref-slash-help-menu"
+				style={posStyle}
+				role="dialog"
+				aria-label={t('slashCmd.helpTitle')}
+			>
+				<div className="ref-slash-help-head">{t('slashCmd.helpTitle')}</div>
+				<div className="ref-slash-help-list">
+					{rows.length === 0 ? (
+						<div className="ref-slash-help-empty">{t('slashCmd.helpEmpty')}</div>
+					) : (
+						rows.map((r, i) => (
+							<div key={`${r.label}-${i}`} className="ref-slash-help-row">
+								<div className="ref-slash-help-row-label">
+									<code>{r.label}</code>
+									{r.source === 'builtin' ? (
+										<span className="ref-slash-help-badge">{t('slashCmd.helpBuiltin')}</span>
+									) : (
+										<span className="ref-slash-help-badge ref-slash-help-badge--user">
+											{t('slashCmd.helpUser')}
+										</span>
+									)}
+								</div>
+								{r.description ? (
+									<div className="ref-slash-help-row-desc">{r.description}</div>
+								) : null}
 							</div>
-							{r.description ? (
-								<div className="ref-slash-help-row-desc">{r.description}</div>
-							) : null}
-						</div>
-					))
-				)}
+						))
+					)}
+				</div>
 			</div>
-		</div>,
-		document.body
+		</YunaScopedPortal>
 	);
 }

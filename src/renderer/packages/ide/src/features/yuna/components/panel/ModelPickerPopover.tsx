@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../i18n';
+import { getYunaPopupContainer } from '../../utils/yunaPopupContainer';
 import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
 import {
 	computeModelPickerPanelLayout,
@@ -60,7 +61,7 @@ export function ModelPickerPopover({
 			setLayout(null);
 			return;
 		}
-		setContainer(anchorRef.current?.closest<HTMLElement>('.yuna-scope') ?? null);
+		setContainer(getYunaPopupContainer(anchorRef.current));
 	}, [open, anchorRef]);
 
 	// info 重算浮层位置
