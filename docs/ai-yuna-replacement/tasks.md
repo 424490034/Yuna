@@ -46,14 +46,16 @@
 - [x] P2-5 **yuna browser 动作补齐**：`playwrightTool.ts` 新增 `drag`（对照 `pageDragTool`，可复用 `humanizedActions` 的 mouse.down/up 序列）与 `dialog`（对照 `pageHandleDialogTool`，接 `page.on('dialog')`），含行为测试；并验证 `fill` 与旧逐字 `type` 的语义差异可接受
 - [x] P2-6 **核心共用模块改造（D6）**：`core/agentLifecycle.ts` / `core/promptAssembler.ts` / `core/tools/toolExecutor.ts` / `core/stream/context/{EdgeChatContextProvider,edgeSteerContinuation}.ts` / `nodeServer/server/ai/shared/streamChat.ts` / `nodeServer/router/terminal/sessions.ts` / `nodeServer/server/ai/sessions.ts` 改指 yuna 或裁剪旧分支
 - [x] P2-7 **gateway 摘除旧域 agent 依赖（D5）**：`gateway/proxyStream.ts` 依赖 `agents/SystemAiAgent` → 换 yuna 等价链路或裁剪旧分支
-- [ ] P2-7a **Gateway 客户端工具透传（P2-7 登记）**：`AiRuntimeCore.streamChat` 在 `rawTools` 非空时按其重建 ToolSet，`params.tools` 中 `converter.toAiSdkTools` 产出的客户端工具被忽略；需合并 `params.tools` 或转 `AnyAgentTool` 透传，并补网关工具调用端到端回归
-- [ ] P2-8 终端三模式分流：claude/opencode 走 yuna ACP 原生（`codeCliAcp`），resident 走 ide 轮次
+- [x] P2-7a **Gateway 客户端工具透传（P2-7 登记）**：`AiRuntimeCore.streamChat` 在 `rawTools` 非空时按其重建 ToolSet，`params.tools` 中 `converter.toAiSdkTools` 产出的客户端工具被忽略；需合并 `params.tools` 或转 `AnyAgentTool` 透传，并补网关工具调用端到端回归
+- [ ] P2-7b **core 显式 `clientTools` 参数（P2-7a 评审登记）**：给 `AiRuntimeStreamParams` 增加 `clientTools`，在 core 内与 `buildStreamToolSet` 结果合并（保留名服务端优先），替代 gateway `systemClientTools` 对私有 `this.createToolAdapter` 的代理依赖；合入后删除该代理
+- [ ] P2-7c **`rawTools` 空值单点风险（P2-7a 评审登记）**：`streamChat` 仅在 `params.rawTools` 非空时重建内置/Registry 工具集，调用方漏传 `rawTools` 会整体丢失内置工具；需在 core 统一兜底或显式断言
+- [x] P2-8 终端三模式分流：claude/opencode 走 yuna ACP 原生（`codeCliAcp`），resident 走 ide 轮次
 - [x] P2-8a **信封覆盖补齐（R19）**：`cwd`/`terminalTitle`/`sessionKey` 白名单 + `chat:editResend`/`team`/`queue` 承载均已完成
 - [ ] P2-9 浏览器域接入：yuna 内置浏览器 `screenshotPage`/`capturePage` 产物注册为 `screenshotId`；Edge 侧栏当前标签 `{url,title}` 进 `featureContext.browserTab`
 - [x] P1-14 **旧内核事件映射（阻断验收）**：pendingApprovals → 审批卡、thinking/toolParts/files/tokenUsage → 面板投影、过滤尾部空 assistant；三入口共用 helper
 - [x] P1-17 **thinking 结构化渲染（需改 packages/ide）**：yuna 持久化 `ChatMessage` 增加 `thinking` 字段，`ChatMarkdown`/消息行渲染结构化思考折叠块；完成后移除 P1-14 的引用块临时降级，统一持久化 thinking 与 live streamingStore 渲染
 - [x] P1-15 **模型与设置注入**：defaultModel/modelPickerItems/pplyLoadedSettings 在无 window.yunaShell 时的降级与桥接
-- [ ] P1-16 **模型选择浮层**：四入口宿主接 `modelPickerOpen` + 模型锚点 ref + `onModelChange` + `ModelPickerDropdown`（panelEntry 门面导出）；弹层 `getContainer` 固定到 `.yuna-scope`，避免 portal 逃逸/被其他窗口遮挡
+- [x] P1-16 **模型选择浮层**：四入口宿主接 `modelPickerOpen` + 模型锚点 ref + `onModelChange` + `ModelPickerDropdown`（panelEntry 门面导出）；弹层 `getContainer` 固定到 `.yuna-scope`，避免 portal 逃逸/被其他窗口遮挡
 - [ ] P1-16b **Composer 其余浮层装配**：从 panelEntry 暴露 +/@/斜杠/知识库/技能/图片/拖拽所需门面
 - [ ] P1-17b 门审批续跑写 thinking：`persistResumedTurn` / `replayPartsIntoBuilder` 当前丢弃 reasoning（P1-17 登记）
 - [x] P2-5b dialog 预注册与队列：page 级监听/队列、全动作让出、fill/navigate/drag 赛跑（hover/scroll 过程弹窗接受风险）
