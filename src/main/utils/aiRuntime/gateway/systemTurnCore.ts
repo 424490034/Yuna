@@ -15,6 +15,7 @@ import { assembleSystemPrompt } from '../core/promptAssembler';
 import { createSpawnSubagentTool } from '../../../ai/tools/builtins/SpawnSubagentTool';
 import type { AnyAgentTool } from '../../ai/tools/_shared/toolTypes';
 import { compressSystemContext } from './systemContextCompression';
+import { createClientToolCore } from './systemClientTools';
 import { aiLogger } from '../../logger';
 
 // info 网关透传的生成参数（与系统 Agent 的 chatOptions 字段一致）
@@ -45,7 +46,7 @@ export interface SystemTurnParams {
   systemPrompt: string;
   // info 用户消息（支持多模态）
   userMessage: UserMessageContent;
-  // info 工具集
+  // info 客户端工具集（与核心内置/MCP/自定义工具合并，同名客户端优先）
   tools: ToolSet;
   // info 中止信号
   signal?: AbortSignal;
@@ -93,19 +94,12 @@ function injectSpawnSubagentTool(rawTools?: AnyAgentTool[]): AnyAgentTool[] {
   ];
 }
 
-// info 构建系统工具集（内置工具 + 自定义工具，经全局 ToolRegistry 选择）
-export function createSystemToolSet(
-  rawTools: AnyAgentTool[],
-  config: AIAssistantRuntimeConfig,
-): ToolSet {
-  return getAiRuntimeCore().createToolAdapter(rawTools, config);
-}
-
 // info 执行一轮系统对话（等价于原系统 Agent 的非 plan 分支）
 export async function streamSystemTurn(
   params: SystemTurnParams,
 ): Promise<SystemTurnResult> {
-  const core = getAiRuntimeCore();
+  // info 客户端工具通过核心适配器代理叠加，避免核心 rawTools 重建时丢失 params.tools
+  const core = createClientToolCore(getAiRuntimeCore(), params.tools);
   const options = params.options;
 
   // info 多模态内容取纯文本用于估算与提示词组装

@@ -22,11 +22,9 @@ jest.mock('../../core/resolveAIAssistantRuntimeConfig', () => ({
 
 // info 系统轮次装配层 mock 句柄
 const mockStreamSystemTurn = jest.fn();
-const mockCreateSystemToolSet = jest.fn();
 
 jest.mock('../systemTurnCore', () => ({
   streamSystemTurn: (...args: unknown[]) => mockStreamSystemTurn(...args),
-  createSystemToolSet: (...args: unknown[]) => mockCreateSystemToolSet(...args),
 }));
 
 // info 消息转换/流适配器 mock 句柄
@@ -199,7 +197,6 @@ describe('processMessage 系统轮次接入', () => {
     mockCreateConverter.mockReturnValue(converter);
     mockCreateAdapter.mockReturnValue(adapter);
     mockGetFormatter.mockReturnValue(formatter);
-    mockCreateSystemToolSet.mockReturnValue({});
   });
 
   // info 流式成功路径：至少一个 chunk 与完成标记

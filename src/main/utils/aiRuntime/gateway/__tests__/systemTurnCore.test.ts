@@ -11,6 +11,11 @@ jest.mock('../../../logger', () => ({
   },
 }));
 
+// info 工具注册表 mock 句柄（冲突来源查询）
+jest.mock('../../core/tools', () => ({
+  getToolRegistry: () => ({ getByName: () => undefined }),
+}));
+
 // info 核心运行时 mock 句柄
 const mockStreamChat = jest.fn();
 const mockCreateToolAdapter = jest.fn();
@@ -47,11 +52,7 @@ jest.mock('../../../../ai/tools/builtins/SpawnSubagentTool', () => ({
 import type { ModelMessage, ToolSet } from 'ai';
 import type { AnyAgentTool } from '../../../ai/tools/_shared/toolTypes';
 import type { AIAssistantRuntimeConfig } from '../../core/types';
-import {
-  createSystemToolSet,
-  streamSystemTurn,
-  type SystemTurnOptions,
-} from '../systemTurnCore';
+import { streamSystemTurn, type SystemTurnOptions } from '../systemTurnCore';
 
 // info 测试用运行时配置
 const runtimeConfig: AIAssistantRuntimeConfig = {
@@ -204,24 +205,5 @@ describe('streamSystemTurn', () => {
         runtimeConfig,
       }),
     ).rejects.toBe(failure);
-  });
-});
-
-describe('createSystemToolSet', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-  });
-
-  // info 工具集构建委托给核心运行时
-  it('委托核心 createToolAdapter', () => {
-    // info 核心返回的工具集
-    const toolSet: ToolSet = {};
-    mockCreateToolAdapter.mockReturnValue(toolSet);
-
-    // info 构建工具集
-    const result = createSystemToolSet([], runtimeConfig);
-
-    expect(mockCreateToolAdapter).toHaveBeenCalledWith([], runtimeConfig);
-    expect(result).toBe(toolSet);
   });
 });

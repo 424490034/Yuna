@@ -7,12 +7,7 @@
 
 import { aiLogger } from '../../logger';
 import { resolveRuntimeConfigForAccount } from '../core/resolveAIAssistantRuntimeConfig';
-import {
-  createSystemToolSet,
-  streamSystemTurn,
-  type SystemTurnOptions,
-} from './systemTurnCore';
-import type { AnyAgentTool } from '../../ai/tools/_shared/toolTypes';
+import { streamSystemTurn, type SystemTurnOptions } from './systemTurnCore';
 import type { ModelMessage, ToolSet, ToolChoice, UIMessage, UIMessageChunk } from 'ai';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -352,12 +347,9 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
     vendorId: providerRuntimeConfig.vendorId,
   };
 
-  // 构建工具适配器（内置工具 + 客户端透传工具）
-  const rawTools: AnyAgentTool[] = [];
-  const builtinToolSet = createSystemToolSet(rawTools, runtimeConfig);
-  const toolSet: ToolSet = clientToolSet
-    ? { ...builtinToolSet, ...clientToolSet }
-    : builtinToolSet;
+  // info 仅透传客户端工具，内置工具由系统轮次装配层在核心适配器代理中合并
+  // info 避免提前按默认作用域构建内置工具集，覆盖核心的附件/绘画门控与延迟曝光决策
+  const toolSet: ToolSet = clientToolSet ?? {};
 
   // info P0-2 组装透传给系统轮次的生成参数
   const chatOptions: SystemTurnOptions = {
@@ -528,7 +520,7 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
             signal: combinedSignal,
             contextMessages,
             runtimeConfig,
-            rawTools,
+            rawTools: [],
             options: chatOptions,
           });
 
@@ -741,7 +733,7 @@ async function handleMessage(config: MessageConfig): Promise<Response> {
       signal,
       contextMessages,
       runtimeConfig,
-      rawTools,
+      rawTools: [],
       options: chatOptions,
     });
 
