@@ -86,6 +86,8 @@ export interface AIAssistantRuntimeConfig {
   // info L6: 多 API Key 池（可选）— 启用后 429/配额超限时自动轮转
   // info 优先于 apiKey 使用；若为空则降级到单 Key 模式
   apiKeys?: string[];
+  // info 主 Key 回收开关（opt-in，默认关）：开启后轮转出去的流量在主 Key 排名胜出（恢复健康）时回切
+  rotationReclaimPrimaryKey?: boolean;
   // info API 协议
   apiProtocol:
     | 'openai-completions'

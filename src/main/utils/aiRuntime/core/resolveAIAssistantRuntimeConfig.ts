@@ -302,6 +302,10 @@ export async function resolveAIAssistantRuntimeConfig(): Promise<AIAssistantRunt
     baseUrl,
     apiKey,
     ...(apiKeys ? { apiKeys } : {}),
+    // info 主 Key 回收（opt-in）：账户声明开启时透传给鉴权轮转层
+    ...(account.metadata?.rotationReclaimPrimaryKey === true
+      ? { rotationReclaimPrimaryKey: true }
+      : {}),
     apiProtocol,
     headers: account.headers,
     proxyUrl: account.proxyUrl,
@@ -445,6 +449,10 @@ export async function resolveRuntimeConfigForAccount(
     baseUrl,
     apiKey,
     ...(accountApiKeys ? { apiKeys: accountApiKeys } : {}),
+    // info 主 Key 回收（opt-in）：账户声明开启时透传给鉴权轮转层
+    ...(account.metadata?.rotationReclaimPrimaryKey === true
+      ? { rotationReclaimPrimaryKey: true }
+      : {}),
     apiProtocol,
     headers: account.headers,
     proxyUrl: account.proxyUrl,

@@ -36,7 +36,10 @@ import {
   withProviderConcurrencyFetch,
 } from '../ide/chat/providerConcurrencyCore';
 // info 鉴权池轮转（凭据失败时切换同端点兄弟账户）
-import { withAuthKeyRotation } from './authRotationFetch';
+import {
+  withAuthKeyRotation,
+  type AuthRotationOptions,
+} from './authRotationFetch';
 import {
   fetchWithHeadersTimeout,
   isRetryableTransportError,
@@ -63,6 +66,8 @@ export interface NativeLanguageModelConfig {
   apiKey: string;
   // info 鉴权池候选 Key（同端点兄弟账户；缺省单 Key）
   apiKeys?: readonly string[];
+  // info 主 Key 回收开关（opt-in，默认关）：开启后轮转出去的流量在主 Key 排名胜出时回切
+  rotationReclaimPrimaryKey?: boolean;
   baseUrl: string;
   headers?: Record<string, string>;
   provider: string;
@@ -451,7 +456,7 @@ export function resolveFetchFn(
   proxyNoProxy?: string[],
   providerId?: string,
   apiKeys?: readonly string[],
-  onAccountSwitch?: (fromKey: string, toKey: string) => void,
+  rotation?: AuthRotationOptions,
 ): FetchFunction {
   // info 无代理配置：保持零开销直连 customFetch（行为与历史版本完全一致）
   const hasProxy = Boolean(proxyUrl?.trim());
@@ -468,9 +473,7 @@ export function resolveFetchFn(
   // info 多凭据轮转：凭据失败时在同端点账户间切换（单 Key 时原样透传）
   const authFetch =
     providerId && apiKeys && apiKeys.length > 1
-      ? (withAuthKeyRotation(providerId, apiKeys, rawFetch, {
-          onAccountSwitch,
-        }) as FetchFunction)
+      ? (withAuthKeyRotation(providerId, apiKeys, rawFetch, rotation) as FetchFunction)
       : rawFetch;
   // info provider 并发闸门：缺省上限生效，环境变量可覆盖；排队期透传中止信号
   const baseFetch = providerId
@@ -560,9 +563,15 @@ export function createNativeLanguageModel(
     config.proxyNoProxy,
     config.provider,
     config.apiKeys,
-    () => {
-      // info 账号切换：清理该 provider 已注册的账号级状态，未注册时无副作用
-      resetRegisteredAccountScopedState(config.provider);
+    {
+      onAccountSwitch: () => {
+        // info 账号切换：清理该 provider 已注册的账号级状态，未注册时无副作用
+        resetRegisteredAccountScopedState(config.provider);
+      },
+      // info 主 Key 回收（opt-in）：账户声明开启时传给轮转层，默认关零变化
+      ...(config.rotationReclaimPrimaryKey === true
+        ? { reclaimPrimaryKey: true }
+        : {}),
     },
   );
 
