@@ -42,7 +42,7 @@
   - **保留清单**：`codeCli/**`（yuna 共用）、`gateway/**`、`observability/**`、`mcp/**`、`channels/**`（OpenClaw 渠道）、`edge/edgeIpc/**`（Edge 浏览器本体）、`runtimes/dsh/**`
 - **浏览器入口**：页面理解由 yuna 内置浏览器主导，Edge 侧栏只传当前标签 URL/标题作为上下文。
 - **数据层**：**历史会话直接丢弃**；四入口统一持久化到 yuna thread；侧边栏入口按当前上下文（终端 cwd / Edge 标签 / 壁纸目录）自动绑定 project root，可在面板头部切换。
-- **管理页**：13 个 AI 管理页数据源全量切换至 yuna；`executionMode` / `planModelId` / `planSessionId` 配置项下线。
+- **管理页**：13 个 AI 管理页数据源全量切换至 yuna；**基线核对：FeatureSettings 本无执行模式配置**（入口在 composer `executionModeTool`，随 `ai/shared` 在 P4-4 退场），页面侧只补回归测试。
 - **清退**：删除 `components/ai/shared` 及四个入口的旧 AI 实现与其失效引用。
 
 ## Non-Goals（非范围）

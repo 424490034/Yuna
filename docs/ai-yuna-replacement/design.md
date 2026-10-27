@@ -160,7 +160,7 @@ yuna `aiRuntime/ide/browser/playwrightTool.ts` 现支持 16 个 action：
 | 管理页 | 依赖旧体系的部分 | 处置 |
 |---|---|---|
 | AgentManager | `agents/{featureAgent,shared}` 配置 + `AgentChatContent`（ai/shared 5 处） | agent 配置迁 yuna 设置；聊天内容迁 yuna 面板 |
-| FeatureSettings | `featureChatParams` 的 `executionMode`（default/plan/auto/explore/ask）+ planModelId/planSessionId | 迁 yuna 执行模式（`executionModeTool` 等价物），plan 契约随旧体系退场 |
+| FeatureSettings | 仅 Feature 开关（`disableAll` + `features{name,enabled}`，nodeServer `FeatureListSettings/Update/SetDisableAll/Reset`）；**基线核对：本页无 `executionMode`/`planModelId`/`planSessionId`**。执行模式入口在 composer `executionModeTool`（持久化 `claude_permission_mode`） | 本页无需下线源码，补回归测试锁定；执行模式随 `ai/shared` 在 P4-4 退场 |
 | TraceSettings | `observability/core/AiTurnTrace` | 保留底座，指标源切到 ide 轮次 |
 | CodeCli | `codeCli/**`（**yuna 共用，不可删**）+ deepSeekHarness | 仅切数据源 |
 | Translate / Gateway / Channels / McpManager / PromptManager / SkillManager / LocalModel / FileProcessor / Channels | 弱依赖 | 逐个回归 |

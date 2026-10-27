@@ -58,8 +58,8 @@
 - [ ] P3-2 项目/线程操作：新建、切换、重命名、删除；空态欢迎
 - [ ] P3-3 与 IDE 操作一致性核对（同一 thread 在操作台与 yuna IDE 双侧可见可续聊）
 - [ ] P3-4 旧 OperatingFloor 对 `ai/shared` 的 10 处引用摘除
-- [ ] P3-5 **13 管理页全量切数据源**：AgentManager（agent 配置迁 yuna 设置 + 聊天内容迁 yuna 面板）、FeatureSettings（`executionMode` / `planModelId` / `planSessionId` 下线）、TraceSettings（指标源切 ide 轮次）、CodeCli（仅切数据源，实现共用不可删）、其余 9 页逐个切源与回归
-- [ ] P3-6 切源分批：先 AgentManager / FeatureSettings / TraceSettings 三页回归通过，再推进其余 10 页
+- [ ] P3-5 **13 管理页全量切数据源**：AgentManager（agent 配置迁 yuna 设置 + 聊天内容迁 yuna 面板）、FeatureSettings（基线核对：本页无 `executionMode`/`planModelId`/`planSessionId`，回归护栏已完成）、TraceSettings（指标源切 ide 轮次）、CodeCli（仅切数据源，实现共用不可删）、其余 9 页逐个切源与回归
+- [ ] P3-6 切源分批：先 AgentManager / FeatureSettings（回归护栏）/ TraceSettings 三页通过，再推进其余 10 页
 
 ## Phase 4：清退与回归
 
