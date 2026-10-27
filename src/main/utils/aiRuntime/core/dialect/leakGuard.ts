@@ -89,6 +89,10 @@ export function findLeaks(text: string): LeakSegment[] {
     for (const [open, close] of profile.wrappers ?? []) {
       collectPairs(text, open, close, 'tool-call-block', raw);
     }
+    // info 原生标记对：异构方言回落运行期的泄漏修复（不参与解码与半帧保留）
+    for (const [open, close] of profile.leakMarkers ?? []) {
+      collectPairs(text, open, close, 'tool-call-block', raw);
+    }
   }
   collectPairs(text, DIALECT_MARKERS.catalogOpen, DIALECT_MARKERS.catalogClose, 'catalog-block', raw);
   return mergeSegments(raw).map((segment) => ({

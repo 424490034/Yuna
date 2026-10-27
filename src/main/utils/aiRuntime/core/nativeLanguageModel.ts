@@ -15,6 +15,8 @@ import { resetRegisteredAccountScopedState } from './providerSessionStateCore';
 import { aiLogger } from '../../logger';
 import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTypes';
 import { AiRuntimeError, type ModelCapabilities } from './types';
+// info in-band 方言解析（supportsTools=false 时按厂商/模型解析历史编码方言）
+import { resolveDialectIdForModel, type DialectId } from './dialect/types';
 import {
   prepareRuntimeExtraParams,
   resolveRuntimeThinkingProfile,
@@ -522,6 +524,14 @@ function resolveReasoningEffort(
   });
 }
 
+// info in-band 历史编码方言解析：仅无原生工具能力的模型启用（能力位声明驱动，其余路径零变化）
+function resolveInlineHistoryDialect(config: NativeLanguageModelConfig): DialectId | undefined {
+  if (config.capabilities?.supportsTools !== false) {
+    return undefined;
+  }
+  return resolveDialectIdForModel(config.provider, config.modelId);
+}
+
 export function createNativeLanguageModel(
   config: NativeLanguageModelConfig,
 ): LanguageModelV3 {
@@ -580,7 +590,19 @@ export function createNativeLanguageModel(
     supportedUrls: {},
 
     async doGenerate(options: LanguageModelV3CallOptions) {
-      const body = buildChatCompletionsBody(config.modelId, options, false, config.capabilities, config.streamIncludeUsage, config.credentialRedaction);
+      const body = buildChatCompletionsBody(
+        config.modelId,
+        options,
+        false,
+        config.capabilities,
+        config.streamIncludeUsage,
+        config.credentialRedaction,
+        (() => {
+          // info in-band 方言声明：supportsTools=false 时历史 tool_calls 以文本回放
+          const dialectId = resolveInlineHistoryDialect(config);
+          return dialectId ? { dialectId } : undefined;
+        })(),
+      );
       const reasoningEffort = resolveReasoningEffort(options, config);
       if (reasoningEffort && config.capabilities?.supportsReasoning !== false) {
         body.reasoning_effort = reasoningEffort;
@@ -658,7 +680,19 @@ export function createNativeLanguageModel(
     },
 
     async doStream(options: LanguageModelV3CallOptions) {
-      const body = buildChatCompletionsBody(config.modelId, options, true, config.capabilities, config.streamIncludeUsage, config.credentialRedaction);
+      const body = buildChatCompletionsBody(
+        config.modelId,
+        options,
+        true,
+        config.capabilities,
+        config.streamIncludeUsage,
+        config.credentialRedaction,
+        (() => {
+          // info in-band 方言声明：supportsTools=false 时历史 tool_calls 以文本回放
+          const dialectId = resolveInlineHistoryDialect(config);
+          return dialectId ? { dialectId } : undefined;
+        })(),
+      );
       const reasoningEffort = resolveReasoningEffort(options, config);
       if (reasoningEffort && config.capabilities?.supportsReasoning !== false) {
         body.reasoning_effort = reasoningEffort;

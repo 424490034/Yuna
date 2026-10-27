@@ -84,7 +84,8 @@ export function encodeToolCall(call: DialectToolCall, dialectId: DialectId = 'yu
   const rawArgs = typeof call.args === 'string' ? call.args : JSON.stringify(call.args ?? {});
   const args = escapeDialectText(rawArgs, profile);
   if (profile.shape === 'json-tag') {
-    return `${profile.callOpen}${JSON.stringify({ name: call.name, arguments: args })}\n${profile.callClose}`;
+    // info 标签形状参数以原始 JSON 嵌入：构造键名后手动拼接，避免二次 JSON 编码
+    return `${profile.callOpen}{"name":"${call.name}","arguments":${args}}\n${profile.callClose}`;
   }
   if (profile.shape === 'deepseek-token') {
     return `${profile.callOpen}${call.name}${profile.argSeparator}${args}${profile.callClose}`;
