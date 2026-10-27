@@ -3,7 +3,8 @@
  *
  * 口径：
  * - 按维度（模型 / 会话 / 用途）累加用量与成本；
- * - 成本 = 输入 token × 单价 + 输出 token × 单价（单价按模型登记，缺省 0）；
+ * - 成本 = 输入 × 输入单价 + 输出 × 输出单价 + 缓存读/写 × 各自单价（单价按模型登记，缺省 0）；
+ * - 提供解析器时优先采用（如定价目录的去重输入口径），未给出回落内置算法；
  * - 归因总和必须等于总量（一致性可校验），不一致时如实报告差额。
  */
 
@@ -21,6 +22,8 @@ export interface CostUsageSample {
   outputTokens?: number;
   /** 缓存读取 token（可选） */
   cacheReadTokens?: number;
+  /** 缓存写入 token（可选，缺省按 0 计） */
+  cacheWriteTokens?: number;
 }
 
 /** 单价（每 100 万 token 的金额） */
@@ -31,6 +34,8 @@ export interface ModelPrice {
   outputPerMillion: number;
   /** 缓存读取单价（可选，缺省同输入） */
   cacheReadPerMillion?: number;
+  /** 缓存写入单价（可选，缺省按 0 计，与既有口径一致） */
+  cacheWritePerMillion?: number;
 }
 
 /** 归因条目 */
@@ -43,6 +48,8 @@ export interface CostAttributionEntry {
   outputTokens: number;
   /** 缓存读取 token */
   cacheReadTokens: number;
+  /** 缓存写入 token */
+  cacheWriteTokens: number;
   /** 金额 */
   cost: number;
 }
@@ -78,8 +85,28 @@ function costOf(sample: CostUsageSample, price: ModelPrice | undefined): number 
   const input = Math.max(0, sample.inputTokens ?? 0);
   const output = Math.max(0, sample.outputTokens ?? 0);
   const cacheRead = Math.max(0, sample.cacheReadTokens ?? 0);
+  const cacheWrite = Math.max(0, sample.cacheWriteTokens ?? 0);
   const cachePrice = price.cacheReadPerMillion ?? price.inputPerMillion;
-  return (input * price.inputPerMillion + output * price.outputPerMillion + cacheRead * cachePrice) / 1_000_000;
+  // info 缓存写单价缺省按 0 计（与既有口径一致），显式登记时才计价
+  const cacheWritePrice = price.cacheWritePerMillion ?? 0;
+  return (
+    (input * price.inputPerMillion +
+      output * price.outputPerMillion +
+      cacheRead * cachePrice +
+      cacheWrite * cacheWritePrice) /
+    1_000_000
+  );
+}
+
+/** 成本归因选项（可选解析器：目录命中时按目录口径计价） */
+export interface CostAttributionOptions {
+  /** 单条样本成本解析器（返回 undefined 时回落内置算法） */
+  costResolver?: (sample: CostUsageSample) => number | undefined;
+}
+
+/** 桶初始化字段 */
+function emptyEntry(key: string): CostAttributionEntry {
+  return { key, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, cost: 0 };
 }
 
 /** 累加到桶 */
@@ -89,16 +116,11 @@ function accumulate(
   sample: CostUsageSample,
   cost: number,
 ): void {
-  const entry = buckets.get(key) ?? {
-    key,
-    inputTokens: 0,
-    outputTokens: 0,
-    cacheReadTokens: 0,
-    cost: 0,
-  };
+  const entry = buckets.get(key) ?? emptyEntry(key);
   entry.inputTokens += Math.max(0, sample.inputTokens ?? 0);
   entry.outputTokens += Math.max(0, sample.outputTokens ?? 0);
   entry.cacheReadTokens += Math.max(0, sample.cacheReadTokens ?? 0);
+  entry.cacheWriteTokens += Math.max(0, sample.cacheWriteTokens ?? 0);
   entry.cost += cost;
   buckets.set(key, entry);
 }
@@ -113,28 +135,30 @@ function toSorted(buckets: Map<string, CostAttributionEntry>): CostAttributionEn
  *
  * @param samples 用量样本
  * @param prices 模型单价表
+ * @param options 可选配置（成本解析器）
  * @returns 归因结论（含一致性校验）
  */
 export function attributeCosts(
   samples: readonly CostUsageSample[],
   prices: Readonly<Record<string, ModelPrice>>,
+  options?: CostAttributionOptions,
 ): CostAttributionResult {
-  const total: CostAttributionEntry = {
-    key: 'total',
-    inputTokens: 0,
-    outputTokens: 0,
-    cacheReadTokens: 0,
-    cost: 0,
-  };
+  const total: CostAttributionEntry = emptyEntry('total');
   const byModel = new Map<string, CostAttributionEntry>();
   const byThread = new Map<string, CostAttributionEntry>();
   const byPurpose = new Map<string, CostAttributionEntry>();
 
   for (const sample of samples) {
-    const cost = costOf(sample, prices[sample.modelId]);
+    // info 解析器优先（目录口径），未给出时按单价表内置算法
+    const resolved = options?.costResolver?.(sample);
+    const cost =
+      typeof resolved === 'number' && Number.isFinite(resolved)
+        ? resolved
+        : costOf(sample, prices[sample.modelId]);
     total.inputTokens += Math.max(0, sample.inputTokens ?? 0);
     total.outputTokens += Math.max(0, sample.outputTokens ?? 0);
     total.cacheReadTokens += Math.max(0, sample.cacheReadTokens ?? 0);
+    total.cacheWriteTokens += Math.max(0, sample.cacheWriteTokens ?? 0);
     total.cost += cost;
     accumulate(byModel, sample.modelId, sample, cost);
     accumulate(byThread, sample.threadId ?? '(unknown)', sample, cost);
