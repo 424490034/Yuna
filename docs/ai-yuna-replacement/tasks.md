@@ -117,4 +117,4 @@
 
 
 
-- [ ] P2-12a-pre 主窗口/terminalIntegration 登记为 yuna 窗口（方案 A，事件投递前置）
+- [x] P2-12a-pre 主窗口/terminalIntegration 登记为 yuna 窗口（方案 A，事件投递前置）
