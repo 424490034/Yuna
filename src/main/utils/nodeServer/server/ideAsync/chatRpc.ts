@@ -2097,6 +2097,8 @@ function attachSubAgentLiveOutput(
       background: true,
       // info 状态随任务收敛：running/waiting_input/completed/failed/stopped 直透，不再依附主轮会话条目
       status: view.status,
+      // info 只读会话标记透传（渲染层只读徽标数据源；普通任务缺省不写字段）
+      ...(view.readOnly === true ? { readOnly: true } : {}),
       // info 输出摘要直透（此前写死空串，快照契约缩水点）
       lastOutputSummary: view.lastOutputSummary,
       lastInputSummary:

@@ -34,6 +34,8 @@ export function createSubAgentRecordProvider(registry: SubAgentRegistry, threadI
 					liveOutput: task.liveOutput,
 					// info 墓碑/被取代标记（读路径给 superseded 横幅）
 					superseded: task.status === 'stopped',
+					// info 只读会话标记透传（只读聚焦会话任务为 true）
+					...(view.readOnly === true ? { readOnly: true } : {}),
 				};
 			});
 		},
@@ -49,6 +51,8 @@ export function createSubAgentRecordProvider(registry: SubAgentRegistry, threadI
 				result: view.result,
 				liveOutput: task.liveOutput,
 				superseded: task.status === 'stopped',
+				// info 只读会话标记透传（只读聚焦会话任务为 true）
+				...(view.readOnly === true ? { readOnly: true } : {}),
 			};
 		},
 	};
