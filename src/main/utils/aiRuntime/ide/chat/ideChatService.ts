@@ -328,6 +328,8 @@ import {
   appendPendingSteer,
   appendStepMessages,
 } from './contextEntries/stepLedger';
+// info 轮次前置检查点管线：轮次发送基线就绪后逐步骤核验并落检查点（默认关闭）
+import { parseTurnPrewalkConfig, runTurnPrewalk } from './prewalk/prewalkCore';
 // info 派生后预算重算：轮内压缩/裁剪改变派生视图后按区段增量重估（不整段重算历史）
 import {
   projectStepEstimateItem,
@@ -14737,6 +14739,27 @@ export async function runIdeChatTurn(
           anthropicMessageCacheOpts,
         ) as typeof messages)
       : redactedMessages;
+    // info 轮次前置检查点管线（默认关闭）：开启后逐步骤执行核验并落检查点，失败不阻断主轮；
+    // info 挂在真实轮次前置路径：发送基线（账本 + 缓存前消息）就绪后、首个模型请求前执行
+    const prewalkConfig = parseTurnPrewalkConfig(readAgentSettingsSnapshot().turnPrewalk);
+    if (prewalkConfig.enabled) {
+      await runTurnPrewalk({
+        config: prewalkConfig,
+        context: {
+          threadId,
+          modelId: resolution.config.modelId,
+          vendorId: resolution.config.vendorId,
+          entries: contextEntries,
+          sendMessages: cacheMessages,
+          systemText: cacheSystemText,
+          contextWindowTokens:
+            typeof budgetWindow === 'number' && budgetWindow > 0
+              ? budgetWindow
+              : contextWindowTokens,
+          maxOutputTokens,
+        },
+      });
+    }
     // info 官方 count_tokens 端点注入：Anthropic 协议且具备凭据时启用；
     // info system / tools 与常规轮同源，保证预算临界复核口径一致
     configureOfficialEndpoint(
