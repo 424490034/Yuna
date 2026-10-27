@@ -5,7 +5,7 @@
 ## Phase 0：技术验证（spike，不写产品代码）
 
 - [x] P0-1 编写 `.yuna-scope` 作用域化脚本（postcss）：类选择器前缀、`html/body/*` 重置剥离、`:root[data-ui-style]` 变量选择器改写、`.ant-*` 前缀化，输出选择器统计报告
-- [ ] P0-2 冲突检测：改写产物与 `src/renderer/index.css`、Tailwind 工具类做选择器交集比对，产出残留冲突清单并处理
+- [x] P0-2 冲突检测：改写产物与 `src/renderer/index.css`、Tailwind 工具类做选择器交集比对，产出残留冲突清单并处理
 - [x] P0-3 核对字体：主应用 `index.tsx` 的 `@fontsource/inter` 引入情况，决定复用或补引
 - [ ] P0-4 `AgentChatPanel` 挂载 PoC：在终端抽屉内以 `.yuna-scope` 根 + I18nContext 包装渲染，验证样式完整、无主应用观感污染（含面板内 antd 实例）
 - [x] P0-5 盘点 `AgentChatPanel` 实际 import 闭包（`useAgentChatPanelProps` 组装链），确认 shell context（`appShellContexts` 等）依赖点与 props 替代方案
@@ -30,10 +30,10 @@
 ### 主应用侧（src/renderer/src）
 
 - [ ] P1-4 落地 `.yuna-scope` 构建期生成（虚拟模块）+ 面板根 `yuna-scope` 包装组件（固定 `data-ui-style="mac-codex"`，`data-color-scheme` 跟随主应用 `Theme.White/Dark`）
-- [ ] P1-5 终端抽屉改写：`TerminalAiDrawer` 适配器重写为 `AgentChatPanel` 挂载（模式选择器走 `senderPrefix`、终端快捷指令走 `aboveMessages`），保留 `ResizableAiDrawer` 壳与宽度记忆
+- [x] P1-5 终端抽屉改写：`TerminalAiDrawer` 适配器重写为 `AgentChatPanel` 挂载（模式选择器走 `senderPrefix`、终端快捷指令走 `aboveMessages`），保留 `ResizableAiDrawer` 壳与宽度记忆
 - [ ] P1-6 壁纸抽屉改写：`WallpaperAiDrawer` 适配器重写（快捷指令 + 标题定制）
 - [ ] P1-7 Edge 侧栏改写：`AiSidebar` 摘除元素选择/高亮/截图模块（二期归档），改为 `AgentChatPanel` + 当前标签 URL/标题上下文
-- [ ] P1-8 快捷指令欢迎屏组件移植（旧 `promptGroups` → 面板空态/`aboveMessages`）
+- [x] P1-8 快捷指令欢迎屏组件移植（旧 `promptGroups` → 面板空态/`aboveMessages`）
 - [ ] P1-9 四入口 loading 态与错误态核对（后端请求期间按钮/触发元素强制 loading，项目规则）
 - [ ] P1-10 上下文项目绑定：`useContextProject`（终端 cwd / Edge 标签 / 壁纸目录）+ 面板头部项目切换
 
@@ -42,13 +42,16 @@
 - [ ] P2-1 `chatRpc.ts`：`FeatureEnvelope` payload 解析与白名单校验（先写 Jest）
 - [ ] P2-2 `chatRpc.ts`：`featureType` 路由实现——全部 featureType 走 `runIdeChatTurn`，`featureContext` 进 `turnContext`（先写事件契约测试）
 - [x] P2-3 **terminal 域行为重建**：三模式系统提示词（resident/claude/opencode 三个 md）迁 ide 侧 + cwd/terminalTitle 上下文拼接 + `terminalTools`(10.3KB) 接入 ide 工具集 + `terminalIpcBridge`(6.9KB) 快照注入（复用既有 `terminalSnapshot` 管线）
-- [ ] P2-4 **wallpaper 域行为重建**：系统提示词迁 ide 侧 + 5 个壁纸工具（`ai/tools/wallpaper/*`，实现不删）注册进 ide 工具集
+- [x] P2-4 **wallpaper 域行为重建**：系统提示词迁 ide 侧 + 5 个壁纸工具（`ai/tools/wallpaper/*`，实现不删）注册进 ide 工具集
 - [x] P2-5 **yuna browser 动作补齐**：`playwrightTool.ts` 新增 `drag`（对照 `pageDragTool`，可复用 `humanizedActions` 的 mouse.down/up 序列）与 `dialog`（对照 `pageHandleDialogTool`，接 `page.on('dialog')`），含行为测试；并验证 `fill` 与旧逐字 `type` 的语义差异可接受
 - [ ] P2-6 **核心共用模块改造（D6）**：`core/agentLifecycle.ts` / `core/promptAssembler.ts` / `core/tools/toolExecutor.ts` / `core/stream/context/{EdgeChatContextProvider,edgeSteerContinuation}.ts` / `nodeServer/server/ai/shared/streamChat.ts` / `nodeServer/router/terminal/sessions.ts` / `nodeServer/server/ai/sessions.ts` 改指 yuna 或裁剪旧分支
 - [ ] P2-7 **gateway 摘除旧域 agent 依赖（D5）**：`gateway/proxyStream.ts` 依赖 `agents/SystemAiAgent` → 换 yuna 等价链路或裁剪旧分支
 - [ ] P2-8 终端三模式分流：claude/opencode 走 yuna ACP 原生（`codeCliAcp`），resident 走 ide 轮次
-- [ ] P2-8a **信封覆盖补齐（R19）**chat:editResend/	eam/queue；另需补 cwd/	erminalTitle/sessionKey 白名单：`chat:editResend`、`chat:send` 的 `mode='team'` 分支、`queue:enqueue` 出队重建均需校验并承载 `featureContext`，补端到端用例
+- [ ] P2-8a **信封覆盖补齐（R19）**：cwd/	erminalTitle/sessionKey 白名单已补；仍待 chat:editResend/	eam/queue 承载信封：`chat:editResend`、`chat:send` 的 `mode='team'` 分支、`queue:enqueue` 出队重建均需校验并承载 `featureContext`，补端到端用例
 - [ ] P2-9 浏览器域接入：yuna 内置浏览器 `screenshotPage`/`capturePage` 产物注册为 `screenshotId`；Edge 侧栏当前标签 `{url,title}` 进 `featureContext.browserTab`
+- [ ] P1-12 **antd 弹层作用域收敛**：面板内 Select/Dropdown/Modal 设 getPopupContainer 到 .yuna-scope，避免 portal 逃逸作用域
+- [ ] P1-13 **面板失败态与配色**：生成失败的空 assistant 气泡改为错误提示/重试；浅色面板叠暗色抽屉壳的配色统一
+- [ ] P1-11 **终端抽屉能力补齐**：thinking/toolParts/files/tokenUsage 投影、附件/图片、模型选择、消息重发、Shift+Tab loading、尾部空 assistant 过滤（B3 登记）
 - [ ] P2-10 模型选择对表：四入口新面板模型/知识库选择读 yuna 设置（`useSettings` / `modelCatalog`），确认与管理页 openclaw 配置并存行为
 - [ ] P2-11 知识库 / 技能 / 联网开关逐项对表（yuna composer 原生能力核验，缺口清单）
 
@@ -65,7 +68,7 @@
 
 ### 渲染层
 
-- [ ] P4-1 引用分层盘点：35 个引用文件逐一归类（随旧删除 / 改指 yuna / 保留给管理页）
+- [x] P4-1 引用分层盘点：36 个引用文件逐一归类（随旧删除 / 改指 yuna / 保留给管理页）
 - [ ] P4-2 删除 `src/renderer/src/components/ai/shared`（548 文件 / 91,708 行）与四入口旧实现（AiSidebar 旧组件、TerminalAiDrawer 旧 hooks、WallpaperAiDrawer 旧会话 hooks）
 - [ ] P4-3 传输层清退：`edge-ai-stream:*` IPC 通道、`IpcChatTransport`、四入口 `use*ConversationSessions`；被管理页引用的子集保留并验证
 - [ ] P4-4 旧 plan 渲染层确认退场：`ExitPlanModeToolRenderer` / `executionModeTool` / `permissionModeTool` / `ClaudePermissionModeSelector`
@@ -89,6 +92,8 @@
 
 - [ ] Q2-1 Edge 点选元素交互移植：`elementSelectionScript` / `highlightScript` / `ElementSummaryCard` 移入 `AgentBrowserWindowSurface`
 - [ ] Q2-2 旧会话数据如需回捞，另行评估导出/转换方案
+
+
 
 
 
