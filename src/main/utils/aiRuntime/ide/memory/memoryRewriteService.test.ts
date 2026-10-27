@@ -6,6 +6,10 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { appendMemoryNotes, MEMORY_DIR, scanMemoryTopicFiles } from './memdir';
+import {
+  createMemoryRetryBudget,
+  type MemoryBoundedRetrySettings,
+} from './memoryRetryCore';
 import { consolidateMemoryDirectory, type MemoryRewriteGenerator } from './memoryRewriteService';
 
 /** 读取主题文件正文（剥离 frontmatter） */
@@ -142,5 +146,150 @@ describe('记忆 LLM 重写服务', () => {
     expect(stats.evicted).toBe(1);
     const headers = await scanMemoryTopicFiles(path.join(root, MEMORY_DIR));
     expect(headers).toHaveLength(2);
+  });
+
+  describe('有界重试（后台链路）', () => {
+    /** 构造瞬时退避设置（注入即时等待并记录退避序列） */
+    function makeRetrySettings(overrides: Partial<MemoryBoundedRetrySettings> = {}): {
+      retry: MemoryBoundedRetrySettings;
+      sleeps: number[];
+    } {
+      const sleeps: number[] = [];
+      return {
+        sleeps,
+        retry: {
+          baseDelayMs: 500,
+          sleep: async (ms) => {
+            sleeps.push(ms);
+          },
+          ...overrides,
+        },
+      };
+    }
+
+    /** 写入两组相近主题记忆（形成两个重写组） */
+    async function seedTwoGroups(): Promise<void> {
+      await appendMemoryNotes(root, [
+        {
+          title: '构建命令',
+          description: '旧构建命令',
+          type: 'project',
+          content: '构建命令: npm run build\n旧依赖: npm',
+        },
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await appendMemoryNotes(root, [
+        {
+          title: '构建命令约定',
+          description: '新构建命令',
+          type: 'project',
+          content: '构建命令: pnpm run build\n新依赖: pnpm',
+        },
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await appendMemoryNotes(root, [
+        {
+          title: '测试框架',
+          description: '旧测试框架',
+          type: 'project',
+          content: '测试框架: jest\n断言: expect',
+        },
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await appendMemoryNotes(root, [
+        {
+          title: '测试框架约定',
+          description: '新测试框架',
+          type: 'project',
+          content: '测试框架: vitest\n断言: expect',
+        },
+      ]);
+    }
+
+    it('瞬时失败后重试成功不降级', async () => {
+      await seedConflictingNotes();
+      const { retry, sleeps } = makeRetrySettings();
+      let calls = 0;
+      const generate: MemoryRewriteGenerator = async () => {
+        calls += 1;
+        if (calls === 1) {
+          throw Object.assign(new Error('rate limited'), { status: 429 });
+        }
+        return '{"title":"构建命令","description":"构建命令约定","type":"project","content":"构建命令: pnpm run build"}';
+      };
+      const stats = await consolidateMemoryDirectory({ root, generate, retry, options: { similarity: 0.4 } });
+      expect(stats.rewritten).toBe(1);
+      expect(stats.fallbackUsed).toBe(0);
+      expect(stats.llmFailures).toBe(0);
+      expect(stats.llmCalls).toBe(1);
+      expect(calls).toBe(2);
+      expect(sleeps).toEqual([500]);
+    });
+
+    it('重试耗尽后触达确定性降级路径', async () => {
+      await seedConflictingNotes();
+      const { retry } = makeRetrySettings();
+      let calls = 0;
+      const generate: MemoryRewriteGenerator = async () => {
+        calls += 1;
+        throw Object.assign(new Error('rate limited'), { status: 429 });
+      };
+      const stats = await consolidateMemoryDirectory({ root, generate, retry, options: { similarity: 0.4 } });
+      expect(calls).toBe(3);
+      expect(stats.fallbackUsed).toBe(1);
+      expect(stats.llmFailures).toBe(1);
+      expect(stats.rewritten).toBe(1);
+      const headers = await scanMemoryTopicFiles(path.join(root, MEMORY_DIR));
+      const body = bodyOf(await fs.readFile(headers[0].filePath, 'utf-8'));
+      expect(body).toContain('构建命令: pnpm run build');
+      expect(body).toContain('旧依赖: npm');
+    });
+
+    it('重试预算跨重写组共享不重置', async () => {
+      await seedTwoGroups();
+      const { retry } = makeRetrySettings();
+      let calls = 0;
+      const generate: MemoryRewriteGenerator = async () => {
+        calls += 1;
+        throw Object.assign(new Error('rate limited'), { status: 429 });
+      };
+      const stats = await consolidateMemoryDirectory({
+        root,
+        generate,
+        retry: { ...retry, budget: createMemoryRetryBudget(3) },
+        options: { similarity: 0.4 },
+      });
+      // info 总预算固定：两组合计最多 3 次尝试，不因换组重置
+      expect(calls).toBe(3);
+      expect(stats.fallbackUsed).toBe(2);
+      expect(stats.llmCalls).toBe(1);
+      expect(stats.llmFailures).toBe(1);
+    });
+
+    it('信号已中止时零尝试直达确定性降级', async () => {
+      await seedConflictingNotes();
+      const controller = new AbortController();
+      controller.abort();
+      const { retry } = makeRetrySettings({ signal: controller.signal });
+      const generate = jest.fn<ReturnType<MemoryRewriteGenerator>, Parameters<MemoryRewriteGenerator>>();
+      const stats = await consolidateMemoryDirectory({ root, generate, retry, options: { similarity: 0.4 } });
+      expect(generate).not.toHaveBeenCalled();
+      expect(stats.fallbackUsed).toBe(1);
+      expect(stats.llmCalls).toBe(0);
+      expect(stats.llmFailures).toBe(0);
+    });
+
+    it('未注入重试设置时保持单次尝试语义', async () => {
+      await seedConflictingNotes();
+      let calls = 0;
+      const generate: MemoryRewriteGenerator = async () => {
+        calls += 1;
+        throw Object.assign(new Error('rate limited'), { status: 429 });
+      };
+      const stats = await consolidateMemoryDirectory({ root, generate, options: { similarity: 0.4 } });
+      expect(calls).toBe(1);
+      expect(stats.fallbackUsed).toBe(1);
+      expect(stats.llmFailures).toBe(1);
+    });
   });
 });

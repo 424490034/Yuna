@@ -967,6 +967,13 @@ import { resolveThreadArtifactsDir } from '../registry/sessionAnchorCore';
 import { AgentRegistryCore } from '../registry/agentRegistryCore';
 // info 记忆后端系统提示追加段（memory.backend 解析）
 import { buildMemoryPromptSection, buildPreCompactionMemoryContext, setMemoryTurnCaller } from '../memory/memoryTurnCore';
+// info 背景抽取有界重试（指数退避可中止；预算跨路由/跨组固定）
+import {
+  createMemoryRetryBudget,
+  formatMemoryRetrySummary,
+  resolveMemoryRetryRoutes,
+  runWithMemoryRetry,
+} from '../memory/memoryRetryCore';
 import { buildAssistantModelMessages, canonicalizeToolResultOrder } from './chatHistoryReplayCore';
 import { getGitContextBlock } from './gitContextBlock';
 import {
@@ -12925,6 +12932,34 @@ function enqueueMemoryExtraction(
     });
 }
 
+/** 模块级抽取中止登记（threadKey → AbortController；线程删除联动中止防残留重试） */
+const memoryExtractionAborts = new Map<string, AbortController>();
+
+/** 登记抽取任务中止控制器（同线程仅最新一轮有效） */
+function acquireMemoryExtractionAbort(threadKey: string): AbortController {
+  memoryExtractionAborts.get(threadKey)?.abort();
+  const controller = new AbortController();
+  memoryExtractionAborts.set(threadKey, controller);
+  return controller;
+}
+
+/** 释放抽取任务中止登记（任务终态调用；仅清理本人登记） */
+function releaseMemoryExtractionAbort(threadKey: string, controller: AbortController): void {
+  if (memoryExtractionAborts.get(threadKey) === controller) {
+    memoryExtractionAborts.delete(threadKey);
+  }
+}
+
+/** 线程删除联动：中止进行中的记忆抽取（含重试退避等待与在途请求），不残留未完成重试 */
+export function cancelMemoryExtractionForThread(threadId: string): void {
+  const controller = memoryExtractionAborts.get(threadId);
+  if (controller) {
+    controller.abort();
+    memoryExtractionAborts.delete(threadId);
+    aiLogger.info(`[ide-agent] 联动中止记忆抽取: threadId=${threadId}`);
+  }
+}
+
 /** 抽取响应条目形状 */
 type ExtractedMemoryNote = {
   title: string;
@@ -13012,6 +13047,9 @@ async function extractMemoriesAfterTurn(params: {
       return;
     }
     let outcome: MemoryExtractionOutcome = 'failed';
+    // info 后台任务卫生：登记中止控制器，线程删除即中止重试退避与在途请求（中止即出零残留）
+    const extractionAbort = acquireMemoryExtractionAbort(params.threadKey);
+    const extractionSignal = extractionAbort.signal;
     try {
       // info 暂停期间不抽取记忆
       await waitBeforeModelCall({ threadId: params.threadKey });
@@ -13039,23 +13077,39 @@ async function extractMemoriesAfterTurn(params: {
       }
       // info 输出预算有意放宽（原为 700）：抽取 prompt 含完整中文正文条目，700 易截断产生畸形 JSON
       const maxOutputTokens = 2048;
-      const result = await generateText({
-        model: createLanguageModel(params.config),
-        system: catalogPromptText(
-          'runtime.memoryExtract.system',
-          '你是会话记忆抽取器。从对话中提取值得长期记住的信息。\n' +
-          '记忆类型五类：user（用户偏好与画像）/ feedback（对助手的反馈纠正）/ project（项目事实与决策）/ reference（参考资料线索）/ session（本次会话结论）。\n' +
-          '优先更新/覆盖既有记忆主题，避免创建重复条目；同主题新信息直接输出同标题条目覆盖。\n' +
-          '只输出一个 JSON 对象：{"memories": [{"title": string, "description": string, "type": "user"|"feedback"|"project"|"reference"|"session", "content": string, "category": string}], "forget": [string]}；' +
-          'memories 单次最多 5 条；category 为可选子目录名（如 project / feedback），无则留空；' +
-          'forget 为应删除的既有记忆文件名列表（仅限既有记忆清单内文件名；记忆过时或错误时给出）；content 为完整记忆正文（中文，条理清晰）。' +
-          '没有值得记忆且无需遗忘时输出 {"memories": [], "forget": []}。禁止输出任何其他文本。',
-        ),
-        prompt: `【既有记忆清单】\n${memoryManifest}\n\n【自上次抽取以来的对话】\n${sourceText}`,
-        maxOutputTokens,
-        // info 抽取任务确定性输出（temp 0）
-        temperature: 0,
+      // info 背景抽取有界重试：指数退避（500ms ×2，上限 3 次）；预算跨路由固定，中止即出；
+      // info 仅后台空闲路径生效（主对话链路零变化），重试耗尽沿既有失败结算（不阻断主链路）
+      const extractOutcome = await runWithMemoryRetry({
+        budget: createMemoryRetryBudget(),
+        routes: resolveMemoryRetryRoutes(params.config.apiProtocol),
+        signal: extractionSignal,
+        attempt: () =>
+          generateText({
+            model: createLanguageModel(params.config),
+            system: catalogPromptText(
+              'runtime.memoryExtract.system',
+              '你是会话记忆抽取器。从对话中提取值得长期记住的信息。\n' +
+              '记忆类型五类：user（用户偏好与画像）/ feedback（对助手的反馈纠正）/ project（项目事实与决策）/ reference（参考资料线索）/ session（本次会话结论）。\n' +
+              '优先更新/覆盖既有记忆主题，避免创建重复条目；同主题新信息直接输出同标题条目覆盖。\n' +
+              '只输出一个 JSON 对象：{"memories": [{"title": string, "description": string, "type": "user"|"feedback"|"project"|"reference"|"session", "content": string, "category": string}], "forget": [string]}；' +
+              'memories 单次最多 5 条；category 为可选子目录名（如 project / feedback），无则留空；' +
+              'forget 为应删除的既有记忆文件名列表（仅限既有记忆清单内文件名；记忆过时或错误时给出）；content 为完整记忆正文（中文，条理清晰）。' +
+              '没有值得记忆且无需遗忘时输出 {"memories": [], "forget": []}。禁止输出任何其他文本。',
+            ),
+            prompt: `【既有记忆清单】\n${memoryManifest}\n\n【自上次抽取以来的对话】\n${sourceText}`,
+            maxOutputTokens,
+            // info 抽取任务确定性输出（temp 0）
+            temperature: 0,
+            // info 在途请求随线程删除联动中止（后台卫生：中止即出）
+            abortSignal: extractionSignal,
+          }),
       });
+      if (!extractOutcome.ok || extractOutcome.value === null) {
+        // info 重试次数/原因单条汇总落日志（防刷屏），随后沿既有失败路径结算
+        aiLogger.warn(`[ide-agent] ${formatMemoryRetrySummary('记忆抽取重试汇总', extractOutcome)}`);
+        throw new Error(extractOutcome.lastError ?? '记忆抽取重试耗尽');
+      }
+      const result = extractOutcome.value;
       const { notes, forget } = parseMemoryExtractionResponse(result.text);
       const memoryDir = path.join(params.root, MEMORY_DIR);
       // info 先执行遗忘（删除过时记忆并让 appendMemoryNotes 重建索引）
@@ -13085,10 +13139,12 @@ async function extractMemoriesAfterTurn(params: {
         sessionId: params.threadKey,
       });
       await drainDecisionQueue(memoryDir);
-      // info 记忆目录巩固重写：仅在存在相近主题或超长文件时调用模型；失败自动降级规则合并
+      // info 记忆目录巩固重写：仅在存在相近主题或超长文件时调用模型；失败自动降级规则合并；
+      // info 重写走有界重试（预算跨组固定总额，不因换组重置），耗尽后由服务直达确定性降级
       try {
         const consolidation = await consolidateMemoryDirectory({
           root: params.root,
+          retry: { budget: createMemoryRetryBudget(), signal: extractionSignal },
           generate: async (input) => {
             const rewritten = await generateText({
               model: createLanguageModel(params.config),
@@ -13096,6 +13152,7 @@ async function extractMemoriesAfterTurn(params: {
               prompt: input.prompt,
               maxOutputTokens: input.maxOutputTokens,
               temperature: input.temperature,
+              abortSignal: extractionSignal,
             });
             return rewritten.text;
           },
@@ -13136,6 +13193,8 @@ async function extractMemoriesAfterTurn(params: {
         `[ide-agent] 记忆抽取失败: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
+      // info 释放中止登记（任务终态零残留）
+      releaseMemoryExtractionAbort(params.threadKey, extractionAbort);
       // info 结算上报：调用方据结局推进基线（failed 不推进 → 下轮重抽）
       params.onSettled?.(outcome);
     }
@@ -13416,6 +13475,8 @@ export function removeSubAgentTasksForThread(threadId: string): void {
   subAgentRegistry.removeThread(threadId);
   // info 线程删除联动：清理 advisor 旁注缓冲与跨轮已见指纹，防残留
   clearAdvisorNotes(threadId);
+  // info 线程删除联动：中止进行中的记忆抽取（含重试退避与在途请求），防后台残留重试
+  cancelMemoryExtractionForThread(threadId);
 }
 
 /** 门记录持久化 sink 持有者（chatRpc 模块初始化注入；未注入时门事件静默跳过持久化） */
