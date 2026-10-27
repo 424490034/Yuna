@@ -2,7 +2,6 @@
 // info 解决"模型不知道工具已审批、反复调用同工具"的死循环
 // info 由 SSE 处理器（Terminal/Edge/Desktop/Wallpaper）共用
 
-import type { FeatureAgent } from '../../../aiRuntime/agents/shared/featureAgent';
 import type { AnyAgentTool } from '../../../ai/tools/_shared/toolTypes';
 import { aiLogger } from '../../../logger';
 import { buildContinueMessageFromDecision } from './continueConversation';
@@ -21,13 +20,23 @@ function isConfirmOnlyTool(toolName: string): boolean {
   return CONFIRM_ONLY_TOOLS.has(toolName);
 }
 
+// info 工具查找所需的最小 Agent 契约（不依赖旧域聊天装配层）
+export interface ToolResolvableAgent {
+  // info 按名称查找工具定义（可选：未实现时回退通用消息）
+  findTool?(
+    name: string,
+    featureKey?: string,
+    mode?: string,
+  ): AnyAgentTool | undefined;
+}
+
 // info 主动执行工具并把结果格式化为继续消息
-// info agent: FeatureAgent 实例，通过 findTool 查找工具
+// info agent: 提供 findTool 的 Agent（结构化契约）
 // info params: 用于提取 featureKey/mode（如 terminalKey、claude 模式）
 // info toolArgs: 工具原始入参（来自 tool-approval-request 事件）
 // info updatedInput: 用户审批时可能修改过的入参（合并到 toolArgs 上）
 export async function executeToolAndBuildResumeMessage(
-  agent: FeatureAgent,
+  agent: ToolResolvableAgent,
   params: Record<string, unknown>,
   toolName: string,
   toolArgs: Record<string, unknown>,

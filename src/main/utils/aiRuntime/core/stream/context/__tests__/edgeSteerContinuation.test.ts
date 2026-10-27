@@ -14,14 +14,18 @@ jest.mock('../../../../../logger', () => ({
   },
 }));
 
-// info mock EdgeAiAgent（消息查询能力）
-const mockAgent = {
+// info mock 会话存储（消息查询能力）
+const mockSession = {
   getMessage: jest.fn(),
-  getSessionMessages: jest.fn(),
+  getActiveBranchMessagesFull: jest.fn(),
 };
 
-jest.mock('../../../../agents/EdgeAiAgent', () => ({
-  getEdgeAiAgent: jest.fn(() => mockAgent),
+jest.mock('../../../sessionManager', () => ({
+  SessionManager: jest.fn(() => mockSession),
+}));
+
+jest.mock('../../../session', () => ({
+  getSqliteBackend: jest.fn(() => ({})),
 }));
 
 // info mock dispatch（断言 req 构造与 subscriber 选择）
@@ -78,11 +82,13 @@ describe('edgeSteerContinuation handler', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockManager.getStream.mockReturnValue({});
+    // info 默认空历史，避免未设置回退分支时读取 undefined
+    mockSession.getActiveBranchMessagesFull.mockResolvedValue([]);
   });
 
   // 测试用例: 消息存在且归属正确 → dispatch 被调用且 req 字段正确（D9 行上 modelId 优先）
   it('构造 steer-continuation req 并 dispatch', async () => {
-    mockAgent.getMessage.mockResolvedValue(
+    mockSession.getMessage.mockResolvedValue(
       makeMessage({ id: 'msg-1', topicId: 'chat-1', modelId: 'model-x' }),
     );
     (dispatchStreamRequest as jest.Mock).mockResolvedValue({
@@ -115,10 +121,10 @@ describe('edgeSteerContinuation handler', () => {
 
   // 测试用例: D9 模型缺失回退旧轮（会话最近带 modelId 的 assistant 行）
   it('行上无 modelId 时从会话最近 assistant 行继承', async () => {
-    mockAgent.getMessage.mockResolvedValue(
+    mockSession.getMessage.mockResolvedValue(
       makeMessage({ id: 'msg-2', modelId: undefined }),
     );
-    mockAgent.getSessionMessages.mockResolvedValue([
+    mockSession.getActiveBranchMessagesFull.mockResolvedValue([
       makeMessage({ id: 'a1', role: 'assistant', modelId: 'model-prev' }),
       makeMessage({ id: 'a2', role: 'assistant', modelId: undefined }),
       makeMessage({ id: 'msg-2' }),
@@ -137,7 +143,7 @@ describe('edgeSteerContinuation handler', () => {
 
   // 测试用例: 消息不存在 → throw（由 failChatContinuation 收口）
   it('消息不存在时抛错', async () => {
-    mockAgent.getMessage.mockResolvedValue(null);
+    mockSession.getMessage.mockResolvedValue(null);
 
     await expect(
       edgeSteerContinuationHandler('edge:chat-1', 'msg-missing'),
@@ -147,7 +153,7 @@ describe('edgeSteerContinuation handler', () => {
 
   // 测试用例: 跨 topic → throw
   it('steer 行跨会话时抛错', async () => {
-    mockAgent.getMessage.mockResolvedValue(
+    mockSession.getMessage.mockResolvedValue(
       makeMessage({ topicId: 'chat-other' }),
     );
 
@@ -159,7 +165,7 @@ describe('edgeSteerContinuation handler', () => {
 
   // 测试用例: role 非 user → throw
   it('steer 行角色非 user 时抛错', async () => {
-    mockAgent.getMessage.mockResolvedValue(makeMessage({ role: 'assistant' }));
+    mockSession.getMessage.mockResolvedValue(makeMessage({ role: 'assistant' }));
 
     await expect(
       edgeSteerContinuationHandler('edge:chat-1', 'msg-1'),
@@ -169,7 +175,7 @@ describe('edgeSteerContinuation handler', () => {
 
   // 测试用例: carriedListeners 为空时使用合成 listener
   it('无 carried listener 时使用合成 ipc listener', async () => {
-    mockAgent.getMessage.mockResolvedValue(makeMessage());
+    mockSession.getMessage.mockResolvedValue(makeMessage());
     (dispatchStreamRequest as jest.Mock).mockResolvedValue({
       topicId: 'edge:chat-1',
       mode: 'started',
@@ -187,7 +193,7 @@ describe('edgeSteerContinuation handler', () => {
 
   // 测试用例: 多窗口补挂 — 其余 carried listener 挂回新流（流存在时）
   it('多个 carried listener 时其余补挂到新流', async () => {
-    mockAgent.getMessage.mockResolvedValue(makeMessage());
+    mockSession.getMessage.mockResolvedValue(makeMessage());
     (dispatchStreamRequest as jest.Mock).mockResolvedValue({
       topicId: 'edge:chat-1',
       mode: 'started',
@@ -206,7 +212,7 @@ describe('edgeSteerContinuation handler', () => {
 
   // 测试用例: 流已终态清除时跳过补挂（避免 createStream 悬挂空流）
   it('新流已清除时不补挂', async () => {
-    mockAgent.getMessage.mockResolvedValue(makeMessage());
+    mockSession.getMessage.mockResolvedValue(makeMessage());
     (dispatchStreamRequest as jest.Mock).mockResolvedValue({
       topicId: 'edge:chat-1',
       mode: 'started',
@@ -226,7 +232,7 @@ describe('edgeSteerContinuation handler', () => {
 
   // 测试用例: dispatch 返回错误结果 → throw（触发 failChatContinuation）
   it('dispatch 返回错误结果时抛错', async () => {
-    mockAgent.getMessage.mockResolvedValue(makeMessage());
+    mockSession.getMessage.mockResolvedValue(makeMessage());
     (dispatchStreamRequest as jest.Mock).mockResolvedValue({
       success: false,
       error: 'provider boom',

@@ -1,25 +1,29 @@
-// info 通用 AI 会话管理 API — 通过 featureType 分发到对应的 FeatureAgent
-// info 所有 Feature（Edge/Terminal/Desktop/Wallpaper）共用此 API，无需各自实现 sessions 端点
+// info 通用 AI 会话管理 API — 通过 featureType 隔离各 Feature 的会话数据
+// info 直接读写 AI 运行时会话底座，不依赖旧域 FeatureAgent 聊天装配层
 
 import type { LogicFuncProps } from '../../router';
-import { getEdgeAiAgent } from '../../../aiRuntime/agents/EdgeAiAgent';
-import { getTerminalAiAgent } from '../../../aiRuntime/agents/TerminalAiAgent';
-import { getDesktopAiAgent } from '../../../aiRuntime/agents/DesktopAiAgent';
-import { getWallpaperAiAgent } from '../../../aiRuntime/agents/WallpaperAiAgent';
-import { getAppAiAgent } from '../../../aiRuntime/agents/AppAiAgent';
-import type { FeatureAgent } from '../../../aiRuntime/agents/shared/featureAgent';
+import { SessionManager } from '../../../aiRuntime/core/sessionManager';
 import type { SessionMeta } from '../../../aiRuntime/core/sessionManager';
+import { getSqliteBackend } from '../../../aiRuntime/core/session';
+import {
+  clearApprovedTools,
+  clearAllApprovedTools,
+} from '../../../aiRuntime/core/toolAdapter';
+import {
+  clearNamingRecord,
+  clearAllNamingRecords,
+} from '../../../aiRuntime/core/sessionNamingService';
 import { aiLogger } from '../../../logger';
 import { getAgentSessionRuntimeService } from '../../../aiRuntime/agentSession/AgentSessionRuntimeService';
 
-// info featureType → agent 获取函数映射
-const AGENT_GETTERS: Record<string, () => FeatureAgent> = {
-  edge: getEdgeAiAgent,
-  terminal: getTerminalAiAgent,
-  desktop: getDesktopAiAgent,
-  wallpaper: getWallpaperAiAgent,
-  app: getAppAiAgent,
-};
+// info 受支持的 featureType 集合（与既有 Agent 分发范围一致）
+const SUPPORTED_FEATURE_TYPES = new Set([
+  'edge',
+  'terminal',
+  'desktop',
+  'wallpaper',
+  'app',
+]);
 
 // info 请求体
 export interface AISessionsRequestBody {
@@ -33,13 +37,41 @@ export interface AISessionsListResponse {
   sessions: SessionMeta[];
 }
 
-// info 获取对应 feature 的 agent
-function getAgent(featureType: string): FeatureAgent {
-  const getter = AGENT_GETTERS[featureType];
-  if (!getter) {
+// info 创建指定 feature 的会话管理器（同一 SQLite 后端，按 featureType 隔离）
+function createSessionManager(featureType: string): SessionManager {
+  if (!SUPPORTED_FEATURE_TYPES.has(featureType)) {
     throw new Error(`未知的 featureType: ${featureType}`);
   }
-  return getter();
+  return new SessionManager(undefined, getSqliteBackend(), featureType);
+}
+
+// info 新建会话（沿用既有 Topic 创建参数与返回结构）
+async function createFeatureSession(
+  featureType: string,
+  title?: string,
+): Promise<SessionMeta> {
+  const now = Date.now();
+  const topic = await getSqliteBackend().createTopic({
+    assistantId: 'default',
+    featureType,
+    title: title || undefined,
+    status: 'active',
+    permissions: {
+      canView: true,
+      canEdit: true,
+      canDelete: true,
+      canExport: false,
+    },
+    orderKey: String(now),
+  });
+  return {
+    id: topic.id,
+    title: topic.title ?? '',
+    createdAt: topic.createdAt,
+    lastActiveAt: topic.updatedAt,
+    messageCount: 0,
+    isNameManuallyEdited: topic.isNameManuallyEdited ?? false,
+  };
 }
 
 // info 列出所有会话
@@ -47,8 +79,7 @@ export async function listSessions(
   requestData: LogicFuncProps<AISessionsListResponse, AISessionsRequestBody>,
 ) {
   const { featureType } = requestData.requestBody.body;
-  const agent = getAgent(featureType);
-  const sessions = await agent.listSessions();
+  const sessions = await createSessionManager(featureType).listSessions();
   aiLogger.info(`[ai/sessions/list] featureType=${featureType}, count=${sessions.length}`);
   return { data: { sessions } };
 }
@@ -88,9 +119,10 @@ export async function getSession(
   if (!conversationId) {
     return { data: { meta: null, messages: null } };
   }
-  const agent = getAgent(featureType);
-  const meta = await agent.getSessionMeta(conversationId);
-  const messages = await agent.getSessionMessages(conversationId);
+  const manager = createSessionManager(featureType);
+  const meta = await manager.getSessionMeta(conversationId);
+  const stored = await manager.getActiveBranchMessagesFull(conversationId);
+  const messages = stored.length > 0 ? stored : null;
   const messageCount = messages?.length ?? 0;
   const assistantCount = messages?.filter((m) => m.role === 'assistant').length ?? 0;
   aiLogger.info(
@@ -122,8 +154,10 @@ export async function createSession(
   requestData: LogicFuncProps<{ session: SessionMeta }, AISessionsRequestBody>,
 ) {
   const { featureType, title } = requestData.requestBody.body;
-  const agent = getAgent(featureType);
-  const session = await agent.createSession(title ?? '新会话');
+  // info 先校验 featureType，保持未知类型直接报错的既有语义
+  createSessionManager(featureType);
+  // info 无标题时沿用既有默认标题「新会话」
+  const session = await createFeatureSession(featureType, title ?? '新会话');
   aiLogger.info(`[ai/sessions/create] featureType=${featureType}, id=${session.id}`);
   return { data: { session } };
 }
@@ -136,8 +170,7 @@ export async function renameSession(
   if (!conversationId || !title) {
     return { data: { success: false } };
   }
-  const agent = getAgent(featureType);
-  await agent.renameSession(conversationId, title);
+  await createSessionManager(featureType).renameSession(conversationId, title);
   aiLogger.info(`[ai/sessions/rename] featureType=${featureType}, id=${conversationId}`);
   return { data: { success: true } };
 }
@@ -150,8 +183,10 @@ export async function clearSession(
   if (!conversationId) {
     return { data: { success: false } };
   }
-  const agent = getAgent(featureType);
-  await agent.clearSession(conversationId);
+  await createSessionManager(featureType).clearSession(conversationId);
+  // info 清理自动命名记录与工具审批缓存（与既有 Agent 清理语义一致）
+  clearNamingRecord(conversationId);
+  clearApprovedTools(conversationId);
   aiLogger.info(`[ai/sessions/clear] featureType=${featureType}, id=${conversationId}`);
   return { data: { success: true } };
 }
@@ -161,8 +196,10 @@ export async function clearAllSessions(
   requestData: LogicFuncProps<{ success: boolean }, AISessionsRequestBody>,
 ) {
   const { featureType } = requestData.requestBody.body;
-  const agent = getAgent(featureType);
-  await agent.clearAllSessions();
+  await createSessionManager(featureType).clearAll();
+  // info 清理全部命名记录与审批缓存（与既有 Agent 清理语义一致）
+  clearAllNamingRecords();
+  clearAllApprovedTools();
   aiLogger.info(`[ai/sessions/clearAll] featureType=${featureType}`);
   return { data: { success: true } };
 }

@@ -1,21 +1,6 @@
-import type { FeatureAgent } from '../agents/shared/featureAgent';
-import { createEdgeAiAgent, resetEdgeAiAgent } from '../agents/EdgeAiAgent';
-import {
-  createWallpaperAiAgent,
-  resetWallpaperAiAgent,
-} from '../agents/WallpaperAiAgent';
-import {
-  createDesktopAiAgent,
-  resetDesktopAiAgent,
-} from '../agents/DesktopAiAgent';
-import {
-  getTerminalAiAgent,
-  resetTerminalAiAgent,
-} from '../agents/TerminalAiAgent';
-import {
-  getAppAiAgent,
-  resetAppAiAgent,
-} from '../agents/AppAiAgent';
+// info Agent 生命周期管理 — 统一管理各 Feature Agent 的创建/初始化/销毁
+// info 具体 Agent 工厂由调用方注入，本模块不直接依赖旧域聊天装配层
+
 import { resetAiRuntimeCore } from './AiRuntimeCore';
 import { aiLogger } from '../../logger';
 
@@ -24,6 +9,27 @@ export type FeatureAgentType = 'system' | 'edge' | 'wallpaper' | 'desktop' | 'te
 
 // info Agent 生命周期状态
 export type AgentStatus = 'uninitialized' | 'initializing' | 'ready' | 'error' | 'destroyed';
+
+// info 生命周期管理器所需的最小 Agent 能力（结构化契约，避免依赖旧域 FeatureAgent 类型）
+export interface LifecycleAgent {
+  // info 获取工具集（创建时校验非空）
+  getTools(): unknown[];
+  // info 预加载系统提示词（创建时校验可用）
+  getSystemPrompt(): Promise<string>;
+  // info 清理全部会话
+  clearAllSessions(): Promise<void>;
+}
+
+// info Agent 工厂条目：create 创建实例，reset 重置单例状态（可选）
+export interface AgentFactoryEntry {
+  // info 创建 Agent 实例
+  create: () => LifecycleAgent;
+  // info 重置 Agent 单例（销毁时调用）
+  reset?: () => void;
+}
+
+// info Agent 工厂注册表（由调用方按类型注入具体实现）
+export type AgentFactoryRegistry = Partial<Record<FeatureAgentType, AgentFactoryEntry>>;
 
 // info Agent 运行时信息
 export interface AgentRuntimeInfo {
@@ -38,15 +44,22 @@ export interface AgentRuntimeInfo {
 }
 
 // info Agent 生命周期管理器
-// info 统一管理所有 FeatureAgent 的创建、初始化、销毁
+// info 统一管理所有 Feature Agent 的创建、初始化、销毁
 export class AgentLifecycleManager {
   // info Agent 实例缓存
-  private agents: Map<FeatureAgentType, FeatureAgent> = new Map();
+  private agents: Map<FeatureAgentType, LifecycleAgent> = new Map();
   // info Agent 运行时信息
   private agentInfos: Map<FeatureAgentType, AgentRuntimeInfo> = new Map();
+  // info 调用方注入的 Agent 工厂表
+  private factories: AgentFactoryRegistry;
 
-  // info 创建并初始化指定类型的 FeatureAgent
-  async create(type: FeatureAgentType): Promise<FeatureAgent> {
+  // info 构造函数：注入 Agent 工厂表（默认空表，未注册类型不可创建）
+  constructor(factories: AgentFactoryRegistry = {}) {
+    this.factories = factories;
+  }
+
+  // info 创建并初始化指定类型的 Agent
+  async create(type: FeatureAgentType): Promise<LifecycleAgent> {
     const existing = this.agents.get(type);
     if (existing) {
       aiLogger.info(`[AgentLifecycle] Agent 已存在，返回缓存: ${type}`);
@@ -63,26 +76,12 @@ export class AgentLifecycleManager {
     try {
       aiLogger.info(`[AgentLifecycle] 开始创建 Agent: ${type}`);
 
-      let agent: FeatureAgent;
-      switch (type) {
-        case 'edge':
-          agent = createEdgeAiAgent();
-          break;
-        case 'wallpaper':
-          agent = createWallpaperAiAgent();
-          break;
-        case 'desktop':
-          agent = createDesktopAiAgent();
-          break;
-        case 'terminal':
-          agent = getTerminalAiAgent();
-          break;
-        case 'app':
-          agent = getAppAiAgent();
-          break;
-        default:
-          throw new Error(`不支持的 Agent 类型: ${type}`);
+      // info 从注入的工厂表查找创建函数
+      const factory = this.factories[type];
+      if (!factory) {
+        throw new Error(`未注册 Agent 工厂: ${type}`);
       }
+      const agent = factory.create();
 
       // info 验证工具集和系统提示词可用
       const tools = agent.getTools();
@@ -111,7 +110,7 @@ export class AgentLifecycleManager {
   }
 
   // info 获取指定类型的 Agent（需先调用 create）
-  get(type: FeatureAgentType): FeatureAgent | null {
+  get(type: FeatureAgentType): LifecycleAgent | null {
     return this.agents.get(type) ?? null;
   }
 
@@ -137,24 +136,8 @@ export class AgentLifecycleManager {
       await agent.clearAllSessions();
     }
 
-    // info 重置单例
-    switch (type) {
-      case 'edge':
-        resetEdgeAiAgent();
-        break;
-      case 'wallpaper':
-        resetWallpaperAiAgent();
-        break;
-      case 'desktop':
-        resetDesktopAiAgent();
-        break;
-      case 'terminal':
-        resetTerminalAiAgent();
-        break;
-      case 'app':
-        resetAppAiAgent();
-        break;
-    }
+    // info 重置单例（由调用方注入的重置函数负责）
+    this.factories[type]?.reset?.();
 
     this.agents.delete(type);
     aiLogger.info(`[AgentLifecycle] Agent 已销毁: ${type}`);
@@ -219,10 +202,12 @@ export class AgentLifecycleManager {
 // info 全局单例
 let lifecycleInstance: AgentLifecycleManager | null = null;
 
-// info 获取 AgentLifecycleManager 单例
-export function getAgentLifecycleManager(): AgentLifecycleManager {
+// info 获取 AgentLifecycleManager 单例（首次调用可注入工厂表）
+export function getAgentLifecycleManager(
+  factories?: AgentFactoryRegistry,
+): AgentLifecycleManager {
   if (!lifecycleInstance) {
-    lifecycleInstance = new AgentLifecycleManager();
+    lifecycleInstance = new AgentLifecycleManager(factories);
   }
   return lifecycleInstance;
 }

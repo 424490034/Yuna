@@ -2,11 +2,12 @@
 // info 职责：取回 steer 行 → 校验（存在/归属/role）→ 构造 steer-continuation req → dispatch
 // info 失败一律 throw，由 StreamManager.failChatContinuation 收口并通知 carried listener
 
-import { getEdgeAiAgent } from '../../../agents/EdgeAiAgent';
 import {
   extractEdgeConversationId,
   isEdgeTopic,
 } from '../../../agents/edge/topic';
+import { SessionManager } from '../../sessionManager';
+import { getSqliteBackend } from '../../session';
 import { getStreamManager } from '../index';
 import type { StreamListener } from '../types';
 import type { UnifiedStreamRequest } from './ChatContextProvider';
@@ -35,13 +36,11 @@ export async function edgeSteerContinuationHandler(
   reasoningEffort?: string,
   carriedListeners?: StreamListener[],
 ): Promise<void> {
-  const agent = getEdgeAiAgent();
-  if (!agent.getMessage) {
-    throw new Error('[EdgeSteerContinuation] FeatureAgent 未实现 getMessage');
-  }
+  // info Edge 会话存储：与旧 FeatureAgent 相同的 SQLite 后端 + featureType 隔离
+  const sessionManager = new SessionManager(undefined, getSqliteBackend(), 'edge');
 
   // info 取回已持久化的 steer user 行（入队即持久化，崩溃安全）
-  const message = await agent.getMessage(userMessageId);
+  const message = await sessionManager.getMessage(userMessageId);
   if (!message) {
     throw new Error(
       `[EdgeSteerContinuation] steer 消息不存在: id=${userMessageId}`,
@@ -65,9 +64,10 @@ export async function edgeSteerContinuationHandler(
 
   // info D9 模型快照：行上 modelId 优先；缺失回退会话最近 assistant 行的 modelId（旧轮继承）
   let modelId = message.modelId;
-  if (!modelId && agent.getSessionMessages) {
-    const history = await agent.getSessionMessages(conversationId);
-    modelId = [...(history ?? [])]
+  if (!modelId) {
+    const history =
+      (await sessionManager.getActiveBranchMessagesFull(conversationId)) ?? [];
+    modelId = [...history]
       .reverse()
       .find((m) => m.role === 'assistant' && m.modelId)?.modelId;
   }

@@ -3,9 +3,7 @@
 // info 各 Feature 在调用前只需完成自己特有的初始化（如终端 IPC 桥注册）
 
 import type { ServerResponse } from 'http';
-import type { FeatureAgent } from '../../../../aiRuntime/agents/shared/featureAgent';
-import type { FeatureChatParams } from '../../../../aiRuntime/agents/shared/featureChatParams';
-import type { EdgeChatSseEvent } from '../../../../aiRuntime/agents/edge/types';
+import type { AnyAgentTool } from '../../../../ai/tools/_shared/toolTypes';
 import { aiLogger } from '../../../../logger';
 import {
   registerApprovalWaiter,
@@ -16,9 +14,47 @@ import { markToolApproved } from '../../../../aiRuntime/core/toolAdapter';
 // info 出口剥离思考完整性字段（signature/redactedData 仅主进程回放消费）
 import { stripThinkIntegrityFields } from './sseIntegrityStrip';
 
+// info 共享流所需的最小对话参数契约（不依赖旧域 FeatureChatParams）
+export interface FeatureStreamChatParams {
+  // info 用户消息
+  message: string;
+  // info 跳过用户消息持久化（审批续轮合成上下文）
+  skipUserPersist?: boolean;
+}
+
+// info 共享流所需的最小 SSE 事件契约（不依赖旧域 EdgeChatSseEvent）
+export interface FeatureStreamChatEvent {
+  // info 事件类型
+  type: string;
+  // info 审批请求工具名
+  toolName?: string;
+  // info 错误事件信息
+  message?: string;
+  // info 错误事件错误码
+  code?: string;
+  // info 审批请求附带元数据（含 args）
+  providerMetadata?: Record<string, unknown>;
+}
+
+// info 共享流所需的最小 Agent 契约（结构化注入，不依赖旧域 FeatureAgent）
+export interface FeatureStreamChatAgent<P extends FeatureStreamChatParams> {
+  // info 流式对话
+  chat(params: P): AsyncIterable<FeatureStreamChatEvent>;
+  // info 按名称查找工具（审批后主动执行用，可选）
+  findTool?(
+    name: string,
+    featureKey?: string,
+    mode?: string,
+  ): AnyAgentTool | undefined;
+}
+
 // info 将 SSE 事件序列化为标准 SSE 格式文本（序列化前剥离思考完整性字段，渲染侧只见 content）
-function formatSseEvent(event: EdgeChatSseEvent): string {
-  const data = JSON.stringify(stripThinkIntegrityFields(event));
+function formatSseEvent(event: FeatureStreamChatEvent): string {
+  // info 出口剥离思考完整性字段（参数沿用既有类型契约）
+  const sanitized = stripThinkIntegrityFields(
+    event as Parameters<typeof stripThinkIntegrityFields>[0],
+  );
+  const data = JSON.stringify(sanitized);
   return `event: ${event.type}\ndata: ${data}\n\n`;
 }
 
@@ -26,17 +62,17 @@ function formatSseEvent(event: EdgeChatSseEvent): string {
 // info 各 Feature 调用前应已完成：SSE 响应头设置、AbortController 创建、feature 特有初始化
 // info 审批等待通过 registerApprovalWaiter 实现，审批通过后用新的 user message 进入下一轮 agent.chat
 // info 多轮循环直到无审批请求或对话自然结束（done/error）
-// info initialParams 类型为 FeatureChatParams（通用基类型），终端/Edge/Desktop/Wallpaper 均兼容
-export async function runFeatureChatStream(
-  agent: FeatureAgent,
-  initialParams: FeatureChatParams,
+// info initialParams 为泛型参数（终端/Edge/Desktop/Wallpaper 的具体参数类型均兼容）
+export async function runFeatureChatStream<P extends FeatureStreamChatParams>(
+  agent: FeatureStreamChatAgent<P>,
+  initialParams: P,
   conversationId: string,
   res: ServerResponse,
   abortController: AbortController,
   logPrefix: string,
 ): Promise<void> {
   // info 当前轮的对话参数，每轮审批通过后更新 message
-  let currentParams: FeatureChatParams = initialParams;
+  let currentParams: P = initialParams;
   // info 对话轮次计数（日志用）
   let round = 0;
 
@@ -68,7 +104,7 @@ export async function runFeatureChatStream(
           if (event.type === 'tool-approval-request') {
             // info SDK 已结束本步并发出了审批请求，break 内层 for-await 进入等待
             hasApprovalRequest = true;
-            pendingToolName = event.toolName;
+            pendingToolName = event.toolName ?? '';
             pendingToolArgs =
               (event.providerMetadata?.args as Record<string, unknown>) ?? {};
             aiLogger.info(
