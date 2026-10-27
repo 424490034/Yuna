@@ -139,9 +139,11 @@ export function ModelsProviderModelsList(props: ModelsProviderModelsListProps) {
 									/>
 								</label>
 								<div className="ref-settings-model-v2-actions">
+									{/* info 平台模型保留「平台」徽标，同时开放「设为默认」（IDE 全局默认模型可用平台模型） */}
 									{isPlatformModel ? (
 										<span className="ref-settings-default-pill">{t('settings.platformModelBadge')}</span>
-									) : defaultModel === m.id ? (
+									) : null}
+									{defaultModel === m.id ? (
 										<span className="ref-settings-default-pill">{t('settings.defaultChat')}</span>
 									) : (
 										<button type="button" className="ref-settings-set-default" onClick={() => onPickDefaultModel(m.id)}>

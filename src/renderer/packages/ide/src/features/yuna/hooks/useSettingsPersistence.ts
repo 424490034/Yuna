@@ -232,6 +232,7 @@ export function useSettingsPersistence(
 				xdevInlineDevices: agentCustomization.xdevInlineDevices,
 				maxToolRounds: agentCustomization.maxToolRounds,
 				roundHardTimeoutMs: agentCustomization.roundHardTimeoutMs,
+				cacheWarmingMode: agentCustomization.cacheWarmingMode,
 				toolPermissionRules: agentCustomization.toolPermissionRules ?? [],
 				shouldAvoidPermissionPrompts: agentCustomization.shouldAvoidPermissionPrompts,
 				hooksEnabled: agentCustomization.hooksEnabled,

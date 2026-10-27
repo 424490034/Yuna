@@ -8,8 +8,8 @@
 /** 难度分类结果 */
 export type AutoThinkingDifficulty = 'low' | 'medium' | 'high';
 
-/** 分类器超时（分类是请求前的额外一跳，超时即放弃走缺省档位） */
-export const AUTO_THINKING_CLASSIFIER_TIMEOUT_MS = 10_000;
+/** 分类器超时（分类是请求前的额外一跳；15s 与辅助 judge 判定同量级，慢网关实测往返可达 7s） */
+export const AUTO_THINKING_CLASSIFIER_TIMEOUT_MS = 15_000;
 
 /** 分类器输出预算（回答限定一个单词，200 token 富余） */
 export const AUTO_THINKING_CLASSIFIER_MAX_OUTPUT_TOKENS = 200;

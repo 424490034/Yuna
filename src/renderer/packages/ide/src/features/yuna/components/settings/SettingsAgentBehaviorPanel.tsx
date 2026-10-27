@@ -659,6 +659,28 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						]}
 					/>
 				</label>
+				{/* info 提示词缓存预热模式：off 关闭 / streaming 仅轮内保护 / idle 轮末转空闲续热（默认） */}
+				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+					<span>{t('agentSettings.cacheWarmingModeLabel')}</span>
+					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+						{t('agentSettings.cacheWarmingModeDesc')}
+					</p>
+					<VoidSelect
+						ariaLabel={t('agentSettings.cacheWarmingModeLabel')}
+						value={v.cacheWarmingMode ?? 'idle'}
+						onChange={(next) =>
+							patch({
+								cacheWarmingMode:
+									next === 'off' || next === 'streaming' || next === 'idle' ? next : 'idle',
+							})
+						}
+						options={[
+							{ value: 'idle', label: t('agentSettings.cacheWarmingModeIdle') },
+							{ value: 'streaming', label: t('agentSettings.cacheWarmingModeStreaming') },
+							{ value: 'off', label: t('agentSettings.cacheWarmingModeOff') },
+						]}
+					/>
+				</label>
 				{/* info 模型回退：主模型不可用（限流/容量/服务端/用量上限）时自动切换（空=关闭） */}
 				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
 					<span>{t('agentSettings.retryFallbackLabel')}</span>

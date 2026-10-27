@@ -23811,6 +23811,23 @@ button.ref-scm-section-head--toggle:hover {
   color: var(--void-fg-2);
 }
 
+/* info 全局默认模型区块：紧凑字段边距 + 提示语间距（置于基础规则后，保持令牌守卫测试的首规则结构假设） */
+.ref-settings-global-default-model {
+  margin: 0 2px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: 8px;
+  background: var(--void-bg-1);
+}
+
+.ref-settings-global-default-model .ref-settings-field {
+  margin: 0;
+}
+
+.ref-settings-global-default-model .ref-settings-field-hint {
+  margin: 6px 0 0;
+}
+
 /* info 外部调用分组内提示语提亮至次级前景色，并与其上方卡片拉开间距（基础负上边距针对输入框场景） */
 .ref-settings-capability-group .ref-settings-field-hint {
   margin-top: 10px;

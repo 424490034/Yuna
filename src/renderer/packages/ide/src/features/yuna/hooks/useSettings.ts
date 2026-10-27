@@ -347,6 +347,7 @@ export function useSettings(
 					serviceRegistryLimit: next.serviceRegistryLimit,
 					maxToolRounds: next.maxToolRounds,
 					roundHardTimeoutMs: next.roundHardTimeoutMs,
+					cacheWarmingMode: next.cacheWarmingMode,
 					toolPermissionRules: next.toolPermissionRules ?? [],
 					shouldAvoidPermissionPrompts: next.shouldAvoidPermissionPrompts,
 					memoryExtraction: next.memoryExtraction,

@@ -134,15 +134,24 @@ export function useProviderEditActions(props: UseProviderEditActionsProps): UseP
 		[modelEntries, onChangeModelEntries, defaultModel, onPickDefaultModel],
 	);
 
-	/** 读取提供商身份覆盖预设（平台读覆盖层，本地读 provider 内） */
+	/** 读取提供商身份覆盖预设（平台读独立覆盖层，本地读 provider 内） */
 	const providerIdentityOverridePreset = useCallback(
 		(provider: UserLlmProvider): ProviderIdentityPreset => {
+			// info 平台（openclaw）提供商身份覆盖存独立覆盖层（键=ocp-<账户id>），与写入路径同源读取，
+			// info 避免依赖 allProviders 合并结果，覆盖层变更即时回显（防止下拉选择后弹回「跟随全局」）
+			if (provider.id.startsWith(OPENCLAW_PROVIDER_ID_PREFIX)) {
+				const override = providerIdentityOverrides?.[provider.id];
+				if (override) {
+					return override.preset ?? resolveProviderIdentitySettings(override).preset;
+				}
+				return 'inherit';
+			}
 			if (!provider.providerIdentity) {
 				return 'inherit';
 			}
 			return provider.providerIdentity.preset ?? resolveProviderIdentitySettings(provider.providerIdentity).preset;
 		},
-		[],
+		[providerIdentityOverrides],
 	);
 
 	/** 读取每提供商代理覆盖模式（平台提供商优先读独立覆盖层，缺省 inherit 跟随全局） */

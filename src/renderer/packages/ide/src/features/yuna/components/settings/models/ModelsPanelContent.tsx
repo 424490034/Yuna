@@ -99,7 +99,13 @@ export function ModelsPanelContent(props: ModelsPanelContentProps) {
 		t,
 	});
 	// info 平台（openclaw）目录桥与账户表单
-	const openclawBridge = useOpenClawBridge({ onChangeProviderIdentityOverride, onChangeProviderProxyOverride, t });
+	const openclawBridge = useOpenClawBridge({
+		onChangeProviderIdentityOverride,
+		onChangeProviderProxyOverride,
+		defaultModel,
+		onPickDefaultModel,
+		t,
+	});
 
 	/** 展开/收起提供商卡片 */
 	const toggleProviderExpanded = (providerId: string) => {
@@ -175,12 +181,14 @@ export function ModelsPanelContent(props: ModelsPanelContentProps) {
 
 			<ModelsProviderList
 				visibleProviders={visibleProviders}
+				allProviders={allProviders}
 				allModelEntries={allModelEntries}
 				deferredSearch={deferredSearch}
 				expandedProviderIds={expandedProviderIds}
 				onToggleExpanded={toggleProviderExpanded}
 				defaultModel={defaultModel}
 				globalProviderIdentity={resolveProviderIdentitySettings(providerIdentity)}
+				providerIdentityOverrides={providerIdentityOverrides}
 				openclawDefaultAccountId={openclawBridge.openclawDefaultAccountId ?? ''}
 				openclawAccountTypes={openclawAccountTypes}
 				providerDiscoverStateById={discover.providerDiscoverStateById}

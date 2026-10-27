@@ -10,7 +10,11 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { getProviderIconUrl } from '../../utils/providerIcons';
-import type { ProviderIdentityPreset, ProviderIdentitySettings } from '../../utils/providerIdentitySettings';
+import {
+	resolveProviderIdentitySettings,
+	type ProviderIdentityPreset,
+	type ProviderIdentitySettings,
+} from '../../utils/providerIdentitySettings';
 import type { ProviderProxyOverride } from '../../../../../../../../shared/ide/proxySettings';
 import type {
 	OpenClawAccountItem,
@@ -122,17 +126,30 @@ export function OpenClawProviderForm({
 	const [identityPreset, setIdentityPreset] = useState<ProviderIdentityPreset>(
 		initialIdentityOverride?.preset ?? 'inherit',
 	);
+	// info custom 预设字段解析默认值：空字段回退与列表回显同口径（resolve 的 cleanToken 默认），避免两处回显不一致
+	const identityCustomDefaults = useMemo(
+		() => resolveProviderIdentitySettings({ preset: 'custom' }),
+		[],
+	);
 	const [identityUserAgentProduct, setIdentityUserAgentProduct] = useState(
-		initialIdentityOverride?.userAgentProduct ?? '',
+		initialIdentityOverride?.preset === 'custom'
+			? initialIdentityOverride.userAgentProduct || identityCustomDefaults.userAgentProduct
+			: '',
 	);
 	const [identityEntrypoint, setIdentityEntrypoint] = useState(
-		initialIdentityOverride?.entrypoint ?? '',
+		initialIdentityOverride?.preset === 'custom'
+			? initialIdentityOverride.entrypoint || identityCustomDefaults.entrypoint
+			: '',
 	);
 	const [identityAppHeaderValue, setIdentityAppHeaderValue] = useState(
-		initialIdentityOverride?.appHeaderValue ?? '',
+		initialIdentityOverride?.preset === 'custom'
+			? initialIdentityOverride.appHeaderValue || identityCustomDefaults.appHeaderValue
+			: '',
 	);
 	const [identityClientAppValue, setIdentityClientAppValue] = useState(
-		initialIdentityOverride?.clientAppValue ?? '',
+		initialIdentityOverride?.preset === 'custom'
+			? initialIdentityOverride.clientAppValue || identityCustomDefaults.clientAppValue
+			: '',
 	);
 	const [identityStreamIncludeUsage, setIdentityStreamIncludeUsage] = useState(
 		initialIdentityOverride?.streamIncludeUsage !== false,
@@ -168,6 +185,20 @@ export function OpenClawProviderForm({
 			setTestHint(null);
 		},
 		[],
+	);
+
+	/** 切换身份预设：切到 custom 时空字段以解析默认值种子（与列表回显口径一致） */
+	const handleSelectIdentityPreset = useCallback(
+		(preset: ProviderIdentityPreset) => {
+			setIdentityPreset(preset);
+			if (preset === 'custom') {
+				setIdentityUserAgentProduct((prev) => prev || identityCustomDefaults.userAgentProduct);
+				setIdentityEntrypoint((prev) => prev || identityCustomDefaults.entrypoint);
+				setIdentityAppHeaderValue((prev) => prev || identityCustomDefaults.appHeaderValue);
+				setIdentityClientAppValue((prev) => prev || identityCustomDefaults.clientAppValue);
+			}
+		},
+		[identityCustomDefaults],
 	);
 
 	/** 测试密钥（新增=按预设验证；编辑=按目标账户验证；探测模型优先取表单真实模型） */
@@ -552,7 +583,7 @@ export function OpenClawProviderForm({
 									className={`ref-settings-ocp-card is-compact ${
 										identityPreset === preset ? 'is-active' : ''
 									}`}
-									onClick={() => setIdentityPreset(preset)}
+									onClick={() => handleSelectIdentityPreset(preset)}
 								>
 									{preset === 'inherit'
 										? t('settings.providerIdentityInherit')

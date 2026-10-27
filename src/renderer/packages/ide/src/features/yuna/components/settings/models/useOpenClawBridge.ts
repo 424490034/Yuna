@@ -19,6 +19,10 @@ export interface UseOpenClawBridgeProps {
 	onChangeProviderIdentityOverride?: (providerId: string, next: ProviderIdentitySettings | undefined) => void;
 	/** 平台提供商代理覆盖写入（key=ocp-<账户id>） */
 	onChangeProviderProxyOverride?: (providerId: string, next: ProviderProxyOverride | undefined) => void;
+	/** 当前默认模型 id（删除账户时清空指向其模型的默认选中） */
+	defaultModel: string;
+	/** 默认模型写回 */
+	onPickDefaultModel: (id: string) => void;
 	/** 翻译函数 */
 	t: TFunction;
 }
@@ -47,7 +51,7 @@ export interface UseOpenClawBridgeResult {
 	closeOpenclawForm: () => void;
 	/** 平台表单提交 */
 	handleOpenclawFormSubmit: (payload: OpenClawFormSubmit) => Promise<void>;
-	/** 删除平台提供商（确认后执行） */
+	/** 删除平台提供商（确认后执行；默认模型指向其模型时一并清空） */
 	handleDeletePlatformProvider: (accountKey: string) => void;
 	/** 设为平台默认账户 */
 	handleSetPlatformDefault: (accountKey: string) => void;
@@ -59,7 +63,7 @@ export interface UseOpenClawBridgeResult {
  * 平台（openclaw）模型目录桥与账户表单状态
  */
 export function useOpenClawBridge(props: UseOpenClawBridgeProps): UseOpenClawBridgeResult {
-	const { onChangeProviderIdentityOverride, onChangeProviderProxyOverride, t } = props;
+	const { onChangeProviderIdentityOverride, onChangeProviderProxyOverride, defaultModel, onPickDefaultModel, t } = props;
 
 	// info 平台（openclaw）已配置提供商/模型目录：只读展示分组，不参与本地持久化
 	const [openclawBridge, setOpenclawBridge] = useState<OpenClawModelBridgeData | null>(null);
@@ -172,15 +176,19 @@ export function useOpenClawBridge(props: UseOpenClawBridgeProps): UseOpenClawBri
 		setOpenclawFormOpen(true);
 	}, []);
 
-	/** 删除平台提供商（确认后执行并刷新分组） */
+	/** 删除平台提供商（确认后执行并刷新分组；默认模型指向其模型时一并清空） */
 	const handleDeletePlatformProvider = useCallback(
 		(accountKey: string) => {
 			if (!window.confirm(t('settings.openclawDeleteConfirm'))) {
 				return;
 			}
+			// info 平台模型 id 形如 ocm-<账户id>-<请求名>，账户删除后默认模型不可再用
+			if (defaultModel.startsWith(`ocm-${accountKey}-`)) {
+				onPickDefaultModel('');
+			}
 			void openclawDeleteAccount(accountKey).then(() => refreshOpenclawBridge());
 		},
-		[openclawDeleteAccount, refreshOpenclawBridge, t],
+		[openclawDeleteAccount, refreshOpenclawBridge, t, defaultModel, onPickDefaultModel],
 	);
 
 	/** 设为平台默认账户 */

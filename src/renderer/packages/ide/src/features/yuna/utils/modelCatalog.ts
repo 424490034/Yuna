@@ -168,6 +168,11 @@ export function coerceDefaultModel(
 	if (!raw || raw.toLowerCase() === 'auto') {
 		return '';
 	}
+	// info 平台（openclaw）模型条目不落本地存储，加载期无条目可校验——按前缀直接放行，
+	// info 避免「IDE 全局默认模型」选中平台模型后被当作无效值洗掉
+	if (raw.startsWith('ocm-')) {
+		return raw;
+	}
 	const en = new Set(enabledIds);
 	const exists = entries.some((e) => e.id === raw && en.has(e.id));
 	return exists ? raw : '';

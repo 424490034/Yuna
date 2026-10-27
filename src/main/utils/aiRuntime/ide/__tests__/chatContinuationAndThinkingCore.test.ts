@@ -44,10 +44,10 @@ describe('chatContinuationCore max_tokens 截断续写纯核心', () => {
 });
 
 describe('thinkingProviderOptionsCore thinking 档位映射纯核心', () => {
-  it('coerceIdeThinkingLevel 非法值回退 high（未配置默认开启思考且强度为高）', () => {
-    expect(coerceIdeThinkingLevel(undefined)).toBe('high');
-    expect(coerceIdeThinkingLevel('bogus')).toBe('high');
-    expect(coerceIdeThinkingLevel(42)).toBe('high');
+  it('coerceIdeThinkingLevel 非法值回退 auto（未配置默认分类器自适应；分类失败宿主侧兜底 high）', () => {
+    expect(coerceIdeThinkingLevel(undefined)).toBe('auto');
+    expect(coerceIdeThinkingLevel('bogus')).toBe('auto');
+    expect(coerceIdeThinkingLevel(42)).toBe('auto');
     expect(coerceIdeThinkingLevel('off')).toBe('off');
     expect(coerceIdeThinkingLevel('max')).toBe('max');
   });

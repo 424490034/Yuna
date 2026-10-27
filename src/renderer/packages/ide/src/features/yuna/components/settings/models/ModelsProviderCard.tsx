@@ -28,6 +28,8 @@ export interface ModelsProviderCardProps {
 	defaultModel: string;
 	/** 全局身份设置 */
 	globalProviderIdentity: ProviderIdentitySettings;
+	/** 平台提供商身份覆盖层 */
+	providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
 	/** 平台默认账户 id */
 	openclawDefaultAccountId: string;
 	/** 平台账户 id → 厂商类型映射（图标解析用） */
@@ -93,6 +95,10 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 	const providerBodyId = `settings-provider-body-${provider.id.replace(/[^A-Za-z0-9_-]/g, '-')}`;
 	const identityPreset = props.providerIdentityOverridePreset(provider);
 	const proxyMode = props.providerProxyOverrideMode(provider);
+	// info 身份解析取值源：平台提供商读独立覆盖层（与 preset 回显同源），本地读 provider 内嵌字段
+	const identityOverrideSource = isPlatformManaged
+		? props.providerIdentityOverrides?.[provider.id]
+		: provider.providerIdentity;
 	const platformAccountKey = useMemo(() => resolvePlatformAccountKey(provider), [provider]);
 	const oauthUsage = providerOAuthUsageDisplay(provider, locale, t);
 
@@ -170,6 +176,7 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 								provider={provider}
 								identityPreset={identityPreset}
 								globalProviderIdentity={globalProviderIdentity}
+								identityOverrideSource={identityOverrideSource}
 								onPatchProviderIdentityOverride={props.onPatchProviderIdentityOverride}
 							/>
 						</div>

@@ -8,11 +8,14 @@ import type { ProviderIdentityPreset, ProviderIdentitySettings } from '../../../
 import type { ProviderProxyOverride } from '../../../../../../../../../shared/ide/proxySettings';
 import { useI18n } from '../../../i18n';
 import type { ProviderDiscoverState } from './useProviderDiscover';
+import { ModelsGlobalDefaultSelect } from './ModelsGlobalDefaultSelect';
 import { ModelsProviderCard } from './ModelsProviderCard';
 
 interface ModelsProviderListProps {
 	/** 可见提供商列表（已过滤） */
 	visibleProviders: UserLlmProvider[];
+	/** 全量提供商（本地 + 平台，全局默认模型标签解析用） */
+	allProviders: UserLlmProvider[];
 	/** 全量模型条目（提供商下模型过滤用） */
 	allModelEntries: UserModelEntry[];
 	/** 当前搜索关键字 */
@@ -25,6 +28,8 @@ interface ModelsProviderListProps {
 	defaultModel: string;
 	/** 全局身份设置 */
 	globalProviderIdentity: ProviderIdentitySettings;
+	/** 平台提供商身份覆盖层 */
+	providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
 	/** 平台默认账户 id */
 	openclawDefaultAccountId: string;
 	/** 平台账户 id → 厂商类型映射 */
@@ -61,6 +66,7 @@ interface ModelsProviderListProps {
 export function ModelsProviderList(props: ModelsProviderListProps) {
 	const {
 		visibleProviders,
+		allProviders,
 		allModelEntries,
 		deferredSearch,
 		expandedProviderIds,
@@ -106,6 +112,12 @@ export function ModelsProviderList(props: ModelsProviderListProps) {
 						{t('settings.providerGroupCount', { count: String(visibleProviders.length) })}
 					</span>
 				</div>
+				<ModelsGlobalDefaultSelect
+					modelEntries={allModelEntries}
+					providers={allProviders}
+					value={defaultModel}
+					onChange={props.onPickDefaultModel}
+				/>
 				<ul className="ref-settings-provider-root-list" aria-label={t('settings.providerGroup.added')}>
 					{visibleProviders.map((prov) => (
 						<ModelsProviderCard
@@ -116,6 +128,7 @@ export function ModelsProviderList(props: ModelsProviderListProps) {
 							subModels={modelsVisibleUnderProvider(prov)}
 							defaultModel={defaultModel}
 							globalProviderIdentity={props.globalProviderIdentity}
+							providerIdentityOverrides={props.providerIdentityOverrides}
 							openclawDefaultAccountId={openclawDefaultAccountId}
 							openclawAccountTypes={openclawAccountTypes}
 							discoverState={providerDiscoverStateById[prov.id]}

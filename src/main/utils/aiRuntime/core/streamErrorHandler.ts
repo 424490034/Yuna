@@ -263,8 +263,29 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
     );
   }
 
-  // info overloaded（Anthropic 529 过载等文本形态）归服务端错误可重试（5xx 可重试覆盖语义）
-  if (errorMsg.includes('overloaded') || errorMsg.includes('Overloaded')) {
+  // info 中途断流/传输类错误（与传输层重试判定同口径）：
+  // info 网关提前关流（premature close / terminated）、HTTP2 重置（nghttp2）、socket 关闭/hang up、
+  // info 上游连接失败、裸中止哨兵（内部看门狗中止无原因码）等——归网络错误且可重试，
+  // info 避免落「AI 调用失败，请重试」通用兜底且 retryable=false 导致长输出被误判为终态失败
+  if (
+    /premature close|terminated|socket|hang up|nghttp2|HTTP2|EPIPE|EAI_AGAIN|ENOTREACH|EHOSTUNREACH|reset by peer|reset before headers|stream stall|other side closed|stream closed|closed network connection|interrupted|NetworkError|operation was aborted|request was aborted|upstream.?connect|FailedToOpenSocket|no internet connection|couldn.?t reach|couldn.?t connect|tls certificate verification failed|no error details in response|operation was aborted/i.test(
+      errorMsg,
+    )
+  ) {
+    return new AiRuntimeError(
+      'AIRUNTIME_NETWORK_ERROR',
+      'AI 连接中断，请重试',
+      detailWithShell,
+      true,
+    );
+  }
+
+  // info 服务端过载/容量类文本形态（容量/过载类瞬态文案）：归服务端错误可重试
+  if (
+    /overloaded|no.?capacity|capacity.?exceeded|too many requests|service.?unavailable|server.?error|internal.?error|temporar(?:y|ily)|upstream.?request.?failed|retry your request|network.?error|connection.?error|unable.?to.?connect/i.test(
+      errorMsg,
+    )
+  ) {
     return new AiRuntimeError(
       'AIRUNTIME_SERVER_ERROR',
       'AI 服务暂时不可用，请稍后重试',

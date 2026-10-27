@@ -270,6 +270,51 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       return { ok: true, skill: parsed.skill };
     }
 
+    // info 技能包检查：zip/目录扫描多技能
+    case 'settings:inspectSkillPackage': {
+      try {
+        const source = payload.source === 'zip' ? 'zip' : 'directory';
+        const packagePath = typeof payload.path === 'string' ? payload.path : '';
+        if (!packagePath) {
+          return { ok: false, error: 'missing-path' };
+        }
+        const { inspectSkillPackage } = await import('../../../aiRuntime/ide/skills/skillPackageImport');
+        const res = await inspectSkillPackage(source, packagePath);
+        return { ok: res.ok, skills: res.skills, error: res.error };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err), skills: [] };
+      }
+    }
+
+    // info 技能包安装：全局(~/.yuna/skills) / 工作区(<root>/.yuna/skills)
+    case 'settings:installSkillPackage': {
+      try {
+        const source = payload.source === 'zip' ? 'zip' : 'directory';
+        const packagePath = typeof payload.path === 'string' ? payload.path : '';
+        const scope = payload.scope === 'workspace' ? 'workspace' : 'global';
+        const skills = Array.isArray(payload.skills) ? (payload.skills as Array<Record<string, unknown>>) : [];
+        const overwrite = payload.overwrite === true;
+        if (!packagePath) {
+          return { ok: false, error: 'missing-path' };
+        }
+        const root = readIdeRootForWindow(yunaWinId);
+        const { installSkillPackage } = await import('../../../aiRuntime/ide/skills/skillPackageImport');
+        const res = await installSkillPackage({
+          source,
+          path: packagePath,
+          scope,
+          skills: skills
+            .filter((s) => typeof s.slug === 'string')
+            .map((s) => ({ slug: String(s.slug), relPath: typeof s.relPath === 'string' ? s.relPath : String(s.slug) })),
+          overwrite,
+          workspaceRoot: root,
+        });
+        return { ...res };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err), installed: [], conflicts: [], failed: [] };
+      }
+    }
+
     // info Bots 面板 → Channels 运行时桥接（实现在 botChannelsBridgeRpc.ts）
     case 'settings:syncBotChannels': {
       const { syncBotChannels } = await import('./botChannelsBridgeRpc');

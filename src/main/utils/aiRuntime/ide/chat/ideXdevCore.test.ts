@@ -61,6 +61,14 @@ describe('xd 设备核心', () => {
 		expect(xdevListing(state)).toContain('1 mounted tool devices.');
 	});
 
+	it('清单字节稳定：挂载集合相同而插入顺序不同时清单一致（护 system 前缀缓存）', () => {
+		const base = makeState();
+		const reordered = makeState({
+			mountedNames: new Set(['ext_tool', 'memory_search', 'file_scan']),
+		});
+		expect(xdevListing(reordered)).toBe(xdevListing(base));
+	});
+
 	it('未激活设备解析报错并列出挂载清单', async () => {
 		const result = await dispatchXdevTool(makeState(), 'nope', '{}');
 		expect(result.result.isError).toBe(true);
@@ -186,7 +194,11 @@ describe('xd 设备核心', () => {
 		// info inline 模式全部内联；外部设备描述按 200 字节截断但不落目录
 		expect(inline.sections).toHaveLength(3);
 		expect(inline.catalog.size).toBe(0);
-		expect(inline.sections[2]).toContain('(full docs: read xd://ext_tool)');
+		// info 段序按设备名排序（护缓存头稳定）：按内容定位而非位置索引
+		const extSection = inline.sections.find((section) =>
+			String(section).includes('ext_tool'),
+		);
+		expect(extSection).toContain('(full docs: read xd://ext_tool)');
 		// info 渲染无目录段（全内联时无 Additional devices）
 		const rendered = renderXdevPromptDocs(inline);
 		expect(rendered).not.toContain('## Additional devices (docs on demand)');

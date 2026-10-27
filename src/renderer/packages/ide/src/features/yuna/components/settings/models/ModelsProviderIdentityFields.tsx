@@ -19,6 +19,8 @@ interface ModelsProviderIdentityFieldsProps {
 	identityPreset: ProviderIdentityPreset;
 	/** 全局身份设置（inherit 态与本地覆盖合并预览） */
 	globalProviderIdentity: ProviderIdentitySettings;
+	/** 身份解析取值源（平台读独立覆盖层，本地读 provider 内嵌字段） */
+	identityOverrideSource?: ProviderIdentitySettings;
 	/** 身份覆盖写入 */
 	onPatchProviderIdentityOverride: (providerId: string, patch: Partial<ProviderIdentitySettings>) => void;
 }
@@ -27,14 +29,14 @@ interface ModelsProviderIdentityFieldsProps {
  * 提供商卡片身份区字段
  */
 export function ModelsProviderIdentityFields(props: ModelsProviderIdentityFieldsProps) {
-	const { provider, identityPreset, globalProviderIdentity, onPatchProviderIdentityOverride } = props;
+	const { provider, identityPreset, globalProviderIdentity, identityOverrideSource, onPatchProviderIdentityOverride } = props;
 	const { t } = useI18n();
 
-	// info inherit 态与全局身份合并，非 inherit 态按提供商自身覆盖解析
+	// info 身份解析取值源：平台提供商读独立覆盖层（与 preset 回显同源），本地读 provider 内嵌字段
 	const providerIdentityResolved =
 		identityPreset === 'inherit'
-			? resolveProviderIdentityWithOverride(globalProviderIdentity, provider.providerIdentity)
-			: resolveProviderIdentitySettings(provider.providerIdentity);
+			? resolveProviderIdentityWithOverride(globalProviderIdentity, identityOverrideSource)
+			: resolveProviderIdentitySettings(identityOverrideSource);
 
 	return (
 		<>

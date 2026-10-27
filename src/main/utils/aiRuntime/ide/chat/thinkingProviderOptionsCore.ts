@@ -34,8 +34,9 @@ const IDE_THINKING_LEVELS: IdeThinkingLevel[] = [
   'max',
 ];
 
-/** 思考档位缺省值（未配置/无记录默认开启思考且强度为高，与渲染层选择器缺省一致） */
-export const IDE_THINKING_DEFAULT_LEVEL: IdeThinkingLevel = 'high';
+/** 思考档位缺省值（未配置/无记录默认 auto：主模型分类器按请求难度自适应——简单问题不浪费推理 token，
+ * 复杂问题自动升档；分类失败回退 high 保持既有强度兜底） */
+export const IDE_THINKING_DEFAULT_LEVEL: IdeThinkingLevel = 'auto';
 
 /** 档位 → 核心推理力度词表（budget 比例计算用；max 取 EFFORT_RATIO.xhigh=0.9 最高档；auto 须由调用方先解析） */
 const LEVEL_TO_EFFORT: Record<Exclude<IdeThinkingLevel, 'off' | 'auto'>, string> = {
@@ -56,7 +57,7 @@ const LEVEL_TO_OPENAI_EFFORT: Record<
   max: 'high',
 };
 
-/** 收窄未知值为合法档位（未配置/非法值回退缺省 high：默认开启思考且强度为高） */
+/** 收窄未知值为合法档位（未配置/非法值回退缺省 auto：分类器自适应，分类失败再兜底 high） */
 export function coerceIdeThinkingLevel(value: unknown): IdeThinkingLevel {
   if (value === 'minimal') {
     return 'low';

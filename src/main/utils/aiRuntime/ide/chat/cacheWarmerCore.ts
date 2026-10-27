@@ -11,11 +11,46 @@
 /** Anthropic 默认提示词缓存条目 TTL（5 分钟；1h 层级 yuna 未启用，不区分） */
 export const ANTHROPIC_PROMPT_CACHE_TTL_MS = 5 * 60_000;
 
+/**
+ * 预热模式（设置域 cacheWarmingMode 三态）：
+ * - off：关闭预热
+ * - streaming：仅活跃轮期内保护长工具执行中的昂贵前缀（轮结束即停）
+ * - idle：轮结束后继续在空闲期续热（缺省，同时覆盖 streaming 的轮内保护语义由接线层决定）
+ */
+export type PromptCacheWarmingMode = 'off' | 'streaming' | 'idle';
+
+/** 合法预热模式集合 */
+export const PROMPT_CACHE_WARMING_MODES: readonly PromptCacheWarmingMode[] = [
+  'off',
+  'streaming',
+  'idle',
+];
+
+/**
+ * 解析预热模式（宽松：非法/缺失回退缺省 idle——与解析宽限）
+ * @param raw 设置域原始值（agent 设置快照 cacheWarmingMode）
+ * @returns 合法模式
+ */
+export function parseCacheWarmingMode(raw: unknown): PromptCacheWarmingMode {
+  return typeof raw === 'string' && (PROMPT_CACHE_WARMING_MODES as readonly string[]).includes(raw)
+    ? (raw as PromptCacheWarmingMode)
+    : 'idle';
+}
+
+/** 预热阶段：streaming=活跃轮期内（续接概率按必然计）；idle=轮结束后的空闲期 */
+export type PromptCacheWarmingPhase = 'streaming' | 'idle';
+
 /** 空闲期预热最大窗口（超窗后不再续期；窗口越久续接估计越不可靠） */
 export const MAX_IDLE_WARMING_AGE_MS = 30 * 60_000;
 
-/** 空闲期续接概率：真实请求在条目过期前到来的经验估计（流式进行中为 1，yuna 仅接空闲期） */
+/** 活跃轮期预热最大窗口（轮期超过后不再轮内续热） */
+export const MAX_WARMING_AGE_MS = 60 * 60_000;
+
+/** 空闲期续接概率：真实请求在条目过期前到来的经验估计 */
 export const IDLE_CONTINUATION_PROBABILITY = 0.15;
+
+/** 活跃轮期续接概率：下一步请求必然到来（工具循环/下一消息在途），即轮内相位续接概率恒为 1 */
+export const STREAMING_CONTINUATION_PROBABILITY = 1;
 
 /**
  * 预期节省下限（token 成本单位）：$0.05 @ $3/M 输入价折算
@@ -38,11 +73,13 @@ export function getCacheWarmingDelayMs(ttlMs: number): number | undefined {
 export interface CacheWarmingDecision {
   /** 最近一次真实请求的完整前缀体积（input + cacheRead + cacheWrite） */
   promptTokens: number;
+  /** 本次决策所处阶段（streaming=轮内必然续接；idle=空闲期经验概率） */
+  phase: PromptCacheWarmingPhase;
   /** 本次预热成本：重放请求读全量前缀（0.1x）+ 1 输出 token */
   warmCost: number;
   /** 条目丢失成本：下次真实请求按写入价（1.25x）与命中价（0.1x）的差 */
   missCost: number;
-  /** 真实请求在过期前到来的估计概率 */
+  /** 真实请求在过期前到来的估计概率（按阶段取值） */
   continuationProbability: number;
   /** 期望节省 = 续接概率 × 丢失成本 − 预热成本 */
   expectedSavings: number;
@@ -55,6 +92,8 @@ export interface CacheWarmingDecision {
 /** 经济性评估可调参数（缺省 Anthropic 标准相对价） */
 export interface CacheWarmingEconomicsOptions {
   continuationProbability?: number;
+  /** 预热阶段（缺省 idle；streaming 阶段缺省概率为 1） */
+  phase?: PromptCacheWarmingPhase;
   /** cache 命中读价因子（相对 1 输入 token） */
   cacheReadFactor?: number;
   /** cache 写入价因子 */
@@ -73,8 +112,11 @@ export function evaluateCacheWarmingDecision(
   options?: CacheWarmingEconomicsOptions,
 ): CacheWarmingDecision {
   const opts = options ?? {};
+  const phase: PromptCacheWarmingPhase = opts.phase ?? 'idle';
+  // info 续接概率按阶段取值：轮内下一步请求必然到来（轮内相位），空闲期走经验常数
   const continuationProbability =
-    opts.continuationProbability ?? IDLE_CONTINUATION_PROBABILITY;
+    opts.continuationProbability ??
+    (phase === 'streaming' ? STREAMING_CONTINUATION_PROBABILITY : IDLE_CONTINUATION_PROBABILITY);
   const readFactor = opts.cacheReadFactor ?? 0.1;
   const writeFactor = opts.cacheWriteFactor ?? 1.25;
   const inputFactor = opts.inputFactor ?? 1;
@@ -90,6 +132,7 @@ export function evaluateCacheWarmingDecision(
   const min = opts.minExpectedSavings ?? MIN_EXPECTED_SAVINGS_TOKEN_UNITS;
   return {
     promptTokens: tokens,
+    phase,
     warmCost,
     missCost,
     continuationProbability,
