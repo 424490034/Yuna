@@ -14,6 +14,7 @@ import {
 	assistantDisplayStripQuestionBlock,
 	stripPlanDocumentForChatDisplay,
 } from '../utils/planParser';
+import { classifyUnifiedDiffLines } from './unifiedDiffLines';
 
 /**
  * 将助手消息拆成 Markdown / 活动行 / 内联文件编辑卡片（Cursor 风格）。
@@ -2118,11 +2119,13 @@ export function extractDiffDisplayPath(diff: string): string {
 }
 
 export function countDiffAddDel(diff: string): { additions: number; deletions: number } {
+	// hunk 感知分类：hunk 内以 ---/+++ 开头的内容行（SQL 注释、Markdown 分隔线）按增删计入
+	const kinds = classifyUnifiedDiffLines(diff.split('\n'));
 	let additions = 0;
 	let deletions = 0;
-	for (const line of diff.split('\n')) {
-		if (line.startsWith('+') && !line.startsWith('+++')) additions++;
-		else if (line.startsWith('-') && !line.startsWith('---')) deletions++;
+	for (const kind of kinds) {
+		if (kind === 'add') additions++;
+		else if (kind === 'del') deletions++;
 	}
 	return { additions, deletions };
 }
