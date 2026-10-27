@@ -5,9 +5,16 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
-import type { Dialog, Locator, Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { acquirePageForHost, getPlaywrightStatus } from "./playwrightBridge";
 import { ensureYunaBrowserWindowReady, normalizeBrowserSeedUrl } from "./browserEnsure";
+import {
+  ensurePageDialogHub,
+  isDialogPendingInfo,
+  peekQueuedDialog,
+  raceActionWithDialog,
+  takeQueuedDialog,
+} from "./pageDialogQueue";
 import {
   humanClick,
   humanHover,
@@ -238,77 +245,12 @@ function describeLocatorTarget(opts: ResolveLocatorOpts): string {
   return "<element>";
 }
 
-/** 弹窗应答结果 */
-type DialogOutcome = {
-  type: string;
-  message: string;
-  accepted: boolean;
-  promptText?: string;
-};
-
 /** 拖拽落点分步数（交由 Playwright 内置插值，不自研缓动） */
 const DRAG_MOVE_STEPS = 12;
 
-/**
- * 为下一次原生弹窗注册一次性处理：按 accept 接受或拒绝，超时后清理监听
- * @throws 超时（含「调用前已打开」说明）或应答失败
- */
-async function answerNextDialog(
-  page: Page,
-  options: { accept: boolean; promptText?: string; timeoutMs: number },
-): Promise<DialogOutcome> {
-  return await new Promise<DialogOutcome>((resolve, reject) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let settled = false;
-    /** 清理定时器与一次性监听，保证不泄漏 */
-    const cleanup = (): void => {
-      if (timer) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-      page.off("dialog", onDialog);
-    };
-    /** 收到弹窗后按参数应答并结束等待 */
-    const onDialog = async (dialog: Dialog): Promise<void> => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      cleanup();
-      const type = dialog.type();
-      const message = dialog.message();
-      try {
-        if (options.accept) {
-          await dialog.accept(options.promptText);
-        } else {
-          await dialog.dismiss();
-        }
-        resolve({
-          type,
-          message,
-          accepted: options.accept,
-          promptText: options.accept ? options.promptText : undefined,
-        });
-      } catch (e) {
-        reject(e instanceof Error ? e : new Error(String(e)));
-      }
-    };
-    timer = setTimeout(() => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      cleanup();
-      reject(
-        new Error(
-          `等待页面弹窗超时（${options.timeoutMs}ms）：未捕获到新打开的 dialog。` +
-            "若弹窗在本次调用前已打开，Playwright 会默认自动关闭而无法被动捕获；请先重新触发该弹窗再调用 dialog。",
-        ),
-      );
-    }, options.timeoutMs);
-    page.once("dialog", onDialog);
-  });
-}
+/** 弹窗挂起提示文案（非 dialog 动作提前返回时复用） */
+const DIALOG_PENDING_NOTE =
+  "该动作触发了原生弹窗，弹窗已暂存到页面队列；请尽快调用 dialog(accept=...) 处理后再继续。";
 
 /** 可访问性树节点（CDP Accessibility.getFullAXTree 形状子集） */
 type AxNode = {
@@ -462,6 +404,18 @@ export async function executePlaywrightTool(
     return errorResult(call, e instanceof Error ? e.message : String(e));
   }
   const { page } = resolved;
+  // info 页面生命周期内只注册一次 dialog 监听：后续 click 等动作触发的弹窗会进入队列，
+  // info 等待模型调用 dialog 动作处理，避免原生弹窗被 Playwright 默认自动关闭
+  ensurePageDialogHub(page);
+
+  // info 队列中已有未处理弹窗时，除 dialog 外的动作直接让出：
+  // info 页面此时被原生弹窗阻塞，继续执行只会白等到超时
+  if (action !== "dialog") {
+    const queued = peekQueuedDialog(page);
+    if (queued) {
+      return jsonResult(call, { ok: true, dialogPending: queued, note: DIALOG_PENDING_NOTE });
+    }
+  }
 
   try {
     switch (action) {
@@ -478,10 +432,14 @@ export async function executePlaywrightTool(
           : "load";
         const timeoutMs = readNumberArg(call.arguments, "timeout_ms", "timeoutMs") ?? 30_000;
         // info 归一为可直接加载的 URL（纯文本/域名退化为搜索或补 https），与内置浏览器地址栏语义一致
-        const resp = await page.goto(normalizeBrowserSeedUrl(url), {
-          waitUntil,
-          timeout: timeoutMs,
-        });
+        // info 导航可能触发 beforeunload 弹窗，赛跑后提前让出，弹窗留给 dialog 动作处理
+        const resp = await raceActionWithDialog(
+          page,
+          page.goto(normalizeBrowserSeedUrl(url), { waitUntil, timeout: timeoutMs }),
+        );
+        if (isDialogPendingInfo(resp)) {
+          return jsonResult(call, { ok: true, dialogPending: resp, note: DIALOG_PENDING_NOTE });
+        }
         return jsonResult(call, {
           ok: true,
           url: page.url(),
@@ -494,8 +452,16 @@ export async function executePlaywrightTool(
         const loc = pickLocator(page, opts);
         const target = describeLocatorTarget(opts);
         const labelText = readStringArg(call.arguments, "label_text", "cursorLabel") ?? `点击 ${target}`;
-        const point = await humanClick(page, loc, { label: labelText });
-        return jsonResult(call, { ok: true, target, point });
+        const outcome = await raceActionWithDialog(page, humanClick(page, loc, { label: labelText }));
+        if (isDialogPendingInfo(outcome)) {
+          return jsonResult(call, {
+            ok: true,
+            target,
+            dialogPending: outcome,
+            note: DIALOG_PENDING_NOTE,
+          });
+        }
+        return jsonResult(call, { ok: true, target, point: outcome });
       }
       case "hover": {
         const opts = buildLocatorOpts(call.arguments);
@@ -511,12 +477,18 @@ export async function executePlaywrightTool(
         const text = readStringArg(call.arguments, "text", "value") ?? "";
         const target = describeLocatorTarget(opts);
         const labelText = readStringArg(call.arguments, "label_text", "cursorLabel") ?? `填写 ${target}`;
-        await humanType(page, loc, text, {
-          label: labelText,
-          clearFirst: readBoolArg(call.arguments, "clear_first", "clearFirst") ?? true,
-          minPerCharMs: readNumberArg(call.arguments, "min_per_char_ms") ?? 60,
-          maxPerCharMs: readNumberArg(call.arguments, "max_per_char_ms") ?? 160,
-        });
+        const outcome = await raceActionWithDialog(
+          page,
+          humanType(page, loc, text, {
+            label: labelText,
+            clearFirst: readBoolArg(call.arguments, "clear_first", "clearFirst") ?? true,
+            minPerCharMs: readNumberArg(call.arguments, "min_per_char_ms") ?? 60,
+            maxPerCharMs: readNumberArg(call.arguments, "max_per_char_ms") ?? 160,
+          }),
+        );
+        if (isDialogPendingInfo(outcome)) {
+          return jsonResult(call, { ok: true, target, dialogPending: outcome, note: DIALOG_PENDING_NOTE });
+        }
         return jsonResult(call, { ok: true, target, length: text.length });
       }
       case "press_key": {
@@ -525,7 +497,13 @@ export async function executePlaywrightTool(
           return errorResult(call, "key is required for press_key");
         }
         const labelText = readStringArg(call.arguments, "label_text", "cursorLabel") ?? `按键 ${key}`;
-        await humanPressKey(page, key, { label: labelText });
+        const outcome = await raceActionWithDialog(
+          page,
+          humanPressKey(page, key, { label: labelText }),
+        );
+        if (isDialogPendingInfo(outcome)) {
+          return jsonResult(call, { ok: true, key, dialogPending: outcome, note: DIALOG_PENDING_NOTE });
+        }
         return jsonResult(call, { ok: true, key });
       }
       case "scroll": {
@@ -567,7 +545,14 @@ export async function executePlaywrightTool(
         const fn = new Function(
           '"use strict"; return (async () => {\n' + expression + "\n})();",
         );
-        const result = await page.evaluate(fn as () => unknown);
+        const result = await raceActionWithDialog(page, page.evaluate(fn as () => unknown));
+        if (isDialogPendingInfo(result)) {
+          return jsonResult(call, {
+            ok: true,
+            dialogPending: result,
+            note: DIALOG_PENDING_NOTE,
+          });
+        }
         let serialized: string;
         try {
           serialized = JSON.stringify(result);
@@ -669,18 +654,34 @@ export async function executePlaywrightTool(
         const to = describeLocatorTarget(dropOpts);
         const labelText =
           readStringArg(call.arguments, "label_text", "cursorLabel") ?? `拖拽 ${from} → ${to}`;
-        // info 先缓动到源并按下，再取目标中心：避免目标滚动把源从指针下移走
-        const point = await humanHover(page, loc, { label: labelText });
-        await page.mouse.down();
-        try {
-          const dropPoint = await locatorCenter(dropLoc);
-          await page.mouse.move(dropPoint.x, dropPoint.y, { steps: DRAG_MOVE_STEPS });
-          await page.waitForTimeout(80);
-          return jsonResult(call, { ok: true, from, to, point, dropPoint });
-        } finally {
-          // info 无论中途成败都抬起按键，避免鼠标停留在按下状态
-          await page.mouse.up().catch(() => {});
+        // info 拖拽过程可能触发弹窗；赛跑提前让出，后台 finally 仍会抬起鼠标
+        const outcome = await raceActionWithDialog(
+          page,
+          (async () => {
+            // info 先缓动到源并按下，再取目标中心：避免目标滚动把源从指针下移走
+            const point = await humanHover(page, loc, { label: labelText });
+            await page.mouse.down();
+            try {
+              const dropPoint = await locatorCenter(dropLoc);
+              await page.mouse.move(dropPoint.x, dropPoint.y, { steps: DRAG_MOVE_STEPS });
+              await page.waitForTimeout(80);
+              return { point, dropPoint };
+            } finally {
+              // info 无论中途成败都抬起按键，避免鼠标停留在按下状态
+              await page.mouse.up().catch(() => {});
+            }
+          })(),
+        );
+        if (isDialogPendingInfo(outcome)) {
+          return jsonResult(call, {
+            ok: true,
+            from,
+            to,
+            dialogPending: outcome,
+            note: DIALOG_PENDING_NOTE,
+          });
         }
+        return jsonResult(call, { ok: true, from, to, ...outcome });
       }
       case "dialog": {
         const accept = readBoolArg(call.arguments, "accept", "accept_modal", "acceptModal");
@@ -688,7 +689,7 @@ export async function executePlaywrightTool(
           return errorResult(call, "accept is required for dialog (true=accept, false=dismiss)");
         }
         const timeoutMs = readNumberArg(call.arguments, "timeout_ms", "timeoutMs") ?? 5_000;
-        const outcome = await answerNextDialog(page, {
+        const outcome = await takeQueuedDialog(page, {
           accept,
           promptText: readStringArg(call.arguments, "prompt_text", "promptText"),
           timeoutMs,

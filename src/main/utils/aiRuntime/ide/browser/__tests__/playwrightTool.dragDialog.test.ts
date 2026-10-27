@@ -60,6 +60,7 @@ function makeFakePage(boxes: Record<string, Box>): FakePage {
       scrollIntoViewIfNeeded: scroll,
       boundingBox: async () => boxes[selector] ?? null,
     }),
+    on: emitter.on.bind(emitter),
     once: emitter.once.bind(emitter),
     off: emitter.off.bind(emitter),
   };
@@ -178,7 +179,7 @@ describe("dialog 动作", () => {
     expect(result.isError).toBe(false);
     expect(accept).toHaveBeenCalledWith("确认提交");
     expect(dismiss).not.toHaveBeenCalled();
-    expect(fake.listenerCount("dialog")).toBe(0);
+    expect(fake.listenerCount("dialog")).toBe(1);
   });
   it("accept=false 时调用 dismiss", async () => {
     const fake = makeFakePage({});
@@ -192,7 +193,7 @@ describe("dialog 动作", () => {
     expect(result.isError).toBe(false);
     expect(dismiss).toHaveBeenCalledTimes(1);
     expect(accept).not.toHaveBeenCalled();
-    expect(fake.listenerCount("dialog")).toBe(0);
+    expect(fake.listenerCount("dialog")).toBe(1);
   });
   it("超时未捕获 dialog 时返回明确错误并移除监听", async () => {
     const fake = makeFakePage({});
@@ -200,7 +201,7 @@ describe("dialog 动作", () => {
     const result = await run({ action: "dialog", accept: true, timeout_ms: 30 });
     expect(result.isError).toBe(true);
     expect(result.content).toContain("超时");
-    expect(fake.listenerCount("dialog")).toBe(0);
+    expect(fake.listenerCount("dialog")).toBe(1);
   });
   it("缺少 accept 参数时报错", async () => {
     const fake = makeFakePage({});
