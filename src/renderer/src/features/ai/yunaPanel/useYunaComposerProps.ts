@@ -23,13 +23,21 @@ export interface UseYunaComposerPropsParams {
   // info 宿主是否已有消息（决定占位文案）
   hasConversation: boolean;
   // info 真实发送
-  sendMessage: (text: string) => void | Promise<void>;
+  sendMessage: (text: string, modelId?: string) => void | Promise<void>;
   // info 真实中止
   stopGeneration: () => void;
   // info 新建会话（可选）
   createSession?: () => void | Promise<void>;
-  // info 打开消息内文件引用（可选）
+  // info 消息内文件引用（可选）
   openFile?: (rel: string) => void;
+  // info 是否存在已选中的有效模型（仅影响提示，不阻断发送）
+  hasUsableModel: boolean;
+  // info 是否配置了可选模型（区分"未配置"与"未选择"提示）
+  hasModelOptions: boolean;
+  // info 当前模型展示名（无模型时展示选择提示）
+  modelPillLabel: string;
+  // info 设置加载/保存失败原因（非阻塞提示）
+  modelError: string | null;
 }
 
 // info 输入区状态与 sharedComposerProps 的组装结果
@@ -54,7 +62,19 @@ export interface YunaComposerResult {
 export function useYunaComposerProps(
   params: UseYunaComposerPropsParams,
 ): YunaComposerResult {
-  const { t, isStreaming, hasConversation, sendMessage, stopGeneration, createSession, openFile } = params;
+  const {
+    t,
+    isStreaming,
+    hasConversation,
+    sendMessage,
+    stopGeneration,
+    createSession,
+    openFile,
+    hasUsableModel,
+    hasModelOptions,
+    modelPillLabel,
+    modelError,
+  } = params;
 
   // info 真实回调使用 ref 固定，避免父级重渲染导致输入区属性失效
   const sendRef = useRef(sendMessage);
@@ -85,7 +105,7 @@ export function useYunaComposerProps(
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
 
-  // info 当前输入是否可发送
+  // info 当前输入是否可发送：只校验文本，无模型时允许由旧内核取默认账户
   const canSendComposer = useMemo(
     () => segmentsToWireText(composerSegments).trim().length > 0,
     [composerSegments],
@@ -129,11 +149,17 @@ export function useYunaComposerProps(
     modelPillInlineRef,
     composerMode: 'ask',
     hasConversation,
-    composerPlaceholder: t('composer.placeholder.agent'),
+    composerPlaceholder: hasUsableModel
+      ? t('composer.placeholder.agent')
+      : `${hasModelOptions ? t('modelPicker.selectModel') : t('modelPicker.emptyHint')}${
+          modelError ? ` · ${modelError}` : ''
+        }`,
     followUpComposerPlaceholder: t('composer.followup.default'),
     plusMenuOpen,
     modelPickerOpen,
-    modelPillLabel: t('modelPicker.selectModel'),
+    modelPillLabel: hasUsableModel && modelPillLabel
+      ? modelPillLabel
+      : t('modelPicker.selectModel'),
     awaitingReply: isStreaming,
     resendFromUserIndex,
     composerGitBranchAnchorRef,
@@ -161,7 +187,11 @@ export function useYunaComposerProps(
     handleOpenFile,
     handleSend,
     hasConversation,
+    hasModelOptions,
+    hasUsableModel,
     isStreaming,
+    modelError,
+    modelPillLabel,
     modelPickerOpen,
     plusMenuOpen,
     resendFromUserIndex,

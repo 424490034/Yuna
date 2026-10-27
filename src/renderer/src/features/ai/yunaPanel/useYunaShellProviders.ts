@@ -9,6 +9,7 @@ import {
   useWorkspaceManager,
 } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import { Theme } from '../../../consts/theme';
+import { createYunaSettingsShell, useYunaSettingsBootstrap } from './modelBridge';
 import type {
   UseYunaShellProvidersParams,
   YunaShellProviderProps,
@@ -44,8 +45,16 @@ export function useYunaShellProviders(
   const shell = resolveYunaShell();
   // info 真实工作区状态（终端目录由调用方传入，供设置读取项目级配置）
   const workspaceManager = useWorkspaceManager(shell);
-  // info 真实设置数据：无壳桥时 yuna hook 返回本地默认值，不产生后端请求
-  const settings = useSettings(shell, t, workspacePath ?? workspaceManager.workspace);
+  // info 当前生效工作区（调用方优先，其次工作区管理器）
+  const effectiveWorkspace = workspacePath ?? workspaceManager.workspace;
+  // info 无 yunaShell 时用 nodeServer 设置壳承接 settings 读写，不伪造其它通道
+  const settingsShell = useMemo(() => shell ?? createYunaSettingsShell(), [shell]);
+  // info 真实设置数据：无 yunaShell 时经设置桥加载，其余能力保持安全空值
+  const settings = useSettings(settingsShell, t, effectiveWorkspace);
+  // info 首次挂载触发 nodeServer 设置加载并把快照注入 yuna settings
+  useYunaSettingsBootstrap({
+    applyLoadedSettings: settings.applyLoadedSettings,
+  });
 
   // info 壳核心：窗口桥、翻译与语言切换
   const chromeCore = useMemo<YunaShellProviderProps['chromeCore']>(

@@ -66,8 +66,8 @@ export interface YunaPanelChatSource {
   messages: ReadonlyArray<YunaPanelChatMessage>;
   // info 是否正在等待模型输出
   isStreaming: boolean;
-  // info 发送一条文本消息（可为异步，用于首问建会期间防重）
-  sendMessage: (text: string) => void | Promise<void>;
+  // info 发送一条文本消息并透传模型 id（可为异步，用于首问建会期间防重）
+  sendMessage: (text: string, modelId?: string) => void | Promise<void>;
   // info 中止当前生成
   stopGeneration: () => void;
   // info 当前活跃会话标识（无会话时为空）
@@ -90,8 +90,8 @@ export interface YunaPanelChatSource {
   alwaysAllowApproval?: (approvalId: string) => void;
   // info 旧内核流式错误文案（映射为失败气泡与重试入口）
   errorMessage?: string | null;
-  // info 从指定用户消息重新生成（失败重试优先走该能力，避免重复追加用户消息）
-  regenerateFrom?: (messageId: string) => void;
+  // info 从指定用户消息重新生成并透传模型 id（失败重试优先走该能力）
+  regenerateFrom?: (messageId: string, modelId?: string) => void;
   // info 判断锚点是否在当前内核可用（历史-only 锚点需降级为重发）
   canRegenerateFrom?: (messageId: string) => boolean;
 }
@@ -110,7 +110,10 @@ export interface UseYunaPanelPropsParams {
 export type YunaPanelProps = Omit<
   AgentChatPanelProps,
   'layout' | 'headerExtra' | 'senderPrefix' | 'aboveMessages' | 'footer'
->;
+> & {
+  // info 选择模型回调（写 yuna 设置并同步旧内核发送字段）
+  onModelChange?: (modelId: string) => void;
+};
 
 // info 壳上下文 Provider 的完整参数（由真实 yuna hooks 组装，children 由宿主渲染时注入）
 export type YunaShellProviderProps = Omit<

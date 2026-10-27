@@ -21,6 +21,8 @@ import { projectLegacyMessages } from '../../../ai/yunaPanel/messageMapping';
 import { useTabContext } from './hooks/useTabContext';
 import type { EdgeConversationSessions } from './hooks/useEdgeConversationSessions';
 import { mergePanelMessages, projectHistoryMessages } from './utils/panelSource';
+import { createEdgeRegenerateFrom } from './utils/edgeRegenerate';
+import { createEdgeDispatchSend } from './utils/edgeSend';
 import { EdgePanel } from './adapters/EdgePanel';
 
 // info 等待流结束的最长时间（内核未上报流状态时兜底释放）
@@ -143,40 +145,39 @@ export function EdgeChatPanel(props: EdgeChatPanelProps): JSX.Element {
 
   // info 发送：沿用旧 Edge 内核的请求体扩展（capabilities 合并进 edgeParams）
   const chatSendMessage = chat.sendMessage;
-  const dispatchSend = useCallback(
-    (text: string, modelId?: string, capabilities?: Record<string, unknown>): boolean => {
-      // info 空会话守护：会话未就绪时拒绝发送，避免消息错挂到默认 topic
-      if (!activeSessionId) {
-        return false;
-      }
-      const { reasoningEffort, parentAnchorId, ...edgeCapabilities } = capabilities ?? {};
-      const staticEdgeParams = (sendExtraBody?.edgeParams ?? {}) as Record<string, unknown>;
-      chatSendMessage(text, {
-        modelId,
-        extraBody: {
-          ...(sendExtraBody ?? {}),
-          ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
-          ...(parentAnchorId !== undefined ? { parentAnchorId } : {}),
-          edgeParams: {
-            ...staticEdgeParams,
-            ...edgeCapabilities,
-          },
-        },
-      });
-      return true;
-    },
+  const dispatchSend = useMemo(
+    () => createEdgeDispatchSend({ chatSendMessage, activeSessionId, sendExtraBody }),
     [activeSessionId, chatSendMessage, sendExtraBody],
   );
 
   // info 面板发送入口：返回真实 Promise（流结束后完成），供快捷指令等保持忙碌
   const sendMessage = useCallback(
-    (text: string): Promise<void> => {
-      if (!dispatchSend(text)) {
+    (text: string, modelId?: string): Promise<void> => {
+      if (!dispatchSend(text, modelId)) {
         return Promise.resolve();
       }
       return waitForStreamEnd();
     },
     [dispatchSend, waitForStreamEnd],
+  );
+
+  // info 内核重试依赖字段（避免 useCallback 直接捕获 chat 对象）
+  const kernelMessages = chat.messages;
+  const kernelRegenerateFrom = chat.regenerateFrom;
+  const setKernelMessages = chat.setMessages;
+
+  // info 锚点重试：有有效模型时按锚点重发并携带 modelId，否则沿用内核重生成
+  const regenerateFrom = useMemo(
+    () =>
+      createEdgeRegenerateFrom({
+        chat: {
+          messages: kernelMessages,
+          regenerateFrom: kernelRegenerateFrom,
+          setMessages: setKernelMessages,
+        },
+        dispatchSend,
+      }),
+    [dispatchSend, kernelMessages, kernelRegenerateFrom, setKernelMessages],
   );
 
   // info 注册统一流发送槽（外部引导发送器经此通道触达当前会话）
@@ -216,7 +217,7 @@ export function EdgeChatPanel(props: EdgeChatPanelProps): JSX.Element {
     approveApproval: chat.approveApproval,
     denyApproval: chat.denyApproval,
     errorMessage: chat.error?.message ?? null,
-    regenerateFrom: chat.regenerateFrom,
+    regenerateFrom,
     canRegenerateFrom: (messageId: string) =>
       chat.messages.some((message) => message.id === messageId),
   }), [
@@ -230,9 +231,9 @@ export function EdgeChatPanel(props: EdgeChatPanelProps): JSX.Element {
     conversationSessions.createNew,
     conversationSessions.loading,
     conversationSessions.select,
-    chat.regenerateFrom,
     isStreaming,
     messages,
+    regenerateFrom,
     sendMessage,
     sessions,
   ]);

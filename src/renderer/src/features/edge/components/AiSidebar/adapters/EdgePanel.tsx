@@ -10,6 +10,7 @@ import { YunaScope } from '../../../../ai/yunaScope/YunaScope';
 import { YunaI18nProvider } from '../../../../ai/yunaScope/YunaI18nProvider';
 import { useYunaPanelProps } from '../../../../ai/yunaPanel/useYunaPanelProps';
 import { useYunaShellProviders } from '../../../../ai/yunaPanel/useYunaShellProviders';
+import { sendWithSelectedModel } from '../../../../ai/yunaPanel/modelBridge';
 import type { YunaPanelChatSource } from '../../../../ai/yunaPanel/types';
 import { QuickActions } from '../../../../ai/components/QuickActions';
 import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
@@ -113,7 +114,7 @@ const EdgePanelBody: React.FC<
       quickActionPendingRef.current = true;
       setQuickActionPending(true);
       try {
-        const result = sendMessage(prompt);
+        const result = sendWithSelectedModel(sendMessage, prompt);
         if (result) {
           await result;
           quickActionPendingRef.current = false;

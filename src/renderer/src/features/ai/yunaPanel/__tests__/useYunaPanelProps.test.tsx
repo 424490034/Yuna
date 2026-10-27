@@ -4,6 +4,23 @@ import { act, fireEvent, render, renderHook, screen } from '@testing-library/rea
 import type { YunaPanelChatSource } from '../types';
 import { useYunaPanelProps } from '../useYunaPanelProps';
 
+// info 模型桥桩：测试内可切换是否有可用模型
+const mockModelBridgeState = {
+  modelPickerItems: [{ id: 'model-1', label: 'Model 1', description: '', providerLabel: '' }],
+  defaultModel: 'model-1',
+  selectedModelLabel: 'Model 1',
+  hasUsableModel: true,
+  status: 'ready' as const,
+  error: null as string | null,
+  onModelChange: jest.fn(),
+};
+
+// info 隔离 nodeServer 设置加载，仅验证面板装配与发送字段
+jest.mock('../modelBridge', () => ({
+  useYunaModelBridge: () => mockModelBridgeState,
+  readSelectedModelId: () => mockModelBridgeState.defaultModel,
+}));
+
 // info panelEntry 闭包依赖 import.meta.env，测试以最小契约替代
 jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
   // info I18n 上下文桩
@@ -65,6 +82,17 @@ function createSource(overrides: Partial<YunaPanelChatSource> = {}): YunaPanelCh
 }
 
 describe('useYunaPanelProps', () => {
+  beforeEach(() => {
+    mockModelBridgeState.modelPickerItems = [
+      { id: 'model-1', label: 'Model 1', description: '', providerLabel: '' },
+    ];
+    mockModelBridgeState.defaultModel = 'model-1';
+    mockModelBridgeState.selectedModelLabel = 'Model 1';
+    mockModelBridgeState.hasUsableModel = true;
+    mockModelBridgeState.error = null;
+    mockModelBridgeState.onModelChange.mockClear();
+  });
+
   it('pendingApprovals 映射为审批卡 props，批准/拒绝/始终允许回写旧内核', () => {
     // info 旧内核审批回调
     const approveApproval = jest.fn();
@@ -144,7 +172,7 @@ describe('useYunaPanelProps', () => {
     });
 
     act(() => result.current.onRetryFailedAssistant?.(1));
-    expect(sendMessage).toHaveBeenCalledWith('问题');
+    expect(sendMessage).toHaveBeenCalledWith('问题', 'model-1');
   });
 
   it('失败重试优先走内核锚点重生成，避免重复追加用户消息', () => {
@@ -164,7 +192,7 @@ describe('useYunaPanelProps', () => {
     const { result } = renderHook(() => useYunaPanelProps({ chat }));
     act(() => result.current.onRetryFailedAssistant?.(1));
 
-    expect(regenerateFrom).toHaveBeenCalledWith('u1');
+    expect(regenerateFrom).toHaveBeenCalledWith('u1', 'model-1');
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
@@ -187,7 +215,7 @@ describe('useYunaPanelProps', () => {
     act(() => result.current.onRetryFailedAssistant?.(1));
 
     expect(regenerateFrom).not.toHaveBeenCalled();
-    expect(sendMessage).toHaveBeenCalledWith('历史问题');
+    expect(sendMessage).toHaveBeenCalledWith('历史问题', 'model-1');
   });
 
   it('纯附件用户消息重试用附件占位文案而非静默 no-op', () => {
@@ -211,6 +239,83 @@ describe('useYunaPanelProps', () => {
     expect(regenerateFrom).not.toHaveBeenCalled();
     expect(sendMessage).toHaveBeenCalledTimes(1);
     expect(String(sendMessage.mock.calls[0]?.[0])).toContain('a.png');
+  });
+
+  it('选择模型后发送消息透传 modelId 到旧内核请求字段', () => {
+    // info 旧内核真实发送回调
+    const sendMessage = jest.fn();
+    const chat = createSource({ sendMessage });
+
+    const { result } = renderHook(() => useYunaPanelProps({ chat }));
+
+    // info 面板模型 props 来自 yuna 设置派生
+    expect(result.current.defaultModel).toBe('model-1');
+    expect(result.current.modelPickerItems).toHaveLength(1);
+
+    act(() => result.current.setComposerSegments([{ id: 's1', kind: 'text', text: '你好' }]));
+    expect(result.current.canSendComposer).toBe(true);
+    expect(result.current.sharedComposerProps.onSend).toBeDefined();
+    act(() => result.current.sharedComposerProps.onSend?.());
+
+    expect(sendMessage).toHaveBeenCalledWith('你好', 'model-1');
+  });
+
+  it('无可用模型时仍可发送，且请求不含 modelId', () => {
+    // info 无模型空态：发送不阻断，交由旧内核取默认账户
+    mockModelBridgeState.modelPickerItems = [];
+    mockModelBridgeState.defaultModel = '';
+    mockModelBridgeState.selectedModelLabel = '';
+    mockModelBridgeState.hasUsableModel = false;
+    const sendMessage = jest.fn();
+    const chat = createSource({ sendMessage });
+
+    const { result } = renderHook(() => useYunaPanelProps({ chat }));
+    act(() => result.current.setComposerSegments([{ id: 's1', kind: 'text', text: '你好' }]));
+
+    expect(result.current.canSendComposer).toBe(true);
+    expect(result.current.sharedComposerProps.composerPlaceholder).toContain('modelPicker.emptyHint');
+
+    act(() => result.current.sharedComposerProps.onSend?.());
+    expect(sendMessage).toHaveBeenCalledWith('你好');
+  });
+
+  it('设置加载失败时展示错误且不阻断发送', () => {
+    // info 设置失败：错误进提示，发送仍走默认账户
+    mockModelBridgeState.modelPickerItems = [];
+    mockModelBridgeState.defaultModel = '';
+    mockModelBridgeState.selectedModelLabel = '';
+    mockModelBridgeState.hasUsableModel = false;
+    mockModelBridgeState.error = 'settings-down';
+    const sendMessage = jest.fn();
+    const chat = createSource({ sendMessage });
+
+    const { result } = renderHook(() => useYunaPanelProps({ chat }));
+    expect(result.current.sharedComposerProps.composerPlaceholder).toContain('settings-down');
+
+    act(() => result.current.setComposerSegments([{ id: 's1', kind: 'text', text: '你好' }]));
+    act(() => result.current.sharedComposerProps.onSend?.());
+    expect(sendMessage).toHaveBeenCalledWith('你好');
+  });
+
+  it('无模型时重试发送同样不携带 modelId', () => {
+    // info 无模型重试：降级重发走默认账户
+    mockModelBridgeState.modelPickerItems = [];
+    mockModelBridgeState.defaultModel = '';
+    mockModelBridgeState.selectedModelLabel = '';
+    mockModelBridgeState.hasUsableModel = false;
+    const sendMessage = jest.fn();
+    const chat = createSource({
+      messages: [
+        { id: 'u1', role: 'user', content: '问题' },
+        { id: 'a1', role: 'assistant', content: '' },
+      ],
+      errorMessage: '服务不可用',
+      sendMessage,
+    });
+
+    const { result } = renderHook(() => useYunaPanelProps({ chat }));
+    act(() => result.current.onRetryFailedAssistant?.(1));
+    expect(sendMessage).toHaveBeenCalledWith('问题');
   });
 
   it('审批卡按钮回调直达旧内核 approve/deny/alwaysAllow', () => {

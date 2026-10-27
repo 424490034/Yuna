@@ -41,6 +41,13 @@ export function createEdgePanelMock(
           result && typeof (result as Promise<void>).then === 'function' ? 'promise' : 'void',
         );
       }),
+      action('带模型发送', () => {
+        const result = props.chat.sendMessage('模型消息', 'model-y');
+        setSendResult(
+          result && typeof (result as Promise<void>).then === 'function' ? 'promise' : 'void',
+        );
+      }),
+      action('带模型重试', () => props.chat.regenerateFrom?.('u1', 'model-r')),
       action('停止', () => props.chat.stopGeneration()),
       action('新建', () => {
         void props.chat.createSession?.();

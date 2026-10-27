@@ -20,8 +20,11 @@ interface TerminalAiDrawerProps {
   chat: UseAiChatResult;
   // info 终端会话管理（新建会话入口）
   conversationSessions: TerminalConversationSessions;
-  // info 自定义发送（首问自动建会；异步期间由快捷指令防重）
-  customSendMessage?: (message: string) => void | Promise<void>;
+  // info 自定义发送（首问自动建会；异步期间由快捷指令防重），透传模型 id
+  customSendMessage?: (
+    message: string,
+    modelId?: string,
+  ) => void | Promise<void>;
   // info 当前终端工作目录
   workspacePath?: string;
   // info 当前终端标题
@@ -69,9 +72,11 @@ export function TerminalAiDrawer(props: TerminalAiDrawerProps): JSX.Element {
     select: selectSession,
   } = conversationSessions;
 
-  // info 真实发送回调：优先走首问自动建会包装
-  const sendMessage = useMemo(
-    () => customSendMessage ?? ((message: string) => rawSendMessage(message)),
+  // info 真实发送回调：优先走首问自动建会包装，回退分支同样透传模型 id
+  const sendMessage = useMemo<YunaPanelChatSource['sendMessage']>(
+    () =>
+      customSendMessage ??
+      ((message: string, modelId?: string) => rawSendMessage(message, modelId)),
     [customSendMessage, rawSendMessage],
   );
 

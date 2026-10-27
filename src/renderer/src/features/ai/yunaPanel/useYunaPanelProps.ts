@@ -7,6 +7,7 @@ import {
 } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import { useYunaComposerProps } from './useYunaComposerProps';
 import { useYunaLegacyBridge } from './useYunaLegacyBridge';
+import { useYunaPanelModelSend } from './useYunaPanelModelSend';
 import type {
   UseYunaPanelPropsParams,
   YunaPanelProps,
@@ -37,7 +38,16 @@ export function useYunaPanelProps(
 ): YunaPanelProps {
   const { chat, workspacePath, onOpenWorkspaceFile } = params;
   const { t } = useI18n();
-
+  // info 真实模型目录与发送桥（无模型时省略 modelId，由旧内核取默认账户）
+  const { model, bridgedChat } = useYunaPanelModelSend({ chat, t });
+  const {
+    modelPickerItems,
+    defaultModel,
+    selectedModelLabel,
+    hasUsableModel,
+    error: modelError,
+    onModelChange,
+  } = model;
   // info 文件引用打开回调使用 ref 固定，避免父级重渲染导致面板 props 失效
   const openFileRef = useRef(onOpenWorkspaceFile);
   openFileRef.current = onOpenWorkspaceFile;
@@ -66,7 +76,7 @@ export function useYunaPanelProps(
     respondToolApproval,
     onAllowAlwaysToolApproval,
     onRetryFailedAssistant,
-  } = useYunaLegacyBridge({ chat });
+  } = useYunaLegacyBridge({ chat: bridgedChat });
 
   // info 真实消息滚动：贴底跟随、用户上滚后暂停、布局变化重算
   const {
@@ -99,10 +109,14 @@ export function useYunaPanelProps(
     t,
     isStreaming: chat.isStreaming,
     hasConversation: chat.messages.length > 0 || chat.isStreaming,
-    sendMessage: chat.sendMessage,
+    sendMessage: bridgedChat.sendMessage,
     stopGeneration: chat.stopGeneration,
     createSession: chat.createSession,
     openFile: handleOpenFile,
+    hasUsableModel,
+    hasModelOptions: modelPickerItems.length > 0,
+    modelPillLabel: selectedModelLabel,
+    modelError,
   });
 
   // info 组装面板必填 props；终端不承载的能力保持 yuna 约定的空值
@@ -165,8 +179,9 @@ export function useYunaPanelProps(
     editorPlanReviewDismissed: false,
     planFileRelPath: null,
     planFilePath: null,
-    defaultModel: '',
-    modelPickerItems: [],
+    defaultModel,
+    modelPickerItems,
+    onModelChange,
     planReviewIsBuilt: false,
     onPlanBuild: NOOP,
     onPlanReviewClose: NOOP,
@@ -205,10 +220,13 @@ export function useYunaPanelProps(
     chat.messages,
     composerSegments,
     currentId,
+    defaultModel,
     firstTokenAtRef,
     handleOpenFile,
     inlineResendSegments,
     lastTurnUsage,
+    modelPickerItems,
+    onModelChange,
     messagesViewportRef,
     messagesTrackRef,
     onAllowAlwaysToolApproval,

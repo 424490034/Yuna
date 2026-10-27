@@ -110,6 +110,29 @@ describe('useAgentChatSource', () => {
     });
   });
 
+  // info 选择模型后发送请求体携带 modelId
+  it('发送时把所选模型 id 透传到真实请求体', () => {
+    const sendMessage = jest.fn();
+    mockedChatHistory.mockReturnValue(createChatState({ sendMessage }));
+
+    const { result } = renderHook(() => useAgentChatSource(PARAMS));
+
+    act(() => {
+      result.current.source.sendMessage('用这个模型回答', 'model-z');
+    });
+
+    expect(sendMessage).toHaveBeenCalledWith('用这个模型回答', {
+      modelId: 'model-z',
+      extraBody: {
+        agentSessionParams: {
+          agentId: 'agent-1',
+          agentType: 'claudeCode',
+          sessionId: 'session-1',
+        },
+      },
+    });
+  });
+
   // info 历史消息投影保留思考/工具/附件/用量
   it('历史投影包含 thinking/toolParts/files/tokenUsage', () => {
     mockedTopicMessages.mockReturnValue(
@@ -192,6 +215,84 @@ describe('useAgentChatSource', () => {
     });
     expect(approveApproval).toHaveBeenCalledWith('ap1');
     expect(denyApproval).toHaveBeenCalledWith('ap1');
+  });
+
+  // info 内存锚点重试携带模型 id
+  it('重试内存用户消息时透传 modelId 且不再走无模型重生成', () => {
+    const sendMessage = jest.fn();
+    const setMessages = jest.fn();
+    const regenerateFrom = jest.fn();
+    mockedChatHistory.mockReturnValue(
+      createChatState({
+        messages: [
+          { id: 'u1', role: 'user', content: '重试内存', timestamp: 0 },
+          { id: 'a1', role: 'assistant', content: '', timestamp: 0 },
+        ],
+        sendMessage,
+        setMessages,
+        regenerateFrom,
+      }),
+    );
+
+    const { result } = renderHook(() => useAgentChatSource(PARAMS));
+
+    act(() => {
+      result.current.source.regenerateFrom?.('u1', 'model-a');
+    });
+
+    expect(setMessages).toHaveBeenCalled();
+    expect(regenerateFrom).not.toHaveBeenCalled();
+    expect(sendMessage).toHaveBeenCalledWith('重试内存', {
+      modelId: 'model-a',
+      extraBody: {
+        agentSessionParams: {
+          agentId: 'agent-1',
+          agentType: 'claudeCode',
+          sessionId: 'session-1',
+        },
+        parentAnchorId: 'u1',
+        trigger: 'regenerate-message',
+      },
+    });
+  });
+
+  // info 历史锚点重试携带模型 id
+  it('重试历史用户消息时透传 modelId 与 parentAnchorId', () => {
+    const sendMessage = jest.fn();
+    mockedChatHistory.mockReturnValue(createChatState({ sendMessage }));
+    mockedTopicMessages.mockReturnValue(
+      createTopicResult({
+        uiMessages: [
+          {
+            id: 'h9',
+            role: 'user',
+            content: '重试我',
+            createdAt: 0,
+            updatedAt: 0,
+            parts: [] as YuanUIMessage['parts'],
+          },
+        ],
+      }),
+    );
+
+    const { result } = renderHook(() => useAgentChatSource(PARAMS));
+
+    act(() => {
+      result.current.source.regenerateFrom?.('h9', 'model-h');
+    });
+
+    expect(sendMessage).toHaveBeenCalledWith('重试我', {
+      modelId: 'model-h',
+      extraBody: {
+        agentSessionParams: {
+          agentId: 'agent-1',
+          agentType: 'claudeCode',
+          sessionId: 'session-1',
+        },
+        parentAnchorId: 'h9',
+        trigger: 'regenerate-message',
+      },
+    });
   });
 
   // info 历史锚点重试：回退为带 parentAnchorId 的分支重生成

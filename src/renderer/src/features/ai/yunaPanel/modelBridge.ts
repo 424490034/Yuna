@@ -1,0 +1,120 @@
+// info yuna 模型桥：把设置快照注入面板模型 props，并在发送时同步旧内核 modelId
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
+import type { LoadedSettingsSnapshot, ModelPickerItem } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import {
+  canUseYunaSettingsTransport,
+  ensureYunaSettingsLoaded,
+  getBridgeState,
+  setYunaDefaultModel,
+  subscribeBridgeState,
+} from './modelBridgeCore';
+import type { YunaModelBridgeStatus } from './modelBridgeCore';
+import { buildModelPickerItems } from './modelBridgeCatalog';
+import type { Translate } from './modelBridgeCatalog';
+import type { YunaPanelProps } from './types';
+
+// info 模型桥对外返回
+export interface YunaModelBridgeResult {
+  // info 面板模型选择项（与 yuna 设置页同一派生口径）
+  modelPickerItems: ModelPickerItem[];
+  // info 当前默认模型 id（空表示尚未选择）
+  defaultModel: string;
+  // info 当前默认模型展示名
+  selectedModelLabel: string;
+  // info 是否存在已选中的有效模型（无模型仍可发送，由旧内核取默认账户）
+  hasUsableModel: boolean;
+  // info 设置加载状态
+  status: YunaModelBridgeStatus;
+  // info 加载/保存失败原因
+  error: string | null;
+  // info 选择模型：写 yuna 设置并同步旧内核发送字段
+  onModelChange: (modelId: string) => void;
+}
+
+// info 组装模型桥 hook
+export function useYunaModelBridge(params: {
+  // info 面板翻译函数
+  t: Translate;
+}): YunaModelBridgeResult {
+  const { t } = params;
+  const state = useSyncExternalStore(subscribeBridgeState, getBridgeState, getBridgeState);
+
+  // info 首次挂载触发真实设置加载（无设置通道时不发请求）
+  useEffect(() => {
+    if (canUseYunaSettingsTransport()) {
+      void ensureYunaSettingsLoaded();
+    }
+  }, []);
+
+  // info 派生模型选择项
+  const modelPickerItems = useMemo(
+    () => buildModelPickerItems(state.snapshot, t),
+    [state.snapshot, t],
+  );
+
+  // info 派生当前模型展示名
+  const selectedModelLabel = useMemo(() => {
+    const current = state.defaultModel.trim();
+    if (!current) {
+      return '';
+    }
+    return modelPickerItems.find((item) => item.id === current)?.label ?? current;
+  }, [modelPickerItems, state.defaultModel]);
+
+  // info 选择模型：写 yuna 设置（旧内核发送字段由发送包装同步读取）
+  const onModelChange = useCallback((modelId: string): void => {
+    void setYunaDefaultModel(modelId);
+  }, []);
+
+  return {
+    modelPickerItems,
+    defaultModel: state.defaultModel,
+    selectedModelLabel,
+    hasUsableModel:
+      state.status === 'ready' &&
+      modelPickerItems.length > 0 &&
+      state.defaultModel.trim().length > 0,
+    status: state.status,
+    error: state.error,
+    onModelChange,
+  };
+}
+
+// info 把加载到的设置快照注入宿主 yuna settings（补齐 applyLoadedSettings 降级链路）
+export function useYunaSettingsBootstrap(params: {
+  // info useSettings 提供的快照应用函数
+  applyLoadedSettings?: (snapshot: LoadedSettingsSnapshot | undefined) => void;
+}): void {
+  const { applyLoadedSettings } = params;
+  const state = useSyncExternalStore(subscribeBridgeState, getBridgeState, getBridgeState);
+
+  // info 首次挂载触发真实设置加载（无设置通道时不发请求）
+  useEffect(() => {
+    if (canUseYunaSettingsTransport()) {
+      void ensureYunaSettingsLoaded();
+    }
+  }, []);
+
+  // info 快照就绪后注入 yuna settings（模型/Agent/外观等域全部生效）
+  useEffect(() => {
+    if (state.snapshot) {
+      applyLoadedSettings?.(state.snapshot);
+    }
+  }, [state.snapshot, applyLoadedSettings]);
+}
+
+// info 面板模型 props 子集（供宿主显式装配模型选择 UI）
+export type YunaPanelModelProps = Pick<
+  YunaPanelProps,
+  'defaultModel' | 'modelPickerItems' | 'onModelChange'
+>;
+
+// info 模型桥核心能力门面（设置壳、发送包装与纯派生）
+export {
+  createYunaSettingsShell,
+  ensureYunaSettingsLoaded,
+  readSelectedModelId,
+  sendWithSelectedModel,
+  setYunaDefaultModel,
+} from './modelBridgeCore';
+export { buildModelPickerItems, resolveDefaultModel } from './modelBridgeCatalog';

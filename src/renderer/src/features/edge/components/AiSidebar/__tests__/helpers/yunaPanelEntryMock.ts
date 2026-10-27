@@ -1,5 +1,6 @@
 // info yunaPanelEntryMock — 测试用 panelEntry 最小契约（避开 import.meta.env 与 worker 闭包）
 import type { ReactNode } from 'react';
+import * as modelCatalogMock from '../../../../../ai/yunaPanel/__tests__/helpers/modelCatalogMock';
 
 // info 生成 panelEntry 模块桩
 export function createYunaPanelEntryMock(
@@ -37,6 +38,7 @@ export function createYunaPanelEntryMock(
   }>(null);
 
   return {
+    ...modelCatalogMock,
     I18nProvider: ({ children }: { children?: ReactNode }) =>
       ReactActual.createElement(
         MockI18nContext.Provider,

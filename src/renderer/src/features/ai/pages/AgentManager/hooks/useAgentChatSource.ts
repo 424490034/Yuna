@@ -71,6 +71,7 @@ export function useAgentChatSource(
   // info 拆出稳定回调，避免依赖整个 chat 对象
   const rawSendMessage = chat.sendMessage;
   const rawRegenerateFrom = chat.regenerateFrom;
+  const rawSetMessages = chat.setMessages;
   const rawStop = chat.stop;
 
   // info 发送请求体扩展：agentSessionParams 决定传输主题 agent-session:<id>
@@ -85,13 +86,16 @@ export function useAgentChatSource(
     [agentId, agentType, sessionId],
   );
 
-  // info 发送入口：空会话拒绝发送，避免消息错挂
+  // info 发送入口：空会话拒绝发送，避免消息错挂；模型 id 透传到真实发送体
   const sendMessage = useCallback(
-    (text: string): void => {
+    (text: string, modelId?: string): void => {
       if (!sessionId) {
         return;
       }
-      rawSendMessage(text, { extraBody: sendExtraBody });
+      rawSendMessage(text, {
+        ...(modelId ? { modelId } : {}),
+        extraBody: sendExtraBody,
+      });
     },
     [rawSendMessage, sendExtraBody, sessionId],
   );
@@ -109,9 +113,25 @@ export function useAgentChatSource(
 
   // info 从指定用户消息重生成：内存锚点原位重生成，历史锚点经 parentAnchorId 建分支
   const regenerateFrom = useCallback(
-    (messageId: string): void => {
+    (messageId: string, modelId?: string): void => {
       if (liveMessageIds.has(messageId)) {
-        rawRegenerateFrom(messageId);
+        const anchorIndex = chat.messages.findIndex(
+          (message) => message.id === messageId && message.role === 'user',
+        );
+        if (!modelId || anchorIndex < 0) {
+          rawRegenerateFrom(messageId);
+          return;
+        }
+        const anchor = chat.messages[anchorIndex];
+        rawSetMessages(chat.messages.slice(0, anchorIndex + 1));
+        rawSendMessage(anchor.content, {
+          modelId,
+          extraBody: {
+            ...sendExtraBody,
+            parentAnchorId: messageId,
+            trigger: 'regenerate-message',
+          },
+        });
         return;
       }
       // info 历史锚点：回退为主进程分支重生成（避免本地找不到锚点静默失败）
@@ -122,6 +142,7 @@ export function useAgentChatSource(
         return;
       }
       rawSendMessage(target.content, {
+        ...(modelId ? { modelId } : {}),
         extraBody: {
           ...sendExtraBody,
           parentAnchorId: messageId,
@@ -130,10 +151,12 @@ export function useAgentChatSource(
       });
     },
     [
+      chat.messages,
       liveMessageIds,
       messages,
       rawRegenerateFrom,
       rawSendMessage,
+      rawSetMessages,
       sendExtraBody,
       sessionId,
     ],

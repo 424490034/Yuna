@@ -13,6 +13,8 @@ const mockKernelState: {
   error: { message: string } | undefined;
   approveApproval: jest.Mock;
   denyApproval: jest.Mock;
+  regenerateFrom: jest.Mock;
+  setMessages: jest.Mock;
 } = {
   messages: [],
   status: 'ready',
@@ -22,6 +24,8 @@ const mockKernelState: {
   error: undefined,
   approveApproval: jest.fn(),
   denyApproval: jest.fn(),
+  regenerateFrom: jest.fn(),
+  setMessages: jest.fn(),
 };
 
 // info 历史消息桩
@@ -104,6 +108,8 @@ describe('EdgeChatPanel', () => {
     mockKernelState.error = undefined;
     mockKernelState.approveApproval = jest.fn();
     mockKernelState.denyApproval = jest.fn();
+    mockKernelState.regenerateFrom = jest.fn();
+    mockKernelState.setMessages = jest.fn();
     mockTopicState.uiMessages = [];
     mockTransportState.sender = null;
     mockReduxState.apps.edge = {
@@ -155,6 +161,55 @@ describe('EdgeChatPanel', () => {
       }),
     );
     expect(screen.getByTestId('edge-panel')).toHaveAttribute('data-send-result', 'promise');
+
+    // info 推进流式状态，释放等待中的 Promise
+    mockKernelState.status = 'streaming';
+    rerender(<EdgeChatPanel {...props} />);
+    mockKernelState.status = 'ready';
+    rerender(<EdgeChatPanel {...props} />);
+    await act(async () => undefined);
+  });
+
+  it('面板发送透传所选模型 id 到旧内核请求体', async () => {
+    const props = createProps(createTestSessions());
+    const { rerender } = render(<EdgeChatPanel {...props} />);
+
+    fireEvent.click(screen.getByText('带模型发送'));
+
+    expect(mockKernelState.sendMessage).toHaveBeenCalledWith(
+      '模型消息',
+      expect.objectContaining({ modelId: 'model-y' }),
+    );
+
+    // info 推进流式状态，释放等待中的 Promise
+    mockKernelState.status = 'streaming';
+    rerender(<EdgeChatPanel {...props} />);
+    mockKernelState.status = 'ready';
+    rerender(<EdgeChatPanel {...props} />);
+    await act(async () => undefined);
+  });
+
+  it('锚点重试按当前模型透传 modelId 与重生成标记', async () => {
+    mockKernelState.messages = [
+      { id: 'u1', role: 'user', content: '重试问题' },
+      { id: 'a1', role: 'assistant', content: '' },
+    ];
+    const props = createProps(createTestSessions());
+    const { rerender } = render(<EdgeChatPanel {...props} />);
+
+    fireEvent.click(screen.getByText('带模型重试'));
+
+    expect(mockKernelState.setMessages).toHaveBeenCalled();
+    expect(mockKernelState.sendMessage).toHaveBeenCalledWith(
+      '重试问题',
+      expect.objectContaining({
+        modelId: 'model-r',
+        extraBody: expect.objectContaining({
+          parentAnchorId: 'u1',
+          trigger: 'regenerate-message',
+        }),
+      }),
+    );
 
     // info 推进流式状态，释放等待中的 Promise
     mockKernelState.status = 'streaming';

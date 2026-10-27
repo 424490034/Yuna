@@ -1,12 +1,25 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { YunaPanelChatSource } from '../../../../ai/yunaPanel/types';
 import { WallpaperPanel } from '../adapters/WallpaperPanel';
-import { WallpaperAiDrawer } from '..';
+import {
+  createWallpaperRegenerateFrom,
+  createWallpaperSendMessage,
+  WallpaperAiDrawer,
+} from '..';
+import {
+  resetYunaModelBridgeForTests,
+  setYunaModelBridgeSelectionForTests,
+} from '../../../../ai/yunaPanel/__tests__/helpers/modelBridgeTestUtils';
 
 // info panelEntry 完整闭包依赖 import.meta.env 与 worker 动态导入，ts-jest 无法加载，此处以最小契约替代
 jest.mock('../../../../../../packages/ide/src/features/yuna/panelEntry', () => {
   const ReactActual = jest.requireActual<typeof import('react')>('react');
+  // info 模型目录纯函数桩：满足面板模型桥的模块级依赖
+  const modelCatalogMock = jest.requireActual<
+    typeof import('../../../../ai/yunaPanel/__tests__/helpers/modelCatalogMock')
+  >('../../../../ai/yunaPanel/__tests__/helpers/modelCatalogMock');
+  // info 以具名导出整体并入 panelEntry 契约
   // info 面板桩：把关键 props 暴露为 data 属性，并渲染四类插槽
   const MockAgentChatPanel = (props: {
     headerExtra?: import('react').ReactNode;
@@ -39,6 +52,7 @@ jest.mock('../../../../../../packages/ide/src/features/yuna/panelEntry', () => {
     setLocale: (locale: string) => void;
   }>(null);
   return {
+    ...modelCatalogMock,
     I18nProvider: ({ children }: { children?: import('react').ReactNode }) =>
       ReactActual.createElement(
         MockI18nContext.Provider,
@@ -142,6 +156,10 @@ function createSource(overrides: Partial<YunaPanelChatSource> = {}): YunaPanelCh
   };
 }
 
+beforeEach(() => {
+  resetYunaModelBridgeForTests();
+});
+
 describe('WallpaperPanel', () => {
   it('渲染 yuna 作用域、面板、壁纸标题与快捷指令', () => {
     const { container } = render(
@@ -194,6 +212,21 @@ describe('WallpaperPanel', () => {
     resolveSend();
     await waitFor(() =>
       expect(screen.getByTestId('quick-actions-guard')).toHaveAttribute('aria-busy', 'false'),
+    );
+  });
+
+  it('快捷指令按当前选中模型透传 modelId', async () => {
+    setYunaModelBridgeSelectionForTests('model-w');
+    const sendMessage = jest.fn();
+    render(<WallpaperPanel chat={createSource({ sendMessage })} visible />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('📁 批量添加壁纸'));
+    });
+
+    expect(sendMessage).toHaveBeenCalledWith(
+      '帮我添加这个文件夹里的所有视频作为壁纸',
+      'model-w',
     );
   });
 
@@ -276,5 +309,36 @@ describe('WallpaperAiDrawer', () => {
     );
 
     expect(screen.getByTestId('agent-chat-panel')).toHaveAttribute('data-approval', 'a1');
+  });
+});
+
+describe('createWallpaperSendMessage', () => {
+  it('有自定义发送时透传模型 id 到首问建会包装', async () => {
+    const rawSendMessage = jest.fn();
+    const customSendMessage = jest.fn();
+    const sendMessage = createWallpaperSendMessage(rawSendMessage, customSendMessage);
+
+    await sendMessage('带模型发送', 'model-w');
+
+    expect(customSendMessage).toHaveBeenCalledWith('带模型发送', 'model-w');
+    expect(rawSendMessage).not.toHaveBeenCalled();
+  });
+
+  it('无自定义发送时透传模型 id 到旧内核真实发送', async () => {
+    const rawSendMessage = jest.fn();
+    const sendMessage = createWallpaperSendMessage(rawSendMessage);
+
+    await sendMessage('带模型发送', 'model-w');
+
+    expect(rawSendMessage).toHaveBeenCalledWith('带模型发送', 'model-w');
+  });
+
+  it('锚点重试透传模型 id 到旧内核', () => {
+    const regenerateFrom = jest.fn();
+    const wrapped = createWallpaperRegenerateFrom(regenerateFrom);
+
+    wrapped?.('u1', 'model-r');
+
+    expect(regenerateFrom).toHaveBeenCalledWith('u1', 'model-r');
   });
 });

@@ -3,6 +3,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { YunaPanelChatSource } from '../../../../ai/yunaPanel/types';
 import type { EdgeTabInfo } from '../types';
 import { EdgePanel } from '../adapters/EdgePanel';
+import {
+  resetYunaModelBridgeForTests,
+  setYunaModelBridgeSelectionForTests,
+} from '../../../../ai/yunaPanel/__tests__/helpers/modelBridgeTestUtils';
 import { VoidSendHarness } from './helpers/edgePanelHarness';
 
 // info panelEntry 完整闭包依赖 import.meta.env 与 worker，测试以最小契约替代
@@ -48,6 +52,10 @@ function createTabInfo(overrides: Partial<EdgeTabInfo> = {}): EdgeTabInfo {
 }
 
 describe('EdgePanel', () => {
+  beforeEach(() => {
+    resetYunaModelBridgeForTests();
+  });
+
   it('渲染 yuna 作用域、面板与 Edge 默认快捷分组', () => {
     const { container } = render(
       <EdgePanel chat={createSource()} tabInfo={createTabInfo()} onClose={jest.fn()} />,
@@ -67,6 +75,16 @@ describe('EdgePanel', () => {
 
     expect(sendMessage).toHaveBeenCalledTimes(1);
     expect(sendMessage).toHaveBeenCalledWith('请总结当前页面的核心内容');
+  });
+
+  it('快捷指令按当前选中模型透传 modelId', () => {
+    setYunaModelBridgeSelectionForTests('model-q');
+    const sendMessage = jest.fn();
+    render(<EdgePanel chat={createSource({ sendMessage })} tabInfo={createTabInfo()} />);
+
+    fireEvent.click(screen.getByText('总结页面'));
+
+    expect(sendMessage).toHaveBeenCalledWith('请总结当前页面的核心内容', 'model-q');
   });
 
   it('头部展示当前标签页的 URL 主机名与标题', () => {

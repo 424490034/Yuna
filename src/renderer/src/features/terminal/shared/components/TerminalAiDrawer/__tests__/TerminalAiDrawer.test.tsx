@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { TerminalAiDrawer } from '..';
 
 // 面板桩：抽屉测试只验证壳参数与数据源透传
@@ -14,16 +14,30 @@ jest.mock('../adapters/TerminalPanel', () => {
       chat?: {
         pendingApprovals?: ReadonlyArray<unknown>;
         errorMessage?: string | null;
+        sendMessage?: (text: string, modelId?: string) => void | Promise<void>;
       };
     }) =>
-      ReactActual.createElement('div', {
-        'data-testid': 'terminal-panel',
-        'data-visible': String(props.visible),
-        'data-mode': props.mode ?? '',
-        'data-title': props.terminalTitle ?? '',
-        'data-approvals': String(props.chat?.pendingApprovals?.length ?? 0),
-        'data-error': props.chat?.errorMessage ?? '',
-      }),
+      ReactActual.createElement(
+        'div',
+        {
+          'data-testid': 'terminal-panel',
+          'data-visible': String(props.visible),
+          'data-mode': props.mode ?? '',
+          'data-title': props.terminalTitle ?? '',
+          'data-approvals': String(props.chat?.pendingApprovals?.length ?? 0),
+          'data-error': props.chat?.errorMessage ?? '',
+        },
+        ReactActual.createElement(
+          'button',
+          {
+            type: 'button',
+            onClick: () => {
+              void props.chat?.sendMessage?.('带模型发送', 'model-t');
+            },
+          },
+          'send-model',
+        ),
+      ),
   };
 });
 
@@ -94,6 +108,25 @@ describe('TerminalAiDrawer', () => {
     expect(panel).toHaveAttribute('data-visible', 'true');
     expect(panel).toHaveAttribute('data-mode', 'resident');
     expect(panel).toHaveAttribute('data-title', '命令提示符');
+  });
+
+  it('无自定义发送时回退分支仍透传模型 id', () => {
+    const sendMessage = jest.fn();
+    render(
+      <TerminalAiDrawer
+        visible
+        chat={
+          { ...CHAT, sendMessage } as unknown as import('../../../../../../components/ai/shared/hooks/useAiChat').UseAiChatResult
+        }
+        conversationSessions={
+          SESSIONS as unknown as import('../hooks/useTerminalConversationSessions').TerminalConversationSessions
+        }
+      />,
+    );
+
+    fireEvent.click(screen.getByText('send-model'));
+
+    expect(sendMessage).toHaveBeenCalledWith('带模型发送', 'model-t');
   });
 
   it('待审批工具与错误态透传到面板数据源', () => {

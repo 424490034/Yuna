@@ -30,6 +30,29 @@ interface WallpaperAiDrawerProps {
   onClose?: () => void;
 }
 
+// info 构造面板发送：把模型 id 透传给自定义发送或旧内核真实发送
+export function createWallpaperSendMessage(
+  rawSendMessage: UseAiChatResult['sendMessage'],
+  customSendMessage?: (
+    message: string,
+    modelId?: string,
+    files?: FileUIPart[],
+  ) => void | Promise<void>,
+): YunaPanelChatSource['sendMessage'] {
+  return (message, modelId) =>
+    customSendMessage ? customSendMessage(message, modelId) : rawSendMessage(message, modelId);
+}
+
+// info 构造锚点重试：把模型 id 透传给旧内核重生成
+export function createWallpaperRegenerateFrom(
+  regenerateFrom?: UseAiChatResult['regenerateFrom'],
+): YunaPanelChatSource['regenerateFrom'] {
+  if (!regenerateFrom) {
+    return undefined;
+  }
+  return (messageId, modelId) => regenerateFrom(messageId, modelId);
+}
+
 // info 壁纸 AI 抽屉：仅保留壳与数据源适配，内容全部交给 yuna 面板
 export function WallpaperAiDrawer(props: WallpaperAiDrawerProps): JSX.Element {
   const { visible, chat, conversationSessions, customSendMessage, onClose } = props;
@@ -45,7 +68,7 @@ export function WallpaperAiDrawer(props: WallpaperAiDrawerProps): JSX.Element {
     approveApproval,
     denyApproval,
     alwaysAllowApproval,
-    regenerateFrom,
+    regenerateFrom: rawRegenerateFrom,
   } = chat;
   const {
     activeSessionId,
@@ -55,11 +78,16 @@ export function WallpaperAiDrawer(props: WallpaperAiDrawerProps): JSX.Element {
     select: selectSession,
   } = conversationSessions;
 
-  // info 真实发送回调：优先走首问自动建会包装
+  // info 真实发送回调：优先走首问自动建会包装，并透传当前模型 id
   const sendMessage = useMemo<YunaPanelChatSource['sendMessage']>(
-    () => (message: string) =>
-      customSendMessage ? customSendMessage(message) : rawSendMessage(message),
+    () => createWallpaperSendMessage(rawSendMessage, customSendMessage),
     [customSendMessage, rawSendMessage],
+  );
+
+  // info 锚点重试回调：透传模型 id 到旧内核重生成
+  const regenerateFrom = useMemo<YunaPanelChatSource['regenerateFrom']>(
+    () => createWallpaperRegenerateFrom(rawRegenerateFrom),
+    [rawRegenerateFrom],
   );
 
   // info 统一投影旧内核消息（思考/工具/附件/用量与尾部空 assistant 过滤）

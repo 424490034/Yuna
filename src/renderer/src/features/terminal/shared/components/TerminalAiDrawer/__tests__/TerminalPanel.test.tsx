@@ -1,7 +1,11 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { YunaPanelChatSource } from '../../../../../ai/yunaPanel/types';
 import { TerminalPanel } from '../adapters/TerminalPanel';
+import {
+  resetYunaModelBridgeForTests,
+  setYunaModelBridgeSelectionForTests,
+} from '../../../../../ai/yunaPanel/__tests__/helpers/modelBridgeTestUtils';
 
 /*
  * panelEntry 完整闭包含 import.meta.env 与 worker 动态导入，ts-jest（CJS）无法加载；
@@ -10,6 +14,10 @@ import { TerminalPanel } from '../adapters/TerminalPanel';
 jest.mock('../../../../../../../packages/ide/src/features/yuna/panelEntry', () => {
   // 取真实 React，保持 hooks 与 JSX 运行时一致
   const ReactActual = jest.requireActual<typeof import('react')>('react');
+  // info 模型目录纯函数桩：满足面板模型桥的模块级依赖
+  const modelCatalogMock = jest.requireActual<
+    typeof import('../../../../../ai/yunaPanel/__tests__/helpers/modelCatalogMock')
+  >('../../../../../ai/yunaPanel/__tests__/helpers/modelCatalogMock');
   // 面板桩：把关键 props 暴露为 data 属性，并渲染四类插槽
   const MockAgentChatPanel = (props: {
     headerExtra?: import('react').ReactNode;
@@ -42,6 +50,7 @@ jest.mock('../../../../../../../packages/ide/src/features/yuna/panelEntry', () =
     setLocale: (locale: string) => void;
   }>(null);
   return {
+    ...modelCatalogMock,
     I18nProvider: ({ children }: { children?: import('react').ReactNode }) =>
       ReactActual.createElement(
         MockI18nContext.Provider,
@@ -124,6 +133,10 @@ function createSource(overrides: Partial<YunaPanelChatSource> = {}): YunaPanelCh
 }
 
 describe('TerminalPanel', () => {
+  beforeEach(() => {
+    resetYunaModelBridgeForTests();
+  });
+
   it('渲染 yuna 作用域、面板、模式选择器与快捷指令', () => {
     const { container } = render(
       <TerminalPanel
@@ -184,5 +197,19 @@ describe('TerminalPanel', () => {
     await waitFor(() =>
       expect(screen.getByTestId('quick-actions-guard')).toHaveAttribute('aria-busy', 'false'),
     );
+  });
+
+  it('快捷指令按当前选中模型透传 modelId', async () => {
+    setYunaModelBridgeSelectionForTests('model-t');
+    const sendMessage = jest.fn();
+    const source = createSource({ sendMessage });
+
+    render(<TerminalPanel chat={source} visible mode="resident" />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('📋 分析终端输出'));
+    });
+
+    expect(sendMessage).toHaveBeenCalledWith('分析当前终端输出的内容', 'model-t');
   });
 });
