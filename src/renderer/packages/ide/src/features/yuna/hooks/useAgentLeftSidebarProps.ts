@@ -1,5 +1,5 @@
 import { useCallback, useMemo, type Dispatch, type MutableRefObject, type ReactNode, type RefObject, type SetStateAction } from 'react';
-import type { SettingsNavId } from '../types/settingsNav';
+import type { SettingsNavRequest } from '../types/settingsNav';
 import type { TFunction } from '../i18n';
 import type { ThreadInfo } from '../types/threadTypes';
 import type { AgentLeftSidebarProps, AgentSidebarWorkspace } from '../components/sidebar/AgentLeftSidebar';
@@ -31,7 +31,7 @@ export type UseAgentLeftSidebarPropsParams = {
 	onRefreshWorkspaces: () => void | Promise<void>;
 	setWorkspacePickerOpen: Dispatch<SetStateAction<boolean>>;
 	openQuickOpen: (seed?: string) => void;
-	openSettingsPage: (nav: SettingsNavId) => void;
+	openSettingsPage: (nav: SettingsNavRequest) => void;
 	openUniversalTerminal: () => void;
 	showSkillsNav?: boolean;
 	showAutomationNav?: boolean;

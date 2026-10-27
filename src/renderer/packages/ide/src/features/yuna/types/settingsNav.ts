@@ -1,4 +1,4 @@
-/** 设置页导航类型与常量（设置 UI 面板在后续 change 迁移，此处仅保留类型契约） */
+/** 设置页导航类型、导航白名单与旧导航重定向映射 */
 import type { UserModelEntry, UserLlmProvider } from '../utils/modelCatalog';
 import type { ProviderIdentitySettings } from '../utils/providerIdentitySettings';
 import type { GlobalProxySettings, ProviderProxyOverride } from '../../../../../../../shared/ide/proxySettings';
@@ -12,58 +12,113 @@ import type { AppAppearanceSettings } from '../utils/appearanceSettings';
 import type { CapabilitySettings } from '../../../../../../../shared/ide/capabilitySettings';
 import type { StartupWindowPreference } from '../utils/preferencesSettings';
 
-/** 设置页导航 id */
+/** 设置页导航 id（多 tab 整合后的 7 个一级导航） */
 export type SettingsNavId =
   | 'general'
-  | 'appearance'
-  | 'editor'
-  | 'search'
-  | 'plan'
-  | 'team'
-  | 'bots'
-  | 'agents'
   | 'models'
-  | 'codeCli'
+  | 'agents'
+  | 'search'
   | 'ecosystem'
-  | 'languageServers'
-  | 'prompts'
-  | 'indexing'
-  | 'autoUpdate'
-  | 'browser'
+  | 'tools'
   | 'diagnostics';
 
 /** 与 `app:requestOpenSettings` 白名单及侧栏顺序保持一致，供运行时校验导航 id */
 export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'general',
-  'appearance',
-  'editor',
-  'search',
   'models',
-  'codeCli',
-  'ecosystem',
-  'languageServers',
-  'prompts',
   'agents',
-  'bots',
-  'indexing',
-  'autoUpdate',
-  'browser',
-  'plan',
-  'team',
+  'search',
+  'ecosystem',
+  'tools',
   'diagnostics',
 ];
 
-/** 设置页属性（设置 UI 面板迁移前仅作为类型契约使用） */
+/** 聚合面板内 tab id（旧导航经重定向落到对应面板的对应 tab） */
+export type SettingsNavTabId =
+  | 'preferences'
+  | 'appearance'
+  | 'editor'
+  | 'autoUpdate'
+  | 'models'
+  | 'plan'
+  | 'agents'
+  | 'prompts'
+  | 'team'
+  | 'bots'
+  | 'search'
+  | 'browser'
+  | 'indexing'
+  | 'codeCli'
+  | 'languageServers';
+
+/** 仅存在于旧导航结构中的 id（重定向期保留，跳转时映射到新导航 + tab） */
+export type LegacySettingsNavId =
+  | 'appearance'
+  | 'editor'
+  | 'autoUpdate'
+  | 'plan'
+  | 'prompts'
+  | 'team'
+  | 'bots'
+  | 'browser'
+  | 'indexing'
+  | 'codeCli'
+  | 'languageServers';
+
+/** 打开设置页的导航请求：新导航 id 或旧导航 id（内部统一经重定向解析） */
+export type SettingsNavRequest = SettingsNavId | LegacySettingsNavId;
+
+/** 解析后的设置页落点：一级导航 + 可选的聚合面板初始 tab */
+export interface SettingsNavTarget {
+  /** 一级导航 id */
+  nav: SettingsNavId;
+  /** 聚合面板初始 tab（缺省用面板默认 tab） */
+  tab?: SettingsNavTabId;
+}
+
+/** 旧导航 id → 新导航 + tab 的重定向映射（重定向期保留，后续版本可移除） */
+export const LEGACY_SETTINGS_NAV_REDIRECT: Record<LegacySettingsNavId, SettingsNavTarget> = {
+  appearance: { nav: 'general', tab: 'appearance' },
+  editor: { nav: 'general', tab: 'editor' },
+  autoUpdate: { nav: 'general', tab: 'autoUpdate' },
+  plan: { nav: 'models', tab: 'plan' },
+  prompts: { nav: 'agents', tab: 'prompts' },
+  team: { nav: 'agents', tab: 'team' },
+  bots: { nav: 'agents', tab: 'bots' },
+  browser: { nav: 'search', tab: 'browser' },
+  indexing: { nav: 'search', tab: 'indexing' },
+  codeCli: { nav: 'tools', tab: 'codeCli' },
+  languageServers: { nav: 'tools', tab: 'languageServers' },
+};
+
+/** 判断字符串是否为合法的导航请求 id（新导航或旧导航均可） */
+export function isKnownSettingsNavRequest(raw: string): raw is SettingsNavRequest {
+  return (ALL_SETTINGS_NAV_IDS as string[]).includes(raw) || raw in LEGACY_SETTINGS_NAV_REDIRECT;
+}
+
+/** 将导航请求（新/旧 id）解析为一级导航 + 初始 tab；未知 id 回退通用页 */
+export function resolveSettingsNavRequest(raw: string): SettingsNavTarget {
+  if (raw in LEGACY_SETTINGS_NAV_REDIRECT) {
+    return LEGACY_SETTINGS_NAV_REDIRECT[raw as LegacySettingsNavId];
+  }
+  if ((ALL_SETTINGS_NAV_IDS as string[]).includes(raw)) {
+    return { nav: raw as SettingsNavId };
+  }
+  return { nav: 'general' };
+}
+
+/** 设置页属性 */
 export type SettingsPageProps = {
   onClose: () => void;
-  initialNav: SettingsNavId;
+  /** 打开设置页时的导航请求（新/旧 id 均可，内部经重定向映射解析） */
+  initialNav: SettingsNavRequest;
   defaultModel: string;
   modelProviders: UserLlmProvider[];
   modelEntries: UserModelEntry[];
   providerIdentity: ProviderIdentitySettings;
   /** 平台（openclaw）只读提供商的身份预设覆盖层（key=ocp-<账户id>；本地提供商覆盖存 providers 内） */
   providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
-  /** 平台（openclaw）只读提供商的代理覆盖层（key=ocp-<账户id>；本地提供商代理存 providers 内） */
+  /** 平台（openclaw）只读提供商的代理覆盖层（key=ocp-<账户id>；主进程按同键消费） */
   providerProxyOverrides?: Record<string, ProviderProxyOverride>;
   /** 全局网络代理设置（通用面板持久化域：proxySettings） */
   globalProxy: GlobalProxySettings;
@@ -74,14 +129,13 @@ export type SettingsPageProps = {
   onChangeProviderIdentity: (next: ProviderIdentitySettings) => void;
   /** 平台提供商身份覆盖写入：next=undefined 表示删除覆盖（回退全局） */
   onChangeProviderIdentityOverride?: (providerId: string, next: ProviderIdentitySettings | undefined) => void;
-  /** 平台提供商代理覆盖写入：next=undefined 表示删除覆盖（回退全局/直连语义由 mode 决定） */
+  /** 平台提供商代理覆盖写入：next=undefined 表示删除覆盖（回退全局） */
   onChangeProviderProxyOverride?: (providerId: string, next: ProviderProxyOverride | undefined) => void;
   onPickDefaultModel: (id: string) => void;
   agentCustomization: AgentCustomization;
   onChangeAgentCustomization: (v: AgentCustomization) => void;
   teamSettings: TeamSettings;
   onChangeTeamSettings: (v: TeamSettings) => void;
-  /** 辅助角色模型（标题/记忆/摘要各自指定模型条目；空 = 继承会话模型） */
   roleModelSettings: RoleModelSettings;
   onChangeRoleModelSettings: (v: RoleModelSettings) => void;
   botIntegrations: BotIntegrationConfig[];

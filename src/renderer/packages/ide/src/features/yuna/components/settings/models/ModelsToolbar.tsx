@@ -1,0 +1,133 @@
+/**
+ * 模型面板工具条：搜索框 + OAuth 登录按钮 + 平台账户表单。
+ */
+
+import type { OAuthProviderKind } from '../../../utils/modelCatalog';
+import type { ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
+import type { ProviderProxyOverride } from '../../../../../../../../../shared/ide/proxySettings';
+import { useI18n } from '../../../i18n';
+import { OpenClawProviderForm } from '../OpenClawProviderForm';
+import { OAUTH_LOGIN_PROVIDERS, type ProviderOAuthLoginState } from './useProviderDiscover';
+import { OAuthProviderMark, IconSearch } from './modelsPanel.icons';
+import type { useOpenClawBridge } from './useOpenClawBridge';
+
+/** 平台账户表单状态与动作（取自 useOpenClawBridge 的子集） */
+type OpenClawBridge = Pick<
+	ReturnType<typeof useOpenClawBridge>,
+	| 'openclawAccountsList'
+	| 'openclawVendors'
+	| 'openclawFormOpen'
+	| 'editingOpenclawAccount'
+	| 'openclawValidateKey'
+	| 'closeOpenclawForm'
+	| 'handleOpenclawFormSubmit'
+>;
+
+interface ModelsToolbarProps {
+	/** 搜索关键字 */
+	search: string;
+	/** 搜索关键字变更 */
+	onChangeSearch: (next: string) => void;
+	/** 渲染进程 shell */
+	shell: NonNullable<Window['yunaShell']> | null;
+	/** OAuth 登录流程状态 */
+	oauthLoginState: ProviderOAuthLoginState;
+	/** 发起/取消 OAuth 登录 */
+	onRunOAuthLogin: (provider: OAuthProviderKind) => void;
+	/** 平台提供商代理覆盖层（表单回显） */
+	providerProxyOverrides?: Record<string, ProviderProxyOverride>;
+	/** 平台提供商身份覆盖层（表单回显） */
+	providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
+	/** 打开平台提供商表单 */
+	onOpenPlatformProviderForm: () => void;
+	/** 平台账户桥状态与动作 */
+	openclawBridge: OpenClawBridge;
+}
+
+/**
+ * 模型面板工具条：搜索 + OAuth 登录 + 平台账户表单
+ */
+export function ModelsToolbar(props: ModelsToolbarProps) {
+	const {
+		search,
+		onChangeSearch,
+		shell,
+		oauthLoginState,
+		onRunOAuthLogin,
+		providerProxyOverrides,
+		providerIdentityOverrides,
+		onOpenPlatformProviderForm,
+		openclawBridge,
+	} = props;
+	const { t } = useI18n();
+
+	return (
+		<>
+			<div className="ref-settings-models-toolbar">
+				<div className="ref-settings-models-primary-row">
+					<div className="ref-settings-models-search-wrap ref-settings-models-search-wrap--compact">
+						<IconSearch className="ref-settings-models-search-ico" />
+						<input
+							className="ref-settings-models-search"
+							placeholder={t('settings.modelSearchPlaceholder')}
+							value={search}
+							onChange={(e) => onChangeSearch(e.target.value)}
+						/>
+					</div>
+					<button type="button" className="ref-settings-add-model ref-settings-model-action-btn" onClick={onOpenPlatformProviderForm}>
+						{t('settings.openclawFormAddProvider')}
+					</button>
+				</div>
+				<div className="ref-settings-models-actions">
+					{OAUTH_LOGIN_PROVIDERS.map((provider) => {
+						const isLoading = oauthLoginState.status === 'loading' && oauthLoginState.provider === provider;
+						const anotherLoading = oauthLoginState.status === 'loading' && oauthLoginState.provider !== provider;
+						return (
+							<button
+								key={provider}
+								type="button"
+								className={`ref-settings-add-model ref-settings-oauth-login-btn ref-settings-oauth-login-btn--${provider} ${
+									isLoading ? 'is-loading' : ''
+								}`}
+								onClick={() => onRunOAuthLogin(provider)}
+								disabled={!shell || anotherLoading}
+								aria-busy={isLoading}
+							>
+								<OAuthProviderMark provider={provider} />
+								<span>{isLoading ? t('settings.oauthLoginCancel') : t(`settings.oauthLogin.${provider}`)}</span>
+							</button>
+						);
+					})}
+				</div>
+			</div>
+			{oauthLoginState.status === 'done' && oauthLoginState.message ? (
+				<p
+					className="ref-settings-field-hint ref-settings-oauth-login-message"
+					style={{ color: oauthLoginState.ok === false ? 'var(--void-danger, #ef4444)' : undefined }}
+				>
+					{oauthLoginState.message}
+				</p>
+			) : null}
+
+			{openclawBridge.openclawFormOpen ? (
+				<OpenClawProviderForm
+					vendors={openclawBridge.openclawVendors}
+					editing={openclawBridge.editingOpenclawAccount}
+					onSubmit={openclawBridge.handleOpenclawFormSubmit}
+					onValidate={openclawBridge.openclawValidateKey}
+					initialProxyOverride={
+						openclawBridge.editingOpenclawAccount
+							? providerProxyOverrides?.[`ocp-${openclawBridge.editingOpenclawAccount.id}`]
+							: undefined
+					}
+					initialIdentityOverride={
+						openclawBridge.editingOpenclawAccount
+							? providerIdentityOverrides?.[`ocp-${openclawBridge.editingOpenclawAccount.id}`]
+							: undefined
+					}
+					onCancel={openclawBridge.closeOpenclawForm}
+				/>
+			) : null}
+		</>
+	);
+}

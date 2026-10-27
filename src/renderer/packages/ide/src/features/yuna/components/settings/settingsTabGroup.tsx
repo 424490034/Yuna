@@ -1,0 +1,69 @@
+/**
+ * 设置页共享 Tab 切换组件：TabBar 渲染 + 保挂载的 Tab 内容容器。
+ */
+
+import type { ReactNode } from 'react';
+import {
+	SettingsTabBar,
+	SettingsTabBody as SettingsTabBodyStyled,
+	SettingsTabButton,
+} from './settingsTabBar.styles';
+
+/** 单个 Tab 定义 */
+export interface SettingsTabDefinition<T extends string> {
+	/** Tab id */
+	id: T;
+	/** Tab 文案 */
+	label: string;
+}
+
+interface SettingsTabGroupProps<T extends string> {
+	/** Tab 定义列表（按展示顺序） */
+	tabs: readonly SettingsTabDefinition<T>[];
+	/** 当前激活 Tab */
+	active: T;
+	/** 切换回调 */
+	onChange: (id: T) => void;
+	/** 无障碍标签 */
+	ariaLabel: string;
+}
+
+/**
+ * 渲染设置面板的 Tab 栏（role=tablist）
+ */
+export function SettingsTabGroup<T extends string>(props: SettingsTabGroupProps<T>) {
+	const { tabs, active, onChange, ariaLabel } = props;
+
+	return (
+		<SettingsTabBar role="tablist" aria-label={ariaLabel}>
+			{tabs.map((tab) => (
+				<SettingsTabButton
+					key={tab.id}
+					type="button"
+					role="tab"
+					aria-selected={active === tab.id}
+					$active={active === tab.id}
+					onClick={() => onChange(tab.id)}
+				>
+					{tab.label}
+				</SettingsTabButton>
+			))}
+		</SettingsTabBar>
+	);
+}
+
+interface SettingsTabBodyProps {
+	/** 是否隐藏（隐藏时保持挂载以保留面板内部状态） */
+	hidden: boolean;
+	/** Tab 内容 */
+	children: ReactNode;
+}
+
+/**
+ * Tab 内容容器：非激活 Tab 保持挂载仅隐藏，切换不丢表单状态
+ */
+export function SettingsTabBody(props: SettingsTabBodyProps) {
+	const { hidden, children } = props;
+
+	return <SettingsTabBodyStyled $hidden={hidden}>{children}</SettingsTabBodyStyled>;
+}
