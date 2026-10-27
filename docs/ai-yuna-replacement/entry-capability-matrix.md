@@ -1,100 +1,251 @@
-# 四入口 → yuna 面板 能力对表（C6 / P2-11）
+# 四入口 → yuna 面板 能力对表（P2-10/11 对表收尾）
 
-> 只读分析产物。扫描基线：`vite` 分支工作树（2026-10-27），未启动应用、未改源码。
-> **分析期间 Edge 侧栏迁移落地**（`edge/components/AiSidebar/EdgeChatPanel.tsx`、`adapters/**` 由实现代理新增/改写），本表 Edge 行以最终快照为准。
-> 证据格式：`文件:行`（相对仓库根）。结论图例：**等价** / **缺口** / **仅旧实现** / **增强**。
-> 入口口径：终端抽屉（`terminal/shared/components/TerminalAiDrawer`）、Edge 侧栏（`edge/components/AiSidebar`）、壁纸抽屉（`videoDesktop/components/WallpaperAiDrawer`）、操作台（`ai/pages/OperatingFloor`）。
-> 注意：终端/壁纸/Edge 在当前 HEAD 已完成面板壳迁移，其“旧 UI”已不在工作树；本表以仍存的旧通用能力实现（`components/ai/shared/**`）与 Git 历史作为旧能力基线。操作台仍是旧 UI。
-
----
-
-## 0. 结论摘要（先看这里）
-
-1. 当前嵌入态不是“少几个开关”，而是**只装配了消息区 + 纯文本输入框**。
-   - 能力浮层（+ 菜单、模型下拉、@/斜杠/URL 补全、知识库/技能子菜单）全部挂在 IDE 的 `AppShellOverlays` 上：`packages/ide/src/features/yuna/components/AppMainWorkspace.tsx:8932`、`components/shell/AppShellOverlays.tsx:517-538`、`AppShellOverlays.tsx:546-554`。
-   - 四入口适配层只渲染 `AgentChatPanel`：`terminal/.../adapters/TerminalPanel.tsx:186-196`、`videoDesktop/.../adapters/WallpaperPanel.tsx:151-157`、`edge/.../adapters/EdgePanel.tsx:153-159`；操作台仍旧 UI（`OperatingFloor/index.tsx:233-250`）。
-2. 受“主应用仅允许从 `panelEntry` 引入”的硬约束，上述浮层不可深链引入：
-   - 门面仅导出 `AgentChatPanel` / 侧栏 / Provider 等：`packages/ide/src/features/yuna/panelEntry.ts:4-16`；
-   - 深链检查拦截：`scripts/check-rules.mjs:150`、`scripts/check-rules.mjs:231-236`、`scripts/check-yuna-deep-import.ts:12`。
-3. 更关键的是**发送信封丢失**：`YunaPanelChatSource.sendMessage` 只接受文本（`ai/yunaPanel/types.ts:26-45`），适配层也按单参数调用（`useYunaComposerProps.ts:95-102`）。即使把 UI 接回来，知识库/技能/联网/附件/计划/权限也无法随消息下发。
-4. 旧传输的**审批应答**没有映射进 yuna 面板：旧面板用 `pendingApprovals` 渲染审批（`UnifiedAiChatPanel/index.tsx:132-145,173-180`），新适配层把审批 props 全置空（`useYunaPanelProps.ts:174-178`），存在“审批弹不出、回合挂住”的风险。
-5. 主应用窗口**没有安装 `window.yunaShell`**：仅 IDE 入口安装（`YunaWorkspace.tsx:6-11`、`platformYunaShell.ts:187-195`；主应用 `src/renderer/src` 无 `installPlatformYunaShell` 引用）。嵌入态下模型/技能/设置/附件能力因此静默为空或不可用。
+> 只读分析产物。基线：`vite` @ `bdbd59e1`（2026-10-27 工作树，含 P1-14/15/16/17、P2-12a/b/c）。
+> **工作树同时含并发任务的未提交改动（`AgentManager`、`VoidSelect` 及其测试）；本表引用的源文件未被本轮并发改动触碰，行号按当前工作树快照。**
+> 未启动应用、未改源码；结论均可按 `文件:行` 机械核对。
+> 入口口径：终端抽屉（`TerminalAiDrawer`）、壁纸抽屉（`WallpaperAiDrawer`）、Edge 侧栏（`AiSidebar` → `EdgeChatPanel` → `EdgePanel`）、操作台（`OperatingFloor`）。
+> 范围排除：管理页 `AgentManager` 的聊天内核切换（P2-12d）正由并发任务处理，本表不纳入结论；`VoidSelect` 属 P1-12b，这里只登记宿主侧弹层作用域缺口。
+> 状态图例：**已实现** / **部分** / **缺口** / **伪能力**（控件存在但点击无效果）/ **未迁移**。
+> 与旧版差异：旧版的三条 P0（审批断链、主应用无 `window.yunaShell`、模型不可选）已随 P1-14/P1-15/P1-16/P2-12a-c 关闭；本版按当前代码重判，并新增「发送信封丢弃结构化 segments」「平台模型目录未同步」「ACP 被模型门禁拦截」等缺口。
 
 ---
 
-## 1. 能力矩阵（16 条）
+## 0. 结论摘要
 
-> “yuna 原生”指 IDE 侧 `AgentChatPanel` + `AppMainWorkspace`/`AppShellOverlays` 闭包中的真实实现；“旧实现”指四入口旧 UI / 旧通用 composer；“当前嵌入态”指四入口适配层现状。
-
-| # | 能力 | yuna 原生（证据） | 旧实现（证据） | 当前嵌入态结论 | 缺口最小实现建议（不写代码） |
-|---|---|---|---|---|---|
-| 1 | 模型列表与选择 | 列表派生：`hooks/useSettings.ts:360-375`；下拉浮层：`AppShellOverlays.tsx:546-554`；模型胶囊点击：`ChatComposer.tsx:298-315` | 旧 Edge/壁纸/操作台统一走 `openclaw/hooks/useModelSelection.tsx:49-157`；操作台在线接线：`OperatingFloor/index.tsx:46-51,210-213`（Edge/壁纸旧 UI 已迁移，旧接线仅存 Git 历史） | **缺口**：适配层 `defaultModel: ''`、`modelPickerItems: []`（`useYunaPanelProps.ts:168-169`），胶囊文案写死（`useYunaComposerProps.ts:136`），且无下拉浮层（未挂 `AppShellOverlays`）；Edge 迁移后同样无模型入口（`EdgePanel.tsx:149-156`） | 在 `panelEntry.ts` 导出 `ModelPickerDropdown`（或新增 composer 门面）；适配层透传 `defaultModel`/`modelPickerItems`/`thinkingByModelId` 等；补 settings bootstrap（见 #2、#15） |
-| 2 | 模型持久化（默认模型 / 会话覆盖） | 全局默认写 `settings:set {defaultModel}`：`useSettings.ts:409-417`；会话覆盖写 `threads:setModelId`：`AppMainWorkspace.tsx:819-848`；选择器按会话显示：`AppMainWorkspace.tsx:9006-9009`；平台模型并入：`usePlatformModelSync.ts:49-77` | 旧 `useModelSelection` 仅本地 `useState`，切换不落盘：`useModelSelection.tsx:80,160-165` | **仅旧实现（本地态）**，yuna 原生未接入；嵌入态无模型可切 | 与 #1 同批接线；会话级覆盖需宿主提供 threadId（`YunaPanelChatSource.activeSessionId` 已有，`types.ts:36`），或改为 yuna thread 后直接复用 `handleSelectThreadModel` |
-| 3 | 知识库多选（knowledgeBaseIds） | 多选状态/列表：`hooks/useComposerKnowledgeBases.ts:36-101`；+ 菜单子项：`ComposerPlusMenu.tsx:725-763`；@ 菜单整库：`hooks/useComposerAtMention.ts:108-134`；发送合并 chip：`hooks/useStreamingChat.ts:601-609`；主进程注入：`ideChatService.ts:11449-11454` | 操作台多选状态（整库）+ 选项：`OperatingFloor/index.tsx:54-64,214-216`；旧通用 composer 知识库工具：`composer/tools/definitions/knowledgeBaseTool.tsx:13-30`、`toolbarManifests.tsx:73-82`；旧 Edge（Git 历史）由 parts 派生：`V2ChatContent/index.tsx:681-698` | **缺口**：适配层无知识库 props；`YunaPanelChatSource` 无 `knowledgeBaseIds` 字段（`types.ts:26-45`）；Edge/终端/壁纸迁移后均无知识库入口 | 扩展 `YunaPanelChatSource.sendMessage(text, capabilities)` 增加 `knowledgeBaseIds`；在适配层组装 `useComposerKnowledgeBases`（该 hook 走 axios/nodeServer，不依赖 `yunaShell`：`apis/knowledgeBase.ts:44-52`）；宿主 send 需把字段透传到旧 `buildParams` 或改走 yuna `chat:send` |
-| 4 | 知识库文档项（knowledgeItemIds）与清空 | 文档搜索子视图：`useComposerAtMention.ts:136-165`；发送收集：`useStreamingChat.ts:609`；主进程接收：`chatRpc.ts:1081-1093`；文档段注入：`ideChatService.ts:11454` | 旧通用 composer 仅到“整库”粒度：`knowledgeBaseTool.tsx:13-30`；操作台仅整库：`OperatingFloor/index.tsx:214-216`；旧有 `clearSelection`：`hooks/useChatKnowledgeBaseScope.ts:52-55` | **增强（yuna）但未接入**；清空方面 yuna 仅能逐项 toggle / 删 chip，无“清空全部”（`ComposerPlusMenu.tsx:731-762` 只有开关） | 随 #3 一并接入；知识库子菜单补“清空”按钮（调用 `useComposerKnowledgeBases` 提供 `clear()` 或 `setSelectedIds([])`）；文档项沿用 @ 菜单即可 |
-| 5 | 技能选择（skills / SkillService） | 合并来源（平台继承→插件→持久化→磁盘）：`useSettings.ts:217-257`；平台技能拉取 `skills:getGlobal`：`useSettings.ts:946-966`；+ 菜单技能子项：`ComposerPlusMenu.tsx:764-803`；斜杠菜单：`AppMainWorkspace.tsx:6058-6068`；插入技能 chip：`hooks/useComposerAttachments.ts:211-248`；服务端：`main/utils/aiRuntime/skills/SkillService.ts:216` | 旧 Edge 技能选择器 `useEdgeAISkills`：`EdgeSkillPicker.tsx:32-49,87-96`；随请求下发 `skillFilter`：`useEdgeAiPanel.ts:135`（Edge 迁移后 UI 入口已移除，旧能力仅存 Git 历史）；旧后端按 agent 取技能：`nodeServer/server/edge/ai/skills.ts:26-34`（壁纸/桌面同构：`wallpaper/ai/skills.ts:16-22`、`desktop/ai/skills.ts:15-22`） | **缺口**：适配层 `skills` 相关只有 NOOP（`useYunaComposerProps.ts:148-152`、`useYunaPanelProps.ts:157-159`），无列表来源；且 `useSettings` 依赖 `yunaShell`（`useSettings.ts:948-951`） | 在 composer 门面导出技能选择所需的 `useSettings` 合并结果 + `ComposerPlusMenu`；给 `useSettings` 补首启加载（见 #15）；发送信封增加 `skillSlugs`（或复用 yuna skill segment 的 parts） |
-| 6 | 联网（web search / fetch） | 工具常驻挂载：`ideChatService.ts:4766-4770`；工具定义：`core/tools/builtins/WebSearchTool.ts:294-310`；顶层豁免：`ideToolLoadModeCore.ts:84,146`；渲染文案：`agentChatSegments.ts:966-970,1157-1165`；**composer 无开关**：`ComposerPlusMenu.tsx:578-640` 只有图片/技能/MCP/知识库 | 旧 composer 有联网按钮：`tools/components/WebSearchButton.tsx:15-77`；工具清单：`toolbarManifests.tsx:53-63`；按轮下发：`ChatComposer.tsx:1889`；各入口透传：`useAppAiPanel.ts:101-104`、`terminal/index.tsx:133-134`、`videoDesktop/layout/index.tsx:55-56` | **缺口**：yuna 原生无“按轮开关”，旧入口的按轮开关在嵌入态不可用；且 `chat:send` 无 `webSearch` 字段（主进程 `chatRpc.ts` 无该参数） | UI 层在 + 菜单加“联网”开关；发送层给 yuna `chat:send` 增加 `webSearch` 布尔，并在 `ideChatService.ts:4766` 按布尔决定是否挂载 `web_search`/`web_fetch`（当前是常驻，需主进程配合）。若沿用旧传输，则扩展宿主 `sendMessage` 透传 `webSearch` |
-| 7 | 图片上传（多模态） | 入口按钮：`ChatComposer.tsx:319-332`；视觉门控：`AppMainWorkspace.tsx:2440`、`useSettings.ts:385-399`；选择图片：`AppMainWorkspace.tsx:2444-2458`；落盘：`hooks/useComposerAttachments.ts:195-209`；发送 parts：`useComposerAttachments.ts:151-182`、`useStreamingChat.ts:560-563` | 旧通用附件按钮按 `isVisionModel` 控制：`UnifiedAiChatPanel/index.tsx:56-60,205-206`；附件工具：`toolbarManifests.tsx:37-51`；附件按钮：`AttachmentButton.tsx:14,93`；操作台未传 `isVisionModel`（默认 true）：`OperatingFloor/index.tsx:204-217`；旧壁纸/终端接线仅存 Git 历史 | **缺口**：`imageUploadSupported: false`、`onPickImages: NOOP`、`persistComposerAttachments` 返回空（`useYunaComposerProps.ts:148-151,14-15`）；Edge 迁移后同样无图片入口（`EdgePanel.tsx:149-156`） | 让适配层透传 `imageUploadSupported`/`onPickImages`/`persistComposerAttachments`；附件持久化需 `yunaShell` + workspace（`useComposerAttachments.ts:74-84`）；壁纸无 workspace 时需新增“无 workspace 附件”路径（见 #8） |
-| 8 | 附件上传与拖拽 | 输入区粘贴/拖拽：`ComposerRichInput.tsx:102,180-203,272-282,324-366`；面板级拖拽：`AgentChatPanel.tsx:257,2571-2583`；落盘策略（优先真实路径，回退保存）：`useComposerAttachments.ts:72-139` | 旧 composer 支持本地路径/剪贴板回退 base64：`composer/adapter/fileUtils.ts:2,59-100,130`；不要求 workspace | **缺口**：适配层 `onChatPanelDropFiles: NOOP_ASYNC`（`useYunaPanelProps.ts:200`）、`persistComposerAttachments` 空实现；壁纸入口无 workspace 传入（`WallpaperPanel.tsx:147`） | 与 #7 同批；给 `YunaPanelChatSource` 增加 `attachments`/`parts` 能力；壁纸/无 workspace 场景改用 `File → data URL` 的 parts 回退（对齐旧 `fileUtils.ts:84-100`），不要强制 `workspace:saveAttachment` |
-| 9 | 计划模式（composerMode=plan） | 模式集合：`ComposerPlusMenu.tsx:8,34`；按会话持久化：`useComposer.ts:13,67-82`；计划系统：`AppMainWorkspace.tsx:1088-1105`；计划评审面板：`AgentChatPanel.tsx:2756-2772`；计划摘要卡（agent 布局）：`AppMainWorkspace.tsx:6900-6968`；plan/team 发送：`useStreamingChat.ts:1343-1345` | 旧 composer “问答/Plan”切换：`ChatComposer.tsx:1733-1750`；按轮下发 `permissionMode` + `planModelId`/`smallModelId`：`ChatComposer.tsx:1890-1897`；入口透传：`useAppAiPanel.ts:85-96`、`terminal/index.tsx:127`、`videoDesktop/layout/index.tsx:49-51` | **缺口**：适配层 `composerMode: 'ask'`（`useYunaPanelProps.ts:127`、`useYunaComposerProps.ts:130`），计划 props 全空（`useYunaPanelProps.ts:164-173`）；且 `PlanReviewPanel` 仅在 `layout==='editor-rail'` 渲染（`AgentChatPanel.tsx:2756`），适配层默认 `agent-center`（`AgentChatPanel.tsx:126,360`） | 适配层透传真实 `composerMode` 与计划 props；要么宿主提供 `agentPlanSummaryCard`（agent 布局出口），要么把适配层 layout 设为 `editor-rail`；发送侧需把 plan 意图映射到旧 `permissionMode: 'plan'` 或改用 yuna `chat:send mode:'plan'` |
-| 10 | 审批/权限（工具 / cfg / write） | 审批卡渲染：`AgentChatPanel.tsx:2778-2812`；ACP 权限卡：`AgentChatPanel.tsx:2611`；审批应答：`AppMainWorkspace.tsx:1684-1708`；cfg 三态：`AppMainWorkspace.tsx:1715-1746`；“始终允许”写规则：`AppMainWorkspace.tsx:1747-1773`；权限设置（shell/写确认/工具规则）：`SettingsAgentBehaviorPanel.tsx:355-370,392-406,736-841` | 旧面板审批评审：`UnifiedAiChatPanel/index.tsx:132-145,173-180`；审批输入区：`PermissionRequestComposer.tsx:92-159`；旧权限模式（5 档）：`executionModeTool.tsx:31-57`、`permissionModeTool.tsx:30-64` | **缺口（P0）**：适配层把 `toolApprovalRequest`/`cfgApprovalRequest` 置空（`useYunaPanelProps.ts:174-178`），但旧传输仍可能产生审批：`useAiChat`（`hooks/useAiChat.ts:141-146,929-931`）与 Edge 的 `useChatWithHistory`（`useChatWithHistory.ts:194-198,321-356`）；当前没有任何 UI/应答通道，审批型工具调用可能挂起 | 在适配层把宿主 `pendingApprovals` 映射为 `ToolApprovalPayload`（或直接在 `footer` 插槽渲染 `PermissionRequestComposer`），应答回写宿主 `approveApproval/denyApproval`；同时补“始终允许”到宿主规则/设置。**不要**等 yuna 事件链路（嵌入态未订阅） |
-| 11 | 终端三模式（resident / claude / opencode） | yuna 原生为 ACP 线程级接管：+ 菜单“智能体+”`ComposerPlusMenu.tsx:266-273,534-555,667-724`；发送分流：`useStreamingChat.ts:565-599` | 终端模式选择器（宿主插槽）：`TerminalModeSelect.tsx:9-16,35-75`；装配：`TerminalPanel.tsx:94-107,154-158`；状态与请求 `mode`：`terminal/index.tsx:62,123-135,251-261` | **等价（宿主插槽保留）**，但不是 yuna 原生；模式仍随旧传输 `fetchTerminalAiStream` 下发，未走 yuna `chat:send` | 短期保持现状（senderPrefix 插槽已够用）；若要统一到 yuna，需把 resident/claude/opencode 映射为 ACP cliId/线程绑定，并把 `codeCliItems`/`onSelectCodeCli` 接入（需从 `panelEntry` 导出相关菜单） |
-| 12 | 快捷指令（QuickActions） | 组件：`features/ai/components/QuickActions/index.tsx:21-84`；终端已用专属分组：`TerminalPanel.tsx:52-63,160-179`；壁纸已用专属分组：`WallpaperPanel.tsx:50-61,125-144` | Edge 旧 `promptGroups` 已移除（Git 历史）；Edge 专属指令仍存在但未接入：`consts/edgePrompts.ts:21-24`；操作台未传 promptGroups：`OperatingFloor/index.tsx:204-217`（旧 `UnifiedAiChatPanel` 默认空：`UnifiedAiChatPanel/index.tsx:196`） | **部分等价/内容回退**：终端/壁纸用专属指令；Edge 迁移后改用默认分组（`EdgePanel.tsx:128-146`），Edge 专属指令丢失；操作台无快捷指令 | Edge 把 `EDGE_QUICK_ACTIONS` 包成 `QuickActionGroup[]` 传给 `aboveMessages`（对齐 `TerminalPanel.tsx:52-63`）；操作台补默认 `QuickActions` 或保持旧 welcome，需产品确认 |
-| 13 | 发送能力信封（横切） | yuna 原生按轮携带：`useStreamingChat.ts:601-609`（知识库/文档）、`:560-563`（parts）、`:1343-1345`（模式）；入队同口径：`:618-626`；主进程解析：`chatRpc.ts:1081-1093,5274-5284` | 旧 `buildParams` 支持 files/knowledge/web/permission：`terminal/index.tsx:123-135`、`videoDesktop/layout/index.tsx:42-57`、`useAppAiPanel.ts:67-106` | **缺口（P0）**：`YunaPanelChatSource.sendMessage(text)` 单参数（`types.ts:26-45`），适配层 `handleSend` 仅传文本（`useYunaComposerProps.ts:95-102`）；Edge 内部虽已支持 capabilities 透传（`EdgeChatPanel.tsx:151-169`），但投影到面板时又收窄为纯文本（`EdgeChatPanel.tsx:194-199`） | 优先改适配层契约：`sendMessage(text, capabilities)`，capabilities 至少含 `knowledgeBaseIds/knowledgeItemIds/skillSlugs/webSearch/permissionMode/files/modelId`；宿主按旧 `buildParams` 透传。中期按 design 决策切到 yuna `chat:send`（`chatRpc.ts:6144-6150`） |
-| 14 | 会话 / 历史 / 新建切换 | yuna thread：`AppMainWorkspace.tsx:790-848`、`useAgentChatPanelProps` 组装（`hooks/useAgentChatPanelProps.ts:49-73`） | 各入口旧会话 hook：`useTerminalConversationSessions` / `useEdgeConversationSessions` / `useWallpaperConversationSessions`；适配层已接：`TerminalPanel.tsx:129-152`、`WallpaperPanel.tsx:102-123` | **等价（宿主会话源）**：新建/切换/加载中均有透传（`types.ts:36-44`） | 保持；若按 design “四入口共用 yuna thread”，需替换会话源（不属本任务） |
-| 15 | `window.yunaShell` 依赖与降级 | 壳安装：`platformYunaShell.ts:187-195`；仅 IDE 入口调用：`YunaWorkspace.tsx:6-11`；嵌入层解析：`useYunaShellProviders.ts:31-36`；settings 首启实际在 IDE 壳初始化：`desktopShellInit.ts:113-120,179` | 旧入口不依赖 yunaShell（走 axios/nodeServer + `window.electron`）：`useAppAiPanel.ts:62-107`、`useChatWithHistory.ts:334-343`（审批走 IPC） | **缺口**：主应用窗口未安装 shell；`useSettings` 空壳只回落默认值（`useSettings.ts:801-806,833-839,908-912,946-951`）；模型/技能/附件能力静默不可用（`useComposerAttachments.ts:74-77`） | 主应用启动时调用 `installPlatformYunaShell()`（其平台通道走 nodeServer `/ide/settings/rpc` 等）；并补 `settings:get → applyLoadedSettings` 首启（可复用 `desktopShellInit` 的子集）。缺失 shell 时 UI 应显式禁用并给出提示，避免“可点但无反应” |
-| 16 | 消息保真（parts / 工具 / 图片） | 原生保留结构化 parts：`useStreamingChat.ts:560-563`；主进程落库 parts：`chatRpc.ts:523-530,5274-5284`；图片元数据：`utils/messageParts.ts:145-153` | 旧入口消息含 thinking/tool/file parts（`useAiChat` / V2 消息模型）；旧 Edge 独立模式（Git 历史）由 `V2ChatContentChat` 内部管理（通用实现：`UnifiedAiChatPanel/index.tsx:84-94`） | **缺口**：适配层只映射 `id/role/content`（`useYunaPanelProps.ts:62-70`）；Edge 历史/内存消息同样只投影文本（`EdgeChatPanel.tsx:56-77,125-144`），旧历史里的工具卡/图片/thinking 在 yuna 面板不可见 | 扩展 `YunaPanelChatMessage` 增加 `parts`/`thinking`，直接透传宿主消息 parts；若短期不做，需在验收口径中明确“只读文本历史”为已知限制 |
-
-**矩阵条数：16 条（9 个主维度 + 7 个横切/入口差异行）。**
+1. **三入口已切 yuna 内核**：终端/壁纸/Edge 均通过 `useYunaEmbeddedChat` 直接消费 `threads:*` + `chat:send`，不再叠加旧 `useAiChat`/`useChatWithHistory` 数据源。
+   - 终端：`useYunaEmbeddedChat` 调用 `src/renderer/packages/ide/src/features/yuna/panelEntry.ts` 导出的 `useStreamingChat`/`useThreads`（`src/renderer/src/features/ai/yunaPanel/useYunaEmbeddedChat.ts:84-100`）。
+   - 壁纸：同一嵌入链路 + 壁纸信封（`src/renderer/src/features/videoDesktop/components/WallpaperAiDrawer/adapters/WallpaperPanel.tsx:84-90`）。
+   - Edge：`EdgeChatPanel` 只做容器，实际渲染 `EdgePanel`（`src/renderer/src/features/edge/components/AiSidebar/EdgeChatPanel.tsx:50-56`、`src/renderer/src/features/edge/components/AiSidebar/adapters/EdgePanel.tsx:60`）。
+2. **模型桥已接通**：设置快照 → 模型目录 → 面板胶囊/浮层 → 发送 `modelId` 全链路可用（`modelBridgeCore.ts:120-159`、`modelBridgeCatalog.ts:19-59`、`AgentChatPanel.tsx:2674-2690`、`useYunaPanelModelSend.ts:29-35`）。
+3. **但发送信封仍只到「文本 + modelId」**：`YunaPanelChatSource.sendMessage(text, modelId?)`（`types.ts:70`），Composer `handleSend` 只把 `segmentsToWireText` 后的文本交给发送（`useYunaComposerProps.ts:121-132`），`useYunaEmbeddedSession.handleSend` 也只透传 modelId（`useYunaEmbeddedSession.ts:210-213`）。**结构化 parts（文件元数据、图片 imageMeta、knowledgeBaseIds/knowledgeItemIds）全部丢失**：`segmentsToWireText` 只把 chip 降级成 `@path` / `@kb:` / `@kbi:` 文本（`composerSegments.ts:332-375`），其中 `@kb:`/`@kbi:` 主进程不解析，`@path` 仅作为正文参与 glob 规则匹配（`agentMessagePrepCore.ts:756-759`）。而 `useStreamingChat.ts:559-563` 明明支持 `segments`，IDE 侧也确实传了（`AppMainWorkspace.tsx:3932-3936`）。
+4. **Composer 浮层仍未装配**：`ComposerPlusMenu`、`ComposerAtMenu`、`ComposerSlashMenu`、`ComposerUrlCompletionMenu` 仅挂在 IDE 的 `AppShellOverlays`（`AppShellOverlays.tsx:520-538,593-620`），未随 `panelEntry` 导出；嵌入侧 `setPlusMenuAnchorSlot` 是 NOOP（`useYunaComposerProps.ts:176-179`），模型胶囊可用、模式/加号胶囊是「伪能力」。
+5. **审批已 native 化，但交互门仍降级**：工具审批走 `tool_approval_request` → 面板审批卡 → `agent:toolApprovalRespond`（`useYunaEmbeddedSession.ts:98-119`、`useYunaPanelProps.ts:187-189`、`AgentChatPanel.tsx:2830-2857`）；配置写审批/用户输入/错误上限/首包预警命中即终止本轮并提示（`useYunaUnsupportedGates.ts:54-91`、`useYunaEmbeddedSession.ts:121-142`）。
+6. **计划模式不可用**：嵌入会话 `composerMode` 固定 `agent`（`useYunaEmbeddedChat.ts:147`、`yunaEmbeddedRuntime.ts:72`），计划 props 全空（`useYunaPanelProps.ts:162-186`），且 `PlanReviewPanel` 只在 `editor-rail` 渲染（`AgentChatPanel.tsx:2807-2823`，默认布局 `agent-center`：`:363`）。
+7. **知识库/技能不是“完全不可用”**：主进程常驻 `kb__*` 工具（`ideChatService.ts:4649-4665,5131`）与技能索引/`./slug` 触发（`agentMessagePrepCore.ts:341-398,690-694`）仍在；缺的是**用户选择、chip、随消息注入**。
+8. **操作台仍是旧内核/旧 UI**（`OperatingFloor/index.tsx:10-17,43,62,204-217`），属 P3-1；Edge 根还残留旧会话 hook，**仅当打开面板时旧 edge 会话列表为空或拉取失败（`activeSessionId` 为空）才会创建孤儿旧会话**（`useEdgeAiPanel.ts:53,58-62`、`useConversationSessions.ts:300-308`，创建调用在 `:307`）。
 
 ---
 
-## 2. 依赖 `window.yunaShell` 的能力清单与降级行为
+## 1. 入口现状（当前代码）
 
-| 能力 | 依赖点 | 无 shell 时现状 | 说明 |
-|---|---|---|---|
-| 模型列表 / 默认模型 | `useSettings` 首启 + `settings:get`（`useSettings.ts:689-701`）；安装入口 `YunaWorkspace.tsx:11` | 列表空、`defaultModel=''`；胶囊显示“选择模型” | 主应用未安装 shell，且无人调用 `applyLoadedSettings`（仅 IDE `desktopShellInit.ts:179`） |
-| 技能列表 | `skills:getGlobal`（`useSettings.ts:946-966`） | 空列表 | 平台通道经 `yunaShellMock.ts:1456-1462` 转发 |
-| 权限/工具规则/写确认 | `settings:get` + `settings:set`（`SettingsAgentBehaviorPanel.tsx:95-155`） | 无法读取/保存 | 行为档位卡在无 shell 时不渲染（同文件 `:61-62`） |
-| 附件落盘 | `workspace:saveAttachment` / `workspace:pickComposerImages`（`useComposerAttachments.ts:112-124,195-209`） | 返回空数组，无报错（`:74-77`） | 还需 workspace；壁纸无 workspace |
-| 拖拽真实路径 | `shell.getPathForFile`（`useComposerAttachments.ts:87-100`） | 回退 base64 保存，仍失败于无 workspace | 旧 composer 用 `window.electron.utils.onQueryFilePath`（`platformYunaShell.ts:171-181`） |
-| 审批 / 计划 / 会话事件 | IDE 内 `shell.subscribe*` / `agent:*` 事件；嵌入态未订阅 | 无审批卡、无计划卡 | 旧传输事件仍在宿主 `useAiChat`，需单独映射（见 #10） |
-| 知识库列表 | **不依赖** shell，走 axios `useKnowledgeBaseList`（`apis/knowledgeBase.ts:44-52`） | 可正常拉取 | 唯一“无 shell 也可用”的能力数据源 |
+| 入口 | 内核 / 数据源 | 发送 | 会话 | 关键证据 |
+|---|---|---|---|---|
+| 终端抽屉 | yuna threads + `chat:send` | 终端信封 `featureType=terminal` + `mode/cwd/sessionKey/snapshot` | `threads:*`（建会带 cwd） | `TerminalPanel.tsx:105-111`、`terminalFeatureEnvelope.ts:69-91`、`useYunaEmbeddedThreads.ts:54-73` |
+| 壁纸抽屉 | yuna threads + `chat:send` | 壁纸信封 `featureType=wallpaper` + `quickActions` | `threads:*`（无 cwd） | `WallpaperPanel.tsx:84-90`、`wallpaperFeatureEnvelope.ts:74-83` |
+| Edge 侧栏 | yuna threads + `chat:send` | 浏览器信封 `featureType=browser` + `browserTab` | `threads:*`（无 cwd） | `EdgePanel.tsx:60`、`src/renderer/src/features/edge/components/AiSidebar/utils/browserFeatureEnvelope.ts:59-73`、`useEdgeYunaChat.ts:49-52` |
+| 操作台 | 旧 `useAiChat` + `UnifiedAiChatPanel` | 旧 `fetchAppAiStream` + `buildParams` | 旧 `useConversationSessions` | `OperatingFloor/index.tsx:10-17,43`、`useAppAiPanel.ts:62-107` |
 
-**降级原则建议**：无 shell 时不要把可点击控件渲染成“死按钮”。当前 `ChatComposer` 的 + 胶囊/模型胶囊仍可点（`useYunaComposerProps.ts:140-143` 为 NOOP），但浮层不渲染，属于静默失败。
+> 管理页 `AgentManager` 正在 P2-12d 并发迁移，不在本表口径。
 
 ---
 
-## 3. 缺口优先级
+## 2. 八维能力对表
 
-### P0（不修则功能回退/卡死）
+### 2.1 模型选择、持久化与会话覆盖
 
-1. **审批应答断链**（#10）：旧传输 `pendingApprovals` 未映射到 yuna 审批卡，终端/壁纸/Edge/操作台的写文件、命令审批无法应答。
-2. **发送信封只有文本**（#13）：知识库、技能、联网、附件、计划、模型都无法随消息下发；这是所有 composer 能力的前置阻塞。
-3. **嵌入态模型不可用**（#1/#2/#15）：`defaultModel=''`、`modelPickerItems=[]`，且没有 shell 安装与 settings 首启；用户无法选模型。
+**yuna 原生能力**
+- 设置加载：`ensureYunaSettingsLoaded` 经 `/ide/settings/rpc` 读取快照（`modelBridgeCore.ts:120-159`；服务端 `settingsRpc.ts:238-260`）。
+- 目录派生：`buildModelPickerItems` / `resolveDefaultModel`（`modelBridgeCatalog.ts:19-59`）。
+- 浮层 UI：面板内 `ModelPickerPopover` 挂到 `.yuna-scope`（`AgentChatPanel.tsx:2674-2690,2824`、`ModelPickerPopover.tsx:54-65`）；胶囊点击（`src/renderer/packages/ide/src/features/yuna/components/panel/ChatComposer.tsx:298-315`）。
+- 持久化：选择模型写 `settings:set { defaultModel }`（`modelBridge.ts:65-67`、`modelBridgeCore.ts:173-196`）。
+- 发送：`sendWithSelectedModel` 注入 `modelId`（`modelBridgeCore.ts:199-205`、`useYunaPanelModelSend.ts:29-35`），最终进 `chat:send` 载荷（`useStreamingChat.ts:739-748`）。
 
-### P1（能力缺失，影响日常使用）
+| 入口 | 结论 | 证据 / 说明 |
+|---|---|---|
+| 终端 | **部分** | 可选/可发/持久化全局默认；但运行态 `currentThreadModelId: ''`（`yunaEmbeddedRuntime.ts:71`），忽略线程级覆盖，选择也不写 `threads:setModelId`。 |
+| 壁纸 | **部分** | 同上（共享 `useYunaPanelProps`）。 |
+| Edge | **部分** | 同上；Edge 根仍保留旧 `useEdgeModelSelection` 导出（`hooks/useEdgeModelSelection.ts:5`），未参与新面板。 |
+| 操作台 | **已实现（旧内核）** | `useModelSelection`（OpenClaw 账户 + Yuna 本地条目，`useModelSelection.tsx:93-157`）→ `modelMenuItems/selectedModelId/onModelChange`（`OperatingFloor/index.tsx:46-51,210-213`），随旧 `buildParams` 的 `modelId` 下发（`useAppAiPanel.ts:73-77`）。 |
 
-4. **Composer 浮层闭包未装配**（#3/#5/#7/#8）：+ 菜单、知识库/技能子菜单、图片、拖拽全部缺位；受 `panelEntry` 深链禁令约束，需扩门面而不是从适配层深链。
-5. **联网无可控开关**（#6）：yuna 原生是常驻工具，旧入口是按轮开关；要恢复旧行为必须改主进程 `chat:send` 契约，不只是加按钮。
+**缺口**
+- **G-03**：平台（OpenClaw）模型目录只由 IDE 窗口的 `usePlatformModelSync` 合入 yuna 设置（`AppMainWorkspace.tsx:875`、`usePlatformModelSync.ts:39-135`）；嵌入侧 `modelBridge` 只读一次快照（`modelBridgeCore.ts:148-154`），不合并平台目录、也不订阅 `subscribeSettingsChanged`。只在管理页配过模型、或运行中新增模型时，嵌入面板可能为空（发送触发 `app.noModelSelected`）或陈旧（继续使用旧模型）。
+- **G-04**：无会话级模型覆盖（嵌入选择只改全局默认；IDE 的 `threads:setModelId` 未被调用）。
+- **G-05**：终端 ACP 模式被模型门禁拦截——渲染侧 `useStreamingChatControls.sendMessage` 在组装 `chat:send` 前先校验 `effectiveModelId`（`useStreamingChat.ts:540-546`；载荷在 `:739-748`）。终端 claude/opencode 的 ACP 分流实际在主进程按 `featureContext.mode` 完成（`terminalAcpRouting.ts:59-71`、`chatRpc.ts:5399-5415`），发生在载荷之后，且不使用 `modelId`。因此即使主进程会走 ACP，渲染侧仍要求先配一个 yuna 模型；模型胶囊对 ACP 也无意义。**注：`useStreamingChat.ts:567-573` 是 IDE CodeCli 绑定分支，不是终端 ACP。**
+
+### 2.2 知识库
+
+**yuna 原生能力**
+- 列表/多选：`useComposerKnowledgeBases`（`useComposerKnowledgeBases.ts:36-101`）。
+- + 菜单子项：`ComposerPlusMenu.tsx:744-780`（仅挂 IDE：`AppShellOverlays.tsx:534-536`）。
+- 发送：选中 ids 合并 chip → `knowledgeBaseIds`（`useStreamingChat.ts:601-609,739-748`）；文档项 `knowledgeItemIds`（`:609`）。
+- 主进程：解析并注入 system 上下文（`chatRpc.ts:6340-6344`、`ideChatService.ts:11963-11968`）。
+- 常驻工具：`kb__list/kb__tree/kb__search/kb__grep/kb__read` 无条件注册（`ideChatService.ts:4649-4665,5131`）。
+
+| 入口 | 结论 | 证据 / 说明 |
+|---|---|---|
+| 终端 | **部分** | Agent 可自主用 `kb__*` 工具检索；但用户无法在 Composer 选库/选文档，`selectedKnowledgeBaseIds` 也未进嵌入运行时（`yunaEmbeddedRuntime.ts:65-104` 无该字段）。 |
+| 壁纸 | **部分** | 同上。 |
+| Edge | **部分** | 同上。 |
+| 操作台 | **已实现（旧内核）** | 整库多选：`selectedBaseIds/knowledgeBaseOptions`（`OperatingFloor/index.tsx:54-64,214-216`），随旧 `buildParams` 下发（`useAppAiPanel.ts:79-81`）。 |
+
+**缺口**
+- **G-06**：知识库用户入口缺失（+ 菜单/`selectedKnowledgeBaseIds` 注入）；另无“清空全部”（`useComposerKnowledgeBases.ts:14-29` 只有 toggle/add/remove）。
+- **G-07**：知识库文档项（`knowledgeItemIds`）依赖 @ 菜单/文档搜索（`useComposerAtMention`），嵌入侧 @ 键为 NOOP（`useYunaComposerProps.ts:191-193`），不可达；普通 `@文件` 引用同样不可达。
+
+### 2.3 技能
+
+**yuna 原生能力**
+- 设置合并（平台继承 → 插件 → 持久化 → 磁盘）：`useSettings.ts:218-248`；平台技能拉取 `skills:getGlobal`（`:946-966`，平台壳真实转发：`yunaShellMock.ts:1456-1461`）。
+- + 菜单技能子项：`ComposerPlusMenu.tsx:783-824`；斜杠菜单：`AppShellOverlays.tsx:616-620`。
+- 发送/触发：技能索引块 + `./slug` 前缀触发（`agentMessagePrepCore.ts:341-398,690-694`）；chip 转 wire（`composerSegments.ts:346-353`）。
+
+| 入口 | 结论 | 证据 / 说明 |
+|---|---|---|
+| 终端 | **部分** | 用户可手输 `./slug` 触发，模型也能看到技能索引；但无选择器/斜杠菜单，`knownSlashCommands: []`（`useYunaPanelProps.ts:141`）、`slashCommandKeyDown: () => false`（`useYunaComposerProps.ts:191`）。 |
+| 壁纸 | **部分** | 同上。 |
+| Edge | **部分** | 同上；Edge 旧的 `selectedSkills/skillFilter` 仍在 `useEdgeAiPanel` 里（`useEdgeAiPanel.ts:50,135`），但新面板完全未消费。 |
+| 操作台 | **未迁移** | 旧 composer 能力未逐项核对，随 P3-1 统一重建。 |
+
+**缺口**
+- **G-08**：技能选择器/斜杠补全缺失（需 `ComposerPlusMenu` + `useSettings().skills` + 插入 chip 门面）。
+
+### 2.4 联网（web search / fetch）
+
+**yuna 原生能力**
+- 工具常驻：`web_search`/`web_fetch` 无条件加入 ToolSet（`ideChatService.ts:5119-5126`），并在工具加载模式中豁免（`ideToolLoadModeCore.ts:84,146`）。
+- **Composer 无按轮开关**：`ComposerPlusMenu` 的 Props/菜单项只有模式、图片、技能、MCP、知识库、CodeCli（`ComposerPlusMenu.tsx:250-299,540-895`），没有联网项。
+- `chat:send` 载荷也没有 `webSearch` 字段（`useStreamingChat.ts:739-748`）。
+
+| 入口 | 结论 | 证据 / 说明 |
+|---|---|---|
+| 终端 | **部分** | 能力常驻、无法关闭；“联网开关”行为回退。 |
+| 壁纸 | **部分** | 同上。 |
+| Edge | **部分** | 同上。 |
+| 操作台 | **部分（旧内核）** | 旧 composer 有 `WebSearchButton`（`WebSearchButton.tsx:15-77`）并按轮下发 `webSearch: true`（`src/renderer/src/components/ai/shared/Messages/Inputbar/composer/variants/ChatComposer.tsx:1889`）；`useAppAiPanel` 会透传 `capabilities.webSearch`（`useAppAiPanel.ts:101-104`）。是否实际渲染该工具栏未回归验证。 |
+
+**缺口**
+- **G-09**：按轮联网开关缺失。最小实现需主进程配合：给 `chat:send` 增加 `webSearch`/`disabledTools` 字段，在 `buildIdeToolSet` 按布尔裁剪 `web_search`/`web_fetch`；仅加按钮无法关闭。
+
+### 2.5 附件 / 图片 / 拖拽
+
+**yuna 原生能力**
+- 输入区粘贴/拖拽与附件落盘：`src/renderer/packages/ide/src/features/yuna/components/panel/ChatComposer.tsx:250-261`、`AgentChatPanel.tsx:260-261,2613`、`useComposerAttachments.ts:72-139`；图片选择：`useComposerAttachments.ts:195-209`、按钮 `src/renderer/packages/ide/src/features/yuna/components/panel/ChatComposer.tsx:319-332`。
+- 平台壳确实能落盘：`workspace:saveAttachment` / `workspace:resolveDroppedFilePath` 透传 `/ide/chat/rpc`（`yunaShellMock.ts:1383-1398`），`workspace:pickComposerImages` 透传窗口选择（`:2160-2170`），`getPathForFile` 桥接（`platformYunaShell.ts:171-181`）。
+- 落盘强依赖 workspace（`useComposerAttachments.ts:81-84`）。
+
+| 入口 | 结论 | 证据 / 说明 |
+|---|---|---|
+| 终端 | **缺口** | `imageUploadSupported: false`、`onPickImages: NOOP`、`persistComposerAttachments` 返回 `[]`（`useYunaComposerProps.ts:15,184-187`）；拖拽 `onChatPanelDropFiles: NOOP_ASYNC`（`useYunaPanelProps.ts:214`）。有 workspace，接上即可用。 |
+| 壁纸 | **缺口** | 同上，且 `WallpaperPanel` 不传 workspace（`WallpaperPanel.tsx:160-162`），需要无 workspace 回退。 |
+| Edge | **缺口** | 同上；`EdgePanelView` 不传 workspace（`EdgePanelView.tsx:172-174`）。 |
+| 操作台 | **部分（旧内核，未回归）** | 旧 composer 有附件工具（`toolbarManifests.tsx:37-46`、`attachmentTool.tsx:11-27`），OperatingFloor 也透传了 `isVisionModel`（`OperatingFloor/index.tsx:49,213`）；但当前 `isVisionModel` 在旧 V2 composer 的消费链未找到，实际图片门控需运行时回归。 |
+
+**缺口**
+- **G-10**：图片上传禁用。
+- **G-11**：附件/拖拽/粘贴静默丢弃（`persistComposerAttachments` 返回空，无提示）。
+- **G-12**：壁纸无 workspace 的附件路径（需 `File → data URL` parts 回退，不能强制 `workspace:saveAttachment`）。
+
+### 2.6 计划 / 审批 / 交互门
+
+**yuna 原生能力**
+- 工具审批：事件 `tool_approval_request` → `toolApprovalRequest`（`useYunaEmbeddedSession.ts:62-64` 接收、`:174-175` 注入运行时；原生输出见 `useYunaEmbeddedChat.ts:144-146`）→ 面板卡（`AgentChatPanel.tsx:2830-2857`）→ `agent:toolApprovalRespond`（`useYunaEmbeddedSession.ts:98-119`）。ACP 权限请求也映射到同一审批卡（`terminalAcpBridge.ts:154-156`）。
+- cfg 审批/用户输入/错误上限/首包预警：面板都有 UI（`AgentChatPanel.tsx:2731-2733,2774-2805,2858-2862`）。
+- 计划：`PlanReviewPanel`、`PlanQuestionDialog`、计划摘要卡（`AgentChatPanel.tsx:2724-2730,2807-2823,2884`）。
+
+| 入口 | 结论 | 证据 / 说明 |
+|---|---|---|
+| 终端 | **部分** | 工具审批已实现；cfg/用户输入/错误上限/首包预警被降级：提示并 `chat:abort`（`useYunaUnsupportedGates.ts:54-91`、`useYunaEmbeddedSession.ts:121-142,179-182`）。计划模式/PlanReview 不可用（见摘要 6）。 |
+| 壁纸 | **部分** | 同上。 |
+| Edge | **部分** | 同上（`useEdgeYunaSession.ts:110-131,170-173`）。 |
+| 操作台 | **部分（旧内核）** | 旧审批卡/权限模式由旧面板渲染；`showPermissionModeToggle` 未在 OperatingFloor 的 props 中传入（`OperatingFloor/index.tsx:204-217`；`UnifiedAiChatPanel/index.tsx:83` 为可选 prop），权限模式开关默认不显示。 |
+
+**缺口**
+- **G-13**：计划模式/PlanReview 在嵌入布局不可用。
+- **G-14**：四个交互门降级（本轮被终止），需把 yuna 事件状态映射进 `useYunaPanelProps` 并透传 responder。
+
+### 2.7 终端三模式（resident / claude / opencode）
+
+| 入口 | 结论 | 证据 / 说明 |
+|---|---|---|
+| 终端 | **已实现** | `TerminalModeSelect`（`TerminalModeSelect.tsx:12-16,64-73`）→ `mode` 进信封（`terminalFeatureEnvelope.ts:69-91`）→ 主进程 `resolveTerminalChatRoute` 分流（`terminalAcpRouting.ts:59-71`、`chatRpc.ts:5399-5415`）：claude/opencode 走 ACP，resident 走 ide 轮次；ACP 工具面/提示词见 `terminalDomain.ts:46-50,119-121`。 |
+| 壁纸 | — | 不适用。 |
+| Edge | — | 不适用。 |
+| 操作台 | — | 不适用。 |
+
+**缺口 / 约束**
+- **G-05**：终端 ACP 仍被渲染侧模型门禁拦截（见 2.1；主进程 ACP 分流在 `chat:send` 之后）。
+- **G-16**：`terminalTitle` 未进终端信封——`TerminalPanel` 只把标题用于头部（`TerminalPanel.tsx:150`），`TerminalFeatureContextInput` 无该字段（`terminalFeatureEnvelope.ts:10-19`）；主进程虽支持（`terminalDomain.ts:24,74`），实际拿不到。
+- 终端 ACP 只承接文本：主进程 `startTerminalAcpChat` 的入参只有 `text/cwd/mode`（`terminalAcpRouting.ts:22-33,88-131`），`chat:send` 的 parts 不会随 ACP 下发（`chatRpc.ts:5406-5415`）。`useStreamingChat.ts:567-573` 的 text-only 拒绝只针对 IDE CodeCli 绑定，不是终端 ACP；因此终端 ACP 下附件会被静默忽略。
+
+### 2.8 快捷指令
+
+| 入口 | 结论 | 证据 / 说明 |
+|---|---|---|
+| 终端 | **已实现** | 专属分组（`TerminalPanel.tsx:55-65,179-197`），发送期门闩防重（`:48-52,116-144`）。 |
+| 壁纸 | **已实现** | 专属分组（`WallpaperPanel.tsx:54-64,139-157`）。 |
+| Edge | **部分** | 使用默认分组（`EdgePanelView.tsx:161-165`）；默认分组内容原本等价于旧 `EDGE_QUICK_ACTIONS`（`QuickActions/groups.ts:25-77` vs `src/renderer/src/features/edge/components/AiSidebar/consts/edgePrompts.ts:21-57`），但「整页分析/元素分析」文案仍指向已移除的相机/靶心入口（`EdgePanelView.tsx:1-2`）→ 过期文案，见 G-23。 |
+| 操作台 | **缺口** | 未传 `promptGroups`（`OperatingFloor/index.tsx:204-217`），旧面板默认空（`UnifiedAiChatPanel/index.tsx:196`）。 |
+
+**缺口**
+- **G-23**：Edge 快捷指令「整页分析/元素分析」文案仍引导用户点击已移除的相机/靶心入口（`QuickActions/groups.ts:57-77`、`EdgePanelView.tsx:1-2`）；需改写为当前可用入口（文本对话/URL 上下文）或删除该组。
+
+---
+
+## 3. 横切能力
+
+### 3.1 发送信封（P0，G-01）
+
+- 契约：`sendMessage(text, modelId?)`（`types.ts:70`），`YunaPanelChatSource` 只有模型扩展。
+- Composer：`handleSend` 只发 `segmentsToWireText(segments)`（`useYunaComposerProps.ts:121-132`），`segments` 未传给宿主。
+- 宿主：`useYunaEmbeddedSession.handleSend` 只组装 `threadId` + `modelIdOverride`（`:210-213`）。
+- yuna 能力：`sendMessage(text, { segments })` 会转 parts 并收集 `knowledgeBaseIds/knowledgeItemIds`（`useStreamingChat.ts:559-563,601-609`），IDE 侧就是这么传的（`AppMainWorkspace.tsx:3932-3936`）。
+- 后果：即便 P1-16b 把浮层接回来，知识库 chip 的 `@kb:/@kbi:` 文本主进程不解析；文件 chip 只剩 `@path` 正文、丢失 imageMeta/结构化 part；图片同理。只有纯文本和手输 `./slug` 的行为与 IDE 对齐。
+- **最小实现**：把 `sendMessage` 扩展为 `(text, options?: { modelId?, segments? })`，`useYunaComposerProps.handleSend` 在清空 segments 前把当前 segments 透传；`useYunaPanelModelSend` 合并 modelId；`useYunaEmbeddedSession.handleSend` 传给 `useStreamingChatControls.sendMessage` 的 `segments`。一条改动即可同时打通 KB/file/image chip。
+
+### 3.2 会话 / 历史 / 新建（已实现）
+
+- 线程列表/切换/新建：`useYunaEmbeddedThreads.ts:42-122`；三个头部组件均带 loading（`TerminalPanelHeader.tsx:168-173`、`EdgeSessionSelect.tsx:109-136`、`WallpaperPanelHeader.tsx:198-210`）。
+- 线程按窗口工作区过滤（`chatRpc.ts:5739-5754`），终端建会会登记 cwd（`:5859-5882`）。
+- **G-20（待产品确认）**：线程无 `featureType` 归属，同一工作区内终端/Edge/壁纸/IDE 线程会混列；从 Edge 切到终端线程继续聊时，本轮信封会变成 Edge 的 `browser`（或反之）。
+
+### 3.3 消息保真（已实现）
+
+- 三入口 native 直接渲染 yuna `ChatMessage`（`useYunaPanelProps.ts:65-76`、`useYunaEmbeddedChat.ts:134-162`），工具卡/图片/thinking/token 用量由 P1-14/P1-17 统一投影；旧文本投影仅作 native 缺失时的回落（`useYunaLegacyBridge`）。
+
+### 3.4 设置 / shell / 模型目录并存
+
+- 三入口挂载即安装平台壳（`useYunaEmbeddedChat.ts:47-53`、`platformYunaShell.ts:187-195`）；无 `window.yunaShell` 时 `useYunaShellProviders` 用设置壳承接 settings（`useYunaShellProviders.ts:47-57`、`modelBridgeCore.ts:234-250`）。
+- `settings:get/set`、`skills:getGlobal`、附件落盘均有真实平台通道（`yunaShellMock.ts:1456-1461,1496-1533,1383-1398`）。
+- **G-03 / G-21**：嵌入侧不订阅 `subscribeSettingsChanged`（IDE 侧有：`AppMainWorkspace.tsx:2546-2562`），模型/技能列表会停留在首次加载；模型保存也无 loading 态（`modelBridge.ts:65-67`）。
+
+### 3.5 弹层作用域 / loading
+
+- yuna 面板内模型浮层已收敛到 `.yuna-scope`（`ModelPickerPopover.tsx:54-65`）。
+- **G-19**：宿主自绘的三个 `Select`（终端模式、终端会话、Edge 会话、壁纸会话）都没有 `getPopupContainer`（`TerminalModeSelect.tsx:64-73`、`TerminalSessionSelect.tsx:63-67`、`EdgeSessionSelect.tsx:115-125`、`WallpaperPanelHeader.tsx:199-210`），弹层会 portal 到 body，逃出 `.yuna-scope` 主题作用域；也未导出 `getYunaPopupContainer` 给宿主复用（`panelEntry.ts:1-36`）。
+- **G-21**：后端请求的 loading 覆盖不均（会话选择已做；模型保存、知识库刷新未做），与 P1-9 要求不一致。
+
+---
+
+## 4. 缺口优先级（明细见 `entry-capability-gaps.md`）
+
+### Top 5（按阻塞面排序）
+
+1. **G-01 发送信封丢失结构化 segments（P0，建议新增 P2-11a）**：挡住知识库/文档/文件/图片 chip 的最后一公里；必须先改 `sendMessage` 契约。
+2. **G-02 Composer 浮层未装配（P0/P1，现有 P1-16b + 建议 P2-11a）**：知识库、技能、@/斜杠/URL、图片、模式切换全部不可达；模式胶囊是死按钮（`src/renderer/packages/ide/src/features/yuna/components/panel/ChatComposer.tsx:268-297` + `setPlusMenuAnchorSlot: NOOP`），且文案 `ask`（`useYunaComposerProps.ts:160`）与真实发送模式 `agent`（`useYunaEmbeddedChat.ts:147`）不一致。
+3. **G-03 平台模型目录未同步/不刷新（P1，建议新增 P2-10a）**：只在管理页配过 OpenClaw 模型、或运行中增删模型时，嵌入面板可能空/陈旧；叠加 **G-05 ACP 模型门禁（建议新增 P2-8b）**，终端 claude/opencode 也会被卡。
+4. **G-11 附件/图片/拖拽静默丢失（P1，现有 P1-11/P1-16b + 建议 P2-11e）**：能力服务端已通，渲染层完全没接线；壁纸还需无 workspace 回退（G-12）。
+5. **G-06/G-08 知识库与技能的用户入口（P1，现有 P1-16b + 建议 P2-11b/P2-11c）**：Agent 能自主用 `kb__*`/`./slug`，但用户无法选择、无法随消息注入；这是“用户可控性”而非“模型能力”缺口。
+
+### P1（其余）
+
+- **G-09** 联网按轮开关（产品决策：接受常驻则可降级为文档说明；建议新增 P2-11d）。
+- **G-13/G-14** 计划/交互门（计划 UI 不可用；cfg/用户输入命中即终止本轮；建议新增 P2-11f）。
 
 ### P2（体验/一致性）
 
-6. **计划模式与计划评审**（#9）：嵌入布局默认 `agent-center`，`PlanReviewPanel` 不渲染；需宿主提供计划卡或切换布局。
-7. **历史消息保真**（#16）：只映射纯文本，旧工具卡/图片/thinking 丢失。
-8. **快捷指令覆盖不均**（#12）：Edge 迁移后改用默认分组、丢失 Edge 专属指令；操作台当前没有欢迎快捷指令。
-9. **知识库清空与壁纸附件**：无批量清空；壁纸无 workspace，yuna 原生附件落盘路径不可用（#4/#8）。
+- **G-04** 会话级模型覆盖（建议并入 P2-10a）；**G-07** 知识库文档项（建议并入 P2-11b）；**G-15** 消息编辑重发（现有 P1-11）；**G-16** terminalTitle 信封（建议新增 P2-11g）；**G-17** Edge screenshotId（现有 P2-9）；**G-18** Edge 旧会话 hook/孤儿会话（建议新增 P2-12c-b + P4-2）；**G-19** 宿主 Select 作用域（现有 P1-12b）；**G-21** loading 覆盖率（现有 P1-9）；**G-23** Edge 过期快捷指令文案（建议新增 P2-12c-c）。
+
+### Phase 3
+
+- **G-22** 操作台未迁移（P3-1/P3-5）。
 
 ---
 
-## 4. Concerns / 待确认
+## 5. 待确认 / 风险
 
-1. **并发改动已落地**：Edge 侧栏在本分析期间完成迁移（工作树 `src/renderer/src/features/edge/components/AiSidebar/**` 新增 `adapters/EdgePanel.tsx`、`adapters/EdgeHeader.tsx`，`EdgeChatPanel.tsx` 重写）。本表已按最终快照更新；若实现代理继续改动，Edge 行号需再复核。
-2. **旧实现证据的时效性**：终端/壁纸/Edge 旧适配器已不在工作树；本表引用的是仍存的 `components/ai/shared/**` 能力实现与 Git 历史。`components/ai/shared` 在 P4 会删除，届时这些证据锚点会消失，建议把本节作为“迁移前基线快照”归档。
-3. **第四入口口径**：本表按 `OperatingFloor`（操作台）作为第四入口；若实际为其他入口（如 home/桌面助手），需 Sir 确认后替换第 12/14 行证据。
-4. **传输路线未定**：当前终端/壁纸仍走旧 `fetch*AiStream`（`terminal/index.tsx:122`、`videoDesktop/layout/index.tsx:64`），而 design 决策要求四入口统一 yuna `chat:send`。本表按“先补能力对等、后切传输”排序；若确定直接切传输，P0 的 #13 实现方式需整体改判。
-5. **联网开关涉及主进程**：yuna 的 `web_search`/`web_fetch` 常驻且顶层豁免（`ideChatService.ts:4766-4770`、`ideToolLoadModeCore.ts:84,146`），仅靠渲染层无法关闭；需要主进程 `chat:send` 增加开关字段，工期与风险需单列。
-6. **无运行时验证**：未启动应用，结论均为静态阅读；落地后需补四入口 smoke（模型/知识库/技能/联网/附件/计划/审批/三模式/快捷指令）与主应用无 shell 场景的降级验证。
-7. **无 workspace 的壁纸入口**：yuna 附件落盘强依赖 workspace（`useComposerAttachments.ts:81-84`），旧壁纸面板不依赖；这是行为差异，不是单纯 UI 缺口。
-8. **`panelEntry` 门面扩展方式需评审**：新增导出会扩大 IDE 包对主应用的耦合面；建议单独设计“composer 能力门面”（只导出 hook/类型/浮层组件），避免把整个 `AppMainWorkspace` 暴露出去。
-9. **Edge 元素选择/截图入口已从渲染层移除**（超出 C6 九维，但属同批迁移）：`EdgePanel.tsx:2` 注明“已从渲染层移除”，`EdgeChatPanel.tsx:102-107` 只消费标签上下文，不再渲染元素选择/截图。需确认是否为既定取舍（design 中元素选择曾标注“延后”）。
+1. **产品口径**：联网是否必须保留“按轮开关”（旧行为），还是接受 yuna 常驻工具；这决定 G-09 是 P1 还是“文档说明”。
+2. **模型目录权威源**：建议把 OpenClaw 平台目录合入主进程 `settings:get`，统一给 IDE/嵌入/管理页使用；否则“管理页配了模型但面板没有”会持续出现。
+3. **线程归属**：当前线程按工作区共享、无 `featureType` 标签；是否需要按入口过滤/分组（G-20）需产品确认。
+4. **ACP 模式语义**：claude/opencode 模式下是否应隐藏模型胶囊、放宽模型门禁（G-05），需与 P2-8 的 ACP 约束一起确认。
+5. **暂不修但需记录**：旧 `useEdgeAiPanel`/`useEdgeConversationSessions`/`edgeSend`/`panelSource` 等残留文件（`edge/index.tsx:99,245-247`、`useEdgeAiPanel.ts:53`、`utils/edgeSend.ts:1-31`）应在 P4-2 清理；**仅当旧 edge 会话列表为空或拉取失败时**，打开面板才会触发旧 `ensureActiveSession`（`useEdgeAiPanel.ts:58-62` + `useConversationSessions.ts:300-308`，创建在 `:307`），建议提前止损（G-18）。
+6. **未运行时验证**：本表为静态阅读；落地后需补四入口 smoke（模型/知识库/技能/联网/附件/计划/审批/三模式/快捷指令）以及“平台模型目录为空”“ACP 无模型”两个异常场景。
