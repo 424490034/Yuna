@@ -674,6 +674,15 @@ import type { DaemonCompletionNotification } from '../services/daemon/protocolTy
 import { resolveWaitLimit, runWaitKernel } from './waitKernelCore';
 // info 终端通道输出净化管线（ANSI 剥离 → 压缩 → 裁剪）
 import { sanitizeTerminalOutputForModel } from './terminalOutputSanitizeCore';
+// info 终端特性域：提示词/上下文解析与域工具注册（仅 terminal 特性轮次生效）
+import {
+  applyTerminalDomainToolGating,
+  applyThreadTerminalCliModeGating,
+  isTerminalSnapshotOnlyContext,
+  resolveTerminalDomainTurn,
+  setThreadTerminalCliMode,
+} from './terminalDomain';
+import { buildTerminalDomainToolSet } from './terminal/terminalDomainTools';
 // info 会话内执行：完成探针、串行队列
 import { detectShellFamily } from '../terminal/terminalCommandRunnerCore';
 import {
@@ -875,7 +884,10 @@ import {
 } from '../../ide/browser/browserControl';
 // info 浏览器 AI 工具支撑：抓包服务 / Playwright over CDP 工具入口 / 浏览器配置读写核心
 import { handleCaptureAction } from '../../../nodeServer/server/asyncBrowser/captureService';
-import { executePlaywrightTool } from '../../ide/browser/playwrightTool';
+import {
+  executePlaywrightTool,
+  PLAYWRIGHT_TOOL_ACTIONS,
+} from '../../ide/browser/playwrightTool';
 import {
   applyYunaBrowserConfigPatch,
   readYunaBrowserConfigPayload,
@@ -7356,25 +7368,16 @@ export async function buildIdeToolSet(
           '**Locating elements (preferred order):** `role`+`role_name` (most robust) -> `test_id` -> `label` -> `placeholder` -> `text` -> `selector` (CSS, last resort). ' +
           'Pass exactly one. Use `nth` to pick among matches. ' +
           '**Typical test flow:** `navigate` -> `wait_for` (page ready) -> `snapshot` (read accessibility tree) -> `click`/`fill`/`press_key` -> `assert` (verify outcome) -> `screenshot` (evidence). ' +
+          '**Drag / dialog:** `drag` takes `from_*` and `to_*` prefixed locator args (same locator keys as click/hover) and drags the source to the target. ' +
+          '`dialog` waits for the next native dialog and applies `accept` (+ optional `prompt_text`); use `timeout_ms` to bound the wait. ' +
           'Extra arguments are passed through: url, wait_until, role, role_name, role_exact, text, text_exact, label, placeholder, test_id, selector, nth, ' +
-          'label_text, key, delta_y, step_px, step_delay_ms, state, timeout_ms, expression, max_chars, full_page, file_path, expect, expected_text, expected_count, clear_first, min_per_char_ms, max_per_char_ms, tab_id.',
+          'label_text, key, delta_y, step_px, step_delay_ms, state, timeout_ms, expression, max_chars, full_page, file_path, expect, expected_text, expected_count, clear_first, min_per_char_ms, max_per_char_ms, tab_id, ' +
+          'from_role, from_role_name, from_role_exact, from_text, from_text_exact, from_label, from_placeholder, from_test_id, from_selector, from_nth, ' +
+          'to_role, to_role_name, to_role_exact, to_text, to_text_exact, to_label, to_placeholder, to_test_id, to_selector, to_nth, accept, prompt_text.',
         inputSchema: z
           .object({
             action: z
-              .enum([
-                'status',
-                'navigate',
-                'click',
-                'hover',
-                'fill',
-                'press_key',
-                'scroll',
-                'wait_for',
-                'evaluate',
-                'snapshot',
-                'screenshot',
-                'assert',
-              ])
+              .enum(PLAYWRIGHT_TOOL_ACTIONS)
               .describe('Playwright action to perform'),
           })
           .catchall(z.unknown()),
@@ -8508,6 +8511,8 @@ export async function buildIdeToolSet(
                 referenceRoots,
               );
               const subToolSet = subTools as Record<string, unknown>;
+              // info 子代理工具面补齐终端 CLI 域门控（防派发恢复完整工作区工具面）
+              applyThreadTerminalCliModeGating(subToolSet, threadId);
               // info 嵌套剥离：任务族/计划门/工具发现工具（审批经 interaction 透传保留、用户输入门保留
               // info 注册 request_user_input，子 agent 可向用户发起结构化提问；其余多轮主循环工具剥离）
               // info tool_search 亦剥离：子 agent 单轮任务 prompt 自足，工具发现为多轮主循环设计（搜到不能调、发现不持久化）
@@ -13055,6 +13060,11 @@ export async function resumeIdeTurnFromGate(params: {
                 record.turnMeta.mode,
                 // info 恢复链路无轮次控制器（单工具补齐语义）：halt 仅回灌纠正文本不 abort
               );
+            // info 门恢复重建的工具面补齐终端 CLI 域门控（门记录不持久化特性信封）
+            applyThreadTerminalCliModeGating(
+              toolset as Record<string, unknown>,
+              threadId,
+            );
             return toolset as Record<
               string,
               { execute?: (input: unknown) => Promise<unknown> } | undefined
@@ -13555,13 +13565,34 @@ export async function runIdeChatTurn(
           readableRoots: [],
         };
     turnUsedSkillSlug = prep.usedSkillSlug;
+    // info 终端特性域：特性判定 + 会话模式门控（只读模式不注入终端提示词与工具）
+    const terminalDomain = resolveTerminalDomainTurn({
+      ...(options.featureType ? { featureType: options.featureType } : {}),
+      ...(options.featureContext ? { featureContext: options.featureContext } : {}),
+      ...(options.mode ? { composerMode: options.mode } : {}),
+    });
+    // info 终端域轮次产物（未生效时为 null）
+    const terminalDomainTurn = terminalDomain?.turn ?? null;
+    // info 登记线程 CLI 域状态：门恢复/子代理重建等旁路重建工具面时据此补齐门控
+    setThreadTerminalCliMode(
+      threadId,
+      terminalDomain !== null && terminalDomain.input.mode !== 'resident',
+    );
     // info 特性上下文注入（终端快照/浏览器标签页等）：归入轮次易变块，随末条 user 消息下发
     const featureContextBlock = buildFeatureTurnContextBlock({
       featureType: options.featureType ?? 'app',
       ...(options.featureContext ? { featureContext: options.featureContext } : {}),
     });
-    if (featureContextBlock) {
+    // info 终端域已有专属上下文块承载快照时跳过通用块，避免同一快照同轮注入两次
+    if (
+      featureContextBlock &&
+      !(terminalDomainTurn && isTerminalSnapshotOnlyContext(options.featureContext))
+    ) {
       prep.turnContextBlocks.push(featureContextBlock);
+    }
+    // info 终端域上下文块（cwd / 终端名 / 快照）：随末条 user 消息下发
+    if (terminalDomainTurn) {
+      prep.turnContextBlocks.push(terminalDomainTurn.contextBlock);
     }
     // info 系统提示词动态注入计划执行上下文与工作区记忆索引；工具集按工作区注册（含线程快照写文件工具）
     // info 身份预设 systemPromptPrefix 前置（覆盖归并后的身份域；重复前缀幂等跳过）
@@ -13622,6 +13653,15 @@ export async function runIdeChatTurn(
           ]
         : undefined,
     );
+    // info 终端域工具注册：门控与终端提示词同源（只读模式已在决策层排除）
+    if (terminalDomain) {
+      Object.assign(tools, buildTerminalDomainToolSet(terminalDomain.input));
+      // info claude/opencode CLI 编排：剥离 IDE 基础文件/命令工具，唯一操作通道为终端域 writeCommand
+      applyTerminalDomainToolGating(
+        tools as Record<string, unknown>,
+        terminalDomain.input,
+      );
+    }
     // info 非全量模式只读硬约束（仅 agent/team 挂全量工具池）：
     // info plan/ask/debug 统一剥离写类工具（write_file/edit_file/命令/终端/子任务族/playwright），
     // info 同时剥离 MCP 动态工具与 tool_search（不挂载外部能力）；
@@ -13667,7 +13707,14 @@ export async function runIdeChatTurn(
     let stableAppendForHead = [prep.systemAppendStable, systemHintBlock]
       .filter(Boolean)
       .join('\n\n');
-    const dynamicTail = [prep.systemAppend, mountNotice].filter(Boolean).join('\n\n');
+    // info 终端域提示词片段置于动态尾首部（模式静态文本，不参与缓存头指纹）
+    const dynamicTail = [
+      terminalDomainTurn?.systemPromptFragment,
+      prep.systemAppend,
+      mountNotice,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
     // info 溢出前置检测：system 体量 vs 模型窗口（窗口未知跳过）；超 60% 告警、超窗降级保底
     // info 告警/降级块拼进 dynamicTail 尾部（本就不挂缓存，无前缀缓存影响）
     // info 窗口三级解析：条目手填（platform 桥接分支 resolution 不透传条目配置，故按 modelId 直读设置）
@@ -13712,9 +13759,14 @@ export async function runIdeChatTurn(
       stableAppendForHead = [degraded?.systemAppendStable, systemHintBlock]
         .filter(Boolean)
         .join('\n\n');
-      finalDynamicTail = degradedTail
-        ? `${degradedTail}\n\n${buildContextBudgetNotice('over')}`
-        : buildContextBudgetNotice('over');
+      // info 降级后仍保留终端域提示词（模式能力声明不能因溢出降级丢失）
+      finalDynamicTail = [
+        terminalDomainTurn?.systemPromptFragment,
+        degradedTail,
+        buildContextBudgetNotice('over'),
+      ]
+        .filter(Boolean)
+        .join('\n\n');
       // info 溢出降级日志带窗口来源值（budgetWindow 已在检测点解析，直接复用）
       aiLogger.warn(
         `[ide-agent] system 超出模型窗口已降级注入: model=${resolution.config.modelId} window=${budgetWindow ?? 'unknown'} bytes=${systemTotalBytes}`,
@@ -16638,6 +16690,8 @@ export async function runIdeChatTurn(
     // info 门观察者随轮次退出注销（挂起中的门记录由快照 sink 持有，与轮次生命周期解耦）
     setPendingGateObserverForThread(threadId, null);
     runningTurns.delete(threadId);
+    // info 轮终态：注销线程 CLI 域状态（同名线程后续非终端轮次不再沿用门控）
+    setThreadTerminalCliMode(threadId, false);
     // info 轮终态：清理中断检查点（异常退出时由恢复链路接管）
     void clearTurnCheckpoint(threadId);
   }
@@ -16685,11 +16739,15 @@ export async function resumeSubagentFromInit(params: {
     undefined,
     record.modelId,
   );
+  /** 冷恢复子代理工具面（补齐终端 CLI 域门控后再交出） */
+  const resumeTools = tools as unknown as Record<string, unknown>;
+  // info 冷恢复不携带特性信封：按线程 CLI 域状态补齐门控（进程内）
+  applyThreadTerminalCliModeGating(resumeTools, record.threadId);
   const root = defaultSubagentTranscriptRoot();
   return reviveSubagentWithDeps({
     record,
     deps: {
-      tools: tools as unknown as Record<string, unknown>,
+      tools: resumeTools,
       listTaskIds: () => subAgentRegistry.list(record.threadId).map((task) => task.id),
       // info 冷恢复读取上次转录，按进度续跑
       readTranscript: async (target) =>

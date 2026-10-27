@@ -5,7 +5,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
-import type { Locator, Page } from "playwright-core";
+import type { Dialog, Locator, Page } from "playwright-core";
 import { acquirePageForHost, getPlaywrightStatus } from "./playwrightBridge";
 import { ensureYunaBrowserWindowReady, normalizeBrowserSeedUrl } from "./browserEnsure";
 import {
@@ -36,6 +36,24 @@ export type PlaywrightToolContext = {
   hostKey: string;
   workspaceRoot: string | null;
 };
+
+/** 工具支持的 action 全集（chat 层 schema 枚举应与此保持同源） */
+export const PLAYWRIGHT_TOOL_ACTIONS = [
+  "status",
+  "navigate",
+  "click",
+  "hover",
+  "fill",
+  "press_key",
+  "scroll",
+  "wait_for",
+  "evaluate",
+  "snapshot",
+  "screenshot",
+  "assert",
+  "drag",
+  "dialog",
+] as const;
 
 /** 元素定位选项（多选一；均缺省时视为无效定位） */
 type ResolveLocatorOpts = {
@@ -148,6 +166,35 @@ function buildLocatorOpts(args: Record<string, unknown>): ResolveLocatorOpts {
   };
 }
 
+/**
+ * 截取带前缀的定位参数（from_xxx / fromXxx）并还原为通用定位参数键名
+ * @param prefix 前缀（from / to）
+ */
+function pickPrefixedArgs(args: Record<string, unknown>, prefix: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const pattern = new RegExp(`^${prefix}(?:_([a-z].*)|([A-Z].*))$`);
+  for (const [k, v] of Object.entries(args)) {
+    const m = pattern.exec(k);
+    if (!m) {
+      continue;
+    }
+    const body = m[1] ?? m[2];
+    out[body[0].toLowerCase() + body.slice(1)] = v;
+  }
+  return out;
+}
+
+/** 计算目标元素的视口中心坐标（拖拽落点不做抖动，保证可预测） */
+async function locatorCenter(locator: Locator): Promise<{ x: number; y: number }> {
+  await locator.waitFor({ state: "visible", timeout: 15_000 });
+  await locator.scrollIntoViewIfNeeded({ timeout: 10_000 }).catch(() => {});
+  const box = await locator.boundingBox({ timeout: 10_000 });
+  if (!box) {
+    throw new Error("拖拽目标不可见，无法获取定位框（boundingBox）。");
+  }
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
 /** 构造成功结果载荷 */
 function jsonResult(call: PlaywrightToolCall, payload: unknown): PlaywrightToolResult {
   return {
@@ -189,6 +236,78 @@ function describeLocatorTarget(opts: ResolveLocatorOpts): string {
     return opts.selector;
   }
   return "<element>";
+}
+
+/** 弹窗应答结果 */
+type DialogOutcome = {
+  type: string;
+  message: string;
+  accepted: boolean;
+  promptText?: string;
+};
+
+/** 拖拽落点分步数（交由 Playwright 内置插值，不自研缓动） */
+const DRAG_MOVE_STEPS = 12;
+
+/**
+ * 为下一次原生弹窗注册一次性处理：按 accept 接受或拒绝，超时后清理监听
+ * @throws 超时（含「调用前已打开」说明）或应答失败
+ */
+async function answerNextDialog(
+  page: Page,
+  options: { accept: boolean; promptText?: string; timeoutMs: number },
+): Promise<DialogOutcome> {
+  return await new Promise<DialogOutcome>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    /** 清理定时器与一次性监听，保证不泄漏 */
+    const cleanup = (): void => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      page.off("dialog", onDialog);
+    };
+    /** 收到弹窗后按参数应答并结束等待 */
+    const onDialog = async (dialog: Dialog): Promise<void> => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      const type = dialog.type();
+      const message = dialog.message();
+      try {
+        if (options.accept) {
+          await dialog.accept(options.promptText);
+        } else {
+          await dialog.dismiss();
+        }
+        resolve({
+          type,
+          message,
+          accepted: options.accept,
+          promptText: options.accept ? options.promptText : undefined,
+        });
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    };
+    timer = setTimeout(() => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      reject(
+        new Error(
+          `等待页面弹窗超时（${options.timeoutMs}ms）：未捕获到新打开的 dialog。` +
+            "若弹窗在本次调用前已打开，Playwright 会默认自动关闭而无法被动捕获；请先重新触发该弹窗再调用 dialog。",
+        ),
+      );
+    }, options.timeoutMs);
+    page.once("dialog", onDialog);
+  });
 }
 
 /** 可访问性树节点（CDP Accessibility.getFullAXTree 形状子集） */
@@ -540,6 +659,41 @@ export async function executePlaywrightTool(
             return errorResult(call, `unknown expect "${expectation}"`);
         }
         return jsonResult(call, { ok: true, target, expect: expectation });
+      }
+      case "drag": {
+        const opts = buildLocatorOpts(pickPrefixedArgs(call.arguments, "from"));
+        const dropOpts = buildLocatorOpts(pickPrefixedArgs(call.arguments, "to"));
+        const loc = pickLocator(page, opts);
+        const dropLoc = pickLocator(page, dropOpts);
+        const from = describeLocatorTarget(opts);
+        const to = describeLocatorTarget(dropOpts);
+        const labelText =
+          readStringArg(call.arguments, "label_text", "cursorLabel") ?? `拖拽 ${from} → ${to}`;
+        // info 先缓动到源并按下，再取目标中心：避免目标滚动把源从指针下移走
+        const point = await humanHover(page, loc, { label: labelText });
+        await page.mouse.down();
+        try {
+          const dropPoint = await locatorCenter(dropLoc);
+          await page.mouse.move(dropPoint.x, dropPoint.y, { steps: DRAG_MOVE_STEPS });
+          await page.waitForTimeout(80);
+          return jsonResult(call, { ok: true, from, to, point, dropPoint });
+        } finally {
+          // info 无论中途成败都抬起按键，避免鼠标停留在按下状态
+          await page.mouse.up().catch(() => {});
+        }
+      }
+      case "dialog": {
+        const accept = readBoolArg(call.arguments, "accept", "accept_modal", "acceptModal");
+        if (accept === undefined) {
+          return errorResult(call, "accept is required for dialog (true=accept, false=dismiss)");
+        }
+        const timeoutMs = readNumberArg(call.arguments, "timeout_ms", "timeoutMs") ?? 5_000;
+        const outcome = await answerNextDialog(page, {
+          accept,
+          promptText: readStringArg(call.arguments, "prompt_text", "promptText"),
+          timeoutMs,
+        });
+        return jsonResult(call, { ok: true, ...outcome });
       }
       default:
         return errorResult(call, `unknown action "${action}"`);
