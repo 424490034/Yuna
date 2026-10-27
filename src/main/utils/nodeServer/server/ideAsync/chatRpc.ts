@@ -246,6 +246,8 @@ import {
   resolveToolApproval,
   resolveUserInput,
 } from '../../../aiRuntime/ide/chat/agentInteractionCore';
+// info 会话范围审批记忆（approve-for-session：线程删除时会话结束记忆失效）
+import { clearSessionApprovals } from '../../../aiRuntime/core/tools/approvalSessionMemory';
 // info 会话锚点：只读快照包装（跨会话索引消费）
 import { toReadonlySnapshot } from '../../../aiRuntime/ide/registry/sessionAnchorCore';
 // info cfg:// 写审批回执（三态：once/session/deny）+ 待审批查询（E2E/外部回执）
@@ -5861,6 +5863,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       removeIdeTeamSessionRecord(threadId);
       // info 联动解锁挂起交互门（abortIdeChat 已触发 abort 信号，此处兜底清理注册表）
       abortInteractionWaitersForThread(threadId);
+      // info 联动失效会话范围审批记忆（approve-for-session：会话结束记忆失效）
+      clearSessionApprovals(threadId);
       // info 联动清理线程快照（磁盘快照残留会导致误回滚）
       clearThreadSnapshots(threadId);
       const snapshot = readSnapshot();
@@ -6548,7 +6552,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       if (!approvalId) {
         return { ok: false, error: 'invalid-approval-id' };
       }
-      const resolved = resolveToolApproval(approvalId, payload.approved === true);
+      // info 审批作用域（session=本会话内同类操作免审批；缺省 once 仅本次生效）
+      const scope = payload.scope === 'session' ? ('session' as const) : undefined;
+      const resolved = resolveToolApproval(approvalId, payload.approved === true, scope);
       if (resolved) {
         return { ok: true };
       }

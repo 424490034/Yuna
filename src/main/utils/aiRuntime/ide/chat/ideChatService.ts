@@ -164,6 +164,11 @@ import {
   resolveCapabilityToolPlan,
   toModelToolContent,
 } from './capabilityToolsCore';
+// info 审批载荷可读化摘要（MCP 工具 / 设备写审批卡展示，替代原始 JSON dump）
+import {
+  describeMcpApprovalDetail,
+  describeUrlApprovalDetail,
+} from './approvalSummaryCore';
 import {
   browserCapabilityInputSchema,
   computerCapabilityInputSchema,
@@ -10561,23 +10566,32 @@ export async function buildIdeToolSet(
    * 无交互上下文时诚实失败（不放行强制审批工具）。
    * @returns null 表示放行；非 null 为拒绝/失败的 error 文本
    */
-  const gateMcpToolCall = async (toolName: string): Promise<string | null> => {
+  const gateMcpToolCall = async (params: {
+    /** 注册工具名（mcp__ 形态；权限规则匹配键） */
+    registeredName: string;
+    /** 提供商名（可读摘要展示） */
+    serverName: string;
+    /** 工具原始名（可读摘要展示） */
+    toolName: string;
+    /** 本次调用入参（摘要与 approve-for-session 记忆键） */
+    args: unknown;
+  }): Promise<string | null> => {
     if (!interaction) {
-      return `error: MCP 工具 ${toolName} 需要交互会话以确认授权。`;
+      return `error: MCP 工具 ${params.registeredName} 需要交互会话以确认授权。`;
     }
     const perm = resolveToolPermissionFromRules(
-      { name: toolName, arguments: {} },
+      { name: params.registeredName, arguments: {} },
       interaction.safety.toolPermissionRules,
       {
         avoidPermissionPrompts: interaction.safety.shouldAvoidPermissionPrompts,
       },
     );
     if (perm === 'deny') {
-      return `error: MCP 工具调用被权限规则拒绝（${toolName}）。`;
+      return `error: MCP 工具调用被权限规则拒绝（${params.registeredName}）。`;
     }
     // info always 档与其它审批一致直接放行；显式 ask 规则仍优先弹卡
     const mcpAskRule = hasMatchingAskRule(
-      { name: toolName, arguments: {} },
+      { name: params.registeredName, arguments: {} },
       interaction.safety.toolPermissionRules,
     );
     if (!mcpAskRule && interaction.safety.shellPermissionMode === 'always') {
@@ -10597,14 +10611,25 @@ export async function buildIdeToolSet(
               ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
               ...req,
             }),
-          toolName,
+          toolName: params.registeredName,
+          // info 可读化摘要：展示提供商/工具名与参数摘要，替代原始 JSON dump
+          detail: describeMcpApprovalDetail({
+            serverName: params.serverName,
+            toolName: params.toolName,
+            args: params.args,
+          }),
+          // info 调用入参入会话记忆键（approve-for-session 命中后同会话同类调用免审批）
+          args:
+            params.args && typeof params.args === 'object' && !Array.isArray(params.args)
+              ? (params.args as Record<string, unknown>)
+              : undefined,
           ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
           decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
         }));
       if (!approved) {
         // info 用户拒绝计入连续失败（错误上限门数据源）
         interaction.notifyUserRejection?.();
-        return `error: 用户未批准此次 MCP 工具调用（${toolName}）。`;
+        return `error: 用户未批准此次 MCP 工具调用（${params.registeredName}）。`;
       }
     }
     return null;
@@ -10668,7 +10693,12 @@ export async function buildIdeToolSet(
               }
               // info 源级强制审批工具：调用前过审批门（权限规则 → 审批卡）
               if (requiresApproval) {
-                const gateError = await gateMcpToolCall(fullName);
+                const gateError = await gateMcpToolCall({
+                  registeredName: fullName,
+                  serverName: server.name,
+                  toolName: mcpTool.name,
+                  args: input,
+                });
                 if (gateError) {
                   return gateError;
                 }
@@ -10871,7 +10901,7 @@ export async function buildIdeToolSet(
       // info 渲染层 modelId 为条目 id，须换裸请求模型名（IDE classifyModel 仅识别裸名）
       model: resolveOmpTierModelName(threadModelId, resolveIdeModelRuntimeConfig),
       // info URL 写审批回调：设备写门按 policyKey（xd://<device>）走既有审批卡链
-      requestUrlApproval: async (decision, policyKey) => {
+      requestUrlApproval: async (decision, policyKey, url) => {
         if (!interaction) return decision.tier === 'read';
         const gate = resolveToolGateDecision(interaction, policyKey, {});
         if (gate.action === 'pass') return true;
@@ -10890,6 +10920,10 @@ export async function buildIdeToolSet(
                 toolName: policyKey,
               }),
             toolName: policyKey,
+            // info 可读化摘要：设备名 + 写入目标，替代裸 policyKey 展示
+            detail: describeUrlApprovalDetail(policyKey, url),
+            // info 写入目标入会话记忆键（approve-for-session 同目标写免审批）
+            path: url,
             ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
             decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
           }))

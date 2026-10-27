@@ -8,6 +8,10 @@ import { AiRuntimeCore, getAiRuntimeCore } from '../core/AiRuntimeCore';
 import { getSqliteBackend } from '../core/session';
 import { createToolAdapter, clearApprovedTools, clearAllApprovedTools } from '../core/toolAdapter';
 import { getToolRegistry } from '../core/tools';
+import {
+  clearAllSessionApprovals,
+  clearSessionApprovals,
+} from '../core/tools/approvalSessionMemory';
 import type { AnyAgentTool } from '../../ai/tools/_shared/toolTypes';
 import type { OpenClawSkill } from '../core/types';
 import { AiRuntimeError } from '../core/types';
@@ -1001,6 +1005,8 @@ export function createFeatureAgent(
       clearNamingRecord(conversationId);
       // info 清理会话级工具审批缓存（防止内存泄漏）
       clearApprovedTools(conversationId);
+      // info 清理会话范围审批记忆（approve-for-session：会话结束记忆失效）
+      clearSessionApprovals(conversationId);
       // info 调用 Feature 特定的会话清理钩子
       config.onClearSession?.(conversationId);
     },
@@ -1011,6 +1017,8 @@ export function createFeatureAgent(
       clearAllNamingRecords();
       // info 清理全部会话级工具审批缓存（防止内存泄漏）
       clearAllApprovedTools();
+      // info 清理全部会话范围审批记忆（approve-for-session：会话结束记忆失效）
+      clearAllSessionApprovals();
       // info 调用 Feature 特定的全部会话清理钩子
       config.onClearAllSessions?.();
     },
