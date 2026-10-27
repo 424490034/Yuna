@@ -30,10 +30,12 @@ export function isViewableImageExtension(relPath: string): boolean {
 /**
  * 产出 ai-sdk 工具结果 content（file-data 多模态回注模型上下文）
  * @param base64 图片 base64（不含 data: 前缀）
+ * @param overrides.displayMediaType 压缩重编码后的实际 media type（缺省与源扩展名一致）
  */
 export function buildImageToolResultContent(
   relPath: string,
   base64: string,
+  overrides?: { displayMediaType?: string },
 ): {
   type: 'content';
   value: Array<
@@ -43,11 +45,18 @@ export function buildImageToolResultContent(
 } {
   const ext = imageExtensionOf(relPath);
   const mediaType = VIEW_IMAGE_MEDIA_TYPE_BY_EXT[ext] ?? 'image/png';
+  const displayMediaType = overrides?.displayMediaType ?? mediaType;
+  // info 源格式与展示格式双标注：压缩重编码（PNG→JPEG 等）后仍可追溯源文件格式
+  const sourceLabel = `图片 ${relPath}（${mediaType}）已加载到上下文。`;
+  const text =
+    displayMediaType !== mediaType
+      ? `${sourceLabel}（displayed as ${displayMediaType}）`
+      : sourceLabel;
   return {
     type: 'content',
     value: [
-      { type: 'text', text: `图片 ${relPath}（${mediaType}）已加载到上下文。` },
-      { type: 'file-data', data: base64, mediaType },
+      { type: 'text', text },
+      { type: 'file-data', data: base64, mediaType: displayMediaType },
     ],
   };
 }

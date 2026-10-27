@@ -8,6 +8,8 @@ import {
   buildCountTokensRequest,
   buildCountTokensUrl,
   classifyCountTokensFailure,
+  createAbortableDelay,
+  executeCountTokensRequest,
   parseInputTokens,
   ANTHROPIC_COUNT_TOKENS_API_VERSION,
   type AnthropicCountMessage,
@@ -111,5 +113,52 @@ describe('classifyCountTokensFailure · 失败分类', () => {
     for (const status of [500, 502, 503]) {
       expect(classifyCountTokensFailure(status)).toBe('server-error');
     }
+  });
+});
+
+describe('createAbortableDelay · 可中止等待', () => {
+  it('未被中止时完整等待并返回 true', async () => {
+    const startedAt = Date.now();
+    const completed = await createAbortableDelay(15);
+    expect(completed).toBe(true);
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(10);
+  });
+
+  it('中止信号触发后立即返回 false', async () => {
+    const controller = new AbortController();
+    const pending = createAbortableDelay(5000, controller.signal);
+    controller.abort();
+    expect(await pending).toBe(false);
+  });
+
+  it('传入已中止的信号时直接返回 false', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    expect(await createAbortableDelay(10, controller.signal)).toBe(false);
+  });
+});
+
+describe('executeCountTokensRequest · 外部中止', () => {
+  it('外部信号中止后归类为 aborted', async () => {
+    const controller = new AbortController();
+    /** 挂起的请求替身（随外部信号拒绝，不触网） */
+    const hanging: Parameters<typeof executeCountTokensRequest>[0]['fetchImpl'] = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new Error('请求已中止')));
+      });
+    const pending = executeCountTokensRequest({
+      request: {
+        url: 'https://api.anthropic.com/v1/messages/count_tokens',
+        headers: {},
+        body: '{}',
+      },
+      fetchImpl: hanging,
+      timeoutMs: 5000,
+      signal: controller.signal,
+    });
+    controller.abort();
+    const execution = await pending;
+    expect(execution.success).toBe(false);
+    expect(execution.kind).toBe('aborted');
   });
 });

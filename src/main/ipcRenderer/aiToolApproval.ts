@@ -8,11 +8,13 @@ import { ipcMain } from 'electron';
 import type { ToolApprovalRespondPayload } from '../utils/ai/tools/_shared/approvalTypes';
 import { aiLogger } from '../utils/logger';
 import { notifyApprovalComplete } from '../utils/aiRuntime/core/tools/approvalWaiter';
+import { markApprovalForSession } from '../utils/aiRuntime/core/tools/approvalSessionMemory';
 
 // info 审批响应 IPC 通道名称（F36 统一通道）
 export const AI_TOOL_APPROVAL_RESPOND = 'ai:tool-approval:respond';
 
 // info 审批注册表引用（延迟注入，避免循环依赖）
+// info getPending 可选：approve-for-session 会话记忆在载荷缺工具名时回退条目快照
 let approvalRegistry: {
   dispatch: (
     approvalId: string,
@@ -22,6 +24,14 @@ let approvalRegistry: {
       updatedInput?: Record<string, unknown>;
     },
   ) => boolean;
+  getPending?: (
+    approvalId: string,
+  ) =>
+    | {
+        toolName: string;
+        originalInput: Record<string, unknown>;
+      }
+    | undefined;
 } | null = null;
 
 let continueConversationHandler:
@@ -67,7 +77,31 @@ function validatePayload(raw: unknown): ToolApprovalRespondPayload | null {
       typeof p.toolArgs === 'object' && p.toolArgs !== null
         ? (p.toolArgs as Record<string, unknown>)
         : undefined,
+    scope: p.scope === 'session' ? 'session' : undefined,
   };
+}
+
+// info 记录会话范围审批（approve-for-session 数据面）
+// info 载荷缺工具名时回退注册表条目快照（registry 路径由条目携带工具名与入参）
+function recordSessionScopeApproval(payload: ToolApprovalRespondPayload): void {
+  if (!payload.approved || payload.scope !== 'session' || !payload.topicId) {
+    return;
+  }
+  const pendingEntry = payload.toolName
+    ? undefined
+    : approvalRegistry?.getPending?.(payload.approvalId);
+  const toolName = payload.toolName ?? pendingEntry?.toolName ?? '';
+  if (!toolName) {
+    return;
+  }
+  markApprovalForSession(
+    payload.topicId,
+    toolName,
+    payload.toolArgs ?? pendingEntry?.originalInput,
+  );
+  aiLogger.info(
+    `[aiToolApproval] 会话范围审批已记忆: topicId=${payload.topicId}, tool=${toolName}`,
+  );
 }
 
 // info 审批响应统一决策 — IPC handler（ai:tool-approval:respond）与 HTTP 审批端点
@@ -80,6 +114,9 @@ export async function resolveApprovalRespondPayload(
   ok: boolean;
   matched: 'waiter' | 'registry' | 'conversation' | 'none';
 }> {
+  // info approve-for-session：会话范围决策先记录记忆键（三条路径共用，命中后免审批）
+  recordSessionScopeApproval(payload);
+
   // info 路径 0（最优先）：topicId 存在时唤醒 SSE 等待器
   // info topicId 兼容三种体系：精确 / edge:<id>（统一流 Edge waiter）/ agent-session:<id>（预留对称）
   // info 渲染端 respondApproval 传裸 chatId，而统一流 waiter key 为 edge:<chatId>，需前缀变体回退

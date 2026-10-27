@@ -298,6 +298,19 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
     if ((body.settings as { models?: unknown }).models) {
       void runYunaProviderMigrationOnce();
     }
+    // info 凭据轮换：models.providers 变更（改 key/baseUrl）时重置账号级状态，
+    // info 避免换 key 后仍沿用旧失效配置/模型目录（GAP-6）。经迁移同步到账号库前先行失效，
+    // info 与 provider-service.updateAccount 侧互为兜底（两处幂等重复清无害）
+    const modelsDomain = (body.settings as { models?: { providers?: unknown } }).models;
+    if (modelsDomain && Array.isArray(modelsDomain.providers) && modelsDomain.providers.length > 0) {
+      void import('../../../aiRuntime/core/credentialRotationReset')
+        .then(({ resetAccountStateOnCredentialChange }) => {
+          resetAccountStateOnCredentialChange('settingsRpc.set.models.providers');
+        })
+        .catch(() => {
+          // info 重置失败不阻断设置保存主流程
+        });
+    }
     // info 非 ui 域变更广播（设置面板按域重取回显；ui 走外观专用通道）
     for (const domain of Object.keys(body.settings as Record<string, unknown>)) {
       if (domain !== 'ui') {

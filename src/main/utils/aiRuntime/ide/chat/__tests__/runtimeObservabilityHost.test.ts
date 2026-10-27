@@ -85,6 +85,58 @@ describe('runtimeObservabilityHost', () => {
     expect(result.byModel[0]?.key).toBe('m1');
   });
 
+  it('目录命中模型按目录单价计价并标记来源', () => {
+    const listener = jest.fn();
+    runtimeEvents.on('chat.usage', listener);
+    // info glm-4.7 目录卡：0.6/2.2/0.11；输入去重口径（缓存读不按输入率双计）
+    const result = recordTurnUsage({
+      modelId: 'glm-4.7',
+      threadId: 't1',
+      usage: { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 400_000 },
+    });
+    expect(result.total.cost).toBeCloseTo(0.6 * 0.6 + 0.4 * 0.11);
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({ priceSource: 'catalog' }));
+  });
+
+  it('目录命中时缓存写按目录写率计价', () => {
+    // info kimi-k3 目录卡：缓存写 3/M（官方 5 分钟 TTL 率）
+    const result = recordTurnUsage({
+      modelId: 'kimi-k3',
+      threadId: 't1',
+      usage: {
+        inputTokens: 500_000,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 100_000,
+      },
+    });
+    // info 输入去重：非缓存输入 0.4M×3 + 缓存写 0.1M×3
+    expect(result.total.cost).toBeCloseTo(0.4 * 3 + 0.1 * 3);
+  });
+
+  it('未登记模型回落设置单价表且来源标记为 settings（逐字段等价）', () => {
+    const result = recordTurnUsage({
+      modelId: 'custom-x',
+      threadId: 't1',
+      usage: { inputTokens: 1_000_000, outputTokens: 500_000, cacheReadTokens: 0 },
+      prices: { 'custom-x': { inputPerMillion: 2, outputPerMillion: 4 } },
+    });
+    expect(result.total.cost).toBe(4);
+  });
+
+  it('未登记模型且无设置单价时成本为 0（现行为一致）', () => {
+    const listener = jest.fn();
+    runtimeEvents.on('chat.usage', listener);
+    const result = recordTurnUsage({
+      modelId: 'custom-x',
+      threadId: 't1',
+      usage: { inputTokens: 1_000_000, outputTokens: 100, cacheReadTokens: 0 },
+    });
+    expect(result.total.cost).toBe(0);
+    expect(result.total.inputTokens).toBe(1_000_000);
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({ priceSource: 'unknown' }));
+  });
+
   it('剖析 span 结束写入记录', () => {
     const end = beginRuntimeSpan('provider.request', { threadId: 't1' });
     const span = end({ ok: true });

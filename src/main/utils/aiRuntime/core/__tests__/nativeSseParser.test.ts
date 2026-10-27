@@ -1,0 +1,111 @@
+/**
+ * @jest-environment node
+ */
+// info native SSE 解析器测试：in-band 错误帧（{"error":...}）上抛、注释帧心跳标记、
+// info usage-only 尾帧与普通内容帧回归
+import type { LanguageModelV3StreamPart } from '@ai-sdk/provider';
+import { parseSseStream } from '../nativeSseParser';
+
+// info 构造 SSE 假响应（parseSseStream 仅消费 ok/status/body）
+const sseResponse = (payload: string): Response => {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(payload));
+      controller.close();
+    },
+  });
+  return { ok: true, status: 200, body, text: async () => '' } as unknown as Response;
+};
+
+// info 解析 SSE 载荷并收集全部产出分片
+const collect = async (payload: string): Promise<LanguageModelV3StreamPart[]> => {
+  const parts: LanguageModelV3StreamPart[] = [];
+  for await (const part of parseSseStream(sseResponse(payload))) {
+    parts.push(part);
+  }
+  return parts;
+};
+
+describe('parseSseStream（in-band 错误帧上抛）', () => {
+  it('{"error":"..."} 字符串帧 → 产出 error part 且不再产出 finish（此前被静默跳过）', async () => {
+    const parts = await collect('data: {"error":"model \'x\' not found"}\n\n');
+    const errorPart = parts.find((part) => part.type === 'error');
+    expect(errorPart).toBeDefined();
+    const error = (errorPart as { error?: unknown }).error;
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain("model 'x' not found");
+    expect(parts.some((part) => part.type === 'finish')).toBe(false);  });
+
+  it('{"error":{message,code}} 对象帧 → 消息与状态码随错误对象携带', async () => {
+    const parts = await collect(
+      'data: {"error":{"message":"rate limited","code":429}}\n\n',
+    );
+    const errorPart = parts.find((part) => part.type === 'error');
+    expect(errorPart).toBeDefined();
+    const error = (errorPart as { error?: unknown }).error;
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe('rate limited');
+    const errRecord = error as Record<string, unknown>;
+    expect(errRecord.statusCode).toBe(429);
+    expect(errRecord.status).toBe(429);
+  });
+
+  it('错误帧后的残余流不再产出内容分片', async () => {
+    const parts = await collect(
+      'data: {"error":"boom"}\n\ndata: {"choices":[{"delta":{"content":"after"}}]}\n\n',
+    );
+    expect(parts.some((part) => part.type === 'error')).toBe(true);
+    expect(parts.some((part) => part.type === 'text-delta')).toBe(false);
+  });
+});
+
+describe('parseSseStream（注释帧心跳标记）', () => {
+  it('注释帧 → 产出保活 raw part，且不干扰后续内容帧', async () => {
+    const parts = await collect(
+      'data: {"choices":[{"delta":{"content":"a"}}]}\n\n: ping\n\ndata: {"choices":[{"delta":{"content":"b"},"finish_reason":"stop"}]}\n\n',
+    );
+    const keepaliveParts = parts.filter(
+      (part) =>
+        part.type === 'raw' &&
+        (part as { rawValue?: unknown }).rawValue !== null &&
+        typeof (part as { rawValue?: unknown }).rawValue === 'object' &&
+        ((part as { rawValue?: Record<string, unknown> }).rawValue?.sseKeepalive === true),
+    );
+    expect(keepaliveParts).toHaveLength(1);
+    const deltas = parts
+      .filter((part) => part.type === 'text-delta')
+      .map((part) => (part as { delta: string }).delta);
+    expect(deltas).toEqual(['a', 'b']);
+    expect(parts.some((part) => part.type === 'finish')).toBe(true);
+  });
+
+  it('纯注释流（无 data 行）→ 仅保活标记与常规收尾分片', async () => {
+    const parts = await collect(': ping\n\n: ping\n\n');
+    const rawParts = parts.filter((part) => part.type === 'raw');
+    expect(rawParts).toHaveLength(2);
+    expect(parts.some((part) => part.type === 'error')).toBe(false);
+    expect(parts.some((part) => part.type === 'finish')).toBe(true);
+  });
+});
+
+describe('parseSseStream（既有消费回归）', () => {
+  it('usage-only 尾帧照常消费（无错误产出，finish 携带用量）', async () => {
+    const parts = await collect(
+      'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\n' +
+        'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":5}}\n\n' +
+        'data: [DONE]\n\n',
+    );
+    expect(parts.some((part) => part.type === 'error')).toBe(false);
+    const finish = parts.find((part) => part.type === 'finish') as {
+      usage?: { inputTokens?: { total?: number }; outputTokens?: { total?: number } };
+    };
+    expect(finish?.usage?.inputTokens?.total).toBe(3);
+    expect(finish?.usage?.outputTokens?.total).toBe(5);
+  });
+
+  it('[DONE] 与空块保持静默', async () => {
+    const parts = await collect('data: [DONE]\n\n\n\n');
+    expect(parts.filter((part) => part.type !== 'stream-start' && part.type !== 'finish')).toHaveLength(0);
+  });
+});

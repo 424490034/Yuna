@@ -172,4 +172,73 @@ describe('shouldElideUselessResult', () => {
       shouldElideUselessResult({ suffixPositions: 999, idledPastCacheLifetime: false }),
     ).toBe(true);
   });
+
+  it('allowWarmRewrite 放开热前缀守卫（硬超窗视角）', () => {
+    expect(
+      shouldElideUselessResult({
+        suffixPositions: 999,
+        lookback: 20,
+        idledPastCacheLifetime: false,
+        suffixTokens: 999_999,
+        warmSuffixTokens: 0,
+        allowWarmRewrite: true,
+        lookbackMargin: 1,
+      }),
+    ).toBe(true);
+  });
+
+  it('warmSuffixTokens=null 表示无 token 守卫（仅 lookback 约束）', () => {
+    expect(
+      shouldElideUselessResult({
+        suffixPositions: 5,
+        lookback: 20,
+        idledPastCacheLifetime: false,
+        suffixTokens: 999_999,
+        warmSuffixTokens: null,
+        lookbackMargin: 1,
+      }),
+    ).toBe(true);
+    expect(
+      shouldElideUselessResult({
+        suffixPositions: 20,
+        lookback: 20,
+        idledPastCacheLifetime: false,
+        suffixTokens: 999_999,
+        warmSuffixTokens: null,
+        lookbackMargin: 1,
+      }),
+    ).toBe(false);
+  });
+
+  it('lookbackMargin=1 复现轮内裁剪 lookbackMinIdx 判定', () => {
+    expect(
+      shouldElideUselessResult({
+        suffixPositions: 19,
+        lookback: 20,
+        idledPastCacheLifetime: false,
+        warmSuffixTokens: null,
+        lookbackMargin: 1,
+      }),
+    ).toBe(true);
+    expect(
+      shouldElideUselessResult({
+        suffixPositions: 20,
+        lookback: 20,
+        idledPastCacheLifetime: false,
+        warmSuffixTokens: null,
+        lookbackMargin: 1,
+      }),
+    ).toBe(false);
+  });
+
+  it('计划保护优先于 allowWarmRewrite（受保护结果永不置空）', () => {
+    expect(
+      shouldElideUselessResult({
+        suffixPositions: 0,
+        idledPastCacheLifetime: true,
+        protectedResult: true,
+        allowWarmRewrite: true,
+      }),
+    ).toBe(false);
+  });
 });

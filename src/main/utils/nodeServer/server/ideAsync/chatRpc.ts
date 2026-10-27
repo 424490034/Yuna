@@ -62,6 +62,13 @@ import {
   resumeSubagentFromInit,
   runBtwQuestion,
 } from '../../../aiRuntime/ide/chat/ideChatService';
+import {
+  applyCompactionReusePatch,
+  normalizeCompactionReuseStateMap,
+  type CompactionReusePatch,
+  type CompactionReuseRuntime,
+  type ThreadCompactionReuseState,
+} from '../../../aiRuntime/ide/chat/nativeCompaction/compactionReusePersistCore';
 // info 子代理冷恢复：启动扫描 init sidecar + 墓碑，按策略续跑未完成轮次
 import { planSubagentRestore } from '../../../aiRuntime/ide/chat/subagentInitCore';
 import {
@@ -84,7 +91,11 @@ import {
 import { resolveBuiltinSlashCommand } from '../../../aiRuntime/ide/chat/builtinSlashCommands';
 // info 会话回退（rewind）：核心计划 + 宿主桥接注册
 import { buildRewindSummary, planRewind } from '../../../aiRuntime/ide/chat/rewindCore';
-import { registerRewindHandler, type RewindResult } from '../../../aiRuntime/ide/chat/rewindHost';
+import {
+  registerInTurnRewindExecutor,
+  registerRewindHandler,
+  type RewindResult,
+} from '../../../aiRuntime/ide/chat/rewindHost';
 // info 中断轮恢复：启动时读取轮检查点并补写 failed 消息
 import {
   shouldRestoreInterruptedTurn,
@@ -103,7 +114,10 @@ import {
   formatContextSourceReport,
 } from '../../../aiRuntime/ide/chat/contextReportCore';
 // info 上下文归因快照（六类来源 + 窗口/缓冲/剩余，与计量条同源）
-import { buildThreadContextBreakdown } from '../../../aiRuntime/ide/chat/contextAttributionStore';
+import {
+  buildThreadContextBreakdown,
+  markThreadContextSteerPending,
+} from '../../../aiRuntime/ide/chat/contextAttributionStore';
 // info 会话导出命令（/export [md|json]）：解析、文件名与消息装配
 import {
   buildExportFileName,
@@ -181,6 +195,7 @@ import {
   appendBudgetTrimEntry,
   appendCompactionEntry,
   appendMessageEntry,
+  appendRewindRemounts,
   cacheThreadSessionEntries,
   getCachedSessionEntries,
   loadSession,
@@ -191,6 +206,8 @@ import {
   type SessionStoreMessage,
   type SessionThreadMeta,
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
+// info 结构化内容块类型（持久层唯一定义；消息记录与发送路径共用）
+import type { MessageContentBlock } from '../../../aiRuntime/ide/session/sessionMessageBlocksCore';
 // info 会话文件维护（磁盘扫描 → GC 判定 → 续跑规划；活跃线程由在途写入判定）
 import { runSessionMaintenance } from '../../../aiRuntime/ide/session/sessionMaintenanceHost';
 // info 当前视图折叠（JSONL 权威读取时按 compaction/branch 折叠为当前视图）
@@ -248,6 +265,8 @@ import {
   resolveToolApproval,
   resolveUserInput,
 } from '../../../aiRuntime/ide/chat/agentInteractionCore';
+// info 会话范围审批记忆（approve-for-session：线程删除时会话结束记忆失效）
+import { clearSessionApprovals } from '../../../aiRuntime/core/tools/approvalSessionMemory';
 // info 会话锚点：只读快照包装（跨会话索引消费）
 import { toReadonlySnapshot } from '../../../aiRuntime/ide/registry/sessionAnchorCore';
 // info cfg:// 写审批回执（三态：once/session/deny）+ 待审批查询（E2E/外部回执）
@@ -537,7 +556,7 @@ interface IdeChatThread {
   workspaceRoot?: string | null;
 }
 
-/** 消息记录（形状与渲染层 ChatMessage 契约一致；parts 承载图片/文件引用元数据） */
+/** 消息记录（形状与渲染层 ChatMessage 契约一致；parts 承载图片/文件引用元数据，blocks 承载落库引用块） */
 interface IdeChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -547,6 +566,8 @@ interface IdeChatMessage {
   /** 本轮思考纯文本（流事件累计；渲染层据此渲染历史折叠块，旧数据缺省） */
   thinking?: string;
   parts?: unknown[];
+  /** 结构化内容块（落库引用块回读；附件消息经 JSONL 权威恢复时携带，发送路径优先消费） */
+  blocks?: MessageContentBlock[];
   /** 旁注标记（后台任务结果投递 / 上下文压缩提示；渲染层据此渲染系统卡片而非普通用户气泡） */
   meta?: {
     asyncJob?: IdeChatAsyncJobMeta;
@@ -601,6 +622,8 @@ interface IdeChatSnapshot {
   agentSessions: Record<string, IdeAgentSessionEntry>;
   /** 每线程上下文压缩基线（summary 级别触发时记录；lastSummary 供跨轮复用摘要跳过 LLM） */
   compactState: Record<string, { summarizedUpTo: number; lastSummary?: string; lastSummaryAt?: number }>;
+  /** 每线程压缩复用快照（preserve 落库 + 中止续压缩锚点；与 compactState 同链路持久化） */
+  compactionReuse: Record<string, ThreadCompactionReuseState>;
   /**
    * user 消息「模型实际看到的字节」落库快照（messageId → 内容）。
    * 由 dispatchTurn 在轮首增强后回写；构建历史时按此回放历史 user 消息，
@@ -650,6 +673,7 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
   memoryState: {},
   agentSessions: {},
   compactState: {},
+  compactionReuse: {},
   discoveredTools: {},
   skillToolState: {},
   subAgentTasks: {},
@@ -689,6 +713,26 @@ const chatSnapshotPersist = createDebouncedPersist<IdeChatSnapshot>(
 /** 内存权威快照（惰性首载；readSnapshot/writeSnapshot 均走此缓存，防抖窗口内读-改-写不丢更新） */
 let snapshotCache: IdeChatSnapshot | null = null;
 
+/** 压缩复用快照回写通道（读-改-写合并补丁；空态删除键防残留） */
+function emitCompactionReusePatch(threadId: string, patch: CompactionReusePatch): void {
+  const next = readSnapshot();
+  const merged = applyCompactionReusePatch(next.compactionReuse[threadId], patch);
+  if (merged.preserve || merged.abort) {
+    next.compactionReuse[threadId] = merged;
+  } else {
+    delete next.compactionReuse[threadId];
+  }
+  writeSnapshot(next);
+}
+
+/** 构造压缩复用快照运行时接线（恢复数据取当前快照；回写经合并补丁通道） */
+function buildCompactionReuseRuntime(threadId: string): CompactionReuseRuntime {
+  return {
+    restore: readSnapshot().compactionReuse[threadId],
+    emit: (patch) => emitCompactionReusePatch(threadId, patch),
+  };
+}
+
 /** 从磁盘加载快照（缺省字段兜底，防历史脏数据缺键） */
 function loadSnapshotFromStore(): IdeChatSnapshot {
   const raw = chatStore.get(StoreStorageKey.IdeYunaChatStore) as
@@ -704,6 +748,7 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
     memoryState: raw?.memoryState ?? EMPTY_SNAPSHOT().memoryState,
     agentSessions: raw?.agentSessions ?? EMPTY_SNAPSHOT().agentSessions,
     compactState: raw?.compactState ?? EMPTY_SNAPSHOT().compactState,
+    compactionReuse: normalizeCompactionReuseStateMap(raw?.compactionReuse),
     discoveredTools: raw?.discoveredTools ?? EMPTY_SNAPSHOT().discoveredTools,
     skillToolState:
       raw?.skillToolState && typeof raw.skillToolState === 'object'
@@ -1416,7 +1461,7 @@ async function hydrateSnapshotFromJsonl(): Promise<void> {
 }
 
 /**
- * 回退线程到指定消息（追加 branch entry，快照重写为该分支视图）
+ * 回退线程到指定消息（追加 branch entry + 重挂同批工具结果，快照重写为该分支视图）
  *
  * @param threadId 线程 id
  * @param targetMessageId 目标消息 entry id
@@ -1457,6 +1502,15 @@ async function rewindThreadToMessage(
   if (!branch.ok) {
     return { ok: false, error: 'branch-failed' };
   }
+  // info sibling 重挂：同批已完成工具结果副本链式追加到分支点之后，
+  // 分支切换后已完成工作仍在活动分支上（模型上下文配对完整，不依赖回放层合成兜底）
+  await appendRewindRemounts({
+    root: ctx.root,
+    meta: ctx.meta,
+    threadId,
+    parentId: branch.id,
+    entries: plan.reattachedEntries ?? [],
+  });
   const reloaded = await readSessionEntries(file);
   const view = deriveCurrentView(reloaded);
   const next = readSnapshot();
@@ -1514,6 +1568,18 @@ function ensureHistoryProviderWired(): void {
   registerRewindHandler((request) =>
     rewindThreadToMessage(request.threadId, request.targetMessageId),
   );
+  // info 轮内回退执行器：中止收敛后执行，先等该线程 JSONL 写链排空（中止轮部分落盘先于分支追加），
+  // info 结果经紧凑命令结果通道落库并推 done（渲染层随即回读回退后的视图）
+  registerInTurnRewindExecutor(async (request) => {
+    await jsonlWriteChains.get(request.threadId);
+    const result = await rewindThreadToMessage(request.threadId, request.targetMessageId);
+    appendCompactCommandResult(
+      request.yunaWinId,
+      request.threadId,
+      result.ok ? `已回退：${result.report ?? ''}` : `回退失败：${result.error ?? 'unknown'}`,
+    );
+    return result;
+  });
   setHistoryRecordProvider(
     createHistoryRecordProvider({
       listThreads: () =>
@@ -3876,12 +3942,13 @@ function dispatchTurn(
   // info creator 向导载荷映射内置角色（skill/rule/subagent 创建向导由渲染层 sending 前收集）
   const builtinRole = resolveCreatorBuiltinRole(payload);
 
-  // info 历史转对话条目（assistant 工具标记文本直接作为上下文回放；parts/usage 锚透传供多模态构建与锚定计量）
+  // info 历史转对话条目（assistant 工具标记文本直接作为上下文回放；parts/usage 锚透传供多模态构建与锚定计量；blocks 引用块优先消费）
   const modelContentByMessage = snapshot.modelContentByMessage ?? {};
   const historyItems = history.map((m) => ({
     role: m.role,
     content: m.content,
     ...(m.parts ? { parts: m.parts } : {}),
+    ...(m.blocks ? { blocks: m.blocks } : {}),
     // info user 消息「模型实际看到的字节」回放源（上一轮落库快照；护前缀缓存）
     ...(m.role === 'user' && modelContentByMessage[m.id]
       ? { modelContent: modelContentByMessage[m.id] }
@@ -3972,6 +4039,10 @@ function dispatchTurn(
     history: historyItems,
     // info 跨轮摘要缓存读取透传（复用命中时服务层跳过 LLM 摘要；旧数据无 lastSummary 自动走生成分支）
     compactState: snapshot.compactState[threadId],
+    // info 压缩复用快照透传（重启后 preserve 复用与中止续接数据源）
+    compactionReuse: snapshot.compactionReuse[threadId],
+    // info 压缩复用快照回写（preserve 落库/中止快照/失效清理；合并进线程快照随防抖落盘）
+    onCompactionReuse: (patch) => emitCompactionReusePatch(threadId, patch),
     // info 轮首增强后回写末条 user 的「模型实际字节」快照（下一轮按同字节回放历史 user，护前缀缓存）；
     // info 陈旧条目按仍存活的消息 id 裁剪，防快照无界增长
     onModelUserMessage: (content) => {
@@ -4188,6 +4259,8 @@ function dispatchTurn(
         next.messages[threadId] = stripKeptTailUsageAnchors(next.messages[threadId]);
         // info budget 无 LLM 摘要可复用：清除基线，下轮按新历史重新评估
         delete next.compactState[threadId];
+        // info budget 原位回写改变历史内容：旧前缀指纹失效，同步清理压缩复用快照
+        delete next.compactionReuse[threadId];
         const budgetTarget = next.threads.find((t) => t.id === threadId);
         if (budgetTarget) {
           budgetTarget.updatedAt = Date.now();
@@ -4259,6 +4332,8 @@ function dispatchTurn(
       } else {
         delete next.compactState[threadId];
       }
+      // info summary/fallback 重写使旧前缀指纹失效：同步清理压缩复用快照
+      delete next.compactionReuse[threadId];
       // 压缩重写收缩落库消息数：记忆抽取基线按新数组长度钳制，防基线错位导致抽取停摆
       const memory = next.memoryState[threadId];
       if (memory) {
@@ -4824,15 +4899,9 @@ function interceptSpeakCommand(
     threadId,
     `正在朗读最近一条回复（${content.length} 字）`,
   );
-  // info 语音参数：设置页未接入前先读环境变量（voice/rate），空值不覆盖系统默认
-  const ttsVoice = (process.env.YUAN_TTS_VOICE ?? '').trim();
-  const ttsRateRaw = Number(process.env.YUAN_TTS_RATE);
-  const ttsRate = Number.isFinite(ttsRateRaw) ? ttsRateRaw : undefined;
+  // info 语音参数：由朗读宿主统一解析（设置项 > 环境变量 > 内置缺省），与宿主共享同一解析
   void systemTtsHost
-    .speak(content, 0, {
-      ...(ttsVoice ? { voice: ttsVoice } : {}),
-      ...(ttsRate !== undefined ? { rate: ttsRate } : {}),
-    })
+    .speak(content, 0)
     .catch((err) => {
     aiLogger.warn(
       `[ide-chat] /speak 失败: ${err instanceof Error ? err.message : String(err)}`,
@@ -5015,6 +5084,8 @@ async function runCompactionForThread(
       // 自动路径（轮末调度/溢出恢复）不传 manualCommand——死路守卫照常生效
       true,
       opts?.notice === true,
+      // info 压缩复用快照接线：重启后 /compact、轮末调度、溢出恢复经此恢复 preserve/中止锚点并回写
+      { reuse: buildCompactionReuseRuntime(threadId) },
     );
     // info 压缩 LLM 调用期间可能已有轮次启动：改写前二次确认空闲，防与在跑轮次落库交错
     if (isThreadBusyIncludingAcp(threadId)) {
@@ -5082,6 +5153,8 @@ async function runCompactionForThread(
     } else {
       delete next.compactState[threadId];
     }
+    // info 压缩重写使旧前缀指纹失效：同步清理压缩复用快照（preserve/中止锚点不再可命中）
+    delete next.compactionReuse[threadId];
     // 压缩重写收缩落库消息数：记忆抽取基线按新数组长度钳制，防基线错位导致抽取停摆
     const memory = next.memoryState[threadId];
     if (memory) {
@@ -5863,6 +5936,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       closeTerminalAcpSession(threadId);
       // info 联动解锁挂起交互门（abortIdeChat 已触发 abort 信号，此处兜底清理注册表）
       abortInteractionWaitersForThread(threadId);
+      // info 联动失效会话范围审批记忆（approve-for-session：会话结束记忆失效）
+      clearSessionApprovals(threadId);
       // info 联动清理线程快照（磁盘快照残留会导致误回滚）
       clearThreadSnapshots(threadId);
       const snapshot = readSnapshot();
@@ -5876,6 +5951,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       delete snapshot.executedPlanKeys[threadId];
       // info 联动清理轮次扩展状态（压缩基线/已发现工具/会话快照/实时输出缓冲）
       delete snapshot.compactState[threadId];
+      // info 联动清理压缩复用快照（线程已删，preserve/中止锚点随之失效）
+      delete snapshot.compactionReuse[threadId];
       delete snapshot.discoveredTools[threadId];
       delete snapshot.skillToolState[threadId];
       delete snapshot.agentSessions[threadId];
@@ -6515,6 +6592,12 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       resetGenericContinuation(threadId);
       // info 唤醒该线程全部在等 run_command 前台等待（无等待者时 no-op，仅续跑轮）
       fireSteer(threadId);
+      // info steer 初始计量：入队即按估算门面给出初始占用（复用 tokenizer 估算缓存），
+      // info 注入时经归因增量链路吸收该初始估算，不双算
+      markThreadContextSteerPending(
+        threadId,
+        estimateHistoryTokens([{ role: 'system', content: text }], resolveThreadTokenContext(threadId)),
+      );
       // info steer 消息以普通 user 消息入队，当前轮结束后经空闲泵派发续跑轮
       void enqueueFollowUpAndWaitIdle({ kind: 'steer', threadId, text });
       return { ok: true, queued: true };
@@ -6555,7 +6638,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       if (!approvalId) {
         return { ok: false, error: 'invalid-approval-id' };
       }
-      const resolved = resolveToolApproval(approvalId, payload.approved === true);
+      // info 审批作用域（session=本会话内同类操作免审批；缺省 once 仅本次生效）
+      const scope = payload.scope === 'session' ? ('session' as const) : undefined;
+      const resolved = resolveToolApproval(approvalId, payload.approved === true, scope);
       if (resolved) {
         return { ok: true };
       }
@@ -6881,6 +6966,8 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       snapshot.messages[threadId] = nextHistory;
       // info 重发截断后压缩基线失效：旧 summarizedUpTo 可能指向已删除的消息，删除缓存强制下轮重新生成摘要
       delete snapshot.compactState[threadId];
+      // info 重发截断使旧前缀指纹失效：同步清理压缩复用快照
+      delete snapshot.compactionReuse[threadId];
       // info 重发即对话边界：作废本线程的异步投递代次。
       // info 截断前的后台任务属于旧对话前缀，其回执不得再进入新对话的模型上下文，
       // info 否则模型会对着旧 job 的输出重新决策（重写前启动的旧 job 回执影响模型输出）。

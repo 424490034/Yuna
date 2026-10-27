@@ -1,7 +1,8 @@
-// info subagentBudgetCore 单测：软预算解析 / 注入判定 / 文案构造 / prepareStep 装配
+// info subagentBudgetCore 单测：软预算解析 / 注入判定 / 文案构造 / prepareStep 装配 / 跨轮预算账本
 import {
   buildSubagentBudgetNotice,
   buildSubagentBudgetPrepareStep,
+  createSubagentCrossRoundBudget,
   resolveSubagentStepBudget,
   shouldInjectSubagentBudgetNotice,
 } from './subagentBudgetCore';
@@ -86,5 +87,72 @@ describe('buildSubagentBudgetPrepareStep', () => {
   it('steps 缺失时按 0 步处理（不注入，fail-safe）', () => {
     const prepare = buildSubagentBudgetPrepareStep(10)!;
     expect(prepare({ messages: [] })).toBeUndefined();
+  });
+
+  it('跨轮累计：上一轮已消耗步数计入通知判定（yield 恢复后预算延续）', () => {
+    const prepare = buildSubagentBudgetPrepareStep(10, { priorSteps: () => 8 })!;
+    // info 本轮 0 步，但累计 8 步已达通知起点（floor(10*0.8)=8）
+    const result = prepare({ messages: [{ role: 'user', content: 'a' }], steps: [] });
+    expect(result).toBeDefined();
+    const notice = result!.messages[1] as { role: string; content: string };
+    expect(notice.content).toContain('8');
+  });
+
+  it('跨轮累计未达起点时不注入（行为与单轮一致）', () => {
+    const prepare = buildSubagentBudgetPrepareStep(10, { priorSteps: () => 3 })!;
+    expect(prepare({ messages: [{ role: 'user', content: 'a' }], steps: [] })).toBeUndefined();
+  });
+
+  it('未传 priorSteps 时行为不变（既有单轮语义兼容）', () => {
+    const prepare = buildSubagentBudgetPrepareStep(10)!;
+    expect(prepare({ messages: [{ role: 'user', content: 'a' }], steps: [] })).toBeUndefined();
+  });
+});
+
+describe('createSubagentCrossRoundBudget', () => {
+  it('跨轮累计消耗步数', () => {
+    const budget = createSubagentCrossRoundBudget(3);
+    budget.recordRound(4);
+    budget.recordRound(6);
+    expect(budget.consumedSteps()).toBe(10);
+  });
+
+  it('纯等待轮不计步：yield 待决期间的记录被忽略', () => {
+    const budget = createSubagentCrossRoundBudget(3);
+    budget.recordRound(4);
+    // info yield 待决：等待调用方取回产出期间暂停计数
+    budget.beginYieldPending();
+    budget.recordRound(6);
+    expect(budget.consumedSteps()).toBe(4);
+    // info 恢复后继续累计
+    budget.endYieldPending();
+    budget.recordRound(2);
+    expect(budget.consumedSteps()).toBe(6);
+  });
+
+  it('tryResumeAfterYield 在硬上限内许可并占用名额', () => {
+    const budget = createSubagentCrossRoundBudget(2);
+    expect(budget.tryResumeAfterYield()).toBe(true);
+    expect(budget.tryResumeAfterYield()).toBe(true);
+    // info 达硬上限后拒绝（防无限 yield 循环）
+    expect(budget.tryResumeAfterYield()).toBe(false);
+  });
+
+  it('快照导出只读状态（消耗步数/待决标记/恢复轮数）', () => {
+    const budget = createSubagentCrossRoundBudget(1);
+    budget.recordRound(3);
+    budget.beginYieldPending();
+    expect(budget.snapshot()).toEqual({
+      consumedSteps: 3,
+      yieldPending: true,
+      yieldResumedRounds: 0,
+    });
+    budget.endYieldPending();
+    budget.tryResumeAfterYield();
+    expect(budget.snapshot()).toEqual({
+      consumedSteps: 3,
+      yieldPending: false,
+      yieldResumedRounds: 1,
+    });
   });
 });

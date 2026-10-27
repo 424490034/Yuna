@@ -42,16 +42,41 @@ export interface TokenizerRoute {
   level: TokenMeterLevel;
   /** 目标后端标识 */
   backendId: string;
+  /** 计数应使用的词表表 id（版本级声明；无表概念的族缺省） */
+  tableId?: string;
   /** 是否需要联网（官方端点为 true） */
   requiresNetwork: boolean;
   /** 降级链（按优先级从高到低，不含目标层级） */
   fallbackLevels: TokenMeterLevel[];
 }
 
-/** 各族路由表（目标层级 + 后端 + 降级链） */
+/** Claude 版本级表 id 常量（claude-3 系列基线） */
+export const CLAUDE_TABLE_ID_V3 = 'anthropic-claude3';
+
+/** Claude 版本级表 id 常量（claude-4 系列） */
+export const CLAUDE_TABLE_ID_V4 = 'anthropic-claude4';
+
+/**
+ * 解析 Claude 模型的版本级表 id
+ *
+ * claude-3* → anthropic-claude3，claude-4* → anthropic-claude4；
+ * 其余（更老 / 更新 / 非 claude 命名）回落 claude3 基线。
+ */
+export function resolveClaudeTableId(modelId: string): string {
+  const major = /claude\D*(\d+)/i.exec(modelId.trim())?.[1];
+  return major === '4' ? CLAUDE_TABLE_ID_V4 : CLAUDE_TABLE_ID_V3;
+}
+
+/** 各族路由表（目标层级 + 后端 + 表 id + 降级链） */
 const ROUTE_TABLE: Record<
   TokenizerFamily,
-  { level: TokenMeterLevel; backendId: string; requiresNetwork: boolean; fallbackLevels: TokenMeterLevel[] }
+  {
+    level: TokenMeterLevel;
+    backendId: string;
+    tableId?: string;
+    requiresNetwork: boolean;
+    fallbackLevels: TokenMeterLevel[];
+  }
 > = {
   openai: {
     level: 'local-exact',
@@ -62,24 +87,28 @@ const ROUTE_TABLE: Record<
   qwen: {
     level: 'local-hf-exact',
     backendId: 'hf-tokenizers',
+    tableId: 'qwen',
     requiresNetwork: false,
     fallbackLevels: ['local-approx', 'calibrated'],
   },
   deepseek: {
     level: 'local-hf-exact',
     backendId: 'hf-tokenizers',
+    tableId: 'deepseek',
     requiresNetwork: false,
     fallbackLevels: ['local-approx', 'calibrated'],
   },
   kimi: {
     level: 'local-hf-exact',
     backendId: 'hf-tokenizers',
+    tableId: 'kimi',
     requiresNetwork: false,
     fallbackLevels: ['local-approx', 'calibrated'],
   },
   glm: {
     level: 'local-hf-exact',
     backendId: 'hf-tokenizers',
+    tableId: 'glm',
     requiresNetwork: false,
     fallbackLevels: ['local-approx', 'calibrated'],
   },
@@ -137,15 +166,18 @@ export function resolveFamilyWithSource(
  *
  * @param modelId 模型 id
  * @param vendorId 厂商 id（缺省时按模型 id 推断）
- * @returns 路由决策（族 + 目标层级 + 降级链）
+ * @returns 路由决策（族 + 目标层级 + 表 id + 降级链）
  */
 export function resolveTokenizerRoute(modelId: string, vendorId?: string): TokenizerRoute {
   const family = resolveFamily(modelId, vendorId);
   const table = ROUTE_TABLE[family];
+  // info Claude 族按模型版本声明表 id，其余族沿用族级表 id（无表概念时缺省）
+  const tableId = family === 'anthropic' ? resolveClaudeTableId(modelId) : table.tableId;
   return {
     family,
     level: table.level,
     backendId: table.backendId,
+    ...(tableId ? { tableId } : {}),
     requiresNetwork: table.requiresNetwork,
     fallbackLevels: [...table.fallbackLevels],
   };
@@ -154,7 +186,7 @@ export function resolveTokenizerRoute(modelId: string, vendorId?: string): Token
 /**
  * 列出全部族的路由（用于自检与文档同步）
  *
- * @returns 族 → 路由的快照
+ * @returns 族 → 路由的快照（Claude 族表 id 按版本逐模型解析，快照中缺省）
  */
 export function listTokenizerRoutes(): Record<TokenizerFamily, TokenizerRoute> {
   const result = {} as Record<TokenizerFamily, TokenizerRoute>;
@@ -164,6 +196,7 @@ export function listTokenizerRoutes(): Record<TokenizerFamily, TokenizerRoute> {
       family,
       level: table.level,
       backendId: table.backendId,
+      ...(table.tableId ? { tableId: table.tableId } : {}),
       requiresNetwork: table.requiresNetwork,
       fallbackLevels: [...table.fallbackLevels],
     };

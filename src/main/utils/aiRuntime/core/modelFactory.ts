@@ -41,6 +41,12 @@ import {
   createClaudeOAuthFetch,
   isClaudeOAuthAccessToken,
 } from './oauthRequestAdapter';
+// info 请求体压缩（能力位声明 + provider 自身端点驱动，代理拒绝自动未压缩重发）
+import { wrapFetchForRequestCompression } from './requestCompressionFetch';
+// info LLM 连接预热（模型就绪后后台探活，复用连接池跳过建连握手）
+import { prewarmConnectionInBackground } from './connectionPrewarmCore';
+// info Anthropic 接口版本覆盖（opt-in；未配置零注入保持 SDK 内置缺省）
+import { buildAnthropicApiVersionHeaders } from './anthropicApiVersionCore';
 
 // info 厂商默认 baseUrl（当 ProviderDefinition 无配置时作为回退）
 const VENDOR_DEFAULT_BASE_URLS: Record<string, string> = {
@@ -108,6 +114,7 @@ function createSdkRetryFetch(
   proxyNoProxy?: string[],
   providerId?: string,
   apiKeys?: readonly string[],
+  rotationReclaimPrimaryKey?: boolean,
 ): typeof fetch {
   // info per-provider 代理 fetch 惰性解析（Promise 复用，重复请求零重建开销）
   const hasProxy = Boolean(proxyUrl?.trim());
@@ -123,7 +130,10 @@ function createSdkRetryFetch(
     // info 多凭据轮转：凭据失败时在同端点账户间切换（单 Key 时原样透传）
     const baseFetch =
       providerId && apiKeys && apiKeys.length > 1
-        ? withAuthKeyRotation(providerId, apiKeys, rawFetch as typeof fetch)
+        ? withAuthKeyRotation(providerId, apiKeys, rawFetch as typeof fetch, {
+            // info 主 Key 回收（opt-in）：账户声明开启时传给轮转层，默认关零变化
+            ...(rotationReclaimPrimaryKey ? { reclaimPrimaryKey: true } : {}),
+          })
         : rawFetch;
     return fetchWithTransportRetry(
       label,
@@ -194,39 +204,63 @@ export function createLanguageModel(
         modelId,
         { id: vendorId || 'anthropic' },
       );
+      // info 传输层 fetch：OAuth 场景请求形态改写在内层（压缩层置于其外，
+      // info 保证改写器看到未压缩字节）；调试 dump 场景不压缩（dump 需见原始 body）
+      const anthropicSdkFetch =
+        debugFetch ??
+        wrapFetchForRequestCompression(
+          oauthToken
+            ? createClaudeOAuthFetch(
+                createSdkRetryFetch(
+                  'AnthropicSDK-OAuth',
+                  config.proxyUrl,
+                  config.proxyNoProxy,
+                  vendorId || 'anthropic',
+                  apiKeys,
+                  config.rotationReclaimPrimaryKey === true,
+                ),
+              )
+            : createSdkRetryFetch(
+                'AnthropicSDK',
+                config.proxyUrl,
+                config.proxyNoProxy,
+                vendorId || 'anthropic',
+                apiKeys,
+                config.rotationReclaimPrimaryKey === true,
+              ),
+          {
+            vendorId: vendorId || 'anthropic',
+            capabilities: config.capabilities,
+            label: 'AnthropicSDK',
+          },
+        );
       const anthropic = createAnthropic({
         apiKey,
         baseURL: resolvedBaseUrl,
         headers: {
           ...headers,
           ...(betaFlags.length > 0 ? { 'anthropic-beta': betaFlags.join(',') } : {}),
+          // info 版本覆盖（opt-in）：摊开序在 SDK 内置 anthropic-version 之后，配置时覆盖、未配置零注入
+          ...buildAnthropicApiVersionHeaders(config.anthropicApiVersion),
         },
         // info 建连重试兜底（SDK 路径此前无传输层重试）；OAuth 时外层再包 claude OAuth 请求形态改写；
         // info 调试 dump 内层复用同款重试 fetch；proxyUrl 存在时走 per-provider 代理（专项 F）
-        ...(debugFetch
-          ? { fetch: debugFetch }
-          : {
-              fetch: oauthToken
-                ? createClaudeOAuthFetch(
-                    createSdkRetryFetch(
-                      'AnthropicSDK-OAuth',
-                      config.proxyUrl,
-                      config.proxyNoProxy,
-                      vendorId || 'anthropic',
-                      apiKeys,
-                    ),
-                  )
-                : createSdkRetryFetch(
-                    'AnthropicSDK',
-                    config.proxyUrl,
-                    config.proxyNoProxy,
-                    vendorId || 'anthropic',
-                    apiKeys,
-                  ),
-            }),
+        fetch: anthropicSdkFetch as unknown as typeof fetch,
+      });
+      // info 官方端点后台预热连接（fire-and-forget；未声明预热能力时内部零网络行为）
+      void prewarmConnectionInBackground({
+        vendorId: vendorId || 'anthropic',
+        capabilities: config.capabilities,
+        url: resolvedBaseUrl,
+        proxyUrl: config.proxyUrl,
+        proxyNoProxy: config.proxyNoProxy,
       });
       // info 套思考回放护栏（签名卫生与 400 自恢复仅 Anthropic 路径需要）
-      return withThinkingReplayGuard(anthropic(modelId) as unknown as LanguageModelV3);
+      // info 传入 resolvedBaseUrl 作为端点身份并入闩锁键（换端点自然分新键）
+      return withThinkingReplayGuard(
+        anthropic(modelId) as unknown as LanguageModelV3,
+        resolvedBaseUrl,
+      );
     }
 
     case 'google-gemini': {
@@ -249,6 +283,7 @@ export function createLanguageModel(
                 config.proxyNoProxy,
                 vendorId || 'gemini',
                 apiKeys,
+                config.rotationReclaimPrimaryKey === true,
               ),
             })
           : createSdkRetryFetch(
@@ -257,6 +292,7 @@ export function createLanguageModel(
               config.proxyNoProxy,
               vendorId || 'gemini',
               apiKeys,
+              config.rotationReclaimPrimaryKey === true,
             ),
       });
       return google(modelId) as unknown as LanguageModelV3;
@@ -286,9 +322,15 @@ export function createLanguageModel(
         modelId,
         apiKey,
         ...(apiKeys ? { apiKeys } : {}),
+        // info 主 Key 回收（opt-in）：账户声明开启时透传给鉴权轮转层
+        ...(config.rotationReclaimPrimaryKey === true
+          ? { rotationReclaimPrimaryKey: true }
+          : {}),
         baseUrl: resolvedBaseUrl,
         headers: { ...opencodeSessionHeaders, ...(headers ?? {}) },
         provider: vendorId || 'openai',
+        // info 目录侧能力位透传（supportsTools=false 时 Responses 请求体剥离原生工具）
+        capabilities: config.capabilities,
         traceContext,
         proxyUrl: config.proxyUrl,
         proxyNoProxy: config.proxyNoProxy,
@@ -311,11 +353,16 @@ export function createLanguageModel(
 
       // info 套思考回放护栏：completions 出口同样可能携带签名块（LiteLLM 类端点转发 Anthropic 历史），
       // info 同模型前缀改写后的失配签名 400 由护栏剥完整性重试（跨模型预剥同 Anthropic 分支）
+      // info 传入 resolvedBaseUrl 作为端点身份并入闩锁键（换端点自然分新键）
       return withThinkingReplayGuard(
         createNativeLanguageModel({
           modelId,
           apiKey,
           ...(apiKeys ? { apiKeys } : {}),
+          // info 主 Key 回收（opt-in）：账户声明开启时透传给鉴权轮转层
+          ...(config.rotationReclaimPrimaryKey === true
+            ? { rotationReclaimPrimaryKey: true }
+            : {}),
           baseUrl: resolvedBaseUrl,
           headers,
           provider: vendorId || 'openai-compatible',
@@ -326,6 +373,7 @@ export function createLanguageModel(
           proxyNoProxy: config.proxyNoProxy,
           streamIncludeUsage: config.streamIncludeUsage,
         }),
+        resolvedBaseUrl,
       );
     }
   }
@@ -378,6 +426,7 @@ export function createEmbeddingModel(
           config.proxyNoProxy,
           vendorId || 'openai',
           apiKeys,
+          config.rotationReclaimPrimaryKey === true,
         ),
       });
       return openai.embedding(modelId) as unknown as EmbeddingModelV2<string>;

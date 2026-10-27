@@ -56,6 +56,8 @@ export interface TokenCountOutcome {
   level: TokenMeterLevel;
   /** 是否精确（false 表示近似或校准值） */
   exact: boolean;
+  /** 计数来源后端标识（上界模式为 byte-upperbound；用于来源可观测） */
+  source?: string;
   /** 降级原因（未降级时缺省） */
   degradeReason?: string;
 }
@@ -70,6 +72,8 @@ export interface TokenCounterBackend {
   readonly level: TokenMeterLevel;
   /** 是否可用（词表 / 原生模块 / 凭据就绪） */
   isAvailable(context?: TokenCountContext): boolean;
+  /** 不可用时的具体原因（缺省时由门面记为 backend-unavailable） */
+  describeUnavailable?(context?: TokenCountContext): string | undefined;
   /** 计数实现（不可用时抛错，由门面统一降级） */
   count(texts: readonly string[], context: TokenCountContext): number;
 }
@@ -88,4 +92,10 @@ export const TokenDegradeReason = {
   UnknownFamily: 'unknown-family',
   /** 调用方要求的层级无法满足 */
   LevelNotReachable: 'level-not-reachable',
+  /** 词表 SHA 未登记（表未经验证，拒绝按精确计数） */
+  TableUnverified: 'table-unverified',
+  /** 词表 SHA 校验失败（表内容与登记摘要不符） */
+  ShaMismatch: 'sha-mismatch',
+  /** 目录按版本声明词表但本地未提供版本级表（仅族级可用） */
+  FamilyLevel: 'family-level',
 } as const;

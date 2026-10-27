@@ -1,16 +1,21 @@
 /**
  * promptCacheWarmer — 单条目提示词缓存预热器（洋葱圈 Core 层，配套 cacheWarmerCore）
- * ：start 安排首次预热（TTL 90% 且经济性达标），命中即续期重排，
- * 未命中/失败/取消/新轮次/最大空闲窗口外自动停止。
+ * 双相位模型：
+ *  - streaming：轮开始即排程（90% TTL），轮内续接概率按必然计（长工具执行期间保护前缀条目）；
+ *  - settle()：轮结束转 idle（mode=streaming 时直接停），空闲期按经验概率续热；
+ *  - mode=off 全程停；命中续期重排，未命中/失败/取消/超窗自动停止。
  * 重放与用量探针由宿主注入（deps），核心保持会话无关与可测性。
  */
 
 import {
-  ANTHROPIC_PROMPT_CACHE_TTL_MS,
+  MAX_IDLE_WARMING_AGE_MS,
+  MAX_WARMING_AGE_MS,
   evaluateCacheWarmingDecision,
   getCacheWarmingDelayMs,
-  MAX_IDLE_WARMING_AGE_MS,
+  ANTHROPIC_PROMPT_CACHE_TTL_MS,
   type CacheWarmReplayResult,
+  type PromptCacheWarmingMode,
+  type PromptCacheWarmingPhase,
 } from './cacheWarmerCore';
 
 /** 预热器宿主依赖（重放与用量探针由宿主注入，核心保持会话无关） */
@@ -19,6 +24,10 @@ export interface PromptCacheWarmerDeps {
   replay: () => Promise<CacheWarmReplayResult | null>;
   /** 最近一次真实请求的完整前缀体积（input + cacheRead + cacheWrite） */
   getPromptTokens: () => number;
+  /** 预热模式（实时读取，设置改动即时生效；缺省 idle） */
+  getMode?: () => PromptCacheWarmingMode;
+  /** 缓存条目 TTL（实时读取，跟随设置域 promptCacheTtl 短/长档；缺省 5 分钟短档） */
+  getTtlMs?: () => number;
   /** 时钟注入（测试用；缺省 Date.now） */
   now?: () => number;
   /** 定时器创建注入（测试用；缺省 setTimeout） */
@@ -33,6 +42,8 @@ export type PromptCacheWarmerState = 'inactive' | 'scheduled' | 'refreshing';
 /** 预热器状态快照 */
 export interface PromptCacheWarmerStatus {
   state: PromptCacheWarmerState;
+  /** 当前所处相位（inactive 时为最后相位） */
+  phase: PromptCacheWarmingPhase;
   /** 停止原因（仅 inactive 时有值） */
   stopReason?: string;
   /** 下次预热安排时刻（仅 scheduled 时有值） */
@@ -40,13 +51,16 @@ export interface PromptCacheWarmerStatus {
 }
 
 /**
- * 单条目提示词缓存预热器：start 安排首次预热，命中即续期重排，
- * 未命中/失败/取消/超窗即停（yuna 精简版仅空闲期预热）。
+ * 单条目提示词缓存预热器：start 排程首次预热，settle 转空闲相位，
+ * 命中即续期重排，未命中/失败/取消/超窗/mode=off 即停。
  */
 export class PromptCacheWarmer {
   private readonly deps: PromptCacheWarmerDeps;
 
   private state: PromptCacheWarmerState = 'inactive';
+
+  /** 当前相位（streaming=轮内；idle=空闲） */
+  private phase: PromptCacheWarmingPhase = 'streaming';
 
   /** 停止原因（inactive 时对外可读） */
   private reason: string | undefined;
@@ -54,7 +68,7 @@ export class PromptCacheWarmer {
   /** 下次预热安排时刻 */
   private nextWarmAt = 0;
 
-  /** 本次预热序列起点（最大空闲窗口基准） */
+  /** 本次预热序列起点（最大窗口基准） */
   private startedAt = 0;
 
   /** 挂起定时器句柄 */
@@ -67,15 +81,34 @@ export class PromptCacheWarmer {
     this.deps = deps;
   }
 
-  /** 启动预热：经济性评估通过后安排首次重放（重复调用先清理上一轮调度） */
-  start(): void {
+  /** 读取实时模式（宿主缺省 idle） */
+  private get mode(): PromptCacheWarmingMode {
+    return this.deps.getMode?.() ?? 'idle';
+  }
+
+  /** 读取缓存条目 TTL（宿主缺省短档 5 分钟；长档 1h 跟随设置域） */
+  private get ttlMs(): number {
+    return this.deps.getTtlMs?.() ?? ANTHROPIC_PROMPT_CACHE_TTL_MS;
+  }
+
+  /**
+   * 启动预热：mode=off 直接停；经济性评估通过后按指定相位排程
+   * （重复调用先清理上一轮调度）
+   * @param phase 起始相位（轮开始=streaming；轮结束兜底创建=idle）
+   */
+  start(phase: PromptCacheWarmingPhase = 'streaming'): void {
     this.cancel();
-    const delay = getCacheWarmingDelayMs(ANTHROPIC_PROMPT_CACHE_TTL_MS);
+    if (this.mode === 'off') {
+      this.stop('cache warming disabled');
+      return;
+    }
+    this.phase = phase;
+    const delay = getCacheWarmingDelayMs(this.ttlMs);
     if (delay === undefined) {
       this.stop('cache lifetime unavailable');
       return;
     }
-    const decision = evaluateCacheWarmingDecision(this.deps.getPromptTokens());
+    const decision = evaluateCacheWarmingDecision(this.deps.getPromptTokens(), { phase });
     if (decision.action === 'stop') {
       this.stop(
         decision.economicsAvailable
@@ -90,6 +123,35 @@ export class PromptCacheWarmer {
     this.arm(delay);
   }
 
+  /**
+   * 轮结束收口：mode=streaming 直接停（仅保护活跃轮期）；
+   * mode=idle 转空闲相位并按空闲窗口复核（超窗即停，否则沿用已排程定时器）
+   */
+  settle(): void {
+    if (this.stopped && this.state === 'inactive') {
+      return;
+    }
+    if (this.mode === 'off') {
+      this.stop('cache warming disabled');
+      return;
+    }
+    if (this.mode === 'streaming') {
+      this.stop('agent run settled');
+      return;
+    }
+    this.phase = 'idle';
+    // info 空闲窗口复核：排程时刻已超空闲安全窗即停（空闲安全窗语义）
+    const idleDeadline = this.startedAt + MAX_IDLE_WARMING_AGE_MS;
+    if (this.now() >= idleDeadline) {
+      this.stop('30-minute idle safety limit reached');
+      return;
+    }
+    if (this.state === 'scheduled' && this.nextWarmAt > idleDeadline) {
+      this.stop('cache entry outlives the 30-minute idle window');
+    }
+    // info refreshing 中：相位已转 idle，refresh 完成后的 re-arm 按空闲窗口复核
+  }
+
   /** 取消预热（新轮次开始/宿主关闭时调用；幂等） */
   cancel(): void {
     this.clearTimer();
@@ -102,17 +164,27 @@ export class PromptCacheWarmer {
   get status(): PromptCacheWarmerStatus {
     return {
       state: this.state,
+      phase: this.phase,
       ...(this.state === 'inactive' && this.reason ? { stopReason: this.reason } : {}),
       ...(this.state === 'scheduled' ? { nextWarmAt: this.nextWarmAt } : {}),
     };
   }
 
-  /** 安排下一次重放：超过最大空闲窗口即停 */
+  /** 按当前相位取最大老化窗口 */
+  private maxAgeMs(): number {
+    return this.phase === 'streaming' ? MAX_WARMING_AGE_MS : MAX_IDLE_WARMING_AGE_MS;
+  }
+
+  /** 安排下一次重放：超出当前相位安全窗即停 */
   private arm(delayMs: number): void {
     this.clearTimer();
     this.nextWarmAt = this.now() + delayMs;
-    if (this.nextWarmAt > this.startedAt + MAX_IDLE_WARMING_AGE_MS) {
-      this.stop('30-minute idle safety limit reached');
+    if (this.nextWarmAt > this.startedAt + this.maxAgeMs()) {
+      this.stop(
+        this.phase === 'streaming'
+          ? 'one-hour safety limit reached'
+          : '30-minute idle safety limit reached',
+      );
       return;
     }
     this.timerHandle = this.setTimerFn(() => {
@@ -124,6 +196,11 @@ export class PromptCacheWarmer {
   /** 执行一次重放：命中续期重排；未命中（无读取或有写入）/失败即停 */
   private async refresh(): Promise<void> {
     if (this.stopped || this.state !== 'scheduled') {
+      return;
+    }
+    // info 定时器触发时实时复核 mode（设置页中途改为 off 即停，不发重放）
+    if (this.mode === 'off') {
+      this.stop('cache warming disabled');
       return;
     }
     this.state = 'refreshing';
@@ -148,7 +225,7 @@ export class PromptCacheWarmer {
       return;
     }
     this.state = 'scheduled';
-    this.arm(getCacheWarmingDelayMs(ANTHROPIC_PROMPT_CACHE_TTL_MS) as number);
+    this.arm(getCacheWarmingDelayMs(this.ttlMs) as number);
   }
 
   /** 进入终态（清定时器、记录原因） */

@@ -86,6 +86,39 @@ function toSerializable(value: unknown): Serializable {
   }
 }
 
+// info cause 摘要长度上限（有界输出，防体积膨胀）
+const CAUSE_SUMMARY_MAX_LENGTH = 300;
+
+// info 有界字符串截断（超长追加省略号）
+function truncateCauseText(text: string): string {
+  return text.length <= CAUSE_SUMMARY_MAX_LENGTH
+    ? text
+    : `${text.slice(0, CAUSE_SUMMARY_MAX_LENGTH)}…`;
+}
+
+// info cause 摘要：单层提取 type + message + code（有界输出，防循环引用与体积膨胀）
+// info 仅读 cause 首层字段，不递归走查——链式循环在此天然安全
+function summarizeErrorCause(cause: unknown): string | null {
+  if (cause == null) {
+    return null;
+  }
+  if (typeof cause === 'string') {
+    return truncateCauseText(cause);
+  }
+  if (typeof cause !== 'object') {
+    return truncateCauseText(String(cause));
+  }
+  const record = cause as Record<string, unknown>;
+  const type =
+    typeof record.name === 'string' && record.name
+      ? record.name
+      : (cause as { constructor?: { name?: string } }).constructor?.name || 'Object';
+  const message = typeof record.message === 'string' ? record.message : '';
+  const code = typeof record.code === 'string' && record.code ? ` (code=${record.code})` : '';
+  const summary = `${type}: ${message}${code}`;
+  return truncateCauseText(summary.trim());
+}
+
 // info 序列化任意错误为 SerializedError 纯对象
 // info 提取 AI SDK 错误类型的专属字段（statusCode/responseBody 等）
 // info renderer 端 type guards 据此判别具体错误类型
@@ -98,7 +131,7 @@ export function serializeError(error: unknown): SerializedError {
       name: error.name ?? null,
       message: error.message ?? null,
       stack: error.stack ?? null,
-      cause: e.cause != null ? String(e.cause) : null,
+      cause: summarizeErrorCause(e.cause),
     };
 
     // info AI SDK API 调用错误字段

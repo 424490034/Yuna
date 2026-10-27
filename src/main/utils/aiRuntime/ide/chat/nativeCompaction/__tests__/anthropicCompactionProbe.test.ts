@@ -71,6 +71,28 @@ describe('buildAnthropicCompactionProbeRequest', () => {
     expect(request.headers['content-type']).toBe('application/json');
   });
 
+  it('配置版本覆盖时探针头使用覆盖版本', () => {
+    const request = buildAnthropicCompactionProbeRequest({
+      baseUrl: 'https://api.anthropic.com/v1',
+      apiKey: 'sk-test',
+      model: 'claude-opus-4-6',
+      endpointKind: 'official-anthropic',
+      apiVersion: '2026-10-21',
+    });
+    expect(request.headers['anthropic-version']).toBe('2026-10-21');
+  });
+
+  it('非法版本覆盖时探针头回退缺省版本', () => {
+    const request = buildAnthropicCompactionProbeRequest({
+      baseUrl: 'https://api.anthropic.com/v1',
+      apiKey: 'sk-test',
+      model: 'claude-opus-4-6',
+      endpointKind: 'official-anthropic',
+      apiVersion: '2099-01-01',
+    });
+    expect(request.headers['anthropic-version']).toBe(ANTHROPIC_API_VERSION);
+  });
+
   it('请求体与常规轮同源并带上压缩指令位', () => {
     const request = buildAnthropicCompactionProbeRequest({
       baseUrl: 'https://api.anthropic.com/v1',

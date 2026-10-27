@@ -200,7 +200,7 @@ export type DeviceArgsValidation =
 	| { ok: false; message: string };
 
 /**
- * 按线 wire schema 校验设备 args（omp validateAgentToolArguments 的 yuna 等价）。
+ * 按线 wire schema 校验设备 args（按线 schema 校验设备参数，拦畸形入参）。
  * @param schema 线 wire JSON Schema
  * @param args 待校验参数对象
  * @returns 校验结果
@@ -439,7 +439,9 @@ export function resolveMountedXdevExecutable(state: XdevState, name: string): Xd
 
 /** 挂载工具按呈现顺序解析（规范映射来源）。 */
 export function listXdevTools(state: XdevState): XdevToolInstance[] {
-	return [...state.mountedNames].flatMap((name) => {
+	// info 按名称排序：设备清单进 system 缓存头，挂载顺序（Set 插入序）轮间漂移会令前缀缓存整段失效；
+	// info 排序保证「同一挂载集合 → 同一字节清单」，缓存头跨轮稳定命中
+	return [...state.mountedNames].sort().flatMap((name) => {
 		const tool = state.tools.get(name);
 		return tool ? [tool] : [];
 	});

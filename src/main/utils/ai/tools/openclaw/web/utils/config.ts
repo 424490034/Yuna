@@ -80,6 +80,14 @@ export const WEB_SEARCH_PROVIDER_PRESET_MAP: Record<WebSearchProviderId, WebSear
       { feature: 'searchKeywords', apiHost: 'https://s.jina.ai' },
       { feature: 'fetchUrls', apiHost: 'https://r.jina.ai' }
     ]
+  },
+  deepseek: {
+    name: 'DeepSeek',
+    type: 'api',
+    capabilities: [
+      { feature: 'searchKeywords', apiHost: 'https://api.deepseek.com' },
+      { feature: 'fetchUrls', apiHost: 'https://api.deepseek.com' }
+    ]
   }
 };
 

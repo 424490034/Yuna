@@ -1,62 +1,11 @@
 /**
  * 消息条目结构化测试（W1.1）
  *
- * 覆盖：旧字符串迁移为文本块、五类块往返、发送视图结构化投影。
+ * 覆盖：条目账本块保留、发送视图结构化投影；旧数据块解析口径由持久层原语测试承载。
  */
 import type { ModelMessage } from 'ai';
 import { buildContext } from '../buildContext';
-import { migrateContextEntry } from '../migration';
-import { textOfBlocks } from '../messageBlocks';
 import { initEntryLedger } from '../sendPathWiring';
-import type { MessageContentBlock } from '../types';
-
-/** 五类块样例 */
-const SAMPLE_BLOCKS: MessageContentBlock[] = [
-  { type: 'thinking', text: '先分析', signature: 'sig-1' },
-  { type: 'text', text: '执行中' },
-  { type: 'tool-call', toolCallId: 'call-1', toolName: 'read', input: { path: 'a.ts' } },
-  { type: 'tool-result', toolCallId: 'call-1', toolName: 'read', output: { type: 'text', value: 'ok' } },
-  { type: 'image', mediaType: 'image/png', data: 'aGVsbG8=' },
-];
-
-describe('旧数据迁移', () => {
-  it('纯字符串投影为单个文本块', () => {
-    const entry = migrateContextEntry({
-      id: 'e1',
-      timestamp: 1,
-      kind: 'message',
-      role: 'user',
-      content: '你好',
-    });
-    expect(entry).toMatchObject({ kind: 'message', content: '你好' });
-    expect(entry?.kind === 'message' ? entry.blocks : undefined).toEqual([{ type: 'text', text: '你好' }]);
-  });
-
-  it('结构化块往返不丢失', () => {
-    const entry = migrateContextEntry({
-      id: 'e2',
-      timestamp: 2,
-      kind: 'message',
-      role: 'assistant',
-      content: textOfBlocks(SAMPLE_BLOCKS),
-      blocks: SAMPLE_BLOCKS,
-    });
-    expect(entry?.kind === 'message' ? entry.blocks : undefined).toEqual(SAMPLE_BLOCKS);
-  });
-
-  it('非法块被丢弃但正文保留', () => {
-    const entry = migrateContextEntry({
-      id: 'e3',
-      timestamp: 3,
-      kind: 'message',
-      role: 'assistant',
-      content: '正文',
-      blocks: [{ type: 'unknown' }, { type: 'text', text: '保留' }],
-    });
-    expect(entry?.kind === 'message' ? entry.blocks : undefined).toEqual([{ type: 'text', text: '保留' }]);
-    expect(entry?.kind === 'message' ? entry.content : undefined).toBe('正文');
-  });
-});
 
 describe('模型消息 → 条目账本', () => {
   it('保留思考、工具调用、工具结果与图片', () => {

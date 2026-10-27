@@ -14,9 +14,14 @@ import { EdgeDebuggerTransport } from './edgeViewDebugger';
 // info 底层回流消息监听签名（采用 Electron debugger message 事件：method/params/sessionId）
 type TransportMessageListener = (method: string, params: unknown, sessionId?: string) => void;
 
+// info 外部 detach 监听签名（reason 为 Electron 给出的分离原因）
+type TransportDetachListener = (reason: string) => void;
+
 // info 基于 Electron WebContents.debugger 的真实传输实现
 export class ElectronEdgeDebuggerTransport implements EdgeDebuggerTransport {
   private readonly listeners = new Set<TransportMessageListener>();
+  // info 外部 detach 监听表（DevTools 接管/目标关闭等第三方断开场景）
+  private readonly detachListeners = new Set<TransportDetachListener>();
   // info F4: 附加冲突用户提示限频（避免重试期间反复弹通知）
   private lastConflictNotifyAt = 0;
   // info 桥接 Electron message 事件 → 转发给全部监听（sessionId 由底层透传）
@@ -30,8 +35,19 @@ export class ElectronEdgeDebuggerTransport implements EdgeDebuggerTransport {
       listener(method, params, sessionId);
     }
   };
+  // info 桥接 Electron detach 事件 → 转发给全部外部 detach 监听
+  private readonly onDebuggerDetach = (_event: Electron.Event, reason: string): void => {
+    for (const listener of Array.from(this.detachListeners)) {
+      listener(reason);
+    }
+  };
 
-  constructor(private readonly webContents: WebContents) {}
+  constructor(private readonly webContents: WebContents) {
+    // info 外部 detach 在 debugger 存续期间随时可发生，构造即监听（主动 detach 时注销）
+    if (!webContents.isDestroyed()) {
+      webContents.debugger.on('detach', this.onDebuggerDetach);
+    }
+  }
 
   // info 是否已附加：webContents 销毁或未附加时返回 false
   isAttached(): boolean {
@@ -83,9 +99,10 @@ export class ElectronEdgeDebuggerTransport implements EdgeDebuggerTransport {
     }
   }
 
-  // info 分离并移除消息回流监听
+  // info 分离并移除消息回流与 detach 监听
   detach(): void {
     this.webContents.debugger.removeListener('message', this.onDebuggerMessage);
+    this.webContents.debugger.removeListener('detach', this.onDebuggerDetach);
     if (this.webContents.isDestroyed()) {
       return;
     }
@@ -123,5 +140,15 @@ export class ElectronEdgeDebuggerTransport implements EdgeDebuggerTransport {
   // info 移除回流消息监听
   offMessage(listener: TransportMessageListener): void {
     this.listeners.delete(listener);
+  }
+
+  // info 注册外部 detach 监听（底层连接被第三方断开时回调 reason）
+  onDetach(listener: TransportDetachListener): void {
+    this.detachListeners.add(listener);
+  }
+
+  // info 移除外部 detach 监听
+  offDetach(listener: TransportDetachListener): void {
+    this.detachListeners.delete(listener);
   }
 }

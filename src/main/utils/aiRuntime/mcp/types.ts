@@ -91,6 +91,18 @@ export interface McpServerRuntimeInfo {
   tools?: McpTool[];
 }
 
+// info 连接状态变更事件（SSE /mcp/status/events 增量推送体）
+export interface McpStatusEvent {
+  // info server ID
+  serverId: string;
+  // info 变更后状态
+  state: McpServerRuntimeState;
+  // info 工具数量
+  toolCount: number;
+  // info 错误信息（仅 error/crashed 等异常态携带）
+  error?: string;
+}
+
 // info MCP 列表 API 响应
 export interface McpListResponse {
   // info 配置列表
@@ -109,6 +121,20 @@ export interface McpActionResponse {
   error?: string;
 }
 
+// info MCP 工具注解（协议 annotations 字段子集；readOnlyHint 用于防重放只读判定）
+export interface McpToolAnnotations {
+  // info 工具的人类可读标题
+  title?: string;
+  // info 只读提示：true 表示工具不修改环境（防重放据此允许重试）
+  readOnlyHint?: boolean;
+  // info 破坏性提示：true 表示工具可能产生破坏性副作用
+  destructiveHint?: boolean;
+  // info 幂等提示：true 表示重复调用结果一致
+  idempotentHint?: boolean;
+  // info 开放世界提示：true 表示工具可能与外部环境交互
+  openWorldHint?: boolean;
+}
+
 // info MCP 工具描述
 export interface McpTool {
   // info 工具名（不含前缀）
@@ -117,6 +143,8 @@ export interface McpTool {
   description?: string;
   // info 输入参数 JSON Schema
   inputSchema: Record<string, unknown>;
+  // info 工具注解（防重放只读判定依据；未声明按副作用处理）
+  annotations?: McpToolAnnotations;
   // info 所属 server ID
   serverId: string;
   // info 所属 server 名称
@@ -181,6 +209,18 @@ export interface McpCallToolResponse {
   structuredContent?: unknown;
   // info 是否为错误响应
   isError: boolean;
+}
+
+// info MCP 工具调用进度广播载荷（message 为已格式化展示文案：home 缩写 + 行宽截断）
+export interface McpToolProgressPayload {
+  // info 工具调用 ID
+  callId: string;
+  // info 进度比率（0-1）
+  progress: number;
+  // info 服务端声明的总量（缺失时计数退化为裸进度值）
+  total?: number;
+  // info 服务端进度消息（已折叠单行并截断）
+  message?: string;
 }
 
 // info JSON 导入格式中的单个 server 条目

@@ -118,6 +118,16 @@ function buildMcpToolEntry(
             options.abortSignal.addEventListener('abort', onAbort, { once: true });
           }
         }
+        // info 延迟连接语义:缓存水合的工具可能属于尚未连接的 server
+        // info 调用前等待就绪(冷启动时按需连接),避免"工具可见但调用立即失败"
+        try {
+          await McpClientRuntime.waitForReady(server.id);
+        } catch (error) {
+          aiLogger.warn(
+            `[McpToolAdapter] 工具 "${mcpTool.name}" 等待 server 就绪失败: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          throw error;
+        }
         const result = await McpClientRuntime.callTool(
           server.id,
           mcpTool.name,

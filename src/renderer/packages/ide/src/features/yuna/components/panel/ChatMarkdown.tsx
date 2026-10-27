@@ -47,6 +47,7 @@ import type { TurnTokenUsage } from '../../types/ipcTypes';
 import { liveBlocksToAssistantSegments, type LiveAgentBlocksState } from '../../utils/liveAgentBlocks';
 import { debugLog } from '../../utils/debugLog';
 import { isDevEnv } from './devEnv';
+import { splitCodeTextByUrlParts } from '../../utils/codeBlockLinks';
 
 type ThinkingSegment = Extract<AssistantSegment, { type: 'thinking' }>;
 type RenderUnit =
@@ -104,6 +105,31 @@ function visibleMarkdownChildren(children: ReactNode): ReactNode[] {
 	return Children.toArray(children).filter((child) => hasVisibleMarkdownNode(child));
 }
 
+/** 围栏代码块 code 元素的 props 形状 */
+type MarkdownCodeElement = ReactElement<{ className?: string; children?: ReactNode }>;
+
+/**
+ * 判定 pre 的子节点是否为 code 元素（围栏代码块渲染为 <pre><code>…</code></pre>）。
+ * @param node pre 的子节点
+ * @returns 命中时收窄为带 props 的 code 元素
+ */
+function isMarkdownCodeElement(node: ReactNode): node is MarkdownCodeElement {
+	return isValidElement(node);
+}
+
+/**
+ * 提取 code 元素内的纯文本（围栏代码块内容为纯字符串）。
+ * @param children code 元素的 children
+ * @returns 拼接后的文本
+ */
+function flattenCodeText(children: ReactNode): string {
+	if (typeof children === 'string') return children;
+	if (Array.isArray(children)) {
+		return children.map((child) => (typeof child === 'string' ? child : '')).join('');
+	}
+	return '';
+}
+
 const markdownComponents: MarkdownComponents = {
 	ul: ({ children, ...props }) => {
 		const items = visibleMarkdownChildren(children);
@@ -126,6 +152,31 @@ const markdownComponents: MarkdownComponents = {
 		return <li {...props}>{children}</li>;
 	},
 	hr: ({ ...props }) => <hr {...props} className="ref-md-hr" />,
+	pre: ({ children, node: _node, ...props }) => {
+		const codeEl = Children.toArray(children).find(isMarkdownCodeElement);
+		const text = codeEl ? flattenCodeText(codeEl.props.children) : '';
+		// info 围栏代码块 URL 互链：http(s) URL 渲染为整段锚点，长 URL 软换行后
+		// 各视觉片段同属一个锚点（配合 .ref-md-root pre code a 的 anywhere 断行）
+		const parts = text.includes('://') ? splitCodeTextByUrlParts(text) : null;
+		if (!codeEl || !parts) {
+			return <pre {...props}>{children}</pre>;
+		}
+		return (
+			<pre {...props}>
+				<code className={codeEl.props.className}>
+					{parts.map((part, i) =>
+						part.kind === 'url' ? (
+							<a key={`u-${i}`} href={part.url} target="_blank" rel="noreferrer">
+								{part.raw}
+							</a>
+						) : (
+							<Fragment key={`t-${i}`}>{part.text}</Fragment>
+						)
+					)}
+				</code>
+			</pre>
+		);
+	},
 };
 
 function thinkingGroupRenderMeta(

@@ -41,6 +41,7 @@ import {
 import { aiLogger } from '../../logger';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
 import { buildModelHttpError, fetchWithTransportRetry, resolveFetchFn } from './nativeLanguageModel';
+import type { ModelCapabilities } from './types';
 
 export interface OpenAIResponsesLanguageModelConfig {
   // info 模型 ID
@@ -49,12 +50,16 @@ export interface OpenAIResponsesLanguageModelConfig {
   apiKey: string;
   // info 鉴权池候选 Key（同端点兄弟账户；缺省单 Key）
   apiKeys?: readonly string[];
+  // info 主 Key 回收开关（opt-in，默认关）：开启后轮转出去的流量在主 Key 排名胜出时回切
+  rotationReclaimPrimaryKey?: boolean;
   // info OpenAI API baseUrl
   baseUrl: string;
   // info 自定义请求头
   headers?: Record<string, string>;
   // info provider 标识
   provider: string;
+  // info 目录侧声明的模型能力位（supportsTools=false 时驱动请求体工具剥离）
+  capabilities?: ModelCapabilities;
   // info 可选 trace 上下文 — 启用时为每个 HTTP 请求生成 http.request span
   // info 仅在 trace 偏好启用（isTracePreferenceEnabled() === true）时生效
   // info 偏好关闭时回退到原生 fetch，零 trace 开销
@@ -354,7 +359,13 @@ export function createOpenAIResponsesLanguageModel(
     config.proxyNoProxy,
     config.provider,
     config.apiKeys,
-    handleAccountSwitch,
+    {
+      onAccountSwitch: handleAccountSwitch,
+      // info 主 Key 回收（opt-in）：账户声明开启时传给轮转层，默认关零变化
+      ...(config.rotationReclaimPrimaryKey === true
+        ? { reclaimPrimaryKey: true }
+        : {}),
+    },
   );
 
   // info 会话级推理力度降级记忆：同模型踩过一次 400 后直接用降级档，不再重复踩
@@ -491,7 +502,7 @@ export function createOpenAIResponsesLanguageModel(
     supportedUrls: {},
 
     async doGenerate(options: LanguageModelV3CallOptions) {
-      const body = buildResponsesBody(config.modelId, options, false, config.provider, config.baseUrl, config.credentialRedaction);
+      const body = buildResponsesBody(config.modelId, options, false, config.provider, config.baseUrl, config.credentialRedaction, false, config.capabilities);
 
       aiLogger.info(
         `[ResponsesModel/${config.provider}] doGenerate url=${responsesUrl}, bodyKeys=[${Object.keys(body).join(', ')}]`,
@@ -538,7 +549,7 @@ export function createOpenAIResponsesLanguageModel(
     },
 
     async doStream(options: LanguageModelV3CallOptions) {
-      const body = buildResponsesBody(config.modelId, options, true, config.provider, config.baseUrl, config.credentialRedaction);
+      const body = buildResponsesBody(config.modelId, options, true, config.provider, config.baseUrl, config.credentialRedaction, false, config.capabilities);
 
       aiLogger.info(
         `[ResponsesModel/${config.provider}] doStream url=${responsesUrl}, bodyKeys=[${Object.keys(body).join(', ')}]`,

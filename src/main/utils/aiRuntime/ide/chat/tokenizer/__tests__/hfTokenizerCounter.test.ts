@@ -1,7 +1,8 @@
 /**
  * 国产四族本地精确计数后端单测
  *
- * 覆盖「词表就绪时精确计数」与「词表缺失时判定不可用并抛出可识别错误」两条主链路；
+ * 覆盖 SHA 严格校验两条主链路（空登记摘要判未验证、登记摘要被篡改判不符）
+ * 与词表缺失时判定不可用并抛出可识别错误；
  * 全部用例离线可跑，词表夹具在测试内临时生成，不依赖任何网络下载。
  *
  * @jest-environment node
@@ -9,7 +10,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { hfTokenizerCounter } from '../hfTokenizerCounter';
+import { clearTokenizerVerificationCache, hfTokenizerCounter } from '../hfTokenizerCounter';
 import { clearTokenizerTableCache } from '../tokenizerTableCore';
 import type { TokenCountContext } from '../tokenizerTypes';
 
@@ -72,6 +73,7 @@ afterAll(() => {
 
 beforeEach(() => {
   clearTokenizerTableCache();
+  clearTokenizerVerificationCache();
 });
 
 describe('hfTokenizerCounter · 后端契约', () => {
@@ -82,36 +84,52 @@ describe('hfTokenizerCounter · 后端契约', () => {
   });
 });
 
-describe('hfTokenizerCounter · 词表就绪', () => {
-  it('目标族词表就绪时判定为可用', () => {
-    expect(hfTokenizerCounter.isAvailable(makeContext('kimi-k2'))).toBe(true);
-    expect(hfTokenizerCounter.isAvailable(makeContext('kimi-k2', 'moonshot'))).toBe(true);
+describe('hfTokenizerCounter · SHA 严格校验（空登记摘要不再视为通过）', () => {
+  it('未登记摘要的词表判定为不可用且标注未验证', () => {
+    expect(hfTokenizerCounter.isAvailable(makeContext('kimi-k2'))).toBe(false);
+    expect(hfTokenizerCounter.describeUnavailable?.(makeContext('kimi-k2'))).toBe('table-unverified');
   });
 
-  it('整段文本按一段输入计数', () => {
-    const tokens = hfTokenizerCounter.count(['hello world'], makeContext('kimi-k2'));
-    expect(tokens).toBe(2);
+  it('未登记摘要的词表计数时抛出可识别错误', () => {
+    expect(() => hfTokenizerCounter.count(['hello'], makeContext('kimi-k2'))).toThrow(
+      /完整性校验失败.*table-unverified/,
+    );
   });
 
-  it('中英文混合文本同样按词元计数', () => {
-    const tokens = hfTokenizerCounter.count(['你好 world'], makeContext('kimi-k2'));
-    expect(tokens).toBe(2);
+  it('已登记摘要的词表被篡改时判定为不可用且标注摘要不符', () => {
+    writeFileSync(
+      path.join(tableDir, 'qwen-tokenizer.json'),
+      JSON.stringify(MINI_TOKENIZER_JSON),
+      'utf-8',
+    );
+    expect(hfTokenizerCounter.isAvailable(makeContext('qwen3-8b'))).toBe(false);
+    expect(hfTokenizerCounter.describeUnavailable?.(makeContext('qwen3-8b'))).toBe('sha-mismatch');
   });
 
-  it('多段计数等于各段计数之和', () => {
-    const texts = ['hello', 'world', '你好'];
-    const expected = 1 + 1 + 1;
-    expect(hfTokenizerCounter.count(texts, makeContext('kimi-k2'))).toBe(expected);
+  it('已登记摘要的词表被篡改时计数抛出可识别错误', () => {
+    writeFileSync(
+      path.join(tableDir, 'qwen-tokenizer.json'),
+      JSON.stringify(MINI_TOKENIZER_JSON),
+      'utf-8',
+    );
+    expect(() => hfTokenizerCounter.count(['hello'], makeContext('qwen3-8b'))).toThrow(
+      /完整性校验失败.*sha-mismatch/,
+    );
   });
 
-  it('空数组返回 0', () => {
-    expect(hfTokenizerCounter.count([], makeContext('kimi-k2'))).toBe(0);
+  it('词表缺失时判定为不可用且不携带特定原因（缺省 backend-unavailable）', () => {
+    expect(hfTokenizerCounter.isAvailable(makeContext('deepseek-chat'))).toBe(false);
+    expect(hfTokenizerCounter.describeUnavailable?.(makeContext('deepseek-chat'))).toBeUndefined();
   });
 
-  it('同一路径的词表只加载一次（缓存命中）', () => {
-    const first = hfTokenizerCounter.count(['hello world'], makeContext('kimi-k2'));
-    const second = hfTokenizerCounter.count(['hello world'], makeContext('kimi-k2'));
-    expect(second).toBe(first);
+  it('词表就位且摘要匹配时判定为可用（本机已安装官方词表时生效）', () => {
+    if (hfTokenizerCounter.isAvailable(makeContext('deepseek-chat'))) {
+      const tokens = hfTokenizerCounter.count(['hello world'], makeContext('deepseek-chat'));
+      expect(tokens).toBeGreaterThan(0);
+      expect(hfTokenizerCounter.describeUnavailable?.(makeContext('deepseek-chat'))).toBeUndefined();
+    } else {
+      expect(hfTokenizerCounter.isAvailable(makeContext('deepseek-chat'))).toBe(false);
+    }
   });
 });
 
@@ -136,17 +154,6 @@ describe('hfTokenizerCounter · 词表缺失降级', () => {
     }
     expect(message).toContain('glm');
     expect(message).toContain('build-tokenizer-tables.mjs');
-  });
-
-  it('已登记摘要的词表被篡改时拒绝加载', () => {
-    writeFileSync(
-      path.join(tableDir, 'qwen-tokenizer.json'),
-      JSON.stringify(MINI_TOKENIZER_JSON),
-      'utf-8',
-    );
-    expect(() => hfTokenizerCounter.count(['hello'], makeContext('qwen3-8b'))).toThrow(
-      /完整性校验失败/,
-    );
   });
 
   it('未知族同样判定为不可用并抛错', () => {

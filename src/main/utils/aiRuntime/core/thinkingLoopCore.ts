@@ -3,8 +3,8 @@
  *
  * Gemini / DeepSeek / Grok 等模型偶发退化推理环：反复重述同一段意图、措辞轻微漂移，
  * 耗尽输出预算却不调用工具、不给出答案。runaway 非逐字节相同，仅靠后缀重复检测会漏判。
- * 本文件提供精确后缀环（Z-array）、归一化 / 指纹相似度原语，以及命中后合成的空内容
- * error 报告；有状态检测器见 thinkingLoopDetectorCore。
+ * 本文件提供精确后缀环（Z-array，含标点/空白环，数字串豁免）、归一化 / 指纹相似度
+ * 原语，以及命中后合成的空内容 error 报告；有状态检测器见 thinkingLoopDetectorCore。
  */
 
 /** 守卫错误消息固定前缀（供测试断言） */
@@ -18,6 +18,17 @@ const EXACT_CHECK_STRIDE = 128;
 const EXACT_SHORT_MAX_UNIT = 60;
 const EXACT_SHORT_MIN_REPEATED_CHARS = 180;
 const EXACT_LONG_MIN_REPEATED_CHARS = 1024;
+// info 标点环阈值：与长环同级（1KB）——分隔线、表格线、省略号远达不到，退化输出瞬间超过
+const EXACT_PUNCTUATION_MIN_REPEATED_CHARS = EXACT_LONG_MIN_REPEATED_CHARS;
+
+/**
+ * 环判定档位：正文通道关闭短环灵敏度（合法重复结构多，防误杀），
+ * 思考通道缺省全灵敏度。
+ */
+export interface ThinkingLoopProfile {
+  /** 是否保留短环灵敏度（≤60 字符单元 4 次重复 / 180 字符），缺省启用 */
+  shortCycle?: boolean;
+}
 
 /** 归一化段落长度下限（过短段忽略：裸标题不应触发） */
 export const SEGMENT_MIN_NORM_CHARS = 60;
@@ -70,13 +81,19 @@ const exactZ = new Uint16Array(EXACT_MAX_UNIT + 1);
 
 /**
  * 在文本后缀检测精确环：反转尾部 Z-array 线性求出所有后缀周期。
- * 短环保留 180 字符 / 4 次重复灵敏度；长环要求至少 3 次重复且 1024 重复字符。
+ * 含字母/emoji 的单元按档位阈值判定；纯数字/空白单元永不拦截（缩进、零填充、
+ * 数字串属正常输出）；仅标点/空白单元须达长环字符量级——1KB 同一标点环即退化，
+ * 省略号、分隔线等正常标点远达不到。
  */
-export function detectExactSuffixCycle(text: string): [unit: string, count: number] | null {
+export function detectExactSuffixCycle(
+  text: string,
+  profile?: ThinkingLoopProfile,
+): [unit: string, count: number] | null {
   const n = text.length;
   if (n < EXACT_SHORT_MIN_REPEATED_CHARS) return null;
   const last = n - 1;
   const maxUnit = Math.min(EXACT_MAX_UNIT, Math.floor(n / 3));
+  const shortCycle = profile?.shortCycle !== false;
   const z = exactZ;
   let left = 0;
   let right = 0;
@@ -91,12 +108,20 @@ export function detectExactSuffixCycle(text: string): [unit: string, count: numb
   }
   for (let len = 2; len <= maxUnit; len++) {
     const count = 1 + Math.floor(z[len] / len);
-    const minCount = len <= EXACT_SHORT_MAX_UNIT ? 4 : 3;
-    const minChars =
-      len <= EXACT_SHORT_MAX_UNIT ? EXACT_SHORT_MIN_REPEATED_CHARS : EXACT_LONG_MIN_REPEATED_CHARS;
-    if (count < minCount || len * count < minChars) continue;
+    // info 短环保留 180 字符 / 4 次重复灵敏度；长环与关闭短环灵敏度时要求 3 次重复且 1024 重复字符
+    const shortUnit = shortCycle && len <= EXACT_SHORT_MAX_UNIT;
+    const minCount = shortUnit ? 4 : 3;
+    const minChars = shortUnit ? EXACT_SHORT_MIN_REPEATED_CHARS : EXACT_LONG_MIN_REPEATED_CHARS;
+    if (count < minCount) continue;
     const unit = text.slice(-len);
-    if (/\p{L}|\p{Extended_Pictographic}/u.test(unit)) return [unit, count];
+    if (/\p{L}|\p{Extended_Pictographic}/u.test(unit)) {
+      if (len * count >= minChars) return [unit, count];
+      continue;
+    }
+    // info 数字/空白单元永不拦截，避免误杀正常数字输出
+    if (/^[\p{N}\s]*$/u.test(unit)) continue;
+    // info 无字母/emoji 的标点环须达长环字符量级
+    if (len * count >= EXACT_PUNCTUATION_MIN_REPEATED_CHARS) return [unit, count];
   }
   return null;
 }

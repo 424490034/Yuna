@@ -319,6 +319,36 @@ describe('端点级思考回放拒绝闩锁（钉住后后续轮次预剥，恢�
     resetThinkingReplayLatchesForTests();
     expect(isThinkingReplayDisabled(model)).toBe(false);
   });
+
+  // info GAP-6：闩锁键并入 baseUrl（端点级 subkey，换端点自然分新）
+  it('同 model 不同 endpointKey（换端点）→ 闩锁隔离，旧端点失效态不带入新端点', () => {
+    const model = makeModel();
+    markThinkingReplayDisabled(model, 'https://api.old.example/v1');
+    expect(isThinkingReplayDisabled(model, 'https://api.old.example/v1')).toBe(true);
+    // info 换端点（换 baseUrl）：键变，新端点不继承旧端点的失效态
+    expect(isThinkingReplayDisabled(model, 'https://api.new.example/v1')).toBe(false);
+  });
+
+  it('同 endpointKey（同端点换 key/兄弟账号轮换）→ 闩锁保留（端点级，与账号无关）', () => {
+    const model = makeModel();
+    const endpoint = 'https://api.anthropic.example/v1';
+    // info 同端点钉住后，兄弟账号轮换仍命中同键 → 保留（避免重复踩同一签名 400）
+    markThinkingReplayDisabled(model, endpoint);
+    expect(isThinkingReplayDisabled(model, endpoint)).toBe(true);
+    expect(isThinkingReplayDisabled(model, endpoint)).toBe(true);
+  });
+
+  it('endpointKey 缺省与带端点键互不干扰（历史键兼容）', () => {
+    const model = makeModel();
+    markThinkingReplayDisabled(model, 'https://api.example/v1');
+    // info 带端点钉住不影响缺省键（历史 provider/modelId 键）
+    expect(isThinkingReplayDisabled(model)).toBe(false);
+    resetThinkingReplayLatchesForTests();
+    markThinkingReplayDisabled(model);
+    // info 缺省钉住不影响带端点键
+    expect(isThinkingReplayDisabled(model, 'https://api.example/v1')).toBe(false);
+    expect(isThinkingReplayDisabled(model)).toBe(true);
+  });
 });
 
 describe('classifyThinkingReplayRejection（拒绝分型与压缩排除）', () => {

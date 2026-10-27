@@ -1,13 +1,14 @@
 /**
- * 门禁固化执行器（一条命令输出四项结论）
+ * 门禁固化执行器（一条命令输出各项结论）
  *
- * 四项门禁：类型检查 / ESLint（改动文件）/ Jest（指定目录）/ 规则门禁。
+ * 门禁项：类型检查 / ESLint（改动文件）/ Jest（指定目录）/ 性能基线 / 规则门禁。
  * 输出统一摘要；任一项失败则以退出码 1 结束。
  *
  * 用法：
- *   node scripts/check-gates.mjs                        # 默认跑四项（jest 取改动目录）
+ *   node scripts/check-gates.mjs                        # 默认跑全部（jest 取改动目录）
  *   node scripts/check-gates.mjs --jest <目录>[,<目录>] # 指定 jest 目录
  *   node scripts/check-gates.mjs --skip-jest            # 跳过 jest（仅静态门禁）
+ *   node scripts/check-gates.mjs --skip-perf            # 跳过性能基线门禁
  */
 
 import { spawnSync } from 'node:child_process';
@@ -33,11 +34,15 @@ function runGate(name, command, args) {
 
 /** 解析命令行参数 */
 function parseArgs(argv) {
-  const options = { jestDirs: [], skipJest: false };
+  const options = { jestDirs: [], skipJest: false, skipPerf: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--skip-jest') {
       options.skipJest = true;
+      continue;
+    }
+    if (arg === '--skip-perf') {
+      options.skipPerf = true;
       continue;
     }
     if (arg === '--jest') {
@@ -60,6 +65,15 @@ function main() {
   if (!options.skipJest) {
     const dirs = options.jestDirs.length > 0 ? options.jestDirs : ['src/main/utils/aiRuntime'];
     runGate('jest', 'npx', ['jest', ...dirs]);
+  }
+  if (!options.skipPerf) {
+    // 性能基线门禁：上下文装配阈值断言（超时重跑机制在用例内；机器过慢可用 YUNA_SKIP_PERF_GATE=1 显式豁免，输出警告）
+    runGate('perf:context-assemble', 'node', [
+      'node_modules/jest/bin/jest.js',
+      'src/main/utils/aiRuntime/ide/chat/contextEntries',
+      '--testPathPattern=contextRebuildPerf',
+      '--forceExit',
+    ]);
   }
   runGate('rules:check', 'pnpm', ['run', 'rules:check']);
 

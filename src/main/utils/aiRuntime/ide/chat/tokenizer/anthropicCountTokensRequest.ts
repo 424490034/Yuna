@@ -71,6 +71,7 @@ export type CountTokensFailureKind =
   | 'server-error'
   | 'network-error'
   | 'timeout'
+  | 'aborted'
   | 'invalid-response';
 
 /** 执行结论 */
@@ -216,17 +217,64 @@ export function createRateLimiter(minIntervalMs: number): () => Promise<void> {
 }
 
 /**
+ * 可中止的延迟等待
+ *
+ * 完整等待返回 true；等待期间或等待前收到中止信号立即返回 false。
+ */
+export function createAbortableDelay(delayMs: number, signal?: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve(false);
+      return;
+    }
+    /** 清理定时器与监听（等待结束或中止时执行一次） */
+    const cleanup = (): void => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+      signal?.removeEventListener('abort', onAbort);
+    };
+    /** 中止监听：提前结束等待 */
+    const onAbort = (): void => {
+      cleanup();
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve(true);
+    }, delayMs);
+    signal?.addEventListener('abort', onAbort);
+  });
+}
+
+/** 请求执行入参 */
+export interface ExecuteCountTokensInput {
+  /** 请求描述 */
+  request: CountTokensRequest;
+  /** 请求实现 */
+  fetchImpl: AnthropicFetchImpl;
+  /** 单次请求超时（毫秒） */
+  timeoutMs: number;
+  /** 外部中止信号（中止后请求取消，归类为 aborted） */
+  signal?: AbortSignal;
+}
+
+/**
  * 发起计数请求并解析响应
  *
- * 超时通过 AbortController 触发，请求结束（含失败）都会清理定时器；
+ * 超时通过 AbortController 触发，外部信号与超时共同驱动中止；
  * 任何异常都归类为失败结论，不向上抛出未分类异常。
  */
 export async function executeCountTokensRequest(
-  request: CountTokensRequest,
-  fetchImpl: AnthropicFetchImpl,
-  timeoutMs: number,
+  input: ExecuteCountTokensInput,
 ): Promise<CountTokensExecution> {
+  const { request, fetchImpl, timeoutMs, signal } = input;
   const controller = new AbortController();
+  /** 外部信号 → 请求控制器的转发（finally 中解绑） */
+  const abortFromExternal = (): void => {
+    controller.abort();
+  };
+  signal?.addEventListener('abort', abortFromExternal);
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
@@ -248,8 +296,13 @@ export async function executeCountTokensRequest(
     }
     return { success: true, tokens, kind: 'ok' };
   } catch {
+    // info 外部中止优先于超时归类：调用方已取消时超时与否不再有意义
+    if (signal?.aborted) {
+      return { success: false, tokens: 0, kind: 'aborted' };
+    }
     return { success: false, tokens: 0, kind: timedOut ? 'timeout' : 'network-error' };
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', abortFromExternal);
   }
 }

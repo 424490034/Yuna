@@ -28,6 +28,8 @@ export interface PlatformAccountLike {
   runtimeKey: string;
   /** 自定义请求头（可选透传） */
   headers?: Record<string, string>;
+  /** Anthropic 接口版本覆盖（opt-in；账户配置时透传） */
+  anthropicApiVersion?: string;
 }
 
 /** 平台解析输入（条目 + provider 快照的最小形状） */
@@ -63,6 +65,8 @@ export interface IdePlatformResolveResult {
   apiProtocol: string;
   /** 自定义请求头（账户配置时透传） */
   headers?: Record<string, string>;
+  /** Anthropic 接口版本覆盖（opt-in；账户配置时透传） */
+  anthropicApiVersion?: string;
 }
 
 /** 桥接 providerId 前缀（模型目录落地 oc- / 平台只读分组 ocp-） */
@@ -177,6 +181,9 @@ export function resolveIdeModelFromPlatformAccounts(
       apiKey: parsed.account.apiKey,
       apiProtocol: parsed.account.apiProtocol,
       ...(parsed.account.headers ? { headers: parsed.account.headers } : {}),
+      ...(parsed.account.anthropicApiVersion
+        ? { anthropicApiVersion: parsed.account.anthropicApiVersion }
+        : {}),
     };
   }
 
@@ -215,5 +222,6 @@ export function resolveIdeModelFromPlatformAccounts(
     apiKey: account.apiKey,
     apiProtocol: account.apiProtocol,
     ...(account.headers ? { headers: account.headers } : {}),
+    ...(account.anthropicApiVersion ? { anthropicApiVersion: account.anthropicApiVersion } : {}),
   };
 }

@@ -15,6 +15,8 @@ class FakeDebugger {
   attached = false;
   attachError: Error | null = null;
   readonly listeners = new Set<() => void>();
+  // info 'detach' 事件监听表（模拟 Electron 事件注册与派发；签名与 Electron 一致：event 在前）
+  readonly detachListeners = new Set<(event: unknown, reason: string) => void>();
 
   isAttached(): boolean {
     return this.attached;
@@ -31,16 +33,28 @@ class FakeDebugger {
     this.attached = false;
   }
 
-  on(): void {
-    /* 记录监听即可 */
+  // info 模拟 Electron 事件注册（仅 detach 事件需要真实存储供测试派发）
+  on(event: string, listener: (event: unknown, reason: string) => void): void {
+    if (event === 'detach') {
+      this.detachListeners.add(listener);
+    }
   }
 
-  removeListener(): void {
-    /* 无操作 */
+  removeListener(event: string, listener: (event: unknown, reason: string) => void): void {
+    if (event === 'detach') {
+      this.detachListeners.delete(listener);
+    }
   }
 
   sendCommand(): Promise<unknown> {
     return Promise.resolve({});
+  }
+
+  // info 模拟 Electron 派发 detach 事件（event 占位在前，reason 在后）
+  emitDetach(reason: string): void {
+    for (const listener of Array.from(this.detachListeners)) {
+      listener(undefined, reason);
+    }
   }
 }
 
@@ -86,5 +100,40 @@ describe('ElectronEdgeDebuggerTransport（F4 DevTools 附加冲突）', () => {
     expect(() => transport.attach('1.3')).not.toThrow();
     expect(debugger_.attached).toBe(true);
     expect(winNotification).not.toHaveBeenCalled();
+  });
+});
+
+describe('ElectronEdgeDebuggerTransport（外部 detach 感知）', () => {
+  test('底层 detach 事件转发给已注册监听', () => {
+    const debugger_ = new FakeDebugger();
+    const transport = makeTransport(debugger_);
+    const reasons: string[] = [];
+    transport.onDetach((reason) => reasons.push(reason));
+
+    debugger_.emitDetach('canceled_by_user');
+
+    expect(reasons).toEqual(['canceled_by_user']);
+  });
+
+  test('主动 detach 后注销原生 detach 监听（自身分离不回流）', () => {
+    const debugger_ = new FakeDebugger();
+    const transport = makeTransport(debugger_);
+    const reasons: string[] = [];
+    transport.onDetach((reason) => reasons.push(reason));
+
+    transport.detach();
+    debugger_.emitDetach('target closed');
+
+    expect(reasons).toEqual([]);
+  });
+
+  test('构造于已销毁 webContents 不抛错', () => {
+    const debugger_ = new FakeDebugger();
+    const webContents = {
+      isDestroyed: () => true,
+      debugger: debugger_,
+    } as unknown as Electron.WebContents;
+
+    expect(() => new ElectronEdgeDebuggerTransport(webContents)).not.toThrow();
   });
 });

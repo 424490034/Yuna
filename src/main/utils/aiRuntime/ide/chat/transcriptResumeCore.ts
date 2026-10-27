@@ -80,6 +80,20 @@ export function hasResumableTranscript(transcript: string): boolean {
 }
 
 /**
+ * 转录是否见过 assistant 消息内容（剔除工具簿记行后仍有正文）
+ * 纯工具行转录代表模型从未产出消息文本，无可打捞的续跑上下文。
+ * @param transcript 转录原文
+ */
+export function hasSeenAssistantTranscript(transcript: string): boolean {
+  const pairing = reconcileTranscriptToolPairs(transcript);
+  const prose = pairing.lines
+    .filter((line) => !TOOL_LINE.test(line) && !RESULT_LINE.test(line))
+    .join('\n')
+    .trim();
+  return prose.length > 0;
+}
+
+/**
  * 构造续跑注入段
  *
  * @param transcript 已产出转录（缺失/空返回 null，调用方回退初始任务）

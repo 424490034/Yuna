@@ -3,7 +3,12 @@
  *
  * 覆盖：族判定、五级路由目标、降级链、未知族降级到校准层。
  */
-import { listTokenizerRoutes, resolveFamily, resolveTokenizerRoute } from '../tokenizerCatalog';
+import {
+  listTokenizerRoutes,
+  resolveClaudeTableId,
+  resolveFamily,
+  resolveTokenizerRoute,
+} from '../tokenizerCatalog';
 
 describe('编码族判定', () => {
   it('OpenAI 族按模型 id 前缀识别', () => {
@@ -65,6 +70,34 @@ describe('计量路由', () => {
     expect(route.level).toBe('official-api');
     expect(route.requiresNetwork).toBe(true);
     expect(route.fallbackLevels).toEqual(['local-approx', 'calibrated']);
+  });
+
+  it('Claude 族路由按版本声明表 id（claude-3 与 claude-4 区分）', () => {
+    expect(resolveTokenizerRoute('claude-3-5-sonnet').tableId).toBe('anthropic-claude3');
+    expect(resolveTokenizerRoute('claude-3-7-haiku').tableId).toBe('anthropic-claude3');
+    expect(resolveTokenizerRoute('claude-opus-4-6').tableId).toBe('anthropic-claude4');
+    expect(resolveTokenizerRoute('claude-sonnet-4-5').tableId).toBe('anthropic-claude4');
+    expect(resolveTokenizerRoute('claude-haiku-4-5').tableId).toBe('anthropic-claude4');
+  });
+
+  it('Claude 未知版本回落 claude3 基线表 id', () => {
+    expect(resolveTokenizerRoute('claude-2.0').tableId).toBe('anthropic-claude3');
+    expect(resolveTokenizerRoute('claude-future-9').tableId).toBe('anthropic-claude3');
+  });
+
+  it('国产族路由声明族级表 id，OpenAI 与未知族不声明', () => {
+    expect(resolveTokenizerRoute('qwen3-32b').tableId).toBe('qwen');
+    expect(resolveTokenizerRoute('deepseek-v4').tableId).toBe('deepseek');
+    expect(resolveTokenizerRoute('kimi-k2').tableId).toBe('kimi');
+    expect(resolveTokenizerRoute('glm-5.3').tableId).toBe('glm');
+    expect(resolveTokenizerRoute('gpt-4o').tableId).toBeUndefined();
+    expect(resolveTokenizerRoute('mystery-model-1').tableId).toBeUndefined();
+  });
+
+  it('版本级表 id 解析与路由声明一致', () => {
+    expect(resolveClaudeTableId('claude-3-5-sonnet-20241022')).toBe('anthropic-claude3');
+    expect(resolveClaudeTableId('claude-opus-4-6')).toBe('anthropic-claude4');
+    expect(resolveClaudeTableId('non-claude-model')).toBe('anthropic-claude3');
   });
 
   it('未知族直接走校准层', () => {

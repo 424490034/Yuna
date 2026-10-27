@@ -2,9 +2,10 @@
  * 消息内容块工具（结构化条目 ↔ AI SDK 消息）
  *
  * 口径：
- * - 条目只保存结构（text/thinking/tool-call/tool-result/image），正文投影由块派生；
+ * - 条目只保存结构（text/thinking/tool-call/tool-result/image 与引用块），正文投影由块派生；
  * - 旧数据没有 blocks 时按 content 投影为单个文本块，保证旧会话可读可续；
- * - 投影到发送视图时按角色选择合法内容形态，工具结果不再退化为字符串。
+ * - 投影到发送视图时按角色选择合法内容形态，工具结果不再退化为字符串；
+ * - 块类型与解析/文本投影原语统一引用持久层（sessionMessageBlocksCore），本模块只做 SDK 投影。
  */
 import type {
   AssistantContent,
@@ -19,7 +20,9 @@ import type {
 import type { JSONValue } from '@ai-sdk/provider';
 import type { ProviderOptions, ReasoningPart, ToolResultOutput } from '@ai-sdk/provider-utils';
 import type {
+  FileRefContentBlock,
   ImageContentBlock,
+  ImageRefContentBlock,
   MessageContentBlock,
   MessageContextEntry,
   ThinkingContentBlock,
@@ -27,117 +30,29 @@ import type {
   ToolResultContentBlock,
 } from './types';
 
-/** 取块列表的文本投影 */
-export function textOfBlocks(blocks: readonly MessageContentBlock[]): string {
-  const parts: string[] = [];
-  for (const block of blocks) {
-    if (block.type === 'text' || block.type === 'thinking') {
-      parts.push(block.text);
-      continue;
-    }
-    if (block.type === 'tool-call') {
-      parts.push(`${block.toolName}(${safeJson(block.input)})`);
-      continue;
-    }
-    if (block.type === 'tool-result') {
-      parts.push(typeof block.output === 'string' ? block.output : safeJson(block.output));
-      continue;
-    }
-    parts.push(`[image:${block.mediaType}]`);
-  }
-  return parts.join('\n');
-}
-
-/** 文本转文本块 */
-export function blocksFromText(text: string): MessageContentBlock[] {
-  return [{ type: 'text', text }];
-}
-
-/** 安全序列化（循环引用等异常回退为空对象字面量） */
-function safeJson(value: unknown): string {
-  try {
-    return JSON.stringify(value) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-/** 判断块数组是否含非文本块 */
-export function hasNonTextBlocks(blocks: readonly MessageContentBlock[]): boolean {
-  return blocks.some((block) => block.type !== 'text');
-}
+// info 块类型解析与文本投影原语由持久层承载（与落库口径同源），此处按旧出口名再导出
+export {
+  blocksFromText,
+  hasNonTextBlocks,
+  parseMessageBlocks,
+  refBlocksFromParts,
+  textOfBlocks,
+} from '../../session/sessionMessageBlocksCore';
+// info 模块内投影函数消费同一原语（本地绑定，避免再导出符号不可直接调用）
+import {
+  blocksFromText as blocksFromTextLocal,
+  textOfBlocks as textOfBlocksLocal,
+} from '../../session/sessionMessageBlocksCore';
 
 /**
- * 解析持久化的块数组
+ * 取条目块（缺省投影为文本块）
  *
- * @param value 原始值
- * @returns 合法块数组；非数组或全部非法返回 null
+ * 消费顺序：blocks 优先；无 blocks 回退 content 文本投影（旧数据兼容）。
  */
-export function parseMessageBlocks(value: unknown): MessageContentBlock[] | null {
-  if (!Array.isArray(value)) {
-    return null;
-  }
-  const blocks: MessageContentBlock[] = [];
-  for (const item of value) {
-    const block = parseBlock(item);
-    if (block) {
-      blocks.push(block);
-    }
-  }
-  return blocks.length > 0 ? blocks : null;
-}
-
-/** 解析单个块 */
-function parseBlock(value: unknown): MessageContentBlock | null {
-  if (!value || typeof value !== 'object') {
-    return null;
-  }
-  const record = value as Record<string, unknown>;
-  if (record.type === 'text' && typeof record.text === 'string') {
-    return { type: 'text', text: record.text };
-  }
-  if (record.type === 'thinking' && typeof record.text === 'string') {
-    return {
-      type: 'thinking',
-      text: record.text,
-      ...(typeof record.signature === 'string' ? { signature: record.signature } : {}),
-    };
-  }
-  if (
-    record.type === 'tool-call' &&
-    typeof record.toolCallId === 'string' &&
-    typeof record.toolName === 'string'
-  ) {
-    return {
-      type: 'tool-call',
-      toolCallId: record.toolCallId,
-      toolName: record.toolName,
-      input: record.input,
-    };
-  }
-  if (
-    record.type === 'tool-result' &&
-    typeof record.toolCallId === 'string' &&
-    typeof record.toolName === 'string'
-  ) {
-    return {
-      type: 'tool-result',
-      toolCallId: record.toolCallId,
-      toolName: record.toolName,
-      output: record.output,
-    };
-  }
-  if (record.type === 'image' && typeof record.mediaType === 'string' && typeof record.data === 'string') {
-    return { type: 'image', mediaType: record.mediaType, data: record.data };
-  }
-  return null;
-}
-
-/** 取条目块（缺省投影为文本块） */
 export function resolveMessageBlocks(
   entry: Pick<MessageContextEntry, 'content' | 'blocks'>,
 ): MessageContentBlock[] {
-  return entry.blocks && entry.blocks.length > 0 ? entry.blocks : blocksFromText(entry.content);
+  return entry.blocks && entry.blocks.length > 0 ? entry.blocks : blocksFromTextLocal(entry.content);
 }
 
 /** 字节数据转 base64 文本 */
@@ -170,7 +85,7 @@ export function blocksFromModelMessage(message: ModelMessage): {
   blocks: MessageContentBlock[];
 } {
   if (typeof message.content === 'string') {
-    return { content: message.content, blocks: blocksFromText(message.content) };
+    return { content: message.content, blocks: blocksFromTextLocal(message.content) };
   }
   const blocks: MessageContentBlock[] = [];
   for (const part of message.content) {
@@ -179,7 +94,7 @@ export function blocksFromModelMessage(message: ModelMessage): {
       blocks.push(block);
     }
   }
-  return { content: textOfBlocks(blocks), blocks };
+  return { content: textOfBlocksLocal(blocks), blocks };
 }
 
 /** 由 AI SDK 内容分片投影块 */
@@ -308,6 +223,14 @@ function toToolCallPart(block: ToolCallContentBlock): ToolCallPart {
   };
 }
 
+/** 图片引用块 → 可读文本占位（引用结构不内联 base64，SDK 投影降级为文本提示） */
+function refBlockPlaceholder(block: ImageRefContentBlock | FileRefContentBlock): TextPart {
+  return {
+    type: 'text',
+    text: block.type === 'image-ref' ? `[附件图片: ${block.relPath}]` : `[附件文件: ${block.relPath}]`,
+  };
+}
+
 /** 块 → assistant 内容分片 */
 export function toAssistantContent(blocks: readonly MessageContentBlock[]): Exclude<AssistantContent, string> {
   const parts: Exclude<AssistantContent, string> = [];
@@ -320,8 +243,10 @@ export function toAssistantContent(blocks: readonly MessageContentBlock[]): Excl
       parts.push(toToolCallPart(block));
     } else if (block.type === 'tool-result') {
       parts.push(toToolResultPart(block));
-    } else {
+    } else if (block.type === 'image') {
       parts.push({ type: 'file', data: block.data, mediaType: block.mediaType });
+    } else {
+      parts.push(refBlockPlaceholder(block));
     }
   }
   return parts;
@@ -335,7 +260,11 @@ export function toUserContent(blocks: readonly MessageContentBlock[]): Exclude<U
       parts.push(toImagePart(block));
       continue;
     }
-    parts.push({ type: 'text', text: block.type === 'text' || block.type === 'thinking' ? block.text : textOfBlocks([block]) });
+    if (block.type === 'image-ref' || block.type === 'file-ref') {
+      parts.push(refBlockPlaceholder(block));
+      continue;
+    }
+    parts.push({ type: 'text', text: block.type === 'text' || block.type === 'thinking' ? block.text : textOfBlocksLocal([block]) });
   }
   return parts;
 }
@@ -351,7 +280,7 @@ export function toToolContent(blocks: readonly MessageContentBlock[]): ToolConte
         type: 'tool-result',
         toolCallId: '',
         toolName: '',
-        output: { type: 'text', value: textOfBlocks([block]) },
+        output: { type: 'text', value: textOfBlocksLocal([block]) },
       });
     }
   }

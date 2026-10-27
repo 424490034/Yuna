@@ -196,6 +196,13 @@ export type AgentCustomization = {
 	streamIdleTimeoutMs?: number;
 	/** 是否启用静默 watchdog，默认 true */
 	streamIdleWatchdogEnabled?: boolean;
+	/**
+	 * 提示词缓存预热模式（未设置默认 idle）：
+	 * - off：关闭预热
+	 * - streaming：仅活跃轮期保护长工具执行中的前缀条目（轮结束即停）
+	 * - idle：轮结束后继续空闲期续热（缺省）
+	 */
+	cacheWarmingMode?: 'off' | 'streaming' | 'idle';
 	/** 单轮硬超时（ms） */
 	roundHardTimeoutMs?: number;
 	/** Agent 最大工具轮次；未设置默认 50，0 表示不限制 */

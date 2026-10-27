@@ -4,7 +4,7 @@
  * 口径：
  * - 事件总线保留最近事件，供调试包与问题复盘读取；
  * - 剖析器按轮记录耗时，供慢请求定位；
- * - 成本归因按模型/会话/用途拆分用量与金额，单价缺省为 0（只统计 token）。
+ * - 成本归因按模型/会话/用途拆分用量与金额（单价解析链路与来源标记见 turnPriceResolution）。
  */
 
 import { createEventBus, type EventBus } from '../../core/eventBusCore';
@@ -19,6 +19,7 @@ import {
   type CostUsageSample,
   type ModelPrice,
 } from '../stats/costAttributionCore';
+import { resolveTurnPrice } from './turnPriceResolution';
 import {
   IncrementalJsonlTail,
   type TailReadResult,
@@ -96,36 +97,36 @@ export interface TurnUsageInput {
   modelId: string;
   /** 会话 id */
   threadId: string;
-  /** 用量（输入/输出/缓存读取） */
+  /** 用量（输入/输出/缓存读取/缓存写入） */
   usage: {
     inputTokens: number;
     outputTokens: number;
     cacheReadTokens: number;
+    /** 缓存写入 token（可选，缺省 0） */
+    cacheWriteTokens?: number;
   };
   /** 用途，缺省 turn */
   purpose?: string;
-  /** 模型单价表，缺省空表（金额记 0） */
+  /** 模型单价表（设置域回落源），缺省空表（金额记 0） */
   prices?: Readonly<Record<string, ModelPrice>>;
   /** 本轮耗时（毫秒，可选） */
   durationMs?: number;
 }
 
-/**
- * 记录一轮用量并发布事件
- *
- * @param input 用量输入
- * @returns 成本归因结论
- */
+/** 记录一轮用量并发布事件，返回成本归因结论 */
 export function recordTurnUsage(input: TurnUsageInput): CostAttributionResult {
   const sample: CostUsageSample = {
     modelId: input.modelId,
     threadId: input.threadId,
     purpose: input.purpose ?? 'turn',
-    inputTokens: input.usage.inputTokens,
-    outputTokens: input.usage.outputTokens,
-    cacheReadTokens: input.usage.cacheReadTokens,
+    ...input.usage,
   };
-  const result = attributeCosts([sample], input.prices ?? {});
+  const resolution = resolveTurnPrice({ modelId: input.modelId, inputTokens: input.usage.inputTokens, prices: input.prices });
+  const result = attributeCosts(
+    [sample],
+    resolution.price ? { [input.modelId]: resolution.price } : {},
+    resolution.options,
+  );
   emitRuntimeEvent('chat.usage', {
     modelId: input.modelId,
     threadId: input.threadId,
@@ -135,9 +136,10 @@ export function recordTurnUsage(input: TurnUsageInput): CostAttributionResult {
     cacheReadTokens: result.total.cacheReadTokens,
     cost: result.total.cost,
     durationMs: input.durationMs,
+    priceSource: resolution.source,
   });
   aiLogger.debug(
-    `[runtime-observability] 轮次用量: thread=${input.threadId} model=${input.modelId} in=${result.total.inputTokens} out=${result.total.outputTokens} cost=${result.total.cost}`,
+    `[runtime-observability] 轮次用量: thread=${input.threadId} model=${input.modelId} in=${result.total.inputTokens} out=${result.total.outputTokens} cost=${result.total.cost} price=${resolution.source}`,
   );
   return result;
 }

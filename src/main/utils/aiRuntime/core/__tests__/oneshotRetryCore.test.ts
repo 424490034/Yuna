@@ -34,6 +34,12 @@ describe('isRetryableOneshotError', () => {
     expect(isRetryableOneshotError(new Error('provider overloaded'))).toBe(true);
     expect(isRetryableOneshotError(new Error('invalid api key'))).toBe(false);
   });
+
+  it('网关 200 非 JSON 应答（解析类）可重试', () => {
+    expect(isRetryableOneshotError(new Error('Invalid JSON response'))).toBe(true);
+    expect(isRetryableOneshotError(new Error('Unexpected end of JSON input'))).toBe(true);
+    expect(isRetryableOneshotError(new Error('Unexpected token < in JSON'))).toBe(true);
+  });
 });
 
 describe('runOneshotRetry', () => {

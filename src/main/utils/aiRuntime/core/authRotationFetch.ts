@@ -166,6 +166,9 @@ async function normalizeRequest(
 export interface AuthRotationOptions {
   // info 实际切换到兄弟账号时触发（from/to 为 API Key）
   onAccountSwitch?: (fromKey: string, toKey: string) => void;
+  // info 主 Key 回收开关（opt-in，默认关）：开启后轮转出去的流量在主 Key 排名胜出（恢复健康）时回切；
+  // info 关闭时保持原有粘性语义（粘住上次成功 Key，主 Key 恢复也不回切）
+  reclaimPrimaryKey?: boolean;
 }
 
 export function withAuthKeyRotation(
@@ -190,7 +193,11 @@ export function withAuthKeyRotation(
     if (!sdkKey) {
       return baseFetch(input, init);
     }
-    const affinity = lastGoodKeyByProvider.get(providerId) ?? sdkKey;
+    // info 粘性偏好：默认粘上次成功 Key；回收开启时优先主 Key（请求自带 Key），
+    // info 由池的粘性排名判定——主 Key 健康即胜出回切，冷却中则排名回退到兄弟 Key
+    const affinity = options?.reclaimPrimaryKey
+      ? sdkKey
+      : (lastGoodKeyByProvider.get(providerId) ?? sdkKey);
     const preferred = pool.select({ affinityAccountId: affinity }).accountId ?? sdkKey;
     if (preferred !== sdkKey) {
       options?.onAccountSwitch?.(sdkKey, preferred);

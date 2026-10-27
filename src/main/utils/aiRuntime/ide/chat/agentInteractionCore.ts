@@ -6,6 +6,12 @@
 
 // info 门观察者事件类型（持久化联动数据源；类型来自续跑纯核）
 import type { PendingGateEvent } from './gateResumeCore';
+// info 会话范围审批记忆（approve-for-session 数据面：命中免审批 / 决策记录 / 会话结束失效）
+import {
+  buildApprovalMemoryKey,
+  hasSessionApprovalKey,
+  markApprovalKeyForSession,
+} from '../../core/tools/approvalSessionMemory';
 
 /** 工具审批请求载荷（与渲染层 ChatStreamPayload.tool_approval_request 一致） */
 export type InteractionApprovalRequest = {
@@ -74,6 +80,8 @@ interface ApprovalEntry {
   createdAt: number;
   request: InteractionApprovalRequest;
   agentId?: string;
+  /** 会话记忆键（approve-for-session 记录用；空串=无键不记录） */
+  sessionKey?: string;
 }
 /** 用户输入等待条目 */
 interface UserInputEntry {
@@ -389,6 +397,8 @@ export function waitToolApproval(params: {
   path?: string;
   /** 可读动作摘要（能力工具等无命令/路径形态的工具在审批卡展示） */
   detail?: string;
+  /** 调用入参（approve-for-session 参数模式记忆键；对象/数组按稳定序列化摘要） */
+  args?: Record<string, unknown>;
   /** 子任务审批标识（存在时渲染层审批卡标注「来自子任务」，跨线程恢复时透传） */
   agentId?: string;
   /** 决策超时窗口（毫秒；>0 启用，超时按中止默认拒绝结算） */
@@ -398,6 +408,18 @@ export function waitToolApproval(params: {
   return new Promise<boolean>((resolve) => {
     if (params.signal.aborted) {
       resolve(false);
+      return;
+    }
+    // info 会话记忆键（工具+参数模式）：命中与记录的统一键（命令/路径并入模式）
+    const sessionKey = buildApprovalMemoryKey(params.toolName, {
+      ...(params.command !== undefined ? { command: params.command } : {}),
+      ...(params.path !== undefined ? { path: params.path } : {}),
+      ...(params.args ?? {}),
+    });
+    // info 会话记忆命中：本会话内同类操作已获批（approve-for-session）→ 免审批直接放行
+    // info 不 emit 不进快照（无审批卡），与「命中后免审批」语义一致
+    if (hasSessionApprovalKey(params.threadId, sessionKey)) {
+      resolve(true);
       return;
     }
     // info 已中止轮次不再下发审批载荷（先查 aborted 再 emit），防悬空审批卡
@@ -461,6 +483,7 @@ export function waitToolApproval(params: {
         createdAt: Date.now(),
         request,
         ...(params.agentId ? { agentId: params.agentId } : {}),
+        ...(sessionKey ? { sessionKey } : {}),
       });
       // info 挂起成功通知观察者（持久化联动数据源）
       notifyGate({
@@ -527,13 +550,18 @@ export function resolveApprovalWaitersForAgent(agentId: string): number {
 }
 
 /** 由 RPC 通道解析工具审批（无对应等待器时返回 false） */
+// info scope=session 时记录会话记忆键（approve-for-session：同会话同类操作后续免审批）
 export function resolveToolApproval(
   approvalId: string,
   approved: boolean,
+  scope?: 'session',
 ): boolean {
   const entry = approvalWaiters.get(approvalId);
   if (!entry) {
     return false;
+  }
+  if (approved && scope === 'session' && entry.sessionKey) {
+    markApprovalKeyForSession(entry.threadId, entry.sessionKey);
   }
   approvalWaiters.delete(approvalId);
   notifyGate({

@@ -6,11 +6,8 @@
  * 精炼关键词（min/max/pattern/format）有意省略；仅保留类型结构、
  * 字面量枚举与描述。
  */
-
-/** 判定值是否为普通 JSON 对象（非 null 非数组） */
-function isJsonObject(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+import { isJsonObject, createSchemaRefSession, type SchemaRefSession } from './ideXdevSchemaRefResolver';
+import { isObjectSchemaNode, mergeObjectSchemas } from './ideXdevSchemaMerge';
 
 /** 渲染选项 */
 export interface JsonSchemaToTsOptions {
@@ -30,15 +27,13 @@ interface Ctx {
 	readonly indent: string;
 	readonly comments: boolean;
 	readonly harmony: boolean;
-	readonly defs: Record<string, unknown> | undefined;
+	/** $ref 解析会话（单次转换共享：defs 索引与缓存复用，跨请求不共享） */
+	readonly refs: SchemaRefSession;
 	readonly seen: Set<unknown>;
 }
 
 /** 合法 TS 标识符 */
 const SAFE_KEY = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-
-/** 本地 $ref（#/ $defs/name 或 #/ definitions/name） */
-const LOCAL_REF = /^#\/(?:\$defs|definitions)\/(.+)$/;
 
 /** 数组项内联为 T[] 的单 token 长度上限（超出用 Array<T>） */
 const INLINE_ARRAY_LIMIT = 40;
@@ -196,7 +191,52 @@ function convertType(type: string, node: Record<string, unknown>, ctx: Ctx, pad:
 }
 
 /**
- * 递归转换 schema 节点（$ref/const/enum/联合/allOf/type 分流）。
+ * 组合关键词转换（allOf × anyOf/oneOf 混合合并，规则表见 ideXdevSchemaMerge.ts）。
+ * @param input 组合输入（allOf 成员 / 联合分支 / 上下文 / 缩进）
+ * @returns TS 类型文本
+ */
+function convertComposition(input: {
+	/** allOf 成员（可空） */
+	allOf: readonly unknown[] | undefined;
+	/** anyOf/oneOf 分支（可空） */
+	union: readonly unknown[] | undefined;
+	/** 转换上下文 */
+	ctx: Ctx;
+	/** 缩进 */
+	pad: string;
+}): string {
+	const { allOf, union, ctx, pad } = input;
+	// info 规则 4：allOf 先结构合并为 base，再与联合分支两两合并为联合
+	if (allOf && union) {
+		const base = mergeObjectSchemas(allOf);
+		if (base) {
+			return joinUnion(
+				union.map((variant) => {
+					// info 分支同为对象 schema → 与 base 结构合并；否则文本交叉
+					const combined = isObjectSchemaNode(variant) ? mergeObjectSchemas([base, variant]) : undefined;
+					return combined
+						? convert(combined, ctx, pad)
+						: `${convert(base, ctx, pad)} & ${convert(variant, ctx, pad)}`;
+				}),
+			);
+		}
+		// info base 不可结构合并：交叉 ∧ 联合（& 优先级高于 |，联合文本加括号保语义）
+		const cross = allOf.map((member) => convert(member, ctx, pad));
+		const unionText = `(${joinUnion(union.map((variant) => convert(variant, ctx, pad)))})`;
+		return [...cross, unionText].join(' & ');
+	}
+	// info 规则 1/2：仅 allOf——可结构合并则单对象，否则交叉
+	if (allOf) {
+		const merged = mergeObjectSchemas(allOf);
+		if (merged) return convert(merged, ctx, pad);
+		return allOf.map((member) => convert(member, ctx, pad)).join(' & ');
+	}
+	// info 规则 3：仅联合
+	return joinUnion((union ?? []).map((variant) => convert(variant, ctx, pad)));
+}
+
+/**
+ * 递归转换 schema 节点（$ref/const/enum/组合关键词/type 分流）。
  * @param node schema 节点
  * @param ctx 转换上下文
  * @param pad 缩进
@@ -207,11 +247,10 @@ function convert(node: unknown, ctx: Ctx, pad: string): string {
 	if (node === false) return 'never';
 	if (!isJsonObject(node)) return 'unknown';
 
-	// info 本地 $ref 解析（含环防护，seen 集合防递归）
+	// info 本地 $ref 解析（会话缓存复用 + seen 集合环防护）
 	const ref = node.$ref;
 	if (typeof ref === 'string') {
-		const match = LOCAL_REF.exec(ref);
-		const resolved = match && ctx.defs ? ctx.defs[match[1]] : undefined;
+		const resolved = ctx.refs.resolve(ref);
 		if (isJsonObject(resolved) && !ctx.seen.has(resolved)) {
 			ctx.seen.add(resolved);
 			const out = convert(resolved, ctx, pad);
@@ -227,12 +266,10 @@ function convert(node: unknown, ctx: Ctx, pad: string): string {
 		return node.enum.length > 0 ? joinUnion(node.enum.map(literal)) : 'never';
 	}
 
-	// info anyOf/oneOf → 联合；allOf → 交叉
+	// info 组合关键词混合分流（合并规则表见 ideXdevSchemaMerge.ts）
 	const union = Array.isArray(node.anyOf) ? node.anyOf : Array.isArray(node.oneOf) ? node.oneOf : undefined;
-	if (union) return joinUnion(union.map((variant) => convert(variant, ctx, pad)));
-	if (Array.isArray(node.allOf)) {
-		return node.allOf.map((variant) => convert(variant, ctx, pad)).join(' & ');
-	}
+	const allOf = Array.isArray(node.allOf) ? node.allOf : undefined;
+	if (allOf || union) return convertComposition({ allOf, union, ctx, pad });
 
 	// info type 关键词（单值或数组）
 	const type = node.type;
@@ -251,24 +288,12 @@ function convert(node: unknown, ctx: Ctx, pad: string): string {
  * @returns TS 类型文本
  */
 export function jsonSchemaToTypeScript(schema: unknown, options?: JsonSchemaToTsOptions): string {
-	const root = isJsonObject(schema) ? schema : undefined;
-	// info 收集 $defs/definitions 供 $ref 解析
-	let defs: Record<string, unknown> | undefined;
-	if (root) {
-		for (const key of ['definitions', '$defs'] as const) {
-			const value = root[key];
-			if (isJsonObject(value)) {
-				defs ??= {};
-				Object.assign(defs, value);
-			}
-		}
-	}
 	const harmony = options?.style === 'harmony';
 	const ctx: Ctx = {
 		indent: options?.indent ?? (harmony ? '' : '  '),
 		comments: options?.comments ?? true,
 		harmony,
-		defs,
+		refs: createSchemaRefSession(schema),
 		seen: new Set(),
 	};
 	return convert(schema, ctx, '');

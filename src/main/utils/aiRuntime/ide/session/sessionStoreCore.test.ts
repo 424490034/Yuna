@@ -7,15 +7,23 @@ import {
   appendBudgetTrimEntry,
   appendCompactionEntry,
   appendMessageEntry,
+  appendRewindRemounts,
+  buildRewindRemountMessage,
+  entryToStoreMessage,
   loadSession,
   migrateSnapshotToJsonl,
   readSessionEntries,
   sessionFilePath,
+  storedEntryFromMessage,
   syncSnapshotToJsonl,
   type SessionStoreMessage,
   type SessionThreadMeta,
+  type StoredMessageEntry,
 } from './sessionStoreCore';
+import { SESSION_FILE_VERSION } from './sessionJsonlCore';
+import type { MessageContentBlock } from './sessionMessageBlocksCore';
 import { deriveCurrentView } from './sessionContextCore';
+import type { SessionEntry } from './sessionEntriesCore';
 
 describe('sessionStoreCore', () => {
   let root = '';
@@ -311,23 +319,299 @@ describe('sessionStoreCore', () => {
     expect(view.messages.map((m) => m.content)).toEqual(['摘要', 'b', 'c']);
   });
 
-  it('thinking 字段随消息无损落盘与回读（缺省向后兼容）', async () => {
+  it('buildRewindRemountMessage：工具结果 entry 生成新 id 副本，非工具 entry 拒绝', () => {
+    const toolEntry: SessionEntry = {
+      id: 't1',
+      parentId: 'a1',
+      timestamp: 3,
+      kind: 'message',
+      role: 'tool',
+      content: JSON.stringify({ toolCallId: 'call-1' }),
+    };
+    const copy = buildRewindRemountMessage(toolEntry);
+    expect(copy).toMatchObject({ id: 'rea-t1', role: 'tool', content: toolEntry.content });
+    expect(copy?.id).not.toBe(toolEntry.id);
+    const assistantEntry: SessionEntry = {
+      id: 'a1',
+      parentId: 'u1',
+      timestamp: 2,
+      kind: 'message',
+      role: 'assistant',
+      content: '执行',
+    };
+    expect(buildRewindRemountMessage(assistantEntry)).toBeNull();
+    expect(buildRewindRemountMessage({
+      id: 'br1',
+      parentId: 'a1',
+      timestamp: 4,
+      kind: 'branch_summary',
+      summary: '分叉',
+    })).toBeNull();
+  });
+
+  it('appendRewindRemounts：sibling 工具结果按链追加到分支后并进入派生视图', async () => {
+    const prev: SessionStoreMessage[] = [
+      { id: 'm1', role: 'user', content: '查一下' },
+      { id: 'm2', role: 'assistant', content: '执行' },
+      { id: 'm3', role: 'tool', content: JSON.stringify({ toolCallId: 'call-1' }) },
+    ];
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't11', messages: prev });
+    const br = await appendBranchEntry({ root, meta, threadId: 't11', fromEntryId: 'm2', summary: '回退' });
+    const toolEntries = (await readSessionEntries(
+      sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't11' }),
+    )).filter((entry) => entry.kind === 'message' && entry.role === 'tool');
+    const r = await appendRewindRemounts({
+      root,
+      meta,
+      threadId: 't11',
+      parentId: br.id,
+      entries: toolEntries,
+    });
+    expect(r.appended).toBe(1);
+    expect(r.lastParentId).not.toBeNull();
+    const entries = await readSessionEntries(
+      sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't11' }),
+    );
+    // info 重挂副本挂在 branch entry 之后（新 id 防与原 entry 冲突）
+    const remount = entries[entries.length - 1];
+    expect(remount).toMatchObject({ kind: 'message', role: 'tool', parentId: br.id });
+    expect(remount.id).toBe('rea-m3');
+    const view = deriveCurrentView(entries);
+    expect(view.messages.map((m) => m.content)).toEqual(['查一下', '执行', '回退', prev[2].content]);
+    // info 幂等保护：同 id 副本已存在时跳过，不产生重复 entry
+    const again = await appendRewindRemounts({
+      root,
+      meta,
+      threadId: 't11',
+      parentId: br.id,
+      entries: toolEntries,
+    });
+    expect(again.appended).toBe(0);
+    expect(again.lastParentId).toBeNull();
+  });
+
+  it('appendRewindRemounts：空清单直接返回零追加', async () => {
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't12', messages });
+    const r = await appendRewindRemounts({ root, meta, threadId: 't12', parentId: null, entries: [] });
+    expect(r.appended).toBe(0);
+    expect(r.lastParentId).toBeNull();
+  });
+
+  it('storedEntryFromMessage：消息含 blocks 时随 entry 落库', () => {
+    const blocks: MessageContentBlock[] = [{ type: 'image-ref', relPath: '.yuna/attachments/a.png', sha256: 'sha-1' }];
+    const entry = storedEntryFromMessage({
+      message: { id: 'm1', role: 'user', content: '看图', parts: [{ kind: 'image_ref', relPath: '.yuna/attachments/a.png', sha256: 'sha-1' }], blocks },
+      fallbackId: 'm1',
+      parentId: null,
+      timestamp: 1000,
+    });
+    expect(entry.blocks).toEqual(blocks);
+    expect(entry.parts).toEqual([{ kind: 'image_ref', relPath: '.yuna/attachments/a.png', sha256: 'sha-1' }]);
+  });
+
+  it('storedEntryFromMessage：消息无 blocks 且带附件引用 parts 时派生引用块', () => {
+    const entry = storedEntryFromMessage({
+      message: {
+        id: 'm1',
+        role: 'user',
+        content: '看图',
+        parts: [
+          { kind: 'image_ref', relPath: '.yuna/attachments/a.png', sha256: 'sha-1' },
+          { kind: 'file_ref', relPath: 'docs/b.md' },
+          { type: 'text', text: '非附件分片忽略' },
+        ],
+      },
+      fallbackId: 'm1',
+      parentId: 'p1',
+      timestamp: 1000,
+    });
+    expect(entry.blocks).toEqual([
+      { type: 'image-ref', relPath: '.yuna/attachments/a.png', sha256: 'sha-1' },
+      { type: 'file-ref', relPath: 'docs/b.md' },
+    ]);
+  });
+
+  it('storedEntryFromMessage：纯文本消息不派生 blocks（避免与 content 双写）', () => {
+    const entry = storedEntryFromMessage({
+      message: { id: 'm1', role: 'user', content: '你好' },
+      fallbackId: 'm1',
+      parentId: null,
+      timestamp: 1000,
+    });
+    expect(entry.blocks).toBeUndefined();
+    expect('blocks' in entry).toBe(false);
+  });
+
+  it('appendMessageEntry：blocks 落盘 JSONL 并经 loadSession 回读', async () => {
+    const blocks: MessageContentBlock[] = [{ type: 'image-ref', relPath: '.yuna/attachments/a.png', sha256: 'sha-1' }];
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't13', messages });
+    await appendMessageEntry({
+      root,
+      meta,
+      threadId: 't13',
+      parentId: 'm2',
+      message: { id: 'm3', role: 'user', content: '看图', parts: [{ kind: 'image_ref', relPath: '.yuna/attachments/a.png', sha256: 'sha-1' }], blocks },
+    });
+    const file = sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't13' });
+    const entries = await readSessionEntries(file);
+    const target = entries.find((e) => e.id === 'm3');
+    expect(target && target.kind === 'message' ? target.blocks : undefined).toEqual(blocks);
+    const loaded = await loadSession({ root, meta, threadId: 't13' });
+    expect(loaded.messages[2].blocks).toEqual(blocks);
+  });
+
+  it('旧记录无 blocks 字段照常读取（向后兼容）', async () => {
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't14', messages });
+    const file = sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't14' });
+    const entries = await readSessionEntries(file);
+    expect(entries[0].kind === 'message' && entries[0].blocks).toBeUndefined();
+    const loaded = await loadSession({ root, meta, threadId: 't14' });
+    expect(loaded.messages[0].blocks).toBeUndefined();
+  });
+
+  it('entryToStoreMessage：raw 早于 blocks 字段时由 entry 层补全（round-trip 不丢块）', () => {
+    const blocks: MessageContentBlock[] = [{ type: 'image-ref', relPath: '.yuna/attachments/a.png' }];
+    const message = entryToStoreMessage({
+      id: 'm1',
+      parentId: null,
+      timestamp: 1,
+      kind: 'message',
+      role: 'user',
+      content: '看图',
+      blocks,
+      raw: { id: 'm1', role: 'user', content: '看图' },
+    } as StoredMessageEntry);
+    expect(message.blocks).toEqual(blocks);
+    expect(message.content).toBe('看图');
+  });
+
+  it('entryToStoreMessage：raw 与 entry 均带 blocks 时以 raw 为准（无损原文优先）', () => {
+    const entryBlocks: MessageContentBlock[] = [{ type: 'image-ref', relPath: '.yuna/attachments/a.png' }];
+    const rawBlocks: MessageContentBlock[] = [{ type: 'image-ref', relPath: '.yuna/attachments/b.png' }];
+    const message = entryToStoreMessage({
+      id: 'm1',
+      parentId: null,
+      timestamp: 1,
+      kind: 'message',
+      role: 'user',
+      content: '看图',
+      blocks: entryBlocks,
+      raw: { id: 'm1', role: 'user', content: '看图', blocks: rawBlocks },
+    } as StoredMessageEntry);
+    expect(message.blocks).toEqual(rawBlocks);
+  });
+
+  it('syncSnapshotToJsonl：blocks 消息幂等镜像不双写且块保留', async () => {
+    const blocks: MessageContentBlock[] = [{ type: 'image-ref', relPath: '.yuna/attachments/a.png' }];
+    const withBlocks: SessionStoreMessage[] = [
+      ...messages,
+      { id: 'm3', role: 'user', content: '看图', parts: [{ kind: 'image_ref', relPath: '.yuna/attachments/a.png' }], blocks },
+    ];
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't15', messages: [messages[0]] });
+    await syncSnapshotToJsonl({ root, meta, threadId: 't15', messages: withBlocks });
+    const second = await syncSnapshotToJsonl({ root, meta, threadId: 't15', messages: withBlocks });
+    expect(second.appended).toBe(0);
+    const file = sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't15' });
+    const lines = fs.readFileSync(file, 'utf-8').trimEnd().split('\n');
+    expect(lines.length).toBe(4);
+    const entries = await readSessionEntries(file);
+    const target = entries.find((e) => e.id === 'm3');
+    expect(target && target.kind === 'message' ? target.blocks : undefined).toEqual(blocks);
+  });
+
+  it('buildRewindRemountMessage：重挂副本携带 blocks', () => {
+    const blocks: MessageContentBlock[] = [{ type: 'image-ref', relPath: '.yuna/attachments/a.png' }];
+    const copy = buildRewindRemountMessage({
+      id: 't1',
+      parentId: 'a1',
+      timestamp: 3,
+      kind: 'message',
+      role: 'tool',
+      content: '结果',
+      blocks,
+    });
+    expect(copy).toMatchObject({ id: 'rea-t1', role: 'tool', content: '结果' });
+    expect(copy?.blocks).toEqual(blocks);
+  });
+
+  describe('会话版本迁移收口（装载链路接线）', () => {
+    // info 写入旧版会话文件（header 缺 v + 旧格式 entry 行）
+    function writeLegacyFile(target: string, entryLines: string[]): void {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      const header = JSON.stringify({ threadId: 't20', workspaceKey: meta.workspaceKey, createdAt: 1000, title: '会话' });
+      fs.writeFileSync(target, [header, ...entryLines].map((line) => `${line}\n`).join(''), 'utf-8');
+    }
+
+    it('loadSession：旧版（缺 v）会话装载执行迁移并回写当前版本 header', async () => {
+      const file = sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't20' });
+      writeLegacyFile(file, [
+        JSON.stringify({ id: 'm1', parentId: null, type: 'message', role: 'user', content: '你好', timestamp: '2026-01-01T00:00:00.000Z' }),
+      ]);
+      const loaded = await loadSession({ root, meta, threadId: 't20' });
+      expect(loaded.source).toBe('jsonl');
+      expect(loaded.entries[0]).toMatchObject({
+        id: 'm1',
+        kind: 'message',
+        timestamp: Date.parse('2026-01-01T00:00:00.000Z'),
+      });
+      // info 回写后 header 带当前版本，entry 已规范落盘
+      const lines = fs.readFileSync(file, 'utf-8').trimEnd().split('\n');
+      expect(JSON.parse(lines[0]).v).toBe(SESSION_FILE_VERSION);
+      expect(JSON.parse(lines[1]).kind).toBe('message');
+    });
+
+    it('loadSession：当前版本（v1）会话不回写（文件字节不变）', async () => {
+      await migrateSnapshotToJsonl({ root, meta, threadId: 't21', messages });
+      const file = sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't21' });
+      const before = fs.readFileSync(file, 'utf-8');
+      await loadSession({ root, meta, threadId: 't21' });
+      expect(fs.readFileSync(file, 'utf-8')).toBe(before);
+    });
+
+    it('loadSession：载荷非法 entry 丢弃不崩溃，合法条目照常返回', async () => {
+      await migrateSnapshotToJsonl({ root, meta, threadId: 't22', messages });
+      const file = sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't22' });
+      // info 追加缺 content 的 message entry（载荷非法）
+      fs.appendFileSync(file, `${JSON.stringify({ id: 'bad', parentId: 'm2', timestamp: 3, kind: 'message', role: 'user' })}\n`);
+      const loaded = await loadSession({ root, meta, threadId: 't22' });
+      expect(loaded.entries.map((e) => e.id)).toEqual(['m1', 'm2']);
+      expect(loaded.messages.map((m) => m.id)).toEqual(['m1', 'm2']);
+    });
+
+    it('loadSession：无 header 旧文件内存迁移且不回写（首行 entry 不被覆盖）', async () => {
+      const file = sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't23' });
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const legacyLines = [
+        JSON.stringify({ id: 'm1', parentId: null, type: 'message', role: 'user', content: '你好', timestamp: '2026-01-01T00:00:00.000Z' }),
+        JSON.stringify({ id: 'm2', parentId: 'm1', type: 'message', role: 'assistant', content: '世界', timestamp: '2026-01-01T00:00:01.000Z' }),
+      ];
+      const raw = legacyLines.map((line) => `${line}\n`).join('');
+      fs.writeFileSync(file, raw, 'utf-8');
+      const loaded = await loadSession({ root, meta, threadId: 't23' });
+      // info 首行按既有语义被消费为退化 header，第二行迁移为规范 entry
+      expect(loaded.entries).toHaveLength(1);
+      expect(loaded.entries[0]).toMatchObject({ id: 'm2', kind: 'message' });
+      // info 无 header 文件禁止回写（避免合成 header 覆盖首行 entry）
+      expect(fs.readFileSync(file, 'utf-8')).toBe(raw);
+    });
+  });
+  it('thinking 字段随消息落库并在重载后还原，缺省消息不补字段', async () => {
     const withThinking: SessionStoreMessage[] = [
       { id: 'm1', role: 'user', content: '问题' },
-      { id: 'm2', role: 'assistant', content: '答案', thinking: '先分析\n再执行' },
+      { id: 'm2', role: 'assistant', content: '答', thinking: '先分析\n再执行' },
       { id: 'm3', role: 'assistant', content: '无思考' },
     ];
     const file = sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't11' });
     await migrateSnapshotToJsonl({ root, meta, threadId: 't11', messages: withThinking });
 
-    // info 磁盘 entry 保留 thinking（raw 无损字段承载）
+    // info 落盘 entry 带 thinking（raw 与附加字段均可还原）
     const lines = fs.readFileSync(file, 'utf-8').trimEnd().split('\n');
     expect(lines[2]).toContain('"thinking":"先分析\\n再执行"');
 
     const loaded = await loadSession({ root, meta, threadId: 't11' });
     expect(loaded.source).toBe('jsonl');
     expect(loaded.messages[1]?.thinking).toBe('先分析\n再执行');
-    // info 老数据无 thinking 字段：回读保持缺省
+    // info 无思考的消息不补字段，重载后保持缺省
     expect(loaded.messages[2]?.thinking).toBeUndefined();
   });
 });

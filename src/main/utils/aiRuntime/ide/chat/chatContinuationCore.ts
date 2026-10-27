@@ -1,11 +1,12 @@
 /**
- * chatContinuationCore — max_tokens 截断自动续写的纯函数部分。
+ * chatContinuationCore — 输出续写的纯函数部分。
  *
- * 主循环检测 finishReason==='length'（输出被 maxOutputTokens 截断）时，
- * 以「既有产出 + 继续指令」重建流续写。本模块提供：
- *  - 续写轮数上限常量
- *  - 续写消息构造（历史 + 截断产出作为 assistant + 继续指令 user）
- * 抽纯函数便于单测；重建流与事件消费在 ideChatService 主循环。
+ * 覆盖两类续写场景：
+ *  1. max_tokens 截断续写：主循环检测 finishReason==='length' 时，以「既有产出 + 继续指令」重建流续写；
+ *  2. transient 断流续写：流中途被网关/传输层截断（premature close / HTTP2 reset 等）且已有
+ *     已提交可见文本时，以「历史 + 本步半截文本 + 断流续写指令」重建流续跑（不整轮重放，防重复输出）。
+ * 本模块提供续写轮数上限常量、两类续写的消息构造（抽纯函数便于单测）；
+ * 重建流与事件消费在 ideChatService 主循环。
  */
 
 import type { ModelMessage } from 'ai';
@@ -35,4 +36,67 @@ export function buildContinuationMessages(
     // info 继续指令作为 user 消息（触发模型从截断处续写）
     { role: 'user', content: instruction },
   ];
+}
+
+/** transient 断流续写指令基础文案（含「不要重复」约束，防模型整段重述） */
+export const STREAM_DROP_CONTINUE_INSTRUCTION =
+  '连接在你上次输出中途断开：上方文本已在中断处截断（可能停在半句话）。请严格从中断处直接继续输出剩余内容，不要重复、复述或总结已输出内容，不要附加解释。';
+
+/**
+ * 构造断流续写指令（叠加尝试次数，供模型感知剩余预算）
+ * @param attempt 第几次续接（从 1 起）
+ * @param maxAttempts 续接上限
+ */
+export function buildStreamDropContinueInstruction(attempt: number, maxAttempts: number): string {
+  return `${STREAM_DROP_CONTINUE_INSTRUCTION}（第 ${attempt}/${maxAttempts} 次续接）`;
+}
+
+/**
+ * 构造断流续写轮消息：历史 + 已完成步骤产出（prior）+ 本步半截文本（assistant）+ 断流续写指令（user）
+ * 半截文本为空时不追加空 assistant 消息（空消息会被部分 provider 拒绝），
+ * 模型仅凭历史末尾与指令继续。
+ * @param messages 发往模型的历史消息数组（不含本轮产出）
+ * @param priorMessages 本轮已失败流中已完成步骤的产出（error 时通常为空数组）
+ * @param partialStepText 本步已提交但未完成的半截文本
+ * @param instruction 断流续写指令（由 buildStreamDropContinueInstruction 构造）
+ */
+export function buildStreamDropContinueMessages(
+  messages: ModelMessage[],
+  priorMessages: ModelMessage[],
+  partialStepText: string,
+  instruction: string,
+): ModelMessage[] {
+  const partial = partialStepText.trim() ? partialStepText : '';
+  return [
+    ...messages,
+    ...priorMessages,
+    ...(partial ? [{ role: 'assistant' as const, content: partial }] : []),
+    { role: 'user' as const, content: instruction },
+  ];
+}
+
+/** 畸形工具调用续跑上限（每 prompt 上限 3 次，防异常上游无限循环） */
+export const MALFORMED_FUNCTION_CALL_MAX_RETRIES = 3;
+
+/**
+ * 畸形工具调用错误识别（上游以错误码拒绝文本化调用时的错误文本形态）：
+ * 上游拒绝模型把工具调用「写成文本」（Gemini MALFORMED_FUNCTION_CALL 等）——
+ * 调用未执行、无需回滚，保留失败产出并附纠正指令续跑即可。
+ * @param errorText 错误码 + 消息合并文本
+ */
+export function isMalformedFunctionCallError(errorText: string): boolean {
+  return /\bmalformed.?function.?call\b/i.test(errorText);
+}
+
+/** 畸形工具调用纠正指令基础文案（重发原生 function call、禁止文本转述） */
+export const MALFORMED_FUNCTION_CALL_INSTRUCTION =
+  '上一轮的工具调用被上游拒绝：调用是畸形的，未被执行。以文本写出的调用（代码块、call:xxx、tool_code 等）都不是真正的调用。请立刻通过原生 function-calling 接口重新发起原定调用，参数为符合工具 schema 的 JSON 对象；不要输出解释，不要复述。';
+
+/**
+ * 构造畸形工具调用纠正指令（叠加尝试次数）
+ * @param attempt 第几次纠正（从 1 起）
+ * @param maxAttempts 上限
+ */
+export function buildMalformedFunctionCallInstruction(attempt: number, maxAttempts: number): string {
+  return `${MALFORMED_FUNCTION_CALL_INSTRUCTION}（第 ${attempt}/${maxAttempts} 次纠正）`;
 }

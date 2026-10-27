@@ -106,8 +106,8 @@ export function isRetryableOneshotError(error: unknown): boolean {
   if (status === 429) return true;
   if (status !== undefined && status >= 500) return true;
   if (status !== undefined && status >= 400) return false;
-  // info 无状态码时按瞬态文案识别（网络层错误、网关过载等）
-  return /overloaded|rate.?limit|too many requests|timed? ?out|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|network|temporar|unavailable|gateway/i.test(
+  // info 无状态码时按瞬态文案识别（网络层错误、网关过载、200 但应答体非 JSON 的网关抖动等）
+  return /overloaded|rate.?limit|too many requests|timed? ?out|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|network|temporar|unavailable|gateway|invalid json|not valid json|unexpected (?:end|token)|failed to parse/i.test(
     readErrorMessage(error),
   );
 }

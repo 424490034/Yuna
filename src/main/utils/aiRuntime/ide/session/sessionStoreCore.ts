@@ -5,8 +5,6 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 import {
-  isSessionEntry,
-  migrateLegacySessionEntry,
   type BranchSummaryEntry,
   type BudgetTrimEntry,
   type CompactionEntry,
@@ -14,7 +12,17 @@ import {
   type MessageEntry,
   type SessionEntry,
 } from './sessionEntriesCore';
-import { appendEntriesGuarded, readEntries, writeSessionFile, type SessionFileSnapshot } from './sessionJsonlCore';
+import { refBlocksFromParts, type MessageContentBlock } from './sessionMessageBlocksCore';
+import {
+  appendEntriesGuarded,
+  type ParsedSessionHeader,
+  readEntries,
+  rewriteSessionFileMigrated,
+  SESSION_FILE_VERSION,
+  writeSessionFile,
+  type SessionFileSnapshot,
+} from './sessionJsonlCore';
+import { loadValidatedSessionEntries } from './sessionMigrationCore';
 import { aiLogger } from '../../../logger';
 
 // info 迁移/回退使用的消息最小形状（含渲染层附加字段，保证历史回放保真）
@@ -31,6 +39,8 @@ export interface SessionStoreMessage {
   thinking?: string;
   // info 结构化附加字段（图片/文件引用等）
   parts?: unknown[];
+  // info 结构化内容块（可选；旧消息无此字段，读取端按 parts 回退）
+  blocks?: MessageContentBlock[];
   // info 旁注元数据
   meta?: unknown;
   // info 轮次用量锚
@@ -47,8 +57,8 @@ export interface SessionThreadMeta {
   createdAt: number;
 }
 
-// info 存储消息 entry（在 message 基础上保留渲染层附加字段）
-interface StoredMessageEntry extends MessageEntry {
+// info 存储消息 entry（在 message 基础上保留渲染层附加字段；blocks 继承自 MessageEntry）
+export interface StoredMessageEntry extends MessageEntry {
   // info 本轮思考纯文本
   thinking?: string;
   // info 结构化附加字段
@@ -89,6 +99,39 @@ export function sessionFilePath(input: {
   return path.join(input.root, sanitizeSegment(input.workspaceKey), `${sanitizeSegment(input.threadId)}.jsonl`);
 }
 
+// info 单一映射：存储消息 → 存储消息 entry（迁移补链与镜像追加共用，字段映射只维护这一处）
+export function storedEntryFromMessage(input: {
+  // info 待落库消息
+  message: SessionStoreMessage;
+  // info 消息缺 id 时的兜底 entry id
+  fallbackId: string;
+  // info 父 entry id（根为 null）
+  parentId: string | null;
+  // info 时间戳
+  timestamp: number;
+}): StoredMessageEntry {
+  const message = input.message;
+  // info 引用块优先取消息自带 blocks；缺省时由附件引用 parts 派生（引用同一结构，不复制大负载）
+  const blocks = message.blocks ?? refBlocksFromParts(message.parts) ?? undefined;
+  return {
+    id: message.id || input.fallbackId,
+    parentId: input.parentId,
+    timestamp: input.timestamp,
+    kind: 'message',
+    role: message.role as MessageEntry['role'],
+    content: message.content,
+    ...(message.status ? { status: message.status } : {}),
+    // info 思考文本随消息落库，供历史折叠块还原
+    ...(message.thinking ? { thinking: message.thinking } : {}),
+    ...(message.parts ? { parts: message.parts } : {}),
+    ...(blocks ? { blocks } : {}),
+    ...(message.meta !== undefined ? { meta: message.meta } : {}),
+    ...(message.usage !== undefined ? { usage: message.usage } : {}),
+    // info 完整消息原文（无损还原用）
+    raw: message,
+  };
+}
+
 // info 快照消息 → 线性 parentId 链 entries（时间戳按基准 + 序号递增）
 export function buildEntriesFromMessages(
   messages: readonly SessionStoreMessage[],
@@ -97,23 +140,11 @@ export function buildEntriesFromMessages(
   const entries: SessionEntry[] = [];
   let prevId: string | null = null;
   messages.forEach((message, index) => {
+    // info 兜底 id 与既有迁移口径一致（mig-<序号>）
     const id = message.id || `mig-${index}`;
-    const entry: StoredMessageEntry = {
-      id,
-      parentId: prevId,
-      timestamp: baseTimestamp + index,
-      kind: 'message',
-      role: message.role as MessageEntry['role'],
-      content: message.content,
-      ...(message.status ? { status: message.status } : {}),
-      ...(message.thinking ? { thinking: message.thinking } : {}),
-      ...(message.parts ? { parts: message.parts } : {}),
-      ...(message.meta !== undefined ? { meta: message.meta } : {}),
-      ...(message.usage !== undefined ? { usage: message.usage } : {}),
-      // info 完整消息原文（无损还原用）
-      raw: message,
-    };
-    entries.push(entry);
+    entries.push(
+      storedEntryFromMessage({ message, fallbackId: id, parentId: prevId, timestamp: baseTimestamp + index }),
+    );
     prevId = id;
   });
   return entries;
@@ -124,7 +155,9 @@ export function entryToStoreMessage(entry: MessageEntry | CustomMessageEntry): S
   const stored = entry as StoredMessageEntry;
   // info 无损还原：raw 存在时直接返回完整消息原文（含渲染层附加字段）
   if (stored.raw && typeof stored.raw === 'object' && !Array.isArray(stored.raw)) {
-    return stored.raw as SessionStoreMessage;
+    const raw = stored.raw as SessionStoreMessage;
+    // info blocks 补全：旧 raw 镜像早于 blocks 字段时由 entry 层补齐（round-trip 不丢块）；两者并存以 raw 为准
+    return !raw.blocks && stored.blocks ? { ...raw, blocks: stored.blocks } : raw;
   }
   return {
     id: entry.id,
@@ -133,9 +166,81 @@ export function entryToStoreMessage(entry: MessageEntry | CustomMessageEntry): S
     ...(('status' in entry && typeof entry.status === 'string') ? { status: entry.status } : {}),
     ...(stored.thinking ? { thinking: stored.thinking } : {}),
     ...(stored.parts ? { parts: stored.parts } : {}),
+    ...(stored.blocks ? { blocks: stored.blocks } : {}),
     ...(stored.meta !== undefined ? { meta: stored.meta } : {}),
     ...(stored.usage ? { usage: stored.usage } : {}),
   };
+}
+
+// info 回退重挂副本 id 前缀（rea-<原 entry id>；与原 entry 区分防镜像同步误判）
+const REMOUNT_ID_PREFIX = 'rea-';
+
+/**
+ * 构建回退重挂消息副本（sibling 工具结果 → 新 id 存储消息）
+ *
+ * @param entry 待重挂 entry
+ * @returns 新 id 副本；非工具消息 entry 返回 null
+ */
+export function buildRewindRemountMessage(entry: SessionEntry): SessionStoreMessage | null {
+  if (entry.kind !== 'message' || entry.role !== 'tool') {
+    return null;
+  }
+  // info 投影复用 entryToStoreMessage 单一映射（含 blocks/附加字段），仅覆盖重挂 id 前缀
+  const stored = entryToStoreMessage(entry);
+  return {
+    // info 新 id（rea-<原 id>）：与原 entry 区分，镜像同步按 id 去重不会重复追加
+    ...stored,
+    id: `${REMOUNT_ID_PREFIX}${entry.id}`,
+  };
+}
+
+/**
+ * 回退 sibling 重挂：把同批工具结果副本按链追加到分支点之后（新分支保留已完成工作）
+ *
+ * @param input 重挂输入
+ * @returns 追加数量与末条副本 id（零追加时为 null）
+ */
+export async function appendRewindRemounts(input: {
+  // info 会话存储根
+  root: string;
+  // info 线程元数据
+  meta: SessionThreadMeta;
+  // info 线程 id
+  threadId: string;
+  // info 链式追加起点（branch entry id）
+  parentId: string | null;
+  // info 待重挂的同批工具结果 entry
+  entries: readonly SessionEntry[];
+}): Promise<{ appended: number; lastParentId: string | null }> {
+  if (input.entries.length === 0) {
+    return { appended: 0, lastParentId: null };
+  }
+  // info 幂等保护：已存在同 id 副本时跳过，防重复回退产生重复 entry
+  const file = sessionFilePath({ root: input.root, workspaceKey: input.meta.workspaceKey, threadId: input.threadId });
+  const seen = new Set((await readSessionEntries(file)).map((entry) => entry.id));
+  let parentId = input.parentId;
+  let appended = 0;
+  for (const entry of input.entries) {
+    const message = buildRewindRemountMessage(entry);
+    if (!message || seen.has(message.id)) {
+      continue;
+    }
+    const result = await appendMessageEntry({
+      root: input.root,
+      meta: input.meta,
+      threadId: input.threadId,
+      message,
+      parentId,
+    });
+    if (!result.ok) {
+      // info 追加失败即止：重挂属增强语义，失败不阻断回退主流程
+      break;
+    }
+    seen.add(message.id);
+    parentId = result.id;
+    appended += 1;
+  }
+  return { appended, lastParentId: appended > 0 ? parentId : null };
 }
 
 // info 判定压缩提示卡（compaction/budget 的派生投影，非历史消息）
@@ -203,6 +308,39 @@ export async function migrateSnapshotToJsonl(input: {
   return { migrated: true, file };
 }
 
+// info 迁移后回写：旧版会话装载即升级 header 至当前版本（原子替换；无 header 旧文件跳过防覆盖首行）
+async function maybeRewriteMigratedSession(input: {
+  // info 会话文件路径
+  file: string;
+  // info 装载解析出的 header
+  header: ParsedSessionHeader;
+  // info 装载读取时的体积基线
+  expectedSize: number;
+  // info 迁移后的完整 entry 序列
+  entries: readonly SessionEntry[];
+}): Promise<void> {
+  // info 当前/前向版本不回写；无 header 旧文件（首行非 header）禁止回写覆盖
+  if (input.header.version >= SESSION_FILE_VERSION || input.header.threadId === '') {
+    return;
+  }
+  const rewritten = await rewriteSessionFileMigrated({
+    file: input.file,
+    expectedSize: input.expectedSize,
+    meta: {
+      threadId: input.header.threadId,
+      workspaceKey: input.header.workspaceKey,
+      title: input.header.title,
+      createdAt: input.header.createdAt,
+    },
+    entries: input.entries,
+  });
+  if (rewritten) {
+    aiLogger.info(
+      `[ide-agent] 会话版本迁移回写完成: thread=${input.header.threadId}, v${input.header.version}→v${SESSION_FILE_VERSION}`,
+    );
+  }
+}
+
 // info 加载：JSONL 优先，缺失/损坏回退快照
 export async function loadSession(input: {
   // info 会话存储根
@@ -219,14 +357,10 @@ export async function loadSession(input: {
   const file = sessionFilePath({ root: input.root, workspaceKey: input.meta.workspaceKey, threadId: input.threadId });
   try {
     const read = await readEntries(file);
-    const entries: SessionEntry[] = [];
-    for (const raw of read.entries) {
-      const entry = isSessionEntry(raw) ? raw : migrateLegacySessionEntry(raw);
-      if (entry) {
-        entries.push(entry);
-      }
-    }
-    return { messages: entriesToStoreMessages(entries), entries, source: 'jsonl' };
+    // info 装载管线：先版本迁移再载荷校验（旧版会话随后回写当前版本 header）
+    const pipeline = loadValidatedSessionEntries({ headerVersion: read.header.version, rawEntries: read.entries });
+    await maybeRewriteMigratedSession({ file, header: read.header, expectedSize: read.sizeBytes, entries: pipeline.entries });
+    return { messages: entriesToStoreMessages(pipeline.entries), entries: pipeline.entries, source: 'jsonl' };
   } catch {
     // info 磁盘缺失/损坏：回退内存快照
     const snapshot = input.snapshotMessages ?? [];
@@ -271,18 +405,11 @@ async function ensureSessionFile(input: {
   return file;
 }
 
-// info 读取会话文件 entries（缺失/损坏返回空数组）
+// info 读取会话文件 entries（缺失/损坏返回空数组；装载管线：迁移 + 载荷校验）
 export async function readSessionEntries(file: string): Promise<SessionEntry[]> {
   try {
     const read = await readEntries(file);
-    const entries: SessionEntry[] = [];
-    for (const raw of read.entries) {
-      const entry = isSessionEntry(raw) ? raw : migrateLegacySessionEntry(raw);
-      if (entry) {
-        entries.push(entry);
-      }
-    }
-    return entries;
+    return loadValidatedSessionEntries({ headerVersion: read.header.version, rawEntries: read.entries }).entries;
   } catch {
     return [];
   }
@@ -294,13 +421,7 @@ async function readEntriesWithSize(
 ): Promise<{ entries: SessionEntry[]; snapshot: SessionFileSnapshot }> {
   const stat = await fs.stat(file);
   const read = await readEntries(file);
-  const entries: SessionEntry[] = [];
-  for (const raw of read.entries) {
-    const entry = isSessionEntry(raw) ? raw : migrateLegacySessionEntry(raw);
-    if (entry) {
-      entries.push(entry);
-    }
-  }
+  const entries = loadValidatedSessionEntries({ headerVersion: read.header.version, rawEntries: read.entries }).entries;
   return {
     entries,
     // info 版本按原始行数计（与 appendEntriesGuarded 的当前快照同口径）
@@ -499,21 +620,13 @@ export async function appendMessageEntry(input: {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const { entries, snapshot } = await readEntriesWithSize(file);
     const parentId = input.parentId ?? (entries.length > 0 ? entries[entries.length - 1].id : null);
-    const entry: StoredMessageEntry = {
-      id: input.message.id || makeEntryId('msg'),
+    // info 字段映射走 storedEntryFromMessage 单一出口（与迁移补链同构，blocks 随行落库）
+    const entry = storedEntryFromMessage({
+      message: input.message,
+      fallbackId: input.message.id || makeEntryId('msg'),
       parentId,
       timestamp: input.now ? input.now() : Date.now(),
-      kind: 'message',
-      role: input.message.role as MessageEntry['role'],
-      content: input.message.content,
-      ...(input.message.status ? { status: input.message.status } : {}),
-      ...(input.message.thinking ? { thinking: input.message.thinking } : {}),
-      ...(input.message.parts ? { parts: input.message.parts } : {}),
-      ...(input.message.meta !== undefined ? { meta: input.message.meta } : {}),
-      ...(input.message.usage !== undefined ? { usage: input.message.usage } : {}),
-      // info 完整消息原文（无损还原用）
-      raw: input.message,
-    };
+    });
     fallback = { id: entry.id, parentId, ok: false };
     const result = await appendEntriesGuarded({ file, entries: [entry], expected: snapshot });
     if (result.conflict) {

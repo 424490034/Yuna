@@ -31,6 +31,12 @@ function createFakeTransport(): EdgeDebuggerTransport & {
     offMessage: () => {
       /* 无消息回流 */
     },
+    onDetach: () => {
+      /* 无外部 detach */
+    },
+    offDetach: () => {
+      /* 无外部 detach */
+    },
     sent,
   };
 }

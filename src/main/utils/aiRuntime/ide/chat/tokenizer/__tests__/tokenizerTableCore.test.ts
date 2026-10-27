@@ -13,6 +13,8 @@ import path from 'node:path';
 import {
   clearTokenizerTableCache,
   computeFileSha256,
+  findTokenizerTableEntryByTableId,
+  isTokenizerTableProvidedForTableId,
   listTokenizerTableEntries,
   readCachedTokenizerTable,
   resolveTokenizerFamily,
@@ -143,7 +145,7 @@ describe('verifyTokenizerTable · 表校验', () => {
     expect(verifyTokenizerTable(entry)).toEqual({ ok: false, reason: 'missing' });
   });
 
-  it('摘要不匹配判定为 sha256-mismatch', () => {
+  it('摘要不匹配判定为 sha-mismatch', () => {
     process.env[TABLE_DIR_ENV] = workDir;
     const entry = listTokenizerTableEntries()[0];
     writeFileSync(
@@ -151,14 +153,14 @@ describe('verifyTokenizerTable · 表校验', () => {
       'broken-content',
       'utf-8',
     );
-    expect(verifyTokenizerTable(entry)).toEqual({ ok: false, reason: 'sha256-mismatch' });
+    expect(verifyTokenizerTable(entry)).toEqual({ ok: false, reason: 'sha-mismatch' });
   });
 
-  it('未登记摘要时视为校验通过', () => {
+  it('未登记摘要时判定为未验证（不再视为校验通过）', () => {
     process.env[TABLE_DIR_ENV] = workDir;
     const entry = { ...listTokenizerTableEntries()[0], sha256: '' };
     writeFileSync(path.join(workDir, entry.fileName), 'any-content', 'utf-8');
-    expect(verifyTokenizerTable(entry)).toEqual({ ok: true });
+    expect(verifyTokenizerTable(entry)).toEqual({ ok: false, reason: 'table-unverified' });
   });
 
   it('摘要一致时校验通过', () => {
@@ -172,6 +174,40 @@ describe('verifyTokenizerTable · 表校验', () => {
     writeFileSync(path.join(workDir, entry.fileName), 'hello', 'utf-8');
     expect(verifyTokenizerTable(entry)).toEqual({ ok: true });
     expect(filePath).toContain('hashed.txt');
+  });
+});
+
+describe('findTokenizerTableEntryByTableId · 按表 id 查找表项', () => {
+  it('未显式声明 tableId 的族级表以族名作为表 id', () => {
+    expect(findTokenizerTableEntryByTableId('qwen')?.family).toBe('qwen');
+    expect(findTokenizerTableEntryByTableId('deepseek')?.family).toBe('deepseek');
+  });
+
+  it('未登记的表 id 返回 null', () => {
+    expect(findTokenizerTableEntryByTableId('anthropic-claude3')).toBeNull();
+    expect(findTokenizerTableEntryByTableId('anthropic-claude4')).toBeNull();
+    expect(findTokenizerTableEntryByTableId('no-such-table')).toBeNull();
+  });
+});
+
+describe('isTokenizerTableProvidedForTableId · 表 id 就位判定', () => {
+  it('族级表文件就位时判定为已提供', () => {
+    process.env[TABLE_DIR_ENV] = workDir;
+    const entry = listTokenizerTableEntries()[0];
+    writeFileSync(path.join(workDir, entry.fileName), 'content', 'utf-8');
+    expect(isTokenizerTableProvidedForTableId(entry.family)).toBe(true);
+  });
+
+  it('族级表文件缺失时判定为未提供', () => {
+    process.env[TABLE_DIR_ENV] = workDir;
+    const entry = listTokenizerTableEntries()[1];
+    rmSync(path.join(workDir, entry.fileName), { force: true });
+    expect(isTokenizerTableProvidedForTableId(entry.family)).toBe(false);
+  });
+
+  it('版本级表未登记本地表项时判定为未提供（目录声明与实际提供的差异可观测）', () => {
+    expect(isTokenizerTableProvidedForTableId('anthropic-claude3')).toBe(false);
+    expect(isTokenizerTableProvidedForTableId('anthropic-claude4')).toBe(false);
   });
 });
 

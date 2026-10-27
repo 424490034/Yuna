@@ -4,7 +4,7 @@
  * 与「规则」「子代理」「命令」区解耦，供智能体设置页与生态页技能 Tab 共用。
  */
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import type { AgentCustomization, AgentItemOrigin, AgentSkill } from '../../types/agentSettingsTypes';
 import {
@@ -16,6 +16,8 @@ import {
 } from '../../types/agentSettingsTypes';
 import { VoidSelect } from '../common/VoidSelect';
 import { SkillMarketView } from './SkillMarketView';
+import { SkillImportDialog } from './SkillImportDialog';
+import { extractSkillPackageDropPath } from '../../utils/skillImportDrop';
 import {
 	BadgeLike,
 	IconChevDown,
@@ -173,9 +175,11 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 	const skills = useMemo(() => v.skills ?? [], [v]);
 	const [collapsedSkills, setCollapsedSkills] = useState<Set<string>>(new Set());
 	const [diskSkillDeletingId, setDiskSkillDeletingId] = useState<string | null>(null);
-	const [importOpen, setImportOpen] = useState(false);
-	const [importText, setImportText] = useState('');
-	const [importError, setImportError] = useState<string | null>(null);
+	const [importDialogOpen, setImportDialogOpen] = useState(false);
+	const [importDropActive, setImportDropActive] = useState(false);
+	/** 拖拽预填来源（路径 + 是否 zip），弹窗打开时自动选中 */
+	const [importDropSource, setImportDropSource] = useState<{ path: string; isZip: boolean } | null>(null);
+	const importDropTimerRef = useRef<number | null>(null);
 	const [marketOpen, setMarketOpen] = useState(false);
 	const reorderEnabled = libraryFilter === 'all';
 
@@ -258,34 +262,6 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 		patch({ skills: [...skills, skill] });
 	};
 
-	/** 从 SKILL.md 文本导入技能 */
-	const importSkillFromMarkdown = (markdown: string): boolean => {
-		const trimmed = markdown.trim();
-		if (!trimmed.startsWith('---')) return false;
-		const end = trimmed.indexOf('\n---', 3);
-		if (end < 0) return false;
-		const yaml = trimmed.slice(3, end).trim();
-		const body = trimmed.slice(end + 4).trim();
-		const meta: Record<string, string> = {};
-		for (const line of yaml.split('\n')) {
-			const m = line.match(/^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/);
-			if (m) meta[m[1]] = (m[2] ?? '').replace(/^["']|["']$/g, '').trim();
-		}
-		const slug = (meta.slug ?? meta.name ?? 'unnamed').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
-		if (!slug) return false;
-		const skill: AgentSkill = {
-			id: newId(),
-			name: meta.name || slug,
-			slug,
-			description: meta.description || '',
-			content: body,
-			enabled: true,
-			origin: originForNewItem(),
-		};
-		patch({ skills: [...skills, skill] });
-		return true;
-	};
-
 	/** 删除磁盘技能目录 */
 	const deleteDiskSkill = async (s: AgentSkill) => {
 		const rel = s.skillSourceRelPath;
@@ -324,8 +300,47 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 	const editableFiltered = editableSkills.filter((s) => itemMatchesLibraryFilter(s, libraryFilter));
 	const visibleSkillCount = inheritedFiltered.length + pluginFiltered.length + diskFiltered.length + editableFiltered.length;
 
+	const onDragOver = useCallback((e: React.DragEvent) => {
+		e.preventDefault();
+		e.stopPropagation();
+		setImportDropActive(true);
+		if (importDropTimerRef.current) {
+			window.clearTimeout(importDropTimerRef.current);
+		}
+	}, []);
+	const onDragLeave = useCallback((e: React.DragEvent) => {
+		e.preventDefault();
+		e.stopPropagation();
+		if (importDropTimerRef.current) window.clearTimeout(importDropTimerRef.current);
+		importDropTimerRef.current = window.setTimeout(() => setImportDropActive(false), 80);
+	}, []);
+	const onDrop = useCallback(async (e: React.DragEvent) => {
+		e.preventDefault();
+		e.stopPropagation();
+		setImportDropActive(false);
+		if (importDropTimerRef.current) {
+			window.clearTimeout(importDropTimerRef.current);
+			importDropTimerRef.current = null;
+		}
+		try {
+			const { path, isZip } = await extractSkillPackageDropPath(e.dataTransfer);
+			if (!path) return;
+			setMarketOpen(false);
+			setImportDropSource({ path, isZip });
+			setImportDialogOpen(true);
+		} catch {
+			// ignore drop errors
+		}
+	}, []);
+
 	return (
-		<section className="ref-settings-agent-section" aria-labelledby="agent-skills-h">
+		<section
+			className={`ref-settings-agent-section ${importDropActive ? 'ref-settings-agent-section--drop' : ''}`}
+			aria-labelledby="agent-skills-h"
+			onDragOver={onDragOver}
+			onDragLeave={onDragLeave}
+			onDrop={onDrop}
+		>
 			<div className="ref-settings-agent-section-head ref-settings-agent-section-head--wrap">
 				<h2 id="agent-skills-h" className="ref-settings-agent-section-title">
 					{t('agentSettings.skillsTitle')}
@@ -357,7 +372,7 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 						className="ref-settings-agent-new-btn ref-settings-agent-new-btn--secondary"
 						onClick={() => {
 							setMarketOpen((mv) => !mv);
-							setImportOpen(false);
+							setImportDialogOpen(false);
 						}}
 					>
 						{t('agentSettings.skillsMarket')}
@@ -366,9 +381,8 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 						type="button"
 						className="ref-settings-agent-new-btn ref-settings-agent-new-btn--secondary"
 						onClick={() => {
-							setImportOpen((v) => !v);
+							setImportDialogOpen(true);
 							setMarketOpen(false);
-							setImportError(null);
 						}}
 					>
 						{t('agentSettings.skillsImport')}
@@ -395,51 +409,19 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 			{marketOpen && (
 				<SkillMarketView shell={shell} installedSlugs={inheritedSlugs} onInstalled={() => onRefreshGlobalSkills?.()} />
 			)}
-			{importOpen && (
-				<div className="ref-settings-agent-import-box">
-					<label className="ref-settings-field">
-						<span>{t('agentSettings.skillsImportPrompt')}</span>
-						<textarea
-							rows={6}
-							value={importText}
-							onChange={(e) => {
-								setImportText(e.target.value);
-								setImportError(null);
-							}}
-							placeholder="---\nname: My Skill\nslug: my-skill\ndescription: ...\n---\n\n## Steps\n1. ..."
-						/>
-					</label>
-					{importError ? <p className="ref-settings-agent-import-error">{importError}</p> : null}
-					<div className="ref-settings-agent-import-actions">
-						<button
-							type="button"
-							className="ref-settings-agent-new-btn"
-							onClick={() => {
-								if (importSkillFromMarkdown(importText)) {
-									setImportOpen(false);
-									setImportText('');
-									setImportError(null);
-								} else {
-									setImportError(t('agentSettings.skillsImportError') || 'Failed to parse SKILL.md, please check format');
-								}
-							}}
-						>
-							{t('common.confirm')}
-						</button>
-						<button
-							type="button"
-							className="ref-settings-agent-new-btn ref-settings-agent-new-btn--secondary"
-							onClick={() => {
-								setImportOpen(false);
-								setImportText('');
-								setImportError(null);
-							}}
-						>
-							{t('common.cancel')}
-						</button>
-					</div>
-				</div>
-			)}
+			<SkillImportDialog
+				open={importDialogOpen}
+				shell={shell}
+				initialSource={importDropSource}
+				onClose={() => {
+					setImportDialogOpen(false);
+					setImportDropSource(null);
+				}}
+				onImported={() => {
+					onRefreshDiskSkills?.();
+					onRefreshGlobalSkills?.();
+				}}
+			/>
 			{inheritedFiltered.length > 0 ? (
 				<details className="ref-settings-provider-details" style={{ marginBottom: 14 }}>
 					<summary className="ref-settings-provider-summary">

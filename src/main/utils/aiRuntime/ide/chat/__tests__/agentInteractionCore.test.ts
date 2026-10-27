@@ -13,6 +13,12 @@ import {
 	waitUserInput,
 } from '../agentInteractionCore';
 import type { PendingGateEvent } from '../gateResumeCore';
+import {
+	clearAllSessionApprovals,
+	clearSessionApprovals,
+	hasSessionApproval,
+	markApprovalForSession,
+} from '../../../core/tools/approvalSessionMemory';
 
 /** 构造已中止的 AbortSignal */
 function abortedSignal(): AbortSignal {
@@ -560,5 +566,115 @@ describe('gate decision timeout', () => {
 		await expect(promise).resolves.toEqual({ answerText: '', skipped: true });
 		expect(listPendingInteractionsForThread('dto6')).toHaveLength(0);
 		expect(events[1]).toMatchObject({ action: 'remove', kind: 'plan_question' });
+	});
+});
+
+/** approve-for-session 数据面：会话范围决策记忆命中后免审批，会话结束记忆失效 */
+describe('waitToolApproval session scope memory', () => {
+	beforeEach(() => {
+		clearAllSessionApprovals();
+	});
+
+	afterEach(() => {
+		clearAllSessionApprovals();
+	});
+
+	it('scope=session 决策记录记忆键，同会话同类调用免审批直接放行', async () => {
+		const emittedFirst: unknown[] = [];
+		const first = waitToolApproval({
+			threadId: 'sm1',
+			signal: new AbortController().signal,
+			emit: (req) => emittedFirst.push(req),
+			toolName: 'run_command',
+			command: 'pnpm test',
+		});
+		const items = listPendingInteractionsForThread('sm1');
+		expect(items).toHaveLength(1);
+		expect(resolveToolApproval((items[0] as { id: string }).id, true, 'session')).toBe(true);
+		await expect(first).resolves.toBe(true);
+		// info 同会话同类调用（同工具同参数模式）：记忆命中免审批，不 emit 不进快照
+		const emittedSecond: unknown[] = [];
+		const second = waitToolApproval({
+			threadId: 'sm1',
+			signal: new AbortController().signal,
+			emit: (req) => emittedSecond.push(req),
+			toolName: 'run_command',
+			command: 'pnpm test',
+		});
+		await expect(second).resolves.toBe(true);
+		expect(emittedSecond).toHaveLength(0);
+		expect(listPendingInteractionsForThread('sm1')).toHaveLength(0);
+		// info 首次审批卡正常下发过（回归对照）
+		expect(emittedFirst).toHaveLength(1);
+	});
+
+	it('异参数与跨会话不命中，仍走审批卡', async () => {
+		markApprovalForSession('sm2', 'run_command', { command: 'pnpm test' });
+		const emittedOtherArgs: unknown[] = [];
+		const otherArgs = waitToolApproval({
+			threadId: 'sm2',
+			signal: new AbortController().signal,
+			emit: (req) => emittedOtherArgs.push(req),
+			toolName: 'run_command',
+			command: 'pnpm build',
+		});
+		expect(listPendingInteractionsForThread('sm2')).toHaveLength(1);
+		const otherThreadId = (listPendingInteractionsForThread('sm2')[0] as { id: string }).id;
+		expect(resolveToolApproval(otherThreadId, false)).toBe(true);
+		await expect(otherArgs).resolves.toBe(false);
+		expect(emittedOtherArgs).toHaveLength(1);
+		// info 跨会话不命中
+		const crossThread = waitToolApproval({
+			threadId: 'sm3',
+			signal: new AbortController().signal,
+			emit: () => {},
+			toolName: 'run_command',
+			command: 'pnpm test',
+		});
+		expect(listPendingInteractionsForThread('sm3')).toHaveLength(1);
+		const crossId = (listPendingInteractionsForThread('sm3')[0] as { id: string }).id;
+		expect(resolveToolApproval(crossId, false)).toBe(true);
+		await expect(crossThread).resolves.toBe(false);
+	});
+
+	it('once 决策不记录记忆键，同会话同类调用再次挂卡', async () => {
+		const first = waitToolApproval({
+			threadId: 'sm4',
+			signal: new AbortController().signal,
+			emit: () => {},
+			toolName: 'write_file',
+			path: 'a.md',
+		});
+		const items = listPendingInteractionsForThread('sm4');
+		expect(resolveToolApproval((items[0] as { id: string }).id, true)).toBe(true);
+		await expect(first).resolves.toBe(true);
+		const second = waitToolApproval({
+			threadId: 'sm4',
+			signal: new AbortController().signal,
+			emit: () => {},
+			toolName: 'write_file',
+			path: 'a.md',
+		});
+		expect(listPendingInteractionsForThread('sm4')).toHaveLength(1);
+		const secondId = (listPendingInteractionsForThread('sm4')[0] as { id: string }).id;
+		expect(resolveToolApproval(secondId, false)).toBe(true);
+		await expect(second).resolves.toBe(false);
+	});
+
+	it('会话结束记忆失效（clearSessionApprovals）', async () => {
+		markApprovalForSession('sm5', 'run_command', { command: 'pnpm test' });
+		expect(hasSessionApproval('sm5', 'run_command', { command: 'pnpm test' })).toBe(true);
+		clearSessionApprovals('sm5');
+		const after = waitToolApproval({
+			threadId: 'sm5',
+			signal: new AbortController().signal,
+			emit: () => {},
+			toolName: 'run_command',
+			command: 'pnpm test',
+		});
+		expect(listPendingInteractionsForThread('sm5')).toHaveLength(1);
+		const afterId = (listPendingInteractionsForThread('sm5')[0] as { id: string }).id;
+		expect(resolveToolApproval(afterId, false)).toBe(true);
+		await expect(after).resolves.toBe(false);
 	});
 });

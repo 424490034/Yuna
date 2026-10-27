@@ -13,6 +13,15 @@ import { clampProviderOutputTokens } from './requestCompatCore';
 import { sanitizeToolCallHistory } from './toolCallHistoryCore';
 // info 出站凭证脱敏（config 开关，copy-on-write）
 import { redactTextPartsInPrompt } from './credentialRedactionCore';
+// info 原生工具能力剥离（能力位驱动，三条请求构建路径共用）
+import { shouldStripNativeTools, stripNativeToolsFromBody } from './toolCapabilityStrip';
+// info in-band 历史编码（方言声明路径：历史 tool_calls 以文本回放）
+import {
+  encodeHistoryToolCalls,
+  encodeHistoryToolResults,
+} from './dialect/historyEncoder';
+import { isValidToolName } from './dialect/encoder';
+import type { DialectId, DialectToolCall } from './dialect/types';
 
 // info 将 assistant/tool 消息中的输出统一转为字符串
 function stringifyToolOutput(output: unknown): string {
@@ -176,6 +185,7 @@ function buildLiteLLMThinkingBlocks(
 // info capabilities.supportsVision 决定 user 消息是否内联 image_url：视觉模型内联，纯文本模型丢弃图片（仅保留文本）
 // info hasTools 表示本次请求是否带 tools：部分 provider（DeepSeek V4）只在带 tools 时强校验历史思考回传
 // info modelId 用于 LiteLLM thinking_blocks 的签发比对（跨模型签名不透传）
+// info historyDialect 声明 in-band 历史编码方言：历史 tool_calls 以方言文本回放，tool 消息转为 user
 export function toOpenAiMessages(
   prompt: LanguageModelV3Prompt,
   options: {
@@ -185,12 +195,15 @@ export function toOpenAiMessages(
     hasTools?: boolean;
     /** 当前模型 id（签发比对用） */
     modelId?: string;
+    /** in-band 历史编码方言（缺省保持原生 tool_calls 直发） */
+    historyDialect?: DialectId;
   } = {},
 ): Array<Record<string, unknown>> {
-  const { capabilities, hasTools = false, modelId } = options;
+  const { capabilities, hasTools = false, modelId, historyDialect } = options;
   const result: Array<Record<string, unknown>> = [];
 
-  for (const message of prompt) {
+  for (let messageIndex = 0; messageIndex < prompt.length; messageIndex += 1) {
+    const message = prompt[messageIndex]!;
     if (message.role === 'system') {
       result.push({
         role: 'system',
@@ -302,6 +315,25 @@ export function toOpenAiMessages(
         assistantMessage.thinking_blocks = thinkingBlocks;
       }
 
+      if (historyDialect && toolCalls.length > 0) {
+        // info in-band 方言路径：历史调用编码为方言文本并入正文，模型看到与实时流一致的标记
+        const dialectCalls: DialectToolCall[] = toolCalls
+          .filter((call) => isValidToolName(call.function.name))
+          .map((call) => ({
+            name: call.function.name,
+            args: call.function.arguments,
+            valid: true,
+          }));
+        const encoded = encodeHistoryToolCalls(dialectCalls, historyDialect);
+        if (encoded) {
+          assistantMessage.content = assistantMessage.content
+            ? `${String(assistantMessage.content).trimEnd()}\n${encoded}`
+            : encoded;
+        }
+        result.push(assistantMessage);
+        continue;
+      }
+
       if (toolCalls.length > 0) {
         assistantMessage.tool_calls = toolCalls;
       }
@@ -311,6 +343,35 @@ export function toOpenAiMessages(
     }
 
     if (message.role === 'tool') {
+      if (historyDialect) {
+        // info in-band 方言路径：连续 tool 消息合并为一条 user 消息，按方言结果形状渲染
+        const entries: Array<{ name: string; text: string; index: number }> = [];
+        let cursor = messageIndex;
+        while (cursor < prompt.length) {
+          // info 按角色收窄后访问 content（宽联合直访会引入 string 分量）
+          const current = prompt[cursor]!;
+          if (current.role !== 'tool') {
+            break;
+          }
+          for (const part of current.content) {
+            if (part.type !== 'tool-result') {
+              continue;
+            }
+            entries.push({
+              name: part.toolName,
+              text: stringifyToolOutput(part.output),
+              index: entries.length,
+            });
+          }
+          cursor += 1;
+        }
+        messageIndex = cursor - 1;
+        result.push({
+          role: 'user',
+          content: encodeHistoryToolResults(entries, historyDialect),
+        });
+        continue;
+      }
       for (const part of message.content) {
         if (part.type !== 'tool-result') {
           continue;
@@ -497,10 +558,8 @@ function sanitizeBodyWithCapabilities(
     delete body.top_k;
   }
 
-  // info tools 处理：模型不支持 function calling 则移除
-  if (body.tools !== undefined && capabilities.supportsTools === false) {
-    delete body.tools;
-  }
+  // info tools 处理：模型不支持 function calling 则移除 tools 与 tool_choice（能力位驱动共用剥离）
+  stripNativeToolsFromBody(body, capabilities);
 }
 
 // info 构建干净的 chat/completions 请求体，仅保留白名单字段
@@ -511,9 +570,13 @@ export function buildChatCompletionsBody(
   capabilities?: ModelCapabilities,
   streamIncludeUsage = true,
   credentialRedaction = false,
+  historyEncoding?: { dialectId: DialectId },
 ): Record<string, unknown> {
   // info 先解析工具定义：消息投影需据此判定是否强制回传历史思考（DeepSeek 带 tools 时强校验）
   const tools = toOpenAiTools(options.tools);
+  // info in-band 历史编码仅在无原生工具能力时启用（能力位单一判定源，supportsTools=true 原生路径零变化）
+  const inlineDialect =
+    historyEncoding && shouldStripNativeTools(capabilities) ? historyEncoding.dialectId : undefined;
   const body: Record<string, unknown> = {
     model: modelId,
     messages: toOpenAiMessages(
@@ -523,6 +586,7 @@ export function buildChatCompletionsBody(
         capabilities,
         hasTools: tools.length > 0,
         modelId,
+        ...(inlineDialect ? { historyDialect: inlineDialect } : {}),
       },
     ),
     stream,
