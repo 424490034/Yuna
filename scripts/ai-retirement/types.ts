@@ -14,6 +14,39 @@ export interface RealSideEffect {
   kind: string;
 }
 
+// 副作用分类：io 必须为 0，accepted-global 允许存在，review 为未归类待审
+export type SideEffectClass = 'io' | 'accepted-global' | 'review';
+
+// 归类后的真实副作用（附加文件、分类与 callee）
+export interface ClassifiedSideEffect extends RealSideEffect {
+  // 相对仓库根的文件路径
+  file: string;
+  // 分类结果
+  effectClass: SideEffectClass;
+  // 同行 callee（无法匹配时为 null）
+  callee: string | null;
+}
+
+// 单入口副作用分类汇总
+export interface SideEffectSummary {
+  // I/O 类副作用（验收要求为 0）
+  io: ClassifiedSideEffect[];
+  // 已接受的全局副作用
+  acceptedGlobal: ClassifiedSideEffect[];
+  // 未归类副作用（需人工复核）
+  review: ClassifiedSideEffect[];
+}
+
+// 单入口扫描结果（闭包明细 + 副作用分类）
+export interface PanelScanRun {
+  // 入口相对仓库根路径
+  entry: string;
+  // 闭包明细
+  details: PanelImportDetail[];
+  // 副作用分类汇总
+  summary: SideEffectSummary;
+}
+
 // 面板依赖条目（对外接口，字段语义固定）
 export interface PanelImportEntry {
   // 相对仓库根、正斜杠分隔

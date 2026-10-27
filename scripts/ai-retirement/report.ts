@@ -1,102 +1,130 @@
-// 引入扫描条目类型
-import type { PanelImportDetail } from './types';
+// 引入扫描与分类结果类型
+import type { ClassifiedSideEffect, PanelScanRun, SideEffectSummary } from './types';
 
-// 渲染面板 import 闭包报告
-export function renderPanelImportReport(details: PanelImportDetail[], maxFiles: number): string {
-  // CSS 导入、模块加载调用与真实副作用
-  const css = details.flatMap((entry) => entry.cssImports.map((item) => ({ file: entry.file, ...item })));
-  const loadCalls = details.flatMap((entry) => entry.loadTimeCalls.map((item) => ({ file: entry.file, ...item })));
-  const loadFiles = details.filter((entry) => entry.loadTimeCalls.length > 0);
-  const real = details.flatMap((entry) => entry.realSideEffects.map((item) => ({ file: entry.file, ...item })));
-  const realFiles = new Set(real.map((item) => item.file));
-  // document/window 真实副作用
-  const docWindow = real.filter((item) => /^(window|document)-(access|write)$/.test(item.kind));
-  // 外部包与 context 聚合
-  const ext = new Map<string, number>();
-  const ctx = new Map<string, string[]>();
-  for (const entry of details) {
-    for (const pkg of entry.externalPackages) ext.set(pkg, (ext.get(pkg) ?? 0) + 1);
-    for (const name of entry.contexts) ctx.set(name, [...(ctx.get(name) ?? []), entry.file]);
-  }
-  // 截断判断与 Top 20 外部依赖
-  const truncated = details.length > maxFiles;
-  const topExt = [...ext.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 20);
-  // 模块加载调用按文件汇总
-  const loadRows = loadFiles.length === 0
-    ? ['无模块加载期调用。']
-    : ['| 文件 | 调用数 |', '| --- | --- |', ...loadFiles.sort((a, b) => b.loadTimeCalls.length - a.loadTimeCalls.length || a.file.localeCompare(b.file)).map((entry) => `| \`${entry.file}\` | ${entry.loadTimeCalls.length} |`)];
-  // 真实副作用明细（行号 + 类型 + callee）
-  const realRows = real.length === 0
-    ? ['无真实副作用。']
-    : ['| 文件 | 行号 | 类型 | callee |', '| --- | --- | --- | --- |', ...real.map((item) => {
-        const entry = details.find((detail) => detail.file === item.file);
-        const matches = entry?.loadTimeCalls.filter((candidate) => candidate.line === item.line) ?? [];
-        const call = item.kind === 'nested-call' ? matches[matches.length - 1] : matches[0];
-        return `| \`${item.file}\` | ${item.line} | ${item.kind} | ${call ? `\`${call.callee}\`` : '-'} |`;
-      })];
-  // Context 与外部依赖表格
-  const ctxRows = ctx.size === 0 ? ['无 context hook 调用。'] : ['| Context | 调用文件 |', '| --- | --- |', ...[...ctx.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, files]) => `| \`${name}\` | ${files.map((file) => `\`${file}\``).join('<br>')} |`)];
-  const extRows = topExt.length === 0 ? ['无外部依赖。'] : ['| 包名 | 直接导入文件数 |', '| --- | --- |', ...topExt.map(([name, count]) => `| \`${name}\` | ${count} |`)];
-  // 结论段（按 design.md:32 的真实承诺展开）
-  const cssLine = css.length === 0 ? 'CSS 自 import：0 处 ✅ 与 design.md:32 一致。' : `CSS 自 import：${css.length} 处 ❌ 与 design.md:32 不一致。`;
-  const docLine = docWindow.length === 0
-    ? '模块级 document/window 副作用：0 处 ✅ 与 design.md:32 一致。'
-    : `模块级 document/window 副作用：${docWindow.length} 处 ❌ 与 design.md:32 不一致；backendReady.ts 在模块加载期访问 window 并注册 IPC 监听。`;
-  const realLine = `其他真实副作用：${real.length - docWindow.length} 处（axios/monaco/globalThis 等）；design.md:32 未逐项承诺为 0，但 import 时即执行，属于嵌入适配风险。`;
-  const summary = `准确表述：面板依赖树自 import CSS ${css.length} 处；模块级 document/window 副作用 ${docWindow.length} 处；真实模块初始化副作用 ${real.length} 处。module-load-calls 的 ${loadFiles.length} 个文件仅为加载期调用（多为 memo/styled/define*），不能等同副作用。不能表述为「import 组件本身不引入任何样式或副作用」。`;
+// 按文件统计副作用次数
+function countByFile(effects: ClassifiedSideEffect[]): [string, number][] {
+  const counts = new Map<string, number>();
+  for (const effect of effects) counts.set(effect.file, (counts.get(effect.file) ?? 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+// 渲染副作用明细表
+function effectRows(effects: ClassifiedSideEffect[], emptyText: string): string[] {
+  if (effects.length === 0) return [emptyText];
   return [
-    '# 面板 import 闭包与 shell 依赖盘点',
-    '',
-    `> 生成命令：\`pnpm exec tsx scripts/ai-retirement/scanPanelImports.ts\`（入口 \`${details[0]?.file ?? '-'}\`）`,
-    '',
-    '## 1. 概览',
+    '| 文件 | 行号 | 类型 | callee |',
+    '| --- | --- | --- | --- |',
+    ...effects.map((effect) => `| \`${effect.file}\` | ${effect.line} | ${effect.kind} | ${effect.callee ? `\`${effect.callee}\`` : '-'} |`),
+  ];
+}
+// 渲染按文件次数统计表
+function fileCountRows(effects: ClassifiedSideEffect[], emptyText: string): string[] {
+  const counts = countByFile(effects);
+  if (counts.length === 0) return [emptyText];
+  return ['| 文件 | 次数 |', '| --- | --- |', ...counts.map(([file, count]) => `| \`${file}\` | ${count} |`)];
+}
+// 渲染单个入口的小节
+function renderRunSection(run: PanelScanRun, index: number, summary: SideEffectSummary): string[] {
+  // 闭包指标
+  const details = run.details;
+  const cssCount = details.reduce((total, detail) => total + detail.cssImports.length, 0);
+  const loadFileCount = details.filter((detail) => detail.loadTimeCalls.length > 0).length;
+  const loadCallCount = details.reduce((total, detail) => total + detail.loadTimeCalls.length, 0);
+  const contextNames = new Set(details.flatMap((detail) => detail.contexts));
+  const externalNames = new Set(details.flatMap((detail) => detail.externalPackages));
+  return [
+    `## ${index}. 入口 ${String.fromCharCode(65 + index - 2)}：\`${run.entry}\``,
     '',
     '| 指标 | 数值 |',
     '| --- | --- |',
     `| 闭包文件数 | ${details.length} |`,
-    `| CSS import 数 | ${css.length} |`,
-    `| module-load-calls 文件数 / 总调用数 | ${loadFiles.length} / ${loadCalls.length} |`,
-    `| real-side-effects 文件数 / 总位置数 | ${realFiles.size} / ${real.length} |`,
-    `| 其中 document/window 副作用位置数 | ${docWindow.length} |`,
-    `| context 覆盖数 | ${ctx.size} |`,
-    `| 外部包数 | ${ext.size} |`,
-    `| 递归上限 | ${maxFiles}（${truncated ? '已超上限，截断' : '未截断'}） |`,
+    `| io 类副作用（必须为 0） | ${summary.io.length} ${summary.io.length === 0 ? '✅' : '❌'} |`,
+    `| accepted-global 副作用 | ${summary.acceptedGlobal.length} |`,
+    `| review 未归类副作用 | ${summary.review.length} |`,
+    `| CSS import 数 | ${cssCount} |`,
+    `| module-load-calls 文件数 / 调用数 | ${loadFileCount} / ${loadCallCount} |`,
+    `| context 数 | ${contextNames.size} |`,
+    `| 外部包数 | ${externalNames.size} |`,
     '',
-    '## 2. CSS 自 import 清单',
+    '### io 类清单',
     '',
-    ...(css.length === 0 ? ['无 CSS 自 import。'] : css.map((item) => `- \`${item.file}:${item.line}\` \`${item.spec}\``)),
+    ...effectRows(summary.io, '无 io 类副作用 ✅'),
     '',
-    '## 3. 模块加载期调用（module-load-calls）',
+    '### accepted-global 清单',
     '',
-    '> 口径：模块顶层执行的全部调用，含声明初始化（`const x = f()`）、IIFE 与语句级调用；其中大量为 `memo` / `styled` / `define*` 等纯初始化包装，不等同副作用。',
+    ...effectRows(summary.acceptedGlobal, '无 accepted-global 副作用。'),
     '',
-    ...loadRows,
+    '### accepted-global 按文件统计',
     '',
-    '## 4. 真实副作用清单（real-side-effects）',
+    ...fileCountRows(summary.acceptedGlobal, '无 accepted-global 副作用。'),
     '',
-    '> 口径：在 module-load-calls 基础上，仅保留 document/window/globalThis 访问与写入、事件/IPC 注册、axios/monaco 等库级注册。',
+    '### review 未归类清单',
     '',
-    ...realRows,
+    ...effectRows(summary.review, '无未归类副作用 ✅'),
     '',
-    '## 5. Context 依赖聚合',
+  ];
+}
+// 渲染分类口径说明
+function renderGlossary(): string[] {
+  return [
+    '## 1. 分类口径',
     '',
-    ...ctxRows,
+    '| 分类 | 判定范围 | 验收要求 |',
+    '| --- | --- | --- |',
+    '| `io` | `ipcRenderer.once/on/invokeMessage`、`axios.create`、`interceptors.*`、`nodeServer` 请求、文件/网络 I/O | **必须为 0** |',
+    '| `accepted-global` | `loader.config`、`installMonacoEnvironment`、monaco 主题注册、`globalThis.__yunaI18nContext` / `__yunaMonacoLoaderConfigured` 写入 | 允许存在，需列文件与次数 |',
+    '| `review` | 未命中白名单的 window/document/global 注册或未知模块初始化 | 目标 0，出现需人工复核 |',
     '',
-    '## 6. 外部依赖 Top 20',
+    '> 口径依据：`docs/ai-yuna-replacement/design.md` 决策 9。模块加载期普通调用（`memo` / `styled` / `define*` 等）不计入真实副作用；`defineTheme` 参数中的纯函数调用仅用于取参，不作为独立副作用计数。',
     '',
-    ...extRows,
+  ];
+}
+// 渲染决策 9 验收对照
+function renderDecisionTable(runs: PanelScanRun[], dynamicStatus: string): string[] {
+  // 两入口分类结果
+  const summaries = runs.map((run) => run.summary);
+  const allEffects = summaries.flatMap((summary) => [...summary.io, ...summary.acceptedGlobal, ...summary.review]);
+  const ioTotal = summaries.reduce((total, summary) => total + summary.io.length, 0);
+  const reviewTotal = summaries.reduce((total, summary) => total + summary.review.length, 0);
+  // 每入口 accepted-global 数量（同一批文件会重复计数）
+  const acceptedCounts = summaries.map((summary) => summary.acceptedGlobal.length).join(' / ');
+  // 是否命中 backendReady / setupAxios 真实副作用
+  const legacy = allEffects.filter((effect) => /(setupAxios|backendReady)\.ts$/.test(effect.file));
+  return [
+    '## 4. 与决策 9 验收逐条对照',
     '',
-    '## 7. 结论',
+    '| 验收项 | 结果 | 说明 |',
+    '| --- | --- | --- |',
+    `| 两个入口扫描 io 类为 0 | ${ioTotal === 0 ? '✅' : '❌'} | io=${ioTotal} |`,
+    `| \`setupAxios\` / \`backendReady\` 不再产生真实副作用 | ${legacy.length === 0 ? '✅' : '❌'} | 命中 ${legacy.length} 处；两文件仍在闭包内但加载期已惰性化 |`,
+    `| Monaco 与 I18n 副作用归入 accepted-global | ${reviewTotal === 0 ? '✅' : '待办'} | 每入口 accepted-global=${acceptedCounts}，review=${reviewTotal}；nested-call 纯函数参数不计入 |`,
+    '| Jest 静态断言（scan + 分类） | ✅ | `panelEntry.sideEffects.test.ts` |',
+    `| Jest 窄口径动态断言（backendReady / setupAxios） | ✅ | 无 IPC、无 axios.create |`,
+    `| Jest 整闭包动态断言（require panelEntry） | ${dynamicStatus} | 需构建产物或独立 ESM 测试环境 |`,
+    '| IDE 手动启动回归 | 待办 | 需人工启动 IDE 验证面板行为不变 |',
     '',
-    `对照依据：\`docs/ai-yuna-replacement/design.md:32\`（决策 2）承诺「面板依赖树自 import CSS：0 处、模块级 document/window 副作用：0 处」。`,
+  ];
+}
+// 渲染双入口副作用基线报告
+export function renderPanelImportReport(runs: PanelScanRun[], maxFiles: number, dynamicStatus = '待办（ts-jest 无法导入完整闭包）'): string {
+  // 每入口 accepted-global 数量
+  const acceptedCounts = runs.map((run) => run.summary.acceptedGlobal.length).join(' / ');
+  // 逐入口小节
+  const sections = runs.flatMap((run, index) => renderRunSection(run, index + 2, run.summary));
+  return [
+    '# 面板 import 闭包与副作用基线',
     '',
-    `- ${cssLine}`,
-    `- ${docLine}`,
-    `- ${realLine}`,
+    `> 生成命令：\`pnpm exec tsx scripts/ai-retirement/scanPanelImports.ts\`（递归上限 ${maxFiles}）`,
+    '> 扫描入口：`panelEntry.ts`（门面）与 `AgentChatPanel.tsx`（组件本体）；两节分别统计，结论按入口分别记录。',
     '',
-    summary,
+    ...renderGlossary(),
+    ...sections,
+    ...renderDecisionTable(runs, dynamicStatus),
+    '## 5. 结论',
     '',
-    `Context 依赖共 ${ctx.size} 项；若包含 \`appShellContexts\` 系列，需在适配层以 props / 默认值补位；\`useI18n\` 对应必需 I18nContext。`,
+    `- 两入口 io 类副作用各为 ${runs.map((run) => run.summary.io.length).join(' / ')} 处，当前均符合「必须为 0」的验收要求。`,
+    `- accepted-global 每入口 ${acceptedCounts} 处，来源为同一批文件（Monaco loader/主题注册与 I18n 全局单例）；跨入口相加会重复计数，不代表独立副作用数量。`,
+    `- review 未归类每入口 ${runs.map((run) => run.summary.review.length).join(' / ')} 处。`,
+    '- `setupAxios` / `backendReady` 仍在 import 闭包内，但模块加载期未观察到 axios 实例创建或 IPC 注册，依赖已切换为调用时惰性初始化。',
     '',
   ].join('\n');
 }

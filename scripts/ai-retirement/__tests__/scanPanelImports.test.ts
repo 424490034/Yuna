@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 // 引入待验证的扫描入口
 import { scan } from '../scanPanelImports';
+// 引入副作用分类汇总
+import { summarizeSideEffects } from '../classify';
 
 // 临时目录列表，用于测试结束后清理
 const tempDirs: string[] = [];
@@ -154,5 +156,33 @@ describe('scan', () => {
     expect(item?.sideEffects).toContain('top-level-window');
     expect(item?.sideEffects).toContain('top-level-exec');
     expect(item?.loadTimeCalls.map((call) => call.callee)).toEqual(expect.arrayContaining(['axios.create', 'getBaseURL', 'window.addEventListener']));
+  });
+
+  // 模块顶层 I/O 风险调用不得被静默丢弃
+  it('模块顶层 ensure/wait/axiosInstance 调用落入 review 或 io', () => {
+    const dir = createProjectDir();
+    const entry = writeSource(dir, 'a.ts', ['ensureBackendReady();', 'ensureAxios();', 'axiosInstance.get();', 'waitBackendReady();', 'export const a = 1;'].join('\n'));
+    const summary = summarizeSideEffects(scan(entry));
+    expect(summary.io.length + summary.review.length).toBeGreaterThan(0);
+    expect(summary.io.map((effect) => effect.kind)).toContain('axios-instance-call');
+    expect(summary.review.map((effect) => effect.callee)).toEqual(expect.arrayContaining(['ensureBackendReady', 'ensureAxios', 'waitBackendReady']));
+  });
+
+  // defineTheme 参数中的非白名单嵌套调用必须落 review
+  it('defineTheme 参数中的未知 I/O 调用不被判为 accepted-global', () => {
+    const dir = createProjectDir();
+    const entry = writeSource(dir, 'a.ts', ["const theme = defineTheme('x', doSomethingWithIo());", 'export const a = theme;'].join('\n'));
+    const summary = summarizeSideEffects(scan(entry));
+    expect(summary.acceptedGlobal.some((effect) => effect.kind === 'nested-call')).toBe(false);
+    expect(summary.review.some((effect) => effect.kind === 'nested-call' && effect.callee === 'doSomethingWithIo')).toBe(true);
+  });
+
+  // defineTheme 参数中的白名单纯函数不计入独立副作用
+  it('defineTheme 参数中的白名单纯函数不重复计数', () => {
+    const dir = createProjectDir();
+    const entry = writeSource(dir, 'a.ts', ["const theme = defineTheme('x', buildVoidThemeData('dark'));", 'export const a = theme;'].join('\n'));
+    const summary = summarizeSideEffects(scan(entry));
+    expect(summary.acceptedGlobal.map((effect) => effect.kind)).toEqual(['theme-register']);
+    expect(summary.review).toHaveLength(0);
   });
 });

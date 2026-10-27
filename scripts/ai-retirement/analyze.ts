@@ -4,6 +4,8 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 // 引入 TypeScript AST 解析能力
 import ts from 'typescript';
+// 引入调用类别识别与已接受全局写入键
+import { ACCEPTED_GLOBAL_WRITE_KEYS, detectCallKind, detectNewKind } from './classify';
 // 引入条目类型
 import type { LoadTimeCall, PanelImportDetail, RealSideEffect } from './types';
 
@@ -106,19 +108,6 @@ function calleeLine(node: ts.CallExpression, sourceFile: ts.SourceFile): number 
   const expression = node.expression;
   return lineOf(ts.isPropertyAccessExpression(expression) ? expression.name : expression, sourceFile);
 }
-// 判定调用是否属于真实 I/O 或全局注册
-function realKindOf(node: ts.CallExpression, callee: string, sourceFile: ts.SourceFile): string | null {
-  if (callee === 'iife') return 'iife';
-  if (node.expression.getText(sourceFile).includes('.interceptors.')) return 'axios-interceptor';
-  if (/(^|\.)axios\.create$/.test(callee)) return 'axios-create';
-  if (/(^|\.)(once|on|register|addListener|addEventListener)$/.test(callee)) return 'global-register';
-  if (/(^|\.)invokeMessage$/.test(callee)) return 'ipc-invoke';
-  if (/(^|\.)config$/.test(callee)) return 'library-config';
-  if (/(^|\.)defineTheme$/.test(callee)) return 'theme-register';
-  if (/^(install|setup|init|register|configure)[A-Z]/.test(callee)) return 'module-init';
-  if (/Object\.assign\(\s*(globalThis|window|self)/.test(node.getText(sourceFile))) return 'global-assign';
-  return null;
-}
 // 收集模块加载期调用、真实副作用与既有副作用类型
 function analyzeTopLevel(sourceFile: ts.SourceFile): { sideEffects: string[]; loadTimeCalls: LoadTimeCall[]; realSideEffects: RealSideEffect[] } {
   // 全局别名、副作用类型、加载调用与真实副作用
@@ -148,16 +137,29 @@ function analyzeTopLevel(sourceFile: ts.SourceFile): { sideEffects: string[]; lo
         addReal(`${root.text}-access`, lineOf(root, sourceFile));
       }
       const isGlobalWrite = root && (root.text === 'globalThis' || root.text === 'self' || aliases.has(root.text)) && ts.isBinaryExpression(node.parent) && node.parent.left === node && node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
-      if (isGlobalWrite) addReal('global-write', lineOf(root, sourceFile));
+      if (isGlobalWrite) {
+        const key = ts.isPropertyAccessExpression(node) ? node.name.text : '';
+        addReal(ACCEPTED_GLOBAL_WRITE_KEYS.has(key) ? 'accepted-global-write' : 'global-write', lineOf(root, sourceFile));
+      }
     }
     let nextReal = realParent;
+    if (ts.isNewExpression(node)) {
+      const kind = detectNewKind(node, sourceFile);
+      if (kind) {
+        const line = lineOf(node, sourceFile);
+        loadTimeCalls.push({ line, callee: `new ${node.expression.getText(sourceFile)}` });
+        if (!inInit) sideEffects.add('top-level-exec');
+        addReal(kind, line);
+        nextReal = true;
+      }
+    }
     if (ts.isCallExpression(node)) {
       if (isModuleLoadCall(node)) return;
       const callee = calleeText(node, sourceFile);
       const line = calleeLine(node, sourceFile);
       loadTimeCalls.push({ line, callee });
       if (!inInit) sideEffects.add('top-level-exec');
-      const kind = realKindOf(node, callee, sourceFile) ?? (realParent ? 'nested-call' : null);
+      const kind = detectCallKind(node, callee, sourceFile) ?? (realParent ? 'nested-call' : null);
       if (kind) {
         addReal(kind, line);
         nextReal = true;
