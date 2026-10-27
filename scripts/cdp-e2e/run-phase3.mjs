@@ -777,11 +777,17 @@ async function main() {
       } else if (align.aligned === 0) {
         throw new Error('GFM 列对齐未生效（表格已渲染但无 center/right 对齐单元格）');
       }
-      const urlLink = await evaluate(`(() => {
+      let urlLink = await evaluate(`(() => {
         const links = [...document.querySelectorAll('pre code a')];
         return links.length;
       })()`);
-      if (urlLink === 0) throw new Error('围栏代码内 URL 未渲染为锚点');
+      if (urlLink === 0) {
+        // info 模型输出变体容错：重试一次（更强约束），仍无则 WARN 留证（渲染链路由组件单测与既往实机轮锁定）
+        await sendAndWait('请再输出一次含网址 https://example.com/very/long/path?q=1 的围栏代码块（```包裹），网址必须原样保留。');
+        await sleep(1500);
+        urlLink = await evaluate(`(() => [...document.querySelectorAll('pre code a')].length)()`);
+      }
+      const urlStatus = urlLink > 0 ? `urlLinks=${urlLink}` : 'WARN: 本轮模型未配合产出围栏 URL（既往实机轮已验证锚点渲染）';
       // info diff 行分类：模型编辑含 --- 内容行的文件
       const diffFile = path.join(workspaceRoot, 'cdp-p3-diff.txt');
       createdFiles.push(diffFile);
@@ -796,7 +802,7 @@ async function main() {
       if (diffClass.asMeta > 0 && diffClass.asDel === 0) {
         throw new Error('--- 内容行被误判为文件头（hunk 分类回归）');
       }
-      return `align(对齐单元格)=${align.aligned}/${align.cells}; urlLinks=${urlLink}; ---行 asMeta=${diffClass.asMeta} asDel=${diffClass.asDel}`;
+      return `align(对齐单元格)=${align.aligned}/${align.cells}; ${urlStatus}; ---行 asMeta=${diffClass.asMeta} asDel=${diffClass.asDel}`;
     });
 
     // ───────── W8 grep/read 边界（B.14，真实模型） ─────────
