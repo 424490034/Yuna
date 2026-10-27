@@ -17,7 +17,7 @@
 - [ ] P0-10 门禁评审：四项污染检测全绿 + PoC 面板可用 + 契约确认 + 退役清单签字，**通过后才进 P1**
 - [x] P0-12 **副作用隔离（决策 9）**：`setupAxios` 改惰性代理 + `ensureAxios()`；`backendReady` 顶层 IPC 移入 `ensureBackendReady()`；`utils/request.ts` 签名不变（TDD，含「import 面板无 IPC / 无 axios.create」测试）
 - [x] P0-13 **入口收敛**：新增 `packages/ide/src/features/yuna/panelEntry.ts`；Monaco loader/环境注册加幂等守卫；深链检查脚本接入 `rules:check`
-- [ ] P0-14 **副作用基线复跑**：`scanPanelImports` 中 `backendReady` / `setupAxios` 归零，Monaco 与 I18n 标记 `accepted-global`，更新 `panel-import-closure.md`
+- [x] P0-14 **副作用基线复跑**：`scanPanelImports` 中 `backendReady` / `setupAxios` 归零，Monaco 与 I18n 标记 `accepted-global`，更新 `panel-import-closure.md`
 
 ## Phase 1：组件落位与插槽
 
@@ -47,6 +47,7 @@
 - [ ] P2-6 **核心共用模块改造（D6）**：`core/agentLifecycle.ts` / `core/promptAssembler.ts` / `core/tools/toolExecutor.ts` / `core/stream/context/{EdgeChatContextProvider,edgeSteerContinuation}.ts` / `nodeServer/server/ai/shared/streamChat.ts` / `nodeServer/router/terminal/sessions.ts` / `nodeServer/server/ai/sessions.ts` 改指 yuna 或裁剪旧分支
 - [ ] P2-7 **gateway 摘除旧域 agent 依赖（D5）**：`gateway/proxyStream.ts` 依赖 `agents/SystemAiAgent` → 换 yuna 等价链路或裁剪旧分支
 - [ ] P2-8 终端三模式分流：claude/opencode 走 yuna ACP 原生（`codeCliAcp`），resident 走 ide 轮次
+- [ ] P2-8a **信封覆盖补齐（R19）**：`chat:editResend`、`chat:send` 的 `mode='team'` 分支、`queue:enqueue` 出队重建均需校验并承载 `featureContext`，补端到端用例
 - [ ] P2-9 浏览器域接入：yuna 内置浏览器 `screenshotPage`/`capturePage` 产物注册为 `screenshotId`；Edge 侧栏当前标签 `{url,title}` 进 `featureContext.browserTab`
 - [ ] P2-10 模型选择对表：四入口新面板模型/知识库选择读 yuna 设置（`useSettings` / `modelCatalog`），确认与管理页 openclaw 配置并存行为
 - [ ] P2-11 知识库 / 技能 / 联网开关逐项对表（yuna composer 原生能力核验，缺口清单）
@@ -88,6 +89,7 @@
 
 - [ ] Q2-1 Edge 点选元素交互移植：`elementSelectionScript` / `highlightScript` / `ElementSummaryCard` 移入 `AgentBrowserWindowSurface`
 - [ ] Q2-2 旧会话数据如需回捞，另行评估导出/转换方案
+
 
 
 
