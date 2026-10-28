@@ -163,6 +163,8 @@ export function useStreamingChatControls(runtime: {
   currentId: string | null;
   composerMode: string;
   currentThreadModelId?: string;
+  // info 宿主常驻知识库选择
+  selectedKnowledgeBaseIds?: number[];
   beginStream: (id: string) => number;
   // info 编辑重发锚点（null 表示普通发送）
   resendFromUserIndex?: number | null;
@@ -182,6 +184,8 @@ export function useStreamingChatControls(runtime: {
         modeOverride?: string;
         modelIdOverride?: string;
         segments?: YunaPanelSendSegments;
+        // info 按轮联网开关
+        webSearch?: boolean;
       },
     ) => {
       const rt = runtimeRef.current;
@@ -191,6 +195,16 @@ export function useStreamingChatControls(runtime: {
       }
       // info 结构化片段按真实序列化契约编码成 parts + 知识库 id
       const structured = buildStubStructuredSendPayload(opts?.segments);
+      // info 宿主常驻选择与内联 chip 合并去重
+      const baseIds = Array.from(
+        new Set([
+          ...(rt.selectedKnowledgeBaseIds ?? []),
+          ...(structured.knowledgeBaseIds ?? []),
+        ]),
+      );
+      const knowledgeBaseIds = baseIds.length > 0 ? baseIds : undefined;
+      const webSearchOption =
+        opts?.webSearch !== undefined ? { webSearch: opts.webSearch } : {};
       // info 发送模型解析顺序：显式模型 > 线程级模型（与真实发送契约同源）
       const effectiveModelId = (opts?.modelIdOverride || rt.currentThreadModelId || '').trim();
       const resendIdx = rt.resendFromUserIndex;
@@ -203,6 +217,8 @@ export function useStreamingChatControls(runtime: {
           text,
           mode: opts?.modeOverride ?? rt.composerMode,
           ...structured,
+          ...(knowledgeBaseIds ? { knowledgeBaseIds } : {}),
+          ...webSearchOption,
           ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
           streamNonce: rt.beginStream(threadId),
         })) as { ok?: boolean; error?: string } | undefined;
@@ -218,6 +234,8 @@ export function useStreamingChatControls(runtime: {
         text,
         mode: opts?.modeOverride ?? rt.composerMode,
         ...structured,
+        ...(knowledgeBaseIds ? { knowledgeBaseIds } : {}),
+        ...webSearchOption,
         ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
         streamNonce,
       });

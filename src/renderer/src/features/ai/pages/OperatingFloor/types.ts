@@ -15,6 +15,12 @@ export interface OperatingFloorChatParams {
   t?: YunaPanelProps['t'];
   // info 默认线程工作区根（自动建会时使用）
   workspaceRoot?: string;
+  // info 已安装的平台壳（缺省时自动安装）
+  shell?: OperatingFloorYunaShell;
+  // info 宿主常驻的知识库选择（发送时与内联 chip 合并去重）
+  selectedKnowledgeBaseIds?: number[];
+  // info 按轮联网开关（缺省保持既有工具面）
+  webSearch?: boolean;
   // info 交互门降级文案中的面板名称
   panelLabel?: string;
 }
@@ -50,6 +56,16 @@ export interface OperatingFloorThreadActionsParams {
   threadsApi: YunaEmbeddedThreadsApi;
   // info 当前项目根（重命名/删除时作为作用域透传）
   workspaceRoot?: string | null;
+}
+
+// info 工作区右键菜单定位与选中路径
+export interface OperatingFloorWorkspaceMenu {
+  // info 菜单目标工作区（空=关闭）
+  path: string | null;
+  // info 菜单顶部坐标
+  top: number;
+  // info 菜单左侧坐标
+  left: number;
 }
 
 // info 线程动作输出

@@ -24,16 +24,26 @@ const fallbackTranslate: NonNullable<OperatingFloorChatParams['t']> = (key) => k
 export function useOperatingFloorChat(
   params: OperatingFloorChatParams = {},
 ): OperatingFloorChatResult {
-  const { t = fallbackTranslate, workspaceRoot, panelLabel } = params;
+  const {
+    t = fallbackTranslate,
+    workspaceRoot,
+    shell: providedShell,
+    selectedKnowledgeBaseIds,
+    webSearch,
+    panelLabel,
+  } = params;
 
-  // info 平台壳：主窗口首次使用即安装（幂等），提供 threads/chat 真实通道
+  // info 平台壳：宿主已注入时直接复用，否则安装主窗口壳（幂等）
   const shell = useMemo<OperatingFloorYunaShell | undefined>(() => {
+    if (providedShell) {
+      return providedShell;
+    }
     if (typeof window === 'undefined') {
       return undefined;
     }
     installPlatformYunaShell();
     return window.yunaShell;
-  }, []);
+  }, [providedShell]);
 
   // info app 信封壳：仅 chat/queue 通道注入 featureType=app，其余通道原样透传
   const envelopeShell = useMemo(
@@ -57,6 +67,8 @@ export function useOperatingFloorChat(
     ensureThread: threadsApi.ensureThread,
     t,
     workspaceRoot,
+    selectedKnowledgeBaseIds,
+    webSearch,
     panelLabel,
   });
 
@@ -115,8 +127,10 @@ export function useOperatingFloorChat(
       currentThreadModelId: threadsApi.currentThreadModelId,
       setCurrentThreadModelId: threadsApi.setCurrentThreadModelId,
       composerMode: session.composerMode,
+      selectedKnowledgeBaseIds,
     }),
     [
+      selectedKnowledgeBaseIds,
       session.composerMode,
       session.lastTurnUsage,
       session.onRetryFailedAssistant,

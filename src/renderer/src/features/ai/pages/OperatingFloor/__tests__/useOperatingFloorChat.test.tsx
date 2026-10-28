@@ -92,4 +92,42 @@ describe('useOperatingFloorChat', () => {
     expect(payload.modelId).toBe('model-1');
     expect(payload.featureType).toBe('app');
   });
+
+  it('发送透传常驻知识库选择与按轮联网开关', async () => {
+    const { result } = renderHook(() =>
+      useOperatingFloorChat({
+        t: (key) => key,
+        selectedKnowledgeBaseIds: [12, 13],
+        webSearch: true,
+      }),
+    );
+
+    await waitFor(() => expect(result.current.threadsApi.threads.currentId).toBe('t1'));
+
+    await act(async () => {
+      await result.current.source.sendMessage('带知识库', 'model-1');
+    });
+
+    const call = invoke.mock.calls.find(([channel]) => channel === 'chat:send');
+    const payload = call?.[1] as Record<string, unknown>;
+    expect(payload.knowledgeBaseIds).toEqual([12, 13]);
+    expect(payload.webSearch).toBe(true);
+    expect(result.current.native.selectedKnowledgeBaseIds).toEqual([12, 13]);
+  });
+
+  it('联网开关显式关闭时按轮下发 false', async () => {
+    const { result } = renderHook(() =>
+      useOperatingFloorChat({ t: (key) => key, webSearch: false }),
+    );
+
+    await waitFor(() => expect(result.current.threadsApi.threads.currentId).toBe('t1'));
+
+    await act(async () => {
+      await result.current.source.sendMessage('不联网');
+    });
+
+    const call = invoke.mock.calls.find(([channel]) => channel === 'chat:send');
+    const payload = call?.[1] as Record<string, unknown>;
+    expect(payload.webSearch).toBe(false);
+  });
 });
