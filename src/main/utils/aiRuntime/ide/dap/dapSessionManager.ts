@@ -8,7 +8,6 @@
  * - 反向 runInTerminal 直接拉起终端命令并返回进程号。
  */
 
-import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { startDapSession, type DapHostSession, type DapRequestOptions } from './dapHost';
@@ -18,6 +17,12 @@ import {
   selectAttachAdapter,
   selectLaunchAdapter,
 } from './dapConfigCore';
+import { startDapSocketSession } from './dapSocketCore';
+import {
+  installDapReverseRequestHandlers,
+  runDapTerminalProgram,
+} from './dapReverseRequestCore';
+import { fetchDapVariableTree } from './dapEvalCore';
 
 /** 会话状态 */
 export type DapState = 'launching' | 'configuring' | 'stopped' | 'running' | 'terminated';
@@ -154,7 +159,7 @@ export interface DapLaunchInput {
     /** 固定参数 */
     args?: readonly string[];
     /** 传输模式 */
-    transport?: 'stdio' | 'socket';
+    transport?: 'stdio' | 'socket' | 'reverse';
   };
   /** 父会话线程（适配器发起的子会话） */
   parentThreadId?: string;
@@ -224,6 +229,8 @@ interface ManagedSession {
   disposeOutput?: () => void;
   /** 断点变更串行队列 */
   breakpointQueue: Promise<void>;
+  /** 调试目标退出码（DAP exited 事件捕获） */
+  debuggeeExitCode?: number;
 }
 
 /** 默认启动等待停止时长（毫秒） */
@@ -331,21 +338,30 @@ export class DapSessionManager {
     const args = hasPortToken
       ? adapter.args.filter((arg) => !arg.includes(portToken))
       : adapter.args;
-    const host = await startDapSession({
-      command: commandPath,
-      args,
-      program: programPath,
-      cwd: input.cwd,
-      autoHandshake: false,
-      ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
-      ...(adapter.transport ? { transport: adapter.transport } : {}),
-      ...(hasPortToken
-        ? {
-            socketArgs: (port: number) =>
-              adapter.args.map((arg) => arg.replace(portToken, String(port))),
-          }
-        : {}),
-    });
+    // info 回连模式：宿主监听随机端口，适配器以 --client-addr 拨回
+    const host =
+      adapter.transport === 'reverse'
+        ? await startDapSocketSession({
+            command: commandPath,
+            args,
+            cwd: input.cwd,
+            ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
+          })
+        : await startDapSession({
+            command: commandPath,
+            args,
+            program: programPath,
+            cwd: input.cwd,
+            autoHandshake: false,
+            ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
+            ...(adapter.transport ? { transport: adapter.transport } : {}),
+            ...(hasPortToken
+              ? {
+                  socketArgs: (port: number) =>
+                    adapter.args.map((arg) => arg.replace(portToken, String(port))),
+                }
+              : {}),
+          });
     const summary = this.initialSummary(
       input.threadId,
       adapter.id,
@@ -353,20 +369,19 @@ export class DapSessionManager {
       input.cwd,
       input.parentThreadId,
     );
-    this.sessions.set(
-      input.threadId,
-      this.createManaged({
-        summary,
-        host,
-        cwd: input.cwd,
-        ...(input.parentThreadId ? { parentThreadId: input.parentThreadId } : {}),
-        ...(input.approveReverseRequest
-          ? { approveReverseRequest: input.approveReverseRequest }
-          : {}),
-      }),
-    );
+    const managed = this.createManaged({
+      summary,
+      host,
+      cwd: input.cwd,
+      ...(input.parentThreadId ? { parentThreadId: input.parentThreadId } : {}),
+      ...(input.approveReverseRequest
+        ? { approveReverseRequest: input.approveReverseRequest }
+        : {}),
+    });
+    this.sessions.set(input.threadId, managed);
     this.activeThreadId = input.threadId;
     this.installReverseHandlers(host, input.threadId);
+    this.attachStateMachine(host, managed);
     try {
       summary.state = 'configuring';
       const init = await host.request(
@@ -471,21 +486,30 @@ export class DapSessionManager {
       ? adapter.args.filter((arg) => !arg.includes(portToken))
       : adapter.args;
     this.disposeThread(input.threadId);
-    const host = await startDapSession({
-      command: commandPath,
-      args,
-      program: '',
-      cwd: input.cwd,
-      autoHandshake: false,
-      ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
-      ...(adapter.transport ? { transport: adapter.transport } : {}),
-      ...(hasPortToken
-        ? {
-            socketArgs: (port: number) =>
-              adapter.args.map((arg) => arg.replace(portToken, String(port))),
-          }
-        : {}),
-    });
+    // info 回连模式：宿主监听随机端口，适配器以 --client-addr 拨回
+    const host =
+      adapter.transport === 'reverse'
+        ? await startDapSocketSession({
+            command: commandPath,
+            args,
+            cwd: input.cwd,
+            ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
+          })
+        : await startDapSession({
+            command: commandPath,
+            args,
+            program: '',
+            cwd: input.cwd,
+            autoHandshake: false,
+            ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
+            ...(adapter.transport ? { transport: adapter.transport } : {}),
+            ...(hasPortToken
+              ? {
+                  socketArgs: (port: number) =>
+                    adapter.args.map((arg) => arg.replace(portToken, String(port))),
+                }
+              : {}),
+          });
     const summary = this.initialSummary(
       input.threadId,
       adapter.id,
@@ -493,20 +517,19 @@ export class DapSessionManager {
       input.cwd,
       input.parentThreadId,
     );
-    this.sessions.set(
-      input.threadId,
-      this.createManaged({
-        summary,
-        host,
-        cwd: input.cwd,
-        ...(input.parentThreadId ? { parentThreadId: input.parentThreadId } : {}),
-        ...(input.approveReverseRequest
-          ? { approveReverseRequest: input.approveReverseRequest }
-          : {}),
-      }),
-    );
+    const managed = this.createManaged({
+      summary,
+      host,
+      cwd: input.cwd,
+      ...(input.parentThreadId ? { parentThreadId: input.parentThreadId } : {}),
+      ...(input.approveReverseRequest
+        ? { approveReverseRequest: input.approveReverseRequest }
+        : {}),
+    });
+    this.sessions.set(input.threadId, managed);
     this.activeThreadId = input.threadId;
     this.installReverseHandlers(host, input.threadId);
+    this.attachStateMachine(host, managed);
     try {
       summary.state = 'configuring';
       const init = await host.request('initialize', {
@@ -1004,6 +1027,16 @@ export class DapSessionManager {
     return response.body;
   }
 
+  /** 变量树（栈帧 → 作用域 → 变量逐层展开，缺省取当前停止帧） */
+  async variableTree(frameId?: number, maxDepth = 3, threadId?: string) {
+    const managed = this.requireSession(threadId);
+    const resolvedFrameId = frameId ?? managed.summary.frameId;
+    if (resolvedFrameId === undefined) {
+      throw new Error('当前无停止栈帧，请显式提供 frameId');
+    }
+    return fetchDapVariableTree(managed.host, resolvedFrameId, { maxDepth });
+  }
+
   /** 适配器输出 */
   getOutput(threadId?: string): { text: string; truncated: boolean } {
     return this.resolveSession(threadId)?.host.output() ?? { text: '', truncated: false };
@@ -1153,7 +1186,7 @@ export class DapSessionManager {
       functionBreakpointCount: managed.functionBreakpoints.size,
       outputBytes: managed.host.outputTotalBytes(),
       outputTruncated: output.truncated,
-      exitCode: managed.host.exitCode(),
+      exitCode: managed.debuggeeExitCode ?? managed.host.exitCode(),
       ...(managed.children.size > 0 ? { childSessionIds: [...managed.children] } : {}),
     };
   }
@@ -1201,139 +1234,99 @@ export class DapSessionManager {
     return run;
   }
 
-  /** 安装反向请求处理器 */
+  /** 安装反向请求处理器（统一走审批门，缺省拒绝） */
   private installReverseHandlers(host: DapHostSession, threadId: string): void {
-    // info 反向请求统一走审批：无回调时拒绝，避免适配器静默拉起进程
-    const approve = async (
-      action: DapProcessApprovalRequest['action'],
-      summary: string,
-    ): Promise<boolean> => {
-      const managed = this.sessions.get(threadId);
-      const handler = managed?.approveReverseRequest;
-      if (!handler) {
-        return false;
-      }
-      try {
-        return await handler({ action, summary });
-      } catch {
-        return false;
-      }
-    };
-    host.onReverseRequest('runInTerminal', async (args) => {
-      const command = typeof args?.args === 'object' && Array.isArray(args.args) ? args.args : [];
-      const [executable, ...rest] = command.map(String);
-      if (!executable) {
-        throw new Error('runInTerminal 缺少可执行命令');
-      }
-      const approved = await approve(
-        'runInTerminal',
-        `runInTerminal ${[executable, ...rest].join(' ')}`.slice(0, 400),
-      );
-      if (!approved) {
-        throw new Error('DAP 反向终端命令未获用户批准');
-      }
-      const env = {
-        ...process.env,
-        ...(typeof args?.env === 'object' && args.env
-          ? (args.env as Record<string, string>)
-          : {}),
-      };
-      const cwd = typeof args?.cwd === 'string' ? args.cwd : undefined;
-      const shell = args?.argsCanBeInterpretedByShell === true;
-      const terminalEnv: Record<string, string> = {};
-      for (const [key, value] of Object.entries(env)) {
-        if (typeof value === 'string') {
-          terminalEnv[key] = value;
-        }
-      }
-      // info 优先在终端面板创建可见会话；失败时回退后台进程
-      try {
-        const { createTerminalSession, observeSession } = await import(
-          '../terminal/terminalSessionService'
-        );
-        const session = createTerminalSession({
-          ...(cwd ? { cwd } : {}),
-          title: `DAP: ${executable}`,
-          origin: 'agent',
-          ownerWinId: null,
-          ...(shell
-            ? {
-                shell: process.platform === 'win32' ? process.env.ComSpec : 'bash',
-                args:
-                  process.platform === 'win32'
-                    ? ['/d', '/s', '/c', [executable, ...rest].join(' ')]
-                    : ['-lc', [executable, ...rest].join(' ')],
-              }
-            : { shell: executable, args: rest }),
-          env: terminalEnv,
-        });
-        const managed = this.sessions.get(threadId);
-        if (managed) {
-          const unsubscribe = observeSession(session.id, (chunk) => {
-            managed.host.noteOutput(chunk);
-          });
-          if (unsubscribe) {
-            managed.disposeOutput = unsubscribe;
-          }
-        }
-        return { processId: session.pid, terminalSessionId: session.id };
-      } catch {
-        const child = spawn(
-          shell ? [executable, ...rest].join(' ') : executable,
-          shell ? [] : rest,
-          {
-            ...(cwd ? { cwd } : {}),
-            env,
-            detached: true,
-            stdio: 'ignore',
-            windowsHide: true,
-            ...(shell ? { shell: true } : {}),
+    const managed = this.sessions.get(threadId);
+    const adapterId = managed?.summary.adapter;
+    installDapReverseRequestHandlers({
+      host,
+      ...(adapterId ? { adapterId } : {}),
+      // info 每次审批实时读取最新回调，保证 setReverseApproval 刷新生效
+      approve: (request) => {
+        const handler = this.sessions.get(threadId)?.approveReverseRequest;
+        return handler ? handler(request) : undefined;
+      },
+      runInTerminal: (request) =>
+        runDapTerminalProgram({
+          request,
+          onOutput: (chunk) => this.sessions.get(threadId)?.host.noteOutput(chunk),
+          onObserve: (unsubscribe) => {
+            const target = this.sessions.get(threadId);
+            if (target) {
+              target.disposeOutput = unsubscribe;
+            }
           },
-        );
-        child.unref();
-        return { processId: child.pid ?? 0 };
+        }),
+      ...(adapterId && adapterId !== 'custom'
+        ? { startDebugging: (request) => this.startChildFromReverse(threadId, request) }
+        : {}),
+    });
+  }
+
+  /** 反向 startDebugging 创建子调试会话 */
+  private async startChildFromReverse(
+    threadId: string,
+    request: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const parent = this.sessions.get(threadId);
+    if (!parent) {
+      throw new Error('当前线程没有调试会话');
+    }
+    const configuration =
+      request.configuration && typeof request.configuration === 'object'
+        ? (request.configuration as Record<string, unknown>)
+        : {};
+    const program = typeof configuration.program === 'string' ? configuration.program : '';
+    await this.launch({
+      threadId: `${threadId}#child-${Date.now()}`,
+      program,
+      cwd: typeof configuration.cwd === 'string' ? configuration.cwd : parent.cwd,
+      adapter: parent.summary.adapter,
+      launchArgs: configuration,
+      parentThreadId: threadId,
+      processApproved: true,
+      ...(parent.approveReverseRequest
+        ? { approveReverseRequest: parent.approveReverseRequest }
+        : {}),
+    });
+    // info 子会话不抢占父会话的激活状态
+    this.activeThreadId = threadId;
+    return {};
+  }
+
+  /** 订阅适配器事件驱动会话状态机（覆盖无等待者的异步事件） */
+  private attachStateMachine(host: DapHostSession, managed: ManagedSession): void {
+    host.onEvent((event) => {
+      const summary = managed.summary;
+      if (event.event === 'stopped') {
+        this.applyStopEvent(managed, event);
+        return;
+      }
+      if (event.event === 'continued') {
+        const body = event.body ?? {};
+        summary.state = 'running';
+        summary.dapThreadId =
+          typeof body.threadId === 'number' ? body.threadId : summary.dapThreadId;
+        summary.frameId = undefined;
+        summary.frameName = undefined;
+        summary.source = undefined;
+        summary.line = undefined;
+        summary.column = undefined;
+        summary.instructionPointerReference = undefined;
+        return;
+      }
+      if (event.event === 'exited') {
+        const body = event.body ?? {};
+        if (typeof body.exitCode === 'number') {
+          managed.debuggeeExitCode = body.exitCode;
+        }
+        summary.state = 'terminated';
+        return;
+      }
+      if (event.event === 'terminated') {
+        summary.state = 'terminated';
       }
     });
-    host.onReverseRequest('startDebugging', async (args) => {
-      const configuration =
-        typeof args?.configuration === 'object' && args.configuration
-          ? (args.configuration as Record<string, unknown>)
-          : {};
-      const program =
-        typeof configuration.program === 'string' ? configuration.program : '';
-      if (!program) {
-        throw new Error('startDebugging 缺少 program');
-      }
-      const parent = this.sessions.get(threadId);
-      const adapterId = parent?.summary.adapter;
-      if (!adapterId || adapterId === 'custom') {
-        throw new Error('当前会话不支持创建子调试会话');
-      }
-      const approved = await approve(
-        'startDebugging',
-        `startDebugging ${adapterId} ${program}`.slice(0, 400),
-      );
-      if (!approved) {
-        throw new Error('DAP 子调试会话未获用户批准');
-      }
-      await this.launch({
-        threadId: `${threadId}#child-${Date.now()}`,
-        program,
-        cwd:
-          typeof configuration.cwd === 'string' ? configuration.cwd : parent.cwd,
-        adapter: adapterId,
-        launchArgs: configuration,
-        parentThreadId: threadId,
-        processApproved: true,
-        ...(parent?.approveReverseRequest
-          ? { approveReverseRequest: parent.approveReverseRequest }
-          : {}),
-      });
-      // info 子会话不抢占父会话的激活状态
-      this.activeThreadId = threadId;
-    });
-    // info 记录线程映射，便于排障
-    void threadId;
   }
 
   /** 发送继续/步进并等待停止 */

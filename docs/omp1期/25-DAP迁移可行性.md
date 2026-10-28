@@ -67,7 +67,7 @@
 
 | 期 | 内容 | 预估 | 验收 |
 |---|---|---|---|
-| P0 | socket 模式 + 反向请求 + 变量/作用域/求值 + 步进/暂停 | 3–5 天 | 新增单测 + 假适配器端到端 |
+| P0 | socket 模式 + 反向请求 + 变量/作用域/求值 + 步进/暂停（**已完成**，落点见文末四期回填节） | 3–5 天 | 新增单测 + 假适配器端到端 |
 | P1 | 输出/模块事件、attach、适配器配置源 | 2–3 天 | 配置优先级与 launch 失败用例 |
 | P2 | 多会话、并发隔离、完整类型层 | 3–4 天 | 多会话测试 |
 | P3 | 调试面板 UI 接入（渲染进程） | 5–8 天 | 实机联调 |
@@ -136,3 +136,16 @@
 - 非交互环境：`dapHost.ts` 已补齐包管理器、编辑器、凭据提示等变量。
 - 配置优先级：`dapConfigCore.ts` 覆盖工作区/用户级适配器配置合并。
 - 证据：`dapHost.test.ts`、`dapSessionManager.test.ts`（22 例通过）。
+
+## 四期 WS-AM 回填（2026-10-28）
+
+P0 内核四能力完成，P0 表更新为已完成，落点登记如下：
+
+| 能力 | 落点文件 |
+|---|---|
+| socket 模式（宿主 net 服务端 + 适配器 `--client-addr` 回连，超时/提前退出清理） | `src/main/utils/aiRuntime/ide/dap/dapSocketCore.ts`（dlv 登记走 `transport: 'reverse'`：`dapAdapters.ts`） |
+| 反向请求 runInTerminal/startDebugging 分发与审批门（缺省拒绝，可配放行） | `src/main/utils/aiRuntime/ide/dap/dapReverseRequestCore.ts`（`dapSessionManager.ts` 接线） |
+| 变量/作用域/求值（栈帧 → 作用域 → 变量树、深度/预算/环路防护、evaluate、类型渲染） | `src/main/utils/aiRuntime/ide/dap/dapEvalCore.ts`（`dapSessionManager.ts` 增 `variableTree`） |
+| 步进/暂停与断点族状态机（stopped/continued/exited/terminated 事件驱动、异步断点命中、暂停空操作） | `src/main/utils/aiRuntime/ide/dap/dapSessionManager.ts` |
+
+证据：`dapSocketCore.test.ts`（5 例）、`dapReverseRequestCore.test.ts`（10 例）、`dapEvalCore.test.ts`（10 例）、`dapSessionManager.test.ts`（增至 13 例），dap 目录合计 53 例通过。
