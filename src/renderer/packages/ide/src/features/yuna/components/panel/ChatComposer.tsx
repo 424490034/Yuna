@@ -60,6 +60,10 @@ interface ChatComposerProps {
 	awaitingReply: boolean;
 	/** 新建会话进行中（IDE 不传，默认 false）；期间忽略 Shift+Tab 并标记输入区忙碌 */
 	newThreadPending?: boolean;
+	/** 模型保存中（嵌入面板传入）；期间胶囊禁用并展示 loading */
+	modelSaving?: boolean;
+	/** 中止生成请求中（嵌入面板传入）；期间停止按钮 loading 且禁止重复触发 */
+	stopping?: boolean;
 	resendFromUserIndex: number | null;
 	composerGitBranchAnchorRef: RefObject<HTMLButtonElement | null>;
 	/** 打开 Git 分支菜单前关闭 + / 模型选择（稳定回调，避免 git 更新带动 composer props 失效） */
@@ -123,6 +127,8 @@ export function ChatComposer({
 	modelPillLabel,
 	awaitingReply,
 	newThreadPending = false,
+	modelSaving = false,
+	stopping = false,
 	resendFromUserIndex,
 	composerGitBranchAnchorRef,
 	onBeforeToggleGitBranchPicker,
@@ -181,7 +187,11 @@ export function ChatComposer({
 	const showModelPicker = composerMode !== 'team';
 	const inputPlaceholder =
 		isBottomSlot && hasConversation ? followUpComposerPlaceholder : composerPlaceholder;
-	const sendTitle = awaitingReply ? t('app.stopGeneration') : t('app.send');
+	const sendTitle = awaitingReply
+		? stopping
+			? t('app.stopping')
+			: t('app.stopGeneration')
+		: t('app.send');
 	// info ACP 绑定态：当前线程绑定编码 CLI 时，模式胶囊切换为工具名展示（该会话由 CLI 驱动）
 	const acpBound = useAcpVisibleBound();
 	const acpPreset = acpBound ? CODE_CLI_TOOL_PRESET_MAP[acpBound.cliId as CodeCli] : undefined;
@@ -311,17 +321,26 @@ export function ChatComposer({
 					<div className="ref-model-pill-anchor" ref={modelRef}>
 						<button
 							type="button"
-							className="ref-model-pill"
+							className={`ref-model-pill${modelSaving ? ' is-saving' : ''}`}
 							aria-expanded={modelPickerOpen}
 							aria-haspopup="listbox"
+							aria-busy={modelSaving || undefined}
+							disabled={modelSaving}
 							onClick={() => {
+								if (modelSaving) {
+									return;
+								}
 								setModelPickerAnchorSlot(slot);
 								setPlusMenuOpen(false);
 								setModelPickerOpen((open) => !open);
 							}}
 						>
 							<span className="ref-model-name">{modelPillLabel}</span>
-							<IconChevron className="ref-model-chev" />
+							{modelSaving ? (
+								<span className="ref-inline-spinner" aria-hidden />
+							) : (
+								<IconChevron className="ref-model-chev" />
+							)}
 						</button>
 					</div>
 				) : null}
@@ -353,13 +372,30 @@ export function ChatComposer({
 					</button>
 					<button
 						type="button"
-						className={`ref-send-btn ${awaitingReply ? 'is-stop' : ''}`}
+						className={`ref-send-btn ${awaitingReply ? 'is-stop' : ''}${stopping ? ' is-stopping' : ''}`}
 						title={sendTitle}
 						aria-label={sendTitle}
-						disabled={!awaitingReply && !canSend}
-						onClick={() => (awaitingReply ? onAbortFn() : onSendFn())}
+						aria-busy={awaitingReply && stopping ? true : undefined}
+						disabled={awaitingReply ? stopping : !canSend}
+						onClick={() => {
+							if (awaitingReply) {
+								if (!stopping) {
+									onAbortFn();
+								}
+								return;
+							}
+							onSendFn();
+						}}
 					>
-						{awaitingReply ? <IconStop className="ref-send-icon" /> : <IconArrowUp className="ref-send-icon" />}
+						{awaitingReply ? (
+							stopping ? (
+								<span className="ref-inline-spinner ref-send-spinner" aria-hidden />
+							) : (
+								<IconStop className="ref-send-icon" />
+							)
+						) : (
+							<IconArrowUp className="ref-send-icon" />
+						)}
 					</button>
 				</div>
 			</div>

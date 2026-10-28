@@ -49,4 +49,63 @@ describe('useEdgeYunaApproval', () => {
 
     expect(result.current.autoApproveActive).toBe(false);
   });
+
+  it('人工审批回写失败时保留卡片并标记错误，可重试成功', async () => {
+    // info 审批回写先失败后成功
+    let fail = true;
+    const respondInvoke = jest.fn(async () => (fail ? { ok: false } : { ok: true }));
+    const failShell = { invoke: respondInvoke } as unknown as NonNullable<Window['yunaShell']>;
+    const { result } = renderHook(() =>
+      useEdgeYunaApproval({
+        shell: failShell,
+        readCurrentThreadId: () => 't1',
+        t: (key: string) => key,
+      }),
+    );
+
+    act(() => {
+      result.current.setToolApprovalRequest({ approvalId: 'a1', toolName: 'Bash' });
+    });
+
+    await act(async () => {
+      await result.current.respondToolApproval(true);
+    });
+
+    expect(result.current.toolApprovalRequest).toMatchObject({
+      approvalId: 'a1',
+      submitError: 'agent.toolApproval.respondFailed',
+    });
+
+    // info 重试成功后清卡
+    fail = false;
+    await act(async () => {
+      await result.current.respondToolApproval(true);
+    });
+
+    expect(result.current.toolApprovalRequest).toBeNull();
+  });
+
+  it('自动放行回写失败时恢复卡片并标记错误', async () => {
+    // info 自动放行回写失败
+    const failInvoke = jest.fn(async () => ({ ok: false }));
+    const failShell = { invoke: failInvoke } as unknown as NonNullable<Window['yunaShell']>;
+    const { result } = renderHook(() =>
+      useEdgeYunaApproval({
+        shell: failShell,
+        readCurrentThreadId: () => 't1',
+        t: (key: string) => key,
+      }),
+    );
+
+    await act(async () => {
+      result.current.activateAutoApprove('t1', true);
+      result.current.setToolApprovalRequest({ approvalId: 'a1', toolName: 'Bash' });
+      await Promise.resolve();
+    });
+
+    expect(result.current.toolApprovalRequest).toMatchObject({
+      approvalId: 'a1',
+      submitError: 'agent.toolApproval.respondFailed',
+    });
+  });
 });

@@ -158,21 +158,31 @@ export function useYunaEmbeddedSession(
       if (!shell || !request) {
         return;
       }
+      // info 回写失败保留审批卡并写入可见错误，用户可直接重试
+      const markFailed = (): void => {
+        setToolApprovalRequest((prev) =>
+          prev && prev.approvalId === request.approvalId
+            ? { ...prev, submitError: t('agent.toolApproval.respondFailed') }
+            : prev,
+        );
+      };
       try {
         const result = (await shell.invoke('agent:toolApprovalRespond', {
           approvalId: request.approvalId,
           approved,
         })) as { ok?: boolean } | null | undefined;
-        if (result?.ok !== false) {
-          setToolApprovalRequest((prev) =>
-            prev && prev.approvalId === request.approvalId ? null : prev,
-          );
+        if (result?.ok === false) {
+          markFailed();
+          return;
         }
+        setToolApprovalRequest((prev) =>
+          prev && prev.approvalId === request.approvalId ? null : prev,
+        );
       } catch {
-        // info 回写失败保留审批卡，用户可重试
+        markFailed();
       }
     },
-    [shell],
+    [shell, t],
   );
 
   // info 交互门降级：无 UI 的审批/提问/错误上限/首包预警直接终止本轮并提示
@@ -321,10 +331,8 @@ export function useYunaEmbeddedSession(
     [flashComposerAttachErr, resetGateDegrade, sendMessage, t],
   );
 
-  // info 中止当前生成
-  const stopGeneration = useCallback((): void => {
-    void abortActiveStream();
-  }, [abortActiveStream]);
+  // info 中止当前生成：返回 Promise 供输入区在请求期间展示 loading
+  const stopGeneration = useCallback((): Promise<void> => abortActiveStream(), [abortActiveStream]);
 
   // info 失败轮重试：定位失败 assistant 前最近的用户消息并真实重发
   const onRetryFailedAssistant = useCallback(

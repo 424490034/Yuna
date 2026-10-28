@@ -14,6 +14,8 @@ export type ToolApprovalPayload = {
 	interrupted?: boolean;
 	/** 存在=降级灰态（快照损坏/上下文缺失，禁用操作按钮并提示原因） */
 	interruptedReason?: string;
+	/** 审批回写失败提示（保留卡片，用户可直接重试） */
+	submitError?: string;
 };
 
 type Props = {
@@ -140,6 +142,11 @@ export function ToolApprovalInlineCard({
 				) : payload.interrupted ? (
 					// info 恢复态来源标注（审查修复 R2）：重启前挂起的门可续跑，标注来源防误认为新门
 					<p className="ref-tool-approval-inline-notice">{t('agent.gateRestored')}</p>
+				) : null}
+				{!degraded && payload.submitError ? (
+					<p className="ref-tool-approval-inline-error" role="alert">
+						{payload.submitError}
+					</p>
 				) : null}
 				<pre className="ref-tool-approval-inline-body">{body}</pre>
 				<div

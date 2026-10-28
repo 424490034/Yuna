@@ -33,6 +33,8 @@ export interface ModelPickerPopoverProps {
 	onSelectModel: (modelId: string) => void;
 	// info 关闭浮层
 	onClose: () => void;
+	// info 模型保存中（嵌入面板传入）；期间禁用选择并展示 loading
+	saving?: boolean;
 }
 
 // info 面板内模型选择浮层：挂载到 .yuna-scope，禁止 portal 到 body
@@ -44,6 +46,7 @@ export function ModelPickerPopover({
 	emptyHint,
 	onSelectModel,
 	onClose,
+	saving = false,
 }: ModelPickerPopoverProps) {
 	const { t } = useI18n();
 	const menuRef = useRef<HTMLDivElement | null>(null);
@@ -132,7 +135,7 @@ export function ModelPickerPopover({
 
 	// info 方向键循环切换选项，Enter 直接选择当前聚焦项
 	const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-		if (items.length === 0) {
+		if (saving || items.length === 0) {
 			return;
 		}
 		const focusedIndex = optionRefs.current.findIndex((el) => el === document.activeElement);
@@ -175,9 +178,16 @@ export function ModelPickerPopover({
 			style={panelStyle}
 			role="listbox"
 			aria-label={t('modelPicker.selectAria')}
+			aria-busy={saving || undefined}
 			data-testid="model-picker-popover"
 			onKeyDown={handleMenuKeyDown}
 		>
+			{saving ? (
+				<div className="ref-model-dd-saving" role="status">
+					<span className="ref-inline-spinner" aria-hidden />
+					<span>{t('modelPicker.saving')}</span>
+				</div>
+			) : null}
 			{items.length === 0 ? (
 				<div className="ref-model-dd-empty">
 					<p className="ref-model-dd-empty-text">{emptyHint}</p>
@@ -197,7 +207,13 @@ export function ModelPickerPopover({
 								aria-selected={selected}
 								className={`ref-model-dd-row${selected ? ' is-selected' : ''}`}
 								data-model-id={item.id}
-								onClick={() => onSelectModel(item.id)}
+								disabled={saving}
+								onClick={() => {
+									if (saving) {
+										return;
+									}
+									onSelectModel(item.id);
+								}}
 							>
 								<span className="ref-model-dd-main">
 									<span className="ref-model-dd-title-row">

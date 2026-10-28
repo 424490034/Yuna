@@ -117,3 +117,61 @@ describe('useYunaComposerProps 新建会话', () => {
     expect(result.current.sharedComposerProps.newThreadPending).toBe(false);
   });
 });
+
+describe('useYunaComposerProps 中止生成', () => {
+  it('请求期间保持 stopping 并防重复触发，完成后复位', async () => {
+    // info 延迟中止，模拟请求耗时
+    const deferred = createDeferred();
+    const stopGeneration = jest.fn(() => deferred.promise);
+    const { result } = renderHook(() =>
+      useYunaComposerProps(buildParams({ isStreaming: true, stopGeneration })),
+    );
+
+    act(() => {
+      result.current.sharedComposerProps.onAbort?.();
+      result.current.sharedComposerProps.onAbort?.();
+      result.current.sharedComposerProps.onAbort?.();
+    });
+
+    expect(stopGeneration).toHaveBeenCalledTimes(1);
+    expect(result.current.sharedComposerProps.stopping).toBe(true);
+
+    await act(async () => {
+      deferred.resolve();
+      await deferred.promise;
+      // info 等待 finally 链完成，避免 act 外状态更新
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(result.current.sharedComposerProps.stopping).toBe(false);
+
+    // info 完成后允许再次中止
+    await act(async () => {
+      result.current.sharedComposerProps.onAbort?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(stopGeneration).toHaveBeenCalledTimes(2);
+  });
+
+  it('中止失败时可见提示并复位 stopping', async () => {
+    // info 失败提示桩
+    const flash = jest.fn();
+    const stopGeneration = jest.fn(async () => {
+      throw new Error('abort-failed');
+    });
+    const { result } = renderHook(() =>
+      useYunaComposerProps(
+        buildParams({ isStreaming: true, stopGeneration, flashComposerAttachErr: flash }),
+      ),
+    );
+
+    await act(async () => {
+      result.current.sharedComposerProps.onAbort?.();
+      // info 等待 catch/finally 链完成
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(flash).toHaveBeenCalledWith('app.stopAbortFailed');
+    expect(result.current.sharedComposerProps.stopping).toBe(false);
+  });
+});

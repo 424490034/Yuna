@@ -1,6 +1,7 @@
 // info useYunaPanelProps — 四入口共用的 AgentChatPanel 必填 props 组装
 // info 数据只来自宿主真实对话源与 yuna I18n；终端暂不承载的计划/团队/审批能力以空值表达
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { message } from 'antd';
 import {
   partsToSegments,
   segmentsToWireText,
@@ -38,8 +39,15 @@ export function useYunaPanelProps(
     selectedModelLabel,
     hasUsableModel,
     error: modelError,
+    saving: globalModelSaving,
     onModelChange: onGlobalModelChange,
   } = model;
+  // info 线程模型保存中：写入期间禁用胶囊并展示 loading
+  const [threadModelSaving, setThreadModelSaving] = useState(false);
+  // info 同步门闩：覆盖同一事件循环内的连续选择
+  const threadModelSavingRef = useRef(false);
+  // info 模型保存中（线程或全局任一在写入）
+  const modelSaving = globalModelSaving || threadModelSaving;
   // info 文件引用打开回调使用 ref 固定，避免父级重渲染导致面板 props 失效
   const openFileRef = useRef(onOpenWorkspaceFile);
   openFileRef.current = onOpenWorkspaceFile;
@@ -60,14 +68,33 @@ export function useYunaPanelProps(
 
   // info 选择模型：有当前线程写线程覆盖并刷新列表，无当前线程才回退写全局设置
   const handleModelChange = useCallback(
-    (modelId: string): void => {
+    async (modelId: string): Promise<void> => {
       if (currentId && native?.setCurrentThreadModelId) {
-        void native.setCurrentThreadModelId(modelId);
+        // info 写入中忽略重复选择，避免并发写同一线程
+        if (threadModelSavingRef.current) {
+          return;
+        }
+        threadModelSavingRef.current = true;
+        setThreadModelSaving(true);
+        try {
+          await native.setCurrentThreadModelId(modelId);
+        } catch {
+          // info 失败提示；线程 setter 已刷新列表回到真实状态
+          message.error(t('modelPicker.saveFailed'));
+        } finally {
+          threadModelSavingRef.current = false;
+          setThreadModelSaving(false);
+        }
         return;
       }
-      onGlobalModelChange(modelId);
+      try {
+        await onGlobalModelChange(modelId);
+      } catch {
+        // info 全局设置写入失败已在桥内回滚，这里只负责可见提示
+        message.error(t('modelPicker.saveFailed'));
+      }
     },
-    [currentId, native, onGlobalModelChange],
+    [currentId, native, onGlobalModelChange, t],
   );
 
   // info 面板运行态：原生会话优先，回落旧内核投影
@@ -126,6 +153,7 @@ export function useYunaPanelProps(
     hasModelOptions: modelPickerItems.length > 0,
     modelPillLabel: selectedModelLabel,
     modelError,
+    modelSaving,
     composerLocked,
     workspacePath,
     composerMode,

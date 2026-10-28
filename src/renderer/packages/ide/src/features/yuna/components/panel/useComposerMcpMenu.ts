@@ -11,6 +11,12 @@ import { useAppShellChromeCore } from '../shell/appShellContexts';
 export interface UseComposerMcpMenuResult {
 	// info 合并了配置与实时状态的 MCP 菜单项
 	servers: ComposerPlusMcpItem[];
+	// info 列表/状态加载中（菜单展示 loading，避免误报“未配置”）
+	loading: boolean;
+	// info 列表/状态加载失败（菜单展示错误态与重试入口）
+	error: boolean;
+	// info 重新拉取列表与状态
+	reload: () => void;
 	// info 启停（乐观更新 + 真实写回，失败回滚并提示）
 	toggle: (id: string, nextEnabled: boolean) => Promise<void>;
 	// info 重试单个 server 连接（复用宿主 /mcp/retry）
@@ -19,12 +25,16 @@ export interface UseComposerMcpMenuResult {
 
 // info 平台壳列表/状态回包形状
 interface McpServersResponse {
+	// info 宿主受理结果
+	ok?: boolean;
 	// info 宿主 MCP 配置列表
 	servers?: McpServerConfig[];
 }
 
 // info 平台壳状态回包形状
 interface McpStatusesResponse {
+	// info 宿主受理结果
+	ok?: boolean;
 	// info 宿主 MCP 运行状态快照
 	statuses?: McpServerStatus[];
 }
@@ -46,6 +56,9 @@ export function useComposerMcpMenu(plusMenuOpen: boolean): UseComposerMcpMenuRes
 	// info 配置与一次性状态快照（真实 mcp:getServers / mcp:getStatuses）
 	const [configs, setConfigs] = useState<McpServerConfig[]>([]);
 	const [statuses, setStatuses] = useState<McpServerStatus[]>([]);
+	// info 加载/失败态：失败不再伪装成“未配置”
+	const [loading, setLoading] = useState(false);
+	const [error, setError] = useState(false);
 	// info SSE 实时状态（首帧快照 + 增量 upsert）；retryServer 走真实 /mcp/retry
 	const { statuses: liveStatuses, retryServer } = useMcpStatusEvents();
 
@@ -59,15 +72,19 @@ export function useComposerMcpMenu(plusMenuOpen: boolean): UseComposerMcpMenuRes
 	// info 请求序号：后发请求覆盖先发，防止旧回包回写
 	const seqRef = useRef(0);
 
-	/** 拉取一次配置与状态；失败静默为空列表，不阻塞菜单 */
+	/** 拉取一次配置与状态；失败标记错误态（菜单显示重试，不伪装成“未配置”） */
 	const refresh = useCallback(async () => {
 		const currentShell = shellRef.current;
 		if (!currentShell) {
 			setConfigs([]);
 			setStatuses([]);
+			setLoading(false);
+			setError(false);
 			return;
 		}
 		const seq = ++seqRef.current;
+		setLoading(true);
+		setError(false);
 		try {
 			const [serversRes, statusesRes] = (await Promise.all([
 				currentShell.invoke('mcp:getServers'),
@@ -76,23 +93,42 @@ export function useComposerMcpMenu(plusMenuOpen: boolean): UseComposerMcpMenuRes
 			if (seq !== seqRef.current) {
 				return;
 			}
+			// info 宿主显式 ok=false 视为加载失败，不伪装成空配置
+			if (serversRes?.ok === false || statusesRes?.ok === false) {
+				setConfigs([]);
+				setStatuses([]);
+				setError(true);
+				return;
+			}
 			setConfigs(Array.isArray(serversRes?.servers) ? serversRes.servers : []);
 			setStatuses(Array.isArray(statusesRes?.statuses) ? statusesRes.statuses : []);
 		} catch {
 			if (seq !== seqRef.current) {
 				return;
 			}
-			// info 后端不可达：保持空列表（菜单展示空态），不伪造数据
+			// info 后端不可达：清空列表并标记失败，避免把请求失败误报成“未配置”
 			setConfigs([]);
 			setStatuses([]);
+			setError(true);
+		} finally {
+			if (seq === seqRef.current) {
+				setLoading(false);
+			}
 		}
 	}, []);
+
+	/** 手动重新拉取（错误态重试入口） */
+	const reload = useCallback((): void => {
+		void refresh();
+	}, [refresh]);
 
 	// info 展开 + 菜单时拉取一次；无壳时直接清空，不发起请求
 	useEffect(() => {
 		if (!shell) {
 			setConfigs([]);
 			setStatuses([]);
+			setLoading(false);
+			setError(false);
 			return;
 		}
 		if (!plusMenuOpen) {
@@ -166,5 +202,5 @@ export function useComposerMcpMenu(plusMenuOpen: boolean): UseComposerMcpMenuRes
 		[retryServer]
 	);
 
-	return { servers, toggle, retry };
+	return { servers, loading, error, reload, toggle, retry };
 }

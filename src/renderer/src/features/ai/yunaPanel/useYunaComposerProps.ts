@@ -35,6 +35,8 @@ export interface UseYunaComposerPropsParams {
   modelPillLabel: string;
   // info 设置加载/保存失败原因（非阻塞提示）
   modelError: string | null;
+  // info 模型保存中（胶囊展示 loading 并禁用重复选择）
+  modelSaving?: boolean;
   // info 输入区锁定（快捷指令建会等宿主忙碌期间禁止发送，防并发建会）
   composerLocked?: boolean;
   // info 当前工作区（附件落盘不依赖，仅用于占位与目录展示）
@@ -81,6 +83,7 @@ export function useYunaComposerProps(
     hasModelOptions,
     modelPillLabel,
     modelError,
+    modelSaving = false,
     composerLocked = false,
     workspacePath,
     composerMode = 'ask',
@@ -133,6 +136,10 @@ export function useYunaComposerProps(
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   // info 新建会话进行中（输入区 loading / 防重复触发）
   const [newThreadPending, setNewThreadPending] = useState(false);
+  // info 中止生成请求进行中（停止按钮 loading / 防重复触发）
+  const [stopping, setStopping] = useState(false);
+  // info 中止生成同步门闩：覆盖同一事件循环内的连续点击
+  const stoppingRef = useRef(false);
 
   // info 当前输入是否可发送：只校验文本，无模型时允许由旧内核取默认账户；锁定态禁止发送
   const canSendComposer = useMemo(
@@ -167,9 +174,27 @@ export function useYunaComposerProps(
     dispatchYunaSend(sendRef.current, request);
   }, [composerSegments]);
 
-  // info 中止生成
+  // info 中止生成：请求期间保持 loading 并禁用重复点击，失败可见提示
   const handleAbort = useCallback(() => {
-    stopRef.current();
+    if (stoppingRef.current) {
+      return;
+    }
+    stoppingRef.current = true;
+    setStopping(true);
+    let task: Promise<void>;
+    try {
+      task = Promise.resolve(stopRef.current());
+    } catch (error) {
+      task = Promise.reject(error);
+    }
+    void task
+      .catch(() => {
+        flashRef.current(translateRef.current('app.stopAbortFailed'));
+      })
+      .finally(() => {
+        stoppingRef.current = false;
+        setStopping(false);
+      });
   }, []);
 
   // info 新建会话：进行中忽略重复触发，Promise 结束（含失败）后复位
@@ -232,6 +257,8 @@ export function useYunaComposerProps(
       : t('modelPicker.selectModel'),
     awaitingReply: isStreaming,
     newThreadPending,
+    modelSaving,
+    stopping,
     resendFromUserIndex,
     composerGitBranchAnchorRef,
     setPlusMenuAnchorSlot: NOOP,
@@ -269,9 +296,11 @@ export function useYunaComposerProps(
     modelError,
     modelPillLabel,
     modelPickerOpen,
+    modelSaving,
     newThreadPending,
     plusMenuOpen,
     resendFromUserIndex,
+    stopping,
     t,
   ]);
 

@@ -3717,6 +3717,18 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   word-break: break-word;
 }
 
+.ref-tool-approval-inline-error {
+  margin: 0 16px 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--void-status-danger) 42%, transparent);
+  background: color-mix(in srgb, var(--void-status-danger) 12%, transparent);
+  color: var(--void-status-danger-text);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
 .ref-mistake-limit-notice {
   margin: 0 18px 10px;
 }
@@ -10845,6 +10857,42 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   height: 16px;
   margin: 0;
   flex-shrink: 0;
+}
+
+/* 嵌入面板：模型保存/中止生成期间的通用内联转圈 */
+.ref-inline-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  box-sizing: border-box;
+  animation: ref-inline-spin 0.7s linear infinite;
+}
+
+.ref-send-spinner {
+  width: 16px;
+  height: 16px;
+}
+
+.ref-model-pill.is-saving,
+.ref-model-pill:disabled {
+  cursor: progress;
+  opacity: 0.72;
+  transform: none;
+}
+
+.ref-send-btn.is-stopping:disabled {
+  cursor: progress;
+  opacity: 0.72;
+}
+
+@keyframes ref-inline-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .ref-quick-actions {
@@ -21148,6 +21196,21 @@ button.ref-scm-section-head--toggle:hover {
   flex-shrink: 0;
 }
 
+.ref-model-dd-saving {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--void-border);
+  font-size: 12px;
+  color: var(--void-fg-2);
+}
+
+.ref-model-dd-row:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
 .ref-model-dd-empty {
   padding: 16px 14px 8px;
 }
@@ -21592,12 +21655,29 @@ button.ref-scm-section-head--toggle:hover {
 }
 
 .ref-plus-submenu-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 12px 10px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--void-bg-2) 88%, transparent);
   font-size: 12px;
   line-height: 1.45;
   color: var(--void-fg-3);
+}
+
+.ref-plus-submenu-empty.ref-plus-submenu-error,
+.ref-plus-mcp-load-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--void-status-danger) 42%, transparent);
+  background: color-mix(in srgb, var(--void-status-danger) 12%, transparent);
+  color: var(--void-status-danger-text);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .ref-plus-submenu-footer {

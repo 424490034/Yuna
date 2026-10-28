@@ -66,7 +66,7 @@ export function useEdgeYunaSession(
   // info 读取当前线程 id（审批策略与交互门共用）
   const readCurrentThreadId = useCallback(() => threadsRef.current.currentId, []);
   // info 审批策略（tool_approval_request + capabilities 自动放行）
-  const approval = useEdgeYunaApproval({ shell, readCurrentThreadId });
+  const approval = useEdgeYunaApproval({ shell, readCurrentThreadId, t });
   // info 稳定引用：capabilities 归一化与自动审批绑定
   const { applyCapabilities, activateAutoApprove } = approval;
   // info 最后一轮 Token 用量
@@ -265,10 +265,8 @@ export function useEdgeYunaSession(
     [flashComposerAttachErr, resetGateDegrade, sendMessage, t],
   );
 
-  // info 中止当前生成
-  const stopGeneration = useCallback((): void => {
-    void abortActiveStream();
-  }, [abortActiveStream]);
+  // info 中止当前生成：返回 Promise 供输入区在请求期间展示 loading
+  const stopGeneration = useCallback((): Promise<void> => abortActiveStream(), [abortActiveStream]);
 
   // info 失败轮重试：定位失败 assistant 前最近的用户消息并真实重发
   const onRetryFailedAssistant = useCallback(

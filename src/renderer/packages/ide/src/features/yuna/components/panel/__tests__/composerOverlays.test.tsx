@@ -209,6 +209,47 @@ describe('ComposerOverlays', () => {
 		await waitFor(() => expect(onRetryMcpServer).toHaveBeenCalledWith('srv-1'));
 	});
 
+	// info + 菜单 MCP 加载中：展示 loading，不误报“未配置”
+	it('+ 菜单 MCP 加载中展示 loading', () => {
+		const t = createTranslate('zh-CN');
+		renderScoped({
+			plusMenu: {
+				open: true,
+				mcpServers: [],
+				mcpLoading: true,
+			},
+		});
+
+		const mcpRow = screen.getByText(t('composer.plusMcp')).closest('button');
+		expect(mcpRow).not.toBeNull();
+		fireEvent.mouseOver(mcpRow!);
+
+		expect(screen.getByRole('status')).toHaveTextContent(t('composer.plusMcpLoading'));
+		expect(screen.queryByText(t('composer.plusMcpEmpty'))).toBeNull();
+	});
+
+	// info + 菜单 MCP 失败：展示错误与重试入口
+	it('+ 菜单 MCP 加载失败展示错误并可重试', () => {
+		const t = createTranslate('zh-CN');
+		const onReloadMcp = jest.fn();
+		renderScoped({
+			plusMenu: {
+				open: true,
+				mcpServers: [],
+				mcpError: true,
+				onReloadMcp,
+			},
+		});
+
+		const mcpRow = screen.getByText(t('composer.plusMcp')).closest('button');
+		expect(mcpRow).not.toBeNull();
+		fireEvent.mouseOver(mcpRow!);
+
+		expect(screen.getByRole('alert')).toHaveTextContent(t('composer.plusMcpLoadFailed'));
+		fireEvent.click(screen.getByText(t('extensions.retry')));
+		expect(onReloadMcp).toHaveBeenCalledTimes(1);
+	});
+
 	// info + 菜单知识库分组：刷新期间展示加载态，不误报空列表
 	it('+ 菜单知识库刷新期间展示加载态', () => {
 		const t = createTranslate('zh-CN');

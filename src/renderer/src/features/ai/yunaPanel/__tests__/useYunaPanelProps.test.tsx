@@ -3,7 +3,14 @@ import type { JSX } from 'react';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import type { YunaPanelChatSource, YunaPanelNativeRuntime } from '../types';
 import { useYunaPanelProps } from '../useYunaPanelProps';
+import { message } from 'antd';
 import { STRUCTURED_SEND_SEGMENTS } from './helpers/sendSegmentsFixture';
+
+// info 轻量 antd 桩：只验证失败提示，不渲染真实 message 容器
+jest.mock('antd', () => ({ message: { error: jest.fn() } }));
+
+// info 失败提示桩
+const mockMessageError = message.error as jest.Mock;
 
 // info 模型桥桩：测试内可切换是否有可用模型
 const mockModelBridgeState = {
@@ -13,6 +20,7 @@ const mockModelBridgeState = {
   hasUsableModel: true,
   status: 'ready' as const,
   error: null as string | null,
+  saving: false,
   onModelChange: jest.fn(),
 };
 
@@ -134,7 +142,9 @@ describe('useYunaPanelProps', () => {
     mockModelBridgeState.selectedModelLabel = 'Model 1';
     mockModelBridgeState.hasUsableModel = true;
     mockModelBridgeState.error = null;
+    mockModelBridgeState.saving = false;
     mockModelBridgeState.onModelChange.mockClear();
+    mockMessageError.mockClear();
   });
 
   it('pendingApprovals 映射为审批卡 props，批准/拒绝/始终允许回写旧内核', () => {
@@ -383,7 +393,7 @@ describe('useYunaPanelProps', () => {
     );
   });
 
-  it('模型胶囊浮层受控开合，模型 props 与回写回调透传面板', () => {
+  it('模型胶囊浮层受控开合，模型 props 与回写回调透传面板', async () => {
     // info 面板模型浮层由宿主状态控制，选择结果回写 yuna 设置
     const { result } = renderHook(() => useYunaPanelProps({ chat: createSource() }));
 
@@ -393,7 +403,9 @@ describe('useYunaPanelProps', () => {
     act(() => result.current.sharedComposerProps.setModelPickerOpen(true));
     expect(result.current.sharedComposerProps.modelPickerOpen).toBe(true);
 
-    act(() => result.current.onModelChange?.('model-2'));
+    await act(async () => {
+      await result.current.onModelChange?.('model-2');
+    });
     expect(mockModelBridgeState.onModelChange).toHaveBeenCalledWith('model-2');
   });
 
@@ -425,7 +437,7 @@ describe('useYunaPanelProps', () => {
     expect(sendMessage).toHaveBeenLastCalledWith('切换', 'thread-model-b');
   });
 
-  it('线程存在时改模型写线程覆盖，无当前线程时回退全局设置', () => {
+  it('线程存在时改模型写线程覆盖，无当前线程时回退全局设置', async () => {
     // info 线程模型写入器
     const setCurrentThreadModelId = jest.fn(async (_modelId: string) => undefined);
     const chat = createSource({ activeSessionId: null });
@@ -440,14 +452,82 @@ describe('useYunaPanelProps', () => {
       { initialProps: { withThread: true } },
     );
 
-    act(() => result.current.onModelChange?.('model-2'));
+    await act(async () => {
+      await result.current.onModelChange?.('model-2');
+    });
     expect(setCurrentThreadModelId).toHaveBeenCalledWith('model-2');
     expect(mockModelBridgeState.onModelChange).not.toHaveBeenCalled();
 
     // info 无当前线程时改模型写全局设置
     rerender({ withThread: false });
-    act(() => result.current.onModelChange?.('model-3'));
+    await act(async () => {
+      await result.current.onModelChange?.('model-3');
+    });
     expect(mockModelBridgeState.onModelChange).toHaveBeenCalledWith('model-3');
+  });
+
+  it('线程模型保存期间胶囊 loading，成功后复位', async () => {
+    // info 延迟写入，模拟主进程保存耗时
+    let resolveSave: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => {
+      resolveSave = resolve;
+    });
+    const setCurrentThreadModelId = jest.fn(() => pending);
+    const { result } = renderHook(() =>
+      useYunaPanelProps({
+        chat: createSource(),
+        native: createNative({ currentThreadModelId: 'model-1', setCurrentThreadModelId }),
+      }),
+    );
+
+    let task: Promise<void> = Promise.resolve();
+    act(() => {
+      task = result.current.onModelChange?.('model-2') ?? Promise.resolve();
+    });
+    expect(result.current.sharedComposerProps.modelSaving).toBe(true);
+
+    await act(async () => {
+      resolveSave();
+      await task;
+    });
+
+    expect(result.current.sharedComposerProps.modelSaving).toBe(false);
+    expect(mockMessageError).not.toHaveBeenCalled();
+  });
+
+  it('线程模型保存失败时提示并复位 loading（列表刷新由线程层负责）', async () => {
+    // info 写入失败
+    const setCurrentThreadModelId = jest.fn(async () => {
+      throw new Error('set-model-failed');
+    });
+    const { result } = renderHook(() =>
+      useYunaPanelProps({
+        chat: createSource(),
+        native: createNative({ currentThreadModelId: 'model-1', setCurrentThreadModelId }),
+      }),
+    );
+
+    await act(async () => {
+      await result.current.onModelChange?.('model-2');
+    });
+
+    expect(mockMessageError).toHaveBeenCalledWith('modelPicker.saveFailed');
+    expect(result.current.sharedComposerProps.modelSaving).toBe(false);
+  });
+
+  it('全局模型保存失败时提示并复位 loading', async () => {
+    // info 全局写入失败
+    mockModelBridgeState.onModelChange.mockImplementationOnce(async () => {
+      throw new Error('save-failed');
+    });
+    const { result } = renderHook(() => useYunaPanelProps({ chat: createSource() }));
+
+    await act(async () => {
+      await result.current.onModelChange?.('model-2');
+    });
+
+    expect(mockMessageError).toHaveBeenCalledWith('modelPicker.saveFailed');
+    expect(result.current.sharedComposerProps.modelSaving).toBe(false);
   });
 
   it('线程无模型覆盖时回落全局默认模型显示与发送', () => {

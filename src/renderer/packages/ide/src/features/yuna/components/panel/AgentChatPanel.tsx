@@ -774,9 +774,12 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const handleModelPickerClose = useCallback(() => {
 		sharedComposerProps.setModelPickerOpen(false);
 	}, [sharedComposerProps]);
-	/** 选择模型：回写宿主后立即关闭浮层 */
+	/** 选择模型：回写宿主后立即关闭浮层；保存中忽略重复选择 */
 	const handleModelPickerSelect = useCallback(
 		(modelId: string) => {
+			if (sharedComposerProps.modelSaving === true) {
+				return;
+			}
 			onModelChange?.(modelId);
 			sharedComposerProps.setModelPickerOpen(false);
 		},
@@ -2718,6 +2721,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			items={modelPickerItems}
 			selectedId={defaultModel}
 			emptyHint={t('app.noModelSelected')}
+			saving={sharedComposerProps.modelSaving === true}
 			onSelectModel={handleModelPickerSelect}
 			onClose={handleModelPickerClose}
 		/>

@@ -59,12 +59,16 @@ const STATUS: McpServerStatus = {
 let hostServers: McpServerConfig[] = [];
 let hostStatuses: McpServerStatus[] = [];
 let saveFails = false;
+let getServersFails = false;
 
 // info 构造各通道回包的平台壳
 function buildShell() {
 	return {
 		invoke: jest.fn(async (channel: string, payload?: unknown) => {
 			if (channel === 'mcp:getServers') {
+				if (getServersFails) {
+					throw new Error('get-servers-failed');
+				}
 				return { ok: true, servers: hostServers.map((server) => ({ ...server })) };
 			}
 			if (channel === 'mcp:getStatuses') {
@@ -98,6 +102,7 @@ beforeEach(() => {
 	hostServers = [{ ...SERVER }];
 	hostStatuses = [{ ...STATUS }];
 	saveFails = false;
+	getServersFails = false;
 	mockShell = buildShell();
 	mockMessageError.mockClear();
 	mockedUseMcpStatusEvents.mockReturnValue({
@@ -218,6 +223,77 @@ describe('useComposerMcpMenu', () => {
 		});
 
 		expect(retryServer).toHaveBeenCalledWith('srv-1');
+	});
+
+	// info 列表加载期间标记 loading，避免把请求中误报为“未配置”
+	it('列表加载期间标记 loading，完成后复位', async () => {
+		// info 延迟 servers 回包
+		let resolveServers: (value: unknown) => void = () => undefined;
+		const serversPromise = new Promise((resolve) => {
+			resolveServers = resolve;
+		});
+		mockShell = {
+			invoke: jest.fn(async (channel: string) => {
+				if (channel === 'mcp:getServers') {
+					return serversPromise;
+				}
+				if (channel === 'mcp:getStatuses') {
+					return { ok: true, statuses: [] };
+				}
+				return undefined;
+			}),
+		} as unknown as NonNullable<Window['yunaShell']>;
+
+		const { result } = renderMcpMenu(true);
+		expect(result.current.loading).toBe(true);
+
+		await act(async () => {
+			resolveServers({ ok: true, servers: [{ ...SERVER }] });
+			await serversPromise;
+		});
+
+		await waitFor(() => expect(result.current.loading).toBe(false));
+		expect(result.current.error).toBe(false);
+		expect(result.current.servers).toHaveLength(1);
+	});
+
+	// info 宿主返回 ok=false 时同样进入失败态
+	it('宿主 ok=false 时标记 error', async () => {
+		mockShell = {
+			invoke: jest.fn(async (channel: string) => {
+				if (channel === 'mcp:getServers') {
+					return { ok: false, error: 'forbidden' };
+				}
+				if (channel === 'mcp:getStatuses') {
+					return { ok: true, statuses: [] };
+				}
+				return undefined;
+			}),
+		} as unknown as NonNullable<Window['yunaShell']>;
+
+		const { result } = renderMcpMenu(true);
+		await waitFor(() => expect(result.current.error).toBe(true));
+		expect(result.current.servers).toEqual([]);
+	});
+
+	// info 加载失败标记 error，并可 reload 重试成功
+	it('列表加载失败标记 error，reload 后可恢复', async () => {
+		getServersFails = true;
+		const { result } = renderMcpMenu(true);
+
+		await waitFor(() => expect(result.current.error).toBe(true));
+		expect(result.current.loading).toBe(false);
+		expect(result.current.servers).toEqual([]);
+
+		// info 后端恢复后重试
+		getServersFails = false;
+		await act(async () => {
+			result.current.reload();
+			await Promise.resolve();
+		});
+
+		await waitFor(() => expect(result.current.servers).toHaveLength(1));
+		expect(result.current.error).toBe(false);
 	});
 
 	// info 无平台壳：列表为空且不崩溃

@@ -62,8 +62,11 @@ export interface BuildComposerOverlaysConfigArgs {
 	knowledgeBasesError?: boolean;
 	selectedKnowledgeBaseIds: number[];
 	onToggleKnowledgeBase: (id: number) => void;
-	// info MCP 列表与启停/重试回调（真实 mcp:* 通道）
+	// info MCP 列表、加载/失败态与启停/重试回调（真实 mcp:* 通道）
 	mcpServers: ComposerPlusMcpItem[];
+	mcpLoading?: boolean;
+	mcpError?: boolean;
+	onReloadMcp?: () => void;
 	onToggleMcpServer: (id: string, nextEnabled: boolean) => Promise<void>;
 	onRetryMcpServer: (id: string) => Promise<void>;
 	// info 三套浮层状态机
@@ -95,6 +98,9 @@ export function buildComposerOverlaysConfig(
 			selectedKnowledgeBaseIds: args.selectedKnowledgeBaseIds,
 			onToggleKnowledgeBase: args.onToggleKnowledgeBase,
 			mcpServers: args.mcpServers,
+			mcpLoading: args.mcpLoading === true,
+			mcpError: args.mcpError === true,
+			onReloadMcp: args.onReloadMcp,
 			onToggleMcpServer: args.onToggleMcpServer,
 			onRetryMcpServer: args.onRetryMcpServer,
 		},

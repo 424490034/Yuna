@@ -38,6 +38,10 @@ let listeners: Set<ShellListener>;
 let failCreate = false;
 // info 编辑重发失败开关
 let failEditResend = false;
+// info 审批回写失败开关
+let failApproval = false;
+// info 线程模型写入失败开关
+let failThreadModel = false;
 
 // info 构造假壳并安装到 window
 function installShell(): void {
@@ -57,6 +61,9 @@ function installShell(): void {
       return { id: 't2' };
     }
     if (channel === 'threads:setModelId') {
+      if (failThreadModel) {
+        throw new Error('set-model-failed');
+      }
       const threadId = String(args[0] ?? '');
       const modelId = String(args[1] ?? '');
       embeddedChatState.threads = embeddedChatState.threads.map((row) =>
@@ -71,7 +78,7 @@ function installShell(): void {
       return { ok: true };
     }
     if (channel === 'agent:toolApprovalRespond') {
-      return { ok: true };
+      return failApproval ? { ok: false } : { ok: true };
     }
     return {};
   });
@@ -118,6 +125,8 @@ describe('useYunaEmbeddedChat', () => {
     embeddedChatState.toolApproval = null;
     failCreate = false;
     failEditResend = false;
+    failApproval = false;
+    failThreadModel = false;
     installShell();
   });
 
@@ -312,6 +321,32 @@ describe('useYunaEmbeddedChat', () => {
     expect(sentPayload().modelId).toBe('thread-model-1');
   });
 
+  it('线程模型写入失败时刷新真实列表并向上抛错', async () => {
+    embeddedChatState.threads = [{ id: 't1', title: '会话一' }];
+    embeddedChatState.currentId = 't1';
+    const { result } = renderHook(() =>
+      useYunaEmbeddedChat({ mode: 'resident', t: (key: string) => key }),
+    );
+    await act(async () => undefined);
+
+    // info 失败后回读真实线程列表（不保留乐观展示）
+    const before = shell.invoke.mock.calls.filter(([channel]) => channel === 'threads:listLight').length;
+    failThreadModel = true;
+    let failure: unknown = null;
+    await act(async () => {
+      try {
+        await result.current.native.setCurrentThreadModelId?.('thread-model-x');
+      } catch (error) {
+        failure = error;
+      }
+    });
+
+    expect(failure).toBeInstanceOf(Error);
+    const after = shell.invoke.mock.calls.filter(([channel]) => channel === 'threads:listLight').length;
+    expect(after).toBeGreaterThan(before);
+    expect(result.current.native.currentThreadModelId).toBe('');
+  });
+
   it('改写模型写线程覆盖并刷新列表，切换线程后跟随目标线程模型', async () => {
     embeddedChatState.threads = [
       { id: 't1', title: '会话一', modelId: 'thread-model-a' },
@@ -360,6 +395,32 @@ describe('useYunaEmbeddedChat', () => {
       approvalId: 'a1',
       approved: true,
     });
+    expect(result.current.native.toolApprovalRequest).toBeNull();
+  });
+
+  it('审批回写失败保留卡片并给出可见错误，重试成功后可清除', async () => {
+    const { result } = renderHook(() =>
+      useYunaEmbeddedChat({ mode: 'opencode', t: (key: string) => key }),
+    );
+
+    emit({ type: 'tool_approval_request', threadId: 't1', approvalId: 'a1', toolName: 'Bash' });
+    failApproval = true;
+
+    await act(async () => {
+      await result.current.native.respondToolApproval(true);
+    });
+
+    expect(result.current.native.toolApprovalRequest).toMatchObject({
+      approvalId: 'a1',
+      submitError: 'agent.toolApproval.respondFailed',
+    });
+
+    // info 重试成功后清卡
+    failApproval = false;
+    await act(async () => {
+      await result.current.native.respondToolApproval(true);
+    });
+
     expect(result.current.native.toolApprovalRequest).toBeNull();
   });
 

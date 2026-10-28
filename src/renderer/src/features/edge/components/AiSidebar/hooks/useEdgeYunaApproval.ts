@@ -20,6 +20,8 @@ export interface UseEdgeYunaApprovalParams {
   shell: YunaShell | undefined;
   // info 读取当前 yuna 线程 id
   readCurrentThreadId: () => string | null;
+  // info 翻译函数（缺省回退键名，保证错误提示始终可见）
+  t?: YunaPanelProps['t'];
 }
 
 // info hook 输出
@@ -47,7 +49,11 @@ const AUTO_APPROVE_MODE: EdgePermissionMode = 'auto';
 export function useEdgeYunaApproval(
   params: UseEdgeYunaApprovalParams,
 ): UseEdgeYunaApprovalResult {
-  const { shell, readCurrentThreadId } = params;
+  const { shell, readCurrentThreadId, t } = params;
+  // info 审批回写失败文案：缺省回退键名，保证卡片始终给出可见反馈
+  const respondFailedText = t
+    ? t('agent.toolApproval.respondFailed')
+    : 'agent.toolApproval.respondFailed';
   // info 审批卡状态
   const [toolApprovalRequest, setToolApprovalRequestState] = useState<ApprovalRequest>(null);
   // info 审批卡状态镜像（供同步读取与函数式更新）
@@ -70,17 +76,30 @@ export function useEdgeYunaApproval(
       if (next && autoThreadId && autoThreadId === readCurrentThreadId()) {
         approvalRef.current = null;
         setToolApprovalRequestState(null);
-        void shell?.invoke('agent:toolApprovalRespond', {
-          approvalId: next.approvalId,
-          approved: true,
-          scope: 'session',
-        });
+        // info 自动放行失败时恢复审批卡并标记错误，避免静默吞掉
+        const restoreWithError = (): void => {
+          const failed = { ...next, submitError: respondFailedText };
+          approvalRef.current = failed;
+          setToolApprovalRequestState(failed);
+        };
+        void shell
+          ?.invoke('agent:toolApprovalRespond', {
+            approvalId: next.approvalId,
+            approved: true,
+            scope: 'session',
+          })
+          .then((result) => {
+            if ((result as { ok?: boolean } | null | undefined)?.ok === false) {
+              restoreWithError();
+            }
+          })
+          .catch(restoreWithError);
         return;
       }
       approvalRef.current = next;
       setToolApprovalRequestState(next);
     },
-    [readCurrentThreadId, shell],
+    [readCurrentThreadId, respondFailedText, shell],
   );
 
   // info 人工审批回写：主进程受理后按 approvalId 精确清卡
@@ -90,22 +109,33 @@ export function useEdgeYunaApproval(
       if (!shell || !request) {
         return;
       }
+      // info 回写失败保留审批卡并写入可见错误，用户可直接重试
+      const markFailed = (): void => {
+        const failed = { ...request, submitError: respondFailedText };
+        approvalRef.current =
+          approvalRef.current?.approvalId === request.approvalId ? failed : approvalRef.current;
+        setToolApprovalRequestState((prev) =>
+          prev && prev.approvalId === request.approvalId ? failed : prev,
+        );
+      };
       try {
         const result = (await shell.invoke('agent:toolApprovalRespond', {
           approvalId: request.approvalId,
           approved,
         })) as { ok?: boolean } | null | undefined;
-        if (result?.ok !== false) {
-          approvalRef.current = null;
-          setToolApprovalRequestState((prev) =>
-            prev && prev.approvalId === request.approvalId ? null : prev,
-          );
+        if (result?.ok === false) {
+          markFailed();
+          return;
         }
+        approvalRef.current = null;
+        setToolApprovalRequestState((prev) =>
+          prev && prev.approvalId === request.approvalId ? null : prev,
+        );
       } catch {
-        // info 回写失败保留审批卡，用户可重试
+        markFailed();
       }
     },
-    [shell],
+    [respondFailedText, shell],
   );
 
   // info 归一化 capabilities：未支持字段显式上报，不静默丢弃

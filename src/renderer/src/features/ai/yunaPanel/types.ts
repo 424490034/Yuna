@@ -82,8 +82,8 @@ export interface YunaPanelChatSource {
   ) => void | Promise<void>;
   // info 从指定可见用户消息锚点编辑重发（宿主未提供时面板回落普通发送）
   editResend?: YunaChatEditResend;
-  // info 中止当前生成
-  stopGeneration: () => void;
+  // info 中止当前生成（返回 Promise 时界面在请求期间展示 loading）
+  stopGeneration: () => void | Promise<void>;
   // info 当前活跃会话标识（无会话时为空）
   activeSessionId?: string | null;
   // info 新建会话（宿主未提供时不展示新会话入口）
@@ -169,8 +169,8 @@ export type YunaPanelProps = Omit<
   AgentChatPanelProps,
   'layout' | 'headerExtra' | 'senderPrefix' | 'aboveMessages' | 'footer'
 > & {
-  // info 选择模型回调（写 yuna 设置并同步旧内核发送字段）
-  onModelChange?: (modelId: string) => void;
+  // info 选择模型回调（写 yuna 设置并同步旧内核发送字段；返回 Promise 时界面展示保存 loading）
+  onModelChange?: (modelId: string) => void | Promise<void>;
 };
 
 // info 单个发送片段（与 yuna ComposerSegment 契约同源）

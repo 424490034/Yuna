@@ -260,8 +260,14 @@ type Props = {
 	onInsertSkill?: (slug: string, name: string) => Promise<void> | void;
 	onOpenSkillSettings?: () => void;
 	mcpServers?: ComposerPlusMcpItem[];
+	// info MCP 列表/状态加载中（为空时展示 loading，不误报“未配置”）
+	mcpLoading?: boolean;
+	// info MCP 列表/状态加载失败（展示错误态与重试入口）
+	mcpError?: boolean;
+	// info 重新拉取 MCP 列表/状态
+	onReloadMcp?: () => void;
 	onToggleMcpServer?: (id: string, nextEnabled: boolean) => Promise<void> | void;
-	// info 重试单个 MCP server 连接（错误项可点重试，复用宿主 /mcp/retry 端点）
+	// info 重试单个 MCP server 连接（复用宿主 /mcp/retry 端点）
 	onRetryMcpServer?: (id: string) => Promise<void> | void;
 	onOpenMcpSettings?: () => void;
 	knowledgeBases?: ComposerPlusKnowledgeBaseItem[];
@@ -295,6 +301,9 @@ export function ComposerPlusMenu({
 	onInsertSkill,
 	onOpenSkillSettings,
 	mcpServers = [],
+	mcpLoading = false,
+	mcpError = false,
+	onReloadMcp,
 	onToggleMcpServer,
 	onRetryMcpServer,
 	onOpenMcpSettings,
@@ -861,8 +870,41 @@ export function ComposerPlusMenu({
 								<div className="ref-plus-submenu-note">{t('composer.plusMcpHint')}</div>
 							</div>
 							<div className="ref-plus-submenu-list">
-								{mcpServers.length > 0 ? (
-									mcpServers.map((server) => {
+								{mcpLoading && mcpServers.length === 0 ? (
+									<div className="ref-plus-submenu-empty" role="status">
+										<span className="ref-inline-spinner" aria-hidden />
+										<span>{t('composer.plusMcpLoading')}</span>
+									</div>
+								) : mcpError && mcpServers.length === 0 ? (
+									<div className="ref-plus-submenu-empty ref-plus-submenu-error" role="alert">
+										<span>{t('composer.plusMcpLoadFailed')}</span>
+										{onReloadMcp ? (
+											<button
+												type="button"
+												className="ref-link-ghost"
+												onClick={() => onReloadMcp()}
+											>
+												{t('extensions.retry')}
+											</button>
+										) : null}
+									</div>
+								) : mcpServers.length > 0 ? (
+									<>
+										{mcpError ? (
+											<div className="ref-plus-mcp-load-error" role="alert">
+												<span>{t('composer.plusMcpLoadFailed')}</span>
+												{onReloadMcp ? (
+													<button
+														type="button"
+														className="ref-link-ghost"
+														onClick={() => onReloadMcp()}
+													>
+														{t('extensions.retry')}
+													</button>
+												) : null}
+											</div>
+										) : null}
+										{mcpServers.map((server) => {
 										const status = displayMcpStatus(server);
 										const statusTone = mcpStatusTone(status);
 										const busy = busyMcpIds.includes(server.id);
@@ -910,7 +952,8 @@ export function ComposerPlusMenu({
 												</label>
 											</div>
 										);
-									})
+									})}
+								</>
 								) : (
 									<div className="ref-plus-submenu-empty">{t('composer.plusMcpEmpty')}</div>
 								)}

@@ -182,6 +182,60 @@ describe('modelBridge', () => {
     });
   });
 
+  it('模型保存期间暴露 saving，完成后复位', async () => {
+    mockSettingsRpc();
+    const { result } = renderHook(() => useYunaModelBridge({ t }));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+
+    // info 延迟 set 回包
+    let resolveSet: (value: unknown) => void = () => undefined;
+    const pendingSet = new Promise((resolve) => {
+      resolveSet = resolve;
+    });
+    postMock.mockImplementation(async (url: string, body?: unknown) => {
+      const action = (body as { action?: string } | undefined)?.action;
+      if (url === '/ide/settings/rpc' && action === 'set') {
+        return pendingSet as never;
+      }
+      return { data: { ok: true, settings: SNAPSHOT } } as never;
+    });
+
+    let task: Promise<void> = Promise.resolve();
+    act(() => {
+      task = result.current.onModelChange('m2');
+    });
+    expect(result.current.saving).toBe(true);
+
+    await act(async () => {
+      resolveSet({ data: { ok: true } });
+      await task;
+    });
+
+    expect(result.current.saving).toBe(false);
+  });
+
+  it('模型保存失败时抛出异常并回滚真实状态', async () => {
+    mockSettingsRpc();
+    const { result } = renderHook(() => useYunaModelBridge({ t }));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+
+    postMock.mockResolvedValue({ data: { ok: false, error: 'save-failed' } } as never);
+
+    // info 失败需向上抛出，供面板 toast
+    let failure: unknown = null;
+    await act(async () => {
+      try {
+        await result.current.onModelChange('m2');
+      } catch (error) {
+        failure = error;
+      }
+    });
+
+    expect(failure).toBeInstanceOf(Error);
+    expect(result.current.saving).toBe(false);
+    expect(readSelectedModelId()).toBe('m1');
+  });
+
   it('线程模型覆盖优先展示，全局默认设置保持不变', async () => {
     mockSettingsRpc();
     const { result, rerender } = renderHook(

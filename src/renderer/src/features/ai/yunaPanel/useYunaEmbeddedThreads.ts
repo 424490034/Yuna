@@ -128,12 +128,18 @@ export function useYunaEmbeddedThreads(
   // info 写入当前线程模型覆盖：主进程受理后刷新列表，供面板即时回读
   const setCurrentThreadModelId = useCallback(
     async (modelId: string): Promise<void> => {
-      await writeCurrentThreadModelId({
-        shell,
-        threadId: threadsRef.current.currentId,
-        modelId,
-        refreshThreads: () => threadsRef.current.refreshThreads(),
-      });
+      try {
+        await writeCurrentThreadModelId({
+          shell,
+          threadId: threadsRef.current.currentId,
+          modelId,
+          refreshThreads: () => threadsRef.current.refreshThreads(),
+        });
+      } catch (error) {
+        // info 写入失败后刷新真实线程列表（回滚 UI 的乐观展示），再向上抛出供提示
+        await threadsRef.current.refreshThreads().catch(() => undefined);
+        throw error;
+      }
     },
     [shell],
   );

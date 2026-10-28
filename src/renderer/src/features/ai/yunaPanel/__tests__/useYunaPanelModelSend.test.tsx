@@ -11,6 +11,7 @@ jest.mock('../modelBridge', () => ({
     hasUsableModel: true,
     status: 'ready',
     error: null,
+    saving: false,
     onModelChange: jest.fn(),
   }),
   readSelectedModelId: () => 'global-model',

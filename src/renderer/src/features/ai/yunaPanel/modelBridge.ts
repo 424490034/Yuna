@@ -1,5 +1,5 @@
 // info yuna 模型桥：把设置快照注入面板模型 props，并在发送时同步旧内核 modelId
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { LoadedSettingsSnapshot, ModelPickerItem } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import {
   canUseYunaSettingsTransport,
@@ -29,8 +29,10 @@ export interface YunaModelBridgeResult {
   status: YunaModelBridgeStatus;
   // info 加载/保存失败原因
   error: string | null;
-  // info 选择模型：写 yuna 设置并同步旧内核发送字段
-  onModelChange: (modelId: string) => void;
+  // info 模型保存进行中（用于胶囊/选择器 loading 与防重复触发）
+  saving: boolean;
+  // info 选择模型：写 yuna 设置并同步旧内核发送字段，失败抛错供调用方提示
+  onModelChange: (modelId: string) => Promise<void>;
 }
 
 // info 从设置快照解析模型视觉能力（与 IDE 设置页同一判定口径）
@@ -58,6 +60,8 @@ export function useYunaModelBridge(params: {
 }): YunaModelBridgeResult {
   const { t, threadModelId = '' } = params;
   const state = useSyncExternalStore(subscribeBridgeState, getBridgeState, getBridgeState);
+  // info 全局模型保存中：写入期间禁用胶囊并展示 loading
+  const [saving, setSaving] = useState(false);
 
   // info 首次挂载触发真实设置加载（无设置通道时不发请求）
   useEffect(() => {
@@ -90,9 +94,17 @@ export function useYunaModelBridge(params: {
     return modelPickerItems.find((item) => item.id === current)?.label ?? current;
   }, [effectiveModelId, modelPickerItems]);
 
-  // info 选择模型：写 yuna 设置（旧内核发送字段由发送包装同步读取）
-  const onModelChange = useCallback((modelId: string): void => {
-    void setYunaDefaultModel(modelId);
+  // info 选择模型：写 yuna 设置（旧内核发送字段由发送包装同步读取）；失败抛错由调用方提示
+  const onModelChange = useCallback(async (modelId: string): Promise<void> => {
+    setSaving(true);
+    try {
+      const ok = await setYunaDefaultModel(modelId);
+      if (!ok) {
+        throw new Error('settings-save-failed');
+      }
+    } finally {
+      setSaving(false);
+    }
   }, []);
 
   return {
@@ -105,6 +117,7 @@ export function useYunaModelBridge(params: {
       effectiveModelId.trim().length > 0,
     status: state.status,
     error: state.error,
+    saving,
     onModelChange,
   };
 }

@@ -56,6 +56,7 @@ const MCP_SERVERS: ComposerPlusMcpItem[] = [
 ];
 const mockToggleMcp = jest.fn(async () => undefined);
 const mockRetryMcp = jest.fn(async () => undefined);
+const mockReloadMcp = jest.fn();
 
 // info 构造控制器入参（各 ref 独立）
 function buildParams(): UseComposerOverlaysControllerParams {
@@ -78,8 +79,12 @@ function buildParams(): UseComposerOverlaysControllerParams {
 beforeEach(() => {
 	mockToggleMcp.mockClear();
 	mockRetryMcp.mockClear();
+	mockReloadMcp.mockClear();
 	mockedUseMcpMenu.mockReturnValue({
 		servers: MCP_SERVERS,
+		loading: false,
+		error: false,
+		reload: mockReloadMcp,
 		toggle: mockToggleMcp,
 		retry: mockRetryMcp,
 	});
@@ -159,6 +164,9 @@ describe('useComposerOverlaysController MCP 接入', () => {
 
 		expect(mockedUseMcpMenu).toHaveBeenCalledWith(true);
 		expect(plusMenu.mcpServers).toBe(MCP_SERVERS);
+		expect(plusMenu.mcpLoading).toBe(false);
+		expect(plusMenu.mcpError).toBe(false);
+		expect(plusMenu.onReloadMcp).toBe(mockReloadMcp);
 		expect(plusMenu.onToggleMcpServer).toBe(mockToggleMcp);
 		expect(plusMenu.onRetryMcpServer).toBe(mockRetryMcp);
 		expect(plusMenu.onOpenMcpSettings).toBeUndefined();
