@@ -2,6 +2,7 @@
  * agentMessagePrepCore — agent 轮次消息预处理纯核心（洋葱圈 Core 层）
  * 轮次消息预处理语义：斜杠命令模板展开（$ARGUMENTS/{{args}}）、
  * 技能 ./slug 前缀触发（正文注入）、规则全文注入（frontmatter 剥离）、
+ * 规则文件内 @ 引用内联展开（注入前统一执行，环路/深度/缺失/超限防护）、
  * 设置域规则三 scope（always 恒注入 / glob 路径命中 / manual @rule 调用）
  * 与可读资源根（readableRoots）收集。
  * 纯函数无 IO：磁盘技能/命令/规则清单由 Service 层动态扫描后喂入。
@@ -9,6 +10,7 @@
 
 import { makeRe as minimatchMakeRe } from 'minimatch';
 import path from 'path';
+import { expandRuleImportsForRules } from './atImportExpandCore';
 import { collectAtWorkspacePathsInText } from './workspaceContextCore';
 import {
   dedupeAlwaysApplyRulesWithSources,
@@ -678,10 +680,22 @@ export function prepareAgentUserTurn(args: {
   configuredRules?: AgentConfiguredRule[];
   /** 工作区已知相对路径（@ 引用收集与 glob 规则匹配源；缺省跳过收集） */
   workspaceFiles?: string[];
+  /** 工作区根（提供时规则注入前执行规则内 @ 引用内联展开；缺省跳过、输出字节不变） */
+  workspaceRoot?: string;
+  /** 规则 @ 引用文件读取注入（缺省用 atImportCore 内置同步读取） */
+  ruleImportReader?: (absPath: string) => string | null;
   /** 溢出保底阶梯：恒注入规则强制降级为索引（规则全文块置空，全部条目索引化） */
   degradeRulesToIndex?: boolean;
 }): AgentMessagePrepResult {
-  const { commands, skills, rules } = args;
+  const { commands, skills } = args;
+  // info 0. 规则文件 @ 引用内联展开（注入前统一执行；无工作区根或无 @ 命中时原对象透传、输出字节不变）
+  const ruleImportPass = args.workspaceRoot
+    ? expandRuleImportsForRules(args.rules, {
+        workspaceRoot: args.workspaceRoot,
+        reader: args.ruleImportReader,
+      })
+    : { rules: args.rules, warnings: [] as string[] };
+  const rules = ruleImportPass.rules;
   let userText = args.userText;
   let skillSystemBlock: string | null = null;
   let slashSystemBlock: string | null = null;
@@ -830,8 +844,9 @@ export function prepareAgentUserTurn(args: {
     demotedRules: [...rulesRender.demotedRules, ...degradedAlwaysRules],
   });
 
-  // info 规则预算降级文案汇总（磁盘恒注入 + 设置域块 + 磁盘 glob 块），供服务层观测
+  // info 规则预算降级文案汇总（@ 引用展开截断 + 磁盘恒注入 + 设置域块 + 磁盘 glob 块），供服务层观测
   const ruleBudgetDegradations = [
+    ...ruleImportPass.warnings,
     ...rulesRender.degradations,
     ...configuredRuleBudget.degradations,
     ...diskGlobBudget.degradations,
