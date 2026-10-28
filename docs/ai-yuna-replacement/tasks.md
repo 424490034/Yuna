@@ -84,13 +84,13 @@
 
 - [x] P2-13 Composer `+` 菜单模式切换（嵌入面板模式行当前仅关闭）
 - [ ] P0-10b P0-10 门禁签字（报告已回写 A4 结论，待 Sir 确认后签署）
-- [ ] P3-1a OperatingFloor 三栏布局、项目/线程完整展示、快捷指令（数据层已具备，待 UI 组装）
+- [x] P3-1a OperatingFloor 三栏布局、项目/线程完整展示、快捷指令（数据层已具备，待 UI 组装）
 - [x] P3-1b 知识库跨轮持久多选 + 按轮联网开关（含 queue 透传）
-- [ ] P3-1c 下线旧 Trace：移除 OperatingFloor Trace 页签与 TraceSettings Trace Tab（保留 AIKK/联网/文档页签），清理对应渲染 API
+- [x] P3-1c 下线旧 Trace：移除 OperatingFloor Trace 页签与 TraceSettings Trace Tab（保留 AIKK/联网/文档页签），清理对应渲染 API
 - [ ] P3-1 `OperatingFloor` 重构为两列：`AgentLeftSidebar` + `AgentAgentCenterColumn`（`yuna-scope` 包装 + I18n），按 250 行/文件规则拆组件
 - [ ] P3-2 项目/线程操作：新建、切换、重命名、删除；空态欢迎
 - [ ] P3-3 与 IDE 操作一致性核对（同一 thread 在操作台与 yuna IDE 双侧可见可续聊）
-- [ ] P3-4 旧 OperatingFloor 对 `ai/shared` 的 10 处引用摘除
+- [x] P3-4 旧 OperatingFloor 对 `ai/shared` 的 10 处引用摘除
 - [ ] P3-5 **13 管理页全量切数据源**：AgentManager（聊天内容已切 yuna 面板；agent 配置仍待迁）、FeatureSettings（基线核对：本页无 `executionMode`/`planModelId`/`planSessionId`，回归护栏已完成）、TraceSettings（**阻塞**：ide 无 OTel/trace 等价物，见 trace-source-gap.md）、CodeCli（仅切数据源，实现共用不可删）、其余 9 页逐个切源与回归
 - [ ] P3-6 切源分批：先 AgentManager / FeatureSettings（回归护栏）/ TraceSettings 三页通过，再推进其余 10 页
 
@@ -104,6 +104,8 @@
 - [ ] P4-14a **待确认**：OpenClaw 渠道执行入口迁出 `SystemAiAgent`（推荐 `systemTurnCore` headless，不迁 chatRpc）
 - [x] P4-14b **待确认**：定时 Agent 任务下线（当前生产链路不执行；如保留需 headless 重建）
 - [x] P4-14c **待确认**：子智能体去 Mastra（保留注册表/AgentManager，重写或移除 `spawn_subagent`）
+- [ ] P3-1d 操作台人工回归：IDE 双端同 thread、主题/宽度拖拽、跨项目切换、空态与错误态
+- [x] P4-0c 渲染层共享件抽取（types/unifiedStreamSender/ResizableAiDrawer/AiFloatingButton/AiPanelLayout/Markdown/SafeMarkdown/useSmoothStream/usePreference）
 - [ ] P4-2 删除 `src/renderer/src/components/ai/shared`（548 文件 / 91,708 行）与四入口旧实现（AiSidebar 旧组件、TerminalAiDrawer 旧 hooks、WallpaperAiDrawer 旧会话 hooks）
 - [ ] P4-3 传输层清退：`edge-ai-stream:*` IPC 通道、`IpcChatTransport`、四入口 `use*ConversationSessions`；被管理页引用的子集保留并验证
 - [ ] P4-4 旧 plan 渲染层确认退场：`ExitPlanModeToolRenderer` / `executionModeTool` / `permissionModeTool` / `ClaudePermissionModeSelector`
