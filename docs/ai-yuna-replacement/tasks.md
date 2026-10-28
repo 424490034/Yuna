@@ -71,7 +71,7 @@
 - [x] P2-12d-b Agent 其余配置（permissionMode/envVars/maxTurns/planModelRef）
 - [x] P0-10a 刷新 `yuna-scope-report.md`（A4 结论与门禁状态回写）
 - [x] P1-2a 补跑 yuna 全量测试（207 suites / 1575 tests）并记录 editor/agent 布局回归待人工核对
-- [ ] P1-9a P1-9 审计剩余：模型保存/线程模型切换 saving、停止生成 loading、审批回写失败提示、MCP 列表刷新 loading/失败态
+- [x] P1-9a P1-9 审计剩余：模型保存/线程模型切换 saving、停止生成 loading、审批回写失败提示、MCP 列表刷新 loading/失败态
 - [x] P1-11a Shift+Tab 新建会话防重入与输入区 loading
 - [x] P1-11b 原生消息投影专项单测（nativeMessages 尾部空白/失败/中止）
 - [x] P1-11c 消息编辑重发接线（G-15）
@@ -86,7 +86,7 @@
 - [ ] P0-10b P0-10 门禁签字（报告已回写 A4 结论，待 Sir 确认后签署）
 - [ ] P3-1a OperatingFloor 三栏布局、项目/线程完整展示、快捷指令（数据层已具备，待 UI 组装）
 - [x] P3-1b 知识库跨轮持久多选 + 按轮联网开关（含 queue 透传）
-- [ ] P3-1c Trace 右栏 + D3-a（yuna 轮次 traceId/HTTP span），解除 P3-5 Trace 阻塞
+- [ ] P3-1c 下线旧 Trace：移除 OperatingFloor Trace 页签与 TraceSettings Trace Tab（保留 AIKK/联网/文档页签），清理对应渲染 API
 - [ ] P3-1 `OperatingFloor` 重构为两列：`AgentLeftSidebar` + `AgentAgentCenterColumn`（`yuna-scope` 包装 + I18n），按 250 行/文件规则拆组件
 - [ ] P3-2 项目/线程操作：新建、切换、重命名、删除；空态欢迎
 - [ ] P3-3 与 IDE 操作一致性核对（同一 thread 在操作台与 yuna IDE 双侧可见可续聊）
@@ -102,8 +102,8 @@
 - [x] P4-0a 渲染层孤儿清理（旧 chat source/旧 conversationSessions/旧 api）+ legacy import 守卫
 - [x] P4-0b 主进程共享零件抽取（claudeCode 类型、网关解析、edgePlaywright 类型、skills 路由）
 - [ ] P4-14a **待确认**：OpenClaw 渠道执行入口迁出 `SystemAiAgent`（推荐 `systemTurnCore` headless，不迁 chatRpc）
-- [ ] P4-14b **待确认**：定时 Agent 任务下线（当前生产链路不执行；如保留需 headless 重建）
-- [ ] P4-14c **待确认**：子智能体去 Mastra（保留注册表/AgentManager，重写或移除 `spawn_subagent`）
+- [x] P4-14b **待确认**：定时 Agent 任务下线（当前生产链路不执行；如保留需 headless 重建）
+- [x] P4-14c **待确认**：子智能体去 Mastra（保留注册表/AgentManager，重写或移除 `spawn_subagent`）
 - [ ] P4-2 删除 `src/renderer/src/components/ai/shared`（548 文件 / 91,708 行）与四入口旧实现（AiSidebar 旧组件、TerminalAiDrawer 旧 hooks、WallpaperAiDrawer 旧会话 hooks）
 - [ ] P4-3 传输层清退：`edge-ai-stream:*` IPC 通道、`IpcChatTransport`、四入口 `use*ConversationSessions`；被管理页引用的子集保留并验证
 - [ ] P4-4 旧 plan 渲染层确认退场：`ExitPlanModeToolRenderer` / `executionModeTool` / `permissionModeTool` / `ClaudePermissionModeSelector`
