@@ -367,6 +367,60 @@ describe('useEdgeYunaChat', () => {
     });
   });
 
+  it('停止生成走 chat:abort 并传递当前线程', async () => {
+    const { result } = await renderChatHook(TAB);
+
+    await act(async () => {
+      await result.current.source.sendMessage('你好');
+    });
+
+    await act(async () => {
+      await result.current.source.stopGeneration?.();
+    });
+
+    expect(shell.invoke).toHaveBeenCalledWith('chat:abort', 't1');
+  });
+
+  it('切换会话加载目标线程消息并更新活动会话', async () => {
+    embeddedChatState.threads = [
+      { id: 't1', title: '会话一' },
+      { id: 't2', title: '会话二' },
+    ];
+    embeddedChatState.currentId = 't1';
+    embeddedChatState.messages = [{ role: 'user', content: '会话一消息' }];
+    embeddedChatState.messagesThreadId = 't1';
+    const { result } = await renderChatHook(TAB);
+
+    embeddedChatState.messages = [{ role: 'user', content: '会话二消息' }];
+
+    await act(async () => {
+      await result.current.source.selectSession?.('t2');
+    });
+
+    expect(shell.invoke).toHaveBeenCalledWith('threads:select', 't2');
+    expect(result.current.source.activeSessionId).toBe('t2');
+    expect(result.current.native.persistedMessages.at(-1)?.content).toBe('会话二消息');
+  });
+
+  it('项目切换后新建会话使用新项目根作为工作区', async () => {
+    const { result, rerender } = renderHook(
+      ({ cwd }: { cwd: string }) => useEdgeYunaChat({ tabInfo: TAB, cwd, t: T }),
+      { initialProps: { cwd: '/workspace/project-a' } },
+    );
+    await act(async () => undefined);
+
+    rerender({ cwd: '/workspace/project-b' });
+
+    await act(async () => {
+      await result.current.source.createSession?.();
+    });
+
+    const createCall = shell.invoke.mock.calls.find(
+      ([channel]) => channel === 'threads:create',
+    );
+    expect(createCall?.[1]).toBe('/workspace/project-b');
+  });
+
   it('交互门无 UI 时给出可见降级并终止本轮', async () => {
     const { result } = await renderChatHook(TAB);
 

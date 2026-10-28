@@ -20,17 +20,9 @@ jest.mock('../adapters/EdgePanel', () => {
   return createEdgePanelMock(ReactActual);
 });
 
-// info 构造侧栏 Props（保留旧调用方签名）
+// info 构造侧栏 Props（仅容器外观与标题）
 function createProps(): React.ComponentProps<typeof EdgeChatPanel> {
   return {
-    conversationSessions: {} as React.ComponentProps<typeof EdgeChatPanel>['conversationSessions'],
-    sendExtraBody: { edgeParams: { tabId: 'tab-1' } },
-    selectedElement: null,
-    isElementSelectionSupported: false,
-    onClearElement: jest.fn(),
-    selectionMode: 'idle',
-    onStartElementSelection: jest.fn(),
-    onCancelElementSelection: jest.fn(),
     className: 'edge-ai-sidebar',
     title: 'Edge AI 助手',
   };

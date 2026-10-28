@@ -45,8 +45,6 @@ export interface EdgePanelProps {
   title?: string;
   // info 当前工作区根（缺省时从窗口工作区读取）
   workspacePath?: string;
-  // info 旧 Edge 会话 id（临时兼容 E2E harness，P4 迁移到 yuna 后删除）
-  legacySessionId?: string;
   // info 读取当前 WebView 引用（截图入口使用）
   getWebViewRef?: () => EdgeWebViewRef | null;
   // info 自定义类名（沿用侧栏外层样式）
@@ -65,7 +63,6 @@ type EdgePanelHostProps = EdgePanelProps & {
 const EdgePanelHost: React.FC<EdgePanelHostProps> = ({
   tabInfo,
   workspacePath,
-  legacySessionId = '',
   title,
   getWebViewRef,
   onClose,
@@ -106,11 +103,11 @@ const EdgePanelHost: React.FC<EdgePanelHostProps> = ({
     return () => unregisterUnifiedStreamSender(sender);
   }, [sendWithCapabilities]);
 
-  // info 同步 yuna 线程/流式状态到 E2E 诊断探针（旧会话 id 仅作兼容字段）
+  // info 同步 yuna 线程/流式状态到 E2E 诊断探针（会话标识取当前线程 id）
   const { currentId, awaitingReply, persistedMessages } = embedded.native;
   useEffect(() => {
     setEdgeYunaProbe(probeOwnerRef.current, {
-      legacySessionId,
+      sessionId: currentId ?? '',
       yunaThreadId: currentId ?? '',
       isStreaming: awaitingReply,
       messageCount: persistedMessages.length,
@@ -122,7 +119,6 @@ const EdgePanelHost: React.FC<EdgePanelHostProps> = ({
     currentId,
     embedded.autoApproveActive,
     embedded.unsupportedCapabilities,
-    legacySessionId,
     persistedMessages.length,
   ]);
 
@@ -165,7 +161,6 @@ export const EdgePanel: React.FC<EdgePanelProps> = (props) => {
           <EdgePanelHost
             tabInfo={props.tabInfo}
             workspacePath={props.workspacePath}
-            legacySessionId={props.legacySessionId}
             title={props.title}
             getWebViewRef={props.getWebViewRef}
             onClose={props.onClose}

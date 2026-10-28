@@ -456,3 +456,73 @@ shared/Messages/Inputbar/composer/variants/agent
 | ESLint（改动文件） | 通过 |
 | `pnpm run rules:check` | 通过 |
 | git 提交 | **未提交**（工作区删除 66 文件，未 stage） |
+
+---
+
+## 12. P4-3 Edge 旧链路退场（2026-10-28）
+
+> 范围：Edge / EdgeElectron 入口与 `apis/aiRuntime/edge.ts`；不涉及渠道、AgentManager、主进程 chat 文件（并行改动）。
+> 本轮未执行 `git add` / `git commit` / `git push`。
+
+### 12.1 剩余 blocker
+
+| 指标 | P4-2 末（本节前） | P4-3 末（本节后） |
+| --- | ---: | ---: |
+| `components/ai/shared` 渲染层引用 | 3 | **0** |
+| 其中 Edge 相关 | 2 | **0** |
+| 其中旧 Edge SSE API | 1 | **0** |
+| `sharedPathGuard` 白名单 | 2 | **0** |
+
+结论：P4-2 表列的 3 个 blocker 已全部退出渲染层引用。`components/ai/shared` 目录本身仍在，等待 P4-2 整目录删除批次。
+
+### 12.2 删除清单
+
+| 文件 | 说明 |
+| --- | --- |
+| `features/edge/components/AiSidebar/hooks/useEdgeAiPanel.ts` | 旧面板状态 + 旧会话 + `unifiedStreamSending` 发送态 + 旧 `sendExtraBody` 组装 |
+| `features/edge/components/AiSidebar/hooks/useEdgeConversationSessions.ts` | 旧 `useConversationSessions` Edge 封装 |
+
+同步移除的旧链路：
+
+- `features/edge/index.tsx`、`features/edgeElectron/index.tsx` 不再调用上述 hook；面板展开状态改为本地 `useState`，会话/发送/审批全部由 yuna 嵌入会话持有。
+- `EdgeChatPanel` 删除 `conversationSessions`、`sendExtraBody`、`selectedElement`、元素选择与手动截图等旧内核入参。
+- `EdgePanel` 删除 `legacySessionId` 兼容入参；诊断探针 `legacySessionId` 改为 `sessionId`（取 yuna 当前线程 id）。
+- `apis/aiRuntime/edge.ts` 删除旧 SSE（`fetchEdgeAiStream`）、旧非流式对话、意图/书签/技能与旧会话 CRUD，仅保留仍被 `V2ChatContent` 使用的兄弟分支接口。
+- `EdgeChatPanel` / `edgeElectron` 不再把元素选择状态传给侧栏（元素选择触发入口已在 P4 前下线）。
+
+### 12.3 替代接线
+
+| 旧能力 | 新接线 |
+| --- | --- |
+| 发送 / 停止 / 审批 | `useEdgeYunaChat` → `useEdgeYunaSession` → yuna `chat:send` / `chat:abort` |
+| 会话列表 / 新建 / 切换 | `useYunaEmbeddedThreads` → yuna `threads:*` |
+| 流式等待态 / 诊断 | `useStreamingChat` + `EdgeYunaProbeSnapshot` |
+| 附件 / 截图 | `useEdgeScreenshot` + browser 信封 `screenshotId` |
+| 项目上下文 | `useContextProject` → 新建线程 `cwd` |
+| 分支重发（V2 仍在使用） | `useEdgeAIMessagesCreateSibling` / `useEdgeAIMessagesSetActiveBranch` |
+
+> `V2ChatContent` 仍被 AgentManager 使用，故未删除；`apis/aiRuntime/edge.ts` 仅保留其兄弟分支接口。
+
+### 12.4 回归测试
+
+| 场景 | 用例 |
+| --- | --- |
+| 发送 | `useEdgeYunaChat.test.tsx`：browser 信封、当前标签、结构化片段 |
+| 停止 | `useEdgeYunaChat.test.tsx`：`stopGeneration` 触发 `chat:abort` |
+| 会话切换 | `useEdgeYunaChat.test.tsx`：`threads:select` 后加载目标线程消息并更新活动会话 |
+| 错误 / 加载 | `useEdgeYunaChat.test.tsx`：建会失败本地化错误、等待态与 done 释放；`EdgePanel.test.tsx`：失败轮重试 |
+| 附件 | `useEdgeYunaChat.test.tsx`：截图一次性附加、结构化图片/文件片段 |
+| 项目切换 | `useEdgeYunaChat.test.tsx`：切换 cwd 后新建线程使用新项目根；`EdgeHeader.test.tsx`：项目栏切换 loading |
+| 旧 shared 隔离 | 新增 `features/edge/__tests__/sharedDetached.test.ts`：Edge 入口与 Edge AI API 不得引用 `components/ai/shared` |
+| 旧内核隔离 | `legacyKernelDetached.test.ts` 移除待退场 skip 文件，全目录扫描 |
+
+### 12.5 校验记录
+
+| 项 | 结果 |
+| --- | --- |
+| Jest `src/renderer/src/features/edge --runInBand --forceExit` | 16 suites / 79 tests passed |
+| Jest `sharedPathGuard` + `e2eDiagnostics` | 2 suites / 4 tests passed |
+| renderer tsc（`tsgo --noEmit -p tsconfig.renderer.json`） | 仅剩并行 AgentManager 既有报错；Edge / EdgeElectron 无新增报错 |
+| ESLint（改动文件） | 通过 |
+| `pnpm run rules:check` | 通过 |
+| git 提交 | **未提交** |

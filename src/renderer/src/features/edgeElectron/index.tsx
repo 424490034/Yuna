@@ -20,8 +20,6 @@ import { ElectronTitleBar } from './components/ElectronTitleBar';
 import { EdgeElectronPageKey } from './types';
 import { AiSidebar } from '../edge/components/AiSidebar';
 import { AiToggleButton } from '../edge/components/AiSidebar/components/AiToggleButton';
-import { useEdgeAiPanel } from '../edge/components/AiSidebar/hooks/useEdgeAiPanel';
-import { useTabContext } from '../edge/components/AiSidebar/hooks/useTabContext';
 import { readEdgeYunaProbe } from '../edge/components/AiSidebar/utils/edgeYunaProbe';
 import {
   hasUnifiedStreamSender,
@@ -212,41 +210,25 @@ export const EdgeElectronPage = () => {
 
   switchTabRef.current = switchTab;
 
-  // info AI 面板状态
-  const { tabInfo } = useTabContext({ activeTab });
+  // info AI 面板展开状态（会话与发送态由 yuna 嵌入会话持有）
+  const [isPanelOpen, setIsPanelOpen] = useState(false);
 
   // info F8 获取 webview ref 的方法（通过 Content 组件 controls 暴露）
   const getWebViewRefRef = React.useRef<() => EdgeWebViewRef | null>(
     () => null,
   );
 
-  const {
-    isPanelOpen,
-    openPanel,
-    closePanel,
-    conversationSessions,
-    sendExtraBody,
-    selectionMode,
-    selectedElement,
-    startElementSelection,
-    cancelElementSelection,
-    captureElement,
-    clearElement,
-    handleManualScreenshot,
-  } = useEdgeAiPanel({
-    tabInfo,
-    getWebViewRef: () => {
-      // info 返回完整 EdgeWebViewRef，供 AiSidebar 的页面操作/感知 IPC 使用
-      return getWebViewRefRef.current();
-    },
-  });
+  // info 打开 AI 面板
+  const openPanel = useCallback(() => setIsPanelOpen(true), []);
+  // info 关闭 AI 面板
+  const closePanel = useCallback(() => setIsPanelOpen(false), []);
 
   // info 截图入口读取当前 WebView 引用（稳定引用，供侧栏截图落盘使用）
   const getWebViewRef = useCallback(() => getWebViewRefRef.current(), []);
 
   // info 注册 E2E 引导发送器（模块级 watcher 已启动；每次渲染覆盖为最新引用）
   installE2EGuideSender({
-    // info 发送经共享层注册点（unifiedStreamSender）：V2ChatContentChat 独立模式挂载时注册，
+    // info 发送经共享层注册点（unifiedStreamSender）：EdgePanel 挂载时注册，
     // info capabilities（permissionMode 等）与组件内发送走同一合并语义；会话未就绪时静默忽略
     send: (message, capabilities?) =>
       Promise.resolve(
@@ -256,9 +238,9 @@ export const EdgeElectronPage = () => {
           capabilities,
         ),
       ),
-    // info 旧会话 id 保持既有语义（E2E harness 的 /edge/ai/sessions/get 仍可定位）
-    getActiveSessionId: () => readEdgeYunaProbe().legacySessionId,
-    // info yuna 线程 id 单独输出，供 harness 查询 yuna 线程消息
+    // info 会话标识取 yuna 当前线程 id（兼容 E2E harness 的 session 字段）
+    getActiveSessionId: () => readEdgeYunaProbe().sessionId,
+    // info yuna 线程 id 同步输出，供 harness 查询线程消息
     getYunaThreadId: () => readEdgeYunaProbe().yunaThreadId,
     getDiagnostics: () =>
       JSON.stringify(
@@ -449,39 +431,15 @@ export const EdgeElectronPage = () => {
                 searchProvider: settings.defaultSearchProvider,
               }}
               aiPanel={(controls) => {
-                // info F8 同步 webview ref 给 useEdgeAiPanel
+                // info F8 同步 webview ref 给 AI 侧栏截图入口
                 // info 注：controls.getWebViewRef 是 useMemo 稳定引用（来自 Content 的 elementSelectionControls）
                 // info 此处仅做 ref.current 赋值（不触发重渲染），属于 React 允许的 ref 同步模式
                 getWebViewRefRef.current = controls.getWebViewRef;
 
-                return (
-                  <AiSidebar
-                    getWebViewRef={getWebViewRef}
-                    sendExtraBody={sendExtraBody}
-                    conversationSessions={conversationSessions}
-                    selectedElement={selectedElement}
-                    isElementSelectionSupported={
-                      controls.isElementSelectionSupported
-                    }
-                    onClearElement={clearElement}
-                    selectionMode={selectionMode}
-                    onStartElementSelection={() => {
-                      if (controls.enableElementSelection()) {
-                        startElementSelection();
-                      }
-                    }}
-                    onCancelElementSelection={() => {
-                      controls.disableElementSelection();
-                      cancelElementSelection();
-                    }}
-                    onManualScreenshot={handleManualScreenshot}
-                  />
-                );
+                return <AiSidebar getWebViewRef={getWebViewRef} />;
               }}
               isAIPanelOpen={isPanelOpen}
               onAIPanelClose={closePanel}
-              onElementSelected={captureElement}
-              onElementSelectionCancel={cancelElementSelection}
             />
           </XProvider>
         </ConfigProvider>
@@ -498,26 +456,17 @@ export const EdgeElectronPage = () => {
   }, [
     activeTab,
     activeTabId,
-    cancelElementSelection,
-    captureElement,
-    clearElement,
     closePanel,
     getWebViewRef,
     handleBackToBrowser,
     handleCreateContentTab,
-    handleManualScreenshot,
     handleSettingsChange,
     isPanelOpen,
     pageKey,
-    selectedElement,
-    selectionMode,
-    sendExtraBody,
     settings,
     settingsSaving,
-    startElementSelection,
     tabs,
     updateTab,
-    conversationSessions,
     algorithm,
   ]);
 

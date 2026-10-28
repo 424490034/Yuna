@@ -1,11 +1,11 @@
-// info Edge Electron E2E 诊断构造测试：activeSessionId 保持旧语义，yunaThreadId 单独提供
+// info Edge Electron E2E 诊断构造测试：会话标识与 yunaThreadId 同源
 import { buildEdgeE2EDiagnostics } from '../e2eDiagnostics';
 
 describe('buildEdgeE2EDiagnostics', () => {
-  it('输出 yuna 流式状态，并同时保留旧会话 id 与 yuna 线程 id', () => {
+  it('输出 yuna 流式状态，并输出 yuna 会话标识与线程 id', () => {
     const result = buildEdgeE2EDiagnostics({
       probe: {
-        legacySessionId: 'legacy-1',
+        sessionId: 'thread-1',
         yunaThreadId: 'thread-1',
         isStreaming: true,
         messageCount: 4,
@@ -18,7 +18,7 @@ describe('buildEdgeE2EDiagnostics', () => {
     expect(result).toEqual({
       source: 'yuna',
       isStreaming: true,
-      activeSessionId: 'legacy-1',
+      activeSessionId: 'thread-1',
       yunaThreadId: 'thread-1',
       localListLen: 4,
       senderReady: true,
@@ -30,7 +30,7 @@ describe('buildEdgeE2EDiagnostics', () => {
   it('探针为空时输出空会话与空闲态', () => {
     const result = buildEdgeE2EDiagnostics({
       probe: {
-        legacySessionId: '',
+        sessionId: '',
         yunaThreadId: '',
         isStreaming: false,
         messageCount: 0,

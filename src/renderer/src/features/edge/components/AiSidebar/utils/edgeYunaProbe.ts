@@ -1,10 +1,10 @@
 // info Edge yuna 诊断探针：把嵌入会话的线程/流式状态暴露给 Edge Electron E2E 诊断
-// info 替代旧 useEdgeConversationSessions 的 activeSessionId / unifiedStreamSending 读取
+// info 会话标识统一取自 yuna 当前线程，不再读取旧 Edge 会话管理器与发送态
 
-// info 探针快照（yuna 线程/流式状态 + 旧 Edge 会话 id 临时兼容字段）
+// info 探针快照（yuna 会话标识 + 线程/流式状态）
 export interface EdgeYunaProbeSnapshot {
-  // info 旧 Edge 会话 id（E2E harness 既有 /edge/ai/sessions/get 查询沿用）
-  legacySessionId: string;
+  // info 当前会话标识（取 yuna 线程 id，兼容 E2E 会话字段）
+  sessionId: string;
   // info 当前 yuna 线程 id（新诊断字段）
   yunaThreadId: string;
   // info 是否等待模型回复
@@ -19,7 +19,7 @@ export interface EdgeYunaProbeSnapshot {
 
 // info 空快照（未挂载面板时的诊断基线）
 const EMPTY_SNAPSHOT: EdgeYunaProbeSnapshot = {
-  legacySessionId: '',
+  sessionId: '',
   yunaThreadId: '',
   isStreaming: false,
   messageCount: 0,

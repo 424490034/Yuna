@@ -21,11 +21,8 @@ const LONG_TERM_ROOTS = [
   'src/renderer/src/features/videoDesktop/components/WallpaperAiDrawer',
 ] as const;
 
-// info 已登记的 P4-2 blocker 基线（文件 + 模块说明符），仅允许存量
-const ALLOWED_IMPORTS = new Set([
-  'src/renderer/src/features/edge/components/AiSidebar/hooks/useEdgeAiPanel.ts|../../../../../components/ai/shared/stores/unifiedStreamSending',
-  'src/renderer/src/features/edge/components/AiSidebar/hooks/useEdgeConversationSessions.ts|../../../../../components/ai/shared/hooks/useConversationSessions',
-]);
+// info 已登记的 P4-2 blocker 基线（文件 + 模块说明符），P4-3 Edge 退场后清零
+const ALLOWED_IMPORTS = new Set<string>();
 
 // info 源码扩展名
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.d.ts'];

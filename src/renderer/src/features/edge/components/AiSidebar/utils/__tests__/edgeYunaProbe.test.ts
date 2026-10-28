@@ -8,7 +8,7 @@ import {
 
 // info 测试快照
 const SNAPSHOT = {
-  legacySessionId: 'legacy-1',
+  sessionId: 't1',
   yunaThreadId: 't1',
   isStreaming: true,
   messageCount: 3,
@@ -38,7 +38,7 @@ describe('edgeYunaProbe', () => {
 
     clearEdgeYunaProbe(owner);
     expect(readEdgeYunaProbe().yunaThreadId).toBe('');
-    expect(readEdgeYunaProbe().legacySessionId).toBe('');
+    expect(readEdgeYunaProbe().sessionId).toBe('');
   });
 
   it('复位后回到空快照', () => {
@@ -46,7 +46,7 @@ describe('edgeYunaProbe', () => {
     resetEdgeYunaProbeForTests();
 
     expect(readEdgeYunaProbe()).toEqual({
-      legacySessionId: '',
+      sessionId: '',
       yunaThreadId: '',
       isStreaming: false,
       messageCount: 0,

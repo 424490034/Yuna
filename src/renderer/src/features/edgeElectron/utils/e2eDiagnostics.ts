@@ -1,4 +1,4 @@
-// info Edge Electron E2E 诊断：仅消费 yuna 线程探针，旧 Edge 会话 id 作为兼容字段保留
+// info Edge Electron E2E 诊断：仅消费 yuna 线程探针，会话标识与线程 id 同源
 import type { EdgeYunaProbeSnapshot } from '../../edge/components/AiSidebar/utils/edgeYunaProbe';
 
 // info 诊断输入
@@ -15,7 +15,7 @@ export interface EdgeE2EDiagnostics {
   source: 'yuna';
   // info 是否等待回复
   isStreaming: boolean;
-  // info 旧 Edge 会话 id（保持既有语义，供既有 harness 定位会话）
+  // info 当前会话标识（取 yuna 线程 id，供 harness 定位会话）
   activeSessionId: string;
   // info yuna 线程 id（新增字段，供 yuna 线程消息查询）
   yunaThreadId: string;
@@ -37,7 +37,7 @@ export function buildEdgeE2EDiagnostics(
   return {
     source: 'yuna',
     isStreaming: probe.isStreaming,
-    activeSessionId: probe.legacySessionId,
+    activeSessionId: probe.sessionId,
     yunaThreadId: probe.yunaThreadId,
     localListLen: probe.messageCount,
     senderReady,

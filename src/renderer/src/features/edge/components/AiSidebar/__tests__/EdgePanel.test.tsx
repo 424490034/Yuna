@@ -114,19 +114,8 @@ const EdgeThemeHarness: React.FC = () => {
 };
 
 // info 渲染面板容器（数据源由 hook 桩提供）
-function renderPanel(
-  tabInfo: EdgeTabInfo | null = createTabInfo(),
-  title?: string,
-  legacySessionId?: string,
-) {
-  return render(
-    <EdgePanel
-      tabInfo={tabInfo}
-      legacySessionId={legacySessionId}
-      title={title}
-      onClose={jest.fn()}
-    />,
-  );
+function renderPanel(tabInfo: EdgeTabInfo | null = createTabInfo(), title?: string) {
+  return render(<EdgePanel tabInfo={tabInfo} title={title} onClose={jest.fn()} />);
 }
 
 describe('EdgePanel', () => {
@@ -416,11 +405,11 @@ describe('EdgePanel', () => {
     expect(respondToolApproval).toHaveBeenCalledWith(true);
   });
 
-  it('诊断探针同时保留旧会话 id 与 yuna 线程 id', () => {
-    renderPanel(createTabInfo(), undefined, 'legacy-1');
+  it('诊断探针的会话标识与 yuna 线程 id 同源', () => {
+    renderPanel();
 
     expect(readEdgeYunaProbe()).toMatchObject({
-      legacySessionId: 'legacy-1',
+      sessionId: 't1',
       yunaThreadId: 't1',
     });
   });
