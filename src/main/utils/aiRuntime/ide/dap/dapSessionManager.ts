@@ -1331,6 +1331,7 @@ export class DapSessionManager {
       });
       // info 子会话不抢占父会话的激活状态
       this.activeThreadId = threadId;
+      return undefined;
     });
     // info 记录线程映射，便于排障
     void threadId;

@@ -27,6 +27,7 @@ jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
 jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
 	catalogPromptText: jest.fn(() => ''),
 	resolveIdeAuxiliaryModelConfig: jest.fn(() => null),
+	readAgentSettingsSnapshot: jest.fn(() => ({})),
 }));
 
 import gitRpc from '../gitRpc';
