@@ -233,6 +233,28 @@ describe('buildFeatureTurnContextBlock 轮次上下文块', () => {
     expect(plain).toBeNull();
   });
 
+  it('截图标识不进入模型可见文本（仅终端/标签页等可见字段保留）', () => {
+    /** 浏览器上下文（截图虚拟路径 + 标签页） */
+    const block = buildFeatureTurnContextBlock({
+      featureType: 'browser',
+      featureContext: {
+        screenshotId: '.yuna/ide-attachments/1700000000000-abc123-shot.png',
+        browserTab: { url: 'https://example.com/a', title: '示例页' },
+      },
+    });
+    expect(block).toContain('https://example.com/a');
+    expect(block).not.toContain('.yuna/ide-attachments/');
+    expect(block).not.toContain('screenshotId');
+
+    // info 仅截图标识时去除后无可见字段，整块跳过
+    expect(
+      buildFeatureTurnContextBlock({
+        featureType: 'browser',
+        featureContext: { screenshotId: '.yuna/ide-attachments/a.png' },
+      }),
+    ).toBeNull();
+  });
+
   it('智能体身份仅用于主进程路由，不注入模型可见上下文', () => {
     const block = buildFeatureTurnContextBlock({
       featureType: 'app',

@@ -100,6 +100,8 @@ export function buildFeatureTurnContextBlock(envelope: FeatureEnvelope): string 
   // info 智能体身份仅用于主进程配置路由，不注入模型可见上下文
   delete injectContext.agentId;
   delete injectContext.agentType;
+  // info 截图标识是附件虚拟路径，仅供主进程内联图片，不进入模型可见文本
+  delete injectContext.screenshotId;
   // info 去除寻址/身份字段后无任何可注入上下文时跳过整块（避免空上下文噪声）
   if (Object.keys(injectContext).length === 0) {
     return null;

@@ -369,6 +369,8 @@ import {
   attachmentRefsFromBlocks,
   attachmentRefsFromParts,
 } from './contextEntries/attachmentBlocks';
+// info 浏览器截图：本轮一次性附加到末条 user 消息（虚拟路径由主进程解析内联）
+import { attachScreenshotToLastUser } from './browserScreenshotCore';
 // info 结构化内容块类型（持久层唯一定义；历史条目与条目视图共用）
 import type { MessageContentBlock } from '../session/sessionMessageBlocksCore';
 // info 会话回退工具桥接（落盘由存储层执行，避免循环依赖）
@@ -14831,12 +14833,21 @@ export async function runIdeChatTurn(
               : h,
           )
         : expandedHistory;
+    // info 浏览器截图：本轮一次性附加到最后一条 user（仅 browser 且非续跑；不落库）
+    // info @ 展开/模板替换后的副本上附加，附件的虚拟路径由 buildModelMessage 解析内联
+    const screenshotHistory = attachScreenshotToLastUser(modelHistory, {
+      featureType: options.featureType,
+      screenshotId: options.featureContext?.screenshotId,
+      continuation: options.continuation === true,
+      goalContinuation: options.goalContinuation === true,
+      resumeTranscript: options.resumeTranscript !== undefined,
+    });
     // info 轮次上下文注入（git 快照/记忆召回）：追加到最后一条 user 消息而非 system，
     // info provider 前缀缓存可命中 [system][上一轮 user 消息之前] 的全部前缀，每轮重算收敛为单轮
     const turnContextSection = buildTurnContextSection(prep.turnContextBlocks);
     const contextInjectedHistory = turnContextSection
-      ? appendTurnContextToLastUser(modelHistory, turnContextSection)
-      : modelHistory;
+      ? appendTurnContextToLastUser(screenshotHistory, turnContextSection)
+      : screenshotHistory;
     // info goal 模式注入（PAR-47 已确认差异：追加 last user 尾部保 deepseek 前缀缓存）：
     // info 线程挂 enabled goal 时拼 <goal-mode-context>（active/budget-limit）；续跑轮追加 <goal-continuation>
     const goalRuntimeRef = getGoalModeRuntimeForThread(threadId);
