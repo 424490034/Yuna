@@ -231,6 +231,32 @@
 
 ---
 
+## P3-5 批次 3：保留宿主源管理页登记
+
+> 本节为 P4 删除前必读：以下 6 页仍以宿主 `nodeServer` 路由为唯一数据源，**不接 yuna、不删除对应主进程路由/服务**。本批次仅补回归测试与登记，未调整视觉与交互。
+
+| 页面 | 渲染入口 | 保留的宿主路由（`NodeIPCServerUrl`） | 主进程注册 | 保留理由 |
+| --- | --- | --- | --- | --- |
+| PromptManager | `features/ai/pages/PromptManager/index.tsx` | `PromptList` / `PromptCreate` / `PromptUpdate` / `PromptDelete` | `router/ai/prompt.ts` | Prompt 库的增删改查与排序由宿主 SQLite/nodeServer 管理；yuna 无等价的管理页数据源 |
+| KnowledgeBase | `features/ai/pages/KnowledgeBase/index.tsx` | `AIKnowledgeList/Create/Edit/Del`、`AIKnowledgeItem*`、`AIKnowledgeGroup*`、`AIKnowledgeVectorModel*`、`AIKnowledgeProgress/ItemProgress`、`AIKnowledgeSearch/ChunkList/Reindex/Ocr/Health` | `router/ai/basics.ts` | 知识库/RAG/向量模型/索引任务/OCR 是宿主完整生命周期；yuna 仅消费知识库 ID，不提供管理 API |
+| FileProcessor | `features/ai/pages/FileProcessor/**`（嵌入 TraceSettings「文档处理」Tab） | `FileProcessorGetAvailableProcessors`、`FileProcessorGetOverrides`、`FileProcessorSetDefault`、`FileProcessorUpdateApiKeys`、`FileProcessorUpdateCapabilityOverride`、`FileProcessorUpdateOptions`、`FileProcessorGetMergedConfig`、`FileProcessorStartJob/GetJobStatus/CancelJob/ListJobs` | `router/ai/basics.ts` | 处理器可用性、API Key、能力覆盖与作业测试均为宿主能力；yuna 无文件处理管理面 |
+| LocalModel | `features/ai/pages/LocalModel/index.tsx` | `LocalModelStatus` / `LocalModelDownload` / `LocalModelCancel` / `LocalModelRemove`（进度经 `LocalModelDownloadProgress` IPC 推送） | `router/ai/basics.ts` + 主进程下载服务 | 本地 Embedding/OCR 模型下载、取消、删除与磁盘状态由主进程管理；yuna 无等价管理能力 |
+| Gateway | `features/ai/pages/Gateway/index.tsx` | `GatewayApiKeyList/Create/Revoke`、`GatewayModelAliasList/Upsert/Delete`、`GatewayUsageQuery` | `router/ai/gateway.ts`（GET 白名单见 `router/index.ts`） | API Key、模型别名与用量统计服务于宿主网关；yuna 无等价管理入口 |
+| Translate | `features/ai/pages/Translate/index.tsx` | `AppAITranslate`（SSE）、`TranslateHistoryList/Add/Delete/Clear`、`TranslateExport` | `router/app/ai.ts`、`router/translate/history.ts` | 独立翻译 SSE、历史与导出为宿主翻译服务；yuna 聊天面板不承担翻译管理职责 |
+
+**P3-5 完成状态核对（批次 3）**
+
+- [x] AgentManager：P3-5a 已完成，聊天内容走 yuna 面板，agent 配置以 yuna `settings.agent.subagents` 为唯一源。
+- [x] FeatureSettings：执行模式旧字段回归护栏已完成，页面只调用 4 个 Feature 配置接口。
+- [x] TraceSettings：旧 Trace 页签已下线；「文档处理」Tab 仍复用 FileProcessor 宿主源（见上表）。
+- [x] McpManager：P3-5b 已完成，核心列表/状态/保存/启停/重启/删除走 yuna `mcp:*`，高级能力保留宿主源。
+- [x] SkillManager：P3-5c 已完成，市场搜索/安装走 yuna `skills:*`，已安装列表保留宿主源。
+- [x] 本批次 6 页：PromptManager、KnowledgeBase、FileProcessor、LocalModel、Gateway、Translate 保留宿主源并补齐回归测试。
+- [ ] CodeCli：由并行任务处理，本批次不触碰。
+- [ ] P3-5 整体未关闭；P4 清理前需确认上述 6 页不进入「随旧实现删除」清单，除非先提供等价管理能力。
+
+---
+
 ## 附：建议的执行顺序
 
 1. **G-01 + G-02** 同批（先扩发送信封，再接浮层），否则浮层接回来也无法发送结构化能力。
