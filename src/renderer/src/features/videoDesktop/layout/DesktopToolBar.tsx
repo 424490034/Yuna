@@ -5,7 +5,7 @@ import { DesktopMenuKey, DesktopMenuOptions } from '../consts/desktopMenu';
 import { useDesktopMenuConfigContext } from '../providers/useMenuConfig';
 import { useDispatch } from 'react-redux';
 import { useDesktopGlobalQueryConfigContext } from '../providers/useGlobalQueryConfig';
-import { AiFloatingButton } from '../../../components/ai/shared/AiFloatingButton';
+import { AiFloatingButton } from '../../../components/ai/base/AiFloatingButton';
 
 // info 桌面工具栏 Props（新增 AI 面板控制字段）
 type DesktopToolBarProps = {

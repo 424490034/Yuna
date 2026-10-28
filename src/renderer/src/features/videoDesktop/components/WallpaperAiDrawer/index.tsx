@@ -1,7 +1,7 @@
 // info 壁纸 AI 抽屉 — 共享 ResizableAiDrawer 壳 + yuna AgentChatPanel 壁纸适配
 // info 会话数据由 WallpaperPanel 内的 yuna threads/chat:send 自行管理，抽屉仅保留壳与关闭回调
 import type { JSX } from 'react';
-import { ResizableAiDrawer } from '../../../../components/ai/shared/ResizableAiDrawer';
+import { ResizableAiDrawer } from '../../../../components/ai/base/ResizableAiDrawer';
 import { useUserThemeContext } from '../../../../providers/userThemeConfig';
 import { WallpaperPanel } from './adapters/WallpaperPanel';
 

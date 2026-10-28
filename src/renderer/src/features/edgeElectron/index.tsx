@@ -26,7 +26,7 @@ import { readEdgeYunaProbe } from '../edge/components/AiSidebar/utils/edgeYunaPr
 import {
   hasUnifiedStreamSender,
   sendViaUnifiedStream,
-} from '../../components/ai/shared/transport/unifiedStreamSender';
+} from '../../components/ai/base/transport/unifiedStreamSender';
 import { buildEdgeE2EDiagnostics } from './utils/e2eDiagnostics';
 import type { EdgeWebViewRef } from '../edge/components/EdgeWebView';
 

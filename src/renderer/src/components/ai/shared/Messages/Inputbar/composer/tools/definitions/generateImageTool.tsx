@@ -5,7 +5,7 @@ import { useCallback, useEffect } from 'react';
 import { GENERATE_IMAGE_TOOLBAR_MANIFEST } from '../../toolRuntime/toolbarManifests';
 import { defineTool, type ToolRenderContext } from '../../toolRuntime/types';
 import { getQuickPanelSearchAliases } from '../../quickPanel/searchAliases';
-import { usePreference } from '../../adapter/usePreference';
+import { usePreference } from '../../../../../../../../hooks/usePreference';
 
 // info 生成图片运行时上下文类型
 type GenerateImageToolContext = ToolRenderContext<

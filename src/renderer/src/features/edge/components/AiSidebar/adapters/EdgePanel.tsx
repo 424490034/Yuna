@@ -9,7 +9,7 @@ import { YunaI18nProvider } from '../../../../ai/yunaScope/YunaI18nProvider';
 import {
   registerUnifiedStreamSender,
   unregisterUnifiedStreamSender,
-} from '../../../../../components/ai/shared/transport/unifiedStreamSender';
+} from '../../../../../components/ai/base/transport/unifiedStreamSender';
 import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
 import { useContextProject } from '../../../../ai/yunaPanel/useContextProject';
 import { useEdgeYunaChat } from '../hooks/useEdgeYunaChat';

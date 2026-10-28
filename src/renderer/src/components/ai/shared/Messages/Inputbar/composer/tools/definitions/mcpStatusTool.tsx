@@ -8,7 +8,7 @@ import type { ComposerToolLauncher } from '../../toolLauncher';
 import type { QuickPanelListItem } from '../../quickPanel/types';
 import { useMcpServers } from '../../adapter/useMcpServers';
 import { useMcpRuntimeStatusMap } from '../../adapter/useMcpRuntimeStatusMap';
-import { usePreference } from '../../adapter/usePreference';
+import { usePreference } from '../../../../../../../../hooks/usePreference';
 import type { McpServer } from '../../adapter/useMcpServers';
 import type { McpRuntimeStatus } from '../../adapter/useMcpRuntimeStatusMap';
 

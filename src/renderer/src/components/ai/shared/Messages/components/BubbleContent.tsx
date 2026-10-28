@@ -2,7 +2,9 @@
 // Process/Result 双区架构：Process（思考+工具）折叠组 + Result（最终文本+附件）始终展示
 import React, { useMemo } from 'react';
 // SafeMarkdown（自动注入主题 class）
-import { SafeMarkdown } from '../Markdown/SafeMarkdown';
+import { SafeMarkdown } from '../../../base/SafeMarkdown';
+// AI 局部主题（显式传入 SafeMarkdown，保持深色/浅色观感一致）
+import { useAiSharedThemeContext } from '../../providers/AiSharedThemeProvider';
 // 数学公式插件
 import Latex from '@ant-design/x-markdown/plugins/Latex';
 // KaTeX 样式
@@ -146,6 +148,9 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
   showPlaceholder,
   onRetry,
 }) => {
+  // AI 局部主题 — 交由 SafeMarkdown 显式应用，保持面板内深色/浅色观感
+  const { theme } = useAiSharedThemeContext();
+
   // Process/Result 双区投影 — 流式消息使用 projectLiveMessageParts，已完成消息使用 projectCompletedMessageParts
   const { processEntries, resultEntries } = useMemo(() => {
     if (isStreaming) {
@@ -237,6 +242,7 @@ export const BubbleContent: React.FC<BubbleContentProps> = ({
         <TextContentCol $isUser={role === 'user'}>
           <CompactBlock text={textContent} maxLength={2000} truncateLength={500}>
             <SafeMarkdown
+                theme={theme}
                 paragraphTag="div"
                 config={markdownConfig}
                 streaming={streamingConfig}

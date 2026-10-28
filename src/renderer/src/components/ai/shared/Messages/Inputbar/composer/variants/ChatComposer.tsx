@@ -126,7 +126,7 @@ import { useModels } from '../adapter';
 import { useProviders } from '../adapter';
 import { useKnowledgeBases } from '../adapter';
 import { useCache } from '../adapter';
-import { usePreference } from '../adapter';
+import { usePreference } from '../../../../../../../hooks/usePreference';
 import { useTopicStreamStatus } from '../adapter';
 import { useTopicAwaitingApproval } from '../adapter';
 import { useAssistant } from '../adapter';

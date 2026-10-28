@@ -2,8 +2,8 @@
 import type { ComponentProps } from 'react';
 import type { AgentChatPanel } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import type { AgentChatPanelProps } from '../../../../packages/ide/src/features/yuna/panelEntry';
-import type { YuanMessagePart } from '../../../components/ai/shared/types/parts';
-import type { FileUIPart } from '../../../components/ai/shared/Messages/Inputbar/types';
+import type { YuanMessagePart } from '../../../components/ai/base/types/parts';
+import type { FileUIPart } from '../../../components/ai/base/types/file';
 import type { Theme } from '../../../consts/theme';
 
 // info 旧内核单条消息的 Token 用量（字段与 useAiChat 同名）

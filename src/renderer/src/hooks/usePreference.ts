@@ -3,8 +3,8 @@
 // info nodeServer 路由默认仅 POST，查询接口必须使用 post 方法
 
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { NodeIPCServerUrl } from '../../../../../../../consts/request';
-import { useRequest } from '../../../../../../../hooks/useRequest';
+import { NodeIPCServerUrl } from '../consts/request';
+import { useRequest } from './useRequest';
 
 export function usePreference<T = unknown>(key: string): [T | undefined, (value: T) => void] {
   const [value, setValueState] = useState<T | undefined>(undefined);

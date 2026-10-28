@@ -78,7 +78,7 @@ const mockSenderState: {
     | null;
 } = { sender: null };
 
-jest.mock('../../../../../components/ai/shared/transport/unifiedStreamSender', () => ({
+jest.mock('../../../../../components/ai/base/transport/unifiedStreamSender', () => ({
   registerUnifiedStreamSender: (
     sender: (text: string, modelId?: string, capabilities?: Record<string, unknown>) => void,
   ) => {

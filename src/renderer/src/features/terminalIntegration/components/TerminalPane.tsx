@@ -4,7 +4,7 @@ import styled from 'styled-components';
 import { Button } from 'antd';
 import { Color } from '../../../styles/Color';
 import { TerminalSessionView } from './TerminalSessionView';
-import { AiFloatingButton } from '../../../components/ai/shared';
+import { AiFloatingButton } from '../../../components/ai/base/AiFloatingButton';
 import type { TerminalPaneInfo } from '../types/terminalPane';
 import type { TerminalReadyHandle } from '../../../components/Terminal';
 

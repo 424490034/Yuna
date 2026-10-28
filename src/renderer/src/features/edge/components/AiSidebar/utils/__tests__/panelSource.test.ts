@@ -1,5 +1,5 @@
 // info panelSource 单测：历史字段投影与历史/实时字段级合并
-import type { YuanMessagePart } from '../../../../../../components/ai/shared/types/parts';
+import type { YuanMessagePart } from '../../../../../../components/ai/base/types/parts';
 import type { YunaPanelChatMessage } from '../../../../../ai/yunaPanel/types';
 import {
   mergePanelMessages,

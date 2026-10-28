@@ -1,5 +1,5 @@
 // info 错误消息投影单测：data-error 可见化、错误去重、错误归属与重试锚点
-import type { YuanMessagePart } from '../../../../components/ai/shared/types/parts';
+import type { YuanMessagePart } from '../../../../components/ai/base/types/parts';
 import {
   findRetryUserContent,
   projectLegacyMessages,

@@ -86,4 +86,4 @@ export type {
   ChatElementActionKind as CapturedElementActionKind,
   ChatElementPossibleAction as CapturedElementPossibleAction,
   ChatElementContext as CapturedElement,
-} from '../../../../components/ai/shared/types';
+} from '../../../../components/ai/base/types';

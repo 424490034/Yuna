@@ -3,7 +3,7 @@
 
 import React from 'react';
 import type { ThoughtChainItemType } from '@ant-design/x';
-import { SafeMarkdown } from '../../Markdown/SafeMarkdown';
+import { SafeMarkdown } from '../../../../base/SafeMarkdown';
 import { markdownComponents } from '../../../utils/markdownComponents';
 import type {
   YuanMessagePart,

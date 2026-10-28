@@ -12,7 +12,6 @@ export * from './useModels';
 export * from './useProviders';
 export * from './useKnowledgeBases';
 export * from './useCache';
-export * from './usePreference';
 export * from './useTopicStreamStatus';
 export * from './useTopicAwaitingApproval';
 export * from './useAssistant';

@@ -1,20 +1,21 @@
 // info SafeMarkdown — XMarkdown 的错误边界包装
 // info L8: 当 Markdown 渲染失败（不闭合代码块、异常 latex、非法语法）时降级为 <pre> 纯文本
 // info 避免单条消息渲染失败导致整个 BubbleContent 崩溃
-// info 主题 class 自动选择：根据当前用户主题自动注入 x-markdown-light/dark，消除调用方反转风险
+// info 主题 class 自动选择：优先使用 theme prop，未传入时跟随用户主题，消除调用方反转风险
 import React, { Component, type JSX } from 'react';
 import XMarkdown from '@ant-design/x-markdown';
+import type { XMarkdownProps } from '@ant-design/x-markdown';
 import Latex from '@ant-design/x-markdown/plugins/Latex';
 import styled from 'styled-components';
-// 主题上下文
-import { useAiSharedThemeContext } from '../../providers/AiSharedThemeProvider';
-import { Theme } from '../../../../../consts/theme';
+// 用户主题上下文（中性依赖，不绑定 AI 局部主题）
+import { useUserThemeContext } from '../../../providers/userThemeConfig';
+import { Theme } from '../../../consts/theme';
 // 等宽字体 token
-import { FontFamily } from '../../../../../styles/FontFamily';
+import { FontFamily } from '../../../styles/FontFamily';
 // 圆角 token
-import { Radius } from '../../../../../styles/Radius';
+import { Radius } from '../../../styles/Radius';
 // 间距 token
-import { Spacing } from '../../../../../styles/Spacing';
+import { Spacing } from '../../../styles/Spacing';
 
 // info XMarkdown 默认配置：支持数学公式渲染 + 标题 ID 注入
 // info 标题 ID 用于 MessageOutline 目录导航（document.getElementById 匹配）
@@ -69,19 +70,19 @@ export interface SafeMarkdownProps {
   // info Markdown 文本内容
   children: string;
   // info 是否流式输出（透传到 XMarkdown）
-  streaming?: { hasNextChunk: boolean; enableAnimation: boolean };
+  streaming?: XMarkdownProps['streaming'];
   // info Markdown 配置（透传到 XMarkdown）
   config?: Partial<typeof DEFAULT_MARKDOWN_CONFIG>;
-  // info 自定义组件映射（透传到 XMarkdown）
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  components?: Record<string, any>;
+  // info 自定义组件映射（透传到 XMarkdown，兼容现有自定义渲染器签名）
+  components?: Record<string, React.ElementType>;
   // info 额外 className（与自动主题 class 合并）
   className?: string;
   // info 是否在新标签打开链接（透传到 XMarkdown）
   openLinksInNewTab?: boolean;
-  // info 段落标签（透传到 XMarkdown，类型需与 XMarkdown paragraphTag 兼容）
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  paragraphTag?: any;
+  // info 段落标签（透传到 XMarkdown）
+  paragraphTag?: XMarkdownProps['paragraphTag'];
+  // info 显式主题（AI 局部主题场景由调用方传入，未传入时跟随用户主题）
+  theme?: Theme;
 }
 
 // info SafeMarkdown 错误边界类（内部组件，不直接导出）
@@ -146,7 +147,7 @@ class SafeMarkdownInner extends Component<SafeMarkdownProps, SafeMarkdownState> 
         config={(config ?? DEFAULT_MARKDOWN_CONFIG) as React.ComponentProps<typeof XMarkdown>['config']}
         streaming={streaming}
         openLinksInNewTab={openLinksInNewTab}
-        components={components}
+        components={components as XMarkdownProps['components']}
         className={className}
       >
         {children}
@@ -157,11 +158,13 @@ class SafeMarkdownInner extends Component<SafeMarkdownProps, SafeMarkdownState> 
 
 /**
  * SafeMarkdown 导出组件 — 自动注入主题 class 的函数式包装器
- * 根据当前用户主题自动选择 x-markdown-light / x-markdown-dark，消除调用方手动传入导致反转的风险
+ * 优先使用 theme prop，未传入时跟随当前用户主题；消除调用方手动传入导致反转的风险
  */
 export function SafeMarkdown(props: SafeMarkdownProps): JSX.Element {
-  // 获取当前 AI shared 局部主题
-  const { theme } = useAiSharedThemeContext();
+  // 获取当前用户主题（中性上下文，AI 局部主题由调用方通过 theme prop 传入）
+  const { theme: userTheme } = useUserThemeContext();
+  // 解析最终主题：显式 prop 优先，否则跟随用户主题
+  const theme = props.theme ?? userTheme;
   // 自动选择 Markdown 主题 class — 深色主题用 dark，浅色主题用 light
   const themeClass = theme === Theme.Dark ? 'x-markdown-dark' : 'x-markdown-light';
   // 合并主题 class 与外部传入的额外 class

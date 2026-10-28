@@ -1,7 +1,7 @@
 // info useStreamingText — 流式文本平滑 hook
 // info 监听原始文本变化，通过 useSmoothStream 平滑输出
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useSmoothStream } from '../../../virtualList/useSmoothStream';
+import { useSmoothStream } from '../../../../../../hooks/useSmoothStream';
 
 /**
  * 流式文本平滑 hook

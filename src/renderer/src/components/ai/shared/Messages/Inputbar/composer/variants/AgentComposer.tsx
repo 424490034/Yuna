@@ -121,7 +121,6 @@ import {
   logger,
   toast,
   EventEmitter,
-  usePreference,
   useIsActiveTab,
   useCommandHandler,
   useTopicStreamStatus,
@@ -133,6 +132,7 @@ import {
   useConversationTopBarPortalLayout,
   ResourceEditDialogEventHost,
 } from '../adapter';
+import { usePreference } from '../../../../../../../hooks/usePreference';
 import type { AgentConfig, AdapterModel } from '../adapter';
 import { useAgentSession, useUpdateAgentSession } from '../adapter/useAgentSession';
 import { useAvailableSkills, useAgentSessionSlashCommands } from '../adapter/useAgentSkills';

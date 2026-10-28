@@ -1,4 +1,4 @@
-import { AiFloatingButton } from '../../../../../components/ai/shared';
+import { AiFloatingButton } from '../../../../../components/ai/base/AiFloatingButton';
 
 import type { JSX } from "react";
 

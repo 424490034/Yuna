@@ -2,7 +2,7 @@ import { memo, useCallback } from 'react';
 import { AppstoreOutlined, BarsOutlined, CloseOutlined, PlusOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { Icon } from '../../../components/General';
-import { AiFloatingButton } from '../../../components/ai/shared';
+import { AiFloatingButton } from '../../../components/ai/base/AiFloatingButton';
 import { Color } from '../../../styles/Color';
 import type {
   TerminalIntegrationLayoutMode,

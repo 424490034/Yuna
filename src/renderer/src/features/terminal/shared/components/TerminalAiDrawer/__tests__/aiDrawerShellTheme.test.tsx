@@ -1,7 +1,7 @@
 // info 抽屉壳主题测试：壳底色/分隔线由 Theme 派生，浅色面板不再叠暗色壳
 import React from 'react';
 import { render } from '@testing-library/react';
-import { ResizableAiDrawer } from '../../../../../../components/ai/shared/ResizableAiDrawer';
+import { ResizableAiDrawer } from '../../../../../../components/ai/base/ResizableAiDrawer';
 import { Theme } from '../../../../../../consts/theme';
 import { Color } from '../../../../../../styles/Color';
 import { resolveAiShellPalette } from '../../../../../../styles/aiShellTheme';

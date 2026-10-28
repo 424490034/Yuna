@@ -3,6 +3,10 @@
  */
 import type { ReactNode } from 'react';
 import type { ComposerSerializedToken } from './composer/types';
+import type { FileUIPart } from '../../../base/types/file';
+
+// info 过渡导出：FileUIPart 已迁移至 components/ai/base/types/file
+export type { FileUIPart };
 
 // info 快捷操作按钮配置
 export interface QuickAction {
@@ -14,22 +18,6 @@ export interface QuickAction {
   icon?: ReactNode;
   // info 点击回调
   onClick: () => void;
-}
-
-// info 文件 UI Part（对应 YuanMessagePart 的 file 类型）
-export interface FileUIPart {
-  // info 文件名称
-  name: string;
-  // info MIME 类型
-  type: string;
-  // info base64 data URL（无本地路径时的兜底，如剪贴板粘贴图片）
-  data?: string;
-  // info 本地文件绝对路径（优先，供视觉/处理工具按路径读取）
-  path?: string;
-  // info 文件大小（字节）
-  size: number;
-  // info 唯一标识
-  uid: string;
 }
 
 // info 发送消息的完整负载

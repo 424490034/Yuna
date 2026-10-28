@@ -60,7 +60,7 @@ jest.mock('antd', () => {
 });
 
 // info 抽屉壳桩：暴露透传 props，验证壳参数未被改写
-jest.mock('../../../../../components/ai/shared/ResizableAiDrawer', () => {
+jest.mock('../../../../../components/ai/base/ResizableAiDrawer', () => {
   const ReactActual = jest.requireActual<typeof import('react')>('react');
   return {
     ResizableAiDrawer: (props: {

@@ -1,7 +1,7 @@
 // info 终端 AI 抽屉 — 共享 ResizableAiDrawer 壳 + yuna AgentChatPanel 终端适配
 // info 会话数据由 TerminalPanel 内的 yuna threads/chat:send 自行管理，抽屉仅透传终端上下文
 import type { JSX } from 'react';
-import { ResizableAiDrawer } from '../../../../../components/ai/shared/ResizableAiDrawer';
+import { ResizableAiDrawer } from '../../../../../components/ai/base/ResizableAiDrawer';
 import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
 import { TerminalPanel } from './adapters/TerminalPanel';
 import type { TerminalAiMode } from './adapters/TerminalModeSelect';

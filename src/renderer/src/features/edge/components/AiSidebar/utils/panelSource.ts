@@ -1,5 +1,5 @@
 // info panelSource — Edge 侧栏消息投影与合并（历史 + 本次会话内存）
-import type { YuanMessagePart } from '../../../../../components/ai/shared/types/parts';
+import type { YuanMessagePart } from '../../../../../components/ai/base/types/parts';
 import type {
   YunaPanelChatMessage,
   YunaPanelTokenUsage,

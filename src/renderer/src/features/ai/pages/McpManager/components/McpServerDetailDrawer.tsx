@@ -12,7 +12,7 @@ import {
 } from '@ant-design/icons';
 import styled from 'styled-components';
 import { Drawer } from '../../../../../components/Drawer';
-import { Markdown } from '../../../../../components/ai/shared/Messages/Markdown/Markdown';
+import { Markdown } from '../../../../../components/ai/base/Markdown';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';

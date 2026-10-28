@@ -8,7 +8,7 @@ import React, {
 } from 'react';
 import styled from 'styled-components';
 import { Color } from '../../../../styles/Color';
-import { AiPanelLayout } from '../../../../components/ai/shared';
+import { AiPanelLayout } from '../../../../components/ai/base/AiPanelLayout';
 import type { CapturedElement } from '../../components/AiSidebar/types';
 import { useWebViewControl } from '../../hooks/useWebViewControl';
 import { useBookmarks } from '../../hooks/useBookmarks';

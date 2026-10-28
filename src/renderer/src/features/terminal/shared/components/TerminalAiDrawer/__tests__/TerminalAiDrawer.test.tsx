@@ -34,7 +34,7 @@ jest.mock('../adapters/TerminalPanel', () => {
 });
 
 // info 壳桩：透传宽度 key 与可见性
-jest.mock('../../../../../../components/ai/shared/ResizableAiDrawer', () => {
+jest.mock('../../../../../../components/ai/base/ResizableAiDrawer', () => {
   // info 取真实 React 以便渲染节点
   const ReactActual = jest.requireActual<typeof import('react')>('react');
   return {

@@ -104,7 +104,7 @@ jest.mock('../../frame/MessageMenuBar', () => ({
 }));
 
 // info Mock SafeMarkdown - 避免加载 @ant-design/x-markdown 的 ESM 依赖链
-jest.mock('../../../Markdown/SafeMarkdown', () => ({
+jest.mock('../../../../../base/SafeMarkdown', () => ({
   SafeMarkdown: jest.fn(({ content }: { content: string }) =>
     React.createElement('div', { 'data-testid': 'mock-safe-markdown' }, content),
   ),

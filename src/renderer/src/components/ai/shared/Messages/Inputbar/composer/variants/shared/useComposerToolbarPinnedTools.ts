@@ -5,7 +5,7 @@
 import type { QuickPanelListItem } from '../../quickPanel/types';
 import { SettingOutlined } from '@ant-design/icons';
 import React, { useCallback, useMemo, useState } from 'react';
-import { usePreference } from '../../adapter/usePreference';
+import { usePreference } from '../../../../../../../../hooks/usePreference';
 
 // info 工具栏固定工具偏好键类型
 type ComposerToolbarPinnedToolsKey = 'chat.input.toolbar.pinned_tools' | 'agent.input.toolbar.pinned_tools';

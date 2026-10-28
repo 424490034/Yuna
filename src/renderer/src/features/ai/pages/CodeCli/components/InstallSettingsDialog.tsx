@@ -15,7 +15,7 @@ import {
   PIP_INDEX_PRESETS,
   isValidInstallUrl,
 } from '../constants/binaryInstallPresets';
-import { usePreference } from '../../../../../components/ai/shared/Messages/Inputbar/composer/adapter/usePreference';
+import { usePreference } from '../../../../../hooks/usePreference';
 
 // info 对话框接口
 export interface InstallSettingsDialogProps {

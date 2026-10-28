@@ -1,7 +1,7 @@
 // info messageMapping 单测：审批映射 / 消息字段投影 / 尾部空 assistant / 三入口共用 helper
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { YuanMessagePart } from '../../../../components/ai/shared/types/parts';
+import type { YuanMessagePart } from '../../../../components/ai/base/types/parts';
 import {
   buildToolApprovalBinding,
   deriveLastTurnUsage,
