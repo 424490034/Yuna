@@ -93,7 +93,6 @@ import AIStreamRouter from './stream';
 import * as LocalModelFunc from '../../server/ai/localModel';
 import * as FileProcessingFunc from '../../server/ai/fileProcessing';
 import * as WebSearchFunc from '../../server/ai/webSearch';
-import * as ScheduledTaskFunc from '../../server/ai/scheduledTask';
 import * as CodeCliFunc from '../../server/ai/codeCli';
 import AIApprovalPolicyManageFunc from '../../server/ai/approvalPolicy';
 import {
@@ -369,14 +368,6 @@ export default {
   // info 联网搜索配置
   [NodeIPCServerUrl.WebSearchGetConfig]: WebSearchFunc.getConfigHandler,
   [NodeIPCServerUrl.WebSearchSaveConfig]: WebSearchFunc.saveConfigHandler,
-
-  // info 定时任务管理
-  [NodeIPCServerUrl.ScheduledTaskList]: ScheduledTaskFunc.listHandler,
-  [NodeIPCServerUrl.ScheduledTaskCreate]: ScheduledTaskFunc.createHandler,
-  [NodeIPCServerUrl.ScheduledTaskUpdate]: ScheduledTaskFunc.updateHandler,
-  [NodeIPCServerUrl.ScheduledTaskDelete]: ScheduledTaskFunc.deleteHandler,
-  [NodeIPCServerUrl.ScheduledTaskToggle]: ScheduledTaskFunc.toggleHandler,
-  [NodeIPCServerUrl.ScheduledTaskTrigger]: ScheduledTaskFunc.triggerHandler,
 
   // info 编码 CLI 配置管理
   [NodeIPCServerUrl.CodeCliGetConfig]: CodeCliFunc.getConfigHandler,

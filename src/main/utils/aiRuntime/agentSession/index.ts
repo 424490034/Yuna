@@ -22,4 +22,4 @@ export {
   isAgentSessionTopic,
 } from './topic';
 
-export { generateSessionId } from './startAgentSessionRun';
+export { generateSessionId } from './sessionId';

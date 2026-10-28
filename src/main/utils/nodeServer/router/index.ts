@@ -100,8 +100,6 @@ import PromptRouter from './ai/prompt';
 import McpRouter from './ai/mcp';
 // info Feature 设置 - 子路由
 import FeatureRouter from './ai/feature';
-// info 定时任务管理 - 子路由
-import ScheduledTaskRouter from './ai/scheduledTask';
 // info 编码 CLI 配置管理 - 子路由
 import CodeCliRouter from './ai/codeCli';
 // info 二进制偏好存储 - 子路由
@@ -579,7 +577,6 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...PromptRouter,
   ...McpRouter,
   ...FeatureRouter,
-  ...ScheduledTaskRouter,
   ...CodeCliRouter,
   ...BinaryPreferenceRouter,
   ...AgentSessionRouter,

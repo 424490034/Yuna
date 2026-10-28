@@ -12,7 +12,7 @@ import type {
 } from '../types';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
 
-// info 驱动类型标识（与 startAgentSessionRun 中使用的 agentType 一致）
+// info 驱动类型标识（与 Agent Session 轮次使用的 agentType 一致）
 export const CLAUDE_CODE_RUNTIME_TYPE = 'claude-code';
 
 // info ClaudeCode 驱动适配器

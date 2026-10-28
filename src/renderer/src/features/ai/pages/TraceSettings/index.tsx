@@ -1,5 +1,5 @@
 // info 设置页面 - Tab 切换架构
-// info 精灵球配置（AIKK）+ 链路追踪 + 联网搜索 + 文档处理 + 定时任务 + 快捷助手
+// info 精灵球配置（AIKK）+ 链路追踪 + 联网搜索 + 文档处理 + 快捷助手
 import React, { useState, useCallback } from 'react';
 import styled from 'styled-components';
 import { Tabs, Switch, Tooltip, Spin } from 'antd';
@@ -12,7 +12,6 @@ import { TraceDebugCard } from './components/TraceDebugCard';
 import { AIKKSettings } from './components/AIKK/AIKKSettings';
 import { WebSearchSettings } from './components/WebSearchSettings';
 import { FileProcessingTabContent } from './components/FileProcessingTabContent';
-import { ScheduledTasksSettings } from './components/ScheduledTasksSettings';
 
 const Wrapper = styled.div`
   display: flex;
@@ -217,11 +216,6 @@ const SETTINGS_TABS = [
     label: '文档处理',
     children: <FileProcessingTabContent />,
   },
-  {
-    key: 'scheduledtasks',
-    label: '定时任务',
-    children: <ScheduledTasksSettings />,
-  },
 ] as const;
 
 /** 设置页面主组件 */
@@ -235,7 +229,7 @@ export const TraceSettingsPage: React.FC = () => {
         <TitleSection>
           <Title>设置</Title>
           <Subtitle>
-            精灵球配置、链路追踪、联网搜索、文档处理、定时任务与快捷助手
+            精灵球配置、链路追踪、联网搜索、文档处理与快捷助手
           </Subtitle>
         </TitleSection>
       </Header>

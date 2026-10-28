@@ -493,7 +493,7 @@ export enum StoreStorageKey {
   // info 联网搜索配置存储
   WebSearchConfigStore = 'WEB_SEARCH_CONFIG_STORE',
 
-  // info 定时任务配置存储
+  // info 定时任务配置存储（定时 Agent 任务已下线，存储键保留，数据不迁移）
   ScheduledTaskStore = 'SCHEDULED_TASK_STORE',
 
   // info 编码 CLI 配置存储

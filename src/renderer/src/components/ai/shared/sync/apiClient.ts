@@ -662,40 +662,6 @@ export interface PromptSaveRequest {
   content: string;
 }
 
-// info Scheduled Task 定时任务数据
-export interface ScheduledTaskData {
-  id: string;
-  name: string;
-  cron: string;
-  prompt: string;
-  agentId: string;
-  channelId: string;
-  enabled: boolean;
-  lastRun: string | null;
-  nextRun: string | null;
-}
-
-// info Scheduled Task 列表响应
-export interface ScheduledTaskListResponse {
-  data: ScheduledTaskData[];
-}
-
-// info Scheduled Task 保存请求
-export interface ScheduledTaskSaveRequest {
-  name: string;
-  cron: string;
-  prompt: string;
-  agentId?: string;
-  channelId?: string;
-  enabled?: boolean;
-}
-
-// info Scheduled Task 更新请求
-export interface ScheduledTaskUpdateRequest {
-  id: string;
-  patch: Partial<ScheduledTaskData>;
-}
-
 // info Code CLI 工具配置数据
 export interface CodeCliToolConfig {
   id: string;
@@ -1267,66 +1233,6 @@ export class SyncApiClient {
       '/prompt/delete',
       { id },
       'prompt:delete',
-    );
-    return response.data!;
-  }
-
-  // info Scheduled Task 列表
-  async listScheduledTasks(): Promise<ScheduledTaskListResponse> {
-    const response = await this.request<ScheduledTaskListResponse>(
-      '/ai/scheduled-task/list',
-      {},
-      'scheduledTask:list',
-    );
-    return response.data!;
-  }
-
-  // info Scheduled Task 创建
-  async createScheduledTask(data: ScheduledTaskSaveRequest): Promise<{ data: ScheduledTaskData }> {
-    const response = await this.request<{ data: ScheduledTaskData }>(
-      '/ai/scheduled-task/create',
-      data,
-      'scheduledTask:create',
-    );
-    return response.data!;
-  }
-
-  // info Scheduled Task 更新
-  async updateScheduledTask(data: ScheduledTaskUpdateRequest): Promise<{ data: { ok: boolean } }> {
-    const response = await this.request<{ data: { ok: boolean } }>(
-      '/ai/scheduled-task/update',
-      data,
-      'scheduledTask:update',
-    );
-    return response.data!;
-  }
-
-  // info Scheduled Task 删除
-  async deleteScheduledTask(id: string): Promise<{ data: { ok: boolean } }> {
-    const response = await this.request<{ data: { ok: boolean } }>(
-      '/ai/scheduled-task/delete',
-      { id },
-      'scheduledTask:delete',
-    );
-    return response.data!;
-  }
-
-  // info Scheduled Task 切换启用
-  async toggleScheduledTask(id: string, enabled: boolean): Promise<{ data: { ok: boolean } }> {
-    const response = await this.request<{ data: { ok: boolean } }>(
-      '/ai/scheduled-task/toggle',
-      { id, enabled },
-      'scheduledTask:toggle',
-    );
-    return response.data!;
-  }
-
-  // info Scheduled Task 立即触发
-  async triggerScheduledTask(id: string): Promise<{ data: { ok: boolean } }> {
-    const response = await this.request<{ data: { ok: boolean } }>(
-      '/ai/scheduled-task/trigger',
-      { id },
-      'scheduledTask:trigger',
     );
     return response.data!;
   }

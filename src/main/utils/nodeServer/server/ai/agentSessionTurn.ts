@@ -7,7 +7,7 @@ import {
   getAgentSessionRuntimeService,
   type AgentSessionRuntimeTerminalStatus,
 } from '../../../aiRuntime/agentSession/AgentSessionRuntimeService';
-import { generateSessionId } from '../../../aiRuntime/agentSession/startAgentSessionRun';
+import { generateSessionId } from '../../../aiRuntime/agentSession/sessionId';
 import { toolApprovalRegistry } from '../../../aiRuntime/runtimes/claudeCode/ToolApprovalRegistry';
 import { aiLogger } from '../../../logger';
 

@@ -1176,14 +1176,6 @@ export enum NodeIPCServerUrl {
   WebSearchGetConfig = '/ai/web-search/get-config',
   WebSearchSaveConfig = '/ai/web-search/save-config',
 
-  // info 定时任务管理
-  ScheduledTaskList = '/ai/scheduled-task/list',
-  ScheduledTaskCreate = '/ai/scheduled-task/create',
-  ScheduledTaskUpdate = '/ai/scheduled-task/update',
-  ScheduledTaskDelete = '/ai/scheduled-task/delete',
-  ScheduledTaskToggle = '/ai/scheduled-task/toggle',
-  ScheduledTaskTrigger = '/ai/scheduled-task/trigger',
-
   // info 草稿缓存接口
   AIDraftSave = '/ai/draft/save',
   AIDraftLoad = '/ai/draft/load',

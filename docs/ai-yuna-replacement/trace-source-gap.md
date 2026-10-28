@@ -14,7 +14,7 @@
 | span 明细（ID/名称/标签/开始/结束/耗时 + HTTP、MCP、模型 token、inputs/outputs） | `SpanDetail` + presenters | 同上 span 的 `attributes` / `events` | `components/SpanDetail.tsx:138`、`utils/presenters/*` |
 | 清空本地 trace 数据（内存 + 磁盘） | 「清空本地数据」按钮 | `SystemGlobalCleanTraceData` → `TraceStorageService.cleanLocalData` | `components/TraceDebugCard.tsx:113`、`apis/systemGlobal/trace.ts:37` |
 
-**span 生产方现状**：`AiTurnTrace`（`observability/core/AiTurnTrace.ts:67`）唯一的消费者是旧 `agentSession` 链路：轮次入口 `AgentSessionRuntimeService.startRuntimeRootSpan`（`agentSession/AgentSessionRuntimeService.ts:514`）创建轮次子 span，入口调用方为 `agents/runAgentTask.ts:218` 与 `nodeServer/server/ai/agentSessionTurn.ts`。旧链路的 span 元信息只登记 `topicId` / `modelName`（`AiTurnTrace.ts:97`）。
+**span 生产方现状**：`AiTurnTrace`（`observability/core/AiTurnTrace.ts:67`）唯一的消费者是旧 `agentSession` 链路：轮次入口 `AgentSessionRuntimeService.startRuntimeRootSpan`（`agentSession/AgentSessionRuntimeService.ts:514`）创建轮次子 span，入口调用方为 `nodeServer/server/ai/agentSessionTurn.ts`。旧链路的 span 元信息只登记 `topicId` / `modelName`（`AiTurnTrace.ts:97`）。
 
 ## 2. yuna ide 轮次现有的可观测数据
 
