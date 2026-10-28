@@ -33,9 +33,10 @@ export function useCommitMessageHistory(shell: Shell | undefined, rootKey: strin
 	// 离开草稿前的快照（↓ 越过最新时恢复）
 	const draftRef = useRef('');
 
-	/** 提交成功后重置浏览状态（下次 ↑ 从最新提交重新开始） */
+	/** 提交成功后重置浏览状态（下次 ↑ 从最新提交重新开始；历史缓存一并失效以拉取新提交） */
 	const reset = useCallback(() => {
 		indexRef.current = -1;
+		historyRef.current = null;
 	}, []);
 
 	/** 浏览历史：dir=1 取更旧一条，dir=-1 回退；返回 null 表示无可切换内容 */
@@ -45,14 +46,24 @@ export function useCommitMessageHistory(shell: Shell | undefined, rootKey: strin
 				return null;
 			}
 			if (historyRef.current === null) {
-				const r = (await shell.invoke('git:logGraph', 20, 0, rootKey)) as {
-					ok?: boolean;
-					commits?: HistoryCommit[];
-				};
-				// info 填充完整提交消息（subject + 多行正文）
-				historyRef.current = (Array.isArray(r?.commits) ? r.commits : [])
-					.map((c) => (c.body && c.body.trim() ? `${c.subject}\n\n${c.body.trim()}` : c.subject))
-					.filter((s): s is string => Boolean(s));
+				try {
+					// info 调用约定为 (maxCount, skip, refFilter, rootKey)：refFilter 留空取当前 HEAD 历史
+					const r = (await shell.invoke('git:logGraph', 20, 0, '', rootKey)) as {
+						ok?: boolean;
+						commits?: HistoryCommit[];
+					};
+					// info 失败响应不缓存（下次按键重试）；成功但无提交按空历史处理
+					if (r?.ok === false || !Array.isArray(r?.commits)) {
+						return null;
+					}
+					// info 填充完整提交消息（subject + 多行正文）
+					historyRef.current = r.commits
+						.map((c) => (c.body && c.body.trim() ? `${c.subject}\n\n${c.body.trim()}` : c.subject))
+						.filter((s): s is string => Boolean(s));
+				} catch {
+					// info 通道异常静默返回（不缓存，避免 unhandled rejection）
+					return null;
+				}
 			}
 			const hist = historyRef.current;
 			if (!hist || hist.length === 0) {

@@ -80,8 +80,8 @@ describe('EditorSettingsPanel — 脏枚举值', () => {
 	it('wordWrap 为历史布尔脏值时，归一后的下拉框有可选项而非空白', () => {
 		const value = { ...defaultEditorSettings(), wordWrap: true } as never;
 		renderPanel(value);
-		// info 归一后应命中 Off/On/Word Wrap Column/Bounded 之一
+		// info 归一后应命中 off/on/wordWrapColumn/bounded 之一（选项文案走 i18n，默认 zh 显示「开启」）
 		const trigger = screen.getByLabelText('自动换行');
-		expect(trigger).toHaveTextContent('On');
+		expect(trigger).toHaveTextContent('开启');
 	});
 });

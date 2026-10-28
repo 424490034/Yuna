@@ -261,10 +261,10 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 						value={v.wordWrap}
 						onChange={(s) => patch({ wordWrap: s as EditorSettings['wordWrap'] })}
 						options={[
-							{ value: 'off', label: 'Off' },
-							{ value: 'on', label: 'On' },
-							{ value: 'wordWrapColumn', label: 'Word Wrap Column' },
-							{ value: 'bounded', label: 'Bounded' },
+							{ value: 'off', label: t('editorSettings.optOff') },
+							{ value: 'on', label: t('editorSettings.optOn') },
+							{ value: 'wordWrapColumn', label: t('editorSettings.optWordWrapColumn') },
+							{ value: 'bounded', label: t('editorSettings.optBounded') },
 						]}
 					/>
 				</label>
@@ -276,9 +276,9 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 						value={v.renderWhitespace}
 						onChange={(s) => patch({ renderWhitespace: s as EditorSettings['renderWhitespace'] })}
 						options={[
-							{ value: 'none', label: 'None' },
-							{ value: 'boundary', label: 'Boundary' },
-							{ value: 'all', label: 'All' },
+							{ value: 'none', label: t('editorSettings.optNone') },
+							{ value: 'boundary', label: t('editorSettings.optBoundary') },
+							{ value: 'all', label: t('editorSettings.optAll') },
 						]}
 					/>
 				</label>
@@ -473,9 +473,9 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 						value={v.lineNumbers}
 						onChange={(s) => patch({ lineNumbers: s as EditorSettings['lineNumbers'] })}
 						options={[
-							{ value: 'on', label: 'On' },
-							{ value: 'off', label: 'Off' },
-							{ value: 'relative', label: 'Relative' },
+							{ value: 'on', label: t('editorSettings.optOn') },
+							{ value: 'off', label: t('editorSettings.optOff') },
+							{ value: 'relative', label: t('editorSettings.optRelative') },
 						]}
 					/>
 				</label>

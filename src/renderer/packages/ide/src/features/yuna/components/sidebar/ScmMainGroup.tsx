@@ -362,7 +362,7 @@ export function ScmMainGroup({
 			{ key: 'fetch', label: t('scm.fetch'), disabled: actions.busy, onClick: () => actions.fetch() },
 			{ key: 'stash', label: t('scm.stash'), disabled: actions.busy, onClick: () => void actions.stash() },
 			{ key: 'stashList', label: `${t('scm.stashList')}${stashOpen ? ' ✓' : ''}`, onClick: () => void toggleStashList() },
-			{ key: 'undoCommit', label: t('scm.undoCommit'), disabled: actions.busy, danger: true, onClick: () => actions.undoCommit() },
+			{ key: 'undoCommit', label: t('scm.undoCommit'), disabled: actions.busy, danger: true, onClick: () => actions.undoCommit((msg) => setDraft(msg)) },
 		],
 		[t, stashOpen, actions, toggleStashList],
 	);

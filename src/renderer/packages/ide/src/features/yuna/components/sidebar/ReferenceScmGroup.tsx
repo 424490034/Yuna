@@ -1,10 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dropdown } from 'antd';
 import { useI18n } from '../../i18n';
+import { notifyScmError } from '../../hooks/useScmErrorToast';
 import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../../hooks/useCommitMessageHistory';
 import { useCommitInputDiagnostics } from '../../hooks/useCommitInputDiagnostics';
 import { useGitOperationRunning } from '../../hooks/useGitCommandLog';
 import type { ScmCommitOptions } from '../../hooks/useScmWriteActions';
+import type { ReferencePendingDanger } from '../../hooks/useReferenceGitActions';
 import type { YunaFolder } from '../../utils/workspaceFolders';
 import { ScmTreeView } from './ScmTreeView';
 import { ScmContextMenu } from './ScmContextMenu';
@@ -38,6 +40,8 @@ export type ReferenceScmActions = {
 	discardFolder: (rootKey: string, rel: string) => Promise<boolean>;
 	/** 提交（includeUnstaged 时先暂存全部；options 承载 amend/signoff 等开关） */
 	commit: (rootKey: string, message: string, includeUnstaged: boolean, options?: ScmCommitOptions) => Promise<boolean>;
+	/** 取消暂存全部（git reset HEAD，与主组 unstageAll 同语义） */
+	unstageAll: (rootKey: string) => Promise<boolean>;
 	/** 推送（有上游直推，无上游按当前分支建立上游后推送） */
 	push: (rootKey: string) => Promise<boolean>;
 	/** 同步更改（pull → push，同源码管理视图 sync 语义） */
@@ -48,6 +52,20 @@ export type ReferenceScmActions = {
 	fetch: (rootKey: string) => Promise<boolean>;
 	/** 暂存到储藏 */
 	stash: (rootKey: string) => Promise<boolean>;
+	/** stash 列表（index 为 pop/drop 所需序号） */
+	stashList: (rootKey: string) => Promise<{ items?: Array<{ index: number; ref: string; date: string; message: string }> } | null>;
+	/** 弹出指定 stash */
+	stashPop: (rootKey: string, index: number) => Promise<boolean>;
+	/** 丢弃指定 stash（危险操作：先挂起确认） */
+	stashDrop: (rootKey: string, index: number, label?: string) => void;
+	/** 撤销上次提交（危险操作：先挂起确认；成功经 onUndone 回传提交信息供输入框回填） */
+	undoCommit: (rootKey: string, onUndone?: (commitMessage: string) => void) => void;
+	/** 待确认危险操作（本组弹窗按 rootKey 过滤） */
+	pendingDanger: ReferencePendingDanger | null;
+	/** 执行挂起的危险操作 */
+	confirmDanger: () => Promise<void>;
+	/** 取消挂起的危险操作 */
+	cancelDanger: () => void;
 	/** 本地分支列表 */
 	listBranches: (rootKey: string) => Promise<{ branches: string[]; current: string } | null>;
 	/** 切换分支 */
@@ -187,6 +205,14 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	const [branchLoading, setBranchLoading] = useState(false);
 	// 提交动作下拉位置（提交 / 修补上次提交 / 签名）
 	const [commitMenuPos, setCommitMenuPos] = useState<{ x: number; y: number } | null>(null);
+	// AI 生成提交信息请求态（请求期禁用按钮防重复点击）
+	const [aiGenerating, setAiGenerating] = useState(false);
+	// 生成选项下拉锚点（null = 收起；▾ 按钮点击时以按钮位置打开）
+	const [genMenuPos, setGenMenuPos] = useState<{ x: number; y: number } | null>(null);
+	// stash 列表展开态（懒加载）
+	const [stashOpen, setStashOpen] = useState(false);
+	// stash 列表条目（index + 消息，pop/drop 所需）
+	const [stashItems, setStashItems] = useState<Array<{ index: number; message: string }>>([]);
 	// 该根操作进行中判定（按钮级 loading 数据源：主进程命令事件流）
 	const isRunning = useGitOperationRunning(folder.rootKey);
 	const isCommitting = isRunning('commit');
@@ -241,6 +267,58 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		},
 		[busy, paths, draft, actions, folder.rootKey, sections.stagedRels.length, commitHistory, diagnostics.blocked]
 	);
+
+	/**
+	 * AI 生成提交信息：该根有变更时调 gitRpc（'commit' 辅助角色模型，未配置由后端报错提示），
+	 * 成功后填入草稿输入框（用户可编辑再提交，保留审阅权）；失败经统一 SCM 错误提示。
+	 */
+	const handleGenerateCommitMessage = useCallback(async () => {
+		if (aiGenerating || !shell) {
+			return;
+		}
+		if (paths.length === 0) {
+			return;
+		}
+		setAiGenerating(true);
+		try {
+			const r = (await shell.invoke('git:generateCommitMessage', {
+				rootKey: folder.rootKey,
+			})) as { ok?: boolean; message?: string; error?: string };
+			if (r?.ok && typeof r.message === 'string' && r.message.trim()) {
+				setDraft(r.message.trim());
+			} else if (r?.error === 'no-model-config') {
+				// info 未配置 commit 辅助模型：定向提示（resolveErrorText 优先展示 message 字段）
+				notifyScmError({
+					error: 'commit-model-not-configured',
+					message: t('scm.error.commit-model-not-configured'),
+					rootKey: folder.rootKey,
+				});
+			} else {
+				notifyScmError({
+					error: r?.error ?? 'unknown',
+					message: t('scm.error.generate-failed'),
+					rootKey: folder.rootKey,
+				});
+			}
+		} catch {
+			notifyScmError({
+				error: 'generate-failed',
+				message: t('scm.error.generate-failed'),
+				rootKey: folder.rootKey,
+			});
+		} finally {
+			setAiGenerating(false);
+		}
+	}, [aiGenerating, shell, paths.length, folder.rootKey, t]);
+
+	/** 展开 stash 列表（懒加载，与主组同款语义） */
+	const toggleStashList = useCallback(async () => {
+		if (!stashOpen) {
+			const r = await actions.stashList(folder.rootKey);
+			setStashItems((r?.items ?? []).map((it) => ({ index: it.index, message: it.message })));
+		}
+		setStashOpen(!stashOpen);
+	}, [stashOpen, actions, folder.rootKey]);
 
 	/** 分区头行内操作组（对应源码管理视图分组操作；rootKey 透传多根 git 通道） */
 	const sectionActions = useMemo(
@@ -564,28 +642,44 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 					>
 						{isSyncing ? <span className="ref-scm-spin" /> : '⇅'}
 					</button>
-					{/* 同步操作收纳（⋯）：拉取/抓取/储藏，busy 期间禁用 */}
-					<Dropdown
-						trigger={['click']}
-						// info 挂载到父容器内，避免跨窗口遮挡（Modal getContainer 约定）
-						getPopupContainer={(node) => node.parentElement ?? document.body}
-						menu={{
-							items: [
-								{ key: 'pull', label: t('scm.pull'), disabled: busy },
-								{ key: 'fetch', label: t('scm.fetch'), disabled: busy },
-								{ key: 'stash', label: t('scm.stash'), disabled: busy },
-							],
-							onClick: ({ key }) => {
-								if (key === 'pull') {
-									void actions.pull(folder.rootKey);
-								} else if (key === 'fetch') {
-									void actions.fetch(folder.rootKey);
-								} else if (key === 'stash') {
-									void actions.stash(folder.rootKey);
-								}
-							},
-						}}
-					>
+					{/* 「⋯更多」操作菜单（暂存全部/取消暂存全部/拉取/推送/抓取/储藏/储藏列表/撤销提交） */}
+				<Dropdown
+					trigger={['click']}
+					// info 挂载到父容器内，避免跨窗口遮挡（Modal getContainer 约定）
+					getPopupContainer={(node) => node.parentElement ?? document.body}
+					menu={{
+						items: [
+							{ key: 'stageAll', label: t('scm.stageAll'), disabled: busy },
+							{ key: 'unstageAll', label: t('scm.unstageAll'), disabled: busy },
+							{ key: 'pull', label: t('scm.pull'), disabled: busy },
+							{ key: 'push', label: t('scm.push'), disabled: busy },
+							{ key: 'fetch', label: t('scm.fetch'), disabled: busy },
+							{ key: 'stash', label: t('scm.stash'), disabled: busy },
+							{ key: 'stashList', label: `${t('scm.stashList')}${stashOpen ? ' ✓' : ''}`, disabled: busy },
+							{ key: 'undoCommit', label: t('scm.undoCommit'), danger: true, disabled: busy },
+						],
+						onClick: ({ key }) => {
+							if (key === 'stageAll') {
+								void actions.stageAll(folder.rootKey);
+							} else if (key === 'unstageAll') {
+								void actions.unstageAll(folder.rootKey);
+							} else if (key === 'pull') {
+								void actions.pull(folder.rootKey);
+							} else if (key === 'push') {
+								void actions.push(folder.rootKey);
+							} else if (key === 'fetch') {
+								void actions.fetch(folder.rootKey);
+							} else if (key === 'stash') {
+								void actions.stash(folder.rootKey);
+							} else if (key === 'stashList') {
+								void toggleStashList();
+							} else if (key === 'undoCommit') {
+								// info 撤销成功后被撤销提交信息覆盖回填输入框
+								actions.undoCommit(folder.rootKey, (msg) => setDraft(msg));
+							}
+						},
+					}}
+				>
 						<button
 							type="button"
 							className="ref-scm-inline-btn"
@@ -600,8 +694,25 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			</div>
 			{groupOpen ? (
 				<>
-					{/* 行内提交框（每仓库独立提交输入 + 提交按钮） */}
+					{/* stash 列表（⋯ 菜单「查看储藏列表」展开；pop/drop 行内操作） */}
+					{stashOpen ? (
+						<div className="ref-scm-branch-list">
+							{stashItems.length === 0 ? (
+								<div className="ref-scm-branch-item is-empty">{t('scm.stashEmpty')}</div>
+							) : (
+								stashItems.map((it) => (
+									<div key={it.index} className="ref-scm-branch-item">
+										<span className="ref-scm-stash-msg" title={it.message}>{it.message}</span>
+										<button type="button" className="ref-scm-inline-btn" title={t('scm.stashPop')} onClick={() => void actions.stashPop(folder.rootKey, it.index)}>↧</button>
+										<button type="button" className="ref-scm-inline-btn ref-scm-inline-btn--danger" title={t('scm.stashDrop')} onClick={() => actions.stashDrop(folder.rootKey, it.index, it.message)}>×</button>
+									</div>
+								))
+							)}
+						</div>
+					) : null}
+					{/* 行内提交框（每仓库独立提交输入 + AI 生成 + 提交按钮） */}
 					<div className="ref-scm-commit-box">
+						<div className="ref-scm-editor">
 						<textarea
 							className="ref-scm-commit-input"
 						value={draft}
@@ -632,6 +743,48 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 								}
 							}}
 						/>
+						{/* AI 生成提交信息（✨ 生成 | ▾ 选项）：有变更时可用；成功填入草稿可编辑 */}
+						<div className="ref-scm-gen-group">
+							<button
+								type="button"
+								className="ref-scm-inline-btn"
+								disabled={aiGenerating || paths.length === 0}
+								title={t('scm.aiGenerate')}
+								onClick={() => void handleGenerateCommitMessage()}
+							>
+								{aiGenerating ? <span className="ref-scm-spin" /> : '✨'}
+							</button>
+							<button
+								type="button"
+								className="ref-scm-inline-btn ref-scm-gen-menu-btn"
+								disabled={aiGenerating || paths.length === 0}
+								title={t('scm.aiGenerateMenu')}
+								onClick={(e) => {
+									const rect = e.currentTarget.getBoundingClientRect();
+									setGenMenuPos({ x: rect.left, y: rect.bottom + 4 });
+								}}
+							>
+								▾
+							</button>
+							{genMenuPos ? (
+								<ScmContextMenu
+									x={genMenuPos.x}
+									y={genMenuPos.y}
+									items={[
+										{
+											key: 'auto-generate',
+											label: t('scm.aiGenerateAuto'),
+											onClick: () => {
+												setGenMenuPos(null);
+												void handleGenerateCommitMessage();
+											},
+										},
+									]}
+									onClose={() => setGenMenuPos(null)}
+								/>
+							) : null}
+						</div>
+						</div>
 						<div className="ref-scm-commit-btn-row">
 							<button
 								type="button"
@@ -771,6 +924,21 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 				onCancel={() => setPendingDiscard(null)}
 			>
 				<p>{t('scm.discardConfirmFileBody', { file: pendingDiscard?.rel ?? '' })}</p>
+			</EditorThemeModal>
+			{/* 危险操作二次确认弹窗（撤销提交 / 丢弃储藏；按 rootKey 过滤仅本组挂起时展示） */}
+			<EditorThemeModal
+				open={actions.pendingDanger?.rootKey === folder.rootKey}
+				title={actions.pendingDanger?.title ?? ''}
+				okText={t('scm.confirmOk')}
+				cancelText={t('common.cancel')}
+				okButtonProps={{ danger: true }}
+				confirmLoading={busy}
+				zIndex={12000}
+				destroyOnHidden
+				onOk={() => void actions.confirmDanger()}
+				onCancel={actions.cancelDanger}
+			>
+				<p>{actions.pendingDanger?.body ?? ''}</p>
 			</EditorThemeModal>
 		</div>
 	);
