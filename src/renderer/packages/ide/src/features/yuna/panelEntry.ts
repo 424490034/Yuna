@@ -7,6 +7,7 @@ export type { AgentChatPanelProps } from './components/panel/AgentChatPanel';
 export { getYunaPopupContainer, YUNA_SCOPE_CLASS_NAME } from './utils/yunaPopupContainer';
 export { ComposerOverlays } from './components/panel/ComposerOverlays';
 export type {
+  ComposerKnowledgeBasesControl,
   ComposerOverlaysCapability,
   ComposerOverlaysConfig,
 } from './components/panel/ComposerOverlays';
@@ -20,6 +21,12 @@ export type I18nContextValue = ReturnType<typeof useI18n>;
 // 嵌入宿主所需的最小运行时能力：壳上下文、设置与工作区真实数据、输入片段转换、外观默认值
 export { AppShellProviders, useAppShellSettings } from './components/shell/appShellContexts';
 export { useSettings } from './hooks/useSettings';
+// info 知识库多选状态（宿主受控选择与嵌入面板 + 菜单共用同一实现）
+export { useComposerKnowledgeBases } from './hooks/useComposerKnowledgeBases';
+export type {
+  ComposerKnowledgeBaseItem,
+  UseComposerKnowledgeBasesResult,
+} from './hooks/useComposerKnowledgeBases';
 // info 嵌入面板复用附件落盘/粘贴拖拽/图片选择能力（宿主传入 shell 与目录）
 export { useComposerAttachments } from './hooks/useComposerAttachments';
 export type { UseComposerAttachmentsResult } from './hooks/useComposerAttachments';

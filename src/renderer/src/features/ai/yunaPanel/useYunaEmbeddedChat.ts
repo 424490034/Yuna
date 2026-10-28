@@ -27,6 +27,10 @@ export interface UseYunaEmbeddedChatParams {
   t: YunaPanelProps['t'];
   // info 交互门降级文案中的面板名称（缺省终端面板）
   panelLabel?: string;
+  // info 宿主常驻的知识库选择（发送时与内联 chip 合并去重）
+  selectedKnowledgeBaseIds?: number[];
+  // info 按轮联网开关（缺省维持既有工具面；显式 false 本轮禁用联网）
+  webSearch?: boolean;
   // info 自定义平台壳信封装饰（壁纸等非终端入口注入自己的 feature 信封）；缺省注入终端信封
   createEnvelopeShell?: (baseShell: YunaShell) => YunaShell;
 }
@@ -41,7 +45,7 @@ export interface YunaEmbeddedChatResult {
 
 // info 组装嵌入会话（threads + 流式事件 + 审批 + feature 信封）
 export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbeddedChatResult {
-  const { mode = 'resident', cwd, getTerminalSnapshot, sessionKey, t, panelLabel, createEnvelopeShell } = params;
+  const { mode = 'resident', cwd, getTerminalSnapshot, sessionKey, t, panelLabel, selectedKnowledgeBaseIds, webSearch, createEnvelopeShell } = params;
 
   // info 平台壳：主窗口/终端窗口首次使用即安装（幂等），提供 threads/chat 真实通道
   const shell = useMemo<YunaShell | undefined>(() => {
@@ -96,6 +100,8 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
     ensureThread: threadsApi.ensureThread,
     t,
     workspaceRoot: cwd,
+    selectedKnowledgeBaseIds,
+    webSearch,
     panelLabel,
   });
 
@@ -154,8 +160,10 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
       currentThreadModelId: threadsApi.currentThreadModelId,
       setCurrentThreadModelId: threadsApi.setCurrentThreadModelId,
       composerMode: session.composerMode,
+      selectedKnowledgeBaseIds,
     }),
     [
+      selectedKnowledgeBaseIds,
       session.composerMode,
       session.lastTurnUsage,
       session.onRetryFailedAssistant,

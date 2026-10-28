@@ -20,6 +20,8 @@ export interface IdeChatQueueItem {
   knowledgeBaseIds?: number[];
   /** 用户入队时选中的知识库文档项 id（出队派发时随轮透传） */
   knowledgeItemIds?: string[];
+  /** 用户入队时的按轮联网开关（显式 false 出队后仍禁用联网工具） */
+  webSearch?: boolean;
 }
 
 /** 追加队尾（返回新数组，不改动入参） */

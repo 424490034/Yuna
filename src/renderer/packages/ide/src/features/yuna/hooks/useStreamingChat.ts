@@ -85,6 +85,8 @@ export type StreamingSendOptions = {
 	planBuildPathKey?: string;
 	/** 结构化消息 parts（v2 schema）。传入时主进程以 parts 为准（图片等附件在此承载元数据）。 */
 	segments?: ComposerSegment[];
+	/** 本轮联网开关：缺省维持现状，显式 false 时本轮禁用联网工具 */
+	webSearch?: boolean;
 };
 
 type StreamingSendRuntime = {
@@ -607,6 +609,9 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		const knowledgeBaseIds = selectedBaseIds.length > 0 ? selectedBaseIds : undefined;
 		// info 本轮选中的知识库文档项（@ 文档 chip 派生，随同一链路透传）
 		const knowledgeItemIds = collectKnowledgeItemIds(structuredParts);
+		// info 本轮联网开关：仅显式布尔值进入载荷，缺省不新增字段
+		const webSearchOption =
+			opts?.webSearch !== undefined ? { webSearch: opts.webSearch } : {};
 
 		// info 执行中发送改走「每会话等待队列」：不打断当前回合，队列在齐活后按序自动派发。
 		// info 队列通道不可用时兜底沿用 steer 语义，保证功能不退化。
@@ -623,6 +628,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				modelId: effectiveModelId,
 				planExecute: opts?.planExecute,
 				knowledgeBaseIds, knowledgeItemIds,
+				...webSearchOption,
 			});
 			if (enqueuedQueue) {
 				// info 入队成功：消息交由队列面板呈现，仅清空输入框，不乐观追加到消息流
@@ -704,6 +710,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 					mode: effectiveMode,
 					modelId: effectiveModelId,
 					knowledgeBaseIds, knowledgeItemIds,
+					...webSearchOption,
 					streamNonce,
 				})) as { ok?: boolean; error?: string; code?: string; message?: string };
 
@@ -744,6 +751,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				modelId: effectiveModelId,
 				planExecute: opts?.planExecute,
 				knowledgeBaseIds, knowledgeItemIds,
+				...webSearchOption,
 				streamNonce,
 			})) as { ok?: boolean; error?: string; code?: string; message?: string };
 
@@ -767,6 +775,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 						modelId: effectiveModelId,
 						planExecute: opts?.planExecute,
 						knowledgeBaseIds, knowledgeItemIds,
+						...webSearchOption,
 					});
 					if (enqueuedQueue) {
 						void rt.loadMessages(targetThreadId);

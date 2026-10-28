@@ -324,6 +324,8 @@ import {
   classifyIdeToolConcurrency,
   createIdeConcurrencyScheduler,
 } from './toolConcurrencyScheduler';
+// info 按轮工具策略：显式关闭联网时从本轮工具面移除 web 工具
+import { applyPerTurnToolPolicy } from './perTurnToolPolicy';
 // info 进程级暂停门（边界驻留）：模型调用前与工具启动前冻结；驻留不打断在途流与已启动工具
 import {
   waitBeforeModelCall,
@@ -5162,6 +5164,8 @@ export async function buildIdeToolSet(
     | (Pick<IdeAgentTurnProfile, 'disabledTools' | 'mcps'> &
         Partial<Pick<IdeAgentTurnProfile, 'permissionMode' | 'envVars'>>)
     | null,
+  /** 本轮联网开关（缺省维持既有工具面；显式 false 移除 web 工具） */
+  webSearch?: boolean,
 ): Promise<ToolSet> {
   // info 智能体注入的执行环境变量（已过滤危险键；空对象表示零注入）
   const agentEnv = resolveIdeAgentEnvVars(agentToolPolicy);
@@ -11354,18 +11358,20 @@ export async function buildIdeToolSet(
       host: createSpeculativeReadHost({ workspaceRoot, extraReadableRoots }),
     });
   }
+  // info 按轮工具策略收口：显式关闭联网时移除 web 工具（缺省/开启保持原引用）
+  const policedFinal = applyPerTurnToolPolicy(wrappedFinal, { webSearch });
   // info 工作区钩子接线：前置可拒绝/改参，后置追加标注（默认关闭，首次执行经审批门）
   try {
     const hookRuntime = await buildTurnToolHookRuntime({ workspaceRoot, threadId: threadId ?? '', interaction });
     if (hookRuntime) {
-      return hookRuntime.wrap(wrappedFinal) as ToolSet;
+      return hookRuntime.wrap(policedFinal) as ToolSet;
     }
   } catch (error) {
     aiLogger.warn(
       `[ide-hooks] 工具钩子接线失败: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  return wrappedFinal as ToolSet;
+  return policedFinal as ToolSet;
 }
 
 /**
@@ -12937,6 +12943,11 @@ export interface IdeChatTurnOptions {
    * 存在时将文档名称与 itemId 注入 system 上下文，模型可直接调用 kb__read
    */
   knowledgeItemIds?: string[];
+  /**
+   * 本轮联网开关（渲染层按轮开关透传）
+   * 缺省维持既有工具面；显式 false 时本轮移除 web__search / web__fetch
+   */
+  webSearch?: boolean;
   /** 历史消息（含本轮用户消息与可选结构化 parts，由存储层提供） */
   history: IdeChatHistoryItem[];
   /** 跨轮摘要缓存（存储层从 compactState 快照读取传入；复用命中时跳过 LLM 摘要） */
@@ -14446,6 +14457,8 @@ export async function runIdeChatTurn(
       options.planExecute,
       // info 智能体工具策略：必须在 xd 挂载前生效（防设备池绕过）
       agentProfile,
+      // info 本轮联网开关：显式 false 时移除 web 工具
+      options.webSearch,
     );
     // info 终端域工具注册：门控与终端提示词同源（只读模式已在决策层排除）
     if (terminalDomain) {

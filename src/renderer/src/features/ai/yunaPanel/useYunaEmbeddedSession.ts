@@ -35,6 +35,10 @@ export interface UseYunaEmbeddedSessionParams {
   t: YunaPanelProps['t'];
   // info 当前工作区根
   workspaceRoot?: string;
+  // info 宿主常驻的知识库选择（发送时与内联 chip 合并去重）
+  selectedKnowledgeBaseIds?: number[];
+  // info 按轮联网开关（缺省维持既有工具面；显式 false 本轮禁用联网）
+  webSearch?: boolean;
   // info 交互门降级文案中的面板名称（缺省终端面板）
   panelLabel?: string;
 }
@@ -87,7 +91,7 @@ function resolveNativeRetryText(message: ChatMessage): string | null {
 export function useYunaEmbeddedSession(
   params: UseYunaEmbeddedSessionParams,
 ): YunaEmbeddedSessionApi {
-  const { shell, streaming, threads, ensureThread, t, workspaceRoot, panelLabel = '终端面板' } = params;
+  const { shell, streaming, threads, ensureThread, t, workspaceRoot, selectedKnowledgeBaseIds, webSearch, panelLabel = '终端面板' } = params;
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
   // info 当前线程模型覆盖（空=回落全局默认）
@@ -112,6 +116,9 @@ export function useYunaEmbeddedSession(
   // info 发送回调经 ref 读取最新模式，避免闭包旧值
   const composerModeRef = useRef(composerMode);
   composerModeRef.current = composerMode;
+  // info 按轮联网开关经 ref 读取最新值（缺省保持 undefined，不改变既有工具面）
+  const webSearchRef = useRef(webSearch);
+  webSearchRef.current = webSearch;
   // info 编辑重发锚点（发送前写入，流式 hook 读取后复位）
   const editResendIndexRef = useRef<number | null>(null);
   // info 工具参数预览清理计时器（订阅契约要求）
@@ -233,6 +240,7 @@ export function useYunaEmbeddedSession(
     recordThoughtSeconds: streaming.recordThoughtSeconds,
     currentIdRef: threads.currentIdRef,
     workspaceRoot: workspaceRoot ?? null,
+    selectedKnowledgeBaseIds,
     currentThreadModelId,
     setCfgApprovalRequest: gates.setCfgApprovalRequest,
     setRootUserInputRequest: gates.setRootUserInputRequest,
@@ -271,6 +279,7 @@ export function useYunaEmbeddedSession(
         modeOverride: composerModeRef.current,
         ...(modelId ? { modelIdOverride: modelId } : {}),
         ...(request.segments ? { segments: request.segments } : {}),
+        ...(webSearchRef.current !== undefined ? { webSearch: webSearchRef.current } : {}),
       });
     },
     [ensureThread, flashComposerAttachErr, resetGateDegrade, sendMessage, t],
@@ -302,6 +311,7 @@ export function useYunaEmbeddedSession(
           modeOverride: composerModeRef.current,
           ...(modelId ? { modelIdOverride: modelId } : {}),
           ...(request.segments ? { segments: request.segments } : {}),
+          ...(webSearchRef.current !== undefined ? { webSearch: webSearchRef.current } : {}),
         });
       } finally {
         // info 成功/失败后都清空锚点，避免影响下一次普通发送

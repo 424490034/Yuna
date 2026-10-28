@@ -10,6 +10,7 @@ import type { ComposerMode } from '../menus/ComposerPlusMenu';
 import type { ComposerSegment } from '../../utils/composerSegments';
 import type { ComposerAnchorSlot } from './ChatComposer';
 import type { ComposerOverlaysConfig } from './ComposerOverlays';
+import type { ComposerKnowledgeBasesControl } from './ComposerOverlays';
 
 // info 控制器入参：输入区 refs、输入片段写回器与 + 菜单状态
 export interface UseComposerOverlaysControllerParams {
@@ -35,6 +36,8 @@ export interface UseComposerOverlaysControllerParams {
 	plusAnchorInlineRef: RefObject<HTMLDivElement | null>;
 	// info 文件 chip 预览（打开工作区文件）
 	onOpenFile?: (rel: string) => void;
+	// info 宿主受控知识库选择（未传时控制器使用内部 hook）
+	knowledgeBases?: ComposerKnowledgeBasesControl;
 }
 
 // info 控制器输出：四菜单配置 + 输入区同步/键盘回调

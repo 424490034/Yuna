@@ -2765,6 +2765,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					composerMode={composerMode}
 					onSelectMode={composerOverlays?.onSelectMode}
 					disabledModes={composerOverlays?.disabledModes}
+					knowledgeBases={composerOverlays?.knowledgeBases}
 					setComposerSegments={setComposerSegments}
 					setInlineResendSegments={setInlineResendSegments}
 					composerRichHeroRef={sharedComposerProps.composerRichHeroRef}

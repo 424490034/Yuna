@@ -5,6 +5,13 @@ import { ComposerPlusMenu, type ComposerMode } from '../menus/ComposerPlusMenu';
 import { ComposerAtMenu } from '../menus/ComposerAtMenu';
 import { ComposerSlashMenu } from '../menus/ComposerSlashMenu';
 import { ComposerUrlCompletionMenu } from '../menus/ComposerUrlCompletionMenu';
+import type { UseComposerKnowledgeBasesResult } from '../../hooks/useComposerKnowledgeBases';
+
+// info 宿主受控知识库对象：选择状态由宿主维护，控制器不再创建内部列表状态
+export type ComposerKnowledgeBasesControl = Pick<
+	UseComposerKnowledgeBasesResult,
+	'bases' | 'selectedIds' | 'toggle' | 'add' | 'remove' | 'refresh' | 'loading' | 'error'
+>;
 
 // info 四个菜单的可配置属性（去掉由本组件统一注入的 container）
 export type ComposerPlusOverlayProps = Omit<ComponentProps<typeof ComposerPlusMenu>, 'container'>;
@@ -32,6 +39,8 @@ export interface ComposerOverlaysCapability {
 	onSelectMode?: (mode: ComposerMode) => void;
 	// info 宿主不支持的模式（置灰并给出说明）
 	disabledModes?: ComposerMode[];
+	// info 宿主受控知识库选择（未传时由面板内部 hook 维护，IDE 行为不变）
+	knowledgeBases?: ComposerKnowledgeBasesControl;
 }
 
 // info 浮层组件入参

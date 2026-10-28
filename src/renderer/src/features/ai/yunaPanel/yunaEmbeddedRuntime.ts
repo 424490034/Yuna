@@ -47,6 +47,7 @@ export type YunaEmbeddedRuntimeInput = Pick<
   | 'recordThoughtSeconds'
   | 'currentIdRef'
   | 'workspaceRoot'
+  | 'selectedKnowledgeBaseIds'
 > & {
   // info 编辑重发锚点 ref（发送前写入，运行时读取；与面板展示状态解耦）
   resendFromUserIndexRef?: MutableRefObject<number | null>;

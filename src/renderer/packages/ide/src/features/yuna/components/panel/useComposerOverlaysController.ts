@@ -34,7 +34,11 @@ export function useComposerOverlaysController(
 	const { mergedAgentCustomization, promptTemplates } = useAppShellSettings();
 	const { workspace, searchFiles } = useAppShellWorkspace();
 	// info 知识库列表与整库选中态（+ 菜单勾选，chip 与发送片段同源）
-	const knowledgeBases = useComposerKnowledgeBases(params.plusMenuOpen);
+	// info 宿主传入受控对象时优先使用；内部 hook 同时停止刷新，避免重复列表请求
+	const internalKnowledgeBases = useComposerKnowledgeBases(
+		params.knowledgeBases ? false : params.plusMenuOpen
+	);
+	const knowledgeBases = params.knowledgeBases ?? internalKnowledgeBases;
 	// info MCP 服务列表与启停/重试（真实 mcp:* 通道；菜单展开时拉取）
 	const mcpMenu = useComposerMcpMenu(params.plusMenuOpen);
 

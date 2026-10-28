@@ -144,6 +144,8 @@ export interface YunaPanelNativeRuntime {
   setCurrentThreadModelId?: (modelId: string) => void | Promise<void>;
   // info 面板输入模式（原生会话默认 ask）
   composerMode?: YunaPanelProps['composerMode'];
+  // info 宿主常驻的知识库选择（发送时与内联 chip 合并去重）
+  selectedKnowledgeBaseIds?: number[];
 }
 
 // info useYunaPanelProps 的输入参数

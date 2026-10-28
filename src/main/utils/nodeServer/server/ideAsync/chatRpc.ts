@@ -1148,6 +1148,7 @@ function normalizeQueueItem(raw: unknown): FeatureEnvelopeQueueItem | null {
       : 'queued';
   const knowledgeBaseIds = parseKnowledgeBaseIds(rec.knowledgeBaseIds);
   const knowledgeItemIds = parseKnowledgeItemIds(rec.knowledgeItemIds);
+  const webSearch = parseWebSearch(rec.webSearch);
   return {
     id,
     createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : 0,
@@ -1159,6 +1160,7 @@ function normalizeQueueItem(raw: unknown): FeatureEnvelopeQueueItem | null {
     ...(rec.planExecute !== undefined ? { planExecute: rec.planExecute } : {}),
     ...(knowledgeBaseIds ? { knowledgeBaseIds } : {}),
     ...(knowledgeItemIds ? { knowledgeItemIds } : {}),
+    ...(webSearch !== undefined ? { webSearch } : {}),
     // info 信封字段持久化读回（重启后出队仍可派发到原特性域）
     ...readFeatureEnvelopeFields(rec),
   };
@@ -2448,6 +2450,15 @@ function parseKnowledgeItemIds(value: unknown): string[] | undefined {
   return ids.length > 0 ? ids : undefined;
 }
 
+/**
+ * 解析按轮联网开关
+ * 仅显式布尔值生效；缺省/非法值返回 undefined（维持既有工具面）
+ * @param value chat:send / queue:enqueue 载荷中的 webSearch
+ */
+function parseWebSearch(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
 /** 从用户消息派生自动命名标题（超长截断） */
 function deriveAutoTitle(text: string): string {
   const normalized = text.replace(/\s+/g, ' ').trim();
@@ -3485,6 +3496,8 @@ function attemptDrain(threadId: string): void {
     ...(head.planExecute ? { planExecute: head.planExecute } : {}),
     ...(head.knowledgeBaseIds ? { knowledgeBaseIds: head.knowledgeBaseIds } : {}),
     ...(head.knowledgeItemIds ? { knowledgeItemIds: head.knowledgeItemIds } : {}),
+    // info 出队保留按轮联网开关（缺失时不附加，维持既有工具面）
+    ...(head.webSearch !== undefined ? { webSearch: head.webSearch } : {}),
     // info 队列项信封字段随出队重建透传（startChatSend 统一复核，非法即派发失败回填）
     ...readFeatureEnvelopeFields(head),
   });
@@ -4057,6 +4070,8 @@ function dispatchTurn(
     // info 用户本轮选中的知识库（渲染层 composer 选择器透传；注入 system 上下文供 kb__search 直接寻址）
     knowledgeItemIds: parseKnowledgeItemIds(payload.knowledgeItemIds),
     knowledgeBaseIds: parseKnowledgeBaseIds(payload.knowledgeBaseIds),
+    // info 按轮联网开关（缺失维持既有工具面；显式 false 本轮移除 web 工具）
+    webSearch: parseWebSearch(payload.webSearch),
     history: historyItems,
     // info 跨轮摘要缓存读取透传（复用命中时服务层跳过 LLM 摘要；旧数据无 lastSummary 自动走生成分支）
     compactState: snapshot.compactState[threadId],
@@ -6356,6 +6371,10 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
           : {}),
         ...(parseKnowledgeItemIds(payload.knowledgeItemIds)
           ? { knowledgeItemIds: parseKnowledgeItemIds(payload.knowledgeItemIds) }
+          : {}),
+        // info 按轮联网开关入队即持久化（出队重建 / 重启恢复均保真）
+        ...(parseWebSearch(payload.webSearch) !== undefined
+          ? { webSearch: parseWebSearch(payload.webSearch) }
           : {}),
         // info 信封字段入队即持久化（出队重建 / 重启恢复均保真）
         ...toFeatureEnvelopeFields(featureEnvelope.value),

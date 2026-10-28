@@ -176,4 +176,29 @@ describe('useComposerOverlaysController MCP 接入', () => {
 		expect(plusMenu.knowledgeBases).toEqual([{ id: 12, name: '产品库', description: '说明' }]);
 		expect(plusMenu.selectedKnowledgeBaseIds).toEqual([12]);
 	});
+
+	// info 宿主传入受控知识库时优先使用，并停止内部列表刷新
+	it('宿主受控知识库优先于内部 hook', () => {
+		const controlled = {
+			bases: [{ id: 7, name: '宿主库', description: '宿主维护' }],
+			selectedIds: [7],
+			toggle: jest.fn(),
+			add: jest.fn(),
+			remove: jest.fn(),
+			refresh: jest.fn(async () => undefined),
+			loading: false,
+			error: false,
+		};
+		const params = { ...buildParams(), knowledgeBases: controlled };
+		const wrapper = ({ children }: { children: ReactNode }) => <I18nProvider>{children}</I18nProvider>;
+		const { result } = renderHook(() => useComposerOverlaysController(params), { wrapper });
+		const plusMenu = result.current.config.plusMenu;
+
+		expect(mockedUseKnowledgeBases).toHaveBeenCalledWith(false);
+		expect(plusMenu.knowledgeBases).toEqual(controlled.bases);
+		expect(plusMenu.selectedKnowledgeBaseIds).toEqual([7]);
+
+		plusMenu.onToggleKnowledgeBase?.(7);
+		expect(controlled.toggle).toHaveBeenCalledWith(7);
+	});
 });
