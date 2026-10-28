@@ -14132,7 +14132,7 @@ export async function runIdeChatTurn(
   let timedOut = false;
   // info 超时来源（收尾错误提示区分 idle 空闲超时 / hard 单轮上限）
   let timedOutReason: StreamTimeoutReason | null = null;
-  // info 超时收尾文案：区分首包超时（网关零响应）/ 空闲超时（模型过慢）与单轮上限（时长封顶）
+  // info 超时收尾文案：区分首包超时（网关零响应）/ 空闲超时（模型过慢）/ 单轮上限（时长封顶）/ 工具挂钟（工具未结算）
   const formatTurnTimeoutMessage = (): string => {
     if (timedOutReason === 'hard') {
       const minutes = Math.round(streamTimeoutConfig.hardMs / 60_000);
@@ -14141,6 +14141,9 @@ export async function runIdeChatTurn(
     if (timedOutReason === 'first-chunk') {
       const minutes = Math.round(streamTimeoutConfig.firstChunkMs / 60_000);
       return `连接超时：模型服务 ${minutes} 分钟未返回任何数据（网关可能过载或不可用），已自动中止；可重试或切换模型后重发`;
+    }
+    if (timedOutReason === 'tool') {
+      return '工具执行超时：单个工具长时间未返回结果，已自动中止本轮；部分产出已保留，可重试或继续发送消息推进';
     }
     return '连接超时：LLM 响应过慢，已自动中止本轮，部分产出已保留';
   };
@@ -16106,6 +16109,9 @@ export async function runIdeChatTurn(
         messages: turnMessages,
       });
       allStreamResults.push(streamResult);
+      // info 流重建点重装首包看门狗：重建流是新的「等待首事件」窗口，
+      // 不重装则重建流零字节挂死时只能等满 idle
+      timeoutManager.rearmFirstChunk();
       events = adaptChatStream(
         streamResult,
         {
@@ -16310,6 +16316,15 @@ export async function runIdeChatTurn(
             break;
           }
           const reSalvageErrMessage = formatIdeStreamErrorMessage(evt);
+          // info 恢复轮流级首事件超时（该流从头到尾零可见 chunk）= 网关零字节挂死特征：
+          // info 计入网关健康连续失败（rearm 后 watchdog 以 first-chunk 判决，与首轮流同口径）
+          if (
+            timedOut &&
+            timedOutReason === 'first-chunk' &&
+            textAcc.text.slice(currentStreamStartTextLen).trim().length === 0
+          ) {
+            recordGatewayZeroByteTimeout(resolution.config.baseUrl);
+          }
           // info 先落库（partial + 错误原因行）再推 error：渲染层收到后立即回读恢复 partial
           persistFailedTurn(reSalvageErrMessage, evt.detail);
           pushIdeChatEvent(yunaWinId, {
@@ -16407,9 +16422,13 @@ export async function runIdeChatTurn(
             ? streamTimeoutConfig.idleMs
             : 0,
           ...(secretObfuscator ? { transformText: secretObfuscator.restore } : {}),
+          // info 心跳续期：保活帧预算内回调外层超时管理器同源续期（流重建路径统一接线）
+          onKeepalive: () => timeoutManager.onChunk(),
         },
         textAcc,
       );
+      // info 流重建点重装首包看门狗（续写轮同样是新的「等待首事件」窗口）
+      timeoutManager.rearmFirstChunk();
       currentStreamStartTextLen = textAcc.text.length;
       // info 续写轮以补文本为主：仅消费 text/think/step-start/error（与截断续写同取舍，
       // info 工具事件不消费——续写指令约束模型纯续文本；再断流且预算内时回到本循环续接）
@@ -16566,6 +16585,8 @@ export async function runIdeChatTurn(
         },
         textAcc,
       );
+      // info 流重建点重装首包看门狗（截断续写轮同样是新的「等待首事件」窗口）
+      timeoutManager.rearmFirstChunk();
       for await (const evt of contEvents) {
         timeoutManager.onChunk();
         // info 续写轮事件处理：文本/思考透传（结构与主循环一致，但不涉审批门）；
@@ -16719,6 +16740,8 @@ export async function runIdeChatTurn(
         },
         textAcc,
       );
+      // info 流重建点重装首包看门狗（停止边界折入轮同样是新的「等待首事件」窗口）
+      timeoutManager.rearmFirstChunk();
       for await (const evt of asideEvents) {
         timeoutManager.onChunk();
         // info 折入轮事件处理：与续写轮同构（文本/思考透传；工具痕迹登记进结构化构建器）

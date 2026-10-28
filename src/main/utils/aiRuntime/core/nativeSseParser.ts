@@ -5,7 +5,10 @@ import type {
   LanguageModelV3Usage,
 } from '@ai-sdk/provider';
 import { aiLogger } from '../../logger';
-import type { SseKeepaliveMarker } from './streamKeepaliveCore';
+import {
+  isKeepaliveRawValue,
+  type SseKeepaliveMarker,
+} from './streamKeepaliveCore';
 
 // info B-P2-13: SSE 分帧 buffer 上限（字符）— 超过后强制按行切分，防止无界增长
 const MAX_SSE_BUFFER_CHARS = 1024 * 1024;
@@ -353,6 +356,14 @@ export async function* parseSseStream(
       );
       terminated = true;
       yield createErrorPart(buildInBandStreamError(chunk.error));
+      return;
+    }
+
+    // info 保活心跳帧（{"type":"ping"} 等无 choices 的保活语义载荷）：产出保活标记 part
+    // info 供 keepalive 预算识别与看门狗续期；不改变其余无 choices 帧的静默丢弃语义
+    if (isKeepaliveRawValue(chunk)) {
+      const marker: SseKeepaliveMarker = { sseKeepalive: true };
+      yield { type: 'raw', rawValue: marker };
       return;
     }
 

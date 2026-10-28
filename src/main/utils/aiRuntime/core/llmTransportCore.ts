@@ -194,8 +194,8 @@ export type StreamTimeoutConfig = {
   firstChunkMs: number;
 };
 
-/** 超时来源（idle=空闲看门狗；hard=单轮硬上限；first-chunk=首包超时） */
-export type StreamTimeoutReason = 'idle' | 'hard' | 'first-chunk';
+/** 超时来源（idle=空闲看门狗；hard=单轮硬上限；first-chunk=首包超时；tool=工具看门狗） */
+export type StreamTimeoutReason = 'idle' | 'hard' | 'first-chunk' | 'tool';
 
 /** 未知值解析为正毫秒数（非有限正数返回 undefined） */
 export function toPositiveMs(raw: unknown): number | undefined {
@@ -280,6 +280,22 @@ export function resolveSubStreamIdleTimeoutMs(
 }
 
 /**
+ * 解析工具看门狗挂钟（毫秒）：工具执行窗口（pause 期间）的纯墙钟兜底，
+ * 防挂死工具使整轮永久挂起。优先级：env（YUNA_AGENT_TOOL_WATCHDOG_MS，0 显式关闭）> 默认 30 分钟。
+ * 审批门等待同属 pause 窗口但共享同一挂钟（到达即告警并可中止，用户长时间不在场同样兜底）。
+ */
+export function resolveToolWatchdogMs(): number {
+  const envRaw = process.env.YUNA_AGENT_TOOL_WATCHDOG_MS;
+  if (envRaw !== undefined) {
+    const parsed = Number(envRaw);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return parsed;
+    }
+  }
+  return 30 * 60_000;
+}
+
+/**
  * 创建流超时管理器：空闲 watchdog（超时触发 onAbort）+ 可选单轮硬超时（整轮纯墙钟末级兜底，默认不限制）
  * 附加观测能力：idle 半程 warning 日志 + stall 统计
  * （chunk 间隔 >30s 记次数与累计时长，stop() 返回供排障）
@@ -299,6 +315,8 @@ export function createStreamTimeoutManager(
   let warnTimer: ReturnType<typeof setTimeout> | null = null;
   let firstChunkTimer: ReturnType<typeof setTimeout> | null = null;
   let firstChunkWarnTimer: ReturnType<typeof setTimeout> | null = null;
+  // info 工具看门狗：工具执行窗口（pause 期间）的纯墙钟兜底，防挂死工具使整轮永久挂起
+  let toolTimer: ReturnType<typeof setTimeout> | null = null;
   let aborted = false;
   // info stall 观测：chunk 间隔超过 STALL_THRESHOLD_MS 记一次，累计时长供 stop() 返回
   let lastChunkAt = 0;
@@ -333,6 +351,13 @@ export function createStreamTimeoutManager(
     if (firstChunkWarnTimer !== null) {
       clearTimeout(firstChunkWarnTimer);
       firstChunkWarnTimer = null;
+    }
+  };
+
+  const clearTool = (): void => {
+    if (toolTimer !== null) {
+      clearTimeout(toolTimer);
+      toolTimer = null;
     }
   };
 
@@ -414,6 +439,27 @@ export function createStreamTimeoutManager(
     }, config.hardMs);
   };
 
+  /**
+   * 装载工具看门狗（工具执行窗口纯墙钟兜底）：挂钟覆盖工具执行与审批门等待的整个 pause 窗口，
+   * 到点告警并以 'tool' 原因中止（挂死工具/长期无人审批不再永久挂起整轮）。
+   * 预算 ≤0（显式关闭）时不装载；resume/tool 到点/stop 解除。
+   */
+  const armTool = (): void => {
+    clearTool();
+    const toolWatchdogMs = resolveToolWatchdogMs();
+    if (!(toolWatchdogMs > 0)) {
+      return;
+    }
+    toolTimer = setTimeout(() => {
+      if (aborted) return;
+      aborted = true;
+      logger.warn(
+        `工具看门狗超时：${(toolWatchdogMs / 1000).toFixed(0)}s 内工具未结算，中止流`,
+      );
+      onAbort('tool');
+    }, toolWatchdogMs);
+  };
+
   return {
     /** 启动（重置全部计时器） */
     start(): void {
@@ -447,15 +493,28 @@ export function createStreamTimeoutManager(
     },
     /**
      * 本地工作窗口（工具执行/审批/子代理等待）暂停 idle watchdog（不中止）；
-     * 硬超时为整轮纯墙钟末级兜底，刻意不受 pause 影响（等待永不结算时由其兜住）
+     * 硬超时为整轮纯墙钟末级兜底，刻意不受 pause 影响（等待永不结算时由其兜住）；
+     * 工具看门狗在 pause 时装载（工具执行窗口的挂钟兜底）
      */
     pause(): void {
       clearIdle();
       clearWarn();
+      armTool();
     },
-    /** 本地工作结束恢复 idle watchdog（重建计时，不计 stall） */
+    /** 本地工作结束恢复 idle watchdog（重建计时，不计 stall）并解除工具看门狗 */
     resume(): void {
+      clearTool();
       resetIdle();
+    },
+    /**
+     * 重装首包看门狗（流重建点专用）：salvage/续写/折入等路径以新的 streamText 重建流时，
+     * 首包已在前一轮到达并被 onChunk 解除——重建流是新的「等待首事件」窗口，
+     * 不重装则重建流零字节挂死时只能等满 idle。先重置首包标志再装载两级看门狗
+     */
+    rearmFirstChunk(): void {
+      firstChunkSeen = false;
+      lastChunkAt = Date.now();
+      armFirstChunk();
     },
     /** 结束清理（返回中止状态与 stall 观测数据） */
     stop(): { aborted: boolean; stallCount: number; stallTotalMs: number } {
@@ -463,6 +522,7 @@ export function createStreamTimeoutManager(
       clearWarn();
       clearFirstChunk();
       clearFirstChunkWarn();
+      clearTool();
       if (hardTimer !== null) {
         clearTimeout(hardTimer);
         hardTimer = null;

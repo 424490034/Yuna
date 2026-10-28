@@ -11,7 +11,7 @@ const silentStream = (): StreamTextResult<ToolSet, never> =>
   ({
     fullStream: (async function* () {
       // info 永久挂起不产出（黑洞网关语义）；yield* 空序列绕过生成器空产出检查
-      yield* ([] as never[]) as AsyncGenerator<never>;
+      yield* ([] as never[]) as unknown as AsyncGenerator<never>;
       await new Promise<void>(() => {});
     })(),
   }) as unknown as StreamTextResult<ToolSet, never>;
