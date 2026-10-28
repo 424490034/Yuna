@@ -1,7 +1,6 @@
 // info 启用/禁用预置子智能体
 import type { LogicFuncProps } from '../../../router';
 import { getSubagentRegistry } from '../../../../aiRuntime/agents/subagents/SubagentRegistry';
-import { rebuildMastra } from '../../../../aiRuntime/mastra/mastraInstance';
 import { getAgentSessionRuntimeService } from '../../../../aiRuntime/agentSession/AgentSessionRuntimeService';
 
 type RequestType = LogicFuncProps<void, { agentId: string; enabled: boolean }>;
@@ -10,7 +9,6 @@ export default async function (requestData: RequestType) {
   const { body } = requestData.requestBody;
   const registry = getSubagentRegistry();
   await registry.toggleBuiltin(body.agentId, body.enabled);
-  await rebuildMastra();
 
   // info 通知 AgentSessionRuntimeService 配置已变更
   // info toggle 仅改变启用状态，不传 permissionMode（避免触发无意义的 reconcile）

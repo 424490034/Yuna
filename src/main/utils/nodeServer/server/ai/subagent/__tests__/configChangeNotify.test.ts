@@ -23,11 +23,6 @@ jest.mock('../../../../../aiRuntime/agents/subagents/SubagentRegistry', () => ({
   }),
 }));
 
-// info Mock rebuildMastra（避免重建整个 Mastra 实例）
-jest.mock('../../../../../aiRuntime/mastra/mastraInstance', () => ({
-  rebuildMastra: jest.fn().mockResolvedValue(undefined),
-}));
-
 // info Mock builtinOverride（避免依赖磁盘覆盖层）
 const loadOverridesMock = jest.fn().mockResolvedValue(undefined);
 const setOverrideMock = jest.fn().mockResolvedValue(undefined);

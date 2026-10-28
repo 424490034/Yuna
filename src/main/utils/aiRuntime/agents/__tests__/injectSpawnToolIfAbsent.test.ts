@@ -10,7 +10,7 @@ jest.mock('../../../logger', () => ({
   },
 }));
 
-// info mock SpawnSubagentTool 及其 Mastra 依赖链（避免 ESM 解析失败）
+// info mock SpawnSubagentTool（避免加载完整运行时依赖链）
 jest.mock('../../../../ai/tools/builtins/SpawnSubagentTool', () => ({
   createSpawnSubagentTool: jest.fn(() => ({
     name: 'spawn_subagent',
@@ -18,13 +18,6 @@ jest.mock('../../../../ai/tools/builtins/SpawnSubagentTool', () => ({
     parameters: { type: 'object', properties: {} },
     execute: async () => '{}',
   })),
-}));
-
-// info mock mastraInstance（SpawnSubagentTool 静态依赖）
-// info 从 __tests__/ 上两级到 aiRuntime/ 再进 mastra/
-jest.mock('../../mastra/mastraInstance', () => ({
-  ensureMastra: jest.fn(),
-  getMastra: jest.fn(),
 }));
 
 // info mock SubagentRegistry（SpawnSubagentTool 静态依赖）

@@ -131,11 +131,12 @@ export const KEEP_LIST: KeepEntry[] = [
     allowZeroRefs: true,
   },
   {
-    // 子代理其余可保留文件（不含 Mastra 专属四文件）
+    // 子代理注册、持久化与单轮执行
     id: 'subagents',
     paths: [
       `${RUNTIME}/agents/subagents/SubagentRegistry.ts`,
-      `${RUNTIME}/agents/subagents/subagentRunner.ts`,
+      `${RUNTIME}/agents/subagents/subagentTurn.ts`,
+      `${RUNTIME}/agents/subagents/subagentTurnSetup.ts`,
       `${RUNTIME}/agents/subagents/subagentPersistence.ts`,
       `${RUNTIME}/agents/subagents/subagentPrompt.ts`,
       `${RUNTIME}/agents/subagents/subagentToolInjector.ts`,
@@ -149,11 +150,6 @@ export const KEEP_LIST: KeepEntry[] = [
     // 降级冻结：会话运行时
     id: 'agentSession',
     paths: [`${RUNTIME}/agentSession`],
-  },
-  {
-    // 降级冻结：Mastra 编排入口
-    id: 'mastra/mastraInstance.ts',
-    paths: [`${RUNTIME}/mastra/mastraInstance.ts`],
   },
   {
     // 降级冻结：代理生命周期

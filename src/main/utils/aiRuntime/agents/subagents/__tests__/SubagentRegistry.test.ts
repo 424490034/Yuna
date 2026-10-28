@@ -75,6 +75,8 @@ describe('SubagentRegistry', () => {
     mockLoadOverrides.mockResolvedValue(undefined);
     mockLoadCustomAgents.mockResolvedValue([]);
     mockLoadBuiltinDisabled.mockResolvedValue(new Set<string>());
+    mockSaveCustomAgents.mockResolvedValue(undefined);
+    mockSaveBuiltinDisabled.mockResolvedValue(undefined);
     // getMergedConfig 默认返回 null（走 builtin 兜底）
     mockGetMergedConfig.mockReturnValue(null);
   });
@@ -261,4 +263,176 @@ describe('SubagentRegistry', () => {
       expect(registry.canCall('custom:my-agent')).toBe(false);
     });
   });
+
+  // ─── 列表 / 创建 / 更新 / 删除 ───
+
+  describe('listAll', () => {
+    it('预置在前、自定义在后返回全部配置', async () => {
+      mockLoadCustomAgents.mockResolvedValue([buildCustomAgent('custom:first')]);
+      const registry = createRegistry();
+      await registry.load();
+      const agents = registry.listAll();
+      expect(agents.map((a: { id: string }) => a.id)).toEqual([
+        'builtin:search',
+        'builtin:general_purpose_task',
+        'custom:first',
+      ]);
+    });
+  });
+
+  describe('getBuiltinStates', () => {
+    it('禁用集合命中时对应预置状态为 false', async () => {
+      mockLoadBuiltinDisabled.mockResolvedValue(new Set(['builtin:search']));
+      const registry = createRegistry();
+      await registry.load();
+      expect(registry.getBuiltinStates()).toEqual({
+        'builtin:search': false,
+        'builtin:general_purpose_task': true,
+      });
+    });
+  });
+
+  describe('create', () => {
+    it('创建自定义 Agent 并持久化', async () => {
+      const registry = createRegistry();
+      const created = await registry.create({
+        name: '新代理',
+        slug: 'new-agent',
+        systemPrompt: '新提示词',
+        whenToCall: '新场景',
+        modelRef: 'openai/gpt-4o',
+      });
+
+      expect(created.id).toBe('custom:new-agent');
+      expect(created.source).toBe('custom');
+      expect(created.modelRef).toBe('openai/gpt-4o');
+      expect(created.callableAsSubagent).toBe(true);
+      expect(registry.getById('custom:new-agent')).toEqual(created);
+      expect(mockSaveCustomAgents).toHaveBeenCalledWith([created]);
+    });
+
+    it('英文标识重复时拒绝创建', async () => {
+      mockLoadCustomAgents.mockResolvedValue([buildCustomAgent('custom:search')]);
+      const registry = createRegistry();
+      await expect(
+        registry.create({
+          name: '重复代理',
+          slug: 'search',
+          systemPrompt: '提示词',
+          whenToCall: '场景',
+        }),
+      ).rejects.toThrow('英文标识已存在');
+    });
+
+    it('名称或提示词为空时拒绝创建', async () => {
+      const registry = createRegistry();
+      await expect(
+        registry.create({
+          name: ' ',
+          slug: 'blank-name',
+          systemPrompt: '提示词',
+          whenToCall: '场景',
+        }),
+      ).rejects.toThrow('名称不能为空');
+      await expect(
+        registry.create({
+          name: '空提示词',
+          slug: 'blank-prompt',
+          systemPrompt: '',
+          whenToCall: '场景',
+        }),
+      ).rejects.toThrow('系统提示词不能为空');
+    });
+  });
+
+  describe('update', () => {
+    it('更新自定义 Agent 的字段并保留不可变字段', async () => {
+      mockLoadCustomAgents.mockResolvedValue([buildCustomAgent('custom:edit-me')]);
+      const registry = createRegistry();
+      const updated = await registry.update({
+        agentId: 'custom:edit-me',
+        patch: { name: '改名后', disabledTools: ['writeFile'] },
+      });
+
+      expect(updated.id).toBe('custom:edit-me');
+      expect(updated.source).toBe('custom');
+      expect(updated.name).toBe('改名后');
+      expect(updated.disabledTools).toEqual(['writeFile']);
+      expect(updated.createdAt).toBe(100);
+      expect(updated.updatedAt).not.toBe(100);
+      expect(mockSaveCustomAgents).toHaveBeenCalledWith([updated]);
+    });
+
+    it('更新不存在的 Agent 时抛错', async () => {
+      const registry = createRegistry();
+      await expect(
+        registry.update({ agentId: 'custom:missing', patch: { name: 'x' } }),
+      ).rejects.toThrow('子智能体不存在');
+    });
+  });
+
+  describe('deleteCustom', () => {
+    it('删除自定义 Agent 并持久化剩余列表', async () => {
+      mockLoadCustomAgents.mockResolvedValue([
+        buildCustomAgent('custom:keep'),
+        buildCustomAgent('custom:remove'),
+      ]);
+      const registry = createRegistry();
+      await registry.deleteCustom('custom:remove');
+
+      expect(registry.getById('custom:remove')).toBeNull();
+      expect(registry.getById('custom:keep')).not.toBeNull();
+      expect(mockSaveCustomAgents).toHaveBeenCalledWith([
+        expect.objectContaining({ id: 'custom:keep' }),
+      ]);
+    });
+
+    it('删除不存在的 Agent 时抛错', async () => {
+      const registry = createRegistry();
+      await expect(registry.deleteCustom('custom:missing')).rejects.toThrow(
+        '子智能体不存在',
+      );
+    });
+  });
+
+  describe('toggleBuiltin', () => {
+    it('禁用预置 Agent 后状态与可调用清单同步变化', async () => {
+      const registry = createRegistry();
+      await registry.toggleBuiltin('builtin:search', false);
+
+      expect(registry.getBuiltinStates()['builtin:search']).toBe(false);
+      expect(registry.canCall('builtin:search')).toBe(false);
+      expect(mockSaveBuiltinDisabled).toHaveBeenCalledWith(
+        new Set(['builtin:search']),
+      );
+    });
+
+    it('启用不存在的预置 Agent 时抛错', async () => {
+      const registry = createRegistry();
+      await expect(
+        registry.toggleBuiltin('builtin:missing', true),
+      ).rejects.toThrow('预置子智能体不存在');
+    });
+  });
 });
+
+// info 构造自定义 Agent 配置（测试用）
+function buildCustomAgent(id: string) {
+  return {
+    id,
+    name: id,
+    source: 'custom' as const,
+    avatar: '🤖',
+    systemPrompt: '自定义提示词',
+    whenToCall: '自定义场景',
+    modelRef: null,
+    permissionMode: 'default',
+    callableAsSubagent: true,
+    apiCallable: false,
+    heartbeatEnabled: false,
+    disabledTools: [],
+    mcps: [],
+    createdAt: 100,
+    updatedAt: 100,
+  };
+}

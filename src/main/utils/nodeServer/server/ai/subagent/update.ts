@@ -2,7 +2,6 @@
 import type { LogicFuncProps } from '../../../router';
 import { getSubagentRegistry } from '../../../../aiRuntime/agents/subagents/SubagentRegistry';
 import type { UpdateCustomAgentParams } from '../../../../aiRuntime/agents/subagents/types';
-import { rebuildMastra } from '../../../../aiRuntime/mastra/mastraInstance';
 import { getAgentSessionRuntimeService } from '../../../../aiRuntime/agentSession/AgentSessionRuntimeService';
 
 type RequestType = LogicFuncProps<void, UpdateCustomAgentParams>;
@@ -11,7 +10,6 @@ export default async function (requestData: RequestType) {
   const { body } = requestData.requestBody;
   const registry = getSubagentRegistry();
   const agent = await registry.update(body);
-  await rebuildMastra();
 
   // info 通知 AgentSessionRuntimeService 配置已变更
   // info 触发活跃会话的 reconcile 热更新或连接重建
