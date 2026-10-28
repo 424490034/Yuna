@@ -10,6 +10,12 @@
 
 import { makeRe as minimatchMakeRe } from 'minimatch';
 import path from 'path';
+import {
+  expandModelMentions,
+  renderModelMentionNotice,
+  type ModelMention,
+  type ModelMentionCandidate,
+} from '../../core/modelMentionCore';
 import { expandRuleImportsForRules } from './atImportExpandCore';
 import { collectAtWorkspacePathsInText } from './workspaceContextCore';
 import {
@@ -364,6 +370,12 @@ export type AgentMessagePrepResult = {
   atPaths: string[];
   /** 规则预算降级文案（漏斗超额观测；服务层汇总落日志） */
   ruleBudgetDegradations: string[];
+  /** 模型提及委派说明块（本轮新增授权时渲染；无提及或未启用为 null） */
+  modelMentionBlock: string | null;
+  /** 展开后全量提及（既有 + 新增，按授权顺序；未启用为空） */
+  modelMentions: ModelMention[];
+  /** 本轮新增模型授权（调用方落 model_mention 条目；空数组=无新增） */
+  addedModelMentions: ModelMention[];
 };
 
 /** 匹配消息开头的斜杠命令（最长 slash 优先，防 plan 吃掉 planx） */
@@ -686,6 +698,15 @@ export function prepareAgentUserTurn(args: {
   ruleImportReader?: (absPath: string) => string | null;
   /** 溢出保底阶梯：恒注入规则强制降级为索引（规则全文块置空，全部条目索引化） */
   degradeRulesToIndex?: boolean;
+  /** 模型提及消费（缺省不解析提及，输出零变化） */
+  modelMentions?: {
+    /** 可提及模型条目清单（真实设置快照注入） */
+    models: readonly ModelMentionCandidate[];
+    /** 会话分支内既有授权（伪名与 selector 复用依据；缺省视为无） */
+    existingMentions?: readonly ModelMention[];
+    /** 已占用伪名（继承记录等；缺省视为无） */
+    takenAgents?: readonly string[];
+  };
 }): AgentMessagePrepResult {
   const { commands, skills } = args;
   // info 0. 规则文件 @ 引用内联展开（注入前统一执行；无工作区根或无 @ 命中时原对象透传、输出字节不变）
@@ -697,6 +718,18 @@ export function prepareAgentUserTurn(args: {
     : { rules: args.rules, warnings: [] as string[] };
   const rules = ruleImportPass.rules;
   let userText = args.userText;
+  // info 0.5 模型提及归一化：@model: 标记 → 授权标签（未启用或无标记时原文本透传，输出字节不变）
+  const mentionPass = args.modelMentions
+    ? expandModelMentions({
+        text: userText,
+        models: args.modelMentions.models,
+        existingMentions: args.modelMentions.existingMentions,
+        takenAgents: args.modelMentions.takenAgents,
+      })
+    : { text: userText, mentions: [] as ModelMention[], addedMentions: [] as ModelMention[] };
+  userText = mentionPass.text;
+  // info 委派说明块仅随本轮新增授权发射（已知伪名不重复说明）
+  const modelMentionBlock = renderModelMentionNotice(mentionPass.addedMentions);
   let skillSystemBlock: string | null = null;
   let slashSystemBlock: string | null = null;
   const readableRootDirs: Array<string | undefined> = [];
@@ -870,6 +903,9 @@ export function prepareAgentUserTurn(args: {
     readableRoots,
     atPaths,
     ruleBudgetDegradations,
+    modelMentionBlock,
+    modelMentions: mentionPass.mentions,
+    addedModelMentions: mentionPass.addedMentions,
   };
 }
 
