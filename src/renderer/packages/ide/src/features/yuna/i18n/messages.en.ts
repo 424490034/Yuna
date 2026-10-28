@@ -1323,6 +1323,9 @@ export const messagesEn: Record<string, string> = {
   'editor.closeDirtyDiscard': 'Close without saving',
   'editor.fileTooLarge': 'File exceeds 2 MB and cannot be opened in the editor',
   'editor.binaryFile': 'Binary files are not supported in the editor',
+  'editor.externalChanged': '"{{name}}" was modified on disk and has unsaved local changes',
+  'editor.externalChangedReload': 'Discard local changes and reload',
+  'editor.externalChangedIgnore': 'Ignore',
   'editor.fileUnavailable': 'File does not exist or cannot be read (it may have been moved or deleted)',
 
   // token usage

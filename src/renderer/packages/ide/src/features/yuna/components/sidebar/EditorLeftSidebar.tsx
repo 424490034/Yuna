@@ -230,6 +230,16 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 		}
 	}, [active, hasShellAndWorkspace, referenceFolders, refreshReferenceStatus]);
 
+	// info 每次进入源码管理视图自动刷新主项目状态（视图激活即重拉 git 状态，免手动刷新）
+	const prevGitPaneActiveRef = useRef(active);
+	useEffect(() => {
+		const entered = active && !prevGitPaneActiveRef.current;
+		prevGitPaneActiveRef.current = active;
+		if (entered && hasShellAndWorkspace) {
+			void refreshGit();
+		}
+	}, [active, hasShellAndWorkspace, refreshGit]);
+
 	const gitUnavailableReason: GitUnavailableReason = gitStatusOk
 		? 'none'
 		: classifyGitUnavailableReason(gitLines[0]);

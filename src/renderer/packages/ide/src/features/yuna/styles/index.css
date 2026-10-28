@@ -33396,3 +33396,30 @@ select.ref-settings-native-select:focus {
 .ref-settings-segment.is-selected .ref-settings-segment-desc {
   color: var(--void-fg-1);
 }
+
+/* info 提交行上游同步徽标（incoming=待拉取 ↓ / outgoing=待推送 ↑；多提交线语义提示） */
+.ref-scm-graph-sync-badge {
+	flex-shrink: 0;
+	width: 16px;
+	text-align: center;
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 1;
+	border-radius: 3px;
+}
+
+.ref-scm-graph-sync-badge--incoming {
+	color: var(--void-git-added, #3fb950);
+	background: color-mix(in srgb, var(--void-git-added, #3fb950) 14%, transparent);
+}
+
+.ref-scm-graph-sync-badge--outgoing {
+	color: var(--void-accent-cool, var(--void-ring, #58a6ff));
+	background: color-mix(in srgb, var(--void-accent-cool, #58a6ff) 14%, transparent);
+}
+
+/* info 提交悬停面板：自适应内容高度 + 视口内上限（长消息不再铺满上下高度，超出滚动） */
+.ref-scm-graph-hover {
+	max-height: calc(100vh - 24px);
+	overflow-y: auto;
+}

@@ -1297,6 +1297,9 @@ export const messagesZhCN: Record<string, string> = {
   'editor.closeDirtyDiscard': '直接关闭',
   'editor.fileTooLarge': '文件超过 2MB，编辑器暂不支持打开',
   'editor.binaryFile': '二进制文件不支持在编辑器中查看',
+  'editor.externalChanged': '「{{name}}」已在磁盘上被修改，本地存在未保存的更改',
+  'editor.externalChangedReload': '放弃本地更改并重新加载',
+  'editor.externalChangedIgnore': '忽略',
   'editor.fileUnavailable': '文件不存在或无法读取（可能已被移动或删除）',
 
   // token usage

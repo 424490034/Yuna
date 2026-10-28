@@ -29,15 +29,29 @@ const KIND_CODE_PATTERNS: ReadonlyArray<readonly [NetworkFailureKind, RegExp]> =
   ['timeout', /^(?:ETIMEDOUT|ETIMEOUT)$/i],
 ];
 
+/**
+ * Chromium/Electron 网络栈瞬态错误码（net::ERR_* 形态）：
+ * Electron net/fetch 冒泡的是 net::ERR_* 文案（如 net::ERR_CONNECTION_REFUSED），
+ * 不携带 ECONNREFUSED 等 errno 形态，需按同口径判定瞬态可重试
+ */
+export const CHROMIUM_TRANSIENT_NET_ERROR_PATTERN =
+  /net::ERR_(?:CONNECTION_REFUSED|CONNECTION_RESET|CONNECTION_CLOSED|CONNECTION_ABORTED|CONNECTION_FAILED|CONNECTION_TIMED_OUT|TIMED_OUT|EMPTY_RESPONSE|NETWORK_CHANGED|INTERNET_DISCONNECTED|NAME_NOT_RESOLVED)/;
+
 /** 错误文案关键词匹配表（词边界匹配，与错误码表同序） */
 const KIND_TEXT_PATTERNS: ReadonlyArray<readonly [NetworkFailureKind, RegExp]> = [
-  ['dns', /\b(?:ENOTFOUND|EAI_AGAIN)\b|\bgetaddrinfo\b/i],
-  ['refused', /\bECONNREFUSED\b|\bConnectionRefused\b|\bUnable to connect\b/i],
+  ['dns', /\b(?:ENOTFOUND|EAI_AGAIN)\b|\bgetaddrinfo\b|\bnet::ERR_NAME_NOT_RESOLVED\b/i],
+  [
+    'refused',
+    /\bECONNREFUSED\b|\bConnectionRefused\b|\bUnable to connect\b|\bnet::ERR_CONNECTION_REFUSED\b/i,
+  ],
   [
     'offline',
-    /\b(?:ENETUNREACH|EHOSTUNREACH)\b|\bnetwork is unreachable\b|\bFailedToOpenSocket\b/i,
+    /\b(?:ENETUNREACH|EHOSTUNREACH)\b|\bnetwork is unreachable\b|\bFailedToOpenSocket\b|\bnet::ERR_INTERNET_DISCONNECTED\b/i,
   ],
-  ['timeout', /\bETIMEDOUT\b|\bRequest timed out\b|\btimeout\b|\btimed out\b/i],
+  [
+    'timeout',
+    /\bETIMEDOUT\b|\bRequest timed out\b|\btimeout\b|\btimed out\b|\bnet::ERR_(?:CONNECTION_)?TIMED_OUT\b/i,
+  ],
 ];
 
 /** 各类别用户文案（timeout 与既有通用网络文案保持一致，作为回落基础） */
