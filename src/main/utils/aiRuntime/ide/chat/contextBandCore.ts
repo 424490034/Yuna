@@ -4,6 +4,8 @@
  * 职责：把「历史用量 / 压缩阈值」的占比映射为压缩档位，供主进程压缩侧与
  * 轮内裁剪侧共用同一刻度。阈值本身不在本文件另立公式，统一委托共享模块
  * （主进程压缩侧与渲染层上下文计量条同源），避免出现第二套阈值口径。
+ * 用量入参支持可选的 usage 锚定值（有限正数时优先于本地估算），缺省保持
+ * 既有纯估算路径不变。
  */
 
 import {
@@ -23,16 +25,31 @@ export type CompactBand = 'none' | 'budget' | 'summary';
 /**
  * 解析压缩档位：
  * - 阈值未知（非正数）时保守进入 summary 档（宁可多压一次也不放任超限）；
+ * - 锚定用量为有限正数时优先采用（provider 回执计量比本地估算更准），
+ *   无效或缺省沿用既有估算路径保持零漂移；
  * - 用量占比 ≥95% → summary；≥85% → budget；否则 none。
  */
-export function resolveCompactBand(usedTokens: number, thresholdTokens: number): CompactBand {
-  if (!Number.isFinite(usedTokens) || usedTokens <= 0) {
+export function resolveCompactBand(
+  usedTokens: number,
+  thresholdTokens: number,
+  anchoredUsedTokens?: number,
+): CompactBand {
+  // 锚定用量有效（有限正数）时优先于本地估算值，无效或缺省走既有估算路径
+  let effectiveUsed = usedTokens;
+  if (
+    anchoredUsedTokens !== undefined &&
+    Number.isFinite(anchoredUsedTokens) &&
+    anchoredUsedTokens > 0
+  ) {
+    effectiveUsed = anchoredUsedTokens;
+  }
+  if (!Number.isFinite(effectiveUsed) || effectiveUsed <= 0) {
     return 'none';
   }
   if (!Number.isFinite(thresholdTokens) || thresholdTokens <= 0) {
     return 'summary';
   }
-  const ratio = usedTokens / thresholdTokens;
+  const ratio = effectiveUsed / thresholdTokens;
   if (ratio >= COMPACT_BAND_SUMMARY_RATIO) {
     return 'summary';
   }
