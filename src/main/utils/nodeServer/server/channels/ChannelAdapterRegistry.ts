@@ -137,7 +137,7 @@ class ChannelAdapterRegistry {
         this.adapters.delete(key);
       }
     }
-    // info 清理会话映射
+    // info 清理旧会话映射；线程绑定独立于连接生命周期，停止渠道不清理
     channelSessionMapper.deleteByChannel(channelType);
   }
 
@@ -330,6 +330,19 @@ class ChannelAdapterRegistry {
         const entry = this.adapters.get(key);
         if (!entry) {
           aiLogger.warn(`[ChannelRegistry] 适配器未启动: ${key}`);
+          return;
+        }
+
+        // info 线程模式：交由单轮 runner 处理，legacy 分支保持原有流式链路
+        const { resolveChannelThreadMode, channelTurnRunner } = await import(
+          './ChannelTurnRunner'
+        );
+        if (resolveChannelThreadMode(config) === 'thread') {
+          await channelTurnRunner.run({
+            message,
+            config,
+            adapter: entry.adapter,
+          });
           return;
         }
 

@@ -1,6 +1,7 @@
 import { Client, GatewayIntentBits, TextChannel, Message } from 'discord.js';
 import { ChannelAdapter, type ChannelConfig, type ChannelHealth, type ChannelSendResult, type InboundMessage, type OutboundContent, type OutboundMessage } from '../types';
 import { DISCORD_CAPABILITY } from '../types';
+import { ingestAdapterMessage } from '../ChannelIngressBridge';
 
 // info Discord Bot 适配器，继承 ChannelAdapter 抽象基类
 export class DiscordAdapter extends ChannelAdapter {
@@ -30,7 +31,7 @@ export class DiscordAdapter extends ChannelAdapter {
       if (message.author.bot) return;
       const parsed = await this.parseInbound(message);
       if (parsed) {
-        await this.emitInbound(parsed);
+        await ingestAdapterMessage(this, parsed, config.accountId);
       }
     });
 

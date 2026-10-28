@@ -1,6 +1,7 @@
 import { Telegraf, Context } from 'telegraf';
 import { ChannelAdapter, type ChannelConfig, type ChannelHealth, type ChannelSendResult, type InboundMessage, type OutboundContent, type OutboundMessage } from '../types';
 import { TELEGRAM_CAPABILITY } from '../types';
+import { ingestAdapterMessage } from '../ChannelIngressBridge';
 
 // info Telegram Bot 适配器，继承 ChannelAdapter 抽象基类
 export class TelegramAdapter extends ChannelAdapter {
@@ -26,10 +27,11 @@ export class TelegramAdapter extends ChannelAdapter {
     this.pollingStopped = false;
 
     // info 注册文本消息处理器，解析后通过 emitInbound 触发基类处理器
+    const accountId = config.accountId;
     this.bot.on('text', async (ctx: Context) => {
       const parsed = await this.parseInbound(ctx);
       if (parsed) {
-        await this.emitInbound(parsed);
+        await ingestAdapterMessage(this, parsed, accountId);
       }
     });
 
@@ -37,7 +39,7 @@ export class TelegramAdapter extends ChannelAdapter {
     this.bot.on('photo', async (ctx: Context) => {
       const parsed = await this.parseInbound(ctx);
       if (parsed) {
-        await this.emitInbound(parsed);
+        await ingestAdapterMessage(this, parsed, accountId);
       }
     });
 
@@ -45,7 +47,7 @@ export class TelegramAdapter extends ChannelAdapter {
     this.bot.on('document', async (ctx: Context) => {
       const parsed = await this.parseInbound(ctx);
       if (parsed) {
-        await this.emitInbound(parsed);
+        await ingestAdapterMessage(this, parsed, accountId);
       }
     });
 

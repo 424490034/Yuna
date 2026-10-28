@@ -1,0 +1,190 @@
+/**
+ * ChannelTurnEventBridge — 渠道线程单轮事件桥
+ *
+ * 订阅线程事件，累计主代理正文增量，结束后批量出站；
+ * 自动拒绝交互门，忽略子代理增量，并在完成/错误/超时后清理订阅与计时器。
+ */
+
+import type { StreamChunk } from './types';
+import {
+  asRecord,
+  readText,
+  isSubagentEvent,
+  isStructuredPayload,
+  resolveBridgeOutboundText,
+  buildOutboundChunks,
+  rejectChannelInteraction,
+  type ChannelTurnBridgeDeps,
+  type ChannelTurnBridgeKind,
+  type ChannelTurnBridgeResult,
+  type ChannelTurnEventBridgeOptions,
+} from './channelTurnBridgeCore';
+import { createChannelTurnBridgeDeps } from './channelTurnBridgeDefaults';
+
+export {
+  CHANNEL_TURN_ERROR_TEXT,
+  CHANNEL_TURN_EMPTY_TEXT,
+  CHANNEL_TURN_TIMEOUT_MS,
+  CHANNEL_TURN_TIMEOUT_TEXT,
+  type ChannelTurnBridgeDeps,
+  type ChannelTurnBridgeKind,
+  type ChannelTurnBridgeResult,
+  type ChannelTurnEventBridgeOptions,
+} from './channelTurnBridgeCore';
+
+/** 渠道线程单轮事件桥 */
+export class ChannelTurnEventBridge {
+  /** 构造参数 */
+  private readonly options: ChannelTurnEventBridgeOptions;
+  /** 依赖 */
+  private readonly deps: ChannelTurnBridgeDeps;
+  /** 正文增量集合 */
+  private chunks: StreamChunk[] = [];
+  /** 正文累计 */
+  private text = '';
+  /** 记录到的错误 */
+  private error = '';
+  /** 是否已结算 */
+  private settled = false;
+  /** 取消订阅 */
+  private unsubscribe: (() => void) | null = null;
+  /** 超时计时器句柄 */
+  private timeoutHandle: unknown = null;
+  /** 结算回调 */
+  private resolveCompletion: (result: ChannelTurnBridgeResult) => void =
+    () => undefined;
+
+  /** 单轮完成 Promise */
+  readonly completion: Promise<ChannelTurnBridgeResult>;
+
+  constructor(options: ChannelTurnEventBridgeOptions) {
+    this.options = options;
+    this.deps = options.deps ?? createChannelTurnBridgeDeps();
+    this.completion = new Promise<ChannelTurnBridgeResult>((resolve) => {
+      this.resolveCompletion = resolve;
+    });
+    this.unsubscribe = this.deps.subscribe(options.threadId, (payload) => {
+      this.handlePayload(payload);
+    });
+    this.timeoutHandle = this.deps.scheduleTimeout(() => {
+      void this.finalize('timeout');
+    }, options.timeoutMs);
+  }
+
+  /** 分发单条线程事件 */
+  private handlePayload(payload: unknown): void {
+    const record = asRecord(payload);
+    if (!record || this.settled) {
+      return;
+    }
+    const type = readText(record, 'type');
+    if (type === 'delta') {
+      this.handleDelta(record);
+    } else if (type === 'done') {
+      this.handleDone(record);
+    } else if (type === 'error') {
+      this.handleError(record);
+    } else if (
+      type === 'tool_approval_request' ||
+      type === 'user_input_request' ||
+      type === 'plan_question_request'
+    ) {
+      this.deps.scheduleTick(() => {
+        if (this.settled) {
+          return;
+        }
+        void rejectChannelInteraction({
+          record,
+          type,
+          yunaWinId: this.options.yunaWinId,
+          runChatRpcAction: this.deps.runChatRpcAction,
+        });
+      });
+    }
+  }
+
+  /** 累计主代理正文增量（忽略子代理） */
+  private handleDelta(record: Record<string, unknown>): void {
+    if (isSubagentEvent(record)) {
+      return;
+    }
+    const delta = readText(record, 'text');
+    if (!delta) {
+      return;
+    }
+    this.text += delta;
+    this.chunks.push({ type: 'text-delta', textDelta: delta });
+  }
+
+  /** 处理完成事件：无增量时回退完成文本 */
+  private handleDone(record: Record<string, unknown>): void {
+    if (!this.text) {
+      const doneText = readText(record, 'text');
+      if (doneText && !isStructuredPayload(doneText)) {
+        this.text = doneText;
+        this.chunks.push({ type: 'text-delta', textDelta: doneText });
+      }
+    }
+    void this.finalize('done');
+  }
+
+  /** 记录错误并延迟一 tick 收敛（等待同批 done 先到） */
+  private handleError(record: Record<string, unknown>): void {
+    const message = readText(record, 'message');
+    if (message) {
+      this.error = message;
+    }
+    this.deps.scheduleTick(() => {
+      void this.finalize('error');
+    });
+  }
+
+  /** 结算：清理资源并批量出站 */
+  private async finalize(kind: ChannelTurnBridgeKind): Promise<void> {
+    if (this.settled) {
+      return;
+    }
+    this.settled = true;
+    this.cleanup();
+    const outboundText = resolveBridgeOutboundText({
+      text: this.text,
+      error: this.error,
+      kind,
+    });
+    try {
+      await this.deps.collectAndSend(
+        buildOutboundChunks(this.chunks, outboundText),
+        this.options.adapter,
+        this.options.externalChatId,
+      );
+    } catch {
+      // info 出站失败不阻塞结算
+    }
+    this.resolveCompletion({
+      ok: kind === 'done' && !this.error,
+      text: outboundText,
+      ...(this.error ? { error: this.error } : {}),
+      ...(kind === 'timeout' ? { timedOut: true } : {}),
+    });
+  }
+
+  /** 清理订阅与超时计时器 */
+  private cleanup(): void {
+    if (this.unsubscribe) {
+      this.unsubscribe();
+      this.unsubscribe = null;
+    }
+    if (this.timeoutHandle !== null) {
+      this.deps.clearTimer(this.timeoutHandle);
+      this.timeoutHandle = null;
+    }
+  }
+
+  /** 派发失败时以错误兜底收敛 */
+  fail(message?: string): void {
+    if (message) {
+      this.error = message;
+    }
+    void this.finalize('error');
+  }
+}

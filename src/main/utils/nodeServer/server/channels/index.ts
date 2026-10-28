@@ -1,6 +1,5 @@
 import { channelAdapterRegistry } from './ChannelAdapterRegistry';
 import { channelSessionMapper } from './ChannelSessionMapper';
-import { channelMessageDeduplicator } from './ChannelMessageDeduplicator';
 import type { ChannelConfig } from './types';
 import { CHANNEL_TYPES, CHANNEL_NAMES, CHANNEL_META } from './types';
 import { aiLogger } from '../../../logger';
@@ -359,13 +358,6 @@ export const channelWebhookHandler = async (params: {
   rawBody: unknown;
 }): Promise<{ success: boolean; reply?: string; error?: string }> => {
   try {
-    // info 消息去重
-    const msgId = (params.rawBody as Record<string, unknown>)
-      ?.message_id as string;
-    if (msgId && channelMessageDeduplicator.checkAndMark(msgId)) {
-      return { success: true };
-    }
-
     // info 查找适配器
     const configs = await channelAdapterRegistry.getChannelConfigs(
       params.channelType,
@@ -388,8 +380,8 @@ export const channelWebhookHandler = async (params: {
       // info 使用适配器解析原始 webhook 数据
       const parsed = await entry.adapter.parseInbound(params.rawBody);
       if (parsed) {
-        // info 调用消息处理器（批处理 + 命令检测 + 会话管理 + 入站路由）
-        await channelMessageHandler.handleIncoming(entry.adapter, parsed);
+        // info 调用消息处理器（去重 + 批处理 + 命令检测 + 会话管理 + 入站路由）
+        await channelMessageHandler.handleIncoming(entry.adapter, parsed, config.accountId);
       }
     }
 

@@ -12,6 +12,7 @@ import {
 } from '../types';
 import { aiLogger } from '../../../../logger';
 import { assertLatin1Headers } from '../../../../httpHeaderSafety';
+import { ingestAdapterMessage } from '../ChannelIngressBridge';
 
 // info QQ Bot WebSocket 操作码
 const OP_DISPATCH = 0;
@@ -415,28 +416,28 @@ export class QqAdapter extends ChannelAdapter {
     const chatId = `c2c:${msg.author.user_openid}`;
     if (!this.isAllowed(chatId, msg.author.user_openid)) return;
     const parsed = await this.parseInbound(msg);
-    if (parsed) await this.emitInbound(parsed);
+    if (parsed) await ingestAdapterMessage(this, parsed, this.config?.accountId ?? '');
   }
 
   private async handleGroupMessage(msg: QqMessage): Promise<void> {
     const chatId = `group:${msg.group_openid}`;
     if (!this.isAllowed(chatId, msg.group_openid)) return;
     const parsed = await this.parseInbound(msg);
-    if (parsed) await this.emitInbound(parsed);
+    if (parsed) await ingestAdapterMessage(this, parsed, this.config?.accountId ?? '');
   }
 
   private async handleGuildMessage(msg: QqMessage): Promise<void> {
     const chatId = `channel:${msg.channel_id}`;
     if (!this.isAllowed(chatId, msg.channel_id)) return;
     const parsed = await this.parseInbound(msg);
-    if (parsed) await this.emitInbound(parsed);
+    if (parsed) await ingestAdapterMessage(this, parsed, this.config?.accountId ?? '');
   }
 
   private async handleDirectMessage(msg: QqMessage): Promise<void> {
     const chatId = `dm:${msg.guild_id}`;
     if (!this.isAllowed(chatId, msg.guild_id)) return;
     const parsed = await this.parseInbound(msg);
-    if (parsed) await this.emitInbound(parsed);
+    if (parsed) await ingestAdapterMessage(this, parsed, this.config?.accountId ?? '');
   }
 
   private recordInbound(chatId: string, msgId: string): void {

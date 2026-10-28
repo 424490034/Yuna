@@ -11,6 +11,7 @@ import {
 } from '../types';
 import { aiLogger } from '../../../../logger';
 import { assertLatin1Headers } from '../../../../httpHeaderSafety';
+import { ingestAdapterMessage } from '../ChannelIngressBridge';
 import {
   buildWechatAuthHeaders,
   buildWechatGetConfigBody,
@@ -395,7 +396,7 @@ export class WechatBotAdapter extends ChannelAdapter {
       // info 拉取输入凭证，使回复期间对端能看到「正在输入」
       const userId = parsed.externalUserId;
       await this.ensureTypingTicket(userId, this.contextTokens.get(userId) ?? '');
-      await this.emitInbound(parsed);
+      await ingestAdapterMessage(this, parsed, this.accountId);
       // info 令牌与输入凭证均落盘，保证重启后仍能正确回复
       if (this.accountId) {
         await saveWechatContextTokens(this.accountId, Object.fromEntries(this.contextTokens));

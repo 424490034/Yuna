@@ -13,6 +13,7 @@ import {
 import { aiLogger } from '../../../../logger';
 import { assertLatin1Headers } from '../../../../httpHeaderSafety';
 import { toSlackMarkdown } from './slackMarkdown';
+import { ingestAdapterMessage } from '../ChannelIngressBridge';
 
 // info Slack API 基础地址
 const SLACK_API_BASE = 'https://slack.com/api';
@@ -128,6 +129,11 @@ export class SlackAdapter extends ChannelAdapter {
       senderName: event.user ? await this.resolveUserName(event.user) : undefined,
       parts,
       receivedAt: Date.now(),
+      // info 私有文件下载需要 Bot Token 鉴权
+      rawMetadata:
+        event.files?.length && this.botToken
+          ? { attachmentHeaders: { Authorization: `Bearer ${this.botToken}` } }
+          : undefined,
     };
   }
 
@@ -313,7 +319,7 @@ export class SlackAdapter extends ChannelAdapter {
 
     const parsed = await this.parseInbound(event);
     if (parsed) {
-      await this.emitInbound(parsed);
+      await ingestAdapterMessage(this, parsed, this.config?.accountId ?? '');
     }
   }
 

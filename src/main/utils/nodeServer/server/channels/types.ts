@@ -91,12 +91,17 @@ export interface ChannelHealth {
   lastHeartbeatAt: number;
 }
 
+// info 渠道线程处理模式（thread=线程多轮，legacy=旧单轮流式）
+export type ChannelThreadMode = 'legacy' | 'thread';
+
 // info 渠道配置
 export interface ChannelConfig {
   // info 渠道类型
   channelType: string;
   // info 账号 ID
   accountId: string;
+  // info 线程处理模式（缺省 legacy）
+  threadMode?: ChannelThreadMode;
   // info 渠道名称
   name?: string;
   // info Discord Bot Token
@@ -463,6 +468,7 @@ const DiscordChannelConfigSchema = z.object({
   bot_token: credential('Bot Token'),
   allowed_channel_ids: z.array(z.string()).default([]),
   agentId: z.string().optional(),
+  threadMode: z.enum(['legacy', 'thread']).optional(),
   enabled: z.boolean().default(true),
   custom: z.record(z.string(), z.string()).optional(),
 });
@@ -475,6 +481,7 @@ const TelegramChannelConfigSchema = z.object({
   bot_token: credential('Bot Token'),
   allowed_chat_ids: z.array(z.string()).default([]),
   agentId: z.string().optional(),
+  threadMode: z.enum(['legacy', 'thread']).optional(),
   enabled: z.boolean().default(true),
   custom: z.record(z.string(), z.string()).optional(),
 });
@@ -491,6 +498,7 @@ const FeishuChannelConfigSchema = z.object({
   domain: z.enum(['feishu', 'lark']).default('feishu'),
   allowed_chat_ids: z.array(z.string()).default([]),
   agentId: z.string().optional(),
+  threadMode: z.enum(['legacy', 'thread']).optional(),
   enabled: z.boolean().default(true),
   custom: z.record(z.string(), z.string()).optional(),
 });
@@ -505,6 +513,7 @@ const WechatChannelConfigSchema = z.object({
   ilink_user_id: z.string().optional(),
   allowed_chat_ids: z.array(z.string()).default([]),
   agentId: z.string().optional(),
+  threadMode: z.enum(['legacy', 'thread']).optional(),
   enabled: z.boolean().default(true),
   custom: z.record(z.string(), z.string()).optional(),
 });
@@ -518,6 +527,7 @@ const QqChannelConfigSchema = z.object({
   client_secret: credential('Client Secret'),
   allowed_chat_ids: z.array(z.string()).default([]),
   agentId: z.string().optional(),
+  threadMode: z.enum(['legacy', 'thread']).optional(),
   enabled: z.boolean().default(true),
   custom: z.record(z.string(), z.string()).optional(),
 });
@@ -531,6 +541,7 @@ const SlackChannelConfigSchema = z.object({
   app_token: credential('App Token'),
   allowed_channel_ids: z.array(z.string()).default([]),
   agentId: z.string().optional(),
+  threadMode: z.enum(['legacy', 'thread']).optional(),
   enabled: z.boolean().default(true),
   custom: z.record(z.string(), z.string()).optional(),
 });
