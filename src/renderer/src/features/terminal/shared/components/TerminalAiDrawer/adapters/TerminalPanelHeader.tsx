@@ -7,6 +7,8 @@ import { Color } from '../../../../../../styles/Color';
 import { FontSize } from '../../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../../styles/FontWeight';
 import { Spacing } from '../../../../../../styles/Spacing';
+import { ContextProjectBar } from '../../../../../ai/yunaPanel/ContextProjectBar';
+import type { ContextProjectBarProps } from '../../../../../ai/yunaPanel/ContextProjectBar';
 import { TerminalSessionSelect } from './TerminalSessionSelect';
 
 // info 头部根容器：两行布局（标题行 + 会话操作行）
@@ -124,6 +126,8 @@ export interface TerminalPanelHeaderProps {
   onCreateSession?: () => void | Promise<void>;
   // info 切换会话
   onSelectSession?: (id: string) => void | Promise<void>;
+  // info 项目栏（缺省不渲染）
+  projectBar?: ContextProjectBarProps;
   // info 关闭面板
   onClose?: () => void;
 }
@@ -137,6 +141,7 @@ export const TerminalPanelHeader: React.FC<TerminalPanelHeaderProps> = ({
   sessionsLoading = false,
   onCreateSession,
   onSelectSession,
+  projectBar,
   onClose,
 }) => {
   // info 新建会话进行中状态
@@ -175,6 +180,7 @@ export const TerminalPanelHeader: React.FC<TerminalPanelHeaderProps> = ({
           </CloseButton>
         ) : null}
       </HeaderTop>
+      {projectBar ? <ContextProjectBar {...projectBar} /> : null}
       <HeaderControls>
         <TerminalSessionSelect
           sessions={sessions}

@@ -12,6 +12,7 @@ import { YunaI18nProvider } from '../../../../../ai/yunaScope/YunaI18nProvider';
 import { useYunaEmbeddedChat } from '../../../../../ai/yunaPanel/useYunaEmbeddedChat';
 import { useYunaPanelProps } from '../../../../../ai/yunaPanel/useYunaPanelProps';
 import { useYunaShellProviders } from '../../../../../ai/yunaPanel/useYunaShellProviders';
+import { useContextProject } from '../../../../../ai/yunaPanel/useContextProject';
 import { sendWithSelectedModel, useYunaModelVision } from '../../../../../ai/yunaPanel/modelBridge';
 import { QuickActions } from '../../../../../ai/components/QuickActions';
 import type { QuickActionGroup } from '../../../../../ai/components/QuickActions';
@@ -100,21 +101,22 @@ const TerminalPanelBody: React.FC<Omit<TerminalPanelProps, 'visible'> & { theme:
   const activeMode = mode ?? innerMode;
   // info 面板翻译函数（yuna I18n 作用域内）
   const { t } = useI18n();
-
+  // info 上下文项目：终端 cwd 优先，窗口内切换不挂载全局工作区
+  const project = useContextProject({ kind: 'terminal', cwd: workspacePath, workspacePath });
+  // info 当前生效项目根（无项目时安全降级为空）
+  const projectPath = project.projectPath ?? undefined;
   // info 嵌入会话：yuna threads + chat:send 流式，携带终端 feature 信封
   const embedded = useYunaEmbeddedChat({
     mode: activeMode,
-    cwd: workspacePath,
+    cwd: projectPath,
     getTerminalSnapshot,
     sessionKey: terminalSessionKey,
     t,
   });
   // info 面板对话数据源
   const chat = embedded.source;
-
   // info 快捷指令发送中状态（首问建会期间防重）
   const [quickActionPending, setQuickActionPending] = useState(false);
-
   // info 切换模式：先更新抽屉状态，再通知宿主
   const handleModeChange = useCallback(
     async (nextMode: TerminalAiMode) => {
@@ -123,10 +125,8 @@ const TerminalPanelBody: React.FC<Omit<TerminalPanelProps, 'visible'> & { theme:
     },
     [onModeChange],
   );
-
   // info 提取发送回调，避免 deps 直接引用 chat 对象
   const sendMessage = chat.sendMessage;
-
   // info 点击快捷指令：异步发送期间禁止重复点击
   const handleQuickAction = useCallback(
     async (prompt: string) => {
@@ -142,7 +142,6 @@ const TerminalPanelBody: React.FC<Omit<TerminalPanelProps, 'visible'> & { theme:
     },
     [quickActionPending, sendMessage],
   );
-
   // info 头部插槽：标题、生成状态、会话切换、新建与关闭
   const headerExtra = useMemo(
     () => (
@@ -154,6 +153,12 @@ const TerminalPanelBody: React.FC<Omit<TerminalPanelProps, 'visible'> & { theme:
         sessionsLoading={chat.sessionsLoading}
         onCreateSession={chat.createSession}
         onSelectSession={chat.selectSession}
+        projectBar={{
+          projectLabel: project.projectLabel,
+          projectBusy: project.projectBusy,
+          projectError: project.error,
+          onSelectProject: project.selectProject,
+        }}
         onClose={onClose}
       />
     ),
@@ -165,6 +170,10 @@ const TerminalPanelBody: React.FC<Omit<TerminalPanelProps, 'visible'> & { theme:
       chat.sessions,
       chat.sessionsLoading,
       onClose,
+      project.error,
+      project.projectBusy,
+      project.projectLabel,
+      project.selectProject,
       terminalTitle,
     ],
   );
@@ -202,12 +211,12 @@ const TerminalPanelBody: React.FC<Omit<TerminalPanelProps, 'visible'> & { theme:
   const panelProps = useYunaPanelProps({
     chat,
     native: embedded.native,
-    workspacePath,
+    workspacePath: projectPath,
     composerLocked: quickActionPending,
     imageUploadSupported,
   });
   // info 面板所需真实壳上下文
-  const shellProviders = useYunaShellProviders({ theme, workspacePath });
+  const shellProviders = useYunaShellProviders({ theme, workspacePath: projectPath });
 
   return (
     <AppShellProviders {...shellProviders}>

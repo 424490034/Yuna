@@ -12,6 +12,7 @@ import { YunaScope } from '../../../yunaScope/YunaScope';
 import { YunaI18nProvider } from '../../../yunaScope/YunaI18nProvider';
 import { useYunaPanelProps } from '../../../yunaPanel/useYunaPanelProps';
 import { useYunaShellProviders } from '../../../yunaPanel/useYunaShellProviders';
+import { useContextProject } from '../../../yunaPanel/useContextProject';
 import { useYunaModelVision } from '../../../yunaPanel/modelBridge';
 import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
 import { Color } from '../../../../../styles/Color';
@@ -73,6 +74,8 @@ export interface AgentChatContentProps {
   agentName: string;
   // info Agent 运行时类型（透传主进程作为身份标识；缺省 claudeCode）
   agentType?: string;
+  // info Agent 绑定工作区根（缺省时读取当前窗口工作区）
+  workspacePath?: string;
   // info 返回回调（用于从聊天视图返回列表）
   onBack?: () => void;
 }
@@ -80,18 +83,32 @@ export interface AgentChatContentProps {
 // info 面板内部主体：必须在 YunaI18nProvider 内读取翻译并组装面板 props
 const AgentChatBody: React.FC<
   AgentChatContentProps & { theme: Theme }
-> = ({ agentId, agentName, agentType = 'claudeCode', onBack, theme }) => {
+> = ({ agentId, agentName, agentType = 'claudeCode', workspacePath, onBack, theme }) => {
   // info yuna 真实翻译函数
   const { t } = useI18n();
+  // info 上下文项目：使用 Agent 绑定工作区，缺省回落到当前窗口工作区
+  const project = useContextProject({ kind: 'agent', workspacePath });
+  // info 当前生效项目根（无项目时安全降级为空）
+  const projectPath = project.projectPath ?? undefined;
   // info 当前 Agent 的 yuna 会话（线程绑定 + 发送 + 流式 + 审批）
-  const { source, native, phase, retry } = useAgentYunaChat({ agentId, agentType, t });
+  const { source, native, phase, retry } = useAgentYunaChat({
+    agentId,
+    agentType,
+    t,
+    workspacePath: projectPath,
+  });
 
   // info 当前模型是否支持图片输入（图片入口按能力显隐）
   const imageUploadSupported = useYunaModelVision();
   // info 面板必填 props（真实原生会话数据 + yuna 约定空值）
-  const panelProps = useYunaPanelProps({ chat: source, native, imageUploadSupported });
+  const panelProps = useYunaPanelProps({
+    chat: source,
+    native,
+    workspacePath: projectPath,
+    imageUploadSupported,
+  });
   // info 面板所需真实壳上下文
-  const shellProviders = useYunaShellProviders({ theme });
+  const shellProviders = useYunaShellProviders({ theme, workspacePath: projectPath });
 
   // info 头部插槽：返回 + Agent 名称 + 生成状态
   const headerExtra = useMemo(

@@ -139,6 +139,53 @@ describe('TerminalPanelHeader', () => {
     );
   });
 
+  it('项目栏展示标签并在切换期间禁用、完成后恢复', async () => {
+    // info 挂起的项目切换
+    let resolveSwitch: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => {
+      resolveSwitch = resolve;
+    });
+    const onSelectProject = jest.fn(() => pending);
+
+    render(
+      <TerminalPanelHeader
+        isStreaming={false}
+        sessions={SESSIONS}
+        activeSessionId="session-1"
+        projectBar={{ projectLabel: 'demo', onSelectProject }}
+      />,
+    );
+
+    expect(screen.getByText('项目：demo')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('切换项目'));
+
+    expect(onSelectProject).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('切换中…')).toBeDisabled();
+
+    resolveSwitch();
+    await waitFor(() => expect(screen.getByText('切换项目')).not.toBeDisabled());
+  });
+
+  it('项目切换失败时展示可见错误', async () => {
+    const onSelectProject = jest.fn(async () => {
+      throw new Error('pick failed');
+    });
+
+    render(
+      <TerminalPanelHeader
+        isStreaming={false}
+        sessions={SESSIONS}
+        activeSessionId="session-1"
+        projectBar={{ projectLabel: 'demo', onSelectProject }}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('切换项目'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('切换项目失败，请重试');
+    expect(screen.getByText('切换项目')).not.toBeDisabled();
+  });
+
   it('保留关闭入口并展示生成中状态', () => {
     const onClose = jest.fn();
     render(

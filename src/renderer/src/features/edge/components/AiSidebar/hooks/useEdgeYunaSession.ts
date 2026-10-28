@@ -40,13 +40,15 @@ export interface UseEdgeYunaSessionParams {
   ensureThread: () => Promise<string | null>;
   // info yuna 翻译函数（失败/无模型/会话占用等提示使用本地化文案）
   t: YunaPanelProps['t'];
+  // info 当前项目根（随轮次透传给内核；缺省为空）
+  workspaceRoot?: string;
 }
 
 // info Edge 嵌入会话运行态（浏览器域，capabilities 走审批策略）
 export function useEdgeYunaSession(
   params: UseEdgeYunaSessionParams,
 ): EdgeYunaSessionApi {
-  const { shell, streaming, threads, ensureThread, t } = params;
+  const { shell, streaming, threads, ensureThread, t, workspaceRoot } = params;
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
   // info 当前线程模型覆盖（空=回落全局默认）
@@ -167,7 +169,7 @@ export function useEdgeYunaSession(
     setLastTurnUsage,
     recordThoughtSeconds: streaming.recordThoughtSeconds,
     currentIdRef: threads.currentIdRef,
-    workspaceRoot: null,
+    workspaceRoot: workspaceRoot ?? null,
     currentThreadModelId,
     setCfgApprovalRequest: gates.setCfgApprovalRequest,
     setRootUserInputRequest: gates.setRootUserInputRequest,

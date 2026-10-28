@@ -24,6 +24,8 @@ export interface UseAgentThreadBindingParams {
   agentId: string;
   // info 切换线程时清理流式运行态
   resetStreamingSession: () => void;
+  // info Agent 绑定工作区根（建会时作为线程工作区根；缺省不传）
+  workspacePath?: string;
 }
 
 // info hook 输出
@@ -52,7 +54,7 @@ interface ThreadListRow {
 export function useAgentThreadBinding(
   params: UseAgentThreadBindingParams,
 ): AgentThreadBindingResult {
-  const { shell, agentId, resetStreamingSession } = params;
+  const { shell, agentId, resetStreamingSession, workspacePath } = params;
   // info yuna 线程/消息状态（与 IDE 共享存储）
   const threads = useThreads(shell);
   const threadsRef = useRef(threads);
@@ -83,7 +85,9 @@ export function useAgentThreadBinding(
     if (!shell) {
       return null;
     }
-    const created = await shell.invoke('threads:create');
+    // info 绑定工作区作为线程工作区根（缺省时由主进程回落窗口登记种子）
+    const createArgs = workspacePath && workspacePath.trim() ? [workspacePath.trim()] : [];
+    const created = await shell.invoke('threads:create', ...createArgs);
     const threadId = readCreatedThreadId(created);
     if (!threadId) {
       return null;
@@ -91,7 +95,7 @@ export function useAgentThreadBinding(
     writeAgentThreadMapping(agentId, threadId);
     await selectAgentThread(threadId);
     return threadId;
-  }, [agentId, selectAgentThread, shell]);
+  }, [agentId, selectAgentThread, shell, workspacePath]);
 
   // info 确保存在可发送线程：已有当前线程直接复用，否则建会（并发请求共享同一 Promise）
   const ensureThread = useCallback(async (): Promise<string | null> => {

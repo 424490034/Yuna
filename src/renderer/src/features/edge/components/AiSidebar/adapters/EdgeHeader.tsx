@@ -9,6 +9,7 @@ import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
 import { Spacing } from '../../../../../styles/Spacing';
+import { ContextProjectBar } from '../../../../ai/yunaPanel/ContextProjectBar';
 import { EdgeSessionSelect } from './EdgeSessionSelect';
 
 // info 从标签页 URL 提取主机名（非法 URL 原样展示）
@@ -168,6 +169,8 @@ export interface EdgeHeaderProps {
   onCreateSession?: () => void | Promise<void>;
   // info 切换会话
   onSelectSession?: (id: string) => void | Promise<void>;
+  // info 项目栏（缺省不渲染）
+  projectBar?: React.ComponentProps<typeof ContextProjectBar>;
   // info 关闭面板
   onClose?: () => void;
 }
@@ -186,6 +189,7 @@ export const EdgeHeader: React.FC<EdgeHeaderProps> = ({
   onCaptureScreenshot,
   onCreateSession,
   onSelectSession,
+  projectBar,
   onClose,
 }) => {
   // info 标题优先取标签页标题，缺失时回退兜底标题
@@ -232,6 +236,7 @@ export const EdgeHeader: React.FC<EdgeHeaderProps> = ({
         </HeaderActions>
       </HeaderTop>
       {screenshotError ? <HeaderError role="alert">{screenshotError}</HeaderError> : null}
+      {projectBar ? <ContextProjectBar {...projectBar} /> : null}
       <EdgeSessionSelect
         sessions={sessions}
         activeSessionId={activeSessionId}

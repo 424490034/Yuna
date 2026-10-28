@@ -12,6 +12,7 @@ import { YunaI18nProvider } from '../../../../ai/yunaScope/YunaI18nProvider';
 import { useYunaEmbeddedChat } from '../../../../ai/yunaPanel/useYunaEmbeddedChat';
 import { useYunaPanelProps } from '../../../../ai/yunaPanel/useYunaPanelProps';
 import { useYunaShellProviders } from '../../../../ai/yunaPanel/useYunaShellProviders';
+import { useContextProject } from '../../../../ai/yunaPanel/useContextProject';
 import {
   sendWithSelectedModel,
   useYunaModelVision,
@@ -70,6 +71,8 @@ const WALLPAPER_QUICK_ACTION_GROUPS: QuickActionGroup[] = [
 export interface WallpaperPanelProps {
   // info 抽屉可见性（收起时对辅助技术隐藏内容）
   visible: boolean;
+  // info 已配置的壁纸项目目录（缺省时回落到当前工作区）
+  workspacePath?: string;
   // info 关闭面板回调
   onClose?: () => void;
 }
@@ -79,12 +82,17 @@ const WallpaperPanelBody: React.FC<
   Omit<WallpaperPanelProps, 'visible'> & {
     theme: ReturnType<typeof useUserThemeContext>['theme'];
   }
-> = ({ onClose, theme }) => {
+> = ({ workspacePath, onClose, theme }) => {
   // info 面板翻译函数（yuna I18n 作用域内）
   const { t } = useI18n();
+  // info 上下文项目：使用已配置壁纸目录，缺省回落到当前工作区
+  const project = useContextProject({ kind: 'wallpaper', workspacePath });
+  // info 当前生效项目根（无项目时安全降级为空）
+  const projectPath = project.projectPath ?? undefined;
 
   // info 嵌入会话：yuna threads + chat:send 流式，携带壁纸 feature 信封（快捷动作上下文）
   const embedded = useYunaEmbeddedChat({
+    cwd: projectPath,
     t,
     panelLabel: '壁纸面板',
     createEnvelopeShell: createWallpaperEnvelopeShell,
@@ -124,6 +132,12 @@ const WallpaperPanelBody: React.FC<
         sessionsLoading={chat.sessionsLoading}
         onCreateSession={chat.createSession}
         onSelectSession={chat.selectSession}
+        projectBar={{
+          projectLabel: project.projectLabel,
+          projectBusy: project.projectBusy,
+          projectError: project.error,
+          onSelectProject: project.selectProject,
+        }}
         onClose={onClose}
       />
     ),
@@ -135,6 +149,10 @@ const WallpaperPanelBody: React.FC<
       chat.sessions,
       chat.sessionsLoading,
       onClose,
+      project.error,
+      project.projectBusy,
+      project.projectLabel,
+      project.selectProject,
     ],
   );
 
@@ -165,11 +183,12 @@ const WallpaperPanelBody: React.FC<
   const panelProps = useYunaPanelProps({
     chat,
     native: embedded.native,
+    workspacePath: projectPath,
     composerLocked: quickActionPending,
     imageUploadSupported,
   });
   // info 面板所需真实壳上下文
-  const shellProviders = useYunaShellProviders({ theme });
+  const shellProviders = useYunaShellProviders({ theme, workspacePath: projectPath });
 
   return (
     <AppShellProviders {...shellProviders}>
@@ -188,7 +207,11 @@ export const WallpaperPanel: React.FC<WallpaperPanelProps> = (props) => {
     <PanelFrame aria-hidden={!props.visible}>
       <YunaScope theme={theme}>
         <YunaI18nProvider>
-          <WallpaperPanelBody onClose={props.onClose} theme={theme} />
+          <WallpaperPanelBody
+            workspacePath={props.workspacePath}
+            onClose={props.onClose}
+            theme={theme}
+          />
         </YunaI18nProvider>
       </YunaScope>
     </PanelFrame>

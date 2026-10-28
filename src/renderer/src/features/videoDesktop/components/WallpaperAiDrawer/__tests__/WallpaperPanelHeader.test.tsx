@@ -1,6 +1,6 @@
 // info 壁纸面板头部测试：新建/切换会话的 loading 与失败错误可见性
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { WallpaperPanelHeader } from '../adapters/WallpaperPanelHeader';
 
 // info antd Select 桩：避免弹层/虚拟列表在 jsdom 留下未释放句柄
@@ -86,5 +86,32 @@ describe('WallpaperPanelHeader', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('切换会话失败，请重试');
     expect(screen.getByTestId('session-select')).not.toBeDisabled();
+  });
+
+  it('项目栏标签可见，切换项目触发回调', async () => {
+    // info 挂起的项目切换
+    let resolveSwitch: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => {
+      resolveSwitch = resolve;
+    });
+    const onSelectProject = jest.fn(() => pending);
+
+    render(
+      <WallpaperPanelHeader
+        isStreaming={false}
+        sessions={SESSIONS}
+        activeSessionId="session-1"
+        projectBar={{ projectLabel: '壁纸库', onSelectProject }}
+      />,
+    );
+
+    expect(screen.getByText('项目：壁纸库')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('切换项目'));
+
+    expect(onSelectProject).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('切换中…')).toBeDisabled();
+
+    resolveSwitch();
+    await waitFor(() => expect(screen.getByText('切换项目')).not.toBeDisabled());
   });
 });

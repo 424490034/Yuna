@@ -26,6 +26,8 @@ export interface UseAgentYunaChatParams {
   agentType?: string;
   // info 面板翻译函数（发送失败/交互门提示使用真实翻译）
   t: YunaPanelProps['t'];
+  // info Agent 绑定工作区根（新建线程作为工作区根；缺省不传）
+  workspacePath?: string;
 }
 
 // info hook 输出
@@ -42,7 +44,7 @@ export interface AgentYunaChatResult {
 
 // info 组装 Agent 页嵌入会话（threads + 流式事件 + 审批 + app 信封）
 export function useAgentYunaChat(params: UseAgentYunaChatParams): AgentYunaChatResult {
-  const { agentId, agentType = 'claudeCode', t } = params;
+  const { agentId, agentType = 'claudeCode', t, workspacePath } = params;
 
   // info 平台壳：主窗口首次使用即安装（幂等），提供 threads/chat 真实通道
   const shell = useMemo<YunaShell | undefined>(() => {
@@ -69,6 +71,7 @@ export function useAgentYunaChat(params: UseAgentYunaChatParams): AgentYunaChatR
     shell,
     agentId,
     resetStreamingSession: streaming.resetStreamingSession,
+    workspacePath,
   });
   // info 发送/订阅/审批运行态（无会话时自动建会）
   const session = useYunaEmbeddedSession({
@@ -78,6 +81,7 @@ export function useAgentYunaChat(params: UseAgentYunaChatParams): AgentYunaChatR
     ensureThread: binding.ensureThread,
     t,
     panelLabel: '智能体面板',
+    workspaceRoot: workspacePath,
   });
 
   // info 面板数据源：Agent 页固定单会话，不暴露新建/切换入口

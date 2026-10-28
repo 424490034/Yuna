@@ -10,6 +10,7 @@ import { useYunaPanelProps } from '../../../../ai/yunaPanel/useYunaPanelProps';
 import { useYunaShellProviders } from '../../../../ai/yunaPanel/useYunaShellProviders';
 import { sendWithSelectedModel, useYunaModelVision } from '../../../../ai/yunaPanel/modelBridge';
 import type { YunaPanelChatSource, YunaPanelNativeRuntime } from '../../../../ai/yunaPanel/types';
+import type { ContextProjectBarProps } from '../../../../ai/yunaPanel/ContextProjectBar';
 import { QuickActions } from '../../../../ai/components/QuickActions';
 import type { useUserThemeContext } from '../../../../../providers/userThemeConfig';
 import type { EdgeScreenshotApi, EdgeTabInfo } from '../types';
@@ -45,6 +46,10 @@ export interface EdgePanelViewProps {
   tabInfo: EdgeTabInfo | null;
   // info 无标签页上下文时的兜底标题
   title?: string;
+  // info 当前项目根（无项目时为空）
+  workspacePath?: string;
+  // info 项目栏（缺省不渲染）
+  projectBar?: ContextProjectBarProps;
   // info 关闭面板回调
   onClose?: () => void;
   // info 主应用主题（作用域与应用一致）
@@ -58,6 +63,8 @@ export const EdgePanelView: React.FC<EdgePanelViewProps> = ({
   screenshot,
   tabInfo,
   title,
+  workspacePath,
+  projectBar,
   onClose,
   theme,
 }) => {
@@ -142,6 +149,7 @@ export const EdgePanelView: React.FC<EdgePanelViewProps> = ({
         onCaptureScreenshot={screenshot?.capture}
         onCreateSession={chat.createSession}
         onSelectSession={chat.selectSession}
+        projectBar={projectBar}
         onClose={onClose}
       />
     ),
@@ -154,6 +162,7 @@ export const EdgePanelView: React.FC<EdgePanelViewProps> = ({
       chat.sessionsLoading,
       imageUploadSupported,
       onClose,
+      projectBar,
       screenshot?.capture,
       screenshot?.capturing,
       screenshot?.error,
@@ -187,11 +196,12 @@ export const EdgePanelView: React.FC<EdgePanelViewProps> = ({
   const panelProps = useYunaPanelProps({
     chat,
     native,
+    workspacePath,
     composerLocked: quickActionPending,
     imageUploadSupported,
   });
   // info 面板所需真实壳上下文
-  const shellProviders = useYunaShellProviders({ theme });
+  const shellProviders = useYunaShellProviders({ theme, workspacePath });
 
   return (
     <AppShellProviders {...shellProviders}>

@@ -24,6 +24,8 @@ type YunaShell = NonNullable<Window['yunaShell']>;
 export interface UseEdgeYunaChatParams {
   // info 当前激活标签页（无标签时省略 browserTab）
   tabInfo: EdgeTabInfo | null;
+  // info 当前项目根（新建线程作为工作区根；缺省不传）
+  cwd?: string;
   // info yuna 翻译函数（失败/无模型/会话占用等提示使用本地化文案）
   t: YunaPanelProps['t'];
   // info 读取当前 WebView 引用（截图入口使用；无页面时返回 null）
@@ -32,7 +34,7 @@ export interface UseEdgeYunaChatParams {
 
 // info 组装 Edge 侧栏嵌入会话（threads + 流式事件 + 审批 + browser 信封 + capabilities）
 export function useEdgeYunaChat(params: UseEdgeYunaChatParams): EdgeYunaChatResult {
-  const { tabInfo, t, getWebViewRef } = params;
+  const { tabInfo, cwd, t, getWebViewRef } = params;
 
   // info 平台壳：主窗口首次使用即安装（幂等），提供 threads/chat 真实通道
   const shell = useMemo<YunaShell | undefined>(() => {
@@ -71,6 +73,7 @@ export function useEdgeYunaChat(params: UseEdgeYunaChatParams): EdgeYunaChatResu
   const threadsApi = useYunaEmbeddedThreads({
     shell,
     resetStreamingSession: streaming.resetStreamingSession,
+    cwd,
   });
   // info 发送/订阅/审批运行态（无会话时自动建会）
   const session = useEdgeYunaSession({
@@ -79,6 +82,7 @@ export function useEdgeYunaChat(params: UseEdgeYunaChatParams): EdgeYunaChatResu
     threads: threadsApi.threads,
     ensureThread: threadsApi.ensureThread,
     t,
+    workspaceRoot: cwd,
   });
 
   // info 嵌入会话发送入口（稳定引用）

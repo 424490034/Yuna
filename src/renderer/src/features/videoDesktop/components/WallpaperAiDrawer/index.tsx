@@ -12,13 +12,15 @@ const DRAWER_WIDTH_STORAGE_KEY = 'wallpaper-ai-drawer-width';
 interface WallpaperAiDrawerProps {
   // info 抽屉可见性
   visible: boolean;
+  // info 已配置的壁纸项目目录
+  workspacePath?: string;
   // info 关闭面板回调
   onClose?: () => void;
 }
 
 // info 壁纸 AI 抽屉：仅保留壳，发送/流式/历史全部交给 WallpaperPanel 内的 yuna 链路
 export function WallpaperAiDrawer(props: WallpaperAiDrawerProps): JSX.Element {
-  const { visible, onClose } = props;
+  const { visible, workspacePath, onClose } = props;
   // info 主应用主题：抽屉壳底色跟随面板主题
   const { theme } = useUserThemeContext();
 
@@ -29,7 +31,7 @@ export function WallpaperAiDrawer(props: WallpaperAiDrawerProps): JSX.Element {
       featureLabel="WallpaperAiDrawer"
       theme={theme}
     >
-      <WallpaperPanel visible={visible} onClose={onClose} />
+      <WallpaperPanel visible={visible} workspacePath={workspacePath} onClose={onClose} />
     </ResizableAiDrawer>
   );
 }
