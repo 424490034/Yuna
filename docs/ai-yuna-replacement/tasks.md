@@ -62,7 +62,7 @@
 - [x] P1-12 **antd 弹层作用域收敛**：面板内 Select/Dropdown/Modal 设 getPopupContainer 到 .yuna-scope，避免 portal 逃逸作用域
 - [x] P1-12b VoidSelect 弹层作用域（PlanReviewPanel，主应用内 portal body 逃逸）
 - [x] P1-13 **面板失败态与配色**：生成失败的空 assistant 气泡改为错误提示/重试；浅色面板叠暗色抽屉壳的配色统一
-- [ ] P1-11 **终端抽屉能力补齐（剩余）**：thinking/toolParts/files/tokenUsage 投影与尾部空 assistant 过滤已由 P1-13/P1-14/P1-17/P2-12a 覆盖（勿重复开发）；剩余见 P1-11a~c
+- [x] P1-11 **终端抽屉能力补齐（剩余）**：thinking/toolParts/files/tokenUsage 投影与尾部空 assistant 过滤已由 P1-13/P1-14/P1-17/P2-12a 覆盖（勿重复开发）；剩余见 P1-11a~c
 - [x] P2-11a 结构化 segments 发送（知识库/文件元数据）
 - [x] P2-11b Composer 浮层装配（+/@/斜杠/URL）
 - [x] P2-11c 平台模型同步订阅（嵌入桥不陈旧）
@@ -91,6 +91,10 @@
 - [ ] P3-2 项目/线程操作：新建、切换、重命名、删除；空态欢迎
 - [ ] P3-3 与 IDE 操作一致性核对（同一 thread 在操作台与 yuna IDE 双侧可见可续聊）
 - [x] P3-4 旧 OperatingFloor 对 `ai/shared` 的 10 处引用摘除
+- [x] P3-5b McpManager 核心切源（列表/状态/保存/启停/重启/删除走 yuna `mcp:*`；高级能力保留旧源）
+- [x] P3-5c SkillManager 市场切源（搜索/安装走 yuna `skills:*`；已安装列表保留旧源）
+- [x] P4-2a 清理 shared 内 66 个零引用文件；剩余 3 处引用由 P4-3 处理（Edge 旧 SSE/发送态/会话）
+- [x] P4-14a1 渠道 thread 绑定存储与线程服务（Phase 1，未接线主链路）
 - [ ] P3-5 **13 管理页全量切数据源**：AgentManager（聊天内容已切 yuna 面板；agent 配置仍待迁）、FeatureSettings（基线核对：本页无 `executionMode`/`planModelId`/`planSessionId`，回归护栏已完成）、TraceSettings（**阻塞**：ide 无 OTel/trace 等价物，见 trace-source-gap.md）、CodeCli（仅切数据源，实现共用不可删）、其余 9 页逐个切源与回归
 - [ ] P3-6 切源分批：先 AgentManager / FeatureSettings（回归护栏）/ TraceSettings 三页通过，再推进其余 10 页
 
