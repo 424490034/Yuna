@@ -677,6 +677,12 @@ import {
   STRATEGY_OBSERVE_TURN_STARTED,
 } from '../../core/strategy-events/eventTypes';
 import { evaluateCompactionTrigger } from './yunaCompactionTriggers';
+// info 成本闸（X3/X4）：会话/单日两档美元预算的轮前判定与轮末收口累计（纯核心与有态宿主在 costGateCore）
+import {
+  createCostGateStore,
+  formatUsd,
+  type CostGateBudgets,
+} from './costGateCore';
 import {
   appendTurnContextToLastUser,
   buildTurnContextSection,
@@ -3523,6 +3529,31 @@ function resolveModelPrices(): Readonly<Record<string, ModelPrice>> {
     };
   }
   return prices;
+}
+
+/** 预算数值归一（非有限/非正值归 0=不限，配置异常不误杀正常轮次） */
+function normalizeBudgetUsd(raw: unknown): number {
+  const value = typeof raw === 'number' ? raw : Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/**
+ * 读取成本闸两档预算（设置域 `agent.costGate.sessionBudgetUsd` / `dailyBudgetUsd`，单位美元）
+ *
+ * 口径：0=不限；每轮读取，设置改动即时生效（X5 设置域接入后无需再改本读取链）
+ *
+ * @returns 两档预算
+ */
+export function resolveCostGateBudgets(): CostGateBudgets {
+  const raw = readAgentSettingsSnapshot().costGate;
+  const section =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
+  return {
+    sessionBudgetUsd: normalizeBudgetUsd(section.sessionBudgetUsd),
+    dailyBudgetUsd: normalizeBudgetUsd(section.dailyBudgetUsd),
+  };
 }
 
 /**
@@ -13510,6 +13541,9 @@ export interface IdeRunningTurnEntry {
 /** 运行中对话轮注册表（threadId → 条目） */
 const runningTurns = new Map<string, IdeRunningTurnEntry>();
 
+// info 成本闸有态宿主（X3）：线程级累计器（会话档累计/单日档跨日滚动），判定与计价在 costGateCore
+const costGateStore = createCostGateStore();
+
 /** 推送事件到发起 IDE 窗口（子窗口事件留在子窗口；窗口不存在时回退宿主，仍无则静默丢弃） */
 export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
   // info 优先发给发起窗口自身：editor/终端等子窗口发起的会话，审批卡与流式事件必须回到发起窗口
@@ -14201,6 +14235,45 @@ export async function runIdeChatTurn(
     onPersistPartial?.(buildFailedTurnStructuredContent(banText), banText, 'failed');
     onSettled?.('failed', '');
     return;
+  }
+
+  // info 成本闸预算读取（X3 接线点；X5 设置域接入后每轮即时生效）：agent.costGate 两档美元预算，0=不限
+  const costGateBudgets = resolveCostGateBudgets();
+  // info 两档均未配置时零开销直通（bit-identical）：判定、观测事件、收口累计全部跳过
+  const costGateArmed =
+    costGateBudgets.sessionBudgetUsd > 0 || costGateBudgets.dailyBudgetUsd > 0;
+  // info 成本闸轮前判定（X3）：会话/单日预算耗尽即拒付本轮（与网关冷却门同形态收口）
+  if (costGateArmed) {
+    const costGateRefusal = costGateStore.judge(threadId, costGateBudgets, Date.now());
+    if (costGateRefusal) {
+      aiLogger.warn(
+        `[ide-agent] 成本闸拒付: thread=${threadId} scope=${costGateRefusal.scope} spent=${costGateRefusal.spentUsd} budget=${costGateRefusal.budgetUsd}`,
+      );
+      // info 观测：拦截发生（无 cost 专属观测类型，按既有先例复用 error_classified + phase/action 区分）
+      emitObserve(
+        STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+        {
+          phase: 'cost-gate',
+          action: 'abort',
+          retryable: false,
+          truncated: false,
+          transport: resolution.config.vendorId,
+          cont: false,
+          reason: costGateRefusal.message,
+        },
+        { threadId },
+      );
+      const gateText = buildFailedTurnErrorText(costGateRefusal.message);
+      pushIdeChatEvent(yunaWinId, {
+        type: 'error',
+        threadId,
+        message: costGateRefusal.message,
+        ...(hasNonceOf(options) ? { streamNonce: options.streamNonce } : {}),
+      });
+      onPersistPartial?.(buildFailedTurnStructuredContent(gateText), gateText, 'failed');
+      onSettled?.('failed', '');
+      return;
+    }
   }
 
   // info 同线程重复发送拒绝（渲染层按钮 loading 已防重，此为兜底）
@@ -17526,6 +17599,35 @@ export async function runIdeChatTurn(
         durationMs: Date.now() - turnStartedAt,
       });
       turnCost = attribution.total.cost;
+      // info 成本闸收口累计（X3）：预算启用时本轮用量按同链计价并入累计器（缓存读/写独立计入）
+      if (costGateArmed) {
+        const gateRecord = costGateStore.recordTurn({
+          threadId,
+          modelId: resolution.config.modelId,
+          usage: {
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
+            cacheReadTokens: usage.cacheReadTokens,
+            cacheWriteTokens: usage.cacheWriteTokens,
+          },
+          prices: resolveModelPrices(),
+          nowMs: Date.now(),
+        });
+        // info 观测：逐轮成本累计（复用 error_classified + phase/action 区分，快照透出两档累计）
+        emitObserve(
+          STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+          {
+            phase: 'cost-gate',
+            action: 'record',
+            retryable: false,
+            truncated: false,
+            transport: resolution.config.vendorId,
+            cont: false,
+            reason: `本轮成本 ${formatUsd(gateRecord.turnCostUsd)}，会话累计 ${formatUsd(gateRecord.sessionSpentUsd)}，单日累计 ${formatUsd(gateRecord.dailySpentUsd)}`,
+          },
+          { threadId },
+        );
+      }
     }
     // info 轮次收尾：结束耗时 span 并发布事件（用量缺失时以 0 记账）
     const turnDurationMs = Date.now() - turnStartedAt;
