@@ -34,7 +34,7 @@ const RETAINED_MODULE_PATHS = [
 ];
 
 // info G1/G2 已删除的运行时驱动、旧域 Agent / 旧 Edge 流装配面（相对 src/main）
-const DELETED_MODULE_PATHS = [
+const DELETED_PATHS = [
   'utils/aiRuntime/runtimes/claudeCode',
   'utils/aiRuntime/agents/AppAiAgent.ts',
   'utils/aiRuntime/agents/DesktopAiAgent.ts',
@@ -87,7 +87,15 @@ const DELETED_MODULE_PATHS = [
   'utils/aiRuntime/agents/terminal/terminalPrompt.ts',
   'utils/aiRuntime/agents/wallpaper/wallpaperPrompt.ts',
   'utils/aiRuntime/agents/edge/topic.ts',
+  // G3b：零引用提示词与孤儿目录清理
+  'utils/aiRuntime/agents/app/prompts/system_prompt.md',
 ];
+
+// 当前仍存在但已零源码引用的保留候补（相对 src/main），删除后应迁入 DELETED_PATHS
+const ZERO_REF_LIST = ['utils/aiRuntime/runtimes/registerDrivers.ts'];
+
+// 引用统计扫描根目录（覆盖渲染层与主进程全量源码）
+const SRC_ROOT = path.resolve(REPO_ROOT, 'src');
 
 // info G3a 已删除的旧 Edge 工具层依赖目标（含底座内相对引用写法）
 const DELETED_EDGE_TOOL_LAYER_IMPORTS = [
@@ -230,6 +238,64 @@ function collectRetainedFiles(): string[] {
   return files;
 }
 
+// info 递归收集 src 下全部源码文件（含测试，排除声明文件）
+function collectSrcFiles(dir: string): string[] {
+  const files: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const child = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...collectSrcFiles(child));
+    } else if (
+      entry.isFile() &&
+      /\.tsx?$/.test(entry.name) &&
+      !entry.name.endsWith('.d.ts')
+    ) {
+      files.push(child);
+    }
+  }
+  return files;
+}
+
+// info 将模块说明符解析为仓库根相对的正斜杠路径
+function resolveSpecifier(fromFile: string, specifier: string): string | null {
+  const clean = specifier.split('?')[0] ?? specifier;
+  let base: string | null = null;
+  if (clean.startsWith('.')) base = path.resolve(path.dirname(fromFile), clean);
+  else if (clean.startsWith('@/')) base = path.join(SRC_ROOT, clean.slice(2));
+  else if (clean.startsWith('src/')) base = path.join(REPO_ROOT, clean);
+  if (!base) return null;
+  return path.relative(REPO_ROOT, base).replace(/\\/g, '/');
+}
+
+// info 去除源码扩展名，忽略导入后缀差异
+function stripSpecifierExtension(value: string): string {
+  return value.replace(/\.(?:d\.)?[cm]?[jt]sx?$/, '');
+}
+
+// info 判断解析结果是否命中目标路径（文件全等或目录索引）
+function matchesTarget(candidate: string, target: string): boolean {
+  const resolved = stripSpecifierExtension(candidate);
+  const expected = stripSpecifierExtension(target);
+  return resolved === expected || `${resolved}/index` === expected || resolved === `${expected}/index`;
+}
+
+// info 统计相对 src/main 的目标文件被多少个源码文件引用
+function countSourceReferences(relativePath: string, files: string[]): number {
+  const target = `src/main/${relativePath}`;
+  let refs = 0;
+  for (const file of files) {
+    const relativeFile = path.relative(REPO_ROOT, file).replace(/\\/g, '/');
+    if (relativeFile === target) continue;
+    const source = fs.readFileSync(file, 'utf8');
+    const hit = extractSpecifiers(source).some((specifier) => {
+      const resolved = resolveSpecifier(file, specifier);
+      return resolved !== null && matchesTarget(resolved, target);
+    });
+    if (hit) refs += 1;
+  }
+  return refs;
+}
+
 describe('主进程保留模块 import 方向守卫', () => {
   // info 保留模块路径必须真实存在，避免清单失效导致守卫空跑
   it('保留模块清单存在', () => {
@@ -292,10 +358,25 @@ describe('主进程保留模块 import 方向守卫', () => {
 
   // info G1/G2/G3a/G3b 删除面必须保持删除，防止旧驱动、旧装配、旧工具层与旧流执行链回流
   it('旧运行时驱动、旧域 Agent、旧 Edge 工具层与旧流执行链文件保持删除', () => {
-    const existing = DELETED_MODULE_PATHS.filter((relativePath) =>
+    const existing = DELETED_PATHS.filter((relativePath) =>
       fs.existsSync(path.join(MAIN_ROOT, relativePath)),
     );
     expect(existing).toEqual([]);
+  });
+
+  // info 零引用清单必须真实存在且无源码引用，证明其可安全删除且未被回流
+  it('零引用清单文件保持存在且无源码引用', () => {
+    const files = collectSrcFiles(SRC_ROOT);
+    const violations: string[] = [];
+    for (const relativePath of ZERO_REF_LIST) {
+      if (!fs.existsSync(path.join(MAIN_ROOT, relativePath))) {
+        violations.push(`${relativePath}（缺失）`);
+        continue;
+      }
+      const refs = countSourceReferences(relativePath, files);
+      if (refs !== 0) violations.push(`${relativePath}（引用数=${refs}）`);
+    }
+    expect(violations).toEqual([]);
   });
 
   // info G3b：main.ts 启动/退出不再装配旧流执行链，pending 清理语义由 SqliteBackend 直接承接

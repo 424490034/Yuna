@@ -233,14 +233,4 @@ export const KEEP_LIST: KeepEntry[] = [
     id: 'edge/ai 非聊天路由',
     paths: [`${NODE_SERVER}/edge/ai/intent.ts`, `${NODE_SERVER}/edge/ai/bookmarkMeta.ts`],
   },
-  {
-    // 降级冻结：终端会话路由
-    id: 'nodeServer/router/terminal/sessions.ts',
-    paths: ['src/main/utils/nodeServer/router/terminal/sessions.ts'],
-  },
-  {
-    // 降级冻结：AI 会话服务
-    id: 'nodeServer/ai/sessions.ts',
-    paths: [`${NODE_SERVER}/ai/sessions.ts`],
-  },
 ];

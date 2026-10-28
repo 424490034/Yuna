@@ -128,11 +128,11 @@
 - [x] P4-7 **G3a**（已完成）：删除 `agents/edge/edgePlaywright/tools/**`（10 个 page 工具 + index + 工具专属类型）、`promptTemplates.ts`、`elementContext.ts` 及专属测试；连带删除仅服务旧工具链的 `edgePrepareStep.ts` 与 `edgeAgentBuildUserMessage.test.ts`。`callerToolResolver` 移除 edge 浏览器工具分支（edge 与 app/desktop 一样回落 base 工具集）。`drag`/`dialog` 已由 yuna `ide/browser/playwrightTool` 覆盖（`playwrightTool.dragDialog.test.ts` / `playwrightTool.dialogQueue.test.ts`），未重复实现。**保留** edgePlaywright 浏览器底座（`edgeViewRegistry`（`main.ts:39` import）/ `edgePlaywrightWire`（`main.ts:907` + `edge/settings.ts`）/ `edgeSession` / `edgeViewGroup` / inspector / debugger / networkFilter 等）；`core/stream/KeyedMutex` 留待 G3b（P4-8）处置
 - [ ] P4-8 **G3b（剩余）**：G2 已删除 `EdgeChatContextProvider` / `edgeSteerContinuation` / 统一流入口，`dispatch.ts` 当前 Provider 注册为空；剩余清退 `StreamManager.ts`、`main.ts` 装配、`core/tools` 旧链路与 `ChatContextProvider.ts`/`dispatch.ts` 接口本体；**保留** `core/stream/types.ts`（`ai/utils/interaction.ts`、`channels/ChannelAdapterListener.ts` 等纯类型引用）；零引用待处置：`chatStreamAdapter.withIdleTimeout`、`agents/shared/{fileUtils,singleton}`、`agents/{app,desktop,terminal,wallpaper}/*Prompt`
 - [ ] P4-9 **G4**：`aiRuntime/mastra/**`（实测仅 `mastraInstance.ts`）+ `agents/subagents` 的 Mastra 专属部分（`mastraAgentFactory` / `mastraToolAdapter` / `mastraProviderRegistry` / `mastraModelResolver`，共 5 文件）；**前置**：P2-7 gateway 已摘除 `SystemAiAgent` 依赖；**保留** subagent 注册表本体（`SkillService` + AgentManager 依赖）
-- [ ] P4-10 **保留清单校验**：按 import 图自动校验 `codeCli` / `gateway` / `observability` / `mcp` / `channels` / `core/stream/types` / `edgeIpc` / `edgePlaywright` 浏览器底座 / `agents/{wallpaper,desktop}/*Tools` + `ai/tools/{wallpaper,desktop}/*` / `runtimes/dsh` / `core/{session,sessionManager,tools,types}` / `agents/subagents` 注册表 零误删
+- [x] P4-10 **保留清单校验**：按 import 图自动校验 `codeCli` / `gateway` / `observability` / `mcp` / `channels` / `core/stream/types` / `edgeIpc` / `edgePlaywright` 浏览器底座 / `agents/{wallpaper,desktop}/*Tools` + `ai/tools/{wallpaper,desktop}/*` / `runtimes/dsh` / `core/{session,sessionManager,tools,types}` / `agents/subagents` 注册表 零误删
 
 ### 回归
 
-- [ ] P4-11 失效测试迁移/删除；新增测试补齐（插槽、事件契约、域行为、browser action）
+- [x] P4-11 失效测试迁移/删除；新增测试补齐（插槽、事件契约、域行为、browser action）
 - [ ] P4-12 全量验收：`pnpm run typecheck` / `pnpm run lint` / Jest 全绿；Success Criteria 1-7 逐项人工验收
 - [ ] P4-13 打包验证：`pnpm run package` 产物中样式副本、字体、多入口（index/ide）均正常
 
