@@ -1,6 +1,6 @@
 // info 编码 CLI 内容面板组件（版本状态卡 + 供应商配置列表 + 安装错误详情对话框）
 // info 差异：供应商管理位于 OpenClaw 应用内，添加供应商入口以提示引导（无跳转通道）
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import styled from 'styled-components';
 import { Alert, Button, Input, Popover, message } from 'antd';
 import {
@@ -19,6 +19,7 @@ import { CLI_TOOL_PROTOCOL_REQUIREMENT } from '../constants/cliTools';
 import { BinaryInstallErrorDialog } from './BinaryInstallErrorDialog';
 import { ConfigList } from './ConfigList';
 import { InstallSettingsDialog } from './InstallSettingsDialog';
+import { ProviderSourceNotice } from './ProviderSourceNotice';
 import { VersionStatusCard } from './VersionStatusCard';
 import { CustomToolManager } from './CustomToolManager';
 
@@ -94,6 +95,12 @@ export interface CodeCliContentPanelProps {
   onLogin?: () => void;
   // info 自定义工具增删改完成回调（联动侧栏刷新；可选，无副作用）
   onCustomToolsChanged?: () => void;
+  // info 供应商数据源加载中（yuna settings 平台桥）
+  providerSourceLoading?: boolean;
+  // info 供应商数据源加载失败信息
+  providerSourceError?: string | null;
+  // info 供应商数据源重试回调
+  onRetryProviderSource?: () => void;
 }
 
 // info 内容面板滚动容器
@@ -286,6 +293,9 @@ export function CodeCliContentPanel({
   claudeLoginStatus,
   onLogin,
   onCustomToolsChanged,
+  providerSourceLoading = false,
+  providerSourceError = null,
+  onRetryProviderSource,
 }: CodeCliContentPanelProps) {
   // info 供应商搜索关键字
   const [providerSearch, setProviderSearch] = useState('');
@@ -299,6 +309,11 @@ export function CodeCliContentPanel({
     setProviderSearch('');
     setShowInstallError(false);
   }, [selectedCliTool]);
+
+  // info 供应商数据源重试（空实现兜底，避免按钮无响应）
+  const handleRetryProviderSource = useCallback(() => {
+    onRetryProviderSource?.();
+  }, [onRetryProviderSource]);
 
   return (
     <PanelWrapper>
@@ -407,6 +422,12 @@ export function CodeCliContentPanel({
                 />
               )}
             </SectionHeader>
+            {/* info 供应商数据源加载/错误提示（重试防重由按钮 loading 保证） */}
+            <ProviderSourceNotice
+              loading={providerSourceLoading}
+              error={providerSourceError}
+              onRetry={handleRetryProviderSource}
+            />
             <ConfigList
               providers={supportedProviders}
               providerConfigs={providerConfigs}

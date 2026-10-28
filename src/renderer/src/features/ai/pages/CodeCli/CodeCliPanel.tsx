@@ -61,6 +61,8 @@ export function CodeCliPanel() {
     models,
     makeModelFilter,
     modelsLoading,
+    modelSourceError,
+    refreshModelSource,
     sidebarTools,
     onCustomToolsChanged,
     handlers,
@@ -163,6 +165,9 @@ export function CodeCliPanel() {
         claudeLoginStatus={claudeLoginStatus}
         onLogin={handlers.login}
         onCustomToolsChanged={onCustomToolsChanged}
+        providerSourceLoading={modelsLoading}
+        providerSourceError={modelSourceError}
+        onRetryProviderSource={refreshModelSource}
       />
       <ConfigEditPanel
         open={!!editingProvider}

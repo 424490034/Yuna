@@ -8,7 +8,6 @@ import {
   LOGIN_CAPABLE_CLI_TOOLS,
 } from '../../../../../../../../shared/types/codeCli';
 import type { ProviderAccount } from '../../../../../openclaw/lib/providers';
-import { useProviderStore } from '../../../../../openclaw/stores/providers';
 import {
   useClearCodeCliConfig,
   useGetAvailableTerminals,
@@ -24,6 +23,7 @@ import {
 import { useCliToolInstall } from '../useCliToolInstall';
 import { useCliVersionStatuses } from '../useCliVersionStatuses';
 import { useCodeCli } from '../useCodeCli';
+import { useYunaCodeCliSource } from '../useYunaCodeCliSource';
 import { useConfigMetadata } from '../useConfigMetadata';
 import { useDeepSeekHarnessController } from '../useDeepSeekHarnessController';
 import { useHermesDashboardController } from '../useHermesDashboardController';
@@ -64,8 +64,14 @@ export function useCliPanel() {
     refreshConfigs,
   } = useCodeCli();
 
-  // info 供应商账户列表
-  const accounts = useProviderStore((state) => state.accounts);
+  // info 供应商/模型列表唯一来源：yuna settings 平台桥（宿主账户仅补齐缺失字段）
+  const {
+    accounts,
+    models,
+    error: modelSourceError,
+    isLoading: modelsLoading,
+    refresh: refreshModelSource,
+  } = useYunaCodeCliSource();
   // info 二进制偏好查询（customTools 数据源；manual:false 自动首查，增删改后 refreshBinary 联动）
   const [{ data: binaryData }, refreshBinary] = useBinaryPreferenceQuery();
   // info 自定义工具列表（后端偏好数据，无数据时回退空数组；useMemo 稳定引用，避免下游 useMemo 每渲染重建）
@@ -123,14 +129,11 @@ export function useCliPanel() {
       [selectedCliTool]: { ...statuses[selectedCliTool], uninstallBlockReason: blockReason },
     };
   }, [statuses, dependents, selectedCliTool]);
-  // info 配置元信息（模型目录 + 协议过滤 + 展示名称）
-  const {
+  // info 配置元信息（协议过滤 + 模型过滤 + 展示名称；模型列表来自 yuna 数据源）
+  const { filterProviders, makeModelFilter, resolveProviderMeta } = useConfigMetadata(
+    selectedCliTool,
     models,
-    filterProviders,
-    makeModelFilter,
-    resolveProviderMeta,
-    isLoading: modelsLoading,
-  } = useConfigMetadata(selectedCliTool);
+  );
   // info 过滤 + sortIndex 排序供应商
   // info 虚拟条目（own-login / 本地网关）置于列表前部，参与排序但不经过 filterProviders
   const showOwnLoginCard = LOGIN_CAPABLE_CLI_TOOLS.has(selectedCliTool);
@@ -362,6 +365,8 @@ export function useCliPanel() {
     models,
     makeModelFilter,
     modelsLoading,
+    modelSourceError,
+    refreshModelSource,
     sidebarTools,
     onCustomToolsChanged,
     handlers: {
