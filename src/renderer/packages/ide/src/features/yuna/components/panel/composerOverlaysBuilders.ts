@@ -58,6 +58,8 @@ export interface BuildComposerOverlaysConfigArgs {
 	skills: ComposerPlusSkillItem[];
 	onInsertSkill: (slug: string, name: string) => void;
 	knowledgeBases: ComposerPlusKnowledgeBaseItem[];
+	knowledgeBasesLoading?: boolean;
+	knowledgeBasesError?: boolean;
 	selectedKnowledgeBaseIds: number[];
 	onToggleKnowledgeBase: (id: number) => void;
 	// info MCP 列表与启停/重试回调（真实 mcp:* 通道）
@@ -88,6 +90,8 @@ export function buildComposerOverlaysConfig(
 			skills: args.skills,
 			onInsertSkill: args.onInsertSkill,
 			knowledgeBases: args.knowledgeBases,
+			knowledgeBasesLoading: args.knowledgeBasesLoading === true,
+			knowledgeBasesError: args.knowledgeBasesError === true,
 			selectedKnowledgeBaseIds: args.selectedKnowledgeBaseIds,
 			onToggleKnowledgeBase: args.onToggleKnowledgeBase,
 			mcpServers: args.mcpServers,

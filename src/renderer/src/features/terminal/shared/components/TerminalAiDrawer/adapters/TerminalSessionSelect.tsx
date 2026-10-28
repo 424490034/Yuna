@@ -4,11 +4,19 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { Select } from 'antd';
 import styled from 'styled-components';
 import type { YunaPanelSessionItem } from '../../../../../ai/yunaPanel/types';
+import { Color } from '../../../../../../styles/Color';
+import { FontSize } from '../../../../../../styles/FontSize';
 
 // info 选择器容器：在头部剩余空间中自适应
 const SessionSelectRoot = styled.div`
   flex: 1;
   min-width: 0;
+`;
+
+// info 切换失败提示
+const ErrorText = styled.span`
+  color: ${Color.TextRed};
+  font-size: ${FontSize.XSmall};
 `;
 
 // info 组件 Props
@@ -32,6 +40,8 @@ export const TerminalSessionSelect: React.FC<TerminalSessionSelectProps> = ({
 }) => {
   // info 内部切换中状态
   const [switching, setSwitching] = useState(false);
+  // info 切换失败提示
+  const [error, setError] = useState<string | null>(null);
 
   // info Select options（统一 options 写法）
   const options = useMemo(
@@ -45,9 +55,12 @@ export const TerminalSessionSelect: React.FC<TerminalSessionSelectProps> = ({
       if (nextId === value) {
         return;
       }
+      setError(null);
       setSwitching(true);
       try {
         await onChange(nextId);
+      } catch {
+        setError('切换会话失败，请重试');
       } finally {
         setSwitching(false);
       }
@@ -71,6 +84,7 @@ export const TerminalSessionSelect: React.FC<TerminalSessionSelectProps> = ({
         popupMatchSelectWidth={false}
         onChange={handleChange}
       />
+      {error ? <ErrorText role="alert">{error}</ErrorText> : null}
     </SessionSelectRoot>
   );
 };

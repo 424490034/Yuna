@@ -2886,8 +2886,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			{toolApprovalRequest ? (
 				<ToolApprovalInlineCard
 					payload={toolApprovalRequest}
-					onAllow={() => void respondToolApproval(true)}
-					onDeny={() => void respondToolApproval(false)}
+					onAllow={() => respondToolApproval(true)}
+					onDeny={() => respondToolApproval(false)}
 					// info shell 类工具（run_command/terminal/旧 Bash）展示命令审批标题；
 					// info mcp__ 前缀为 MCP 工具调用审批；debug 为调试操作审批；其余为写入审批
 					title={

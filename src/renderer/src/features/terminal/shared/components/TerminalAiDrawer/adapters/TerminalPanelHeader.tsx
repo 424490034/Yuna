@@ -78,6 +78,12 @@ const HeaderControls = styled.div`
   gap: ${Spacing.SM};
 `;
 
+// info 会话操作失败提示
+const ErrorText = styled.span`
+  color: ${Color.TextRed};
+  font-size: ${FontSize.XSmall};
+`;
+
 // info 新建会话按钮
 const NewSessionButton = styled.button`
   flex-shrink: 0;
@@ -135,15 +141,20 @@ export const TerminalPanelHeader: React.FC<TerminalPanelHeaderProps> = ({
 }) => {
   // info 新建会话进行中状态
   const [creating, setCreating] = useState(false);
+  // info 新建会话失败提示
+  const [error, setError] = useState<string | null>(null);
 
-  // info 新建会话：异步期间 loading + 禁用
+  // info 新建会话：异步期间 loading + 禁用，失败给出可见提示
   const handleCreate = useCallback(async () => {
     if (!onCreateSession || creating) {
       return;
     }
+    setError(null);
     setCreating(true);
     try {
       await onCreateSession();
+    } catch {
+      setError('新建会话失败，请重试');
     } finally {
       setCreating(false);
     }
@@ -182,6 +193,7 @@ export const TerminalPanelHeader: React.FC<TerminalPanelHeaderProps> = ({
           {creating ? '创建中…' : '新建会话'}
         </NewSessionButton>
       </HeaderControls>
+      {error ? <ErrorText role="alert">{error}</ErrorText> : null}
     </HeaderBar>
   );
 };

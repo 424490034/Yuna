@@ -26,6 +26,10 @@ export type UseComposerKnowledgeBasesResult = {
 	remove: (id: number) => void;
 	/** 菜单展开时刷新列表（懒加载，避免常驻请求） */
 	refresh: () => Promise<void>;
+	/** 列表请求进行中（菜单展示加载态，避免误报空列表） */
+	loading: boolean;
+	/** 列表请求失败（菜单展示错误态，避免误报空列表） */
+	error: boolean;
 };
 
 /**
@@ -36,7 +40,7 @@ export type UseComposerKnowledgeBasesResult = {
 export function useComposerKnowledgeBases(plusMenuOpen: boolean): UseComposerKnowledgeBasesResult {
 	const [list, setList] = useState<KnowledgeBaseSummary[]>([]);
 	const [selectedIds, setSelectedIds] = useState<number[]>([]);
-	const [{ data, loading }, fetchList] = useKnowledgeBaseList();
+	const [{ data, loading, error }, fetchList] = useKnowledgeBaseList();
 
 	// info 列表结果按引用缓存转换，避免每次渲染产出新数组触发下游重渲染
 	const bases = useMemo<ComposerKnowledgeBaseItem[]>(
@@ -97,5 +101,15 @@ export function useComposerKnowledgeBases(plusMenuOpen: boolean): UseComposerKno
 		}
 	}, [plusMenuOpen, refresh]);
 
-	return { bases, selectedIds, selectedNames, toggle, add, remove, refresh };
+	return {
+		bases,
+		selectedIds,
+		selectedNames,
+		toggle,
+		add,
+		remove,
+		refresh,
+		loading: loading === true,
+		error: error != null,
+	};
 }

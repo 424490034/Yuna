@@ -25,6 +25,12 @@ function MockAgentChatPanel(props: {
   toolApprovalRequest?: { approvalId: string } | null;
   // info 审批回写
   respondToolApproval?: (allow: boolean) => void;
+  // info 输入是否可发送（锁定态为 false）
+  canSendComposer?: boolean;
+  // info 写入输入片段（测试锁定态用）
+  setComposerSegments?: (segments: Array<{ id: string; kind: 'text'; text: string }>) => void;
+  // info 输入区共享动作（发送）
+  sharedComposerProps?: { onSend?: () => void };
 }) {
   // info 消息列表（用于统计失败轮）
   const messages = props.persistedMessages ?? [];
@@ -49,6 +55,7 @@ function MockAgentChatPanel(props: {
       'data-thread': props.messagesThreadId ?? '',
       'data-has-conversation': String(props.hasConversation === true),
       'data-approval': props.toolApprovalRequest?.approvalId ?? '',
+      'data-can-send': String(props.canSendComposer === true),
     },
     React.createElement('div', { 'data-testid': 'slot-header' }, props.headerExtra),
     React.createElement('div', { 'data-testid': 'slot-prefix' }, props.senderPrefix),
@@ -65,6 +72,20 @@ function MockAgentChatPanel(props: {
         onClick: () => props.onRetryFailedAssistant?.(lastAssistantIndex),
       },
       'retry',
+    ),
+    React.createElement(
+      'button',
+      {
+        type: 'button',
+        onClick: () =>
+          props.setComposerSegments?.([{ id: 'seg-1', kind: 'text', text: '测试输入' }]),
+      },
+      'fill-composer',
+    ),
+    React.createElement(
+      'button',
+      { type: 'button', onClick: () => props.sharedComposerProps?.onSend?.() },
+      'send-composer',
     ),
   );
 }

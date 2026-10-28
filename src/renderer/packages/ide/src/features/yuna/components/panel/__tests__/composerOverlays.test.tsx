@@ -209,6 +209,44 @@ describe('ComposerOverlays', () => {
 		await waitFor(() => expect(onRetryMcpServer).toHaveBeenCalledWith('srv-1'));
 	});
 
+	// info + 菜单知识库分组：刷新期间展示加载态，不误报空列表
+	it('+ 菜单知识库刷新期间展示加载态', () => {
+		const t = createTranslate('zh-CN');
+		renderScoped({
+			plusMenu: {
+				open: true,
+				knowledgeBases: [],
+				knowledgeBasesLoading: true,
+			},
+		});
+
+		const knowledgeRow = screen.getByText(t('composer.plusKnowledge')).closest('button');
+		expect(knowledgeRow).not.toBeNull();
+		fireEvent.mouseOver(knowledgeRow!);
+
+		expect(screen.getByRole('status')).toHaveTextContent(t('composer.plusKnowledgeLoading'));
+		expect(screen.queryByText(t('composer.plusKnowledgeEmpty'))).toBeNull();
+	});
+
+	// info + 菜单知识库分组：请求失败时展示错误提示，不误报空列表
+	it('+ 菜单知识库加载失败时展示错误态', () => {
+		const t = createTranslate('zh-CN');
+		renderScoped({
+			plusMenu: {
+				open: true,
+				knowledgeBases: [],
+				knowledgeBasesError: true,
+			},
+		});
+
+		const knowledgeRow = screen.getByText(t('composer.plusKnowledge')).closest('button');
+		expect(knowledgeRow).not.toBeNull();
+		fireEvent.mouseOver(knowledgeRow!);
+
+		expect(screen.getByRole('alert')).toHaveTextContent(t('composer.plusKnowledgeLoadFailed'));
+		expect(screen.queryByText(t('composer.plusKnowledgeEmpty'))).toBeNull();
+	});
+
 	// info @ 菜单：打开后展示候选并回调选中项
 	it('@ 菜单打开并选择候选', () => {
 		const onSelect = jest.fn();

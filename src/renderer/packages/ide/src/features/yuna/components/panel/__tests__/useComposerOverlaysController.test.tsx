@@ -106,6 +106,8 @@ beforeEach(() => {
 		add: jest.fn(),
 		remove: jest.fn(),
 		refresh: jest.fn(async () => undefined),
+		loading: false,
+		error: false,
 	});
 	mockedUseSlashCommand.mockReturnValue({
 		slashMenuOpen: false,

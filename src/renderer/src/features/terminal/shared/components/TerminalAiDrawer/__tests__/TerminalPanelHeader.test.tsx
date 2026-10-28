@@ -68,6 +68,48 @@ describe('TerminalPanelHeader', () => {
     await waitFor(() => expect(screen.getByText('新建会话')).toBeInTheDocument());
   });
 
+  it('新建会话失败时展示可见错误并恢复按钮', async () => {
+    const onCreateSession = jest.fn(async () => {
+      throw new Error('create failed');
+    });
+
+    render(
+      <TerminalPanelHeader
+        isStreaming={false}
+        sessions={SESSIONS}
+        activeSessionId="session-1"
+        onCreateSession={onCreateSession}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('新建会话'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('新建会话失败，请重试');
+    expect(screen.getByText('新建会话')).not.toBeDisabled();
+  });
+
+  it('切换会话失败时展示可见错误并恢复选择器', async () => {
+    const onSelectSession = jest.fn(async () => {
+      throw new Error('select failed');
+    });
+
+    render(
+      <TerminalPanelHeader
+        isStreaming={false}
+        sessions={SESSIONS}
+        activeSessionId="session-1"
+        onSelectSession={onSelectSession}
+      />,
+    );
+
+    fireEvent.change(screen.getByTestId('session-select'), {
+      target: { value: 'session-2' },
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('切换会话失败，请重试');
+    expect(screen.getByTestId('session-select')).not.toBeDisabled();
+  });
+
   it('切换会话在 Promise 未完成期间 loading，完成后恢复', async () => {
     let resolveSelect: () => void = () => undefined;
     const pending = new Promise<void>((resolve) => {

@@ -171,7 +171,12 @@ export const EdgePanelView: React.FC<EdgePanelViewProps> = ({
   // info 当前模型是否支持图片输入（图片入口按能力显隐）
   const imageUploadSupported = useYunaModelVision();
   // info 面板必填 props（真实数据 + yuna 约定空值）
-  const panelProps = useYunaPanelProps({ chat, native, imageUploadSupported });
+  const panelProps = useYunaPanelProps({
+    chat,
+    native,
+    composerLocked: quickActionPending,
+    imageUploadSupported,
+  });
   // info 面板所需真实壳上下文
   const shellProviders = useYunaShellProviders({ theme });
 

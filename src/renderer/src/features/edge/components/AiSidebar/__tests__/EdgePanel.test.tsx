@@ -170,6 +170,30 @@ describe('EdgePanel', () => {
     expect(sendMessage).toHaveBeenCalledWith('请总结当前页面的核心内容', 'model-q');
   });
 
+  it('快捷指令发送期间锁定输入区，结束后恢复', async () => {
+    let resolveSend: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => {
+      resolveSend = resolve;
+    });
+    const sendMessage = jest.fn(() => pending);
+    mockEmbedded.source = createSource({ sendMessage });
+    renderPanel();
+
+    // info 先写入输入内容，确认未锁定时可发送
+    fireEvent.click(screen.getByText('fill-composer'));
+    const panel = screen.getByTestId('agent-chat-panel');
+    expect(panel).toHaveAttribute('data-can-send', 'true');
+
+    // info 快捷指令发送期间输入区锁定，点击发送不会产生第二次请求
+    fireEvent.click(screen.getByText('总结页面'));
+    expect(panel).toHaveAttribute('data-can-send', 'false');
+    fireEvent.click(screen.getByText('send-composer'));
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+
+    resolveSend();
+    await waitFor(() => expect(panel).toHaveAttribute('data-can-send', 'true'));
+  });
+
   it('头部展示当前标签页的 URL 主机名与标题', () => {
     renderPanel();
 

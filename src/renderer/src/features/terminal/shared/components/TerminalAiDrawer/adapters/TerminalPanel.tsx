@@ -203,6 +203,7 @@ const TerminalPanelBody: React.FC<Omit<TerminalPanelProps, 'visible'> & { theme:
     chat,
     native: embedded.native,
     workspacePath,
+    composerLocked: quickActionPending,
     imageUploadSupported,
   });
   // info 面板所需真实壳上下文

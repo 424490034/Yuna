@@ -84,6 +84,12 @@ const SessionSelectRoot = styled.div`
   min-width: 0;
 `;
 
+// info 会话操作失败提示
+const ErrorText = styled.span`
+  color: ${Color.TextRed};
+  font-size: ${FontSize.XSmall};
+`;
+
 // info 新建会话按钮
 const NewSessionButton = styled.button`
   flex-shrink: 0;
@@ -142,6 +148,8 @@ export const WallpaperPanelHeader: React.FC<WallpaperPanelHeaderProps> = ({
   // info 新建会话与切换会话的进行中状态
   const [creating, setCreating] = useState(false);
   const [switching, setSwitching] = useState(false);
+  // info 会话操作失败提示
+  const [error, setError] = useState<string | null>(null);
 
   // info 会话选择项（统一 options 写法）
   const options = useMemo(
@@ -154,9 +162,12 @@ export const WallpaperPanelHeader: React.FC<WallpaperPanelHeaderProps> = ({
     if (!onCreateSession || creating) {
       return;
     }
+    setError(null);
     setCreating(true);
     try {
       await onCreateSession();
+    } catch {
+      setError('新建会话失败，请重试');
     } finally {
       setCreating(false);
     }
@@ -168,9 +179,12 @@ export const WallpaperPanelHeader: React.FC<WallpaperPanelHeaderProps> = ({
       if (!onSelectSession || switching || nextId === activeSessionId) {
         return;
       }
+      setError(null);
       setSwitching(true);
       try {
         await onSelectSession(nextId);
+      } catch {
+        setError('切换会话失败，请重试');
       } finally {
         setSwitching(false);
       }
@@ -219,6 +233,7 @@ export const WallpaperPanelHeader: React.FC<WallpaperPanelHeaderProps> = ({
           {creating ? '创建中…' : '新建会话'}
         </NewSessionButton>
       </HeaderControls>
+      {error ? <ErrorText role="alert">{error}</ErrorText> : null}
     </HeaderBar>
   );
 };

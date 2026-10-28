@@ -17,6 +17,12 @@ export function createYunaPanelEntryMock(
     toolApprovalRequest?: { approvalId: string } | null;
     respondToolApproval?: (approved: boolean) => void;
     onRetryFailedAssistant?: (assistantMessageIndex: number) => void;
+    // info 输入是否可发送（锁定态为 false）
+    canSendComposer?: boolean;
+    // info 写入输入片段（测试锁定态用）
+    setComposerSegments?: (segments: Array<{ id: string; kind: 'text'; text: string }>) => void;
+    // info 输入区共享动作（发送）
+    sharedComposerProps?: { onSend?: () => void };
   }) => {
     // info 消息列表（用于统计失败轮）
     const messages = props.persistedMessages ?? [];
@@ -44,6 +50,7 @@ export function createYunaPanelEntryMock(
           messages.length + (props.awaitingReply === true ? 1 : 0),
         ),
         'data-approval': props.toolApprovalRequest?.approvalId ?? '',
+        'data-can-send': String(props.canSendComposer === true),
       },
       ReactActual.createElement('div', { 'data-testid': 'slot-header' }, props.headerExtra),
       ReactActual.createElement('div', { 'data-testid': 'slot-prefix' }, props.senderPrefix),
@@ -60,6 +67,20 @@ export function createYunaPanelEntryMock(
           onClick: () => props.onRetryFailedAssistant?.(lastAssistantIndex),
         },
         'retry',
+      ),
+      ReactActual.createElement(
+        'button',
+        {
+          type: 'button',
+          onClick: () =>
+            props.setComposerSegments?.([{ id: 'seg-1', kind: 'text', text: '测试输入' }]),
+        },
+        'fill-composer',
+      ),
+      ReactActual.createElement(
+        'button',
+        { type: 'button', onClick: () => props.sharedComposerProps?.onSend?.() },
+        'send-composer',
       ),
     );
   };

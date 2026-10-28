@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
 
 export type ToolApprovalPayload = {
@@ -18,8 +18,8 @@ export type ToolApprovalPayload = {
 
 type Props = {
 	payload: ToolApprovalPayload | null;
-	onAllow: () => void;
-	onDeny: () => void;
+	onAllow: () => void | Promise<void>;
+	onDeny: () => void | Promise<void>;
 	title: string;
 	/** 子任务来源副标题（payload.agentId 存在时传入） */
 	subtitle?: string;
@@ -28,7 +28,7 @@ type Props = {
 	/** 「始终允许」按钮文案；为空时不渲染该按钮 */
 	allowAlwaysLabel?: string;
 	/** 审批卡「始终允许」点击回调（由父级写入工具权限规则后触发 onAllow） */
-	onAllowAlways?: () => void;
+	onAllowAlways?: () => void | Promise<void>;
 };
 
 export function ToolApprovalInlineCard({
@@ -47,6 +47,37 @@ export function ToolApprovalInlineCard({
 	const { t } = useI18n();
 	// info 降级灰态（快照损坏/上下文缺失）：禁用操作按钮并展示原因提示
 	const degraded = !!payload?.interruptedReason;
+	// info 审批回写进行中：禁用全部按钮并阻止重复提交
+	const [submitting, setSubmitting] = useState(false);
+	// info 同步门闩：覆盖同一事件循环内的连续点击
+	const submittingRef = useRef(false);
+
+	// info 审批回写：异步期间保持禁用，完成后恢复（成功时卡片会随载荷清空卸载）
+	const runAction = useCallback((action: () => void | Promise<void>) => {
+		if (submittingRef.current) {
+			return;
+		}
+		submittingRef.current = true;
+		setSubmitting(true);
+		const reset = (): void => {
+			submittingRef.current = false;
+			setSubmitting(false);
+		};
+		try {
+			Promise.resolve(action()).catch(() => undefined).finally(reset);
+		} catch {
+			reset();
+		}
+	}, []);
+
+	// info 审批载荷切换时重置进行中状态，避免下一张卡被旧状态锁死
+	useEffect(() => {
+		submittingRef.current = false;
+		setSubmitting(false);
+	}, [payload?.approvalId]);
+
+	// info 操作按钮统一禁用条件
+	const actionsDisabled = degraded || submitting;
 
 	useEffect(() => {
 		if (!payload) {
@@ -63,12 +94,12 @@ export function ToolApprovalInlineCard({
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key === 'Escape') {
 				e.preventDefault();
-				onDeny();
+				runAction(onDeny);
 			}
 		};
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
-	}, [payload, degraded, onDeny]);
+	}, [payload, degraded, onDeny, runAction]);
 
 	if (!payload) {
 		return null;
@@ -111,13 +142,16 @@ export function ToolApprovalInlineCard({
 					<p className="ref-tool-approval-inline-notice">{t('agent.gateRestored')}</p>
 				) : null}
 				<pre className="ref-tool-approval-inline-body">{body}</pre>
-				<div className="ref-tool-approval-inline-actions">
+				<div
+					className="ref-tool-approval-inline-actions"
+					aria-busy={submitting}
+				>
 					{allowAlwaysLabel && onAllowAlways ? (
 						<button
 							type="button"
 							className="ref-tool-approval-btn ref-tool-approval-btn--allow-always"
-							disabled={degraded}
-							onClick={onAllowAlways}
+							disabled={actionsDisabled}
+							onClick={() => runAction(onAllowAlways)}
 						>
 							{allowAlwaysLabel}
 						</button>
@@ -126,16 +160,16 @@ export function ToolApprovalInlineCard({
 						ref={denyBtnRef}
 						type="button"
 						className="ref-tool-approval-btn ref-tool-approval-btn--deny"
-						disabled={degraded}
-						onClick={onDeny}
+						disabled={actionsDisabled}
+						onClick={() => runAction(onDeny)}
 					>
 						{denyLabel}
 					</button>
 					<button
 						type="button"
 						className="ref-tool-approval-btn ref-tool-approval-btn--allow"
-						disabled={degraded}
-						onClick={onAllow}
+						disabled={actionsDisabled}
+						onClick={() => runAction(onAllow)}
 					>
 						{allowLabel}
 					</button>

@@ -1,7 +1,13 @@
 // info AgentFormModal 测试 — 验证 4-Tab 布局和基础字段渲染
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+
+// info 提交失败提示桩：验证失败时错误可见且按钮恢复
+const mockErrorToast = jest.fn();
+jest.mock('../../../../../../hooks/useMessage', () => ({
+  useMessage: () => ({ error: mockErrorToast }),
+}));
 
 // info ResizeObserver polyfill（antd Tabs 依赖）
 beforeEach(() => {
@@ -57,6 +63,7 @@ import { AgentFormModal } from '../AgentFormModal';
 describe('AgentFormModal - 4-Tab Layout', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockErrorToast.mockReset();
   });
 
   it('新增模式默认渲染 4 个 Tab', () => {
@@ -152,6 +159,72 @@ describe('AgentFormModal - 4-Tab Layout', () => {
     // info 验证高级字段存在
     expect(screen.getByText('环境变量')).toBeInTheDocument();
     expect(screen.getByText('最大对话轮次（选填）')).toBeInTheDocument();
+  });
+
+  it('保存请求期间按钮 loading 且阻止重复提交', async () => {
+    let resolveSubmit: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => {
+      resolveSubmit = resolve;
+    });
+    const onSubmit = jest.fn(() => pending);
+
+    render(
+      <AgentFormModal
+        open={true}
+        onClose={jest.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    // info 填写必填字段（名称/英文标识/何时调用）
+    fireEvent.change(screen.getByPlaceholderText('如 项目分析员'), {
+      target: { value: '测试智能体' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('project-analyzer'), {
+      target: { value: 'test-agent' },
+    });
+
+    fireEvent.click(screen.getByText('添 加'));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    // info 请求期间保存按钮处于 loading，重复点击不会再提交
+    const submitButton = screen.getByText('添 加').closest('button');
+    expect(submitButton).toHaveClass('ant-btn-loading');
+    fireEvent.click(screen.getByText('添 加'));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveSubmit();
+      await pending;
+    });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('保存失败时展示错误提示并恢复按钮', async () => {
+    const onSubmit = jest.fn(async () => {
+      throw new Error('boom');
+    });
+
+    render(
+      <AgentFormModal
+        open={true}
+        onClose={jest.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText('如 项目分析员'), {
+      target: { value: '测试智能体' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('project-analyzer'), {
+      target: { value: 'test-agent' },
+    });
+
+    fireEvent.click(screen.getByText('添 加'));
+
+    await waitFor(() => expect(mockErrorToast).toHaveBeenCalledWith('保存失败：boom'));
+    const submitButton = screen.getByText('添 加').closest('button');
+    expect(submitButton).not.toHaveClass('ant-btn-loading');
   });
 
   it('提示词 Tab 包含系统提示词和何时调用', () => {

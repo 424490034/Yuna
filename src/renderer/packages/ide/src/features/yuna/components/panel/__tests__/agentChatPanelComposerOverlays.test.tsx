@@ -44,6 +44,8 @@ jest.mock('../../../hooks/useComposerKnowledgeBases', () => ({
 		add: () => undefined,
 		remove: () => undefined,
 		refresh: async () => undefined,
+		loading: false,
+		error: false,
 	}),
 }));
 // info MCP 实时状态走 SSE，浮层装配测试不建立真实连接

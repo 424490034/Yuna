@@ -201,6 +201,31 @@ describe('TerminalPanel', () => {
     );
   });
 
+  it('快捷指令发送期间锁定输入区，结束后恢复', async () => {
+    let resolveSend: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => {
+      resolveSend = resolve;
+    });
+    const sendMessage = jest.fn(() => pending);
+    mockEmbeddedState.source.sendMessage = sendMessage;
+
+    render(<TerminalPanel visible mode="resident" />);
+
+    // info 先写入输入内容，确认未锁定时可发送
+    fireEvent.click(screen.getByText('fill-composer'));
+    const panel = screen.getByTestId('agent-chat-panel');
+    expect(panel).toHaveAttribute('data-can-send', 'true');
+
+    // info 快捷指令发送期间输入区锁定，点击发送不会产生第二次请求
+    fireEvent.click(screen.getByText(/分析终端输出/));
+    expect(panel).toHaveAttribute('data-can-send', 'false');
+    fireEvent.click(screen.getByText('send-composer'));
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+
+    resolveSend();
+    await waitFor(() => expect(panel).toHaveAttribute('data-can-send', 'true'));
+  });
+
   it('失败轮次渲染错误消息并触发真实重试回调', () => {
     // info 失败轮次：用户提问 + 失败 assistant
     const onRetryFailedAssistant = jest.fn();

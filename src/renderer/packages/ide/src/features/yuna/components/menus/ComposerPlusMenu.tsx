@@ -265,6 +265,10 @@ type Props = {
 	onRetryMcpServer?: (id: string) => Promise<void> | void;
 	onOpenMcpSettings?: () => void;
 	knowledgeBases?: ComposerPlusKnowledgeBaseItem[];
+	// info 知识库列表请求进行中（展示加载态，避免误报空列表）
+	knowledgeBasesLoading?: boolean;
+	// info 知识库列表请求失败（展示错误态，避免误报空列表）
+	knowledgeBasesError?: boolean;
 	selectedKnowledgeBaseIds?: number[];
 	onToggleKnowledgeBase?: (id: number) => void;
 	// info 编码 CLI ACP 菜单项（三级条件链合成，undefined 时不渲染入口）
@@ -295,6 +299,8 @@ export function ComposerPlusMenu({
 	onRetryMcpServer,
 	onOpenMcpSettings,
 	knowledgeBases = [],
+	knowledgeBasesLoading = false,
+	knowledgeBasesError = false,
 	selectedKnowledgeBaseIds = [],
 	onToggleKnowledgeBase,
 	codeCliItems,
@@ -768,7 +774,15 @@ export function ComposerPlusMenu({
 								<div className="ref-plus-submenu-note">{t('composer.plusKnowledgeHint')}</div>
 							</div>
 							<div className="ref-plus-submenu-list">
-								{knowledgeBases.length > 0 ? (
+								{knowledgeBasesLoading ? (
+									<div className="ref-plus-submenu-empty" role="status">
+										{t('composer.plusKnowledgeLoading')}
+									</div>
+								) : knowledgeBasesError ? (
+									<div className="ref-plus-submenu-empty" role="alert">
+										{t('composer.plusKnowledgeLoadFailed')}
+									</div>
+								) : knowledgeBases.length > 0 ? (
 									knowledgeBases.map((base) => {
 										const checked = selectedKnowledgeBaseIds.includes(base.id);
 										return (
