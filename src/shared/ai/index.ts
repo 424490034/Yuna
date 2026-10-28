@@ -22,11 +22,3 @@ export {
 // info Flow Parts
 export type { AgentSessionFlowParts } from './agentSessionFlowParts';
 export { AGENT_SESSION_FLOW_PARTS_CACHE_KEY } from './agentSessionFlowParts';
-
-// info 上下文用量
-export type { AgentSessionContextUsage } from './agentSessionContextUsage';
-export { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from './agentSessionContextUsage';
-
-// info 斜杠命令
-export type { AgentSessionSlashCommand } from './agentSessionSlashCommands';
-export { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from './agentSessionSlashCommands';

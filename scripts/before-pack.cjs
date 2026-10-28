@@ -38,16 +38,6 @@ function ensureBuiltinTeamCatalog() {
 // 所有支持的预构建平台包列表
 // 添加新的预构建包时，在此数组中添加即可
 const PACKAGES = [
-  // Claude SDK 原生二进制包
-  '@anthropic-ai/claude-agent-sdk-darwin-arm64',
-  '@anthropic-ai/claude-agent-sdk-darwin-x64',
-  '@anthropic-ai/claude-agent-sdk-linux-arm64',
-  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl',
-  '@anthropic-ai/claude-agent-sdk-linux-x64',
-  '@anthropic-ai/claude-agent-sdk-linux-x64-musl',
-  '@anthropic-ai/claude-agent-sdk-win32-arm64',
-  '@anthropic-ai/claude-agent-sdk-win32-x64',
-
   // @napi-rs/canvas 平台原生包
   '@napi-rs/canvas-android-arm64',
   '@napi-rs/canvas-darwin-arm64',
@@ -428,7 +418,7 @@ exports.default = async function (context) {
   // 5. 生成排除规则：排除非当前平台的所有平台包
   const excludePackages = PACKAGES.filter((p) => !currentKeepPackages.includes(p));
   // 使用 **/node_modules/ 前缀匹配任意深度的嵌套 node_modules
-  // 例如 claude-agent-sdk 内部嵌套了全部平台变体作为 optionalDependencies
+  // 例如部分依赖内部嵌套了全部平台变体作为 optionalDependencies
   const excludePatterns = excludePackages.map((p) => `!**/node_modules/${p}/**`);
 
   // 6. 将排除规则注入 electron-builder 配置

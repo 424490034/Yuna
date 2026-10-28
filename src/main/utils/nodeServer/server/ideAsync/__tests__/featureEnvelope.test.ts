@@ -129,13 +129,13 @@ describe('parseFeatureEnvelope 上下文校验', () => {
   it('智能体身份字段按白名单解析并限制长度', () => {
     expect(
       parseFeatureEnvelope({
-        featureContext: { agentId: 'custom:reviewer', agentType: 'claudeCode' },
+        featureContext: { agentId: 'custom:reviewer', agentType: 'dsh' },
       }),
     ).toEqual({
       ok: true,
       value: {
         featureType: 'app',
-        featureContext: { agentId: 'custom:reviewer', agentType: 'claudeCode' },
+        featureContext: { agentId: 'custom:reviewer', agentType: 'dsh' },
       },
     });
     expect(
@@ -144,7 +144,7 @@ describe('parseFeatureEnvelope 上下文校验', () => {
     expectError({ featureContext: { agentId: text(501) } }, 'invalid_context');
     expectError({ featureContext: { agentType: text(101) } }, 'invalid_context');
     expectError({ featureContext: { agentId: 1 } }, 'invalid_context');
-    expectError({ featureContext: { agentType: ['claudeCode'] } }, 'invalid_context');
+    expectError({ featureContext: { agentType: ['dsh'] } }, 'invalid_context');
     expectError({ featureContext: { agentId: null } }, 'invalid_context');
   });
 

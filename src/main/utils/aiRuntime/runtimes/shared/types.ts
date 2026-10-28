@@ -1,5 +1,5 @@
 // info 运行时跨驱动共享类型（中性模块）
-// info 供 claudeCode / dsh 及各保留模块共同依赖，避免保留模块反向依赖具体驱动目录
+// info 供各运行时驱动及保留模块共同依赖，避免保留模块反向依赖具体驱动目录
 
 // info 用户输入（包含 systemReminder 标记，表示 mid-turn 注入）
 export interface AgentRuntimeUserInput {

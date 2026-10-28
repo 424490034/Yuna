@@ -1,5 +1,5 @@
 // info 本地 API 网关运行时解析（中性模块）
-// info 供 claudeCode settingsBuilder、codeCli 等保留模块复用，避免反向依赖具体运行时目录
+// info 供 codeCli 等保留模块复用，避免反向依赖具体运行时目录
 
 import { aiLogger } from '../../logger';
 import { ensureGatewayApiKey } from './apiKeyStore';

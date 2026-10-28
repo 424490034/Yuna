@@ -1,6 +1,6 @@
 // info 主 Agent 工具池解析器测试
 // info 覆盖：edge/wallpaper/app/desktop 子代理工具池含 base 基础工具集（回归防护）、system 保持空池
-// info baseTools/edge 工具工厂引用链含窗口与 Playwright 装配等重依赖，测试中以最小桩替换
+// info baseTools 引用链含窗口等重依赖，测试中以最小桩替换；旧 Edge 浏览器工具层已删除，edge 不再叠加页面工具
 
 import type { AnyAgentTool } from '../../../../ai/tools/_shared/toolTypes';
 
@@ -37,23 +37,16 @@ jest.mock('../../wallpaper/wallpaperTools', () => ({
   ],
 }));
 
-jest.mock('../../edge/edgePlaywright/tools', () => ({
-  __esModule: true,
-  createEdgeBrowserTools: () => [stubTool('page_read_page'), stubTool('page_click_element')],
-}));
-
-jest.mock('../../edge/edgePlaywright/edgePlaywrightWire', () => ({
-  __esModule: true,
-  getEdgePlaywrightService: () => ({}),
-}));
-
 import { getCallerAgentTools } from '../callerToolResolver';
 
 describe('getCallerAgentTools', () => {
-  it('edge 子代理工具池 = base + 浏览器工具（重构回归防护）', () => {
+  it('edge 子代理工具池 = base 基础工具集（旧浏览器工具层已删除）', () => {
     const tools = getCallerAgentTools('edge');
     const names = tools.map((t) => t.name);
-    expect(names).toEqual(expect.arrayContaining(['executeCommand', 'readFile', 'page_read_page', 'page_click_element']));
+    expect(names).toEqual(expect.arrayContaining(['executeCommand', 'readFile']));
+    expect(names).not.toEqual(
+      expect.arrayContaining(['page_read_page', 'page_click_element']),
+    );
   });
 
   it('wallpaper 子代理工具池 = base + 壁纸专有（此前空池导致 spawn 断裂）', () => {

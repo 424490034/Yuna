@@ -21,13 +21,12 @@ const DESKTOP_AI = `${NODE_SERVER}/desktop/ai`;
 // 浏览器底座目录前缀
 const EDGE_PLAYWRIGHT = `${RUNTIME}/agents/edge/edgePlaywright`;
 
-// 浏览器底座文件清单（不含 AI 工具、提示模板与元素上下文）
+// 浏览器底座文件清单（不含 AI 工具、提示模板、元素上下文与旧 prepare 层）
 const EDGE_PLAYWRIGHT_BASE = [
   'cssCompressor.ts',
   'edgePlaywrightService.ts',
   'edgePlaywrightWire.ts',
   'edgePreload.ts',
-  'edgePrepareStep.ts',
   'edgeSession.ts',
   'edgeViewCDPTarget.ts',
   'edgeViewDebugger.ts',
@@ -44,6 +43,7 @@ const EDGE_PLAYWRIGHT_BASE = [
   'types.ts',
 ].map((file) => `${EDGE_PLAYWRIGHT}/${file}`);
 
+// G1 已退役：src/main/utils/aiRuntime/runtimes/claudeCode（不在保留清单内，禁止回流）
 // 旧 AI 体系退役时必须保留的清单
 export const KEEP_LIST: KeepEntry[] = [
   {

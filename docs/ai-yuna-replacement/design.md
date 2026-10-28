@@ -104,7 +104,7 @@ canonical_spec: openspec
 |---|---|---|
 | `aiRuntime/runtimes/claudeCode/**` | 49 文件 ~935KB（业务 + 测试） | `aiRuntime/ide/**` 零 import；yuna claude 走 ACP。**但 `aiRuntime/agentSession/**` 与之 4 处耦合（types / ToolApprovalRegistry / queryOptions.cleanupSession / sessionFileSweep），必须随本组一并处置（见 8.3 D3）** |
 | 旧域 agent **聊天装配层**：`agents/{App,Desktop,Edge,Terminal,Wallpaper,System}AiAgent.ts` + `createFeatureAgent.ts`(49KB) + `featureAgentModelResolution.ts` + `agents/shared/{featureAgent,featureChatParams}` | ~12 文件 | yuna 自带等价能力。**注意：不可整删 `agents/shared` 与 `agents/{wallpaper,desktop}` 域目录**（工具集与非聊天 AI 功能依赖，见 8.2） |
-| `agents/edge/edgePlaywright/tools/**`（10 个 page 工具）+ `promptTemplates.ts` + `elementContext.ts` | ~13 文件 ~50KB | AI 工具层，由 yuna `aiRuntime/ide/browser/` 承接（**注意缺口，见 8.4**）。**不可整删 edgePlaywright 目录**（浏览器底座，见 8.2） |
+| `agents/edge/edgePlaywright/tools/**`（10 个 page 工具）+ `promptTemplates.ts` + `elementContext.ts` | ~13 文件 ~50KB | AI 工具层，由 yuna `aiRuntime/ide/browser/` 承接（缺口已补齐，见 8.4）。**不可整删 edgePlaywright 目录**（浏览器底座，见 8.2） |
 | `nodeServer/server/ai/{featureAgent,subagent,agentSession,agentSessionTurn,sessions,unifiedStreamChat}` 路由 + `nodeServer/server/{edge,terminal,wallpaper,desktop,app}/ai/chat.ts` 聊天路由 + `nodeServer/server/edge/ai/{streamChat,streamInspect}` | ~20 路由文件 | 旧 AI 的 nodeServer 门面，随旧内核退场 |
 | `aiRuntime/core/stream/**` **执行链**（StreamManager / ChatContextProvider / AgentChatContextProvider / dispatch / edgeSteerContinuation / listeners / lifecycle / pipeStreamLoop / compactReplay / chunkConverter 等） | 34 文件 ~313KB | 旧聊天流式核心；**保留 `core/stream/types.ts`**（见 8.2） |
 
@@ -118,7 +118,7 @@ canonical_spec: openspec
 | `aiRuntime/mcp/**`、`aiRuntime/core/{session,sessionManager,tools,types,chatStreamAdapter,memory,skills}` | 多链路共用底座 |
 | `nodeServer/server/channels/**` | OpenClaw 渠道。旧单轮链路已清理，统一经 `ChannelTurnRunner` 走 `chat:send` 线程轮次；渠道不直接依赖 claudeCode driver，无需 ACP 切换 |
 | `aiRuntime/core/stream/types.ts` | 被 3 处**纯类型**引用：`ai/utils/interaction.ts`、`channels/ChannelAdapterListener.ts`、`nodeServer/server/edge/ai/streamInspect.ts` |
-| `agents/edge/edgeIpc/**`（`edgeWebViewHost` 92KB）+ `agents/edge/edgePlaywright` **浏览器底座**（`edgeViewRegistry`（**`src/main/main.ts:39` 启动 import**）、`edgePlaywrightWire`（`main.ts:907` 动态 import + `edge/settings.ts`）、`edgeSession` / `edgeViewGroup` / `edgeViewInspector` / `edgeViewDebugger` / `edgeViewEmulator` / `edgeViewFrameInspector` / `edgeViewCDPTarget` / `electronDebuggerTransport` / `networkFilter` / `frameIdRewrite` / `cssCompressor` / `edgePrepareStep` / `edgePreload` / `playwrightTab` / `edgePlaywrightService`，~20 文件） | Edge 浏览器**本体**能力（多 view 编排 / 网络过滤 / CDP 调试 / CDP target），与 AI 工具层无关 |
+| `agents/edge/edgeIpc/**`（`edgeWebViewHost` 92KB）+ `agents/edge/edgePlaywright` **浏览器底座**（`edgeViewRegistry`（**`src/main/main.ts:39` 启动 import**）、`edgePlaywrightWire`（`main.ts:907` 动态 import + `edge/settings.ts`）、`edgeSession` / `edgeViewGroup` / `edgeViewInspector` / `edgeViewDebugger` / `edgeViewEmulator` / `edgeViewFrameInspector` / `edgeViewCDPTarget` / `electronDebuggerTransport` / `networkFilter` / `frameIdRewrite` / `cssCompressor` / `edgePreload` / `playwrightTab` / `edgePlaywrightService`，~18 文件） | Edge 浏览器**本体**能力（多 view 编排 / 网络过滤 / CDP 调试 / CDP target），与 AI 工具层无关 |
 | `agents/{wallpaper,desktop}/*Tools` + 工具实现 `ai/tools/{wallpaper,desktop}/*`（壁纸 5 个）+ 对应**非聊天 AI 路由**（`nodeServer/server/wallpaper/ai/{keywords,recommend,styleMatch,skills}`、`nodeServer/server/desktop/ai/{classify,organize,wallpaperSuggest,skills}`） | 壁纸分类/推荐/风格匹配、桌面整理/建议等**独立 AI 功能**，只取工具集，不走域 agent 聊天 → 不随聊天下线 |
 | `aiRuntime/runtimes/dsh/**` | DeepSeek Harness runtime（CodeCli 管理页 `useDeepSeekHarnessController` 依赖） |
 
@@ -151,7 +151,7 @@ yuna `aiRuntime/ide/browser/playwrightTool.ts` 现支持 16 个 action：
 | `page_drag_element` | — | ❌ **缺 1**：需在 `playwrightTool.ts` 补 `drag` action（可复用 `humanizedActions.ts` 的 mouse.down/up 序列能力，0.5~1 天含测试） |
 | `page_handle_dialog` | — | ❌ **缺 2**：需补 `dialog` action（accept/dismiss，需接 `page.on('dialog')`，0.5~1 天含测试） |
 
-> **G3 删除前置**：上述 2 个 action 未补齐前，**不得删除** `agents/edge/edgePlaywright/tools/**`。
+> **G3 删除前置（P4-7 已满足）**：`drag` / `dialog` 已由 yuna `ide/browser/playwrightTool` 补齐并通过行为测试（`playwrightTool.dragDialog.test.ts` / `playwrightTool.dialogQueue.test.ts`），`agents/edge/edgePlaywright/tools/**` 已删除。
 
 ### 8.5 13 管理页的处置口径
 

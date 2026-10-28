@@ -67,7 +67,7 @@ describe('extractFeatureTurnInput 信封提取', () => {
   });
 
   it('智能体身份上下文（agentId/agentType）原样提取', () => {
-    const context = { agentId: 'custom:reviewer', agentType: 'claudeCode' } as const;
+    const context = { agentId: 'custom:reviewer', agentType: 'dsh' } as const;
     expect(extractFeatureTurnInput({ featureType: 'app', featureContext: context })).toEqual({
       ok: true,
       value: { featureType: 'app', featureContext: context },
@@ -260,20 +260,20 @@ describe('buildFeatureTurnContextBlock 轮次上下文块', () => {
       featureType: 'app',
       featureContext: {
         agentId: 'custom:reviewer',
-        agentType: 'claudeCode',
+        agentType: 'dsh',
         quickActions: ['解释'],
       },
     });
     expect(block).toContain('解释');
     expect(block).not.toContain('custom:reviewer');
-    expect(block).not.toContain('claudeCode');
+    expect(block).not.toContain('dsh');
   });
 
   it('仅含智能体身份时不注入空上下文块', () => {
     expect(
       buildFeatureTurnContextBlock({
         featureType: 'app',
-        featureContext: { agentId: 'custom:reviewer', agentType: 'claudeCode' },
+        featureContext: { agentId: 'custom:reviewer', agentType: 'dsh' },
       }),
     ).toBeNull();
   });

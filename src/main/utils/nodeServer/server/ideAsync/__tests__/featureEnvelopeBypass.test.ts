@@ -145,7 +145,7 @@ describe('chat:send 智能体身份透传', () => {
           threadId,
           text: '以智能体身份回答',
           featureType: 'app',
-          featureContext: { agentId: 'custom:reviewer', agentType: 'claudeCode' },
+          featureContext: { agentId: 'custom:reviewer', agentType: 'dsh' },
         },
       ]),
     );
@@ -155,10 +155,10 @@ describe('chat:send 智能体身份透传', () => {
     expect(options.featureType).toBe('app');
     expect(options.featureContext).toEqual({
       agentId: 'custom:reviewer',
-      agentType: 'claudeCode',
+      agentType: 'dsh',
     });
     expect(options.agentId).toBe('custom:reviewer');
-    expect(options.agentType).toBe('claudeCode');
+    expect(options.agentType).toBe('dsh');
   });
 
   it('无智能体身份时轮次选项不带 agent 字段', async () => {
@@ -180,7 +180,7 @@ describe('chat:send 智能体身份透传', () => {
           featureContext: {
             mode: 'resident',
             agentId: 'custom:reviewer',
-            agentType: 'claudeCode',
+            agentType: 'dsh',
           },
         },
       ]),

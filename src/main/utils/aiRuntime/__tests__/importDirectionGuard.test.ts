@@ -1,5 +1,5 @@
 // info 主进程保留模块方向性 import 守卫
-// info 目的：防止保留模块反向依赖 Claude Code 驱动类型或已删除的旧域 Feature Agent，保证 P4 删除可收敛
+// info 目的：防止保留模块反向依赖已删除的运行时驱动或旧域 Feature Agent，保证 P4 删除可收敛
 
 import fs from 'fs';
 import path from 'path';
@@ -15,11 +15,7 @@ const RETAINED_MODULE_PATHS = [
   'utils/aiRuntime/runtimes/dsh',
   'utils/aiRuntime/codeCli',
   'utils/aiRuntime/agents/edge/types.ts',
-  'utils/aiRuntime/agents/edge/edgePlaywright/types.ts',
-  'utils/aiRuntime/agents/edge/edgePlaywright/edgePlaywrightService.ts',
-  'utils/aiRuntime/agents/edge/edgePlaywright/edgePrepareStep.ts',
-  'utils/aiRuntime/agents/edge/edgePlaywright/edgePlaywrightWire.ts',
-  'utils/aiRuntime/agents/edge/edgePlaywright/edgeSession.ts',
+  'utils/aiRuntime/agents/edge/edgePlaywright',
   'utils/aiRuntime/core/promptAssembler.ts',
   'utils/aiRuntime/core/chatStreamAdapter.ts',
   'utils/aiRuntime/agents/subagents/subagentTurnSetup.ts',
@@ -31,8 +27,9 @@ const RETAINED_MODULE_PATHS = [
   'utils/nodeServer/server/desktop/ai/skills.ts',
 ];
 
-// info G2 已删除的旧域 Agent / 旧 Edge 流装配面（相对 src/main）
+// info G1/G2 已删除的运行时驱动、旧域 Agent / 旧 Edge 流装配面（相对 src/main）
 const DELETED_MODULE_PATHS = [
+  'utils/aiRuntime/runtimes/claudeCode',
   'utils/aiRuntime/agents/AppAiAgent.ts',
   'utils/aiRuntime/agents/DesktopAiAgent.ts',
   'utils/aiRuntime/agents/EdgeAiAgent.ts',
@@ -55,11 +52,25 @@ const DELETED_MODULE_PATHS = [
   'utils/nodeServer/server/edge/ai/sessions.ts',
   'utils/nodeServer/server/edge/ai/messages.ts',
   'utils/nodeServer/router/ai/stream.ts',
+  'utils/aiRuntime/agents/edge/edgePlaywright/tools',
+  'utils/aiRuntime/agents/edge/edgePlaywright/promptTemplates.ts',
+  'utils/aiRuntime/agents/edge/edgePlaywright/elementContext.ts',
+  'utils/aiRuntime/agents/edge/edgePlaywright/edgePrepareStep.ts',
 ];
 
-// info 禁止的依赖目标（旧驱动类型 / 已删除旧域 Agent / 旧 Edge 流装配）
+// info G3a 已删除的旧 Edge 工具层依赖目标（含底座内相对引用写法）
+const DELETED_EDGE_TOOL_LAYER_IMPORTS = [
+  { label: '旧 Edge 工具层', pattern: /(?:^|\/)edgePlaywright\/tools(?:\/|$)|^\.\/tools(?:\/|$)/ },
+  { label: '旧 Edge 提示模板', pattern: /(?:^|\/)edgePlaywright\/promptTemplates$|^\.\/promptTemplates$/ },
+  { label: '旧 Edge 元素上下文', pattern: /(?:^|\/)edgePlaywright\/elementContext$|^\.\/elementContext$/ },
+  { label: '旧 Edge prepare 层', pattern: /(?:^|\/)edgePlaywright\/edgePrepareStep$|^\.\/edgePrepareStep$/ },
+];
+
+// info 禁止的依赖目标（已删除运行时驱动 / 旧驱动类型 / 已删除旧域 Agent / 旧 Edge 流装配 / 旧 Edge 工具层）
 const FORBIDDEN_IMPORTS = [
-  { label: 'claudeCode/types', pattern: /(?:^|\/)claudeCode\/types$/ },
+  { label: '已删除运行时驱动', pattern: /(?:^|\/)runtimes\/claudeCode(?:\/|$)/ },
+  { label: '已归退的 Agent SDK', pattern: /^@anthropic-ai\/claude-agent-sdk$/ },
+  { label: '旧驱动类型', pattern: /(?:^|\/)claudeCode\/types$/ },
   { label: '旧域 AppAiAgent', pattern: /(?:^|\/)agents\/AppAiAgent$/ },
   { label: '旧域 DesktopAiAgent', pattern: /(?:^|\/)agents\/DesktopAiAgent$/ },
   { label: '旧域 EdgeAiAgent', pattern: /(?:^|\/)agents\/EdgeAiAgent$/ },
@@ -97,6 +108,7 @@ const FORBIDDEN_IMPORTS = [
     label: '旧 Edge 流路由服务',
     pattern: /(?:^|\/)nodeServer\/server\/edge\/ai\/(?:streamChat|streamInspect|skills|sessions|messages)$/,
   },
+  ...DELETED_EDGE_TOOL_LAYER_IMPORTS,
 ];
 
 // info 禁止在保留模块中出现的旧装配类型标识符
@@ -171,14 +183,32 @@ describe('主进程保留模块 import 方向守卫', () => {
     }
   });
 
-  // info 保留模块不得 import claudeCode/types 或已删除旧域模块
-  it('保留模块不得依赖 claudeCode/types 或已删除旧域模块', () => {
+  // info 保留模块不得 import 已删除运行时驱动或已删除旧域模块
+  it('保留模块不得依赖已删除运行时驱动或已删除旧域模块', () => {
     const violations: string[] = [];
     for (const filePath of collectRetainedFiles()) {
       const source = fs.readFileSync(filePath, 'utf8');
       const relativeFile = path.relative(MAIN_ROOT, filePath).replace(/\\/g, '/');
       for (const specifier of extractSpecifiers(source)) {
         for (const forbidden of FORBIDDEN_IMPORTS) {
+          if (forbidden.pattern.test(specifier)) {
+            violations.push(`${relativeFile} -> ${specifier}（${forbidden.label}）`);
+          }
+        }
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
+
+  // info G3a：保留浏览器底座不得反向引用已删除的旧 Edge 工具层
+  it('保留浏览器底座不得引用已删除的旧 Edge 工具层', () => {
+    const violations: string[] = [];
+    for (const filePath of collectRetainedFiles()) {
+      const source = fs.readFileSync(filePath, 'utf8');
+      const relativeFile = path.relative(MAIN_ROOT, filePath).replace(/\\/g, '/');
+      for (const specifier of extractSpecifiers(source)) {
+        for (const forbidden of DELETED_EDGE_TOOL_LAYER_IMPORTS) {
           if (forbidden.pattern.test(specifier)) {
             violations.push(`${relativeFile} -> ${specifier}（${forbidden.label}）`);
           }
@@ -205,8 +235,8 @@ describe('主进程保留模块 import 方向守卫', () => {
     expect(violations).toEqual([]);
   });
 
-  // info G2 删除面必须保持删除，防止旧装配文件回流
-  it('旧域 Agent 与旧 Edge 流装配文件保持删除', () => {
+  // info G1/G2/G3a 删除面必须保持删除，防止旧驱动、旧装配与旧工具层文件回流
+  it('旧运行时驱动、旧域 Agent、旧 Edge 流装配与旧 Edge 工具层文件保持删除', () => {
     const existing = DELETED_MODULE_PATHS.filter((relativePath) =>
       fs.existsSync(path.join(MAIN_ROOT, relativePath)),
     );

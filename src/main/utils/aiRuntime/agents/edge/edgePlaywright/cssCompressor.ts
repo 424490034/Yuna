@@ -1,7 +1,7 @@
 // info cssCompressor 纯函数：将 CDP CSS matched styles 的 cssText 压缩为面向 LLM 的紧凑表达。
 // info browserView cssHelpers 的表达式与注释规范，含 box 简写 1-4 值合并、
 // info 全零默认值丢弃、background 折叠、border 四边统一合并、var(--x) 收集、UA 值标注、可继承属性过滤。
-// info 本文件为纯函数、无副作用，供 elementContext/Task 15 做样式压缩与调用。
+// info 本文件为纯函数、无副作用，供元素检查做样式压缩与调用。
 
 // ---------------------------------------------------------------------------
 // info 常量
