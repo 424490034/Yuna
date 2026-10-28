@@ -1,5 +1,5 @@
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
-import type { SettingsNavId } from '../types/settingsNav';
+import type { SettingsNavRequest } from '../types/settingsNav';
 import type { EditorSettings } from '../components/editor/EditorSettingsPanel';
 import { defaultEditorSettings, migrateEditorSettingsOnLoad } from '../components/editor/EditorSettingsPanel';
 import {
@@ -205,7 +205,8 @@ export function useSettings(
 
 	// ── Settings page UI ──
 	const [settingsPageOpen, setSettingsPageOpen] = useState(false);
-	const [settingsInitialNav, setSettingsInitialNav] = useState<SettingsNavId>('general');
+	// info 设置页初始导航请求（旧导航 id 经 SettingsPage 内重定向映射解析）
+	const [settingsInitialNav, setSettingsInitialNav] = useState<SettingsNavRequest>('general');
 	const [settingsOpenPending, startSettingsOpenTransition] = useTransition();
 
 	// info 磁盘命令（.yuna/commands/*.md 项目级+用户级；并入命令清单，设置域同名优先）
@@ -400,7 +401,8 @@ export function useSettings(
 	);
 
 	// ── Callbacks ──
-	const openSettingsPage = useCallback((nav: SettingsNavId) => {
+	/** 打开设置页（nav 可为新导航 id 或旧导航 id，重定向在设置页内解析） */
+	const openSettingsPage = useCallback((nav: SettingsNavRequest) => {
 		startSettingsOpenTransition(() => {
 			setSettingsInitialNav(nav);
 			setSettingsPageOpen(true);

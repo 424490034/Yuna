@@ -49,7 +49,8 @@ export interface IdeUsageEvent {
 }
 
 /** 用量事件保留上限（超出淘汰最旧） */
-export const MAX_USAGE_EVENTS = 20000;
+// info 事件滚动上限（降低淘汰导致的 rollup 失真）；仅模块内使用，不导出（导出面收敛，且规避打包器跨 chunk 符号异常）
+const MAX_USAGE_EVENTS = 20000;
 
 /** 用量保留天数（30 天裁剪） */
 const USAGE_RETENTION_DAYS = 30;

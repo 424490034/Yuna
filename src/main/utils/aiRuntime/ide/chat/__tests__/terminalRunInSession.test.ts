@@ -163,6 +163,7 @@ describe('terminal run 会话内执行', () => {
 		terminalMock.setTerminalSessionCwd.mockClear();
 	});
 
+	// info 全量套件并行时 pty 会话子进程易超 5s 默认预算，放宽到 20s
 	it('传入 session_id 时在该会话内执行并返回退出码', async () => {
 		const set = (await buildIdeToolSet(
 			'/w',
@@ -177,7 +178,7 @@ describe('terminal run 会话内执行', () => {
 		expect(terminalMock.observeSession).toHaveBeenCalledWith('sess-x', expect.any(Function));
 		expect(terminalMock.writeTerminalLine).toHaveBeenCalled();
 		expect(out).toContain('exit_code=');
-	});
+	}, 20_000);
 
 	it('会话不存在时明确报错', async () => {
 		const set = (await buildIdeToolSet(

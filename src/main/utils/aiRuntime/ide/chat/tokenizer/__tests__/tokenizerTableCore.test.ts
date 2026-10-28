@@ -95,12 +95,10 @@ describe('listTokenizerTableEntries · 表清单', () => {
     }
   });
 
-  it('构建脚本与运行时表清单保持一致', () => {
+  it('构建脚本从词表资源核心解析表清单（单一事实来源）', () => {
     const script = readFileSync(BUILD_SCRIPT_PATH, 'utf-8');
-    for (const entry of listTokenizerTableEntries()) {
-      expect(script).toContain(entry.url);
-      expect(script).toContain(entry.fileName);
-    }
+    expect(script).toContain('tokenizerTableRegistryCore.ts');
+    expect(script).toContain('parseTokenizerTableEntriesFromSource');
   });
 });
 

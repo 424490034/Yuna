@@ -2097,6 +2097,8 @@ function attachSubAgentLiveOutput(
       background: true,
       // info 状态随任务收敛：running/waiting_input/completed/failed/stopped 直透，不再依附主轮会话条目
       status: view.status,
+      // info 只读会话标记透传（渲染层只读徽标数据源；普通任务缺省不写字段）
+      ...(view.readOnly === true ? { readOnly: true } : {}),
       // info 输出摘要直透（此前写死空串，快照契约缩水点）
       lastOutputSummary: view.lastOutputSummary,
       lastInputSummary:
@@ -6203,6 +6205,9 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
       const snapshot = readSnapshot();
       writeCurrentId(snapshot, yunaWinId, threadId || null);
       writeSnapshot(snapshot);
+      // info 焦点登记变更定向推送发起窗口：渲染层 currentId 仅在 UI 选择路径更新，
+      // 外部直连（自动化/调试）登记焦点后渲染层无感知，审批卡等门事件会被旧焦点门控丢弃
+      pushIdeChatEvent(yunaWinId, { type: 'threads_focus_changed', threadId });
       return { ok: true };
     }
     // info 发送消息（异步流式，事件经 ide-chat:event 推送）

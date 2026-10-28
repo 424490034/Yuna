@@ -215,7 +215,8 @@ export const DIALECT_PROFILES: Readonly<Record<DialectId, DialectProfile>> = Obj
       ["{'tool_calls'", ']}'],
     ],
   },
-  // info aly 原生形状未知：仅注册标识与探测，协议与泄漏均回落默认声明（follow-up 补形状）
+  // info aly 原生形状未知：保守登记同族通用形状（标签 JSON 族通用调用标记，不虚构专属标记）；
+  // info in-band 重放前由泄漏守卫按已知形状全集探测，实测出原生形状后再替换登记
   aly: {
     id: 'aly',
     catalogOpen: '<tool_catalog>',
@@ -223,6 +224,7 @@ export const DIALECT_PROFILES: Readonly<Record<DialectId, DialectProfile>> = Obj
     callOpen: DIALECT_MARKERS.callOpen,
     callClose: DIALECT_MARKERS.callClose,
     shape: 'attribute-xml',
+    leakMarkers: [['<tool_call>', '</tool_call>']],
   },
 });
 

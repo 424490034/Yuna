@@ -76,6 +76,8 @@ export function registerInTurnRewindExecutor(
 /**
  * 受理轮内回退：登记待执行目标（不落库；先中止当前轮，收敛后由收尾点消费执行）
  *
+ * 同线程重复受理按 last-wins 覆盖（Map.set 后登记者生效），仅最后一次登记目标被执行。
+ *
  * @param threadId 线程 id
  * @param targetMessageId 目标消息 entry id
  * @param yunaWinId 发起窗口 id

@@ -1,4 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import styled from 'styled-components';
+import { Color } from '../../../../styles/Color';
+import { FontSize } from '../../../../styles/FontSize';
+import { Spacing } from '../../../../styles/Spacing';
 import { useI18n } from '../../i18n/I18nContext';
 
 export type ToolApprovalPayload = {
@@ -18,7 +22,8 @@ export type ToolApprovalPayload = {
 
 type Props = {
 	payload: ToolApprovalPayload | null;
-	onAllow: () => void;
+	/** 允许回调（勾选会话范围时携带 scope='session'，主进程记忆后同会话同类操作免审批） */
+	onAllow: (scope?: 'session') => void;
 	onDeny: () => void;
 	title: string;
 	/** 子任务来源副标题（payload.agentId 存在时传入） */
@@ -30,6 +35,21 @@ type Props = {
 	/** 审批卡「始终允许」点击回调（由父级写入工具权限规则后触发 onAllow） */
 	onAllowAlways?: () => void;
 };
+
+// info 会话范围勾选行（勾选后点「允许」携带 scope=session，仅本次会话内同类操作免审批）
+const SessionScopeRow = styled.label<{ $degraded: boolean }>`
+	display: flex;
+	align-items: center;
+	gap: ${Spacing.XS};
+	font-size: ${FontSize.Small};
+	color: ${(props) => (props.$degraded ? Color.TextDesc : Color.TextSecondary)};
+	cursor: ${(props) => (props.$degraded ? 'not-allowed' : 'pointer')};
+
+	input {
+		margin: 0;
+		accent-color: ${Color.Primary};
+	}
+`;
 
 export function ToolApprovalInlineCard({
 	payload,
@@ -45,8 +65,15 @@ export function ToolApprovalInlineCard({
 	const rootRef = useRef<HTMLDivElement>(null);
 	const denyBtnRef = useRef<HTMLButtonElement>(null);
 	const { t } = useI18n();
+	// info 会话范围勾选态（勾选后点「允许」携带 scope=session）
+	const [sessionScope, setSessionScope] = useState(false);
 	// info 降级灰态（快照损坏/上下文缺失）：禁用操作按钮并展示原因提示
 	const degraded = !!payload?.interruptedReason;
+
+	// info 每张新审批卡重置会话范围勾选（逐卡独立决策，不跨卡继承）
+	useEffect(() => {
+		setSessionScope(false);
+	}, [payload]);
 
 	useEffect(() => {
 		if (!payload) {
@@ -111,6 +138,15 @@ export function ToolApprovalInlineCard({
 					<p className="ref-tool-approval-inline-notice">{t('agent.gateRestored')}</p>
 				) : null}
 				<pre className="ref-tool-approval-inline-body">{body}</pre>
+				<SessionScopeRow $degraded={degraded}>
+					<input
+						type="checkbox"
+						checked={sessionScope}
+						disabled={degraded}
+						onChange={(e) => setSessionScope(e.target.checked)}
+					/>
+					<span>{t('agent.toolApproval.allowSessionScope')}</span>
+				</SessionScopeRow>
 				<div className="ref-tool-approval-inline-actions">
 					{allowAlwaysLabel && onAllowAlways ? (
 						<button
@@ -135,7 +171,7 @@ export function ToolApprovalInlineCard({
 						type="button"
 						className="ref-tool-approval-btn ref-tool-approval-btn--allow"
 						disabled={degraded}
-						onClick={onAllow}
+						onClick={() => onAllow(sessionScope ? 'session' : undefined)}
 					>
 						{allowLabel}
 					</button>

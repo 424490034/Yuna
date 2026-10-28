@@ -64,8 +64,8 @@ const TOKENIZER_TABLE_ENTRIES: readonly TokenizerTableEntry[] = [
   {
     family: 'glm',
     fileName: 'glm-tokenizer.json',
-    url: 'https://huggingface.co/THUDM/glm-4.9/resolve/main/tokenizer.json',
-    sha256: '',
+    url: 'https://huggingface.co/zai-org/GLM-4.6/resolve/main/tokenizer.json',
+    sha256: '9340665016419c825c4bdabbcc9acc43b7ca2c68ce142724afa829abb1be5efd',
   },
 ];
 

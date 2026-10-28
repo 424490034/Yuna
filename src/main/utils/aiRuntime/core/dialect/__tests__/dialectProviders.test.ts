@@ -304,6 +304,19 @@ describe('方言探测 · 第二阶段六方言', () => {
     expect(resolveDialectIdForModel('', 'totality-9')).toBe('yuan');
   });
 
+  it('aly 保守登记同族通用形状 leakMarkers（原生形状未知，不虚构标记）', () => {
+    expect(getDialectProfile('aly').leakMarkers).toEqual([['<tool_call>', '</tool_call>']]);
+  });
+
+  it('aly 重放同族通用工具调用标记时整段修复', () => {
+    const text = '前文<tool_call>{"name":"read_file","arguments":{"path":"a.ts"}}</tool_call>后文';
+    expect(repairLeaks(text)).toEqual({
+      text: '前文后文',
+      repaired: true,
+      leakCount: 1,
+    });
+  });
+
   it('同构方言（llama/phi）命中 json-tag 形状全量语义', () => {
     expect(getDialectProfile('llama').shape).toBe('json-tag');
     expect(getDialectProfile('phi').shape).toBe('json-tag');

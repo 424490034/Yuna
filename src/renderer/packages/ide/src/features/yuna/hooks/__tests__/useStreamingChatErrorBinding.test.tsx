@@ -77,6 +77,8 @@ function buildRuntime(options: { threadId: string; nonce?: number }) {
     syncTeamSessionIfDrifted: jest.fn(),
     markThreadUnread: jest.fn(),
     workspaceRoot: null,
+    applyExternalFocus: jest.fn(),
+    recoverPendingInteractions: jest.fn(),
   } as unknown as SubscriptionRuntime;
   return {
     runtime,

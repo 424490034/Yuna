@@ -44,6 +44,8 @@ export interface IdeAgentTaskView {
 	liveOutput?: string;
 	/** 已被墓碑/取代标记（读路径给 superseded 横幅） */
 	superseded?: boolean;
+	/** 只读会话标记（只读聚焦会话任务为 true） */
+	readOnly?: boolean;
 }
 
 /** 子代理记录提供方缝（subAgentCore 适配器实现） */

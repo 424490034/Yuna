@@ -1,0 +1,62 @@
+/**
+ * 工具聚合设置面板：编码 CLI / 语言服务器 两 tab。
+ */
+
+import { Suspense, lazy, useCallback, useState } from 'react';
+import { useI18n } from '../../../i18n';
+import { SettingsTabBody, SettingsTabGroup, type SettingsTabDefinition } from '../settingsTabGroup';
+import { SettingsTabPanel } from '../settingsTabBar.styles';
+import { SettingsPanelSkeleton } from '../SettingsPanelSkeleton';
+
+const SettingsCodeCliPanel = lazy(() =>
+	import('../codeCli/SettingsCodeCliPanel').then((m) => ({ default: m.SettingsCodeCliPanel })),
+);
+const SettingsLanguageServersPanel = lazy(() =>
+	import('../SettingsLanguageServersPanel').then((m) => ({ default: m.SettingsLanguageServersPanel })),
+);
+
+/** 工具聚合面板 tab id */
+export type ToolsSettingsTabId = 'codeCli' | 'languageServers';
+
+/** 面板入参（自 SettingsPage 透传） */
+export interface ToolsSettingsPanelProps {
+	/** 初始 tab（旧导航重定向落点） */
+	initialTab?: ToolsSettingsTabId;
+	/** 渲染进程 shell */
+	shell: NonNullable<Window['yunaShell']> | null;
+}
+
+/**
+ * 工具聚合设置面板
+ */
+export function ToolsSettingsPanel(props: ToolsSettingsPanelProps) {
+	const { t } = useI18n();
+	const [tab, setTab] = useState<ToolsSettingsTabId>(props.initialTab ?? 'codeCli');
+
+	/** 切换 tab */
+	const handleTabChange = useCallback((next: ToolsSettingsTabId) => {
+		setTab(next);
+	}, []);
+
+	/** Tab 文案定义 */
+	const tabs: SettingsTabDefinition<ToolsSettingsTabId>[] = [
+		{ id: 'codeCli', label: t('settings.tab.codeCli') },
+		{ id: 'languageServers', label: t('settings.tab.languageServers') },
+	];
+
+	return (
+		<SettingsTabPanel>
+			<SettingsTabGroup tabs={tabs} active={tab} onChange={handleTabChange} ariaLabel={t('settings.tabsAria')} />
+			<SettingsTabBody hidden={tab !== 'codeCli'}>
+				<Suspense fallback={<SettingsPanelSkeleton />}>
+					<SettingsCodeCliPanel />
+				</Suspense>
+			</SettingsTabBody>
+			<SettingsTabBody hidden={tab !== 'languageServers'}>
+				<Suspense fallback={<SettingsPanelSkeleton />}>
+					<SettingsLanguageServersPanel shell={props.shell} />
+				</Suspense>
+			</SettingsTabBody>
+		</SettingsTabPanel>
+	);
+}
