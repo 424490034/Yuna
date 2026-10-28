@@ -5,6 +5,7 @@
  */
 
 import type { AgentPrepRule, AgentPrepSkill } from './agentMessagePrepCore';
+import { computeCompactTokenLimit } from '../../../../../shared/ai/ideContextWindow';
 
 /** 技能索引字节预算（索引块目录级护栏，防超长 description 列表撑爆前缀） */
 export const SKILLS_INDEX_BUDGET_BYTES = 4 * 1024;
@@ -167,6 +168,45 @@ export function dedupeAlwaysApplyRulesWithSources(
 /** system tokens 保守估算：字节数除 3 向上取整（中文多字节按 UTF-8 占用放大，宁高勿低） */
 export function estimateSystemTokens(totalBytes: number): number {
   return Math.ceil(totalBytes / 3);
+}
+
+// ─── 装配层窗口预算（GAP-5：预防式逃逸「超限即死路」） ───
+
+/** 死路公式：保留区常量（与 ideChatService compactHistoryForModelSend 的 incompressible 判定同源） */
+const INCOMPRESSIBLE_RECENT_KEEP_TOKENS = 20_000;
+/** 死路公式：摘要开销常量（同源） */
+const INCOMPRESSIBLE_SUMMARY_OVERHEAD_TOKENS = 1_000;
+/** system 段占「死路不可达前缀安全上限」的份额（余量留给工具定义，工具预算裁剪另步实施） */
+const SYSTEM_PREFIX_SHARE_RATIO = 0.7;
+
+/**
+ * system 提示窗口派生 token 预算（装配层预防，逃逸超限死路）。
+ *
+ * 死路公式（compactHistoryForModelSend）：前缀 P + min(RECENT, 0.4·limit) + SUMMARY > limit 即不可压缩。
+ * 反推「死路不可达」的前缀安全上限 P_safe = limit − min(RECENT, 0.4·limit) − SUMMARY；
+ * 再取 system 应占份额（其余留给工具定义），使 system 段不至独占前缀。
+ * limit 与死路判定同源（computeCompactTokenLimit 同参），预算恰好贴合阈值不至死路。
+ *
+ * @param contextWindowTokens 模型上下文窗口（缺省/非正数返回 undefined，调用方回退固定预算）
+ * @param maxOutputTokens 输出上限（透传 computeCompactTokenLimit，与死路判定同参）
+ * @returns system 段 token 预算；窗口未知时 undefined
+ */
+export function resolveSystemPromptTokenBudget(
+  contextWindowTokens?: number,
+  maxOutputTokens?: number,
+): number | undefined {
+  if (!contextWindowTokens || contextWindowTokens <= 0) {
+    return undefined;
+  }
+  const limit = computeCompactTokenLimit(contextWindowTokens, maxOutputTokens);
+  const recent = Math.min(INCOMPRESSIBLE_RECENT_KEEP_TOKENS, Math.floor(limit * 0.4));
+  const prefixSafe = Math.max(0, limit - recent - INCOMPRESSIBLE_SUMMARY_OVERHEAD_TOKENS);
+  return Math.max(0, Math.floor(prefixSafe * SYSTEM_PREFIX_SHARE_RATIO));
+}
+
+/** system token 预算 → 字节预算（estimateSystemTokens 的逆；字节/3 口径） */
+export function systemTokenBudgetToBytes(tokenBudget: number): number {
+  return tokenBudget * 3;
 }
 
 /** 预算告警比例阈值（预留对话历史与输出空间） */

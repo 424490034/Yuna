@@ -16,6 +16,8 @@ import {
   buildContextBudgetNotice,
   isUsageBackedOverflow,
   CONTEXT_BUDGET_WARN_RATIO,
+  resolveSystemPromptTokenBudget,
+  systemTokenBudgetToBytes,
 } from '../chat/systemPromptGovernanceCore';
 import type { AgentPrepRule } from '../chat/agentMessagePrepCore';
 
@@ -167,5 +169,45 @@ describe('dedupeAppendedBlocksAgainstBase 追加块相对基准去重', () => {
 
   it('空白折叠后视为相同段落', () => {
     expect(dedupeAppendedBlocksAgainstBase('alpha   beta', 'alpha beta')).toBe('');
+  });
+});
+
+// ─── GAP-5 装配层窗口预算（预防超限死路） ───
+describe('resolveSystemPromptTokenBudget（窗口派生 system 预算）', () => {
+  it('窗口缺省/非正数返回 undefined（调用方回退固定预算）', () => {
+    expect(resolveSystemPromptTokenBudget(undefined)).toBeUndefined();
+    expect(resolveSystemPromptTokenBudget(0)).toBeUndefined();
+    expect(resolveSystemPromptTokenBudget(-1)).toBeUndefined();
+  });
+
+  it('窗口已知返回正数预算（死路不可达的前缀安全上限 × system 份额）', () => {
+    const budget = resolveSystemPromptTokenBudget(200_000);
+    expect(budget).toBeDefined();
+    expect(budget!).toBeGreaterThan(0);
+    // system 份额 ≤ 前缀安全上限（0.7），预算不应超过窗口本身
+    expect(budget!).toBeLessThan(200_000);
+  });
+
+  it('预算恒满足死路不可达条件（system 段 ≤ 前缀安全上限，份额 0.7 < 1）', () => {
+    // 对若干窗口验证：0.7×prefixSafe ≤ prefixSafe = limit − min(20000,0.4limit) − 1000
+    for (const window of [16_000, 32_000, 128_000, 200_000]) {
+      const budget = resolveSystemPromptTokenBudget(window);
+      expect(budget!).toBeGreaterThanOrEqual(0);
+      // 预算 = floor(prefixSafe × 0.7) ≤ prefixSafe（数学上 0.7 < 1 保证）
+      // prefixSafe = limit − min(20000, 0.4limit) − 1000 ≥ 0 时预算非负
+      expect(budget!).toBeLessThanOrEqual(window);
+    }
+  });
+
+  it('小窗口预算随窗口收紧（预防小窗死路）', () => {
+    const small = resolveSystemPromptTokenBudget(16_000)!;
+    const large = resolveSystemPromptTokenBudget(200_000)!;
+    expect(small).toBeLessThan(large);
+  });
+
+  it('systemTokenBudgetToBytes 为 token 预算 ×3（estimateSystemTokens 逆）', () => {
+    expect(systemTokenBudgetToBytes(1000)).toBe(3000);
+    // 与 estimateSystemTokens 同口径：bytes/3 上取整 ≈ tokens
+    expect(estimateSystemTokens(systemTokenBudgetToBytes(1000))).toBe(1000);
   });
 });
