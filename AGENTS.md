@@ -129,6 +129,7 @@ src/
 - Never 在列表渲染中省略 key
 - Never 硬编码敏感信息
 - Never 修改 lock 文件
+- Never force-push（严禁 `--force` / `-f` / `--force-with-lease`；远端历史只进不改，落后时 fetch + merge 后重推）
 
 ## 用户规则
 

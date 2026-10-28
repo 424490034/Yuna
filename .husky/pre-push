@@ -9,6 +9,19 @@
 # 确保 PATH 包含 pnpm 所在目录
 export PATH="$HOME/.npm-global/bin:$HOME/AppData/Local/pnpm:$PATH:/usr/local/bin"
 
+# 严禁 force-push：非快进推送（远端 ref 已存在且本地不含其历史）直接拒绝
+# 规则见 docs/rules/branch.md 第七章；正确做法：git fetch all && git merge all/<分支> 后重推
+while read -r local_ref local_sha remote_ref remote_sha; do
+  # 本地全零 = 删除远端分支；远端全零 = 新建远端分支：均不属历史改写，放行
+  case "$local_sha" in *[!0]*) ;; *) continue ;; esac
+  case "$remote_sha" in *[!0]*) ;; *) continue ;; esac
+  if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" >/dev/null 2>&1; then
+    echo "[pre-push] 严禁 force-push：$local_ref → $remote_ref 为非快进推送（会改写远端历史），已拒绝。"
+    echo "[pre-push] 正确做法：git fetch all && git merge all/${local_ref#refs/heads/} 解冲突后重新 push（禁用 --force / --force-with-lease）。"
+    exit 1
+  fi
+done
+
 echo "[pre-push] 执行全量门禁校验（typecheck 串行 + rules 全量）..."
 
 pnpm run check:push
