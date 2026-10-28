@@ -83,7 +83,9 @@ export function isCacheControlRejectionError(error: unknown): boolean {
  * 消息断点索引选择（纯函数，升序返回，至多 messageBudget 个；system/tool 断点由调用方另计）：
  * 优先级 1 尾部候选：最后一条非 assistant 消息（本轮新 user/tool_result，写入下轮缓存条目）；
  * 优先级 2 最新 decimation 锚点：第 interval 倍数的 user turn 起始消息（达标时入选，长会话稳定锚点）；
- * 优先级 3 stable-prefix 主断点：倒数第二条非 assistant（仅一条时取它本身）。
+ * 优先级 3 stable-prefix 主断点：倒数第二条非 assistant（仅一条时取它本身）；
+ *   尾部注入区形态（末条 user 且其前最近非 user 为 tool，steering/hook 逐 step 重注入）下改为
+ *   取注入区前最近的边界 user——该位置跨 step 不迁移，滚动命中链不因注入区迁移断裂。
  * 按优先级去重取前 budget 个后升序输出；assistant 消息永不承载。
  */
 export function selectCacheBreakpointIndexes(
@@ -112,9 +114,36 @@ export function selectCacheBreakpointIndexes(
   }
   // info 尾部候选（本轮新 user/tool_result）
   const tail = nonAssistant[nonAssistant.length - 1];
-  // info stable-prefix：尾部前第二条非 assistant（仅一条时取它本身）
-  const stablePrefix =
-    nonAssistant.length >= 2 ? nonAssistant[nonAssistant.length - 2] : tail;
+  // info 尾部注入区形态判定：末条为 user 且其前最近一条非 user 消息是 tool——
+  // info 轮内注入（steer/后台结果/旁注等）逐 step 重注入并随新工具结果后移的典型形态
+  let injectionTail = false;
+  if (messages[messages.length - 1]?.role === 'user') {
+    for (let i = messages.length - 2; i >= 0; i -= 1) {
+      const role = messages[i].role;
+      if (role === 'user') {
+        continue;
+      }
+      injectionTail = role === 'tool';
+      break;
+    }
+  }
+  // info 默认 stable-prefix：尾部前第二条非 assistant（仅一条时取它本身）
+  let stablePrefix = nonAssistant.length >= 2 ? nonAssistant[nonAssistant.length - 2] : tail;
+  if (injectionTail) {
+    // info 注入区不变量锚位：跳过尾部 user 连续段与其前 tool/assistant 连续段后的最近一条 user——
+    // info 该位置在注入活跃期内不随工具结果追加而移动，断点条目可跨 step 续命中；
+    // info 默认候选（本 step 新到达的工具结果）必然没有既有条目可命中（字节本 step 才首次出现）
+    let cursor = messages.length - 1;
+    while (cursor >= 0 && messages[cursor].role === 'user') {
+      cursor -= 1;
+    }
+    while (cursor >= 0 && (messages[cursor].role === 'tool' || messages[cursor].role === 'assistant')) {
+      cursor -= 1;
+    }
+    if (cursor >= 0 && messages[cursor].role === 'user') {
+      stablePrefix = cursor;
+    }
+  }
   // info 最新 decimation 锚点：已达标 turn 数（向下取整到 interval 倍数）对应的最新一个起始消息
   const reached = userTurnStarts.length - (userTurnStarts.length % interval);
   const anchor = reached >= interval ? userTurnStarts[reached - 1] : undefined;
