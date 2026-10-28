@@ -1087,7 +1087,7 @@ class McpClientRuntimeClass {
       onprogress: (progress: Progress) => {
         // info 计算进度比率（0-1）；total 缺失/为 0 时分母退化 + clamp 防越界（total 可靠时恒 ≤1）
         const ratio = Math.min(1, Math.max(0, progress.progress / (progress.total || 1)));
-        // info 通知调用方回调（如 StreamManager；逐帧可达，不受节流影响）
+        // info 通知调用方回调（如流式执行链；逐帧可达，不受节流影响）
         try {
           onProgress?.(ratio);
         } catch (error) {

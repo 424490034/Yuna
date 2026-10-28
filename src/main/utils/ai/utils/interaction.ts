@@ -36,10 +36,10 @@ function getAIInteractionContext(): AIInteractionContext | undefined {
   return aiInteractionContextStorage.getStore();
 }
 
-// info tool-exec 进度广播上下文（新版 FeatureAgent 链路用，替代旧版 WebContents sender）
-// info 由 FeatureAgent chat() 注入，工具 emit 时读取，经 StreamManager 旁路广播（与 token-usage 同模式）
+// info tool-exec 进度广播上下文（流式执行链注入，替代旧版 WebContents sender）
+// info 由流式执行链注入，工具 emit 时读取，经流式旁路广播（与 token-usage 同模式）
 type ToolExecStreamContext = {
-  // info StreamManager 实例（结构类型，避免跨层 import 运行时依赖）
+  // info 流式执行器实例（结构类型，避免跨层 import 运行时依赖）
   streamManager: {
     broadcastChunk: (
       topicId: string,
@@ -55,7 +55,7 @@ type ToolExecStreamContext = {
 
 const toolExecStreamStorage = new AsyncLocalStorage<ToolExecStreamContext>();
 
-// info 注入 tool-exec StreamManager 上下文（FeatureAgent chat() 包裹对话流程时调用）
+// info 注入 tool-exec 流式执行器上下文（流式执行链包裹对话流程时调用）
 // info 泛型 T 支持 Promise 与 AsyncGenerator（chat() 用后者包裹流式消费，让工具 execute 时 context 保持）
 export function runWithToolExecStreamContext<T>(
   context: ToolExecStreamContext,
@@ -139,7 +139,7 @@ type AIToolExecStreamEvent =
     };
 
 function safeSendToolExecEvent(payload: AIToolExecStreamEvent): void {
-  // info 新版 FeatureAgent 链路：走 StreamManager 旁路广播（与 token-usage 同模式）
+  // info 流式执行链：走旁路广播（与 token-usage 同模式）
   const streamContext = getToolExecStreamContext();
   if (streamContext) {
     const chunk = toolExecEventToChunk(payload);

@@ -55,21 +55,9 @@ export type {
   ApprovalCheckResult,
 } from './isApprovalGated';
 
-// info F36 审批模块导出
+// info F36 审批模块导出（仅保留 yuna 与工具注册仍在使用的审批件）
 export { ToolPolicySnapshot } from './ToolPolicySnapshot';
 export { ToolApprovalRegistry } from './ToolApprovalRegistry';
-export {
-  continueConversation,
-  buildContinueMessageFromDecision,
-} from './continueConversation';
-export type { ContinueConversationParams } from './continueConversation';
-export { handleStreamCompletion } from './approvalCompletionHandler';
-export type { StreamCompletionResult } from './approvalCompletionHandler';
-export { consumeStream } from './streamConsumer';
-export type {
-  ConsumeStreamOptions,
-  ConsumeStreamResult,
-} from './streamConsumer';
 
 import { ToolPolicySnapshot } from './ToolPolicySnapshot';
 import { ToolApprovalRegistry } from './ToolApprovalRegistry';

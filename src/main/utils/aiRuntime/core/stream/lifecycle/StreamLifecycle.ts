@@ -5,7 +5,7 @@
 import type { ActiveStream } from '../types';
 
 // info 流生命周期接口 - 固定点策略钩子
-// info StreamManager 据此决定广播 / 清理 / attach 行为，避免分支散落
+// info 流式执行链据此决定广播 / 清理 / attach 行为，避免分支散落
 export interface StreamLifecycle {
   // info 策略名称（chat / prompt）
   readonly name: string;

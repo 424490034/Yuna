@@ -16,7 +16,7 @@
 | G2 | `server/edge/ai/{streamChat,streamInspect,skills,sessions,messages}` | 已删除 | 仅剩 `intent.ts` / `bookmarkMeta.ts` |
 | G3a | `edgePlaywright/tools/**`（10 工具 + types）、`promptTemplates.ts`、`elementContext.ts`、`edgePrepareStep.ts` | 已删除（工作区未提交） | `git status` 显示 18 个 D；`callerToolResolver.ts` 已摘除 edge 工具池 |
 | G3a | `edgeAgentBuildUserMessage.test.ts`、`pageOpenTool.test.ts`、`elementContext.test.ts` | 已删除 | 随工具层退场 |
-| G3b | `core/stream` 执行链、`core/tools` 旧链路 | 待删除 | `StreamManager.ts` refs=8；`core/tools/index.ts` 仍导出 4 个旧文件 |
+| G3b | `core/stream` 执行链、`core/tools` 旧链路 | 已删除（工作区未提交） | `core/stream` 仅保留 `types` / `finalMessageAccumulator` / `StreamBuffer` / `lifecycle`；`core/tools` 旧链路 4 文件已删且 barrel 已摘除 |
 | G4 | `aiRuntime/mastra/**`、`agents/subagents/mastra*` | 已删除 | 目录不存在 |
 | 会话 | `aiRuntime/agentSession/**`、featureAgent 路由 | 已删除 | commit `01d7417a` |
 | 渠道 | legacy 单轮链路（`ChannelSessionMapper` / `agentSessionRuntimeService` / 线程模式分叉） | 已删除 | commit `3cb069a9`；`legacyChannelChain.test.ts` 守护 |
@@ -153,13 +153,13 @@ CI 中执行 `tsx scripts/ai-retirement/importGraphCheck.ts`，将生成结果�
 | --- | --- | ---: | --- |
 | G1（已删） | `runtimes/claudeCode/__tests__/*.test.ts` | 23 | 随驱动目录删除 |
 | G3a（已删） | `edgePlaywright/tools/pageOpenTool.test.ts`、`edgePlaywright/elementContext.test.ts`、`agents/edge/__tests__/edgeAgentBuildUserMessage.test.ts` | 3 | 随工具层删除 |
-| G3b（待删） | `core/stream/__tests__/StreamManager.{test,lifecycle,steer,p2,approvalIdle}.test.ts` | 5 | 随 StreamManager 删除 |
-| G3b（待删） | `core/stream/__tests__/{turnSpanAttributes,compactReplay}.test.ts` | 2 | 随执行链 / compactReplay 删除 |
-| G3b（待删） | `core/stream/context/__tests__/ChatContextProvider.advancedFields.test.ts` | 1 | 随 Provider 删除 |
-| G3b（待删） | `core/stream/listeners/__tests__/{IpcWebContentsListener,TraceFlushListener}.test.ts` | 2 | 随监听器删除 |
-| G3b（待删） | `core/tools/__tests__/{approvalCompletionHandler,toolExecutor}.test.ts` | 2 | 随旧链路删除 |
+| G3b（已删） | `core/stream/__tests__/StreamManager.{test,lifecycle,steer,p2,approvalIdle}.test.ts` | 5 | 随 StreamManager 删除 |
+| G3b（已删） | `core/stream/__tests__/{turnSpanAttributes,compactReplay}.test.ts` | 2 | 随执行链 / compactReplay 删除 |
+| G3b（已删） | `core/stream/context/__tests__/ChatContextProvider.advancedFields.test.ts` | 1 | 随 Provider 删除 |
+| G3b（已删） | `core/stream/listeners/__tests__/{IpcWebContentsListener,TraceFlushListener}.test.ts` | 2 | 随监听器删除 |
+| G3b（已删） | `core/tools/__tests__/{approvalCompletionHandler,toolExecutor}.test.ts` | 2 | 随旧链路删除 |
 
-合计：已删 26，待删 12。
+合计：已删 38，待删 0。
 
 ### 4.2 需改造后保留
 

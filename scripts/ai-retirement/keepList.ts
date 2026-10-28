@@ -72,11 +72,40 @@ export const KEEP_LIST: KeepEntry[] = [
     paths: [
       `${RUNTIME}/core/session`,
       `${RUNTIME}/core/sessionManager.ts`,
-      `${RUNTIME}/core/tools`,
       `${RUNTIME}/core/types`,
-      `${RUNTIME}/core/chatStreamAdapter.ts`,
+      `${RUNTIME}/core/toolAdapter.ts`,
+      `${RUNTIME}/core/prepareRuntime.ts`,
+      `${RUNTIME}/core/AiRuntimeCore.ts`,
       `${RUNTIME}/core/memory`,
       `${RUNTIME}/skills`,
+    ],
+  },
+  {
+    // yuna 与 Edge 共用的 SSE 流适配器
+    id: 'core/chatStreamAdapter.ts',
+    paths: [`${RUNTIME}/core/chatStreamAdapter.ts`],
+  },
+  {
+    // core/tools 保留子集：工具注册、审批件与元工具，旧执行链路已退役
+    id: 'core/tools 保留子集',
+    paths: [
+      `${RUNTIME}/core/tools/index.ts`,
+      `${RUNTIME}/core/tools/types.ts`,
+      `${RUNTIME}/core/tools/ToolRegistry.ts`,
+      `${RUNTIME}/core/tools/ToolPolicySnapshot.ts`,
+      `${RUNTIME}/core/tools/ToolApprovalRegistry.ts`,
+      `${RUNTIME}/core/tools/approvalSessionMemory.ts`,
+      `${RUNTIME}/core/tools/approvalWaiter.ts`,
+      `${RUNTIME}/core/tools/approvalPolicyStore.ts`,
+      `${RUNTIME}/core/tools/isApprovalGated.ts`,
+      `${RUNTIME}/core/tools/registerLegacyTools.ts`,
+      `${RUNTIME}/core/tools/repairToolCall.ts`,
+      `${RUNTIME}/core/tools/generateImageTool.ts`,
+      `${RUNTIME}/core/tools/painting.ts`,
+      `${RUNTIME}/core/tools/builtins`,
+      `${RUNTIME}/core/tools/mcp`,
+      `${RUNTIME}/core/tools/meta`,
+      `${RUNTIME}/core/tools/exposition`,
     ],
   },
   {
@@ -88,7 +117,15 @@ export const KEEP_LIST: KeepEntry[] = [
     // 被多处纯类型引用的流式类型定义
     id: 'core/stream/types.ts',
     paths: [`${RUNTIME}/core/stream/types.ts`],
-    allowZeroRefs: true,
+  },
+  {
+    // 流式类型的传递依赖：终态累积、环形缓冲与生命周期纯类型
+    id: 'core/stream 类型传递依赖',
+    paths: [
+      `${RUNTIME}/core/stream/finalMessageAccumulator.ts`,
+      `${RUNTIME}/core/stream/StreamBuffer.ts`,
+      `${RUNTIME}/core/stream/lifecycle/StreamLifecycle.ts`,
+    ],
   },
   {
     // Edge 浏览器的 IPC 宿主底座
@@ -157,9 +194,29 @@ export const KEEP_LIST: KeepEntry[] = [
     paths: [`${RUNTIME}/core/promptAssembler.ts`],
   },
   {
-    // 降级冻结：工具执行器
-    id: 'core/tools/toolExecutor.ts',
-    paths: [`${RUNTIME}/core/tools/toolExecutor.ts`],
+    // 运行时驱动抽象、注册表与共享事件工具
+    id: 'runtimes/core',
+    paths: [
+      `${RUNTIME}/runtimes/types.ts`,
+      `${RUNTIME}/runtimes/registry.ts`,
+      `${RUNTIME}/runtimes/shared`,
+    ],
+  },
+  {
+    // 子代理与终端工具池共用基础
+    id: 'agents/shared/baseTools.ts',
+    paths: [`${RUNTIME}/agents/shared/baseTools.ts`],
+  },
+  {
+    // callerToolResolver 依赖的终端工具池
+    id: 'agents/terminal/terminalTools.ts',
+    paths: [`${RUNTIME}/agents/terminal/terminalTools.ts`],
+  },
+  {
+    // 定时任务历史数据保留（执行链路已退役，零引用属预期）
+    id: 'scheduledTask store',
+    paths: ['src/main/utils/nodeServer/store/ai/scheduledTask.ts'],
+    allowZeroRefs: true,
   },
   {
     // G2 保留：Edge 非聊天共享类型与技能过滤

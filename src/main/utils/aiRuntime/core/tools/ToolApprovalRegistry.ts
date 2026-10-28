@@ -52,7 +52,7 @@ export class ToolApprovalRegistry {
 
   // info 分发审批决策（resolve 对应 Promise）
   // info 同一 approvalId 只能 dispatch 一次，后续调用返回 false
-  // info 单路径设计：approvalCompletionHandler 注册条目 → resolve 注册的 Promise
+  // info 单路径设计：注册审批条目 → resolve 注册的 Promise
   // info 注：needsApproval 已采用 AI SDK v6 语义（返回 boolean 立即决策），不再有 FIFO 队列需要 resolve
   dispatch(approvalId: string, decision: DispatchDecision): boolean {
     // info 防止重复 dispatch
@@ -83,7 +83,7 @@ export class ToolApprovalRegistry {
       this.timeouts.delete(approvalId);
     }
 
-    // info resolve 注册的 Promise（通知 handleStreamCompletion / continueConversation 路径）
+    // info resolve 注册的 Promise（通知审批等待器 / 注册表调用方）
     const result: PermissionResult = {
       approved: decision.approved,
       reason: decision.reason,

@@ -27,7 +27,7 @@ export type PersistFailureHandler = (event: {
 }) => void;
 
 // info PersistenceListener：将 F15 StreamListener 事件转换为持久化操作
-// info 注册为 StreamManager 的 StreamListener，在流事件触发时更新消息状态
+// info 注册为流式执行链的 StreamListener，在流事件触发时更新消息状态
 export class PersistenceListener implements StreamListener {
   // info 唯一标识
   readonly id: string;
@@ -445,7 +445,7 @@ export class PersistenceListener implements StreamListener {
 
   // info M8: 持久化失败兜底 — 调用 backend.markMessagesError 标记占位符为 error 状态
   // info 标记错误链路
-  // info 然后调用 failureHandler 回调通知上层（路由到 StreamManager.broadcastTopicError）
+  // info 然后调用 failureHandler 回调通知上层（路由到流式错误广播）
   // info 修正 live renderer 状态：避免气泡永远显示成功 + 占位符行永远 pending
   private handlePersistFailure(phase: 'update' | 'checkpoint', error: unknown): void {
     aiLogger.error(
@@ -469,7 +469,7 @@ export class PersistenceListener implements StreamListener {
         });
     }
 
-    // info 调用 failureHandler 回调通知上层（路由到 StreamManager.broadcastTopicError）
+    // info 调用 failureHandler 回调通知上层（路由到流式错误广播）
     if (this.failureHandler) {
       try {
         this.failureHandler({

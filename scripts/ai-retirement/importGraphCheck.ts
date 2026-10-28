@@ -173,6 +173,7 @@ function renderReport(result: KeepCheckResult, keepList: KeepEntry[]): string {
     '# 旧 AI 体系退役 import 图基线',
     '',
     '> 覆盖范围：design 8.2 必保项 + 8.3 降级冻结项。',
+    '> 退役阶段：G1-G4 已完成，G3b（旧 core/stream 执行链与 core/tools 旧链路）已退役。',
     '> 扫描范围：`src/**/*.{ts,tsx}`，统计 import / export-from / require / 动态 import 引用。',
     '',
     '## 保留项',
@@ -190,9 +191,9 @@ function renderReport(result: KeepCheckResult, keepList: KeepEntry[]): string {
   else for (const item of result.violations) lines.push(`- \`${item.id}\`：${item.reason}`);
   lines.push('', '## 结论', '');
   if (result.violations.length === 0) {
-    lines.push('可作为 G1-G4 删除前基线（覆盖 design 8.2 + 8.3）：全部保留项存在，且除允许零引用项外均有源码引用。');
+    lines.push('可作为 P4 退役基线（覆盖 design 8.2 + 8.3）：全部保留项存在，且除允许零引用项外均有源码引用。');
   } else {
-    lines.push(`不可作为 G1-G4 删除前基线（覆盖 design 8.2 + 8.3）：存在 ${result.violations.length} 项违规，需先处置缺失或零引用项。`);
+    lines.push(`不可作为 P4 退役基线（覆盖 design 8.2 + 8.3）：存在 ${result.violations.length} 项违规，需先处置缺失或零引用项。`);
   }
   return `${lines.join('\n')}\n`;
 }

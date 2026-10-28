@@ -6,7 +6,7 @@ import type { StreamBuffer } from './StreamBuffer';
 import type { StreamLifecycle } from './lifecycle/StreamLifecycle';
 
 // info 流 chunk 类型 — 匹配 adaptChatStream 输出的 SSE 事件
-// info tool-exec-* 为工具执行进度（FFmpeg/Pandoc），经 StreamManager 旁路广播（不进 formatSseEvent）
+// info tool-exec-* 为工具执行进度（FFmpeg/Pandoc），经流式旁路广播（不进 formatSseEvent）
 export type ChatChunk =
   | { type: 'text-delta'; content: string }
   | { type: 'think'; content: string }
@@ -20,7 +20,7 @@ export type ChatChunk =
   | { type: 'tool-exec-log'; toolName: string; level: string; message: string }
   | { type: 'tool-exec-end'; toolName: string; status: string; message?: string }
   // info 工具输入流式 part 声明 - 渲染端据此建立 part 容器以应用后续 delta
-  // info partId 可选 - 用于 buildCompactReplay 精确匹配同一 part 的 delta
+  // info partId 可选 - 用于合并回放时精确匹配同一 part 的 delta
   | { type: 'tool-input-start'; toolCallId: string; partId?: string }
   // info 工具输入流式增量 - 累积合并到对应 tool-input-start 声明的 part
   // info partId 可选 - 与 tool-input-start 的 partId 配对匹配
@@ -134,7 +134,7 @@ export interface StreamExecution {
   // info A12: 错误对象（流出错时填充，供 attach 跨窗口重连时返回）
   error?: Error;
   // info P2-A: 流的根追踪 span（轻量级抽象，未来可接入 OTel）
-  // info 使用 unknown 类型避免强依赖 OTel 库，由 StreamManager 内部管理生命周期
+  // info 使用 unknown 类型避免强依赖 OTel 库，由流式执行链内部管理生命周期
   rootSpan?: unknown;
 }
 

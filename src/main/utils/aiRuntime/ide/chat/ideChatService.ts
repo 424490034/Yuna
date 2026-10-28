@@ -7538,7 +7538,7 @@ export async function buildIdeToolSet(
               );
             }
             default: {
-              // info 命令型 action：按 toolExecutor 语义逐 action 派发对应字段并等待回执
+              // info 命令型 action：按浏览器配置语义逐 action 派发对应字段并等待回执
               if (input.action === 'navigate') {
                 // info 新建窗口时目标已作为初始标签页加载，无需重复派发（避免二次加载）
                 if (windowReady?.opened) {

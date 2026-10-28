@@ -18,6 +18,12 @@ const RETAINED_MODULE_PATHS = [
   'utils/aiRuntime/agents/edge/edgePlaywright',
   'utils/aiRuntime/core/promptAssembler.ts',
   'utils/aiRuntime/core/chatStreamAdapter.ts',
+  'utils/aiRuntime/core/stream/types.ts',
+  'utils/aiRuntime/core/stream/finalMessageAccumulator.ts',
+  'utils/aiRuntime/core/stream/StreamBuffer.ts',
+  'utils/aiRuntime/core/stream/lifecycle/StreamLifecycle.ts',
+  'utils/aiRuntime/core/session',
+  'utils/aiRuntime/core/tools',
   'utils/aiRuntime/agents/subagents/subagentTurnSetup.ts',
   'utils/nodeServer/server/ai/codeCli',
   'utils/nodeServer/server/ai/sessions.ts',
@@ -56,6 +62,31 @@ const DELETED_MODULE_PATHS = [
   'utils/aiRuntime/agents/edge/edgePlaywright/promptTemplates.ts',
   'utils/aiRuntime/agents/edge/edgePlaywright/elementContext.ts',
   'utils/aiRuntime/agents/edge/edgePlaywright/edgePrepareStep.ts',
+  // G3b：旧 core/stream 执行链
+  'utils/aiRuntime/core/stream/StreamManager.ts',
+  'utils/aiRuntime/core/stream/index.ts',
+  'utils/aiRuntime/core/stream/context/ChatContextProvider.ts',
+  'utils/aiRuntime/core/stream/context/dispatch.ts',
+  'utils/aiRuntime/core/stream/listeners/IpcWebContentsListener.ts',
+  'utils/aiRuntime/core/stream/listeners/TraceFlushListener.ts',
+  'utils/aiRuntime/core/stream/compactReplay.ts',
+  'utils/aiRuntime/core/stream/chunkConverter.ts',
+  'utils/aiRuntime/core/stream/AsyncQueue.ts',
+  'utils/aiRuntime/core/stream/KeyedMutex.ts',
+  // G3b：旧 core/tools 执行链路
+  'utils/aiRuntime/core/tools/continueConversation.ts',
+  'utils/aiRuntime/core/tools/streamConsumer.ts',
+  'utils/aiRuntime/core/tools/approvalCompletionHandler.ts',
+  'utils/aiRuntime/core/tools/toolExecutor.ts',
+  // G3b：零引用文件清理
+  'utils/aiRuntime/agents/shared/fileUtils.ts',
+  'utils/aiRuntime/agents/shared/singleton.ts',
+  'utils/aiRuntime/agents/app/appPrompt.ts',
+  'utils/aiRuntime/agents/app/appTools.ts',
+  'utils/aiRuntime/agents/desktop/desktopPrompt.ts',
+  'utils/aiRuntime/agents/terminal/terminalPrompt.ts',
+  'utils/aiRuntime/agents/wallpaper/wallpaperPrompt.ts',
+  'utils/aiRuntime/agents/edge/topic.ts',
 ];
 
 // info G3a 已删除的旧 Edge 工具层依赖目标（含底座内相对引用写法）
@@ -91,6 +122,30 @@ const FORBIDDEN_IMPORTS = [
   {
     label: '旧 Edge steer 续跑',
     pattern: /(?:^|\/)core\/stream\/context\/edgeSteerContinuation$/,
+  },
+  {
+    label: '旧流执行链入口',
+    pattern: /(?:^|\/)core\/stream(?:\/index)?$/,
+  },
+  {
+    label: '旧流执行器',
+    pattern: /(?:^|\/)core\/stream\/StreamManager$/,
+  },
+  {
+    label: '旧流上下文 Provider',
+    pattern: /(?:^|\/)core\/stream\/context\/(?:ChatContextProvider|dispatch)$/,
+  },
+  {
+    label: '旧流监听器',
+    pattern: /(?:^|\/)core\/stream\/listeners\/(?:IpcWebContentsListener|TraceFlushListener)$/,
+  },
+  {
+    label: '旧流辅助模块',
+    pattern: /(?:^|\/)core\/stream\/(?:compactReplay|chunkConverter|AsyncQueue|KeyedMutex)$/,
+  },
+  {
+    label: '旧工具执行链路',
+    pattern: /(?:^|\/)core\/tools\/(?:continueConversation|streamConsumer|approvalCompletionHandler|toolExecutor)$/,
   },
   {
     label: '旧统一流 handler',
@@ -235,11 +290,19 @@ describe('主进程保留模块 import 方向守卫', () => {
     expect(violations).toEqual([]);
   });
 
-  // info G1/G2/G3a 删除面必须保持删除，防止旧驱动、旧装配与旧工具层文件回流
-  it('旧运行时驱动、旧域 Agent、旧 Edge 流装配与旧 Edge 工具层文件保持删除', () => {
+  // info G1/G2/G3a/G3b 删除面必须保持删除，防止旧驱动、旧装配、旧工具层与旧流执行链回流
+  it('旧运行时驱动、旧域 Agent、旧 Edge 工具层与旧流执行链文件保持删除', () => {
     const existing = DELETED_MODULE_PATHS.filter((relativePath) =>
       fs.existsSync(path.join(MAIN_ROOT, relativePath)),
     );
     expect(existing).toEqual([]);
+  });
+
+  // info G3b：main.ts 启动/退出不再装配旧流执行链，pending 清理语义由 SqliteBackend 直接承接
+  it('main.ts 不引用旧流执行链且保留 pending 清理', () => {
+    const mainSource = fs.readFileSync(path.join(MAIN_ROOT, 'main.ts'), 'utf8');
+    expect(mainSource).not.toMatch(/getStreamManager|core\/stream/);
+    expect(mainSource).toContain('findPendingMessages');
+    expect(mainSource).toContain('markMessagesError');
   });
 });
