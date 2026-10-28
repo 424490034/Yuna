@@ -105,6 +105,10 @@ import {
 	DEFAULT_IDE_CONTEXT_WINDOW_TOKENS,
 } from '../../../../../shared/ai/ideContextWindow';
 import { preprocessImageForSend } from './imagePreprocessCore';
+import {
+  clampMessagesToImageBodyBudget,
+  type ProviderImageBudgetIdentity,
+} from '../../core/providerImageBudgetCore';
 import { persistLargeToolResultIfNeeded } from './toolResultPersistenceCore';
 import { buildSyntaxGuardNotice, guardFileSyntax } from './editSyntaxGuardCore';
 import { truncateToolOutput } from './toolOutputMetaCore';
@@ -15214,6 +15218,15 @@ export async function runIdeChatTurn(
             ),
         })
       : createLanguageModel(resolution.config);
+    // info 图片预算身份：per-provider 内联图片/请求体预算解析入参（厂商 + 协议 + 端点 + OAuth 类型）
+    const imageBudgetIdentity: ProviderImageBudgetIdentity = {
+      vendorId: resolution.config.vendorId,
+      apiProtocol: resolution.config.apiProtocol,
+      baseUrl: resolution.config.baseUrl,
+      ...(resolution.config.oauthAuth
+        ? { oauthProvider: resolution.config.oauthAuth.provider }
+        : {}),
+    };
     const streamBaseParams = {
       model: streamModel,
       system: cacheSystem,
@@ -15246,15 +15259,19 @@ export async function runIdeChatTurn(
           mainTurnBudget,
         );
         // info 条目路径：只读账本派生请求（含待注入 steer/后台结果/收尾引导），再统一套滚动缓存断点；
-        // info 旧路径保持原行为（注入文本 + 收尾引导追加后套断点）
+        // info 旧路径保持原行为（注入文本 + 收尾引导追加后套断点）；
+        // info 出站前按 provider 请求体字节上限截断历史图片（保最新、剔最旧；未超限零开销直通）
         const finalizeStepMessages = (legacyMessages: ModelMessage[]): ModelMessage[] =>
-          withRollingCacheBreakpoints(
-            buildStepRequestMessages({
-              mode: sendPathMode,
-              entries: contextEntries,
-              legacyMessages,
-              ...(budgetNotice ? { trailingNotices: [budgetNotice] } : {}),
-            }),
+          clampMessagesToImageBodyBudget(
+            withRollingCacheBreakpoints(
+              buildStepRequestMessages({
+                mode: sendPathMode,
+                entries: contextEntries,
+                legacyMessages,
+                ...(budgetNotice ? { trailingNotices: [budgetNotice] } : {}),
+              }),
+            ),
+            imageBudgetIdentity,
           );
         // info 发送前双向核验：用真实本步出站消息（含尾部合并/滚动断点）对照账本，避免同源自证
         if (sendPathMode === 'entry') {

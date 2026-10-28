@@ -57,14 +57,30 @@ function jpegQualitySequence(): number[] {
   return seq;
 }
 
+/** 预处理预算入参（imageTargetBytes 为按 provider 解析的内联图片字节预算；缺省走全局值） */
+export interface PreprocessImageBudgetOptions {
+  imageTargetBytes?: number;
+}
+
+/** 解析生效目标体积：外部预算与全局 4MB 取小（更严者胜；非法/更宽预算走既有全局行为） */
+function resolveEffectiveTargetBytes(requested?: number): number {
+  if (typeof requested !== 'number' || !Number.isFinite(requested) || requested <= 0) {
+    return IMAGE_TARGET_BYTES;
+  }
+  return Math.min(Math.floor(requested), IMAGE_TARGET_BYTES);
+}
+
 /**
  * 图片预处理：长边缩放到 2048 内 → GIF 直通 / alpha 通道走 PNG、其余 JPEG →
- * 最多六轮降质与尺寸缩减压到 4MB 内
+ * 最多六轮降质与尺寸缩低压到目标体积内（外部预算更严时按预算收紧，机制不回退）
  * @param raw 原始图片字节
+ * @param options 预算入参（imageTargetBytes 为 per-provider 预算解析结果；缺省走全局 4MB）
  */
 export async function preprocessImageForSend(
   raw: Buffer,
+  options?: PreprocessImageBudgetOptions,
 ): Promise<ImagePreprocessResult> {
+  const targetBytes = resolveEffectiveTargetBytes(options?.imageTargetBytes);
   if (!raw || raw.length === 0) {
     return { ok: false, kind: 'decode_failed', detail: 'empty buffer' };
   }
@@ -94,7 +110,7 @@ export async function preprocessImageForSend(
 
   // info GIF 直通：不重编码保动画帧；超预算显式报错
   if (format === 'gif') {
-    if (raw.length > IMAGE_TARGET_BYTES) {
+    if (raw.length > targetBytes) {
       return {
         ok: false,
         kind: 'too_large_after_downscale',
@@ -149,7 +165,7 @@ export async function preprocessImageForSend(
         detail: err instanceof Error ? err.message : String(err),
       };
     }
-    if (out.length <= IMAGE_TARGET_BYTES) {
+    if (out.length <= targetBytes) {
       return {
         ok: true,
         mimeType: hasAlpha ? 'image/png' : 'image/jpeg',
