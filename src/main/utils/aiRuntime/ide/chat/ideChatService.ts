@@ -203,7 +203,16 @@ import {
   takeAdvisorNotes,
 } from './advisorNotes';
 import { runAdvisorReview } from './advisorRunner';
-import type { AIAssistantRuntimeConfig, ModelCapabilities } from '../../core/types';
+import type {
+  AIAssistantRuntimeConfig,
+  HeadlessToolGate,
+  ModelCapabilities,
+} from '../../core/types';
+import {
+  applyHeadlessToolGate,
+  resolveHeadlessSystemPrompt,
+} from './headlessTurnCore';
+import { emitIdeChatThreadEvent } from './ideChatThreadEventBus';
 import {
   appendMemoryNotes,
   forgetMemoryFiles,
@@ -1536,6 +1545,12 @@ function persistSubagentState(
 
 /** IDE 渲染层聊天事件推送通道（webContents.send） */
 export const IDE_CHAT_EVENT_CHANNEL = 'ide-chat:event';
+
+/** 线程事件订阅入口（无 UI 渠道按线程消费轮次事件） */
+export {
+  subscribeIdeChatThreadEvents,
+  type IdeChatThreadEventSink,
+} from './ideChatThreadEventBus';
 
 /** 计划执行模式计划全文注入上限（字符） */
 const PLAN_EXECUTE_INJECT_MAX_CHARS = 200_000;
@@ -12912,6 +12927,10 @@ export interface IdeChatTurnOptions {
   agentId?: string;
   /** 智能体运行时类型（与 agentId 一同透传，本轮仅作身份标识） */
   agentType?: string;
+  /** 无头工具门（渠道无 UI 场景；缺省不包装，工具行为完全不变） */
+  headlessToolGate?: HeadlessToolGate;
+  /** 系统提示词覆盖（渠道无 UI 场景；非空时替换 IDE 基座提示） */
+  systemPromptOverride?: string;
   /** 渲染层流序号（事件透传，迟到事件由渲染层丢弃） */
   streamNonce?: number;
   /** 当前工作区根（记忆注入/读取与抽取依赖；无工作区时相关能力关闭） */
@@ -13484,8 +13503,22 @@ export interface IdeRunningTurnEntry {
 /** 运行中对话轮注册表（threadId → 条目） */
 const runningTurns = new Map<string, IdeRunningTurnEntry>();
 
+/** 从事件载荷读取线程 id（非对象/缺失返回空串） */
+function readIdeChatEventThreadId(payload: unknown): string {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return '';
+  }
+  const value = (payload as Record<string, unknown>).threadId;
+  return typeof value === 'string' ? value.trim() : '';
+}
+
 /** 推送事件到发起 IDE 窗口（子窗口事件留在子窗口；窗口不存在时回退宿主，仍无则静默丢弃） */
 export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
+  // info 先通知线程事件订阅者（无 UI 渠道按线程消费）；订阅者异常不影响窗口推送
+  const eventThreadId = readIdeChatEventThreadId(payload);
+  if (eventThreadId) {
+    emitIdeChatThreadEvent(eventThreadId, payload);
+  }
   // info 优先发给发起窗口自身：editor/终端等子窗口发起的会话，审批卡与流式事件必须回到发起窗口
   const direct = getYunaWindowById(yunaWinId);
   if (direct && !direct.isDestroyed()) {
@@ -14297,15 +14330,19 @@ export async function runIdeChatTurn(
       (options.knowledgeBaseIds ?? []).join(','),
       (options.knowledgeItemIds ?? []).join(','),
       JSON.stringify(resolution.providerIdentity ?? null),
+      // info 系统提示覆盖参与缓存指纹：覆盖值变更后新轮重建 system，不复用旧基座
+      options.systemPromptOverride ?? '',
       // info 智能体提示词参与缓存指纹：配置变更后新轮重建 system，不复用旧身份提示
       agentProfile?.agentId ?? '',
       agentProfile?.name ?? '',
       agentProfile?.systemPrompt ?? '',
     ].join('\u0001');
-    const baseSystem = await threadBaseSystemCache.get(baseSystemFingerprint, async () =>
-      prependProviderIdentitySystemPrompt(
-        resolution.providerIdentity,
-        await buildIdeSystemPrompt(
+    const baseSystem = await threadBaseSystemCache.get(baseSystemFingerprint, async () => {
+      // info 无头轮次显式覆盖：非空覆盖替换 IDE 基座提示，空值沿用原构建结果
+      const overrideSystem = resolveHeadlessSystemPrompt('', options.systemPromptOverride);
+      const builtSystem =
+        overrideSystem ||
+        (await buildIdeSystemPrompt(
           threadId,
           workspaceRoot,
           options.planExecute,
@@ -14316,9 +14353,12 @@ export async function runIdeChatTurn(
           options.knowledgeBaseIds,
           options.knowledgeItemIds,
           agentProfile,
-        ),
-      ),
-    );
+        ));
+      return prependProviderIdentitySystemPrompt(
+        resolution.providerIdentity,
+        builtSystem,
+      );
+    });
     // info 轮次预处理：技能 ./slug 触发 / 斜杠命令模板展开 / 规则全文（基于末条用户文本）
     const lastUserText =
       [...history].reverse().find((h) => h.role === 'user')?.content ??
@@ -14502,6 +14542,11 @@ export async function runIdeChatTurn(
     if (agentProfile) {
       applyIdeAgentToolPolicy(tools as Record<string, unknown>, agentProfile);
     }
+    // info 无头工具门：显式传入时在最终工具集外层包装（未传时返回原引用，行为完全不变）
+    const turnTools = applyHeadlessToolGate(
+      tools as unknown as Record<string, unknown>,
+      options.headlessToolGate,
+    ) as unknown as ToolSet;
     // info system 指引段（互斥双态）：
     // info xdev 开启 → xd docs 段（设备目录/内联文档 + promptDoc 文档面 + MCP 路由投影），
     //   发现方式 = read xd://（同轮可调，无「下一轮」语义）；
@@ -14522,7 +14567,7 @@ export async function runIdeChatTurn(
     }
     const systemHintBlock = threadXdevRuntime
       ? buildXdevDocsSection(threadXdevRuntime)
-      : (tools as Record<string, unknown>)['tool_search']
+      : (turnTools as Record<string, unknown>)['tool_search']
         ? '## MCP 工具（按需加载）\n' +
           '多数 MCP 工具按需加载：未在工具列表中列出的 mcp__ 工具本轮不可直接调用（凭记忆猜测工具名必然失败）。\n' +
           '需要集成能力时先用 tool_search 按关键词搜索发现；搜到的工具对外登记，将自下一轮对话起可用。'
@@ -14613,7 +14658,7 @@ export async function runIdeChatTurn(
     );
     if (inlineToolEnabled) {
       const section = buildDialectSystemSection(
-        toDialectToolDefinitions(tools as unknown as Record<string, unknown>),
+        toDialectToolDefinitions(turnTools as unknown as Record<string, unknown>),
         inlineDialectId,
       );
       if (section) {
@@ -14630,7 +14675,7 @@ export async function runIdeChatTurn(
       isAnthropicProtocol && isAnthropicPromptCachingEnabled() && !isCacheControlRejected(anthropicEndpointKey);
     // info 头部断点预算：system 断点 1 + 工具头部断点 1（有工具时）= 2，消息断点动态取剩余额度（合计 ≤4）
     const anthropicHeadBreakpoints = anthropicCacheEnabled
-      ? 1 + (Object.keys(tools).length > 0 ? 1 : 0)
+      ? 1 + (Object.keys(turnTools).length > 0 ? 1 : 0)
       : 0;
     const anthropicMessageCacheOpts = {
       messageBudget: Math.max(1, ANTHROPIC_MAX_BREAKPOINTS - anthropicHeadBreakpoints),
@@ -14640,11 +14685,11 @@ export async function runIdeChatTurn(
     // info 工具 schema 在 system 文本漂移时仍命中缓存；浅拷贝不改 live record
     const sendTools = anthropicCacheEnabled
       ? (markLastToolCacheBreakpoint(
-          tools as Record<string, unknown>,
+          turnTools as Record<string, unknown>,
           true,
           promptCacheTtl,
         ) as ToolSet)
-      : tools;
+      : turnTools;
     // info 缓存头内容 = baseSystem + 稳定段（技能/规则/子代理索引 + xdev docs）；跨轮字节稳定命中
     const cacheHeadContent = stableAppendForHead
       ? `${baseSystem}\n\n${stableAppendForHead}`
@@ -15146,7 +15191,7 @@ export async function runIdeChatTurn(
           typeof cacheSystem === 'string'
             ? cacheSystem
             : [baseSystem, finalDynamicTail].filter(Boolean).join('\n\n'),
-        tools,
+        tools: turnTools,
         messages: cacheMessages,
         vendorId: resolution.config.vendorId,
         // info 模型 id：文本计数走统一计量门面（按编码族路由精确/近似/校准层）
@@ -15222,7 +15267,7 @@ export async function runIdeChatTurn(
     const streamModel = inlineToolEnabled
       ? wrapModelWithInlineTools(createLanguageModel(resolution.config), {
           dialectId: inlineDialectId,
-          toolNames: new Set(Object.keys(tools)),
+          toolNames: new Set(Object.keys(turnTools)),
           onDrop: (info) =>
             aiLogger.warn(
               `[ide-agent] 内联工具调用丢弃: kind=${info.kind} detail=${info.detail}`,

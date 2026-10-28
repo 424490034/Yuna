@@ -23,6 +23,7 @@ import {
   type FeatureEnvelopeQueueItem,
   type FeatureTurnInput,
 } from './featureRouting';
+import { getHeadlessTurnPolicy } from './headlessTurnPolicy';
 // info 终端域 claude/opencode 分流到 yuna ACP（resident/非终端保持 ide 轮次）
 import {
   closeTerminalAcpSession,
@@ -3907,6 +3908,8 @@ function dispatchTurn(
   featureTurn?: FeatureTurnInput,
 ): IdeChatRpcResp {
   rememberThreadWin(threadId, yunaWinId);
+  // info 无头轮次策略快照（渠道注册；未设置时全部缺省，行为完全不变）
+  const headlessPolicy = getHeadlessTurnPolicy(threadId);
   // info 非续跑轮（用户发送 / 队列出队 / 后台结果后续轮）重置通用续跑计数并取消待派发定时：
   // info 用户介入即抢占，续跑计数以「用户消息之间」为界
   if (payload.continuation !== true) {
@@ -3971,9 +3974,21 @@ function dispatchTurn(
 
   // info 历史转对话条目（assistant 工具标记文本直接作为上下文回放；parts/usage 锚透传供多模态构建与锚定计量；blocks 引用块优先消费）
   const modelContentByMessage = snapshot.modelContentByMessage ?? {};
-  const historyItems = history.map((m) => ({
+  // info 本轮模型专用文本（可选）：可见文本仍落库，仅替换末条 user 的模型输入
+  const modelText = asString(payload.modelText).trim();
+  // info 末条 user 消息下标（modelText 只作用于本轮发起消息）
+  let lastUserHistoryIndex = -1;
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    if (history[i].role === 'user') {
+      lastUserHistoryIndex = i;
+      break;
+    }
+  }
+  const historyItems = history.map((m, index) => ({
     role: m.role,
-    content: m.content,
+    // info 末条用户消息：modelText 存在时模型只看该文本，气泡/标题仍用可见文本
+    content:
+      index === lastUserHistoryIndex && modelText.length > 0 ? modelText : m.content,
     ...(m.parts ? { parts: m.parts } : {}),
     ...(m.blocks ? { blocks: m.blocks } : {}),
     // info user 消息「模型实际看到的字节」回放源（上一轮落库快照；护前缀缓存）
@@ -4039,6 +4054,13 @@ function dispatchTurn(
       : {}),
     ...(agentFeatureActive && featureContext?.agentType
       ? { agentType: featureContext.agentType }
+      : {}),
+    // info 无头轮次策略透传（渠道注册；未设置时零字段，行为完全不变）
+    ...(headlessPolicy?.headlessToolGate
+      ? { headlessToolGate: headlessPolicy.headlessToolGate }
+      : {}),
+    ...(headlessPolicy?.systemPromptOverride
+      ? { systemPromptOverride: headlessPolicy.systemPromptOverride }
       : {}),
     // info goal 续跑轮标记透传（调度器派发：注入段追加 continuation；快照不落用户气泡）
     goalContinuation: payload.goalContinuation === true,
@@ -4219,10 +4241,13 @@ function dispatchTurn(
         if (signal && isEmptyStopTurn(signal)) {
           dropTrailingEmptyAssistantTurn(threadId);
         }
-        scheduleGoalContinuationTurn(yunaWinId, threadId);
-        // info 通用续跑调度：goal 未 active 且守卫通过 → 自动续跑推进未完成工作
-        if (signal) {
-          void scheduleGenericContinuationTurn(threadId, signal);
+        // info 无头轮次显式抑制 goal / 通用自动续跑（渠道轮次由调用方自行推进）
+        if (headlessPolicy?.suppressAutoContinuation !== true) {
+          scheduleGoalContinuationTurn(yunaWinId, threadId);
+          // info 通用续跑调度：goal 未 active 且守卫通过 → 自动续跑推进未完成工作
+          if (signal) {
+            void scheduleGenericContinuationTurn(threadId, signal);
+          }
         }
         // info 轮末压缩调度：锚定估算超阈值时后台静默压缩落库（fire-and-forget；usage 背书溢出臂另经 force 触发）
         schedulePostTurnCompaction(yunaWinId, threadId);
@@ -5451,12 +5476,21 @@ function startChatSend(
     creatorRole && !text.trim()
       ? asString(payload.bubbleText).trim() || creatorUserNote
       : text;
+  const userId = createIdeChatMessageId('user');
   history.push({
-    id: createIdeChatMessageId('user'),
+    id: userId,
     role: 'user',
     content: userVisible,
     ...(asParts(payload.parts) ? { parts: asParts(payload.parts) } : {}),
   });
+  // info 模型专用文本（可选）：可见文本仍落气泡/标题，模型回放字节写入 modelContentByMessage
+  const modelText = asString(payload.modelText).trim();
+  if (modelText.length > 0) {
+    snapshot.modelContentByMessage = {
+      ...(snapshot.modelContentByMessage ?? {}),
+      [userId]: modelText,
+    };
+  }
   snapshot.messages[threadId] = history;
   thread.updatedAt = Date.now();
   // info 用户消息落库即置位（列表构建实时扫描语义）：收尾置位存在中止/空产出缺口，
@@ -5753,6 +5787,22 @@ function buildThreadSidebarRow(
   return { cacheHit, row: { ...light, ...summary } };
 }
 
+/**
+ * 命名导出入口：直接分发 action（不依赖 BrowserWindow 与 HTTP 信封）
+ * @param action action 名
+ * @param args 参数元组
+ * @param yunaWinId 发起窗口 id（无窗口场景可为空串）
+ */
+export async function runChatRpcAction(
+  action: string,
+  args: unknown[],
+  yunaWinId: string,
+): Promise<IdeChatRpcResp> {
+  // info 首次进入注入 history 数据源（惰性；模块加载期零副作用）
+  ensureHistoryProviderWired();
+  return dispatchChatRpcAction(action, Array.isArray(args) ? args : [], yunaWinId);
+}
+
 /** /ide/chat/rpc 入口：IDE 内置 agent 线程管理与流式对话派发 */
 export default async function (props: Props): Promise<IdeChatRpcResp> {
   // info 首次进入注入 history 数据源（惰性；模块加载期零副作用）
@@ -5762,6 +5812,15 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
   const yunaWinId = asString(body.yunaWinId);
   const args = Array.isArray(body.args) ? body.args : [];
 
+  return dispatchChatRpcAction(action, args, yunaWinId);
+}
+
+/** action 分发实现（HTTP 入口与命名导出共用） */
+async function dispatchChatRpcAction(
+  action: string,
+  args: unknown[],
+  yunaWinId: string,
+): Promise<IdeChatRpcResp> {
   switch (action) {
     // info 线程列表（轻量；焦点线程按窗口隔离；不扫 diff，摘要由 listDetails 异步补齐）
     // info 按当前工作区根过滤（threads:list 的 sender scope 语义）
