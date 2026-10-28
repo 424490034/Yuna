@@ -1,5 +1,4 @@
 import { NodeIPCServerUrl } from '../../consts/router';
-import EdgeAIChatFunc from '../../server/edge/ai/chat';
 import EdgeAIIntentFunc from '../../server/edge/ai/intent';
 import EdgeAIBookmarkMetaFunc from '../../server/edge/ai/bookmarkMeta';
 import EdgeAISkillsFunc from '../../server/edge/ai/skills';
@@ -83,7 +82,6 @@ async function edgeStreamAttachAdapter({
 }
 
 export default {
-  [NodeIPCServerUrl.EdgeAIChat]: EdgeAIChatFunc,
   [NodeIPCServerUrl.EdgeAIChatStream]: edgeStreamChatAdapter,
   [NodeIPCServerUrl.EdgeAIChatAbort]: edgeAbortAdapter,
   // info TD6: 流诊断与跨窗口重连（与 chat/* 风格一致）

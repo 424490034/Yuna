@@ -2,8 +2,7 @@
  * @jest-environment node
  */
 // info sessions/get 分流集成用例（EdgeAISessionsGet 实际 handler）
-// info 覆盖矩阵 #7：agent-session 前缀 → AgentSessionMessageService 线性链读取；
-// info edge 会话 → MemoryBackend 行返回；不存在会话 → null 语义保持
+// info 覆盖矩阵 #7：edge 会话 → MemoryBackend 行返回；不存在会话 → null 语义保持
 
 import {
   createUnifiedStreamFixture,
@@ -12,14 +11,6 @@ import {
 
 import { getSession } from '../../edge/ai/sessions';
 import type { EdgeSessionResponse } from '../../edge/ai/sessions';
-
-// info mock AgentSessionMessageService（立项一交付的 agent_session_message 读取面）
-const mockListSessionMessages = jest.fn();
-jest.mock('../../../../aiRuntime/agentSession/persistence/AgentSessionSqliteBackend', () => ({
-  getAgentSessionMessageService: jest.fn(() => ({
-    listSessionMessages: mockListSessionMessages,
-  })),
-}));
 
 // info 阻断重依赖：各处 handler → win.ts/screenshot.ts → main.ts → nodeServer/index → openclaw ACP
 // info（ESM 无法被 jest 转译）；这些为静态 import 链的传递依赖，集成用例不触达
@@ -102,7 +93,6 @@ describe('sessions/get 分流集成（EdgeAISessionsGet 实际 handler）', () =
 
   afterEach(() => {
     fixture?.cleanup();
-    mockListSessionMessages.mockReset();
   });
 
   // 用例 7a: edge 会话 — MemoryBackend 行经 agent.getSessionMessages 返回
@@ -139,71 +129,6 @@ describe('sessions/get 分流集成（EdgeAISessionsGet 实际 handler）', () =
     const second = messages?.messages[1].message;
     expect(second?.role).toBe('assistant');
     expect(second?.modelId).toBe('edge-model-x');
-  });
-
-  // 用例 7b: agent-session 前缀 — 分流到 AgentSessionMessageService 线性链读取
-  it('agent-session 前缀：topicId 分流线性链读取 + 记录映射', async () => {
-    mockListSessionMessages.mockResolvedValue([
-      {
-        id: 'm1',
-        sessionId: 'sess-1',
-        role: 'user',
-        data: { parts: [{ type: 'text', text: '会话问题' }] },
-        status: 'success',
-        createdAt: 1,
-        updatedAt: 1,
-      },
-      {
-        id: 'm2',
-        sessionId: 'sess-1',
-        role: 'assistant',
-        data: { parts: [{ type: 'text', text: '会话回答' }] },
-        status: 'success',
-        modelId: 'claude-x',
-        stats: { usage: { promptTokens: 10, completionTokens: 20, totalTokens: 30 } },
-        createdAt: 2,
-        updatedAt: 2,
-      },
-    ]);
-
-    const response = (await getSession(
-      buildRequest({ topicId: 'agent-session:sess-1' }),
-    )) as { data: EdgeSessionResponse };
-
-    // info 前缀分流：sessionId 已从 topicId 提取并传入读取面
-    expect(mockListSessionMessages).toHaveBeenCalledWith('sess-1');
-    expect(response.data.meta).toBeNull();
-    const messages = response.data.messages;
-    expect(messages?.total).toBe(2);
-    // info 线性链无分支，末条即活跃节点
-    expect(messages?.activeNodeId).toBe('m2');
-    // info 记录映射：text parts 拼接 content、success → complete、stats.usage → tokenUsage
-    const first = messages?.messages[0].message;
-    expect(first?.content).toBe('会话问题');
-    const second = messages?.messages[1].message;
-    expect(second?.content).toBe('会话回答');
-    expect(second?.status).toBe('complete');
-    expect(second?.modelId).toBe('claude-x');
-    expect(second?.tokenUsage).toEqual({
-      inputTokens: 10,
-      outputTokens: 20,
-      cachedTokens: 0,
-      reasoningTokens: 0,
-      totalTokens: 30,
-    });
-  });
-
-  // 用例 7c: agent-session 空链 — meta/messages 为 null
-  it('agent-session 空链：meta/messages 为 null', async () => {
-    mockListSessionMessages.mockResolvedValue([]);
-
-    const response = (await getSession(
-      buildRequest({ topicId: 'agent-session:sess-empty' }),
-    )) as { data: EdgeSessionResponse };
-
-    expect(mockListSessionMessages).toHaveBeenCalledWith('sess-empty');
-    expect(response.data.meta).toBeNull();
-    expect(response.data.messages).toBeNull();
   });
 
   // 用例 7d: edge 不存在会话 — messages 为 null（既有语义保持）

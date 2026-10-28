@@ -42,13 +42,6 @@ jest.mock('../../../toolAdapter', () => ({
   markToolApproved: jest.fn(),
 }));
 
-// info mock topic
-jest.mock('../../../../agentSession/topic', () => ({
-  isAgentSessionTopic: jest.fn(
-    (topicId: string) => topicId.startsWith('agent-session:'),
-  ),
-}));
-
 // info mock stream（getStreamManager）
 jest.mock('../../index', () => ({
   getStreamManager: jest.fn(() => ({

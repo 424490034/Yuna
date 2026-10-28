@@ -78,7 +78,6 @@ import EdgeFaviconCacheRouter from './edge/faviconCache';
 import EdgeAIRouter from './edge/ai';
 import WallpaperAIRouter from './wallpaper/ai';
 import DesktopAIRouter from './desktop/ai';
-import TerminalAIRouter from './terminal/ai';
 import TerminalAISessionsRouter from './terminal/sessions';
 // info 终端会话管理 REST 路由（外部 API 调用测试）
 import TerminalSessionManageRouter from './terminal/sessionManage';
@@ -104,9 +103,6 @@ import FeatureRouter from './ai/feature';
 import CodeCliRouter from './ai/codeCli';
 // info 二进制偏好存储 - 子路由
 import BinaryPreferenceRouter from './ai/binaryPreference';
-// info Agent Session 会话管理 - 子路由
-import AgentSessionRouter from './ai/agentSession';
-
 // info 渠道管理 - 子路由
 import ChannelsRouter from './ai/channels';
 
@@ -562,7 +558,6 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...WallpaperAIRouter,
   ...DesktopAIRouter,
   ...AppAIRouter,
-  ...TerminalAIRouter,
   ...TerminalAISessionsRouter,
   // info 终端会话管理 REST 路由（外部 API 调用测试）
   ...TerminalSessionManageRouter,
@@ -579,7 +574,6 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...FeatureRouter,
   ...CodeCliRouter,
   ...BinaryPreferenceRouter,
-  ...AgentSessionRouter,
   ...ChannelsRouter,
   ...GatewayRouter,
   ...OpenClawRouter,

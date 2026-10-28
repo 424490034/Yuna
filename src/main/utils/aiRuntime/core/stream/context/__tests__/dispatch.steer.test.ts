@@ -11,21 +11,11 @@ jest.mock('../../../../../logger', () => ({
   },
 }));
 
-// info 创建 mock Provider
-jest.mock('../AgentChatContextProvider', () => ({
-  agentChatContextProvider: {
-    name: 'agent-session',
-    canHandle: jest.fn((topicId: string) =>
-      topicId.startsWith('agent-session:'),
-    ),
-    prepareDispatch: jest.fn(),
-  },
-}));
-
+// info mock 唯一 Provider（Edge catch-all）
 jest.mock('../EdgeChatContextProvider', () => ({
   edgeChatContextProvider: {
     name: 'edge',
-    canHandle: jest.fn((topicId: string) => !topicId.startsWith('agent-session:')),
+    canHandle: jest.fn(() => true),
     prepareDispatch: jest.fn(),
   },
 }));
@@ -86,6 +76,7 @@ describe('dispatch 消费 pendingSteerUserMessageId', () => {
   beforeEach(() => {
     callOrder.length = 0;
     jest.clearAllMocks();
+    getEdgeProvider().canHandle.mockReturnValue(true);
   });
 
   // 测试用例: enqueue 先于 send（入队先于发送时序）

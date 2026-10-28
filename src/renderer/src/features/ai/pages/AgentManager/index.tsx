@@ -7,7 +7,6 @@ import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
-import { useFeatureAgentList } from '../../../../apis/aiRuntime/subagent';
 import type {
   CreateCustomSubagentParams,
 } from '../../../../../../main/utils/aiRuntime/agents/subagents/types';
@@ -15,7 +14,6 @@ import { useYunaAgentConfigSource } from './hooks/useYunaAgentConfigSource';
 import type { YunaAgentConfig } from './utils/yunaAgentConfigAdapter';
 import { BuiltinAgentCard } from './components/BuiltinAgentCard';
 import { CustomAgentCard } from './components/CustomAgentCard';
-import { FeatureAgentCard } from './components/FeatureAgentCard';
 import { AgentFormModal } from './components/AgentFormModal';
 import { AgentDetailDrawer } from './components/AgentDetailDrawer';
 import { AgentChatContent } from './components/AgentChatContent';
@@ -193,7 +191,6 @@ type AgentEditMode =
 export const AgentManagerPage: React.FC = () => {
   // info yuna 子智能体数据源（settings.agent.subagents 唯一源）
   const yunaSource = useYunaAgentConfigSource();
-  const [featureResult, featureRefresh] = useFeatureAgentList();
 
   // info 编辑/新增弹窗状态
   const [editMode, setEditMode] = useState<AgentEditMode>({ type: 'closed' });
@@ -211,13 +208,6 @@ export const AgentManagerPage: React.FC = () => {
   const loading = yunaSource.loading;
   // info 用户 Agent 列表加载失败原因
   const listError = yunaSource.error;
-
-  // info 主 Agent 列表数据
-  const featureData = featureResult?.data;
-  const featureAgents = useMemo(() => featureData?.agents ?? [], [featureData]);
-  const featureLoading = !featureResult || (featureResult.loading ?? false);
-  // info 主 Agent 列表加载失败原因
-  const featureError = featureResult?.error ?? null;
 
   // info 搜索过滤
   const filteredAgents = useMemo(() => {
@@ -344,7 +334,7 @@ export const AgentManagerPage: React.FC = () => {
             <TitleSection>
               <Title>智能体</Title>
               <Subtitle>
-                管理智能体 — 主 Agent（只读展示）和子智能体（可被 spawn_subagent 调用）
+                管理智能体 — 用户 Agent 与内置 Agent（可被 spawn_subagent 调用）
               </Subtitle>
             </TitleSection>
             <Actions>
@@ -377,33 +367,6 @@ export const AgentManagerPage: React.FC = () => {
               onChange={setActiveTab}
               tabBarExtraContent={tabBarExtra}
               items={[
-                {
-                  key: 'feature',
-                  label: `主 Agent (${featureAgents.length})`,
-                  children: renderAgentsFrame({
-                    loading: featureLoading,
-                    error: featureError,
-                    onRetry: () => {
-                      void featureRefresh();
-                    },
-                    children:
-                      featureAgents.length === 0 ? (
-                        <EmptyWrapper>
-                          <Empty description="暂无主 Agent 数据" />
-                        </EmptyWrapper>
-                      ) : (
-                        <CardList>
-                          <AnimatedList
-                            items={featureAgents}
-                            keyExtractor={(item) => item.id}
-                            renderItem={(agent) => (
-                              <FeatureAgentCard agent={agent} />
-                            )}
-                          />
-                        </CardList>
-                      ),
-                  }),
-                },
                 {
                   key: 'user',
                   label: `用户 Agent (${customAgents.length})`,

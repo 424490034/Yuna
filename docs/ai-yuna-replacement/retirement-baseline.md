@@ -7,7 +7,6 @@
 
 | id | paths | 引用文件数 | allowZeroRefs | 状态 |
 | --- | --- | ---: | --- | --- |
-| agentSession | src/main/utils/aiRuntime/agentSession | 31 | 否 | ok |
 | channels | src/main/utils/nodeServer/server/channels | 36 | 否 | ok |
 | codeCli | src/main/utils/aiRuntime/codeCli<br>src/main/utils/nodeServer/server/ai/codeCli | 72 | 否 | ok |
 | core | src/main/utils/aiRuntime/core/session<br>src/main/utils/aiRuntime/core/sessionManager.ts<br>src/main/utils/aiRuntime/core/tools<br>src/main/utils/aiRuntime/core/types<br>src/main/utils/aiRuntime/core/chatStreamAdapter.ts<br>src/main/utils/aiRuntime/core/memory<br>src/main/utils/aiRuntime/skills | 182 | 否 | ok |
@@ -34,6 +33,16 @@
 ## 违规清单
 
 无。
+
+## 已退役（G2 外围批次）
+
+| 对象 | 处置 |
+| --- | --- |
+| `src/main/utils/aiRuntime/agentSession/**` | 已删除；`core/stream` 仅移除 agent-session provider/分支引用，其余流式主体保留 |
+| `src/main/utils/nodeServer/server/ai/{agentSession,agentSessionTurn}.ts` | 已删除，路由注册同步移除 |
+| `src/main/utils/nodeServer/server/ai/featureAgent/**` | 已删除，`FeatureAgentList/UpdateConfig/GetConfig` 路由与前端 hook 同步移除 |
+| `src/main/utils/nodeServer/server/{edge,terminal,wallpaper,desktop,app}/ai/chat.ts` | 已删除，对应路由条目同步移除 |
+| AgentManager「主 Agent」Tab | 已删除，页面仅保留用户/内置 Agent（yuna 源） |
 
 ## 结论
 

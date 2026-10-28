@@ -35,7 +35,6 @@ import {
   promptStreamLifecycle,
   type StreamLifecycle,
 } from './lifecycle/StreamLifecycle';
-import { isAgentSessionTopic, extractAgentSessionId } from '../../agentSession/topic';
 
 // info 默认缓冲上限
 const DEFAULT_MAX_BUFFER_CHUNKS = 10000;
@@ -304,7 +303,6 @@ export interface PendingSteerItem {
 
 // info P0-B: steer 延续处理器 - 由上层注册，决定如何启动下一轮 steer
 // info StreamManager 只负责队列与调度时机，具体启动逻辑由 handler 实现
-// info 对 Agent Session：handler 委托给 AgentSessionRuntimeService
 // info 对 Edge AI：handler 从 userMessageId 取回消息内容并重新调度
 // info carriedListeners：旧流中的渲染端 listener（D10，carried listeners），
 // info   续跑轮启动时应将其重新挂载，保证渲染端窗口继续接收流式事件
@@ -696,7 +694,6 @@ export class StreamManager {
 
   // ── P0-B: Steer 继续队列 ────────────────────────────────────────
   // info 用户在流运行中发送的后续消息入队，当前流完成后自动调度下一个
-  // info 对 Agent Session：调用方应直接使用 AgentSessionRuntimeService.enqueueUserMessage
   // info   其 pendingTurns 有完整消费者链路；StreamManager 层的 steer 队列仅用于 Edge AI
   // info 对 Edge AI：通过 enqueuePendingSteer 入队，broadcastDone 触发 scheduleNextChatTurn
 
@@ -881,7 +878,6 @@ export class StreamManager {
   }
 
   // info 中止流（带原因字符串，用于区分用户取消/超时/关机等场景）
-  // info 对 Agent Session topic：若 StreamManager 无活跃流，委托给 runtime 中止 pendingTurns
   abort(topicId: string, reason: string = 'user-requested'): void {
     const stream = this.activeStreams.get(topicId);
     // info M1: awaiting-approval 亦视为可中止状态，用户停止审批等待中的流时同样生效
@@ -889,10 +885,6 @@ export class StreamManager {
       !stream ||
       !(isLiveStatus(stream.status) || stream.status === 'awaiting-approval')
     ) {
-      // info Agent Session 的 steer 由 runtime.pendingTurns 管理，此处委托中止
-      if (isAgentSessionTopic(topicId)) {
-        void this.abortAgentSessionPendingTurns(topicId, reason);
-      }
       return;
     }
 
@@ -927,24 +919,6 @@ export class StreamManager {
           `[StreamManager] 中止审批条目失败（不阻塞）: ${err instanceof Error ? err.message : String(err)}`,
         );
       });
-  }
-
-  // info 私有：委托 AgentSessionRuntimeService 中止 pendingTurns
-  // info 动态 import 避免循环依赖
-  private async abortAgentSessionPendingTurns(topicId: string, reason: string): Promise<void> {
-    try {
-      const sessionId = extractAgentSessionId(topicId);
-      const { getAgentSessionRuntimeService } = await import(
-        '../../agentSession/AgentSessionRuntimeService'
-      );
-      getAgentSessionRuntimeService().abortPendingTurn(sessionId, reason);
-    } catch (err) {
-      aiLogger.warn(`[StreamManager] 委托中止 Agent Session pendingTurns 失败`, {
-        topicId,
-        reason,
-        err: String(err),
-      });
-    }
   }
 
   // info 优雅停机 — 等待所有活跃流完成后退出

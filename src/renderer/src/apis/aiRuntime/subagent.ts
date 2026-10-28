@@ -135,33 +135,3 @@ export function useSubagentUpdateBuiltin() {
   );
 }
 
-// info 主 Agent 展示信息（只读，不可编辑/不可作为子智能体调用）
-export interface FeatureAgentItem {
-  // info 唯一标识
-  id: string;
-  // info 显示名称
-  name: string;
-  // info 功能描述
-  description: string;
-  // info 头像 emoji
-  avatar: string;
-  // info Feature 类型标识
-  featureType: string;
-  // info 当前状态
-  status: string;
-}
-
-// info 主 Agent 列表响应
-export interface FeatureAgentListResponse {
-  agents: FeatureAgentItem[];
-}
-
-// info 列出主 Agent（只读，自动拉取）
-export const useFeatureAgentList = () =>
-  useRequest<FeatureAgentListResponse>(
-    {
-      url: NodeIPCServerUrl.FeatureAgentList,
-      method: 'post',
-    },
-    { manual: false },
-  );

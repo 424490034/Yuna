@@ -15,23 +15,6 @@ jest.mock('../../../../../logger', () => ({
   },
 }));
 
-// info mock topic 工具函数
-jest.mock('../../../../agentSession/topic', () => ({
-  isAgentSessionTopic: jest.fn(
-    (topicId: string) => topicId.startsWith('agent-session:'),
-  ),
-}));
-
-// info mock AgentChatContextProvider / EdgeChatContextProvider 依赖链
-jest.mock('../../../../agentSession/AgentSessionRuntimeService', () => ({
-  getAgentSessionRuntimeService: jest.fn(() => ({
-    isSessionBusy: jest.fn(() => false),
-    enqueueUserMessage: jest.fn(),
-    beginTurn: jest.fn(() => ({ turnId: 't1', abortController: new AbortController() })),
-    openTurnStream: jest.fn(),
-  })),
-}));
-
 jest.mock('../../index', () => ({
   getStreamManager: jest.fn(() => ({
     broadcastChunk: jest.fn(),

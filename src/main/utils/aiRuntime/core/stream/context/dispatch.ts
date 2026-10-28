@@ -11,7 +11,6 @@ import type {
   PreparedDispatch,
   UnifiedStreamRequest,
 } from './ChatContextProvider';
-import { agentChatContextProvider } from './AgentChatContextProvider';
 import { edgeChatContextProvider } from './EdgeChatContextProvider';
 
 // info 重新导出 UnifiedStreamRequest 供 StreamManager 等模块引用
@@ -68,10 +67,7 @@ export type DispatchStreamResult = UnifiedStreamResponse | UnifiedStreamError;
 // info Provider 优先级数组
 // info 更具体的 Provider 放在前面，catch-all 放在最后
 // info canHandle 必须互斥 - dispatcher 取第一个匹配项不再检查后续
-const providers: readonly ChatContextProvider[] = [
-  agentChatContextProvider,
-  edgeChatContextProvider,
-];
+const providers: readonly ChatContextProvider[] = [edgeChatContextProvider];
 
 // info 统一流式请求调度函数
 // info 选择 Provider -> 检测活跃流 -> prepareDispatch -> manager.send -> 返回结果

@@ -147,11 +147,6 @@ export const KEEP_LIST: KeepEntry[] = [
     ],
   },
   {
-    // 降级冻结：会话运行时
-    id: 'agentSession',
-    paths: [`${RUNTIME}/agentSession`],
-  },
-  {
     // 降级冻结：代理生命周期
     id: 'core/agentLifecycle.ts',
     paths: [`${RUNTIME}/core/agentLifecycle.ts`],

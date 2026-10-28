@@ -1,6 +1,6 @@
 // info UIMessageChunk -> ChatChunk 转换工具
 // info 将 AI SDK 的 UIMessageChunk 转换为 yuan-platform 内部 ChatChunk 类型
-// info 供 AgentChatContextProvider 和 AgentSessionRuntimeService 共享
+// info 供流式上下文提供者共享
 
 import type { UIMessageChunk } from 'ai';
 import type { ChatChunk } from './types';

@@ -20,7 +20,7 @@ registerEdgeSteerContinuation();
 
 // info 统一流式对话请求体
 export interface UnifiedStreamChatRequest {
-  // info 会话主题标识（agent-session:<id> 或 edge 自定义 id）
+  // info 会话主题标识
   topicId: string;
   // info 用户消息内容
   userMessage: string;
@@ -28,13 +28,6 @@ export interface UnifiedStreamChatRequest {
   trigger?: 'submit-message' | 'regenerate-message';
   // info Edge AI 扩展参数（elementContext/skillFilter 等）
   edgeParams?: Record<string, unknown>;
-  // info Agent Session 扩展参数
-  agentSessionParams?: {
-    // info Agent 标识
-    agentId: string;
-    // info Agent 类型（claudeCode 等）
-    agentType: string;
-  };
   // info 推理力度（可选，仅 reasoning 模型有效）
   reasoningEffort?: string;
   // info 分支消息父锚点 ID（regenerate/resend 时传入）
@@ -74,7 +67,7 @@ function isStreamError(
   );
 }
 
-// info 统一流式对话 - 根据 topicId 分流到 Agent Session 或 Edge AI
+// info 统一流式对话 - 根据 topicId 分流到聊天上下文提供者
 // info 模式：POST 立即返回调度结果，后续 chunk 通过 IPC 事件推送
 // info 异常时返回 { success: false, error }，不向调用方抛出
 export async function handleUnifiedStreamChat(
@@ -102,7 +95,6 @@ export async function handleUnifiedStreamChat(
       trigger: params.trigger ?? 'submit-message',
       userMessage: params.userMessage,
       edgeParams: params.edgeParams,
-      agentSessionParams: params.agentSessionParams,
       reasoningEffort: params.reasoningEffort,
       parentAnchorId: params.parentAnchorId,
     };

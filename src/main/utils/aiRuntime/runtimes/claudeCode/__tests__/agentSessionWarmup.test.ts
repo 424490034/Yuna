@@ -1371,66 +1371,6 @@ describe('流程3+5: mcpServers 和 resume 完整链路', () => {
   });
 });
 
-// info 流程5: resumeToken 持久化存储验证
-describe('流程5: resumeToken 持久化存储', () => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const persistenceModule = require('../../../agentSession/persistence/AgentSessionMessageBackend');
-  const {
-    saveRuntimeResumeToken,
-    getLastRuntimeResumeToken,
-    clearRuntimeResumeToken,
-  } = persistenceModule;
-
-  beforeEach(() => {
-    // info 每个测试前清理存储
-    clearRuntimeResumeToken('test-session-persist');
-    clearRuntimeResumeToken('test-session-empty');
-  });
-
-  // info 保存后可读取
-  it('saveRuntimeResumeToken 保存后 getLastRuntimeResumeToken 可读取', () => {
-    saveRuntimeResumeToken('test-session-persist', 'token-abc-123');
-
-    expect(getLastRuntimeResumeToken('test-session-persist')).toBe(
-      'token-abc-123',
-    );
-  });
-
-  // info 未保存的会话返回 undefined
-  it('未保存的会话 getLastRuntimeResumeToken 返回 undefined', () => {
-    expect(getLastRuntimeResumeToken('test-session-empty')).toBeUndefined();
-  });
-
-  // info 多次保存覆盖旧值
-  it('多次保存覆盖旧值，返回最新 token', () => {
-    saveRuntimeResumeToken('test-session-persist', 'token-old');
-    saveRuntimeResumeToken('test-session-persist', 'token-new');
-
-    expect(getLastRuntimeResumeToken('test-session-persist')).toBe('token-new');
-  });
-
-  // info 清除后返回 undefined
-  it('clearRuntimeResumeToken 清除后返回 undefined', () => {
-    saveRuntimeResumeToken('test-session-persist', 'token-to-clear');
-    clearRuntimeResumeToken('test-session-persist');
-
-    expect(getLastRuntimeResumeToken('test-session-persist')).toBeUndefined();
-  });
-
-  // info 不同会话互不干扰
-  it('不同会话的 token 互不干扰', () => {
-    saveRuntimeResumeToken('test-session-persist', 'token-a');
-    saveRuntimeResumeToken('test-session-empty', 'token-b');
-
-    expect(getLastRuntimeResumeToken('test-session-persist')).toBe('token-a');
-    expect(getLastRuntimeResumeToken('test-session-empty')).toBe('token-b');
-
-    // info 清除一个不影响另一个
-    clearRuntimeResumeToken('test-session-persist');
-    expect(getLastRuntimeResumeToken('test-session-empty')).toBe('token-b');
-  });
-});
-
 // info ============ 断裂点 3.1: MCP 工具发现后回写 toolPolicySnapshot ============
 // info 验证 buildClaudeCodeQueryRequestForAgentSession 调用 buildClaudeCodeSessionSettings 时
 // info 传入 sessionId 和 onMcpReconcile 回调，回调中刷新 toolPolicySnapshotManager

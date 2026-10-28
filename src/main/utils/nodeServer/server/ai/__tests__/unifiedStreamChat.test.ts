@@ -168,33 +168,6 @@ describe('unifiedStreamChat', () => {
       });
     });
 
-    it('传递 agentSessionParams 到 dispatch', async () => {
-      const webContents = createMockWebContents();
-      mockStreamManager.dispatch.mockResolvedValue({
-        topicId: 'agent-session:test',
-        mode: 'started',
-        executionIds: ['agent-turn-1'],
-      });
-
-      await handleUnifiedStreamChat(
-        {
-          topicId: 'agent-session:test',
-          userMessage: 'hello',
-          agentSessionParams: {
-            agentId: 'test-agent',
-            agentType: 'claudeCode',
-          },
-        },
-        webContents,
-      );
-
-      const dispatchCall = mockStreamManager.dispatch.mock.calls[0][1];
-      expect(dispatchCall.agentSessionParams).toEqual({
-        agentId: 'test-agent',
-        agentType: 'claudeCode',
-      });
-    });
-
     it('传递 reasoningEffort 到 dispatch', async () => {
       const webContents = createMockWebContents();
       mockStreamManager.dispatch.mockResolvedValue({

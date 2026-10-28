@@ -357,7 +357,6 @@ export enum NodeIPCServerUrl {
   WallpaperQuery = '/wallpaper/query',
   WallpaperStartup = '/wallpaper/startup',
   // info 壁纸 AI 接口
-  WallpaperAIChat = '/wallpaper/ai/chat',
   WallpaperAISkills = '/wallpaper/ai/skills',
   WallpaperAIRecommend = '/wallpaper/ai/recommend',
   WallpaperAIStyleMatch = '/wallpaper/ai/styleMatch',
@@ -433,14 +432,11 @@ export enum NodeIPCServerUrl {
   PowerShellGetCurrent = '/powerShell/getCurrent',
 
   // info 桌面管理 AI 接口
-  DesktopAIChat = '/desktop/ai/chat',
   DesktopAISkills = '/desktop/ai/skills',
   DesktopAIOrganize = '/desktop/ai/organize',
   DesktopAIClassify = '/desktop/ai/classify',
   DesktopAIWallpaperSuggest = '/desktop/ai/wallpaperSuggest',
 
-  // info App 通用助手 AI 接口
-  AppAIChat = '/app/ai/chat',
   // info 翻译服务接口
   AppAITranslate = '/app/ai/translate',
   // info 翻译历史记录接口
@@ -842,8 +838,6 @@ export enum NodeIPCServerUrl {
   EdgeFaviconCleanup = '/edge/favicon/cleanup',
   EdgeFaviconStats = '/edge/favicon/stats',
   EdgeSearchSuggest = '/edge/search/suggest',
-  // info Edge AI 相关接口
-  EdgeAIChat = '/edge/ai/chat',
   // info @deprecated 旧流式对话端点，IpcChatTransport 已切换到 AIStreamOpen 统一入口
   EdgeAIChatStream = '/edge/ai/chat/stream',
   EdgeAIChatAbort = '/edge/ai/chat/abort',
@@ -884,7 +878,6 @@ export enum NodeIPCServerUrl {
   FileUpload = '/file/upload',
 
   // info 终端 AI 相关接口
-  TerminalAIChat = '/terminal/ai/chat',
   TerminalAISkills = '/terminal/ai/skills',
   TerminalAISessionsList = '/terminal/ai/sessions/list',
   TerminalAISessionsGet = '/terminal/ai/sessions/get',
@@ -1083,12 +1076,6 @@ export enum NodeIPCServerUrl {
   SubagentStreamEvents = '/ai/subagent/stream-events',
   // info 更新预置子智能体配置（builtinOverride 覆盖层）
   SubagentUpdateBuiltin = '/ai/subagent/updateBuiltin',
-  // info 主 Agent 列表展示（只读，不可编辑/不可作为子智能体调用）
-  FeatureAgentList = '/ai/feature-agent/list',
-  // info Feature Agent 配置更新
-  FeatureAgentUpdateConfig = '/ai/feature-agent/update-config',
-  // info Feature Agent 配置读取（返回 claude_permission_mode 等配置）
-  FeatureAgentGetConfig = '/ai/feature-agent/get-config',
 
   // info Notepad 编辑器 - 文件读写
   NotepadReadFile = '/notepad/read-file',
@@ -1142,21 +1129,6 @@ export enum NodeIPCServerUrl {
   // info 知识项批量重新索引
   AIKnowledgeItemBatchReindex = '/ai/knowledge/item/batchReindex',
 
-  // info Agent Session 预热连接
-  AIAgentSessionPrewarm = '/ai/agent-session/prewarm',
-  // info Agent Session 关闭预热连接
-  AIAgentSessionCloseWarm = '/ai/agent-session/close-warm',
-  // info Agent Session 开始新轮次（渲染进程发起对话）
-  AIAgentSessionBeginTurn = '/ai/agent-session/begin-turn',
-  // info Agent Session 中途插入用户消息（steer）
-  AIAgentSessionEnqueueUserMessage = '/ai/agent-session/enqueue-user-message',
-  // info Agent Session 回传工具审批决策
-  AIAgentSessionDispatchApproval = '/ai/agent-session/dispatch-approval',
-  // info Agent Session 标记轮次结束
-  AIAgentSessionMarkTurnTerminal = '/ai/agent-session/mark-turn-terminal',
-  // info Agent Session 关闭会话
-  AIAgentSessionCloseSession = '/ai/agent-session/close-session',
-  AIAgentSessionResolve = '/ai/agent-session/resolve',
 
   // info 统一流式对话入口（根据 topicId 分流到 Agent Session 或 Edge AI）
   AIStreamOpen = '/ai/stream/open',

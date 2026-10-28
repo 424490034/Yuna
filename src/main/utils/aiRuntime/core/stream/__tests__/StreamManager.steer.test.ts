@@ -14,14 +14,6 @@ jest.mock('../../../../logger', () => ({
   },
 }));
 
-// info mock AgentSessionRuntimeService（避免循环依赖 + 隔离测试）
-const mockAbortPendingTurn = jest.fn();
-jest.mock('../../../agentSession/AgentSessionRuntimeService', () => ({
-  getAgentSessionRuntimeService: () => ({
-    abortPendingTurn: mockAbortPendingTurn,
-  }),
-}));
-
 import { StreamManager } from '../StreamManager';
 import type { StreamListener, StreamDonePayload } from '../types';
 
@@ -340,37 +332,6 @@ describe('P0-B: StreamManager Steer 继续队列', () => {
       });
 
       expect(manager.hasPendingSteer('topic-1')).toBe(false);
-    });
-  });
-
-  describe('abort 委托 Agent Session', () => {
-    it('Agent Session topic 无活跃流时委托 abortPendingTurn', async () => {
-      // info 不创建流，模拟 Agent Session 无活跃流
-      manager.abort('agent-session:abc-123', 'user-requested');
-
-      // info abort 内部用动态 import 异步委托，需等待
-      await flushMicrotasks();
-
-      expect(mockAbortPendingTurn).toHaveBeenCalledWith('abc-123', 'user-requested');
-    });
-
-    it('Agent Session topic 有活跃流时正常中止不委托', () => {
-      seedStreamingStream(manager, 'agent-session:abc-123', 'exec-1');
-
-      manager.abort('agent-session:abc-123', 'user-requested');
-
-      // info 有活跃流时不委托
-      expect(mockAbortPendingTurn).not.toHaveBeenCalled();
-      // info 流状态变为 aborted
-      const stream = manager.getStream('agent-session:abc-123');
-      expect(stream?.status).toBe('aborted');
-    });
-
-    it('非 Agent Session topic 无活跃流时不委托', async () => {
-      manager.abort('edge-topic-1', 'user-requested');
-      await flushMicrotasks();
-
-      expect(mockAbortPendingTurn).not.toHaveBeenCalled();
     });
   });
 

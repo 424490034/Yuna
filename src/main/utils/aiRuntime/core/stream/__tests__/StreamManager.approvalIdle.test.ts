@@ -15,12 +15,6 @@ jest.mock('../../../../logger', () => ({
   },
 }));
 
-// info mock topic（abort 内部对 agent-session topic 会委托 runtime，避免触发）
-jest.mock('../../../agentSession/topic', () => ({
-  isAgentSessionTopic: jest.fn(() => false),
-  extractAgentSessionId: jest.fn(() => ''),
-}));
-
 import { StreamManager, APPROVAL_IDLE_TIMEOUT_MS } from '../StreamManager';
 import type { StreamListener } from '../types';
 

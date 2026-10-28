@@ -1,6 +1,6 @@
 // info ChatContextProvider - 流式对话调度策略层接口
 // info 统一路由架构核心：根据 topicId 选择对应 Provider，由 Provider 准备调度所需的 models/listeners
-// info 参考模式，适配 yuan-platform 的 StreamManager + AgentSessionRuntimeService 架构
+// info 参考模式，适配 yuan-platform 的 StreamManager 架构
 
 import type { StreamLifecycle } from '../lifecycle/StreamLifecycle';
 import type { StreamListener } from '../types';
@@ -8,7 +8,7 @@ import type { StreamListener } from '../types';
 // info 统一流式请求体
 // info 由 unifiedStreamChat handler 构造，传入 dispatchStreamRequest
 export interface UnifiedStreamRequest {
-  // info 会话主题标识（agent-session:<id> 或 edge 自定义 id）
+  // info 会话主题标识
   topicId: string;
   // info 触发类型
   // info submit-message: 用户发送新消息
@@ -17,17 +17,9 @@ export interface UnifiedStreamRequest {
   // info steer-continuation: 当前流完成后消费 steer 队列中的消息
   trigger: 'submit-message' | 'regenerate-message' | 'continue-conversation' | 'steer-continuation';
   // info 用户消息内容（submit-message 必填，其余 trigger 可选）
-  // info Edge AI 为纯文本，Agent Session 为纯文本
   userMessage?: string;
   // info Edge AI 扩展参数（elementContext/skillFilter 等）
   edgeParams?: Record<string, unknown>;
-  // info Agent Session 扩展参数
-  agentSessionParams?: {
-    // info Agent 标识
-    agentId: string;
-    // info Agent 类型（claudeCode 等）
-    agentType: string;
-  };
   // info 推理力度（可选，仅 reasoning 模型有效）
   reasoningEffort?: string;
   // info 为本次调度预留的消息骨架（用于渲染端乐观更新）
@@ -89,7 +81,7 @@ export interface PreparedDispatch {
   // info 用户消息 ID（用于渲染端乐观更新）
   userMessageId?: string;
   // info steer 入队标记 - 设置此字段表示本次调度是 enqueue-only
-  // info 由 Provider 自行通过 AgentSessionRuntimeService.pendingTurns 等机制入队
+  // info 由 Provider 自行通过内部队列机制入队
   // info dispatcher 不再据此调用 StreamManager（pendingSteerQueues 已移除）
   pendingSteerUserMessageId?: string;
   // info steer 时捕获的推理选择（与 pendingSteerUserMessageId 配对使用）

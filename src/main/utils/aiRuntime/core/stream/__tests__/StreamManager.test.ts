@@ -220,15 +220,7 @@ describe('StreamManager 统一路由架构扩展', () => {
       // info dispatch 内部动态 import dispatch.ts，会加载真实的 Provider
       // info 我们通过 mock topic 模块来控制 canHandle
 
-      // info mock AgentChatContextProvider 和 EdgeChatContextProvider
-      jest.mock('../context/AgentChatContextProvider', () => ({
-        agentChatContextProvider: {
-          name: 'agent-session',
-          canHandle: jest.fn(() => false),
-          prepareDispatch: jest.fn(),
-        },
-      }));
-
+      // info mock EdgeChatContextProvider
       jest.mock('../context/EdgeChatContextProvider', () => ({
         edgeChatContextProvider: {
           name: 'edge',

@@ -27,22 +27,14 @@ jest.mock('../components/AgentChatContent', () => ({
   AgentChatContent: () => null,
 }));
 
-// info 只替换数据源 hooks，保留页面装配与子组件真实行为
-jest.mock('../../../../../apis/aiRuntime/subagent', () => ({
-  useFeatureAgentList: jest.fn(),
-}));
-
 // info yuna 子智能体数据源桩（settings.agent.subagents）
 jest.mock('../hooks/useYunaAgentConfigSource', () => ({
   useYunaAgentConfigSource: jest.fn(),
 }));
 
-import { useFeatureAgentList } from '../../../../../apis/aiRuntime/subagent';
 import { useYunaAgentConfigSource } from '../hooks/useYunaAgentConfigSource';
 import { AgentManagerPage } from '..';
 
-// info 主 Agent 列表 hook mock
-const mockedFeatureList = jest.mocked(useFeatureAgentList);
 // info yuna 数据源 hook mock
 const mockedYunaSource = jest.mocked(useYunaAgentConfigSource);
 
@@ -64,23 +56,18 @@ function makeSource(overrides: Record<string, unknown> = {}) {
 
 describe('AgentManagerPage 列表状态', () => {
   beforeEach(() => {
-    mockedFeatureList.mockReset();
     mockedYunaSource.mockReset();
   });
 
   it('列表加载中展示加载态而不是空态文案', () => {
     mockedYunaSource.mockReturnValue(makeSource({ loading: true }));
-    mockedFeatureList.mockReturnValue([
-      { loading: true },
-      jest.fn(),
-      jest.fn(),
-    ] as unknown as ReturnType<typeof useFeatureAgentList>);
 
     render(<AgentManagerPage />);
 
     expect(screen.getByTestId('agent-list-loading')).toBeInTheDocument();
     expect(screen.queryByText('暂无用户 Agent，点击「添加」创建')).toBeNull();
-    expect(screen.queryByText('暂无主 Agent 数据')).toBeNull();
+    // info 主 Agent Tab 已下线，页面只展示用户/内置 Agent
+    expect(screen.queryByText(/主 Agent/)).toBeNull();
   });
 
   it('列表加载失败展示错误与重试入口', () => {
@@ -88,11 +75,6 @@ describe('AgentManagerPage 列表状态', () => {
     mockedYunaSource.mockReturnValue(
       makeSource({ error: new Error('boom'), refresh }),
     );
-    mockedFeatureList.mockReturnValue([
-      { loading: false, data: { agents: [] }, error: null },
-      jest.fn(),
-      jest.fn(),
-    ] as unknown as ReturnType<typeof useFeatureAgentList>);
 
     render(<AgentManagerPage />);
 
@@ -103,11 +85,6 @@ describe('AgentManagerPage 列表状态', () => {
 
   it('yuna 为空时提示旧数据不会自动迁移', () => {
     mockedYunaSource.mockReturnValue(makeSource({ legacyEmpty: true }));
-    mockedFeatureList.mockReturnValue([
-      { loading: false, data: { agents: [] }, error: null },
-      jest.fn(),
-      jest.fn(),
-    ] as unknown as ReturnType<typeof useFeatureAgentList>);
 
     render(<AgentManagerPage />);
 

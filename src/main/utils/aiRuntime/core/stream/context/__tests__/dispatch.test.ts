@@ -11,21 +11,11 @@ jest.mock('../../../../../logger', () => ({
   },
 }));
 
-// info 创建 mock Provider - 使用工厂函数避免变量提升问题
-jest.mock('../AgentChatContextProvider', () => ({
-  agentChatContextProvider: {
-    name: 'agent-session',
-    canHandle: jest.fn((topicId: string) =>
-      topicId.startsWith('agent-session:'),
-    ),
-    prepareDispatch: jest.fn(),
-  },
-}));
-
+// info mock 唯一 Provider（Edge catch-all）
 jest.mock('../EdgeChatContextProvider', () => ({
   edgeChatContextProvider: {
     name: 'edge',
-    canHandle: jest.fn((topicId: string) => !topicId.startsWith('agent-session:')),
+    canHandle: jest.fn(() => true),
     prepareDispatch: jest.fn(),
   },
 }));
@@ -36,7 +26,6 @@ import type { StreamManager } from '../../StreamManager';
 import type { StreamListener } from '../../types';
 import type { UnifiedStreamRequest } from '../ChatContextProvider';
 // info jest.mock hoist 后 import 拿到的是 mock 版本
-import { agentChatContextProvider } from '../AgentChatContextProvider';
 import { edgeChatContextProvider } from '../EdgeChatContextProvider';
 
 // info mock StreamManager 类型 - 保留 jest.Mock 方法以便断言
@@ -46,12 +35,6 @@ type MockStreamManager = StreamManager & {
 };
 
 // info 获取 mock Provider（已通过 jest.mock 替换为 mock 实现）
-const getAgentProvider = () =>
-  agentChatContextProvider as unknown as {
-    canHandle: jest.Mock;
-    prepareDispatch: jest.Mock;
-  };
-
 const getEdgeProvider = () =>
   edgeChatContextProvider as unknown as {
     canHandle: jest.Mock;
@@ -79,7 +62,7 @@ const createMockSubscriber = (): StreamListener => ({
 
 // info 基础请求体
 const baseReq: UnifiedStreamRequest = {
-  topicId: 'agent-session:test-session',
+  topicId: 'edge-test-session',
   trigger: 'submit-message',
   userMessage: 'hello',
 };
@@ -88,63 +71,35 @@ describe('dispatchStreamRequest', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     // info 重置 canHandle 的实现（mockReturnValue 不会被 clearAllMocks 清除）
-    getAgentProvider().canHandle.mockImplementation((topicId: string) =>
-      topicId.startsWith('agent-session:'),
-    );
-    getEdgeProvider().canHandle.mockImplementation((topicId: string) =>
-      !topicId.startsWith('agent-session:'),
-    );
+    getEdgeProvider().canHandle.mockReturnValue(true);
   });
 
-  it('agent-session 主题选择 AgentChatContextProvider', async () => {
+  it('选择 EdgeChatContextProvider', async () => {
     const manager = createMockManager();
     const subscriber = createMockSubscriber();
-    const agentProvider = getAgentProvider();
+    const edgeProvider = getEdgeProvider();
 
-    agentProvider.prepareDispatch.mockResolvedValue({
+    edgeProvider.prepareDispatch.mockResolvedValue({
       topicId: baseReq.topicId,
-      models: [{ modelId: 'agent', executionId: 'exec-1', start: jest.fn() }],
+      models: [{ modelId: 'edge', executionId: 'default', start: jest.fn() }],
       listeners: [subscriber],
       isMultiModel: false,
     });
 
     await dispatchStreamRequest(manager, subscriber, baseReq);
 
-    expect(agentProvider.canHandle).toHaveBeenCalledWith(baseReq.topicId);
-    expect(agentProvider.prepareDispatch).toHaveBeenCalled();
-  });
-
-  it('非 agent-session 主题选择 EdgeChatContextProvider', async () => {
-    const manager = createMockManager();
-    const subscriber = createMockSubscriber();
-    const edgeProvider = getEdgeProvider();
-
-    const edgeReq: UnifiedStreamRequest = {
-      ...baseReq,
-      topicId: 'edge-test-123',
-    };
-
-    edgeProvider.prepareDispatch.mockResolvedValue({
-      topicId: edgeReq.topicId,
-      models: [{ modelId: 'edge', executionId: 'default', start: jest.fn() }],
-      listeners: [subscriber],
-      isMultiModel: false,
-    });
-
-    await dispatchStreamRequest(manager, subscriber, edgeReq);
-
-    expect(edgeProvider.canHandle).toHaveBeenCalledWith(edgeReq.topicId);
+    expect(edgeProvider.canHandle).toHaveBeenCalledWith(baseReq.topicId);
     expect(edgeProvider.prepareDispatch).toHaveBeenCalled();
   });
 
   it('调用 manager.hasLiveStream 检测活跃流', async () => {
     const manager = createMockManager();
     const subscriber = createMockSubscriber();
-    const agentProvider = getAgentProvider();
+    const edgeProvider = getEdgeProvider();
 
     manager.hasLiveStream.mockReturnValue(true);
 
-    agentProvider.prepareDispatch.mockResolvedValue({
+    edgeProvider.prepareDispatch.mockResolvedValue({
       topicId: baseReq.topicId,
       models: [],
       listeners: [subscriber],
@@ -160,13 +115,13 @@ describe('dispatchStreamRequest', () => {
   it('调用 manager.send 并返回正确结果', async () => {
     const manager = createMockManager();
     const subscriber = createMockSubscriber();
-    const agentProvider = getAgentProvider();
+    const edgeProvider = getEdgeProvider();
 
     const mockModels = [
-      { modelId: 'agent', executionId: 'exec-1', start: jest.fn() },
+      { modelId: 'edge', executionId: 'exec-1', start: jest.fn() },
     ];
 
-    agentProvider.prepareDispatch.mockResolvedValue({
+    edgeProvider.prepareDispatch.mockResolvedValue({
       topicId: baseReq.topicId,
       models: mockModels,
       listeners: [subscriber],
@@ -194,9 +149,9 @@ describe('dispatchStreamRequest', () => {
   it('返回包含 userMessageId（当 Provider 设置时）', async () => {
     const manager = createMockManager();
     const subscriber = createMockSubscriber();
-    const agentProvider = getAgentProvider();
+    const edgeProvider = getEdgeProvider();
 
-    agentProvider.prepareDispatch.mockResolvedValue({
+    edgeProvider.prepareDispatch.mockResolvedValue({
       topicId: baseReq.topicId,
       models: [],
       listeners: [subscriber],
@@ -223,11 +178,9 @@ describe('dispatchStreamRequest', () => {
 
   it('无匹配 Provider 时返回结构化错误', async () => {
     const manager = createMockManager();
-    const agentProvider = getAgentProvider();
     const edgeProvider = getEdgeProvider();
 
-    // info 两个 Provider 都不处理该 topic
-    agentProvider.canHandle.mockReturnValue(false);
+    // info Provider 不处理该 topic
     edgeProvider.canHandle.mockReturnValue(false);
 
     const result = await dispatchStreamRequest(
@@ -247,9 +200,9 @@ describe('dispatchStreamRequest', () => {
 
   it('Provider.prepareDispatch 异常时返回结构化错误', async () => {
     const manager = createMockManager();
-    const agentProvider = getAgentProvider();
+    const edgeProvider = getEdgeProvider();
 
-    agentProvider.prepareDispatch.mockRejectedValue(
+    edgeProvider.prepareDispatch.mockRejectedValue(
       new Error('provider boom'),
     );
 
@@ -272,7 +225,7 @@ describe('dispatchStreamRequest', () => {
   it('透传 reservedMessages 和 siblingsGroupId 到 UnifiedStreamResponse', async () => {
     const manager = createMockManager();
     const subscriber = createMockSubscriber();
-    const agentProvider = getAgentProvider();
+    const edgeProvider = getEdgeProvider();
 
     const reservedMessages = [
       { id: 'user-1', role: 'user' },
@@ -280,9 +233,9 @@ describe('dispatchStreamRequest', () => {
     ];
     const siblingsGroupId = 777;
 
-    agentProvider.prepareDispatch.mockResolvedValue({
+    edgeProvider.prepareDispatch.mockResolvedValue({
       topicId: baseReq.topicId,
-      models: [{ modelId: 'agent', executionId: 'exec-1', start: jest.fn() }],
+      models: [{ modelId: 'edge', executionId: 'exec-1', start: jest.fn() }],
       listeners: [subscriber],
       isMultiModel: false,
       reservedMessages,
@@ -307,11 +260,11 @@ describe('dispatchStreamRequest', () => {
   it('Provider 未设置高级字段时 response 字段为 undefined', async () => {
     const manager = createMockManager();
     const subscriber = createMockSubscriber();
-    const agentProvider = getAgentProvider();
+    const edgeProvider = getEdgeProvider();
 
-    agentProvider.prepareDispatch.mockResolvedValue({
+    edgeProvider.prepareDispatch.mockResolvedValue({
       topicId: baseReq.topicId,
-      models: [{ modelId: 'agent', executionId: 'exec-1', start: jest.fn() }],
+      models: [{ modelId: 'edge', executionId: 'exec-1', start: jest.fn() }],
       listeners: [subscriber],
       isMultiModel: false,
     });
@@ -330,16 +283,16 @@ describe('dispatchStreamRequest', () => {
   it('透传 lifecycle 到 manager.send', async () => {
     const manager = createMockManager();
     const subscriber = createMockSubscriber();
-    const agentProvider = getAgentProvider();
+    const edgeProvider = getEdgeProvider();
 
     // info 使用 promptStreamLifecycle 验证非默认生命周期透传
     const { promptStreamLifecycle } = await import(
       '../../lifecycle/StreamLifecycle'
     );
 
-    agentProvider.prepareDispatch.mockResolvedValue({
+    edgeProvider.prepareDispatch.mockResolvedValue({
       topicId: baseReq.topicId,
-      models: [{ modelId: 'agent', executionId: 'exec-1', start: jest.fn() }],
+      models: [{ modelId: 'edge', executionId: 'exec-1', start: jest.fn() }],
       listeners: [subscriber],
       isMultiModel: false,
       lifecycle: promptStreamLifecycle,
@@ -359,7 +312,7 @@ describe('dispatchStreamRequest', () => {
   it('continue-conversation trigger 携带 parentAnchorId 和 approvalDecisions', async () => {
     const manager = createMockManager();
     const subscriber = createMockSubscriber();
-    const agentProvider = getAgentProvider();
+    const edgeProvider = getEdgeProvider();
 
     const continueReq: UnifiedStreamRequest = {
       topicId: baseReq.topicId,
@@ -369,9 +322,9 @@ describe('dispatchStreamRequest', () => {
       headless: true,
     };
 
-    agentProvider.prepareDispatch.mockResolvedValue({
+    edgeProvider.prepareDispatch.mockResolvedValue({
       topicId: continueReq.topicId,
-      models: [{ modelId: 'agent', executionId: 'exec-1', start: jest.fn() }],
+      models: [{ modelId: 'edge', executionId: 'exec-1', start: jest.fn() }],
       listeners: [subscriber],
       isMultiModel: false,
     });
@@ -379,7 +332,7 @@ describe('dispatchStreamRequest', () => {
     const result = await dispatchStreamRequest(manager, subscriber, continueReq);
 
     // info Provider.prepareDispatch 应收到完整请求体（含 headless / parentAnchorId）
-    expect(agentProvider.prepareDispatch).toHaveBeenCalledWith(
+    expect(edgeProvider.prepareDispatch).toHaveBeenCalledWith(
       subscriber,
       continueReq,
       { hasLiveStream: false },
@@ -396,7 +349,7 @@ describe('dispatchStreamRequest', () => {
   it('steer-continuation trigger 携带 steerUserMessageId', async () => {
     const manager = createMockManager();
     const subscriber = createMockSubscriber();
-    const agentProvider = getAgentProvider();
+    const edgeProvider = getEdgeProvider();
 
     const steerReq: UnifiedStreamRequest = {
       topicId: baseReq.topicId,
@@ -405,9 +358,9 @@ describe('dispatchStreamRequest', () => {
       reasoningEffort: 'high',
     };
 
-    agentProvider.prepareDispatch.mockResolvedValue({
+    edgeProvider.prepareDispatch.mockResolvedValue({
       topicId: steerReq.topicId,
-      models: [{ modelId: 'agent', executionId: 'exec-1', start: jest.fn() }],
+      models: [{ modelId: 'edge', executionId: 'exec-1', start: jest.fn() }],
       listeners: [subscriber],
       isMultiModel: false,
     });
@@ -415,7 +368,7 @@ describe('dispatchStreamRequest', () => {
     await dispatchStreamRequest(manager, subscriber, steerReq);
 
     // info Provider.prepareDispatch 应收到完整请求体
-    expect(agentProvider.prepareDispatch).toHaveBeenCalledWith(
+    expect(edgeProvider.prepareDispatch).toHaveBeenCalledWith(
       subscriber,
       steerReq,
       { hasLiveStream: false },

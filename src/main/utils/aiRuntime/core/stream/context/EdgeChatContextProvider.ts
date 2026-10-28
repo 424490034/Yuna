@@ -1,6 +1,5 @@
 // info EdgeChatContextProvider - Edge AI 会话调度策略
-// info 处理非 agent-session 主题的流式对话请求（catch-all）
-// info 封装现有 handleEdgeStreamChat 的核心循环逻辑
+// info 作为流式对话请求的 catch-all，封装现有 handleEdgeStreamChat 的核心循环逻辑
 
 import { getEdgeAiAgent, prepareEdgeChatInfra } from '../../../agents/EdgeAiAgent';
 import type {
@@ -15,7 +14,6 @@ import {
 } from '../../tools/toolExecutor';
 import { markToolApproved } from '../../toolAdapter';
 import { aiLogger } from '../../../../logger';
-import { isAgentSessionTopic } from '../../../agentSession/topic';
 import { getStreamManager } from '../index';
 import type { ChatChunk, StreamListener } from '../types';
 import { withIdleTimeout } from '../../chatStreamAdapter';
@@ -28,7 +26,6 @@ import type {
 } from './ChatContextProvider';
 
 // info 单次 read 空闲超时（毫秒）— Provider 僵死无数据时终止迭代，防止流永久挂起
-// info 与 AgentChatContextProvider 的 30s 读超时一致
 const EDGE_READ_IDLE_TIMEOUT_MS = 30_000;
 
 // info EdgeChatContextProvider 实现
@@ -36,9 +33,9 @@ export class EdgeChatContextProvider implements ChatContextProvider {
   readonly name = 'edge';
 
   // info 判断是否能处理该 topicId
-  // info 作为 catch-all，处理所有非 agent-session 的主题
-  canHandle(topicId: string): boolean {
-    return !isAgentSessionTopic(topicId);
+  // info 作为 catch-all，处理所有流式对话主题
+  canHandle(): boolean {
+    return true;
   }
 
   // info 准备调度 - 封装 Edge AI 流式对话逻辑

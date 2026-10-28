@@ -44,13 +44,6 @@ jest.mock('../../../toolAdapter', () => ({
   markToolApproved: jest.fn(),
 }));
 
-// info mock topic
-jest.mock('../../../../agentSession/topic', () => ({
-  isAgentSessionTopic: jest.fn(
-    (topicId: string) => topicId.startsWith('agent-session:'),
-  ),
-}));
-
 // info mock stream（getStreamManager 可引用对象 — 输出桥接断言用）
 const mockStreamManager = {
   broadcastChunk: jest.fn(),

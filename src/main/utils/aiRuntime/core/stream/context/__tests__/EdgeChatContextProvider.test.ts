@@ -42,13 +42,6 @@ jest.mock('../../../toolAdapter', () => ({
   markToolApproved: jest.fn(),
 }));
 
-// info mock topic
-jest.mock('../../../../agentSession/topic', () => ({
-  isAgentSessionTopic: jest.fn(
-    (topicId: string) => topicId.startsWith('agent-session:'),
-  ),
-}));
-
 import { edgeChatContextProvider } from '../EdgeChatContextProvider';
 import type { StreamListener } from '../../types';
 import type { UnifiedStreamRequest } from '../ChatContextProvider';
@@ -100,12 +93,8 @@ describe('EdgeChatContextProvider', () => {
   });
 
   describe('canHandle', () => {
-    it('非 agent-session 主题返回 true', () => {
-      expect(edgeChatContextProvider.canHandle('edge-123')).toBe(true);
-    });
-
-    it('agent-session: 前缀的主题返回 false', () => {
-      expect(edgeChatContextProvider.canHandle('agent-session:abc')).toBe(false);
+    it('作为 catch-all 对任意主题返回 true', () => {
+      expect(edgeChatContextProvider.canHandle()).toBe(true);
     });
   });
 
