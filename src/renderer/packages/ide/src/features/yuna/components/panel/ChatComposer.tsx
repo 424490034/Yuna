@@ -58,6 +58,8 @@ interface ChatComposerProps {
 	modelPickerOpen: boolean;
 	modelPillLabel: string;
 	awaitingReply: boolean;
+	/** 新建会话进行中（IDE 不传，默认 false）；期间忽略 Shift+Tab 并标记输入区忙碌 */
+	newThreadPending?: boolean;
 	resendFromUserIndex: number | null;
 	composerGitBranchAnchorRef: RefObject<HTMLButtonElement | null>;
 	/** 打开 Git 分支菜单前关闭 + / 模型选择（稳定回调，避免 git 更新带动 composer props 失效） */
@@ -120,6 +122,7 @@ export function ChatComposer({
 	modelPickerOpen,
 	modelPillLabel,
 	awaitingReply,
+	newThreadPending = false,
 	resendFromUserIndex,
 	composerGitBranchAnchorRef,
 	onBeforeToggleGitBranchPicker,
@@ -229,7 +232,10 @@ export function ChatComposer({
 		}
 		if (e.key === 'Tab' && e.shiftKey) {
 			e.preventDefault();
-			onNewThreadFn();
+			// info 新建会话进行中忽略重复触发
+			if (!newThreadPending) {
+				onNewThreadFn();
+			}
 			return;
 		}
 		if (e.key === 'Enter' && !e.shiftKey) {
@@ -248,7 +254,11 @@ export function ChatComposer({
 				.filter(Boolean)
 				.join(' ')}
 		>
-			<div className={isHero ? 'ref-composer-hero-body' : 'ref-composer-stacked-body'}>
+			{/* info 新建会话进行中标记输入区忙碌 */}
+			<div
+				className={isHero ? 'ref-composer-hero-body' : 'ref-composer-stacked-body'}
+				aria-busy={newThreadPending ? true : undefined}
+			>
 				<ComposerRichInput
 					innerRef={richRef}
 					segments={segments}

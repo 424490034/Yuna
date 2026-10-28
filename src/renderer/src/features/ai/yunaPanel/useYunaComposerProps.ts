@@ -2,6 +2,7 @@
 // info 发送/中止/新建会话与附件均回落宿主真实能力，缺省时安全降级
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
+import { message } from 'antd';
 import { segmentsToWireText } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import { buildYunaSendRequest, dispatchYunaSend } from './yunaSendAdapter';
 import { useYunaComposerAttachments } from './useYunaComposerAttachments';
@@ -99,6 +100,18 @@ export function useYunaComposerProps(
   // info 锁定态使用 ref：发送回调不因锁定变化重建
   const lockedRef = useRef(composerLocked);
   lockedRef.current = composerLocked;
+  // info 新建会话同步门闩：覆盖同一事件循环内的连续触发
+  const newThreadPendingRef = useRef(false);
+  // info 翻译与提示使用 ref 固定，保持新建回调引用稳定
+  const translateRef = useRef(t);
+  translateRef.current = t;
+  // info 默认提示：走 antd 全局 message，避免建会失败无反馈
+  const defaultFlash = useCallback((text: string): void => {
+    void message.error(text);
+  }, []);
+  // info 提示函数（宿主可注入，测试无需渲染 antd 上下文）
+  const flashRef = useRef(flashComposerAttachErr ?? defaultFlash);
+  flashRef.current = flashComposerAttachErr ?? defaultFlash;
 
   // info 输入区持有的 DOM 引用
   const composerRichHeroRef = useRef<HTMLDivElement | null>(null);
@@ -118,6 +131,8 @@ export function useYunaComposerProps(
   const [resendFromUserIndex, setResendFromUserIndex] = useState<number | null>(null);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  // info 新建会话进行中（输入区 loading / 防重复触发）
+  const [newThreadPending, setNewThreadPending] = useState(false);
 
   // info 当前输入是否可发送：只校验文本，无模型时允许由旧内核取默认账户；锁定态禁止发送
   const canSendComposer = useMemo(
@@ -157,9 +172,31 @@ export function useYunaComposerProps(
     stopRef.current();
   }, []);
 
-  // info 新建会话：宿主提供时才生效
+  // info 新建会话：进行中忽略重复触发，Promise 结束（含失败）后复位
   const handleNewThread = useCallback(() => {
-    createRef.current?.();
+    if (newThreadPendingRef.current) {
+      return;
+    }
+    const create = createRef.current;
+    if (!create) {
+      return;
+    }
+    newThreadPendingRef.current = true;
+    setNewThreadPending(true);
+    let task: Promise<void>;
+    try {
+      task = Promise.resolve(create());
+    } catch (error) {
+      task = Promise.reject(error);
+    }
+    void task
+      .catch(() => {
+        flashRef.current(translateRef.current('composer.newThreadFailed'));
+      })
+      .finally(() => {
+        newThreadPendingRef.current = false;
+        setNewThreadPending(false);
+      });
   }, []);
 
   // info 打开消息内文件引用
@@ -194,6 +231,7 @@ export function useYunaComposerProps(
       ? modelPillLabel
       : t('modelPicker.selectModel'),
     awaitingReply: isStreaming,
+    newThreadPending,
     resendFromUserIndex,
     composerGitBranchAnchorRef,
     setPlusMenuAnchorSlot: NOOP,
@@ -231,6 +269,7 @@ export function useYunaComposerProps(
     modelError,
     modelPillLabel,
     modelPickerOpen,
+    newThreadPending,
     plusMenuOpen,
     resendFromUserIndex,
     t,
