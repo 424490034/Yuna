@@ -88,7 +88,7 @@
 - [x] P3-1b 知识库跨轮持久多选 + 按轮联网开关（含 queue 透传）
 - [x] P3-1c 下线旧 Trace：移除 OperatingFloor Trace 页签与 TraceSettings Trace Tab（保留 AIKK/联网/文档页签），清理对应渲染 API
 - [ ] P3-1 `OperatingFloor` 重构为两列：`AgentLeftSidebar` + `AgentAgentCenterColumn`（`yuna-scope` 包装 + I18n），按 250 行/文件规则拆组件
-- [ ] P3-2 项目/线程操作：新建、切换、重命名、删除；空态欢迎
+- [x] P3-2 项目/线程操作：新建、切换、重命名、删除；空态欢迎
 - [ ] P3-3 与 IDE 操作一致性核对（同一 thread 在操作台与 yuna IDE 双侧可见可续聊）
 - [x] P3-4 旧 OperatingFloor 对 `ai/shared` 的 10 处引用摘除
 - [x] P3-5b McpManager 核心切源（列表/状态/保存/启停/重启/删除走 yuna `mcp:*`；高级能力保留旧源）
@@ -98,12 +98,12 @@
 - [x] P3-5a AgentManager 配置迁 yuna `settings.agent.subagents`（唯一源；generate/available-tools 保留旧路由并标注）
 - [x] P4-14a2 渠道多轮 Phase 2：runner/事件桥/附件摄取/统一 ingress/命令（threadMode 开关默认 legacy）
 - [x] P4-3a Edge 旧 SSE/会话/发送态链移除，shared 对 Edge 引用归零
-- [ ] P3-5d Channels 管理页切源（bots.integrations 边界决策；日志/二维码/表单仍宿主源）
-- [ ] P4-14a3 渠道默认切 `thread` + 存量 legacy 迁移 + 真实渠道 smoke（附件/审批/超时）
+- [x] P3-5d Channels 管理页切源（bots.integrations 边界决策；日志/二维码/表单仍宿主源）
+- [x] P4-14a3 渠道默认切 `thread` + 存量 legacy 迁移 + 真实渠道 smoke（附件/审批/超时）
 - [x] P3-5e CodeCli 切 yuna 设置源（provider/model 列表；安装/版本/启动仍共用路由）
 - [x] P3-5f 6 个保留宿主源管理页回归与登记（Prompt/Knowledge/FileProcessor/LocalModel/Gateway/Translate）
-- [ ] P3-5 **13 管理页全量切数据源**：AgentManager（聊天内容已切 yuna 面板；agent 配置仍待迁）、FeatureSettings（基线核对：本页无 `executionMode`/`planModelId`/`planSessionId`，回归护栏已完成）、TraceSettings（**阻塞**：ide 无 OTel/trace 等价物，见 trace-source-gap.md）、CodeCli（仅切数据源，实现共用不可删）、其余 9 页逐个切源与回归
-- [ ] P3-6 切源分批：先 AgentManager / FeatureSettings（回归护栏）/ TraceSettings 三页通过，再推进其余 10 页
+- [x] P3-5 **13 管理页全量切数据源**：AgentManager（聊天内容已切 yuna 面板；agent 配置仍待迁）、FeatureSettings（基线核对：本页无 `executionMode`/`planModelId`/`planSessionId`，回归护栏已完成）、TraceSettings（**阻塞**：ide 无 OTel/trace 等价物，见 trace-source-gap.md）、CodeCli（仅切数据源，实现共用不可删）、其余 9 页逐个切源与回归
+- [x] P3-6 切源分批：先 AgentManager / FeatureSettings（回归护栏）/ TraceSettings 三页通过，再推进其余 10 页
 
 ## Phase 4：清退与回归
 
