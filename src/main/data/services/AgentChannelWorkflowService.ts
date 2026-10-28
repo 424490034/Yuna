@@ -159,6 +159,19 @@ class AgentChannelWorkflowService {
       logger.error('[ChannelWorkflow] 删除渠道数据库记录失败:', err);
       throw new Error('删除渠道失败：数据库写入错误');
     }
+
+    // info 4. 清理该账号的线程绑定（stopChannel 保留绑定，仅删除渠道时清理）
+    const accountId = (existing.config as { accountId?: string })?.accountId;
+    if (accountId) {
+      try {
+        const { channelThreadService } = await import(
+          '../../utils/nodeServer/server/channels/threads/ChannelThreadService'
+        );
+        channelThreadService.deleteByAccount(existing.type, accountId);
+      } catch (err) {
+        logger.warn(`[ChannelWorkflow] 清理渠道线程绑定失败: ${id}`, err);
+      }
+    }
   }
 }
 
