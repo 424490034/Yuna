@@ -3,16 +3,10 @@
  * 展示渠道的账号列表、状态、操作按钮
  */
 import { useMemo, useCallback } from 'react';
-import { Button, Select } from 'antd';
-import {
-  PlusOutlined,
-  DeleteOutlined,
-  LinkOutlined,
-  DisconnectOutlined,
-  EditOutlined,
-  FileTextOutlined,
-} from '@ant-design/icons';
-import type { ChannelAccountGroup, ChannelAccountInfo, AgentSummary } from '../../apis/channel';
+import { Button } from 'antd';
+import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
+import type { ChannelAccountGroup, AgentSummary } from '../../apis/channel';
+import { ChannelAccountItem } from './components/ChannelAccountItem';
 import { getChannelMeta, getStatusLabel, getStatusColor } from './channelTypes';
 import {
   ChannelInfoCard,
@@ -24,13 +18,6 @@ import {
   StatusIndicator,
   StatusDot,
   AccountList,
-  AccountCard,
-  AccountInfo,
-  AccountName,
-  AccountStatus,
-  AccountError,
-  AccountActions,
-  BindLabel,
   SectionTitle,
   NoAccounts,
 } from './styles';
@@ -61,8 +48,10 @@ interface ChannelDetailProps {
   onDisconnect: (channelType: string, accountId: string) => void;
   /* 查看日志 */
   onViewLogs: (channelType: string, accountId: string) => void;
-  /* 加载中操作 */
+  /* 加载中操作（兼容单值） */
   loadingAction?: string;
+  /* 逐项操作中的账号键 */
+  loadingActions?: string[];
 }
 
 /**
@@ -79,6 +68,7 @@ export function ChannelDetail({
   onDisconnect,
   onViewLogs,
   loadingAction,
+  loadingActions,
 }: ChannelDetailProps) {
   const meta = getChannelMeta(group.channelType);
 
@@ -142,18 +132,14 @@ export function ChannelDetail({
       </ChannelInfoCard>
 
       {/* 账号列表 */}
-      <SectionTitle>
-        账号列表 ({group.accounts.length})
-      </SectionTitle>
+      <SectionTitle>账号列表 ({group.accounts.length})</SectionTitle>
 
       {group.accounts.length === 0 ? (
-        <NoAccounts>
-          暂无账号，点击&quot;添加账号&quot;开始配置
-        </NoAccounts>
+        <NoAccounts>暂无账号，点击&quot;添加账号&quot;开始配置</NoAccounts>
       ) : (
         <AccountList>
           {group.accounts.map((account) => (
-            <AccountItem
+            <ChannelAccountItem
               key={`${group.channelType}-${account.accountId}`}
               account={account}
               channelType={group.channelType}
@@ -165,111 +151,11 @@ export function ChannelDetail({
               onDisconnect={onDisconnect}
               onViewLogs={onViewLogs}
               loadingAction={loadingAction}
+              loadingActions={loadingActions}
             />
           ))}
         </AccountList>
       )}
     </div>
-  );
-}
-
-/* 单个账号项 */
-interface AccountItemProps {
-  account: ChannelAccountInfo;
-  channelType: string;
-  agentOptions: { value: string; label: string }[];
-  onEdit: (channelType: string, accountId: string) => void;
-  onDelete: (target: DeleteTarget) => void;
-  onBindAgent: (accountId: string, agentId: string) => void;
-  onConnect: (channelType: string, accountId: string) => void;
-  onDisconnect: (channelType: string, accountId: string) => void;
-  onViewLogs: (channelType: string, accountId: string) => void;
-  loadingAction?: string;
-}
-
-function AccountItem({
-  account,
-  channelType,
-  agentOptions,
-  onEdit,
-  onDelete,
-  onBindAgent,
-  onConnect,
-  onDisconnect,
-  onViewLogs,
-  loadingAction,
-}: AccountItemProps) {
-  const accountStatusColor = getStatusColor(account.status);
-  const isConnected = account.status === 'connected';
-  const actionKey = `${channelType}:${account.accountId}`;
-  const isActionLoading = loadingAction === actionKey;
-
-  return (
-    <AccountCard>
-      <AccountInfo>
-        <StatusDot $color={accountStatusColor} />
-        <div>
-          <AccountName>
-            {account.accountId === 'default' && account.name === account.accountId
-              ? '主账号'
-              : account.name}
-          </AccountName>
-          <AccountStatus>{getStatusLabel(account.status)}</AccountStatus>
-          {account.lastError && (
-            <AccountError>{account.lastError}</AccountError>
-          )}
-        </div>
-      </AccountInfo>
-      <AccountActions>
-        <BindLabel>绑定 Agent</BindLabel>
-        <Select
-          size="small"
-          style={{ width: 140 }}
-          value={account.agentId || ''}
-          options={agentOptions}
-          onChange={(value) => {
-            onBindAgent(account.accountId, value);
-          }}
-        />
-        {isConnected ? (
-          <Button
-            size="small"
-            icon={<DisconnectOutlined />}
-            loading={isActionLoading}
-            onClick={() => onDisconnect(channelType, account.accountId)}
-          >
-            断开
-          </Button>
-        ) : (
-          <Button
-            size="small"
-            type="primary"
-            icon={<LinkOutlined />}
-            loading={isActionLoading}
-            onClick={() => onConnect(channelType, account.accountId)}
-          >
-            连接
-          </Button>
-        )}
-        <Button
-          size="small"
-          icon={<EditOutlined />}
-          onClick={() => onEdit(channelType, account.accountId)}
-        >
-          编辑
-        </Button>
-        <Button
-          size="small"
-          icon={<FileTextOutlined />}
-          onClick={() => onViewLogs(channelType, account.accountId)}
-        />
-        <Button
-          size="small"
-          danger
-          icon={<DeleteOutlined />}
-          onClick={() => onDelete({ channelType, accountId: account.accountId })}
-        />
-      </AccountActions>
-    </AccountCard>
   );
 }

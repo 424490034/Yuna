@@ -2,7 +2,7 @@
  * 渠道编辑弹窗
  * 用于创建和编辑渠道配置
  */
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Form, message } from 'antd';
 import { Modal } from '../../../../../components/Modal';
 import { ChannelFormFields, transformFormToParams, transformFormFromApi } from '../ChannelForms';
@@ -42,7 +42,9 @@ export function ChannelEditModal({
   onSaved,
 }: ChannelEditModalProps) {
   const [form] = Form.useForm<ChannelFormValues>();
+  const [saving, setSaving] = useState(false);
   const meta = getChannelMeta(channelType);
+  const { getForm, saveConfig } = channelsApi;
 
   /* 标题 */
   const title = useMemo(
@@ -53,7 +55,7 @@ export function ChannelEditModal({
   /* 打开时加载表单数据 */
   useEffect(() => {
     if (open && isEdit && accountId) {
-      channelsApi.getForm({ channelType, accountId }).then((res: { success: boolean; values?: Record<string, string>; error?: string }) => {
+      getForm({ channelType, accountId }).then((res: { success: boolean; values?: Record<string, string>; error?: string }) => {
         if (res.success && res.values) {
           form.setFieldsValue(transformFormFromApi(res.values) as unknown as ChannelFormValues);
         }
@@ -64,19 +66,20 @@ export function ChannelEditModal({
       form.resetFields();
       form.setFieldsValue({ enabled: true });
     }
-  }, [open, channelType, accountId, isEdit, channelsApi, form]);
+  }, [open, channelType, accountId, isEdit, getForm, form]);
 
   /* 保存 */
   const handleSave = useCallback(async () => {
+    setSaving(true);
     try {
       const values = await form.validateFields();
       const params = {
         channelType,
-        accountId: accountId || `${channelType}-${Date.now()}`,
+        accountId: accountId || `bot-${channelType}-${Date.now()}`,
         ...transformFormToParams(channelType, values),
       };
 
-      const res = await channelsApi.saveConfig(params as Parameters<typeof channelsApi.saveConfig>[0]);
+      const res = await saveConfig(params as Parameters<typeof saveConfig>[0]);
       if (res.success) {
         message.success(isEdit ? '配置已更新' : '渠道已添加');
         onSaved();
@@ -86,8 +89,10 @@ export function ChannelEditModal({
       }
     } catch {
       // 表单验证失败
+    } finally {
+      setSaving(false);
     }
-  }, [channelType, accountId, isEdit, form, channelsApi, onSaved, onClose]);
+  }, [channelType, accountId, isEdit, form, saveConfig, onSaved, onClose]);
 
   return (
     <Modal
@@ -97,6 +102,7 @@ export function ChannelEditModal({
       onCancel={onClose}
       okText="保存"
       cancelText="取消"
+      confirmLoading={saving}
       destroyOnClose
     >
       <div style={{ width: '100%' }}>

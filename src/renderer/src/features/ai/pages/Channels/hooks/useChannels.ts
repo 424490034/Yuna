@@ -1,202 +1,119 @@
-/**
- * 渠道数据 Hook
- * 封装渠道列表的获取、创建、删除、绑定等操作
- */
-import { useCallback, useRef } from 'react';
+// info 渠道数据 Hook：组合 bots 数据源、变更操作与宿主表单能力
+import { useCallback, useState } from 'react';
 import { NodeIPCServerUrl } from '../../../../../consts/request';
 import { useRequest } from '../../../../../hooks/useRequest';
-import type {
-  ChannelAccountGroup,
-  ChannelTypeInfo,
-  AgentSummary,
-  ChannelConfigParams,
-  ChannelDeleteParams,
-  ChannelBindingParams,
-  ChannelClearBindingParams,
-  ChannelConnectParams,
-  ChannelFormParams,
-} from '../../../apis/channel';
+import type { AgentSummary, ChannelAccountGroup, ChannelFormParams } from '../../../apis/channel';
+import { useChannelSource } from './useChannelSource';
+import { useChannelMutations } from './useChannelMutations';
+import type { ChannelMutationActions } from './useChannelMutations';
 
-/* 渠道列表响应 */
-export interface ChannelListResponseData {
-  success: boolean;
-  channels: ChannelAccountGroup[];
-  error?: string;
-}
-
-/* 渠道类型响应 */
-export interface ChannelTypesResponseData {
-  success: boolean;
-  types: ChannelTypeInfo[];
-  error?: string;
-}
-
-/* Agent 列表响应 */
-export interface AgentListResponseData {
-  success: boolean;
-  agents: AgentSummary[];
-  defaultAgentId: string;
-  error?: string;
-}
-
-/* 渠道配置响应 */
-export interface ChannelConfigResponseData {
-  success: boolean;
-  error?: string;
-  id?: string;
-}
-
-/* 渠道表单响应 */
+// info 宿主表单响应
 export interface ChannelFormResponseData {
   success: boolean;
   values?: Record<string, string>;
   error?: string;
 }
 
-/* 渠道 Hook 返回值 */
-export interface UseChannelsReturn {
-  /* 渠道分组数据 */
+// info 渠道 Hook 返回值
+export interface UseChannelsReturn extends ChannelMutationActions {
+  /* 渠道分组数据（仅 bots.integrations） */
   channels: ChannelAccountGroup[];
-  /* 渠道类型列表 */
-  channelTypes: ChannelTypeInfo[];
   /* Agent 列表 */
   agents: AgentSummary[];
-  /* 加载中 */
+  /* 首次加载中 */
   loading: boolean;
-  /* 刷新所有数据 */
+  /* 刷新中 */
+  refreshing: boolean;
+  /* 最近一次读取错误 */
+  error: string | null;
+  /* 逐项操作中的账号键 */
+  busyKeys: string[];
+  /* 刷新列表/状态/Agent */
   refresh: () => void;
-  /* 创建/更新渠道配置 */
-  saveConfig: (params: ChannelConfigParams) => Promise<ChannelConfigResponseData>;
-  /* 删除渠道/账号 */
-  deleteChannel: (params: ChannelDeleteParams) => Promise<ChannelConfigResponseData>;
-  /* 绑定 Agent */
-  bindAgent: (params: ChannelBindingParams) => Promise<ChannelConfigResponseData>;
-  /* 清除 Agent 绑定 */
-  clearBinding: (params: ChannelClearBindingParams) => Promise<ChannelConfigResponseData>;
-  /* 连接渠道 */
-  connect: (params: ChannelConnectParams) => Promise<ChannelConfigResponseData>;
-  /* 断开渠道 */
-  disconnect: (params: ChannelConnectParams) => Promise<ChannelConfigResponseData>;
-  /* 获取表单配置 */
+  /* 获取宿主表单配置 */
   getForm: (params: ChannelFormParams) => Promise<ChannelFormResponseData>;
 }
 
 /**
  * 渠道数据 Hook
- * 封装所有渠道管理相关 API 调用
+ * 列表/状态/绑定以 bots.integrations 为唯一源，表单读取保留宿主路由
  */
 export function useChannels(): UseChannelsReturn {
-  /* 渠道列表 */
-  const [listState, fetchList] = useRequest<ChannelListResponseData>({
-    url: NodeIPCServerUrl.ChannelsList,
-    method: 'get',
-  }, { manual: true });
+  /* bots 数据源 */
+  const source = useChannelSource();
+  /* 逐项操作中账号键 */
+  const [busyKeys, setBusyKeys] = useState<string[]>([]);
+  /* 操作忙碌集合（同步更新，防重入） */
+  const [busySet] = useState(() => new Set<string>());
 
-  /* 渠道类型 */
-  const [typesState, fetchTypes] = useRequest<ChannelTypesResponseData>({
-    url: NodeIPCServerUrl.ChannelsTypes,
-    method: 'get',
-  }, { manual: true });
+  /* 开始忙碌（重复操作直接拒绝） */
+  const beginBusy = useCallback(
+    (actionKey: string): boolean => {
+      if (busySet.has(actionKey)) {
+        return false;
+      }
+      busySet.add(actionKey);
+      setBusyKeys(Array.from(busySet));
+      return true;
+    },
+    [busySet],
+  );
 
-  /* Agent 列表 */
-  const [agentsState, fetchAgents] = useRequest<AgentListResponseData>({
-    url: NodeIPCServerUrl.OpenClawAgentsList,
-    method: 'get',
-  }, { manual: true });
+  /* 结束忙碌 */
+  const endBusy = useCallback(
+    (actionKey: string) => {
+      busySet.delete(actionKey);
+      setBusyKeys(Array.from(busySet));
+    },
+    [busySet],
+  );
 
-  /* 渠道配置 */
-  const [, fetchConfig] = useRequest<ChannelConfigResponseData, ChannelConfigParams>({
-    url: NodeIPCServerUrl.ChannelsConfig,
-    method: 'post',
-  }, { manual: true });
+  /* 变更操作 */
+  const mutations = useChannelMutations({
+    integrationsRef: source.integrationsRef,
+    statusOverridesRef: source.statusOverridesRef,
+    mutatingRef: source.mutatingRef,
+    setIntegrations: source.setIntegrations,
+    setStatusOverrides: source.setStatusOverrides,
+    setError: source.setError,
+    beginBusy,
+    endBusy,
+    load: source.load,
+  });
 
-  /* 渠道删除 */
-  const [, fetchDelete] = useRequest<ChannelConfigResponseData, ChannelDeleteParams>({
-    url: NodeIPCServerUrl.ChannelsDelete,
-    method: 'post',
-  }, { manual: true });
+  /* 宿主表单配置读取（保留 ChannelsForm 能力） */
+  const [, fetchForm] = useRequest<ChannelFormResponseData, ChannelFormParams>(
+    {
+      url: NodeIPCServerUrl.ChannelsForm,
+      method: 'post',
+    },
+    { manual: true },
+  );
 
-  /* 渠道绑定 */
-  const [, fetchBinding] = useRequest<ChannelConfigResponseData, ChannelBindingParams>({
-    url: NodeIPCServerUrl.ChannelsBinding,
-    method: 'post',
-  }, { manual: true });
+  /* 获取宿主表单配置 */
+  const getForm = useCallback(
+    async (params: ChannelFormParams): Promise<ChannelFormResponseData> => {
+      const response = await fetchForm({ data: params });
+      return response.data as ChannelFormResponseData;
+    },
+    [fetchForm],
+  );
 
-  /* 清除绑定 */
-  const [, fetchClearBinding] = useRequest<ChannelConfigResponseData, ChannelClearBindingParams>({
-    url: NodeIPCServerUrl.ChannelsClearBinding,
-    method: 'post',
-  }, { manual: true });
-
-  /* 渠道连接 */
-  const [, fetchConnect] = useRequest<ChannelConfigResponseData, ChannelConnectParams>({
-    url: NodeIPCServerUrl.ChannelsConnect,
-    method: 'post',
-  }, { manual: true });
-
-  /* 渠道断开 */
-  const [, fetchDisconnect] = useRequest<ChannelConfigResponseData, ChannelConnectParams>({
-    url: NodeIPCServerUrl.ChannelsDisconnect,
-    method: 'post',
-  }, { manual: true });
-
-  /* 表单配置 */
-  const [, fetchForm] = useRequest<ChannelFormResponseData, ChannelFormParams>({
-    url: NodeIPCServerUrl.ChannelsForm,
-    method: 'post',
-  }, { manual: true });
-
-  /* 保存 fetch 引用 */
-  const fetchListRef = useRef(fetchList);
-  fetchListRef.current = fetchList;
-  const fetchTypesRef = useRef(fetchTypes);
-  fetchTypesRef.current = fetchTypes;
-  const fetchAgentsRef = useRef(fetchAgents);
-  fetchAgentsRef.current = fetchAgents;
-
-  /* 刷新所有数据 */
-  const refresh = useCallback(() => {
-    void fetchListRef.current();
-    void fetchTypesRef.current();
-    void fetchAgentsRef.current();
-  }, []);
-
-  /* 加载中状态 */
-  const loading = listState.loading || typesState.loading || agentsState.loading;
+  /* 刷新入口 */
+  const loadSource = source.load;
+  const refresh = useCallback((): void => {
+    void loadSource();
+  }, [loadSource]);
 
   return {
-    channels: listState.data?.channels || [],
-    channelTypes: typesState.data?.types || [],
-    agents: agentsState.data?.agents || [],
-    loading,
+    channels: source.channels,
+    agents: source.agents,
+    loading: source.loading,
+    refreshing: source.refreshing,
+    error: source.error,
+    busyKeys,
     refresh,
-    saveConfig: useCallback(async (params: ChannelConfigParams) => {
-      const res = await fetchConfig({ data: params });
-      return res.data as ChannelConfigResponseData;
-    }, [fetchConfig]),
-    deleteChannel: useCallback(async (params: ChannelDeleteParams) => {
-      const res = await fetchDelete({ data: params });
-      return res.data as ChannelConfigResponseData;
-    }, [fetchDelete]),
-    bindAgent: useCallback(async (params: ChannelBindingParams) => {
-      const res = await fetchBinding({ data: params });
-      return res.data as ChannelConfigResponseData;
-    }, [fetchBinding]),
-    clearBinding: useCallback(async (params: ChannelClearBindingParams) => {
-      const res = await fetchClearBinding({ data: params });
-      return res.data as ChannelConfigResponseData;
-    }, [fetchClearBinding]),
-    connect: useCallback(async (params: ChannelConnectParams) => {
-      const res = await fetchConnect({ data: params });
-      return res.data as ChannelConfigResponseData;
-    }, [fetchConnect]),
-    disconnect: useCallback(async (params: ChannelConnectParams) => {
-      const res = await fetchDisconnect({ data: params });
-      return res.data as ChannelConfigResponseData;
-    }, [fetchDisconnect]),
-    getForm: useCallback(async (params: ChannelFormParams) => {
-      const res = await fetchForm({ data: params });
-      return res.data as ChannelFormResponseData;
-    }, [fetchForm]),
+    getForm,
+    ...mutations,
   };
 }

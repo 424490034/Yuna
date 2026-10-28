@@ -251,6 +251,7 @@
 - [x] TraceSettings：旧 Trace 页签已下线；「文档处理」Tab 仍复用 FileProcessor 宿主源（见上表）。
 - [x] McpManager：P3-5b 已完成，核心列表/状态/保存/启停/重启/删除走 yuna `mcp:*`，高级能力保留宿主源。
 - [x] SkillManager：P3-5c 已完成，市场搜索/安装走 yuna `skills:*`，已安装列表保留宿主源。
+- [x] Channels：P3-5d 已完成，列表/状态/绑定以 `settings.bots.integrations` + `settings:botChannelStatus` 为唯一源，启停/绑定走 `settings:syncBotChannels`；日志/二维码/表单/宿主连接管道保留。存量非 bot 手工渠道按唯一源决策不再展示（配置未删除，登记为人工迁移边界）。
 - [x] 本批次 6 页：PromptManager、KnowledgeBase、FileProcessor、LocalModel、Gateway、Translate 保留宿主源并补齐回归测试。
 - [ ] CodeCli：由并行任务处理，本批次不触碰。
 - [ ] P3-5 整体未关闭；P4 清理前需确认上述 6 页不进入「随旧实现删除」清单，除非先提供等价管理能力。
