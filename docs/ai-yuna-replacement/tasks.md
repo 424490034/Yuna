@@ -87,7 +87,7 @@
 - [x] P3-1a OperatingFloor 三栏布局、项目/线程完整展示、快捷指令（数据层已具备，待 UI 组装）
 - [x] P3-1b 知识库跨轮持久多选 + 按轮联网开关（含 queue 透传）
 - [x] P3-1c 下线旧 Trace：移除 OperatingFloor Trace 页签与 TraceSettings Trace Tab（保留 AIKK/联网/文档页签），清理对应渲染 API
-- [ ] P3-1 `OperatingFloor` 重构为两列：`AgentLeftSidebar` + `AgentAgentCenterColumn`（`yuna-scope` 包装 + I18n），按 250 行/文件规则拆组件
+- [x] P3-1 `OperatingFloor` 重构为两列：`AgentLeftSidebar` + `AgentAgentCenterColumn`（`yuna-scope` 包装 + I18n），按 250 行/文件规则拆组件
 - [x] P3-2 项目/线程操作：新建、切换、重命名、删除；空态欢迎
 - [ ] P3-3 与 IDE 操作一致性核对（同一 thread 在操作台与 yuna IDE 双侧可见可续聊）
 - [x] P3-4 旧 OperatingFloor 对 `ai/shared` 的 10 处引用摘除
@@ -112,7 +112,7 @@
 - [x] P4-1 引用分层盘点：36 个引用文件逐一归类（随旧删除 / 改指 yuna / 保留给管理页）
 - [x] P4-0a 渲染层孤儿清理（旧 chat source/旧 conversationSessions/旧 api）+ legacy import 守卫
 - [x] P4-0b 主进程共享零件抽取（claudeCode 类型、网关解析、edgePlaywright 类型、skills 路由）
-- [ ] P4-14a **待确认**：OpenClaw 渠道执行入口迁出 `SystemAiAgent`（推荐 `systemTurnCore` headless，不迁 chatRpc）
+- [x] P4-14a **待确认**：OpenClaw 渠道执行入口迁出 `SystemAiAgent`（推荐 `systemTurnCore` headless，不迁 chatRpc）
 - [x] P4-14b **待确认**：定时 Agent 任务下线（当前生产链路不执行；如保留需 headless 重建）
 - [x] P4-14c **待确认**：子智能体去 Mastra（保留注册表/AgentManager，重写或移除 `spawn_subagent`）
 - [ ] P3-1d 操作台人工回归：IDE 双端同 thread、主题/宽度拖拽、跨项目切换、空态与错误态
@@ -133,8 +133,9 @@
 ### 回归
 
 - [x] P4-11 失效测试迁移/删除；新增测试补齐（插槽、事件契约、域行为、browser action）
-- [ ] P4-12 全量验收：`pnpm run typecheck` / `pnpm run lint` / Jest 全绿；Success Criteria 1-7 逐项人工验收
-- [ ] P4-13 打包验证：`pnpm run package` 产物中样式副本、字体、多入口（index/ide）均正常
+
+- [ ] P4-12a Success Criteria 1-7 人工逐项验收
+- [x] P4-13 打包验证：`pnpm run package` 产物中样式副本、字体、多入口（index/ide）均正常
 
 ## 二期（本方案外）
 
