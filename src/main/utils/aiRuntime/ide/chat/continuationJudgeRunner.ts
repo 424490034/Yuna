@@ -3,13 +3,16 @@
  *
  * 复用辅助角色模型（roleModels.judge）对末轮 assistant 正文做 yes/no 二分类：
  * 判定「声称要继续/调用工具却停住」→ 供通用续跑守卫决定是否自动续跑。
- * 失败 fail-open 返回 undefined（不因 judge 异常触发续跑）。
+ * 执行管线统一走判官 runner：瞬态重试 + 结果缓存（消息指纹 → 判定，
+ * TTL + 容量上限）+ 凭据类拒绝冷却；失败 fail-open 返回 undefined
+ * （不因 judge 异常触发续跑）。
  */
 import { generateText } from 'ai';
 
 import type { AIAssistantRuntimeConfig } from '../../core/types';
 import { createLanguageModel } from '../../core/modelFactory';
-import { isRetryableOneshotError, runOneshotRetry } from '../../core/oneshotRetryCore';
+import { JUDGMENT_CACHE_MAX_ENTRIES, JUDGMENT_CACHE_TTL_MS, JudgmentCache, judgmentFingerprint } from '../../core/judgment/judgmentCache';
+import { JudgmentCooldown, JudgmentRunner } from '../../core/judgment/judgmentRunner';
 import {
   buildUnexpectedStopJudgePrompt,
   parseUnexpectedStopAnswer,
@@ -34,68 +37,45 @@ const JUDGE_DEFAULT_MAX_OUTPUT_TOKENS = 8;
 /** 默认超时（15s） */
 const JUDGE_DEFAULT_TIMEOUT_MS = 15_000;
 
-/** judge 结果缓存上限（有界 FIFO，防无界增长） */
-const JUDGE_CACHE_MAX = 200;
-/** 文本 → 判定结果缓存（同文本不重复调用 judge，节省成本） */
-const judgeResultCache = new Map<string, boolean>();
+/** 统一判官结果缓存（消息指纹 → 判定；TTL 内同文本不重复调用） */
+const unifiedJudgeCache = new JudgmentCache<boolean>({
+  ttlMs: JUDGMENT_CACHE_TTL_MS,
+  maxEntries: JUDGMENT_CACHE_MAX_ENTRIES,
+});
 
-/** 计算文本缓存键（FNV-1a 32 位哈希 + 长度；避免长文本直接作 key） */
-function judgeCacheKey(message: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < message.length; i += 1) {
-    hash ^= message.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return `${message.length}:${(hash >>> 0).toString(16)}`;
-}
+/** 统一判官候选冷却（凭据类拒绝后 5min 内跳过模型，fail-open 结论不变） */
+const unifiedJudgeCooldown = new JudgmentCooldown();
 
-/** 写入缓存（超限时淘汰最早一条） */
-function writeJudgeCache(key: string, value: boolean): void {
-  if (judgeResultCache.size >= JUDGE_CACHE_MAX) {
-    const oldest = judgeResultCache.keys().next().value;
-    if (oldest !== undefined) {
-      judgeResultCache.delete(oldest);
-    }
-  }
-  judgeResultCache.set(key, value);
-}
+/** 统一判官执行体（瞬态重试 + 缓存 + 冷却） */
+const unifiedJudgeRunner = new JudgmentRunner<boolean>({
+  cache: unifiedJudgeCache,
+  cooldown: unifiedJudgeCooldown,
+});
 
 /**
  * 执行一次意外停判定：返回 true/false，无法解析或异常返回 undefined。
- * 绝不抛出（调用方为 fire-and-forget 续跑判定）；同文本命中缓存时直接复用。
+ * 绝不抛出（调用方为 fire-and-forget 续跑判定）；同文本命中统一缓存时直接复用。
  */
 export async function runUnexpectedStopJudge(
   options: UnexpectedStopJudgeOptions,
 ): Promise<boolean | undefined> {
-  const useCache = options.useCache !== false;
-  const cacheKey = judgeCacheKey(options.message);
-  if (useCache) {
-    const cached = judgeResultCache.get(cacheKey);
-    if (cached !== undefined) {
-      return cached;
-    }
-  }
-  try {
-    // info 一次性判定幂等：瞬态失败重试一次，超时信号按每次尝试重建
-    const retried = await runOneshotRetry({
-      run: () =>
-        generateText({
-          model: createLanguageModel(options.modelConfig),
-          prompt: buildUnexpectedStopJudgePrompt({ message: options.message }),
-          maxOutputTokens: options.maxOutputTokens ?? JUDGE_DEFAULT_MAX_OUTPUT_TOKENS,
-          temperature: 0,
-          abortSignal: AbortSignal.timeout(options.timeoutMs ?? JUDGE_DEFAULT_TIMEOUT_MS),
-        }),
-      isRetryable: isRetryableOneshotError,
-    });
-    const result = retried.value;
-    const verdict = parseUnexpectedStopAnswer(result.text);
-    if (verdict !== undefined && useCache) {
-      writeJudgeCache(cacheKey, verdict);
-    }
-    return verdict;
-  } catch {
-    // info 判定失败 fail-open：返回 undefined（按未判定处理，不触发文本续跑）
-    return undefined;
-  }
+  const outcome = await unifiedJudgeRunner.run({
+    // info 缓存键沿用消息指纹口径（不含模型维度，与既有续跑判定缓存键一致）
+    cacheKey: judgmentFingerprint(options.message),
+    candidateId: options.modelConfig.modelId,
+    run: async () => {
+      const result = await generateText({
+        model: createLanguageModel(options.modelConfig),
+        prompt: buildUnexpectedStopJudgePrompt({ message: options.message }),
+        maxOutputTokens: options.maxOutputTokens ?? JUDGE_DEFAULT_MAX_OUTPUT_TOKENS,
+        temperature: 0,
+        abortSignal: AbortSignal.timeout(options.timeoutMs ?? JUDGE_DEFAULT_TIMEOUT_MS),
+      });
+      return result.text;
+    },
+    parse: parseUnexpectedStopAnswer,
+    fallback: undefined,
+    useCache: options.useCache,
+  });
+  return outcome.value;
 }
