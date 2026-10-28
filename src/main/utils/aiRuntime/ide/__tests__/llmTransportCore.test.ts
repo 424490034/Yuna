@@ -2,6 +2,7 @@
 import {
   createStreamTimeoutManager,
   resolveRoundHardTimeoutMs,
+  isRetryableTransportError,
   resolveStreamTimeoutConfig,
   resolveSubStreamIdleTimeoutMs,
   toPositiveMs,
@@ -419,5 +420,21 @@ describe('createStreamTimeoutManager', () => {
     jest.advanceTimersByTime(10_000_000);
     expect(onAbort).not.toHaveBeenCalled();
     mgr.stop();
+  });
+});
+
+
+describe('isRetryableTransportError 瞬态判定', () => {
+  it('Chromium 网络栈 net::ERR_* 瞬态码 → 可重试', () => {
+    // info Electron net 栈错误以 net::ERR_* 冒泡（errno 形态不可得），与 errno 同口径判定
+    expect(isRetryableTransportError(new Error('net::ERR_CONNECTION_REFUSED'))).toBe(true);
+    expect(isRetryableTransportError(new Error('net::ERR_CONNECTION_RESET'))).toBe(true);
+    expect(isRetryableTransportError(new Error('net::ERR_TIMED_OUT'))).toBe(true);
+  });
+
+  it('既有 errno 形态判定不回归', () => {
+    expect(isRetryableTransportError(new TypeError('fetch failed'))).toBe(true);
+    expect(isRetryableTransportError(new Error('connect ECONNREFUSED 127.0.0.1:9'))).toBe(true);
+    expect(isRetryableTransportError(new Error('net::ERR_INVALID_URL'))).toBe(false);
   });
 });

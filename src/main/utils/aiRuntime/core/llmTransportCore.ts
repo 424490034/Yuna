@@ -7,6 +7,8 @@
 
 // info 重试决策纯核心（错误细分分类 + 差异化退避）
 import { decideTransportRetry } from './llmErrorClassifyCore';
+// info Chromium/Electron 网络栈瞬态错误码（net::ERR_* 形态，与 errno 同口径）
+import { CHROMIUM_TRANSIENT_NET_ERROR_PATTERN } from './networkErrorCopy';
 
 /** 与 OpenAI/Anthropic SDK 默认「最多 3 次尝试」同量级；环境变量可覆盖（≤8） */
 export function parseTransportMaxAttempts(): number {
@@ -31,7 +33,8 @@ export function isRetryableTransportError(e: unknown): boolean {
   if (
     /ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|fetch failed|NetworkError|socket|premature close|Connection error|Request timed out|timeout/i.test(
       msg,
-    )
+    ) ||
+    CHROMIUM_TRANSIENT_NET_ERROR_PATTERN.test(msg)
   ) {
     return true;
   }

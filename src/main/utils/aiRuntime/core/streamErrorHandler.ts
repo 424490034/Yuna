@@ -3,7 +3,7 @@ import { aiLogger } from '../../logger';
 import { getHeadersFromError, getRetryAfterMsFromHeaders } from './retryAfterCore';
 import { extractQuotaResetMs } from './fetchRetryQuotaCore';
 import { buildStreamErrorFlags, type StreamErrorFlags } from './streamErrorFlags';
-import { buildNetworkFailureMessage } from './networkErrorCopy';
+import { buildNetworkFailureMessage, CHROMIUM_TRANSIENT_NET_ERROR_PATTERN } from './networkErrorCopy';
 
 /** AI SDK 错误可能携带的 HTTP 结构化字段（类型安全替代 as any） */
 interface HttpErrorFields {
@@ -230,6 +230,38 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
       detailWithShell,
       false,
       statusCode,
+      undefined,
+      error,
+    );
+  }
+
+  // info 空流产出（上游流无正文即结束 / SDK 兜底空产出告警）：无可见产出重放安全，
+  // info 与瞬态断流同口径判可重试，交由上层重放安全门决定是否自动重跑整轮
+  if (
+    /no output generated|check the stream for errors|no response (?:data|received)|empty response/i.test(
+      errorMsg,
+    )
+  ) {
+    return new AiRuntimeError(
+      'AIRUNTIME_NETWORK_ERROR',
+      'AI 未返回有效内容，请重试',
+      detailWithShell,
+      true,
+      undefined,
+      undefined,
+      error,
+    );
+  }
+
+  // info Chromium/Electron 网络栈错误（net::ERR_* 文案冒泡，不携带 errno 形态）：
+  // info 瞬态连接类与 DNS/离线/超时同口径判可重试，文案由 networkErrorCopy 按类别细分
+  if (CHROMIUM_TRANSIENT_NET_ERROR_PATTERN.test(errorMsg)) {
+    return new AiRuntimeError(
+      'AIRUNTIME_NETWORK_ERROR',
+      buildNetworkFailureMessage(error) ?? 'AI 连接中断，请重试',
+      detailWithShell,
+      true,
+      undefined,
       undefined,
       error,
     );

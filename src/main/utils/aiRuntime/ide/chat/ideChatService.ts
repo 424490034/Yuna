@@ -13991,6 +13991,98 @@ function readGatewayCooldownMessage(baseUrl: string | undefined): string | null 
 // ============================ 网关健康记忆结束 ============================
 
 /**
+ * settle 层瞬态流错误自动重试（重放安全门，与外层 catch 门同源判定）：
+ * 流事件循环走到内联终态收尾前调用；门通过则退避后重跑整轮并返回 true
+ * （调用方直接 return，不落库失败、不推 error——重跑轮自行收尾）；
+ * 门拒绝返回 false（调用方走既有终态落库 + error 推送）。
+ * 仅「本轮无任何可见产出」（无正文、无工具调用）且错误可重试且预算未耗尽时重跑；
+ * 中止语义优先（退避期间中止即放弃重跑，按中止收尾）。
+ */
+async function tryInlineTurnAutoRetry(params: {
+  /** 会话线程 id（日志与重跑共用） */
+  threadId: string;
+  /** 轮次中止控制器（退避等待可被中止打断） */
+  controller: AbortController;
+  /** 结构化轮构建器（判定可见产出：正文/工具调用） */
+  turnBuilder: ReturnType<typeof createStructuredTurnBuilder>;
+  /** 未配对工具调用（视为可见产出，绝不重放） */
+  openToolCalls: readonly SalvageOpenToolCall[];
+  /** 流错误事件（message/code/statusCode/retryable 与适配器同源） */
+  evt: { message: string; code?: string; statusCode?: number; retryable?: boolean };
+  /** 本轮完整选项（重跑透传；autoRetryAttempt 驱动预算计数） */
+  options: IdeChatTurnOptions;
+  /** 是否携带流序号（中止收尾 done 事件透传） */
+  hasNonce: boolean;
+}): Promise<boolean> {
+  const { threadId, controller, turnBuilder, openToolCalls, evt, options, hasNonce } = params;
+  const autoRetryAttempt = options.autoRetryAttempt ?? 0;
+  // info 错误分类：适配器已带 retryable（AiRuntimeError 透传）直接采用，否则按消息二次分类
+  const classified =
+    evt.retryable !== undefined
+      ? { retryable: evt.retryable, statusCode: evt.statusCode }
+      : describeStreamError({
+          message: evt.message,
+          ...(evt.statusCode !== undefined ? { statusCode: evt.statusCode } : {}),
+        });
+  const usageLimitFailure = isUsageLimitOutcome(
+    classified.statusCode ?? evt.statusCode,
+    `${evt.code ?? ''} ${evt.message}`,
+  );
+  if (
+    !shouldAutoRetryTurn({
+      aborted: controller.signal.aborted,
+      hasVisibleOutput: !turnBuilder.isEmpty() || openToolCalls.length > 0,
+      retryable: classified.retryable === true,
+      usageLimit: usageLimitFailure,
+      attempt: autoRetryAttempt,
+    })
+  ) {
+    // info 门拒绝留痕：中止/已有可见产出/不可重试/用量上限/预算耗尽——
+    // info 便于线上定位「为何未自动重试」（每失败轮仅一条）
+    aiLogger.warn(
+      `[ide-agent] 轮次自动重试门拒绝: thread=${threadId} attempt=${autoRetryAttempt} aborted=${controller.signal.aborted} hasVisibleOutput=${!turnBuilder.isEmpty() || openToolCalls.length > 0} retryable=${String(classified.retryable)} usageLimit=${usageLimitFailure} evtCode=${evt.code ?? '<none>'} evtMsg=${evt.message}`,
+    );
+    return false;
+  }
+  const autoRetryDelayMs = computeTurnAutoRetryDelayMs(autoRetryAttempt);
+  aiLogger.warn(
+    `[ide-agent] 轮次瞬态失败自动重试: thread=${threadId} attempt=${autoRetryAttempt + 1}/${IDE_TURN_AUTO_RETRY_MAX} delay=${autoRetryDelayMs}ms error=${evt.message}`,
+  );
+  // info 退避等待可被中止打断（中止优先于重试）：abort 先到即提前结束等待
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, autoRetryDelayMs);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    if (controller.signal.aborted) {
+      onAbort();
+      return;
+    }
+    controller.signal.addEventListener('abort', onAbort, { once: true });
+  });
+  // info 中止优先：放弃重跑，按中止语义收尾（重跑轮无可见产出，无 partial 可留）
+  if (controller.signal.aborted) {
+    pushIdeChatEvent(options.yunaWinId, {
+      type: 'done',
+      threadId,
+      text: '',
+      ...(hasNonce ? { streamNonce: options.streamNonce } : {}),
+    });
+    options.onSettled?.('aborted', '');
+    return true;
+  }
+  // info 重跑前让出同线程轮次注册位：本轮语义已结束（无可见产出、不落库失败），
+  // info 不让位重跑会被「同线程重复发送」兜底拦截；身份校验防误删并发新轮注册
+  if (runningTurns.get(threadId)?.controller === controller) {
+    runningTurns.delete(threadId);
+  }
+  // info 重跑整轮（事件/落库/终态由重跑轮自行收尾；预算经 autoRetryAttempt 透传递增）
+  await runIdeChatTurn({ ...options, autoRetryAttempt: autoRetryAttempt + 1 });
+  return true;
+}
+
+/**
  * 运行一轮 IDE 内置 agent 对话（含工具循环）
  * 事件实时推送渲染层，结束后回调 onFinish 落库
  */
@@ -15973,6 +16065,20 @@ export async function runIdeChatTurn(
           });
           // info 推测执行：失败轮关闭会话（未认领候选全部丢弃并中止在途暂存读）
           speculativeSession?.close('stream failed');
+          // info settle 层瞬态自动重试：无可见产出且错误可重试时退避后重跑整轮
+          // info （salvage/续跑均不适用的终态失败；门通过则不落库失败、不推 error）
+          const inlineRetried = await tryInlineTurnAutoRetry({
+            threadId,
+            controller,
+            turnBuilder,
+            openToolCalls,
+            evt,
+            options,
+            hasNonce,
+          });
+          if (inlineRetried) {
+            return;
+          }
           // info 先落库（partial + 错误原因行）再推 error：渲染层收到后立即回读恢复 partial
           persistFailedTurn(streamErrMessage, evt.detail);
           pushIdeChatEvent(yunaWinId, {
@@ -16308,6 +16414,20 @@ export async function runIdeChatTurn(
           ) {
             pendingStreamDropContinueReason = evt.message || evt.code || 'stream error';
             break;
+          }
+          // info settle 层瞬态自动重试：恢复轮终态失败与主循环同语义
+          // info （门通过则退避后重跑整轮，不落库失败、不推 error）
+          const inlineRetriedResume = await tryInlineTurnAutoRetry({
+            threadId,
+            controller,
+            turnBuilder,
+            openToolCalls,
+            evt,
+            options,
+            hasNonce,
+          });
+          if (inlineRetriedResume) {
+            return;
           }
           const reSalvageErrMessage = formatIdeStreamErrorMessage(evt);
           // info 先落库（partial + 错误原因行）再推 error：渲染层收到后立即回读恢复 partial
@@ -17764,7 +17884,11 @@ export async function runIdeChatTurn(
   } finally {
     // info 门观察者随轮次退出注销（挂起中的门记录由快照 sink 持有，与轮次生命周期解耦）
     setPendingGateObserverForThread(threadId, null);
-    runningTurns.delete(threadId);
+    // info 仅删除本轮自己的注册位（瞬态自动重试会让位并由重跑轮重新注册，
+    // info 盲删会摘掉重跑轮/后续新轮的在途注册，重复发送兜底随之失效）
+    if (runningTurns.get(threadId)?.controller === controller) {
+      runningTurns.delete(threadId);
+    }
     // info 轮终态：清理中断检查点（异常退出时由恢复链路接管）
     void clearTurnCheckpoint(threadId);
     // info 轮内回退收口：中止收敛后执行待执行回退（落库与视图重写由存储层执行器完成）

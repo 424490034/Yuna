@@ -165,3 +165,49 @@ describe('describeStreamError 网络错误文案区分（A2.5）', () => {
     expect(desc.detail).toBe(raw);
   });
 });
+
+describe('describeStreamError 空流产出瞬态分类', () => {
+  it('SDK 空流兜底（No output generated）→ 瞬态可重试', () => {
+    // info 流无正文即结束时 SDK 以空产出错误兜底；无可见产出重放安全，须判可重试
+    const desc = describeStreamError(
+      new Error('No output generated. Check the stream for errors.'),
+    );
+    expect(desc.retryable).toBe(true);
+    expect(desc.code).toBe('AIRUNTIME_NETWORK_ERROR');
+  });
+
+  it('空产出文案变体（no output generated / empty response）→ 同口径可重试', () => {
+    expect(describeStreamError(new Error('no output generated')).retryable).toBe(true);
+    expect(describeStreamError(new Error('empty response from upstream')).retryable).toBe(true);
+    expect(describeStreamError(new Error('no response data received')).retryable).toBe(true);
+  });
+
+  it('无状态码无关键词的未知错误 → 保持通用兜底不可重试（回归）', () => {
+    const desc = describeStreamError(new Error('some provider weirdness'));
+    expect(desc.retryable).toBe(false);
+    expect(desc.code).toBe('AIRUNTIME_TOOL_CALL_FAILED');
+  });
+});
+
+describe('describeStreamError Chromium 网络栈瞬态分类（net::ERR_*）', () => {
+  it('net::ERR_CONNECTION_REFUSED → 网络错误可重试 + 拒绝连接专属文案', () => {
+    // info Electron net 栈以 net::ERR_* 冒泡，不携带 ECONNREFUSED 等 errno 形态
+    const desc = describeStreamError(new Error('net::ERR_CONNECTION_REFUSED'));
+    expect(desc.code).toBe('AIRUNTIME_NETWORK_ERROR');
+    expect(desc.retryable).toBe(true);
+    expect(desc.message).toContain('拒绝连接');
+  });
+
+  it('瞬态连接类（RESET/CLOSED/TIMED_OUT）→ 同口径可重试', () => {
+    expect(describeStreamError(new Error('net::ERR_CONNECTION_RESET')).retryable).toBe(true);
+    expect(describeStreamError(new Error('net::ERR_CONNECTION_CLOSED')).retryable).toBe(true);
+    expect(describeStreamError(new Error('net::ERR_TIMED_OUT')).retryable).toBe(true);
+    expect(describeStreamError(new Error('net::ERR_EMPTY_RESPONSE')).retryable).toBe(true);
+  });
+
+  it('非瞬态 Chromium 错误（无效 URL）→ 保持通用兜底不可重试', () => {
+    const desc = describeStreamError(new Error('net::ERR_INVALID_URL'));
+    expect(desc.retryable).toBe(false);
+    expect(desc.code).toBe('AIRUNTIME_TOOL_CALL_FAILED');
+  });
+});
