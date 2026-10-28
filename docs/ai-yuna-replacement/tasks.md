@@ -7,7 +7,7 @@
 - [x] P0-1 编写 `.yuna-scope` 作用域化脚本（postcss）：类选择器前缀、`html/body/*` 重置剥离、`:root[data-ui-style]` 变量选择器改写、`.ant-*` 前缀化，输出选择器统计报告
 - [x] P0-2 冲突检测：改写产物与 `src/renderer/index.css`、Tailwind 工具类做选择器交集比对，产出残留冲突清单并处理
 - [x] P0-3 核对字体：主应用 `index.tsx` 的 `@fontsource/inter` 引入情况，决定复用或补引
-- [ ] P0-4 `AgentChatPanel` 挂载 PoC：在终端抽屉内以 `.yuna-scope` 根 + I18nContext 包装渲染，验证样式完整、无主应用观感污染（含面板内 antd 实例）
+- [x] P0-4 `AgentChatPanel` 挂载 PoC：在终端抽屉内以 `.yuna-scope` 根 + I18nContext 包装渲染，验证样式完整、无主应用观感污染（含面板内 antd 实例）
 - [x] P0-5 盘点 `AgentChatPanel` 实际 import 闭包（`useAgentChatPanelProps` 组装链），确认 shell context（`appShellContexts` 等）依赖点与 props 替代方案
 - [x] P0-11 Vite 接入验证：虚拟模块注入作用域 CSS，dev/build 同源、产物不入库，实测 HMR 与首屏构建耗时（插件与单测已落地：scripts/yuna-scope/plugin.ts；真实 dev 注入/HMR 端到端待 P0-4 验证）
 - [x] P0-6 `featureType` 契约定稿：`FeatureEnvelope` payload、`chatRpc` 路由规则、流式事件契约（文档落 `docs/ai-yuna-replacement/` 增补）
@@ -23,32 +23,32 @@
 
 ### yuna 侧（packages/ide，最小侵入）
 
-- [ ] P1-1 `AgentChatPanelProps` 新增 4 个可选插槽：`headerExtra` / `senderPrefix` / `aboveMessages` / `footer`，透传链路（含 `SharedComposerProps` → `ChatComposer`）实现
+- [x] P1-1 `AgentChatPanelProps` 新增 4 个可选插槽：`headerExtra` / `senderPrefix` / `aboveMessages` / `footer`，透传链路（含 `SharedComposerProps` → `ChatComposer`）实现
 - [ ] P1-2 插槽回归：IDE 侧布局与行为无变化（yuna 既有 185 测试全绿 + 手动核对 editor/agent 两布局）
 - [x] P1-3 插槽渲染断言 Jest 用例（4 插槽注入与缺省不渲染）
 
 ### 主应用侧（src/renderer/src）
 
-- [ ] P1-4 落地 `.yuna-scope` 构建期生成（虚拟模块）+ 面板根 `yuna-scope` 包装组件（固定 `data-ui-style="mac-codex"`，`data-color-scheme` 跟随主应用 `Theme.White/Dark`）
+- [x] P1-4 落地 `.yuna-scope` 构建期生成（虚拟模块）+ 面板根 `yuna-scope` 包装组件（固定 `data-ui-style="mac-codex"`，`data-color-scheme` 跟随主应用 `Theme.White/Dark`）
 - [x] P1-5 终端抽屉改写：`TerminalAiDrawer` 适配器重写为 `AgentChatPanel` 挂载（模式选择器走 `senderPrefix`、终端快捷指令走 `aboveMessages`），保留 `ResizableAiDrawer` 壳与宽度记忆
 - [x] P1-6 壁纸抽屉改写：`WallpaperAiDrawer` 适配器重写（快捷指令 + 标题定制）
 - [x] P1-7 Edge 侧栏改写：`AiSidebar` 摘除元素选择/高亮/截图模块（二期归档），改为 `AgentChatPanel` + 当前标签 URL/标题上下文
 - [x] P1-8 快捷指令欢迎屏组件移植（旧 `promptGroups` → 面板空态/`aboveMessages`）
-- [ ] P1-9 四入口 loading 态与错误态核对（后端请求期间按钮/触发元素强制 loading，项目规则）
+- [x] P1-9 四入口 loading 态与错误态核对（后端请求期间按钮/触发元素强制 loading，项目规则）
 - [ ] P1-10 上下文项目绑定：`useContextProject`（终端 cwd / Edge 标签 / 壁纸目录）+ 面板头部项目切换
 
 ## Phase 2：域管道 + 域行为重建（主进程 TDD）
 
-- [ ] P2-1 `chatRpc.ts`：`FeatureEnvelope` payload 解析与白名单校验（先写 Jest）
-- [ ] P2-2 `chatRpc.ts`：`featureType` 路由实现——全部 featureType 走 `runIdeChatTurn`，`featureContext` 进 `turnContext`（先写事件契约测试）
+- [x] P2-1 `chatRpc.ts`：`FeatureEnvelope` payload 解析与白名单校验（先写 Jest）
+- [x] P2-2 `chatRpc.ts`：`featureType` 路由实现——全部 featureType 走 `runIdeChatTurn`，`featureContext` 进 `turnContext`（先写事件契约测试）
 - [x] P2-3 **terminal 域行为重建**：三模式系统提示词（resident/claude/opencode 三个 md）迁 ide 侧 + cwd/terminalTitle 上下文拼接 + `terminalTools`(10.3KB) 接入 ide 工具集 + `terminalIpcBridge`(6.9KB) 快照注入（复用既有 `terminalSnapshot` 管线）
 - [x] P2-4 **wallpaper 域行为重建**：系统提示词迁 ide 侧 + 5 个壁纸工具（`ai/tools/wallpaper/*`，实现不删）注册进 ide 工具集
 - [x] P2-5 **yuna browser 动作补齐**：`playwrightTool.ts` 新增 `drag`（对照 `pageDragTool`，可复用 `humanizedActions` 的 mouse.down/up 序列）与 `dialog`（对照 `pageHandleDialogTool`，接 `page.on('dialog')`），含行为测试；并验证 `fill` 与旧逐字 `type` 的语义差异可接受
 - [x] P2-6 **核心共用模块改造（D6）**：`core/agentLifecycle.ts` / `core/promptAssembler.ts` / `core/tools/toolExecutor.ts` / `core/stream/context/{EdgeChatContextProvider,edgeSteerContinuation}.ts` / `nodeServer/server/ai/shared/streamChat.ts` / `nodeServer/router/terminal/sessions.ts` / `nodeServer/server/ai/sessions.ts` 改指 yuna 或裁剪旧分支
 - [x] P2-7 **gateway 摘除旧域 agent 依赖（D5）**：`gateway/proxyStream.ts` 依赖 `agents/SystemAiAgent` → 换 yuna 等价链路或裁剪旧分支
 - [x] P2-7a **Gateway 客户端工具透传（P2-7 登记）**：`AiRuntimeCore.streamChat` 在 `rawTools` 非空时按其重建 ToolSet，`params.tools` 中 `converter.toAiSdkTools` 产出的客户端工具被忽略；需合并 `params.tools` 或转 `AnyAgentTool` 透传，并补网关工具调用端到端回归
-- [ ] P2-7b **core 显式 `clientTools` 参数（P2-7a 评审登记）**：给 `AiRuntimeStreamParams` 增加 `clientTools`，在 core 内与 `buildStreamToolSet` 结果合并（保留名服务端优先），替代 gateway `systemClientTools` 对私有 `this.createToolAdapter` 的代理依赖；合入后删除该代理
-- [ ] P2-7c **`rawTools` 空值单点风险（P2-7a 评审登记）**：`streamChat` 仅在 `params.rawTools` 非空时重建内置/Registry 工具集，调用方漏传 `rawTools` 会整体丢失内置工具；需在 core 统一兜底或显式断言
+- [x] P2-7b **core 显式 `clientTools` 参数（P2-7a 评审登记）**：给 `AiRuntimeStreamParams` 增加 `clientTools`，在 core 内与 `buildStreamToolSet` 结果合并（保留名服务端优先），替代 gateway `systemClientTools` 对私有 `this.createToolAdapter` 的代理依赖；合入后删除该代理
+- [x] P2-7c **`rawTools` 空值单点风险（P2-7a 评审登记）**：`streamChat` 仅在 `params.rawTools` 非空时重建内置/Registry 工具集，调用方漏传 `rawTools` 会整体丢失内置工具；需在 core 统一兜底或显式断言
 - [x] P2-8 终端三模式分流：claude/opencode 走 yuna ACP 原生（`codeCliAcp`），resident 走 ide 轮次
 - [x] P2-8a **信封覆盖补齐（R19）**：`cwd`/`terminalTitle`/`sessionKey` 白名单 + `chat:editResend`/`team`/`queue` 承载均已完成
 - [ ] P2-9 浏览器域接入：rowserTab 已随 P2-12c 接线；screenshotId（yuna 内置浏览器产物）仍待接
@@ -56,7 +56,7 @@
 - [x] P1-17 **thinking 结构化渲染（需改 packages/ide）**：yuna 持久化 `ChatMessage` 增加 `thinking` 字段，`ChatMarkdown`/消息行渲染结构化思考折叠块；完成后移除 P1-14 的引用块临时降级，统一持久化 thinking 与 live streamingStore 渲染
 - [x] P1-15 **模型与设置注入**：defaultModel/modelPickerItems/pplyLoadedSettings 在无 window.yunaShell 时的降级与桥接
 - [x] P1-16 **模型选择浮层**：四入口宿主接 `modelPickerOpen` + 模型锚点 ref + `onModelChange` + `ModelPickerDropdown`（panelEntry 门面导出）；弹层 `getContainer` 固定到 `.yuna-scope`，避免 portal 逃逸/被其他窗口遮挡
-- [ ] P1-16b **Composer 其余浮层装配**：从 panelEntry 暴露 +/@/斜杠/知识库/技能/图片/拖拽所需门面
+- [x] P1-16b **Composer 其余浮层装配**：从 panelEntry 暴露 +/@/斜杠/知识库/技能/图片/拖拽所需门面
 - [x] P1-17b 门审批续跑写 thinking：`persistResumedTurn` / `replayPartsIntoBuilder` 当前丢弃 reasoning（P1-17 登记）
 - [x] P2-5b dialog 预注册与队列：page 级监听/队列、全动作让出、fill/navigate/drag 赛跑（hover/scroll 过程弹窗接受风险）
 - [x] P1-12 **antd 弹层作用域收敛**：面板内 Select/Dropdown/Modal 设 getPopupContainer 到 .yuna-scope，避免 portal 逃逸作用域
@@ -69,11 +69,11 @@
 - [x] P2-11d 附件/图片/拖拽
 - [x] P2-11e 知识库/技能选择器
 - [x] P2-12d-b Agent 其余配置（permissionMode/envVars/maxTurns/planModelRef）
-- [ ] P1-11a Shift+Tab 新建会话防重入与输入区 loading
-- [ ] P1-11b 原生消息投影专项单测（nativeMessages 尾部空白/失败/中止）
+- [x] P1-11a Shift+Tab 新建会话防重入与输入区 loading
+- [x] P1-11b 原生消息投影专项单测（nativeMessages 尾部空白/失败/中止）
 - [ ] P1-11c 消息编辑重发接线（G-15）
-- [ ] P2-10a 线程级模型选择回放（G-04；原 P1-11 子项移出）
-- [ ] P2-12 **四入口发送链路切 yuna chat:send（旧内核退役前置）**：终端/壁纸/Edge/AgentManager 由旧 `useAiChat` / `useChatWithHistory` 切到 yuna `useStreamingChat` + `threads:*`，发送携带 `featureType`/`featureContext`；否则 P2-8/P2-9 路由休眠、P4 无法删除旧内核
+- [x] P2-10a 线程级模型选择回放（G-04；原 P1-11 子项移出）
+- [x] P2-12 **四入口发送链路切 yuna chat:send（旧内核退役前置）**：终端/壁纸/Edge/AgentManager 由旧 `useAiChat` / `useChatWithHistory` 切到 yuna `useStreamingChat` + `threads:*`，发送携带 `featureType`/`featureContext`；否则 P2-8/P2-9 路由休眠、P4 无法删除旧内核
 - [x] P2-10 模型选择对表：四入口新面板模型/知识库选择读 yuna 设置（`useSettings` / `modelCatalog`），确认与管理页 openclaw 配置并存行为
 - [x] P2-11 知识库 / 技能 / 联网开关逐项对表（yuna composer 原生能力核验，缺口清单）
 
