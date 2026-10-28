@@ -806,6 +806,8 @@ import {
   classifySystemBudget,
   estimateSystemTokens,
   isUsageBackedOverflow,
+  resolveSystemPromptTokenBudget,
+  systemTokenBudgetToBytes,
 } from './systemPromptGovernanceCore';
 import {
   assembleAdaptivePromptSections,
@@ -11866,6 +11868,10 @@ async function buildIdeSystemPrompt(
   referenceRoots?: string[],
   knowledgeBaseIds?: number[],
   knowledgeItemIds?: string[],
+  /** GAP-5 装配层窗口预算：上下文窗口（缺省回退固定预算，历史行为） */
+  contextWindowTokens?: number,
+  /** GAP-5 装配层窗口预算：输出上限（与死路判定同参，未传时按缺省算 limit） */
+  maxOutputTokens?: number,
 ): Promise<string> {
   const baseSection = catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT);
   const sections: string[] = [baseSection];
@@ -12040,7 +12046,17 @@ async function buildIdeSystemPrompt(
   }
   // info 端到端总断路器（各段独立护栏之外的最终防线）：超预算裁剪尾部段并附提示，
   // info 防任何未来新增注入块无声膨胀（本次 2MB 事故根源即缺这道闸）
-  return enforceSystemPromptBudget(sections).join('\n\n');
+  // info GAP-5 装配层窗口预算（预防超限死路）：窗口派生的 system 份额优先，窗口未知回退固定 96KB
+  const windowSystemBudgetBytes = resolveSystemPromptTokenBudget(
+    contextWindowTokens,
+    maxOutputTokens,
+  );
+  return enforceSystemPromptBudget(
+    sections,
+    windowSystemBudgetBytes !== undefined
+      ? systemTokenBudgetToBytes(windowSystemBudgetBytes)
+      : undefined,
+  ).join('\n\n');
 }
 
 /** 附件存储目录（userData/async-attachments，供 composer 附件落盘与 agent 读图共用） */
@@ -14228,6 +14244,8 @@ export async function runIdeChatTurn(
       (options.knowledgeBaseIds ?? []).join(','),
       (options.knowledgeItemIds ?? []).join(','),
       JSON.stringify(resolution.providerIdentity ?? null),
+      // info GAP-5：窗口参与 system 缓存指纹——换模型窗口变化时按新窗口预算重派生
+      String(contextWindowTokens),
     ].join('\u0001');
     const baseSystem = await threadBaseSystemCache.get(baseSystemFingerprint, async () =>
       prependProviderIdentitySystemPrompt(
@@ -14242,6 +14260,8 @@ export async function runIdeChatTurn(
           options.referenceRoots,
           options.knowledgeBaseIds,
           options.knowledgeItemIds,
+          contextWindowTokens,
+          maxOutputTokens,
         ),
       ),
     );
