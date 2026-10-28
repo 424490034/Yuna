@@ -1,5 +1,5 @@
 /**
- * ChannelTurnRunner 单测：线程模式分流、白名单、提示词与无头策略装配、
+ * ChannelTurnRunner 单测：线程轮次、白名单、提示词与无头策略装配、
  * chat:send 载荷、附件降级、派发失败与策略清理。
  */
 
@@ -19,7 +19,6 @@ import type { ChannelTurnBridgeResult } from '../ChannelTurnEventBridge';
 import {
   ChannelTurnRunner,
   buildChannelTurnSystemPrompt,
-  resolveChannelThreadMode,
   type ChannelTurnRunnerDeps,
 } from '../ChannelTurnRunner';
 import { CHANNEL_SECURITY_PROMPT } from '../constants';
@@ -194,7 +193,7 @@ function makeEnv(options: {
   };
 }
 
-/** 缺省线程模式配置（存量记录未写 threadMode） */
+/** 缺省渠道配置 */
 function makeConfig(): ChannelConfig {
   return {
     channelType: 'telegram',
@@ -202,117 +201,6 @@ function makeConfig(): ChannelConfig {
     enabled: true,
   };
 }
-
-/** 基础配置（用于解析优先级测试） */
-function baseConfig(): ChannelConfig {
-  return { channelType: 'telegram', accountId: 'a', enabled: true };
-}
-
-describe('resolveChannelThreadMode', () => {
-  it('存量记录未写 threadMode 时默认 thread', () => {
-    expect(resolveChannelThreadMode(baseConfig())).toBe('thread');
-  });
-
-  it('显式顶层 legacy 保留（回滚/逐账号兼容）', () => {
-    expect(
-      resolveChannelThreadMode({ ...baseConfig(), threadMode: 'legacy' }),
-    ).toBe('legacy');
-  });
-
-  it('custom.threadMode 与 thread_mode 可显式切换', () => {
-    expect(
-      resolveChannelThreadMode({
-        ...baseConfig(),
-        custom: { threadMode: 'thread' },
-      }),
-    ).toBe('thread');
-    expect(
-      resolveChannelThreadMode({
-        ...baseConfig(),
-        custom: { threadMode: 'legacy' },
-      }),
-    ).toBe('legacy');
-    expect(
-      resolveChannelThreadMode({
-        ...baseConfig(),
-        custom: { thread_mode: 'legacy' },
-      }),
-    ).toBe('legacy');
-  });
-
-  it('bot_meta.threadMode 可显式切换', () => {
-    expect(
-      resolveChannelThreadMode({
-        ...baseConfig(),
-        custom: { bot_meta: JSON.stringify({ threadMode: 'thread' }) },
-      }),
-    ).toBe('thread');
-    expect(
-      resolveChannelThreadMode({
-        ...baseConfig(),
-        custom: { bot_meta: JSON.stringify({ threadMode: 'legacy' }) },
-      }),
-    ).toBe('legacy');
-  });
-
-  it('非法值与损坏 bot_meta 回落默认 thread', () => {
-    expect(
-      resolveChannelThreadMode({
-        ...baseConfig(),
-        threadMode: 'auto' as unknown as ChannelConfig['threadMode'],
-      }),
-    ).toBe('thread');
-    expect(
-      resolveChannelThreadMode({
-        ...baseConfig(),
-        custom: { bot_meta: '{bad-json' },
-      }),
-    ).toBe('thread');
-  });
-
-  it('字段优先级：顶层 > custom > bot_meta', () => {
-    expect(
-      resolveChannelThreadMode({
-        ...baseConfig(),
-        threadMode: 'legacy',
-        custom: {
-          threadMode: 'thread',
-          bot_meta: JSON.stringify({ threadMode: 'thread' }),
-        },
-      }),
-    ).toBe('legacy');
-    expect(
-      resolveChannelThreadMode({
-        ...baseConfig(),
-        custom: {
-          threadMode: 'legacy',
-          bot_meta: JSON.stringify({ threadMode: 'thread' }),
-        },
-      }),
-    ).toBe('legacy');
-    expect(
-      resolveChannelThreadMode({
-        ...baseConfig(),
-        custom: {
-          thread_mode: 'legacy',
-          bot_meta: JSON.stringify({ threadMode: 'thread' }),
-        },
-      }),
-    ).toBe('legacy');
-  });
-});
-
-describe('runner 分流判定', () => {
-  it('缺省配置命中 thread 单轮 runner', () => {
-    expect(resolveChannelThreadMode(baseConfig())).toBe('thread');
-  });
-
-  it('显式 legacy 保持旧流式链路', () => {
-    expect(
-      resolveChannelThreadMode({ ...baseConfig(), threadMode: 'legacy' }),
-    ).toBe('legacy');
-  });
-});
 
 describe('ChannelTurnRunner 线程轮次', () => {
   it('默认 thread 配置经 runner 发起 chat:send 并装配策略', async () => {

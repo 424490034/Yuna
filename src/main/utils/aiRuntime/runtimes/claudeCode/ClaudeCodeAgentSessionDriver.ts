@@ -1,6 +1,6 @@
 // info ClaudeCode 运行时驱动适配器
 // info 将 ClaudeCodeRuntimeDriver 适配为运行时中立的 AgentSessionRuntimeDriver 接口
-// info 由 AgentSessionRuntimeService 通过 registry 获取，消除硬编码依赖
+// info 由会话运行时通过 registry 获取，消除硬编码依赖
 
 import { ClaudeCodeRuntimeDriver } from './ClaudeCodeRuntimeDriver';
 import { buildClaudeCodeQueryRequestForAgentSession } from './agentSessionWarmup';

@@ -479,8 +479,6 @@ export enum StoreStorageKey {
 
   // info 渠道配置存储
   ChannelConfigsStore = 'CHANNEL_CONFIGS_STORE',
-  // info 渠道会话映射存储
-  ChannelSessionMapStore = 'CHANNEL_SESSION_MAP_STORE',
   // info 渠道线程绑定存储
   ChannelThreadBindingStore = 'CHANNEL_THREAD_BINDING_STORE',
   // info API 网关 Key 存储

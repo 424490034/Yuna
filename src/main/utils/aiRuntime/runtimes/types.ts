@@ -1,5 +1,5 @@
 // info 运行时抽象层类型定义
-// info 将具体 runtime（claudeCode / dsh 等）与 AgentSessionRuntimeService 解耦
+// info 将具体 runtime（claudeCode / dsh 等）与会话运行时注册表解耦
 // info 服务层仅依赖本文件的接口，具体实现由 registry 按类型分发
 
 import type { UIMessageChunk } from 'ai';

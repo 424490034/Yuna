@@ -1,5 +1,5 @@
 // info Claude Code Agent 入口
-// info 对外暴露 streamChat() 接口，适配 SystemAiAgent 调用约定
+// info 对外暴露 streamChat() 接口
 // info 内部组合：settingsBuilder → ClaudeCodeRuntimeDriver → ClaudeCodeStreamAdapter
 // info 支持会话复用和 resume token 恢复
 

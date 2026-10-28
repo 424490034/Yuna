@@ -1,5 +1,4 @@
 import { channelAdapterRegistry } from './ChannelAdapterRegistry';
-import { channelSessionMapper } from './ChannelSessionMapper';
 import type { ChannelConfig } from './types';
 import { CHANNEL_TYPES, CHANNEL_NAMES, CHANNEL_META } from './types';
 import { aiLogger } from '../../../logger';
@@ -13,7 +12,6 @@ import { channelLogBuffer } from './ChannelLogBuffer';
 
 // info 重新导出供外部使用
 export { channelAdapterRegistry } from './ChannelAdapterRegistry';
-export { channelSessionMapper } from './ChannelSessionMapper';
 export { channelMessageDeduplicator } from './ChannelMessageDeduplicator';
 export { channelNormalizer } from './ChannelNormalizer';
 export { channelMessageHandler } from './ChannelMessageHandler';
@@ -319,21 +317,6 @@ export const channelClearBinding = async (params: {
   } catch (e) {
     aiLogger.error('渠道清除绑定失败', e);
     return { success: false, error: String(e) };
-  }
-};
-
-// info 渠道会话列表
-export const channelSessions = async (params: {
-  data: { channelType: string };
-}): Promise<{ success: boolean; sessions: unknown[]; error?: string }> => {
-  try {
-    const sessions = channelSessionMapper.listByChannel(
-      params.data.channelType,
-    );
-    return { success: true, sessions };
-  } catch (e) {
-    aiLogger.error('渠道会话列表查询失败', e);
-    return { success: false, sessions: [], error: String(e) };
   }
 };
 

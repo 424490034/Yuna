@@ -79,7 +79,7 @@ export class ClaudeCodeWarmQueryManager {
       this.sweepExpired();
     }, SWEEP_INTERVAL_MS);
 
-    // info 使用 unref 以允许进程退出（与 AgentSessionRuntimeService 的清扫定时器一致）
+    // info 使用 unref 以允许进程退出（与运行时会话清扫定时器一致）
     if (this.sweepTimer && typeof this.sweepTimer.unref === 'function') {
       this.sweepTimer.unref();
     }

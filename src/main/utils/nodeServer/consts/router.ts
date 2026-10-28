@@ -1044,7 +1044,6 @@ export enum NodeIPCServerUrl {
   ChannelsForm = '/ai/channels/form',
   ChannelsBinding = '/ai/channels/binding',
   ChannelsClearBinding = '/ai/channels/clear-binding',
-  ChannelsSessions = '/ai/channels/sessions',
   ChannelsTypes = '/ai/channels/types',
   // info 渠道连接（启动适配器）
   ChannelsConnect = '/ai/channels/connect',

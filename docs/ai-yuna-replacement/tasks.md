@@ -13,7 +13,7 @@
 - [x] P0-6 `featureType` 契约定稿：`FeatureEnvelope` payload、`chatRpc` 路由规则、流式事件契约（文档落 `docs/ai-yuna-replacement/` 增补）
 - [x] P0-7 **旧体系退役面确认清单**（✅ 已产出）：G1 `runtimes/claudeCode` / G2 旧域 agent 聊天装配层 / G3a `edgePlaywright/tools` / G3b `core/stream` 执行链 / G4 `mastra` + subagents 的 Mastra 专属部分；另有降级冻结清单（D3 agentSession、D4 subagent 注册表、D5 gateway、D6 core 共用模块）与保留清单（design.md 决策 8）
 - [x] P0-8 **yuna browser 动作缺口确认**（✅ 已对表）：缺 `drag` / `dialog` 两个 action，另 `fill` 与旧逐字 `type` 存在语义差异 → P2 补齐 1~2 天，未补齐不得删 G3a
-- [x] P0-9 **OpenClaw 渠道执行链路确认**（✅ 实证无需切换）：`server/openclaw/**` 对 agentSession/claudeCode/runtimeDriver 零引用；渠道仅用 `core/stream/types`（纯类型）+ `services/agentSessionRuntimeService`（空闲 TTL 登记，不执行）
+- [x] P0-9 **OpenClaw 渠道执行链路确认**（✅ 实证无需切换）：`server/openclaw/**` 对 agentSession/claudeCode/runtimeDriver 零引用；渠道统一经 `ChannelTurnRunner` 走线程轮次，旧单轮链路已清理
 - [ ] P0-10 门禁评审：四项污染检测全绿 + PoC 面板可用 + 契约确认 + 退役清单签字，**通过后才进 P1**
 - [x] P0-12 **副作用隔离（决策 9）**：`setupAxios` 改惰性代理 + `ensureAxios()`；`backendReady` 顶层 IPC 移入 `ensureBackendReady()`；`utils/request.ts` 签名不变（TDD，含「import 面板无 IPC / 无 axios.create」测试）
 - [x] P0-13 **入口收敛**：新增 `packages/ide/src/features/yuna/panelEntry.ts`；Monaco loader/环境注册加幂等守卫；深链检查脚本接入 `rules:check`
@@ -96,7 +96,7 @@
 - [x] P4-2a 清理 shared 内 66 个零引用文件；剩余 3 处引用由 P4-3 处理（Edge 旧 SSE/发送态/会话）
 - [x] P4-14a1 渠道 thread 绑定存储与线程服务（Phase 1，未接线主链路）
 - [x] P3-5a AgentManager 配置迁 yuna `settings.agent.subagents`（唯一源；generate/available-tools 保留旧路由并标注）
-- [x] P4-14a2 渠道多轮 Phase 2：runner/事件桥/附件摄取/统一 ingress/命令（threadMode 开关默认 legacy）
+- [x] P4-14a2 渠道多轮 Phase 2：runner/事件桥/附件摄取/统一 ingress/命令（旧 legacy 链路已清理）
 - [x] P4-3a Edge 旧 SSE/会话/发送态链移除，shared 对 Edge 引用归零
 - [x] P3-5d Channels 管理页切源（bots.integrations 边界决策；日志/二维码/表单仍宿主源）
 - [x] P4-14a3 渠道默认切 `thread` + 存量 legacy 迁移 + 真实渠道 smoke（附件/审批/超时）
@@ -112,7 +112,7 @@
 - [x] P4-1 引用分层盘点：36 个引用文件逐一归类（随旧删除 / 改指 yuna / 保留给管理页）
 - [x] P4-0a 渲染层孤儿清理（旧 chat source/旧 conversationSessions/旧 api）+ legacy import 守卫
 - [x] P4-0b 主进程共享零件抽取（claudeCode 类型、网关解析、edgePlaywright 类型、skills 路由）
-- [ ] P4-14a **待确认**：OpenClaw 渠道执行入口迁出 `SystemAiAgent`（推荐 `systemTurnCore` headless，不迁 chatRpc）
+- [x] P4-14a 渠道执行入口迁出 `SystemAiAgent`：直接清理旧单轮链路，统一走 `ChannelTurnRunner`（不迁 chatRpc）
 - [x] P4-14b **待确认**：定时 Agent 任务下线（当前生产链路不执行；如保留需 headless 重建）
 - [x] P4-14c **待确认**：子智能体去 Mastra（保留注册表/AgentManager，重写或移除 `spawn_subagent`）
 - [ ] P3-1d 操作台人工回归：IDE 双端同 thread、主题/宽度拖拽、跨项目切换、空态与错误态

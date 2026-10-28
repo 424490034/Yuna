@@ -30,10 +30,7 @@ import {
 } from './ChannelTurnEventBridge';
 import { aiLogger } from '../../../logger';
 
-export {
-  buildChannelTurnSystemPrompt,
-  resolveChannelThreadMode,
-} from './channelTurnPromptCore';
+export { buildChannelTurnSystemPrompt } from './channelTurnPromptCore';
 export type {
   ChannelAttachmentIngestResult,
   ChannelAttachmentIngestor,

@@ -12,15 +12,12 @@ import type {
   InboundPart,
 } from './types';
 import { wrapExternalContent } from './security/ExternalContentGuard';
-import { channelSessionMapper } from './ChannelSessionMapper';
 import { ChannelIngressCore } from './ChannelIngressCore';
 import {
   channelAttachmentIngestor,
   type ChannelAttachmentIngestor,
   type ChannelAttachmentRef,
 } from './ChannelAttachmentIngestor';
-// info 会话追踪最大条目数
-const SESSION_TRACKER_MAX_SIZE = 500;
 // info 处理器依赖（便于单测注入）
 export interface ChannelMessageHandlerDeps {
   // info 统一入站核心
@@ -65,10 +62,6 @@ function resolveAttachmentHeaders(
 export class ChannelMessageHandler {
   // info 单例
   private static instance: ChannelMessageHandler | null = null;
-  // info 会话追踪：`${channelType}:${externalChatId}` → sessionId
-  private readonly sessionTracker = new Map<string, string>();
-  // info 活跃会话的 abort 控制器
-  private readonly activeAbortControllers = new Map<string, AbortController>();
   // info 统一入站核心
   private readonly ingress: ChannelIngressCore;
   // info 附件摄取器
@@ -143,9 +136,8 @@ export class ChannelMessageHandler {
       userName: message.senderName ?? 'Unknown',
       channelType: adapter.channelType,
     });
-    await channelSessionMapper.resolve(adapter.channelType, message.externalChatId);
 
-    // info 保留原始附件 part，legacy 链路仍可统计附件数量
+    // info 保留原始附件 part，供线程轮次摄取
     const attachmentParts = message.parts.filter(isAttachmentPart);
     await adapter.emitInbound({
       ...message,
@@ -208,38 +200,6 @@ export class ChannelMessageHandler {
       command: command.command,
       args: command.args,
     });
-  }
-
-  // info 清理指定渠道的会话追踪与待处理批次
-  clearSessionTracker(channelType: string): void {
-    for (const [key, sessionId] of this.sessionTracker) {
-      if (key.startsWith(`${channelType}:`)) {
-        this.sessionTracker.delete(key);
-        this.abortSession(sessionId);
-      }
-    }
-    this.ingress.clearChannel(channelType);
-  }
-
-  // info 中止指定会话的活跃流
-  abortSession(sessionId: string): boolean {
-    const controller = this.activeAbortControllers.get(sessionId);
-    if (!controller) return false;
-    controller.abort();
-    this.activeAbortControllers.delete(sessionId);
-    return true;
-  }
-
-  // info 记录会话追踪并驱逐最旧条目
-  rememberSession(channelType: string, chatId: string, sessionId: string): void {
-    this.sessionTracker.set(`${channelType}:${chatId}`, sessionId);
-    if (this.sessionTracker.size <= SESSION_TRACKER_MAX_SIZE) return;
-    const excess = this.sessionTracker.size - SESSION_TRACKER_MAX_SIZE;
-    const iterator = this.sessionTracker.keys();
-    for (let index = 0; index < excess; index += 1) {
-      const { value } = iterator.next();
-      if (value) this.sessionTracker.delete(value);
-    }
   }
 }
 

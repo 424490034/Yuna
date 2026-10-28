@@ -81,7 +81,7 @@ export class NodeTraceService {
   }
 
   // info 刷新指定 topic 的 trace span 到磁盘（委托 TraceStorageService）
-  // info 供 AgentSessionRuntimeService 在轮次结束时调用，避免暴露 storage 实例
+  // info 供轮次结束时调用，避免暴露 storage 实例
   async flushSpans(topicId: string): Promise<void> {
     await this.traceStorageService.saveSpans(topicId);
   }

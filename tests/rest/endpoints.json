@@ -21,7 +21,6 @@
   "/ai/channels/form",
   "/ai/channels/list",
   "/ai/channels/logs",
-  "/ai/channels/sessions",
   "/ai/channels/types",
   "/ai/code-cli/check-claude-login",
   "/ai/code-cli/check-version",

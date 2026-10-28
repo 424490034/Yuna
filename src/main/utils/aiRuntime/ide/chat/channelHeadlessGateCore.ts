@@ -3,7 +3,7 @@
  * 规则引擎（avoidPrompt 时 ask 降级 deny）→ 只读白名单（strict 外放行）→
  * shell 三档策略 + 安全白名单 → 写类按 confirmWrites 开关 → 其余放行；
  * 全部拒绝路径返回明确的"无 UI"文案。无 IO / 无事件，便于单测；
- * 调用方（ChannelAdapterRegistry）负责装配并经 SystemAiAgent 透传至 ToolSet 包装层。
+ * 调用方（ChannelTurnRunner）负责装配并经 chat 链路透传至 ToolSet 包装层。
  */
 
 import type { HeadlessToolGate } from '../../core/types';

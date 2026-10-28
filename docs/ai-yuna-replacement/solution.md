@@ -281,7 +281,7 @@ interface FeatureEnvelope {
 | R5 | 双配置并存：13 管理页用 openclaw 配置体系，新面板读 yuna 设置 | 低 | P2 明确"新面板模型/知识库选择读 yuna 设置"；P3 逐页切数据源 |
 | R6 | 旧测试（98 个 + 主进程旧体系测试）随清退失去回归网 | 中 | P1/P2 补新 Jest 用例；G1-G4 每组删除前跑全量 |
 | R7 | 被替换入口之外仍引用 ai/shared 的文件（31 个中含 terminalIntegration、edgeElectron 等） | 中 | P4 前做引用分层：仅类型/工具引用的逐个切断，管理页引用的保留对应子集 |
-| ~~R8~~ | ~~OpenClaw 渠道 claude 后端依赖 claudeCode driver~~ | — | **已作废（实证）**：`server/openclaw/**` 对 agentSession/claudeCode/runtimeDriver 零引用；渠道仅用 `core/stream/types`（纯类型）+ `services/agentSessionRuntimeService`（空闲 TTL 会话登记，不执行）。**无需 ACP 切换** |
+| ~~R8~~ | ~~OpenClaw 渠道 claude 后端依赖 claudeCode driver~~ | — | **已作废（实证）**：`server/openclaw/**` 对 agentSession/claudeCode/runtimeDriver 零引用；渠道统一经 `ChannelTurnRunner` 走线程轮次，旧单轮链路已清理。**无需 ACP 切换** |
 | R9 | 浏览器能力缺口：yuna 无 `drag` / `dialog`；`fill` 与旧逐字 `type` 语义不同 | 中 | **P0 已确认 2 缺 1 差异**；P2 补两个 action（1~2 天）+ 语义差异验证；**未补齐不得删 G3a** |
 | R10 | 清退误删共用底座（codeCli / gateway / observability / channels / edgeIpc / dsh / core 公共模块 / **edgePlaywright 浏览器底座** / **壁纸桌面工具集**） | 高 | design.md 决策 8.2 保留清单 + 8.3 冻结清单写入删除前置校验（import 图自动核对） |
 | R11 | `core/stream` 执行链的共用方（`ai/utils/interaction.ts`、`channels/ChannelAdapterListener.ts`、`edge/ai/streamInspect.ts`）需保留 `types.ts` | 中 | 删除执行链时保留 `core/stream/types.ts`（或把 ChatChunk 等类型上移 `core/types.ts`） |
