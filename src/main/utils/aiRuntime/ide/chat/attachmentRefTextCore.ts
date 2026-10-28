@@ -61,3 +61,47 @@ export function stripInlineImageRefTokens(text: string, relPaths: readonly strin
 		.join('\n')
 		.replace(/^\s+/, '');
 }
+
+// ---------------------------------------------------------------------------
+// blob 内容寻址引用协议（WS-AB）：会话内以 `blob://<sha256>` 引用替换 base64 内联，
+// 持久化只携带引用，发送路径经 registry 还原为真实内容块。
+// ---------------------------------------------------------------------------
+
+/** blob 引用前缀（会话内引用写法 `blob://<sha256>`） */
+export const BLOB_REF_PREFIX = 'blob://';
+
+/** 合法内容哈希形状：恰好 64 位小写十六进制（sha256 摘要） */
+export const BLOB_HASH_RE = /^[a-f0-9]{64}$/;
+
+/**
+ * 由内容哈希构造 blob 引用。
+ * @param hash 64 位小写十六进制 sha256 摘要
+ * @returns `blob://<hash>` 引用串
+ */
+export function makeBlobRef(hash: string): string {
+	return `${BLOB_REF_PREFIX}${hash}`;
+}
+
+/**
+ * 判定字符串是否为 blob 引用。
+ * @param value 待判定字符串
+ * @returns 以 blob:// 前缀开头返回 true
+ */
+export function isBlobRef(value: string): boolean {
+	return value.startsWith(BLOB_REF_PREFIX);
+}
+
+/**
+ * 从 blob 引用解析内容哈希（路径安全唯一收口）。
+ * 非引用串或后缀非合法 64 位小写十六进制一律返回 null——
+ * 下游以该值拼文件路径，非法后缀（如 `../`）将被拒绝，杜绝目录逃逸。
+ * @param value 待解析字符串
+ * @returns 64 位哈希；非法返回 null
+ */
+export function parseBlobRef(value: string): string | null {
+	if (!isBlobRef(value)) {
+		return null;
+	}
+	const hash = value.slice(BLOB_REF_PREFIX.length);
+	return BLOB_HASH_RE.test(hash) ? hash : null;
+}

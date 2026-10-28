@@ -6,6 +6,8 @@ import {
   checkSessionWrite,
   type SessionWriteCheck,
 } from './sessionWriteGuardCore';
+// info 落库前置处理（WS-AB AB5）：超长裁剪 + 签名块保留 + 图片载荷 blob 外置（门控缺省关闭）
+import { prepareEntriesForPersistence } from './sessionPersistTrimCore';
 
 // info header title slot 定宽字节数
 export const SESSION_HEADER_SLOT_BYTES = 256;
@@ -97,13 +99,14 @@ export function parseHeaderLine(line: string): ParsedSessionHeader {
   };
 }
 
-// info 写会话文件（header + 初始 entry；覆盖写）
+// info 写会话文件（header + 初始 entry；覆盖写；落库前经门控前置处理，关闭时原样）
 export async function writeSessionFile(
   file: string,
   meta: SessionHeaderMeta,
   entries: readonly object[],
 ): Promise<void> {
-  const lines = [encodeHeaderLine(meta), ...entries.map((entry) => `${JSON.stringify(entry)}\n`)];
+  const prepared = prepareEntriesForPersistence(entries, { sessionFile: file });
+  const lines = [encodeHeaderLine(meta), ...prepared.map((entry) => `${JSON.stringify(entry)}\n`)];
   await fs.writeFile(file, lines.join(''), 'utf-8');
 }
 
@@ -188,13 +191,16 @@ function enqueueFileWriteTask<T>(file: string, task: () => Promise<T>): Promise<
   return run;
 }
 
-// info 追加 entry 行（写失败回滚到原长度；expectedSize 用于跨写方并发校验）
+// info 追加 entry 行（写失败回滚到原长度；expectedSize 用于跨写方并发校验；落库前经门控前置处理）
 export async function appendEntries(
   file: string,
   entries: readonly object[],
   expectedSize?: number,
 ): Promise<{ ok: boolean; length: number; conflict?: boolean }> {
-  return enqueueFileWriteTask(file, () => appendEntriesUnlocked(file, entries, expectedSize));
+  return enqueueFileWriteTask(
+    file,
+    () => appendEntriesUnlocked(file, prepareEntriesForPersistence(entries, { sessionFile: file }), expectedSize),
+  );
 }
 
 // info 迁移回写：串行链上以临时文件原子替换（体积基线不符说明有并发追加，放弃交由下次装载重试）
