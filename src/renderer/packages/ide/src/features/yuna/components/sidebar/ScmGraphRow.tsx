@@ -7,8 +7,12 @@
 import { memo, useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { ScmGraphLane, graphColorVar } from './ScmGraphLane';
 import { ScmGraphHover } from './ScmGraphHover';
+import { useI18n } from '../../i18n';
 import type { GraphRowModel } from '../../utils/scmGraphLayout';
 import type { GraphCommit } from '../../types/scmGraph';
+
+/** 同步徽标：incoming=待拉取（远端独有行）/ outgoing=待推送（本地领先提交行） */
+export type GraphSyncBadge = 'incoming' | 'outgoing';
 
 type Props = {
 	/** 目标提交 */
@@ -21,6 +25,8 @@ type Props = {
 	onToggle: (hash: string) => void;
 	/** 右键菜单（提交级动作） */
 	onOpenMenu: (e: ReactMouseEvent, hash: string) => void;
+	/** 上游同步徽标（缺省不展示） */
+	syncBadge?: GraphSyncBadge;
 };
 
 /** 悬停关闭延迟（ms）：给鼠标移入悬停面板留出桥接窗口 */
@@ -32,7 +38,8 @@ function refBadgeClass(kind: string): string {
 }
 
 /** 提交行组件 */
-export const ScmGraphRow = memo(function ScmGraphRow({ commit, row, expanded, onToggle, onOpenMenu }: Props) {
+export const ScmGraphRow = memo(function ScmGraphRow({ commit, row, expanded, onToggle, onOpenMenu, syncBadge }: Props) {
+	const { t } = useI18n();
 	// 悬停信息面板锚点（视口矩形）
 	const [hoverRect, setHoverRect] = useState<DOMRect | null>(null);
 	// 悬停关闭计时器（行 → 面板移动桥接）
@@ -96,6 +103,15 @@ export const ScmGraphRow = memo(function ScmGraphRow({ commit, row, expanded, on
 			onMouseLeave={scheduleClose}
 		>
 			<ScmGraphLane row={row} />
+			{/* info 上游同步徽标：多提交线语义提示待拉取（↓）/ 待推送（↑） */}
+			{syncBadge ? (
+				<span
+					className={`ref-scm-graph-sync-badge ref-scm-graph-sync-badge--${syncBadge}`}
+					title={t(syncBadge === 'incoming' ? 'scm.incoming' : 'scm.outgoing')}
+				>
+					{syncBadge === 'incoming' ? '↓' : '↑'}
+				</span>
+			) : null}
 			<span className="ref-scm-graph-subject">{commit.subject}</span>
 			{/* 作者作为次级文本（与提交行结构一致；日期在悬停面板展示） */}
 			<span className="ref-scm-graph-author">{commit.author}</span>

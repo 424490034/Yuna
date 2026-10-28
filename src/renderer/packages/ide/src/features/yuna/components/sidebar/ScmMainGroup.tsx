@@ -190,8 +190,16 @@ export function ScmMainGroup({
 			onRowClick: (rel: string, e) => selection.onRowClick(rel, e, groupRef.current),
 			selectedCount: selection.selectedRels.size,
 			// info 批量暂存/取消暂存：按触发行分区裁剪选区（跨分区选区不误操作），单次批量写避免并发 IPC
+			// info 「更改」= 未暂存 ∪ 未跟踪（VS Code 分组语义），批量暂存池随之合并
 			onStageSelected: (section) => {
-				const pool = section === 'staged' ? staged : section === 'unstaged' ? unstaged : section === 'untracked' ? untracked : conflicts;
+				const pool =
+					section === 'staged'
+						? staged
+						: section === 'unstaged'
+							? [...unstaged, ...untracked]
+							: section === 'untracked'
+								? untracked
+								: conflicts;
 				const rels = Array.from(selection.selectedRels).filter((rel) => pool.includes(rel));
 				if (rels.length > 0) {
 					void actions.stageFiles(rels);
@@ -220,13 +228,16 @@ export function ScmMainGroup({
 	/** 自动定位：活动文件 rel 落在某分区时返回该 rel（否则 undefined） */
 	const revealIn = (rels: readonly string[]): string | undefined => (revealRel && rels.includes(revealRel) ? revealRel : undefined);
 
+	// info 「更改」分区 = 未暂存 ∪ 未跟踪（取消独立「未跟踪更改」分区，?? 条目并入「更改」）
+	const changesRels = useMemo(() => [...unstaged, ...untracked], [unstaged, untracked]);
+
 	// info 变更集变化后清理失效选中（已暂存/丢弃/移出的 rel 不再计入选区与批量载荷）
 	const pruneSelection = selection.prune;
 	useEffect(() => {
 		pruneSelection(new Set<string>([...staged, ...unstaged, ...untracked, ...conflicts]));
 	}, [pruneSelection, staged, unstaged, untracked, conflicts]);
 
-	// info 自动定位：目标行所在分区若被折叠则展开
+	// info 自动定位：目标行所在分区若被折叠则展开（未跟踪并入「更改」组，映射 unstaged 折叠键）
 	useEffect(() => {
 		if (!revealRel) {
 			return;
@@ -235,11 +246,9 @@ export function ScmMainGroup({
 			? 'conflict'
 			: staged.includes(revealRel)
 				? 'staged'
-				: unstaged.includes(revealRel)
+				: unstaged.includes(revealRel) || untracked.includes(revealRel)
 					? 'unstaged'
-					: untracked.includes(revealRel)
-						? 'untracked'
-						: null;
+					: null;
 		if (key) {
 			setCollapsedSections((prev) => (prev[key] ? { ...prev, [key]: false } : prev));
 		}
@@ -858,19 +867,11 @@ export function ScmMainGroup({
 					) : null}
 				</>
 			) : null}
-			{unstaged.length > 0 ? (
+			{changesRels.length > 0 ? (
 				<>
-					{sectionHead('unstaged', t('scm.unstaged'), unstaged.length, sectionActions.unstaged)}
+					{sectionHead('unstaged', t('scm.unstaged'), changesRels.length, sectionActions.unstaged)}
 					{!collapsedSections.unstaged ? (
-						<ScmTreeView paths={unstaged} pathStatus={pathStatus} section="unstaged" actions={rowActions} viewMode={viewMode} sortKey={sortKey} selection={rowSelection} revealRel={revealIn(unstaged)} />
-					) : null}
-				</>
-			) : null}
-			{untracked.length > 0 ? (
-				<>
-					{sectionHead('untracked', t('scm.untracked'), untracked.length, sectionActions.untracked)}
-					{!collapsedSections.untracked ? (
-						<ScmTreeView paths={untracked} pathStatus={pathStatus} section="untracked" actions={rowActions} viewMode={viewMode} sortKey={sortKey} selection={rowSelection} revealRel={revealIn(untracked)} />
+						<ScmTreeView paths={changesRels} pathStatus={pathStatus} section="unstaged" actions={rowActions} viewMode={viewMode} sortKey={sortKey} selection={rowSelection} revealRel={revealIn(changesRels)} />
 					) : null}
 				</>
 			) : null}

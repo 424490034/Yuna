@@ -96,8 +96,8 @@ export function ScmChangeRow({ rel, xy, section, actions, showDir = true, select
 			{ key: 'openFile', label: t('scm.ctx.openFile'), onClick: () => actions.openFile(rel), separatorBefore: batchHasItems },
 			{ key: 'openChange', label: t('scm.ctx.openChange'), onClick: () => actions.openChange(rel) },
 		);
-		// 未暂存/未跟踪分区提供暂存入口（未跟踪恒可暂存）
-		if ((section === 'unstaged' && !xy.startsWith('??')) || section === 'untracked') {
+		// 未暂存/未跟踪分区提供暂存入口（「更改」组含 ?? 条目，未跟踪恒可暂存）
+		if (section === 'unstaged' || section === 'untracked') {
 			items.push({ key: 'stage', label: t('scm.ctx.stage'), onClick: () => actions.stage(rel) });
 		}
 		if (section === 'staged') {
@@ -119,7 +119,7 @@ export function ScmChangeRow({ rel, xy, section, actions, showDir = true, select
 			{ key: 'reveal', label: t('explorer.ctx.revealInExplorer'), onClick: () => actions.reveal(rel) },
 		);
 		return items;
-	}, [section, xy, rel, actions, t, selection]);
+	}, 		[section, rel, actions, t, selection]);
 
 	return (
 		<div
@@ -180,8 +180,8 @@ export function ScmChangeRow({ rel, xy, section, actions, showDir = true, select
 				>
 					↔
 				</button>
-				{/* 未暂存分区内未跟踪行不显示内联暂存（避免歧义）；未跟踪分区恒显示暂存入口 */}
-				{(section === 'unstaged' && !xy.startsWith('??')) || section === 'untracked' ? (
+				{/* 「更改」分区内暂存入口（含 ?? 未跟踪行，合并分组后恒显示） */}
+				{section === 'unstaged' || section === 'untracked' ? (
 					<button
 						type="button"
 						className="ref-scm-inline-btn"

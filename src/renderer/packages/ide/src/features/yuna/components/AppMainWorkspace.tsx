@@ -1501,6 +1501,8 @@ function AppMainWorkspaceInner() {
     setComposerSegments,
     setMessages,
     setMessagesThreadId,
+    // info 消息列表归属线程读取 ref（编辑重发按显示列表线程定位，防 currentId 错位）
+    messagesThreadIdRef,
     setStreamingThinking,
     clearStreamingToolPreviewNow,
     resetLiveAgentBlocks,
@@ -2266,6 +2268,37 @@ function AppMainWorkspaceInner() {
   }, [
     shell,
     layoutMode,
+    agentSidebarThreadFetchPaths,
+    refreshAgentSidebarThreads,
+  ]);
+
+  // info 会话后台活动收尾刷新（流停止/停止按钮/后台任务完成）：列表 isAwaitingReply 来自后端快照，
+  // info 无事件驱动会残留「进行中」徽标；活动信号（流线程/等待态/后台任务集）变化即重拉侧栏列表
+  const prevSidebarWorkSignalRef = useRef('');
+  useEffect(() => {
+    const signal = `${streamingThreadId ?? ''}|${awaitingReply ? 1 : 0}|${Object.entries(
+      awaitingAsyncWorkByThread
+    )
+      .filter(([, v]) => v === true)
+      .map(([k]) => k)
+      .sort()
+      .join(',')}`;
+    const prev = prevSidebarWorkSignalRef.current;
+    prevSidebarWorkSignalRef.current = signal;
+    // info 首跑不拉（上方路径变化 effect 已覆盖初始加载）；仅信号变化（活动收尾）时刷新
+    if (prev === '' || prev === signal) {
+      return;
+    }
+    if (layoutMode !== 'agent' || !shell) {
+      return;
+    }
+    void refreshAgentSidebarThreads(agentSidebarThreadFetchPaths);
+  }, [
+    streamingThreadId,
+    awaitingReply,
+    awaitingAsyncWorkByThread,
+    layoutMode,
+    shell,
     agentSidebarThreadFetchPaths,
     refreshAgentSidebarThreads,
   ]);
@@ -5350,11 +5383,146 @@ function AppMainWorkspaceInner() {
     ],
   );
 
-  // info 文件 watcher：外部变更 → 递增树 epoch（重拉已展开目录）+ 刷新 git（快照相同自动跳过 setState）
-  const onWorkspaceFsChanged = useCallback(() => {
-    bumpTreeEpoch();
-    void refreshGit();
-  }, [bumpTreeEpoch, refreshGit]);
+  // info 外部磁盘变更提示表：tabId → 磁盘内容快照（仅脏缓冲且与磁盘不同才入表；干净缓冲静默重载不入表）
+  const [externalChangeTabs, setExternalChangeTabs] = useState<Record<string, { rel: string; rootKey: string; content: string }>>({});
+
+  /**
+   * 打开 tab 磁盘对账（VS Code 同款外部变更处理）：
+   * - 缓冲与磁盘一致 → 清提示（无变化）；
+   * - 本地无未保存修改 → 静默重载磁盘最新内容（共享模型即缓冲，刷新即生效）；
+   * - 本地有未保存修改 → 不覆盖本地编辑，记入提示条由用户选择重新加载/忽略。
+   * rootKey 限定对账根（watcher 单根事件透传），缺省全量对账。
+   */
+  const reconcileOpenTabsFromDisk = useCallback(
+    async (rootKeyFilter?: string) => {
+      if (!shell) {
+        return;
+      }
+      const targets = openTabs.filter((tab) => {
+        // info 只读/虚拟文档/未落盘草稿不参与磁盘对账（无真实磁盘基线）
+        if (tab.readonly || tab.virtualContent || typeof tab.draft === 'string' || !tab.filePath.trim()) {
+          return false;
+        }
+        if (rootKeyFilter && (tab.rootKey ?? MAIN_ROOT_KEY) !== rootKeyFilter) {
+          return false;
+        }
+        return true;
+      });
+      for (const tab of targets) {
+        const rel = tab.filePath.trim();
+        const rootKey = tab.rootKey ?? MAIN_ROOT_KEY;
+        try {
+          const r = (await shell.invoke('fs:readFile', rel, { rootKey })) as { ok?: boolean; content?: string };
+          if (!r?.ok || r.content === undefined) {
+            // info 读失败（已删除/超限/异常）：交资源管理器链路展示，tab 保持现状
+            continue;
+          }
+          const diskContent = r.content;
+          const modelUrlStr = modelUriForTab(tab) ?? rel.replace(/\\/g, '/');
+          const model = MonacoEditorNs.getModel(MonacoUri.parse(modelUrlStr));
+          if (model && model.getValue() === diskContent) {
+            // info 内容一致：清既有提示，无需动作
+            setExternalChangeTabs((prev) => {
+              if (!(tab.id in prev)) {
+                return prev;
+              }
+              const next = { ...prev };
+              delete next[tab.id];
+              return next;
+            });
+            continue;
+          }
+          if (tab.dirty) {
+            // info 脏缓冲：不覆盖本地编辑，入提示条
+            setExternalChangeTabs((prev) => ({ ...prev, [tab.id]: { rel, rootKey, content: diskContent } }));
+            continue;
+          }
+          // info 干净缓冲：静默重载磁盘最新内容（内部按保存基线保护异常脏态）
+          writeModelFromDisk(rel, rootKey, diskContent);
+          setExternalChangeTabs((prev) => {
+            if (!(tab.id in prev)) {
+              return prev;
+            }
+            const next = { ...prev };
+            delete next[tab.id];
+            return next;
+          });
+        } catch {
+          // info 单 tab 对账失败不影响其余 tab
+        }
+      }
+    },
+    [shell, openTabs, writeModelFromDisk, modelUriForTab],
+  );
+
+  /** 提示条「放弃本地更改并重新加载」：force 覆盖为磁盘内容（同步清 dirty/draft）并清提示 */
+  const reloadExternalChangedTab = useCallback(() => {
+    if (!activeTabId) {
+      return;
+    }
+    const entry = externalChangeTabs[activeTabId];
+    if (!entry) {
+      return;
+    }
+    writeModelFromDisk(entry.rel, entry.rootKey, entry.content, { force: true });
+    setExternalChangeTabs((prev) => {
+      if (!(activeTabId in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[activeTabId];
+      return next;
+    });
+  }, [activeTabId, externalChangeTabs, writeModelFromDisk]);
+
+  /** 提示条「忽略」：保留本地编辑，仅移除提示 */
+  const ignoreExternalChangedTab = useCallback(() => {
+    if (!activeTabId) {
+      return;
+    }
+    setExternalChangeTabs((prev) => {
+      if (!(activeTabId in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[activeTabId];
+      return next;
+    });
+  }, [activeTabId]);
+
+  /** 活动 tab 的外部变更提示（条带仅展示当前活动文件的变更） */
+  const activeExternalChange = activeTabId ? externalChangeTabs[activeTabId] : undefined;
+  const externalChangeBar = useMemo(() => {
+    if (!activeExternalChange) {
+      return null;
+    }
+    const name = activeExternalChange.rel.split(/[\\/]/).pop() ?? activeExternalChange.rel;
+    return (
+      <div className="ref-editor-external-change" role="status">
+        <span className="ref-editor-external-change-text">{t('editor.externalChanged', { name })}</span>
+        <button type="button" className="ref-editor-external-change-btn" onClick={reloadExternalChangedTab}>
+          {t('editor.externalChangedReload')}
+        </button>
+        <button
+          type="button"
+          className="ref-editor-external-change-btn ref-editor-external-change-btn--ghost"
+          onClick={ignoreExternalChangedTab}
+        >
+          {t('editor.externalChangedIgnore')}
+        </button>
+      </div>
+    );
+  }, [activeExternalChange, reloadExternalChangedTab, ignoreExternalChangedTab, t]);
+
+  // info 文件 watcher：外部变更 → 递增树 epoch（重拉已展开目录）+ 刷新 git + 打开 tab 磁盘对账
+  const onWorkspaceFsChanged = useCallback(
+    (payload: { rootKey?: string }) => {
+      bumpTreeEpoch();
+      void refreshGit();
+      void reconcileOpenTabsFromDisk(payload.rootKey);
+    },
+    [bumpTreeEpoch, refreshGit, reconcileOpenTabsFromDisk],
+  );
   useWorkspaceFileWatcher({
     shell,
     folders,
@@ -6167,7 +6335,16 @@ function AppMainWorkspaceInner() {
     if (resendFromUserIndex === null) {
       return;
     }
+    /** 防止刚进入内联编辑的首个点击（消息气泡）被 click-away 误清 */
+    let ignoreNextDocPointerDown = true;
+    const ignoreTimer = window.setTimeout(() => {
+      ignoreNextDocPointerDown = false;
+    }, 0);
     const onDocPointerDown = (ev: PointerEvent) => {
+      if (ignoreNextDocPointerDown) {
+        ignoreNextDocPointerDown = false;
+        return;
+      }
       const t = ev.target;
       if (!(t instanceof Node)) {
         return;
@@ -6190,8 +6367,10 @@ function AppMainWorkspaceInner() {
       setInlineResendSegments([]);
     };
     document.addEventListener('pointerdown', onDocPointerDown, true);
-    return () =>
+    return () => {
+      window.clearTimeout(ignoreTimer);
       document.removeEventListener('pointerdown', onDocPointerDown, true);
+    };
   }, [resendFromUserIndex, setResendFromUserIndex, setInlineResendSegments]);
 
   /**
@@ -7986,11 +8165,14 @@ function AppMainWorkspaceInner() {
   /** 编辑器分组网格装配节点（EditorPartGrid：GridView + 组视图 + 各组常驻编辑器面板） */
   const editorPartGrid = useMemo(
     () => (
-      <EditorPartGrid
-        t={t}
-        grid={editorGridLayout}
-        groupsApi={editorGroupsApi}
-        openTabs={openTabs}
+      <>
+        {/* info 外部磁盘变更提示条（活动 tab 脏态时展示；文件变更通知展示位） */}
+        {externalChangeBar}
+        <EditorPartGrid
+          t={t}
+          grid={editorGridLayout}
+          groupsApi={editorGroupsApi}
+          openTabs={openTabs}
         renderGroupPane={(groupId) => {
           // info 每组常驻面板：显示该组活动 tab 的文件（同 path 跨组共享 model buffer，各组分头编辑互不干扰）
           const group = editorGroupsApi.getGroup(groupId);
@@ -8094,8 +8276,10 @@ function AppMainWorkspaceInner() {
         highlightModifiedTabs={editorSettings?.highlightModifiedTabs ?? false}
         tabSizing={editorSettings?.tabSizing ?? 'fit'}
       />
+      </>
     ),
     [
+      externalChangeBar,
       t,
       editorGridLayout,
       editorGroupsApi,

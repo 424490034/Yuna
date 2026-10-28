@@ -379,6 +379,9 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'workspace:createUntitled',
   'workspace:saveUntitled',
   'workspace:discardUntitled',
+  // info untitled 组合退出保存链路：原生另存对话框选路径（漏登记会落回 mock 兜底返回 null，
+  // info 渲染层判 !picked?.ok 静默返回，表现为「点击保存按钮无反应」）
+  'workspace:pickSaveUntitledPath',
   'workspace:openWorkspaceFile',
   'workspaceFileIndex:status',
   'workspace:pickComposerImages',
@@ -417,6 +420,9 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'fs:importEntries',
   'fs:pickOpenFile',
   'fs:pickSaveFile',
+  // info 文件系统 watcher 注册（folders → 主进程 fs.watch 递归监听）：未登记会静默失败，
+  // info 导致 workspaceFsChanged 广播永不触发，资源管理器/SCM 无法自动刷新
+  'fs:watchSync',
   'shell:openDefault',
   'shell:openInBrowser',
   'shell:revealInFolder',
@@ -433,6 +439,8 @@ const NATIVE_DIALOG_RPC_CHANNELS = new Set<string>([
   'workspace:pickDirectory',
   'workspace:pickFolder',
   'workspace:pickComposerImages',
+  // info untitled 另存对话框：用户浏览/输入路径期间请求持续挂起，须覆盖 axios 全局 30s 超时
+  'workspace:pickSaveUntitledPath',
   'usageStats:pickDirectory',
   // info 请求前缀诊断目录选择：原生对话框挂起期间请求不可超时（同上 10min）
   'prefixDump:pickDirectory',
