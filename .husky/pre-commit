@@ -1,22 +1,23 @@
 #!/bin/sh
 . "$(dirname -- "$0")/_/husky.sh"
 
-# 提交前强制执行本地校验（双平台门控）
-# 走并行门禁：规范源唯一性、文档完整性、ESLint（仅校验改动文件）、类型检查四项并发执行，
-# 失败项在收尾阶段回放完整输出，避免逐条串行等待。
-# ESLint 全量扫描仍是 CI 的职责（pnpm run lint），需要本地全量可执行 pnpm run check。
+# 提交前快速门禁（双平台门控）：全部任务降级为增量/定向
+# - typecheck:changed：按 git 变更推导受影响编译单元，串行执行（峰值内存 ~2.5GB）
+# - rules:changed：仅检查本次变更文件的注释溯源
+# - lint:changed / docs:lint：改动文件 ESLint 与文档扫描
+# 全量兜底在 pre-push（typecheck 串行全量 + rules:check 全量）与 CI 执行。
 # 存量文档问题已登记在 .docs-baseline.json，仅阻断新增 error。
 
 # 确保 PATH 包含 pnpm 所在目录
 export PATH="$HOME/.npm-global/bin:$HOME/AppData/Local/pnpm:$PATH:/usr/local/bin"
 
-echo "[pre-commit] 执行并行门禁校验..."
+echo "[pre-commit] 执行快速门禁校验（增量/定向）..."
 
 pnpm run check:fast
 CHECK_EXIT=$?
 if [ $CHECK_EXIT -ne 0 ]; then
-  echo "[pre-commit] 并行门禁校验未通过，提交已阻止。请修复后重新提交。"
-  echo "[pre-commit] 提示：ESLint 问题可执行 pnpm run lint:fix 自动修复；全量扫描请执行 pnpm run check。"
+  echo "[pre-commit] 快速门禁校验未通过，提交已阻止。请修复后重新提交。"
+  echo "[pre-commit] 提示：ESLint 问题可执行 pnpm run lint:fix 自动修复；类型问题可执行 pnpm run typecheck:changed 复现。"
   exit $CHECK_EXIT
 fi
 

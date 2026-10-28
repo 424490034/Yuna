@@ -1,6 +1,7 @@
 // 注释溯源脱敏校验：扫描 src/** 内的注释，禁止参考项目名称与溯源表述
 // 配套规则见 AGENTS.md「代码组织」注释溯源禁令条目；命中即输出明细并退出码 1
 import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join, relative, resolve, sep } from 'node:path';
 
 // 扫描根目录（仓库 src/）
@@ -97,9 +98,53 @@ const extractComment = (line, inBlock) => {
 // 去掉块注释行的星号前缀
 const stripStar = (text) => text.replace(/^\s*\*+\s?/, '');
 
+// 收集 git 变更文件：已跟踪修改（相对 HEAD）+ 未跟踪新文件，归一为正斜杠
+function collectGitChanged() {
+  const tracked = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMR', 'HEAD'])
+    .toString()
+    .split('\n');
+  const untracked = execFileSync('git', ['ls-files', '--others', '--exclude-standard'])
+    .toString()
+    .split('\n');
+  return new Set(
+    [...tracked, ...untracked]
+      .map((item) => item.trim().replace(/\\/g, '/'))
+      .filter(Boolean),
+  );
+}
+
 // 主流程（可选参数：仅检查指定路径前缀，如 `node scripts/check-comment-sanitize.mjs src/shared`）
-const argFilter = process.argv[2] ? resolve(process.cwd(), process.argv[2]) : null;
-const files = collectFiles(SCAN_ROOT).filter((f) => !argFilter || f.startsWith(argFilter));
+// --changed：增量模式，直接由 git 变更集拼装文件列表（不 walk 全树，pre-commit 用）
+const argv = process.argv.slice(2);
+const changedMode = argv.includes('--changed');
+const pathArg = argv.find((item) => !item.startsWith('--'));
+const argFilter = pathArg ? resolve(process.cwd(), pathArg) : null;
+let files;
+if (changedMode) {
+  // 增量模式：变更集 → 存在性与扩展名校验 → 直接成为待检列表
+  const rootDir = process.cwd();
+  files = [...collectGitChanged()]
+    // 仅保留 src 扫描根内的变更，避免对全仓文件做无谓 stat
+    .filter((rel) => rel.startsWith('src/'))
+    .map((rel) => resolve(rootDir, rel))
+    .filter((abs) => {
+      // 路径前缀过滤与磁盘存在性校验（重命名旧路径/删除文件直接跳过）
+      if (argFilter && !abs.startsWith(argFilter)) return false;
+      let stat;
+      try {
+        stat = statSync(abs);
+      } catch (_e) {
+        return false;
+      }
+      if (!stat.isFile()) return false;
+      const name = abs.slice(abs.lastIndexOf(sep) + 1);
+      const dot = name.lastIndexOf('.');
+      return dot >= 0 && ALLOWED_EXT.has(name.slice(dot));
+    });
+} else {
+  // 全量模式：walk 扫描根树（pre-push / CI 兜底）
+  files = collectFiles(SCAN_ROOT).filter((f) => !argFilter || f.startsWith(argFilter));
+}
 const violations = [];
 let checkedFiles = 0;
 

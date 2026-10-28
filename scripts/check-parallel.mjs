@@ -7,7 +7,8 @@
  *
  * 用法：
  *   node scripts/check-parallel.mjs                    全量门禁（四项并行）
- *   node scripts/check-parallel.mjs --fast             ESLint 降级为仅校验改动文件
+ *   node scripts/check-parallel.mjs --fast             pre-commit 快速门禁（全部增量/定向）
+ *   node scripts/check-parallel.mjs --push             pre-push 门禁（全量 typecheck 串行 + 全量规范）
  *   node scripts/check-parallel.mjs --concurrency=2    指定并发宽度（all 表示不限）
  *   node scripts/check-parallel.mjs rules:check        只执行指定任务
  *   node scripts/check-parallel.mjs --dry-run          仅打印执行计划
