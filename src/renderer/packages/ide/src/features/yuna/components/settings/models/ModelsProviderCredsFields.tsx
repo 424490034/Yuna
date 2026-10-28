@@ -85,7 +85,15 @@ export function ModelsProviderCredsFields(props: ModelsProviderCredsFieldsProps)
 			) : null}
 			<label className="ref-settings-field ref-settings-field--compact">
 				<span>{t('settings.providerProxy')}</span>
-				<p className="ref-settings-proxy-hint ref-settings-field-footnote">
+				{/* info 模式说明置于选择器上方并单行省略（title 悬停看全文） */}
+				<p
+					className="ref-settings-proxy-hint ref-settings-field-footnote"
+					title={
+						proxyMode === 'inherit'
+							? t('settings.providerProxyInheritHint')
+							: t('settings.providerProxyOverrideHint')
+					}
+				>
 					{proxyMode === 'inherit'
 						? t('settings.providerProxyInheritHint')
 						: t('settings.providerProxyOverrideHint')}
@@ -108,6 +116,13 @@ export function ModelsProviderCredsFields(props: ModelsProviderCredsFieldsProps)
 			{proxyMode === 'custom' ? (
 				<label className="ref-settings-field ref-settings-field--compact">
 					<span>{t('settings.providerProxyCustomUrl')}</span>
+					{/* info 详情解释置于输入框上方并单行省略（title 悬停看全文） */}
+					<p
+						className="ref-settings-proxy-hint ref-settings-field-footnote"
+						title={t('settings.providerProxyCustomUrlHint')}
+					>
+						{t('settings.providerProxyCustomUrlHint')}
+					</p>
 					<input
 						value={providerProxyOverrideUrl(provider)}
 						onChange={(e) => onPatchProviderProxyOverride(provider.id, { url: e.target.value })}
@@ -115,9 +130,6 @@ export function ModelsProviderCredsFields(props: ModelsProviderCredsFieldsProps)
 						spellCheck={false}
 						placeholder="http://127.0.0.1:7890"
 					/>
-					<p className="ref-settings-proxy-hint ref-settings-field-footnote">
-						{t('settings.providerProxyCustomUrlHint')}
-					</p>
 					{providerProxyOverrideUrl(provider).trim() && !isValidProxyUrl(providerProxyOverrideUrl(provider)) ? (
 						<p className="ref-settings-proxy-hint ref-settings-field-footnote">
 							{t('settings.general.proxyUrlInvalid')}

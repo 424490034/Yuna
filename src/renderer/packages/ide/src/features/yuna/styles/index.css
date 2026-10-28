@@ -33418,8 +33418,33 @@ select.ref-settings-native-select:focus {
 	background: color-mix(in srgb, var(--void-accent-cool, #58a6ff) 14%, transparent);
 }
 
-/* info 提交悬停面板：自适应内容高度 + 视口内上限（长消息不再铺满上下高度，超出滚动） */
+/* info 提交悬停面板：自适应内容高度（内容少即小浮层），封顶 300px 防长正文/空行铺满视口，超出滚动 */
+/* info height:auto 显式覆盖 Main.style.ts 全局 `body > div { height:100vh }`（portal 挂 body 直属会被命中，容器撑满视口留大量空白） */
 .ref-scm-graph-hover {
-	max-height: calc(100vh - 24px);
+	height: auto;
+	max-height: min(300px, calc(100vh - 24px));
 	overflow-y: auto;
+}
+
+/* info 悬停面板提交消息行内钳制：标题最多 2 行、正文最多 4 行（pre-wrap 空行不再撑满浮层） */
+.ref-scm-graph-hover-subject {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.ref-scm-graph-hover-body {
+	display: -webkit-box;
+	-webkit-line-clamp: 4;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+/* info 代理说明文字单行化（详情以 title 悬停查看）：单行省略 + 上下紧凑间距 */
+.ref-settings-proxy-hint {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	margin: 4px 0 6px;
 }
