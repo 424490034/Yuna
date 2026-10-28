@@ -1,24 +1,45 @@
-// info 静态断言：AgentManager 入口链路不再引用旧对话内核与旧会话解析
-import fs from 'node:fs';
+// info 静态断言：AgentManager 目录内源码不得再回引旧对话内核、旧会话与旧传输模块
 import path from 'node:path';
+import {
+  LEGACY_CHAT_MODULES,
+  LEGACY_SESSION_MODULES,
+  LEGACY_STREAM_MODULES,
+  LEGACY_TRANSPORT_MODULES,
+  scanLegacyKernelImports,
+} from '../../../../../__tests__/helpers/legacyKernelScan';
 
-// info 旧内核符号（发送/历史/会话解析/旧投影）
-const LEGACY_PATTERN =
-  /useChatWithHistory|useTopicMessages|useAgentChatSource|useAgentSessionInit|projectLegacyMessages|agent-session:/;
+// info AgentManager 根目录
+const ROOT = path.resolve(__dirname, '..', '..');
 
-// info 入口链路真实生产文件
-const ENTRY_FILES = [
-  path.resolve(__dirname, '..', '..', 'index.tsx'),
-  path.resolve(__dirname, '..', 'AgentChatContent.tsx'),
-  path.resolve(__dirname, '..', '..', 'hooks', 'useAgentYunaChat.ts'),
-  path.resolve(__dirname, '..', '..', 'hooks', 'useAgentThreadBinding.ts'),
-  path.resolve(__dirname, '..', '..', 'utils', 'agentThreadBinding.ts'),
-  path.resolve(__dirname, '..', '..', 'utils', 'appFeatureEnvelope.ts'),
+// info 禁止导入的旧内核模块
+const FORBIDDEN_MODULES = [
+  ...LEGACY_CHAT_MODULES,
+  ...LEGACY_SESSION_MODULES,
+  ...LEGACY_STREAM_MODULES,
+  ...LEGACY_TRANSPORT_MODULES,
 ];
 
-describe('AgentManager 旧内核脱离', () => {
-  it.each(ENTRY_FILES)('%s 不再引用旧内核符号', (file) => {
-    const source = fs.readFileSync(file, 'utf8');
-    expect(source).not.toMatch(LEGACY_PATTERN);
+// info 禁止导入的旧内核标识符
+const FORBIDDEN_NAMES = [
+  'useAgentChatSource',
+  'useAgentSessionInit',
+  'useAiChat',
+  'useChatWithHistory',
+  'useTopicMessages',
+  'useConversationSessions',
+  'projectHistoryMessages',
+  'projectLegacyMessages',
+];
+
+describe('AgentManager 旧内核隔离', () => {
+  it('目录内源码不得 import 旧内核模块', () => {
+    // info 扫描结果
+    const violations = scanLegacyKernelImports({
+      root: ROOT,
+      forbiddenModules: FORBIDDEN_MODULES,
+      forbiddenNames: FORBIDDEN_NAMES,
+    });
+
+    expect(violations).toEqual([]);
   });
 });

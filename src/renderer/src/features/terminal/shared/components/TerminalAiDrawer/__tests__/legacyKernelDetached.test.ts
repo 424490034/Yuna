@@ -1,22 +1,50 @@
-// info 静态断言：终端入口链路（抽屉/面板/两个页面）不再引用旧内核发送与流式 hook
-import fs from 'node:fs';
+// info 静态断言：终端目录内源码不得再回引旧对话内核、旧会话与旧传输模块
 import path from 'node:path';
+import {
+  LEGACY_CHAT_MODULES,
+  LEGACY_SESSION_MODULES,
+  LEGACY_STREAM_MODULES,
+  LEGACY_TRANSPORT_MODULES,
+  scanLegacyKernelImports,
+} from '../../../../../__tests__/helpers/legacyKernelScan';
 
-// info 旧内核符号（发送/首问建会/会话管理/流式接口）
-const LEGACY_PATTERN =
-  /useAiChat|useEnsureActiveSessionSend|useTerminalConversationSessions|fetchTerminalAiStream/;
+// info 终端功能根目录
+const TERMINAL_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
 
-// info 终端入口实际引用文件
-const ENTRY_FILES = [
-  path.resolve(__dirname, '..', 'index.tsx'),
-  path.resolve(__dirname, '..', 'adapters', 'TerminalPanel.tsx'),
-  path.resolve(__dirname, '..', '..', '..', '..', 'index.tsx'),
-  path.resolve(__dirname, '..', '..', '..', '..', '..', 'terminalIntegration', 'index.tsx'),
+// info 终端集成功能根目录
+const INTEGRATION_ROOT = path.resolve(TERMINAL_ROOT, '..', 'terminalIntegration');
+
+// info 禁止导入的旧内核模块
+const FORBIDDEN_MODULES = [
+  ...LEGACY_CHAT_MODULES,
+  ...LEGACY_SESSION_MODULES,
+  ...LEGACY_STREAM_MODULES,
+  ...LEGACY_TRANSPORT_MODULES,
 ];
 
-describe('终端入口旧内核脱离', () => {
-  it.each(ENTRY_FILES)('%s 不再引用旧内核 hook/接口', (file) => {
-    const source = fs.readFileSync(file, 'utf8');
-    expect(source).not.toMatch(LEGACY_PATTERN);
-  });
+// info 禁止导入的旧内核标识符
+const FORBIDDEN_NAMES = [
+  'useAiChat',
+  'useChatWithHistory',
+  'useTopicMessages',
+  'useConversationSessions',
+  'useTerminalConversationSessions',
+  'useEnsureActiveSessionSend',
+  'fetchTerminalAiStream',
+];
+
+describe('终端入口旧内核隔离', () => {
+  it.each([TERMINAL_ROOT, INTEGRATION_ROOT])(
+    '%s 目录内源码不得 import 旧内核模块',
+    (root) => {
+      // info 扫描结果
+      const violations = scanLegacyKernelImports({
+        root,
+        forbiddenModules: FORBIDDEN_MODULES,
+        forbiddenNames: FORBIDDEN_NAMES,
+      });
+
+      expect(violations).toEqual([]);
+    },
+  );
 });

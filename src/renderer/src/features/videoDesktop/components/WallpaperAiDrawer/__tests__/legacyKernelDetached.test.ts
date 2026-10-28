@@ -1,21 +1,44 @@
-// info 静态断言：壁纸入口链路（抽屉/面板/页面）不再引用旧内核对话与流式 hook
-import fs from 'node:fs';
+// info 静态断言：壁纸目录内源码不得再回引旧对话内核、旧会话与旧传输模块
 import path from 'node:path';
+import {
+  LEGACY_CHAT_MODULES,
+  LEGACY_SESSION_MODULES,
+  LEGACY_STREAM_MODULES,
+  LEGACY_TRANSPORT_MODULES,
+  scanLegacyKernelImports,
+} from '../../../../__tests__/helpers/legacyKernelScan';
 
-// info 旧内核符号（对话内核/首问建会/壁纸会话管理/壁纸流式接口）
-const LEGACY_PATTERN =
-  /useAiChat|useEnsureActiveSessionSend|useWallpaperConversationSessions|fetchWallpaperAiStream/;
+// info 壁纸功能根目录
+const ROOT = path.resolve(__dirname, '..', '..', '..');
 
-// info 壁纸入口实际引用文件
-const ENTRY_FILES = [
-  path.resolve(__dirname, '..', 'index.tsx'),
-  path.resolve(__dirname, '..', 'adapters', 'WallpaperPanel.tsx'),
-  path.resolve(__dirname, '..', '..', '..', 'layout', 'index.tsx'),
+// info 禁止导入的旧内核模块
+const FORBIDDEN_MODULES = [
+  ...LEGACY_CHAT_MODULES,
+  ...LEGACY_SESSION_MODULES,
+  ...LEGACY_STREAM_MODULES,
+  ...LEGACY_TRANSPORT_MODULES,
 ];
 
-describe('壁纸入口旧内核脱离', () => {
-  it.each(ENTRY_FILES)('%s 不再引用旧内核 hook/接口', (file) => {
-    const source = fs.readFileSync(file, 'utf8');
-    expect(source).not.toMatch(LEGACY_PATTERN);
+// info 禁止导入的旧内核标识符
+const FORBIDDEN_NAMES = [
+  'useAiChat',
+  'useChatWithHistory',
+  'useTopicMessages',
+  'useConversationSessions',
+  'useWallpaperConversationSessions',
+  'useEnsureActiveSessionSend',
+  'fetchWallpaperAiStream',
+];
+
+describe('壁纸入口旧内核隔离', () => {
+  it('目录内源码不得 import 旧内核模块', () => {
+    // info 扫描结果
+    const violations = scanLegacyKernelImports({
+      root: ROOT,
+      forbiddenModules: FORBIDDEN_MODULES,
+      forbiddenNames: FORBIDDEN_NAMES,
+    });
+
+    expect(violations).toEqual([]);
   });
 });
