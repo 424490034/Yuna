@@ -182,6 +182,43 @@ describe('modelBridge', () => {
     });
   });
 
+  it('线程模型覆盖优先展示，全局默认设置保持不变', async () => {
+    mockSettingsRpc();
+    const { result, rerender } = renderHook(
+      ({ threadModelId }: { threadModelId?: string }) =>
+        useYunaModelBridge({ t, threadModelId }),
+      { initialProps: { threadModelId: 'm2' as string | undefined } },
+    );
+
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    // info 面板展示线程记忆模型
+    expect(result.current.defaultModel).toBe('m2');
+    expect(result.current.selectedModelLabel).toBe('Model Two');
+    expect(result.current.hasUsableModel).toBe(true);
+    // info 全局默认未被线程覆盖改写
+    expect(readSelectedModelId()).toBe('m1');
+
+    // info 线程无覆盖时回落全局默认
+    rerender({ threadModelId: '' });
+    expect(result.current.defaultModel).toBe('m1');
+    expect(result.current.selectedModelLabel).toBe('Model One');
+  });
+
+  it('线程模型存在时选择模型仍写全局设置（线程写入由宿主包装）', async () => {
+    mockSettingsRpc();
+    const { result } = renderHook(() => useYunaModelBridge({ t, threadModelId: 'm2' }));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+
+    await act(async () => {
+      result.current.onModelChange('m1');
+    });
+
+    expect(postMock).toHaveBeenCalledWith('/ide/settings/rpc', {
+      action: 'set',
+      settings: { defaultModel: 'm1' },
+    });
+  });
+
   it('设置服务不可达时进入错误态且无可用模型', async () => {
     postMock.mockResolvedValue({ data: { ok: false, error: 'settings-down' } } as never);
     const { result } = renderHook(() => useYunaModelBridge({ t }));

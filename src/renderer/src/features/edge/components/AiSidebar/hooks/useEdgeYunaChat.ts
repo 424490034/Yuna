@@ -126,6 +126,8 @@ export function useEdgeYunaChat(params: UseEdgeYunaChatParams): EdgeYunaChatResu
       toolApprovalRequest: session.toolApprovalRequest,
       respondToolApproval: session.respondToolApproval,
       onRetryFailedAssistant: session.onRetryFailedAssistant,
+      currentThreadModelId: threadsApi.currentThreadModelId,
+      setCurrentThreadModelId: threadsApi.setCurrentThreadModelId,
       composerMode: session.composerMode,
     }),
     [
@@ -138,6 +140,8 @@ export function useEdgeYunaChat(params: UseEdgeYunaChatParams): EdgeYunaChatResu
       streaming.firstTokenAtRef,
       streaming.streamStartedAtRef,
       streaming.thoughtSecondsByThread,
+      threadsApi.currentThreadModelId,
+      threadsApi.setCurrentThreadModelId,
       threadsApi.threads.currentId,
       threadsApi.threads.messages,
       threadsApi.threads.messagesThreadId,

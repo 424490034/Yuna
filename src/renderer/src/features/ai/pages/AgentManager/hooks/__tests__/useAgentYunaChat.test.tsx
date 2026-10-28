@@ -30,7 +30,7 @@ let invoke: jest.Mock<Promise<unknown>, InvokeCall>;
 // info 事件监听集合
 let listeners: Set<ShellListener>;
 // info 线程列表
-let threadRows: Array<{ id: string; title: string }>;
+let threadRows: Array<{ id: string; title: string; modelId?: string }>;
 // info 建会失败开关
 let failCreate = false;
 
@@ -53,6 +53,15 @@ function installShell(): void {
       }
       threadRows = [{ id: 'created-1', title: '新会话' }, ...threadRows];
       return { id: 'created-1' };
+    }
+    if (channel === 'threads:setModelId') {
+      const threadId = String(args[0] ?? '');
+      const modelId = String(args[1] ?? '');
+      threadRows = threadRows.map((row) =>
+        row.id === threadId ? { ...row, modelId: modelId || undefined } : row,
+      );
+      embeddedChatState.threads = threadRows;
+      return { ok: true };
     }
     return { ok: true };
   });
@@ -221,6 +230,31 @@ describe('useAgentYunaChat', () => {
 
     expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('chat:send');
     expect(result.current.native.persistedMessages.at(-1)?.content).toBe('app.chatSendFailed');
+  });
+
+  it('线程模型写入原生运行态，改写模型写线程覆盖并用于发送', async () => {
+    threadRows = [
+      { id: 't1', title: 'A 会话', modelId: 'thread-model-a' },
+      { id: 't2', title: 'B 会话', modelId: 'thread-model-b' },
+    ];
+    embeddedChatState.threads = threadRows;
+    const { result } = renderHook(() =>
+      useAgentYunaChat({ agentId: 'agent-a', t: (key: string) => key }),
+    );
+    await waitFor(() => expect(result.current.native.currentId).toBe('t1'));
+
+    expect(result.current.native.currentThreadModelId).toBe('thread-model-a');
+
+    await act(async () => {
+      await result.current.native.setCurrentThreadModelId?.('thread-model-c');
+    });
+    expect(invoke).toHaveBeenCalledWith('threads:setModelId', 't1', 'thread-model-c');
+    expect(result.current.native.currentThreadModelId).toBe('thread-model-c');
+
+    await act(async () => {
+      await result.current.source.sendMessage('线程模型发送');
+    });
+    expect(sentPayload().modelId).toBe('thread-model-c');
   });
 
   it('tool_approval_request 渲染审批卡并回写 agent:toolApprovalRespond', async () => {

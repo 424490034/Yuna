@@ -53,6 +53,14 @@ function installShell(): void {
       embeddedChatState.threads = [{ id: 't2', title: '新会话' }, ...embeddedChatState.threads];
       return { id: 't2' };
     }
+    if (channel === 'threads:setModelId') {
+      const threadId = String(_args[0] ?? '');
+      const modelId = String(_args[1] ?? '');
+      embeddedChatState.threads = embeddedChatState.threads.map((row) =>
+        row.id === threadId ? { ...row, modelId: modelId || undefined } : row,
+      );
+      return { ok: true };
+    }
     return { ok: true };
   });
   shell = {
@@ -264,6 +272,33 @@ describe('useEdgeYunaChat', () => {
       approved: true,
     });
     expect(result.current.native.toolApprovalRequest).toBeNull();
+  });
+
+  it('线程模型写入原生运行态，改写模型写线程覆盖并跟随目标线程', async () => {
+    embeddedChatState.threads = [
+      { id: 't1', title: '会话一', modelId: 'thread-model-a' },
+      { id: 't2', title: '会话二', modelId: 'thread-model-b' },
+    ];
+    embeddedChatState.currentId = 't1';
+    const { result } = await renderChatHook(TAB);
+
+    expect(result.current.native.currentThreadModelId).toBe('thread-model-a');
+
+    await act(async () => {
+      await result.current.native.setCurrentThreadModelId?.('thread-model-c');
+    });
+    expect(shell.invoke).toHaveBeenCalledWith('threads:setModelId', 't1', 'thread-model-c');
+    expect(result.current.native.currentThreadModelId).toBe('thread-model-c');
+
+    await act(async () => {
+      await result.current.source.selectSession?.('t2');
+    });
+    expect(result.current.native.currentThreadModelId).toBe('thread-model-b');
+
+    await act(async () => {
+      await result.current.source.sendMessage('切换后发送');
+    });
+    expect(sentPayload().modelId).toBe('thread-model-b');
   });
 
   it('失败轮重试沿用发送路径并携带当前标签', async () => {

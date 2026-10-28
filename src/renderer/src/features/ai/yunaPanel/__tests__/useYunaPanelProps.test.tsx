@@ -18,7 +18,19 @@ const mockModelBridgeState = {
 
 // info 隔离 nodeServer 设置加载，仅验证面板装配与发送字段
 jest.mock('../modelBridge', () => ({
-  useYunaModelBridge: () => mockModelBridgeState,
+  // info 模型桥按线程模型优先派生面板当前模型（与真实 hook 同口径）
+  useYunaModelBridge: (params?: { threadModelId?: string }) => {
+    const threadModelId = params?.threadModelId?.trim() ?? '';
+    const effectiveModel = threadModelId || mockModelBridgeState.defaultModel;
+    return {
+      ...mockModelBridgeState,
+      defaultModel: effectiveModel,
+      selectedModelLabel:
+        effectiveModel === mockModelBridgeState.defaultModel
+          ? mockModelBridgeState.selectedModelLabel
+          : effectiveModel,
+    };
+  },
   readSelectedModelId: () => mockModelBridgeState.defaultModel,
 }));
 
@@ -86,6 +98,23 @@ function createSource(overrides: Partial<YunaPanelChatSource> = {}): YunaPanelCh
     sendMessage: jest.fn(),
     stopGeneration: jest.fn(),
     activeSessionId: 'session-1',
+    ...overrides,
+  };
+}
+
+// info 构造原生 yuna 运行态（缺省单线程空消息）
+function createNative(overrides: Partial<YunaPanelNativeRuntime> = {}): YunaPanelNativeRuntime {
+  return {
+    persistedMessages: [],
+    messagesThreadId: 'thread-native',
+    currentId: 'thread-native',
+    awaitingReply: false,
+    lastTurnUsage: null,
+    thoughtSecondsByThread: {},
+    streamStartedAtRef: { current: null },
+    firstTokenAtRef: { current: null },
+    toolApprovalRequest: null,
+    respondToolApproval: jest.fn(),
     ...overrides,
   };
 }
@@ -291,7 +320,7 @@ describe('useYunaPanelProps', () => {
     // info 面板模型浮层由宿主状态控制，选择结果回写 yuna 设置
     const { result } = renderHook(() => useYunaPanelProps({ chat: createSource() }));
 
-    expect(result.current.onModelChange).toBe(mockModelBridgeState.onModelChange);
+    expect(result.current.onModelChange).toBeDefined();
     expect(result.current.sharedComposerProps.modelPickerOpen).toBe(false);
 
     act(() => result.current.sharedComposerProps.setModelPickerOpen(true));
@@ -299,6 +328,73 @@ describe('useYunaPanelProps', () => {
 
     act(() => result.current.onModelChange?.('model-2'));
     expect(mockModelBridgeState.onModelChange).toHaveBeenCalledWith('model-2');
+  });
+
+  it('线程模型优先用于面板显示与发送，切换线程后跟随目标线程模型', () => {
+    // info 旧内核发送回调
+    const sendMessage = jest.fn();
+    const chat = createSource({ sendMessage });
+    const { result, rerender } = renderHook(
+      ({ threadModelId }: { threadModelId: string }) =>
+        useYunaPanelProps({
+          chat,
+          native: createNative({ currentThreadModelId: threadModelId }),
+        }),
+      { initialProps: { threadModelId: 'thread-model-a' } },
+    );
+
+    // info 面板显示线程模型而非全局默认
+    expect(result.current.defaultModel).toBe('thread-model-a');
+
+    act(() => result.current.setComposerSegments([{ id: 's1', kind: 'text', text: '你好' }]));
+    act(() => result.current.sharedComposerProps.onSend?.());
+    expect(sendMessage).toHaveBeenCalledWith('你好', 'thread-model-a');
+
+    // info 切换线程后发送改用新线程模型
+    rerender({ threadModelId: 'thread-model-b' });
+    expect(result.current.defaultModel).toBe('thread-model-b');
+    act(() => result.current.setComposerSegments([{ id: 's2', kind: 'text', text: '切换' }]));
+    act(() => result.current.sharedComposerProps.onSend?.());
+    expect(sendMessage).toHaveBeenLastCalledWith('切换', 'thread-model-b');
+  });
+
+  it('线程存在时改模型写线程覆盖，无当前线程时回退全局设置', () => {
+    // info 线程模型写入器
+    const setCurrentThreadModelId = jest.fn(async (_modelId: string) => undefined);
+    const chat = createSource({ activeSessionId: null });
+    const { result, rerender } = renderHook(
+      ({ withThread }: { withThread: boolean }) =>
+        useYunaPanelProps({
+          chat,
+          native: withThread
+            ? createNative({ currentThreadModelId: 'model-1', setCurrentThreadModelId })
+            : undefined,
+        }),
+      { initialProps: { withThread: true } },
+    );
+
+    act(() => result.current.onModelChange?.('model-2'));
+    expect(setCurrentThreadModelId).toHaveBeenCalledWith('model-2');
+    expect(mockModelBridgeState.onModelChange).not.toHaveBeenCalled();
+
+    // info 无当前线程时改模型写全局设置
+    rerender({ withThread: false });
+    act(() => result.current.onModelChange?.('model-3'));
+    expect(mockModelBridgeState.onModelChange).toHaveBeenCalledWith('model-3');
+  });
+
+  it('线程无模型覆盖时回落全局默认模型显示与发送', () => {
+    // info 旧内核发送回调
+    const sendMessage = jest.fn();
+    const chat = createSource({ sendMessage });
+    const { result } = renderHook(() =>
+      useYunaPanelProps({ chat, native: createNative({ currentThreadModelId: '' }) }),
+    );
+
+    expect(result.current.defaultModel).toBe('model-1');
+    act(() => result.current.setComposerSegments([{ id: 's1', kind: 'text', text: '你好' }]));
+    act(() => result.current.sharedComposerProps.onSend?.());
+    expect(sendMessage).toHaveBeenCalledWith('你好', 'model-1');
   });
 
   it('嵌入输入区开启面板内 Composer 浮层能力', () => {

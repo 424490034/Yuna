@@ -116,9 +116,13 @@ export function useAgentYunaChat(params: UseAgentYunaChatParams): AgentYunaChatR
       toolApprovalRequest: session.toolApprovalRequest,
       respondToolApproval: session.respondToolApproval,
       onRetryFailedAssistant: session.onRetryFailedAssistant,
+      currentThreadModelId: binding.currentThreadModelId,
+      setCurrentThreadModelId: binding.setCurrentThreadModelId,
       composerMode: session.composerMode,
     }),
     [
+      binding.currentThreadModelId,
+      binding.setCurrentThreadModelId,
       binding.threads.currentId,
       session.composerMode,
       binding.threads.messages,

@@ -1,6 +1,7 @@
 // info 嵌入会话线程管理：复用 yuna threads 新建/切换/加载，供终端入口共享 IDE 会话
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useThreads } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import { resolveCurrentThreadModelId, writeCurrentThreadModelId } from './threadModel';
 
 // info 平台 yuna 壳类型
 type YunaShell = NonNullable<Window['yunaShell']>;
@@ -27,6 +28,10 @@ export interface YunaEmbeddedThreadsApi {
   ensureThread: () => Promise<string | null>;
   // info 切换线程并加载消息
   selectThread: (threadId: string) => Promise<void>;
+  // info 当前线程模型覆盖（空=回落全局默认）
+  currentThreadModelId: string;
+  // info 写入当前线程模型覆盖并刷新列表
+  setCurrentThreadModelId: (modelId: string) => Promise<void>;
 }
 
 // info 读取 threads:create 返回的线程 id
@@ -110,6 +115,29 @@ export function useYunaEmbeddedThreads(
     void threadsRef.current.refreshThreads();
   }, [shell]);
 
+  // info 当前线程模型覆盖（线程列表或当前线程变化时同步）
+  const currentThreadModelId = useMemo(
+    () =>
+      resolveCurrentThreadModelId({
+        threads: threads.threads,
+        currentId: threads.currentId,
+      }),
+    [threads.currentId, threads.threads],
+  );
+
+  // info 写入当前线程模型覆盖：主进程受理后刷新列表，供面板即时回读
+  const setCurrentThreadModelId = useCallback(
+    async (modelId: string): Promise<void> => {
+      await writeCurrentThreadModelId({
+        shell,
+        threadId: threadsRef.current.currentId,
+        modelId,
+        refreshThreads: () => threadsRef.current.refreshThreads(),
+      });
+    },
+    [shell],
+  );
+
   // info 当前线程变化时补齐消息加载（setCurrentId 后回合渲染再拉取）
   useEffect(() => {
     const current = threadsRef.current;
@@ -118,5 +146,13 @@ export function useYunaEmbeddedThreads(
     }
   }, [threads.currentId, threads.messagesThreadId]);
 
-  return { threads, loading, createThread, ensureThread, selectThread };
+  return {
+    threads,
+    loading,
+    createThread,
+    ensureThread,
+    selectThread,
+    currentThreadModelId,
+    setCurrentThreadModelId,
+  };
 }

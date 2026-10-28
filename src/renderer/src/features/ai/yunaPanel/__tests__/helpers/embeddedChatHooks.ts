@@ -162,6 +162,7 @@ export function useStreamingChatControls(runtime: {
   shell?: StubShell;
   currentId: string | null;
   composerMode: string;
+  currentThreadModelId?: string;
   beginStream: (id: string) => number;
 }) {
   const runtimeRef = useRef(runtime);
@@ -184,13 +185,15 @@ export function useStreamingChatControls(runtime: {
       }
       // info 结构化字段按真实发送契约派生（parts + 知识库 id）
       const structured = buildStubStructuredSendPayload(opts?.segments);
+      // info 发送模型解析：显式覆盖 > 线程记忆（与真实控制契约同源）
+      const effectiveModelId = (opts?.modelIdOverride || rt.currentThreadModelId || '').trim();
       const streamNonce = rt.beginStream(threadId);
       await rt.shell.invoke('chat:send', {
         threadId,
         text,
         mode: opts?.modeOverride ?? rt.composerMode,
         ...structured,
-        ...(opts?.modelIdOverride ? { modelId: opts.modelIdOverride } : {}),
+        ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
         streamNonce,
       });
     },

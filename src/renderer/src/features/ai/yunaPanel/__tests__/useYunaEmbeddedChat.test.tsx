@@ -54,6 +54,14 @@ function installShell(): void {
       embeddedChatState.threads = [{ id: 't2', title: '新会话' }, ...embeddedChatState.threads];
       return { id: 't2' };
     }
+    if (channel === 'threads:setModelId') {
+      const threadId = String(args[0] ?? '');
+      const modelId = String(args[1] ?? '');
+      embeddedChatState.threads = embeddedChatState.threads.map((row) =>
+        row.id === threadId ? { ...row, modelId: modelId || undefined } : row,
+      );
+      return { ok: true };
+    }
     if (channel === 'threads:select' || channel === 'chat:send' || channel === 'chat:abort') {
       return { ok: true };
     }
@@ -224,6 +232,54 @@ describe('useYunaEmbeddedChat', () => {
     });
     expect(shell.invoke).toHaveBeenCalledWith('threads:select', 't1');
     expect(result.current.native.currentId).toBe('t1');
+  });
+
+  it('线程模型写入原生运行态，未显式指定模型时发送使用线程模型', async () => {
+    embeddedChatState.threads = [{ id: 't1', title: '会话一', modelId: 'thread-model-1' }];
+    embeddedChatState.currentId = 't1';
+    const { result } = renderHook(() =>
+      useYunaEmbeddedChat({ mode: 'resident', t: (key: string) => key }),
+    );
+    // info 等挂载首轮线程刷新落地，避免旧列表覆盖断言
+    await act(async () => undefined);
+
+    expect(result.current.native.currentThreadModelId).toBe('thread-model-1');
+
+    await act(async () => {
+      await result.current.source.sendMessage('线程模型发送');
+    });
+
+    expect(sentPayload().modelId).toBe('thread-model-1');
+  });
+
+  it('改写模型写线程覆盖并刷新列表，切换线程后跟随目标线程模型', async () => {
+    embeddedChatState.threads = [
+      { id: 't1', title: '会话一', modelId: 'thread-model-a' },
+      { id: 't2', title: '会话二', modelId: 'thread-model-b' },
+    ];
+    embeddedChatState.currentId = 't1';
+    const { result } = renderHook(() =>
+      useYunaEmbeddedChat({ mode: 'resident', t: (key: string) => key }),
+    );
+    // info 等挂载首轮线程刷新落地，避免旧列表覆盖写入结果
+    await act(async () => undefined);
+
+    await act(async () => {
+      await result.current.native.setCurrentThreadModelId?.('thread-model-c');
+    });
+
+    expect(shell.invoke).toHaveBeenCalledWith('threads:setModelId', 't1', 'thread-model-c');
+    expect(result.current.native.currentThreadModelId).toBe('thread-model-c');
+
+    await act(async () => {
+      await result.current.source.selectSession?.('t2');
+    });
+    expect(result.current.native.currentThreadModelId).toBe('thread-model-b');
+
+    await act(async () => {
+      await result.current.source.sendMessage('切换后发送');
+    });
+    expect(sentPayload().modelId).toBe('thread-model-b');
   });
 
   it('tool_approval_request 渲染审批卡并回写 agent:toolApprovalRespond', async () => {

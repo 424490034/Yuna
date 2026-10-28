@@ -21,15 +21,17 @@ export function useYunaPanelProps(
     imageUploadSupported = false,
   } = params;
   const { t } = useI18n();
+  // info 当前线程模型覆盖优先用于面板显示与发送（空=回落全局默认）
+  const currentThreadModelId = native?.currentThreadModelId ?? '';
   // info 真实模型目录与发送桥（无模型时省略 modelId，由旧内核取默认账户）
-  const { model, bridgedChat } = useYunaPanelModelSend({ chat, t });
+  const { model, bridgedChat } = useYunaPanelModelSend({ chat, t, currentThreadModelId });
   const {
     modelPickerItems,
     defaultModel,
     selectedModelLabel,
     hasUsableModel,
     error: modelError,
-    onModelChange,
+    onModelChange: onGlobalModelChange,
   } = model;
   // info 文件引用打开回调使用 ref 固定，避免父级重渲染导致面板 props 失效
   const openFileRef = useRef(onOpenWorkspaceFile);
@@ -48,6 +50,18 @@ export function useYunaPanelProps(
   const messagesThreadId = native?.messagesThreadId ?? currentId;
   const messagesThreadIdRef = useRef<string | null>(messagesThreadId);
   messagesThreadIdRef.current = messagesThreadId;
+
+  // info 选择模型：有当前线程写线程覆盖并刷新列表，无当前线程才回退写全局设置
+  const handleModelChange = useCallback(
+    (modelId: string): void => {
+      if (currentId && native?.setCurrentThreadModelId) {
+        void native.setCurrentThreadModelId(modelId);
+        return;
+      }
+      onGlobalModelChange(modelId);
+    },
+    [currentId, native, onGlobalModelChange],
+  );
 
   // info 面板运行态：原生会话优先，回落旧内核投影
   const {
@@ -174,7 +188,7 @@ export function useYunaPanelProps(
     planFilePath: null,
     defaultModel,
     modelPickerItems,
-    onModelChange,
+    onModelChange: handleModelChange,
     planReviewIsBuilt: false,
     onPlanBuild: NOOP,
     onPlanReviewClose: NOOP,
@@ -217,6 +231,7 @@ export function useYunaPanelProps(
     firstTokenAtRef,
     handleOpenFile,
     hasConversation,
+    handleModelChange,
     inlineResendSegments,
     lastTurnUsage,
     messagesThreadId,
@@ -226,7 +241,6 @@ export function useYunaPanelProps(
     onAllowAlwaysToolApproval,
     onChatPanelDropFiles,
     onMessagesScroll,
-    onModelChange,
     onRetryFailedAssistant,
     persistedMessages,
     resendFromUserIndex,

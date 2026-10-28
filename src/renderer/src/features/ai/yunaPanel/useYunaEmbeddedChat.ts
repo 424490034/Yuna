@@ -149,6 +149,8 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
       toolApprovalRequest: session.toolApprovalRequest,
       respondToolApproval: session.respondToolApproval,
       onRetryFailedAssistant: session.onRetryFailedAssistant,
+      currentThreadModelId: threadsApi.currentThreadModelId,
+      setCurrentThreadModelId: threadsApi.setCurrentThreadModelId,
       composerMode: session.composerMode,
     }),
     [
@@ -161,6 +163,8 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
       streaming.firstTokenAtRef,
       streaming.streamStartedAtRef,
       streaming.thoughtSecondsByThread,
+      threadsApi.currentThreadModelId,
+      threadsApi.setCurrentThreadModelId,
       threadsApi.threads.currentId,
       threadsApi.threads.messages,
       threadsApi.threads.messagesThreadId,

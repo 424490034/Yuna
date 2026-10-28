@@ -47,6 +47,8 @@ export type YunaEmbeddedRuntimeInput = Pick<
   | 'currentIdRef'
   | 'workspaceRoot'
 > & {
+  // info 当前线程模型覆盖（空=回落全局默认）
+  currentThreadModelId?: string;
   // info 交互门降级 setter（无 UI 安全终止）
   setCfgApprovalRequest: (value: unknown) => void;
   // info 用户输入门降级 setter
@@ -69,7 +71,7 @@ export function buildYunaEmbeddedRuntime(input: YunaEmbeddedRuntimeInput): YunaE
     // info 壳与线程
     restoreAgentSession: NOOP,
     defaultModel: '',
-    currentThreadModelId: '',
+    currentThreadModelId: input.currentThreadModelId?.trim() ?? '',
     composerMode: input.composerMode ?? 'agent',
     teamSettings: undefined,
     modelEntries: [],

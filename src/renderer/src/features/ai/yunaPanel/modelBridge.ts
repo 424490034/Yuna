@@ -53,8 +53,10 @@ function resolveModelVision(
 export function useYunaModelBridge(params: {
   // info 面板翻译函数
   t: Translate;
+  // info 当前线程模型覆盖（空=回落全局默认；不影响全局设置读写）
+  threadModelId?: string;
 }): YunaModelBridgeResult {
-  const { t } = params;
+  const { t, threadModelId = '' } = params;
   const state = useSyncExternalStore(subscribeBridgeState, getBridgeState, getBridgeState);
 
   // info 首次挂载触发真实设置加载（无设置通道时不发请求）
@@ -73,14 +75,20 @@ export function useYunaModelBridge(params: {
     [state.snapshot, t],
   );
 
+  // info 面板有效模型：线程覆盖优先，其次全局默认
+  const effectiveModelId = useMemo(
+    () => threadModelId.trim() || state.defaultModel,
+    [state.defaultModel, threadModelId],
+  );
+
   // info 派生当前模型展示名
   const selectedModelLabel = useMemo(() => {
-    const current = state.defaultModel.trim();
+    const current = effectiveModelId.trim();
     if (!current) {
       return '';
     }
     return modelPickerItems.find((item) => item.id === current)?.label ?? current;
-  }, [modelPickerItems, state.defaultModel]);
+  }, [effectiveModelId, modelPickerItems]);
 
   // info 选择模型：写 yuna 设置（旧内核发送字段由发送包装同步读取）
   const onModelChange = useCallback((modelId: string): void => {
@@ -89,12 +97,12 @@ export function useYunaModelBridge(params: {
 
   return {
     modelPickerItems,
-    defaultModel: state.defaultModel,
+    defaultModel: effectiveModelId,
     selectedModelLabel,
     hasUsableModel:
       state.status === 'ready' &&
       modelPickerItems.length > 0 &&
-      state.defaultModel.trim().length > 0,
+      effectiveModelId.trim().length > 0,
     status: state.status,
     error: state.error,
     onModelChange,

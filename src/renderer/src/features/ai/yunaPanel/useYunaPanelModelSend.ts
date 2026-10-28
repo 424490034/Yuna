@@ -20,11 +20,21 @@ export function useYunaPanelModelSend(params: {
   chat: YunaPanelChatSource;
   // info 面板翻译函数
   t: YunaPanelProps['t'];
+  // info 当前线程模型覆盖（空=回落全局默认）
+  currentThreadModelId?: string;
 }): YunaPanelModelSendResult {
-  const { chat, t } = params;
+  const { chat, t, currentThreadModelId = '' } = params;
+  // info 有效模型：线程覆盖优先，其次全局默认
+  const threadModelId = currentThreadModelId.trim();
 
   // info 真实模型目录：无 yunaShell 时由 nodeServer 设置桥加载
-  const model = useYunaModelBridge({ t });
+  const model = useYunaModelBridge({ t, threadModelId });
+
+  // info 解析发送模型：线程覆盖优先，其次全局默认
+  const resolveSendModelId = useCallback(
+    (): string => threadModelId || readSelectedModelId(),
+    [threadModelId],
+  );
 
   // info 发送包装：有有效模型时追加 modelId，并原样透传结构化片段
   const sendMessageWithModel = useCallback(
@@ -33,26 +43,26 @@ export function useYunaPanelModelSend(params: {
       if (!request) {
         return;
       }
-      const selectedModelId = readSelectedModelId();
+      const selectedModelId = resolveSendModelId();
       return dispatchYunaSend(chat.sendMessage, request, selectedModelId || undefined);
     },
-    [chat],
+    [chat, resolveSendModelId],
   );
 
-  // info 重试包装：锚点重生成同样按当前模型决定是否携带 modelId
+  // info 重试包装：锚点重生成同样按线程/全局模型决定是否携带 modelId
   const regenerateWithModel = useCallback(
     (messageId: string): void => {
       if (!chat.regenerateFrom) {
         return;
       }
-      const modelId = readSelectedModelId();
+      const modelId = resolveSendModelId();
       if (modelId) {
         chat.regenerateFrom(messageId, modelId);
         return;
       }
       chat.regenerateFrom(messageId);
     },
-    [chat],
+    [chat, resolveSendModelId],
   );
 
   // info 面板发送与重试统一走当前模型包装（无模型时省略 modelId）

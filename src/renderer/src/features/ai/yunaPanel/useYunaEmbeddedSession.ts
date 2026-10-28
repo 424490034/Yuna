@@ -1,5 +1,5 @@
 // info 嵌入会话运行态：复用 yuna chat:send 流式订阅、审批回写与发送控制
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SetStateAction } from 'react';
 import {
   streamingStore,
@@ -13,6 +13,7 @@ import { readSelectedModelId } from './modelBridge';
 import { buildYunaEmbeddedRuntime } from './yunaEmbeddedRuntime';
 import { useYunaUnsupportedGates } from './useYunaUnsupportedGates';
 import { buildYunaSendRequest } from './yunaSendAdapter';
+import { resolveCurrentThreadModelId } from './threadModel';
 import type { YunaPanelProps, YunaPanelSendSegments } from './types';
 // info 平台 yuna 壳类型
 type YunaShell = NonNullable<Window['yunaShell']>;
@@ -82,6 +83,18 @@ export function useYunaEmbeddedSession(
   const { shell, streaming, threads, ensureThread, t, workspaceRoot, panelLabel = '终端面板' } = params;
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
+  // info 当前线程模型覆盖（空=回落全局默认）
+  const currentThreadModelId = useMemo(
+    () =>
+      resolveCurrentThreadModelId({
+        threads: threads.threads,
+        currentId: threads.currentId,
+      }),
+    [threads.currentId, threads.threads],
+  );
+  // info 重试回调经 ref 读取最新线程模型，避免闭包旧值
+  const currentThreadModelIdRef = useRef(currentThreadModelId);
+  currentThreadModelIdRef.current = currentThreadModelId;
   // info 审批卡（tool_approval_request 事件驱动）
   const [toolApprovalRequest, setToolApprovalRequest] =
     useState<YunaPanelProps['toolApprovalRequest']>(null);
@@ -210,6 +223,7 @@ export function useYunaEmbeddedSession(
     recordThoughtSeconds: streaming.recordThoughtSeconds,
     currentIdRef: threads.currentIdRef,
     workspaceRoot: workspaceRoot ?? null,
+    currentThreadModelId,
     setCfgApprovalRequest: gates.setCfgApprovalRequest,
     setRootUserInputRequest: gates.setRootUserInputRequest,
     setMistakeLimitRequest: gates.setMistakeLimitRequest,
@@ -269,7 +283,9 @@ export function useYunaEmbeddedSession(
         // info 纯附件消息用附件名占位重发，避免点击重试后静默无动作
         const text = resolveNativeRetryText(message);
         if (text) {
-          void handleSend(text, readSelectedModelId() || undefined);
+          // info 线程模型优先，无线程覆盖时回落全局默认
+          const modelId = currentThreadModelIdRef.current || readSelectedModelId() || undefined;
+          void handleSend(text, modelId);
           return;
         }
       }

@@ -128,6 +128,10 @@ export interface YunaPanelNativeRuntime {
   respondToolApproval: YunaPanelProps['respondToolApproval'];
   // info 失败轮重试入口
   onRetryFailedAssistant?: YunaPanelProps['onRetryFailedAssistant'];
+  // info 当前线程模型覆盖（空=回落全局默认）
+  currentThreadModelId?: string;
+  // info 写入当前线程模型覆盖并刷新列表
+  setCurrentThreadModelId?: (modelId: string) => void | Promise<void>;
   // info 面板输入模式（原生会话默认 ask）
   composerMode?: YunaPanelProps['composerMode'];
 }

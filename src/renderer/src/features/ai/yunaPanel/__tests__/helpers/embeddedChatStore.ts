@@ -16,6 +16,8 @@ export interface EmbeddedThreadRow {
   id: string;
   // info 线程标题
   title: string;
+  // info 线程级模型覆盖（空=回落全局默认）
+  modelId?: string;
 }
 
 // info 测试桩共享状态

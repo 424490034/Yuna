@@ -1,5 +1,5 @@
 // info Edge 侧栏嵌入会话运行态：复用 yuna chat:send 流式订阅、审批回写与发送控制
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { SetStateAction } from 'react';
 import {
   streamingStore,
@@ -13,6 +13,7 @@ import { readSelectedModelId } from '../../../../ai/yunaPanel/modelBridge';
 import { buildYunaEmbeddedRuntime } from '../../../../ai/yunaPanel/yunaEmbeddedRuntime';
 import { useYunaUnsupportedGates } from '../../../../ai/yunaPanel/useYunaUnsupportedGates';
 import { buildYunaSendRequest } from '../../../../ai/yunaPanel/yunaSendAdapter';
+import { resolveCurrentThreadModelId } from '../../../../ai/yunaPanel/threadModel';
 import type { YunaPanelProps, YunaPanelSendSegments } from '../../../../ai/yunaPanel/types';
 import type { EdgeYunaSessionApi } from '../types';
 import {
@@ -48,6 +49,18 @@ export function useEdgeYunaSession(
   const { shell, streaming, threads, ensureThread, t } = params;
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
+  // info 当前线程模型覆盖（空=回落全局默认）
+  const currentThreadModelId = useMemo(
+    () =>
+      resolveCurrentThreadModelId({
+        threads: threads.threads,
+        currentId: threads.currentId,
+      }),
+    [threads.currentId, threads.threads],
+  );
+  // info 重试回调经 ref 读取最新线程模型，避免闭包旧值
+  const currentThreadModelIdRef = useRef(currentThreadModelId);
+  currentThreadModelIdRef.current = currentThreadModelId;
   // info 读取当前线程 id（审批策略与交互门共用）
   const readCurrentThreadId = useCallback(() => threadsRef.current.currentId, []);
   // info 审批策略（tool_approval_request + capabilities 自动放行）
@@ -152,6 +165,7 @@ export function useEdgeYunaSession(
     recordThoughtSeconds: streaming.recordThoughtSeconds,
     currentIdRef: threads.currentIdRef,
     workspaceRoot: null,
+    currentThreadModelId,
     setCfgApprovalRequest: gates.setCfgApprovalRequest,
     setRootUserInputRequest: gates.setRootUserInputRequest,
     setMistakeLimitRequest: gates.setMistakeLimitRequest,
@@ -227,7 +241,9 @@ export function useEdgeYunaSession(
         }
         const text = message.content.trim();
         if (text) {
-          void handleSend(text, readSelectedModelId() || undefined);
+          // info 线程模型优先，无线程覆盖时回落全局默认
+          const modelId = currentThreadModelIdRef.current || readSelectedModelId() || undefined;
+          void handleSend(text, modelId);
           return;
         }
       }
