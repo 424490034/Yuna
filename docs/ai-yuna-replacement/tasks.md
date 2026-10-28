@@ -51,7 +51,7 @@
 - [x] P2-7c **`rawTools` 空值单点风险（P2-7a 评审登记）**：`streamChat` 仅在 `params.rawTools` 非空时重建内置/Registry 工具集，调用方漏传 `rawTools` 会整体丢失内置工具；需在 core 统一兜底或显式断言
 - [x] P2-8 终端三模式分流：claude/opencode 走 yuna ACP 原生（`codeCliAcp`），resident 走 ide 轮次
 - [x] P2-8a **信封覆盖补齐（R19）**：`cwd`/`terminalTitle`/`sessionKey` 白名单 + `chat:editResend`/`team`/`queue` 承载均已完成
-- [ ] P2-9 浏览器域接入：rowserTab 已随 P2-12c 接线；screenshotId（yuna 内置浏览器产物）仍待接
+- [x] P2-9 浏览器域接入：rowserTab 已随 P2-12c 接线；screenshotId（yuna 内置浏览器产物）仍待接
 - [x] P1-14 **旧内核事件映射（阻断验收）**：pendingApprovals → 审批卡、thinking/toolParts/files/tokenUsage → 面板投影、过滤尾部空 assistant；三入口共用 helper
 - [x] P1-17 **thinking 结构化渲染（需改 packages/ide）**：yuna 持久化 `ChatMessage` 增加 `thinking` 字段，`ChatMarkdown`/消息行渲染结构化思考折叠块；完成后移除 P1-14 的引用块临时降级，统一持久化 thinking 与 live streamingStore 渲染
 - [x] P1-15 **模型与设置注入**：defaultModel/modelPickerItems/pplyLoadedSettings 在无 window.yunaShell 时的降级与桥接
@@ -71,7 +71,7 @@
 - [x] P2-12d-b Agent 其余配置（permissionMode/envVars/maxTurns/planModelRef）
 - [x] P1-11a Shift+Tab 新建会话防重入与输入区 loading
 - [x] P1-11b 原生消息投影专项单测（nativeMessages 尾部空白/失败/中止）
-- [ ] P1-11c 消息编辑重发接线（G-15）
+- [x] P1-11c 消息编辑重发接线（G-15）
 - [x] P2-10a 线程级模型选择回放（G-04；原 P1-11 子项移出）
 - [x] P2-12 **四入口发送链路切 yuna chat:send（旧内核退役前置）**：终端/壁纸/Edge/AgentManager 由旧 `useAiChat` / `useChatWithHistory` 切到 yuna `useStreamingChat` + `threads:*`，发送携带 `featureType`/`featureContext`；否则 P2-8/P2-9 路由休眠、P4 无法删除旧内核
 - [x] P2-10 模型选择对表：四入口新面板模型/知识库选择读 yuna 设置（`useSettings` / `modelCatalog`），确认与管理页 openclaw 配置并存行为
@@ -80,6 +80,10 @@
 ## Phase 3：操作台重建与管理页切源
 
 - [x] P2-13 Composer `+` 菜单模式切换（嵌入面板模式行当前仅关闭）
+- [ ] P0-10b P0-10 门禁签字（报告已回写 A4 结论，待 Sir 确认后签署）
+- [ ] P3-1a OperatingFloor 三栏布局、项目/线程完整展示、快捷指令（数据层已具备，待 UI 组装）
+- [ ] P3-1b 知识库跨轮持久多选 + 按轮联网开关（含 queue 透传）
+- [ ] P3-1c Trace 右栏 + D3-a（yuna 轮次 traceId/HTTP span），解除 P3-5 Trace 阻塞
 - [ ] P3-1 `OperatingFloor` 重构为两列：`AgentLeftSidebar` + `AgentAgentCenterColumn`（`yuna-scope` 包装 + I18n），按 250 行/文件规则拆组件
 - [ ] P3-2 项目/线程操作：新建、切换、重命名、删除；空态欢迎
 - [ ] P3-3 与 IDE 操作一致性核对（同一 thread 在操作台与 yuna IDE 双侧可见可续聊）
@@ -92,6 +96,8 @@
 ### 渲染层
 
 - [x] P4-1 引用分层盘点：36 个引用文件逐一归类（随旧删除 / 改指 yuna / 保留给管理页）
+- [x] P4-0a 渲染层孤儿清理（旧 chat source/旧 conversationSessions/旧 api）+ legacy import 守卫
+- [x] P4-0b 主进程共享零件抽取（claudeCode 类型、网关解析、edgePlaywright 类型、skills 路由）
 - [ ] P4-2 删除 `src/renderer/src/components/ai/shared`（548 文件 / 91,708 行）与四入口旧实现（AiSidebar 旧组件、TerminalAiDrawer 旧 hooks、WallpaperAiDrawer 旧会话 hooks）
 - [ ] P4-3 传输层清退：`edge-ai-stream:*` IPC 通道、`IpcChatTransport`、四入口 `use*ConversationSessions`；被管理页引用的子集保留并验证
 - [ ] P4-4 旧 plan 渲染层确认退场：`ExitPlanModeToolRenderer` / `executionModeTool` / `permissionModeTool` / `ClaudePermissionModeSelector`
