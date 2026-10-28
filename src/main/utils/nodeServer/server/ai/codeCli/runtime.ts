@@ -181,7 +181,7 @@ export async function resolveGatewayRuntime(): Promise<{
 } | null> {
   try {
     const { resolveApiGatewayRuntime } =
-      await import('../../../../aiRuntime/runtimes/claudeCode/settingsBuilder');
+      await import('../../../../aiRuntime/gateway/runtimeResolver');
     return await resolveApiGatewayRuntime();
   } catch (error) {
     // info P2-4: 网关运行时解析失败记录原因（懒加载/配置缺失均可能），避免静默降级

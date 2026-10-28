@@ -35,7 +35,10 @@ import {
   CLI_TOOLS_AUTO_APPROVED,
   toBuiltinRuntimeName,
 } from './builtinApproval';
-import { ensureGatewayApiKey } from '../../gateway/apiKeyStore';
+import { resolveApiGatewayRuntime } from '../../gateway/runtimeResolver';
+
+// info 转出网关运行时解析（保持既有引用路径可用）
+export { resolveApiGatewayRuntime } from '../../gateway/runtimeResolver';
 
 const logger = aiLogger;
 
@@ -257,45 +260,6 @@ export function deriveRouteFacts(
     // info 优先级：轮转 key > 单 key > 手动覆盖（保持 direct 分支 key 优先语义）
     apiKey: rotatedApiKey ?? apiKey ?? overrideApiKey,
     model: model ?? overrideModel,
-  };
-}
-
-// info 全局 ApiGatewayService 单例实例
-let apiGatewayServiceInstance:
-  import('../../gateway/ApiGatewayService').ApiGatewayService | null = null;
-
-// info 确保网关运行时已启动
-// info 当路由决策为 gateway 时，调用此函数启动本地 ApiGateway HTTP 服务
-// info 返回网关的 baseUrl 和 apiKey，注入到 SDK 环境变量
-export async function resolveApiGatewayRuntime(): Promise<{
-  baseUrl: string;
-  apiKey: string;
-} | null> {
-  // info 懒加载 ApiGatewayService，避免循环依赖
-  if (!apiGatewayServiceInstance) {
-    const { ApiGatewayService } =
-      await import('../../gateway/ApiGatewayService');
-    apiGatewayServiceInstance = new ApiGatewayService();
-  }
-
-  // info 确保网关已启动
-  if (!apiGatewayServiceInstance.isRunning()) {
-    logger.info('[ClaudeCodeSettings] 启动 ApiGateway 服务');
-    await apiGatewayServiceInstance.start();
-  }
-
-  const host = apiGatewayServiceInstance.getHost();
-  const port = apiGatewayServiceInstance.getPort();
-
-  // info 网关 API Key：优先复用 GATEWAY_API_KEY，否则读取持久化 key（首次自动生成），
-  // info 与网关中间件 auth.ts 同源校验，避免未配置时网关模式全部 401
-  const apiKey = ensureGatewayApiKey();
-
-  logger.info('[ClaudeCodeSettings] ApiGateway 已就绪', { host, port });
-
-  return {
-    baseUrl: `http://${host}:${port}`,
-    apiKey,
   };
 }
 

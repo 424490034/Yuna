@@ -8,7 +8,7 @@ import {
 } from '../../core/resolveAIAssistantRuntimeConfig';
 import type { AIAssistantRuntimeConfig } from '../../core/types';
 import { aiLogger } from '../../../logger';
-import type { AgentRuntimeUserInput } from '../claudeCode/types';
+import type { AgentRuntimeUserInput } from '../shared/types';
 import type {
   AgentRuntimeConnectContext,
   AgentRuntimeDriverInstance,

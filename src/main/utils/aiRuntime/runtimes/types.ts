@@ -4,7 +4,7 @@
 
 import type { UIMessageChunk } from 'ai';
 import type { McpServerConfig } from '../mcp/types';
-import type { AgentRuntimeUserInput, RuntimeEventExt } from './claudeCode/types';
+import type { AgentRuntimeUserInput, RuntimeEventExt } from './shared/types';
 
 // info reconcile 协调结果类型
 export type AgentRuntimeReconcileResult =

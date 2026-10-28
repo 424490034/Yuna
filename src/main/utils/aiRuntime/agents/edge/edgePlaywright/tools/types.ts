@@ -5,31 +5,15 @@
 import {
   EdgeInvokeFunctionResult,
   EdgeNetworkFilterLike,
-  EdgePageRect,
-  EdgeScreenshotResult,
-  EdgeSummaryResult,
   EDGE_NETWORK_DENIED,
 } from '../types';
+import type { EdgePlaywrightServiceLike } from '../types';
 import { refToSelector } from '../elementContext';
 
-// info Playwright 服务最小面（工具层可见的公开方法）
-export interface EdgePlaywrightServiceLike {
-  invokeFunction(
-    conversationId: string,
-    viewId: string,
-    fnDef: string,
-    args?: unknown[],
-    timeoutMs?: number,
-  ): Promise<EdgeInvokeFunctionResult>;
-  getSummary(conversationId: string, viewId: string, full?: boolean): Promise<EdgeSummaryResult>;
-  waitForPageAndGetSummary(conversationId: string, viewId: string, expectedUrl: string): Promise<EdgeSummaryResult>;
-  captureScreenshot(conversationId: string, viewId: string, pageRect?: EdgePageRect): Promise<EdgeScreenshotResult>;
-  getConsoleLogs(conversationId: string, viewId: string): Promise<string[]>;
-  replyToDialog(conversationId: string, viewId: string, accept: boolean, promptText?: string): Promise<string>;
-  replyToFileChooser(conversationId: string, viewId: string, files: string[]): Promise<string>;
-  waitForDeferredResult(conversationId: string, deferredResultId: string, timeoutMs: number): Promise<EdgeInvokeFunctionResult>;
-  disposeSession(conversationId: string): Promise<void>;
-}
+// info 转出底座服务最小面，兼容工具文件既有引用路径
+export type { EdgePlaywrightServiceLike } from '../types';
+// info 转出底座摘要格式化，兼容工具文件既有引用路径
+export { formatSummary } from '../types';
 
 // info 浏览器视图条目最小面（供同 host 复用检测与共享清单展示）
 export interface EdgeBrowserViewLike {
@@ -227,29 +211,4 @@ export function assertElementLocated(selector: string | undefined): void {
   if (!selector) {
     throw new Error('A reference (ref) or CSS selector is required to locate the element');
   }
-}
-
-// info 把 EdgeSummaryResult 格式化为面向模型的纯文本（服务层 _formatSummary 也复用此实现）
-export function formatSummary(summary: EdgeSummaryResult): string {
-  const lines: string[] = [];
-  if (summary.networkPolicyError) {
-    lines.push(`[Network policy] ${summary.networkPolicyError}`);
-    return lines.join('\n');
-  }
-  lines.push(`Title: ${summary.title}`);
-  lines.push(`URL: ${summary.url}`);
-  if (summary.activeDialog) {
-    lines.push(`Active dialog: ${summary.activeDialog}`);
-  }
-  if (summary.fileChooserActive) {
-    lines.push(`File chooser is active`);
-  }
-  lines.push(`Console errors (${summary.events.consoleErrors.length}): ${summary.events.consoleErrors.join(' | ')}`);
-  lines.push(`Console warnings: ${summary.events.consoleWarnings.join(' | ')}`);
-  lines.push(`Page errors: ${summary.events.pageErrors.join(' | ')}`);
-  lines.push(`Failed requests: ${summary.events.failedRequests.join(' | ')}`);
-  if (summary.ariaSnapshot) {
-    lines.push('--- ARIA snapshot ---\n' + summary.ariaSnapshot);
-  }
-  return lines.join('\n');
 }

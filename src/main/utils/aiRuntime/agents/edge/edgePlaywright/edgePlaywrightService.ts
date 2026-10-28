@@ -16,10 +16,10 @@ import {
   EdgeScreenshotScaleProvider,
   EdgeSummaryResult,
   EdgeViewGroupServiceLike,
+  formatSummary,
   isEdgeCdpRequest,
 } from './types';
 import { PlaywrightTab, DialogInterruptedError } from './playwrightTab';
-import { formatSummary } from './tools/types';
 
 // info 会话不活动清理周期（30 分钟无动作则销毁）
 const SESSION_INACTIVITY_MS = 30 * 60_000;

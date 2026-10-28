@@ -129,7 +129,7 @@ jest.mock('../codeCli/deepSeekHarness', () => ({
 
 const mockGatewayRuntime = jest.fn();
 
-jest.mock('../../../../aiRuntime/runtimes/claudeCode/settingsBuilder', () => ({
+jest.mock('../../../../aiRuntime/gateway/runtimeResolver', () => ({
   resolveApiGatewayRuntime: () => mockGatewayRuntime(),
 }));
 

@@ -27,7 +27,7 @@ import {
   type DshBuiltinToolDescriptor,
   getDshRuntimeBuiltinTools,
 } from '../../../../../shared/ai/dshBuiltinTools';
-import type { RuntimeEventExt } from '../claudeCode/types';
+import type { RuntimeEventExt } from '../shared/types';
 
 import { buildDshCompositionYaml, resolveDshRuntimeBinPath } from './compositionBuilder';
 import { DshBridgeServer } from './DshBridgeServer';

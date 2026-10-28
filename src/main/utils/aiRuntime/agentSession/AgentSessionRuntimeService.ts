@@ -17,11 +17,11 @@ import type { UIMessageChunk } from 'ai';
 import { runtimeDriverRegistry } from '../runtimes/registry';
 import { registerRuntimeDrivers } from '../runtimes/registerDrivers';
 import { resolveSubagentPermissionMode } from './subagentPermissionMode';
-import {
-  removeSteerHolder,
-  type AgentRuntimeUserInput,
-  type RuntimeEventExt,
-} from '../runtimes/claudeCode/types';
+import { removeSteerHolder } from '../runtimes/claudeCode/types';
+import type {
+  AgentRuntimeUserInput,
+  RuntimeEventExt,
+} from '../runtimes/shared/types';
 import { toolApprovalRegistry } from '../runtimes/claudeCode/ToolApprovalRegistry';
 import type {
   AgentRuntimeDriverInstance,

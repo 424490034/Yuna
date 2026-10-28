@@ -300,6 +300,33 @@ export interface EdgeSummaryResult {
   readonly networkPolicyError?: string;
 }
 
+// info 把 EdgeSummaryResult 格式化为面向模型的纯文本（服务层与工具层共用）
+// info @param summary 页面概要
+// info @returns 格式化文本
+export function formatSummary(summary: EdgeSummaryResult): string {
+  const lines: string[] = [];
+  if (summary.networkPolicyError) {
+    lines.push(`[Network policy] ${summary.networkPolicyError}`);
+    return lines.join('\n');
+  }
+  lines.push(`Title: ${summary.title}`);
+  lines.push(`URL: ${summary.url}`);
+  if (summary.activeDialog) {
+    lines.push(`Active dialog: ${summary.activeDialog}`);
+  }
+  if (summary.fileChooserActive) {
+    lines.push(`File chooser is active`);
+  }
+  lines.push(`Console errors (${summary.events.consoleErrors.length}): ${summary.events.consoleErrors.join(' | ')}`);
+  lines.push(`Console warnings: ${summary.events.consoleWarnings.join(' | ')}`);
+  lines.push(`Page errors: ${summary.events.pageErrors.join(' | ')}`);
+  lines.push(`Failed requests: ${summary.events.failedRequests.join(' | ')}`);
+  if (summary.ariaSnapshot) {
+    lines.push('--- ARIA snapshot ---\n' + summary.ariaSnapshot);
+  }
+  return lines.join('\n');
+}
+
 // info 元素上下文（elementContext.ts 产出）
 export interface EdgeElementContext {
   readonly ref: string;
@@ -340,6 +367,26 @@ export interface EdgePageRect {
 export interface EdgeScreenshotResult {
   readonly mode: 'element' | 'viewport';
   readonly base64: string;
+}
+
+// info Playwright 服务最小面（工具层可见的公开方法）
+// info 放在底座类型模块，避免工具层与服务层反向依赖 tools/types
+export interface EdgePlaywrightServiceLike {
+  invokeFunction(
+    conversationId: string,
+    viewId: string,
+    fnDef: string,
+    args?: unknown[],
+    timeoutMs?: number,
+  ): Promise<EdgeInvokeFunctionResult>;
+  getSummary(conversationId: string, viewId: string, full?: boolean): Promise<EdgeSummaryResult>;
+  waitForPageAndGetSummary(conversationId: string, viewId: string, expectedUrl: string): Promise<EdgeSummaryResult>;
+  captureScreenshot(conversationId: string, viewId: string, pageRect?: EdgePageRect): Promise<EdgeScreenshotResult>;
+  getConsoleLogs(conversationId: string, viewId: string): Promise<string[]>;
+  replyToDialog(conversationId: string, viewId: string, accept: boolean, promptText?: string): Promise<string>;
+  replyToFileChooser(conversationId: string, viewId: string, files: string[]): Promise<string>;
+  waitForDeferredResult(conversationId: string, deferredResultId: string, timeoutMs: number): Promise<EdgeInvokeFunctionResult>;
+  disposeSession(conversationId: string): Promise<void>;
 }
 
 // info 截图换算所需的仿真信息提供者（wire 注入，避免服务与 wire 循环依赖）

@@ -4,13 +4,13 @@
 
 import type { ModelMessage, PrepareStepFunction, ToolSet } from 'ai';
 import { aiLogger } from '../../../../logger';
-import { formatSummary } from './tools/types';
+import { formatSummary } from './types';
 import { getElementContext, formatElementContext } from './elementContext';
 import {
   getEdgeViewElementResolver,
   getEdgePlaywrightService,
 } from './edgePlaywrightWire';
-import type { EdgePlaywrightServiceLike } from './tools/types';
+import type { EdgePlaywrightServiceLike } from './types';
 
 // info 页面观察获取超时（15s）：视图未就绪/ariaSnapshot 挂起时防止 agent 卡死在调用模型前
 const OBSERVATION_TIMEOUT_MS = 15_000;

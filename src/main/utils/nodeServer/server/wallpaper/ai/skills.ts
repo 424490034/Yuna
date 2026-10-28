@@ -1,5 +1,5 @@
 import type { LogicFuncProps } from '../../../router';
-import { getWallpaperAiAgent } from '../../../../aiRuntime/agents/WallpaperAiAgent';
+import { prepareRuntime } from '../../../../aiRuntime/core/prepareRuntime';
 import type { OpenClawSkill } from '../../../../aiRuntime/core/types';
 import { aiLogger } from '../../../../logger';
 
@@ -14,8 +14,9 @@ type WallpaperSkillsProps = LogicFuncProps<WallpaperSkillsResponse, Record<strin
 // info 查询壁纸场景可用 Skills
 export default async function (_requestData: WallpaperSkillsProps) {
   try {
-    const agent = getWallpaperAiAgent();
-    const skills = await agent.getAvailableSkills();
+    // info 直接复用运行时准备能力加载全部已启用 Skills（等价于 Agent 默认技能来源）
+    const { allSkills } = await prepareRuntime();
+    const skills = allSkills;
 
     aiLogger.info(`[wallpaper/AI/skills] 查询 Skills: count=${skills.length}`);
 
