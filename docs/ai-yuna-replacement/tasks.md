@@ -95,6 +95,9 @@
 - [x] P3-5c SkillManager 市场切源（搜索/安装走 yuna `skills:*`；已安装列表保留旧源）
 - [x] P4-2a 清理 shared 内 66 个零引用文件；剩余 3 处引用由 P4-3 处理（Edge 旧 SSE/发送态/会话）
 - [x] P4-14a1 渠道 thread 绑定存储与线程服务（Phase 1，未接线主链路）
+- [x] P3-5a AgentManager 配置迁 yuna `settings.agent.subagents`（唯一源；generate/available-tools 保留旧路由并标注）
+- [x] P4-14a2 渠道多轮 Phase 2：runner/事件桥/附件摄取/统一 ingress/命令（threadMode 开关默认 legacy）
+- [x] P4-3a Edge 旧 SSE/会话/发送态链移除，shared 对 Edge 引用归零
 - [ ] P3-5 **13 管理页全量切数据源**：AgentManager（聊天内容已切 yuna 面板；agent 配置仍待迁）、FeatureSettings（基线核对：本页无 `executionMode`/`planModelId`/`planSessionId`，回归护栏已完成）、TraceSettings（**阻塞**：ide 无 OTel/trace 等价物，见 trace-source-gap.md）、CodeCli（仅切数据源，实现共用不可删）、其余 9 页逐个切源与回归
 - [ ] P3-6 切源分批：先 AgentManager / FeatureSettings（回归护栏）/ TraceSettings 三页通过，再推进其余 10 页
 
