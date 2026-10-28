@@ -104,6 +104,9 @@ export const EdgePage = () => {
     },
   });
 
+  // info 截图入口读取当前 WebView 引用（稳定引用，供侧栏截图落盘使用）
+  const getWebViewRef = useCallback(() => getWebViewRefRef.current(), []);
+
   /**
    * 创建新标签页（设置页中点击「+」时同步切回浏览器页，与 edgeElectron 行为一致）
    */
@@ -243,6 +246,7 @@ export const EdgePage = () => {
 
             return (
               <AiSidebar
+                getWebViewRef={getWebViewRef}
                 sendExtraBody={sendExtraBody}
                 conversationSessions={conversationSessions}
                 selectedElement={selectedElement}
@@ -293,6 +297,7 @@ export const EdgePage = () => {
     clearElement,
     closePanel,
     createTab,
+    getWebViewRef,
     handleBackToBrowser,
     handleManualScreenshot,
     handleSettingsChange,

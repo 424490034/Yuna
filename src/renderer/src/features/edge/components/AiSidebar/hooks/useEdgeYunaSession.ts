@@ -73,6 +73,8 @@ export function useEdgeYunaSession(
   const [composerMode, setComposerMode] = useState<YunaPanelProps['composerMode']>('agent');
   // info 发送回调经 ref 读取最新模式，避免闭包旧值
   const composerModeRef = useRef(composerMode);
+  // info 编辑重发锚点（发送前写入，流式 hook 读取后复位）
+  const editResendIndexRef = useRef<number | null>(null);
   composerModeRef.current = composerMode; // info 保持 ref 与状态同步
   // info 工具参数预览清理计时器（订阅契约要求）
   const streamingToolPreviewClearTimerRef = useRef<number | null>(null);
@@ -132,6 +134,7 @@ export function useEdgeYunaSession(
   // info 流式/发送运行时（模式随面板选择同步到事件处理）
   const runtime = buildYunaEmbeddedRuntime({
     shell,
+    resendFromUserIndexRef: editResendIndexRef,
     composerMode,
     currentId: threads.currentId,
     setCurrentId: threads.setCurrentId,
@@ -225,12 +228,47 @@ export function useEdgeYunaSession(
     ],
   );
 
+  // info 编辑重发：写入锚点后复用发送控制器的 chat:editResend 分支
+  const handleEditResend = useCallback(
+    async (
+      visibleIndex: number,
+      text: string,
+      modelId?: string,
+      segments?: YunaPanelSendSegments,
+    ): Promise<void> => {
+      const request = buildYunaSendRequest(text, segments);
+      if (!request) {
+        return;
+      }
+      const threadId = threadsRef.current.currentId;
+      if (!threadId) {
+        flashComposerAttachErr(t('app.chatSendFailed'));
+        return;
+      }
+      resetGateDegrade();
+      // info 发送前写入锚点，保证控制器走 chat:editResend 而非追加消息
+      editResendIndexRef.current = visibleIndex;
+      try {
+        await sendMessage(request.text, {
+          threadId,
+          modeOverride: composerModeRef.current,
+          ...(modelId ? { modelIdOverride: modelId } : {}),
+          ...(request.segments ? { segments: request.segments } : {}),
+        });
+      } finally {
+        // info 成功/失败后都清空锚点，避免影响下一次普通发送
+        editResendIndexRef.current = null;
+      }
+    },
+    [flashComposerAttachErr, resetGateDegrade, sendMessage, t],
+  );
+
   // info 中止当前生成
   const stopGeneration = useCallback((): void => {
     void abortActiveStream();
   }, [abortActiveStream]);
 
-  // info 失败轮重试：定位失败 assistant 前最近的用户正文并重发
+  // info 失败轮重试：定位失败 assistant 前最近的用户消息并真实重发
   const onRetryFailedAssistant = useCallback(
     (assistantIndex: number): void => {
       const messages = threadsRef.current.messagesRef.current;
@@ -256,6 +294,7 @@ export function useEdgeYunaSession(
     respondToolApproval: approval.respondToolApproval,
     lastTurnUsage,
     handleSend,
+    handleEditResend,
     stopGeneration,
     onRetryFailedAssistant,
     autoApproveActive: approval.autoApproveActive,

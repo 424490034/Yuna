@@ -1,10 +1,17 @@
 // info useYunaPanelProps — 四入口共用的 AgentChatPanel 必填 props 组装
 // info 数据只来自宿主真实对话源与 yuna I18n；终端暂不承载的计划/团队/审批能力以空值表达
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { useI18n, useMessagesScroll } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import {
+  partsToSegments,
+  segmentsToWireText,
+  useI18n,
+  useMessagesScroll,
+  userMessageToSegments,
+} from '../../../../packages/ide/src/features/yuna/panelEntry';
 import { useYunaComposerProps } from './useYunaComposerProps';
 import { useYunaPanelModelSend } from './useYunaPanelModelSend';
 import { useYunaPanelRuntimeState } from './useYunaPanelRuntimeState';
+import { buildYunaSendRequest, dispatchYunaEditResend } from './yunaSendAdapter';
 import { EMBEDDED_DISABLED_MODES, EMPTY_STRING_SET, NOOP, NOOP_ASYNC, workspaceBasenameOf } from './panelPropsDefaults';
 import type { UseYunaPanelPropsParams, YunaPanelProps } from './types';
 
@@ -125,6 +132,70 @@ export function useYunaPanelProps(
     imageUploadSupported,
   });
 
+  // info 内联编辑重发能力：存在当前线程与原生用户消息时开启
+  const canSendInlineResend = useMemo(
+    () =>
+      !composerLocked &&
+      Boolean(currentId) &&
+      persistedMessages.some((message) => message.role === 'user'),
+    [composerLocked, currentId, persistedMessages],
+  );
+
+  // info 进入内联编辑：锚点与内容写入现有 Composer 状态，不另造编辑态
+  const onStartInlineResend = useCallback<YunaPanelProps['onStartInlineResend']>(
+    (userMessageIndex, content, parts) => {
+      sharedComposerProps.setResendFromUserIndex(userMessageIndex);
+      // info v2 消息优先还原 parts（保留文件/知识库/图片 chip），旧消息回退文本解析
+      setInlineResendSegments(
+        parts && parts.length > 0
+          ? partsToSegments(parts)
+          : userMessageToSegments(content, undefined, []),
+      );
+    },
+    [setInlineResendSegments, sharedComposerProps],
+  );
+
+  // info 内联发送：编辑态改走 chat:editResend，普通态保持原发送路径
+  const onPanelSend = useCallback((): void => {
+    if (resendFromUserIndex === null) {
+      sharedComposerProps.onSend?.();
+      return;
+    }
+    if (composerLocked) {
+      return;
+    }
+    const request = buildYunaSendRequest(
+      segmentsToWireText(inlineResendSegments),
+      inlineResendSegments,
+    );
+    if (!request) {
+      return;
+    }
+    // info 提交后立即收起编辑器，防重复提交；失败提示由会话层负责
+    sharedComposerProps.setResendFromUserIndex(null);
+    setInlineResendSegments([]);
+    const editResend = bridgedChat.editResend;
+    if (!editResend) {
+      // info 宿主未提供编辑重发时用同一份内容普通发送，避免编辑内容丢失
+      void bridgedChat.sendMessage(request.text, undefined, request.segments);
+      return;
+    }
+    void dispatchYunaEditResend(editResend, resendFromUserIndex, request);
+  }, [
+    bridgedChat,
+    composerLocked,
+    inlineResendSegments,
+    resendFromUserIndex,
+    setInlineResendSegments,
+    sharedComposerProps,
+  ]);
+
+  // info 面板输入区属性：onSend 换成编辑重发感知版本，其余原样透传
+  const panelSharedComposerProps = useMemo<YunaPanelProps['sharedComposerProps']>(
+    () => ({ ...sharedComposerProps, onSend: onPanelSend }),
+    [onPanelSend, sharedComposerProps],
+  );
+
   // info 组装面板必填 props；终端不承载的能力保持 yuna 约定的空值
   return useMemo<YunaPanelProps>(() => ({
     t,
@@ -156,9 +227,9 @@ export function useYunaPanelProps(
     composerSegments,
     setComposerSegments,
     canSendComposer,
-    canSendInlineResend: false,
-    sharedComposerProps,
-    onStartInlineResend: NOOP,
+    canSendInlineResend,
+    sharedComposerProps: panelSharedComposerProps,
+    onStartInlineResend,
     onRetryFailedAssistant,
     onOpenWorkspaceFile: handleOpenFile,
     onOpenAgentConversationFile: handleOpenFile,
@@ -224,6 +295,7 @@ export function useYunaPanelProps(
   }), [
     awaitingReply,
     canSendComposer,
+    canSendInlineResend,
     composerMode,
     composerSegments,
     currentId,
@@ -242,6 +314,8 @@ export function useYunaPanelProps(
     onChatPanelDropFiles,
     onMessagesScroll,
     onRetryFailedAssistant,
+    onStartInlineResend,
+    panelSharedComposerProps,
     persistedMessages,
     resendFromUserIndex,
     respondToolApproval,
@@ -250,7 +324,6 @@ export function useYunaPanelProps(
     setComposerMode,
     setComposerSegments,
     setInlineResendSegments,
-    sharedComposerProps,
     showScrollToBottomButton,
     streamStartedAtRef,
     t,

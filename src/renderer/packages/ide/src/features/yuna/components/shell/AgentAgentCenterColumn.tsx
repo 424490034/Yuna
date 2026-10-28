@@ -7,6 +7,7 @@ import { AgentWorkspaceLauncher } from './AgentWorkspaceLauncher';
 import { AgentChatAcpBadge } from '../panel/AgentChatAcpBadge';
 import type { WorkspaceLauncherTool } from './workspaceLaunchers';
 import { DevProfiler } from '../common/devProfiler';
+import { isDevEnv } from '../panel/devEnv';
 
 export type AgentRightSidebarView =
 	| 'git'
@@ -32,6 +33,10 @@ export type AgentAgentCenterColumnProps = {
 	onOpenBrowserWindow: () => void;
 	onLaunchWorkspaceWithTool: (tool: WorkspaceLauncherTool) => void;
 	chatPanelProps: Omit<AgentChatPanelProps, 'layout'>;
+	/** info 是否渲染右侧栏切换按钮组（缺省渲染） */
+	showRailToggleGroup?: boolean;
+	/** info 是否渲染工作区启动器按钮（缺省渲染，仅在按钮组可见时生效） */
+	showWorkspaceLauncher?: boolean;
 };
 
 function truncateHeaderTitle(input: string, maxCodePoints = 18): string {
@@ -57,13 +62,15 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 	onOpenBrowserWindow,
 	onLaunchWorkspaceWithTool,
 	chatPanelProps,
+	showRailToggleGroup = true,
+	showWorkspaceLauncher = true,
 }: AgentAgentCenterColumnProps) {
 	const threadMessagesPending =
 		chatPanelProps.currentId != null &&
 		chatPanelProps.messagesThreadId !== chatPanelProps.currentId;
 	const headerTitle = truncateHeaderTitle(currentThreadTitle);
 
-	if (import.meta.env.DEV) {
+	if (isDevEnv) {
 		console.log(
 			`[perf] AgentAgentCenterColumn render: currentId=${chatPanelProps.currentId ?? 'null'} msgsThread=${chatPanelProps.messagesThreadId ?? 'null'}, hasConv=${hasConversation}`
 		);
@@ -103,58 +110,62 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 				</div>
 			</div>
 
-			<div className="ref-agent-rail-toggle-group" aria-label={t('app.rightSidebarViews')}>
-				{hasAgentPlanSidebarContent ? (
+			{showRailToggleGroup ? (
+				<div className="ref-agent-rail-toggle-group" aria-label={t('app.rightSidebarViews')}>
+					{hasAgentPlanSidebarContent ? (
+						<button
+							type="button"
+							className={`ref-agent-rail-toggle ${agentRightSidebarOpen && agentRightSidebarView === 'plan' ? 'is-open' : ''}`}
+							onClick={() => toggleAgentRightSidebarView('plan')}
+							title={t('app.tabPlan')}
+							aria-label={t('app.tabPlan')}
+							aria-pressed={agentRightSidebarOpen && agentRightSidebarView === 'plan'}
+							aria-controls="agent-right-sidebar"
+						>
+							<IconDoc />
+						</button>
+					) : null}
+					{showWorkspaceLauncher ? (
+						<AgentWorkspaceLauncher
+							t={t}
+							workspace={workspace}
+							onLaunchTool={onLaunchWorkspaceWithTool}
+						/>
+					) : null}
 					<button
 						type="button"
-						className={`ref-agent-rail-toggle ${agentRightSidebarOpen && agentRightSidebarView === 'plan' ? 'is-open' : ''}`}
-						onClick={() => toggleAgentRightSidebarView('plan')}
-						title={t('app.tabPlan')}
-						aria-label={t('app.tabPlan')}
-						aria-pressed={agentRightSidebarOpen && agentRightSidebarView === 'plan'}
+						className={`ref-agent-rail-toggle ${agentRightSidebarOpen && agentRightSidebarView === 'agents' ? 'is-open' : ''}`}
+						onClick={() => toggleAgentRightSidebarView('agents')}
+						title={t('agent.session.title')}
+						aria-label={t('agent.session.title')}
+						aria-pressed={agentRightSidebarOpen && agentRightSidebarView === 'agents'}
 						aria-controls="agent-right-sidebar"
 					>
-						<IconDoc />
+						<IconTeam />
 					</button>
-				) : null}
-				<AgentWorkspaceLauncher
-					t={t}
-					workspace={workspace}
-					onLaunchTool={onLaunchWorkspaceWithTool}
-				/>
-				<button
-					type="button"
-					className={`ref-agent-rail-toggle ${agentRightSidebarOpen && agentRightSidebarView === 'agents' ? 'is-open' : ''}`}
-					onClick={() => toggleAgentRightSidebarView('agents')}
-					title={t('agent.session.title')}
-					aria-label={t('agent.session.title')}
-					aria-pressed={agentRightSidebarOpen && agentRightSidebarView === 'agents'}
-					aria-controls="agent-right-sidebar"
-				>
-					<IconTeam />
-				</button>
-				<button
-					type="button"
-					className="ref-agent-rail-toggle"
-					onClick={onOpenBrowserWindow}
-					title={t('app.tabBrowser')}
-					aria-label={t('app.tabBrowser')}
-					aria-pressed={false}
-				>
-					<IconGlobe />
-				</button>
-				<button
-					type="button"
-					className={`ref-agent-rail-toggle ${agentRightSidebarOpen && agentRightSidebarView === 'git' ? 'is-open' : ''}`}
-					onClick={() => toggleAgentRightSidebarView('git')}
-					title={t('app.tabGit')}
-					aria-label={t('app.tabGit')}
-					aria-pressed={agentRightSidebarOpen && agentRightSidebarView === 'git'}
-					aria-controls="agent-right-sidebar"
-				>
-					<IconGitSCM />
-				</button>
-			</div>
+					<button
+						type="button"
+						className="ref-agent-rail-toggle"
+						onClick={onOpenBrowserWindow}
+						title={t('app.tabBrowser')}
+						aria-label={t('app.tabBrowser')}
+						aria-pressed={false}
+					>
+						<IconGlobe />
+					</button>
+					<button
+						type="button"
+						className={`ref-agent-rail-toggle ${agentRightSidebarOpen && agentRightSidebarView === 'git' ? 'is-open' : ''}`}
+						onClick={() => toggleAgentRightSidebarView('git')}
+						title={t('app.tabGit')}
+						aria-label={t('app.tabGit')}
+						aria-pressed={agentRightSidebarOpen && agentRightSidebarView === 'git'}
+						aria-controls="agent-right-sidebar"
+					>
+						<IconGitSCM />
+					</button>
+				</div>
+			) : null}
 
 			<DevProfiler id="AgentChatPanel[agent-center]">
 				<AgentChatPanel layout="agent-center" {...chatPanelProps} />
@@ -171,6 +182,8 @@ export const AgentAgentCenterColumn = memo(function AgentAgentCenterColumn({
 		prev.hasAgentPlanSidebarContent === next.hasAgentPlanSidebarContent &&
 		prev.agentRightSidebarOpen === next.agentRightSidebarOpen &&
 		prev.agentRightSidebarView === next.agentRightSidebarView &&
+		(prev.showRailToggleGroup ?? true) === (next.showRailToggleGroup ?? true) &&
+		(prev.showWorkspaceLauncher ?? true) === (next.showWorkspaceLauncher ?? true) &&
 		prev.onOpenWorkspaceFolder === next.onOpenWorkspaceFolder &&
 		prev.chatPanelProps === next.chatPanelProps // 引用比较，由 useAgentChatPanelProps 的 useMemo 保证
 	);

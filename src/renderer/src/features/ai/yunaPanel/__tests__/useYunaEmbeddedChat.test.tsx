@@ -36,6 +36,8 @@ let shell: MockShell;
 let listeners: Set<ShellListener>;
 // info 建会失败开关
 let failCreate = false;
+// info 编辑重发失败开关
+let failEditResend = false;
 
 // info 构造假壳并安装到 window
 function installShell(): void {
@@ -61,6 +63,9 @@ function installShell(): void {
         row.id === threadId ? { ...row, modelId: modelId || undefined } : row,
       );
       return { ok: true };
+    }
+    if (channel === 'chat:editResend') {
+      return failEditResend ? { ok: false, error: 'edit-resend-failed' } : { ok: true };
     }
     if (channel === 'threads:select' || channel === 'chat:send' || channel === 'chat:abort') {
       return { ok: true };
@@ -96,6 +101,15 @@ function sentPayload(): Record<string, unknown> {
   return call[1] as Record<string, unknown>;
 }
 
+// info 读取 chat:editResend 载荷
+function editResendPayload(): Record<string, unknown> {
+  const call = shell.invoke.mock.calls.find(([channel]) => channel === 'chat:editResend');
+  if (!call) {
+    throw new Error('chat:editResend 未被调用');
+  }
+  return call[1] as Record<string, unknown>;
+}
+
 describe('useYunaEmbeddedChat', () => {
   beforeEach(() => {
     embeddedChatState.streaming = '';
@@ -103,6 +117,7 @@ describe('useYunaEmbeddedChat', () => {
     embeddedChatState.currentId = 't1';
     embeddedChatState.toolApproval = null;
     failCreate = false;
+    failEditResend = false;
     installShell();
   });
 
@@ -195,6 +210,51 @@ describe('useYunaEmbeddedChat', () => {
     ]);
     expect(payload.knowledgeBaseIds).toEqual(STRUCTURED_BASE_IDS);
     expect(payload.knowledgeItemIds).toEqual(STRUCTURED_ITEM_IDS);
+  });
+
+  it('编辑重发复用 chat:editResend 并携带终端信封与可见锚点', async () => {
+    const { result } = renderHook(() =>
+      useYunaEmbeddedChat({
+        mode: 'resident',
+        cwd: 'D:/work/demo',
+        getTerminalSnapshot: () => 'snap',
+        t: (key: string) => key,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.source.editResend?.(1, '改后的问题', 'model-1');
+    });
+
+    const payload = editResendPayload();
+    expect(payload.threadId).toBe('t1');
+    expect(payload.visibleIndex).toBe(1);
+    expect(payload.text).toBe('改后的问题');
+    expect(payload.modelId).toBe('model-1');
+    // info 编辑重发同样走终端信封壳
+    expect(payload.featureType).toBe('terminal');
+    expect(payload.featureContext).toEqual({
+      mode: 'resident',
+      terminalSnapshot: 'snap',
+      cwd: 'D:/work/demo',
+    });
+  });
+
+  it('编辑重发失败追加失败气泡，保证错误可见', async () => {
+    failEditResend = true;
+    const { result } = renderHook(() =>
+      useYunaEmbeddedChat({ mode: 'resident', t: (key: string) => key }),
+    );
+
+    await act(async () => {
+      await result.current.source.editResend?.(1, '改后的问题', 'model-1');
+    });
+
+    expect(result.current.native.persistedMessages.at(-1)).toMatchObject({
+      role: 'assistant',
+      status: 'failed',
+      content: 'edit-resend-failed',
+    });
   });
 
   it('流式 delta 写入面板流式区，done 落库为持久化消息', async () => {

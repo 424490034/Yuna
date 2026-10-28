@@ -86,6 +86,7 @@ export function useAgentYunaChat(params: UseAgentYunaChatParams): AgentYunaChatR
       messages: [],
       isStreaming: streaming.awaitingReply,
       sendMessage: session.handleSend,
+      editResend: session.handleEditResend,
       stopGeneration: session.stopGeneration,
       activeSessionId: binding.threads.currentId,
       // info 输入模式与切换回写（原生会话持有状态）
@@ -95,6 +96,7 @@ export function useAgentYunaChat(params: UseAgentYunaChatParams): AgentYunaChatR
     [
       binding.threads.currentId,
       session.composerMode,
+      session.handleEditResend,
       session.handleSend,
       session.setComposerMode,
       session.stopGeneration,

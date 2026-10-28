@@ -5,6 +5,7 @@ import { useSelector } from 'react-redux';
 import type { AllReducers } from '../../../../reducers';
 import type { CapturedElement } from './types';
 import type { BrowserTab } from '../../types';
+import type { EdgeWebViewRef } from '../EdgeWebView';
 import { useTabContext } from './hooks/useTabContext';
 import type { EdgeConversationSessions } from './hooks/useEdgeConversationSessions';
 import { EdgePanel } from './adapters/EdgePanel';
@@ -23,6 +24,8 @@ interface EdgeChatPanelProps {
   onCancelElementSelection: () => void;
   // info 手动截图回调（已移除渲染入口，保留签名以兼容调用方）
   onManualScreenshot?: () => void;
+  // info 读取当前 WebView 引用（截图入口使用）
+  getWebViewRef?: () => EdgeWebViewRef | null;
   className?: string;
   onClose?: () => void;
   title?: string;
@@ -41,7 +44,7 @@ function useActiveBrowserTab(): BrowserTab | null {
 
 // info Edge AI 侧栏：当前标签页上下文 + yuna 面板容器
 export function EdgeChatPanel(props: EdgeChatPanelProps): JSX.Element {
-  const { conversationSessions, className, onClose, title } = props;
+  const { conversationSessions, className, onClose, title, getWebViewRef } = props;
 
   // info 当前标签页上下文（头部展示 URL 主机名与标题，同时作为 browser 信封输入）
   const activeTab = useActiveBrowserTab();
@@ -54,6 +57,7 @@ export function EdgeChatPanel(props: EdgeChatPanelProps): JSX.Element {
       // info 旧会话 id 仅用于 E2E harness 临时兼容（P4 迁移到 yuna threads 后删除）
       legacySessionId={conversationSessions?.activeSessionId ?? ''}
       title={title}
+      getWebViewRef={getWebViewRef}
       onClose={onClose}
     />
   );

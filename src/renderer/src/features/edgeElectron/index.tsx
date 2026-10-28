@@ -241,6 +241,9 @@ export const EdgeElectronPage = () => {
     },
   });
 
+  // info 截图入口读取当前 WebView 引用（稳定引用，供侧栏截图落盘使用）
+  const getWebViewRef = useCallback(() => getWebViewRefRef.current(), []);
+
   // info 注册 E2E 引导发送器（模块级 watcher 已启动；每次渲染覆盖为最新引用）
   installE2EGuideSender({
     // info 发送经共享层注册点（unifiedStreamSender）：V2ChatContentChat 独立模式挂载时注册，
@@ -453,6 +456,7 @@ export const EdgeElectronPage = () => {
 
                 return (
                   <AiSidebar
+                    getWebViewRef={getWebViewRef}
                     sendExtraBody={sendExtraBody}
                     conversationSessions={conversationSessions}
                     selectedElement={selectedElement}
@@ -498,6 +502,7 @@ export const EdgeElectronPage = () => {
     captureElement,
     clearElement,
     closePanel,
+    getWebViewRef,
     handleBackToBrowser,
     handleCreateContentTab,
     handleManualScreenshot,

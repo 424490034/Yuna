@@ -1,7 +1,8 @@
 // info EdgeHeader — Edge AI 面板头部：标签上下文、生成状态与关闭入口
 // info 标签上下文来自 useTabContext（URL 主机名 + 页面标题），会话操作拆至 EdgeSessionSelect
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import styled from 'styled-components';
+import { CameraOutlined } from '@ant-design/icons';
 import type { YunaPanelSessionItem } from '../../../../ai/yunaPanel/types';
 import type { EdgeTabInfo } from '../types';
 import { Color } from '../../../../../styles/Color';
@@ -67,6 +68,52 @@ const HeaderHostname = styled.span`
   white-space: nowrap;
 `;
 
+// info 头部右侧操作区
+const HeaderActions = styled.div`
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: ${Spacing.XS};
+`;
+
+// info 截图按钮（已附加时高亮，截图中显示忙碌态）
+const ScreenshotButton = styled.button<{ $attached: boolean; $pending: boolean }>`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 4px;
+  background: ${({ $attached }) => ($attached ? Color.PrimaryLight : 'transparent')};
+  color: ${({ $attached }) => ($attached ? Color.Primary : Color.EdgeWhiteAlpha55)};
+  cursor: ${({ $pending }) => ($pending ? 'progress' : 'pointer')};
+  font-size: ${FontSize.XSmall};
+  line-height: 1;
+  &:hover:not(:disabled) {
+    background: ${Color.EdgeWhiteAlpha08};
+    color: ${Color.White};
+  }
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+`;
+
+// info 已附加截图提示
+const ScreenshotHint = styled.span`
+  flex-shrink: 0;
+  color: ${Color.Primary};
+  font-size: ${FontSize.XSmall};
+`;
+
+// info 截图错误提示
+const HeaderError = styled.div`
+  color: ${Color.Error};
+  font-size: ${FontSize.XSmall};
+  line-height: 1.3;
+`;
+
 // info 生成中状态文案
 const StreamingStatus = styled.span`
   flex-shrink: 0;
@@ -87,7 +134,6 @@ const CloseButton = styled.button`
   cursor: pointer;
   font-size: ${FontSize.Medium};
   line-height: 1;
-
   &:hover {
     background: ${Color.EdgeWhiteAlpha08};
     color: ${Color.White};
@@ -108,6 +154,16 @@ export interface EdgeHeaderProps {
   activeSessionId: string | null;
   // info 会话列表加载中
   sessionsLoading?: boolean;
+  // info 当前模型是否支持图片输入（截图入口门禁）
+  screenshotSupported?: boolean;
+  // info 已附加截图虚拟路径
+  screenshotId?: string | null;
+  // info 截图进行中
+  screenshotPending?: boolean;
+  // info 截图失败原因
+  screenshotError?: string | null;
+  // info 截取当前页面
+  onCaptureScreenshot?: () => void | Promise<void>;
   // info 新建会话
   onCreateSession?: () => void | Promise<void>;
   // info 切换会话
@@ -115,7 +171,6 @@ export interface EdgeHeaderProps {
   // info 关闭面板
   onClose?: () => void;
 }
-
 // info Edge 面板头部
 export const EdgeHeader: React.FC<EdgeHeaderProps> = ({
   tabInfo,
@@ -124,6 +179,11 @@ export const EdgeHeader: React.FC<EdgeHeaderProps> = ({
   sessions,
   activeSessionId,
   sessionsLoading = false,
+  screenshotSupported = false,
+  screenshotId = null,
+  screenshotPending = false,
+  screenshotError = null,
+  onCaptureScreenshot,
   onCreateSession,
   onSelectSession,
   onClose,
@@ -133,10 +193,14 @@ export const EdgeHeader: React.FC<EdgeHeaderProps> = ({
     () => tabInfo?.title?.trim() || title,
     [tabInfo?.title, title],
   );
-
   // info 标签页 URL 主机名
   const hostname = useMemo(() => hostnameOf(tabInfo?.url), [tabInfo?.url]);
-
+  // info 截图入口是否可用（视觉模型门禁 + 防重复点击）
+  const screenshotDisabled = !screenshotSupported || screenshotPending || !onCaptureScreenshot;
+  // info 触发截图（异步动作不阻塞渲染）
+  const handleCaptureScreenshot = useCallback(() => {
+    void onCaptureScreenshot?.();
+  }, [onCaptureScreenshot]);
   return (
     <HeaderBar>
       <HeaderTop>
@@ -145,12 +209,29 @@ export const EdgeHeader: React.FC<EdgeHeaderProps> = ({
           {hostname ? <HeaderHostname>{hostname}</HeaderHostname> : null}
           {isStreaming ? <StreamingStatus>生成中…</StreamingStatus> : null}
         </HeaderTitleGroup>
-        {onClose ? (
-          <CloseButton type="button" aria-label="关闭 AI 助手" onClick={onClose}>
-            ×
-          </CloseButton>
-        ) : null}
+        <HeaderActions>
+          {screenshotId ? <ScreenshotHint>已附加截图</ScreenshotHint> : null}
+          <ScreenshotButton
+            type="button"
+            $attached={Boolean(screenshotId)}
+            $pending={screenshotPending}
+            disabled={screenshotDisabled}
+            aria-label="截图当前页面"
+            aria-busy={screenshotPending}
+            title={screenshotSupported ? '截图当前页面' : '当前模型不支持图片输入'}
+            onClick={handleCaptureScreenshot}
+          >
+            <CameraOutlined />
+            {screenshotPending ? '截图中…' : null}
+          </ScreenshotButton>
+          {onClose ? (
+            <CloseButton type="button" aria-label="关闭 AI 助手" onClick={onClose}>
+              ×
+            </CloseButton>
+          ) : null}
+        </HeaderActions>
       </HeaderTop>
+      {screenshotError ? <HeaderError role="alert">{screenshotError}</HeaderError> : null}
       <EdgeSessionSelect
         sessions={sessions}
         activeSessionId={activeSessionId}

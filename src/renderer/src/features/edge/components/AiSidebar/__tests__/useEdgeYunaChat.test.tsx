@@ -7,6 +7,7 @@ import {
   STRUCTURED_SEND_SEGMENTS,
 } from '../../../../ai/yunaPanel/__tests__/helpers/sendSegmentsFixture';
 import type { EdgeTabInfo } from '../types';
+import type { EdgeWebViewRef } from '../../EdgeWebView';
 
 // info panelEntry 完整闭包依赖 import.meta.env 与 worker，测试以契约桩替代
 jest.mock(
@@ -36,6 +37,9 @@ let failCreate = false;
 // info 当前标签
 const TAB: EdgeTabInfo = { id: 'tab-1', title: '示例页', url: 'https://example.com/a' };
 
+// info 截图附件虚拟路径（workspace:saveAttachment 落盘结果）
+const SHOT = '.yuna/ide-attachments/1700000000000-abc123-shot.png';
+
 // info 安装测试壳到 window
 function installShell(): void {
   listeners = new Set<ShellListener>();
@@ -60,6 +64,9 @@ function installShell(): void {
         row.id === threadId ? { ...row, modelId: modelId || undefined } : row,
       );
       return { ok: true };
+    }
+    if (channel === 'workspace:saveAttachment') {
+      return { ok: true, relPath: SHOT };
     }
     return { ok: true };
   });
@@ -137,6 +144,46 @@ describe('useEdgeYunaChat', () => {
       streamNonce: expect.any(Number),
       featureType: 'browser',
       featureContext: { browserTab: { url: TAB.url, title: TAB.title } },
+    });
+  });
+
+  it('截图随 browser 信封一次性附加，发送后清空', async () => {
+    const captureScreenshot = jest.fn(async () => ({
+      success: true as const,
+      dataUrl: 'data:image/png;base64,AAAA',
+      rawBuffer: new Uint8Array(),
+      width: 320,
+      height: 200,
+    }));
+    const webViewRef = { captureScreenshot } as unknown as EdgeWebViewRef;
+    const { result } = renderHook(() =>
+      useEdgeYunaChat({ tabInfo: TAB, t: T, getWebViewRef: () => webViewRef }),
+    );
+    await act(async () => undefined);
+
+    await act(async () => {
+      await result.current.screenshot.capture();
+    });
+    expect(result.current.screenshot.screenshotId).toBe(SHOT);
+
+    await act(async () => {
+      await result.current.source.sendMessage('看看截图');
+    });
+    expect(sentPayload().featureContext).toEqual({
+      browserTab: { url: TAB.url, title: TAB.title },
+      screenshotId: SHOT,
+    });
+    expect(result.current.screenshot.screenshotId).toBeNull();
+
+    // info 第二次发送不再携带截图（一次性附加）
+    await act(async () => {
+      await result.current.source.sendMessage('再次发送');
+    });
+    const sends = shell.invoke.mock.calls
+      .filter(([channel]) => channel === 'chat:send')
+      .map(([, payload]) => payload as Record<string, unknown>);
+    expect(sends.at(-1)?.featureContext).toEqual({
+      browserTab: { url: TAB.url, title: TAB.title },
     });
   });
 

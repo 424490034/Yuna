@@ -2,6 +2,20 @@ import type { YunaEmbeddedSessionApi } from '../../../ai/yunaPanel/useYunaEmbedd
 import type { YunaEmbeddedChatResult } from '../../../ai/yunaPanel/useYunaEmbeddedChat';
 import type { YunaPanelSendSegments } from '../../../ai/yunaPanel/types';
 
+// info Edge 截图状态与动作（一次性附加，发送后清空）
+export interface EdgeScreenshotApi {
+  // info 已附加截图虚拟路径（无截图时为 null）
+  screenshotId: string | null;
+  // info 截图进行中
+  capturing: boolean;
+  // info 最近一次失败原因
+  error: string | null;
+  // info 截取当前页面并落盘
+  capture: () => Promise<void>;
+  // info 清空已附加截图
+  clear: () => void;
+}
+
 // info Edge 嵌入会话结果（附带 capabilities 发送与诊断字段）
 export interface EdgeYunaChatResult extends YunaEmbeddedChatResult {
   // info 发送并透传 capabilities（E2E 引导使用）
@@ -14,6 +28,8 @@ export interface EdgeYunaChatResult extends YunaEmbeddedChatResult {
   autoApproveActive: boolean;
   // info 当前发送未支持的 capabilities 字段
   unsupportedCapabilities: readonly string[];
+  // info 截图状态与动作（发送后一次性清空）
+  screenshot: EdgeScreenshotApi;
 }
 
 // info Edge 嵌入会话运行态（发送额外承载 capabilities）

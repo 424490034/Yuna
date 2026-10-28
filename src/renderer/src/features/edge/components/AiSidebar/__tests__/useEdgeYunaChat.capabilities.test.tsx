@@ -67,7 +67,16 @@ function emit(payload: unknown): void {
 function sentPayload(): Record<string, unknown> {
   const call = shell.invoke.mock.calls.find(([channel]) => channel === 'chat:send');
   if (!call) {
-    throw new Error('chat:send 未触发');
+    throw new Error('chat:send 未被调用');
+  }
+  return call[1] as Record<string, unknown>;
+}
+
+// info 读取 chat:editResend 载荷
+function editResendPayload(): Record<string, unknown> {
+  const call = shell.invoke.mock.calls.find(([channel]) => channel === 'chat:editResend');
+  if (!call) {
+    throw new Error('chat:editResend 未被调用');
   }
   return call[1] as Record<string, unknown>;
 }
@@ -178,6 +187,23 @@ describe('useEdgeYunaChat capabilities', () => {
     expect(result.current.native.toolApprovalRequest).toEqual({
       approvalId: 'a4',
       toolName: 'Bash',
+    });
+  });
+
+  it('编辑重发携带浏览器信封与可见锚点', async () => {
+    const { result } = await renderChatHook();
+
+    await act(async () => {
+      await result.current.source.editResend?.(1, '改后的问题', 'model-1');
+    });
+
+    const payload = editResendPayload();
+    expect(payload.threadId).toBe('t1');
+    expect(payload.visibleIndex).toBe(1);
+    expect(payload.text).toBe('改后的问题');
+    expect(payload.featureType).toBe('browser');
+    expect(payload.featureContext).toMatchObject({
+      browserTab: { url: TAB.url, title: TAB.title },
     });
   });
 

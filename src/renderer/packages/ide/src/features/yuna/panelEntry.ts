@@ -12,6 +12,9 @@ export type {
 } from './components/panel/ComposerOverlays';
 export { AgentLeftSidebar } from './components/sidebar/AgentLeftSidebar';
 export { AgentAgentCenterColumn } from './components/shell/AgentAgentCenterColumn';
+// info 单个线程行：标题编辑/删除二次确认由宿主注入，props 均为可公开的数据与回调
+export { AgentSidebarThreadItem } from './components/shell/AgentSidebarThreadItem';
+export type { AgentSidebarThreadItemProps } from './components/shell/AgentSidebarThreadItem';
 export { I18nProvider, useI18n } from './i18n/I18nContext';
 export type I18nContextValue = ReturnType<typeof useI18n>;
 // 嵌入宿主所需的最小运行时能力：壳上下文、设置与工作区真实数据、输入片段转换、外观默认值
@@ -33,7 +36,9 @@ export {
 } from './utils/modelCatalog';
 export type { UserLlmProvider, UserModelEntry } from './utils/modelCatalog';
 export type { ModelPickerItem } from './components/menus/ModelPickerDropdown';
-export { segmentsToWireText } from './utils/composerSegments';
+export { segmentsToWireText, userMessageToSegments } from './utils/composerSegments';
+// info 消息 parts 还原为 Composer 片段（内联编辑重发入口复用）
+export { partsToSegments } from './utils/messageParts';
 export { defaultAppearanceSettingsForScheme } from './utils/appearanceSettings';
 export { useMessagesScroll } from './hooks/useMessagesScroll';
 // 嵌入宿主会话：线程/流式/事件订阅与流式状态仓库（终端入口切 yuna chat:send 复用）

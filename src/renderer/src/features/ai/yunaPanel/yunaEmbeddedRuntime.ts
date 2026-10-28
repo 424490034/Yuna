@@ -1,4 +1,5 @@
 // info 终端嵌入会话运行时装配：把动态状态与固定空实现合并为 yuna 流式 hook 契约
+import type { MutableRefObject } from 'react';
 import {
   streamingStore,
   useStreamingChatControls,
@@ -47,6 +48,8 @@ export type YunaEmbeddedRuntimeInput = Pick<
   | 'currentIdRef'
   | 'workspaceRoot'
 > & {
+  // info 编辑重发锚点 ref（发送前写入，运行时读取；与面板展示状态解耦）
+  resendFromUserIndexRef?: MutableRefObject<number | null>;
   // info 当前线程模型覆盖（空=回落全局默认）
   currentThreadModelId?: string;
   // info 交互门降级 setter（无 UI 安全终止）
@@ -66,6 +69,8 @@ const NOOP_SET = (): void => undefined;
 
 // info 装配运行时
 export function buildYunaEmbeddedRuntime(input: YunaEmbeddedRuntimeInput): YunaEmbeddedRuntime {
+  // info 编辑重发锚点（run 时读取 ref，保证发送前写入立即生效）
+  const resendRef = input.resendFromUserIndexRef;
   return {
     ...input,
     // info 壳与线程
@@ -75,9 +80,20 @@ export function buildYunaEmbeddedRuntime(input: YunaEmbeddedRuntimeInput): YunaE
     composerMode: input.composerMode ?? 'agent',
     teamSettings: undefined,
     modelEntries: [],
-    // info 输入与队列（终端不支持附加/队列/编辑重发）
-    resendFromUserIndex: null,
-    setResendFromUserIndex: NOOP_SET,
+    // info 编辑重发锚点由 ref 提供，供 useStreamingChatControls 选择 chat:editResend 分支
+    get resendFromUserIndex(): number | null {
+      return resendRef?.current ?? null;
+    },
+    // info 锚点写入：支持函数式更新，发送失败时 hook 可回写锚点
+    setResendFromUserIndex: (action) => {
+      if (!resendRef) {
+        return;
+      }
+      const prev = resendRef.current;
+      resendRef.current =
+        typeof action === 'function' ? action(prev) : action;
+    },
+    // info 内联片段由面板持有，运行时无需额外状态
     setInlineResendSegments: NOOP_SET,
     setComposerSegments: NOOP_SET,
     // info 流式仓库写入

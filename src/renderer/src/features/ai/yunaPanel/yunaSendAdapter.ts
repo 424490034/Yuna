@@ -1,5 +1,5 @@
 // info 四入口统一发送适配：文本与结构化片段同源，无片段时回退纯文本
-import type { YunaPanelSendSegments } from './types';
+import type { YunaChatEditResend, YunaPanelSendSegments } from './types';
 
 // info 归一化后的发送请求
 export interface YunaSendRequest {
@@ -45,4 +45,21 @@ export function dispatchYunaSend(
       : send(request.text, undefined, request.segments);
   }
   return modelId ? send(request.text, modelId) : send(request.text);
+}
+
+// info 编辑重发分发：锚点随请求透传，片段与模型按需携带
+export function dispatchYunaEditResend(
+  editResend: YunaChatEditResend,
+  visibleIndex: number,
+  request: YunaSendRequest,
+  modelId?: string,
+): void | Promise<void> {
+  if (request.segments) {
+    return modelId
+      ? editResend(visibleIndex, request.text, modelId, request.segments)
+      : editResend(visibleIndex, request.text, undefined, request.segments);
+  }
+  return modelId
+    ? editResend(visibleIndex, request.text, modelId)
+    : editResend(visibleIndex, request.text);
 }

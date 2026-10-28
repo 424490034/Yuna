@@ -111,6 +111,7 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
       messages: [],
       isStreaming: streaming.awaitingReply,
       sendMessage: session.handleSend,
+      editResend: session.handleEditResend,
       stopGeneration: session.stopGeneration,
       activeSessionId: threadsApi.threads.currentId,
       createSession: threadsApi.createThread,
@@ -123,6 +124,7 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
     }),
     [
       session.composerMode,
+      session.handleEditResend,
       session.handleSend,
       session.setComposerMode,
       session.stopGeneration,

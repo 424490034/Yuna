@@ -17,6 +17,7 @@ import {
   setEdgeYunaProbe,
 } from '../utils/edgeYunaProbe';
 import type { EdgeTabInfo } from '../types';
+import type { EdgeWebViewRef } from '../../EdgeWebView';
 import { EdgePanelView } from './EdgePanelView';
 
 // info 面板根容器：撑满侧栏并纵向排列，底色跟随主应用主题
@@ -43,6 +44,8 @@ export interface EdgePanelProps {
   title?: string;
   // info 旧 Edge 会话 id（临时兼容 E2E harness，P4 迁移到 yuna 后删除）
   legacySessionId?: string;
+  // info 读取当前 WebView 引用（截图入口使用）
+  getWebViewRef?: () => EdgeWebViewRef | null;
   // info 自定义类名（沿用侧栏外层样式）
   className?: string;
   // info 关闭面板回调
@@ -60,13 +63,14 @@ const EdgePanelHost: React.FC<EdgePanelHostProps> = ({
   tabInfo,
   legacySessionId = '',
   title,
+  getWebViewRef,
   onClose,
   theme,
 }) => {
   // info yuna 翻译函数（失败/无模型/会话占用等提示使用本地化文案）
   const { t } = useI18n();
-  // info 嵌入会话（yuna threads + chat:send + browser 信封）
-  const embedded = useEdgeYunaChat({ tabInfo, t });
+  // info 嵌入会话（yuna threads + chat:send + browser 信封 + 截图）
+  const embedded = useEdgeYunaChat({ tabInfo, t, getWebViewRef });
   const { sendWithCapabilities } = embedded;
   // info 探针属主：防旧面板卸载时误清空新面板快照
   const probeOwnerRef = useRef<object>({});
@@ -114,6 +118,7 @@ const EdgePanelHost: React.FC<EdgePanelHostProps> = ({
     <EdgePanelView
       chat={embedded.source}
       native={embedded.native}
+      screenshot={embedded.screenshot}
       tabInfo={tabInfo}
       title={title}
       onClose={onClose}
@@ -141,6 +146,7 @@ export const EdgePanel: React.FC<EdgePanelProps> = (props) => {
             tabInfo={props.tabInfo}
             legacySessionId={props.legacySessionId}
             title={props.title}
+            getWebViewRef={props.getWebViewRef}
             onClose={props.onClose}
             theme={theme}
           />

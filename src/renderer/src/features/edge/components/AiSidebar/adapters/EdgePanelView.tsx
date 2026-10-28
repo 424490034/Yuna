@@ -12,7 +12,7 @@ import { sendWithSelectedModel, useYunaModelVision } from '../../../../ai/yunaPa
 import type { YunaPanelChatSource, YunaPanelNativeRuntime } from '../../../../ai/yunaPanel/types';
 import { QuickActions } from '../../../../ai/components/QuickActions';
 import type { useUserThemeContext } from '../../../../../providers/userThemeConfig';
-import type { EdgeTabInfo } from '../types';
+import type { EdgeScreenshotApi, EdgeTabInfo } from '../types';
 import { EdgeHeader } from './EdgeHeader';
 
 // info 面板主体：让 AgentChatPanel 在侧栏内撑满可用高度
@@ -39,6 +39,8 @@ export interface EdgePanelViewProps {
   chat: YunaPanelChatSource;
   // info 原生 yuna 运行态（提供时消息/审批直接来自线程）
   native?: YunaPanelNativeRuntime;
+  // info 截图状态与动作（一次性附加，发送后清空）
+  screenshot?: EdgeScreenshotApi;
   // info 当前标签页上下文（URL/标题来自 useTabContext）
   tabInfo: EdgeTabInfo | null;
   // info 无标签页上下文时的兜底标题
@@ -53,6 +55,7 @@ export interface EdgePanelViewProps {
 export const EdgePanelView: React.FC<EdgePanelViewProps> = ({
   chat,
   native,
+  screenshot,
   tabInfo,
   title,
   onClose,
@@ -60,6 +63,8 @@ export const EdgePanelView: React.FC<EdgePanelViewProps> = ({
 }) => {
   // info 快捷指令发送中状态（发送期间防重）
   const [quickActionPending, setQuickActionPending] = useState(false);
+  // info 当前模型是否支持图片输入（截图入口按能力显隐）
+  const imageUploadSupported = useYunaModelVision();
 
   // info 同步门闩：覆盖同一事件循环内的连续点击
   const quickActionPendingRef = useRef(false);
@@ -120,7 +125,7 @@ export const EdgePanelView: React.FC<EdgePanelViewProps> = ({
     [chat.isStreaming, sendMessage],
   );
 
-  // info 头部插槽：标签上下文、生成状态、会话切换、新建与关闭
+  // info 头部插槽：标签上下文、截图、生成状态、会话切换、新建与关闭
   const headerExtra = useMemo(
     () => (
       <EdgeHeader
@@ -130,6 +135,11 @@ export const EdgePanelView: React.FC<EdgePanelViewProps> = ({
         sessions={chat.sessions ?? []}
         activeSessionId={chat.activeSessionId ?? null}
         sessionsLoading={chat.sessionsLoading}
+        screenshotSupported={imageUploadSupported}
+        screenshotId={screenshot?.screenshotId ?? null}
+        screenshotPending={screenshot?.capturing ?? false}
+        screenshotError={screenshot?.error ?? null}
+        onCaptureScreenshot={screenshot?.capture}
         onCreateSession={chat.createSession}
         onSelectSession={chat.selectSession}
         onClose={onClose}
@@ -142,7 +152,12 @@ export const EdgePanelView: React.FC<EdgePanelViewProps> = ({
       chat.selectSession,
       chat.sessions,
       chat.sessionsLoading,
+      imageUploadSupported,
       onClose,
+      screenshot?.capture,
+      screenshot?.capturing,
+      screenshot?.error,
+      screenshot?.screenshotId,
       tabInfo,
       title,
     ],
@@ -168,8 +183,6 @@ export const EdgePanelView: React.FC<EdgePanelViewProps> = ({
     [chat.isStreaming, handleQuickAction, messageCount, quickActionBusy],
   );
 
-  // info 当前模型是否支持图片输入（图片入口按能力显隐）
-  const imageUploadSupported = useYunaModelVision();
   // info 面板必填 props（真实数据 + yuna 约定空值）
   const panelProps = useYunaPanelProps({
     chat,

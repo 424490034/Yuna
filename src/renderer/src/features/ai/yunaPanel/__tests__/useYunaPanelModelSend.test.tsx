@@ -65,6 +65,30 @@ describe('useYunaPanelModelSend', () => {
     expect(sendMessage).toHaveBeenCalledWith('你好', 'global-model');
   });
 
+  it('编辑重发同样注入线程模型并透传结构化片段', () => {
+    // info 编辑重发真实回写
+    const editResend = jest.fn();
+    const { result } = renderHook(() =>
+      useYunaPanelModelSend({
+        chat: createChat({ editResend }),
+        t,
+        currentThreadModelId: 'thread-model',
+      }),
+    );
+
+    result.current.bridgedChat.editResend?.(2, '改后', undefined, [
+      { id: 's1', kind: 'text', text: '改后' },
+      { id: 's2', kind: 'file', path: 'docs/spec.md' },
+    ]);
+
+    expect(editResend).toHaveBeenCalledWith(
+      2,
+      '改后',
+      'thread-model',
+      expect.arrayContaining([expect.objectContaining({ kind: 'file', path: 'docs/spec.md' })]),
+    );
+  });
+
   it('锚点重生成同样线程模型优先', () => {
     // info 宿主重生成回调
     const regenerateFrom = jest.fn();

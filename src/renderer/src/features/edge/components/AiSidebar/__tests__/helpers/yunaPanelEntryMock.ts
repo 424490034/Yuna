@@ -2,6 +2,15 @@
 import type { ReactNode } from 'react';
 import * as modelCatalogMock from '../../../../../ai/yunaPanel/__tests__/helpers/modelCatalogMock';
 
+// info 真实消息片段转换（面板内联编辑重发入口复用）
+const composerSegmentsUtils = jest.requireActual<{
+  userMessageToSegments: (content: string) => Array<{ id: string; kind: string; text?: string }>;
+}>('../../../../../../../packages/ide/src/features/yuna/utils/composerSegments');
+// info 真实 parts 还原器（保留文件/图片片段）
+const messagePartsUtils = jest.requireActual<{
+  partsToSegments: (parts: ReadonlyArray<{ kind: string }>) => Array<{ id: string; kind: string }>;
+}>('../../../../../../../packages/ide/src/features/yuna/utils/messageParts');
+
 // info 生成 panelEntry 模块桩
 export function createYunaPanelEntryMock(
   ReactActual: typeof import('react'),
@@ -122,6 +131,9 @@ export function createYunaPanelEntryMock(
     useWorkspaceManager: () => ({ workspace: null }),
     segmentsToWireText: (segments: ReadonlyArray<{ kind: string; text?: string }>) =>
       segments.map((segment) => (segment.kind === 'text' ? segment.text ?? '' : '')).join(''),
+    // info 内联编辑重发依赖的消息片段转换（走真实实现）
+    userMessageToSegments: composerSegmentsUtils.userMessageToSegments,
+    partsToSegments: messagePartsUtils.partsToSegments,
     defaultAppearanceSettingsForScheme: () => ({}),
     // info 附件 hook 桩：Edge 面板用例不触发附件落盘流程
     useComposerAttachments: () => ({

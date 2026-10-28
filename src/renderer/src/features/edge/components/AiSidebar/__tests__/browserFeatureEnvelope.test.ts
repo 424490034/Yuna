@@ -55,6 +55,44 @@ describe('browserFeatureEnvelope', () => {
     ).toBeUndefined();
   });
 
+  it('截图标识随标签页上下文写入，缺失时省略', () => {
+    const shot = '.yuna/ide-attachments/1700000000000-abc123-shot.png';
+    expect(
+      buildBrowserFeatureEnvelope({
+        browserTab: { url: 'https://example.com/a', title: '示例页' },
+        screenshotId: shot,
+      }).featureContext,
+    ).toEqual({
+      browserTab: { url: 'https://example.com/a', title: '示例页' },
+      screenshotId: shot,
+    });
+
+    expect(
+      buildBrowserFeatureEnvelope({
+        browserTab: { url: 'https://example.com/a', title: '示例页' },
+        screenshotId: '   ',
+      }).featureContext,
+    ).toEqual({ browserTab: { url: 'https://example.com/a', title: '示例页' } });
+  });
+
+  it('无标签页但存在截图标识时仍携带上下文', () => {
+    const shot = '.yuna/ide-attachments/1700000000000-abc123-shot.png';
+    expect(buildBrowserFeatureEnvelope({ screenshotId: shot })).toEqual({
+      featureType: 'browser',
+      featureContext: { screenshotId: shot },
+    });
+  });
+
+  it('超长截图标识整项省略（避免主进程拒绝信封）', () => {
+    const envelope = buildBrowserFeatureEnvelope({
+      browserTab: { url: 'https://example.com/a', title: '示例' },
+      screenshotId: `.yuna/ide-attachments/${'a'.repeat(200)}`,
+    });
+    expect(envelope.featureContext).toEqual({
+      browserTab: { url: 'https://example.com/a', title: '示例' },
+    });
+  });
+
   it('信封壳只拦截 chat/queue 通道并覆盖调用方字段', async () => {
     const { shell, invoke } = createBaseShell();
     const envelopeShell = createBrowserEnvelopeShell(shell, () => ({

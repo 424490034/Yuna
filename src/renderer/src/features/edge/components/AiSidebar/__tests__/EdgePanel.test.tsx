@@ -10,7 +10,7 @@ import type {
   YunaPanelNativeRuntime,
   YunaPanelProps,
 } from '../../../../ai/yunaPanel/types';
-import type { EdgeTabInfo } from '../types';
+import type { EdgeScreenshotApi, EdgeTabInfo } from '../types';
 import {
   resetYunaModelBridgeForTests,
   setYunaModelBridgeSelectionForTests,
@@ -47,6 +47,7 @@ const mockEmbedded: {
   sendWithCapabilities: jest.Mock<Promise<void>, [string, string?, Record<string, unknown>?]>;
   autoApproveActive: boolean;
   unsupportedCapabilities: readonly string[];
+  screenshot: EdgeScreenshotApi;
 } = {
   source: {} as YunaPanelChatSource,
   native: {} as YunaPanelNativeRuntime,
@@ -55,6 +56,13 @@ const mockEmbedded: {
   ),
   autoApproveActive: false,
   unsupportedCapabilities: [],
+  screenshot: {
+    screenshotId: null,
+    capturing: false,
+    error: null,
+    capture: jest.fn(async () => undefined),
+    clear: jest.fn(),
+  },
 };
 
 // info hook 入参捕获
@@ -135,6 +143,13 @@ describe('EdgePanel', () => {
     >(async () => undefined);
     mockEmbedded.autoApproveActive = false;
     mockEmbedded.unsupportedCapabilities = [];
+    mockEmbedded.screenshot = {
+      screenshotId: null,
+      capturing: false,
+      error: null,
+      capture: jest.fn(async () => undefined),
+      clear: jest.fn(),
+    };
     mockSenderState.sender = null;
   });
 
@@ -207,17 +222,33 @@ describe('EdgePanel', () => {
     expect(screen.getByText('Edge AI 助手')).toBeInTheDocument();
   });
 
-  it('不再渲染元素选择、高亮与截图入口', () => {
+  it('保留截图入口，不再渲染元素选择与高亮', () => {
     const { container } = renderPanel();
 
     const panel = screen.getByTestId('agent-chat-panel');
     expect(panel).toHaveAttribute('data-has-prefix', 'false');
     expect(screen.queryByTitle('选择页面元素')).toBeNull();
-    expect(screen.queryByTitle('截图当前页面')).toBeNull();
     expect(screen.queryByLabelText('清除已选元素')).toBeNull();
-    // info 旧 EdgeSenderFooter 的图标路径不应出现（选择元素 / 截图）
+    // info 旧元素选择图标路径不应出现；截图入口由面板头部提供
     expect(container.querySelector('.anticon-select')).toBeNull();
-    expect(container.querySelector('.anticon-camera')).toBeNull();
+    expect(screen.getByLabelText('截图当前页面')).toBeInTheDocument();
+  });
+
+  it('已附加截图时展示指示，截图中禁用按钮', () => {
+    mockEmbedded.screenshot = {
+      screenshotId: '.yuna/ide-attachments/1-abc-shot.png',
+      capturing: true,
+      error: '截图失败：超时',
+      capture: jest.fn(async () => undefined),
+      clear: jest.fn(),
+    };
+    renderPanel();
+
+    expect(screen.getByText('已附加截图')).toBeInTheDocument();
+    const button = screen.getByLabelText('截图当前页面');
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('alert')).toHaveTextContent('截图失败：超时');
   });
 
   it('生成中按原生等待态渲染并隐藏快捷指令', () => {

@@ -8,6 +8,8 @@ export type YunaShellApi = NonNullable<Window['yunaShell']>;
 export interface BrowserFeatureContextInput {
   // info 当前激活标签页（无标签时为 null）
   browserTab?: { url?: string; title?: string } | null;
+  // info 本轮截图虚拟路径（一次性附加，发送后清空）
+  screenshotId?: string | null;
 }
 
 // info 标签页上下文（主进程要求 url 与 title 同时存在）
@@ -21,7 +23,9 @@ export interface BrowserTabContext {
 // info 与主进程 featureContext 同形的 browser 上下文
 export interface BrowserFeatureContext {
   // info 当前标签页信息
-  browserTab: BrowserTabContext;
+  browserTab?: BrowserTabContext;
+  // info 本轮截图虚拟路径
+  screenshotId?: string;
 }
 
 // info Edge 特性信封
@@ -34,6 +38,9 @@ export interface BrowserFeatureEnvelope {
 
 // info 主进程白名单：标签页 url/title 上限 2000 字符
 const BROWSER_TEXT_MAX_CHARS = 2_000;
+
+// info 主进程白名单：截图标识上限 200 字符
+const SCREENSHOT_ID_MAX_CHARS = 200;
 
 // info 需要携带信封的 chat 通道（chat:steer 参数为位置参数，不参与）
 const ENVELOPE_CHANNELS: ReadonlySet<string> = new Set([
@@ -55,21 +62,38 @@ function normalizeBrowserText(value: string | undefined): string | null {
   return value;
 }
 
-// info 组装 browser 特性信封（仅标签页有效时携带上下文）
+// info 归一化截图标识：非字符串、空白或超长返回 null（避免主进程整包拒绝）
+function normalizeScreenshotId(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > SCREENSHOT_ID_MAX_CHARS) {
+    return null;
+  }
+  return trimmed;
+}
+
+// info 组装 browser 特性信封（标签页/截图为空时省略上下文）
 export function buildBrowserFeatureEnvelope(
   input: BrowserFeatureContextInput,
 ): BrowserFeatureEnvelope {
   const tab = input.browserTab;
   // info url 必须非空；title 缺失时以空字符串补齐
   const url = normalizeBrowserText(tab?.url);
-  if (url === null || url.trim().length === 0) {
-    return { featureType: 'browser' };
-  }
   const title = tab?.title === undefined ? '' : normalizeBrowserText(tab.title);
-  if (title === null) {
+  const screenshotId = normalizeScreenshotId(input.screenshotId);
+  const context: BrowserFeatureContext = {};
+  if (url !== null && url.trim().length > 0 && title !== null) {
+    context.browserTab = { url, title };
+  }
+  if (screenshotId) {
+    context.screenshotId = screenshotId;
+  }
+  if (!context.browserTab && !context.screenshotId) {
     return { featureType: 'browser' };
   }
-  return { featureType: 'browser', featureContext: { browserTab: { url, title } } };
+  return { featureType: 'browser', featureContext: context };
 }
 
 // info 用信封壳包装平台壳：仅拦截 chat/queue 通道，其余通道原样透传

@@ -164,10 +164,16 @@ export function useStreamingChatControls(runtime: {
   composerMode: string;
   currentThreadModelId?: string;
   beginStream: (id: string) => number;
+  // info 编辑重发锚点（null 表示普通发送）
+  resendFromUserIndex?: number | null;
+  // info 编辑重发锚点写入（发送完成或失败后复位）
+  setResendFromUserIndex: (value: number | null | ((prev: number | null) => number | null)) => void;
+  // info 发送失败可见化（与真实实现同形）
+  flashComposerAttachErr?: (message: string) => void;
 }) {
   const runtimeRef = useRef(runtime);
   runtimeRef.current = runtime;
-  // info 发送一条消息：结构化片段按真实契约派生 parts 与知识库 id
+  // info 发送一条消息：结构化片段按真实契约编码成本地 parts 与知识库 id
   const sendMessage = useCallback(
     async (
       text: string,
@@ -183,10 +189,29 @@ export function useStreamingChatControls(runtime: {
       if (!rt.shell || !threadId) {
         return;
       }
-      // info 结构化字段按真实发送契约派生（parts + 知识库 id）
+      // info 结构化片段按真实序列化契约编码成 parts + 知识库 id
       const structured = buildStubStructuredSendPayload(opts?.segments);
-      // info 发送模型解析：显式覆盖 > 线程记忆（与真实控制契约同源）
+      // info 发送模型解析顺序：显式模型 > 线程级模型（与真实发送契约同源）
       const effectiveModelId = (opts?.modelIdOverride || rt.currentThreadModelId || '').trim();
+      const resendIdx = rt.resendFromUserIndex;
+      // info 编辑重发：锚点存在时改走 chat:editResend，并复位锚点
+      if (typeof resendIdx === 'number') {
+        rt.setResendFromUserIndex(null);
+        const result = (await rt.shell.invoke('chat:editResend', {
+          threadId,
+          visibleIndex: resendIdx,
+          text,
+          mode: opts?.modeOverride ?? rt.composerMode,
+          ...structured,
+          ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
+          streamNonce: rt.beginStream(threadId),
+        })) as { ok?: boolean; error?: string } | undefined;
+        // info 失败可见：把错误追加为失败气泡（与真实 hook 同形）
+        if (!result?.ok) {
+          rt.flashComposerAttachErr?.(result?.error ?? 'editResendFailed');
+        }
+        return;
+      }
       const streamNonce = rt.beginStream(threadId);
       await rt.shell.invoke('chat:send', {
         threadId,

@@ -44,6 +44,10 @@ jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
   const attachments = jest.requireActual<
     typeof import('../../../../../packages/ide/src/features/yuna/hooks/useComposerAttachments')
   >('../../../../../packages/ide/src/features/yuna/hooks/useComposerAttachments');
+  // info 真实消息 parts 还原器（内联编辑重发走真实片段转换）
+  const messageParts = jest.requireActual<
+    typeof import('../../../../../packages/ide/src/features/yuna/utils/messageParts')
+  >('../../../../../packages/ide/src/features/yuna/utils/messageParts');
   // info I18n 上下文桩
   const I18nContext = jest.requireActual<typeof import('react')>('react').createContext(null);
   return {
@@ -67,6 +71,8 @@ jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
       scheduleMessagesScrollToBottom: () => undefined,
     }),
     segmentsToWireText: composerSegments.segmentsToWireText,
+    userMessageToSegments: composerSegments.userMessageToSegments,
+    partsToSegments: messageParts.partsToSegments,
     useComposerAttachments: attachments.useComposerAttachments,
   };
 });
@@ -314,6 +320,67 @@ describe('useYunaPanelProps', () => {
     expect(text).toContain('@docs/spec.md');
     expect(text).toContain('@assets/shot.png');
     expect(sendMessage).toHaveBeenCalledWith(text, 'model-1', STRUCTURED_SEND_SEGMENTS);
+  });
+
+  it('原生线程存在用户消息时启用内联编辑重发，并把编辑内容送入编辑器', () => {
+    // info 编辑重发真实回写
+    const editResend = jest.fn();
+    const chat = createSource({ editResend });
+    const native = createNative({
+      persistedMessages: [
+        { role: 'user', content: '旧问题' },
+        { role: 'assistant', content: '旧回答' },
+      ],
+    });
+
+    const { result } = renderHook(() => useYunaPanelProps({ chat, native }));
+
+    // info 有当前线程与原生消息时开启能力
+    expect(result.current.canSendInlineResend).toBe(true);
+
+    // info 锚点与内容进入现有内联编辑器状态（不另造状态）
+    act(() => result.current.onStartInlineResend(0, '旧问题'));
+    expect(result.current.resendFromUserIndex).toBe(0);
+    expect(result.current.inlineResendSegments).toEqual([
+      expect.objectContaining({ kind: 'text', text: '旧问题' }),
+    ]);
+
+    // info 内联发送走编辑重发而非追加普通消息
+    act(() => result.current.sharedComposerProps.onSend?.());
+    expect(editResend).toHaveBeenCalledWith(0, '旧问题', 'model-1');
+  });
+
+  it('内联编辑重发保留消息 parts 中的文件引用并随载荷透传', () => {
+    // info 编辑重发真实回写
+    const editResend = jest.fn();
+    const chat = createSource({ editResend });
+    const parts = [
+      { kind: 'text' as const, text: '看下' },
+      { kind: 'file_ref' as const, relPath: 'docs/spec.md' },
+    ];
+    const native = createNative({
+      persistedMessages: [{ role: 'user', content: '看下', parts }],
+    });
+
+    const { result } = renderHook(() => useYunaPanelProps({ chat, native }));
+    act(() => result.current.onStartInlineResend(0, '看下', parts));
+
+    // info 文件片段进入编辑器并保留 chip 元数据
+    expect(result.current.inlineResendSegments).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'text', text: '看下' }),
+        expect.objectContaining({ kind: 'file', path: 'docs/spec.md' }),
+      ]),
+    );
+
+    act(() => result.current.sharedComposerProps.onSend?.());
+    const [visibleIndex, text, modelId, segments] = editResend.mock.calls[0] ?? [];
+    expect(visibleIndex).toBe(0);
+    expect(String(text)).toContain('@docs/spec.md');
+    expect(modelId).toBe('model-1');
+    expect(segments).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: 'file', path: 'docs/spec.md' })]),
+    );
   });
 
   it('模型胶囊浮层受控开合，模型 props 与回写回调透传面板', () => {

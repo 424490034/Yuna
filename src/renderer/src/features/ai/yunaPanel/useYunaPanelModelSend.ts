@@ -2,7 +2,7 @@
 import { useCallback, useMemo } from 'react';
 import { readSelectedModelId, useYunaModelBridge } from './modelBridge';
 import type { YunaModelBridgeResult } from './modelBridge';
-import { buildYunaSendRequest, dispatchYunaSend } from './yunaSendAdapter';
+import { buildYunaSendRequest, dispatchYunaEditResend, dispatchYunaSend } from './yunaSendAdapter';
 import type { YunaPanelChatSource, YunaPanelSendSegments } from './types';
 import type { YunaPanelProps } from './types';
 
@@ -49,6 +49,30 @@ export function useYunaPanelModelSend(params: {
     [chat, resolveSendModelId],
   );
 
+  // info 编辑重发包装：与普通发送同源解析模型并透传结构化片段
+  const editResendWithModel = useCallback(
+    (
+      visibleIndex: number,
+      text: string,
+      _modelId?: string,
+      segments?: YunaPanelSendSegments,
+    ): void | Promise<void> => {
+      const request = buildYunaSendRequest(text, segments);
+      const editResend = chat.editResend;
+      if (!request || !editResend) {
+        return;
+      }
+      const selectedModelId = resolveSendModelId();
+      return dispatchYunaEditResend(
+        editResend,
+        visibleIndex,
+        request,
+        selectedModelId || undefined,
+      );
+    },
+    [chat.editResend, resolveSendModelId],
+  );
+
   // info 重试包装：锚点重生成同样按线程/全局模型决定是否携带 modelId
   const regenerateWithModel = useCallback(
     (messageId: string): void => {
@@ -70,9 +94,10 @@ export function useYunaPanelModelSend(params: {
     () => ({
       ...chat,
       sendMessage: sendMessageWithModel,
+      ...(chat.editResend ? { editResend: editResendWithModel } : {}),
       ...(chat.regenerateFrom ? { regenerateFrom: regenerateWithModel } : {}),
     }),
-    [chat, regenerateWithModel, sendMessageWithModel],
+    [chat, editResendWithModel, regenerateWithModel, sendMessageWithModel],
   );
 
   return { model, bridgedChat };

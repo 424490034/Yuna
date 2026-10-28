@@ -60,6 +60,14 @@ export interface YunaPanelSessionItem {
   title: string;
 }
 
+// info 编辑重发签名：可见锚点 + 编辑后的文本/片段 + 可选模型
+export type YunaChatEditResend = (
+  visibleIndex: number,
+  text: string,
+  modelId?: string,
+  segments?: YunaPanelSendSegments,
+) => void | Promise<void>;
+
 // info 宿主侧对话数据源：只暴露面板渲染与发送必需的真实能力
 export interface YunaPanelChatSource {
   // info 当前会话的持久化消息
@@ -72,6 +80,8 @@ export interface YunaPanelChatSource {
     modelId?: string,
     segments?: YunaPanelSendSegments,
   ) => void | Promise<void>;
+  // info 从指定可见用户消息锚点编辑重发（宿主未提供时面板回落普通发送）
+  editResend?: YunaChatEditResend;
   // info 中止当前生成
   stopGeneration: () => void;
   // info 当前活跃会话标识（无会话时为空）
