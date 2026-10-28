@@ -28,6 +28,10 @@ jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
   const composerSegments = jest.requireActual<
     typeof import('../../../../../packages/ide/src/features/yuna/utils/composerSegments')
   >('../../../../../packages/ide/src/features/yuna/utils/composerSegments');
+  // info 真实附件落盘/拖拽 hook（宿主接线验证走真实实现）
+  const attachments = jest.requireActual<
+    typeof import('../../../../../packages/ide/src/features/yuna/hooks/useComposerAttachments')
+  >('../../../../../packages/ide/src/features/yuna/hooks/useComposerAttachments');
   // info I18n 上下文桩
   const I18nContext = jest.requireActual<typeof import('react')>('react').createContext(null);
   return {
@@ -51,6 +55,7 @@ jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
       scheduleMessagesScrollToBottom: () => undefined,
     }),
     segmentsToWireText: composerSegments.segmentsToWireText,
+    useComposerAttachments: attachments.useComposerAttachments,
   };
 });
 
@@ -437,5 +442,86 @@ describe('useYunaPanelProps', () => {
     expect(result.current.hasConversation).toBe(true);
     // info 原生审批卡优先，不回落旧内核 pendingApprovals
     expect(result.current.toolApprovalRequest?.approvalId).toBe('native-a1');
+  });
+
+  it('composerMode 取自原生运行态，模式切换回写 chat 源且 plan/team 标记禁用', () => {
+    // info 模式切换回写器
+    const setComposerMode = jest.fn();
+    const chat = createSource({ composerMode: 'debug', setComposerMode });
+    // info 原生运行态（模式与对话源同源）
+    const native: YunaPanelNativeRuntime = {
+      persistedMessages: [],
+      messagesThreadId: 'thread-native',
+      currentId: 'thread-native',
+      awaitingReply: false,
+      lastTurnUsage: null,
+      thoughtSecondsByThread: {},
+      streamStartedAtRef: { current: null },
+      firstTokenAtRef: { current: null },
+      toolApprovalRequest: null,
+      respondToolApproval: jest.fn(),
+      composerMode: 'debug',
+    };
+
+    const { result } = renderHook(() => useYunaPanelProps({ chat, native }));
+
+    // info 面板模式芯片与浮层高亮使用同一模式
+    expect(result.current.composerMode).toBe('debug');
+    expect(result.current.sharedComposerProps.composerMode).toBe('debug');
+    expect(result.current.composerOverlays).toMatchObject({
+      enabled: true,
+      disabledModes: ['plan', 'team'],
+    });
+
+    act(() => result.current.composerOverlays?.onSelectMode?.('ask'));
+    expect(setComposerMode).toHaveBeenCalledWith('ask');
+  });
+
+  it('onChatPanelDropFiles 接线真实附件落盘并追加片段（无 workspace 也可用）', async () => {
+    // info 真实附件落盘通道
+    const invoke = jest.fn(async (channel: string) => {
+      if (channel === 'workspace:saveAttachment') {
+        return { ok: true, relPath: '.yuna/ide-attachments/9-drop.md' };
+      }
+      return undefined;
+    });
+    (window as unknown as { yunaShell: unknown }).yunaShell = {
+      invoke,
+      subscribeChat: () => () => undefined,
+    };
+
+    const { result } = renderHook(() => useYunaPanelProps({ chat: createSource() }));
+
+    await act(async () => {
+      await result.current.onChatPanelDropFiles([
+        new File(['demo'], 'drop.md', { type: 'text/markdown' }),
+      ]);
+    });
+
+    expect(invoke).toHaveBeenCalledWith(
+      'workspace:saveAttachment',
+      expect.objectContaining({ fileName: 'drop.md' }),
+    );
+    expect(result.current.composerSegments).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'file', path: '.yuna/ide-attachments/9-drop.md' }),
+      ]),
+    );
+
+    delete (window as unknown as { yunaShell?: unknown }).yunaShell;
+  });
+
+  it('imageUploadSupported 由宿主传入并透传到输入区（缺省不允许发图）', () => {
+    // info 视觉模型能力
+    const { result, rerender } = renderHook(
+      ({ vision }: { vision?: boolean }) =>
+        useYunaPanelProps({ chat: createSource(), imageUploadSupported: vision }),
+      { initialProps: { vision: undefined as boolean | undefined } },
+    );
+
+    expect(result.current.sharedComposerProps.imageUploadSupported).toBe(false);
+
+    rerender({ vision: true });
+    expect(result.current.sharedComposerProps.imageUploadSupported).toBe(true);
   });
 });

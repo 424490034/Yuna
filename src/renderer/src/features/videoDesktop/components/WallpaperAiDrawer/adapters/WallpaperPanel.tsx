@@ -12,7 +12,10 @@ import { YunaI18nProvider } from '../../../../ai/yunaScope/YunaI18nProvider';
 import { useYunaEmbeddedChat } from '../../../../ai/yunaPanel/useYunaEmbeddedChat';
 import { useYunaPanelProps } from '../../../../ai/yunaPanel/useYunaPanelProps';
 import { useYunaShellProviders } from '../../../../ai/yunaPanel/useYunaShellProviders';
-import { sendWithSelectedModel } from '../../../../ai/yunaPanel/modelBridge';
+import {
+  sendWithSelectedModel,
+  useYunaModelVision,
+} from '../../../../ai/yunaPanel/modelBridge';
 import { QuickActions } from '../../../../ai/components/QuickActions';
 import type { QuickActionGroup } from '../../../../ai/components/QuickActions';
 import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
@@ -156,8 +159,15 @@ const WallpaperPanelBody: React.FC<
     [chat.isStreaming, embedded.native.persistedMessages.length, handleQuickAction, quickActionPending],
   );
 
+  // info 当前模型是否支持图片输入（壁纸入口无 workspace，附件仍走全局目录）
+  const imageUploadSupported = useYunaModelVision();
   // info 面板必填 props（yuna 原生消息 + 审批 + 重试，真实数据；快捷指令建会期间锁输入区）
-  const panelProps = useYunaPanelProps({ chat, native: embedded.native, composerLocked: quickActionPending });
+  const panelProps = useYunaPanelProps({
+    chat,
+    native: embedded.native,
+    composerLocked: quickActionPending,
+    imageUploadSupported,
+  });
   // info 面板所需真实壳上下文
   const shellProviders = useYunaShellProviders({ theme });
 

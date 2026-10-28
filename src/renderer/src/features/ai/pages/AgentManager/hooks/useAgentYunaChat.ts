@@ -88,8 +88,18 @@ export function useAgentYunaChat(params: UseAgentYunaChatParams): AgentYunaChatR
       sendMessage: session.handleSend,
       stopGeneration: session.stopGeneration,
       activeSessionId: binding.threads.currentId,
+      // info 输入模式与切换回写（原生会话持有状态）
+      composerMode: session.composerMode,
+      setComposerMode: session.setComposerMode,
     }),
-    [binding.threads.currentId, session.handleSend, session.stopGeneration, streaming.awaitingReply],
+    [
+      binding.threads.currentId,
+      session.composerMode,
+      session.handleSend,
+      session.setComposerMode,
+      session.stopGeneration,
+      streaming.awaitingReply,
+    ],
   );
 
   // info 原生运行态（面板直接消费 thread 消息与审批）
@@ -106,10 +116,11 @@ export function useAgentYunaChat(params: UseAgentYunaChatParams): AgentYunaChatR
       toolApprovalRequest: session.toolApprovalRequest,
       respondToolApproval: session.respondToolApproval,
       onRetryFailedAssistant: session.onRetryFailedAssistant,
-      composerMode: 'agent',
+      composerMode: session.composerMode,
     }),
     [
       binding.threads.currentId,
+      session.composerMode,
       binding.threads.messages,
       binding.threads.messagesThreadId,
       session.lastTurnUsage,

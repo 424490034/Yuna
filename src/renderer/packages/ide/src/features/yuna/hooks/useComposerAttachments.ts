@@ -13,6 +13,8 @@ const LEADING_SKILL_INVOKE_RE = /^\s*\.\/[\w.-]+(?:\s+|$)/;
 export type UseComposerAttachmentsParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
 	workspace: string | null;
+	/** 无工作区时仍允许附件落盘（附件写入全局目录，不依赖工作区；默认 false 保持 IDE 行为） */
+	allowWithoutWorkspace?: boolean;
 	t: TFunction;
 	flashComposerAttachErr: (msg: string) => void;
 	composerRichBottomRef: RefObject<HTMLDivElement | null>;
@@ -49,6 +51,7 @@ export function useComposerAttachments(
 	const {
 		shell,
 		workspace,
+		allowWithoutWorkspace = false,
 		t,
 		flashComposerAttachErr,
 		composerRichBottomRef,
@@ -62,10 +65,12 @@ export function useComposerAttachments(
 
 	const persistComposerShellRef = useRef(shell);
 	const persistComposerWorkspaceRef = useRef(workspace);
+	const persistComposerAllowNoWorkspaceRef = useRef(allowWithoutWorkspace);
 	const persistComposerTRef = useRef(t);
 	const persistComposerFlashErrRef = useRef(flashComposerAttachErr);
 	persistComposerShellRef.current = shell;
 	persistComposerWorkspaceRef.current = workspace;
+	persistComposerAllowNoWorkspaceRef.current = allowWithoutWorkspace;
 	persistComposerTRef.current = t;
 	persistComposerFlashErrRef.current = flashComposerAttachErr;
 
@@ -78,7 +83,8 @@ export function useComposerAttachments(
 			const ws = persistComposerWorkspaceRef.current;
 			const tr = persistComposerTRef.current;
 			const flash = persistComposerFlashErrRef.current;
-			if (!ws) {
+			// info 附件落盘走全局目录：宿主显式声明无工作区可用时跳过目录门禁
+			if (!ws && !persistComposerAllowNoWorkspaceRef.current) {
 				flash(tr('composer.attach.noWorkspace'));
 				return [];
 			}

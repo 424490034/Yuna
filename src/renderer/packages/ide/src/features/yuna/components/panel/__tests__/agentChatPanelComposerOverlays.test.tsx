@@ -46,6 +46,15 @@ jest.mock('../../../hooks/useComposerKnowledgeBases', () => ({
 		refresh: async () => undefined,
 	}),
 }));
+// info MCP 实时状态走 SSE，浮层装配测试不建立真实连接
+jest.mock('../../../hooks/useMcpStatusEvents', () => ({
+	useMcpStatusEvents: () => ({
+		statuses: {},
+		connected: false,
+		reconnect: () => undefined,
+		retryServer: async () => undefined,
+	}),
+}));
 // info 壳上下文：只提供浮层数据源所需最小切片
 jest.mock('../../shell/appShellContexts', () => ({
 	...jest.requireActual('../../shell/appShellContexts'),

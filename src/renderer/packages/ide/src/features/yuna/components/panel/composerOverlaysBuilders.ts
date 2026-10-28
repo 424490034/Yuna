@@ -3,7 +3,7 @@ import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { useComposerAtMention } from '../../hooks/useComposerAtMention';
 import type { useComposerSlashCommand } from '../../hooks/useComposerSlashCommand';
 import type { useComposerUrlCompletion } from '../../hooks/useComposerUrlCompletion';
-import type { ComposerPlusKnowledgeBaseItem, ComposerMode, ComposerPlusSkillItem } from '../menus/ComposerPlusMenu';
+import type { ComposerPlusKnowledgeBaseItem, ComposerMode, ComposerPlusMcpItem, ComposerPlusSkillItem } from '../menus/ComposerPlusMenu';
 import { newSegmentId, type ComposerSegment } from '../../utils/composerSegments';
 import type { ComposerOverlaysConfig } from './ComposerOverlays';
 
@@ -60,6 +60,10 @@ export interface BuildComposerOverlaysConfigArgs {
 	knowledgeBases: ComposerPlusKnowledgeBaseItem[];
 	selectedKnowledgeBaseIds: number[];
 	onToggleKnowledgeBase: (id: number) => void;
+	// info MCP 列表与启停/重试回调（真实 mcp:* 通道）
+	mcpServers: ComposerPlusMcpItem[];
+	onToggleMcpServer: (id: string, nextEnabled: boolean) => Promise<void>;
+	onRetryMcpServer: (id: string) => Promise<void>;
 	// info 三套浮层状态机
 	atMention: ReturnType<typeof useComposerAtMention>;
 	slashCommand: ReturnType<typeof useComposerSlashCommand>;
@@ -86,6 +90,9 @@ export function buildComposerOverlaysConfig(
 			knowledgeBases: args.knowledgeBases,
 			selectedKnowledgeBaseIds: args.selectedKnowledgeBaseIds,
 			onToggleKnowledgeBase: args.onToggleKnowledgeBase,
+			mcpServers: args.mcpServers,
+			onToggleMcpServer: args.onToggleMcpServer,
+			onRetryMcpServer: args.onRetryMcpServer,
 		},
 		atMenu: {
 			open: atMention.atMenuOpen,

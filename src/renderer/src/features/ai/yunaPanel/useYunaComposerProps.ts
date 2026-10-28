@@ -1,20 +1,15 @@
 // info useYunaComposerProps — 组装 AgentChatPanel 输入区（sharedComposerProps）与草稿状态
-// info 发送/中止/新建会话均回落到宿主真实回调，终端暂不支持的菜单/图片入口保持禁用
+// info 发送/中止/新建会话与附件均回落宿主真实能力，缺省时安全降级
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { segmentsToWireText } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import { buildYunaSendRequest, dispatchYunaSend } from './yunaSendAdapter';
+import { useYunaComposerAttachments } from './useYunaComposerAttachments';
 import type { YunaPanelProps } from './types';
-
 // info 组件片段类型（与 AgentChatPanelProps 契约同源）
 export type YunaComposerSegment = YunaPanelProps['composerSegments'][number];
-
 // info 空实现：宿主未承载的输入区交互
 const NOOP = (): void => undefined;
-
-// info 空附件落盘：终端面板暂不支持附件持久化
-const NOOP_PERSIST_ATTACHMENTS = async (): Promise<[]> => [];
-
 // info useYunaComposerProps 输入参数
 export interface UseYunaComposerPropsParams {
   // info 翻译函数
@@ -24,11 +19,7 @@ export interface UseYunaComposerPropsParams {
   // info 宿主是否已有消息（决定占位文案）
   hasConversation: boolean;
   // info 真实发送（第三参透传结构化片段）
-  sendMessage: (
-    text: string,
-    modelId?: string,
-    segments?: YunaComposerSegment[],
-  ) => void | Promise<void>;
+  sendMessage: (text: string, modelId?: string, segments?: YunaComposerSegment[]) => void | Promise<void>;
   // info 真实中止
   stopGeneration: () => void;
   // info 新建会话（可选）
@@ -45,8 +36,15 @@ export interface UseYunaComposerPropsParams {
   modelError: string | null;
   // info 输入区锁定（快捷指令建会等宿主忙碌期间禁止发送，防并发建会）
   composerLocked?: boolean;
+  // info 当前工作区（附件落盘不依赖，仅用于占位与目录展示）
+  workspacePath?: string;
+  // info 当前输入模式（模式芯片与 + 菜单高亮）
+  composerMode?: YunaPanelProps['composerMode'];
+  // info 当前模型是否支持图片输入（缺省不允许）
+  imageUploadSupported?: boolean;
+  // info 附件错误提示（缺省走 antd message.error）
+  flashComposerAttachErr?: (msg: string) => void;
 }
-
 // info 输入区状态与 sharedComposerProps 的组装结果
 export interface YunaComposerResult {
   // info 输入片段
@@ -63,8 +61,9 @@ export interface YunaComposerResult {
   canSendComposer: boolean;
   // info 输入区共享属性
   sharedComposerProps: YunaPanelProps['sharedComposerProps'];
+  // info 面板级拖拽落盘入口（AgentChatPanel 拖拽区域）
+  onChatPanelDropFiles: (files: File[]) => Promise<void>;
 }
-
 // info 组装输入区状态与共享属性
 export function useYunaComposerProps(
   params: UseYunaComposerPropsParams,
@@ -82,6 +81,10 @@ export function useYunaComposerProps(
     modelPillLabel,
     modelError,
     composerLocked = false,
+    workspacePath,
+    composerMode = 'ask',
+    imageUploadSupported = false,
+    flashComposerAttachErr,
   } = params;
 
   // info 真实回调使用 ref 固定，避免父级重渲染导致输入区属性失效
@@ -121,6 +124,16 @@ export function useYunaComposerProps(
     () => !composerLocked && segmentsToWireText(composerSegments).trim().length > 0,
     [composerLocked, composerSegments],
   );
+
+  // info 附件落盘/拖拽/图片选择：真实通道，壁纸入口无 workspace 也可用
+  const attachments = useYunaComposerAttachments({
+    t,
+    workspacePath,
+    setComposerSegments,
+    composerRichHeroRef,
+    composerRichBottomRef,
+    flashComposerAttachErr,
+  });
 
   // info 发送：wire 文本与结构化片段同源交给宿主，片段不降级为纯文本
   const handleSend = useCallback(() => {
@@ -165,7 +178,7 @@ export function useYunaComposerProps(
     modelPillHeroRef,
     modelPillBottomRef,
     modelPillInlineRef,
-    composerMode: 'ask',
+    composerMode,
     // info 嵌入面板开启面板内 +/@/斜杠/URL 浮层（IDE 由 AppShellOverlays 承载，不传该标记）
     composerOverlaysEnabled: true,
     hasConversation,
@@ -191,10 +204,10 @@ export function useYunaComposerProps(
     onSend: handleSend,
     onNewThread: handleNewThread,
     onExplorerOpenFile: handleOpenFile,
-    onPickImages: NOOP,
-    imageUploadSupported: false,
-    pickingImages: false,
-    persistComposerAttachments: NOOP_PERSIST_ATTACHMENTS,
+    onPickImages: attachments.onPickImages,
+    imageUploadSupported,
+    pickingImages: attachments.pickingImages,
+    persistComposerAttachments: attachments.persistComposerAttachments,
     syncComposerOverlays: NOOP,
     setResendFromUserIndex,
     setInlineResendSegments,
@@ -202,6 +215,10 @@ export function useYunaComposerProps(
     atMentionKeyDown: () => false,
     urlCompletionKeyDown: () => false,
   }), [
+    attachments.onPickImages,
+    attachments.persistComposerAttachments,
+    attachments.pickingImages,
+    composerMode,
     handleAbort,
     handleNewThread,
     handleOpenFile,
@@ -209,6 +226,7 @@ export function useYunaComposerProps(
     hasConversation,
     hasModelOptions,
     hasUsableModel,
+    imageUploadSupported,
     isStreaming,
     modelError,
     modelPillLabel,
@@ -226,5 +244,6 @@ export function useYunaComposerProps(
     resendFromUserIndex,
     canSendComposer,
     sharedComposerProps,
+    onChatPanelDropFiles: attachments.onChatPanelDropFiles,
   };
 }

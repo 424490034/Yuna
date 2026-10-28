@@ -13,6 +13,7 @@ import type { ComposerSegment } from '../../utils/composerSegments';
 import { useAppShellSettings, useAppShellWorkspace } from '../shell/appShellContexts';
 import type { ComposerOverlaysConfig } from './ComposerOverlays';
 import { buildComposerOverlaysConfig, insertSkillSegment } from './composerOverlaysBuilders';
+import { useComposerMcpMenu } from './useComposerMcpMenu';
 import type {
 	ComposerOverlaysControllerResult,
 	UseComposerOverlaysControllerParams,
@@ -34,6 +35,8 @@ export function useComposerOverlaysController(
 	const { workspace, searchFiles } = useAppShellWorkspace();
 	// info 知识库列表与整库选中态（+ 菜单勾选，chip 与发送片段同源）
 	const knowledgeBases = useComposerKnowledgeBases(params.plusMenuOpen);
+	// info MCP 服务列表与启停/重试（真实 mcp:* 通道；菜单展开时拉取）
+	const mcpMenu = useComposerMcpMenu(params.plusMenuOpen);
 
 	// info internal-URL scheme 首次同步时拉取一次（未触发补全前不发请求）
 	const [urlSchemes, setUrlSchemes] = useState<string[]>([]);
@@ -191,6 +194,9 @@ export function useComposerOverlaysController(
 				knowledgeBases: knowledgeBases.bases,
 				selectedKnowledgeBaseIds: knowledgeBases.selectedIds,
 				onToggleKnowledgeBase: handleToggleKnowledgeBase,
+				mcpServers: mcpMenu.servers,
+				onToggleMcpServer: mcpMenu.toggle,
+				onRetryMcpServer: mcpMenu.retry,
 				atMention,
 				slashCommand,
 				urlCompletion,
@@ -201,6 +207,9 @@ export function useComposerOverlaysController(
 			handleToggleKnowledgeBase,
 			knowledgeBases.bases,
 			knowledgeBases.selectedIds,
+			mcpMenu.retry,
+			mcpMenu.servers,
+			mcpMenu.toggle,
 			params.composerMode,
 			params.onSelectMode,
 			params.plusMenuOpen,

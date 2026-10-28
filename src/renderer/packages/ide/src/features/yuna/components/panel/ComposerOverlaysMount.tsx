@@ -1,6 +1,7 @@
 // info 面板内 Composer 浮层挂载器：控制器产出配置并回填输入区同步/键盘回调
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react';
 import type { AtComposerSlot } from '../../hooks/useComposerAtMention';
+import type { ComposerMode } from '../menus/ComposerPlusMenu';
 import { ComposerOverlays } from './ComposerOverlays';
 import { useComposerOverlaysController } from './useComposerOverlaysController';
 import type { UseComposerOverlaysControllerParams } from './composerOverlaysTypes';
@@ -21,13 +22,15 @@ export interface ComposerOverlaysApi {
 export interface ComposerOverlaysMountProps extends UseComposerOverlaysControllerParams {
 	// info 输入区回调桥
 	apiRef: RefObject<ComposerOverlaysApi | null>;
+	// info 宿主不支持的模式（由能力开关透传，菜单置灰）
+	disabledModes?: ComposerMode[];
 }
 
 // info 装配控制器并渲染四菜单（仅在嵌入宿主开启面板浮层时挂载）
 export function ComposerOverlaysMount(props: ComposerOverlaysMountProps) {
-	const { apiRef, ...controllerParams } = props;
+	const { apiRef, disabledModes, ...controllerParams } = props;
 	const controller = useComposerOverlaysController(controllerParams);
 	// info 渲染期回填桥接对象（与输入区共享同一套状态机实例）
 	apiRef.current = controller;
-	return <ComposerOverlays config={controller.config} />;
+	return <ComposerOverlays config={controller.config} disabledModes={disabledModes} />;
 }

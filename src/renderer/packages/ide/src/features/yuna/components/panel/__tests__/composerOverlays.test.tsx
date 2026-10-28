@@ -125,13 +125,19 @@ function buildConfig(
 }
 
 // info 渲染到 .yuna-scope 作用域内，模拟嵌入宿主容器；锚点用于 + 菜单定位
-function renderScoped(overrides: Parameters<typeof buildConfig>[1] = {}) {
+function renderScoped(
+	overrides: Parameters<typeof buildConfig>[1] = {},
+	disabledModes?: ComposerOverlaysConfig['plusMenu']['disabledModes']
+) {
 	const anchorRef = createRef<HTMLDivElement>();
 	return render(
 		<div className="yuna-scope" data-testid="scope">
 			<div ref={anchorRef} />
 			<I18nProvider>
-				<ComposerOverlays config={buildConfig(anchorRef, overrides)} />
+				<ComposerOverlays
+					config={buildConfig(anchorRef, overrides)}
+					disabledModes={disabledModes}
+				/>
 			</I18nProvider>
 		</div>
 	);
@@ -164,6 +170,43 @@ describe('ComposerOverlays', () => {
 		expect(onInsertSkill).toHaveBeenCalledWith('code-review', '代码审查');
 		// info 菜单在选择完成后异步关闭
 		await waitFor(() => expect(onClose).toHaveBeenCalled());
+	});
+
+	// info + 菜单 MCP 分组：展示真实 server 状态，启停与重试回调接通
+	it('+ 菜单 MCP 分组可启停并重试', async () => {
+		const onToggleMcpServer = jest.fn();
+		const onRetryMcpServer = jest.fn();
+		const t = createTranslate('zh-CN');
+		const { container } = renderScoped({
+			plusMenu: {
+				open: true,
+				mcpServers: [
+					{
+						id: 'srv-1',
+						name: 'Docs',
+						enabled: true,
+						transport: 'stdio',
+						status: 'error',
+						error: '连接失败',
+						toolsCount: 2,
+					},
+				],
+				onToggleMcpServer,
+				onRetryMcpServer,
+			},
+		});
+
+		expect(container.querySelector('.ref-plus-menu')).not.toBeNull();
+		const mcpRow = screen.getByText(t('composer.plusMcp')).closest('button');
+		expect(mcpRow).not.toBeNull();
+		fireEvent.mouseOver(mcpRow!);
+
+		expect(screen.getByText('Docs')).not.toBeNull();
+		fireEvent.click(screen.getByRole('checkbox'));
+		await waitFor(() => expect(onToggleMcpServer).toHaveBeenCalledWith('srv-1', false));
+
+		fireEvent.click(screen.getByText(t('extensions.retry')));
+		await waitFor(() => expect(onRetryMcpServer).toHaveBeenCalledWith('srv-1'));
 	});
 
 	// info @ 菜单：打开后展示候选并回调选中项
@@ -219,6 +262,26 @@ describe('ComposerOverlays', () => {
 
 		fireEvent.click(screen.getByText('kb://12'));
 		expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ value: 'kb://12' }));
+	});
+
+	// info 禁用模式：plan/team 行不可点击并给出说明 title，其余模式可用
+	it('disabledModes 禁用模式行并给出说明 title', () => {
+		const onSelectMode = jest.fn();
+		const t = createTranslate('zh-CN');
+		renderScoped({ plusMenu: { open: true, onSelectMode } }, ['plan', 'team']);
+
+		const planRow = screen.getByText(t('composer.mode.plan')).closest('button');
+		const teamRow = screen.getByText(t('composer.mode.team')).closest('button');
+		const agentRow = screen.getByText(t('composer.mode.agent')).closest('button');
+
+		expect(planRow).toBeDisabled();
+		expect(teamRow).toBeDisabled();
+		expect(planRow).toHaveAttribute('title', t('composer.modeUnavailableEmbedded'));
+		expect(teamRow).toHaveAttribute('title', t('composer.modeUnavailableEmbedded'));
+		expect(agentRow).not.toBeDisabled();
+
+		fireEvent.click(planRow!);
+		expect(onSelectMode).not.toHaveBeenCalled();
 	});
 
 	// info 四个菜单均关闭时不渲染任何浮层（IDE 默认路径）

@@ -8,7 +8,7 @@ import {
 } from '../../../../../../packages/ide/src/features/yuna/panelEntry';
 import { useYunaPanelProps } from '../../../../ai/yunaPanel/useYunaPanelProps';
 import { useYunaShellProviders } from '../../../../ai/yunaPanel/useYunaShellProviders';
-import { sendWithSelectedModel } from '../../../../ai/yunaPanel/modelBridge';
+import { sendWithSelectedModel, useYunaModelVision } from '../../../../ai/yunaPanel/modelBridge';
 import type { YunaPanelChatSource, YunaPanelNativeRuntime } from '../../../../ai/yunaPanel/types';
 import { QuickActions } from '../../../../ai/components/QuickActions';
 import type { useUserThemeContext } from '../../../../../providers/userThemeConfig';
@@ -168,8 +168,10 @@ export const EdgePanelView: React.FC<EdgePanelViewProps> = ({
     [chat.isStreaming, handleQuickAction, messageCount, quickActionBusy],
   );
 
+  // info 当前模型是否支持图片输入（图片入口按能力显隐）
+  const imageUploadSupported = useYunaModelVision();
   // info 面板必填 props（真实数据 + yuna 约定空值）
-  const panelProps = useYunaPanelProps({ chat, native });
+  const panelProps = useYunaPanelProps({ chat, native, imageUploadSupported });
   // info 面板所需真实壳上下文
   const shellProviders = useYunaShellProviders({ theme });
 

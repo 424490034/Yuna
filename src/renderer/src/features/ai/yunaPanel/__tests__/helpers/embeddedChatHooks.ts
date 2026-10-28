@@ -170,7 +170,12 @@ export function useStreamingChatControls(runtime: {
   const sendMessage = useCallback(
     async (
       text: string,
-      opts?: { threadId?: string; modelIdOverride?: string; segments?: YunaPanelSendSegments },
+      opts?: {
+        threadId?: string;
+        modeOverride?: string;
+        modelIdOverride?: string;
+        segments?: YunaPanelSendSegments;
+      },
     ) => {
       const rt = runtimeRef.current;
       const threadId = opts?.threadId ?? rt.currentId;
@@ -183,7 +188,7 @@ export function useStreamingChatControls(runtime: {
       await rt.shell.invoke('chat:send', {
         threadId,
         text,
-        mode: rt.composerMode,
+        mode: opts?.modeOverride ?? rt.composerMode,
         ...structured,
         ...(opts?.modelIdOverride ? { modelId: opts.modelIdOverride } : {}),
         streamNonce,

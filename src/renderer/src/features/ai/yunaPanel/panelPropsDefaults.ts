@@ -1,4 +1,10 @@
 // info yuna 面板 props 公共空值与派生工具
+import type { YunaPanelProps } from './types';
+
+// info 嵌入面板不支持的模式（计划审批/专家团会话 UI 未承载，切过去会卡住无出口）
+export const EMBEDDED_DISABLED_MODES: NonNullable<
+  YunaPanelProps['composerOverlays']
+>['disabledModes'] = ['plan', 'team'];
 
 // info 空实现：宿主未承载的交互回调
 export const NOOP = (): void => undefined;

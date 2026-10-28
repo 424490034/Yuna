@@ -98,6 +98,10 @@ export interface YunaPanelChatSource {
   regenerateFrom?: (messageId: string, modelId?: string) => void;
   // info 判断锚点是否在当前内核可用（历史-only 锚点需降级为重发）
   canRegenerateFrom?: (messageId: string) => boolean;
+  // info 当前输入模式（宿主未提供时回落面板本地状态）
+  composerMode?: YunaPanelProps['composerMode'];
+  // info 切换输入模式（缺省时由面板本地状态承载 UI，不参与发送）
+  setComposerMode?: (mode: YunaPanelProps['composerMode']) => void;
 }
 
 // info 原生 yuna 会话运行态：终端入口直接消费 thread 消息与 chat 事件，不再经旧内核投影
@@ -140,6 +144,8 @@ export interface UseYunaPanelPropsParams {
   onOpenWorkspaceFile?: (rel: string) => void;
   // info 输入区锁定（快捷指令建会等宿主忙碌期间禁止发送，防并发建会）
   composerLocked?: boolean;
+  // info 当前模型是否支持图片输入（缺省不允许，避免把图片发给非视觉模型）
+  imageUploadSupported?: boolean;
 }
 
 // info 面板公共插槽由宿主注入，这里只产出其余必填 props

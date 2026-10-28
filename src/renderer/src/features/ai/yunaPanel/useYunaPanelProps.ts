@@ -1,19 +1,25 @@
 // info useYunaPanelProps — 四入口共用的 AgentChatPanel 必填 props 组装
 // info 数据只来自宿主真实对话源与 yuna I18n；终端暂不承载的计划/团队/审批能力以空值表达
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useI18n, useMessagesScroll } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import { useYunaComposerProps } from './useYunaComposerProps';
-import { useYunaLegacyBridge } from './useYunaLegacyBridge';
 import { useYunaPanelModelSend } from './useYunaPanelModelSend';
-import { projectNativeMessages } from './nativeMessages';
-import { EMPTY_STRING_SET, NOOP, NOOP_ASYNC, workspaceBasenameOf } from './panelPropsDefaults';
+import { useYunaPanelRuntimeState } from './useYunaPanelRuntimeState';
+import { EMBEDDED_DISABLED_MODES, EMPTY_STRING_SET, NOOP, NOOP_ASYNC, workspaceBasenameOf } from './panelPropsDefaults';
 import type { UseYunaPanelPropsParams, YunaPanelProps } from './types';
 
 // info 组装 AgentChatPanel 除四个公共插槽外的全部必填 props
 export function useYunaPanelProps(
   params: UseYunaPanelPropsParams,
 ): YunaPanelProps {
-  const { chat, native, workspacePath, onOpenWorkspaceFile, composerLocked = false } = params;
+  const {
+    chat,
+    native,
+    workspacePath,
+    onOpenWorkspaceFile,
+    composerLocked = false,
+    imageUploadSupported = false,
+  } = params;
   const { t } = useI18n();
   // info 真实模型目录与发送桥（无模型时省略 modelId，由旧内核取默认账户）
   const { model, bridgedChat } = useYunaPanelModelSend({ chat, t });
@@ -42,39 +48,27 @@ export function useYunaPanelProps(
   const messagesThreadId = native?.messagesThreadId ?? currentId;
   const messagesThreadIdRef = useRef<string | null>(messagesThreadId);
   messagesThreadIdRef.current = messagesThreadId;
-  // info 原生消息：过滤尾部空白 assistant，避免空白气泡
-  const nativeMessages = useMemo(() => (native ? projectNativeMessages(native.persistedMessages) : null), [native]);
 
-  // info 是否存在对话：原生消息/等待态优先
-  const hasConversation = native
-    ? (nativeMessages?.length ?? 0) > 0 || native.awaitingReply
-    : chat.messages.length > 0 || chat.isStreaming;
-  // info 是否等待模型输出：原生会话由 chat 事件驱动
-  const awaitingReply = native ? native.awaitingReply : false;
-
-  // info 旧内核运行态桥接：消息投影、Token 用量、耗时、审批与重试
+  // info 面板运行态：原生会话优先，回落旧内核投影
   const {
-    persistedMessages: legacyPersistedMessages,
-    lastTurnUsage: legacyLastTurnUsage,
-    thoughtSecondsByThread: legacyThoughtSecondsByThread,
-    streamStartedAtRef: legacyStreamStartedAtRef,
-    firstTokenAtRef: legacyFirstTokenAtRef,
-    toolApprovalRequest: legacyToolApprovalRequest,
-    respondToolApproval: legacyRespondToolApproval,
+    hasConversation,
+    awaitingReply,
+    persistedMessages,
+    lastTurnUsage,
+    thoughtSecondsByThread,
+    streamStartedAtRef,
+    firstTokenAtRef,
+    toolApprovalRequest,
+    respondToolApproval,
+    onRetryFailedAssistant,
     onAllowAlwaysToolApproval,
-    onRetryFailedAssistant: legacyRetryFailedAssistant,
-  } = useYunaLegacyBridge({ chat: bridgedChat });
+  } = useYunaPanelRuntimeState({ chat, native, bridgedChat });
 
-  // info 面板数据源：原生 yuna 会话优先，回落旧内核投影
-  const persistedMessages = nativeMessages ?? legacyPersistedMessages;
-  const lastTurnUsage = native ? native.lastTurnUsage : legacyLastTurnUsage;
-  const thoughtSecondsByThread = native ? native.thoughtSecondsByThread : legacyThoughtSecondsByThread;
-  const streamStartedAtRef = native ? native.streamStartedAtRef : legacyStreamStartedAtRef;
-  const firstTokenAtRef = native ? native.firstTokenAtRef : legacyFirstTokenAtRef;
-  const toolApprovalRequest = native ? native.toolApprovalRequest : legacyToolApprovalRequest;
-  const respondToolApproval = native ? native.respondToolApproval : legacyRespondToolApproval;
-  const onRetryFailedAssistant = native ? native.onRetryFailedAssistant : legacyRetryFailedAssistant;
-  const composerMode = native?.composerMode ?? 'ask';
+  // info 输入模式：原生运行态优先，其次对话源；宿主未承载时由本地状态驱动 UI 一致性
+  const [fallbackComposerMode, setFallbackComposerMode] =
+    useState<YunaPanelProps['composerMode']>('ask');
+  const composerMode = native?.composerMode ?? chat.composerMode ?? fallbackComposerMode;
+  const setComposerMode = chat.setComposerMode ?? setFallbackComposerMode;
 
   // info 真实消息滚动：贴底跟随、用户上滚后暂停、布局变化重算
   const {
@@ -85,13 +79,8 @@ export function useYunaPanelProps(
     scrollMessagesToBottom,
     scheduleMessagesScrollToBottom,
   } = useMessagesScroll({
-    hasConversation,
-    currentId,
-    currentIdRef,
-    messages: persistedMessages,
-    messagesThreadId,
-    messagesThreadIdRef,
-    awaitingReply,
+    hasConversation, currentId, currentIdRef, messages: persistedMessages,
+    messagesThreadId, messagesThreadIdRef, awaitingReply,
   });
 
   // info 输入区状态与共享属性（发送/中止/新建会话均接真实回调）
@@ -103,6 +92,7 @@ export function useYunaPanelProps(
     resendFromUserIndex,
     canSendComposer,
     sharedComposerProps,
+    onChatPanelDropFiles,
   } = useYunaComposerProps({
     t,
     isStreaming: native ? native.awaitingReply : chat.isStreaming,
@@ -116,6 +106,9 @@ export function useYunaPanelProps(
     modelPillLabel: selectedModelLabel,
     modelError,
     composerLocked,
+    workspacePath,
+    composerMode,
+    imageUploadSupported,
   });
 
   // info 组装面板必填 props；终端不承载的能力保持 yuna 约定的空值
@@ -136,6 +129,8 @@ export function useYunaPanelProps(
     thoughtSecondsByThread,
     lastTurnUsage,
     composerMode,
+    // info 面板内 Composer 浮层：模式切换回写宿主；plan/team 需要 IDE 专属 UI，嵌入面板禁用
+    composerOverlays: { enabled: true, onSelectMode: setComposerMode, disabledModes: EMBEDDED_DISABLED_MODES },
     workspace: workspacePath ?? null,
     workspaceBasename: workspaceBasenameOf(workspacePath),
     knownSlashCommands: [],
@@ -211,7 +206,7 @@ export function useYunaPanelProps(
     onSelectAgentSession: NOOP,
     onTeamPlanApprove: NOOP,
     onTeamPlanReject: NOOP,
-    onChatPanelDropFiles: NOOP_ASYNC,
+    onChatPanelDropFiles,
   }), [
     awaitingReply,
     canSendComposer,
@@ -229,6 +224,7 @@ export function useYunaPanelProps(
     messagesTrackRef,
     modelPickerItems,
     onAllowAlwaysToolApproval,
+    onChatPanelDropFiles,
     onMessagesScroll,
     onModelChange,
     onRetryFailedAssistant,
@@ -237,6 +233,7 @@ export function useYunaPanelProps(
     respondToolApproval,
     scheduleMessagesScrollToBottom,
     scrollMessagesToBottom,
+    setComposerMode,
     setComposerSegments,
     setInlineResendSegments,
     sharedComposerProps,

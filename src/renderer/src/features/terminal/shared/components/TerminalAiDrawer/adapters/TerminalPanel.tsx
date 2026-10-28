@@ -12,7 +12,7 @@ import { YunaI18nProvider } from '../../../../../ai/yunaScope/YunaI18nProvider';
 import { useYunaEmbeddedChat } from '../../../../../ai/yunaPanel/useYunaEmbeddedChat';
 import { useYunaPanelProps } from '../../../../../ai/yunaPanel/useYunaPanelProps';
 import { useYunaShellProviders } from '../../../../../ai/yunaPanel/useYunaShellProviders';
-import { sendWithSelectedModel } from '../../../../../ai/yunaPanel/modelBridge';
+import { sendWithSelectedModel, useYunaModelVision } from '../../../../../ai/yunaPanel/modelBridge';
 import { QuickActions } from '../../../../../ai/components/QuickActions';
 import type { QuickActionGroup } from '../../../../../ai/components/QuickActions';
 import { useUserThemeContext } from '../../../../../../providers/userThemeConfig';
@@ -196,8 +196,15 @@ const TerminalPanelBody: React.FC<Omit<TerminalPanelProps, 'visible'> & { theme:
     [chat.isStreaming, embedded.native.persistedMessages.length, handleQuickAction, quickActionPending],
   );
 
+  // info 当前模型是否支持图片输入（图片入口按能力显隐）
+  const imageUploadSupported = useYunaModelVision();
   // info 面板必填 props（真实数据 + yuna 约定空值）
-  const panelProps = useYunaPanelProps({ chat, native: embedded.native, workspacePath });
+  const panelProps = useYunaPanelProps({
+    chat,
+    native: embedded.native,
+    workspacePath,
+    imageUploadSupported,
+  });
   // info 面板所需真实壳上下文
   const shellProviders = useYunaShellProviders({ theme, workspacePath });
 

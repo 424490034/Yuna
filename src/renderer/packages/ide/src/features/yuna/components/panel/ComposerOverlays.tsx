@@ -30,16 +30,20 @@ export interface ComposerOverlaysCapability {
 	enabled: boolean;
 	// info 模式行选择回调（缺省仅关闭菜单）
 	onSelectMode?: (mode: ComposerMode) => void;
+	// info 宿主不支持的模式（置灰并给出说明）
+	disabledModes?: ComposerMode[];
 }
 
 // info 浮层组件入参
 export interface ComposerOverlaysProps {
 	// info 四个菜单完整配置
 	config: ComposerOverlaysConfig;
+	// info 宿主不支持的模式（透传 + 菜单禁用）
+	disabledModes?: ComposerMode[];
 }
 
 // info 在面板 DOM 内解析最近的 .yuna-scope，解析完成前不渲染浮层，避免首帧逃逸到 body
-export function ComposerOverlays({ config }: ComposerOverlaysProps) {
+export function ComposerOverlays({ config, disabledModes }: ComposerOverlaysProps) {
 	const anchorRef = useRef<HTMLSpanElement | null>(null);
 	const [container, setContainer] = useState<HTMLElement | null>(null);
 
@@ -54,7 +58,11 @@ export function ComposerOverlays({ config }: ComposerOverlaysProps) {
 			<span ref={anchorRef} hidden aria-hidden />
 			{container ? (
 				<>
-					<ComposerPlusMenu {...config.plusMenu} container={container} />
+					<ComposerPlusMenu
+						{...config.plusMenu}
+						disabledModes={disabledModes}
+						container={container}
+					/>
 					<ComposerAtMenu {...config.atMenu} container={container} />
 					<ComposerSlashMenu {...config.slashMenu} container={container} />
 					<ComposerUrlCompletionMenu {...config.urlMenu} container={container} />

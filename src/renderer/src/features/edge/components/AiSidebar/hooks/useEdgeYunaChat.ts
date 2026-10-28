@@ -94,9 +94,14 @@ export function useEdgeYunaChat(params: UseEdgeYunaChatParams): EdgeYunaChatResu
       sessions,
       selectSession: threadsApi.selectThread,
       sessionsLoading: threadsApi.loading,
+      // info 输入模式与切换回写（原生会话持有状态）
+      composerMode: session.composerMode,
+      setComposerMode: session.setComposerMode,
     }),
     [
+      session.composerMode,
       session.handleSend,
+      session.setComposerMode,
       session.stopGeneration,
       sessions,
       streaming.awaitingReply,
@@ -121,9 +126,10 @@ export function useEdgeYunaChat(params: UseEdgeYunaChatParams): EdgeYunaChatResu
       toolApprovalRequest: session.toolApprovalRequest,
       respondToolApproval: session.respondToolApproval,
       onRetryFailedAssistant: session.onRetryFailedAssistant,
-      composerMode: 'agent',
+      composerMode: session.composerMode,
     }),
     [
+      session.composerMode,
       session.lastTurnUsage,
       session.onRetryFailedAssistant,
       session.respondToolApproval,

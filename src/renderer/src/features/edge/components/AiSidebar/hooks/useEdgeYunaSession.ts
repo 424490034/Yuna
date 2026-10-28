@@ -56,6 +56,11 @@ export function useEdgeYunaSession(
   const { applyCapabilities, activateAutoApprove } = approval;
   // info 最后一轮 Token 用量
   const [lastTurnUsage, setLastTurnUsage] = useState<YunaPanelProps['lastTurnUsage']>(null);
+  // info 输入模式（默认智能体；切换后随发送作为 modeOverride 透传）
+  const [composerMode, setComposerMode] = useState<YunaPanelProps['composerMode']>('agent');
+  // info 发送回调经 ref 读取最新模式，避免闭包旧值
+  const composerModeRef = useRef(composerMode);
+  composerModeRef.current = composerMode; // info 保持 ref 与状态同步
   // info 工具参数预览清理计时器（订阅契约要求）
   const streamingToolPreviewClearTimerRef = useRef<number | null>(null);
   // info 计划执行标记（侧栏不承载，保持空值）
@@ -111,10 +116,10 @@ export function useEdgeYunaSession(
   });
   // info 单取复位入口，保证发送回调稳定
   const resetGateDegrade = gates.resetGateDegrade;
-
-  // info 流式/发送运行时（composerMode=agent：保留完整工具能力）
+  // info 流式/发送运行时（模式随面板选择同步到事件处理）
   const runtime = buildYunaEmbeddedRuntime({
     shell,
+    composerMode,
     currentId: threads.currentId,
     setCurrentId: threads.setCurrentId,
     loadMessages: threads.loadMessages,
@@ -189,6 +194,8 @@ export function useEdgeYunaSession(
       resetGateDegrade();
       await sendMessage(request.text, {
         threadId,
+        // info 当前模式随发送传给内核（不拼进文本）
+        modeOverride: composerModeRef.current,
         ...(modelId ? { modelIdOverride: modelId } : {}),
         ...(request.segments ? { segments: request.segments } : {}),
       });
@@ -237,5 +244,7 @@ export function useEdgeYunaSession(
     onRetryFailedAssistant,
     autoApproveActive: approval.autoApproveActive,
     unsupportedCapabilities: approval.unsupportedCapabilities,
+    composerMode,
+    setComposerMode,
   };
 }

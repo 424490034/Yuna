@@ -33,6 +33,22 @@ export interface YunaModelBridgeResult {
   onModelChange: (modelId: string) => void;
 }
 
+// info 从设置快照解析模型视觉能力（与 IDE 设置页同一判定口径）
+function resolveModelVision(
+  snapshot: LoadedSettingsSnapshot | null,
+  modelId: string,
+): boolean {
+  const id = modelId.trim();
+  if (!id || !snapshot) {
+    return false;
+  }
+  const entries = Array.isArray(snapshot.models?.entries) ? snapshot.models.entries : [];
+  if (entries.find((entry) => entry.id === id)?.supportsVision === true) {
+    return true;
+  }
+  return snapshot.models?.multimodalByModelId?.[id] === true;
+}
+
 // info 组装模型桥 hook
 export function useYunaModelBridge(params: {
   // info 面板翻译函数
@@ -83,6 +99,15 @@ export function useYunaModelBridge(params: {
     error: state.error,
     onModelChange,
   };
+}
+
+// info 读取当前默认模型的图片输入能力（入口组件在 Provider 外传给面板）
+export function useYunaModelVision(): boolean {
+  const state = useSyncExternalStore(subscribeBridgeState, getBridgeState, getBridgeState);
+  return useMemo(
+    () => resolveModelVision(state.snapshot, state.defaultModel),
+    [state.defaultModel, state.snapshot],
+  );
 }
 
 // info 把加载到的设置快照注入宿主 yuna settings（补齐 applyLoadedSettings 降级链路）

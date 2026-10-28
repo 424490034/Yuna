@@ -112,6 +112,17 @@ export const terminalPanelEntryMock = {
     segments.map((segment) => (segment.kind === 'text' ? segment.text ?? '' : '')).join(''),
   // info 外观默认值
   defaultAppearanceSettingsForScheme: () => ({}),
+  // info 附件 hook 桩：终端抽屉用例不触发附件落盘流程
+  useComposerAttachments: () => ({
+    persistComposerAttachments: async () => [],
+    focusPreferredComposerInput: () => undefined,
+    appendComposerFileReferences: () => undefined,
+    onChatPanelDropFiles: async () => undefined,
+    pickComposerImagesFromDialog: async () => undefined,
+    insertComposerSkillInvocation: () => undefined,
+    refreshComposerMcpMenuState: async () => undefined,
+    toggleComposerMcpServerEnabled: async () => undefined,
+  }),
   // info 消息滚动桩
   useMessagesScroll: () => ({
     messagesViewportRef: { current: null },

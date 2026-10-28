@@ -12,6 +12,7 @@ import { YunaScope } from '../../../yunaScope/YunaScope';
 import { YunaI18nProvider } from '../../../yunaScope/YunaI18nProvider';
 import { useYunaPanelProps } from '../../../yunaPanel/useYunaPanelProps';
 import { useYunaShellProviders } from '../../../yunaPanel/useYunaShellProviders';
+import { useYunaModelVision } from '../../../yunaPanel/modelBridge';
 import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
@@ -85,8 +86,10 @@ const AgentChatBody: React.FC<
   // info 当前 Agent 的 yuna 会话（线程绑定 + 发送 + 流式 + 审批）
   const { source, native, phase, retry } = useAgentYunaChat({ agentId, agentType, t });
 
+  // info 当前模型是否支持图片输入（图片入口按能力显隐）
+  const imageUploadSupported = useYunaModelVision();
   // info 面板必填 props（真实原生会话数据 + yuna 约定空值）
-  const panelProps = useYunaPanelProps({ chat: source, native });
+  const panelProps = useYunaPanelProps({ chat: source, native, imageUploadSupported });
   // info 面板所需真实壳上下文
   const shellProviders = useYunaShellProviders({ theme });
 

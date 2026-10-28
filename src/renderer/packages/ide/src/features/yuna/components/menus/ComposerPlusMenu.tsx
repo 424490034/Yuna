@@ -253,6 +253,8 @@ type Props = {
 	anchorRef: React.RefObject<HTMLElement | null>;
 	mode: ComposerMode;
 	onSelectMode: (m: ComposerMode) => void;
+	// info 禁用模式（嵌入宿主缺少对应 UI 时置灰并给出说明）
+	disabledModes?: ComposerMode[];
 	onPickImages?: () => Promise<void> | void;
 	skills?: ComposerPlusSkillItem[];
 	onInsertSkill?: (slug: string, name: string) => Promise<void> | void;
@@ -283,6 +285,7 @@ export function ComposerPlusMenu({
 	anchorRef,
 	mode,
 	onSelectMode,
+	disabledModes = [],
 	onPickImages,
 	skills = [],
 	onInsertSkill,
@@ -305,6 +308,8 @@ export function ComposerPlusMenu({
 		() => MODE_IDS.map((id) => ({ id, label: t(`composer.mode.${id}`) })),
 		[t]
 	);
+	// info 禁用模式集合：渲染置灰行并给出不可用说明
+	const disabledModeSet = useMemo(() => new Set(disabledModes), [disabledModes]);
 	const plusMainRef = useRef<HTMLDivElement>(null);
 	const plusSubRef = useRef<HTMLDivElement>(null);
 	const [submenu, setSubmenu] = useState<'skills' | 'mcp' | 'knowledge' | 'codecli' | null>(null);
@@ -550,7 +555,12 @@ export function ComposerPlusMenu({
 					aria-label={t('composer.plusMenuModes')}
 					onMouseEnter={() => setSubmenu(null)}
 				>
-					{modes.map((m) => (
+					{modes.map((m) => {
+						// info 当前模式是否被宿主禁用（缺少计划审批/团队会话等 UI）
+						const modeDisabled = disabledModeSet.has(m.id);
+						// info 禁用原因文案（缺省无提示）
+						const modeDisabledTitle = modeDisabled ? t('composer.modeUnavailableEmbedded') : undefined;
+						return (
 						<Fragment key={m.id}>
 							{/* info ACP 入口（传入菜单项即渲染，任意模式可选）：位于模式切换区；绑定态高亮为当前模式 */}
 							{m.id === 'plan' && codeCliItems ? (
@@ -581,8 +591,14 @@ export function ComposerPlusMenu({
 								// info ACP 绑定态由「智能体+」行承载选中态，内置模式行取消高亮（防双选中）
 								aria-checked={mode === m.id && !acpActiveCliId}
 								className={`ref-plus-menu-row ref-plus-menu-row--mode ref-plus-menu-row--${m.id} ${mode === m.id && !acpActiveCliId ? 'is-active' : ''}`}
+								disabled={modeDisabled}
+								title={modeDisabledTitle}
 								onMouseEnter={() => setSubmenu(null)}
 								onClick={() => {
+									// info 禁用模式不切换，保留当前模式
+									if (modeDisabled) {
+										return;
+									}
 									onSelectMode(m.id);
 									onClose();
 								}}
@@ -594,7 +610,8 @@ export function ComposerPlusMenu({
 								</span>
 							</button>
 						</Fragment>
-					))}
+						);
+					})}
 				</div>
 				<div className="ref-plus-menu-sep" role="separator" />
 				<button

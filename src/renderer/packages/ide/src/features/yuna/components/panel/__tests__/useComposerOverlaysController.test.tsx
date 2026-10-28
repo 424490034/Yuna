@@ -1,0 +1,177 @@
+// info 面板浮层控制器装配测试：MCP 列表/回调接入配置，技能与知识库透传回归
+import { createRef } from 'react';
+import { renderHook } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { I18nProvider } from '../../../i18n';
+import { useComposerAtMention } from '../../../hooks/useComposerAtMention';
+import { useComposerKnowledgeBases } from '../../../hooks/useComposerKnowledgeBases';
+import { useComposerSlashCommand } from '../../../hooks/useComposerSlashCommand';
+import { useComposerUrlCompletion } from '../../../hooks/useComposerUrlCompletion';
+import { useUrlCompletionSchemes } from '../../../apis/urlCompletion';
+import { useAppShellSettings, useAppShellWorkspace } from '../../shell/appShellContexts';
+import { useComposerMcpMenu } from '../useComposerMcpMenu';
+import { useComposerOverlaysController } from '../useComposerOverlaysController';
+import type { UseComposerOverlaysControllerParams } from '../composerOverlaysTypes';
+import type { ComposerPlusMcpItem } from '../../menus/ComposerPlusMenu';
+
+jest.mock('../useComposerMcpMenu', () => ({ useComposerMcpMenu: jest.fn() }));
+jest.mock('../../../hooks/useComposerAtMention', () => ({ useComposerAtMention: jest.fn() }));
+jest.mock('../../../hooks/useComposerKnowledgeBases', () => ({
+	useComposerKnowledgeBases: jest.fn(),
+}));
+jest.mock('../../../hooks/useComposerSlashCommand', () => ({ useComposerSlashCommand: jest.fn() }));
+jest.mock('../../../hooks/useComposerUrlCompletion', () => ({ useComposerUrlCompletion: jest.fn() }));
+jest.mock('../../../apis/urlCompletion', () => ({ useUrlCompletionSchemes: jest.fn() }));
+jest.mock('../../shell/appShellContexts', () => ({
+	useAppShellSettings: jest.fn(),
+	useAppShellWorkspace: jest.fn(),
+}));
+// info 文件图标模块依赖 react-dom/server（常驻 MessagePort），与控制器装配无关
+jest.mock('../../common/fileTypeIcons', () => ({
+	FileTypeIcon: () => null,
+	fileTypeIconHtmlForRelPath: () => '',
+	isRasterImageRelPath: () => false,
+}));
+
+const mockedUseMcpMenu = useComposerMcpMenu as jest.MockedFunction<typeof useComposerMcpMenu>;
+const mockedUseAtMention = useComposerAtMention as jest.MockedFunction<typeof useComposerAtMention>;
+const mockedUseKnowledgeBases = useComposerKnowledgeBases as jest.MockedFunction<
+	typeof useComposerKnowledgeBases
+>;
+const mockedUseSlashCommand = useComposerSlashCommand as jest.MockedFunction<
+	typeof useComposerSlashCommand
+>;
+const mockedUseUrlCompletion = useComposerUrlCompletion as jest.MockedFunction<
+	typeof useComposerUrlCompletion
+>;
+const mockedUseUrlSchemes = useUrlCompletionSchemes as jest.MockedFunction<
+	typeof useUrlCompletionSchemes
+>;
+const mockedUseSettings = useAppShellSettings as jest.MockedFunction<typeof useAppShellSettings>;
+const mockedUseWorkspace = useAppShellWorkspace as jest.MockedFunction<typeof useAppShellWorkspace>;
+
+// info 测试用 MCP 菜单数据与回调
+const MCP_SERVERS: ComposerPlusMcpItem[] = [
+	{ id: 'srv-1', name: 'Docs', enabled: true, transport: 'stdio', status: 'connected', toolsCount: 2 },
+];
+const mockToggleMcp = jest.fn(async () => undefined);
+const mockRetryMcp = jest.fn(async () => undefined);
+
+// info 构造控制器入参（各 ref 独立）
+function buildParams(): UseComposerOverlaysControllerParams {
+	return {
+		slot: 'bottom',
+		plusMenuOpen: true,
+		setPlusMenuOpen: () => undefined,
+		composerMode: 'agent',
+		setComposerSegments: () => undefined,
+		setInlineResendSegments: () => undefined,
+		composerRichHeroRef: createRef<HTMLDivElement>(),
+		composerRichBottomRef: createRef<HTMLDivElement>(),
+		composerRichInlineRef: createRef<HTMLDivElement>(),
+		plusAnchorHeroRef: createRef<HTMLDivElement>(),
+		plusAnchorBottomRef: createRef<HTMLDivElement>(),
+		plusAnchorInlineRef: createRef<HTMLDivElement>(),
+	};
+}
+
+beforeEach(() => {
+	mockToggleMcp.mockClear();
+	mockRetryMcp.mockClear();
+	mockedUseMcpMenu.mockReturnValue({
+		servers: MCP_SERVERS,
+		toggle: mockToggleMcp,
+		retry: mockRetryMcp,
+	});
+	mockedUseAtMention.mockReturnValue({
+		atMenuOpen: false,
+		atMenuItems: [],
+		atMenuFileSearchLoading: false,
+		atMenuBreadcrumb: null,
+		atCaretRect: null,
+		atMenuHighlight: 0,
+		openAtSubmenu: jest.fn(),
+		setAtMenuHighlight: jest.fn(),
+		applyAtSelection: jest.fn(),
+		handleAtKeyDown: jest.fn(() => false),
+		closeAtMenu: jest.fn(),
+		syncAtFromRich: jest.fn(),
+		syncKnowledgeBaseChip: jest.fn(),
+	} as unknown as ReturnType<typeof useComposerAtMention>);
+	mockedUseKnowledgeBases.mockReturnValue({
+		bases: [{ id: 12, name: '产品库', description: '说明' }],
+		selectedIds: [12],
+		selectedNames: ['产品库'],
+		toggle: jest.fn(),
+		add: jest.fn(),
+		remove: jest.fn(),
+		refresh: jest.fn(async () => undefined),
+	});
+	mockedUseSlashCommand.mockReturnValue({
+		slashMenuOpen: false,
+		slashQuery: '',
+		slashMenuRows: [],
+		slashMenuHighlight: 0,
+		slashCaretRect: null,
+		setSlashMenuHighlight: jest.fn(),
+		applySlashSelection: jest.fn(),
+		closeSlashMenu: jest.fn(),
+		handleSlashKeyDown: jest.fn(() => false),
+	} as unknown as ReturnType<typeof useComposerSlashCommand>);
+	mockedUseUrlCompletion.mockReturnValue({
+		urlMenuOpen: false,
+		urlMenuItems: [],
+		urlMenuHighlight: 0,
+		urlCaretRect: null,
+		setUrlMenuHighlight: jest.fn(),
+		applyUrlSelection: jest.fn(),
+		closeUrlMenu: jest.fn(),
+		handleUrlKeyDown: jest.fn(() => false),
+		syncUrlFromRich: jest.fn(),
+	} as unknown as ReturnType<typeof useComposerUrlCompletion>);
+	mockedUseUrlSchemes.mockReturnValue([
+		{ data: undefined, loading: false },
+		jest.fn(async () => ({ data: { schemes: [] } })),
+	] as unknown as ReturnType<typeof useUrlCompletionSchemes>);
+	mockedUseSettings.mockReturnValue({
+		mergedAgentCustomization: {
+			commands: [],
+			skills: [
+				{ id: 's1', name: '代码审查', slug: 'code-review', description: '审查改动', enabled: true },
+			],
+		},
+		promptTemplates: [],
+	} as unknown as ReturnType<typeof useAppShellSettings>);
+	mockedUseWorkspace.mockReturnValue({
+		workspace: null,
+		searchFiles: async () => [],
+	} as unknown as ReturnType<typeof useAppShellWorkspace>);
+});
+
+describe('useComposerOverlaysController MCP 接入', () => {
+	// info 控制器把 MCP 列表与启停/重试回调写进 + 菜单配置
+	it('+ 菜单配置包含 MCP 列表与回调', () => {
+		const wrapper = ({ children }: { children: ReactNode }) => <I18nProvider>{children}</I18nProvider>;
+		const { result } = renderHook(() => useComposerOverlaysController(buildParams()), { wrapper });
+		const plusMenu = result.current.config.plusMenu;
+
+		expect(mockedUseMcpMenu).toHaveBeenCalledWith(true);
+		expect(plusMenu.mcpServers).toBe(MCP_SERVERS);
+		expect(plusMenu.onToggleMcpServer).toBe(mockToggleMcp);
+		expect(plusMenu.onRetryMcpServer).toBe(mockRetryMcp);
+		expect(plusMenu.onOpenMcpSettings).toBeUndefined();
+	});
+
+	// info 技能与知识库既有透传行为回归
+	it('技能与知识库仍透传到菜单', () => {
+		const wrapper = ({ children }: { children: ReactNode }) => <I18nProvider>{children}</I18nProvider>;
+		const { result } = renderHook(() => useComposerOverlaysController(buildParams()), { wrapper });
+		const plusMenu = result.current.config.plusMenu;
+
+		expect(plusMenu.skills).toEqual([
+			{ id: 's1', name: '代码审查', slug: 'code-review', description: '审查改动' },
+		]);
+		expect(plusMenu.knowledgeBases).toEqual([{ id: 12, name: '产品库', description: '说明' }]);
+		expect(plusMenu.selectedKnowledgeBaseIds).toEqual([12]);
+	});
+});

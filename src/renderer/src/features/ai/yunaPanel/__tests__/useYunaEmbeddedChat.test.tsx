@@ -133,6 +133,27 @@ describe('useYunaEmbeddedChat', () => {
     },
   );
 
+  it('切换 Composer 模式后源与原生态一致，发送作为 modeOverride 透传', async () => {
+    const { result } = renderHook(() =>
+      useYunaEmbeddedChat({ mode: 'resident', t: (key: string) => key }),
+    );
+
+    // info 默认智能体模式
+    expect(result.current.native.composerMode).toBe('agent');
+    expect(result.current.source.composerMode).toBe('agent');
+
+    act(() => result.current.source.setComposerMode?.('debug'));
+    expect(result.current.native.composerMode).toBe('debug');
+    expect(result.current.source.composerMode).toBe('debug');
+
+    await act(async () => {
+      await result.current.source.sendMessage('hello', 'model-1');
+    });
+    // info 模式随发送传给内核（不拼进文本）
+    expect(sentPayload().mode).toBe('debug');
+    expect(sentPayload().text).toBe('hello');
+  });
+
   it('结构化片段随 chat:send 透传 parts 与知识库 id（终端信封不丢字段）', async () => {
     const { result } = renderHook(() =>
       useYunaEmbeddedChat({ mode: 'resident', t: (key: string) => key }),

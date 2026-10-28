@@ -13,6 +13,7 @@ export type YunaEmbeddedRuntime = Parameters<typeof useStreamingChatControls>[0]
 export type YunaEmbeddedRuntimeInput = Pick<
   YunaEmbeddedRuntime,
   | 'shell'
+  | 'composerMode'
   | 'currentId'
   | 'setCurrentId'
   | 'loadMessages'
@@ -69,7 +70,7 @@ export function buildYunaEmbeddedRuntime(input: YunaEmbeddedRuntimeInput): YunaE
     restoreAgentSession: NOOP,
     defaultModel: '',
     currentThreadModelId: '',
-    composerMode: 'agent',
+    composerMode: input.composerMode ?? 'agent',
     teamSettings: undefined,
     modelEntries: [],
     // info 输入与队列（终端不支持附加/队列/编辑重发）
