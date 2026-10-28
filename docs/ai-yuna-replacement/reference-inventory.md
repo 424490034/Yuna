@@ -526,3 +526,94 @@ shared/Messages/Inputbar/composer/variants/agent
 | ESLint（改动文件） | 通过 |
 | `pnpm run rules:check` | 通过 |
 | git 提交 | **未提交** |
+
+---
+
+## 13. P4-2 / P4-4 整目录删除（2026-10-28）
+
+> 分支 `vite`，基线 HEAD `2cca1b7a`。本轮未执行 `git add` / `git commit` / `git push`。
+> 范围：渲染层 `src/renderer/src/components/ai/shared` 整目录、旧 plan 渲染层、Edge SSE 渲染侧传输。
+> 主进程 `nodeServer/server/ai/shared` 与主进程 `edge-ai-stream` 通道属于另一目录/另一层，本轮不动。
+
+### 13.1 删除规模
+
+| 项 | 数值 |
+| --- | ---: |
+| 删除文件 | **472** |
+| 删除行数 | **66,557** |
+| 删除字节 | **2,382,280** |
+| 删除目录 | `src/renderer/src/components/ai/shared`（含 40+ 子目录，整目录移除） |
+
+随目录删除的旧 plan 渲染层：
+
+- `shared/Messages/components/ToolRenderers/ExitPlanModeToolRenderer.tsx`
+- `shared/Messages/Inputbar/composer/tools/definitions/executionModeTool.tsx`（含测试）
+- `shared/Messages/Inputbar/composer/tools/definitions/permissionModeTool.tsx`
+- `shared/Messages/Inputbar/composer/components/ClaudePermissionModeSelector.tsx`（含测试）
+
+随目录删除的 Edge 渲染侧传输/流常量：
+
+- `shared/transport/IpcChatTransport.ts`（订阅 `edge-ai-stream:chunk|done|error`）
+- `shared/transport/SSEChatTransport.ts`、`shared/transport/EventSourceStream.ts`、`shared/transport/TopicStreamSubscription.ts`、`shared/transport/streamDispatchCoordinator.ts`
+
+### 13.2 删除前置校验（全部满足）
+
+| # | 校验项 | 结果 |
+| ---: | --- | --- |
+| 1 | `git grep -n "components/ai/shared" -- src` | 渲染层 **0 条真实 import**（命中仅为守卫测试与注释） |
+| 2 | AST 口径 import/export/require/动态 import | **0**（含测试与 `src/main`） |
+| 3 | `git grep -n "IpcChatTransport\|edge-ai-stream" -- src/renderer` | 仅待删 `shared/**` 自身 + `legacyKernelScan.ts` 禁用名单常量 |
+| 4 | 旧 plan 渲染层位置 | 全部位于 `shared/**` 内，无外部引用 |
+| 5 | `pnpm exec tsc -p tsconfig.renderer.json --noEmit` | 仅既有 dap 报错，无 shared 悬空 |
+
+### 13.3 零引用证据（可复现）
+
+```powershell
+# 删除前：渲染层真实 import 为 0（命中仅为守卫/注释）
+git grep -nE "from ['\"][^'\"]*ai/shared|require\(['\"][^'\"]*ai/shared" -- src
+git grep -n "components/ai/shared" -- src/renderer/src
+
+# 删除后：无 import，仅守卫/断言/注释文本
+git grep -n "components/ai/shared" -- src
+git grep -n "IpcChatTransport\|edge-ai-stream" -- src/renderer
+```
+
+### 13.4 保留清单
+
+| 位置 | 保留内容 | 说明 |
+| --- | --- | --- |
+| `components/ai/base`（21 文件） | `CodeBlock` / `Link` / `Markdown` / `SafeMarkdown` / `markdownStyles` / `types`；`AiFloatingButton`；`AiPanelLayout`；`ResizableAiDrawer`；`transport/unifiedStreamSender`；`types/{chatElement,file,parts,partsGuards,partsTypes}`（含测试） | 四入口与管理页的长期唯一依赖 |
+| `src/main/utils/nodeServer/server/ai/shared` | `streamChat.ts`、`sseIntegrityStrip.ts` | 主进程共享流，与渲染层组件目录无关 |
+| 主进程 `edge-ai-stream` 通道 | `src/main/consts/index.ts`、`aiRuntime/core/stream/listeners/IpcWebContentsListener.ts` | 运行时推送通道保留；渲染侧订阅方已随 shared 删除 |
+
+### 13.5 守卫更新
+
+`src/renderer/src/components/ai/__tests__/sharedPathGuard.test.ts` 重写为「shared 目录已删除（禁止回引）」：
+
+- 旧共享目录不再存在（`statSync` 断言缺失）；
+- 长期代码不得引用已删除的 shared 目录（说明符兜底 + 解析路径双判）；
+- 允许长期代码引用 `components/ai/base`（并断言存在 base 引用样本，避免空扫描）；
+- shared 引用集合为空。
+
+### 13.6 残余引用（仅注释/守卫，无 import）
+
+| 文件 | 行 | 性质 |
+| --- | ---: | --- |
+| `src/main/utils/nodeServer/consts/__tests__/traceDecommission.test.ts` | 61 | 断言 `TraceTab` 已删除，必须保留 |
+| `src/renderer/src/features/edge/__tests__/sharedDetached.test.ts` | 1 / 22 / 124 | Edge 隔离守卫 |
+| `src/renderer/src/components/ai/__tests__/sharedPathGuard.test.ts` | 1 / 147–149 / 267 | 本轮守卫自身 |
+| `src/renderer/src/features/openclaw/stores/chat-compat.ts` | 10 | 注释中的历史路径，无 import |
+| `src/renderer/src/features/__tests__/helpers/legacyKernelScan.ts` | 23 | `IpcChatTransport` 禁用名单（防止回引） |
+| `src/main/utils/nodeServer/server/ai/featureAgent/getConfig.ts` | 2 | 主进程注释提及 `executionModeTool`；本轮不改 main |
+
+### 13.7 校验记录
+
+| 项 | 结果 |
+| --- | --- |
+| renderer tsc（`tsc -p tsconfig.renderer.json --noEmit`） | 仅既有 dap 报错（`dapSessionManager.ts:1297`），无 shared 悬空 |
+| Jest：守卫 + edge + videoDesktop + terminal + traceDecommission | 31 suites / 147 tests passed |
+| Jest：`features/ai/pages`（含 AgentManager） | 55 suites / 366 tests passed |
+| Jest：`features/ai/yunaPanel` | 13 suites / 119 tests passed |
+| ESLint（`sharedPathGuard.test.ts`） | 通过 |
+| `pnpm run rules:check` | 通过 |
+| git | **未提交**（472 删除 + 2 修改，未 stage） |

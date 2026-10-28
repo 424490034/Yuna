@@ -1,4 +1,4 @@
-// info 旧 shared 路径守卫：长期代码只能引用 components/ai/base，不得新增对 components/ai/shared 的旧路径引用
+// info 旧 shared 路径守卫：components/ai/shared 已删除，长期代码只允许引用 components/ai/base
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import * as ts from 'typescript';
@@ -9,8 +9,11 @@ const REPO_ROOT = process.cwd();
 // info 渲染层源码根目录
 const RENDERER_SRC = path.join(REPO_ROOT, 'src', 'renderer', 'src');
 
-// info 待退场的旧共享目录
+// info 已删除的旧共享目录
 const SHARED_DIR = path.join(RENDERER_SRC, 'components', 'ai', 'shared');
+
+// info 长期保留的共享目录
+const BASE_DIR = path.join(RENDERER_SRC, 'components', 'ai', 'base');
 
 // info 长期代码扫描根（四入口、操作台、yunaPanel、管理页）
 const LONG_TERM_ROOTS = [
@@ -20,9 +23,6 @@ const LONG_TERM_ROOTS = [
   'src/renderer/src/features/terminal/shared/components/TerminalAiDrawer',
   'src/renderer/src/features/videoDesktop/components/WallpaperAiDrawer',
 ] as const;
-
-// info 已登记的 P4-2 blocker 基线（文件 + 模块说明符），P4-3 Edge 退场后清零
-const ALLOWED_IMPORTS = new Set<string>();
 
 // info 源码扩展名
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.d.ts'];
@@ -36,6 +36,16 @@ interface SharedImportHit {
   line: number;
   // info 原始模块说明符
   specifier: string;
+}
+
+// info 单条模块引用（说明符与解析结果）
+interface ModuleReference {
+  // info 引用所在行号（1 起）
+  line: number;
+  // info 原始模块说明符
+  specifier: string;
+  // info 解析后的绝对路径（无法解析时为空）
+  resolved: string | null;
 }
 
 // info 递归收集目录下的源码文件
@@ -108,14 +118,24 @@ function resolveSpecifier(specifier: string, fromFile: string): string | null {
   return null;
 }
 
-// info 判断绝对路径是否落在旧共享目录内
-function isSharedPath(absolutePath: string): boolean {
+// info 判断绝对路径是否落在指定目录内
+function isInsideDir(absolutePath: string, dir: string): boolean {
   // info 统一分隔符
   const normalized = path.resolve(absolutePath).replace(/\\/g, '/');
-  // info 旧共享目录前缀
-  const prefix = SHARED_DIR.replace(/\\/g, '/');
+  // info 目录前缀
+  const prefix = dir.replace(/\\/g, '/');
 
   return normalized === prefix || normalized.startsWith(prefix + '/');
+}
+
+// info 判断绝对路径是否落在已删除的旧共享目录内
+function isSharedPath(absolutePath: string): boolean {
+  return isInsideDir(absolutePath, SHARED_DIR);
+}
+
+// info 判断绝对路径是否落在保留的 base 目录内
+function isBasePath(absolutePath: string): boolean {
+  return isInsideDir(absolutePath, BASE_DIR);
 }
 
 // info 判断说明符文本是否指向旧共享目录（用于已被删除路径的兜底识别）
@@ -130,8 +150,8 @@ function isSharedSpecifier(specifier: string): boolean {
   );
 }
 
-// info 收集单个文件中的旧共享引用
-function collectSharedImports(file: string): SharedImportHit[] {
+// info 收集单个文件中的全部模块引用
+function collectModuleReferences(file: string): ModuleReference[] {
   // info 文件源码
   const content = readFileSync(file, 'utf8');
   // info 解析后的源码树
@@ -143,18 +163,19 @@ function collectSharedImports(file: string): SharedImportHit[] {
     file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
   // info 命中结果
-  const hits: SharedImportHit[] = [];
+  const references: ModuleReference[] = [];
 
-  // info 记录命中的模块说明符
+  // info 记录模块说明符
   const record = (specifier: string, node: ts.Node): void => {
-    const resolved = resolveSpecifier(specifier, file);
-    if ((resolved && isSharedPath(resolved)) || isSharedSpecifier(specifier)) {
-      // info 引用行号
-      const { line } = sourceFile.getLineAndCharacterOfPosition(
-        node.getStart(sourceFile),
-      );
-      hits.push({ line: line + 1, specifier });
-    }
+    // info 引用行号
+    const { line } = sourceFile.getLineAndCharacterOfPosition(
+      node.getStart(sourceFile),
+    );
+    references.push({
+      line: line + 1,
+      specifier,
+      resolved: resolveSpecifier(specifier, file),
+    });
   };
 
   // info AST 遍历回调
@@ -191,7 +212,15 @@ function collectSharedImports(file: string): SharedImportHit[] {
 
   visit(sourceFile);
 
-  return hits;
+  return references;
+}
+
+// info 判断单条引用是否指向旧共享目录
+function isSharedReference(reference: ModuleReference): boolean {
+  return (
+    isSharedSpecifier(reference.specifier) ||
+    (reference.resolved !== null && isSharedPath(reference.resolved))
+  );
 }
 
 // info 转为仓库相对路径并统一分隔符
@@ -200,32 +229,57 @@ function toRepoRelative(absolutePath: string): string {
 }
 
 // info 收集长期代码范围内的全部旧共享引用
-function collectAllSharedImports(): string[] {
-  // info 命中键集合
-  const keys: string[] = [];
+function collectSharedImports(): SharedImportHit[] {
+  // info 命中结果
+  const hits: SharedImportHit[] = [];
 
   for (const relativeRoot of LONG_TERM_ROOTS) {
     for (const file of collectSourceFiles(path.join(REPO_ROOT, relativeRoot))) {
-      for (const hit of collectSharedImports(file)) {
-        keys.push(`${toRepoRelative(file)}|${hit.specifier}`);
+      for (const reference of collectModuleReferences(file)) {
+        if (isSharedReference(reference)) {
+          hits.push({ line: reference.line, specifier: reference.specifier });
+        }
       }
     }
   }
 
-  return keys;
+  return hits;
 }
 
-describe('components/ai/shared 旧路径守卫', () => {
-  it('长期代码不得新增对 shared 的旧路径引用', () => {
-    // info 未登记违规
+// info 收集长期代码范围内的 base 目录引用
+function collectBaseReferences(): ModuleReference[] {
+  // info 命中结果
+  const references: ModuleReference[] = [];
+
+  for (const relativeRoot of LONG_TERM_ROOTS) {
+    for (const file of collectSourceFiles(path.join(REPO_ROOT, relativeRoot))) {
+      for (const reference of collectModuleReferences(file)) {
+        if (reference.resolved !== null && isBasePath(reference.resolved)) {
+          references.push(reference);
+        }
+      }
+    }
+  }
+
+  return references;
+}
+
+describe('components/ai/shared 目录已删除（禁止回引）', () => {
+  it('旧共享目录不再存在', () => {
+    expect(statSync(SHARED_DIR, { throwIfNoEntry: false })).toBeUndefined();
+  });
+
+  it('长期代码不得引用已删除的 shared 目录', () => {
+    // info 违规引用
     const violations: string[] = [];
 
     for (const relativeRoot of LONG_TERM_ROOTS) {
       for (const file of collectSourceFiles(path.join(REPO_ROOT, relativeRoot))) {
-        for (const hit of collectSharedImports(file)) {
-          const key = `${toRepoRelative(file)}|${hit.specifier}`;
-          if (!ALLOWED_IMPORTS.has(key)) {
-            violations.push(`${toRepoRelative(file)}:${hit.line} -> ${hit.specifier}`);
+        for (const reference of collectModuleReferences(file)) {
+          if (isSharedReference(reference)) {
+            violations.push(
+              `${toRepoRelative(file)}:${reference.line} -> ${reference.specifier}`,
+            );
           }
         }
       }
@@ -234,10 +288,21 @@ describe('components/ai/shared 旧路径守卫', () => {
     expect(violations).toEqual([]);
   });
 
-  it('白名单与现存引用一一对应，避免白名单失效', () => {
-    // info 现存引用集合
-    const actual = new Set(collectAllSharedImports());
+  it('允许长期代码引用 components/ai/base', () => {
+    // info base 引用样本
+    const references = collectBaseReferences();
 
-    expect(actual).toEqual(ALLOWED_IMPORTS);
+    expect(references.length).toBeGreaterThan(0);
+
+    for (const reference of references) {
+      expect(isSharedSpecifier(reference.specifier)).toBe(false);
+      expect(reference.resolved === null || isSharedPath(reference.resolved)).toBe(
+        false,
+      );
+    }
+  });
+
+  it('shared 引用集合为空', () => {
+    expect(collectSharedImports()).toEqual([]);
   });
 });
