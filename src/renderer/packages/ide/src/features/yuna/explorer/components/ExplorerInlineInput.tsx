@@ -141,13 +141,14 @@ export function ExplorerInlineInput({ state, depth, errorText, rowKey }: Explore
 								onChange={(e) => setDraftName(e.target.value)}
 								onKeyDown={handleKeyDown}
 								onFocus={() => setFocused(true)}
-								onBlur={() => {
-									setFocused(false);
-									if (!committedRef.current) {
-										committedRef.current = true;
-										commit();
-									}
-								}}
+							onBlur={() => {
+								setFocused(false);
+								// info VS Code 行为：失焦即取消（点击其他文件/空白），避免新建误提交
+								if (!committedRef.current) {
+									committedRef.current = true;
+									cancel();
+								}
+							}}
 							/>
 						</div>
 					</div>

@@ -90,7 +90,8 @@ export function useExplorerInlineEdit(p: UseExplorerInlineEditParams): UseExplor
 		}
 		// 提交前校验（空名/同名冲突/非法名拦截；文案与 VS Code 一致）
 		const existing = callbacksRef.current.getSiblingNames?.(current) ?? new Set<string>();
-		const validation = validateEntryName(trimmed, existing, 'file');
+		const validationKind = current.kind === 'new-dir' || (current.kind === 'rename' && current.isDir) ? 'dir' : 'file';
+		const validation = validateEntryName(trimmed, existing, validationKind);
 		if (!validation.ok) {
 			setErrorMessage(validation.message);
 			return;

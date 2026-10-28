@@ -469,6 +469,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 			},
 			rename: () => {
 				if (row) {
+					setMenu(null);
 					inlineEdit.begin({ kind: 'rename', rel: row.node.rel, isDir: row.node.kind === 'dir', initial: row.node.name, rootKey: menuRootKey });
 				}
 			},

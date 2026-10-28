@@ -107,22 +107,33 @@ function buildRefCommitMessage(paths: readonly string[]): string {
 }
 
 /**
- * porcelain XY → 行分区：`??` 为未跟踪；含 U 或双向改写（AA/DD）为冲突；
- * 第二列为 '.'（v2）或空格（v1，仅 index 变化）为已暂存；其余为未暂存。
- * 与主进程 parseGitStatusZ 的四分区规则同源，渲染层按行轻量推导。
+ * porcelain XY → 行分区（可双归属，与主进程 parseGitStatusZ 的四分区规则同源）：
+ * - `??` 仅未跟踪；冲突七态（含 U / AA / DD）仅冲突；
+ * - 其余按 X（index）/ Y（worktree）两位独立判定：某位为 v1 空格或 v2 '.' 即该位无变化，
+ *   双位都有变化（如 `MM`/`AM`）同时进「已暂存的更改」与「更改」（与 git 真实状态一致）。
  */
-function sectionOf(xy: string): 'staged' | 'unstaged' | 'conflict' | 'untracked' {
+function sectionsOf(xy: string): Array<'staged' | 'unstaged' | 'conflict' | 'untracked'> {
 	if (xy === '??') {
-		return 'untracked';
+		return ['untracked'];
 	}
 	if (xy.includes('U') || xy === 'AA' || xy === 'DD') {
-		return 'conflict';
+		return ['conflict'];
 	}
-	// v1 无变更列为空格、v2 为 '.'：仅 index 变化判定为已暂存
-	if (xy.length === 2 && (xy[1] === '.' || xy[1] === ' ')) {
-		return 'staged';
+	const out: Array<'staged' | 'unstaged'> = [];
+	const x = xy[0];
+	const y = xy[1];
+	// info v1 无变更列为空格、v2 为 '.'：按位判定（X=索引侧 / Y=工作区侧）
+	if (x !== undefined && x !== ' ' && x !== '.') {
+		out.push('staged');
 	}
-	return 'unstaged';
+	if (y !== undefined && y !== ' ' && y !== '.') {
+		out.push('unstaged');
+	}
+	// info 防御：异常 XY（缺失/全空）归未暂存，保证条目不丢失
+	if (out.length === 0) {
+		out.push('unstaged');
+	}
+	return out;
 }
 
 /**
@@ -185,26 +196,32 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	// 提交按钮禁用：busy / 无变更 / 存在阻断级诊断
 	const commitDisabled = busy || paths.length === 0 || diagnostics.blocked;
 
-	// 四分区列表（与主组/主进程 parseGitStatusZ 同源推导）
+	// 四分区列表（与主组/主进程 parseGitStatusZ 同源推导；双位变更条目同时进已暂存与更改）
 	const sections = useMemo(() => {
 		const conflictRels: string[] = [];
 		const stagedRels: string[] = [];
 		const unstagedRels: string[] = [];
 		const untrackedRels: string[] = [];
 		for (const rel of paths) {
-			const sec = sectionOf(pathStatus[rel]?.xy ?? '?.M');
-			if (sec === 'conflict') {
-				conflictRels.push(rel);
-			} else if (sec === 'staged') {
-				stagedRels.push(rel);
-			} else if (sec === 'untracked') {
-				untrackedRels.push(rel);
-			} else {
-				unstagedRels.push(rel);
+			// info pathStatus 缺失时按未暂存显示（' M' 工作区修改），避免错归已暂存
+			const secs = sectionsOf(pathStatus[rel]?.xy ?? ' M');
+			for (const sec of secs) {
+				if (sec === 'conflict') {
+					conflictRels.push(rel);
+				} else if (sec === 'staged') {
+					stagedRels.push(rel);
+				} else if (sec === 'untracked') {
+					untrackedRels.push(rel);
+				} else {
+					unstagedRels.push(rel);
+				}
 			}
 		}
 		return { conflictRels, stagedRels, unstagedRels, untrackedRels };
 	}, [paths, pathStatus]);
+
+	// info 「更改」分区 = 未暂存 ∪ 未跟踪（取消独立「未跟踪更改」分区）
+	const changesRels = useMemo(() => [...sections.unstagedRels, ...sections.untrackedRels], [sections]);
 
 	/** 行内提交：暂存区为空时先全量暂存（与主组提交流程语义一致）；成功后清空草稿并重置历史浏览态 */
 	const handleCommit = useCallback(
@@ -361,8 +378,16 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			onRowClick: (rel: string, e) => selection.onRowClick(rel, e, groupRef.current),
 			selectedCount: selection.selectedRels.size,
 			// info 批量暂存/取消暂存：按触发行分区裁剪选区，单次批量写（rootKey 透传多根通道）
+			// info 「更改」= 未暂存 ∪ 未跟踪（VS Code 分组语义），批量暂存池随之合并
 			onStageSelected: (section) => {
-				const pool = section === 'staged' ? sections.stagedRels : section === 'unstaged' ? sections.unstagedRels : section === 'untracked' ? sections.untrackedRels : sections.conflictRels;
+				const pool =
+					section === 'staged'
+						? sections.stagedRels
+						: section === 'unstaged'
+							? [...sections.unstagedRels, ...sections.untrackedRels]
+							: section === 'untracked'
+								? sections.untrackedRels
+								: sections.conflictRels;
 				const rels = Array.from(selection.selectedRels).filter((rel) => pool.includes(rel));
 				if (rels.length > 0) {
 					void actions.stageFiles(folder.rootKey, rels);
@@ -397,7 +422,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		pruneSelection(new Set<string>([...sections.conflictRels, ...sections.stagedRels, ...sections.unstagedRels, ...sections.untrackedRels]));
 	}, [pruneSelection, sections]);
 
-	// info 自动定位：目标行所在分区若被折叠则展开
+	// info 自动定位：目标行所在分区若被折叠则展开（未跟踪并入「更改」组，映射 unstaged 折叠键）
 	useEffect(() => {
 		if (!revealRel) {
 			return;
@@ -406,11 +431,9 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			? 'conflict'
 			: sections.stagedRels.includes(revealRel)
 				? 'staged'
-				: sections.unstagedRels.includes(revealRel)
+				: sections.unstagedRels.includes(revealRel) || sections.untrackedRels.includes(revealRel)
 					? 'unstaged'
-					: sections.untrackedRels.includes(revealRel)
-						? 'untracked'
-						: null;
+					: null;
 		if (key) {
 			setCollapsedSections((prev) => (prev[key] ? { ...prev, [key]: false } : prev));
 		}
@@ -715,36 +738,19 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 							) : null}
 						</>
 					) : null}
-					{sections.unstagedRels.length > 0 ? (
+					{changesRels.length > 0 ? (
 						<>
-							{sectionHead('unstaged', t('scm.unstaged'), sections.unstagedRels.length, sectionActions.unstaged)}
+							{sectionHead('unstaged', t('scm.unstaged'), changesRels.length, sectionActions.unstaged)}
 							{!collapsedSections.unstaged ? (
 								<ScmTreeView
-									paths={sections.unstagedRels}
+									paths={changesRels}
 									pathStatus={pathStatus}
 									section="unstaged"
 									actions={rowActions}
 									viewMode={viewMode}
 									sortKey={sortKey}
 									selection={rowSelection}
-									revealRel={revealIn(sections.unstagedRels)}
-								/>
-							) : null}
-						</>
-					) : null}
-					{sections.untrackedRels.length > 0 ? (
-						<>
-							{sectionHead('untracked', t('scm.untracked'), sections.untrackedRels.length, sectionActions.untracked)}
-							{!collapsedSections.untracked ? (
-								<ScmTreeView
-									paths={sections.untrackedRels}
-									pathStatus={pathStatus}
-									section="untracked"
-									actions={rowActions}
-									viewMode={viewMode}
-									sortKey={sortKey}
-									selection={rowSelection}
-									revealRel={revealIn(sections.untrackedRels)}
+									revealRel={revealIn(changesRels)}
 								/>
 							) : null}
 						</>

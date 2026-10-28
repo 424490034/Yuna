@@ -117,6 +117,8 @@ type StreamingSendRuntime = {
 	setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
 	/** 绑定当前消息列表所属线程（乐观追加/错误行落位后补齐，防 currentId 与 messagesThreadId 长期不一致） */
 	setMessagesThreadId: (threadId: string) => void;
+	/** 消息列表归属线程读取 ref（编辑重发按显示列表所属线程定位，防 currentId 错位打到不存在的会话） */
+	messagesThreadIdRef?: MutableRefObject<string | null>;
 	setStreamingThinking: Dispatch<SetStateAction<string>>;
 	clearStreamingToolPreviewNow: () => void;
 	resetLiveAgentBlocks: () => void;
@@ -702,10 +704,12 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 
 		if (rt.resendFromUserIndex !== null) {
 			const resendIdx = rt.resendFromUserIndex;
+			// info 编辑重发按「消息列表归属线程」定位（currentId 与 messagesThreadId 可能错位，如停止新会话后立即切历史编辑）
+			const editThreadId = rt.messagesThreadIdRef?.current ?? targetThreadId;
 			rt.setResendFromUserIndex(null);
 			try {
 				const result = (await rt.shell.invoke('chat:editResend', {
-					threadId: targetThreadId,
+					threadId: editThreadId,
 					visibleIndex: resendIdx,
 					text,
 					parts: partsPayload,
@@ -724,7 +728,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 					if (result?.error !== 'aborted') {
 						rt.flashComposerAttachErr(chatSendErrorMessage(result, rt.t));
 					}
-					void rt.loadMessages(targetThreadId);
+					void rt.loadMessages(editThreadId);
 				} else {
 					void rt.refreshThreads();
 				}
@@ -738,7 +742,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				if (!/abort/i.test(msg)) {
 					rt.flashComposerAttachErr(msg);
 				}
-				void rt.loadMessages(targetThreadId);
+				void rt.loadMessages(editThreadId);
 			}
 			return;
 		}
