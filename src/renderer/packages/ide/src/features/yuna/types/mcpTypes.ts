@@ -34,6 +34,20 @@ export type McpServerConfig = {
 	builtinId?: string;
 	/** server 来源（builtin/manual/imported 等，展示用） */
 	source?: string;
+	/** 宿主扩展：自动批准工具 */
+	autoApproveTools?: string[];
+	/** 宿主扩展：禁用工具 */
+	disabledTools?: string[];
+	/** 宿主扩展：禁用自动批准工具 */
+	disabledAutoApproveTools?: string[];
+	/** 宿主扩展：是否已信任 */
+	isTrusted?: boolean;
+	/** 宿主扩展：排序权重 */
+	sortOrder?: number;
+	/** 宿主扩展：共享给 OpenClaw */
+	shareWithOpenclaw?: boolean;
+	/** 宿主扩展：启用状态别名 */
+	isActive?: boolean;
 };
 
 /** MCP 工具定义（来自 server） */

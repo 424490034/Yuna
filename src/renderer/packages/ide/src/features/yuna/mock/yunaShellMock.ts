@@ -753,6 +753,20 @@ const mapHostServerToIde = (s: HostMcpRecord): HostMcpRecord => ({
   isBuiltin: s.isBuiltin === true,
   builtinId: typeof s.builtinId === 'string' ? s.builtinId : undefined,
   source: typeof s.source === 'string' ? s.source : undefined,
+  // info 宿主扩展字段透传：保存更新与工具开关需要保留宿主已配置状态
+  autoApproveTools: Array.isArray(s.autoApproveTools)
+    ? s.autoApproveTools.map(String)
+    : undefined,
+  disabledTools: Array.isArray(s.disabledTools)
+    ? s.disabledTools.map(String)
+    : undefined,
+  disabledAutoApproveTools: Array.isArray(s.disabledAutoApproveTools)
+    ? s.disabledAutoApproveTools.map(String)
+    : undefined,
+  isTrusted: s.isTrusted === true,
+  sortOrder: typeof s.sortOrder === 'number' ? s.sortOrder : undefined,
+  shareWithOpenclaw: s.shareWithOpenclaw === true,
+  isActive: s.isActive !== false,
 });
 
 /** 宿主运行时信息 → IDE McpServerStatus（tools 透传，resources/prompts 宿主未提供） */

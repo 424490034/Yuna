@@ -70,6 +70,8 @@ const Hint = styled.span`
 interface McpServerFormModalProps {
   open: boolean;
   editServer?: McpServerConfig;
+  // info 提交中（防重复提交）
+  submitting?: boolean;
   onClose: () => void;
   onSubmit: (values: CreateMcpServerParams, serverId?: string) => Promise<void>;
 }
@@ -77,6 +79,7 @@ interface McpServerFormModalProps {
 export const McpServerFormModal: React.FC<McpServerFormModalProps> = ({
   open,
   editServer,
+  submitting = false,
   onClose,
   onSubmit,
 }) => {
@@ -278,8 +281,10 @@ export const McpServerFormModal: React.FC<McpServerFormModalProps> = ({
 
           {/* 底部固定按钮 */}
           <FooterActions>
-            <Button onClick={onClose}>取消</Button>
-            <Button type="primary" htmlType="submit">
+            <Button onClick={onClose} disabled={submitting}>
+              取消
+            </Button>
+            <Button type="primary" htmlType="submit" loading={submitting}>
               {isEdit ? '保存' : '添加'}
             </Button>
           </FooterActions>
