@@ -19,6 +19,33 @@ import { XD_URL_PREFIX, stripXdUrlPrefix } from './ideToolLoadModeCore';
 import { resolveMcpToolAlias } from '../../core/tools/mcp/mcpToolsCore';
 import type { UrlToolTier } from './ideUrlRouterTypes';
 
+/** AI SDK Schema 包装最小面（jsonSchema 字段持真实 wire JSON Schema） */
+interface AiSdkSchemaWrapperLike {
+	/** 真实 wire JSON Schema（可能为惰性求值） */
+	readonly jsonSchema?: unknown;
+}
+
+/**
+ * 解包 AI SDK Schema 包装为裸 JSON Schema（裸 schema 原样返回，解包幂等）。
+ * aiTool 条目的 inputSchema 经 jsonSchema()/asSchema() 包装为 AI SDK Schema
+ * （jsonSchema + validate 双持有）；设备 docs 渲染与 args 校验均以裸 schema
+ * 为准，不解包则渲染退化、校验空转。
+ * @param schema 待解包 schema
+ * @returns 裸 JSON Schema
+ */
+function unwrapWireSchema(schema: unknown): unknown {
+	if (
+		typeof schema === 'object' &&
+		schema !== null &&
+		'jsonSchema' in schema &&
+		('validate' in schema || '_type' in schema)
+	) {
+		const inner = (schema as AiSdkSchemaWrapperLike).jsonSchema;
+		if (typeof inner === 'object' && inner !== null) return inner;
+	}
+	return schema;
+}
+
 /**
  * 设备工具实例（yuna 工具形状的最小面）。
  * 直接调用与设备派发共用同一实例。
@@ -206,7 +233,7 @@ export type DeviceArgsValidation =
  * @returns 校验结果
  */
 export function validateDeviceArgs(schema: unknown, args: Record<string, unknown>): DeviceArgsValidation {
-	const violation = validateAgainstSchema(schema, args, 'args');
+	const violation = validateAgainstSchema(unwrapWireSchema(schema), args, 'args');
 	if (violation) return { ok: false, message: violation };
 	return { ok: true, args };
 }
@@ -217,15 +244,17 @@ export function validateDeviceArgs(schema: unknown, args: Record<string, unknown
  * @returns 声明 `i` 属性时 true
  */
 export function schemaDeclaresIntentField(schema: unknown): boolean {
-	if (typeof schema !== 'object' || schema === null) return false;
-	const node = schema as Record<string, unknown>;
+	const node = unwrapWireSchema(schema);
+	if (typeof node !== 'object' || node === null) return false;
+	const record = node as Record<string, unknown>;
 	// info 直接 properties 命中
-	if (typeof node.properties === 'object' && node.properties !== null && 'i' in (node.properties as object)) {
+	const properties = record.properties;
+	if (typeof properties === 'object' && properties !== null && 'i' in properties) {
 		return true;
 	}
 	// info 联合分支任一命中
 	for (const unionKey of ['anyOf', 'oneOf'] as const) {
-		const variants = node[unionKey];
+		const variants = record[unionKey];
 		if (Array.isArray(variants) && variants.some((variant) => schemaDeclaresIntentField(variant))) return true;
 	}
 	return false;
@@ -239,7 +268,7 @@ export function schemaDeclaresIntentField(schema: unknown): boolean {
  * @returns 文档文本
  */
 function renderDocs(inst: XdevToolInstance, heading = '#', descriptionCap?: number): string {
-	const schema = jsonSchemaToTypeScript(inst.jsonSchema);
+	const schema = jsonSchemaToTypeScript(unwrapWireSchema(inst.jsonSchema));
 	let description = inst.description ?? '';
 	if (descriptionCap !== undefined && description.length > descriptionCap) {
 		description = `${description.slice(0, descriptionCap).trimEnd()}… (full docs: read ${XD_URL_PREFIX}${inst.name})`;
@@ -477,6 +506,8 @@ export function xdevListing(state: XdevState): string {
 		...rows,
 		'',
 		`Read ${XD_URL_PREFIX}<tool> for docs + JSON schema; write the JSON args object to ${XD_URL_PREFIX}<tool> to execute. Active top-level tools accept the same dispatch.`,
+		// info 直调回归收口指引：挂载设备不在顶层工具数组，直调未列出名会失败——经本清单重新发现
+		`If a familiar tool is absent from this turn's top-level tools, it is likely mounted here: read ${XD_URL_PREFIX} to rediscover it, then write ${XD_URL_PREFIX}<tool> to execute.`,
 	].join('\n');
 }
 

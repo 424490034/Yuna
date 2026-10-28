@@ -63,8 +63,9 @@ export type ToolLoadMode = 'essential' | 'discoverable';
 /**
  * essential 内置工具名单（yuna 版核心名单）：这些工具经 adapter 边界注册
  * 且省略 loadMode 时兜底为 essential，防止被静默降级挂载。
- * yuna 现有顶层工具面全量收录（灰度安全：可见性零变化）；MCP（mcp__*）与
- * 未来新增扩展工具默认 discoverable 走 xd:// 挂载。
+ * 分层灰度启动后本名单收敛为 essential 档真源：显式登记 discoverable 的
+ * 内置工具移入 DISCOVERABLE_TOOL_NAMES 档表（两名单不相交，档表优先）。
+ * MCP（mcp__*）与未来新增扩展工具默认 discoverable 走 xd:// 挂载。
  */
 export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	// IDE 五件套 + 内置文件工具（ide 模式接管后同名覆盖）
@@ -73,7 +74,9 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	edit: true,
 	grep: true,
 	glob: true,
-	ast_grep: true,
+	// info IDE 扩展命令面：bash 审批门顶层直调（藏进设备派发会绕过既有权限规则挂点）、think 推理面
+	bash: true,
+	think: true,
 	// DAP 调试（执行类 action 已挂审批门，顶层常驻保证模型直调可达）
 	debug: true,
 	read_file: true,
@@ -133,6 +136,19 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 };
 
 /**
+ * discoverable 内置工具档位表（分层灰度·保守子集先行）：显式登记以 xd://
+ * 设备承载的内置工具，登记即挂载口径真源（声明缺失时优先于 essential 兜底）。
+ * 暂缓候选（debug/lsp/lsp_diagnostics/memory_read）：只读会话模式剥离 write
+ * 传输后设备不可达（plan/ask/debug 模式无设备传输合成），且 lsp 族登记在
+ * plan 提示词与只读子代理白名单、debug 执行类审批门未接入设备档位管线——
+ * 待只读模式设备传输补齐后再行外移。
+ */
+export const DISCOVERABLE_TOOL_NAMES: Record<string, true> = {
+	// 结构化代码搜索：只读检索面，设备档位（read）与审批语义一致
+	ast_grep: true,
+};
+
+/**
  * xdev 挂载激活时必须保持顶层的 discoverable 内置工具（默认豁免名单）：
  * todo 供 todo prelude/prewalk 机器消费、yield 为结构化子代理终止、ask 为用户
  * 交互入口、grep 是 bash 拦截器重定向目标、web_search 被多数模型直接调用
@@ -154,14 +170,16 @@ export const XDEV_KEEP_TOP_LEVEL: Record<string, true> = {
 export const XDEV_TRANSPORT_TOOLS: Record<string, true> = { read: true, write: true };
 
 /**
- * adapter 边界兜底：显式声明的 loadMode 优先；省略时名单内 essential、
- * 其余默认 discoverable（adapter 边界兜底语义）。
+ * adapter 边界兜底：显式声明的 loadMode 优先；省略时 discoverable 档表命中
+ * 即 discoverable（档表为挂载口径真源），其次名单内 essential、其余默认
+ * discoverable（adapter 边界兜底语义）。
  * @param name 工具名
  * @param declared 工具显式声明的分层档位
  * @returns 生效的分层档位
  */
 export function defaultLoadModeForToolName(name: string, declared?: ToolLoadMode): ToolLoadMode {
 	if (declared) return declared;
+	if (name in DISCOVERABLE_TOOL_NAMES) return 'discoverable';
 	return name in ESSENTIAL_TOOL_NAMES ? 'essential' : 'discoverable';
 }
 
