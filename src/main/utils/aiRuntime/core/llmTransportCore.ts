@@ -2,7 +2,7 @@
  * llmTransportCore — LLM 传输可靠性纯核心（洋葱圈 Core 层）
  * 参考 Yuna llmTransportRetry/streamTimeouts：
  * 1. 传输层可重试错误判定 + 指数退避重试（仅建连阶段；流开始后不重试）
- * 2. 流式空闲 watchdog + 可选单轮硬超时（默认不限制）
+ * 2. 流式空闲 watchdog + 单轮硬超时轮级墙钟（缺省 1 小时，0 显式关闭）
  */
 
 // info 重试决策纯核心（错误细分分类 + 差异化退避）
@@ -119,9 +119,11 @@ type FetchLike = (
 /**
  * 解析请求级首包超时（覆盖「发起请求 → 响应头返回」阶段）：
  * env YUNA_API_TIMEOUT_MS（部署级显式覆盖，最高）> env YUNA_AGENT_STREAM_FIRST_CHUNK_MS
- * （首包终止同源，0 显式关闭）> 缺省首事件预算同口径（300s 下限与空闲预算取大）。
+ * （正值同源收窄；0 只关闭流首包看门狗，不关闭本预算）> 缺省首事件预算同口径
+ * （300s 下限与空闲预算取大）。
  * info 与流首事件看门狗同口径：首包等待属于「零字节挂死」同链路阶段，
- * 预算不短于空闲预算——首 token 合法地慢于后续事件间隔
+ * 预算不短于空闲预算——首 token 合法地慢于后续事件间隔；
+ * info 0/非法值不产生裸奔：请求级预算独立兜底，SDK 缺省超时语义保持生效
  */
 export function resolveHeadersTimeoutMs(): number {
   const apiTimeout = toPositiveMs(process.env.YUNA_API_TIMEOUT_MS);
@@ -131,16 +133,18 @@ export function resolveHeadersTimeoutMs(): number {
   const firstChunkRaw = process.env.YUNA_AGENT_STREAM_FIRST_CHUNK_MS;
   if (firstChunkRaw !== undefined) {
     const parsed = parseInt(firstChunkRaw, 10);
-    if (Number.isFinite(parsed)) {
-      return Math.max(0, parsed);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
     }
+    // info 0/负值显式关闭的是流首包看门狗；请求级首包超时独立推导，仍按缺省预算兜底
   }
   return Math.max(DEFAULT_FIRST_EVENT_TIMEOUT_MS, resolveStreamTimeoutConfig().idleMs);
 }
 
 /**
  * fetch 响应头超时包装：仅覆盖「发起请求 → 响应头到达」窗口，fetch resolve 后立即解除，
- * body 流读取不受影响（SDK client timeout 语义）；预算 ≤0（显式关闭）时直通不装定时器。
+ * body 流读取不受影响（SDK client timeout 语义）；预算解析层恒为正值（0 不产生裸奔），
+ * ≤0 防御分支仅兜底直通。
  * 超时错误消息含 timeout 关键词 → 命中 isRetryableTransportError 与 classifyStreamError 可重试分类；
  * 外部 signal 中止时保持原始 AbortError 语义（不误报超时）
  */
@@ -181,7 +185,7 @@ export type StreamTimeoutConfig = {
   idleMs: number;
   /** 是否启用空闲 watchdog */
   idleWatchdogEnabled: boolean;
-  /** 单轮硬超时（默认 0=不限制；>0 才启用，纯墙钟末级兜底且不早于 idle） */
+  /** 单轮硬超时（缺省 1h 轮级墙钟；0 显式关闭，>0 才装载，纯墙钟末级兜底且不早于 idle） */
   hardMs: number;
   /**
    * 首包预警（默认 120s；0=关闭）：流建立后首个 chunk（含 thinking 增量）未到达时打预警日志，
@@ -241,14 +245,17 @@ export function resolveStreamTimeoutConfig(
     idleWatchdogEnabled,
     firstChunkWarnMs,
     firstChunkMs,
-    // info 默认不设整轮硬上限（0=不限制）；启用时不得早于 idle，避免临界抖动
+    // info 整轮硬上限缺省 1h 轮级墙钟（0 显式关闭）；启用时不得早于 idle，避免临界抖动
     hardMs: hardRaw > 0 ? Math.max(hardRaw, idleMs) : 0,
   };
 }
 
+/** 单轮硬超时缺省值（1 小时轮级墙钟末级兜底；重试不延长调用方时限，env/设置域可覆盖，0 显式关闭） */
+export const DEFAULT_ROUND_HARD_TIMEOUT_MS = 3_600_000;
+
 /**
- * 解析单轮硬超时（毫秒）：0 或非法值表示不限制（主轮默认不设整轮上限）。
- * 优先级：env（YUNA_AGENT_ROUND_HARD_MS，0 显式关闭）> 设置域 roundHardTimeoutMs > 默认 0。
+ * 解析单轮硬超时（毫秒）：轮级墙钟末级兜底，缺省 1 小时（0 显式关闭，非法值回落）。
+ * 优先级：env（YUNA_AGENT_ROUND_HARD_MS，0 显式关闭）> 设置域 roundHardTimeoutMs > 缺省 3_600_000。
  */
 export function resolveRoundHardTimeoutMs(
   settings?: Record<string, unknown>,
@@ -264,7 +271,7 @@ export function resolveRoundHardTimeoutMs(
   if (typeof setting === 'number' && Number.isFinite(setting) && setting >= 0) {
     return setting;
   }
-  return 0;
+  return DEFAULT_ROUND_HARD_TIMEOUT_MS;
 }
 
 /**
@@ -472,7 +479,7 @@ export function createStreamTimeoutManager(
       resetIdle();
       // info 首包看门狗装载（firstChunkMs<=0 关闭；首 chunk 到达时在 onChunk 解除）
       armFirstChunk();
-      // info 硬上限默认不启用（0=不限制），仅在 >0 时装载（纯墙钟，不受 pause 影响）
+      // info 硬上限缺省 1h 轮级墙钟（0 显式关闭），仅在 >0 时装载（纯墙钟，不受 pause 影响）
       if (config.hardMs > 0) {
         armHard();
       }

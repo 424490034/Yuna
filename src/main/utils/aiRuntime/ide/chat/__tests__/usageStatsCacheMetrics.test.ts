@@ -29,6 +29,24 @@ describe('aggregateThreadCacheMetrics', () => {
     expect(metrics.hitRate).toBeNull();
   });
 
+  it('turn-error 事件不计入缓存效果指标（失败轮遥测非完整轮次样本）', () => {
+    const events: IdeUsageEvent[] = [
+      { at: 1, modelId: 'm', threadId: 'a', input: 1000, cacheRead: 800 },
+      {
+        at: 2,
+        modelId: 'm',
+        threadId: 'a',
+        purpose: 'turn-error',
+        input: 500,
+        cacheRead: 400,
+      },
+    ];
+    const metrics = aggregateThreadCacheMetrics(events, 'a');
+    expect(metrics.turns).toBe(1);
+    expect(metrics.inputTokens).toBe(1000);
+    expect(metrics.cacheReadTokens).toBe(800);
+  });
+
   it('无匹配线程返回空指标', () => {
     const metrics = aggregateThreadCacheMetrics([{ at: 1, modelId: 'm', threadId: 'a', input: 10 }], 'z');
     expect(metrics.turns).toBe(0);

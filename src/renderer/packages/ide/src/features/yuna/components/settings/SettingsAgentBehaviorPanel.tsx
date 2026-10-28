@@ -33,6 +33,9 @@ type AgentBehaviorState = {
 /** 自定义人设生效下限（与主进程 CUSTOM_PERSONA_MIN_CHARS 一致） */
 const CUSTOM_PERSONA_MIN_CHARS = 10;
 
+/** 单轮硬超时未设置时的展示缺省（1 小时，与主进程 DEFAULT_ROUND_HARD_TIMEOUT_MS 同源语义） */
+const DEFAULT_ROUND_HARD_TIMEOUT_OPTION = 3_600_000;
+
 function newToolPermRuleId(): string {
 	return globalThis.crypto?.randomUUID?.() ?? `tpr-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
@@ -187,7 +190,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 		[t]
 	);
 
-	/** 单轮硬超时档位（0=不限制；纯墙钟末级兜底，超出即中止本轮） */
+	/** 单轮硬超时档位（0=不限制；缺省 1h 轮级墙钟末级兜底，超出即中止本轮） */
 	const roundHardTimeoutOptions = useMemo(() => {
 		const base = [
 			{ value: '0', label: t('agentSettings.roundHardTimeoutUnlimited') },
@@ -196,7 +199,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 			{ value: '7200000', label: t('agentSettings.roundHardTimeout2h') },
 		];
 		// info 外部配置写入的非档位值补进选项，保证显示可回选
-		return withCurrentNumericOption(base, String(v.roundHardTimeoutMs ?? 0));
+		return withCurrentNumericOption(base, String(v.roundHardTimeoutMs ?? DEFAULT_ROUND_HARD_TIMEOUT_OPTION));
 	}, [t, v.roundHardTimeoutMs]);
 
 	/** 单轮最大工具步数档位（0=不限制；未设置=默认 50，与主进程 resolveAgentMaxStepsFromRaw 语义一致） */
@@ -576,7 +579,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						}}
 					/>
 				</div>
-				{/* info 单轮硬超时：整轮墙钟末级兜底（默认不限制）；长任务被中途掐断时可放宽或关闭 */}
+				{/* info 单轮硬超时：整轮墙钟末级兜底（缺省 1h，0=不限制）；长任务被中途掐断时可放宽或关闭 */}
 				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
 					<span>{t('agentSettings.roundHardTimeoutLabel')}</span>
 					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
@@ -584,7 +587,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 					</p>
 					<VoidSelect
 						ariaLabel={t('agentSettings.roundHardTimeoutLabel')}
-						value={String(v.roundHardTimeoutMs ?? 0)}
+						value={String(v.roundHardTimeoutMs ?? DEFAULT_ROUND_HARD_TIMEOUT_OPTION)}
 						onChange={(next) => patch({ roundHardTimeoutMs: Number(next) })}
 						options={roundHardTimeoutOptions}
 					/>

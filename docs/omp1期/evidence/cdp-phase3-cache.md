@@ -49,7 +49,16 @@
 
 **实测新证据**：多步工具链 8 次 doStream 串行 57s 无停滞且 compReuse=hit 全程保持；并发双线程事件按 threadId 隔离零串线；长输出 4296 字追问精确回看第三章标题；快速连续中止×3 全部干净收敛（中止对账兜底真实生效）；idle/first-event timeout 全场景 0 次。
 
-**备案（4 项，未修复）**：重试乘法有界但无轮级墙钟（最坏 ~8h 空转，建议轮级 30-60min 墙钟）；FIRST_CHUNK_MS=0 双关连带关 headers timeout（建议解耦）；失败轮 usage 少计（catch 静默）；轮内压缩耗时计入 idle 预算（上沿连坐，监控）。CDP 观测新发现：新线程首轮 compReuse=miss:slot-miss（217KB 系统提示每线程首建，槽位缓存策略有优化空间）。
+**备案 4 项（已全部修复，2026-10-28 第二轮，`a51a57a1`+`cccd43bb`，验收 PASS）**：
+
+| # | 备案隐患 | omp 语义 | 修复 |
+| --- | --- | --- | --- |
+| R1 | 重试乘法无轮级墙钟（最坏 ~8h 空转） | 重试不延长调用方时限（hint 设置时 SDK 重试归零） | roundHardTimeoutMs 缺省 0→**1h**（armHard 纯墙钟，hardMs≥idle 抬升；env/设置域/0 关闭保留） |
+| R2 | FIRST_CHUNK_MS=0 双关连带关 headers timeout | env=0 关「看门狗」，请求级超时独立推导（SDK 缺省仍生效） | headers timeout 恒 max(300s, idle) 兜底，0 仅关流首包看门狗；YUNA_API_TIMEOUT_MS 优先不变 |
+| R3 | 失败轮 usage 静默丢失 | a9ff7cbdb3：中止 attempt 携带 partial usage 照常入账（全零兜底） | onStepFinish 实时累计 → recordTurnErrorUsage（purpose='turn-error'，recorded 防双计）接线 12 处收尾点；缓存聚合排除不污染 cacheRate |
+| R4 | 轮内压缩计入主流 idle 预算（上沿连坐） | 每请求独立流看门狗 | 轮内压缩 pause/resume try/finally 包裹（工具挂钟 30min 兜底；/compact 手动命令有运行中守卫独立作用域） |
+
+**CDP 观测新发现**：新线程首轮 compReuse=miss:slot-miss（217KB 系统提示每线程首建，槽位缓存策略有优化空间——未立项）。
 
 ## 原 T1-T3 备案
 

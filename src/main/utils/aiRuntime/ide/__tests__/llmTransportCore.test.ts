@@ -1,6 +1,7 @@
 // src/main/utils/aiRuntime/ide/__tests__/llmTransportCore.test.ts
 import {
   createStreamTimeoutManager,
+  DEFAULT_ROUND_HARD_TIMEOUT_MS,
   resolveRoundHardTimeoutMs,
   isRetryableTransportError,
   resolveStreamTimeoutConfig,
@@ -47,7 +48,7 @@ describe('toPositiveMs', () => {
 });
 
 describe('resolveStreamTimeoutConfig', () => {
-  it('无 env 无设置时使用默认值（idle 900s / hard 0=不限制 / watchdog 开）', () => {
+  it('无 env 无设置时使用默认值（idle 900s / hard 缺省 1h / watchdog 开）', () => {
     withEnv(
       {
         YUNA_AGENT_STREAM_IDLE_MS: undefined,
@@ -57,7 +58,7 @@ describe('resolveStreamTimeoutConfig', () => {
       () => {
         const config = resolveStreamTimeoutConfig();
         expect(config.idleMs).toBe(900_000);
-        expect(config.hardMs).toBe(0);
+        expect(config.hardMs).toBe(DEFAULT_ROUND_HARD_TIMEOUT_MS);
         expect(config.idleWatchdogEnabled).toBe(true);
       },
     );
@@ -140,7 +141,20 @@ describe('resolveStreamTimeoutConfig', () => {
       () => {
         const config = resolveStreamTimeoutConfig({ streamIdleTimeoutMs: -5, roundHardTimeoutMs: 'abc' });
         expect(config.idleMs).toBe(900_000);
-        expect(config.hardMs).toBe(0);
+        expect(config.hardMs).toBe(DEFAULT_ROUND_HARD_TIMEOUT_MS);
+      },
+    );
+  });
+
+  it('设置域 0 显式关闭轮级墙钟', () => {
+    withEnv(
+      {
+        YUNA_AGENT_STREAM_IDLE_MS: undefined,
+        YUNA_AGENT_ROUND_HARD_MS: undefined,
+        YUNA_AGENT_STREAM_WATCHDOG: undefined,
+      },
+      () => {
+        expect(resolveStreamTimeoutConfig({ roundHardTimeoutMs: 0 }).hardMs).toBe(0);
       },
     );
   });
@@ -239,11 +253,11 @@ describe('resolveSubStreamIdleTimeoutMs', () => {
 });
 
 describe('resolveRoundHardTimeoutMs', () => {
-  it('缺省/非法值默认 0（不限制）', () => {
+  it('缺省/非法值默认 1h 轮级墙钟', () => {
     withEnv({ YUNA_AGENT_ROUND_HARD_MS: undefined }, () => {
-      expect(resolveRoundHardTimeoutMs()).toBe(0);
-      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: 'abc' })).toBe(0);
-      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: -1 })).toBe(0);
+      expect(resolveRoundHardTimeoutMs()).toBe(3_600_000);
+      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: 'abc' })).toBe(3_600_000);
+      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: -1 })).toBe(3_600_000);
     });
   });
 
@@ -260,6 +274,12 @@ describe('resolveRoundHardTimeoutMs', () => {
     });
     withEnv({ YUNA_AGENT_ROUND_HARD_MS: '0' }, () => {
       expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: 300_000 })).toBe(0);
+    });
+  });
+
+  it('env 非法值回落设置域', () => {
+    withEnv({ YUNA_AGENT_ROUND_HARD_MS: 'abc' }, () => {
+      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: 300_000 })).toBe(300_000);
     });
   });
 });

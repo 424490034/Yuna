@@ -56,7 +56,8 @@ import {
 // 行为档位（persona / delegationBias）读取，设置切片归一守卫
 import { readAgentBehavior } from '../prompts/agentBehaviorCore';
 import { collectStreamResult } from '../../core/streamCollector';
-import { extractStepUsage } from '../../core/usageObserver';
+// info 步级 usage 提取 + 轮级累计（失败/中止轮落账源）
+import { extractStepUsage, mergeUsage, type AccumulatedUsage } from '../../core/usageObserver';
 // info 思考回放护栏观测：轮首快照、轮尾按增量汇总（静默降级可观测）
 import { diffThinkingReplayGuardStats, getThinkingReplayGuardStats } from '../../core/thinkingReplayGuard';
 // info provider usage 回流：实测输入 token 校准本地估算
@@ -14311,6 +14312,41 @@ export async function runIdeChatTurn(
     }
   };
 
+  // info 失败/中止轮 usage 落账源：onStepFinish 实时累计的步级用量。
+  // info 轮次失败/中止时 steps promise 可能 reject（成功路径的 steps 求和不可用），
+  // info 该结构是失败路径唯一可用的已入账口径；无任何步级用量时以全 0 结构落账兜底
+  let turnErrorUsage: AccumulatedUsage = {
+    inputTokens: 0,
+    outputTokens: 0,
+    totalTokens: 0,
+    cachedTokens: 0,
+    cachedWriteTokens: 0,
+    reasoningTokens: 0,
+  };
+  // info 防双计标志：多失败收尾路径（错误轮/中止分支/catch）共享一次落账
+  let turnErrorUsageRecorded = false;
+  /**
+   * 失败/中止轮 usage 落账（purpose=turn-error）：已累计步级用量照常入账（全零也落），
+   * 防该轮已消耗 token 因 steps reject 被静默吞掉；与成功路径 purpose=turn 互斥不双计
+   */
+  const recordTurnErrorUsage = (): void => {
+    if (turnErrorUsageRecorded) {
+      return;
+    }
+    turnErrorUsageRecorded = true;
+    recordUsageEvent({
+      at: Date.now(),
+      modelId: resolution.config.modelId,
+      threadId,
+      purpose: 'turn-error',
+      input: turnErrorUsage.inputTokens,
+      output: turnErrorUsage.outputTokens,
+      cacheRead: turnErrorUsage.cachedTokens,
+      cacheWrite: turnErrorUsage.cachedWriteTokens,
+      mode: options.mode ?? 'agent',
+    });
+  };
+
   try {
     // info 三级压缩：估算超限 → 预算裁剪 → 仍超限且允许摘要时 LLM 生成摘要替换 → 兜底丢最旧
     // info 只作用于发往模型副本，落库原文不变（纯函数不修改输入数组）
@@ -15370,21 +15406,30 @@ export async function runIdeChatTurn(
                         .map((part) => (part as { text?: string }).text ?? '')
                         .join('\n'),
               }));
-            const compactedSegment = await compactHistoryForModelSend(
-              segment,
-              summaryConfig,
-              contextWindowTokens,
-              undefined,
-              controller.signal,
-              maxOutputTokens,
-              true,
-              undefined,
-              {
-                // info 原生压缩前缀与 live 请求同源（system / tools 取自本轮实际装配）
-                ...(midTurnCompactionSystem ? { system: midTurnCompactionSystem } : {}),
-                tools: toAnthropicCompactionTools(sendTools),
-              },
-            );
+            // info 轮内压缩是独立 LLM 请求：期间挂起主流 idle 看门狗（每请求独立预算，
+            // info 不与主流共享上沿防连坐中止）；工具看门狗 30min 挂钟照常兜底；
+            // info 完成/异常即恢复，防压缩后主流看门狗永久挂起
+            timeoutManager.pause();
+            let compactedSegment: Awaited<ReturnType<typeof compactHistoryForModelSend>>;
+            try {
+              compactedSegment = await compactHistoryForModelSend(
+                segment,
+                summaryConfig,
+                contextWindowTokens,
+                undefined,
+                controller.signal,
+                maxOutputTokens,
+                true,
+                undefined,
+                {
+                  // info 原生压缩前缀与 live 请求同源（system / tools 取自本轮实际装配）
+                  ...(midTurnCompactionSystem ? { system: midTurnCompactionSystem } : {}),
+                  tools: toAnthropicCompactionTools(sendTools),
+                },
+              );
+            } finally {
+              timeoutManager.resume();
+            }
             const segmentSummary =
               compactedSegment.lastSummary ||
               compactedSegment.items.map((item) => item.content).join('\n\n');
@@ -15576,6 +15621,10 @@ export async function runIdeChatTurn(
             measuredTokens: stepUsage.inputTokens,
             messageCount: contextEntries.length,
           });
+        }
+        // info 失败/中止轮落账源实时累计：每步已入账用量即刻并入（steps reject 时仍可读）
+        if (stepUsage) {
+          turnErrorUsage = mergeUsage(turnErrorUsage, stepUsage);
         }
         if (goalRuntimeForTurn) {
           accumulateGoalStepUsage(threadId, step);
@@ -16099,6 +16148,8 @@ export async function runIdeChatTurn(
             suggestions: failureAttribution.suggestions,
             ...(hasNonce ? { streamNonce } : {}),
           });
+          // info 失败轮已消耗 token 照常入账（purpose=turn-error，防静默丢账）
+          recordTurnErrorUsage();
           onSettled?.('failed', turnBuilder.flattenText());
           return;
         }
@@ -16458,6 +16509,8 @@ export async function runIdeChatTurn(
             ...(evt.detail ? { detail: evt.detail } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
+          // info 失败轮已消耗 token 照常入账（purpose=turn-error，防静默丢账）
+          recordTurnErrorUsage();
           onSettled?.('failed', turnBuilder.flattenText());
           return;
         }
@@ -16626,6 +16679,8 @@ export async function runIdeChatTurn(
             ...(evt.detail ? { detail: evt.detail } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
+          // info 失败轮已消耗 token 照常入账（purpose=turn-error，防静默丢账）
+          recordTurnErrorUsage();
           onSettled?.('failed', turnBuilder.flattenText());
           return;
         }
@@ -16787,6 +16842,8 @@ export async function runIdeChatTurn(
             message: contErrMessage,
             ...(hasNonce ? { streamNonce } : {}),
           });
+          // info 失败轮已消耗 token 照常入账（purpose=turn-error，防静默丢账）
+          recordTurnErrorUsage();
           onSettled?.('failed', turnBuilder.flattenText());
           return;
         }
@@ -16935,6 +16992,8 @@ export async function runIdeChatTurn(
             message: salvageErrMessage,
             ...(hasNonce ? { streamNonce } : {}),
           });
+          // info 失败轮已消耗 token 照常入账（purpose=turn-error，防静默丢账）
+          recordTurnErrorUsage();
           onSettled?.('failed', turnBuilder.flattenText());
           return;
         }
@@ -17066,6 +17125,8 @@ export async function runIdeChatTurn(
           recordGatewayZeroByteTimeout(resolution.config.baseUrl);
         }
       }
+      // info 中止/失败轮已消耗 token 照常入账（purpose=turn-error，防静默丢账）
+      recordTurnErrorUsage();
       try {
         onSettled?.(abortStatus, turnBuilder.flattenText());
       } catch {
@@ -17633,6 +17694,8 @@ export async function runIdeChatTurn(
           ...(hasNonce ? { streamNonce } : {}),
         });
       }
+      // info 中止/失败轮已消耗 token 照常入账（purpose=turn-error，防静默丢账）
+      recordTurnErrorUsage();
       try {
         onSettled?.(abortThrowStatus, turnBuilder.flattenText());
       } catch {
@@ -17655,6 +17718,8 @@ export async function runIdeChatTurn(
         message: mediaLimitMessage,
         ...(hasNonce ? { streamNonce } : {}),
       });
+      // info 失败轮已消耗 token 照常入账（purpose=turn-error，防静默丢账）
+      recordTurnErrorUsage();
       onSettled?.('failed', turnBuilder.flattenText());
       return;
     }
@@ -17702,9 +17767,13 @@ export async function runIdeChatTurn(
             text: '',
             ...(hasNonce ? { streamNonce } : {}),
           });
+          // info 失败 attempt 已消耗 token 照常入账（purpose=turn-error，防静默丢账）
+          recordTurnErrorUsage();
           onSettled?.('aborted', '');
           return;
         }
+        // info 失败 attempt 已消耗 token 照常入账（purpose=turn-error），重跑轮独立记账不双计
+        recordTurnErrorUsage();
         return runIdeChatTurn({ ...options, autoRetryAttempt: autoRetryAttempt + 1 });
       }
     }
@@ -17862,6 +17931,8 @@ export async function runIdeChatTurn(
           attempt: fallbackAttempt + 1,
           ...(hasNonce ? { streamNonce } : {}),
         });
+        // info 失败 attempt 已消耗 token 照常入账（purpose=turn-error），回退轮独立记账不双计
+        recordTurnErrorUsage();
         return runIdeChatTurn({
           ...options,
           modelId: nextModelId,
@@ -17893,6 +17964,8 @@ export async function runIdeChatTurn(
       ...(errorDesc.detail ? { detail: errorDesc.detail } : {}),
       ...(hasNonce ? { streamNonce } : {}),
     });
+    // info 失败轮已消耗 token 照常入账（purpose=turn-error，防静默丢账）
+    recordTurnErrorUsage();
     onSettled?.('failed', turnBuilder.flattenText());
     // info 失败轮同样清残留主轮门（与完成轮同款终态语义，防死审批卡残留）
     abortMainThreadWaitersForThread(threadId);
