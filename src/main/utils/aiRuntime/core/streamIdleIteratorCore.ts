@@ -8,6 +8,9 @@
  * 预算，而不是中止——静默属于我方而非 provider。终态宽限见 streamTerminalGraceCore。
  */
 
+/** 首事件预算缺省下限（ms）：首 token 合法地慢于后续事件间隔，预算不短于空闲预算 */
+export const DEFAULT_FIRST_EVENT_TIMEOUT_MS = 300_000;
+
 /** 消费者侧本地工作源 */
 export interface LocalWorkSource {
   // info 是否有未结算的本地工作
@@ -36,6 +39,20 @@ export interface IdleTimeoutIteratorOptions<TItem> {
   onIdle?: () => void;
   // info 首事件超时回调
   onFirstItemTimeout?: () => void;
+}
+
+// info 解析首事件预算：显式值优先（0 关闭）；缺省取 300s 下限与空闲预算的较大值；空闲关闭时同步关闭
+export function resolveFirstEventTimeoutMs(
+  explicit: number | undefined,
+  idleTimeoutMs: number | undefined,
+): number {
+  if (explicit !== undefined) {
+    return explicit;
+  }
+  if (idleTimeoutMs === undefined || idleTimeoutMs <= 0) {
+    return 0;
+  }
+  return Math.max(DEFAULT_FIRST_EVENT_TIMEOUT_MS, idleTimeoutMs);
 }
 
 /** 流停滞错误（超时中止） */
@@ -88,7 +105,8 @@ export async function* iterateWithIdleTimeout<TItem>(
 ): AsyncGenerator<TItem> {
   const iterator = iterable[Symbol.asyncIterator]();
   const idleMs = options.idleTimeoutMs;
-  const firstMs = options.firstItemTimeoutMs ?? idleMs;
+  // info 首事件预算缺省取 300s 下限与空闲预算的较大值：从未产出任何 chunk 的流按首事件预算判决而非等满空闲
+  const firstMs = options.firstItemTimeoutMs ?? resolveFirstEventTimeoutMs(undefined, idleMs);
   const abortSignal = options.abortSignal;
   let firstItemDeadline = firstMs !== undefined && firstMs > 0 ? Date.now() + firstMs : undefined;
   let lastProgressAt = Date.now();

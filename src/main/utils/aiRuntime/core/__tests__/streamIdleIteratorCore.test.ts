@@ -5,6 +5,7 @@
 import {
   StreamStallError,
   iterateWithIdleTimeout,
+  resolveFirstEventTimeoutMs,
   type LocalWorkSource,
 } from '../streamIdleIteratorCore';
 import { iterateWithTerminalGrace } from '../streamTerminalGraceCore';
@@ -28,7 +29,12 @@ async function* silent<TItem>(): AsyncGenerator<TItem> {
 
 describe('iterateWithIdleTimeout', () => {
   it('空闲超时抛出 StreamStallError', async () => {
-    const generator = iterateWithIdleTimeout(silent<number>(), { idleTimeoutMs: 30, errorMessage: 'idle' });
+    const generator = iterateWithIdleTimeout(silent<number>(), {
+      idleTimeoutMs: 30,
+      errorMessage: 'idle',
+      // info 显式首事件预算避免空流被缺省 300s 下限接管（缺省语义由专项用例覆盖）
+      firstItemTimeoutMs: 30,
+    });
     await expect(drain(generator)).rejects.toThrow(StreamStallError);
   });
 
@@ -55,6 +61,8 @@ describe('iterateWithIdleTimeout', () => {
     const generator = iterateWithIdleTimeout(keepalive(), {
       idleTimeoutMs: 40,
       errorMessage: 'idle',
+      // info keepalive 持续产出但不算进度：首事件预算显式收紧到 40ms 加速判决
+      firstItemTimeoutMs: 40,
       isProgressItem: (item) => item.progress,
     });
     await expect(drain(generator)).rejects.toThrow(StreamStallError);
@@ -80,6 +88,8 @@ describe('iterateWithIdleTimeout', () => {
     const generator = iterateWithIdleTimeout(silent<number>(), {
       idleTimeoutMs: 30,
       errorMessage: 'idle',
+      // info 显式首事件预算避免空流被缺省 300s 下限接管（滑移语义与缺省无关）
+      firstItemTimeoutMs: 30,
       localWork,
     });
     const running = drain(generator);
@@ -99,6 +109,54 @@ describe('iterateWithIdleTimeout', () => {
     const running = drain(generator);
     setTimeout(() => controller.abort(new Error('user abort')), 10);
     await expect(running).rejects.toThrow('user abort');
+  });
+
+  it('缺省首事件预算不短于 300s 下限：空流不按 idle 提前判决', async () => {
+    // info 空闲 5s、未显式传首事件超时：空流判决应取缺省首事件预算（max(300s, idle)）而非 5s
+    jest.useFakeTimers();
+    try {
+      const generator = iterateWithIdleTimeout(silent<number>(), { idleTimeoutMs: 5000, errorMessage: 'idle' });
+      const running = drain(generator);
+      let settled = false;
+      running.catch(() => {}).finally(() => {
+        settled = true;
+      });
+      // info 空闲预算（5s）已过：空流尚未判决（首事件预算接管）
+      await jest.advanceTimersByTimeAsync(6000);
+      expect(settled).toBe(false);
+      // info 首事件预算（300s 下限）到点：空流判决中止
+      await jest.advanceTimersByTimeAsync(300_000);
+      await expect(running).rejects.toThrow(StreamStallError);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('已产出流切换空闲判决（首事件预算不再作用）', async () => {
+    // info 首项产出后进入空闲看门狗（40ms），首事件预算（1000ms）不再兜底
+    async function* oneThenSilent(): AsyncGenerator<number> {
+      yield 1;
+      await new Promise<void>(() => {});
+    }
+    const generator = iterateWithIdleTimeout(oneThenSilent(), {
+      idleTimeoutMs: 40,
+      firstItemTimeoutMs: 1000,
+      errorMessage: 'idle',
+    });
+    await expect(drain(generator)).rejects.toThrow('idle');
+  });
+});
+
+describe('resolveFirstEventTimeoutMs', () => {
+  it('缺省取 300s 下限与空闲预算的较大值', () => {
+    expect(resolveFirstEventTimeoutMs(undefined, 900_000)).toBe(900_000);
+    expect(resolveFirstEventTimeoutMs(undefined, 120_000)).toBe(300_000);
+  });
+
+  it('显式值优先（含 0 关闭）；空闲关闭同步关闭', () => {
+    expect(resolveFirstEventTimeoutMs(50, 900_000)).toBe(50);
+    expect(resolveFirstEventTimeoutMs(0, 900_000)).toBe(0);
+    expect(resolveFirstEventTimeoutMs(undefined, 0)).toBe(0);
   });
 });
 
