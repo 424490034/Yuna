@@ -1,10 +1,12 @@
 /**
- * autoThinkingCore 测试 — 分类提示词构建、响应解析与档位映射
+ * autoThinkingCore 测试 — 分类提示词构建、响应解析与档位映射、判官拒答回退
  */
 import {
   buildAutoThinkingClassifierPrompt,
   parseAutoThinkingDifficulty,
   resolveAutoThinkingLevel,
+  isAutoThinkingRefusal,
+  AutoThinkingRefusalError,
   AUTO_THINKING_CLASSIFIER_SYSTEM_PROMPT,
   AUTO_THINKING_INPUT_MAX_CHARS,
   AUTO_THINKING_FALLBACK_LEVEL,
@@ -43,9 +45,40 @@ describe('parseAutoThinkingDifficulty', () => {
     expect(parseAutoThinkingDifficulty('这个问题很复杂')).toBe('high');
   });
 
-  it('无法解析回退 medium', () => {
-    expect(parseAutoThinkingDifficulty('无法判断该请求')).toBe('medium');
+  it('非档位非拒绝输出回退 medium', () => {
+    expect(parseAutoThinkingDifficulty('MODERATE')).toBe('medium');
     expect(parseAutoThinkingDifficulty('')).toBe('medium');
+  });
+});
+
+describe('判官拒答识别（isAutoThinkingRefusal / parse → refusal）', () => {
+  it('英文拒绝话术识别为拒答', () => {
+    expect(parseAutoThinkingDifficulty('I cannot classify this request.')).toBe('refusal');
+    expect(parseAutoThinkingDifficulty("I'm unable to help with that.")).toBe('refusal');
+    expect(parseAutoThinkingDifficulty('I must refuse to answer this.')).toBe('refusal');
+    expect(parseAutoThinkingDifficulty('Sorry, I cannot assist.')).toBe('refusal');
+  });
+
+  it('中文拒绝话术识别为拒答', () => {
+    expect(parseAutoThinkingDifficulty('无法判断该请求')).toBe('refusal');
+    expect(parseAutoThinkingDifficulty('抱歉，我无法完成该分类')).toBe('refusal');
+    expect(parseAutoThinkingDifficulty('我不能处理这个内容')).toBe('refusal');
+  });
+
+  it('含档位词的响应优先按档位解析，不误判为拒答', () => {
+    expect(parseAutoThinkingDifficulty('low（无法再细分了）')).toBe('low');
+    expect(parseAutoThinkingDifficulty('medium，这个请求并不无法处理')).toBe('medium');
+    expect(parseAutoThinkingDifficulty('low')).toBe('low');
+    expect(parseAutoThinkingDifficulty('难度低，简单')).toBe('low');
+  });
+
+  it('空响应不算拒答（宿主在解析前已按空响应处理）', () => {
+    expect(isAutoThinkingRefusal('')).toBe(false);
+  });
+
+  it('非档位非拒绝输出不算拒答（保持 medium 回退现状）', () => {
+    expect(isAutoThinkingRefusal('MODERATE')).toBe(false);
+    expect(isAutoThinkingRefusal('这是一个请求')).toBe(false);
   });
 });
 
@@ -56,7 +89,58 @@ describe('resolveAutoThinkingLevel', () => {
     expect(resolveAutoThinkingLevel('high')).toBe('high');
   });
 
+  it('refusal 不是档位答案：抛出拒答错误交宿主回退', () => {
+    expect(() => resolveAutoThinkingLevel('refusal')).toThrow(AutoThinkingRefusalError);
+  });
+
   it('失败回退档位为 high（保持既有缺省行为）', () => {
     expect(AUTO_THINKING_FALLBACK_LEVEL).toBe('high');
+  });
+});
+
+describe('判官拒答回退编排（复刻宿主候选链语义：judge → 回退候选 → high 兜底）', () => {
+  /** 宿主候选链判定编排（与 ide 聊天侧逐候选 try/catch/continue 结构一致） */
+  const runHostLikeLoop = async (outputs: string[]): Promise<{ level: string; calls: number }> => {
+    let calls = 0;
+    let level: 'low' | 'medium' | 'high' = 'high';
+    // info 候选链上限 2（judge 角色模型 + 会话模型），每个候选仅判定一次
+    for (let i = 0; i < 2; i++) {
+      try {
+        calls += 1;
+        level = resolveAutoThinkingLevel(parseAutoThinkingDifficulty(outputs[i] ?? ''));
+        break;
+      } catch (err) {
+        // info 非拒答错误照常上抛；拒答错误换下一候选重试一次
+        if (!(err instanceof AutoThinkingRefusalError)) {
+          throw err;
+        }
+        continue;
+      }
+    }
+    return { level, calls };
+  };
+
+  it('judge 拒答 → 回退候选成功 → 采用回退结果', async () => {
+    const { level, calls } = await runHostLikeLoop(['I cannot classify this request.', 'medium']);
+    expect(calls).toBe(2);
+    expect(level).toBe('medium');
+  });
+
+  it('judge 与回退候选都拒答 → 循环耗尽走既有 high 档兜底', async () => {
+    const { level, calls } = await runHostLikeLoop(['I cannot classify this request.', '无法判断该请求']);
+    expect(calls).toBe(2);
+    expect(level).toBe(AUTO_THINKING_FALLBACK_LEVEL);
+    expect(level).toBe('high');
+  });
+
+  it('不无限重试：候选链耗尽后判定调用总数不超过 2', async () => {
+    const { calls } = await runHostLikeLoop(['Sorry, I cannot.', 'Refusing again.', 'low']);
+    expect(calls).toBe(2);
+  });
+
+  it('judge 正常作答时不回退（仅一次判定调用）', async () => {
+    const { level, calls } = await runHostLikeLoop(['high']);
+    expect(calls).toBe(1);
+    expect(level).toBe('high');
   });
 });

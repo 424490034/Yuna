@@ -22,10 +22,16 @@
  * 拒绝告警仅在闩锁切换时报一次（warn），后续轮次静默预剥。
  * 4. 观测反馈环：预剥块数与 400 恢复次数写入进程级计数，轮次收尾按增量汇总打点，
  *    静默降级不再只存在于单条 warn 里。
+ * 5. 当前轮思考占位补齐：模型能力位 requiresThinkingPresence 声明的严格兼容端点，
+ *    思考模式下当前轮窗口内缺思考块的 assistant 轮发送前补占位思考块，
+ *    防「缺块整体 400」（占位判定与补齐逻辑见 thinkingPresencePaddingCore）；
+ *    回放闩锁激活时跳过补齐（该端点已确认拒绝思考回放，等价整体剥除）。
  */
 import { wrapLanguageModel, type LanguageModelMiddleware } from 'ai';
 import type { LanguageModelV3, LanguageModelV3Prompt, SharedV3ProviderOptions } from '@ai-sdk/provider';
 import { aiLogger } from '../../logger';
+import { resolveModelCapabilities } from './modelCapabilities';
+import { isAnthropicThinkingEnabled, padThinkingPresence } from './thinkingPresencePaddingCore';
 
 // info 签名类拒绝特征（思考签名无效 / 思考签名缺失必填，400 场景的稳定文案）
 const THINKING_REPLAY_REJECTION_PATTERNS: RegExp[] = [
@@ -324,13 +330,28 @@ export function createThinkingReplayGuard(endpointKey?: string): LanguageModelMi
       let changed = strippedCount > 0;
       // info 闩锁预剥：该端点+模型已学习到拒绝思考回放，后续轮次直接剥完整性载荷，
       // info 前缀与成功重试形态一致——prompt cache 恢复稳定命中，不再重复注定失败的 400 往返
-      if (isThinkingReplayDisabled(model, endpointKey)) {
+      const latchActive = isThinkingReplayDisabled(model, endpointKey);
+      if (latchActive) {
         const preStripCount = countReasoningIntegrityParts(nextPrompt);
         const preStripped = stripAllReasoningIntegrity(nextPrompt);
         if (preStripped !== nextPrompt) {
           nextPrompt = preStripped;
           changed = true;
           guardStats.latchPreStripped += preStripCount;
+        }
+      }
+      // info 第 5 级补占位：能力位声明的严格兼容端点 + Anthropic wire + 思考开启时，
+      // info 当前轮窗口内缺思考块的 assistant 轮补占位；闩锁激活时跳过（等价整体剥除）
+      if (
+        !latchActive &&
+        model.provider === 'anthropic' &&
+        isAnthropicThinkingEnabled(params.providerOptions) &&
+        resolveModelCapabilities(model.modelId, model.provider).requiresThinkingPresence === true
+      ) {
+        const padded = padThinkingPresence(nextPrompt);
+        if (padded.prompt !== nextPrompt) {
+          nextPrompt = padded.prompt;
+          changed = true;
         }
       }
       if (!changed) {

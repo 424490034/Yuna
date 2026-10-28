@@ -8,6 +8,52 @@
 /** 难度分类结果 */
 export type AutoThinkingDifficulty = 'low' | 'medium' | 'high';
 
+// info 分类决策类型：difficulty 之外新增 refusal（判官拒答）——宿主捕获拒答错误后回退下一候选模型重试一次
+export type AutoThinkingClassification = AutoThinkingDifficulty | 'refusal';
+
+// info 判官拒绝话术特征（判官未按单档位词输出且命中拒绝语义时判定为拒答，触发候选回退）
+const AUTO_THINKING_REFUSAL_PATTERNS: RegExp[] = [
+  /\bcannot\b/i,
+  /\bcan't\b/i,
+  /\bcannot't\b/i,
+  /\bunable\b/i,
+  /\brefuse\b/i,
+  /\bnot able\b/i,
+  /\bwill not\b/i,
+  /\bwon't\b/i,
+  /\bsorry\b/i,
+  /\bapolog/i,
+  /无法/,
+  /不能/,
+  /难以/,
+  /抱歉/,
+  /拒绝/,
+  /不予/,
+];
+
+// info 中文/英文档位答案特征（命中即按档位解析，不进入拒答判定）
+const AUTO_THINKING_LEVEL_HINT_PATTERN = /简单|低|容易|复杂|高|困难|\b(?:low|medium|high)\b/;
+
+/**
+ * 识别判官拒答输出：不含任何档位答案特征且命中拒绝话术特征时判定为拒答。
+ * 档位答案优先（含档位词的响应即便夹带其他表述也按档位解析，不误判为拒答）；
+ * 空响应与非档位非拒绝输出不算拒答（分别由宿主空响应分支与 medium 回退既有路径处理）。
+ */
+export function isAutoThinkingRefusal(text: string): boolean {
+  if (AUTO_THINKING_LEVEL_HINT_PATTERN.test(text)) {
+    return false;
+  }
+  return AUTO_THINKING_REFUSAL_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+/** 判官拒答错误（宿主捕获后回退下一候选模型重试一次；全部候选拒答后走既有 high 档兜底，判定调用总数不超过候选链长度） */
+export class AutoThinkingRefusalError extends Error {
+  constructor() {
+    super('auto-thinking 分类器拒答（判官输出拒绝话术）');
+    this.name = 'AutoThinkingRefusalError';
+  }
+}
+
 /** 分类器超时（分类是请求前的额外一跳；15s 与辅助 judge 判定同量级，慢网关实测往返可达 7s） */
 export const AUTO_THINKING_CLASSIFIER_TIMEOUT_MS = 15_000;
 
@@ -39,8 +85,15 @@ export function buildAutoThinkingClassifierPrompt(lastUserText: string): string 
   return `<user_request>\n${bounded}\n</user_request>\n\nClassify the complexity. Reply with one word only.`;
 }
 
-/** 从分类器响应解析难度（首个 low/medium/high 词；中文响应兜底映射；其余回退 medium） */
-export function parseAutoThinkingDifficulty(text: string): AutoThinkingDifficulty {
+/**
+ * 从分类器响应解析分类决策（首个 low/medium/high 词 → 中文响应兜底映射 → 其余回退 medium；
+ * 判官输出拒绝话术时返回 refusal，由档位映射层抛出拒答错误交宿主回退下一候选模型）
+ */
+export function parseAutoThinkingDifficulty(text: string): AutoThinkingClassification {
+  // info 拒答识别先于兜底映射：拒绝话术不得静默映射成 medium（会跳过候选回退）
+  if (isAutoThinkingRefusal(text)) {
+    return 'refusal';
+  }
   const normalized = text.toLowerCase();
   const match = /\b(low|medium|high)\b/.exec(normalized);
   if (match) {
@@ -57,10 +110,15 @@ export function parseAutoThinkingDifficulty(text: string): AutoThinkingDifficult
 }
 
 /**
- * 难度 → 思考档位映射（auto 不升 max：max 是用户显式选择档，分类只覆盖低/中/高三档）
+ * 难度 → 思考档位映射（auto 不升 max：max 是用户显式选择档，分类只覆盖低/中/高三档）。
+ * refusal 不是档位答案：抛出拒答错误，宿主捕获后回退下一候选模型重试一次，
+ * 全部候选拒答后走既有 high 档兜底（候选链有限，判定调用不无限重试）。
  */
 export function resolveAutoThinkingLevel(
-  difficulty: AutoThinkingDifficulty,
+  difficulty: AutoThinkingClassification,
 ): 'low' | 'medium' | 'high' {
+  if (difficulty === 'refusal') {
+    throw new AutoThinkingRefusalError();
+  }
   return difficulty;
 }

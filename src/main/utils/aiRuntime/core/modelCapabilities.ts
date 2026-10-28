@@ -2,6 +2,14 @@ import type { ModelCapabilities } from './types';
 import { aiLogger } from '../../logger';
 import { PROTOCOL_CAPABILITY_MATRIX, resolveProtocolCapabilities } from './protocolCapabilityMatrix';
 
+// info 思考占位回传能力扩展：部分严格 Anthropic 兼容端点（如 DeepSeek 官方 Anthropic 端点）在思考模式下
+// info 要求当前轮窗口内每条 assistant 消息都携带 thinking 块，缺块整体 400；
+// info 仅 Anthropic wire 且 thinking 开启时生效，缺省不声明即零行为变化
+export interface ThinkingPresenceCapabilities extends ModelCapabilities {
+  // info 思考模式历史必须携带思考块的端点声明（严格兼容端点，回放时缺块轮补占位思考）
+  requiresThinkingPresence?: boolean;
+}
+
 // ─── 全局默认能力 ───
 
 // info 默认能力（用于未知模型，取安全下限）
@@ -26,7 +34,7 @@ interface PatternRule {
   /** 可选的 vendorId 白名单，为空则不限制 */
   vendorIds?: string[];
   /** 能力覆盖 */
-  caps: Partial<ModelCapabilities>;
+  caps: Partial<ThinkingPresenceCapabilities>;
 }
 
 // info 模型名单命名约定推断规则
@@ -58,13 +66,14 @@ const PATTERN_RULES: PatternRule[] = [
   // info 思考模式（V4 默认开启）要求历史 assistant 消息回传 reasoning_content：带 tools 时所有轮次都必须有该键，
   // info 缺键直接 400「The reasoning_content in the thinking mode must be passed back to the API」
   // info 官方口径：请求带 tools 时所有历史轮次都要回传（未发生工具调用的轮次同样要带）；不带 tools 时该字段被忽略
-  { patterns: ['deepseek-v4*'], caps: { contextWindow: 200_000, supportsReasoning: true, maxOutputTokens: 32_000, requiresReasoningContentForToolCalls: true, requiresReasoningContentForAllAssistantTurns: true, syntheticReasoningContentFallback: '' } },
-  { patterns: ['deepseek-v3*'], caps: { contextWindow: 128_000, maxOutputTokens: 8_000, requiresReasoningContentForToolCalls: true, requiresReasoningContentForAllAssistantTurns: true, syntheticReasoningContentFallback: '' } },
+  // info Anthropic 兼容端点思考模式下当前轮缺思考块整体 400（requiresThinkingPresence 门控补占位）
+  { patterns: ['deepseek-v4*'], caps: { contextWindow: 200_000, supportsReasoning: true, maxOutputTokens: 32_000, requiresReasoningContentForToolCalls: true, requiresReasoningContentForAllAssistantTurns: true, syntheticReasoningContentFallback: '', requiresThinkingPresence: true } },
+  { patterns: ['deepseek-v3*'], caps: { contextWindow: 128_000, maxOutputTokens: 8_000, requiresReasoningContentForToolCalls: true, requiresReasoningContentForAllAssistantTurns: true, syntheticReasoningContentFallback: '', requiresThinkingPresence: true } },
   // info R1 系列（含 deepseek-reasoner 别名）同样是思考模型：多轮场景必须回传 reasoning_content，
   // info 该 400 正是「未回传」导致，R1 并不排斥该字段
-  { patterns: ['deepseek-r1*', 'deepseek-reasoner*'], caps: { contextWindow: 128_000, supportsReasoning: true, supportsTopP: false, supportsTopK: false, requiresReasoningContentForToolCalls: true, requiresReasoningContentForAllAssistantTurns: true, syntheticReasoningContentFallback: '' } },
+  { patterns: ['deepseek-r1*', 'deepseek-reasoner*'], caps: { contextWindow: 128_000, supportsReasoning: true, supportsTopP: false, supportsTopK: false, requiresReasoningContentForToolCalls: true, requiresReasoningContentForAllAssistantTurns: true, syntheticReasoningContentFallback: '', requiresThinkingPresence: true } },
   // info deepseek-chat / deepseek-flash 等别名：思考模式默认开启，同样按带 tools 时全轮回传处理
-  { patterns: ['deepseek-*'], caps: { contextWindow: 128_000, requiresReasoningContentForToolCalls: true, requiresReasoningContentForAllAssistantTurns: true, syntheticReasoningContentFallback: '' } },
+  { patterns: ['deepseek-*'], caps: { contextWindow: 128_000, requiresReasoningContentForToolCalls: true, requiresReasoningContentForAllAssistantTurns: true, syntheticReasoningContentFallback: '', requiresThinkingPresence: true } },
 
   // ── Qwen（通义千问）──
   { patterns: ['qwen3*'], caps: { contextWindow: 1_000_000, supportsReasoning: true, supportsVision: true, temperatureRange: [0, 2] } },
@@ -123,13 +132,14 @@ const REASONING_CAPABILITY_KEYS = [
   'requestsReasoningEncryptedContent',
   'reasoningContentField',
   'requiresThinkingAsText',
-] as const satisfies ReadonlyArray<keyof ModelCapabilities>;
+  'requiresThinkingPresence',
+] as const satisfies ReadonlyArray<keyof ThinkingPresenceCapabilities>;
 
 // info 抽取规则中的思考回传能力字段
 function extractReasoningCapabilities(
-  caps: Partial<ModelCapabilities>,
-): Partial<ModelCapabilities> | undefined {
-  const picked: Partial<ModelCapabilities> = {};
+  caps: Partial<ThinkingPresenceCapabilities>,
+): Partial<ThinkingPresenceCapabilities> | undefined {
+  const picked: Partial<ThinkingPresenceCapabilities> = {};
   for (const key of REASONING_CAPABILITY_KEYS) {
     const value = caps[key];
     if (value !== undefined) {
@@ -144,7 +154,7 @@ function extractReasoningCapabilities(
 function inferReasoningCapabilities(
   modelId: string,
   vendorId?: string,
-): Partial<ModelCapabilities> {
+): Partial<ThinkingPresenceCapabilities> {
   const candidates = [modelId, pureModelName(modelId)];
   for (const rule of PATTERN_RULES) {
     if (rule.vendorIds && !rule.vendorIds.includes(vendorId ?? '')) {
@@ -168,7 +178,7 @@ function inferReasoningCapabilities(
 function inferFromPattern(
   modelId: string,
   vendorId?: string,
-): Partial<ModelCapabilities> | undefined {
+): Partial<ThinkingPresenceCapabilities> | undefined {
   // info 按规则顺序依次匹配（优先匹配更靠前的具体规则）
   for (const rule of PATTERN_RULES) {
     // info 若规则指定了 vendorIds 白名单，先检查 vendorId 是否匹配
@@ -186,7 +196,7 @@ function inferFromPattern(
 
 // ─── Vendor 级别默认能力 ───
 
-const VENDOR_DEFAULT_CAPABILITIES: Record<string, Partial<ModelCapabilities>> = {
+const VENDOR_DEFAULT_CAPABILITIES: Record<string, Partial<ThinkingPresenceCapabilities>> = {
   anthropic: {
     contextWindow: 200_000,
     supportsReasoning: true,
@@ -357,7 +367,7 @@ export async function fetchOpenRouterModelCaps(
 }
 
 // info 从 OpenRouter 缓存中获取模型 contextWindow
-function getOpenRouterCachedCaps(modelId: string): Partial<ModelCapabilities> | undefined {
+function getOpenRouterCachedCaps(modelId: string): Partial<ThinkingPresenceCapabilities> | undefined {
   const contextLength = fetchedCache.get(modelId);
   if (contextLength != null && contextLength > 0) {
     return { contextWindow: contextLength };
@@ -409,9 +419,9 @@ export async function prewarmModelCache(
 // info 此函数是同步的。OpenRouter API 获取为后台异步，不会阻塞首次调用
 // info 协议能力矩阵门控：仅对已登记协议收紧能力位，未知协议保持既有推断
 function applyProtocolCapabilities(
-  caps: ModelCapabilities,
+  caps: ThinkingPresenceCapabilities,
   apiProtocol?: string,
-): ModelCapabilities {
+): ThinkingPresenceCapabilities {
   if (!apiProtocol) return caps;
   const key = apiProtocol.trim().toLowerCase();
   if (!(key in PROTOCOL_CAPABILITY_MATRIX)) return caps;
@@ -427,7 +437,7 @@ export function resolveModelCapabilities(
   modelId: string,
   vendorId: string,
   apiProtocol?: string,
-): ModelCapabilities {
+): ThinkingPresenceCapabilities {
   // info 思考回传能力（协议级要求）始终独立解析：代理路由缓存的尺寸能力不得把它覆盖掉
   const reasoningCaps = inferReasoningCapabilities(modelId, vendorId);
 
