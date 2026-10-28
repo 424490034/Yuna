@@ -54,6 +54,12 @@ export interface IdePromptDescriptorArgs {
   modelFamily?: string;
 }
 
+/** 提示词装配选项（全部可选；缺省不追加任何段落，行为零变化） */
+export interface IdePromptAssemblyOptions {
+  /** 稳定知识冻结块（会话级冻结，字节恒定；非空时作为末段追加） */
+  stableKnowledgeBlock?: string;
+}
+
 /**
  * 由运行时事实构建能力描述符（规范工具名：legacy 与 native 映射到同一能力名，便于统一门控）。
  * @param args 运行时可得的模式/工作区事实
@@ -166,16 +172,19 @@ export function assembleAdaptiveIdeCore(
 }
 
 /**
- * 能力门控装配完整系统提示词段落序列：base 恒首段，ide-core 门控后与 base 段级去重。
+ * 能力门控装配完整系统提示词段落序列：base 恒首段，ide-core 门控后与 base 段级去重，
+ * 末段可追加稳定知识冻结块（会话生命周期内字节恒定，由块缓存层保证）。
  * @param descriptor 能力描述符
  * @param baseText base 源文本
  * @param ideCoreText ide-core 源文本
- * @returns 段落序列（base + 门控去重后的 ide-core；后者为空时仅含 base）
+ * @param options 装配选项（缺省零变化）
+ * @returns 段落序列（base + 门控去重后的 ide-core + 可选冻结块；后者为空时仅含前两者）
  */
 export function assembleAdaptivePromptSections(
   descriptor: IdePromptCapabilityDescriptor,
   baseText: string,
   ideCoreText: string,
+  options?: IdePromptAssemblyOptions,
 ): string[] {
   const sections: string[] = [];
   const base = baseText.trim();
@@ -186,6 +195,11 @@ export function assembleAdaptivePromptSections(
   const deduped = dedupeAppendedBlocksAgainstBase(base, gated);
   if (deduped) {
     sections.push(deduped);
+  }
+  // info 稳定知识冻结块：非空才追加为末段（缺省/空白不追加，既有行为零变化）
+  const stableKnowledgeBlock = options?.stableKnowledgeBlock;
+  if (stableKnowledgeBlock && stableKnowledgeBlock.trim()) {
+    sections.push(stableKnowledgeBlock);
   }
   return sections;
 }
