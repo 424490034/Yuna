@@ -1,14 +1,11 @@
 // info 设置页面 - Tab 切换架构
-// info 精灵球配置（AIKK）+ 链路追踪 + 联网搜索 + 文档处理 + 快捷助手
-import React, { useState, useCallback } from 'react';
+// info 精灵球配置（AIKK）+ 联网搜索 + 文档处理
+import React, { useState } from 'react';
 import styled from 'styled-components';
-import { Tabs, Switch, Tooltip, Spin } from 'antd';
-import { QuestionCircleOutlined } from '@ant-design/icons';
+import { Tabs } from 'antd';
 import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
-import { useTraceSettings } from './hooks/useTraceSettings';
-import { TraceDebugCard } from './components/TraceDebugCard';
 import { AIKKSettings } from './components/AIKK/AIKKSettings';
 import { WebSearchSettings } from './components/WebSearchSettings';
 import { FileProcessingTabContent } from './components/FileProcessingTabContent';
@@ -56,155 +53,12 @@ const TabContent = styled.div`
   min-height: 0;
 `;
 
-const ToggleCard = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  margin-bottom: 12px;
-  border-radius: 12px;
-  border: 1px solid ${Color.BorderColorTwo};
-  background: rgba(255, 255, 255, 0.5);
-  flex-shrink: 0;
-`;
-
-const LeftSection = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex: 1;
-  overflow: hidden;
-`;
-
-const NameRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-`;
-
-const FeatureName = styled.span`
-  font-size: ${FontSize.Medium};
-  font-weight: ${FontWeight.Medium};
-  color: ${Color.TextColor};
-`;
-
-const FeatureDesc = styled.span`
-  font-size: ${FontSize.Small};
-  color: ${Color.TextSecondary};
-  line-height: 1.4;
-`;
-
-// info 链路追踪启用提示条（绿色主题）
-const SuccessBanner = styled.div`
-  margin-bottom: 12px;
-  padding: 10px 16px;
-  border-radius: 8px;
-  background: ${Color.InfoBannerSuccessBg};
-  border: 1px solid ${Color.Success};
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: ${FontSize.Small};
-  color: ${Color.InfoBannerSuccessText};
-  flex-shrink: 0;
-`;
-
-// info 链路追踪禁用提示条（红色主题）
-const DisabledBanner = styled.div`
-  margin-bottom: 12px;
-  padding: 10px 16px;
-  border-radius: 8px;
-  background: ${Color.InfoBannerDisabledBg};
-  border: 1px solid ${Color.TextRed};
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: ${FontSize.Small};
-  color: ${Color.InfoBannerDisabledText};
-  flex-shrink: 0;
-`;
-
-const LoadingWrapper = styled.div`
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-`;
-
-/** 链路追踪设置内容组件 */
-const TraceSettingsContent: React.FC = () => {
-  const { isTraceEnabled, loading, toggleTrace } = useTraceSettings();
-
-  const handleChange = useCallback(
-    (checked: boolean) => toggleTrace(checked),
-    [toggleTrace],
-  );
-
-  if (loading) {
-    return (
-      <LoadingWrapper>
-        <Spin tip="加载中..." />
-      </LoadingWrapper>
-    );
-  }
-
-  return (
-    <>
-      <ToggleCard>
-        <LeftSection>
-          <NameRow>
-            <FeatureName>OTel 链路追踪</FeatureName>
-            <Tooltip title="开启后会记录 AI 请求的 span 数据用于性能分析和问题排查。切换即时生效（开启时初始化 tracer，关闭时 flush 并释放资源）。">
-              <QuestionCircleOutlined
-                style={{
-                  fontSize: 13,
-                  color: Color.TextDesc,
-                  cursor: 'help',
-                }}
-              />
-            </Tooltip>
-          </NameRow>
-          <FeatureDesc>
-            开启后记录 AI 请求的 span 数据用于性能分析和问题排查（切换即时生效）
-          </FeatureDesc>
-        </LeftSection>
-        <Switch
-          checked={isTraceEnabled}
-          onChange={handleChange}
-          checkedChildren="启用"
-          unCheckedChildren="禁用"
-        />
-      </ToggleCard>
-
-      {isTraceEnabled ? (
-        <>
-          <SuccessBanner>
-            <span>✓</span>
-            链路追踪已启用，AI 请求的 span 数据将写入本地 trace 存储。
-          </SuccessBanner>
-          <TraceDebugCard />
-        </>
-      ) : (
-        <DisabledBanner>
-          <span>○</span>
-          链路追踪已禁用，AI 请求不会产生 span 数据（零开销）。
-        </DisabledBanner>
-      )}
-    </>
-  );
-};
-
 /** 设置页面 Tab 配置 */
 const SETTINGS_TABS = [
   {
     key: 'aikk',
     label: '精灵球配置',
     children: <AIKKSettings />,
-  },
-  {
-    key: 'trace',
-    label: '链路追踪',
-    children: <TraceSettingsContent />,
   },
   {
     key: 'websearch',
@@ -229,7 +83,7 @@ export const TraceSettingsPage: React.FC = () => {
         <TitleSection>
           <Title>设置</Title>
           <Subtitle>
-            精灵球配置、链路追踪、联网搜索、文档处理与快捷助手
+            精灵球配置、联网搜索与文档处理
           </Subtitle>
         </TitleSection>
       </Header>

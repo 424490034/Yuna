@@ -9,4 +9,3 @@ export {
   RightPanelContentCard,
   type RightPanelContentCardProps,
 } from './RightPanelContentCard';
-export { TraceTab, type TraceTabProps } from './tabs/TraceTab';

@@ -7,12 +7,6 @@ export enum NodeIPCServerUrl {
   SystemGlobalQuery = '/system/global/query',
   // info 开启/关闭桌面应用快捷键注册
   SystemGlobalUpdateAppShortcut = '/system/global/update/appShortcut',
-  // info 开启/关闭 OTel 链路追踪（生产构建也可启用）
-  SystemGlobalUpdateTrace = '/system/global/update/trace',
-  // info 查询指定 topic/trace 下的所有 span 数据（供 renderer trace viewer 轮询展示）
-  SystemGlobalGetTraceData = '/system/global/get/trace/data',
-  // info 清空本地 trace 数据（内存 + 磁盘文件）
-  SystemGlobalCleanTraceData = '/system/global/clean/trace/data',
   // info 查询子 agent 活动尾流（transcript 增量行窗口）
   SystemGlobalGetActivityTail = '/system/global/get/activity/tail',
 
@@ -70,8 +64,6 @@ export enum NodeIPCServerUrl {
   AISessionsRename = '/ai/sessions/rename',
   AISessionsClear = '/ai/sessions/clear',
   AISessionsClearAll = '/ai/sessions/clearAll',
-  // info 获取会话的 traceId（用于链路追踪）
-  AISessionsGetTraceId = '/ai/sessions/getTraceId',
 
   // info AI媒体模块 - 图片（会话/消息/任务/激活会话）
   AIMediaImageActiveKeyGet = '/ai/media/image/activeKey/get',

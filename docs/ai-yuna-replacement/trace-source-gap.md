@@ -108,3 +108,11 @@
 | 变更面 | `git status --porcelain` | 仅新增本报告（未改源码） |
 
 > 注：`pnpm exec eslint <dir> --ext .ts,.tsx` 在本机 ESLint 8.57 下报 “No files matching the pattern”，改用「目录带尾斜杠 + 分写 `--ext`」可正常执行；该差异不影响结论。
+
+## 9. 最终结论（旧 Trace 下线）
+
+- **旧 Trace 已下线**：设置页「链路追踪」Tab、Trace 调试卡片、span 树/明细/presenters、轮询 Hook、渲染侧 Trace API，以及仅供该页面使用的 `systemGlobalControl/trace/*` 路由与 handler 均已移除。
+- **IDE 无对等实现**：yuna ide 当前不产生 OTel span，也不提供 `traceId` 查询、span 树、HTTP/工具明细与 payload 读取能力，无法承接旧 Trace 页面语义。
+- **D3 取消**：原计划的 D3-a/D3-b/D3-c/D3-d（IDE 轮次接入 `AiTurnTrace`、profiler 路由、TraceSettings 视图切换、旧 Trace 回归）整体取消，不再等待对等数据源。
+- **保留项**：`observability/**` 共享底座（`NodeTraceService`、`TraceStorageService`、`AiTurnTrace` 等）及其在 dsh / claudeCode / openclaw 链路中的使用保持不变；AIKK、联网搜索、文档处理页签与数据源继续保留。
+- **后续约束**：旧 Trace 不再作为产品能力恢复；如后续需要链路观测，应基于 IDE 现有运行时剖析/用量数据重新设计，而不是复用本次下线的查询键与视图。

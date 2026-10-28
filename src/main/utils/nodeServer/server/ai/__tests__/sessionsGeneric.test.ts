@@ -14,13 +14,6 @@ jest.mock('../../../../logger', () => ({
   },
 }));
 
-// info mock AgentSession 运行时服务（避免加载 ESM-only ClaudeCode 驱动链）
-jest.mock('../../../../aiRuntime/agentSession/AgentSessionRuntimeService', () => ({
-  getAgentSessionRuntimeService: jest.fn(() => ({
-    ensureTraceId: jest.fn(() => null),
-  })),
-}));
-
 // info mock 自动命名记录清理
 jest.mock('../../../../aiRuntime/core/sessionNamingService', () => ({
   clearNamingRecord: jest.fn(),

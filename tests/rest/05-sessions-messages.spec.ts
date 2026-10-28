@@ -1,7 +1,7 @@
 /**
  * 会话管理与消息操作测试
  *
- * 会话：create/list/get/rename/getTraceId/clear 全链（featureType=edge）
+ * 会话：create/list/get/rename/clear 全链（featureType=edge）
  * 消息：edit/fork/undo-edit（未知 messageId 幂等路径）
  * 特殊字符标题/内容往返
  */
@@ -40,7 +40,7 @@ describe('会话管理 /ai/sessions', () => {
     }
   }, 60_000);
 
-  it('create → get → rename → getTraceId → clear 全链', async () => {
+  it('create → get → rename → clear 全链', async () => {
     if (serviceDown || port === null) {
       return;
     }
@@ -71,12 +71,6 @@ describe('会话管理 /ai/sessions', () => {
     }, 15_000);
     expect(renamed.status).toBe(200);
     expect((renamed.data as { data?: { success?: boolean } })?.data?.success).toBe(true);
-
-    // getTraceId
-    const trace = await postApi(port, '/ai/sessions/getTraceId', {
-      conversationId: id,
-    }, 15_000);
-    expect(trace.status).toBe(200);
 
     // clear（清理，afterAll 亦兜底）
     const cleared = await postApi(port, '/ai/sessions/clear', {

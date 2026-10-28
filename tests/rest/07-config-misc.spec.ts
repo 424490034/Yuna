@@ -208,42 +208,6 @@ describe('工具栏配置 /ai/toolbar/config', () => {
   }, 60_000);
 });
 
-describe('trace /system/global', () => {
-  let port: number | null = null;
-  let serviceDown = false;
-
-  beforeAll(async () => {
-    port = await resolveServerPort();
-    serviceDown = port === null;
-  }, 130_000);
-
-  it('update 参数缺失不崩溃', async () => {
-    if (serviceDown || port === null) {
-      return;
-    }
-    const { status } = await postApi(port, '/system/global/update/trace', {}, 15_000);
-    expect(status).toBeLessThan(500);
-  }, 20_000);
-
-  it('getData 参数缺失返回结构化错误（不崩溃）', async () => {
-    if (serviceDown || port === null) {
-      return;
-    }
-    // 空参数触发参数校验，应返回 4xx 结构化错误而非 500
-    const { status, data } = await postApi(port, '/system/global/get/trace/data', {}, 15_000);
-    expect(status).toBeLessThan(500);
-    expect(typeof data).toBe('object');
-  }, 20_000);
-
-  it('cleanData 幂等返回结构', async () => {
-    if (serviceDown || port === null) {
-      return;
-    }
-    const { status } = await postApi(port, '/system/global/clean/trace/data', {}, 15_000);
-    expect(status).toBeLessThan(500);
-  }, 20_000);
-});
-
 describe('翻译历史 /translate/history', () => {
   let port: number | null = null;
   let serviceDown = false;
