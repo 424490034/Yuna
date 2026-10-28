@@ -1,6 +1,6 @@
 // info spawn_subagent 工具注入工具
 // info 若配置了 subagentAccess 且工具集不含 spawn_subagent，追加该工具
-// info 供 createFeatureAgent.getTools(mode) 与 chat() 问答模式主流程共用
+// info 供对话装配 getTools(mode) 与问答模式主流程共用
 // info 独立文件避免重依赖链（便于单测）
 
 import { createSpawnSubagentTool } from '../../../../ai/tools/builtins/SpawnSubagentTool';

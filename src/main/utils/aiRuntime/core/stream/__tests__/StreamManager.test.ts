@@ -215,25 +215,7 @@ describe('StreamManager 统一路由架构扩展', () => {
   });
 
   describe('dispatch', () => {
-    it('调用 dispatchStreamRequest 并返回结果', async () => {
-      // info 使用真实的 StreamManager 和 mock 的 Provider
-      // info dispatch 内部动态 import dispatch.ts，会加载真实的 Provider
-      // info 我们通过 mock topic 模块来控制 canHandle
-
-      // info mock EdgeChatContextProvider
-      jest.mock('../context/EdgeChatContextProvider', () => ({
-        edgeChatContextProvider: {
-          name: 'edge',
-          canHandle: jest.fn(() => true),
-          prepareDispatch: jest.fn().mockResolvedValue({
-            topicId: 'edge-topic',
-            models: [createMockModel('default')],
-            listeners: [],
-            isMultiModel: false,
-          }),
-        },
-      }));
-
+    it('无注册 Provider 时返回结构化错误', async () => {
       const subscriber = createListener('sub-1');
       const result = await manager.dispatch(subscriber, {
         topicId: 'edge-topic',
@@ -241,14 +223,11 @@ describe('StreamManager 统一路由架构扩展', () => {
         userMessage: 'hello',
       });
 
-      // info 成功分支返回 UnifiedStreamResponse（无 success 字段）
-      expect(result).toEqual(
-        expect.objectContaining({
-          topicId: 'edge-topic',
-          mode: 'started',
-          executionIds: ['default'],
-        }),
-      );
+      // info G2 已移除 Edge Provider，dispatch 应返回无匹配 Provider 错误
+      expect(result).toEqual({
+        success: false,
+        error: expect.stringContaining('No ChatContextProvider'),
+      });
     });
 
     it('dispatch 通过 withDispatchLock 串行化调度', async () => {

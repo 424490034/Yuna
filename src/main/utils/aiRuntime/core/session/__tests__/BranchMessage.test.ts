@@ -3,7 +3,6 @@
  */
 // info 分支消息模型后端 API 单元测试
 // info 测试 MemoryBackend 的 createSibling / setActiveBranch / listMessagesBySiblingsGroupId
-// info 以及 messages.ts 中的 handleCreateSibling / handleSetActiveBranch 处理器
 
 // info mock logger 避免 Electron 依赖链加载失败
 jest.mock('../../../../logger', () => ({
@@ -290,116 +289,6 @@ describe('listMessagesBySiblingsGroupId', () => {
     for (const id of ids1) {
       expect(ids2.has(id)).toBe(false);
     }
-  });
-});
-
-// ─── handleCreateSibling / handleSetActiveBranch 处理器 ───
-
-// info mock getSqliteBackend 单例，避免 SQLite 依赖
-jest.mock('../index', () => ({
-  getSqliteBackend: jest.fn(),
-}));
-
-// info mock EdgeAiAgent，避免 import.meta.url 解析失败
-jest.mock('../../../../aiRuntime/agents/EdgeAiAgent', () => ({
-  getEdgeAiAgent: jest.fn(),
-}));
-
-import { getSqliteBackend } from '../index';
-import { handleCreateSibling, handleSetActiveBranch } from '../../../../nodeServer/server/edge/ai/messages';
-
-describe('handleCreateSibling', () => {
-  let backend: MemoryBackend;
-
-  beforeEach(async () => {
-    backend = new MemoryBackend();
-    (getSqliteBackend as jest.Mock).mockReturnValue(backend);
-  });
-
-  // 测试用例: 成功创建兄弟分支，返回新消息和完整 siblingsGroup
-  it('成功创建兄弟分支', async () => {
-    const topic = await backend.createTopic({
-      assistantId: 'default',
-      featureType: 'edge',
-      title: 'Test',
-      status: 'active',
-      permissions: { canView: true, canEdit: true, canDelete: true, canExport: false },
-      orderKey: String(Date.now()),
-    });
-    const source = await createMessage(backend, topic.id, { role: 'assistant', content: 'original' });
-
-    const result = await handleCreateSibling({
-      requestBody: {
-        body: { id: source.id, content: 'branch content' },
-      },
-    } as never);
-
-    expect(result.data.message).toBeDefined();
-    expect(result.data.message.id).not.toBe(source.id);
-    expect(result.data.message.content).toBe('branch content');
-    expect(result.data.message.status).toBe('pending');
-    expect(result.data.siblingsGroup.length).toBeGreaterThanOrEqual(2);
-  });
-
-  // 测试用例: id 为空时返回空结果
-  it('id 为空时返回空结果', async () => {
-    const result = await handleCreateSibling({
-      requestBody: {
-        body: { id: '' },
-      },
-    } as never);
-
-    expect(result.data.message).toBeNull();
-    expect(result.data.siblingsGroup).toEqual([]);
-  });
-});
-
-describe('handleSetActiveBranch', () => {
-  let backend: MemoryBackend;
-
-  beforeEach(async () => {
-    backend = new MemoryBackend();
-    (getSqliteBackend as jest.Mock).mockReturnValue(backend);
-  });
-
-  // 测试用例: 成功切换活跃分支，返回 activePath 和 activeNodeId
-  it('成功切换活跃分支', async () => {
-    const topic = await backend.createTopic({
-      assistantId: 'default',
-      featureType: 'edge',
-      title: 'Test',
-      status: 'active',
-      permissions: { canView: true, canEdit: true, canDelete: true, canExport: false },
-      orderKey: String(Date.now()),
-    });
-    const root = await createMessage(backend, topic.id, { role: 'user' });
-    const child = await createMessage(backend, topic.id, {
-      parentId: root.id,
-      role: 'assistant',
-    });
-
-    const result = await handleSetActiveBranch({
-      requestBody: {
-        body: { topicId: topic.id, nodeId: child.id },
-      },
-    } as never);
-
-    expect(result.data.activePath.length).toBe(2);
-    expect(result.data.activePath[0].id).toBe(root.id);
-    expect(result.data.activePath[1].id).toBe(child.id);
-    expect(result.data.activeNodeId).toBe(child.id);
-  });
-
-  // 测试用例: topicId 或 nodeId 为空时返回空结果
-  it('topicId 或 nodeId 为空时返回空结果', async () => {
-    const result = await handleSetActiveBranch({
-      requestBody: {
-        body: { topicId: '', nodeId: '' },
-      },
-    } as never);
-
-    expect(result.data.activePath).toEqual([]);
-    expect(result.data.activeNodeId).toBe('');
   });
 });
 

@@ -5,42 +5,6 @@
 // info 验证 P1-D 新增字段（rootSpan/reservedMessages/siblingsGroupId/lifecycle/
 //   pendingSteerReasoningEffort）的类型契约与 dispatch 透传行为
 
-// info mock logger 避免 Electron 依赖链加载失败
-jest.mock('../../../../../logger', () => ({
-  aiLogger: {
-    info: jest.fn(),
-    warn: jest.fn(),
-    error: jest.fn(),
-    debug: jest.fn(),
-  },
-}));
-
-jest.mock('../../index', () => ({
-  getStreamManager: jest.fn(() => ({
-    broadcastChunk: jest.fn(),
-    broadcastDone: jest.fn(),
-    broadcastError: jest.fn(),
-  })),
-}));
-
-jest.mock('../../../../agents/EdgeAiAgent', () => ({
-  getEdgeAiAgent: jest.fn(),
-  // info 统一流路径的 Playwright 装配/audience 授予（迁移后正常分支挂载）
-  prepareEdgeChatInfra: jest.fn(),
-}));
-
-jest.mock('../../../tools/approvalWaiter', () => ({
-  registerApprovalWaiter: jest.fn(),
-}));
-
-jest.mock('../../../tools/toolExecutor', () => ({
-  executeToolAndBuildResumeMessage: jest.fn(),
-}));
-
-jest.mock('../../../toolAdapter', () => ({
-  markToolApproved: jest.fn(),
-}));
-
 import type {
   PreparedDispatch,
   PreparedModel,

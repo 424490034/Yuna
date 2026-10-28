@@ -12,9 +12,6 @@ const EDGE_ROOTS = [
   'src/renderer/src/features/edgeElectron',
 ] as const;
 
-// info 需要扫描的 Edge API 文件
-const EDGE_FILES = ['src/renderer/src/apis/aiRuntime/edge.ts'] as const;
-
 // info 跳过的目录名（测试可 mock 旧路径，不参与长期代码约束）
 const SKIP_DIR_NAMES = new Set(['__tests__', '__mocks__', 'node_modules']);
 
@@ -121,7 +118,7 @@ function toRepoRelative(absolutePath: string): string {
 }
 
 describe('Edge 旧 shared 依赖隔离', () => {
-  it('Edge 入口与 Edge AI API 不再引用 components/ai/shared', () => {
+  it('Edge 入口不再引用 components/ai/shared', () => {
     // info 违规引用
     const violations: string[] = [];
 
@@ -130,12 +127,6 @@ describe('Edge 旧 shared 依赖隔离', () => {
         for (const line of collectSharedHits(file)) {
           violations.push(`${toRepoRelative(file)}:${line}`);
         }
-      }
-    }
-
-    for (const relativeFile of EDGE_FILES) {
-      for (const line of collectSharedHits(path.join(REPO_ROOT, relativeFile))) {
-        violations.push(`${relativeFile}:${line}`);
       }
     }
 

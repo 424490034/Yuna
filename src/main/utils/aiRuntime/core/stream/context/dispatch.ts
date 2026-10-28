@@ -11,7 +11,6 @@ import type {
   PreparedDispatch,
   UnifiedStreamRequest,
 } from './ChatContextProvider';
-import { edgeChatContextProvider } from './EdgeChatContextProvider';
 
 // info 重新导出 UnifiedStreamRequest 供 StreamManager 等模块引用
 export type { UnifiedStreamRequest } from './ChatContextProvider';
@@ -37,7 +36,7 @@ export interface SendResult {
   executionIds: string[];
 }
 
-// info 统一调度响应 - 返回给 unifiedStreamChat handler
+// info 统一调度响应 - 返回给统一流入口
 export interface UnifiedStreamResponse {
   // info 会话主题标识
   topicId: string;
@@ -67,7 +66,8 @@ export type DispatchStreamResult = UnifiedStreamResponse | UnifiedStreamError;
 // info Provider 优先级数组
 // info 更具体的 Provider 放在前面，catch-all 放在最后
 // info canHandle 必须互斥 - dispatcher 取第一个匹配项不再检查后续
-const providers: readonly ChatContextProvider[] = [edgeChatContextProvider];
+// info G2 已移除旧 Edge Provider，当前无注册项；调度链随 G3b 一并退场
+const providers: readonly ChatContextProvider[] = [];
 
 // info 统一流式请求调度函数
 // info 选择 Provider -> 检测活跃流 -> prepareDispatch -> manager.send -> 返回结果

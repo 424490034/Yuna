@@ -1,8 +1,4 @@
 import type { OpenClawSkill } from '../../core/types';
-import type { FeatureChatParams } from '../shared/featureChatParams';
-
-// info re-export FeatureChatParams 供 EdgeAiAgent 统一导入
-export type { FeatureChatParams };
 
 // info Edge AI 意图识别结果类型
 export type IntentKind = 'url' | 'search' | 'fallback';
@@ -44,7 +40,7 @@ export type EdgeChatSseEvent =
         type: 'think';
         content: string;
         // info provider 思考签名（Anthropic signature_delta）与脱敏思考密文（redacted_thinking）：
-        // info 仅主进程历史回放消费；SSE/JSON 出口统一剥离（sseIntegrityStrip），渲染侧只见 content
+        // info 仅主进程历史回放消费；SSE/JSON 出口统一剥离，渲染侧只见 content
         signature?: string;
         // info 有值时 content 为空串，回放为 redacted_thinking 块（原思考正文不可还原，仅密文可回传）
         redactedData?: string;
@@ -283,22 +279,6 @@ export interface EdgeElementContext {
     width: number;
     height: number;
   };
-}
-
-// info Edge AI 对话请求参数（继承通用基类型，追加 Edge 特有字段）
-export interface EdgeChatParams extends FeatureChatParams {
-  // info 选中元素上下文
-  elementContext?: EdgeElementContext;
-  // info 技能过滤（按 slug 匹配，为空则全部启用）
-  skillFilter?: string[];
-  // info 当前标签页 URL
-  tabUrl?: string;
-  // info 页面操作目标 Tab ID（perceive/click/scroll 路由键，运行时绑定当前活跃 Tab）
-  tabId?: string;
-  // info 权限模式
-  permissionMode?: 'explore' | 'ask' | 'auto';
-  // info 会话状态标记
-  sessionStatus?: 'active' | 'idle';
 }
 
 // info 按 Feature 过滤 Skills

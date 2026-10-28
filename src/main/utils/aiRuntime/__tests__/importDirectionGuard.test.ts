@@ -1,5 +1,5 @@
 // info 主进程保留模块方向性 import 守卫
-// info 目的：防止保留模块反向依赖 Claude Code 驱动类型或旧域 Feature Agent，保证 P4 删除可收敛
+// info 目的：防止保留模块反向依赖 Claude Code 驱动类型或已删除的旧域 Feature Agent，保证 P4 删除可收敛
 
 import fs from 'fs';
 import path from 'path';
@@ -14,21 +14,95 @@ const RETAINED_MODULE_PATHS = [
   'utils/aiRuntime/runtimes/types.ts',
   'utils/aiRuntime/runtimes/dsh',
   'utils/aiRuntime/codeCli',
+  'utils/aiRuntime/agents/edge/types.ts',
   'utils/aiRuntime/agents/edge/edgePlaywright/types.ts',
   'utils/aiRuntime/agents/edge/edgePlaywright/edgePlaywrightService.ts',
   'utils/aiRuntime/agents/edge/edgePlaywright/edgePrepareStep.ts',
   'utils/aiRuntime/agents/edge/edgePlaywright/edgePlaywrightWire.ts',
   'utils/aiRuntime/agents/edge/edgePlaywright/edgeSession.ts',
+  'utils/aiRuntime/core/promptAssembler.ts',
+  'utils/aiRuntime/core/chatStreamAdapter.ts',
+  'utils/aiRuntime/agents/subagents/subagentTurnSetup.ts',
   'utils/nodeServer/server/ai/codeCli',
+  'utils/nodeServer/server/ai/sessions.ts',
+  'utils/nodeServer/server/edge/ai/intent.ts',
+  'utils/nodeServer/server/edge/ai/bookmarkMeta.ts',
   'utils/nodeServer/server/wallpaper/ai/skills.ts',
   'utils/nodeServer/server/desktop/ai/skills.ts',
 ];
 
-// info 禁止的依赖目标（旧驱动类型 / 旧域 Agent）
+// info G2 已删除的旧域 Agent / 旧 Edge 流装配面（相对 src/main）
+const DELETED_MODULE_PATHS = [
+  'utils/aiRuntime/agents/AppAiAgent.ts',
+  'utils/aiRuntime/agents/DesktopAiAgent.ts',
+  'utils/aiRuntime/agents/EdgeAiAgent.ts',
+  'utils/aiRuntime/agents/TerminalAiAgent.ts',
+  'utils/aiRuntime/agents/WallpaperAiAgent.ts',
+  'utils/aiRuntime/agents/createFeatureAgent.ts',
+  'utils/aiRuntime/agents/featureAgentModelResolution.ts',
+  'utils/aiRuntime/agents/shared/featureAgent.ts',
+  'utils/aiRuntime/agents/shared/featureChatParams.ts',
+  'utils/aiRuntime/agents/terminal/types.ts',
+  'utils/aiRuntime/core/stream/context/EdgeChatContextProvider.ts',
+  'utils/aiRuntime/core/stream/context/edgeSteerContinuation.ts',
+  'utils/nodeServer/server/ai/unifiedStreamChat.ts',
+  'utils/nodeServer/server/ai/unifiedStreamApproval.ts',
+  'utils/nodeServer/server/ai/shared/streamChat.ts',
+  'utils/nodeServer/server/ai/shared/sseIntegrityStrip.ts',
+  'utils/nodeServer/server/edge/ai/streamChat.ts',
+  'utils/nodeServer/server/edge/ai/streamInspect.ts',
+  'utils/nodeServer/server/edge/ai/skills.ts',
+  'utils/nodeServer/server/edge/ai/sessions.ts',
+  'utils/nodeServer/server/edge/ai/messages.ts',
+  'utils/nodeServer/router/ai/stream.ts',
+];
+
+// info 禁止的依赖目标（旧驱动类型 / 已删除旧域 Agent / 旧 Edge 流装配）
 const FORBIDDEN_IMPORTS = [
   { label: 'claudeCode/types', pattern: /(?:^|\/)claudeCode\/types$/ },
-  { label: '旧域 WallpaperAiAgent', pattern: /(?:^|\/)agents\/WallpaperAiAgent$/ },
+  { label: '旧域 AppAiAgent', pattern: /(?:^|\/)agents\/AppAiAgent$/ },
   { label: '旧域 DesktopAiAgent', pattern: /(?:^|\/)agents\/DesktopAiAgent$/ },
+  { label: '旧域 EdgeAiAgent', pattern: /(?:^|\/)agents\/EdgeAiAgent$/ },
+  { label: '旧域 TerminalAiAgent', pattern: /(?:^|\/)agents\/TerminalAiAgent$/ },
+  { label: '旧域 WallpaperAiAgent', pattern: /(?:^|\/)agents\/WallpaperAiAgent$/ },
+  { label: '旧域 createFeatureAgent', pattern: /(?:^|\/)agents\/createFeatureAgent$/ },
+  {
+    label: '旧域 featureAgentModelResolution',
+    pattern: /(?:^|\/)agents\/featureAgentModelResolution$/,
+  },
+  { label: '旧域 shared/featureAgent', pattern: /(?:^|\/)agents\/shared\/featureAgent$/ },
+  { label: '旧域 shared/featureChatParams', pattern: /(?:^|\/)agents\/shared\/featureChatParams$/ },
+  { label: '旧域 terminal/types', pattern: /(?:^|\/)agents\/terminal\/types$/ },
+  {
+    label: '旧 Edge 流 Provider',
+    pattern: /(?:^|\/)core\/stream\/context\/EdgeChatContextProvider$/,
+  },
+  {
+    label: '旧 Edge steer 续跑',
+    pattern: /(?:^|\/)core\/stream\/context\/edgeSteerContinuation$/,
+  },
+  {
+    label: '旧统一流 handler',
+    pattern: /(?:^|\/)nodeServer\/server\/ai\/unifiedStreamChat$/,
+  },
+  {
+    label: '旧统一流审批 handler',
+    pattern: /(?:^|\/)nodeServer\/server\/ai\/unifiedStreamApproval$/,
+  },
+  {
+    label: '旧共享流装配',
+    pattern: /(?:^|\/)nodeServer\/server\/ai\/shared\/streamChat$/,
+  },
+  {
+    label: '旧 Edge 流路由服务',
+    pattern: /(?:^|\/)nodeServer\/server\/edge\/ai\/(?:streamChat|streamInspect|skills|sessions|messages)$/,
+  },
+];
+
+// info 禁止在保留模块中出现的旧装配类型标识符
+const FORBIDDEN_IDENTIFIERS = [
+  { label: 'FeatureChatParams', pattern: /\bFeatureChatParams\b/ },
+  { label: 'EdgeChatParams', pattern: /\bEdgeChatParams\b/ },
 ];
 
 // info 提取 import / export / 动态 import / require 的模块说明符
@@ -97,8 +171,8 @@ describe('主进程保留模块 import 方向守卫', () => {
     }
   });
 
-  // info 保留模块不得 import claudeCode/types 或旧域 Agent
-  it('保留模块不得依赖 claudeCode/types 或旧域 Agent', () => {
+  // info 保留模块不得 import claudeCode/types 或已删除旧域模块
+  it('保留模块不得依赖 claudeCode/types 或已删除旧域模块', () => {
     const violations: string[] = [];
     for (const filePath of collectRetainedFiles()) {
       const source = fs.readFileSync(filePath, 'utf8');
@@ -113,5 +187,29 @@ describe('主进程保留模块 import 方向守卫', () => {
     }
 
     expect(violations).toEqual([]);
+  });
+
+  // info 保留模块不得再引用旧装配参数类型
+  it('保留模块不得引用 FeatureChatParams / EdgeChatParams', () => {
+    const violations: string[] = [];
+    for (const filePath of collectRetainedFiles()) {
+      const source = fs.readFileSync(filePath, 'utf8');
+      const relativeFile = path.relative(MAIN_ROOT, filePath).replace(/\\/g, '/');
+      for (const forbidden of FORBIDDEN_IDENTIFIERS) {
+        if (forbidden.pattern.test(source)) {
+          violations.push(`${relativeFile}（${forbidden.label}）`);
+        }
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
+
+  // info G2 删除面必须保持删除，防止旧装配文件回流
+  it('旧域 Agent 与旧 Edge 流装配文件保持删除', () => {
+    const existing = DELETED_MODULE_PATHS.filter((relativePath) =>
+      fs.existsSync(path.join(MAIN_ROOT, relativePath)),
+    );
+    expect(existing).toEqual([]);
   });
 });

@@ -6,7 +6,7 @@ import type { StreamLifecycle } from '../lifecycle/StreamLifecycle';
 import type { StreamListener } from '../types';
 
 // info 统一流式请求体
-// info 由 unifiedStreamChat handler 构造，传入 dispatchStreamRequest
+// info 由统一流入口构造，传入 dispatchStreamRequest
 export interface UnifiedStreamRequest {
   // info 会话主题标识
   topicId: string;

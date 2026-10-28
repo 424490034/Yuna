@@ -838,29 +838,8 @@ export enum NodeIPCServerUrl {
   EdgeFaviconCleanup = '/edge/favicon/cleanup',
   EdgeFaviconStats = '/edge/favicon/stats',
   EdgeSearchSuggest = '/edge/search/suggest',
-  // info @deprecated 旧流式对话端点，IpcChatTransport 已切换到 AIStreamOpen 统一入口
-  EdgeAIChatStream = '/edge/ai/chat/stream',
-  EdgeAIChatAbort = '/edge/ai/chat/abort',
-  // info TD6: 流诊断与跨窗口重连端点（与 chat/* 风格一致）
-  EdgeAIChatStreamInspect = '/edge/ai/chat/inspect',
-  EdgeAIChatStreamAttach = '/edge/ai/chat/attach',
   EdgeAIIntent = '/edge/ai/intent',
   EdgeAIBookmarkMeta = '/edge/ai/bookmarkMeta',
-  EdgeAISkills = '/edge/ai/skills',
-  EdgeAISessionsList = '/edge/ai/sessions/list',
-  EdgeAISessionsGet = '/edge/ai/sessions/get',
-  EdgeAISessionsClear = '/edge/ai/sessions/clear',
-  EdgeAISessionsClearAll = '/edge/ai/sessions/clearAll',
-  EdgeAISessionsMeta = '/edge/ai/sessions/meta',
-  EdgeAISessionsCreate = '/edge/ai/sessions/create',
-  EdgeAISessionsRename = '/edge/ai/sessions/rename',
-  // info Edge AI 消息操作接口
-  EdgeAIMessagesDelete = '/edge/ai/messages/delete',
-  EdgeAIMessagesEdit = '/edge/ai/messages/edit',
-  EdgeAIMessagesClear = '/edge/ai/messages/clear',
-  EdgeAIMessagesCreateSibling = '/edge/ai/messages/createSibling',
-  // info Edge AI 消息分支切换接口
-  EdgeAIMessagesSetActiveBranch = '/edge/ai/messages/setActiveBranch',
 
   // info 通用文件保存接口（弹窗另存为）
   FileSaveAs = '/file/saveAs',
@@ -1128,12 +1107,6 @@ export enum NodeIPCServerUrl {
   // info 知识项批量重新索引
   AIKnowledgeItemBatchReindex = '/ai/knowledge/item/batchReindex',
 
-
-  // info 统一流式对话入口（根据 topicId 分流到 Agent Session 或 Edge AI）
-  AIStreamOpen = '/ai/stream/open',
-  AIStreamApproval = '/ai/stream/approval',
-  // info 统一流式对话中止
-  AIStreamAbort = '/ai/stream/abort',
 
   // info 联网搜索配置
   WebSearchGetConfig = '/ai/web-search/get-config',

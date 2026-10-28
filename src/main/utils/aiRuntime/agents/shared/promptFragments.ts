@@ -19,7 +19,7 @@ export function buildPythonEnvGuidance(): string {
 }
 
 // info 构建长期记忆使用指引 — 告诉 agent 何时调用 memory__save / memory__search
-// info 所有 Feature 共享，由 createFeatureAgent chat() 注入 system prompt 末尾
+// info 所有 Feature 共享，由对话装配层注入 system prompt 末尾
 // info 工具本身 defer='auto'（延迟曝光），但指引让 agent 知道它们存在并理解使用时机
 export function buildMemoryGuidance(): string {
   return `长期记忆机制

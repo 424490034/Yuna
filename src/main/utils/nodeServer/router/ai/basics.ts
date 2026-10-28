@@ -86,7 +86,6 @@ import AIMusicSunoGetFeedFunc from '../../server/ai/music/suno/getFeed';
 import AIMusicSunoFetchTasksFunc from '../../server/ai/music/suno/fetchTasks';
 
 import AISubagentRouter from './subagent';
-import AIStreamRouter from './stream';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
 import * as FileProcessingFunc from '../../server/ai/fileProcessing';
@@ -321,9 +320,6 @@ export default {
 
   // 聊天附件 OCR（带缓存）
   [NodeIPCServerUrl.OcrProcessChat]: FileProcessingFunc.ocrProcessChat,
-
-  // info 统一流式对话入口（根据 topicId 分流到聊天上下文提供者）
-  ...AIStreamRouter,
 
   // info 联网搜索配置
   [NodeIPCServerUrl.WebSearchGetConfig]: WebSearchFunc.getConfigHandler,

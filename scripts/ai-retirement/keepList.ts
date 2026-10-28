@@ -162,19 +162,19 @@ export const KEEP_LIST: KeepEntry[] = [
     paths: [`${RUNTIME}/core/tools/toolExecutor.ts`],
   },
   {
-    // 降级冻结：Edge 聊天上下文提供者
-    id: 'core/stream/context/EdgeChatContextProvider.ts',
-    paths: [`${RUNTIME}/core/stream/context/EdgeChatContextProvider.ts`],
+    // G2 保留：Edge 非聊天共享类型与技能过滤
+    id: 'agents/edge/types.ts',
+    paths: [`${RUNTIME}/agents/edge/types.ts`],
   },
   {
-    // 降级冻结：Edge 转向续跑
-    id: 'core/stream/context/edgeSteerContinuation.ts',
-    paths: [`${RUNTIME}/core/stream/context/edgeSteerContinuation.ts`],
+    // G2 保留：提示词片段（promptAssembler 共用）
+    id: 'agents/shared/promptFragments.ts',
+    paths: [`${RUNTIME}/agents/shared/promptFragments.ts`],
   },
   {
-    // 降级冻结：共享流式聊天
-    id: 'nodeServer/ai/shared/streamChat.ts',
-    paths: [`${NODE_SERVER}/ai/shared/streamChat.ts`],
+    // G2 保留：Edge 非聊天 AI 路由（意图识别 / 书签元数据）
+    id: 'edge/ai 非聊天路由',
+    paths: [`${NODE_SERVER}/edge/ai/intent.ts`, `${NODE_SERVER}/edge/ai/bookmarkMeta.ts`],
   },
   {
     // 降级冻结：终端会话路由

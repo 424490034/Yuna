@@ -215,7 +215,7 @@ export interface AiRuntimeStreamParams {
   requestContext?: Record<string, unknown>;
 
   // info P0-F: 每步 Token 用量回调 — 累加 step.usage 后触发，用于实时推流
-  // info 调用方（如 TerminalAiAgent）传入 (usage) => streamManager.broadcastChunk(...)
+  // info 调用方传入 (usage) => streamManager.broadcastChunk(...)
   // info 注：未提供回调时 AiRuntimeCore 内部仅做累加日志，不推送
   onTokenUsage?: (usage: AccumulatedUsage) => void;
 
