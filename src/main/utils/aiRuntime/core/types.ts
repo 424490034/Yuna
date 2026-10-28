@@ -157,10 +157,13 @@ export interface AiRuntimeStreamParams {
   userMessage: UserMessageContent;
   // info 历史消息（可选）
   contextMessages?: ModelMessage[];
-  // info 工具集
+  // info 工具集（调用方最终 ToolSet；由 core 接管构建时会被重建结果覆盖）
   tools: ToolSet;
   // info 原始工具定义，供 provider compat 层做 schema 归一化
   rawTools?: AnyAgentTool[];
+  // info 显式客户端工具（无 execute，由客户端执行）
+  // info 与内置/Registry 工具合并时同名服务端优先，保留名（元工具）禁止覆盖
+  clientTools?: ToolSet;
   // info 最大 Agent 步数（默认 10，Edge 场景 stepCountIs(5)）
   maxSteps?: number;
   // info 中止信号

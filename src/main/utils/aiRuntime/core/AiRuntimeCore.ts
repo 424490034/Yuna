@@ -12,6 +12,7 @@ import {
 import type { AccumulatedUsage } from './usageObserver';
 import { loadOpenClawSkills, buildSkillsPromptFragment } from './skillLoader';
 import { createToolAdapter, createNeedsApproval, wrapToolsWithHeadlessGate } from './toolAdapter';
+import { mergeClientTools } from './clientTools';
 import type { LanguageModelV3 } from '@ai-sdk/provider';
 import { createLanguageModel } from './modelFactory';
 import type { NativeModelTraceContext } from './nativeLanguageModel';
@@ -290,17 +291,52 @@ export class AiRuntimeCore {
     return fullToolSet as ToolSet;
   }
 
-  // info 装配最终 ToolSet（内置+MCP+自定义，经全局 ToolRegistry 选择）：
-  // info 渠道无头权限门（headlessToolGate）提供时在此唯一咽喉点逐工具包装，
-  // info 拒绝路径以文案字符串作为工具结果返回模型（beforeExecuteTool 语义）
-  private buildStreamToolSet(
-    rawTools: AnyAgentTool[],
+  // info 判定是否由 core 接管工具集构建：
+  // info 只要存在工具来源信号（原始工具 / 显式客户端工具 / 调用方自建工具集）即重建
+  // info 三者皆缺省视为纯文本调用，保留调用方传入的空工具集，避免注入无关内置工具
+  private shouldBuildStreamToolSet(params: AiRuntimeStreamParams): boolean {
+    return (
+      params.rawTools !== undefined ||
+      params.clientTools !== undefined ||
+      Object.keys(params.tools ?? {}).length > 0
+    );
+  }
+
+  // info 解析本轮最终 ToolSet：缺省 rawTools 时按空数组兜底，仍构建内置/Registry 工具集
+  private resolveStreamToolSet(
     params: AiRuntimeStreamParams,
     runtimeConfig: AIAssistantRuntimeConfig,
     deferredCollector: { deferredEntries?: DeferredToolEntry[] },
   ): ToolSet {
+    if (!this.shouldBuildStreamToolSet(params)) {
+      return params.tools;
+    }
+    // info P2-7c: 调用方漏传 rawTools 时不再整体丢失内置工具，此处统一兜底并留痕
+    if (params.rawTools === undefined) {
+      aiLogger.info(
+        '[AiRuntimeCore] 调用方未传 rawTools，已按空数组兜底构建内置/Registry 工具集',
+      );
+    }
+    return this.buildStreamToolSet(
+      params.rawTools,
+      params,
+      runtimeConfig,
+      deferredCollector,
+    );
+  }
+
+  // info 装配最终 ToolSet（内置+MCP+自定义，经全局 ToolRegistry 选择）：
+  // info 渠道无头权限门（headlessToolGate）提供时在此唯一咽喉点逐工具包装，
+  // info 拒绝路径以文案字符串作为工具结果返回模型（beforeExecuteTool 语义）
+  private buildStreamToolSet(
+    rawTools: AnyAgentTool[] | undefined,
+    params: AiRuntimeStreamParams,
+    runtimeConfig: AIAssistantRuntimeConfig,
+    deferredCollector: { deferredEntries?: DeferredToolEntry[] },
+  ): ToolSet {
+    // info 缺省 rawTools 按空数组处理，内置/Registry 工具集照常构建
     const adapted = this.createToolAdapter(
-      rawTools,
+      rawTools ?? [],
       runtimeConfig,
       this.buildToolScope(),
       runtimeConfig.capabilities?.contextWindow,
@@ -309,9 +345,17 @@ export class AiRuntimeCore {
         : undefined,
       deferredCollector,
     );
-    return params.headlessToolGate
-      ? wrapToolsWithHeadlessGate(adapted, params.headlessToolGate)
+    // info 显式客户端工具与内置/Registry 合并（同名服务端优先，保留名拦截）
+    let merged = params.clientTools
+      ? mergeClientTools(adapted, params.clientTools)
       : adapted;
+    // info 历史调用兜底：未提供 rawTools/clientTools 但携带自建工具集时并入，避免自定义工具丢失
+    if (rawTools === undefined && params.clientTools === undefined) {
+      merged = mergeClientTools(merged, params.tools ?? {});
+    }
+    return params.headlessToolGate
+      ? wrapToolsWithHeadlessGate(merged, params.headlessToolGate)
+      : merged;
   }
 
   // info 输出预算拟合：prompt + max_tokens 超上下文窗口时下调 max_tokens（防 provider 400）
@@ -511,36 +555,27 @@ export class AiRuntimeCore {
           // info D4: 延迟工具清单 collector — createToolAdapter 填充后注入 runtimeParams
           const deferredCollector: { deferredEntries?: DeferredToolEntry[] } =
             {};
-          const runtimeParams = params.rawTools
-            ? {
-                ...params,
-                tools: this.buildStreamToolSet(
-                  params.rawTools,
-                  params,
-                  runtimeConfig,
-                  deferredCollector,
-                ),
-                // info B-P1-3: 注入已解析的模型能力（调用方未传 runtimeConfigOverride 时
-                // info 附件路由/媒体剥离仍能生效，此前默认配置路径 capabilities 恒为 undefined）
-                capabilities: runtimeConfig.capabilities,
-                // info D4: 非空清单由 assembleSystemPrompt 注入系统提示词
-                deferredToolEntries: deferredCollector.deferredEntries,
-                // info P0-OTel: 注入 telemetry（dev-only 启用 tracing）
-                telemetry,
-                // info A7: 注入合并后的 stopWhen（Feature 贡献 + 调用方注入）
-                customStopWhen: mergedStopWhen,
-                // info P1: 内层 SDK 重试交给外层 retryAsync 统一负责（避免 3×3 叠加），
-                // info 调用方显式指定 maxRetries 时尊重
-                maxRetries: params.maxRetries ?? 0,
-              }
-            : {
-                ...params,
-                capabilities: runtimeConfig.capabilities,
-                telemetry,
-                customStopWhen: mergedStopWhen,
-                // info P1: 同上，默认关闭内层重试，由外层 retryAsync + Key 轮转统一处理
-                maxRetries: params.maxRetries ?? 0,
-              };
+          const runtimeParams = {
+            ...params,
+            // info 工具集：rawTools 缺省时兜底构建内置/Registry，并合并显式客户端工具
+            tools: this.resolveStreamToolSet(
+              params,
+              runtimeConfig,
+              deferredCollector,
+            ),
+            // info B-P1-3: 注入已解析的模型能力（调用方未传 runtimeConfigOverride 时
+            // info 附件路由/媒体剥离仍能生效，此前默认配置路径 capabilities 恒为 undefined）
+            capabilities: runtimeConfig.capabilities,
+            // info D4: 非空清单由 assembleSystemPrompt 注入系统提示词
+            deferredToolEntries: deferredCollector.deferredEntries,
+            // info P0-OTel: 注入 telemetry（dev-only 启用 tracing）
+            telemetry,
+            // info A7: 注入合并后的 stopWhen（Feature 贡献 + 调用方注入）
+            customStopWhen: mergedStopWhen,
+            // info P1: 内层 SDK 重试交给外层 retryAsync 统一负责（避免 3×3 叠加），
+            // info 调用方显式指定 maxRetries 时尊重
+            maxRetries: params.maxRetries ?? 0,
+          };
 
           const messages = await buildMessages(runtimeParams);
           // info 输出预算拟合：prompt + max_tokens 超上下文窗口时下调 max_tokens（防 provider 400）
@@ -867,32 +902,24 @@ export class AiRuntimeCore {
             const deferredCollector: {
               deferredEntries?: DeferredToolEntry[];
             } = {};
-            const runtimeParams = params.rawTools
-              ? {
-                  ...params,
-                  tools: this.buildStreamToolSet(
-                    params.rawTools,
-                    params,
-                    runtimeConfig,
-                    deferredCollector,
-                  ),
-                  // info B-P1-3: 注入已解析的模型能力（默认配置路径附件路由/媒体剥离生效）
-                  capabilities: runtimeConfig.capabilities,
-                  // info D4: 非空清单由 assembleSystemPrompt 注入系统提示词
-                  deferredToolEntries: deferredCollector.deferredEntries,
-                  // info P0-OTel: 注入 telemetry（dev-only 启用 tracing）
-                  telemetry,
-                  // info P1: 内层 SDK 重试交给外层 retryAsync 统一负责（避免 3×3 叠加），
-                  // info 调用方显式指定 maxRetries 时尊重
-                  maxRetries: params.maxRetries ?? 0,
-                }
-              : {
-                  ...params,
-                  capabilities: runtimeConfig.capabilities,
-                  telemetry,
-                  // info P1: 同上，默认关闭内层重试，由外层 retryAsync + Key 轮转统一处理
-                  maxRetries: params.maxRetries ?? 0,
-                };
+            const runtimeParams = {
+              ...params,
+              // info 工具集：与流式路径共用兜底与客户端合并逻辑
+              tools: this.resolveStreamToolSet(
+                params,
+                runtimeConfig,
+                deferredCollector,
+              ),
+              // info B-P1-3: 注入已解析的模型能力（默认配置路径附件路由/媒体剥离生效）
+              capabilities: runtimeConfig.capabilities,
+              // info D4: 非空清单由 assembleSystemPrompt 注入系统提示词
+              deferredToolEntries: deferredCollector.deferredEntries,
+              // info P0-OTel: 注入 telemetry（dev-only 启用 tracing）
+              telemetry,
+              // info P1: 内层 SDK 重试交给外层 retryAsync 统一负责（避免 3×3 叠加），
+              // info 调用方显式指定 maxRetries 时尊重
+              maxRetries: params.maxRetries ?? 0,
+            };
 
             const messages = await buildMessages(runtimeParams);
             // info 输出预算拟合：prompt + max_tokens 超上下文窗口时下调 max_tokens（防 provider 400）

@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-// info 客户端工具合并层单测：保留名保护、来源告警、hasOwnProperty 判定与代理失效护栏
+// info 客户端工具合并层单测：保留名保护、来源告警、hasOwnProperty 判定与无冲突叠加
 jest.mock('../../../logger', () => ({
   aiLogger: {
     info: jest.fn(),
@@ -14,14 +14,13 @@ jest.mock('../../../logger', () => ({
 // info 工具注册表 mock 句柄（返回指定命名空间）
 const mockGetByName = jest.fn();
 
-jest.mock('../../core/tools', () => ({
+jest.mock('../tools', () => ({
   getToolRegistry: () => ({ getByName: mockGetByName }),
 }));
 
 import type { ToolSet } from 'ai';
-import type { AiRuntimeCore } from '../../core/AiRuntimeCore';
 import { aiLogger } from '../../../logger';
-import { createClientToolCore, mergeClientTools } from '../systemClientTools';
+import { mergeClientTools } from '../clientTools';
 
 // info 构造客户端工具（无 execute）
 function createClientTool(description: string): ToolSet[string] {
@@ -46,6 +45,20 @@ describe('mergeClientTools', () => {
     expect(merged.client_tool).toBe(client.client_tool);
   });
 
+  // info 同名工具服务端优先，客户端版本被丢弃并告警
+  it('同名工具保留服务端版本', () => {
+    // info 服务端与客户端同名工具
+    const builtin: ToolSet = { shared_name: createClientTool('builtin') };
+    const client: ToolSet = { shared_name: createClientTool('client') };
+
+    // info 合并后保留服务端版本
+    const merged = mergeClientTools(builtin, client);
+    expect(merged.shared_name).toBe(builtin.shared_name);
+    expect(aiLogger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('已保留服务端版本: shared_name'),
+    );
+  });
+
   // info 保留名即使服务端未注册也不允许客户端注入
   it('保留名工具被拒绝且告警标记为保留', () => {
     // info 客户端伪造保留名
@@ -65,9 +78,10 @@ describe('mergeClientTools', () => {
     mockGetByName.mockReturnValue({ namespace: 'custom' });
 
     // info 合并同名工具
-    mergeClientTools({ custom_tool: createClientTool('builtin') }, {
-      custom_tool: createClientTool('client'),
-    });
+    mergeClientTools(
+      { custom_tool: createClientTool('builtin') },
+      { custom_tool: createClientTool('client') },
+    );
 
     // info 告警携带来源
     expect(aiLogger.warn).toHaveBeenCalledWith(
@@ -85,67 +99,5 @@ describe('mergeClientTools', () => {
       toString: createClientTool('client'),
     });
     expect(merged.toString).toBeDefined();
-  });
-});
-
-describe('createClientToolCore', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    mockGetByName.mockReturnValue(undefined);
-  });
-
-  // info 无客户端工具时返回原核心实例
-  it('无客户端工具时返回原核心实例', () => {
-    // info 假核心
-    const core = { streamChat: jest.fn() } as unknown as AiRuntimeCore;
-
-    expect(createClientToolCore(core, {})).toBe(core);
-  });
-
-  // info 核心未调用适配器时输出护栏告警
-  it('核心未调用 createToolAdapter 时告警', async () => {
-    // info 假核心：streamChat 不构建工具集
-    const core = {
-      streamChat: jest.fn(async () => 'ok'),
-      createToolAdapter: jest.fn(),
-    } as unknown as AiRuntimeCore;
-    // info 带客户端工具的代理核心
-    const proxied = createClientToolCore(core, {
-      client_tool: createClientTool('client'),
-    });
-
-    // info 执行一轮流式对话
-    await proxied.streamChat({} as Parameters<AiRuntimeCore['streamChat']>[0]);
-
-    // info 护栏告警被触发
-    expect(aiLogger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('客户端工具未生效'),
-    );
-  });
-
-  // info 核心正常调用适配器时不告警
-  it('核心调用 createToolAdapter 时不告警', async () => {
-    // info 假核心：streamChat 通过 this.createToolAdapter 构建工具集
-    const core = {
-      streamChat: jest.fn(async function (
-        this: { createToolAdapter: () => ToolSet },
-      ) {
-        this.createToolAdapter();
-        return 'ok';
-      }),
-      createToolAdapter: jest.fn(() => ({})),
-    } as unknown as AiRuntimeCore;
-    // info 带客户端工具的代理核心
-    const proxied = createClientToolCore(core, {
-      client_tool: createClientTool('client'),
-    });
-
-    // info 执行一轮流式对话
-    await proxied.streamChat({} as Parameters<AiRuntimeCore['streamChat']>[0]);
-
-    // info 未触发失效告警
-    expect(aiLogger.warn).not.toHaveBeenCalledWith(
-      expect.stringContaining('客户端工具未生效'),
-    );
   });
 });

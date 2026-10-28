@@ -15,7 +15,6 @@ import { assembleSystemPrompt } from '../core/promptAssembler';
 import { createSpawnSubagentTool } from '../../../ai/tools/builtins/SpawnSubagentTool';
 import type { AnyAgentTool } from '../../ai/tools/_shared/toolTypes';
 import { compressSystemContext } from './systemContextCompression';
-import { createClientToolCore } from './systemClientTools';
 import { aiLogger } from '../../logger';
 
 // info 网关透传的生成参数（与系统 Agent 的 chatOptions 字段一致）
@@ -46,7 +45,7 @@ export interface SystemTurnParams {
   systemPrompt: string;
   // info 用户消息（支持多模态）
   userMessage: UserMessageContent;
-  // info 客户端工具集（与核心内置/MCP/自定义工具合并，同名客户端优先）
+  // info 客户端工具集（与核心内置/MCP/自定义工具合并，同名服务端优先）
   tools: ToolSet;
   // info 中止信号
   signal?: AbortSignal;
@@ -98,8 +97,8 @@ function injectSpawnSubagentTool(rawTools?: AnyAgentTool[]): AnyAgentTool[] {
 export async function streamSystemTurn(
   params: SystemTurnParams,
 ): Promise<SystemTurnResult> {
-  // info 客户端工具通过核心适配器代理叠加，避免核心 rawTools 重建时丢失 params.tools
-  const core = createClientToolCore(getAiRuntimeCore(), params.tools);
+  // info 客户端工具通过 clientTools 显式入参交给核心合并，避免私有适配器代理包装
+  const core = getAiRuntimeCore();
   const options = params.options;
 
   // info 多模态内容取纯文本用于估算与提示词组装
@@ -127,6 +126,8 @@ export async function streamSystemTurn(
     systemPrompt: enhancedSystemPrompt,
     userMessage: params.userMessage,
     tools: params.tools,
+    // info 客户端工具显式入参：核心构建内置/Registry 后按服务端优先合并
+    clientTools: params.tools,
     rawTools: injectSpawnSubagentTool(params.rawTools),
     abortSignal: params.signal,
     contextMessages: finalContextMessages,

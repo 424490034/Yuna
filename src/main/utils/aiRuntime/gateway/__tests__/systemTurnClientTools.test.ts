@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-// info 网关客户端工具透传单测：合并进核心工具集、同名策略、无工具零改造、spawn_subagent 保持注入
+// info 网关客户端工具透传：clientTools 显式入参核心合并、spawn_subagent 注入保持
 jest.mock('../../../logger', () => ({
   aiLogger: {
     info: jest.fn(),
@@ -11,21 +11,14 @@ jest.mock('../../../logger', () => ({
   },
 }));
 
-// info 核心运行时 mock 句柄
+// info 核心运行时 mock 句柄（本轮不再走适配器代理）
 const mockStreamChat = jest.fn();
-const mockCreateToolAdapter = jest.fn();
 
 jest.mock('../../core/AiRuntimeCore', () => ({
   getAiRuntimeCore: () => ({
     streamChat: mockStreamChat,
-    createToolAdapter: mockCreateToolAdapter,
     resolveRuntimeConfig: jest.fn(),
   }),
-}));
-
-// info 工具注册表 mock 句柄（冲突来源标签查询）
-jest.mock('../../core/tools', () => ({
-  getToolRegistry: () => ({ getByName: () => undefined }),
 }));
 
 // info 提示词组装与上下文压缩 mock 句柄
@@ -50,7 +43,6 @@ jest.mock('../../../../ai/tools/builtins/SpawnSubagentTool', () => ({
 import type { ToolSet } from 'ai';
 import type { AnyAgentTool } from '../../../ai/tools/_shared/toolTypes';
 import type { AIAssistantRuntimeConfig } from '../../core/types';
-import { aiLogger } from '../../../logger';
 import { streamSystemTurn } from '../systemTurnCore';
 
 // info 测试用运行时配置
@@ -65,19 +57,8 @@ const runtimeConfig: AIAssistantRuntimeConfig = {
   vendorId: 'openai',
 };
 
-// info 测试用内置工具（核心适配器产物）
-const builtinTool = { description: 'builtin' } as unknown as ToolSet[string];
-// info 与客户端工具同名的内置工具
-const sharedBuiltinTool = { description: 'builtin-shared' } as unknown as ToolSet[string];
-// info 核心适配器返回的内置工具集
-const builtinToolSet: ToolSet = {
-  builtin_tool: builtinTool,
-  shared_name: sharedBuiltinTool,
-};
-
-// info 捕获核心收到的工具集与原始工具定义
-let capturedToolSet: ToolSet | undefined;
-let capturedRawTools: AnyAgentTool[] | undefined;
+// info 核心收到的流式调用入参
+let capturedParams: Record<string, unknown> | undefined;
 
 // info 构造可迭代的假流结果
 function createFakeStreamResult() {
@@ -96,7 +77,7 @@ function createFakeStreamResult() {
   return { streamResult, collectResult };
 }
 
-// info 构造客户端工具（无 execute，由客户端执行）
+// info 构造客户端工具（无 execute）
 function createClientTool(description: string): ToolSet[string] {
   return { description } as unknown as ToolSet[string];
 }
@@ -104,8 +85,7 @@ function createClientTool(description: string): ToolSet[string] {
 describe('streamSystemTurn 客户端工具透传', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    capturedToolSet = undefined;
-    capturedRawTools = undefined;
+    capturedParams = undefined;
     mockAssembleSystemPrompt.mockImplementation(
       async (params: { basePrompt: string }) => `assembled:${params.basePrompt}`,
     );
@@ -116,23 +96,20 @@ describe('streamSystemTurn 客户端工具透传', () => {
       parameters: {},
       execute: jest.fn(),
     });
-    mockCreateToolAdapter.mockReturnValue(builtinToolSet);
-    // info 模拟核心 buildStreamToolSet：通过 this.createToolAdapter 构建工具集
-    mockStreamChat.mockImplementation(async function (
-      this: { createToolAdapter: typeof mockCreateToolAdapter },
-      params: { rawTools?: AnyAgentTool[] },
-    ) {
-      capturedRawTools = params.rawTools;
-      capturedToolSet = this.createToolAdapter(params.rawTools, runtimeConfig);
-      return createFakeStreamResult();
-    });
+    mockStreamChat.mockImplementation(
+      async (params: Record<string, unknown>) => {
+        capturedParams = params;
+        return createFakeStreamResult();
+      },
+    );
   });
 
-  // info 客户端工具合并进核心工具集，且保持原样（无 execute）
-  it('客户端工具合并进核心工具集并原样透传', async () => {
+  // info 客户端工具以 clientTools 显式透传，核心负责服务端优先合并
+  it('客户端工具以 clientTools 显式透传', async () => {
     // info 客户端工具
-    const clientTool = createClientTool('client-tool');
-    const clientTools: ToolSet = { client_echo: clientTool };
+    const clientTools: ToolSet = {
+      client_echo: createClientTool('client-tool'),
+    };
 
     // info 调用装配层
     await streamSystemTurn({
@@ -142,74 +119,26 @@ describe('streamSystemTurn 客户端工具透传', () => {
       runtimeConfig,
     });
 
-    // info 核心构建结果中包含内置工具与客户端工具
-    expect(capturedToolSet?.builtin_tool).toBe(builtinTool);
-    expect(capturedToolSet?.client_echo).toBe(clientTool);
-    expect((capturedToolSet?.client_echo as { execute?: unknown }).execute).toBeUndefined();
+    // info 工具集与客户端工具均原样透传
+    expect(capturedParams?.tools).toBe(clientTools);
+    expect(capturedParams?.clientTools).toBe(clientTools);
   });
 
-  // info 同名冲突：服务端内置工具优先并记录告警
-  it('同名冲突时保留服务端内置工具', async () => {
-    // info 与内置工具同名的客户端工具
-    const clientShared = createClientTool('client-shared');
+  // info 无客户端工具时透传空集，行为与旧路径一致
+  it('无客户端工具时透传空集', async () => {
+    // info 空工具集
+    const tools: ToolSet = {};
 
     // info 调用装配层
     await streamSystemTurn({
       systemPrompt: 'base',
       userMessage: 'hi',
-      tools: { shared_name: clientShared },
+      tools,
       runtimeConfig,
     });
 
-    // info 服务端版本保留，客户端版本被忽略
-    expect(capturedToolSet?.shared_name).toBe(sharedBuiltinTool);
-    expect(aiLogger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('已保留服务端版本: shared_name'),
-    );
-  });
-
-  // info 保留名保护：spawn_subagent 与延迟曝光元工具不可被客户端覆盖或新增
-  it('保留名工具不被客户端覆盖', async () => {
-    // info 客户端伪造的保留名工具
-    const reservedClientTools: ToolSet = {
-      spawn_subagent: createClientTool('client-spawn'),
-      tool_search: createClientTool('client-search'),
-      tool_inspect: createClientTool('client-inspect'),
-      tool_invoke: createClientTool('client-invoke'),
-    };
-
-    // info 调用装配层
-    await streamSystemTurn({
-      systemPrompt: 'base',
-      userMessage: 'hi',
-      tools: reservedClientTools,
-      runtimeConfig,
-    });
-
-    // info 保留名未进入核心工具集
-    expect(capturedToolSet?.spawn_subagent).toBeUndefined();
-    expect(capturedToolSet?.tool_search).toBeUndefined();
-    expect(capturedToolSet?.tool_inspect).toBeUndefined();
-    expect(capturedToolSet?.tool_invoke).toBeUndefined();
-    // info 每个保留名均有告警
-    expect(aiLogger.warn).toHaveBeenCalledTimes(4);
-    expect(aiLogger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('与保留工具同名，已保留服务端版本: spawn_subagent'),
-    );
-  });
-
-  // info 无客户端工具时核心工具集原样返回（行为不变）
-  it('无客户端工具时行为不变', async () => {
-    // info 调用装配层
-    await streamSystemTurn({
-      systemPrompt: 'base',
-      userMessage: 'hi',
-      tools: {},
-      runtimeConfig,
-    });
-
-    // info 核心工具集未被复制或改写
-    expect(capturedToolSet).toBe(builtinToolSet);
+    // info 空集原样透传
+    expect(capturedParams?.clientTools).toBe(tools);
   });
 
   // info spawn_subagent 注入保持：rawTools 仍由装配层注入元工具
@@ -222,9 +151,10 @@ describe('streamSystemTurn 客户端工具透传', () => {
       runtimeConfig,
     });
 
-    // info 原始工具定义仅含注入的元工具
-    expect(capturedRawTools?.map((tool) => tool.name)).toEqual(['spawn_subagent']);
-    // info 自定义工具未混入 rawTools（避免核心重复转换）
+    // info 原始工具定义注入元工具
+    expect(
+      (capturedParams?.rawTools as AnyAgentTool[]).map((tool) => tool.name),
+    ).toEqual(['spawn_subagent']);
     expect(mockCreateSpawnSubagentTool).toHaveBeenCalledTimes(1);
   });
 
@@ -240,7 +170,7 @@ describe('streamSystemTurn 客户端工具透传', () => {
     });
 
     // info 原始工具定义仅一份
-    expect(capturedRawTools).toHaveLength(1);
+    expect(capturedParams?.rawTools).toHaveLength(1);
     expect(mockCreateSpawnSubagentTool).not.toHaveBeenCalled();
   });
 });
