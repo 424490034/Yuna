@@ -100,7 +100,7 @@ export interface ChannelConfig {
   channelType: string;
   // info 账号 ID
   accountId: string;
-  // info 线程处理模式（缺省 legacy）
+  // info 线程处理模式（缺省 thread，显式 legacy 兼容旧链路）
   threadMode?: ChannelThreadMode;
   // info 渠道名称
   name?: string;

@@ -194,60 +194,128 @@ function makeEnv(options: {
   };
 }
 
-/** 线程模式配置 */
+/** 缺省线程模式配置（存量记录未写 threadMode） */
 function makeConfig(): ChannelConfig {
   return {
     channelType: 'telegram',
     accountId: 'acc-1',
     enabled: true,
-    threadMode: 'thread',
   };
 }
 
+/** 基础配置（用于解析优先级测试） */
+function baseConfig(): ChannelConfig {
+  return { channelType: 'telegram', accountId: 'a', enabled: true };
+}
+
 describe('resolveChannelThreadMode', () => {
-  it('thread 模式显式开启', () => {
-    expect(resolveChannelThreadMode(makeConfig())).toBe('thread');
+  it('存量记录未写 threadMode 时默认 thread', () => {
+    expect(resolveChannelThreadMode(baseConfig())).toBe('thread');
   });
 
-  it('缺省与非法值回落 legacy', () => {
+  it('显式顶层 legacy 保留（回滚/逐账号兼容）', () => {
     expect(
-      resolveChannelThreadMode({ channelType: 'telegram', accountId: 'a', enabled: true }),
-    ).toBe('legacy');
-    expect(
-      resolveChannelThreadMode({
-        channelType: 'telegram',
-        accountId: 'a',
-        enabled: true,
-        custom: { threadMode: 'legacy' },
-      }),
+      resolveChannelThreadMode({ ...baseConfig(), threadMode: 'legacy' }),
     ).toBe('legacy');
   });
 
-  it('custom.threadMode 可作为开关来源', () => {
+  it('custom.threadMode 与 thread_mode 可显式切换', () => {
     expect(
       resolveChannelThreadMode({
-        channelType: 'telegram',
-        accountId: 'a',
-        enabled: true,
+        ...baseConfig(),
         custom: { threadMode: 'thread' },
       }),
     ).toBe('thread');
-  });
-
-  it('bot_meta.threadMode 可作为开关来源', () => {
     expect(
       resolveChannelThreadMode({
-        channelType: 'telegram',
-        accountId: 'a',
-        enabled: true,
+        ...baseConfig(),
+        custom: { threadMode: 'legacy' },
+      }),
+    ).toBe('legacy');
+    expect(
+      resolveChannelThreadMode({
+        ...baseConfig(),
+        custom: { thread_mode: 'legacy' },
+      }),
+    ).toBe('legacy');
+  });
+
+  it('bot_meta.threadMode 可显式切换', () => {
+    expect(
+      resolveChannelThreadMode({
+        ...baseConfig(),
         custom: { bot_meta: JSON.stringify({ threadMode: 'thread' }) },
       }),
     ).toBe('thread');
+    expect(
+      resolveChannelThreadMode({
+        ...baseConfig(),
+        custom: { bot_meta: JSON.stringify({ threadMode: 'legacy' }) },
+      }),
+    ).toBe('legacy');
+  });
+
+  it('非法值与损坏 bot_meta 回落默认 thread', () => {
+    expect(
+      resolveChannelThreadMode({
+        ...baseConfig(),
+        threadMode: 'auto' as unknown as ChannelConfig['threadMode'],
+      }),
+    ).toBe('thread');
+    expect(
+      resolveChannelThreadMode({
+        ...baseConfig(),
+        custom: { bot_meta: '{bad-json' },
+      }),
+    ).toBe('thread');
+  });
+
+  it('字段优先级：顶层 > custom > bot_meta', () => {
+    expect(
+      resolveChannelThreadMode({
+        ...baseConfig(),
+        threadMode: 'legacy',
+        custom: {
+          threadMode: 'thread',
+          bot_meta: JSON.stringify({ threadMode: 'thread' }),
+        },
+      }),
+    ).toBe('legacy');
+    expect(
+      resolveChannelThreadMode({
+        ...baseConfig(),
+        custom: {
+          threadMode: 'legacy',
+          bot_meta: JSON.stringify({ threadMode: 'thread' }),
+        },
+      }),
+    ).toBe('legacy');
+    expect(
+      resolveChannelThreadMode({
+        ...baseConfig(),
+        custom: {
+          thread_mode: 'legacy',
+          bot_meta: JSON.stringify({ threadMode: 'thread' }),
+        },
+      }),
+    ).toBe('legacy');
+  });
+});
+
+describe('runner 分流判定', () => {
+  it('缺省配置命中 thread 单轮 runner', () => {
+    expect(resolveChannelThreadMode(baseConfig())).toBe('thread');
+  });
+
+  it('显式 legacy 保持旧流式链路', () => {
+    expect(
+      resolveChannelThreadMode({ ...baseConfig(), threadMode: 'legacy' }),
+    ).toBe('legacy');
   });
 });
 
 describe('ChannelTurnRunner 线程轮次', () => {
-  it('线程模式经 runner 发起 chat:send 并装配策略', async () => {
+  it('默认 thread 配置经 runner 发起 chat:send 并装配策略', async () => {
     const env = makeEnv({
       profile: {
         systemPrompt: '渠道人设',

@@ -91,7 +91,12 @@ export function buildChannelTurnSystemPrompt(
   return `${systemPrompt}\n\n${CHANNEL_SECURITY_PROMPT}`;
 }
 
-/** 解析渠道线程模式（缺省 legacy） */
+/**
+ * 解析渠道线程模式（缺省 thread）。
+ *
+ * 优先级：顶层 threadMode > custom.threadMode/thread_mode > bot_meta.threadMode > 默认 thread。
+ * 显式 legacy 在所有层级均保留，用于回滚与逐账号兼容；存量记录未写字段时按 thread 处理。
+ */
 export function resolveChannelThreadMode(
   config: ChannelConfig,
 ): ChannelThreadMode {
@@ -100,19 +105,19 @@ export function resolveChannelThreadMode(
   }
   const custom = config.custom ?? {};
   const raw = custom.threadMode ?? custom.thread_mode;
-  if (raw === 'thread') {
-    return 'thread';
+  if (raw === 'thread' || raw === 'legacy') {
+    return raw;
   }
   const rawMeta = custom.bot_meta;
   if (rawMeta) {
     try {
       const meta = JSON.parse(rawMeta) as Record<string, unknown>;
-      if (meta.threadMode === 'thread') {
-        return 'thread';
+      if (meta.threadMode === 'thread' || meta.threadMode === 'legacy') {
+        return meta.threadMode;
       }
     } catch {
-      // info 元数据损坏时回落 legacy
+      // info 元数据损坏时忽略，回落默认 thread
     }
   }
-  return 'legacy';
+  return 'thread';
 }
