@@ -14,6 +14,8 @@ import {
 } from '../../core/strategy-events/eventTypes';
 import { dispatchDecision, emitObserve } from '../../core/strategy-events/strategyEventBus';
 import { resolveCompactBand } from './contextBandCore';
+import { shouldSuppressSmallWindowCompaction } from './compactionGuardCore';
+import { resolveModelCompactionThreshold } from './modelCompactionThresholdCore';
 import type { CompactTriggerAction } from './compactTriggerCore';
 
 /** 压缩触发评估入参（机制层阈值判定产物） */
@@ -24,6 +26,12 @@ export interface CompactionTriggerEvaluationInput {
   usedTokens: number;
   /** 压缩触发上限（token；非正数视为未知，按饱和处理） */
   thresholdTokens: number;
+  /** 模型上下文窗口（token；用于阈值档位快照与小窗护栏判定，缺省不参与） */
+  contextWindowTokens?: number;
+  /** 最近一次压缩完成时刻（毫秒；用于小窗冷却护栏，非正数视为无记录） */
+  lastCompactAt?: number;
+  /** 当前时刻（毫秒；护栏判定基准，缺省取系统时间） */
+  now?: number;
 }
 
 /** 压缩触发评估结论（订阅者覆盖生效后的最终判定） */
@@ -67,7 +75,24 @@ export async function evaluateCompactionTrigger(
   const tokenRatio =
     input.thresholdTokens > 0 ? input.usedTokens / input.thresholdTokens : 1;
   const reasons = resolveTriggerReasons(input);
-  const shouldCompact = input.trigger !== 'none';
+  // info 阈值档位快照（调用方提供窗口时）：tier-<档位> 或统一公式回退进入原因集
+  if (input.contextWindowTokens !== undefined) {
+    const threshold = resolveModelCompactionThreshold(input.contextWindowTokens);
+    reasons.push(threshold.tierKey ? `tier-${threshold.tierKey}` : 'threshold-fallback');
+  }
+  // info 小窗冷却护栏（调用方提供压缩完成时刻时）：冷却期内抑制重复触发
+  const guardSuppressed =
+    input.lastCompactAt !== undefined &&
+    shouldSuppressSmallWindowCompaction({
+      windowTokens: input.contextWindowTokens ?? 0,
+      lastCompactAt: input.lastCompactAt,
+      now: input.now ?? Date.now(),
+    });
+  if (guardSuppressed) {
+    reasons.push('guard-cooldown');
+  }
+  // info 机制层默认决策：阈值判定命中且未被护栏抑制即压缩
+  const shouldCompact = input.trigger !== 'none' && !guardSuppressed;
   // info 观测：压缩触发评估流（fire-and-forget，不阻塞判定路径）
   emitObserve(
     STRATEGY_OBSERVE_COMPACTION_EVALUATED,

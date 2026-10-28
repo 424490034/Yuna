@@ -80,6 +80,10 @@ import { stripInlineImageRefTokens } from './attachmentRefTextCore';
 import { resolveIdeSendMaxOutputTokens } from './ideOutputBudgetCore';
 import { resolveMidTurnDeadEndAction } from './midTurnDeadEndCore';
 import { resolveCompactTrigger } from './compactTriggerCore';
+// info 按模型窗口档位解析压缩触发阈值（短窗档更早压缩）
+import { resolveModelCompactionThreshold } from './modelCompactionThresholdCore';
+// info 投机压缩预生成起点 lead 派生（阈值 − lead，替代固定比例起点）
+import { isSpeculationArmed } from './speculationLeadCore';
 // info 轮内压缩分档与选段（摘要档触发真压缩：最旧纯文本段摘要成一条消息）
 import { resolveCompactBand } from './contextBandCore';
 import { selectMidTurnCompactionRange } from './midTurnCompactionCore';
@@ -510,7 +514,6 @@ import {
   expandRuleImports,
   MID_TURN_TRIM_CACHE_WARM_SUFFIX_TOKENS,
   MID_TURN_TRIM_IDLE_FLUSH_MS,
-  SPECULATIVE_COMPACTION_TRIGGER_RATIO,
   type HistoryUsageAnchor,
   formatMessageForSummary,
   escapeSummaryBoundaryTags,
@@ -14757,6 +14760,8 @@ export async function runIdeChatTurn(
     // info 压缩前缀（本轮实际线上形状）：经冻结复用供给（指纹一致时零重建），压缩请求不再自行拼装
     const compactionSystem = frozenTurnPrefix.compaction.system;
     const compactionTools = frozenTurnPrefix.compaction.tools;
+    // info 最近一次压缩完成时刻（发送侧压缩与轮内压缩写入；小窗冷却护栏判定基准，0=本轮无记录）
+    let lastCompactionAtMs = 0;
     const compacted = await compactHistoryForModelSend(
       history,
       // info 摘要角色模型优先（设置页 roleModels.summary，仅用于摘要 LLM 调用）；
@@ -14813,6 +14818,8 @@ export async function runIdeChatTurn(
       level: compacted.level,
     });
     if (compacted.level !== 'none') {
+      // info 记录压缩完成时刻：供轮内触发链的小窗冷却护栏判定
+      lastCompactionAtMs = Date.now();
       aiLogger.info(
         `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${computeCompactTokenLimit(contextWindowTokens, maxOutputTokens)} tokens`,
       );
@@ -15428,7 +15435,8 @@ export async function runIdeChatTurn(
             : stepMessages;
         // info 轮内裁剪（每 step 请求前）：先判定触发档位，
         // info mid-turn/idle 命中时放开热前缀改写并收紧工具结果预算（接受一次缓存重算，换上下文快速回落）
-        const stepTokenLimit = computeCompactTokenLimit(contextWindowTokens, maxOutputTokens);
+        // info 触发上限按模型窗口档位解析（modelCompactionThresholdCore）：短窗档阈值不高于长窗
+        const stepTokenLimit = resolveModelCompactionThreshold(contextWindowTokens, maxOutputTokens).thresholdTokens;
         const stepToolResultBudget = computeHistoryToolResultBudgetTokens(
           contextWindowTokens,
           maxOutputTokens,
@@ -15497,6 +15505,8 @@ export async function runIdeChatTurn(
               compactedSegment.items.map((item) => item.content).join('\n\n');
             if (segmentSummary) {
               midTurnSummarized = true;
+              // info 记录轮内压缩完成时刻：供触发链小窗冷却护栏判定
+              lastCompactionAtMs = Date.now();
               aiLogger.info(
                 `[ide-agent] 轮内压缩摘要完成: threadId=${threadId}, from=${selection.startIndex}, to=${selection.endIndex}, chars=${selection.charCount}`,
               );
@@ -15541,10 +15551,14 @@ export async function runIdeChatTurn(
         });
         // info 策略钩子 A5 + compaction_evaluated 观测：阈值判定产出后派发，
         // info 订阅者可否决/强制压缩裁剪；无订阅者与机制层判定逐位一致
+        // info 接线 W1/W2 结论：窗口档位快照 + 小窗冷却护栏（压缩刚完成的冷却期内抑制重复触发）
         const compactEvaluated = await evaluateCompactionTrigger({
           trigger: stepTrigger,
           usedTokens: stepUsedTokens,
           thresholdTokens: stepTokenLimit,
+          contextWindowTokens,
+          lastCompactAt: lastCompactionAtMs,
+          now: Date.now(),
         });
         const aggressiveTrim = compactEvaluated.trigger === 'mid-turn' || compactEvaluated.trigger === 'idle';
         if (aggressiveTrim) {
@@ -17666,7 +17680,8 @@ export async function runIdeChatTurn(
     }
 
     // info 投机压缩预生成（fire-and-forget；不阻塞事件收尾）：
-    // info 轮后最近一次请求用量已达压缩阈值 × 投机比例时，空闲预生成 L2 摘要写入 compactState 缓存，
+    // info 轮后最近一次请求用量进入压缩阈值下方投机带（阈值 − lead，随阈值缩放）时，
+    // info 空闲预生成 L2 摘要写入 compactState 缓存，
     // info 下一轮发送命中复用判定即省去全量摘要 LLM（仅 delta 增量合并或直接复用），消除轮内压缩阻塞；
     // info 失败静默（isFallback/异常均不写缓存，下一轮发送仍走正常压缩路径），不与轮内操作竞争
     {
@@ -17676,11 +17691,7 @@ export async function runIdeChatTurn(
       const speculativeUsedTokens = lastStepUsage
         ? lastStepUsage.inputTokens
         : estimateHistoryTokensAnchored(history);
-      if (
-        speculativeUsedTokens >
-          speculativeTokenLimit * SPECULATIVE_COMPACTION_TRIGGER_RATIO &&
-        options.onCompactState
-      ) {
+      if (isSpeculationArmed(speculativeUsedTokens, speculativeTokenLimit) && options.onCompactState) {
         // info 摘要区间与轮内压缩 L2 同口径：保留最近 N 条不摘要（摘要基线即 summarizedUpTo）
         const recentKeepStart = Math.max(0, history.length - COMPACT_RECENT_KEEP);
         void generateHistorySummary(summaryConfig, history.slice(0, recentKeepStart))
