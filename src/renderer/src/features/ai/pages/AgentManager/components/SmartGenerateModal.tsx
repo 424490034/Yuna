@@ -110,6 +110,9 @@ export const SmartGenerateModal: React.FC<SmartGenerateModalProps> = ({
         <Hint>
           输入越详细，生成的配置越精准。建议描述：角色定位、核心职责、使用场景、工作流程等
         </Hint>
+        <Hint data-testid="legacy-subagent-generate-hint">
+          生成结果回填后仍保存到 yuna 设置；生成能力本身暂走旧 /ai/subagent/generate 路由
+        </Hint>
       </ScrollForm>
       <FooterBar>
         <div style={{ flex: 1 }} />

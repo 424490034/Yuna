@@ -1,6 +1,8 @@
 // info 智能体轮次配置：按 agentId 读取提示词/模型/工具/MCP/权限/环境变量约束，供 IDE 轮次组装使用
 import { isMcpToolForServer } from '../../core/tools/mcp/mcpTools';
 import { IDE_READONLY_MODE_STRIP_TOOLS, shouldStripMcpToolName } from './chatModeCore';
+import { loadYunaSubagentProfileConfig } from './ideAgentProfileSettingsSource';
+export { resolveIdeAgentEnvVars } from './ideAgentEnvVarsCore';
 // info 智能体权限模式：取自 AgentConfig.permissionMode；未知值回落 default
 export type IdeAgentPermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan';
 // info 智能体轮次配置（仅承载本轮生效的白名单字段）
@@ -16,13 +18,12 @@ export interface IdeAgentTurnProfile {
   maxTurns: number | null; // 最大工具步数（null 沿用设置域上限）
   disabledTools: string[]; // 禁用工具名单（按工具名精确匹配）
   mcps: string[]; // MCP 白名单（空=不限制）
+  tools?: string[]; // 工具白名单（空=不限制；与 disabledTools 语义相反）
 }
-// info 归一化字符串数组：去空白、丢弃非字符串与空值、按首次出现去重
+// info 归一化字符串数组：去空白、丢弃非字符串与空值、按首次出现去重（兼容逗号串）
 function normalizeStringList(value: unknown): string[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const texts = value
+  const rawList = typeof value === 'string' ? value.split(',') : Array.isArray(value) ? value : [];
+  const texts = rawList
     .filter((item): item is string => typeof item === 'string')
     .map((item) => item.trim())
     .filter((item) => item.length > 0);
@@ -80,6 +81,7 @@ export function normalizeIdeAgentTurnProfile(
     maxTurns: normalizeMaxTurns(record.maxTurns),
     disabledTools: normalizeStringList(record.disabledTools),
     mcps: normalizeStringList(record.mcps),
+    tools: normalizeStringList(record.tools),
   };
 }
 // info 按 agentId 读取智能体配置（不存在或读取失败时返回 null，回退 IDE 默认行为）
@@ -90,14 +92,8 @@ export async function loadIdeAgentTurnProfile(
   if (!id) {
     return null;
   }
-  try {
-    const { getSubagentRegistry } = await import('../../agents/subagents/SubagentRegistry');
-    const registry = getSubagentRegistry();
-    await registry.load();
-    return normalizeIdeAgentTurnProfile(id, registry.getById(id));
-  } catch {
-    return null;
-  }
+  const config = await loadYunaSubagentProfileConfig(id);
+  return normalizeIdeAgentTurnProfile(id, config);
 }
 // info 构造智能体提示词段（无专属提示词时不注入）
 export function buildIdeAgentPromptSection(profile: IdeAgentTurnProfile): string | null {
@@ -127,14 +123,25 @@ const IDE_TOOL_ALIASES: Readonly<Record<string, readonly string[]>> = {
   openCmd: ['run_command'],
   openPowerShell: ['run_command'],
 };
-// info 工具策略字段（permissionMode 可选：旧调用方只声明禁用名单/白名单时按 default 处理）
+// info 工具策略字段（permissionMode/tools 可选：旧调用方只声明禁用名单/MCP 白名单时按不限制处理）
 export type IdeAgentToolPolicy = Pick<IdeAgentTurnProfile, 'disabledTools' | 'mcps'> &
-  Partial<Pick<IdeAgentTurnProfile, 'permissionMode'>>;
-// info 应用智能体工具策略：按禁用名单（含能力别名）剔除工具，按 MCP 白名单收敛外部工具，plan 权限收敛为只读
+  Partial<Pick<IdeAgentTurnProfile, 'permissionMode' | 'tools'>>;
+// info 应用智能体工具策略：按白名单收敛 → 禁用名单（含能力别名）剔除 → MCP 白名单收敛 → plan 只读
 export function applyIdeAgentToolPolicy(
   tools: Record<string, unknown>,
   profile: IdeAgentToolPolicy,
 ): void {
+  // info tools 白名单（与 disabledTools 相反）：非空时仅保留白名单工具，含能力别名
+  const allowed = new Set<string>();
+  for (const name of profile.tools ?? []) {
+    allowed.add(name);
+    for (const alias of IDE_TOOL_ALIASES[name] ?? []) allowed.add(alias);
+  }
+  if (allowed.size > 0) {
+    for (const name of Object.keys(tools)) {
+      if (!allowed.has(name)) delete tools[name];
+    }
+  }
   const disabled = new Set<string>();
   for (const name of profile.disabledTools) {
     disabled.add(name);
@@ -163,34 +170,6 @@ export function applyIdeAgentToolPolicy(
     for (const name of IDE_READONLY_MODE_STRIP_TOOLS) delete tools[name];
     for (const name of Object.keys(tools)) if (shouldStripMcpToolName(name)) delete tools[name];
   }
-}
-// info 执行环境禁止注入的键（进程/加载器/内部通道类，防提权与内部覆盖篡改）
-const DENIED_ENV_KEYS: ReadonlySet<string> = new Set([
-  'PATH', 'PATHEXT', 'COMSPEC', 'SHELL', 'BASH_ENV', 'ENV', 'NODE_OPTIONS', 'NODE_PATH', 'LD_PRELOAD',
-  'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH', 'ELECTRON_RUN_AS_NODE',
-]);
-// info 执行环境禁止注入的前缀（内部覆盖与动态加载器类）
-const DENIED_ENV_PREFIXES: readonly string[] = ['YUNA_', 'ELECTRON_', 'LD_', 'DYLD_'];
-// info 环境变量注入上限（最小暴露：键数量与单值长度封顶）
-const MAX_ENV_KEYS = 32; const MAX_ENV_VALUE_CHARS = 4096;
-// info 生成可注入工具执行环境的变量（过滤危险键/超限项；空对象表示零注入）
-export function resolveIdeAgentEnvVars(
-  profile: { envVars?: Record<string, string> } | null | undefined,
-): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(profile?.envVars ?? {})) {
-    if (Object.keys(out).length >= MAX_ENV_KEYS) {
-      break;
-    }
-    const denied =
-      !ENV_KEY_PATTERN.test(key) ||
-      DENIED_ENV_KEYS.has(key) ||
-      DENIED_ENV_PREFIXES.some((prefix) => key.startsWith(prefix));
-    if (!denied) {
-      out[key] = value.slice(0, MAX_ENV_VALUE_CHARS);
-    }
-  }
-  return out;
 }
 // info 解析本轮模型：plan 场景优先规划模型；否则智能体固定模型优先；均空时继承当前对话模型
 export function resolveIdeAgentModelId(

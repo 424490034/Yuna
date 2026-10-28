@@ -93,6 +93,32 @@ describe('normalizeSubagent', () => {
     expect(normalizeSubagent(null, 'user')).toBeNull();
   });
 
+  it('携带 runtime 时归一扩展配置；旧定义不生成 runtime', () => {
+    const def = normalizeSubagent(
+      {
+        id: 'custom:reviewer',
+        name: 'reviewer',
+        runtime: {
+          slug: ' reviewer ',
+          whenToCall: '需要审查时',
+          permissionMode: 'plan',
+          maxTurns: 8,
+          disabledTools: ['write'],
+        },
+      },
+      'user',
+    );
+    expect(def?.runtime).toMatchObject({
+      slug: 'reviewer',
+      whenToCall: '需要审查时',
+      permissionMode: 'plan',
+      maxTurns: 8,
+      disabledTools: ['write'],
+      callableAsSubagent: true,
+    });
+    expect(normalizeSubagent({ id: 'old', name: 'old' }, 'user')?.runtime).toBeUndefined();
+  });
+
   it('memoryScope 非法回退 none；缺省字段补默认', () => {
     const def = normalizeSubagent(
       { id: 'a', name: 'b', memoryScope: 'galaxy', description: 42 },

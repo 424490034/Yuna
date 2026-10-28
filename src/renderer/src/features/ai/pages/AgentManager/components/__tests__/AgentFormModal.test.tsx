@@ -142,6 +142,22 @@ describe('AgentFormModal - 4-Tab Layout', () => {
     // info 验证禁用工具字段存在
     expect(screen.getByText('禁用工具（选填）')).toBeInTheDocument();
     expect(screen.getByText('MCP 服务器（选填）')).toBeInTheDocument();
+    // info 旧路由残留必须在 UI 上可见
+    expect(screen.getByTestId('legacy-available-tools-hint')).toBeInTheDocument();
+  });
+
+  it('表单标注智能生成仍走旧路由', () => {
+    render(
+      <AgentFormModal
+        open={true}
+        onClose={jest.fn()}
+        onSubmit={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('legacy-subagent-route-hint')).toHaveTextContent(
+      '/ai/subagent',
+    );
   });
 
   it('高级 Tab 包含环境变量和最大轮次', () => {

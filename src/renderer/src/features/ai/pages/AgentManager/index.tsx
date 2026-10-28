@@ -7,20 +7,12 @@ import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
-import {
-  useSubagentList,
-  useSubagentCreate,
-  useSubagentUpdate,
-  useSubagentUpdateBuiltin,
-  useSubagentRemove,
-  useFeatureAgentList,
-} from '../../../../apis/aiRuntime/subagent';
+import { useFeatureAgentList } from '../../../../apis/aiRuntime/subagent';
 import type {
-  SubagentConfig,
-  AgentConfig,
   CreateCustomSubagentParams,
-  UpdateCustomSubagentParams,
 } from '../../../../../../main/utils/aiRuntime/agents/subagents/types';
+import { useYunaAgentConfigSource } from './hooks/useYunaAgentConfigSource';
+import type { YunaAgentConfig } from './utils/yunaAgentConfigAdapter';
 import { BuiltinAgentCard } from './components/BuiltinAgentCard';
 import { CustomAgentCard } from './components/CustomAgentCard';
 import { FeatureAgentCard } from './components/FeatureAgentCard';
@@ -155,6 +147,17 @@ const ListError = styled.div`
   font-size: ${FontSize.Medium};
 `;
 
+// info yuna 空配置提示（旧 SubagentRegistry 数据不会自动迁移）
+const LegacyEmptyHint = styled.div`
+  margin: 0 32px 12px;
+  padding: 10px 14px;
+  border: 1px solid ${Color.BorderColorTwo};
+  border-radius: 8px;
+  font-size: ${FontSize.XSmall};
+  color: ${Color.TextSecondary};
+  background: ${Color.Background};
+`;
+
 // info 列表加载/失败统一门面：加载中不渲染空态，失败给出重试入口
 function renderAgentsFrame(params: {
   loading: boolean;
@@ -184,35 +187,30 @@ function renderAgentsFrame(params: {
 type AgentEditMode =
   | { type: 'closed' }
   | { type: 'add' }
-  | { type: 'edit'; agent: SubagentConfig };
+  | { type: 'edit'; agent: YunaAgentConfig };
 
 // info 智能体管理页组件
 export const AgentManagerPage: React.FC = () => {
-  // info Agent 列表相关 hook
-  const [listResult, listRefresh] = useSubagentList();
+  // info yuna 子智能体数据源（settings.agent.subagents 唯一源）
+  const yunaSource = useYunaAgentConfigSource();
   const [featureResult, featureRefresh] = useFeatureAgentList();
-  const [, createAgent] = useSubagentCreate();
-  const [, updateAgent] = useSubagentUpdate();
-  const updateBuiltinAgent = useSubagentUpdateBuiltin();
-  const [, removeAgent] = useSubagentRemove();
 
   // info 编辑/新增弹窗状态
   const [editMode, setEditMode] = useState<AgentEditMode>({ type: 'closed' });
   // info 详情抽屉状态
-  const [detailAgent, setDetailAgent] = useState<SubagentConfig | null>(null);
+  const [detailAgent, setDetailAgent] = useState<YunaAgentConfig | null>(null);
   // info 搜索关键词
   const [searchKeyword, setSearchKeyword] = useState('');
   // info 当前激活 Tab
   const [activeTab, setActiveTab] = useState('user');
   // info 聊天 Agent 状态（null 表示显示列表视图）
-  const [chatAgent, setChatAgent] = useState<SubagentConfig | null>(null);
+  const [chatAgent, setChatAgent] = useState<YunaAgentConfig | null>(null);
 
   // info 列表数据
-  const data = listResult?.data;
-  const agents = useMemo(() => data?.agents ?? [], [data]);
-  const loading = !listResult || (listResult.loading ?? false);
+  const agents = yunaSource.agents;
+  const loading = yunaSource.loading;
   // info 用户 Agent 列表加载失败原因
-  const listError = listResult?.error ?? null;
+  const listError = yunaSource.error;
 
   // info 主 Agent 列表数据
   const featureData = featureResult?.data;
@@ -244,8 +242,8 @@ export const AgentManagerPage: React.FC = () => {
 
   // info 刷新列表
   const handleRefresh = useCallback(() => {
-    listRefresh();
-  }, [listRefresh]);
+    void yunaSource.refresh();
+  }, [yunaSource]);
 
   // info 打开新增弹窗
   const handleAdd = useCallback(() => {
@@ -253,12 +251,12 @@ export const AgentManagerPage: React.FC = () => {
   }, []);
 
   // info 查看详情
-  const handleShowDetail = useCallback((agent: SubagentConfig) => {
+  const handleShowDetail = useCallback((agent: YunaAgentConfig) => {
     setDetailAgent(agent);
   }, []);
 
   // info 打开编辑弹窗
-  const handleEdit = useCallback((agent: SubagentConfig) => {
+  const handleEdit = useCallback((agent: YunaAgentConfig) => {
     setEditMode({ type: 'edit', agent });
   }, []);
 
@@ -267,51 +265,49 @@ export const AgentManagerPage: React.FC = () => {
     setEditMode({ type: 'closed' });
   }, []);
 
-  // info 提交表单
+  // info 提交表单（内置/自定义统一写回 yuna settings.agent.subagents）
   const handleSubmit = useCallback(
     async (values: CreateCustomSubagentParams, agentId?: string) => {
       if (agentId) {
-        // info 内置 Agent 使用专用更新端点
-        if (agentId.startsWith('builtin:')) {
-          await updateBuiltinAgent(
-            agentId,
-            values as unknown as Partial<AgentConfig>,
-          );
-        } else {
-          await updateAgent({
-            data: {
-              agentId,
-              patch: values as unknown as UpdateCustomSubagentParams['patch'],
-            },
-          });
-        }
+        await yunaSource.updateAgent(agentId, values);
         message.success('更新成功');
       } else {
-        await createAgent({ data: values });
+        await yunaSource.createAgent(values);
         message.success('添加成功');
       }
-      listRefresh();
       setEditMode({ type: 'closed' });
     },
-    [createAgent, updateAgent, updateBuiltinAgent, listRefresh],
+    [yunaSource],
   );
 
   // info 删除 Agent：失败给出可见提示，不向卡片抛未处理拒绝
   const handleDelete = useCallback(
     async (agentId: string) => {
       try {
-        await removeAgent({ data: { agentId } });
+        await yunaSource.removeAgent(agentId);
         message.success('已删除');
-        listRefresh();
       } catch (err) {
         message.error(`删除失败：${err instanceof Error ? err.message : '未知错误'}`);
       }
     },
-    [removeAgent, listRefresh],
+    [yunaSource],
+  );
+
+  // info 内置启停：直接写 yuna enabled
+  const handleToggleEnabled = useCallback(
+    async (agentId: string, enabled: boolean) => {
+      try {
+        await yunaSource.setEnabled(agentId, enabled);
+        message.success(enabled ? '已启用' : '已停用');
+      } catch (err) {
+        message.error(`操作失败：${err instanceof Error ? err.message : '未知错误'}`);
+      }
+    },
+    [yunaSource],
   );
 
   // info 打开聊天
-  const handleChat = useCallback((agent: SubagentConfig) => {
+  const handleChat = useCallback((agent: YunaAgentConfig) => {
     setChatAgent(agent);
   }, []);
 
@@ -368,6 +364,12 @@ export const AgentManagerPage: React.FC = () => {
             onChange={(e) => setSearchKeyword(e.target.value)}
             onSearch={(val) => setSearchKeyword(val)}
           />
+
+          {yunaSource.legacyEmpty && (
+            <LegacyEmptyHint data-testid="yuna-subagents-empty-hint">
+              yuna 设置中暂无子智能体。旧版子智能体数据不会自动迁移，请在此重新创建。
+            </LegacyEmptyHint>
+          )}
 
           <TabsWrapper>
             <Tabs
@@ -458,6 +460,7 @@ export const AgentManagerPage: React.FC = () => {
                                   onEdit={handleEdit}
                                   onShowDetail={handleShowDetail}
                                   onChat={handleChat}
+                                  onToggleEnabled={handleToggleEnabled}
                                 />
                               )}
                             />

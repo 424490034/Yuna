@@ -1,12 +1,10 @@
 // info 智能体轮次配置核心测试：按 agentId 解析提示词/模型/工具/MCP/权限/环境变量约束
 
-// info 注册中心桩方法
-const mockLoad = jest.fn(async () => undefined);
-// info 按 id 取配置桩
-const mockGetById = jest.fn();
+// info yuna 设置存储读桩（settings.agent.subagents 唯一数据源）
+const mockSettingsGet = jest.fn();
 
-jest.mock('../../../agents/subagents/SubagentRegistry', () => ({
-  getSubagentRegistry: () => ({ load: mockLoad, getById: mockGetById }),
+jest.mock('../ideYunaSettingsStore', () => ({
+  getIdeYunaSettingsStore: () => ({ get: mockSettingsGet }),
 }));
 
 import {
@@ -43,6 +41,16 @@ describe('normalizeIdeAgentTurnProfile', () => {
       maxTurns: null,
       disabledTools: ['write'],
       mcps: ['git'],
+      tools: [],
+    });
+  });
+
+  it('归一化 tools 白名单（数组/逗号串兼容）', () => {
+    expect(
+      normalizeIdeAgentTurnProfile('x', { tools: ['read_file', ' read_file ', 'grep'] }),
+    ).toMatchObject({ tools: ['read_file', 'grep'] });
+    expect(normalizeIdeAgentTurnProfile('x', { tools: 'read_file, grep,grep' })).toMatchObject({
+      tools: ['read_file', 'grep'],
     });
   });
 
@@ -77,6 +85,7 @@ describe('normalizeIdeAgentTurnProfile', () => {
       maxTurns: null,
       disabledTools: [],
       mcps: [],
+      tools: [],
     });
     expect(normalizeIdeAgentTurnProfile('x', null)).toBeNull();
     expect(normalizeIdeAgentTurnProfile('x', 'bad')).toBeNull();
@@ -91,19 +100,34 @@ describe('normalizeIdeAgentTurnProfile', () => {
 
 describe('loadIdeAgentTurnProfile', () => {
   beforeEach(() => {
-    mockLoad.mockClear();
-    mockGetById.mockReset();
+    mockSettingsGet.mockReset();
   });
 
-  it('按 agentId 读取注册中心配置', async () => {
-    mockGetById.mockReturnValue({
-      name: '审查员',
-      systemPrompt: '严格审查',
-      modelRef: 'model-b',
-      permissionMode: 'plan',
-      maxTurns: 5,
-      disabledTools: ['write'],
-      mcps: ['git'],
+  it('按 agentId 读取 yuna settings.agent.subagents 配置（含扩展 runtime 字段）', async () => {
+    mockSettingsGet.mockReturnValue({
+      agent: {
+        subagents: [
+          {
+            id: 'custom:reviewer',
+            name: '审查员',
+            description: '代码审查',
+            instructions: '严格审查',
+            model: 'model-b',
+            tools: ['read_file', 'grep'],
+            runtime: {
+              slug: 'reviewer',
+              whenToCall: '需要审查代码时',
+              permissionMode: 'plan',
+              planModelRef: 'plan-m',
+              smallModelRef: 'small-m',
+              envVars: { FOO: '1' },
+              maxTurns: 5,
+              disabledTools: ['write'],
+              mcps: ['git'],
+            },
+          },
+        ],
+      },
     });
 
     await expect(loadIdeAgentTurnProfile(' custom:reviewer ')).resolves.toEqual({
@@ -111,23 +135,43 @@ describe('loadIdeAgentTurnProfile', () => {
       name: '审查员',
       systemPrompt: '严格审查',
       modelRef: 'model-b',
-      planModelRef: null,
-      smallModelRef: null,
+      planModelRef: 'plan-m',
+      smallModelRef: 'small-m',
       permissionMode: 'plan',
-      envVars: {},
+      envVars: { FOO: '1' },
       maxTurns: 5,
       disabledTools: ['write'],
       mcps: ['git'],
+      tools: ['read_file', 'grep'],
     });
-    expect(mockLoad).toHaveBeenCalledTimes(1);
-    expect(mockGetById).toHaveBeenCalledWith('custom:reviewer');
+    expect(mockSettingsGet).toHaveBeenCalled();
+  });
+
+  it('支持 runtime.slug 匹配（表单英文标识）', async () => {
+    mockSettingsGet.mockReturnValue({
+      agent: {
+        subagents: [
+          {
+            id: 'custom:code-reviewer',
+            name: '代码审查员',
+            instructions: '审查',
+            runtime: { slug: 'reviewer' },
+          },
+        ],
+      },
+    });
+    await expect(loadIdeAgentTurnProfile('reviewer')).resolves.toMatchObject({
+      agentId: 'reviewer',
+      name: '代码审查员',
+      systemPrompt: '审查',
+    });
   });
 
   it('缺省或未知 agentId 回退默认行为', async () => {
     await expect(loadIdeAgentTurnProfile(undefined)).resolves.toBeNull();
     await expect(loadIdeAgentTurnProfile('   ')).resolves.toBeNull();
 
-    mockGetById.mockReturnValue(null);
+    mockSettingsGet.mockReturnValue({ agent: { subagents: [] } });
     await expect(loadIdeAgentTurnProfile('custom:missing')).resolves.toBeNull();
   });
 });
@@ -179,6 +223,26 @@ describe('applyIdeAgentToolPolicy', () => {
       permissionMode: 'default',
     });
     expect(tools).toEqual({ read: 1, grep: 3 });
+  });
+
+  it('tools 白名单仅保留声明工具（含能力别名），空数组不限制', () => {
+    const tools: Record<string, unknown> = { read: 1, write: 2, grep: 3, run_command: 4 };
+    applyIdeAgentToolPolicy(tools, {
+      tools: ['read', 'executeCommand'],
+      disabledTools: [],
+      mcps: [],
+      permissionMode: 'default',
+    });
+    expect(tools).toEqual({ read: 1, run_command: 4 });
+
+    const unrestricted: Record<string, unknown> = { read: 1, write: 2 };
+    applyIdeAgentToolPolicy(unrestricted, {
+      tools: [],
+      disabledTools: [],
+      mcps: [],
+      permissionMode: 'default',
+    });
+    expect(unrestricted).toEqual({ read: 1, write: 2 });
   });
 
   it('表单能力名按别名覆盖 IDE 实际工具（命令/目录）', () => {

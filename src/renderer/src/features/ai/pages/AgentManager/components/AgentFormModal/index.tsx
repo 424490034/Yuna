@@ -45,6 +45,14 @@ const FooterBar = styled.div`
   flex-shrink: 0;
 `;
 
+// info 旧路由残留提示（智能生成/可用工具暂无 yuna 等价通道）
+const LegacyRouteHint = styled.span`
+  align-self: center;
+  margin-right: auto;
+  font-size: 11px;
+  color: ${Color.TextDesc};
+`;
+
 // info 将 Form.List 的 envVars 数组转换为 Record<string, string>
 const envVarsArrayToRecord = (arr?: { key: string; value: string }[]): Record<string, string> | undefined => {
   if (!arr || arr.length === 0) return undefined;
@@ -65,7 +73,8 @@ const envVarsRecordToArray = (record?: Record<string, string>): { key: string; v
 
 interface AgentFormModalProps {
   open: boolean;
-  editAgent?: AgentConfig;
+  // info 编辑对象（yuna 源额外携带 slug/tools 供表单回显）
+  editAgent?: AgentConfig & { slug?: string; tools?: string[] };
   // info 初始激活 Tab（basic/prompt/tools/advanced），默认 basic
   initialTab?: string;
   onClose: () => void;
@@ -159,7 +168,7 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
           // Basic Tab
           avatar: editAgent.avatar || '🤖',
           name: editAgent.name,
-          slug: editAgent.id.replace(/^custom:/, ''),
+          slug: editAgent.slug || editAgent.id.replace(/^custom:/, ''),
           description: editAgent.description || '',
           modelRef: editAgent.modelRef || '',
           planModelRef: editAgent.planModelRef || '',
@@ -257,9 +266,9 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
       },
       // Tools
       disabledTools: (values.disabledTools as string[]) || [],
-      mcps: (values.mcps as string[])?.length ? (values.mcps as string[]) : undefined,
+      mcps: (values.mcps as string[]) || [],
       // Advanced
-      envVars: envVarsArrayToRecord(values.envVars as { key: string; value: string }[]),
+      envVars: envVarsArrayToRecord(values.envVars as { key: string; value: string }[]) ?? {},
       maxTurns: (values.maxTurns as number) ?? undefined,
     };
     // info 提交期间 loading，失败保持弹窗并给出可见提示
@@ -337,6 +346,9 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
             >
               智能生成
             </Button>
+            <LegacyRouteHint data-testid="legacy-subagent-route-hint">
+              智能生成与可用工具仍走旧 /ai/subagent 路由
+            </LegacyRouteHint>
             <div style={{ flex: 1 }} />
             <Button disabled={submitting} onClick={handleCancel}>取消</Button>
             <Button type="primary" htmlType="submit" loading={submitting}>

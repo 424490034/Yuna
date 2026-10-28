@@ -66,7 +66,10 @@ export const ToolsTab: React.FC<ToolsTabProps> = ({
           >
             {(form.getFieldValue('disabledTools') as string[])?.length === availableTools.length ? '取消全选' : '全选'}
           </Button>
-          — 空 = 不限制工具
+          — 空 = 不限制工具；yuna 顶层 tools 白名单独立保留，不会被反向转换
+        </Hint>
+        <Hint data-testid="legacy-available-tools-hint">
+          可用工具清单仍走旧 /ai/subagent/available-tools 路由
         </Hint>
       </FieldGroup>
 
