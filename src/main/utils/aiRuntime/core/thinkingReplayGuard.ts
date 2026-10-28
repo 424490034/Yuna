@@ -32,6 +32,9 @@ import type { LanguageModelV3, LanguageModelV3Prompt, SharedV3ProviderOptions } 
 import { aiLogger } from '../../logger';
 import { resolveModelCapabilities } from './modelCapabilities';
 import { isAnthropicThinkingEnabled, padThinkingPresence } from './thinkingPresencePaddingCore';
+// info 策略钩子总线：占位补齐发生时发射观测事件（off-热路径，fire-and-forget）
+import { emitObserve } from './strategy-events/strategyEventBus';
+import { STRATEGY_OBSERVE_ERROR_CLASSIFIED } from './strategy-events/eventTypes';
 
 // info 签名类拒绝特征（思考签名无效 / 思考签名缺失必填，400 场景的稳定文案）
 const THINKING_REPLAY_REJECTION_PATTERNS: RegExp[] = [
@@ -352,6 +355,20 @@ export function createThinkingReplayGuard(endpointKey?: string): LanguageModelMi
         if (padded.prompt !== nextPrompt) {
           nextPrompt = padded.prompt;
           changed = true;
+          // info 观测：当前轮思考占位补齐发生（补齐轮数随原因透出，供事件计数）
+          emitObserve(
+            STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+            {
+              phase: 'thinking-presence-padding',
+              action: 'pad',
+              retryable: false,
+              truncated: false,
+              transport: model.provider,
+              cont: false,
+              reason: `补齐 ${padded.paddedCount} 轮占位思考块`,
+            },
+            {},
+          );
         }
       }
       if (!changed) {

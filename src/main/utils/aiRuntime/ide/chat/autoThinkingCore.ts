@@ -4,6 +4,9 @@
  * 按难度映射思考档位——简单问题不浪费推理 token，复杂问题自动升档。
  * LLM 调用由宿主执行，核心只负责提示词构建、响应解析与档位映射（纯函数）。
  */
+// info 策略钩子总线：判官拒答（触发候选回退）时发射观测事件（fire-and-forget）
+import { emitObserve } from '../../core/strategy-events/strategyEventBus';
+import { STRATEGY_OBSERVE_ERROR_CLASSIFIED } from '../../core/strategy-events/eventTypes';
 
 /** 难度分类结果 */
 export type AutoThinkingDifficulty = 'low' | 'medium' | 'high';
@@ -92,6 +95,20 @@ export function buildAutoThinkingClassifierPrompt(lastUserText: string): string 
 export function parseAutoThinkingDifficulty(text: string): AutoThinkingClassification {
   // info 拒答识别先于兜底映射：拒绝话术不得静默映射成 medium（会跳过候选回退）
   if (isAutoThinkingRefusal(text)) {
+    // info 观测：分类器拒答（宿主捕获后回退下一候选模型重试一次）
+    emitObserve(
+      STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+      {
+        phase: 'auto-thinking-classifier',
+        action: 'refusal-fallback',
+        retryable: true,
+        truncated: false,
+        transport: 'classifier',
+        cont: false,
+        reason: '判官输出拒绝话术，回退下一候选模型',
+      },
+      {},
+    );
     return 'refusal';
   }
   const normalized = text.toLowerCase();

@@ -659,6 +659,21 @@ import {
   parseAutoThinkingDifficulty,
   resolveAutoThinkingLevel,
 } from './autoThinkingCore';
+// info 策略钩子总线：观测发射与决策派发（Phase1/2 挂点，off-热路径）
+import { dispatchDecision, emitObserve } from '../../core/strategy-events/strategyEventBus';
+import {
+  STRATEGY_DECISION_CONTINUATION,
+  STRATEGY_DECISION_DIFFICULTY,
+  STRATEGY_DECISION_ERROR_CLASSIFICATION,
+  STRATEGY_OBSERVE_CONTINUATION_ROUND,
+  STRATEGY_OBSERVE_DIFFICULTY_CLASSIFIED,
+  STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+  STRATEGY_OBSERVE_PREFIX_MISS,
+  STRATEGY_OBSERVE_SALVAGE_ROUND,
+  STRATEGY_OBSERVE_TURN_FINISHED,
+  STRATEGY_OBSERVE_TURN_STARTED,
+} from '../../core/strategy-events/eventTypes';
+import { evaluateCompactionTrigger } from './yunaCompactionTriggers';
 import {
   appendTurnContextToLastUser,
   buildTurnContextSection,
@@ -1958,6 +1973,8 @@ async function classifyAutoThinkingLevelViaLlm(
       return cachedLevel;
     }
     try {
+      // info 分类耗时起点（difficulty_classified 观测延迟数据源）
+      const classifyStartedAt = Date.now();
       // info 走流式通道采集：部分兼容网关对 stream:false 应答返回非 JSON（Invalid JSON response），
       // info 而 SSE 流式应答正常——判定输出仅一个单词，流式拼接成本可忽略
       // info 一次性重试：网关偶发抖动重试一次，与辅助 judge 同构
@@ -1980,7 +1997,29 @@ async function classifyAutoThinkingLevelViaLlm(
       if (!text) {
         continue;
       }
-      const level = resolveAutoThinkingLevel(parseAutoThinkingDifficulty(text));
+      // info 策略钩子 A2（difficulty_classified_decision）：档位映射结果作为默认决策派发，
+      // info 订阅者可覆盖档位；拒答错误照常抛出走候选回退（派发不改变既有拒答语义）
+      const difficultyDecision = await dispatchDecision(
+        STRATEGY_DECISION_DIFFICULTY,
+        {
+          level: resolveAutoThinkingLevel(parseAutoThinkingDifficulty(text)),
+          raw: text,
+          fallbackUsed: false,
+        },
+        { threadId },
+      );
+      const level = difficultyDecision.level;
+      // info 观测：auto-thinking 分类结果流（含分类耗时）
+      emitObserve(
+        STRATEGY_OBSERVE_DIFFICULTY_CLASSIFIED,
+        {
+          raw: text,
+          level,
+          latencyMs: Date.now() - classifyStartedAt,
+          fallbackUsed: false,
+        },
+        { threadId },
+      );
       autoThinkingAnswerCache.record(stateKey, candidate.config.modelId, AUTO_THINKING_JUDGMENT_QUESTIONS, {
         difficulty: level,
       });
@@ -2012,6 +2051,12 @@ async function classifyAutoThinkingLevelViaLlm(
     }
   }
   // info 全部候选失败/冷却/空响应回退缺省档位（判定抛错时回退缺省档位）
+  // info 观测：病态回退路径（无分类器可用输出），fallbackUsed 标记可观测
+  emitObserve(
+    STRATEGY_OBSERVE_DIFFICULTY_CLASSIFIED,
+    { raw: '', level: 'high', latencyMs: 0, fallbackUsed: true },
+    { threadId },
+  );
   return 'high';
 }
 
@@ -15494,10 +15539,17 @@ export async function runIdeChatTurn(
           now: Date.now(),
           lastActiveAt: turnStartedAt,
         });
-        const aggressiveTrim = stepTrigger === 'mid-turn' || stepTrigger === 'idle';
+        // info 策略钩子 A5 + compaction_evaluated 观测：阈值判定产出后派发，
+        // info 订阅者可否决/强制压缩裁剪；无订阅者与机制层判定逐位一致
+        const compactEvaluated = await evaluateCompactionTrigger({
+          trigger: stepTrigger,
+          usedTokens: stepUsedTokens,
+          thresholdTokens: stepTokenLimit,
+        });
+        const aggressiveTrim = compactEvaluated.trigger === 'mid-turn' || compactEvaluated.trigger === 'idle';
         if (aggressiveTrim) {
           aiLogger.info(
-            `[ide-agent] 轮内压缩触发: threadId=${threadId}, trigger=${stepTrigger}，放开热前缀改写并收紧工具结果预算`,
+            `[ide-agent] 轮内压缩触发: threadId=${threadId}, trigger=${compactEvaluated.trigger}，放开热前缀改写并收紧工具结果预算`,
           );
         }
         const trimmed = compactModelMessagesForStep(withSteer, {
@@ -15712,6 +15764,16 @@ export async function runIdeChatTurn(
         maxOutputTokens: sendMaxOutputTokens,
       },
     }).catch(() => undefined);
+    // info 观测：轮次开始（首请求发出前；messageId 为本轮 assistant 消息关联标识）
+    emitObserve(
+      STRATEGY_OBSERVE_TURN_STARTED,
+      {
+        messageId: randomUUID(),
+        model: resolution.config.modelId,
+        provider: resolution.config.vendorId,
+      },
+      { threadId },
+    );
     let streamResult: StreamTextResult<ToolSet, never> = streamText({
       ...streamBaseParams,
       messages: turnMessages,
@@ -16093,6 +16155,20 @@ export async function runIdeChatTurn(
             isMalformedFunctionCallError(salvageReasonText)
           ) {
             pendingMalformedContinueReason = evt.message || evt.code || 'malformed function call';
+            // info 观测：错误分类结果流（畸形调用 → 丢弃文本化调用转纠正续跑）
+            emitObserve(
+              STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+              {
+                phase: 'stream',
+                action: 'drop-tool',
+                retryable: evt.retryable === true,
+                truncated: false,
+                transport: resolution.config.apiProtocol,
+                cont: true,
+                reason: pendingMalformedContinueReason,
+              },
+              { threadId },
+            );
             break;
           }
           // info 畸形纠正计数为连续语义：非畸形错误归零、超帽告警后归零（同源实现），只计连续畸形
@@ -16110,6 +16186,20 @@ export async function runIdeChatTurn(
             isTransientIdeStreamError(salvageReasonText)
           ) {
             pendingSalvageReason = evt.message || evt.code || 'stream error';
+            // info 观测：错误分类结果流（transient 断流 + 未回调用 → 就地恢复续跑）
+            emitObserve(
+              STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+              {
+                phase: 'stream',
+                action: 'continue',
+                retryable: evt.retryable === true,
+                truncated: false,
+                transport: resolution.config.apiProtocol,
+                cont: true,
+                reason: pendingSalvageReason,
+              },
+              { threadId },
+            );
             break;
           }
           // info transient 断流文本续写：无未回工具调用但本步已提交可见文本时，保留半截文本重建流续跑
@@ -16122,6 +16212,57 @@ export async function runIdeChatTurn(
             textAcc.text.slice(currentStreamStartTextLen).trim().length > 0
           ) {
             pendingStreamDropContinueReason = evt.message || evt.code || 'stream error';
+            // info 观测：错误分类结果流（transient 断流 + 已提交文本 → 断流续写）
+            emitObserve(
+              STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+              {
+                phase: 'stream',
+                action: 'continue',
+                retryable: evt.retryable === true,
+                truncated: false,
+                transport: resolution.config.apiProtocol,
+                cont: true,
+                reason: pendingStreamDropContinueReason,
+              },
+              { threadId },
+            );
+            break;
+          }
+          // info 策略钩子 A4（error_classification_decision）：恢复分支全部不适用即默认动作
+          // info abort，订阅者可覆盖为 continue/drop-tool 采集证据（灰度语义）
+          const errorDecision = await dispatchDecision(
+            STRATEGY_DECISION_ERROR_CLASSIFICATION,
+            { action: 'abort', retryable: evt.retryable === true, truncated: false },
+            { threadId },
+          );
+          // info 中止/看门狗超时后控制器已死：覆盖续跑不可达，按 abort 收口
+          const errorAction =
+            errorDecision.action !== 'abort' && (timedOut || controller.signal.aborted)
+              ? 'abort'
+              : errorDecision.action;
+          // info 观测：错误分类结果流（终态收口标记，cont 随覆盖动作联动）
+          emitObserve(
+            STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+            {
+              phase: 'stream',
+              action: errorAction,
+              retryable: errorDecision.retryable,
+              truncated: errorDecision.truncated,
+              transport: resolution.config.apiProtocol,
+              cont: errorAction !== 'abort',
+              reason: evt.message || evt.code || 'stream error',
+            },
+            { threadId },
+          );
+          if (errorAction === 'continue') {
+            // info 灰度覆盖：强制走断流就地恢复路径重建流续跑（采集证据）
+            pendingSalvageReason = evt.message || evt.code || 'error classification forced continue';
+            break;
+          }
+          if (errorAction === 'drop-tool') {
+            // info 灰度覆盖：强制走畸形纠正续跑路径（附纠正指令重建流）
+            pendingMalformedContinueReason =
+              evt.message || evt.code || 'error classification drop-tool';
             break;
           }
           const streamErrMessage = formatIdeStreamErrorMessage(evt);
@@ -16188,6 +16329,18 @@ export async function runIdeChatTurn(
       streamSalvageRound += 1;
       aiLogger.info(
         `[ide-agent] transient 断流就地恢复: threadId=${threadId}, round=${streamSalvageRound}, reason=${pendingSalvageReason}`,
+      );
+      // info 观测：抢救轮取证（轮序/动作/数据年龄；本仓抢救无字节上限语义记 0）
+      emitObserve(
+        STRATEGY_OBSERVE_SALVAGE_ROUND,
+        {
+          roundIndex: streamSalvageRound,
+          action: 'stream-resume',
+          ageMs: Date.now() - turnStartedAt,
+          maxBytes: 0,
+          error: pendingSalvageReason,
+        },
+        { threadId },
       );
       // info SDK 已产出消息（已完成 step 的 assistant/tool 消息；error 时 reject 按空数组兜底）
       const priorMessages = await Promise.resolve(streamResult.response)
@@ -16718,6 +16871,25 @@ export async function runIdeChatTurn(
       !controller.signal.aborted &&
       (await streamResult.finishReason) === 'length'
     ) {
+      // info 策略钩子 A3（continuation_decision）：续跑预算检查处派发，
+      // info 合规订阅者可否决自动续跑；本仓续跑预算为轮数制，remainingMs 无时间语义记 0
+      const continuationDecision = await dispatchDecision(
+        STRATEGY_DECISION_CONTINUATION,
+        { shouldContinue: true, reasons: ['budget'], round: continuationCount + 1, remainingMs: 0 },
+        { threadId },
+      );
+      if (!continuationDecision.shouldContinue) {
+        aiLogger.info(
+          `[ide-agent] max_tokens 续跑被策略否决: threadId=${threadId}, round=${continuationCount + 1}`,
+        );
+        break;
+      }
+      // info 观测：续跑轮取证（被否决的轮不发射）
+      emitObserve(
+        STRATEGY_OBSERVE_CONTINUATION_ROUND,
+        { reasons: ['budget'], round: continuationCount + 1, remainingMs: 0 },
+        { threadId },
+      );
       // info 流停类型：已渲染非空白文本判为 text（保留半截续跑）；仅思考/空白判为 thinking（安全丢弃）
       const stallKind = classifyStreamStallKind(textAcc.text.trim().length > 0, false);
       if (!canContinueStreamStall(streamStallBudget, stallKind)) {
@@ -17242,6 +17414,19 @@ export async function runIdeChatTurn(
         : undefined;
     // info cache 骤降意味着前缀缓存失效（system/消息结构变化），成本与延迟会静默暴涨
     observePromptCacheUsage(resolution.config.modelId, cacheReadTokens);
+    // info 观测：前缀未命中（轮装配期稳定前缀未复用；cacheReadTokens 为本轮实测值，0=全量重写）
+    if (!frozenTurnPrefix.reused) {
+      emitObserve(
+        STRATEGY_OBSERVE_PREFIX_MISS,
+        {
+          fingerprint: frozenTurnPrefix.prefix.fingerprint,
+          cacheReadTokens,
+          model: resolution.config.modelId,
+          provider: resolution.config.vendorId,
+        },
+        { threadId },
+      );
+    }
 
     // info usage 锚发射：调用方挂载到最后落库的 assistant 消息（锚定历史计量数据源）
     // info 锚必须用最近一次请求（最后一个 step）的用量：AI SDK 的 inputTokens 即本轮完整前缀体积
@@ -17345,6 +17530,24 @@ export async function runIdeChatTurn(
       outputTokens: usage?.outputTokens ?? 0,
       cost: turnCost,
     });
+    // info 观测：轮次结束（含成本与用量快照，与 chat.turn.end 运行时事件同点收口）
+    emitObserve(
+      STRATEGY_OBSERVE_TURN_FINISHED,
+      {
+        durationMs: turnDurationMs,
+        usage: {
+          inputTokens: usage?.inputTokens ?? 0,
+          outputTokens: usage?.outputTokens ?? 0,
+          totalTokens: (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0),
+          ...(usage
+            ? { cacheReadTokens: usage.cacheReadTokens, cacheWriteTokens: usage.cacheWriteTokens }
+            : {}),
+        },
+        costUsd: turnCost,
+        finishReason: summary.finishReason ?? 'unknown',
+      },
+      { threadId },
+    );
     // info 会话结束钩子：已启用且已审批时执行，异常仅记录不影响轮次收尾
     await runTurnSessionEndHooks({ workspaceRoot, threadId, interaction });
     // info 自动重置建议：上下文接近窗口压力或轮次过多时轻提示（不删除会话）
