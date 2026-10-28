@@ -158,7 +158,8 @@
       "^streamdown$": "<rootDir>/node_modules/streamdown/dist/index.js",
       "^@streamdown/cjk$": "<rootDir>/node_modules/@streamdown/cjk/dist/index.js",
       "^@streamdown/code$": "<rootDir>/node_modules/@streamdown/code/dist/index.js",
-      "^@streamdown/math$": "<rootDir>/node_modules/@streamdown/math/dist/index.js"
+      "^@streamdown/math$": "<rootDir>/node_modules/@streamdown/math/dist/index.js",
+      "^monaco-editor/esm/vs/basic-languages/monaco\\.contribution$": "<rootDir>/.erb/mocks/monacoContribution.cjs"
     },
     "setupFiles": [
       "./.erb/scripts/check-build-exists.ts",

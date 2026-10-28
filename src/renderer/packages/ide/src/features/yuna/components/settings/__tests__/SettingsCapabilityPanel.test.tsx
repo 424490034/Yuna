@@ -16,6 +16,7 @@ import type { CapabilitySettings } from '../../../../../../../../../shared/ide/c
 import {
 	collectRuleBodies,
 	contrastRatio,
+	readBaseRuleBody,
 	readStyle,
 	readToken,
 } from './helpers/capabilityStyleGuard';
@@ -226,7 +227,8 @@ describe('通用面板说明文字对比度', () => {
 			expect(body).not.toContain('--void-fg-3');
 		}
 		expect(descBodies[0]).toContain('var(--void-fg-2)');
-		expect(hintBodies[0]).toContain('var(--void-fg-2)');
+		// 提示语基础色按精确类名校验：组合选择器规则（分组提亮覆写）不是基础色来源
+		expect(readBaseRuleBody(css, 'ref-settings-field-hint')).toContain('var(--void-fg-2)');
 	});
 
 	it('卡片描述文字沿用提亮后的次级前景色令牌（fg-1）', () => {

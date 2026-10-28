@@ -27,6 +27,19 @@ export function collectRuleBodies(css: string, className: string): string[] {
 	return bodies;
 }
 
+/** 读取选择器精确等于目标类名的规则体（排除组合与后代选择器规则，避免取到覆写样式） */
+export function readBaseRuleBody(css: string, className: string): string {
+	const re = new RegExp(`(?:^|\\})\\s*\\.${className}\\s*\\{([^}]*)\\}`, 'g');
+	/** 同名基础规则可能重复定义，全部纳入 */
+	const bodies: string[] = [];
+	let match = re.exec(css);
+	while (match) {
+		bodies.push(match[1]);
+		match = re.exec(css);
+	}
+	return bodies.join('\n');
+}
+
 /** 读取某主题根块内的 token 色值 */
 export function readToken(css: string, rootSelector: string, token: string): string {
 	const escaped = rootSelector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
