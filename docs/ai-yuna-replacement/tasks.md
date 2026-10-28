@@ -98,6 +98,10 @@
 - [x] P3-5a AgentManager 配置迁 yuna `settings.agent.subagents`（唯一源；generate/available-tools 保留旧路由并标注）
 - [x] P4-14a2 渠道多轮 Phase 2：runner/事件桥/附件摄取/统一 ingress/命令（threadMode 开关默认 legacy）
 - [x] P4-3a Edge 旧 SSE/会话/发送态链移除，shared 对 Edge 引用归零
+- [ ] P3-5d Channels 管理页切源（bots.integrations 边界决策；日志/二维码/表单仍宿主源）
+- [ ] P4-14a3 渠道默认切 `thread` + 存量 legacy 迁移 + 真实渠道 smoke（附件/审批/超时）
+- [x] P3-5e CodeCli 切 yuna 设置源（provider/model 列表；安装/版本/启动仍共用路由）
+- [x] P3-5f 6 个保留宿主源管理页回归与登记（Prompt/Knowledge/FileProcessor/LocalModel/Gateway/Translate）
 - [ ] P3-5 **13 管理页全量切数据源**：AgentManager（聊天内容已切 yuna 面板；agent 配置仍待迁）、FeatureSettings（基线核对：本页无 `executionMode`/`planModelId`/`planSessionId`，回归护栏已完成）、TraceSettings（**阻塞**：ide 无 OTel/trace 等价物，见 trace-source-gap.md）、CodeCli（仅切数据源，实现共用不可删）、其余 9 页逐个切源与回归
 - [ ] P3-6 切源分批：先 AgentManager / FeatureSettings（回归护栏）/ TraceSettings 三页通过，再推进其余 10 页
 
@@ -113,9 +117,9 @@
 - [x] P4-14c **待确认**：子智能体去 Mastra（保留注册表/AgentManager，重写或移除 `spawn_subagent`）
 - [ ] P3-1d 操作台人工回归：IDE 双端同 thread、主题/宽度拖拽、跨项目切换、空态与错误态
 - [x] P4-0c 渲染层共享件抽取（types/unifiedStreamSender/ResizableAiDrawer/AiFloatingButton/AiPanelLayout/Markdown/SafeMarkdown/useSmoothStream/usePreference）
-- [ ] P4-2 删除 `src/renderer/src/components/ai/shared`（548 文件 / 91,708 行）与四入口旧实现（AiSidebar 旧组件、TerminalAiDrawer 旧 hooks、WallpaperAiDrawer 旧会话 hooks）
-- [ ] P4-3 传输层清退：`edge-ai-stream:*` IPC 通道、`IpcChatTransport`、四入口 `use*ConversationSessions`；被管理页引用的子集保留并验证
-- [ ] P4-4 旧 plan 渲染层确认退场：`ExitPlanModeToolRenderer` / `executionModeTool` / `permissionModeTool` / `ClaudePermissionModeSelector`
+- [x] P4-2 删除 `src/renderer/src/components/ai/shared`（548 文件 / 91,708 行）与四入口旧实现（AiSidebar 旧组件、TerminalAiDrawer 旧 hooks、WallpaperAiDrawer 旧会话 hooks）
+- [x] P4-3 传输层清退：`edge-ai-stream:*` IPC 通道、`IpcChatTransport`、四入口 `use*ConversationSessions`；被管理页引用的子集保留并验证
+- [x] P4-4 旧 plan 渲染层确认退场：`ExitPlanModeToolRenderer` / `executionModeTool` / `permissionModeTool` / `ClaudePermissionModeSelector`
 
 ### 主进程（G1-G4 分组，按依赖顺序，每组删除前跑 import 图校验 + 全量测试）
 
