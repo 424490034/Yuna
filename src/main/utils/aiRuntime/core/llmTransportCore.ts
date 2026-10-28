@@ -7,6 +7,8 @@
 
 // info 重试决策纯核心（错误细分分类 + 差异化退避）
 import { decideTransportRetry } from './llmErrorClassifyCore';
+// info 首事件预算缺省下限（与流看门狗同口径单一事实源）
+import { DEFAULT_FIRST_EVENT_TIMEOUT_MS } from './streamIdleIteratorCore';
 
 /** 与 OpenAI/Anthropic SDK 默认「最多 3 次尝试」同量级；环境变量可覆盖（≤8） */
 export function parseTransportMaxAttempts(): number {
@@ -112,21 +114,30 @@ type FetchLike = (
 ) => Promise<Response>;
 
 /**
- * 解析响应头超时：env YUNA_API_TIMEOUT_MS > 默认 600s
- * info 与流首包终止时限（firstChunkMs 600s）保持一致：响应头未到达属于「零字节挂死」同链路阶段，
- * 由传输层统一在 10 分钟兜底；首包预警（120s）只提示不掐断，深度思考模型不受影响
+ * 解析请求级首包超时（覆盖「发起请求 → 响应头返回」阶段）：
+ * env YUNA_API_TIMEOUT_MS（部署级显式覆盖，最高）> env YUNA_AGENT_STREAM_FIRST_CHUNK_MS
+ * （首包终止同源，0 显式关闭）> 缺省首事件预算同口径（300s 下限与空闲预算取大）。
+ * info 与流首事件看门狗同口径：首包等待属于「零字节挂死」同链路阶段，
+ * 预算不短于空闲预算——首 token 合法地慢于后续事件间隔
  */
 export function resolveHeadersTimeoutMs(): number {
-  const env = parseInt(process.env.YUNA_API_TIMEOUT_MS || '', 10);
-  if (Number.isFinite(env) && env > 0) {
-    return env;
+  const apiTimeout = toPositiveMs(process.env.YUNA_API_TIMEOUT_MS);
+  if (apiTimeout !== undefined) {
+    return apiTimeout;
   }
-  return 600_000;
+  const firstChunkRaw = process.env.YUNA_AGENT_STREAM_FIRST_CHUNK_MS;
+  if (firstChunkRaw !== undefined) {
+    const parsed = parseInt(firstChunkRaw, 10);
+    if (Number.isFinite(parsed)) {
+      return Math.max(0, parsed);
+    }
+  }
+  return Math.max(DEFAULT_FIRST_EVENT_TIMEOUT_MS, resolveStreamTimeoutConfig().idleMs);
 }
 
 /**
  * fetch 响应头超时包装：仅覆盖「发起请求 → 响应头到达」窗口，fetch resolve 后立即解除，
- * body 流读取不受影响（SDK client timeout 语义）。
+ * body 流读取不受影响（SDK client timeout 语义）；预算 ≤0（显式关闭）时直通不装定时器。
  * 超时错误消息含 timeout 关键词 → 命中 isRetryableTransportError 与 classifyStreamError 可重试分类；
  * 外部 signal 中止时保持原始 AbortError 语义（不误报超时）
  */
@@ -136,6 +147,9 @@ export async function fetchWithHeadersTimeout(
   init: RequestInit,
 ): Promise<Response> {
   const timeoutMs = resolveHeadersTimeoutMs();
+  if (!(timeoutMs > 0)) {
+    return fetchFn(url, init);
+  }
   const headersAc = new AbortController();
   const timer = setTimeout(() => {
     headersAc.abort(new Error(`LLM response headers timeout after ${timeoutMs}ms`));
