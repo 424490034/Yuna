@@ -86,6 +86,8 @@ interface ChatComposerProps {
 	urlCompletionKeyDown: (e: KeyboardEvent<HTMLDivElement>) => boolean;
 	/** 输入历史浏览（↑/↓ 切换最近输入；结构化 parts 模型，chip 随历史恢复；sharedComposerProps 注入） */
 	onComposerHistory?: (dir: 1 | -1, current: UserMessagePart[]) => UserMessagePart[] | null;
+	/** 嵌入宿主开启面板内 Composer 浮层（+ / @ / 斜杠 / URL）；IDE 由 AppShellOverlays 承载，不传 */
+	composerOverlaysEnabled?: boolean;
 	/** 输入框左侧前缀（宿主定制，如终端模式选择器） */
 	senderPrefix?: ReactNode;
 	/** 输入区底部扩展（宿主定制，不传时不渲染） */

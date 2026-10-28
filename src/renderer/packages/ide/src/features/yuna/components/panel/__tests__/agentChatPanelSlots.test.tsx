@@ -15,6 +15,10 @@ jest.mock('../ComposerRichInput', () => ({
 // DEV 日志判定/日志器：Jest（CJS）不可解析 import.meta，直接置为关闭
 jest.mock('../devEnv', () => ({ isDevEnv: false }));
 jest.mock('../../../utils/debugLog', () => ({ debugLog: () => undefined }));
+// info pretext 依赖 ESM 文本测量包，jsdom 下不需要真实排版
+jest.mock('../../../utils/pretextLayout', () => ({
+	estimateAtMenuContentHeightPx: () => 100,
+}));
 jest.mock('../ChatMarkdown', () => ({ ChatMarkdown: () => null }));
 jest.mock('../ChangeReviewBar', () => ({ ChangeReviewBar: () => null }));
 jest.mock('../ChangeSummaryBar', () => ({ ChangeSummaryBar: () => null }));

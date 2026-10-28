@@ -273,6 +273,8 @@ type Props = {
 	onOpenCodeCliSettings?: () => void;
 	// info 当前线程 ACP 绑定的 CLI id（非空 = 智能体+ 行高亮为当前模式，模式行取消高亮）
 	acpActiveCliId?: string | null;
+	// info 弹层挂载容器；嵌入面板传 .yuna-scope，未传时保持挂载 body
+	container?: HTMLElement | null;
 };
 
 export function ComposerPlusMenu({
@@ -296,6 +298,7 @@ export function ComposerPlusMenu({
 	onSelectCodeCli,
 	onOpenCodeCliSettings,
 	acpActiveCliId,
+	container,
 }: Props) {
 	const { t } = useI18n();
 	const modes = useMemo(
@@ -896,7 +899,7 @@ export function ComposerPlusMenu({
 				</div>
 			) : null}
 		</>,
-		document.body
+		container ?? document.body
 	);
 }
 

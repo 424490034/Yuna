@@ -11,6 +11,7 @@ import {
 	type CSSProperties,
 	type ComponentProps,
 	type Dispatch,
+	type KeyboardEvent as ReactKeyboardEvent,
 	type ReactNode,
 	type RefObject,
 	type SetStateAction,
@@ -37,6 +38,10 @@ import { AgentChatUsageBar } from './AgentChatUsageBar';
 // info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
 import { AgentChatAcpBadge } from './AgentChatAcpBadge';
 import { ChatComposer, type ComposerAnchorSlot } from './ChatComposer';
+// info 面板内 Composer 浮层（+/@/斜杠/URL）：仅在嵌入宿主开启时挂载，IDE 仍由 AppShellOverlays 承载
+import { ComposerOverlaysMount, type ComposerOverlaysApi } from './ComposerOverlaysMount';
+import type { ComposerOverlaysCapability } from './ComposerOverlays';
+import type { AtComposerSlot } from '../../hooks/useComposerAtMention';
 import { ModelPickerPopover } from './ModelPickerPopover';
 import { PlanQuestionDialog } from './PlanQuestionDialog';
 import { UserInputRequestDialog } from './UserInputRequestDialog';
@@ -169,6 +174,8 @@ export type AgentChatPanelProps = {
 	setComposerSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
 	canSendComposer: boolean;
 	canSendInlineResend: boolean;
+	/** 面板内 Composer 浮层能力；不传时沿用 IDE 既有全局浮层（AppShellOverlays） */
+	composerOverlays?: ComposerOverlaysCapability;
 	sharedComposerProps: SharedComposerProps;
 	onStartInlineResend: (userMessageIndex: number, content: string, parts?: UserMessagePart[]) => void;
 	/** 重试失败轮：定位失败 assistant 消息前最近的用户消息并原样重发 */
@@ -395,6 +402,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	setComposerSegments,
 	canSendComposer,
 	canSendInlineResend,
+	composerOverlays,
 	sharedComposerProps,
 	onStartInlineResend,
 	onRetryFailedAssistant,
@@ -778,6 +786,31 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const modelPickerComposerProps = modelPickerEnabled
 		? { setModelPickerAnchorSlot: handleModelPickerAnchorSlot }
 		: null;
+	// info 面板内浮层开关：宿主显式能力优先，其次读 sharedComposerProps（嵌入侧经此通道开启）
+	const composerOverlaysEnabled =
+		composerOverlays?.enabled ?? sharedComposerProps.composerOverlaysEnabled === true;
+	// info + 菜单锚点槽位：面板接管时由 ChatComposer 上报
+	const [plusMenuAnchorSlot, setPlusMenuAnchorSlot] = useState<ComposerAnchorSlot>('bottom');
+	// info 浮层控制器桥：ChatComposer 的同步/键盘回调经此读取最新状态机
+	const composerOverlaysApiRef = useRef<ComposerOverlaysApi | null>(null);
+	// info 接管浮层时覆盖输入区同步与键盘处理；未接管时不改变 IDE 既有装配
+	const composerOverlaysComposerProps = useMemo(
+		() =>
+			composerOverlaysEnabled
+				? {
+						setPlusMenuAnchorSlot,
+						syncComposerOverlays: (root: HTMLElement, slot: AtComposerSlot) =>
+							composerOverlaysApiRef.current?.syncComposerOverlays(root, slot),
+						slashCommandKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) =>
+							composerOverlaysApiRef.current?.slashCommandKeyDown(event) ?? false,
+						atMentionKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) =>
+							composerOverlaysApiRef.current?.atMentionKeyDown(event) ?? false,
+						urlCompletionKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) =>
+							composerOverlaysApiRef.current?.urlCompletionKeyDown(event) ?? false,
+					}
+				: null,
+		[composerOverlaysEnabled]
+	);
 
 	/** 切换折叠条展开态 */
 	const toggleTurnBarExpanded = useCallback((turnId: string) => {
@@ -1794,6 +1827,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					<div ref={inlineResendRootRef} className="ref-msg-slot ref-msg-slot--composer">
 						<ChatComposer
 							{...sharedComposerProps}
+							{...composerOverlaysComposerProps}
 							{...modelPickerComposerProps}
 							slot="inline"
 							segments={inlineResendSegments}
@@ -2693,6 +2727,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		isEditorRail && !hasConversation ? (
 			<ChatComposer
 				{...sharedComposerProps}
+				{...composerOverlaysComposerProps}
 				{...modelPickerComposerProps}
 				slot="hero"
 				variant="editor-hero"
@@ -2720,6 +2755,26 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 
 	const sharedOverlays = (
 		<>
+			{/* info 面板内 Composer 浮层：仅在宿主开启能力时装配（IDE 由 AppShellOverlays 承载） */}
+			{composerOverlaysEnabled ? (
+				<ComposerOverlaysMount
+					apiRef={composerOverlaysApiRef}
+					slot={plusMenuAnchorSlot}
+					plusMenuOpen={sharedComposerProps.plusMenuOpen}
+					setPlusMenuOpen={sharedComposerProps.setPlusMenuOpen}
+					composerMode={composerMode}
+					onSelectMode={composerOverlays?.onSelectMode}
+					setComposerSegments={setComposerSegments}
+					setInlineResendSegments={setInlineResendSegments}
+					composerRichHeroRef={sharedComposerProps.composerRichHeroRef}
+					composerRichBottomRef={sharedComposerProps.composerRichBottomRef}
+					composerRichInlineRef={sharedComposerProps.composerRichInlineRef}
+					plusAnchorHeroRef={sharedComposerProps.plusAnchorHeroRef}
+					plusAnchorBottomRef={sharedComposerProps.plusAnchorBottomRef}
+					plusAnchorInlineRef={sharedComposerProps.plusAnchorInlineRef}
+					onOpenFile={onOpenWorkspaceFile}
+				/>
+			) : null}
 			{/* 提问卡独立渲染：用户输入卡/计划提问卡不再与审批卡互斥，防审批在场时提问弹框被永久压制 */}
 			{hasConversation && planQuestion && (composerMode === 'plan' || composerMode === 'team') ? (
 				<PlanQuestionDialog
@@ -2918,6 +2973,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			{hasConversation || !isEditorRail ? (
 				<ChatComposer
 					{...sharedComposerProps}
+					{...composerOverlaysComposerProps}
 					{...modelPickerComposerProps}
 					slot="bottom"
 					segments={composerSegments}

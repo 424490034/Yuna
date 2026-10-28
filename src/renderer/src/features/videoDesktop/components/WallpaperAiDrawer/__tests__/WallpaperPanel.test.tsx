@@ -67,6 +67,7 @@ jest.mock('../../../../../components/ai/shared/ResizableAiDrawer', () => {
       storageKey: string;
       visible: boolean;
       featureLabel: string;
+      theme?: string;
       children?: import('react').ReactNode;
     }) =>
       ReactActual.createElement(
@@ -76,6 +77,7 @@ jest.mock('../../../../../components/ai/shared/ResizableAiDrawer', () => {
           'data-storage-key': props.storageKey,
           'data-visible': String(props.visible),
           'data-feature-label': props.featureLabel,
+          'data-theme': props.theme ?? '',
         },
         props.children,
       ),
@@ -161,6 +163,46 @@ describe('WallpaperPanel', () => {
     );
   });
 
+  it('失败轮次渲染错误消息并触发真实重试回调', () => {
+    // info 失败轮次：用户提问 + 失败 assistant
+    const onRetryFailedAssistant = jest.fn();
+    mockEmbeddedState.native.persistedMessages = [
+      { role: 'user', content: '帮我处理壁纸' },
+      {
+        role: 'assistant',
+        content: '账户限流，请稍后重试',
+        status: 'failed',
+        error: { detail: '账户限流', retryable: true },
+      },
+    ];
+    mockEmbeddedState.native.onRetryFailedAssistant = onRetryFailedAssistant;
+
+    render(<WallpaperPanel visible />);
+
+    // info 失败消息进入面板且带重试入口
+    const panel = screen.getByTestId('agent-chat-panel');
+    expect(panel).toHaveAttribute('data-messages', '2');
+    expect(panel).toHaveAttribute('data-failed', '1');
+
+    fireEvent.click(screen.getByText('retry'));
+    expect(onRetryFailedAssistant).toHaveBeenCalledWith(1);
+  });
+
+  it('尾部空白 assistant 不渲染空白气泡', () => {
+    // info 尾部空白 assistant（无正文/思考/终态）
+    mockEmbeddedState.native.persistedMessages = [
+      { role: 'user', content: '你好' },
+      { role: 'assistant', content: '' },
+    ];
+
+    render(<WallpaperPanel visible />);
+
+    // info 空白 assistant 被投影过滤，仅保留用户消息
+    const panel = screen.getByTestId('agent-chat-panel');
+    expect(panel).toHaveAttribute('data-messages', '1');
+    expect(panel).toHaveAttribute('data-failed', '0');
+  });
+
   it('新建/切换会话调用 yuna threads 入口', async () => {
     mockEmbeddedState.source.sessions = [
       { id: 't1', title: '会话一' },
@@ -189,6 +231,8 @@ describe('WallpaperAiDrawer', () => {
     expect(shell).toHaveAttribute('data-storage-key', 'wallpaper-ai-drawer-width');
     expect(shell).toHaveAttribute('data-visible', 'true');
     expect(shell).toHaveAttribute('data-feature-label', 'WallpaperAiDrawer');
+    // info 壳主题来自主应用主题上下文（默认浅色）
+    expect(shell).toHaveAttribute('data-theme', 'white');
 
     expect(container.querySelector('.yuna-scope')).not.toBeNull();
     fireEvent.click(screen.getByLabelText('关闭 AI 助手'));

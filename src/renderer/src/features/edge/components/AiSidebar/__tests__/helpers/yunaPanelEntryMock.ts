@@ -11,22 +11,37 @@ export function createYunaPanelEntryMock(
     headerExtra?: ReactNode;
     senderPrefix?: ReactNode;
     aboveMessages?: ReactNode;
-    persistedMessages?: ReadonlyArray<unknown>;
+    persistedMessages?: ReadonlyArray<{ role?: string; status?: string }>;
     awaitingReply?: boolean;
     hasConversation?: boolean;
     toolApprovalRequest?: { approvalId: string } | null;
     respondToolApproval?: (approved: boolean) => void;
-  }) =>
-    ReactActual.createElement(
+    onRetryFailedAssistant?: (assistantMessageIndex: number) => void;
+  }) => {
+    // info 消息列表（用于统计失败轮）
+    const messages = props.persistedMessages ?? [];
+    // info 失败 assistant 数量
+    const failedCount = messages.filter(
+      (message) => message.role === 'assistant' && message.status === 'failed',
+    ).length;
+    // info 最后一条 assistant 下标（重试入口传入面板的锚点）
+    const lastAssistantIndex = messages.reduce(
+      (index, message, current) =>
+        message.role === 'assistant' ? current : index,
+      -1,
+    );
+
+    return ReactActual.createElement(
       'div',
       {
         'data-testid': 'agent-chat-panel',
-        'data-messages': String(props.persistedMessages?.length ?? 0),
+        'data-messages': String(messages.length),
+        'data-failed': String(failedCount),
         'data-awaiting': String(props.awaitingReply === true),
         'data-has-prefix': String(props.senderPrefix !== undefined && props.senderPrefix !== null),
         'data-has-conversation': String(props.hasConversation === true),
         'data-bubbles': String(
-          (props.persistedMessages?.length ?? 0) + (props.awaitingReply === true ? 1 : 0),
+          messages.length + (props.awaitingReply === true ? 1 : 0),
         ),
         'data-approval': props.toolApprovalRequest?.approvalId ?? '',
       },
@@ -38,7 +53,16 @@ export function createYunaPanelEntryMock(
         { type: 'button', onClick: () => props.respondToolApproval?.(true) },
         '批准工具',
       ),
+      ReactActual.createElement(
+        'button',
+        {
+          type: 'button',
+          onClick: () => props.onRetryFailedAssistant?.(lastAssistantIndex),
+        },
+        'retry',
+      ),
     );
+  };
 
   // info 最小 I18n 上下文：提供 t / locale / setLocale
   const MockI18nContext = ReactActual.createContext<null | {

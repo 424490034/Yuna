@@ -1,7 +1,8 @@
 // info 抽屉壳测试：只透传终端上下文，会话数据由 TerminalPanel 内的 yuna 链路自管理
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { TerminalAiDrawer } from '..';
+import { UserThemeProvider, useUserThemeContext } from '../../../../../../providers/userThemeConfig';
 
 // info 面板桩：记录透传的终端上下文
 jest.mock('../adapters/TerminalPanel', () => {
@@ -41,6 +42,7 @@ jest.mock('../../../../../../components/ai/shared/ResizableAiDrawer', () => {
       storageKey: string;
       visible: boolean;
       featureLabel: string;
+      theme?: string;
       children?: import('react').ReactNode;
     }) =>
       ReactActual.createElement(
@@ -50,11 +52,26 @@ jest.mock('../../../../../../components/ai/shared/ResizableAiDrawer', () => {
           'data-storage-key': props.storageKey,
           'data-visible': String(props.visible),
           'data-feature-label': props.featureLabel,
+          'data-theme': props.theme ?? '',
         },
         props.children,
       ),
   };
 });
+
+// info 主题切换宿主：抽屉壳主题来自主应用主题上下文
+const ThemeHarness: React.FC = () => {
+  // info 主应用主题切换入口
+  const { updateTheme } = useUserThemeContext();
+  return (
+    <>
+      <button type="button" onClick={updateTheme}>
+        toggle-theme
+      </button>
+      <TerminalAiDrawer visible />
+    </>
+  );
+};
 
 describe('TerminalAiDrawer', () => {
   it('仅透传终端上下文，不再接收旧内核 chat/session props', () => {
@@ -84,5 +101,21 @@ describe('TerminalAiDrawer', () => {
     expect(panel).toHaveAttribute('data-workspace', 'D:/work/demo');
     expect(panel).toHaveAttribute('data-session-key', 'terminal-1');
     expect(panel).toHaveAttribute('data-snapshot', 'snapshot-text');
+  });
+
+  it('壳主题跟随主应用主题切换', () => {
+    render(
+      <UserThemeProvider>
+        <ThemeHarness />
+      </UserThemeProvider>,
+    );
+
+    // info 默认浅色主题透传到抽屉壳
+    expect(screen.getByTestId('drawer-shell')).toHaveAttribute('data-theme', 'white');
+
+    fireEvent.click(screen.getByText('toggle-theme'));
+
+    // info 切换后抽屉壳同步为深色主题
+    expect(screen.getByTestId('drawer-shell')).toHaveAttribute('data-theme', 'dark');
   });
 });

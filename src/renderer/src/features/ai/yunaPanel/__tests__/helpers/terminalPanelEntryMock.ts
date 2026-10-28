@@ -12,9 +12,11 @@ function MockAgentChatPanel(props: {
   // info 消息上方插槽
   aboveMessages?: ReactNode;
   // info 持久化消息
-  persistedMessages?: ReadonlyArray<unknown>;
+  persistedMessages?: ReadonlyArray<{ role?: string; status?: string }>;
   // info 是否等待输出
   awaitingReply?: boolean;
+  // info 失败轮重试回调
+  onRetryFailedAssistant?: (assistantMessageIndex: number) => void;
   // info 消息所属线程
   messagesThreadId?: string | null;
   // info 是否存在对话
@@ -24,11 +26,25 @@ function MockAgentChatPanel(props: {
   // info 审批回写
   respondToolApproval?: (allow: boolean) => void;
 }) {
+  // info 消息列表（用于统计失败轮）
+  const messages = props.persistedMessages ?? [];
+  // info 失败 assistant 数量
+  const failedCount = messages.filter(
+    (message) => message.role === 'assistant' && message.status === 'failed',
+  ).length;
+  // info 最后一条 assistant 下标（重试入口传入面板的锚点）
+  const lastAssistantIndex = messages.reduce(
+    (index, message, current) =>
+      message.role === 'assistant' ? current : index,
+    -1,
+  );
+
   return React.createElement(
     'div',
     {
       'data-testid': 'agent-chat-panel',
-      'data-messages': String(props.persistedMessages?.length ?? 0),
+      'data-messages': String(messages.length),
+      'data-failed': String(failedCount),
       'data-awaiting': String(props.awaitingReply === true),
       'data-thread': props.messagesThreadId ?? '',
       'data-has-conversation': String(props.hasConversation === true),
@@ -41,6 +57,14 @@ function MockAgentChatPanel(props: {
       'button',
       { type: 'button', onClick: () => props.respondToolApproval?.(true) },
       'approve',
+    ),
+    React.createElement(
+      'button',
+      {
+        type: 'button',
+        onClick: () => props.onRetryFailedAssistant?.(lastAssistantIndex),
+      },
+      'retry',
     ),
   );
 }

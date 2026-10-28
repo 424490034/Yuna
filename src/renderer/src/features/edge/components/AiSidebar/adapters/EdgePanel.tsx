@@ -1,8 +1,9 @@
 // info EdgePanel — Edge AI 侧栏容器：作用域 + I18n + 嵌入会话数据源
 // info 嵌入会话在 I18n Provider 内创建，保证失败/无模型等提示使用 yuna 本地化文案
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import styled from 'styled-components';
 import { useI18n } from '../../../../../../packages/ide/src/features/yuna/panelEntry';
+import { resolveAiShellPalette } from '../../../../../styles/aiShellTheme';
 import { YunaScope } from '../../../../ai/yunaScope/YunaScope';
 import { YunaI18nProvider } from '../../../../ai/yunaScope/YunaI18nProvider';
 import {
@@ -18,12 +19,13 @@ import {
 import type { EdgeTabInfo } from '../types';
 import { EdgePanelView } from './EdgePanelView';
 
-// info 面板根容器：撑满侧栏并纵向排列
-const PanelFrame = styled.div`
+// info 面板根容器：撑满侧栏并纵向排列，底色跟随主应用主题
+const PanelFrame = styled.div<{ $background: string }>`
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  background-color: ${({ $background }) => $background};
 
   > .yuna-scope {
     display: flex;
@@ -124,8 +126,15 @@ const EdgePanelHost: React.FC<EdgePanelHostProps> = ({
 export const EdgePanel: React.FC<EdgePanelProps> = (props) => {
   const { theme } = useUserThemeContext();
 
+  // info 壳层配色：侧栏底色随主题切换，浅色面板不再透出暗色壳
+  const shellPalette = useMemo(() => resolveAiShellPalette(theme), [theme]);
+
   return (
-    <PanelFrame className={props.className}>
+    <PanelFrame
+      className={props.className}
+      data-shell-theme={theme}
+      $background={shellPalette.background}
+    >
       <YunaScope theme={theme}>
         <YunaI18nProvider>
           <EdgePanelHost

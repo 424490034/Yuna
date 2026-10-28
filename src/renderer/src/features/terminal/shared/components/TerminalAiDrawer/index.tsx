@@ -2,6 +2,7 @@
 // info 会话数据由 TerminalPanel 内的 yuna threads/chat:send 自行管理，抽屉仅透传终端上下文
 import type { JSX } from 'react';
 import { ResizableAiDrawer } from '../../../../../components/ai/shared/ResizableAiDrawer';
+import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
 import { TerminalPanel } from './adapters/TerminalPanel';
 import type { TerminalAiMode } from './adapters/TerminalModeSelect';
 
@@ -40,12 +41,15 @@ export function TerminalAiDrawer(props: TerminalAiDrawerProps): JSX.Element {
     onModeChange,
     onClose,
   } = props;
+  // info 主应用主题：抽屉壳底色跟随面板主题
+  const { theme } = useUserThemeContext();
 
   return (
     <ResizableAiDrawer
       storageKey={DRAWER_WIDTH_STORAGE_KEY}
       visible={visible}
       featureLabel="TerminalAiDrawer"
+      theme={theme}
     >
       <TerminalPanel
         visible={visible}

@@ -201,6 +201,46 @@ describe('TerminalPanel', () => {
     );
   });
 
+  it('失败轮次渲染错误消息并触发真实重试回调', () => {
+    // info 失败轮次：用户提问 + 失败 assistant
+    const onRetryFailedAssistant = jest.fn();
+    mockEmbeddedState.native.persistedMessages = [
+      { role: 'user', content: '跑一下构建' },
+      {
+        role: 'assistant',
+        content: '命令执行失败',
+        status: 'failed',
+        error: { detail: '命令执行失败', retryable: true },
+      },
+    ];
+    mockEmbeddedState.native.onRetryFailedAssistant = onRetryFailedAssistant;
+
+    render(<TerminalPanel visible mode="resident" />);
+
+    // info 失败消息进入面板且带重试入口
+    const panel = screen.getByTestId('agent-chat-panel');
+    expect(panel).toHaveAttribute('data-messages', '2');
+    expect(panel).toHaveAttribute('data-failed', '1');
+
+    fireEvent.click(screen.getByText('retry'));
+    expect(onRetryFailedAssistant).toHaveBeenCalledWith(1);
+  });
+
+  it('尾部空白 assistant 不渲染空白气泡', () => {
+    // info 尾部空白 assistant（无正文/思考/终态）
+    mockEmbeddedState.native.persistedMessages = [
+      { role: 'user', content: '你好' },
+      { role: 'assistant', content: '' },
+    ];
+
+    render(<TerminalPanel visible mode="resident" />);
+
+    // info 空白 assistant 被投影过滤，仅保留用户消息
+    const panel = screen.getByTestId('agent-chat-panel');
+    expect(panel).toHaveAttribute('data-messages', '1');
+    expect(panel).toHaveAttribute('data-failed', '0');
+  });
+
   it('新建/切换会话调用 yuna threads 入口', async () => {
     render(<TerminalPanel visible mode="resident" />);
 

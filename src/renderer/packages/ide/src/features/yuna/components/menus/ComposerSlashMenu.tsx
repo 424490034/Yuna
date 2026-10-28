@@ -79,6 +79,8 @@ type Props = {
 	onOpenHelp?: (anchorRect: DOMRect) => void;
 	/** 打开技能管理设置页（菜单底部「管理技能」入口） */
 	onOpenManageSkills?: () => void;
+	/** 弹层挂载容器；嵌入面板传 .yuna-scope，未传时保持挂载 body */
+	container?: HTMLElement | null;
 };
 
 export function ComposerSlashMenu({
@@ -92,6 +94,7 @@ export function ComposerSlashMenu({
 	onClose,
 	onOpenHelp,
 	onOpenManageSkills,
+	container,
 }: Props) {
 	const { t } = useI18n();
 	const menuRef = useRef<HTMLDivElement>(null);
@@ -197,7 +200,7 @@ export function ComposerSlashMenu({
 					</div>
 				) : null}
 			</div>,
-			document.body
+			container ?? document.body
 		);
 	}
 
@@ -296,6 +299,6 @@ export function ComposerSlashMenu({
 				</div>
 			) : null}
 		</div>,
-		document.body
+		container ?? document.body
 	);
 }

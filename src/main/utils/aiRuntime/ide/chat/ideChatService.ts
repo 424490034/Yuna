@@ -256,10 +256,13 @@ import {
 import { buildIdeNativeToolEntries, clearIdeNativeDescribeCache, isIdeNativeToolMode, resolveOmpTierModelName } from './ideNativeTools';
 import type { IdeNativeToolOptions } from './ideNativeTools';
 import {
+  applyIdeAgentPermissionOverlay,
   applyIdeAgentToolPolicy,
   buildIdeAgentPromptSection,
   loadIdeAgentTurnProfile,
+  resolveIdeAgentEnvVars,
   resolveIdeAgentModelId,
+  resolveIdeAgentTurnMaxSteps,
 } from './ideAgentProfileCore';
 import type { IdeAgentTurnProfile } from './ideAgentProfileCore';
 // info xd:// 装配运行时：挂载计划 + 设备状态编译 + 协议路由接线（agent.xdevTools 开关消费点）
@@ -4359,6 +4362,36 @@ function buildIdeInteractionContext(
 }
 
 /**
+ * 将智能体权限模式叠加到交互门上下文（仅收紧：plan 强制逐次确认；其余模式保持设置原样）
+ * @param interaction 交互门上下文（就地更新）
+ * @param profile 本轮智能体配置
+ */
+function applyAgentPermissionToInteraction(
+  interaction: IdeInteractionContext,
+  profile: IdeAgentTurnProfile | null,
+): void {
+  if (!profile) {
+    return;
+  }
+  const overlay = applyIdeAgentPermissionOverlay(
+    {
+      confirmWrites: interaction.confirmWrites,
+      shellPermissionMode: interaction.safety.shellPermissionMode,
+      shouldAvoidPermissionPrompts: interaction.safety.shouldAvoidPermissionPrompts,
+    },
+    profile,
+  );
+  interaction.confirmWrites = overlay.confirmWrites;
+  interaction.safety = {
+    ...interaction.safety,
+    confirmWrites: overlay.confirmWrites,
+    shellPermissionMode: overlay.shellPermissionMode,
+    shouldAvoidPermissionPrompts:
+      overlay.shouldAvoidPermissionPrompts ?? interaction.safety.shouldAvoidPermissionPrompts,
+  };
+}
+
+/**
  * 构建团队编排交互门上下文（团队专家工具审批：规则引擎 + 三档/写确认全量生效）
  * agentId 传任务作用域 id 时审批事件携带「来自子任务」标识（设计上必须等待用户操作，不设超时）
  */
@@ -5123,8 +5156,14 @@ export async function buildIdeToolSet(
   /** 活动计划载荷（存在时 TaskCreate 派发子代理注入计划摘要块；无计划零变化） */
   activePlan?: IdePlanExecutePayload,
   /** 智能体工具策略（在 xd 挂载计划前应用，防设备池绕过禁用/白名单） */
-  agentToolPolicy?: Pick<IdeAgentTurnProfile, 'disabledTools' | 'mcps'> | null,
+  agentToolPolicy?:
+    | (Pick<IdeAgentTurnProfile, 'disabledTools' | 'mcps'> &
+        Partial<Pick<IdeAgentTurnProfile, 'permissionMode' | 'envVars'>>)
+    | null,
 ): Promise<ToolSet> {
+  // info 智能体注入的执行环境变量（已过滤危险键；空对象表示零注入）
+  const agentEnv = resolveIdeAgentEnvVars(agentToolPolicy);
+  const agentEnvActive = Object.keys(agentEnv).length > 0;
   // info Web 工具条目单次构建复用（name 与 tool 同源产物，避免重复构建）
   const webSearchEntry = createWebSearchToolEntry();
   const webFetchEntry = createWebFetchToolEntry();
@@ -6072,6 +6111,7 @@ export async function buildIdeToolSet(
           try {
             session = svc.createTerminalSession({
               cwd: effectiveCwd,
+              ...(agentEnvActive ? { env: agentEnv } : {}),
               origin: 'agent',
               ownerWinId: interaction?.yunaWinId ?? null,
             });
@@ -6137,7 +6177,8 @@ export async function buildIdeToolSet(
             // info windowsHide ：GUI 主进程下 spawn 不闪控制台黑框
             const child = spawn(shellCommand, shellArgs, {
               cwd: effectiveCwd,
-              env: process.env,
+              // info 智能体环境变量叠加到进程环境（已过滤危险键；无配置时保持原样）
+              env: agentEnvActive ? { ...process.env, ...agentEnv } : process.env,
               windowsHide: true,
               ...(process.platform !== 'win32' ? { detached: true } : {}),
             });
@@ -6899,6 +6940,10 @@ export async function buildIdeToolSet(
               }
               const info = svc.createTerminalSession({
                 ...createOpts,
+                // info 智能体环境变量叠加在 profile 配置之上（已过滤危险键）
+                ...(agentEnvActive
+                  ? { env: { ...(createOpts.env ?? {}), ...agentEnv } }
+                  : {}),
                 // info agent 会话归属：任意窗口可见（全能终端可监视/关闭）；归属派发窗口供孤儿回收判定
                 origin: 'agent',
                 ownerWinId: interaction?.yunaWinId ?? null,
@@ -12402,12 +12447,32 @@ function readIdeThinkingSettingRawValue(entryId: string): unknown {
   return snapshot?.models?.thinkingByModelId?.[entryId];
 }
 
+/** 线程级智能体小模型覆盖（轮次内生效；辅助场景优先使用 agent.smallModelRef） */
+const threadAgentSmallModelRefs = new Map<string, string>();
+
 /**
- * 解析辅助角色模型条目 id：设置页显式配置优先；未配置返回 undefined
+ * 登记线程级智能体小模型（空值表示未配置，同时清理旧值）
+ * @param threadId 会话线程 id
+ * @param modelRef 智能体小模型引用
+ */
+export function setThreadAgentSmallModelRef(threadId: string, modelRef: string | null): void {
+  if (modelRef) {
+    threadAgentSmallModelRefs.set(threadId, modelRef);
+  } else {
+    threadAgentSmallModelRefs.delete(threadId);
+  }
+}
+
+/**
+ * 解析辅助角色模型条目 id：智能体小模型 > 设置页显式配置；均未配置返回 undefined
  * （消费点透传给 resolveIdeModelRuntimeConfig 保持主模型解析链兜底）。
  */
-function resolveIdeAuxiliaryModelId(role: IdeAuxiliaryRole): string | undefined {
-  return readIdeRoleModelsSnapshot()[role];
+function resolveIdeAuxiliaryModelId(
+  role: IdeAuxiliaryRole,
+  threadId?: string,
+): string | undefined {
+  const agentSmall = threadId ? threadAgentSmallModelRefs.get(threadId) : undefined;
+  return agentSmall ?? readIdeRoleModelsSnapshot()[role];
 }
 
 /**
@@ -12419,7 +12484,7 @@ export function resolveIdeAuxiliaryModelConfig(
   role: IdeAuxiliaryRole,
   threadId?: string,
 ): AIAssistantRuntimeConfig | null {
-  const modelId = resolveIdeAuxiliaryModelId(role);
+  const modelId = resolveIdeAuxiliaryModelId(role, threadId);
   if (!modelId) {
     return null;
   }
@@ -13966,8 +14031,12 @@ export async function runIdeChatTurn(
     options.featureType === 'app'
       ? await loadIdeAgentTurnProfile(options.agentId)
       : null;
-  // info 生效模型：面板显式选择优先，其次智能体偏好模型，最后回退全局默认
-  const modelId = resolveIdeAgentModelId(options.modelId, agentProfile);
+  // info 生效模型：plan 场景优先规划模型，其次智能体偏好模型，最后面板/全局默认
+  const modelId = resolveIdeAgentModelId(
+    options.modelId,
+    agentProfile,
+    options.mode === 'plan' ? 'plan' : 'chat',
+  );
 
   // info OAuth 凭证临期时先刷新（失败不阻断轮次，沿用旧 token）
   await ensureFreshIdeProviderToken(modelId);
@@ -14184,6 +14253,10 @@ export async function runIdeChatTurn(
   };
 
   try {
+    // info 智能体小模型登记（辅助场景优先使用；未配置不覆盖角色设置）
+    setThreadAgentSmallModelRef(threadId, agentProfile?.smallModelRef ?? null);
+    // info 本轮工具步数上限：智能体 maxTurns 只收紧设置域上限
+    const turnMaxSteps = resolveIdeAgentTurnMaxSteps(resolveIdeAgentMaxSteps(), agentProfile);
     // info 三级压缩：估算超限 → 预算裁剪 → 仍超限且允许摘要时 LLM 生成摘要替换 → 兜底丢最旧
     // info 只作用于发往模型副本，落库原文不变（纯函数不修改输入数组）
     // info 窗口解析链：env > [1m] > 用户手填 > 模型家族启发式 > 缺省 200k
@@ -14327,6 +14400,8 @@ export async function runIdeChatTurn(
         turnBuilder.appendText(t);
       },
     );
+    // info 智能体权限模式叠加（plan 强制逐次确认；其余模式不放宽用户设置）
+    applyAgentPermissionToInteraction(interaction, agentProfile);
     // info 后台子任务结束事件发射器：仅主循环传入（嵌套调用不传，避免事件风暴）
     // info ToolSearch 跨轮名单与发现回调：runIdeChatTurn 侧透传（存储层快照读写，子 agent 嵌套调用不传）
     // info 计划执行期保护根（写保护 + 轮内压缩读保护共用；无计划执行时为 undefined）
@@ -15109,7 +15184,7 @@ export async function runIdeChatTurn(
       prevTurnAt > 0 && turnStartedAt - prevTurnAt > MID_TURN_TRIM_IDLE_FLUSH_MS;
     threadLastTurnAt.set(threadId, turnStartedAt);
     // info 主对话步数软预算（80%/95% 两档收尾引导；不限制/过短上限时为 null 不注入）
-    const mainTurnBudget = resolveMainTurnStepBudget(resolveIdeAgentMaxSteps());
+    const mainTurnBudget = resolveMainTurnStepBudget(turnMaxSteps);
     // info 主轮中途待办校准提醒：突变计数 + step 消费游标（每轮声明一次，周期语义）
     const midRunNudgeTracker = new MidRunTodoNudgeTracker();
     let midRunNudgeProcessedSteps = 0;
@@ -15134,7 +15209,7 @@ export async function runIdeChatTurn(
       model: streamModel,
       system: cacheSystem,
       tools: pauseAwareTools,
-      stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
+      stopWhen: stepCountIs(turnMaxSteps),
       // info 心跳透传：provider 保活帧（SSE 注释/ping）以 raw part 抵达 fullStream，
       // info 供流适配器看门狗续期（长静默期上游只发心跳不被误杀）
       includeRawChunks: true,
@@ -17817,6 +17892,8 @@ export async function runIdeChatTurn(
       );
     }
   } finally {
+    // info 智能体小模型随轮次退出注销（避免后续无 agent 轮次沿用旧覆盖）
+    setThreadAgentSmallModelRef(threadId, null);
     // info 门观察者随轮次退出注销（挂起中的门记录由快照 sink 持有，与轮次生命周期解耦）
     setPendingGateObserverForThread(threadId, null);
     runningTurns.delete(threadId);

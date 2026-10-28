@@ -23,6 +23,8 @@ type Props = {
   onSelect: (item: UrlCompletionItem) => void;
   // info 关闭
   onClose: () => void;
+  // info 弹层挂载容器；嵌入面板传 .yuna-scope，未传时保持挂载 body
+  container?: HTMLElement | null;
 };
 
 /** internal-URL 补全菜单：候选行展示 `scheme://value` 与描述，键盘上下/回车/Esc 由宿主串联 */
@@ -34,6 +36,7 @@ export function ComposerUrlCompletionMenu({
   onHighlight,
   onSelect,
   onClose,
+  container,
 }: Props) {
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -111,7 +114,7 @@ export function ComposerUrlCompletionMenu({
       >
         <div className="ref-at-menu-empty-msg">无匹配项</div>
       </div>,
-      document.body,
+      container ?? document.body,
     );
   }
 
@@ -149,6 +152,6 @@ export function ComposerUrlCompletionMenu({
         </button>
       ))}
     </div>,
-    document.body,
+    container ?? document.body,
   );
 }

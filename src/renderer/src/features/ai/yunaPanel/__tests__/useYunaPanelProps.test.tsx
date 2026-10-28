@@ -296,6 +296,12 @@ describe('useYunaPanelProps', () => {
     expect(mockModelBridgeState.onModelChange).toHaveBeenCalledWith('model-2');
   });
 
+  it('嵌入输入区开启面板内 Composer 浮层能力', () => {
+    // info 嵌入面板由 useYunaComposerProps 开启 +/@/斜杠/URL 浮层（IDE 不传该标记）
+    const { result } = renderHook(() => useYunaPanelProps({ chat: createSource() }));
+    expect(result.current.sharedComposerProps.composerOverlaysEnabled).toBe(true);
+  });
+
   it('无可用模型时仍可发送，且请求不含 modelId', () => {
     // info 无模型空态：发送不阻断，交由旧内核取默认账户
     mockModelBridgeState.modelPickerItems = [];

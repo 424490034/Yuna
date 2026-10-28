@@ -166,6 +166,8 @@ export function useYunaComposerProps(
     modelPillBottomRef,
     modelPillInlineRef,
     composerMode: 'ask',
+    // info 嵌入面板开启面板内 +/@/斜杠/URL 浮层（IDE 由 AppShellOverlays 承载，不传该标记）
+    composerOverlaysEnabled: true,
     hasConversation,
     composerPlaceholder: hasUsableModel
       ? t('composer.placeholder.agent')

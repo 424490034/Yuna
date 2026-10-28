@@ -1,6 +1,10 @@
 // info EdgePanel 集成测试：面板容器、原生消息/审批、快捷指令与 I18n 接线
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  UserThemeProvider,
+  useUserThemeContext,
+} from '../../../../../providers/userThemeConfig';
 import type {
   YunaPanelChatSource,
   YunaPanelNativeRuntime,
@@ -86,6 +90,20 @@ jest.mock('../hooks/useEdgeYunaChat', () => ({
 }));
 
 import { EdgePanel } from '../adapters/EdgePanel';
+
+// info 主题切换宿主：验证侧栏壳底色跟随主应用主题
+const EdgeThemeHarness: React.FC = () => {
+  // info 主应用主题切换入口
+  const { updateTheme } = useUserThemeContext();
+  return (
+    <>
+      <button type="button" onClick={updateTheme}>
+        toggle-theme
+      </button>
+      <EdgePanel tabInfo={createTabInfo()} />
+    </>
+  );
+};
 
 // info 渲染面板容器（数据源由 hook 桩提供）
 function renderPanel(
@@ -264,6 +282,70 @@ describe('EdgePanel', () => {
     expect(panel).toHaveAttribute('data-messages', '2');
     expect(panel).toHaveAttribute('data-has-conversation', 'true');
     expect(screen.queryByText('快捷操作')).toBeNull();
+  });
+
+  it('失败轮次渲染错误消息并触发真实重试回调', () => {
+    // info 失败轮次：用户提问 + 失败 assistant
+    const onRetryFailedAssistant = jest.fn();
+    mockEmbedded.native = createNative({
+      persistedMessages: [
+        { role: 'user', content: '总结页面' },
+        {
+          role: 'assistant',
+          content: '网络失败，请稍后重试',
+          status: 'failed',
+          error: { detail: '网络失败', retryable: true },
+        },
+      ],
+      onRetryFailedAssistant,
+    });
+
+    renderPanel();
+
+    // info 失败消息进入面板且带重试入口
+    const panel = screen.getByTestId('agent-chat-panel');
+    expect(panel).toHaveAttribute('data-messages', '2');
+    expect(panel).toHaveAttribute('data-failed', '1');
+
+    fireEvent.click(screen.getByText('retry'));
+    expect(onRetryFailedAssistant).toHaveBeenCalledWith(1);
+  });
+
+  it('尾部空白 assistant 不渲染空白气泡', () => {
+    // info 尾部空白 assistant（无正文/思考/终态）
+    mockEmbedded.native = createNative({
+      persistedMessages: [
+        { role: 'user', content: '页面总结' },
+        { role: 'assistant', content: '   ' },
+      ],
+    });
+
+    renderPanel();
+
+    // info 空白 assistant 被投影过滤，仅保留用户消息
+    const panel = screen.getByTestId('agent-chat-panel');
+    expect(panel).toHaveAttribute('data-messages', '1');
+    expect(panel).toHaveAttribute('data-failed', '0');
+  });
+
+  it('侧栏壳底色跟随主应用主题切换', () => {
+    // info 渲染可切换主题的侧栏宿主
+    const { container } = render(
+      <UserThemeProvider>
+        <EdgeThemeHarness />
+      </UserThemeProvider>,
+    );
+    // info 侧栏壳根容器
+    const frame = container.querySelector('[data-shell-theme]');
+    expect(frame).toHaveAttribute('data-shell-theme', 'white');
+
+    fireEvent.click(screen.getByText('toggle-theme'));
+
+    // info 主题切换后壳底色同步为深色方案
+    expect(container.querySelector('[data-shell-theme]')).toHaveAttribute(
+      'data-shell-theme',
+      'dark',
+    );
   });
 
   it('原生审批卡回写到 yuna 审批通道', () => {

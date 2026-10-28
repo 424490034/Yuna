@@ -3,38 +3,37 @@
 // info 内容由 children 注入（各 Feature 传 UnifiedAiChatPanel 及其 Provider）
 // info 原样抽取 TerminalAiDrawer/WallpaperAiDrawer 的重复实现，零视觉变化
 
-import {
-  Component,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type JSX,
-} from 'react';
-import type { ErrorInfo, ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import type { ReactNode } from 'react';
 import styled from 'styled-components';
+import { Theme } from '../../../../consts/theme';
+import { resolveAiShellPalette } from '../../../../styles/aiShellTheme';
 import { Color } from '../../../../styles/Color';
 import { Storage } from '../../../../utils/storage';
 import { useResizeDrag } from '../ChatShell/useResizeDrag';
+import { DrawerErrorBoundary } from './DrawerErrorBoundary';
 
 // info 抽屉默认/最小/最大宽度（三壳现值一致）
 export const DEFAULT_DRAWER_WIDTH = 360;
 export const MIN_DRAWER_WIDTH = 280;
 export const MAX_DRAWER_WIDTH = 720;
 
-// info 抽屉根容器（暗色主题）
+// info 抽屉根容器（壳配色由主题派生，避免浅色面板叠暗色壳）
 // info 宽度由 $panelWidth 动态控制（用户可拖动 ResizeHandle 调整）
 const DrawerWrapper = styled.div<{
   $visible: boolean;
   $panelWidth: number;
   $isDragging: boolean;
+  $background: string;
+  $border: string;
+  $grip: string;
 }>`
   display: flex;
   flex-direction: column;
   height: 100%;
   overflow: hidden;
-  background-color: ${Color.EdgePanelBackground};
-  border-left: 1px solid ${Color.EdgeWhiteAlpha08};
+  background-color: ${({ $background }) => $background};
+  border-left: 1px solid ${({ $border }) => $border};
   // info 拖动中禁用过渡动画 — 让宽度实时跟随鼠标，否则会有滞后感
   // info 关闭/打开抽屉时启用 0.25s 过渡 — 平滑动画
   transition: ${({ $isDragging }) =>
@@ -70,6 +69,7 @@ const DrawerContent = styled.div`
 const DrawerResizeHandle = styled.div<{
   $visible: boolean;
   $isDragging: boolean;
+  $grip: string;
 }>`
   display: ${({ $visible }) => ($visible ? 'flex' : 'none')};
   position: absolute;
@@ -108,58 +108,12 @@ const DrawerResizeHandle = styled.div<{
     width: 2px;
     height: 28px;
     border-radius: 2px;
-    background-color: ${Color.EdgeWhiteAlpha45};
+    background-color: ${({ $grip }) => $grip};
     opacity: 0;
     transition: opacity 150ms ease, background-color 150ms ease;
     pointer-events: none;
   }
 `;
-
-// info React 错误边界 — 捕获子组件渲染错误，防止整个抽屉白屏
-class DrawerErrorBoundary extends Component<
-  { featureLabel: string; children: ReactNode },
-  { hasError: boolean; errorMessage: string }
-> {
-  constructor(props: { featureLabel: string; children: ReactNode }) {
-    super(props);
-    this.state = { hasError: false, errorMessage: '' };
-  }
-
-  static getDerivedStateFromError(error: Error) {
-    return { hasError: true, errorMessage: error.message };
-  }
-
-  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    // info 打印到 console 便于排查（打包环境 DevTools 可能不显示错误）
-    console.error(
-      `[${this.props.featureLabel}] 渲染错误:`,
-      error.message,
-      errorInfo.componentStack,
-    );
-  }
-
-  render() {
-    if (this.state.hasError) {
-      return (
-        <div
-          style={{
-            padding: 16,
-            color: '#ff4d4f',
-            fontSize: 13,
-            fontFamily: 'monospace',
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-all',
-          }}
-        >
-          <strong>抽屉渲染错误:</strong>
-          {'\n'}
-          {this.state.errorMessage}
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
 
 // info 从 Storage 读取已保存的抽屉宽度（带回退兜底）
 // info try-catch 保护：打包环境 localStorage 可能不可用
@@ -186,6 +140,8 @@ interface ResizableAiDrawerProps {
   visible: boolean;
   // info 错误边界日志标签（如 TerminalAiDrawer）
   featureLabel: string;
+  // info 主应用主题（缺省沿用暗色壳，保持既有调用方外观）
+  theme?: Theme;
   // info 抽屉内容
   children: ReactNode;
 }
@@ -194,7 +150,10 @@ interface ResizableAiDrawerProps {
 export function ResizableAiDrawer(
   props: ResizableAiDrawerProps,
 ): JSX.Element {
-  const { storageKey, visible, featureLabel, children } = props;
+  const { storageKey, visible, featureLabel, theme = Theme.Dark, children } = props;
+
+  // info 壳层配色：随主应用主题切换，浅色面板不再叠暗色壳
+  const shellPalette = useMemo(() => resolveAiShellPalette(theme), [theme]);
 
   // info 抽屉宽度状态 — 初始值从 Storage 读取
   const [panelWidth, setPanelWidth] = useState<number>(() =>
@@ -243,9 +202,13 @@ export function ResizableAiDrawer(
 
   return (
     <DrawerWrapper
+      data-shell-theme={theme}
       $visible={visible}
       $panelWidth={panelWidth}
       $isDragging={isDragging}
+      $background={shellPalette.background}
+      $border={shellPalette.border}
+      $grip={shellPalette.grip}
     >
       <DrawerErrorBoundary featureLabel={featureLabel}>
         {/* info 拖拽期间渲染全屏遮罩 — 阻止 webview 捕获鼠标事件 */}
@@ -253,6 +216,7 @@ export function ResizableAiDrawer(
         <DrawerResizeHandle
           $visible={visible}
           $isDragging={isDragging}
+          $grip={shellPalette.grip}
           onMouseDown={handleWrapperMouseDown}
           title="拖动调整 AI 面板宽度"
         >

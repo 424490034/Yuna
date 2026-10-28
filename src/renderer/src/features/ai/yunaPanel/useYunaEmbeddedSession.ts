@@ -1,5 +1,5 @@
 // info 嵌入会话运行态：复用 yuna chat:send 流式订阅、审批回写与发送控制
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SetStateAction } from 'react';
 import {
   streamingStore,
@@ -53,6 +53,24 @@ export interface YunaEmbeddedSessionApi {
   // info 失败轮重试
   onRetryFailedAssistant: (assistantIndex: number) => void;
 }
+// info 原生用户消息的可重发文案：纯附件消息用附件名占位，避免重试静默 no-op
+function resolveNativeRetryText(message: ChatMessage): string | null {
+  // info 原始正文
+  const content = message.content.trim();
+  if (content) {
+    return content;
+  }
+  // info 附件路径集合（文件/图片片段）
+  const paths = (message.parts ?? [])
+    .map((part) =>
+      part.kind === 'file_ref' || part.kind === 'image_ref'
+        ? part.relPath.trim()
+        : '',
+    )
+    .filter((path) => path.length > 0);
+  return paths.length > 0 ? `请重新处理附件：${paths.join('、')}` : null;
+}
+
 // info 终端嵌入会话运行态
 export function useYunaEmbeddedSession(
   params: UseYunaEmbeddedSessionParams,
@@ -141,6 +159,11 @@ export function useYunaEmbeddedSession(
     abortTurn,
     currentThreadId: readCurrentThreadId,
   });
+  // info 交互门门闩重置（切换会话时清理）
+  const resetGateDegrade = gates.resetGateDegrade;
+  // info 门闩重置引用：供会话切换 effect 使用，避免 effect 依赖回调
+  const resetGateDegradeRef = useRef(resetGateDegrade);
+  resetGateDegradeRef.current = resetGateDegrade;
 
   // info 流式/发送运行时（composerMode=agent：resident 保留完整工具）
   const runtime = buildYunaEmbeddedRuntime({
@@ -207,14 +230,14 @@ export function useYunaEmbeddedSession(
           return;
         }
       }
-      gates.resetGateDegrade();
+      resetGateDegrade();
       await sendMessage(request.text, {
         threadId,
         ...(modelId ? { modelIdOverride: modelId } : {}),
         ...(request.segments ? { segments: request.segments } : {}),
       });
     },
-    [ensureThread, flashComposerAttachErr, gates, sendMessage, t],
+    [ensureThread, flashComposerAttachErr, resetGateDegrade, sendMessage, t],
   );
 
   // info 中止当前生成
@@ -222,7 +245,7 @@ export function useYunaEmbeddedSession(
     void abortActiveStream();
   }, [abortActiveStream]);
 
-  // info 失败轮重试：定位失败 assistant 前最近的用户正文并重发
+  // info 失败轮重试：定位失败 assistant 前最近的用户消息并真实重发
   const onRetryFailedAssistant = useCallback(
     (assistantIndex: number): void => {
       const messages = threadsRef.current.messagesRef.current;
@@ -231,7 +254,8 @@ export function useYunaEmbeddedSession(
         if (!message || message.role !== 'user') {
           continue;
         }
-        const text = message.content.trim();
+        // info 纯附件消息用附件名占位重发，避免点击重试后静默无动作
+        const text = resolveNativeRetryText(message);
         if (text) {
           void handleSend(text, readSelectedModelId() || undefined);
           return;
@@ -240,6 +264,13 @@ export function useYunaEmbeddedSession(
     },
     [handleSend],
   );
+
+  // info 会话切换：清理上一会话的临时失败/审批态，避免错误卡跨会话残留
+  useEffect(() => {
+    setToolApprovalRequest(null);
+    setLastTurnUsage(null);
+    resetGateDegradeRef.current();
+  }, [threads.currentId]);
 
   return {
     toolApprovalRequest,

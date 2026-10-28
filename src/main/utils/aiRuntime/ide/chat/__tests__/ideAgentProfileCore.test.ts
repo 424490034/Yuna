@@ -1,4 +1,4 @@
-// info 智能体轮次配置核心测试：按 agentId 解析提示词/模型/工具/MCP 约束
+// info 智能体轮次配置核心测试：按 agentId 解析提示词/模型/工具/MCP/权限/环境变量约束
 
 // info 注册中心桩方法
 const mockLoad = jest.fn(async () => undefined);
@@ -10,11 +10,15 @@ jest.mock('../../../agents/subagents/SubagentRegistry', () => ({
 }));
 
 import {
+  applyIdeAgentPermissionOverlay,
   applyIdeAgentToolPolicy,
   buildIdeAgentPromptSection,
   loadIdeAgentTurnProfile,
   normalizeIdeAgentTurnProfile,
+  resolveIdeAgentEnvVars,
   resolveIdeAgentModelId,
+  resolveIdeAgentSmallModelId,
+  resolveIdeAgentTurnMaxSteps,
 } from '../ideAgentProfileCore';
 
 describe('normalizeIdeAgentTurnProfile', () => {
@@ -32,8 +36,31 @@ describe('normalizeIdeAgentTurnProfile', () => {
       name: '代码审查员',
       systemPrompt: '只做审查',
       modelRef: 'model-a',
+      planModelRef: null,
+      smallModelRef: null,
+      permissionMode: 'default',
+      envVars: {},
+      maxTurns: null,
       disabledTools: ['write'],
       mcps: ['git'],
+    });
+  });
+
+  it('归一化权限/规划模型/小模型/环境变量/最大轮次', () => {
+    expect(
+      normalizeIdeAgentTurnProfile('custom:full', {
+        planModelRef: ' plan-m ',
+        smallModelRef: ' small-m ',
+        permissionMode: 'acceptEdits',
+        envVars: { FOO: '1', 'BAD KEY': 'x', NUM: 2 },
+        maxTurns: 12.9,
+      }),
+    ).toMatchObject({
+      planModelRef: 'plan-m',
+      smallModelRef: 'small-m',
+      permissionMode: 'acceptEdits',
+      envVars: { FOO: '1' },
+      maxTurns: 12,
     });
   });
 
@@ -43,11 +70,22 @@ describe('normalizeIdeAgentTurnProfile', () => {
       name: 'builtin:search',
       systemPrompt: '',
       modelRef: null,
+      planModelRef: null,
+      smallModelRef: null,
+      permissionMode: 'default',
+      envVars: {},
+      maxTurns: null,
       disabledTools: [],
       mcps: [],
     });
     expect(normalizeIdeAgentTurnProfile('x', null)).toBeNull();
     expect(normalizeIdeAgentTurnProfile('x', 'bad')).toBeNull();
+  });
+
+  it('非法权限模式与非法最大轮次回退更严缺省', () => {
+    expect(
+      normalizeIdeAgentTurnProfile('x', { permissionMode: 'AUTO', maxTurns: -3 }),
+    ).toMatchObject({ permissionMode: 'default', maxTurns: null });
   });
 });
 
@@ -62,6 +100,8 @@ describe('loadIdeAgentTurnProfile', () => {
       name: '审查员',
       systemPrompt: '严格审查',
       modelRef: 'model-b',
+      permissionMode: 'plan',
+      maxTurns: 5,
       disabledTools: ['write'],
       mcps: ['git'],
     });
@@ -71,6 +111,11 @@ describe('loadIdeAgentTurnProfile', () => {
       name: '审查员',
       systemPrompt: '严格审查',
       modelRef: 'model-b',
+      planModelRef: null,
+      smallModelRef: null,
+      permissionMode: 'plan',
+      envVars: {},
+      maxTurns: 5,
       disabledTools: ['write'],
       mcps: ['git'],
     });
@@ -94,6 +139,11 @@ describe('buildIdeAgentPromptSection', () => {
       name: '审查员',
       systemPrompt: '只审查不改代码',
       modelRef: null,
+      planModelRef: null,
+      smallModelRef: null,
+      permissionMode: 'default',
+      envVars: {},
+      maxTurns: null,
       disabledTools: [],
       mcps: [],
     });
@@ -108,6 +158,11 @@ describe('buildIdeAgentPromptSection', () => {
         name: '空',
         systemPrompt: '   ',
         modelRef: null,
+        planModelRef: null,
+        smallModelRef: null,
+        permissionMode: 'default',
+        envVars: {},
+        maxTurns: null,
         disabledTools: [],
         mcps: [],
       }),
@@ -118,7 +173,11 @@ describe('buildIdeAgentPromptSection', () => {
 describe('applyIdeAgentToolPolicy', () => {
   it('按禁用名单精确剔除工具', () => {
     const tools: Record<string, unknown> = { read: 1, write: 2, grep: 3 };
-    applyIdeAgentToolPolicy(tools, { disabledTools: ['write'], mcps: [] });
+    applyIdeAgentToolPolicy(tools, {
+      disabledTools: ['write'],
+      mcps: [],
+      permissionMode: 'default',
+    });
     expect(tools).toEqual({ read: 1, grep: 3 });
   });
 
@@ -133,6 +192,7 @@ describe('applyIdeAgentToolPolicy', () => {
     applyIdeAgentToolPolicy(tools, {
       disabledTools: ['executeCommand', 'listDirectory'],
       mcps: [],
+      permissionMode: 'default',
     });
     expect(tools).toEqual({ read: 5 });
   });
@@ -146,7 +206,11 @@ describe('applyIdeAgentToolPolicy', () => {
       'mcp__git__status': 5,
       'mcp__jira__issue': 6,
     };
-    applyIdeAgentToolPolicy(tools, { disabledTools: [], mcps: ['git'] });
+    applyIdeAgentToolPolicy(tools, {
+      disabledTools: [],
+      mcps: ['git'],
+      permissionMode: 'default',
+    });
     expect(tools).toEqual({ read: 1, 'mcp__git__status': 5 });
   });
 
@@ -157,13 +221,119 @@ describe('applyIdeAgentToolPolicy', () => {
       read_mcp_resource: 3,
       'mcp__git__status': 4,
     };
-    applyIdeAgentToolPolicy(tools, { disabledTools: [], mcps: [] });
+    applyIdeAgentToolPolicy(tools, {
+      disabledTools: [],
+      mcps: [],
+      permissionMode: 'default',
+    });
     expect(tools).toEqual({
       tool_search: 1,
       list_mcp_resources: 2,
       read_mcp_resource: 3,
       'mcp__git__status': 4,
     });
+  });
+
+  it('plan 权限收敛为只读：写类与 MCP 工具全部移除', () => {
+    const tools: Record<string, unknown> = {
+      read_file: 1,
+      run_command: 2,
+      write_file: 3,
+      edit_file: 4,
+      tool_search: 5,
+      'mcp__git__status': 6,
+    };
+    applyIdeAgentToolPolicy(tools, {
+      disabledTools: [],
+      mcps: ['git'],
+      permissionMode: 'plan',
+    });
+    expect(tools).toEqual({ read_file: 1 });
+  });
+});
+
+describe('resolveIdeAgentEnvVars', () => {
+  it('过滤危险键与内部前缀，保留业务变量', () => {
+    expect(
+      resolveIdeAgentEnvVars({
+        envVars: {
+          FOO: 'bar',
+          PATH: '/evil',
+          NODE_OPTIONS: '--require x',
+          YUNA_BASH_PATH: '/evil',
+          LD_PRELOAD: 'x.so',
+          'BAD-KEY': 'v',
+        },
+      }),
+    ).toEqual({ FOO: 'bar' });
+  });
+
+  it('缺失配置时零注入，超长值截断', () => {
+    expect(resolveIdeAgentEnvVars(null)).toEqual({});
+    const long = 'x'.repeat(5000);
+    const result = resolveIdeAgentEnvVars({ envVars: { LONG: long } });
+    expect(result.LONG).toHaveLength(4096);
+  });
+});
+
+describe('resolveIdeAgentTurnMaxSteps', () => {
+  const base = {
+    agentId: 'a',
+    name: 'A',
+    systemPrompt: '',
+    modelRef: null,
+    planModelRef: null,
+    smallModelRef: null,
+    permissionMode: 'default' as const,
+    envVars: {},
+    disabledTools: [],
+    mcps: [],
+  };
+
+  it('maxTurns 只收紧设置域上限', () => {
+    expect(resolveIdeAgentTurnMaxSteps(50, { ...base, maxTurns: 8 })).toBe(8);
+    expect(resolveIdeAgentTurnMaxSteps(5, { ...base, maxTurns: 8 })).toBe(5);
+  });
+
+  it('未配置 maxTurns 时保持设置域上限', () => {
+    expect(resolveIdeAgentTurnMaxSteps(50, null)).toBe(50);
+    expect(resolveIdeAgentTurnMaxSteps(Number.POSITIVE_INFINITY, { ...base, maxTurns: 8 })).toBe(8);
+  });
+});
+
+describe('applyIdeAgentPermissionOverlay', () => {
+  const baseline = {
+    confirmWrites: false,
+    shellPermissionMode: 'always' as const,
+    shouldAvoidPermissionPrompts: true,
+  };
+  const profile = {
+    agentId: 'a',
+    name: 'A',
+    systemPrompt: '',
+    modelRef: null,
+    planModelRef: null,
+    smallModelRef: null,
+    permissionMode: 'plan' as const,
+    envVars: {},
+    maxTurns: null,
+    disabledTools: [],
+    mcps: [],
+  };
+
+  it('plan 权限强制逐次确认（更严）', () => {
+    expect(applyIdeAgentPermissionOverlay(baseline, profile)).toEqual({
+      confirmWrites: true,
+      shellPermissionMode: 'ask_every_time',
+      shouldAvoidPermissionPrompts: false,
+    });
+  });
+
+  it('其余权限模式与缺省均不改写用户设置（不放宽也不额外收紧）', () => {
+    expect(applyIdeAgentPermissionOverlay(baseline, { ...profile, permissionMode: 'default' })).toBe(
+      baseline,
+    );
+    expect(applyIdeAgentPermissionOverlay(baseline, null)).toBe(baseline);
   });
 });
 
@@ -173,6 +343,11 @@ describe('resolveIdeAgentModelId', () => {
     name: 'A',
     systemPrompt: '',
     modelRef: 'model-agent',
+    planModelRef: 'model-plan',
+    smallModelRef: 'model-small',
+    permissionMode: 'default' as const,
+    envVars: {},
+    maxTurns: null,
     disabledTools: [],
     mcps: [],
   };
@@ -181,10 +356,41 @@ describe('resolveIdeAgentModelId', () => {
     expect(resolveIdeAgentModelId(' model-user ', profile)).toBe('model-agent');
   });
 
+  it('plan 场景优先规划模型，缺失回退常规模型', () => {
+    expect(resolveIdeAgentModelId('model-user', profile, 'plan')).toBe('model-plan');
+    expect(
+      resolveIdeAgentModelId('model-user', { ...profile, planModelRef: null }, 'plan'),
+    ).toBe('model-agent');
+  });
+
   it('智能体未固定模型时继承当前模型，均无则回退默认', () => {
     const inheritProfile = { ...profile, modelRef: null };
     expect(resolveIdeAgentModelId(' model-user ', inheritProfile)).toBe('model-user');
     expect(resolveIdeAgentModelId(undefined, inheritProfile)).toBeUndefined();
     expect(resolveIdeAgentModelId(undefined, null)).toBeUndefined();
+  });
+});
+
+describe('resolveIdeAgentSmallModelId', () => {
+  const profile = {
+    agentId: 'custom:a',
+    name: 'A',
+    systemPrompt: '',
+    modelRef: null,
+    planModelRef: null,
+    smallModelRef: 'model-small',
+    permissionMode: 'default' as const,
+    envVars: {},
+    maxTurns: null,
+    disabledTools: [],
+    mcps: [],
+  };
+
+  it('智能体小模型优先，缺失回退角色/主模型', () => {
+    expect(resolveIdeAgentSmallModelId(profile, 'role-model')).toBe('model-small');
+    expect(resolveIdeAgentSmallModelId({ ...profile, smallModelRef: null }, ' role-model ')).toBe(
+      'role-model',
+    );
+    expect(resolveIdeAgentSmallModelId(null, '')).toBeUndefined();
   });
 });
