@@ -285,3 +285,174 @@ src/renderer/src/features/videoDesktop/layout/index.tsx
 | git 索引状态 | 仅本报告显示 `A`，系控制器执行 `git add -N` 生成 review package 所致，非本代理操作；本代理未执行 git add/commit/push |
 
 > 注意：扫描期间仍有子代理在改终端抽屉与 wallpaper 域代码。本报告为上述提交与时间点的只读快照；P4 执行前应以同一命令（含 `--untracked`）复核一次。
+
+---
+
+## 11. P4-2 前置审计与零引用清理（2026-10-28）
+
+> 本节保留 §1–§10 的 36 文件历史基线，仅追加 B1 抽取后（`8632aac5`）的最新事实。
+> 范围仅限 `src/renderer/src/components/ai/shared`；主进程 `nodeServer/server/ai/shared` 是另一目录，不计入本节。
+> 本轮未执行 `git add` / `git commit` / `git push`。
+
+### 11.1 当前引用数（B1 抽取后 + 零引用清理后）
+
+| 指标 | 历史基线（§1–§10，`22fe648`） | 当前（`8632aac5` + 本轮清理） |
+| --- | ---: | ---: |
+| 引用 `components/ai/shared` 的渲染层文件 | 36 | **3** |
+| 真实 import 行 | 32 | **3** |
+| `components/ai/shared` 代码文件 | 536 | **471** |
+| 其中测试文件 | — | 94 |
+| barrel `shared/index.ts` 引用 | 有 | **0（已删除）** |
+
+复核命令：
+
+```powershell
+# 渲染层真实 import（排除 shared 目录内自引用与注释）
+git grep -n "components/ai/shared" -- src/renderer/src
+
+# AST 复核口径：Node + TypeScript AST，解析 import/export/require/动态 import/jest.mock，
+# 以相对路径/@ 别名解析到实际文件后统计入边；临时脚本未入库
+
+# 长期代码旧路径守卫
+pnpm exec jest src/renderer/src/components/ai/__tests__/sharedPathGuard.test.ts --runInBand
+```
+
+### 11.2 剩余引用表（3 处，全部为 P4-2 blocker）
+
+| # | 引用方（file:line） | 被引 shared 文件 | 符号 | 性质 | `components/ai/base` 是否有替代 |
+| ---: | --- | --- | --- | --- | --- |
+| 1 | `src/renderer/src/apis/aiRuntime/edge.ts:28` | `components/ai/shared/hooks/useAiChat.ts` | `AiChatSseEvent`（type） | 旧 Edge SSE API 胶水层；该文件仅被 `shared/V2ChatContent/index.tsx:25` 与 `shared/hooks/useV2ChatOverrides.ts:27` 引用 | **无**；但该能力随旧 `V2ChatContent` 退场，不需要迁移到 base |
+| 2 | `src/renderer/src/features/edge/components/AiSidebar/hooks/useEdgeAiPanel.ts:7`（使用点 66–67） | `components/ai/shared/stores/unifiedStreamSending.ts` | `useUnifiedStreamSendingStore` | Edge 侧栏判断当前 topic 是否正在发送 | **无**；base 仅有 `transport/unifiedStreamSender`（发送注册点），不含发送态 store；yuna 侧由 `useYunaEmbeddedChat` / `useYunaPanelRuntimeState` 提供流式态 |
+| 3 | `src/renderer/src/features/edge/components/AiSidebar/hooks/useEdgeConversationSessions.ts:6` | `components/ai/shared/hooks/useConversationSessions.ts` | `useConversationSessions` | Edge 会话列表/新建/重命名/删除 | **无**；yuna 侧由 `useYunaEmbeddedThreads`（`threads:*`）承接 |
+
+### 11.3 本轮删除清单（66 个零引用文件）
+
+判定口径：以仓库全量 `src` 为扫描范围，AST 解析静态 import、`export ... from`、`require`、动态 `import()`、`jest.mock`；一个文件同时满足以下条件才删除：
+
+1. 没有任何外部（含 `src/main`、测试、其他 shared 文件）导入；
+2. 删除其他零引用文件后，仍无存活导入方（迭代不动点）；
+3. 不承载任何外部引用（3 个 blocker 文件全部保留）。
+
+按能力分组（逐文件删除，未整目录删除）：
+
+```text
+# shared 顶层 barrel / 类型 barrel
+src/renderer/src/components/ai/shared/index.ts
+src/renderer/src/components/ai/shared/types/index.ts
+src/renderer/src/components/ai/shared/types/transport.ts
+src/renderer/src/components/ai/shared/hooks/index.ts
+src/renderer/src/components/ai/shared/transport/index.ts
+
+# B1 抽取后的零引用过渡壳
+src/renderer/src/components/ai/shared/AiPanelLayout/index.tsx
+src/renderer/src/components/ai/shared/ResizableAiDrawer/index.tsx
+src/renderer/src/components/ai/shared/ResizableAiDrawer/DrawerErrorBoundary.tsx
+src/renderer/src/components/ai/shared/Messages/Markdown/index.ts
+
+# 旧面板/列表/右栏/技能选择
+src/renderer/src/components/ai/shared/UnifiedAiChatPanel/index.tsx
+src/renderer/src/components/ai/shared/UnifiedAiChatPanel/styles.ts
+src/renderer/src/components/ai/shared/RightPanel/index.ts
+src/renderer/src/components/ai/shared/RightPanel/RightPanel.tsx
+src/renderer/src/components/ai/shared/RightPanel/RightPanelContentCard.tsx
+src/renderer/src/components/ai/shared/ResourceList/index.ts
+src/renderer/src/components/ai/shared/ResourceList/ConversationsResourceList.tsx
+src/renderer/src/components/ai/shared/ResourceList/base/ResourceList.tsx
+src/renderer/src/components/ai/shared/ResourceList/base/ResourceListContext.ts
+src/renderer/src/components/ai/shared/ResourceList/base/ResourceListProvider.tsx
+src/renderer/src/components/ai/shared/ResourceList/base/ResourceListUiService.ts
+src/renderer/src/components/ai/shared/ResourceList/base/VirtualList.tsx
+src/renderer/src/components/ai/shared/SkillPicker/index.tsx
+src/renderer/src/components/ai/shared/SkillPicker/SkillCard.tsx
+src/renderer/src/components/ai/shared/SkillPicker/styles.ts
+src/renderer/src/components/ai/shared/ContextCard/index.tsx
+src/renderer/src/components/ai/shared/ContextCard/styles.ts
+src/renderer/src/components/ai/shared/ThinkBlock/index.tsx
+src/renderer/src/components/ai/shared/ChatShell/index.ts
+
+# 旧 Composer Agent 变体与消息大纲
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/PromptVariableToken.tsx
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/preset.ts
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/quickPanel/bridge.ts
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/tools/registry.ts
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/tools/types.ts
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/useComposerEditor.ts
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/variants/AgentComposer.tsx
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/variants/SelectedModelsTrigger.tsx
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/variants/agentComposerTokens.ts
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/variants/agent/AgentConversationControls.tsx
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/variants/agent/AgentLabel.tsx
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/variants/agent/accessiblePath.ts
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/variants/agent/agentDraftCache.ts
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/variants/agent/useAgentResourceMentionSource.tsx
+src/renderer/src/components/ai/shared/Messages/Inputbar/composer/variants/shared/entityReferenceContext.ts
+src/renderer/src/components/ai/shared/Messages/components/MessageOutline/MessageOutline.tsx
+src/renderer/src/components/ai/shared/Messages/components/MessageOutline/MessageOutline.styles.ts
+src/renderer/src/components/ai/shared/Messages/components/MessageOutline/MessageOutline.types.ts
+src/renderer/src/components/ai/shared/Messages/utils/messageDeleteAvailability.ts
+
+# 旧 Hooks / 传输 / 同步能力
+src/renderer/src/components/ai/shared/hooks/useEnsureActiveSessionSend.ts
+src/renderer/src/components/ai/shared/hooks/useFileOcr.ts
+src/renderer/src/components/ai/shared/transport/RAFBuffer.ts
+src/renderer/src/components/ai/shared/transport/TopicStreamSubscription.ts
+src/renderer/src/components/ai/shared/transport/streamDispatchCoordinator.ts
+src/renderer/src/components/ai/shared/sync/index.ts
+src/renderer/src/components/ai/shared/sync/SyncStatusIndicator.tsx
+src/renderer/src/components/ai/shared/sync/useAgentSessionSync.ts
+src/renderer/src/components/ai/shared/sync/useCodeCliSync.ts
+src/renderer/src/components/ai/shared/sync/useFileUploadHistorySync.ts
+src/renderer/src/components/ai/shared/sync/useNotificationSettingsSync.ts
+src/renderer/src/components/ai/shared/sync/usePromptSync.ts
+src/renderer/src/components/ai/shared/sync/useWebBrowserBookmarkSync.ts
+src/renderer/src/components/ai/shared/sync/useWebBrowserCookieSync.ts
+src/renderer/src/components/ai/shared/sync/useWebBrowserDownloadSync.ts
+src/renderer/src/components/ai/shared/sync/useWebBrowserHistorySync.ts
+src/renderer/src/components/ai/shared/sync/useWebBrowserSessionSync.ts
+src/renderer/src/components/ai/shared/sync/useWebBrowserSettingsSync.ts
+src/renderer/src/components/ai/shared/sync/useWebSearchHistorySync.ts
+```
+
+随删除而清空的本地目录（Git 不跟踪空目录）：
+
+```text
+shared/AiPanelLayout
+shared/ContextCard
+shared/ResizableAiDrawer
+shared/SkillPicker
+shared/ThinkBlock
+shared/UnifiedAiChatPanel
+shared/Messages/components/MessageOutline
+shared/Messages/Inputbar/composer/variants/agent
+```
+
+未删除（仍被引用，保持原样）：`hooks/useAiChat.ts`、`hooks/useConversationSessions.ts`、`stores/unifiedStreamSending.ts`。
+
+### 11.4 下一步抽取/退场清单（P4-2 blocker）
+
+| 优先级 | blocker | 消费方 | 建议动作 | 是否已在 `components/ai/base` 有可替代实现 |
+| --- | --- | --- | --- | --- |
+| P0 | `hooks/useAiChat.ts`（`AiChatSseEvent`） | `apis/aiRuntime/edge.ts:28` | 与旧 `V2ChatContent` 同批删除 `apis/aiRuntime/{desktop,edge}.ts`；不要迁入 base | **否**（base 无 SSE 事件类型，也无需新增） |
+| P0 | `stores/unifiedStreamSending.ts` | `useEdgeAiPanel.ts:7` | P4-3 将 Edge 发送态改接 yuna `useYunaEmbeddedChat` / `useYunaPanelRuntimeState` 后删除 store | **否**（base 只有 `transport/unifiedStreamSender` 发送注册点） |
+| P0 | `hooks/useConversationSessions.ts` | `useEdgeConversationSessions.ts:6` | P4-3 用 yuna `useYunaEmbeddedThreads`（`threads:*`）替换 Edge 会话 hook，再删除 `use*ConversationSessions` | **否**（base 不含会话管理） |
+
+> 结论：`components/ai/base` 已覆盖 B1 抽取的 9 项基础能力，但**不覆盖**上述 3 项；它们不是「缺抽取」，而是「随旧入口退场」的 P4-3/P4-4 删除对象。完成 3 项后 `components/ai/shared` 的渲染层引用即可归零。
+
+### 11.5 新增 import 守卫
+
+新增 `src/renderer/src/components/ai/__tests__/sharedPathGuard.test.ts`：
+
+- 扫描范围：`features/ai/pages`（含 OperatingFloor 与 13 个管理页）、`features/ai/yunaPanel`、四入口（Edge `AiSidebar`、`TerminalAiDrawer`、`WallpaperAiDrawer`、OperatingFloor 已含）。
+- 禁止：解析后落入 `components/ai/shared` 的 import/export/require/动态 import；允许 `components/ai/base`。
+- 白名单仅保留 3 项 blocker 中的 2 项 Edge 存量（`useEdgeAiPanel.ts`、`useEdgeConversationSessions.ts`），并额外断言白名单与现存引用一一对应，防止白名单失效或新增旧路径。
+
+### 11.6 本轮校验记录
+
+| 项 | 结果 |
+| --- | --- |
+| renderer tsc（`tsgo --noEmit -p tsconfig.renderer.json`） | 通过 |
+| Jest：`sharedPathGuard.test.ts` | 2 passed |
+| Jest：四入口 `legacyKernelDetached` + `traceDecommission` | 5 suites / 10 tests passed |
+| ESLint（改动文件） | 通过 |
+| `pnpm run rules:check` | 通过 |
+| git 提交 | **未提交**（工作区删除 66 文件，未 stage） |
