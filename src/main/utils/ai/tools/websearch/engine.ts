@@ -6,7 +6,8 @@ import { parseSearchQuery, primaryLang, type StructuredQuery } from './query';
 import { formatQuery, GOOGLE_QUERY_SYNTAX } from './format';
 import type { ParsedSearchRequest, SearchProvider, SearchResultItem } from './providers/types';
 import { ProviderSearchError, wrapProviderFailure } from './providers/types';
-import { FREE_CHAIN_IDS, BASE_URL_REQUIRED_IDS, loadProvider } from './providers/registry';
+import { FREE_CHAIN_IDS, BASE_URL_REQUIRED_IDS, loadProvider, PROVIDER_IDS } from './providers/registry';
+import { filterExcludedDomains } from './domains';
 
 // 默认硬超时（毫秒）
 export const DEFAULT_TIMEOUT_MS = 15_000;
@@ -22,6 +23,8 @@ export interface EngineConfig {
   baseUrlByProvider?: Record<string, string>;
   // 硬超时（毫秒，缺省 15s）
   timeoutMs?: number;
+  // 结果排除域名（含子域）
+  excludeDomains?: string[];
 }
 
 // 单源失败记录（聚合错误用）
@@ -150,13 +153,17 @@ export async function runEngineSearch(input: {
       failures.push({ providerId: id, message: error instanceof Error ? error.message : String(error) });
       continue;
     }
-    // 源不可用（缺 Key/缺实例地址）：静默跳过（非失败）
+    // 源不可用：显式指定时记录具体原因，自动选源时静默跳过
     if (!isProviderUsable(provider, input.config)) {
+      if (input.providerId) {
+        failures.push({ providerId: id, message: describeUnavailable(provider, input.config) });
+      }
       continue;
     }
     try {
       const request = buildRequest(baseRequest, provider, input.config);
-      const results = await provider.search(request);
+      // 域名过滤在源结果之后统一执行（含子域）
+      const results = filterExcludedDomains(await provider.search(request), input.config.excludeDomains);
       // 空结果视为该源失败，继续降级
       if (results.length === 0) {
         failures.push({ providerId: id, message: '无结果' });
@@ -175,36 +182,21 @@ export async function runEngineSearch(input: {
   return { providerId: '', results: [], failures };
 }
 
-// 判断是否为已注册源
+// 判断是否为已注册源（与注册表同源，避免双写漂移）
 function isKnownProvider(id: string): boolean {
-  return id in PROVIDER_ID_SET;
+  return PROVIDER_IDS.has(id);
 }
 
-// 已注册源 ID 集合（避免依赖循环，运行时从 registry 惰性读取）
-const PROVIDER_ID_SET: Record<string, true> = {
-  zhipu: true,
-  bocha: true,
-  querit: true,
-  deepseek: true,
-  brave: true,
-  tavily: true,
-  exa: true,
-  jina: true,
-  kagi: true,
-  firecrawl: true,
-  perplexity: true,
-  zai: true,
-  parallel: true,
-  tinyfish: true,
-  synthetic: true,
-  ollama: true,
-  searxng: true,
-  google: true,
-  duckduckgo: true,
-  startpage: true,
-  mojeek: true,
-  ecosia: true,
-};
+// 描述源不可用原因（显式指定时用于错误透传）
+function describeUnavailable(provider: SearchProvider, config: EngineConfig): string {
+  if (provider.requiresKey && !config.keysByProvider[provider.id]) {
+    return '未配置 API Key';
+  }
+  if (BASE_URL_REQUIRED_IDS.has(provider.id) && !config.baseUrlByProvider?.[provider.id]) {
+    return '未配置实例地址';
+  }
+  return '源不可用';
+}
 
 // 引擎错误（全链失败时抛出，聚合各源失败原因）
 export class WebSearchEngineError extends Error {

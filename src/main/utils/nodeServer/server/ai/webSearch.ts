@@ -1,7 +1,11 @@
 // info 联网搜索配置 API handler
 import { WebSearchConfigStore } from '../../store/ai/webSearch';
 import type { WebSearchStoreConfig } from '../../store/ai/webSearch';
-import { setProviderOverrides, setExecutionConfig } from '../../../ai/tools/openclaw/web/WebSearchService';
+import {
+  setProviderOverrides,
+  setExecutionConfig,
+  primeWebSearchConfigCache,
+} from '../../../ai/tools/openclaw/web/WebSearchService';
 
 // info 获取联网搜索配置
 export async function getConfigHandler(): Promise<{ data: WebSearchStoreConfig }> {
@@ -17,6 +21,9 @@ export async function saveConfigHandler({
 }): Promise<{ data: { ok: boolean } }> {
   const config = requestBody.body;
   await WebSearchConfigStore.saveConfig(config);
+
+  // 保存后同步运行时缓存，避免下次搜索回读数据库
+  primeWebSearchConfigCache(config);
 
   // 同步到 WebSearchService 运行时内存
   // 将前端配置转换为后端 providerOverrides 格式

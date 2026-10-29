@@ -9,6 +9,7 @@ import { ZhipuProvider } from '../../openclaw/web/providers/api/ZhipuProvider';
 import { BochaProvider } from '../../openclaw/web/providers/api/BochaProvider';
 import { QueritProvider } from '../../openclaw/web/providers/api/QueritProvider';
 import type { WebSearchExecutionConfig } from '../../_shared/webSearchTypes';
+import { withHardTimeout } from './http';
 
 // 桥接默认返回条数（结果数量由引擎在映射后截断）
 const BRIDGE_MAX_RESULTS = 20;
@@ -59,7 +60,8 @@ export class ZhipuBridgeProvider implements SearchProvider {
     try {
       const driver = new ZhipuProvider(buildBridgeProviderConfig('zhipu', parsed));
       const response = await driver.searchKeywords(parsed.query, toBridgeConfig(parsed), {
-        signal: parsed.signal,
+        // 与原生源一致：调用方取消信号与 15s 硬超时合并
+        signal: withHardTimeout(parsed.signal, parsed.timeoutMs),
       });
       return toEngineResults(response, parsed.parsed.raw, parsed.count);
     } catch (error) {
@@ -82,7 +84,8 @@ export class BochaBridgeProvider implements SearchProvider {
     try {
       const driver = new BochaProvider(buildBridgeProviderConfig('bocha', parsed));
       const response = await driver.searchKeywords(parsed.query, toBridgeConfig(parsed), {
-        signal: parsed.signal,
+        // 与原生源一致：调用方取消信号与 15s 硬超时合并
+        signal: withHardTimeout(parsed.signal, parsed.timeoutMs),
       });
       return toEngineResults(response, parsed.parsed.raw, parsed.count);
     } catch (error) {
@@ -105,7 +108,8 @@ export class QueritBridgeProvider implements SearchProvider {
     try {
       const driver = new QueritProvider(buildBridgeProviderConfig('querit', parsed));
       const response = await driver.searchKeywords(parsed.query, toBridgeConfig(parsed), {
-        signal: parsed.signal,
+        // 与原生源一致：调用方取消信号与 15s 硬超时合并
+        signal: withHardTimeout(parsed.signal, parsed.timeoutMs),
       });
       return toEngineResults(response, parsed.parsed.raw, parsed.count);
     } catch (error) {

@@ -3,6 +3,7 @@
  * @jest-environment node
  */
 import { planCandidateIds, runEngineSearch, assertEngineOutcome, type EngineConfig } from '../engine';
+import { PROVIDER_IDS, PROVIDER_LOADERS, isRegisteredProviderId } from '../providers/registry';
 
 // 构造引擎配置
 function makeConfig(overrides?: Partial<EngineConfig>): EngineConfig {
@@ -10,6 +11,7 @@ function makeConfig(overrides?: Partial<EngineConfig>): EngineConfig {
     keysByProvider: overrides?.keysByProvider ?? {},
     baseUrlByProvider: overrides?.baseUrlByProvider,
     timeoutMs: overrides?.timeoutMs ?? 5000,
+    excludeDomains: overrides?.excludeDomains,
   };
 }
 
@@ -83,6 +85,52 @@ describe('runEngineSearch 顺序降级', () => {
     fetchMock.mockResolvedValue(new Response(fixture, { status: 200 }));
     const outcome = await runEngineSearch({ query: 'test', config: makeConfig() });
     expect(outcome.results.length).toBe(5);
+  });
+
+  it('显式源失败时只走该源，不降级到免费链', async () => {
+    fetchMock.mockResolvedValue(new Response('boom', { status: 500 }));
+    const outcome = await runEngineSearch({
+      query: 'test',
+      providerId: 'deepseek',
+      config: makeConfig({ keysByProvider: { deepseek: 'k' } }),
+    });
+    expect(outcome.results).toHaveLength(0);
+    expect(outcome.failures.map((f) => f.providerId)).toEqual(['deepseek']);
+    // info 仅命中显式源一次，未触发免费链
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('显式源缺 Key 时返回该源错误而非静默降级', async () => {
+    const outcome = await runEngineSearch({
+      query: 'test',
+      providerId: 'deepseek',
+      config: makeConfig(),
+    });
+    expect(outcome.failures).toEqual([{ providerId: 'deepseek', message: '未配置 API Key' }]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(() => assertEngineOutcome(outcome)).toThrow('deepseek: 未配置 API Key');
+  });
+
+  it('excludeDomains 过滤主域及其子域', async () => {
+    const fixture = [
+      '<a class="result__a" href="https://example.com/a">A</a>',
+      '<a class="result__a" href="https://docs.example.com/b">B</a>',
+      '<a class="result__a" href="https://other.org/c">C</a>',
+    ].join('');
+    fetchMock.mockResolvedValue(new Response(fixture, { status: 200 }));
+    const outcome = await runEngineSearch({
+      query: 'test',
+      config: makeConfig({ excludeDomains: ['example.com'] }),
+    });
+    expect(outcome.results.map((item) => item.url)).toEqual(['https://other.org/c']);
+  });
+});
+
+describe('源注册表派生', () => {
+  it('引擎源集合与加载器表完全一致', () => {
+    expect([...PROVIDER_IDS].sort()).toEqual(Object.keys(PROVIDER_LOADERS).sort());
+    expect(isRegisteredProviderId('deepseek')).toBe(true);
+    expect(isRegisteredProviderId('jina-reader')).toBe(false);
   });
 });
 

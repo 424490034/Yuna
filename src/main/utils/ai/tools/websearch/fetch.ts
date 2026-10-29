@@ -4,6 +4,7 @@
  */
 import type { ParsedSearchRequest, SearchResultItem } from './providers/types';
 import { wrapProviderFailure } from './providers/types';
+import { withHardTimeout } from './providers/http';
 import { FetchProvider } from '../openclaw/web/providers/api/FetchProvider';
 import { mergeWebSearchProviderPreset, WEB_SEARCH_PROVIDER_PRESET_MAP } from '../openclaw/web/utils/config';
 
@@ -18,7 +19,8 @@ export async function fetchUrlContent(url: string, request: ParsedSearchRequest)
     const response = await driver.fetchUrls(
       url,
       { maxResults: 1, excludeDomains: [], compression: { method: 'none', cutoffLimit: 2000 } },
-      { signal: request.signal },
+      // 与搜索源一致：调用方取消信号与 15s 硬超时合并
+      { signal: withHardTimeout(request.signal, request.timeoutMs) },
     );
     const first = response.results[0];
     return {

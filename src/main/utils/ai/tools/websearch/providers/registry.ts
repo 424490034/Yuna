@@ -37,6 +37,14 @@ export const PROVIDER_LOADERS: Record<string, ProviderLoader> = {
   ecosia: () => import('../scrapers/freeChain').then((m) => new m.EcosiaProvider()),
 };
 
+// 已注册源 ID 集合（由加载器表派生，避免双写漂移）
+export const PROVIDER_IDS: ReadonlySet<string> = new Set(Object.keys(PROVIDER_LOADERS));
+
+// 判断是否为已注册搜索源
+export function isRegisteredProviderId(id: string): boolean {
+  return PROVIDER_IDS.has(id);
+}
+
 // 免费链顺序（无 Key 源的默认降级链）
 export const FREE_CHAIN_IDS = ['duckduckgo', 'startpage', 'mojeek', 'ecosia'] as const;
 

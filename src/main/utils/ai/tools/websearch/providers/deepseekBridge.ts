@@ -6,6 +6,7 @@ import type { ParsedSearchRequest, SearchProvider, SearchResultItem } from './ty
 import { wrapProviderFailure } from './types';
 import { primaryLang, type StructuredQuery } from '../query';
 import { formatQuery } from '../format';
+import { withHardTimeout } from './http';
 import { DeepseekProvider } from '../../openclaw/web/providers/api/DeepseekProvider';
 import { mergeWebSearchProviderPreset, WEB_SEARCH_PROVIDER_PRESET_MAP } from '../../openclaw/web/utils/config';
 
@@ -51,7 +52,8 @@ export class DeepseekSearchProvider implements SearchProvider {
       const response = await driver.searchKeywords(
         query,
         { maxResults: parsed.count, excludeDomains: parsed.excludedSites, compression: { method: 'none', cutoffLimit: 2000 } },
-        { signal: parsed.signal },
+        // 与原生源一致：调用方取消信号与 15s 硬超时合并
+        { signal: withHardTimeout(parsed.signal, parsed.timeoutMs) },
       );
       return response.results.slice(0, parsed.count).map((item) => ({
         title: item.title,
