@@ -9,6 +9,7 @@ import {
   resolveDefaultModel,
   sendWithSelectedModel,
   useYunaModelBridge,
+  useYunaModelVision,
   useYunaSettingsBootstrap,
 } from '../modelBridge';
 import { resetYunaModelBridgeForTests } from './helpers/modelBridgeTestUtils';
@@ -319,5 +320,66 @@ describe('modelBridge', () => {
 
     expect(settingsGetCount()).toBe(2);
     expect(readSelectedModelId()).toBe('m1');
+  });
+});
+
+// info 视觉能力判定：线程模型覆盖优先，口径与面板图片上传/Edge 截图一致
+describe('useYunaModelVision', () => {
+  // info 多模态开关快照：仅 m-vis 开启视觉；全局默认可按用例覆盖
+  const buildVisionSnapshot = (defaultModel: string): LoadedSettingsSnapshot => ({
+    defaultModel,
+    models: {
+      providers: [{ id: 'p1', displayName: 'Provider A', paradigm: 'openai-compatible' }],
+      entries: [
+        { id: 'm-vis', providerId: 'p1', displayName: 'Vision Model', requestName: 'vision-model' },
+        { id: 'm-plain', providerId: 'p1', displayName: 'Plain Model', requestName: 'plain-model' },
+      ],
+      enabledIds: ['m-vis', 'm-plain'],
+      multimodalByModelId: { 'm-vis': true },
+    },
+  });
+
+  // info 指定快照的设置 RPC 桩
+  const mockVisionRpc = (defaultModel: string): void => {
+    const snapshot = buildVisionSnapshot(defaultModel);
+    postMock.mockImplementation(async (url: string, body?: unknown) => {
+      if (url === '/ide/settings/rpc') {
+        const action = (body as { action?: string } | undefined)?.action;
+        if (action === 'get') {
+          return { data: { ok: true, settings: snapshot } } as never;
+        }
+        return { data: { ok: true } } as never;
+      }
+      return { data: { ok: true } } as never;
+    });
+    fetchPlatformMock.mockResolvedValue({ providers: [], entries: [] });
+  };
+
+  it('线程模型命中多模态开关时判定支持图片（全局默认为空也不误判）', async () => {
+    mockVisionRpc('');
+    await ensureYunaSettingsLoaded();
+    const { result } = renderHook(() => useYunaModelVision('m-vis'));
+    expect(result.current).toBe(true);
+  });
+
+  it('线程模型未开启多模态时判定不支持图片', async () => {
+    mockVisionRpc('m-vis');
+    await ensureYunaSettingsLoaded();
+    const { result } = renderHook(() => useYunaModelVision('m-plain'));
+    expect(result.current).toBe(false);
+  });
+
+  it('无线程模型时回落全局默认模型判定', async () => {
+    mockVisionRpc('m-vis');
+    await ensureYunaSettingsLoaded();
+    const { result } = renderHook(() => useYunaModelVision());
+    expect(result.current).toBe(true);
+  });
+
+  it('无线程模型且全局默认为空时判定不支持图片', async () => {
+    mockVisionRpc('');
+    await ensureYunaSettingsLoaded();
+    const { result } = renderHook(() => useYunaModelVision(''));
+    expect(result.current).toBe(false);
   });
 });

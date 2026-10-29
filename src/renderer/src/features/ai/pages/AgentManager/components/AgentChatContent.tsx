@@ -99,7 +99,7 @@ const AgentChatBody: React.FC<
   });
 
   // info 当前模型是否支持图片输入（图片入口按能力显隐）
-  const imageUploadSupported = useYunaModelVision();
+  const imageUploadSupported = useYunaModelVision(native.currentThreadModelId ?? '');
   // info 面板必填 props（真实原生会话数据 + yuna 约定空值）
   const panelProps = useYunaPanelProps({
     chat: source,

@@ -71,7 +71,7 @@ export const EdgePanelView: React.FC<EdgePanelViewProps> = ({
   // info 快捷指令发送中状态（发送期间防重）
   const [quickActionPending, setQuickActionPending] = useState(false);
   // info 当前模型是否支持图片输入（截图入口按能力显隐）
-  const imageUploadSupported = useYunaModelVision();
+  const imageUploadSupported = useYunaModelVision(native?.currentThreadModelId ?? '');
 
   // info 同步门闩：覆盖同一事件循环内的连续点击
   const quickActionPendingRef = useRef(false);

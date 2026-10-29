@@ -178,7 +178,9 @@ const WallpaperPanelBody: React.FC<
   );
 
   // info 当前模型是否支持图片输入（壁纸入口无 workspace，附件仍走全局目录）
-  const imageUploadSupported = useYunaModelVision();
+  const imageUploadSupported = useYunaModelVision(
+    embedded.native.currentThreadModelId ?? '',
+  );
   // info 面板必填 props（yuna 原生消息 + 审批 + 重试，真实数据；快捷指令建会期间锁输入区）
   const panelProps = useYunaPanelProps({
     chat,

@@ -122,12 +122,13 @@ export function useYunaModelBridge(params: {
   };
 }
 
-// info 读取当前默认模型的图片输入能力（入口组件在 Provider 外传给面板）
-export function useYunaModelVision(): boolean {
+// info 读取当前生效模型的图片输入能力（入口组件在 Provider 外传给面板）
+// info 生效模型口径与面板胶囊/发送一致：线程模型覆盖优先，空则回落全局默认
+export function useYunaModelVision(threadModelId = ''): boolean {
   const state = useSyncExternalStore(subscribeBridgeState, getBridgeState, getBridgeState);
   return useMemo(
-    () => resolveModelVision(state.snapshot, state.defaultModel),
-    [state.defaultModel, state.snapshot],
+    () => resolveModelVision(state.snapshot, threadModelId.trim() || state.defaultModel),
+    [state.defaultModel, state.snapshot, threadModelId],
   );
 }
 

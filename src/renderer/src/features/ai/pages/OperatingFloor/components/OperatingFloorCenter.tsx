@@ -61,7 +61,7 @@ export const OperatingFloorCenter: React.FC<OperatingFloorCenterProps> = ({
   // info 同一事件循环内的连续点击门闩
   const quickActionPendingRef = useRef(false);
   // info 当前模型是否支持图片输入
-  const imageUploadSupported = useYunaModelVision();
+  const imageUploadSupported = useYunaModelVision(native.currentThreadModelId ?? '');
   // info 发送回调
   const sendMessage = chat.sendMessage;
   // info 对话消息数
