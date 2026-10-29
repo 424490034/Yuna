@@ -13,9 +13,12 @@ import { EmbeddingService } from '../../../../ai/tools/repository/EmbeddingServi
 import { reindexItem } from '../../../../ai/tools/repository/ReindexService';
 import { KnowledgeLockManager } from '../../../core/KnowledgeLockManager';
 import { AIControlModel } from '../../../../nodeServer/store/ai/control';
+import { scrapeUrls } from '../../../../ai/tools/websearch/scrapers/registry';
+import type { ScrapeResult, ScrapeFailure } from '../../../../ai/tools/websearch/scrapers/types';
 
 export const WEB_SEARCH_TOOL_NAME = 'web_search';
 export const WEB_FETCH_TOOL_NAME = 'web_fetch';
+export const WEB_SCRAPE_TOOL_NAME = 'web_scrape';
 export const KB_SEARCH_TOOL_NAME = 'kb_search';
 export const KB_READ_TOOL_NAME = 'kb_read';
 export const KB_LIST_TOOL_NAME = 'kb_list';
@@ -28,6 +31,7 @@ export const REPORT_ARTIFACTS_TOOL_NAME = 'report_artifacts';
 export const YUNA_BUILTIN_TOOL_NAMES = [
   WEB_SEARCH_TOOL_NAME,
   WEB_FETCH_TOOL_NAME,
+  WEB_SCRAPE_TOOL_NAME,
   KB_SEARCH_TOOL_NAME,
   KB_READ_TOOL_NAME,
   KB_LIST_TOOL_NAME,
@@ -114,6 +118,65 @@ export async function executeWebFetch(args: { urls: string[] }): Promise<{
       `[cherryBuiltinTools:web_fetch] 抓取失败: urls=${args.urls.join(',')}, error=${errorMsg}`,
     );
     const output: WebSearchErrorOutput = { error: errorMsg };
+    return { content: [{ type: 'text', text: JSON.stringify(output) }] };
+  }
+}
+
+// info web_scrape 单页最大字符数默认值
+const WEB_SCRAPE_DEFAULT_MAX_CHARS = 20000;
+
+// info web_scrape 成功输出类型
+interface WebScrapeSuccessOutput {
+  // info 抓取成功结果列表
+  results: Array<{
+    title: string;
+    url: string;
+    content: string;
+    fetchedAt: string;
+  }>;
+  // info 抓取失败列表
+  failures: Array<{ url: string; error: string }>;
+}
+
+// info web_scrape 错误输出类型
+interface WebScrapeErrorOutput {
+  error: string;
+}
+
+// info 执行 web_scrape 工具
+// info 复用精选站点抓取器 registry.scrapeUrls 核心(17 站专用解析 + 通用 HTML 降级)
+export async function executeWebScrape(args: {
+  urls: string[];
+  maxLength?: number;
+}): Promise<{ content: Array<{ type: 'text'; text: string }> }> {
+  try {
+    const { urls, maxLength = WEB_SCRAPE_DEFAULT_MAX_CHARS } = args;
+
+    // info 调用批量抓取入口
+    const batch = await scrapeUrls(urls);
+
+    // info 按单页最大字符数截断正文
+    const results: ScrapeResult[] = batch.results.map((item) => ({
+      ...item,
+      content:
+        item.content.length > maxLength
+          ? `${item.content.slice(0, maxLength)}…(已截断)`
+          : item.content,
+    }));
+    const failures: ScrapeFailure[] = batch.failures;
+
+    aiLogger.info(
+      `[cherryBuiltinTools:web_scrape] 抓取成功: urls=${urls.length}, results=${results.length}, failures=${failures.length}`,
+    );
+
+    const output: WebScrapeSuccessOutput = { results, failures };
+    return { content: [{ type: 'text', text: JSON.stringify(output) }] };
+  } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : String(error);
+    aiLogger.error(
+      `[cherryBuiltinTools:web_scrape] 抓取失败: urls=${args.urls.join(',')}, error=${errorMsg}`,
+    );
+    const output: WebScrapeErrorOutput = { error: errorMsg };
     return { content: [{ type: 'text', text: JSON.stringify(output) }] };
   }
 }
@@ -778,6 +841,37 @@ export async function createYunaBuiltinToolsServer(): Promise<McpServer> {
     async (args) => executeWebFetch(args as { urls: string[] }),
   );
 
+  // info 注册 web_scrape 工具
+  server.registerTool(
+    WEB_SCRAPE_TOOL_NAME,
+    {
+      description:
+        '从精选站点(arXiv/npm/PyPI/GitHub/MDN/Stack Overflow/Wikipedia/HN/crates.io/NuGet/PubMed/Semantic Scholar/bioRxiv/Crossref/Open Library/Reddit/YouTube)' +
+        '抓取结构化正文,其他站点自动降级为通用网页抓取。当已有具体 URL 且需要高质量正文时使用。',
+      inputSchema: {
+        urls: z
+          .array(z.string().trim().url('URL 必须有效'))
+          .min(1, '至少提供一个 URL')
+          .max(10, '单次最多抓取 10 个 URL')
+          .describe('要抓取的网页 URL 列表(1-10 个)'),
+        maxLength: z
+          .number()
+          .int()
+          .min(500)
+          .max(100000)
+          .optional()
+          .describe('单页正文最大字符数,默认 20000'),
+      },
+    },
+    async (args) =>
+      executeWebScrape(
+        args as {
+          urls: string[];
+          maxLength?: number;
+        },
+      ),
+  );
+
   // info 注册 kb_search 工具
   server.registerTool(
     KB_SEARCH_TOOL_NAME,
@@ -961,6 +1055,7 @@ export function buildYunaBuiltinToolsGuidance(): string {
 
 - \`web_search\`: 网络搜索。当用户询问最新信息、新闻或实时数据时使用,可多次调用以扩大覆盖范围。
 - \`web_fetch\`: 网页抓取。当已有具体 URL 时使用,获取网页可读内容。先调用 web_search 获取 URL。
+- \`web_scrape\`: 精选站点结构化抓取。针对 arXiv/npm/PyPI/GitHub/MDN/Stack Overflow/Wikipedia/HN/crates.io/NuGet/PubMed/Semantic Scholar/bioRxiv/Crossref/Open Library/Reddit/YouTube 等 17 个站点返回高质量正文,其他站点自动降级为通用抓取;单次最多 10 个 URL,可用 maxLength 控制单页字符上限。
 - \`kb_search\`: 知识库语义搜索。在指定知识库中搜索相关内容,返回标题、内容、分数、来源等信息。
 - \`kb_read\`: 知识库分页读取。通过 itemId 读取知识项的具体内容,每页约 8000 字,支持关键词过滤。
 - \`kb_list\`: 知识库列表。查看所有知识库或指定知识库的知识项列表。
