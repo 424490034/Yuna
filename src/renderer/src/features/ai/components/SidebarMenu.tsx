@@ -8,6 +8,8 @@ import React, {
 import styled from 'styled-components';
 import { IconPack } from '../../../components/Icon';
 import { Popover } from '../../../components/Popover';
+// info 浮层挂当前窗口容器，避免多窗口场景被其他窗口遮挡
+import { getAiWindowContainer } from '../../../utils/windowContainer';
 import {
   AiKeys,
   AiSettingKeys,
@@ -207,7 +209,7 @@ export const SidebarMenu = ({ activeTab, onTabChange }: SidebarMenuProps) => {
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         zIndex={1050}
-        getPopupContainer={() => document.body}
+        getPopupContainer={() => getAiWindowContainer()}
         styles={{ container: { padding: 0, background: 'transparent' } }}
       >
         <MenuItem $active={settingsActive}>

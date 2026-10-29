@@ -1,5 +1,6 @@
 import { CheckOutlined, LeftOutlined, RightOutlined, ToolOutlined } from '@ant-design/icons';
 import { Modal } from '../../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../../utils/windowContainer';
 import { Badge } from '../../../../../openclaw/components/ui/badge';
 import { Button } from '../../../../../openclaw/components/ui/button';
 import type {
@@ -162,7 +163,7 @@ export function AIKKSetupWizardDialog({
   const currentStepMeta = AIKK_SETUP_WIZARD_STEPS[wizard.currentStepIndex];
 
   return (
-    <Modal open={open} title="KK 首次配置向导" footer={null} width={860} onCancel={onClose} destroyOnClose>
+    <Modal open={open} title="KK 首次配置向导" footer={null} width={860} onCancel={onClose} destroyOnHidden getContainer={() => getAiWindowContainer()}>
       <div className="space-y-6">
         <div className="flex flex-wrap items-center gap-2">
           {AIKK_SETUP_WIZARD_STEPS.map((step, index) => (

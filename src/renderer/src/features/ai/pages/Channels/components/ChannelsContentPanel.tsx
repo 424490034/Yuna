@@ -119,7 +119,7 @@ export function ChannelsContentPanel({
             <Alert
               type="error"
               showIcon
-              message={error}
+              title={error}
               action={
                 <Button size="small" onClick={onRefresh}>
                   重试

@@ -386,7 +386,7 @@ export function CodeCliContentPanel({
           <ConnectionAlert
             type="warning"
             showIcon
-            message="磁盘配置与面板所选连接不一致"
+            title="磁盘配置与面板所选连接不一致"
             description={`磁盘当前模型：${connectionMismatch.onDiskModel ?? '（无）'}，面板所选：${connectionMismatch.currentModel}。建议在下方重新保存配置以同步。`}
           />
         )}

@@ -5,6 +5,7 @@
 import { useState, useCallback, useMemo } from 'react';
 import { Spin, message } from 'antd';
 import { Modal } from '../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../utils/windowContainer';
 import { useChannels } from './hooks/useChannels';
 import type { DeleteTarget } from './ChannelDetail';
 import { ChannelsContentPanel } from './components/ChannelsContentPanel';
@@ -188,6 +189,7 @@ export function ChannelsSettings() {
         cancelText="取消"
         confirmLoading={deleting}
         okButtonProps={{ danger: true }}
+        getContainer={() => getAiWindowContainer()}
       >
         <p>
           {deleteTarget?.accountId

@@ -1,5 +1,6 @@
 import React, { useCallback, useRef, useState, useEffect } from 'react';
 import { Tag, Tooltip, Popconfirm, message, Checkbox } from 'antd';
+import { getAiWindowContainer } from '../../../../../../utils/windowContainer';
 import {
   FileTextOutlined,
   DeleteOutlined,
@@ -432,6 +433,7 @@ export const KnowledgeItemList = ({
                 }}
               />
               <Popconfirm
+                getPopupContainer={getAiWindowContainer}
                 title="确认删除该知识项?"
                 onConfirm={(e) => {
                   e?.stopPropagation();

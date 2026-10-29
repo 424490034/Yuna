@@ -160,9 +160,9 @@ export const PlayListVideoCard = ({
         <Body>
           <StyledImage
             preview={{
-              visible: false,
+              open: false,
               getContainer: false,
-              mask: (
+              cover: (
                 <ActionWrapper>
                   <IconPack
                     Comp={Play}

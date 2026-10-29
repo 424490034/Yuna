@@ -3,6 +3,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { Modal, Input } from 'antd';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import styled from 'styled-components';
 import type { Prompt, PromptFormData } from '../types';
 
@@ -104,7 +105,8 @@ export const PromptEditDialog: React.FC<PromptEditDialogProps> = ({
       cancelText="取消"
       okButtonProps={{ disabled: !canSave || saving }}
       width={640}
-      destroyOnClose
+      destroyOnHidden
+      getContainer={() => getAiWindowContainer()}
     >
       <FormContainer>
         <div>

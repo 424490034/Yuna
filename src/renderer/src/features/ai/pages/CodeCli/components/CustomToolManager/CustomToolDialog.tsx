@@ -3,6 +3,7 @@
 import type { FormInstance } from 'antd';
 import { Button, Form, Input } from 'antd';
 import { Modal } from '../../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../../utils/windowContainer';
 import type { CustomToolDefinition } from '../../../../../../../../shared/types/binary';
 
 /** 自定义工具对话框 props */
@@ -38,7 +39,8 @@ export function CustomToolDialog({
       open={open}
       title={title}
       onCancel={onCancel}
-      maskClosable={false}
+      mask={{ closable: false }}
+      getContainer={() => getAiWindowContainer()}
       footer={[
         <Button key="cancel" onClick={onCancel} disabled={busy}>
           取消

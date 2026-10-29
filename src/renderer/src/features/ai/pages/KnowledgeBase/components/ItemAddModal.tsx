@@ -9,6 +9,7 @@ import {
 import { useMessage } from '../../../../../hooks/useMessage';
 import { ConflictModal } from './ConflictModal';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import { getDroppedFilePath } from '../utils/fileDrop';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
@@ -289,11 +290,12 @@ export const ItemAddModal = ({
   return (
     <>
       <Modal
+        getContainer={() => getAiWindowContainer()}
         title="添加知识项"
         open={open}
         onCancel={handleClose}
         footer={null}
-        destroyOnClose
+        destroyOnHidden
         zIndex={16000}
       >
         {/* info 文件拖拽放置区域 */}

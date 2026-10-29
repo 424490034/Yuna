@@ -6,6 +6,7 @@ import { CheckOutlined, CopyOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 
 // info 二进制操作错误信息
 export interface BinaryOperationError {
@@ -89,6 +90,7 @@ export function BinaryInstallErrorDialog({ error, onOpenChange }: BinaryInstallE
       open={!!error}
       onCancel={() => onOpenChange(false)}
       title={`${isRemove ? '卸载' : '安装'}失败：${lastErrorRef.current.name}`}
+      getContainer={() => getAiWindowContainer()}
       footer={
         <>
           <Button icon={copied ? <CheckOutlined /> : <CopyOutlined />} onClick={handleCopy}>

@@ -10,6 +10,7 @@ import {
   Divider,
 } from 'antd';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
@@ -165,6 +166,7 @@ export const McpServerFormModal: React.FC<McpServerFormModalProps> = ({
 
   return (
     <Modal
+      getContainer={() => getAiWindowContainer()}
       title={isEdit ? '编辑 MCP Server' : '添加 MCP Server'}
       open={open}
       onCancel={onClose}

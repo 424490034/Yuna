@@ -4,6 +4,7 @@ import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { Input, Button, Empty, Spin, Tag, message } from 'antd';
 import { SearchOutlined, ImportOutlined, CheckOutlined, ExclamationCircleOutlined, FolderOpenOutlined } from '@ant-design/icons';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
@@ -311,6 +312,7 @@ export const SystemSkillDialog: React.FC<SystemSkillDialogProps> = ({
 
   return (
     <Modal
+      getContainer={() => getAiWindowContainer()}
       title="系统技能发现"
       open={open}
       onCancel={handleClose}

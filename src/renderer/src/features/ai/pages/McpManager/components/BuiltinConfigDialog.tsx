@@ -4,6 +4,7 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { Form, Input, Button, message } from 'antd';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
@@ -200,6 +201,7 @@ export const BuiltinConfigDialog: React.FC<BuiltinConfigDialogProps> = ({
 
   return (
     <Modal
+      getContainer={() => getAiWindowContainer()}
       title={`配置 ${config.title}`}
       open={open}
       onCancel={onClose}

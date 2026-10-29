@@ -4,6 +4,7 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { Form, Input, InputNumber, Button, Divider, Tag, message, Switch } from 'antd';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
@@ -161,6 +162,7 @@ export const BuiltinSettingsModal: React.FC<BuiltinSettingsModalProps> = ({
 
   return (
     <Modal
+      getContainer={() => getAiWindowContainer()}
       title="内置 MCP 设置"
       open={open}
       onCancel={onClose}

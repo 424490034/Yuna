@@ -14,6 +14,7 @@ import { useMessage } from '../../../../../hooks/useMessage';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import { useWindowWrapperConfigContext } from '../../../../../providers/windowWrapperConfig';
 import { useKnowledgeBaseStoreContext } from '../providers/useKnowledgeBaseStore';
 
@@ -254,6 +255,7 @@ export const GroupNav = ({
 
       {/* info 创建分组弹窗 */}
       <Modal
+        getContainer={() => getAiWindowContainer()}
         title="新建分组"
         open={createOpen}
         onOk={handleCreate}
@@ -272,6 +274,7 @@ export const GroupNav = ({
 
       {/* info 重命名分组弹窗 */}
       <Modal
+        getContainer={() => getAiWindowContainer()}
         title="重命名分组"
         open={renameOpen}
         onOk={handleRename}

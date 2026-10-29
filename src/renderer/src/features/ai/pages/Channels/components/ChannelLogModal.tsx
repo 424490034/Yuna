@@ -6,6 +6,7 @@ import { Modal, Spin, Typography } from 'antd';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRequest } from '../../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../../consts/request';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 
 /* 日志条目 */
 interface LogEntry {
@@ -96,7 +97,8 @@ export function ChannelLogModal({ open, channelType, accountId, onClose }: Chann
       onCancel={onClose}
       footer={null}
       width={700}
-      destroyOnClose
+      destroyOnHidden
+      getContainer={() => getAiWindowContainer()}
     >
       <div
         ref={containerRef}

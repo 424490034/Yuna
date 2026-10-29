@@ -160,7 +160,7 @@ export const BasicTab: React.FC<BasicTabProps> = ({
           <Input
             placeholder="project-analyzer"
             disabled={isEdit}
-            addonBefore="custom:"
+            prefix="custom:"
           />
         </Form.Item>
 

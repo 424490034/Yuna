@@ -11,6 +11,7 @@ import { Color } from '../../../../../styles/Color';
 import { useAIKnowledgeRestore } from '../../../../../apis/ai/knowledge';
 import { useMessage } from '../../../../../hooks/useMessage';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 
 const { Search } = Input;
 
@@ -116,6 +117,7 @@ export const KnowledgeHeader = ({
 
       {/* info 恢复知识库弹窗 */}
       <Modal
+        getContainer={() => getAiWindowContainer()}
         title="恢复知识库"
         open={restoreOpen}
         onOk={handleRestore}

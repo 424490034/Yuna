@@ -2,6 +2,7 @@
 // info 展示已安装 Skill 的状态信息和操作按钮
 import React, { useCallback } from 'react';
 import { Button, Switch, Tag, Tooltip, Popconfirm } from 'antd';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import {
   DeleteOutlined,
   SyncOutlined,
@@ -333,6 +334,7 @@ export const InstalledSkillCard: React.FC<InstalledSkillCardProps> = ({
         {/* 卸载 */}
         {canUninstall ? (
           <Popconfirm
+            getPopupContainer={getAiWindowContainer}
             title="确认卸载"
             description={`确定要卸载 ${skill.name} 吗？`}
             onConfirm={handleUninstall}

@@ -20,6 +20,7 @@ import {
   Popconfirm,
 } from 'antd';
 import { Modal } from '../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../utils/windowContainer';
 import {
   PlusOutlined,
   ReloadOutlined,
@@ -347,6 +348,7 @@ export function Gateway() {
               onConfirm={() => {
                 void handleRevokeApiKey(record.keyId);
               }}
+              getPopupContainer={getAiWindowContainer}
             >
               <Button size="small" danger>
                 吊销
@@ -420,6 +422,7 @@ export function Gateway() {
             onConfirm={() => {
               void handleDeleteAlias(record.externalModel);
             }}
+            getPopupContainer={getAiWindowContainer}
           >
             <Button size="small" danger>
               删除
@@ -624,7 +627,8 @@ export function Gateway() {
         }}
         okText="创建"
         cancelText="取消"
-        destroyOnClose
+        destroyOnHidden
+        getContainer={() => getAiWindowContainer()}
       >
         <ModalContentWrapper>
           <Form
@@ -658,6 +662,7 @@ export function Gateway() {
         onCancel={() => setNewApiKey(null)}
         okText="确认"
         cancelText="关闭"
+        getContainer={() => getAiWindowContainer()}
       >
         <ModalContentWrapper>
           <p style={{ marginBottom: 8 }}>请复制并保存此 API Key，关闭后将无法再次查看：</p>
@@ -690,7 +695,8 @@ export function Gateway() {
         }}
         okText="保存"
         cancelText="取消"
-        destroyOnClose
+        destroyOnHidden
+        getContainer={() => getAiWindowContainer()}
       >
         <ModalContentWrapper>
           <Form

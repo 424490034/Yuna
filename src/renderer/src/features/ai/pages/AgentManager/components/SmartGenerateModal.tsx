@@ -4,6 +4,7 @@ import { Input } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import { useMessage } from '../../../../../hooks/useMessage';
 import { useSubagentGenerate } from '../../../../../apis/aiRuntime/subagent';
 import type { SubagentGenerateResult } from '../../../../../apis/aiRuntime/subagent';
@@ -98,6 +99,7 @@ export const SmartGenerateModal: React.FC<SmartGenerateModalProps> = ({
       footer={false}
       width={600}
       zIndex={10005}
+      getContainer={() => getAiWindowContainer()}
     >
       <ScrollForm>
         <TextArea

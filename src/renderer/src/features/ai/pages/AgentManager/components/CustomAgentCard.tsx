@@ -7,6 +7,7 @@ import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import type { SubagentConfig } from '../../../../../../../main/utils/aiRuntime/agents/subagents/types';
 import { FloatingCard } from '../../../components/FloatingCard';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 
 // info 浮动卡片容器（行式布局）
 const Card = styled(FloatingCard)`
@@ -176,6 +177,7 @@ export const CustomAgentCard: React.FC<CustomAgentCardProps> = ({
           cancelText="取消"
           okButtonProps={{ loading: deleting }}
           disabled={deleting}
+          getPopupContainer={getAiWindowContainer}
         >
           <Button size="small" danger icon={<DeleteOutlined />} loading={deleting}>
             删除

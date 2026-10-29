@@ -3,6 +3,7 @@ import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { Form, Tabs, Button } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';
 import { Modal } from '../../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../../utils/windowContainer';
 import { useMessage } from '../../../../../../hooks/useMessage';
 import { SmartGenerateModal } from '../SmartGenerateModal';
 import { useSubagentAvailableTools } from '../../../../../../apis/aiRuntime/subagent';
@@ -325,9 +326,10 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
       title={isEdit ? '编辑智能体' : '添加智能体'}
       open={open}
       onCancel={handleCancel}
-      maskClosable={!submitting}
+      mask={{ closable: !submitting }}
       footer={false}
       width={640}
+      getContainer={() => getAiWindowContainer()}
     >
       <ContentWrapper>
         <Form form={form} layout="vertical" onFinish={handleFinish}>

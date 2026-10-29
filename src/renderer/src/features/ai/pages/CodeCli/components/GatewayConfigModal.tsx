@@ -6,6 +6,7 @@ import { Alert, Button, Select, Spin } from 'antd';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import type { CliProviderConfig } from '../../../../../../../shared/types/codeCli';
 import type { ProviderAccount } from '../../../../openclaw/lib/providers';
 import type { ConfigEditModelMeta } from './ConfigEditPanel';
@@ -163,7 +164,8 @@ export function GatewayConfigModal({
       open={open}
       onCancel={onClose}
       title={`配置 ${toolName} 本地网关`}
-      maskClosable={false}
+      mask={{ closable: false }}
+      getContainer={() => getAiWindowContainer()}
       footer={[
         <Button key="cancel" onClick={onClose} disabled={submitting}>
           取消
@@ -180,7 +182,7 @@ export function GatewayConfigModal({
           <Alert
             type="warning"
             showIcon
-            message="暂无可用供应商，请先在「模型」页面配置供应商"
+            title="暂无可用供应商，请先在「模型」页面配置供应商"
           />
         ) : (
           <StyledSelect
@@ -212,7 +214,7 @@ export function GatewayConfigModal({
           />
         )}
       </FormSection>
-      {configError && <Alert type="error" showIcon message={configError} />}
+      {configError && <Alert type="error" showIcon title={configError} />}
     </Modal>
   );
 }

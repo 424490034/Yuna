@@ -7,6 +7,7 @@ import { FolderOpenOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import type { TerminalInfo } from '../../../../../../../shared/types/codeCli';
 
 // info 启动对话框接口
@@ -96,7 +97,8 @@ export function LaunchDialog({
       open={open}
       onCancel={onClose}
       title={`启动 ${toolName}`}
-      maskClosable={false}
+      mask={{ closable: false }}
+      getContainer={() => getAiWindowContainer()}
       footer={[
         <Button key="cancel" onClick={onClose} disabled={launching}>
           取消

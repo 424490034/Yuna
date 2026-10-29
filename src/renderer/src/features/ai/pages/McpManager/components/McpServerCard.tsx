@@ -1,6 +1,7 @@
 // info MCP Server 卡片组件
 import React, { useCallback, useState } from 'react';
 import { Card, Badge, Tag, Tooltip, Popconfirm, Button, Typography, Space, message } from 'antd';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import {
   EditOutlined,
   DeleteOutlined,
@@ -356,6 +357,7 @@ export const McpServerCard: React.FC<McpServerCardProps> = ({
                   />
                 </Tooltip>
                 <Popconfirm
+                  getPopupContainer={getAiWindowContainer}
                   title="确认删除"
                   description={`确定要删除 ${server.name} 吗？`}
                   onConfirm={handleDelete}

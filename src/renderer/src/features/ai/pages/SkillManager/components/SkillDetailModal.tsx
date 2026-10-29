@@ -1,6 +1,7 @@
 // info Skill 详情弹窗 — 展示文件树和文件内容
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { Modal, Tree, Spin, Empty, Typography } from 'antd';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import type { DataNode } from 'antd/es/tree';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
@@ -146,12 +147,13 @@ export const SkillDetailModal: React.FC<SkillDetailModalProps> = ({
 
   return (
     <Modal
+      getContainer={() => getAiWindowContainer()}
       title={`${skill.name} — 文件详情`}
       open={open}
       onCancel={onClose}
       footer={null}
       width={720}
-      destroyOnClose
+      destroyOnHidden
     >
       {/* 文件树 */}
       {filesResult?.loading ? (

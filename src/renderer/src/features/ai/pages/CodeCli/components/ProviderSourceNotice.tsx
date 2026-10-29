@@ -40,7 +40,7 @@ export function ProviderSourceNotice({ loading, error, onRetry }: ProviderSource
       <ErrorAlert
         type="error"
         showIcon
-        message="模型供应商数据加载失败"
+        title="模型供应商数据加载失败"
         description={error}
         action={
           <Button size="small" loading={loading} onClick={onRetry}>

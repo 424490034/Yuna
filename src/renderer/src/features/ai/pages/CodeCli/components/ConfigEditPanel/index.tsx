@@ -9,6 +9,7 @@ import {
   stripClaudeDetailedModels,
 } from '../../constants/claudeModels';
 import { Modal } from '../../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../../utils/windowContainer';
 import { RawConfigEditor } from '../RawConfigEditor';
 import { ToolFields } from '../ToolFields';
 import { ClaudeRoleModelFields } from '../ClaudeRoleModelFields';
@@ -160,7 +161,8 @@ export function ConfigEditPanel({
       open={open}
       onCancel={onClose}
       title={`配置 ${toolName} 模型`}
-      maskClosable={false}
+      mask={{ closable: false }}
+      getContainer={() => getAiWindowContainer()}
       footer={[
         <Button key="cancel" onClick={onClose} disabled={submitting}>
           取消
@@ -226,7 +228,7 @@ export function ConfigEditPanel({
               <Alert
                 type="warning"
                 showIcon
-                message="磁盘配置与当前所选不一致，已锁定工具参数，选择模型后解锁"
+                title="磁盘配置与当前所选不一致，已锁定工具参数，选择模型后解锁"
               />
             </ForeignAlertWrap>
           )}
@@ -267,7 +269,7 @@ export function ConfigEditPanel({
           编辑配置文件
         </Button>
       )}
-      {configError && <Alert type="error" showIcon message={configError} />}
+      {configError && <Alert type="error" showIcon title={configError} />}
       {/* info raw 配置文件编辑器（嵌套 Modal，保存后关闭） */}
       {rawEditorOpen && (
         <RawConfigEditor

@@ -407,7 +407,8 @@ const RightUl = styled.ul`
   }
 `;
 
-const SearchWrapper = styled.li`
+// info 搜索区容器：作为菜单 li 的内容容器使用 div，避免 li 嵌套 li 的非法 DOM
+const SearchWrapper = styled.div`
   min-width: 200px;
   height: 32px;
   line-height: 30px;

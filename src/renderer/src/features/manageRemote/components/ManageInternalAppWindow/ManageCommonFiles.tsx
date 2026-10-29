@@ -385,9 +385,9 @@ export const ManageCommonFiles = () => {
         <Image
           src={previewSrc ?? ''}
           preview={{
-            visible: Boolean(previewItem),
+            open: Boolean(previewItem),
             src: previewSrc,
-            onVisibleChange: handlePreviewVisibleChange,
+            onOpenChange: handlePreviewVisibleChange,
           }}
         />
       </HiddenPreviewWrap>

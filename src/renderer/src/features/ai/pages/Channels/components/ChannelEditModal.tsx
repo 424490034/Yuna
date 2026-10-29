@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Form, message } from 'antd';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import { ChannelFormFields, transformFormToParams, transformFormFromApi } from '../ChannelForms';
 import type { ChannelFormValues } from '../ChannelForms';
 import { getChannelMeta } from '../channelTypes';
@@ -103,7 +104,8 @@ export function ChannelEditModal({
       okText="保存"
       cancelText="取消"
       confirmLoading={saving}
-      destroyOnClose
+      destroyOnHidden
+      getContainer={() => getAiWindowContainer()}
     >
       <div style={{ width: '100%' }}>
         <Form

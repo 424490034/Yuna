@@ -338,7 +338,7 @@ export const McpServerDetailDrawer: React.FC<McpServerDetailDrawerProps> = ({
       title={server ? server.name : 'Server 详情'}
       open={open}
       onClose={onClose}
-      width={560}
+      size={560}
       extra={
         <Button size="small" icon={<ReloadOutlined />} onClick={loadData}>
           刷新

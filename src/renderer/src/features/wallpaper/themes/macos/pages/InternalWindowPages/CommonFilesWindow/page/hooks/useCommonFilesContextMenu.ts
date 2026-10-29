@@ -103,6 +103,8 @@ export const useCommonFilesContextMenu = ({
         cancelText: '取消',
         okButtonProps: { danger: true },
         onOk: handleOk,
+        // info 挂当前壁纸窗口容器，避免多窗口场景被其他窗口遮挡
+        getContainer: () => document.getElementById('desktopsApp') ?? document.body,
       });
     },
     [removeCommonFile],
