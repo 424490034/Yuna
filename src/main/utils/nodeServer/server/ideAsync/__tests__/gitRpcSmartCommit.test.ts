@@ -25,6 +25,7 @@ jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
 // info 隔离重依赖链：ideChatService→LspService 依赖主进程侧服务，本测试仅消费 git 提交能力
 jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
 	catalogPromptText: jest.fn(() => ''),
+	readAgentSettingsSnapshot: jest.fn(() => ({})),
 	resolveIdeAuxiliaryModelConfig: jest.fn(() => null),
 }));
 jest.mock('../../../../aiRuntime/ide/lsp/LspService', () => ({
