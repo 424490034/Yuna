@@ -114,6 +114,13 @@ import {
   type ProviderImageBudgetIdentity,
 } from '../../core/providerImageBudgetCore';
 import { persistLargeToolResultIfNeeded } from './toolResultPersistenceCore';
+// info blob 内容寻址存储（AB6 发送装配）：发送路径还原 blob:// 引用为真实内容块
+import {
+  BlobRegistry,
+  blobStoreDirForSessionsRoot,
+  resolveBlobExternalizationConfig,
+} from './blobRegistryCore';
+import { resolveBlobRefsInMessages } from './blobFetchCore';
 import { buildSyntaxGuardNotice, guardFileSyntax } from './editSyntaxGuardCore';
 import { truncateToolOutput } from './toolOutputMetaCore';
 import { formatLspDiagnosticsNoticeIfReady } from './lspDiagnosticsNoticeCore';
@@ -633,12 +640,6 @@ import {
 } from './handoffPipelineCore';
 // info 小模型输入预处理（剥 ANSI/配对 XML 标签/围栏代码 + 头 2/3 尾 1/3 截断）
 import { preprocessTinyMessage } from '../../core/tinyMessagePreprocess';
-// info 判定答案缓存 + 判定模型候选拒绝冷却（401/402/403 直接拒绝后冷却 5min）
-import {
-  JudgmentAnswerCache,
-  ModelCandidateCooldown,
-  canonicalStateKey,
-} from '../../inference/judgmentAnswerCache';
 import { quarantineSubagentOutput } from './outputQuarantineCore';
 import {
   collectEnvironmentSecretEntries,
@@ -658,9 +659,7 @@ import {
   AUTO_THINKING_CLASSIFIER_MAX_OUTPUT_TOKENS,
   AUTO_THINKING_CLASSIFIER_SYSTEM_PROMPT,
   AUTO_THINKING_CLASSIFIER_TIMEOUT_MS,
-  buildAutoThinkingClassifierPrompt,
-  parseAutoThinkingDifficulty,
-  resolveAutoThinkingLevel,
+  classifyAutoThinkingViaJudge,
 } from './autoThinkingCore';
 // info 策略钩子总线：观测发射与决策派发（Phase1/2 挂点，off-热路径）
 import { dispatchDecision, emitObserve } from '../../core/strategy-events/strategyEventBus';
@@ -968,8 +967,6 @@ import {
   isMalformedFunctionCallError,
   MALFORMED_FUNCTION_CALL_MAX_RETRIES,
 } from './chatContinuationCore';
-// info 一次性重试：auto-thinking 分类器与辅助 judge 同构（网关 200 非 JSON 抖动重试一次）
-import { isRetryableOneshotError, runOneshotRetry } from '../../core/oneshotRetryCore';
 // info 平台（OpenClaw）账户解析：账户缓存 + 纯函数解析（桥接/已迁移/无本地凭证条目）
 import {
   ensureOpenClawAccountCacheFresh,
@@ -1926,25 +1923,11 @@ function quarantineSubagentReturn(text: string): string {
   return result.text;
 }
 
-/** auto-thinking 判定答案缓存（同状态同模型重复判定本地命中，省一次小模型调用） */
-const autoThinkingAnswerCache = new JudgmentAnswerCache();
-
-/** auto-thinking 判定模型候选冷却（凭据类拒绝后 5min 内不再重建候选链空转） */
-const autoThinkingCandidateCooldown = new ModelCandidateCooldown();
-
-/** 判定问题定义（难度分类：单选项，判据即分类器 system 提示词） */
-const AUTO_THINKING_JUDGMENT_QUESTIONS = {
-  difficulty: {
-    type: 'single-choice',
-    instructions: AUTO_THINKING_CLASSIFIER_SYSTEM_PROMPT,
-  },
-} as const;
-
 /**
  * auto-thinking 难度分类 LLM 调用（judge 角色候选链语义）：
  * 候选顺序 = 设置页 roleModels.judge 专设判定模型（快链路，可路由到低成本端点）→ 会话模型（末位兜底）；
- * 逐候选尝试：答案按「预处理后输入 + 候选模型」缓存命中即复用；候选被 401/402/403 直接拒绝时
- * 进入 5min 冷却并切换下一候选（每次判定重建候选链不重复付费空转）；
+ * 判定执行统一走 classifyAutoThinkingViaJudge（缓存命中复用 / 冷却守卫跳过 / 瞬态重试 /
+ * 拒答换下一候选），判定成功后经 A2 决策钩子派发与 difficulty_classified 观测打点；
  * 全部候选失败回退缺省档位 high（保持既有缺省行为），不阻塞主流程。
  * 判定温度 0、200 token 输出、10s 超时。
  */
@@ -1953,9 +1936,6 @@ async function classifyAutoThinkingLevelViaLlm(
   lastUserText: string,
   threadId: string,
 ): Promise<'low' | 'medium' | 'high'> {
-  // info 小模型输入预处理：剥 ANSI/配对 XML 标签/围栏代码并做中段截断（小模型会照抄噪声且头部截断丢意图）
-  const preprocessed = preprocessTinyMessage(lastUserText);
-  const stateKey = canonicalStateKey({ text: preprocessed });
   // info 候选链：judge 角色模型优先（显式配置且非会话模型时入链），会话模型恒为末位候选
   const judgeModelId = resolveIdeRoleModelId(readAgentSettingsSnapshot(), 'judge');
   const candidates: Array<{ config: AIAssistantRuntimeConfig; role: 'judge' | 'session' }> = [];
@@ -1966,107 +1946,71 @@ async function classifyAutoThinkingLevelViaLlm(
     }
   }
   candidates.push({ config, role: 'session' });
-  // info 拒绝冷却过滤：401/402/403 冷却中的候选直接跳过（凭据类拒绝后 5 分钟内不再发起）
-  const available = candidates.filter(
-    (c) => !autoThinkingCandidateCooldown.isCoolingDown(c.config.modelId),
-  );
-  for (const candidate of available) {
-    // info 缓存命中：同状态同候选模型已判定过，直接复用（不再发往 provider）
-    const cached = autoThinkingAnswerCache.lookup(
-      stateKey,
-      candidate.config.modelId,
-      AUTO_THINKING_JUDGMENT_QUESTIONS,
+  // info 分类耗时起点（difficulty_classified 观测延迟数据源）
+  const classifyStartedAt = Date.now();
+  // info 判官原始输出捕获（决策钩子 raw 字段口径沿用内联链）
+  let judgeRawText = '';
+  // info 判定候选链经统一判官入口执行（缓存/冷却/熔断/重试语义由其内部保证）
+  const outcome = await classifyAutoThinkingViaJudge({
+    lastUserText,
+    candidates: candidates.map((candidate) => ({
+      id: candidate.config.modelId,
+      run: async (prompt: string) => {
+        // info 走流式通道采集：部分兼容网关对 stream:false 应答返回非 JSON（Invalid JSON response），
+        // info 而 SSE 流式应答正常——判定输出仅一个单词，流式拼接成本可忽略
+        const streamResult = streamText({
+          model: createLanguageModel(candidate.config),
+          system: AUTO_THINKING_CLASSIFIER_SYSTEM_PROMPT,
+          prompt,
+          maxOutputTokens: AUTO_THINKING_CLASSIFIER_MAX_OUTPUT_TOKENS,
+          temperature: 0,
+          abortSignal: AbortSignal.timeout(AUTO_THINKING_CLASSIFIER_TIMEOUT_MS),
+        });
+        const text = await streamResult.text;
+        judgeRawText = text;
+        return text;
+      },
+    })),
+  });
+  // info 全部候选未判定：走既有病态回退路径（high 档兜底 + fallbackUsed 观测）
+  if (outcome.level === undefined) {
+    // info 观测：病态回退路径（无分类器可用输出），fallbackUsed 标记可观测
+    emitObserve(
+      STRATEGY_OBSERVE_DIFFICULTY_CLASSIFIED,
+      { raw: '', level: 'high', latencyMs: 0, fallbackUsed: true },
+      { threadId },
     );
-    const cachedLevel = cached.answers.difficulty;
-    if (cachedLevel === 'low' || cachedLevel === 'medium' || cachedLevel === 'high') {
-      return cachedLevel;
-    }
-    try {
-      // info 分类耗时起点（difficulty_classified 观测延迟数据源）
-      const classifyStartedAt = Date.now();
-      // info 走流式通道采集：部分兼容网关对 stream:false 应答返回非 JSON（Invalid JSON response），
-      // info 而 SSE 流式应答正常——判定输出仅一个单词，流式拼接成本可忽略
-      // info 一次性重试：网关偶发抖动重试一次，与辅助 judge 同构
-      const retried = await runOneshotRetry({
-        run: async () => {
-          const streamResult = streamText({
-            model: createLanguageModel(candidate.config),
-            system: AUTO_THINKING_CLASSIFIER_SYSTEM_PROMPT,
-            prompt: buildAutoThinkingClassifierPrompt(preprocessed),
-            maxOutputTokens: AUTO_THINKING_CLASSIFIER_MAX_OUTPUT_TOKENS,
-            temperature: 0,
-            abortSignal: AbortSignal.timeout(AUTO_THINKING_CLASSIFIER_TIMEOUT_MS),
-          });
-          return { text: await streamResult.text };
-        },
-        isRetryable: isRetryableOneshotError,
-      });
-      const text = retried.value.text.trim();
-      // info 空响应按失败处理：交下一候选，全部候选耗尽后回退 high
-      if (!text) {
-        continue;
-      }
-      // info 策略钩子 A2（difficulty_classified_decision）：档位映射结果作为默认决策派发，
-      // info 订阅者可覆盖档位；拒答错误照常抛出走候选回退（派发不改变既有拒答语义）
-      const difficultyDecision = await dispatchDecision(
-        STRATEGY_DECISION_DIFFICULTY,
-        {
-          level: resolveAutoThinkingLevel(parseAutoThinkingDifficulty(text)),
-          raw: text,
-          fallbackUsed: false,
-        },
-        { threadId },
-      );
-      const level = difficultyDecision.level;
-      // info 观测：auto-thinking 分类结果流（含分类耗时）
-      emitObserve(
-        STRATEGY_OBSERVE_DIFFICULTY_CLASSIFIED,
-        {
-          raw: text,
-          level,
-          latencyMs: Date.now() - classifyStartedAt,
-          fallbackUsed: false,
-        },
-        { threadId },
-      );
-      autoThinkingAnswerCache.record(stateKey, candidate.config.modelId, AUTO_THINKING_JUDGMENT_QUESTIONS, {
-        difficulty: level,
-      });
-      if (candidate.role === 'judge') {
-        aiLogger.info(
-          `[ide-agent] auto-thinking 走 judge 角色模型: model=${candidate.config.modelId}, level=${level}`,
-        );
-      }
-      return level;
-    } catch (err) {
-      // info 凭据类状态码（401/402/403）直接拒绝：该候选进入冷却，切换下一候选继续
-      const status =
-        err instanceof Error
-          ? ((err as { status?: unknown; statusCode?: unknown }).status ??
-            (err as { statusCode?: unknown }).statusCode)
-          : undefined;
-      if (
-        typeof status === 'number' &&
-        autoThinkingCandidateCooldown.markRejected(candidate.config.modelId, status)
-      ) {
-        aiLogger.warn(
-          `[ide-agent] auto-thinking 判定候选进入冷却: model=${candidate.config.modelId}, status=${status}`,
-        );
-      } else {
-        aiLogger.warn(
-          `[ide-agent] auto-thinking 判定候选失败，尝试下一候选: model=${candidate.config.modelId}, err=${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    }
+    return 'high';
   }
-  // info 全部候选失败/冷却/空响应回退缺省档位（判定抛错时回退缺省档位）
-  // info 观测：病态回退路径（无分类器可用输出），fallbackUsed 标记可观测
-  emitObserve(
-    STRATEGY_OBSERVE_DIFFICULTY_CLASSIFIED,
-    { raw: '', level: 'high', latencyMs: 0, fallbackUsed: true },
+  // info 策略钩子 A2（difficulty_classified_decision）：统一判官档位作为默认决策派发，
+  // info 订阅者可覆盖档位（派发不改变统一判官语义，仅影响本请求生效档位）
+  const difficultyDecision = await dispatchDecision(
+    STRATEGY_DECISION_DIFFICULTY,
+    {
+      level: outcome.level,
+      raw: judgeRawText.trim(),
+      fallbackUsed: false,
+    },
     { threadId },
   );
-  return 'high';
+  const level = difficultyDecision.level;
+  // info 观测：auto-thinking 分类结果流（含分类耗时）
+  emitObserve(
+    STRATEGY_OBSERVE_DIFFICULTY_CLASSIFIED,
+    {
+      raw: judgeRawText.trim(),
+      level,
+      latencyMs: Date.now() - classifyStartedAt,
+      fallbackUsed: false,
+    },
+    { threadId },
+  );
+  if (outcome.candidateId && outcome.candidateId !== config.modelId) {
+    aiLogger.info(
+      `[ide-agent] auto-thinking 走 judge 角色模型: model=${outcome.candidateId}, level=${level}`,
+    );
+  }
+  return level;
 }
 
 /**
@@ -15352,6 +15296,21 @@ export async function runIdeChatTurn(
         ? { oauthProvider: resolution.config.oauthAuth.provider }
         : {}),
     };
+    // info blob 引用还原装配（AB6）：功能开关关闭时直通零开销（bit-identical）；
+    // info 开启时按 blob://<sha256> 从 registry 取回真实内容块，还原先于图片预算钳制，
+    // info blob 还原后的真实载荷一并纳入请求体预算计量；取回失败降级占位文本（不中断发送）
+    const blobConfig = resolveBlobExternalizationConfig();
+    const blobSendRegistry = blobConfig.enabled
+      ? new BlobRegistry({
+          dir: blobStoreDirForSessionsRoot(
+            path.join(readIdeUserDataDir(), 'yuna-sessions'),
+          ),
+        })
+      : null;
+    const finalizeBlobRefs = (messages: ModelMessage[]): ModelMessage[] =>
+      blobSendRegistry
+        ? resolveBlobRefsInMessages(messages, { registry: blobSendRegistry })
+        : messages;
     const streamBaseParams = {
       model: streamModel,
       system: cacheSystem,
@@ -15385,16 +15344,18 @@ export async function runIdeChatTurn(
         );
         // info 条目路径：只读账本派生请求（含待注入 steer/后台结果/收尾引导），再统一套滚动缓存断点；
         // info 旧路径保持原行为（注入文本 + 收尾引导追加后套断点）；
-        // info 出站前按 provider 请求体字节上限截断历史图片（保最新、剔最旧；未超限零开销直通）
+        // info blob 引用先还原为真实内容块（无引用原样直通），再按 provider 请求体字节上限截断历史图片（保最新、剔最旧；未超限零开销直通）
         const finalizeStepMessages = (legacyMessages: ModelMessage[]): ModelMessage[] =>
           clampMessagesToImageBodyBudget(
-            withRollingCacheBreakpoints(
-              buildStepRequestMessages({
-                mode: sendPathMode,
-                entries: contextEntries,
-                legacyMessages,
-                ...(budgetNotice ? { trailingNotices: [budgetNotice] } : {}),
-              }),
+            finalizeBlobRefs(
+              withRollingCacheBreakpoints(
+                buildStepRequestMessages({
+                  mode: sendPathMode,
+                  entries: contextEntries,
+                  legacyMessages,
+                  ...(budgetNotice ? { trailingNotices: [budgetNotice] } : {}),
+                }),
+              ),
             ),
             imageBudgetIdentity,
           );

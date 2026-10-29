@@ -109,13 +109,12 @@ describe('T4 观测事件点位', () => {
 });
 
 describe('T6 A2 分类决策钩子', () => {
-  it('档位映射前派发（默认=映射结果），订阅者覆盖生效并观测分类流', () => {
-    // info 以派发默认决策的映射表达式为锚（import 行不含该表达式）
-    const dispatchIdx = indexOfOrThrow(
-      'level: resolveAutoThinkingLevel(parseAutoThinkingDifficulty(text)),',
-    );
-    const block = chatServiceSource.slice(dispatchIdx - 300, dispatchIdx + 1200);
+  it('统一判官判定后派发（默认=判官档位），订阅者覆盖生效并观测分类流', () => {
+    // info 以统一判官入口调用为锚（判定执行迁移后映射表达式内聚至 autoThinkingCore）
+    const dispatchIdx = indexOfOrThrow('const outcome = await classifyAutoThinkingViaJudge({');
+    const block = chatServiceSource.slice(dispatchIdx, dispatchIdx + 2400);
     expect(block).toContain('STRATEGY_DECISION_DIFFICULTY');
+    expect(block).toContain('level: outcome.level,');
     expect(block).toContain('const level = difficultyDecision.level;');
     expect(block).toContain('STRATEGY_OBSERVE_DIFFICULTY_CLASSIFIED');
     expect(block).toContain('latencyMs: Date.now() - classifyStartedAt');

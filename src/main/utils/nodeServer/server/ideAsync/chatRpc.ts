@@ -195,6 +195,16 @@ import { runSessionMaintenance } from '../../../aiRuntime/ide/session/sessionMai
 import { deriveCurrentView, deriveTranscriptView } from '../../../aiRuntime/ide/session/sessionContextCore';
 // info 压缩落盘核心（镜像原文 → 解析首个保留 entry → 追加压缩标记，两条压缩路径共用）
 import { persistCompactionEntryCore } from '../../../aiRuntime/ide/chat/compactionPersistCore';
+// info 压缩救援分隔线 + 节省账目（WS-AC 落库接线：分隔线消息构建/重复抑制/账目追加）
+import {
+  buildCompactionDividerMessage,
+  suppressDuplicateDividers,
+  type CompactionDividerTrigger,
+} from '../../../aiRuntime/ide/chat/compactionDividerCore';
+import {
+  applyCompactionSavings,
+  type CompactionSavingsJournal,
+} from '../../../aiRuntime/ide/chat/compactionSavingsCore';
 // info 子 agent transcript 落盘 core（路径推导 + 注入式 appender）
 import {
   createTranscriptAppender,
@@ -623,6 +633,8 @@ interface IdeChatSnapshot {
   pendingQueues: Record<string, IdeChatQueueItem[]>;
   /** 会话级队列暂停标记（true=暂停自动出队；缺省未暂停） */
   pausedQueueThreads?: Record<string, boolean>;
+  /** 每线程压缩节省账目（threadId → journal；分隔线徽标与设置页数据源） */
+  compactionSavings?: Record<string, CompactionSavingsJournal>;
   /** 每线程编码 CLI ACP 绑定（T20 threadId:cliId 会话锁定；进程注册表/acpSessionId 重放恢复数据源） */
   codeCliAcpBindings: Record<string, CodeCliAcpBinding>;
 }
@@ -740,6 +752,11 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
     pendingInteractions: normalizePendingInteractionsMap(raw?.pendingInteractions),
     pendingQueues: normalizeQueueMap(raw?.pendingQueues),
     pausedQueueThreads: normalizePausedMap(raw?.pausedQueueThreads),
+    // info 压缩节省账目回读（分隔线徽标数据源；缺失时为空对象，防历史脏数据缺键）
+    compactionSavings:
+      raw?.compactionSavings && typeof raw.compactionSavings === 'object'
+        ? (raw.compactionSavings as Record<string, CompactionSavingsJournal>)
+        : {},
     codeCliAcpBindings:
       raw?.codeCliAcpBindings && typeof raw.codeCliAcpBindings === 'object'
         ? (raw.codeCliAcpBindings as Record<string, CodeCliAcpBinding>)
@@ -1028,6 +1045,10 @@ function persistCompactionEntry(input: {
   toolsRevision?: string;
   /** provider 报告用量 */
   usage?: { inputTokens?: number; outputTokens?: number };
+  /** 压缩触发原因（分隔线与节省账目落库用；缺省视为手动命令） */
+  trigger?: CompactionDividerTrigger;
+  /** 保留尾部消息条数（分隔线徽标展示字段；缺省 0 不展示） */
+  keptCount?: number;
 }): void {
   const { threadId, prev, retainedFrom, summaryText, tokensBefore } = input;
   const ctx = sessionStoreContext(threadId);
@@ -1057,6 +1078,69 @@ function persistCompactionEntry(input: {
       },
     );
   });
+}
+
+/**
+ * 压缩分隔线与节省账目落库（WS-AC 接线，三臂共用；失败静默不影响压缩主流程）：
+ * 快照线程消息追加分隔线消息（重复边界抑制后写入，防紧邻同边界分隔线堆叠），
+ * 节省账目按「前-后」口径追加到线程级 journal 持久化（渲染层节省徽标数据源）。
+ */
+function persistCompactionDividerAndSavings(input: {
+  /** 线程 id */
+  threadId: string;
+  /** 压缩级别 */
+  method: 'summary' | 'fallback';
+  /** 压缩触发原因（manual=命令 / auto-post-turn=轮末调度 / overflow=溢出恢复） */
+  trigger: CompactionDividerTrigger;
+  /** 压缩前 token 估算 */
+  tokensBefore: number;
+  /** 压缩后 token 估算 */
+  tokensAfter: number;
+  /** 被压缩消息条数 */
+  compressedCount: number;
+  /** 保留尾部消息条数 */
+  keptCount: number;
+  /** 首个保留 entry id（压缩边界标识；可缺省） */
+  firstKeptEntryId?: string;
+}): void {
+  const next = readSnapshot();
+  const messages = next.messages[input.threadId];
+  if (!messages || messages.length === 0) {
+    return;
+  }
+  // info 分隔线数据构建（token 节省按「前-后」推导钳非负，结构含 kind 标记）
+  const dividerInput = {
+    level: input.method,
+    trigger: input.trigger,
+    tokensBefore: input.tokensBefore,
+    tokensAfter: input.tokensAfter,
+    compressedCount: input.compressedCount,
+    keptCount: input.keptCount,
+    at: Date.now(),
+    ...(input.firstKeptEntryId ? { firstKeptEntryId: input.firstKeptEntryId } : {}),
+  };
+  // info 紧邻同边界分隔线替换语义（重复压缩落同一边界时不堆叠）
+  const withDivider = suppressDuplicateDividers([
+    ...messages,
+    buildCompactionDividerMessage(dividerInput, createIdeChatMessageId),
+  ]) as IdeChatMessage[];
+  next.messages[input.threadId] = withDivider;
+  // info 线程级节省账目追加（快照域持久化，随防抖落盘；多轮累计供节省徽标）
+  const journal = applyCompactionSavings(
+    next.compactionSavings?.[input.threadId] as CompactionSavingsJournal | undefined,
+    {
+      level: input.method,
+      trigger: input.trigger,
+      tokensBefore: input.tokensBefore,
+      tokensAfter: input.tokensAfter,
+      at: dividerInput.at,
+    },
+  );
+  if (!next.compactionSavings) {
+    next.compactionSavings = {};
+  }
+  next.compactionSavings[input.threadId] = journal;
+  writeSnapshot(next);
 }
 
 /** 编辑重发分叉落盘：先镜像历史，再追加分叉 entry + 新用户消息 entry（失败静默） */
@@ -4302,6 +4386,16 @@ function dispatchTurn(
         target.hasUserMessages = true;
       }
       writeSnapshot(next);
+      // info 救援分隔线与节省账目落库（WS-AC 接线：轮内臂；失败静默不影响压缩主流程）
+      persistCompactionDividerAndSavings({
+        threadId,
+        method: payload.level === 'summary' ? 'summary' : 'fallback',
+        trigger: payload.line === 'native' ? 'overflow' : 'auto-post-turn',
+        tokensBefore: estimateHistoryTokens(prev),
+        tokensAfter,
+        compressedCount: payload.retainedFrom,
+        keptCount: keptTail.length,
+      });
       // info 非破坏压缩落盘：JSONL 追加 compaction entry（历史全量保留；messages[threadId] 为派生投影）
       persistCompactionEntry({
         threadId,
@@ -5123,6 +5217,16 @@ async function runCompactionForThread(
       target.hasUserMessages = true;
     }
     writeSnapshot(next);
+    // info 救援分隔线与节省账目落库（WS-AC 接线：强制臂；失败静默不影响压缩主流程）
+    persistCompactionDividerAndSavings({
+      threadId,
+      method: compacted.level === 'summary' ? 'summary' : 'fallback',
+      trigger: 'manual',
+      tokensBefore: beforeTokens,
+      tokensAfter,
+      compressedCount: noticeMeta.compressedCount,
+      keptCount: noticeMeta.keptCount,
+    });
     // info 非破坏压缩落盘：JSONL 追加 compaction entry（历史全量保留；messages[threadId] 为派生投影）
     // info 缺失此步时，重启后 hydrate 会用未折叠视图覆盖快照，压缩被撤销
     persistCompactionEntry({

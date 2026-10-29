@@ -46,6 +46,8 @@ import {
   type RecallStatsFile,
 } from './recallStatsCore';
 import { applyMemoryRecallGate } from './memoryRecallGate';
+// info 记忆文本凭据脱敏闸（召回出站过闸：旧条目无凭据原文时无损透传）
+import { redactMemoryCandidateText } from '../chat/memoryExtractionCore';
 
 /** 每轮精选记忆条数上限 */
 const RELEVANT_MEMORY_TOP_K = 5;
@@ -342,6 +344,10 @@ export async function findRelevantMemoriesInDir(
       if (mtimeMs !== undefined) {
         entry.mtimeMs = mtimeMs;
       }
+    }
+    // info 召回出站过凭据脱敏闸：正文命中凭据形态转稳定占位，旧条目无凭据原文时无损透传
+    for (const entry of entries) {
+      entry.content = redactMemoryCandidateText(entry.content);
     }
     // info 真实召回输出统一过门控：低可信过滤 + 相关度排序 + 条数/token 配额
     return applyMemoryRecallGate({
