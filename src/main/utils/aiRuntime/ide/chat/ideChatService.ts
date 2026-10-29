@@ -699,6 +699,12 @@ import {
   formatUsd,
   type CostGateBudgets,
 } from './costGateCore';
+// info 成本闸子代理联动：子代理轮前判定复用父线程门、轮末用量按父线程 id 归集（纯核心在 subAgentCostGateCore）
+import {
+  buildSubagentGateRefusalText,
+  extractSubagentGateUsage,
+  sumStepCacheTokens,
+} from './subAgentCostGateCore';
 import {
   appendTurnContextToLastUser,
   buildTurnContextSection,
@@ -9182,6 +9188,47 @@ export async function buildIdeToolSet(
               }
               // info 探测上下文：本轮模型就绪（侧轮复用同一模型；未启用探测时该赋值无副作用）
               probeCtx.config = resolution.config;
+              // info 成本闸预算读取（子代理联动）：每轮即时读取，设置改动即时生效
+              const subGateBudgets = resolveCostGateBudgets();
+              // info 两档均未配置时零开销直通（缺省 bit-identical）
+              const subGateArmed =
+                subGateBudgets.sessionBudgetUsd > 0 || subGateBudgets.dailyBudgetUsd > 0;
+              // info 成本闸轮前判定（子代理轮共享父线程门）：预算耗尽即拒付本轮子代理轮
+              if (subGateArmed) {
+                const subGateRefusal = costGateStore.judge(threadId, subGateBudgets, Date.now());
+                if (subGateRefusal) {
+                  subTimeoutManager.stop();
+                  // info 拒付文案：说明父会话共享预算耗尽（任务失败结果与观测透出共用）
+                  const subGateText = buildSubagentGateRefusalText(subGateRefusal);
+                  aiLogger.warn(
+                    `[ide-agent:sub] 成本闸拒付: thread=${threadId} taskId=${task.id} scope=${subGateRefusal.scope} spent=${subGateRefusal.spentUsd} budget=${subGateRefusal.budgetUsd}`,
+                  );
+                  // info 观测：子代理轮拦截发生（error_classified 复用 + action 区分 subagent）
+                  emitObserve(
+                    STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+                    {
+                      phase: 'cost-gate',
+                      action: 'subagent-abort',
+                      retryable: false,
+                      truncated: false,
+                      transport: resolution.config.vendorId,
+                      cont: false,
+                      reason: subGateText,
+                    },
+                    { threadId },
+                  );
+                  subAgentRegistry.finish(task.id, 'failed', subGateText);
+                  // info 通知宿主窗口：后台子任务失败（渲染层 toast + 线程刷新）
+                  onBackgroundTaskDone?.({
+                    agentId: task.id,
+                    success: false,
+                    result: subGateText,
+                  });
+                  // info 子代理轮拒付：终止探测（任务未进入运行即失败）
+                  probeAbort.abort();
+                  return;
+                }
+              }
               // info 嵌套传 interaction：子 agent 写类工具受审批门约束（后台阻塞语义：挂起仅阻塞后台 Promise）
               // info 嵌套副本携带 agentId/agentTitle：审批/提问事件自动标识「来自子任务」（主轮 interaction 不受影响）
               // info signal 换绑子代理自身 controller：TaskStop/子流超时立即解锁子代理挂起门（原先误用主轮信号，主轮不中止则门永不解锁）
@@ -9757,6 +9804,39 @@ export async function buildIdeToolSet(
                       ? { totalTokens: u.totalTokens }
                       : {}),
                   };
+                }
+                // info 成本闸子代理轮末收口：本轮用量按父线程 id 归集并入父线程累计器（不新增线程键）
+                if (subGateArmed) {
+                  // info 缓存读/写腿按步级用量跨步汇总（与主轮轮末收口同口径）
+                  const subCacheLegs = sumStepCacheTokens(roundSteps);
+                  const subGateUsage = extractSubagentGateUsage({
+                    total: u,
+                    cacheReadTokens: subCacheLegs.cacheReadTokens,
+                    cacheWriteTokens: subCacheLegs.cacheWriteTokens,
+                  });
+                  if (subGateUsage) {
+                    const subGateRecord = costGateStore.recordTurn({
+                      threadId,
+                      modelId: resolution.config.modelId,
+                      usage: subGateUsage,
+                      prices: resolveModelPrices(),
+                      nowMs: Date.now(),
+                    });
+                    // info 观测：子代理入账发射（error_classified 复用 + action 区分 subagent，快照透出两档累计）
+                    emitObserve(
+                      STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+                      {
+                        phase: 'cost-gate',
+                        action: 'subagent-record',
+                        retryable: false,
+                        truncated: false,
+                        transport: resolution.config.vendorId,
+                        cont: false,
+                        reason: `子代理轮成本 ${formatUsd(subGateRecord.turnCostUsd)}，会话累计 ${formatUsd(subGateRecord.sessionSpentUsd)}，单日累计 ${formatUsd(subGateRecord.dailySpentUsd)}`,
+                      },
+                      { threadId },
+                    );
+                  }
                 }
               } catch {
                 /* usage 不可用时静默（非关键数据） */
