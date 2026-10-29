@@ -18,8 +18,16 @@ export type UseReferenceGitActionsParams = {
 export type UseReferenceGitActionsResult = {
 	/** 每个 rootKey 的写操作进行中标记（组内全部按钮 loading 防重复提交） */
 	busyByRoot: Record<string, boolean>;
+	/** 待确认危险操作（rootKey 定位所属组弹窗；null = 无） */
+	pendingDanger: ReferencePendingDanger | null;
+	/** 执行挂起的危险操作（完成后清除挂起态） */
+	confirmDanger: () => Promise<void>;
+	/** 取消挂起的危险操作（不执行） */
+	cancelDanger: () => void;
 	/** 暂存全部变更（git add -A） */
 	stageAll: (rootKey: string) => Promise<boolean>;
+	/** 取消暂存全部（git reset HEAD；rootKey 透传多根通道） */
+	unstageAll: (rootKey: string) => Promise<boolean>;
 	/** 单文件暂存（SCM 行内操作；新写通道以最后参数承载 rootKey） */
 	stageFile: (rootKey: string, rel: string) => Promise<boolean>;
 	/** 单文件取消暂存 */
@@ -44,6 +52,14 @@ export type UseReferenceGitActionsResult = {
 	fetch: (rootKey: string) => Promise<boolean>;
 	/** 暂存到储藏 */
 	stash: (rootKey: string) => Promise<boolean>;
+	/** stash 列表（index 为 pop/drop 所需序号） */
+	stashList: (rootKey: string) => Promise<GitRunResult & { items?: Array<{ index: number; ref: string; date: string; message: string }> } | null>;
+	/** 弹出指定 stash */
+	stashPop: (rootKey: string, index: number) => Promise<boolean>;
+	/** 丢弃指定 stash（危险操作：先挂起确认，label 供确认文案展示） */
+	stashDrop: (rootKey: string, index: number, label?: string) => void;
+	/** 撤销上次提交（危险操作：先挂起确认；成功后经 onUndone 回传被撤销提交信息供回填） */
+	undoCommit: (rootKey: string, onUndone?: (commitMessage: string) => void) => void;
 	/** 本地分支列表（当前分支置顶语义由主进程排序保证） */
 	listBranches: (rootKey: string) => Promise<{ branches: string[]; current: string } | null>;
 	/** 切换分支 */
@@ -51,6 +67,18 @@ export type UseReferenceGitActionsResult = {
 	/** 中止指定根运行中的 git 命令（提交进行中「取消」） */
 	abort: (rootKey: string) => Promise<boolean>;
 };
+
+/** 待确认的危险操作（title/body 供确认弹窗展示；rootKey 定位所属组弹窗） */
+export interface ReferencePendingDanger {
+	/** 危险操作归属的参考根 */
+	rootKey: string;
+	/** 确认弹窗标题 */
+	title: string;
+	/** 确认弹窗正文 */
+	body: string;
+	/** 原执行闭包 */
+	run: () => Promise<unknown>;
+}
 
 /**
  * 参考项目 SCM 写操作的「按 rootKey 调 gitRpc」薄封装。
@@ -65,6 +93,8 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 	const { shell, t, refreshStatus } = params;
 	// 每个 rootKey 的请求进行中标记（setState 前置判重防重复提交）
 	const [busyByRoot, setBusyByRoot] = useState<Record<string, boolean>>({});
+	// 待确认危险操作（stashDrop/undoCommit；null = 无）
+	const [pendingDanger, setPendingDanger] = useState<ReferencePendingDanger | null>(null);
 	// busy 快照 ref：异步流程内读取最新值，规避闭包旧值
 	const busyRef = useRef<Record<string, boolean>>({});
 	busyRef.current = busyByRoot;
@@ -181,11 +211,61 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 		[runFileActionWithMsg, t],
 	);
 
+	/**
+	 * 带 busy 门的原始响应执行（需要读取响应字段的动作用：如 undoCommit 回传 commitMessage）。
+	 * 成功返回原始响应，失败/被门拦截返回 null（失败提示与状态刷新已由内部完成）。
+	 */
+	const executeForResult = useCallback(
+		async (rootKey: string, action: string, fallback: string, ...args: unknown[]): Promise<GitRunResult | null> => {
+			if (!shell || !beginBusy(rootKey)) {
+				return null;
+			}
+			try {
+				const r = (await shell.invoke(action, ...args, rootKey)) as GitRunResult;
+				if (r?.isRepo === false) {
+					failWith(rootKey, r, t('app.scmNotARepo'));
+					return null;
+				}
+				if (r?.ok !== true) {
+					failWith(rootKey, r, fallback);
+					return null;
+				}
+				await refreshStatus(rootKey);
+				return r;
+			} catch (e) {
+				failWith(rootKey, { error: e instanceof Error ? e.message : String(e) }, fallback);
+				return null;
+			} finally {
+				endBusy(rootKey);
+			}
+		},
+		[shell, beginBusy, endBusy, failWith, refreshStatus, t],
+	);
+
+	/** 危险操作确认：执行挂起的 run（busy 语义由闭包内执行器承载），完成后清除挂起态 */
+	const confirmDanger = useCallback(async () => {
+		const danger = pendingDanger;
+		if (!danger) {
+			return;
+		}
+		try {
+			await danger.run();
+		} finally {
+			setPendingDanger(null);
+		}
+	}, [pendingDanger]);
+
+	/** 危险操作取消：丢弃挂起态（不执行） */
+	const cancelDanger = useCallback(() => setPendingDanger(null), []);
+
 	/** 单文件暂存 */
 	const stageFile = useCallback((rootKey: string, rel: string) => runFileAction(rootKey, 'git:stageFile', rel), [runFileAction]);
 
 	/** 单文件取消暂存 */
 	const unstage = useCallback((rootKey: string, rel: string) => runFileAction(rootKey, 'git:unstage', rel), [runFileAction]);
+
+	/** 取消暂存全部（git:unstage 空路径 = 整仓 reset HEAD，与主组 unstageAll 同语义） */
+	const unstageAll = useCallback((rootKey: string) => runFileAction(rootKey, 'git:unstage', ''), [runFileAction]);
 
 	/** 批量暂存（多选）：单次 busy 内顺序执行，避免 N 次并发 IPC 与 busy 门失效 */
 	const stageFiles = useCallback(
@@ -340,6 +420,61 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 	const fetchRef = useCallback((rootKey: string) => runFileAction(rootKey, 'git:fetch'), [runFileAction]);
 	const stashRef = useCallback((rootKey: string) => runFileAction(rootKey, 'git:stash', ''), [runFileAction]);
 
+	/** stash 列表（只读查询，不占 busy；index 为 pop/drop 所需序号） */
+	const stashList = useCallback(
+		async (rootKey: string): Promise<GitRunResult & { items?: Array<{ index: number; ref: string; date: string; message: string }> } | null> => {
+			if (!shell) {
+				return null;
+			}
+			try {
+				const r = (await shell.invoke('git:stashList', rootKey)) as GitRunResult & {
+					items?: Array<{ index: number; ref: string; date: string; message: string }>;
+				};
+				return r ?? null;
+			} catch {
+				return null;
+			}
+		},
+		[shell]
+	);
+
+	/** 弹出指定 stash（rootKey 透传多根通道） */
+	const stashPop = useCallback((rootKey: string, index: number) => runFileAction(rootKey, 'git:stashPop', index), [runFileAction]);
+
+	/** 丢弃指定 stash（危险操作：先挂起确认，label 供确认文案展示） */
+	const stashDrop = useCallback(
+		(rootKey: string, index: number, label?: string) =>
+			setPendingDanger({
+				rootKey,
+				title: t('scm.stashDropConfirmTitle'),
+				body: t('scm.stashDropConfirmBody', { message: label ?? `@{${index}}` }),
+				run: () => runFileActionWithMsg(rootKey, 'git:stashDrop', t('app.commitGenericError'), index),
+			}),
+		[t, runFileActionWithMsg]
+	);
+
+	/**
+	 * 撤销上次提交（危险操作：先挂起确认）。
+	 * info 确认执行成功后经 onUndone 回传被撤销提交信息（空串表示后端未带回，前端跳过回填）。
+	 */
+	const undoCommit = useCallback(
+		(rootKey: string, onUndone?: (commitMessage: string) => void) =>
+			setPendingDanger({
+				rootKey,
+				title: t('scm.undoCommitConfirmTitle'),
+				body: t('scm.undoCommitConfirmBody'),
+				run: async () => {
+					const r = await executeForResult(rootKey, 'git:undoCommit', t('app.commitGenericError'));
+					const payload = r as (GitRunResult & { commitMessage?: string }) | null;
+					const msg = payload && typeof payload.commitMessage === 'string' ? payload.commitMessage : '';
+					if (msg.trim()) {
+						onUndone?.(msg);
+					}
+				},
+			}),
+		[t, executeForResult]
+	);
+
 	/** 同步更改（pull → push，同源码管理视图 sync 语义；任一步失败即中断并提示） */
 	const sync = useCallback(
 		async (rootKey: string): Promise<boolean> => {
@@ -411,5 +546,31 @@ export function useReferenceGitActions(params: UseReferenceGitActionsParams): Us
 		[shell]
 	);
 
-	return { busyByRoot, abort, stageAll, stageFile, unstage, stageFiles, unstageFiles, discardFile, discardFolder, commit, push, sync, pull, fetch: fetchRef, stash: stashRef, listBranches, checkoutBranch };
+	return {
+		busyByRoot,
+		pendingDanger,
+		confirmDanger,
+		cancelDanger,
+		abort,
+		stageAll,
+		unstageAll,
+		stageFile,
+		unstage,
+		stageFiles,
+		unstageFiles,
+		discardFile,
+		discardFolder,
+		commit,
+		push,
+		sync,
+		pull,
+		fetch: fetchRef,
+		stash: stashRef,
+		stashList,
+		stashPop,
+		stashDrop,
+		undoCommit,
+		listBranches,
+		checkoutBranch,
+	};
 }

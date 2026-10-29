@@ -4333,6 +4333,13 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   padding-bottom: 50px;
 }
 
+/* 末轮聚焦补高平滑收尾：轮次完成后补高归零时过渡收缩，
+   配合消息区贴底跟随形成「审阅改动条上浮贴到内容」的收尾动画，
+   避免补高瞬时消失导致的内容跳变；非补高 md 根节点无动态 padding-bottom，不受影响 */
+.ref-messages-track .ref-md-root {
+  transition: padding-bottom 0.6s var(--void-ease-out-expo);
+}
+
 .ref-messages-tail-spacer {
   width: 100%;
   flex-shrink: 0;

@@ -1733,12 +1733,13 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			}
 			const convoKey = conversationRenderKey;
 			const { isLast, agentOrPlanStreaming, liveThoughtMeta } = computeAssistantRuntime(i);
-			// info 末轮聚焦填充仅对未终结的轮次生效：失败/中止轮已结束，
-			// info 若继续填充会把气泡撑到视口底部，重试入口上方出现大片空白
+			// info 末轮聚焦填充仅对进行中的轮次生效：轮次已结束（完成/失败/中止）就归零，
+			// info 否则补高把内容撑到视口底部，审阅改动条与回复内容之间出现大片空白
 			const assistantTurnFocusFillPx =
 				m.role === 'assistant' &&
 				i === lastAssistantMessageIndex &&
 				i === displayMessages.length - 1 &&
+				awaitingReply &&
 				m.status !== 'failed' &&
 				m.status !== 'aborted'
 					? effectiveActiveTurnSpacerPx

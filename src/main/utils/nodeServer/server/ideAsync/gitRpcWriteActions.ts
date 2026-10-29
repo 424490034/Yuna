@@ -172,7 +172,14 @@ export async function undoCommit(ctx: GitActionContext): Promise<IdeGitRpcResp> 
 	if (!head.ok) {
 		return { ok: false, error: 'no-commit', message: readableError(head.stderr) };
 	}
-	return run(ctx, ['reset', '--soft', 'HEAD~1']);
+	// info reset 前捕获被撤销提交的完整信息（成功后随响应回传，供提交输入框回填）
+	const msg = await runGit(ctx.cwd, ['log', '-1', '--format=%B'], { rootKey: ctx.rootKey });
+	const reset = await run(ctx, ['reset', '--soft', 'HEAD~1']);
+	if (!reset.ok) {
+		return reset;
+	}
+	// info 读取失败不阻断撤销（commitMessage 空串时前端跳过回填）
+	return { ...reset, commitMessage: msg.ok ? msg.stdout.replace(/\s+$/, '') : '' };
 }
 
 /** 删除本地分支（force=true 用 -D，前端对未合并分支做二次确认后传入） */

@@ -1,6 +1,7 @@
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { voidShellDebugLog } from '../../utils/tabCloseDebug';
 import { useAppShellGitFiles } from '../shell/appShellContexts';
+import { useI18nOptional } from '../../i18n/I18nContext';
 
 export type MarkdownTabView = 'source' | 'preview';
 
@@ -57,6 +58,8 @@ type Props = {
 export function EditorTabBar({ tabs, activeTabId, onSelect, onClose }: Props) {
 	// info 主项目 tab 的 git 状态着色（与文件树徽标同源；参考项目 tab 不参与主项目状态表）
 	const { gitPathStatus } = useAppShellGitFiles();
+	// i18n（Provider 外回退英文原文，与 EditorTabItem 同款）
+	const i18n = useI18nOptional();
 	if (tabs.length === 0) {
 		return null;
 	}
@@ -110,7 +113,7 @@ export function EditorTabBar({ tabs, activeTabId, onSelect, onClose }: Props) {
 								<FileTypeIcon fileName={basename} isDirectory={false} />
 							</span>
 							<span className={`ref-tab-label${gitClass}`}>{label}</span>
-							{tab.dirty ? <span className="ref-tab-dot" aria-label="unsaved" /> : null}
+							{tab.dirty ? <span className="ref-tab-dot" aria-label={i18n?.t('editor.unsavedAria') ?? 'unsaved'} /> : null}
 						</div>
 						<button
 							type="button"

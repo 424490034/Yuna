@@ -633,7 +633,7 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				onClose={onCloseSlashHelp}
 			/>
 
-			{saveToastVisible ? <div key={saveToastKey} className="ref-save-toast">Saved ✓</div> : null}
+			{saveToastVisible ? <div key={saveToastKey} className="ref-save-toast">{t('editor.saveToast')}</div> : null}
 			{subAgentBgToast ? (
 			subAgentBgToast.threadId && subAgentBgToast.agentId && onSubAgentToastClick ? (
 				<button

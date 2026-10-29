@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useI18nOptional } from '../../../i18n/I18nContext';
+import { EXTERNAL_ROOT_KEY } from '../../../utils/workspaceFolders';
 import type { EditorTab } from '../EditorTabBar';
 
 /** 标签右键菜单动作 */
@@ -18,7 +19,9 @@ export type EditorTabContextAction = {
 		| 'splitLeft'
 		| 'splitUp'
 		| 'copyPath'
-		| 'keepOpen';
+		| 'keepOpen'
+		| 'addToChat'
+		| 'addToNewChat';
 	/** 展示文案 */
 	label: string;
 	/** 是否禁用 */
@@ -81,9 +84,16 @@ export function EditorTabContextMenu({ x, y, tab, onAction, onClose }: EditorTab
 			{ id: 'splitDown', label: label('editor.tabMenu.splitDown', 'Split Down') },
 			{ id: 'splitLeft', label: label('editor.tabMenu.splitLeft', 'Split Left') },
 			{ id: 'splitUp', label: label('editor.tabMenu.splitUp', 'Split Up') },
-			{ id: 'copyPath', label: label('editor.tabMenu.copyPath', 'Copy Path') },
-			...(tab.preview ? [{ id: 'keepOpen' as const, label: label('editor.tabMenu.keepOpen', 'Keep Open') }] : []),
-		];
+		{ id: 'copyPath', label: label('editor.tabMenu.copyPath', 'Copy Path') },
+		...(tab.preview ? [{ id: 'keepOpen' as const, label: label('editor.tabMenu.keepOpen', 'Keep Open') }] : []),
+		// info 资源管理器右键同款保留项置尾（外部/虚拟文档无归属根，不展示）
+		...(tab.filePath && tab.rootKey !== EXTERNAL_ROOT_KEY && !tab.virtualContent
+			? [
+					{ id: 'addToChat' as const, label: label('explorer.ctx.addToChat', 'Add File to Yuna Chat') },
+					{ id: 'addToNewChat' as const, label: label('explorer.ctx.addToNewChat', 'Add File to New Yuna Chat') },
+				]
+			: []),
+	];
 
 	return (
 		<div ref={rootRef} className="ref-editor-tab-context" role="menu" style={{ top: y, left: x }}>

@@ -279,7 +279,7 @@ import { useAcpCliMenu } from '../hooks/useAcpCliMenu';
 import { restoreAcpStreamSnapshot, setAcpVisibleThreadId, setAcpThreadBinding, removeAcpThreadBinding, markAcpSessionState, useAcpVisibleBound } from '../utils/acpStreamStore';
 import { useComposerInputHistory } from '../hooks/useComposerInputHistory';
 import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
-import { useWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../hooks/useWorkspaceExplorerActions';
+import { useWorkspaceExplorerActions, buildWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../hooks/useWorkspaceExplorerActions';
 import { useWorkspaceFileWatcher } from '../hooks/useWorkspaceFileWatcher';
 import type { ExplorerClipboardState, ExplorerFindScope } from '../explorer/types';
 import { resolveExplorerRevealTarget } from '../explorer/explorerRevealTarget';
@@ -7854,6 +7854,27 @@ function AppMainWorkspaceInner() {
           // 预览转正（keepEditor：tab 不再被后续预览替换）
           groupsApi.keepEditor(groupId, tabId);
           break;
+        case 'addToChat':
+        case 'addToNewChat': {
+          // info 资源管理器右键同款：文件引用写入 composer（新对话先建线程再写入），根按 tab 归属解析
+          const targetTab = openTabs.find((t2) => t2.id === tabId);
+          if (!targetTab?.filePath || targetTab.virtualContent || targetTab.rootKey === EXTERNAL_ROOT_KEY) {
+            break;
+          }
+          const tabActions =
+            targetTab.rootKey && targetTab.rootKey !== MAIN_ROOT_KEY
+              ? buildWorkspaceExplorerActions({ ...referenceActionDeps, rootKey: targetTab.rootKey })
+              : workspaceExplorerActions;
+          if (!tabActions) {
+            break;
+          }
+          if (action === 'addToNewChat') {
+            void tabActions.addToNewChat(targetTab.filePath, false);
+          } else {
+            tabActions.addToChat(targetTab.filePath, false);
+          }
+          break;
+        }
         case 'pin':
           groupsApi.pinTab(groupId, tabId);
           break;
@@ -7864,7 +7885,7 @@ function AppMainWorkspaceInner() {
           break;
       }
     },
-    [editorGroupsApi, onCloseTabInGroup, openTabs, closeTabsInGroupViaCloseChain, isTabDirty],
+    [editorGroupsApi, onCloseTabInGroup, openTabs, closeTabsInGroupViaCloseChain, isTabDirty, workspaceExplorerActions, referenceActionDeps],
   );
 
   /** 各组面板内容变更：按 alternativeVersionId 与保存基线比较同步 dirty（模型即缓冲，不写草稿）；焦点组同步全局缓冲（保存/Agent 链路消费单值） */
