@@ -345,9 +345,12 @@ export function createThinkingReplayGuard(endpointKey?: string): LanguageModelMi
       }
       // info 第 5 级补占位：能力位声明的严格兼容端点 + Anthropic wire + 思考开启时，
       // info 当前轮窗口内缺思考块的 assistant 轮补占位；闩锁激活时跳过（等价整体剥除）
+      // info Anthropic wire 按前缀匹配：SDK 实际 provider 值为 'anthropic.messages'，精确等值恒假致生产不触发；
+      // info openai 协议条目 provider 取 vendorId，现有配置形态中 anthropic vendor 固定绑定 anthropic-messages，无误命中
       if (
         !latchActive &&
-        model.provider === 'anthropic' &&
+        typeof model.provider === 'string' &&
+        model.provider.startsWith('anthropic') &&
         isAnthropicThinkingEnabled(params.providerOptions) &&
         resolveModelCapabilities(model.modelId, model.provider).requiresThinkingPresence === true
       ) {

@@ -580,6 +580,18 @@ describe('当前轮思考占位补齐（第 5 级：严格兼容端点要求当�
     });
   });
 
+  it('provider 为 SDK 实际值 anthropic.messages 时同样补占位（前缀匹配覆盖）', async () => {
+    const prompt = [userMsg('列出文件'), assistantText('好的，用工具查看')] as unknown as LanguageModelV3Prompt;
+    const next = await transform(prompt, makePadModel('deepseek-chat', 'anthropic.messages'));
+    const parts = reasoningPartsOf(next);
+    expect(parts).toHaveLength(1);
+    expect(parts[0]![0]).toEqual({
+      type: 'reasoning',
+      text: THINKING_PRESENCE_PLACEHOLDER,
+      providerOptions: { anthropic: { signature: '' } },
+    });
+  });
+
   it('补占位文本必须非空白（部分网关适配器会丢弃空文本思考块，占位即失效）', async () => {
     expect(THINKING_PRESENCE_PLACEHOLDER.trim().length).toBeGreaterThan(0);
     const prompt = [userMsg('go'), assistantText('done')] as unknown as LanguageModelV3Prompt;
