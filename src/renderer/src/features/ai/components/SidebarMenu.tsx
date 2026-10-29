@@ -208,7 +208,7 @@ export const SidebarMenu = ({ activeTab, onTabChange }: SidebarMenuProps) => {
         onOpenChange={setSettingsOpen}
         zIndex={1050}
         getPopupContainer={() => document.body}
-        overlayInnerStyle={{ padding: 0, background: 'transparent' }}
+        styles={{ container: { padding: 0, background: 'transparent' } }}
       >
         <MenuItem $active={settingsActive}>
           <MenuIcon $active={settingsActive}>

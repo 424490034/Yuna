@@ -11,7 +11,7 @@ export const OperatingFloorRoot: React.FC = () => {
   const { theme } = useUserThemeContext();
 
   return (
-    <YunaScope theme={theme}>
+    <YunaScope theme={theme} fullHeight>
       <YunaI18nProvider>
         <OperatingFloorContent theme={theme} />
       </YunaI18nProvider>

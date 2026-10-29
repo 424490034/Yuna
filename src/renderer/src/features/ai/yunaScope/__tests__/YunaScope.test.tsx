@@ -93,6 +93,24 @@ describe('YunaScope', () => {
     );
     expect(screen.getByText('面板子内容')).toBeInTheDocument();
   });
+
+  // fullHeight 可选属性：类型声明存在，开启后根类名/data 属性不丢失（撑满语义由样式层生效）
+  it('fullHeight 开启时根节点仍为 yuna-scope', () => {
+    const scopeSource = readFileSync(path.resolve(__dirname, '..', 'YunaScope.tsx'), 'utf8');
+    const typeSource = readFileSync(path.resolve(__dirname, '..', 'types.ts'), 'utf8');
+    expect(typeSource).toContain('fullHeight?: boolean');
+    expect(scopeSource).toContain('$fullHeight');
+
+    const { container } = render(
+      <YunaScope theme={Theme.Dark} fullHeight>
+        <span>面板撑满内容</span>
+      </YunaScope>,
+    );
+    const root = container.firstElementChild;
+    expect(root).toHaveClass('yuna-scope');
+    expect(root).toHaveAttribute('data-color-scheme', 'dark');
+    expect(screen.getByText('面板撑满内容')).toBeInTheDocument();
+  });
 });
 
 describe('YunaI18nProvider', () => {
