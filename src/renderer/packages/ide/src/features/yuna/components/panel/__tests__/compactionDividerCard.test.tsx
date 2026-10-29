@@ -1,8 +1,9 @@
 /**
  * 压缩救援分隔线（细线 + 徽标）渲染测试：
- * 分隔线条目渲染徽标与 token 文案；非分隔线条目不受影响（识别函数排除）。
+ * 分隔线条目渲染徽标与 token 文案；非分隔线条目不受影响（识别函数排除）；
+ * 窄面板（行宽 < 420px 断点）徽标降级为短文案并将 token 详情移入 title 提示。
  */
-import { fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import { I18nProvider } from '../../../i18n/I18nContext';
 import { CompactionDividerCard } from '../CompactionDividerCard';
 import { isCompactionDividerMeta } from '../compactionDividerView';
@@ -144,4 +145,106 @@ it('识别函数对空值返回假', () => {
 	expect(isCompactionDividerMeta(null)).toBe(false);
 	expect(isCompactionDividerMeta(undefined)).toBe(false);
 	expect(isCompactionDividerMeta('x')).toBe(false);
+});
+
+/** 可控 ResizeObserver 桩：记录实例并支持手动触发宽度回调（模拟容器宽度探测） */
+class MockResizeObserver {
+	/** 最近创建的实例（供测试触发量测回调） */
+	static latest: MockResizeObserver | null = null;
+	/** 组件注册的量测回调 */
+	private readonly callback: ResizeObserverCallback;
+	observe = jest.fn();
+	unobserve = jest.fn();
+	disconnect = jest.fn();
+	constructor(callback: ResizeObserverCallback) {
+		this.callback = callback;
+		MockResizeObserver.latest = this;
+	}
+	/** 手动触发一次宽度量测（模拟容器宽度变化） */
+	emit(width: number): void {
+		this.callback(
+			[{ contentRect: { width } } as unknown as ResizeObserverEntry],
+			this as unknown as ResizeObserver,
+		);
+	}
+}
+
+/** 以可控 ResizeObserver 渲染分隔线（返回量测桩与查询句柄） */
+function renderDividerWithObserver(meta: Record<string, unknown>, onExpand?: () => void) {
+	const utils = render(
+		<I18nProvider>
+			<CompactionDividerCard meta={meta} onExpand={onExpand} />
+		</I18nProvider>,
+	);
+	const observer = MockResizeObserver.latest;
+	if (!observer) {
+		throw new Error('组件未创建 ResizeObserver');
+	}
+	return { ...utils, observer };
+}
+
+describe('窄面板适配', () => {
+	/** 保留既有全局 ResizeObserver 桩，用后恢复保证其他用例零漂移 */
+	const originalResizeObserver = globalThis.ResizeObserver;
+
+	beforeEach(() => {
+		MockResizeObserver.latest = null;
+		globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+	});
+
+	afterEach(() => {
+		globalThis.ResizeObserver = originalResizeObserver;
+	});
+
+	/** 窄宽度徽标降级为「已压缩」，完整 token 详情移入 title 提示 */
+	it('窄宽度徽标降级并携带完整 title 提示', () => {
+		const meta = makeDivider();
+		const { container, observer } = renderDividerWithObserver(meta);
+		act(() => {
+			observer.emit(360);
+		});
+		const badge = container.querySelector<HTMLElement>('[data-role="compaction-divider-badge"]');
+		expect(badge?.textContent).toBe('已压缩');
+		expect(badge?.getAttribute('title')).toContain('100,000');
+		expect(badge?.getAttribute('title')).toContain('80,000');
+	});
+
+	/** 宽度恢复后徽标回到全量文案且 title 提示移除 */
+	it('宽度恢复后徽标回到全量文案', () => {
+		const meta = makeDivider();
+		const { container, observer } = renderDividerWithObserver(meta);
+		act(() => {
+			observer.emit(360);
+		});
+		act(() => {
+			observer.emit(720);
+		});
+		const badge = container.querySelector<HTMLElement>('[data-role="compaction-divider-badge"]');
+		expect(badge?.textContent).toContain('100,000');
+		expect(badge?.getAttribute('title')).toBeNull();
+	});
+
+	/** 窄态下查看压缩前入口仍可点击（三要素语义保持） */
+	it('窄态下入口按钮仍可触发 onExpand', () => {
+		const meta = makeDivider();
+		const onExpand = jest.fn();
+		const { container, observer } = renderDividerWithObserver(meta, onExpand);
+		act(() => {
+			observer.emit(360);
+		});
+		const link = container.querySelector<HTMLButtonElement>('[data-role="compaction-divider-expand"]');
+		fireEvent.click(link!);
+		expect(onExpand).toHaveBeenCalledTimes(1);
+	});
+
+	/** 宽度 0（不可量测，如 jsdom/隐藏容器）不误入窄态，保持全量文案 */
+	it('宽度 0 视为不可量测保持全量文案', () => {
+		const meta = makeDivider();
+		const { container, observer } = renderDividerWithObserver(meta);
+		act(() => {
+			observer.emit(0);
+		});
+		const badge = container.querySelector('[data-role="compaction-divider-badge"]');
+		expect(badge?.textContent).toContain('100,000');
+	});
 });

@@ -3,7 +3,7 @@
  * 消息流中 meta.compactionDivider 条目的展示组件；
  * showDivider 关闭整块隐藏；showSavings 关闭或 token 数值非结构化时徽标不含节省 token 数。
  */
-import { useCallback } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { useI18n } from '../../i18n/I18nContext';
 import { readCompactionDividerMeta } from './compactionDividerView';
@@ -30,6 +30,14 @@ function formatTokenCount(value: number | undefined): string {
 	return (value ?? 0).toLocaleString('en-US');
 }
 
+/** 窄面板断点（px）：行宽低于该值时徽标降级为短文案（全量徽标 ≈300px，加细线与入口后 ≈420px 起溢出） */
+const NARROW_BREAKPOINT_PX = 420;
+
+/** 窄态徽标短文案：取全量文案「·」前的主标记段（中英文案均以「 · 」衔接 token 段） */
+function deriveNarrowBadgeText(fullText: string): string {
+	return fullText.split('·')[0]?.trim() ?? fullText;
+}
+
 // info 细线容器（Q1：细线 + 徽标形态，弱化视觉不破版；颜色走 void 主题令牌）
 const DividerRow = styled.div`
 	display: flex;
@@ -48,9 +56,11 @@ const DividerLine = styled.span`
 	min-width: ${Spacing.LG};
 `;
 
-// info 徽标（压缩点标记：已压缩 · 前→后 token；主色淡底随主题令牌）
+// info 徽标（压缩点标记：已压缩 · 前→后 token；主色淡底随主题令牌；可收缩防撑破行）
 const DividerBadge = styled.span`
-	flex: none;
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 100%;
 	display: inline-flex;
 	align-items: center;
 	gap: ${Spacing.XS};
@@ -63,6 +73,13 @@ const DividerBadge = styled.span`
 	white-space: nowrap;
 `;
 
+// info 徽标文本（行宽不足时省略号截断，兜底保证分隔线不横向撑破）
+const BadgeText = styled.span`
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+`;
+
 // info 查看压缩前入口（链接形态按钮；请求进行中禁用防重复触发；键盘焦点描边随主题）
 const ExpandLink = styled.button`
 	flex: none;
@@ -72,6 +89,7 @@ const ExpandLink = styled.button`
 	color: var(--void-accent);
 	font-size: ${FontSize.XSmall};
 	cursor: pointer;
+	white-space: nowrap;
 	&:hover {
 		text-decoration: underline;
 	}
@@ -97,6 +115,30 @@ export function CompactionDividerCard({
 	const { t } = useI18n();
 	/** 分隔线结构化数据（非分隔线 meta 渲染 null，与非分隔线条目互不影响） */
 	const divider = readCompactionDividerMeta(meta);
+	/** 行宽量测目标（消息槽宽度即行宽，窄面板断点判定依据） */
+	const rowRef = useRef<HTMLDivElement | null>(null);
+	/** 实测行宽（px；未量测或不可量测时为 null，保持全量文案） */
+	const [rowWidth, setRowWidth] = useState<number | null>(null);
+
+	// 行宽探测（窄面板断点判定）：首帧同步量测 + ResizeObserver 跟随分栏拖拽；0 视为不可量测
+	useLayoutEffect(() => {
+		const el = rowRef.current;
+		if (!el) {
+			return;
+		}
+		const apply = (width: number) => {
+			if (width > 0) {
+				setRowWidth(width);
+			}
+		};
+		apply(el.getBoundingClientRect().width);
+		if (typeof ResizeObserver === 'undefined') {
+			return;
+		}
+		const observer = new ResizeObserver((entries) => apply(entries[0]?.contentRect.width ?? 0));
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, []);
 
 	/** 查看压缩前入口点击（回调存在才挂载） */
 	const handleExpand = useCallback(() => {
@@ -116,8 +158,8 @@ export function CompactionDividerCard({
 			? { before: divider.tokensBefore, after: divider.tokensAfter, freed: divider.freedTokens }
 			: null;
 
-	/** 徽标文案：节省可用时展示前→后 + 释放数（千分位）；否则仅展示前→后 token（AC5） */
-	const badgeText = savings
+	/** 徽标全量文案：节省可用时展示前→后 + 释放数（千分位）；否则仅展示前→后 token（AC5） */
+	const fullBadgeText = savings
 		? t('agent.compactionDivider.badgeSavings', {
 				before: savings.before.toLocaleString('en-US'),
 				after: savings.after.toLocaleString('en-US'),
@@ -128,9 +170,19 @@ export function CompactionDividerCard({
 				after: formatTokenCount(divider.tokensAfter),
 			});
 
+	/** 窄态判定：行宽实测值低于断点（未量测保持宽态全量文案） */
+	const isNarrow = rowWidth !== null && rowWidth < NARROW_BREAKPOINT_PX;
+	/** 徽标展示文案：窄态降级为短标记，token 详情经 title 提示保留 */
+	const badgeText = isNarrow ? deriveNarrowBadgeText(fullBadgeText) : fullBadgeText;
+
 	return (
-		<DividerRow data-role="compaction-divider" aria-label={t('agent.compactionDivider.ariaLabel')}>
-			<DividerBadge data-role="compaction-divider-badge">{badgeText}</DividerBadge>
+		<DividerRow ref={rowRef} data-role="compaction-divider" aria-label={t('agent.compactionDivider.ariaLabel')}>
+			<DividerBadge
+				data-role="compaction-divider-badge"
+				title={isNarrow ? fullBadgeText : undefined}
+			>
+				<BadgeText>{badgeText}</BadgeText>
+			</DividerBadge>
 			<DividerLine data-role="compaction-divider-line" aria-hidden />
 			{onExpand ? (
 				<ExpandLink
