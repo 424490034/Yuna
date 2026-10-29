@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
 	buildStaticAtMenuItems,
+	buildModelAtMenuItems,
 	filterAtMenuItems,
 	getAtMentionRange,
 	resolveAtMenuArrowNav,
+	isModelMentionInsertText,
 	type AtMenuViewLevel,
 	type AtMenuItem,
+	type ModelAtMenuSource,
 	knowledgeBasesToMenuItems,
 	knowledgeItemsToMenuItems,
 } from '../utils/composerAtMention';
@@ -79,6 +82,8 @@ export function useComposerAtMention(
 		computerEnabled?: boolean;
 		/** 外置浏览器引擎开关（开启时 @Browser 跳过内置浏览器查询，仅提示模型走外置浏览器） */
 		browserExternal?: boolean;
+		/** 模型与角色补全数据源（AH4；模型条目 + 辅助角色分配，缺省不提供模型分类） */
+		modelMenuSource?: ModelAtMenuSource;
 	}
 ) {
 	const atSlotRef = useRef<AtComposerSlot>('bottom');
@@ -175,6 +180,18 @@ export function useComposerAtMention(
 		[opts.currentThreadTitle, opts.workspaceOpen, opts.computerEnabled, opts.browserExternal]
 	);
 
+	// info 模型与角色菜单项（AH4）：两路数据源合并；数据源缺省时不产生项
+	const modelItems = useMemo(
+		() =>
+			opts.modelMenuSource
+				? buildModelAtMenuItems({
+						models: opts.modelMenuSource.models,
+						roleModels: opts.modelMenuSource.roleModels,
+					})
+				: [],
+		[opts.modelMenuSource]
+	);
+
 	// ── 文件搜索（按需 IPC，不依赖预加载的全量文件列表）──────────────────────
 	const [fileItems, setFileItems] = useState<AtMenuItem[]>([]);
 	const [atFileSearchLoading, setAtFileSearchLoading] = useState(false);
@@ -258,6 +275,12 @@ export function useComposerAtMention(
 		[staticItems, atQuery]
 	);
 
+	/** 模型与角色项按 query 过滤（AH4；与静态项同 filter 语义） */
+	const filteredModel = useMemo(
+		() => filterAtMenuItems(modelItems, atQuery),
+		[modelItems, atQuery]
+	);
+
 	/** 文件命中优先，静态项殿后；空 query 时按布局将置顶文件提前，且最多展示 3 个文件 */
 	const filtered = useMemo(() => {
 		// info 知识库子视图：库列表走前端过滤，文档列表由后端按关键词过滤
@@ -290,10 +313,10 @@ export function useComposerAtMention(
 			const pinnedIds = new Set(pinned.map((i) => i.id));
 			const rest = fileItems.filter((i) => !pinnedIds.has(i.id));
 			const files = [...pinned, ...rest].slice(0, 3);
-			return [...files, ...filteredStatic];
+			return [...files, ...filteredModel, ...filteredStatic];
 		}
-		return [...fileItems, ...filteredStatic];
-	}, [atKnowledgeView, kbItems, atQuery, fileItems, filteredStatic, opts.layoutMode, opts.editorPreviewFile, opts.gitChangedPaths]);
+		return [...fileItems, ...filteredModel, ...filteredStatic];
+	}, [atKnowledgeView, kbItems, atQuery, fileItems, filteredStatic, filteredModel, opts.layoutMode, opts.editorPreviewFile, opts.gitChangedPaths]);
 
 	const filteredRef = useRef(filtered);
 	const highlightRef = useRef(atHighlight);
@@ -491,6 +514,15 @@ export function useComposerAtMention(
 				const rootKey = sep > 0 ? rest.slice(0, sep) : undefined;
 				const rel = sep > 0 ? rest.slice(sep + 2) : rest;
 				applyFileChipFromAtMention(root, rel, newSegmentId(), h, undefined, rootKey);
+				closeAtMenu();
+				return;
+			}
+			// info 模型与角色提及（AH4）：插入 @model:<selector> 标记文本（主进程发送链归一化为授权标签）
+			if (item.id.startsWith('model:') || item.id.startsWith('role:')) {
+				const insert = isModelMentionInsertText(item.insertText)
+					? `${item.insertText} `
+					: `${item.insertText} `;
+				applyStaticMentionInsert(root, insert, h);
 				closeAtMenu();
 				return;
 			}

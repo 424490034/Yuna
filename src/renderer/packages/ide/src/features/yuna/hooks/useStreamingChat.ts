@@ -59,6 +59,7 @@ import {
   restoreAcpStreamSnapshot,
   setAcpTurnActive,
 } from '../utils/acpStreamStore';
+import { clearLoopRunState, setLoopRunState } from './loopRunStore';
 // info ACP prompt 直连 nodeServer（绑定线程发送分流；不走 shell.invoke ide-chat RPC）
 import { axiosInstance } from '../../../config/setupAxios';
 import { NodeIPCServerUrl } from '../../../consts/request';
@@ -1103,6 +1104,20 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 							? `已暂停${payload.activeHolds ? `（驻留 ${payload.activeHolds} 个任务）` : ''}`
 							: '已恢复';
 				rt.showTransientToast(payload.ok !== false, text);
+				return;
+			}
+			if (payload.type === 'loop_state') {
+				// info 循环运行态推送（AK5）：写入外部 store 驱动 composer 状态行；
+				// info status 缺省（停轮/结束）即清除，状态行零痕迹
+				if (payload.status === undefined) {
+					clearLoopRunState(payload.threadId);
+				} else {
+					setLoopRunState(payload.threadId, {
+						status: payload.status,
+						round: payload.round ?? 0,
+						maxRounds: payload.maxRounds ?? 0,
+					});
+				}
 				return;
 			}
 			if (payload.type === 'agent_ui_hint') {

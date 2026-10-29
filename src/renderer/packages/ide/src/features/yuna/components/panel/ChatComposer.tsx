@@ -1,6 +1,7 @@
 import {
 	type Dispatch,
 	type KeyboardEvent,
+	type ReactNode,
 	type RefObject,
 	type SetStateAction,
 	useContext,
@@ -33,6 +34,8 @@ type ComposerRef = RefObject<HTMLDivElement | null>;
 interface ChatComposerProps {
 	slot: ComposerAnchorSlot;
 	variant?: 'stacked' | 'editor-hero';
+	/** composer 上方附加条（循环状态行等；仅 bottom/hero 主槽位渲染，inline 编辑态不渲染） */
+	topSlot?: ReactNode;
 	segments: ComposerSegment[];
 	setSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
 	canSend: boolean;
@@ -90,6 +93,7 @@ interface ChatComposerProps {
 export function ChatComposer({
 	slot,
 	variant = 'stacked',
+	topSlot,
 	segments,
 	setSegments,
 	canSend,
@@ -350,6 +354,7 @@ export function ChatComposer({
 
 	return (
 		<div className="ref-composer-stack-with-branch">
+			{topSlot}
 			{capsule}
 			<ComposerGitBranchRow
 				ref={composerGitBranchAnchorRef}

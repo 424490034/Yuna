@@ -27,6 +27,8 @@ import type { CodeCli } from '../../../../../../../shared/types/codeCli';
 import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type CfgApprovalDecision } from './panel/CfgApprovalCard';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
+import { ComposerLoopStatusBar } from './panel/ComposerLoopStatusBar';
+import { useLoopRunStatus } from '../hooks/loopRunStore';
 import { AgentSessionPanel } from './panel/AgentSessionPanel';
 import { TeamRoleWorkflowPanel } from './panel/TeamRoleWorkflowPanel';
 import { ASIDE_EXPAND_EVENT } from './panel/AsyncJobAsideCard';
@@ -6237,6 +6239,14 @@ function AppMainWorkspaceInner() {
       computerEnabled: capabilitySettings.computerEnabled,
       // info 外置浏览器引擎下 @Browser 跳过内置浏览器查询，直接提示模型走外置浏览器
       browserExternal: capabilitySettings.browserEngine === 'external',
+      // info 模型与角色补全数据源（AH4）：设置快照模型条目 + 辅助角色模型分配两路合并
+      modelMenuSource: {
+        models: modelEntries.map((entry) => ({
+          id: entry.id,
+          displayName: entry.displayName,
+        })),
+        roleModels: roleModelSettings,
+      },
     },
   );
   /** 合并菜单分组标题（memo 化避免击穿 slashCommand 内部 memo 链） */
@@ -6798,9 +6808,26 @@ function AppMainWorkspaceInner() {
     composerSegments,
   ]);
 
+  // info 循环运行态订阅（AK5）：loop_state 推送写入外部 store，此处订阅当前线程驱动状态行
+  const loopRunStatus = useLoopRunStatus(currentId);
+  // info 循环停止请求进行中（按钮禁用防重复提交）
+  const [loopStopping, setLoopStopping] = useState(false);
+  /** 停止循环：发送 /loop stop（主进程命令），请求期间禁用按钮 */
+  const handleLoopStop = useCallback(() => {
+    if (loopStopping) {
+      return;
+    }
+    setLoopStopping(true);
+    void onSend('/loop stop').finally(() => setLoopStopping(false));
+  }, [loopStopping, onSend]);
+
   // 共享给 ChatComposer（send/abort/newThread/openFile 由 ComposerActionsContext 注入，避免对象整体因箭头函数重建）
   const sharedComposerProps = useMemo(
     () => ({
+      // info 循环运行状态行（AK5）：无循环时组件渲染 null 零痕迹
+      topSlot: (
+        <ComposerLoopStatusBar loop={loopRunStatus} onStop={handleLoopStop} stopping={loopStopping} />
+      ),
       composerRichHeroRef,
       composerRichBottomRef,
       composerRichInlineRef,
@@ -6841,6 +6868,10 @@ function AppMainWorkspaceInner() {
       pickingImages: pickingComposerImages,
     }),
     [
+      // info 状态行快照变化（轮次推进/出现/消失）需刷新 topSlot
+      loopRunStatus,
+      handleLoopStop,
+      loopStopping,
       composerRichHeroRef,
       composerRichBottomRef,
       composerRichInlineRef,

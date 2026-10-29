@@ -18,6 +18,7 @@ import {
 import { ChatMarkdown } from './ChatMarkdown';
 import { AsyncJobAsideCard } from './AsyncJobAsideCard';
 import { CompactionNoticeCard } from './CompactionNoticeCard';
+import { CompactionDividerCard } from './CompactionDividerCard';
 import { ChangeReviewBar } from './ChangeReviewBar';
 import { ChangeSummaryBar } from './ChangeSummaryBar';
 import {
@@ -81,6 +82,7 @@ import {
 	useAppShellChromeCore,
 	useAppShellGitFiles,
 	useAppShellGitMeta,
+	useAppShellSettings,
 } from '../shell/appShellContexts';
 import { userMessageToSegments, type ComposerLineRange, type ComposerSegment } from '../../utils/composerSegments';
 import { partsToSegments, type UserMessagePart } from '../../utils/messageParts';
@@ -445,6 +447,12 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const streamingThinking = useStreamingThinking();
 	// 订阅 thinkingTick：仅用于 thinking 阶段每秒刷新耗时显示（订阅成立即可，不需要读值）
 	useThinkingTick();
+	// info 压缩展示开关（AC5）：settings 缺失时按缺省开渲染（分隔线与节省徽标可见）
+	const { agentCustomization: dividerAgentCustomization } = useAppShellSettings();
+	const compactionDisplay = useMemo(
+		() => dividerAgentCustomization.compactionDisplay ?? { showDivider: true, showSavings: true },
+		[dividerAgentCustomization.compactionDisplay]
+	);
 	const chatVisiblePersistedMessages = useMemo(
 		() => filterDuplicateSubAgentReplies(persistedMessages, agentSession?.agentsById),
 		[persistedMessages, agentSession?.agentsById]
@@ -1767,6 +1775,18 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					return (
 						<div className="ref-msg-slot ref-msg-slot--user">
 							<CompactionNoticeCard meta={m.meta.compaction} content={m.content} />
+						</div>
+					);
+				}
+				// info 压缩救援分隔线（细线+徽标；与压缩卡互斥，Q1 形态；按设置开关渲染）
+				if (m.meta?.compactionDivider) {
+					return (
+						<div className="ref-msg-slot ref-msg-slot--user">
+							<CompactionDividerCard
+								meta={m.meta}
+								showDivider={compactionDisplay.showDivider !== false}
+								showSavings={compactionDisplay.showSavings !== false}
+							/>
 						</div>
 					);
 				}

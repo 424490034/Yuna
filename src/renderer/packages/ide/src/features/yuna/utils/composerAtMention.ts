@@ -1,4 +1,12 @@
-export type AtMenuIcon = 'branch' | 'browser' | 'folder' | 'chat' | 'file' | 'book' | 'computer';
+export type AtMenuIcon =
+	| 'branch'
+	| 'browser'
+	| 'folder'
+	| 'chat'
+	| 'file'
+	| 'book'
+	| 'computer'
+	| 'model';
 
 export type AtMenuItem = {
 	id: string;
@@ -8,6 +16,8 @@ export type AtMenuItem = {
 	icon: AtMenuIcon;
 	/** 行尾展开箭头（知识库行 → 进入该库文档列表） */
 	submenu?: boolean;
+	/** 分类徽标（模型与角色分类行尾标注；缺省无） */
+	category?: 'model' | 'role';
 };
 
 /** 光标是否在 `@查询词` 片段内（从光标向前找最近的 @，中间无空白） */
@@ -315,4 +325,69 @@ export function knowledgeItemsToMenuItems(
 		insertText: `@${it.name}`,
 		icon: 'file' as const,
 	}));
+}
+
+/** 可提及模型条目最小形状（与设置快照 models.entries 结构兼容） */
+export type ModelMentionCandidate = {
+	/** 模型条目 id（提及选择器） */
+	id: string;
+	/** 展示名（缺省回退条目 id） */
+	displayName?: string;
+};
+
+/** 辅助角色模型配置最小形状（key 为角色名，value 为模型条目 id；空/缺省=未配置） */
+export type RoleModelAssignments = Record<string, string | undefined>;
+
+/** 模型与角色补全数据源（两路合并入口） */
+export type ModelAtMenuSource = {
+	/** 模型条目清单（设置快照 models.entries） */
+	models: readonly ModelMentionCandidate[];
+	/** 辅助角色模型分配（roleModels：title/memory/summary/commit/advisor/judge 等） */
+	roleModels: RoleModelAssignments;
+};
+
+/** 判定插入文本是否为模型提及标记（@model: 前缀；供选中分流与非模型 @ 不误判） */
+export function isModelMentionInsertText(text: string): boolean {
+	return text.startsWith('@model:');
+}
+
+/**
+ * 模型与角色 @ 菜单项构建（AH4）：
+ * 模型条目 + 辅助角色两路合并为 @model:<selector> 标记项；
+ * 选择器去重（模型优先，角色指向已出现模型时跳过）；空数据源返回空数组。
+ */
+export function buildModelAtMenuItems(source: ModelAtMenuSource): AtMenuItem[] {
+	const items: AtMenuItem[] = [];
+	const seenSelectors = new Set<string>();
+	for (const model of source.models) {
+		const id = model.id.trim();
+		if (!id || seenSelectors.has(id)) {
+			continue;
+		}
+		seenSelectors.add(id);
+		items.push({
+			id: `model:${id}`,
+			label: model.displayName?.trim() || id,
+			subtitle: `@model:${id}`,
+			insertText: `@model:${id}`,
+			icon: 'model',
+			category: 'model',
+		});
+	}
+	for (const [role, selector] of Object.entries(source.roleModels)) {
+		const target = (selector ?? '').trim();
+		if (!target || seenSelectors.has(target)) {
+			continue;
+		}
+		seenSelectors.add(target);
+		items.push({
+			id: `role:${role}`,
+			label: role,
+			subtitle: `@model:${target}`,
+			insertText: `@model:${target}`,
+			icon: 'model',
+			category: 'role',
+		});
+	}
+	return items;
 }
