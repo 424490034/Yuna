@@ -1,4 +1,4 @@
-/** English UI copy */
+﻿/** English UI copy */
 export const messagesEn: Record<string, string> = {
   'common.truncatedSuffix': '\n… (truncated)',
   'common.soon': 'Soon',
@@ -1609,6 +1609,7 @@ export const messagesEn: Record<string, string> = {
   'extensions.sync.none': 'No importable extension found in that directory',
   'extensions.sync.reason.not-extension-dir': 'not an extension directory',
   'extensions.sync.reason.invalid-manifest': 'invalid manifest',
+  'extensions.sync.reason.not-language-extension': 'not a language extension (themes/UI add-ons are unusable here)',
   'extensions.sync.reason.engine-incompatible': 'engine not compatible',
   'extensions.sync.reason.already-installed': 'already installed',
   'extensions.sync.failedItem': 'Import failed: {{error}}',

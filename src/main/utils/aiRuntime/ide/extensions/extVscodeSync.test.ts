@@ -10,6 +10,7 @@ import {
 	HOST_VSCODE_ENGINE_VERSION,
 	defaultVscodeExtensionsDir,
 	isEngineCompatible,
+	isLanguageExtension,
 	scanVscodeExtensions,
 	syncExtensionsFromVscode,
 } from './extVscodeSync';
@@ -26,9 +27,16 @@ async function writeVscodeExtension(
 	return dir;
 }
 
-/** 合法扩展清单（可覆写字段） */
+/** 合法扩展清单（可覆写字段；默认归入语言类分类，避免被语言类过滤拦截） */
 function manifestOf(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-	return { publisher: 'demo', name: 'ext', version: '1.2.3', engines: { vscode: '^1.60.0' }, ...overrides };
+	return {
+		publisher: 'demo',
+		name: 'ext',
+		version: '1.2.3',
+		engines: { vscode: '^1.60.0' },
+		categories: ['Programming Languages'],
+		...overrides,
+	};
 }
 
 /** 路径是否存在 */
@@ -147,11 +155,85 @@ describe('scanVscodeExtensions', () => {
 		expect(items[0]).toMatchObject({ id: 'demo.ext', importable: false, reason: 'engine-incompatible' });
 	});
 
+	it('主题等非语言类分类标记为 not-language-extension', async () => {
+		await writeVscodeExtension(vscodeDir, 'demo.theme-1.0.0', manifestOf({ name: 'theme', categories: ['Themes'] }));
+		await writeVscodeExtension(vscodeDir, 'demo.keymap-1.0.0', manifestOf({ name: 'keymap', categories: ['Keymaps'] }));
+		const items = await scanVscodeExtensions(vscodeDir, '1.138.0');
+		expect(items.map((item) => item.reason)).toEqual(['not-language-extension', 'not-language-extension']);
+	});
+
+	it('语言类分类（Linters / Programming Languages）可导入', async () => {
+		await writeVscodeExtension(vscodeDir, 'dbaeumer.eslint-3.0.0', manifestOf({ name: 'eslint', categories: ['Linters'] }));
+		await writeVscodeExtension(vscodeDir, 'ms-vscode.java-1.0.0', manifestOf({ name: 'java', categories: ['Programming Languages'] }));
+		const items = await scanVscodeExtensions(vscodeDir, '1.138.0');
+		expect(items.every((item) => item.importable)).toBe(true);
+	});
+
+	it('未声明分类但声明 languages 贡献点时按语言类放行', async () => {
+		await writeVscodeExtension(
+			vscodeDir,
+			'demo.lang-1.0.0',
+			manifestOf({ name: 'lang', categories: undefined, contributes: { languages: [{ id: 'demo-lang' }] } })
+		);
+		const items = await scanVscodeExtensions(vscodeDir, '1.138.0');
+		expect(items[0]).toMatchObject({ id: 'demo.lang', importable: true, reason: null });
+	});
+
+	it('未声明分类且无语言贡献点时标记为 not-language-extension', async () => {
+		await writeVscodeExtension(vscodeDir, 'demo.misc-1.0.0', manifestOf({ name: 'misc', categories: undefined }));
+		const items = await scanVscodeExtensions(vscodeDir, '1.138.0');
+		expect(items[0]).toMatchObject({ id: 'demo.misc', importable: false, reason: 'not-language-extension' });
+	});
+
+	it('非语言类扩展在同步时计入 skipped 且不落盘', async () => {
+		await writeVscodeExtension(vscodeDir, 'demo.theme-1.0.0', manifestOf({ name: 'theme', categories: ['Themes'] }));
+		const result = await syncExtensionsFromVscode({ sourceDir: vscodeDir, userDataDir });
+		expect(result.imported).toEqual([]);
+		expect(result.skipped[0]).toMatchObject({ id: 'demo.theme', reason: 'not-language-extension' });
+		expect(await exists(extensionVersionDirUnder(userDataDir, 'demo.theme', '1.0.0'))).toBe(false);
+	});
+
 	it('目录本身即扩展目录时视作单条候选（用户误选到具体扩展目录）', async () => {
 		const single = await writeVscodeExtension(workDir, 'demo.ext-1.2.3', manifestOf());
 		const items = await scanVscodeExtensions(single, '1.138.0');
 		expect(items).toHaveLength(1);
 		expect(items[0]).toMatchObject({ id: 'demo.ext', importable: true });
+	});
+});
+
+describe('isLanguageExtension', () => {
+	it('命中语言类官方分类时为真', () => {
+		expect(isLanguageExtension({ categories: ['Programming Languages'] })).toBe(true);
+		expect(isLanguageExtension({ categories: ['Linters'] })).toBe(true);
+		expect(isLanguageExtension({ categories: ['Formatters'] })).toBe(true);
+		expect(isLanguageExtension({ categories: ['Snippets'] })).toBe(true);
+		expect(isLanguageExtension({ categories: ['Debuggers'] })).toBe(true);
+		expect(isLanguageExtension({ categories: ['Testing'] })).toBe(true);
+	});
+
+	it('功能性分类（主题/组件类）为假', () => {
+		expect(isLanguageExtension({ categories: ['Themes'] })).toBe(false);
+		expect(isLanguageExtension({ categories: ['Keymaps'] })).toBe(false);
+		expect(isLanguageExtension({ categories: ['Extension Packs'] })).toBe(false);
+		expect(isLanguageExtension({ categories: ['Other'] })).toBe(false);
+	});
+
+	it('大小写与空白不敏感', () => {
+		expect(isLanguageExtension({ categories: [' programming languages ']})).toBe(true);
+	});
+
+	it('无分类但声明语言贡献点时为真', () => {
+		expect(isLanguageExtension({ contributes: { languages: [{ id: 'x' }] } })).toBe(true);
+		expect(isLanguageExtension({ contributes: { grammars: [{ language: 'x' }] } })).toBe(true);
+	});
+
+	it('无分类且贡献点为空数组时为假', () => {
+		expect(isLanguageExtension({ contributes: { languages: [], grammars: [] } })).toBe(false);
+	});
+
+	it('非对象入参为假', () => {
+		expect(isLanguageExtension(null)).toBe(false);
+		expect(isLanguageExtension('x')).toBe(false);
 	});
 });
 

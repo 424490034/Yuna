@@ -5,6 +5,9 @@
  * 只做「扫描候选 → 逐条判定 → 复制到托管根 → 登记注册表（source: 'vscode-sync'）」。
  *
  * 判定口径（用户已确认：跳过的一律如实列出原因，不静默丢弃）：
+ * - 只同步「语言类」扩展：VS Code 官方分类（Programming Languages / Linters / Formatters /
+ *   Snippets / Debuggers / Testing）命中其一，或未声明分类但声明了语言贡献点（languages / grammars）；
+ *   主题、组件等功能性扩展加载后宿主也用不了，跳过并如实列出原因；
  * - 已在注册表中的同 id 跳过：不覆盖用户在 Yuna 里已装/已停用的版本；
  * - `engines.vscode` 高于宿主支持的 VS Code 版本时跳过；
  * - 清单缺失/非法、或 id/版本不能安全用作目录名时跳过（防目录穿越）。
@@ -55,6 +58,8 @@ export type ExtVscodeSkipReason =
 	| 'not-extension-dir'
 	/** 清单存在但字段非法 / id 与版本不能安全落盘 */
 	| 'invalid-manifest'
+	/** 非语言类扩展（主题、组件等功能性扩展） */
+	| 'not-language-extension'
 	/** 引擎要求高于宿主支持版本 */
 	| 'engine-incompatible'
 	/** 注册表内已存在同 id 扩展 */
@@ -217,6 +222,55 @@ async function readEngineRequirement(manifestPath: string): Promise<string | nul
 	}
 }
 
+/** 语言类白名单：VS Code 官方分类（小写比对），语言/诊断/格式化/片段/调试/测试 */
+const LANGUAGE_CATEGORIES = new Set([
+	'programming languages',
+	'linters',
+	'formatters',
+	'snippets',
+	'debuggers',
+	'testing',
+]);
+
+/** 判定清单是否声明了语言贡献点（languages 或 grammars，数组且非空） */
+function declaresLanguageContribution(manifest: Record<string, unknown>): boolean {
+	const contributes = manifest.contributes;
+	if (!isRecord(contributes)) {
+		return false;
+	}
+	const hasItems = (key: string): boolean => {
+		const value = contributes[key];
+		return Array.isArray(value) && value.length > 0;
+	};
+	return hasItems('languages') || hasItems('grammars');
+}
+
+/**
+ * 判定扩展是否为「语言类」。
+ *
+ * 以 VS Code 官方分类为准（小写比对）；未声明分类时按语言贡献点兜底，
+ * 避免漏掉打了贡献点却没打分类的语言扩展。
+ */
+export function isLanguageExtension(manifest: unknown): boolean {
+	if (!isRecord(manifest)) {
+		return false;
+	}
+	const categories = manifest.categories;
+	if (Array.isArray(categories)) {
+		return categories.some((category) => typeof category === 'string' && LANGUAGE_CATEGORIES.has(category.trim().toLowerCase()));
+	}
+	return declaresLanguageContribution(manifest);
+}
+
+/** 读取清单并判定是否语言类（清单不可读时返回 null，由调用方按原有口径处理） */
+async function readManifestLanguageFlag(manifestPath: string): Promise<boolean | null> {
+	try {
+		return isLanguageExtension(JSON.parse(await fsp.readFile(manifestPath, 'utf-8')));
+	} catch {
+		return null;
+	}
+}
+
 /** 组装一条候选（清单非法时只保留目录信息） */
 function candidateOf(params: {
 	dir: string;
@@ -242,7 +296,7 @@ async function isExtensionDir(dir: string): Promise<boolean> {
 	return pathExists(path.join(dir, 'package.json'));
 }
 
-/** 描述单个候选目录：清单身份 → 目录名安全 → 引擎兼容 */
+/** 描述单个候选目录：清单身份 → 目录名安全 → 语言类判定 → 引擎兼容 */
 async function describeCandidate(
 	dir: string,
 	directoryName: string,
@@ -262,6 +316,11 @@ async function describeCandidate(
 	const engine = await readEngineRequirement(manifestPath);
 	if (!isSafePathSegment(identity.id) || !isSafePathSegment(identity.version)) {
 		return candidateOf({ dir, directoryName, id: identity.id, version: identity.version, engine, reason: 'invalid-manifest' });
+	}
+	// info 语言类过滤：主题、组件等功能性扩展宿主用不了，扫描与同步共用同一判定
+	const isLanguage = await readManifestLanguageFlag(manifestPath);
+	if (isLanguage === false) {
+		return candidateOf({ dir, directoryName, id: identity.id, version: identity.version, engine, reason: 'not-language-extension' });
 	}
 	if (!isEngineCompatible(engine, supportedEngine)) {
 		return candidateOf({ dir, directoryName, id: identity.id, version: identity.version, engine, reason: 'engine-incompatible' });

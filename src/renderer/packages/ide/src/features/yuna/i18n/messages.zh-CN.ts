@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 简体中文文案（国内软件常用说法）
  */
 export const messagesZhCN: Record<string, string> = {
@@ -1577,6 +1577,7 @@ export const messagesZhCN: Record<string, string> = {
   'extensions.sync.none': '该目录下没有可导入的扩展',
   'extensions.sync.reason.not-extension-dir': '不是扩展目录',
   'extensions.sync.reason.invalid-manifest': '扩展清单非法',
+  'extensions.sync.reason.not-language-extension': '非语言类扩展（主题/组件等，加载也无法使用）',
   'extensions.sync.reason.engine-incompatible': '引擎版本不兼容',
   'extensions.sync.reason.already-installed': '已安装',
   'extensions.sync.failedItem': '导入失败：{{error}}',
