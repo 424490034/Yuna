@@ -2,7 +2,7 @@
  * 图片预算测试共用构造器 — providerImageBudgetCore / providerImageCountBudgetCore 单测共享
  * 提供图片块/文本块/工具结果块构造与消息级图片计数、字节统计工具。
  */
-import type { ImageBudgetMessageLike } from '../providerImageBudgetClampCore';
+import type { ImageBudgetMessageLike } from '../../providerImageBudgetClampCore';
 
 /** 构造 data URL 形态图片块（base64 载荷 size 字节） */
 export function imagePart(size: number): Record<string, unknown> {

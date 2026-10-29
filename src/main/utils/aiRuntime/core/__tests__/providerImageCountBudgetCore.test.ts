@@ -21,7 +21,7 @@ import {
   toolResultPart,
   totalImageBytes,
   totalImageCount,
-} from './providerImageBudgetTestUtils';
+} from './helpers/providerImageBudgetTestUtils';
 
 /** anthropic 官方端点地址 */
 const OFFICIAL_ANTHROPIC = 'https://api.anthropic.com/v1';
