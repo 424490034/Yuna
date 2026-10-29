@@ -596,13 +596,14 @@ const invokeIdeUpdateRpc = async (
   });
 };
 
-/** 平台环境下走真实设置域扩展 RPC 的通道集合（模型发现/bot 工具/项目 agent 配置/渠道桥接/提示词目录） */
+/** 平台环境下走真实设置域扩展 RPC 的通道集合（模型发现/bot 工具/项目 agent 配置/渠道桥接/可绑定 Agent/提示词目录） */
 const IDE_SETTINGS_ACTIONS_RPC_CHANNELS = new Set<string>([
   'settings:discoverProviderModels',
   'settings:testBotConnection',
   'settings:importBotSkillFolder',
   'settings:syncBotChannels',
   'settings:botChannelStatus',
+  'settings:listBotAgents',
   'workspaceAgent:get',
   'workspaceAgent:set',
   'workspaceAgent:resetYunaDir',
