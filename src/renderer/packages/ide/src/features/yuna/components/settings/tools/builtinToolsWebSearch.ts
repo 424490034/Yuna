@@ -4,11 +4,18 @@ import {
   mergeProviderPresets,
   WEB_SEARCH_PROVIDER_PRESETS,
 } from '../../../../../../../../../shared/websearch/providerPresets';
-import type { WebSearchProviderConfig } from '../../../apis/builtinTools';
+import type { WebSearchProviderConfig, WebSearchStoreConfig } from '../../../apis/builtinTools';
 import type { BuiltinConfigField } from './builtinTools.types';
 
 // info 搜索源 provider 行（并集结果，补全预设后字段完整）
 export type WebSearchProviderRow = WebSearchProviderConfig;
+
+// info 默认配置骨架（库内整份缺失时用于保存）
+const DEFAULT_WEB_SEARCH_SKELETON: Omit<WebSearchStoreConfig, 'providers'> = {
+  enabled: true,
+  defaultSearchProvider: 'jina',
+  defaultFetchProvider: 'jina-reader',
+};
 
 // info 构建面板字段清单（预设在前，库中额外项在后）
 export function buildWebSearchFields(
@@ -55,4 +62,18 @@ export function applyWebSearchValues(
 // info 按预设取默认接口地址（库中额外项无预设时返回空串）
 function defaultBaseUrlFor(providerId: string): string {
   return WEB_SEARCH_PROVIDER_PRESETS.find((preset) => preset.id === providerId)?.defaultBaseUrl ?? '';
+}
+
+// info 将抽屉表单值合并为完整搜索配置（缺 providers 甚至整份缺失时均可保存）
+export function mergeWebSearchStoreConfig(
+  base: WebSearchStoreConfig | undefined,
+  values: Record<string, unknown>,
+): WebSearchStoreConfig {
+  const providers = Array.isArray(base?.providers) ? base.providers : [];
+  return {
+    enabled: typeof base?.enabled === 'boolean' ? base.enabled : DEFAULT_WEB_SEARCH_SKELETON.enabled,
+    defaultSearchProvider: base?.defaultSearchProvider ?? DEFAULT_WEB_SEARCH_SKELETON.defaultSearchProvider,
+    defaultFetchProvider: base?.defaultFetchProvider ?? DEFAULT_WEB_SEARCH_SKELETON.defaultFetchProvider,
+    providers: applyWebSearchValues(providers, values),
+  };
 }

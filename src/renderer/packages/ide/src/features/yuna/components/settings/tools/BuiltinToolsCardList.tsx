@@ -80,7 +80,7 @@ export function BuiltinToolsCardList(props: BuiltinToolsCardListProps) {
               const providerId = field.key.split('.')[1];
               const providerName =
                 field.labelOverride ??
-                webSearch?.providers.find((provider) => provider.id === providerId)?.name ??
+                (webSearch?.providers ?? []).find((provider) => provider.id === providerId)?.name ??
                 providerId;
               return (
                 <BodyField key={field.key}>

@@ -85,10 +85,16 @@ async function loadStoreConfig(): Promise<WebSearchStoreConfig | undefined> {
  */
 export function storeConfigToOverrides(config: WebSearchStoreConfig | undefined): WebSearchProviderOverrides {
   const overrides: WebSearchProviderOverrides = {};
-  if (!config) {
+  // 库内配置可能为历史空对象或缺失 providers，非数组时直接返回空覆盖
+  const providers = config?.providers;
+  if (!Array.isArray(providers)) {
     return overrides;
   }
-  for (const provider of config.providers) {
+  for (const provider of providers) {
+    // 跳过结构异常的 provider 行，避免污染覆盖集合
+    if (!provider || typeof provider.id !== 'string') {
+      continue;
+    }
     if (!PROVIDER_IDS.has(provider.id)) {
       continue;
     }

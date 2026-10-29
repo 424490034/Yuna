@@ -8,6 +8,7 @@ import React from 'react';
 import { message } from 'antd';
 import { MessageChannel as NodeMessageChannel } from 'worker_threads';
 import { I18nProvider } from '../../../../i18n';
+import type { WebSearchStoreConfig } from '../../../../apis/builtinTools';
 import { BuiltinToolsPanel } from '../BuiltinToolsPanel';
 
 // info MessageChannel polyfill（jsdom 未提供，antd 调度依赖）
@@ -29,20 +30,19 @@ const MOCK_SETTINGS = {
   },
 };
 
-// info 网页搜索配置替身（jina 已配置 key、tavily 未配置）
-const MOCK_WEB_SEARCH = {
-  data: {
-    data: {
-      enabled: true,
-      defaultSearchProvider: 'jina',
-      defaultFetchProvider: 'jina-reader',
-      providers: [
-        { id: 'jina', name: 'Jina AI', type: 'search', apiKey: 'jina-key', baseUrl: 'https://s.jina.ai', enabled: true },
-        { id: 'tavily', name: 'Tavily', type: 'search', apiKey: '', baseUrl: 'https://api.tavily.com', enabled: false },
-      ],
-    },
-  },
+// info 网页搜索配置默认替身（jina 已配置 key、tavily 未配置）
+const DEFAULT_WEB_SEARCH_CONFIG: WebSearchStoreConfig = {
+  enabled: true,
+  defaultSearchProvider: 'jina',
+  defaultFetchProvider: 'jina-reader',
+  providers: [
+    { id: 'jina', name: 'Jina AI', type: 'search', apiKey: 'jina-key', baseUrl: 'https://s.jina.ai', enabled: true },
+    { id: 'tavily', name: 'Tavily', type: 'search', apiKey: '', baseUrl: 'https://api.tavily.com', enabled: false },
+  ],
 };
+
+// info 当前网页搜索配置替身（用例可切换为空对象或缺失）
+let mockWebSearchConfig: WebSearchStoreConfig | undefined = DEFAULT_WEB_SEARCH_CONFIG;
 
 // info MCP 列表替身（GitHub CLI 初始未连接）
 const MOCK_MCP_LIST = {
@@ -75,7 +75,7 @@ const mockSetEnabled = jest.fn(() => Promise.resolve({} as never));
 jest.mock('../../../../apis/builtinTools', () => ({
   useBuiltinMcpSettings: () => [{ data: MOCK_SETTINGS.data }, mockRefetchSettings],
   useUpdateBuiltinMcpSettings: () => [{}, mockUpdateSettings],
-  useWebSearchConfigQuery: () => [{ data: MOCK_WEB_SEARCH.data }, mockRefetchWebSearch],
+  useWebSearchConfigQuery: () => [{ data: { data: mockWebSearchConfig } }, mockRefetchWebSearch],
   useWebSearchConfigSave: () => [{}, mockSaveWebSearch],
   useMcpServerList: () => [{ data: MOCK_MCP_LIST.data }, mockRefetchMcpList],
   useBuiltinMcpSetEnabled: () => [{}, mockSetEnabled],
@@ -93,6 +93,11 @@ function renderPanel() {
 describe('BuiltinToolsPanel 内置工具设置面板', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    // info 每个用例恢复默认搜索配置替身
+    mockWebSearchConfig = {
+      ...DEFAULT_WEB_SEARCH_CONFIG,
+      providers: DEFAULT_WEB_SEARCH_CONFIG.providers.map((provider) => ({ ...provider })),
+    };
   });
 
   it('渲染引导文案与网页搜索源卡片及全部内置工具卡片', () => {

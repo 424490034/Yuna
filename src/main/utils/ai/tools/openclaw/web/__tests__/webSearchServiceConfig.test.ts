@@ -10,7 +10,7 @@ import {
   setExecutionConfig,
   invalidateWebSearchConfigCache,
 } from '../WebSearchService';
-import { resolveEngineConfig } from '../configRuntime';
+import { resolveEngineConfig, storeConfigToOverrides } from '../configRuntime';
 
 // info 库内配置读取 mock（默认无数据库）
 const mockGetConfig = jest.fn();
@@ -125,6 +125,22 @@ describe('WebSearchService 配置解析', () => {
     const response = await webSearchService.searchKeywords({ keywords: ['free'] });
     expect(response.providerId).toBe('duckduckgo');
     expect(response.providerIds).toBeUndefined();
+  });
+
+  it('库内配置为空对象时仍走免费链而不抛错', async () => {
+    // info 历史脏配置：空对象缺 providers
+    mockGetConfig.mockResolvedValue({} as WebSearchStoreConfig);
+    fetchMock.mockResolvedValue(
+      new Response('<a class="result__a" href="https://example.com/free">Free</a>', { status: 200 }),
+    );
+
+    const response = await webSearchService.searchKeywords({ keywords: ['legacy'] });
+    expect(response.providerId).toBe('duckduckgo');
+  });
+
+  it('storeConfigToOverrides 忽略缺失 providers 的配置', () => {
+    expect(storeConfigToOverrides({} as WebSearchStoreConfig)).toEqual({});
+    expect(storeConfigToOverrides({ providers: null } as unknown as WebSearchStoreConfig)).toEqual({});
   });
 
   it('显式源缺 Key 时直接返回该源错误', async () => {

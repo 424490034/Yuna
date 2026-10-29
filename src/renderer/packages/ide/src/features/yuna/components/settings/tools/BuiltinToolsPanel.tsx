@@ -9,16 +9,15 @@ import {
   useUpdateBuiltinMcpSettings,
   useWebSearchConfigQuery,
   useWebSearchConfigSave,
-  type WebSearchStoreConfig,
 } from '../../../apis/builtinTools';
 import { BUILTIN_TOOL_CARDS, WEB_SEARCH_CARD_ID, pickSettingsValue } from '../../../hooks/builtinToolCards';
 import type { BuiltinConfigField, DrawerEditTarget } from './builtinTools.types';
 import { BuiltinToolEditDrawer } from './BuiltinToolEditDrawer';
 import { BuiltinToolsCardList } from './BuiltinToolsCardList';
 import {
-  applyWebSearchValues,
   buildWebSearchFields,
   buildWebSearchValues as collectWebSearchValues,
+  mergeWebSearchStoreConfig,
 } from './builtinToolsWebSearch';
 import { useBuiltinToolEnable } from './useBuiltinToolEnable';
 import { EmptyHint, PanelLead, PanelRoot } from './builtinTools.styles';
@@ -125,13 +124,8 @@ export function BuiltinToolsPanel() {
     (values: Record<string, unknown>) => {
       if (!editTarget) return;
       if (editTarget.cardId === WEB_SEARCH_CARD_ID) {
-        // info 网页搜索：合并 apiKey/enabled 到整份配置（缺失预设行自动补齐）后保存
-        const base = webSearch;
-        if (!base) return;
-        const next: WebSearchStoreConfig = {
-          ...base,
-          providers: applyWebSearchValues(base.providers, values),
-        };
+        // info 网页搜索：库内缺 providers 或整份缺失时用默认骨架 + 预设并集补齐后保存
+        const next = mergeWebSearchStoreConfig(webSearch, values);
         setSaving(true);
         saveWebSearch({ data: next })
           .then(() => {
