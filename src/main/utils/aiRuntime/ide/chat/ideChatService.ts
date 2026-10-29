@@ -69,6 +69,8 @@ import { buildBlockCountMessages } from './tokenizer/anthropicCountBlockMessages
 import { isContextOverflowError } from '../../runtimes/dsh/dshSessionMaintenance';
 // info 线程 entries 进程缓存读取（history://current/full 数据源）
 import { getCachedSessionEntries } from '../session/sessionStoreCore';
+// info 会话分支模型提及既有授权回放（model_mention 条目 → ModelMention）
+import { readModelMentions } from '../session/sessionEntriesCore';
 import {
   adaptChatStream,
   type TextAccumulator,
@@ -86,6 +88,18 @@ import { resolveModelCompactionThreshold } from './modelCompactionThresholdCore'
 import { isSpeculationArmed } from './speculationLeadCore';
 // info 轮内压缩分档与选段（摘要档触发真压缩：最旧纯文本段摘要成一条消息）
 import { resolveCompactBand } from './contextBandCore';
+// info 精确用量锚定计量与越界观测（轮末收口接线，最近 usage 回执为锚）
+import { meterContextUsage, reportUsageBoundary } from './contextUsageRuntimeCore';
+// info 会话钉账户核心（threadId→钉住账户生命周期：解析/写入/解钉/开关）
+import {
+  createInMemoryCredentialPinStore,
+  getPinnedAccount,
+  pinServedAccount,
+  resolveCredentialPinEnabled,
+  unpinServedAccount,
+} from '../../core/credentialPinCore';
+// info 模型提及记录类型（授权落库回调载荷与提及候选清单形状）
+import type { ModelMention, ModelMentionCandidate } from '../../core/modelMentionCore';
 import { selectMidTurnCompactionRange } from './midTurnCompactionCore';
 // info 工具产物存储（多模态图片外置为引用，落库不再携带 base64）
 import { ToolArtifactStore } from './toolArtifactStore';
@@ -1900,6 +1914,38 @@ function rememberThreadPromptTokens(threadId: string, tokens: number): void {
     }
     promptTokensByThread.delete(oldest.value);
   }
+}
+
+// info 会话钉账户进程内存储（threadId→钉住账户；跨重启持久化可经同接口存储适配器升级）
+const ideCredentialPinStore = createInMemoryCredentialPinStore();
+
+/**
+ * 会话钉账户解析（threadId→钉住账户；轮次上下文有 threadId 处发起）：
+ * 开关关闭或无钉记录时返回 undefined（现状路径零变化）；
+ * 钉账户与当前轮解析服务账户失配（换模型/账户移除）时优雅解钉，回退既有账户选择规则
+ */
+function resolveIdeThreadCredentialPin(
+  threadId: string,
+  servedAccountId: string,
+): string | undefined {
+  // info 禁用开关位：关闭时零路径（读写均不发生）
+  if (!resolveCredentialPinEnabled()) {
+    return undefined;
+  }
+  // info 旧会话无钉记录按未钉处理，行为与现状完全一致
+  const pinned = getPinnedAccount(ideCredentialPinStore, threadId);
+  if (!pinned) {
+    return undefined;
+  }
+  // info 钉账户失配（账户移除/模型切换）：优雅解钉回退，钉住语义由成功轮重新收敛
+  if (pinned !== servedAccountId) {
+    unpinServedAccount(ideCredentialPinStore, threadId);
+    aiLogger.info(
+      `[ide-agent] 会话钉账户失配解钉: thread=${threadId} pinned=${pinned} served=${servedAccountId}`,
+    );
+    return undefined;
+  }
+  return pinned;
 }
 
 /** 取消线程的缓存预热器（新轮次开始时调用；幂等） */
@@ -3992,6 +4038,20 @@ function readIdeEntryContextWindowTokens(modelId?: string): number | undefined {
   return typeof value === 'number' && value > 0 ? value : undefined;
 }
 
+/**
+ * 读取可提及模型条目清单（设置快照 models.entries → 提及候选最小形状）：
+ * selector 与条目 id 口径一致；展示名空白裁剪由核心侧统一处理
+ */
+function readIdeMentionableModels(): ModelMentionCandidate[] {
+  const snapshot = ideSettingsStore.get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as IdeModelSettingsSnapshot | undefined;
+  return (snapshot?.models?.entries ?? []).map((entry) => ({
+    id: entry.id,
+    ...(entry.displayName?.trim() ? { displayName: entry.displayName } : {}),
+  }));
+}
+
 /** 读取模型回退链设置（agent 域单链配置；归一化清洗，坏数据不进入判定链） */
 function readIdeRetryFallbackSettings(): {
   globalChain: string[];
@@ -4058,6 +4118,8 @@ async function buildTurnSystemAppend(
   usedSkillSlug?: string;
   /** 本轮激活的可读资源根（skill/command 目录；工具层只读白名单数据源） */
   readableRoots: string[];
+  /** 本轮新增模型授权（调用方落 model_mention 会话条目；空数组=无新增） */
+  addedModelMentions: ModelMention[];
 }> {
   try {
     // info 记忆召回并行层：与其余装配并发启动（线程内只召回一次：
@@ -4146,6 +4208,15 @@ async function buildTurnSystemAppend(
       rules,
       configuredRules,
       workspaceFiles: files,
+      // info 规则 @ 引用内联展开基准根（缺失占位/环路告警语义在核心；无根时跳过、输出字节不变）
+      workspaceRoot,
+      // info 模型提及归一化：可提及清单（设置快照）+ 分支既有授权（无 threadId 视为无）
+      modelMentions: {
+        models: readIdeMentionableModels(),
+        existingMentions: threadId
+          ? readModelMentions(getCachedSessionEntries(threadId) ?? [])
+          : [],
+      },
       // info 溢出保底阶梯：恒注入规则强制降级为索引（规则全文块置空）
       degradeRulesToIndex: opts?.degradeRulesToIndex === true,
     });
@@ -4184,6 +4255,10 @@ async function buildTurnSystemAppend(
     }
     if (prep.slashSystemBlock) {
       volatileBlocks.push(prep.slashSystemBlock);
+    }
+    // info 委派说明块：本轮新增模型授权说明（仅新增轮发射；随提及漂移归易变段防缓存头失效）
+    if (prep.modelMentionBlock) {
+      volatileBlocks.push(prep.modelMentionBlock);
     }
     // info 技能索引块：未显式触发轮注入（显式触发轮互斥）；受限模式门禁跳过（与剥离工具集同口径判定）
     if (prep.skillsIndexBlock && !isRestrictedModeForSkillsIndex(mode)) {
@@ -4259,6 +4334,8 @@ async function buildTurnSystemAppend(
         : {}),
       // info 本轮可读资源根（skill/command 目录 + 技能索引轮全部技能目录；工具层只读白名单数据源）
       readableRoots: [...prep.readableRoots, ...prep.skillIndexRoots],
+      // info 本轮新增模型授权（调用方落 model_mention 会话条目数据源）
+      addedModelMentions: prep.addedModelMentions,
     };
   } catch {
     return {
@@ -4267,6 +4344,7 @@ async function buildTurnSystemAppend(
       turnContextBlocks: [],
       preparedUserText: userText,
       readableRoots: [],
+      addedModelMentions: [],
     };
   }
 }
@@ -13074,6 +13152,11 @@ export interface IdeChatTurnOptions {
     cacheWriteTokens: number;
   }) => void;
   /**
+   * 模型提及新增授权回调（发送路径解析出本轮 @model: 新授权时发射，空数组不发射；
+   * 载荷为 agent/selector/name 记录，调用方按会话分支落 model_mention 条目）
+   */
+  onModelMentionsAdded?: (mentions: ModelMention[]) => void;
+  /**
    * 溢出恢复回调（轮次失败命中溢出错误签名时由恢复链调用；调用方强制压缩并落库后返回是否实际压缩）。
    * 回调缺省时恢复链跳过（行为与引入前一致：错误直接上抛收尾）。
    */
@@ -14204,6 +14287,9 @@ export async function runIdeChatTurn(
     vendorId: resolution.config.vendorId,
   };
 
+  // info 会话钉账户解析（threadId→钉住账户）：失配即优雅解钉回退既有账户选择规则
+  resolveIdeThreadCredentialPin(threadId, resolution.config.accountId);
+
   // info 网关健康门：同 provider 连续 N 轮「零字节首包超时」进入冷却，冷却期内快速失败——
   // info 避免用户对挂死网关反复当小白鼠（每轮白等首包终止时限）；正常轮自动清除计数
   const healthBan = readGatewayCooldownMessage(resolution.config.baseUrl);  if (healthBan) {
@@ -14537,6 +14623,7 @@ export async function runIdeChatTurn(
       preparedUserText: string;
       usedSkillSlug?: string;
       readableRoots: string[];
+      addedModelMentions: ModelMention[];
     } = workspaceRoot
       ? await buildTurnSystemAppend(
           workspaceRoot,
@@ -14551,8 +14638,13 @@ export async function runIdeChatTurn(
           turnContextBlocks: [],
           preparedUserText: lastUserText,
           readableRoots: [],
+          addedModelMentions: [],
         };
     turnUsedSkillSlug = prep.usedSkillSlug;
+    // info 本轮新增模型授权交调用方落库（model_mention 会话条目；空数组不发射防重复）
+    if (options.onModelMentionsAdded && prep.addedModelMentions.length > 0) {
+      options.onModelMentionsAdded(prep.addedModelMentions);
+    }
     // info 系统提示词动态注入计划执行上下文与工作区记忆索引；工具集按工作区注册（含线程快照写文件工具）
     // info 身份预设 systemPromptPrefix 前置（覆盖归并后的身份域；重复前缀幂等跳过）
     // info baseSystem 冻结：按输入指纹复用同一字符串引用，
@@ -15276,6 +15368,8 @@ export async function runIdeChatTurn(
     let midTurnSummarized = false;
     // info 本步请求 token 估算（prepareStep 写入，onStepFinish 读取做 usage 校准）
     let lastStepPromptEstimate = 0;
+    // info 最近完成的 usage 回执（onStepFinish 写入、下一 prepareStep 读；step 1 前无锚回退纯估算）
+    let lastStepUsageReceipt: { inputTokens: number } | null = null;
     // info live steering（J3-B）：本轮已消费的 steer 文本累积——prepareStep 覆盖仅对单步生效，
     // info 消息基线每步回到原始 turnMessages，须逐 step 重注入才能贯穿到轮末
     const consumedSteerTexts: string[] = [];
@@ -15537,7 +15631,12 @@ export async function runIdeChatTurn(
         // info 轮内真压缩（摘要档）：把最旧可安全转写的纯文本段摘要成一条消息，替换本轮基线
         // info 每轮只做一次（避免反复摘要同一段）；选段遇工具消息即停，保证工具配对不破
         const midTurnCompactionSystem = renderCompactionSystemText(cacheSystem);
-        if (!midTurnSummarized && resolveCompactBand(stepUsedTokens, stepTokenLimit) === 'summary') {
+        // info 分档判定带锚（最近请求回执优先于本地估算；无锚传 undefined 保持既有纯估算路径 bit-identical）
+        if (
+          !midTurnSummarized &&
+          resolveCompactBand(stepUsedTokens, stepTokenLimit, lastStepUsageReceipt?.inputTokens) ===
+            'summary'
+        ) {
           const selection = selectMidTurnCompactionRange(
             withSteer.map((m) => ({
               role: m.role,
@@ -15794,6 +15893,10 @@ export async function runIdeChatTurn(
         // info 失败/中止轮落账源实时累计：每步已入账用量即刻并入（steps reject 时仍可读）
         if (stepUsage) {
           turnErrorUsage = mergeUsage(turnErrorUsage, stepUsage);
+          // info 锚定源更新：输入侧总量为正才构成有效锚（无锚时 band 判定回退纯估算）
+          if (stepUsage.inputTokens > 0) {
+            lastStepUsageReceipt = { inputTokens: stepUsage.inputTokens };
+          }
         }
         if (goalRuntimeForTurn) {
           accumulateGoalStepUsage(threadId, step);
@@ -17539,6 +17642,33 @@ export async function runIdeChatTurn(
       });
     }
 
+    // info 轮末精确用量收口：以最近 usage 回执为锚计量（回执即最新请求全量，delta=0），
+    // info 无有效回执时回退纯本地估算（与既有估算链同刻度，零锚路径 bit-identical）
+    const turnThresholdTokens = computeCompactTokenLimit(contextWindowTokens, maxOutputTokens);
+    const turnMetering = meterContextUsage({
+      usage: lastStepUsage
+        ? {
+            inputTokens: lastStepUsage.inputTokens,
+            ...(lastStepUsage.cachedTokens > 0
+              ? { cacheReadTokens: lastStepUsage.cachedTokens }
+              : {}),
+            ...(lastStepUsage.cachedWriteTokens > 0
+              ? { cacheWriteTokens: lastStepUsage.cachedWriteTokens }
+              : {}),
+          }
+        : null,
+      deltaTokens: 0,
+      fallbackEstimateTokens: estimateHistoryTokensAnchored(history),
+    });
+    // info 用量越界观测：band 非 none 时发射压缩评估打点（与压缩触发链同刻度；none 档零开销直返）
+    reportUsageBoundary({
+      band: resolveCompactBand(turnMetering.usedTokens, turnThresholdTokens),
+      usedTokens: turnMetering.usedTokens,
+      thresholdTokens: turnThresholdTokens,
+      source: turnMetering.source,
+      threadId,
+    });
+
     // info usage 背书溢出检测：provider 回报输入侧 token 总量超窗口即权威溢出（窗口元数据可能不实，usage 不会说谎）
     // info 判定输入同样只用最近一次请求的用量，跨 step 累加值会必然误报溢出并触发误压缩
     if (lastStepUsage && isUsageBackedOverflow(
@@ -17597,6 +17727,8 @@ export async function runIdeChatTurn(
         outputTokens: usage.outputTokens,
         totalTokens: usage.inputTokens + usage.outputTokens,
       });
+      // info 钉账户写入（轮次成功用账户后；开关关闭或账户 id 为空时核心内部空操作）
+      pinServedAccount(ideCredentialPinStore, threadId, resolution.config.accountId);
       // info 成本归因：按模型/会话/用途拆分本轮用量（目录优先，未登记回落设置单价，均未命中记 0）
       const attribution = recordTurnUsage({
         modelId: resolution.config.modelId,
