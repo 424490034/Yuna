@@ -103,9 +103,10 @@ describe('WS-AD 用量锚定接线', () => {
 });
 
 describe('WS-V 钉账户接线', () => {
-  it('核心接入：进程内钉存储与生命周期 API 就位', () => {
+  it('核心接入：持久化钉存储与生命周期 API 就位（钉住跨重启恢复）', () => {
     expect(chatServiceSource).toContain("from '../../core/credentialPinCore'");
-    expect(chatServiceSource).toContain('createInMemoryCredentialPinStore()');
+    expect(chatServiceSource).toContain("from '../../core/credentialPinPersistence'");
+    expect(chatServiceSource).toContain('createPersistedCredentialPinStore()');
     expect(chatServiceSource).toContain('pinServedAccount(ideCredentialPinStore');
     expect(chatServiceSource).toContain('getPinnedAccount(ideCredentialPinStore');
     expect(chatServiceSource).toContain('unpinServedAccount(ideCredentialPinStore');
@@ -130,5 +131,24 @@ describe('WS-V 钉账户接线', () => {
     const usageIdx = indexOfOrThrow('options.onUsage?.({');
     const block = chatServiceSource.slice(usageIdx, usageIdx + 800);
     expect(block).toContain('pinServedAccount(ideCredentialPinStore, threadId, resolution.config.accountId)');
+  });
+
+  it('轮次发起钉亲和注册：解析生效注册轮次钉 Key，轮末统一清除', () => {
+    // info 读取点接收解析结论（钉住生效判定依据）
+    expect(chatServiceSource).toContain(
+      'const pinnedAccountId = resolveIdeThreadCredentialPin(threadId, resolution.config.accountId);',
+    );
+    // info 注册点：钉住生效时以 vendorId + apiKey 注册（与鉴权池 providerId / Key 维度一致）
+    const regIdx = indexOfOrThrow(
+      'registerTurnPinnedAccountKey(resolution.config.vendorId, resolution.config.apiKey);',
+    );
+    // info 注册须位于重复发送兜底之后：轮前门（冷却/成本闸/重复发送）失败不残留注册
+    const dupIdx = indexOfOrThrow('当前会话已有进行中的对话');
+    expect(regIdx).toBeGreaterThan(dupIdx);
+    // info 轮末收口：finally 统一清除本 provider 注册（注册表无轮次边界，防跨轮/跨线程残留），
+    // info 清除位置须在注册位置之后（同一 finally 块内注释锚定）
+    const clearIdx = indexOfOrThrow('clearTurnPinnedAccountKey(resolution.config.vendorId);');
+    expect(chatServiceSource.slice(clearIdx - 200, clearIdx)).toContain('轮次钉注册表无轮次边界');
+    expect(clearIdx).toBeGreaterThan(regIdx);
   });
 });

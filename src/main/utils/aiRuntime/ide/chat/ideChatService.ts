@@ -90,14 +90,17 @@ import { isSpeculationArmed } from './speculationLeadCore';
 import { resolveCompactBand } from './contextBandCore';
 // info 精确用量锚定计量与越界观测（轮末收口接线，最近 usage 回执为锚）
 import { meterContextUsage, reportUsageBoundary } from './contextUsageRuntimeCore';
-// info 会话钉账户核心（threadId→钉住账户生命周期：解析/写入/解钉/开关）
+// info 会话钉账户核心（threadId→钉住账户生命周期：解析/写入/解钉/开关/轮次钉注册表）
 import {
-  createInMemoryCredentialPinStore,
+  clearTurnPinnedAccountKey,
   getPinnedAccount,
   pinServedAccount,
+  registerTurnPinnedAccountKey,
   resolveCredentialPinEnabled,
   unpinServedAccount,
 } from '../../core/credentialPinCore';
+// info 会话钉账户持久化存储适配（钉住跨重启恢复）
+import { createPersistedCredentialPinStore } from '../../core/credentialPinPersistence';
 // info 模型提及记录类型（授权落库回调载荷与提及候选清单形状）
 import type { ModelMention, ModelMentionCandidate } from '../../core/modelMentionCore';
 import { selectMidTurnCompactionRange } from './midTurnCompactionCore';
@@ -1916,8 +1919,8 @@ function rememberThreadPromptTokens(threadId: string, tokens: number): void {
   }
 }
 
-// info 会话钉账户进程内存储（threadId→钉住账户；跨重启持久化可经同接口存储适配器升级）
-const ideCredentialPinStore = createInMemoryCredentialPinStore();
+// info 会话钉账户持久化存储（threadId→钉住账户落盘；重启后钉住回灌，缓存亲和跨重启保持）
+const ideCredentialPinStore = createPersistedCredentialPinStore();
 
 /**
  * 会话钉账户解析（threadId→钉住账户；轮次上下文有 threadId 处发起）：
@@ -14299,8 +14302,9 @@ export async function runIdeChatTurn(
     vendorId: resolution.config.vendorId,
   };
 
-  // info 会话钉账户解析（threadId→钉住账户）：失配即优雅解钉回退既有账户选择规则
-  resolveIdeThreadCredentialPin(threadId, resolution.config.accountId);
+  // info 会话钉账户解析（threadId→钉住账户）：失配即优雅解钉回退既有账户选择规则；
+  // info 结论供轮次发起处注册轮次钉亲和 Key（fetch 层选路消费）
+  const pinnedAccountId = resolveIdeThreadCredentialPin(threadId, resolution.config.accountId);
 
   // info 网关健康门：同 provider 连续 N 轮「零字节首包超时」进入冷却，冷却期内快速失败——
   // info 避免用户对挂死网关反复当小白鼠（每轮白等首包终止时限）；正常轮自动清除计数
@@ -14372,6 +14376,13 @@ export async function runIdeChatTurn(
 
   const controller = new AbortController();
   runningTurns.set(threadId, { controller, startedAt: Date.now() });
+
+  // info 轮次钉亲和注册：钉住解析生效时以 vendorId + apiKey 注册（与鉴权池 providerId/Key 维度
+  // info 一致），fetch 层选路优先命中钉住账户保住 prompt cache；置于重复发送兜底之后，
+  // info 轮前门（冷却/成本闸/重复发送）失败路径不残留注册
+  if (pinnedAccountId) {
+    registerTurnPinnedAccountKey(resolution.config.vendorId, resolution.config.apiKey);
+  }
 
   // info 新轮次开始即取消上一轮的缓存预热器（真实请求马上到来，预热已无意义；
   // info 且重放在途的旧预热器不得与新轮次请求产生键竞争）
@@ -18510,6 +18521,9 @@ export async function runIdeChatTurn(
       );
     }
   } finally {
+    // info 轮次钉注册表无轮次边界（解析面仅失效/冷却自清）：轮末统一清除本 provider 注册，
+    // info 防正常轮残留导致其他线程选路被钉亲和污染（下次轮次发起时重新注册）
+    clearTurnPinnedAccountKey(resolution.config.vendorId);
     // info 门观察者随轮次退出注销（挂起中的门记录由快照 sink 持有，与轮次生命周期解耦）
     setPendingGateObserverForThread(threadId, null);
     // info 仅删除本轮自己的注册位（瞬态自动重试会让位并由重跑轮重新注册，
