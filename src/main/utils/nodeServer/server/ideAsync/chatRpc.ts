@@ -1115,29 +1115,41 @@ function persistCompactionDividerAndSavings(input: {
   /** 首个保留 entry id（压缩边界标识；可缺省） */
   firstKeptEntryId?: string;
 }): void {
+  // info 压缩展示开关（AC5 主进程侧消费）：读 agent 域 compactionDisplay{showDivider,showSavings}，
+  // info 缺省=展示（与渲染层缺省开一致）；渲染层经 settings:set 随 agent 域落库，主进程每臂即时读取
+  const rawDisplay = readAgentSettingsSnapshot().compactionDisplay;
+  const display = (
+    rawDisplay && typeof rawDisplay === 'object' && !Array.isArray(rawDisplay) ? rawDisplay : {}
+  ) as { showDivider?: boolean; showSavings?: boolean };
+  const showDivider = display.showDivider !== false;
+  const showSavings = display.showSavings !== false;
   const next = readSnapshot();
   const messages = next.messages[input.threadId];
   if (!messages || messages.length === 0) {
     return;
   }
-  // info 分隔线数据构建（token 节省按「前-后」推导钳非负，结构含 kind 标记）
-  const dividerInput = {
-    level: input.method,
-    trigger: input.trigger,
-    tokensBefore: input.tokensBefore,
-    tokensAfter: input.tokensAfter,
-    compressedCount: input.compressedCount,
-    keptCount: input.keptCount,
-    at: Date.now(),
-    ...(input.firstKeptEntryId ? { firstKeptEntryId: input.firstKeptEntryId } : {}),
-  };
-  // info 紧邻同边界分隔线替换语义（重复压缩落同一边界时不堆叠）
-  const withDivider = suppressDuplicateDividers([
-    ...messages,
-    buildCompactionDividerMessage(dividerInput, createIdeChatMessageId),
-  ]) as IdeChatMessage[];
-  next.messages[input.threadId] = withDivider;
-  // info 线程级节省账目追加（快照域持久化，随防抖落盘；多轮累计供节省徽标）
+  // info 落库时间戳（分隔线与节省账目同拍同源）
+  const at = Date.now();
+  // info 分隔线消息写入（分隔线展示开关关闭时跳过；节省开关关闭时 meta 省略 freedTokens 节省数字段）
+  if (showDivider) {
+    const dividerInput = {
+      level: input.method,
+      trigger: input.trigger,
+      tokensBefore: input.tokensBefore,
+      tokensAfter: input.tokensAfter,
+      compressedCount: input.compressedCount,
+      keptCount: input.keptCount,
+      at,
+      ...(input.firstKeptEntryId ? { firstKeptEntryId: input.firstKeptEntryId } : {}),
+    };
+    // info 紧邻同边界分隔线替换语义（重复压缩落同一边界时不堆叠）
+    const withDivider = suppressDuplicateDividers([
+      ...messages,
+      buildCompactionDividerMessage(dividerInput, createIdeChatMessageId, { includeSavings: showSavings }),
+    ]) as IdeChatMessage[];
+    next.messages[input.threadId] = withDivider;
+  }
+  // info 线程级节省账目追加（快照域持久化，随防抖落盘；与分隔线展示解耦，开关关闭照记；多轮累计供节省徽标）
   const journal = applyCompactionSavings(
     next.compactionSavings?.[input.threadId] as CompactionSavingsJournal | undefined,
     {
@@ -1145,7 +1157,7 @@ function persistCompactionDividerAndSavings(input: {
       trigger: input.trigger,
       tokensBefore: input.tokensBefore,
       tokensAfter: input.tokensAfter,
-      at: dividerInput.at,
+      at,
     },
   );
   if (!next.compactionSavings) {

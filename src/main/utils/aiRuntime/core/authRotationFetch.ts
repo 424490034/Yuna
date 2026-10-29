@@ -13,6 +13,8 @@ import {
   hasAccessTokenRefreshHandler,
   refreshAccessTokenForProvider,
 } from './providerTokenRefreshHook';
+// info 轮次钉注册表亲和解析（钉账户在 fetch 层选路的查询面）
+import { resolveTurnPinnedAffinity } from './credentialPinCore';
 import { aiLogger } from '../../logger';
 
 /** 单个 provider 的鉴权池 */
@@ -193,11 +195,11 @@ export function withAuthKeyRotation(
     if (!sdkKey) {
       return baseFetch(input, init);
     }
-    // info 粘性偏好：默认粘上次成功 Key；回收开启时优先主 Key（请求自带 Key），
-    // info 由池的粘性排名判定——主 Key 健康即胜出回切，冷却中则排名回退到兄弟 Key
-    const affinity = options?.reclaimPrimaryKey
-      ? sdkKey
-      : (lastGoodKeyByProvider.get(providerId) ?? sdkKey);
+    // info 粘性偏好：轮次钉注册健康命中优先（失效/冷却已在解析面解钉回退）；
+    // info 未注册时与现状一致——默认粘上次成功 Key，回收开启时优先主 Key（请求自带 Key）
+    const affinity =
+      resolveTurnPinnedAffinity({ pool, providerId }) ??
+      (options?.reclaimPrimaryKey ? sdkKey : (lastGoodKeyByProvider.get(providerId) ?? sdkKey));
     const preferred = pool.select({ affinityAccountId: affinity }).accountId ?? sdkKey;
     if (preferred !== sdkKey) {
       options?.onAccountSwitch?.(sdkKey, preferred);
@@ -229,6 +231,7 @@ export function withAuthKeyRotation(
     ) {
       await response.body?.cancel().catch(() => undefined);
       pool.markFailure(current);
+      // info 轮转选下一跳：钉住 Key 已随本轮起始请求失败冷却，粘性排除当前 Key 后由池排名接管
       const next = pool.select({ affinityAccountId: current }).accountId;
       if (!next || tried.has(next)) {
         break;

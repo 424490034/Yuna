@@ -48,6 +48,19 @@ describe('buildCompactionDivider', () => {
     expect(withBoundary.firstKeptEntryId).toBe('m3');
     expect(buildCompactionDivider(dividerInput()).firstKeptEntryId).toBeUndefined();
   });
+
+  it('节省展示关闭时省略 freedTokens 节省数字段（AC5 主进程侧）', () => {
+    const divider = buildCompactionDivider(dividerInput(), { includeSavings: false });
+    expect('freedTokens' in divider).toBe(false);
+    // info 前后 token 数保留（徽标「前→后」展示字段，非节省数字段）
+    expect(divider.tokensBefore).toBe(1000);
+    expect(divider.tokensAfter).toBe(400);
+  });
+
+  it('节省展示缺省开启：结构含 freedTokens', () => {
+    expect(buildCompactionDivider(dividerInput()).freedTokens).toBe(600);
+    expect(buildCompactionDivider(dividerInput(), {}).freedTokens).toBe(600);
+  });
 });
 
 describe('buildCompactionDividerMessage', () => {
@@ -65,6 +78,23 @@ describe('buildCompactionDividerMessage', () => {
     const message = buildCompactionDividerMessage(dividerInput(), (role) => `id-${role}`);
     expect(message.content).toContain('10');
     expect(message.content).toContain('600');
+  });
+
+  it('节省展示关闭时正文不含节省数且 meta 无 freedTokens（AC5）', () => {
+    const message = buildCompactionDividerMessage(dividerInput(), (role) => `id-${role}`, {
+      includeSavings: false,
+    });
+    expect(message.content).not.toContain('600');
+    expect(message.content).toContain('10');
+    expect('freedTokens' in (message.meta?.compactionDivider ?? {})).toBe(false);
+    // info 压缩边界标识不受节省开关影响（跳回压缩前入口依赖）
+    expect(message.meta?.compactionDivider?.firstKeptEntryId).toBeUndefined();
+    const withBoundary = buildCompactionDividerMessage(
+      dividerInput({ firstKeptEntryId: 'm3' }),
+      (role) => `id-${role}`,
+      { includeSavings: false },
+    );
+    expect(withBoundary.meta?.compactionDivider?.firstKeptEntryId).toBe('m3');
   });
 });
 

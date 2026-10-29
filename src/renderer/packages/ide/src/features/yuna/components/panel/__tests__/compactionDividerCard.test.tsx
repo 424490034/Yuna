@@ -78,6 +78,20 @@ it('无 onExpand 时不渲染展开入口', () => {
 	expect(container.querySelector('[data-role="compaction-divider-expand"]')).toBeNull();
 });
 
+/** Loading 强制规则：跳回请求进行中入口按钮禁用且展示进行中文案 */
+it('expanding 进行中入口禁用并展示恢复中文案', () => {
+	const meta = makeDivider();
+	const { container } = render(
+		<I18nProvider>
+			<CompactionDividerCard meta={meta} onExpand={() => {}} expanding />
+		</I18nProvider>,
+	);
+	const link = container.querySelector<HTMLButtonElement>('[data-role="compaction-divider-expand"]');
+	expect(link).not.toBeNull();
+	expect(link?.disabled).toBe(true);
+	expect(link?.textContent).toContain('恢复中');
+});
+
 /** AC5：showSavings=false 时徽标不含节省 token 数（仅前→后） */
 it('showSavings 关闭时徽标不含节省数', () => {
 	const meta = makeDivider();

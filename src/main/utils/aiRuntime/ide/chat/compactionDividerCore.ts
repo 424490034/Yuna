@@ -38,8 +38,8 @@ export interface CompactionDivider {
   tokensBefore: number;
   /** 压缩后 token 估算 */
   tokensAfter: number;
-  /** 估算释放的 token 数（钳非负） */
-  freedTokens: number;
+  /** 估算释放的 token 数（钳非负；节省展示关闭时省略） */
+  freedTokens?: number;
   /** 被压缩（替换为摘要）的消息条数 */
   compressedCount: number;
   /** 保留原文的最近消息条数 */
@@ -95,18 +95,30 @@ function clampNonNegative(value: number): number {
   return Math.max(0, Math.round(value));
 }
 
+/** 分隔线构建选项（AC5 展示开关透传） */
+export interface CompactionDividerBuildOptions {
+  /** 是否携带节省数字段（缺省 true；节省展示关闭时省略 freedTokens） */
+  includeSavings?: boolean;
+}
+
 /**
  * 构造分隔线结构化数据：token 节省值按「前-后」推导并钳非负。
  * 结构含 kind 标记，回放与渲染层据 `kind === compaction_divider` 识别，不与普通消息混淆。
+ * 节省展示关闭（includeSavings=false）时省略 freedTokens 数字段（账目与展示解耦，账目由节省核心照记）。
  */
-export function buildCompactionDivider(input: CompactionDividerInput): CompactionDivider {
+export function buildCompactionDivider(
+  input: CompactionDividerInput,
+  options?: CompactionDividerBuildOptions,
+): CompactionDivider {
   return {
     kind: COMPACTION_DIVIDER_KIND,
     level: input.level,
     trigger: input.trigger,
     tokensBefore: input.tokensBefore,
     tokensAfter: input.tokensAfter,
-    freedTokens: clampNonNegative(input.tokensBefore - input.tokensAfter),
+    ...(options?.includeSavings !== false
+      ? { freedTokens: clampNonNegative(input.tokensBefore - input.tokensAfter) }
+      : {}),
     compressedCount: input.compressedCount,
     keptCount: input.keptCount,
     at: input.at,
@@ -118,10 +130,14 @@ export function buildCompactionDivider(input: CompactionDividerInput): Compactio
 export function buildCompactionDividerMessage(
   input: CompactionDividerInput,
   createId: (role: 'user' | 'assistant') => string,
+  options?: CompactionDividerBuildOptions,
 ): CompactionDividerCarrier & { id: string; role: 'user'; content: string } {
-  const divider = buildCompactionDivider(input);
-  /** 可读兜底文案（渲染层优先读结构化 meta，正文仅无 meta 消费端兜底） */
-  const content = `已压缩 ${divider.compressedCount} 条历史消息，释放约 ${divider.freedTokens} tokens`;
+  const divider = buildCompactionDivider(input, options);
+  /** 可读兜底文案（渲染层优先读结构化 meta，正文仅无 meta 消费端兜底；节省关闭时不含节省数） */
+  const content =
+    options?.includeSavings !== false
+      ? `已压缩 ${divider.compressedCount} 条历史消息，释放约 ${divider.freedTokens ?? 0} tokens`
+      : `已压缩 ${divider.compressedCount} 条历史消息`;
   return {
     id: createId('assistant'),
     role: 'user',

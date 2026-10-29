@@ -6,7 +6,9 @@
  *   OAuth 账户以钉记录形式随会话保存，恢复/续聊时优先钉回同账户（进程内粘性的跨会话版）；
  * - 钉账户失效（被移出池）或冷却时优雅解钉，回退鉴权池既有选择规则；
  * - 旧会话无钉记录字段时按未钉处理，行为与现状完全一致；
- * - 提供禁用开关位（环境变量或显式入参），关闭后读写均为空操作。
+ * - 提供禁用开关位（环境变量或显式入参），关闭后读写均为空操作；
+ * - 另设进程级「轮次钉注册表」（provider → 钉住 Key），供 fetch 层在池选择前
+ *   查询亲和目标：钉住账户健康时优先命中，失效/冷却解钉回退，未注册零变化。
  */
 
 import type { AuthPool, AuthSelection } from './authPoolCore';
@@ -166,4 +168,73 @@ export function resolveWithCredentialPin(args: {
   // info 钉账户不可用：优雅解钉回退（新服务账户由调用方在成功后重新钉住）
   unpinServedAccount(store, threadId);
   return { selection, unpinned: true };
+}
+
+/** 进程级轮次钉注册表（provider → 钉住账户的池内 Key；生命周期为单轮次） */
+const turnPinnedKeysByProvider = new Map<string, string>();
+
+/**
+ * 注册当前轮钉住账户的池内 Key（fetch 层亲和消费；开关关闭或入参为空时零操作）
+ *
+ * @param providerId provider 标识（与鉴权池同维度）
+ * @param pinnedKey 钉住账户的池内 Key
+ */
+export function registerTurnPinnedAccountKey(providerId: string, pinnedKey: string): void {
+  if (!resolveCredentialPinEnabled() || !providerId || !pinnedKey) {
+    return;
+  }
+  turnPinnedKeysByProvider.set(providerId, pinnedKey);
+}
+
+/**
+ * 解除轮次钉注册（省略 providerId 时全清；开关关闭仍执行清除以收敛状态）
+ *
+ * @param providerId provider 标识（可省略）
+ */
+export function clearTurnPinnedAccountKey(providerId?: string): void {
+  if (providerId === undefined) {
+    turnPinnedKeysByProvider.clear();
+    return;
+  }
+  turnPinnedKeysByProvider.delete(providerId);
+}
+
+/**
+ * fetch 层钉亲和解析（池选择前查询）：
+ * 1. 未注册 → undefined（不触碰池，选路与现状一致）；
+ * 2. 开关关闭 → undefined（不做解钉写操作）；
+ * 3. 钉 Key 已移出池 → 解钉并回退（失效）；
+ * 4. 钉 Key 冷却被绕开或降级 → 解钉并回退（既有轮转逻辑接管）；
+ * 5. 钉 Key 健康 → 返回钉 Key（池粘性亲和优先命中）。
+ *
+ * @param args 解析输入（池 / provider 标识 / 时间）
+ * @returns 亲和 Key（未命中返回 undefined）
+ */
+export function resolveTurnPinnedAffinity(args: {
+  pool: Pick<AuthPool, 'select' | 'getAccount'>;
+  providerId: string;
+  now?: number;
+}): string | undefined {
+  const { pool, providerId, now } = args;
+  const pinnedKey = turnPinnedKeysByProvider.get(providerId);
+  if (!pinnedKey) {
+    return undefined;
+  }
+  if (!resolveCredentialPinEnabled()) {
+    return undefined;
+  }
+  // info 钉账户已移出池（登出/注销）：立即解钉回退现状选路
+  if (!pool.getAccount(pinnedKey)) {
+    turnPinnedKeysByProvider.delete(providerId);
+    return undefined;
+  }
+  const selectInput = now === undefined ? {} : { now };
+  // info 钉账户亲和选择：健康时池粘性直接命中；冷却时池侧绕开降级
+  const selection = pool.select({ ...selectInput, affinityAccountId: pinnedKey });
+  // info 降级结论即使恰好返回钉账户也不视为亲和命中——钉账户已不可用，保持解钉语义
+  if (selection.degraded || selection.accountId !== pinnedKey) {
+    turnPinnedKeysByProvider.delete(providerId);
+    return undefined;
+  }
+  return pinnedKey;
 }

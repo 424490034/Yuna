@@ -20,8 +20,10 @@ type Props = {
 	showDivider?: boolean;
 	/** 展示开关：节省 token 数（关闭时徽标仅展示前→后；缺省开） */
 	showSavings?: boolean;
-	/** 查看压缩前入口回调（跳回压缩边界入口未接通时宿主可后续注入） */
+	/** 查看压缩前入口回调（回调存在才挂载入口按钮） */
 	onExpand?: () => void;
+	/** 跳回请求进行中（入口按钮禁用防重复触发） */
+	expanding?: boolean;
 };
 
 // info 细线容器（Q1：细线 + 徽标形态，弱化视觉不破版）
@@ -57,7 +59,7 @@ const DividerBadge = styled.span`
 	white-space: nowrap;
 `;
 
-// info 查看压缩前入口（链接形态按钮）
+// info 查看压缩前入口（链接形态按钮；请求进行中禁用防重复触发）
 const ExpandLink = styled.button`
 	flex: none;
 	border: none;
@@ -69,10 +71,21 @@ const ExpandLink = styled.button`
 	&:hover {
 		text-decoration: underline;
 	}
+	&:disabled {
+		cursor: default;
+		opacity: 0.6;
+		text-decoration: none;
+	}
 `;
 
 /** 压缩救援分隔线组件（meta 无分隔线数据或 showDivider 关闭时渲染 null） */
-export function CompactionDividerCard({ meta, showDivider = true, showSavings = true, onExpand }: Props) {
+export function CompactionDividerCard({
+	meta,
+	showDivider = true,
+	showSavings = true,
+	onExpand,
+	expanding = false,
+}: Props) {
 	const { t } = useI18n();
 	/** 分隔线结构化数据（非分隔线 meta 渲染 null，与非分隔线条目互不影响） */
 	const divider = readCompactionDividerMeta(meta);
@@ -106,9 +119,11 @@ export function CompactionDividerCard({ meta, showDivider = true, showSavings = 
 				<ExpandLink
 					type="button"
 					data-role="compaction-divider-expand"
+					disabled={expanding}
+					aria-busy={expanding}
 					onClick={handleExpand}
 				>
-					{t('agent.compactionDivider.expand')}
+					{expanding ? t('agent.compactionDivider.resuming') : t('agent.compactionDivider.expand')}
 				</ExpandLink>
 			) : null}
 		</DividerRow>

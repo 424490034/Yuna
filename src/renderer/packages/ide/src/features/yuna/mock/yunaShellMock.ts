@@ -119,6 +119,8 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'agent:firstChunkGateRespond',
   'usageStats:get',
   'usageStats:range',
+  // info 从摘要续聊（AC3「查看压缩前」跳回入口；压缩分隔线卡片挂载点触发）
+  'thread:resumeFromSummary',
 ]);
 
 /** 平台 Electron preload 最小接口（clipboard/openExternal/store） */

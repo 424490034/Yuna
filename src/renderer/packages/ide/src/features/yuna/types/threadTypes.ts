@@ -118,8 +118,8 @@ export type ChatMessage = {
 			tokensBefore: number;
 			/** 压缩后 token 估算 */
 			tokensAfter: number;
-			/** 估算释放 token 数 */
-			freedTokens: number;
+			/** 估算释放 token 数（AC5 节省展示关闭时主进程省略该字段） */
+			freedTokens?: number;
 			/** 被压缩消息条数 */
 			compressedCount: number;
 			/** 保留原文消息条数 */

@@ -67,6 +67,7 @@ import {
 	useThinkingTick,
 } from '../../utils/streamingStore';
 import { useAgentTurnFileChanges } from '../../hooks/useAgentTurnFileChanges';
+import { useCompactionDividerResume } from '../../hooks/useCompactionDividerResume';
 import type { AgentTurnFileChanges } from '../../utils/agentTurnFileChanges';
 import {
 	buildConversationRenderKey,
@@ -453,6 +454,12 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		() => dividerAgentCustomization.compactionDisplay ?? { showDivider: true, showSavings: true },
 		[dividerAgentCustomization.compactionDisplay]
 	);
+	// info 「查看压缩前」跳回（AC3）：以分隔线消息 id 为锚调 thread:resumeFromSummary 恢复压缩前上下文；
+	// info 成功刷新由主进程 done 事件既有链（loadMessages）驱动，失败经队列反馈通道提示可操作文案
+	const { resumingId: resumingDividerId, resume: resumeFromSummary } = useCompactionDividerResume({
+		threadId: messagesThreadId,
+		onFeedback: onQueueActionFeedback,
+	});
 	const chatVisiblePersistedMessages = useMemo(
 		() => filterDuplicateSubAgentReplies(persistedMessages, agentSession?.agentsById),
 		[persistedMessages, agentSession?.agentsById]
@@ -1778,14 +1785,24 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						</div>
 					);
 				}
-				// info 压缩救援分隔线（细线+徽标；与压缩卡互斥，Q1 形态；按设置开关渲染）
+				// info 压缩救援分隔线（细线+徽标；与压缩卡互斥，Q1 形态；按设置开关渲染；带「查看压缩前」跳回入口）
 				if (m.meta?.compactionDivider) {
+					// 分隔线消息 id（跳回 RPC 的压缩边界锚点；缺失时不挂载入口）
+					const dividerMessageId = m.id;
 					return (
 						<div className="ref-msg-slot ref-msg-slot--user">
 							<CompactionDividerCard
 								meta={m.meta}
 								showDivider={compactionDisplay.showDivider !== false}
 								showSavings={compactionDisplay.showSavings !== false}
+								expanding={dividerMessageId !== undefined && resumingDividerId === dividerMessageId}
+								onExpand={
+									dividerMessageId
+										? () => {
+												void resumeFromSummary(dividerMessageId);
+											}
+										: undefined
+								}
 							/>
 						</div>
 					);
