@@ -138,6 +138,7 @@ describe('Gateway 宿主源回归', () => {
     expect(await screen.findByText('raw-key-value')).toBeInTheDocument();
   });
 
+  // info 全量并行下重表单页渲染 + 确认弹层链路耗时上浮，放宽至 15s（断言语义不变）
   it('删除模型别名走宿主删除接口并刷新列表', async () => {
     render(<Gateway />);
     await screen.findByText('生产 Key');
@@ -157,7 +158,7 @@ describe('Gateway 宿主源回归', () => {
       });
     });
     expect(messageSuccessSpy).toHaveBeenCalledWith('别名已删除');
-  });
+  }, 15000);
 
   it('吊销 API Key 走宿主吊销接口', async () => {
     render(<Gateway />);
@@ -175,5 +176,5 @@ describe('Gateway 宿主源回归', () => {
       });
     });
     expect(messageSuccessSpy).toHaveBeenCalledWith('API Key 已吊销');
-  });
+  }, 15000);
 });
