@@ -129,6 +129,8 @@ type StreamingSendRuntime = {
 	ipcInFlightChatThreadIdRef: MutableRefObject<Set<string>>;
 	offThreadStreamDraftsRef: MutableRefObject<Record<string, OffThreadStreamDraft>>;
 	flashComposerAttachErr: (msg: string) => void;
+	/** 发送前置守卫横幅提示（缺省回落 flashComposerAttachErr）：宿主注入纯提示，避免无用户消息的孤儿失败气泡 */
+	flashBanner?: (msg: string) => void;
 	t: TFunction;
 	clearAgentReviewForThread: (threadId: string) => void;
 	clearRootUserInputRequest: (threadId?: string | null) => void;
@@ -543,7 +545,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 			opts?.modelIdOverride || rt.currentThreadModelId || rt.defaultModel
 		).trim();
 		if (!effectiveModelId) {
-			rt.flashComposerAttachErr(rt.t('app.noModelSelected'));
+			(rt.flashBanner ?? rt.flashComposerAttachErr)(rt.t('app.noModelSelected'));
 			return;
 		}
 		const effectiveMode = opts?.modeOverride ?? rt.composerMode;
@@ -553,7 +555,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				const roles = missingRoles
 					.map((issue) => formatTeamModelValidationIssueLabel(issue, rt.t))
 					.join('、');
-				rt.flashComposerAttachErr(rt.t('team.sendMissingRoleModels', { roles }));
+				(rt.flashBanner ?? rt.flashComposerAttachErr)(rt.t('team.sendMissingRoleModels', { roles }));
 				return;
 			}
 		}
@@ -570,7 +572,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		if (acpBinding && effectiveMode !== 'team') {
 			// info 首批 text-only：携带图片/文件/知识库引用等非文本 parts 时显式拒绝（与主进程约束同源）
 			if (partsPayload && partsPayload.some((p) => p.kind !== 'text')) {
-				rt.flashComposerAttachErr(rt.t('app.codeCliAcpTextOnly'));
+				(rt.flashBanner ?? rt.flashComposerAttachErr)(rt.t('app.codeCliAcpTextOnly'));
 				return;
 			}
 			// info 1:1 参考语义（sendMessage 即返 turnId/msgId）：用户消息由主进程先行落库，
@@ -782,9 +784,19 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 						return;
 					}
 				}
-				// info 会话占用 / 会话不存在错误码：展示专属错误提示（error 缺失时兜底读取 code/message 信封）
-				rt.flashComposerAttachErr(chatSendErrorMessage(sendResult, rt.t));
-				void rt.loadMessages(targetThreadId);
+				// info 发送前置失败（用户消息未落库）：保留乐观用户消息并追加失败气泡，
+				// info 会话内可读、失败气泡可一键重试（投影刷新会把未落库输入一并抹除，故不整轮刷新）
+				const failedText = chatSendErrorMessage(sendResult, rt.t);
+				rt.setMessages((prev) => [
+					...prev,
+					{
+						role: 'assistant',
+						content: failedText,
+						status: 'failed',
+						error: { detail: failedText, retryable: true },
+					},
+				]);
+				rt.setMessagesThreadId(targetThreadId);
 				return;
 			}
 			void rt.refreshThreads();
@@ -802,9 +814,20 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 			rt.resetLiveAgentBlocks();
 			const msg = e instanceof Error ? e.message : String(e);
 			if (!/abort/i.test(msg)) {
-				rt.flashComposerAttachErr(msg);
+				// info 异常失败与 chat:send 失败同口径：保留未落库输入并落失败气泡
+				rt.setMessages((prev) => [
+					...prev,
+					{
+						role: 'assistant',
+						content: msg,
+						status: 'failed',
+						error: { detail: msg, retryable: true },
+					},
+				]);
+				rt.setMessagesThreadId(targetThreadId);
+			} else {
+				void rt.loadMessages(targetThreadId);
 			}
-			void rt.loadMessages(targetThreadId);
 		}
 	}, []);
 

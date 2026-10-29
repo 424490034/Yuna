@@ -1,5 +1,6 @@
 // info 终端嵌入会话运行时装配：把动态状态与固定空实现合并为 yuna 流式 hook 契约
 import type { MutableRefObject } from 'react';
+import { message as antdMessage } from 'antd';
 import {
   streamingStore,
   useStreamingChatControls,
@@ -74,6 +75,10 @@ export function buildYunaEmbeddedRuntime(input: YunaEmbeddedRuntimeInput): YunaE
   const resendRef = input.resendFromUserIndexRef;
   return {
     ...input,
+    // info 发送前置守卫的纯提示通道：避免无用户消息时追加出无法重试的孤儿失败气泡
+    flashBanner: (text: string) => {
+      void antdMessage.error(text);
+    },
     // info 壳与线程
     restoreAgentSession: NOOP,
     defaultModel: '',

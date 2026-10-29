@@ -1,5 +1,5 @@
 // info Edge 侧栏 i18n 集成测试：使用真实 yuna 流式控制，验证失败提示走翻译而非原始 key
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, screen } from '@testing-library/react';
 
 /*
  * 发送/流式/订阅取真实实现；线程 hook 因 import.meta.env 使用同契约状态桩。
@@ -88,8 +88,8 @@ describe('useEdgeYunaChat i18n', () => {
     });
 
     expect(t).toHaveBeenCalledWith('app.noModelSelected');
-    const content = result.current.native.persistedMessages.at(-1)?.content;
-    expect(content).toBe('请选择模型后重试');
-    expect(content).not.toBe('app.noModelSelected');
+    // info 发送前守卫走轻提示通道（本地化文案可见），不再追加无法重试的孤儿失败气泡
+    await screen.findByText('请选择模型后重试');
+    expect(result.current.native.persistedMessages).toHaveLength(0);
   });
 });
