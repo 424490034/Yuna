@@ -65,6 +65,7 @@ import {
   unregisterWindowRoot,
   readIdeRootForWindow,
   readIdeIdentityForWindow,
+  readWindowRootEntry,
   readWindowRootEntryForCaller,
   recordRecentPath,
   buildFoldersForWindowEntry,
@@ -1146,6 +1147,37 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
             : null
           : snapshot.untitledConfigPath,
       };
+
+    // info 全局默认工作区兜底：调用窗口未登记且全局无根时以用户主目录初始化（跨平台 path.resolve 规范化）
+    // info 幂等：已登记窗口（含显式关闭的空根）保持自身语义；全局已有根直接复用，不覆盖用户选择
+    case 'workspace:ensureGlobalRoot': {
+      // info 已登记窗口按自身条目返回（显式空根窗口不回填，避免破坏关闭工作区语义）
+      const registeredEntry = hasWindowScope(yunaWinId)
+        ? readWindowRootEntry(yunaWinId)
+        : undefined;
+      if (registeredEntry) {
+        return { ok: true, root: registeredEntry.root, created: false };
+      }
+      const existingRoot = snapshot.root ? path.resolve(snapshot.root) : null;
+      if (existingRoot) {
+        // info 未登记窗口接入现有全局根，保证各入口共享同一工作区
+        if (hasWindowScope(yunaWinId)) {
+          registerWindowRoot(yunaWinId, existingRoot);
+        }
+        return { ok: true, root: existingRoot, created: false };
+      }
+      // info 用户主目录作为全局默认工作区（不依赖盘符与 HOME/USERPROFILE 环境变量）
+      const homeRoot = path.resolve(os.homedir());
+      snapshot.root = homeRoot;
+      snapshot.identity = folderIdentityOf(homeRoot);
+      writeSnapshot(snapshot);
+      // info 最近列表置顶（归一键去重，重复调用不产生重复条目）
+      recordRecentPath(homeRoot);
+      if (hasWindowScope(yunaWinId)) {
+        registerWindowRoot(yunaWinId, homeRoot);
+      }
+      return { ok: true, root: homeRoot, created: true };
+    }
 
     // info 添加参考项目（校验：绝对路径/存在/目录/与主根及既有参考根无嵌套/去重；按主项目记忆持久化）
     case 'workspace:addReference': {

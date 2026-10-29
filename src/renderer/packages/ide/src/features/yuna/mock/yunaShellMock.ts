@@ -363,6 +363,8 @@ const invokeIdeChatRpcDetailed = async (
 /** 平台环境下走真实工作区 RPC 的通道集合（目录挂载/文件树/磁盘读写/多根工作区） */
 const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'workspace:get',
+  // info 全局默认工作区兜底（窗口未登记且全局无根时以用户主目录初始化）
+  'workspace:ensureGlobalRoot',
   'workspace:pickFolder',
   'workspace:pickDirectory',
   'workspace:openPath',
