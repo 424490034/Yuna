@@ -132,8 +132,13 @@ export const BUILTIN_TOOL_CARDS: BuiltinToolCard[] = [
     description: '通过本机 gh CLI 查询 PR/diff/CI 检查、Actions 运行、仓库概览与全局搜索（只读）',
     autoStart: false,
     configFields: [],
+    // info 依赖本机 gh CLI，按需启用后才挂载到会话
+    enableSwitch: true,
   },
 ];
+
+// info GitHub CLI 内置 server 稳定 id（面板启用开关按此定位）
+export const GITHUB_BUILTIN_ID = 'builtin.github';
 
 // info 网页搜索源卡片（provider 配置，含 deepseek 搜索 apiKey）
 export const WEB_SEARCH_CARD_ID = 'web-search';

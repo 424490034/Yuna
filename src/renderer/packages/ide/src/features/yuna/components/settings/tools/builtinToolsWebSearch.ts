@@ -1,0 +1,58 @@
+// info 网页搜索源卡片字段与值映射（预设与库中已存 providers 并集）
+import {
+  applyProviderPresets,
+  mergeProviderPresets,
+  WEB_SEARCH_PROVIDER_PRESETS,
+} from '../../../../../../../../../shared/websearch/providerPresets';
+import type { WebSearchProviderConfig } from '../../../apis/builtinTools';
+import type { BuiltinConfigField } from './builtinTools.types';
+
+// info 搜索源 provider 行（并集结果，补全预设后字段完整）
+export type WebSearchProviderRow = WebSearchProviderConfig;
+
+// info 构建面板字段清单（预设在前，库中额外项在后）
+export function buildWebSearchFields(
+  providers: readonly WebSearchProviderConfig[],
+): BuiltinConfigField[] {
+  return mergeProviderPresets(providers)
+    .filter((provider) => provider.type === 'search')
+    .map((provider) => ({
+      key: `provider.${provider.id}.apiKey`,
+      labelKey: 'settings.builtinTools.field.providerKey',
+      labelOverride: provider.name,
+      kind: 'text' as const,
+      secret: true,
+    }));
+}
+
+// info 组装网页搜索当前值快照（缺失预设行给空值）
+export function buildWebSearchValues(
+  providers: readonly WebSearchProviderConfig[],
+): Record<string, unknown> {
+  const values: Record<string, unknown> = {};
+  for (const provider of mergeProviderPresets(providers)) {
+    values[`provider.${provider.id}.apiKey`] = provider.apiKey;
+    values[`provider.${provider.id}.enabled`] = provider.enabled;
+  }
+  return values;
+}
+
+// info 将抽屉表单值应用回整份 provider 列表（缺失预设行自动补齐）
+export function applyWebSearchValues(
+  providers: readonly WebSearchProviderConfig[],
+  values: Record<string, unknown>,
+): WebSearchProviderConfig[] {
+  return applyProviderPresets(providers, values).map((provider) => ({
+    id: provider.id,
+    name: provider.name || provider.id,
+    type: provider.type,
+    apiKey: provider.apiKey,
+    baseUrl: provider.baseUrl || defaultBaseUrlFor(provider.id),
+    enabled: provider.enabled,
+  }));
+}
+
+// info 按预设取默认接口地址（库中额外项无预设时返回空串）
+function defaultBaseUrlFor(providerId: string): string {
+  return WEB_SEARCH_PROVIDER_PRESETS.find((preset) => preset.id === providerId)?.defaultBaseUrl ?? '';
+}

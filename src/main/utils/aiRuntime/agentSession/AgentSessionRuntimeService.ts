@@ -1796,10 +1796,17 @@ export class AgentSessionRuntimeService {
   private async loadMcpServerConfigs(): Promise<McpServerConfig[]> {
     try {
       const { McpServerStore } = await import('../../nodeServer/store/ai/mcp');
+      const { isBuiltinServerEnabled } = await import(
+        '../mcp/builtins/builtinSettings'
+      );
       const allServers = await McpServerStore.getAll();
       // info 仅返回活跃的 MCP 服务器配置
+      // info 按需内置 server（autoStart=false）需用户显式启用后才进入会话挂载列表
       const activeServers = allServers.filter(
-        (server: McpServerConfig) => server.isActive,
+        (server: McpServerConfig) =>
+          server.isActive &&
+          (!server.isBuiltin ||
+            isBuiltinServerEnabled(server.builtinId, server.autoStart)),
       );
       logger.info('[AgentSessionRuntimeService] 已加载 MCP 配置', {
         totalCount: allServers.length,

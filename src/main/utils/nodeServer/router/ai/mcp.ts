@@ -23,6 +23,7 @@ import {
   mcpUploadPackageHandler,
   mcpBuiltinListSettingsHandler,
   mcpBuiltinUpdateSettingHandler,
+  mcpBuiltinSetEnabledHandler,
   mcpReorderServersHandler,
 } from '../../server/ai/mcp';
 import mcpStatusEventsHandler from '../../server/ai/mcpStatusEvents';
@@ -50,6 +51,7 @@ export default {
   [NodeIPCServerUrl.McpUploadPackage]: mcpUploadPackageHandler,
   [NodeIPCServerUrl.McpBuiltinListSettings]: mcpBuiltinListSettingsHandler,
   [NodeIPCServerUrl.McpBuiltinUpdateSetting]: mcpBuiltinUpdateSettingHandler,
+  [NodeIPCServerUrl.McpBuiltinSetEnabled]: mcpBuiltinSetEnabledHandler,
   [NodeIPCServerUrl.McpReorderServers]: mcpReorderServersHandler,
   [NodeIPCServerUrl.McpStatusEvents]: mcpStatusEventsHandler,
 };

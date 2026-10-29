@@ -2,6 +2,7 @@
 // info 卡片列表展示 BUILTIN_SERVER_DEFS 全部内置工具 + 网页搜索源卡片
 // info 点卡片内联展开配置；点「编辑」打开 Drawer 抽屉编辑（Form 提交 loading 态）
 import { useCallback, useMemo, useState } from 'react';
+import { message } from 'antd';
 import { useI18n } from '../../../i18n';
 import {
   useBuiltinMcpSettings,
@@ -14,6 +15,12 @@ import { BUILTIN_TOOL_CARDS, WEB_SEARCH_CARD_ID, pickSettingsValue } from '../..
 import type { BuiltinConfigField, DrawerEditTarget } from './builtinTools.types';
 import { BuiltinToolEditDrawer } from './BuiltinToolEditDrawer';
 import { BuiltinToolsCardList } from './BuiltinToolsCardList';
+import {
+  applyWebSearchValues,
+  buildWebSearchFields,
+  buildWebSearchValues as collectWebSearchValues,
+} from './builtinToolsWebSearch';
+import { useBuiltinToolEnable } from './useBuiltinToolEnable';
 import { EmptyHint, PanelLead, PanelRoot } from './builtinTools.styles';
 
 /**
@@ -39,6 +46,8 @@ export function BuiltinToolsPanel() {
   const [webSearchRes, refetchWebSearch] = useWebSearchConfigQuery();
   // info 网页搜索配置保存
   const [, saveWebSearch] = useWebSearchConfigSave();
+  // info GitHub CLI 真实运行态与启停
+  const { githubEnabled, githubToggling, toggleGithub } = useBuiltinToolEnable(t);
 
   // info 内置设置数据
   const settings = settingsRes.data?.data;
@@ -73,28 +82,17 @@ export function BuiltinToolsPanel() {
     [settings],
   );
 
-  // info 组装网页搜索卡片的当前值快照
-  const buildWebSearchValues = useCallback((): Record<string, unknown> => {
-    const result: Record<string, unknown> = {};
-    for (const provider of webSearch?.providers ?? []) {
-      result[`provider.${provider.id}.apiKey`] = provider.apiKey;
-      result[`provider.${provider.id}.enabled`] = provider.enabled;
-    }
-    return result;
-  }, [webSearch]);
+  // info 组装网页搜索卡片的当前值快照（预设与库中已存 providers 并集）
+  const buildWebSearchValues = useCallback(
+    (): Record<string, unknown> => collectWebSearchValues(webSearch?.providers ?? []),
+    [webSearch],
+  );
 
-  // info 网页搜索卡片字段（由 provider 清单动态生成）
-  const webSearchFields = useMemo<BuiltinConfigField[]>(() => {
-    return (webSearch?.providers ?? [])
-      .filter((provider) => provider.type === 'search')
-      .map((provider) => ({
-        key: `provider.${provider.id}.apiKey`,
-        labelKey: 'settings.builtinTools.field.providerKey',
-        labelOverride: provider.name,
-        kind: 'text' as const,
-        secret: true,
-      }));
-  }, [webSearch]);
+  // info 网页搜索卡片字段（预设与库中已存 providers 并集，顺序稳定）
+  const webSearchFields = useMemo<BuiltinConfigField[]>(
+    () => buildWebSearchFields(webSearch?.providers ?? []),
+    [webSearch],
+  );
 
   // info 打开内置工具编辑抽屉
   const openBuiltinEdit = useCallback(
@@ -122,30 +120,28 @@ export function BuiltinToolsPanel() {
   }, [buildWebSearchValues, t, webSearchFields]);
 
   // info 抽屉提交：按 cardId 分发到对应保存通道
+  // info 失败时保留抽屉并提示，成功才关闭
   const handleEditSubmit = useCallback(
     (values: Record<string, unknown>) => {
       if (!editTarget) return;
       if (editTarget.cardId === WEB_SEARCH_CARD_ID) {
-        // info 网页搜索：合并 apiKey/enabled 到整份配置后保存
+        // info 网页搜索：合并 apiKey/enabled 到整份配置（缺失预设行自动补齐）后保存
         const base = webSearch;
         if (!base) return;
-        const providers = base.providers.map((provider) => {
-          const apiKey = values[`provider.${provider.id}.apiKey`];
-          const enabled = values[`provider.${provider.id}.enabled`];
-          return {
-            ...provider,
-            ...(apiKey !== undefined ? { apiKey: String(apiKey) } : {}),
-            ...(enabled !== undefined ? { enabled: enabled === true } : {}),
-          };
-        });
-        const next: WebSearchStoreConfig = { ...base, providers };
+        const next: WebSearchStoreConfig = {
+          ...base,
+          providers: applyWebSearchValues(base.providers, values),
+        };
         setSaving(true);
         saveWebSearch({ data: next })
-          .then(() => refetchWebSearch())
-          .finally(() => {
-            setSaving(false);
+          .then(() => {
+            refetchWebSearch();
             setEditTarget(null);
-          });
+          })
+          .catch(() => {
+            message.error(t('settings.builtinTools.saveFailed'));
+          })
+          .finally(() => setSaving(false));
         return;
       }
       // info 内置工具：按卡片 key 前缀拆 patch（如 braveSearch.apiKey → { braveSearch: { apiKey } }）
@@ -169,13 +165,16 @@ export function BuiltinToolsPanel() {
       }
       setSaving(true);
       updateSettings({ data: { patch } })
-        .then(() => refetchSettings())
-        .finally(() => {
-          setSaving(false);
+        .then(() => {
+          refetchSettings();
           setEditTarget(null);
-        });
+        })
+        .catch(() => {
+          message.error(t('settings.builtinTools.saveFailed'));
+        })
+        .finally(() => setSaving(false));
     },
-    [editTarget, refetchSettings, refetchWebSearch, saveWebSearch, updateSettings, webSearch],
+    [editTarget, refetchSettings, refetchWebSearch, saveWebSearch, t, updateSettings, webSearch],
   );
 
   // info 关闭抽屉
@@ -202,6 +201,9 @@ export function BuiltinToolsPanel() {
             buildWebSearchValues={buildWebSearchValues}
             onEditWebSearch={openWebSearchEdit}
             onEditBuiltin={openBuiltinEdit}
+            githubEnabled={githubEnabled}
+            githubToggling={githubToggling}
+            onToggleGithub={toggleGithub}
           />
         )}
       </PanelRoot>

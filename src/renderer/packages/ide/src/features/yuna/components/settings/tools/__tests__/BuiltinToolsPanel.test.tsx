@@ -5,6 +5,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
+import { message } from 'antd';
 import { MessageChannel as NodeMessageChannel } from 'worker_threads';
 import { I18nProvider } from '../../../../i18n';
 import { BuiltinToolsPanel } from '../BuiltinToolsPanel';
@@ -43,6 +44,20 @@ const MOCK_WEB_SEARCH = {
   },
 };
 
+// info MCP 列表替身（GitHub CLI 初始未连接）
+const MOCK_MCP_LIST = {
+  data: {
+    data: {
+      servers: [
+        { id: 'builtin.github', name: 'github', builtinId: 'builtin.github', autoStart: false },
+      ],
+      runtimes: {
+        'builtin.github': { status: 'disconnected', toolCount: 0 },
+      },
+    },
+  },
+};
+
 // info 内置设置更新 mock（resolve undefined 模拟成功）
 const mockUpdateSettings = jest.fn(() => Promise.resolve({} as never));
 // info 网页搜索保存 mock
@@ -51,6 +66,10 @@ const mockSaveWebSearch = jest.fn(() => Promise.resolve({} as never));
 const mockRefetchSettings = jest.fn(() => Promise.resolve({} as never));
 // info 网页搜索重查 mock
 const mockRefetchWebSearch = jest.fn(() => Promise.resolve({} as never));
+// info MCP 列表重查 mock
+const mockRefetchMcpList = jest.fn(() => Promise.resolve({} as never));
+// info 内置 server 启停 mock
+const mockSetEnabled = jest.fn(() => Promise.resolve({} as never));
 
 // info mock API hooks（数据由替身提供，写操作转 mock 函数）
 jest.mock('../../../../apis/builtinTools', () => ({
@@ -58,6 +77,8 @@ jest.mock('../../../../apis/builtinTools', () => ({
   useUpdateBuiltinMcpSettings: () => [{}, mockUpdateSettings],
   useWebSearchConfigQuery: () => [{ data: MOCK_WEB_SEARCH.data }, mockRefetchWebSearch],
   useWebSearchConfigSave: () => [{}, mockSaveWebSearch],
+  useMcpServerList: () => [{ data: MOCK_MCP_LIST.data }, mockRefetchMcpList],
+  useBuiltinMcpSetEnabled: () => [{}, mockSetEnabled],
 }));
 
 // info 渲染辅助（I18nProvider 提供可见文案上下文）
@@ -123,6 +144,9 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
     fireEvent.click(screen.getByRole('button', { name: /网页搜索源/ }));
     expect(screen.getByText('jin****')).toBeInTheDocument();
     expect(screen.getByText('Tavily')).toBeInTheDocument();
+    // info 预设并集：库中未存的 DeepSeek / 智谱等搜索源同样可配置
+    expect(screen.getByText('DeepSeek 搜索')).toBeInTheDocument();
+    expect(screen.getByText('智谱 AI')).toBeInTheDocument();
     // info 打开抽屉并修改 Tavily key
     fireEvent.click(screen.getByRole('button', { name: 'edit-builtin-card' }));
     // info 抽屉表单出现（Tavily 输入框以 label 定位）
@@ -132,16 +156,54 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
     await waitFor(() => {
       expect(mockSaveWebSearch).toHaveBeenCalled();
     }, { timeout: 3000 });
-    // info 提交体：tavily key 更新、jina 保持原值
+    // info 提交体：tavily key 更新、jina 保持原值、缺失预设行自动补齐
     const savedCall = mockSaveWebSearch.mock.calls[0] as unknown[] | undefined;
     const savedBody = (savedCall?.[0] ?? {}) as unknown as {
-      data: { providers: { id: string; apiKey: string }[] };
+      data: { providers: { id: string; apiKey: string; baseUrl: string }[] };
     };
     const tavily = savedBody.data.providers.find((p) => p.id === 'tavily');
     const jina = savedBody.data.providers.find((p) => p.id === 'jina');
+    const deepseek = savedBody.data.providers.find((p) => p.id === 'deepseek');
     expect(tavily?.apiKey).toBe('tavily-key');
     expect(jina?.apiKey).toBe('jina-key');
+    expect(deepseek?.apiKey).toBe('');
+    expect(deepseek?.baseUrl).toBe('https://api.deepseek.com');
     expect(mockRefetchWebSearch).toHaveBeenCalled();
+  }, 15000);
+
+  it('保存失败时提示错误并保留抽屉', async () => {
+    // info 保存失败替身
+    mockSaveWebSearch.mockRejectedValueOnce(new Error('save failed') as never);
+    // info 错误提示监听
+    const errorSpy = jest.spyOn(message, 'error').mockImplementation(() => ({} as never));
+    renderPanel();
+    // info 展开网页搜索源并打开抽屉
+    fireEvent.click(screen.getByRole('button', { name: /网页搜索源/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'edit-builtin-card' }));
+    const tavilyInput = await screen.findByLabelText('Tavily', {}, { timeout: 3000 });
+    fireEvent.change(tavilyInput, { target: { value: 'bad-key' } });
+    fireEvent.click(screen.getByRole('button', { name: /保 ?存/ }));
+    // info 失败后提示且抽屉仍保留
+    await waitFor(() => {
+      expect(errorSpy).toHaveBeenCalledWith('保存失败，请稍后重试');
+    }, { timeout: 3000 });
+    expect(screen.getByLabelText('Tavily')).toBeInTheDocument();
+    errorSpy.mockRestore();
+  }, 15000);
+
+  it('GitHub CLI 启用开关调用真实启停接口并刷新运行态', async () => {
+    renderPanel();
+    // info 展开 GitHub CLI 卡片
+    fireEvent.click(screen.getByRole('button', { name: /GitHub CLI/ }));
+    const toggle = screen.getByRole('switch', { name: 'toggle-github-enabled' });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(mockSetEnabled).toHaveBeenCalledWith({
+        data: { serverId: 'builtin.github', enabled: true },
+      });
+    }, { timeout: 3000 });
+    expect(mockRefetchMcpList).toHaveBeenCalled();
   }, 15000);
 
   it('无配置项卡片展开后提示暂无可配置项且无编辑按钮', () => {

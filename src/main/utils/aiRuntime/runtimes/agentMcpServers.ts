@@ -40,7 +40,23 @@ const BUILTIN_NAME_TO_ID: Record<string, string> = {
   'yuna-tools': 'builtin.builtin-tools',
   'autonomy-tools': 'builtin.autonomy-tools',
   'cli-tools': 'builtin.cli-tools',
+  github: 'builtin.github',
 };
+
+// info 按内置名称解析 builtinId（大小写不敏感，供会话挂载与测试复用）
+export function resolveBuiltinIdForServerName(name: string): string | undefined {
+  const direct = BUILTIN_NAME_TO_ID[name];
+  if (direct) {
+    return direct;
+  }
+  const lower = name.toLowerCase();
+  for (const [key, id] of Object.entries(BUILTIN_NAME_TO_ID)) {
+    if (key.toLowerCase() === lower) {
+      return id;
+    }
+  }
+  return undefined;
+}
 
 // info 构建会话级 MCP server 集合
 // info builtin：经 BuiltinMcpRegistry.createSessionInstance 按会话重建全新实例（全局单例的 server 端已连接全局
@@ -59,18 +75,14 @@ export async function buildAgentMcpServers(
   const servers: Record<string, AgentMcpServer> = {};
 
   // info 大小写不敏感查找表（mountedServers 名称来源用户配置，大小写漂移时不至于静默丢失）
-  const lowerNameToId = new Map<string, string>();
-  for (const [key, id] of Object.entries(BUILTIN_NAME_TO_ID)) {
-    lowerNameToId.set(key.toLowerCase(), id);
-  }
+  // info 已由 resolveBuiltinIdForServerName 统一处理，循环内直接复用
 
   // info 已占用名称集合（外部 server 与 builtin 重名时外部让步）
   const usedNames = new Set<string>();
 
   for (const name of params.mountedServers) {
-    const builtinId =
-      BUILTIN_NAME_TO_ID[name] ?? lowerNameToId.get(name.toLowerCase());
-    if (!builtinId || !BuiltinMcpRegistry.has(builtinId)) {
+    const builtinId = resolveBuiltinIdForServerName(name);
+    if (!builtinId || !BuiltinMcpRegistry.canCreate(builtinId)) {
       continue;
     }
     try {

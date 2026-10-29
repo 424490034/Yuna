@@ -72,3 +72,56 @@ export const useWebSearchConfigSave = () =>
     },
     { manual: true },
   );
+
+// info MCP server 运行状态（与主进程 McpServerRuntimeInfo 兼容子集）
+export interface McpServerRuntimeState {
+  // info 运行态（connected/connecting/error/disconnected 等）
+  status: string;
+  // info 工具数量
+  toolCount?: number;
+  // info 错误信息
+  error?: string;
+}
+
+// info MCP server 配置摘要（与主进程 McpServerConfig 兼容子集）
+export interface McpServerSummary {
+  // info serverId
+  id: string;
+  // info 名称
+  name: string;
+  // info 内置标识
+  builtinId?: string;
+  // info 是否默认自动连接
+  autoStart: boolean;
+}
+
+// info MCP 列表响应（配置 + 运行时状态）
+export interface McpServerListPayload {
+  // info 配置列表
+  servers: McpServerSummary[];
+  // info serverId → 运行时状态
+  runtimes: Record<string, McpServerRuntimeState>;
+}
+
+// info 获取 MCP server 列表与真实运行态
+export const useMcpServerList = () =>
+  useRequest<{ data: McpServerListPayload }>(
+    {
+      url: NodeIPCServerUrl.McpListServers,
+      method: 'post',
+    },
+    { manual: false },
+  );
+
+// info 启用/停用按需内置 server（如 GitHub CLI）
+export const useBuiltinMcpSetEnabled = () =>
+  useRequest<
+    { data: McpServerRuntimeState },
+    { serverId: string; enabled: boolean }
+  >(
+    {
+      url: NodeIPCServerUrl.McpBuiltinSetEnabled,
+      method: 'post',
+    },
+    { manual: true },
+  );

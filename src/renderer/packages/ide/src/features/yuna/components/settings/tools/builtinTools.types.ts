@@ -14,6 +14,8 @@ export interface BuiltinToolCard {
   autoStart: boolean;
   // info 配置字段清单（来自 builtinSettings 映射，空表示无配置项）
   configFields: BuiltinConfigField[];
+  // info 是否展示启用/停用开关（按需内置 server）
+  enableSwitch?: boolean;
 }
 
 // info 内置工具配置字段定义

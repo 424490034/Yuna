@@ -116,9 +116,10 @@ export const FieldValue = styled.span`
   word-break: break-all;
 `;
 
-// info 展开体底部操作行（编辑按钮）
+// info 展开体底部操作行（编辑按钮/启用开关）
 export const BodyActions = styled.div`
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 4px;
