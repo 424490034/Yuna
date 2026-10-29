@@ -15406,6 +15406,38 @@ export async function runIdeChatTurn(
           ) as ModelMessage[])
         : ordered;
     };
+    /**
+     * 剥离消息上的 Anthropic 缓存断点信封（浅拷贝；无断点标记的消息零拷贝直通）
+     * 条目账本初始化自「缓存断点前」的消息基线：带断点信封的 step 消息与账本派生结果
+     * 按 JSON 字节比对必然失配，尾部合并会把已入账的当前轮 user 消息误判为轮内新增
+     * 而重复追加（provider 侧相邻同角色合并即一条消息两个相同 text part）。
+     * 断点统一由 withRollingCacheBreakpoints 在派生结果上重挂，剥离不影响最终断点位置。
+     */
+    const stripCacheBreakpointEnvelope = (messages: readonly ModelMessage[]): ModelMessage[] => {
+      return messages.map((message) => {
+        const providerOptions = message.providerOptions;
+        const anthropic = providerOptions?.anthropic;
+        // info 无断点标记的消息零拷贝直通（非 Anthropic 协议路径零开销）
+        if (!anthropic || !('cacheControl' in anthropic)) {
+          return message;
+        }
+        const nextAnthropic = { ...anthropic };
+        delete nextAnthropic.cacheControl;
+        // info 其余 anthropic 键仍在：保留信封仅摘除断点标记（思考签名等透传不受影响）
+        if (Object.keys(nextAnthropic).length > 0) {
+          return { ...message, providerOptions: { ...providerOptions, anthropic: nextAnthropic } };
+        }
+        const rest = { ...providerOptions };
+        delete rest.anthropic;
+        // info 信封仅承载断点标记：清空后整体移除 providerOptions（还原账本基线字节形态）
+        if (Object.keys(rest).length > 0) {
+          return { ...message, providerOptions: rest };
+        }
+        const clone = { ...message } as Record<string, unknown>;
+        delete clone.providerOptions;
+        return clone as unknown as ModelMessage;
+      });
+    };
     // info 缓存空闲判定（idleFlush）：距上一轮起跳超缓存 TTL → 缓存已冷，轮内裁剪可激进改写热前缀（免费）
     const turnStartedAt = Date.now();
     // info 运行时观测：轮次开始事件与耗时 span（正常收尾时结束）
@@ -15510,7 +15542,9 @@ export async function runIdeChatTurn(
                 buildStepRequestMessages({
                   mode: sendPathMode,
                   entries: contextEntries,
-                  legacyMessages,
+                  // info 断点信封先剥离再派生：账本基线无断点，带信封消息会令尾部合并
+                  // info 误判「已入账的当前轮 user 消息」为轮内新增而重复追加（token 翻倍）
+                  legacyMessages: stripCacheBreakpointEnvelope(legacyMessages),
                   ...(budgetNotice ? { trailingNotices: [budgetNotice] } : {}),
                 }),
               ),
