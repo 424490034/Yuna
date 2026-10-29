@@ -8,4 +8,8 @@ export const Spacing = {
   MD: '12px',
   /** 消息组间距 */
   LG: '16px',
+  /** 欢迎屏面板内边距（次大档） */
+  XL: '20px',
+  /** 欢迎屏面板纵向留白（最大档） */
+  XXL: '24px',
 } as const;

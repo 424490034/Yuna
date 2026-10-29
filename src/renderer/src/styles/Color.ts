@@ -71,6 +71,13 @@ export const WhiteColor = {
   // info 浮动卡片阴影
   CardShadow: 'rgba(0, 0, 0, 0.06)',
   CardHoverShadow: 'rgba(0, 0, 0, 0.1)',
+  // info 欢迎屏柔和渐变面板底（蓝 → 紫低饱和洗底，现代 AI 欢迎页风）
+  WelcomePanelBackground:
+    'linear-gradient(135deg, rgba(44, 104, 255, 0.10) 0%, rgba(124, 58, 237, 0.08) 48%, rgba(59, 130, 246, 0.05) 100%)',
+  // info 欢迎屏品牌徽标渐变底
+  WelcomeBrandBackground: 'linear-gradient(135deg, #2c68ff 0%, #7c3aed 100%)',
+  // info 欢迎屏品牌徽标前景色
+  WelcomeBrandInk: '#ffffff',
   InputBorder: '#F7F8FD',
   WhiteBg: '#FFF',
   GreenOne: '#21c990',
@@ -375,6 +382,11 @@ export const DarkColor: Record<keyof typeof WhiteColor, string> = {
   StampApprovedBg: 'rgba(33, 201, 144, 0.16)',
   // info 涉密档案柜 · 待签发橙印章底色（深色）
   StampPendingBg: 'rgba(249, 192, 71, 0.18)',
+  // info 欢迎屏渐变三件套（半透明洗底，深浅色底通用同值）
+  WelcomePanelBackground:
+    'linear-gradient(135deg, rgba(44, 104, 255, 0.10) 0%, rgba(124, 58, 237, 0.08) 48%, rgba(59, 130, 246, 0.05) 100%)',
+  WelcomeBrandBackground: 'linear-gradient(135deg, #2c68ff 0%, #7c3aed 100%)',
+  WelcomeBrandInk: '#ffffff',
 };
 
 /* 主题感知颜色映射，使用 TokenSync 同步的 CSS 变量实现深色/浅色自动切换 */
@@ -579,6 +591,11 @@ export const ThemeColor: Record<keyof typeof WhiteColor, string> = {
   StampApprovedBg: 'var(--stamp-approved-bg)',
   // info 涉密档案柜 · 待签发橙印章底色（主题感知 CSS 变量）
   StampPendingBg: 'var(--stamp-pending-bg)',
+  // info 欢迎屏渐变三件套（半透明洗底，主题切换下同样成立）
+  WelcomePanelBackground:
+    'linear-gradient(135deg, rgba(44, 104, 255, 0.10) 0%, rgba(124, 58, 237, 0.08) 48%, rgba(59, 130, 246, 0.05) 100%)',
+  WelcomeBrandBackground: 'linear-gradient(135deg, #2c68ff 0%, #7c3aed 100%)',
+  WelcomeBrandInk: '#ffffff',
 };
 
 export function colorFormat(): Record<keyof typeof WhiteColor, string> {

@@ -1,4 +1,4 @@
-// info QuickActions — 快捷指令欢迎屏组件
+// info QuickActions — 现代 AI 欢迎屏（品牌头 + 快捷指令卡片组）
 // info 纯展示 + 回填：点击指令仅通过 onSelect 传出 prompt，不直接发起请求
 import React, { useCallback, useId, useMemo } from 'react';
 import { DEFAULT_QUICK_ACTION_GROUPS } from './groups';
@@ -9,6 +9,10 @@ import {
   GroupTitle,
   ItemsRow,
   QuickActionsRoot,
+  WelcomeBrand,
+  WelcomeGreeting,
+  WelcomeHeader,
+  WelcomeSubtitle,
 } from './styles';
 
 // info 对外再导出类型与默认数据，便于业务侧直接引用
@@ -22,7 +26,7 @@ export { DEFAULT_QUICK_ACTION_GROUPS } from './groups';
 export interface QuickActionsProps {
   // info 快捷指令分组（缺省使用默认分组）
   groups?: QuickActionGroup[];
-  // info 点击指令时回填 prompt 文本
+  // info 点击快捷指令时回传 prompt 文本
   onSelect: (prompt: string) => void;
   // info 自定义类名
   className?: string;
@@ -34,16 +38,16 @@ export const QuickActions: React.FC<QuickActionsProps> = ({
   onSelect,
   className,
 }) => {
-  // info 无障碍标识前缀 — 保证多实例下 aria-labelledby 唯一
+  // info 组合键标识前缀， 保证实例间 aria-labelledby 唯一
   const idPrefix = useId();
 
-  // info 是否存在可渲染的指令（分组为空或全部子项为空时不渲染容器）
+  // info 是否存在可渲染指令（全部为空或全空数组时整屏不渲染）
   const hasItems = useMemo(
     () => groups.some((group) => group.items.length > 0),
     [groups],
   );
 
-  // info 点击指令 — 将对应 prompt 交给外部回填
+  // info 点击快捷指令 → 透传对应 prompt 给外部回调
   const handleSelect = useCallback(
     (item: QuickActionItem) => {
       onSelect(item.prompt);
@@ -51,15 +55,21 @@ export const QuickActions: React.FC<QuickActionsProps> = ({
     [onSelect],
   );
 
-  // info 无任何指令时不渲染容器
+  // info 无任何指令时不渲染本屏
   if (!hasItems) {
     return null;
   }
 
   return (
     <QuickActionsRoot className={className}>
+      {/* info 品牌头：徽标 + 欢迎语 + 使用说明，居中构成欢迎页视觉锚点 */}
+      <WelcomeHeader>
+        <WelcomeBrand aria-hidden>✦</WelcomeBrand>
+        <WelcomeGreeting>有什么可以帮忙？</WelcomeGreeting>
+        <WelcomeSubtitle>试试下面的快捷指令，或直接输入你的问题开始对话</WelcomeSubtitle>
+      </WelcomeHeader>
       {groups.map((group, groupIndex) => {
-        // info 分组标题 id，用于 group 语义关联
+        // info 分组标题 id，供分组 aria-labelledby 引用
         const titleId = `${idPrefix}-quick-action-title-${groupIndex}`;
 
         return (
