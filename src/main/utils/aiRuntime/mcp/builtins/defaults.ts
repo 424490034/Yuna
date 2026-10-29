@@ -235,6 +235,17 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     defaultAutoApproveTools: ['cli_list', 'cli_search'],
     factory: async () => (await import('./cliTools/index')).createYunaCliToolsServer(),
   },
+  {
+    builtinId: 'builtin.github',
+    name: 'github',
+    displayName: 'GitHub CLI',
+    description: '通过本机 gh CLI 查询 PR/diff/CI 检查、Actions 运行、仓库概览与全局搜索（只读）',
+    transport: 'inMemory',
+    // info 依赖本机 gh CLI,未安装时工厂抛错;由用户显式启用后按需创建
+    autoStart: false,
+    defaultAutoApproveTools: [],
+    factory: async () => (await import('./github/index')).createGithubServer(),
+  },
 ];
 
 export { defaultFilesystemRoots, MEMORY_AUTO_APPROVE_TOOLS };

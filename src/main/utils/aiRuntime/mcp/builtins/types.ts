@@ -16,7 +16,8 @@ export type BuiltinId =
   | 'builtin.workspace-memory'
   | 'builtin.builtin-tools'
   | 'builtin.autonomy-tools'
-  | 'builtin.cli-tools';
+  | 'builtin.cli-tools'
+  | 'builtin.github';
 
 // info 内置 server 工厂契约:从全局设置读取参数并构造 McpServer 实例
 export interface BuiltinServerDef {
