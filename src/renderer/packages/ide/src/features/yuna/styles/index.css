@@ -10098,6 +10098,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 .ref-at-menu-row-label {
   font-weight: 500;
   color: var(--void-fg-0);
+  overflow-wrap: anywhere;
 }
 
 .ref-at-menu-row-sub {
@@ -25081,6 +25082,25 @@ select.ref-settings-native-select:focus {
 .ref-settings-identity-extra-add:hover {
   color: var(--void-fg-0);
   border-color: var(--void-border);
+}
+
+/* 受限目录行路径输入：占满行内剩余宽度（与身份预设额外行输入同形态，42px 高度档） */
+.ref-settings-restricted-folder-input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--void-border);
+  background: var(--void-bg-1);
+  color: var(--void-fg-0);
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.ref-settings-restricted-folder-input:focus {
+  outline: none;
+  border-color: var(--void-input-focus-border, var(--void-fg-3));
+  box-shadow: var(--void-input-focus-shadow, none);
 }
 
 .ref-settings-agent-empty {

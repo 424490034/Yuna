@@ -348,19 +348,34 @@ export function ChatComposer({
 		</div>
 	);
 
-	if (slot !== 'bottom' || !showGitBranchRow) {
-		return capsule;
-	}
-
-	return (
-		<div className="ref-composer-stack-with-branch">
-			{topSlot}
-			{capsule}
+	// info 分支行仅 bottom 槽挂载（showGitBranchRow 关闭时整行隐藏）
+	const branchRow =
+		slot === 'bottom' && showGitBranchRow ? (
 			<ComposerGitBranchRow
 				ref={composerGitBranchAnchorRef}
 				onBeforeToggleGitBranchPicker={onBeforeToggleGitBranchPicker}
 				contextMeter={composerContextMeter}
 			/>
+		) : null;
+
+	// info inline 编辑态或无 topSlot：胶囊直出（bottom 含分支行时保持既有堆叠结构）
+	if (slot === 'inline' || !topSlot) {
+		return branchRow ? (
+			<div className="ref-composer-stack-with-branch">
+				{capsule}
+				{branchRow}
+			</div>
+		) : (
+			capsule
+		);
+	}
+
+	// info topSlot（循环状态行等）独立于分支行渲染：bottom/hero 主槽均在胶囊上方展示
+	return (
+		<div className="ref-composer-stack-with-branch">
+			{topSlot}
+			{capsule}
+			{branchRow}
 		</div>
 	);
 }

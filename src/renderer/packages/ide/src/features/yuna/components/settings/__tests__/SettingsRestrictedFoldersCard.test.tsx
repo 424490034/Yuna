@@ -1,6 +1,6 @@
 /**
  * SettingsRestrictedFoldersCard.test — 受限目录列表编辑器契约测试（AA4）。
- * 覆盖：空态提示 / 增删行 / 行输入 blur 提交 / 空行忽略（空数组零行为变化）。
+ * 覆盖：空态提示 / 增删行 / 行输入 blur 提交 / 空行忽略（空数组零行为变化）/ 行输入全宽形态（B1）。
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
@@ -27,8 +27,20 @@ function renderHost(initial?: Partial<AgentCustomization>) {
 describe('SettingsRestrictedFoldersCard（AA4 受限目录编辑器）', () => {
 	it('空列表展示空态提示且不渲染行', () => {
 		renderHost();
-		expect(screen.getByTestId('restricted-folders-empty')).toBeInTheDocument();
+		const empty = screen.getByTestId('restricted-folders-empty');
+		expect(empty).toBeInTheDocument();
+		// info 空态统一为居中虚线块形态（B4）
+		expect(empty).toHaveClass('ref-settings-agent-empty-block');
 		expect(screen.queryByLabelText(/受限目录路径/)).not.toBeInTheDocument();
+	});
+
+	it('行输入使用全宽路径输入类而非 72px 数字输入类（B1）', () => {
+		renderHost({ restrictedFolders: ['~/secrets'] });
+		const input = screen.getByLabelText(/受限目录路径/);
+		expect(input).toHaveClass('ref-settings-restricted-folder-input');
+		expect(input).not.toHaveClass('ref-settings-agent-number');
+		// info 行容器复用工具权限规则字段排布（flex 行容器，B2）
+		expect(input.parentElement).toHaveClass('ref-settings-tool-perm-rule-fields');
 	});
 
 	it('已配置列表按行渲染路径输入', () => {

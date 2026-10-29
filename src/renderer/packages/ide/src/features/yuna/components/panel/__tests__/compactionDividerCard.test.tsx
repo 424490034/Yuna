@@ -25,7 +25,7 @@ function makeDivider(overrides: Record<string, unknown> = {}): Record<string, un
 	};
 }
 
-/** 分隔线徽标默认含「已压缩 + 前后 token」文案 */
+/** 分隔线徽标默认含「已压缩 + 前后 token」文案（数字千分位） */
 it('分隔线渲染徽标与前→后 token 文案', () => {
 	const meta = makeDivider();
 	const { container } = render(
@@ -37,8 +37,20 @@ it('分隔线渲染徽标与前→后 token 文案', () => {
 	expect(root).not.toBeNull();
 	const badge = root?.querySelector('[data-role="compaction-divider-badge"]');
 	expect(badge?.textContent).toContain('已压缩');
-	expect(badge?.textContent).toContain('100000');
-	expect(badge?.textContent).toContain('20000');
+	expect(badge?.textContent).toContain('100,000');
+	expect(badge?.textContent).toContain('20,000');
+});
+
+/** token 数值非 number 时降级为无节省徽标（F2） */
+it('token 字段非 number 时徽标不含节省数', () => {
+	const meta = makeDivider({ tokensBefore: '100000', tokensAfter: 20_000, freedTokens: undefined });
+	const { container } = render(
+		<I18nProvider>
+			<CompactionDividerCard meta={meta} />
+		</I18nProvider>,
+	);
+	const badge = container.querySelector('[data-role="compaction-divider-badge"]');
+	expect(badge?.textContent).not.toContain('释放');
 });
 
 /** 细线元素存在（Q1 形态：细线 + 左侧徽标） */
@@ -101,8 +113,8 @@ it('showSavings 关闭时徽标不含节省数', () => {
 		</I18nProvider>,
 	);
 	const badge = container.querySelector('[data-role="compaction-divider-badge"]');
-	expect(badge?.textContent).toContain('100000');
-	expect(badge?.textContent).not.toContain('80000');
+	expect(badge?.textContent).toContain('100,000');
+	expect(badge?.textContent).not.toContain('80,000');
 });
 
 /** AC5：showDivider=false 时整块不渲染（返回 null） */

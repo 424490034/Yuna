@@ -1,13 +1,12 @@
 /**
  * 压缩救援分隔线（Q1 形态：细线 + 左侧徽标 + 查看压缩前入口）：
  * 消息流中 meta.compactionDivider 条目的展示组件；
- * showDivider 关闭整块隐藏；showSavings 关闭时徽标不含节省 token 数。
+ * showDivider 关闭整块隐藏；showSavings 关闭或 token 数值非结构化时徽标不含节省 token 数。
  */
 import { useCallback } from 'react';
 import styled from 'styled-components';
 import { useI18n } from '../../i18n/I18nContext';
 import { readCompactionDividerMeta } from './compactionDividerView';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { Radius } from '../../../../styles/Radius';
@@ -26,25 +25,30 @@ type Props = {
 	expanding?: boolean;
 };
 
-// info 细线容器（Q1：细线 + 徽标形态，弱化视觉不破版）
+/** token 数千分位格式化（缺失回落 0，与徽标缺省口径一致） */
+function formatTokenCount(value: number | undefined): string {
+	return (value ?? 0).toLocaleString('en-US');
+}
+
+// info 细线容器（Q1：细线 + 徽标形态，弱化视觉不破版；颜色走 void 主题令牌）
 const DividerRow = styled.div`
 	display: flex;
 	align-items: center;
 	gap: ${Spacing.SM};
 	padding: ${Spacing.XS} 0;
-	color: ${Color.TextSecondary};
+	color: var(--void-fg-2);
 	font-size: ${FontSize.XSmall};
 `;
 
-// info 左侧细线
+// info 左侧细线（与压缩锚线同用 border-soft 弱化口径）
 const DividerLine = styled.span`
 	flex: 1;
 	height: 1px;
-	background: ${Color.BorderColor};
+	background: var(--void-border-soft);
 	min-width: ${Spacing.LG};
 `;
 
-// info 徽标（压缩点标记：已压缩 · 前→后 token）
+// info 徽标（压缩点标记：已压缩 · 前→后 token；主色淡底随主题令牌）
 const DividerBadge = styled.span`
 	flex: none;
 	display: inline-flex;
@@ -52,24 +56,28 @@ const DividerBadge = styled.span`
 	gap: ${Spacing.XS};
 	padding: 2px ${Spacing.SM};
 	border-radius: ${Radius.Full};
-	background: ${Color.PrimaryLight};
-	color: ${Color.TextSecondary};
+	background: color-mix(in srgb, var(--void-accent) 10%, transparent);
+	color: var(--void-fg-2);
 	font-size: ${FontSize.XSmall};
-	font-weight: ${FontWeight.Medium};
+	font-weight: ${FontWeight.SemiBold};
 	white-space: nowrap;
 `;
 
-// info 查看压缩前入口（链接形态按钮；请求进行中禁用防重复触发）
+// info 查看压缩前入口（链接形态按钮；请求进行中禁用防重复触发；键盘焦点描边随主题）
 const ExpandLink = styled.button`
 	flex: none;
 	border: none;
 	background: transparent;
 	padding: 0;
-	color: ${Color.Primary};
+	color: var(--void-accent);
 	font-size: ${FontSize.XSmall};
 	cursor: pointer;
 	&:hover {
 		text-decoration: underline;
+	}
+	&:focus-visible {
+		outline: 2px solid var(--void-ring);
+		outline-offset: 2px;
 	}
 	&:disabled {
 		cursor: default;
@@ -99,16 +107,25 @@ export function CompactionDividerCard({
 		return null;
 	}
 
-	/** 徽标文案：节省开关关闭时仅展示前→后 token（AC5） */
-	const badgeText = showSavings
+	/** 节省徽标数值三元组（AC5：开关开启且三个 token 字段均为 number 才可用，否则 null 走无节省徽标） */
+	const savings =
+		showSavings &&
+		typeof divider.tokensBefore === 'number' &&
+		typeof divider.tokensAfter === 'number' &&
+		typeof divider.freedTokens === 'number'
+			? { before: divider.tokensBefore, after: divider.tokensAfter, freed: divider.freedTokens }
+			: null;
+
+	/** 徽标文案：节省可用时展示前→后 + 释放数（千分位）；否则仅展示前→后 token（AC5） */
+	const badgeText = savings
 		? t('agent.compactionDivider.badgeSavings', {
-				before: divider.tokensBefore ?? 0,
-				after: divider.tokensAfter ?? 0,
-				freed: divider.freedTokens ?? 0,
+				before: savings.before.toLocaleString('en-US'),
+				after: savings.after.toLocaleString('en-US'),
+				freed: savings.freed.toLocaleString('en-US'),
 			})
 		: t('agent.compactionDivider.badge', {
-				before: divider.tokensBefore ?? 0,
-				after: divider.tokensAfter ?? 0,
+				before: formatTokenCount(divider.tokensBefore),
+				after: formatTokenCount(divider.tokensAfter),
 			});
 
 	return (

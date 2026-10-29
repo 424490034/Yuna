@@ -1379,6 +1379,8 @@ export const messagesEn: Record<string, string> = {
   'composer.plusCodeCliDisabledProvider': 'Provider not enabled. Pick a model provider in the Coding CLI panel.',
   'composer.plusCodeCliDisabledAcpOff': 'ACP is off. Enable "ACP chat access" in the Coding CLI panel.',
   'composer.acpHandoverTitle': 'Core work handed over to {{name}}',
+  'composer.atMenu.sectionModels': 'Models',
+  'composer.atMenu.sectionRoles': 'Auxiliary roles',
   'agent.acp.status.connecting': 'Connecting to {{name}}…',
   'agent.acp.status.dormant': '{{name}} session is dormant. Start it to continue.',
   'agent.acp.status.error': 'Connection to {{name}} failed',

@@ -3,9 +3,8 @@
  * 无循环（loop 为 null）时渲染 null 零痕迹；状态随推送刷新由宿主传入。
  */
 import { useCallback } from 'react';
-import styled from 'styled-components';
+import styled, { keyframes } from 'styled-components';
 import { useI18n } from '../../i18n/I18nContext';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { Radius } from '../../../../styles/Radius';
@@ -30,40 +29,52 @@ type Props = {
 	stopping?: boolean;
 };
 
-// info 状态条容器（composer 上方细条，弱化视觉）
+// info 状态条容器（composer 上方细条，弱化视觉；颜色走 void 主题令牌）
 const Bar = styled.div`
 	display: flex;
 	align-items: center;
 	gap: ${Spacing.SM};
 	padding: ${Spacing.XS} ${Spacing.MD};
 	border-radius: ${Radius.Small};
-	background: ${Color.PrimaryLight};
-	color: ${Color.TextSecondary};
+	background: color-mix(in srgb, var(--void-accent) 10%, transparent);
+	color: var(--void-fg-2);
 	font-size: ${FontSize.XSmall};
 	font-weight: ${FontWeight.Medium};
 `;
 
-// info 运行指示点（脉冲绿点）
+// info 运行指示点脉冲动画（呼吸式透明度变化，传达「运行中」语义）
+const pulse = keyframes`
+	0%,
+	100% {
+		opacity: 1;
+	}
+	50% {
+		opacity: 0.35;
+	}
+`;
+
+// info 运行指示点（脉冲绿点，随主题成功色令牌）
 const PulseDot = styled.span`
 	width: 6px;
 	height: 6px;
 	border-radius: ${Radius.Full};
-	background: ${Color.Success};
+	background: var(--void-status-success);
 	flex: none;
+	animation: ${pulse} 1.6s ease-in-out infinite;
 `;
 
-// info 停止入口（复用既有停止按钮语义的小按钮）
+// info 停止入口（复用既有停止按钮语义的小按钮，强调色随主题令牌）
 const StopButton = styled.button`
 	flex: none;
 	border: none;
 	background: transparent;
 	padding: 0 ${Spacing.XS};
-	color: ${Color.Primary};
+	color: var(--void-accent);
 	font-size: ${FontSize.XSmall};
 	font-weight: ${FontWeight.Medium};
 	cursor: pointer;
 	&:disabled {
-		color: ${Color.TextDesc};
+		color: var(--void-fg-3);
 		cursor: not-allowed;
 	}
 `;

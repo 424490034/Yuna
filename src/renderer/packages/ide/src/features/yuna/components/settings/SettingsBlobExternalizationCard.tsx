@@ -81,9 +81,10 @@ export function SettingsBlobExternalizationCard({ value, onChange }: Props) {
 						value={blob.ttlHours}
 						onChange={handleTtl}
 					/>
-					<p className="ref-settings-agent-card-desc" data-testid="blob-ttl-hint">
+					{/* info 提示语用 field-hint 行内元素（p 不可嵌于 label，且与输入保持 6px 间距） */}
+					<span className="ref-settings-field-hint" data-testid="blob-ttl-hint">
 						{t('agentSettings.blobTtlDesc')}
-					</p>
+					</span>
 				</label>
 			) : null}
 		</div>

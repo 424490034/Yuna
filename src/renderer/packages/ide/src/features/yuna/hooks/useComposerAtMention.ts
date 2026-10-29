@@ -5,7 +5,6 @@ import {
 	filterAtMenuItems,
 	getAtMentionRange,
 	resolveAtMenuArrowNav,
-	isModelMentionInsertText,
 	type AtMenuViewLevel,
 	type AtMenuItem,
 	type ModelAtMenuSource,
@@ -519,10 +518,7 @@ export function useComposerAtMention(
 			}
 			// info 模型与角色提及（AH4）：插入 @model:<selector> 标记文本（主进程发送链归一化为授权标签）
 			if (item.id.startsWith('model:') || item.id.startsWith('role:')) {
-				const insert = isModelMentionInsertText(item.insertText)
-					? `${item.insertText} `
-					: `${item.insertText} `;
-				applyStaticMentionInsert(root, insert, h);
+				applyStaticMentionInsert(root, `${item.insertText} `, h);
 				closeAtMenu();
 				return;
 			}

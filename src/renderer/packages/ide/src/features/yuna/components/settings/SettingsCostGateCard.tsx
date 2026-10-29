@@ -74,11 +74,12 @@ export function SettingsCostGateCard({ value, onChange }: Props) {
 					value={budgets.sessionBudgetUsd}
 					onChange={handleSession}
 				/>
-				<p className="ref-settings-agent-card-desc" data-testid="cost-gate-session-hint">
+				{/* info 提示语用 field-hint 行内元素（p 不可嵌于 label，且与输入保持 6px 间距） */}
+				<span className="ref-settings-field-hint" data-testid="cost-gate-session-hint">
 					{budgets.sessionBudgetUsd > 0
 						? t('agentSettings.costGateSessionHintActive')
 						: t('agentSettings.costGateUnlimitedHint')}
-				</p>
+				</span>
 			</label>
 			<label className="ref-settings-field ref-settings-field--compact">
 				<span>{t('agentSettings.costGateDailyLabel')}</span>
@@ -91,11 +92,11 @@ export function SettingsCostGateCard({ value, onChange }: Props) {
 					value={budgets.dailyBudgetUsd}
 					onChange={handleDaily}
 				/>
-				<p className="ref-settings-agent-card-desc" data-testid="cost-gate-daily-hint">
+				<span className="ref-settings-field-hint" data-testid="cost-gate-daily-hint">
 					{budgets.dailyBudgetUsd > 0
 						? t('agentSettings.costGateDailyHintActive')
 						: t('agentSettings.costGateUnlimitedHint')}
-				</p>
+				</span>
 			</label>
 		</div>
 	);

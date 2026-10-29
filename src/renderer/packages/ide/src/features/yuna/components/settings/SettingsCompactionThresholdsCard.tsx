@@ -12,6 +12,12 @@ import type {
 	AgentCustomization,
 } from '../../types/agentSettingsTypes';
 import {
+	newRowId,
+	rowFromEntry,
+	toEntry,
+	type ThresholdRow,
+} from './SettingsCompactionThresholdsCard.model';
+import {
 	AddButton,
 	DeleteButton,
 	Desc,
@@ -39,66 +45,8 @@ type Props = {
 	onChange: (next: AgentCustomization) => void;
 };
 
-/** 本地行态（数字以字符串暂存输入半态，保存时统一解析钳制） */
-type ThresholdRow = {
-	/** 行稳定 id（列表 key 与增删定位） */
-	id: string;
-	/** 模型匹配键输入半态 */
-	match: string;
-	/** 基础窗口（tokens）输入半态（空串 = 未设置） */
-	threshold: string;
-	/** 固定触发阈值（tokens）输入半态（空串 = 未设置） */
-	fixedTokens: string;
-};
-
 /** 保存 loading 时长（覆盖父级 agent 域 500ms debounce 落盘窗口，保证「操作正在执行」可感知） */
 const SAVE_FEEDBACK_MS = 600;
-
-/** 新行 id（优先 UUID，与工具权限规则同范式） */
-function newRowId(): string {
-	return globalThis.crypto?.randomUUID?.() ?? `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
-/** 配置条目 → 本地行态（数字字段空串表示未设置） */
-function rowFromEntry(entry: AgentCompactionModelThresholdEntry, index: number): ThresholdRow {
-	return {
-		id: `cmt-init-${index}`,
-		match: entry.match,
-		threshold: entry.threshold !== undefined ? String(entry.threshold) : '',
-		fixedTokens: entry.fixedTokens !== undefined ? String(entry.fixedTokens) : '',
-	};
-}
-
-/** 解析正整数 token 数（空/非法/非正回落 undefined = 未设置；小数向下取整） */
-function parseTokens(raw: string): number | undefined {
-	const text = raw.trim();
-	if (text.length === 0) {
-		return undefined;
-	}
-	const n = Number(text);
-	if (!Number.isFinite(n) || n <= 0) {
-		return undefined;
-	}
-	return Math.floor(n);
-}
-
-/** 行 → 合法配置条目（match 非空且两个数字字段至少一个有效；非法行剔除） */
-function toEntry(row: ThresholdRow): AgentCompactionModelThresholdEntry | null {
-	const match = row.match.trim();
-	const threshold = parseTokens(row.threshold);
-	const fixedTokens = parseTokens(row.fixedTokens);
-	if (match.length === 0 || (threshold === undefined && fixedTokens === undefined)) {
-		return null;
-	}
-	const entry: AgentCompactionModelThresholdEntry = { match };
-	if (threshold !== undefined) {
-		entry.threshold = threshold;
-	}
-	if (fixedTokens !== undefined) {
-		entry.fixedTokens = fixedTokens;
-	}
-	return entry;
-}
 
 /** 按模型压缩阈值覆盖设置卡组件 */
 export function SettingsCompactionThresholdsCard({ value, onChange }: Props) {
@@ -198,7 +146,8 @@ export function SettingsCompactionThresholdsCard({ value, onChange }: Props) {
 				{rows.map((row) => (
 					<EntryItem key={row.id} data-testid={`compaction-threshold-row-${row.id}`}>
 						<EntryFields>
-							<FieldCol>
+							{/* info 字段列挂入 ref-settings-field 字段族（mac-codex 输入皮肤命中条件），间距由样式表收敛 */}
+							<FieldCol className="ref-settings-field">
 								<FieldLabel>{t('agentSettings.compactionThresholdsMatchLabel')}</FieldLabel>
 								<MatchInput
 									type="text"
@@ -208,7 +157,7 @@ export function SettingsCompactionThresholdsCard({ value, onChange }: Props) {
 									onChange={(e) => handleRowChange(row.id, { match: e.target.value })}
 								/>
 							</FieldCol>
-							<FieldCol>
+							<FieldCol className="ref-settings-field">
 								<FieldLabel>{t('agentSettings.compactionThresholdsThresholdLabel')}</FieldLabel>
 								<NumberInput
 									type="number"
@@ -220,7 +169,7 @@ export function SettingsCompactionThresholdsCard({ value, onChange }: Props) {
 								/>
 								<FieldHint>{t('agentSettings.compactionThresholdsThresholdHint')}</FieldHint>
 							</FieldCol>
-							<FieldCol>
+							<FieldCol className="ref-settings-field">
 								<FieldLabel>{t('agentSettings.compactionThresholdsFixedLabel')}</FieldLabel>
 								<NumberInput
 									type="number"
