@@ -6,6 +6,7 @@ import {
 } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import { useYunaEmbeddedSession } from './useYunaEmbeddedSession';
 import { useYunaEmbeddedThreads } from './useYunaEmbeddedThreads';
+import type { YunaEmbeddedThreadsApi } from './useYunaEmbeddedThreads';
 import { createTerminalEnvelopeShell } from './terminalFeatureEnvelope';
 import type { TerminalAiMode, TerminalFeatureContextInput } from './terminalFeatureEnvelope';
 import type { YunaPanelChatSource, YunaPanelNativeRuntime, YunaPanelProps } from './types';
@@ -41,6 +42,10 @@ export interface YunaEmbeddedChatResult {
   source: YunaPanelChatSource;
   // info 原生运行态（消息/用量/审批/重试）
   native: YunaPanelNativeRuntime;
+  // info 线程 API（宿主渲染对话 Tab 栏时读取列表/切换/新建/刷新）
+  threadsApi: YunaEmbeddedThreadsApi;
+  // info 平台壳（宿主渲染对话 Tab 栏时执行重命名/删除/全文检索）
+  shell: YunaShell | undefined;
 }
 
 // info 组装嵌入会话（threads + 流式事件 + 审批 + feature 信封）
@@ -181,5 +186,5 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
     ],
   );
 
-  return { source, native };
+  return { source, native, threadsApi, shell };
 }

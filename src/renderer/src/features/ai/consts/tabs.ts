@@ -1,5 +1,4 @@
 export enum AiKeys {
-  OperatingFloor = 'OPERATING_FLOOR',
   Media = 'MEDIA',
   CodeCli = 'CODE_CLI',
   KnowledgeBase = 'KNOWLEDGE_BASE',
@@ -18,7 +17,6 @@ export enum AiKeys {
 }
 
 export const AiTabDict = {
-  [AiKeys.OperatingFloor]: '操作台',
   [AiKeys.Media]: '媒体生成',
   [AiKeys.CodeCli]: '编码 CLI',
   [AiKeys.KnowledgeBase]: '知识库',
@@ -37,10 +35,6 @@ export const AiTabDict = {
 
 // info 主侧边栏菜单项（业务功能）
 export const AiTabOptions = [
-  {
-    label: AiTabDict[AiKeys.OperatingFloor],
-    value: AiKeys.OperatingFloor,
-  },
   {
     label: AiTabDict[AiKeys.Media],
     value: AiKeys.Media,

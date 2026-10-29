@@ -1,6 +1,6 @@
-// info 壁纸抽屉测试：yuna 嵌入会话驱动消息/审批/发送，壳与头部保持既有行为
+// info 壁纸抽屉测试：yuna 嵌入会话驱动消息/审批/发送，对话 Tab 栏承接会话与关闭
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { WallpaperPanel } from '../adapters/WallpaperPanel';
 import { WallpaperAiDrawer } from '..';
 import {
@@ -17,44 +17,50 @@ jest.mock('../../../../ai/yunaPanel/useYunaEmbeddedChat', () => ({
 }));
 
 // info panelEntry 桩：闭包依赖 import.meta.env/worker，测试以等价最小契约替代
-jest.mock(
-  '../../../../../../packages/ide/src/features/yuna/panelEntry',
-  () =>
-    jest.requireActual('../../../../ai/yunaPanel/__tests__/helpers/terminalPanelEntryMock')
-      .terminalPanelEntryMock,
-);
-
-// info antd Select 桩：避免弹层/虚拟列表在 jsdom 留下未释放句柄
-jest.mock('antd', () => {
+jest.mock('../../../../../../packages/ide/src/features/yuna/panelEntry', () => {
+  // info 复用既有最小契约
+  const base = jest.requireActual<{ terminalPanelEntryMock: Record<string, unknown> }>(
+    '../../../../ai/yunaPanel/__tests__/helpers/terminalPanelEntryMock',
+  ).terminalPanelEntryMock;
+  // info 取真实 React 构造桩组件
   const ReactActual = jest.requireActual<typeof import('react')>('react');
   return {
-    Select: (props: {
-      value?: string;
-      options?: ReadonlyArray<{ label: string; value: string }>;
-      loading?: boolean;
-      disabled?: boolean;
-      onChange?: (value: string) => void | Promise<void>;
-      'aria-label'?: string;
+    ...base,
+    // info 线程行桩
+    AgentSidebarThreadItem: (props: { th: { id: string; title: string } }) =>
+      ReactActual.createElement('div', { key: props.th.id }, props.th.title),
+    // info 对话 Tab 栏桩：暴露线程/新建/附加动作
+    EditorChatRail: (props: {
+      currentId: string | null;
+      threadsChrono: Array<{ id: string; title: string }>;
+      onSelectThread: (id: string) => void | Promise<void>;
+      onNewThread: () => void | Promise<void>;
+      extraActions?: import('react').ReactNode;
     }) =>
       ReactActual.createElement(
-        'select',
+        'div',
         {
-          'data-testid': 'session-select',
-          'data-loading': String(props.loading === true),
-          'aria-label': props['aria-label'],
-          value: props.value ?? '',
-          disabled: props.disabled,
-          onChange: (event: { target: { value: string } }) => {
-            void props.onChange?.(event.target.value);
-          },
+          'data-testid': 'editor-chat-rail',
+          'data-current-id': props.currentId ?? '',
+          'data-thread-count': String(props.threadsChrono.length),
         },
-        (props.options ?? []).map((option) =>
+        props.threadsChrono.map((thread) =>
           ReactActual.createElement(
-            'option',
-            { key: option.value, value: option.value },
-            option.label,
+            'button',
+            {
+              key: thread.id,
+              type: 'button',
+              onClick: () => void props.onSelectThread(thread.id),
+            },
+            thread.title,
           ),
         ),
+        ReactActual.createElement(
+          'button',
+          { type: 'button', onClick: () => void props.onNewThread() },
+          'new-thread',
+        ),
+        props.extraActions,
       ),
   };
 });
@@ -84,7 +90,7 @@ jest.mock('../../../../../components/ai/base/ResizableAiDrawer', () => {
   };
 });
 
-// info 重建可替换的对话数据源
+// info 重建可替换的嵌入会话状态
 beforeEach(() => {
   resetYunaModelBridgeForTests();
   resetEmbeddedState();
@@ -93,12 +99,12 @@ beforeEach(() => {
 });
 
 describe('WallpaperPanel', () => {
-  it('渲染 yuna 作用域、壁纸标题与快捷指令，并注入壁纸信封壳', () => {
+  it('渲染 yuna 作用域、对话 Tab 栏与快捷指令，并注入壁纸信封壳', () => {
     const { container } = render(<WallpaperPanel visible onClose={jest.fn()} />);
 
     expect(container.querySelector('.yuna-scope')).not.toBeNull();
     expect(screen.getByTestId('agent-chat-panel')).toBeInTheDocument();
-    expect(screen.getByText('壁纸 AI 助手')).toBeInTheDocument();
+    expect(screen.getByTestId('editor-chat-rail')).toHaveAttribute('data-thread-count', '1');
     expect(screen.getByText('📁 批量添加壁纸')).toBeInTheDocument();
     // info 嵌入会话必须挂载壁纸 feature 信封装饰与壁纸面板文案标签
     expect(mockUseYunaEmbeddedChat).toHaveBeenCalledWith(
@@ -203,22 +209,22 @@ describe('WallpaperPanel', () => {
     expect(panel).toHaveAttribute('data-failed', '0');
   });
 
-  it('新建/切换会话调用 yuna threads 入口', async () => {
-    mockEmbeddedState.source.sessions = [
-      { id: 't1', title: '会话一' },
-      { id: 't2', title: '会话二' },
-    ];
-    mockEmbeddedState.source.activeSessionId = 't1';
+  it('对话 Tab 栏切换/新建线程走 yuna threads 入口，关闭按钮由 Tab 栏提供', () => {
+    const onClose = jest.fn();
 
-    render(<WallpaperPanel visible />);
+    render(<WallpaperPanel visible onClose={onClose} />);
 
-    fireEvent.click(screen.getByText('新建会话'));
-    expect(mockEmbeddedState.source.createSession).toHaveBeenCalledTimes(1);
+    const rail = screen.getByTestId('editor-chat-rail');
+    expect(rail).toHaveAttribute('data-current-id', 't1');
 
-    await act(async () => {
-      fireEvent.change(screen.getByTestId('session-select'), { target: { value: 't2' } });
-    });
-    expect(mockEmbeddedState.source.selectSession).toHaveBeenCalledWith('t2');
+    fireEvent.click(screen.getByText('会话一'));
+    expect(mockEmbeddedState.threadsApi.selectThread).toHaveBeenCalledWith('t1');
+
+    fireEvent.click(screen.getByText('new-thread'));
+    expect(mockEmbeddedState.threadsApi.createThread).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByLabelText('common.close'));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -232,10 +238,10 @@ describe('WallpaperAiDrawer', () => {
     expect(shell).toHaveAttribute('data-visible', 'true');
     expect(shell).toHaveAttribute('data-feature-label', 'WallpaperAiDrawer');
     // info 壳主题来自主应用主题上下文（默认浅色）
-    expect(shell).toHaveAttribute('data-theme', 'white');
+    expect(shell).toHaveAttribute('data-theme', 'dark');
 
     expect(container.querySelector('.yuna-scope')).not.toBeNull();
-    fireEvent.click(screen.getByLabelText('关闭 AI 助手'));
+    fireEvent.click(screen.getByLabelText('common.close'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

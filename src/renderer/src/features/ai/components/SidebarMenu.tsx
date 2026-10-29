@@ -98,7 +98,6 @@ const IconMap: Record<
   AiKeys,
   React.ComponentType<{ size?: string | number }>
 > = {
-  [AiKeys.OperatingFloor]: MessageSearch,
   [AiKeys.Media]: VoiceOne,
   [AiKeys.CodeCli]: Terminal,
   [AiKeys.KnowledgeBase]: BookOpen,

@@ -1,4 +1,4 @@
-// info 抽屉壳测试：只透传终端上下文，会话数据由 TerminalPanel 内的 yuna 链路自管理
+// info 抽屉壳测试：只透传终端上下文，线程数据由 TerminalPanel 内的 yuna 链路自管理
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { TerminalAiDrawer } from '..';
@@ -11,8 +11,6 @@ jest.mock('../adapters/TerminalPanel', () => {
   return {
     TerminalPanel: (props: {
       visible: boolean;
-      mode?: string;
-      terminalTitle?: string;
       workspacePath?: string;
       terminalSessionKey?: string;
       getTerminalSnapshot?: () => string | undefined;
@@ -22,8 +20,6 @@ jest.mock('../adapters/TerminalPanel', () => {
         {
           'data-testid': 'terminal-panel',
           'data-visible': String(props.visible),
-          'data-mode': props.mode ?? '',
-          'data-title': props.terminalTitle ?? '',
           'data-workspace': props.workspacePath ?? '',
           'data-session-key': props.terminalSessionKey ?? '',
           'data-snapshot': props.getTerminalSnapshot?.() ?? '',
@@ -74,12 +70,10 @@ const ThemeHarness: React.FC = () => {
 };
 
 describe('TerminalAiDrawer', () => {
-  it('仅透传终端上下文，不再接收旧内核 chat/session props', () => {
+  it('仅透传终端上下文，不再接收模式与旧内核 chat/session props', () => {
     render(
       <TerminalAiDrawer
         visible
-        mode="claude"
-        terminalTitle="命令提示符"
         workspacePath="D:/work/demo"
         terminalSessionKey="terminal-1"
         getTerminalSnapshot={() => 'snapshot-text'}
@@ -96,8 +90,6 @@ describe('TerminalAiDrawer', () => {
     // info 终端上下文完整透传到面板
     const panel = screen.getByTestId('terminal-panel');
     expect(panel).toHaveAttribute('data-visible', 'true');
-    expect(panel).toHaveAttribute('data-mode', 'claude');
-    expect(panel).toHaveAttribute('data-title', '命令提示符');
     expect(panel).toHaveAttribute('data-workspace', 'D:/work/demo');
     expect(panel).toHaveAttribute('data-session-key', 'terminal-1');
     expect(panel).toHaveAttribute('data-snapshot', 'snapshot-text');
@@ -111,7 +103,7 @@ describe('TerminalAiDrawer', () => {
     );
 
     // info 默认浅色主题透传到抽屉壳
-    expect(screen.getByTestId('drawer-shell')).toHaveAttribute('data-theme', 'white');
+    expect(screen.getByTestId('drawer-shell')).toHaveAttribute('data-theme', 'dark');
 
     fireEvent.click(screen.getByText('toggle-theme'));
 

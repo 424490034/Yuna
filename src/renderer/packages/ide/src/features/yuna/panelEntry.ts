@@ -13,6 +13,24 @@ export type {
 } from './components/panel/ComposerOverlays';
 export { AgentLeftSidebar } from './components/sidebar/AgentLeftSidebar';
 export { AgentAgentCenterColumn } from './components/shell/AgentAgentCenterColumn';
+// info Agent 右栏：嵌入宿主按同一装配口径渲染 Git/浏览器/子代理等视图
+export { AgentRightSidebar } from './components/sidebar/AgentRightSidebar';
+export type { AgentRightSidebarProps } from './components/sidebar/AgentRightSidebar';
+// info Agent 右栏视图枚举（plan/git/agents/browser/file/team/ai-changes）
+export type { AgentRightSidebarView } from './components/shell/AgentAgentCenterColumn';
+// info 三栏壳布局：侧栏宽度持久化、拖拽与默认四分位宽度
+export { useResizeRails } from './hooks/useResizeRails';
+export {
+  AGENT_RESIZE_HANDLE_PX,
+  DEFAULT_SIDEBAR_LAYOUT_KEY,
+  clampSidebarLayout,
+  defaultQuarterRailWidths,
+  readSidebarLayout,
+} from './components/shell/shellLayoutStorage';
+export type { WorkspaceLauncherTool } from './components/shell/workspaceLaunchers';
+// info 对话 Tab 栏：编辑器右抽屉与嵌入抽屉共用同一份 UI（数据与开合状态由宿主受控）
+export { EditorChatRail } from './components/shell/EditorChatRail';
+export type { EditorChatRailProps, EditorChatRailMenuItem } from './components/shell/EditorChatRail';
 // info 单个线程行：标题编辑/删除二次确认由宿主注入，props 均为可公开的数据与回调
 export { AgentSidebarThreadItem } from './components/shell/AgentSidebarThreadItem';
 export type { AgentSidebarThreadItemProps } from './components/shell/AgentSidebarThreadItem';

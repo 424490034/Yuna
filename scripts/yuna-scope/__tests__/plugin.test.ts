@@ -203,9 +203,9 @@ describe('yunaScopePlugin', () => {
     const { server, add, invalidateModule, send } = createFakeServer();
     configureServer(server);
     expect(add).toHaveBeenCalledTimes(1);
-    // 预热缓存，触发 8 次改写
+    // 预热缓存，触发 9 次改写
     load(YUNA_SCOPE_RESOLVED_ID);
-    expect(transformSpy).toHaveBeenCalledTimes(8);
+    expect(transformSpy).toHaveBeenCalledTimes(9);
     // yuna 目录内 CSS 路径与宿主全局样式路径
     const yunaCss = path.resolve(
       __dirname,
@@ -225,15 +225,15 @@ describe('yunaScopePlugin', () => {
     server.watcher.emitChange(yunaCss);
     expect(invalidateModule).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith({ type: 'full-reload' });
-    // 缓存已清空，再次加载触发第二轮 8 次改写
+    // 缓存已清空，再次加载触发第二轮 9 次改写
     load(YUNA_SCOPE_RESOLVED_ID);
-    expect(transformSpy).toHaveBeenCalledTimes(16);
+    expect(transformSpy).toHaveBeenCalledTimes(18);
     // 触发宿主样式变化，不得失效、刷新或清空缓存
     server.watcher.emitChange(hostCss);
     expect(invalidateModule).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledTimes(1);
     load(YUNA_SCOPE_RESOLVED_ID);
-    expect(transformSpy).toHaveBeenCalledTimes(16);
+    expect(transformSpy).toHaveBeenCalledTimes(18);
     // 恢复原始实现
     transformSpy.mockRestore();
   });

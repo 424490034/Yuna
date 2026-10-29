@@ -1,28 +1,30 @@
-// info WallpaperPanel — 壁纸 AI 抽屉内容：YunaScope + I18n + AgentChatPanel 插槽装配
+// info WallpaperPanel — 壁纸 AI 抽屉内容：YunaScope + I18n + 统一 IDE 对话抽屉
 // info 会话/流式/历史全部走 yuna threads + chat:send，并携带壁纸 feature 信封；快捷指令直接走同一发送路径
 import React, { useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import {
-  AgentChatPanel,
   AppShellProviders,
   useI18n,
 } from '../../../../../../packages/ide/src/features/yuna/panelEntry';
 import { YunaScope } from '../../../../ai/yunaScope/YunaScope';
 import { YunaI18nProvider } from '../../../../ai/yunaScope/YunaI18nProvider';
 import { useYunaEmbeddedChat } from '../../../../ai/yunaPanel/useYunaEmbeddedChat';
+import { useEmbeddedChatRail } from '../../../../ai/yunaPanel/useEmbeddedChatRail';
+import { EmbeddedChatDock } from '../../../../ai/yunaPanel/EmbeddedChatDock';
 import { useYunaPanelProps } from '../../../../ai/yunaPanel/useYunaPanelProps';
 import { useYunaShellProviders } from '../../../../ai/yunaPanel/useYunaShellProviders';
 import { useContextProject } from '../../../../ai/yunaPanel/useContextProject';
+import type { Theme } from '../../../../../consts/theme';
+import { AI_DRAWER_THEME } from '../../../../../styles/aiShellTheme';
 import {
   sendWithSelectedModel,
   useYunaModelVision,
 } from '../../../../ai/yunaPanel/modelBridge';
 import { QuickActions } from '../../../../ai/components/QuickActions';
 import type { QuickActionGroup } from '../../../../ai/components/QuickActions';
-import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
+
 import { WALLPAPER_QUICK_ACTIONS } from '../consts';
 import { createWallpaperEnvelopeShell } from '../wallpaperFeatureEnvelope';
-import { WallpaperPanelHeader } from './WallpaperPanelHeader';
 
 // info 面板根容器：撑满抽屉并纵向排列
 const PanelFrame = styled.div`
@@ -37,14 +39,6 @@ const PanelFrame = styled.div`
     flex-direction: column;
     min-height: 0;
   }
-`;
-
-// info 面板主体：让 AgentChatPanel 在抽屉内撑满可用高度
-const PanelSurface = styled.div`
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
 `;
 
 // info 快捷指令防重容器：发送期间降透明度并阻止鼠标交互
@@ -73,14 +67,14 @@ export interface WallpaperPanelProps {
   visible: boolean;
   // info 已配置的壁纸项目目录（缺省时回落到当前工作区）
   workspacePath?: string;
-  // info 关闭面板回调
+  // info 关闭面板回调（由对话 Tab 栏的关闭按钮触发）
   onClose?: () => void;
 }
 
 // info 面板内部主体：必须在 YunaI18nProvider 内才能读取翻译
 const WallpaperPanelBody: React.FC<
   Omit<WallpaperPanelProps, 'visible'> & {
-    theme: ReturnType<typeof useUserThemeContext>['theme'];
+    theme: Theme;
   }
 > = ({ workspacePath, onClose, theme }) => {
   // info 面板翻译函数（yuna I18n 作用域内）
@@ -122,40 +116,6 @@ const WallpaperPanelBody: React.FC<
     [quickActionPending, sendMessage],
   );
 
-  // info 头部插槽：壁纸标题、生成状态、会话切换、新建与关闭
-  const headerExtra = useMemo(
-    () => (
-      <WallpaperPanelHeader
-        isStreaming={chat.isStreaming}
-        sessions={chat.sessions ?? []}
-        activeSessionId={chat.activeSessionId ?? null}
-        sessionsLoading={chat.sessionsLoading}
-        onCreateSession={chat.createSession}
-        onSelectSession={chat.selectSession}
-        projectBar={{
-          projectLabel: project.projectLabel,
-          projectBusy: project.projectBusy,
-          projectError: project.error,
-          onSelectProject: project.selectProject,
-        }}
-        onClose={onClose}
-      />
-    ),
-    [
-      chat.activeSessionId,
-      chat.createSession,
-      chat.isStreaming,
-      chat.selectSession,
-      chat.sessions,
-      chat.sessionsLoading,
-      onClose,
-      project.error,
-      project.projectBusy,
-      project.projectLabel,
-      project.selectProject,
-    ],
-  );
-
   // info 欢迎态快捷指令：仅在无对话时展示，点击异步发送
   const aboveMessages = useMemo(
     () =>
@@ -189,21 +149,38 @@ const WallpaperPanelBody: React.FC<
     composerLocked: quickActionPending,
     imageUploadSupported,
   });
+  // info yuna 线程列表刷新入口
+  const refreshThreadsApi = embedded.threadsApi.threads.refreshThreads;
+  // info 刷新线程列表（统一为无返回值，供对话 Tab 栏调用）
+  const refreshThreads = useCallback(async (): Promise<void> => {
+    await refreshThreadsApi();
+  }, [refreshThreadsApi]);
+  // info 对话 Tab 栏属性装配（线程列表/切换/新建/关闭与 IDE 编辑器右抽屉一致）
+  const rail = useEmbeddedChatRail({
+    t,
+    shell: embedded.shell,
+    threads: embedded.threadsApi.threads.threads,
+    currentId: embedded.threadsApi.threads.currentId,
+    workspaceRoot: projectPath,
+    selectThread: embedded.threadsApi.selectThread,
+    createThread: embedded.threadsApi.createThread,
+    refreshThreads,
+    awaitingReply: embedded.native.awaitingReply,
+    onClose,
+  });
   // info 面板所需真实壳上下文
   const shellProviders = useYunaShellProviders({ theme, workspacePath: projectPath });
 
   return (
     <AppShellProviders {...shellProviders}>
-      <PanelSurface>
-        <AgentChatPanel {...panelProps} headerExtra={headerExtra} aboveMessages={aboveMessages} />
-      </PanelSurface>
+      <EmbeddedChatDock rail={rail} panel={panelProps} aboveMessages={aboveMessages} />
     </AppShellProviders>
   );
 };
 
 // info 壁纸面板：作用域 + I18n + 主体
 export const WallpaperPanel: React.FC<WallpaperPanelProps> = (props) => {
-  const { theme } = useUserThemeContext();
+  const theme = AI_DRAWER_THEME;
 
   return (
     <PanelFrame aria-hidden={!props.visible}>

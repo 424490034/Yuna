@@ -21,8 +21,8 @@ const HOST_CSS_FILE = path.join(ROOT_DIR, 'src/renderer/index.css');
 const RENDERER_SRC_DIR = path.join(ROOT_DIR, 'src/renderer/src');
 // 报告输出文件
 const REPORT_FILE = path.join(ROOT_DIR, 'docs/ai-yuna-replacement/yuna-scope-report.md');
-// 参与作用域改写的 8 个源文件名
-const SOURCE_FILE_NAMES = ['index', 'tokens', 'theme-dark', 'theme-light', 'motion', 'mac-codex', 'terminal-window', 'appended'];
+// 参与作用域改写的源文件名（与 Vite 插件保持一致，含编辑器对话栏样式）
+const SOURCE_FILE_NAMES = ['index', 'tokens', 'theme-dark', 'theme-light', 'motion', 'mac-codex', 'terminal-window', 'appended', 'editor-layout'];
 // 报告冲突清单展示上限
 const CONFLICT_LIST_LIMIT = 50;
 // 工具类候选白名单

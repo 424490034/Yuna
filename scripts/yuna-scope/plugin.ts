@@ -21,7 +21,7 @@ const YUNA_STYLE_DIR = path.join(
 );
 // 源目录规范化路径前缀（带分隔符，避免同名前缀目录误命中）
 const STYLE_DIR_PREFIX = `${path.resolve(YUNA_STYLE_DIR)}${path.sep}`;
-// 参与作用域改写的 8 个源文件名（与 CLI 保持一致）
+// 参与作用域改写的源文件名（editor-layout 供主应用嵌入抽屉复用编辑器对话栏样式）
 const SOURCE_FILE_NAMES = [
   'index',
   'tokens',
@@ -31,6 +31,7 @@ const SOURCE_FILE_NAMES = [
   'mac-codex',
   'terminal-window',
   'appended',
+  'editor-layout',
 ];
 
 // 读取并改写全部源样式，拼接为单一 CSS 字符串

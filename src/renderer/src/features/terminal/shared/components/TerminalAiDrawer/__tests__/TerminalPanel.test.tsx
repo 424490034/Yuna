@@ -1,4 +1,4 @@
-// info 终端面板测试：yuna 嵌入会话驱动消息/审批/发送，壳与插槽保持既有行为
+// info 终端面板测试：统一对话抽屉复用 yuna 线程栏，消息/审批/快捷指令保持既有行为
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type {
@@ -11,10 +11,45 @@ import {
   setYunaModelBridgeSelectionForTests,
 } from '../../../../../ai/yunaPanel/__tests__/helpers/modelBridgeTestUtils';
 
-// info 嵌入会话桩：测试内可替换 source/native
+// info 线程行桩数据（含用户消息才会进入 Tab 栏）
+interface MockThreadRow {
+  // info 线程标识
+  id: string;
+  // info 线程标题
+  title: string;
+  // info 是否已有用户消息
+  hasUserMessages: boolean;
+  // info 更新时间
+  updatedAt: number;
+  // info 创建时间
+  createdAt: number;
+  // info 是否今日线程
+  isToday: boolean;
+}
+
+// info 线程 API 桩（与 useYunaEmbeddedThreads 输出同形）
+interface MockThreadsApi {
+  // info 线程状态与方法
+  threads: {
+    // info 线程列表
+    threads: MockThreadRow[];
+    // info 当前线程
+    currentId: string | null;
+    // info 刷新线程列表
+    refreshThreads: () => Promise<void>;
+  };
+  // info 切换线程
+  selectThread: (threadId: string) => Promise<void>;
+  // info 新建线程
+  createThread: () => Promise<void>;
+}
+
+// info 嵌入会话桩：测试内可替换 source/native/threadsApi
 const mockEmbeddedState: {
   source: YunaPanelChatSource;
   native: YunaPanelNativeRuntime;
+  threadsApi: MockThreadsApi;
+  shell: undefined;
 } = {
   source: {
     messages: [],
@@ -40,6 +75,25 @@ const mockEmbeddedState: {
     respondToolApproval: jest.fn(),
     onRetryFailedAssistant: jest.fn(),
   },
+  threadsApi: {
+    threads: {
+      threads: [
+        {
+          id: 't1',
+          title: '会话一',
+          hasUserMessages: true,
+          updatedAt: 2,
+          createdAt: 1,
+          isToday: true,
+        },
+      ],
+      currentId: 't1',
+      refreshThreads: jest.fn(async () => undefined),
+    },
+    selectThread: jest.fn(async () => undefined),
+    createThread: jest.fn(async () => undefined),
+  },
+  shell: undefined,
 };
 
 // info 嵌入会话 hook 桩：记录输入参数并返回可替换状态
@@ -54,42 +108,6 @@ jest.mock(
   '../../../../../../../packages/ide/src/features/yuna/panelEntry',
   () => jest.requireActual('../../../../../ai/yunaPanel/__tests__/helpers/terminalPanelEntryMock').terminalPanelEntryMock,
 );
-
-// info antd Select 桩，避免 jsdom 弹层
-jest.mock('antd', () => {
-  // info 取真实 React，保留受控 select
-  const ReactActual = jest.requireActual<typeof import('react')>('react');
-  return {
-    Select: (props: {
-      value?: string;
-      options?: ReadonlyArray<{ label: string; value: string }>;
-      loading?: boolean;
-      disabled?: boolean;
-      onChange?: (value: string) => void | Promise<void>;
-      'aria-label'?: string;
-    }) =>
-      ReactActual.createElement(
-        'select',
-        {
-          'data-testid': props['aria-label'] === '切换会话' ? 'session-select' : 'mode-select',
-          'data-loading': String(props.loading === true),
-          'aria-label': props['aria-label'],
-          value: props.value ?? '',
-          disabled: props.disabled,
-          onChange: (event: { target: { value: string } }) => {
-            void props.onChange?.(event.target.value);
-          },
-        },
-        (props.options ?? []).map((option) =>
-          ReactActual.createElement(
-            'option',
-            { key: option.value, value: option.value },
-            option.label,
-          ),
-        ),
-      ),
-  };
-});
 
 describe('TerminalPanel', () => {
   beforeEach(() => {
@@ -118,17 +136,35 @@ describe('TerminalPanel', () => {
       respondToolApproval: jest.fn(),
       onRetryFailedAssistant: jest.fn(),
     };
+    mockEmbeddedState.threadsApi = {
+      threads: {
+        threads: [
+          {
+            id: 't1',
+            title: '会话一',
+            hasUserMessages: true,
+            updatedAt: 2,
+            createdAt: 1,
+            isToday: true,
+          },
+        ],
+        currentId: 't1',
+        refreshThreads: jest.fn(async () => undefined),
+      },
+      selectThread: jest.fn(async () => undefined),
+      createThread: jest.fn(async () => undefined),
+    };
     mockUseYunaEmbeddedChat.mockReset();
     mockUseYunaEmbeddedChat.mockReturnValue(mockEmbeddedState);
   });
 
-  it('渲染 yuna 作用域、模式选择与终端上下文（会话 key/快照）', () => {
+  it('渲染统一对话抽屉，按 resident 传入终端上下文并移除模式选择', () => {
+    // info 关闭回调（由 rail 的 extraActions 触发）
+    const onClose = jest.fn();
     const { container } = render(
       <TerminalPanel
         visible
-        mode="claude"
-        onClose={jest.fn()}
-        terminalTitle="命令提示符"
+        onClose={onClose}
         workspacePath="D:/work/demo"
         terminalSessionKey="terminal-1"
         getTerminalSnapshot={() => 'snap'}
@@ -137,17 +173,31 @@ describe('TerminalPanel', () => {
 
     expect(container.querySelector('.yuna-scope')).not.toBeNull();
     expect(screen.getByTestId('agent-chat-panel')).toBeInTheDocument();
-    expect(screen.getByTestId('mode-select')).toHaveValue('claude');
-    expect(screen.getByText('命令提示符 AI 助手')).toBeInTheDocument();
+    // info Tab 栏接管线程列表与新建入口
+    expect(screen.getByTestId('editor-chat-rail')).toHaveAttribute('data-threads', '1');
+    expect(screen.queryByLabelText('终端 AI 工作模式')).toBeNull();
     // info 嵌入会话收到完整终端上下文（信封数据源）
     expect(mockUseYunaEmbeddedChat).toHaveBeenCalledWith(
       expect.objectContaining({
-        mode: 'claude',
+        mode: 'resident',
         cwd: 'D:/work/demo',
         sessionKey: 'terminal-1',
         getTerminalSnapshot: expect.any(Function),
       }),
     );
+
+    fireEvent.click(screen.getByTitle('common.close'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('rail 新建入口调用 yuna threads 建会', async () => {
+    render(<TerminalPanel visible />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('app.newAgent'));
+    });
+
+    expect(mockEmbeddedState.threadsApi.createThread).toHaveBeenCalledTimes(1);
   });
 
   it('原生消息/等待态直连面板，旧内核错误不参与投影', () => {
@@ -155,7 +205,7 @@ describe('TerminalPanel', () => {
     mockEmbeddedState.native.persistedMessages = [{ role: 'user', content: '你好' }];
     mockEmbeddedState.native.awaitingReply = true;
 
-    render(<TerminalPanel visible mode="resident" />);
+    render(<TerminalPanel visible />);
 
     const panel = screen.getByTestId('agent-chat-panel');
     expect(panel).toHaveAttribute('data-messages', '1');
@@ -168,7 +218,7 @@ describe('TerminalPanel', () => {
   it('tool_approval_request 审批卡直连面板并回写', () => {
     mockEmbeddedState.native.toolApprovalRequest = { approvalId: 'a1', toolName: 'Bash' };
 
-    render(<TerminalPanel visible mode="opencode" />);
+    render(<TerminalPanel visible />);
 
     const panel = screen.getByTestId('agent-chat-panel');
     expect(panel).toHaveAttribute('data-approval', 'a1');
@@ -186,7 +236,7 @@ describe('TerminalPanel', () => {
     const sendMessage = jest.fn(() => pending);
     mockEmbeddedState.source.sendMessage = sendMessage;
 
-    render(<TerminalPanel visible mode="resident" />);
+    render(<TerminalPanel visible />);
 
     fireEvent.click(screen.getByText(/分析终端输出/));
     fireEvent.click(screen.getByText(/分析终端输出/));
@@ -209,7 +259,7 @@ describe('TerminalPanel', () => {
     const sendMessage = jest.fn(() => pending);
     mockEmbeddedState.source.sendMessage = sendMessage;
 
-    render(<TerminalPanel visible mode="resident" />);
+    render(<TerminalPanel visible />);
 
     // info 先写入输入内容，确认未锁定时可发送
     fireEvent.click(screen.getByText('fill-composer'));
@@ -240,7 +290,7 @@ describe('TerminalPanel', () => {
     ];
     mockEmbeddedState.native.onRetryFailedAssistant = onRetryFailedAssistant;
 
-    render(<TerminalPanel visible mode="resident" />);
+    render(<TerminalPanel visible />);
 
     // info 失败消息进入面板且带重试入口
     const panel = screen.getByTestId('agent-chat-panel');
@@ -258,25 +308,11 @@ describe('TerminalPanel', () => {
       { role: 'assistant', content: '' },
     ];
 
-    render(<TerminalPanel visible mode="resident" />);
+    render(<TerminalPanel visible />);
 
     // info 空白 assistant 被投影过滤，仅保留用户消息
     const panel = screen.getByTestId('agent-chat-panel');
     expect(panel).toHaveAttribute('data-messages', '1');
     expect(panel).toHaveAttribute('data-failed', '0');
-  });
-
-  it('新建/切换会话调用 yuna threads 入口', async () => {
-    render(<TerminalPanel visible mode="resident" />);
-
-    await act(async () => {
-      await mockEmbeddedState.source.createSession?.();
-    });
-    expect(mockEmbeddedState.source.createSession).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      await mockEmbeddedState.source.selectSession?.('t1');
-    });
-    expect(mockEmbeddedState.source.selectSession).toHaveBeenCalledWith('t1');
   });
 });

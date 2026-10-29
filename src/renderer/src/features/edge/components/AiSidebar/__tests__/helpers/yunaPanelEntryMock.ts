@@ -106,9 +106,30 @@ export function createYunaPanelEntryMock(
     'app.noModelSelected': '请选择模型后重试',
     'app.chatSendFailed': '无法开始对话，请重试。',
     'errors.chatInFlight': '当前会话正在生成，请稍候。',
+    'common.close': '关闭',
   };
   // info 翻译函数：未知 key 原样返回
   const translate = (key: string): string => TRANSLATIONS[key] ?? key;
+
+  // info 对话 Tab 栏桩：暴露线程数与当前线程，并渲染额外动作（关闭按钮）
+  const MockEditorChatRail = (props: {
+    threadsChrono: Array<{ id: string }>;
+    currentId: string | null;
+    extraActions?: ReactNode;
+  }) =>
+    ReactActual.createElement(
+      'div',
+      {
+        'data-testid': 'editor-chat-rail',
+        'data-threads': String(props.threadsChrono.length),
+        'data-current': props.currentId ?? '',
+      },
+      props.extraActions,
+    );
+
+  // info 历史下拉线程行桩
+  const MockAgentSidebarThreadItem = (props: { th: { id: string } }) =>
+    ReactActual.createElement('div', { 'data-testid': 'thread-item' }, props.th.id);
 
   return {
     ...modelCatalogMock,
@@ -126,6 +147,8 @@ export function createYunaPanelEntryMock(
       return value;
     },
     AgentChatPanel: MockAgentChatPanel,
+    EditorChatRail: MockEditorChatRail,
+    AgentSidebarThreadItem: MockAgentSidebarThreadItem,
     AppShellProviders: ({ children }: { children?: ReactNode }) => children,
     useSettings: () => ({ openSettingsPage: () => undefined }),
     useWorkspaceManager: () => ({ workspace: null }),

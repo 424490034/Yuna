@@ -53,9 +53,6 @@ export const WnTerminal = () => {
   // info AI 面板可见状态
   const [aiPanelVisible, setAiPanelVisible] = useState(false);
 
-  // info AI 工作模式（resident 常驻 / claude Claude Code / opencode OpenCode）
-  const [aiMode, setAiMode] = useState<'resident' | 'claude' | 'opencode'>('resident');
-
   // info 切换 AI 面板
   const handleAiPanelToggle = useCallback(() => {
     setAiPanelVisible((prev) => !prev);
@@ -92,11 +89,6 @@ export const WnTerminal = () => {
     },
     [registerTerminal],
   );
-
-  // info 当前终端标题
-  const terminalTitle = useMemo(() => {
-    return tabs.find((t) => t.key === terminalKey)?.label;
-  }, [tabs, terminalKey]);
 
   // info 当前终端工作目录
   const cwd = useMemo(() => {
@@ -205,11 +197,8 @@ export const WnTerminal = () => {
             <TerminalAiDrawer
               visible={aiPanelVisible}
               workspacePath={cwd}
-              terminalTitle={terminalTitle}
               terminalSessionKey={terminalKey}
               getTerminalSnapshot={getTerminalOutput}
-              mode={aiMode}
-              onModeChange={setAiMode}
               onClose={() => setAiPanelVisible(false)}
             />
           </ContentRow>

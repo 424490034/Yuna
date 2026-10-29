@@ -2218,6 +2218,8 @@
 	background: transparent;
 	color: var(--void-fg-3);
 	cursor: pointer;
+	/* info 图标按钮不参与收缩：窄抽屉（含关闭按钮）下保持 30px 命中区 */
+	flex: 0 0 auto;
 }
 
 .ref-editor-chat-icon-btn:hover {

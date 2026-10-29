@@ -3,20 +3,18 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import styled from 'styled-components';
 import { useI18n } from '../../../../../../packages/ide/src/features/yuna/panelEntry';
-import { resolveAiShellPalette } from '../../../../../styles/aiShellTheme';
+import { AI_DRAWER_THEME, resolveAiShellPalette } from '../../../../../styles/aiShellTheme';
+import type { Theme } from '../../../../../consts/theme';
 import { YunaScope } from '../../../../ai/yunaScope/YunaScope';
 import { YunaI18nProvider } from '../../../../ai/yunaScope/YunaI18nProvider';
 import {
   registerUnifiedStreamSender,
   unregisterUnifiedStreamSender,
 } from '../../../../../components/ai/base/transport/unifiedStreamSender';
-import { useUserThemeContext } from '../../../../../providers/userThemeConfig';
+
 import { useContextProject } from '../../../../ai/yunaPanel/useContextProject';
 import { useEdgeYunaChat } from '../hooks/useEdgeYunaChat';
-import {
-  clearEdgeYunaProbe,
-  setEdgeYunaProbe,
-} from '../utils/edgeYunaProbe';
+import { clearEdgeYunaProbe, setEdgeYunaProbe } from '../utils/edgeYunaProbe';
 import type { EdgeTabInfo } from '../types';
 import type { EdgeWebViewRef } from '../../EdgeWebView';
 import { EdgePanelView } from './EdgePanelView';
@@ -41,51 +39,34 @@ const PanelFrame = styled.div<{ $background: string }>`
 export interface EdgePanelProps {
   // info 当前标签页上下文（URL/标题来自 useTabContext）
   tabInfo: EdgeTabInfo | null;
-  // info 无标签页上下文时的兜底标题
+  // info 无标签页上下文时的兜底标题（面板头部已移除，仅保留入参兼容）
   title?: string;
   // info 当前工作区根（缺省时从窗口工作区读取）
   workspacePath?: string;
-  // info 读取当前 WebView 引用（截图入口使用）
+  // info 读取当前 WebView 引用（截图入口已移除，仅保留入参兼容）
   getWebViewRef?: () => EdgeWebViewRef | null;
   // info 自定义类名（沿用侧栏外层样式）
   className?: string;
-  // info 关闭面板回调
+  // info 关闭面板回调（由对话 Tab 栏关闭按钮触发）
   onClose?: () => void;
 }
 
 // info 容器宿主 Props（主题由外层注入）
 type EdgePanelHostProps = EdgePanelProps & {
   // info 主应用当前主题
-  theme: ReturnType<typeof useUserThemeContext>['theme'];
+  theme: Theme;
 };
 
 // info 容器宿主：在 yuna I18n 内创建嵌入会话并注册统一流发送槽
-const EdgePanelHost: React.FC<EdgePanelHostProps> = ({
-  tabInfo,
-  workspacePath,
-  title,
-  getWebViewRef,
-  onClose,
-  theme,
-}) => {
+const EdgePanelHost: React.FC<EdgePanelHostProps> = ({ tabInfo, workspacePath, onClose, theme }) => {
   // info yuna 翻译函数（失败/无模型/会话占用等提示使用本地化文案）
   const { t } = useI18n();
   // info 上下文项目：优先当前工作区，无工作区时用标签页主机名解释来源
   const project = useContextProject({ kind: 'edge', workspacePath, tabInfo });
   // info 当前生效项目根（无项目时安全降级为空）
   const projectPath = project.projectPath ?? undefined;
-  // info 项目栏参数（保持引用稳定，避免头部插槽重复渲染）
-  const projectBar = useMemo(
-    () => ({
-      projectLabel: project.projectLabel,
-      projectBusy: project.projectBusy,
-      projectError: project.error,
-      onSelectProject: project.selectProject,
-    }),
-    [project.error, project.projectBusy, project.projectLabel, project.selectProject],
-  );
-  // info 嵌入会话（yuna threads + chat:send + browser 信封 + 截图）
-  const embedded = useEdgeYunaChat({ tabInfo, cwd: projectPath, t, getWebViewRef });
+  // info 嵌入会话（yuna threads + chat:send + browser 信封）
+  const embedded = useEdgeYunaChat({ tabInfo, cwd: projectPath, t });
   const { sendWithCapabilities } = embedded;
   // info 探针属主：防旧面板卸载时误清空新面板快照
   const probeOwnerRef = useRef<object>({});
@@ -130,13 +111,8 @@ const EdgePanelHost: React.FC<EdgePanelHostProps> = ({
 
   return (
     <EdgePanelView
-      chat={embedded.source}
-      native={embedded.native}
-      screenshot={embedded.screenshot}
-      tabInfo={tabInfo}
-      title={title}
+      embedded={embedded}
       workspacePath={projectPath}
-      projectBar={projectBar}
       onClose={onClose}
       theme={theme}
     />
@@ -145,7 +121,7 @@ const EdgePanelHost: React.FC<EdgePanelHostProps> = ({
 
 // info Edge 面板：作用域 + I18n + 嵌入会话宿主 + 主体
 export const EdgePanel: React.FC<EdgePanelProps> = (props) => {
-  const { theme } = useUserThemeContext();
+  const theme = AI_DRAWER_THEME;
 
   // info 壳层配色：侧栏底色随主题切换，浅色面板不再透出暗色壳
   const shellPalette = useMemo(() => resolveAiShellPalette(theme), [theme]);
@@ -161,8 +137,6 @@ export const EdgePanel: React.FC<EdgePanelProps> = (props) => {
           <EdgePanelHost
             tabInfo={props.tabInfo}
             workspacePath={props.workspacePath}
-            title={props.title}
-            getWebViewRef={props.getWebViewRef}
             onClose={props.onClose}
             theme={theme}
           />

@@ -12,9 +12,15 @@ const COLOR_SCHEME_BY_THEME: Record<Theme, 'light' | 'dark'> = {
   [Theme.White]: 'light',
 };
 
-// 作用域根容器：只承载类名与 data 属性，不引入布局、颜色等额外样式
+// 作用域根容器：承载类名与 data 属性，并补齐 yuna 基础字体/前景色（与 IDE 窗口一致）
 // fullHeight：父级为 block 时子级 height:100% 需要显式高度声明，否则按内容撑开导致不满高
 const ScopeRoot = styled.div<{ $fullHeight?: boolean }>`
+  font-family: var(--void-ui-font-family);
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--void-fg-0);
+  -webkit-font-smoothing: antialiased;
+
   ${({ $fullHeight }) =>
     $fullHeight
       ? `

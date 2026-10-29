@@ -90,6 +90,44 @@ function MockAgentChatPanel(props: {
   );
 }
 
+// info 对话 Tab 栏桩：暴露线程数、附加动作与新建入口
+function MockEditorChatRail(props: {
+  // info 当前线程 id
+  currentId?: string | null;
+  // info 按时间倒序的线程列表
+  threadsChrono?: ReadonlyArray<{ id: string }>;
+  // info 新建线程
+  onNewThread?: () => void | Promise<void>;
+  // info 右侧附加动作（关闭按钮）
+  extraActions?: ReactNode;
+}) {
+  return React.createElement(
+    'div',
+    {
+      'data-testid': 'editor-chat-rail',
+      'data-current': props.currentId ?? '',
+      'data-threads': String(props.threadsChrono?.length ?? 0),
+    },
+    React.createElement(
+      'button',
+      {
+        type: 'button',
+        title: 'app.newAgent',
+        onClick: () => {
+          void props.onNewThread?.();
+        },
+      },
+      'new-thread',
+    ),
+    props.extraActions,
+  );
+}
+
+// info 线程行桩：历史下拉未展开时不参与渲染
+function MockAgentSidebarThreadItem() {
+  return null;
+}
+
 // info 最小 I18n 上下文桩
 const MockI18nContext = React.createContext<null | {
   // info 翻译
@@ -120,6 +158,10 @@ export const terminalPanelEntryMock = {
   },
   // info 面板组件
   AgentChatPanel: MockAgentChatPanel,
+  // info 对话 Tab 栏
+  EditorChatRail: MockEditorChatRail,
+  // info 线程行
+  AgentSidebarThreadItem: MockAgentSidebarThreadItem,
   // info 壳 Provider
   AppShellProviders: ({ children }: { children?: ReactNode }) => children,
   // info 设置读取桩

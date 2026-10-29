@@ -130,11 +130,6 @@ export const TerminalIntegrationPage = () => {
   // info AI 抽屉可见状态
   const [aiDrawerVisible, setAiDrawerVisible] = useState(false);
 
-  // info AI 工作模式（resident 常驻 / claude Claude Code / opencode OpenCode）
-  const [aiMode, setAiMode] = useState<'resident' | 'claude' | 'opencode'>(
-    'resident',
-  );
-
   // info 当前 AI 抽屉对应的窗格 ID
   const [activeAiPaneId, setActiveAiPaneId] = useState<string>('');
 
@@ -540,11 +535,8 @@ export const TerminalIntegrationPage = () => {
             <TerminalAiDrawer
               visible={aiDrawerVisible}
               workspacePath={activeAiCwd}
-              terminalTitle={activeAiPane?.title}
               terminalSessionKey={activeAiPaneId}
               getTerminalSnapshot={getTerminalOutput}
-              mode={aiMode}
-              onModeChange={setAiMode}
               onClose={() => setAiDrawerVisible(false)}
             />
           </ContentRow>

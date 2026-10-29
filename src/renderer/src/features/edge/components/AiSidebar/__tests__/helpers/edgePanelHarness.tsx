@@ -2,17 +2,11 @@
 // info send 返回 void：由视图内流式状态推进（与 Edge 原生等待态一致）
 import React, { useCallback, useMemo, useState } from 'react';
 import type { YunaPanelChatSource } from '../../../../../ai/yunaPanel/types';
-import type { EdgeTabInfo } from '../../types';
 import { Theme } from '../../../../../../consts/theme';
 import { YunaI18nProvider } from '../../../../../ai/yunaScope/YunaI18nProvider';
 import { EdgePanelView } from '../../adapters/EdgePanelView';
-
-// info 测试用标签页上下文
-const TAB_INFO: EdgeTabInfo = {
-  id: 'tab-1',
-  title: '示例页面',
-  url: 'https://example.com/docs/page?q=1',
-};
+import type { EdgeYunaChatResult } from '../../types';
+import { createEmbeddedChat, createNative } from './edgePanelFixtures';
 
 // info 真实契约的发送 Props
 export interface VoidSendHarnessProps {
@@ -50,12 +44,18 @@ export const VoidSendHarness: React.FC<VoidSendHarnessProps> = ({ onSend }) => {
     [isStreaming, sendMessage],
   );
 
+  // info 组装嵌入会话（原生运行态无消息，对话 Tab 栏复用线程域桩）
+  const embedded = useMemo<EdgeYunaChatResult>(
+    () => createEmbeddedChat({ source: chat, native: createNative() }),
+    [chat],
+  );
+
   return (
     <YunaI18nProvider>
       <button type="button" onClick={handleFinish}>
         结束流式
       </button>
-      <EdgePanelView chat={chat} tabInfo={TAB_INFO} theme={Theme.Dark} />
+      <EdgePanelView embedded={embedded} theme={Theme.Dark} />
     </YunaI18nProvider>
   );
 };

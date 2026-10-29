@@ -1,26 +1,26 @@
-// info TerminalPanel — 终端 AI 抽屉内容：YunaScope + I18n + AgentChatPanel 插槽装配
-// info 保留宿主真实对话数据；计划/团队/审批等 IDE 专属能力由 props 组装层以空值表达
+// info TerminalPanel — 终端 AI 抽屉内容：YunaScope + I18n + 壳 Provider + 统一对话抽屉
+// info 线程与对话同源 IDE 编辑器右抽屉；终端差异仅在发送时注入 feature 信封
 import React, { useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import {
-  AgentChatPanel,
   AppShellProviders,
   useI18n,
 } from '../../../../../../../packages/ide/src/features/yuna/panelEntry';
 import { YunaScope } from '../../../../../ai/yunaScope/YunaScope';
 import { YunaI18nProvider } from '../../../../../ai/yunaScope/YunaI18nProvider';
+import { EmbeddedChatDock } from '../../../../../ai/yunaPanel/EmbeddedChatDock';
+import { useEmbeddedChatRail } from '../../../../../ai/yunaPanel/useEmbeddedChatRail';
 import { useYunaEmbeddedChat } from '../../../../../ai/yunaPanel/useYunaEmbeddedChat';
 import { useYunaPanelProps } from '../../../../../ai/yunaPanel/useYunaPanelProps';
 import { useYunaShellProviders } from '../../../../../ai/yunaPanel/useYunaShellProviders';
 import { useContextProject } from '../../../../../ai/yunaPanel/useContextProject';
+import type { Theme } from '../../../../../../consts/theme';
+import { AI_DRAWER_THEME } from '../../../../../../styles/aiShellTheme';
 import { sendWithSelectedModel, useYunaModelVision } from '../../../../../ai/yunaPanel/modelBridge';
 import { QuickActions } from '../../../../../ai/components/QuickActions';
 import type { QuickActionGroup } from '../../../../../ai/components/QuickActions';
-import { useUserThemeContext } from '../../../../../../providers/userThemeConfig';
+
 import { TERMINAL_QUICK_ACTIONS } from '../../../consts/terminalPrompts';
-import { TerminalModeSelect } from './TerminalModeSelect';
-import type { TerminalAiMode } from './TerminalModeSelect';
-import { TerminalPanelHeader } from './TerminalPanelHeader';
 
 // info 面板根容器：撑满抽屉并纵向排列
 const PanelFrame = styled.div`
@@ -35,14 +35,6 @@ const PanelFrame = styled.div`
     flex-direction: column;
     min-height: 0;
   }
-`;
-
-// info 面板主体：让 AgentChatPanel 在抽屉内撑满可用高度
-const PanelSurface = styled.div`
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
 `;
 
 // info 快捷指令防重容器：发送期间降透明度并阻止鼠标交互
@@ -69,14 +61,8 @@ const TERMINAL_QUICK_ACTION_GROUPS: QuickActionGroup[] = [
 export interface TerminalPanelProps {
   // info 抽屉可见性（收起时对辅助技术隐藏内容）
   visible: boolean;
-  // info 当前工作模式
-  mode?: TerminalAiMode;
-  // info 模式切换回调
-  onModeChange?: (mode: TerminalAiMode) => void | Promise<void>;
   // info 关闭面板回调
   onClose?: () => void;
-  // info 终端标题（用于头部文案）
-  terminalTitle?: string;
   // info 当前终端工作目录
   workspacePath?: string;
   // info 当前终端会话标识（featureContext.sessionKey）
@@ -86,28 +72,20 @@ export interface TerminalPanelProps {
 }
 
 // info 面板内部主体：必须在 YunaI18nProvider 内才能读取翻译
-const TerminalPanelBody: React.FC<Omit<TerminalPanelProps, 'visible'> & { theme: ReturnType<typeof useUserThemeContext>['theme'] }> = ({
-  mode,
-  onModeChange,
-  onClose,
-  terminalTitle,
-  workspacePath,
-  terminalSessionKey,
-  getTerminalSnapshot,
-  theme,
-}) => {
-  // info 当前生效模式：父级受控优先，否则使用抽屉内部状态
-  const [innerMode, setInnerMode] = useState<TerminalAiMode>(mode ?? 'resident');
-  const activeMode = mode ?? innerMode;
+const TerminalPanelBody: React.FC<
+  Omit<TerminalPanelProps, 'visible'> & {
+    theme: Theme;
+  }
+> = ({ onClose, workspacePath, terminalSessionKey, getTerminalSnapshot, theme }) => {
   // info 面板翻译函数（yuna I18n 作用域内）
   const { t } = useI18n();
   // info 上下文项目：终端 cwd 优先，窗口内切换不挂载全局工作区
   const project = useContextProject({ kind: 'terminal', cwd: workspacePath, workspacePath });
   // info 当前生效项目根（无项目时安全降级为空）
   const projectPath = project.projectPath ?? undefined;
-  // info 嵌入会话：yuna threads + chat:send 流式，携带终端 feature 信封
+  // info 嵌入会话：yuna threads + chat:send 流式，入口固定 resident 常驻
   const embedded = useYunaEmbeddedChat({
-    mode: activeMode,
+    mode: 'resident',
     cwd: projectPath,
     getTerminalSnapshot,
     sessionKey: terminalSessionKey,
@@ -117,14 +95,6 @@ const TerminalPanelBody: React.FC<Omit<TerminalPanelProps, 'visible'> & { theme:
   const chat = embedded.source;
   // info 快捷指令发送中状态（首问建会期间防重）
   const [quickActionPending, setQuickActionPending] = useState(false);
-  // info 切换模式：先更新抽屉状态，再通知宿主
-  const handleModeChange = useCallback(
-    async (nextMode: TerminalAiMode) => {
-      setInnerMode(nextMode);
-      await onModeChange?.(nextMode);
-    },
-    [onModeChange],
-  );
   // info 提取发送回调，避免 deps 直接引用 chat 对象
   const sendMessage = chat.sendMessage;
   // info 点击快捷指令：异步发送期间禁止重复点击
@@ -142,47 +112,25 @@ const TerminalPanelBody: React.FC<Omit<TerminalPanelProps, 'visible'> & { theme:
     },
     [quickActionPending, sendMessage],
   );
-  // info 头部插槽：标题、生成状态、会话切换、新建与关闭
-  const headerExtra = useMemo(
-    () => (
-      <TerminalPanelHeader
-        terminalTitle={terminalTitle}
-        isStreaming={chat.isStreaming}
-        sessions={chat.sessions ?? []}
-        activeSessionId={chat.activeSessionId ?? null}
-        sessionsLoading={chat.sessionsLoading}
-        onCreateSession={chat.createSession}
-        onSelectSession={chat.selectSession}
-        projectBar={{
-          projectLabel: project.projectLabel,
-          projectBusy: project.projectBusy,
-          projectError: project.error,
-          onSelectProject: project.selectProject,
-        }}
-        onClose={onClose}
-      />
-    ),
-    [
-      chat.activeSessionId,
-      chat.createSession,
-      chat.isStreaming,
-      chat.selectSession,
-      chat.sessions,
-      chat.sessionsLoading,
-      onClose,
-      project.error,
-      project.projectBusy,
-      project.projectLabel,
-      project.selectProject,
-      terminalTitle,
-    ],
-  );
 
-  // info 输入框前缀：模式选择器
-  const senderPrefix = useMemo(
-    () => <TerminalModeSelect mode={activeMode} onChange={handleModeChange} />,
-    [activeMode, handleModeChange],
-  );
+  // info 线程列表刷新回调：rail 只关心刷新完成，忽略返回的当前线程 id
+  const handleRefreshThreads = useCallback(async () => {
+    await embedded.threadsApi.threads.refreshThreads();
+  }, [embedded.threadsApi.threads]);
+
+  // info 对话 Tab 栏：与 IDE 编辑器右抽屉同一套线程 UI，关闭按钮由 rail 提供
+  const rail = useEmbeddedChatRail({
+    t,
+    shell: embedded.shell,
+    threads: embedded.threadsApi.threads.threads,
+    currentId: embedded.threadsApi.threads.currentId,
+    workspaceRoot: projectPath,
+    selectThread: embedded.threadsApi.selectThread,
+    createThread: embedded.threadsApi.createThread,
+    refreshThreads: handleRefreshThreads,
+    awaitingReply: embedded.native.awaitingReply,
+    onClose,
+  });
 
   // info 欢迎态快捷指令：仅在无对话时展示，点击异步发送
   const aboveMessages = useMemo(
@@ -222,21 +170,15 @@ const TerminalPanelBody: React.FC<Omit<TerminalPanelProps, 'visible'> & { theme:
 
   return (
     <AppShellProviders {...shellProviders}>
-      <PanelSurface>
-        <AgentChatPanel
-          {...panelProps}
-          headerExtra={headerExtra}
-          senderPrefix={senderPrefix}
-          aboveMessages={aboveMessages}
-        />
-      </PanelSurface>
+      <EmbeddedChatDock rail={rail} panel={panelProps} aboveMessages={aboveMessages} />
     </AppShellProviders>
   );
 };
 
 // info 终端面板：作用域 + I18n + 主体
 export const TerminalPanel: React.FC<TerminalPanelProps> = (props) => {
-  const { theme } = useUserThemeContext();
+  // info 主应用当前主题
+  const theme = AI_DRAWER_THEME;
 
   return (
     <PanelFrame aria-hidden={!props.visible}>

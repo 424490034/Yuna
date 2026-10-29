@@ -30,3 +30,6 @@ const PALETTE_BY_THEME: Record<Theme, AiShellPalette> = {
 export function resolveAiShellPalette(theme: Theme): AiShellPalette {
   return PALETTE_BY_THEME[theme];
 }
+
+// info AI 对话抽屉固定深色主题：与 IDE 编辑器右侧对话抽屉保持一致，不随主应用浅色主题变化
+export const AI_DRAWER_THEME = Theme.Dark;

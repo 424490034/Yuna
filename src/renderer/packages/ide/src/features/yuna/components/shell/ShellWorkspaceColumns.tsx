@@ -12,17 +12,10 @@ import { AgentRightSidebar } from '../sidebar/AgentRightSidebar';
 import { AgentChatPanel, type AgentChatPanelProps } from '../panel/AgentChatPanel';
 import { DevProfiler } from '../common/devProfiler';
 import { EditorLeftSidebar } from '../sidebar/EditorLeftSidebar';
-import {
-	IconCloseSmall,
-	IconDotsHorizontal,
-	IconHistory,
-	IconPlus,
-	IconSearch,
-} from '../common/icons';
 import type { TFunction } from '../../i18n';
 import type { ThreadInfo } from '../../types/threadTypes';
 import type { ComposerMode } from '../menus/ComposerPlusMenu';
-import { threadRowTitle } from './threadRowUi';
+import { EditorChatRail } from './EditorChatRail';
 import type { ShellLayoutMode } from './shellLayoutStorage';
 
 export type ShellLeftRailGroupProps = {
@@ -173,168 +166,52 @@ export const ShellCenterRightGroup = memo(function ShellCenterRightGroup({
 					onKeyDown={onPlanNewIdea}
 				>
 					<div className="ref-editor-chat-panel">
-						<div className="ref-editor-chat-tab-rail">
-							<nav
-								className="ref-editor-chat-tabs-scroll"
-								aria-label={t('app.editorChatTabListAria')}
-							>
-								{threadsChrono.map((th) => {
-									const active = th.id === currentId;
-									return (
-										<div
-											key={th.id}
-											className={`ref-editor-chat-tab-shell ${active ? 'is-active' : ''}`}
-										>
-											<button
-												type="button"
-												className="ref-editor-chat-tab-main"
-												aria-current={active ? 'true' : undefined}
-												title={threadRowTitle(t, th)}
-												onClick={() => {
-													setEditorThreadHistoryOpen(false);
-													void onSelectThread(th.id);
-												}}
-											>
-												<span className="ref-editor-chat-tab-label">{threadRowTitle(t, th)}</span>
-											</button>
-											<button
-												type="button"
-												className={`ref-editor-chat-tab-close ${
-													confirmDeleteId === th.id ? 'ref-editor-chat-tab-close--confirm' : ''
-												}`}
-												title={
-													confirmDeleteId === th.id ? t('common.confirmDelete') : t('common.deleteThread')
-												}
-												aria-label={
-													confirmDeleteId === th.id ? t('common.confirmDelete') : t('common.deleteThread')
-												}
-												onClick={(e) => void onDeleteThread(e, th.id)}
-											>
-												{confirmDeleteId === th.id ? (
-													<span className="ref-editor-chat-tab-close-confirm-label">{t('common.confirm')}</span>
-												) : (
-													<IconCloseSmall className="ref-editor-chat-tab-close-svg" />
-												)}
-											</button>
-										</div>
-									);
-								})}
-							</nav>
-							<div className="ref-editor-chat-tab-actions">
-								<button
-									type="button"
-									className="ref-editor-chat-icon-btn"
-									title={t('app.newAgent')}
-									aria-label={t('app.newAgent')}
-									onClick={() => {
-										setEditorThreadHistoryOpen(false);
-										setEditorChatMoreOpen(false);
+						<EditorChatRail
+							t={t}
+							threadsChrono={threadsChrono}
+							currentId={currentId}
+							confirmDeleteId={confirmDeleteId}
+							onSelectThread={(id) => {
+								setEditorThreadHistoryOpen(false);
+								void onSelectThread(id);
+							}}
+							onDeleteThread={onDeleteThread}
+							onNewThread={onNewThread}
+							historyOpen={editorThreadHistoryOpen}
+							setHistoryOpen={(updater) => setEditorThreadHistoryOpen(updater)}
+							moreOpen={editorChatMoreOpen}
+							setMoreOpen={(updater) => setEditorChatMoreOpen(updater)}
+							historyMenuRef={editorHistoryMenuRef}
+							moreMenuRef={editorMoreMenuRef}
+							threadSearch={threadSearch}
+							onThreadSearchChange={setThreadSearch}
+							todayThreads={todayThreads}
+							archivedThreads={archivedThreads}
+							renderThreadItem={renderThreadItem}
+							moreMenuItems={[
+								{
+									key: 'plan',
+									label: t('app.planNewIdea'),
+									onSelect: () => {
+										setComposerModePersist('plan');
 										void onNewThread();
-									}}
-								>
-									<IconPlus className="ref-editor-chat-icon-btn-svg" />
-								</button>
-								<div className="ref-editor-chat-menu-wrap" ref={editorHistoryMenuRef}>
-									<button
-										type="button"
-										className={`ref-editor-chat-icon-btn ${editorThreadHistoryOpen ? 'is-active' : ''}`}
-										title={t('app.editorChatHistoryAria')}
-										aria-label={t('app.editorChatHistoryAria')}
-										aria-expanded={editorThreadHistoryOpen}
-										aria-haspopup="dialog"
-										onClick={() => {
-											setEditorChatMoreOpen(false);
-											setEditorThreadHistoryOpen((o) => !o);
-										}}
-									>
-										<IconHistory className="ref-editor-chat-icon-btn-svg" />
-									</button>
-									{editorThreadHistoryOpen ? (
-										<div className="ref-editor-chat-dropdown ref-editor-chat-dropdown--history" role="dialog">
-											<label className="ref-editor-chat-history-search">
-												<IconSearch className="ref-editor-chat-history-search-ico" aria-hidden />
-												<input
-													type="search"
-													className="ref-editor-chat-history-input"
-													placeholder={t('app.editorChatSearchThreads')}
-													value={threadSearch}
-													onChange={(e) => setThreadSearch(e.target.value)}
-													aria-label={t('app.editorChatSearchThreads')}
-												/>
-											</label>
-											<div className="ref-editor-chat-history-section-label">{t('app.today')}</div>
-											<div className="ref-editor-chat-history-list">
-												{todayThreads.map((th) => renderThreadItem(th))}
-											</div>
-											{archivedThreads.length > 0 ? (
-												<>
-													<div className="ref-editor-chat-history-section-label ref-editor-chat-history-section-label--arch">
-														{t('app.archived')}
-													</div>
-													<div className="ref-editor-chat-history-list">
-														{archivedThreads.map((th) => renderThreadItem(th))}
-													</div>
-												</>
-											) : null}
-										</div>
-									) : null}
-								</div>
-								<div className="ref-editor-chat-menu-wrap" ref={editorMoreMenuRef}>
-									<button
-										type="button"
-										className={`ref-editor-chat-icon-btn ${editorChatMoreOpen ? 'is-active' : ''}`}
-										title={t('app.editorChatMoreAria')}
-										aria-label={t('app.editorChatMoreAria')}
-										aria-expanded={editorChatMoreOpen}
-										aria-haspopup="menu"
-										onClick={() => {
-											setEditorThreadHistoryOpen(false);
-											setEditorChatMoreOpen((o) => !o);
-										}}
-									>
-										<IconDotsHorizontal className="ref-editor-chat-icon-btn-svg" />
-									</button>
-									{editorChatMoreOpen ? (
-										<div className="ref-editor-chat-dropdown ref-editor-chat-dropdown--more" role="menu">
-											<button
-												type="button"
-												className="ref-editor-chat-more-item"
-												role="menuitem"
-												onClick={() => {
-													setEditorChatMoreOpen(false);
-													setComposerModePersist('plan');
-													void onNewThread();
-												}}
-											>
-												{t('app.planNewIdea')}
-											</button>
-											<button
-												type="button"
-												className="ref-editor-chat-more-item"
-												role="menuitem"
-												onClick={() => {
-													setEditorChatMoreOpen(false);
-													setWorkspaceToolsOpen(true);
-												}}
-											>
-												{t('app.quickTerminal')}
-											</button>
-											<button
-												type="button"
-												className="ref-editor-chat-more-item"
-												role="menuitem"
-												onClick={() => {
-													handleCloseEditorChatMore();
-													handleOpenSettingsGeneral();
-												}}
-											>
-												{t('app.settings')}
-											</button>
-										</div>
-									) : null}
-								</div>
-							</div>
-						</div>
+									},
+								},
+								{
+									key: 'terminal',
+									label: t('app.quickTerminal'),
+									onSelect: () => setWorkspaceToolsOpen(true),
+								},
+								{
+									key: 'settings',
+									label: t('app.settings'),
+									onSelect: () => {
+										handleCloseEditorChatMore();
+										handleOpenSettingsGeneral();
+									},
+								},
+							]}
+						/>
 						<DevProfiler id="AgentChatPanel[editor-rail]">
 							<AgentChatPanel layout="editor-rail" {...agentChatPanelProps} />
 						</DevProfiler>

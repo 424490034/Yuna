@@ -15,7 +15,7 @@ type AiTabConfig = {
 };
 
 const InitialAiTabConfig: AiTabConfig = {
-  activeTabKey: AiKeys.OperatingFloor,
+  activeTabKey: AiKeys.Media,
   onUpdateTabKey: () => {},
   wnapp: {} as DefIcon,
 };
@@ -26,7 +26,7 @@ export const AiTabConfigProvider = ({ children }: AiTabConfigProviderProps) => {
   const wnapp = useSelector((state: AllReducers) => state.apps.aiAgent);
 
   const [activeTabKey, setActiveTabKey] = useState<AiKeys>(
-    AiKeys.OperatingFloor,
+    AiKeys.Media,
   );
 
   const handleUpdateTabKey = useCallback((tabKey: AiKeys) => {
