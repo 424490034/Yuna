@@ -766,6 +766,8 @@ import {
   setThreadTerminalCliMode,
 } from './terminalDomain';
 import { buildTerminalDomainToolSet } from './terminal/terminalDomainTools';
+// info 平台窗口终端桥：命令提示符/终端集成的终端在渲染层 xterm，需按窗口定向读写
+import { createRendererTerminalBridge } from './terminal/rendererTerminalBridge';
 // info 壁纸特性域：提示词解析与写类工具门控（仅 wallpaper 特性轮次生效）
 import { resolveWallpaperDomainTurn } from './wallpaperDomain';
 import { buildWallpaperDomainToolSet, isWallpaperWriteToolName } from './wallpaper/tools';
@@ -994,6 +996,7 @@ import {
 } from './idePlatformModelResolver';
 import {
   getYunaWindowById,
+  getYunaWindowSurfaceById,
   resolveYunaWindowHostId,
 } from '../../../routerWin/ide/yunaAppWindow';
 import {
@@ -14502,7 +14505,28 @@ export async function runIdeChatTurn(
     );
     // info 终端域工具注册：门控与终端提示词同源（只读模式已在决策层排除）
     if (terminalDomain) {
-      Object.assign(tools, buildTerminalDomainToolSet(terminalDomain.input));
+      // info 平台窗口（host/terminal，surface 为空）的终端在渲染层，按窗口定向桥接；
+      // info IDE 窗口（agent/editor/browser）继续使用 pty 会话池，保持原语义
+      const callerWinId = interaction.yunaWinId;
+      const isPlatformCaller = getYunaWindowSurfaceById(callerWinId) === null;
+      const rendererTerminal = isPlatformCaller
+        ? createRendererTerminalBridge(
+            getYunaWindowById(callerWinId),
+            terminalDomain.input.sessionKey,
+          )
+        : null;
+      Object.assign(
+        tools,
+        buildTerminalDomainToolSet(
+          terminalDomain.input,
+          rendererTerminal
+            ? {
+                writeCommand: rendererTerminal.writeCommand,
+                readOutput: rendererTerminal.readOutput,
+              }
+            : undefined,
+        ),
+      );
       // info claude/opencode CLI 编排：剥离 IDE 基础文件/命令工具，唯一操作通道为终端域 writeCommand
       applyTerminalDomainToolGating(
         tools as Record<string, unknown>,

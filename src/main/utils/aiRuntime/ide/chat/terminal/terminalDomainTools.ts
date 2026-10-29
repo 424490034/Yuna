@@ -95,6 +95,38 @@ function resolveActiveSession(
   return alive.length > 0 ? alive[alive.length - 1] : null;
 }
 /**
+ * 命令安全校验结果
+ */
+type PreparedTerminalCommand =
+  | { ok: true; command: string; hasCommand: boolean }
+  | { ok: false; error: string };
+
+/**
+ * 命令归一与安全校验（pty 通道与渲染层桥通道共用同一套拦截规则）
+ * @param command 模型给出的命令文本
+ */
+export function prepareTerminalCommand(command: string): PreparedTerminalCommand {
+  /** 单行命令（去掉回车换行，提交由写入端补行结束符） */
+  const sanitized = command.replace(/[\r\n]+/g, '');
+  /** 是否非空命令 */
+  const hasCommand = sanitized.trim().length > 0;
+  if (hasCommand && /^\s*(?:exit|logout)\s*$/i.test(sanitized)) {
+    return {
+      ok: false,
+      error: 'error: exit/logout 会中断用户终端会话，已拦截；如需退出请由用户手动操作',
+    };
+  }
+  if (hasCommand) {
+    /** 破坏性命令命中原因 */
+    const criticalReason = detectCriticalShellCommand(sanitized);
+    if (criticalReason) {
+      return { ok: false, error: `error: 命令被安全策略阻止 — ${criticalReason}` };
+    }
+  }
+  return { ok: true, command: sanitized, hasCommand };
+}
+
+/**
  * 向当前终端会话写入命令并回读输出
  * 空命令按「回车」语义处理（TUI 审批确认）；危险命令命中即拒绝。
  * @param input 终端域输入
@@ -105,20 +137,12 @@ async function writeCommandToActiveSession(
   input: TerminalDomainInput,
   command: string,
 ): Promise<string> {
-  /** 单行命令（去掉回车换行，提交由会话写入补行结束符） */
-  const sanitized = command.replace(/[\r\n]+/g, '');
-  /** 是否非空命令 */
-  const hasCommand = sanitized.trim().length > 0;
-  if (hasCommand && /^\s*(?:exit|logout)\s*$/i.test(sanitized)) {
-    return 'error: exit/logout 会中断用户终端会话，已拦截；如需退出请由用户手动操作';
+  /** 校验后的命令 */
+  const prepared = prepareTerminalCommand(command);
+  if (!prepared.ok) {
+    return prepared.error;
   }
-  if (hasCommand) {
-    /** 破坏性命令命中原因 */
-    const criticalReason = detectCriticalShellCommand(sanitized);
-    if (criticalReason) {
-      return `error: 命令被安全策略阻止 — ${criticalReason}`;
-    }
-  }
+  const { command: sanitized, hasCommand } = prepared;
   /** 终端会话服务（动态加载：避免主进程模块进入测试/启动链） */
   const sessionService = await import('../../terminal/terminalSessionService');
   /** 目标会话 */
@@ -182,23 +206,56 @@ function checkCliInstalledVersion(
   });
 }
 /**
+ * 渲染层终端桥钩子
+ * 平台窗口（命令提示符 / 终端集成）的终端实例在渲染层 xterm 中，
+ * 由 useTerminalIpc 注册到 ipc 通道；提供钩子时优先走渲染层桥，保证
+ * 「读到的终端」与「写命令的终端」是用户正在看的那一个。
+ */
+export interface TerminalDomainWriterHooks {
+  /** 写入命令并返回最新输出（命令已被安全校验，写入端负责补行结束符） */
+  writeCommand?: (command: string) => Promise<string>;
+  /** 读取终端最新输出（缺失时回落轮次快照） */
+  readOutput?: () => Promise<string>;
+}
+
+/**
  * 构造终端域工具集
  * resident 注册读写当前终端两件套；claude/opencode 追加 CLI 检查与安装指引。
  * @param input 终端域输入
+ * @param hooks 渲染层终端桥（平台窗口提供；IDE 窗口不提供）
  * @returns 待并入 ide 工具集的工具条目
  */
 export function buildTerminalDomainToolSet(
   input: TerminalDomainInput,
+  hooks?: TerminalDomainWriterHooks,
 ): Record<string, unknown> {
+  /** 渲染层桥写入命令 */
+  const rendererWrite = hooks?.writeCommand;
+  /** 渲染层桥读取输出 */
+  const rendererRead = hooks?.readOutput;
   /** 终端域工具集合 */
   const set: Record<string, unknown> = {
     readTerminalOutput: aiTool({
       description:
         '读取当前终端的输出内容。使用此工具获取终端中当前显示的文本（包括命令执行结果、报错信息、日志等），以便分析当前状态。返回终端缓冲区文本（超长时保留末尾内容并标注省略字符数）。',
       inputSchema: z.object({}),
-      execute: async (): Promise<string> =>
-        truncateTerminalOutput(stripAnsiControlSequences(input.terminalSnapshot ?? '')) ||
-        '（终端当前无输出）',
+      execute: async (): Promise<string> => {
+        // info 平台窗口优先读取渲染层最新缓冲，避免读到发送时的旧快照
+        if (rendererRead) {
+          try {
+            const live = await rendererRead();
+            if (live.trim().length > 0) {
+              return truncateTerminalOutput(stripAnsiControlSequences(live));
+            }
+          } catch {
+            // info 渲染层桥失败时回落轮次快照，不阻断分析
+          }
+        }
+        return (
+          truncateTerminalOutput(stripAnsiControlSequences(input.terminalSnapshot ?? '')) ||
+          '（终端当前无输出）'
+        );
+      },
     }),
     writeCommand: aiTool({
       description:
@@ -210,8 +267,30 @@ export function buildTerminalDomainToolSet(
             '要执行的命令字符串（不含回车符）。允许空字符串，用于在 TUI 中仅触发回车提交（如确认对话框）。',
           ),
       }),
-      execute: async ({ command }: { command: string }): Promise<string> =>
-        writeCommandToActiveSession(input, command),
+      execute: async ({ command }: { command: string }): Promise<string> => {
+        // info 渲染层桥：同一窗口 xterm 写入 + 回读，避免命中其他终端会话
+        if (rendererWrite) {
+          const prepared = prepareTerminalCommand(command);
+          if (!prepared.ok) {
+            return prepared.error;
+          }
+          try {
+            const output = await rendererWrite(prepared.command);
+            const clean = truncateTerminalOutput(stripAnsiControlSequences(output ?? ''));
+            if (clean.trim().length > 0) {
+              return clean;
+            }
+            return prepared.hasCommand
+              ? '命令已执行（终端当前无输出）'
+              : '已触发回车（终端当前无新输出）';
+          } catch (error) {
+            return `error: 终端命令执行失败 — ${
+              error instanceof Error ? error.message : String(error)
+            }`;
+          }
+        }
+        return writeCommandToActiveSession(input, command);
+      },
     }),
   };
   if (input.mode === 'resident') {

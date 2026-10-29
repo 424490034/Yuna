@@ -208,6 +208,74 @@ describe('终端域工具注册', () => {
   });
 });
 
+describe('渲染层终端桥（平台窗口）', () => {
+  it('readTerminalOutput 优先返回渲染层最新输出', async () => {
+    /** 渲染层读到的最新缓冲 */
+    const readOutput = jest.fn(async () => 'LIVE-OUTPUT');
+    /** 带桥工具集 */
+    const set = buildTerminalDomainToolSet(
+      { mode: 'resident', terminalSnapshot: 'STALE-SNAPSHOT' },
+      { readOutput },
+    );
+    await expect(getExecute(set, 'readTerminalOutput').execute({})).resolves.toBe('LIVE-OUTPUT');
+    expect(readOutput).toHaveBeenCalledTimes(1);
+  });
+
+  it('readTerminalOutput 桥失败时回落轮次快照', async () => {
+    /** 失败桥 */
+    const readOutput = jest.fn(async () => {
+      throw new Error('bridge-down');
+    });
+    /** 工具集 */
+    const set = buildTerminalDomainToolSet(
+      { mode: 'resident', terminalSnapshot: 'FALLBACK-SNAPSHOT' },
+      { readOutput },
+    );
+    await expect(getExecute(set, 'readTerminalOutput').execute({})).resolves.toBe(
+      'FALLBACK-SNAPSHOT',
+    );
+  });
+
+  it('writeCommand 走渲染层桥且不触达 pty 会话池', async () => {
+    /** 渲染层写入 */
+    const writeCommand = jest.fn(async () => 'RENDERER-OUTPUT');
+    /** 工具集 */
+    const set = buildTerminalDomainToolSet(
+      { mode: 'resident', sessionKey: 'pane-1' },
+      { writeCommand },
+    );
+    await expect(getExecute(set, 'writeCommand').execute({ command: 'echo hi' })).resolves.toBe(
+      'RENDERER-OUTPUT',
+    );
+    expect(writeCommand).toHaveBeenCalledWith('echo hi');
+    expect(mockTerminalService.writeTerminalLine).not.toHaveBeenCalled();
+  });
+
+  it('writeCommand 渲染层桥仍受破坏性命令拦截', async () => {
+    /** 渲染层写入 */
+    const writeCommand = jest.fn(async () => 'should-not-run');
+    /** 工具集 */
+    const set = buildTerminalDomainToolSet({ mode: 'resident' }, { writeCommand });
+    /** 拦截结果 */
+    const blocked = await getExecute(set, 'writeCommand').execute({ command: 'rm -rf /' });
+    expect(String(blocked)).toContain('安全策略阻止');
+    expect(writeCommand).not.toHaveBeenCalled();
+  });
+
+  it('writeCommand 桥异常返回错误文案（不回落其他终端）', async () => {
+    /** 失败桥 */
+    const writeCommand = jest.fn(async () => {
+      throw new Error('renderer-timeout');
+    });
+    /** 工具集 */
+    const set = buildTerminalDomainToolSet({ mode: 'resident' }, { writeCommand });
+    /** 执行结果 */
+    const result = await getExecute(set, 'writeCommand').execute({ command: 'echo hi' });
+    expect(String(result)).toContain('renderer-timeout');
+    expect(mockTerminalService.writeTerminalLine).not.toHaveBeenCalled();
+  });
+});
+
 describe('非 resident 模式工具面收敛（独立期望键集）', () => {
   /** 独立期望剥离键（手写，不复用实现清单；实现漏键即用例失败） */
   const EXPECTED_STRIPPED =
