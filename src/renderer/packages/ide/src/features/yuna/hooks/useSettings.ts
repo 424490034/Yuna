@@ -41,6 +41,8 @@ import {
 	type AgentRule,
 	type AgentSkill,
 	type AgentSubagent,
+	type AgentCostGateSettings,
+	type AgentBlobSettings,
 } from '../types/agentSettingsTypes';
 import type { BotIntegrationConfig } from '../types/botSettingsTypes';
 import { coerceOnOffByModelId, coerceThinkingByModelId, type ThinkingLevel } from '../types/ipcTypes';
@@ -64,6 +66,32 @@ export type ProjectAgentSliceState = {
 };
 
 export const EMPTY_PROJECT_AGENT: ProjectAgentSliceState = { rules: [], skills: [], subagents: [] };
+
+/** 成本闸分区宽松归一（非法形状/数值回落 0=不限，与主进程 normalizeBudgetUsd 同语义） */
+function sanitizeCostGate(raw: unknown): AgentCostGateSettings | undefined {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return undefined;
+	}
+	const section = raw as { sessionBudgetUsd?: unknown; dailyBudgetUsd?: unknown };
+	const toBudget = (v: unknown): number | undefined =>
+		typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0;
+	return { sessionBudgetUsd: toBudget(section.sessionBudgetUsd), dailyBudgetUsd: toBudget(section.dailyBudgetUsd) };
+}
+
+/** blob 外置分区宽松归一（非法形状回落关闭 + 缺省 TTL，与主进程 parseBlobDomain 同语义） */
+function sanitizeBlob(raw: unknown): AgentBlobSettings | undefined {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return undefined;
+	}
+	const section = raw as { enabled?: unknown; ttlHours?: unknown };
+	return {
+		enabled: section.enabled === true,
+		ttlHours:
+			typeof section.ttlHours === 'number' && Number.isFinite(section.ttlHours) && section.ttlHours > 0
+				? Math.floor(section.ttlHours)
+				: 168,
+	};
+}
 
 /**
  * 归一化插件运行态 RPC 响应：错误对象（{ok:false,error}）或缺字段的降级响应
@@ -353,6 +381,10 @@ export function useSettings(
 					memoryExtraction: next.memoryExtraction,
 					diskSkillEnabledOverrides: next.diskSkillEnabledOverrides,
 					inheritedSkillOverrides: next.inheritedSkillOverrides,
+					costGate: next.costGate,
+					blob: next.blob,
+					stableKnowledge: next.stableKnowledge,
+					restrictedFolders: next.restrictedFolders ?? [],
 				},
 			});
 		},
@@ -770,6 +802,13 @@ export function useSettings(
 			hooksEnabled: ag?.hooksEnabled ?? defs.hooksEnabled,
 			backgroundTaskRevive: ag?.backgroundTaskRevive ?? defs.backgroundTaskRevive,
 			memoryExtraction: ag?.memoryExtraction !== undefined ? { ...ag.memoryExtraction } : undefined,
+			// info 四期第八轮扩展域回填（宽松归一：非法形状回落缺省）
+			costGate: sanitizeCostGate(ag?.costGate),
+			blob: sanitizeBlob(ag?.blob),
+			stableKnowledge: ag?.stableKnowledge === true,
+			restrictedFolders: Array.isArray(ag?.restrictedFolders)
+				? ag.restrictedFolders.filter((p): p is string => typeof p === 'string' && p.trim() !== '')
+				: [],
 		});
 
 		// info 加载即执行一次性迁移：closeEmptyGroups 死开关时代持久化的 false 纠正为默认 true（修订号标记后用户手改受尊重）

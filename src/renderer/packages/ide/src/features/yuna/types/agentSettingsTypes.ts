@@ -150,6 +150,22 @@ export type RoleModelSettings = {
 /** Bash 执行权限三档（与 Composer 下拉、设置页一致） */
 export type ShellPermissionMode = 'always' | 'rules' | 'ask_every_time';
 
+/** 成本闸两档美元预算（与主进程 costGateCore.CostGateBudgets 同构；0=不限） */
+export type AgentCostGateSettings = {
+	/** 单会话累计预算（美元；0=不限） */
+	sessionBudgetUsd?: number;
+	/** 单日跨会话预算（美元，跨日滚动重置；0=不限） */
+	dailyBudgetUsd?: number;
+};
+
+/** blob 附件外置设置（与主进程 blobRegistryCore.BlobExternalizationConfig 同构） */
+export type AgentBlobSettings = {
+	/** 是否启用外置（缺省 false：关闭时持久化载荷行为不变） */
+	enabled?: boolean;
+	/** 引用保留窗口（小时；活跃引用续期，缺省 168） */
+	ttlHours?: number;
+};
+
 export type AgentCustomization = {
 	/** 从工作区 `.yuna/rules`、`.cursor/rules` 等目录导入规则文本 */
 	importThirdPartyConfigs?: boolean;
@@ -230,6 +246,19 @@ export type AgentCustomization = {
 	retryFallbackModel?: string;
 	/** 模型回退触发策略（any=任意可切换错误；usage-limit=仅用量上限；except-usage-limit=除用量上限外） */
 	retryFallbackOn?: RetryFallbackOn;
+	/** 成本闸两档美元预算（0=不限；主进程每轮读取，设置改动即时生效） */
+	costGate?: AgentCostGateSettings;
+	/** blob 附件外置（内容寻址落盘；缺省关闭行为与既有链路一致） */
+	blob?: AgentBlobSettings;
+	/** 稳定知识块冻结注入（缺省关闭；关闭时播种/冻结/巩固桥接全链路空操作） */
+	stableKnowledge?: boolean;
+	/** 受限目录列表（命中即无论审批档位强制审批；空数组零行为变化） */
+	restrictedFolders?: string[];
+	/**
+	 * 压缩展示开关（AC5：缺省开；分隔线关闭时消息流不渲染分隔线条目，
+	 * 节省关闭时分隔线徽标不含节省 token 数）
+	 */
+	compactionDisplay?: { showDivider?: boolean; showSavings?: boolean };
 	toolPermissionRules?: AgentToolPermissionRule[];
 	shouldAvoidPermissionPrompts?: boolean;
 	memoryExtraction?: AgentMemoryExtractionSettings;
@@ -277,6 +306,8 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	hooksEnabled: false,
 	// info 重启后台任务默认丢弃（不隐式调用模型）；可在「智能体行为」改为 resume
 	backgroundTaskRevive: 'discard',
+	// info 压缩展示默认全开（分隔线 + 节省徽标），用户可在「智能体行为」关闭
+	compactionDisplay: { showDivider: true, showSavings: true },
 });
 
 /** 主进程从 `.claude` / `.cursor` / `.yuna` 的 skills 目录扫描出的项，id 形如 `ws-skill-*`；不应写入 settings 或 `.yuna/agent.json`。 */
