@@ -219,7 +219,12 @@ export class EcosiaProvider implements SearchProvider {
         signal: parsed.signal,
         timeoutMs: parsed.timeoutMs,
       });
-      return parseEcosia(html)
+      const scraped = parseEcosia(html);
+      // 空结果打印一次结构化日志，便于定位页面结构变化或跳转
+      if (scraped.length === 0) {
+        console.warn('[websearch] ecosia 空结果', { query: parsed.query, htmlLength: html.length });
+      }
+      return scraped
         .slice(0, parsed.count)
         .map((item) => ({ title: item.title, url: item.url, content: item.snippet ?? '', sourceInput: parsed.parsed.raw }));
     } catch (error) {

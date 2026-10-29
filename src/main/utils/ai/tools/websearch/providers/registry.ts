@@ -32,6 +32,7 @@ export const PROVIDER_LOADERS: Record<string, ProviderLoader> = {
   google: () => import('./instanceSources').then((m) => new m.GoogleProvider()),
   // 免费链（无需 Key，默认启用）
   duckduckgo: () => import('../scrapers/duckduckgo').then((m) => new m.DuckDuckGoProvider()),
+  bing: () => import('../scrapers/bing').then((m) => new m.BingProvider()),
   startpage: () => import('../scrapers/freeChain').then((m) => new m.StartpageProvider()),
   mojeek: () => import('../scrapers/freeChain').then((m) => new m.MojeekProvider()),
   ecosia: () => import('../scrapers/freeChain').then((m) => new m.EcosiaProvider()),
@@ -46,7 +47,7 @@ export function isRegisteredProviderId(id: string): boolean {
 }
 
 // 免费链顺序（无 Key 源的默认降级链）
-export const FREE_CHAIN_IDS = ['duckduckgo', 'startpage', 'mojeek', 'ecosia'] as const;
+export const FREE_CHAIN_IDS = ['duckduckgo', 'bing', 'startpage', 'mojeek', 'ecosia'] as const;
 
 // 需要实例地址的源（baseUrl 缺失时不可用）
 export const BASE_URL_REQUIRED_IDS = new Set(['searxng', 'google']);

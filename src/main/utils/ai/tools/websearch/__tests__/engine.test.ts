@@ -22,11 +22,11 @@ describe('planCandidateIds 候选链规划', () => {
 
   it('已配 Key 源在前，免费链兜底', () => {
     const plan = planCandidateIds(undefined, makeConfig({ keysByProvider: { deepseek: 'k1', brave: 'k2' } }));
-    expect(plan).toEqual(['deepseek', 'brave', 'duckduckgo', 'startpage', 'mojeek', 'ecosia']);
+    expect(plan).toEqual(['deepseek', 'brave', 'duckduckgo', 'bing', 'startpage', 'mojeek', 'ecosia']);
   });
 
   it('无 Key 时仅免费链', () => {
-    expect(planCandidateIds(undefined, makeConfig())).toEqual(['duckduckgo', 'startpage', 'mojeek', 'ecosia']);
+    expect(planCandidateIds(undefined, makeConfig())).toEqual(['duckduckgo', 'bing', 'startpage', 'mojeek', 'ecosia']);
   });
 });
 
@@ -58,9 +58,25 @@ describe('runEngineSearch 顺序降级', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('首选源失败时降级到下一源', async () => {
+  it('duckduckgo 失败后降级到 bing 命中即停止', async () => {
+    const bingFixture = [
+      '<li class="b_algo"><h2><a href="https://example.com/bing">Bing Title</a></h2>',
+      '<div class="b_caption"><p>Bing snippet</p></div></li>',
+    ].join('');
     fetchMock
       .mockResolvedValueOnce(new Response('blocked', { status: 403 }))
+      .mockResolvedValueOnce(new Response(bingFixture, { status: 200 }));
+    const outcome = await runEngineSearch({ query: 'test', count: 5, config: makeConfig() });
+    expect(outcome.providerId).toBe('bing');
+    expect(outcome.results[0]?.title).toBe('Bing Title');
+    expect(outcome.failures.map((f) => f.providerId)).toEqual(['duckduckgo']);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('bing 失败后继续降级到 startpage', async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response('blocked', { status: 403 }))
+      .mockResolvedValueOnce(new Response('boom', { status: 500 }))
       .mockResolvedValueOnce(
         new Response(
           '<div class="result"><a class="result-link" href="https://example.com/sp">SP Title</a></div>',
@@ -70,14 +86,14 @@ describe('runEngineSearch 顺序降级', () => {
     const outcome = await runEngineSearch({ query: 'test', count: 5, config: makeConfig() });
     expect(outcome.providerId).toBe('startpage');
     expect(outcome.results[0]?.title).toBe('SP Title');
-    expect(outcome.failures.map((f) => f.providerId)).toEqual(['duckduckgo']);
+    expect(outcome.failures.map((f) => f.providerId)).toEqual(['duckduckgo', 'bing']);
   });
 
   it('全链失败返回聚合错误记录', async () => {
     fetchMock.mockResolvedValue(new Response('nope', { status: 500 }));
     const outcome = await runEngineSearch({ query: 'test', count: 5, config: makeConfig() });
     expect(outcome.results).toHaveLength(0);
-    expect(outcome.failures.length).toBe(4);
+    expect(outcome.failures.length).toBe(5);
   });
 
   it('count 缺省为 5', async () => {
