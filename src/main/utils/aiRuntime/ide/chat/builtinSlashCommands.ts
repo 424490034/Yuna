@@ -17,7 +17,7 @@ import {
 } from '../../../../../shared/ai/agentSlashCommands';
 
 /** 内置命令规范名 */
-export type BuiltinSlashCommandName = YunaBuiltinSlashCommandName | 'loop';
+export type BuiltinSlashCommandName = YunaBuiltinSlashCommandName | 'loop' | 'cleanse';
 
 /** 命令注册表 */
 const registry = createSlashCommandRegistry();
@@ -36,6 +36,10 @@ for (const command of YUNA_BUILTIN_SLASH_COMMANDS) {
 // info /loop 为主进程本地命令：仅注册主进程解析表，渲染层菜单由后续批次接线
 registry.register({ name: 'loop', source: 'builtin', description: '按固定提示词循环执行（/loop stop 停止）' });
 canonicalNameByAlias.set('loop', 'loop');
+
+// info /cleanse 为主进程本地命令：触发工作区清理修复循环（发现→修复→验证→报告），仅注册主进程解析表
+registry.register({ name: 'cleanse', source: 'builtin', description: '对当前工作区执行清理修复循环（发现诊断→子代理修复→验证→报告）' });
+canonicalNameByAlias.set('cleanse', 'cleanse');
 
 /** 解析结论 */
 export interface ResolvedBuiltinCommand {

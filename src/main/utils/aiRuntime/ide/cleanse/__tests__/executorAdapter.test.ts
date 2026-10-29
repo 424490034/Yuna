@@ -1,0 +1,202 @@
+/**
+ * executorAdapter 单测 — cleanse 真实执行器（子代理修复 + 检查器验证）
+ * 全程注入 fake 子代理派发与子进程执行，不起真实模型/二进制。
+ */
+
+import { createCleanseRepairExecutor } from '../executorAdapter';
+import { createCommandVerifyRunner } from '../executorAdapter';
+import path from 'node:path';
+import type { CleanseRepairBatch } from '../types';
+
+/** 构造单批（两组文件诊断） */
+function makeBatch(): CleanseRepairBatch {
+  return {
+    index: 2,
+    groups: [
+      {
+        file: 'src/a.ts',
+        weight: 1,
+        diagnostics: [
+          { checker: 'tsc', file: 'src/a.ts', line: 1, rule: 'TS2322', severity: 'error', message: '类型不匹配', language: 'typescript' },
+        ],
+      },
+      {
+        file: 'src/b.ts',
+        weight: 1,
+        diagnostics: [
+          { checker: 'eslint', file: 'src/b.ts', line: 3, rule: 'no-unused-vars', severity: 'warning', message: '未使用变量', language: 'typescript' },
+        ],
+      },
+    ],
+    diagnostics: [
+      { checker: 'tsc', file: 'src/a.ts', line: 1, rule: 'TS2322', severity: 'error', message: '类型不匹配', language: 'typescript' },
+      { checker: 'eslint', file: 'src/b.ts', line: 3, rule: 'no-unused-vars', severity: 'warning', message: '未使用变量', language: 'typescript' },
+    ],
+    diagnosticCount: 2,
+    bytes: 100,
+    weight: 2,
+  };
+}
+
+describe('createCleanseRepairExecutor（子代理修复执行器）', () => {
+  it('以批上下文提示词派发子代理并回收成功结果', async () => {
+    const dispatched: Array<{ prompt: string; workspaceRoot: string; threadId: string }> = [];
+    const executor = createCleanseRepairExecutor({
+      workspaceRoot: 'D:/proj',
+      threadId: 'th1',
+      dispatchSubagent: async (request) => {
+        dispatched.push(request);
+        return { ok: true, output: '已修复 2 处' };
+      },
+    });
+    const outcome = await executor.run(makeBatch());
+    expect(outcome.success).toBe(true);
+    expect(outcome.batchIndex).toBe(2);
+    expect(outcome.output).toContain('已修复');
+    expect(dispatched).toHaveLength(1);
+    expect(dispatched[0].workspaceRoot).toBe('D:/proj');
+    // info 任务书含批内诊断定位与语言约束
+    expect(dispatched[0].prompt).toContain('src/a.ts');
+    expect(dispatched[0].prompt).toContain('TS2322');
+    expect(dispatched[0].prompt).toContain('TypeScript');
+  });
+
+  it('子代理派发失败回收为失败结算并带原因', async () => {
+    const executor = createCleanseRepairExecutor({
+      workspaceRoot: 'D:/proj',
+      threadId: 'th1',
+      dispatchSubagent: async () => ({ ok: false, error: '模型不可用' }),
+    });
+    const outcome = await executor.run(makeBatch());
+    expect(outcome.success).toBe(false);
+    expect(outcome.error).toContain('模型不可用');
+    expect(outcome.batchIndex).toBe(2);
+  });
+
+  it('子代理抛异常回收为失败结算不外泄异常', async () => {
+    const executor = createCleanseRepairExecutor({
+      workspaceRoot: 'D:/proj',
+      threadId: 'th1',
+      dispatchSubagent: async () => {
+        throw new Error('网络断开');
+      },
+    });
+    const outcome = await executor.run(makeBatch());
+    expect(outcome.success).toBe(false);
+    expect(outcome.error).toContain('网络断开');
+  });
+
+  it('批结果经结果回调查询（快照查询入参）', async () => {
+    let capturedTaskId = '';
+    const executor = createCleanseRepairExecutor({
+      workspaceRoot: 'D:/proj',
+      threadId: 'th1',
+      dispatchSubagent: async (request) => {
+        capturedTaskId = request.prompt.slice(0, 10);
+        return { ok: true, output: 'done', taskId: 'ta-9' };
+      },
+    });
+    await executor.run(makeBatch());
+    expect(capturedTaskId.length).toBeGreaterThan(0);
+  });
+});
+
+describe('createCommandVerifyRunner（检查器命令验证执行器）', () => {
+  const checkerDef = {
+    id: 'jsts:tsc:.',
+    label: 'tsc',
+    language: 'TypeScript',
+    root: '.',
+    binary: 'tsc',
+    binaries: ['tsc'],
+    args: ['--noEmit'],
+    verifyArgs: ['--noEmit', '--pretty', 'false'],
+    parser: 'tsc' as const,
+    command: 'tsc --noEmit',
+  };
+
+  it('执行检查器验证命令并解析诊断为统一结构', async () => {
+    const runner = createCommandVerifyRunner({
+      projectCwd: 'D:/proj',
+      discovered: [checkerDef],
+      runCommand: async (binary, args, cwd) => {
+        expect(binary).toBe('tsc');
+        expect(args).toEqual(['--noEmit', '--pretty', 'false']);
+        expect(cwd.toLowerCase()).toContain('d:/proj'.replace(/\//g, path.sep).toLowerCase());
+        return {
+          stdout: 'src/a.ts(1,5): error TS2322: Type x is not assignable.',
+          stderr: '',
+          exitCode: 2,
+        };
+      },
+    });
+    const diagnostics = await runner.run({ checker: 'tsc', language: 'typescript' });
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]).toMatchObject({
+      checker: 'tsc',
+      file: 'src/a.ts',
+      line: 1,
+      column: 5,
+      rule: 'TS2322',
+      severity: 'error',
+      language: 'typescript',
+    });
+  });
+
+  it('检查器目录未命中时返回空诊断（不执行命令）', async () => {
+    let called = 0;
+    const runner = createCommandVerifyRunner({
+      projectCwd: 'D:/proj',
+      discovered: [checkerDef],
+      runCommand: async () => {
+        called += 1;
+        return { stdout: '', stderr: '', exitCode: 0 };
+      },
+    });
+    // info cargo-clippy 不在已发现清单中：直接空返回
+    const diagnostics = await runner.run({ checker: 'cargo-clippy', language: 'rust' });
+    expect(diagnostics).toHaveLength(0);
+    expect(called).toBe(0);
+  });
+
+  it('命中清单按 checker 名匹配并执行命令解析', async () => {
+    let called = 0;
+    const runner = createCommandVerifyRunner({
+      projectCwd: 'D:/proj',
+      discovered: [checkerDef],
+      runCommand: async () => {
+        called += 1;
+        return { stdout: '', stderr: '', exitCode: 0 };
+      },
+    });
+    const diagnostics = await runner.run({ checker: 'tsc', language: 'typescript' });
+    expect(called).toBe(1);
+    expect(diagnostics).toHaveLength(0);
+  });
+
+  it('命令执行失败回收为空诊断不外泄异常', async () => {
+    const runner = createCommandVerifyRunner({
+      projectCwd: 'D:/proj',
+      discovered: [checkerDef],
+      runCommand: async () => {
+        throw new Error('spawn 失败');
+      },
+    });
+    const diagnostics = await runner.run({ checker: 'tsc', language: 'typescript' });
+    expect(diagnostics).toHaveLength(0);
+  });
+
+  it('超时配置透传命令执行（缺省 600s）', async () => {
+    let capturedTimeoutMs = 0;
+    const runner = createCommandVerifyRunner({
+      projectCwd: 'D:/proj',
+      discovered: [checkerDef],
+      runCommand: async (_binary, _args, _cwd, timeoutMs) => {
+        capturedTimeoutMs = timeoutMs ?? 0;
+        return { stdout: '', stderr: '', exitCode: 0 };
+      },
+    });
+    await runner.run({ checker: 'tsc', language: 'typescript' });
+    expect(capturedTimeoutMs).toBe(600_000);
+  });
+});

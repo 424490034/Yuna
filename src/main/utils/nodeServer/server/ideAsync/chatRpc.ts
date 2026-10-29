@@ -72,6 +72,10 @@ import {
 } from '../../../aiRuntime/ide/chat/compactCommandCore';
 // info 内置斜杠命令注册表解析（compact / context / export）
 import { resolveBuiltinSlashCommand } from '../../../aiRuntime/ide/chat/builtinSlashCommands';
+// info /loop 循环命令桥（命令拦截 + 轮末驱动）
+import { handleLoopCommand, settleLoopTurn } from '../../../aiRuntime/ide/chat/loopChatBridge';
+// info cleanse 修复循环服务（触发入口 + 进度事件挂接）
+import { startCleanseRun, getCleanseRunSnapshot, type CleanseServiceDeps } from '../../../aiRuntime/ide/cleanse/cleanseService';
 // info 会话回退（rewind）：核心计划 + 宿主桥接注册
 import { buildRewindSummary, planRewind } from '../../../aiRuntime/ide/chat/rewindCore';
 import {
@@ -4230,15 +4234,21 @@ function dispatchTurn(
         requestAsyncResultIdleFlush(threadId);
         // info 干净结束触发队列出队：延迟一拍等 runningTurns 摘除后再评估齐活
         scheduleQueueDrain(threadId);
+        // info /loop 轮末驱动：completed 结算推进状态机（continue 延迟一拍重派循环体；stop 推停轮文案）
+        settleLoopTurnBridge(yunaWinId, threadId, 'completed');
         return;
       }
       // info 中止/失败：flush=全量回填输入框，keep-head=保留队列续发队首
       if (abortPolicy === 'keep-head') {
         // info 终止并发送队首：保留队列，回合结算后续排（队首仍在原位）
         scheduleQueueDrain(threadId);
+        // info /loop 轮末驱动：中止/失败轮为终态直接停轮并推停轮文案
+        settleLoopTurnBridge(yunaWinId, threadId, outcome);
         return;
       }
       flushQueueToComposer(threadId);
+      // info /loop 轮末驱动：flush 路径同样推进停轮（循环失败/中止即断）
+      settleLoopTurnBridge(yunaWinId, threadId, outcome);
     },
     onCompactState: (state) => {
       // info 压缩基线与生效摘要文本持久化（跨轮复用缓存；仅更新压缩状态，不触发快照推送）
@@ -4570,6 +4580,111 @@ function appendCompactCommandResult(
   target.hasUserMessages = true;
   writeSnapshot(next);
   pushIdeChatEvent(yunaWinId, { type: 'done', threadId, text: resultText });
+}
+
+/**
+ * /loop 命令处理（chatRpc 拦截位）：用户命令消息落库 → 交由 loopChatBridge 处理 →
+ * 处理结论以命令结果消息落库推送（与 /compact 结果同款形态）；命令不进 LLM 流。
+ *
+ * @param yunaWinId 窗口 id
+ * @param threadId 线程 id
+ * @param text 命令原文
+ */
+function interceptLoopCommand(
+  yunaWinId: string,
+  threadId: string,
+  text: string,
+): IdeChatRpcResp {
+  // info 命令原文落库（与 /compact 同款语义，命令可见于会话流）
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  // info 命令原文落库（与 /compact 同款语义，命令可见于会话流）
+  const history = snapshot.messages[threadId] ?? [];
+  history.push({ id: createIdeChatMessageId('user'), role: 'user', content: text });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+  return handleLoopCommand(
+    {
+      threadExists: (id) => readSnapshot().threads.some((t) => t.id === id),
+      startTurn: (id, promptText) => startChatSend(yunaWinId, { threadId: id, text: promptText }),
+      appendResult: (id, resultText) => appendCompactCommandResult(yunaWinId, id, resultText),
+      pushEvent: (payload) => pushIdeChatEvent(yunaWinId, payload),
+    },
+    threadId,
+    text.replace(/^\/loop\b/i, '').trim().split(/\s+/).filter(Boolean),
+  );
+}
+
+/**
+ * /loop 轮末驱动桥（onSettled 回调调用）：推进循环状态机
+ * continue 路径由 bridge 内部延迟重派（循环体走 startChatSend 普通发送管线）。
+ *
+ * @param yunaWinId 窗口 id
+ * @param threadId 线程 id
+ * @param outcome 本轮终态
+ */
+function settleLoopTurnBridge(
+  yunaWinId: string,
+  threadId: string,
+  outcome: 'completed' | 'failed' | 'aborted',
+): void {
+  settleLoopTurn(
+    {
+      threadExists: (id) => readSnapshot().threads.some((t) => t.id === id),
+      startTurn: (id, promptText) => startChatSend(yunaWinId, { threadId: id, text: promptText }),
+      appendResult: (id, resultText) => appendCompactCommandResult(yunaWinId, id, resultText),
+      pushEvent: (payload) => pushIdeChatEvent(yunaWinId, payload),
+    },
+    threadId,
+    outcome,
+    Date.now(),
+  );
+}
+
+/**
+ * /cleanse 命令处理（chatRpc 拦截位）：用户命令消息落库 → 以线程归属根触发清理修复循环 →
+ * 受理结果以命令结果消息落库推送；进度/报告经事件通道推送（AG6 挂接）。
+ *
+ * @param yunaWinId 窗口 id
+ * @param threadId 线程 id
+ */
+function interceptCleanseCommand(
+  yunaWinId: string,
+  threadId: string,
+): IdeChatRpcResp {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  // info 命令原文落库（与 /compact 同款语义，命令可见于会话流）
+  const history = snapshot.messages[threadId] ?? [];
+  history.push({ id: createIdeChatMessageId('user'), role: 'user', content: '/cleanse' });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+  // info 工作区根按线程归属解析（与轮次派发同源；无归属根时空串交由服务端校验拒绝）
+  const workspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId) ?? '';
+  const deps: CleanseServiceDeps = {
+    threadExists: (id) => readSnapshot().threads.some((t) => t.id === id),
+    pushEvent: (event) => pushIdeChatEvent(yunaWinId, event),
+  };
+  void startCleanseRun(deps, { workspaceRoot, threadId }).then((result) => {
+    appendCompactCommandResult(
+      yunaWinId,
+      threadId,
+      result.ok
+        ? `清理修复已启动（运行 ${result.runId ?? ''}）。进度与报告将随运行推送。`
+        : `清理修复启动失败：${result.error ?? '未知原因'}`,
+    );
+  });
+  return { ok: true };
 }
 
 /**
@@ -5421,6 +5536,14 @@ function startChatSend(
         : `暂停操作失败：${result.error ?? '未知原因'}`,
     );
     return result;
+  }
+  // info /loop 主进程本地命令拦截：启动/停止/状态不进 LLM 流（结果经命令结果落库通道回写会话流）
+  if (builtinCommand?.name === 'loop') {
+    return interceptLoopCommand(yunaWinId, threadId, text);
+  }
+  // info /cleanse 主进程本地命令拦截：触发清理修复循环（不进 LLM 流，进度/报告经事件通道推送）
+  if (builtinCommand?.name === 'cleanse') {
+    return interceptCleanseCommand(yunaWinId, threadId);
   }
   // info /goal 内置命令拦截：主进程直执行不进 LLM 流（异步处理，同步返回受理）
   if (isGoalCommandText(text)) {
@@ -6560,6 +6683,39 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         queue: readSnapshot().pendingQueues[threadId] ?? [],
         paused: readSnapshot().pausedQueueThreads?.[threadId] === true,
       };
+    }
+    // info cleanse 修复循环触发入口（AG7b）：异步启动并返回运行 id；进度/报告经事件通道推送
+    case 'cleanse:start': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const workspaceRoot = asString(payload.workspaceRoot);
+      const threadId = asString(payload.threadId);
+      const checkers = asStringList(payload.checkers);
+      const maxRounds =
+        typeof payload.maxRounds === 'number' && Number.isFinite(payload.maxRounds)
+          ? Math.max(1, Math.floor(payload.maxRounds))
+          : undefined;
+      if (!threadId) {
+        return { ok: false, error: 'invalid-cleanse-payload' };
+      }
+      // info 工作区根缺省回落线程归属根（与轮次派发同源解析）
+      const resolvedRoot = workspaceRoot || resolveThreadWorkspaceRoot(readSnapshot(), threadId, yunaWinId) || '';
+      const deps: CleanseServiceDeps = {
+        threadExists: (id) => readSnapshot().threads.some((t) => t.id === id),
+        pushEvent: (event) => pushIdeChatEvent(yunaWinId, event),
+      };
+      return await startCleanseRun(deps, { workspaceRoot: resolvedRoot, threadId, ...(checkers ? { checkers } : {}), ...(maxRounds !== undefined ? { maxRounds } : {}) });
+    }
+    // info cleanse 运行快照查询（运行中状态与结果可查）
+    case 'cleanse:status': {
+      const runId = asString(argAt(args, 0));
+      if (!runId) {
+        return { ok: false, error: 'invalid-cleanse-payload' };
+      }
+      const snapshot = getCleanseRunSnapshot(runId);
+      if (!snapshot) {
+        return { ok: false, error: 'run-not-found' };
+      }
+      return { ok: true, run: snapshot };
     }
     // info 中止当前对话轮
     case 'chat:abort': {
