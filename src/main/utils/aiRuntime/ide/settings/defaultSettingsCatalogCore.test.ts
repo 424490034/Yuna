@@ -37,4 +37,34 @@ describe('defaultSettingsCatalogCore', () => {
     expect(lookupSetting('openAI.apiKey')?.isCredential).toBe(true);
     expect(lookupSetting('agent.xdevTools')?.isCredential).toBe(false);
   });
+
+  it('成本闸分区默认两档 0（不限；X5 缺省零开销直通）', () => {
+    registerCoreSettings();
+    expect(lookupSetting('agent.costGate')?.type).toBe('record');
+    expect(lookupSetting('agent.costGate')?.default).toEqual({
+      sessionBudgetUsd: 0,
+      dailyBudgetUsd: 0,
+    });
+  });
+
+  it('blob 外置分区默认关闭（AB7 缺省不改变现状）', () => {
+    registerCoreSettings();
+    expect(lookupSetting('agent.blob')?.type).toBe('record');
+    expect(lookupSetting('agent.blob')?.default).toEqual({
+      enabled: false,
+      ttlHours: 168,
+    });
+  });
+
+  it('稳定知识块开关默认关闭（AF5 缺省全链路空操作）', () => {
+    registerCoreSettings();
+    expect(lookupSetting('agent.stableKnowledge')?.type).toBe('boolean');
+    expect(lookupSetting('agent.stableKnowledge')?.default).toBe(false);
+  });
+
+  it('受限目录列表默认空数组（AA4 缺省不改变现状）', () => {
+    registerCoreSettings();
+    expect(lookupSetting('agent.restrictedFolders')?.type).toBe('array');
+    expect(lookupSetting('agent.restrictedFolders')?.default).toEqual([]);
+  });
 });

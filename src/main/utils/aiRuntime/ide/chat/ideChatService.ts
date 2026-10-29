@@ -841,6 +841,10 @@ import {
   assembleAdaptivePromptSections,
   buildIdePromptDescriptor,
 } from './idePromptAssemblerCore';
+import {
+  acquireSessionStableKnowledgeBlock,
+  installStableKnowledgeConsolidationBridge,
+} from './stableKnowledgeBlockCore';
 import { isDynamicTailToolName, orderedToolNamesForWire } from './toolDefinitionStabilityCore';
 import {
   buildRequestSnapshot,
@@ -3501,6 +3505,18 @@ export function resolveCostGateBudgets(): CostGateBudgets {
 }
 
 /**
+ * 读取稳定知识块启用开关（设置域 `agent.stableKnowledge`，AF5）。
+ *
+ * 口径：缺省关闭（与 stableKnowledgeSeedCore 缺省一致）；关闭时冻结块获取与
+ * 巩固完成桥接全链路空操作，行为与未接入前 bit-identical。
+ *
+ * @returns 是否启用稳定知识块注入
+ */
+function resolveStableKnowledgeSetting(): boolean {
+  return readAgentSettingsSnapshot().stableKnowledge === true;
+}
+
+/**
  * 读取 IDE 设置**根**快照（含 `memory.backend` / `irc` 等根级键）。
  * 与 `readAgentSettingsSnapshot`（仅 agent 子域）区分：记忆/IRC 等根级设置必须走本函数，否则恒回落默认。
  */
@@ -4270,6 +4286,8 @@ export interface IdeInteractionContext {
   mistakeThreshold: number;
   /** 交互与安全设置快照（规则引擎 + Bash 三档判定入参） */
   safety: InteractionSafetySettings;
+  /** 会话工作目录（AA4 受限目录相对条目解析与 shell cwd 判定基准；缺省不判定） */
+  restrictedFolderCwd?: string;
   /** 流式正文追加器（plan_submit_draft 等工具向落库正文注入 tool_call 标记用） */
   appendStreamText?: (text: string) => void;
   /** 子任务 id（嵌套子 agent 审批标识；主轮不传，存在时审批事件携带「来自子任务」标识） */
@@ -4311,6 +4329,8 @@ export function readIdeInteractionSettings(): InteractionSafetySettings {
             ? 'ask_every_time'
             : 'always';
   const rawRules = agent.toolPermissionRules;
+  // info 受限目录设置（AA4）：agent.restrictedFolders 数组归一；非数组回落空 = 缺省行为不变
+  const rawRestrictedFolders = agent.restrictedFolders;
   return {
     confirmWrites: agent.confirmWritesBeforeExecute === true,
     mistakeLimitEnabled: agent.mistakeLimitEnabled !== false,
@@ -4325,6 +4345,12 @@ export function readIdeInteractionSettings(): InteractionSafetySettings {
     toolPermissionRules: Array.isArray(rawRules)
       ? (rawRules as AgentToolPermissionRule[])
       : [],
+    // info 受限目录列表（审批门按工具形态命中即强制审批；空数组零行为变化）
+    restrictedFolders: Array.isArray(rawRestrictedFolders)
+      ? rawRestrictedFolders.filter(
+          (entry): entry is string => typeof entry === 'string' && entry.trim() !== '',
+        )
+      : [],
     // info 实时规则读取器：每次调用重读设置快照，审批卡「始终允许」写入后当轮即生效
     readLiveToolPermissionRules: () => {
       const live = readAgentSettingsSnapshot().toolPermissionRules;
@@ -4333,12 +4359,14 @@ export function readIdeInteractionSettings(): InteractionSafetySettings {
   };
 }
 
-/** 构建交互门上下文（runIdeChatTurn 每轮构建，signal 随轮次生命周期） */
+/** 构建交互门上下文（runIdeChatTurn 每轮构建，signal 随轮次生命周期；cwd 供受限目录判定） */
 function buildIdeInteractionContext(
   yunaWinId: string,
   threadId: string,
   signal: AbortSignal,
   appendStreamText?: (text: string) => void,
+  /** 会话工作区根（受限目录相对条目解析与 shell cwd 判定基准；缺省不判定 cwd 主体） */
+  workspaceRoot?: string,
 ): IdeInteractionContext {
   const s = readIdeInteractionSettings();
   // info 主代理登记（跨会话枚举/工件索引数据源；已存在则跳过防事件抖动）
@@ -4360,6 +4388,8 @@ function buildIdeInteractionContext(
     mistakeLimitEnabled: s.mistakeLimitEnabled,
     mistakeThreshold: s.mistakeThreshold,
     safety: s,
+    // info 会话 cwd 透传（AA4 受限目录相对条目解析与 shell cwd 判定基准）
+    ...(workspaceRoot ? { restrictedFolderCwd: workspaceRoot } : {}),
     ...(appendStreamText ? { appendStreamText } : {}),
   };
 }
@@ -11929,7 +11959,15 @@ async function buildIdeSystemPrompt(
       hasWorkspace: true,
       mode: mode ?? 'default',
     });
-    const assembled = assembleAdaptivePromptSections(descriptor, baseSection, ideCore);
+    // info 稳定知识冻结块（AF5）：会话首取冻结、会话内字节恒定；开关关闭时取值恒 undefined（零注入）
+    const stableKnowledgeBlock = await acquireSessionStableKnowledgeBlock({
+      root: workspaceRoot,
+      sessionKey: threadId,
+      enabled: resolveStableKnowledgeSetting(),
+    });
+    const assembled = assembleAdaptivePromptSections(descriptor, baseSection, ideCore, {
+      ...(stableKnowledgeBlock !== undefined ? { stableKnowledgeBlock } : {}),
+    });
     for (const extra of assembled.slice(1)) {
       sections.push(extra);
     }
@@ -13801,10 +13839,13 @@ export async function resumeIdeTurnFromGate(params: {
           return { ok: false, error: 'resume-tool-missing' };
         }
         // info 重建交互上下文并注入续跑响应（门站点一次性消费，跳过二次挂起）
+        // info AA4：续跑轮按恢复元数据中的工作区根透传 cwd，受限目录判定与主轮同口径
         const interaction = buildIdeInteractionContext(
           yunaWinId,
           threadId,
           controller.signal,
+          undefined,
+          record.turnMeta.workspaceRoot,
         );
         interaction.gateResume = response;
         // info 子任务门透传 agentId：审批事件继续携带「来自子任务」标识
@@ -14244,6 +14285,15 @@ export async function runIdeChatTurn(
     void lspService.warm(workspaceRoot);
   }
 
+  // info 稳定知识巩固完成桥接（AF5）：幂等安装（同根重复安装复用既有卸载器），
+  // info 巩固完成事件触发后台刷新，产物标记下一会话生效；开关关闭时为空操作桥接
+  if (workspaceRoot) {
+    installStableKnowledgeConsolidationBridge({
+      root: workspaceRoot,
+      enabled: resolveStableKnowledgeSetting(),
+    });
+  }
+
   // info goal 记账轮开始（PAR-14/48 turn_start 挂点）：
   // info baseline 取宿主线程累计器当前值；非记账态 runtime 内部早退
   const goalRuntimeForTurn = getGoalModeRuntimeForThread(threadId);
@@ -14522,6 +14572,8 @@ export async function runIdeChatTurn(
         textAcc.text += t;
         turnBuilder.appendText(t);
       },
+      // info AA4：主轮透传会话根，受限目录按会话 cwd 判定（shell/无路径工具）
+      workspaceRoot,
     );
     // info 后台子任务结束事件发射器：仅主循环传入（嵌套调用不传，避免事件风暴）
     // info ToolSearch 跨轮名单与发现回调：runIdeChatTurn 侧透传（存储层快照读写，子 agent 嵌套调用不传）
