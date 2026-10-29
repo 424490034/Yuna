@@ -1,7 +1,7 @@
 /**
  * atImportExpandCore — 规则文件内 @path 引用内联展开纯核心（洋葱圈 Core 层）
  * 语义：相对路径以导入文件所在目录为解析起点，命中则内联目标全文（目标内 @ 继续递归）；
- * 递归深度受限、环路截断并告警、缺失文件降级占位说明、单文件内容超限截断。
+ * 递归深度受限、环路截断并告警、缺失文件保留原 @path token 不替换、单文件内容超限截断。
  * 文件读取经 reader 注入，缺省内置同步读取；无引用内容原样返回。
  * 语法解析（引用 token 识别/fence 分段）见 atImportCore。
  */
@@ -81,8 +81,8 @@ function resolveAndExpandRef(
   }
   const raw = ctx.reader(abs);
   if (raw === null) {
-    // info 缺失/不可读：降级为占位说明（保留原路径便于定位）
-    return `（@${refPath}：引用文件缺失或不可读，未展开）`;
+    // info 缺失/不可读：返回 null 由调用方保留原 @path token（不产生占位文案进提示词）
+    return null;
   }
   ctx.visited.add(key);
   let content = raw;

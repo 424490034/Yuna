@@ -20,6 +20,18 @@ describe('createLoopStateMachine（循环状态机端到端）', () => {
     expect(machine.getState('t1')?.status).toBe('armed');
   });
 
+  it('条件模式启动：条件声明随状态存储（armed/换体后保留）', () => {
+    const machine = createLoopStateMachine();
+    machine.start('t-cond', { kind: 'iterations', iterations: 3 }, 1_000, {
+      mode: 'while',
+      command: 'check',
+    });
+    expect(machine.getState('t-cond')?.condition).toEqual({ mode: 'while', command: 'check' });
+    const submitted = machine.onIdleSubmit('t-cond', '巡检日志');
+    expect(submitted?.condition).toEqual({ mode: 'while', command: 'check' });
+    expect(machine.getState('t-cond')?.status).toBe('running');
+  });
+
   it('空闲提交锁定循环体并进入 running', () => {
     const machine = createLoopStateMachine();
     machine.start('t1', { kind: 'iterations', iterations: 2 }, 1_000);

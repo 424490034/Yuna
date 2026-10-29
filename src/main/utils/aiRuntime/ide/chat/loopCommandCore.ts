@@ -2,17 +2,27 @@
  * /loop 循环命令纯核心（循环体解析）
  *
  * 口径：
- * - 参数只取词元序列：可选前导上限（轮数/时长）+ 循环体提示词；
+ * - 参数只取词元序列：可选前导上限（轮数/时长）+ 可选条件循环（while/until + 条件命令）+ 循环体提示词；
+ * - 条件命令为单一 shell 词（含空格时用引号包裹），每轮末执行并按 exit code 决定续轮/停止；
  * - stop/status 子命令归此处解析（含中文别名）；
- * - 上限形态但非法（-1、1.5h、10x、超钳制）视为硬错误并附用法指引，防止错字静默变成提示词；
+ * - 上限形态但非法（-1、1.5h、10x、超钳制）、条件形态但缺命令/引号未闭合视为硬错误并附用法指引，
+ *   防止错字静默变成提示词；
  * - 其余词元一律并入提示词（纯散文保持启动循环的原行为）；
- * - 本模块为纯逻辑，不触 I/O 与消息队列；上限熔断与状态机见 loopCommandRuntime。
+ * - 本模块为纯逻辑，不触 I/O 与消息队列；上限熔断与状态机见 loopCommandRuntime，条件执行见 loopConditionRunner。
  */
 
 /** 循环上限声明（用户显式指定的轮数或时长） */
 export type LoopLimitConfig =
   | { kind: 'iterations'; iterations: number }
   | { kind: 'duration'; durationMs: number };
+
+/** 条件循环声明（每轮末执行 shell 条件命令，按 exit code 三态决定续轮/停止） */
+export interface LoopConditionConfig {
+  /** 条件模式：while=条件成立续轮；until=条件达成停轮 */
+  mode: 'while' | 'until';
+  /** 条件命令（独立子进程执行，非交互 shell） */
+  command: string;
+}
 
 /** 解析错误结论 */
 export interface LoopArgsError {
@@ -21,16 +31,16 @@ export interface LoopArgsError {
   message: string;
 }
 
-/** 解析结论：启动（含可选提示词与上限）/ 停止 / 状态 / 错误 */
+/** 解析结论：启动（含可选提示词/上限/条件循环）/ 停止 / 状态 / 错误 */
 export type ParsedLoopCommandArgs =
-  | { kind: 'start'; prompt?: string; limit?: LoopLimitConfig }
+  | { kind: 'start'; prompt?: string; limit?: LoopLimitConfig; condition?: LoopConditionConfig }
   | { kind: 'stop' }
   | { kind: 'status' }
   | LoopArgsError;
 
 /** 用法指引（错误文案尾缀，指向正确写法） */
 export const LOOP_USAGE =
-  '用法：/loop [轮数|时长] <提示词>；示例：/loop 10 修复测试、/loop 20m 盯日志、/loop stop';
+  '用法：/loop [轮数|时长] [while|until <条件命令>] <提示词>；示例：/loop 10 修复测试、/loop while "bun test" 修复、/loop 20m 盯日志、/loop stop';
 
 /** 时长单位 → 毫秒（支持秒/分钟/小时，含常见简写） */
 const TIME_UNITS_MS: Readonly<Record<string, number>> = {
@@ -57,66 +67,140 @@ const STOP_TOKENS = new Set(['stop', '停止']);
 /** 状态子命令词元（含中文别名） */
 const STATUS_TOKENS = new Set(['status', '状态']);
 
+/** 条件循环关键词（while=成立续轮；until=达成停轮；仅识别于首位或上限之后） */
+const CONDITION_KEYWORDS = new Set(['while', 'until']);
+
 /**
- * /loop 参数解析入口
+ * /loop 参数解析入口（词元数组口径，兼容既有调用方）
  *
  * @param args 已按空白切分的参数词元（斜杠命令解析层给出）
- * @returns 解析结论；limit 形态但非法时返回硬错误（防止错字静默变成提示词）
+ * @returns 解析结论；上限/条件形态但非法时返回硬错误（防止错字静默变成提示词）
  */
 export function parseLoopCommandArgs(args: string[]): ParsedLoopCommandArgs {
-  const tokens = args.map((token) => token.trim()).filter((token) => token.length > 0);
-  if (tokens.length === 0) {
+  return parseLoopCommandText(args.join(' '));
+}
+
+/**
+ * /loop 参数解析入口（原文口径：保留引号结构，条件命令可含空格）
+ *
+ * @param text 斜杠命令参数原文（/loop 后余文）
+ * @returns 解析结论；上限/条件形态但非法时返回硬错误
+ */
+export function parseLoopCommandText(text: string): ParsedLoopCommandArgs {
+  const trimmed = text.trim();
+  if (!trimmed) {
     return { kind: 'start', prompt: undefined, limit: undefined };
   }
-  const head = tokens[0].toLowerCase();
+  const headSplit = splitFirstWord(trimmed);
+  const head = headSplit.first.toLowerCase();
   if (STOP_TOKENS.has(head)) {
     return { kind: 'stop' };
   }
   if (STATUS_TOKENS.has(head)) {
     return { kind: 'status' };
   }
-  // info 首词元为数字/符号开头才尝试按上限解析；其余词元直接并入提示词
-  if (!/^[+-]?\d/.test(tokens[0])) {
-    return { kind: 'start', prompt: tokens.join(' '), limit: undefined };
+  // info 条件关键词可在首位（无上限声明）或紧跟上限之后
+  if (CONDITION_KEYWORDS.has(head)) {
+    return takeConditionAndPrompt(trimmed, undefined);
   }
-  const limitResult = takeLoopLimit(tokens);
+  if (!/^[+-]?\d/.test(headSplit.first)) {
+    // info 纯散文保持启动循环的原行为
+    return { kind: 'start', prompt: trimmed, limit: undefined };
+  }
+  const limitResult = takeLoopLimitText(trimmed);
   if ('error' in limitResult) {
     return { kind: 'error', message: limitResult.error };
   }
-  const rest = limitResult.rest.join(' ').trim();
-  return { kind: 'start', ...(rest ? { prompt: rest } : {}), limit: limitResult.limit };
+  const afterLimit = splitFirstWord(limitResult.rest);
+  if (CONDITION_KEYWORDS.has(afterLimit.first.toLowerCase())) {
+    return takeConditionAndPrompt(limitResult.rest, limitResult.limit);
+  }
+  const prompt = limitResult.rest.trim();
+  return { kind: 'start', ...(prompt ? { prompt } : {}), limit: limitResult.limit };
+}
+
+/** 拆出首个空白分隔词与剩余原文（无词返回空串） */
+function splitFirstWord(text: string): { first: string; rest: string } {
+  const start = /\S/.exec(text);
+  if (!start) {
+    return { first: '', rest: '' };
+  }
+  const tail = /\s/.exec(text.slice(start.index));
+  const end = tail ? start.index + tail.index : text.length;
+  return { first: text.slice(start.index, end), rest: text.slice(end).replace(/^\s+/, '') };
+}
+
+/** 解析条件关键词之后的部分：条件命令（单一 shell 词）+ 可选循环体提示词 */
+function takeConditionAndPrompt(text: string, limit?: LoopLimitConfig): ParsedLoopCommandArgs {
+  const headSplit = splitFirstWord(text);
+  const word = readConditionCommandWord(headSplit.rest);
+  if ('error' in word) {
+    return { kind: 'error', message: `${word.error}${LOOP_USAGE}` };
+  }
+  const condition: LoopConditionConfig = {
+    mode: headSplit.first.toLowerCase() === 'until' ? 'until' : 'while',
+    command: word.value.trim(),
+  };
+  const prompt = word.rest.trim();
+  return {
+    kind: 'start',
+    ...(prompt ? { prompt } : {}),
+    ...(limit ? { limit } : {}),
+    condition,
+  };
+}
+
+/**
+ * 读取条件命令词：引号包裹整体取用（可含空格），否则取首个空白前词段
+ * 引号未闭合或缺词返回错误
+ */
+function readConditionCommandWord(
+  text: string,
+): { value: string; rest: string } | { error: string } {
+  const quoted = /^'([^']*)'\s*|^"([^"]*)"\s*/.exec(text);
+  if (quoted) {
+    return { value: quoted[1] ?? quoted[2] ?? '', rest: text.slice(quoted[0].length) };
+  }
+  if (text.startsWith("'") || text.startsWith('"')) {
+    return { error: '条件命令引号未闭合（需成对单/双引号包裹）。' };
+  }
+  const bare = /^\S+/.exec(text);
+  if (!bare) {
+    return { error: '缺少条件命令：while/until 后需跟随一条 shell 命令（含空格时用引号包裹）。' };
+  }
+  return { value: bare[0], rest: text.slice(bare[0].length) };
 }
 
 /** 拆分上限词元的结论 */
 type TakeLimitResult =
-  | { limit?: LoopLimitConfig; rest: string[] }
+  | { limit?: LoopLimitConfig; rest: string }
   | { error: string };
 
 /**
- * 从词元序列拆出可选的前导上限（轮数或时长）
+ * 从原文拆出可选的前导上限（轮数或时长），返回剩余原文
  *
- * @param tokens 非空词元序列（首词元为数字/符号开头）
- * @returns 上限与剩余词元；错误时返回 error 字段
+ * @param text 非空原文（首词为数字/符号开头）
+ * @returns 上限与剩余原文；错误时返回 error 字段
  */
-function takeLoopLimit(tokens: string[]): TakeLimitResult {
-  const head = tokens[0].toLowerCase();
-  if (/^\d+$/.test(head)) {
+function takeLoopLimitText(text: string): TakeLimitResult {
+  const { first, rest } = splitFirstWord(text);
+  if (/^\d+$/.test(first)) {
     // info 纯整数：后随时间单位词元时按时长解析，否则按轮数解析
-    const unit = tokens[1]?.toLowerCase();
-    if (unit && TIME_UNITS_MS[unit] !== undefined) {
-      return makeDuration(head, unit, tokens.slice(2));
+    const unitSplit = splitFirstWord(rest);
+    if (TIME_UNITS_MS[unitSplit.first.toLowerCase()] !== undefined) {
+      return makeDuration(first, unitSplit.first.toLowerCase(), unitSplit.rest);
     }
-    return makeIterations(head, tokens.slice(1));
+    return makeIterations(first, rest);
   }
   // info 紧凑/复合时长：10m、1h30m
-  if (/^(?:\d+[a-z]+)+$/.test(head)) {
-    return makeCompoundDuration(head, tokens.slice(1));
+  if (/^(?:\d+[a-z]+)+$/.test(first.toLowerCase())) {
+    return makeCompoundDuration(first.toLowerCase(), rest);
   }
-  return { error: `无法识别的循环上限「${tokens[0]}」。${LOOP_USAGE}` };
+  return { error: `无法识别的循环上限「${first}」。${LOOP_USAGE}` };
 }
 
 /** 构造轮数上限（非法值返回错误） */
-function makeIterations(amountText: string, rest: string[]): TakeLimitResult {
+function makeIterations(amountText: string, rest: string): TakeLimitResult {
   const amount = Number(amountText);
   if (!Number.isSafeInteger(amount) || amount <= 0) {
     return { error: `循环轮数必须为正整数。${LOOP_USAGE}` };
@@ -128,7 +212,7 @@ function makeIterations(amountText: string, rest: string[]): TakeLimitResult {
 }
 
 /** 构造时长上限（非法值返回错误） */
-function makeDuration(amountText: string, unit: string, rest: string[]): TakeLimitResult {
+function makeDuration(amountText: string, unit: string, rest: string): TakeLimitResult {
   const amount = Number(amountText);
   if (!Number.isSafeInteger(amount) || amount <= 0) {
     return { error: `循环时长必须为正数。${LOOP_USAGE}` };
@@ -141,7 +225,7 @@ function makeDuration(amountText: string, unit: string, rest: string[]): TakeLim
 }
 
 /** 构造复合时长上限（1h30m 等，非法单位返回错误） */
-function makeCompoundDuration(token: string, rest: string[]): TakeLimitResult {
+function makeCompoundDuration(token: string, rest: string): TakeLimitResult {
   const segments = token.match(/\d+[a-z]+/g) ?? [];
   let totalMs = 0;
   for (const segment of segments) {

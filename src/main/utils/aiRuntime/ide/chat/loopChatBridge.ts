@@ -1,28 +1,14 @@
 /**
  * loopChatBridge — /loop 斜杠命令与轮末驱动接线
- *
- * 口径：
- * - 命令侧：/loop [轮数|时长] <提示词> 启动并立即派发首轮；无参进入 armed 待首个循环体；
- *   stop/status 回显；错误参数回显用法。命令不进 LLM 流，结果经结果回调落会话流。
- * - 轮末侧：线程轮次 completed 结算时推进状态机：continue 则延迟一拍后重派循环体，
- *   stop 则回显停止文案并推事件；失败/中止轮直接停轮。
- * - 派发遇 chat-in-flight 属轮末收敛瞬态，短重试至通道开放；持续失败达上限停轮兜底。
- * - 循环体提示词在续轮以普通用户消息形态派发（走既有落库+轮次管线，与用户手动发送同构）。
+ * 口径：/loop [轮数|时长] [while|until <条件命令>] <提示词> 启动并立即派发首轮；无参进入 armed
+ * 待首个循环体；stop/status 回显；错误参数回显用法；命令不进 LLM 流。轮末 completed 结算推进状态机，
+ * 条件模式先经条件评估三态判定再续轮（不达/损坏即停轮）；失败/中止轮直接停轮；派发遇 chat-in-flight
+ * 短重试，持续失败达上限停轮兜底。循环体在续轮以普通用户消息形态派发（与手动发送同构）。
  */
 
-import {
-  parseLoopCommandArgs,
-  type LoopLimitConfig,
-} from './loopCommandCore';
-import {
-  LOOP_INTER_TURN_DELAY_MS,
-  createLoopStateMachine,
-  describeLoopStopReason,
-  type LoopRunState,
-} from './loopCommandRuntime';
-
-/** 轮间延迟常量转发（接线方与测试统一从此处取用） */
-export { LOOP_INTER_TURN_DELAY_MS };
+import { parseLoopCommandText, type LoopConditionConfig, type LoopLimitConfig } from './loopCommandCore';
+import { LOOP_DEFAULT_MAX_ROUNDS, LOOP_INTER_TURN_DELAY_MS, createLoopStateMachine, describeLoopStopReason, type LoopRunState } from './loopCommandRuntime';
+import { describeLoopCondition, settleConditionRound, type LoopConditionVerdict } from './loopConditionRunner';
 
 /** 派发重试上限（通道持续不可用时的停轮兜底） */
 const LOOP_DISPATCH_RETRY_MAX = 10;
@@ -38,7 +24,7 @@ export function loopMachine(): ReturnType<typeof createLoopStateMachine> {
   return loopMachineSingleton;
 }
 
-/** 桥接依赖（注入式：线程存在性/派发/落结果/推事件，单测替换 fake） */
+/** 桥接依赖（注入式：线程存在性/派发/落结果/推事件/条件评估，单测替换 fake） */
 export interface LoopChatBridgeDeps {
   /** 线程是否存在 */
   threadExists: (threadId: string) => boolean;
@@ -48,6 +34,8 @@ export interface LoopChatBridgeDeps {
   appendResult: (threadId: string, resultText: string) => void;
   /** 结构化事件推送（loop_state 聚合事件；与渲染层事件联合类型同形） */
   pushEvent: (payload: Record<string, unknown>) => void;
+  /** 条件评估注入（缺省走受控执行器；单测替换 fake runner） */
+  evaluateCondition?: (condition: LoopConditionConfig) => Promise<LoopConditionVerdict>;
 }
 
 /** 处理结论（chatRpc 命令拦截位返回值；索引签名兼容 RPC 响应体） */
@@ -65,8 +53,8 @@ function clearDispatchRetry(threadId: string): void {
   const timer = dispatchRetryTimers.get(threadId);
   if (timer) {
     clearTimeout(timer);
-    dispatchRetryTimers.delete(threadId);
   }
+  dispatchRetryTimers.delete(threadId);
 }
 
 /** 上限声明文本（状态/启动回显用） */
@@ -76,23 +64,19 @@ function limitLabel(limit?: LoopLimitConfig): string {
   }
   return limit.kind === 'iterations' ? `${limit.iterations} 轮` : `${Math.round(limit.durationMs / 60_000)} 分钟`;
 }
-
-/** 生成循环运行态摘要文本（/loop status 回显） */
+/** 生成循环运行态摘要文本（/loop status 回显；条件模式附加条件行） */
 export function describeLoopStatus(threadId: string): string {
   const state: LoopRunState | null = loopMachineSingleton.getState(threadId);
   if (!state) {
     return '当前没有运行中的循环。';
   }
   const phase = state.status === 'armed' ? '待循环体' : `循环体：${state.prompt ?? ''}`;
-  return `循环运行中（已完成 ${state.completedRounds} 轮 / 上限 ${limitLabel(state.limit ? (state.limit.kind === 'iterations' ? { kind: 'iterations', iterations: state.limit.maxRounds } : { kind: 'duration', durationMs: state.limit.totalDurationMs }) : undefined)}）\n${phase}`;
+  const conditionLine = state.condition ? `\n条件：${describeLoopCondition(state.condition)}` : '';
+  return `循环运行中（已完成 ${state.completedRounds} 轮 / 上限 ${limitLabel(state.limit ? (state.limit.kind === 'iterations' ? { kind: 'iterations', iterations: state.limit.maxRounds } : { kind: 'duration', durationMs: state.limit.totalDurationMs }) : undefined)}）${conditionLine}\n${phase}`;
 }
 
 /** 停止循环并落停止文案（/loop stop 与异常停轮共用） */
-function stopLoopWithMessage(
-  deps: LoopChatBridgeDeps,
-  threadId: string,
-  message: string,
-): void {
+function stopLoopWithMessage(deps: LoopChatBridgeDeps, threadId: string, message: string): void {
   clearDispatchRetry(threadId);
   const stopped = loopMachineSingleton.stop(threadId);
   deps.appendResult(threadId, message);
@@ -100,20 +84,9 @@ function stopLoopWithMessage(
   deps.pushEvent({ type: 'loop_state', threadId, ...(stopped ? { round: stopped.completedRounds } : {}) });
 }
 
-/**
- * /loop 命令处理入口（chatRpc startChatSend 拦截位调用）
- *
- * @param deps 桥接依赖
- * @param threadId 线程 id
- * @param args 斜杠命令参数词元
- * @returns 处理结论（受理成功由异步派发与落结果收尾）
- */
-export function handleLoopCommand(
-  deps: LoopChatBridgeDeps,
-  threadId: string,
-  args: string[],
-): LoopCommandResult {
-  const parsed = parseLoopCommandArgs(args);
+/** /loop 命令处理入口（chatRpc startChatSend 拦截位调用）；argsText 为 /loop 后参数原文（条件命令含空格时保留引号原样） */
+export function handleLoopCommand(deps: LoopChatBridgeDeps, threadId: string, argsText: string): LoopCommandResult {
+  const parsed = parseLoopCommandText(argsText);
   if (parsed.kind === 'error') {
     deps.appendResult(threadId, `${parsed.message}\n提示：循环体将重复发送，请给出可重复执行的提示词。`);
     return { ok: false, error: 'loop-args-invalid' };
@@ -138,11 +111,18 @@ export function handleLoopCommand(
   if (!deps.threadExists(threadId)) {
     return { ok: false, error: 'thread-not-found' };
   }
-  if (parsed.kind === 'start' && parsed.prompt) {
-    // 有循环体：启动并立即派发首轮
-    const started = loopMachineSingleton.start(threadId, parsed.limit ?? { kind: 'iterations', iterations: Number.MAX_SAFE_INTEGER }, Date.now());
+  // info 上限声明：显式声明优先；条件模式缺省套保守轮数闸（与热时长闸构成双闸），固定模式维持既有口径
+  const limitConfig: LoopLimitConfig = parsed.limit ?? (parsed.condition
+    ? { kind: 'iterations', iterations: LOOP_DEFAULT_MAX_ROUNDS }
+    : { kind: 'iterations', iterations: Number.MAX_SAFE_INTEGER });
+  const started = loopMachineSingleton.start(threadId, limitConfig, Date.now(), parsed.condition);
+  if (!started) {
+    return { ok: false, error: 'loop-start-failed' };
+  }
+  if (parsed.prompt) {
+    // 有循环体：锁定循环体并立即派发首轮
     const submitted = loopMachineSingleton.onIdleSubmit(threadId, parsed.prompt);
-    if (!started || !submitted) {
+    if (!submitted) {
       return { ok: false, error: 'loop-start-failed' };
     }
     // info 启动推送 loop_state 聚合事件（running + 已完成轮数与轮数上限；渲染层状态行数据源）
@@ -155,7 +135,9 @@ export function handleLoopCommand(
     });
     deps.appendResult(
       threadId,
-      `循环已启动（上限 ${limitLabel(parsed.limit)}）。循环体每轮自动重发；执行 /loop stop 可停止。`,
+      parsed.condition
+        ? `循环已启动（条件模式：${describeLoopCondition(parsed.condition)}；上限 ${limitLabel(limitConfig)}）。每轮结束后校验条件，条件不达或损坏即自动停止；执行 /loop stop 可停止。`
+        : `循环已启动（上限 ${limitLabel(parsed.limit)}）。循环体每轮自动重发；执行 /loop stop 可停止。`,
     );
     const dispatch = deps.startTurn(threadId, parsed.prompt);
     if (!dispatch.ok) {
@@ -166,21 +148,17 @@ export function handleLoopCommand(
     return { ok: true };
   }
   // 无循环体：进入 armed，等待用户下一条空闲提交成为循环体
-  const started = loopMachineSingleton.start(threadId, parsed.limit ?? { kind: 'iterations', iterations: Number.MAX_SAFE_INTEGER }, Date.now());
-  if (!started) {
-    return { ok: false, error: 'loop-start-failed' };
-  }
-  deps.appendResult(threadId, '循环已就绪。请发送循环体提示词，下一条消息将作为每轮重复发送的循环体；执行 /loop stop 可停止。');
+  deps.appendResult(
+    threadId,
+    parsed.condition
+      ? `循环已就绪（条件模式：${describeLoopCondition(parsed.condition)}）。请发送循环体提示词，下一条消息将作为每轮重复发送的循环体；执行 /loop stop 可停止。`
+      : '循环已就绪。请发送循环体提示词，下一条消息将作为每轮重复发送的循环体；执行 /loop stop 可停止。',
+  );
   return { ok: true };
 }
 
 /** 轮末结算续跑派发（带 chat-in-flight 短重试；失败达上限停轮兜底） */
-function dispatchNextRound(
-  deps: LoopChatBridgeDeps,
-  threadId: string,
-  prompt: string,
-  attempt: number,
-): void {
+function dispatchNextRound(deps: LoopChatBridgeDeps, threadId: string, prompt: string, attempt: number): void {
   const state = loopMachineSingleton.getState(threadId);
   if (!state || state.status !== 'running' || !state.prompt) {
     return;
@@ -202,20 +180,24 @@ function dispatchNextRound(
   stopLoopWithMessage(deps, threadId, `派发下一轮失败（${dispatch.error ?? '未知原因'}），已停止循环。`);
 }
 
-/**
- * 轮末结算推进（onSettled completed 分支调用；仅循环轮应触发）
- *
- * @param deps 桥接依赖
- * @param threadId 线程 id
- * @param outcome 本轮终态
- * @param nowMs 当前时刻
- */
-export function settleLoopTurn(
-  deps: LoopChatBridgeDeps,
-  threadId: string,
-  outcome: 'completed' | 'failed' | 'aborted',
-  nowMs: number,
-): void {
+/** 续轮调度（推送 running 态事件后延迟一拍重派循环体，给用户留插话/中止窗口） */
+function scheduleNextRound(deps: LoopChatBridgeDeps, threadId: string, prompt: string, round: number, maxRounds?: number): void {
+  deps.pushEvent({
+    type: 'loop_state',
+    threadId,
+    status: 'running',
+    round,
+    ...(maxRounds !== undefined ? { maxRounds } : {}),
+  });
+  const timer = setTimeout(() => {
+    dispatchRetryTimers.delete(threadId);
+    dispatchNextRound(deps, threadId, prompt, 0);
+  }, LOOP_INTER_TURN_DELAY_MS);
+  dispatchRetryTimers.set(threadId, timer);
+}
+
+/** 轮末结算推进（onSettled completed 分支调用；仅循环轮应触发）。失败/中止轮终态停轮；continue 按条件模式与否分流 */
+export function settleLoopTurn(deps: LoopChatBridgeDeps, threadId: string, outcome: 'completed' | 'failed' | 'aborted', nowMs: number): void {
   const current = loopMachineSingleton.getState(threadId);
   // 未启动循环的线程零扰动；armed 态无循环体不参与轮末驱动
   if (!current || current.status !== 'running' || !current.prompt) {
@@ -231,24 +213,37 @@ export function settleLoopTurn(
     );
     return;
   }
-  // info continue：轮间延迟后重派循环体（给用户留插话/中止窗口）
-  // info 续轮推送 loop_state 聚合事件（running + 已完成轮数与轮数上限）
-  deps.pushEvent({
-    type: 'loop_state',
+  // info continue：条件模式先轮末评估条件命令（三态判定），非条件模式直接续轮
+  if (current.condition) {
+    const condition = current.condition;
+    void settleConditionRound(condition, {
+      evaluate: deps.evaluateCondition,
+      isCurrent: () => {
+        const state = loopMachineSingleton.getState(threadId);
+        // info 评估期间 stop/换循环（状态失效或不匹配）则放弃本次评估结论
+        return (
+          !!state &&
+          state.status === 'running' &&
+          state.prompt === prompt &&
+          state.condition?.mode === condition.mode &&
+          state.condition?.command === condition.command
+        );
+      },
+      stopWithMessage: (message) => stopLoopWithMessage(deps, threadId, message),
+      dispatchNextRound: () => {
+        const state = loopMachineSingleton.getState(threadId);
+        if (state) {
+          scheduleNextRound(deps, threadId, prompt, state.completedRounds, state.limit?.maxRounds);
+        }
+      },
+    });
+    return;
+  }
+  scheduleNextRound(
+    deps,
     threadId,
-    status: 'running',
-    round: settled.state?.completedRounds ?? 0,
-    ...(settled.state?.limit ? { maxRounds: settled.state.limit.maxRounds } : {}),
-  });
-  const timer = setTimeout(() => {
-    dispatchRetryTimers.delete(threadId);
-    dispatchNextRound(deps, threadId, prompt, 0);
-  }, LOOP_INTER_TURN_DELAY_MS);
-  dispatchRetryTimers.set(threadId, timer);
-}
-
-/** 查询线程是否处于循环运行中（armed 不算运行，无轮末驱动） */
-export function isLoopRunning(threadId: string): boolean {
-  const state = loopMachineSingleton.getState(threadId);
-  return !!state && state.status === 'running' && !!state.prompt;
+    prompt,
+    settled.state?.completedRounds ?? 0,
+    settled.state?.limit?.maxRounds,
+  );
 }

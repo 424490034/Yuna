@@ -4802,7 +4802,8 @@ function interceptLoopCommand(
       pushEvent: (payload) => pushIdeChatEvent(yunaWinId, payload),
     },
     threadId,
-    text.replace(/^\/loop\b/i, '').trim().split(/\s+/).filter(Boolean),
+    // info 条件命令可含空格（引号包裹），参数按原文口径传给桥接层解析
+    text.replace(/^\/loop\b/i, '').trim(),
   );
 }
 

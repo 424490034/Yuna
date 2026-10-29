@@ -9,7 +9,7 @@
  * - 本模块为纯逻辑（轮间定时由调用方按 interTurnDelayMs 与派发回调实现），不触 I/O。
  */
 
-import type { LoopLimitConfig } from './loopCommandCore';
+import type { LoopConditionConfig, LoopLimitConfig } from './loopCommandCore';
 
 /** 缺省最大轮数（未显式给轮数时的保守兜底） */
 export const LOOP_DEFAULT_MAX_ROUNDS = 25;
@@ -151,6 +151,8 @@ export interface LoopRunState {
   prompt?: string;
   /** 上限运行态 */
   limit?: LoopLimitRuntime;
+  /** 条件循环声明（条件模式时存在；轮末据此评估续轮/停止） */
+  condition?: LoopConditionConfig;
   /** 已完成轮数 */
   completedRounds: number;
 }
@@ -169,8 +171,8 @@ export interface LoopSettleResult {
  * @returns 状态机实例（start / stop / onTurnSettled / onIdleSubmit / getState）
  */
 export function createLoopStateMachine(): {
-  /** 启动循环（armed，等待首个循环体） */
-  start: (threadId: string, limitConfig: LoopLimitConfig, nowMs: number) => LoopRunState | null;
+  /** 启动循环（armed，等待首个循环体；条件模式附带条件声明） */
+  start: (threadId: string, limitConfig: LoopLimitConfig, nowMs: number, condition?: LoopConditionConfig) => LoopRunState | null;
   /** 停止循环并返回停止前快照（无循环返回 null） */
   stop: (threadId: string) => LoopRunState | null;
   /** 轮次结算推进（判定续跑或停轮；仅循环轮应调用） */
@@ -189,12 +191,13 @@ export function createLoopStateMachine(): {
   };
 
   return {
-    start: (threadId, limitConfig, nowMs) =>
+    start: (threadId, limitConfig, nowMs, condition) =>
       put({
         threadId,
         status: 'armed',
         prompt: undefined,
         limit: createLoopLimitRuntime(limitConfig, nowMs),
+        ...(condition ? { condition } : {}),
         completedRounds: 0,
       }),
     stop: (threadId) => {

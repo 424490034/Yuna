@@ -45,8 +45,8 @@ describe('prepareAgentUserTurn 规则 @ 引用内联展开', () => {
     expect(prep.rulesSystemBlock).toContain('共享内容');
   });
 
-  it('缺失引用文件降级为占位说明', () => {
-    const rules: AgentPrepRule[] = [{ relPath: 'AGENTS.md', content: '@missing.md' }];
+  it('缺失引用文件保留原 @path token 不替换', () => {
+    const rules: AgentPrepRule[] = [{ relPath: 'AGENTS.md', content: '前 @missing.md 后' }];
     const prep = prepareAgentUserTurn({
       userText: '普通消息',
       commands: [],
@@ -55,7 +55,8 @@ describe('prepareAgentUserTurn 规则 @ 引用内联展开', () => {
       workspaceRoot: 'D:/w',
       ruleImportReader: mapReader({}),
     });
-    expect(prep.rulesSystemBlock).toContain('未展开');
+    expect(prep.rulesSystemBlock).toContain('前 @missing.md 后');
+    expect(prep.rulesSystemBlock).not.toContain('未展开');
   });
 
   it('环路截断告警并入规则降级文案', () => {

@@ -100,12 +100,11 @@ describe('expandAtImports 展开执行', () => {
     expect(result.content).toBe('B-BODY\nC-CONTENT');
   });
 
-  it('缺失文件降级为占位说明（含原路径）', () => {
+  it('缺失文件保留原 @path token 不替换', () => {
     const { read } = recordingReader({});
     const result = expandAtImports('前 @missing.md 后', 'D:/w', read);
-    expect(result.content).toContain('@missing.md');
-    expect(result.content).toContain('未展开');
-    expect(result.content).not.toBe('前 @missing.md 后');
+    expect(result.content).toBe('前 @missing.md 后');
+    expect(result.warnings).toEqual([]);
   });
 
   it('环路 A→B→A 截断并告警', () => {
