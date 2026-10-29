@@ -51,6 +51,13 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
     default: { enabled: false, ttlHours: 168 },
     description: 'blob 外置开关与引用保留窗口',
   },
+  // info 按模型压缩触发阈值覆盖（缺省关闭；关闭时窗口档位表行为零漂移；渲染层设置 UI 挂起，设置文件手改可配）
+  {
+    id: 'agent.compactionModelThresholds',
+    type: 'record',
+    default: { enabled: false, entries: [] },
+    description: '按模型压缩触发阈值覆盖（match 支持 id/provider/id 精确与 * 前缀）',
+  },
   // info 稳定知识块（缺省关闭；关闭时播种/冻结/巩固桥接全链路空操作）
   {
     id: 'agent.stableKnowledge',

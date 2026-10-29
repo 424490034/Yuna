@@ -3563,6 +3563,18 @@ function resolveStableKnowledgeSetting(): boolean {
 }
 
 /**
+ * 读取按模型压缩阈值覆盖设置（设置域 `agent.compactionModelThresholds`）
+ *
+ * 口径：enabled 缺省关闭（未配置走窗口档位表，行为 bit-identical）；
+ * 原始值直传核心解析与匹配（modelCompactionThresholdCore），本层不做形状加工。
+ *
+ * @returns 设置域原始值（未配置返回 undefined）
+ */
+function resolveCompactionModelThresholdsRaw(): unknown {
+  return readAgentSettingsSnapshot().compactionModelThresholds;
+}
+
+/**
  * 读取 IDE 设置**根**快照（含 `memory.backend` / `irc` 等根级键）。
  * 与 `readAgentSettingsSnapshot`（仅 agent 子域）区分：记忆/IRC 等根级设置必须走本函数，否则恒回落默认。
  */
@@ -15615,8 +15627,16 @@ export async function runIdeChatTurn(
             : stepMessages;
         // info 轮内裁剪（每 step 请求前）：先判定触发档位，
         // info mid-turn/idle 命中时放开热前缀改写并收紧工具结果预算（接受一次缓存重算，换上下文快速回落）
-        // info 触发上限按模型窗口档位解析（modelCompactionThresholdCore）：短窗档阈值不高于长窗
-        const stepTokenLimit = resolveModelCompactionThreshold(contextWindowTokens, maxOutputTokens).thresholdTokens;
+        // info 触发上限按模型窗口档位解析（modelCompactionThresholdCore）：短窗档阈值不高于长窗；
+        // info 可配覆盖（agent.compactionModelThresholds）命中当前模型时优先，缺省关闭走档位表零漂移
+        const stepTokenLimit = resolveModelCompactionThreshold(
+          contextWindowTokens,
+          maxOutputTokens,
+          {
+            config: resolveCompactionModelThresholdsRaw(),
+            model: { provider: resolution.config.vendorId, id: resolution.config.modelId },
+          },
+        ).thresholdTokens;
         const stepToolResultBudget = computeHistoryToolResultBudgetTokens(
           contextWindowTokens,
           maxOutputTokens,

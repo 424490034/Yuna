@@ -67,4 +67,13 @@ describe('defaultSettingsCatalogCore', () => {
     expect(lookupSetting('agent.restrictedFolders')?.type).toBe('array');
     expect(lookupSetting('agent.restrictedFolders')?.default).toEqual([]);
   });
+
+  it('按模型压缩阈值分区默认关闭（缺省走窗口档位表，行为零漂移）', () => {
+    registerCoreSettings();
+    expect(lookupSetting('agent.compactionModelThresholds')?.type).toBe('record');
+    expect(lookupSetting('agent.compactionModelThresholds')?.default).toEqual({
+      enabled: false,
+      entries: [],
+    });
+  });
 });
