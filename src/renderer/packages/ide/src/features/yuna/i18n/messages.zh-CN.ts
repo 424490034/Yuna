@@ -1474,6 +1474,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.builtinTools.edit': '编辑',
   'settings.builtinTools.saving': '保存中…',
   'settings.builtinTools.saveFailed': '保存失败，请稍后重试',
+  'settings.builtinTools.enableFailed': '启用失败，请稍后重试',
+  'settings.builtinTools.disableFailed': '停用失败，请稍后重试',
   'settings.builtinTools.enableOnDemand': '启用此工具',
   'settings.builtinTools.webSearchCard': '网页搜索源',
   'settings.builtinTools.webSearchCardDesc': '配置各网页搜索提供商的 API Key（含 DeepSeek 搜索）',

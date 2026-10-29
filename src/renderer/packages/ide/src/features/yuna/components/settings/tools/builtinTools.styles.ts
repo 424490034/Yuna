@@ -136,6 +136,17 @@ export const StatusBadge = styled.span<{ $on: boolean }>`
   background: ${(props) => (props.$on ? codeCliTheme.successSoft : codeCliTheme.tintSoft)};
 `;
 
+// info 卡片内联错误提示（后端引导文案）
+export const InlineError = styled.p`
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: ${FontSize.XSmall};
+  color: ${codeCliTheme.danger};
+  background: ${codeCliTheme.dangerSoft};
+  word-break: break-all;
+`;
+
 // info 加载/空态占位
 export const EmptyHint = styled.p`
   margin: 0;

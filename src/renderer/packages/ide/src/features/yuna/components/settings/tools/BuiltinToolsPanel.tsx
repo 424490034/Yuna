@@ -46,7 +46,13 @@ export function BuiltinToolsPanel() {
   // info 网页搜索配置保存
   const [, saveWebSearch] = useWebSearchConfigSave();
   // info GitHub CLI 真实运行态与启停
-  const { githubEnabled, githubToggling, toggleGithub } = useBuiltinToolEnable(t);
+  const {
+    githubEnabled,
+    githubToggling,
+    githubError,
+    toggleGithub,
+    clearGithubError,
+  } = useBuiltinToolEnable(t);
 
   // info 内置设置数据
   const settings = settingsRes.data?.data;
@@ -59,10 +65,14 @@ export function BuiltinToolsPanel() {
     [webSearch],
   );
 
-  // info 卡片头点击展开/收起
-  const handleToggle = useCallback((cardId: string) => {
-    setExpandedId((prev) => (prev === cardId ? null : cardId));
-  }, []);
+  // info 卡片头点击展开/收起（切换卡片时清除内联错误）
+  const handleToggle = useCallback(
+    (cardId: string) => {
+      clearGithubError();
+      setExpandedId((prev) => (prev === cardId ? null : cardId));
+    },
+    [clearGithubError],
+  );
 
   // info 根容器回调 ref：抽屉上溯到设置浮层根，避免内容区祖先 transform 限制 fixed 层级
   const attachRoot = useCallback((node: HTMLDivElement | null) => {
@@ -197,6 +207,7 @@ export function BuiltinToolsPanel() {
             onEditBuiltin={openBuiltinEdit}
             githubEnabled={githubEnabled}
             githubToggling={githubToggling}
+            githubError={githubError}
             onToggleGithub={toggleGithub}
           />
         )}

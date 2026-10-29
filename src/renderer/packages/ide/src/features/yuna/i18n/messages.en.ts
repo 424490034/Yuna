@@ -1506,6 +1506,8 @@ export const messagesEn: Record<string, string> = {
   'settings.builtinTools.edit': 'Edit',
   'settings.builtinTools.saving': 'Saving…',
   'settings.builtinTools.saveFailed': 'Save failed. Please try again later.',
+  'settings.builtinTools.enableFailed': 'Failed to enable. Please try again later.',
+  'settings.builtinTools.disableFailed': 'Failed to disable. Please try again later.',
   'settings.builtinTools.enableOnDemand': 'Enable this tool',
   'settings.builtinTools.webSearchCard': 'Web Search Providers',
   'settings.builtinTools.webSearchCardDesc': 'Configure API keys for web search providers (including DeepSeek search)',

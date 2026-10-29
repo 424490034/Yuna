@@ -18,6 +18,7 @@ import {
   FieldLabel,
   FieldValue,
   StatusBadge,
+  InlineError,
 } from './builtinTools.styles';
 
 // info 卡片列表入参（聚合面板状态与回调）
@@ -46,6 +47,8 @@ export interface BuiltinToolsCardListProps {
   githubEnabled: boolean;
   // info GitHub CLI 启停请求进行中
   githubToggling: boolean;
+  // info GitHub CLI 最近一次启停失败的后端引导文案
+  githubError: string | null;
   // info 切换 GitHub CLI 启用状态
   onToggleGithub: (enabled: boolean) => void;
 }
@@ -145,16 +148,23 @@ export function BuiltinToolsCardList(props: BuiltinToolsCardListProps) {
                 )}
                 {/* info 按需内置 server 启用开关（真实调用启停接口） */}
                 {card.enableSwitch && (
-                  <BodyActions>
-                    <FieldLabel>{t('settings.builtinTools.enableOnDemand')}</FieldLabel>
-                    <Switch
-                      size="small"
-                      checked={props.githubEnabled}
-                      loading={props.githubToggling}
-                      aria-label="toggle-github-enabled"
-                      onChange={props.onToggleGithub}
-                    />
-                  </BodyActions>
+                  <>
+                    {/* info 启停失败的内联引导（后端文案） */}
+                    {props.githubError && (
+                      <InlineError role="alert">{props.githubError}</InlineError>
+                    )}
+                    <BodyActions>
+                      <FieldLabel>{t('settings.builtinTools.enableOnDemand')}</FieldLabel>
+                      <Switch
+                        size="small"
+                        checked={props.githubEnabled}
+                        loading={props.githubToggling}
+                        disabled={props.githubToggling}
+                        aria-label="toggle-github-enabled"
+                        onChange={props.onToggleGithub}
+                      />
+                    </BodyActions>
+                  </>
                 )}
                 {/* info 有配置项才显示编辑入口 */}
                 {card.configFields.length > 0 && (
