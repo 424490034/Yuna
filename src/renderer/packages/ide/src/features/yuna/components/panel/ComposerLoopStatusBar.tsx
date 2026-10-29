@@ -101,11 +101,12 @@ export function ComposerLoopStatusBar({ loop, onStop, stopping = false }: Props)
 			<StopButton
 				type="button"
 				data-role="loop-status-stop"
-				title={t('agent.loopStatus.stopHint')}
+				title={stopping ? t('app.stopPending') : t('agent.loopStatus.stopHint')}
+				aria-label={stopping ? t('app.stopPending') : t('agent.loopStatus.stopHint')}
 				disabled={stopping}
 				onClick={handleStop}
 			>
-				{t('agent.loopStatus.stop')}
+				{stopping ? t('app.stopPending') : t('agent.loopStatus.stop')}
 			</StopButton>
 		</Bar>
 	);

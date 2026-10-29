@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { defaultT, useI18nOptional } from '../i18n';
 import {
 	buildStaticAtMenuItems,
 	buildModelAtMenuItems,
@@ -92,6 +93,9 @@ export function useComposerAtMention(
 	const [atCaretRect, setAtCaretRect] = useState<CaretRectSnapshot | null>(null);
 	/** 上一次 sync 时的 @ 查询词；用于避免 keyup→sync 时误把方向键选中的项重置回第一项 */
 	const lastSyncedAtQueryRef = useRef<string | null>(null);
+	// info i18n：Provider 缺席（测试/早期挂载）时回退中文快照，键驱动三处知识库文案
+	const { t: tOptional } = useI18nOptional() ?? { t: defaultT };
+	const t = tOptional;
 
 	// ── 知识库子视图（@ 菜单三级导航：库列表 → 文档列表）──────────────────
 	const [atKnowledgeView, setAtKnowledgeView] = useState<AtKnowledgeView | null>(null);
@@ -288,7 +292,7 @@ export function useComposerAtMention(
 		}
 		if (atKnowledgeView?.kind === 'items') {
 			return [
-				{ id: 'kb-back', label: '← 返回知识库列表', insertText: '@知识库', icon: 'book' as const },
+				{ id: 'kb-back', label: t('composer.atMenu.knowledgeBaseBack'), insertText: '@知识库', icon: 'book' as const },
 				...kbItems,
 			];
 		}
@@ -315,7 +319,7 @@ export function useComposerAtMention(
 			return [...files, ...filteredModel, ...filteredStatic];
 		}
 		return [...fileItems, ...filteredModel, ...filteredStatic];
-	}, [atKnowledgeView, kbItems, atQuery, fileItems, filteredStatic, filteredModel, opts.layoutMode, opts.editorPreviewFile, opts.gitChangedPaths]);
+	}, [atKnowledgeView, kbItems, atQuery, fileItems, filteredStatic, filteredModel, opts.layoutMode, opts.editorPreviewFile, opts.gitChangedPaths, t]);
 
 	const filteredRef = useRef(filtered);
 	const highlightRef = useRef(atHighlight);
@@ -692,8 +696,8 @@ export function useComposerAtMention(
 		atMenuFileSearchLoading: atFileSearchLoading || kbLoading,
 		atMenuBreadcrumb: atKnowledgeView
 			? atKnowledgeView.kind === 'bases'
-				? '知识库'
-				: `${atKnowledgeView.baseName} · 文档`
+				? t('composer.atMenu.knowledgeBaseTitle')
+				: t('composer.atMenu.knowledgeBaseDoc', { name: atKnowledgeView.baseName })
 			: null,
 		atCaretRect,
 		syncAtFromRich,

@@ -82,6 +82,19 @@ it('停止进行中按钮禁用', () => {
 	expect(stopBtn?.disabled).toBe(true);
 });
 
+/** 停止请求进行中：文案切换为「停止中…」并同步 aria/title（loading 文案反馈） */
+it('停止进行中文案切换为停止中', () => {
+	const { container } = render(
+		<I18nProvider>
+			<ComposerLoopStatusBar {...makeProps({ stopping: true })} />
+		</I18nProvider>,
+	);
+	const stopBtn = container.querySelector<HTMLButtonElement>('[data-role="loop-status-stop"]');
+	expect(stopBtn?.textContent).toBe('停止中…');
+	expect(stopBtn?.getAttribute('aria-label')).toBe('停止中…');
+	expect(stopBtn?.getAttribute('title')).toBe('停止中…');
+});
+
 /** armed 状态（已启动待首个循环体）：同样渲染状态行 */
 it('armed 状态渲染状态行', () => {
 	const { container } = render(
