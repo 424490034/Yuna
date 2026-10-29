@@ -1,0 +1,232 @@
+/**
+ * 搜索调度引擎
+ * 解析查询 → 选源（显式 → 已配 Key 源 → 免费链）→ 顺序降级 fallback
+ */
+import { parseSearchQuery, primaryLang, type StructuredQuery } from './query';
+import { formatQuery, GOOGLE_QUERY_SYNTAX } from './format';
+import type { ParsedSearchRequest, SearchProvider, SearchResultItem } from './providers/types';
+import { ProviderSearchError, wrapProviderFailure } from './providers/types';
+import { FREE_CHAIN_IDS, BASE_URL_REQUIRED_IDS, loadProvider } from './providers/registry';
+
+// 默认硬超时（毫秒）
+export const DEFAULT_TIMEOUT_MS = 15_000;
+
+// 默认结果数量
+export const DEFAULT_COUNT = 5;
+
+// 引擎运行时配置（由 WebSearchService 外壳注入）
+export interface EngineConfig {
+  // 已配置 Key 的源 ID → apiKey（apiKeys[0]）
+  keysByProvider: Record<string, string>;
+  // 源 ID → baseUrl（searxng/google 等）
+  baseUrlByProvider?: Record<string, string>;
+  // 硬超时（毫秒，缺省 15s）
+  timeoutMs?: number;
+}
+
+// 单源失败记录（聚合错误用）
+export interface ProviderFailureRecord {
+  // 源 ID
+  providerId: string;
+  // 错误消息
+  message: string;
+}
+
+// 引擎执行结果
+export interface EngineSearchOutcome {
+  // 实际成功出结果的源 ID
+  providerId: string;
+  // 结果列表
+  results: SearchResultItem[];
+  // 全链失败记录（部分成功时为空）
+  failures: ProviderFailureRecord[];
+}
+
+// 引擎内部请求上下文（含结构化查询与方言回拼结果）
+interface EngineContext {
+  // 结构化查询
+  parsed: StructuredQuery;
+  // 经典方言回拼（免费链/经典引擎用）
+  classicQuery: string;
+  // 纯关键词查询（自然语言 API 用）
+  keywordQuery: string;
+}
+
+// 构造引擎上下文（解析一次，多源复用）
+function buildContext(query: string): EngineContext {
+  const parsed = parseSearchQuery(query);
+  return {
+    parsed,
+    classicQuery: formatQuery(parsed, GOOGLE_QUERY_SYNTAX),
+    keywordQuery: formatQuery(parsed, {}),
+  };
+}
+
+// 构造单源请求（注入 Key/baseUrl/超时/取消信号）
+function buildRequest(base: ParsedSearchRequest, provider: SearchProvider, config: EngineConfig): ParsedSearchRequest {
+  const key = config.keysByProvider[provider.id];
+  const baseUrl = config.baseUrlByProvider?.[provider.id];
+  return {
+    ...base,
+    apiKey: key,
+    baseUrl,
+    timeoutMs: config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  };
+}
+
+// 判断源是否可用（requiresKey 源必须有 Key；实例源必须有 baseUrl）
+function isProviderUsable(provider: SearchProvider, config: EngineConfig): boolean {
+  if (provider.requiresKey && !config.keysByProvider[provider.id]) {
+    return false;
+  }
+  if (BASE_URL_REQUIRED_IDS.has(provider.id) && !config.baseUrlByProvider?.[provider.id]) {
+    return false;
+  }
+  return true;
+}
+
+// 计算候选源顺序：显式指定 → 已配 Key 源 → 免费链
+export function planCandidateIds(explicitProviderId: string | undefined, config: EngineConfig): string[] {
+  const candidates: string[] = [];
+  if (explicitProviderId) {
+    candidates.push(explicitProviderId);
+    return candidates;
+  }
+  // 已配 Key 源在前（保持注册表顺序）
+  for (const id of Object.keys(config.keysByProvider)) {
+    candidates.push(id);
+  }
+  // 免费链兜底
+  for (const id of FREE_CHAIN_IDS) {
+    if (!candidates.includes(id)) {
+      candidates.push(id);
+    }
+  }
+  return candidates;
+}
+
+// 引擎执行单次搜索（顺序降级：源失败记 failure 后试下一源）
+export async function runEngineSearch(input: {
+  // 原始查询串
+  query: string;
+  // 显式指定的源 ID（可选）
+  providerId?: string;
+  // 期望结果数量（缺省 5）
+  count?: number;
+  // 取消信号
+  signal?: AbortSignal;
+  // 运行时配置
+  config: EngineConfig;
+}): Promise<EngineSearchOutcome> {
+  const context = buildContext(input.query);
+  const count = input.count ?? DEFAULT_COUNT;
+  const candidateIds = planCandidateIds(input.providerId, input.config);
+  const failures: ProviderFailureRecord[] = [];
+
+  // 基础请求骨架（方言回拼默认用经典方言；源内部可按需改用 keywordQuery）
+  const baseRequest: ParsedSearchRequest = {
+    query: context.classicQuery,
+    parsed: context.parsed,
+    sites: context.parsed.sites,
+    excludedSites: context.parsed.excludedSites,
+    after: context.parsed.after,
+    before: context.parsed.before,
+    lang: primaryLang(context.parsed.lang),
+    count,
+    signal: input.signal,
+    timeoutMs: input.config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  };
+
+  for (const id of candidateIds) {
+    // 未注册的源 ID：记失败后跳过
+    if (!isKnownProvider(id)) {
+      failures.push({ providerId: id, message: '未知的搜索源' });
+      continue;
+    }
+    let provider: SearchProvider;
+    try {
+      provider = await loadProvider(id);
+    } catch (error) {
+      failures.push({ providerId: id, message: error instanceof Error ? error.message : String(error) });
+      continue;
+    }
+    // 源不可用（缺 Key/缺实例地址）：静默跳过（非失败）
+    if (!isProviderUsable(provider, input.config)) {
+      continue;
+    }
+    try {
+      const request = buildRequest(baseRequest, provider, input.config);
+      const results = await provider.search(request);
+      // 空结果视为该源失败，继续降级
+      if (results.length === 0) {
+        failures.push({ providerId: id, message: '无结果' });
+        continue;
+      }
+      return { providerId: id, results, failures };
+    } catch (error) {
+      const providerError = wrapProviderFailure(id, error);
+      failures.push({ providerId: id, message: providerError.message });
+      // 用户主动取消：不再降级，直接终止
+      if (input.signal?.aborted) {
+        break;
+      }
+    }
+  }
+  return { providerId: '', results: [], failures };
+}
+
+// 判断是否为已注册源
+function isKnownProvider(id: string): boolean {
+  return id in PROVIDER_ID_SET;
+}
+
+// 已注册源 ID 集合（避免依赖循环，运行时从 registry 惰性读取）
+const PROVIDER_ID_SET: Record<string, true> = {
+  zhipu: true,
+  bocha: true,
+  querit: true,
+  deepseek: true,
+  brave: true,
+  tavily: true,
+  exa: true,
+  jina: true,
+  kagi: true,
+  firecrawl: true,
+  perplexity: true,
+  zai: true,
+  parallel: true,
+  tinyfish: true,
+  synthetic: true,
+  ollama: true,
+  searxng: true,
+  google: true,
+  duckduckgo: true,
+  startpage: true,
+  mojeek: true,
+  ecosia: true,
+};
+
+// 引擎错误（全链失败时抛出，聚合各源失败原因）
+export class WebSearchEngineError extends Error {
+  // 各源失败记录
+  readonly failures: ProviderFailureRecord[];
+
+  constructor(failures: ProviderFailureRecord[]) {
+    super(`Web search failed: ${failures.map((f) => `${f.providerId}: ${f.message}`).join('; ')}`);
+    this.name = 'WebSearchEngineError';
+    this.failures = failures;
+  }
+}
+
+// 断言引擎结果（全失败时抛出聚合错误）
+export function assertEngineOutcome(outcome: EngineSearchOutcome): EngineSearchOutcome {
+  if (outcome.results.length === 0) {
+    throw new WebSearchEngineError(
+      outcome.failures.length > 0 ? outcome.failures : [{ providerId: 'engine', message: '无可用搜索源' }],
+    );
+  }
+  return outcome;
+}
+
+// 导出类型供外壳复用
+export type { ProviderSearchError };

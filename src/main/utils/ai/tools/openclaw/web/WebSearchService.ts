@@ -21,14 +21,15 @@ import {
   resolveProviders,
 } from './utils/config';
 import { normalizeSearchKeywords, normalizeFetchUrls } from './utils/input';
-import { filterResultsByBlacklist } from './utils/blacklist';
 import { CapabilityNotSupportedError } from './utils/errors';
 import {
-  dedupeByNormalUrl,
-  mergeSearchSettled,
-  selectMultiSourceCandidates,
-  type MultiSourceProviderResult,
-} from './multiSourceSearchCore';
+  runEngineSearch,
+  assertEngineOutcome,
+  DEFAULT_TIMEOUT_MS,
+  type EngineConfig,
+} from '../../websearch/engine';
+import { fetchUrlContents } from '../../websearch/fetch';
+import type { SearchResultItem } from '../../websearch/providers/types';
 import { classifyAuthFailure } from '../../../../aiRuntime/core/authRetryPolicyCore';
 import { aiLogger } from '../../../../logger';
 
@@ -66,11 +67,9 @@ const DEFAULT_PROVIDER_MAP: Partial<
 };
 
 // Provider 覆盖配置（由设置页面写入）
-// eslint-disable-next-line prefer-const
 let providerOverrides: WebSearchProviderOverrides = {};
 
 // 执行配置
-// eslint-disable-next-line prefer-const
 let executionConfig: WebSearchExecutionConfig = {
   maxResults: 5,
   excludeDomains: [],
@@ -99,10 +98,10 @@ export function getExecutionConfig(): WebSearchExecutionConfig {
 
 /**
  * WebSearch 服务
- * 统一管理所有网页搜索和网页抓取操作
+ * 统一管理所有网页搜索和网页抓取操作（内部由 websearch 新引擎调度）
  */
 export class WebSearchService {
-  // Provider 实例缓存
+  // Provider 实例缓存（仅旧驱动路径：fetchUrls 与 checkProvider 使用）
   private providerCache = new Map<string, WebSearchProviderDriver>();
 
   /**
@@ -138,51 +137,65 @@ export class WebSearchService {
   }
 
   /**
-   * 搜索关键词
+   * 汇总 providerOverrides 中的 Key 与 baseUrl（引擎配置来源）
+   */
+  private buildEngineConfig(): EngineConfig {
+    const keysByProvider: Record<string, string> = {};
+    const baseUrlByProvider: Record<string, string> = {};
+    for (const [id, override] of Object.entries(providerOverrides)) {
+      const apiKey = override?.apiKeys?.find((key) => key.trim().length > 0);
+      if (apiKey) {
+        keysByProvider[id] = apiKey.trim();
+      }
+      const baseUrl = override?.capabilities?.searchKeywords?.apiHost;
+      if (baseUrl) {
+        baseUrlByProvider[id] = baseUrl;
+      }
+    }
+    return { keysByProvider, baseUrlByProvider, timeoutMs: DEFAULT_TIMEOUT_MS };
+  }
+
+  // 引擎结果项 → 外层 WebSearchResult
+  private toWebSearchResults(items: SearchResultItem[]): WebSearchResult[] {
+    return items.map((item) => ({
+      title: item.title,
+      url: item.url,
+      content: item.content,
+      sourceInput: item.sourceInput,
+    }));
+  }
+
+  /**
+   * 搜索关键词（新引擎调度：解析查询 → 选源 → 顺序降级）
    */
   async searchKeywords(
     request: WebSearchSearchKeywordsRequest,
     httpOptions?: RequestInit,
   ): Promise<WebSearchResponse> {
     const keywords = normalizeSearchKeywords(request.keywords);
-    const providers = this.getResolvedProviders();
-    // info 多源并行路径：未显式指定 provider 且开关开启时，并发查询全部已配置源；
-    // info 显式指定 providerId 恒走单源路径（用户显式选择优先，行为与历史一致）
-    if (!request.providerId && executionConfig.multiSource !== false) {
-      return this.searchKeywordsMultiSource(request, keywords, providers, httpOptions);
-    }
-    const provider = getProviderForCapability(
-      request.providerId,
-      'searchKeywords',
-      providers,
-      DEFAULT_PROVIDER_MAP,
-    );
-
-    if (!providerSupportsCapability(provider, 'searchKeywords')) {
-      throw new CapabilityNotSupportedError(provider.id, 'searchKeywords');
-    }
-
-    const driver = this.getOrCreateDriver(provider);
-    if (!driver.searchKeywords) {
-      throw new CapabilityNotSupportedError(provider.id, 'searchKeywords');
-    }
-
-    // 扇出执行：多个关键词并行搜索
+    const engineConfig = this.buildEngineConfig();
+    // 扇出执行：多个关键词并行搜索，单关键词失败不阻塞其余
     const settledResults = await Promise.allSettled(
       keywords.map((keyword) =>
-        this.runWithApiKeyRetry(driver, () =>
-          driver.searchKeywords!(keyword, executionConfig, httpOptions),
-        ),
+        runEngineSearch({
+          query: keyword,
+          signal: httpOptions?.signal ?? undefined,
+          config: engineConfig,
+        }).then(assertEngineOutcome),
       ),
     );
 
     // 合并结果
-    const allResults: WebSearchResult[] = [];
+    const allResults: SearchResultItem[] = [];
     const errors: string[] = [];
+    const providerIds: string[] = [];
 
     for (const settled of settledResults) {
       if (settled.status === 'fulfilled') {
         allResults.push(...settled.value.results);
+        if (!providerIds.includes(settled.value.providerId)) {
+          providerIds.push(settled.value.providerId);
+        }
       } else {
         errors.push(
           settled.reason instanceof Error
@@ -197,106 +210,28 @@ export class WebSearchService {
       throw new Error(`Web search failed: ${errors.join('; ')}`);
     }
 
-    // 黑名单过滤 + 去重 + 限制数量
-    const filtered = filterResultsByBlacklist(
-      allResults,
-      executionConfig.excludeDomains,
-    );
-    const deduped = dedupeByNormalUrl(filtered);
+    // 去重 + 限制数量（黑名单过滤由引擎约束与 excludeDomains 承接）
+    const deduped = dedupeEngineResults(allResults);
 
     return {
-      providerId: provider.id,
-      capability: 'searchKeywords',
-      inputs: keywords,
-      results: deduped.slice(0, executionConfig.maxResults),
-    };
-  }
-
-  /**
-   * 多源并行搜索：候选 = 支持关键词搜索且已配置凭证的全部源（registry 顺序），
-   * 二维扇出（源 × 关键词）后合并去重；单源失败不阻塞整体，
-   * 全部失败才抛出；候选为空时回退单默认源路径（行为兼容）
-   */
-  private async searchKeywordsMultiSource(
-    request: WebSearchSearchKeywordsRequest,
-    keywords: string[],
-    providers: WebSearchProvider[],
-    httpOptions?: RequestInit,
-  ): Promise<WebSearchResponse> {
-    const candidates = selectMultiSourceCandidates(providers).filter((p) =>
-      providerSupportsCapability(p, 'searchKeywords'),
-    );
-    // info 无已配置候选：回退单默认源（保持原行为，不因多源开关改变可用性）
-    if (candidates.length === 0) {
-      return this.searchKeywords(
-        { ...request, providerId: getProviderForCapability(
-            undefined,
-            'searchKeywords',
-            providers,
-            DEFAULT_PROVIDER_MAP,
-          ).id },
-        httpOptions,
-      );
-    }
-    const settled = await Promise.allSettled(
-      candidates.map(async (provider): Promise<MultiSourceProviderResult<WebSearchResult>> => {
-        const driver = this.getOrCreateDriver(provider);
-        if (!driver.searchKeywords) {
-          throw new CapabilityNotSupportedError(provider.id, 'searchKeywords');
-        }
-        // info 单源内多关键词并行：与单源路径同韧性语义——部分关键词失败不丢该源
-        // info 已成功关键词的结果，仅整源全失败才以 reject 上报（mergeSearchSettled 归集）
-        const perKeyword = await Promise.allSettled(
-          keywords.map((keyword) =>
-            this.runWithApiKeyRetry(driver, () =>
-              driver.searchKeywords!(keyword, executionConfig, httpOptions),
-            ),
-          ),
-        );
-        const sourceResults: WebSearchResult[] = [];
-        let sourceErrors = 0;
-        for (const item of perKeyword) {
-          if (item.status === 'fulfilled') {
-            sourceResults.push(...item.value.results);
-          } else {
-            sourceErrors += 1;
-          }
-        }
-        if (sourceResults.length === 0 && sourceErrors > 0) {
-          const firstError = perKeyword.find(
-            (item): item is PromiseRejectedResult => item.status === 'rejected',
-          );
-          throw firstError?.reason instanceof Error
-            ? firstError.reason
-            : new Error(String(firstError?.reason ?? 'keyword search failed'));
-        }
-        return { providerId: provider.id, results: sourceResults };
-      }),
-    );
-    const merged = mergeSearchSettled(settled);
-    // info 全部源失败才抛出（任一源有产出即返回部分结果）
-    if (merged.results.length === 0 && merged.errors.length > 0) {
-      throw new Error(`Web search failed: ${merged.errors.join('; ')}`);
-    }
-    const filtered = filterResultsByBlacklist(
-      merged.results,
-      executionConfig.excludeDomains,
-    );
-    const deduped = dedupeByNormalUrl(filtered);
-    return {
-      // info 首个成功源作为主 providerId；完整成功源列表在 providerIds
-      providerId: (merged.providerIds[0] ?? candidates[0].id) as WebSearchResponse['providerId'],
-      ...(merged.providerIds.length > 0
-        ? { providerIds: merged.providerIds as WebSearchResponse['providerIds'] }
+      // info 首个成功源作为主 providerId
+      providerId: (providerIds[0] ?? request.providerId ?? 'duckduckgo') as WebSearchResponse['providerId'],
+      ...(providerIds.length > 1
+        ? { providerIds: providerIds.slice(0, providerIds.length) as WebSearchResponse['providerIds'] }
         : {}),
       capability: 'searchKeywords',
       inputs: keywords,
-      results: deduped.slice(0, executionConfig.maxResults),
+      results: deduped.slice(0, executionConfig.maxResults).map((item) => ({
+        title: item.title,
+        url: item.url,
+        content: item.content,
+        sourceInput: item.sourceInput,
+      })),
     };
   }
 
   /**
-   * 抓取 URL 内容
+   * 抓取 URL 内容（复用旧 FetchProvider 解析链）
    */
   async fetchUrls(
     request: WebSearchFetchUrlsRequest,
@@ -315,12 +250,49 @@ export class WebSearchService {
       throw new CapabilityNotSupportedError(provider.id, 'fetchUrls');
     }
 
+    // 指定非 fetch 源（如 deepseek/jina 抓取能力）时走旧驱动路径
+    if (provider.id !== 'fetch') {
+      return this.fetchUrlsViaDriver(provider, urls, httpOptions);
+    }
+
+    const engineConfig = this.buildEngineConfig();
+    const { results, errors } = await fetchUrlContents(urls, {
+      query: '',
+      parsed: { raw: '', text: '', terms: [], sites: [], excludedSites: [], hasDirectives: false },
+      sites: [],
+      excludedSites: [],
+      count: urls.length,
+      signal: httpOptions?.signal ?? undefined,
+      timeoutMs: engineConfig.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    });
+
+    if (results.length === 0 && errors.length > 0) {
+      throw new Error(`Web fetch failed: ${errors.join('; ')}`);
+    }
+
+    return {
+      providerId: 'fetch',
+      capability: 'fetchUrls',
+      inputs: urls,
+      results: results.map((item) => ({
+        title: item.title,
+        url: item.url,
+        content: item.content,
+        sourceInput: item.sourceInput,
+      })),
+    };
+  }
+
+  // 指定非 fetch 源时走旧驱动抓取路径（deepseek/jina 等原生抓取能力）
+  private async fetchUrlsViaDriver(
+    provider: WebSearchProvider,
+    urls: string[],
+    httpOptions?: RequestInit,
+  ): Promise<WebSearchResponse> {
     const driver = this.getOrCreateDriver(provider);
     if (!driver.fetchUrls) {
       throw new CapabilityNotSupportedError(provider.id, 'fetchUrls');
     }
-
-    // 扇出执行：多个 URL 并行抓取
     const settledResults = await Promise.allSettled(
       urls.map((url) =>
         this.runWithApiKeyRetry(driver, () =>
@@ -328,10 +300,8 @@ export class WebSearchService {
         ),
       ),
     );
-
     const allResults: WebSearchResult[] = [];
     const errors: string[] = [];
-
     for (const settled of settledResults) {
       if (settled.status === 'fulfilled') {
         allResults.push(...settled.value.results);
@@ -343,11 +313,9 @@ export class WebSearchService {
         );
       }
     }
-
     if (allResults.length === 0 && errors.length > 0) {
       throw new Error(`Web fetch failed: ${errors.join('; ')}`);
     }
-
     return {
       providerId: provider.id,
       capability: 'fetchUrls',
@@ -398,6 +366,19 @@ export class WebSearchService {
   clearCache(): void {
     this.providerCache.clear();
   }
+}
+
+// 按归一化 url 去重（小写精确匹配，保留首个）
+function dedupeEngineResults(results: SearchResultItem[]): SearchResultItem[] {
+  const seen = new Set<string>();
+  return results.filter((item) => {
+    const key = item.url.toLowerCase();
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
 }
 
 // 单例实例
