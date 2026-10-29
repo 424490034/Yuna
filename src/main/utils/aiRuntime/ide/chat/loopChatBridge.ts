@@ -46,7 +46,7 @@ export interface LoopChatBridgeDeps {
   startTurn: (threadId: string, text: string) => { ok: boolean; error?: string };
   /** 命令结果落会话流并推送（与 /compact 结果同款形态由调用方实现） */
   appendResult: (threadId: string, resultText: string) => void;
-  /** 结构化事件推送（loop_started/loop_round/loop_stopped） */
+  /** 结构化事件推送（loop_state 聚合事件；与渲染层事件联合类型同形） */
   pushEvent: (payload: Record<string, unknown>) => void;
 }
 
@@ -94,9 +94,10 @@ function stopLoopWithMessage(
   message: string,
 ): void {
   clearDispatchRetry(threadId);
-  loopMachineSingleton.stop(threadId);
+  const stopped = loopMachineSingleton.stop(threadId);
   deps.appendResult(threadId, message);
-  deps.pushEvent({ type: 'loop_stopped', threadId, message });
+  // info 停轮推送 loop_state 聚合事件（无 status=清除态，渲染层状态行零痕迹）
+  deps.pushEvent({ type: 'loop_state', threadId, ...(stopped ? { round: stopped.completedRounds } : {}) });
 }
 
 /**
@@ -125,7 +126,8 @@ export function handleLoopCommand(
       return { ok: true };
     }
     deps.appendResult(threadId, `循环已停止（此前已完成 ${stopped.completedRounds} 轮）。`);
-    deps.pushEvent({ type: 'loop_stopped', threadId, completedRounds: stopped.completedRounds });
+    // info 停止推送 loop_state 聚合事件（无 status=清除态；已完成轮数随行）
+    deps.pushEvent({ type: 'loop_state', threadId, round: stopped.completedRounds });
     return { ok: true };
   }
   if (parsed.kind === 'status') {
@@ -143,7 +145,14 @@ export function handleLoopCommand(
     if (!started || !submitted) {
       return { ok: false, error: 'loop-start-failed' };
     }
-    deps.pushEvent({ type: 'loop_started', threadId, prompt: parsed.prompt });
+    // info 启动推送 loop_state 聚合事件（running + 已完成轮数与轮数上限；渲染层状态行数据源）
+    deps.pushEvent({
+      type: 'loop_state',
+      threadId,
+      status: 'running',
+      round: submitted.completedRounds,
+      ...(submitted.limit ? { maxRounds: submitted.limit.maxRounds } : {}),
+    });
     deps.appendResult(
       threadId,
       `循环已启动（上限 ${limitLabel(parsed.limit)}）。循环体每轮自动重发；执行 /loop stop 可停止。`,
@@ -222,8 +231,15 @@ export function settleLoopTurn(
     );
     return;
   }
-  // continue：轮间延迟后重派循环体（给用户留插话/中止窗口）
-  deps.pushEvent({ type: 'loop_round', threadId, nextRound: settled.decision.nextRound, completedRounds: settled.state?.completedRounds ?? 0 });
+  // info continue：轮间延迟后重派循环体（给用户留插话/中止窗口）
+  // info 续轮推送 loop_state 聚合事件（running + 已完成轮数与轮数上限）
+  deps.pushEvent({
+    type: 'loop_state',
+    threadId,
+    status: 'running',
+    round: settled.state?.completedRounds ?? 0,
+    ...(settled.state?.limit ? { maxRounds: settled.state.limit.maxRounds } : {}),
+  });
   const timer = setTimeout(() => {
     dispatchRetryTimers.delete(threadId);
     dispatchNextRound(deps, threadId, prompt, 0);

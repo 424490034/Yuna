@@ -110,6 +110,7 @@ jest.mock('../../../../aiRuntime/ide/cleanse/cleanseSubagentBridge', () => ({
 import chatRpc from '../chatRpc';
 import { loopMachine } from '../../../../aiRuntime/ide/chat/loopChatBridge';
 import { resolveBuiltinSlashCommand } from '../../../../aiRuntime/ide/chat/builtinSlashCommands';
+import { pushIdeChatEvent } from '../../../../aiRuntime/ide/chat/ideChatService';
 
 type ChatProps = Parameters<typeof chatRpc>[0];
 
@@ -118,6 +119,11 @@ function makeChatProps(action: string, args: unknown[], winId = 'w1'): ChatProps
   return {
     requestBody: { body: { action, args, yunaWinId: winId } },
   } as unknown as ChatProps;
+}
+
+/** 提取已推送事件载荷（loop_state 断言数据源） */
+function pushedPayloads(): Array<Record<string, unknown>> {
+  return jest.mocked(pushIdeChatEvent).mock.calls.map((call) => call[1] as Record<string, unknown>);
 }
 
 /** 建线程（经既有 RPC 入口；返回线程 id） */
@@ -140,6 +146,28 @@ describe('/loop 命令拦截接线', () => {
     const state = loopMachine().getState(threadId);
     expect(state?.status).toBe('running');
     expect(state?.prompt).toBe('巡检日志');
+  });
+
+  it('启动推送 running 态 loop_state 聚合事件（AK5 渲染层状态行数据源）', async () => {
+    const threadId = await createThread();
+    await chatRpc(makeChatProps('chat:send', [{ threadId, text: '/loop 巡检' }]));
+    expect(
+      pushedPayloads().some(
+        (payload) => payload.type === 'loop_state' && payload.threadId === threadId && payload.status === 'running',
+      ),
+    ).toBe(true);
+  });
+
+  it('stop 推送无 status 的清除态 loop_state', async () => {
+    const threadId = await createThread();
+    await chatRpc(makeChatProps('chat:send', [{ threadId, text: '/loop 巡检' }]));
+    await chatRpc(makeChatProps('chat:send', [{ threadId, text: '/loop stop' }]));
+    expect(
+      pushedPayloads().some(
+        (payload) =>
+          payload.type === 'loop_state' && payload.threadId === threadId && payload.status === undefined,
+      ),
+    ).toBe(true);
   });
 
   it('/loop stop 停止循环', async () => {

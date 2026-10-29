@@ -77,7 +77,7 @@ import { handleLoopCommand, settleLoopTurn } from '../../../aiRuntime/ide/chat/l
 // info cleanse 修复循环服务（触发入口 + 进度事件挂接）
 import { startCleanseRun, getCleanseRunSnapshot, type CleanseServiceDeps } from '../../../aiRuntime/ide/cleanse/cleanseService';
 // info 会话回退（rewind）：核心计划 + 宿主桥接注册
-import { buildRewindSummary, planRewind } from '../../../aiRuntime/ide/chat/rewindCore';
+import { buildRewindSummary, planResumeFromSummary, planRewind } from '../../../aiRuntime/ide/chat/rewindCore';
 import {
   registerInTurnRewindExecutor,
   registerRewindHandler,
@@ -191,6 +191,12 @@ import {
   type SessionStoreMessage,
   type SessionThreadMeta,
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
+// info 会话 JSONL 通用写入（guarded 追加：model_mention 授权条目落库用）
+import { appendEntriesGuarded } from '../../../aiRuntime/ide/session/sessionJsonlCore';
+// info 会话 entry 类型与推断（model_mention 条目形状 + 当前分支 leaf 推断）
+import { inferLeaf, type ModelMentionEntry, type SessionEntry } from '../../../aiRuntime/ide/session/sessionEntriesCore';
+// info 模型提及授权伪名形状（落库前校验，防写出读端必丢的非法条目）
+import { MODEL_MENTION_AGENT_RE } from '../../../aiRuntime/core/modelMentionCore';
 // info 结构化内容块类型（持久层唯一定义；消息记录与发送路径共用）
 import type { MessageContentBlock } from '../../../aiRuntime/ide/session/sessionMessageBlocksCore';
 // info 会话文件维护（磁盘扫描 → GC 判定 → 续跑规划；活跃线程由在途写入判定）
@@ -202,7 +208,9 @@ import { persistCompactionEntryCore } from '../../../aiRuntime/ide/chat/compacti
 // info 压缩救援分隔线 + 节省账目（WS-AC 落库接线：分隔线消息构建/重复抑制/账目追加）
 import {
   buildCompactionDividerMessage,
+  isCompactionDividerMessage,
   suppressDuplicateDividers,
+  type CompactionDivider,
   type CompactionDividerTrigger,
 } from '../../../aiRuntime/ide/chat/compactionDividerCore';
 import {
@@ -1175,6 +1183,68 @@ function persistBranchEntry(
   });
 }
 
+/**
+ * 轮末模型提及授权逐条落库（AH 接线）：把服务层新增授权追加为会话 JSONL 的
+ * model_mention entry（parentId 链到当前分支 leaf），条目不进消息投影、随分支回放授权。
+ * 会话文件缺失或写入冲突静默跳过，不影响轮次。
+ */
+async function persistModelMentionEntries(
+  threadId: string,
+  added: ReadonlyArray<{ selector: string; agent: string; name: string }>,
+): Promise<void> {
+  if (added.length === 0) {
+    return;
+  }
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return;
+  }
+  const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
+  // info 会话文件缺失（轮末尚未落盘过）静默跳过：补 header 交由常规落盘路径
+  if (!existsSync(file)) {
+    return;
+  }
+  // info 形状守卫：伪名/选择器/展示名非法的条目剔除（写出读端必丢，不如不写）
+  const valid = added.filter(
+    (item) =>
+      typeof item?.agent === 'string' &&
+      MODEL_MENTION_AGENT_RE.test(item.agent) &&
+      typeof item?.selector === 'string' &&
+      item.selector.trim().length > 0 &&
+      typeof item?.name === 'string' &&
+      item.name.trim().length > 0,
+  );
+  if (valid.length === 0) {
+    return;
+  }
+  const entries = await readSessionEntries(file);
+  const stat = await fs.stat(file);
+  // info 批内链式成链：首条挂当前分支 leaf，后续依次成链（同批授权保持相邻）
+  let parentId: string | null = inferLeaf(entries) ?? null;
+  const stamp = Date.now();
+  const newEntries: ModelMentionEntry[] = valid.map((item, index) => {
+    const entry: ModelMentionEntry = {
+      id: `mm-${randomUUID().slice(0, 8)}`,
+      parentId,
+      timestamp: stamp + index,
+      kind: 'model_mention',
+      agent: item.agent,
+      selector: item.selector.trim(),
+      name: item.name.trim(),
+    };
+    parentId = entry.id;
+    return entry;
+  });
+  const result = await appendEntriesGuarded({
+    file,
+    entries: newEntries,
+    expected: { version: entries.length, sizeBytes: stat.size, updatedAt: stat.mtimeMs },
+  });
+  if (result.ok) {
+    cacheThreadSessionEntries(threadId, await readSessionEntries(file));
+  }
+}
+
 /** 消息表形状归一化（脏数据防御）：非数组脏数据条目剔除防下游 TypeError */
 function normalizeMessageMap(
   raw: unknown,
@@ -1576,6 +1646,118 @@ async function rewindThreadToMessage(
     parentId: branch.id,
     entries: plan.reattachedEntries ?? [],
   });
+  const reloaded = await readSessionEntries(file);
+  const view = deriveCurrentView(reloaded);
+  const next = readSnapshot();
+  next.messages[threadId] = view.messages as unknown as IdeChatMessage[];
+  writeSnapshot(next);
+  return { ok: true, ...(plan.report ? { report: plan.report } : {}) };
+}
+
+/**
+ * 从分隔线数据解析压缩标记 entry id（WS-AC4）：
+ * 分隔线 meta.compactionDivider.firstKeptEntryId 匹配链上最后一条压缩标记；缺失或悬空返回 null。
+ */
+function matchCompactionEntryByDivider(
+  divider: CompactionDivider | undefined,
+  entries: readonly SessionEntry[],
+): string | null {
+  if (!divider?.firstKeptEntryId) {
+    return null;
+  }
+  const matched = [...entries]
+    .reverse()
+    .find((entry) => entry.kind === 'compaction' && entry.firstKeptEntryId === divider.firstKeptEntryId);
+  return matched?.id ?? null;
+}
+
+/**
+ * 定位「从摘要续聊」分隔线对应的压缩标记 entry id（WS-AC4）：
+ * 显式 id 优先按 compaction entry id 命中，否则按分隔线消息 id（快照消息流）换算；
+ * 缺省取消息流最后一条压缩分隔线消息；均未命中兜底链上最后一条压缩标记。
+ */
+function resolveResumeDividerEntryId(
+  threadId: string,
+  entries: readonly SessionEntry[],
+  dividerEntryId?: string,
+): string | null {
+  if (dividerEntryId) {
+    // info 显式 id 为压缩标记 entry id：直接命中
+    if (entries.some((entry) => entry.kind === 'compaction' && entry.id === dividerEntryId)) {
+      return dividerEntryId;
+    }
+    // info 显式 id 为分隔线消息 id：按边界标识换算压缩标记
+    const byId = (readSnapshot().messages[threadId] ?? []).find((message) => message.id === dividerEntryId);
+    if (!byId) {
+      return null;
+    }
+    return matchCompactionEntryByDivider(
+      (byId.meta as { compactionDivider?: CompactionDivider }).compactionDivider,
+      entries,
+    );
+  }
+  // info 缺省：消息流最后一条分隔线消息换算；无边界的兜底链上最后一条压缩标记
+  const messages = readSnapshot().messages[threadId] ?? [];
+  const dividerMessage = [...messages].reverse().find((message) => isCompactionDividerMessage(message));
+  const matched = matchCompactionEntryByDivider(
+    dividerMessage
+      ? (dividerMessage.meta as { compactionDivider?: CompactionDivider }).compactionDivider
+      : undefined,
+    entries,
+  );
+  if (matched) {
+    return matched;
+  }
+  return [...entries].reverse().find((entry) => entry.kind === 'compaction')?.id ?? null;
+}
+
+/**
+ * 从摘要续聊（WS-AC4）：定位压缩分隔线 → planResumeFromSummary 重锚压缩边界前 →
+ * 追加分支 entry 使压缩掉的原始上下文恢复进当前视图（快照重写为该分支视图）。
+ * 与 rewindThreadToMessage 同构：分支追加 + 视图重载，JSONL 全量历史不裁剪；
+ * 摘要正文随分支卡保留（plan.report 落 branch_summary 摘要）。
+ */
+async function resumeThreadFromSummary(
+  threadId: string,
+  dividerEntryId?: string,
+): Promise<RewindResult> {
+  if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+    return { ok: false, error: 'chat-in-flight' };
+  }
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  const file = sessionFilePath({
+    root: ctx.root,
+    workspaceKey: ctx.meta.workspaceKey,
+    threadId,
+  });
+  const entries = await readSessionEntries(file);
+  const dividerId = resolveResumeDividerEntryId(threadId, entries, dividerEntryId);
+  if (!dividerId) {
+    return { ok: false, error: 'divider-not-found' };
+  }
+  const plan = planResumeFromSummary({ entries, dividerEntryId: dividerId });
+  if (!plan.ok) {
+    return { ok: false, error: plan.error ?? 'resume-failed' };
+  }
+  const snapshot = readSnapshot();
+  const current = (snapshot.messages[threadId] ?? []) as readonly SessionStoreMessage[];
+  // info 先镜像当前快照，保证 JSONL 含完整历史后再追加分支
+  await syncSnapshotToJsonl({ root: ctx.root, meta: ctx.meta, threadId, messages: current });
+  const branch = await appendBranchEntry({
+    root: ctx.root,
+    meta: ctx.meta,
+    threadId,
+    // info 锚点 null=从根分叉（首个保留 entry 悬空时跳回会话起点）
+    fromEntryId: plan.anchorEntryId ?? null,
+    summary: plan.report ?? '',
+  });
+  if (!branch.ok) {
+    return { ok: false, error: 'branch-failed' };
+  }
+  // info 分支切换后重载权威链并重建当前视图（压缩前的原始上下文恢复可见）
   const reloaded = await readSessionEntries(file);
   const view = deriveCurrentView(reloaded);
   const next = readSnapshot();
@@ -4174,6 +4356,10 @@ function dispatchTurn(
         toolCallsSince: memoryBaselinePending.toolCallsSince,
       };
       writeSnapshot(settled);
+    },
+    // info 轮末模型提及授权落库（AH）：逐条追加 model_mention entry 到会话 JSONL，失败静默不影响轮次
+    onModelMentionsAdded: (added) => {
+      void persistModelMentionEntries(threadId, added).catch(() => undefined);
     },
     onPersistPartial: (structuredContent, _flattenedText, status) => {
       // info 中断/失败轮部分落盘：保留已产生轨迹并带终态标记（渲染层据其渲染失败态与重试）；
@@ -7396,6 +7582,27 @@ export default async function (props: Props): Promise<IdeChatRpcResp> {
         return { ok: false, error: 'invalid-thread-id' };
       }
       return { ok: true, metrics: computeThreadCacheMetrics(threadId) };
+    }
+    // info 从摘要续聊（WS-AC4）：定位压缩分隔线重锚压缩边界前，恢复被压缩上下文（POST 入参 {threadId, dividerEntryId?}）
+    case 'thread:resumeFromSummary': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      if (!threadId) {
+        return { ok: false, error: 'invalid-resume-payload' };
+      }
+      const dividerEntryId = asString(payload.dividerEntryId).trim() || undefined;
+      const result = await resumeThreadFromSummary(threadId, dividerEntryId);
+      // info 回执落库（与 /rewind 同款命令结果形态；成功/失败文案进会话流并推送刷新）
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        result.ok ? `已从摘要续聊：${result.report ?? ''}` : `从摘要续聊失败：${result.error ?? 'unknown'}`,
+      );
+      return {
+        ok: result.ok,
+        ...(result.error ? { error: result.error } : {}),
+        ...(result.report ? { report: result.report } : {}),
+      };
     }
     default:
       return { ok: false, error: `unknown-ide-chat-action: ${action}` };

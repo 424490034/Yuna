@@ -44,7 +44,13 @@ describe('handleLoopCommand 启动与子命令', () => {
     expect(state?.status).toBe('running');
     expect(state?.prompt).toBe('巡检 日志');
     expect(deps.started).toEqual([{ threadId: 't1', text: '巡检 日志' }]);
-    expect(deps.events[0]).toMatchObject({ type: 'loop_started', threadId: 't1' });
+    expect(deps.events[0]).toMatchObject({ type: 'loop_state', threadId: 't1', status: 'running', round: 0 });
+  });
+
+  it('启动事件携带轮数上限（loop_state 聚合形状）', () => {
+    const deps = makeDeps();
+    handleLoopCommand(deps, 't-limit', ['2', '修复测试']);
+    expect(deps.events[0]).toMatchObject({ type: 'loop_state', status: 'running', round: 0, maxRounds: 2 });
   });
 
   it('带轮数上限启动：上限写入运行态', () => {
@@ -147,7 +153,8 @@ describe('settleLoopTurn 轮末驱动', () => {
       settleLoopTurn(deps, 't11', 'completed', Date.now());
       expect(loopMachine().getState('t11')).toBeNull();
       expect(deps.results.some((text) => text.includes('轮数上限'))).toBe(true);
-      expect(deps.events.some((event) => event.type === 'loop_stopped')).toBe(true);
+      // info 停轮推送无 status 的 loop_state（渲染层清除状态行）
+      expect(deps.events.some((event) => event.type === 'loop_state' && event.status === undefined)).toBe(true);
       // info 停轮后不再派发
       const count = deps.started.length;
       jest.advanceTimersByTime(LOOP_INTER_TURN_DELAY_MS + 10);
@@ -155,6 +162,14 @@ describe('settleLoopTurn 轮末驱动', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('续轮推送 running 态 loop_state 并推进已完成轮数', () => {
+    const deps = makeDeps();
+    handleLoopCommand(deps, 't-round', ['巡检']);
+    settleLoopTurn(deps, 't-round', 'completed', Date.now());
+    const last = deps.events[deps.events.length - 1];
+    expect(last).toMatchObject({ type: 'loop_state', status: 'running', round: 1 });
   });
 
   it('失败轮立即停轮并给出失败文案', () => {
