@@ -2437,8 +2437,10 @@ function AppMainWorkspaceInner() {
   // info 对话输入历史（↑/↓ 切换最近输入；发送成功时 push，keydown 时 browse）
   const composerInputHistory = useComposerInputHistory();
 
-  /** 图片上传可用性：当前默认模型启用多模态（视觉）时可用 */
-  const imageUploadSupported = isModelVisionEnabled(defaultModel);
+  /** 图片上传可用性：生效模型（线程覆盖优先，回落全局默认）启用多模态（视觉）时可用 */
+  const imageUploadSupported = isModelVisionEnabled(
+    (currentThreadModelId || defaultModel).trim(),
+  );
   /** 图片选择防重入状态（hero/stacked 按钮 + 菜单共用） */
   const [pickingComposerImages, setPickingComposerImages] = useState(false);
   /** 门控入口：非多模态模型提示并拦截；多模态模型打开系统选择器 */
