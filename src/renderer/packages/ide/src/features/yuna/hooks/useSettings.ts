@@ -43,6 +43,8 @@ import {
 	type AgentSubagent,
 	type AgentCostGateSettings,
 	type AgentBlobSettings,
+	type AgentCompactionModelThresholdEntry,
+	type AgentCompactionModelThresholdsSettings,
 } from '../types/agentSettingsTypes';
 import type { BotIntegrationConfig } from '../types/botSettingsTypes';
 import { coerceOnOffByModelId, coerceThinkingByModelId, type ThinkingLevel } from '../types/ipcTypes';
@@ -91,6 +93,42 @@ function sanitizeBlob(raw: unknown): AgentBlobSettings | undefined {
 				? Math.floor(section.ttlHours)
 				: 168,
 	};
+}
+
+/**
+ * 按模型压缩阈值分区宽松归一（非法形状/条目剔除；enabled 布尔化）：
+ * 条目须 match 非空且 threshold/fixedTokens 至少一个为正有限数（数字字段钳制正有限数）。
+ * enabled=false 时仍保留合法条目（关闭仅停用覆盖，不丢已配数据；主进程关闭态不读条目，零行为差异）。
+ */
+function sanitizeCompactionModelThresholds(raw: unknown): AgentCompactionModelThresholdsSettings | undefined {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return undefined;
+	}
+	const section = raw as { enabled?: unknown; entries?: unknown };
+	const entries: AgentCompactionModelThresholdEntry[] = [];
+	if (Array.isArray(section.entries)) {
+		for (const rawEntry of section.entries) {
+			if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+				continue;
+			}
+			const record = rawEntry as { match?: unknown; threshold?: unknown; fixedTokens?: unknown };
+			if (typeof record.match !== 'string' || record.match.trim().length === 0) {
+				continue;
+			}
+			const entry: AgentCompactionModelThresholdEntry = { match: record.match };
+			if (typeof record.threshold === 'number' && Number.isFinite(record.threshold) && record.threshold > 0) {
+				entry.threshold = record.threshold;
+			}
+			if (typeof record.fixedTokens === 'number' && Number.isFinite(record.fixedTokens) && record.fixedTokens > 0) {
+				entry.fixedTokens = record.fixedTokens;
+			}
+			if (entry.threshold === undefined && entry.fixedTokens === undefined) {
+				continue;
+			}
+			entries.push(entry);
+		}
+	}
+	return { enabled: section.enabled === true, entries };
 }
 
 /**
@@ -385,6 +423,7 @@ export function useSettings(
 					blob: next.blob,
 					stableKnowledge: next.stableKnowledge,
 					restrictedFolders: next.restrictedFolders ?? [],
+					compactionModelThresholds: next.compactionModelThresholds,
 				},
 			});
 		},
@@ -809,6 +848,8 @@ export function useSettings(
 			restrictedFolders: Array.isArray(ag?.restrictedFolders)
 				? ag.restrictedFolders.filter((p): p is string => typeof p === 'string' && p.trim() !== '')
 				: [],
+			// info 按模型压缩阈值回填（宽松归一：非法形状/条目剔除，数字字段钳制）
+			compactionModelThresholds: sanitizeCompactionModelThresholds(ag?.compactionModelThresholds),
 		});
 
 		// info 加载即执行一次性迁移：closeEmptyGroups 死开关时代持久化的 false 纠正为默认 true（修订号标记后用户手改受尊重）

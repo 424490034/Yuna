@@ -166,6 +166,24 @@ export type AgentBlobSettings = {
 	ttlHours?: number;
 };
 
+/** 按模型压缩阈值覆盖单条目（与主进程 modelCompactionThresholdCore 条目同构） */
+export type AgentCompactionModelThresholdEntry = {
+	/** 模型匹配键：模型 id 或 provider/id 精确值，或 `*` 结尾前缀（精确优先、最长前缀胜出） */
+	match: string;
+	/** 基础窗口（tokens）：触发阈值按窗口档位表折算 */
+	threshold?: number;
+	/** 固定触发阈值（tokens）：直用，与 threshold 并存时优先 */
+	fixedTokens?: number;
+};
+
+/** 按模型压缩阈值覆盖设置域（与主进程 agent.compactionModelThresholds 同构） */
+export type AgentCompactionModelThresholdsSettings = {
+	/** 覆盖开关（缺省关闭：未开启或无命中时走内置窗口档位表） */
+	enabled?: boolean;
+	/** 覆盖条目列表（match 非空且 threshold/fixedTokens 至少一个为正数才生效） */
+	entries?: AgentCompactionModelThresholdEntry[];
+};
+
 export type AgentCustomization = {
 	/** 从工作区 `.yuna/rules`、`.cursor/rules` 等目录导入规则文本 */
 	importThirdPartyConfigs?: boolean;
@@ -254,6 +272,8 @@ export type AgentCustomization = {
 	stableKnowledge?: boolean;
 	/** 受限目录列表（命中即无论审批档位强制审批；空数组零行为变化） */
 	restrictedFolders?: string[];
+	/** 按模型压缩阈值覆盖（match 支持 id / provider/id 精确与 * 前缀；缺省关闭走内置窗口档位表） */
+	compactionModelThresholds?: AgentCompactionModelThresholdsSettings;
 	/**
 	 * 压缩展示开关（AC5：缺省开；分隔线关闭时消息流不渲染分隔线条目，
 	 * 节省关闭时分隔线徽标不含节省 token 数）

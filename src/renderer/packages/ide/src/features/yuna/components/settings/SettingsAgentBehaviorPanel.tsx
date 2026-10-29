@@ -17,6 +17,7 @@ import { SettingsCostGateCard } from './SettingsCostGateCard';
 import { SettingsBlobExternalizationCard } from './SettingsBlobExternalizationCard';
 import { SettingsStableKnowledgeCard } from './SettingsStableKnowledgeCard';
 import { SettingsRestrictedFoldersCard } from './SettingsRestrictedFoldersCard';
+import { SettingsCompactionThresholdsCard } from './SettingsCompactionThresholdsCard';
 
 /** 行为档位（persona 人设卡 / delegationBias 委派策略 / 自定义身份与人设 / 名字体系 / 性格微调）读取形状（主进程 agentBehaviorCore 同构） */
 type AgentBehaviorState = {
@@ -919,6 +920,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 			<SettingsBlobExternalizationCard value={v} onChange={patch} />
 			<SettingsStableKnowledgeCard value={v} onChange={patch} />
 			<SettingsRestrictedFoldersCard value={v} onChange={patch} />
+
+			{/* 按模型压缩阈值覆盖（技术债 #9）：匹配键命中即覆盖内置窗口档位表，缺省关闭零漂移 */}
+			<SettingsCompactionThresholdsCard value={v} onChange={patch} />
 
 			{/* Git 自动抓取：后台行为类设置，与执行策略同页 */}
 			<SettingsGitAutofetchCard workspaceOpen={workspaceOpen} />
