@@ -1,19 +1,23 @@
 /**
  * SettingsCompactionThresholdsCard 样式（styled-components）。
- * 颜色/圆角一律取 Yuna 主题 CSS 变量（--void-*），与设置页其他面板同一令牌口径，禁止硬编码色值。
+ * 颜色走 Yuna 主题 CSS 变量（--void-*），字号/字重/间距/圆角走 ide styles 设计令牌，禁止硬编码。
  */
 import styled from 'styled-components';
+import { FontSize } from '../../../../styles/FontSize';
+import { FontWeight } from '../../../../styles/FontWeight';
+import { Radius } from '../../../../styles/Radius';
+import { Spacing } from '../../../../styles/Spacing';
 
 /** 区块卡片容器（下间距与 ref-settings-agent-card 同为 28px） */
 export const Card = styled.div`
 	display: flex;
 	flex-direction: column;
-	gap: 10px;
-	padding: 14px 16px;
+	gap: ${Spacing.SMD};
+	padding: ${Spacing.MDL} ${Spacing.LG};
 	border: 1px solid var(--void-border-soft);
 	border-radius: var(--void-radius-lg, 12px);
 	background: var(--void-bg-1);
-	margin-bottom: 28px;
+	margin-bottom: ${Spacing.XXL};
 `;
 
 /** 标题与开关行 */
@@ -21,21 +25,21 @@ export const HeadRow = styled.div`
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 16px;
+	gap: ${Spacing.LG};
 `;
 
 /** 标题 */
 export const Title = styled.div`
 	color: var(--void-fg-0);
-	font-size: 14px;
-	font-weight: 600;
+	font-size: ${FontSize.Medium};
+	font-weight: ${FontWeight.SemiBold};
 `;
 
 /** 卡片说明（与同页卡片说明同为 12px） */
 export const Desc = styled.p`
 	margin: 0;
 	color: var(--void-fg-2);
-	font-size: 12px;
+	font-size: ${FontSize.Small};
 	line-height: 1.5;
 `;
 
@@ -43,7 +47,7 @@ export const Desc = styled.p`
 export const MatchHint = styled.p`
 	margin: 0;
 	color: var(--void-fg-3);
-	font-size: 12px;
+	font-size: ${FontSize.Small};
 	line-height: 1.5;
 `;
 
@@ -54,17 +58,17 @@ export const EntryList = styled.ul`
 	padding: 0;
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	gap: ${Spacing.SM};
 `;
 
 /** 单条条目行（圆角与同页条目卡同为 12px） */
 export const EntryItem = styled.li`
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
-	padding: 10px 12px;
+	gap: ${Spacing.SM};
+	padding: ${Spacing.SMD} ${Spacing.MD};
 	border: 1px solid var(--void-border-soft);
-	border-radius: 12px;
+	border-radius: ${Radius.XLarge};
 	background: var(--void-bg-2);
 `;
 
@@ -72,7 +76,7 @@ export const EntryItem = styled.li`
 export const EntryFields = styled.div`
 	display: flex;
 	align-items: flex-start;
-	gap: 8px;
+	gap: ${Spacing.SM};
 	flex-wrap: wrap;
 `;
 
@@ -85,7 +89,7 @@ export const FieldCol = styled.label`
 	&& {
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
+		gap: ${Spacing.XS};
 		min-width: 0;
 		margin-bottom: 0;
 	}
@@ -94,7 +98,7 @@ export const FieldCol = styled.label`
 /** 字段标签（与同页说明口径同为 12px） */
 export const FieldLabel = styled.span`
 	color: var(--void-fg-2);
-	font-size: 12px;
+	font-size: ${FontSize.Small};
 `;
 
 /**
@@ -107,12 +111,12 @@ export const MatchInput = styled.input`
 		flex: 1 1 180px;
 		width: 180px;
 		height: 33px;
-		padding: 0 10px;
+		padding: 0 ${Spacing.SMD};
 		border: 1px solid var(--void-border-soft);
-		border-radius: 8px;
+		border-radius: ${Radius.Medium};
 		background: var(--void-bg-2);
 		color: var(--void-fg-0);
-		font-size: 13px;
+		font-size: ${FontSize.SmallMedium};
 		font-family: inherit;
 		outline: none;
 	}
@@ -127,12 +131,12 @@ export const NumberInput = styled.input`
 	&& {
 		width: 120px;
 		height: 33px;
-		padding: 0 10px;
+		padding: 0 ${Spacing.SMD};
 		border: 1px solid var(--void-border-soft);
-		border-radius: 8px;
+		border-radius: ${Radius.Medium};
 		background: var(--void-bg-2);
 		color: var(--void-fg-0);
-		font-size: 13px;
+		font-size: ${FontSize.SmallMedium};
 		font-family: inherit;
 		outline: none;
 	}
@@ -141,7 +145,7 @@ export const NumberInput = styled.input`
 /** 字段脚注说明 */
 export const FieldHint = styled.span`
 	color: var(--void-fg-3);
-	font-size: 11px;
+	font-size: ${FontSize.XSmall};
 	line-height: 1.4;
 `;
 
@@ -149,13 +153,13 @@ export const FieldHint = styled.span`
 export const DeleteButton = styled.button`
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
-	padding: 8px 12px;
+	gap: ${Spacing.XSM};
+	padding: ${Spacing.SM} ${Spacing.MD};
 	border: 1px solid var(--void-border-soft);
-	border-radius: 8px;
+	border-radius: ${Radius.Medium};
 	background: var(--void-bg-1);
 	color: var(--void-fg-2);
-	font-size: 12px;
+	font-size: ${FontSize.Small};
 	font-family: inherit;
 	cursor: pointer;
 	flex: none;
@@ -169,12 +173,12 @@ export const DeleteButton = styled.button`
 /** 空态提示（居中虚线块形态，与受限目录卡空态同口径） */
 export const EmptyNote = styled.p`
 	margin: 0;
-	padding: 28px 16px;
+	padding: ${Spacing.XXL} ${Spacing.LG};
 	border: 1px dashed var(--void-border-soft);
-	border-radius: 12px;
+	border-radius: ${Radius.XLarge};
 	background: var(--void-bg-1);
 	color: var(--void-fg-3);
-	font-size: 12px;
+	font-size: ${FontSize.Small};
 	line-height: 1.5;
 	text-align: center;
 `;
@@ -183,13 +187,13 @@ export const EmptyNote = styled.p`
 export const AddButton = styled.button`
 	align-self: flex-start;
 	height: 31px;
-	padding: 0 12px;
+	padding: 0 ${Spacing.MD};
 	border: 1px solid var(--void-border);
-	border-radius: 8px;
+	border-radius: ${Radius.Medium};
 	background: var(--void-bg-2);
 	color: var(--void-fg-1);
-	font-size: 12px;
-	font-weight: 500;
+	font-size: ${FontSize.Small};
+	font-weight: ${FontWeight.Medium};
 	font-family: inherit;
 	cursor: pointer;
 	&:hover:not(:disabled) {
@@ -207,19 +211,19 @@ export const SaveRow = styled.div`
 	display: flex;
 	align-items: center;
 	justify-content: flex-end;
-	gap: 8px;
+	gap: ${Spacing.SM};
 `;
 
 /** 保存按钮（loading 期间禁用，主题令牌口径） */
 export const SaveButton = styled.button`
 	height: 30px;
-	padding: 0 16px;
+	padding: 0 ${Spacing.LG};
 	border: 1px solid var(--void-border);
-	border-radius: 8px;
+	border-radius: ${Radius.Medium};
 	background: var(--void-bg-3);
 	color: var(--void-fg-0);
-	font-size: 12px;
-	font-weight: 600;
+	font-size: ${FontSize.Small};
+	font-weight: ${FontWeight.SemiBold};
 	font-family: inherit;
 	cursor: pointer;
 	&:hover:not(:disabled) {
