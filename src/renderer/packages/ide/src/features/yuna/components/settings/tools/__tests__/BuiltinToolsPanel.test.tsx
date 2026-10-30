@@ -211,7 +211,7 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
     expect(mockRefetchMcpList).toHaveBeenCalled();
   }, 15000);
 
-  it('GitHub CLI 启用失败时提示后端文案并显示内联引导，开关恢复可点', async () => {
+  it('GitHub CLI 启用失败时在卡片内联提示后端文案且不重复弹窗，开关恢复可点', async () => {
     // info 后端返回的 gh 安装引导文案
     const backendMessage =
       'GitHub CLI（gh）未安装或不可用。请前往 https://cli.github.com/ 安装 gh CLI 并完成 gh auth login 后重启应用再试。';
@@ -219,17 +219,18 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
     mockSetEnabled.mockRejectedValueOnce({
       response: { data: { code: 'TOOL_ERROR', message: backendMessage } },
     } as never);
-    // info 错误提示监听
+    // info 弹窗监听（全局拦截器负责弹窗，hook 不应重复调用）
     const errorSpy = jest.spyOn(message, 'error').mockImplementation(() => ({} as never));
     renderPanel();
     // info 展开 GitHub CLI 卡片并点击开关
     fireEvent.click(screen.getByRole('button', { name: /GitHub CLI/ }));
     fireEvent.click(screen.getByRole('switch', { name: 'toggle-github-enabled' }));
-    // info message.error 展示后端文案，卡片内出现同文案内联提示
+    // info 卡片内出现后端引导文案
     await waitFor(() => {
-      expect(errorSpy).toHaveBeenCalledWith(backendMessage);
+      expect(screen.getByRole('alert')).toHaveTextContent(backendMessage);
     }, { timeout: 3000 });
-    expect(screen.getByRole('alert')).toHaveTextContent(backendMessage);
+    // info hook 不再重复弹窗，仅保留内联提示
+    expect(errorSpy).not.toHaveBeenCalled();
     // info 失败后开关回弹为关闭且恢复可点
     await waitFor(() => {
       const toggle = screen.getByRole('switch', { name: 'toggle-github-enabled' });
@@ -239,19 +240,25 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
     errorSpy.mockRestore();
   }, 15000);
 
-  it('GitHub CLI 启用失败且响应体无文案时回退通用失败提示', async () => {
+  it('GitHub CLI 启用失败且响应体无文案时内联回退通用失败提示且不弹窗', async () => {
     // info 启停接口拒绝但不携带可读文案
     mockSetEnabled.mockRejectedValueOnce({ response: { data: {} } } as never);
-    // info 错误提示监听
+    // info 弹窗监听（hook 不应再弹窗）
     const errorSpy = jest.spyOn(message, 'error').mockImplementation(() => ({} as never));
     renderPanel();
     fireEvent.click(screen.getByRole('button', { name: /GitHub CLI/ }));
     fireEvent.click(screen.getByRole('switch', { name: 'toggle-github-enabled' }));
-    // info 回退到 i18n 通用启用失败文案
+    // info 内联回退到 i18n 通用启用失败文案
     await waitFor(() => {
-      expect(errorSpy).toHaveBeenCalledWith('启用失败，请稍后重试');
+      expect(screen.getByRole('alert')).toHaveTextContent('启用失败，请稍后重试');
     }, { timeout: 3000 });
-    expect(screen.getByRole('alert')).toHaveTextContent('启用失败，请稍后重试');
+    expect(errorSpy).not.toHaveBeenCalled();
+    // info 失败后开关回弹为关闭且恢复可点
+    await waitFor(() => {
+      const toggle = screen.getByRole('switch', { name: 'toggle-github-enabled' });
+      expect(toggle).not.toBeChecked();
+      expect(toggle).not.toBeDisabled();
+    }, { timeout: 3000 });
     errorSpy.mockRestore();
   }, 15000);
 

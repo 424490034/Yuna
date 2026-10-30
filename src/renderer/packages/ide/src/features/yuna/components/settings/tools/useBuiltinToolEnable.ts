@@ -1,6 +1,5 @@
 // info 按需内置工具启用状态（真实运行态 + 启停开关调用）
 import { useCallback, useMemo, useState } from 'react';
-import { message } from 'antd';
 import {
   useBuiltinMcpSetEnabled,
   useMcpServerList,
@@ -76,7 +75,8 @@ export function useBuiltinToolEnable(
   // info GitHub CLI 真实运行态（仅 connected 视为已启用）
   const githubEnabled = listRes.data?.data.runtimes[githubServerId]?.status === 'connected';
 
-  // info 切换启用状态：成功后刷新真实运行态并清空错误，失败提示后端文案且保留原状态
+  // info 切换启用状态：成功后刷新真实运行态并清空错误，失败仅保留内联文案且回退原状态
+  // info 全局拦截器已弹出服务端文案，此处不再重复 toast
   const toggleGithub = useCallback(
     (enabled: boolean) => {
       setToggling(true);
@@ -86,13 +86,12 @@ export function useBuiltinToolEnable(
           refetchList();
         })
         .catch((error: unknown) => {
-          // info 后端引导文案优先，缺失时回退通用失败文案
+          // info 后端引导文案优先，缺失时回退 i18n 通用失败文案
           const fallback = enabled
             ? t('settings.builtinTools.enableFailed')
             : t('settings.builtinTools.disableFailed');
           const detail = extractRequestErrorMessage(error) ?? fallback;
           setErrorText(detail);
-          message.error(detail);
         })
         .finally(() => {
           setToggling(false);
