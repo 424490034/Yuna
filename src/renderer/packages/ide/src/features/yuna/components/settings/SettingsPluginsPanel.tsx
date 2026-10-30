@@ -830,7 +830,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 										) : null}
 									</div>
 									{runtime && (runtime.skills > 0 || runtime.commands > 0 || runtime.mcpServers > 0) ? (
-										<p className="ref-settings-proxy-hint" style={{ marginTop: 10 }}>
+										<p className="ref-settings-proxy-hint ref-settings-b1a-hint-top10">
 											{t('settings.plugins.runtimeReadyDesc')}
 										</p>
 									) : null}

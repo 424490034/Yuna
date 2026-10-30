@@ -12172,6 +12172,11 @@ async function buildIdeSystemPrompt(
 ): Promise<string> {
   const baseSection = catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT);
   const sections: string[] = [baseSection];
+  // info 网络研究规范段：静态文本紧随基础段注入（不随请求变化，保护 provider 前缀缓存）
+  const webResearchSection = catalogPromptText('agent.webResearch', '');
+  if (webResearchSection.trim()) {
+    sections.push(webResearchSection);
+  }
   // info 智能体专属身份提示：紧随通用基座注入，明确本轮以该智能体身份执行
   const agentPromptSection = agentProfile ? buildIdeAgentPromptSection(agentProfile) : null;
   if (agentPromptSection) {

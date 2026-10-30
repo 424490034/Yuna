@@ -60,7 +60,7 @@ export const TextInput = styled.input`
 
 	&:focus {
 		outline: none;
-		border-color: var(--void-accent, #4c8dff);
+		border-color: var(--void-accent);
 	}
 `;
 

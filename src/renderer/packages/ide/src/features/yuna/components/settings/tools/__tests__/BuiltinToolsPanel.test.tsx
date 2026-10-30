@@ -16,6 +16,9 @@ if (typeof globalThis.MessageChannel === 'undefined') {
   globalThis.MessageChannel = NodeMessageChannel as unknown as typeof MessageChannel;
 }
 
+// info 放宽单测超时（与 nodeServer 并行定向运行时避免资源竞争超时）
+jest.setTimeout(120000);
+
 // info 内置设置查询替身数据（含 brave/dify/滴滴/fetch/memory/filesystem 配置）
 const MOCK_SETTINGS = {
   data: {
@@ -62,6 +65,8 @@ const MOCK_MCP_LIST = {
 const mockUpdateSettings = jest.fn(() => Promise.resolve({} as never));
 // info 网页搜索保存 mock
 const mockSaveWebSearch = jest.fn(() => Promise.resolve({} as never));
+// info 网页搜索连接测试 mock
+const mockTestProvider = jest.fn(() => Promise.resolve({ data: { data: { ok: true, latencyMs: 12 } } } as never));
 // info 内置设置重查 mock
 const mockRefetchSettings = jest.fn(() => Promise.resolve({} as never));
 // info 网页搜索重查 mock
@@ -77,6 +82,7 @@ jest.mock('../../../../apis/builtinTools', () => ({
   useUpdateBuiltinMcpSettings: () => [{}, mockUpdateSettings],
   useWebSearchConfigQuery: () => [{ data: { data: mockWebSearchConfig } }, mockRefetchWebSearch],
   useWebSearchConfigSave: () => [{}, mockSaveWebSearch],
+  useWebSearchTestProvider: () => [{}, mockTestProvider],
   useMcpServerList: () => [{ data: MOCK_MCP_LIST.data }, mockRefetchMcpList],
   useBuiltinMcpSetEnabled: () => [{}, mockSetEnabled],
 }));
@@ -141,7 +147,7 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
     }, { timeout: 3000 });
     // info 保存成功后重查数据并关闭抽屉
     expect(mockRefetchSettings).toHaveBeenCalled();
-  }, 15000);
+  }, 120000);
 
   it('网页搜索源卡片展开并编辑提交后走搜索配置保存通道', async () => {
     renderPanel();
@@ -174,7 +180,7 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
     expect(deepseek?.apiKey).toBe('');
     expect(deepseek?.baseUrl).toBe('https://api.deepseek.com');
     expect(mockRefetchWebSearch).toHaveBeenCalled();
-  }, 15000);
+  }, 120000);
 
   it('保存失败时提示错误并保留抽屉', async () => {
     // info 保存失败替身
@@ -194,7 +200,7 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
     }, { timeout: 3000 });
     expect(screen.getByLabelText('Tavily')).toBeInTheDocument();
     errorSpy.mockRestore();
-  }, 15000);
+  }, 120000);
 
   it('GitHub CLI 启用开关调用真实启停接口并刷新运行态', async () => {
     renderPanel();
@@ -209,7 +215,7 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
       });
     }, { timeout: 3000 });
     expect(mockRefetchMcpList).toHaveBeenCalled();
-  }, 15000);
+  }, 120000);
 
   it('GitHub CLI 启用失败时在卡片内联提示后端文案且不重复弹窗，开关恢复可点', async () => {
     // info 后端返回的 gh 安装引导文案
@@ -238,7 +244,7 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
       expect(toggle).not.toBeDisabled();
     }, { timeout: 3000 });
     errorSpy.mockRestore();
-  }, 15000);
+  }, 120000);
 
   it('GitHub CLI 启用失败且响应体无文案时内联回退通用失败提示且不弹窗', async () => {
     // info 启停接口拒绝但不携带可读文案
@@ -260,7 +266,7 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
       expect(toggle).not.toBeDisabled();
     }, { timeout: 3000 });
     errorSpy.mockRestore();
-  }, 15000);
+  }, 120000);
 
   it('无配置项卡片展开后提示暂无可配置项且无编辑按钮', () => {
     renderPanel();

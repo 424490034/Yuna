@@ -15,6 +15,9 @@ if (typeof globalThis.MessageChannel === 'undefined') {
   globalThis.MessageChannel = NodeMessageChannel as unknown as typeof MessageChannel;
 }
 
+// info 放宽单测超时（与 nodeServer 并行定向运行时避免资源竞争超时）
+jest.setTimeout(120000);
+
 // info 当前网页搜索配置替身（用例可切换为空对象或缺失）
 let mockWebSearchConfig: WebSearchStoreConfig | undefined;
 
@@ -31,6 +34,7 @@ jest.mock('../../../../apis/builtinTools', () => ({
   useUpdateBuiltinMcpSettings: () => [{}, jest.fn(() => Promise.resolve({} as never))],
   useWebSearchConfigQuery: () => [{ data: { data: mockWebSearchConfig } }, mockRefetchWebSearch],
   useWebSearchConfigSave: () => [{}, mockSaveWebSearch],
+  useWebSearchTestProvider: () => [{}, jest.fn(() => Promise.resolve({} as never))],
   useMcpServerList: () => [
     { data: { data: { servers: [], runtimes: {} } } },
     jest.fn(() => Promise.resolve({} as never)),
@@ -87,7 +91,7 @@ describe('BuiltinToolsPanel 网页搜索配置容错', () => {
     expect(saved.providers.find((provider) => provider.id === 'tavily')?.apiKey).toBe('tavily-empty');
     expect(saved.providers.find((provider) => provider.id === 'deepseek')).toBeTruthy();
     expect(mockRefetchWebSearch).toHaveBeenCalled();
-  }, 15000);
+  }, 120000);
 
   // info 整份配置缺失时用默认骨架保存
   it('整份配置缺失时用默认骨架保存', async () => {
@@ -104,5 +108,5 @@ describe('BuiltinToolsPanel 网页搜索配置容错', () => {
       'https://api.deepseek.com',
     );
     expect(mockRefetchWebSearch).toHaveBeenCalled();
-  }, 15000);
+  }, 120000);
 });

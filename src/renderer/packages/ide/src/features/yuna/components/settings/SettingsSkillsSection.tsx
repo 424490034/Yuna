@@ -394,7 +394,7 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 							onClick={() => onRefreshDiskSkills()}
 							title={t('agentSettings.skillsRefreshTitle') || 'Rescan disk skills'}
 						>
-							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: 4 }}><path d="M23 4v6h-6M1 20v-6h6" strokeLinecap="round" strokeLinejoin="round"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" strokeLinecap="round" strokeLinejoin="round"/></svg>
+							<svg className="ref-settings-b1a-icon-gap-right" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M23 4v6h-6M1 20v-6h6" strokeLinecap="round" strokeLinejoin="round"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" strokeLinecap="round" strokeLinejoin="round"/></svg>
 							{t('agentSettings.skillsRefresh')}
 						</button>
 					) : null}
@@ -423,13 +423,13 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 				}}
 			/>
 			{inheritedFiltered.length > 0 ? (
-				<details className="ref-settings-provider-details" style={{ marginBottom: 14 }}>
+				<details className="ref-settings-provider-details ref-settings-b1a-details-gap">
 					<summary className="ref-settings-provider-summary">
 						<span className="ref-settings-provider-summary-chev" aria-hidden />
 						<span className="ref-settings-provider-summary-text">{t('agentSettings.inheritedSkillsTitle')}</span>
 						<span className="ref-settings-provider-summary-tag">{String(inheritedFiltered.length)}</span>
 					</summary>
-					<ul className="ref-settings-agent-skill-disk-list" style={{ marginTop: 14 }}>
+					<ul className="ref-settings-agent-skill-disk-list ref-settings-b1a-list-gap-top">
 						{inheritedFiltered.map((s) => {
 							const enabled = s.enabled !== false;
 							return (
@@ -462,13 +462,13 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 				</details>
 			) : null}
 			{pluginFiltered.length > 0 ? (
-				<details className="ref-settings-provider-details" style={{ marginBottom: 14 }}>
+				<details className="ref-settings-provider-details ref-settings-b1a-details-gap">
 					<summary className="ref-settings-provider-summary">
 						<span className="ref-settings-provider-summary-chev" aria-hidden />
 						<span className="ref-settings-provider-summary-text">{t('agentSettings.pluginSkillsTitle')}</span>
 						<span className="ref-settings-provider-summary-tag">{String(pluginFiltered.length)}</span>
 					</summary>
-					<ul className="ref-settings-agent-skill-disk-list" style={{ marginTop: 14 }}>
+					<ul className="ref-settings-agent-skill-disk-list ref-settings-b1a-list-gap-top">
 						{pluginFiltered.map((s) => (
 							<li key={s.id} className="ref-settings-agent-skill-disk-card">
 								<div className="ref-settings-agent-skill-disk-main">

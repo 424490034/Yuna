@@ -23,11 +23,11 @@ export function GeneralProxySection({ value, onChange }: GeneralProxySectionProp
 			<h2 className="ref-settings-subhead">{t('settings.general.proxyTitle')}</h2>
 			<div className="ref-settings-agent-card">
 				<div className="ref-settings-agent-card-title">{t('settings.general.proxyTitle')}</div>
-				<p className="ref-settings-agent-card-desc" style={{ marginTop: 8 }}>
+				<p className="ref-settings-agent-card-desc ref-settings-a-desc-top">
 					{t('settings.general.proxyLead')}
 				</p>
 
-				<div className="ref-settings-field ref-settings-field--toggle" style={{ marginTop: 18 }}>
+				<div className="ref-settings-field ref-settings-field--toggle ref-settings-field--card-lead">
 					<span>{t('settings.general.proxyEnable')}</span>
 					<button
 						type="button"

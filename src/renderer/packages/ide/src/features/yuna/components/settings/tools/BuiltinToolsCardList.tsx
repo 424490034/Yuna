@@ -4,22 +4,6 @@ import type { WebSearchStoreConfig } from '../../../apis/builtinTools';
 import { BUILTIN_TOOL_CARDS, GITHUB_BUILTIN_ID, WEB_SEARCH_CARD_ID, pickSettingsValue } from '../../../hooks/builtinToolCards';
 import type { BuiltinConfigField } from './builtinTools.types';
 import { formatDisplayValue } from './builtinToolsFormat';
-import {
-  BodyActions,
-  BodyField,
-  CardBody,
-  CardDesc,
-  CardHead,
-  CardHeadText,
-  CardItem,
-  CardList,
-  CardTitleRow,
-  EmptyHint,
-  FieldLabel,
-  FieldValue,
-  StatusBadge,
-  InlineError,
-} from './builtinTools.styles';
 
 // info 卡片列表入参（聚合面板状态与回调）
 export interface BuiltinToolsCardListProps {
@@ -54,6 +38,15 @@ export interface BuiltinToolsCardListProps {
 }
 
 /**
+ * 状态徽标视觉变体（已启用/已配置为 connected，否则为 not-started）
+ * @param on 是否处于启用或已配置状态
+ * @returns 徽标修饰类名
+ */
+function statusClass(on: boolean): string {
+  return on ? 'ref-mcp-status--connected' : 'ref-mcp-status--not-started';
+}
+
+/**
  * 内置工具设置卡片列表
  */
 export function BuiltinToolsCardList(props: BuiltinToolsCardListProps) {
@@ -62,22 +55,27 @@ export function BuiltinToolsCardList(props: BuiltinToolsCardListProps) {
   const webSearchValues = webSearchFields.length > 0 && expandedId === WEB_SEARCH_CARD_ID ? props.buildWebSearchValues() : {};
 
   return (
-    <CardList>
+    <ul className="ref-builtin-tools-list">
       {/* info 网页搜索源卡片（provider 配置含 deepseek 搜索 apiKey） */}
-      <CardItem>
-        <CardHead type="button" aria-expanded={expandedId === WEB_SEARCH_CARD_ID} onClick={() => onToggle(WEB_SEARCH_CARD_ID)}>
-          <CardHeadText>
-            <CardTitleRow>
-              {t('settings.builtinTools.webSearchCard')}
-              <StatusBadge $on={props.webSearchConfigured}>
+      <li className="ref-mcp-server-row">
+        <button
+          type="button"
+          className="ref-mcp-server-head ref-builtin-tool-head"
+          aria-expanded={expandedId === WEB_SEARCH_CARD_ID}
+          onClick={() => onToggle(WEB_SEARCH_CARD_ID)}
+        >
+          <span className="ref-settings-field-label-group">
+            <span className="ref-mcp-server-info">
+              <span className="ref-mcp-server-name">{t('settings.builtinTools.webSearchCard')}</span>
+              <span className={`ref-mcp-status ${statusClass(props.webSearchConfigured)}`}>
                 {props.webSearchConfigured ? t('settings.builtinTools.statusConfigured') : t('settings.builtinTools.statusNotConfigured')}
-              </StatusBadge>
-            </CardTitleRow>
-            <CardDesc>{t('settings.builtinTools.webSearchCardDesc')}</CardDesc>
-          </CardHeadText>
-        </CardHead>
+              </span>
+            </span>
+            <span className="ref-builtin-tool-desc">{t('settings.builtinTools.webSearchCardDesc')}</span>
+          </span>
+        </button>
         {expandedId === WEB_SEARCH_CARD_ID && (
-          <CardBody>
+          <div className="ref-builtin-tool-body">
             {webSearchFields.map((field) => {
               // info provider 展示名（抽屉字段覆盖优先，其次取库中已存名，最后回退 id）
               const providerId = field.key.split('.')[1];
@@ -86,64 +84,69 @@ export function BuiltinToolsCardList(props: BuiltinToolsCardListProps) {
                 (webSearch?.providers ?? []).find((provider) => provider.id === providerId)?.name ??
                 providerId;
               return (
-                <BodyField key={field.key}>
-                  <FieldLabel>{providerName}</FieldLabel>
-                  <FieldValue>
+                <div key={field.key} className="ref-builtin-tool-field">
+                  <span className="ref-builtin-tool-field-label">{providerName}</span>
+                  <span className="ref-builtin-tool-field-value">
                     {formatDisplayValue(
                       field,
                       webSearchValues[field.key],
                       t('settings.builtinTools.statusConfigured'),
                       t('settings.builtinTools.statusNotConfigured'),
                     )}
-                  </FieldValue>
-                </BodyField>
+                  </span>
+                </div>
               );
             })}
-            <BodyActions>
+            <div className="ref-builtin-tool-actions">
               {/* info 编辑入口（aria-label 固定可访问名，避免卡片描述干扰检索） */}
               <Button size="small" aria-label="edit-builtin-card" onClick={props.onEditWebSearch}>
                 {t('settings.builtinTools.edit')}
               </Button>
-            </BodyActions>
-          </CardBody>
+            </div>
+          </div>
         )}
-      </CardItem>
+      </li>
       {/* info 内置工具卡片列表 */}
       {BUILTIN_TOOL_CARDS.map((card) => {
         // info 按需内置 server 使用真实运行态，其余沿用默认自动连接状态
         const isOnDemand = card.builtinId === GITHUB_BUILTIN_ID;
         const enabled = isOnDemand ? props.githubEnabled : card.autoStart;
         return (
-          <CardItem key={card.builtinId}>
-            <CardHead type="button" aria-expanded={expandedId === card.builtinId} onClick={() => onToggle(card.builtinId)}>
-              <CardHeadText>
-                <CardTitleRow>
-                  {card.displayName}
-                  <StatusBadge $on={enabled}>
+          <li key={card.builtinId} className="ref-mcp-server-row">
+            <button
+              type="button"
+              className="ref-mcp-server-head ref-builtin-tool-head"
+              aria-expanded={expandedId === card.builtinId}
+              onClick={() => onToggle(card.builtinId)}
+            >
+              <span className="ref-settings-field-label-group">
+                <span className="ref-mcp-server-info">
+                  <span className="ref-mcp-server-name">{card.displayName}</span>
+                  <span className={`ref-mcp-status ${statusClass(enabled)}`}>
                     {enabled ? t('settings.builtinTools.statusEnabled') : t('settings.builtinTools.statusDisabled')}
-                  </StatusBadge>
-                </CardTitleRow>
-                <CardDesc>{card.description}</CardDesc>
-              </CardHeadText>
-            </CardHead>
+                  </span>
+                </span>
+                <span className="ref-builtin-tool-desc">{card.description}</span>
+              </span>
+            </button>
             {expandedId === card.builtinId && (
-              <CardBody>
+              <div className="ref-builtin-tool-body">
                 {/* info 无配置项卡片展示提示 */}
                 {card.configFields.length === 0 ? (
-                  <EmptyHint>{t('settings.builtinTools.noConfig')}</EmptyHint>
+                  <p className="ref-builtin-tool-empty">{t('settings.builtinTools.noConfig')}</p>
                 ) : (
                   card.configFields.map((field) => (
-                    <BodyField key={field.key}>
-                      <FieldLabel>{t(field.labelKey)}</FieldLabel>
-                      <FieldValue>
+                    <div key={field.key} className="ref-builtin-tool-field">
+                      <span className="ref-builtin-tool-field-label">{t(field.labelKey)}</span>
+                      <span className="ref-builtin-tool-field-value">
                         {formatDisplayValue(
                           field,
                           pickSettingsValue(settings, field.key),
                           t('settings.builtinTools.statusEnabled'),
                           t('settings.builtinTools.statusDisabled'),
                         )}
-                      </FieldValue>
-                    </BodyField>
+                      </span>
+                    </div>
                   ))
                 )}
                 {/* info 按需内置 server 启用开关（真实调用启停接口） */}
@@ -151,10 +154,10 @@ export function BuiltinToolsCardList(props: BuiltinToolsCardListProps) {
                   <>
                     {/* info 启停失败的内联引导（后端文案） */}
                     {props.githubError && (
-                      <InlineError role="alert">{props.githubError}</InlineError>
+                      <p role="alert" className="ref-builtin-tool-inline-error">{props.githubError}</p>
                     )}
-                    <BodyActions>
-                      <FieldLabel>{t('settings.builtinTools.enableOnDemand')}</FieldLabel>
+                    <div className="ref-settings-git-field">
+                      <span className="ref-settings-git-label">{t('settings.builtinTools.enableOnDemand')}</span>
                       <Switch
                         size="small"
                         checked={props.githubEnabled}
@@ -163,23 +166,23 @@ export function BuiltinToolsCardList(props: BuiltinToolsCardListProps) {
                         aria-label="toggle-github-enabled"
                         onChange={props.onToggleGithub}
                       />
-                    </BodyActions>
+                    </div>
                   </>
                 )}
                 {/* info 有配置项才显示编辑入口 */}
                 {card.configFields.length > 0 && (
-                  <BodyActions>
+                  <div className="ref-builtin-tool-actions">
                     {/* info 编辑入口（aria-label 固定可访问名，避免卡片描述干扰检索） */}
                     <Button size="small" aria-label="edit-builtin-card" onClick={() => props.onEditBuiltin(card.builtinId)}>
                       {t('settings.builtinTools.edit')}
                     </Button>
-                  </BodyActions>
+                  </div>
                 )}
-              </CardBody>
+              </div>
             )}
-          </CardItem>
+          </li>
         );
       })}
-    </CardList>
+    </ul>
   );
 }

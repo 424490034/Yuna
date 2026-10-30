@@ -45,7 +45,7 @@ export function SettingsRoleModelsPanel({ value, onChange, modelEntries, modelPr
 			<h2 className="ref-settings-subhead">{t('settings.roleModels.sectionTitle')}</h2>
 			<div className="ref-settings-agent-card">
 				<div className="ref-settings-agent-card-title">{t('settings.roleModels.sectionTitle')}</div>
-				<p className="ref-settings-agent-card-desc" style={{ marginTop: 8 }}>
+				<p className="ref-settings-agent-card-desc ref-settings-a-desc-top">
 					{t('settings.roleModels.lead')}
 				</p>
 				{ROLE_ROWS.map((row, index) => {
@@ -53,8 +53,7 @@ export function SettingsRoleModelsPanel({ value, onChange, modelEntries, modelPr
 					return (
 						<div
 							key={row.key}
-							className="ref-settings-field"
-							style={{ marginTop: index === 0 ? 18 : undefined }}
+							className={`ref-settings-field${index === 0 ? ' ref-settings-field--card-lead' : ''}`}
 						>
 							<span>{t(row.labelKey)}</span>
 							<VoidSelect

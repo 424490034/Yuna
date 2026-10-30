@@ -32,20 +32,20 @@ export function ModelsDiscoverModal(props: ModelsDiscoverModalProps) {
 			>
 				<h2 id="ref-settings-provider-search-title">{t('settings.searchProviderModelsTitle')}</h2>
 				<div className="ref-settings-provider-search-modal-copy">
-					<p className="ref-settings-lead" style={{ marginBottom: 10 }}>
+					<p className="ref-settings-lead ref-settings-a-search-copy">
 						{t('settings.searchProviderModelsSummary', {
 							totalCount: modal.totalDiscovered,
 							providerName: modal.providerName,
 						})}
 					</p>
 					{modal.duplicateCount > 0 ? (
-						<p className="ref-settings-field-hint" style={{ marginTop: 0 }}>
+						<p className="ref-settings-field-hint ref-settings-a-hint-flush">
 							{t('settings.searchProviderModelsFiltered', {
 								duplicateCount: modal.duplicateCount,
 							})}
 						</p>
 					) : null}
-					<p className="ref-settings-field-hint" style={{ marginTop: 0 }}>
+					<p className="ref-settings-field-hint ref-settings-a-hint-flush">
 						{modal.addedCount > 0
 							? t('settings.searchProviderModelsImportReady', {
 									addedCount: modal.addedCount,

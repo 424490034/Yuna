@@ -521,15 +521,15 @@ export function SettingsUsageStatsPanel({ shell, modelEntries, modelProviders }:
 
 	const chartColors = useMemo(
 		() => [
-			'var(--ref-usage-chart-0)',
-			'var(--ref-usage-chart-1)',
-			'var(--ref-usage-chart-2)',
-			'var(--ref-usage-chart-3)',
-			'var(--ref-usage-chart-4)',
-			'var(--ref-usage-chart-5)',
-			'var(--ref-usage-chart-6)',
-			'var(--ref-usage-chart-7)',
-			'var(--ref-usage-chart-8)',
+			'var(--void-usage-chart-0)',
+			'var(--void-usage-chart-1)',
+			'var(--void-usage-chart-2)',
+			'var(--void-usage-chart-3)',
+			'var(--void-usage-chart-4)',
+			'var(--void-usage-chart-5)',
+			'var(--void-usage-chart-6)',
+			'var(--void-usage-chart-7)',
+			'var(--void-usage-chart-8)',
 		],
 		[]
 	);
@@ -760,14 +760,14 @@ export function SettingsUsageStatsPanel({ shell, modelEntries, modelProviders }:
 						</div>
 					</div>
 				) : null}
-				<div className="ref-settings-usage-chart-wrap">
+				<div className="ref-settings-usage-chart-wrap ref-settings-b1b-usage-chart">
 					{chartRows.rows.length > 0 && chartRows.modelCols.length > 0 ? (
 						<ResponsiveContainer width="100%" height={280}>
 							<AreaChart data={chartRows.rows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-								<CartesianGrid stroke="var(--ref-usage-chart-grid)" strokeDasharray="3 3" />
-								<XAxis dataKey="day" tick={{ fill: 'var(--ref-usage-chart-axis)', fontSize: 11 }} tickLine={false} />
+								<CartesianGrid stroke="var(--void-usage-chart-grid)" strokeDasharray="3 3" />
+								<XAxis dataKey="day" tick={{ fill: 'var(--void-usage-chart-axis)', fontSize: 11 }} tickLine={false} />
 								<YAxis
-									tick={{ fill: 'var(--ref-usage-chart-axis)', fontSize: 11 }}
+									tick={{ fill: 'var(--void-usage-chart-axis)', fontSize: 11 }}
 									tickLine={false}
 									width={52}
 									tickFormatter={(v) => formatTokensAbbrev(Number(v))}
@@ -798,7 +798,7 @@ export function SettingsUsageStatsPanel({ shell, modelEntries, modelProviders }:
 										);
 									}}
 								/>
-								<Legend wrapperStyle={{ fontSize: 12, color: 'var(--ref-usage-chart-axis)' }} />
+								<Legend />
 								{chartRows.modelCols.map((mid, idx) => (
 									<Area
 										key={mid}

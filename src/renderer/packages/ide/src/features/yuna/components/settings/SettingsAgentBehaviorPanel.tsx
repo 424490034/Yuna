@@ -255,11 +255,11 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 					<div className="ref-settings-agent-card-title">
 						{t('agentBehavior.personaDelegationTitle')}
 					</div>
-					<p className="ref-settings-agent-card-desc" style={{ margin: '8px 0 12px' }}>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-block">
 						{t('agentBehavior.personaDelegationDesc')}
 					</p>
 					{/* info 助手名字（非空时注入"你是 {agentName}"；blur 提交） */}
-					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 4, marginBottom: 4 }}>
+					<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-first">
 						<span>{t('agentBehavior.agentNameLabel')}</span>
 						<input
 							type="text"
@@ -272,7 +272,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						/>
 					</label>
 					{/* info 用户称呼（非空时注入"称呼用户为 {userNickname}"；blur 提交） */}
-					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8, marginBottom: 4 }}>
+					<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-tight">
 						<span>{t('agentBehavior.userNicknameLabel')}</span>
 						<input
 							type="text"
@@ -285,7 +285,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						/>
 					</label>
 					{/* info 身份介绍（openclaw IDENTITY theme 式一句话；blur 提交） */}
-					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8, marginBottom: 4 }}>
+					<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-tight">
 						<span>{t('agentBehavior.customIdentityLabel')}</span>
 						<input
 							type="text"
@@ -302,7 +302,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 							}}
 						/>
 					</label>
-					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8, marginBottom: 4 }}>
+					<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-tight">
 						<span>{t('agentBehavior.personaLabel')}</span>
 						<VoidSelect
 							ariaLabel={t('agentBehavior.personaLabel')}
@@ -313,7 +313,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						/>
 					</label>
 					{/* info 自定义人设（openclaw SOUL 卡式自由文本；非空且达标时整体覆盖预设卡；blur 提交） */}
-					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8, marginBottom: 4 }}>
+					<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-tight">
 						<span>{t('agentBehavior.customPersonaLabel')}</span>
 						<textarea
 							value={behavior.customPersona}
@@ -332,7 +332,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						) : null}
 					</label>
 					{/* info 性格补充（预设卡基础上追加性格微调；blur 提交） */}
-					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8, marginBottom: 4 }}>
+					<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-tight">
 						<span>{t('agentBehavior.personalityNoteLabel')}</span>
 						<textarea
 							value={behavior.personalityNote}
@@ -344,7 +344,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 							onBlur={() => void patchBehavior({ personalityNote: behavior.personalityNote.trim() })}
 						/>
 					</label>
-					<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8, marginBottom: 4 }}>
+					<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-tight">
 						<span>{t('agentBehavior.delegationLabel')}</span>
 						<VoidSelect
 							ariaLabel={t('agentBehavior.delegationLabel')}
@@ -360,9 +360,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 				<div className="ref-settings-agent-card-title">
 					{t('agentBehavior.executionTitle')}
 				</div>
-				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentBehavior.shellPermissionMode')}</span>
-					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
 						{t('agentBehavior.shellPermissionModeDesc')}
 					</p>
 					<VoidSelect
@@ -377,7 +377,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 					/>
 				</label>
 				{getShellPermissionMode(v) === 'rules' ? (
-					<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+					<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 						<div>
 							<div className="ref-settings-agent-card-title">{t('agent.settings.skipSafeShell')}</div>
 							<p className="ref-settings-agent-card-desc">{t('agentSettings.safetySkipDesc')}</p>
@@ -397,7 +397,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						</button>
 					</div>
 				) : null}
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agent.settings.confirmWrites')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.safetyWritesDesc')}</p>
@@ -412,7 +412,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						<span className="ref-settings-toggle-knob" />
 					</button>
 				</div>
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.referencesEditableTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.referencesEditableDesc')}</p>
@@ -427,7 +427,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						<span className="ref-settings-toggle-knob" />
 					</button>
 				</div>
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.backgroundForkTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.backgroundForkDesc')}</p>
@@ -442,7 +442,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						<span className="ref-settings-toggle-knob" />
 					</button>
 				</div>
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.ptyChannelTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.ptyChannelDesc')}</p>
@@ -457,7 +457,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						<span className="ref-settings-toggle-knob" />
 					</button>
 				</div>
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.backgroundCommandTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.backgroundCommandDesc')}</p>
@@ -472,7 +472,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						<span className="ref-settings-toggle-knob" />
 					</button>
 				</div>
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.serviceChannelTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.serviceChannelDesc')}</p>
@@ -487,7 +487,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						<span className="ref-settings-toggle-knob" />
 					</button>
 				</div>
-				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentSettings.serviceRegistryLimitLabel')}</span>
 					<input
 						type="number"
@@ -496,11 +496,11 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						value={v.serviceRegistryLimit ?? 16}
 						onChange={(event) => patch({ serviceRegistryLimit: Number(event.target.value) || 16 })}
 					/>
-					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
 						{t('agentSettings.serviceRegistryLimitDesc')}
 					</p>
 				</label>
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.xdevToolsTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.xdevToolsDesc')}</p>
@@ -515,9 +515,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						<span className="ref-settings-toggle-knob" />
 					</button>
 				</div>
-				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentSettings.xdevDocsLabel')}</span>
-					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
 						{t('agentSettings.xdevDocsDesc')}
 					</p>
 					<VoidSelect
@@ -531,15 +531,14 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						]}
 					/>
 				</label>
-				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8, marginBottom: 4 }}>
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-tight">
 					<span>{t('agentSettings.xdevInlineLabel')}</span>
-					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
 						{t('agentSettings.xdevInlineDesc')}
 					</p>
 					<input
 						type="text"
-						className="ref-settings-agent-number"
-						style={{ width: '100%' }}
+						className="ref-settings-agent-number ref-settings-a-input-full"
 						placeholder={t('agentSettings.xdevInlinePlaceholder')}
 						value={(v.xdevInlineDevices ?? []).join(', ')}
 						onChange={(e) =>
@@ -552,7 +551,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						}
 					/>
 				</label>
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.mistakeLimitTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.mistakeLimitDesc')}</p>
@@ -567,7 +566,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						<span className="ref-settings-toggle-knob" />
 					</button>
 				</div>
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 12, alignItems: 'center' }}>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced-center">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.maxMistakesLabel')}</div>
 					</div>
@@ -585,9 +584,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 					/>
 				</div>
 				{/* info 单轮硬超时：整轮墙钟末级兜底（缺省 1h，0=不限制）；长任务被中途掐断时可放宽或关闭 */}
-				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentSettings.roundHardTimeoutLabel')}</span>
-					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
 						{t('agentSettings.roundHardTimeoutDesc')}
 					</p>
 					<VoidSelect
@@ -598,9 +597,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 					/>
 				</label>
 				{/* info 单轮最大工具步数：0=不限制（Infinity），未设置=默认 50；长任务被步数上限收口时可放宽 */}
-				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentSettings.maxToolRoundsLabel')}</span>
-					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
 						{t('agentSettings.maxToolRoundsDesc')}
 					</p>
 					<VoidSelect
@@ -611,9 +610,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 					/>
 				</label>
 				{/* info workpool 并发上限：keep-alive 子代理池的 worker 并发数（默认 4） */}
-				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentSettings.workpoolConcurrencyLabel')}</span>
-					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
 						{t('agentSettings.workpoolConcurrencyDesc')}
 					</p>
 					<VoidSelect
@@ -631,9 +630,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 					/>
 				</label>
 				{/* info provider 并发上限：同一 provider 在途请求数（0=不限；环境变量优先） */}
-				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentSettings.providerConcurrencyLabel')}</span>
-					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
 						{t('agentSettings.providerConcurrencyDesc')}
 					</p>
 					<VoidSelect
@@ -652,9 +651,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 					/>
 				</label>
 				{/* info 重启后台子代理复活策略：默认丢弃，resume 时按转录冷恢复（隐式模型调用） */}
-				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentSettings.backgroundTaskReviveLabel')}</span>
-					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
 						{t('agentSettings.backgroundTaskReviveDesc')}
 					</p>
 					<VoidSelect
@@ -668,9 +667,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 					/>
 				</label>
 				{/* info 提示词缓存预热模式：off 关闭 / streaming 仅轮内保护 / idle 轮末转空闲续热（默认） */}
-				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentSettings.cacheWarmingModeLabel')}</span>
-					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
 						{t('agentSettings.cacheWarmingModeDesc')}
 					</p>
 					<VoidSelect
@@ -690,9 +689,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 					/>
 				</label>
 				{/* info 模型回退：主模型不可用（限流/容量/服务端/用量上限）时自动切换（空=关闭） */}
-				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentSettings.retryFallbackLabel')}</span>
-					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
 						{t('agentSettings.retryFallbackDesc')}
 					</p>
 					<VoidSelect
@@ -706,9 +705,9 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 					/>
 				</label>
 				{/* info 回退触发策略：控制哪些错误触发自动切换（默认 any） */}
-				<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 12, marginBottom: 4 }}>
+				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-section">
 					<span>{t('agentSettings.retryFallbackOnLabel')}</span>
-					<p className="ref-settings-agent-card-desc" style={{ margin: '4px 0 8px' }}>
+					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
 						{t('agentSettings.retryFallbackOnDesc')}
 					</p>
 					<VoidSelect
@@ -719,7 +718,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 					/>
 				</label>
 				{/* info 压缩展示开关：分隔线与节省徽标（缺省全开，可各自关闭） */}
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agent.compactionDivider.settingDividerTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agent.compactionDivider.settingDividerDesc')}</p>
@@ -741,7 +740,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						<span className="ref-settings-toggle-knob" />
 					</button>
 				</div>
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agent.compactionDivider.settingSavingsTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agent.compactionDivider.settingSavingsDesc')}</p>
@@ -764,7 +763,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 					</button>
 				</div>
 				{/* info 通用自动续跑：模型提前收尾时自动续跑推进未完成工作（默认开启，3 轮） */}
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.autoContinuationTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.autoContinuationDesc')}</p>
@@ -787,7 +786,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 					</button>
 				</div>
 				{/* info 子代理完成度探测：周期侧轮自评 0–100%，子任务面板展示进度（默认开启） */}
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.subagentCompletionProbeTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentSettings.subagentCompletionProbeDesc')}</p>
@@ -810,19 +809,19 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 
 			<div className="ref-settings-agent-card ref-settings-agent-card--behavior">
 				<div className="ref-settings-agent-card-title">{t('agentBehavior.toolRulesTitle')}</div>
-				<p className="ref-settings-agent-card-desc" style={{ marginTop: 8 }}>
+				<p className="ref-settings-agent-card-desc ref-settings-a-desc-top">
 					{t('agentBehavior.toolRulesDesc')}
 				</p>
 				{(v.toolPermissionRules ?? []).length === 0 ? (
-					<p className="ref-settings-agent-empty" style={{ marginTop: 10 }}>
+					<p className="ref-settings-agent-empty ref-settings-a-empty-top">
 						{t('agentBehavior.toolRulesEmpty')}
 					</p>
 				) : null}
-				<ul className="ref-settings-agent-list ref-settings-tool-perm-rule-list" style={{ marginTop: 12 }}>
+				<ul className="ref-settings-agent-list ref-settings-tool-perm-rule-list ref-settings-a-list-top12">
 					{(v.toolPermissionRules ?? []).map((rule, idx) => (
 						<li key={rule.id ?? `tp-${idx}`} className="ref-settings-agent-item ref-settings-tool-perm-rule-item">
 							<div className="ref-settings-tool-perm-rule-fields">
-								<label className="ref-settings-field ref-settings-field--compact" style={{ minWidth: 160, flex: '0 1 200px' }}>
+								<label className="ref-settings-field ref-settings-field--compact ref-settings-a-rule-field-narrow">
 									<span>{t('agentBehavior.toolRuleBehavior')}</span>
 									<VoidSelect
 										ariaLabel={t('agentBehavior.toolRuleBehavior')}
@@ -838,7 +837,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 										options={toolRuleBehaviorOptions}
 									/>
 								</label>
-								<label className="ref-settings-field ref-settings-field--compact" style={{ flex: 1, minWidth: 140 }}>
+								<label className="ref-settings-field ref-settings-field--compact ref-settings-a-rule-field-grow">
 									<span>{t('agentBehavior.toolRuleToolName')}</span>
 									<input
 										type="text"
@@ -852,7 +851,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 									/>
 								</label>
 							</div>
-							<label className="ref-settings-field ref-settings-field--compact" style={{ marginTop: 8 }}>
+							<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-top8">
 								<span>{t('agentBehavior.toolRuleContent')}</span>
 								<input
 									type="text"
@@ -884,8 +883,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 				</ul>
 				<button
 					type="button"
-					className="ref-settings-agent-new-btn"
-					style={{ marginTop: 10 }}
+					className="ref-settings-agent-new-btn ref-settings-a-newbtn-top"
 					onClick={() => {
 						const row: AgentToolPermissionRule = {
 							id: newToolPermRuleId(),
@@ -898,7 +896,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 				>
 					{t('agentBehavior.toolRuleAdd')}
 				</button>
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 16 }}>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-top16">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentBehavior.avoidPromptsTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('agentBehavior.avoidPromptsDesc')}</p>
