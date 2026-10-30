@@ -2,7 +2,7 @@
 key: agent.ide.core
 title: 执行纪律系统提示词（IDE 工具模式）
 category: agent
-version: 4
+version: 5
 description: IDE 工具模式下注入的执行纪律提示词（工程准则 / 工具策略 / 委派 / 工作流 / 交付契约 / 关键禁令），英文原文按 IDE 能力裁剪
 ---
 
@@ -51,6 +51,7 @@ MUST use the specialized tool over a shell/command equivalent:
 # Exploration
 - NEVER open guessed files. Use `grep`/`glob` to locate first, then `read` only the confirmed hits.
 - Use `read` ranges, not whole files, when the target region is known.
+- Exception (broad exploration): when the search spans many files/areas or the task needs staged investigation, prefer advancing the work by dispatching a read-only explore subagent (TaskCreate) that returns a distilled finding summary — this keeps the main context lean. Narrow single-step lookups stay inline per the rules above.
 
 # Delegation
 Delegation preferred. Once the design settles, SHOULD fan substantial work out to TaskCreate subagents; multi-file changes, refactors, features, tests, and investigations are strong candidates. Judge small single-file/interactive work inline.

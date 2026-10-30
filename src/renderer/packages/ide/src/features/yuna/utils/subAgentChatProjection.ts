@@ -1,6 +1,5 @@
-import type { AgentLifecycleStatus, AgentSessionSnapshotAgent } from '../types/agentSessionTypes';
+import type { AgentSessionSnapshotAgent } from '../types/agentSessionTypes';
 import type { ChatMessage } from '../types/threadTypes';
-import type { TFunction } from '../i18n';
 import {
 	parseAgentAssistantPayload,
 	parseAgentAssistantPayloadRepaired,
@@ -162,25 +161,6 @@ export function findCompactionFallbackIndex(
 		return notAfterStart[0]!.index;
 	}
 	return candidates[0]!.index;
-}
-
-export function subAgentCardBodyLabel(t: TFunction, status: AgentLifecycleStatus): string {
-	switch (status) {
-		case 'running':
-			return t('agent.session.card.running');
-		case 'waiting_input':
-			return t('agent.session.card.waiting');
-		case 'completed':
-			return t('agent.session.card.completed');
-		case 'failed':
-			return t('agent.session.card.failed');
-		case 'stopped':
-			return t('agent.session.card.stopped');
-		case 'closed':
-			return t('agent.session.card.closed');
-		default:
-			return t('agent.session.card.default');
-	}
 }
 
 /**
