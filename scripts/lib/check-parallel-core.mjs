@@ -17,8 +17,8 @@ export const TASK_NAME_PATTERN = /^[a-zA-Z0-9:_-]+$/;
 /** 全量门禁任务：四项互不依赖，可完全并发 */
 export const FULL_TASKS = Object.freeze(['rules:check', 'docs:lint', 'lint', 'typecheck']);
 
-/** 快速门禁任务（pre-commit）：全部降级为增量/定向，类型检查按 git 变更选单元 */
-export const FAST_TASKS = Object.freeze(['rules:changed', 'docs:lint', 'lint:changed', 'typecheck:changed']);
+/** 快速门禁任务（pre-commit）：全部降级为增量/定向；类型检查由 pre-push（typecheck:serial 全量）与 CI 兜底 */
+export const FAST_TASKS = Object.freeze(['rules:changed', 'docs:lint', 'lint:changed']);
 
 /** 推送门禁任务（pre-push）：全量类型检查（串行控内存）+ 全量规范扫描，类型错误的最终兜底 */
 export const PUSH_TASKS = Object.freeze(['typecheck:serial', 'rules:check']);

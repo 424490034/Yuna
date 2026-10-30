@@ -34,7 +34,7 @@
 **约束**：
 
 - **GitHub 为 CI 强制平台**：所有 PR 必须通过 `docs-lint` 与 `test` 状态检查方可合并
-- **Gitee 由 Husky 本地强制**：通过 `.husky/pre-commit` 在提交前自动执行 `rules:check` + `docs:lint`，未通过则阻止提交
+- **Gitee 由 Husky 本地强制**：通过 `.husky/pre-commit` 在提交前自动执行 `check:gate`（指纹一致跳过，否则 `check:fast` 增量校验），未通过则阻止提交
 - `.github/` 目录配置在 Gitee 虽不生效，但保留不删除（便于平台切换与未来 GitHub 优先策略）
 
 ### 1.4 服务端镜像（GitHub → Gitee，保险层）
@@ -85,14 +85,18 @@ pnpm run proxy:status           # 查看代理状态
 
 ### 2.3 本地提交门控（Husky）
 
-项目通过 Husky 在 `.husky/pre-commit` 中强制执行本地校验：
+项目通过 Husky 在 `.husky/pre-commit` 中强制执行本地校验（`pnpm run check:gate`）：
 
-- **rules:check**：检查规范源唯一性（`.trae/rules/`、`.claude/rules/`、`.cursor/rules/`、`.opencode/rules/` 无重复规则）
+- **指纹跳过**：以“上次通过时 HEAD 为基线的变更文件内容哈希”为指纹，指纹一致直接放行
+  （`git commit` 只移动 HEAD 不改工作区，并行任务分开 commit 时后续提交无需重复检查）
+- **rules:changed**：仅检查本次变更文件的注释溯源
 - **docs:lint**：检查文档完整性（阻断 error）
+- **lint:changed**：改动文件 ESLint
 
 任一校验未通过，git commit 会被阻止。这是**双平台通用的本地门控**，确保无论推送到 GitHub 还是 Gitee，代码质量都有保障。
 
-> 如果需要紧急跳过（不建议），可使用 `git commit --no-verify`，但 PR 评审时会被拦截。
+> pre-commit 不做全量类型检查；pre-push 会执行 `typecheck:serial` 全量 + `rules:check` 全量兜底，CI 另有全量矩阵。
+> 如果需要紧急跳过（不建议），可使用 `git commit --no-verify`，但 PR 评审时会被拦截；强制重跑门禁可用 `pnpm run check:gate -- --force`。
 
 ### 2.4 智能推送（推荐）
 
