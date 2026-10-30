@@ -263,8 +263,22 @@ function definitionFastPath(root, abs, content, line1, char1) {
 let languageService = null;
 let lsRoot = null;
 
-/** 文件版本号（内容变化时递增，驱动 TS 增量编译） */
+/** 全局版本序列（任一文件内容变化时递增；驱动 per-file version 前进） */
 let versionSeq = 1;
+
+/** 未快照文件的固定版本回落值（与 lspVersionCore.ts UNSNAPSHOT_VERSION 保持语义同步） */
+var UNSNAPSHOT_VERSION_FALLBACK = '1';
+
+/**
+ * 计算写入快照时的版本号（与 lspVersionCore.ts nextSnapshotVersion 保持语义同步，改动需同步）：
+ * 内容未变（字符串恒等）复用旧 version；内容变化或新文件取递增后的序列值
+ */
+function nextSnapshotVersionSync(prevEntry, newContent, currentSeq) {
+  if (prevEntry && prevEntry.content === newContent) {
+    return { version: prevEntry.version, seq: currentSeq };
+  }
+  return { version: currentSeq + 1, seq: currentSeq + 1 };
+}
 
 /** LanguageServiceHost 实现（磁盘 + 内存快照混合） */
 function createHost(root) {
@@ -281,13 +295,21 @@ function createHost(root) {
       }
       return [...files].slice(0, 5000);
     },
+    // info per-file version：返回该文件自己的版本（快照命中取条目 version；未快照文件回落固定值——
+    // info 磁盘 mtime 失效检测已在查询前刷新内容，内容变了 putSnapshot 自然推进该文件 version）
     getScriptVersion(fileName) {
-      return String(versionSeq);
+      const rel = toRel(root, fileName);
+      if (rel && snapshots.has(rel)) {
+        return String(snapshots.get(rel).version);
+      }
+      return UNSNAPSHOT_VERSION_FALLBACK;
     },
     getScriptSnapshot(fileName) {
       const rel = toRel(root, fileName);
       if (rel && snapshots.has(rel)) {
-        return ts.ScriptSnapshot.fromString(snapshots.get(rel).content);
+        const entry = snapshots.get(rel);
+        // info 快照携带条目自己的 version：任一文件变更只失效其自身，其余文件增量复用
+        return ts.ScriptSnapshot.fromString(entry.content);
       }
       if (fs.existsSync(fileName)) {
         return ts.ScriptSnapshot.fromString(fs.readFileSync(fileName, 'utf-8'));
@@ -397,7 +419,7 @@ function normalizeDiagnostics(fileName, diags, content) {
   });
 }
 
-/** 记录快照（附当前磁盘 mtime，供查询前失效检测） */
+/** 记录快照（附当前磁盘 mtime 供查询前失效检测；内容未变复用旧 version，实现增量更新） */
 function putSnapshot(rel, content) {
   let mtimeMs = null;
   try {
@@ -407,7 +429,11 @@ function putSnapshot(rel, content) {
   } catch {
     mtimeMs = null;
   }
-  snapshots.set(rel, { content, version: ++versionSeq, mtimeMs });
+  // info per-file version：内容未变复用旧 version，仅内容变化/新文件推进序列
+  const prevEntry = snapshots.get(rel) || null;
+  const advance = nextSnapshotVersionSync(prevEntry, content, versionSeq);
+  versionSeq = advance.seq;
+  snapshots.set(rel, { content, version: advance.version, mtimeMs });
 }
 
 /** 消息处理主入口 */
@@ -439,15 +465,36 @@ parentPort.on('message', (msg) => {
     }
     const root = workspaceRoot;
 
-    // info 预热：仅完成 tsconfig 解析 + LanguageService 建立，不构建 program（重活留给首查懒加载）；
-    // info 失败以 error 应答，由主进程退避静默处理
+    // info 预热：先立即应答握手成功，再在 worker 内后台构建 program（与语言服务常驻进程语义一致：
+    // info 重活不占握手往返，主进程队列即刻空闲，交互请求在 program 就绪后毫秒级返回）；
+    // info 构建失败静默（首查懒加载兜底），不向主进程回报错误
     if (op === 'warm') {
       try {
         loadCompilerOptions(root);
         getService(root);
-        parentPort.postMessage({ type: 'result', id, ok: true });
       } catch (e) {
+        // info 握手阶段（tsconfig 解析/LS 建立）失败仍以 error 应答，由主进程退避静默处理
         parentPort.postMessage({ type: 'error', id, message: (e && e.message) || String(e) });
+        return;
+      }
+      // info 先应答：warm 请求不占主进程串行队列等待窗口（避免长构建被误判超时）
+      parentPort.postMessage({ type: 'result', id, ok: true });
+      // info 后台预构建 program：worker 单线程同步构建期间无法处理消息，但主进程侧队列空闲，
+      // info 交互请求会在构建完成后立刻被处理——此时 program 已就绪，首查即增量查询
+      try {
+        setImmediate(() => {
+          try {
+            const program = languageService && lsRoot === root ? languageService.getProgram() : null;
+            if (program) {
+              // info 触发全量检查状态就绪（TS 惰性求值：取 program 后首查仍可能构建，主动落地一次）
+              program.getGlobalDiagnostics();
+            }
+          } catch {
+            // info 预构建失败静默：留给首查懒加载兜底
+          }
+        });
+      } catch {
+        // info setImmediate 调度异常不影响握手结果
       }
       return;
     }

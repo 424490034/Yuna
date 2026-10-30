@@ -2869,6 +2869,21 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       }
     }
 
+    // info LSP 文件内符号（面包屑符号段数据源；可选 rootKey 指向参考项目）
+    case 'workspace:lsp:documentSymbol': {
+      const relPath = asString(argAt(args, 0));
+      const lspRoot = resolveLspQueryRoot(folders, root, asString(argAt(args, 1)));
+      if (!lspRoot || !relPath) {
+        return { ok: false, error: 'invalid-lsp-payload' };
+      }
+      try {
+        const items = await lspService.documentSymbol(lspRoot.absPath, relPath);
+        return { ok: true, items, rootKey: lspRoot.rootKey };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
     // info 通用 LSP 单入口：下载型语言服务器的文档同步与语义查询（渲染层 provider 数据源）
     case 'workspace:lsp:generic': {
       const lspPayload = asRecord(argAt(args, 0)) as GenericLspPayload;

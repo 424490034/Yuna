@@ -27,6 +27,8 @@ import { ExplorerTree } from '../../explorer/ExplorerTree';
 import { ExplorerCodicon, CodiconCode } from '../../explorer/ExplorerCodicon';
 import { ExplorerIconFonts } from '../../explorer/fileIcons';
 import type { ExplorerRevealTarget } from '../../explorer/explorerRevealTarget';
+import type { ExplorerSortOrder } from '../../explorer/explorerSort';
+import { useExplorerSortPrefs } from '../../explorer/explorerSortPrefs';
 import '../../explorer/styles/vscodeExplorerChrome.css';
 import type {
 	WorkspaceExplorerActions,
@@ -92,6 +94,48 @@ const EditorExplorerGitRefreshButton = memo(function EditorExplorerGitRefreshBut
 		>
 			<ExplorerCodicon code={CodiconCode.refresh} />
 		</button>
+	);
+});
+
+/** 排序模式下拉（modified 模式无 mtime 数据源置灰，与现有 listDir 返回结构约束一致）。 */
+const EditorExplorerSortMenu = memo(function EditorExplorerSortMenu() {
+	const { t } = useAppShellChromeCore();
+	// 排序偏好（模块级外部 store + localStore 持久化）
+	const { sortOrder, setSortOrder } = useExplorerSortPrefs();
+	// 五种模式菜单项（modified 置灰：fs:listDir 无 mtime，真实数据约束）
+	const items = useMemo(
+		() => [
+			{ key: 'default', label: `${sortOrder === 'default' ? '✓ ' : ''}${t('explorer.sortDefault')}` },
+			{ key: 'mixed', label: `${sortOrder === 'mixed' ? '✓ ' : ''}${t('explorer.sortMixed')}` },
+			{ key: 'filesFirst', label: `${sortOrder === 'filesFirst' ? '✓ ' : ''}${t('explorer.sortFilesFirst')}` },
+			{ key: 'type', label: `${sortOrder === 'type' ? '✓ ' : ''}${t('explorer.sortType')}` },
+			{
+				key: 'modified',
+				label: `${sortOrder === 'modified' ? '✓ ' : ''}${t('explorer.sortModified')}`,
+				disabled: true,
+				title: t('explorer.sortModifiedUnavailable'),
+			},
+		],
+		[t, sortOrder],
+	);
+	/** 模式切换（key 已由菜单约束为合法模式） */
+	const handleClick = useCallback(({ key }: { key: string }) => setSortOrder(key as ExplorerSortOrder), [setSortOrder]);
+	return (
+		<Dropdown
+			trigger={['click']}
+			// info 挂载到父容器内，避免跨窗口遮挡（Modal getContainer 约定）
+			getPopupContainer={(node) => node.parentElement ?? document.body}
+			menu={{ items, onClick: handleClick }}
+		>
+			<button
+				type="button"
+				className="ref-editor-sidebar-action"
+				title={t('explorer.sortTitle')}
+				aria-label={t('explorer.sortTitle')}
+			>
+				<ExplorerCodicon code={CodiconCode.sortPrecedence} />
+			</button>
+		</Dropdown>
 	);
 });
 
@@ -1191,7 +1235,8 @@ export const EditorLeftSidebar = memo(function EditorLeftSidebar({
 							</button>
 							{hasShellAndWorkspace ? (
 							<div className="ref-editor-sidebar-section-actions">
-								{/* 节头工具按钮与 VS Code 一致：新建文件 / 新建文件夹 / 刷新 / 折叠全部 */}
+								{/* 节头工具按钮与主流编辑器一致：排序 / 新建文件 / 新建文件夹 / 刷新 / 折叠全部 */}
+								<EditorExplorerSortMenu />
 								<button
 									type="button"
 									className="ref-editor-sidebar-action"

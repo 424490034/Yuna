@@ -51,6 +51,10 @@ export type EditorSettings = {
 	diffHideUnchangedRegions: boolean;
 	/** 编辑器顶部痕迹导航（面包屑行）显示 */
 	breadcrumbsEnabled: boolean;
+	/** 粘性滚动：滚动时当前作用域头（函数/类声明行）悬浮在编辑器顶部 */
+	stickyScroll: boolean;
+	/** 粘性滚动最大悬浮层数（1~20，默认 5） */
+	stickyScrollMaxLineCount: number;
 	/** 设置数据修订号（加载迁移标记，UI 不展示；历史数据缺省视为 1） */
 	settingsRev: number;
 };
@@ -87,6 +91,8 @@ export const defaultEditorSettings = (): EditorSettings => ({
 	diffShowMoves: false,
 	diffHideUnchangedRegions: false,
 	breadcrumbsEnabled: true,
+	stickyScroll: false,
+	stickyScrollMaxLineCount: 5,
 	settingsRev: EDITOR_SETTINGS_REV,
 });
 
@@ -165,6 +171,7 @@ export function normalizeEditorSettings(loaded: Partial<EditorSettings> | null |
 	next.tabSize = normalizeEditorNumber(next.tabSize, defaults.tabSize, 1, 16);
 	next.tabSizingFixedMinWidth = normalizeEditorNumber(next.tabSizingFixedMinWidth, defaults.tabSizingFixedMinWidth, 20, 400);
 	next.tabSizingFixedMaxWidth = normalizeEditorNumber(next.tabSizingFixedMaxWidth, defaults.tabSizingFixedMaxWidth, 20, 600);
+	next.stickyScrollMaxLineCount = normalizeEditorNumber(next.stickyScrollMaxLineCount, defaults.stickyScrollMaxLineCount, 1, 20);
 
 	// info 布尔项归一化：非布尔值回落默认，避免开关态与 aria-checked 不一致
 	next.insertSpaces = typeof next.insertSpaces === 'boolean' ? next.insertSpaces : defaults.insertSpaces;
@@ -190,6 +197,7 @@ export function normalizeEditorSettings(loaded: Partial<EditorSettings> | null |
 		typeof next.diffHideUnchangedRegions === 'boolean' ? next.diffHideUnchangedRegions : defaults.diffHideUnchangedRegions;
 	next.breadcrumbsEnabled =
 		typeof next.breadcrumbsEnabled === 'boolean' ? next.breadcrumbsEnabled : defaults.breadcrumbsEnabled;
+	next.stickyScroll = typeof next.stickyScroll === 'boolean' ? next.stickyScroll : defaults.stickyScroll;
 
 	return next;
 }
@@ -211,6 +219,9 @@ export function migrateEditorSettingsOnLoad(loaded: Partial<EditorSettings> | nu
 	return next;
 }
 
+/** 粘性滚动层数上限（与归一化边界一致） */
+const STICKY_SCROLL_MAX_LINE_COUNT_LIMIT = 20;
+
 /** 将 EditorSettings 映射为 Monaco IEditorOptions（readOnly 由调用方按场景传入：预览窗格只读，工作区文件可编辑） */
 export function editorSettingsToMonacoOptions(s: EditorSettings, readOnly: boolean): Record<string, unknown> {
 	return {
@@ -226,6 +237,18 @@ export function editorSettingsToMonacoOptions(s: EditorSettings, readOnly: boole
 		cursorStyle: s.cursorStyle,
 		smoothScrolling: s.smoothScrolling,
 		renderWhitespace: s.renderWhitespace,
+		// info 粘性滚动关闭时不透传构造选项，避免覆盖 Monaco 默认语义
+		...(s.stickyScroll
+			? {
+					stickyScroll: {
+						enabled: true,
+						maxLineCount: Math.min(
+							Math.max(1, Math.floor(s.stickyScrollMaxLineCount)),
+							STICKY_SCROLL_MAX_LINE_COUNT_LIMIT
+						),
+					},
+				}
+			: {}),
 	};
 }
 
@@ -548,6 +571,40 @@ export function EditorSettingsPanel({ value, onChange }: Props) {
 						>
 							<span className="ref-settings-toggle-knob" />
 						</button>
+					</div>
+				</div>
+
+				<div className="ref-settings-agent-card">
+					<div className="ref-settings-agent-card-row">
+						<div>
+							<div className="ref-settings-agent-card-title">{t('editorSettings.stickyScroll')}</div>
+							<p className="ref-settings-agent-card-desc">{t('editorSettings.stickyScrollDesc')}</p>
+						</div>
+						<div className="ref-settings-agent-card-controls">
+							<label className="ref-settings-field ref-settings-field--compact ref-settings-field--inline">
+								<span className="ref-visually-hidden">{t('editorSettings.stickyScrollMaxLineCount')}</span>
+								<input
+									type="number"
+									min={1}
+									max={20}
+									aria-label={t('editorSettings.stickyScrollMaxLineCount')}
+									value={v.stickyScrollMaxLineCount}
+									onChange={(e) => {
+										const n = Number(e.target.value);
+										if (Number.isFinite(n) && n >= 1 && n <= 20) patch({ stickyScrollMaxLineCount: n });
+									}}
+								/>
+							</label>
+							<button
+								type="button"
+								className={`ref-settings-toggle ${v.stickyScroll ? 'is-on' : ''}`}
+								role="switch"
+								aria-checked={v.stickyScroll}
+								onClick={() => patch({ stickyScroll: !v.stickyScroll })}
+							>
+								<span className="ref-settings-toggle-knob" />
+							</button>
+						</div>
 					</div>
 				</div>
 			</section>

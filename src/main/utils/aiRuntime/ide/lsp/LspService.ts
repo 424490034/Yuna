@@ -17,8 +17,14 @@ import { UNREADY_DIAGNOSTICS_CONTEXT } from './lspDiagnosticsReadiness';
 /** 空闲回收阈值（毫秒；LS 冷启动代价高，10 分钟） */
 const LSP_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
-/** 单请求超时（毫秒；worker 卡死自愈：超时即终止 worker，下次请求懒重启） */
-const LSP_REQUEST_TIMEOUT_MS = 30_000;
+/** 单请求超时（毫秒；worker 卡死自愈：超时即终止 worker，下次请求懒重启；导出供测试断言） */
+export const LSP_REQUEST_TIMEOUT_MS = 30_000;
+
+/**
+ * warm 握手超时（毫秒）：worker 侧 warm 先应答再后台构建 program，握手本身轻量；
+ * 仅约束握手往返，短超时避免预热感知被长构建拖住（导出供测试断言）
+ */
+export const LSP_WARM_TIMEOUT_MS = 5_000;
 
 /** 交互类请求优先级（p-queue 高值先出队；定义/悬停等即时查询抢占排队中的后台诊断） */
 const PRIORITY_INTERACTIVE = 10;
@@ -111,6 +117,12 @@ interface Pending {
   reject: (err: Error) => void;
 }
 
+/** 请求可选参数 */
+interface RequestOptions {
+  /** 自定义超时毫秒数（未指定用常规 30s；warm 握手用短超时） */
+  timeoutMs?: number;
+}
+
 /**
  * TypeScript Language Service worker 管理器（单例）
  */
@@ -176,12 +188,16 @@ class LspService {
     this.pending.clear();
   }
 
-  /** 发送请求（队列串行 + 交互优先级 + 空闲回收调度） */
-  private async request(op: string, params: Record<string, unknown>): Promise<LspWorkerResponse> {
+  /** 发送请求（队列串行 + 交互优先级 + 空闲回收调度；opts 仅透传超时分层） */
+  private async request(
+    op: string,
+    params: Record<string, unknown>,
+    opts?: RequestOptions,
+  ): Promise<LspWorkerResponse> {
     this.clearIdleTimer();
     try {
       const result = await this.queue.add(
-        () => this.requestNow(op, params),
+        () => this.requestNow(op, params, opts),
         // info 交互优先：定义/悬停排队时插到后台诊断之前（诊断首查构建 program 可达数秒，
         // 串行队列会让 Ctrl+Click 跳转跟着卡顿；已执行中的诊断仍需等待，属单 worker 边界）
         { priority: INTERACTIVE_OPS.has(op) ? PRIORITY_INTERACTIVE : PRIORITY_BACKGROUND }
@@ -195,10 +211,16 @@ class LspService {
     }
   }
 
-  /** 立即发送（懒启动 worker + id 关联 + 请求超时自愈） */
-  private requestNow(op: string, params: Record<string, unknown>): Promise<LspWorkerResponse> {
+  /** 立即发送（懒启动 worker + id 关联 + 请求超时自愈；opts.timeoutMs 分层超时） */
+  private requestNow(
+    op: string,
+    params: Record<string, unknown>,
+    opts?: RequestOptions,
+  ): Promise<LspWorkerResponse> {
     const worker = this.ensureWorker();
     const id = String(++this.idSeq);
+    // info 超时分层：默认 30s 自愈；warm 握手等轻量请求用短超时（worker 先应答后干活，握手不会长挂）
+    const timeoutMs = opts?.timeoutMs ?? LSP_REQUEST_TIMEOUT_MS;
     return new Promise((resolve, reject) => {
       // info 请求超时兜底（独立子进程的隔离性补偿）：worker 卡死会让串行队列
       // 恒非空、空闲回收永不触发、全部 LSP 工具永久挂起——超时即终止 worker，下次请求懒重启
@@ -207,7 +229,7 @@ class LspService {
         this.logger.error(`[ide-lsp] 请求超时，终止 worker 自愈: op=${op}`);
         void this.terminate().catch(() => undefined);
         reject(new Error(`lsp request timeout: ${op}`));
-      }, LSP_REQUEST_TIMEOUT_MS);
+      }, timeoutMs);
       this.pending.set(id, {
         resolve: (value) => {
           clearTimeout(timer);
@@ -252,7 +274,8 @@ class LspService {
   }
 
   /**
-   * 预热工作区语言服务（幂等单飞；仅启动 worker + tsconfig/LS 初始化，不构建 program——重活留给首查懒加载）
+   * 预热工作区语言服务（幂等单飞；worker 侧先应答握手再后台预构建 program，
+   * program 常驻后首查/跳转/诊断均为增量查询——与语言服务常驻进程语义一致）
    * 失败静默并进入退避；供「打开工作区」与「轮次兜底」触发，调用方 fire-and-forget
    */
   async warm(root: string): Promise<void> {
@@ -260,7 +283,8 @@ class LspService {
       return;
     }
     try {
-      await this.request('warm', { root });
+      // info warm 握手短超时：worker 先应答后干活，握手仅约束 tsconfig/LS 初始化往返
+      await this.request('warm', { root }, { timeoutMs: LSP_WARM_TIMEOUT_MS });
       this.warmTracker.settleWarm(root, true);
     } catch {
       // info 预热失败静默（退避窗口内不再反复触发；实际查询仍走既有的懒启动/超时自愈路径）

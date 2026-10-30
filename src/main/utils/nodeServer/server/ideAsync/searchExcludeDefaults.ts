@@ -19,6 +19,36 @@ export const DEFAULT_FILES_EXCLUDE: readonly string[] = [
 	'**/Thumbs.db',
 ];
 
+/**
+ * 永远生效的兜底排除（设计决策）：搜索排除设置开关关闭时，仅解除用户可配置的
+ * 排除来源（面板 exclude / search.exclude / files.exclude），本集合无条件叠加，
+ * 保证依赖目录与版本库元数据不会随开关关闭而涌入结果（与主流编辑器语义一致）。
+ */
+export const ALWAYS_ON_EXCLUDES: readonly string[] = [...DEFAULT_SEARCH_EXCLUDE, ...DEFAULT_FILES_EXCLUDE];
+
+/**
+ * 后端语言文件类型预设：主流后端语言的源码扩展名 glob 集合，
+ * 仅供设置页 / UI 作为「文件类型预设」展示与快捷选用；
+ * 搜索主链路不传 include 时引擎天然覆盖全部文本文件，无需按语言白名单过滤。
+ * 语义镜像渲染层 searchSettings 的 SEARCH_INCLUDE_PRESETS（两处常量需同步维护）。
+ */
+export const BACKEND_SOURCE_INCLUDE_PRESETS: readonly string[] = [
+	'**/*.py',
+	'**/*.go',
+	'**/*.java',
+	'**/*.kt',
+	'**/*.rs',
+	'**/*.php',
+	'**/*.rb',
+	'**/*.c',
+	'**/*.h',
+	'**/*.cpp',
+	'**/*.hpp',
+	'**/*.cs',
+	'**/*.swift',
+	'**/*.scala',
+];
+
 /** 单次搜索默认结果上限（取值足够大，避免过早截断导致「搜不全」观感） */
 export const DEFAULT_MAX_SEARCH_RESULTS = 20000;
 

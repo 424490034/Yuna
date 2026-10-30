@@ -1,5 +1,5 @@
 /**
- * searchSettings 单测：glob 解析、字段校验归一、编码换算。
+ * searchSettings 单测：glob 解析、字段校验归一、编码换算、文件类型预设。
  * 覆盖非法持久化值回退默认这一关键不变量（手改存储/旧版本残留不得污染搜索行为）。
  */
 import {
@@ -8,7 +8,9 @@ import {
 	parseGlobList,
 	readSearchSettings,
 	SEARCH_ENCODING_OPTIONS,
+	SEARCH_INCLUDE_PRESETS,
 	toMaxFileSizeBytes,
+	toggleIncludePreset,
 	writeSearchSettings,
 	type SearchSettings,
 } from '../searchSettings';
@@ -56,6 +58,7 @@ describe('readSearchSettings 默认值', () => {
 		expect(s.followSymlinks).toBe(true);
 		expect(s.smartCase).toBe(true);
 		expect(s.useIgnoreFiles).toBe(true);
+		expect(s.respectExcludeSettings).toBe(true);
 		expect(s.useGlobalIgnoreFiles).toBe(false);
 		expect(s.useParentIgnoreFiles).toBe(false);
 		expect(s.encoding).toBe('utf8');
@@ -157,6 +160,20 @@ describe('writeSearchSettings 归一校验', () => {
 		expect(s.useGlobalIgnoreFiles).toBe(true);
 		expect(s.useParentIgnoreFiles).toBe(true);
 	});
+
+	it('respectExcludeSettings 布尔值原样往返', () => {
+		writeSearchSettings({ ...DEFAULT_SEARCH_SETTINGS, respectExcludeSettings: false });
+		expect(readSearchSettings().respectExcludeSettings).toBe(false);
+		writeSearchSettings({ ...DEFAULT_SEARCH_SETTINGS, respectExcludeSettings: true });
+		expect(readSearchSettings().respectExcludeSettings).toBe(true);
+	});
+
+	it('respectExcludeSettings 字段缺失或非法时回落默认 true', () => {
+		window.localStorage.setItem('yuna.search.settings', JSON.stringify({ respectExcludeSettings: 'yes' }));
+		expect(readSearchSettings().respectExcludeSettings).toBe(true);
+		window.localStorage.setItem('yuna.search.settings', JSON.stringify({ encoding: 'gbk' }));
+		expect(readSearchSettings().respectExcludeSettings).toBe(true);
+	});
 });
 
 describe('toMaxFileSizeBytes', () => {
@@ -185,5 +202,43 @@ describe('编码选项', () => {
 	it('覆盖中文常用编码', () => {
 		const values = SEARCH_ENCODING_OPTIONS.map((o) => o.value);
 		expect(values).toEqual(expect.arrayContaining(['utf8', 'gbk', 'gb18030', 'big5']));
+	});
+});
+
+describe('SEARCH_INCLUDE_PRESETS', () => {
+	it('覆盖主流后端语言且 value 唯一', () => {
+		const values = SEARCH_INCLUDE_PRESETS.map((p) => p.value);
+		expect(values).toEqual(
+			expect.arrayContaining(['*.py', '*.go', '*.java', '*.kt', '*.rs', '*.php', '*.rb', '*.cpp', '*.cs']),
+		);
+		expect(new Set(values).size).toBe(values.length);
+	});
+
+	it('每个预设都有非空短标签', () => {
+		for (const preset of SEARCH_INCLUDE_PRESETS) {
+			expect(preset.label.length).toBeGreaterThan(0);
+		}
+	});
+});
+
+describe('toggleIncludePreset', () => {
+	it('未包含时追加（空格分隔）', () => {
+		expect(toggleIncludePreset('', '*.py')).toBe('*.py');
+		expect(toggleIncludePreset('*.ts', '*.py')).toBe('*.ts *.py');
+	});
+
+	it('已包含时移除', () => {
+		expect(toggleIncludePreset('*.py', '*.py')).toBe('');
+		expect(toggleIncludePreset('*.ts *.py', '*.py')).toBe('*.ts');
+		expect(toggleIncludePreset('*.py *.ts', '*.py')).toBe('*.ts');
+		expect(toggleIncludePreset('*.ts *.py *.go', '*.py')).toBe('*.ts *.go');
+	});
+
+	it('输入规整：多余空白与逗号分隔项被归一', () => {
+		expect(toggleIncludePreset('*.ts,  *.py ', '*.go')).toBe('*.ts *.py *.go');
+	});
+
+	it('重复项去重（保持首次出现顺序）', () => {
+		expect(toggleIncludePreset('*.ts *.ts', '*.py')).toBe('*.ts *.py');
 	});
 });

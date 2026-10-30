@@ -104,9 +104,14 @@ describe('contentSearch 全文搜索通道', () => {
 		expect(relsOf(r.groups)).not.toContain('main:node_modules/pkg/i.js');
 	});
 
-	it('关闭遵循忽略文件时默认排除也一并解除', async () => {
+	it('关闭遵循忽略文件时默认排除仍生效（排除设置与忽略文件解耦）', async () => {
 		const r = await search({ query: 'needle', respectGitIgnore: false });
-		expect(relsOf(r.groups)).toContain('main:node_modules/pkg/i.js');
+		expect(relsOf(r.groups)).not.toContain('main:node_modules/pkg/i.js');
+	});
+
+	it('显式 respectExcludeSettings=false 时兜底排除仍生效（不涌入 node_modules）', async () => {
+		const r = await search({ query: 'needle', respectExcludeSettings: false });
+		expect(relsOf(r.groups)).not.toContain('main:node_modules/pkg/i.js');
 	});
 
 	it('search.exclude 设置项生效（叠加在默认排除之上）', async () => {

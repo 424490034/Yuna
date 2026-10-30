@@ -72,6 +72,8 @@ export interface SearchStreamRequestOptions {
 	searchExclude?: string[];
 	filesExclude?: string[];
 	respectGitIgnore?: boolean;
+	/** 使用排除设置（与忽略文件层正交；缺省视为开启） */
+	respectExcludeSettings?: boolean;
 	respectGlobalIgnore?: boolean;
 	respectParentIgnore?: boolean;
 	followSymlinks?: boolean;

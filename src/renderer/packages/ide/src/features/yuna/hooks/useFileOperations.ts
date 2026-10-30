@@ -25,6 +25,7 @@ import {
 	registerShellIntegrationNonce,
 } from '../components/editor/pty/shellIntegrationNonceRegistry';
 import { loadTerminalSettings } from '../components/editor/terminalShared/terminalSettings';
+import { normalizePendingReveal } from '../utils/pendingReveal';
 
 export type AgentConversationFileOpenOptions = {
 	diff?: string | null;
@@ -637,27 +638,25 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				typeof revealLine === 'number' && Number.isFinite(revealLine) && revealLine > 0
 					? Math.floor(revealLine)
 					: null;
-			const e =
-				typeof revealEndLine === 'number' && Number.isFinite(revealEndLine) && revealEndLine > 0
-					? Math.floor(revealEndLine)
-					: null;
-			if (s != null) {
-				const hi = e != null && e > 0 ? e : s;
-				const col = typeof opts?.revealColumn === 'number' && Number.isFinite(opts.revealColumn) && opts.revealColumn > 0
-					? Math.floor(opts.revealColumn)
-					: undefined;
-				const endCol = typeof opts?.revealEndColumn === 'number' && Number.isFinite(opts.revealEndColumn) && opts.revealEndColumn > 0
-					? Math.floor(opts.revealEndColumn)
-					: undefined;
-				pendingEditorHighlightRangeRef.current = {
-					start: Math.min(s, hi),
-					end: Math.max(s, hi),
-					...(col != null ? { startColumn: col } : {}),
-					...(endCol != null ? { endColumn: endCol } : {}),
-				};
-			} else {
-				pendingEditorHighlightRangeRef.current = null;
+			// info 归一化定位区间（非法值回落/排序/剔列）：全局路径与 tab 携带路径共用同一份
+			const revealRange = normalizePendingReveal(
+				revealLine,
+				revealEndLine,
+				opts?.revealColumn,
+				opts?.revealEndColumn,
+			);
+			// info tab 携带路径：区间挂到目标 tab 字段（与打开请求同生命周期），由承载该 tab 的
+			// info 编辑器实例在模型就绪后消费一次并清除——分组布局下不依赖全局单例编辑器引用
+			if (revealRange) {
+				setOpenTabs((prev) =>
+					prev.map((tab) => (tab.id === tid ? { ...tab, pendingReveal: revealRange } : tab)),
+				);
 			}
+			// info 双路径去重：归一化区间存在时必已挂 tab 字段（revealLine 有效则区间必非空），
+			// info 全局 ref 一律清空不写值，避免同一次带行打开被双路径各消费一次
+			// info（重复 setSelection + 两份高亮装饰）；bumpReveal 仍触发但 revealTick effect
+			// info 读到空 ref 自然空转，全局路径保留给不经 openFileInTab 的写入方
+			pendingEditorHighlightRangeRef.current = null;
 			try {
 				await loadFileIntoEditor(rel, revealLine, revealEndLine, { ...opts, rootKey });
 				// info 内容已写入（state/共享模型）后再触发定位：避免在旧内容/空模型上提前定位并清空待定位区间

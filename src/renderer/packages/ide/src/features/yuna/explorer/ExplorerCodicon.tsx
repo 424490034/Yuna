@@ -43,6 +43,8 @@ export const CodiconCode = {
 	collapseAll: 0xeac5,
 	/** refresh */
 	refresh: 0xeb37,
+	/** sort-precedence（排序切换） */
+	sortPrecedence: 0xeb68,
 } as const;
 
 /** 组件 props：码位 + 可选类名 */
