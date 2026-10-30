@@ -493,6 +493,8 @@ export interface EnsurePreinstalledOptions {
   sourceRoot?: string;
   /** 技能部署目标根目录，默认 ~/.openclaw/skills */
   targetRoot?: string;
+  /** yuna 目标部署根目录（IDE 用户级技能），默认 ~/.yuna/skills */
+  yunaTargetRoot?: string;
 }
 
 /**
@@ -531,7 +533,7 @@ export async function ensurePreinstalledSkillsInstalled(
   // info 部署目标解析：openclaw = ~/.openclaw/skills（可注入）；yuna = ~/.yuna/skills（IDE 用户级技能，缺省仅 openclaw 兼容旧清单）
   const resolveTargetRoot = (target: PreinstalledSkillTarget): string => {
     if (target === 'yuna') {
-      return join(homedir(), '.yuna', 'skills');
+      return options.yunaTargetRoot ?? join(homedir(), '.yuna', 'skills');
     }
     return options.targetRoot ?? join(homedir(), '.openclaw', 'skills');
   };
