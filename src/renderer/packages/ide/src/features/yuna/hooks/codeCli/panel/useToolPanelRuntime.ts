@@ -108,8 +108,6 @@ export function useToolPanelRuntime({
     setLaunchOpen,
     launchModelId,
     setLaunchModelId,
-    launchParametersDraft,
-    setLaunchParametersDraft,
     gatewayConfigOpen,
     setGatewayConfigOpen,
     launchModelOptions,
@@ -117,7 +115,6 @@ export function useToolPanelRuntime({
     accounts,
     currentProviderId,
     currentProviderModelId: currentProviderConfig?.modelId,
-    persistedParameters: toolState.parameters,
   });
   // info 启用/停用操作中的 provider id
   const [togglingProviderId, setTogglingProviderId] = useState<string | null>(null);
@@ -162,8 +159,6 @@ export function useToolPanelRuntime({
     currentProviderId,
     currentProviderConfig,
     launchModelId,
-    launchParameters: toolState.parameters,
-    launchParametersDraft,
     upsertProviderConfig,
     isCurrentOwnLogin: currentProviderId === CLI_OWN_LOGIN_PROVIDER_ID,
     isCurrentGateway: currentProviderId === CLI_API_GATEWAY_PROVIDER_ID,
@@ -208,8 +203,6 @@ export function useToolPanelRuntime({
     launchModelId,
     launchModelOptions,
     setLaunchModelId,
-    launchParametersDraft,
-    setLaunchParametersDraft,
     launchRes,
     setEditingProvider,
     startFallback: actions.handleStart,

@@ -30,6 +30,7 @@ export const messagesEn: Record<string, string> = {
   'app.codeCliAcpSendFailed': 'Failed to send to the coding CLI session. Please retry.',
   'app.codeCliAcpStartFailed': 'Failed to start the coding CLI session. Check installation and the ACP switch, then retry.',
   'app.codeCliAcpStarted': 'Coding CLI connected. Type a message to begin.',
+  'app.codeCliAcpModelRequired': 'Select a model before starting a coding CLI session.',
   'app.chatSendFailed': 'Could not start this reply (stream was not started). Retry or check the developer console.',
   'app.chatSendFailedNoWindow': 'Could not start chat: window state is invalid. Retry or restart the app.',
   'app.chatSendFailedReason': 'Could not start chat: {{reason}}',
@@ -2544,6 +2545,13 @@ export const messagesEn: Record<string, string> = {
   'settings.codeCli.dialog.invalidJson': 'Invalid parameter JSON; please check and retry',
   'settings.codeCli.dialog.roleModelsRequired': 'Configure at least one role model',
   'settings.codeCli.dialog.saveFailedRetry': 'Failed to save; please retry later',
+  'settings.codeCli.dialog.capabilitiesSectionLabel': 'Model capabilities',
+  'settings.codeCli.dialog.supportsImageLabel': 'Multimodal (image input)',
+  'settings.codeCli.dialog.supportsImageHint':
+  	'Allow the model to receive image input; actual effect depends on the provider configuration.',
+  'settings.codeCli.dialog.maxContextLabel': '1M context',
+  'settings.codeCli.dialog.maxContextHint':
+  	'Raise the context window up to 1M tokens (max of the catalog value and 1M).',
   'settings.codeCli.dialog.permissionModeLabel': 'Permission mode',
   'settings.codeCli.dialog.selectPermissionMode': 'Select permission mode',
   'settings.codeCli.dialog.reasoningEffortLabel': 'Reasoning effort',

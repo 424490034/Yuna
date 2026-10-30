@@ -25,7 +25,7 @@ export function useCliWriteState({ toolId, writeConfig }: UseCliWriteStateDeps) 
     [writeConfig, toolId],
   );
 
-  // info 新增/更新 provider 配置（返回 providerId）
+  // info 新增/更新 provider 配置（返回 providerId；三能力字段按 in partial 判定写入或保留 existing）
   const upsertProviderConfig = useCallback(
     async (
       providerId: string,
@@ -40,6 +40,24 @@ export function useCliWriteState({ toolId, writeConfig }: UseCliWriteStateDeps) 
           ...(partial.sortIndex !== undefined || existing?.sortIndex !== undefined
             ? { sortIndex: partial.sortIndex ?? existing?.sortIndex }
             : {}),
+          // info 多模态：partial 显式携带则写入，否则保留已有值
+          ...('supportsImage' in partial
+            ? { supportsImage: partial.supportsImage }
+            : existing?.supportsImage !== undefined
+              ? { supportsImage: existing.supportsImage }
+              : {}),
+          // info 1M 上下文：partial 显式携带则写入，否则保留已有值
+          ...('maxContext' in partial
+            ? { maxContext: partial.maxContext }
+            : existing?.maxContext !== undefined
+              ? { maxContext: existing.maxContext }
+              : {}),
+          // info 启动参数：partial 显式携带则写入（空串为显式清空），否则保留已有值
+          ...('parameters' in partial
+            ? { parameters: partial.parameters }
+            : existing?.parameters !== undefined
+              ? { parameters: existing.parameters }
+              : {}),
         };
         return { ...prev, providers: { ...prev.providers, [providerId]: next } };
       });

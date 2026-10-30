@@ -206,6 +206,32 @@ export const StyledSelect = styled(Select<string>)`
   width: 100%;
 `;
 
+// info 模型能力开关行（标签/说明 + 开关左右排布）
+export const CapabilityRow = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+`;
+
+// info 模型能力行文字区（标签 + 说明上下排布）
+export const CapabilityText = styled.div`
+  min-width: 0;
+
+  ${FieldLabel} {
+    margin-bottom: 0;
+  }
+`;
+
+// info 模型能力说明文字
+export const CapabilityHint = styled.div`
+  margin-top: 2px;
+  font-size: ${FontSize.XSmall};
+  color: ${codeCliTheme.textSecondary};
+  line-height: 1.5;
+`;
+
 // info 工具参数锁定容器（foreign 模式：禁用原生表单控件 + 阻断 antd 非原生控件交互 + 视觉降透明度）
 export const LockedFields = styled.fieldset`
   min-width: 0;
