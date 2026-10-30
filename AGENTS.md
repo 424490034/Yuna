@@ -56,6 +56,12 @@ src/
 - src\renderer 下的颜色代码，强制使用 src\renderer\src\styles\Color.ts，如果没有则添加
 - src\renderer 下的字体代码，强制使用 src\renderer\src\styles\FontSize.ts，如果没有则添加
 - src\renderer 下的字重代码，强制使用 src\renderer\src\styles\FontWeight.ts，如果没有则添加
+- **yuna 主题一致性（强制）**：`src/renderer/packages/ide/src/features/yuna` 下的 UI 必须遵循 yuna 主题视觉语言，不得自造一套外观：
+  - 优先复用 `features/yuna/styles/index.css` 的共享类（`ref-settings-panel`/`ref-settings-agent-card`/`ref-settings-git-field`/`ref-mcp-server-*`/`ref-mcp-status*` 等）与 `--void-*` 主题变量；
+  - 新增样式一律追加到 `index.css` 并只使用 `--void-*` 令牌（颜色、圆角 `--void-radius-*`、字号、间距），禁止引用其他模块的私有主题对象（如 `codeCliTheme`）顶替、禁止硬编码视觉值；
+  - 视觉规格沿用既有共享类定义：卡片 `1px solid var(--void-border-soft)` + `var(--void-bg-1)`，标题/描述/标签字号取既有类（卡片标题 14px/600、列表行标题 13px/600、描述 12px/`var(--void-fg-3)`、行内标签 12px/`var(--void-fg-2)`），字段行间距 6px、区块间距 12px；
+  - 对话框优先沿用 `ThemeModal` 范式；确需 Drawer 时必须使用同一套 `--void-*` 令牌与卡片排版，禁止 antd 默认外观直接裸用；
+  - 交付前必须在明暗两套主题下实机核对视觉与文字间距（字间/行间不得粘连）。
 
 **路径别名**
 
