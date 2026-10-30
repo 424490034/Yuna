@@ -34091,3 +34091,106 @@ select.ref-settings-native-select:focus {
 	margin-top: 12px;
 	color: var(--void-status-error);
 }
+
+/* ===== B1b 设置页主题令牌化追加区（仅 --void-* 令牌；新增类统一 ref-settings-b1b-* 前缀） ===== */
+
+:root {
+	/* 用量统计图表令牌别名：面板代码只引用 --void-* 变量 */
+	--void-usage-chart-0: var(--ref-usage-chart-0);
+	--void-usage-chart-1: var(--ref-usage-chart-1);
+	--void-usage-chart-2: var(--ref-usage-chart-2);
+	--void-usage-chart-3: var(--ref-usage-chart-3);
+	--void-usage-chart-4: var(--ref-usage-chart-4);
+	--void-usage-chart-5: var(--ref-usage-chart-5);
+	--void-usage-chart-6: var(--ref-usage-chart-6);
+	--void-usage-chart-7: var(--ref-usage-chart-7);
+	--void-usage-chart-8: var(--ref-usage-chart-8);
+	--void-usage-chart-grid: var(--ref-usage-chart-grid);
+	--void-usage-chart-axis: var(--ref-usage-chart-axis);
+	/* 进度条等细线元素的极小圆角 */
+	--void-radius-xs: 2px;
+}
+
+/* 区块标题上间距（紧随卡片后的大分区） */
+.ref-settings-b1b-section-gap {
+	margin-top: 28px;
+}
+
+/* 卡片内次级行上间距 */
+.ref-settings-b1b-row-gap {
+	margin-top: 12px;
+}
+
+/* 卡片内宽松行上间距 */
+.ref-settings-b1b-row-gap-lg {
+	margin-top: 16px;
+}
+
+/* 可换行的多字段行（居中换行 + 12px 间隔） */
+.ref-settings-b1b-row-wrap {
+	margin-top: 12px;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 12px;
+}
+
+/* 弹性占满剩余宽度的内容列 */
+.ref-settings-b1b-flex-col {
+	flex: 1;
+	min-width: 0;
+}
+
+/* 版本更新说明（保留换行） */
+.ref-settings-b1b-release-notes {
+	margin-top: 8px;
+	white-space: pre-wrap;
+}
+
+/* 卡片内操作按钮组 */
+.ref-settings-b1b-actions {
+	margin-top: 12px;
+}
+
+/* 下载进度容器 */
+.ref-settings-b1b-progress {
+	margin-top: 8px;
+	margin-bottom: 8px;
+}
+
+/* 下载进度轨道 */
+.ref-settings-b1b-progress-track {
+	width: 100%;
+	height: 4px;
+	background: var(--void-bg-2);
+	border-radius: var(--void-radius-xs);
+}
+
+/* 下载进度条（宽度由运行时百分比驱动） */
+.ref-settings-b1b-progress-bar {
+	height: 100%;
+	background: var(--void-ring);
+	border-radius: var(--void-radius-xs);
+	transition: width 0.3s ease;
+}
+
+/* 下载速率后缀 */
+.ref-settings-b1b-rate {
+	margin-left: 8px;
+}
+
+/* 错误标题（危险语义色） */
+.ref-settings-b1b-error-title {
+	color: var(--void-status-danger);
+}
+
+/* 依赖开关关闭时的禁用外观 */
+.ref-settings-b1b-toggle-dim {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+/* 用量图表图例排版（替代 recharts wrapperStyle 内联视觉） */
+.ref-settings-b1b-usage-chart .recharts-legend-wrapper {
+	font-size: 12px;
+	color: var(--void-fg-3);
+}

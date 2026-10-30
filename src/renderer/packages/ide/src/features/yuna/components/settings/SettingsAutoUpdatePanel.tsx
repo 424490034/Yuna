@@ -200,7 +200,7 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 
 			{/* 更新状态 */}
 			{updateStatus.state !== 'idle' && updateStatus.state !== 'not-available' && (
-				<div className="ref-settings-agent-card" style={{ marginTop: 16 }}>
+				<div className="ref-settings-agent-card ref-settings-b1b-row-gap-lg">
 					{updateStatus.state === 'checking' && (
 						<div className="ref-settings-agent-card-row">
 							<div>
@@ -212,16 +212,16 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 
 					{updateStatus.state === 'available' && (
 						<div className="ref-settings-agent-card-row">
-							<div style={{ flex: 1 }}>
+							<div className="ref-settings-b1b-flex-col">
 								<div className="ref-settings-agent-card-title">
 									发现新版本 v{updateStatus.info.version}
 								</div>
 								{updateStatus.info.releaseNotes && (
-									<p className="ref-settings-agent-card-desc" style={{ marginTop: 8, whiteSpace: 'pre-wrap' }}>
+									<p className="ref-settings-agent-card-desc ref-settings-b1b-release-notes">
 										{updateStatus.info.releaseNotes}
 									</p>
 								)}
-								<div style={{ marginTop: 12 }}>
+								<div className="ref-settings-b1b-actions">
 									<button
 										type="button"
 										className="ref-settings-add-model"
@@ -237,30 +237,22 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 
 					{updateStatus.state === 'downloading' && (
 						<div className="ref-settings-agent-card-row">
-							<div style={{ flex: 1 }}>
+							<div className="ref-settings-b1b-flex-col">
 								<div className="ref-settings-agent-card-title">
 									正在下载更新... {updateStatus.progress.percent.toFixed(1)}%
 								</div>
-								<div style={{ marginTop: 8, marginBottom: 8 }}>
-									<div style={{ 
-										width: '100%', 
-										height: 4, 
-										background: 'var(--void-bg-2, #e5e5e5)', 
-										borderRadius: 2 
-									}}>
-										<div style={{ 
-											width: `${updateStatus.progress.percent}%`, 
-											height: '100%', 
-											background: 'var(--void-primary, #3b82f6)', 
-											borderRadius: 2,
-											transition: 'width 0.3s ease'
-										}} />
+								<div className="ref-settings-b1b-progress">
+									<div className="ref-settings-b1b-progress-track">
+										<div
+											className="ref-settings-b1b-progress-bar"
+											style={{ width: `${updateStatus.progress.percent}%` }}
+										/>
 									</div>
 								</div>
 								<p className="ref-settings-agent-card-desc">
 									{formatBytes(updateStatus.progress.transferred)} / {formatBytes(updateStatus.progress.total)}
 									{updateStatus.progress.bytesPerSecond > 0 && (
-										<span style={{ marginLeft: 8 }}>
+										<span className="ref-settings-b1b-rate">
 											({formatBytes(updateStatus.progress.bytesPerSecond)}/s)
 										</span>
 									)}
@@ -274,7 +266,7 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 							<div>
 								<div className="ref-settings-agent-card-title">更新已下载完成</div>
 								<p className="ref-settings-agent-card-desc">重启应用以应用更新</p>
-								<div style={{ marginTop: 12 }}>
+								<div className="ref-settings-b1b-actions">
 									<button
 										type="button"
 										className="ref-settings-add-model"
@@ -290,7 +282,7 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 					{updateStatus.state === 'error' && (
 						<div className="ref-settings-agent-card-row">
 							<div>
-								<div className="ref-settings-agent-card-title" style={{ color: 'var(--void-danger, #ef4444)' }}>
+								<div className="ref-settings-agent-card-title ref-settings-b1b-error-title">
 									更新错误
 								</div>
 								<p className="ref-settings-agent-card-desc">{updateStatus.message}</p>
@@ -301,9 +293,7 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 			)}
 
 			{/* 更新设置 */}
-			<h2 className="ref-settings-subhead" style={{ marginTop: 24 }}>
-				更新设置
-			</h2>
+			<h2 className="ref-settings-subhead">更新设置</h2>
 			<div className="ref-settings-agent-card">
 				<div className="ref-settings-agent-card-row">
 					<div>
@@ -325,7 +315,7 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 					</button>
 				</div>
 
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 16 }}>
+				<div className="ref-settings-agent-card-row ref-settings-b1b-row-gap-lg">
 					<div>
 						<div className="ref-settings-agent-card-title">
 							{t('settings.autoUpdate.allowDifferential')}
@@ -336,12 +326,13 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 					</div>
 					<button
 						type="button"
-						className={`ref-settings-toggle ${allowDifferential ? 'is-on' : ''}`}
+						className={`ref-settings-toggle ${allowDifferential ? 'is-on' : ''} ${
+							autoUpdateEnabled ? '' : 'ref-settings-b1b-toggle-dim'
+						}`}
 						role="switch"
 						aria-checked={allowDifferential}
 						onClick={handleToggleDifferential}
 						disabled={!autoUpdateEnabled}
-						style={{ opacity: autoUpdateEnabled ? 1 : 0.5, cursor: autoUpdateEnabled ? 'pointer' : 'not-allowed' }}
 					>
 						<span className="ref-settings-toggle-knob" />
 					</button>
