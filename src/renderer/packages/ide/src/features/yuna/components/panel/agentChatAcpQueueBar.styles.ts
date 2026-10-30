@@ -1,7 +1,6 @@
 // info ACP 消息队列栏样式（T27）：回合中待发送队列（摘要行 + 条目编辑/删除 + 清空）
 
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontFamily } from '../../../../styles/FontFamily';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
@@ -14,9 +13,9 @@ export const QueueBar = styled.div`
   flex-direction: column;
   gap: ${Spacing.SM};
   padding: ${Spacing.SM} ${Spacing.MD};
-  border: 1px solid ${Color.BorderColor};
-  border-radius: ${Radius.Medium};
-  background: ${Color.CardBg};
+  border: 1px solid var(--void-border-soft);
+  border-radius: ${Radius.Large};
+  background: var(--void-bg-1);
 `;
 
 // info 摘要行（N 条待发送 + 清空按钮）
@@ -31,7 +30,7 @@ export const SummaryRow = styled.div`
 export const SummaryText = styled.span`
   font-size: ${FontSize.XSmall};
   font-weight: ${FontWeight.Medium};
-  color: ${Color.TextSecondary};
+  color: var(--void-fg-2);
 `;
 
 // info 清空按钮（文字按钮）
@@ -41,13 +40,13 @@ export const ClearButton = styled.button<{ $disabled?: boolean }>`
   background: transparent;
   padding: 0;
   font-size: ${FontSize.XSmall};
-  color: ${Color.TextSecondary};
+  color: var(--void-fg-2);
   cursor: ${(p) => (p.$disabled ? 'wait' : 'pointer')};
   opacity: ${(p) => (p.$disabled ? 0.5 : 1)};
   pointer-events: ${(p) => (p.$disabled ? 'none' : 'auto')};
 
   &:hover {
-    color: ${Color.Error};
+    color: var(--void-status-error);
   }
 `;
 
@@ -55,7 +54,7 @@ export const ClearButton = styled.button<{ $disabled?: boolean }>`
 export const ItemList = styled.ul`
   display: flex;
   flex-direction: column;
-  gap: ${Spacing.XS};
+  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -78,7 +77,7 @@ export const ItemText = styled.span`
   white-space: nowrap;
   font-family: ${FontFamily.Mono};
   font-size: ${FontSize.XSmall};
-  color: ${Color.TextPrimary};
+  color: var(--void-fg-0);
 `;
 
 // info 行内编辑输入
@@ -86,10 +85,10 @@ export const ItemInput = styled.input`
   flex: 1 1 auto;
   min-width: 0;
   padding: 2px ${Spacing.XS};
-  border: 1px solid ${Color.InputBorder};
+  border: 1px solid var(--void-border);
   border-radius: ${Radius.Small};
-  background: ${Color.InputBackground};
-  color: ${Color.InputForeground};
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
   font-family: ${FontFamily.Mono};
   font-size: ${FontSize.XSmall};
   outline: none;
@@ -102,7 +101,7 @@ export const ItemAction = styled.button<{ $danger?: boolean; $disabled?: boolean
   background: transparent;
   padding: 0;
   font-size: ${FontSize.XSmall};
-  color: ${(p) => (p.$danger ? Color.Error : Color.Primary)};
+  color: ${(p) => (p.$danger ? 'var(--void-status-error)' : 'var(--void-accent)')};
   cursor: ${(p) => (p.$disabled ? 'wait' : 'pointer')};
   opacity: ${(p) => (p.$disabled ? 0.5 : 1)};
   pointer-events: ${(p) => (p.$disabled ? 'none' : 'auto')};

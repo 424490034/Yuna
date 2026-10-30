@@ -2,7 +2,6 @@
 // info 横幅卡 + 状态徽标 + 文案 + 动作按钮；色调随状态切换（connecting 主题色 / error 红 / dormant 中性）
 
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { Radius } from '../../../../styles/Radius';
@@ -16,10 +15,10 @@ export const ConnectBadge = styled.span<{ 'data-tone': 'connecting' | 'dormant' 
   border-radius: 50%;
   background: ${(p) =>
     p['data-tone'] === 'error'
-      ? Color.Error
+      ? 'var(--void-status-error)'
       : p['data-tone'] === 'connecting'
-        ? Color.Primary
-        : Color.TextSecondary};
+        ? 'var(--void-accent)'
+        : 'var(--void-fg-2)'};
   animation: ${(p) => (p['data-tone'] === 'connecting' ? 'acpStatusPulse 1.2s ease-in-out infinite' : 'none')};
 
   @keyframes acpStatusPulse {
@@ -44,19 +43,19 @@ export const ConnectCard = styled.div<{ 'data-tone': 'connecting' | 'dormant' | 
   border: 1px solid
     ${(p) =>
       p['data-tone'] === 'error'
-        ? Color.Error
+        ? 'var(--void-status-error)'
         : p['data-tone'] === 'connecting'
-          ? Color.Primary
-          : Color.BorderColor};
-  border-radius: ${Radius.Medium};
-  background: ${Color.CardBg};
+          ? 'var(--void-accent)'
+          : 'var(--void-border-soft)'};
+  border-radius: ${Radius.Large};
+  background: var(--void-bg-1);
 `;
 
 // info 状态文案
 export const ConnectText = styled.span`
   font-size: ${FontSize.Small};
   font-weight: ${FontWeight.Medium};
-  color: ${Color.TextPrimary};
+  color: var(--void-fg-0);
 `;
 
 // info 错误详情（主进程下发的原始 message，弱化展示）
@@ -64,7 +63,7 @@ export const ErrorHint = styled.span`
   flex-basis: 100%;
   font-size: ${FontSize.XSmall};
   line-height: 1.5;
-  color: ${Color.TextSecondary};
+  color: var(--void-fg-2);
   word-break: break-all;
 `;
 
@@ -72,10 +71,10 @@ export const ErrorHint = styled.span`
 export const RetryButton = styled.button<{ $loading?: boolean }>`
   margin-left: auto;
   padding: 3px ${Spacing.MD};
-  border: 1px solid ${Color.Primary};
+  border: 1px solid var(--void-accent);
   border-radius: ${Radius.Small};
   background: transparent;
-  color: ${Color.Primary};
+  color: var(--void-accent);
   font-size: ${FontSize.XSmall};
   cursor: pointer;
   opacity: ${(p) => (p.$loading ? 0.5 : 1)};

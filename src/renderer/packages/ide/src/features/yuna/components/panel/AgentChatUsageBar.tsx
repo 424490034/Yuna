@@ -4,7 +4,6 @@
 import styled from 'styled-components';
 import { useAcpVisibleUsage } from '../../utils/acpStreamStore';
 import { computeUsageDisplay, formatTokenCount } from '../../utils/acpUsage';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { Radius } from '../../../../styles/Radius';
@@ -24,7 +23,7 @@ const Track = styled.div`
   flex: 1;
   height: 6px;
   border-radius: ${Radius.Full};
-  background: ${Color.PrimaryLight};
+  background: color-mix(in srgb, var(--void-accent) 12%, transparent);
   overflow: hidden;
 `;
 
@@ -35,8 +34,8 @@ const Fill = styled.div<{ $percent: number; $danger: boolean }>`
   border-radius: ${Radius.Full};
   background: ${(props) =>
     props.$danger
-      ? Color.Error
-      : `linear-gradient(90deg, ${Color.PrimaryLight}, ${Color.Primary})`};
+      ? 'var(--void-status-error)'
+      : 'linear-gradient(90deg, color-mix(in srgb, var(--void-accent) 12%, transparent), var(--void-accent))'};
   transition: width 120ms ease;
 `;
 
@@ -45,7 +44,7 @@ const Label = styled.span<{ $danger: boolean }>`
   flex: none;
   font-size: ${FontSize.XSmall};
   font-weight: ${FontWeight.Medium};
-  color: ${(props) => (props.$danger ? Color.Error : Color.TextSecondary)};
+  color: ${(props) => (props.$danger ? 'var(--void-status-error)' : 'var(--void-fg-2)')};
 `;
 
 // info 接近上限阈值（百分比）

@@ -1,6 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { Radius } from '../../../../styles/Radius';
 import {
@@ -26,9 +25,9 @@ function readHostTheme(): 'light' | 'dark' {
 const Wrapper = styled.div`
 	margin: 8px 0;
 	position: relative;
-	background: ${Color.CardBg};
-	border: 1px solid ${Color.BorderColor};
-	border-radius: ${Radius.Medium};
+	background: var(--void-bg-1);
+	border: 1px solid var(--void-border-soft);
+	border-radius: ${Radius.Large};
 	overflow: hidden;
 `;
 
@@ -51,7 +50,7 @@ const LoadingMask = styled.div`
 	align-items: center;
 	justify-content: center;
 	font-size: ${FontSize.Small};
-	color: ${Color.TextSecondary};
+	color: var(--void-fg-2);
 	pointer-events: none;
 `;
 
@@ -60,8 +59,8 @@ const LoadingSpinner = styled.span`
 	width: 14px;
 	height: 14px;
 	margin-right: 8px;
-	border: 2px solid ${Color.BorderColor};
-	border-top-color: ${Color.TextSecondary};
+	border: 2px solid var(--void-border-soft);
+	border-top-color: var(--void-fg-2);
 	border-radius: 50%;
 	animation: widget-block-spin 0.8s linear infinite;
 

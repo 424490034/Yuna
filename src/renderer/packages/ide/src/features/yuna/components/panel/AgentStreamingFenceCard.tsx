@@ -1,6 +1,5 @@
 import styled from 'styled-components';
 import { Skeleton } from 'antd';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { DYNAMIC_UI_FENCE_LANGUAGE } from './widgetBlockUtils';
 
@@ -11,9 +10,9 @@ const STREAMING_FENCE_MAX_DISPLAY_CHARS = 512 * 1024;
 
 // info dynamic-ui 围栏流式生成中骨架卡：外观与最终沙箱卡片容器一致，内部骨架条复用 antd Skeleton
 const WidgetSkeletonCard = styled.div`
-  border: 1px solid ${Color.BorderColor};
+  border: 1px solid var(--void-border-soft);
   border-radius: 10px;
-  background: ${Color.CardBg};
+  background: var(--void-bg-1);
   padding: 14px 16px;
 `;
 
@@ -22,7 +21,7 @@ const WidgetLoading = styled.div`
   padding: 20px;
   text-align: center;
   font-size: ${FontSize.Small};
-  color: ${Color.TextSecondary};
+  color: var(--void-fg-2);
 `;
 
 /**
