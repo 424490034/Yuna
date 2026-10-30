@@ -2,7 +2,7 @@
 // info 结论分三档：pass（正常）/ warn（可自助修复）/ fail（结论不可靠）
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Modal, Space, Tag, Typography } from 'antd';
+import { Alert, Button, Space, Tag, Typography } from 'antd';
 
 import type {
   CodeCliDoctorCheckResult,
@@ -11,6 +11,8 @@ import type {
 } from '../../../../../../../../../shared/types/codeCli';
 import { useCodeCliDiagnose } from '../../../apis/codeCli';
 import { useI18n } from '../../../i18n';
+import { CheckList, CheckMessage } from './codeCliDiagnoseDialog.styles';
+import { ThemeModal } from './dialogs/configEdit.styles';
 
 // info 对话框入参
 interface CodeCliDiagnoseDialogProps {
@@ -88,7 +90,7 @@ export function CodeCliDiagnoseDialog({
   }, [report]);
 
   return (
-    <Modal
+    <ThemeModal
       open={open}
       title={t('settings.codeCli.diagnose.title')}
       onCancel={onClose}
@@ -108,13 +110,13 @@ export function CodeCliDiagnoseDialog({
       {error ? (
         <Alert type="error" showIcon message={error} />
       ) : (
-        <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+        <CheckList direction="vertical" size="middle">
           {orderedChecks.map((check) => (
             <DiagnoseCheckRow key={check.id} check={check} />
           ))}
-        </Space>
+        </CheckList>
       )}
-    </Modal>
+    </ThemeModal>
   );
 }
 
@@ -128,9 +130,7 @@ function DiagnoseCheckRow({ check }: { check: CodeCliDoctorCheckResult }) {
         <Typography.Text strong>{t(CHECK_TITLE_KEY[check.id])}</Typography.Text>
         <Tag color={STATUS_COLOR[check.status]}>{t(STATUS_LABEL_KEY[check.status])}</Tag>
       </Space>
-      <Typography.Paragraph style={{ marginBottom: 0, marginTop: 4 }}>
-        {check.message}
-      </Typography.Paragraph>
+      <CheckMessage>{check.message}</CheckMessage>
       {check.tools && check.tools.length > 0 ? (
         <Typography.Text type="secondary">
           {t('settings.codeCli.diagnose.affectedTools')}: {check.tools.join(', ')}
