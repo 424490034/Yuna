@@ -955,6 +955,8 @@ import {
   getYunaWindowById,
   resolveYunaWindowHostId,
 } from '../../../routerWin/ide/yunaAppWindow';
+// info 交互门事件系统通知拦截（失焦/最小化时提醒用户）
+import { notifyInteractionGateIfNeeded } from './ideChatNotifyCore';
 import {
   awaitBrowserCommandResult,
   dispatchBrowserControl,
@@ -3104,7 +3106,13 @@ function readIdeInheritedSkillOverrides(): Record<string, boolean> {
 const INHERITED_SKILLS_CACHE_TTL_MS = 60_000;
 let inheritedSkillsCache: {
   at: number;
-  skills: Array<{ slug: string; fragment: string }>;
+  skills: Array<{
+    slug: string;
+    fragment: string;
+    name?: string;
+    description?: string;
+    skillDir?: string;
+  }>;
 } | null = null;
 
 /** 读取宿主平台继承 skills（L1 内圈基线 60s 缓存 + IDE 级覆盖），返回 slug+正文片段 */
@@ -3114,7 +3122,13 @@ async function getInheritedSkillsCached(): Promise<AgentPrepSkill[]> {
     !inheritedSkillsCache ||
     now - inheritedSkillsCache.at >= INHERITED_SKILLS_CACHE_TTL_MS
   ) {
-    let fetched: Array<{ slug: string; fragment: string }> = [];
+    let fetched: Array<{
+      slug: string;
+      fragment: string;
+      name?: string;
+      description?: string;
+      skillDir?: string;
+    }> = [];
     try {
       const enabled = await getInheritedSkillsForConsumer();
       fetched = enabled
@@ -3122,6 +3136,10 @@ async function getInheritedSkillsCached(): Promise<AgentPrepSkill[]> {
         .map((s) => ({
           slug: s.slug,
           fragment: s.systemPromptFragment.slice(0, SKILL_BODY_MAX_CHARS),
+          // info 透传展示名/描述/基目录：技能索引描述展示与 skill:// 协议寻址依赖
+          name: s.name,
+          description: s.description,
+          skillDir: s.skillDir,
         }));
     } catch (err) {
       aiLogger.warn(
@@ -3138,7 +3156,13 @@ async function getInheritedSkillsCached(): Promise<AgentPrepSkill[]> {
       return { ...s, ideEnabled };
     })
     .filter((s) => s.ideEnabled)
-    .map((s) => ({ slug: s.slug, content: s.fragment }));
+    .map((s) => ({
+      slug: s.slug,
+      content: s.fragment,
+      name: s.name,
+      description: s.description,
+      skillDir: s.skillDir,
+    }));
 }
 
 /**
@@ -13464,6 +13488,8 @@ export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
   const direct = getYunaWindowById(yunaWinId);
   if (direct && !direct.isDestroyed()) {
     direct.webContents.send(IDE_CHAT_EVENT_CHANNEL, payload);
+    // info 交互门事件在窗口失焦/最小化时触发系统通知（基于实际投递窗口状态判定）
+    notifyInteractionGateIfNeeded(yunaWinId, payload, direct);
     return;
   }
   // info 发起窗口已关闭时回退宿主窗口（会话事件不因窗口关闭而丢失）
@@ -13471,6 +13497,7 @@ export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
   const win = getYunaWindowById(hostKey);
   if (win && !win.isDestroyed()) {
     win.webContents.send(IDE_CHAT_EVENT_CHANNEL, payload);
+    notifyInteractionGateIfNeeded(yunaWinId, payload, win);
   }
 }
 
