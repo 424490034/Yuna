@@ -146,6 +146,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 	}, []);
 
 	// Ctrl+F（树容器持有焦点时）聚焦过滤框；编辑器聚焦不受影响（本监听仅挂树容器，不抢全局）
+	// info 依赖 folderMissing：失联/恢复切换会整体换挂 TreeScroll 节点，空依赖会让监听挂在已卸载节点上失挂
 	useEffect(() => {
 		const el = containerRef.current;
 		if (!el) {
@@ -161,7 +162,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 		};
 		el.addEventListener('keydown', onKeyDown);
 		return () => el.removeEventListener('keydown', onKeyDown);
-	}, []);
+	}, [folderMissing]);
 
 	// 数据编排（懒加载/fsEpoch 重拉/reveal 定位/内联编辑状态机；排序接持久化偏好）
 	const model = useExplorerModel({
@@ -739,7 +740,12 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 		>
 			{/* Seti/codicon 图标字体（@font-face 全局注入一次） */}
 			<ExplorerIconFonts />
-			{visibleRows.length === 0 && !inlineEdit.edit ? <ExplorerEmptyView text={t('explorer.empty')} missing={false} /> : null}
+			{/* 空态区分：过滤无命中给专用文案，「无文件」仅留给真实空目录 */}
+			{visibleRows.length === 0 && filterQuery.trim() ? (
+				<ExplorerEmptyView text={t('explorer.filterNoResults')} missing={false} />
+			) : visibleRows.length === 0 && !inlineEdit.edit ? (
+				<ExplorerEmptyView text={t('explorer.empty')} missing={false} />
+			) : null}
 			<div className="monaco-list-rows" style={{ height: virtualizer.getTotalSize() }}>
 				{virtualizer.getVirtualItems().map((vi) => {
 					// 新建输入行（VS Code：作为目标目录最后一个子项内联插入）
