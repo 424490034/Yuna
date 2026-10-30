@@ -369,6 +369,8 @@ export default {
   // info 联网搜索配置
   [NodeIPCServerUrl.WebSearchGetConfig]: WebSearchFunc.getConfigHandler,
   [NodeIPCServerUrl.WebSearchSaveConfig]: WebSearchFunc.saveConfigHandler,
+  // info 联网搜索源连接测试
+  [NodeIPCServerUrl.WebSearchTestProvider]: WebSearchFunc.testProviderHandler,
 
   // info 定时任务管理
   [NodeIPCServerUrl.ScheduledTaskList]: ScheduledTaskFunc.listHandler,

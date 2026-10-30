@@ -1177,6 +1177,8 @@ export enum NodeIPCServerUrl {
   // info 联网搜索配置
   WebSearchGetConfig = '/ai/web-search/get-config',
   WebSearchSaveConfig = '/ai/web-search/save-config',
+  // info 联网搜索源连接测试
+  WebSearchTestProvider = '/ai/web-search/test-provider',
 
   // info 定时任务管理
   ScheduledTaskList = '/ai/scheduled-task/list',

@@ -32,16 +32,28 @@ export function buildWebSearchFields(
     }));
 }
 
-// info 组装网页搜索当前值快照（缺失预设行给空值）
+// info 组装网页搜索当前值快照（缺失预设行给空值，Base URL 回退预设默认值）
 export function buildWebSearchValues(
   providers: readonly WebSearchProviderConfig[],
 ): Record<string, unknown> {
   const values: Record<string, unknown> = {};
   for (const provider of mergeProviderPresets(providers)) {
     values[`provider.${provider.id}.apiKey`] = provider.apiKey;
+    values[`provider.${provider.id}.baseUrl`] = provider.baseUrl || defaultBaseUrlFor(provider.id);
     values[`provider.${provider.id}.enabled`] = provider.enabled;
   }
   return values;
+}
+
+// info 组装抽屉初始值（含默认搜索源，空串表示自动，缺失时回退骨架默认值）
+export function buildWebSearchDrawerValues(
+  providers: readonly WebSearchProviderConfig[],
+  defaultSearchProvider: string | undefined,
+): Record<string, unknown> {
+  return {
+    ...buildWebSearchValues(providers),
+    defaultSearchProvider: defaultSearchProvider ?? DEFAULT_WEB_SEARCH_SKELETON.defaultSearchProvider,
+  };
 }
 
 // info 将抽屉表单值应用回整份 provider 列表（缺失预设行自动补齐）
@@ -70,9 +82,13 @@ export function mergeWebSearchStoreConfig(
   values: Record<string, unknown>,
 ): WebSearchStoreConfig {
   const providers = Array.isArray(base?.providers) ? base.providers : [];
+  const formDefault = values.defaultSearchProvider;
   return {
     enabled: typeof base?.enabled === 'boolean' ? base.enabled : DEFAULT_WEB_SEARCH_SKELETON.enabled,
-    defaultSearchProvider: base?.defaultSearchProvider ?? DEFAULT_WEB_SEARCH_SKELETON.defaultSearchProvider,
+    defaultSearchProvider:
+      typeof formDefault === 'string'
+        ? formDefault
+        : base?.defaultSearchProvider ?? DEFAULT_WEB_SEARCH_SKELETON.defaultSearchProvider,
     defaultFetchProvider: base?.defaultFetchProvider ?? DEFAULT_WEB_SEARCH_SKELETON.defaultFetchProvider,
     providers: applyWebSearchValues(providers, values),
   };
