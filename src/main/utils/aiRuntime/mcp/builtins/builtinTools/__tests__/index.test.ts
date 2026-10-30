@@ -94,9 +94,16 @@ jest.mock("../../../../../ai/aiImage/seedreamImage", () => ({
   },
 }));
 
+// info mock 精选站点抓取器批量入口(严禁真实网络)
+const mockScrapeUrls = jest.fn();
+jest.mock("../../../../../ai/tools/websearch/scrapers/registry", () => ({
+  scrapeUrls: mockScrapeUrls,
+}));
+
 import {
   executeWebSearch,
   executeWebFetch,
+  executeWebScrape,
   executeKbSearch,
   executeKbRead,
   executeKbList,
@@ -126,10 +133,11 @@ afterEach(() => {
 // info ============ 常量测试 ============
 
 describe("YunaBuiltinTools: 常量和指导函数", () => {
-  it("YUNA_BUILTIN_TOOL_NAMES 包含全部 8 个工具名", () => {
+  it("YUNA_BUILTIN_TOOL_NAMES 包含全部 9 个工具名", () => {
     expect(YUNA_BUILTIN_TOOL_NAMES).toEqual([
       "web_search",
       "web_fetch",
+      "web_scrape",
       "kb_search",
       "kb_read",
       "kb_list",
@@ -214,6 +222,75 @@ describe("YunaBuiltinTools: executeWebFetch", () => {
 
     const payload = JSON.parse(result.content[0].text);
     expect(payload.error).toBe("抓取失败");
+  });
+});
+
+// info ============ web_scrape 测试 ============
+
+describe("YunaBuiltinTools: executeWebScrape", () => {
+  it("抓取成功返回 results/failures JSON", async () => {
+    // info 注入批量抓取结果
+    mockScrapeUrls.mockResolvedValue({
+      results: [
+        {
+          title: "React",
+          url: "https://github.com/facebook/react",
+          content: "仓库正文",
+          fetchedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+      failures: [{ url: "https://example.com/gone", error: "HTTP 404" }],
+    });
+
+    const result = await executeWebScrape({
+      urls: ["https://github.com/facebook/react", "https://example.com/gone"],
+    });
+
+    // info 断言调用透传与输出结构
+    expect(mockScrapeUrls).toHaveBeenCalledWith([
+      "https://github.com/facebook/react",
+      "https://example.com/gone",
+    ]);
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.results).toHaveLength(1);
+    expect(payload.results[0].title).toBe("React");
+    expect(payload.failures).toHaveLength(1);
+    expect(payload.failures[0].error).toBe("HTTP 404");
+  });
+
+  it("超长正文按 maxLength 截断", async () => {
+    // info 注入超长正文
+    mockScrapeUrls.mockResolvedValue({
+      results: [
+        {
+          title: "Long",
+          url: "https://example.com/long",
+          content: "x".repeat(500),
+          fetchedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+      failures: [],
+    });
+
+    const result = await executeWebScrape({
+      urls: ["https://example.com/long"],
+      maxLength: 100,
+    });
+
+    const payload = JSON.parse(result.content[0].text);
+    // info 截断后长度为上限 + 截断标记
+    expect(payload.results[0].content.length).toBeLessThanOrEqual(110);
+    expect(payload.results[0].content).toContain("已截断");
+  });
+
+  it("批量入口异常返回错误 JSON", async () => {
+    // info 注入拒绝
+    mockScrapeUrls.mockRejectedValue(new Error("批量抓取失败"));
+
+    const result = await executeWebScrape({ urls: ["https://example.com"] });
+
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.error).toBe("批量抓取失败");
   });
 });
 

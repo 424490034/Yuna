@@ -34,7 +34,8 @@ interface WebSearchConfigRow {
   updateTime: number;
 }
 
-const DEFAULT_CONFIG: WebSearchStoreConfig = {
+// 默认配置（配置缺失或损坏时的兜底骨架）
+export const DEFAULT_WEB_SEARCH_CONFIG: WebSearchStoreConfig = {
   enabled: true,
   defaultSearchProvider: 'jina',
   defaultFetchProvider: 'jina-reader',
@@ -45,6 +46,71 @@ const DEFAULT_CONFIG: WebSearchStoreConfig = {
     { id: 'jina-reader', name: 'Jina Reader', type: 'fetch', apiKey: '', baseUrl: 'https://r.jina.ai', enabled: true },
   ],
 };
+
+// 克隆默认配置（避免调用方修改共享对象）
+function createDefaultConfig(): WebSearchStoreConfig {
+  return {
+    enabled: DEFAULT_WEB_SEARCH_CONFIG.enabled,
+    defaultSearchProvider: DEFAULT_WEB_SEARCH_CONFIG.defaultSearchProvider,
+    defaultFetchProvider: DEFAULT_WEB_SEARCH_CONFIG.defaultFetchProvider,
+    providers: DEFAULT_WEB_SEARCH_CONFIG.providers.map((provider) => ({ ...provider })),
+  };
+}
+
+// 判断是否为普通对象（排除 null 与数组）
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// 归一化单个 provider 行（结构非法返回 undefined）
+function normalizeProvider(raw: unknown): WebSearchProviderConfig | undefined {
+  if (!isRecord(raw)) {
+    return undefined;
+  }
+  if (typeof raw.id !== 'string' || raw.id.trim().length === 0) {
+    return undefined;
+  }
+  return {
+    id: raw.id,
+    name: typeof raw.name === 'string' && raw.name.length > 0 ? raw.name : raw.id,
+    type: raw.type === 'fetch' ? 'fetch' : 'search',
+    apiKey: typeof raw.apiKey === 'string' ? raw.apiKey : '',
+    baseUrl: typeof raw.baseUrl === 'string' ? raw.baseUrl : '',
+    enabled: raw.enabled === true,
+  };
+}
+
+// 归一化库内配置：缺字段补默认值，providers 非数组回退默认
+export function normalizeWebSearchConfig(raw: unknown): WebSearchStoreConfig {
+  if (!isRecord(raw)) {
+    return createDefaultConfig();
+  }
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_WEB_SEARCH_CONFIG.enabled,
+    defaultSearchProvider:
+      typeof raw.defaultSearchProvider === 'string' && raw.defaultSearchProvider.length > 0
+        ? raw.defaultSearchProvider
+        : DEFAULT_WEB_SEARCH_CONFIG.defaultSearchProvider,
+    defaultFetchProvider:
+      typeof raw.defaultFetchProvider === 'string' && raw.defaultFetchProvider.length > 0
+        ? raw.defaultFetchProvider
+        : DEFAULT_WEB_SEARCH_CONFIG.defaultFetchProvider,
+    providers: Array.isArray(raw.providers)
+      ? raw.providers
+          .map((provider) => normalizeProvider(provider))
+          .filter((provider): provider is WebSearchProviderConfig => provider !== undefined)
+      : createDefaultConfig().providers,
+  };
+}
+
+// 解析库内配置 JSON 文本（解析失败回退默认配置）
+export function parseStoredWebSearchConfig(raw: string): WebSearchStoreConfig {
+  try {
+    return normalizeWebSearchConfig(JSON.parse(raw) as unknown);
+  } catch {
+    return createDefaultConfig();
+  }
+}
 
 /**
  * WebSearch 配置 SQLite 存储
@@ -81,9 +147,9 @@ class WebSearchConfigStoreClass extends ListModel {
       pageSize: 1,
     });
     if (result.list.length === 0) {
-      return { ...DEFAULT_CONFIG, providers: DEFAULT_CONFIG.providers.map((p) => ({ ...p })) };
+      return createDefaultConfig();
     }
-    return JSON.parse(result.list[0].config) as WebSearchStoreConfig;
+    return parseStoredWebSearchConfig(result.list[0].config);
   }
 
   /** 保存配置 */

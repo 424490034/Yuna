@@ -23,7 +23,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execSync } from 'node:child_process';
+import { execSync, spawnSync } from 'node:child_process';
 
 /* 当前文件所在目录 */
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -197,6 +197,18 @@ async function main() {
     violations.push({
       file: 'AGENTS.md',
       reason: `核心章节缺失: ${missingSections.join(', ')}`,
+    });
+  }
+
+  /* 热路径黑名单校验（子进程挂入：策略事件总线禁止挂点流式内环，校验脚本自带退出码） */
+  const hotpath = spawnSync(process.execPath, [join(ROOT, 'scripts', 'check-strategy-hotpath.mjs')], {
+    cwd: ROOT,
+    stdio: 'inherit',
+  });
+  if (hotpath.status !== 0) {
+    violations.push({
+      file: 'scripts/check-strategy-hotpath.mjs',
+      reason: '热路径黑名单校验未通过（热路径文件出现 strategy-events 引用）',
     });
   }
 

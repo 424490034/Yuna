@@ -27,6 +27,8 @@ import type { CodeCli } from '../../../../../../../shared/types/codeCli';
 import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type CfgApprovalDecision } from './panel/CfgApprovalCard';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
+import { ComposerLoopStatusBar } from './panel/ComposerLoopStatusBar';
+import { useLoopRunStatus } from '../hooks/loopRunStore';
 import { AgentSessionPanel } from './panel/AgentSessionPanel';
 import { TeamRoleWorkflowPanel } from './panel/TeamRoleWorkflowPanel';
 import { ASIDE_EXPAND_EVENT } from './panel/AsyncJobAsideCard';
@@ -48,6 +50,8 @@ import {
 } from './shell/shellLayoutStorage';
 import { readStartupWindowPreference } from '../utils/preferencesSettings';
 import { isEditorOpenEntryLayout } from '../utils/openEntryRouting';
+import { revealWithTimeout } from '../utils/revealWithTimeout';
+import { clearTabPendingReveal } from '../utils/pendingReveal';
 import {
   AppShellProviders,
   useAppShellChromeCore,
@@ -180,6 +184,19 @@ import {
   pickCloseToTheRightTargets,
   pickCloseUnmodifiedTargets,
 } from '../utils/editorBatchCloseTargets';
+import {
+  EDITOR_MRU_MAX_LEN,
+  nextMru,
+  prevMru,
+  pushMru,
+} from '../utils/editorMru';
+import {
+  MAX_NAV_HISTORY_LEN,
+  navBack,
+  navForward,
+  pushNavEntry,
+  type NavHistoryEntry,
+} from '../utils/editorNavHistory';
 import { useSettings } from '../hooks/useSettings';
 import { usePlanSystem } from '../hooks/usePlanSystem';
 import {
@@ -216,6 +233,7 @@ import {
   resolveFileTarget,
   type YunaFolder,
 } from '../utils/workspaceFolders';
+import type { BreadcrumbSymbol } from '../utils/breadcrumbSymbols';
 import type { EditorTab } from './editor/EditorTabBar';
 import { useWorkspaceActions } from '../hooks/useWorkspaceActions';
 import { useAgentChatPanelProps } from '../hooks/useAgentChatPanelProps';
@@ -5040,6 +5058,102 @@ function AppMainWorkspaceInner() {
     [onExplorerOpenFile],
   );
 
+  // ---- 跨位置跳转导航历史（Alt+←/→ 数据源；跳转前入栈 + 消费回退/前进） ----
+  /** 导航栈（权威值 ref，渲染无需响应） */
+  const navStackRef = useRef<NavHistoryEntry[]>([]);
+  /** 导航游标（指向栈中当前位置下标） */
+  const navCursorRef = useRef<number>(-1);
+  /** 导航消费标记：回退/前进触发的跳转不再入栈（消费模式，防循环登记） */
+  const navConsumingRef = useRef(false);
+
+  /**
+   * 把当前编辑器位置写入导航栈（跳转前调用）。
+   * 从当前活动 tab 的承载实例读光标；拿不到（无 tab/无实例）时跳过不阻塞跳转。
+   */
+  const pushCurrentPositionToNavHistory = useCallback(() => {
+    if (navConsumingRef.current) {
+      return;
+    }
+    const tab = openTabs.find((t2) => t2.id === activeTabId);
+    if (!tab) {
+      return;
+    }
+    // 位置读取：全局编辑器引用即焦点组实例（多组布局下随组激活切换）
+    const ed = monacoEditorRef.current;
+    let line: number | null = null;
+    let column: number | null = null;
+    try {
+      const pos = ed?.getPosition();
+      if (pos) {
+        line = pos.lineNumber;
+        column = pos.column;
+      }
+    } catch {
+      /* ignore */
+    }
+    if (line == null || column == null) {
+      return;
+    }
+    const entry: NavHistoryEntry = {
+      rel: tab.filePath.trim().replace(/\\/g, '/'),
+      line,
+      column,
+      ...(tab.rootKey ? { rootKey: tab.rootKey } : {}),
+    };
+    const r = pushNavEntry(navStackRef.current, entry, navCursorRef.current, MAX_NAV_HISTORY_LEN);
+    navStackRef.current = r.stack;
+    navCursorRef.current = r.cursor;
+  }, [openTabs, activeTabId, monacoEditorRef]);
+
+  /** 回退/前进目标落定跳转：走 openFileInTab 既有打开链路（消费模式不再入栈） */
+  const jumpToNavTarget = useCallback(
+    (entry: NavHistoryEntry) => {
+      navConsumingRef.current = true;
+      try {
+        void openFileInTab(entry.rel, entry.line, undefined, {
+          revealColumn: entry.column,
+          ...(entry.rootKey && entry.rootKey !== MAIN_ROOT_KEY ? { rootKey: entry.rootKey } : {}),
+        });
+      } finally {
+        // openFileInTab 同步段先执行、异步段稍后续跑：标记仅覆盖同步窗口即可挡住其内的入栈点
+        navConsumingRef.current = false;
+      }
+    },
+    [openFileInTab],
+  );
+
+  /** 导航历史回退（Alt+←）：栈头/空栈静默无效 */
+  const onNavBack = useCallback(() => {
+    const r = navBack(navStackRef.current, navCursorRef.current);
+    if (!r) {
+      return;
+    }
+    navCursorRef.current = r.cursor;
+    jumpToNavTarget(r.target);
+  }, [jumpToNavTarget]);
+
+  /** 导航历史前进（Alt+→）：栈尾/空栈静默无效 */
+  const onNavForward = useCallback(() => {
+    const r = navForward(navStackRef.current, navCursorRef.current);
+    if (!r) {
+      return;
+    }
+    navCursorRef.current = r.cursor;
+    jumpToNavTarget(r.target);
+  }, [jumpToNavTarget]);
+
+  /** 导航历史统一入口（键位 glue 回调） */
+  const onNavHistory = useCallback(
+    (direction: 'back' | 'forward') => {
+      if (direction === 'back') {
+        onNavBack();
+      } else {
+        onNavForward();
+      }
+    },
+    [onNavBack, onNavForward],
+  );
+
   /** 跳转到编辑器指定行 */
   const goToLineInEditor = useCallback(
     (line: number) => {
@@ -5048,6 +5162,8 @@ function AppMainWorkspaceInner() {
         return;
       }
       try {
+        // info 跳行属跨位置导航：跳转前把当前位置入栈（Alt+← 可回跳）
+        pushCurrentPositionToNavHistory();
         const model = ed.getModel();
         const lc = model?.getLineCount() ?? line;
         const ln = Math.max(1, Math.min(Math.floor(line), lc));
@@ -5057,7 +5173,7 @@ function AppMainWorkspaceInner() {
         /* ignore */
       }
     },
-    [monacoEditorRef],
+    [monacoEditorRef, pushCurrentPositionToNavHistory],
   );
 
   /** 当前会话选中的团队任务 id */
@@ -5725,6 +5841,8 @@ function AppMainWorkspaceInner() {
       line: number,
       selection?: { startColumn: number; endColumn: number },
     ) => {
+      // info 搜索跳转属跨位置导航：跳转前把当前位置入栈（Alt+← 可回跳）
+      pushCurrentPositionToNavHistory();
       const locateOpts = selection
         ? { revealColumn: selection.startColumn, revealEndColumn: selection.endColumn }
         : undefined;
@@ -5734,7 +5852,7 @@ function AppMainWorkspaceInner() {
       }
       void openFileInTab(rel, line, undefined, { rootKey, ...(locateOpts ?? {}) });
     },
-    [openFileInTab],
+    [openFileInTab, pushCurrentPositionToNavHistory],
   );
 
   /**
@@ -6071,6 +6189,10 @@ function AppMainWorkspaceInner() {
         if (isEditableDomTarget(e.target) || monacoHasFocus()) {
           return;
         }
+        // info 资源管理器树区聚焦：Ctrl+F 交由树容器监听聚焦过滤框，本层跳过防双触发
+        if (e.target instanceof Element && e.target.closest('[data-explorer-tree]')) {
+          return;
+        }
         e.preventDefault();
         openQuickOpen('');
         return;
@@ -6142,9 +6264,11 @@ function AppMainWorkspaceInner() {
   ]);
 
   /**
-   * 打开/跳转后定位：内容落模型后按待定位行列滚动并短暂标注。
+   * 打开/跳转后定位（兼容路径）：内容落模型后按待定位行列滚动并短暂标注。
    * 由 revealTick 驱动（文件内容加载完成后自增），不再依赖 editorValue/filePath——
    * 后者的中间态（新 filePath + 旧/空模型）会提前定位并清空待定位区间，导致点击结果不跳行。
+   * info 尝试策略与主流编辑器语义一致：rAF 持续尝试，5 秒超时才清空待定位区间并告警
+   * info（替代旧 60 帧静默清空——大文件/分组布局下模型就绪慢时跳转不再丢失）。
    */
   useEffect(() => {
     const range = pendingEditorHighlightRangeRef.current;
@@ -6152,85 +6276,91 @@ function AppMainWorkspaceInner() {
     if (!range || !ed) {
       return;
     }
-    let cancelled = false;
-    let frames = 0;
-    let rafId = 0;
-    const attempt = (): void => {
-      if (cancelled) {
-        return;
-      }
-      const model = ed.getModel();
-      if (!model) {
-        if (frames < 60) {
-          frames += 1;
-          rafId = requestAnimationFrame(attempt);
-        } else {
+    /** 就绪判定：模型存在且行数覆盖目标行（内容已写入） */
+    const target = {
+      isReady: () => {
+        const model = ed.getModel();
+        return model != null && model.getLineCount() >= range.start;
+      },
+      lineCount: () => ed.getModel()?.getLineCount() ?? 0,
+      apply: () => {
+        try {
+          const model = ed.getModel();
+          if (!model) {
+            return false;
+          }
+          const lc = model.getLineCount();
+          const start = Math.max(1, Math.min(range.start, lc));
+          const end = Math.max(start, Math.min(range.end, lc));
+          const endLineMaxCol = model.getLineMaxColumn(end);
+          if (range.startColumn != null || range.endColumn != null) {
+            // info 提供列信息时选中匹配文本并滚动到可见（列缺省侧回落行首/行尾）
+            const startCol = Math.max(1, Math.min(range.startColumn ?? 1, model.getLineMaxColumn(start)));
+            const endCol = Math.max(startCol, Math.min(range.endColumn ?? endLineMaxCol, endLineMaxCol));
+            const selection = {
+              startLineNumber: start,
+              startColumn: startCol,
+              endLineNumber: end,
+              endColumn: endCol,
+            };
+            ed.setSelection(selection);
+            ed.revealRangeInCenterIfOutsideViewport(selection);
+          } else {
+            // info 无列信息（LSP 定义等仅行号）：定位到行首并居中
+            ed.setPosition({ lineNumber: start, column: 1 });
+            ed.revealLineInCenter(start);
+          }
+          const decorations = ed.deltaDecorations(
+            [],
+            [
+              {
+                range: {
+                  startLineNumber: start,
+                  startColumn: 1,
+                  endLineNumber: end,
+                  endColumn: endLineMaxCol,
+                },
+                options: {
+                  isWholeLine: true,
+                  className: 'ref-editor-highlight-line',
+                  overviewRuler: { color: 'rgba(212,175,55,0.6)', position: 1 },
+                },
+              },
+            ],
+          );
+          window.setTimeout(() => {
+            try {
+              ed.deltaDecorations(decorations, []);
+            } catch {
+              /* ignore */
+            }
+          }, 6500);
+          pendingEditorHighlightRangeRef.current = null;
+          return true;
+        } catch {
+          // 模型尚未就绪时忽略，继续下一帧尝试
+          return false;
+        }
+      },
+    };
+    // info 钳制定位：行数稳定但不足目标行（内容加载完成）时按末行收尾，apply 内部已按实际行数钳制
+    const targetWithClamp = { ...target, clampApply: () => target.apply() };
+    const handle = revealWithTimeout(
+      {
+        requestFrame: (cb) => requestAnimationFrame(cb),
+        cancelFrame: (id) => cancelAnimationFrame(id),
+        now: () => performance.now(),
+      },
+      targetWithClamp,
+      (success) => {
+        // 超时放弃：清空全局待定位区间（告警由 revealWithTimeout 输出）
+        if (!success) {
           pendingEditorHighlightRangeRef.current = null;
         }
-        return;
-      }
-      /* 内容尚未落模型（行数不足目标行）时继续等待，最多约 60 帧，避免在旧内容上误定位 */
-      if (model.getLineCount() < range.start && frames < 60) {
-        frames += 1;
-        rafId = requestAnimationFrame(attempt);
-        return;
-      }
-      try {
-        const lc = model.getLineCount();
-        const start = Math.max(1, Math.min(range.start, lc));
-        const end = Math.max(start, Math.min(range.end, lc));
-        const endLineMaxCol = model.getLineMaxColumn(end);
-        if (range.startColumn != null || range.endColumn != null) {
-          // info 提供列信息时选中匹配文本并滚动到可见（列缺省侧回落行首/行尾）
-          const startCol = Math.max(1, Math.min(range.startColumn ?? 1, model.getLineMaxColumn(start)));
-          const endCol = Math.max(startCol, Math.min(range.endColumn ?? endLineMaxCol, endLineMaxCol));
-          const selection = {
-            startLineNumber: start,
-            startColumn: startCol,
-            endLineNumber: end,
-            endColumn: endCol,
-          };
-          ed.setSelection(selection);
-          ed.revealRangeInCenterIfOutsideViewport(selection);
-        } else {
-          // info 无列信息（LSP 定义等仅行号）：定位到行首并居中
-          ed.setPosition({ lineNumber: start, column: 1 });
-          ed.revealLineInCenter(start);
-        }
-        const decorations = ed.deltaDecorations(
-          [],
-          [
-            {
-              range: {
-                startLineNumber: start,
-                startColumn: 1,
-                endLineNumber: end,
-                endColumn: endLineMaxCol,
-              },
-              options: {
-                isWholeLine: true,
-                className: 'ref-editor-highlight-line',
-                overviewRuler: { color: 'rgba(212,175,55,0.6)', position: 1 },
-              },
-            },
-          ],
-        );
-        window.setTimeout(() => {
-          try {
-            ed.deltaDecorations(decorations, []);
-          } catch {
-            /* ignore */
-          }
-        }, 6500);
-        pendingEditorHighlightRangeRef.current = null;
-      } catch {
-        /* 模型尚未就绪时忽略 */
-      }
-    };
-    rafId = requestAnimationFrame(attempt);
+      },
+    );
     return () => {
-      cancelled = true;
-      cancelAnimationFrame(rafId);
+      handle.cancel();
     };
   }, [revealTick, monacoEditorRef, pendingEditorHighlightRangeRef]);
 
@@ -6292,6 +6422,14 @@ function AppMainWorkspaceInner() {
       computerEnabled: capabilitySettings.computerEnabled,
       // info 外置浏览器引擎下 @Browser 跳过内置浏览器查询，直接提示模型走外置浏览器
       browserExternal: capabilitySettings.browserEngine === 'external',
+      // info 模型与角色补全数据源（AH4）：设置快照模型条目 + 辅助角色模型分配两路合并
+      modelMenuSource: {
+        models: modelEntries.map((entry) => ({
+          id: entry.id,
+          displayName: entry.displayName,
+        })),
+        roleModels: roleModelSettings,
+      },
     },
   );
   /** 合并菜单分组标题（memo 化避免击穿 slashCommand 内部 memo 链） */
@@ -6853,9 +6991,26 @@ function AppMainWorkspaceInner() {
     composerSegments,
   ]);
 
+  // info 循环运行态订阅（AK5）：loop_state 推送写入外部 store，此处订阅当前线程驱动状态行
+  const loopRunStatus = useLoopRunStatus(currentId);
+  // info 循环停止请求进行中（按钮禁用防重复提交）
+  const [loopStopping, setLoopStopping] = useState(false);
+  /** 停止循环：发送 /loop stop（主进程命令），请求期间禁用按钮 */
+  const handleLoopStop = useCallback(() => {
+    if (loopStopping) {
+      return;
+    }
+    setLoopStopping(true);
+    void onSend('/loop stop').finally(() => setLoopStopping(false));
+  }, [loopStopping, onSend]);
+
   // 共享给 ChatComposer（send/abort/newThread/openFile 由 ComposerActionsContext 注入，避免对象整体因箭头函数重建）
   const sharedComposerProps = useMemo(
     () => ({
+      // info 循环运行状态行（AK5）：无循环时组件渲染 null 零痕迹
+      topSlot: (
+        <ComposerLoopStatusBar loop={loopRunStatus} onStop={handleLoopStop} stopping={loopStopping} />
+      ),
       composerRichHeroRef,
       composerRichBottomRef,
       composerRichInlineRef,
@@ -6896,6 +7051,10 @@ function AppMainWorkspaceInner() {
       pickingImages: pickingComposerImages,
     }),
     [
+      // info 状态行快照变化（轮次推进/出现/消失）需刷新 topSlot
+      loopRunStatus,
+      handleLoopStop,
+      loopStopping,
       composerRichHeroRef,
       composerRichBottomRef,
       composerRichInlineRef,
@@ -7690,6 +7849,14 @@ function AppMainWorkspaceInner() {
     }
   }, [loadTabContent, tabFileContents]);
 
+  /** tab 携带定位消费完成：清除该 tab 的 pendingReveal 字段（成功与超时都清除，避免残留重复消费） */
+  const onConsumeTabReveal = useCallback(
+    (tabId: string) => {
+      setOpenTabs((prev) => clearTabPendingReveal(prev, tabId));
+    },
+    [setOpenTabs],
+  );
+
   /**
    * 组感知激活（组焦点语义）：各组常驻面板，激活仅切焦点 + 同步全局缓冲
    * （保存/Agent 链路消费 filePath/editorValue 单值，需跟随焦点组的活动 tab）。
@@ -7742,6 +7909,57 @@ function AppMainWorkspaceInner() {
       onCloseTab(tabId, groupId);
     },
     [onCloseTab],
+  );
+
+  // ---- 最近使用标签 MRU 栈（Ctrl+Tab 切换数据源；激活登记 + 关闭清理） ----
+  /** 跨组全局 MRU 栈（首元素=最近激活；权威值，渲染无需响应） */
+  const tabMruStackRef = useRef<string[]>([]);
+  /** 上一次激活 tab id（ref 对比，规避 effect 依赖规范问题） */
+  const prevActiveTabIdRef = useRef<string | null>(null);
+  /** 激活变化登记到 MRU 栈顶（ref 对比去抖，同值不重复登记） */
+  useEffect(() => {
+    const prev = prevActiveTabIdRef.current;
+    prevActiveTabIdRef.current = activeTabId;
+    if (!activeTabId || activeTabId === prev) {
+      return;
+    }
+    tabMruStackRef.current = pushMru(tabMruStackRef.current, activeTabId, EDITOR_MRU_MAX_LEN);
+  }, [activeTabId]);
+
+  /** MRU 池剪枝（全部关闭路径统一出口）：tab 池中已不存在的 id 移出 MRU 栈，
+   * 脏确认后仍保持打开的 tab 留在池中即自然保留（不误清） */
+  useEffect(() => {
+    const live = new Set(openTabs.map((t2) => t2.id));
+    const pruned = tabMruStackRef.current.filter((id) => live.has(id));
+    if (pruned.length !== tabMruStackRef.current.length) {
+      tabMruStackRef.current = pruned;
+    }
+  }, [openTabs]);
+
+  /** MRU 循环切换（Ctrl+Tab 正向 / Ctrl+Shift+Tab 反向）：目标 tab 走组感知激活链路落定 */
+  const onOpenRecentTab = useCallback(
+    (direction: 1 | -1) => {
+      const openIds = editorGroupsApi.groups.flatMap((g) => g.tabIds);
+      const target =
+        direction === 1
+          ? nextMru(tabMruStackRef.current, activeTabId, openIds)
+          : prevMru(tabMruStackRef.current, activeTabId, openIds);
+      if (!target) {
+        return;
+      }
+      // 目标 tab 归属组（跨组持有取先命中组；与本 tab 池 id 派生唯一性一致）
+      const targetGroup = editorGroupsApi.groups.find((g) => g.tabIds.includes(target));
+      if (!targetGroup) {
+        return;
+      }
+      onSelectTabInGroup(targetGroup.id, target);
+      // 切换反馈：轻量 toast 告知已落定到最近使用目标（文案走 i18n）
+      const targetTab = openTabs.find((t2) => t2.id === target);
+      if (targetTab) {
+        showTransientToast(true, t('app.tabSwitchMru'));
+      }
+    },
+    [editorGroupsApi, activeTabId, onSelectTabInGroup, openTabs, showTransientToast, t],
   );
 
   /**
@@ -7965,6 +8183,8 @@ function AppMainWorkspaceInner() {
   /** LSP 跳转落点打开（definition/import）：三参适配 openFileInTab，参考项目按归属 rootKey 打开 */
   const openFileAtLocation = useCallback(
     (rel: string, line: number, rootKey?: string) => {
+      // 跨位置跳转前把当前位置写入导航历史（Alt+← 可回跳；拿不到光标时跳过不阻塞）
+      pushCurrentPositionToNavHistory();
       void openFileInTab(
         rel,
         line,
@@ -7972,7 +8192,85 @@ function AppMainWorkspaceInner() {
         rootKey && rootKey !== MAIN_ROOT_KEY ? { rootKey } : undefined
       );
     },
-    [openFileInTab]
+    [openFileInTab, pushCurrentPositionToNavHistory]
+  );
+
+  /** 面包屑符号列表缓存（键 = rootKey:rel；documentSymbol 拉取后按文件缓存） */
+  const [breadcrumbSymbolsByPath, setBreadcrumbSymbolsByPath] = useState<
+    Map<string, BreadcrumbSymbol[]>
+  >(new Map());
+
+  /** 活动文件变化后拉取符号列表（防抖 + 竞态丢弃；TS/JS 文件经 workspace:lsp:documentSymbol） */
+  useEffect(() => {
+    // 焦点 tab 与归属解析（无活动文件不查询）
+    const group = editorGroupsApi.getGroup(editorGroupsApi.activeGroupId);
+    const tabId = group?.activeTabId ?? null;
+    const tab = tabId ? openTabs.find((tb) => tb.id === tabId) : null;
+    const fp = tab?.filePath?.trim() ?? '';
+    if (!fp || !tab) {
+      return undefined;
+    }
+    // 仅 TS/JS 文件（documentSymbol 通道仅覆盖 TS 语言服务）
+    if (!/\.(ts|tsx|js|jsx|mjs|cjs)$/i.test(fp)) {
+      return undefined;
+    }
+    const rootKey = tab.rootKey ?? '';
+    const cacheKey = `${rootKey}:${fp}`;
+    // 已有缓存：不重复拉取（文件内容变更场景靠编辑器保存链路失效，一期接受滞后）
+    if (breadcrumbSymbolsByPath.has(cacheKey)) {
+      return undefined;
+    }
+    const shellApi = window.yunaShell;
+    if (!shellApi) {
+      return undefined;
+    }
+    // 防抖 400ms（切 tab 快速掠过不打 RPC）
+    const timer = window.setTimeout(() => {
+      void shellApi
+        .invoke(
+          'workspace:lsp:documentSymbol',
+          fp.replace(/\\/g, '/'),
+          rootKey && rootKey !== MAIN_ROOT_KEY ? rootKey : ''
+        )
+        .then((raw) => {
+          const resp = raw as { ok?: boolean; items?: BreadcrumbSymbol[] };
+          const items = resp?.ok && Array.isArray(resp.items) ? resp.items : [];
+          setBreadcrumbSymbolsByPath((prev) => {
+            const next = new Map(prev);
+            next.set(cacheKey, items);
+            return next;
+          });
+        })
+        .catch(() => {
+          // 拉取失败缓存空列表（面包屑退化为无符号段）
+          setBreadcrumbSymbolsByPath((prev) => {
+            const next = new Map(prev);
+            next.set(cacheKey, []);
+            return next;
+          });
+        });
+    }, 400);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    editorGroupsApi,
+    openTabs,
+    breadcrumbSymbolsByPath,
+  ]);
+
+  /** 面包屑符号定位（活动组编辑器揭示到目标行） */
+  const onBreadcrumbSymbolReveal = useCallback(
+    (line: number) => {
+      const ed = monacoEditorRef.current;
+      if (!ed) {
+        return;
+      }
+      ed.revealLineInCenter(line);
+      ed.setPosition({ lineNumber: line, column: 1 });
+      ed.focus();
+    },
+    [monacoEditorRef],
   );
 
   /** 组内全部关闭（脏确认链路）：干净 tab 全关，脏 tab 仅首个触发确认（确认弹窗为单槽，多脏逐个处理防覆盖） */
@@ -8287,6 +8585,7 @@ function AppMainWorkspaceInner() {
               groupId={groupId}
               activeTabId={tabId}
               filePath={fp}
+              breadcrumbSymbols={isFocused ? breadcrumbSymbolsByPath.get(`${tab.rootKey ?? ''}:${fp}`) : undefined}
               markdownPaneMode={isFocused ? markdownPaneMode : null}
               setMarkdownPaneMode={setMarkdownPaneMode}
               onLoadFile={onLoadFile}
@@ -8300,6 +8599,7 @@ function AppMainWorkspaceInner() {
               monacoDocumentPath={modelUrlStr}
               editorValue={paneValue}
               onEditorValueChange={(value) => onGroupEditorValueChange(groupId, tabId, value, isFocused)}
+              onBreadcrumbSymbolClick={onBreadcrumbSymbolReveal}
               onMonacoMount={onGroupMonacoMount(groupId)}
               onMonacoDiffMount={onMonacoDiffMount}
               editorSettings={editorSettings}
@@ -8327,6 +8627,8 @@ function AppMainWorkspaceInner() {
               lspGetEditor={() => monacoEditorRef.current}
               breadcrumbsEnabled={editorSettings.breadcrumbsEnabled}
               onDiffHasChanges={onGroupDiffHasChanges}
+              pendingReveal={tab.pendingReveal}
+              onConsumeReveal={onConsumeTabReveal}
             />
           );
         }}
@@ -8394,6 +8696,9 @@ function AppMainWorkspaceInner() {
       renderTitleActions,
       handleEditorDropExternalFiles,
       modelUriForTab,
+      onConsumeTabReveal,
+      breadcrumbSymbolsByPath,
+      onBreadcrumbSymbolReveal,
     ],
   );
 
@@ -8463,6 +8768,10 @@ function AppMainWorkspaceInner() {
     onCloseAllGroupsEditors: () => {
       onCloseAllGroupsEditors();
     },
+    // 最近使用标签切换（Ctrl+Tab 正向 / Ctrl+Shift+Tab 反向；走 MRU 游标 + 组感知激活）
+    onOpenRecentTab,
+    // 导航历史回退/前进（Alt+← / Alt+→；消费导航栈 + openFileInTab 落定）
+    onNavHistory,
   });
 
   /**

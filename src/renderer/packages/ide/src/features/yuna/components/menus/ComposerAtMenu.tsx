@@ -1,11 +1,30 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { computeClampedPopoverLayout, POPOVER_VIEW_MARGIN } from '../../utils/anchorPopoverLayout';
 import type { CaretRectSnapshot } from '../../utils/caretRectSnapshot';
 import type { AtMenuItem } from '../../utils/composerAtMention';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { estimateAtMenuContentHeightPx } from '../../utils/pretextLayout';
+import { useI18n } from '../../i18n';
 import { AtIcon } from './composerAtMenuIcons';
+
+/** 辅助角色行显示名 i18n 键映射（与设置页角色行同源，未收录角色回退原始 key） */
+const ROLE_LABEL_KEYS: Record<string, string> = {
+	title: 'settings.roleModels.title.label',
+	memory: 'settings.roleModels.memory.label',
+	summary: 'settings.roleModels.summary.label',
+	commit: 'settings.roleModels.commit.label',
+	advisor: 'settings.roleModels.advisor.label',
+	judge: 'settings.roleModels.judge.label',
+};
+
+/** 分组标题行高度估算补偿（与 slash 菜单分组标题行高同量级） */
+const SECTION_HEAD_ESTIMATE_PX = 24;
+
+/** 菜单渲染块：分组标题或数据行（行携带原列表下标，高亮与键盘导航按下标定位） */
+type AtMenuChunk =
+	| { kind: 'head'; key: string; label: string }
+	| { kind: 'row'; key: string; item: AtMenuItem; index: number };
 
 type Props = {
 	open: boolean;
@@ -35,6 +54,7 @@ export function ComposerAtMenu({
 	breadcrumb = null,
 	onSubmenu,
 }: Props) {
+	const { t } = useI18n();
 	const menuRef = useRef<HTMLDivElement>(null);
 
 	useLayoutEffect(() => {
@@ -66,15 +86,41 @@ export function ComposerAtMenu({
 		row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 	}, [open, items, highlightIndex]);
 
+	// info 分类分组（H1）：相邻同 category 项前插入分组标题（模型 / 辅助角色），无分类项不分组且重置分组态
+	const chunks = useMemo<AtMenuChunk[]>(() => {
+		const out: AtMenuChunk[] = [];
+		let lastCategory: string | null = null;
+		items.forEach((it, i) => {
+			if (it.category && it.category !== lastCategory) {
+				out.push({
+					kind: 'head',
+					key: `head-${it.category}`,
+					label: it.category === 'model' ? t('composer.atMenu.sectionModels') : t('composer.atMenu.sectionRoles'),
+				});
+			}
+			lastCategory = it.category ?? null;
+			out.push({ kind: 'row', key: it.id, item: it, index: i });
+		});
+		return out;
+	}, [items, t]);
+
 	if (!open || !caretRect) {
 		return null;
 	}
+
+	/** 角色行显示名（命中映射走 i18n 显示名，未知角色回退原始 key） */
+	const resolveRoleLabel = (role: string): string => {
+		const key = ROLE_LABEL_KEYS[role];
+		return key ? t(key) : role;
+	};
 
 	const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
 	const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
 	const menuWidth = Math.min(340, vw - 2 * POPOVER_VIEW_MARGIN);
 	const loadingExtraPx = fileSearchLoading ? 28 : 0;
-	const pretexMenuBodyPx = estimateAtMenuContentHeightPx(items, menuWidth) + loadingExtraPx;
+	// info 分组标题行占位计入内容高度估算，避免分组后 popover 高度预估偏低
+	const headExtraPx = chunks.filter((c) => c.kind === 'head').length * SECTION_HEAD_ESTIMATE_PX;
+	const pretexMenuBodyPx = estimateAtMenuContentHeightPx(items, menuWidth) + loadingExtraPx + headExtraPx;
 	const estHeight = Math.min(
 		Math.max(pretexMenuBodyPx, items.length ? 48 : fileSearchLoading ? 52 : 44),
 		vh * 0.45
@@ -141,51 +187,60 @@ export function ComposerAtMenu({
 					正在更新文件匹配…
 				</div>
 			) : null}
-			{items.map((it, i) => (
-				<button
-					key={it.id}
-					type="button"
-					id={`at-item-${it.id}`}
-					data-at-menu-idx={i}
-					role="option"
-					aria-selected={i === highlightIndex}
-					className={`ref-at-menu-row ${i === safeHi ? 'is-active' : ''}`}
-					onMouseEnter={() => onHighlight(i)}
-					onClick={() => onSelect(it)}
-				>
-					<span className="ref-at-menu-row-ico" aria-hidden>
-						{it.id.startsWith('ws:') ? (
-							<FileTypeIcon fileName={it.label} isDirectory={false} className="ref-at-menu-ico" />
-						) : (
-							<AtIcon kind={it.icon} />
-						)}
-					</span>
-					<span className="ref-at-menu-row-text">
-						<span className="ref-at-menu-row-label">{it.label}</span>
-						{it.subtitle ? <span className="ref-at-menu-row-sub">{it.subtitle}</span> : null}
-					</span>
-					{it.submenu ? (
-						<span
-							className="ref-at-menu-chev"
-							role="button"
-							aria-label="展开"
-							onMouseDown={(e) => e.preventDefault()}
-							onClick={(e) => {
-								e.preventDefault();
-								e.stopPropagation();
-								onSubmenu?.(it);
-							}}
-						>
-							›
+			{chunks.map((chunk) =>
+				chunk.kind === 'head' ? (
+					// info 分组标题（复用 slash 菜单分组标题口径；role="presentation" 不参与 listbox 语义）
+					<div key={chunk.key} className="ref-slash-menu-section-head" role="presentation">
+						{chunk.label}
+					</div>
+				) : (
+					<button
+						key={chunk.key}
+						type="button"
+						id={`at-item-${chunk.item.id}`}
+						data-at-menu-idx={chunk.index}
+						role="option"
+						aria-selected={chunk.index === highlightIndex}
+						className={`ref-at-menu-row ${chunk.index === safeHi ? 'is-active' : ''}`}
+						onMouseEnter={() => onHighlight(chunk.index)}
+						onClick={() => onSelect(chunk.item)}
+					>
+						<span className="ref-at-menu-row-ico" aria-hidden>
+							{chunk.item.id.startsWith('ws:') ? (
+								<FileTypeIcon fileName={chunk.item.label} isDirectory={false} className="ref-at-menu-ico" />
+							) : (
+								<AtIcon kind={chunk.item.icon} />
+							)}
 						</span>
-					) : null}
-					{i === safeHi ? (
-						<kbd className="ref-at-menu-kbd" aria-hidden>
-							↵
-						</kbd>
-					) : null}
-				</button>
-			))}
+						<span className="ref-at-menu-row-text">
+							<span className="ref-at-menu-row-label">
+								{chunk.item.category === 'role' ? resolveRoleLabel(chunk.item.label) : chunk.item.label}
+							</span>
+							{chunk.item.subtitle ? <span className="ref-at-menu-row-sub">{chunk.item.subtitle}</span> : null}
+						</span>
+						{chunk.item.submenu ? (
+							<span
+								className="ref-at-menu-chev"
+								role="button"
+								aria-label="展开"
+								onMouseDown={(e) => e.preventDefault()}
+								onClick={(e) => {
+									e.preventDefault();
+									e.stopPropagation();
+									onSubmenu?.(chunk.item);
+								}}
+							>
+								›
+							</span>
+						) : null}
+						{chunk.index === safeHi ? (
+							<kbd className="ref-at-menu-kbd" aria-hidden>
+								↵
+							</kbd>
+						) : null}
+					</button>
+				),
+			)}
 		</div>,
 		document.body
 	);

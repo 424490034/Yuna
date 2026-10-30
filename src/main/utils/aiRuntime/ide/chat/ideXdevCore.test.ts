@@ -281,6 +281,82 @@ describe('xd 设备核心', () => {
 	});
 });
 
+/**
+ * 构建分层灰度设备状态（ast_grep 形态：inputSchema 为 AI SDK Schema 包装，
+ * 与 IDE 原生条目装配产物同构——jsonSchema + validate 双持有）。
+ * @returns 设备状态
+ */
+function makeTierDeviceState(): XdevState {
+	const device = {
+		name: 'ast_grep',
+		description: 'Structural code search via ast-grep.',
+		jsonSchema: {
+			jsonSchema: {
+				type: 'object',
+				properties: { pat: { type: 'string', description: 'AST pattern' } },
+				required: ['pat'],
+			},
+			validate: () => ({ success: true as const, value: {} }),
+		},
+		execute: async (args: unknown) => ({
+			text: `matches for ${String((args as { pat?: string }).pat ?? '')}`,
+		}),
+		approvalTier: () => 'read' as const,
+	};
+	return {
+		tools: new Map([['ast_grep', device]]),
+		mountedNames: new Set(['ast_grep']),
+		builtInNames: new Set(['ast_grep']),
+		isActive: () => false,
+	};
+}
+
+describe('分层灰度设备（schema 包装解包 + 同轮发现可达）', () => {
+	/** 补缺：AI SDK Schema 包装（jsonSchema/validate 双持有）解包为裸 JSON Schema */
+	it('设备 docs 按解包后 schema 渲染（真实参数形态而非 unknown）', () => {
+		const docs = xdevDocs(makeTierDeviceState(), 'ast_grep');
+		expect(docs).toContain('type Args = {');
+		expect(docs).toContain('pat');
+		expect(docs).not.toContain('type Args = unknown');
+	});
+
+	/** 设备 args 校验消费解包后 schema：违规可拦截（包装态下校验为空转） */
+	it('validateDeviceArgs 解包包装 schema 后校验', () => {
+		const wrapped = {
+			jsonSchema: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] },
+			validate: () => ({ success: true as const, value: {} }),
+		};
+		expect(validateDeviceArgs(wrapped, { q: 'x' }).ok).toBe(true);
+		expect(validateDeviceArgs(wrapped, {}).ok).toBe(false);
+		// info 裸 schema 行为不变（解包幂等）
+		expect(validateDeviceArgs({ type: 'object', required: ['q'] }, {}).ok).toBe(false);
+	});
+
+	/** 同轮发现闭环：清单列出 → 文档可读 → write 派发执行成功 */
+	it('发现→文档→执行同轮闭环', async () => {
+		const state = makeTierDeviceState();
+		// info 发现：read xd:// 清单列出挂载设备
+		const listing = xdevListing(state);
+		expect(listing).toContain('1 mounted tool devices.');
+		expect(listing).toMatch(/xd:\/\/ast_grep\s+Structural code search/);
+		// info 文档：read xd://ast_grep 渲染 docs + schema
+		expect(xdevDocs(state, 'ast_grep')).toContain('## Schema');
+		// info 执行：write xd://ast_grep 同轮派发
+		const result = await dispatchXdevTool(state, 'ast_grep', JSON.stringify({ pat: 'foo($A)' }));
+		expect(result.xdev.mode).toBe('execute');
+		expect(result.result.isError).toBeUndefined();
+		expect(result.result.text).toContain('foo($A)');
+	});
+
+	/** 直调回归收口：清单携带发现入口指引（系统段文案断言） */
+	it('清单含直调回归发现入口指引', () => {
+		const listing = xdevListing(makeTierDeviceState());
+		expect(listing).toContain('absent from this turn');
+		expect(listing).toContain('read xd://');
+		expect(listing).toContain('write xd://<tool>');
+	});
+});
+
 describe('执行装饰器接线（decorateExecution）', () => {
 	it('resolveMountedXdevExecutable 仅挂载集命中并应用装饰器', () => {
 		const calls: string[] = [];

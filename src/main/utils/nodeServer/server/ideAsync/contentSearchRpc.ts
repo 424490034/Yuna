@@ -16,6 +16,7 @@ import { buildReplacer, isPathInsideRoot, resolveDirUnderRoot } from './contentS
 import { readWorkspaceSnapshotV2, buildCurrentFolders } from './workspaceSnapshot';
 import { readIdeRootForWindow, readWindowRootEntry, buildFoldersForWindowEntry } from './workspaceWindowRoots';
 import {
+	ALWAYS_ON_EXCLUDES,
 	DEFAULT_FILES_EXCLUDE,
 	DEFAULT_MAX_SEARCH_RESULTS,
 	DEFAULT_SEARCH_EXCLUDE,
@@ -42,8 +43,10 @@ export interface ContentSearchOptions {
 	searchExclude?: string[];
 	/** files.exclude 设置项（用户级，glob 列表；与默认排除叠加） */
 	filesExclude?: string[];
-	/** 遵循工作区 .gitignore/.ignore（默认开启） */
+	/** 遵循工作区 .gitignore/.ignore（默认开启；仅控制忽略文件层，与排除设置无关） */
 	respectGitIgnore?: boolean;
+	/** 使用排除设置（面板 exclude / search.exclude / files.exclude 叠加；默认开启；与忽略文件层正交） */
+	respectExcludeSettings?: boolean;
 	/** 遵循 git 全局忽略文件（默认关闭） */
 	respectGlobalIgnore?: boolean;
 	/** 遵循父目录忽略文件（默认关闭） */
@@ -173,12 +176,13 @@ function buildRootRgParams(
 		matchCase: opts.matchCase,
 		wholeWord: opts.wholeWord,
 		include: opts.include,
-		// info 排除来源分两类，随「使用排除设置和忽略文件」开关一起生效：
-		// - 面板输入的 exclude（本次搜索）
-		// - search.exclude / files.exclude 设置项 + 各自的默认排除
-		exclude: opts.respectGitIgnore
+		// info 排除来源按「使用排除设置」开关独立生效（与忽略文件层正交）：
+		// - 开启：面板 exclude + search.exclude / files.exclude 设置项 + 各自默认排除
+		// - 关闭：用户级排除来源全部失效，仅保留 ALWAYS_ON_EXCLUDES 兜底排除，
+		//   防止依赖目录 / 版本库元数据随开关关闭涌入结果（与主流编辑器语义一致）
+		exclude: opts.respectExcludeSettings !== false
 			? mergeExcludePatterns(opts.exclude, opts.searchExclude, DEFAULT_SEARCH_EXCLUDE, opts.filesExclude, DEFAULT_FILES_EXCLUDE)
-			: (opts.exclude ?? []),
+			: mergeExcludePatterns(ALWAYS_ON_EXCLUDES),
 		respectGitIgnore: opts.respectGitIgnore,
 		respectGlobalIgnore: opts.respectGlobalIgnore,
 		respectParentIgnore: opts.respectParentIgnore,
@@ -267,6 +271,7 @@ function buildOptions(payload: Record<string, unknown>): ContentSearchOptions {
 		searchExclude: Array.isArray(raw.searchExclude) ? raw.searchExclude.map(String) : [],
 		filesExclude: Array.isArray(raw.filesExclude) ? raw.filesExclude.map(String) : [],
 		respectGitIgnore: raw.respectGitIgnore !== false,
+		respectExcludeSettings: raw.respectExcludeSettings !== false,
 		respectGlobalIgnore: raw.respectGlobalIgnore === true,
 		respectParentIgnore: raw.respectParentIgnore === true,
 		followSymlinks: raw.followSymlinks !== false,

@@ -1,6 +1,7 @@
 import {
 	EDITOR_SETTINGS_REV,
 	defaultEditorSettings,
+	editorSettingsToMonacoOptions,
 	migrateEditorSettingsOnLoad,
 } from '../EditorSettingsPanel';
 
@@ -84,5 +85,43 @@ describe('migrateEditorSettingsOnLoad', () => {
 		} as never);
 		expect(next.highlightModifiedTabs).toBe(defaults.highlightModifiedTabs);
 		expect(next.enablePreview).toBe(defaults.enablePreview);
+	});
+
+	it('粘性滚动默认关闭且层数默认 5（对齐主流编辑器默认）', () => {
+		const next = migrateEditorSettingsOnLoad(undefined);
+		expect(next.stickyScroll).toBe(false);
+		expect(next.stickyScrollMaxLineCount).toBe(5);
+	});
+
+	it('粘性滚动层数越界或非有限数回落默认 5，合法值保留（上限 20）', () => {
+		expect(migrateEditorSettingsOnLoad({ stickyScrollMaxLineCount: 0 } as never).stickyScrollMaxLineCount).toBe(5);
+		expect(migrateEditorSettingsOnLoad({ stickyScrollMaxLineCount: 21 } as never).stickyScrollMaxLineCount).toBe(5);
+		expect(migrateEditorSettingsOnLoad({ stickyScrollMaxLineCount: Number.NaN } as never).stickyScrollMaxLineCount).toBe(5);
+		expect(migrateEditorSettingsOnLoad({ stickyScrollMaxLineCount: 9 } as never).stickyScrollMaxLineCount).toBe(9);
+	});
+
+	it('粘性滚动开关非布尔值回落默认关闭', () => {
+		expect(migrateEditorSettingsOnLoad({ stickyScroll: 'yes' } as never).stickyScroll).toBe(false);
+		expect(migrateEditorSettingsOnLoad({ stickyScroll: true } as never).stickyScroll).toBe(true);
+	});
+
+	it('映射：开关开启时携带 stickyScroll 构造选项，层数透传且封顶 20', () => {
+		const on = editorSettingsToMonacoOptions(
+			{ ...defaultEditorSettings(), stickyScroll: true, stickyScrollMaxLineCount: 9 },
+			false
+		);
+		expect(on.stickyScroll).toEqual({ enabled: true, maxLineCount: 9 });
+
+		// info 层数越界输入已在归一化阶段回落，此处防御性封顶验证
+		const capped = editorSettingsToMonacoOptions(
+			{ ...defaultEditorSettings(), stickyScroll: true, stickyScrollMaxLineCount: 99 },
+			false
+		);
+		expect((capped.stickyScroll as { maxLineCount: number }).maxLineCount).toBe(20);
+	});
+
+	it('映射：开关关闭时不向 Monaco 透传 stickyScroll 选项', () => {
+		const off = editorSettingsToMonacoOptions(defaultEditorSettings(), false);
+		expect(off.stickyScroll).toBeUndefined();
 	});
 });

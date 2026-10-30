@@ -115,6 +115,133 @@ describe('selectCacheBreakpointIndexes', () => {
   });
 });
 
+/** 构建 tool 结果消息 */
+const t = (i: number): CacheBreakpointMessage => ({ role: 'tool', content: `t${i}` });
+
+/** 构建注入区 user 消息（steer / hook 追加文本） */
+const injected = (text: string): CacheBreakpointMessage => ({ role: 'user', content: text });
+
+/** 注入区锚点保持（steering / context-hook 注入形态） */
+describe('selectCacheBreakpointIndexes · 注入区锚点保持', () => {
+  it('steer 注入首个 step：稳定锚位前移到边界 user，上一步尾断点之前的位置被续上（不回退）', () => {
+    // info 普通追加步：尾断点 t2@5、稳定锚位 u2@4（既有滚动语义）
+    const step2 = [u(0), a(0), u(1), a(1), u(2), t(2)];
+    expect(selectCacheBreakpointIndexes(step2)).toEqual([4, 5]);
+    // info steer 注入步：基线增长（a2/t3）后 steer 文本重注入尾部（注入区迁移形态）
+    const step3 = [...step2, a(2), t(3), injected('steer:S1')];
+    const idx3 = selectCacheBreakpointIndexes(step3);
+    // info 稳定锚位落在边界 user u2@4——step2 已写入条目的位置，命中链续上（位置不回退）
+    expect(idx3).toContain(4);
+    // info 注入消息携带尾断点
+    expect(idx3[idx3.length - 1]).toBe(8);
+    // info 前缀一致性：边界锚位之前的字节两步逐位一致（缓存条目可命中的字节前提）
+    expect(JSON.stringify(step3.slice(0, 5))).toBe(JSON.stringify(step2.slice(0, 5)));
+  });
+
+  it('steer 活跃期跨多 step：稳定锚位位置不变（新工具结果只追加在其后）', () => {
+    // info 重注入语义：steer 文本每步重新追加在当前最新工具结果之后（位置随工具结果后移）
+    const base3 = [u(0), a(0), u(1), a(1), u(2), t(2), a(2), t(3)];
+    const step3 = [...base3, injected('steer:S1')];
+    const step4 = [...base3, a(3), t(4), injected('steer:S1')];
+    const step5 = [...base3, a(3), t(4), a(4), t(5), injected('steer:S1')];
+    const idx3 = selectCacheBreakpointIndexes(step3);
+    const idx4 = selectCacheBreakpointIndexes(step4);
+    const idx5 = selectCacheBreakpointIndexes(step5);
+    // info 三步稳定锚位均为 u2@4：条目逐 step 续命，注入活跃期滚动链不断裂
+    expect(idx3).toContain(4);
+    expect(idx4).toContain(4);
+    expect(idx5).toContain(4);
+  });
+
+  it('hook 追加消息携带断点：后台结果/旁注注入后尾断点落在注入消息上', () => {
+    const msgs = [
+      u(0),
+      a(0),
+      u(1),
+      a(1),
+      u(2),
+      t(2),
+      a(2),
+      t(3),
+      injected('[async result folded]'),
+    ];
+    const idx = selectCacheBreakpointIndexes(msgs);
+    expect(idx[idx.length - 1]).toBe(8);
+    expect(idx).toContain(4);
+  });
+
+  it('注入区多段 user（steer + 旁注同 step）仍锚定边界 user', () => {
+    const msgs = [
+      u(0),
+      a(0),
+      u(1),
+      a(1),
+      u(2),
+      t(2),
+      a(2),
+      t(3),
+      injected('steer:S1'),
+      injected('[advisor note]'),
+    ];
+    const idx = selectCacheBreakpointIndexes(msgs);
+    expect(idx).toContain(4);
+    expect(idx[idx.length - 1]).toBe(9);
+  });
+
+  it('真实轮首（assistant 分隔）行为不变：稳定锚位 = 倒数第二非 assistant', () => {
+    // info 上一轮以 t1/a1 收尾，新轮 user 提示紧跟 assistant——非注入区形态
+    const turnStart = [u(0), a(0), t(1), a(1), u(2)];
+    expect(selectCacheBreakpointIndexes(turnStart)).toEqual([2, 4]);
+  });
+
+  it('普通追加（数组以 tool 收尾）行为不变：稳定锚位 = 倒数第二非 assistant', () => {
+    const step2 = [u(0), a(0), u(1), a(1), u(2), t(2)];
+    const step3 = [...step2, a(2), t(3)];
+    const idx2 = selectCacheBreakpointIndexes(step2);
+    const idx3 = selectCacheBreakpointIndexes(step3);
+    expect(idx2).toEqual([4, 5]);
+    // info 无注入时滚动链按既有语义：step3 稳定锚位 = step2 尾断点位置
+    expect(idx3).toContain(5);
+    expect(idx3[idx3.length - 1]).toBe(7);
+  });
+
+  it('连续 step 断点位置一致性（前缀字节逐位对照，替代命中率回归门禁）', () => {
+    // info 模拟 steer 活跃期四连步（首步普通 + 三步 steer 重注入）：每步至少一个断点位置
+    // info 的前缀字节与历史任一已写条目前缀逐位一致
+    const step2 = [u(0), a(0), u(1), a(1), u(2), t(2)];
+    const base3 = [...step2, a(2), t(3)];
+    const steps: CacheBreakpointMessage[][] = [
+      step2,
+      [...base3, injected('steer:S1')],
+      [...base3, a(3), t(4), injected('steer:S1')],
+      [...base3, a(3), t(4), a(4), t(5), injected('steer:S2')],
+    ];
+    // info 已写条目集合：{ 消息序列, 断点位置 }（TTL 窗口内条目持续可命中）
+    const written: Array<{ msgs: CacheBreakpointMessage[]; pos: number }> = [];
+    for (let s = 0; s < steps.length; s += 1) {
+      const msgs = steps[s];
+      const idx = selectCacheBreakpointIndexes(msgs);
+      if (s > 0) {
+        // info 首步建立条目基线；其后每步必须存在可命中既有条目的断点位置
+        const chainHit = idx.some((pos) =>
+          written.some(({ msgs: prevMsgs, pos: prevPos }) => {
+            if (pos >= msgs.length || prevPos >= prevMsgs.length) {
+              return false;
+            }
+            return JSON.stringify(msgs.slice(0, pos + 1)) === JSON.stringify(prevMsgs.slice(0, prevPos + 1));
+          }),
+        );
+        expect(chainHit).toBe(true);
+      }
+      // info 尾断点始终落在当前末条消息（滚动语义不回退）
+      expect(idx[idx.length - 1]).toBe(msgs.length - 1);
+      for (const pos of idx) {
+        written.push({ msgs, pos });
+      }
+    }
+  });
+});
+
 /** markLastToolCacheBreakpoint 工具头部断点 */
 describe('markLastToolCacheBreakpoint', () => {
   it('仅最后一个工具挂 anthropic cacheControl，其余不动', () => {

@@ -36,6 +36,10 @@ export interface EditorCommandsApi {
 	onCloseAllEditorsInActiveGroup?: () => void;
 	/** 跨组关闭全部编辑器（Ctrl+K Ctrl+W；由 glue 走关闭链 + 组裁撤，命令层不直接改组状态） */
 	onCloseAllGroupsEditors?: () => void;
+	/** 最近使用标签切换（Ctrl+Tab 正向 / Ctrl+Shift+Tab 反向；由 glue 走 MRU 游标） */
+	onOpenRecentTab?: (direction: 1 | -1) => void;
+	/** 导航历史回退/前进（Alt+← / Alt+→；由 glue 消费导航栈并跳转） */
+	onNavHistory?: (direction: 'back' | 'forward') => void;
 }
 
 /** 求默认方向的正交方向 */
@@ -204,6 +208,11 @@ export function createEditorCommands(api: EditorCommandsApi): Record<string, () 
 		'workbench.action.closeUnmodifiedEditors': () => api.onCloseUnmodifiedEditors?.(),
 		// 关闭活动组全部编辑器（Ctrl+K W；跨组版本 closeAllGroups 键位为 Ctrl+K Ctrl+W）
 		'workbench.action.closeEditorsInGroup': () => api.onCloseAllEditorsInActiveGroup?.(),
+		// ---- 最近使用标签切换与导航历史（依赖 glue 回调） ----
+		'workbench.action.openNextRecentlyUsedEditor': () => api.onOpenRecentTab?.(1),
+		'workbench.action.openPreviousRecentlyUsedEditor': () => api.onOpenRecentTab?.(-1),
+		'workbench.action.navigateBack': () => api.onNavHistory?.('back'),
+		'workbench.action.navigateForward': () => api.onNavHistory?.('forward'),
 	};
 }
 
@@ -324,6 +333,11 @@ export const P0_KEYBINDINGS: KeybindingTable = {
 	f7: 'editor.action.accessibleDiffViewer.next',
 	'shift+f7': 'editor.action.accessibleDiffViewer.prev',
 	'ctrl+shift+t': 'workbench.action.reopenClosedEditor',
+	// ---- 最近使用标签切换与导航历史（Windows/Linux 默认） ----
+	'ctrl+tab': 'workbench.action.openNextRecentlyUsedEditor',
+	'ctrl+shift+tab': 'workbench.action.openPreviousRecentlyUsedEditor',
+	'alt+arrowleft': 'workbench.action.navigateBack',
+	'alt+arrowright': 'workbench.action.navigateForward',
 };
 
 /** 规范化键盘事件为「ctrl+alt+shift+key」描述（小写） */

@@ -13,6 +13,11 @@ import {
 	withCurrentNumericOption,
 } from '../../utils/maxToolRoundsSetting';
 import { SettingsGitAutofetchCard } from './SettingsGitAutofetchCard';
+import { SettingsCostGateCard } from './SettingsCostGateCard';
+import { SettingsBlobExternalizationCard } from './SettingsBlobExternalizationCard';
+import { SettingsStableKnowledgeCard } from './SettingsStableKnowledgeCard';
+import { SettingsRestrictedFoldersCard } from './SettingsRestrictedFoldersCard';
+import { SettingsCompactionThresholdsCard } from './SettingsCompactionThresholdsCard';
 
 /** 行为档位（persona 人设卡 / delegationBias 委派策略 / 自定义身份与人设 / 名字体系 / 性格微调）读取形状（主进程 agentBehaviorCore 同构） */
 type AgentBehaviorState = {
@@ -713,6 +718,51 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 						options={retryFallbackOnOptions}
 					/>
 				</label>
+				{/* info 压缩展示开关：分隔线与节省徽标（缺省全开，可各自关闭） */}
+				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+					<div>
+						<div className="ref-settings-agent-card-title">{t('agent.compactionDivider.settingDividerTitle')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agent.compactionDivider.settingDividerDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.compactionDisplay?.showDivider !== false ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.compactionDisplay?.showDivider !== false}
+						onClick={() =>
+							patch({
+								compactionDisplay: {
+									...(v.compactionDisplay ?? {}),
+									showDivider: v.compactionDisplay?.showDivider === false,
+								},
+							})
+						}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
+				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+					<div>
+						<div className="ref-settings-agent-card-title">{t('agent.compactionDivider.settingSavingsTitle')}</div>
+						<p className="ref-settings-agent-card-desc">{t('agent.compactionDivider.settingSavingsDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.compactionDisplay?.showSavings !== false ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.compactionDisplay?.showSavings !== false}
+						onClick={() =>
+							patch({
+								compactionDisplay: {
+									...(v.compactionDisplay ?? {}),
+									showSavings: v.compactionDisplay?.showSavings === false,
+								},
+							})
+						}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
 				{/* info 通用自动续跑：模型提前收尾时自动续跑推进未完成工作（默认开启，3 轮） */}
 				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
 					<div>
@@ -864,6 +914,15 @@ export function SettingsAgentBehaviorPanel({ value, onChange, shell, workspaceOp
 					</button>
 				</div>
 			</div>
+
+			{/* 四期第八轮扩展设置：成本闸预算（X5）/ blob 外置（AB7）/ 稳定知识块（AF5）/ 受限目录（AA4） */}
+			<SettingsCostGateCard value={v} onChange={patch} />
+			<SettingsBlobExternalizationCard value={v} onChange={patch} />
+			<SettingsStableKnowledgeCard value={v} onChange={patch} />
+			<SettingsRestrictedFoldersCard value={v} onChange={patch} />
+
+			{/* 按模型压缩阈值覆盖（技术债 #9）：匹配键命中即覆盖内置窗口档位表，缺省关闭零漂移 */}
+			<SettingsCompactionThresholdsCard value={v} onChange={patch} />
 
 			{/* Git 自动抓取：后台行为类设置，与执行策略同页 */}
 			<SettingsGitAutofetchCard workspaceOpen={workspaceOpen} />

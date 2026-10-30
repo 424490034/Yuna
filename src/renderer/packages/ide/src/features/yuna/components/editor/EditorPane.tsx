@@ -24,11 +24,17 @@ import type { MarkdownTabView } from './EditorTabBar';
 import { takeEditorViewState, saveEditorViewState } from '../../utils/monacoModelRegistry';
 import { registerDiffEditorInstance, unregisterDiffEditorInstance } from './diffEditorRegistry';
 import { bindEditorLayoutHealOnVisible, scheduleEditorLayoutHeal } from '../../utils/editorLayoutHeal';
+import {
+	applyPendingReveal,
+	type PendingReveal,
+} from '../../utils/pendingReveal';
+import { revealWithTimeout } from '../../utils/revealWithTimeout';
 import { HANDWRITTEN_LS_EDITOR_DIAGNOSTICS_ENABLED, attachCtrlClickJump, refreshDiagnostics, registerLspBridge } from './lspBridge';
 import { ensureLspProviders } from './lspProviders';
 import type { YunaFolder } from '../../utils/workspaceFolders';
 import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
 import type { TFunction } from '../../i18n';
+import type { BreadcrumbSymbol } from '../../utils/breadcrumbSymbols';
 
 /** EditorPane props：EditorMainPanel 文件分支的子集 + groupId */
 export type EditorPaneProps = {
@@ -84,8 +90,16 @@ export type EditorPaneProps = {
 	lspGetEditor?: () => MonacoEditorNS.IStandaloneCodeEditor | null;
 	/** 编辑器顶部痕迹导航（面包屑）显示开关 */
 	breadcrumbsEnabled?: boolean;
+	/** 面包屑符号列表（AppMainWorkspace 经 workspace:lsp:documentSymbol 拉取后传入） */
+	breadcrumbSymbols?: BreadcrumbSymbol[];
+	/** 符号定位回调（面包屑符号段点击时按行号定位本面板编辑器光标） */
+	onBreadcrumbSymbolClick?: (line: number) => void;
 	/** diff 变更有无上报（驱动标题栏上一处/下一处更改禁用态；仅 diff 模式回调） */
 	onDiffHasChanges?: (groupId: string, has: boolean) => void;
+	/** 当前 tab 携带的待定位区间（tab 携带路径：与主流编辑器 selection-with-open 语义一致） */
+	pendingReveal?: PendingReveal;
+	/** 定位消费完成回调（成功或超时后父层清除该 tab 的 pendingReveal 字段） */
+	onConsumeReveal?: (tabId: string) => void;
 };
 
 /** 编辑器内容面板（活动组 portal 挂载） */
@@ -124,7 +138,11 @@ export const EditorPane = memo(function EditorPane({
 	showToolbar = true,
 	lspGetEditor,
 	breadcrumbsEnabled = true,
+	breadcrumbSymbols,
+	onBreadcrumbSymbolClick,
 	onDiffHasChanges,
+	pendingReveal,
+	onConsumeReveal,
 }: EditorPaneProps) {
 	// 当前文件是否为 markdown（markdownPaneMode 仅对 .md/.mdx 文件非空）
 	const isMarkdownFile = isMarkdownEditorPath(filePath);
@@ -163,6 +181,14 @@ export const EditorPane = memo(function EditorPane({
 	const scrollSubRef = useRef<{ dispose: () => void } | null>(null);
 	// 布局自愈定时器句柄（创建期容器不可见被钳制为最小尺寸时的兜底重排）
 	const layoutHealTimersRef = useRef<number[]>([]);
+	// 待定位区间消费循环句柄（区间变化/卸载时停止旧循环）
+	const revealAttemptRef = useRef<{ cancel: () => void } | null>(null);
+
+	/** 停止本面板当前的定位尝试循环（区间变化/卸载时调用） */
+	const cancelRevealAttempt = useCallback(() => {
+		revealAttemptRef.current?.cancel();
+		revealAttemptRef.current = null;
+	}, []);
 
 	/** 立即重排本面板编辑器（按容器实际尺寸重新布局，隐藏窗口下 rect 仍可测量） */
 	const healEditorLayout = useCallback(() => {
@@ -314,9 +340,90 @@ export const EditorPane = memo(function EditorPane({
 			selectionSubRef.current = null;
 			scrollSubRef.current?.dispose();
 			scrollSubRef.current = null;
+			cancelRevealAttempt();
 		},
-		[]
+		[cancelRevealAttempt]
 	);
+
+	// info tab 携带定位消费（与主流编辑器 selection-with-open 语义一致）：
+	// info 本面板实例的 editor ref 上定位（非全局单例），事件驱动（pendingReveal 字段变化触发），
+	// info 5 秒超时才放弃并告警；消费成功后回调父层清除该 tab 的 pendingReveal 字段
+	useEffect(() => {
+		// 无待定位区间：停止旧循环即可
+		if (!pendingReveal || !activeTabId) {
+			cancelRevealAttempt();
+			return undefined;
+		}
+		// 仅普通编辑器消费（diff 面板不定位；锁定组编辑器只读不消费，避免错位定位）
+		if (activeEditorInlineDiff != null || editorLocked) {
+			cancelRevealAttempt();
+			return undefined;
+		}
+		let cancelled = false;
+		/** 就绪判定：本实例模型存在且行数覆盖目标行（内容已写入） */
+		const target = {
+			isReady: () => {
+				const model = editorRef.current?.getModel();
+				return model != null && model.getLineCount() >= pendingReveal.start;
+			},
+			lineCount: () => editorRef.current?.getModel()?.getLineCount() ?? 0,
+			apply: () => {
+				const ed = editorRef.current;
+				if (!ed) {
+					return false;
+				}
+				return applyPendingReveal(ed, pendingReveal);
+			},
+			// info 钳制定位：内容行数已稳定但不足目标行时，区间钳制到末行后应用（旧 60 帧语义的收尾）
+			clampApply: () => {
+				const ed = editorRef.current;
+				const model = ed?.getModel();
+				if (!ed || !model) {
+					return false;
+				}
+				// 行数钳制：目标行超出已加载行数时收敛到末行（applyPendingReveal 的行列钳制随后仍生效）
+				const lc = model.getLineCount();
+				const clamped: PendingReveal = {
+					...pendingReveal,
+					start: Math.max(1, Math.min(pendingReveal.start, lc)),
+					end: Math.max(1, Math.min(pendingReveal.end, lc)),
+				};
+				return applyPendingReveal(ed, clamped);
+			},
+		};
+		/** 消费结束（成功/超时）：回调父层清除该 tab 的 pendingReveal 字段 */
+		const finish = (success: boolean): void => {
+			if (cancelled) {
+				return;
+			}
+			revealAttemptRef.current = null;
+			if (!success) {
+				// eslint-disable-next-line no-console
+				console.warn('[ide] tab 定位消费超时（5s）:', activeTabId);
+			}
+			onConsumeReveal?.(activeTabId);
+		};
+		revealAttemptRef.current = revealWithTimeout(
+			{
+				requestFrame: (cb: () => void) => window.requestAnimationFrame(cb),
+				cancelFrame: (id: number) => window.cancelAnimationFrame(id),
+				now: () => performance.now(),
+			},
+			target,
+			finish,
+		);
+		return () => {
+			cancelled = true;
+			cancelRevealAttempt();
+		};
+	}, [
+		pendingReveal,
+		activeTabId,
+		activeEditorInlineDiff,
+		editorLocked,
+		onConsumeReveal,
+		cancelRevealAttempt,
+	]);
 
 	// 窗口重新可见/获得焦点时重排：隐藏窗口内自动布局（ResizeObserver 回调不投递）无法自愈的兜底
 	useEffect(() => {
@@ -395,8 +502,68 @@ export const EditorPane = memo(function EditorPane({
 		[groupId]
 	);
 
+	// 光标行状态（面包屑符号链随光标更新；光标移动时低频 setState，仅行号变化触发）
+	const [cursorLine, setCursorLine] = useState(0);
+
+	// 订阅本面板光标行变化（实例级；实例替换时重挂订阅）
+	const cursorSubRef = useRef<{ dispose: () => void } | null>(null);
+	useEffect(() => {
+		// info 订阅挂在编辑器实例上：面板常驻但实例随文件切换重挂，用轮询探测实例替换后补挂订阅
+		const timer = window.setInterval(() => {
+			const ed = editorRef.current;
+			// 实例未就绪：清理旧订阅
+			if (!ed) {
+				cursorSubRef.current?.dispose();
+				cursorSubRef.current = null;
+				return;
+			}
+			// 已订阅同一实例：跳过
+			if (cursorSubRef.current) {
+				return;
+			}
+			// 新实例：订阅光标位置变化，行号变化才 setState
+			cursorSubRef.current = ed.onDidChangeCursorPosition((e) => {
+				setCursorLine(e.position.lineNumber);
+			});
+		}, 500);
+		return () => {
+			window.clearInterval(timer);
+			cursorSubRef.current?.dispose();
+			cursorSubRef.current = null;
+		};
+	}, []);
+
+	// 符号定位：本面板编辑器揭示到目标行（面包屑符号段点击链路；
+	// info 上层透传的 onBreadcrumbSymbolClick 优先（跨面板单例编辑器路由），缺省用本面板实例）
+	const handleBreadcrumbSymbolClick = useCallback(
+		(line: number) => {
+			if (onBreadcrumbSymbolClick) {
+				onBreadcrumbSymbolClick(line);
+				return;
+			}
+			const ed = editorRef.current;
+			if (!ed) {
+				return;
+			}
+			ed.revealLineInCenter(line);
+			ed.setPosition({ lineNumber: line, column: 1 });
+			ed.focus();
+		},
+		[onBreadcrumbSymbolClick]
+	);
+
 	// 面包屑行：痕迹导航关闭时仅隐藏面包屑本体（动作按钮行保留）
-	const breadcrumbNode = breadcrumbsEnabled ? <EditorFileBreadcrumb filePath={filePath} /> : null;
+	const breadcrumbNode = breadcrumbsEnabled ? (
+		<EditorFileBreadcrumb
+			filePath={filePath}
+			t={t}
+			cursorLine={cursorLine > 0 ? cursorLine : undefined}
+			tabRootKey={tabRootKey}
+			breadcrumbSymbols={breadcrumbSymbols}
+			onBreadcrumbSymbolClick={handleBreadcrumbSymbolClick}
+			onOpenFileAtLocation={onOpenFileAtLocation}
+		/>
+	) : null;
 
 	// 文件路径或内容变更后防抖刷新主进程 LSP 诊断（RPC 失败静默降级保留内置诊断）
 	useEffect(() => {
@@ -539,9 +706,9 @@ export const EditorPane = memo(function EditorPane({
 										...editorSettingsToMonacoOptions(editorSettings, editorReadOnly || editorLocked),
 										// info 每组常驻面板各自挂载实例：挂载时容器布局可能未就绪，需持续观测重排
 										automaticLayout: true,
-										// info 单定义 Ctrl+Click 直接跳转（peek 视图依赖目标 model 可解析，未打开文件会静默失败），
-										// info 跳转由 editorOpener 接管转工作区 tab 打开
-										definitionLinkOpensInPeek: false,
+										// info 定义 Peek 语义（与主流编辑器一致）：单定义直跳、多定义弹 peek 列表；
+										// info peek 内/跳转打开链路由 editorOpener 接管转工作区 tab 打开
+										definitionLinkOpensInPeek: true,
 										scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8, useShadows: false },
 									}}
 								/>

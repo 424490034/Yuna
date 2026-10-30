@@ -35,10 +35,25 @@ describe('useAvailableSkills', () => {
 });
 
 describe('useAgentSessionSlashCommands', () => {
-  // info 未指定 Agent 类型时返回空命令列表
-  it('未指定 Agent 类型时返回空列表', () => {
+  // info 平台内置斜杠命令（非 Claude Code 会话统一展示，避免菜单为空）
+  const YUNA_MENU_COMMANDS = [
+    '/compact',
+    '/context',
+    '/export',
+    '/share',
+    '/speak',
+    '/transcribe',
+    '/debugbundle',
+    '/pause',
+    '/resume',
+    '/rewind',
+    '/btw',
+  ];
+
+  // info 未指定 Agent 类型时返回平台内置命令
+  it('未指定 Agent 类型时返回平台内置命令', () => {
     const { result } = renderHook(() => useAgentSessionSlashCommands());
-    expect(result.current).toEqual([]);
+    expect(result.current).toEqual(YUNA_MENU_COMMANDS);
   });
 
   // info claude-code 类型返回内置斜杠命令
@@ -49,11 +64,11 @@ describe('useAgentSessionSlashCommands', () => {
     expect(result.current).toEqual(['/clear', '/compact', '/context', '/usage']);
   });
 
-  // info 其他类型不返回内置命令
-  it('其他类型不返回内置命令', () => {
+  // info 非 Claude Code 类型统一返回平台内置命令
+  it('非 Claude Code 类型返回平台内置命令', () => {
     const { result } = renderHook(() =>
       useAgentSessionSlashCommands('opencode'),
     );
-    expect(result.current).toEqual([]);
+    expect(result.current).toEqual(YUNA_MENU_COMMANDS);
   });
 });

@@ -32,6 +32,12 @@ function switchInCard(title: string): HTMLElement {
 	return toggle as HTMLElement;
 }
 
+/** 取最近一次面板回传的设置快照中的开关态 */
+function lastPatchedToggleValue(mock: jest.Mock): boolean {
+	const calls = mock.mock.calls;
+	return (calls[calls.length - 1][0] as { stickyScroll: boolean }).stickyScroll;
+}
+
 describe('EditorSettingsPanel — 开关渲染', () => {
 	it('每个开关都渲染为带轨道与滑块的可视控件（而非无样式的裸按钮）', () => {
 		renderPanel();
@@ -83,5 +89,36 @@ describe('EditorSettingsPanel — 脏枚举值', () => {
 		// info 归一后应命中 off/on/wordWrapColumn/bounded 之一（选项文案走 i18n，默认 zh 显示「开启」）
 		const trigger = screen.getByLabelText('自动换行');
 		expect(trigger).toHaveTextContent('开启');
+	});
+});
+
+describe('EditorSettingsPanel — 粘性滚动', () => {
+	it('显示区卡片渲染粘性滚动开关，点击翻转并回传变更', () => {
+		const { onChange } = renderPanel();
+		const toggle = switchInCard('粘性滚动');
+		expect(toggle).toHaveClass('ref-settings-toggle');
+		expect(toggle).not.toHaveClass('is-on');
+		fireEvent.click(toggle);
+		expect(onChange).toHaveBeenCalledTimes(1);
+		expect(onChange.mock.calls[0][0].stickyScroll).toBe(true);
+	});
+
+	it('开启态带 is-on，关闭点击回传 false', () => {
+		const onChange = jest.fn();
+		renderPanel({ ...defaultEditorSettings(), stickyScroll: true }, onChange);
+		const toggle = switchInCard('粘性滚动');
+		expect(toggle).toHaveClass('is-on');
+		fireEvent.click(toggle);
+		expect(lastPatchedToggleValue(onChange)).toBe(false);
+	});
+
+	it('粘性滚动层数输入：合法值透传，越界输入被忽略（不回传变更）', () => {
+		const { onChange } = renderPanel({ ...defaultEditorSettings(), stickyScroll: true });
+		const input = screen.getByLabelText('粘性滚动层数') as HTMLInputElement;
+		expect(input.value).toBe('5');
+		fireEvent.change(input, { target: { value: '8' } });
+		expect(onChange.mock.calls[0][0].stickyScrollMaxLineCount).toBe(8);
+		fireEvent.change(input, { target: { value: '21' } });
+		expect(onChange).toHaveBeenCalledTimes(1);
 	});
 });

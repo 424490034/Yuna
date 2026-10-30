@@ -98,6 +98,10 @@ const VOID_DARK_COLORS: Record<string, string> = {
 	'editorBracketHighlight.foreground4': '#8aa8ff',
 	'editorBracketHighlight.foreground5': '#ff9d59',
 	'editorBracketHighlight.foreground6': '#56c8e8',
+	// info 粘性滚动悬浮层色板：背景与画布同色，边框用现有分组描边色，hover 行用列表悬停色
+	'editorStickyScroll.background': '#10161b',
+	'editorStickyScroll.border': '#26323c',
+	'editorStickyScrollHover.background': '#1c2a33',
 };
 
 /** void-light 语法 token 规则（与应用蓝色 accent 体系一致） */
@@ -190,6 +194,10 @@ const VOID_LIGHT_COLORS: Record<string, string> = {
 	'statusBar.border': '#dde5ec',
 	'statusBar.debuggingBackground': '#e8a848',
 	'statusBar.debuggingForeground': '#3a2a05',
+	// info 粘性滚动悬浮层色板：背景与画布同色，边框用现有分组描边色，hover 行用列表悬停色
+	'editorStickyScroll.background': '#f7fafc',
+	'editorStickyScroll.border': '#dde5ec',
+	'editorStickyScrollHover.background': '#edf5f7',
 };
 
 /** 解析 6 位 hex 颜色为 RGB 分量（非法输入返回 null） */
@@ -293,6 +301,10 @@ export function buildAppearanceEditorThemeData(
 		'scrollbarSlider.activeBackground': withAlpha(fg, 'b3'),
 		'editorLink.activeForeground': accent,
 		'editorBracketHighlight.foreground1': accent,
+		// info 粘性滚动悬浮层：背景跟随派生画布，边框与 hover 行由背景/前景派生
+		'editorStickyScroll.background': bg,
+		'editorStickyScroll.border': mixHexColors(bg, fg, 0.16),
+		'editorStickyScrollHover.background': mixHexColors(bg, fg, 0.05),
 	};
 	// accent 系 token：keyword/tag 家族取预设强调色，其余 token 保留 void 基准配色
 	const accentHex = accent.replace('#', '').toUpperCase();

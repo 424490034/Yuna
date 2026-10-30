@@ -38,6 +38,42 @@ describe('collectSecretEntries', () => {
     expect(entries[0]?.name).toBe('env-secret');
     expect(entries[0]?.value).toBe('sk-1234567890abcdef');
   });
+
+  it('连接串形态值提取内嵌密码（无论变量名）', () => {
+    const entries = collectEnvironmentSecretEntries({
+      DATABASE_URL: 'postgres://admin:S3cretPassw0rdX@db.host:5432/app',
+    } as NodeJS.ProcessEnv);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.name).toBe('env-secret');
+    expect(entries[0]?.value).toBe('S3cretPassw0rdX');
+  });
+
+  it('百分号编码密码注册原始与解码双份', () => {
+    const entries = collectEnvironmentSecretEntries({
+      SERVICE_DSN: 'mysql://user:S3cret%40Passw0rdX@db.host:3306/app',
+    } as NodeJS.ProcessEnv);
+    const values = entries.map((entry) => entry.value).sort();
+    expect(values).toEqual(['S3cret%40Passw0rdX', 'S3cret@Passw0rdX']);
+  });
+
+  it('短密码跳过（长度门槛与名称收集一致）', () => {
+    const entries = collectEnvironmentSecretEntries({
+      SERVICE_DSN: 'mysql://user:short@db.host:3306/app',
+    } as NodeJS.ProcessEnv);
+    expect(entries).toHaveLength(0);
+  });
+
+  it('非连接串 URL 形态不提取，畸形编码只保留原始密码', () => {
+    const plain = collectEnvironmentSecretEntries({
+      NOT_A_URL: 'plain-value-no-password',
+    } as NodeJS.ProcessEnv);
+    expect(plain).toHaveLength(0);
+    const malformed = collectEnvironmentSecretEntries({
+      BROKEN_DSN: 'mysql://user:Malformed%ZZPasswd@db.host/app',
+    } as NodeJS.ProcessEnv);
+    expect(malformed).toHaveLength(1);
+    expect(malformed[0]?.value).toBe('Malformed%ZZPasswd');
+  });
 });
 
 describe('redactSecrets', () => {

@@ -50,8 +50,24 @@ export function collectSecretEntries(
 /** 环境变量中按名称识别凭据的模式 */
 const ENV_SECRET_NAME_PATTERN = /(API[_-]?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE[_-]?KEY)/i;
 
+/** 连接串密码形态：scheme://user:password@host（用户段不含 :/@，密码段到 /?# 或空白为止） */
+const CONNECTION_URL_PASSWORD_PATTERN = /^[a-z][a-z0-9+.-]*:\/\/[^/:@?#\s]*:([^/?#\s]+)@/i;
+
+/** 百分号解码（失败返回 null：畸形编码时原始密码仍已注册） */
+function tryPercentDecode(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 收集环境变量中的运行期凭据值
+ *
+ * 第一遍按变量名称收集；第二遍无论变量名如何，
+ * 从连接串形态（scheme://user:password@host）的值中提取内嵌密码，
+ * 百分号编码密码解码后双份注册；长度门槛与去重统一由 collectSecretEntries 施加。
  *
  * @param env 环境变量（可注入）
  * @returns 凭据条目
@@ -66,6 +82,18 @@ export function collectEnvironmentSecretEntries(
     }
     if (ENV_SECRET_NAME_PATTERN.test(key)) {
       values.push(value);
+    }
+  }
+  // info 第二遍扫描：连接串内嵌密码不受变量名限制（DSN 类变量名常不含凭据关键词）
+  for (const value of Object.values(env)) {
+    const password = CONNECTION_URL_PASSWORD_PATTERN.exec(value ?? '')?.[1];
+    if (!password) {
+      continue;
+    }
+    values.push(password);
+    const decoded = tryPercentDecode(password);
+    if (decoded !== null && decoded !== password) {
+      values.push(decoded);
     }
   }
   return collectSecretEntries(values, 'env-secret');

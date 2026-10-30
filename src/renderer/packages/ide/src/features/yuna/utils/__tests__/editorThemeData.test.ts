@@ -91,4 +91,28 @@ describe('editorThemeData', () => {
 		expect(dark.colors['statusBar.noFolderBackground']?.toUpperCase()).not.toBe('#68217A');
 		expect(light.colors['statusBar.noFolderBackground']?.toUpperCase()).not.toBe('#68217A');
 	});
+
+	it('粘性滚动色板：出厂亮暗两档均定义背景/边框/hover 色', () => {
+		const dark = buildVoidThemeData('dark');
+		const light = buildVoidThemeData('light');
+		expect(dark.colors['editorStickyScroll.background']).toBe('#10161b');
+		expect(dark.colors['editorStickyScroll.border']).toBeDefined();
+		expect(dark.colors['editorStickyScrollHover.background']).toBe('#1c2a33');
+		expect(light.colors['editorStickyScroll.background']).toBe('#f7fafc');
+		expect(light.colors['editorStickyScroll.border']).toBeDefined();
+		expect(light.colors['editorStickyScrollHover.background']).toBe('#edf5f7');
+	});
+
+	it('粘性滚动色板：外观派生主题同样覆盖背景与边框（跟随派生背景）', () => {
+		const appearance = {
+			...defaultAppearanceSettingsForScheme('light'),
+			themePresetId: 'solarized' as const,
+			backgroundColor: '#FDF6E3',
+			foregroundColor: '#586E75',
+			accentColor: '#268BD2',
+		};
+		const derived = buildAppearanceEditorThemeData(appearance, 'light');
+		expect(derived.colors['editorStickyScroll.background']).toBe('#FDF6E3');
+		expect(derived.colors['editorStickyScroll.border']).toBeDefined();
+	});
 });

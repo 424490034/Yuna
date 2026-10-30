@@ -64,6 +64,8 @@ export interface BuiltinMcpSettings {
   difyKnowledge: DifyKnowledgeBuiltinSettings;
   // info 滴滴出行设置
   didiMcp: DiDiMcpBuiltinSettings;
+  // info 按需启用的内置 server builtinId 列表（autoStart=false 的 server 由用户显式启用）
+  onDemandEnabled: string[];
 }
 
 /**
@@ -128,6 +130,7 @@ export function defaultBuiltinMcpSettings(): BuiltinMcpSettings {
     didiMcp: {
       apiKey: '',
     },
+    onDemandEnabled: [],
   };
 }
 
@@ -147,6 +150,8 @@ const builtinSettingsPatchSchema = z
     braveSearch: z.object({ apiKey: z.string() }).optional(),
     difyKnowledge: z.object({ apiKey: z.string(), apiHost: z.string() }).optional(),
     didiMcp: z.object({ apiKey: z.string() }).optional(),
+    // info 按需启用列表：仅接受字符串数组，非数组时整份 patch 校验失败
+    onDemandEnabled: z.array(z.string()).optional(),
   })
   .strict();
 
@@ -173,6 +178,10 @@ function mergeSettings(
   }
   if (patch.didiMcp) {
     Object.assign(merged.didiMcp, patch.didiMcp);
+  }
+  if (patch.onDemandEnabled) {
+    // info 数组整体替换并去重，保持启用顺序稳定
+    merged.onDemandEnabled = Array.from(new Set(patch.onDemandEnabled));
   }
   return merged;
 }
@@ -217,5 +226,30 @@ export function resetBuiltinMcpSettings(): BuiltinMcpSettings {
   const defaults = defaultBuiltinMcpSettings();
   saveBuiltinMcpSettings(defaults);
   return defaults;
+}
+
+// info 判断按需内置 server 是否被用户显式启用
+export function isOnDemandBuiltinEnabled(builtinId: string | undefined): boolean {
+  if (!builtinId) {
+    return false;
+  }
+  return getBuiltinMcpSettings().onDemandEnabled.includes(builtinId);
+}
+
+// info 设置按需内置 server 启用状态（写入持久化设置）
+export function setOnDemandBuiltinEnabled(
+  builtinId: string,
+  enabled: boolean,
+): BuiltinMcpSettings {
+  const current = getBuiltinMcpSettings();
+  const next = enabled
+    ? Array.from(new Set([...current.onDemandEnabled, builtinId]))
+    : current.onDemandEnabled.filter((id) => id !== builtinId);
+  return updateBuiltinMcpSettings({ onDemandEnabled: next });
+}
+
+// info 判断内置 server 是否应在会话中挂载（autoStart 或用户显式启用）
+export function isBuiltinServerEnabled(builtinId: string | undefined, autoStart: boolean): boolean {
+  return autoStart || isOnDemandBuiltinEnabled(builtinId);
 }
 

@@ -3,9 +3,12 @@
  *
  * 口径：
  * - 主题相近或超出单文件上限的记忆进入重写候选；
- * - 目标文件取组内最新修改者，供冲突裁决与写盘定位。
+ * - 目标文件取组内最新修改者，供冲突裁决与写盘定位；
+ * - 快照文本分组前统一过凭据脱敏闸（旧条目原文兼容读取，
+ *   重写模型的 provider 可见内容只含稳定占位，凭证原文不进入重写链路）。
  */
 
+import { redactMemoryCandidateText } from '../chat/memoryExtractionCore';
 import { memorySimilarity } from './memoryConsolidationCore';
 import type { TrustTier, Veracity } from './memoryTrustCore';
 
@@ -107,7 +110,15 @@ export function selectMemoryRewriteGroups(
 ): MemoryRewriteGroup[] {
   const similarity = options.similarity ?? REWRITE_SIMILARITY;
   const maxGroups = options.maxGroups ?? REWRITE_MAX_GROUPS;
-  const ordered = files.slice().sort((left, right) => right.mtimeMs - left.mtimeMs);
+  // info 快照文本先过凭据脱敏闸：旧条目（无占位）兼容读取，重写模型只见稳定占位
+  const redacted = files.map((file) => ({
+    ...file,
+    title: file.title === null ? null : redactMemoryCandidateText(file.title),
+    description:
+      file.description === null ? null : redactMemoryCandidateText(file.description),
+    body: redactMemoryCandidateText(file.body),
+  }));
+  const ordered = redacted.slice().sort((left, right) => right.mtimeMs - left.mtimeMs);
   const clusters: MemoryFileSnapshot[][] = [];
   for (const file of ordered) {
     const cluster = clusters.find((members) =>

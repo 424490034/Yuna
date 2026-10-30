@@ -32,6 +32,8 @@ export interface ContentSearchInputs {
 	include: string;
 	exclude: string;
 	respectGitIgnore: boolean;
+	/** 使用排除设置（面板开关；与设置页 respectExcludeSettings 取交集后作为 exclude 层入参） */
+	respectExcludeSettings: boolean;
 	/** 上下文行数（0 = 关闭展开；2 = 命中前后 2 行） */
 	contextLines: number;
 }
@@ -220,8 +222,11 @@ export function useContentSearch(params: {
 							exclude: parseGlobs(inputs.exclude),
 							searchExclude: settings.searchExclude,
 							filesExclude: settings.filesExclude,
-							// info 面板开关与设置项的 useIgnoreFiles 取交集：任一关闭即不使用排除与忽略文件
+							// info 面板开关与设置项取交集（与主流编辑器语义一致）：
+							// - 忽略文件层：面板 respectGitIgnore && 设置 useIgnoreFiles
+							// - 排除设置层：面板 respectExcludeSettings && 设置 respectExcludeSettings
 							respectGitIgnore: inputs.respectGitIgnore && settings.useIgnoreFiles,
+							respectExcludeSettings: inputs.respectExcludeSettings && settings.respectExcludeSettings,
 							respectGlobalIgnore: settings.useGlobalIgnoreFiles,
 							respectParentIgnore: settings.useParentIgnoreFiles,
 							followSymlinks: settings.followSymlinks,

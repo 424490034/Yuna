@@ -33,6 +33,8 @@ function reasonKey(reason: ExtVscodeSkipReason | undefined): string {
 			return 'extensions.sync.reason.engine-incompatible';
 		case 'invalid-manifest':
 			return 'extensions.sync.reason.invalid-manifest';
+		case 'not-language-extension':
+			return 'extensions.sync.reason.not-language-extension';
 		default:
 			return 'extensions.sync.reason.not-extension-dir';
 	}

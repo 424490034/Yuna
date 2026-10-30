@@ -128,3 +128,54 @@ describe('挂载计划核心', () => {
 		expect(charCapped.length).toBeLessThan(6000);
 	});
 });
+
+/** 构建分层灰度工具集（传输/豁免/essential/档表 discoverable/暂缓 essential 混合） */
+function makeTierTools(): Record<string, unknown> {
+	return {
+		read: makeEntry('读取文件内容'),
+		grep: makeEntry('内容搜索'),
+		web_search: makeEntry('网页搜索'),
+		ast_grep: makeEntry('结构化代码搜索'),
+		memory_read: makeEntry('记忆读取'),
+		goal: makeEntry('目标'),
+	};
+}
+
+describe('分层灰度挂载（保守子集）', () => {
+	/** 档表 discoverable 工具挂载为设备；传输/豁免/essential/暂缓候选留顶层 */
+	it('ast_grep 挂载为设备；其余留顶层', () => {
+		const plan = computeXdevMountPlan({ tools: makeTierTools(), xdevEnabled: true });
+		expect(plan.mounted.map((entry) => entry.name)).toEqual(['ast_grep']);
+		expect(Object.keys(plan.topTools)).toEqual(['read', 'grep', 'web_search', 'memory_read', 'goal']);
+	});
+
+	/** 显式声明档位与档表兜底同效（装配侧 declaredModes 通路） */
+	it('declaredModes discoverable 与档表兜底同效', () => {
+		const plan = computeXdevMountPlan({
+			tools: makeTierTools(),
+			xdevEnabled: true,
+			declaredModes: { ast_grep: 'discoverable' },
+		});
+		expect(plan.mounted.map((entry) => entry.name)).toEqual(['ast_grep']);
+	});
+
+	/** 键序不重排：顶层键 = 原集键序过滤；挂载名按原集序（前缀缓存字节稳定前提） */
+	it('外移后剩余顶层键序保持不重排', () => {
+		const beforeKeys = Object.keys(makeTierTools());
+		const plan = computeXdevMountPlan({ tools: makeTierTools(), xdevEnabled: true });
+		// info 外移前后请求体前缀字节不变的断言方式：剩余键序的 JSON 序列化逐字节一致
+		expect(JSON.stringify(Object.keys(plan.topTools))).toBe(
+			JSON.stringify(beforeKeys.filter((name) => name !== 'ast_grep')),
+		);
+		expect(plan.removed).toEqual(['ast_grep']);
+	});
+
+	/** 关闸回退：xdev 关闭时原集同引用（wire 工具段与现状逐字节一致） */
+	it('灰度回退：关闭时档表工具留顶层（原集同引用）', () => {
+		const tools = makeTierTools();
+		const plan = computeXdevMountPlan({ tools, xdevEnabled: false });
+		expect(plan.topTools).toBe(tools);
+		expect(plan.mounted).toHaveLength(0);
+		expect(plan.removed).toHaveLength(0);
+	});
+});

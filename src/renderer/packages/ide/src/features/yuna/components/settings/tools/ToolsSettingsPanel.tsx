@@ -14,9 +14,12 @@ const SettingsCodeCliPanel = lazy(() =>
 const SettingsLanguageServersPanel = lazy(() =>
 	import('../SettingsLanguageServersPanel').then((m) => ({ default: m.SettingsLanguageServersPanel })),
 );
+const BuiltinToolsPanel = lazy(() =>
+	import('./BuiltinToolsPanel').then((m) => ({ default: m.BuiltinToolsPanel })),
+);
 
 /** 工具聚合面板 tab id */
-export type ToolsSettingsTabId = 'codeCli' | 'languageServers';
+export type ToolsSettingsTabId = 'codeCli' | 'languageServers' | 'builtinTools';
 
 /** 面板入参（自 SettingsPage 透传） */
 export interface ToolsSettingsPanelProps {
@@ -42,6 +45,7 @@ export function ToolsSettingsPanel(props: ToolsSettingsPanelProps) {
 	const tabs: SettingsTabDefinition<ToolsSettingsTabId>[] = [
 		{ id: 'codeCli', label: t('settings.tab.codeCli') },
 		{ id: 'languageServers', label: t('settings.tab.languageServers') },
+		{ id: 'builtinTools', label: t('settings.tab.builtinTools') },
 	];
 
 	return (
@@ -55,6 +59,11 @@ export function ToolsSettingsPanel(props: ToolsSettingsPanelProps) {
 			<SettingsTabBody hidden={tab !== 'languageServers'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
 					<SettingsLanguageServersPanel shell={props.shell} />
+				</Suspense>
+			</SettingsTabBody>
+			<SettingsTabBody hidden={tab !== 'builtinTools'}>
+				<Suspense fallback={<SettingsPanelSkeleton />}>
+					<BuiltinToolsPanel />
 				</Suspense>
 			</SettingsTabBody>
 		</SettingsTabPanel>

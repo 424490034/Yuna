@@ -13,6 +13,13 @@ import { EmbeddingService } from '../../../../ai/tools/repository/EmbeddingServi
 import { reindexItem } from '../../../../ai/tools/repository/ReindexService';
 import { KnowledgeLockManager } from '../../../core/KnowledgeLockManager';
 import { AIControlModel } from '../../../../nodeServer/store/ai/control';
+import {
+  WEB_SCRAPE_TOOL_NAME,
+  executeWebScrape,
+  registerWebScrapeTool,
+} from './webScrapeTool';
+
+export { WEB_SCRAPE_TOOL_NAME, executeWebScrape };
 
 export const WEB_SEARCH_TOOL_NAME = 'web_search';
 export const WEB_FETCH_TOOL_NAME = 'web_fetch';
@@ -28,6 +35,7 @@ export const REPORT_ARTIFACTS_TOOL_NAME = 'report_artifacts';
 export const YUNA_BUILTIN_TOOL_NAMES = [
   WEB_SEARCH_TOOL_NAME,
   WEB_FETCH_TOOL_NAME,
+  WEB_SCRAPE_TOOL_NAME,
   KB_SEARCH_TOOL_NAME,
   KB_READ_TOOL_NAME,
   KB_LIST_TOOL_NAME,
@@ -73,7 +81,7 @@ export async function executeWebSearch(args: { query: string }): Promise<{
     }));
 
     aiLogger.info(
-      `[cherryBuiltinTools:web_search] 搜索成功: query=${args.query}, results=${results.length}`,
+      `[yunaBuiltinTools:web_search] 搜索成功: query=${args.query}, results=${results.length}`,
     );
 
     const output: WebSearchResponse = { results };
@@ -81,7 +89,7 @@ export async function executeWebSearch(args: { query: string }): Promise<{
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
     aiLogger.error(
-      `[cherryBuiltinTools:web_search] 搜索失败: query=${args.query}, error=${errorMsg}`,
+      `[yunaBuiltinTools:web_search] 搜索失败: query=${args.query}, error=${errorMsg}`,
     );
     const output: WebSearchErrorOutput = { error: errorMsg };
     return { content: [{ type: 'text', text: JSON.stringify(output) }] };
@@ -103,7 +111,7 @@ export async function executeWebFetch(args: { urls: string[] }): Promise<{
     }));
 
     aiLogger.info(
-      `[cherryBuiltinTools:web_fetch] 抓取成功: urls=${args.urls.length}, results=${results.length}`,
+      `[yunaBuiltinTools:web_fetch] 抓取成功: urls=${args.urls.length}, results=${results.length}`,
     );
 
     const output: WebSearchResponse = { results };
@@ -111,7 +119,7 @@ export async function executeWebFetch(args: { urls: string[] }): Promise<{
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
     aiLogger.error(
-      `[cherryBuiltinTools:web_fetch] 抓取失败: urls=${args.urls.join(',')}, error=${errorMsg}`,
+      `[yunaBuiltinTools:web_fetch] 抓取失败: urls=${args.urls.join(',')}, error=${errorMsg}`,
     );
     const output: WebSearchErrorOutput = { error: errorMsg };
     return { content: [{ type: 'text', text: JSON.stringify(output) }] };
@@ -199,7 +207,7 @@ export async function executeKbSearch(args: {
         }));
 
         aiLogger.info(
-          `[cherryBuiltinTools:kb_search] 搜索成功: kbId=${knowledgeBaseId}, query="${query}", results=${results.length}`,
+          `[yunaBuiltinTools:kb_search] 搜索成功: kbId=${knowledgeBaseId}, query="${query}", results=${results.length}`,
         );
 
         const output: KbSearchSuccessOutput = { results };
@@ -208,7 +216,7 @@ export async function executeKbSearch(args: {
     );
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
-    aiLogger.error(`[cherryBuiltinTools:kb_search] 搜索失败: ${errorMsg}`);
+    aiLogger.error(`[yunaBuiltinTools:kb_search] 搜索失败: ${errorMsg}`);
     const output: KbSearchErrorOutput = { error: errorMsg };
     return { content: [{ type: 'text', text: JSON.stringify(output) }] };
   }
@@ -295,7 +303,7 @@ export async function executeKbRead(args: {
     );
 
     aiLogger.info(
-      `[cherryBuiltinTools:kb_read] 读取成功: itemId=${itemId}, page=${currentPage}/${totalPages}`,
+      `[yunaBuiltinTools:kb_read] 读取成功: itemId=${itemId}, page=${currentPage}/${totalPages}`,
     );
 
     const output: KbReadSuccessOutput = {
@@ -309,7 +317,7 @@ export async function executeKbRead(args: {
     return { content: [{ type: 'text', text: JSON.stringify(output) }] };
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
-    aiLogger.error(`[cherryBuiltinTools:kb_read] 读取失败: ${errorMsg}`);
+    aiLogger.error(`[yunaBuiltinTools:kb_read] 读取失败: ${errorMsg}`);
     return {
       content: [{ type: 'text', text: JSON.stringify({ error: errorMsg }) }],
     };
@@ -382,7 +390,7 @@ export async function executeKbList(args: {
 
     // info 返回所有知识库列表
     const { list } = await AIKnowledgeStore.getKnowledgeList(1, 1000);
-    aiLogger.info('[cherryBuiltinTools:kb_list] 查询成功: 返回所有知识库列表');
+    aiLogger.info('[yunaBuiltinTools:kb_list] 查询成功: 返回所有知识库列表');
 
     return {
       content: [
@@ -402,7 +410,7 @@ export async function executeKbList(args: {
     };
   } catch (error) {
     aiLogger.error(
-      `[cherryBuiltinTools:kb_list] 查询失败: error=${String(error)}`,
+      `[yunaBuiltinTools:kb_list] 查询失败: error=${String(error)}`,
     );
     return {
       content: [
@@ -479,7 +487,7 @@ export async function executeKbManage(args: {
         await reindexItem(base, item.id, fullPath);
 
         aiLogger.info(
-          `[cherryBuiltinTools:kb_manage] 添加成功: ${fileName} -> itemId=${item.id}`,
+          `[yunaBuiltinTools:kb_manage] 添加成功: ${fileName} -> itemId=${item.id}`,
         );
 
         const output: KbManageSuccessOutput = {
@@ -518,7 +526,7 @@ export async function executeKbManage(args: {
         await AIKnowledgeStore.deleteItem(itemId);
 
         aiLogger.info(
-          `[cherryBuiltinTools:kb_manage] 删除成功: itemId=${itemId}`,
+          `[yunaBuiltinTools:kb_manage] 删除成功: itemId=${itemId}`,
         );
 
         const output: KbManageSuccessOutput = {
@@ -557,7 +565,7 @@ export async function executeKbManage(args: {
         await reindexItem(base, item.id, item.path);
 
         aiLogger.info(
-          `[cherryBuiltinTools:kb_manage] 刷新成功: itemId=${itemId}`,
+          `[yunaBuiltinTools:kb_manage] 刷新成功: itemId=${itemId}`,
         );
 
         const output: KbManageSuccessOutput = {
@@ -582,7 +590,7 @@ export async function executeKbManage(args: {
     }
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
-    aiLogger.error(`[cherryBuiltinTools:kb_manage] 管理失败: ${errorMsg}`);
+    aiLogger.error(`[yunaBuiltinTools:kb_manage] 管理失败: ${errorMsg}`);
     return {
       content: [{ type: 'text', text: JSON.stringify({ error: errorMsg }) }],
     };
@@ -629,7 +637,7 @@ export async function executeGenerateImage(args: {
     });
 
     aiLogger.info(
-      `[cherryBuiltinTools:generate_image] 生成成功: prompt="${args.prompt}"`,
+      `[yunaBuiltinTools:generate_image] 生成成功: prompt="${args.prompt}"`,
     );
 
     // info 从响应中提取图像 URL 列表
@@ -643,7 +651,7 @@ export async function executeGenerateImage(args: {
     return { content: [{ type: 'text', text: JSON.stringify(output) }] };
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
-    aiLogger.error(`[cherryBuiltinTools:generate_image] 生成失败: ${errorMsg}`);
+    aiLogger.error(`[yunaBuiltinTools:generate_image] 生成失败: ${errorMsg}`);
     const output: GenerateImageErrorOutput = { error: errorMsg };
     return { content: [{ type: 'text', text: JSON.stringify(output) }] };
   }
@@ -711,7 +719,7 @@ export async function executeReportArtifacts(args: {
 }): Promise<{ content: Array<{ type: 'text'; text: string }> }> {
   const { artifacts, summary } = args;
   aiLogger.info(
-    `[cherryBuiltinTools:report_artifacts] 记录 ${artifacts.length} 个交付物`,
+    `[yunaBuiltinTools:report_artifacts] 记录 ${artifacts.length} 个交付物`,
   );
 
   const message = summary
@@ -777,6 +785,9 @@ export async function createYunaBuiltinToolsServer(): Promise<McpServer> {
     },
     async (args) => executeWebFetch(args as { urls: string[] }),
   );
+
+  // info 注册 web_scrape 工具
+  registerWebScrapeTool(server);
 
   // info 注册 kb_search 工具
   server.registerTool(
@@ -961,6 +972,7 @@ export function buildYunaBuiltinToolsGuidance(): string {
 
 - \`web_search\`: 网络搜索。当用户询问最新信息、新闻或实时数据时使用,可多次调用以扩大覆盖范围。
 - \`web_fetch\`: 网页抓取。当已有具体 URL 时使用,获取网页可读内容。先调用 web_search 获取 URL。
+- \`web_scrape\`: 精选站点结构化抓取。针对 arXiv/npm/PyPI/GitHub/MDN/Stack Overflow/Wikipedia/HN/crates.io/NuGet/PubMed/Semantic Scholar/bioRxiv/Crossref/Open Library/Reddit/YouTube 等 17 个站点返回高质量正文,其他站点自动降级为通用抓取;单次最多 10 个 URL,可用 maxLength 控制单页字符上限。
 - \`kb_search\`: 知识库语义搜索。在指定知识库中搜索相关内容,返回标题、内容、分数、来源等信息。
 - \`kb_read\`: 知识库分页读取。通过 itemId 读取知识项的具体内容,每页约 8000 字,支持关键词过滤。
 - \`kb_list\`: 知识库列表。查看所有知识库或指定知识库的知识项列表。

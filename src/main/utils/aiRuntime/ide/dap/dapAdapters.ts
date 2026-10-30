@@ -30,8 +30,8 @@ export interface DapAdapterDefinition {
   attachDefaults?: Record<string, unknown>;
   /** 是否接受目录作为启动目标 */
   acceptsDirectoryProgram?: boolean;
-  /** 连接模式（socket 模式由适配器监听端口） */
-  transport?: 'stdio' | 'socket';
+  /** 连接模式（socket=适配器监听宿主连接；reverse=宿主监听适配器回连） */
+  transport?: 'stdio' | 'socket' | 'reverse';
   /** socket 模式监听参数（缺省 --listen host:port） */
   socketArgs?: (port: number) => string[];
 }
@@ -56,7 +56,7 @@ export const DAP_ADAPTERS: readonly DapAdapterDefinition[] = [
     launchDefaults: { request: 'launch', mode: 'debug', stopOnEntry: true },
     attachDefaults: { request: 'attach', mode: 'local' },
     acceptsDirectoryProgram: true,
-    transport: 'socket',
+    transport: 'reverse',
   },
   {
     id: 'lldb-dap',

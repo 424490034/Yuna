@@ -1,0 +1,131 @@
+/**
+ * 检查器发现核心（AG1）
+ * 输入项目根目录，按目录表双通道探测（配置文件存在 && 二进制可执行），
+ * 返回可实际执行的检查器清单；探测函数注入便于单测替换 fake。
+ */
+import { readdir } from 'node:fs/promises';
+import path from 'node:path';
+import { CLEANSE_CHECKER_CATALOG } from './checkersCatalog';
+import type { CleanseCheckerEntry, CleanseDiscoveryOptions, DiscoveredChecker } from './cleanseTypes';
+
+/** 遍历项目时跳过的目录（依赖/构建产物不入清单） */
+const IGNORED_DIRECTORIES: ReadonlySet<string> = new Set([
+  '.git',
+  '.hg',
+  '.svn',
+  '.venv',
+  'build',
+  'coverage',
+  'dist',
+  'dist-electron',
+  'node_modules',
+  'target',
+  'vendor',
+  'release',
+]);
+
+/** 单目录文件数与遍历深度保护（超大多仓项目防全量遍历过慢） */
+const MAX_SCAN_FILES = 20_000;
+
+/**
+ * 发现项目内可执行的检查器：
+ * 配置通道（标记文件存在）&& 二进制通道（可执行探测命中）双闸同时通过才检出。
+ */
+export async function discoverCleanseCheckers(
+  projectCwd: string,
+  options: CleanseDiscoveryOptions = {},
+): Promise<DiscoveredChecker[]> {
+  const root = path.resolve(projectCwd);
+  const files = await listProjectFiles(root);
+  const probe = options.probeBinaries ?? defaultProbe;
+  const found: DiscoveredChecker[] = [];
+  for (const entry of CLEANSE_CHECKER_CATALOG) {
+    const roots = matchRoots(entry, files);
+    if (roots.length === 0) continue;
+    const resolved = await probe(entry.binaries);
+    for (const markerRoot of roots) {
+      const binary = entry.binaries.map(name => resolved.get(name)).find(value => value !== undefined);
+      if (!binary) continue;
+      found.push(toDiscovered(entry, markerRoot, binary));
+    }
+  }
+  return found;
+}
+
+/** 递归列出项目相对文件路径（POSIX 分隔符，跳过忽略目录，超限截断） */
+async function listProjectFiles(projectCwd: string): Promise<string[]> {
+  const files: string[] = [];
+  const walk = async (dir: string): Promise<void> => {
+    if (files.length >= MAX_SCAN_FILES) return;
+    let entries: import('node:fs').Dirent[];
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (files.length >= MAX_SCAN_FILES) return;
+      const relative = path.relative(projectCwd, path.join(dir, entry.name)).split(path.sep).join('/');
+      if (entry.isDirectory()) {
+        if (IGNORED_DIRECTORIES.has(entry.name)) continue;
+        await walk(path.join(dir, entry.name));
+        continue;
+      }
+      if (entry.isFile()) files.push(relative);
+    }
+  };
+  await walk(projectCwd);
+  return files;
+}
+
+/** 目录表条目 → 命中的标记根目录清单（相对路径，'.' 表示项目根） */
+function matchRoots(entry: CleanseCheckerEntry, files: readonly string[]): string[] {
+  const roots = new Set<string>();
+  if (entry.sourceExtensions && !files.some(file => entry.sourceExtensions?.some(ext => file.endsWith(ext)))) {
+    return [];
+  }
+  for (const file of files) {
+    const lastSlash = file.lastIndexOf('/');
+    const basename = lastSlash >= 0 ? file.slice(lastSlash + 1) : file;
+    const dir = lastSlash >= 0 ? file.slice(0, lastSlash) : '.';
+    if (entry.markerFiles?.includes(basename)) roots.add(dir);
+    if (entry.markerPattern && new RegExp(entry.markerPattern).test(file)) roots.add(dir);
+  }
+  return [...roots];
+}
+
+/** 表条目 + 命中根 + 二进制路径 → 发现结果（含展示命令形态） */
+function toDiscovered(entry: CleanseCheckerEntry, markerRoot: string, binary: string): DiscoveredChecker {
+  const args = entry.args;
+  return {
+    id: `${entry.family}:${entry.id}:${markerRoot}`,
+    label: entry.label,
+    language: entry.language,
+    root: markerRoot,
+    binary,
+    binaries: [...entry.binaries],
+    args,
+    verifyArgs: entry.verifyArgs ?? entry.args,
+    parser: entry.parser,
+    command: [path.basename(binary), ...args].join(' '),
+  };
+}
+
+/** 缺省二进制探测：Windows 用 where，其余平台用 which */
+async function defaultProbe(names: readonly string[]): Promise<ReadonlyMap<string, string | undefined>> {
+  const results = new Map<string, string | undefined>();
+  const locator = process.platform === 'win32' ? 'where' : 'which';
+  for (const name of names) {
+    try {
+      const { execFile } = await import('node:child_process');
+      const output = await new Promise<string>((resolve, reject) => {
+        execFile(locator, [name], (error, stdout) => (error ? reject(error) : resolve(stdout)));
+      });
+      const firstLine = output.split('\n')[0]?.trim();
+      results.set(name, firstLine || undefined);
+    } catch {
+      results.set(name, undefined);
+    }
+  }
+  return results;
+}

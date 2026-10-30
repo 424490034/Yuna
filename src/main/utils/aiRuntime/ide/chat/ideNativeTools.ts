@@ -37,6 +37,11 @@ import {
 import type { IdeUrlSessionShape } from './ideUrlContextCore';
 // info conflict:// 冲突读支持（:conflicts 选择器前置 + read 结果尾部 footer 登记）
 import { buildConflictReadFooter, readConflictsSelector, splitConflictsSelector } from './ideConflictUriCore';
+// info 分层档位类型（entry.loadMode 声明用；名单与兜底语义真源在 ideToolLoadModeCore）
+import type { ToolLoadMode } from './ideToolLoadModeCore';
+
+/** 分层灰度：显式声明 discoverable 档位的 IDE 原生工具（经 xd:// 设备承载） */
+const IDE_DISCOVERABLE_TOOLS: ReadonlySet<string> = new Set(['ast_grep']);
 
 /** IDE 侧 IDE 工具交互面（从 IdeInteractionContext 提取的最小结构） */
 export interface IdeNativeToolInteraction {
@@ -54,6 +59,8 @@ export interface IdeNativeToolEntry {
   description?: unknown;
   /** 工具执行（模型入参 → 模型可见文本） */
   execute: (input: unknown) => Promise<unknown>;
+  /** 显式分层档位（装配侧 declaredModes 收集源；缺省按名单兜底） */
+  loadMode?: ToolLoadMode;
 }
 
 /** 工具门决策（与 ideChatService.resolveToolGateDecision 返回形状一致） */
@@ -581,7 +588,12 @@ export async function buildIdeNativeToolEntries(
   await refreshIdeToolProxyDescriptionsCached(proxies, { model: options.model, client: options.client });
   const entries: Record<string, IdeNativeToolEntry> = {};
   for (const proxyTool of proxies) {
-    entries[proxyTool.name] = buildIdeNativeTool(proxyTool, options);
+    const entry = buildIdeNativeTool(proxyTool, options);
+    // info 分层灰度：档表登记的 discoverable 工具在条目上显式声明（装配侧 declaredModes 收集源）
+    if (IDE_DISCOVERABLE_TOOLS.has(proxyTool.name)) {
+      entry.loadMode = 'discoverable';
+    }
+    entries[proxyTool.name] = entry;
   }
   return entries;
 }

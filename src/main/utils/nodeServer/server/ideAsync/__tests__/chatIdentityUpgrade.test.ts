@@ -35,6 +35,7 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   resumeIdeTurnFromGate: jest.fn(),
   setAbortReconcileSink: jest.fn(),
   setPendingGateSink: jest.fn(),
+  readAgentSettingsSnapshot: jest.fn(() => ({})),
 }));
 jest.mock('../../../../aiRuntime/ide/team/ideTeamOrchestrator', () => ({
   getIdeTeamSessionSnapshot: jest.fn(() => null),

@@ -1,10 +1,14 @@
 import {
 	type Dispatch,
 	type KeyboardEvent,
+	type ReactNode,
 	type RefObject,
 	type SetStateAction,
 	useContext,
+	useEffect,
+	useState,
 } from 'react';
+
 import { ComposerGitBranchRow, type ComposerContextMeterState } from './ComposerGitBranchRow';
 import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { ComposerModeIcon, composerModeLabel, type ComposerMode } from '../menus/ComposerPlusMenu';
@@ -33,6 +37,8 @@ type ComposerRef = RefObject<HTMLDivElement | null>;
 interface ChatComposerProps {
 	slot: ComposerAnchorSlot;
 	variant?: 'stacked' | 'editor-hero';
+	/** composer 上方附加条（循环状态行等；仅 bottom/hero 主槽位渲染，inline 编辑态不渲染） */
+	topSlot?: ReactNode;
 	segments: ComposerSegment[];
 	setSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
 	canSend: boolean;
@@ -90,6 +96,7 @@ interface ChatComposerProps {
 export function ChatComposer({
 	slot,
 	variant = 'stacked',
+	topSlot,
 	segments,
 	setSegments,
 	canSend,
@@ -169,7 +176,14 @@ export function ChatComposer({
 	const showModelPicker = composerMode !== 'team';
 	const inputPlaceholder =
 		isBottomSlot && hasConversation ? followUpComposerPlaceholder : composerPlaceholder;
-	const sendTitle = awaitingReply ? t('app.stopGeneration') : t('app.send');
+	// info 停止请求进行中：点击停止后置位，等待态结束自动复位（按钮禁用防重复提交）
+	const [stopPending, setStopPending] = useState(false);
+	useEffect(() => {
+		if (!awaitingReply) {
+			setStopPending(false);
+		}
+	}, [awaitingReply]);
+	const sendTitle = stopPending ? t('app.stopPending') : awaitingReply ? t('app.stopGeneration') : t('app.send');
 	// info ACP 绑定态：当前线程绑定编码 CLI 时，模式胶囊切换为工具名展示（该会话由 CLI 驱动）
 	const acpBound = useAcpVisibleBound();
 	const acpPreset = acpBound ? CODE_CLI_TOOL_PRESET_MAP[acpBound.cliId as CodeCli] : undefined;
@@ -332,30 +346,63 @@ export function ChatComposer({
 					<button
 						type="button"
 						className={`ref-send-btn ${awaitingReply ? 'is-stop' : ''}`}
+						data-role="composer-send-btn"
 						title={sendTitle}
 						aria-label={sendTitle}
-						disabled={!awaitingReply && !canSend}
-						onClick={() => (awaitingReply ? onAbortFn() : onSendFn())}
+						disabled={stopPending || (!awaitingReply && !canSend)}
+						onClick={() => {
+							if (stopPending) {
+								return;
+							}
+							if (awaitingReply) {
+								setStopPending(true);
+								onAbortFn();
+							} else {
+								onSendFn();
+							}
+						}}
 					>
-						{awaitingReply ? <IconStop className="ref-send-icon" /> : <IconArrowUp className="ref-send-icon" />}
+						{stopPending ? (
+							<span className="ref-send-stop-text">{t('app.stopPending')}</span>
+						) : awaitingReply ? (
+							<IconStop className="ref-send-icon" />
+						) : (
+							<IconArrowUp className="ref-send-icon" />
+						)}
 					</button>
 				</div>
 			</div>
 		</div>
 	);
 
-	if (slot !== 'bottom' || !showGitBranchRow) {
-		return capsule;
-	}
-
-	return (
-		<div className="ref-composer-stack-with-branch">
-			{capsule}
+	// info 分支行仅 bottom 槽挂载（showGitBranchRow 关闭时整行隐藏）
+	const branchRow =
+		slot === 'bottom' && showGitBranchRow ? (
 			<ComposerGitBranchRow
 				ref={composerGitBranchAnchorRef}
 				onBeforeToggleGitBranchPicker={onBeforeToggleGitBranchPicker}
 				contextMeter={composerContextMeter}
 			/>
+		) : null;
+
+	// info inline 编辑态或无 topSlot：胶囊直出（bottom 含分支行时保持既有堆叠结构）
+	if (slot === 'inline' || !topSlot) {
+		return branchRow ? (
+			<div className="ref-composer-stack-with-branch">
+				{capsule}
+				{branchRow}
+			</div>
+		) : (
+			capsule
+		);
+	}
+
+	// info topSlot（循环状态行等）独立于分支行渲染：bottom/hero 主槽均在胶囊上方展示
+	return (
+		<div className="ref-composer-stack-with-branch">
+			{topSlot}
+			{capsule}
+			{branchRow}
 		</div>
 	);
 }

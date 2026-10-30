@@ -1701,6 +1701,109 @@
 	font-weight: 500;
 }
 
+/* 面包屑可点击目录段（路径段按钮化后的 hover/focus 反馈） */
+button.ref-editor-bc-part--link {
+	padding: 0;
+	border: none;
+	background: none;
+	font: inherit;
+	color: var(--void-fg-2);
+	cursor: pointer;
+}
+
+button.ref-editor-bc-part--link:hover,
+button.ref-editor-bc-part--link:focus-visible {
+	color: var(--void-fg-0);
+	text-decoration: underline;
+}
+
+/* 面包屑符号段（光标所在符号链；随光标更新） */
+button.ref-editor-bc-symbol {
+	padding: 0;
+	border: none;
+	background: none;
+	font: inherit;
+	color: var(--void-fg-1);
+	font-weight: 500;
+	cursor: pointer;
+}
+
+button.ref-editor-bc-symbol:hover,
+button.ref-editor-bc-symbol:focus-visible {
+	color: var(--void-fg-0);
+	text-decoration: underline;
+}
+
+/* 面包屑轻量浮层（AnchoredPopover 容器：视口钳制定位由通用组件接管） */
+.ref-bc-picker {
+	border: 1px solid var(--surface-glass-stroke);
+	background: var(--surface-panel-bg-strong);
+	border-radius: 10px;
+	box-shadow: var(--shadow-popover);
+	overflow: hidden;
+	z-index: 30001;
+}
+
+/* 浮层内容体（键盘焦点容器；列表内部滚动） */
+.ref-bc-picker-body {
+	display: flex;
+	flex-direction: column;
+	max-height: 320px;
+	overflow-y: auto;
+	overflow-x: hidden;
+	outline: none;
+}
+
+/* 浮层标题行（如「选择同级条目」「符号」） */
+.ref-bc-picker-title {
+	flex-shrink: 0;
+	padding: 6px 12px 4px;
+	font-size: 11px;
+	color: var(--void-fg-3);
+	user-select: none;
+}
+
+/* 浮层条目行（主文案 + 次文案两列） */
+.ref-bc-picker-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	width: 100%;
+	padding: 5px 12px;
+	border: none;
+	background: none;
+	font: inherit;
+	font-size: 12px;
+	color: var(--void-fg-1);
+	text-align: left;
+	cursor: pointer;
+}
+
+.ref-bc-picker-row:hover,
+.ref-bc-picker-row.is-selected {
+	background: var(--surface-control-bg-hover);
+	color: var(--void-fg-0);
+}
+
+/* 条目主文案（目录名/文件名/符号名） */
+.ref-bc-picker-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* 条目次文案（符号种类/文件相对目录；右侧弱化展示） */
+.ref-bc-picker-detail {
+	flex-shrink: 0;
+	max-width: 55%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 11px;
+	color: var(--void-fg-3);
+}
+
 .ref-editor-bc-actions {
 	display: flex;
 	align-items: center;

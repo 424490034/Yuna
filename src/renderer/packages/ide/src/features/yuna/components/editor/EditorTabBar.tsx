@@ -3,6 +3,9 @@ import { voidShellDebugLog } from '../../utils/tabCloseDebug';
 import { useAppShellGitFiles } from '../shell/appShellContexts';
 import { useI18nOptional } from '../../i18n/I18nContext';
 
+export type { PendingReveal } from '../../utils/pendingReveal';
+import type { PendingReveal } from '../../utils/pendingReveal';
+
 export type MarkdownTabView = 'source' | 'preview';
 
 export type EditorTab = {
@@ -27,6 +30,8 @@ export type EditorTab = {
 	readonly?: boolean;
 	/** 虚拟只读文档（Git 错误输出等）：内容由内存提供，不落盘、不参与布局持久化恢复 */
 	virtualContent?: { uri: string; language: string };
+	/** 待定位区间（1-based 行，可选列）：随打开请求走，由承载该 tab 的编辑器实例在模型就绪后消费一次并清除 */
+	pendingReveal?: PendingReveal;
 };
 
 /** porcelain XY → tab 文件名 git 着色类（与文件树徽标同色板） */

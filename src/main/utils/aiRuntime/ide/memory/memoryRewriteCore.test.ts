@@ -105,6 +105,27 @@ describe('记忆 LLM 重写 · 提示词与解析', () => {
   });
 });
 
+describe('记忆 LLM 重写 · 快照凭据脱敏', () => {
+  it('快照正文中的凭据替换为占位符（重写模型不见原文）', () => {
+    const token = 'ghp_' + 'b'.repeat(36);
+    const body = `令牌 ${token} 长期有效\n构建命令: pnpm build`;
+    const groups = selectMemoryRewriteGroups([makeFile('creds.md', '凭据记录', body)], {
+      maxLines: 1,
+    });
+    expect(groups).toHaveLength(1);
+    expect(groups[0].target.body).not.toContain(token);
+    expect(groups[0].target.body).toContain('<secret:GitHubToken>');
+  });
+
+  it('旧条目（无占位、无凭据）读取兼容原样保留', () => {
+    const body = '第一行普通内容\n第二行普通内容';
+    const groups = selectMemoryRewriteGroups([makeFile('old.md', '旧记忆', body)], {
+      maxLines: 1,
+    });
+    expect(groups[0].target.body).toBe(body);
+  });
+});
+
 describe('记忆 LLM 重写 · 规则降级', () => {
   it('冲突键以最新文件为准且保留不冲突行', () => {
     const group = selectMemoryRewriteGroups(
