@@ -4112,4 +4112,10 @@ export const messagesZhCN: Record<string, string> = {
   'ecosystem.hookKind.pre-tool': '工具执行前',
   'ecosystem.hookKind.post-tool': '工具执行后',
   'ecosystem.hookKind.session-end': '会话结束',
+
+  // 消息朗读
+  'agent.message.speak': '朗读这条回复',
+  'agent.message.stopSpeak': '停止朗读',
+  'agent.message.speaking': '朗读中…',
+  'agent.message.speakFailed': '朗读失败，请重试',
 };

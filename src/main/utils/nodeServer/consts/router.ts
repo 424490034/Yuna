@@ -1390,6 +1390,10 @@ export enum NodeIPCServerUrl {
   IdeExtensionFile = '/ide/extensions/file',
   // info IDE 生态 RPC（发现清单 + 工作区钩子状态/审批）
   IdeEcosystemRpc = '/ide/ecosystem/rpc',
+  // info IDE 语音朗读（文本入队）
+  IdeVoiceSpeak = '/ide/voice/speak',
+  // info IDE 语音朗读（停止并清空队列）
+  IdeVoiceStop = '/ide/voice/stop',
 }
 
 export enum RequestRequestEnum {

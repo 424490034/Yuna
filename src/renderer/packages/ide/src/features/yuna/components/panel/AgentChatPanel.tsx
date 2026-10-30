@@ -103,6 +103,8 @@ import { shouldShowBottomTodoPanel } from '../../utils/bottomTodoVisibility';
 import { debugLog } from '../../utils/debugLog';
 import { isDevEnv } from './devEnv';
 import { IconArrowDown, IconChevron, IconDoc, IconRefresh } from '../common/icons';
+import { AssistantSpeakButton } from './AssistantSpeakButton';
+import { useSpeechPlayback } from '../../hooks/useSpeechPlayback';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
 import { isAsideChatMessage, type ChatMessage } from '../../types/threadTypes';
 import type { TeamSessionState } from '../../hooks/useTeamSession';
@@ -892,6 +894,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	 * render key 必须带上 mode，才能让行高缓存、切片起点、sticky/spacer 一起重建。
 	 */
 	const conversationRenderKey = buildConversationRenderKey(messagesThreadId, composerMode);
+	// info 消息朗读播放态：切换会话或卸载面板时自动停止，避免串音
+	const speechPlayback = useSpeechPlayback(messagesThreadId);
 	const dropDepthRef = useRef(0);
 	const [chatPanelFileDragOver, setChatPanelFileDragOver] = useState(false);
 	const [bottomTodoCollapsed, setBottomTodoCollapsed] = useState(true);
@@ -1941,6 +1945,16 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				: 'all';
 			// info 部分落盘轮终态：failed 渲染失败态（复用 error 气泡样式）+ 重试；aborted 渲染中止标记
 			const isFailedPartial = m.role === 'assistant' && m.status === 'failed';
+			// info 朗读入口仅对完成态且有正文的助手消息展示
+			const speakKey = `speak-${conversationRenderKey}-${i}`;
+			const canSpeak =
+				m.role === 'assistant' &&
+				Boolean(m.content.trim()) &&
+				!agentWorkingEmptyAssistant &&
+				!pendingEmptyAssistant &&
+				!isFailedPartial &&
+				!isChatAssistantErrorLine(m.content, t) &&
+				!(isLast && awaitingReply);
 
 			return (
 				<div key={`a-${convoKey}-${i}`} className="ref-msg-slot ref-msg-slot--assistant">
@@ -2007,6 +2021,13 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								turnFocusFillPx={assistantTurnFocusFillPx}
 						/>
 						)}
+						{canSpeak ? (
+							<AssistantSpeakButton
+								state={speechPlayback.stateFor(speakKey)}
+								failed={speechPlayback.failedKey === speakKey}
+								onToggle={() => void speechPlayback.toggle(speakKey, m.content)}
+							/>
+						) : null}
 						{isFailedPartial && onRetryFailedAssistant ? (
 							// info 失败轮重试入口：定位本轮用户消息原样重发（复用 chat:editResend 覆盖语义）
 							<div className="ref-msg-failed-row">

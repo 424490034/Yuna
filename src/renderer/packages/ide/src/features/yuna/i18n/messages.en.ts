@@ -4180,4 +4180,10 @@ export const messagesEn: Record<string, string> = {
   'ecosystem.hookKind.pre-tool': 'Before tool',
   'ecosystem.hookKind.post-tool': 'After tool',
   'ecosystem.hookKind.session-end': 'Session end',
+
+  // Message speech
+  'agent.message.speak': 'Read this reply',
+  'agent.message.stopSpeak': 'Stop reading',
+  'agent.message.speaking': 'Reading…',
+  'agent.message.speakFailed': 'Could not read this reply. Try again.',
 };
