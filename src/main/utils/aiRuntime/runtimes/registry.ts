@@ -1,6 +1,6 @@
 // info 运行时驱动注册表
 // info 按 type / alias 注册与查找 AgentSessionRuntimeDriver
-// info AgentSessionRuntimeService 通过本注册表获取驱动，不再硬编码具体实现
+// info 会话运行时通过本注册表获取驱动，不再硬编码具体实现
 
 import type { AgentSessionRuntimeDriver } from './types';
 

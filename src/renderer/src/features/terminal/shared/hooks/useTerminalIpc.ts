@@ -3,7 +3,7 @@ import { useEffect, useRef, useCallback } from 'react';
 // info 终端 AI IPC 请求类型（来自主进程）
 interface TerminalAiIpcRequest {
   requestId: string;
-  type: 'readOutput' | 'writeCommand';
+  type: 'readOutput' | 'writeCommand' | 'unlock';
   terminalKey: string;
   command?: string;
 }
@@ -114,6 +114,16 @@ export function useTerminalIpc(onWriteCommand?: (command: string) => void): UseT
           success: false,
           error: `终端 "${terminalKey}" 未注册`,
         });
+        return;
+      }
+
+      if (type === 'unlock') {
+        // info AI 写入收尾：释放输入锁，恢复用户可输入状态
+        try {
+          terminal.setInputLocked(false);
+        } catch {
+          // info 忽略已销毁终端的错误
+        }
         return;
       }
 

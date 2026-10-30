@@ -5,6 +5,7 @@ import { Button } from 'antd';
 import { WarningFilled } from '@ant-design/icons';
 import styled from 'styled-components';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
@@ -113,6 +114,7 @@ export const TrustConfirmModal: React.FC<TrustConfirmModalProps> = ({
 
   return (
     <Modal
+      getContainer={() => getAiWindowContainer()}
       open={open}
       title="确认信任此 Server"
       onCancel={onCancel}

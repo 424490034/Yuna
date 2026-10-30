@@ -5,7 +5,7 @@
 //   1. 模型是否能够进行多个任务调用（多轮 tool-call/tool-result）来推进长期任务
 //   2. 工具审批逻辑是否完整：通过调用审批批准工具（approval-policy/manage 始终允许）
 //      → 模型自动放行 → 多轮推进；未批准工具 → SSE 收到 tool-approval-request 审批触发
-//   3. agent-session / scheduled-task（aiRuntime 中长期任务机制）端点探测
+//   3. agent-session（aiRuntime 中长期任务机制）端点探测
 // 全程真实操作（真实创建目录/文件），测试后清理
 // ============================================================================
 import fs from 'node:fs';
@@ -415,43 +415,6 @@ async function part5() {
 }
 
 // ============================================================================
-// P6: scheduled-task（agent 长期任务调度）CRUD + trigger 端点探测
-// ============================================================================
-async function part6() {
-  hr('P6: scheduled-task agent 长期任务调度端点探测');
-
-  // 6.1 创建（禁用状态，避免调度器意外触发真实 agent 作业）
-  const name = `rest-longtask-${Date.now()}`;
-  const create = await post(`${BASE}/ai/scheduled-task/create`, {
-    name,
-    cron: '0 0 1 1 *',
-    prompt: 'REST 长期任务调度探测',
-    enabled: false,
-  }, 15000);
-  const taskId = create.data?.data?.id;
-  record('scheduled-task create', Boolean(taskId), `id=${taskId ?? '无'}`);
-  if (!taskId) return;
-
-  // 6.2 list：确认创建
-  const list = await post(`${BASE}/ai/scheduled-task/list`, {}, 15000);
-  const tasks = Array.isArray(list.data?.data) ? list.data.data : [];
-  const found = tasks.some((t) => t.id === taskId);
-  record('scheduled-task list 可见', found, `tasks=${tasks.length}`);
-
-  // 6.3 toggle：启用
-  const toggle = await post(`${BASE}/ai/scheduled-task/toggle`, { id: taskId, enabled: true }, 15000);
-  record('scheduled-task toggle 启用', toggle.data?.data?.ok === true, `status=${toggle.status}`);
-
-  // 6.4 trigger：手动触发（端点可达性；agent 作业实际执行依赖环境）
-  const trigger = await post(`${BASE}/ai/scheduled-task/trigger`, { id: taskId }, 30000);
-  record('scheduled-task trigger 端点可达', trigger.status !== 500 && trigger.status !== null, `status=${trigger.status}`);
-
-  // 6.5 delete：清理
-  const del = await post(`${BASE}/ai/scheduled-task/delete`, { id: taskId }, 15000);
-  record('scheduled-task delete 清理', del.data?.data?.ok === true, `status=${del.status}`);
-}
-
-// ============================================================================
 // 主流程
 // ============================================================================
 async function main() {
@@ -477,7 +440,6 @@ async function main() {
   await runPart('P3', part3);
   await runPart('P4', () => part4(baseline));
   await runPart('P5', part5);
-  await runPart('P6', part6);
 
   hr('测试结果汇总');
   log(`通过: ${stats.pass} 项`);

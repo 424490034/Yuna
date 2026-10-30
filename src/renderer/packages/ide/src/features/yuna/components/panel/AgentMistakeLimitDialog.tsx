@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { createPortal } from 'react-dom';
+import { YunaScopedPortal } from '../../utils/YunaScopedPortal';
 import { useI18n } from '../../i18n/I18nContext';
 
 export type MistakeLimitPayload = {
@@ -50,72 +50,73 @@ export function AgentMistakeLimitDialog({
 		return null;
 	}
 
-	return createPortal(
-		<div
-			className="ref-tool-approval-overlay"
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="ref-mistake-limit-title"
-		>
-			<div className="ref-tool-approval-backdrop" onClick={onStop} aria-hidden />
-			<div className="ref-tool-approval-card ref-mistake-limit-card">
-				<h2 id="ref-mistake-limit-title" className="ref-tool-approval-title">
-					{title}
-				</h2>
-				<p className="ref-mistake-limit-body">{body}</p>
-				{degraded ? (
-					<p className="ref-mistake-limit-notice">
-						{t('agent.gateInterrupted', { reason: payload.interruptedReason ?? '' })}
-					</p>
-				) : payload.interrupted ? (
-					// info 恢复态来源标注（审查修复 R2）：重启前挂起的门可续跑，标注来源防误认为新门
-					<p className="ref-mistake-limit-notice">{t('agent.gateRestored')}</p>
-				) : null}
-				<label className="ref-mistake-limit-hint-label" htmlFor="ref-mistake-limit-ta">
-					{hintFieldLabel}
-				</label>
-				<textarea
-					id="ref-mistake-limit-ta"
-					className="ref-mistake-limit-textarea"
-					rows={3}
-					value={hint}
-					placeholder={hintPlaceholder}
-					disabled={degraded}
-					onChange={(e) => setHint(e.target.value)}
-				/>
-				<div className="ref-tool-approval-actions ref-mistake-limit-actions">
-					<button
-						type="button"
-						className="ref-tool-approval-btn ref-tool-approval-btn--deny"
+	return (
+		<YunaScopedPortal>
+			<div
+				className="ref-tool-approval-overlay"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="ref-mistake-limit-title"
+			>
+				<div className="ref-tool-approval-backdrop" onClick={onStop} aria-hidden />
+				<div className="ref-tool-approval-card ref-mistake-limit-card">
+					<h2 id="ref-mistake-limit-title" className="ref-tool-approval-title">
+						{title}
+					</h2>
+					<p className="ref-mistake-limit-body">{body}</p>
+					{degraded ? (
+						<p className="ref-mistake-limit-notice">
+							{t('agent.gateInterrupted', { reason: payload.interruptedReason ?? '' })}
+						</p>
+					) : payload.interrupted ? (
+						// info 恢复态来源标注（审查修复 R2）：重启前挂起的门可续跑，标注来源防误认为新门
+						<p className="ref-mistake-limit-notice">{t('agent.gateRestored')}</p>
+					) : null}
+					<label className="ref-mistake-limit-hint-label" htmlFor="ref-mistake-limit-ta">
+						{hintFieldLabel}
+					</label>
+					<textarea
+						id="ref-mistake-limit-ta"
+						className="ref-mistake-limit-textarea"
+						rows={3}
+						value={hint}
+						placeholder={hintPlaceholder}
 						disabled={degraded}
-						onClick={onStop}
-					>
-						{stopLabel}
-					</button>
-					<button
-						type="button"
-						className="ref-tool-approval-btn ref-tool-approval-btn--allow"
-						disabled={degraded}
-						onClick={onContinue}
-					>
-						{continueLabel}
-					</button>
-					<button
-						type="button"
-						className="ref-tool-approval-btn ref-mistake-limit-btn-hint"
-						disabled={degraded || !hint.trim()}
-						onClick={() => {
-							const t = hint.trim();
-							if (!t) return;
-							setHint('');
-							onSendHint(t);
-						}}
-					>
-						{sendHintLabel}
-					</button>
+						onChange={(e) => setHint(e.target.value)}
+					/>
+					<div className="ref-tool-approval-actions ref-mistake-limit-actions">
+						<button
+							type="button"
+							className="ref-tool-approval-btn ref-tool-approval-btn--deny"
+							disabled={degraded}
+							onClick={onStop}
+						>
+							{stopLabel}
+						</button>
+						<button
+							type="button"
+							className="ref-tool-approval-btn ref-tool-approval-btn--allow"
+							disabled={degraded}
+							onClick={onContinue}
+						>
+							{continueLabel}
+						</button>
+						<button
+							type="button"
+							className="ref-tool-approval-btn ref-mistake-limit-btn-hint"
+							disabled={degraded || !hint.trim()}
+							onClick={() => {
+								const t = hint.trim();
+								if (!t) return;
+								setHint('');
+								onSendHint(t);
+							}}
+						>
+							{sendHintLabel}
+						</button>
+					</div>
 				</div>
 			</div>
-		</div>,
-		document.body
+		</YunaScopedPortal>
 	);
 }

@@ -23,6 +23,7 @@ import { useDebouncedCallback } from 'use-debounce';
 import { FontSize } from '../../../../../styles/FontSize';
 import { Color } from '../../../../../styles/Color';
 import { useProjectOpenExplorer } from '../../../../../apis/basicsOrder';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 
 // info 搜索模式中文映射
 const SEARCH_MODE_LABELS: Record<string, string> = {
@@ -215,6 +216,7 @@ export const KnowledgeListCard = () => {
                         编辑
                       </Button>
                       <Popconfirm
+                        getPopupContainer={getAiWindowContainer}
                         title="是否删除当前知识库？"
                         onConfirm={() => handleDel(item)}
                         okText="删除"

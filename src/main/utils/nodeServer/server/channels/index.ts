@@ -1,6 +1,4 @@
 import { channelAdapterRegistry } from './ChannelAdapterRegistry';
-import { channelSessionMapper } from './ChannelSessionMapper';
-import { channelMessageDeduplicator } from './ChannelMessageDeduplicator';
 import type { ChannelConfig } from './types';
 import { CHANNEL_TYPES, CHANNEL_NAMES, CHANNEL_META } from './types';
 import { aiLogger } from '../../../logger';
@@ -14,7 +12,6 @@ import { channelLogBuffer } from './ChannelLogBuffer';
 
 // info 重新导出供外部使用
 export { channelAdapterRegistry } from './ChannelAdapterRegistry';
-export { channelSessionMapper } from './ChannelSessionMapper';
 export { channelMessageDeduplicator } from './ChannelMessageDeduplicator';
 export { channelNormalizer } from './ChannelNormalizer';
 export { channelMessageHandler } from './ChannelMessageHandler';
@@ -323,21 +320,6 @@ export const channelClearBinding = async (params: {
   }
 };
 
-// info 渠道会话列表
-export const channelSessions = async (params: {
-  data: { channelType: string };
-}): Promise<{ success: boolean; sessions: unknown[]; error?: string }> => {
-  try {
-    const sessions = channelSessionMapper.listByChannel(
-      params.data.channelType,
-    );
-    return { success: true, sessions };
-  } catch (e) {
-    aiLogger.error('渠道会话列表查询失败', e);
-    return { success: false, sessions: [], error: String(e) };
-  }
-};
-
 // info 渠道类型列表
 export const channelTypes = async (): Promise<{
   success: boolean;
@@ -359,13 +341,6 @@ export const channelWebhookHandler = async (params: {
   rawBody: unknown;
 }): Promise<{ success: boolean; reply?: string; error?: string }> => {
   try {
-    // info 消息去重
-    const msgId = (params.rawBody as Record<string, unknown>)
-      ?.message_id as string;
-    if (msgId && channelMessageDeduplicator.checkAndMark(msgId)) {
-      return { success: true };
-    }
-
     // info 查找适配器
     const configs = await channelAdapterRegistry.getChannelConfigs(
       params.channelType,
@@ -388,8 +363,8 @@ export const channelWebhookHandler = async (params: {
       // info 使用适配器解析原始 webhook 数据
       const parsed = await entry.adapter.parseInbound(params.rawBody);
       if (parsed) {
-        // info 调用消息处理器（批处理 + 命令检测 + 会话管理 + 入站路由）
-        await channelMessageHandler.handleIncoming(entry.adapter, parsed);
+        // info 调用消息处理器（去重 + 批处理 + 命令检测 + 会话管理 + 入站路由）
+        await channelMessageHandler.handleIncoming(entry.adapter, parsed, config.accountId);
       }
     }
 

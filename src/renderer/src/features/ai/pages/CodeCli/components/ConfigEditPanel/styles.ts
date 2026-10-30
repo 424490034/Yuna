@@ -53,3 +53,20 @@ export const LockedFields = styled.fieldset`
 export const ForeignAlertWrap = styled.div`
   margin-bottom: 12px;
 `;
+
+// info 能力行（字段名居左、开关居右，覆盖 FieldLabel 下边距保持行内垂直居中）
+export const CapabilityRow = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+
+  ${FieldLabel} {
+    margin-bottom: 0;
+  }
+`;
+
+// info 启动参数区域（位于能力开关行下方）
+export const ParameterField = styled.div`
+  margin-top: 4px;
+`;

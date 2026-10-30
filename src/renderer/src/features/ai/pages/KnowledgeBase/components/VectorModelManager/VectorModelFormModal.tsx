@@ -177,8 +177,8 @@ export const VectorModelFormModal: React.FC<VectorModelFormModalProps> = ({
       title={isEdit ? '编辑向量模型' : '新增向量模型'}
       open={open}
       onClose={handleClose}
-      destroyOnClose
-      width={560}
+      destroyOnHidden
+      size={560}
       placement="right"
       zIndex={16000}
     >

@@ -15,6 +15,7 @@ import { resolveWarmupPillState, type WarmupStatus } from '../../utils/acpWarmup
 import { classifyConfigSetError } from '../../utils/acpConfigError';
 import { matchesModelQuery } from '../../utils/acpSelectorLabel';
 import { classifyAuthMethod } from '../../utils/acpAuthMethod';
+import { getYunaPopupContainer } from '../../utils/yunaPopupContainer';
 import { useI18n } from '../../i18n';
 import {
   BadgeWrap,
@@ -402,6 +403,7 @@ export function AgentChatAcpBadge() {
               description={t('agent.acp.yoloConfirmDesc')}
               okText={t('common.confirm')}
               cancelText={t('common.cancel')}
+              getPopupContainer={getYunaPopupContainer}
               onConfirm={() => handleYoloChange(true)}
             >
               <Switch size="small" checked={false} loading={yoloLoading} disabled={yoloLoading} />
@@ -419,6 +421,7 @@ export function AgentChatAcpBadge() {
                   size="small"
                   variant="borderless"
                   popupMatchSelectWidth={false}
+                  getPopupContainer={getYunaPopupContainer}
                   showSearch
                   filterOption={(input, option) =>
                     matchesModelQuery(
@@ -443,6 +446,7 @@ export function AgentChatAcpBadge() {
                   size="small"
                   variant="borderless"
                   popupMatchSelectWidth={false}
+                  getPopupContainer={getYunaPopupContainer}
                   options={modeOptions}
                   value={shownMode}
                   onChange={handleSelectMode}
@@ -460,6 +464,7 @@ export function AgentChatAcpBadge() {
                   size="small"
                   variant="borderless"
                   popupMatchSelectWidth={false}
+                  getPopupContainer={getYunaPopupContainer}
                   options={thoughtOptions}
                   value={shownThought}
                   onChange={handleSelectThought}

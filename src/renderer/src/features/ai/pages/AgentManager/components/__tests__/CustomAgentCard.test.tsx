@@ -1,6 +1,6 @@
 // info CustomAgentCard 测试 — 验证卡片渲染与交互事件
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import type { SubagentConfig } from '../../../../../../../../main/utils/aiRuntime/agents/subagents/types';
 
@@ -192,6 +192,39 @@ describe('CustomAgentCard', () => {
     fireEvent.click(screen.getByText('编辑'));
     expect(onEdit).toHaveBeenCalledTimes(1);
     expect(onEdit).toHaveBeenCalledWith(mockAgent);
+  });
+
+  it('删除请求期间确认按钮 loading 且阻止重复触发', async () => {
+    let resolveDelete: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => {
+      resolveDelete = resolve;
+    });
+    const onDelete = jest.fn(() => pending);
+
+    render(
+      <CustomAgentCard
+        agent={mockAgent}
+        onEdit={jest.fn()}
+        onDelete={onDelete}
+        onShowDetail={jest.fn()}
+        onChat={jest.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('删除'));
+    const confirmBtn = screen.getByText('删 除');
+    fireEvent.click(confirmBtn);
+    fireEvent.click(confirmBtn);
+
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    // info loading 态由 antd 的 ant-btn-loading 表达，重复点击已被门闩拦截
+    expect(confirmBtn.closest('button')).toHaveClass('ant-btn-loading');
+
+    await act(async () => {
+      resolveDelete();
+      await pending;
+    });
+    expect(onDelete).toHaveBeenCalledTimes(1);
   });
 
   it('点击"删除"按钮弹出确认后触发 onDelete', () => {

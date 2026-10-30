@@ -4,6 +4,19 @@
  * agentMessagePrep（#### Subagents 系统提示注入区块）的语义还原
  */
 
+import {
+  hasSubagentRuntimeInput,
+  normalizeSubagentRuntime,
+  type RuntimeSubagentRuntimeConfig,
+} from './subagentRuntimeConfig';
+
+// info 对外暴露扩展配置类型（settings 消费方直接引用）
+export type {
+  RuntimeSubagentMemoryConfig,
+  RuntimeSubagentPermissionMode,
+  RuntimeSubagentRuntimeConfig,
+} from './subagentRuntimeConfig';
+
 /** 子代理记忆作用域 */
 export type AgentMemoryScope = 'none' | 'user' | 'project' | 'local';
 
@@ -22,6 +35,8 @@ export type RuntimeSubagentDefinition = {
   tools: string[];
   /** 思考档位（空串 = 继承主对话档位；合法值 off/low/medium/high/max） */
   thinkingLevel: string;
+  /** AgentManager 扩展运行时配置（缺省 = 旧定义，无扩展字段） */
+  runtime?: RuntimeSubagentRuntimeConfig;
 };
 
 /** 子代理执行 profile：explore 只读 / full 完整工具 */
@@ -90,6 +105,10 @@ export function normalizeSubagent(
     model: typeof rec.model === 'string' ? rec.model.trim() : '',
     tools,
     thinkingLevel: THINKING_LEVELS.includes(thinkingRaw) ? thinkingRaw : '',
+    // info 仅当携带扩展字段时生成 runtime（旧定义保持原形状，向后兼容）
+    ...(hasSubagentRuntimeInput(rec)
+      ? { runtime: normalizeSubagentRuntime(rec.runtime, rec) }
+      : {}),
   };
 }
 
@@ -192,6 +211,8 @@ export function matchSubagentByType(
     enabled.find(
       (d) =>
         d.name.toLowerCase().replace(/\s+/g, '_') === normalized,
-    ) ?? enabled.find((d) => d.id.toLowerCase() === normalized);
+    ) ??
+    enabled.find((d) => d.id.toLowerCase() === normalized) ??
+    enabled.find((d) => d.runtime?.slug.toLowerCase() === normalized);
   return hit ?? null;
 }

@@ -138,10 +138,11 @@ export const useCodeCliAcpQueueManage = () =>
 
 // info ensure 启动会话（状态卡重试/启动按钮）：服务端幂等——存活返回现状，dormant 唤醒，无会话新建；
 // info 握手最坏链路 initialize×2 + session/new（opencode 140s 预算），覆盖默认 30s 超时
+// info model：对话框所选模型目录 id（providerId/apiModelId），主进程按所选提供商解析凭证（写盘/env）
 export const useCodeCliAcpStartSession = () =>
   useRequest<
     { data: { data?: { error?: AcpHandlerError; acpSessionId?: string } } },
-    { threadId: string; cliId: string }
+    { threadId: string; cliId: string; model?: string }
   >(
     {
       url: NodeIPCServerUrl.CodeCliAcpStartSession,

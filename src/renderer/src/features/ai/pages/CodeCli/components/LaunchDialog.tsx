@@ -7,6 +7,7 @@ import { FolderOpenOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import type { TerminalInfo } from '../../../../../../../shared/types/codeCli';
 
 // info 启动对话框接口
@@ -33,10 +34,6 @@ export interface LaunchDialogProps {
   onSelectFolder: () => void;
   // info 选择终端回调
   onSelectTerminal: (terminalId: string) => void;
-  // info 启动副指令草稿值（受控，由父级持有）
-  parameters?: string;
-  // info 启动副指令草稿变更回调
-  onChangeParameters?: (value: string) => void;
   // info 启动回调
   onLaunch: () => void;
   // info 启动中
@@ -82,8 +79,6 @@ export function LaunchDialog({
   onSelectModel,
   onSelectFolder,
   onSelectTerminal,
-  parameters,
-  onChangeParameters,
   onLaunch,
   launching,
   installed = true,
@@ -96,7 +91,8 @@ export function LaunchDialog({
       open={open}
       onCancel={onClose}
       title={`启动 ${toolName}`}
-      maskClosable={false}
+      mask={{ closable: false }}
+      getContainer={() => getAiWindowContainer()}
       footer={[
         <Button key="cancel" onClick={onClose} disabled={launching}>
           取消
@@ -122,16 +118,6 @@ export function LaunchDialog({
             选择目录
           </Button>
         </DirectoryRow>
-      </FormSection>
-      <FormSection>
-        <FieldLabel>启动参数（可选）</FieldLabel>
-        {/* info 启动副指令输入（追加在启动命令后，如 --auto；启动成功后写回工具配置） */}
-        <Input
-          value={parameters ?? ''}
-          placeholder="例如：--auto"
-          onChange={(event) => onChangeParameters?.(event.target.value)}
-          disabled={launching}
-        />
       </FormSection>
       {terminals.length > 0 && (
         <FormSection>

@@ -13,6 +13,7 @@ import RetrievalSection from './RetrievalSection';
 import ChunkingSection from './ChunkingSection';
 import FileProcessorSection from './FileProcessorSection';
 import { Modal } from '../../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../../utils/windowContainer';
 
 // info 嵌入模型变更路由：决定变更后如何保存
 type EmbeddingModelChangeRoute =
@@ -266,6 +267,7 @@ const RagConfigPanel = ({
 
   return (
     <Modal
+      getContainer={() => getAiWindowContainer()}
       title={
         <Space>
           <SettingOutlined />
@@ -300,7 +302,7 @@ const RagConfigPanel = ({
         {embeddingModelChanged && (
           <Alert
             type={requiresRestore ? 'warning' : 'info'}
-            message={
+            title={
               requiresRestore
                 ? '切换嵌入模型需要重建知识库，这将重新索引所有知识项'
                 : canEnableEmbeddingInPlace

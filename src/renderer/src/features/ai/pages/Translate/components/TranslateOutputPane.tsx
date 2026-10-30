@@ -3,7 +3,7 @@
 import React, { useMemo } from 'react';
 import { Button, Tooltip } from 'antd';
 import { CopyOutlined, ExportOutlined } from '@ant-design/icons';
-import { SafeMarkdown } from '../../../../../components/ai/shared/Messages/Markdown/SafeMarkdown';
+import { SafeMarkdown } from '../../../../../components/ai/base/SafeMarkdown';
 import {
   Pane,
   PaneActions,

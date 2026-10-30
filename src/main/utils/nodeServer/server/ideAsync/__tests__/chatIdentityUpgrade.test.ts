@@ -16,6 +16,7 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   getIdeRunningTurnSummaries: jest.fn(() => []),
   isIdeChatRunning: jest.fn(() => false),
   pushIdeChatEvent: jest.fn(),
+  readAgentSettingsSnapshot: jest.fn(() => ({})),
   readIdeMemoryExtractionThresholds: jest.fn(() => ({
     beforeFirst: 10,
     between: 10,
@@ -35,7 +36,6 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   resumeIdeTurnFromGate: jest.fn(),
   setAbortReconcileSink: jest.fn(),
   setPendingGateSink: jest.fn(),
-  readAgentSettingsSnapshot: jest.fn(() => ({})),
 }));
 jest.mock('../../../../aiRuntime/ide/team/ideTeamOrchestrator', () => ({
   getIdeTeamSessionSnapshot: jest.fn(() => null),
@@ -66,9 +66,6 @@ jest.mock('../../../../aiRuntime/ide/memory/memdir', () => ({
   MEMORY_DIR: '.yuna/memory',
   MEMORY_ENTRYPOINT_NAME: 'AGENTS.md',
   scanMemoryTopicFiles: jest.fn(() => []),
-}));
-jest.mock('../../../../aiRuntime/ide/lsp/LspService', () => ({
-  lspService: { syncDocument: jest.fn(() => Promise.resolve()) },
 }));
 jest.mock('../../../../aiRuntime/ide/chat/gitContextBlock', () => ({
   clearGitContextCacheForRoot: jest.fn(),

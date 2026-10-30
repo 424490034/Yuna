@@ -4,6 +4,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import styled from 'styled-components';
 import { Button, Input, Modal, Space, Tooltip, Empty, Typography } from 'antd';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import {
   PlusOutlined,
   EditOutlined,
@@ -242,7 +243,7 @@ export const FileProcessingApiKeyList: React.FC<FileProcessingApiKeyListProps> =
       onCancel={onCancel}
       footer={null}
       width={520}
-      getContainer={() => document.getElementById('window-container') ?? document.body}
+      getContainer={() => getAiWindowContainer()}
     >
       {apiKeyWebsite && (
         <div style={{ marginBottom: 16 }}>

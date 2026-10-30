@@ -1,35 +1,21 @@
 /**
- * ChannelsSettings 渠道设置主页面
- * 左侧菜单 + 右侧详情布局，支持 6 种渠道完整管理
+ * ChannelsSettings 渠道管理页
+ * 以 bots.integrations 为唯一列表/状态/绑定源，保留宿主日志/表单/二维码能力
  */
-import { useState, useCallback, useEffect, useMemo } from 'react';
-import { Button, Spin, message } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { useState, useCallback, useMemo } from 'react';
+import { Spin, message } from 'antd';
 import { Modal } from '../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../utils/windowContainer';
 import { useChannels } from './hooks/useChannels';
-import { ChannelDetail, type DeleteTarget } from './ChannelDetail';
+import type { DeleteTarget } from './ChannelDetail';
+import { ChannelsContentPanel } from './components/ChannelsContentPanel';
 import { ChannelEditModal } from './components/ChannelEditModal';
 import { ChannelLogModal } from './components/ChannelLogModal';
 import { QRCodeModal } from './components/QRCodeModal';
-import { AVAILABLE_CHANNELS, getStatusColor } from './channelTypes';
-import {
-  ChannelsLayout,
-  Sidebar,
-  SidebarTitle,
-  ChannelMenuItem,
-  MenuIcon,
-  MenuName,
-  MenuStatusDot,
-  ContentArea,
-  Header,
-  HeaderTitle,
-  Actions,
-  EmptyState,
-  LoadingContainer,
-} from './styles';
+import { LoadingContainer } from './styles';
 
 /**
- * 渠道设置主页面
+ * 渠道管理页
  */
 export function ChannelsSettings() {
   const channelsApi = useChannels();
@@ -43,6 +29,8 @@ export function ChannelsSettings() {
   const [isEditMode, setIsEditMode] = useState(false);
   /* 删除确认 */
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  /* 删除请求中 */
+  const [deleting, setDeleting] = useState(false);
   /* 日志弹窗 */
   const [logModalOpen, setLogModalOpen] = useState(false);
   const [logChannelType, setLogChannelType] = useState('');
@@ -50,47 +38,14 @@ export function ChannelsSettings() {
   /* QR 扫码弹窗 */
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [qrChannelType, _setQrChannelType] = useState<'feishu' | 'wechat'>('feishu');
-  /* 加载中操作标识 */
-  const [loadingAction, setLoadingAction] = useState<string>('');
 
-  /* 初始化加载 */
-  useEffect(() => {
-    channelsApi.refresh();
-  }, [channelsApi]);
-
-  /* 监听 IPC 状态变更事件，自动刷新 */
-  useEffect(() => {
-    const cleanupStatus = window.electron?.ipcRenderer.on('channel.status_changed' as unknown as 'connect' | 'disconnect', () => {
-      channelsApi.refresh();
-    });
-    const cleanupConfig = window.electron?.ipcRenderer.on('channel.config_changed' as unknown as 'connect' | 'disconnect', () => {
-      channelsApi.refresh();
-    });
-    return () => {
-      cleanupStatus?.();
-      cleanupConfig?.();
-    };
-  }, [channelsApi]);
-
-  /* 从渠道分组中提取所有已配置的渠道类型 */
-  const configuredTypes = useMemo(
-    () => new Set(channelsApi.channels.map((g) => g.channelType)),
-    [channelsApi.channels],
-  );
-
-  /* 获取选中渠道的分组数据 */
+  /* 当前选中渠道分组 */
   const selectedGroup = useMemo(
-    () => channelsApi.channels.find((g) => g.channelType === selectedType),
+    () => channelsApi.channels.find((group) => group.channelType === selectedType),
     [channelsApi.channels, selectedType],
   );
 
-  /* 获取渠道整体的状态颜色 */
-  const getGroupStatusColor = useCallback((type: string): string => {
-    const group = channelsApi.channels.find((g) => g.channelType === type);
-    return getStatusColor(group?.status || 'disconnected');
-  }, [channelsApi.channels]);
-
-  /* 打开新增配置弹窗 */
+  /* 打开新增账号 */
   const handleAddAccount = useCallback((channelType: string) => {
     setEditChannelType(channelType);
     setEditAccountId(undefined);
@@ -98,7 +53,7 @@ export function ChannelsSettings() {
     setEditModalOpen(true);
   }, []);
 
-  /* 打开编辑配置弹窗 */
+  /* 打开编辑账号 */
   const handleEditAccount = useCallback((channelType: string, accountId: string) => {
     setEditChannelType(channelType);
     setEditAccountId(accountId);
@@ -114,7 +69,7 @@ export function ChannelsSettings() {
   /* 删除渠道/账号 */
   const handleDelete = useCallback(async () => {
     if (!deleteTarget) return;
-
+    setDeleting(true);
     try {
       const res = await channelsApi.deleteChannel({
         channelType: deleteTarget.channelType,
@@ -122,34 +77,29 @@ export function ChannelsSettings() {
       });
       if (res.success) {
         message.success(deleteTarget.accountId ? '账号已删除' : '渠道已删除');
-        channelsApi.refresh();
-        /* 如果删除了当前选中的渠道，清空选中 */
+        /* 若删除的是当前选中渠道整体，取消选中 */
         if (!deleteTarget.accountId && deleteTarget.channelType === selectedType) {
           setSelectedType('');
         }
       } else {
         message.error(res.error || '删除失败');
       }
-    } catch {
-      message.error('删除失败');
-    } finally {
       setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   }, [deleteTarget, channelsApi, selectedType]);
 
   /* 绑定 Agent */
   const handleBindAgent = useCallback(
     async (channelType: string, accountId: string, agentId: string) => {
-      try {
-        if (!agentId) {
-          await channelsApi.clearBinding({ channelType, accountId });
-        } else {
-          await channelsApi.bindAgent({ agentId, channelType, accountId });
-        }
-        message.success('绑定已更新');
-        channelsApi.refresh();
-      } catch {
-        message.error('绑定失败');
+      const res = agentId
+        ? await channelsApi.bindAgent({ agentId, channelType, accountId })
+        : await channelsApi.clearBinding({ channelType, accountId });
+      if (res.success) {
+        message.success(agentId ? '绑定已更新' : '绑定已清除');
+      } else {
+        message.error(res.error || '绑定失败');
       }
     },
     [channelsApi],
@@ -158,20 +108,11 @@ export function ChannelsSettings() {
   /* 连接渠道 */
   const handleConnect = useCallback(
     async (channelType: string, accountId: string) => {
-      const actionKey = `${channelType}:${accountId}`;
-      setLoadingAction(actionKey);
-      try {
-        const res = await channelsApi.connect({ channelType, accountId });
-        if (res.success) {
-          message.success('渠道已连接');
-          channelsApi.refresh();
-        } else {
-          message.error(res.error || '连接失败');
-        }
-      } catch {
-        message.error('连接失败');
-      } finally {
-        setLoadingAction('');
+      const res = await channelsApi.connect({ channelType, accountId });
+      if (res.success) {
+        message.success('渠道已连接');
+      } else {
+        message.error(res.error || '连接失败');
       }
     },
     [channelsApi],
@@ -180,20 +121,11 @@ export function ChannelsSettings() {
   /* 断开渠道 */
   const handleDisconnect = useCallback(
     async (channelType: string, accountId: string) => {
-      const actionKey = `${channelType}:${accountId}`;
-      setLoadingAction(actionKey);
-      try {
-        const res = await channelsApi.disconnect({ channelType, accountId });
-        if (res.success) {
-          message.success('渠道已断开');
-          channelsApi.refresh();
-        } else {
-          message.error(res.error || '断开失败');
-        }
-      } catch {
-        message.error('断开失败');
-      } finally {
-        setLoadingAction('');
+      const res = await channelsApi.disconnect({ channelType, accountId });
+      if (res.success) {
+        message.success('渠道已断开');
+      } else {
+        message.error(res.error || '断开失败');
       }
     },
     [channelsApi],
@@ -206,7 +138,7 @@ export function ChannelsSettings() {
     setLogModalOpen(true);
   }, []);
 
-  /* 加载中 */
+  /* 首次加载 */
   if (channelsApi.loading) {
     return (
       <LoadingContainer>
@@ -216,76 +148,25 @@ export function ChannelsSettings() {
   }
 
   return (
-    <ChannelsLayout>
-      {/* 左侧菜单 */}
-      <Sidebar>
-        <SidebarTitle>渠道列表</SidebarTitle>
-        {AVAILABLE_CHANNELS.map((channel) => {
-          const isConfigured = configuredTypes.has(channel.type);
-          const statusColor = getGroupStatusColor(channel.type);
-          return (
-            <ChannelMenuItem
-              key={channel.type}
-              $active={selectedType === channel.type}
-              onClick={() => setSelectedType(channel.type)}
-            >
-              <MenuIcon>{channel.icon}</MenuIcon>
-              <MenuName>{channel.name}</MenuName>
-              {isConfigured && <MenuStatusDot $color={statusColor} />}
-            </ChannelMenuItem>
-          );
-        })}
-      </Sidebar>
-
-      {/* 右侧内容 */}
-      <ContentArea>
-        <Header>
-          <HeaderTitle>
-            {selectedType
-              ? AVAILABLE_CHANNELS.find((c) => c.type === selectedType)?.name || '渠道管理'
-              : '渠道管理'}
-          </HeaderTitle>
-          <Actions>
-            <Button
-              icon={<ReloadOutlined />}
-              onClick={() => channelsApi.refresh()}
-            >
-              刷新
-            </Button>
-          </Actions>
-        </Header>
-
-        {selectedGroup ? (
-          <ChannelDetail
-            group={selectedGroup}
-            agents={channelsApi.agents}
-            onAddAccount={handleAddAccount}
-            onEditAccount={handleEditAccount}
-            onDelete={setDeleteTarget}
-            onBindAgent={handleBindAgent}
-            onConnect={handleConnect}
-            onDisconnect={handleDisconnect}
-            onViewLogs={handleViewLogs}
-            loadingAction={loadingAction}
-          />
-        ) : selectedType ? (
-          /* 渠道已选但未配置，显示空状态 */
-          <EmptyState>
-            <p>该渠道尚未配置</p>
-            <Button
-              type="primary"
-              style={{ marginTop: 16 }}
-              onClick={() => handleAddAccount(selectedType)}
-            >
-              立即配置
-            </Button>
-          </EmptyState>
-        ) : (
-          <EmptyState>
-            <p>请从左侧选择一个渠道</p>
-          </EmptyState>
-        )}
-      </ContentArea>
+    <>
+      <ChannelsContentPanel
+        selectedType={selectedType}
+        selectedGroup={selectedGroup}
+        channels={channelsApi.channels}
+        agents={channelsApi.agents}
+        error={channelsApi.error}
+        refreshing={channelsApi.refreshing}
+        busyKeys={channelsApi.busyKeys}
+        onSelectType={setSelectedType}
+        onRefresh={channelsApi.refresh}
+        onAddAccount={handleAddAccount}
+        onEditAccount={handleEditAccount}
+        onDelete={setDeleteTarget}
+        onBindAgent={handleBindAgent}
+        onConnect={handleConnect}
+        onDisconnect={handleDisconnect}
+        onViewLogs={handleViewLogs}
+      />
 
       {/* 编辑弹窗 */}
       <ChannelEditModal
@@ -306,15 +187,15 @@ export function ChannelsSettings() {
         onCancel={() => setDeleteTarget(null)}
         okText="删除"
         cancelText="取消"
+        confirmLoading={deleting}
         okButtonProps={{ danger: true }}
+        getContainer={() => getAiWindowContainer()}
       >
-        <div style={{ width: '100%' }}>
-          <p>
-            {deleteTarget?.accountId
-              ? '确定要删除这个账号吗？'
-              : '确定要删除这个渠道吗？所有账号配置都将被删除。'}
-          </p>
-        </div>
+        <p>
+          {deleteTarget?.accountId
+            ? '确认要删除该账号？'
+            : '确认要删除该渠道下的所有账号配置？'}
+        </p>
       </Modal>
 
       {/* 日志弹窗 */}
@@ -335,6 +216,6 @@ export function ChannelsSettings() {
           setQrModalOpen(false);
         }}
       />
-    </ChannelsLayout>
+    </>
   );
 }

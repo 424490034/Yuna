@@ -6,6 +6,7 @@ import { BinaryPreferenceStore } from '../../../store/ai/binaryPreference';
 import { CodeCli } from '../../../../../../shared/types/codeCli';
 import type {
   CliConfigWriteFile,
+  CliProviderConfig,
   CodeCliToolPreset,
   CodeCliToolState,
   InstallStatus,
@@ -174,6 +175,30 @@ export async function resolveToolProvider(
   return pid ? resolveProviderConfig(pid) : null;
 }
 
+// info 读取工具当前（或指定）供应商的 per-provider 配置块：
+// info 能力开关（supportsImage/maxContext）与启动副指令的取数入口，
+// info 与 resolveToolProvider（凭证解析）互补；存储不可用时返回 null（启动副指令按未配置处理）
+export async function resolveProviderConfigBlock(
+  toolId: string,
+  providerId?: string,
+): Promise<CliProviderConfig | null> {
+  try {
+    const states = await BinaryPreferenceStore.getToolStates();
+    const state = states[toolId];
+    const pid = providerId ?? state?.current ?? undefined;
+    if (!pid) return null;
+    return state?.providers?.[pid] ?? null;
+  } catch (error) {
+    // info 读取失败记录原因并降级为无配置块（不阻塞启动链路）
+    aiLogger.warn(
+      `[codeCli] resolveProviderConfigBlock 读取失败 toolId=${toolId}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return null;
+  }
+}
+
 // info 解析网关运行时（懒加载避免循环依赖），返回网关地址/key
 export async function resolveGatewayRuntime(): Promise<{
   baseUrl: string;
@@ -181,7 +206,7 @@ export async function resolveGatewayRuntime(): Promise<{
 } | null> {
   try {
     const { resolveApiGatewayRuntime } =
-      await import('../../../../aiRuntime/runtimes/claudeCode/settingsBuilder');
+      await import('../../../../aiRuntime/gateway/runtimeResolver');
     return await resolveApiGatewayRuntime();
   } catch (error) {
     // info P2-4: 网关运行时解析失败记录原因（懒加载/配置缺失均可能），避免静默降级
@@ -214,6 +239,8 @@ export function applyGatewayOverride(
     providerName: resolved.providerName,
     // info 网关按供应商协议转发，协议需保留用于 npm/pi api 推导
     apiProtocol: resolved.apiProtocol,
+    // info 保留备用模型：网关模式下写盘路径仍需展开多模型（writeConfig 网关分支转地址格式）
+    fallbackModels: resolved.fallbackModels,
   };
 }
 

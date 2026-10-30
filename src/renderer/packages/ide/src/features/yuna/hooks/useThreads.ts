@@ -9,6 +9,7 @@ import {
 	threadInfoListEqual,
 	threadListVersions,
 } from '../types/threadTypes';
+import { incomingMissesUnsentFailedRound } from './threadProjectionGuards';
 import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
 import { debugLog } from '../utils/debugLog';
 import { resolveEffectiveCurrentId } from '../utils/threadFocusOwnership';
@@ -87,6 +88,7 @@ function incomingMissesOnlyTrailingAssistantError(prev: ChatMessage[], incoming:
 	}
 	return true;
 }
+
 
 /** loadMessages 可选行为（终态终答守卫等） */
 export type LoadMessagesOptions = {
@@ -364,6 +366,13 @@ export function useThreads(shell: Shell | undefined) {
 								if (
 									prev.threadId === id &&
 									incomingMissesOnlyTrailingAssistantError(prev.messages, incoming)
+								) {
+									return prev;
+								}
+								// info 未落库失败轮守卫：发送失败保留的本地用户消息 + 失败气泡不被投影抹除
+								if (
+									prev.threadId === id &&
+									incomingMissesUnsentFailedRound(prev.messages, incoming)
 								) {
 									return prev;
 								}

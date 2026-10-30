@@ -1,4 +1,4 @@
-import { createPortal } from 'react-dom';
+import { YunaScopedPortal } from '../../utils/YunaScopedPortal';
 import { useI18n } from '../../i18n/I18nContext';
 
 /** 首包预警决策载荷（与主进程 agent_first_chunk_gate 事件同构） */
@@ -51,51 +51,52 @@ export function AgentFirstChunkGateDialog({
 	const warnSeconds = Math.max(1, Math.round(payload.warnMs / 1000));
 	const terminateMinutes = Math.max(1, Math.round(payload.terminateMs / 60000));
 
-	return createPortal(
-		<div
-			className="ref-tool-approval-overlay"
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="ref-first-chunk-gate-title"
-		>
-			<div className="ref-tool-approval-backdrop" onClick={onStop} aria-hidden />
-			<div className="ref-tool-approval-card ref-mistake-limit-card">
-				<h2 id="ref-first-chunk-gate-title" className="ref-tool-approval-title">
-					{title}
-				</h2>
-				<p className="ref-mistake-limit-body">
-					{body
-						.replace('{warnSeconds}', String(warnSeconds))
-						.replace('{terminateMinutes}', String(terminateMinutes))}
-				</p>
-				{degraded ? (
-					<p className="ref-mistake-limit-notice">
-						{t('agent.gateInterrupted', { reason: payload.interruptedReason ?? '' })}
+	return (
+		<YunaScopedPortal>
+			<div
+				className="ref-tool-approval-overlay"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="ref-first-chunk-gate-title"
+			>
+				<div className="ref-tool-approval-backdrop" onClick={onStop} aria-hidden />
+				<div className="ref-tool-approval-card ref-mistake-limit-card">
+					<h2 id="ref-first-chunk-gate-title" className="ref-tool-approval-title">
+						{title}
+					</h2>
+					<p className="ref-mistake-limit-body">
+						{body
+							.replace('{warnSeconds}', String(warnSeconds))
+							.replace('{terminateMinutes}', String(terminateMinutes))}
 					</p>
-				) : payload.interrupted ? (
-					// info 恢复态来源标注：重启前挂起的门可续跑，标注来源防误认为新门
-					<p className="ref-mistake-limit-notice">{t('agent.gateRestored')}</p>
-				) : null}
-				<div className="ref-tool-approval-actions ref-mistake-limit-actions">
-					<button
-						type="button"
-						className="ref-tool-approval-btn ref-tool-approval-btn--deny"
-						disabled={degraded}
-						onClick={onStop}
-					>
-						{stopLabel}
-					</button>
-					<button
-						type="button"
-						className="ref-tool-approval-btn ref-tool-approval-btn--allow"
-						disabled={degraded}
-						onClick={onContinue}
-					>
-						{continueLabel}
-					</button>
+					{degraded ? (
+						<p className="ref-mistake-limit-notice">
+							{t('agent.gateInterrupted', { reason: payload.interruptedReason ?? '' })}
+						</p>
+					) : payload.interrupted ? (
+						// info 恢复态来源标注：重启前挂起的门可续跑，标注来源防误认为新门
+						<p className="ref-mistake-limit-notice">{t('agent.gateRestored')}</p>
+					) : null}
+					<div className="ref-tool-approval-actions ref-mistake-limit-actions">
+						<button
+							type="button"
+							className="ref-tool-approval-btn ref-tool-approval-btn--deny"
+							disabled={degraded}
+							onClick={onStop}
+						>
+							{stopLabel}
+						</button>
+						<button
+							type="button"
+							className="ref-tool-approval-btn ref-tool-approval-btn--allow"
+							disabled={degraded}
+							onClick={onContinue}
+						>
+							{continueLabel}
+						</button>
+					</div>
 				</div>
 			</div>
-		</div>,
-		document.body
+		</YunaScopedPortal>
 	);
 }

@@ -1,7 +1,7 @@
 // info DSH 连接签名 — 捕获构建一个 dsh 连接时消费的全部可协调事实
 // info 事实快照 + sha256 签名，用于判定 warm 连接是否需要重建（rebuild）
 // info 实时权限门控（permissionMode / disabledTools）不参与 — 经 bridge 热补丁，从不 spawn 冻结
-// info 与 claudeCode 的 ConnectionConfigFacts 签名机制语义一致
+// info 与既有 ConnectionConfigFacts 签名机制语义一致
 
 import { createHash } from 'crypto';
 

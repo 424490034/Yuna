@@ -14,6 +14,7 @@ import {
   isIdeCapabilityToolName,
   isIdeToolName,
   type IdeCapabilityToolName,
+  type IdeLspManageFrame,
   type IdeToolCallFrame,
   type IdeToolMainToWorkerFrame,
   type IdeToolName,
@@ -22,6 +23,7 @@ import {
 } from '../protocol';
 
 import type { CapabilityToolHandler } from './capabilityToolTypes';
+import type { LspCapability } from './lspCapability';
 import type { DescribeBucket, WorkerSession } from './ideToolWorkerSession';
 
 /** 能力工具静态契约（描述 + 参数 schema） */
@@ -84,6 +86,8 @@ export interface WorkerFrameContext {
   getDescribeBucket: (model: string | undefined) => DescribeBucket;
   /** 释放会话 */
   disposeSession: (sessionKey: string) => void;
+  /** 内核 LSP 能力域（lsp-manage 帧分派与延迟诊断回推） */
+  getLspCapability: () => LspCapability;
 }
 
 /** 创建帧处理器 */
@@ -179,6 +183,58 @@ export function createFrameHandlers(context: WorkerFrameContext): {
     }
   };
 
+  /** 处理内核 LSP 管理操作：分派能力域并回 lsp-manage-result 帧 */
+  const handleLspManage = async (frame: IdeLspManageFrame): Promise<void> => {
+    try {
+      const result = await context.getLspCapability().handleManage(frame.manageOp, frame.cwd);
+      context.send({ type: 'lsp-manage-result', id: frame.id, ok: true, result });
+    } catch (error) {
+      context.send({
+        type: 'lsp-manage-result',
+        id: frame.id,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
+  /** 处理落盘后 LSP 直写同步：分派能力域并回 lsp-manage-result 帧（格式化重写/诊断或 null） */
+  const handleLspSync = async (frame: {
+    id: number;
+    cwd: string;
+    absPath: string;
+    content: string;
+    sessionKey: string;
+    kind: 'write' | 'edit';
+    flush: boolean;
+  }): Promise<void> => {
+    try {
+      // info flush=false 时仅直写同步（批量写延迟采集）；flush=true 内联诊断直回，超时转延迟通道
+      const result = await context
+        .getLspCapability()
+        .handleSyncWithDeferral(frame.cwd, frame.absPath, frame.content, frame.sessionKey, frame.kind, frame.flush);
+      context.send({ type: 'lsp-manage-result', id: frame.id, ok: true, result });
+    } catch (error) {
+      context.send({
+        type: 'lsp-manage-result',
+        id: frame.id,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
+  /** 处理格式化重写后的保存通知（didSave；失败回 ok 但带 saved:false，不让 rejection 逃逸） */
+  const handleLspSave = async (frame: { id: number; cwd: string; absPath: string }): Promise<void> => {
+    let saved = true;
+    try {
+      await context.getLspCapability().handleSave(frame.cwd, frame.absPath);
+    } catch {
+      saved = false;
+    }
+    context.send({ type: 'lsp-manage-result', id: frame.id, ok: true, result: { saved } });
+  };
+
   /** 帧分发（异步处理器 fire-and-forget，异常兜底回 PROTOCOL 帧） */
   const dispatch = (frame: IdeToolMainToWorkerFrame): void => {
     switch (frame.op) {
@@ -191,6 +247,15 @@ export function createFrameHandlers(context: WorkerFrameContext): {
         void handleDescribe(frame.id, frame.model, frame.tool).catch((error: unknown) => {
           sendError(frame.id, 'PROTOCOL', `describe 处理异常: ${String(error)}`, true);
         });
+        break;
+      case 'lsp-manage':
+        void handleLspManage(frame);
+        break;
+      case 'lsp-sync':
+        void handleLspSync(frame);
+        break;
+      case 'lsp-save':
+        void handleLspSave(frame);
         break;
       case 'dispose':
         context.disposeSession(frame.sessionKey);

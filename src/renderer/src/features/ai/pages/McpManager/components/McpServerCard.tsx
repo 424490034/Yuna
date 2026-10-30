@@ -1,6 +1,7 @@
 // info MCP Server 卡片组件
 import React, { useCallback, useState } from 'react';
 import { Card, Badge, Tag, Tooltip, Popconfirm, Button, Typography, Space, message } from 'antd';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import {
   EditOutlined,
   DeleteOutlined,
@@ -24,6 +25,7 @@ import type {
   McpServerConfig,
   McpServerRuntimeInfo,
 } from '../../../../../../../main/utils/aiRuntime/mcp/types';
+// info 混合态：信任校验仍走宿主旧路由（高级能力未切 yuna）
 import { useMcpTrustServer } from '../../../../../apis/aiRuntime/mcp';
 import { BuiltinBadge } from './BuiltinBadge';
 import { TrustConfirmModal } from './TrustConfirmModal';
@@ -158,8 +160,8 @@ const STATUS_BADGE_MAP: Record<string, 'success' | 'warning' | 'error' | 'defaul
 interface McpServerCardProps {
   server: McpServerConfig;
   runtime?: McpServerRuntimeInfo;
-  // info 当前正在连接的 serverId（控制按钮 loading 状态）
-  connectingServerId?: string | null;
+  // info 当前操作中的 serverId 集合（控制按钮 loading/禁用）
+  busyServerIds?: string[];
   onEdit: (server: McpServerConfig) => void;
   onDelete: (serverId: string) => void;
   onToggleConnect: (serverId: string, currentStatus: string) => void;
@@ -183,7 +185,7 @@ const TRANSPORT_ICONS: Record<string, React.ReactNode> = {
 export const McpServerCard: React.FC<McpServerCardProps> = ({
   server,
   runtime,
-  connectingServerId,
+  busyServerIds,
   onEdit,
   onDelete,
   onToggleConnect,
@@ -204,7 +206,9 @@ export const McpServerCard: React.FC<McpServerCardProps> = ({
   const status = runtime?.status ?? 'disconnected';
   const isConnected = status === 'connected';
   const isPendingTrust = status === 'pending-trust';
-  const isConnecting = status === 'connecting' || connectingServerId === server.id;
+  // info 当前 server 是否正在执行基础操作
+  const isBusy = busyServerIds?.includes(server.id) ?? false;
+  const isConnecting = status === 'connecting' || isBusy;
   const statusLabel = STATUS_LABELS[status] || status;
   const badgeStatus = STATUS_BADGE_MAP[status] || 'default';
 
@@ -315,6 +319,7 @@ export const McpServerCard: React.FC<McpServerCardProps> = ({
                       type="primary"
                       icon={<SafetyCertificateOutlined />}
                       onClick={handleOpenTrust}
+                      disabled={isBusy}
                     >
                       信任
                     </TrustButton>
@@ -339,7 +344,7 @@ export const McpServerCard: React.FC<McpServerCardProps> = ({
                     size="small"
                     icon={<EditOutlined />}
                     onClick={handleEdit}
-                    disabled={isBuiltin}
+                    disabled={isBuiltin || isBusy}
                   />
                 </Tooltip>
                 <Tooltip title={isBuiltin ? '内置 server 不可重启' : '重启'}>
@@ -347,23 +352,25 @@ export const McpServerCard: React.FC<McpServerCardProps> = ({
                     size="small"
                     icon={<ReloadOutlined />}
                     onClick={handleRestart}
-                    disabled={isBuiltin}
+                    loading={isBusy}
+                    disabled={isBuiltin || isBusy}
                   />
                 </Tooltip>
                 <Popconfirm
+                  getPopupContainer={getAiWindowContainer}
                   title="确认删除"
                   description={`确定要删除 ${server.name} 吗？`}
                   onConfirm={handleDelete}
                   okText="确认"
                   cancelText="取消"
-                  disabled={isBuiltin}
+                  disabled={isBuiltin || isBusy}
                 >
                   <Tooltip title={isBuiltin ? '内置 server 不可删除' : '删除'}>
                     <Button
                       size="small"
                       danger
                       icon={<DeleteOutlined />}
-                      disabled={isBuiltin}
+                      disabled={isBuiltin || isBusy}
                     />
                   </Tooltip>
                 </Popconfirm>

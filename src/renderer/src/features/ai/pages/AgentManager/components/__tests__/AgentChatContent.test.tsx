@@ -1,176 +1,131 @@
-/**
- * AgentChatContent TDD 测试
- * 覆盖: 聊天界面渲染、会话初始化、V2ChatContentChat 独立模式接入
- * 单会话模式：resolve 获取 sessionId + V2ChatContentChat 渲染消息区与输入栏
- */
+// info AgentChatContent 测试：yuna 面板装配、线程绑定态、加载/错误态、Agent 切换
 import React from 'react';
-import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
-// info mock 会话解析 fetch（resolve 成功返回确定性 sessionId）
-const mockResolveFetch = jest
-  .fn()
-  .mockResolvedValue({ data: { data: { sessionId: 'session-1' } } });
-
-// info mock ChatShell
-jest.mock('../../../../../../components/ai/shared/ChatShell/ChatShell', () => ({
-  ChatShell: ({ sidebar, center }: { sidebar: React.ReactNode; center: React.ReactNode }) => (
-    <div data-testid="chat-shell">
-      <div data-testid="sidebar">{sidebar}</div>
-      <div data-testid="center">{center}</div>
-    </div>
-  ),
-}));
-
-// info mock V2ChatContentChat（捕获 chatId / sendExtraBody props）
-jest.mock(
-  '../../../../../../components/ai/shared/V2ChatContent/V2ChatContentChat',
-  () => {
-    const MockV2ChatContentChat = (props: {
-      chatId?: string;
-      sendExtraBody?: Record<string, unknown>;
-    }) => (
-      <div data-testid="v2-chat-content-chat">
-        <span data-testid="chat-chat-id">{props.chatId}</span>
-        <span data-testid="chat-agent-id">
-          {String(
-            (
-              props.sendExtraBody?.agentSessionParams as
-                | { agentId?: string }
-                | undefined
-            )?.agentId ?? '',
-          )}
-        </span>
-        <span data-testid="chat-agent-type">
-          {String(
-            (
-              props.sendExtraBody?.agentSessionParams as
-                | { agentType?: string }
-                | undefined
-            )?.agentType ?? '',
-          )}
-        </span>
-      </div>
-    );
-    MockV2ChatContentChat.displayName = 'V2ChatContentChat';
-    return { V2ChatContentChat: MockV2ChatContentChat };
-  },
+// info mock yuna 面板入口（完整闭包含 import.meta.env，ts-jest 无法加载）
+jest.mock('../../../../../../../packages/ide/src/features/yuna/panelEntry', () =>
+  jest
+    .requireActual<{ createPanelEntryMock: () => Record<string, unknown> }>(
+      './helpers/agentChatPanelMock',
+    )
+    .createPanelEntryMock(),
 );
 
-// info mock AiSharedThemeProvider（透传 children）
-jest.mock(
-  '../../../../../../components/ai/shared/providers/AiSharedThemeProvider',
-  () => ({
-    AiSharedThemeProvider: ({ children }: { children: React.ReactNode }) => (
-      <div>{children}</div>
-    ),
-  }),
-);
+// info mock 页内 yuna 会话 hook，聚焦面板装配与状态渲染
+jest.mock('../../hooks/useAgentYunaChat', () => ({ useAgentYunaChat: jest.fn() }));
 
-// info mock XProviderWrapper（透传 children）
-jest.mock(
-  '../../../../../../components/ai/shared/providers/XProviderWrapper',
-  () => ({
-    XProviderWrapper: ({ children }: { children: React.ReactNode }) => (
-      <div>{children}</div>
-    ),
-  }),
-);
-
-// info mock useRequest（AgentSession API hooks 使用，resolve/prewarm 均返回 sessionId）
-jest.mock('../../../../../../hooks/useRequest', () => ({
-  useRequest: () => [
-    { data: null, loading: false, error: null },
-    mockResolveFetch,
-  ],
-}));
-
-// info mock styled-components — 支持 styled.div / styled(Component) 两种语法
-jest.mock('styled-components', () => {
-  const filterProps = (props: Record<string, unknown>) => {
-    const filtered: Record<string, unknown> = {};
-    for (const key of Object.keys(props)) {
-      if (!key.startsWith('$')) {
-        filtered[key] = props[key];
-      }
-    }
-    return filtered;
-  };
-
-  // info 创建 styled 组件工厂
-  const createStyledComponent = (tag: string) => {
-    const StyledComponent = (_strings: TemplateStringsArray, ..._interpolations: unknown[]) => {
-      const Component = (props: Record<string, unknown>) => {
-        return React.createElement(tag, filterProps(props));
-      };
-      Component.displayName = `Styled(${tag})`;
-      return Component;
-    };
-    return StyledComponent;
-  };
-
-  // info styled 函数（支持 styled(Component) 与 styled.div 两种调用方式）
-  const styled = (tag: string) => {
-    return createStyledComponent(tag);
-  };
-
-  // info 为常见 HTML 标签添加属性访问器（styled.div / styled.span / ...）
-  const htmlTags = ['div', 'span', 'h2', 'button', 'p', 'a', 'section', 'header', 'footer', 'nav', 'main', 'article', 'aside', 'ul', 'ol', 'li', 'table', 'tr', 'td', 'th', 'thead', 'tbody', 'form', 'input', 'textarea', 'select', 'option', 'label', 'img', 'svg', 'path', 'strong', 'em', 'pre', 'code', 'hr', 'br'];
-  htmlTags.forEach((tag) => {
-    (styled as unknown as Record<string, unknown>)[tag] = createStyledComponent(tag);
-  });
-
-  return { default: styled, __esModule: true };
-});
-
-// info 导入被测组件
+import { useAgentYunaChat } from '../../hooks/useAgentYunaChat';
+import type { YunaPanelChatSource, YunaPanelNativeRuntime } from '../../../../yunaPanel/types';
 import { AgentChatContent } from '../AgentChatContent';
 
-describe('AgentChatContent — 界面渲染', () => {
+// info 会话 hook 返回类型
+type AgentYunaChatResult = ReturnType<typeof useAgentYunaChat>;
+// info 被测 hook mock
+const mockedChat = jest.mocked(useAgentYunaChat);
+
+// info 构造空数据源
+function createSource(): YunaPanelChatSource {
+  return {
+    messages: [],
+    isStreaming: false,
+    sendMessage: jest.fn(),
+    stopGeneration: jest.fn(),
+    activeSessionId: 't1',
+  };
+}
+
+// info 构造原生运行态
+function createNative(messages: YunaPanelNativeRuntime['persistedMessages']): YunaPanelNativeRuntime {
+  return {
+    persistedMessages: messages,
+    messagesThreadId: 't1',
+    currentId: 't1',
+    awaitingReply: false,
+    lastTurnUsage: null,
+    thoughtSecondsByThread: {},
+    streamStartedAtRef: { current: null },
+    firstTokenAtRef: { current: null },
+    toolApprovalRequest: null,
+    respondToolApproval: jest.fn(),
+    onRetryFailedAssistant: jest.fn(),
+    composerMode: 'agent',
+  };
+}
+
+// info 构造 hook 返回值
+function createChatResult(overrides: Partial<AgentYunaChatResult> = {}): AgentYunaChatResult {
+  return {
+    source: createSource(),
+    native: createNative([]),
+    phase: 'ready',
+    retry: jest.fn(),
+    ...overrides,
+  };
+}
+
+describe('AgentChatContent — yuna 面板装配', () => {
   beforeEach(() => {
-    mockResolveFetch.mockClear();
-    mockResolveFetch.mockResolvedValue({
-      data: { data: { sessionId: 'session-1' } },
-    });
+    mockedChat.mockReset();
+    mockedChat.mockReturnValue(createChatResult());
   });
 
-  it('应渲染 ChatShell 与导航栏', async () => {
-    render(<AgentChatContent agentId="agent-1" agentName="测试Agent" />);
-    expect(screen.getByTestId('chat-shell')).toBeInTheDocument();
+  it('渲染 yuna 面板而非旧聊天组件，并展示 Agent 信息与绑定线程', async () => {
+    mockedChat.mockReturnValue(
+      createChatResult({
+        native: createNative([{ role: 'user', content: '历史问题' }]),
+      }),
+    );
+
+    const { container } = render(
+      <AgentChatContent agentId="agent-1" agentName="测试Agent" />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('agent-chat-panel')).toBeInTheDocument();
+    });
+    expect(container.querySelector('.yuna-scope')).not.toBeNull();
     expect(screen.getByText('测试Agent')).toBeInTheDocument();
+    expect(screen.queryByTestId('v2-chat-content-chat')).toBeNull();
+    expect(screen.getByTestId('agent-chat-panel')).toHaveAttribute('data-thread', 't1');
+    expect(screen.getByTestId('slot-messages')).toHaveTextContent('历史问题');
+    expect(mockedChat).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId: 'agent-1', agentType: 'claudeCode' }),
+    );
   });
 
-  it('会话就绪后渲染 V2ChatContentChat 并传入 chatId=sessionId', async () => {
+  it('线程绑定过程中展示加载态', () => {
+    mockedChat.mockReturnValue(createChatResult({ phase: 'loading' }));
+
     render(<AgentChatContent agentId="agent-1" agentName="测试Agent" />);
-    await waitFor(() => {
-      expect(screen.getByTestId('v2-chat-content-chat')).toBeInTheDocument();
-    });
-    expect(screen.getByTestId('chat-chat-id')).toHaveTextContent('session-1');
+
+    expect(screen.getByTestId('agent-session-loading')).toBeInTheDocument();
   });
 
-  it('sendExtraBody 透传 agentSessionParams（agentId/agentType 默认 claudeCode）', async () => {
+  it('线程绑定失败时展示错误态并可重试', () => {
+    const retry = jest.fn();
+    mockedChat.mockReturnValue(createChatResult({ phase: 'error', retry }));
+
     render(<AgentChatContent agentId="agent-1" agentName="测试Agent" />);
-    await waitFor(() => {
-      expect(screen.getByTestId('v2-chat-content-chat')).toBeInTheDocument();
-    });
-    expect(screen.getByTestId('chat-agent-id')).toHaveTextContent('agent-1');
-    expect(screen.getByTestId('chat-agent-type')).toHaveTextContent('claudeCode');
+    expect(screen.getByText('会话初始化失败，请重试')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('session-retry'));
+    expect(retry).toHaveBeenCalled();
   });
 
-  it('会话初始化失败时展示错误态与重试入口', async () => {
-    mockResolveFetch.mockRejectedValueOnce(new Error('resolve failed'));
-    render(<AgentChatContent agentId="agent-1" agentName="测试Agent" />);
-    await waitFor(() => {
-      expect(screen.getByText('会话初始化失败，请重试')).toBeInTheDocument();
-    });
+  it('切换 Agent 时以新 agentId 重新装配会话', async () => {
+    const { rerender } = render(
+      <AgentChatContent agentId="agent-1" agentName="Agent1" />,
+    );
+    await waitFor(() => expect(screen.getByTestId('agent-chat-panel')).toBeInTheDocument());
 
-    // info 点击重试后会话恢复
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '重 试' }));
-    });
+    rerender(<AgentChatContent agentId="agent-2" agentName="Agent2" />);
+
     await waitFor(() => {
-      expect(screen.getByTestId('v2-chat-content-chat')).toBeInTheDocument();
+      const lastCall = mockedChat.mock.calls.at(-1)?.[0];
+      expect(lastCall?.agentId).toBe('agent-2');
     });
+    expect(screen.getByText('Agent2')).toBeInTheDocument();
   });
 
   it('点击返回按钮触发 onBack 回调', async () => {
@@ -182,6 +137,10 @@ describe('AgentChatContent — 界面渲染', () => {
         onBack={onBack}
       />,
     );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('back-btn')).toBeInTheDocument();
+    });
     fireEvent.click(screen.getByTestId('back-btn'));
     expect(onBack).toHaveBeenCalled();
   });

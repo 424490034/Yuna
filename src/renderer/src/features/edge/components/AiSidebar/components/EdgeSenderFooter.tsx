@@ -1,3 +1,4 @@
+// info [P4 待删除] 当前无引用：Edge 侧栏已切换 yuna 面板，元素选择/截图入口保留至 P4 清理
 import { useCallback, useMemo, type JSX } from 'react';
 import { Button, message, Tooltip } from 'antd';
 import { SelectOutlined, CameraOutlined } from '@ant-design/icons';

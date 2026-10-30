@@ -20,6 +20,7 @@ import { createCapabilitySession } from './capabilitySession';
 import { createComputerCapabilityTool } from './computerCapabilityTool';
 import type { CapabilityToolHandler } from './capabilityToolTypes';
 import { createFrameHandlers } from './ideToolWorkerFrames';
+import { createLspCapability, type LspCapability, type YunaLspOverrides } from './lspCapability';
 import type { DescribeBucket, WorkerSession } from './ideToolWorkerSession';
 
 /** 会话 LRU 上限（主进程 dispose 显式清理，此为兜底防泄漏） */
@@ -37,12 +38,19 @@ export interface WorkerRuntime {
   dispatch: (frame: Parameters<ReturnType<typeof createFrameHandlers>['dispatch']>[0]) => void;
   /** 握手帧工具清单（常驻文件套件 + 能力工具） */
   readyTools: () => string[];
+  /** 内核 LSP 能力域（管理帧分派与延迟诊断回推） */
+  getLspCapability: () => LspCapability;
 }
 
 /** 创建 worker 运行时（帧写出由宿主注入，便于单测观测） */
 export function createWorkerRuntime(
   send: (frame: IdeToolWorkerToMainFrame) => void,
+  /** yuna lsp overrides 读取器（设置变更后返回新值；缺省为 omp 默认值） */
+  getLspOverrides: () => YunaLspOverrides | undefined = () => undefined,
 ): WorkerRuntime {
+  /** 内核 LSP 能力域（管理操作/共享开关/事件回推） */
+  const lspCapability = createLspCapability({ send, getOverrides: getLspOverrides });
+
   /** 会话表（Map 插入序即 LRU 序） */
   const sessions = new Map<string, WorkerSession>();
 
@@ -64,7 +72,8 @@ export function createWorkerRuntime(
         hasUI: false,
         getSessionFile: () => null,
         getSessionSpawns: () => null,
-        settings: Settings.isolated(),
+        // info 内核 LSP 描述面与执行会话同源：overrides 注入 lsp.* 键控制开关与行为
+        settings: Settings.isolated(lspCapability.getOmpOverrides()),
         // info 闭包捕获本桶模型：IDE resolveEditMode/classifyModel 据此分档，与真实 agent 的 per-session 语义一致
         getActiveModelString: () => model,
       },
@@ -117,7 +126,14 @@ export function createWorkerRuntime(
         hasUI: false,
         getSessionFile: () => null,
         getSessionSpawns: () => null,
-        settings: Settings.isolated(),
+        // info 内核 LSP：overrides 注入 lsp.* 设置键（enabled/lazy/formatOnWrite 等 8 项）
+        settings: Settings.isolated(lspCapability.getOmpOverrides()),
+        // info 内核 LSP 工具与 edit/write writethrough 的总开关（omp 工厂读取 session.enableLsp ?? true）
+        enableLsp: getLspOverrides()?.enabled ?? true,
+        // info 延迟诊断入队：omp writethrough 延迟通道 → lsp-event 帧回推主进程（携带会话键供线程路由）
+        queueDeferredDiagnostics: (entry) => {
+          lspCapability.emitDeferredDiagnostics({ sessionKey, entry });
+        },
         getActiveModelString: () => created.activeModel,
       },
       // info 能力会话与常驻会话共享同一份可变模型状态（会话中途切换模型后实时生效）
@@ -147,6 +163,10 @@ export function createWorkerRuntime(
   ): Promise<IdeToolVendorTool> => {
     const cached = entry.tools.get(toolName);
     if (cached) return cached;
+    // info 内核 LSP 工具渲染面依赖 omp theme 全局（无头 worker 未初始化会抛运行时异常）
+    if (toolName === 'lsp') {
+      await lspCapability.ensureOmpThemePublic();
+    }
     // info 隐藏工具（think 等）不在 BUILTIN_TOOLS 中，回退 HIDDEN_TOOLS
     const factory = BUILTIN_TOOLS[toolName] ?? HIDDEN_TOOLS[toolName];
     if (typeof factory !== 'function') {
@@ -191,10 +211,12 @@ export function createWorkerRuntime(
     getCapabilityTool,
     getDescribeBucket,
     disposeSession,
+    getLspCapability: () => lspCapability,
   });
 
   return {
     dispatch: frames.dispatch,
     readyTools: () => [...Object.keys(BUILTIN_TOOLS), ...CAPABILITY_TOOL_NAMES],
+    getLspCapability: () => lspCapability,
   };
 }

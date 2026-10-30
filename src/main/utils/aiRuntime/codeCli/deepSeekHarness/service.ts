@@ -108,7 +108,7 @@ async function resolveApiGatewayRuntimeLazy(): Promise<{
 } | null> {
   try {
     const { resolveApiGatewayRuntime } =
-      await import('../../runtimes/claudeCode/settingsBuilder');
+      await import('../../gateway/runtimeResolver');
     return await resolveApiGatewayRuntime();
   } catch {
     return null;

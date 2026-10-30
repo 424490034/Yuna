@@ -34,7 +34,7 @@ jest.mock('../../../../../../apis/aiRuntime/mcp', () => ({
 }));
 
 // info Mock Markdown 组件（react-markdown 为 ESM 模块，Jest 无法解析）
-jest.mock('../../../../../../components/ai/shared/Messages/Markdown/Markdown', () => ({
+jest.mock('../../../../../../components/ai/base/Markdown', () => ({
   Markdown: ({ content }: { content: string }) => (
     <div data-testid="mcp-markdown">
       {content.split('\n').map((line, i) => (

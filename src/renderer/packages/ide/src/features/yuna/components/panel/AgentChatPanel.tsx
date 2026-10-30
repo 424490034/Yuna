@@ -11,6 +11,7 @@ import {
 	type CSSProperties,
 	type ComponentProps,
 	type Dispatch,
+	type KeyboardEvent as ReactKeyboardEvent,
 	type ReactNode,
 	type RefObject,
 	type SetStateAction,
@@ -37,7 +38,12 @@ import { AgentChatAcpQueueBar } from './AgentChatAcpQueueBar';
 import { AgentChatUsageBar } from './AgentChatUsageBar';
 // info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
 import { AgentChatAcpBadge } from './AgentChatAcpBadge';
-import { ChatComposer } from './ChatComposer';
+import { ChatComposer, type ComposerAnchorSlot } from './ChatComposer';
+// info 面板内 Composer 浮层（+/@/斜杠/URL）：仅在嵌入宿主开启时挂载，IDE 仍由 AppShellOverlays 承载
+import { ComposerOverlaysMount, type ComposerOverlaysApi } from './ComposerOverlaysMount';
+import type { ComposerOverlaysCapability } from './ComposerOverlays';
+import type { AtComposerSlot } from '../../hooks/useComposerAtMention';
+import { ModelPickerPopover, type ModelPickerOptionsCapability } from './ModelPickerPopover';
 import { PlanQuestionDialog } from './PlanQuestionDialog';
 import { UserInputRequestDialog } from './UserInputRequestDialog';
 import { SkillScopeDialog } from './SkillScopeDialog';
@@ -95,6 +101,7 @@ import { type AgentPendingPatch, type TurnTokenUsage } from '../../types/ipcType
 import { extractTodosFromLiveBlocks } from '../../utils/liveAgentBlocks';
 import { shouldShowBottomTodoPanel } from '../../utils/bottomTodoVisibility';
 import { debugLog } from '../../utils/debugLog';
+import { isDevEnv } from './devEnv';
 import { IconArrowDown, IconChevron, IconDoc, IconRefresh } from '../common/icons';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
 import { isAsideChatMessage, type ChatMessage } from '../../types/threadTypes';
@@ -115,11 +122,27 @@ import {
 
 type SharedComposerProps = Omit<
 	ComponentProps<typeof ChatComposer>,
-	'slot' | 'variant' | 'segments' | 'setSegments' | 'canSend' | 'extraClass' | 'showGitBranchRow'
+	| 'slot'
+	| 'variant'
+	| 'segments'
+	| 'setSegments'
+	| 'canSend'
+	| 'extraClass'
+	| 'showGitBranchRow'
+	| 'senderPrefix'
+	| 'footer'
 >;
 
 export type AgentChatPanelProps = {
 	layout?: 'agent-center' | 'editor-rail';
+	/** 面板头部扩展（宿主定制，不传时不渲染） */
+	headerExtra?: ReactNode;
+	/** 输入框前缀（宿主定制，如终端模式选择器） */
+	senderPrefix?: ReactNode;
+	/** 消息区上方条（宿主定制，不传时不渲染） */
+	aboveMessages?: ReactNode;
+	/** 输入区下方 footer（宿主定制，不传时不渲染） */
+	footer?: ReactNode;
 	t: TFunction;
 	hasConversation: boolean;
 	/** 持久化的历史消息；live 助手气泡由面板内部通过 streamingStore 订阅合成，不从这里传入 */
@@ -156,6 +179,8 @@ export type AgentChatPanelProps = {
 	setComposerSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
 	canSendComposer: boolean;
 	canSendInlineResend: boolean;
+	/** 面板内 Composer 浮层能力；不传时沿用 IDE 既有全局浮层（AppShellOverlays） */
+	composerOverlays?: ComposerOverlaysCapability;
 	sharedComposerProps: SharedComposerProps;
 	onStartInlineResend: (userMessageIndex: number, content: string, parts?: UserMessagePart[]) => void;
 	/** 重试失败轮：定位失败 assistant 消息前最近的用户消息并原样重发 */
@@ -197,6 +222,10 @@ export type AgentChatPanelProps = {
 	planFilePath: string | null;
 	defaultModel: string;
 	modelPickerItems: ComponentProps<typeof PlanReviewPanel>['modelItems'];
+	/** 选择模型：仅四入口宿主传入时面板接管模型浮层（IDE 自带全局浮层，不传则行为不变） */
+	onModelChange?: (modelId: string) => void;
+	/** 模型编辑能力：宿主传入时浮层每行展示「编辑」并展开选项面板 */
+	modelOptions?: ModelPickerOptionsCapability;
 	planReviewIsBuilt: boolean;
 	onPlanBuild: (modelId: string) => void;
 	onPlanReviewClose: () => void;
@@ -348,6 +377,10 @@ type ChatRenderRow = TurnFocusRow & {
 
 export const AgentChatPanel = memo(function AgentChatPanel({
 	layout = 'agent-center',
+	headerExtra,
+	senderPrefix,
+	aboveMessages,
+	footer,
 	t,
 	hasConversation,
 	persistedMessages,
@@ -378,6 +411,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	setComposerSegments,
 	canSendComposer,
 	canSendInlineResend,
+	composerOverlays,
 	sharedComposerProps,
 	onStartInlineResend,
 	onRetryFailedAssistant,
@@ -409,6 +443,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	planFilePath,
 	defaultModel,
 	modelPickerItems,
+	onModelChange,
+	modelOptions,
 	planReviewIsBuilt,
 	onPlanBuild,
 	onPlanReviewClose,
@@ -700,7 +736,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		subAgentAssistantMessageTimes,
 		subAgentCompactionIndices,
 	]);
-	if (import.meta.env.DEV) {
+	if (isDevEnv) {
 		debugLog(`[perf] AgentChatPanel render: thread=${messagesThreadId}, messages=${displayMessages.length}, hasConv=${hasConversation}`);
 	}
 	const { shell: appShell } = useAppShellChromeCore();
@@ -749,6 +785,58 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const [reviewBarExpanded, setReviewBarExpanded] = useState(true);
 	// 撤销失败提示归属的轮 id（提示条只显示在对应折叠条上）
 	const [turnNoticeSourceId, setTurnNoticeSourceId] = useState<string | null>(null);
+	// info 面板内模型浮层：仅宿主传入 onModelChange 时接管（IDE 有全局浮层，不传保持原逻辑）
+	const modelPickerEnabled = typeof onModelChange === 'function';
+	// info 当前模型胶囊所在输入槽位（hero/bottom/inline）
+	const [modelPickerAnchorSlot, setModelPickerAnchorSlot] = useState<ComposerAnchorSlot>('bottom');
+	/** 记录模型胶囊槽位：面板接管浮层时需要定位对应锚点 */
+	const handleModelPickerAnchorSlot = useCallback((slot: ComposerAnchorSlot) => {
+		setModelPickerAnchorSlot(slot);
+	}, []);
+	/** 关闭面板内模型浮层：复用输入区共享的受控状态 */
+	const handleModelPickerClose = useCallback(() => {
+		sharedComposerProps.setModelPickerOpen(false);
+	}, [sharedComposerProps]);
+	/** 选择模型：回写宿主后立即关闭浮层；保存中忽略重复选择 */
+	const handleModelPickerSelect = useCallback(
+		(modelId: string) => {
+			if (sharedComposerProps.modelSaving === true) {
+				return;
+			}
+			onModelChange?.(modelId);
+			sharedComposerProps.setModelPickerOpen(false);
+		},
+		[onModelChange, sharedComposerProps]
+	);
+	// info 接管浮层时覆盖 ChatComposer 的槽位记录器；未接管时沿用宿主注入
+	const modelPickerComposerProps = modelPickerEnabled
+		? { setModelPickerAnchorSlot: handleModelPickerAnchorSlot }
+		: null;
+	// info 面板内浮层开关：宿主显式能力优先，其次读 sharedComposerProps（嵌入侧经此通道开启）
+	const composerOverlaysEnabled =
+		composerOverlays?.enabled ?? sharedComposerProps.composerOverlaysEnabled === true;
+	// info + 菜单锚点槽位：面板接管时由 ChatComposer 上报
+	const [plusMenuAnchorSlot, setPlusMenuAnchorSlot] = useState<ComposerAnchorSlot>('bottom');
+	// info 浮层控制器桥：ChatComposer 的同步/键盘回调经此读取最新状态机
+	const composerOverlaysApiRef = useRef<ComposerOverlaysApi | null>(null);
+	// info 接管浮层时覆盖输入区同步与键盘处理；未接管时不改变 IDE 既有装配
+	const composerOverlaysComposerProps = useMemo(
+		() =>
+			composerOverlaysEnabled
+				? {
+						setPlusMenuAnchorSlot,
+						syncComposerOverlays: (root: HTMLElement, slot: AtComposerSlot) =>
+							composerOverlaysApiRef.current?.syncComposerOverlays(root, slot),
+						slashCommandKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) =>
+							composerOverlaysApiRef.current?.slashCommandKeyDown(event) ?? false,
+						atMentionKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) =>
+							composerOverlaysApiRef.current?.atMentionKeyDown(event) ?? false,
+						urlCompletionKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) =>
+							composerOverlaysApiRef.current?.urlCompletionKeyDown(event) ?? false,
+					}
+				: null,
+		[composerOverlaysEnabled]
+	);
 
 	/** 切换折叠条展开态 */
 	const toggleTurnBarExpanded = useCallback((turnId: string) => {
@@ -1766,6 +1854,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					<div ref={inlineResendRootRef} className="ref-msg-slot ref-msg-slot--composer">
 						<ChatComposer
 							{...sharedComposerProps}
+							{...composerOverlaysComposerProps}
+							{...modelPickerComposerProps}
 							slot="inline"
 							segments={inlineResendSegments}
 							setSegments={setInlineResendSegments}
@@ -1888,6 +1978,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						) : (
 							<ChatMarkdown
 								content={m.content}
+								thinking={m.thinking}
 								agentUi={
 									composerMode === 'plan' ||
 									composerMode === 'agent' ||
@@ -2017,6 +2108,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					<div className="ref-msg-assistant-body">
 						<ChatMarkdown
 							content={m.content}
+							thinking={m.thinking}
 							agentUi
 							planUi={composerMode === 'plan'}
 							workspaceRoot={workspace}
@@ -2124,7 +2216,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	};
 
 	const buildFlatMessageRows = (): ChatRenderRow[] => {
-		const t0 = import.meta.env.DEV ? performance.now() : 0;
+		const t0 = isDevEnv ? performance.now() : 0;
 		const rows: ChatRenderRow[] = [];
 		let turnOwnerUserIndex: number | null = null;
 		for (let i = messageStartIndex - 1; i >= 0; i--) {
@@ -2171,7 +2263,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				rows.push(buildSubAgentTaskCardsRow(turnOwnerUserIndex, subAgentTaskCardsByAnchor.latest, 'latest'));
 			}
 		}
-		if (import.meta.env.DEV) {
+		if (isDevEnv) {
 			const elapsed = performance.now() - t0;
 			if (elapsed > 12) {
 				debugLog(
@@ -2546,10 +2638,11 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		}
 
 		if (currentTurnNodes.length > 0) {
+			// info 收尾轮次容器：显式标记最后一个轮次容器，避免 track 尾部兄弟节点导致 :last-child 失效
 			containers.push(
 				<div
 					key={`turn-${currentTurnOwner}-${containers.length}`}
-					className="ref-turn-container"
+					className="ref-turn-container ref-turn-container--last"
 					data-turn-owner={currentTurnOwner ?? undefined}
 				>
 					{currentTurnNodes}
@@ -2652,16 +2745,50 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			messagesEl
 		);
 
+	/** 面板头部扩展：宿主未传时不产生任何节点 */
+	const headerExtraSlot = headerExtra != null ? (
+		<div className="ref-chat-header-extra">{headerExtra}</div>
+	) : null;
+	/** 消息区上方条：宿主未传时不产生任何节点 */
+	const aboveMessagesSlot = aboveMessages != null ? (
+		<div className="ref-chat-above-messages">{aboveMessages}</div>
+	) : null;
+
+	// info 面板内模型浮层：锚点按当前胶囊槽位选择，浮层挂载到 .yuna-scope
+	const modelPickerOverlay = modelPickerEnabled ? (
+		<ModelPickerPopover
+			open={sharedComposerProps.modelPickerOpen}
+			anchorRef={
+				modelPickerAnchorSlot === 'hero'
+					? sharedComposerProps.modelPillHeroRef
+					: modelPickerAnchorSlot === 'inline'
+						? sharedComposerProps.modelPillInlineRef
+						: sharedComposerProps.modelPillBottomRef
+			}
+			items={modelPickerItems}
+			selectedId={defaultModel}
+			emptyHint={t('app.noModelSelected')}
+			saving={sharedComposerProps.modelSaving === true}
+			onSelectModel={handleModelPickerSelect}
+			onClose={handleModelPickerClose}
+			modelOptions={modelOptions}
+		/>
+	) : null;
+
 	const editorRailHeroComposer =
 		isEditorRail && !hasConversation ? (
 			<ChatComposer
 				{...sharedComposerProps}
+				{...composerOverlaysComposerProps}
+				{...modelPickerComposerProps}
 				slot="hero"
 				variant="editor-hero"
 				segments={composerSegments}
 				setSegments={setComposerSegments}
 				canSend={canSendComposer}
 				showGitBranchRow={false}
+				senderPrefix={senderPrefix}
+				footer={footer}
 			/>
 		) : null;
 
@@ -2680,6 +2807,28 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 
 	const sharedOverlays = (
 		<>
+			{/* info 面板内 Composer 浮层：仅在宿主开启能力时装配（IDE 由 AppShellOverlays 承载） */}
+			{composerOverlaysEnabled ? (
+				<ComposerOverlaysMount
+					apiRef={composerOverlaysApiRef}
+					slot={plusMenuAnchorSlot}
+					plusMenuOpen={sharedComposerProps.plusMenuOpen}
+					setPlusMenuOpen={sharedComposerProps.setPlusMenuOpen}
+					composerMode={composerMode}
+					onSelectMode={composerOverlays?.onSelectMode}
+					disabledModes={composerOverlays?.disabledModes}
+					knowledgeBases={composerOverlays?.knowledgeBases}
+					setComposerSegments={setComposerSegments}
+					setInlineResendSegments={setInlineResendSegments}
+					composerRichHeroRef={sharedComposerProps.composerRichHeroRef}
+					composerRichBottomRef={sharedComposerProps.composerRichBottomRef}
+					composerRichInlineRef={sharedComposerProps.composerRichInlineRef}
+					plusAnchorHeroRef={sharedComposerProps.plusAnchorHeroRef}
+					plusAnchorBottomRef={sharedComposerProps.plusAnchorBottomRef}
+					plusAnchorInlineRef={sharedComposerProps.plusAnchorInlineRef}
+					onOpenFile={onOpenWorkspaceFile}
+				/>
+			) : null}
 			{/* 提问卡独立渲染：用户输入卡/计划提问卡不再与审批卡互斥，防审批在场时提问弹框被永久压制 */}
 			{hasConversation && planQuestion && (composerMode === 'plan' || composerMode === 'team') ? (
 				<PlanQuestionDialog
@@ -2781,6 +2930,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					onTodoToggle={onPlanTodoToggle}
 				/>
 			) : null}
+			{modelPickerOverlay}
 		</>
 	);
 
@@ -2877,11 +3027,15 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			{hasConversation || !isEditorRail ? (
 				<ChatComposer
 					{...sharedComposerProps}
+					{...composerOverlaysComposerProps}
+					{...modelPickerComposerProps}
 					slot="bottom"
 					segments={composerSegments}
 					setSegments={setComposerSegments}
 					canSend={canSendComposer}
 					showGitBranchRow={!isEditorRail}
+					senderPrefix={senderPrefix}
+					footer={footer}
 				/>
 			) : null}
 		</div>
@@ -2899,16 +3053,19 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					onDrop={onChatPanelDrop}
 				>
 					<div className="ref-editor-chat-body">
+						{headerExtraSlot}
 						{!hasConversation ? (
 							<>
 								{/* info 空状态贴底布局：上下文条居顶充当欢迎位，弹簧居中吸走剩余空间，hero 输入栏沉底（与主流 AI 聊天面板与有会话态一致） */}
 								{editorContextStrip}
+								{aboveMessagesSlot}
 								<div className="ref-editor-rail-message-spring" aria-hidden />
 								{editorRailHeroComposer}
 							</>
 						) : (
 							<>
 								{editorContextStrip}
+								{aboveMessagesSlot}
 								{messagesWithTimeline}
 							</>
 						)}
@@ -2930,6 +3087,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				onDropCapture={onChatPanelDropCapture}
 				onDrop={onChatPanelDrop}
 			>
+				{headerExtraSlot}
+				{aboveMessagesSlot}
 				{messagesWithTimeline}
 				{!hasConversation ? <div className="ref-hero-spacer" /> : null}
 				{sharedOverlays}

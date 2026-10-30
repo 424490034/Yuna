@@ -29,6 +29,8 @@ import {
   readInheritedWorkspaceSeed,
   findWindowRootByPath,
   findWindowRootContainingFile,
+  hasOtherWindowHoldingIdentity,
+  markPlatformWindow,
   resolveWorkspaceOpenTarget,
   resolveFileOpenTarget,
   recordRecentPath,
@@ -330,7 +332,25 @@ describe('目录挂载窗口身份不跟随全局升级', () => {
     });
     registerWindowRoot('win-editor-shared', 'D:/work/shared');
     expect(readIdeIdentityForWindow('win-editor-shared')).toBe('folder:d:/work/shared');
-    // info 有窗口身份但未登记：不回落全局升级身份（返回空）
+    // info 有窗口数据的未登记，跟随全局快照数据，返回空
     expect(readIdeIdentityForWindow('win-unknown')).toBeNull();
+  });
+});
+
+describe('平台窗口不作为工作区业主', () => {
+  it('路径/文件/身份业主查询排除平台窗口，但身份解析保留', () => {
+    registerWindowRoot('win-platform', 'D:/work/proj-a');
+    markPlatformWindow('win-platform');
+
+    // info 平台窗口不参与打开/聚焦判定
+    expect(findWindowRootByPath('D:/work/proj-a')).toBeNull();
+    expect(findWindowRootContainingFile('D:/work/proj-a/src/a.ts')).toBeNull();
+    expect(hasOtherWindowHoldingIdentity('folder:d:/work/proj-a', 'win-other')).toBe(false);
+    // info 身份解析仍可用（threads/workspace RPC 依赖）
+    expect(readIdeIdentityForWindow('win-platform')).toBe('folder:d:/work/proj-a');
+
+    // info 普通窗口仍可被业主查询命中
+    registerWindowRoot('win-editor', 'D:/work/proj-a');
+    expect(findWindowRootByPath('D:/work/proj-a')).toBe('win-editor');
   });
 });

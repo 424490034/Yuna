@@ -4,6 +4,7 @@ import { useAIKnowledgeChunkList } from '../../../../../apis/ai/knowledge';
 import { FontSize } from '../../../../../styles/FontSize';
 import { Color } from '../../../../../styles/Color';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 
 type FilePreviewProps = {
   /** 知识项 ID */
@@ -59,12 +60,13 @@ export const FilePreview = ({
 
   return (
     <Modal
+      getContainer={() => getAiWindowContainer()}
       title={`预览: ${itemName}`}
       open={open}
       onCancel={onClose}
       footer={null}
       width={800}
-      destroyOnClose
+      destroyOnHidden
       zIndex={16000}
     >
       <ContentWrapper>

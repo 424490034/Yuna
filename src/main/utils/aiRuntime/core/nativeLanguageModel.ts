@@ -498,8 +498,7 @@ export function resolveFetchFn(
   });
 
   // info 运行时根据 trace 偏好决定是否走 trace 路径
-  // info 偏好可在运行时通过用户切换 TraceSettings 开关变化
-  // info 这里每次请求都检查，确保偏好关闭时零开销
+  // info 偏好由全局配置持久化，这里每次请求都检查，确保偏好关闭时零开销
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     return isTracePreferenceEnabled()
       ? tracedFetch(input, init)

@@ -7,6 +7,7 @@ import { EyeInvisibleOutlined, EyeOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import type { BinaryInstallSettings } from '../../../../../../../shared/types/binary';
 import { BINARY_INSTALL_PREFERENCE_KEY } from '../../../../../../../shared/data/presets/binaryTools';
 import {
@@ -15,7 +16,7 @@ import {
   PIP_INDEX_PRESETS,
   isValidInstallUrl,
 } from '../constants/binaryInstallPresets';
-import { usePreference } from '../../../../../components/ai/shared/Messages/Inputbar/composer/adapter/usePreference';
+import { usePreference } from '../../../../../hooks/usePreference';
 
 // info 对话框接口
 export interface InstallSettingsDialogProps {
@@ -142,7 +143,8 @@ export function InstallSettingsDialog({
       open={open}
       onCancel={onClose}
       title="下载源设置"
-      maskClosable={false}
+      mask={{ closable: false }}
+      getContainer={() => getAiWindowContainer()}
       footer={[
         <Button key="cancel" onClick={onClose}>
           取消
@@ -260,7 +262,7 @@ export function InstallSettingsDialog({
         </SwitchRow>
       </FormSection>
 
-      {urlError && <Alert type="error" showIcon message={urlError} />}
+      {urlError && <Alert type="error" showIcon title={urlError} />}
     </Modal>
   );
 }

@@ -1,5 +1,5 @@
 import type { LogicFuncProps } from '../../../router';
-import { getDesktopAiAgent } from '../../../../aiRuntime/agents/DesktopAiAgent';
+import { prepareRuntime } from '../../../../aiRuntime/core/prepareRuntime';
 import type { OpenClawSkill } from '../../../../aiRuntime/core/types';
 import { aiLogger } from '../../../../logger';
 
@@ -14,8 +14,9 @@ type DesktopSkillsProps = LogicFuncProps<DesktopSkillsResponse, Record<string, n
 // info 查询桌面场景可用 Skills
 export default async function (_requestData: DesktopSkillsProps) {
   try {
-    const agent = getDesktopAiAgent();
-    const skills = await agent.getAvailableSkills();
+    // info 直接复用运行时准备能力加载全部已启用 Skills（等价于 Agent 默认技能来源）
+    const { allSkills } = await prepareRuntime();
+    const skills = allSkills;
 
     aiLogger.info(`[desktop/AI/skills] 查询 Skills: count=${skills.length}`);
 

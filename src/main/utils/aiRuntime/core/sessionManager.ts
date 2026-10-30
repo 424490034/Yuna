@@ -43,8 +43,7 @@ export class SessionManager {
     this.backend = backend ?? null;
     this.featureType = featureType ?? 'unknown';
 
-    // info 崩溃恢复（reconcileStalePendingMessages）已统一由 main.ts boot 序列
-    // info 通过 StreamManager.reconcileStalePendingMessages(getSqliteBackend()) 调用
+    // info 崩溃恢复已统一由 main.ts boot 序列直接调用 SqliteBackend 完成
     // info TD1: 移除构造函数中的重复 reconcile，避免每个 FeatureAgent 创建时重复执行
   }
 
@@ -645,7 +644,7 @@ export class SessionManager {
   }
 
   // info TD1: reconcileStalePendingMessages 已移除（dead code）
-  // info 崩溃恢复统一由 main.ts 在 boot 序列中调用 StreamManager.reconcileStalePendingMessages(getSqliteBackend())
+  // info 崩溃恢复统一由 main.ts 在 boot 序列中直接调用 SqliteBackend 完成
   // info SessionManager 不再承担 reconcile 职责，避免每个 FeatureAgent 创建时重复执行
 
   // info 获取持久化后端

@@ -258,11 +258,11 @@ export const CommonFilesWindowPage = ({
         alt={previewItem?.name ?? '图片预览'}
         style={{ display: 'none' }}
         preview={{
-          visible: !!previewItem,
+          open: !!previewItem,
           src: previewItem?.previewPath
             ? commonFilePathToUrl(previewItem.previewPath)
             : '',
-          onVisibleChange: (visible) => {
+          onOpenChange: (visible) => {
             if (!visible) setPreviewItem(null);
           },
         }}

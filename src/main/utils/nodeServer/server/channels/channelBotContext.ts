@@ -2,7 +2,6 @@
 // info 纯逻辑集中在 botRuntimeCore，本文件只负责跨模块 IO 装配（SQLite 配置查询 / Agent 配置加载）
 import type { ChannelConfig } from './types';
 import {
-  createEmptyBotRuntimeProfile,
   resolveBotRuntimeProfile,
   type BotRuntimeProfile,
 } from '../../../aiRuntime/ide/chat/botRuntimeCore';
@@ -101,34 +100,3 @@ export async function resolveChannelBotProfile(args: {
   }
   return { config, profile };
 }
-
-/**
- * 解析面板绑定的模型目录条目为运行时配置。
- * 未绑定或解析失败时返回 undefined，调用方据此走全局默认模型。
- */
-export async function resolveChannelModelRuntimeConfig(modelId: string) {
-  if (!modelId) {
-    return undefined;
-  }
-  try {
-    const { resolveIdeModelRuntimeConfig } = await import(
-      '../../../aiRuntime/ide/chat/ideChatService'
-    );
-    const resolution = resolveIdeModelRuntimeConfig(modelId);
-    if (!resolution.ok) {
-      aiLogger.warn(
-        `[channelBotContext] 解析绑定模型失败，回落全局默认: ${modelId} (${resolution.error})`,
-      );
-      return undefined;
-    }
-    return resolution.config;
-  } catch (err) {
-    aiLogger.warn(
-      `[channelBotContext] 解析绑定模型异常，回落全局默认: ${String(err)}`,
-    );
-    return undefined;
-  }
-}
-
-/** 无 bot_meta 且未绑定 Agent 的空档案（调用方兜底用） */
-export { createEmptyBotRuntimeProfile };

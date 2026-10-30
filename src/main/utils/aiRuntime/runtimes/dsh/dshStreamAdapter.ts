@@ -23,7 +23,7 @@ import type { UIMessageChunk } from 'ai';
 
 import { AGENT_RUNTIME_CAPABILITIES } from '../../../../../shared/ai/agentRuntimeCapabilities';
 import { parseFunctionCallToolName } from '../../../../../shared/ai/tools/mcpToolName';
-import type { CompactionAnchorData } from '../claudeCode/types';
+import type { CompactionAnchorData } from '../shared/types';
 
 // info dsh transport 标签（渲染层 tool-part 路由消费）
 export const DSH_TRANSPORT = AGENT_RUNTIME_CAPABILITIES.dsh.transport;

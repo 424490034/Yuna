@@ -1,7 +1,7 @@
 // info edgeViewInspector：跨 frame 元素检查编排（browserViewInspector 职责，零旧代码）
 // info 定位：监听 CDP 会话的执行上下文事件，探测 preload token 建立「frame ↔ 检查器」的双向绑定；
 // info 自动发现 iframe（OOPIF）子树目标并为其附加专属会话；对外提供元素定位/提取解析器，
-// info 供 elementContext 跨 frame 调度与拾取复用。单 frame 的 DOM/CSS 检查下沉到 edgeViewFrameInspector。
+// info 供跨 frame 元素调度与拾取复用。单 frame 的 DOM/CSS 检查下沉到 edgeViewFrameInspector。
 
 import {
   EdgeIElementData,
@@ -29,7 +29,7 @@ export interface EdgeResolvedElement {
   extract(): Promise<EdgeIElementData>;
 }
 
-// info 元素定位解析器（elementContext 依赖的查询入口）
+// info 元素定位解析器（跨 frame 元素查询入口）
 export interface EdgeElementResolverLike {
   // info 在视图内按选择器定位元素（优先主 frame，遍历各 frame 直至命中）
   resolveElement(viewId: string, selector: string): Promise<EdgeResolvedElement | undefined>;

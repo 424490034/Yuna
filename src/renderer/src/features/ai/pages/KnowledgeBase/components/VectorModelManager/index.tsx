@@ -29,6 +29,7 @@ import {
 import { Color } from '../../../../../../styles/Color';
 import { FontSize } from '../../../../../../styles/FontSize';
 import { Drawer } from '../../../../../../components/Drawer';
+import { getAiWindowContainer } from '../../../../../../utils/windowContainer';
 
 const { Text } = Typography;
 
@@ -228,10 +229,10 @@ export const VectorModelManager: React.FC<VectorModelManagerProps> = ({
       <Drawer
         title="在线向量模型管理"
         placement="right"
-        width={520}
+        size={520}
         open={open}
         onClose={onClose}
-        destroyOnClose
+        destroyOnHidden
         zIndex={16000}
         extra={
           <Space>
@@ -320,6 +321,7 @@ export const VectorModelManager: React.FC<VectorModelManagerProps> = ({
                         title="编辑"
                       />
                       <Popconfirm
+                        getPopupContainer={getAiWindowContainer}
                         title="确定删除该向量模型配置？"
                         description="删除后无法恢复，已引用该模型的知识库将无法使用向量搜索"
                         onConfirm={() => handleDelete(model.id)}

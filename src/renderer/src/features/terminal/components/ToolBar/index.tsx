@@ -10,7 +10,7 @@ import { Icon, SnapScreen } from '../../../../components/General';
 import styled, { CSSProperties } from 'styled-components';
 import { TerminalTabCard } from './TerminalTabCard';
 import { TerminalActions } from './TerminalActions';
-import { AiFloatingButton } from '../../../../components/ai/shared';
+import { AiFloatingButton } from '../../../../components/ai/base/AiFloatingButton';
 
 export type TerminalTabItem = {
   key: string;

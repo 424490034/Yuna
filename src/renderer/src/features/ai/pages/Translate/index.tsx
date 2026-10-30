@@ -15,7 +15,7 @@ import { TranslateLanguageBar } from './components/TranslateLanguageBar';
 import { TranslateInputPane } from './components/TranslateInputPane';
 import { TranslateOutputPane } from './components/TranslateOutputPane';
 import { TranslateHistory } from './components/TranslateHistory';
-import { useSmoothStream } from '../../../../components/ai/shared/virtualList/useSmoothStream';
+import { useSmoothStream } from '../../../../hooks/useSmoothStream';
 import { createInputScrollHandler, createOutputScrollHandler } from './utils/scrollSync';
 import type { TranslateHistoryItem } from './hooks/useTranslateHistory';
 import {

@@ -1,16 +1,14 @@
 // info Skills 市场浏览子页面
 // info 三源并发搜索(claude-plugins/skills.sh/clawhub),按 source 路由安装
-import React, { useState, useCallback, useEffect, useRef } from 'react';
-import { Empty, message } from 'antd';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { Empty } from 'antd';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { SkillSearchBar } from './SkillSearchBar';
 import { SkillCard } from './SkillCard';
 import { SkillDetailModal } from './SkillDetailModal';
-import { useSkillInstall } from '../../../../openclaw/apis/skill';
-import { useSkillManagerInstall } from '../../../../../apis/aiRuntime/skillManager';
-import { useInstalledSkills } from '../hooks/useInstalledSkills';
+import { getMarketSkillKey } from '../utils/marketSkill';
 import type {
   MarketSkill,
   SkillItem,
@@ -66,6 +64,12 @@ interface SkillMarketViewProps {
   error: string | null;
   // info 触发搜索
   onSearch: () => void;
+  // info 已安装技能 slug 集合
+  installedSlugs: string[];
+  // info 当前安装中的条目标识
+  installingKey: string | null;
+  // info 安装市场技能
+  onInstall: (skill: MarketSkill) => Promise<void>;
 }
 
 // info Skills 市场浏览子页面组件
@@ -76,24 +80,18 @@ export const SkillMarketView: React.FC<SkillMarketViewProps> = ({
   loading,
   error,
   onSearch,
+  installedSlugs,
+  installingKey,
+  onInstall,
 }) => {
   // info 选中的 Skill（用于详情弹窗）
   const [detailSkill, setDetailSkill] = useState<MarketSkill | null>(null);
 
-  // info 安装 API(clawhub 走 ClawHub CLI;其他源走 SkillService)
-  const [, installFetch] = useSkillInstall();
-  const [, installMulti] = useSkillManagerInstall();
-
-  // info 已安装列表（用于判断是否已安装）
-  const installedHook = useInstalledSkills();
-  const installedSlugs = new Set(
-    [...installedHook.bundledSkills, ...installedHook.customSkills].map(
-      (s) => s.slug,
-    ),
+  // info 已安装集合（判断市场卡片安装态）
+  const installedSet = useMemo(
+    () => new Set(installedSlugs),
+    [installedSlugs],
   );
-
-  // info 安装中状态
-  const [installingSet, setInstallingSet] = useState<Set<string>>(new Set());
 
   // info onSearch 用 ref 包裹，避免其引用变化导致 useEffect 额外触发搜索
   // info doSearch 内部已有 300ms 防抖，useEffect 只应在 searchKeyword 变化时触发
@@ -117,49 +115,16 @@ export const SkillMarketView: React.FC<SkillMarketViewProps> = ({
     setDetailSkill(null);
   }, []);
 
-  // info 点击安装(按 source 路由:clawhub 走 ClawHub CLI;claude-plugins/skills.sh 走 SkillService git clone)
+  // info 点击安装（统一走市场 Hook 的 yuna 通道）
   const handleInstall = useCallback(
     async (skill: MarketSkill) => {
-      setInstallingSet((prev) => {
-        const next = new Set(prev);
-        next.add(skill.slug);
-        return next;
-      });
-
       try {
-        if (skill.source === 'clawhub') {
-          // info clawhub 源:走 ClawHub CLI install slug
-          await installFetch({ data: { slug: skill.installIdentifier } });
-        } else {
-          // info claude-plugins / skills.sh 源:走 SkillService.install git clone
-          const result = await installMulti({
-            data: { source: skill.source, identifier: skill.installIdentifier },
-          });
-          // info handler 返回 { data: { success, error?, skill? } }
-          const resp =
-            (result.data as { data?: { success?: boolean; error?: string } })
-              ?.data || {};
-          if (!resp.success) {
-            throw new Error(resp.error || '安装失败');
-          }
-        }
-        message.success(`${skill.name} 安装成功`);
-        // info 刷新已安装列表
-        installedHook.refresh();
-      } catch (err) {
-        message.error(
-          `安装失败: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        await onInstall(skill);
       } finally {
-        setInstallingSet((prev) => {
-          const next = new Set(prev);
-          next.delete(skill.slug);
-          return next;
-        });
         handleCloseDetail();
       }
     },
-    [installFetch, installMulti, installedHook, handleCloseDetail],
+    [onInstall, handleCloseDetail],
   );
 
   return (
@@ -173,7 +138,7 @@ export const SkillMarketView: React.FC<SkillMarketViewProps> = ({
       {/* 错误提示 */}
       {error && (
         <EmptyWrapper>
-          <ErrorText>搜索失败: {error}</ErrorText>
+          <ErrorText>操作失败: {error}</ErrorText>
         </EmptyWrapper>
       )}
 
@@ -202,8 +167,8 @@ export const SkillMarketView: React.FC<SkillMarketViewProps> = ({
             <SkillCard
               key={skill.slug}
               skill={skill}
-              installed={installedSlugs.has(skill.slug)}
-              installing={installingSet.has(skill.slug)}
+              installed={installedSet.has(skill.slug)}
+              installing={installingKey === getMarketSkillKey(skill)}
               onShowDetail={handleShowDetail}
               onInstall={handleInstall}
             />

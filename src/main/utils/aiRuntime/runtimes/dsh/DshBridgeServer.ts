@@ -23,7 +23,7 @@ import type { JsonRpcLineTransport } from '@deepseek-ai/dsh-sdk-protocol';
 import { aiLogger } from '../../../logger';
 import { ToolApprovalRegistry } from '../../core/tools/ToolApprovalRegistry';
 import type { PendingApproval } from '../../../ai/tools/_shared/approvalTypes';
-import type { RuntimeEventExt } from '../claudeCode/types';
+import type { RuntimeEventExt } from '../shared/types';
 
 import { loadDshSdkProtocol } from './dshSdk';
 import { DSH_TRANSPORT } from './dshStreamAdapter';

@@ -372,7 +372,7 @@ export const applyYunaBrowserConfigPatch = async (
     merged.proxyBypassRules = patch.proxyBypassRules;
   }
   if (patch.fingerprint !== undefined) {
-    // info 指纹语义（toolExecutor setConfig）：空对象/null = 全量清空伪装；
+    // info 指纹语义（浏览器配置）：空对象/null = 全量清空伪装；
     // info 非空对象与现值合并归一化
     merged.fingerprint = normalizeBrowserFingerprintSpoof(
       patch.fingerprint && Object.keys(patch.fingerprint).length > 0

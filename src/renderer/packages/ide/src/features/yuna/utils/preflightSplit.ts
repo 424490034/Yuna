@@ -41,6 +41,7 @@ export function isStrongOutcomeUnit(u: RenderUnit): boolean {
 		case 'diff':
 		case 'command':
 		case 'streaming_code':
+		case 'dynamic_ui':
 		case 'file_changes':
 		case 'plan_todo':
 		case 'sub_agent_markdown':

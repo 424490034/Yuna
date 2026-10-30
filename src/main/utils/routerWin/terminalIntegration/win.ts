@@ -3,6 +3,7 @@ import path from 'node:path';
 import { IpcMainKey } from '../../../consts';
 import { PreloadPath, TerminalIntegrationPath } from '../../../main';
 import { appPath, isDevelopment } from '../../../config/config';
+import { registerYunaPlatformWindow } from '../ide/yunaAppWindow';
 
 export interface TerminalIntegrationWindowBounds {
   x: number;
@@ -112,7 +113,13 @@ function createTerminalIntegrationWin(
   });
 
   terminalIntegrationWins.add(terminalIntegrationWin);
-  terminalIntegrationWin.loadURL(createTerminalIntegrationUrl(params));
+  // info 终端集成窗口登记为 yuna 平台窗口：终端 AI 抽屉的 chat:send 事件按 yunaWinId 投递回本窗口
+  const terminalWindowUrl = registerYunaPlatformWindow(
+    terminalIntegrationWin,
+    'terminal',
+    createTerminalIntegrationUrl(params),
+  ).url;
+  terminalIntegrationWin.loadURL(terminalWindowUrl);
   terminalIntegrationWin.once('ready-to-show', () => {
     terminalIntegrationWin.show();
     terminalIntegrationWin.focus();

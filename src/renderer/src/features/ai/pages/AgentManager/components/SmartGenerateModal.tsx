@@ -4,6 +4,7 @@ import { Input } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import { useMessage } from '../../../../../hooks/useMessage';
 import { useSubagentGenerate } from '../../../../../apis/aiRuntime/subagent';
 import type { SubagentGenerateResult } from '../../../../../apis/aiRuntime/subagent';
@@ -98,6 +99,7 @@ export const SmartGenerateModal: React.FC<SmartGenerateModalProps> = ({
       footer={false}
       width={600}
       zIndex={10005}
+      getContainer={() => getAiWindowContainer()}
     >
       <ScrollForm>
         <TextArea
@@ -109,6 +111,9 @@ export const SmartGenerateModal: React.FC<SmartGenerateModalProps> = ({
         />
         <Hint>
           输入越详细，生成的配置越精准。建议描述：角色定位、核心职责、使用场景、工作流程等
+        </Hint>
+        <Hint data-testid="legacy-subagent-generate-hint">
+          生成结果回填后仍保存到 yuna 设置；生成能力本身暂走旧 /ai/subagent/generate 路由
         </Hint>
       </ScrollForm>
       <FooterBar>

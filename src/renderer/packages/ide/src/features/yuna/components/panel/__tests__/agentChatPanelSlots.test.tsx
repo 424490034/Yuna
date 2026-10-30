@@ -1,0 +1,201 @@
+/**
+ * AgentChatPanel 四个通用插槽契约：
+ * headerExtra / aboveMessages / senderPrefix / footer 分别落在预期容器内；
+ * 未传插槽时不渲染任何插槽包裹节点，既有 DOM 结构保持不变。
+ */
+import { createRef } from 'react';
+import { render, screen } from '@testing-library/react';
+import { AgentChatPanel, type AgentChatPanelProps } from '../AgentChatPanel';
+import { I18nProvider } from '../../../i18n';
+
+// 富输入依赖 react-dom/server，与插槽契约无关，替换为空壳
+jest.mock('../ComposerRichInput', () => ({
+	ComposerRichInput: () => <div data-testid="composer-rich-input" />,
+}));
+// DEV 日志判定/日志器：Jest（CJS）不可解析 import.meta，直接置为关闭
+jest.mock('../devEnv', () => ({ isDevEnv: false }));
+jest.mock('../../../utils/debugLog', () => ({ debugLog: () => undefined }));
+// info pretext 依赖 ESM 文本测量包，jsdom 下不需要真实排版
+jest.mock('../../../utils/pretextLayout', () => ({
+	estimateAtMenuContentHeightPx: () => 100,
+}));
+jest.mock('../ChatMarkdown', () => ({ ChatMarkdown: () => null }));
+jest.mock('../ChangeReviewBar', () => ({ ChangeReviewBar: () => null }));
+jest.mock('../ChangeSummaryBar', () => ({ ChangeSummaryBar: () => null }));
+// 团队卡片依赖 import.meta.glob 资源清单，与插槽契约无关
+jest.mock('../TeamPlanReviewPanel', () => ({ TeamPlanReviewPanel: () => null }));
+jest.mock('../TeamPlanRevisionCard', () => ({ TeamPlanRevisionCard: () => null }));
+jest.mock('../../common/TeamRoleAvatar', () => ({ TeamRoleAvatar: () => null }));
+// 文件图标依赖 react-dom/server（当前测试环境缺 MessageChannel），与插槽契约无关
+jest.mock('../../common/fileTypeIcons', () => ({
+	FileTypeIcon: () => null,
+	fileTypeIconHtmlForRelPath: () => '',
+	isRasterImageRelPath: () => false,
+}));
+// 面板子视图各自订阅 store/网络，插槽测试无关，替换为空
+jest.mock('../AgentChatAcpBadge', () => ({ AgentChatAcpBadge: () => null }));
+jest.mock('../AgentChatAcpStream', () => ({ AgentChatAcpStream: () => null }));
+jest.mock('../AgentChatAcpPermissionCard', () => ({ AgentChatAcpPermissionCard: () => null }));
+jest.mock('../AgentChatAcpQueueBar', () => ({ AgentChatAcpQueueBar: () => null }));
+jest.mock('../AgentChatAcpStatusCard', () => ({ AgentChatAcpStatusCard: () => null }));
+jest.mock('../AgentChatUsageBar', () => ({ AgentChatUsageBar: () => null }));
+jest.mock('../../services/ServiceListPanel', () => ({ ServiceListMount: () => null }));
+// 输入区 Git 分支行订阅壳 Git/Settings 上下文，与插槽位置无关
+jest.mock('../ComposerGitBranchRow', () => ({ ComposerGitBranchRow: () => null }));
+// 壳上下文与流式 store：测试只关心插槽位置
+jest.mock('../../shell/appShellContexts', () => ({
+	...jest.requireActual('../../shell/appShellContexts'),
+	useAppShellChromeCore: () => ({
+		shell: undefined,
+		t: (key: string) => key,
+		setLocale: () => undefined,
+		locale: 'zh-CN',
+	}),
+	useAppShellGitMeta: () => ({ gitStatusOk: false }),
+	useAppShellGitFiles: () => ({ gitChangedPaths: [], diffPreviews: {} }),
+	useAppShellSettings: () => ({ agentCustomization: {} }),
+}));
+jest.mock('../../../utils/streamingStore', () => ({
+	useStreaming: () => '',
+	useStreamingThinking: () => '',
+	useStreamingToolPreview: () => null,
+	useLiveAssistantBlocks: () => ({ blocks: [] }),
+	useThinkingTick: () => 0,
+}));
+
+/** 构造面板必填 props：插槽测试不关心业务回调，统一空实现 */
+function buildPanelProps(): AgentChatPanelProps {
+	const noop = () => undefined;
+	const divRef = () => createRef<HTMLDivElement>();
+	return {
+		t: (key: string) => key, hasConversation: true, persistedMessages: [],
+		messagesThreadId: 'thread-1', currentId: 'thread-1',
+		messagesViewportRef: divRef(), messagesTrackRef: divRef(), inlineResendRootRef: divRef(),
+		onMessagesScroll: noop, awaitingReply: false,
+		streamStartedAtRef: createRef<number>(), firstTokenAtRef: createRef<number>(),
+		thoughtSecondsByThread: {}, lastTurnUsage: null,
+		composerMode: 'ask', workspace: null, workspaceBasename: '', knownSlashCommands: [],
+		revertedFiles: new Set<string>(), revertedChangeKeys: new Set<string>(),
+		resendFromUserIndex: null, inlineResendSegments: [], setInlineResendSegments: noop,
+		composerSegments: [], setComposerSegments: noop, canSendComposer: false, canSendInlineResend: false,
+		sharedComposerProps: {
+			composerRichHeroRef: divRef(), composerRichBottomRef: divRef(), composerRichInlineRef: divRef(),
+			plusAnchorHeroRef: divRef(), plusAnchorBottomRef: divRef(), plusAnchorInlineRef: divRef(),
+			modelPillHeroRef: divRef(), modelPillBottomRef: divRef(), modelPillInlineRef: divRef(),
+			composerMode: 'ask', hasConversation: true,
+			composerPlaceholder: 'placeholder', followUpComposerPlaceholder: 'placeholder',
+			plusMenuOpen: false, modelPickerOpen: false, modelPillLabel: 'model',
+			awaitingReply: false, resendFromUserIndex: null,
+			composerGitBranchAnchorRef: createRef<HTMLButtonElement>(),
+			setPlusMenuAnchorSlot: noop, setModelPickerOpen: noop, setPlusMenuOpen: noop,
+			setModelPickerAnchorSlot: noop, onAbort: noop, onSend: noop, onNewThread: noop,
+			onExplorerOpenFile: noop, onPickImages: noop, imageUploadSupported: false, pickingImages: false,
+			persistComposerAttachments: async () => [], syncComposerOverlays: noop,
+			setResendFromUserIndex: noop, setInlineResendSegments: noop,
+			slashCommandKeyDown: () => false, atMentionKeyDown: () => false, urlCompletionKeyDown: () => false,
+		},
+		onStartInlineResend: noop, onOpenWorkspaceFile: noop, onOpenAgentConversationFile: noop, onRunCommand: noop,
+		pendingAgentPatches: [], agentReviewBusy: false,
+		onApplyAgentPatchOne: noop, onApplyAgentPatchesAll: noop, onDiscardAgentReview: noop,
+		planQuestion: null, onPlanQuestionSubmit: noop, onPlanQuestionSkip: noop,
+		userInputRequest: null, onUserInputSubmit: async () => undefined,
+		wizardPending: null, setWizardPending: noop,
+		executeSkillCreatorSend: noop, executeRuleWizardSend: noop, executeSubagentWizardSend: noop,
+		mistakeLimitRequest: null, respondMistakeLimit: noop,
+		firstChunkGateRequest: null, respondFirstChunkGate: noop,
+		agentPlanEffectivePlan: null, editorPlanReviewDismissed: false,
+		planFileRelPath: null, planFilePath: null, defaultModel: '',
+		modelPickerItems: [], planReviewIsBuilt: false,
+		onPlanBuild: noop, onPlanReviewClose: noop, onPlanTodoToggle: noop,
+		toolApprovalRequest: null, respondToolApproval: noop,
+		cfgApprovalRequest: null, respondCfgApproval: noop, cfgApprovalSubmitting: false,
+		dismissedFiles: new Set<string>(), snapshotPaths: new Set<string>(), revertableSnapshotPaths: new Set<string>(),
+		revertNotice: null, onDismissRevertNotice: noop,
+		onKeepTurnEdits: async () => 0, onRevertTurnEdits: async () => 0, turnReviewBusy: false,
+		onOpenAiChangesTurn: noop, onKeepFileEdit: noop, onRevertFileEdit: noop,
+		showScrollToBottomButton: false, scrollMessagesToBottom: noop, scheduleMessagesScrollToBottom: noop,
+		agentPlanSummaryCard: null, teamSession: null, onSelectTeamExpert: noop,
+		agentSession: null, onSelectAgentSession: noop,
+		onTeamPlanApprove: noop, onTeamPlanReject: noop, onChatPanelDropFiles: async () => undefined,
+	};
+}
+
+/** 渲染面板：layout 与空态可切换，默认 editor-rail 有会话 */
+function renderPanel(
+	slots: Partial<AgentChatPanelProps> = {},
+	layout: 'agent-center' | 'editor-rail' = 'editor-rail',
+	hasConversation = true
+) {
+	return render(
+		<I18nProvider>
+			<AgentChatPanel layout={layout} {...buildPanelProps()} hasConversation={hasConversation} {...slots} />
+		</I18nProvider>
+	);
+}
+
+it('editor-rail 有会话：四个插槽分别落入预期容器', () => {
+	renderPanel({
+		headerExtra: <span>SLOT-HEADER</span>,
+		senderPrefix: <span>SLOT-PREFIX</span>,
+		aboveMessages: <span>SLOT-ABOVE</span>,
+		footer: <span>SLOT-FOOTER</span>,
+	});
+	const headerWrap = screen.getByText('SLOT-HEADER').closest('.ref-chat-header-extra');
+	const prefixWrap = screen.getByText('SLOT-PREFIX').closest('.ref-composer-sender-prefix');
+	const aboveWrap = screen.getByText('SLOT-ABOVE').closest('.ref-chat-above-messages');
+	const footerWrap = screen.getByText('SLOT-FOOTER').closest('.ref-composer-footer');
+	expect(headerWrap).not.toBeNull();
+	expect(prefixWrap?.closest('.ref-capsule-bar-start')).not.toBeNull();
+	// 前缀位于输入栏既有模式胶囊之前
+	expect(prefixWrap?.nextElementSibling?.classList.contains('ref-plus-anchor')).toBe(true);
+	// 消息区上方条紧邻消息列表之前
+	expect(aboveWrap?.nextElementSibling).toBe(document.querySelector('.ref-messages'));
+	// footer 位于输入胶囊之后（顺序断言）
+	expect(footerWrap?.previousElementSibling?.classList.contains('ref-capsule')).toBe(true);
+});
+
+it('agent-center：headerExtra 与 aboveMessages 位于面板顶部、消息列表之前', () => {
+	const { container } = renderPanel(
+		{ headerExtra: <span>SLOT-HEADER-AC</span>, aboveMessages: <span>SLOT-ABOVE-AC</span> },
+		'agent-center'
+	);
+	const dropZone = container.querySelector('.ref-chat-drop-zone');
+	const headerWrap = screen.getByText('SLOT-HEADER-AC').closest('.ref-chat-header-extra');
+	const aboveWrap = screen.getByText('SLOT-ABOVE-AC').closest('.ref-chat-above-messages');
+	expect(headerWrap?.parentElement).toBe(dropZone);
+	expect(dropZone?.firstElementChild).toBe(headerWrap);
+	expect(headerWrap?.nextElementSibling).toBe(aboveWrap);
+	expect(aboveWrap?.nextElementSibling).toBe(container.querySelector('.ref-messages'));
+});
+
+it('editor-rail 空态：hero 输入区渲染 senderPrefix，header/above 插入点不变', () => {
+	const { container } = renderPanel(
+		{
+			headerExtra: <span>SLOT-HEADER-EMPTY</span>,
+			senderPrefix: <span>SLOT-PREFIX-EMPTY</span>,
+			aboveMessages: <span>SLOT-ABOVE-EMPTY</span>,
+		},
+		'editor-rail',
+		false
+	);
+	const body = container.querySelector('.ref-editor-chat-body');
+	const headerWrap = screen.getByText('SLOT-HEADER-EMPTY').closest('.ref-chat-header-extra');
+	const aboveWrap = screen.getByText('SLOT-ABOVE-EMPTY').closest('.ref-chat-above-messages');
+	const prefixWrap = screen.getByText('SLOT-PREFIX-EMPTY').closest('.ref-composer-sender-prefix');
+	expect(body?.firstElementChild).toBe(headerWrap);
+	expect(headerWrap?.nextElementSibling).toBe(container.querySelector('.ref-editor-rail-context-strip'));
+	expect(aboveWrap?.nextElementSibling).toBe(container.querySelector('.ref-editor-rail-message-spring'));
+	expect(prefixWrap?.closest('.ref-editor-rail-bar-left')).not.toBeNull();
+	expect(prefixWrap?.nextElementSibling?.classList.contains('ref-plus-anchor')).toBe(true);
+});
+
+it('不传插槽时不渲染任何插槽包裹节点', () => {
+	const { container } = renderPanel();
+	expect(container.querySelector('.ref-chat-header-extra')).toBeNull();
+	expect(container.querySelector('.ref-chat-above-messages')).toBeNull();
+	expect(container.querySelector('.ref-composer-sender-prefix')).toBeNull();
+	expect(container.querySelector('.ref-composer-footer')).toBeNull();
+	// 既有结构不受影响
+	expect(container.querySelector('.ref-messages')).not.toBeNull();
+	expect(container.querySelector('.ref-capsule')).not.toBeNull();
+});

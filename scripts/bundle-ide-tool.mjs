@@ -112,6 +112,8 @@ cpSync(path.join(srcIdeToolDir, 'worker'), path.join(staging, 'worker'), {
 cpSync(path.join(srcIdeToolDir, 'protocol.ts'), path.join(staging, 'protocol.ts'));
 // info RPC 错误类型与协议同源（动作分档策略引用该错误类型，缺文件会导致 bundler 解析失败）
 cpSync(path.join(srcIdeToolDir, 'clientTypes.ts'), path.join(staging, 'clientTypes.ts'));
+// info 内核 LSP 设置映射（worker 能力域引用；与协议同级共享）
+cpSync(path.join(srcIdeToolDir, 'lspSettingsRuntime.ts'), path.join(staging, 'lspSettingsRuntime.ts'));
 // info 动作分档策略与模型可见契约与 protocol 同级（worker 与主进程共用同一份定义）
 cpSync(
   path.join(srcIdeToolDir, 'computerActionPolicy.ts'),
@@ -123,15 +125,16 @@ cpSync(
 );
 console.log('[bundle-ide-tool] staging 源码已同步');
 
-// info 2. package.json 缺失时从 ide-tool-poc 读取 引擎版本写入（bun add 用）
+// info 2. package.json 引擎版本与 poc 清单对齐（缺失时生成；已存在但版本漂移时重写，防 staging 锁死旧版本）
 const stagingPackageJson = path.join(staging, 'package.json');
+const pocManifest = JSON.parse(readFileSync(ideToolPocPackageJson, 'utf-8'));
+const engineVersion = pocManifest.dependencies?.['@oh-my-pi/pi-coding-agent'];
+if (!engineVersion) {
+  console.error('[bundle-ide-tool] 无法从 ide-tool-poc 解析 引擎版本，请先执行 build/ide-tool-poc 的安装');
+  process.exit(1);
+}
+let packageJsonChanged = false;
 if (!existsSync(stagingPackageJson)) {
-  const pocManifest = JSON.parse(readFileSync(ideToolPocPackageJson, 'utf-8'));
-  const engineVersion = pocManifest.dependencies?.['@oh-my-pi/pi-coding-agent'];
-  if (!engineVersion) {
-    console.error('[bundle-ide-tool] 无法从 ide-tool-poc 解析 引擎版本，请先执行 build/ide-tool-poc 的安装');
-    process.exit(1);
-  }
   writeFileSync(
     stagingPackageJson,
     `${JSON.stringify(
@@ -145,11 +148,20 @@ if (!existsSync(stagingPackageJson)) {
       2,
     )}\n`,
   );
+  packageJsonChanged = true;
   console.log(`[bundle-ide-tool] package.json 已生成 (omp ${engineVersion})`);
+} else {
+  const currentManifest = JSON.parse(readFileSync(stagingPackageJson, 'utf-8'));
+  if (currentManifest.dependencies?.['@oh-my-pi/pi-coding-agent'] !== engineVersion) {
+    currentManifest.dependencies['@oh-my-pi/pi-coding-agent'] = engineVersion;
+    writeFileSync(stagingPackageJson, `${JSON.stringify(currentManifest, null, 2)}\n`);
+    packageJsonChanged = true;
+    console.log(`[bundle-ide-tool] 引擎版本漂移，package.json 已对齐 ${engineVersion}`);
+  }
 }
 
-// info 3. node_modules 缺失时 bun install 安装依赖（bun add 无参不读 package.json，install 才会）
-if (!existsSync(path.join(staging, 'node_modules'))) {
+// info 3. node_modules 缺失或依赖清单变更时 bun install 安装/更新依赖（install 才读 package.json）
+if (!existsSync(path.join(staging, 'node_modules')) || packageJsonChanged) {
   runBunInstall();
 }
 

@@ -256,7 +256,7 @@ export const KnowledgeDetailPanel = ({
       title="知识库详情"
       open={open}
       onClose={onClose}
-      width={600}
+      size={600}
       zIndex={16000}
       closeIcon={<CloseOutlined />}
       extra={
@@ -361,13 +361,13 @@ export const KnowledgeDetailPanel = ({
                   <Alert
                     type="success"
                     showIcon
-                    message={`索引一致：共 ${health.unitCount} 个索引分块，未发现缺失项`}
+                    title={`索引一致：共 ${health.unitCount} 个索引分块，未发现缺失项`}
                   />
                 ) : (
                   <Alert
                     type="warning"
                     showIcon
-                    message={`检测到 ${health.issues.length} 个知识项索引异常${
+                    title={`检测到 ${health.issues.length} 个知识项索引异常${
                       health.orphanSearchTextCount > 0
                         ? `，另有 ${health.orphanSearchTextCount} 条残留索引`
                         : ''

@@ -21,9 +21,6 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   ATTACHMENT_RELPATH_PREFIX: '.yuna/attachments/',
   getAttachmentDir: jest.fn(() => '/tmp/ws-import-test-attachments'),
 }));
-jest.mock('../../../../aiRuntime/ide/lsp/LspService', () => ({
-  lspService: { syncDocument: jest.fn(() => Promise.resolve()) },
-}));
 // info 以下均为 workspaceRpc 直接导入的边缘能力，本测试不触达其内部行为，仅隔离其传递依赖链
 jest.mock('../../../../aiRuntime/ide/chat/gitContextBlock', () => ({
   clearGitContextCacheForRoot: jest.fn(),

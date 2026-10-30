@@ -55,39 +55,18 @@ export type {
   ApprovalCheckResult,
 } from './isApprovalGated';
 
-// info F36 审批模块导出
+// info F36 审批模块导出（仅保留 yuna 与工具注册仍在使用的审批件）
 export { ToolPolicySnapshot } from './ToolPolicySnapshot';
 export { ToolApprovalRegistry } from './ToolApprovalRegistry';
-export {
-  continueConversation,
-  buildContinueMessageFromDecision,
-} from './continueConversation';
-export type { ContinueConversationParams } from './continueConversation';
-export { handleStreamCompletion } from './approvalCompletionHandler';
-export type { StreamCompletionResult } from './approvalCompletionHandler';
-export { consumeStream } from './streamConsumer';
-export type {
-  ConsumeStreamOptions,
-  ConsumeStreamResult,
-} from './streamConsumer';
 
 import { ToolPolicySnapshot } from './ToolPolicySnapshot';
 import { ToolApprovalRegistry } from './ToolApprovalRegistry';
 import { setGlobalPolicySnapshot } from '../toolAdapter';
-import {
-  setApprovalRegistry,
-  setContinueConversationHandler,
-} from '../../../../ipcRenderer/aiToolApproval';
+import { setApprovalRegistry } from '../../../../ipcRenderer/aiToolApproval';
 import type {
   PermissionMode,
   ToolPolicyRule,
-  ToolApprovalRespondPayload,
 } from '../../../ai/tools/_shared/approvalTypes';
-import type { AnyAgentTool } from '../../../ai/tools/_shared/toolTypes';
-import type { ModelMessage } from 'ai';
-import { continueConversation } from './continueConversation';
-import { createToolAdapter } from '../toolAdapter';
-import { aiLogger } from '../../../logger';
 
 // info F36 审批模块单例
 let policySnapshotInstance: ToolPolicySnapshot | null = null;
@@ -116,106 +95,6 @@ export function getApprovalRegistry(): ToolApprovalRegistry {
     approvalRegistryInstance = new ToolApprovalRegistry();
     // info 注入到 IPC handler 供 dispatch 路径使用
     setApprovalRegistry(approvalRegistryInstance);
-    // info 注入 continue-conversation handler 供非终端场景（Edge/Wallpaper/Desktop）使用
-    // info 使用懒加载避免循环依赖
-    setContinueConversationHandler(
-      async (payload: ToolApprovalRespondPayload) => {
-        if (!payload.topicId) return false;
-        aiLogger.info(
-          `[continueConversationHandler] 恢复对话: topicId=${payload.topicId}, anchorId=${payload.anchorId}`,
-        );
-
-        try {
-          // info 根据 topicId 前缀判断 Feature 类型并获取对应 Agent
-          let featureType = 'edge';
-          if (payload.topicId.startsWith('wallpaper-')) {
-            featureType = 'wallpaper';
-          } else if (payload.topicId.startsWith('desktop-')) {
-            featureType = 'desktop';
-          }
-
-          // info 懒加载各 Feature Agent 模块，避免循环依赖
-          let agent: {
-            getSystemPrompt(): Promise<string>;
-            getTools(): AnyAgentTool[];
-            getSession(conversationId: string): Promise<ModelMessage[] | null>;
-          };
-          if (featureType === 'wallpaper') {
-            const { getWallpaperAiAgent } =
-              await import('../../agents/WallpaperAiAgent');
-            agent = getWallpaperAiAgent();
-          } else if (featureType === 'desktop') {
-            const { getDesktopAiAgent } =
-              await import('../../agents/DesktopAiAgent');
-            agent = getDesktopAiAgent();
-          } else {
-            const { getEdgeAiAgent } = await import('../../agents/EdgeAiAgent');
-            agent = getEdgeAiAgent();
-          }
-
-          const systemPrompt = await agent.getSystemPrompt();
-          const rawTools = agent.getTools() as AnyAgentTool[];
-          // info a6: 注入 conversationId，使 needsApproval 会话级审批缓存对后续同工具调用生效
-          // info 避免恢复对话后模型再次调用同工具时重复弹审批
-          const tools = createToolAdapter(
-            rawTools,
-            undefined,
-            undefined,
-            payload.topicId,
-          );
-
-          // info B-P1-2: 从 DB 回读审批前的原始会话历史，恢复对话时透传给模型
-          // info 修复此前只传"继续消息"导致模型看不到用户原始问题与中间轮次的问题
-          // info 过滤空 content 的 pending 占位 assistant 消息（审批前刚创建的空记录）
-          // info 会话不存在（topicId 未知）→ 返回未命中，由决策方返回 ok=false
-          let contextMessages: ModelMessage[] | undefined;
-          try {
-            const sessionHistory = await agent.getSession(payload.topicId);
-            if (!sessionHistory || sessionHistory.length === 0) {
-              aiLogger.warn(
-                `[continueConversationHandler] 会话不存在，判定未命中: topicId=${payload.topicId}`,
-              );
-              return false;
-            }
-            contextMessages = sessionHistory.filter((m) => {
-              const content = m.content;
-              if (typeof content === 'string') return content.length > 0;
-              return Array.isArray(content) && content.length > 0;
-            });
-          } catch (historyErr) {
-            aiLogger.warn(
-              `[continueConversationHandler] 回读会话历史失败（不阻塞恢复）: ${historyErr instanceof Error ? historyErr.message : String(historyErr)}`,
-            );
-          }
-
-          await continueConversation({
-            topicId: payload.topicId,
-            executionId: payload.anchorId ?? 'default',
-            decisions: [
-              {
-                approvalId: payload.approvalId,
-                approved: payload.approved,
-                reason: payload.reason,
-                updatedInput: payload.updatedInput,
-                // info a6: 透传工具名与入参，供 continue-conversation 主动执行工具
-                toolName: payload.toolName,
-                toolArgs: payload.toolArgs,
-              },
-            ],
-            tools,
-            rawTools,
-            systemPrompt,
-            contextMessages,
-          });
-          return true;
-        } catch (error) {
-          aiLogger.error(
-            `[continueConversationHandler] 恢复对话失败: ${error instanceof Error ? error.message : String(error)}`,
-          );
-          return false;
-        }
-      },
-    );
   }
   return approvalRegistryInstance;
 }

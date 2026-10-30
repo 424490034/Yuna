@@ -3,6 +3,8 @@ import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { Form, Tabs, Button } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';
 import { Modal } from '../../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../../utils/windowContainer';
+import { useMessage } from '../../../../../../hooks/useMessage';
 import { SmartGenerateModal } from '../SmartGenerateModal';
 import { useSubagentAvailableTools } from '../../../../../../apis/aiRuntime/subagent';
 import type { SubagentGenerateResult } from '../../../../../../apis/aiRuntime/subagent';
@@ -44,6 +46,14 @@ const FooterBar = styled.div`
   flex-shrink: 0;
 `;
 
+// info 旧路由残留提示（智能生成/可用工具暂无 yuna 等价通道）
+const LegacyRouteHint = styled.span`
+  align-self: center;
+  margin-right: auto;
+  font-size: 11px;
+  color: ${Color.TextDesc};
+`;
+
 // info 将 Form.List 的 envVars 数组转换为 Record<string, string>
 const envVarsArrayToRecord = (arr?: { key: string; value: string }[]): Record<string, string> | undefined => {
   if (!arr || arr.length === 0) return undefined;
@@ -64,7 +74,8 @@ const envVarsRecordToArray = (record?: Record<string, string>): { key: string; v
 
 interface AgentFormModalProps {
   open: boolean;
-  editAgent?: AgentConfig;
+  // info 编辑对象（yuna 源额外携带 slug/tools 供表单回显）
+  editAgent?: AgentConfig & { slug?: string; tools?: string[] };
   // info 初始激活 Tab（basic/prompt/tools/advanced），默认 basic
   initialTab?: string;
   onClose: () => void;
@@ -81,6 +92,10 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
   const [form] = Form.useForm();
   const isEdit = !!editAgent;
   const [smartOpen, setSmartOpen] = useState(false);
+  // info 提交进行中（按钮 loading 与防重复提交）
+  const [submitting, setSubmitting] = useState(false);
+  // info 提交失败提示
+  const { error: errorToast } = useMessage();
   // info 当前激活 Tab（受控，支持外部指定初始 Tab；tools.* 子页统一归一到 tools）
   const [activeTab, setActiveTab] = useState(() => {
     const requested = initialTab.split('.')[0];
@@ -154,7 +169,7 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
           // Basic Tab
           avatar: editAgent.avatar || '🤖',
           name: editAgent.name,
-          slug: editAgent.id.replace(/^custom:/, ''),
+          slug: editAgent.slug || editAgent.id.replace(/^custom:/, ''),
           description: editAgent.description || '',
           modelRef: editAgent.modelRef || '',
           planModelRef: editAgent.planModelRef || '',
@@ -214,9 +229,19 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
     });
   }, [form, isEdit]);
 
+  // info 关闭弹窗：提交期间禁止关闭，避免请求结果丢失
+  const handleCancel = useCallback(() => {
+    if (!submitting) {
+      onClose();
+    }
+  }, [onClose, submitting]);
+
   // info antd Form.onFinish 类型为 Record<string, unknown>，内部用 as 转换到具体类型
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const handleFinish = async (values: any) => {
+    if (submitting) {
+      return;
+    }
     const params: CreateCustomSubagentParams = {
       // Basic
       name: values.name as string,
@@ -242,12 +267,20 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
       },
       // Tools
       disabledTools: (values.disabledTools as string[]) || [],
-      mcps: (values.mcps as string[])?.length ? (values.mcps as string[]) : undefined,
+      mcps: (values.mcps as string[]) || [],
       // Advanced
-      envVars: envVarsArrayToRecord(values.envVars as { key: string; value: string }[]),
+      envVars: envVarsArrayToRecord(values.envVars as { key: string; value: string }[]) ?? {},
       maxTurns: (values.maxTurns as number) ?? undefined,
     };
-    await onSubmit(params, editAgent?.id);
+    // info 提交期间 loading，失败保持弹窗并给出可见提示
+    setSubmitting(true);
+    try {
+      await onSubmit(params, editAgent?.id);
+    } catch (err) {
+      errorToast(`保存失败：${err instanceof Error ? err.message : '未知错误'}`);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const tabItems = [
@@ -292,9 +325,11 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
     <Modal
       title={isEdit ? '编辑智能体' : '添加智能体'}
       open={open}
-      onCancel={onClose}
+      onCancel={handleCancel}
+      mask={{ closable: !submitting }}
       footer={false}
       width={640}
+      getContainer={() => getAiWindowContainer()}
     >
       <ContentWrapper>
         <Form form={form} layout="vertical" onFinish={handleFinish}>
@@ -306,10 +341,21 @@ export const AgentFormModal: React.FC<AgentFormModalProps> = ({
 
           {/* info 底部固定按钮栏 */}
           <FooterBar>
-            <Button icon={<ThunderboltOutlined />} onClick={() => setSmartOpen(true)}>智能生成</Button>
+            <Button
+              icon={<ThunderboltOutlined />}
+              disabled={submitting}
+              onClick={() => setSmartOpen(true)}
+            >
+              智能生成
+            </Button>
+            <LegacyRouteHint data-testid="legacy-subagent-route-hint">
+              智能生成与可用工具仍走旧 /ai/subagent 路由
+            </LegacyRouteHint>
             <div style={{ flex: 1 }} />
-            <Button onClick={onClose}>取消</Button>
-            <Button type="primary" htmlType="submit">{isEdit ? '保存' : '添加'}</Button>
+            <Button disabled={submitting} onClick={handleCancel}>取消</Button>
+            <Button type="primary" htmlType="submit" loading={submitting}>
+              {isEdit ? '保存' : '添加'}
+            </Button>
           </FooterBar>
         </Form>
 

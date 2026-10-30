@@ -4,6 +4,7 @@ import React, { useState, useCallback, useMemo } from 'react';
 import { Input, Button, Alert, message } from 'antd';
 import { LinkOutlined, GithubOutlined } from '@ant-design/icons';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
@@ -169,6 +170,7 @@ export const InstallFromUrlModal: React.FC<InstallFromUrlModalProps> = ({
 
   return (
     <Modal
+      getContainer={() => getAiWindowContainer()}
       title="从 URL 安装"
       open={open}
       onCancel={handleClose}
@@ -187,7 +189,7 @@ export const InstallFromUrlModal: React.FC<InstallFromUrlModalProps> = ({
           {/* 错误提示 */}
           {error && (
             <Alert
-              message={error}
+              title={error}
               type="error"
               showIcon
               closable

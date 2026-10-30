@@ -1,4 +1,5 @@
 // info 定时任务 SQLite 持久层
+// info 定时 Agent 任务已下线：保留存储层与既有数据，不删除、不迁移
 import { StoreStorageKey } from '../../../../consts';
 import { ListModel } from '../listModel';
 

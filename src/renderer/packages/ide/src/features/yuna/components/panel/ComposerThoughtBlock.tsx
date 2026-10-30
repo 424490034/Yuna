@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
 import { useI18n } from '../../i18n';
+import { stripDynamicUiFences } from './widgetBlockUtils';
 
 type Phase = 'thinking' | 'streaming' | 'done';
 
@@ -53,7 +54,11 @@ export function ComposerThoughtBlock({
 		}
 		return [{ id: 'fallback-thinking', text: streamingThinking }];
 	}, [chunks, streamingThinking]);
-	const reasoningBody = useMemo(() => renderChunks.map((chunk) => chunk.text).join('\n\n'), [renderChunks]);
+	// info 剥离思考流中的 dynamic-ui 围栏草稿：避免大段 HTML 文本全量 markdown 重渲染卡顿，可视化组件只在正文展示
+	const reasoningBody = useMemo(
+		() => stripDynamicUiFences(renderChunks.map((chunk) => chunk.text).join('\n\n')),
+		[renderChunks]
+	);
 	const hasBody = reasoningBody.trim().length > 0;
 
 	const [displayState, setDisplayState] = useState<DisplayState>(() => {

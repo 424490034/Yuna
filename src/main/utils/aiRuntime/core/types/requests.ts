@@ -94,7 +94,7 @@ export type ChatTrigger = 'prompt' | 'regenerate' | 'resume' | string;
 
 // info 流式对话请求（IPC-safe，可序列化）
 export interface AiStreamRequest extends AiBaseRequest {
-  // info 会话 ID（AiStreamManager 路径中的 topicId）
+  // info 会话 ID（流式请求中的 topicId）
   chatId: string;
   // info 触发类型
   trigger: ChatTrigger;

@@ -2,6 +2,7 @@
 import React, { useCallback, useState, useEffect } from 'react';
 import { Input, Button, message, Alert } from 'antd';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
@@ -113,6 +114,7 @@ export const SkillConfigModal: React.FC<SkillConfigModalProps> = ({
 
   return (
     <Modal
+      getContainer={() => getAiWindowContainer()}
       title={`配置 - ${skill.name}`}
       open={open}
       onCancel={onClose}
@@ -121,7 +123,7 @@ export const SkillConfigModal: React.FC<SkillConfigModalProps> = ({
     >
       <ContentWrapper>
         <ScrollableBody>
-          {error && <Alert message={error} type="error" showIcon closable />}
+          {error && <Alert title={error} type="error" showIcon closable />}
 
           <div>
             <FormLabel>API Key</FormLabel>

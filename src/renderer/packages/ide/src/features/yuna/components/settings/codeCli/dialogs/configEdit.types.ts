@@ -38,6 +38,12 @@ export interface ConfigEditSubmitInput {
     supportsReasoning?: boolean;
     supportsImage?: boolean;
   };
+  // info 多模态开关值（写入 providerConfig.supportsImage）
+  supportsImage?: boolean;
+  // info 1M 上下文开关值（写入 providerConfig.maxContext）
+  maxContext?: boolean;
+  // info 启动参数（写入 providerConfig.parameters，空串表示清空）
+  parameters?: string;
 }
 
 // info 配置编辑弹窗接口

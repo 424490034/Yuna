@@ -1,74 +1,78 @@
+/**
+ * ChannelMessageHandler — 渠道消息处理器
+ *
+ * 去重、批处理、命令与串行队列已下沉到 ChannelIngressCore；
+ * 本类只负责安全包装、附件摄取、会话追踪与入站分发。
+ */
+
 import type {
   ChannelAdapter,
-  InboundMessage,
-  OutboundContent,
   ChannelCommandEvent,
+  InboundMessage,
+  InboundPart,
 } from './types';
 import { wrapExternalContent } from './security/ExternalContentGuard';
-import { channelSessionMapper } from './ChannelSessionMapper';
-
-// info 消息批处理延迟（毫秒），IM 用户常连续发送多条短消息，去抖避免重复触发
-const MESSAGE_BATCH_DELAY_MS = 8000;
-
-// info 会话追踪最大条目数
-const SESSION_TRACKER_MAX_SIZE = 500;
-
-// info 斜杠命令列表
-const SLASH_COMMANDS = [
-  { name: 'new', description: '创建新会话' },
-  { name: 'compact', description: '压缩当前会话上下文' },
-  { name: 'help', description: '显示可用命令' },
-  { name: 'whoami', description: '显示当前聊天 ID' },
-] as const;
-
-// info 检测文本是否为斜杠命令
-function detectCommand(text: string): ChannelCommandEvent['command'] | null {
-  const trimmed = text.trim();
-  if (!trimmed.startsWith('/')) return null;
-
-  const match = trimmed.match(/^\/(\w+)/);
-  if (!match) return null;
-
-  const cmd = match[1].toLowerCase();
-  if (
-    cmd === 'new' ||
-    cmd === 'compact' ||
-    cmd === 'help' ||
-    cmd === 'whoami'
-  ) {
-    return cmd as ChannelCommandEvent['command'];
-  }
-  return null;
+import { ChannelIngressCore } from './ChannelIngressCore';
+import {
+  channelAttachmentIngestor,
+  type ChannelAttachmentIngestor,
+  type ChannelAttachmentRef,
+} from './ChannelAttachmentIngestor';
+// info 处理器依赖（便于单测注入）
+export interface ChannelMessageHandlerDeps {
+  // info 统一入站核心
+  ingress?: ChannelIngressCore;
+  // info 附件摄取器
+  ingestor?: ChannelAttachmentIngestor;
 }
 
-// info 批处理项
-type PendingBatch = {
-  adapter: ChannelAdapter;
-  messages: InboundMessage[];
-  timer: ReturnType<typeof setTimeout>;
-  resolvers: Array<{
-    resolve: () => void;
-    reject: (err: unknown) => void;
-  }>;
-};
+// info 内容准备结果
+interface PreparedContent {
+  // info 原始文本
+  text: string;
+  // info 附件失败降级文本
+  failures: string[];
+  // info 成功落盘的附件引用
+  refs: ChannelAttachmentRef[];
+}
+
+// info 判断是否为待下载附件 part
+function isAttachmentPart(
+  part: InboundPart,
+): part is Extract<InboundPart, { type: 'image' | 'file' }> {
+  return part.type === 'image' || part.type === 'file';
+}
+
+// info 读取附件鉴权头（平台私有 URL 需要）
+function resolveAttachmentHeaders(
+  rawMetadata: Record<string, unknown> | undefined,
+): Record<string, string> | undefined {
+  const raw = rawMetadata?.attachmentHeaders;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const headers: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === 'string') headers[key] = value;
+  }
+  return Object.keys(headers).length > 0 ? headers : undefined;
+}
 
 /**
  * info 渠道消息处理器
- *
- * 负责消息批处理、命令处理、会话追踪、流式响应、安全包装。
  */
 export class ChannelMessageHandler {
+  // info 单例
   private static instance: ChannelMessageHandler | null = null;
+  // info 统一入站核心
+  private readonly ingress: ChannelIngressCore;
+  // info 附件摄取器
+  private readonly ingestor: ChannelAttachmentIngestor;
 
-  // info 会话追踪：`${channelType}:${externalChatId}` → sessionId
-  private readonly sessionTracker = new Map<string, string>();
-  // info 待处理的批处理
-  private readonly pendingBatches = new Map<string, PendingBatch>();
-  // info 每个 chat 的串行队列
-  private readonly chatQueues = new Map<string, Promise<void>>();
-  // info 活跃的会话 ID 集合（用于 abort 管理）
-  private readonly activeAbortControllers = new Map<string, AbortController>();
+  constructor(deps: ChannelMessageHandlerDeps = {}) {
+    this.ingress = deps.ingress ?? new ChannelIngressCore();
+    this.ingestor = deps.ingestor ?? channelAttachmentIngestor;
+  }
 
+  // info 获取单例
   static getInstance(): ChannelMessageHandler {
     if (!ChannelMessageHandler.instance) {
       ChannelMessageHandler.instance = new ChannelMessageHandler();
@@ -76,326 +80,126 @@ export class ChannelMessageHandler {
     return ChannelMessageHandler.instance;
   }
 
-  // info 处理入站消息（带批处理去抖和命令检测）
+  // info 处理入站消息（去重 + 批处理 + 命令 + 附件 + 分发）
   handleIncoming(
     adapter: ChannelAdapter,
     message: InboundMessage,
+    accountId = '',
   ): Promise<void> {
-    const batchKey = `${adapter.channelType}:${message.externalChatId}`;
-
-    return new Promise<void>((resolve, reject) => {
-      const existing = this.pendingBatches.get(batchKey);
-      if (existing) {
-        existing.messages.push(message);
-        existing.resolvers.push({ resolve, reject });
-        clearTimeout(existing.timer);
-        existing.timer = setTimeout(
-          () => this.flushBatch(batchKey),
-          MESSAGE_BATCH_DELAY_MS,
-        );
-        return;
-      }
-
-      const batch: PendingBatch = {
-        adapter,
-        messages: [message],
-        timer: setTimeout(
-          () => this.flushBatch(batchKey),
-          MESSAGE_BATCH_DELAY_MS,
-        ),
-        resolvers: [{ resolve, reject }],
-      };
-      this.pendingBatches.set(batchKey, batch);
+    return this.ingress.ingest(adapter, message, {
+      accountId,
+      dispatch: (currentAdapter, currentMessage) =>
+        this.dispatchSafely(currentAdapter, currentMessage),
     });
   }
 
-  // info 刷新批处理
-  private flushBatch(batchKey: string): void {
-    const batch = this.pendingBatches.get(batchKey);
-    if (!batch) return;
-    this.pendingBatches.delete(batchKey);
-
-    const merged = this.mergeMessages(batch.messages);
-    const { resolvers } = batch;
-
-    if (batch.messages.length > 1) {
-      console.log(
-        `[ChannelMessageHandler] 刷新合并消息批次: ${batchKey}, 消息数: ${batch.messages.length}`,
-      );
-    }
-
-    const prev = this.chatQueues.get(batchKey) ?? Promise.resolve();
-    const current = prev
-      .then(() => this.processIncoming(batch.adapter, merged))
-      .then(
-        () => resolvers.forEach((r) => r.resolve()),
-        (err) => resolvers.forEach((r) => r.reject(err)),
-      )
-      .finally(() => {
-        if (this.chatQueues.get(batchKey) === settled) {
-          this.chatQueues.delete(batchKey);
-        }
-      });
-
-    const settled = current.catch((err) => {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      console.error(
-        `[ChannelMessageHandler] 消息处理失败: ${batchKey}`,
-        errMsg,
-      );
-
-      // info 尽量通知用户
-      try {
-        const chatId = merged.externalChatId;
-        if (batch.adapter && chatId) {
-          const errorContent: OutboundContent = {
-            type: 'text',
-            text: '⚠️ 处理消息时发生错误，请稍后重试。',
-          };
-          batch.adapter
-            .send({
-              channelType: batch.adapter.channelType,
-              externalChatId: chatId,
-              content: errorContent,
-              isStreaming: false,
-            })
-            .catch(() => {});
-        }
-      } catch {
-        // info 不中断队列
-      }
-    });
-    this.chatQueues.set(batchKey, settled);
-  }
-
-  // info 合并多条消息
-  private mergeMessages(messages: InboundMessage[]): InboundMessage {
-    if (messages.length === 1) return messages[0];
-
-    const first = messages[0];
-    const allParts = messages.flatMap((m) => m.parts);
-
-    return {
-      channelType: first.channelType,
-      externalChatId: first.externalChatId,
-      externalMessageId: messages[messages.length - 1].externalMessageId,
-      externalUserId: first.externalUserId,
-      senderName: first.senderName,
-      parts: allParts,
-      receivedAt: Date.now(),
-      rawMetadata: first.rawMetadata,
-    };
-  }
-
-  // info 处理单条入站消息
-  private async processIncoming(
+  // info 分发失败时通知用户并继续抛出，保持队列失败语义
+  private async dispatchSafely(
     adapter: ChannelAdapter,
     message: InboundMessage,
   ): Promise<void> {
     try {
-      // info 提取文本内容
-      const textParts = message.parts
-        .filter((p) => p.type === 'text')
-        .map((p) => p.text);
-      const combinedText = textParts.join('\n');
-
-      // info 检测是否为斜杠命令
-      const command = detectCommand(combinedText);
-      if (command) {
-        await this.handleCommand(adapter, {
-          chatId: message.externalChatId,
-          userId: message.externalUserId,
-          userName: message.senderName ?? 'Unknown',
-          command,
-          args: combinedText.replace(/^\/\w+\s*/, '').trim() || undefined,
-        });
-        return;
-      }
-
-      // info 安全包装外部内容
-      const securedContent = wrapExternalContent(combinedText, {
-        chatId: message.externalChatId,
-        userId: message.externalUserId,
-        userName: message.senderName ?? 'Unknown',
-        channelType: adapter.channelType,
-      });
-
-      // info 解析或创建会话（预留，后续接入 AiRuntime 时使用）
-      const _sessionId = await channelSessionMapper.resolve(
-        adapter.channelType,
-        message.externalChatId,
-      );
-
-      // info 触发流式响应（通过已注册的入站处理器）
-      const wrappedMessage: InboundMessage = {
-        ...message,
-        parts: [{ type: 'text', text: securedContent }],
-      };
-
-      await adapter.emitInbound(wrappedMessage);
+      await this.processIncoming(adapter, message);
     } catch (error) {
-      const errMsg = error instanceof Error ? error.message : String(error);
-      console.error('[ChannelMessageHandler] 处理消息失败:', errMsg);
-
-      // info 尝试通知适配器流式错误
+      const messageText =
+        '[ChannelMessageHandler] 处理消息失败: ' +
+        (error instanceof Error ? error.message : String(error));
+      console.error(messageText);
       try {
-        await adapter.onStreamError(message.externalChatId, errMsg);
+        await adapter.send({
+          channelType: adapter.channelType,
+          externalChatId: message.externalChatId,
+          content: { type: 'text', text: '⚠️ 处理消息时发生错误，请稍后重试。' },
+          isStreaming: false,
+        });
       } catch {
-        // info 忽略
+        // info 通知失败不阻塞队列
       }
-
       throw error;
     }
   }
 
-  /**
-   * info 处理斜杠命令
-   */
+  // info 包装外部内容并分发到适配器入站处理器
+  private async processIncoming(
+    adapter: ChannelAdapter,
+    message: InboundMessage,
+  ): Promise<void> {
+    const prepared = await this.prepareContent(message);
+    const text = [prepared.text, ...prepared.failures]
+      .filter((item) => item.trim())
+      .join('\n');
+    if (!text.trim() && prepared.refs.length === 0) return;
+
+    const securedContent = wrapExternalContent(text, {
+      chatId: message.externalChatId,
+      userId: message.externalUserId,
+      userName: message.senderName ?? 'Unknown',
+      channelType: adapter.channelType,
+    });
+
+    // info 保留原始附件 part，供线程轮次摄取
+    const attachmentParts = message.parts.filter(isAttachmentPart);
+    await adapter.emitInbound({
+      ...message,
+      parts: [{ type: 'text', text: securedContent }, ...attachmentParts],
+      rawMetadata:
+        prepared.refs.length > 0
+          ? { ...message.rawMetadata, channelAttachments: prepared.refs }
+          : message.rawMetadata,
+    });
+  }
+
+  // info 提取文本并摄取图片 / 文件附件
+  private async prepareContent(message: InboundMessage): Promise<PreparedContent> {
+    const text = message.parts
+      .filter((part) => part.type === 'text')
+      .map((part) => part.text)
+      .join('\n');
+    const headers = resolveAttachmentHeaders(message.rawMetadata);
+    const attachmentParts = message.parts.filter(isAttachmentPart);
+    if (attachmentParts.length === 0) {
+      return { text, failures: [], refs: [] };
+    }
+
+    const results = await this.ingestor.ingestMany(
+      attachmentParts.map((part) => ({
+        url: part.url,
+        kind: part.type,
+        name: part.type === 'file' ? part.filename : undefined,
+        mimeType: part.mimeType,
+        headers,
+      })),
+    );
+
+    const failures: string[] = [];
+    const refs: ChannelAttachmentRef[] = [];
+    for (const result of results) {
+      if (result.kind === 'text') {
+        failures.push(result.text);
+      } else {
+        refs.push(result);
+      }
+    }
+    return { text, failures, refs };
+  }
+
+  // info 兼容旧调用：直接执行斜杠命令
   async handleCommand(
     adapter: ChannelAdapter,
     command: ChannelCommandEvent,
+    accountId = '',
   ): Promise<void> {
-    try {
-      const chatId = command.chatId;
-
-      switch (command.command) {
-        case 'new': {
-          // info 创建新会话
-          const newSessionId = await channelSessionMapper.reset(
-            adapter.channelType,
-            chatId,
-          );
-          const trackerKey = `${adapter.channelType}:${chatId}`;
-          this.sessionTracker.set(trackerKey, newSessionId);
-          this.evictSessionTracker();
-
-          const newContent: OutboundContent = {
-            type: 'text',
-            text: '已创建新会话。',
-          };
-          await adapter.send({
-            channelType: adapter.channelType,
-            externalChatId: chatId,
-            content: newContent,
-            isStreaming: false,
-          });
-          break;
-        }
-        case 'compact': {
-          // info 压缩会话（预留）
-          const compactContent: OutboundContent = {
-            type: 'text',
-            text: '会话已压缩。',
-          };
-          await adapter.send({
-            channelType: adapter.channelType,
-            externalChatId: chatId,
-            content: compactContent,
-            isStreaming: false,
-          });
-          break;
-        }
-        case 'help': {
-          // info 显示帮助
-          const helpText = [
-            '可用命令：',
-            ...SLASH_COMMANDS.map((cmd) => `/${cmd.name} - ${cmd.description}`),
-          ].join('\n');
-          const helpContent: OutboundContent = { type: 'text', text: helpText };
-          await adapter.send({
-            channelType: adapter.channelType,
-            externalChatId: chatId,
-            content: helpContent,
-            isStreaming: false,
-          });
-          break;
-        }
-        case 'whoami': {
-          // info 显示当前聊天 ID
-          const whoamiText = [
-            `当前聊天 ID: \`${chatId}\``,
-            '',
-            '将此值添加到允许列表中即可接收通知。',
-          ].join('\n');
-          const whoamiContent: OutboundContent = {
-            type: 'text',
-            text: whoamiText,
-          };
-          await adapter.send({
-            channelType: adapter.channelType,
-            externalChatId: chatId,
-            content: whoamiContent,
-            isStreaming: false,
-          });
-          break;
-        }
-      }
-    } catch (error) {
-      console.error(
-        '[ChannelMessageHandler] 命令处理失败:',
-        command.command,
-        error,
-      );
-      try {
-        const errorContent: OutboundContent = {
-          type: 'text',
-          text: '⚠️ 命令处理失败，请稍后重试。',
-        };
-        await adapter.send({
-          channelType: adapter.channelType,
-          externalChatId: command.chatId,
-          content: errorContent,
-          isStreaming: false,
-        });
-      } catch {
-        // info 忽略
-      }
-    }
-  }
-
-  // info 清理指定渠道的会话追踪
-  clearSessionTracker(channelType: string): void {
-    // info 中止活跃流
-    for (const [key, sessionId] of this.sessionTracker) {
-      if (key.startsWith(`${channelType}:`)) {
-        this.sessionTracker.delete(key);
-        this.abortSession(sessionId);
-      }
-    }
-    for (const [key, batch] of this.pendingBatches) {
-      if (key.startsWith(`${channelType}:`)) {
-        clearTimeout(batch.timer);
-        this.pendingBatches.delete(key);
-        batch.resolvers.forEach((r) =>
-          r.reject(new Error('Channel removed; batch discarded')),
-        );
-      }
-    }
-    for (const key of this.chatQueues.keys()) {
-      if (key.startsWith(`${channelType}:`)) {
-        this.chatQueues.delete(key);
-      }
-    }
-  }
-
-  // info 中止指定会话的活跃流
-  abortSession(sessionId: string): boolean {
-    const controller = this.activeAbortControllers.get(sessionId);
-    if (!controller) return false;
-    controller.abort();
-    this.activeAbortControllers.delete(sessionId);
-    return true;
-  }
-
-  // info 驱逐最旧的会话追踪条目
-  private evictSessionTracker(): void {
-    if (this.sessionTracker.size <= SESSION_TRACKER_MAX_SIZE) return;
-    const excess = this.sessionTracker.size - SESSION_TRACKER_MAX_SIZE;
-    const iter = this.sessionTracker.keys();
-    for (let i = 0; i < excess; i++) {
-      const { value } = iter.next();
-      if (value) this.sessionTracker.delete(value);
-    }
+    const { executeChannelCommand } = await import('./ChannelCommandCore');
+    await executeChannelCommand({
+      adapter,
+      channelType: adapter.channelType,
+      accountId,
+      chatId: command.chatId,
+      userId: command.userId,
+      userName: command.userName,
+      command: command.command,
+      args: command.args,
+    });
   }
 }
 

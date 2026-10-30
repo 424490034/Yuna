@@ -6,6 +6,7 @@ import { FormatPainterOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import {
   useReadCodeCliConfigFiles,
   useWriteCodeCliConfig,
@@ -169,8 +170,9 @@ export function RawConfigEditor({ open, onClose, toolId, toolName }: RawConfigEd
       onCancel={onClose}
       title={`编辑 ${toolName} 配置文件`}
       width={720}
-      maskClosable={false}
+      mask={{ closable: false }}
       zIndex={1005}
+      getContainer={() => getAiWindowContainer()}
       footer={[
         <Button key="reload" icon={<ReloadOutlined />} onClick={handleReload}>
           重新加载
@@ -218,7 +220,7 @@ export function RawConfigEditor({ open, onClose, toolId, toolName }: RawConfigEd
           }))}
         />
       )}
-      {error && <ErrorAlert type="error" showIcon message={error} />}
+      {error && <ErrorAlert type="error" showIcon title={error} />}
     </Modal>
   );
 }

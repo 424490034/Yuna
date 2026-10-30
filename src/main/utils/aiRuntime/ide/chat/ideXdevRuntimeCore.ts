@@ -54,6 +54,10 @@ import {
 	type XdevMountDelta,
 } from './ideXdevMountNoticeCore';
 import { buildSchemeHost } from './ideUrlPromptDocs';
+import { setLspSettingsChangeListener } from '../settings/sessionOverridesCore';
+import { resolveYunaLspSettings } from '../settings/lspSettings';
+import { writeKernelLspConfigFile } from './kernelLspConfigBridge';
+import { getIdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
 import type { SchemeHostFacts } from './ideUrlPromptDocs';
 import type { ResolveContext } from './ideUrlRouterTypes';
 import type { UrlRuleMeta, UrlSkillMeta } from './ideUrlRouterTypes';
@@ -103,6 +107,16 @@ export function ensureRouterRegistered(): void {
 	if (routerRegistered) return;
 	// info 设置注册表装配（cfg:// 读树/读键数据源；幂等，应用启动首次装配时注入核心设置项）
 	registerCoreSettings();
+	// info 内核 LSP 设置变更监听：servers 落内核原生配置文件 + 触发 worker 内核配置重载（尽力而为不阻断写入）
+	setLspSettingsChangeListener(() => {
+		const settings = resolveYunaLspSettings();
+		if (Object.keys(settings.servers).length > 0) {
+			void writeKernelLspConfigFile(settings.servers).catch(() => undefined);
+		}
+		void getIdeToolWorkerClient()
+			.lspManage('reload')
+			.catch(() => undefined);
+	});
 	const router = IdeUrlRouter.instance();
 	// info 首期 10 scheme：skill/rule/memory/agent/history/local/proc/mcp/attachment/xd
 	router.register(new IdeSkillUrlHandler());

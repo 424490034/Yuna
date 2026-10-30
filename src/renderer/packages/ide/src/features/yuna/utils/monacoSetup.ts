@@ -9,7 +9,18 @@ import * as monaco from 'monaco-editor';
 import { buildVoidThemeData, resolveEditorThemeForAppearance } from './editorThemeData';
 import type { AppAppearanceSettings } from './appearanceSettings';
 
-loader.config({ monaco });
+/** Monaco loader 幂等守卫挂载的全局键 */
+type MonacoLoaderGlobal = typeof globalThis & {
+	/** 是否已完成一次 loader.config */
+	__yunaMonacoLoaderConfigured?: boolean;
+};
+
+/* 重复加载本模块时只向 @monaco-editor/react 配置一次 loader */
+const monacoLoaderGlobal = globalThis as MonacoLoaderGlobal;
+if (!monacoLoaderGlobal.__yunaMonacoLoaderConfigured) {
+	loader.config({ monaco });
+	monacoLoaderGlobal.__yunaMonacoLoaderConfigured = true;
+}
 
 /** 导出 monaco 实例（调试探针与跨模块复用；与 loader.config 同一实例） */
 export { monaco };

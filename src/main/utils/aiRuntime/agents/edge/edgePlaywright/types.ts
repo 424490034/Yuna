@@ -300,20 +300,31 @@ export interface EdgeSummaryResult {
   readonly networkPolicyError?: string;
 }
 
-// info 元素上下文（elementContext.ts 产出）
-export interface EdgeElementContext {
-  readonly ref: string;
-  readonly htmlPath: string;
-  readonly outerHTML: string;
-  readonly css: string;
-  readonly bounds: {
-    readonly x: number;
-    readonly y: number;
-    readonly width: number;
-    readonly height: number;
-  };
-  readonly attributes: Record<string, string>;
-  readonly hidden: boolean;
+// info 把 EdgeSummaryResult 格式化为面向模型的纯文本（服务层与工具层共用）
+// info @param summary 页面概要
+// info @returns 格式化文本
+export function formatSummary(summary: EdgeSummaryResult): string {
+  const lines: string[] = [];
+  if (summary.networkPolicyError) {
+    lines.push(`[Network policy] ${summary.networkPolicyError}`);
+    return lines.join('\n');
+  }
+  lines.push(`Title: ${summary.title}`);
+  lines.push(`URL: ${summary.url}`);
+  if (summary.activeDialog) {
+    lines.push(`Active dialog: ${summary.activeDialog}`);
+  }
+  if (summary.fileChooserActive) {
+    lines.push(`File chooser is active`);
+  }
+  lines.push(`Console errors (${summary.events.consoleErrors.length}): ${summary.events.consoleErrors.join(' | ')}`);
+  lines.push(`Console warnings: ${summary.events.consoleWarnings.join(' | ')}`);
+  lines.push(`Page errors: ${summary.events.pageErrors.join(' | ')}`);
+  lines.push(`Failed requests: ${summary.events.failedRequests.join(' | ')}`);
+  if (summary.ariaSnapshot) {
+    lines.push('--- ARIA snapshot ---\n' + summary.ariaSnapshot);
+  }
+  return lines.join('\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -342,6 +353,25 @@ export interface EdgeScreenshotResult {
   readonly base64: string;
 }
 
+// info Playwright 服务最小面（底座对外公开的方法契约，供调用方按需标注）
+export interface EdgePlaywrightServiceLike {
+  invokeFunction(
+    conversationId: string,
+    viewId: string,
+    fnDef: string,
+    args?: unknown[],
+    timeoutMs?: number,
+  ): Promise<EdgeInvokeFunctionResult>;
+  getSummary(conversationId: string, viewId: string, full?: boolean): Promise<EdgeSummaryResult>;
+  waitForPageAndGetSummary(conversationId: string, viewId: string, expectedUrl: string): Promise<EdgeSummaryResult>;
+  captureScreenshot(conversationId: string, viewId: string, pageRect?: EdgePageRect): Promise<EdgeScreenshotResult>;
+  getConsoleLogs(conversationId: string, viewId: string): Promise<string[]>;
+  replyToDialog(conversationId: string, viewId: string, accept: boolean, promptText?: string): Promise<string>;
+  replyToFileChooser(conversationId: string, viewId: string, files: string[]): Promise<string>;
+  waitForDeferredResult(conversationId: string, deferredResultId: string, timeoutMs: number): Promise<EdgeInvokeFunctionResult>;
+  disposeSession(conversationId: string): Promise<void>;
+}
+
 // info 截图换算所需的仿真信息提供者（wire 注入，避免服务与 wire 循环依赖）
 // info ：screenRect = pageRect × visualViewportScale × zoomFactor × emulationScale
 export interface EdgeScreenshotScaleProvider {
@@ -365,23 +395,4 @@ export interface EdgeNetworkCheckResult {
 export interface EdgeNetworkFilterLike {
   // info 判断某个 URL 是否允许访问（网络侧校验，供导航与动作前置拦截）
   checkUrl(url: URL): EdgeNetworkCheckResult;
-}
-
-// ---------------------------------------------------------------------------
-// info 工具参数公共类型（§11 工具面 zod schema 的集合；具体 schema 在各工具文件定义）
-// ---------------------------------------------------------------------------
-
-// info 元素定位入参：ref（aria-ref）或 selector 二选一，element 为人类可读描述（审批展示用）
-export interface EdgeElementTargetParams {
-  readonly ref?: string;
-  readonly selector?: string;
-  readonly element?: string;
-}
-
-export type EdgeToolApproval = 'none' | 'confirm' | 'force' | 'first-use';
-
-// info 工具公共元信息（供 createEdgeBrowserTools 聚合与审批分发）
-export interface EdgeToolMeta {
-  readonly name: string;
-  readonly approval: EdgeToolApproval;
 }

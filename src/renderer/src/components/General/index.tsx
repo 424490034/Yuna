@@ -187,6 +187,16 @@ export const Icon = (props: IconProps): React.ReactElement => {
 
   /** FontAwesome图标渲染分支 */
   if (props.fafa != null) {
+    // info 先解析图标定义：solid/regular 互为回退，缺名时不再把 undefined 交给 FA（消除 "Could not find icon" 噪声并暴露坏名）
+    const faDefined =
+      (props.reg == null
+        ? (FaIcons[props.fafa as keyof typeof FaIcons] ??
+          FaRegIcons[props.fafa as keyof typeof FaRegIcons])
+        : (FaRegIcons[props.fafa as keyof typeof FaRegIcons] ??
+          FaIcons[props.fafa as keyof typeof FaIcons])) as IconDefinition | undefined;
+    if (!faDefined && import.meta.env.DEV) {
+      console.warn(`[Icon] FontAwesome 图标未找到: ${props.fafa}`);
+    }
     return (
       <div
         className={`uicon prtclk ${props.className || ''}`}
@@ -195,24 +205,20 @@ export const Icon = (props: IconProps): React.ReactElement => {
         data-payload={props.payload}
         data-menu={props.menu}
       >
-        <FontAwesomeIcon
-          data-flip={props.flip != null}
-          data-invert={props.invert != null ? 'true' : 'false'}
-          data-rounded={props.rounded != null ? 'true' : 'false'}
-          style={{
-            width: props.width,
-            height: props.height || props.width,
-            color: props.color || undefined,
-            margin: props.margin || undefined,
-          }}
-          icon={
-            props.reg == null
-              ? (FaIcons[props.fafa as keyof typeof FaIcons] as IconDefinition)
-              : (FaRegIcons[
-                  props.fafa as keyof typeof FaRegIcons
-                ] as IconDefinition)
-          }
-        />
+        {faDefined ? (
+          <FontAwesomeIcon
+            data-flip={props.flip != null}
+            data-invert={props.invert != null ? 'true' : 'false'}
+            data-rounded={props.rounded != null ? 'true' : 'false'}
+            style={{
+              width: props.width,
+              height: props.height || props.width,
+              color: props.color || undefined,
+              margin: props.margin || undefined,
+            }}
+            icon={faDefined}
+          />
+        ) : null}
       </div>
     );
   } else if (props.icon != null) {

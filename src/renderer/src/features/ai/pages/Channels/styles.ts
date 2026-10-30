@@ -275,6 +275,11 @@ export const LoadingContainer = styled.div`
   height: 100%;
 `;
 
+/* 错误提示条 */
+export const ErrorBanner = styled.div`
+  margin-bottom: 16px;
+`;
+
 /* 配置表单容器 */
 export const FormContainer = styled.div`
   width: 100%;

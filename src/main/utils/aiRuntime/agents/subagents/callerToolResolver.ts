@@ -7,8 +7,6 @@ import type { FeatureAgentType } from '../../core/agentLifecycle';
 import { getBaseTools } from '../shared/baseTools';
 import { getTerminalAiTools } from '../terminal/terminalTools';
 import { getWallpaperAiTools } from '../wallpaper/wallpaperTools';
-import { createEdgeBrowserTools } from '../edge/edgePlaywright/tools';
-import { getEdgePlaywrightService } from '../edge/edgePlaywright/edgePlaywrightWire';
 import { aiLogger } from '../../../logger';
 
 // info 按 callerAgentType 返回主 Agent 工具池
@@ -20,18 +18,10 @@ export function getCallerAgentTools(callerAgentType: FeatureAgentType): AnyAgent
       // info resident 模式全量工具（base + 终端特定）
       return getTerminalAiTools();
     case 'edge':
-      // info edge 全量工具（base + 新 Playwright 10 工具；默认会话实例化，供子智能体继承名称发现）
-      return [
-        ...getBaseTools(),
-        ...createEdgeBrowserTools({
-          service: getEdgePlaywrightService(),
-          getConversationId: () => 'default',
-          getActiveViewId: () => 'default',
-        }),
-      ];
     case 'app':
     case 'desktop':
-      // info app/desktop 领域专有工具尚未开发，先提供 base 基础工具集（跨域通过子智能体委派）
+      // info edge 旧浏览器工具层已随 G3a 退场（由 yuna 浏览器工具承接），
+      // info app/desktop 领域专有工具尚未开发，统一提供 base 基础工具集（跨域通过子智能体委派）
       return getBaseTools();
     case 'wallpaper':
       // info wallpaper 全量工具（base + 壁纸专有）

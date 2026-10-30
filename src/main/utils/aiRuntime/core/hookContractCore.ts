@@ -35,7 +35,9 @@ export interface HookPayload {
 }
 
 /** 钩子处理器 */
-export type HookHandler = (payload: HookPayload) => Promise<HookResult | undefined> | HookResult | undefined;
+export type HookHandler = (
+  payload: HookPayload,
+) => Promise<HookResult | void> | HookResult | void;
 
 /** 钩子定义 */
 export interface HookDefinition {

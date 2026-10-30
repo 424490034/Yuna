@@ -12,7 +12,7 @@ import {
 } from '@ant-design/icons';
 import styled from 'styled-components';
 import { Drawer } from '../../../../../components/Drawer';
-import { Markdown } from '../../../../../components/ai/shared/Messages/Markdown/Markdown';
+import { Markdown } from '../../../../../components/ai/base/Markdown';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { FontWeight } from '../../../../../styles/FontWeight';
@@ -338,7 +338,7 @@ export const McpServerDetailDrawer: React.FC<McpServerDetailDrawerProps> = ({
       title={server ? server.name : 'Server 详情'}
       open={open}
       onClose={onClose}
-      width={560}
+      size={560}
       extra={
         <Button size="small" icon={<ReloadOutlined />} onClick={loadData}>
           刷新

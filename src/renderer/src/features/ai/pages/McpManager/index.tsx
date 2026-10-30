@@ -33,16 +33,8 @@ import { FilterBar } from './components/FilterBar';
 import { GlassCard } from '../../components/GlassCard';
 import { AnimatedList } from '../../components/AnimatedList';
 import type { FilterOption } from './components/FilterBar';
-import {
-  useMcpList,
-  useMcpAddServer,
-  useMcpUpdateServer,
-  useMcpRemoveServer,
-  useMcpConnect,
-  useMcpDisconnect,
-  useMcpRestart,
-  useMcpReorderServers,
-} from '../../../../apis/aiRuntime/mcp';
+import { useYunaMcpSource } from './hooks/useYunaMcpSource';
+import { useMcpReorderLegacy } from './hooks/useMcpReorderLegacy';
 import type {
   McpServerConfig,
   CreateMcpServerParams,
@@ -164,17 +156,26 @@ export const McpManagerPage: React.FC = () => {
   const [protocolServers, setProtocolServers] = useState<
     Array<Record<string, unknown>> | null
   >(null);
-  // info API hooks
-  const [listResult, listRefresh] = useMcpList();
-  const [, addServer] = useMcpAddServer();
-  const [, updateServer] = useMcpUpdateServer();
-  const [, removeServer] = useMcpRemoveServer();
-  const [, connectServer] = useMcpConnect();
-  const [, disconnectServer] = useMcpDisconnect();
-  const [, restartServer] = useMcpRestart();
+  // info 核心通道：列表/状态/增删改启停走 yuna mcp:*（混合态，高级能力仍走旧路由）
+  const {
+    servers,
+    runtimes,
+    loading,
+    error,
+    busyServerIds,
+    refresh,
+    addServer,
+    updateServer,
+    removeServer,
+    startServer,
+    stopServer,
+    restartServer,
+  } = useYunaMcpSource();
 
   // info 表单弹窗状态
   const [editMode, setEditMode] = useState<McpEditMode>({ type: 'closed' });
+  // info 表单提交中（防重复提交）
+  const [submitting, setSubmitting] = useState(false);
   // info 导入配置弹窗
   const [importModalOpen, setImportModalOpen] = useState(false);
   // info 内置设置弹窗
@@ -189,10 +190,6 @@ export const McpManagerPage: React.FC = () => {
   });
   // info 市场弹窗
   const [marketOpen, setMarketOpen] = useState(false);
-  // info 当前正在连接的 serverId（用于控制按钮 loading 状态）
-  const [connectingServerId, setConnectingServerId] = useState<string | null>(
-    null,
-  );
   // info 详情抽屉
   const [detailServer, setDetailServer] = useState<McpServerConfig | null>(
     null,
@@ -268,8 +265,13 @@ export const McpManagerPage: React.FC = () => {
             source: 'protocol',
           };
 
-          await addServer({ data: params });
-          successCount++;
+          // info 新增走 yuna mcp:saveServer 通道
+          const result = await addServer(params);
+          if (result.ok) {
+            successCount++;
+          } else {
+            failCount++;
+          }
         } catch (err) {
           failCount++;
           // info 记录失败但不中断后续安装
@@ -284,8 +286,6 @@ export const McpManagerPage: React.FC = () => {
         if (failCount > 0) {
           message.error(`${failCount} 个安装失败`);
         }
-        // info 刷新列表
-        listRefresh();
         // info 清空协议安装数据，避免重复安装
         setProtocolServers(null);
       }
@@ -296,7 +296,7 @@ export const McpManagerPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-    // info protocolServers 是触发源,addServer/listRefresh 为稳定引用
+    // info protocolServers 是触发源，addServer 为稳定引用
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [protocolServers]);
 
@@ -320,13 +320,6 @@ export const McpManagerPage: React.FC = () => {
       }
     };
   }, []);
-
-  // info 提取数据
-  const data = listResult?.data?.data;
-  // info servers 用 useMemo 稳定引用,避免作为 useCallback 依赖时频繁变化
-  const servers = useMemo(() => data?.servers ?? [], [data]);
-  const runtimes = useMemo(() => data?.runtimes ?? {}, [data?.runtimes]);
-  const loading = !listResult || (listResult.loading ?? false);
 
   // info 添加
   const handleAdd = useCallback(() => {
@@ -381,18 +374,23 @@ export const McpManagerPage: React.FC = () => {
   // info 提交表单
   const handleSubmit = useCallback(
     async (values: CreateMcpServerParams, serverId?: string) => {
-      if (serverId) {
-        await updateServer({ data: { serverId, patch: values } });
-        message.success('更新成功');
-      } else {
-        // info 手动添加的 server 标记 source 为 manual
-        await addServer({ data: { ...values, source: 'manual' } });
-        message.success('添加成功');
+      setSubmitting(true);
+      try {
+        // info 更新/新增统一走 yuna mcp:saveServer 通道
+        const result = serverId
+          ? await updateServer(serverId, values)
+          : await addServer({ ...values, source: 'manual' });
+        if (!result.ok) {
+          message.error(result.error ?? (serverId ? '更新失败' : '添加失败'));
+          return;
+        }
+        message.success(serverId ? '更新成功' : '添加成功');
+        setEditMode({ type: 'closed' });
+      } finally {
+        setSubmitting(false);
       }
-      listRefresh();
-      setEditMode({ type: 'closed' });
     },
-    [addServer, updateServer, listRefresh],
+    [addServer, updateServer],
   );
 
   // info 删除
@@ -404,11 +402,14 @@ export const McpManagerPage: React.FC = () => {
         message.warning('内置 server 不可删除');
         return;
       }
-      await removeServer({ data: { serverId } });
-      message.success('已删除');
-      listRefresh();
+      const result = await removeServer(serverId);
+      if (result.ok) {
+        message.success('已删除');
+      } else {
+        message.error(result.error ?? '删除失败');
+      }
     },
-    [removeServer, listRefresh, servers],
+    [removeServer, servers],
   );
 
   // info 连接/断开切换
@@ -421,75 +422,56 @@ export const McpManagerPage: React.FC = () => {
         return;
       }
       if (currentStatus === 'connected') {
-        await disconnectServer({ data: { serverId } });
-        message.info('已断开');
+        const result = await stopServer(serverId);
+        if (result.ok) {
+          message.info('已断开');
+        } else {
+          message.error(result.error ?? '断开失败');
+        }
       } else {
-        setConnectingServerId(serverId);
-        try {
-          const resp = await connectServer({ data: { serverId } });
-          const info = resp?.data?.data;
-          if (info?.status === 'pending-trust') {
-            message.info('请先确认信任后再连接');
-          } else if (info?.status === 'connected') {
-            message.success('已连接');
-          } else if (info?.status === 'error') {
-            message.error(info.error || '连接失败，请检查配置');
-          } else {
-            message.info(`连接状态: ${info?.status || '未知'}`);
-          }
-        } catch (err) {
-          message.error(
-            `连接失败: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        } finally {
-          setConnectingServerId(null);
+        const result = await startServer(serverId);
+        if (result.ok) {
+          message.success('已连接');
+        } else {
+          message.error(result.error ?? '连接失败');
         }
       }
-      listRefresh();
     },
-    [connectServer, disconnectServer, listRefresh, servers],
+    [servers, startServer, stopServer],
   );
 
   // info 重启 server
   const handleRestart = useCallback(
     async (serverId: string) => {
-      setConnectingServerId(serverId);
-      try {
-        await restartServer({ data: { serverId } });
+      const result = await restartServer(serverId);
+      if (result.ok) {
         message.success('重启成功');
-        listRefresh();
-      } catch (err) {
-        message.error(`重启失败: ${String(err)}`);
-      } finally {
-        setConnectingServerId(null);
+      } else {
+        message.error(result.error ?? '重启失败');
       }
     },
-    [restartServer, listRefresh],
+    [restartServer],
   );
 
-  // info 拖拽排序
-  const [, reorderServers] = useMcpReorderServers();
-  const [reorderLoading, setReorderLoading] = useState(false);
+  // info 混合态：yuna 无排序通道，排序继续走宿主旧路由
+  const { reorderLoading, reorder } = useMcpReorderLegacy();
   const handleReorder = useCallback(
     async (newList: McpServerConfig[]) => {
       const orderedIds = newList.map((s) => s.id);
-      setReorderLoading(true);
-      try {
-        await reorderServers({ data: { orderedIds } });
-      } catch (err) {
-        message.error(`排序失败: ${String(err)}`);
-        listRefresh(); // info 失败时刷新恢复原始顺序
-      } finally {
-        setReorderLoading(false);
+      const ok = await reorder(orderedIds);
+      if (!ok) {
+        message.error('排序失败');
+        // info 失败时重新拉取恢复原始顺序
+        void refresh();
       }
     },
-    [reorderServers, listRefresh],
+    [reorder, refresh],
   );
 
   // info 刷新
   const handleRefresh = useCallback(() => {
-    listRefresh();
-  }, [listRefresh]);
+    void refresh();
+  }, [refresh]);
 
   // info 搜索与过滤
   const [searchKeyword, setSearchKeyword] = useState('');
@@ -579,7 +561,11 @@ export const McpManagerPage: React.FC = () => {
       if (serverList.length === 0) {
         return (
           <EmptyWrapper>
-            <Empty description="无匹配 Server" />
+            <Empty
+              description={
+                error ? '加载失败，请点击刷新重试' : '无匹配 Server'
+              }
+            />
           </EmptyWrapper>
         );
       }
@@ -588,7 +574,7 @@ export const McpManagerPage: React.FC = () => {
           key={server.id}
           server={server}
           runtime={runtimes[server.id]}
-          connectingServerId={connectingServerId}
+          busyServerIds={busyServerIds}
           onEdit={handleEdit}
           onDelete={handleDelete}
           onToggleConnect={handleToggleConnect}
@@ -630,7 +616,8 @@ export const McpManagerPage: React.FC = () => {
     },
     [
       runtimes,
-      connectingServerId,
+      busyServerIds,
+      error,
       handleEdit,
       handleDelete,
       handleToggleConnect,
@@ -724,6 +711,7 @@ export const McpManagerPage: React.FC = () => {
         />
       </TabsWrapper>
 
+      {/* info 混合态：以下高级能力（详情/工具/资源/提示词/日志/信任/导入/内置设置/市场）仍走宿主旧路由 */}
       {/* 详情抽屉 */}
       <McpServerDetailDrawer
         server={detailServer}
@@ -765,6 +753,7 @@ export const McpManagerPage: React.FC = () => {
         <McpServerFormModal
           open={true}
           editServer={editMode.type === 'edit' ? editMode.server : undefined}
+          submitting={submitting}
           onClose={handleCloseModal}
           onSubmit={handleSubmit}
         />

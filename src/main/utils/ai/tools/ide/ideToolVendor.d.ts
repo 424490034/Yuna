@@ -31,6 +31,10 @@ declare module '@oh-my-pi/pi-coding-agent' {
     getSessionFile(): null;
     getSessionSpawns(): null;
     settings: unknown;
+    /** 内核 LSP 总开关（undefined 视为上游默认 true；lsp 工厂与 edit/write writethrough 共同读取） */
+    enableLsp?: boolean;
+    /** 延迟诊断入队（omp edit/write writethrough 延迟通道回推点；缺省时上游跳过延迟注入） */
+    queueDeferredDiagnostics?(entry: unknown): void;
     /** 活跃模型名（IDE resolveEditMode/classifyModel 按此自动分档，如 deepseek→replace 回落） */
     getActiveModelString?(): string | undefined;
     /** 活跃模型提示（描述密度 editPromptVariant；未提供时 IDE 回退 full 描述） */
@@ -43,11 +47,167 @@ declare module '@oh-my-pi/pi-coding-agent' {
   /** 隐藏工具工厂表（think 等不在 BUILTIN_TOOLS 中，worker 回退取用） */
   export const HIDDEN_TOOLS: Record<string, (session: IdeToolVendorToolSession) => IdeToolVendorTool | null | Promise<IdeToolVendorTool | null>>;
 
-  /** IDE Settings；isolated() 返回与宿主配置隔离的设置实例 */
+  /** IDE Settings；isolated() 返回与宿主配置隔离的设置实例（overrides 以点分键覆盖，如 'lsp.enabled'） */
   export const Settings: { isolated(overrides?: Readonly<Record<string, unknown>>): unknown };
+
+  /** 同步确保 omp theme 全局就绪（LspTool 等工具渲染面依赖；无头宿主须显式调用） */
+  export function ensureThemeSync(): void;
 
   /** IDE 版本号（pi-utils re-export） */
   export const VERSION: string;
+}
+
+// info LSP 内核声明（omp lsp 子系统依赖集成；worker 侧经 '@oh-my-pi/pi-coding-agent/lsp' 使用）
+declare module '@oh-my-pi/pi-coding-agent/lsp' {
+  /** LSP 服务器状态（发现/预热/存活查询统一形状） */
+  export interface IdeLspServerStatusLite {
+    /** 服务器名称 */
+    name: string;
+    /** 生命周期状态（available/connecting/ready/error 等） */
+    status: string;
+    /** 服务文件类型 */
+    fileTypes: readonly string[];
+    /** 错误信息（status=error 时存在） */
+    error?: string;
+  }
+
+  /** 文件诊断结果（writethrough/lsp 工具统一输出形状） */
+  export interface IdeLspFileDiagnosticsLite {
+    /** 服务器名称（存在时） */
+    server?: string;
+    /** 格式化诊断消息列表（file:line:col [severity] msg） */
+    messages: string[];
+    /** 汇总行（N error(s), M warning(s) / OK） */
+    summary: string;
+    /** 采集过程是否出错（出错时 messages 不可信） */
+    errored: boolean;
+    /** 格式化器名（formatOnWrite 生效时存在） */
+    formatter?: string;
+  }
+
+  /** LSP 工具实例（omp LspTool 实现 IdeToolVendorTool 形状，BUILTIN_TOOLS.lsp 工厂产物） */
+  export interface IdeLspTool {
+    readonly name: string;
+    readonly description: string;
+    readonly parameters: unknown;
+    execute(
+      toolCallId: string,
+      params: unknown,
+      signal?: AbortSignal,
+      onUpdate?: (partial: unknown) => void,
+      context?: unknown,
+    ): Promise<import('@oh-my-pi/pi-coding-agent').IdeToolVendorToolResult>;
+  }
+
+  /** 只读 action 集合（审批分级 read；其余 action 为 write） */
+  export const LSP_READONLY_ACTIONS: ReadonlySet<string>;
+
+  /** 发现当前工作区可用的 LSP 服务器（不启动进程，仅配置与命令解析） */
+  export function discoverStartupLspServers(
+    cwd: string,
+    status?: Map<string, IdeLspServerStatusLite>,
+  ): Promise<IdeLspServerStatusLite[]>;
+
+  /** 并行预热 LSP 服务器（lazy=false 或显式预热时调用） */
+  export function warmupLspServers(
+    cwd: string,
+    options?: { onConnecting?: (name: string) => void },
+  ): Promise<{ servers: IdeLspServerStatusLite[] }>;
+
+  /** 查询当前存活 LSP 客户端状态 */
+  export function getLspStatus(): IdeLspServerStatusLite[];
+
+  /** 启用/禁用共享 LSP（mux 客户端路径；须在首次 getOrCreateClient 前调用） */
+  export function setSharedLspEnabled(enabled: boolean): void;
+
+  /** 关停全部 LSP 客户端（worker 退出清理） */
+  export function shutdownAll(): Promise<void>;
+
+  /** 关停配置已被替换的旧客户端（identity-aware key 失配实例；返回被关停名称） */
+  export function shutdownStaleClients(
+    cwd: string,
+    activeServers: Array<[string, unknown]>,
+    signal?: AbortSignal,
+  ): Promise<string[]>;
+
+  /** 清理指定服务器的初始化失败负缓存（reload 后允许重试） */
+  export function clearInitializationFailure(config: unknown, cwd: string): void;
+
+  /** 同步当前存活客户端与空闲回收器状态 */
+  export function reconcileIdleChecker(): void;
+}
+
+// info 内核 LSP 子路径声明（server/config/diagnostics 细分模块；能力域 sync/save 链使用）
+declare module '@oh-my-pi/pi-coding-agent/lsp/servers' {
+  /** 全文直写同步（didOpen/didChange）到匹配该文件的服务器 */
+  export function syncFileContent(
+    absolutePath: string,
+    content: string,
+    cwd: string,
+    servers: Array<[string, unknown]>,
+    signal?: AbortSignal,
+    createMissing?: boolean,
+  ): Promise<void>;
+  /** 保存通知（didSave 扇出） */
+  export function notifyFileSaved(
+    absolutePath: string,
+    cwd: string,
+    servers: Array<[string, unknown]>,
+    signal?: AbortSignal,
+    createMissing?: boolean,
+  ): Promise<void>;
+}
+
+declare module '@oh-my-pi/pi-coding-agent/lsp/config' {
+  /** 读取 cwd 生效的 LSP 配置（defaults + 各级文件配置合并；带 per-cwd 缓存） */
+  export function getConfig(cwd: string): unknown;
+  /** 取匹配文件的服务器列表（按扩展名/文件名路由） */
+  export function getServersForFile(config: unknown, filePath: string): Array<[string, unknown]>;
+  /** 取配置内全部启用服务器（workspace 级操作用） */
+  export function getLspServers(config: unknown): Array<[string, unknown]>;
+  /** 按 cwd 缓存的配置表（reload 时删除对应键使磁盘变更可见） */
+  export const configCache: Map<string, unknown>;
+}
+
+declare module '@oh-my-pi/pi-coding-agent/lsp/diagnostics' {
+  /** 延迟诊断等待预算（max(12s, requestTimeout*1000)；冷启动慢服务器晚到而非丢弃） */
+  export function deferredDiagnosticsWaitMs(requestTimeoutSec: number | undefined): number;
+
+  /** 会话级诊断账本（按文件记录已见诊断身份；reduce 只返回新增） */
+  export class DiagnosticsLedger {
+    /** 折叠已展示诊断（fresh 为新增加权消息；全空清账） */
+    reduce(absPath: string, result: { server?: string; messages: string[]; summary: string; errored: boolean }): {
+      server?: string;
+      messages: string[];
+      summary: string;
+      errored: boolean;
+    };
+  }
+
+  /** 单文件诊断采集（内联等待预算内返回；无服务器时 undefined） */
+  export function getDiagnosticsForFile(
+    absolutePath: string,
+    cwd: string,
+    servers: Array<[string, unknown]>,
+    options?: { timeoutMs?: number },
+  ): Promise<
+    | {
+        server?: string;
+        messages: string[];
+        summary: string;
+        errored: boolean;
+      }
+    | undefined
+  >;
+
+  /** LSP/CLI 格式化（isLinter 服务器优先；无 formatter 时 unsupported） */
+  export function formatContent(
+    absolutePath: string,
+    content: string,
+    cwd: string,
+    servers: Array<[string, unknown]>,
+    signal?: AbortSignal,
+  ): Promise<{ content: string; failed: boolean; unsupported: boolean; formatter?: string }>;
 }
 
 // info 外置浏览器宿主能力声明（独立 Chromium 实例；上游为宿主动作桥，非语言内核）

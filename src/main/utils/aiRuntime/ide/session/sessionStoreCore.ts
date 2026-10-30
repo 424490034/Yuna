@@ -35,6 +35,8 @@ export interface SessionStoreMessage {
   content: string;
   // info 终态标记
   status?: string;
+  // info 本轮思考纯文本（历史折叠块数据源；旧数据缺省）
+  thinking?: string;
   // info 结构化附加字段（图片/文件引用等）
   parts?: unknown[];
   // info 结构化内容块（可选；旧消息无此字段，读取端按 parts 回退）
@@ -57,6 +59,8 @@ export interface SessionThreadMeta {
 
 // info 存储消息 entry（在 message 基础上保留渲染层附加字段；blocks 继承自 MessageEntry）
 export interface StoredMessageEntry extends MessageEntry {
+  // info 本轮思考纯文本
+  thinking?: string;
   // info 结构化附加字段
   parts?: unknown[];
   // info 旁注元数据
@@ -78,7 +82,7 @@ export interface SessionLoadResult {
 }
 
 // info 路径段清洗（Windows 非法字符归一 + 空值占位）
-function sanitizeSegment(value: string): string {
+export function sanitizeSegment(value: string): string {
   const cleaned = value.replace(/[\\/:*?"<>|]+/g, '-').replace(/^-+|-+$/g, '');
   return cleaned || '_';
 }
@@ -117,6 +121,8 @@ export function storedEntryFromMessage(input: {
     role: message.role as MessageEntry['role'],
     content: message.content,
     ...(message.status ? { status: message.status } : {}),
+    // info 思考文本随消息落库，供历史折叠块还原
+    ...(message.thinking ? { thinking: message.thinking } : {}),
     ...(message.parts ? { parts: message.parts } : {}),
     ...(blocks ? { blocks } : {}),
     ...(message.meta !== undefined ? { meta: message.meta } : {}),
@@ -158,6 +164,7 @@ export function entryToStoreMessage(entry: MessageEntry | CustomMessageEntry): S
     role: entry.role,
     content: entry.content,
     ...(('status' in entry && typeof entry.status === 'string') ? { status: entry.status } : {}),
+    ...(stored.thinking ? { thinking: stored.thinking } : {}),
     ...(stored.parts ? { parts: stored.parts } : {}),
     ...(stored.blocks ? { blocks: stored.blocks } : {}),
     ...(stored.meta !== undefined ? { meta: stored.meta } : {}),

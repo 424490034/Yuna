@@ -6,6 +6,7 @@ import { resolve } from 'path';
 import fs from 'fs';
 import net from 'net';
 import electronmon from 'electronmon';
+import { yunaScopePlugin } from './scripts/yuna-scope/plugin';
 
 // info 开发链路 socket 错误兜底：
 // info electronmon 的 restart() 在 Windows 上以硬终止方式结束 Electron 进程，
@@ -256,6 +257,8 @@ export default defineConfig({
   customLogger,
 
   plugins: [
+    // info yuna 作用域样式虚拟模块：将 8 个 yuna 源样式改写为 .yuna-scope 作用域后注入
+    yunaScopePlugin(),
     // info 渲染层 node 内置模块安全桩（经 renderer 插件官方 resolve.build 通道注入）：
     // info vite-plugin-electron-renderer v1 将内置模块（crypto 等）生成为运行时 require shim，
     // info 而 contextIsolation 窗口的页面世界不存在 require，导入即抛 ReferenceError；
@@ -299,6 +302,12 @@ export default defineConfig({
             outDir: resolve(__dirname, 'dist-electron/main'),
             rolldownOptions: {
               external: isMainProcessExternal,
+              // info rolldown 在 CJS 输出下常量内联后，若该常量所在模块同时被静态与动态导入，
+              // info 生成命名空间时会因符号已从 chunk 中消除而 panic（从 1.2.9 至 1.2.15 均可复现）；
+              // info 关闭常量内联规避该缺陷，仅影响优化不影响产物语义。
+              optimization: {
+                inlineConst: false,
+              },
               onwarn(warning, defaultHandler) {
                 if (
                   warning.code === 'INVALID_ANNOTATION' &&

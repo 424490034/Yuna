@@ -97,7 +97,7 @@
 
 关键发现：
 
-- `aiRuntime/agentSession/**` —— **零 electron import**，含 `AgentSessionRuntimeService`、`startAgentSessionRun`、`persistence/`
+- `aiRuntime/agentSession/**` —— **零 electron import**，含 `AgentSessionRuntimeService`、会话 ID 生成、`persistence/`
 - `aiRuntime/core/stream/StreamManager.ts` —— imports 无 electron；仅 :534-541 用 `webContents.id`（number）做归属校验，是纯数据
 - `aiRuntime/core/session/*` —— imports 仅 uuid / store / 类型 / logger
 - `aiRuntime/runtimes/**` —— 仅 2 处 `import type`（纯类型）

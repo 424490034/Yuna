@@ -179,6 +179,31 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 		setRefsByPath(state.refs);
 	}, [fetchWorkspaceRecents]);
 
+	/** 全局默认工作区兜底是否已尝试（挂载期仅执行一次） */
+	const ensureGlobalRootTriedRef = useRef(false);
+
+	// info 挂载时兜底全局默认工作区：主进程在窗口未登记且全局无根时写入用户主目录并登记本窗口；
+	// info 已显式关闭工作区的窗口由主进程保持空根，不会被强制回填
+	useEffect(() => {
+		if (!shell || ensureGlobalRootTriedRef.current) return;
+		ensureGlobalRootTriedRef.current = true;
+		void (async () => {
+			try {
+				const r = (await shell.invoke('workspace:ensureGlobalRoot')) as {
+					ok?: boolean;
+					root?: string | null;
+				};
+				const root = r?.ok && typeof r.root === 'string' && r.root.length > 0 ? r.root : null;
+				if (!root) return;
+				// info 仅在当前仍为空时写入，避免覆盖并发打开的工作区
+				setWorkspace((prev) => prev ?? root);
+				await refreshWorkspaceRecents();
+			} catch {
+				// info 兜底失败不阻断其它工作区能力（保持空态欢迎引导）
+			}
+		})();
+	}, [shell, refreshWorkspaceRecents]);
+
 	/**
 	 * 添加参考项目（主进程校验嵌套/去重；成功后刷新 folder 列表）。
 	 * mainPath 指定时为历史主项目绑定（不要求当前已挂载工作区）；缺省作用于当前工作区。

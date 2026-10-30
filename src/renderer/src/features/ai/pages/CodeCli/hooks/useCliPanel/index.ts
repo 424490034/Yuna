@@ -8,7 +8,6 @@ import {
   LOGIN_CAPABLE_CLI_TOOLS,
 } from '../../../../../../../../shared/types/codeCli';
 import type { ProviderAccount } from '../../../../../openclaw/lib/providers';
-import { useProviderStore } from '../../../../../openclaw/stores/providers';
 import {
   useClearCodeCliConfig,
   useGetAvailableTerminals,
@@ -24,6 +23,7 @@ import {
 import { useCliToolInstall } from '../useCliToolInstall';
 import { useCliVersionStatuses } from '../useCliVersionStatuses';
 import { useCodeCli } from '../useCodeCli';
+import { useYunaCodeCliSource } from '../useYunaCodeCliSource';
 import { useConfigMetadata } from '../useConfigMetadata';
 import { useDeepSeekHarnessController } from '../useDeepSeekHarnessController';
 import { useHermesDashboardController } from '../useHermesDashboardController';
@@ -58,14 +58,18 @@ export function useCliPanel() {
     togglePinTool,
     setTerminal,
     setDirectory,
-    setLaunchParameters,
-    launchParameters,
     selectFolder,
     refreshConfigs,
   } = useCodeCli();
 
-  // info 供应商账户列表
-  const accounts = useProviderStore((state) => state.accounts);
+  // info 供应商/模型列表唯一来源：yuna settings 平台桥（宿主账户仅补齐缺失字段）
+  const {
+    accounts,
+    models,
+    error: modelSourceError,
+    isLoading: modelsLoading,
+    refresh: refreshModelSource,
+  } = useYunaCodeCliSource();
   // info 二进制偏好查询（customTools 数据源；manual:false 自动首查，增删改后 refreshBinary 联动）
   const [{ data: binaryData }, refreshBinary] = useBinaryPreferenceQuery();
   // info 自定义工具列表（后端偏好数据，无数据时回退空数组；useMemo 稳定引用，避免下游 useMemo 每渲染重建）
@@ -123,14 +127,11 @@ export function useCliPanel() {
       [selectedCliTool]: { ...statuses[selectedCliTool], uninstallBlockReason: blockReason },
     };
   }, [statuses, dependents, selectedCliTool]);
-  // info 配置元信息（模型目录 + 协议过滤 + 展示名称）
-  const {
+  // info 配置元信息（协议过滤 + 模型过滤 + 展示名称；模型列表来自 yuna 数据源）
+  const { filterProviders, makeModelFilter, resolveProviderMeta } = useConfigMetadata(
+    selectedCliTool,
     models,
-    filterProviders,
-    makeModelFilter,
-    resolveProviderMeta,
-    isLoading: modelsLoading,
-  } = useConfigMetadata(selectedCliTool);
+  );
   // info 过滤 + sortIndex 排序供应商
   // info 虚拟条目（own-login / 本地网关）置于列表前部，参与排序但不经过 filterProviders
   const showOwnLoginCard = LOGIN_CAPABLE_CLI_TOOLS.has(selectedCliTool);
@@ -204,8 +205,6 @@ export function useCliPanel() {
   const [launchOpen, setLaunchOpen] = useState(false);
   // info 启动对话框本次选择的模型 id（完整 provider/model 格式；null 使用配置默认）
   const [launchModelId, setLaunchModelId] = useState<string | null>(null);
-  // info 启动副指令草稿（对话框输入，启动成功后写回工具配置）
-  const [launchParametersDraft, setLaunchParametersDraft] = useState('');
   // info 网关配置面板可见（选底层供应商 + 模型）
   const [gatewayConfigOpen, setGatewayConfigOpen] = useState(false);
   // info 启用/停用操作中的 provider id
@@ -215,11 +214,6 @@ export function useCliPanel() {
   useEffect(() => {
     setLaunchModelId(currentProviderConfig?.modelId ?? null);
   }, [currentProviderConfig?.modelId]);
-
-  // info 启动对话框打开时以持久化的启动副指令重置草稿（关闭期间的草稿下次打开不残留）
-  useEffect(() => {
-    if (launchOpen) setLaunchParametersDraft(launchParameters ?? '');
-  }, [launchOpen, launchParameters]);
 
   // info 当前 provider 账户（启动模型选项来源：主模型 + 备用模型）
   const currentLaunchProvider = useMemo(
@@ -298,9 +292,6 @@ export function useCliPanel() {
     currentProviderId,
     currentProviderConfig,
     launchModelId,
-    launchParameters,
-    launchParametersDraft,
-    setLaunchParameters,
     upsertProviderConfig,
     isCurrentOwnLogin,
     isCurrentGateway,
@@ -351,9 +342,6 @@ export function useCliPanel() {
     launchModelId,
     launchModelOptions,
     setLaunchModelId,
-    // info 启动副指令草稿 + 修改回调（由 CodeCliPanel 传入 LaunchDialog）
-    launchParametersDraft,
-    setLaunchParametersDraft,
     gatewayConfigOpen,
     terminals,
     directory,
@@ -362,6 +350,8 @@ export function useCliPanel() {
     models,
     makeModelFilter,
     modelsLoading,
+    modelSourceError,
+    refreshModelSource,
     sidebarTools,
     onCustomToolsChanged,
     handlers: {

@@ -595,4 +595,23 @@ describe('sessionStoreCore', () => {
       expect(fs.readFileSync(file, 'utf-8')).toBe(raw);
     });
   });
+  it('thinking 字段随消息落库并在重载后还原，缺省消息不补字段', async () => {
+    const withThinking: SessionStoreMessage[] = [
+      { id: 'm1', role: 'user', content: '问题' },
+      { id: 'm2', role: 'assistant', content: '答', thinking: '先分析\n再执行' },
+      { id: 'm3', role: 'assistant', content: '无思考' },
+    ];
+    const file = sessionFilePath({ root, workspaceKey: meta.workspaceKey, threadId: 't11' });
+    await migrateSnapshotToJsonl({ root, meta, threadId: 't11', messages: withThinking });
+
+    // info 落盘 entry 带 thinking（raw 与附加字段均可还原）
+    const lines = fs.readFileSync(file, 'utf-8').trimEnd().split('\n');
+    expect(lines[2]).toContain('"thinking":"先分析\\n再执行"');
+
+    const loaded = await loadSession({ root, meta, threadId: 't11' });
+    expect(loaded.source).toBe('jsonl');
+    expect(loaded.messages[1]?.thinking).toBe('先分析\n再执行');
+    // info 无思考的消息不补字段，重载后保持缺省
+    expect(loaded.messages[2]?.thinking).toBeUndefined();
+  });
 });

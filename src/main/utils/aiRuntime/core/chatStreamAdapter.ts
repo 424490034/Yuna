@@ -162,7 +162,7 @@ function isStreamStall(err: unknown): boolean {
 
 // info 为异步迭代器添加空闲超时 — 若在 timeoutMs 内无新 chunk 则终止迭代
 // info 同时监听 abortSignal，中止时立即退出而非等待超时
-// info EdgeChatContextProvider 等非 agent-session 提供方复用，防止 Provider 僵死导致流永久挂起
+// info 非 agent-session 提供方复用，防止 Provider 僵死导致流永久挂起
 export async function* withIdleTimeout<T>(
   source: AsyncIterable<T>,
   timeoutMs: number,

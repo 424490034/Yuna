@@ -15,6 +15,7 @@ import {
 	stripPlanDocumentForChatDisplay,
 } from '../utils/planParser';
 import { classifyUnifiedDiffLines } from './unifiedDiffLines';
+import { DYNAMIC_UI_FENCE_LANGUAGE } from '../components/panel/widgetBlockUtils';
 
 /**
  * 将助手消息拆成 Markdown / 活动行 / 内联文件编辑卡片（Cursor 风格）。
@@ -145,6 +146,8 @@ export type AssistantSegment =
 	| { type: 'command'; lang: string; body: string }
 	/** 围栏已开、闭合 ``` 未到达（流式），独立成段以便立即渲染代码卡片壳 */
 	| { type: 'streaming_code'; lang: string; body: string }
+	/** dynamic-ui 可视化组件围栏（闭合），独立成段以便按上下文分派占位卡或完整组件 */
+	| { type: 'dynamic_ui'; content: string }
 	| ActivitySegment
 	| ActivityGroupSegment
 	| { type: 'file_changes'; files: FileChangeSummary[] }
@@ -266,7 +269,10 @@ function segmentTextWithFenceSupport(text: string): AssistantSegment[] {
 			break;
 		}
 		const body = text.slice(langEnd + 1, close);
-		if (lang === 'diff' || isUnifiedDiffBody(body)) {
+		if (lang === DYNAMIC_UI_FENCE_LANGUAGE) {
+			// info 可视化组件围栏：独立成段，避免落入 markdown 后在分析期直接渲染 iframe
+			out.push({ type: 'dynamic_ui', content: body });
+		} else if (lang === 'diff' || isUnifiedDiffBody(body)) {
 			for (const piece of splitUnifiedDiffFiles(body)) {
 				if (piece.trim()) out.push({ type: 'diff', diff: piece.trimEnd() });
 			}

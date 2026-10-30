@@ -35,10 +35,6 @@ interface UseCliLaunchActionsDeps {
   currentProviderConfig: CliProviderConfig | null;
   // info 启动对话框本次选择的模型 id（完整 provider/model 格式；null 使用配置默认）
   launchModelId: string | null;
-  // info 持久化的启动副指令（工具配置中的值，成功启动后与草稿对比写回）
-  launchParameters?: string;
-  // info 启动副指令草稿（对话框输入值，启动请求携带）
-  launchParametersDraft: string;
   // info 更新 provider 配置（启动所选模型写回默认）
   upsertProviderConfig: (
     providerId: string,
@@ -70,8 +66,6 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
     currentProviderId,
     currentProviderConfig,
     launchModelId,
-    launchParameters,
-    launchParametersDraft,
     upsertProviderConfig,
     isCurrentOwnLogin,
     isCurrentGateway,
@@ -94,14 +88,6 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
   const setDirectory = useCallback(
     async (dir: string) => {
       await writeToolState((prev) => ({ ...prev, directory: dir }));
-    },
-    [writeToolState],
-  );
-
-  // info 设置启动副指令（写 store parameters 字段，空串表示清空）
-  const setLaunchParameters = useCallback(
-    async (value: string) => {
-      await writeToolState((prev) => ({ ...prev, parameters: value }));
     },
     [writeToolState],
   );
@@ -137,8 +123,8 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
   // info 启动工具（组装启动参数并调用后端；gateway 走网关转发，own-login 不注入凭据）
   const handleLaunch = useCallback(async () => {
     if (!directory || !activeMeta) return;
-    // info 启动副指令草稿：去空白后过白名单，不安全直接拦截（主进程启动器同源校验兜底）
-    const trimmedParameters = launchParametersDraft.trim();
+    // info 启动副指令读当前 providerConfig（配置编辑弹窗维护）：去空白后过白名单，不安全直接拦截（主进程启动器同源校验兜底）
+    const trimmedParameters = (currentProviderConfig?.parameters ?? '').trim();
     if (trimmedParameters && !isSafeLaunchParameters(trimmedParameters)) {
       messageRef.current.error(t('settings.codeCli.dialog.launch.parametersUnsafe'));
       return;
@@ -176,14 +162,6 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
     });
     if (res.data?.data?.success) {
       messageRef.current.success(t('settings.codeCli.panel.launched', { tool: activeMeta.label }));
-      // info 启动副指令写回工具配置（值变化才写，写回失败不阻断启动流程）
-      if (trimmedParameters !== (launchParameters ?? '')) {
-        try {
-          await setLaunchParameters(trimmedParameters);
-        } catch {
-          // info 写回失败仅静默，不阻断已成功的启动
-        }
-      }
       // info 启动所选模型写回默认（下次启动默认使用该模型），写回失败不阻断启动流程
       if (
         launchModelId &&
@@ -210,9 +188,6 @@ export function useCliLaunchActions(deps: UseCliLaunchActionsDeps) {
     currentProviderId,
     currentProviderConfig,
     launchModelId,
-    launchParameters,
-    launchParametersDraft,
-    setLaunchParameters,
     upsertProviderConfig,
     refreshConfigs,
     launchTool,

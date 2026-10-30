@@ -1,6 +1,6 @@
 // info BuiltinAgentCard 测试 — 验证卡片渲染与交互事件
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import type { SubagentConfig } from '../../../../../../../../main/utils/aiRuntime/agents/subagents/types';
 
@@ -145,6 +145,37 @@ describe('BuiltinAgentCard', () => {
     fireEvent.click(screen.getByText('详情'));
     expect(onShowDetail).toHaveBeenCalledTimes(1);
     expect(onShowDetail).toHaveBeenCalledWith(mockAgent);
+  });
+
+  it('enabled=false 时展示已停用标签', () => {
+    render(
+      <BuiltinAgentCard
+        agent={{ ...mockAgent, enabled: false }}
+        onEdit={jest.fn()}
+        onShowDetail={jest.fn()}
+        onChat={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByText('已停用')).toBeInTheDocument();
+  });
+
+  it('点击启停开关触发 onToggleEnabled', async () => {
+    const onToggleEnabled = jest.fn(async () => undefined);
+    render(
+      <BuiltinAgentCard
+        agent={mockAgent}
+        onEdit={jest.fn()}
+        onShowDetail={jest.fn()}
+        onChat={jest.fn()}
+        onToggleEnabled={onToggleEnabled}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('switch'));
+    await waitFor(() =>
+      expect(onToggleEnabled).toHaveBeenCalledWith('builtin:test-agent', false),
+    );
   });
 
   it('点击"编辑"按钮触发 onEdit', () => {

@@ -1,6 +1,6 @@
 // info 已安装 Skills 数据 Hook
-// info 对接 nodeServe 的 SkillManager API
-// info 从后端的 getSkillManagerList() 获取分区数据
+// info 列表仍宿主旧源：对接 nodeServe 的 /skill-manager/list
+// info 从后端的 getSkillManagerList() 获取分区数据（bundled/custom 分区、卸载/开关/文件查看依赖该源）
 import { useState, useCallback, useMemo } from 'react';
 import {
   useSkillManagerList,

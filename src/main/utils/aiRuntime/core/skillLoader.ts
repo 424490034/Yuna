@@ -129,6 +129,8 @@ function loadSkillFromDir(
     enabled: defaultEnabled,
     source,
     checksum,
+    // info 技能基目录：skill:// 协议寻址（正文与子资源按需读取）依赖
+    skillDir: dirPath,
   };
 }
 

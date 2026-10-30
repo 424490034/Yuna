@@ -6,6 +6,9 @@ import { dirname } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
 import { resolveDshBunRuntime } from '../../../aiRuntime/runtimes/dsh/bunRuntime';
+import { mapYunaLspOverridesToOmp } from './lspSettingsRuntime';
+import { resolveYunaLspSettings } from '../../../aiRuntime/ide/settings/lspSettings';
+import { writeKernelLspConfigFile } from '../../../aiRuntime/ide/chat/kernelLspConfigBridge';
 import {
   buildWorkerEnv,
   IdeToolRpcError,
@@ -18,6 +21,8 @@ import {
   encodeOmpFrame,
   isWorkerToMainFrame,
   IdeToolJsonlParser,
+  type IdeLspEventFrame,
+  type IdeLspManageOp,
   type IdeToolMainToWorkerFrame,
   type IdeToolName,
   type IdeToolWorkerToMainFrame,
@@ -83,6 +88,8 @@ export class IdeToolWorkerClient {
   });
   /** 构造选项 */
   private readonly options: IdeToolWorkerClientOptions;
+  /** 内核 LSP 事件监听器（lsp-event 帧广播；返回退订函数） */
+  private readonly lspEventListeners = new Set<(frame: IdeLspEventFrame) => void>();
 
   constructor(options: IdeToolWorkerClientOptions = {}) {
     this.options = options;
@@ -161,6 +168,48 @@ export class IdeToolWorkerClient {
     return result as { pong: boolean; bunVersion: string };
   }
 
+  /** 内核 LSP 管理操作（warmup/status/reload/shutdown）；worker 未就绪时按 NOT_READY 降级语义上抛 */
+  async lspManage(manageOp: IdeLspManageOp, cwd?: string): Promise<unknown> {
+    await this.ensureReady();
+    return this.sendRequest(
+      (id) => (cwd ? { op: 'lsp-manage', id, manageOp, cwd } : { op: 'lsp-manage', id, manageOp }),
+      this.options.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
+    );
+  }
+
+  /** 落盘后 LSP 直写同步（flush=false 时仅直写不采集；诊断由轮末 flush 调用采集） */
+  async lspSync(
+    cwd: string,
+    absPath: string,
+    content: string,
+    sessionKey: string,
+    kind: 'write' | 'edit',
+    flush: boolean,
+  ): Promise<unknown> {
+    await this.ensureReady();
+    return this.sendRequest(
+      (id) => ({ op: 'lsp-sync', id, cwd, absPath, content, sessionKey, kind, flush }),
+      this.options.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
+    );
+  }
+
+  /** 格式化重写后的保存通知（didSave 扇出） */
+  async lspSave(cwd: string, absPath: string): Promise<void> {
+    await this.ensureReady();
+    await this.sendRequest(
+      (id) => ({ op: 'lsp-save', id, cwd, absPath }),
+      this.options.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
+    );
+  }
+
+  /** 订阅内核 LSP 事件（deferred-diagnostics/startup）；返回退订函数 */
+  onLspEvent(listener: (frame: IdeLspEventFrame) => void): () => void {
+    this.lspEventListeners.add(listener);
+    return () => {
+      this.lspEventListeners.delete(listener);
+    };
+  }
+
   /** 停止 worker（进行中请求经 exit 收口拒绝） */
   shutdown(): void {
     this.child?.kill();
@@ -174,7 +223,8 @@ export class IdeToolWorkerClient {
     const entry = this.options.workerEntry ?? resolveIdeToolWorkerEntry();
     const child = (this.options.spawnImpl ?? defaultSpawnImpl)(bunPath, ['--no-env-file', entry], {
       cwd: dirname(entry),
-      env: buildWorkerEnv(),
+      // info 内核 LSP 会话设置随启动注入（overrides JSON；缺省不注入保持上游默认值）
+      env: buildWorkerEnv(this.options.lspOverrides),
       windowsHide: true,
     });
     this.child = child;
@@ -238,6 +288,24 @@ export class IdeToolWorkerClient {
         break;
       case 'log':
         this.log(frame.level, frame.message);
+        break;
+      case 'lsp-manage-result':
+        // info 管理应答复用 pending 表按 id 收口；失败转为通用错误
+        if (frame.ok) {
+          this.settle(frame.id, undefined, frame.result);
+        } else {
+          this.settle(frame.id, new IdeToolRpcError('TOOL_ERROR', frame.error ?? 'LSP 管理操作失败', false));
+        }
+        break;
+      case 'lsp-event':
+        // info 事件帧不关联请求，广播给全部监听器（监听器异常不阻断分发）
+        for (const listener of [...this.lspEventListeners]) {
+          try {
+            listener(frame);
+          } catch (error) {
+            this.log('warn', `LSP 事件监听器异常: ${String(error)}`);
+          }
+        }
         break;
       default:
         break;
@@ -346,10 +414,39 @@ export class IdeToolWorkerClient {
 // info 进程级单例：IDE worker 全主进程共用一个 Bun 子进程
 let singleton: IdeToolWorkerClient | null = null;
 
-/** 获取进程级 IDE worker 客户端单例（懒创建） */
+/** 获取进程级 IDE worker 客户端单例（懒创建；内核 LSP overrides 随启动注入 worker env） */
 export function getIdeToolWorkerClient(): IdeToolWorkerClient {
-  if (!singleton) singleton = new IdeToolWorkerClient();
+  if (!singleton) {
+    // info 设置读取失败时保持上游默认值（内核轨开关缺省开启）
+    let lspOverrides: Record<string, unknown> | undefined;
+    try {
+      // info servers 落内核原生用户配置文件（异步尽力而为；不阻塞单例创建）
+      const settings = resolveYunaLspSettings();
+      if (Object.keys(settings.servers).length > 0) {
+        void writeKernelLspConfigFile(settings.servers).catch(() => undefined);
+      }
+      lspOverrides = mapYunaLspOverridesToOmp(resolveYunaLspSettingsForWorker());
+    } catch {
+      lspOverrides = undefined;
+    }
+    singleton = new IdeToolWorkerClient({ lspOverrides });
+  }
   return singleton;
+}
+
+/** 读取 yuna lsp 设置为扁平 overrides 形状（enabled/lazy/... 8 项，出现项才收集） */
+function resolveYunaLspSettingsForWorker(): Record<string, unknown> | undefined {
+  const settings = resolveYunaLspSettings();
+  return {
+    enabled: settings.enabled,
+    lazy: settings.lazy,
+    shared: settings.shared,
+    formatOnWrite: settings.formatOnWrite,
+    diagnosticsOnWrite: settings.diagnosticsOnWrite,
+    diagnosticsOnEdit: settings.diagnosticsOnEdit,
+    diagnosticsDeduplicate: settings.diagnosticsDeduplicate,
+    requestTimeout: settings.requestTimeout,
+  };
 }
 
 /** 重置单例（仅测试使用；进行中请求随旧实例退出收口） */

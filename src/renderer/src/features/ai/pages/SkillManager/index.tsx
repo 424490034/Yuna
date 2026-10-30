@@ -1,6 +1,6 @@
 // info Skills 管理器主页面
 // info 包含继承开关、市场浏览和已安装管理两个子视图
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import styled from 'styled-components';
 import { Button, Switch, Tooltip, message } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -134,11 +134,17 @@ export const SkillManagerPage: React.FC = () => {
   // info 继承开关 loading 状态
   const [inheritLoading, setInheritLoading] = useState(false);
 
-  // info 市场数据 Hook
-  const marketHook = useSkillMarket();
-
-  // info 已安装数据 Hook
+  // info 已安装数据 Hook（列表仍宿主旧源 /skill-manager/list）
   const installedHook = useInstalledSkills();
+
+  // info 市场数据 Hook（搜索/安装走 yuna 通道，安装成功后刷新旧源列表）
+  const marketHook = useSkillMarket({ onInstalled: installedHook.refresh });
+
+  // info 已安装 slug 集合（用于市场卡片安装态）
+  const installedSlugs = useMemo(
+    () => installedHook.allSkills.map((skill) => skill.slug),
+    [installedHook.allSkills],
+  );
 
   // info 切换 Tab
   const handleTabChange = useCallback((tab: SkillViewTab) => {
@@ -250,6 +256,9 @@ export const SkillManagerPage: React.FC = () => {
             loading={marketHook.loading}
             error={marketHook.error}
             onSearch={marketHook.doSearch}
+            installedSlugs={installedSlugs}
+            installingKey={marketHook.installingKey}
+            onInstall={marketHook.installSkill}
           />
         ) : (
           <SkillInstalledView

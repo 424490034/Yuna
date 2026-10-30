@@ -1,7 +1,7 @@
 // info 审批 IPC Handler — F36 工具审批的统一 IPC 通道
-// info 使用单一通道 ai:tool-approval:respond，内部双路径分发：
-// info   路径1: Agent 工具 → ToolApprovalRegistry.dispatch()（阻塞 Promise）
-// info   路径2: MCP 工具 → applyApprovalDecisions + continue-conversation
+// info 使用单一通道 ai:tool-approval:respond，按等待器优先、注册表兜底分发：
+// info   路径1: 审批等待器 → notifyApprovalComplete
+// info   路径2: Agent 工具 → ToolApprovalRegistry.dispatch()（阻塞 Promise）
 // info 废弃旧通道 AIInteractiveToolConfirm / AIInteractiveToolResult
 
 import { ipcMain } from 'electron';
@@ -34,24 +34,9 @@ let approvalRegistry: {
     | undefined;
 } | null = null;
 
-let continueConversationHandler:
-  ((payload: ToolApprovalRespondPayload) => Promise<boolean>) | null = null;
-
 // info 注入审批注册表实例（由 tools/index.ts 初始化时调用）
 export function setApprovalRegistry(registry: typeof approvalRegistry): void {
   approvalRegistry = registry;
-}
-
-// info 注入 continue-conversation 处理器
-export function setContinueConversationHandler(
-  handler: typeof continueConversationHandler,
-): void {
-  continueConversationHandler = handler;
-}
-
-// info 获取 continue-conversation 处理器（供 approvalCompletionHandler 注册条目的 resolve 回调使用）
-export function getContinueConversationHandler(): typeof continueConversationHandler {
-  return continueConversationHandler;
 }
 
 // info 验证审批响应载荷的完整性
@@ -106,15 +91,14 @@ function recordSessionScopeApproval(payload: ToolApprovalRespondPayload): void {
 
 // info 审批响应统一决策 — IPC handler（ai:tool-approval:respond）与 HTTP 审批端点
 // info（/ai/stream/approval）共用的单一决策实现，保证两通道语义一致
-// info 返回匹配通道：waiter（SSE 等待器前缀兼容）/ registry（agent-session 审批注册表）/
-// info conversation（MCP continue-conversation）/ none（全 miss）
+// info 返回匹配通道：waiter（SSE 等待器前缀兼容）/ registry（agent-session 审批注册表）/ none（全 miss）
 export async function resolveApprovalRespondPayload(
   payload: ToolApprovalRespondPayload,
 ): Promise<{
   ok: boolean;
-  matched: 'waiter' | 'registry' | 'conversation' | 'none';
+  matched: 'waiter' | 'registry' | 'none';
 }> {
-  // info approve-for-session：会话范围决策先记录记忆键（三条路径共用，命中后免审批）
+  // info approve-for-session：会话范围决策先记录记忆键（两条路径共用，命中后免审批）
   recordSessionScopeApproval(payload);
 
   // info 路径 0（最优先）：topicId 存在时唤醒 SSE 等待器
@@ -141,7 +125,7 @@ export async function resolveApprovalRespondPayload(
     }
   }
 
-  // info 路径 1: Agent 工具 — 尝试 ToolApprovalRegistry.dispatch()（consumeStream 注册的条目）
+  // info 路径 1: Agent 工具 — 尝试 ToolApprovalRegistry.dispatch()（审批注册表条目）
   if (approvalRegistry) {
     const dispatched = approvalRegistry.dispatch(payload.approvalId, {
       approved: payload.approved,
@@ -157,20 +141,8 @@ export async function resolveApprovalRespondPayload(
     }
   }
 
-  // info 路径 2: MCP 工具 / Desktop/Wallpaper 批处理模式 — 走 continue-conversation
-  // info handler 返回是否真实命中（会话存在且恢复动作已执行），未命中不得静默成功
-  if (continueConversationHandler && payload.topicId) {
-    aiLogger.info(
-      `[aiToolApproval] 路径2(MCP/Desktop/Wallpaper): topicId=${payload.topicId}, anchorId=${payload.anchorId}`,
-    );
-    const handled = await continueConversationHandler(payload);
-    if (handled) {
-      return { ok: true, matched: 'conversation' };
-    }
-  }
-
   aiLogger.warn(
-    `[aiToolApproval] 无法处理审批响应: approvalId=${payload.approvalId}, 没有匹配的等待器/注册表条目且 continueConversationHandler 未就绪`,
+    `[aiToolApproval] 无法处理审批响应: approvalId=${payload.approvalId}, 没有匹配的等待器/注册表条目`,
   );
   return { ok: false, matched: 'none' };
 }

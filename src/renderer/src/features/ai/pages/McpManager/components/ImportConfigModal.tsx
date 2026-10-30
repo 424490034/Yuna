@@ -4,6 +4,7 @@ import React, { useState, useCallback, useMemo } from 'react';
 import { Input, Button, Alert, Tag, message, Tabs, Upload } from 'antd';
 import { ImportOutlined, UploadOutlined, InboxOutlined } from '@ant-design/icons';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
@@ -268,7 +269,7 @@ export const ImportConfigModal: React.FC<ImportConfigModalProps> = ({
             <ScrollableBody>
               {/* 解析错误 */}
               {parseError && (
-                <Alert message={parseError} type="error" showIcon closable />
+                <Alert title={parseError} type="error" showIcon closable />
               )}
 
               {/* JSON 输入 */}
@@ -322,7 +323,7 @@ export const ImportConfigModal: React.FC<ImportConfigModalProps> = ({
                     )}
                   </ResultStats>
                   {results.filter((r) => !r.success).map((r) => (
-                    <Alert key={r.name} message={`${r.name}: ${r.error}`} type="error" showIcon />
+                    <Alert key={r.name} title={`${r.name}: ${r.error}`} type="error" showIcon />
                   ))}
                 </div>
               )}
@@ -393,6 +394,7 @@ export const ImportConfigModal: React.FC<ImportConfigModalProps> = ({
 
   return (
     <Modal
+      getContainer={() => getAiWindowContainer()}
       title="导入 MCP 配置"
       open={open}
       onCancel={handleClose}

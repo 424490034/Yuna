@@ -43,6 +43,15 @@ export function buildKimiFiles(
     model: resolved.model,
     max_context_size: resolved.contextWindow ?? 128000,
   };
+  // info 备用模型展开：以 `${key}/${model}` 为 key 追加条目（主模型条目与 default_model 引用保持不变），
+  // info 备用模型按主模型能力兜底（同一供应商账户共用上下文窗口）
+  for (const fallbackModel of resolved.fallbackModels ?? []) {
+    modelsTable[`${key}/${fallbackModel}`] = {
+      provider: key,
+      model: fallbackModel,
+      max_context_size: resolved.contextWindow ?? 128000,
+    };
+  }
   const merged: Record<string, unknown> = {
     ...base,
     default_model: key,

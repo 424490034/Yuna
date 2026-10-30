@@ -4,6 +4,7 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { Modal } from 'antd';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 
 /* QR 登录状态 */
 type QrStatus = 'pending' | 'confirmed' | 'expired';
@@ -94,7 +95,8 @@ export function QRCodeModal({ open, channelType, onClose, onCredentials }: QRCod
       open={open}
       onCancel={handleClose}
       footer={null}
-      destroyOnClose
+      destroyOnHidden
+      getContainer={() => getAiWindowContainer()}
     >
       <div style={{ textAlign: 'center', padding: 24 }}>
         {status === 'pending' && qrUrl && (

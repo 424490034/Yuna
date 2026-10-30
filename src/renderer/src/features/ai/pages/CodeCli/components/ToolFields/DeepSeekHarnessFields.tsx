@@ -77,7 +77,7 @@ export function DeepSeekHarnessFields({ config, onChange }: FieldsProps) {
           type="warning"
           showIcon
           icon={<ExclamationCircleOutlined />}
-          message={PERMISSION_MODE_HINTS['danger-full-access']}
+          title={PERMISSION_MODE_HINTS['danger-full-access']}
         />
       )}
     </>

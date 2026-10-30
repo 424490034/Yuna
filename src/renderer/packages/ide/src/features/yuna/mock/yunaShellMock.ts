@@ -365,6 +365,10 @@ const invokeIdeChatRpcDetailed = async (
 /** 平台环境下走真实工作区 RPC 的通道集合（目录挂载/文件树/磁盘读写/多根工作区） */
 const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'workspace:get',
+  // info 全局默认工作区兜底（窗口未登记且全局无根时以用户主目录初始化）
+  'workspace:ensureGlobalRoot',
+  // info 抽屉固定工作区解析（<home>/yuna-ai/<入口名>）
+  'workspace:resolveFeatureRoot',
   'workspace:pickFolder',
   'workspace:pickDirectory',
   'workspace:openPath',
@@ -608,13 +612,14 @@ const invokeIdeUpdateRpc = async (
   });
 };
 
-/** 平台环境下走真实设置域扩展 RPC 的通道集合（模型发现/bot 工具/项目 agent 配置/渠道桥接/提示词目录） */
+/** 平台环境下走真实设置域扩展 RPC 的通道集合（模型发现/bot 工具/项目 agent 配置/渠道桥接/可绑定 Agent/提示词目录） */
 const IDE_SETTINGS_ACTIONS_RPC_CHANNELS = new Set<string>([
   'settings:discoverProviderModels',
   'settings:testBotConnection',
   'settings:importBotSkillFolder',
   'settings:syncBotChannels',
   'settings:botChannelStatus',
+  'settings:listBotAgents',
   'workspaceAgent:get',
   'workspaceAgent:set',
   'workspaceAgent:resetYunaDir',
@@ -765,6 +770,20 @@ const mapHostServerToIde = (s: HostMcpRecord): HostMcpRecord => ({
   isBuiltin: s.isBuiltin === true,
   builtinId: typeof s.builtinId === 'string' ? s.builtinId : undefined,
   source: typeof s.source === 'string' ? s.source : undefined,
+  // info 宿主扩展字段透传：保存更新与工具开关需要保留宿主已配置状态
+  autoApproveTools: Array.isArray(s.autoApproveTools)
+    ? s.autoApproveTools.map(String)
+    : undefined,
+  disabledTools: Array.isArray(s.disabledTools)
+    ? s.disabledTools.map(String)
+    : undefined,
+  disabledAutoApproveTools: Array.isArray(s.disabledAutoApproveTools)
+    ? s.disabledAutoApproveTools.map(String)
+    : undefined,
+  isTrusted: s.isTrusted === true,
+  sortOrder: typeof s.sortOrder === 'number' ? s.sortOrder : undefined,
+  shareWithOpenclaw: s.shareWithOpenclaw === true,
+  isActive: s.isActive !== false,
 });
 
 /** 宿主运行时信息 → IDE McpServerStatus（tools 透传，resources/prompts 宿主未提供） */

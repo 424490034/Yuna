@@ -25,7 +25,7 @@ export function getGlobalPolicySnapshot(): ToolPolicySnapshot | null {
 
 // info 会话级已审批工具缓存（conversationId → Set<toolName>）
 // info 用户审批一次后，会话内同工具自动放行
-// info 防止 continueConversation 触发的下一轮模型重新调用同工具时再次卡审批
+// info 防止审批后恢复的下一轮模型重新调用同工具时再次卡审批
 // info forceApproval 工具（如 askUserQuestion）不走此缓存，每次都询问
 const approvedToolsByConversation = new Map<string, Set<string>>();
 
@@ -94,7 +94,7 @@ export interface NeedsApprovalToolDef {
 
 // info 创建 needsApproval 回调 — F36 统一审批入口
 // info 严禁返回永不 resolve 的 Promise —— AI SDK 内部 await 此 Promise 会阻塞整个 ToolLoopAgent（旧版 bug 根因）
-// info 审批等待由 handleStreamCompletion + consumeStream + registerApprovalWaiter 协同实现
+// info 审批等待由审批等待器 + 审批注册表协同实现
 // info conversationId 来源：createToolAdapter 调用方通过闭包注入（主路径，避免 streamText 惰性消费时 AsyncLocalStorage 上下文丢失）
 // info 后备：AsyncLocalStorage requestContext（用于未注入 conversationId 的旧调用方）
 // info permissionMode 三档免审批（refactor-edge-agent-shared-base 下沉共享层）：

@@ -9,6 +9,13 @@ import type { Locator, Page } from "playwright-core";
 import { acquirePageForHost, getPlaywrightStatus } from "./playwrightBridge";
 import { ensureYunaBrowserWindowReady, normalizeBrowserSeedUrl } from "./browserEnsure";
 import {
+  ensurePageDialogHub,
+  isDialogPendingInfo,
+  peekQueuedDialog,
+  raceActionWithDialog,
+  takeQueuedDialog,
+} from "./pageDialogQueue";
+import {
   humanClick,
   humanHover,
   humanPressKey,
@@ -36,6 +43,24 @@ export type PlaywrightToolContext = {
   hostKey: string;
   workspaceRoot: string | null;
 };
+
+/** 工具支持的 action 全集（chat 层 schema 枚举应与此保持同源） */
+export const PLAYWRIGHT_TOOL_ACTIONS = [
+  "status",
+  "navigate",
+  "click",
+  "hover",
+  "fill",
+  "press_key",
+  "scroll",
+  "wait_for",
+  "evaluate",
+  "snapshot",
+  "screenshot",
+  "assert",
+  "drag",
+  "dialog",
+] as const;
 
 /** 元素定位选项（多选一；均缺省时视为无效定位） */
 type ResolveLocatorOpts = {
@@ -148,6 +173,35 @@ function buildLocatorOpts(args: Record<string, unknown>): ResolveLocatorOpts {
   };
 }
 
+/**
+ * 截取带前缀的定位参数（from_xxx / fromXxx）并还原为通用定位参数键名
+ * @param prefix 前缀（from / to）
+ */
+function pickPrefixedArgs(args: Record<string, unknown>, prefix: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const pattern = new RegExp(`^${prefix}(?:_([a-z].*)|([A-Z].*))$`);
+  for (const [k, v] of Object.entries(args)) {
+    const m = pattern.exec(k);
+    if (!m) {
+      continue;
+    }
+    const body = m[1] ?? m[2];
+    out[body[0].toLowerCase() + body.slice(1)] = v;
+  }
+  return out;
+}
+
+/** 计算目标元素的视口中心坐标（拖拽落点不做抖动，保证可预测） */
+async function locatorCenter(locator: Locator): Promise<{ x: number; y: number }> {
+  await locator.waitFor({ state: "visible", timeout: 15_000 });
+  await locator.scrollIntoViewIfNeeded({ timeout: 10_000 }).catch(() => {});
+  const box = await locator.boundingBox({ timeout: 10_000 });
+  if (!box) {
+    throw new Error("拖拽目标不可见，无法获取定位框（boundingBox）。");
+  }
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
 /** 构造成功结果载荷 */
 function jsonResult(call: PlaywrightToolCall, payload: unknown): PlaywrightToolResult {
   return {
@@ -190,6 +244,13 @@ function describeLocatorTarget(opts: ResolveLocatorOpts): string {
   }
   return "<element>";
 }
+
+/** 拖拽落点分步数（交由 Playwright 内置插值，不自研缓动） */
+const DRAG_MOVE_STEPS = 12;
+
+/** 弹窗挂起提示文案（非 dialog 动作提前返回时复用） */
+const DIALOG_PENDING_NOTE =
+  "该动作触发了原生弹窗，弹窗已暂存到页面队列；请尽快调用 dialog(accept=...) 处理后再继续。";
 
 /** 可访问性树节点（CDP Accessibility.getFullAXTree 形状子集） */
 type AxNode = {
@@ -343,6 +404,18 @@ export async function executePlaywrightTool(
     return errorResult(call, e instanceof Error ? e.message : String(e));
   }
   const { page } = resolved;
+  // info 页面生命周期内只注册一次 dialog 监听：后续 click 等动作触发的弹窗会进入队列，
+  // info 等待模型调用 dialog 动作处理，避免原生弹窗被 Playwright 默认自动关闭
+  ensurePageDialogHub(page);
+
+  // info 队列中已有未处理弹窗时，除 dialog 外的动作直接让出：
+  // info 页面此时被原生弹窗阻塞，继续执行只会白等到超时
+  if (action !== "dialog") {
+    const queued = peekQueuedDialog(page);
+    if (queued) {
+      return jsonResult(call, { ok: true, dialogPending: queued, note: DIALOG_PENDING_NOTE });
+    }
+  }
 
   try {
     switch (action) {
@@ -359,10 +432,14 @@ export async function executePlaywrightTool(
           : "load";
         const timeoutMs = readNumberArg(call.arguments, "timeout_ms", "timeoutMs") ?? 30_000;
         // info 归一为可直接加载的 URL（纯文本/域名退化为搜索或补 https），与内置浏览器地址栏语义一致
-        const resp = await page.goto(normalizeBrowserSeedUrl(url), {
-          waitUntil,
-          timeout: timeoutMs,
-        });
+        // info 导航可能触发 beforeunload 弹窗，赛跑后提前让出，弹窗留给 dialog 动作处理
+        const resp = await raceActionWithDialog(
+          page,
+          page.goto(normalizeBrowserSeedUrl(url), { waitUntil, timeout: timeoutMs }),
+        );
+        if (isDialogPendingInfo(resp)) {
+          return jsonResult(call, { ok: true, dialogPending: resp, note: DIALOG_PENDING_NOTE });
+        }
         return jsonResult(call, {
           ok: true,
           url: page.url(),
@@ -375,8 +452,16 @@ export async function executePlaywrightTool(
         const loc = pickLocator(page, opts);
         const target = describeLocatorTarget(opts);
         const labelText = readStringArg(call.arguments, "label_text", "cursorLabel") ?? `点击 ${target}`;
-        const point = await humanClick(page, loc, { label: labelText });
-        return jsonResult(call, { ok: true, target, point });
+        const outcome = await raceActionWithDialog(page, humanClick(page, loc, { label: labelText }));
+        if (isDialogPendingInfo(outcome)) {
+          return jsonResult(call, {
+            ok: true,
+            target,
+            dialogPending: outcome,
+            note: DIALOG_PENDING_NOTE,
+          });
+        }
+        return jsonResult(call, { ok: true, target, point: outcome });
       }
       case "hover": {
         const opts = buildLocatorOpts(call.arguments);
@@ -392,12 +477,18 @@ export async function executePlaywrightTool(
         const text = readStringArg(call.arguments, "text", "value") ?? "";
         const target = describeLocatorTarget(opts);
         const labelText = readStringArg(call.arguments, "label_text", "cursorLabel") ?? `填写 ${target}`;
-        await humanType(page, loc, text, {
-          label: labelText,
-          clearFirst: readBoolArg(call.arguments, "clear_first", "clearFirst") ?? true,
-          minPerCharMs: readNumberArg(call.arguments, "min_per_char_ms") ?? 60,
-          maxPerCharMs: readNumberArg(call.arguments, "max_per_char_ms") ?? 160,
-        });
+        const outcome = await raceActionWithDialog(
+          page,
+          humanType(page, loc, text, {
+            label: labelText,
+            clearFirst: readBoolArg(call.arguments, "clear_first", "clearFirst") ?? true,
+            minPerCharMs: readNumberArg(call.arguments, "min_per_char_ms") ?? 60,
+            maxPerCharMs: readNumberArg(call.arguments, "max_per_char_ms") ?? 160,
+          }),
+        );
+        if (isDialogPendingInfo(outcome)) {
+          return jsonResult(call, { ok: true, target, dialogPending: outcome, note: DIALOG_PENDING_NOTE });
+        }
         return jsonResult(call, { ok: true, target, length: text.length });
       }
       case "press_key": {
@@ -406,7 +497,13 @@ export async function executePlaywrightTool(
           return errorResult(call, "key is required for press_key");
         }
         const labelText = readStringArg(call.arguments, "label_text", "cursorLabel") ?? `按键 ${key}`;
-        await humanPressKey(page, key, { label: labelText });
+        const outcome = await raceActionWithDialog(
+          page,
+          humanPressKey(page, key, { label: labelText }),
+        );
+        if (isDialogPendingInfo(outcome)) {
+          return jsonResult(call, { ok: true, key, dialogPending: outcome, note: DIALOG_PENDING_NOTE });
+        }
         return jsonResult(call, { ok: true, key });
       }
       case "scroll": {
@@ -448,7 +545,14 @@ export async function executePlaywrightTool(
         const fn = new Function(
           '"use strict"; return (async () => {\n' + expression + "\n})();",
         );
-        const result = await page.evaluate(fn as () => unknown);
+        const result = await raceActionWithDialog(page, page.evaluate(fn as () => unknown));
+        if (isDialogPendingInfo(result)) {
+          return jsonResult(call, {
+            ok: true,
+            dialogPending: result,
+            note: DIALOG_PENDING_NOTE,
+          });
+        }
         let serialized: string;
         try {
           serialized = JSON.stringify(result);
@@ -540,6 +644,57 @@ export async function executePlaywrightTool(
             return errorResult(call, `unknown expect "${expectation}"`);
         }
         return jsonResult(call, { ok: true, target, expect: expectation });
+      }
+      case "drag": {
+        const opts = buildLocatorOpts(pickPrefixedArgs(call.arguments, "from"));
+        const dropOpts = buildLocatorOpts(pickPrefixedArgs(call.arguments, "to"));
+        const loc = pickLocator(page, opts);
+        const dropLoc = pickLocator(page, dropOpts);
+        const from = describeLocatorTarget(opts);
+        const to = describeLocatorTarget(dropOpts);
+        const labelText =
+          readStringArg(call.arguments, "label_text", "cursorLabel") ?? `拖拽 ${from} → ${to}`;
+        // info 拖拽过程可能触发弹窗；赛跑提前让出，后台 finally 仍会抬起鼠标
+        const outcome = await raceActionWithDialog(
+          page,
+          (async () => {
+            // info 先缓动到源并按下，再取目标中心：避免目标滚动把源从指针下移走
+            const point = await humanHover(page, loc, { label: labelText });
+            await page.mouse.down();
+            try {
+              const dropPoint = await locatorCenter(dropLoc);
+              await page.mouse.move(dropPoint.x, dropPoint.y, { steps: DRAG_MOVE_STEPS });
+              await page.waitForTimeout(80);
+              return { point, dropPoint };
+            } finally {
+              // info 无论中途成败都抬起按键，避免鼠标停留在按下状态
+              await page.mouse.up().catch(() => {});
+            }
+          })(),
+        );
+        if (isDialogPendingInfo(outcome)) {
+          return jsonResult(call, {
+            ok: true,
+            from,
+            to,
+            dialogPending: outcome,
+            note: DIALOG_PENDING_NOTE,
+          });
+        }
+        return jsonResult(call, { ok: true, from, to, ...outcome });
+      }
+      case "dialog": {
+        const accept = readBoolArg(call.arguments, "accept", "accept_modal", "acceptModal");
+        if (accept === undefined) {
+          return errorResult(call, "accept is required for dialog (true=accept, false=dismiss)");
+        }
+        const timeoutMs = readNumberArg(call.arguments, "timeout_ms", "timeoutMs") ?? 5_000;
+        const outcome = await takeQueuedDialog(page, {
+          accept,
+          promptText: readStringArg(call.arguments, "prompt_text", "promptText"),
+          timeoutMs,
+        });
+        return jsonResult(call, { ok: true, ...outcome });
       }
       default:
         return errorResult(call, `unknown action "${action}"`);

@@ -168,10 +168,18 @@ function buildIdeToolProxy(client: IdeToolWorkerClient, tool: IdeToolName): AnyA
   };
 }
 
+/**
+ * 代理层排除集：内核 LSP 工具不在代理层产出（经 ideChatService 注册面提供审批分级与
+ * worker 转发；协议白名单保留 lsp 供 call 帧校验）。
+ */
+const PROXY_EXCLUDED_TOOLS: readonly string[] = ['lsp'];
+
 /** 创建 IDE 代理工具集（文件套件 + 扩展 ast_grep/bash/think + DAP debug，顺序与协议白名单一致） */
 export function createIdeToolProxies(options?: { client?: IdeToolWorkerClient }): AnyAgentTool[] {
   const client = options?.client ?? getIdeToolWorkerClient();
-  return IDE_TOOL_NAMES.map((tool) => buildIdeToolProxy(client, tool));
+  return IDE_TOOL_NAMES.filter((tool) => !PROXY_EXCLUDED_TOOLS.includes(tool)).map((tool) =>
+    buildIdeToolProxy(client, tool),
+  );
 }
 
 /** 分档描述刷新结果明细（refreshed/failed 为工具名列表） */

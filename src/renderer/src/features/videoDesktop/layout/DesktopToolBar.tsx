@@ -5,7 +5,7 @@ import { DesktopMenuKey, DesktopMenuOptions } from '../consts/desktopMenu';
 import { useDesktopMenuConfigContext } from '../providers/useMenuConfig';
 import { useDispatch } from 'react-redux';
 import { useDesktopGlobalQueryConfigContext } from '../providers/useGlobalQueryConfig';
-import { AiFloatingButton } from '../../../components/ai/shared/AiFloatingButton';
+import { AiFloatingButton } from '../../../components/ai/base/AiFloatingButton';
 
 // info 桌面工具栏 Props（新增 AI 面板控制字段）
 type DesktopToolBarProps = {
@@ -407,7 +407,8 @@ const RightUl = styled.ul`
   }
 `;
 
-const SearchWrapper = styled.li`
+// info 搜索区容器：作为菜单 li 的内容容器使用 div，避免 li 嵌套 li 的非法 DOM
+const SearchWrapper = styled.div`
   min-width: 200px;
   height: 32px;
   line-height: 30px;

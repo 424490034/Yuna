@@ -1,3 +1,4 @@
+// info [P4 待删除] 当前无引用：Edge 侧栏已切换 yuna 面板，元素摘要卡片保留至 P4 清理
 import { useMemo, type JSX } from 'react';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';

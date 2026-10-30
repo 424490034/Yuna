@@ -20,13 +20,12 @@ import { ElectronTitleBar } from './components/ElectronTitleBar';
 import { EdgeElectronPageKey } from './types';
 import { AiSidebar } from '../edge/components/AiSidebar';
 import { AiToggleButton } from '../edge/components/AiSidebar/components/AiToggleButton';
-import { useEdgeAiPanel } from '../edge/components/AiSidebar/hooks/useEdgeAiPanel';
-import { useTabContext } from '../edge/components/AiSidebar/hooks/useTabContext';
-import { useUnifiedStreamSendingStore } from '../../components/ai/shared/stores/unifiedStreamSending';
+import { readEdgeYunaProbe } from '../edge/components/AiSidebar/utils/edgeYunaProbe';
 import {
   hasUnifiedStreamSender,
   sendViaUnifiedStream,
-} from '../../components/ai/shared/transport/unifiedStreamSender';
+} from '../../components/ai/base/transport/unifiedStreamSender';
+import { buildEdgeE2EDiagnostics } from './utils/e2eDiagnostics';
 import type { EdgeWebViewRef } from '../edge/components/EdgeWebView';
 
 // ─── E2E UI 自检引导（模块级，仅检测到 <body data-yuna-e2e-probe> 标记时启用；生产零影响）───
@@ -39,9 +38,11 @@ interface E2EGuideSender {
     message: string,
     capabilities?: Record<string, unknown>,
   ) => Promise<void>;
-  // info 取当前活跃会话 id（发送成功后写回供 driver 轮询）
+  // info 取旧 Edge 会话 id（保持既有 harness/诊断字段语义）
   getActiveSessionId: () => string;
-  // info 发送前诊断快照（chat.isStreaming 等，定位 sendMessage 静默失败）
+  // info 取当前 yuna 线程 id（新增字段，供 yuna 线程消息查询）
+  getYunaThreadId: () => string;
+  // info 发送前诊断快照（yuna 流式/线程状态，定位 sendMessage 静默失败）
   getDiagnostics: () => string;
 }
 
@@ -100,6 +101,7 @@ function installE2EGuideSender(sender: E2EGuideSender): void {
     setAttr('data-yuna-e2e-sent', '');
     setAttr('data-yuna-e2e-error', '');
     setAttr('data-yuna-e2e-session', '');
+    setAttr('data-yuna-e2e-yuna-thread', '');
     setAttr('data-yuna-e2e-diag', senderRef.getDiagnostics());
     // info 透传 permissionMode=auto：模型调用工具时自动放行（与 E2E L1 一致）。
     // info 缺省无权限模式会触发工具审批，无人审批则流挂起 → 「正在连接服务器/长时间未响应」
@@ -112,6 +114,11 @@ function installE2EGuideSender(sender: E2EGuideSender): void {
         const deadline = Date.now() + 3000;
         const pollSession = (): void => {
           const sid = e2eGuideState.sender?.getActiveSessionId() ?? '';
+          // info yuna 线程 id 与新诊断字段同步写回（旧 harness 仍读 session 字段）
+          const yunaThreadId = e2eGuideState.sender?.getYunaThreadId() ?? '';
+          if (yunaThreadId) {
+            setAttr('data-yuna-e2e-yuna-thread', yunaThreadId);
+          }
           if (sid) {
             setAttr('data-yuna-e2e-session', sid);
             setAttr('data-yuna-e2e-sent', '1');
@@ -203,46 +210,25 @@ export const EdgeElectronPage = () => {
 
   switchTabRef.current = switchTab;
 
-  // info AI 面板状态
-  const { tabInfo } = useTabContext({ activeTab });
+  // info AI 面板展开状态（会话与发送态由 yuna 嵌入会话持有）
+  const [isPanelOpen, setIsPanelOpen] = useState(false);
 
   // info F8 获取 webview ref 的方法（通过 Content 组件 controls 暴露）
   const getWebViewRefRef = React.useRef<() => EdgeWebViewRef | null>(
     () => null,
   );
 
-  const {
-    isPanelOpen,
-    openPanel,
-    closePanel,
-    conversationSessions,
-    sendExtraBody,
-    selectionMode,
-    selectedElement,
-    startElementSelection,
-    cancelElementSelection,
-    captureElement,
-    clearElement,
-    handleManualScreenshot,
-  } = useEdgeAiPanel({
-    tabInfo,
-    getWebViewRef: () => {
-      // info 返回完整 EdgeWebViewRef，供 AiSidebar 的页面操作/感知 IPC 使用
-      return getWebViewRefRef.current();
-    },
-  });
+  // info 打开 AI 面板
+  const openPanel = useCallback(() => setIsPanelOpen(true), []);
+  // info 关闭 AI 面板
+  const closePanel = useCallback(() => setIsPanelOpen(false), []);
 
-  // info 统一流发送状态（E2E 诊断源，与 useChatWithHistory 的 per-topic 状态同步保持一致）
-  const e2eTopicId = conversationSessions.activeSessionId
-    ? `edge:${conversationSessions.activeSessionId}`
-    : '';
-  const e2eUnifiedSending = useUnifiedStreamSendingStore((s) =>
-    e2eTopicId ? (s.sendingByTopic[e2eTopicId] ?? false) : false,
-  );
+  // info 截图入口读取当前 WebView 引用（稳定引用，供侧栏截图落盘使用）
+  const getWebViewRef = useCallback(() => getWebViewRefRef.current(), []);
 
   // info 注册 E2E 引导发送器（模块级 watcher 已启动；每次渲染覆盖为最新引用）
   installE2EGuideSender({
-    // info 发送经共享层注册点（unifiedStreamSender）：V2ChatContentChat 独立模式挂载时注册，
+    // info 发送经共享层注册点（unifiedStreamSender）：EdgePanel 挂载时注册，
     // info capabilities（permissionMode 等）与组件内发送走同一合并语义；会话未就绪时静默忽略
     send: (message, capabilities?) =>
       Promise.resolve(
@@ -252,14 +238,17 @@ export const EdgeElectronPage = () => {
           capabilities,
         ),
       ),
-    getActiveSessionId: () => conversationSessions.activeSessionId ?? '',
+    // info 会话标识取 yuna 当前线程 id（兼容 E2E harness 的 session 字段）
+    getActiveSessionId: () => readEdgeYunaProbe().sessionId,
+    // info yuna 线程 id 同步输出，供 harness 查询线程消息
+    getYunaThreadId: () => readEdgeYunaProbe().yunaThreadId,
     getDiagnostics: () =>
-      JSON.stringify({
-        isStreaming: e2eUnifiedSending,
-        activeSessionId: conversationSessions.activeSessionId ?? '',
-        localListLen: conversationSessions.list?.length ?? -1,
-        senderReady: hasUnifiedStreamSender(),
-      }),
+      JSON.stringify(
+        buildEdgeE2EDiagnostics({
+          probe: readEdgeYunaProbe(),
+          senderReady: hasUnifiedStreamSender(),
+        }),
+      ),
   });
 
   /** 创建新标签页 */
@@ -442,38 +431,15 @@ export const EdgeElectronPage = () => {
                 searchProvider: settings.defaultSearchProvider,
               }}
               aiPanel={(controls) => {
-                // info F8 同步 webview ref 给 useEdgeAiPanel
+                // info F8 同步 webview ref 给 AI 侧栏截图入口
                 // info 注：controls.getWebViewRef 是 useMemo 稳定引用（来自 Content 的 elementSelectionControls）
                 // info 此处仅做 ref.current 赋值（不触发重渲染），属于 React 允许的 ref 同步模式
                 getWebViewRefRef.current = controls.getWebViewRef;
 
-                return (
-                  <AiSidebar
-                    sendExtraBody={sendExtraBody}
-                    conversationSessions={conversationSessions}
-                    selectedElement={selectedElement}
-                    isElementSelectionSupported={
-                      controls.isElementSelectionSupported
-                    }
-                    onClearElement={clearElement}
-                    selectionMode={selectionMode}
-                    onStartElementSelection={() => {
-                      if (controls.enableElementSelection()) {
-                        startElementSelection();
-                      }
-                    }}
-                    onCancelElementSelection={() => {
-                      controls.disableElementSelection();
-                      cancelElementSelection();
-                    }}
-                    onManualScreenshot={handleManualScreenshot}
-                  />
-                );
+                return <AiSidebar getWebViewRef={getWebViewRef} />;
               }}
               isAIPanelOpen={isPanelOpen}
               onAIPanelClose={closePanel}
-              onElementSelected={captureElement}
-              onElementSelectionCancel={cancelElementSelection}
             />
           </XProvider>
         </ConfigProvider>
@@ -490,25 +456,17 @@ export const EdgeElectronPage = () => {
   }, [
     activeTab,
     activeTabId,
-    cancelElementSelection,
-    captureElement,
-    clearElement,
     closePanel,
+    getWebViewRef,
     handleBackToBrowser,
     handleCreateContentTab,
-    handleManualScreenshot,
     handleSettingsChange,
     isPanelOpen,
     pageKey,
-    selectedElement,
-    selectionMode,
-    sendExtraBody,
     settings,
     settingsSaving,
-    startElementSelection,
     tabs,
     updateTab,
-    conversationSessions,
     algorithm,
   ]);
 

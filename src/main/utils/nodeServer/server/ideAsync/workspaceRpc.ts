@@ -31,8 +31,14 @@ import {
   launchExternalTerminal,
   spawnDetached,
 } from './externalToolLaunchCore';
-import { lspService } from '../../../aiRuntime/ide/lsp/LspService';
 import { runGenericLspAction, getGenericLspService } from './lspRpcCore';
+import {
+  toLegacyDiagnostics,
+  toLegacyDocumentSymbols,
+  toLegacyHover,
+  toLegacyLocations,
+} from './workspaceLspStackB';
+import { getIdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
 import type { GenericLspPayload } from './lspRpcCore';
 import { getLspStatus, removeLspServer, setLanguageSupportEnabled, setLspServerEnabled, setWorkspaceBridge, startLspInstall } from './lspControlCore';
 import { LSP_SERVER_REGISTRY } from '../../../aiRuntime/ide/lsp/lspServerRegistry';
@@ -40,6 +46,11 @@ import type { LspServerId } from '../../../aiRuntime/ide/lsp/lspServerTypes';
 import { EXTERNAL_ROOT_KEY, resolveExternalAbsPath, resolveInRoot } from './workspacePath';
 import { readIdeSettingsFromDisk, readWorkspaceSettingsFromDisk } from './settingsRpc';
 import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
+import {
+  ensureYunaAiWorkspaces,
+  resolveYunaAiFeatureRoot,
+  yunaAiRootPath,
+} from './yunaFeatureWorkspaces';
 import { StoreStorageKey } from '../../../../consts';
 import {
   readWorkspaceSnapshotV2,
@@ -60,6 +71,7 @@ import {
   unregisterWindowRoot,
   readIdeRootForWindow,
   readIdeIdentityForWindow,
+  readWindowRootEntry,
   readWindowRootEntryForCaller,
   recordRecentPath,
   buildFoldersForWindowEntry,
@@ -1095,6 +1107,18 @@ async function openWorkspaceFileByPath(
   };
 }
 
+/** 判定两个绝对路径是否等价（Windows 忽略大小写；用于旧默认根升级判定） */
+function sameAbsolutePath(left: string, right: string): boolean {
+  if (!left || !right) {
+    return false;
+  }
+  const normalize = (value: string): string => {
+    const resolved = path.resolve(value);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  return normalize(left) === normalize(right);
+}
+
 /** 判定调用方是否携带窗口身份（窗口级工作区语义；无身份才走全局快照 legacy 路径） */
 function hasWindowScope(yunaWinId: string): boolean {
   return Boolean(yunaWinId);
@@ -1141,6 +1165,58 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
             : null
           : snapshot.untitledConfigPath,
       };
+
+    // info 全局默认工作区兜底：默认使用 <用户主目录>/yuna-ai（旧主目录根自动升级）
+    // info 幂等：已登记窗口（含显式关闭的空根）保持自身语义；全局已有根直接复用，不覆盖用户选择
+    case 'workspace:ensureGlobalRoot': {
+      /** 旧默认全局根（用户主目录，用于升级判定） */
+      const homeRoot = path.resolve(os.homedir());
+      /** 新的全局默认根（<home>/yuna-ai，四个抽屉工作区的父目录） */
+      const yunaRoot = yunaAiRootPath();
+      // info 确保 yuna-ai 与四个抽屉工作区目录存在
+      ensureYunaAiWorkspaces();
+      // info 已登记窗口按自身条目返回（显式空根窗口不回填，避免破坏关闭工作区语义）
+      const registeredEntry = hasWindowScope(yunaWinId)
+        ? readWindowRootEntry(yunaWinId)
+        : undefined;
+      // info 旧版默认根（主目录）视为需要升级，其余显式选择保持原样
+      const registeredNeedsUpgrade =
+        Boolean(registeredEntry?.root) && sameAbsolutePath(registeredEntry?.root ?? '', homeRoot);
+      if (registeredEntry && !registeredNeedsUpgrade) {
+        return { ok: true, root: registeredEntry.root, created: false };
+      }
+      const existingRoot = snapshot.root ? path.resolve(snapshot.root) : null;
+      // info 旧版默认根（主目录）升级为 yuna-ai；其它用户选择直接复用
+      const existingNeedsUpgrade = Boolean(existingRoot) && sameAbsolutePath(existingRoot ?? '', homeRoot);
+      if (existingRoot && !existingNeedsUpgrade) {
+        // info 未登记窗口接入现有全局根，保证各入口共享同一工作区
+        if (hasWindowScope(yunaWinId)) {
+          registerWindowRoot(yunaWinId, existingRoot);
+        }
+        return { ok: true, root: existingRoot, created: false };
+      }
+      snapshot.root = yunaRoot;
+      snapshot.identity = folderIdentityOf(yunaRoot);
+      writeSnapshot(snapshot);
+      // info 最近列表置顶（归一键去重，重复调用不产生重复条目）
+      recordRecentPath(yunaRoot);
+      if (hasWindowScope(yunaWinId)) {
+        registerWindowRoot(yunaWinId, yunaRoot);
+      }
+      return { ok: true, root: yunaRoot, created: true };
+    }
+
+    // info 解析抽屉固定工作区（<home>/yuna-ai/<入口名>）：目录不存在时自动创建
+    case 'workspace:resolveFeatureRoot': {
+      /** 抽屉入口标识（edge / terminal / terminal-integration / wallpaper） */
+      const feature = asString(argAt(args, 0)).trim();
+      /** 固定工作区绝对路径 */
+      const featureRoot = resolveYunaAiFeatureRoot(feature);
+      if (!featureRoot) {
+        return { ok: false, error: 'invalid-feature' };
+      }
+      return { ok: true, path: featureRoot };
+    }
 
     // info 添加参考项目（校验：绝对路径/存在/目录/与主根及既有参考根无嵌套/去重；按主项目记忆持久化）
     case 'workspace:addReference': {
@@ -2052,12 +2128,11 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
             ? encodeTextBuffer(content, writeEncoding)
             : Buffer.from(content, 'utf8');
         await fs.writeFile(abs, outBuf);
-        // info 写盘后同步 LSP 文档快照（fire-and-forget；worker 未启动时懒启动；参考项目按其根同步）；
-        // info 外部文件无归属工作区根，不参与语言服务文档同步
+        // info 写盘后经内核 LSP 直写同步（fire-and-forget；worker 不可用时静默；外部文件不参与）
         if (targetFolder) {
-          void lspService
-            .syncDocument(targetFolder.absPath, rel, content)
-            .catch((err) => console.warn('[ide-workspace] LSP 文档同步失败:', err instanceof Error ? err.message : err));
+          void getIdeToolWorkerClient()
+            .lspSync(targetFolder.absPath, abs, content, 'workspace-fs-write', 'write', true)
+            .catch(() => undefined);
         }
         return { ok: true };
       } catch (err) {
@@ -2449,12 +2524,6 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         .filter((e) => e.rootKey && e.absPath);
       // info 携带窗口身份同步：按窗口登记业主（同一根被多窗口监听时取并集，后调用者不误关他人监听）
       syncWorkspaceWatchers(entries, yunaWinId || undefined);
-      // info 打开工作区即预热语言服务（幂等单飞；LSP 单根 last-win 模型，仅预热存在的首个根；
-      // info 失败静默退避，实际查询仍走懒启动路径）
-      const primaryRoot = entries.find((e) => e.exists !== false)?.absPath;
-      if (primaryRoot) {
-        void lspService.warm(primaryRoot);
-      }
       return { ok: true };
     }
 
@@ -2779,31 +2848,15 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         if (hits.length >= MAX_SYMBOL_HITS) {
           break;
         }
-        // info 一期策略：LSP 符号（项目级 TS 分析）优先，不足回落正则行扫描（覆盖其余语言）
+        // info 策略：正则行扫描（栈 A 符号搜索退役后统一走文本扫描；覆盖全部语言）
         let rootHits: Array<{ name: string; path: string; line: number; kind: string; highlights: HighlightRange[] }> = [];
-        try {
-          const lspItems = await lspService.symbols(folder.absPath, query, MAX_SYMBOL_HITS);
-          rootHits = lspItems.map((it) => ({
-            name: it.name,
-            path: it.path,
-            line: it.line,
-            kind: it.kind,
-            // info LSP 符号无命中位置，按连续子串回落生成高亮
-            highlights: highlightSubstringMatches(it.name, query),
-          }));
-        } catch (err) {
-          console.warn('[ide-workspace] LSP 符号查询失败，回落正则扫描:', err instanceof Error ? err.message : err);
-        }
-        if (rootHits.length < MAX_SYMBOL_HITS) {
+        {
           const regexHits = await searchSymbolsInWorkspace(
             folder.absPath,
             query,
             MAX_SYMBOL_HITS - hits.length,
           );
-          rootHits = [
-            ...rootHits,
-            ...regexHits.map((it) => ({ ...it, highlights: highlightSubstringMatches(it.name, query) })),
-          ];
+          rootHits = regexHits.map((it) => ({ ...it, highlights: highlightSubstringMatches(it.name, query) }));
         }
         // info 合并去重（键=path:name），跨根重复符号只保留首个命中
         for (const hit of rootHits) {
@@ -2820,7 +2873,7 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
       return { ok: true, hits };
     }
 
-    // info LSP 诊断查询（agent 工具与问题面板数据源；可选 rootKey 指向参考项目）
+    // info LSP 诊断查询（agent 工具与问题面板数据源；栈 B 通用 LSP 承接；可选 rootKey 指向参考项目）
     case 'workspace:lsp:diagnostics': {
       const relPath = asString(argAt(args, 0));
       const lspRoot = resolveLspQueryRoot(folders, root, asString(argAt(args, 1)));
@@ -2828,14 +2881,19 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         return { ok: false, error: 'invalid-lsp-payload' };
       }
       try {
-        const diagnostics = await lspService.diagnostics(lspRoot.absPath, relPath);
+        const genericService = getGenericLspService();
+        const filePath = resolveInRoot(lspRoot.absPath, relPath);
+        if (!filePath) {
+          return { ok: false, error: 'path-outside-workspace' };
+        }
+        const diagnostics = toLegacyDiagnostics(genericService.getDiagnostics(filePath));
         return { ok: true, diagnostics, rootKey: lspRoot.rootKey };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
     }
 
-    // info LSP 跳转定义（可选 rootKey 指向参考项目；响应回显归属 rootKey 供渲染层打开目标 tab）
+    // info LSP 跳转定义（栈 B 通用 LSP 承接；响应回显归属 rootKey 供渲染层打开目标 tab）
     case 'workspace:lsp:definition': {
       const relPath = asString(argAt(args, 0));
       const line = Number(argAt(args, 1)) || 1;
@@ -2845,14 +2903,26 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         return { ok: false, error: 'invalid-lsp-payload' };
       }
       try {
-        const locations = await lspService.definition(lspRoot.absPath, relPath, line, character);
+        const genericService = getGenericLspService();
+        const filePath = resolveInRoot(lspRoot.absPath, relPath);
+        if (!filePath) {
+          return { ok: false, error: 'path-outside-workspace' };
+        }
+        const result = await genericService.query({
+          workspaceRoot: lspRoot.absPath,
+          filePath,
+          kind: 'definition',
+          line,
+          character,
+        });
+        const locations = toLegacyLocations(result, lspRoot.absPath, filePath);
         return { ok: true, locations, rootKey: lspRoot.rootKey };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
     }
 
-    // info LSP 悬停提示（可选 rootKey 指向参考项目）
+    // info LSP 悬停提示（栈 B 通用 LSP 承接；可选 rootKey 指向参考项目）
     case 'workspace:lsp:hover': {
       const relPath = asString(argAt(args, 0));
       const line = Number(argAt(args, 1)) || 1;
@@ -2862,8 +2932,19 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         return { ok: false, error: 'invalid-lsp-payload' };
       }
       try {
-        const hover = await lspService.hover(lspRoot.absPath, relPath, line, character);
-        return { ok: true, hover };
+        const genericService = getGenericLspService();
+        const filePath = resolveInRoot(lspRoot.absPath, relPath);
+        if (!filePath) {
+          return { ok: false, error: 'path-outside-workspace' };
+        }
+        const result = await genericService.query({
+          workspaceRoot: lspRoot.absPath,
+          filePath,
+          kind: 'hover',
+          line,
+          character,
+        });
+        return { ok: true, hover: toLegacyHover(result) };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
@@ -2877,8 +2958,23 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         return { ok: false, error: 'invalid-lsp-payload' };
       }
       try {
-        const items = await lspService.documentSymbol(lspRoot.absPath, relPath);
-        return { ok: true, items, rootKey: lspRoot.rootKey };
+        const genericService = getGenericLspService();
+        const filePath = resolveInRoot(lspRoot.absPath, relPath);
+        if (!filePath) {
+          return { ok: false, error: 'path-outside-workspace' };
+        }
+        const result = await genericService.query({
+          workspaceRoot: lspRoot.absPath,
+          filePath,
+          kind: 'documentSymbol',
+          line: 1,
+          character: 1,
+        });
+        return {
+          ok: true,
+          items: toLegacyDocumentSymbols(result),
+          rootKey: lspRoot.rootKey,
+        };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }

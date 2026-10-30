@@ -1,10 +1,10 @@
 // info 运行时抽象层类型定义
-// info 将具体 runtime（claudeCode / dsh 等）与 AgentSessionRuntimeService 解耦
+// info 将具体 runtime（如 dsh）与会话运行时注册表解耦
 // info 服务层仅依赖本文件的接口，具体实现由 registry 按类型分发
 
 import type { UIMessageChunk } from 'ai';
 import type { McpServerConfig } from '../mcp/types';
-import type { AgentRuntimeUserInput, RuntimeEventExt } from './claudeCode/types';
+import type { AgentRuntimeUserInput, RuntimeEventExt } from './shared/types';
 
 // info reconcile 协调结果类型
 export type AgentRuntimeReconcileResult =
@@ -79,11 +79,11 @@ export interface AgentRuntimeDriverInstance {
 }
 
 // info 会话级运行时驱动描述符
-// info 每种 runtime（claudeCode / dsh）实现一份并注册到 registry
+// info 每种 runtime（如 dsh）实现一份并注册到 registry
 export interface AgentSessionRuntimeDriver {
-  // info 运行时类型标识（主键，如 'claude-code'）
+  // info 运行时类型标识（主键，如 'dsh'）
   readonly type: string;
-  // info 类型别名（如 'claudeCode'，用于兼容历史数据）
+  // info 类型别名（用于兼容历史数据）
   readonly aliases?: readonly string[];
   // info 创建驱动实例（每个活跃连接一个实例）
   createInstance(

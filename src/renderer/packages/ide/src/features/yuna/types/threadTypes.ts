@@ -97,6 +97,8 @@ export type ChatMessage = {
 	id?: string;
 	/** 部分落盘轮的终态标记（failed=失败轮/aborted=用户中止轮）；正常完成轮无此字段 */
 	status?: 'failed' | 'aborted';
+	/** 本轮思考纯文本（历史折叠块数据源；缺省=该轮无思考或旧数据） */
+	thinking?: string;
 	/** 失败轮结构化错误信息（实时事件携带；界面据此渲染状态码/可重试元信息） */
 	error?: ChatMessageErrorInfo;
 	/** Present on v2 user messages. When set, `parts` is the source of truth for
@@ -224,7 +226,7 @@ export function chatMessagesListEqual(a: ChatMessage[], b: ChatMessage[]): boole
 			continue;
 		}
 		// info status 纳入比较（hotfix）：终态标记变化（失败/中止落库）必须触发列表刷新，否则失败态 UI 不呈现
-		if (x.role !== y.role || x.content !== y.content || x.status !== y.status || !sameUserParts(x.parts, y.parts)) {
+		if (x.role !== y.role || x.content !== y.content || x.status !== y.status || x.thinking !== y.thinking || !sameUserParts(x.parts, y.parts)) {
 			return false;
 		}
 	}

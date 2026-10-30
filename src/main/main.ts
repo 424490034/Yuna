@@ -50,6 +50,7 @@ import {
   MERGE_CONFIG_TOOL_FFPROBE_PATH,
 } from './config/config';
 import { openServe } from './utils/nodeServer';
+import { migrateLegacyThreadsOnBoot } from './utils/nodeServer/server/ideAsync/legacyThreadMigration';
 import {
   clearDebugReadyFile,
   isDebugMode,
@@ -113,6 +114,7 @@ import {
   openIdeWin,
   openIdeWinForWorkspaceFileArgv,
 } from './utils/routerWin/ide/win';
+import { registerYunaPlatformWindow } from './utils/routerWin/ide/yunaAppWindow';
 import {
   clearYunaQuitInProgress,
   isYunaQuitInProgress,
@@ -130,10 +132,9 @@ import {
   initMcpProtocolHandler,
 } from './utils/aiRuntime/mcp/mcpProtocolHandler';
 import { getGatewayManager } from './utils/nodeServer/server/openclaw/instance';
-// info TD1+A10: 启动时崩溃恢复 — 通过 StreamManager 调用 SqliteBackend 清理 pending 消息
+// info 启动时崩溃恢复 — 直接通过 SqliteBackend 清理遗留 pending 消息
 // info 原 F17 用 MemoryBackend 是失效代码（内存实例重启后为空），改用 SqliteBackend 真正持久化层
 import { getSqliteBackend } from './utils/aiRuntime/core/session';
-import { getStreamManager } from './utils/aiRuntime/core/stream';
 // info 持久化记忆服务单例（接入 before-quit 关闭 SQLite 连接）
 import { MemoryService } from './utils/aiRuntime/core/memory/MemoryService';
 import { deploySkillsAndStartGateway } from './utils/openclaw/utils/startup';
@@ -449,6 +450,16 @@ if (isDebug) {
   });
 }
 
+// info 启动时清理遗留 pending 消息（崩溃/强退后残留的 assistant 占位符）
+// info 直接走 SqliteBackend 持久化层，保持原崩溃恢复语义且不依赖已退役的流式执行链
+const reconcileStalePendingMessages = async (): Promise<void> => {
+  const backend = getSqliteBackend();
+  const staleIds = await backend.findPendingMessages();
+  if (staleIds.length === 0) return;
+  await backend.markMessagesError(staleIds);
+  log.info(`[CrashRecovery] 已清理遗留 pending 消息: ${staleIds.length} 条`);
+};
+
 const createWindow = async () => {
   if (isDebug) {
     try {
@@ -483,6 +494,14 @@ const createWindow = async () => {
       preload: PreloadPath,
     },
   });
+
+  // info 主窗口登记为 yuna 平台窗口：终端 AI 抽屉发送 chat:send 后，
+  // info ide-chat 流式/审批事件可凭 URL 中的 yunaWinId 定向投递回本窗口
+  const mainWindowUrl = registerYunaPlatformWindow(
+    mainWindow,
+    'host',
+    resolveHtmlPath('index.html'),
+  ).url;
 
   // info 先注册 ready-to-show 事件，再 loadURL，确保能捕获到事件
   mainWindow.once('ready-to-show', async () => {
@@ -577,8 +596,23 @@ const createWindow = async () => {
     deploySkillsAndStartGateway(mainWindow);
   });
 
+  // info 确保 yuna-ai 全局工作区目录，并把无法归属抽屉的历史会话归集到 legacy
+  try {
+    const legacyMigration = migrateLegacyThreadsOnBoot();
+    if (legacyMigration.updated > 0) {
+      log.info(
+        `[YunaAi] 历史会话归集完成: 线程 ${legacyMigration.updated} 个，文件 ${legacyMigration.moved} 个`,
+      );
+    }
+  } catch (err) {
+    log.warn(
+      '[YunaAi] 历史会话归集跳过:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
   // info 立即加载页面（先显示开机动画，后台再初始化后端服务）
-  mainWindow.loadURL(resolveHtmlPath('index.html'));
+  mainWindow.loadURL(mainWindowUrl);
 
   // info 后台初始化：创建程序目录 + DB + Express（保持顺序，DB 建表后 Express 才能用）
   await createProgramFolder();
@@ -593,9 +627,6 @@ const createWindow = async () => {
     observabilitySinks.register(localTraceWindowSink);
     const nodeTraceService = getNodeTraceService(traceStorageService);
     await nodeTraceService.init();
-    // info 注入 TraceStorageService 到 StreamManager - 启用每流自动 TraceFlushListener
-    // info 必须在 getStreamManager 首次调用前注入（getStreamManager 单例仅首次 config 生效）
-    getStreamManager({ traceStorageService });
   } catch (err) {
     log.warn(
       '[main] OTel tracer 初始化失败（非阻断）:',
@@ -614,13 +645,13 @@ const createWindow = async () => {
   await KnexDatabase.connect();
   const closeExpress = await openServe(mainWindow);
 
-  // info F17+A10+TD1: 启动时崩溃恢复 — 清理 zombie pending 消息
-  // info 通过 StreamManager.reconcileStalePendingMessages 统一入口调用 SqliteBackend
+  // info 启动时崩溃恢复 — 清理 zombie pending 消息
+  // info 直接走 SqliteBackend：findPendingMessages 查遗留占位符，markMessagesError 收敛状态
   // info 原 F17 用 MemoryBackend 是失效代码（内存实例重启后为空），实际查不到任何 pending
   // info 原 A10 在 app.whenReady().then() 中存在竞态（可能在 KnexDatabase.connect 完成前执行）
   // info 现位置在 await KnexDatabase.connect() + await openServe() 之后，DB 已就绪，时序安全
   try {
-    await getStreamManager().reconcileStalePendingMessages(getSqliteBackend());
+    await reconcileStalePendingMessages();
   } catch (err) {
     log.warn(
       '[CrashRecovery] 崩溃恢复跳过:',
@@ -629,7 +660,7 @@ const createWindow = async () => {
   }
 
   // info 知识库启动恢复 — 将中断的索引项标记为失败
-  // info 位置在 DB 已就绪后，与 StreamManager 崩溃恢复同级
+  // info 位置在 DB 已就绪后，与 pending 消息崩溃恢复同级
   try {
     const recoveryResult = await KnowledgeStartupRecovery.run();
     if (recoveryResult.total > 0) {
@@ -760,9 +791,6 @@ const createIdeDebugSession = async () => {
     observabilitySinks.register(localTraceWindowSink);
     const nodeTraceService = getNodeTraceService(traceStorageService);
     await nodeTraceService.init();
-    // info 注入 TraceStorageService 到 StreamManager - 启用每流自动 TraceFlushListener
-    // info 必须在 getStreamManager 首次调用前注入（getStreamManager 单例仅首次 config 生效）
-    getStreamManager({ traceStorageService });
   } catch (err) {
     log.warn(
       '[main] OTel tracer 初始化失败（非阻断）:',
@@ -778,7 +806,7 @@ const createIdeDebugSession = async () => {
 
   // F17+A10+TD1: 启动时崩溃恢复 — 清理 zombie pending 消息（DB 就绪后时序安全）
   try {
-    await getStreamManager().reconcileStalePendingMessages(getSqliteBackend());
+    await reconcileStalePendingMessages();
   } catch (err) {
     log.warn(
       '[CrashRecovery] 崩溃恢复跳过:',
@@ -912,16 +940,6 @@ app.on('before-quit', async (event) => {
     if (!isDevelopment) {
       log.info('[shutdown] 优雅关闭 Aria2');
       await Aria2Application.quit();
-    }
-
-    // info F15: 优雅停止 StreamManager（等待所有活跃流完成）
-    try {
-      log.info('[shutdown] 停止 StreamManager');
-      const { getStreamManager } =
-        await import('./utils/aiRuntime/core/stream');
-      await getStreamManager().onStop();
-    } catch (streamErr) {
-      log.error(`[shutdown] 停止 StreamManager 出错: ${streamErr}`);
     }
 
     // info Edge 内核复位：释放仿真器/检查器等 wire 级资源，避免退出时拦截器残留

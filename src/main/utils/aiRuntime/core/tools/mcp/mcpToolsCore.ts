@@ -1,6 +1,6 @@
 // info MCP 工具命名核心：mint/alias 管线
 // info 单下划线拼接 + 消毒 + 64 上限截断 + base36 hash 后缀 + 冗余 server 前缀剥离 + 别名解析
-// info claudeCode SDK 路径维持双下划线协议契约（toolRules.buildClaudeMcpToolName），不受本模块影响
+// info 存量双下划线协议契约（toolRules.buildClaudeMcpToolName）保持不变，不受本模块影响
 
 // info 严格校验器接受的工具名长度上限（OpenAI/Anthropic 64 字符限制）
 const MAX_MCP_TOOL_NAME_LENGTH = 64;
@@ -112,7 +112,7 @@ export function resolveMcpToolAlias<T extends { readonly name: string }>(
 // info 工具名长度上限(Anthropic function name 限制；legacy 双下划线契约)
 const LEGACY_TOOL_NAME_MAX_LENGTH = 63;
 
-// info 构建完整的工具名: mcp__<serverName>__<toolName>（旧双下划线契约；claudeCode SDK 路径/存量测试消费）
+// info 构建完整的工具名: mcp__<serverName>__<toolName>（旧双下划线契约；存量测试消费）
 // info 超出 63 字符时截断主体并附加 hash 避免碰撞
 export function buildToolName(serverName: string, toolName: string): string {
   const safeServerName = serverName.replace(/[^a-zA-Z0-9_-]/g, '_');

@@ -167,7 +167,7 @@ export const PromptManagerPage: React.FC = () => {
       {error ? (
         <Alert
           type="error"
-          message="加载失败"
+          title="加载失败"
           description={error?.message || '请求失败'}
           action={
             <Button size="small" onClick={refresh}>

@@ -2,6 +2,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { computeClampedPopoverLayout, type ClampedPopoverLayout } from '../../utils/anchorPopoverLayout';
+import { getYunaPopupContainer } from '../../utils/yunaPopupContainer';
 
 export type VoidSelectOption = {
 	value: string;
@@ -226,7 +227,8 @@ export function VoidSelect({
 				<span className="ref-void-select-value">{displayLabel}</span>
 				<IconChevDown className="ref-void-select-chev" />
 			</button>
-			{typeof document !== 'undefined' && menu ? createPortal(menu, document.body) : null}
+			{/* 弹层收敛到触发节点最近的 yuna 作用域，无作用域时回退 body */}
+			{typeof document !== 'undefined' && menu ? createPortal(menu, getYunaPopupContainer(triggerRef.current)) : null}
 		</div>
 	);
 }

@@ -1,12 +1,15 @@
 // info 预置子智能体卡片 — 查看详情 + 编辑
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import styled from 'styled-components';
-import { Button, Tag } from 'antd';
+import { Button, Switch, Tag } from 'antd';
 import { MessageOutlined } from '@ant-design/icons';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import type { SubagentConfig } from '../../../../../../../main/utils/aiRuntime/agents/subagents/types';
 import { FloatingCard } from '../../../components/FloatingCard';
+
+// info 内置卡片支持 yuna enabled 展示与启停
+export type BuiltinAgentConfig = SubagentConfig & { enabled?: boolean };
 
 // info 浮动卡片容器（行式布局）
 const Card = styled(FloatingCard)`
@@ -86,13 +89,15 @@ const Actions = styled.div`
 // info 预置子智能体卡片 Props
 interface BuiltinAgentCardProps {
   // info Agent 数据
-  agent: SubagentConfig;
+  agent: BuiltinAgentConfig;
   // info 编辑回调
   onEdit: (agent: SubagentConfig) => void;
   // info 查看详情回调
   onShowDetail: (agent: SubagentConfig) => void;
   // info 聊天回调
   onChat: (agent: SubagentConfig) => void;
+  // info 启停回调（缺省不展示开关）
+  onToggleEnabled?: (agentId: string, enabled: boolean) => Promise<void>;
 }
 
 // info 预置子智能体卡片
@@ -101,9 +106,27 @@ export const BuiltinAgentCard: React.FC<BuiltinAgentCardProps> = ({
   onEdit,
   onShowDetail,
   onChat,
+  onToggleEnabled,
 }) => {
+  // info 启停请求进行中（Switch loading 与防重复）
+  const [toggling, setToggling] = useState(false);
   // info 点击编辑
   const handleEdit = useCallback(() => onEdit(agent), [agent, onEdit]);
+  // info 启停：请求期间 loading，结果由父级提示
+  const handleToggle = useCallback(
+    async (checked: boolean) => {
+      if (!onToggleEnabled || toggling) {
+        return;
+      }
+      setToggling(true);
+      try {
+        await onToggleEnabled(agent.id, checked);
+      } finally {
+        setToggling(false);
+      }
+    },
+    [agent.id, onToggleEnabled, toggling],
+  );
   // info 点击查看详情
   const handleShowDetail = useCallback(
     () => onShowDetail(agent),
@@ -129,6 +152,11 @@ export const BuiltinAgentCard: React.FC<BuiltinAgentCardProps> = ({
                 子
               </Tag>
             )}
+            {agent.enabled === false && (
+              <Tag color="default" style={{ fontSize: 11, lineHeight: '18px' }}>
+                已停用
+              </Tag>
+            )}
             <span
               style={{ color: Color.TextSecondary, fontSize: FontSize.XSmall }}
             >
@@ -138,6 +166,16 @@ export const BuiltinAgentCard: React.FC<BuiltinAgentCardProps> = ({
         </Meta>
       </Info>
       <Actions>
+        {onToggleEnabled && (
+          <Switch
+            size="small"
+            checked={agent.enabled !== false}
+            loading={toggling}
+            onChange={handleToggle}
+            checkedChildren="启用"
+            unCheckedChildren="停用"
+          />
+        )}
         <Button size="small" type="primary" icon={<MessageOutlined />} onClick={handleChat}>
           聊天
         </Button>

@@ -4,7 +4,6 @@
 import { memo } from 'react';
 import styled from 'styled-components';
 import { useAcpVisibleDraft } from '../../utils/acpStreamStore';
-import { Color } from '../../../../styles/Color';
 import { FontFamily } from '../../../../styles/FontFamily';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
@@ -29,22 +28,22 @@ const Wrap = styled.div`
   box-sizing: border-box;
 `;
 
-// info 动态命令卡（available_commands_update 覆盖式单块）
+// info 动态命令卡（available_commands_update 覆盖式单块；颜色走 --void-* 主题令牌跟随外观）
 const CommandsCard = styled.div`
   display: flex;
   flex-direction: column;
   gap: ${Spacing.SM};
   padding: ${Spacing.MD};
-  border: 1px solid ${Color.BorderColor};
+  border: 1px solid var(--void-border-soft);
   border-radius: ${Radius.Medium};
-  background: ${Color.CardBg};
+  background: var(--void-bg-1);
 `;
 
 // info 卡标题
 const CardHead = styled.span`
   font-size: ${FontSize.Small};
   font-weight: ${FontWeight.Medium};
-  color: ${Color.TextPrimary};
+  color: var(--void-fg-0);
 `;
 
 // info 命令行（名称 + 说明）
@@ -60,13 +59,13 @@ const CommandName = styled.code`
   font-family: ${FontFamily.Mono};
   font-size: ${FontSize.XSmall};
   font-weight: ${FontWeight.Medium};
-  color: ${Color.Primary};
+  color: var(--void-accent);
 `;
 
 // info 命令说明
 const CommandDesc = styled.span`
   font-size: ${FontSize.XSmall};
-  color: ${Color.TextSecondary};
+  color: var(--void-fg-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -75,7 +74,7 @@ const CommandDesc = styled.span`
 // info 未知变体原始卡（agent_specific 透传，不吞真错误）
 const RawCard = styled.div`
   padding: ${Spacing.SM} ${Spacing.MD};
-  border: 1px dashed ${Color.BorderColor};
+  border: 1px dashed var(--void-border-soft);
   border-radius: ${Radius.Medium};
   background: transparent;
 `;
@@ -86,7 +85,7 @@ const RawBody = styled.pre`
   font-family: ${FontFamily.Mono};
   font-size: ${FontSize.XSmall};
   line-height: 1.6;
-  color: ${Color.TextSecondary};
+  color: var(--void-fg-3);
   white-space: pre-wrap;
   word-break: break-all;
   max-height: 200px;
@@ -106,8 +105,8 @@ export const AgentChatAcpStream = memo(function AgentChatAcpStream() {
       {draft.blocks.map((block) => {
         switch (block.type) {
           case 'text':
-            // info 正文块：剥离正文内嵌思考标签（<think>/<thinking>）后渲染
-            return <ChatMarkdown key={block.id} content={stripThinkTags(block.text)} />;
+            // info 正文块：剥离正文内嵌思考标签后渲染；流式草稿区可视化围栏强制占位卡（避免 iframe 闪动）
+            return <ChatMarkdown key={block.id} content={stripThinkTags(block.text)} dynamicUiMode="placeholder" />;
           case 'thinking': {
             // info 思考块：复用既有思考折叠块（未闭合=thinking，闭合=done）
             const elapsed = Math.max(0, ((block.endedAt ?? Date.now()) - block.startedAt) / 1000);
@@ -127,7 +126,10 @@ export const AgentChatAcpStream = memo(function AgentChatAcpStream() {
             // info 计划卡：只读 todo 卡（独立于 yuna plan 模式状态）
             return <AgentChatAcpPlanCard key={block.id} block={block} />;
           case 'commands':
-            // info 动态命令卡：名称 + 说明列表
+            // info 动态命令卡：名称 + 说明列表；空命令不渲染
+            if (block.commands.length === 0) {
+              return null;
+            }
             return (
               <CommandsCard key={block.id}>
                 <CardHead>{t('agent.acp.commandsTitle')}</CardHead>

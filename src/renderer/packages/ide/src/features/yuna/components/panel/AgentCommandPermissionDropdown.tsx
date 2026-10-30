@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { computeClampedPopoverLayout, type ClampedPopoverLayout } from '../../utils/anchorPopoverLayout';
+import { getYunaPopupContainer } from '../../utils/yunaPopupContainer';
 import type { ShellPermissionMode } from '../../types/agentSettingsTypes';
 
 export type CommandPermissionMode = ShellPermissionMode;
@@ -273,7 +274,9 @@ export function AgentCommandPermissionDropdown({
 					<IconChevron className="ref-command-permission-trigger-chev" />
 				</span>
 			</button>
-			{typeof document !== 'undefined' && menu ? createPortal(menu, document.body) : null}
+			{typeof document !== 'undefined' && menu
+				? createPortal(menu, getYunaPopupContainer(triggerRef.current))
+				: null}
 		</div>
 	);
 }

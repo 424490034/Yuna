@@ -131,20 +131,6 @@ export interface ChannelConfig {
   custom?: Record<string, string>;
 }
 
-// info 渠道会话
-export interface ChannelSession {
-  // info 渠道类型
-  channelType: string;
-  // info 外部 chatId
-  externalChatId: string;
-  // info 内部 sessionId
-  sessionId: string;
-  // info 创建时间
-  createdAt: number;
-  // info 最后活跃时间
-  lastActiveAt: number;
-}
-
 // info 渠道日志条目
 export interface ChannelLogEntry {
   // info 时间戳

@@ -21,6 +21,8 @@ export interface CaseCtx {
   conversationId: string;
   // info Edge 窗口真实标签页 id（chat/stream 的视图路由键，缺省时主进程回退 conversationId 导致视图无法定位）
   tabId?: string;
+  // info UI 模式发送命中的 yuna 线程 id（用于读取 yuna 线程消息）
+  yunaThreadId?: string;
   fixBase: string;
   permissionMode: string;
   approveMode: 'auto' | 'plan-b';

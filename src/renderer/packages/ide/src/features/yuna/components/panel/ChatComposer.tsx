@@ -63,6 +63,12 @@ interface ChatComposerProps {
 	modelPickerOpen: boolean;
 	modelPillLabel: string;
 	awaitingReply: boolean;
+	/** 新建会话进行中（IDE 不传，默认 false）；期间忽略 Shift+Tab 并标记输入区忙碌 */
+	newThreadPending?: boolean;
+	/** 模型保存中（嵌入面板传入）；期间胶囊禁用并展示 loading */
+	modelSaving?: boolean;
+	/** 中止生成请求中（嵌入面板传入）；期间停止按钮 loading 且禁止重复触发 */
+	stopping?: boolean;
 	resendFromUserIndex: number | null;
 	composerGitBranchAnchorRef: RefObject<HTMLButtonElement | null>;
 	/** 打开 Git 分支菜单前关闭 + / 模型选择（稳定回调，避免 git 更新带动 composer props 失效） */
@@ -91,6 +97,12 @@ interface ChatComposerProps {
 	urlCompletionKeyDown: (e: KeyboardEvent<HTMLDivElement>) => boolean;
 	/** 输入历史浏览（↑/↓ 切换最近输入；结构化 parts 模型，chip 随历史恢复；sharedComposerProps 注入） */
 	onComposerHistory?: (dir: 1 | -1, current: UserMessagePart[]) => UserMessagePart[] | null;
+	/** 嵌入宿主开启面板内 Composer 浮层（+ / @ / 斜杠 / URL）；IDE 由 AppShellOverlays 承载，不传 */
+	composerOverlaysEnabled?: boolean;
+	/** 输入框左侧前缀（宿主定制，如终端模式选择器） */
+	senderPrefix?: ReactNode;
+	/** 输入区底部扩展（宿主定制，不传时不渲染） */
+	footer?: ReactNode;
 }
 
 export function ChatComposer({
@@ -120,6 +132,9 @@ export function ChatComposer({
 	modelPickerOpen,
 	modelPillLabel,
 	awaitingReply,
+	newThreadPending = false,
+	modelSaving = false,
+	stopping = false,
 	resendFromUserIndex,
 	composerGitBranchAnchorRef,
 	onBeforeToggleGitBranchPicker,
@@ -142,6 +157,8 @@ export function ChatComposer({
 	atMentionKeyDown,
 	urlCompletionKeyDown,
 	onComposerHistory,
+	senderPrefix,
+	footer,
 }: ChatComposerProps) {
 	const { t } = useI18n();
 	const injected = useContext(ComposerActionsContext);
@@ -176,14 +193,20 @@ export function ChatComposer({
 	const showModelPicker = composerMode !== 'team';
 	const inputPlaceholder =
 		isBottomSlot && hasConversation ? followUpComposerPlaceholder : composerPlaceholder;
-	// info 停止请求进行中：点击停止后置位，等待态结束自动复位（按钮禁用防重复提交）
+	// info 停止请求进行中：宿主传入的 stopping 与本地点击置位共同驱动按钮 loading
 	const [stopPending, setStopPending] = useState(false);
 	useEffect(() => {
 		if (!awaitingReply) {
 			setStopPending(false);
 		}
 	}, [awaitingReply]);
-	const sendTitle = stopPending ? t('app.stopPending') : awaitingReply ? t('app.stopGeneration') : t('app.send');
+	// info 任一来源处于停止请求中即视为 pending，防重复点击
+	const pendingStop = stopPending || stopping;
+	const sendTitle = pendingStop
+		? t('app.stopPending')
+		: awaitingReply
+			? t('app.stopGeneration')
+			: t('app.send');
 	// info ACP 绑定态：当前线程绑定编码 CLI 时，模式胶囊切换为工具名展示（该会话由 CLI 驱动）
 	const acpBound = useAcpVisibleBound();
 	const acpPreset = acpBound ? CODE_CLI_TOOL_PRESET_MAP[acpBound.cliId as CodeCli] : undefined;
@@ -234,7 +257,10 @@ export function ChatComposer({
 		}
 		if (e.key === 'Tab' && e.shiftKey) {
 			e.preventDefault();
-			onNewThreadFn();
+			// info 新建会话进行中忽略重复触发
+			if (!newThreadPending) {
+				onNewThreadFn();
+			}
 			return;
 		}
 		if (e.key === 'Enter' && !e.shiftKey) {
@@ -253,7 +279,11 @@ export function ChatComposer({
 				.filter(Boolean)
 				.join(' ')}
 		>
-			<div className={isHero ? 'ref-composer-hero-body' : 'ref-composer-stacked-body'}>
+			{/* info 新建会话进行中标记输入区忙碌 */}
+			<div
+				className={isHero ? 'ref-composer-hero-body' : 'ref-composer-stacked-body'}
+				aria-busy={newThreadPending ? true : undefined}
+			>
 				<ComposerRichInput
 					innerRef={richRef}
 					segments={segments}
@@ -269,6 +299,9 @@ export function ChatComposer({
 			</div>
 			<div className={isHero ? 'ref-capsule-bar ref-capsule-bar--editor-rail' : 'ref-capsule-bar ref-capsule-bar--stacked'}>
 				<div className={isHero ? 'ref-editor-rail-bar-left' : 'ref-capsule-bar-start'}>
+					{senderPrefix != null ? (
+						<div className="ref-composer-sender-prefix">{senderPrefix}</div>
+					) : null}
 					<div className="ref-plus-anchor ref-editor-rail-mode-cluster" ref={plusRef}>
 						<button
 							type="button"
@@ -303,17 +336,26 @@ export function ChatComposer({
 					<div className="ref-model-pill-anchor" ref={modelRef}>
 						<button
 							type="button"
-							className="ref-model-pill"
+							className={`ref-model-pill${modelSaving ? ' is-saving' : ''}`}
 							aria-expanded={modelPickerOpen}
 							aria-haspopup="listbox"
+							aria-busy={modelSaving || undefined}
+							disabled={modelSaving}
 							onClick={() => {
+								if (modelSaving) {
+									return;
+								}
 								setModelPickerAnchorSlot(slot);
 								setPlusMenuOpen(false);
 								setModelPickerOpen((open) => !open);
 							}}
 						>
 							<span className="ref-model-name">{modelPillLabel}</span>
-							<IconChevron className="ref-model-chev" />
+							{modelSaving ? (
+								<span className="ref-inline-spinner" aria-hidden />
+							) : (
+								<IconChevron className="ref-model-chev" />
+							)}
 						</button>
 					</div>
 				) : null}
@@ -345,25 +387,29 @@ export function ChatComposer({
 					</button>
 					<button
 						type="button"
-						className={`ref-send-btn ${awaitingReply ? 'is-stop' : ''}`}
+						className={`ref-send-btn ${awaitingReply ? 'is-stop' : ''}${pendingStop ? ' is-stopping' : ''}`}
 						data-role="composer-send-btn"
 						title={sendTitle}
 						aria-label={sendTitle}
-						disabled={stopPending || (!awaitingReply && !canSend)}
+						aria-busy={awaitingReply && pendingStop ? true : undefined}
+						disabled={pendingStop || (!awaitingReply && !canSend)}
 						onClick={() => {
-							if (stopPending) {
+							if (pendingStop) {
 								return;
 							}
 							if (awaitingReply) {
 								setStopPending(true);
 								onAbortFn();
-							} else {
-								onSendFn();
+								return;
 							}
+							onSendFn();
 						}}
 					>
-						{stopPending ? (
-							<span className="ref-send-stop-text">{t('app.stopPending')}</span>
+						{pendingStop ? (
+							<>
+								<span className="ref-inline-spinner ref-send-spinner" aria-hidden />
+								<span className="ref-send-stop-text">{t('app.stopPending')}</span>
+							</>
 						) : awaitingReply ? (
 							<IconStop className="ref-send-icon" />
 						) : (
@@ -375,6 +421,9 @@ export function ChatComposer({
 		</div>
 	);
 
+	/** 输入区底部扩展：宿主未传时不产生任何节点 */
+	const footerSlot = footer != null ? <div className="ref-composer-footer">{footer}</div> : null;
+
 	// info 分支行仅 bottom 槽挂载（showGitBranchRow 关闭时整行隐藏）
 	const branchRow =
 		slot === 'bottom' && showGitBranchRow ? (
@@ -385,12 +434,13 @@ export function ChatComposer({
 			/>
 		) : null;
 
-	// info inline 编辑态或无 topSlot：胶囊直出（bottom 含分支行时保持既有堆叠结构）
+	// info inline 编辑态或无 topSlot：胶囊直出（bottom 含分支行/底部扩展时保持堆叠结构）
 	if (slot === 'inline' || !topSlot) {
-		return branchRow ? (
+		return branchRow || footerSlot ? (
 			<div className="ref-composer-stack-with-branch">
 				{capsule}
 				{branchRow}
+				{footerSlot}
 			</div>
 		) : (
 			capsule
@@ -403,6 +453,7 @@ export function ChatComposer({
 			{topSlot}
 			{capsule}
 			{branchRow}
+			{footerSlot}
 		</div>
 	);
 }

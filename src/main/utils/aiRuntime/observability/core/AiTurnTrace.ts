@@ -1,5 +1,5 @@
 // info AiTurnTrace - AI 会话轮次的手动 span 管理工具
-// info 与 StreamManager 内置的轻量级 NoopStreamSpan 互补:
+// info 与轻量级 NoopStreamSpan 互补:
 // info   - NoopStreamSpan 仅契约存在,所有方法空实现,适合不需要真实 span 的快速路径
 // info   - AiTurnTrace 通过 OTel tracer 创建真实 span,并将其写入 observabilitySinks 持久化
 // info 当 OTel SDK 未初始化时退化为内存伪 span(仅记录 addEvent/end 调用),保证调用方安全

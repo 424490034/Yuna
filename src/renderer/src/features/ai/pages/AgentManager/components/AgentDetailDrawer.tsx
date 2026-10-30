@@ -28,7 +28,7 @@ export const AgentDetailDrawer: React.FC<AgentDetailDrawerProps> = ({
       }
       open={open}
       onClose={onClose}
-      width={480}
+      size={480}
     >
       <Descriptions column={1} size="small" bordered>
         <Descriptions.Item label="标识">{agent.id}</Descriptions.Item>

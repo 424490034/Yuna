@@ -6,10 +6,13 @@ import { Alert, Button, Select, Spin } from 'antd';
 import { FontSize } from '../../../../../../styles/FontSize';
 import { codeCliTheme } from '../codeCliTheme';
 import { useI18n } from '../../../../i18n';
+import { CLI_MAX_CONTEXT_TOKENS } from '../../../../../../../../../../shared/types/codeCli';
 import type { CliProviderConfig } from '../../../../../../../../../../shared/types/codeCli';
+import { isSafeLaunchParameters } from '../../../../../../../../../../shared/utils/launchParameters';
 import type { ProviderAccount } from '../../../../types/codeCli';
 import { FieldLabel, FormSection, ThemeModal } from './configEdit.styles';
 import { getPopupContainerOfTrigger } from './configEdit.utils';
+import { ModelCapabilitiesFields } from './ModelCapabilitiesFields';
 import type { ConfigEditModelMeta } from './configEdit.types';
 
 // info 提交参数（providerId 为底层真实供应商，modelId 为所选模型）
@@ -27,6 +30,12 @@ export interface GatewayConfigSubmitInput {
     supportsReasoning?: boolean;
     supportsImage?: boolean;
   };
+  // info 多模态开关值（写入 providerConfig.supportsImage）
+  supportsImage?: boolean;
+  // info 1M 上下文开关值（写入 providerConfig.maxContext）
+  maxContext?: boolean;
+  // info 启动参数（写入 providerConfig.parameters，空串表示清空）
+  parameters?: string;
 }
 
 // info 网关配置弹窗接口
@@ -89,6 +98,12 @@ export function GatewayConfigDialog({
   const [configError, setConfigError] = useState('');
   // info 提交中
   const [submitting, setSubmitting] = useState(false);
+  // info 多模态开关值（初值 providerConfig.supportsImage）
+  const [supportsImage, setSupportsImage] = useState(false);
+  // info 1M 上下文开关值（初值 providerConfig.maxContext === true）
+  const [maxContext, setMaxContext] = useState(false);
+  // info 启动参数草稿值（初值 providerConfig.parameters）
+  const [parameters, setParameters] = useState('');
   // info 最新网关供应商配置引用（effect 初始化读取，避免轮询换引用触发重置）
   const providerConfigRef = useRef(providerConfig);
   // info 每次渲染同步最新配置到 ref
@@ -106,6 +121,9 @@ export function GatewayConfigDialog({
         : null;
     setSelectedProviderId(savedProviderId);
     setSelectedModelId(latestConfig?.modelId ?? null);
+    setSupportsImage(latestConfig?.supportsImage ?? false);
+    setMaxContext(latestConfig?.maxContext === true);
+    setParameters(latestConfig?.parameters ?? '');
     setConfigError('');
     setSubmitting(false);
   }, [open]);
@@ -131,7 +149,7 @@ export function GatewayConfigDialog({
     setConfigError('');
   };
 
-  // info 提交表单：校验供应商 + 模型，成功后交给上层持久化
+  // info 提交表单：校验供应商 + 模型 + 启动参数安全，成功后交给上层持久化
   const handleSubmit = async () => {
     if (!selectedProviderId) {
       setConfigError(t('settings.codeCli.dialog.gateway.selectProviderFirst'));
@@ -139,6 +157,12 @@ export function GatewayConfigDialog({
     }
     if (!selectedModelId) {
       setConfigError(t('settings.codeCli.dialog.selectModelFirst'));
+      return;
+    }
+    // info 启动参数去空白后过白名单，不安全直接拦截（主进程启动器同源校验兜底）
+    const trimmedParameters = parameters.trim();
+    if (trimmedParameters && !isSafeLaunchParameters(trimmedParameters)) {
+      setConfigError(t('settings.codeCli.dialog.launch.parametersUnsafe'));
       return;
     }
     setSubmitting(true);
@@ -153,12 +177,20 @@ export function GatewayConfigDialog({
           ? {
               modelMeta: {
                 modelLabel: modelMeta.name,
-                contextWindow: modelMeta.contextWindow,
+                // info 1M 开关开启时取目录窗口与 1M 的较大者，关闭时保留目录原值
+                contextWindow: maxContext
+                  ? Math.max(modelMeta.contextWindow ?? 0, CLI_MAX_CONTEXT_TOKENS)
+                  : modelMeta.contextWindow,
                 supportsReasoning: modelMeta.supportsReasoning,
-                supportsImage: modelMeta.supportsImage,
+                // info 多模态以开关值为准（目录值仅作展示参考）
+                supportsImage,
               },
             }
           : {}),
+        // info 模型能力三字段随 partial 落 providerConfig
+        supportsImage,
+        maxContext,
+        parameters: trimmedParameters,
       });
       onClose();
     } catch {
@@ -229,6 +261,24 @@ export function GatewayConfigDialog({
           />
         )}
       </FormSection>
+      {/* info 模型能力区（多模态/1M 上下文开关 + 启动参数，落 providerConfig 三字段） */}
+      <ModelCapabilitiesFields
+        supportsImage={supportsImage}
+        maxContext={maxContext}
+        parameters={parameters}
+        onSupportsImageChange={(value) => {
+          setSupportsImage(value);
+          setConfigError('');
+        }}
+        onMaxContextChange={(value) => {
+          setMaxContext(value);
+          setConfigError('');
+        }}
+        onParametersChange={(value) => {
+          setParameters(value);
+          setConfigError('');
+        }}
+      />
       {configError && <Alert type="error" showIcon message={configError} />}
     </ThemeModal>
   );

@@ -25,9 +25,6 @@ jest.mock('../../../mcp/McpClientRuntime', () => ({
 jest.mock('../../../../nodeServer/store/ai/mcp', () => ({
   McpServerStore: { getAll: jest.fn(async () => []) },
 }));
-jest.mock('../../lsp/LspService', () => ({
-  lspService: { getRunningServers: () => ({}) },
-}));
 jest.mock('../agentSnapshotService', () => ({
   buildPendingPatchesForThread: jest.fn(() => []),
   captureShellGitState: jest.fn(),

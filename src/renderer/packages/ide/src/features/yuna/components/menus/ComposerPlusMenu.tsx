@@ -253,16 +253,28 @@ type Props = {
 	anchorRef: React.RefObject<HTMLElement | null>;
 	mode: ComposerMode;
 	onSelectMode: (m: ComposerMode) => void;
+	// info 禁用模式（嵌入宿主缺少对应 UI 时置灰并给出说明）
+	disabledModes?: ComposerMode[];
 	onPickImages?: () => Promise<void> | void;
 	skills?: ComposerPlusSkillItem[];
 	onInsertSkill?: (slug: string, name: string) => Promise<void> | void;
 	onOpenSkillSettings?: () => void;
 	mcpServers?: ComposerPlusMcpItem[];
+	// info MCP 列表/状态加载中（为空时展示 loading，不误报“未配置”）
+	mcpLoading?: boolean;
+	// info MCP 列表/状态加载失败（展示错误态与重试入口）
+	mcpError?: boolean;
+	// info 重新拉取 MCP 列表/状态
+	onReloadMcp?: () => void;
 	onToggleMcpServer?: (id: string, nextEnabled: boolean) => Promise<void> | void;
-	// info 重试单个 MCP server 连接（错误项可点重试，复用宿主 /mcp/retry 端点）
+	// info 重试单个 MCP server 连接（复用宿主 /mcp/retry 端点）
 	onRetryMcpServer?: (id: string) => Promise<void> | void;
 	onOpenMcpSettings?: () => void;
 	knowledgeBases?: ComposerPlusKnowledgeBaseItem[];
+	// info 知识库列表请求进行中（展示加载态，避免误报空列表）
+	knowledgeBasesLoading?: boolean;
+	// info 知识库列表请求失败（展示错误态，避免误报空列表）
+	knowledgeBasesError?: boolean;
 	selectedKnowledgeBaseIds?: number[];
 	onToggleKnowledgeBase?: (id: number) => void;
 	// info 编码 CLI ACP 菜单项（三级条件链合成，undefined 时不渲染入口）
@@ -273,6 +285,8 @@ type Props = {
 	onOpenCodeCliSettings?: () => void;
 	// info 当前线程 ACP 绑定的 CLI id（非空 = 智能体+ 行高亮为当前模式，模式行取消高亮）
 	acpActiveCliId?: string | null;
+	// info 弹层挂载容器；嵌入面板传 .yuna-scope，未传时保持挂载 body
+	container?: HTMLElement | null;
 };
 
 export function ComposerPlusMenu({
@@ -281,27 +295,36 @@ export function ComposerPlusMenu({
 	anchorRef,
 	mode,
 	onSelectMode,
+	disabledModes = [],
 	onPickImages,
 	skills = [],
 	onInsertSkill,
 	onOpenSkillSettings,
 	mcpServers = [],
+	mcpLoading = false,
+	mcpError = false,
+	onReloadMcp,
 	onToggleMcpServer,
 	onRetryMcpServer,
 	onOpenMcpSettings,
 	knowledgeBases = [],
+	knowledgeBasesLoading = false,
+	knowledgeBasesError = false,
 	selectedKnowledgeBaseIds = [],
 	onToggleKnowledgeBase,
 	codeCliItems,
 	onSelectCodeCli,
 	onOpenCodeCliSettings,
 	acpActiveCliId,
+	container,
 }: Props) {
 	const { t } = useI18n();
 	const modes = useMemo(
 		() => MODE_IDS.map((id) => ({ id, label: t(`composer.mode.${id}`) })),
 		[t]
 	);
+	// info 禁用模式集合：渲染置灰行并给出不可用说明
+	const disabledModeSet = useMemo(() => new Set(disabledModes), [disabledModes]);
 	const plusMainRef = useRef<HTMLDivElement>(null);
 	const plusSubRef = useRef<HTMLDivElement>(null);
 	const [submenu, setSubmenu] = useState<'skills' | 'mcp' | 'knowledge' | 'codecli' | null>(null);
@@ -547,7 +570,12 @@ export function ComposerPlusMenu({
 					aria-label={t('composer.plusMenuModes')}
 					onMouseEnter={() => setSubmenu(null)}
 				>
-					{modes.map((m) => (
+					{modes.map((m) => {
+						// info 当前模式是否被宿主禁用（缺少计划审批/团队会话等 UI）
+						const modeDisabled = disabledModeSet.has(m.id);
+						// info 禁用原因文案（缺省无提示）
+						const modeDisabledTitle = modeDisabled ? t('composer.modeUnavailableEmbedded') : undefined;
+						return (
 						<Fragment key={m.id}>
 							{/* info ACP 入口（传入菜单项即渲染，任意模式可选）：位于模式切换区；绑定态高亮为当前模式 */}
 							{m.id === 'plan' && codeCliItems ? (
@@ -578,8 +606,14 @@ export function ComposerPlusMenu({
 								// info ACP 绑定态由「智能体+」行承载选中态，内置模式行取消高亮（防双选中）
 								aria-checked={mode === m.id && !acpActiveCliId}
 								className={`ref-plus-menu-row ref-plus-menu-row--mode ref-plus-menu-row--${m.id} ${mode === m.id && !acpActiveCliId ? 'is-active' : ''}`}
+								disabled={modeDisabled}
+								title={modeDisabledTitle}
 								onMouseEnter={() => setSubmenu(null)}
 								onClick={() => {
+									// info 禁用模式不切换，保留当前模式
+									if (modeDisabled) {
+										return;
+									}
 									onSelectMode(m.id);
 									onClose();
 								}}
@@ -587,11 +621,12 @@ export function ComposerPlusMenu({
 								<span className="ref-plus-menu-ico">{modeIcon(m.id)}</span>
 								<span className="ref-plus-menu-label">{m.label}</span>
 								<span className="ref-plus-menu-check" aria-hidden>
-									{mode === m.id ? <IconCheck /> : null}
+									{mode === m.id && !acpActiveCliId ? <IconCheck /> : null}
 								</span>
 							</button>
 						</Fragment>
-					))}
+						);
+					})}
 				</div>
 				<div className="ref-plus-menu-sep" role="separator" />
 				<button
@@ -748,7 +783,15 @@ export function ComposerPlusMenu({
 								<div className="ref-plus-submenu-note">{t('composer.plusKnowledgeHint')}</div>
 							</div>
 							<div className="ref-plus-submenu-list">
-								{knowledgeBases.length > 0 ? (
+								{knowledgeBasesLoading ? (
+									<div className="ref-plus-submenu-empty" role="status">
+										{t('composer.plusKnowledgeLoading')}
+									</div>
+								) : knowledgeBasesError ? (
+									<div className="ref-plus-submenu-empty" role="alert">
+										{t('composer.plusKnowledgeLoadFailed')}
+									</div>
+								) : knowledgeBases.length > 0 ? (
 									knowledgeBases.map((base) => {
 										const checked = selectedKnowledgeBaseIds.includes(base.id);
 										return (
@@ -827,8 +870,41 @@ export function ComposerPlusMenu({
 								<div className="ref-plus-submenu-note">{t('composer.plusMcpHint')}</div>
 							</div>
 							<div className="ref-plus-submenu-list">
-								{mcpServers.length > 0 ? (
-									mcpServers.map((server) => {
+								{mcpLoading && mcpServers.length === 0 ? (
+									<div className="ref-plus-submenu-empty" role="status">
+										<span className="ref-inline-spinner" aria-hidden />
+										<span>{t('composer.plusMcpLoading')}</span>
+									</div>
+								) : mcpError && mcpServers.length === 0 ? (
+									<div className="ref-plus-submenu-empty ref-plus-submenu-error" role="alert">
+										<span>{t('composer.plusMcpLoadFailed')}</span>
+										{onReloadMcp ? (
+											<button
+												type="button"
+												className="ref-link-ghost"
+												onClick={() => onReloadMcp()}
+											>
+												{t('extensions.retry')}
+											</button>
+										) : null}
+									</div>
+								) : mcpServers.length > 0 ? (
+									<>
+										{mcpError ? (
+											<div className="ref-plus-mcp-load-error" role="alert">
+												<span>{t('composer.plusMcpLoadFailed')}</span>
+												{onReloadMcp ? (
+													<button
+														type="button"
+														className="ref-link-ghost"
+														onClick={() => onReloadMcp()}
+													>
+														{t('extensions.retry')}
+													</button>
+												) : null}
+											</div>
+										) : null}
+										{mcpServers.map((server) => {
 										const status = displayMcpStatus(server);
 										const statusTone = mcpStatusTone(status);
 										const busy = busyMcpIds.includes(server.id);
@@ -876,7 +952,8 @@ export function ComposerPlusMenu({
 												</label>
 											</div>
 										);
-									})
+									})}
+								</>
 								) : (
 									<div className="ref-plus-submenu-empty">{t('composer.plusMcpEmpty')}</div>
 								)}
@@ -896,7 +973,7 @@ export function ComposerPlusMenu({
 				</div>
 			) : null}
 		</>,
-		document.body
+		container ?? document.body
 	);
 }
 

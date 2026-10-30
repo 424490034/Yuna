@@ -9,6 +9,7 @@ import {
 import { useMessage } from '../../../../../hooks/useMessage';
 import { Color } from '../../../../../styles/Color';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 
 const { Text } = Typography;
 
@@ -86,6 +87,7 @@ export const ConflictModal = ({
 
   return (
     <Modal
+      getContainer={() => getAiWindowContainer()}
       title="来源冲突检测"
       open={open}
       onCancel={onClose}

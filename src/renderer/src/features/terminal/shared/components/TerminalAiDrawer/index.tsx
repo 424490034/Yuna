@@ -1,131 +1,50 @@
-// info 终端 AI 抽屉 — UnifiedAiChatPanel 的终端适配层
-// info refactor-edge-agent-shared-base：抽屉壳（拖宽/宽度记忆/错误边界）迁移至共享 ResizableAiDrawer
-import { useMemo, type JSX } from 'react';
-import { Select } from 'antd';
-import {
-  UnifiedAiChatPanel,
-  type FeatureSlots,
-} from '../../../../../components/ai/shared/UnifiedAiChatPanel';
-import { AiSharedThemeProvider } from '../../../../../components/ai/shared/providers/AiSharedThemeProvider';
-import { XProviderWrapper } from '../../../../../components/ai/shared/providers/XProviderWrapper';
-import { ResizableAiDrawer } from '../../../../../components/ai/shared/ResizableAiDrawer';
-import { useModelSelection } from '../../../../openclaw/hooks/useModelSelection';
-import { TERMINAL_QUICK_ACTIONS } from '../../consts/terminalPrompts';
-import type { UseAiChatResult } from '../../../../../components/ai/shared/hooks/useAiChat';
-import type { FileUIPart } from '../../../../../components/ai/shared/Messages/Inputbar/types';
-
-// info 工作模式类型
-type TerminalAiMode = 'resident' | 'claude' | 'opencode';
-
-// info 模式选项配置
-const MODE_OPTIONS: Array<{ label: string; value: TerminalAiMode }> = [
-  { label: '常规', value: 'resident' },
-  { label: 'Claude', value: 'claude' },
-  { label: 'OpenCode', value: 'opencode' },
-];
-
-const TERMINAL_PROMPT_ITEMS = [TERMINAL_QUICK_ACTIONS];
+// info 终端 AI 抽屉 — 共享 ResizableAiDrawer 壳 + yuna 统一对话抽屉
+// info 线程/会话数据由 TerminalPanel 内的 yuna threads 自管理，抽屉仅透传终端上下文
+import type { JSX } from 'react';
+import { ResizableAiDrawer } from '../../../../../components/ai/base/ResizableAiDrawer';
+import { AI_DRAWER_THEME } from '../../../../../styles/aiShellTheme';
+import { TerminalPanel } from './adapters/TerminalPanel';
+import type { YunaFeatureWorkspaceKind } from '../../../../ai/yunaPanel/useYunaFeatureWorkspace';
 
 // info 抽屉宽度本地持久化 key（同一用户的所有终端共享）
 const DRAWER_WIDTH_STORAGE_KEY = 'terminal-ai-drawer-width';
 
+// info 抽屉 Props（与既有调用方保持兼容）
 interface TerminalAiDrawerProps {
+  // info 抽屉可见性
   visible: boolean;
-  chat: UseAiChatResult;
-  conversationSessions: import('./hooks/useTerminalConversationSessions').TerminalConversationSessions;
-  // info 自定义发送（首问自动建会），透传给 UnifiedAiChatPanel
-  customSendMessage?: (
-    message: string,
-    modelId?: string,
-    files?: FileUIPart[],
-  ) => void;
+  // info 抽屉固定工作区类型（命令提示符 / 终端集成）
+  workspaceKind: YunaFeatureWorkspaceKind;
+  // info 当前终端工作目录
   workspacePath?: string;
-  terminalTitle?: string;
-  // info 工作模式（resident 常驻 / claude Claude Code / opencode OpenCode）
-  mode?: TerminalAiMode;
-  // info 模式切换回调
-  onModeChange?: (mode: TerminalAiMode) => void;
+  // info 当前终端会话标识（featureContext.sessionKey）
+  terminalSessionKey?: string;
+  // info 读取当前终端输出快照（featureContext.terminalSnapshot）
+  getTerminalSnapshot?: () => string | undefined;
   // info 关闭面板回调
   onClose?: () => void;
 }
 
+// info 终端 AI 抽屉：仅保留壳，线程与流式全部交给 TerminalPanel 内的 yuna 链路
 export function TerminalAiDrawer(props: TerminalAiDrawerProps): JSX.Element {
-  const {
-    visible,
-    chat,
-    conversationSessions,
-    customSendMessage,
-    terminalTitle,
-    mode,
-    onModeChange,
-    onClose,
-  } = props;
-
-  const {
-    modelMenuItems,
-    selectedModelId,
-    isVisionModel,
-    handleModelChange: onMenuModelChange,
-  } = useModelSelection();
-
-  // info 将 antd MenuClickEventHandler 适配为 (modelId: string) => void
-  const handleModelChange = useMemo(
-    () => (modelId: string) => {
-      onMenuModelChange({ key: modelId, keyPath: [modelId] } as never);
-    },
-    [onMenuModelChange],
-  );
-
-  // info 构建 senderPrefix：模式选择器（渲染在输入框模型选择器旁边）
-  const featureSlots: FeatureSlots = {
-    headerExtra: <></>,
-    senderPrefix: onModeChange ? (
-      <Select
-        size="small"
-        popupMatchSelectWidth={false}
-        options={MODE_OPTIONS}
-        value={mode ?? 'resident'}
-        onChange={(val) => onModeChange(val as TerminalAiMode)}
-        style={{ minWidth: 80 }}
-      />
-    ) : undefined,
-  };
+  const { visible, workspaceKind, workspacePath, terminalSessionKey, getTerminalSnapshot, onClose } = props;
+  // info 抽屉固定深色主题：与 IDE 编辑器右抽屉一致
 
   return (
     <ResizableAiDrawer
       storageKey={DRAWER_WIDTH_STORAGE_KEY}
       visible={visible}
       featureLabel="TerminalAiDrawer"
+      theme={AI_DRAWER_THEME}
     >
-      <AiSharedThemeProvider>
-        <XProviderWrapper>
-          <UnifiedAiChatPanel
-            featureType="terminal"
-            featureSlots={featureSlots}
-            chat={chat}
-            conversationSessions={conversationSessions}
-            customSendMessage={customSendMessage}
-            title={
-              terminalTitle ? `${terminalTitle} AI 助手` : '终端 AI 助手'
-            }
-            welcomeTitle={
-              terminalTitle ? `${terminalTitle} AI 助手` : '终端 AI 助手'
-            }
-            welcomeDescription="点击下方快捷操作，或直接输入问题开始对话"
-            promptGroups={[
-              {
-                items: TERMINAL_PROMPT_ITEMS as unknown as never,
-                className: 'terminal-ai-prompt',
-              },
-            ]}
-            modelMenuItems={modelMenuItems}
-            selectedModelId={selectedModelId}
-            isVisionModel={isVisionModel}
-            onModelChange={handleModelChange}
-            onClose={onClose}
-          />
-        </XProviderWrapper>
-      </AiSharedThemeProvider>
+      <TerminalPanel
+        visible={visible}
+        onClose={onClose}
+        workspaceKind={workspaceKind}
+        workspacePath={workspacePath}
+        terminalSessionKey={terminalSessionKey}
+        getTerminalSnapshot={getTerminalSnapshot}
+      />
     </ResizableAiDrawer>
   );
 }

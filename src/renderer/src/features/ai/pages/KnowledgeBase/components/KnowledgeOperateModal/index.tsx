@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo } from 'react';
 import { Modal } from '../../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../../utils/windowContainer';
 import { useKnowledgeBaseStoreContext } from '../../providers/useKnowledgeBaseStore';
 import { KnowledgeOperateForm } from './KnowledgeOperateForm';
 
@@ -21,6 +22,7 @@ export const KnowledgeOperateModal = () => {
 
   return (
     <Modal
+      getContainer={() => getAiWindowContainer()}
       open={modalOpen}
       onCancel={handleClose}
       zIndex={modalOpen ? 1005 : undefined}

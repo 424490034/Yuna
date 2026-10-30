@@ -2,7 +2,7 @@
 // info 定位：本组件不再创建 <webview>，只做两件事：
 // info 1) bounds 占位：容器几何变化经 edge:set-view-bounds 上报主进程，驱动原生视图 setBounds/setVisible
 // info 2) 事件桥接：主进程 guest 事件（edge:guest-event）在此分发为原有的 onXxx 回调，供 Tab/标题/URL 联动
-// info AI 面板依赖的 executePageAction/captureScreenshot/元素选择经 invoke 代理到主进程 webContents 执行
+// info AI 面板依赖的 executePageAction/元素选择经 invoke 代理到主进程 webContents 执行
 
 import React, {
   memo,
@@ -193,12 +193,6 @@ export interface EdgeWebViewRef {
   ) => Promise<unknown>;
 
   /**
-   * 捕获 WebView 当前可视区域截图
-   * @returns 成功返回 dataUrl + 尺寸，失败返回 error + errorCode
-   */
-  captureScreenshot: () => Promise<WebViewScreenshotResult>;
-
-  /**
    * 获取 WebView DOM 元素（兼容保留：原生视图路径下恒为 null）
    * @returns null
    */
@@ -207,17 +201,6 @@ export interface EdgeWebViewRef {
   /** 获取视图的 webContentsId */
   getWebContentsId: () => number;
 }
-
-// info WebView 截图结果（成功返回 dataUrl + 原始 Buffer + 尺寸，失败返回错误）
-export type WebViewScreenshotResult =
-  | {
-      success: true;
-      dataUrl: string;
-      rawBuffer: Uint8Array;
-      width: number;
-      height: number;
-    }
-  | { success: false; error: string; errorCode: string };
 
 // info 主进程 guest 事件负载（与 edgeWebViewHost 的 GuestEventPayload 保持一致）
 interface GuestEventPayload {
@@ -1153,12 +1136,6 @@ export const EdgeWebView = memo(
               'executeJavaScript',
               script,
             ]);
-          },
-          captureScreenshot: async (): Promise<WebViewScreenshotResult> => {
-            return (await window.electron?.ipcRenderer.invokeMessage(
-              'edge:view-screenshot',
-              [{ tabId }],
-            )) as WebViewScreenshotResult;
           },
           getWebviewElement: (): Element | null => null,
           getWebContentsId: (): number => 0,

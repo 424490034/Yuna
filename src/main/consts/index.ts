@@ -479,8 +479,8 @@ export enum StoreStorageKey {
 
   // info 渠道配置存储
   ChannelConfigsStore = 'CHANNEL_CONFIGS_STORE',
-  // info 渠道会话映射存储
-  ChannelSessionMapStore = 'CHANNEL_SESSION_MAP_STORE',
+  // info 渠道线程绑定存储
+  ChannelThreadBindingStore = 'CHANNEL_THREAD_BINDING_STORE',
   // info API 网关 Key 存储
   GatewayApiKeysStore = 'GATEWAY_API_KEYS_STORE',
   // info 网关自动生成 API Key 存储（明文，供中间件与 CLI env 同源校验）
@@ -493,7 +493,7 @@ export enum StoreStorageKey {
   // info 联网搜索配置存储
   WebSearchConfigStore = 'WEB_SEARCH_CONFIG_STORE',
 
-  // info 定时任务配置存储
+  // info 定时任务配置存储（定时 Agent 任务已下线，存储键保留，数据不迁移）
   ScheduledTaskStore = 'SCHEDULED_TASK_STORE',
 
   // info 编码 CLI 配置存储

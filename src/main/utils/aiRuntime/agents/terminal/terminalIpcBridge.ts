@@ -7,7 +7,7 @@ import { aiLogger } from '../../../logger';
 // info IPC 请求类型
 interface IpcRequest {
   requestId: string;
-  type: 'readOutput' | 'writeCommand';
+  type: 'readOutput' | 'writeCommand' | 'unlock';
   terminalKey: string;
   command?: string;
 }
@@ -79,6 +79,23 @@ export class TerminalIpcBridge {
       throw new Error('当前没有已注册的终端窗口，无法执行终端操作');
     }
     return keys[0];
+  }
+
+  /**
+   * 解锁终端输入（AI 写入完成后释放用户输入，避免终端被永久锁定）
+   * @param terminalKey 终端标识
+   */
+  unlock(terminalKey: string): void {
+    const targetWindow = this.terminalWindows.get(terminalKey);
+    if (!targetWindow || targetWindow.isDestroyed()) {
+      return;
+    }
+    // info 解锁为通知语义：不等待渲染层回执，避免收尾阶段阻塞
+    targetWindow.webContents.send('terminal:ai:request', {
+      requestId: `unlock-${terminalKey}-${uuidv4()}`,
+      type: 'unlock',
+      terminalKey,
+    } as IpcRequest);
   }
 
   /**

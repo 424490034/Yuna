@@ -766,9 +766,13 @@ export function useSettings(
 
 		const rawEntries = Array.isArray(st?.models?.entries) ? st.models.entries : [];
 		setModelEntries(rawEntries);
+		// info 载入不等于用户编辑：预置签名跳过回写，避免宿主剥离视图把磁盘平台条目抹掉
+		modelEntriesPersistSigRef.current = JSON.stringify(rawEntries);
 
 		const saneEnabled = mergeEnabledIdsWithAllModels(rawEntries, st?.models?.enabledIds);
 		setEnabledModelIds(saneEnabled);
+		// info 同上：enabledIds 载入不触发回写
+		enabledIdsPersistSigRef.current = JSON.stringify(saneEnabled);
 		setDefaultModel(coerceDefaultModel(st?.defaultModel, rawEntries, saneEnabled));
 		setThinkingByModelId(coerceThinkingByModelId(st?.models?.thinkingByModelId));
 		setMaxContextByModelId(coerceOnOffByModelId(st?.models?.maxContextByModelId));

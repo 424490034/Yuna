@@ -1,6 +1,6 @@
 // info 从 Agent 配置解析可用的 MCP 工具集
 // info 用于请求未显式携带 mcpToolIds 时,从 agent 配置推断默认 MCP 工具列表
-// info 使非 ClaudeCode agent(如 AppAiAgent/EdgeAiAgent)也能调用 MCP 工具
+// info 使非 ClaudeCode agent 也能调用 MCP 工具
 
 import { McpClientRuntime } from '../../../mcp/McpClientRuntime';
 import { McpServerStore } from '../../../../nodeServer/store/ai/mcp';

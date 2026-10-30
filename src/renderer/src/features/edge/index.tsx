@@ -20,8 +20,6 @@ import { Content, WindowChrome } from './layout';
 import { useTabManager } from './hooks/useTabManager';
 import { AiSidebar } from './components/AiSidebar';
 import { AiToggleButton } from './components/AiSidebar/components/AiToggleButton';
-import { useEdgeAiPanel } from './components/AiSidebar/hooks/useEdgeAiPanel';
-import { useTabContext } from './components/AiSidebar/hooks/useTabContext';
 import type { EdgeWebViewRef } from './components/EdgeWebView';
 
 /**
@@ -74,8 +72,8 @@ export const EdgePage = () => {
 
   createTabRef.current = createTab;
 
-  // info AI 面板状态
-  const { tabInfo } = useTabContext({ activeTab });
+  // info AI 面板展开状态（会话与发送态由 yuna 嵌入会话持有）
+  const [isPanelOpen, setIsPanelOpen] = useState(false);
 
   // info 获取 webview ref 的方法（通过 Content 组件 controls 暴露）
   // info 初始返回 null，由 Content 内部覆盖实际实现
@@ -83,26 +81,13 @@ export const EdgePage = () => {
     () => null,
   );
 
-  const {
-    isPanelOpen,
-    openPanel,
-    closePanel,
-    conversationSessions,
-    sendExtraBody,
-    selectionMode,
-    selectedElement,
-    startElementSelection,
-    cancelElementSelection,
-    captureElement,
-    clearElement,
-    handleManualScreenshot,
-  } = useEdgeAiPanel({
-    tabInfo,
-    getWebViewRef: () => {
-      // info 返回完整 EdgeWebViewRef，供 AiSidebar 的页面操作/感知 IPC 使用
-      return getWebViewRefRef.current();
-    },
-  });
+  // info 打开 AI 面板
+  const openPanel = useCallback(() => setIsPanelOpen(true), []);
+  // info 关闭 AI 面板
+  const closePanel = useCallback(() => setIsPanelOpen(false), []);
+
+  // info 截图入口读取当前 WebView 引用（稳定引用，供侧栏截图落盘使用）
+  const getWebViewRef = useCallback(() => getWebViewRefRef.current(), []);
 
   /**
    * 创建新标签页（设置页中点击「+」时同步切回浏览器页，与 edgeElectron 行为一致）
@@ -236,31 +221,14 @@ export const EdgePage = () => {
           homeUrl={settings.homeUrl}
           omniboxSettings={settings}
           aiPanel={(controls) => {
-            // info F8 同步 webview ref 给 useEdgeAiPanel
+            // info F8 同步 webview ref 给 AI 侧栏截图入口
             // info 注：controls.getWebViewRef 是 useMemo 稳定引用（来自 Content 的 elementSelectionControls）
             // info 此处仅做 ref.current 赋值（不触发重渲染），属于 React 允许的 ref 同步模式
             getWebViewRefRef.current = controls.getWebViewRef;
 
             return (
               <AiSidebar
-                sendExtraBody={sendExtraBody}
-                conversationSessions={conversationSessions}
-                selectedElement={selectedElement}
-                isElementSelectionSupported={
-                  controls.isElementSelectionSupported
-                }
-                onClearElement={clearElement}
-                selectionMode={selectionMode}
-                onStartElementSelection={() => {
-                  if (controls.enableElementSelection()) {
-                    startElementSelection();
-                  }
-                }}
-                onCancelElementSelection={() => {
-                  controls.disableElementSelection();
-                  cancelElementSelection();
-                }}
-                onManualScreenshot={handleManualScreenshot}
+                getWebViewRef={getWebViewRef}
                 onClose={closePanel}
                 title={
                   activeTab?.title
@@ -272,8 +240,6 @@ export const EdgePage = () => {
           }}
           isAIPanelOpen={isPanelOpen}
           onAIPanelClose={closePanel}
-          onElementSelected={captureElement}
-          onElementSelectionCancel={cancelElementSelection}
         />
       ),
       [EdgeElectronPageKey.Settings]: (
@@ -288,25 +254,17 @@ export const EdgePage = () => {
   }, [
     activeTab,
     activeTabId,
-    cancelElementSelection,
-    captureElement,
-    clearElement,
     closePanel,
     createTab,
+    getWebViewRef,
     handleBackToBrowser,
-    handleManualScreenshot,
     handleSettingsChange,
     isPanelOpen,
     pageKey,
-    selectedElement,
-    selectionMode,
-    sendExtraBody,
     settings,
     settingsSaving,
-    startElementSelection,
     tabs,
     updateTab,
-    conversationSessions,
   ]);
 
   return (

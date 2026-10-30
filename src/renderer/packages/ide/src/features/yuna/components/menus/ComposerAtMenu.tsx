@@ -40,6 +40,8 @@ type Props = {
 	breadcrumb?: string | null;
 	/** 行尾箭头点击（知识库行 → 展开文档列表） */
 	onSubmenu?: (item: AtMenuItem) => void;
+	/** 弹层挂载容器；嵌入面板传 .yuna-scope，未传时保持挂载 body */
+	container?: HTMLElement | null;
 };
 
 export function ComposerAtMenu({
@@ -53,6 +55,7 @@ export function ComposerAtMenu({
 	onClose,
 	breadcrumb = null,
 	onSubmenu,
+	container,
 }: Props) {
 	const { t } = useI18n();
 	const menuRef = useRef<HTMLDivElement>(null);
@@ -162,7 +165,7 @@ export function ComposerAtMenu({
 					{fileSearchLoading ? '正在加载文件索引…' : '无匹配项'}
 				</div>
 			</div>,
-			document.body
+			container ?? document.body
 		);
 	}
 
@@ -242,6 +245,6 @@ export function ComposerAtMenu({
 				),
 			)}
 		</div>,
-		document.body
+		container ?? document.body
 	);
 }

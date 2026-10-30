@@ -11,6 +11,7 @@ import {
   GlobalOutlined,
 } from '@ant-design/icons';
 import { Modal } from '../../../../../components/Modal';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 import styled from 'styled-components';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
@@ -213,6 +214,7 @@ export const McpMarketModal: React.FC<McpMarketModalProps> = ({
 
   return (
     <Modal
+      getContainer={() => getAiWindowContainer()}
       title="MCP 市场"
       open={open}
       onCancel={onClose}

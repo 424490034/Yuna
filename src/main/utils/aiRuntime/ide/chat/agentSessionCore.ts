@@ -217,6 +217,43 @@ export function reconcileOrphanEntries(
   return updates;
 }
 
+/** 孤儿收敛提示语（拉取时对账：未发现任何活跃信号） */
+export const STALE_SESSION_ERROR_TEXT = '检测到会话已中断（未发现活跃轮次）';
+
+/**
+ * 拉取时对账：运行期孤儿条目收敛（与 boot 期 reconcileOrphanEntries 互补）
+ * @param entries 快照全部会话条目
+ * @param isActiveThread 活跃判定回调（运行轮 / 挂起门 / 子任务 / ACP 任一存在即活跃）
+ * @param now 当前时间戳
+ * @returns 需要更新的条目列表（无变更返回空数组）
+ */
+export function reconcileStaleEntriesOnFetch(
+  entries: Record<string, IdeAgentSessionEntry>,
+  isActiveThread: (threadId: string) => boolean,
+  now: number,
+): Array<{ key: string; entry: IdeAgentSessionEntry }> {
+  const updates: Array<{ key: string; entry: IdeAgentSessionEntry }> = [];
+  for (const [key, entry] of Object.entries(entries)) {
+    if (entry.status !== 'running' && entry.status !== 'waiting_input') {
+      continue;
+    }
+    if (isActiveThread(entry.threadId)) {
+      continue;
+    }
+    updates.push({
+      key,
+      entry: {
+        ...entry,
+        status: 'failed',
+        lastError: STALE_SESSION_ERROR_TEXT,
+        updatedAt: now,
+        closedAt: now,
+      },
+    });
+  }
+  return updates;
+}
+
 /** 防抖推送器：同 key 连续触发仅在静默期后推送一次（携带最新值） */
 export function createDebouncedSync<T>(
   delayMs: number,

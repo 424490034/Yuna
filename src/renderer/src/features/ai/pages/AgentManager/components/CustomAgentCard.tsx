@@ -1,5 +1,5 @@
 // info 自定义子智能体卡片 — 编辑/删除 + 调用权限标签
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import styled from 'styled-components';
 import { Button, Popconfirm, Tag } from 'antd';
 import { EditOutlined, DeleteOutlined, MessageOutlined } from '@ant-design/icons';
@@ -7,6 +7,7 @@ import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import type { SubagentConfig } from '../../../../../../../main/utils/aiRuntime/agents/subagents/types';
 import { FloatingCard } from '../../../components/FloatingCard';
+import { getAiWindowContainer } from '../../../../../utils/windowContainer';
 
 // info 浮动卡片容器（行式布局）
 const Card = styled(FloatingCard)`
@@ -102,13 +103,25 @@ export const CustomAgentCard: React.FC<CustomAgentCardProps> = ({
   onShowDetail,
   onChat,
 }) => {
+  // info 删除请求进行中（确认按钮 loading 与防重复）
+  const [deleting, setDeleting] = useState(false);
+
   // info 点击编辑
   const handleEdit = useCallback(() => onEdit(agent), [agent, onEdit]);
-  // info 点击删除
-  const handleDelete = useCallback(
-    () => onDelete(agent.id),
-    [agent.id, onDelete],
-  );
+  // info 点击删除：请求期间保持 loading，失败由父级提示
+  const handleDelete = useCallback(async () => {
+    if (deleting) {
+      return;
+    }
+    setDeleting(true);
+    try {
+      await onDelete(agent.id);
+    } catch {
+      // info 错误提示由父级统一展示，此处仅恢复按钮
+    } finally {
+      setDeleting(false);
+    }
+  }, [agent.id, deleting, onDelete]);
   // info 点击查看详情
   const handleShowDetail = useCallback(
     () => onShowDetail(agent),
@@ -162,8 +175,11 @@ export const CustomAgentCard: React.FC<CustomAgentCardProps> = ({
           onConfirm={handleDelete}
           okText="删除"
           cancelText="取消"
+          okButtonProps={{ loading: deleting }}
+          disabled={deleting}
+          getPopupContainer={getAiWindowContainer}
         >
-          <Button size="small" danger icon={<DeleteOutlined />}>
+          <Button size="small" danger icon={<DeleteOutlined />} loading={deleting}>
             删除
           </Button>
         </Popconfirm>

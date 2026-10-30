@@ -1,23 +1,24 @@
 #!/bin/sh
 . "$(dirname -- "$0")/_/husky.sh"
 
-# 提交前快速门禁（双平台门控）：全部任务降级为增量/定向
-# - typecheck:changed：按 git 变更推导受影响编译单元，串行执行（峰值内存 ~2.5GB）
-# - rules:changed：仅检查本次变更文件的注释溯源
-# - lint:changed / docs:lint：改动文件 ESLint 与文档扫描
-# 全量兜底在 pre-push（typecheck 串行全量 + rules:check 全量）与 CI 执行。
+# 提交前门禁：先做指纹判定，再执行增量/定向检查（双平台门控）
+# - check:gate：以“上次通过时 HEAD 为基线的变更文件内容哈希”为指纹；指纹一致直接跳过
+#   （commit 只移动 HEAD 不改工作区，并行任务分开 commit 时后续提交无需重复检查）
+#   指纹不一致才执行 check:fast，并在通过后记录新指纹
+# - check:fast：rules:changed（注释溯源）/ docs:lint（文档扫描）/ lint:changed（改动文件 ESLint）
+#   类型检查不在 pre-commit 执行：pre-push 有 typecheck:serial 全量 + rules:check 全量兜底，CI 另有全量矩阵
 # 存量文档问题已登记在 .docs-baseline.json，仅阻断新增 error。
 
 # 确保 PATH 包含 pnpm 所在目录
 export PATH="$HOME/.npm-global/bin:$HOME/AppData/Local/pnpm:$PATH:/usr/local/bin"
 
-echo "[pre-commit] 执行快速门禁校验（增量/定向）..."
+echo "[pre-commit] 执行门禁校验（指纹判定 + 增量/定向）..."
 
-pnpm run check:fast
+pnpm run check:gate
 CHECK_EXIT=$?
 if [ $CHECK_EXIT -ne 0 ]; then
-  echo "[pre-commit] 快速门禁校验未通过，提交已阻止。请修复后重新提交。"
-  echo "[pre-commit] 提示：ESLint 问题可执行 pnpm run lint:fix 自动修复；类型问题可执行 pnpm run typecheck:changed 复现。"
+  echo "[pre-commit] 门禁校验未通过，提交已阻止。请修复后重新提交。"
+  echo "[pre-commit] 提示：ESLint 问题可执行 pnpm run lint:fix 自动修复；跳过指纹强制重检可执行 pnpm run check:gate -- --force。"
   exit $CHECK_EXIT
 fi
 

@@ -7,12 +7,6 @@ export enum NodeIPCServerUrl {
   SystemGlobalQuery = '/system/global/query',
   // info 开启/关闭桌面应用快捷键注册
   SystemGlobalUpdateAppShortcut = '/system/global/update/appShortcut',
-  // info 开启/关闭 OTel 链路追踪（生产构建也可启用）
-  SystemGlobalUpdateTrace = '/system/global/update/trace',
-  // info 查询指定 topic/trace 下的所有 span 数据（供 renderer trace viewer 轮询展示）
-  SystemGlobalGetTraceData = '/system/global/get/trace/data',
-  // info 清空本地 trace 数据（内存 + 磁盘文件）
-  SystemGlobalCleanTraceData = '/system/global/clean/trace/data',
   // info 查询子 agent 活动尾流（transcript 增量行窗口）
   SystemGlobalGetActivityTail = '/system/global/get/activity/tail',
 
@@ -70,8 +64,6 @@ export enum NodeIPCServerUrl {
   AISessionsRename = '/ai/sessions/rename',
   AISessionsClear = '/ai/sessions/clear',
   AISessionsClearAll = '/ai/sessions/clearAll',
-  // info 获取会话的 traceId（用于链路追踪）
-  AISessionsGetTraceId = '/ai/sessions/getTraceId',
 
   // info AI媒体模块 - 图片（会话/消息/任务/激活会话）
   AIMediaImageActiveKeyGet = '/ai/media/image/activeKey/get',
@@ -365,7 +357,6 @@ export enum NodeIPCServerUrl {
   WallpaperQuery = '/wallpaper/query',
   WallpaperStartup = '/wallpaper/startup',
   // info 壁纸 AI 接口
-  WallpaperAIChat = '/wallpaper/ai/chat',
   WallpaperAISkills = '/wallpaper/ai/skills',
   WallpaperAIRecommend = '/wallpaper/ai/recommend',
   WallpaperAIStyleMatch = '/wallpaper/ai/styleMatch',
@@ -441,14 +432,11 @@ export enum NodeIPCServerUrl {
   PowerShellGetCurrent = '/powerShell/getCurrent',
 
   // info 桌面管理 AI 接口
-  DesktopAIChat = '/desktop/ai/chat',
   DesktopAISkills = '/desktop/ai/skills',
   DesktopAIOrganize = '/desktop/ai/organize',
   DesktopAIClassify = '/desktop/ai/classify',
   DesktopAIWallpaperSuggest = '/desktop/ai/wallpaperSuggest',
 
-  // info App 通用助手 AI 接口
-  AppAIChat = '/app/ai/chat',
   // info 翻译服务接口
   AppAITranslate = '/app/ai/translate',
   // info 翻译历史记录接口
@@ -850,31 +838,8 @@ export enum NodeIPCServerUrl {
   EdgeFaviconCleanup = '/edge/favicon/cleanup',
   EdgeFaviconStats = '/edge/favicon/stats',
   EdgeSearchSuggest = '/edge/search/suggest',
-  // info Edge AI 相关接口
-  EdgeAIChat = '/edge/ai/chat',
-  // info @deprecated 旧流式对话端点，IpcChatTransport 已切换到 AIStreamOpen 统一入口
-  EdgeAIChatStream = '/edge/ai/chat/stream',
-  EdgeAIChatAbort = '/edge/ai/chat/abort',
-  // info TD6: 流诊断与跨窗口重连端点（与 chat/* 风格一致）
-  EdgeAIChatStreamInspect = '/edge/ai/chat/inspect',
-  EdgeAIChatStreamAttach = '/edge/ai/chat/attach',
   EdgeAIIntent = '/edge/ai/intent',
   EdgeAIBookmarkMeta = '/edge/ai/bookmarkMeta',
-  EdgeAISkills = '/edge/ai/skills',
-  EdgeAISessionsList = '/edge/ai/sessions/list',
-  EdgeAISessionsGet = '/edge/ai/sessions/get',
-  EdgeAISessionsClear = '/edge/ai/sessions/clear',
-  EdgeAISessionsClearAll = '/edge/ai/sessions/clearAll',
-  EdgeAISessionsMeta = '/edge/ai/sessions/meta',
-  EdgeAISessionsCreate = '/edge/ai/sessions/create',
-  EdgeAISessionsRename = '/edge/ai/sessions/rename',
-  // info Edge AI 消息操作接口
-  EdgeAIMessagesDelete = '/edge/ai/messages/delete',
-  EdgeAIMessagesEdit = '/edge/ai/messages/edit',
-  EdgeAIMessagesClear = '/edge/ai/messages/clear',
-  EdgeAIMessagesCreateSibling = '/edge/ai/messages/createSibling',
-  // info Edge AI 消息分支切换接口
-  EdgeAIMessagesSetActiveBranch = '/edge/ai/messages/setActiveBranch',
 
   // info 通用文件保存接口（弹窗另存为）
   FileSaveAs = '/file/saveAs',
@@ -892,7 +857,6 @@ export enum NodeIPCServerUrl {
   FileUpload = '/file/upload',
 
   // info 终端 AI 相关接口
-  TerminalAIChat = '/terminal/ai/chat',
   TerminalAISkills = '/terminal/ai/skills',
   TerminalAISessionsList = '/terminal/ai/sessions/list',
   TerminalAISessionsGet = '/terminal/ai/sessions/get',
@@ -1061,7 +1025,6 @@ export enum NodeIPCServerUrl {
   ChannelsForm = '/ai/channels/form',
   ChannelsBinding = '/ai/channels/binding',
   ChannelsClearBinding = '/ai/channels/clear-binding',
-  ChannelsSessions = '/ai/channels/sessions',
   ChannelsTypes = '/ai/channels/types',
   // info 渠道连接（启动适配器）
   ChannelsConnect = '/ai/channels/connect',
@@ -1093,12 +1056,6 @@ export enum NodeIPCServerUrl {
   SubagentStreamEvents = '/ai/subagent/stream-events',
   // info 更新预置子智能体配置（builtinOverride 覆盖层）
   SubagentUpdateBuiltin = '/ai/subagent/updateBuiltin',
-  // info 主 Agent 列表展示（只读，不可编辑/不可作为子智能体调用）
-  FeatureAgentList = '/ai/feature-agent/list',
-  // info Feature Agent 配置更新
-  FeatureAgentUpdateConfig = '/ai/feature-agent/update-config',
-  // info Feature Agent 配置读取（返回 claude_permission_mode 等配置）
-  FeatureAgentGetConfig = '/ai/feature-agent/get-config',
 
   // info Notepad 编辑器 - 文件读写
   NotepadReadFile = '/notepad/read-file',
@@ -1152,41 +1109,12 @@ export enum NodeIPCServerUrl {
   // info 知识项批量重新索引
   AIKnowledgeItemBatchReindex = '/ai/knowledge/item/batchReindex',
 
-  // info Agent Session 预热连接
-  AIAgentSessionPrewarm = '/ai/agent-session/prewarm',
-  // info Agent Session 关闭预热连接
-  AIAgentSessionCloseWarm = '/ai/agent-session/close-warm',
-  // info Agent Session 开始新轮次（渲染进程发起对话）
-  AIAgentSessionBeginTurn = '/ai/agent-session/begin-turn',
-  // info Agent Session 中途插入用户消息（steer）
-  AIAgentSessionEnqueueUserMessage = '/ai/agent-session/enqueue-user-message',
-  // info Agent Session 回传工具审批决策
-  AIAgentSessionDispatchApproval = '/ai/agent-session/dispatch-approval',
-  // info Agent Session 标记轮次结束
-  AIAgentSessionMarkTurnTerminal = '/ai/agent-session/mark-turn-terminal',
-  // info Agent Session 关闭会话
-  AIAgentSessionCloseSession = '/ai/agent-session/close-session',
-  AIAgentSessionResolve = '/ai/agent-session/resolve',
-
-  // info 统一流式对话入口（根据 topicId 分流到 Agent Session 或 Edge AI）
-  AIStreamOpen = '/ai/stream/open',
-  AIStreamApproval = '/ai/stream/approval',
-  // info 统一流式对话中止
-  AIStreamAbort = '/ai/stream/abort',
 
   // info 联网搜索配置
   WebSearchGetConfig = '/ai/web-search/get-config',
   WebSearchSaveConfig = '/ai/web-search/save-config',
   // info 联网搜索源连接测试
   WebSearchTestProvider = '/ai/web-search/test-provider',
-
-  // info 定时任务管理
-  ScheduledTaskList = '/ai/scheduled-task/list',
-  ScheduledTaskCreate = '/ai/scheduled-task/create',
-  ScheduledTaskUpdate = '/ai/scheduled-task/update',
-  ScheduledTaskDelete = '/ai/scheduled-task/delete',
-  ScheduledTaskToggle = '/ai/scheduled-task/toggle',
-  ScheduledTaskTrigger = '/ai/scheduled-task/trigger',
 
   // info 草稿缓存接口
   AIDraftSave = '/ai/draft/save',

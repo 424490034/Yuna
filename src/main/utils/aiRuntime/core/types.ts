@@ -157,10 +157,13 @@ export interface AiRuntimeStreamParams {
   userMessage: UserMessageContent;
   // info 历史消息（可选）
   contextMessages?: ModelMessage[];
-  // info 工具集
+  // info 工具集（调用方最终 ToolSet；由 core 接管构建时会被重建结果覆盖）
   tools: ToolSet;
   // info 原始工具定义，供 provider compat 层做 schema 归一化
   rawTools?: AnyAgentTool[];
+  // info 显式客户端工具（无 execute，由客户端执行）
+  // info 与内置/Registry 工具合并时同名服务端优先，保留名（元工具）禁止覆盖
+  clientTools?: ToolSet;
   // info 最大 Agent 步数（默认 10，Edge 场景 stepCountIs(5)）
   maxSteps?: number;
   // info 中止信号
@@ -212,7 +215,7 @@ export interface AiRuntimeStreamParams {
   requestContext?: Record<string, unknown>;
 
   // info P0-F: 每步 Token 用量回调 — 累加 step.usage 后触发，用于实时推流
-  // info 调用方（如 TerminalAiAgent）传入 (usage) => streamManager.broadcastChunk(...)
+  // info 调用方传入 (usage) => streamManager.broadcastChunk(...)
   // info 注：未提供回调时 AiRuntimeCore 内部仅做累加日志，不推送
   onTokenUsage?: (usage: AccumulatedUsage) => void;
 
@@ -266,6 +269,8 @@ export interface OpenClawSkill {
   source: 'bundled' | 'installed' | 'managed';
   // info 文件内容 SHA-256 校验和，用于增量更新检测
   checksum: string;
+  // info 技能基目录绝对路径（skill:// 协议寻址与目录资源读取依赖）
+  skillDir?: string;
 }
 
 // info AiRuntimeCore 运行时错误

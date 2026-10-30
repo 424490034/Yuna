@@ -174,8 +174,8 @@ export const CommitInfo = ({
             </span>
           </PageSelectWrapper>
           <Space.Compact>
+            {selectBefore}
             <Search
-              addonBefore={selectBefore}
               placeholder="查询指定提交"
               allowClear
               value={searchText}

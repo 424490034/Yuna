@@ -1,8 +1,11 @@
 // info 核心设置目录：声明既有设置键的元数据，建立单一真源（默认值收敛）
 import { registerSetting, lookupSetting, type SettingDefinition } from './settingsRegistryCore';
+import { lspSettingDefinitions } from './lspSettings';
 
 // info 核心设置声明（id / type / default / description）
 const CORE_SETTINGS: readonly SettingDefinition[] = [
+  // info 内核 LSP（8 项会话设置 + servers 映射，定义见 lspSettings）
+  ...lspSettingDefinitions(),
   // info 通用代理
   { id: 'agent.importThirdPartyConfigs', type: 'boolean', default: true, description: '导入第三方配置' },
   { id: 'agent.referencesEditable', type: 'boolean', default: true, description: '引用可编辑' },

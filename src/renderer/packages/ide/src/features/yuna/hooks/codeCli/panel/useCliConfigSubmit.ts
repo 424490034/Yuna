@@ -48,12 +48,26 @@ export function useCliConfigSubmit(deps: UseCliConfigSubmitDeps) {
       };
       // info Claude detailed 模式：不写主模型（角色模型写 env）
       noPrimaryModel?: boolean;
+      // info 多模态开关值（写入 providerConfig.supportsImage）
+      supportsImage?: boolean;
+      // info 1M 上下文开关值（写入 providerConfig.maxContext）
+      maxContext?: boolean;
+      // info 启动参数（写入 providerConfig.parameters，空串表示清空）
+      parameters?: string;
     }) => {
       const { modelId, config, modelMeta, noPrimaryModel } = input;
       // info 未打开编辑面板时无提交目标
       if (!editingProvider) return;
+      // info 模型能力三字段仅在显式携带时写入 partial（缺省由 upsert 保留 existing）
+      const providerPartial: Pick<CliProviderConfig, 'modelId'> & Partial<CliProviderConfig> = {
+        modelId,
+        config,
+        ...(input.supportsImage !== undefined ? { supportsImage: input.supportsImage } : {}),
+        ...(input.maxContext !== undefined ? { maxContext: input.maxContext } : {}),
+        ...(input.parameters !== undefined ? { parameters: input.parameters } : {}),
+      };
       // info 先落 store（面板状态即时刷新）
-      await upsertProviderConfig(editingProvider.id, { modelId, config });
+      await upsertProviderConfig(editingProvider.id, providerPartial);
       // info DSH 配置由托管服务自身管理，保存仅落 store，不写配置文件
       if (
         currentProviderId === editingProvider.id &&
@@ -92,12 +106,23 @@ export function useCliConfigSubmit(deps: UseCliConfigSubmitDeps) {
         supportsReasoning?: boolean;
         supportsImage?: boolean;
       };
+      // info 多模态开关值（写入 providerConfig.supportsImage）
+      supportsImage?: boolean;
+      // info 1M 上下文开关值（写入 providerConfig.maxContext）
+      maxContext?: boolean;
+      // info 启动参数（写入 providerConfig.parameters，空串表示清空）
+      parameters?: string;
     }) => {
-      // info 先落 store（网关虚拟条目配置）
-      await upsertProviderConfig(CLI_API_GATEWAY_PROVIDER_ID, {
+      // info 模型能力三字段仅在显式携带时写入 partial（缺省由 upsert 保留 existing）
+      const providerPartial: Pick<CliProviderConfig, 'modelId'> & Partial<CliProviderConfig> = {
         modelId: input.modelId,
         config: input.config,
-      });
+        ...(input.supportsImage !== undefined ? { supportsImage: input.supportsImage } : {}),
+        ...(input.maxContext !== undefined ? { maxContext: input.maxContext } : {}),
+        ...(input.parameters !== undefined ? { parameters: input.parameters } : {}),
+      };
+      // info 先落 store（网关虚拟条目配置）
+      await upsertProviderConfig(CLI_API_GATEWAY_PROVIDER_ID, providerPartial);
       // info DSH 配置由托管服务自身管理，保存仅落 store，不写配置文件
       if (
         currentProviderId === CLI_API_GATEWAY_PROVIDER_ID &&

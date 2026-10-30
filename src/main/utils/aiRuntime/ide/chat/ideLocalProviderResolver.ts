@@ -4,7 +4,7 @@
  * 从 IDE Yuna 设置快照中解析本地 Provider（含 codex/claude/antigravity OAuth）
  * 的运行时配置。语义与 ideChatService.resolveIdeModelRuntimeConfig 的
  * 本地分支保持一致（不涉及平台账户解析与身份预设请求头构造——身份由
- * 消费方 featureAgentModelResolution 统一应用）。
+ * 消费方统一应用）。
  *
  * 叶模块约束：仅依赖 node 内建与类型导入，不引入任何业务服务模块。
  */

@@ -269,6 +269,31 @@ export async function clearSession(servePort: number, conversationId: string): P
   await postApi(servePort, '/edge/ai/sessions/clear', { conversationId });
 }
 
+// info yuna 线程消息（ide-chat RPC 返回的 IdeChatMessage 轻量视图）
+export interface YunaChatMessageLite {
+  // info 消息角色
+  role?: string;
+  // info 文本或结构化内容
+  content?: unknown;
+  // info 结构化片段（工具调用名等）
+  parts?: PersistPart[];
+  // info 其余消息字段原样保留
+  [key: string]: unknown;
+}
+
+// info 读取 yuna 线程消息（E2E UI 模式替代旧 Edge 会话明细查询）
+export async function getYunaThreadMessages(
+  servePort: number,
+  threadId: string,
+): Promise<YunaChatMessageLite[]> {
+  const result = await postApi<{ ok?: boolean; messages?: YunaChatMessageLite[] }>(
+    servePort,
+    '/ide/chat/rpc',
+    { action: 'threads:messages', args: [threadId] },
+  );
+  return result?.messages ?? [];
+}
+
 // info Edge 会话列表条目（id + 标题 + 时间，按需扩展）
 export interface EdgeSessionMetaLite {
   id?: string;
