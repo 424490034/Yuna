@@ -30392,6 +30392,45 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 }
 
 /* 默认搜索源下拉：触发器与下拉面板统一令牌外观 */
+/* 默认搜索源下拉：antd v6 背景/描边在根节点，需按根类覆盖 */
+.ref-ws-drawer .ant-select.ref-ws-select {
+  background: var(--void-bg-2);
+  border: 1px solid var(--void-border);
+  border-radius: 6px;
+}
+
+.ref-ws-drawer .ant-select.ref-ws-select .ant-select-content {
+  color: var(--void-fg-0);
+}
+
+.ref-ws-drawer .ant-select.ref-ws-select .ant-select-arrow,
+.ref-ws-drawer .ant-select.ref-ws-select .ant-select-suffix {
+  color: var(--void-fg-2);
+}
+
+.ref-ws-drawer .ant-select.ref-ws-select:hover {
+  border-color: var(--void-fg-3);
+}
+
+.ref-ws-drawer .ant-select.ref-ws-select.ant-select-focused {
+  border-color: var(--void-ring);
+  box-shadow: none;
+}
+
+/* 抽屉关闭按钮主题化（antd 默认圆形高亮与主题不符） */
+.ref-builtin-drawer .ant-drawer-close,
+.ref-ws-drawer .ant-drawer-close {
+  border-radius: 6px;
+  background: transparent;
+  color: var(--void-fg-2);
+}
+
+.ref-builtin-drawer .ant-drawer-close:hover,
+.ref-ws-drawer .ant-drawer-close:hover {
+  background: var(--void-bg-3);
+  color: var(--void-fg-0);
+}
+
 .ref-ws-select .ant-select-selector {
   border: 1px solid var(--void-border);
   border-radius: 6px;
