@@ -77,7 +77,7 @@ const SENTENCE_SPLIT_RE = /(?<=[。！？!?.])/u;
 /**
  * 清理残留的 Markdown 记号
  *
- * @param text 已移除成对标记的文本
+ * @param text 已处理成对符号的文本
  * @returns 去掉孤立星号、波浪号与边界下划线的文本
  */
 function stripLeftoverMarkers(text: string): string {

@@ -14,15 +14,15 @@ jest.mock('../../../apis/voice', () => ({
   useStopVoice: () => [{}, mockStop],
 }));
 
-/** 播放态测试壳：固定单条消息 */
-function Harness() {
+/** 播放态测试壳 */
+function Harness({ content = '**你好** 世界' }: { content?: string }) {
   const { toggle, stateFor, failedKey } = useSpeechPlayback('thread-1');
   const key = 'm1';
   return (
     <AssistantSpeakButton
       state={stateFor(key)}
       failed={failedKey === key}
-      onToggle={() => void toggle(key, '**你好** 世界')}
+      onToggle={() => void toggle(key, content)}
     />
   );
 }
@@ -66,6 +66,27 @@ describe('AssistantSpeakButton 状态流转', () => {
     expect(screen.getByRole('button')).not.toBeDisabled();
     // info 播放态图标切换为停止方块
     expect(screen.getByRole('button').querySelector('rect')).not.toBeNull();
+  });
+
+  it('结构化消息只朗读正文并清洗代码块与表格', () => {
+    mockSpeak.mockResolvedValue({ data: { ok: true } });
+    const content = JSON.stringify({
+      _asyncAssistant: 1,
+      v: 1,
+      parts: [
+        { type: 'text', text: '## 标题\n\n| A | B |\n| --- | --- |\n\n```ts\nconst a = 1;\n```\n结尾。' },
+      ],
+      reasoning: [{ text: '内部推理' }],
+    });
+    render(
+      <I18nProvider>
+        <Harness content={content} />
+      </I18nProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button'));
+
+    expect(mockSpeak).toHaveBeenCalledWith({ data: { text: '标题 A B 结尾。' } });
   });
 
   it('按钮为纯图标：无可见文案且保留无障碍属性', () => {
