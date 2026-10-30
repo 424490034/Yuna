@@ -214,8 +214,16 @@ function applyUpdate(blocks: AcpLiveBlock[], update: AcpEventPayload['update']):
       return [...closeTrailingThinking(blocks), block];
     }
     case 'available_commands_update': {
-      // info 动态命令：覆盖式单块
+      // info 动态命令：覆盖式单块；空命令视为撤销，移除已有块且不新建
       const idx = blocks.findIndex((b) => b.type === 'commands');
+      if (update.commands.length === 0) {
+        if (idx >= 0) {
+          const copy = blocks.slice();
+          copy.splice(idx, 1);
+          return copy;
+        }
+        return blocks;
+      }
       const block: AcpLiveBlock = { id: nextId('cmd'), type: 'commands', commands: update.commands };
       if (idx >= 0) {
         const copy = blocks.slice();
