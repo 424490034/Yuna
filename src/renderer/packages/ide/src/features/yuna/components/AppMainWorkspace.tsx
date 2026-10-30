@@ -49,6 +49,7 @@ import {
   type ShellLayoutMode,
 } from './shell/shellLayoutStorage';
 import { readStartupWindowPreference } from '../utils/preferencesSettings';
+import { readLocal, writeLocal } from '../utils/localStore';
 import { isEditorOpenEntryLayout } from '../utils/openEntryRouting';
 import { revealWithTimeout } from '../utils/revealWithTimeout';
 import { clearTabPendingReveal } from '../utils/pendingReveal';
@@ -4301,8 +4302,25 @@ function AppMainWorkspaceInner() {
       if (model) {
         tabSavedVersionRef.current.set(tabId, model.getAlternativeVersionId());
       }
+      // info 保存成功即失效面包屑符号缓存：下次激活该文件时按新内容重拉 documentSymbol
+      setBreadcrumbSymbolsByPath((prev) => {
+        if (prev.size === 0) {
+          return prev;
+        }
+        const tab = openTabs.find((t2) => t2.id === tabId);
+        if (!tab) {
+          return prev;
+        }
+        const cacheKey = `${tab.rootKey ?? ''}:${tab.filePath.trim()}`;
+        if (!prev.has(cacheKey)) {
+          return prev;
+        }
+        const next = new Map(prev);
+        next.delete(cacheKey);
+        return next;
+      });
     },
-    [resolveGroupModel],
+    [resolveGroupModel, openTabs],
   );
   /** 外部内容写回共享模型（磁盘刷新/还原语义）：未编辑缓冲才覆盖并重置保存基线，防清掉未保存修改 */
   const writeModelFromDisk = useCallback(
@@ -7856,12 +7874,23 @@ function AppMainWorkspaceInner() {
     [onCloseTab],
   );
 
-  // ---- 最近使用标签 MRU 栈（Ctrl+Tab 切换数据源；激活登记 + 关闭清理） ----
-  /** 跨组全局 MRU 栈（首元素=最近激活；权威值，渲染无需响应） */
-  const tabMruStackRef = useRef<string[]>([]);
+  // ---- 最近使用标签 MRU 栈（Ctrl+Tab 切换数据源；激活登记 + 关闭清理 + 窗口重开恢复） ----
+  /** MRU 持久化键（localStore，窗口重开后恢复最近使用顺序） */
+  const TAB_MRU_STORAGE_KEY = 'yuna.editor.tabMru';
+  /** 跨组全局 MRU 栈（首元素=最近激活；权威值，渲染无需响应；初值读持久化） */
+  const tabMruStackRef = useRef<string[]>(
+    (() => {
+      try {
+        const raw = readLocal<string[]>(TAB_MRU_STORAGE_KEY, []);
+        return Array.isArray(raw) ? raw.filter((id) => typeof id === 'string') : [];
+      } catch {
+        return [];
+      }
+    })()
+  );
   /** 上一次激活 tab id（ref 对比，规避 effect 依赖规范问题） */
   const prevActiveTabIdRef = useRef<string | null>(null);
-  /** 激活变化登记到 MRU 栈顶（ref 对比去抖，同值不重复登记） */
+  /** 激活变化登记到 MRU 栈顶（ref 对比去抖，同值不重复登记）并落盘持久化 */
   useEffect(() => {
     const prev = prevActiveTabIdRef.current;
     prevActiveTabIdRef.current = activeTabId;
@@ -7869,15 +7898,17 @@ function AppMainWorkspaceInner() {
       return;
     }
     tabMruStackRef.current = pushMru(tabMruStackRef.current, activeTabId, EDITOR_MRU_MAX_LEN);
+    writeLocal(TAB_MRU_STORAGE_KEY, tabMruStackRef.current);
   }, [activeTabId]);
 
   /** MRU 池剪枝（全部关闭路径统一出口）：tab 池中已不存在的 id 移出 MRU 栈，
-   * 脏确认后仍保持打开的 tab 留在池中即自然保留（不误清） */
+   * 脏确认后仍保持打开的 tab 留在池中即自然保留（不误清）；剪枝结果同步落盘 */
   useEffect(() => {
     const live = new Set(openTabs.map((t2) => t2.id));
     const pruned = tabMruStackRef.current.filter((id) => live.has(id));
     if (pruned.length !== tabMruStackRef.current.length) {
       tabMruStackRef.current = pruned;
+      writeLocal(TAB_MRU_STORAGE_KEY, pruned);
     }
   }, [openTabs]);
 

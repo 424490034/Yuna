@@ -8,6 +8,7 @@ import { EditorBreadcrumbPicker } from './EditorBreadcrumbPicker';
 import type { BreadcrumbPickerItem } from './EditorBreadcrumbPicker';
 import { resolveSymbolChain, splitBreadcrumbSegments } from '../../utils/breadcrumbSymbols';
 import type { BreadcrumbSymbol, BreadcrumbSegment } from '../../utils/breadcrumbSymbols';
+import { MAIN_ROOT_KEY } from '../../utils/workspaceFolders';
 import type { TFunction } from '../../i18n';
 
 /** 面包屑 props（workspaceRoot/symbols 可选：缺省退化纯展示） */
@@ -61,7 +62,7 @@ async function listDirViaShell(
 	const raw = (await shellApi.invoke(
 		'fs:listDir',
 		dirRel,
-		{ rootKey: rootKey && rootKey !== 'main' ? rootKey : '' }
+		{ rootKey: rootKey && rootKey !== MAIN_ROOT_KEY ? rootKey : '' }
 	)) as ListDirResp;
 	return raw?.ok && Array.isArray(raw.entries) ? raw.entries : [];
 }

@@ -328,11 +328,12 @@ export function attachCtrlClickJump(
       if (hits.length === 0) {
         return;
       }
+      // info 检查与触发用同一 action（peek 语义自洽：可用性探测结果与实际执行保持一致）
       const peekAvailable = editor.getAction('editor.action.peekDefinition');
       if (peekAvailable) {
         // info 内置 peek 流程：provider 已注册（本桥 + 扩展宿主）会返回数据；
         // info 单定义直跳/多定义弹列表由 peek 语义接管，打开链路统一走 editorOpener
-        editor.trigger('lspBridge', 'editor.action.goToDeclaration', null);
+        peekAvailable.run();
         return;
       }
       // info peek 不可用（standalone 裁剪环境）：保留既有直通链路，多结果取首个
