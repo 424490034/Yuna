@@ -45,6 +45,11 @@ import type { LspServerId } from '../../../aiRuntime/ide/lsp/lspServerTypes';
 import { EXTERNAL_ROOT_KEY, resolveExternalAbsPath, resolveInRoot } from './workspacePath';
 import { readIdeSettingsFromDisk, readWorkspaceSettingsFromDisk } from './settingsRpc';
 import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
+import {
+  ensureYunaAiWorkspaces,
+  resolveYunaAiFeatureRoot,
+  yunaAiRootPath,
+} from './yunaFeatureWorkspaces';
 import { StoreStorageKey } from '../../../../consts';
 import {
   readWorkspaceSnapshotV2,
@@ -1101,6 +1106,18 @@ async function openWorkspaceFileByPath(
   };
 }
 
+/** 判定两个绝对路径是否等价（Windows 忽略大小写；用于旧默认根升级判定） */
+function sameAbsolutePath(left: string, right: string): boolean {
+  if (!left || !right) {
+    return false;
+  }
+  const normalize = (value: string): string => {
+    const resolved = path.resolve(value);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  return normalize(left) === normalize(right);
+}
+
 /** 判定调用方是否携带窗口身份（窗口级工作区语义；无身份才走全局快照 legacy 路径） */
 function hasWindowScope(yunaWinId: string): boolean {
   return Boolean(yunaWinId);
@@ -1148,35 +1165,56 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           : snapshot.untitledConfigPath,
       };
 
-    // info 全局默认工作区兜底：调用窗口未登记且全局无根时以用户主目录初始化（跨平台 path.resolve 规范化）
+    // info 全局默认工作区兜底：默认使用 <用户主目录>/yuna-ai（旧主目录根自动升级）
     // info 幂等：已登记窗口（含显式关闭的空根）保持自身语义；全局已有根直接复用，不覆盖用户选择
     case 'workspace:ensureGlobalRoot': {
+      /** 旧默认全局根（用户主目录，用于升级判定） */
+      const homeRoot = path.resolve(os.homedir());
+      /** 新的全局默认根（<home>/yuna-ai，四个抽屉工作区的父目录） */
+      const yunaRoot = yunaAiRootPath();
+      // info 确保 yuna-ai 与四个抽屉工作区目录存在
+      ensureYunaAiWorkspaces();
       // info 已登记窗口按自身条目返回（显式空根窗口不回填，避免破坏关闭工作区语义）
       const registeredEntry = hasWindowScope(yunaWinId)
         ? readWindowRootEntry(yunaWinId)
         : undefined;
-      if (registeredEntry) {
+      // info 旧版默认根（主目录）视为需要升级，其余显式选择保持原样
+      const registeredNeedsUpgrade =
+        Boolean(registeredEntry?.root) && sameAbsolutePath(registeredEntry?.root ?? '', homeRoot);
+      if (registeredEntry && !registeredNeedsUpgrade) {
         return { ok: true, root: registeredEntry.root, created: false };
       }
       const existingRoot = snapshot.root ? path.resolve(snapshot.root) : null;
-      if (existingRoot) {
+      // info 旧版默认根（主目录）升级为 yuna-ai；其它用户选择直接复用
+      const existingNeedsUpgrade = Boolean(existingRoot) && sameAbsolutePath(existingRoot ?? '', homeRoot);
+      if (existingRoot && !existingNeedsUpgrade) {
         // info 未登记窗口接入现有全局根，保证各入口共享同一工作区
         if (hasWindowScope(yunaWinId)) {
           registerWindowRoot(yunaWinId, existingRoot);
         }
         return { ok: true, root: existingRoot, created: false };
       }
-      // info 用户主目录作为全局默认工作区（不依赖盘符与 HOME/USERPROFILE 环境变量）
-      const homeRoot = path.resolve(os.homedir());
-      snapshot.root = homeRoot;
-      snapshot.identity = folderIdentityOf(homeRoot);
+      snapshot.root = yunaRoot;
+      snapshot.identity = folderIdentityOf(yunaRoot);
       writeSnapshot(snapshot);
       // info 最近列表置顶（归一键去重，重复调用不产生重复条目）
-      recordRecentPath(homeRoot);
+      recordRecentPath(yunaRoot);
       if (hasWindowScope(yunaWinId)) {
-        registerWindowRoot(yunaWinId, homeRoot);
+        registerWindowRoot(yunaWinId, yunaRoot);
       }
-      return { ok: true, root: homeRoot, created: true };
+      return { ok: true, root: yunaRoot, created: true };
+    }
+
+    // info 解析抽屉固定工作区（<home>/yuna-ai/<入口名>）：目录不存在时自动创建
+    case 'workspace:resolveFeatureRoot': {
+      /** 抽屉入口标识（edge / terminal / terminal-integration / wallpaper） */
+      const feature = asString(argAt(args, 0)).trim();
+      /** 固定工作区绝对路径 */
+      const featureRoot = resolveYunaAiFeatureRoot(feature);
+      if (!featureRoot) {
+        return { ok: false, error: 'invalid-feature' };
+      }
+      return { ok: true, path: featureRoot };
     }
 
     // info 添加参考项目（校验：绝对路径/存在/目录/与主根及既有参考根无嵌套/去重；按主项目记忆持久化）

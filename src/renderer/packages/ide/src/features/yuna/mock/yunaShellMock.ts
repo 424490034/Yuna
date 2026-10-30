@@ -365,6 +365,8 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'workspace:get',
   // info 全局默认工作区兜底（窗口未登记且全局无根时以用户主目录初始化）
   'workspace:ensureGlobalRoot',
+  // info 抽屉固定工作区解析（<home>/yuna-ai/<入口名>）
+  'workspace:resolveFeatureRoot',
   'workspace:pickFolder',
   'workspace:pickDirectory',
   'workspace:openPath',

@@ -534,6 +534,7 @@ export const TerminalIntegrationPage = () => {
 
             <TerminalAiDrawer
               visible={aiDrawerVisible}
+              workspaceKind="terminal-integration"
               workspacePath={activeAiCwd}
               terminalSessionKey={activeAiPaneId}
               getTerminalSnapshot={getTerminalOutput}

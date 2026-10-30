@@ -1,6 +1,6 @@
 // info EdgePanel 集成测试：面板容器、原生消息/审批、快捷指令、对话 Tab 栏与 I18n 接线
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import {
   UserThemeProvider,
   useUserThemeContext,
@@ -9,9 +9,7 @@ import type { YunaPanelProps } from '../../../../ai/yunaPanel/types';
 import type { EdgeTabInfo, EdgeYunaChatResult } from '../types';
 import {
   resetYunaModelBridgeForTests,
-  setYunaModelBridgeSelectionForTests,
 } from '../../../../ai/yunaPanel/__tests__/helpers/modelBridgeTestUtils';
-import { VoidSendHarness } from './helpers/edgePanelHarness';
 import {
   createEmbeddedChat,
   createNative,
@@ -98,15 +96,14 @@ describe('EdgePanel', () => {
     mockSenderState.sender = null;
   });
 
-  it('渲染 yuna 作用域、面板、对话 Tab 栏与 Edge 默认快捷分组', () => {
+  it('渲染 yuna 作用域、面板、对话 Tab 栏与空态单 logo', () => {
     const { container } = renderPanel();
 
     expect(container.querySelector('.yuna-scope')).not.toBeNull();
     expect(screen.getByTestId('agent-chat-panel')).toBeInTheDocument();
     expect(screen.getByTestId('editor-chat-rail')).toHaveAttribute('data-threads', '1');
     expect(screen.getByTestId('editor-chat-rail')).toHaveAttribute('data-current', 't1');
-    expect(screen.getByText('快捷操作')).toBeInTheDocument();
-    expect(screen.getByText('功能指南')).toBeInTheDocument();
+    expect(screen.getByTestId('embedded-empty-logo')).toBeInTheDocument();
     expect(mockHookState.tabInfo).toMatchObject({ url: 'https://example.com/docs/page?q=1' });
   });
 
@@ -119,53 +116,15 @@ describe('EdgePanel', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('点击快捷指令回填并发送对应 prompt', () => {
-    const sendMessage = jest.fn();
-    mockEmbedded = createEmbeddedChat({ source: createSource({ sendMessage }) });
+  it('空态仅渲染单 logo，不渲染快捷指令与背景面板', () => {
     renderPanel();
 
-    fireEvent.click(screen.getByText('总结页面'));
-
-    expect(sendMessage).toHaveBeenCalledTimes(1);
-    expect(sendMessage).toHaveBeenCalledWith('请总结当前页面的核心内容');
+    expect(screen.getByTestId('embedded-empty-logo')).toBeInTheDocument();
+    expect(screen.queryByTestId('quick-actions-guard')).toBeNull();
+    expect(screen.queryByText('快捷操作')).toBeNull();
   });
 
-  it('快捷指令按当前选中模型透传 modelId', () => {
-    setYunaModelBridgeSelectionForTests('model-q');
-    const sendMessage = jest.fn();
-    mockEmbedded = createEmbeddedChat({ source: createSource({ sendMessage }) });
-    renderPanel();
-
-    fireEvent.click(screen.getByText('总结页面'));
-
-    expect(sendMessage).toHaveBeenCalledWith('请总结当前页面的核心内容', 'model-q');
-  });
-
-  it('快捷指令发送期间锁定输入区，结束后恢复', async () => {
-    let resolveSend: () => void = () => undefined;
-    const pending = new Promise<void>((resolve) => {
-      resolveSend = resolve;
-    });
-    const sendMessage = jest.fn(() => pending);
-    mockEmbedded = createEmbeddedChat({ source: createSource({ sendMessage }) });
-    renderPanel();
-
-    // info 先写入输入内容，确认未锁定时可发送
-    fireEvent.click(screen.getByText('fill-composer'));
-    const panel = screen.getByTestId('agent-chat-panel');
-    expect(panel).toHaveAttribute('data-can-send', 'true');
-
-    // info 快捷指令发送期间输入区锁定，点击发送不会产生第二次请求
-    fireEvent.click(screen.getByText('总结页面'));
-    expect(panel).toHaveAttribute('data-can-send', 'false');
-    fireEvent.click(screen.getByText('send-composer'));
-    expect(sendMessage).toHaveBeenCalledTimes(1);
-
-    resolveSend();
-    await waitFor(() => expect(panel).toHaveAttribute('data-can-send', 'true'));
-  });
-
-  it('生成中按原生等待态渲染并隐藏快捷指令', () => {
+  it('生成中按原生等待态渲染并隐藏空态 logo', () => {
     mockEmbedded = createEmbeddedChat({
       source: createSource({ messages: [], isStreaming: true }),
       native: createNative({
@@ -179,47 +138,10 @@ describe('EdgePanel', () => {
     expect(panel).toHaveAttribute('data-messages', '1');
     expect(panel).toHaveAttribute('data-awaiting', 'true');
     expect(panel).toHaveAttribute('data-bubbles', '2');
-    expect(screen.queryByText('快捷操作')).toBeNull();
+    expect(screen.queryByTestId('embedded-empty-logo')).toBeNull();
   });
 
-  it('真实 void 发送契约下连点只发送一次，流结束后恢复', async () => {
-    const onSend = jest.fn();
-
-    render(<VoidSendHarness onSend={onSend} />);
-
-    // info 同一事件循环内连续点击：同步门闩保证只发一次
-    const actionButton = screen.getByText('总结页面');
-    act(() => {
-      actionButton.click();
-      actionButton.click();
-    });
-
-    expect(onSend).toHaveBeenCalledTimes(1);
-    // info 宿主流式开始后面板隐藏欢迎态快捷指令
-    expect(screen.queryByTestId('quick-actions-guard')).toBeNull();
-
-    // info 结束流式后欢迎态恢复且门闩已释放
-    fireEvent.click(screen.getByText('结束流式'));
-    await waitFor(() =>
-      expect(screen.getByTestId('quick-actions-guard')).toHaveAttribute('aria-busy', 'false'),
-    );
-
-    // info 门闩释放后允许再次发送
-    fireEvent.click(screen.getByText('总结页面'));
-    expect(onSend).toHaveBeenCalledTimes(2);
-  });
-
-  it('原生会话无消息时展示快捷指令并走同一发送入口', () => {
-    const sendMessage = jest.fn();
-    mockEmbedded = createEmbeddedChat({ source: createSource({ sendMessage }) });
-    renderPanel();
-
-    fireEvent.click(screen.getByText('总结页面'));
-
-    expect(sendMessage).toHaveBeenCalledWith('请总结当前页面的核心内容');
-  });
-
-  it('原生会话消息驱动面板并隐藏欢迎态快捷指令', () => {
+  it('原生会话消息驱动面板并隐藏空态 logo', () => {
     mockEmbedded = createEmbeddedChat({
       source: createSource({ messages: [] }),
       native: createNative({
@@ -234,7 +156,7 @@ describe('EdgePanel', () => {
     const panel = screen.getByTestId('agent-chat-panel');
     expect(panel).toHaveAttribute('data-messages', '2');
     expect(panel).toHaveAttribute('data-has-conversation', 'true');
-    expect(screen.queryByText('快捷操作')).toBeNull();
+    expect(screen.queryByTestId('embedded-empty-logo')).toBeNull();
   });
 
   it('失败轮次渲染错误消息并触发真实重试回调', () => {

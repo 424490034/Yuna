@@ -64,7 +64,7 @@ const ThemeHarness: React.FC = () => {
       <button type="button" onClick={updateTheme}>
         toggle-theme
       </button>
-      <TerminalAiDrawer visible />
+      <TerminalAiDrawer workspaceKind="terminal" visible />
     </>
   );
 };
@@ -72,7 +72,7 @@ const ThemeHarness: React.FC = () => {
 describe('TerminalAiDrawer', () => {
   it('仅透传终端上下文，不再接收模式与旧内核 chat/session props', () => {
     render(
-      <TerminalAiDrawer
+      <TerminalAiDrawer workspaceKind="terminal"
         visible
         workspacePath="D:/work/demo"
         terminalSessionKey="terminal-1"

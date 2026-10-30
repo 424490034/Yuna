@@ -4,6 +4,7 @@ import type { JSX } from 'react';
 import { ResizableAiDrawer } from '../../../../../components/ai/base/ResizableAiDrawer';
 import { AI_DRAWER_THEME } from '../../../../../styles/aiShellTheme';
 import { TerminalPanel } from './adapters/TerminalPanel';
+import type { YunaFeatureWorkspaceKind } from '../../../../ai/yunaPanel/useYunaFeatureWorkspace';
 
 // info 抽屉宽度本地持久化 key（同一用户的所有终端共享）
 const DRAWER_WIDTH_STORAGE_KEY = 'terminal-ai-drawer-width';
@@ -12,6 +13,8 @@ const DRAWER_WIDTH_STORAGE_KEY = 'terminal-ai-drawer-width';
 interface TerminalAiDrawerProps {
   // info 抽屉可见性
   visible: boolean;
+  // info 抽屉固定工作区类型（命令提示符 / 终端集成）
+  workspaceKind: YunaFeatureWorkspaceKind;
   // info 当前终端工作目录
   workspacePath?: string;
   // info 当前终端会话标识（featureContext.sessionKey）
@@ -24,7 +27,7 @@ interface TerminalAiDrawerProps {
 
 // info 终端 AI 抽屉：仅保留壳，线程与流式全部交给 TerminalPanel 内的 yuna 链路
 export function TerminalAiDrawer(props: TerminalAiDrawerProps): JSX.Element {
-  const { visible, workspacePath, terminalSessionKey, getTerminalSnapshot, onClose } = props;
+  const { visible, workspaceKind, workspacePath, terminalSessionKey, getTerminalSnapshot, onClose } = props;
   // info 抽屉固定深色主题：与 IDE 编辑器右抽屉一致
 
   return (
@@ -37,6 +40,7 @@ export function TerminalAiDrawer(props: TerminalAiDrawerProps): JSX.Element {
       <TerminalPanel
         visible={visible}
         onClose={onClose}
+        workspaceKind={workspaceKind}
         workspacePath={workspacePath}
         terminalSessionKey={terminalSessionKey}
         getTerminalSnapshot={getTerminalSnapshot}

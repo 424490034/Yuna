@@ -39,7 +39,7 @@ export const EmbeddedChatDock: React.FC<EmbeddedChatDockProps> = ({
   senderPrefix,
 }) => (
   <DockRoot
-    className={`ref-right ref-right--editor-chat ref-right--editor-shell ${
+    className={`embedded-ai-dock ${panel.hasConversation ? 'is-chat' : 'is-empty'} ref-right ref-right--editor-chat ref-right--editor-shell ${
       panel.hasConversation ? 'ref-right--editor-chat--active' : ''
     }`}
   >

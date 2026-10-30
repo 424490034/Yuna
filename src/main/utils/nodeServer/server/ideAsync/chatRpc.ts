@@ -1268,7 +1268,7 @@ export function readSnapshot(): IdeChatSnapshot {
 }
 
 /** 写入快照（更新内存权威 + 防抖落盘镜像） */
-function writeSnapshot(snapshot: IdeChatSnapshot): void {
+export function writeSnapshot(snapshot: IdeChatSnapshot): void {
   // info 保留治理：超保留数的最老线程降级为归档引用（原文写入归档文件，可回读）
   applyThreadRetention(snapshot);
   snapshotCache = snapshot;

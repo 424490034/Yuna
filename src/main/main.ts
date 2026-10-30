@@ -50,6 +50,7 @@ import {
   MERGE_CONFIG_TOOL_FFPROBE_PATH,
 } from './config/config';
 import { openServe } from './utils/nodeServer';
+import { migrateLegacyThreadsOnBoot } from './utils/nodeServer/server/ideAsync/legacyThreadMigration';
 import {
   clearDebugReadyFile,
   isDebugMode,
@@ -594,6 +595,21 @@ const createWindow = async () => {
     // info 预安装技能部署 + Gateway 自动启动（技能部署必须在 Gateway 启动前完成）
     deploySkillsAndStartGateway(mainWindow);
   });
+
+  // info 确保 yuna-ai 全局工作区目录，并把无法归属抽屉的历史会话归集到 legacy
+  try {
+    const legacyMigration = migrateLegacyThreadsOnBoot();
+    if (legacyMigration.updated > 0) {
+      log.info(
+        `[YunaAi] 历史会话归集完成: 线程 ${legacyMigration.updated} 个，文件 ${legacyMigration.moved} 个`,
+      );
+    }
+  } catch (err) {
+    log.warn(
+      '[YunaAi] 历史会话归集跳过:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
 
   // info 立即加载页面（先显示开机动画，后台再初始化后端服务）
   mainWindow.loadURL(mainWindowUrl);

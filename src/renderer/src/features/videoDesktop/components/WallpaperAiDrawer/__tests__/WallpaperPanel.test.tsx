@@ -1,11 +1,10 @@
 // info 壁纸抽屉测试：yuna 嵌入会话驱动消息/审批/发送，对话 Tab 栏承接会话与关闭
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { WallpaperPanel } from '../adapters/WallpaperPanel';
 import { WallpaperAiDrawer } from '..';
 import {
   resetYunaModelBridgeForTests,
-  setYunaModelBridgeSelectionForTests,
 } from '../../../../ai/yunaPanel/__tests__/helpers/modelBridgeTestUtils';
 import { mockEmbeddedState, resetEmbeddedState } from './helpers/wallpaperPanelState';
 
@@ -99,13 +98,13 @@ beforeEach(() => {
 });
 
 describe('WallpaperPanel', () => {
-  it('渲染 yuna 作用域、对话 Tab 栏与快捷指令，并注入壁纸信封壳', () => {
+  it('渲染 yuna 作用域、对话 Tab 栏与空态单 logo，并注入壁纸信封壳', () => {
     const { container } = render(<WallpaperPanel visible onClose={jest.fn()} />);
 
     expect(container.querySelector('.yuna-scope')).not.toBeNull();
     expect(screen.getByTestId('agent-chat-panel')).toBeInTheDocument();
     expect(screen.getByTestId('editor-chat-rail')).toHaveAttribute('data-thread-count', '1');
-    expect(screen.getByText('📁 批量添加壁纸')).toBeInTheDocument();
+    expect(screen.getByTestId('embedded-empty-logo')).toBeInTheDocument();
     // info 嵌入会话必须挂载壁纸 feature 信封装饰与壁纸面板文案标签
     expect(mockUseYunaEmbeddedChat).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -116,7 +115,7 @@ describe('WallpaperPanel', () => {
     );
   });
 
-  it('原生消息/等待态直连面板，有对话时隐藏快捷指令', () => {
+  it('原生消息/等待态直连面板，有对话时隐藏空态 logo', () => {
     mockEmbeddedState.source.isStreaming = true;
     mockEmbeddedState.native.persistedMessages = [{ role: 'user', content: '你好' }];
     mockEmbeddedState.native.awaitingReply = true;
@@ -127,6 +126,13 @@ describe('WallpaperPanel', () => {
     expect(panel).toHaveAttribute('data-messages', '1');
     expect(panel).toHaveAttribute('data-awaiting', 'true');
     expect(panel).toHaveAttribute('data-thread', 't1');
+    expect(screen.queryByTestId('embedded-empty-logo')).toBeNull();
+  });
+
+  it('空态仅渲染单 logo，不渲染快捷指令', () => {
+    render(<WallpaperPanel visible />);
+
+    expect(screen.getByTestId('embedded-empty-logo')).toBeInTheDocument();
     expect(screen.queryByTestId('quick-actions-guard')).toBeNull();
   });
 
@@ -140,33 +146,6 @@ describe('WallpaperPanel', () => {
 
     fireEvent.click(screen.getByText('approve'));
     expect(mockEmbeddedState.native.respondToolApproval).toHaveBeenCalledWith(true);
-  });
-
-  it('快捷指令发送期间防重，并按当前模型透传 modelId', async () => {
-    setYunaModelBridgeSelectionForTests('model-w');
-    let resolveSend: () => void = () => undefined;
-    const pending = new Promise<void>((resolve) => {
-      resolveSend = resolve;
-    });
-    const sendMessage = jest.fn(() => pending);
-    mockEmbeddedState.source.sendMessage = sendMessage;
-
-    render(<WallpaperPanel visible />);
-
-    fireEvent.click(screen.getByText('📁 批量添加壁纸'));
-    fireEvent.click(screen.getByText('📁 批量添加壁纸'));
-
-    expect(sendMessage).toHaveBeenCalledTimes(1);
-    expect(sendMessage).toHaveBeenCalledWith(
-      '帮我添加这个文件夹里的所有视频作为壁纸',
-      'model-w',
-    );
-    expect(screen.getByTestId('quick-actions-guard')).toHaveAttribute('aria-busy', 'true');
-
-    resolveSend();
-    await waitFor(() =>
-      expect(screen.getByTestId('quick-actions-guard')).toHaveAttribute('aria-busy', 'false'),
-    );
   });
 
   it('失败轮次渲染错误消息并触发真实重试回调', () => {

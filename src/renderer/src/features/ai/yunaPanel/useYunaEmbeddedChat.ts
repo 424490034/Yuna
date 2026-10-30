@@ -20,6 +20,8 @@ export interface UseYunaEmbeddedChatParams {
   mode?: TerminalAiMode;
   // info 终端工作目录
   cwd?: string;
+  // info 线程固定工作区根（抽屉固定工作区；缺省回落 cwd）
+  threadWorkspaceRoot?: string;
   // info 读取终端快照（发送时惰性取，取不到时省略）
   getTerminalSnapshot?: () => string | undefined;
   // info 终端会话标识
@@ -50,7 +52,7 @@ export interface YunaEmbeddedChatResult {
 
 // info 组装嵌入会话（threads + 流式事件 + 审批 + feature 信封）
 export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbeddedChatResult {
-  const { mode = 'resident', cwd, getTerminalSnapshot, sessionKey, t, panelLabel, selectedKnowledgeBaseIds, webSearch, createEnvelopeShell } = params;
+  const { mode = 'resident', cwd, threadWorkspaceRoot, getTerminalSnapshot, sessionKey, t, panelLabel, selectedKnowledgeBaseIds, webSearch, createEnvelopeShell } = params;
 
   // info 平台壳：主窗口/终端窗口首次使用即安装（幂等），提供 threads/chat 真实通道
   const shell = useMemo<YunaShell | undefined>(() => {
@@ -91,11 +93,11 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
 
   // info 流式运行态（in-flight 路由、nonce、等待态）
   const streaming = useStreamingChat();
-  // info 线程与消息历史（与 IDE 共享同一 thread 存储）
+  // info 线程与消息历史（与 IDE 共享同一 thread 存储；工作区固定为抽屉目录）
   const threadsApi = useYunaEmbeddedThreads({
     shell,
     resetStreamingSession: streaming.resetStreamingSession,
-    cwd,
+    cwd: threadWorkspaceRoot ?? cwd,
   });
   // info 发送/订阅/审批运行态（无会话时自动建会）
   const session = useYunaEmbeddedSession({
@@ -104,7 +106,7 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
     threads: threadsApi.threads,
     ensureThread: threadsApi.ensureThread,
     t,
-    workspaceRoot: cwd,
+    workspaceRoot: threadWorkspaceRoot ?? cwd,
     selectedKnowledgeBaseIds,
     webSearch,
     panelLabel,

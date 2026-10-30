@@ -12,7 +12,7 @@ import {
   unregisterUnifiedStreamSender,
 } from '../../../../../components/ai/base/transport/unifiedStreamSender';
 
-import { useContextProject } from '../../../../ai/yunaPanel/useContextProject';
+import { useYunaFeatureWorkspace } from '../../../../ai/yunaPanel/useYunaFeatureWorkspace';
 import { useEdgeYunaChat } from '../hooks/useEdgeYunaChat';
 import { clearEdgeYunaProbe, setEdgeYunaProbe } from '../utils/edgeYunaProbe';
 import type { EdgeTabInfo } from '../types';
@@ -58,15 +58,13 @@ type EdgePanelHostProps = EdgePanelProps & {
 };
 
 // info 容器宿主：在 yuna I18n 内创建嵌入会话并注册统一流发送槽
-const EdgePanelHost: React.FC<EdgePanelHostProps> = ({ tabInfo, workspacePath, onClose, theme }) => {
+const EdgePanelHost: React.FC<EdgePanelHostProps> = ({ tabInfo, onClose, theme }) => {
   // info yuna 翻译函数（失败/无模型/会话占用等提示使用本地化文案）
   const { t } = useI18n();
-  // info 上下文项目：优先当前工作区，无工作区时用标签页主机名解释来源
-  const project = useContextProject({ kind: 'edge', workspacePath, tabInfo });
-  // info 当前生效项目根（无项目时安全降级为空）
-  const projectPath = project.projectPath ?? undefined;
+  // info 抽屉固定工作区（线程/文件/知识库按此隔离，不可切换）
+  const featureWorkspace = useYunaFeatureWorkspace('edge');
   // info 嵌入会话（yuna threads + chat:send + browser 信封）
-  const embedded = useEdgeYunaChat({ tabInfo, cwd: projectPath, t });
+  const embedded = useEdgeYunaChat({ tabInfo, cwd: featureWorkspace, t });
   const { sendWithCapabilities } = embedded;
   // info 探针属主：防旧面板卸载时误清空新面板快照
   const probeOwnerRef = useRef<object>({});
@@ -112,7 +110,7 @@ const EdgePanelHost: React.FC<EdgePanelHostProps> = ({ tabInfo, workspacePath, o
   return (
     <EdgePanelView
       embedded={embedded}
-      workspacePath={projectPath}
+      workspacePath={featureWorkspace}
       onClose={onClose}
       theme={theme}
     />

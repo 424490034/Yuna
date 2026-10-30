@@ -55,6 +55,7 @@ import {
   registerWindowRoot,
 } from '../workspaceWindowRoots';
 import { StoreStorageKey } from '../../../../../consts';
+import { resetYunaAiWorkspacesCacheForTest } from '../yunaFeatureWorkspaces';
 
 type Props = Parameters<typeof workspaceRpc>[0];
 
@@ -77,6 +78,7 @@ beforeAll(async () => {
 beforeEach(() => {
   // info 每个用例从空注册表与空快照开始
   clearWindowRootsForTest();
+  resetYunaAiWorkspacesCacheForTest();
   workspaceStore.delete(StoreStorageKey.IdeYunaWorkspaceStore);
 });
 
@@ -95,7 +97,7 @@ describe('workspace:ensureGlobalRoot 全局默认工作区', () => {
 
     const resp = await workspaceRpc(makeProps('workspace:ensureGlobalRoot', [], 'win-a'));
 
-    const expectedRoot = path.resolve(homeDir);
+    const expectedRoot = path.resolve(path.join(homeDir, 'yuna-ai'));
     expect(resp.ok).toBe(true);
     expect(resp.root).toBe(expectedRoot);
     expect(resp.created).toBe(true);
@@ -183,10 +185,45 @@ describe('workspace:ensureGlobalRoot 全局默认工作区', () => {
 
     const resp = await workspaceRpc(makeProps('workspace:ensureGlobalRoot', []));
 
-    const expectedRoot = path.resolve(homeDir);
+    const expectedRoot = path.resolve(path.join(homeDir, 'yuna-ai'));
     expect(resp.ok).toBe(true);
     expect(resp.root).toBe(expectedRoot);
     expect(readWorkspaceSnapshotV2().root).toBe(expectedRoot);
     expect(readIdeRootForWindow('')).toBe(expectedRoot);
+  });
+
+  it('旧默认根（用户主目录）自动升级为 yuna-ai', async () => {
+    jest.spyOn(os, 'homedir').mockReturnValue(homeDir);
+    const oldHomeRoot = path.resolve(homeDir);
+    const before = readWorkspaceSnapshotV2();
+    writeWorkspaceSnapshotV2({
+      ...before,
+      root: oldHomeRoot,
+      identity: folderIdentityOf(oldHomeRoot),
+      recents: [oldHomeRoot],
+    });
+    // info 旧版已登记窗口根也是主目录
+    registerWindowRoot('win-old', oldHomeRoot);
+
+    const resp = await workspaceRpc(makeProps('workspace:ensureGlobalRoot', [], 'win-old'));
+
+    const expectedRoot = path.resolve(path.join(homeDir, 'yuna-ai'));
+    expect(resp.root).toBe(expectedRoot);
+    expect(readWorkspaceSnapshotV2().root).toBe(expectedRoot);
+    expect(readIdeRootForWindow('win-old')).toBe(expectedRoot);
+  });
+
+  it('workspace:resolveFeatureRoot 返回四个抽屉固定工作区并自动创建目录', async () => {
+    jest.spyOn(os, 'homedir').mockReturnValue(homeDir);
+    const root = path.resolve(path.join(homeDir, 'yuna-ai'));
+    for (const feature of ['edge', 'terminal', 'terminal-integration', 'wallpaper']) {
+      const resp = await workspaceRpc(makeProps('workspace:resolveFeatureRoot', [feature], 'win-f'));
+      expect(resp.ok).toBe(true);
+      expect(resp.path).toBe(path.join(root, feature));
+      await expect(fs.stat(String(resp.path))).resolves.toBeTruthy();
+    }
+    // info 非法入口拒绝
+    const invalid = await workspaceRpc(makeProps('workspace:resolveFeatureRoot', ['unknown'], 'win-f'));
+    expect(invalid.ok).toBe(false);
   });
 });

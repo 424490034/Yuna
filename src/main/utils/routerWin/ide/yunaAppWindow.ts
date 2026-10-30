@@ -21,6 +21,7 @@ import {
   unregisterWindowRoot,
 } from '../../nodeServer/server/ideAsync/workspaceWindowRoots';
 import { WORKSPACE_FILE_EXT } from '../../nodeServer/server/ideAsync/workspaceFileCore';
+import { ensureYunaAiWorkspaces } from '../../nodeServer/server/ideAsync/yunaFeatureWorkspaces';
 import {
   folderIdentityOf,
   isUntitledConfigPath,
@@ -355,6 +356,11 @@ export const registerYunaPlatformWindow = (
 const withYunaWinIdParam = (baseUrl: string, yunaWinId: string): string => {
   const url = new URL(baseUrl);
   url.searchParams.set('yunaWinId', yunaWinId);
+  // info 注入 AI 抽屉固定工作区映射（渲染层同步读取，避免首帧用错工作区）
+  url.searchParams.set(
+    'yunaAiWorkspaces',
+    JSON.stringify(ensureYunaAiWorkspaces()),
+  );
   return url.toString();
 };
 

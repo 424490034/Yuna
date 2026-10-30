@@ -1,6 +1,6 @@
 // info 终端面板测试：统一对话抽屉复用 yuna 线程栏，消息/审批/快捷指令保持既有行为
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import type {
   YunaPanelChatSource,
   YunaPanelNativeRuntime,
@@ -8,7 +8,6 @@ import type {
 import { TerminalPanel } from '../adapters/TerminalPanel';
 import {
   resetYunaModelBridgeForTests,
-  setYunaModelBridgeSelectionForTests,
 } from '../../../../../ai/yunaPanel/__tests__/helpers/modelBridgeTestUtils';
 
 // info 线程行桩数据（含用户消息才会进入 Tab 栏）
@@ -162,7 +161,7 @@ describe('TerminalPanel', () => {
     // info 关闭回调（由 rail 的 extraActions 触发）
     const onClose = jest.fn();
     const { container } = render(
-      <TerminalPanel
+      <TerminalPanel workspaceKind="terminal"
         visible
         onClose={onClose}
         workspacePath="D:/work/demo"
@@ -191,7 +190,7 @@ describe('TerminalPanel', () => {
   });
 
   it('rail 新建入口调用 yuna threads 建会', async () => {
-    render(<TerminalPanel visible />);
+    render(<TerminalPanel workspaceKind="terminal" visible />);
 
     await act(async () => {
       fireEvent.click(screen.getByTitle('app.newAgent'));
@@ -205,20 +204,20 @@ describe('TerminalPanel', () => {
     mockEmbeddedState.native.persistedMessages = [{ role: 'user', content: '你好' }];
     mockEmbeddedState.native.awaitingReply = true;
 
-    render(<TerminalPanel visible />);
+    render(<TerminalPanel workspaceKind="terminal" visible />);
 
     const panel = screen.getByTestId('agent-chat-panel');
     expect(panel).toHaveAttribute('data-messages', '1');
     expect(panel).toHaveAttribute('data-awaiting', 'true');
     expect(panel).toHaveAttribute('data-thread', 't1');
-    // info 有对话时不再展示欢迎快捷指令
-    expect(screen.queryByTestId('quick-actions-guard')).toBeNull();
+    // info 有对话时不再展示空态 logo
+    expect(screen.queryByTestId('embedded-empty-logo')).toBeNull();
   });
 
   it('tool_approval_request 审批卡直连面板并回写', () => {
     mockEmbeddedState.native.toolApprovalRequest = { approvalId: 'a1', toolName: 'Bash' };
 
-    render(<TerminalPanel visible />);
+    render(<TerminalPanel workspaceKind="terminal" visible />);
 
     const panel = screen.getByTestId('agent-chat-panel');
     expect(panel).toHaveAttribute('data-approval', 'a1');
@@ -227,53 +226,11 @@ describe('TerminalPanel', () => {
     expect(mockEmbeddedState.native.respondToolApproval).toHaveBeenCalledWith(true);
   });
 
-  it('快捷指令发送期间防重，并按当前模型透传 modelId', async () => {
-    setYunaModelBridgeSelectionForTests('model-t');
-    let resolveSend: () => void = () => undefined;
-    const pending = new Promise<void>((resolve) => {
-      resolveSend = resolve;
-    });
-    const sendMessage = jest.fn(() => pending);
-    mockEmbeddedState.source.sendMessage = sendMessage;
+  it('空态仅渲染单 logo，不渲染快捷指令', () => {
+    render(<TerminalPanel workspaceKind="terminal" visible />);
 
-    render(<TerminalPanel visible />);
-
-    fireEvent.click(screen.getByText(/分析终端输出/));
-    fireEvent.click(screen.getByText(/分析终端输出/));
-
-    expect(sendMessage).toHaveBeenCalledTimes(1);
-    expect(sendMessage).toHaveBeenCalledWith(expect.any(String), 'model-t');
-    expect(screen.getByTestId('quick-actions-guard')).toHaveAttribute('aria-busy', 'true');
-
-    resolveSend();
-    await waitFor(() =>
-      expect(screen.getByTestId('quick-actions-guard')).toHaveAttribute('aria-busy', 'false'),
-    );
-  });
-
-  it('快捷指令发送期间锁定输入区，结束后恢复', async () => {
-    let resolveSend: () => void = () => undefined;
-    const pending = new Promise<void>((resolve) => {
-      resolveSend = resolve;
-    });
-    const sendMessage = jest.fn(() => pending);
-    mockEmbeddedState.source.sendMessage = sendMessage;
-
-    render(<TerminalPanel visible />);
-
-    // info 先写入输入内容，确认未锁定时可发送
-    fireEvent.click(screen.getByText('fill-composer'));
-    const panel = screen.getByTestId('agent-chat-panel');
-    expect(panel).toHaveAttribute('data-can-send', 'true');
-
-    // info 快捷指令发送期间输入区锁定，点击发送不会产生第二次请求
-    fireEvent.click(screen.getByText(/分析终端输出/));
-    expect(panel).toHaveAttribute('data-can-send', 'false');
-    fireEvent.click(screen.getByText('send-composer'));
-    expect(sendMessage).toHaveBeenCalledTimes(1);
-
-    resolveSend();
-    await waitFor(() => expect(panel).toHaveAttribute('data-can-send', 'true'));
+    expect(screen.getByTestId('embedded-empty-logo')).toBeInTheDocument();
+    expect(screen.queryByTestId('quick-actions-guard')).toBeNull();
   });
 
   it('失败轮次渲染错误消息并触发真实重试回调', () => {
@@ -290,7 +247,7 @@ describe('TerminalPanel', () => {
     ];
     mockEmbeddedState.native.onRetryFailedAssistant = onRetryFailedAssistant;
 
-    render(<TerminalPanel visible />);
+    render(<TerminalPanel workspaceKind="terminal" visible />);
 
     // info 失败消息进入面板且带重试入口
     const panel = screen.getByTestId('agent-chat-panel');
@@ -308,7 +265,7 @@ describe('TerminalPanel', () => {
       { role: 'assistant', content: '' },
     ];
 
-    render(<TerminalPanel visible />);
+    render(<TerminalPanel workspaceKind="terminal" visible />);
 
     // info 空白 assistant 被投影过滤，仅保留用户消息
     const panel = screen.getByTestId('agent-chat-panel');

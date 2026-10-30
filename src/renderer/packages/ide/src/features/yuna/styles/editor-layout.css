@@ -3519,3 +3519,44 @@ body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
 	white-space: pre-wrap;
 	word-break: break-word;
 }
+
+/* info 嵌入抽屉（命令提示符/终端集成/壁纸/Edge）：中间内容滚动，底部输入栏固定不被挤出 */
+.embedded-ai-dock .ref-chat-drop-zone {
+	overflow: hidden;
+}
+.embedded-ai-dock .ref-editor-chat-body {
+	min-height: 0;
+}
+/* info 空态：占位区吸收剩余空间并居中单个 logo */
+.embedded-ai-dock.is-empty .ref-editor-chat-body {
+	overflow-y: auto;
+}
+.embedded-ai-dock.is-empty .ref-editor-rail-message-spring {
+	display: none;
+}
+.embedded-ai-dock.is-empty .ref-chat-above-messages {
+	display: flex;
+	flex: 1 1 auto;
+	align-items: center;
+	justify-content: center;
+	min-height: 0;
+}
+/* info 空态输入栏贴底，内容滚动时仍可见 */
+.embedded-ai-dock.is-empty .ref-capsule--editor-rail-hero {
+	position: sticky;
+	bottom: 0;
+	z-index: 2;
+}
+/* info 有对话：消息区独立滚动，输入栏保持可见 */
+.embedded-ai-dock.is-chat .ref-editor-chat-body {
+	overflow: hidden;
+}
+.embedded-ai-dock.is-chat .ref-messages {
+	max-height: none;
+	min-height: 0;
+}
+/* info 抽屉工作区固定，隐藏面包屑占位条 */
+.embedded-ai-dock .ref-editor-rail-context-strip {
+	display: none;
+}
+

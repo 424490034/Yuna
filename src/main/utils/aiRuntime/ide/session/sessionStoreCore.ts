@@ -82,7 +82,7 @@ export interface SessionLoadResult {
 }
 
 // info 路径段清洗（Windows 非法字符归一 + 空值占位）
-function sanitizeSegment(value: string): string {
+export function sanitizeSegment(value: string): string {
   const cleaned = value.replace(/[\\/:*?"<>|]+/g, '-').replace(/^-+|-+$/g, '');
   return cleaned || '_';
 }

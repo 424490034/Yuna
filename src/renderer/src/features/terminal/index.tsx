@@ -196,6 +196,7 @@ export const WnTerminal = () => {
             </WinContentWrapper>
             <TerminalAiDrawer
               visible={aiPanelVisible}
+              workspaceKind="terminal"
               workspacePath={cwd}
               terminalSessionKey={terminalKey}
               getTerminalSnapshot={getTerminalOutput}
