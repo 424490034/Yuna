@@ -21687,11 +21687,16 @@ button.ref-scm-section-head--toggle:hover {
 }
 
 .ref-plus-menu-row:hover:not(:disabled) {
-  background: var(--void-bg-2);
+  background: var(--void-bg-3);
+}
+
+/* 联网搜索开关行：悬停底色固定使用第三级背景令牌 */
+.ref-plus-menu-row--web-search:hover:not(:disabled) {
+  background: var(--void-bg-3);
 }
 
 .ref-plus-menu-row.is-active {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--void-bg-3);
 }
 
 .ref-plus-menu-row:disabled {
@@ -30128,6 +30133,23 @@ select.ref-settings-native-select:focus {
   margin-top: 2px;
 }
 
+/* 行内次级操作按钮：以令牌覆盖 antd 默认外观，与卡片底色保持一致 */
+button.ref-settings-inline-btn:not(:disabled) {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--void-border);
+  border-radius: 6px;
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+  font-size: 12px;
+}
+
+button.ref-settings-inline-btn:not(:disabled):hover {
+  border-color: var(--void-border);
+  background: var(--void-bg-3);
+  color: var(--void-fg-0);
+}
+
 /* 网页搜索源抽屉：说明区、分组、源卡片与免费链（仅使用 --void-* 令牌） */
 .ref-ws-intro {
   border: 1px solid var(--void-border-soft);
@@ -30295,44 +30317,158 @@ select.ref-settings-native-select:focus {
   margin-top: 16px;
 }
 
-/* 内置工具编辑抽屉：沿用设置页底色、描边与表单字号 */
-.ref-builtin-drawer .ant-drawer-content {
+/* 内置工具与搜索源抽屉：沿用设置页底色、描边与表单字号（antd v6 内容层为 .ant-drawer-section） */
+.ref-builtin-drawer .ant-drawer-content,
+.ref-ws-drawer .ant-drawer-content {
   background: var(--void-bg-1);
 }
 
-.ref-builtin-drawer .ant-drawer-header {
-  border-bottom: 1px solid var(--void-border-soft);
+.ref-builtin-drawer .ant-drawer-section,
+.ref-ws-drawer .ant-drawer-section,
+.ref-builtin-drawer.ant-drawer .ant-drawer-section,
+.ref-ws-drawer.ant-drawer .ant-drawer-section {
+  background: var(--void-bg-1);
 }
 
-.ref-builtin-drawer .ant-drawer-title {
+.ref-builtin-drawer .ant-drawer-header,
+.ref-ws-drawer .ant-drawer-header,
+.ref-builtin-drawer.ant-drawer .ant-drawer-header,
+.ref-ws-drawer.ant-drawer .ant-drawer-header {
+  border-bottom: 1px solid var(--void-border-soft);
+  background: transparent;
+}
+
+.ref-builtin-drawer .ant-drawer-title,
+.ref-ws-drawer .ant-drawer-title {
   font-size: 14px;
   font-weight: 600;
   color: var(--void-fg-0);
 }
 
-.ref-builtin-drawer .ant-drawer-body {
+.ref-builtin-drawer .ant-drawer-body,
+.ref-ws-drawer .ant-drawer-body {
   padding: 16px;
+  color: var(--void-fg-1);
 }
 
-.ref-builtin-drawer .ant-form-item-label > label {
+.ref-builtin-drawer .ant-form-item-label > label,
+.ref-ws-drawer .ant-form-item-label > label {
   font-size: 12px;
   color: var(--void-fg-2);
 }
 
-.ref-builtin-drawer .ant-input,
-.ref-builtin-drawer .ant-input-number,
-.ref-builtin-drawer .ant-input-affix-wrapper {
-  background: var(--void-bg-2);
-  border-color: var(--void-border);
+.ref-builtin-drawer .ant-input.ant-input-outlined,
+.ref-builtin-drawer .ant-input-number.ant-input-number-outlined,
+.ref-builtin-drawer .ant-input-affix-wrapper.ant-input-affix-wrapper,
+.ref-builtin-drawer .ant-select.ant-select-outlined .ant-select-selector,
+.ref-ws-drawer .ant-input.ant-input-outlined,
+.ref-ws-drawer .ant-input-number.ant-input-number-outlined,
+.ref-ws-drawer .ant-input-affix-wrapper.ant-input-affix-wrapper,
+.ref-ws-drawer .ant-select.ant-select-outlined .ant-select-selector {
+  border: 1px solid var(--void-border);
   border-radius: 6px;
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
 }
 
-.ref-builtin-drawer .ant-input-number {
+.ref-builtin-drawer .ant-input::placeholder,
+.ref-ws-drawer .ant-input::placeholder,
+.ref-builtin-drawer .ant-select-selection-placeholder,
+.ref-ws-drawer .ant-select-selection-placeholder {
+  color: var(--void-fg-3);
+}
+
+/* 表单聚焦态统一使用主题描边环，去掉 antd 默认蓝色阴影 */
+.ref-builtin-drawer .ant-input.ant-input-outlined:focus,
+.ref-builtin-drawer .ant-input.ant-input-outlined:focus-within,
+.ref-builtin-drawer .ant-input-affix-wrapper-focused,
+.ref-ws-drawer .ant-input.ant-input-outlined:focus,
+.ref-ws-drawer .ant-input.ant-input-outlined:focus-within,
+.ref-ws-drawer .ant-input-affix-wrapper-focused,
+.ref-builtin-drawer .ant-select-focused .ant-select-selector,
+.ref-ws-drawer .ant-select-focused .ant-select-selector {
+  border-color: var(--void-ring);
+  box-shadow: none;
+}
+
+/* 默认搜索源下拉：触发器与下拉面板统一令牌外观 */
+.ref-ws-select .ant-select-selector {
+  border: 1px solid var(--void-border);
+  border-radius: 6px;
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+}
+
+.ref-ws-select .ant-select-selection-item {
+  color: var(--void-fg-0);
+}
+
+.ref-ws-select.ant-select-focused .ant-select-selector {
+  border-color: var(--void-ring);
+  box-shadow: none;
+}
+
+.ref-ws-select-popup.ant-select-dropdown {
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+}
+
+.ref-ws-select-popup .ant-select-item {
+  color: var(--void-fg-0);
+}
+
+.ref-ws-select-popup .ant-select-item-option-active:not(.ant-select-item-option-disabled) {
+  background: var(--void-bg-3);
+}
+
+.ref-ws-select-popup .ant-select-item-option-selected:not(.ant-select-item-option-disabled) {
+  background: var(--void-bg-3);
+  color: var(--void-accent);
+}
+
+.ref-builtin-drawer .ant-input-number,
+.ref-ws-drawer .ant-input-number {
   width: 100%;
 }
 
-.ref-builtin-drawer .ant-drawer-footer {
+.ref-builtin-drawer .ant-drawer-footer,
+.ref-ws-drawer .ant-drawer-footer {
   border-top: 1px solid var(--void-border-soft);
+}
+
+/* 抽屉内次级按钮（连接测试/取消等）：与卡片内行内按钮同一套令牌外观 */
+.ref-builtin-drawer .ant-btn:not(.ant-btn-primary):not(:disabled),
+.ref-ws-drawer .ant-btn:not(.ant-btn-primary):not(:disabled) {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--void-border);
+  border-radius: 6px;
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+  font-size: 12px;
+}
+
+.ref-builtin-drawer .ant-btn:not(.ant-btn-primary):not(:disabled):hover,
+.ref-ws-drawer .ant-btn:not(.ant-btn-primary):not(:disabled):hover {
+  border-color: var(--void-border);
+  background: var(--void-bg-3);
+  color: var(--void-fg-0);
+}
+
+/* 抽屉内主按钮（保存等）：主题强调色底 + 低对比前景 */
+.ref-builtin-drawer .ant-btn-primary:not(:disabled),
+.ref-ws-drawer .ant-btn-primary:not(:disabled) {
+  border: 1px solid var(--void-accent);
+  border-radius: 6px;
+  background: var(--void-accent);
+  color: var(--void-bg-0);
+}
+
+.ref-builtin-drawer .ant-btn-primary:not(:disabled):hover,
+.ref-ws-drawer .ant-btn-primary:not(:disabled):hover {
+  border-color: var(--void-accent);
+  background: color-mix(in srgb, var(--void-accent) 86%, var(--void-fg-0));
+  color: var(--void-bg-0);
 }
 
 /* MCP JSON Editor */

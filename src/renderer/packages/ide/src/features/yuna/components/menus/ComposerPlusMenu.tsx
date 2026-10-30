@@ -660,7 +660,7 @@ export function ComposerPlusMenu({
 				{onToggleWebSearch ? (
 					<button
 						type="button"
-						className={`ref-plus-menu-row ref-plus-menu-row--sub ${webSearch ? 'is-active' : ''}`}
+						className={`ref-plus-menu-row ref-plus-menu-row--sub ref-plus-menu-row--web-search ${webSearch ? 'is-active' : ''}`}
 						role="menuitemcheckbox"
 						aria-checked={webSearch}
 						onMouseEnter={() => setSubmenu(null)}
