@@ -1,0 +1,154 @@
+/**
+ * 通用聚合设置面板：偏好设置 / 外观 / 编辑器 / 自动更新 四 tab。
+ */
+
+import { Suspense, lazy, useCallback, useState } from 'react';
+import type { CapabilitySettings } from '../../../../../../../../../shared/ide/capabilitySettings';
+import type { GlobalProxySettings } from '../../../../../../../../../shared/ide/proxySettings';
+import type { AppColorMode, ThemeTransitionOrigin } from '../../../utils/colorMode';
+import type { AppAppearanceSettings } from '../../../utils/appearanceSettings';
+import type { AppLocale } from '../../../i18n';
+import type { RoleModelSettings } from '../../../types/agentSettingsTypes';
+import type { UserModelEntry, UserLlmProvider } from '../../../utils/modelCatalog';
+import type { ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
+import type { StartupWindowPreference } from '../../../utils/preferencesSettings';
+import type { EditorSettings } from '../../editor/EditorSettingsPanel';
+import { useI18n } from '../../../i18n';
+import { SettingsTabBody, SettingsTabGroup, type SettingsTabDefinition } from '../settingsTabGroup';
+import { SettingsTabPanel } from '../settingsTabBar.styles';
+import { SettingsPanelSkeleton } from '../SettingsPanelSkeleton';
+import { GeneralPreferencesContent } from './GeneralPreferencesContent';
+
+const SettingsAppearancePanel = lazy(() =>
+	import('../SettingsAppearancePanel').then((m) => ({ default: m.SettingsAppearancePanel })),
+);
+const EditorSettingsPanel = lazy(() =>
+	import('../../editor/EditorSettingsPanel').then((m) => ({ default: m.EditorSettingsPanel })),
+);
+const SettingsAutoUpdatePanel = lazy(() =>
+	import('../SettingsAutoUpdatePanel').then((m) => ({ default: m.SettingsAutoUpdatePanel })),
+);
+
+/** 通用聚合面板 tab id */
+export type GeneralSettingsTabId = 'preferences' | 'appearance' | 'editor' | 'autoUpdate';
+
+/** 面板入参（自 SettingsPage 透传） */
+export interface GeneralSettingsPanelProps {
+	/** 初始 tab（旧导航重定向落点） */
+	initialTab?: GeneralSettingsTabId;
+	/** 渲染进程 shell */
+	shell: NonNullable<Window['yunaShell']> | null;
+	/** 当前语言 */
+	locale: AppLocale;
+	/** 语言切换 */
+	setLocale: (locale: AppLocale) => void;
+	/** 语言切换后立即持久化 */
+	onPersistLanguage?: (locale: AppLocale) => void;
+	/** 默认启动窗口偏好 */
+	startupWindowPreference: StartupWindowPreference;
+	/** 默认启动窗口偏好变更 */
+	onChangeStartupWindowPreference: (next: StartupWindowPreference) => void;
+	/** 全局身份设置 */
+	providerIdentity: ProviderIdentitySettings;
+	/** 身份设置变更 */
+	onChangeProviderIdentity: (next: ProviderIdentitySettings) => void;
+	/** 全局代理设置 */
+	globalProxy: GlobalProxySettings;
+	/** 代理设置变更 */
+	onChangeGlobalProxy: (next: GlobalProxySettings) => void;
+	/** 工具能力设置 */
+	capabilitySettings: CapabilitySettings;
+	/** 能力设置变更 */
+	onChangeCapabilitySettings: (v: CapabilitySettings) => void;
+	/** 辅助角色模型设置 */
+	roleModelSettings: RoleModelSettings;
+	/** 角色模型设置变更 */
+	onChangeRoleModelSettings: (v: RoleModelSettings) => void;
+	/** 模型条目 */
+	modelEntries: UserModelEntry[];
+	/** 提供商列表 */
+	modelProviders: UserLlmProvider[];
+	/** 配色模式 */
+	colorMode: AppColorMode;
+	/** 配色模式变更 */
+	onChangeColorMode: (next: AppColorMode, origin?: ThemeTransitionOrigin) => void | Promise<void>;
+	/** 当前有效亮/暗 */
+	effectiveColorScheme: 'light' | 'dark';
+	/** 外观设置 */
+	appearanceSettings: AppAppearanceSettings;
+	/** 外观设置变更 */
+	onChangeAppearanceSettings: (next: AppAppearanceSettings) => void | Promise<void>;
+	/** 编辑器设置 */
+	editorSettings: EditorSettings;
+	/** 编辑器设置变更 */
+	onChangeEditorSettings: (v: EditorSettings) => void;
+}
+
+/**
+ * 通用聚合设置面板
+ */
+export function GeneralSettingsPanel(props: GeneralSettingsPanelProps) {
+	const { t } = useI18n();
+	const [tab, setTab] = useState<GeneralSettingsTabId>(props.initialTab ?? 'preferences');
+
+	/** 切换 tab */
+	const handleTabChange = useCallback((next: GeneralSettingsTabId) => {
+		setTab(next);
+	}, []);
+
+	/** Tab 文案定义 */
+	const tabs: SettingsTabDefinition<GeneralSettingsTabId>[] = [
+		{ id: 'preferences', label: t('settings.tab.preferences') },
+		{ id: 'appearance', label: t('settings.tab.appearance') },
+		{ id: 'editor', label: t('settings.tab.editor') },
+		{ id: 'autoUpdate', label: t('settings.tab.autoUpdate') },
+	];
+
+	return (
+		<SettingsTabPanel>
+			<SettingsTabGroup tabs={tabs} active={tab} onChange={handleTabChange} ariaLabel={t('settings.tabsAria')} />
+			<SettingsTabBody hidden={tab !== 'preferences'}>
+				<GeneralPreferencesContent
+					shell={props.shell}
+					locale={props.locale}
+					setLocale={props.setLocale}
+					onPersistLanguage={props.onPersistLanguage}
+					startupWindowPreference={props.startupWindowPreference}
+					onChangeStartupWindowPreference={props.onChangeStartupWindowPreference}
+					providerIdentity={props.providerIdentity}
+					onChangeProviderIdentity={props.onChangeProviderIdentity}
+					globalProxy={props.globalProxy}
+					onChangeGlobalProxy={props.onChangeGlobalProxy}
+					capabilitySettings={props.capabilitySettings}
+					onChangeCapabilitySettings={props.onChangeCapabilitySettings}
+					roleModelSettings={props.roleModelSettings}
+					onChangeRoleModelSettings={props.onChangeRoleModelSettings}
+					modelEntries={props.modelEntries}
+					modelProviders={props.modelProviders}
+				/>
+			</SettingsTabBody>
+			<SettingsTabBody hidden={tab !== 'appearance'}>
+				<Suspense fallback={<SettingsPanelSkeleton />}>
+					<SettingsAppearancePanel
+						value={props.colorMode}
+						onChange={props.onChangeColorMode}
+						effectiveColorScheme={props.effectiveColorScheme}
+						appearance={props.appearanceSettings}
+						onChangeAppearance={props.onChangeAppearanceSettings}
+						shell={props.shell}
+					/>
+				</Suspense>
+			</SettingsTabBody>
+			<SettingsTabBody hidden={tab !== 'editor'}>
+				<Suspense fallback={<SettingsPanelSkeleton />}>
+					<EditorSettingsPanel value={props.editorSettings} onChange={props.onChangeEditorSettings} />
+				</Suspense>
+			</SettingsTabBody>
+			<SettingsTabBody hidden={tab !== 'autoUpdate'}>
+				<Suspense fallback={<SettingsPanelSkeleton />}>
+					<SettingsAutoUpdatePanel shell={props.shell} />
+				</Suspense>
+			</SettingsTabBody>
+		</SettingsTabPanel>
+	);
+}

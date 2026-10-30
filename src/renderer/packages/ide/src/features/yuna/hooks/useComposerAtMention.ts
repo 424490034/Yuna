@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { defaultT, useI18nOptional } from '../i18n';
 import {
 	buildStaticAtMenuItems,
+	buildModelAtMenuItems,
 	filterAtMenuItems,
 	getAtMentionRange,
 	resolveAtMenuArrowNav,
 	type AtMenuViewLevel,
 	type AtMenuItem,
+	type ModelAtMenuSource,
 	knowledgeBasesToMenuItems,
 	knowledgeItemsToMenuItems,
 } from '../utils/composerAtMention';
@@ -79,6 +82,8 @@ export function useComposerAtMention(
 		computerEnabled?: boolean;
 		/** 外置浏览器引擎开关（开启时 @Browser 跳过内置浏览器查询，仅提示模型走外置浏览器） */
 		browserExternal?: boolean;
+		/** 模型与角色补全数据源（AH4；模型条目 + 辅助角色分配，缺省不提供模型分类） */
+		modelMenuSource?: ModelAtMenuSource;
 	}
 ) {
 	const atSlotRef = useRef<AtComposerSlot>('bottom');
@@ -88,6 +93,9 @@ export function useComposerAtMention(
 	const [atCaretRect, setAtCaretRect] = useState<CaretRectSnapshot | null>(null);
 	/** 上一次 sync 时的 @ 查询词；用于避免 keyup→sync 时误把方向键选中的项重置回第一项 */
 	const lastSyncedAtQueryRef = useRef<string | null>(null);
+	// info i18n：Provider 缺席（测试/早期挂载）时回退中文快照，键驱动三处知识库文案
+	const { t: tOptional } = useI18nOptional() ?? { t: defaultT };
+	const t = tOptional;
 
 	// ── 知识库子视图（@ 菜单三级导航：库列表 → 文档列表）──────────────────
 	const [atKnowledgeView, setAtKnowledgeView] = useState<AtKnowledgeView | null>(null);
@@ -175,6 +183,18 @@ export function useComposerAtMention(
 		[opts.currentThreadTitle, opts.workspaceOpen, opts.computerEnabled, opts.browserExternal]
 	);
 
+	// info 模型与角色菜单项（AH4）：两路数据源合并；数据源缺省时不产生项
+	const modelItems = useMemo(
+		() =>
+			opts.modelMenuSource
+				? buildModelAtMenuItems({
+						models: opts.modelMenuSource.models,
+						roleModels: opts.modelMenuSource.roleModels,
+					})
+				: [],
+		[opts.modelMenuSource]
+	);
+
 	// ── 文件搜索（按需 IPC，不依赖预加载的全量文件列表）──────────────────────
 	const [fileItems, setFileItems] = useState<AtMenuItem[]>([]);
 	const [atFileSearchLoading, setAtFileSearchLoading] = useState(false);
@@ -258,6 +278,12 @@ export function useComposerAtMention(
 		[staticItems, atQuery]
 	);
 
+	/** 模型与角色项按 query 过滤（AH4；与静态项同 filter 语义） */
+	const filteredModel = useMemo(
+		() => filterAtMenuItems(modelItems, atQuery),
+		[modelItems, atQuery]
+	);
+
 	/** 文件命中优先，静态项殿后；空 query 时按布局将置顶文件提前，且最多展示 3 个文件 */
 	const filtered = useMemo(() => {
 		// info 知识库子视图：库列表走前端过滤，文档列表由后端按关键词过滤
@@ -266,7 +292,7 @@ export function useComposerAtMention(
 		}
 		if (atKnowledgeView?.kind === 'items') {
 			return [
-				{ id: 'kb-back', label: '← 返回知识库列表', insertText: '@知识库', icon: 'book' as const },
+				{ id: 'kb-back', label: t('composer.atMenu.knowledgeBaseBack'), insertText: '@知识库', icon: 'book' as const },
 				...kbItems,
 			];
 		}
@@ -290,10 +316,10 @@ export function useComposerAtMention(
 			const pinnedIds = new Set(pinned.map((i) => i.id));
 			const rest = fileItems.filter((i) => !pinnedIds.has(i.id));
 			const files = [...pinned, ...rest].slice(0, 3);
-			return [...files, ...filteredStatic];
+			return [...files, ...filteredModel, ...filteredStatic];
 		}
-		return [...fileItems, ...filteredStatic];
-	}, [atKnowledgeView, kbItems, atQuery, fileItems, filteredStatic, opts.layoutMode, opts.editorPreviewFile, opts.gitChangedPaths]);
+		return [...fileItems, ...filteredModel, ...filteredStatic];
+	}, [atKnowledgeView, kbItems, atQuery, fileItems, filteredStatic, filteredModel, opts.layoutMode, opts.editorPreviewFile, opts.gitChangedPaths, t]);
 
 	const filteredRef = useRef(filtered);
 	const highlightRef = useRef(atHighlight);
@@ -494,6 +520,12 @@ export function useComposerAtMention(
 				closeAtMenu();
 				return;
 			}
+			// info 模型与角色提及（AH4）：插入 @model:<selector> 标记文本（主进程发送链归一化为授权标签）
+			if (item.id.startsWith('model:') || item.id.startsWith('role:')) {
+				applyStaticMentionInsert(root, `${item.insertText} `, h);
+				closeAtMenu();
+				return;
+			}
 			if (item.id === 'browser' && !browserExternal) {
 				// info @Browser（内置引擎）：查询独立浏览器窗活动标签页，注入页面 url/title 上下文
 				// info 外置引擎跳过该分支：不发内置浏览器 IPC，落入下方默认插入裸 @Browser
@@ -664,8 +696,8 @@ export function useComposerAtMention(
 		atMenuFileSearchLoading: atFileSearchLoading || kbLoading,
 		atMenuBreadcrumb: atKnowledgeView
 			? atKnowledgeView.kind === 'bases'
-				? '知识库'
-				: `${atKnowledgeView.baseName} · 文档`
+				? t('composer.atMenu.knowledgeBaseTitle')
+				: t('composer.atMenu.knowledgeBaseDoc', { name: atKnowledgeView.baseName })
 			: null,
 		atCaretRect,
 		syncAtFromRich,

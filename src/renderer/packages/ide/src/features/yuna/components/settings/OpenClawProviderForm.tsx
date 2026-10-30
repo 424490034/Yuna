@@ -546,6 +546,13 @@ export function OpenClawProviderForm({
 					{proxyMode === 'custom' ? (
 						<label className="ref-settings-field ref-settings-field--compact">
 							<span>{t('settings.providerProxyCustomUrl')}</span>
+							{/* info 详情解释置于输入框上方并单行省略（title 悬停看全文） */}
+							<p
+								className="ref-settings-proxy-hint ref-settings-field-footnote"
+								title={t('settings.providerProxyCustomUrlHint')}
+							>
+								{t('settings.providerProxyCustomUrlHint')}
+							</p>
 							<input
 								value={proxyUrl}
 								onChange={(e) => setProxyUrl(e.target.value)}
@@ -553,9 +560,6 @@ export function OpenClawProviderForm({
 								spellCheck={false}
 								placeholder="http://127.0.0.1:7890"
 							/>
-							<p className="ref-settings-proxy-hint ref-settings-field-footnote">
-								{t('settings.providerProxyCustomUrlHint')}
-							</p>
 						</label>
 					) : null}
 					<label className="ref-settings-field ref-settings-field--compact">

@@ -4345,6 +4345,13 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   padding-bottom: 50px;
 }
 
+/* 末轮聚焦补高平滑收尾：轮次完成后补高归零时过渡收缩，
+   配合消息区贴底跟随形成「审阅改动条上浮贴到内容」的收尾动画，
+   避免补高瞬时消失导致的内容跳变；非补高 md 根节点无动态 padding-bottom，不受影响 */
+.ref-messages-track .ref-md-root {
+  transition: padding-bottom 0.6s var(--void-ease-out-expo);
+}
+
 .ref-messages-tail-spacer {
   width: 100%;
   flex-shrink: 0;
@@ -10110,6 +10117,7 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 .ref-at-menu-row-label {
   font-weight: 500;
   color: var(--void-fg-0);
+  overflow-wrap: anywhere;
 }
 
 .ref-at-menu-row-sub {
@@ -23440,22 +23448,6 @@ button.ref-scm-section-head--toggle:hover {
   color: var(--void-fg-3);
 }
 
-.ref-settings-global-default-model {
-  margin: 0 2px 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--void-border-soft);
-  border-radius: 8px;
-  background: var(--void-bg-1);
-}
-
-.ref-settings-global-default-model .ref-settings-field {
-  margin: 0;
-}
-
-.ref-settings-global-default-model .ref-settings-field-hint {
-  margin: 6px 0 0;
-}
-
 .ref-settings-provider-root-list {
   list-style: none;
   margin: 0;
@@ -23910,6 +23902,23 @@ button.ref-scm-section-head--toggle:hover {
   font-size: 11px;
   line-height: 1.45;
   color: var(--void-fg-2);
+}
+
+/* info 全局默认模型区块：紧凑字段边距 + 提示语间距（置于基础规则后，保持令牌守卫测试的首规则结构假设） */
+.ref-settings-global-default-model {
+  margin: 0 2px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: 8px;
+  background: var(--void-bg-1);
+}
+
+.ref-settings-global-default-model .ref-settings-field {
+  margin: 0;
+}
+
+.ref-settings-global-default-model .ref-settings-field-hint {
+  margin: 6px 0 0;
 }
 
 /* info 外部调用分组内提示语提亮至次级前景色，并与其上方卡片拉开间距（基础负上边距针对输入框场景） */
@@ -25165,6 +25174,25 @@ select.ref-settings-native-select:focus {
 .ref-settings-identity-extra-add:hover {
   color: var(--void-fg-0);
   border-color: var(--void-border);
+}
+
+/* 受限目录行路径输入：占满行内剩余宽度（与身份预设额外行输入同形态，42px 高度档） */
+.ref-settings-restricted-folder-input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--void-border);
+  background: var(--void-bg-1);
+  color: var(--void-fg-0);
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.ref-settings-restricted-folder-input:focus {
+  outline: none;
+  border-color: var(--void-input-focus-border, var(--void-fg-3));
+  box-shadow: var(--void-input-focus-shadow, none);
 }
 
 .ref-settings-agent-empty {
@@ -33479,4 +33507,56 @@ select.ref-settings-native-select:focus {
 
 .ref-settings-segment.is-selected .ref-settings-segment-desc {
   color: var(--void-fg-1);
+}
+
+/* info 提交行上游同步徽标（incoming=待拉取 ↓ / outgoing=待推送 ↑；多提交线语义提示） */
+.ref-scm-graph-sync-badge {
+	flex-shrink: 0;
+	width: 16px;
+	text-align: center;
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 1;
+	border-radius: 3px;
+}
+
+.ref-scm-graph-sync-badge--incoming {
+	color: var(--void-git-added, #3fb950);
+	background: color-mix(in srgb, var(--void-git-added, #3fb950) 14%, transparent);
+}
+
+.ref-scm-graph-sync-badge--outgoing {
+	color: var(--void-accent-cool, var(--void-ring, #58a6ff));
+	background: color-mix(in srgb, var(--void-accent-cool, #58a6ff) 14%, transparent);
+}
+
+/* info 提交悬停面板：自适应内容高度（内容少即小浮层），封顶 300px 防长正文/空行铺满视口，超出滚动 */
+/* info height:auto 显式覆盖 Main.style.ts 全局 `body > div { height:100vh }`（portal 挂 body 直属会被命中，容器撑满视口留大量空白） */
+.ref-scm-graph-hover {
+	height: auto;
+	max-height: min(300px, calc(100vh - 24px));
+	overflow-y: auto;
+}
+
+/* info 悬停面板提交消息行内钳制：标题最多 2 行、正文最多 4 行（pre-wrap 空行不再撑满浮层） */
+.ref-scm-graph-hover-subject {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.ref-scm-graph-hover-body {
+	display: -webkit-box;
+	-webkit-line-clamp: 4;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+/* info 代理说明文字单行化（详情以 title 悬停查看）：单行省略 + 上下紧凑间距 */
+.ref-settings-proxy-hint {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	margin: 4px 0 6px;
 }

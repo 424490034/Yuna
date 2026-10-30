@@ -1,5 +1,5 @@
 /**
- * 思考回放护栏测试 — 跨模型签名预剥 + 签名类 400 透明重试
+ * 思考回放护栏测试 — 跨模型签名预剥 + 签名类 400 透明重试 + 当前轮思考占位补齐
  */
 import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3Prompt } from '@ai-sdk/provider';
 import {
@@ -16,6 +16,7 @@ import {
   stripAllReasoningIntegrity,
   stripCrossModelReasoningSignatures,
 } from '../thinkingReplayGuard';
+import { THINKING_PRESENCE_PLACEHOLDER } from '../thinkingPresencePaddingCore';
 
 // info 闩锁与观测计数为模块级状态：每个用例前重置，防跨用例泄漏
 beforeEach(() => {
@@ -494,5 +495,203 @@ describe('护栏观测反馈环（GAP-2 计数增量）', () => {
       { role: 'user', content: [{ type: 'text', text: 'hi' }] },
     ] as unknown as LanguageModelV3Prompt;
     expect(countReasoningIntegrityParts(prompt)).toBe(1);
+  });
+});
+
+describe('当前轮思考占位补齐（第 5 级：严格兼容端点要求当前轮每条 assistant 轮携带思考块）', () => {
+  /** 构造带非空文本的 user 消息 */
+  const userMsg = (text: string): LanguageModelV3Prompt[number] =>
+    ({ role: 'user', content: [{ type: 'text', text }] }) as unknown as LanguageModelV3Prompt[number];
+
+  /** 构造仅含正文的 assistant 消息（无任何思考块） */
+  const assistantText = (text: string): LanguageModelV3Prompt[number] =>
+    ({ role: 'assistant', content: [{ type: 'text', text }] }) as unknown as LanguageModelV3Prompt[number];
+
+  /** 构造带签名思考块的 assistant 消息 */
+  const assistantWithThinking = (thinking: string): LanguageModelV3Prompt[number] =>
+    ({
+      role: 'assistant',
+      content: [
+        { type: 'reasoning', text: thinking, providerOptions: { anthropic: { signature: 'sig_x' } } },
+        { type: 'text', text: '正文' },
+      ],
+    }) as unknown as LanguageModelV3Prompt[number];
+
+  /** 构造仅携带脱敏思考密文的 assistant 消息（wire 上是 redacted_thinking，不充数 thinking） */
+  const assistantWithRedacted = (): LanguageModelV3Prompt[number] =>
+    ({
+      role: 'assistant',
+      content: [
+        { type: 'reasoning', text: '', providerOptions: { anthropic: { redactedData: 'b3BhcXVl' } } },
+        { type: 'text', text: '正文' },
+      ],
+    }) as unknown as LanguageModelV3Prompt[number];
+
+  /** 思考模式请求参数（providerOptions.anthropic.thinking.type = enabled） */
+  const thinkingParams = (prompt: LanguageModelV3Prompt): LanguageModelV3CallOptions =>
+    ({
+      prompt,
+      providerOptions: { anthropic: { thinking: { type: 'enabled', budgetTokens: 1024 } } },
+    }) as unknown as LanguageModelV3CallOptions;
+
+  /** 构造被测模型（能力位经 modelId 命名约定解析；provider 标识 wire 形态） */
+  const makePadModel = (modelId: string, provider = 'anthropic'): LanguageModelV3 =>
+    ({
+      specificationVersion: 'v3',
+      modelId,
+      provider,
+      doGenerate: jest.fn(),
+      doStream: jest.fn(),
+    }) as unknown as LanguageModelV3;
+
+  /** 驱动一次 transformParams 并返回变换后 prompt */
+  const transform = async (
+    prompt: LanguageModelV3Prompt,
+    model: LanguageModelV3,
+  ): Promise<LanguageModelV3Prompt> => {
+    const middleware = createThinkingReplayGuard();
+    const transformed = await middleware.transformParams!({
+      type: 'stream',
+      params: thinkingParams(prompt),
+      model,
+    });
+    return transformed.prompt;
+  };
+
+  /** 收集 assistant 消息中的 reasoning part（断言用） */
+  const reasoningPartsOf = (prompt: LanguageModelV3Prompt): Array<Record<string, unknown>>[] =>
+    prompt
+      .filter((message) => message.role === 'assistant')
+      .map((message) =>
+        (message.content as unknown as Array<Record<string, unknown>>).filter(
+          (part) => part.type === 'reasoning',
+        ),
+      );
+
+  it('当前轮窗口内缺思考块的 assistant 轮在头部补占位思考块', async () => {
+    const prompt = [userMsg('列出文件'), assistantText('好的，用工具查看')] as unknown as LanguageModelV3Prompt;
+    const next = await transform(prompt, makePadModel('deepseek-chat'));
+    const parts = reasoningPartsOf(next);
+    expect(parts).toHaveLength(1);
+    expect(parts[0]![0]).toEqual({
+      type: 'reasoning',
+      text: THINKING_PRESENCE_PLACEHOLDER,
+      providerOptions: { anthropic: { signature: '' } },
+    });
+  });
+
+  it('provider 为 SDK 实际值 anthropic.messages 时同样补占位（前缀匹配覆盖）', async () => {
+    const prompt = [userMsg('列出文件'), assistantText('好的，用工具查看')] as unknown as LanguageModelV3Prompt;
+    const next = await transform(prompt, makePadModel('deepseek-chat', 'anthropic.messages'));
+    const parts = reasoningPartsOf(next);
+    expect(parts).toHaveLength(1);
+    expect(parts[0]![0]).toEqual({
+      type: 'reasoning',
+      text: THINKING_PRESENCE_PLACEHOLDER,
+      providerOptions: { anthropic: { signature: '' } },
+    });
+  });
+
+  it('补占位文本必须非空白（部分网关适配器会丢弃空文本思考块，占位即失效）', async () => {
+    expect(THINKING_PRESENCE_PLACEHOLDER.trim().length).toBeGreaterThan(0);
+    const prompt = [userMsg('go'), assistantText('done')] as unknown as LanguageModelV3Prompt;
+    const next = await transform(prompt, makePadModel('deepseek-chat'));
+    const part = reasoningPartsOf(next)[0]![0] as { text: string };
+    expect(part.text.trim().length).toBeGreaterThan(0);
+  });
+
+  it('轮前历史豁免：最后一条带文本 user 消息之前的 assistant 轮不补', async () => {
+    const prompt = [
+      userMsg('first'),
+      assistantText('早期回答'),
+      userMsg('second'),
+      assistantText('本轮回答'),
+    ] as unknown as LanguageModelV3Prompt;
+    const next = await transform(prompt, makePadModel('deepseek-chat'));
+    const parts = reasoningPartsOf(next);
+    expect(parts[0]).toHaveLength(0);
+    expect(parts[1]).toHaveLength(1);
+  });
+
+  it('多步工具循环的每个在窗 assistant 轮都补占位（tool 结果消息不移动窗口）', async () => {
+    const toolResult = {
+      role: 'tool',
+      content: [{ type: 'tool-result', toolCallId: 'c1', toolName: 'read', output: 'data' }],
+    } as unknown as LanguageModelV3Prompt[number];
+    const prompt = [
+      userMsg('inspect'),
+      assistantText('第一步'),
+      toolResult,
+      assistantText('第二步'),
+    ] as unknown as LanguageModelV3Prompt;
+    const next = await transform(prompt, makePadModel('deepseek-chat'));
+    const parts = reasoningPartsOf(next);
+    expect(parts).toHaveLength(2);
+    expect(parts[0]).toHaveLength(1);
+    expect(parts[1]).toHaveLength(1);
+  });
+
+  it('已携带签名思考块的轮不重复补占位', async () => {
+    const prompt = [userMsg('go'), assistantWithThinking('真实思考')] as unknown as LanguageModelV3Prompt;
+    const next = await transform(prompt, makePadModel('deepseek-chat'));
+    const part = reasoningPartsOf(next)[0]![0] as { text: string; providerOptions: Record<string, unknown> };
+    expect(part.text).toBe('真实思考');
+    expect((part.providerOptions as { anthropic: { signature: string } }).anthropic.signature).toBe('sig_x');
+  });
+
+  it('仅携带脱敏思考密文（redacted_thinking）的轮仍补占位——密文块不充数 thinking', async () => {
+    const prompt = [userMsg('go'), assistantWithRedacted()] as unknown as LanguageModelV3Prompt;
+    const next = await transform(prompt, makePadModel('deepseek-chat'));
+    const parts = reasoningPartsOf(next)[0]!;
+    expect(parts).toHaveLength(2);
+    expect((parts[0] as { text: string }).text).toBe(THINKING_PRESENCE_PLACEHOLDER);
+    expect(
+      (parts[1] as { providerOptions: { anthropic: { redactedData: string } } }).providerOptions.anthropic.redactedData,
+    ).toBe('b3BhcXVl');
+  });
+
+  it('能力位缺省（未声明）时行为不变——claude 等模型不做补占位', async () => {
+    const prompt = [userMsg('go'), assistantText('正文')] as unknown as LanguageModelV3Prompt;
+    const next = await transform(prompt, makePadModel('claude-sonnet-4-7'));
+    expect(reasoningPartsOf(next)[0]).toHaveLength(0);
+  });
+
+  it('思考未启用（providerOptions 无 thinking 配置）时不补占位', async () => {
+    const prompt = [userMsg('go'), assistantText('正文')] as unknown as LanguageModelV3Prompt;
+    const middleware = createThinkingReplayGuard();
+    const transformed = await middleware.transformParams!({
+      type: 'stream',
+      params: { prompt } as unknown as LanguageModelV3CallOptions,
+      model: makePadModel('deepseek-chat'),
+    });
+    expect(reasoningPartsOf(transformed.prompt)[0]).toHaveLength(0);
+  });
+
+  it('thinking.type = disabled 时不补占位', async () => {
+    const prompt = [userMsg('go'), assistantText('正文')] as unknown as LanguageModelV3Prompt;
+    const middleware = createThinkingReplayGuard();
+    const transformed = await middleware.transformParams!({
+      type: 'stream',
+      params: {
+        prompt,
+        providerOptions: { anthropic: { thinking: { type: 'disabled' } } },
+      } as unknown as LanguageModelV3CallOptions,
+      model: makePadModel('deepseek-chat'),
+    });
+    expect(reasoningPartsOf(transformed.prompt)[0]).toHaveLength(0);
+  });
+
+  it('端点回放闩锁激活时不补占位（该端点已确认拒绝思考回放，等价整体剥除）', async () => {
+    const model = makePadModel('deepseek-chat');
+    markThinkingReplayDisabled(model);
+    const prompt = [userMsg('go'), assistantText('正文')] as unknown as LanguageModelV3Prompt;
+    const next = await transform(prompt, model);
+    expect(reasoningPartsOf(next)[0]).toHaveLength(0);
+  });
+
+  it('非 anthropic wire（原生 completions 路径）不补占位——能力位仅约束 Anthropic 兼容端点', async () => {
+    const prompt = [userMsg('go'), assistantText('正文')] as unknown as LanguageModelV3Prompt;
+    const next = await transform(prompt, makePadModel('deepseek-chat', 'deepseek'));
+    expect(reasoningPartsOf(next)[0]).toHaveLength(0);
   });
 });

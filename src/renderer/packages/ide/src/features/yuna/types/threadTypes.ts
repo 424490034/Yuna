@@ -108,6 +108,27 @@ export type ChatMessage = {
 	meta?: {
 		asyncJob?: ChatAsyncJobMeta;
 		compaction?: ChatCompactionMeta;
+		/** 压缩救援分隔线（细线+徽标；与主进程 CompactionDivider 结构一致） */
+		compactionDivider?: {
+			/** 类型标记（分隔线识别键，与压缩卡互斥） */
+			kind: string;
+			/** 压缩级别 */
+			level: string;
+			/** 压缩触发原因 */
+			trigger: string;
+			/** 压缩前 token 估算 */
+			tokensBefore: number;
+			/** 压缩后 token 估算 */
+			tokensAfter: number;
+			/** 估算释放 token 数（AC5 节省展示关闭时主进程省略该字段） */
+			freedTokens?: number;
+			/** 被压缩消息条数 */
+			compressedCount: number;
+			/** 保留原文消息条数 */
+			keptCount: number;
+			/** 压缩发生时间戳（毫秒） */
+			at: number;
+		};
 		codecliAcp?: { cliId: string };
 		/** 助手回复由系统通知触发（后台任务投递轮的收尾确认）；渲染层据此标注来源 */
 		systemEvent?: boolean;
@@ -130,7 +151,9 @@ export function isCompactionNoticeMessage(message: Pick<ChatMessage, 'role' | 'm
 export function isAsideChatMessage(message: Pick<ChatMessage, 'role' | 'meta'>): boolean {
 	return (
 		message.role === 'user' &&
-		(message.meta?.asyncJob != null || message.meta?.compaction != null)
+		(message.meta?.asyncJob != null ||
+			message.meta?.compaction != null ||
+			message.meta?.compactionDivider != null)
 	);
 }
 

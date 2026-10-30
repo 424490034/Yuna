@@ -242,6 +242,13 @@ export function useSettingsPersistence(
 				inheritedSkillOverrides: agentCustomization.inheritedSkillOverrides,
 				retryFallbackModel: agentCustomization.retryFallbackModel,
 				retryFallbackOn: agentCustomization.retryFallbackOn,
+				// info 四期第八轮扩展域：成本闸预算 / blob 外置 / 稳定知识块 / 受限目录
+				costGate: agentCustomization.costGate,
+				blob: agentCustomization.blob,
+				stableKnowledge: agentCustomization.stableKnowledge,
+				restrictedFolders: agentCustomization.restrictedFolders ?? [],
+				// info 压缩展示开关（AC5）：主进程压缩落库臂经 agent 域快照读取（缺省=展示）
+				compactionDisplay: agentCustomization.compactionDisplay,
 			},
 			editor: editorSettings,
 			team: teamSettings,

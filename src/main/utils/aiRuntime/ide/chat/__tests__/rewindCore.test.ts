@@ -2,7 +2,7 @@
  * 会话回退核心测试（W3.6）
  */
 import type { SessionEntry } from '../../session/sessionEntriesCore';
-import { buildRewindSummary, planRewind } from '../rewindCore';
+import { buildRewindSummary, planRewind, planResumeFromSummary } from '../rewindCore';
 
 /** 线性会话：user → assistant(tool call) → tool result → assistant */
 function chain(): SessionEntry[] {
@@ -82,5 +82,86 @@ describe('planRewind', () => {
     const plan = planRewind({ entries: chain(), targetEntryId: 'a1' });
     expect(buildRewindSummary(plan)).toContain('a1');
     expect(buildRewindSummary(plan)).toContain('2');
+  });
+});
+
+describe('planResumeFromSummary', () => {
+  /** 线性链 + 压缩 entry：压缩区间 [u1..t1]，保留尾部从 a2 起 */
+  function compactedChain(): SessionEntry[] {
+    return [
+      ...chain(),
+      {
+        id: 'c1',
+        parentId: 'a2',
+        timestamp: 5,
+        kind: 'compaction' as const,
+        summary: '历史摘要',
+        firstKeptEntryId: 'a2',
+        tokensBefore: 900,
+        tokensAfter: 300,
+      },
+    ];
+  }
+
+  it('分隔线锚点定位到压缩前消息边界：firstKeptEntry 的前一条消息', () => {
+    const plan = planResumeFromSummary({ entries: compactedChain(), dividerEntryId: 'c1' });
+    expect(plan.ok).toBe(true);
+    expect(plan.anchorEntryId).toBe('a1');
+    expect(plan.compactionEntryId).toBe('c1');
+    expect(plan.firstKeptEntryId).toBe('a2');
+  });
+
+  it('跳回路径完整：重锚后的计划可被既有 planRewind 语义消费（锚点之后 entry 全部丢弃）', () => {
+    const plan = planResumeFromSummary({ entries: compactedChain(), dividerEntryId: 'c1' });
+    expect(plan.ok).toBe(true);
+    if (!plan.ok || !plan.anchorEntryId) {
+      return;
+    }
+    const idx = compactedChain().findIndex((entry) => entry.id === plan.anchorEntryId);
+    expect(idx).toBeGreaterThanOrEqual(0);
+    // info 锚点之后（工具结果、压缩点前的保留区、compaction entry）全部属于待丢弃区间
+    expect(compactedChain().length - idx - 1).toBe(3);
+  });
+
+  it('摘要保留：计划携带压缩 entry 的完整摘要', () => {
+    const plan = planResumeFromSummary({ entries: compactedChain(), dividerEntryId: 'c1' });
+    expect(plan.ok).toBe(true);
+    expect(plan.summary).toBe('历史摘要');
+    expect(plan.tokensBefore).toBe(900);
+    expect(plan.tokensAfter).toBe(300);
+  });
+
+  it('firstKeptEntry 缺失（被裁剪/悬空）时回退锚到链首', () => {
+    const dangling: SessionEntry[] = [
+      {
+        id: 'c1',
+        parentId: null,
+        timestamp: 1,
+        kind: 'compaction' as const,
+        summary: '孤立摘要',
+        firstKeptEntryId: 'ghost',
+        tokensBefore: 10,
+      },
+    ];
+    const plan = planResumeFromSummary({ entries: dangling, dividerEntryId: 'c1' });
+    expect(plan.ok).toBe(true);
+    expect(plan.anchorEntryId).toBeNull();
+    expect(plan.summary).toBe('孤立摘要');
+  });
+
+  it('分隔线 id 不存在或非 compaction entry 时拒绝', () => {
+    expect(
+      planResumeFromSummary({ entries: compactedChain(), dividerEntryId: 'missing' }),
+    ).toMatchObject({ ok: false, error: 'divider-not-found' });
+    expect(
+      planResumeFromSummary({ entries: compactedChain(), dividerEntryId: 'a1' }),
+    ).toMatchObject({ ok: false, error: 'divider-not-compaction' });
+  });
+
+  it('摘要文案包含压缩点与摘要正文（落库分支卡可读）', () => {
+    const plan = planResumeFromSummary({ entries: compactedChain(), dividerEntryId: 'c1' });
+    expect(plan.ok).toBe(true);
+    expect(plan.report).toContain('c1');
+    expect(plan.report).toContain('历史摘要');
   });
 });

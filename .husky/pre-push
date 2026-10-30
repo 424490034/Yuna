@@ -1,0 +1,35 @@
+#!/bin/sh
+. "$(dirname -- "$0")/_/husky.sh"
+
+# 推送前全量门禁：类型错误的最终本地兜底
+# - typecheck:serial：main/renderer 双单元全量串行检查（峰值内存 ~2.5GB，防换页卡顿）
+# - rules:check：规范源唯一性 / 依赖放置 / 注释溯源三项全量扫描
+# CI（PR 流水线）另有全量 lint + tsc + 测试矩阵。
+
+# 确保 PATH 包含 pnpm 所在目录
+export PATH="$HOME/.npm-global/bin:$HOME/AppData/Local/pnpm:$PATH:/usr/local/bin"
+
+# 严禁 force-push：非快进推送（远端 ref 已存在且本地不含其历史）直接拒绝
+# 规则见 docs/rules/branch.md 第七章；正确做法：git fetch all && git merge all/<分支> 后重推
+while read -r local_ref local_sha remote_ref remote_sha; do
+  # 本地全零 = 删除远端分支；远端全零 = 新建远端分支：均不属历史改写，放行
+  case "$local_sha" in *[!0]*) ;; *) continue ;; esac
+  case "$remote_sha" in *[!0]*) ;; *) continue ;; esac
+  if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" >/dev/null 2>&1; then
+    echo "[pre-push] 严禁 force-push：$local_ref → $remote_ref 为非快进推送（会改写远端历史），已拒绝。"
+    echo "[pre-push] 正确做法：git fetch all && git merge all/${local_ref#refs/heads/} 解冲突后重新 push（禁用 --force / --force-with-lease）。"
+    exit 1
+  fi
+done
+
+echo "[pre-push] 执行全量门禁校验（typecheck 串行 + rules 全量）..."
+
+pnpm run check:push
+CHECK_EXIT=$?
+if [ $CHECK_EXIT -ne 0 ]; then
+  echo "[pre-push] 全量门禁校验未通过，推送已阻止。请修复后重新推送。"
+  echo "[pre-push] 提示：类型问题可执行 pnpm run typecheck 复现；紧急绕过可 git push --no-verify（不建议）。"
+  exit $CHECK_EXIT
+fi
+
+echo "[pre-push] 校验通过，继续推送。"

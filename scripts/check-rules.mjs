@@ -237,6 +237,18 @@ async function main() {
     });
   }
 
+  /* 热路径黑名单校验（子进程挂入：策略事件总线禁止挂点流式内环，校验脚本自带退出码） */
+  const hotpath = spawnSync(process.execPath, [join(ROOT, 'scripts', 'check-strategy-hotpath.mjs')], {
+    cwd: ROOT,
+    stdio: 'inherit',
+  });
+  if (hotpath.status !== 0) {
+    violations.push({
+      file: 'scripts/check-strategy-hotpath.mjs',
+      reason: '热路径黑名单校验未通过（热路径文件出现 strategy-events 引用）',
+    });
+  }
+
   /* 输出结果 */
   if (violations.length === 0) {
     console.log('\x1b[32m[rules:check] 通过：规范源完整，未发现重复规则文件。\x1b[0m');

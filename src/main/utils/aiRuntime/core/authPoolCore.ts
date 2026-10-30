@@ -53,6 +53,8 @@ export interface AuthPool {
   markFailure(accountId: string, now?: number): AuthHealthRecord;
   /** 选择账户（优先会话粘性账户） */
   select(input: { affinityAccountId?: string; now?: number }): AuthSelection;
+  /** 查询账户（按 id 读取池内注册信息；未注册返回 undefined） */
+  getAccount(accountId: string): AuthPoolAccount | undefined;
   /** 读取健康记录 */
   health(accountId: string): AuthHealthRecord;
   /** 清空 */
@@ -155,6 +157,10 @@ export function createAuthPool(): AuthPool {
         degraded: true,
         message: `全部账户冷却中，降级使用最早解冻账户（剩余 ${Math.max(0, healthOf(earliest.id).cooldownUntil - now)}ms）`,
       };
+    },
+    /** 查询账户 */
+    getAccount(accountId: string): AuthPoolAccount | undefined {
+      return accounts.get(accountId);
     },
     /** 读取健康记录 */
     health(accountId: string): AuthHealthRecord {

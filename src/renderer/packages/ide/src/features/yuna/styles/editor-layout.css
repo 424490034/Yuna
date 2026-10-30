@@ -3560,3 +3560,52 @@ body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
 	display: none;
 }
 
+/* info 外部磁盘变更提示条（活动 tab 存在未保存修改且磁盘已变化时展示，文件变更通知展示位） */
+.ref-editor-external-change {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex-shrink: 0;
+	padding: 5px 12px;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--void-fg-1);
+	background: var(--void-bg-2);
+	border-bottom: 1px solid var(--void-border);
+}
+
+.ref-editor-external-change-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--void-fg-2);
+}
+
+.ref-editor-external-change-btn {
+	flex-shrink: 0;
+	height: 24px;
+	padding: 0 10px;
+	border: 1px solid var(--void-border);
+	border-radius: 6px;
+	background: var(--void-bg-1);
+	color: var(--void-fg-1);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.ref-editor-external-change-btn:hover {
+	background: var(--void-bg-3, var(--void-bg-2));
+	border-color: var(--void-accent-soft, var(--void-border));
+}
+
+.ref-editor-external-change-btn--ghost {
+	background: transparent;
+	color: var(--void-fg-3);
+}
+
+.ref-editor-external-change-btn--ghost:hover {
+	color: var(--void-fg-1);
+	background: var(--void-bg-2);
+}

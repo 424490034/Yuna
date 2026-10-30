@@ -1,4 +1,5 @@
 // info 会话 entry 类型与树：判别联合 + parentId 链推断 leaf/branch
+import { MODEL_MENTION_AGENT_RE, type ModelMention } from '../../core/modelMentionCore';
 import type { SessionEntryBase } from './sessionJsonlCore';
 import type { MessageContentBlock } from './sessionMessageBlocksCore';
 
@@ -48,6 +49,18 @@ export interface ModelChangeEntry extends EntryBase {
   kind: 'model_change';
   // info 模型 id
   modelId: string;
+}
+
+// info 模型提及授权 entry（用户为该轮授权的委派模型记录）
+export interface ModelMentionEntry extends EntryBase {
+  // info 判别
+  kind: 'model_mention';
+  // info 会话内伪名（m1、m2…）
+  agent: string;
+  // info 模型条目 id（提及选择器）
+  selector: string;
+  // info 展示名
+  name: string;
 }
 
 // info 压缩 entry（非破坏性：摘要 + 首个保留 entry）
@@ -131,6 +144,7 @@ export type SessionEntry =
   | ModelUsageEntry
   | ThinkingLevelChangeEntry
   | ModelChangeEntry
+  | ModelMentionEntry
   | CompactionEntry
   | BranchSummaryEntry
   | ResetBoundaryEntry
@@ -222,6 +236,38 @@ export function entriesToMessages(entries: readonly SessionEntry[]): SessionChat
   return out;
 }
 
+// info 模型提及授权 entry 的 kind 常量（服务层落盘与回放共用）
+export const MODEL_MENTION_ENTRY_KIND = 'model_mention';
+
+/**
+ * 回放分支内模型提及授权（入参为分支正序 entry 序列，buildBranch 产出）：
+ * 仅收载荷合法条目，agent 与 selector 均取首次出现；历史会话无此类条目时回放为空
+ */
+export function readModelMentions(entries: readonly SessionEntry[]): ModelMention[] {
+  const mentions: ModelMention[] = [];
+  const agents = new Set<string>();
+  const selectors = new Set<string>();
+  for (const entry of entries) {
+    if (entry.kind !== 'model_mention') {
+      continue;
+    }
+    if (
+      !MODEL_MENTION_AGENT_RE.test(entry.agent)
+      || typeof entry.selector !== 'string'
+      || typeof entry.name !== 'string'
+    ) {
+      continue;
+    }
+    if (agents.has(entry.agent) || selectors.has(entry.selector)) {
+      continue;
+    }
+    agents.add(entry.agent);
+    selectors.add(entry.selector);
+    mentions.push({ agent: entry.agent, selector: entry.selector, name: entry.name });
+  }
+  return mentions;
+}
+
 // info entry 是否为合法判别联合成员（形状守卫；读盘容错用）
 /**
  * 旧格式会话 entry 迁移（type 别名 + ISO 时间戳）
@@ -258,6 +304,14 @@ function hasValidEntryPayload(entry: SessionEntryBase): boolean {
     // info 根分叉（parentId null）合法：生成端恒写入 parentId 键，键缺失即载荷残缺
     return 'parentId' in entry && (typeof entry.parentId === 'string' || entry.parentId === null)
       && typeof entry.summary === 'string';
+  }
+  if (entry.kind === 'model_mention') {
+    return (
+      typeof entry.agent === 'string'
+      && MODEL_MENTION_AGENT_RE.test(entry.agent)
+      && typeof entry.selector === 'string'
+      && typeof entry.name === 'string'
+    );
   }
   // info reset_boundary 等其余 kind 无额外载荷要求
   return true;

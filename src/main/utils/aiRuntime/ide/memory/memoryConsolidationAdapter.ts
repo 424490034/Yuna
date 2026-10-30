@@ -59,6 +59,38 @@ function mergeContent(primary: string, absorbed: readonly string[]): string {
   return lines.join('\n').slice(0, MERGED_CONTENT_MAX_CHARS);
 }
 
+/** 巩固完成事件（观测快照：保留/归并/丢弃计数） */
+export interface ConsolidationCompletedEvent {
+  /** 保留条数 */
+  kept: number;
+  /** 归并记录数 */
+  merged: number;
+  /** 丢弃记录数 */
+  dropped: number;
+}
+
+/** 巩固完成监听器（返回 Promise 时由派发侧等待完成） */
+export type ConsolidationCompletionListener = (event: ConsolidationCompletedEvent) => void | Promise<void>;
+
+/** 巩固完成监听器集合（模块级；无订阅者时派发为空操作） */
+const consolidationCompletionListeners: ConsolidationCompletionListener[] = [];
+
+/** 注册巩固完成监听器（后台刷新调度挂载点；返回卸载函数） */
+export function registerConsolidationCompletionListener(listener: ConsolidationCompletionListener): () => void {
+  consolidationCompletionListeners.push(listener);
+  return () => {
+    const index = consolidationCompletionListeners.indexOf(listener);
+    if (index >= 0) {
+      consolidationCompletionListeners.splice(index, 1);
+    }
+  };
+}
+
+/** 派发巩固完成事件（allSettled 吞错；监听器同步异常亦不外泄，不影响派发方） */
+export async function dispatchConsolidationCompleted(event: ConsolidationCompletedEvent): Promise<void> {
+  await Promise.allSettled(consolidationCompletionListeners.map(async (listener) => listener(event)));
+}
+
 /**
  * 巩固一批抽取条目
  *
@@ -104,6 +136,12 @@ export function consolidateExtractedNotes(
     }
     absorbedBySurvivor.set(survivorId, bucket);
   }
+  // info 巩固完成通知（fire-and-forget）：后台刷新调度挂载点，监听器失败不影响抽取链路
+  void dispatchConsolidationCompleted({
+    kept: result.kept.length,
+    merged: result.merged.length,
+    dropped: result.dropped.length,
+  });
   return {
     notes: notes
       .map((note, index) => {

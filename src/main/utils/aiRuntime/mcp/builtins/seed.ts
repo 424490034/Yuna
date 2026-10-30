@@ -137,5 +137,14 @@ export const BUILTIN_SEED: BuiltinSeedRow[] = [
     // info 与 defaults.ts defaultAutoApproveTools 一致：读操作自动批准，cli_install 需审批
     autoApproveTools: ['cli_list', 'cli_search'],
   },
+  {
+    builtinId: 'builtin.github',
+    serverId: buildServerId('github'),
+    name: 'github',
+    displayName: 'GitHub CLI',
+    // info 依赖本机 gh CLI,未安装时工厂抛错,默认不注册,由用户显式启用
+    autoStart: false,
+    autoApproveTools: [],
+  },
 ];
 

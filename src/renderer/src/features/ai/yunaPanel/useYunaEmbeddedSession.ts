@@ -153,7 +153,7 @@ export function useYunaEmbeddedSession(
   const approvalRef = useRef(toolApprovalRequest);
   approvalRef.current = toolApprovalRequest;
   const respondToolApproval = useCallback(
-    async (approved: boolean): Promise<void> => {
+    async (approved: boolean, scope?: 'session'): Promise<void> => {
       const request = approvalRef.current;
       if (!shell || !request) {
         return;
@@ -170,6 +170,7 @@ export function useYunaEmbeddedSession(
         const result = (await shell.invoke('agent:toolApprovalRespond', {
           approvalId: request.approvalId,
           approved,
+          ...(scope ? { scope } : {}),
         })) as { ok?: boolean } | null | undefined;
         if (result?.ok === false) {
           markFailed();

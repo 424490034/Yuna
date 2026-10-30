@@ -3,8 +3,11 @@
  *
  * 用 LLM judge（yes/no 二分类，阈值 0.5）判定「模型声称要继续/调用工具却停住」，
  * 比关键词表稳健。本核心只负责提示词构造与回答解析，模型调用由 chatRpc 注入。
- * 零运行时依赖，供 judge 接线与单测共享。
+ * 回答解析统一走判官纯核心 schema 校验（枚举 + 等价写法 + 概率阈值归一）。
  */
+
+// info 回答解析复用统一判官纯核心的 schema 校验与归一化
+import { resolveJudgeAnswer, type JudgeAnswerSchema } from '../../core/judgment/judgmentCore';
 
 /** 判定阈值（yes 概率 / 明确 yes 记 1，≥ 阈值即视为意外停） */
 export const UNEXPECTED_STOP_THRESHOLD = 0.5;
@@ -14,6 +17,13 @@ export interface UnexpectedStopJudgeInput {
   /** assistant 末轮扁平正文（已 trim 非空由调用方保证） */
   message: string;
 }
+
+/** YES/NO 二分答回答 schema（等价写法 + 概率阈值，与既有解析口径一致） */
+const UNEXPECTED_STOP_ANSWER_SCHEMA: JudgeAnswerSchema = {
+  options: ['yes', 'no'],
+  aliases: { y: 'yes', true: 'yes', n: 'no', false: 'no' },
+  probabilityThreshold: UNEXPECTED_STOP_THRESHOLD,
+};
 
 /**
  * 构造 judge 单轮提示词：严格二分类，要求仅回 YES / NO。
@@ -44,30 +54,17 @@ export function buildUnexpectedStopJudgePrompt(input: UnexpectedStopJudgeInput):
 }
 
 /**
- * 解析 judge 回答为布尔结论：
+ * 解析 judge 回答为布尔结论（经统一判官 schema 校验归一）：
  * - 首 token 为 YES/Y/TRUE/1 → true；NO/N/FALSE/0 → false；
  * - 命中 [0,1] 概率值 → 按阈值判定；
  * - 无法解析 → undefined（调用方按「未判定」处理，退化为不因文本触发续跑）。
  */
 export function parseUnexpectedStopAnswer(raw: string): boolean | undefined {
-  const text = raw.trim().toLowerCase();
-  if (!text) {
-    return undefined;
-  }
-  // info 概率型回答优先（含小数点，须在按标点分词前处理，否则 "0.9" 会被拆成首 token "0"）
-  const match = text.match(/\b(0?\.\d+|1\.0+|0|1)\b/);
-  if (match) {
-    const value = Number(match[1]);
-    if (Number.isFinite(value) && value >= 0 && value <= 1) {
-      return value >= UNEXPECTED_STOP_THRESHOLD;
-    }
-  }
-  // info 单 token 回答：YES/NO 及其常见等价写法
-  const first = text.split(/[\s,.;:!?]+/).filter(Boolean)[0] ?? '';
-  if (first === 'yes' || first === 'y' || first === 'true') {
+  const answer = resolveJudgeAnswer(raw, UNEXPECTED_STOP_ANSWER_SCHEMA);
+  if (answer === 'yes') {
     return true;
   }
-  if (first === 'no' || first === 'n' || first === 'false') {
+  if (answer === 'no') {
     return false;
   }
   return undefined;

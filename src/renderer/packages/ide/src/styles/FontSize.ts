@@ -3,6 +3,8 @@ export enum FontSize {
   XXSmall = '10px',
   XSmall = '11px',
   Small = '12px',
+  /** 输入控件/紧凑正文基准字号 */
+  SmallMedium = '13px',
   Medium = '14px',
   Large = '16px',
   XLarge = '18px',

@@ -50,6 +50,12 @@ export function ExplorerInlineInput({ state, depth, errorText, rowKey }: Explore
 	const committedRef = useRef(false);
 	/** 输入框聚焦态（驱动 .focused 类） */
 	const [focused, setFocused] = useState(false);
+	/** 最近一次聚焦时刻（初始焦点稳定窗判定：窗内且未输入的 blur 视为手势焦点抖动） */
+	const focusAtRef = useRef(0);
+	/** 是否已产生过用户输入（输入后 blur 归为用户主动操作） */
+	const typedRef = useRef(false);
+	/** 被动抖动重聚焦次数上限（防焦点循环） */
+	const earlyBlurRetriesRef = useRef(0);
 	/** 图标预览是否目录态（新建文件夹/重命名目录条目） */
 	const isDir = edit?.kind === 'new-dir' || (edit?.kind === 'rename' && edit.isDir);
 	/** twistie 左内边距（与树行一致） */
@@ -64,6 +70,9 @@ export function ExplorerInlineInput({ state, depth, errorText, rowKey }: Explore
 			return undefined;
 		}
 		el.focus();
+		focusAtRef.current = Date.now();
+		typedRef.current = false;
+		earlyBlurRetriesRef.current = 0;
 		if (edit?.kind === 'rename') {
 			// 重命名默认选中主名段（不含扩展名）；下一次 F2 直接切扩展名段
 			const range = renameSelectRange(edit.initial, 'base');
@@ -72,6 +81,34 @@ export function ExplorerInlineInput({ state, depth, errorText, rowKey }: Explore
 		}
 		return () => el.blur();
 	}, [edit, inputRef]);
+
+	/**
+	 * 失焦处理（VS Code 语义：点树内其它位置/空白即取消编辑）。
+	 * 初始焦点稳定窗（聚焦后 350ms 内且未输入任何字符）内的 blur 视为同手势焦点重排
+	 * （菜单卸载、浏览器默认聚焦行为导致的抖动）：重新聚焦一次而非取消，防编辑框闪现即逝。
+	 */
+	const handleBlur = useCallback(() => {
+		setFocused(false);
+		const isEarlyJitter =
+			!typedRef.current && Date.now() - focusAtRef.current < 350 && earlyBlurRetriesRef.current < 2;
+		if (isEarlyJitter) {
+			earlyBlurRetriesRef.current += 1;
+			const el = inputRef.current;
+			if (el) {
+				// info 下一帧重聚焦：等本手势的默认焦点行为结束，避免聚焦被再次抢走
+				requestAnimationFrame(() => {
+					if (inputRef.current === el) {
+						el.focus();
+					}
+				});
+			}
+			return;
+		}
+		if (!committedRef.current) {
+			committedRef.current = true;
+			cancel();
+		}
+	}, [cancel, inputRef]);
 
 	/** F2 段循环选择：扩展名段 ↔ 主名段（挂载已选主名段，首次 F2 直切扩展名段） */
 	const cycleSelection = useCallback(() => {
@@ -138,16 +175,13 @@ export function ExplorerInlineInput({ state, depth, errorText, rowKey }: Explore
 								value={draftName}
 								spellCheck={false}
 								aria-label="Explorer inline input"
-								onChange={(e) => setDraftName(e.target.value)}
+								onChange={(e) => {
+									typedRef.current = true;
+									setDraftName(e.target.value);
+								}}
 								onKeyDown={handleKeyDown}
 								onFocus={() => setFocused(true)}
-								onBlur={() => {
-									setFocused(false);
-									if (!committedRef.current) {
-										committedRef.current = true;
-										commit();
-									}
-								}}
+								onBlur={handleBlur}
 							/>
 						</div>
 					</div>

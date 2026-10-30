@@ -3,11 +3,23 @@
  */
 
 import type { MemoryNoteInput } from '../memdir';
-import { consolidateExtractedNotes } from '../memoryConsolidationAdapter';
+import {
+  consolidateExtractedNotes,
+  dispatchConsolidationCompleted,
+  registerConsolidationCompletionListener,
+  type ConsolidationCompletedEvent,
+} from '../memoryConsolidationAdapter';
 
 /** 构造抽取条目 */
 function note(title: string, content: string, type = 'project'): MemoryNoteInput {
   return { title, description: `${title} 描述`, content, type };
+}
+
+/** 等待派发微任务队列清空 */
+function flushAsync(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
 }
 
 describe('consolidateExtractedNotes', () => {
@@ -68,5 +80,52 @@ describe('consolidateExtractedNotes', () => {
     expect(result.notes[0]?.content).toContain('项目使用 pnpm 构建');
     expect(result.notes[0]?.content).toContain('构建命令需要先安装依赖');
     expect(result.notes[0]?.category).toBe('build');
+  });
+});
+
+describe('巩固完成通知', () => {
+  it('巩固完成后自动派发完成事件（含保留/归并/丢弃计数）', async () => {
+    const received: ConsolidationCompletedEvent[] = [];
+    const uninstall = registerConsolidationCompletionListener((event) => {
+      received.push(event);
+    });
+    try {
+      consolidateExtractedNotes([note('构建命令', '项目使用 pnpm 构建')]);
+      await flushAsync();
+      expect(received).toHaveLength(1);
+      expect(received[0]?.kept).toBe(1);
+      expect(received[0]?.merged).toBe(0);
+      expect(received[0]?.dropped).toBe(0);
+    } finally {
+      uninstall();
+    }
+  });
+
+  it('监听器异常不影响派发方与其他监听器', async () => {
+    const received: ConsolidationCompletedEvent[] = [];
+    const uninstallThrowing = registerConsolidationCompletionListener(() => {
+      throw new Error('监听器故障');
+    });
+    const uninstallNormal = registerConsolidationCompletionListener((event) => {
+      received.push(event);
+    });
+    try {
+      await expect(dispatchConsolidationCompleted({ kept: 1, merged: 0, dropped: 0 })).resolves.toBeUndefined();
+      expect(received).toHaveLength(1);
+    } finally {
+      uninstallThrowing();
+      uninstallNormal();
+    }
+  });
+
+  it('卸载后不再收到派发', async () => {
+    const received: ConsolidationCompletedEvent[] = [];
+    const uninstall = registerConsolidationCompletionListener((event) => {
+      received.push(event);
+    });
+    uninstall();
+    consolidateExtractedNotes([note('构建命令', '项目使用 pnpm 构建')]);
+    await flushAsync();
+    expect(received).toHaveLength(0);
   });
 });

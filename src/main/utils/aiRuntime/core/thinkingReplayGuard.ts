@@ -22,10 +22,19 @@
  * 拒绝告警仅在闩锁切换时报一次（warn），后续轮次静默预剥。
  * 4. 观测反馈环：预剥块数与 400 恢复次数写入进程级计数，轮次收尾按增量汇总打点，
  *    静默降级不再只存在于单条 warn 里。
+ * 5. 当前轮思考占位补齐：模型能力位 requiresThinkingPresence 声明的严格兼容端点，
+ *    思考模式下当前轮窗口内缺思考块的 assistant 轮发送前补占位思考块，
+ *    防「缺块整体 400」（占位判定与补齐逻辑见 thinkingPresencePaddingCore）；
+ *    回放闩锁激活时跳过补齐（该端点已确认拒绝思考回放，等价整体剥除）。
  */
 import { wrapLanguageModel, type LanguageModelMiddleware } from 'ai';
 import type { LanguageModelV3, LanguageModelV3Prompt, SharedV3ProviderOptions } from '@ai-sdk/provider';
 import { aiLogger } from '../../logger';
+import { resolveModelCapabilities } from './modelCapabilities';
+import { isAnthropicThinkingEnabled, padThinkingPresence } from './thinkingPresencePaddingCore';
+// info 策略钩子总线：占位补齐发生时发射观测事件（off-热路径，fire-and-forget）
+import { emitObserve } from './strategy-events/strategyEventBus';
+import { STRATEGY_OBSERVE_ERROR_CLASSIFIED } from './strategy-events/eventTypes';
 
 // info 签名类拒绝特征（思考签名无效 / 思考签名缺失必填，400 场景的稳定文案）
 const THINKING_REPLAY_REJECTION_PATTERNS: RegExp[] = [
@@ -324,13 +333,45 @@ export function createThinkingReplayGuard(endpointKey?: string): LanguageModelMi
       let changed = strippedCount > 0;
       // info 闩锁预剥：该端点+模型已学习到拒绝思考回放，后续轮次直接剥完整性载荷，
       // info 前缀与成功重试形态一致——prompt cache 恢复稳定命中，不再重复注定失败的 400 往返
-      if (isThinkingReplayDisabled(model, endpointKey)) {
+      const latchActive = isThinkingReplayDisabled(model, endpointKey);
+      if (latchActive) {
         const preStripCount = countReasoningIntegrityParts(nextPrompt);
         const preStripped = stripAllReasoningIntegrity(nextPrompt);
         if (preStripped !== nextPrompt) {
           nextPrompt = preStripped;
           changed = true;
           guardStats.latchPreStripped += preStripCount;
+        }
+      }
+      // info 第 5 级补占位：能力位声明的严格兼容端点 + Anthropic wire + 思考开启时，
+      // info 当前轮窗口内缺思考块的 assistant 轮补占位；闩锁激活时跳过（等价整体剥除）
+      // info Anthropic wire 按前缀匹配：SDK 实际 provider 值为 'anthropic.messages'，精确等值恒假致生产不触发；
+      // info openai 协议条目 provider 取 vendorId，现有配置形态中 anthropic vendor 固定绑定 anthropic-messages，无误命中
+      if (
+        !latchActive &&
+        typeof model.provider === 'string' &&
+        model.provider.startsWith('anthropic') &&
+        isAnthropicThinkingEnabled(params.providerOptions) &&
+        resolveModelCapabilities(model.modelId, model.provider).requiresThinkingPresence === true
+      ) {
+        const padded = padThinkingPresence(nextPrompt);
+        if (padded.prompt !== nextPrompt) {
+          nextPrompt = padded.prompt;
+          changed = true;
+          // info 观测：当前轮思考占位补齐发生（补齐轮数随原因透出，供事件计数）
+          emitObserve(
+            STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+            {
+              phase: 'thinking-presence-padding',
+              action: 'pad',
+              retryable: false,
+              truncated: false,
+              transport: model.provider,
+              cont: false,
+              reason: `补齐 ${padded.paddedCount} 轮占位思考块`,
+            },
+            {},
+          );
         }
       }
       if (!changed) {

@@ -10,7 +10,7 @@
 | [governance.md](./governance.md) | 角色与门控、用户评审门控、技术选型约束、治理模式（auto/hybrid/manual 单一定义源） | 变更启动选模式、设计评审门控、`/spec` Phase 4 |
 | [iteration.md](./iteration.md) | 迭代管理规则（迭代/子任务定义、目录结构、生命周期、进度跟踪、回顾） | 新建变更目录、tasks.md 维护、变更回顾 |
 | [development.md](./development.md) | 开发流程规则（开发前检查、分层 TDD、ide yuna 调试与上下文缓存验证、轻量变更路径 hotfix/tweak/solution、阻塞升级） | 子任务启动开发、TDD 编码、ide yuna 改动调试与验证、判定轻量变更 |
-| [branch.md](./branch.md) | 分支管理规则（迭代分支策略、命名规范、生命周期、文档分支、冲突处理） | 创建分支、PR 合并、文档快照 |
+| [branch.md](./branch.md) | 分支管理规则（迭代分支策略、命名规范、生命周期、文档分支、冲突处理、推送约束） | 创建分支、PR 合并、文档快照、force-push 禁令 |
 | [review-acceptance.md](./review-acceptance.md) | 代码评审规则 + 验收规则（PR 规范、审查清单、功能验收、技术债生命周期、DoD） | 提交 PR、代码审查、功能验收、登记技术债 |
 | [idea-preflight.md](./idea-preflight.md) | Idea 工作流前置门禁（对照基线表、搬运方式判定、不可公开资产的对等开发替代、对照检查 C1~C7 与复查回路、CDP 验证项追加） | 任何 Idea 变更进入 build 前、任务勾选前、verify 追加实机验证项时 |
 | [doc-governance.md](./doc-governance.md) | 规范治理与文档治理（规范源唯一性、PR 文档同步门控、文档分级、docs:status/archive/knowledge 命令、.pulse.yaml） | CI 校验、文档完整性检查、归档操作、状态查询 |

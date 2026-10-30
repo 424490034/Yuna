@@ -5,9 +5,12 @@
  * 体积较大且随上游变动，不随仓库入库；由本脚本下载并做 SHA-256 校验后落到本地缓存目录，
  * 供计量层后端离线读取，保证构建可复现。
  *
+ * 表清单从词表资源核心源码解析（单一事实来源）；词表就位而摘要未登记时，
+ * 自动把实际摘要回写到源码对应条目（git diff 可人工审核）。
+ *
  * 用法：node scripts/build-tokenizer-tables.mjs [--family qwen] [--verify-only] [--offline]
  *   --family <族>   仅处理指定族（qwen / deepseek / kimi / glm），缺省处理全部
- *   --verify-only   只校验已存在的词表，不做任何下载
+ *   --verify-only   只校验已存在的词表，不做任何下载与登记回写
  *   --offline       离线模式：不联网下载，仅从本地源目录取词表
  *
  * 环境变量：
@@ -21,9 +24,26 @@ import { existsSync, readFileSync } from 'node:fs';
 import { copyFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  applyTokenizerTableSha256,
+  parseTokenizerTableEntriesFromSource,
+} from '../src/main/utils/aiRuntime/ide/chat/tokenizer/tokenizerTableRegistryCore.ts';
 
 /** 仓库根目录 */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** 词表资源核心源文件路径 */
+const CORE_SOURCE_PATH = path.join(
+  REPO_ROOT,
+  'src',
+  'main',
+  'utils',
+  'aiRuntime',
+  'ide',
+  'chat',
+  'tokenizer',
+  'tokenizerTableCore.ts',
+);
 
 /** 词表缓存目录环境变量名 */
 const TABLE_DIR_ENV = 'YUAN_TOKENIZER_TABLE_DIR';
@@ -39,34 +59,6 @@ const DOWNLOAD_MAX_ATTEMPTS = 3;
 
 /** 重试间隔（毫秒） */
 const RETRY_DELAY_MS = 1_000;
-
-/** 表清单：国产四族各一份官方 tokenizer.json，摘要为空表示尚未登记 */
-const TOKENIZER_TABLE_ENTRIES = [
-  {
-    family: 'qwen',
-    fileName: 'qwen-tokenizer.json',
-    url: 'https://huggingface.co/Qwen/Qwen3-8B/resolve/main/tokenizer.json',
-    sha256: 'aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4',
-  },
-  {
-    family: 'deepseek',
-    fileName: 'deepseek-tokenizer.json',
-    url: 'https://huggingface.co/deepseek-ai/DeepSeek-V3/resolve/main/tokenizer.json',
-    sha256: '621ac2e32d0dba658404412318818aaa8ce8cda492e59830109d8da6b517fb41',
-  },
-  {
-    family: 'kimi',
-    fileName: 'kimi-tokenizer.json',
-    url: 'https://huggingface.co/moonshotai/Kimi-K2-Instruct/resolve/main/tokenizer.json',
-    sha256: '',
-  },
-  {
-    family: 'glm',
-    fileName: 'glm-tokenizer.json',
-    url: 'https://huggingface.co/THUDM/glm-4.9/resolve/main/tokenizer.json',
-    sha256: '',
-  },
-];
 
 /** 解析命令行参数 */
 function parseArgs(argv) {
@@ -159,6 +151,16 @@ async function copyFromSource(sourceDir, fileName, tempPath) {
   await copyFile(sourcePath, tempPath);
 }
 
+/**
+ * 把实际摘要登记回词表资源核心源码（回写 diff 人工可审）
+ */
+async function registerSha256(entry, actual) {
+  const source = readFileSync(CORE_SOURCE_PATH, 'utf8');
+  const updated = applyTokenizerTableSha256(source, entry.family, actual);
+  await writeFile(CORE_SOURCE_PATH, updated, 'utf8');
+  console.log(`  [OK] ${entry.family}：已自动登记 SHA-256 到 tokenizerTableCore.ts（${actual}）`);
+}
+
 /** 处理单个族的词表 */
 async function processFamily(entry, context) {
   const targetPath = path.join(context.tableDir, entry.fileName);
@@ -167,6 +169,15 @@ async function processFamily(entry, context) {
     if (entry.sha256 && actual !== entry.sha256) {
       console.log(`  [FAIL] ${entry.family}：失败（SHA-256 校验不通过，期望 ${entry.sha256}，实际 ${actual}）`);
       return 'failed';
+    }
+    // info 表已就位但摘要未登记：verify-only 保持只读，正常模式补登记
+    if (!entry.sha256) {
+      if (context.verifyOnly) {
+        console.log(`  [WARN] ${entry.family}：已存在但未登记 SHA-256（实际 ${actual}）；去掉 --verify-only 运行可自动登记`);
+      } else {
+        await registerSha256(entry, actual);
+      }
+      return 'skipped';
     }
     console.log(`  [INFO] ${entry.family}：跳过（已存在且校验通过：${targetPath}）`);
     return 'skipped';
@@ -195,10 +206,11 @@ async function processFamily(entry, context) {
       );
     }
     await rename(tempPath, targetPath);
-    const hashHint = entry.sha256
-      ? 'SHA-256 校验通过'
-      : `该族尚未登记 SHA-256，实际值 ${actual}，建议登记到 tokenizerTableCore.ts`;
-    console.log(`  [OK] ${entry.family}：成功（${hashHint}：${targetPath}）`);
+    // info 未登记摘要的族：就位后自动登记实际摘要（结构上解除 table-unverified 降级）
+    if (!entry.sha256) {
+      await registerSha256(entry, actual);
+    }
+    console.log(`  [OK] ${entry.family}：成功（SHA-256 校验通过：${targetPath}）`);
     return 'success';
   } catch (error) {
     console.log(`  [FAIL] ${entry.family}：失败（${describeError(error)}）`);
@@ -211,7 +223,8 @@ async function processFamily(entry, context) {
 /** 主流程 */
 async function main() {
   const options = parseArgs(process.argv.slice(2));
-  const knownFamilies = TOKENIZER_TABLE_ENTRIES.map((entry) => entry.family);
+  const tableEntries = parseTokenizerTableEntriesFromSource(readFileSync(CORE_SOURCE_PATH, 'utf8'));
+  const knownFamilies = tableEntries.map((entry) => entry.family);
   if (options.family && !knownFamilies.includes(options.family)) {
     console.error(`[词表构建] 未知族：${options.family}（可选：${knownFamilies.join(' / ')}）`);
     process.exit(1);
@@ -223,8 +236,8 @@ async function main() {
     offline: options.offline,
   };
   const entries = options.family
-    ? TOKENIZER_TABLE_ENTRIES.filter((entry) => entry.family === options.family)
-    : TOKENIZER_TABLE_ENTRIES;
+    ? tableEntries.filter((entry) => entry.family === options.family)
+    : tableEntries;
   console.log(`[词表构建] 缓存目录：${context.tableDir}`);
   console.log(`[词表构建] 本地源目录：${context.sourceDir || '（未设置）'}`);
   console.log(`[词表构建] 处理族：${entries.map((entry) => entry.family).join(' / ')}`);

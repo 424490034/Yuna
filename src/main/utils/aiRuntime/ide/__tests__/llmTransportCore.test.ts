@@ -1,7 +1,9 @@
 // src/main/utils/aiRuntime/ide/__tests__/llmTransportCore.test.ts
 import {
   createStreamTimeoutManager,
+  DEFAULT_ROUND_HARD_TIMEOUT_MS,
   resolveRoundHardTimeoutMs,
+  isRetryableTransportError,
   resolveStreamTimeoutConfig,
   resolveSubStreamIdleTimeoutMs,
   toPositiveMs,
@@ -46,7 +48,7 @@ describe('toPositiveMs', () => {
 });
 
 describe('resolveStreamTimeoutConfig', () => {
-  it('无 env 无设置时使用默认值（idle 900s / hard 0=不限制 / watchdog 开）', () => {
+  it('无 env 无设置时使用默认值（idle 900s / hard 缺省 1h / watchdog 开）', () => {
     withEnv(
       {
         YUNA_AGENT_STREAM_IDLE_MS: undefined,
@@ -56,7 +58,7 @@ describe('resolveStreamTimeoutConfig', () => {
       () => {
         const config = resolveStreamTimeoutConfig();
         expect(config.idleMs).toBe(900_000);
-        expect(config.hardMs).toBe(0);
+        expect(config.hardMs).toBe(DEFAULT_ROUND_HARD_TIMEOUT_MS);
         expect(config.idleWatchdogEnabled).toBe(true);
       },
     );
@@ -139,7 +141,20 @@ describe('resolveStreamTimeoutConfig', () => {
       () => {
         const config = resolveStreamTimeoutConfig({ streamIdleTimeoutMs: -5, roundHardTimeoutMs: 'abc' });
         expect(config.idleMs).toBe(900_000);
-        expect(config.hardMs).toBe(0);
+        expect(config.hardMs).toBe(DEFAULT_ROUND_HARD_TIMEOUT_MS);
+      },
+    );
+  });
+
+  it('设置域 0 显式关闭轮级墙钟', () => {
+    withEnv(
+      {
+        YUNA_AGENT_STREAM_IDLE_MS: undefined,
+        YUNA_AGENT_ROUND_HARD_MS: undefined,
+        YUNA_AGENT_STREAM_WATCHDOG: undefined,
+      },
+      () => {
+        expect(resolveStreamTimeoutConfig({ roundHardTimeoutMs: 0 }).hardMs).toBe(0);
       },
     );
   });
@@ -238,11 +253,11 @@ describe('resolveSubStreamIdleTimeoutMs', () => {
 });
 
 describe('resolveRoundHardTimeoutMs', () => {
-  it('缺省/非法值默认 0（不限制）', () => {
+  it('缺省/非法值默认 1h 轮级墙钟', () => {
     withEnv({ YUNA_AGENT_ROUND_HARD_MS: undefined }, () => {
-      expect(resolveRoundHardTimeoutMs()).toBe(0);
-      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: 'abc' })).toBe(0);
-      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: -1 })).toBe(0);
+      expect(resolveRoundHardTimeoutMs()).toBe(3_600_000);
+      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: 'abc' })).toBe(3_600_000);
+      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: -1 })).toBe(3_600_000);
     });
   });
 
@@ -259,6 +274,12 @@ describe('resolveRoundHardTimeoutMs', () => {
     });
     withEnv({ YUNA_AGENT_ROUND_HARD_MS: '0' }, () => {
       expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: 300_000 })).toBe(0);
+    });
+  });
+
+  it('env 非法值回落设置域', () => {
+    withEnv({ YUNA_AGENT_ROUND_HARD_MS: 'abc' }, () => {
+      expect(resolveRoundHardTimeoutMs({ roundHardTimeoutMs: 300_000 })).toBe(300_000);
     });
   });
 });
@@ -419,5 +440,21 @@ describe('createStreamTimeoutManager', () => {
     jest.advanceTimersByTime(10_000_000);
     expect(onAbort).not.toHaveBeenCalled();
     mgr.stop();
+  });
+});
+
+
+describe('isRetryableTransportError 瞬态判定', () => {
+  it('Chromium 网络栈 net::ERR_* 瞬态码 → 可重试', () => {
+    // info Electron net 栈错误以 net::ERR_* 冒泡（errno 形态不可得），与 errno 同口径判定
+    expect(isRetryableTransportError(new Error('net::ERR_CONNECTION_REFUSED'))).toBe(true);
+    expect(isRetryableTransportError(new Error('net::ERR_CONNECTION_RESET'))).toBe(true);
+    expect(isRetryableTransportError(new Error('net::ERR_TIMED_OUT'))).toBe(true);
+  });
+
+  it('既有 errno 形态判定不回归', () => {
+    expect(isRetryableTransportError(new TypeError('fetch failed'))).toBe(true);
+    expect(isRetryableTransportError(new Error('connect ECONNREFUSED 127.0.0.1:9'))).toBe(true);
+    expect(isRetryableTransportError(new Error('net::ERR_INVALID_URL'))).toBe(false);
   });
 });

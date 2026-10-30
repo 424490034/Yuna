@@ -118,7 +118,12 @@ describe('adaptChatStream（心跳续期）', () => {
       { part: rawChunk(), delayMs: 0 },
       { part: { type: 'text-delta', delta: 'late' }, delayMs: 300 },
     ];
-    const events = await collect(steps, { idleTimeoutMs: 80, terminalGraceMs: 0 });
+    // info raw chunk 不算进度：不翻转首事件等待；显式首事件预算 80ms 到点即停滞中止
+    const events = await collect(steps, {
+      idleTimeoutMs: 80,
+      firstItemTimeoutMs: 80,
+      terminalGraceMs: 0,
+    });
     const error = events.find((event) => event.type === 'error');
     expect(error).toMatchObject({ type: 'error', code: 'STREAM_IDLE_TIMEOUT' });
   });

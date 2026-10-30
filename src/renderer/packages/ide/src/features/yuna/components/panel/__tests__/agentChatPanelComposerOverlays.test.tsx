@@ -69,6 +69,7 @@ jest.mock('../../shell/appShellContexts', () => ({
 	useAppShellGitMeta: () => ({ gitStatusOk: false }),
 	useAppShellGitFiles: () => ({ gitChangedPaths: [], diffPreviews: {} }),
 	useAppShellSettings: () => ({
+		agentCustomization: {},
 		mergedAgentCustomization: { commands: [], skills: [] },
 		promptTemplates: [],
 	}),

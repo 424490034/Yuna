@@ -2,6 +2,7 @@
  * agentMessagePrepCore — agent 轮次消息预处理纯核心（洋葱圈 Core 层）
  * 轮次消息预处理语义：斜杠命令模板展开（$ARGUMENTS/{{args}}）、
  * 技能 ./slug 前缀触发（正文注入）、规则全文注入（frontmatter 剥离）、
+ * 规则文件内 @ 引用内联展开（注入前统一执行，环路/深度/缺失/超限防护）、
  * 设置域规则三 scope（always 恒注入 / glob 路径命中 / manual @rule 调用）
  * 与可读资源根（readableRoots）收集。
  * 纯函数无 IO：磁盘技能/命令/规则清单由 Service 层动态扫描后喂入。
@@ -9,6 +10,13 @@
 
 import { makeRe as minimatchMakeRe } from 'minimatch';
 import path from 'path';
+import {
+  expandModelMentions,
+  renderModelMentionNotice,
+  type ModelMention,
+  type ModelMentionCandidate,
+} from '../../core/modelMentionCore';
+import { expandRuleImportsForRules } from './atImportExpandCore';
 import { collectAtWorkspacePathsInText } from './workspaceContextCore';
 import {
   dedupeAlwaysApplyRulesWithSources,
@@ -362,6 +370,12 @@ export type AgentMessagePrepResult = {
   atPaths: string[];
   /** 规则预算降级文案（漏斗超额观测；服务层汇总落日志） */
   ruleBudgetDegradations: string[];
+  /** 模型提及委派说明块（本轮新增授权时渲染；无提及或未启用为 null） */
+  modelMentionBlock: string | null;
+  /** 展开后全量提及（既有 + 新增，按授权顺序；未启用为空） */
+  modelMentions: ModelMention[];
+  /** 本轮新增模型授权（调用方落 model_mention 条目；空数组=无新增） */
+  addedModelMentions: ModelMention[];
 };
 
 /** 匹配消息开头的斜杠命令（最长 slash 优先，防 plan 吃掉 planx） */
@@ -678,11 +692,44 @@ export function prepareAgentUserTurn(args: {
   configuredRules?: AgentConfiguredRule[];
   /** 工作区已知相对路径（@ 引用收集与 glob 规则匹配源；缺省跳过收集） */
   workspaceFiles?: string[];
+  /** 工作区根（提供时规则注入前执行规则内 @ 引用内联展开；缺省跳过、输出字节不变） */
+  workspaceRoot?: string;
+  /** 规则 @ 引用文件读取注入（缺省用 atImportCore 内置同步读取） */
+  ruleImportReader?: (absPath: string) => string | null;
   /** 溢出保底阶梯：恒注入规则强制降级为索引（规则全文块置空，全部条目索引化） */
   degradeRulesToIndex?: boolean;
+  /** 模型提及消费（缺省不解析提及，输出零变化） */
+  modelMentions?: {
+    /** 可提及模型条目清单（真实设置快照注入） */
+    models: readonly ModelMentionCandidate[];
+    /** 会话分支内既有授权（伪名与 selector 复用依据；缺省视为无） */
+    existingMentions?: readonly ModelMention[];
+    /** 已占用伪名（继承记录等；缺省视为无） */
+    takenAgents?: readonly string[];
+  };
 }): AgentMessagePrepResult {
-  const { commands, skills, rules } = args;
+  const { commands, skills } = args;
+  // info 0. 规则文件 @ 引用内联展开（注入前统一执行；无工作区根或无 @ 命中时原对象透传、输出字节不变）
+  const ruleImportPass = args.workspaceRoot
+    ? expandRuleImportsForRules(args.rules, {
+        workspaceRoot: args.workspaceRoot,
+        reader: args.ruleImportReader,
+      })
+    : { rules: args.rules, warnings: [] as string[] };
+  const rules = ruleImportPass.rules;
   let userText = args.userText;
+  // info 0.5 模型提及归一化：@model: 标记 → 授权标签（未启用或无标记时原文本透传，输出字节不变）
+  const mentionPass = args.modelMentions
+    ? expandModelMentions({
+        text: userText,
+        models: args.modelMentions.models,
+        existingMentions: args.modelMentions.existingMentions,
+        takenAgents: args.modelMentions.takenAgents,
+      })
+    : { text: userText, mentions: [] as ModelMention[], addedMentions: [] as ModelMention[] };
+  userText = mentionPass.text;
+  // info 委派说明块仅随本轮新增授权发射（已知伪名不重复说明）
+  const modelMentionBlock = renderModelMentionNotice(mentionPass.addedMentions);
   let skillSystemBlock: string | null = null;
   let slashSystemBlock: string | null = null;
   const readableRootDirs: Array<string | undefined> = [];
@@ -830,8 +877,9 @@ export function prepareAgentUserTurn(args: {
     demotedRules: [...rulesRender.demotedRules, ...degradedAlwaysRules],
   });
 
-  // info 规则预算降级文案汇总（磁盘恒注入 + 设置域块 + 磁盘 glob 块），供服务层观测
+  // info 规则预算降级文案汇总（@ 引用展开截断 + 磁盘恒注入 + 设置域块 + 磁盘 glob 块），供服务层观测
   const ruleBudgetDegradations = [
+    ...ruleImportPass.warnings,
     ...rulesRender.degradations,
     ...configuredRuleBudget.degradations,
     ...diskGlobBudget.degradations,
@@ -855,6 +903,9 @@ export function prepareAgentUserTurn(args: {
     readableRoots,
     atPaths,
     ruleBudgetDegradations,
+    modelMentionBlock,
+    modelMentions: mentionPass.mentions,
+    addedModelMentions: mentionPass.addedMentions,
   };
 }
 

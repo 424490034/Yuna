@@ -37,6 +37,16 @@ describe('resolveBuiltinSlashCommand', () => {
   it('大小写不敏感', () => {
     expect(resolveBuiltinSlashCommand('/EXPORT json')?.name).toBe('export');
   });
+
+  it('loop 命令主进程本地注册（含参数透传）', () => {
+    expect(resolveBuiltinSlashCommand('/loop 10 修复测试')).toEqual({
+      name: 'loop',
+      args: ['10', '修复测试'],
+    });
+    expect(resolveBuiltinSlashCommand('/LOOP')?.name).toBe('loop');
+    expect(resolveBuiltinSlashCommand('/loop stop')).toEqual({ name: 'loop', args: ['stop'] });
+    expect(resolveBuiltinSlashCommand('/loop停止')).toBeNull();
+  });
 });
 
 describe('listBuiltinSlashCommands', () => {

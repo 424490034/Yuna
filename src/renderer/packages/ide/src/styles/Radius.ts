@@ -6,6 +6,8 @@ export const Radius = {
   Medium: '8px',
   /** 弹窗/大容器圆角 */
   Large: '10px',
+  /** 条目卡/空态块圆角 */
+  XLarge: '12px',
   /** 胶囊圆角 */
   Full: '9999px',
 } as const;

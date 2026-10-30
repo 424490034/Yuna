@@ -144,3 +144,97 @@ export function buildRewindSummary(plan: RewindPlan): string {
   }
   return `[rewind] 已回退到 ${plan.targetEntryId ?? ''}，丢弃 ${plan.droppedCount ?? 0} 条记录`;
 }
+
+/** 「从摘要续聊」救援计划入参（分隔线锚点 → 跳回压缩前上下文） */
+export interface ResumeFromSummaryInput {
+  /** 会话 entry 链（JSONL 权威顺序） */
+  entries: readonly SessionEntry[];
+  /** 分隔线（压缩救援标记）所在 entry id */
+  dividerEntryId: string;
+}
+
+/** 「从摘要续聊」救援计划（跳回压缩前上下文的重锚数据） */
+export interface ResumeFromSummaryPlan {
+  /** 是否可执行 */
+  ok: boolean;
+  /** 失败原因 */
+  error?: string;
+  /** 跳回锚点 entry id（firstKeptEntry 的前一条消息；链首或悬空时为 null） */
+  anchorEntryId?: string | null;
+  /** 分隔线（compaction）entry id */
+  compactionEntryId?: string;
+  /** 压缩边界首个保留 entry id（原样透传，供调用方校验） */
+  firstKeptEntryId?: string;
+  /** 压缩摘要正文（保留不丢，续聊上下文重建数据源） */
+  summary?: string;
+  /** 压缩前 token 数 */
+  tokensBefore?: number;
+  /** 压缩后 token 数（可缺省） */
+  tokensAfter?: number;
+  /** 可读报告（落库分支卡文案） */
+  report?: string;
+}
+
+/**
+ * 「从摘要续聊」救援计划：以分隔线（compaction entry）为锚点，把跳回点定位到
+ * 压缩前消息边界——即 firstKeptEntry 的前一条消息（压缩掉的区间的末条消息）。
+ * 生成 branch entry 时以该锚点为父节点，压缩掉的原始上下文恢复可见；
+ * 摘要正文随计划保留，调用方可将其注入新分支作为续聊上下文（摘要保留不丢）。
+ *
+ * 与 planRewind 互为补充：planRewind 丢弃目标之后的历史；本计划把目标重锚到
+ * 压缩边界之前，是「向前恢复被压缩上下文」的入口。
+ *
+ * @param input 救援输入
+ * @returns 救援计划
+ */
+export function planResumeFromSummary(input: ResumeFromSummaryInput): ResumeFromSummaryPlan {
+  /** 定位分隔线（compaction entry） */
+  const index = input.entries.findIndex((entry) => entry.id === input.dividerEntryId);
+  if (index < 0) {
+    return { ok: false, error: 'divider-not-found' };
+  }
+  const divider = input.entries[index];
+  if (divider.kind !== 'compaction') {
+    return { ok: false, error: 'divider-not-compaction' };
+  }
+  /** 压缩边界首个保留 entry 在链中的下标 */
+  const keptIndex = input.entries.findIndex((entry) => entry.id === divider.firstKeptEntryId);
+  if (keptIndex < 0) {
+    // info 首个保留 entry 悬空（entry 被裁剪或跨分支）：回退锚到链首，摘要仍保留
+    return {
+      ok: true,
+      anchorEntryId: null,
+      compactionEntryId: divider.id,
+      firstKeptEntryId: divider.firstKeptEntryId,
+      summary: divider.summary,
+      tokensBefore: divider.tokensBefore,
+      ...(divider.tokensAfter !== undefined ? { tokensAfter: divider.tokensAfter } : {}),
+      report: `从摘要续聊：重锚到会话起点（压缩点 ${divider.id}），摘要 ${divider.summary}`,
+    };
+  }
+  // info 跳回锚点 = firstKeptEntry 之前最近的对话消息（user/assistant/custom_message）；
+  // info 工具结果不作为锚点：与 planRewind 同口径提升到所属 assistant 消息
+  let anchorIndex = keptIndex - 1;
+  let anchorId: string | null = null;
+  while (anchorIndex >= 0) {
+    const candidate = input.entries[anchorIndex];
+    if (
+      candidate.kind === 'custom_message' ||
+      (candidate.kind === 'message' && candidate.role !== 'tool')
+    ) {
+      anchorId = candidate.id;
+      break;
+    }
+    anchorIndex -= 1;
+  }
+  return {
+    ok: true,
+    anchorEntryId: anchorId,
+    compactionEntryId: divider.id,
+    firstKeptEntryId: divider.firstKeptEntryId,
+    summary: divider.summary,
+    tokensBefore: divider.tokensBefore,
+    ...(divider.tokensAfter !== undefined ? { tokensAfter: divider.tokensAfter } : {}),
+    report: `从摘要续聊：重锚到 ${anchorId ?? '会话起点'}（压缩点 ${divider.id}），摘要 ${divider.summary}`,
+  };
+}

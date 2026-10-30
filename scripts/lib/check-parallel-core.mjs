@@ -17,8 +17,11 @@ export const TASK_NAME_PATTERN = /^[a-zA-Z0-9:_-]+$/;
 /** 全量门禁任务：四项互不依赖，可完全并发 */
 export const FULL_TASKS = Object.freeze(['rules:check', 'docs:lint', 'lint', 'typecheck']);
 
-/** 快速门禁任务：ESLint 降级为仅校验改动文件 */
-export const FAST_TASKS = Object.freeze(['rules:check', 'docs:lint', 'lint:changed', 'typecheck']);
+/** 快速门禁任务（pre-commit）：全部降级为增量/定向，类型检查按 git 变更选单元 */
+export const FAST_TASKS = Object.freeze(['rules:changed', 'docs:lint', 'lint:changed', 'typecheck:changed']);
+
+/** 推送门禁任务（pre-push）：全量类型检查（串行控内存）+ 全量规范扫描，类型错误的最终兜底 */
+export const PUSH_TASKS = Object.freeze(['typecheck:serial', 'rules:check']);
 
 /** 疑似运行时崩溃的退出码，命中且未超时时重试 */
 export const CRASH_EXIT_CODES = Object.freeze([132, 133, 134, 135, 136, 138, 139]);
@@ -132,9 +135,10 @@ export function resolveConcurrency(raw, taskCount, cores = availableParallelism?
 
 /** 解析命令行参数；未知选项与非法任务名立即报错 */
 export function parseArgs(argv) {
-	const options = { tasks: [], concurrency: null, verbose: false, dryRun: false, fast: false };
+	const options = { tasks: [], concurrency: null, verbose: false, dryRun: false, fast: false, push: false };
 	for (const arg of argv) {
 		if (arg === '--fast') options.fast = true;
+		else if (arg === '--push') options.push = true;
 		else if (arg === '--verbose' || arg === '--full') options.verbose = true;
 		else if (arg === '--dry-run') options.dryRun = true;
 		else if (arg.startsWith('--concurrency=')) options.concurrency = arg.slice('--concurrency='.length);
@@ -142,7 +146,12 @@ export function parseArgs(argv) {
 		else if (TASK_NAME_PATTERN.test(arg)) options.tasks.push(arg);
 		else throw new Error(`非法任务名：${arg}`);
 	}
-	if (!options.tasks.length) options.tasks = [...(options.fast ? FAST_TASKS : FULL_TASKS)];
+	// --push 优先级最高（显式门禁语义），其次 --fast，最后全量
+	if (!options.tasks.length) {
+		if (options.push) options.tasks = [...PUSH_TASKS];
+		else if (options.fast) options.tasks = [...FAST_TASKS];
+		else options.tasks = [...FULL_TASKS];
+	}
 	return options;
 }
 

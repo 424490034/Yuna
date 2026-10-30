@@ -90,3 +90,21 @@ openspec/
 ## 六、Git Commit 约束
 
 Commit 信息按 AGENTS.md 的「Commit 规范」执行，强制使用中文。
+
+## 七、推送约束（严禁 force-push）
+
+**禁令**：任何分支（含 `main` / `vite` / 迭代与功能分支）一律禁止 `--force` / `-f` / `--force-with-lease` 推送——**远端历史只进不改**。本仓对 force 家族**零例外**。
+
+**为什么 `--force-with-lease` 也禁用**：它仅校验「远端 = 本机 remote-tracking 缓存」，缓存一致时照样覆盖远端历史——只要推送方 fetch 过最新远端，lease 校验必然通过。2026-10-28 的两次事故中，推送方均持有最新缓存，lease 无法阻止任何覆盖。「lease 可保护远程」是误解，不作为豁免理由。
+
+**理由**：双平台（gitee + github）+ 多会话并行开发下，force-push 会用本机历史**覆盖他人已推送的提交**。2026-10-28 曾连续两次发生：并行会话 force-push 覆盖远端 `vite`，导致另一会话刚推送的提交从远端消失，需人工 `fetch + merge` 抢救重推。
+
+**正确做法（本地落后或分叉时）**：
+
+1. `git fetch all`（或 `git fetch <remote>`）
+2. `git merge all/<分支>`，解冲突并过门禁
+3. 重新 `git push`——此时为快进推送，正常放行
+
+**机械门禁**：`.husky/pre-push` 内置非快进检测——远端 ref 已存在且本地 sha 不包含远端 sha 时直接拒绝（新建/删除远端分支除外），任何人、任何会话一视同仁；绕过仅剩 `--no-verify`，按仓规同样禁用。
+
+**平台侧建议（人工可选）**：gitee / github 仓库设置中为 `main`、`vite` 开启分支保护（禁止 force-push 与直接推送），作为服务器端第二道闸。

@@ -1,0 +1,103 @@
+/**
+ * 「语音朗读」区块样式（styled-components）。
+ *
+ * 颜色一律取主题 CSS 变量（--void-*），随深浅色与自定义主题切换。
+ */
+
+import styled from 'styled-components';
+
+/** 区块容器 */
+export const Section = styled.section`
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 14px 16px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-lg, 12px);
+	background: var(--void-bg-1);
+`;
+
+/** 区块标题 */
+export const SectionTitle = styled.h2`
+	margin: 0;
+	color: var(--void-fg-0);
+	font-size: 13px;
+	font-weight: 600;
+`;
+
+/** 区块说明 */
+export const CardDesc = styled.p`
+	margin: 0;
+	color: var(--void-fg-2);
+	font-size: 12px;
+	line-height: 1.6;
+`;
+
+/** 字段行 */
+export const FieldRow = styled.div`
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+`;
+
+/** 字段标签 */
+export const FieldLabel = styled.label`
+	color: var(--void-fg-0);
+	font-size: 12px;
+	font-weight: 500;
+`;
+
+/** 音色文本输入框 */
+export const TextInput = styled.input`
+	width: 100%;
+	max-width: 360px;
+	padding: 6px 10px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: 8px;
+	background: var(--void-bg-0);
+	color: var(--void-fg-0);
+	font-size: 12px;
+
+	&:focus {
+		outline: none;
+		border-color: var(--void-accent, #4c8dff);
+	}
+`;
+
+/** 语速数字输入框 */
+export const NumberInput = styled(TextInput)`
+	max-width: 96px;
+	text-align: center;
+`;
+
+/** 横向操作行 */
+export const ActionsRow = styled.div`
+	display: flex;
+	align-items: center;
+	gap: 8px;
+`;
+
+/** 字段提示 */
+export const FieldHint = styled.p`
+	margin: 0;
+	color: var(--void-fg-3);
+	font-size: 11px;
+	line-height: 1.5;
+`;
+
+/** 恢复默认按钮 */
+export const ResetButton = styled.button`
+	appearance: none;
+	border: 1px solid var(--void-border-soft);
+	border-radius: 8px;
+	background: transparent;
+	color: var(--void-fg-0);
+	font-size: 12px;
+	padding: 5px 10px;
+	cursor: pointer;
+
+	&:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+`;

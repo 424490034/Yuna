@@ -1,0 +1,223 @@
+/**
+ * cleanseService — 清理修复循环触发入口与进度事件挂接（AG7b + AG6）
+ *
+ * 口径：
+ * - 入口：入参 {workspaceRoot, threadId, checkers?, maxRounds?}；校验工作区与线程后启动异步运行，
+ *   立即返回 runId；同线程同时只允许一个运行（防修复风暴）。
+ * - 发现：缺省跑 discoverCleanseCheckers 双通道探测；入参 checkers 指定时只保留命中子集。
+ * - 初始诊断：初始为零时对发现的首个检查器执行一次发现命令收集诊断（无检查器直接收敛）。
+ * - 进度：循环 onProgress 逐条经 pushEvent 推送（事件含轮次/批次/已修/残留）；完成后推
+ *   cleanse_report（reportCore.summarizeReport 产物）。全程快照可查（running/done/failed）。
+ */
+
+import { randomUUID } from 'node:crypto';
+import { discoverCleanseCheckers } from './checkersCore';
+import { runRepairLoop } from './loopCore';
+import { summarizeReport } from './reportCore';
+import { createCleanseRepairExecutor, createCommandVerifyRunner, runCheckerCommand } from './executorAdapter';
+import type { DiscoveredChecker } from './cleanseTypes';
+import type {
+  CleanseDiagnostic,
+  CleanseLoopSummary,
+  CleanseProgressEvent,
+  CleanseRepairExecutor,
+  CleanseVerifyRunner,
+} from './types';
+
+/** 运行状态 */
+export type CleanseRunStatus = 'running' | 'done' | 'failed';
+
+/** 运行快照（状态查询出参） */
+export interface CleanseRunSnapshot {
+  runId: string;
+  threadId: string;
+  workspaceRoot: string;
+  status: CleanseRunStatus;
+  /** 终态汇总（done 时） */
+  summary?: CleanseLoopSummary;
+  /** 失败原因（failed 时） */
+  error?: string;
+  startedAt: number;
+  finishedAt?: number;
+}
+
+/** 服务依赖（注入式：发现/执行器构造/事件推送；单测替换 fake） */
+export interface CleanseServiceDeps {
+  /** 线程是否存在 */
+  threadExists: (threadId: string) => boolean;
+  /** 结构化事件推送（cleanse_started/cleanse_progress/cleanse_report/cleanse_failed） */
+  pushEvent: (payload: Record<string, unknown>) => void;
+  /** 检查器发现（缺省用 checkersCore 真实探测） */
+  discoverCheckers?: (projectCwd: string) => Promise<DiscoveredChecker[]>;
+  /** 修复执行器构造（缺省用 executorAdapter 子代理接线） */
+  buildExecutor?: (context: { workspaceRoot: string; threadId: string; discovered: DiscoveredChecker[] }) => CleanseRepairExecutor;
+  /** 验证执行器构造（缺省用 executorAdapter 命令接线） */
+  buildVerifyRunner?: (context: { projectCwd: string; discovered: DiscoveredChecker[] }) => CleanseVerifyRunner;
+}
+
+/** 启动入参 */
+export interface CleanseStartParams {
+  /** 项目根目录（绝对路径） */
+  workspaceRoot: string;
+  /** 承载线程 id */
+  threadId: string;
+  /** 指定检查器 id 子集（缺省全部发现） */
+  checkers?: string[];
+  /** 轮次上限（缺省 loopCore 缺省 2） */
+  maxRounds?: number;
+  /** 初始诊断（缺省对首个发现检查器跑一次发现命令收集） */
+  initialDiagnostics?: CleanseDiagnostic[];
+}
+
+/** 运行表（进程内存态；runId → 快照） */
+const runs = new Map<string, CleanseRunSnapshot>();
+
+/** 线程级运行互斥表（threadId → runId） */
+const runningByThread = new Map<string, string>();
+
+/**
+ * 查询运行快照
+ *
+ * @param runId 运行 id
+ * @returns 快照；未知 id 返回 null
+ */
+export function getCleanseRunSnapshot(runId: string): CleanseRunSnapshot | null {
+  const snapshot = runs.get(runId);
+  return snapshot ? { ...snapshot } : null;
+}
+
+/** 落盘快照（写入后浅拷贝返回） */
+function putRun(snapshot: CleanseRunSnapshot): CleanseRunSnapshot {
+  runs.set(snapshot.runId, snapshot);
+  return { ...snapshot };
+}
+
+/**
+ * 从初始诊断中收集修复目标（供外部注入路径；真实入口缺省走检查器发现命令）
+ *
+ * @param discovered 已发现检查器
+ * @param projectCwd 项目根
+ * @returns 初始诊断列表（发现命令失败回空）
+ */
+async function collectInitialDiagnostics(discovered: readonly DiscoveredChecker[], projectCwd: string): Promise<CleanseDiagnostic[]> {
+  const entry = discovered[0];
+  if (!entry) {
+    return [];
+  }
+  try {
+    const result = await runCheckerCommand(entry.binary, entry.args, projectCwd, 600_000);
+    const { parseCleanseDiagnostics } = await import('./parsersCore');
+    return parseCleanseDiagnostics(entry.parser, {
+      checker: entry.label,
+      projectCwd,
+      checkerCwd: projectCwd,
+      stdout: result.stdout,
+      stderr: result.stderr,
+    });
+  } catch {
+    // 发现命令不可用视作零诊断：本次运行直接收敛
+    return [];
+  }
+}
+
+/**
+ * 启动一次清理修复运行（异步执行；立即返回 runId）
+ *
+ * @param deps 服务依赖
+ * @param params 启动入参
+ * @returns 运行 id 或失败原因（索引签名兼容 RPC 响应体）
+ */
+export async function startCleanseRun(
+  deps: CleanseServiceDeps,
+  params: CleanseStartParams,
+): Promise<{ ok: boolean; runId?: string; error?: string; [key: string]: unknown }> {
+  const workspaceRoot = params.workspaceRoot.trim();
+  if (!workspaceRoot) {
+    return { ok: false, error: 'invalid-cleanse-payload' };
+  }
+  if (!deps.threadExists(params.threadId)) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  if (runningByThread.has(params.threadId)) {
+    return { ok: false, error: 'cleanse-run-in-flight' };
+  }
+  const runId = `cleanse-${randomUUID().slice(0, 8)}`;
+  runningByThread.set(params.threadId, runId);
+  putRun({
+    runId,
+    threadId: params.threadId,
+    workspaceRoot,
+    status: 'running',
+    startedAt: Date.now(),
+  });
+  deps.pushEvent({ type: 'cleanse_started', threadId: params.threadId, runId, workspaceRoot });
+  // 异步执行；失败统一收敛为 failed 快照与事件，不外泄
+  void (async () => {
+    try {
+      const discoveredAll = deps.discoverCheckers
+        ? await deps.discoverCheckers(workspaceRoot)
+        : await discoverCleanseCheckers(workspaceRoot);
+      // 指定 checkers 子集过滤（按条目 id 前缀匹配）
+      const discovered = params.checkers?.length
+        ? discoveredAll.filter((item) => params.checkers?.some((name) => item.id.startsWith(name)))
+        : discoveredAll;
+      const initial =
+        params.initialDiagnostics ??
+        (await collectInitialDiagnostics(discovered, workspaceRoot));
+      const executor = deps.buildExecutor
+        ? deps.buildExecutor({ workspaceRoot, threadId: params.threadId, discovered })
+        : createCleanseRepairExecutor({ workspaceRoot, threadId: params.threadId, dispatchSubagent: dispatchSubagentViaTaskTool });
+      const verify = deps.buildVerifyRunner
+        ? deps.buildVerifyRunner({ projectCwd: workspaceRoot, discovered })
+        : createCommandVerifyRunner({ projectCwd: workspaceRoot, discovered, runCommand: runCheckerCommand });
+      const summary = await runRepairLoop({
+        initialDiagnostics: initial,
+        executor,
+        verify,
+        maxRounds: params.maxRounds,
+        onProgress: (event: CleanseProgressEvent) => {
+          deps.pushEvent({ type: 'cleanse_progress', threadId: params.threadId, runId, event });
+        },
+      });
+      const report = summarizeReport({ initialDiagnostics: initial, rounds: summary.rounds });
+      putRun({ runId, threadId: params.threadId, workspaceRoot, status: 'done', summary, startedAt: runs.get(runId)?.startedAt ?? Date.now(), finishedAt: Date.now() });
+      deps.pushEvent({ type: 'cleanse_report', threadId: params.threadId, runId, report });
+    } catch (error) {
+      putRun({
+        runId,
+        threadId: params.threadId,
+        workspaceRoot,
+        status: 'failed',
+        error: error instanceof Error ? error.message : String(error),
+        startedAt: runs.get(runId)?.startedAt ?? Date.now(),
+        finishedAt: Date.now(),
+      });
+      deps.pushEvent({
+        type: 'cleanse_failed',
+        threadId: params.threadId,
+        runId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      runningByThread.delete(params.threadId);
+    }
+  })();
+  return { ok: true, runId };
+}
+
+/**
+ * 真实子代理派发（对接 ideChatService TaskCreate 派发路径的动态桥；
+ * 动态 import 防止测试环境加载重依赖链）
+ *
+ * @param request 派发请求
+ * @returns 派发结论
+ */
+async function dispatchSubagentViaTaskTool(request: {
+  prompt: string;
+  workspaceRoot: string;
+  threadId: string;
+  batchIndex: number;
+}): Promise<{ ok: boolean; output?: string; taskId?: string; error?: string }> {
+  const { dispatchCleanseSubagent } = await import('./cleanseSubagentBridge');
+  return dispatchCleanseSubagent(request);
+}

@@ -17,6 +17,16 @@ import {
   type PromptCacheWarmingMode,
   type PromptCacheWarmingPhase,
 } from './cacheWarmerCore';
+// info 策略钩子总线：A1 预热决策派发与 warm_* 观测发射（off-热路径）
+import { dispatchDecision, emitObserve } from '../../core/strategy-events/strategyEventBus';
+import {
+  STRATEGY_DECISION_CACHE_WARMING,
+  STRATEGY_OBSERVE_WARM_ABORT,
+  STRATEGY_OBSERVE_WARM_HIT,
+  STRATEGY_OBSERVE_WARM_MISS,
+  STRATEGY_OBSERVE_WARM_SCHEDULE,
+  type CacheWarmingDecisionData,
+} from '../../core/strategy-events/eventTypes';
 
 /** 预热器宿主依赖（重放与用量探针由宿主注入，核心保持会话无关） */
 export interface PromptCacheWarmerDeps {
@@ -74,6 +84,13 @@ export class PromptCacheWarmer {
   /** 挂起定时器句柄 */
   private timerHandle: unknown = undefined;
 
+  /** 调度期 A1 预热决策缓存（start 派发后由总线回写；否决时不发起后续重放） */
+  private strategyDecision: CacheWarmingDecisionData = {
+    mode: 'idle',
+    shouldWarm: true,
+    reason: 'default',
+  };
+
   /** 终态标记：停止/取消后不再接受定时器触发 */
   private stopped = true;
 
@@ -121,6 +138,21 @@ export class PromptCacheWarmer {
     this.state = 'scheduled';
     this.startedAt = this.now();
     this.arm(delay);
+    // info 观测：预热调度发生（相位/前缀体积；成本未发生记 0）
+    emitObserve(
+      STRATEGY_OBSERVE_WARM_SCHEDULE,
+      { phase, promptTokens: this.deps.getPromptTokens(), costUsd: 0, reason: 'scheduled' },
+      {},
+    );
+    // info 策略钩子 A1（cache_warming_decision）：调度期派发预热决策（不阻塞排程，
+    // info start 保持同步语义）；订阅者可否决后续重放，超时/抛错由总线回退默认
+    void dispatchDecision(
+      STRATEGY_DECISION_CACHE_WARMING,
+      { mode: this.mode, shouldWarm: true, reason: 'scheduled' },
+      {},
+    ).then((decision) => {
+      this.strategyDecision = decision;
+    });
   }
 
   /**
@@ -203,6 +235,11 @@ export class PromptCacheWarmer {
       this.stop('cache warming disabled');
       return;
     }
+    // info 策略钩子 A1：调度期决策为否决时不发起本轮重放（合规/成本闸收口）
+    if (!this.strategyDecision.shouldWarm) {
+      this.stop('stopped by strategy');
+      return;
+    }
     this.state = 'refreshing';
     let result: CacheWarmReplayResult | null = null;
     try {
@@ -221,15 +258,40 @@ export class PromptCacheWarmer {
     // info 未命中判定：无读取（条目已失效）或带写入（重放重写前缀，键已漂移）——
     // info 继续预热只会每次全价重写，立即停止
     if (result.cachedTokens <= 0 || result.cachedWriteTokens > 0) {
+      // info 观测：预热未命中（条目失效或键漂移）
+      emitObserve(
+        STRATEGY_OBSERVE_WARM_MISS,
+        {
+          phase: this.phase,
+          promptTokens: this.deps.getPromptTokens(),
+          costUsd: 0,
+          reason: 'refresh missed the cache',
+        },
+        {},
+      );
       this.stop('refresh missed the cache');
       return;
     }
+    // info 观测：预热命中（条目续期成功）
+    emitObserve(
+      STRATEGY_OBSERVE_WARM_HIT,
+      { phase: this.phase, promptTokens: this.deps.getPromptTokens(), costUsd: 0, reason: 'refresh hit' },
+      {},
+    );
     this.state = 'scheduled';
     this.arm(getCacheWarmingDelayMs(this.ttlMs) as number);
   }
 
   /** 进入终态（清定时器、记录原因） */
   private stop(reason: string): void {
+    // info 观测：预热中止（cancel 例行轮换与调度闸未排程不打点；在途预热中止照常打点）
+    if (reason !== 'cancelled' && this.state !== 'inactive') {
+      emitObserve(
+        STRATEGY_OBSERVE_WARM_ABORT,
+        { phase: this.phase, promptTokens: this.deps.getPromptTokens(), costUsd: 0, reason },
+        {},
+      );
+    }
     this.clearTimer();
     this.stopped = true;
     this.state = 'inactive';

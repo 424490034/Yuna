@@ -2,17 +2,12 @@
  * 生态设置页样式（styled-components）。
  *
  * 颜色/圆角一律取 Yuna 主题 CSS 变量（--void-*），随深浅色与自定义主题切换。
+ * Panel/TabBar/TabButton 为设置页共享 Tab 样式的生态页别名（行为与原实现一致）。
  */
 
 import styled from 'styled-components';
 
-/** 面板容器 */
-export const Panel = styled.div`
-	display: flex;
-	flex-direction: column;
-	gap: 14px;
-	padding: 4px 2px 24px;
-`;
+export { SettingsTabPanel as Panel, SettingsTabBar as TabBar, SettingsTabButton as TabButton } from '../settingsTabBar.styles';
 
 /** 顶部说明 */
 export const Lead = styled.p`
@@ -220,27 +215,3 @@ export const SwitchHint = styled.span`
 	line-height: 1.5;
 `;
 
-/** Tab 栏 */
-export const TabBar = styled.div`
-	display: flex;
-	flex-wrap: wrap;
-	gap: 6px;
-	padding-bottom: 4px;
-	border-bottom: 1px solid var(--void-border-soft);
-`;
-
-/** Tab 按钮 */
-export const TabButton = styled.button<{ $active?: boolean }>`
-	appearance: none;
-	border: 1px solid ${(props) => (props.$active ? 'var(--void-border-soft)' : 'transparent')};
-	border-radius: 8px;
-	background: ${(props) => (props.$active ? 'var(--void-bg-1)' : 'transparent')};
-	color: ${(props) => (props.$active ? 'var(--void-fg-0)' : 'var(--void-fg-2)')};
-	font-size: 12px;
-	padding: 6px 12px;
-	cursor: pointer;
-
-	&:hover {
-		color: var(--void-fg-0);
-	}
-`;

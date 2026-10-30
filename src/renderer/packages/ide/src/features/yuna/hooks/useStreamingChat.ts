@@ -59,6 +59,7 @@ import {
   restoreAcpStreamSnapshot,
   setAcpTurnActive,
 } from '../utils/acpStreamStore';
+import { clearLoopRunState, setLoopRunState } from './loopRunStore';
 // info ACP prompt 直连 nodeServer（绑定线程发送分流；不走 shell.invoke ide-chat RPC）
 import { axiosInstance } from '../../../config/setupAxios';
 import { NodeIPCServerUrl } from '../../../consts/request';
@@ -119,6 +120,8 @@ type StreamingSendRuntime = {
 	setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
 	/** 绑定当前消息列表所属线程（乐观追加/错误行落位后补齐，防 currentId 与 messagesThreadId 长期不一致） */
 	setMessagesThreadId: (threadId: string) => void;
+	/** 消息列表归属线程读取 ref（编辑重发按显示列表所属线程定位，防 currentId 错位打到不存在的会话） */
+	messagesThreadIdRef?: MutableRefObject<string | null>;
 	setStreamingThinking: Dispatch<SetStateAction<string>>;
 	clearStreamingToolPreviewNow: () => void;
 	resetLiveAgentBlocks: () => void;
@@ -258,6 +261,14 @@ type StreamingSubscriptionRuntime = {
 	workspaceRoot: string | null;
 	/** 编码 CLI ACP 绑定表（T21 事件 gen 门控初始值；与发送分流共用同一 ref） */
 	codeCliAcpBindingsRef?: MutableRefObject<Record<string, CodeCliAcpBinding>>;
+	/**
+	 * 外部焦点登记同步（threads_focus_changed 定向推送消费）：
+	 * 同步改写 currentIdRef 让后续门事件立即命中，并更新 currentId 状态
+	 * 触发 loadMessages → 待决交互恢复（覆盖事件先于焦点同步到达的丢弃场景）
+	 */
+	applyExternalFocus: (threadId: string | null) => void;
+	/** 待决交互兜底拉取（挂载时以当前线程调用一次；宿主幂等可重复执行） */
+	recoverPendingInteractions: (threadId: string | null) => void;
 };
 
 function humanizeBuiltinExpertId(expertId: string): string {
@@ -702,10 +713,12 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 
 		if (rt.resendFromUserIndex !== null) {
 			const resendIdx = rt.resendFromUserIndex;
+			// info 编辑重发按「消息列表归属线程」定位（currentId 与 messagesThreadId 可能错位，如停止新会话后立即切历史编辑）
+			const editThreadId = rt.messagesThreadIdRef?.current ?? targetThreadId;
 			rt.setResendFromUserIndex(null);
 			try {
 				const result = (await rt.shell.invoke('chat:editResend', {
-					threadId: targetThreadId,
+					threadId: editThreadId,
 					visibleIndex: resendIdx,
 					text,
 					parts: partsPayload,
@@ -725,7 +738,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 					if (result?.error !== 'aborted') {
 						rt.flashComposerAttachErr(chatSendErrorMessage(result, rt.t));
 					}
-					void rt.loadMessages(targetThreadId);
+					void rt.loadMessages(editThreadId);
 				} else {
 					void rt.refreshThreads();
 				}
@@ -739,7 +752,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				if (!/abort/i.test(msg)) {
 					rt.flashComposerAttachErr(msg);
 				}
-				void rt.loadMessages(targetThreadId);
+				void rt.loadMessages(editThreadId);
 			}
 			return;
 		}
@@ -999,6 +1012,12 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				refreshThreadsThrottled();
 				return;
 			}
+			if (payload.type === 'threads_focus_changed') {
+				// info 本窗口焦点登记变更（外部直连 select 的定向推送）：同步改写焦点并触发
+				// 待决交互恢复；同值时宿主侧 React bail out 无副作用，与 UI 选择路径幂等收敛
+				rt.applyExternalFocus(payload.threadId);
+				return;
+			}
 			if (payload.type === 'context_overflow_recovered') {
 				// info 溢出自动恢复：强制压缩已落库 → 刷新侧栏 + 当前线程重载消息（历史被压缩重写）；
 				// info 恢复中的轮次会继续推后续流式事件（重跑同参轮次），无需额外路由处理
@@ -1117,6 +1136,20 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 							? `已暂停${payload.activeHolds ? `（驻留 ${payload.activeHolds} 个任务）` : ''}`
 							: '已恢复';
 				rt.showTransientToast(payload.ok !== false, text);
+				return;
+			}
+			if (payload.type === 'loop_state') {
+				// info 循环运行态推送（AK5）：写入外部 store 驱动 composer 状态行；
+				// info status 缺省（停轮/结束）即清除，状态行零痕迹
+				if (payload.status === undefined) {
+					clearLoopRunState(payload.threadId);
+				} else {
+					setLoopRunState(payload.threadId, {
+						status: payload.status,
+						round: payload.round ?? 0,
+						maxRounds: payload.maxRounds ?? 0,
+					});
+				}
 				return;
 			}
 			if (payload.type === 'agent_ui_hint') {
@@ -1768,4 +1801,11 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 			}
 		};
 	}, [runtime.shell]);
+
+	// info 挂载兜底：订阅建立即以当前线程拉取一次待决交互（审批/提问等门卡补渲染，
+	// 幂等去重由宿主 hydrate 保证），覆盖「门事件已丢、焦点后才就绪」的恢复窗口
+	useEffect(() => {
+		const rt = runtimeRef.current;
+		rt.recoverPendingInteractions(rt.currentIdRef.current);
+	}, []);
 }

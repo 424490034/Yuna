@@ -268,6 +268,11 @@ type ChatStreamPayloadCore =
 	  }
 	| {
 			threadId: string;
+			type: 'threads_focus_changed';
+			/** 本窗口焦点登记变更后的线程（自动化/调试直连 select 后定向推送；渲染层据此同步 currentId） */
+	  }
+	| {
+			threadId: string;
 			type: 'async_job_update';
 			/** 事件类别：async_result=结果投递派发 / steer=续跑轮派发 / job_settled=任务结算通知 */
 			kind: 'async_result' | 'steer' | 'job_settled';
@@ -449,6 +454,16 @@ type ChatStreamPayloadCore =
 			to: string;
 			/** 消息正文 */
 			body: string;
+	  }
+	| {
+			threadId: string;
+			type: 'loop_state';
+			/** 运行态（armed=待首个循环体 / running=循环体执行中）；缺省=循环已停止/结束（渲染层清除状态行） */
+			status?: 'armed' | 'running';
+			/** 已完成循环轮数（status 缺省时可省） */
+			round?: number;
+			/** 轮数上限（status 缺省时可省） */
+			maxRounds?: number;
 	  };
 
 export type ChatStreamPayload = ChatStreamPayloadCore & ChatStreamNonce;

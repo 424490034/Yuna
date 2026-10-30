@@ -87,6 +87,31 @@ describe('parseSseStream（注释帧心跳标记）', () => {
     expect(parts.some((part) => part.type === 'error')).toBe(false);
     expect(parts.some((part) => part.type === 'finish')).toBe(true);
   });
+
+  it('data 帧 {"type":"ping"} → 产出保活 raw part（心跳盲区补识别）', async () => {
+    const parts = await collect(
+      'data: {"choices":[{"delta":{"content":"a"}}]}\n\n' +
+        'data: {"type":"ping"}\n\n' +
+        'data: {"choices":[{"delta":{"content":"b"},"finish_reason":"stop"}]}\n\n',
+    );
+    const keepaliveParts = parts.filter(
+      (part) =>
+        part.type === 'raw' &&
+        ((part as { rawValue?: Record<string, unknown> }).rawValue?.sseKeepalive === true),
+    );
+    expect(keepaliveParts).toHaveLength(1);
+    const deltas = parts
+      .filter((part) => part.type === 'text-delta')
+      .map((part) => (part as { delta: string }).delta);
+    expect(deltas).toEqual(['a', 'b']);
+    expect(parts.some((part) => part.type === 'error')).toBe(false);
+  });
+
+  it('普通无 choices 无保活语义的 data 帧仍静默丢弃（语义不变）', async () => {
+    const parts = await collect('data: {"id":"c1","object":"chat.completion.chunk"}\n\n');
+    expect(parts.filter((part) => part.type === 'raw')).toHaveLength(0);
+    expect(parts.some((part) => part.type === 'error')).toBe(false);
+  });
 });
 
 describe('parseSseStream（既有消费回归）', () => {

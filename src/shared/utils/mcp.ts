@@ -22,6 +22,7 @@ export const BUILTIN_MCP_SERVER_NAMES = {
   builtinTools: 'builtin.builtin-tools',
   autonomyTools: 'builtin.autonomy-tools',
   cliTools: 'builtin.cli-tools',
+  github: 'builtin.github',
 } as const;
 
 // info 内置 MCP Server 名称类型

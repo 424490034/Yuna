@@ -46,6 +46,21 @@ describe('轮内回退登记与收口', () => {
     expect(await settleInTurnRewind('thread-a')).toBeNull();
   });
 
+  it('同线程重复登记时收口消费最后一次（last-wins）', async () => {
+    const seen: InTurnRewindRequest[] = [];
+    registerInTurnRewindExecutor(async (request) => {
+      seen.push(request);
+      return { ok: true };
+    });
+    // info 同线程两次登记：仅保留最后一次登记目标
+    pendInTurnRewind('thread-a', 'msg-old', 'win-old');
+    pendInTurnRewind('thread-a', 'msg-new', 'win-new');
+    expect(await settleInTurnRewind('thread-a')).toMatchObject({ ok: true });
+    expect(seen).toEqual([{ threadId: 'thread-a', targetMessageId: 'msg-new', yunaWinId: 'win-new' }]);
+    // info 消费后登记表清空：旧登记不复活
+    expect(await settleInTurnRewind('thread-a')).toBeNull();
+  });
+
   it('执行器未注册时收口消费登记并返回不可用', async () => {
     pendInTurnRewind('thread-b', 'msg-2', 'win-2');
     expect(await settleInTurnRewind('thread-b')).toMatchObject({ ok: false, error: 'rewind-unavailable' });

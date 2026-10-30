@@ -115,3 +115,29 @@ describe('assembleAdaptivePromptSections 与 base 去重协同', () => {
     expect(sections[1]).toContain('# Engineering');
   });
 });
+
+describe('assembleAdaptivePromptSections 稳定知识冻结块追加', () => {
+  it('缺省不追加，段落序列与既有行为一致', () => {
+    const sections = assembleAdaptivePromptSections(descriptorWith(FULL_TOOLS), 'BASE', IDE_CORE);
+    expect(sections.length).toBe(2);
+    expect(sections[0]).toBe('BASE');
+  });
+
+  it('提供冻结块时作为末段追加且前段不变', () => {
+    const without = assembleAdaptivePromptSections(descriptorWith(FULL_TOOLS), 'BASE', IDE_CORE);
+    const withBlock = assembleAdaptivePromptSections(descriptorWith(FULL_TOOLS), 'BASE', IDE_CORE, {
+      stableKnowledgeBlock: '<stable_knowledge>\n# 项目概览\n概览正文\n</stable_knowledge>',
+    });
+    expect(withBlock.length).toBe(without.length + 1);
+    expect(withBlock[0]).toBe(without[0]);
+    expect(withBlock[1]).toBe(without[1]);
+    expect(withBlock[2]).toContain('<stable_knowledge>');
+  });
+
+  it('空白冻结块不追加', () => {
+    const sections = assembleAdaptivePromptSections(descriptorWith(FULL_TOOLS), 'BASE', IDE_CORE, {
+      stableKnowledgeBlock: '   ',
+    });
+    expect(sections.length).toBe(2);
+  });
+});

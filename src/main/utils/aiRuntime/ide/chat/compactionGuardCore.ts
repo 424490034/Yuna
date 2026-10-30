@@ -1,14 +1,15 @@
 /**
  * compactionGuardCore — 压缩守卫与恢复预算纯核心。
  *
- * 提供三类判定，均由上层在压缩/恢复决策点调用：
+ * 提供四类判定，均由上层在压缩/恢复决策点调用：
  * 1. 载荷拒绝（HTTP 413 等）与 token 溢出的区分：已知窗口存在 ≥10% 本地余量、
  *    且 provider 输入用量未超窗口时判为载荷拒绝，阻断自动续跑而非继续压缩。
  * 2. 不完整输出恢复的连续次数预算：连续无产出恢复上限 3 次，出现可执行产出或新用户输入即清零。
  * 3. 无用工具结果的置空预算：仅在候选之后的后缀足够小、且落在 prompt 缓存回看窗口内时才置空。
+ * 4. 小窗压缩冷却护栏：小窗模型压缩刚完成后的冷却期内不再触发，避免低阈值连环压缩。
  *
  * 「重写后须真省空间（残余 ≤ 阈值 80%）否则阻断续跑」由 chatContextCore 的压缩进度守卫承担，
- * 本模块只补齐载荷拒绝区分、不完整输出次数预算、无用结果置空预算三项。
+ * 本模块补齐载荷拒绝区分、不完整输出次数预算、无用结果置空预算与小窗压缩冷却护栏。
  */
 
 import { isUsageBackedOverflow } from './systemPromptGovernanceCore';
@@ -213,4 +214,38 @@ export function shouldElideUselessResult(input: UselessElisionInput): boolean {
   }
   const margin = input.lookbackMargin ?? PROMPT_CACHE_LOOKBACK_MARGIN;
   return input.suffixPositions <= input.lookback - margin;
+}
+
+/** 小窗压缩护栏窗口上限（token）：不高于该窗口的模型启用冷却护栏（与窗口档位表小窗界一致） */
+export const SMALL_COMPACT_WINDOW_MAX_TOKENS = 128_000;
+
+/** 小窗压缩冷却时长（毫秒）：压缩完成后该时长内抑制再次触发 */
+export const SMALL_WINDOW_COMPACTION_COOLDOWN_MS = 60_000;
+
+/** 小窗压缩冷却护栏入参 */
+export interface SmallWindowCooldownInput {
+  /** 模型上下文窗口（token；非正数视为未知，不启用护栏） */
+  windowTokens: number;
+  /** 最近一次压缩完成时刻（毫秒；非正数视为无记录，不启用护栏） */
+  lastCompactAt: number;
+  /** 当前时刻（毫秒） */
+  now: number;
+  /** 冷却时长（毫秒；缺省 SMALL_WINDOW_COMPACTION_COOLDOWN_MS） */
+  cooldownMs?: number;
+}
+
+/**
+ * 小窗重复压缩护栏（纯函数）：小窗模型阈值低，压缩刚完成后残余用量极易在
+ * 下一评估再次越线形成连环压缩；冷却期内判为抑制，冷却期过后恢复触发。
+ * 窗口未知/超出小窗界/无压缩记录时不干预。
+ */
+export function shouldSuppressSmallWindowCompaction(input: SmallWindowCooldownInput): boolean {
+  if (!(input.windowTokens > 0) || input.windowTokens > SMALL_COMPACT_WINDOW_MAX_TOKENS) {
+    return false;
+  }
+  if (!(input.lastCompactAt > 0)) {
+    return false;
+  }
+  const cooldownMs = input.cooldownMs ?? SMALL_WINDOW_COMPACTION_COOLDOWN_MS;
+  return input.now - input.lastCompactAt < cooldownMs;
 }

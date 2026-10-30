@@ -6,6 +6,7 @@ import { AiRuntimeError } from './types';
 import {
   StreamStallError,
   iterateWithIdleTimeout,
+  resolveFirstEventTimeoutMs,
 } from './streamIdleIteratorCore';
 import { iterateWithTerminalGrace } from './streamTerminalGraceCore';
 import {
@@ -21,9 +22,6 @@ import { buildThinkingLoopError } from './thinkingLoopCore';
 
 // info 默认空闲超时 120 秒 — 防止 Provider 连接僵死导致流永远挂起
 const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
-
-// info 默认首事件超时 60 秒 — 首个真实增量到达前即可中止卡死请求（任何可见内容流出前失败代价最小）
-const DEFAULT_FIRST_EVENT_TIMEOUT_MS = 60_000;
 
 // info 默认终态宽限 1.5 秒 — 已见终态 part 后源仍静默即干净收尾，而非报静默超时
 const DEFAULT_TERMINAL_GRACE_MS = 1_500;
@@ -43,7 +41,7 @@ export interface ChatStreamAdapterOptions {
   signal?: AbortSignal;
   // info 空闲超时（ms），0 表示禁用，默认 120s
   idleTimeoutMs?: number;
-  // info 首事件超时（ms），0 表示禁用，缺省取「空闲超时与 60s 的较小值」
+  // info 首事件超时（ms），0 表示禁用，缺省取「300s 下限与空闲超时的较大值」
   firstItemTimeoutMs?: number;
   // info 终态宽限（ms），0 表示禁用，默认 1.5s
   terminalGraceMs?: number;
@@ -154,20 +152,6 @@ function isProgressPart(part: unknown): boolean {
   return typeof type === 'string' && !SYNTHETIC_PART_TYPES.has(type);
 }
 
-// info 解析首事件超时：显式值优先；缺省取空闲超时与 60s 的较小值（空闲超时关闭时同步关闭）
-function resolveFirstItemTimeoutMs(
-  explicit: number | undefined,
-  idleTimeoutMs: number,
-): number {
-  if (explicit !== undefined) {
-    return explicit;
-  }
-  if (idleTimeoutMs <= 0) {
-    return 0;
-  }
-  return Math.min(idleTimeoutMs, DEFAULT_FIRST_EVENT_TIMEOUT_MS);
-}
-
 // info 判定错误是否属于流停滞（超时）— 兼容核心模块错误类型与既有文案判定
 function isStreamStall(err: unknown): boolean {
   if (err instanceof StreamStallError) {
@@ -215,8 +199,8 @@ export async function* adaptChatStream(
 ): AsyncIterable<EdgeChatSseEvent> {
   // info 空闲超时保护：防止 Provider 连接僵死导致流永远挂起
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
-  // info 首事件超时保护：任何可见内容流出前中止卡死请求
-  const firstItemTimeoutMs = resolveFirstItemTimeoutMs(
+  // info 首事件超时保护：任何可见内容流出前中止卡死请求（缺省 300s 下限与空闲预算取大）
+  const firstItemTimeoutMs = resolveFirstEventTimeoutMs(
     options.firstItemTimeoutMs,
     idleTimeoutMs,
   );

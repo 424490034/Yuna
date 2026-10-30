@@ -155,12 +155,25 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 	const pull = useCallback(() => run(() => shell!.invoke('git:pull', rk) as Promise<GitRunResult>), [run, shell, rk]);
 	const fetch = useCallback(() => run(() => shell!.invoke('git:fetch', rk) as Promise<GitRunResult>), [run, shell, rk]);
 	// 危险操作：先挂起待确认（撤销提交回暂存区，不可自动撤销）
+	// info 确认执行成功后经 onUndone 回传被撤销提交信息（空串表示后端未带回，前端跳过回填）
 	const undoCommit = useCallback(
-		() =>
+		(onUndone?: (commitMessage: string) => void) =>
 			setPendingDanger({
 				title: t('scm.undoCommitConfirmTitle'),
 				body: t('scm.undoCommitConfirmBody'),
-				run: () => run(() => shell!.invoke('git:undoCommit', rk) as Promise<GitRunResult>),
+				run: async () => {
+					let undone = '';
+					const ok = await run(async () => {
+						const r = (await shell!.invoke('git:undoCommit', rk)) as GitRunResult & { commitMessage?: string };
+						if (r?.ok && typeof r.commitMessage === 'string') {
+							undone = r.commitMessage;
+						}
+						return r;
+					});
+					if (ok && undone.trim()) {
+						onUndone?.(undone);
+					}
+				},
 			}),
 		[t, run, shell, rk]
 	);

@@ -53,6 +53,7 @@ jest.mock('../../shell/appShellContexts', () => ({
 	}),
 	useAppShellGitMeta: () => ({ gitStatusOk: false }),
 	useAppShellGitFiles: () => ({ gitChangedPaths: [], diffPreviews: {} }),
+	useAppShellSettings: () => ({ agentCustomization: {} }),
 }));
 jest.mock('../../../utils/streamingStore', () => ({
 	useStreaming: () => '',

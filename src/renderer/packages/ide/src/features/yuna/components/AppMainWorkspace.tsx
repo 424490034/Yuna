@@ -27,6 +27,8 @@ import type { CodeCli } from '../../../../../../../shared/types/codeCli';
 import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type CfgApprovalDecision } from './panel/CfgApprovalCard';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
+import { ComposerLoopStatusBar } from './panel/ComposerLoopStatusBar';
+import { useLoopRunStatus } from '../hooks/loopRunStore';
 import { AgentSessionPanel } from './panel/AgentSessionPanel';
 import { TeamRoleWorkflowPanel } from './panel/TeamRoleWorkflowPanel';
 import { ASIDE_EXPAND_EVENT } from './panel/AsyncJobAsideCard';
@@ -98,8 +100,8 @@ import {
   type TurnTokenUsage,
 } from '../types/ipcTypes';
 import {
-  ALL_SETTINGS_NAV_IDS,
-  type SettingsNavId,
+  type SettingsNavRequest,
+  isKnownSettingsNavRequest,
   type SettingsPageProps,
 } from '../types/settingsNav';
 import { agentChangeKeyFromDiff } from '../utils/agentChatSegments';
@@ -277,7 +279,7 @@ import { useAcpCliMenu } from '../hooks/useAcpCliMenu';
 import { restoreAcpStreamSnapshot, setAcpVisibleThreadId, setAcpThreadBinding, removeAcpThreadBinding, markAcpSessionState, useAcpVisibleBound } from '../utils/acpStreamStore';
 import { useComposerInputHistory } from '../hooks/useComposerInputHistory';
 import { useSettingsPersistence } from '../hooks/useSettingsPersistence';
-import { useWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../hooks/useWorkspaceExplorerActions';
+import { useWorkspaceExplorerActions, buildWorkspaceExplorerActions, type WorkspaceExplorerActionDeps } from '../hooks/useWorkspaceExplorerActions';
 import { useWorkspaceFileWatcher } from '../hooks/useWorkspaceFileWatcher';
 import type { ExplorerClipboardState, ExplorerFindScope } from '../explorer/types';
 import { resolveExplorerRevealTarget } from '../explorer/explorerRevealTarget';
@@ -1248,12 +1250,6 @@ function AppMainWorkspaceInner() {
     ],
   );
 
-  /** 清空 Plan 澄清问题及其请求 id */
-  const clearPlanQuestion = useCallback(() => {
-    setPlanQuestion(null);
-    setPlanQuestionRequestId(null);
-  }, [setPlanQuestion, setPlanQuestionRequestId]);
-
   /** 设置某线程的用户输入请求 */
   const setRootUserInputRequest = useCallback(
     (threadId: string, request: AgentUserInputRequest | null) => {
@@ -1290,6 +1286,200 @@ function AppMainWorkspaceInner() {
     [setRootUserInputRequest],
   );
 
+  /** 挂起交互门快照（与主进程 agentInteractionCore.PendingInteractionSnapshot 形状一致） */
+  type PendingInteractionSnapshot =
+    | {
+        kind: 'tool_approval';
+        id: string;
+        threadId: string;
+        createdAt: number;
+        request: {
+          approvalId: string;
+          toolName: string;
+          command?: string;
+          path?: string;
+        };
+        agentId?: string;
+        interrupted?: boolean;
+        interruptedReason?: string;
+      }
+    | {
+        kind: 'user_input';
+        id: string;
+        threadId: string;
+        createdAt: number;
+        request: import('../types/agentSessionTypes').AgentUserInputRequest;
+        interrupted?: boolean;
+        interruptedReason?: string;
+      }
+    | {
+        kind: 'plan_question';
+        id: string;
+        threadId: string;
+        createdAt: number;
+        request: { requestId: string; question: PlanQuestion };
+        interrupted?: boolean;
+        interruptedReason?: string;
+      }
+    | {
+        kind: 'mistake_limit';
+        id: string;
+        threadId: string;
+        createdAt: number;
+        request: {
+          recoveryId: string;
+          consecutiveFailures: number;
+          threshold: number;
+        };
+        interrupted?: boolean;
+        interruptedReason?: string;
+      }
+    | {
+        kind: 'first_chunk_gate';
+        id: string;
+        threadId: string;
+        createdAt: number;
+        request: {
+          gateId: string;
+          warnMs: number;
+          terminateMs: number;
+        };
+        interrupted?: boolean;
+        interruptedReason?: string;
+      };
+
+  /**
+   * 拉取并恢复当前线程的挂起交互门（跨线程切换/窗口刷新后审批卡重绘的数据源）。
+   * 空档位时清上一线程残留卡；await 期间线程已切换时丢弃结果（与 loadMessages stale 语义一致）。
+   */
+  const hydratePendingInteractions = useCallback(
+    async (threadId: string) => {
+      if (!shell || !threadId) {
+        return;
+      }
+      /** 门恢复态标注（interrupted/降级原因；仅快照恢复态条目携带，活 waiter 不带） */
+      const interruptedFields = (item: PendingInteractionSnapshot) => ({
+        ...(item.interrupted ? { interrupted: true } : {}),
+        ...(item.interruptedReason
+          ? { interruptedReason: item.interruptedReason }
+          : {}),
+      });
+      let r: { ok?: boolean; items?: PendingInteractionSnapshot[] } | null =
+        null;
+      try {
+        r = (await shell.invoke('chat:pendingInteractions', threadId)) as {
+          ok?: boolean;
+          items?: PendingInteractionSnapshot[];
+        } | null;
+      } catch {
+        return;
+      }
+      if (!r?.ok || !Array.isArray(r.items)) {
+        return;
+      }
+      if (currentIdRef.current !== threadId) {
+        return;
+      }
+      const kinds = new Set<string>();
+      for (const item of r.items) {
+        kinds.add(item.kind);
+        if (item.kind === 'tool_approval') {
+          setToolApprovalRequest({
+            approvalId: item.request.approvalId,
+            toolName: item.request.toolName,
+            ...(item.request.command ? { command: item.request.command } : {}),
+            ...(item.request.path ? { path: item.request.path } : {}),
+            ...(item.agentId ? { agentId: item.agentId } : {}),
+            ...interruptedFields(item),
+          });
+        } else if (item.kind === 'plan_question') {
+          setPlanQuestion({
+            ...item.request.question,
+            ...interruptedFields(item),
+          });
+          setPlanQuestionRequestId(item.request.requestId);
+        } else if (item.kind === 'user_input') {
+          setRootUserInputRequest(threadId, {
+            ...item.request,
+            ...interruptedFields(item),
+          });
+        } else if (item.kind === 'mistake_limit') {
+          setMistakeLimitRequest({
+            ...item.request,
+            ...interruptedFields(item),
+          });
+        } else if (item.kind === 'first_chunk_gate') {
+          setFirstChunkGateRequest({
+            ...item.request,
+            ...interruptedFields(item),
+          });
+        }
+      }
+      // info 竞态保护：查询响应返回时若本线程仍有活流（in-flight 路由表含本线程），跳过「清空缺失门」。
+      // info 活流事件（审批/提问/错误上限）可能在查询发出后到达并置门，无条件清除会抹掉新置的门；
+      // info 非活流场景（线程切换/窗口刷新/空闲线程）保留原「清上一线程残留卡」语义。
+      if (!ipcInFlightChatThreadIdRef.current.has(threadId)) {
+        if (!kinds.has('tool_approval')) {
+          setToolApprovalRequest(null);
+        }
+        if (!kinds.has('plan_question')) {
+          setPlanQuestion(null);
+          setPlanQuestionRequestId(null);
+        }
+        if (!kinds.has('user_input')) {
+          setRootUserInputRequest(threadId, null);
+        }
+        if (!kinds.has('mistake_limit')) {
+          setMistakeLimitRequest(null);
+        }
+        if (!kinds.has('first_chunk_gate')) {
+          setFirstChunkGateRequest(null);
+        }
+      }
+    },
+    [
+      shell,
+      currentIdRef,
+      ipcInFlightChatThreadIdRef,
+      setToolApprovalRequest,
+      setPlanQuestion,
+      setPlanQuestionRequestId,
+      setRootUserInputRequest,
+      setMistakeLimitRequest,
+      setFirstChunkGateRequest,
+    ],
+  );
+
+  /**
+   * 外部焦点登记同步（threads_focus_changed 定向推送消费）：同步改写 currentIdRef
+   * 让后续门事件立即命中门控，并更新 currentId 状态触发 loadMessages → 待决交互恢复；
+   * 空值直接忽略（焦点清空登记不迁移本地展示），同值 setState 由 React bail out 幂等收敛
+   */
+  const applyExternalFocus = useCallback(
+    (threadId: string | null) => {
+      if (!threadId) {
+        return;
+      }
+      currentIdRef.current = threadId;
+      setCurrentId(threadId);
+    },
+    [setCurrentId, currentIdRef],
+  );
+
+  /** 待决交互兜底拉取（订阅层挂载时调用一次；hydrate 幂等可重复执行） */
+  const recoverPendingInteractions = useCallback(
+    (threadId: string | null) => {
+      void hydratePendingInteractions(threadId ?? '');
+    },
+    [hydratePendingInteractions],
+  );
+
+  /** 清空 Plan 澄清问题及其请求 id */
+  const clearPlanQuestion = useCallback(() => {
+    setPlanQuestion(null);
+    setPlanQuestionRequestId(null);
+  }, [setPlanQuestion, setPlanQuestionRequestId]);
+
   const { sendMessage, abortActiveStream } = useStreamingChatControls({
     shell,
     currentId,
@@ -1313,6 +1503,8 @@ function AppMainWorkspaceInner() {
     setComposerSegments,
     setMessages,
     setMessagesThreadId,
+    // info 消息列表归属线程读取 ref（编辑重发按显示列表线程定位，防 currentId 错位）
+    messagesThreadIdRef,
     setStreamingThinking,
     clearStreamingToolPreviewNow,
     resetLiveAgentBlocks,
@@ -1391,6 +1583,9 @@ function AppMainWorkspaceInner() {
     syncTeamSessionIfDrifted,
     markThreadUnread: markAgentThreadUnread,
     workspaceRoot: workspace,
+    // info 外部焦点登记同步（threads_focus_changed 消费）与挂载待决交互兜底拉取
+    applyExternalFocus,
+    recoverPendingInteractions,
     // info 编码 CLI ACP 事件接入（T21：gen 门控初始值；折叠写入 acpStreamStore，T22 订阅组件消费）
     codeCliAcpBindingsRef,
   });
@@ -1681,9 +1876,9 @@ function AppMainWorkspaceInner() {
   const [modelPickerAnchorSlot, setModelPickerAnchorSlot] =
     useState<ComposerAnchorSlot>('bottom');
 
-  /** 回应工具审批请求（同意/拒绝） */
+  /** 回应工具审批请求（同意/拒绝；scope 存在时主进程记录会话内同类操作免审批） */
   const respondToolApproval = useCallback(
-    async (approved: boolean) => {
+    async (approved: boolean, scope?: 'session') => {
       if (!shell) {
         return;
       }
@@ -1695,6 +1890,7 @@ function AppMainWorkspaceInner() {
         const resp = (await shell.invoke('agent:toolApprovalRespond', {
           approvalId: req.approvalId,
           approved,
+          ...(scope ? { scope } : {}),
         })) as { ok?: boolean } | null;
         // info 主进程确认响应成功后才清卡（函数式更新按 id 匹配，防误清活门提升后的新卡）；失败保留卡供重试
         if (resp?.ok !== false) {
@@ -1833,9 +2029,9 @@ function AppMainWorkspaceInner() {
   // setComposerMode 已在 useComposer 内按会话槽持久化，直接别名复用
   const setComposerModePersist = setComposerMode;
 
-  /** 打开设置页并收起弹出菜单 */
+  /** 打开设置页并收起弹出菜单（nav 可为新/旧导航 id，重定向在设置页内解析） */
   const openSettingsPage = useCallback(
-    (nav: SettingsNavId) => {
+    (nav: SettingsNavRequest) => {
       setModelPickerOpen(false);
       setPlusMenuOpen(false);
       openSettingsPageBase(nav);
@@ -1843,23 +2039,17 @@ function AppMainWorkspaceInner() {
     [openSettingsPageBase],
   );
 
-  /** 合法设置导航 id 集合（校验外部跳转请求） */
-  const settingsNavIdSet = useMemo(
-    () => new Set<string>(ALL_SETTINGS_NAV_IDS),
-    [],
-  );
-
-  /** 订阅外部（托盘/主进程）打开设置页指定导航的请求 */
+  /** 订阅外部（托盘/主进程）打开设置页指定导航的请求（新/旧 id 均接受，重定向在设置页内解析） */
   useEffect(() => {
     const unsub = window.yunaShell?.subscribeOpenSettingsNav?.((nav) => {
-      if (typeof nav === 'string' && settingsNavIdSet.has(nav)) {
-        openSettingsPage(nav as SettingsNavId);
+      if (typeof nav === 'string' && isKnownSettingsNavRequest(nav)) {
+        openSettingsPage(nav);
       }
     });
     return () => {
       unsub?.();
     };
-  }, [openSettingsPage, settingsNavIdSet]);
+  }, [openSettingsPage]);
 
   /** 订阅托盘命令（新建会话 / 打开设置） */
   useEffect(() => {
@@ -2080,6 +2270,37 @@ function AppMainWorkspaceInner() {
   }, [
     shell,
     layoutMode,
+    agentSidebarThreadFetchPaths,
+    refreshAgentSidebarThreads,
+  ]);
+
+  // info 会话后台活动收尾刷新（流停止/停止按钮/后台任务完成）：列表 isAwaitingReply 来自后端快照，
+  // info 无事件驱动会残留「进行中」徽标；活动信号（流线程/等待态/后台任务集）变化即重拉侧栏列表
+  const prevSidebarWorkSignalRef = useRef('');
+  useEffect(() => {
+    const signal = `${streamingThreadId ?? ''}|${awaitingReply ? 1 : 0}|${Object.entries(
+      awaitingAsyncWorkByThread
+    )
+      .filter(([, v]) => v === true)
+      .map(([k]) => k)
+      .sort()
+      .join(',')}`;
+    const prev = prevSidebarWorkSignalRef.current;
+    prevSidebarWorkSignalRef.current = signal;
+    // info 首跑不拉（上方路径变化 effect 已覆盖初始加载）；仅信号变化（活动收尾）时刷新
+    if (prev === '' || prev === signal) {
+      return;
+    }
+    if (layoutMode !== 'agent' || !shell) {
+      return;
+    }
+    void refreshAgentSidebarThreads(agentSidebarThreadFetchPaths);
+  }, [
+    streamingThreadId,
+    awaitingReply,
+    awaitingAsyncWorkByThread,
+    layoutMode,
+    shell,
     agentSidebarThreadFetchPaths,
     refreshAgentSidebarThreads,
   ]);
@@ -2732,170 +2953,6 @@ function AppMainWorkspaceInner() {
       void refreshRevertableSnapshots(currentId);
     }
   }, [awaitingReply, currentId, refreshRevertableSnapshots]);
-
-  /** 挂起交互门快照（与主进程 agentInteractionCore.PendingInteractionSnapshot 形状一致） */
-  type PendingInteractionSnapshot =
-    | {
-        kind: 'tool_approval';
-        id: string;
-        threadId: string;
-        createdAt: number;
-        request: {
-          approvalId: string;
-          toolName: string;
-          command?: string;
-          path?: string;
-        };
-        agentId?: string;
-        interrupted?: boolean;
-        interruptedReason?: string;
-      }
-    | {
-        kind: 'user_input';
-        id: string;
-        threadId: string;
-        createdAt: number;
-        request: import('../types/agentSessionTypes').AgentUserInputRequest;
-        interrupted?: boolean;
-        interruptedReason?: string;
-      }
-    | {
-        kind: 'plan_question';
-        id: string;
-        threadId: string;
-        createdAt: number;
-        request: { requestId: string; question: PlanQuestion };
-        interrupted?: boolean;
-        interruptedReason?: string;
-      }
-    | {
-        kind: 'mistake_limit';
-        id: string;
-        threadId: string;
-        createdAt: number;
-        request: {
-          recoveryId: string;
-          consecutiveFailures: number;
-          threshold: number;
-        };
-        interrupted?: boolean;
-        interruptedReason?: string;
-      }
-    | {
-        kind: 'first_chunk_gate';
-        id: string;
-        threadId: string;
-        createdAt: number;
-        request: {
-          gateId: string;
-          warnMs: number;
-          terminateMs: number;
-        };
-        interrupted?: boolean;
-        interruptedReason?: string;
-      };
-
-  /**
-   * 拉取并恢复当前线程的挂起交互门（跨线程切换/窗口刷新后审批卡重绘的数据源）。
-   * 空档位时清上一线程残留卡；await 期间线程已切换时丢弃结果（与 loadMessages stale 语义一致）。
-   */
-  const hydratePendingInteractions = useCallback(
-    async (threadId: string) => {
-      if (!shell || !threadId) {
-        return;
-      }
-      /** 门恢复态标注（interrupted/降级原因；仅快照恢复态条目携带，活 waiter 不带） */
-      const interruptedFields = (item: PendingInteractionSnapshot) => ({
-        ...(item.interrupted ? { interrupted: true } : {}),
-        ...(item.interruptedReason
-          ? { interruptedReason: item.interruptedReason }
-          : {}),
-      });
-      let r: { ok?: boolean; items?: PendingInteractionSnapshot[] } | null =
-        null;
-      try {
-        r = (await shell.invoke('chat:pendingInteractions', threadId)) as {
-          ok?: boolean;
-          items?: PendingInteractionSnapshot[];
-        } | null;
-      } catch {
-        return;
-      }
-      if (!r?.ok || !Array.isArray(r.items)) {
-        return;
-      }
-      if (currentIdRef.current !== threadId) {
-        return;
-      }
-      const kinds = new Set<string>();
-      for (const item of r.items) {
-        kinds.add(item.kind);
-        if (item.kind === 'tool_approval') {
-          setToolApprovalRequest({
-            approvalId: item.request.approvalId,
-            toolName: item.request.toolName,
-            ...(item.request.command ? { command: item.request.command } : {}),
-            ...(item.request.path ? { path: item.request.path } : {}),
-            ...(item.agentId ? { agentId: item.agentId } : {}),
-            ...interruptedFields(item),
-          });
-        } else if (item.kind === 'plan_question') {
-          setPlanQuestion({
-            ...item.request.question,
-            ...interruptedFields(item),
-          });
-          setPlanQuestionRequestId(item.request.requestId);
-        } else if (item.kind === 'user_input') {
-          setRootUserInputRequest(threadId, {
-            ...item.request,
-            ...interruptedFields(item),
-          });
-        } else if (item.kind === 'mistake_limit') {
-          setMistakeLimitRequest({
-            ...item.request,
-            ...interruptedFields(item),
-          });
-        } else if (item.kind === 'first_chunk_gate') {
-          setFirstChunkGateRequest({
-            ...item.request,
-            ...interruptedFields(item),
-          });
-        }
-      }
-      // info 竞态保护：查询响应返回时若本线程仍有活流（in-flight 路由表含本线程），跳过「清空缺失门」。
-      // info 活流事件（审批/提问/错误上限）可能在查询发出后到达并置门，无条件清除会抹掉新置的门；
-      // info 非活流场景（线程切换/窗口刷新/空闲线程）保留原「清上一线程残留卡」语义。
-      if (!ipcInFlightChatThreadIdRef.current.has(threadId)) {
-        if (!kinds.has('tool_approval')) {
-          setToolApprovalRequest(null);
-        }
-        if (!kinds.has('plan_question')) {
-          setPlanQuestion(null);
-          setPlanQuestionRequestId(null);
-        }
-        if (!kinds.has('user_input')) {
-          setRootUserInputRequest(threadId, null);
-        }
-        if (!kinds.has('mistake_limit')) {
-          setMistakeLimitRequest(null);
-        }
-        if (!kinds.has('first_chunk_gate')) {
-          setFirstChunkGateRequest(null);
-        }
-      }
-    },
-    [
-      shell,
-      currentIdRef,
-      ipcInFlightChatThreadIdRef,
-      setToolApprovalRequest,
-      setPlanQuestion,
-      setPlanQuestionRequestId,
-      setRootUserInputRequest,
-      setMistakeLimitRequest,
-      setFirstChunkGateRequest,
-    ],
-  );
 
   /** 消息加载完成回调：恢复 fileChanges、撤销快照、Team/Agent 会话快照 */
   const onMessagesLoaded = useCallback(
@@ -3978,12 +4035,12 @@ function AppMainWorkspaceInner() {
     };
   }, [refreshThreads, setCurrentId, loadMessages]);
 
-  /** 订阅打开设置页事件（ACP 状态卡「打开编码 CLI 设置」等内嵌入口发起） */
+  /** 订阅打开设置页事件（ACP 状态卡「打开编码 CLI 设置」等内嵌入口发起；旧 id 经重定向映射解析） */
   useEffect(() => {
     const handler = (event: Event) => {
       const nav = (event as CustomEvent<{ nav?: string }>).detail?.nav;
-      if (!nav) return;
-      openSettingsPage(nav as Parameters<typeof openSettingsPage>[0]);
+      if (!nav || !isKnownSettingsNavRequest(nav)) return;
+      openSettingsPage(nav);
     };
     window.addEventListener('yuna-shell:openSettings', handler);
     return () => {
@@ -5330,11 +5387,146 @@ function AppMainWorkspaceInner() {
     ],
   );
 
-  // info 文件 watcher：外部变更 → 递增树 epoch（重拉已展开目录）+ 刷新 git（快照相同自动跳过 setState）
-  const onWorkspaceFsChanged = useCallback(() => {
-    bumpTreeEpoch();
-    void refreshGit();
-  }, [bumpTreeEpoch, refreshGit]);
+  // info 外部磁盘变更提示表：tabId → 磁盘内容快照（仅脏缓冲且与磁盘不同才入表；干净缓冲静默重载不入表）
+  const [externalChangeTabs, setExternalChangeTabs] = useState<Record<string, { rel: string; rootKey: string; content: string }>>({});
+
+  /**
+   * 打开 tab 磁盘对账（VS Code 同款外部变更处理）：
+   * - 缓冲与磁盘一致 → 清提示（无变化）；
+   * - 本地无未保存修改 → 静默重载磁盘最新内容（共享模型即缓冲，刷新即生效）；
+   * - 本地有未保存修改 → 不覆盖本地编辑，记入提示条由用户选择重新加载/忽略。
+   * rootKey 限定对账根（watcher 单根事件透传），缺省全量对账。
+   */
+  const reconcileOpenTabsFromDisk = useCallback(
+    async (rootKeyFilter?: string) => {
+      if (!shell) {
+        return;
+      }
+      const targets = openTabs.filter((tab) => {
+        // info 只读/虚拟文档/未落盘草稿不参与磁盘对账（无真实磁盘基线）
+        if (tab.readonly || tab.virtualContent || typeof tab.draft === 'string' || !tab.filePath.trim()) {
+          return false;
+        }
+        if (rootKeyFilter && (tab.rootKey ?? MAIN_ROOT_KEY) !== rootKeyFilter) {
+          return false;
+        }
+        return true;
+      });
+      for (const tab of targets) {
+        const rel = tab.filePath.trim();
+        const rootKey = tab.rootKey ?? MAIN_ROOT_KEY;
+        try {
+          const r = (await shell.invoke('fs:readFile', rel, { rootKey })) as { ok?: boolean; content?: string };
+          if (!r?.ok || r.content === undefined) {
+            // info 读失败（已删除/超限/异常）：交资源管理器链路展示，tab 保持现状
+            continue;
+          }
+          const diskContent = r.content;
+          const modelUrlStr = modelUriForTab(tab) ?? rel.replace(/\\/g, '/');
+          const model = MonacoEditorNs.getModel(MonacoUri.parse(modelUrlStr));
+          if (model && model.getValue() === diskContent) {
+            // info 内容一致：清既有提示，无需动作
+            setExternalChangeTabs((prev) => {
+              if (!(tab.id in prev)) {
+                return prev;
+              }
+              const next = { ...prev };
+              delete next[tab.id];
+              return next;
+            });
+            continue;
+          }
+          if (tab.dirty) {
+            // info 脏缓冲：不覆盖本地编辑，入提示条
+            setExternalChangeTabs((prev) => ({ ...prev, [tab.id]: { rel, rootKey, content: diskContent } }));
+            continue;
+          }
+          // info 干净缓冲：静默重载磁盘最新内容（内部按保存基线保护异常脏态）
+          writeModelFromDisk(rel, rootKey, diskContent);
+          setExternalChangeTabs((prev) => {
+            if (!(tab.id in prev)) {
+              return prev;
+            }
+            const next = { ...prev };
+            delete next[tab.id];
+            return next;
+          });
+        } catch {
+          // info 单 tab 对账失败不影响其余 tab
+        }
+      }
+    },
+    [shell, openTabs, writeModelFromDisk, modelUriForTab],
+  );
+
+  /** 提示条「放弃本地更改并重新加载」：force 覆盖为磁盘内容（同步清 dirty/draft）并清提示 */
+  const reloadExternalChangedTab = useCallback(() => {
+    if (!activeTabId) {
+      return;
+    }
+    const entry = externalChangeTabs[activeTabId];
+    if (!entry) {
+      return;
+    }
+    writeModelFromDisk(entry.rel, entry.rootKey, entry.content, { force: true });
+    setExternalChangeTabs((prev) => {
+      if (!(activeTabId in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[activeTabId];
+      return next;
+    });
+  }, [activeTabId, externalChangeTabs, writeModelFromDisk]);
+
+  /** 提示条「忽略」：保留本地编辑，仅移除提示 */
+  const ignoreExternalChangedTab = useCallback(() => {
+    if (!activeTabId) {
+      return;
+    }
+    setExternalChangeTabs((prev) => {
+      if (!(activeTabId in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[activeTabId];
+      return next;
+    });
+  }, [activeTabId]);
+
+  /** 活动 tab 的外部变更提示（条带仅展示当前活动文件的变更） */
+  const activeExternalChange = activeTabId ? externalChangeTabs[activeTabId] : undefined;
+  const externalChangeBar = useMemo(() => {
+    if (!activeExternalChange) {
+      return null;
+    }
+    const name = activeExternalChange.rel.split(/[\\/]/).pop() ?? activeExternalChange.rel;
+    return (
+      <div className="ref-editor-external-change" role="status">
+        <span className="ref-editor-external-change-text">{t('editor.externalChanged', { name })}</span>
+        <button type="button" className="ref-editor-external-change-btn" onClick={reloadExternalChangedTab}>
+          {t('editor.externalChangedReload')}
+        </button>
+        <button
+          type="button"
+          className="ref-editor-external-change-btn ref-editor-external-change-btn--ghost"
+          onClick={ignoreExternalChangedTab}
+        >
+          {t('editor.externalChangedIgnore')}
+        </button>
+      </div>
+    );
+  }, [activeExternalChange, reloadExternalChangedTab, ignoreExternalChangedTab, t]);
+
+  // info 文件 watcher：外部变更 → 递增树 epoch（重拉已展开目录）+ 刷新 git + 打开 tab 磁盘对账
+  const onWorkspaceFsChanged = useCallback(
+    (payload: { rootKey?: string }) => {
+      bumpTreeEpoch();
+      void refreshGit();
+      void reconcileOpenTabsFromDisk(payload.rootKey);
+    },
+    [bumpTreeEpoch, refreshGit, reconcileOpenTabsFromDisk],
+  );
   useWorkspaceFileWatcher({
     shell,
     folders,
@@ -6049,6 +6241,14 @@ function AppMainWorkspaceInner() {
       computerEnabled: capabilitySettings.computerEnabled,
       // info 外置浏览器引擎下 @Browser 跳过内置浏览器查询，直接提示模型走外置浏览器
       browserExternal: capabilitySettings.browserEngine === 'external',
+      // info 模型与角色补全数据源（AH4）：设置快照模型条目 + 辅助角色模型分配两路合并
+      modelMenuSource: {
+        models: modelEntries.map((entry) => ({
+          id: entry.id,
+          displayName: entry.displayName,
+        })),
+        roleModels: roleModelSettings,
+      },
     },
   );
   /** 合并菜单分组标题（memo 化避免击穿 slashCommand 内部 memo 链） */
@@ -6147,7 +6347,16 @@ function AppMainWorkspaceInner() {
     if (resendFromUserIndex === null) {
       return;
     }
+    /** 防止刚进入内联编辑的首个点击（消息气泡）被 click-away 误清 */
+    let ignoreNextDocPointerDown = true;
+    const ignoreTimer = window.setTimeout(() => {
+      ignoreNextDocPointerDown = false;
+    }, 0);
     const onDocPointerDown = (ev: PointerEvent) => {
+      if (ignoreNextDocPointerDown) {
+        ignoreNextDocPointerDown = false;
+        return;
+      }
       const t = ev.target;
       if (!(t instanceof Node)) {
         return;
@@ -6170,8 +6379,10 @@ function AppMainWorkspaceInner() {
       setInlineResendSegments([]);
     };
     document.addEventListener('pointerdown', onDocPointerDown, true);
-    return () =>
+    return () => {
+      window.clearTimeout(ignoreTimer);
       document.removeEventListener('pointerdown', onDocPointerDown, true);
+    };
   }, [resendFromUserIndex, setResendFromUserIndex, setInlineResendSegments]);
 
   /**
@@ -6599,9 +6810,26 @@ function AppMainWorkspaceInner() {
     composerSegments,
   ]);
 
+  // info 循环运行态订阅（AK5）：loop_state 推送写入外部 store，此处订阅当前线程驱动状态行
+  const loopRunStatus = useLoopRunStatus(currentId);
+  // info 循环停止请求进行中（按钮禁用防重复提交）
+  const [loopStopping, setLoopStopping] = useState(false);
+  /** 停止循环：发送 /loop stop（主进程命令），请求期间禁用按钮 */
+  const handleLoopStop = useCallback(() => {
+    if (loopStopping) {
+      return;
+    }
+    setLoopStopping(true);
+    void onSend('/loop stop').finally(() => setLoopStopping(false));
+  }, [loopStopping, onSend]);
+
   // 共享给 ChatComposer（send/abort/newThread/openFile 由 ComposerActionsContext 注入，避免对象整体因箭头函数重建）
   const sharedComposerProps = useMemo(
     () => ({
+      // info 循环运行状态行（AK5）：无循环时组件渲染 null 零痕迹
+      topSlot: (
+        <ComposerLoopStatusBar loop={loopRunStatus} onStop={handleLoopStop} stopping={loopStopping} />
+      ),
       composerRichHeroRef,
       composerRichBottomRef,
       composerRichInlineRef,
@@ -6642,6 +6870,10 @@ function AppMainWorkspaceInner() {
       pickingImages: pickingComposerImages,
     }),
     [
+      // info 状态行快照变化（轮次推进/出现/消失）需刷新 topSlot
+      loopRunStatus,
+      handleLoopStop,
+      loopStopping,
       composerRichHeroRef,
       composerRichBottomRef,
       composerRichInlineRef,
@@ -7624,6 +7856,27 @@ function AppMainWorkspaceInner() {
           // 预览转正（keepEditor：tab 不再被后续预览替换）
           groupsApi.keepEditor(groupId, tabId);
           break;
+        case 'addToChat':
+        case 'addToNewChat': {
+          // info 资源管理器右键同款：文件引用写入 composer（新对话先建线程再写入），根按 tab 归属解析
+          const targetTab = openTabs.find((t2) => t2.id === tabId);
+          if (!targetTab?.filePath || targetTab.virtualContent || targetTab.rootKey === EXTERNAL_ROOT_KEY) {
+            break;
+          }
+          const tabActions =
+            targetTab.rootKey && targetTab.rootKey !== MAIN_ROOT_KEY
+              ? buildWorkspaceExplorerActions({ ...referenceActionDeps, rootKey: targetTab.rootKey })
+              : workspaceExplorerActions;
+          if (!tabActions) {
+            break;
+          }
+          if (action === 'addToNewChat') {
+            void tabActions.addToNewChat(targetTab.filePath, false);
+          } else {
+            tabActions.addToChat(targetTab.filePath, false);
+          }
+          break;
+        }
         case 'pin':
           groupsApi.pinTab(groupId, tabId);
           break;
@@ -7634,7 +7887,7 @@ function AppMainWorkspaceInner() {
           break;
       }
     },
-    [editorGroupsApi, onCloseTabInGroup, openTabs, closeTabsInGroupViaCloseChain, isTabDirty],
+    [editorGroupsApi, onCloseTabInGroup, openTabs, closeTabsInGroupViaCloseChain, isTabDirty, workspaceExplorerActions, referenceActionDeps],
   );
 
   /** 各组面板内容变更：按 alternativeVersionId 与保存基线比较同步 dirty（模型即缓冲，不写草稿）；焦点组同步全局缓冲（保存/Agent 链路消费单值） */
@@ -7966,11 +8219,14 @@ function AppMainWorkspaceInner() {
   /** 编辑器分组网格装配节点（EditorPartGrid：GridView + 组视图 + 各组常驻编辑器面板） */
   const editorPartGrid = useMemo(
     () => (
-      <EditorPartGrid
-        t={t}
-        grid={editorGridLayout}
-        groupsApi={editorGroupsApi}
-        openTabs={openTabs}
+      <>
+        {/* info 外部磁盘变更提示条（活动 tab 脏态时展示；文件变更通知展示位） */}
+        {externalChangeBar}
+        <EditorPartGrid
+          t={t}
+          grid={editorGridLayout}
+          groupsApi={editorGroupsApi}
+          openTabs={openTabs}
         renderGroupPane={(groupId) => {
           // info 每组常驻面板：显示该组活动 tab 的文件（同 path 跨组共享 model buffer，各组分头编辑互不干扰）
           const group = editorGroupsApi.getGroup(groupId);
@@ -8074,8 +8330,10 @@ function AppMainWorkspaceInner() {
         highlightModifiedTabs={editorSettings?.highlightModifiedTabs ?? false}
         tabSizing={editorSettings?.tabSizing ?? 'fit'}
       />
+      </>
     ),
     [
+      externalChangeBar,
       t,
       editorGridLayout,
       editorGroupsApi,

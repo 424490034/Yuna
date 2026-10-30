@@ -61,6 +61,23 @@ function IconMonitor({ className }: { className?: string }) {
 	);
 }
 
+/** @ 提及菜单「模型」项图标（芯片） */
+function IconModel({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<rect x="6" y="6" width="12" height="12" rx="2" />
+			<line x1="9" y1="1" x2="9" y2="4" />
+			<line x1="15" y1="1" x2="15" y2="4" />
+			<line x1="9" y1="20" x2="9" y2="23" />
+			<line x1="15" y1="20" x2="15" y2="23" />
+			<line x1="20" y1="9" x2="23" y2="9" />
+			<line x1="20" y1="14" x2="23" y2="14" />
+			<line x1="1" y1="9" x2="4" y2="9" />
+			<line x1="1" y1="14" x2="4" y2="14" />
+		</svg>
+	);
+}
+
 /** @ 提及菜单图标分发：按条目类型渲染对应图标 */
 export function AtIcon({ kind }: { kind: AtMenuItem['icon'] }) {
 	/** 图标通用类名 */
@@ -76,6 +93,8 @@ export function AtIcon({ kind }: { kind: AtMenuItem['icon'] }) {
 			return <IconChat className={c} />;
 		case 'computer':
 			return <IconMonitor className={c} />;
+		case 'model':
+			return <IconModel className={c} />;
 		case 'file':
 		default:
 			return <IconFile className={c} />;

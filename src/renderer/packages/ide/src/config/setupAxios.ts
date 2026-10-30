@@ -34,6 +34,41 @@ export const getServePort = (): number => {
   return env === 'development' ? 13114 : 14520;
 };
 
+/** HTTP 500 且无任何可用文案时的中文兜底提示 */
+const SERVER_ERROR_FALLBACK = '服务器错误';
+
+/** 从响应体中提取非空字符串文案（message 优先，其次 error） */
+const pickBodyMessage = (body: unknown): string | undefined => {
+  if (!body || typeof body !== 'object') return undefined;
+  const record = body as Record<string, unknown>;
+  const messageText = record.message;
+  if (typeof messageText === 'string' && messageText.trim()) {
+    return messageText.trim();
+  }
+  const errorText = record.error;
+  if (typeof errorText === 'string' && errorText.trim()) {
+    return errorText.trim();
+  }
+  return undefined;
+};
+
+/** 解析 HTTP 500 的展示文案：响应体文案 > statusText > 中文兜底 */
+export const pickServerErrorMessage = (error: unknown): string => {
+  const errorRecord = error as
+    | { response?: { data?: unknown; statusText?: unknown } }
+    | null
+    | undefined;
+  const response = errorRecord?.response;
+  // info 响应体业务文案优先，避免只提示 "Internal Server Error"
+  const bodyText = pickBodyMessage(response?.data);
+  if (bodyText) return bodyText;
+  const statusText = response?.statusText;
+  if (typeof statusText === 'string' && statusText.trim()) {
+    return statusText.trim();
+  }
+  return SERVER_ERROR_FALLBACK;
+};
+
 /** 获取 API 基地址（nodeServer /api 路由） */
 const getBaseURL = (): string => `http://localhost:${getServePort()}/api`;
 
@@ -63,8 +98,8 @@ const createAxiosInstance = (): AxiosInstance => {
           ?.message;
         if (infoStr) message.info(infoStr);
       } else if (status === 500) {
-        const infoStr = error?.response?.statusText ?? '服务器错误';
-        message.error(infoStr);
+        // info 500 只弹一次，文案优先取响应体，其次 statusText，最后中文兜底
+        message.error(pickServerErrorMessage(error));
       } else if (error.code === 'ERR_CANCELED') {
         /* 请求取消，静默处理 */
       } else {

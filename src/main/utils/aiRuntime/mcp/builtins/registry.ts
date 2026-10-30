@@ -21,8 +21,18 @@ interface BuiltinRegistryEntry {
 class BuiltinMcpRegistryClass {
   // info builtinId → 运行时条目
   private entries = new Map<string, BuiltinRegistryEntry>();
+  // info 正在按需创建中的实例（并发去重）
+  private pendingCreates = new Map<
+    string,
+    Promise<import('@modelcontextprotocol/sdk/server/mcp.js').McpServer | undefined>
+  >();
   // info 是否已完成 createAll
   private initialized = false;
+
+  // info 按 builtinId 查找内置定义
+  private findDef(builtinId: string): BuiltinServerDef | undefined {
+    return BUILTIN_SERVER_DEFS.find((def) => def.builtinId === builtinId);
+  }
 
   // info 启动时创建并连接所有内置 server
   async createAll(): Promise<void> {
@@ -69,6 +79,12 @@ class BuiltinMcpRegistryClass {
     return this.entries.has(builtinId);
   }
 
+  // info 判断内置定义是否可按需创建（inMemory + 提供工厂）
+  canCreate(builtinId: string): boolean {
+    const def = this.findDef(builtinId);
+    return Boolean(def && def.transport === 'inMemory' && def.factory);
+  }
+
   // info 获取已连接的 server 实例（供运行时桥接复用）
   getServer(
     builtinId: string,
@@ -85,19 +101,69 @@ class BuiltinMcpRegistryClass {
     return entry.clientTransport;
   }
 
+  // info 按需创建并登记内置 server（autoStart=false 的 server 由显式启用触发）
+  // info 已存在时直接复用；不存在时走 factory + linked transport 创建
+  // info 未提供工厂或非 inMemory 类型时返回 undefined；工厂抛错向上传递由调用方提示
+  async getOrCreate(
+    builtinId: string,
+  ): Promise<import('@modelcontextprotocol/sdk/server/mcp.js').McpServer | undefined> {
+    const existing = this.entries.get(builtinId);
+    if (existing) {
+      return existing.server;
+    }
+    const pending = this.pendingCreates.get(builtinId);
+    if (pending) {
+      return pending;
+    }
+    const def = this.findDef(builtinId);
+    if (!def || def.transport !== 'inMemory' || !def.factory) {
+      return undefined;
+    }
+
+    const createPromise = (async () => {
+      const server = await def.factory!();
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      await server.connect(serverTransport);
+      this.entries.set(builtinId, { def, server, clientTransport });
+      aiLogger.info(`[BuiltinMcpRegistry] 内置 server 已按需创建: ${def.name}`);
+      return server;
+    })();
+
+    this.pendingCreates.set(builtinId, createPromise);
+    try {
+      return await createPromise;
+    } finally {
+      this.pendingCreates.delete(builtinId);
+    }
+  }
+
+  // info 移除并关闭单个内置 server（停用时释放实例与 transport）
+  async remove(builtinId: string): Promise<void> {
+    const entry = this.entries.get(builtinId);
+    if (!entry) {
+      return;
+    }
+    try {
+      await entry.server.close();
+    } catch (err) {
+      aiLogger.warn(`[BuiltinMcpRegistry] 关闭 ${builtinId} 出错: ${String(err)}`);
+    }
+    this.entries.delete(builtinId);
+  }
+
   // info 为单个会话构建全新的内置 server 实例（不注册进注册表、不占用全局 transport）
   // info 全局实例的 server 端已连接全局 transport，client 端 transport 为一次性消费，
   // info 均无法被会话级工具桥二次连接；per-session 重建与外部 server 桥接语义一致
-  // info 仅覆盖已就绪条目（inMemory + autoStart + createAll 成功），未就绪 builtin 返回 undefined
+  // info 直接按定义创建，autoStart=false 的按需 builtin 启用后同样可被会话挂载
   async createSessionInstance(
     builtinId: string,
   ): Promise<import('@modelcontextprotocol/sdk/server/mcp.js').McpServer | undefined> {
-    const entry = this.entries.get(builtinId);
-    if (!entry?.def.factory) {
+    const def = this.findDef(builtinId);
+    if (!def?.factory) {
       return undefined;
     }
     try {
-      return await entry.def.factory();
+      return await def.factory();
     } catch (err) {
       aiLogger.error(`[BuiltinMcpRegistry] 会话级实例创建失败 ${builtinId}: ${String(err)}`);
       return undefined;
@@ -109,6 +175,12 @@ class BuiltinMcpRegistryClass {
   async recreate(builtinId: string): Promise<void> {
     const oldEntry = this.entries.get(builtinId);
     if (!oldEntry) {
+      // info 未创建过的按需 builtin 直接走 getOrCreate 建连
+      const def = this.findDef(builtinId);
+      if (def?.transport === 'inMemory' && def.factory) {
+        await this.getOrCreate(builtinId);
+        return;
+      }
       // info 重建不存在的 server(如 createAll 时失败的)转向 createAll 兜底
       if (!this.initialized) {
         await this.createAll();

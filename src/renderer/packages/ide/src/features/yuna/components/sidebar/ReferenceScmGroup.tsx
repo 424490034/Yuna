@@ -1,10 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dropdown } from 'antd';
 import { useI18n } from '../../i18n';
+import { notifyScmError } from '../../hooks/useScmErrorToast';
 import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../../hooks/useCommitMessageHistory';
 import { useCommitInputDiagnostics } from '../../hooks/useCommitInputDiagnostics';
 import { useGitOperationRunning } from '../../hooks/useGitCommandLog';
 import type { ScmCommitOptions } from '../../hooks/useScmWriteActions';
+import type { ReferencePendingDanger } from '../../hooks/useReferenceGitActions';
 import type { YunaFolder } from '../../utils/workspaceFolders';
 import { ScmTreeView } from './ScmTreeView';
 import { ScmContextMenu } from './ScmContextMenu';
@@ -38,6 +40,8 @@ export type ReferenceScmActions = {
 	discardFolder: (rootKey: string, rel: string) => Promise<boolean>;
 	/** 提交（includeUnstaged 时先暂存全部；options 承载 amend/signoff 等开关） */
 	commit: (rootKey: string, message: string, includeUnstaged: boolean, options?: ScmCommitOptions) => Promise<boolean>;
+	/** 取消暂存全部（git reset HEAD，与主组 unstageAll 同语义） */
+	unstageAll: (rootKey: string) => Promise<boolean>;
 	/** 推送（有上游直推，无上游按当前分支建立上游后推送） */
 	push: (rootKey: string) => Promise<boolean>;
 	/** 同步更改（pull → push，同源码管理视图 sync 语义） */
@@ -48,6 +52,20 @@ export type ReferenceScmActions = {
 	fetch: (rootKey: string) => Promise<boolean>;
 	/** 暂存到储藏 */
 	stash: (rootKey: string) => Promise<boolean>;
+	/** stash 列表（index 为 pop/drop 所需序号） */
+	stashList: (rootKey: string) => Promise<{ items?: Array<{ index: number; ref: string; date: string; message: string }> } | null>;
+	/** 弹出指定 stash */
+	stashPop: (rootKey: string, index: number) => Promise<boolean>;
+	/** 丢弃指定 stash（危险操作：先挂起确认） */
+	stashDrop: (rootKey: string, index: number, label?: string) => void;
+	/** 撤销上次提交（危险操作：先挂起确认；成功经 onUndone 回传提交信息供输入框回填） */
+	undoCommit: (rootKey: string, onUndone?: (commitMessage: string) => void) => void;
+	/** 待确认危险操作（本组弹窗按 rootKey 过滤） */
+	pendingDanger: ReferencePendingDanger | null;
+	/** 执行挂起的危险操作 */
+	confirmDanger: () => Promise<void>;
+	/** 取消挂起的危险操作 */
+	cancelDanger: () => void;
 	/** 本地分支列表 */
 	listBranches: (rootKey: string) => Promise<{ branches: string[]; current: string } | null>;
 	/** 切换分支 */
@@ -107,22 +125,33 @@ function buildRefCommitMessage(paths: readonly string[]): string {
 }
 
 /**
- * porcelain XY → 行分区：`??` 为未跟踪；含 U 或双向改写（AA/DD）为冲突；
- * 第二列为 '.'（v2）或空格（v1，仅 index 变化）为已暂存；其余为未暂存。
- * 与主进程 parseGitStatusZ 的四分区规则同源，渲染层按行轻量推导。
+ * porcelain XY → 行分区（可双归属，与主进程 parseGitStatusZ 的四分区规则同源）：
+ * - `??` 仅未跟踪；冲突七态（含 U / AA / DD）仅冲突；
+ * - 其余按 X（index）/ Y（worktree）两位独立判定：某位为 v1 空格或 v2 '.' 即该位无变化，
+ *   双位都有变化（如 `MM`/`AM`）同时进「已暂存的更改」与「更改」（与 git 真实状态一致）。
  */
-function sectionOf(xy: string): 'staged' | 'unstaged' | 'conflict' | 'untracked' {
+function sectionsOf(xy: string): Array<'staged' | 'unstaged' | 'conflict' | 'untracked'> {
 	if (xy === '??') {
-		return 'untracked';
+		return ['untracked'];
 	}
 	if (xy.includes('U') || xy === 'AA' || xy === 'DD') {
-		return 'conflict';
+		return ['conflict'];
 	}
-	// v1 无变更列为空格、v2 为 '.'：仅 index 变化判定为已暂存
-	if (xy.length === 2 && (xy[1] === '.' || xy[1] === ' ')) {
-		return 'staged';
+	const out: Array<'staged' | 'unstaged'> = [];
+	const x = xy[0];
+	const y = xy[1];
+	// info v1 无变更列为空格、v2 为 '.'：按位判定（X=索引侧 / Y=工作区侧）
+	if (x !== undefined && x !== ' ' && x !== '.') {
+		out.push('staged');
 	}
-	return 'unstaged';
+	if (y !== undefined && y !== ' ' && y !== '.') {
+		out.push('unstaged');
+	}
+	// info 防御：异常 XY（缺失/全空）归未暂存，保证条目不丢失
+	if (out.length === 0) {
+		out.push('unstaged');
+	}
+	return out;
 }
 
 /**
@@ -176,6 +205,14 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	const [branchLoading, setBranchLoading] = useState(false);
 	// 提交动作下拉位置（提交 / 修补上次提交 / 签名）
 	const [commitMenuPos, setCommitMenuPos] = useState<{ x: number; y: number } | null>(null);
+	// AI 生成提交信息请求态（请求期禁用按钮防重复点击）
+	const [aiGenerating, setAiGenerating] = useState(false);
+	// 生成选项下拉锚点（null = 收起；▾ 按钮点击时以按钮位置打开）
+	const [genMenuPos, setGenMenuPos] = useState<{ x: number; y: number } | null>(null);
+	// stash 列表展开态（懒加载）
+	const [stashOpen, setStashOpen] = useState(false);
+	// stash 列表条目（index + 消息，pop/drop 所需）
+	const [stashItems, setStashItems] = useState<Array<{ index: number; message: string }>>([]);
 	// 该根操作进行中判定（按钮级 loading 数据源：主进程命令事件流）
 	const isRunning = useGitOperationRunning(folder.rootKey);
 	const isCommitting = isRunning('commit');
@@ -185,26 +222,32 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	// 提交按钮禁用：busy / 无变更 / 存在阻断级诊断
 	const commitDisabled = busy || paths.length === 0 || diagnostics.blocked;
 
-	// 四分区列表（与主组/主进程 parseGitStatusZ 同源推导）
+	// 四分区列表（与主组/主进程 parseGitStatusZ 同源推导；双位变更条目同时进已暂存与更改）
 	const sections = useMemo(() => {
 		const conflictRels: string[] = [];
 		const stagedRels: string[] = [];
 		const unstagedRels: string[] = [];
 		const untrackedRels: string[] = [];
 		for (const rel of paths) {
-			const sec = sectionOf(pathStatus[rel]?.xy ?? '?.M');
-			if (sec === 'conflict') {
-				conflictRels.push(rel);
-			} else if (sec === 'staged') {
-				stagedRels.push(rel);
-			} else if (sec === 'untracked') {
-				untrackedRels.push(rel);
-			} else {
-				unstagedRels.push(rel);
+			// info pathStatus 缺失时按未暂存显示（' M' 工作区修改），避免错归已暂存
+			const secs = sectionsOf(pathStatus[rel]?.xy ?? ' M');
+			for (const sec of secs) {
+				if (sec === 'conflict') {
+					conflictRels.push(rel);
+				} else if (sec === 'staged') {
+					stagedRels.push(rel);
+				} else if (sec === 'untracked') {
+					untrackedRels.push(rel);
+				} else {
+					unstagedRels.push(rel);
+				}
 			}
 		}
 		return { conflictRels, stagedRels, unstagedRels, untrackedRels };
 	}, [paths, pathStatus]);
+
+	// info 「更改」分区 = 未暂存 ∪ 未跟踪（取消独立「未跟踪更改」分区）
+	const changesRels = useMemo(() => [...sections.unstagedRels, ...sections.untrackedRels], [sections]);
 
 	/** 行内提交：暂存区为空时先全量暂存（与主组提交流程语义一致）；成功后清空草稿并重置历史浏览态 */
 	const handleCommit = useCallback(
@@ -224,6 +267,58 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		},
 		[busy, paths, draft, actions, folder.rootKey, sections.stagedRels.length, commitHistory, diagnostics.blocked]
 	);
+
+	/**
+	 * AI 生成提交信息：该根有变更时调 gitRpc（'commit' 辅助角色模型，未配置由后端报错提示），
+	 * 成功后填入草稿输入框（用户可编辑再提交，保留审阅权）；失败经统一 SCM 错误提示。
+	 */
+	const handleGenerateCommitMessage = useCallback(async () => {
+		if (aiGenerating || !shell) {
+			return;
+		}
+		if (paths.length === 0) {
+			return;
+		}
+		setAiGenerating(true);
+		try {
+			const r = (await shell.invoke('git:generateCommitMessage', {
+				rootKey: folder.rootKey,
+			})) as { ok?: boolean; message?: string; error?: string };
+			if (r?.ok && typeof r.message === 'string' && r.message.trim()) {
+				setDraft(r.message.trim());
+			} else if (r?.error === 'no-model-config') {
+				// info 未配置 commit 辅助模型：定向提示（resolveErrorText 优先展示 message 字段）
+				notifyScmError({
+					error: 'commit-model-not-configured',
+					message: t('scm.error.commit-model-not-configured'),
+					rootKey: folder.rootKey,
+				});
+			} else {
+				notifyScmError({
+					error: r?.error ?? 'unknown',
+					message: t('scm.error.generate-failed'),
+					rootKey: folder.rootKey,
+				});
+			}
+		} catch {
+			notifyScmError({
+				error: 'generate-failed',
+				message: t('scm.error.generate-failed'),
+				rootKey: folder.rootKey,
+			});
+		} finally {
+			setAiGenerating(false);
+		}
+	}, [aiGenerating, shell, paths.length, folder.rootKey, t]);
+
+	/** 展开 stash 列表（懒加载，与主组同款语义） */
+	const toggleStashList = useCallback(async () => {
+		if (!stashOpen) {
+			const r = await actions.stashList(folder.rootKey);
+			setStashItems((r?.items ?? []).map((it) => ({ index: it.index, message: it.message })));
+		}
+		setStashOpen(!stashOpen);
+	}, [stashOpen, actions, folder.rootKey]);
 
 	/** 分区头行内操作组（对应源码管理视图分组操作；rootKey 透传多根 git 通道） */
 	const sectionActions = useMemo(
@@ -361,8 +456,16 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			onRowClick: (rel: string, e) => selection.onRowClick(rel, e, groupRef.current),
 			selectedCount: selection.selectedRels.size,
 			// info 批量暂存/取消暂存：按触发行分区裁剪选区，单次批量写（rootKey 透传多根通道）
+			// info 「更改」= 未暂存 ∪ 未跟踪（VS Code 分组语义），批量暂存池随之合并
 			onStageSelected: (section) => {
-				const pool = section === 'staged' ? sections.stagedRels : section === 'unstaged' ? sections.unstagedRels : section === 'untracked' ? sections.untrackedRels : sections.conflictRels;
+				const pool =
+					section === 'staged'
+						? sections.stagedRels
+						: section === 'unstaged'
+							? [...sections.unstagedRels, ...sections.untrackedRels]
+							: section === 'untracked'
+								? sections.untrackedRels
+								: sections.conflictRels;
 				const rels = Array.from(selection.selectedRels).filter((rel) => pool.includes(rel));
 				if (rels.length > 0) {
 					void actions.stageFiles(folder.rootKey, rels);
@@ -397,7 +500,7 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 		pruneSelection(new Set<string>([...sections.conflictRels, ...sections.stagedRels, ...sections.unstagedRels, ...sections.untrackedRels]));
 	}, [pruneSelection, sections]);
 
-	// info 自动定位：目标行所在分区若被折叠则展开
+	// info 自动定位：目标行所在分区若被折叠则展开（未跟踪并入「更改」组，映射 unstaged 折叠键）
 	useEffect(() => {
 		if (!revealRel) {
 			return;
@@ -406,11 +509,9 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			? 'conflict'
 			: sections.stagedRels.includes(revealRel)
 				? 'staged'
-				: sections.unstagedRels.includes(revealRel)
+				: sections.unstagedRels.includes(revealRel) || sections.untrackedRels.includes(revealRel)
 					? 'unstaged'
-					: sections.untrackedRels.includes(revealRel)
-						? 'untracked'
-						: null;
+					: null;
 		if (key) {
 			setCollapsedSections((prev) => (prev[key] ? { ...prev, [key]: false } : prev));
 		}
@@ -541,28 +642,44 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 					>
 						{isSyncing ? <span className="ref-scm-spin" /> : '⇅'}
 					</button>
-					{/* 同步操作收纳（⋯）：拉取/抓取/储藏，busy 期间禁用 */}
-					<Dropdown
-						trigger={['click']}
-						// info 挂载到父容器内，避免跨窗口遮挡（Modal getContainer 约定）
-						getPopupContainer={(node) => node.parentElement ?? document.body}
-						menu={{
-							items: [
-								{ key: 'pull', label: t('scm.pull'), disabled: busy },
-								{ key: 'fetch', label: t('scm.fetch'), disabled: busy },
-								{ key: 'stash', label: t('scm.stash'), disabled: busy },
-							],
-							onClick: ({ key }) => {
-								if (key === 'pull') {
-									void actions.pull(folder.rootKey);
-								} else if (key === 'fetch') {
-									void actions.fetch(folder.rootKey);
-								} else if (key === 'stash') {
-									void actions.stash(folder.rootKey);
-								}
-							},
-						}}
-					>
+					{/* 「⋯更多」操作菜单（暂存全部/取消暂存全部/拉取/推送/抓取/储藏/储藏列表/撤销提交） */}
+				<Dropdown
+					trigger={['click']}
+					// info 挂载到父容器内，避免跨窗口遮挡（Modal getContainer 约定）
+					getPopupContainer={(node) => node.parentElement ?? document.body}
+					menu={{
+						items: [
+							{ key: 'stageAll', label: t('scm.stageAll'), disabled: busy },
+							{ key: 'unstageAll', label: t('scm.unstageAll'), disabled: busy },
+							{ key: 'pull', label: t('scm.pull'), disabled: busy },
+							{ key: 'push', label: t('scm.push'), disabled: busy },
+							{ key: 'fetch', label: t('scm.fetch'), disabled: busy },
+							{ key: 'stash', label: t('scm.stash'), disabled: busy },
+							{ key: 'stashList', label: `${t('scm.stashList')}${stashOpen ? ' ✓' : ''}`, disabled: busy },
+							{ key: 'undoCommit', label: t('scm.undoCommit'), danger: true, disabled: busy },
+						],
+						onClick: ({ key }) => {
+							if (key === 'stageAll') {
+								void actions.stageAll(folder.rootKey);
+							} else if (key === 'unstageAll') {
+								void actions.unstageAll(folder.rootKey);
+							} else if (key === 'pull') {
+								void actions.pull(folder.rootKey);
+							} else if (key === 'push') {
+								void actions.push(folder.rootKey);
+							} else if (key === 'fetch') {
+								void actions.fetch(folder.rootKey);
+							} else if (key === 'stash') {
+								void actions.stash(folder.rootKey);
+							} else if (key === 'stashList') {
+								void toggleStashList();
+							} else if (key === 'undoCommit') {
+								// info 撤销成功后被撤销提交信息覆盖回填输入框
+								actions.undoCommit(folder.rootKey, (msg) => setDraft(msg));
+							}
+						},
+					}}
+				>
 						<button
 							type="button"
 							className="ref-scm-inline-btn"
@@ -577,8 +694,25 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 			</div>
 			{groupOpen ? (
 				<>
-					{/* 行内提交框（每仓库独立提交输入 + 提交按钮） */}
+					{/* stash 列表（⋯ 菜单「查看储藏列表」展开；pop/drop 行内操作） */}
+					{stashOpen ? (
+						<div className="ref-scm-branch-list">
+							{stashItems.length === 0 ? (
+								<div className="ref-scm-branch-item is-empty">{t('scm.stashEmpty')}</div>
+							) : (
+								stashItems.map((it) => (
+									<div key={it.index} className="ref-scm-branch-item">
+										<span className="ref-scm-stash-msg" title={it.message}>{it.message}</span>
+										<button type="button" className="ref-scm-inline-btn" title={t('scm.stashPop')} onClick={() => void actions.stashPop(folder.rootKey, it.index)}>↧</button>
+										<button type="button" className="ref-scm-inline-btn ref-scm-inline-btn--danger" title={t('scm.stashDrop')} onClick={() => actions.stashDrop(folder.rootKey, it.index, it.message)}>×</button>
+									</div>
+								))
+							)}
+						</div>
+					) : null}
+					{/* 行内提交框（每仓库独立提交输入 + AI 生成 + 提交按钮） */}
 					<div className="ref-scm-commit-box">
+						<div className="ref-scm-editor">
 						<textarea
 							className="ref-scm-commit-input"
 						value={draft}
@@ -609,6 +743,48 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 								}
 							}}
 						/>
+						{/* AI 生成提交信息（✨ 生成 | ▾ 选项）：有变更时可用；成功填入草稿可编辑 */}
+						<div className="ref-scm-gen-group">
+							<button
+								type="button"
+								className="ref-scm-inline-btn"
+								disabled={aiGenerating || paths.length === 0}
+								title={t('scm.aiGenerate')}
+								onClick={() => void handleGenerateCommitMessage()}
+							>
+								{aiGenerating ? <span className="ref-scm-spin" /> : '✨'}
+							</button>
+							<button
+								type="button"
+								className="ref-scm-inline-btn ref-scm-gen-menu-btn"
+								disabled={aiGenerating || paths.length === 0}
+								title={t('scm.aiGenerateMenu')}
+								onClick={(e) => {
+									const rect = e.currentTarget.getBoundingClientRect();
+									setGenMenuPos({ x: rect.left, y: rect.bottom + 4 });
+								}}
+							>
+								▾
+							</button>
+							{genMenuPos ? (
+								<ScmContextMenu
+									x={genMenuPos.x}
+									y={genMenuPos.y}
+									items={[
+										{
+											key: 'auto-generate',
+											label: t('scm.aiGenerateAuto'),
+											onClick: () => {
+												setGenMenuPos(null);
+												void handleGenerateCommitMessage();
+											},
+										},
+									]}
+									onClose={() => setGenMenuPos(null)}
+								/>
+							) : null}
+						</div>
+						</div>
 						<div className="ref-scm-commit-btn-row">
 							<button
 								type="button"
@@ -715,36 +891,19 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 							) : null}
 						</>
 					) : null}
-					{sections.unstagedRels.length > 0 ? (
+					{changesRels.length > 0 ? (
 						<>
-							{sectionHead('unstaged', t('scm.unstaged'), sections.unstagedRels.length, sectionActions.unstaged)}
+							{sectionHead('unstaged', t('scm.unstaged'), changesRels.length, sectionActions.unstaged)}
 							{!collapsedSections.unstaged ? (
 								<ScmTreeView
-									paths={sections.unstagedRels}
+									paths={changesRels}
 									pathStatus={pathStatus}
 									section="unstaged"
 									actions={rowActions}
 									viewMode={viewMode}
 									sortKey={sortKey}
 									selection={rowSelection}
-									revealRel={revealIn(sections.unstagedRels)}
-								/>
-							) : null}
-						</>
-					) : null}
-					{sections.untrackedRels.length > 0 ? (
-						<>
-							{sectionHead('untracked', t('scm.untracked'), sections.untrackedRels.length, sectionActions.untracked)}
-							{!collapsedSections.untracked ? (
-								<ScmTreeView
-									paths={sections.untrackedRels}
-									pathStatus={pathStatus}
-									section="untracked"
-									actions={rowActions}
-									viewMode={viewMode}
-									sortKey={sortKey}
-									selection={rowSelection}
-									revealRel={revealIn(sections.untrackedRels)}
+									revealRel={revealIn(changesRels)}
 								/>
 							) : null}
 						</>
@@ -765,6 +924,21 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 				onCancel={() => setPendingDiscard(null)}
 			>
 				<p>{t('scm.discardConfirmFileBody', { file: pendingDiscard?.rel ?? '' })}</p>
+			</EditorThemeModal>
+			{/* 危险操作二次确认弹窗（撤销提交 / 丢弃储藏；按 rootKey 过滤仅本组挂起时展示） */}
+			<EditorThemeModal
+				open={actions.pendingDanger?.rootKey === folder.rootKey}
+				title={actions.pendingDanger?.title ?? ''}
+				okText={t('scm.confirmOk')}
+				cancelText={t('common.cancel')}
+				okButtonProps={{ danger: true }}
+				confirmLoading={busy}
+				zIndex={12000}
+				destroyOnHidden
+				onOk={() => void actions.confirmDanger()}
+				onCancel={actions.cancelDanger}
+			>
+				<p>{actions.pendingDanger?.body ?? ''}</p>
 			</EditorThemeModal>
 		</div>
 	);

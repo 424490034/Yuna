@@ -1,6 +1,7 @@
 // memoryExtractionCore 测试：抽取源展开（结构化 assistant 消息 → 可读轨迹文本）
 import {
   collectBaselineMemoryMessages,
+  redactMemoryCandidateText,
   resolveMemoryExtractionOutcome,
   shouldAdvanceMemoryExtractionBaseline,
 } from '../memoryExtractionCore';
@@ -146,6 +147,38 @@ describe('collectBaselineMemoryMessages', () => {
     expect(joined).not.toContain('"_asyncAssistant"');
     expect(joined).toContain('最早的偏好：喜欢简洁回复');
     expect(joined).toContain('最新结论');
+  });
+});
+
+describe('redactMemoryCandidateText（记忆候选凭据脱敏）', () => {
+  const token = 'ghp_' + 'a'.repeat(36);
+
+  it('凭据形态命中替换为稳定命名占位符', () => {
+    const out = redactMemoryCandidateText(`配置里的 token 是 ${token}，记得轮换`);
+    expect(out).toBe('配置里的 token 是 <secret:GitHubToken>，记得轮换');
+  });
+
+  it('同原文跨轮恒同占位（不同上下文含同 token 亦同占位）', () => {
+    expect(redactMemoryCandidateText(`A ${token}`)).toContain('<secret:GitHubToken>');
+    expect(redactMemoryCandidateText(`B ${token} C`)).toContain('<secret:GitHubToken>');
+  });
+
+  it('无凭据形态时原样返回', () => {
+    const raw = '普通记忆内容，无任何凭据形态';
+    expect(redactMemoryCandidateText(raw)).toBe(raw);
+  });
+});
+
+describe('collectBaselineMemoryMessages 抽取源脱敏', () => {
+  it('抽取源中的凭据替换为占位符（provider 可见内容不含原文）', () => {
+    const token = 'ghp_' + 'b'.repeat(36);
+    const picked = collectBaselineMemoryMessages([
+      { role: 'user', content: `帮我看看这个 key：${token}` },
+      { role: 'assistant', content: '收到' },
+    ]);
+    const joined = picked.map((m) => m.content).join('\n');
+    expect(joined).not.toContain(token);
+    expect(joined).toContain('<secret:GitHubToken>');
   });
 });
 

@@ -19,6 +19,7 @@ import {
 import { ChatMarkdown } from './ChatMarkdown';
 import { AsyncJobAsideCard } from './AsyncJobAsideCard';
 import { CompactionNoticeCard } from './CompactionNoticeCard';
+import { CompactionDividerCard } from './CompactionDividerCard';
 import { ChangeReviewBar } from './ChangeReviewBar';
 import { ChangeSummaryBar } from './ChangeSummaryBar';
 import {
@@ -50,6 +51,8 @@ import { RuleWizardDialog } from './RuleWizardDialog';
 import { SubagentScopeDialog } from './SubagentScopeDialog';
 import { ToolApprovalInlineCard, type ToolApprovalPayload } from './ToolApprovalCard';
 import { CfgApprovalCard, type CfgApprovalDecision, type CfgApprovalPayload } from './CfgApprovalCard';
+// info 只读会话徽标（只读聚焦会话子任务标识；子任务卡与右侧栏共用）
+import { AgentReadOnlyBadge } from './AgentReadOnlyBadge';
 import { AgentMistakeLimitDialog, type MistakeLimitPayload } from './AgentMistakeLimitDialog';
 import { AgentFirstChunkGateDialog, type FirstChunkGatePayload } from './AgentFirstChunkGateDialog';
 import { PlanReviewPanel } from './PlanReviewPanel';
@@ -70,6 +73,7 @@ import {
 	useThinkingTick,
 } from '../../utils/streamingStore';
 import { useAgentTurnFileChanges } from '../../hooks/useAgentTurnFileChanges';
+import { useCompactionDividerResume } from '../../hooks/useCompactionDividerResume';
 import type { AgentTurnFileChanges } from '../../utils/agentTurnFileChanges';
 import {
 	buildConversationRenderKey,
@@ -85,6 +89,7 @@ import {
 	useAppShellChromeCore,
 	useAppShellGitFiles,
 	useAppShellGitMeta,
+	useAppShellSettings,
 } from '../shell/appShellContexts';
 import { userMessageToSegments, type ComposerLineRange, type ComposerSegment } from '../../utils/composerSegments';
 import { partsToSegments, type UserMessagePart } from '../../utils/messageParts';
@@ -226,7 +231,9 @@ export type AgentChatPanelProps = {
 	onPlanReviewClose: () => void;
 	onPlanTodoToggle: (id: string) => void;
 	toolApprovalRequest: ToolApprovalPayload | null;
-	respondToolApproval: (allow: boolean) => void;
+
+	/** 回应工具审批（allow=false 拒绝；scope 存在时主进程记录会话内同类操作免审批） */
+	respondToolApproval: (allow: boolean, scope?: 'session') => void;
 	/** cfg:// 设置写审批请求（三态卡数据源） */
 	cfgApprovalRequest: CfgApprovalPayload | null;
 	/** cfg 设置写审批决策回调（once/session/deny） */
@@ -477,6 +484,18 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const streamingThinking = useStreamingThinking();
 	// 订阅 thinkingTick：仅用于 thinking 阶段每秒刷新耗时显示（订阅成立即可，不需要读值）
 	useThinkingTick();
+	// info 压缩展示开关（AC5）：settings 缺失时按缺省开渲染（分隔线与节省徽标可见）
+	const { agentCustomization: dividerAgentCustomization } = useAppShellSettings();
+	const compactionDisplay = useMemo(
+		() => dividerAgentCustomization.compactionDisplay ?? { showDivider: true, showSavings: true },
+		[dividerAgentCustomization.compactionDisplay]
+	);
+	// info 「查看压缩前」跳回（AC3）：以分隔线消息 id 为锚调 thread:resumeFromSummary 恢复压缩前上下文；
+	// info 成功刷新由主进程 done 事件既有链（loadMessages）驱动，失败经队列反馈通道提示可操作文案
+	const { resumingId: resumingDividerId, resume: resumeFromSummary } = useCompactionDividerResume({
+		threadId: messagesThreadId,
+		onFeedback: onQueueActionFeedback,
+	});
 	const chatVisiblePersistedMessages = useMemo(
 		() => filterDuplicateSubAgentReplies(persistedMessages, agentSession?.agentsById),
 		[persistedMessages, agentSession?.agentsById]
@@ -659,6 +678,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							<span className={`ref-agent-session-status ref-agent-session-status--${agent.status}`}>
 								{agentStatusLabel(t, agent.status)}
 							</span>
+							{agent.readOnly ? <AgentReadOnlyBadge label={t('agent.session.readOnly')} /> : null}
 							<span className="ref-sub-agent-task-card-title">{agent.title}</span>
 							<span className="ref-sub-agent-task-card-elapsed">
 								{formatTaskElapsed(agent.startedAt, agent.closedAt)}
@@ -1801,12 +1821,13 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			}
 			const convoKey = conversationRenderKey;
 			const { isLast, agentOrPlanStreaming, liveThoughtMeta } = computeAssistantRuntime(i);
-			// info 末轮聚焦填充仅对未终结的轮次生效：失败/中止轮已结束，
-			// info 若继续填充会把气泡撑到视口底部，重试入口上方出现大片空白
+			// info 末轮聚焦填充仅对进行中的轮次生效：轮次已结束（完成/失败/中止）就归零，
+			// info 否则补高把内容撑到视口底部，审阅改动条与回复内容之间出现大片空白
 			const assistantTurnFocusFillPx =
 				m.role === 'assistant' &&
 				i === lastAssistantMessageIndex &&
 				i === displayMessages.length - 1 &&
+				awaitingReply &&
 				m.status !== 'failed' &&
 				m.status !== 'aborted'
 					? effectiveActiveTurnSpacerPx
@@ -1852,6 +1873,28 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					return (
 						<div className="ref-msg-slot ref-msg-slot--user">
 							<CompactionNoticeCard meta={m.meta.compaction} content={m.content} />
+						</div>
+					);
+				}
+				// info 压缩救援分隔线（细线+徽标；与压缩卡互斥，Q1 形态；按设置开关渲染；带「查看压缩前」跳回入口）
+				if (m.meta?.compactionDivider) {
+					// 分隔线消息 id（跳回 RPC 的压缩边界锚点；缺失时不挂载入口）
+					const dividerMessageId = m.id;
+					return (
+						<div className="ref-msg-slot ref-msg-slot--user">
+							<CompactionDividerCard
+								meta={m.meta}
+								showDivider={compactionDisplay.showDivider !== false}
+								showSavings={compactionDisplay.showSavings !== false}
+								expanding={dividerMessageId !== undefined && resumingDividerId === dividerMessageId}
+								onExpand={
+									dividerMessageId
+										? () => {
+												void resumeFromSummary(dividerMessageId);
+											}
+										: undefined
+								}
+							/>
 						</div>
 					);
 				}
@@ -2895,8 +2938,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			{toolApprovalRequest ? (
 				<ToolApprovalInlineCard
 					payload={toolApprovalRequest}
-					onAllow={() => respondToolApproval(true)}
-					onDeny={() => respondToolApproval(false)}
+					onAllow={(scope) => void respondToolApproval(true, scope)}
+					onDeny={() => void respondToolApproval(false)}
 					// info shell 类工具（run_command/terminal/旧 Bash）展示命令审批标题；
 					// info mcp__ 前缀为 MCP 工具调用审批；debug 为调试操作审批；其余为写入审批
 					title={

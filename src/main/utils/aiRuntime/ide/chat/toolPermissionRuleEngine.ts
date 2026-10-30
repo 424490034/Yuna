@@ -36,6 +36,10 @@ export interface InteractionSafetySettings {
   shouldAvoidPermissionPrompts: boolean;
   toolPermissionRules: AgentToolPermissionRule[];
   /**
+   * 受限目录列表（AA4 设置域）：命中即无论档位强制审批；空数组缺省行为不变
+   */
+  restrictedFolders?: string[];
+  /**
    * 实时权限规则读取器（可选）：审批卡「始终允许」写入的新规则当轮即生效，
    * 读取器缺省时退化为轮次开始时的快照规则。
    */

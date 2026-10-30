@@ -16,7 +16,7 @@ export const IDE_STREAM_SALVAGE_MAX = 2;
 
 /** transient 流错误特征：传输/流读取类可恢复故障（网络断开、流提前终止、服务端 5xx 等） */
 const TRANSIENT_STREAM_ERROR_RE =
-  /(stream|socket|network|connection|econn|epipe|terminated|fetch failed|timeout|reset by peer|premature close|overloaded|internal server error|server error|5\d\d|interrupted|aborted before)/i;
+  /(stream|socket|network|connection|econn|epipe|terminated|fetch failed|timeout|reset by peer|premature close|overloaded|internal[ _]server[ _]error|server[ _]error|5\d\d|interrupted|aborted before)/i;
 
 /** 非 transient 特征：拒绝/权限/配额类错误重试无意义（恢复后必然再次失败） */
 const NON_TRANSIENT_STREAM_ERROR_RE =

@@ -44,12 +44,13 @@ export interface IdeUsageEvent {
   cacheWrite?: number;
   /** 对话模式（agent/plan/team 等，渲染端 Mode 列展示用） */
   mode?: string;
-  /** 事件目的（缺省轮次；cache-warm=缓存预热请求） */
-  purpose?: 'turn' | 'cache-warm';
+  /** 事件目的（缺省轮次；cache-warm=缓存预热请求；turn-error=失败/中止轮已消耗用量落账） */
+  purpose?: 'turn' | 'cache-warm' | 'turn-error';
 }
 
 /** 用量事件保留上限（超出淘汰最旧） */
-export const MAX_USAGE_EVENTS = 20000;
+// info 事件滚动上限（降低淘汰导致的 rollup 失真）；仅模块内使用，不导出（导出面收敛，且规避打包器跨 chunk 符号异常）
+const MAX_USAGE_EVENTS = 20000;
 
 /** 用量保留天数（30 天裁剪） */
 const USAGE_RETENTION_DAYS = 30;
@@ -255,6 +256,7 @@ export interface ThreadCacheMetrics {
 
 /**
  * 逐会话缓存效果聚合（纯函数；按 threadId 过滤 turn/warm 事件；用于核对 90-95% 命中率目标）。
+ * turn-error（失败/中止轮）不计入：失败遥测的 partial 用量非完整轮次样本，混入会污染命中率口径。
  * @param events 用量事件
  * @param threadId 线程 id
  * @returns 缓存指标
@@ -274,6 +276,10 @@ export function aggregateThreadCacheMetrics(
     if (event.purpose === 'cache-warm') {
       warmRequests += 1;
       warmCacheReadTokens += event.cacheRead ?? 0;
+      continue;
+    }
+    // info 失败/中止轮事件仅作失败遥测，不入缓存效果样本
+    if (event.purpose === 'turn-error') {
       continue;
     }
     turns += 1;

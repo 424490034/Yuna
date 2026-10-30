@@ -1,0 +1,69 @@
+/**
+ * settingsNavRedirect.test — 设置页导航重定向映射回归。
+ *
+ * 口径：17 项旧导航（6 项沿用 + 11 项迁移）必须全部可解析为新导航 + tab；
+ * 未知 id 回退通用页；重定向期不丢深链 tab。
+ */
+import {
+	ALL_SETTINGS_NAV_IDS,
+	LEGACY_SETTINGS_NAV_REDIRECT,
+	isKnownSettingsNavRequest,
+	resolveSettingsNavRequest,
+} from '../settingsNav';
+
+describe('resolveSettingsNavRequest 旧导航重定向', () => {
+	it('11 项旧导航 id 全部映射到新导航 + 对应 tab', () => {
+		const expected: Array<[string, string, string]> = [
+			// [旧 id, 新导航, 新 tab]
+			['appearance', 'general', 'appearance'],
+			['editor', 'general', 'editor'],
+			['autoUpdate', 'general', 'autoUpdate'],
+			['plan', 'models', 'plan'],
+			['prompts', 'agents', 'prompts'],
+			['team', 'agents', 'team'],
+			['bots', 'agents', 'bots'],
+			['browser', 'search', 'browser'],
+			['indexing', 'search', 'indexing'],
+			['codeCli', 'tools', 'codeCli'],
+			['languageServers', 'tools', 'languageServers'],
+		];
+		for (const [legacyId, nav, tab] of expected) {
+			const target = resolveSettingsNavRequest(legacyId);
+			expect(target.nav).toBe(nav);
+			expect(target.tab).toBe(tab);
+		}
+	});
+
+	it('6 项沿用导航 id 原样透传（不带 tab）', () => {
+		for (const id of ['general', 'models', 'agents', 'search', 'ecosystem', 'diagnostics']) {
+			const target = resolveSettingsNavRequest(id);
+			expect(target.nav).toBe(id);
+			expect(target.tab).toBeUndefined();
+		}
+	});
+
+	it('未知 id 回退通用页', () => {
+		expect(resolveSettingsNavRequest('not-a-nav')).toEqual({ nav: 'general' });
+		expect(resolveSettingsNavRequest('')).toEqual({ nav: 'general' });
+	});
+});
+
+describe('isKnownSettingsNavRequest 白名单校验', () => {
+	it('接受全部新导航 id', () => {
+		expect(ALL_SETTINGS_NAV_IDS).toHaveLength(7);
+		for (const id of ALL_SETTINGS_NAV_IDS) {
+			expect(isKnownSettingsNavRequest(id)).toBe(true);
+		}
+	});
+
+	it('接受全部旧导航重定向键', () => {
+		for (const id of Object.keys(LEGACY_SETTINGS_NAV_REDIRECT)) {
+			expect(isKnownSettingsNavRequest(id)).toBe(true);
+		}
+	});
+
+	it('拒绝未知 id', () => {
+		expect(isKnownSettingsNavRequest('terminal')).toBe(false);
+		expect(isKnownSettingsNavRequest('about')).toBe(false);
+	});
+});

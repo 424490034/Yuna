@@ -40,6 +40,36 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.serviceChannelEnabled', type: 'boolean', default: false, description: '常驻服务能力' },
   // info 常驻服务注册表条目数量上限
   { id: 'agent.serviceRegistryLimit', type: 'number', default: 16, description: '常驻服务条目上限' },
+  // info 成本闸两档美元预算（0=不限；会话档轮前判定，单日档跨日滚动）
+  {
+    id: 'agent.costGate',
+    type: 'record',
+    default: { sessionBudgetUsd: 0, dailyBudgetUsd: 0 },
+    description: '成本闸预算（美元）',
+  },
+  // info blob 内容寻址外置（缺省关闭；关闭时持久化载荷行为与既有链路一致）
+  {
+    id: 'agent.blob',
+    type: 'record',
+    default: { enabled: false, ttlHours: 168 },
+    description: 'blob 外置开关与引用保留窗口',
+  },
+  // info 按模型压缩触发阈值覆盖（缺省关闭；关闭时窗口档位表行为零漂移；渲染层设置 UI 挂起，设置文件手改可配）
+  {
+    id: 'agent.compactionModelThresholds',
+    type: 'record',
+    default: { enabled: false, entries: [] },
+    description: '按模型压缩触发阈值覆盖（match 支持 id/provider/id 精确与 * 前缀）',
+  },
+  // info 稳定知识块（缺省关闭；关闭时播种/冻结/巩固桥接全链路空操作）
+  {
+    id: 'agent.stableKnowledge',
+    type: 'boolean',
+    default: false,
+    description: '稳定知识块冻结注入开关',
+  },
+  // info 受限目录审批升级（空数组不改变现状；命中即无论档位强制审批）
+  { id: 'agent.restrictedFolders', type: 'array', default: [], description: '受限目录列表' },
   // info 记忆后端（互斥选择；缺省关闭）
   { id: 'memory.backend', type: 'enum', default: 'off', enumValues: ['off', 'local', 'mnemopi', 'hindsight'], description: '记忆后端' },
   // info 多代理 IRC 总线开关（缺省启用；flat 键，cfg:// 可写）

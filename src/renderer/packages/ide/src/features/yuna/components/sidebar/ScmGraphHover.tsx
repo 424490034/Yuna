@@ -57,6 +57,27 @@ function formatRelativeTime(ts: number, t: TFunction): string {
 }
 
 /**
+ * 悬停正文紧凑化：去首尾空白行 + 连续空行折叠为单空行。
+ * 防提交信息以空行/多空行开头时，行钳制命中空白行导致浮层大量留白。
+ */
+function compactBody(body: string): string {
+	return body
+		.replace(/\r/g, '')
+		.split('\n')
+		.reduce<string[]>((lines, line) => {
+			const isBlank = line.trim() === '';
+			// info 仅在非空行之间保留一个空行；首/尾空行丢弃
+			if (isBlank && (lines.length === 0 || lines[lines.length - 1] === '')) {
+				return lines;
+			}
+			lines.push(isBlank ? '' : line);
+			return lines;
+		}, [])
+		.join('\n')
+		.replace(/\n+$/, '');
+}
+
+/**
  * 提交悬停面板（fixed 定位 + portal 渲染，脱离虚拟列表的 transform 包含块）。
  */
 export function ScmGraphHover({ rect, commit, colorSlot }: Props) {
@@ -83,6 +104,12 @@ export function ScmGraphHover({ rect, commit, colorSlot }: Props) {
 
 	/** 相对时间文案 */
 	const relativeTime = useMemo(() => formatRelativeTime(commit.date, t), [commit.date, t]);
+
+	/** 正文紧凑化结果（空白行清洗；空串则不渲染正文段） */
+	const compactedBody = useMemo(() => compactBody(commit.body), [commit.body]);
+
+	/** 提交标题（去首尾空白，防尾随换行撑行高） */
+	const subject = useMemo(() => commit.subject.trim(), [commit.subject]);
 
 	/** 变更统计文案（文件数 / 新增 / 删除） */
 	const stats = commit.statistics;
@@ -122,10 +149,10 @@ export function ScmGraphHover({ rect, commit, colorSlot }: Props) {
 					{relativeTime}
 				</span>
 			</div>
-			{/* 提交消息（标题 + 正文） */}
+			{/* 提交消息（标题 + 正文；正文经空白行清洗，防浮层留白） */}
 			<div className="ref-scm-graph-hover-message">
-				<span className="ref-scm-graph-hover-subject">{commit.subject}</span>
-				{commit.body ? <span className="ref-scm-graph-hover-body">{commit.body}</span> : null}
+				<span className="ref-scm-graph-hover-subject">{subject}</span>
+				{compactedBody ? <span className="ref-scm-graph-hover-body">{compactedBody}</span> : null}
 			</div>
 			{/* 变更统计 */}
 			{statsText}

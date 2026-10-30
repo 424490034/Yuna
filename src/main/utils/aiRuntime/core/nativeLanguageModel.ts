@@ -124,12 +124,18 @@ function isRetryableHttpStatus(status: number): boolean {
   );
 }
 
-// info P0-A: 解析 Retry-After 响应头为毫秒（仅支持秒数形式；解析失败返回 undefined）
+// info Retry-After 独立上限（毫秒）：异常网关可能下发超大退避值（如 3600s），
+// info 不设上限会让传输重试挂等 1 小时；与 TRANSPORT_BACKOFF_CAP_MS（正常退避上限）独立口径
+const RETRY_AFTER_MAX_MS = 60_000;
+
+// info 解析 Retry-After 响应头为毫秒（仅支持秒数形式；结果钳到 60s 上限；解析失败返回 undefined）
 function parseRetryAfterMs(headers: Headers): number | undefined {
   const value = headers.get('retry-after');
   if (!value) return undefined;
   const seconds = Number(value);
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(seconds * 1000, RETRY_AFTER_MAX_MS);
+  }
   return undefined;
 }
 

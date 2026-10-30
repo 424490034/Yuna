@@ -13,6 +13,7 @@ import {
   retryMcpServer,
   restartMcpServer,
   trustMcpServer,
+  setBuiltinServerEnabled,
   listMcpTools,
   listMcpResources,
   readMcpResource,
@@ -332,6 +333,20 @@ export async function mcpBuiltinUpdateSettingHandler({
   const updated = updateBuiltinMcpSettings(requestBody.body.patch);
   aiLogger.info('[McpHandler] 内置 server 设置已更新,重启后生效');
   return { data: updated };
+}
+
+// info 启用/停用按需内置 server（如 GitHub CLI）
+export async function mcpBuiltinSetEnabledHandler({
+  requestBody,
+}: {
+  requestBody: { body: { serverId: string; enabled: boolean } };
+}): Promise<{ data: unknown }> {
+  const { serverId, enabled } = requestBody.body;
+  if (!serverId || typeof enabled !== 'boolean') {
+    throw new Error('缺少 serverId 或 enabled 参数');
+  }
+  const info = await setBuiltinServerEnabled(serverId, enabled);
+  return { data: info };
 }
 
 // info 导入 MCP 配置（标准 mcpServers JSON 格式）

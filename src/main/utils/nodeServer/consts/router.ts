@@ -999,6 +999,8 @@ export enum NodeIPCServerUrl {
   McpAbortTool = '/mcp/abort-tool',
   McpBuiltinListSettings = '/mcp/builtin-list-settings',
   McpBuiltinUpdateSetting = '/mcp/builtin-update-setting',
+  // info 按需内置 server 启用/停用
+  McpBuiltinSetEnabled = '/mcp/builtin-set-enabled',
   McpRetry = '/mcp/retry',
   McpRestart = '/mcp/restart',
   McpTrustServer = '/mcp/trust-server',

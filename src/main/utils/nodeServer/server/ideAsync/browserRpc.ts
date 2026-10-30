@@ -13,16 +13,31 @@ export type IdeBrowserRpcResp = Record<string, unknown>;
 
 type Props = LogicFuncProps<IdeBrowserRpcReq, IdeBrowserRpcResp>;
 
-/** 打开设置页导航白名单校验 */
+/** 打开设置页导航白名单（与渲染层 ALL_SETTINGS_NAV_IDS 的 7 项一级导航同步） */
 const SETTINGS_NAV_WHITELIST = new Set([
   'general',
-  'appearance',
-  'browser',
-  'terminal',
-  'mcp',
+  'models',
+  'agents',
+  'search',
   'ecosystem',
-  'about',
+  'tools',
+  'diagnostics',
 ]);
+
+/** 旧导航 id → 新一级导航（重定向期兼容历史调用方，映射口径与渲染层重定向表一致） */
+const LEGACY_SETTINGS_NAV_REDIRECT: Record<string, string> = {
+  appearance: 'general',
+  editor: 'general',
+  autoUpdate: 'general',
+  plan: 'models',
+  prompts: 'agents',
+  team: 'agents',
+  bots: 'agents',
+  browser: 'search',
+  indexing: 'search',
+  codeCli: 'tools',
+  languageServers: 'tools',
+};
 
 /** /ide/browser/rpc 入口：独立浏览器窗口 → 宿主窗口的跨窗口联动 */
 export default async function (props: Props): Promise<IdeBrowserRpcResp> {
@@ -44,7 +59,9 @@ export default async function (props: Props): Promise<IdeBrowserRpcResp> {
   switch (action) {
     case 'requestOpenSettings': {
       // info 通知宿主窗口打开设置页（渲染层 subscribeOpenSettingsNav 消费）并前置宿主
-      const nav = typeof args[0] === 'string' ? args[0] : 'general';
+      // info 旧导航 id 先经重定向映射归一为新一级导航，再过白名单
+      const rawNav = typeof args[0] === 'string' ? args[0] : 'general';
+      const nav = LEGACY_SETTINGS_NAV_REDIRECT[rawNav] ?? rawNav;
       if (!SETTINGS_NAV_WHITELIST.has(nav)) {
         return { ok: false, error: 'invalid-nav' };
       }

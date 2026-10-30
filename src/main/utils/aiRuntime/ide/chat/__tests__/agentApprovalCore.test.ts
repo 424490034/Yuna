@@ -1,3 +1,6 @@
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import {
   isSafeShellCommandForAutoApprove,
   resolveToolPermissionFromRules,
@@ -7,9 +10,11 @@ import {
   resolveCapabilityToolGateAction,
   resolveCapabilityToolGateDecision,
   resolveEffectiveToolPermissionRules,
+  resolveRestrictedFolderGateAction,
   type AgentToolPermissionRule,
   type ApprovalToolCall,
   type InteractionSafetySettings,
+  type RestrictedFolderSafetySettings,
 } from '../agentApprovalCore';
 
 /** resolveToolPermissionFromRules：deny > ask > allow 优先级与匹配语义 */
@@ -547,5 +552,102 @@ describe('resolveCapabilityToolGateDecision', () => {
       call: makeCall('computer'),
     });
     expect(decision.action).toBe('reject');
+  });
+});
+
+/** 受限目录审批升级（AA3）：命中时无论审批档位一律升级为显式审批 */
+describe('受限目录审批升级', () => {
+  const base: InteractionSafetySettings = {
+    confirmWrites: false,
+    mistakeLimitEnabled: true,
+    mistakeThreshold: 5,
+    shellPermissionMode: 'always',
+    skipSafeShellCommandsConfirm: true,
+    shouldAvoidPermissionPrompts: false,
+    toolPermissionRules: [],
+  };
+
+  let workRoot = '';
+  let secretDir = '';
+
+  beforeAll(() => {
+    workRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'approval-restricted-'));
+    secretDir = path.join(workRoot, 'secrets');
+    fs.mkdirSync(secretDir);
+    fs.writeFileSync(path.join(secretDir, 'key.txt'), 'k');
+  });
+
+  afterAll(() => {
+    fs.rmSync(workRoot, { recursive: true, force: true });
+  });
+
+  /** 构造携带受限目录配置的安全设置（folders 覆盖缺省 secretDir） */
+  const withRestricted = (
+    folders: string[] = [secretDir],
+    overrides: Partial<InteractionSafetySettings> = {},
+  ): RestrictedFolderSafetySettings => ({
+    ...base,
+    ...overrides,
+    restrictedFolders: folders,
+    restrictedFolderCwd: workRoot,
+  });
+
+  it('always 档（yolo）下 cwd 位于受限目录时 shell 命令仍强制审批', () => {
+    // info shell 类按 cwd 判定：受限目录覆盖会话工作目录时，命令执行升级为显式审批
+    expect(
+      shouldGateShellCommand(withRestricted([workRoot]), 'git status'),
+    ).toBe(true);
+  });
+
+  it('always 档下受限目录内写目标仍强制审批（带路径主体）', () => {
+    expect(
+      shouldGateWriteTool(withRestricted(), path.join(secretDir, 'new.txt')),
+    ).toBe(true);
+  });
+
+  it('受限目录未覆盖 cwd 与写目标时 always 档维持放行（不改变现状）', () => {
+    const settings = withRestricted();
+    expect(shouldGateShellCommand(settings, 'git status')).toBe(false);
+    expect(
+      shouldGateWriteTool(settings, path.join(workRoot, 'outside.txt')),
+    ).toBe(false);
+  });
+
+  it('未配置受限目录时各档行为不变', () => {
+    expect(shouldGateShellCommand(base, 'git status')).toBe(false);
+    expect(shouldGateWriteTool(base)).toBe(false);
+  });
+
+  it('无交互 UI：命中即拒绝，未命中不干预', () => {
+    const hit = resolveRestrictedFolderGateAction({
+      restrictedFolders: [secretDir],
+      toolName: 'read_file',
+      args: { path: path.join(secretDir, 'key.txt') },
+      cwd: workRoot,
+      interactive: false,
+    });
+    expect(hit?.action).toBe('reject');
+    expect(hit?.reason).toContain('secrets');
+    const miss = resolveRestrictedFolderGateAction({
+      restrictedFolders: [secretDir],
+      toolName: 'read_file',
+      args: { path: path.join(workRoot, 'outside.txt') },
+      cwd: workRoot,
+      interactive: false,
+    });
+    expect(miss).toBeUndefined();
+  });
+
+  it('deny 策略优先级不受受限目录升级影响（规则 deny 先行拒绝）', () => {
+    // info 规则引擎 deny 在默认闸门之前先行拒绝：受限目录升级只升级放行，不降级 deny
+    const denyRules: AgentToolPermissionRule[] = [
+      { behavior: 'deny', toolName: 'write_file' },
+    ];
+    expect(
+      resolveToolPermissionFromRules(
+        { name: 'write_file', arguments: { path: secretDir } },
+        denyRules,
+      ),
+    ).toBe('deny');
   });
 });

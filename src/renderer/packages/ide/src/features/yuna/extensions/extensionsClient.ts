@@ -340,6 +340,8 @@ export type ExtVscodeSkipReason =
 	| 'not-extension-dir'
 	/** 清单字段非法 / id 与版本不能安全落盘 */
 	| 'invalid-manifest'
+	/** 非语言类扩展（主题、组件等功能性扩展） */
+	| 'not-language-extension'
 	/** 引擎要求高于宿主支持版本 */
 	| 'engine-incompatible'
 	/** 已安装同 id 扩展 */

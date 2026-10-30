@@ -1,0 +1,248 @@
+/**
+ * modelCompactionThresholdCore — 按模型窗口档位的压缩触发阈值纯核心（洋葱圈 Core 层）
+ *
+ * 职责：把模型 contextWindow 映射为压缩触发上限——窗口分档后短窗档采用更低触发
+ * 比例（阈值不高于长窗，更早压缩、留足反弹余量，缓解小窗连环压缩），长窗档沿用
+ * 既有统一口径（有效窗口 85%）；窗口未知（非正数）时回退统一公式
+ * computeCompactTokenLimit，保证与渲染层计量条同刻度。
+ *
+ * 可配覆盖：设置域 agent.compactionModelThresholds（enabled 缺省关闭，缺省行为
+ * 与未接入前 bit-identical）——条目按 match（模型 id / provider/id 精确值或
+ * `*` 结尾前缀）命中当前模型时覆盖档位表：fixedTokens 直用为触发阈值，
+ * threshold 作为基础窗口按档位表口径折算。
+ */
+
+import {
+  computeCompactTokenLimit,
+  computeEffectiveWindowTokens,
+} from '../../../../../shared/ai/ideContextWindow';
+
+/** 压缩触发最小下限（token）：极小窗口兜底（与共享模块最小压缩预算同值） */
+export const MIN_MODEL_COMPACT_THRESHOLD_TOKENS = 2_048;
+
+/** 窗口档位条目：窗口 ≤ maxWindowTokens 时按 ratio 比例触发 */
+export interface ModelWindowTier {
+  /** 档位键（观测快照用） */
+  key: string;
+  /** 档位窗口上限（token）；末档为 Infinity 兜底 */
+  maxWindowTokens: number;
+  /** 触发比例（占有效窗口） */
+  ratio: number;
+}
+
+/** 窗口档位表：按声明顺序首条命中，短窗比例不高于长窗 */
+export const MODEL_WINDOW_TIERS: ModelWindowTier[] = [
+  { key: 'tiny', maxWindowTokens: 32_000, ratio: 0.7 },
+  { key: 'small', maxWindowTokens: 128_000, ratio: 0.75 },
+  { key: 'standard', maxWindowTokens: Number.POSITIVE_INFINITY, ratio: 0.85 },
+];
+
+/** 阈值解析结论 */
+export interface ModelCompactionThreshold {
+  /** 生效触发上限（token） */
+  thresholdTokens: number;
+  /** 阈值来源：tier=窗口档位表；fallback=统一公式回退（窗口未知）；config=可配覆盖命中 */
+  source: 'tier' | 'fallback' | 'config';
+  /** 命中档位键（回退与配置命中时为 null） */
+  tierKey: string | null;
+  /** 配置命中键（config 来源携带；其余来源无此字段） */
+  configKey?: string;
+}
+
+/** 可配条目（设置域 agent.compactionModelThresholds.entries 单条） */
+export interface ModelCompactionThresholdConfigEntry {
+  /** 模型匹配键：模型 id 或 provider/id 精确值，或 `*` 结尾前缀 */
+  match: string;
+  /** 基础窗口（token）：按窗口档位表折算触发阈值 */
+  threshold?: number;
+  /** 固定触发阈值（token）：直用，优先于 threshold */
+  fixedTokens?: number;
+}
+
+/** 可配设置域解析产物 */
+export interface ModelCompactionThresholdConfig {
+  /** 覆盖开关（缺省 false，保证未配置时行为零漂移） */
+  enabled: boolean;
+  /** 合法条目（非法条目解析期剔除） */
+  entries: ModelCompactionThresholdConfigEntry[];
+}
+
+/** 配置命中目标模型 */
+export interface ModelCompactionThresholdModel {
+  /** 厂商标识（可选；provider/id 复合键匹配用） */
+  provider?: string;
+  /** 模型 id */
+  id: string;
+}
+
+/** 可配覆盖入参（config 缺省或未启用时走既有档位表，行为零漂移） */
+export interface ModelCompactionThresholdOverrides {
+  /** 可配设置域原始值（设置快照 compactionModelThresholds 分区直传） */
+  config?: unknown;
+  /** 命中目标模型（缺省不参与匹配） */
+  model?: ModelCompactionThresholdModel;
+}
+
+/** 按窗口取档位：声明顺序首条 maxWindowTokens ≥ 窗口 的条目（末档为 Infinity，理论恒命中） */
+function matchWindowTier(windowTokens: number): ModelWindowTier {
+  for (const tier of MODEL_WINDOW_TIERS) {
+    if (windowTokens <= tier.maxWindowTokens) {
+      return tier;
+    }
+  }
+  return MODEL_WINDOW_TIERS[MODEL_WINDOW_TIERS.length - 1]!;
+}
+
+/**
+ * 解析模型压缩触发阈值：
+ * 窗口未知（非正数）→ 回退统一公式 computeCompactTokenLimit；
+ * 可配覆盖命中（overrides 开启且条目匹配当前模型）→ 配置阈值优先；
+ * 命中档位 → floor(有效窗口 × 档位比例)，最小下限兜底。
+ */
+export function resolveModelCompactionThreshold(
+  contextWindowTokens: number,
+  maxOutputTokens?: number,
+  overrides?: ModelCompactionThresholdOverrides,
+): ModelCompactionThreshold {
+  // info 可配覆盖命中：配置条目优先于档位表（未开启/无模型/无命中均回落既有链，零漂移）
+  const configEntry = resolveConfigEntry(overrides);
+  if (configEntry) {
+    return resolveConfigThreshold(configEntry, maxOutputTokens);
+  }
+  // info 窗口未知：回退统一公式，与渲染层计量条保持同刻度
+  if (!(contextWindowTokens > 0)) {
+    return {
+      thresholdTokens: computeCompactTokenLimit(contextWindowTokens, maxOutputTokens),
+      source: 'fallback',
+      tierKey: null,
+    };
+  }
+  const tier = matchWindowTier(contextWindowTokens);
+  const effectiveWindow = computeEffectiveWindowTokens(contextWindowTokens, maxOutputTokens);
+  return {
+    thresholdTokens: Math.max(
+      MIN_MODEL_COMPACT_THRESHOLD_TOKENS,
+      Math.floor(effectiveWindow * tier.ratio),
+    ),
+    source: 'tier',
+    tierKey: tier.key,
+  };
+}
+
+/** 正数有限数值守卫（配置字段有效性） */
+function isPositiveFinite(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+/**
+ * 解析可配设置域（非法条目静默剔除，不抛错——设置手改不阻断对话链路）：
+ * 非 record 或 enabled 非 true → 关闭；条目须 match 非空且 threshold/fixedTokens 至少一个为正有限数。
+ */
+export function parseModelCompactionThresholdConfig(raw: unknown): ModelCompactionThresholdConfig {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { enabled: false, entries: [] };
+  }
+  const section = raw as Record<string, unknown>;
+  if (section.enabled !== true) {
+    return { enabled: false, entries: [] };
+  }
+  if (!Array.isArray(section.entries)) {
+    return { enabled: true, entries: [] };
+  }
+  const entries: ModelCompactionThresholdConfigEntry[] = [];
+  for (const rawEntry of section.entries) {
+    if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+      continue;
+    }
+    const record = rawEntry as Record<string, unknown>;
+    if (typeof record.match !== 'string' || record.match.trim().length === 0) {
+      continue;
+    }
+    const entry: ModelCompactionThresholdConfigEntry = { match: record.match };
+    if (isPositiveFinite(record.threshold)) {
+      entry.threshold = record.threshold;
+    }
+    if (isPositiveFinite(record.fixedTokens)) {
+      entry.fixedTokens = record.fixedTokens;
+    }
+    if (entry.threshold === undefined && entry.fixedTokens === undefined) {
+      continue;
+    }
+    entries.push(entry);
+  }
+  return { enabled: true, entries };
+}
+
+/** 单条匹配判定：`*` 结尾按前缀（含 `/` 时对照 provider/id 复合键，否则对照裸模型 id），否则精确对照 id 或复合键 */
+function entryMatchesModel(match: string, model: ModelCompactionThresholdModel): boolean {
+  const composite = model.provider ? `${model.provider}/${model.id}` : model.id;
+  if (match.endsWith('*')) {
+    const prefix = match.slice(0, -1);
+    const target = prefix.includes('/') ? composite : model.id;
+    return target.startsWith(prefix);
+  }
+  return match === model.id || match === composite;
+}
+
+/** 配置命中：精确键优先（任何前缀之前），前缀键最长者胜出（无命中返回 null） */
+export function matchModelCompactionThresholdConfigEntry(
+  entries: readonly ModelCompactionThresholdConfigEntry[],
+  model: ModelCompactionThresholdModel,
+): ModelCompactionThresholdConfigEntry | null {
+  for (const entry of entries) {
+    if (!entry.match.endsWith('*') && entryMatchesModel(entry.match, model)) {
+      return entry;
+    }
+  }
+  let best: ModelCompactionThresholdConfigEntry | null = null;
+  let bestLength = -1;
+  for (const entry of entries) {
+    if (entry.match.endsWith('*') && entryMatchesModel(entry.match, model) && entry.match.length > bestLength) {
+      best = entry;
+      bestLength = entry.match.length;
+    }
+  }
+  return best;
+}
+
+/** 解析可配覆盖命中（未提供模型/未开启/无命中返回 null） */
+function resolveConfigEntry(
+  overrides?: ModelCompactionThresholdOverrides,
+): ModelCompactionThresholdConfigEntry | null {
+  const model = overrides?.model;
+  if (!model || model.id.length === 0) {
+    return null;
+  }
+  const config = parseModelCompactionThresholdConfig(overrides?.config);
+  if (!config.enabled) {
+    return null;
+  }
+  return matchModelCompactionThresholdConfigEntry(config.entries, model);
+}
+
+/** 按命中条目解析阈值：fixedTokens 直用（钳最小下限）；threshold 作为基础窗口按档位表折算 */
+function resolveConfigThreshold(
+  entry: ModelCompactionThresholdConfigEntry,
+  maxOutputTokens?: number,
+): ModelCompactionThreshold {
+  const base: ModelCompactionThreshold = {
+    thresholdTokens: 0,
+    source: 'config',
+    tierKey: null,
+    configKey: entry.match,
+  };
+  if (entry.fixedTokens !== undefined) {
+    return { ...base, thresholdTokens: Math.max(MIN_MODEL_COMPACT_THRESHOLD_TOKENS, Math.floor(entry.fixedTokens)) };
+  }
+  // info threshold 为基础窗口语义：同窗口档位表口径折算（短窗档低比例随之生效）
+  const baseWindow = entry.threshold ?? 0;
+  if (!(baseWindow > 0)) {
+    return { ...base, thresholdTokens: computeCompactTokenLimit(baseWindow, maxOutputTokens) };
+  }
+  const tier = matchWindowTier(baseWindow);
+  const effectiveWindow = computeEffectiveWindowTokens(baseWindow, maxOutputTokens);
+  return {
+    ...base,
+    thresholdTokens: Math.max(MIN_MODEL_COMPACT_THRESHOLD_TOKENS, Math.floor(effectiveWindow * tier.ratio)),
+  };
+}

@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { appendMemoryNotes } from './memdir';
+import { appendMemoryNotes, rebuildMemoryIndex } from './memdir';
 import { buildRelevantMemoryContext } from './findRelevantMemories';
 
 describe('findRelevantMemories — 无辅助模型配置启发式召回', () => {
@@ -40,5 +40,54 @@ describe('findRelevantMemories — 无辅助模型配置启发式召回', () => 
       query: '任意查询',
     });
     expect(block).toBe('');
+  });
+
+  it('召回出站过凭据脱敏闸：写入侧盲区形态被稳定占位兜底', async () => {
+    // info github_pat_ 长格式不在写入侧前缀正则（sk|pk|ghp|gho|ghs|xox）覆盖内，
+    // info 经召回出站闸转稳定命名占位（provider 可见内容不含凭据原文）
+    const token = 'github_pat_' + 'c'.repeat(30);
+    await fs.mkdir(path.join(root, '.yuna', 'memory'), { recursive: true });
+    await fs.writeFile(
+      path.join(root, '.yuna', 'memory', 'deploy凭据.md'),
+      [
+        '---',
+        'name: 部署凭据',
+        'description: 部署凭据令牌记录',
+        'type: project',
+        'veracity: stated',
+        'trustTier: STATED',
+        `updated: ${new Date().toISOString()}`,
+        '---',
+        '',
+        `部署时使用 ${token} 拉取镜像。`,
+        '',
+      ].join('\n'),
+      'utf-8',
+    );
+    // info 重建入口索引：手写主题文件纳入清单（appendMemoryNotes 仅自身写入后重建）
+    await rebuildMemoryIndex(root);
+    const block = await buildRelevantMemoryContext({
+      workspaceRoot: root,
+      query: '部署凭据 令牌 拉取镜像',
+    });
+    expect(block).not.toContain(token);
+    expect(block).toContain('<secret:GitHubToken>');
+  });
+
+  it('召回出站过凭据脱敏闸：旧条目无凭据原文时无损透传', async () => {
+    const raw = '旧记忆内容：使用 pnpm run build 构建，无任何凭据形态。';
+    await appendMemoryNotes(root, [
+      {
+        title: '构建命令',
+        description: '项目构建方式',
+        type: 'project',
+        content: raw,
+      },
+    ]);
+    const block = await buildRelevantMemoryContext({
+      workspaceRoot: root,
+      query: '构建命令是什么',
+    });
+    expect(block).toContain(raw);
   });
 });

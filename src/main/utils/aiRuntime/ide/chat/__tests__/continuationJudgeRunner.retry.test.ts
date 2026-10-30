@@ -50,3 +50,21 @@ describe('runUnexpectedStopJudge 一次性重试', () => {
     expect(generateTextMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('runUnexpectedStopJudge 统一缓存', () => {
+  beforeEach(() => {
+    generateTextMock.mockReset();
+  });
+
+  it('同文本第二次判定命中统一缓存不再调模型', async () => {
+    generateTextMock.mockResolvedValue({ text: 'NO' } as Awaited<ReturnType<typeof generateText>>);
+
+    const message = '统一缓存命中验证文本';
+    const first = await runUnexpectedStopJudge({ modelConfig: {} as AIAssistantRuntimeConfig, message });
+    const second = await runUnexpectedStopJudge({ modelConfig: {} as AIAssistantRuntimeConfig, message });
+
+    expect(first).toBe(false);
+    expect(second).toBe(false);
+    expect(generateTextMock).toHaveBeenCalledTimes(1);
+  });
+});

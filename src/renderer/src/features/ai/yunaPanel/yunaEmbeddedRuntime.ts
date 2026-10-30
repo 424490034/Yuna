@@ -79,6 +79,16 @@ export function buildYunaEmbeddedRuntime(input: YunaEmbeddedRuntimeInput): YunaE
     flashBanner: (text: string) => {
       void antdMessage.error(text);
     },
+    // info 外部焦点登记同步：定向推送命中时切换当前线程并刷新消息
+    applyExternalFocus: (threadId) => {
+      if (!threadId) {
+        return;
+      }
+      input.currentIdRef.current = threadId;
+      input.setCurrentId(threadId);
+    },
+    // info 待决交互兜底：嵌入入口由流事件与宿主初始化承载，无额外快照拉取
+    recoverPendingInteractions: NOOP,
     // info 壳与线程
     restoreAgentSession: NOOP,
     defaultModel: '',
