@@ -1,15 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import {
-	applyThemePresetToAppearance,
 	applyAppearanceSettingsToDom,
 	appearanceToUiPatch,
 	defaultAppearanceSettings,
 	nativeWindowChromeFromAppearance,
 	normalizeAppearanceSettings,
-	replaceBuiltinChromeColorsForScheme,
-	shouldMigrateChromeWhenLeavingScheme,
 	type AppAppearanceSettings,
 } from '../utils/appearanceSettings';
+import { resolveAppearanceForScheme } from '../utils/appearanceScheme';
 import { useAppColorScheme } from '../utils/useAppColorScheme';
 import {
 	type AppColorMode,
@@ -100,60 +98,34 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 		() => initialThemeSnapshot?.appearanceSettings ?? defaultAppearanceSettings()
 	);
 	const { effectiveScheme, setTransitionOrigin } = useAppColorScheme({ colorMode });
-	// info 编辑器主题跟随外观预设（背景/前景/accent 派生）；内置默认外观即出厂 void 主题
-	const monacoChromeTheme = ensureEditorThemeForAppearance(appearanceSettings, effectiveScheme);
+	// info 目标外观：按当前方案重算内置/预设配色（自定义按迁移门槛），渲染期即得到确定值，
+	// info 保证属性与内联变量同源，避免「旧设置 + 新方案」的中间态或冷启动首帧错配
+	const schemeAlignedAppearance = useMemo(
+		() => resolveAppearanceForScheme(appearanceSettings, effectiveScheme),
+		[appearanceSettings, effectiveScheme]
+	);
+	// info 编辑器主题跟随重算后的外观预设（背景/前景/accent 派生）；内置默认外观即出厂 void 主题
+	const monacoChromeTheme = ensureEditorThemeForAppearance(schemeAlignedAppearance, effectiveScheme);
 
-	const effectiveSchemePrevRef = useRef(effectiveScheme);
 	const shellRef = useRef(shell);
 	shellRef.current = shell;
 
 	useEffect(() => {
-		const prevScheme = effectiveSchemePrevRef.current;
-		if (prevScheme !== effectiveScheme) {
-			effectiveSchemePrevRef.current = effectiveScheme;
-			setAppearanceSettings((cur) => {
-				if (cur.themePresetId !== 'custom') {
-					const next = applyThemePresetToAppearance(cur, cur.themePresetId, effectiveScheme);
-					const s = shellRef.current;
-					if (s) {
-						queueMicrotask(() => {
-							void s.invoke('settings:set', {
-								ui: {
-									themePresetId: next.themePresetId,
-									accentColor: next.accentColor,
-									backgroundColor: next.backgroundColor,
-									foregroundColor: next.foregroundColor,
-									contrast: next.contrast,
-									translucentSidebar: next.translucentSidebar,
-								},
-							});
-						});
-					}
-					return next;
-				}
-				if (!shouldMigrateChromeWhenLeavingScheme(cur, prevScheme)) {
-					return cur;
-				}
-				const next = replaceBuiltinChromeColorsForScheme(cur, effectiveScheme);
-				const s = shellRef.current;
-				if (s) {
-					queueMicrotask(() => {
-						void s.invoke('settings:set', {
-							ui: {
-								themePresetId: next.themePresetId,
-								accentColor: next.accentColor,
-								backgroundColor: next.backgroundColor,
-								foregroundColor: next.foregroundColor,
-								contrast: next.contrast,
-								translucentSidebar: next.translucentSidebar,
-							},
-						});
-					});
-				}
-				return next;
-			});
+		// info 计算结果与状态一致时无需回写，避免稳定态反复 setState
+		if (schemeAlignedAppearance === appearanceSettings) {
+			return;
 		}
-	}, [effectiveScheme]);
+		setAppearanceSettings(schemeAlignedAppearance);
+		const s = shellRef.current;
+		if (!s) {
+			return;
+		}
+		queueMicrotask(() => {
+			void s.invoke('settings:set', {
+				ui: appearanceToUiPatch(schemeAlignedAppearance, colorMode),
+			});
+		});
+	}, [schemeAlignedAppearance, appearanceSettings, colorMode]);
 
 	// info 外观变更即时持久化到主进程 electron-store（上次持久化签名 ref，null 表示首帧未写）
 	const appearancePersistSigRef = useRef<string | null>(null);
@@ -182,18 +154,18 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 		};
 	}, [colorMode, appearanceSettings]);
 
-	// 合并 appearanceSettings 相关的 DOM 更新，减少级联渲染
+	// 合并外观相关的 DOM 更新，减少级联渲染；统一使用重算后的外观，保证一次写入即对应新方案
 	useEffect(() => {
-		applyAppearanceSettingsToDom(appearanceSettings, effectiveScheme);
+		applyAppearanceSettingsToDom(schemeAlignedAppearance, effectiveScheme);
 		persistInitialWindowThemeSnapshot({
 			colorMode,
 			effectiveScheme,
-			appearanceSettings,
+			appearanceSettings: schemeAlignedAppearance,
 		});
 		if (!shell) {
 			return;
 		}
-		const c = nativeWindowChromeFromAppearance(appearanceSettings, effectiveScheme, {
+		const c = nativeWindowChromeFromAppearance(schemeAlignedAppearance, effectiveScheme, {
 			settingsPageOpen: settings.settingsPageOpen,
 		});
 		void shell.invoke('theme:applyChrome', {
@@ -202,7 +174,7 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 			titleBarColor: c.titleBarColor,
 			symbolColor: c.symbolColor,
 		});
-	}, [shell, colorMode, appearanceSettings, effectiveScheme, settings.settingsPageOpen]);
+	}, [shell, colorMode, schemeAlignedAppearance, effectiveScheme, settings.settingsPageOpen]);
 
 	// info 跨窗口主题同步：主窗口外观变更写入共享 localStorage 快照（同 origin 所有 yuna 窗口可见），
 	// info 独立窗口（全能终端/浏览器）经 storage 事件解析新快照并跟随切换。
