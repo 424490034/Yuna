@@ -69,6 +69,11 @@ async function callSettingsAction(shell: NonNullable<Window['yunaShell']>, actio
   return result as unknown as Record<string, unknown>;
 }
 
+// info 解析弹窗挂载容器：优先外部容器，其次窗口根节点，避免挂载到页面 body
+function resolveModalContainer(containerEl?: HTMLElement | null): HTMLElement | false {
+  return containerEl ?? document.getElementById('root') ?? false;
+}
+
 export function SkillImportDialog(props: SkillImportDialogProps) {
   const { open, shell, containerEl, initialSource, onClose, onImported } = props;
   const { t } = useI18n();
@@ -187,6 +192,7 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
         const conflictsList = res.conflicts as string[];
         Modal.confirm({
           title: t('agentSettings.skillsImportConflictTitle') || 'Skill already exists',
+          getContainer: resolveModalContainer(containerEl),
           content: t('agentSettings.skillsImportConflictContent', { list: conflictsList.join(', ') }) || `Overwrite these skills: ${conflictsList.join(', ')}?`,
           okText: t('common.confirm'),
           cancelText: t('common.cancel'),
@@ -203,7 +209,7 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
     } finally {
       setInstalling(false);
     }
-  }, [shell, source, path, selectedList, scope, onImported, onClose, t]);
+  }, [shell, source, path, selectedList, scope, onImported, onClose, t, containerEl]);
 
   return (
     <ThemeModal
@@ -211,7 +217,7 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
       title={t('agentSettings.skillsImportDialogTitle') || 'Import Skill'}
       onCancel={onClose}
       maskClosable={!installing}
-      getContainer={containerEl ?? undefined}
+      getContainer={resolveModalContainer(containerEl)}
       footer={[
         <Button key="cancel" onClick={onClose} disabled={installing}>
           {t('common.cancel')}
@@ -250,7 +256,7 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
             </Radio.Group>
           </>
         ) : null}
-        {error ? <div style={{ color: 'red', marginTop: 12 }}>{error}</div> : null}
+        {error ? <div className="ref-settings-b1a-import-error">{error}</div> : null}
       </div>
     </ThemeModal>
   );

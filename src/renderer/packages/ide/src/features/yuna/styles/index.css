@@ -34069,3 +34069,25 @@ select.ref-settings-native-select:focus {
 .ref-settings-a-search-copy {
 	margin-bottom: 10px;
 }
+
+/* B1a 组设置页：技能/插件/扩展区块静态间距与导入错误态（仅使用 --void-* 令牌） */
+.ref-settings-b1a-icon-gap-right {
+	margin-right: 4px;
+}
+
+.ref-settings-b1a-details-gap {
+	margin-bottom: 14px;
+}
+
+.ref-settings-b1a-list-gap-top {
+	margin-top: 14px;
+}
+
+.ref-settings-b1a-hint-top10 {
+	margin-top: 10px;
+}
+
+.ref-settings-b1a-import-error {
+	margin-top: 12px;
+	color: var(--void-status-error);
+}
