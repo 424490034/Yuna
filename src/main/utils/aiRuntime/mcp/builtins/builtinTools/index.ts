@@ -12,6 +12,7 @@ import { KnowledgeSearchService } from '../../../../ai/tools/repository/Knowledg
 import { EmbeddingService } from '../../../../ai/tools/repository/EmbeddingService';
 import { reindexItem } from '../../../../ai/tools/repository/ReindexService';
 import { KnowledgeLockManager } from '../../../core/KnowledgeLockManager';
+import { catalogToolDesc } from '../../../core/tools/builtins/catalogToolDesc';
 import { AIControlModel } from '../../../../nodeServer/store/ai/control';
 import {
   WEB_SCRAPE_TOOL_NAME,
@@ -754,9 +755,11 @@ export async function createYunaBuiltinToolsServer(): Promise<McpServer> {
   server.registerTool(
     WEB_SEARCH_TOOL_NAME,
     {
-      description:
+      description: catalogToolDesc(
+        'tool.webSearch',
         '搜索网络获取当前信息、新闻和实时数据。可多次调用以扩大覆盖范围。' +
-        '在最终回答中通过 URL 引用来源。',
+          '在最终回答中通过 URL 引用来源。',
+      ),
       inputSchema: {
         query: z
           .string()
@@ -773,8 +776,10 @@ export async function createYunaBuiltinToolsServer(): Promise<McpServer> {
   server.registerTool(
     WEB_FETCH_TOOL_NAME,
     {
-      description:
+      description: catalogToolDesc(
+        'tool.webFetch',
         '从一个或多个已知 URL 抓取可读内容。当已有具体 URL 时使用,否则先调用 web_search。',
+      ),
       inputSchema: {
         urls: z
           .array(z.string().trim().url('URL 必须有效'))

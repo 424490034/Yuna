@@ -35,6 +35,30 @@ describe('createGithubServer', () => {
     expect(names).toHaveLength(6);
   });
 
+  it('六个工具均下发非空描述并含共享段与用途句', async () => {
+    const server = await createGithubServer();
+    // info McpServer 内部 _registeredTools 保存工具定义（含 description）
+    const tools =
+      (server as unknown as { _registeredTools?: Record<string, { description?: string }> })
+        ._registeredTools ?? {};
+    const descriptions = Object.entries(tools).map(([name, tool]) => ({
+      name,
+      description: tool.description ?? '',
+    }));
+
+    expect(descriptions).toHaveLength(6);
+    for (const { description } of descriptions) {
+      // info 共享段（repo 参数语义）在所有工具描述中下发
+      expect(description).toContain('repo');
+    }
+    expect(tools.gh_pr_view?.description).toContain('pull request');
+    expect(tools.gh_pr_diff?.description).toContain('diff');
+    expect(tools.gh_pr_check?.description).toContain('CI');
+    expect(tools.gh_run_watch?.description).toContain('Actions');
+    expect(tools.gh_search?.description).toContain('Search');
+    expect(tools.gh_repo_view?.description).toContain('repository overview');
+  });
+
   it('gh 未安装时抛出带引导文案的错误', async () => {
     mockDetect.mockResolvedValue({ available: false, version: '' });
     await expect(createGithubServer()).rejects.toThrow('gh CLI');
