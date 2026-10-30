@@ -57,6 +57,11 @@ jest.mock('../../../hooks/useMcpStatusEvents', () => ({
 		retryServer: async () => undefined,
 	}),
 }));
+// info 联网搜索配置走网络，浮层装配测试按不可用处理
+jest.mock('../../../hooks/useWebSearchAvailability', () => ({
+	useWebSearchAvailability: () => ({ available: false, loaded: true }),
+	notifyWebSearchConfigChanged: jest.fn(),
+}));
 // info 壳上下文：只提供浮层数据源所需最小切片
 jest.mock('../../shell/appShellContexts', () => ({
 	...jest.requireActual('../../shell/appShellContexts'),

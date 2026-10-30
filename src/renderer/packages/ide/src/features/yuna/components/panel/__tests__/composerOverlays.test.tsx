@@ -363,6 +363,28 @@ describe('ComposerOverlays', () => {
 		expect(onSelectMode).not.toHaveBeenCalled();
 	});
 
+	// info 未提供联网搜索开关时不渲染入口（未配置/未开启场景）
+	it('未提供联网搜索开关时不渲染入口', () => {
+		const t = createTranslate('zh-CN');
+		renderScoped({ plusMenu: { open: true } });
+
+		expect(screen.queryByText(t('composer.plusWebSearch'))).toBeNull();
+		expect(screen.queryByRole('menuitemcheckbox')).toBeNull();
+	});
+
+	// info 提供联网搜索开关时渲染入口并可切换
+	it('提供联网搜索开关时渲染入口并可切换', () => {
+		const t = createTranslate('zh-CN');
+		const onToggleWebSearch = jest.fn();
+		renderScoped({ plusMenu: { open: true, webSearch: false, onToggleWebSearch } });
+
+		const row = screen.getByRole('menuitemcheckbox');
+		expect(screen.getByText(t('composer.plusWebSearch'))).not.toBeNull();
+		expect(row).toHaveAttribute('aria-checked', 'false');
+		fireEvent.click(row);
+		expect(onToggleWebSearch).toHaveBeenCalledWith(true);
+	});
+
 	// info 四个菜单均关闭时不渲染任何浮层（IDE 默认路径）
 	it('全部关闭时不渲染浮层', () => {
 		const { container } = renderScoped();
