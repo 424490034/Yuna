@@ -108,7 +108,16 @@ export interface CliProviderConfig {
   modelId: string | null;
   config?: Record<string, unknown>;
   sortIndex?: number;
+  // info 多模态（图片输入）开关：true/false 显式覆盖，缺省跟随模型选择器/模型目录兜底
+  supportsImage?: boolean;
+  // info 1M 上下文开关：true 显式扩至不低于 1M，false 显式不扩，缺省跟随模型选择器兜底
+  maxContext?: boolean;
+  // info 启动副指令（per-provider 存储；面板/终端/ACP 快捷启动统一携带，空串表示未配置）
+  parameters?: string;
 }
+
+// info 1M 上下文开关阈值：开启后上下文窗口扩展至不低于该值（与对话链路口径一致）
+export const CLI_MAX_CONTEXT_TOKENS = 1_000_000;
 
 // ====== DeepSeek Harness（DSH）专属类型 ======
 
