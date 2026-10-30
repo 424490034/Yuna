@@ -14,31 +14,57 @@ const PANEL_DIR = 'src/renderer/packages/ide/src/features/yuna/components/panel'
 /** 主题样式目录 */
 const STYLES_DIR = 'src/renderer/packages/ide/src/features/yuna/styles';
 
+/** A 组主题合规文件（设备调用卡 / 审批卡 / 调试卡 / 只读徽标）：必须零 styles/Color 引用 */
+const A_GROUP_FILES = [
+	'XdevToolCallCard.tsx',
+	'ToolApprovalCard.tsx',
+	'CfgApprovalCard.tsx',
+	'AgentReadOnlyBadge.tsx',
+	'debugCard/AgentDebugCard.tsx',
+	'debugCard/debugCard.styles.ts',
+	'debugCard/DebugSectionRenderer.tsx',
+	'debugCard/utils.ts',
+	'debugCard/types.ts',
+].map((name) => join(PANEL_DIR, name));
+
 /** 对话区待扫描文件（相对仓库根） */
 const TARGET_FILES = [
-	'AgentToolCard.tsx',
-	'AgentDiffCard.tsx',
-	'AgentCommandCard.tsx',
-	'AgentEditCard.tsx',
-	'AgentResultCard.tsx',
-	'ComposerThoughtBlock.tsx',
-	'AgentActivityGroup.tsx',
-	'AgentPreflightShell.tsx',
-	'PreflightThinkingItem.tsx',
+	...A_GROUP_FILES,
+	...[
+		'AgentToolCard.tsx',
+		'AgentDiffCard.tsx',
+		'AgentCommandCard.tsx',
+		'AgentEditCard.tsx',
+		'AgentResultCard.tsx',
+		'ComposerThoughtBlock.tsx',
+		'AgentActivityGroup.tsx',
+		'AgentPreflightShell.tsx',
+		'PreflightThinkingItem.tsx',
 	'AgentChatAcpPermissionCard.tsx',
 	'agentChatAcpPermissionCard.styles.ts',
+	'AgentChatAcpStatusCard.tsx',
+	'agentChatAcpStatusCard.styles.ts',
+	'AgentChatAcpQueueBar.tsx',
+	'agentChatAcpQueueBar.styles.ts',
+	'AgentChatAcpBadge.tsx',
+	'agentChatAcpBadge.styles.ts',
+	'AgentChatAcpPlanCard.tsx',
+	'AgentChatTerminalCard.tsx',
+	'AgentChatUsageBar.tsx',
+	'AgentStreamingFenceCard.tsx',
 	'ToolApprovalCard.tsx',
-	'PlanReviewPanel.tsx',
-	'TurnTimeline.tsx',
-	'ModelPickerPopover.tsx',
-	'ComposerContextMeter.tsx',
-	'AgentBottomQueueItemRow.tsx',
-	'AgentBottomQueuePanel.tsx',
-	'AgentBottomTodoPanel.tsx',
-	'WidgetBlock.tsx',
-	'XdevToolCallCard.tsx',
-	'ChatMarkdown.tsx',
-].map((name) => join(PANEL_DIR, name));
+		'PlanReviewPanel.tsx',
+		'TurnTimeline.tsx',
+		'ModelPickerPopover.tsx',
+		'ComposerContextMeter.tsx',
+		'AgentBottomQueueItemRow.tsx',
+		'AgentBottomQueuePanel.tsx',
+		'AgentBottomTodoPanel.tsx',
+		'WidgetBlock.tsx',
+		'XdevToolCallCard.tsx',
+		'ChatMarkdown.tsx',
+	].map((name) => join(PANEL_DIR, name)),
+];
 
 /** 允许内联样式的文件与理由（仅动态值） */
 const INLINE_STYLE_WHITELIST: Record<string, string> = {
@@ -51,6 +77,9 @@ const RAW_COLOR_PATTERN = /#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(/g;
 
 /** 内联样式对象字面量匹配 */
 const INLINE_STYLE_PATTERN = /style=\{\{/g;
+
+/** 旧调色板导入匹配（禁止从 styles/Color 取值） */
+const LEGACY_COLOR_IMPORT_PATTERN = /from\s+['"][^'"]*styles\/Color['"]/g;
 
 /** CSS 中的 --void-* 令牌定义匹配 */
 const TOKEN_DEFINE_PATTERN = /(--void-[a-z0-9-]+)\s*:/g;
@@ -93,6 +122,29 @@ describe('对话区主题合规', () => {
 			for (const match of readTarget(file).matchAll(RAW_COLOR_PATTERN)) {
 				problems.push(`${file}: 硬编码颜色 ${match[0]}`);
 			}
+		}
+		expect(problems).toEqual([]);
+	});
+
+	it('A 组卡片不引用旧调色板 styles/Color', () => {
+		// info 违规明细
+		const problems: string[] = [];
+		for (const file of A_GROUP_FILES) {
+			if (/from\s+['"][^'"]*styles\/Color['"]/.test(readTarget(file))) {
+				problems.push(`${file}: 引用了 styles/Color 旧调色板`);
+			}
+		}
+		expect(problems).toEqual([]);
+	});
+
+	it('对话区组件不引用旧调色板 styles/Color', () => {
+		// info 违规明细
+		const problems: string[] = [];
+		for (const file of TARGET_FILES) {
+			if (LEGACY_COLOR_IMPORT_PATTERN.test(readTarget(file))) {
+				problems.push(`${file}: 引用了旧调色板 styles/Color`);
+			}
+			LEGACY_COLOR_IMPORT_PATTERN.lastIndex = 0;
 		}
 		expect(problems).toEqual([]);
 	});

@@ -1,19 +1,18 @@
 // info 只读会话徽标：只读聚焦会话子任务的标识（子任务卡与右侧栏会话面板共用）
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
-import { Radius } from '../../../../styles/Radius';
-import { Spacing } from '../../../../styles/Spacing';
+import { FontWeight } from '../../../../styles/FontWeight';
 
-// info 徽标容器（弱化灰调 pill，与状态徽标体系同形态）
+// info 徽标容器（status 令牌弱化 pill，与 ref-mcp-status 徽标体系同形态）
 const Badge = styled.span`
 	display: inline-flex;
 	align-items: center;
-	padding: 0 ${Spacing.XS};
-	border: 1px solid ${Color.BorderColor};
-	border-radius: ${Radius.Small};
-	font-size: ${FontSize.XSmall};
-	color: ${Color.TextSecondary};
+	padding: 2px 8px;
+	border-radius: 5px;
+	font-size: ${FontSize.XXSmall};
+	font-weight: ${FontWeight.SemiBold};
+	color: var(--void-status-warning);
+	background: var(--void-status-warning-soft);
 	white-space: nowrap;
 `;
 

@@ -1,4 +1,4 @@
-﻿﻿﻿﻿/* structure tokens (independent of light/dark mode) */
+﻿﻿/* structure tokens (independent of light/dark mode) */
 :root {
   --void-ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
   --void-ease-spring: cubic-bezier(0.34, 1.2, 0.64, 1);
@@ -4861,6 +4861,104 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 .ref-tool-card-expand:hover {
   background: var(--void-bg-2);
   color: var(--void-fg-1);
+}
+
+/* ── 设备调用投影卡（xd://<tool>，与 ref-tool-card 同一视觉语言） ── */
+.ref-xdev-card {
+  margin: 4px 0;
+  border: 1px solid var(--void-border-soft);
+  border-radius: 10px;
+  background: var(--void-bg-1);
+  overflow: hidden;
+  font-size: 12px;
+}
+
+.ref-xdev-card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  color: var(--void-fg-0);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-xdev-card-header:hover {
+  background: var(--void-bg-3);
+}
+
+.ref-xdev-card-name {
+  flex: none;
+  color: var(--void-accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ref-xdev-card-tier {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--void-bg-0);
+  white-space: nowrap;
+}
+
+.ref-xdev-card-tier--read {
+  background: var(--void-status-success);
+}
+
+.ref-xdev-card-tier--write {
+  background: var(--void-status-warning);
+}
+
+.ref-xdev-card-tier--exec {
+  background: var(--void-status-error);
+}
+
+.ref-xdev-card-meta {
+  flex: none;
+  color: var(--void-fg-2);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.ref-xdev-card-status {
+  flex: none;
+  font-weight: 700;
+}
+
+.ref-xdev-card-status--pending {
+  color: var(--void-fg-3);
+}
+
+.ref-xdev-card-status--ok {
+  color: var(--void-status-success);
+}
+
+.ref-xdev-card-status--err {
+  color: var(--void-status-error);
+}
+
+.ref-xdev-card-body {
+  margin: 0;
+  padding: 8px 10px;
+  border-top: 1px solid var(--void-border-soft);
+  background: var(--void-bg-2);
+  color: var(--void-fg-1);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: auto;
+  max-height: 240px;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 .ref-msg-aside-label {
