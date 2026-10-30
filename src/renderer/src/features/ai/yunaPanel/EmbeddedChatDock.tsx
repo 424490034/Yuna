@@ -29,6 +29,8 @@ export interface EmbeddedChatDockProps {
   aboveMessages?: React.ReactNode;
   // info 输入区前缀
   senderPrefix?: React.ReactNode;
+  // info 输入区底部扩展（Edge 元素选择等入口）
+  footer?: React.ReactNode;
 }
 
 // info 嵌入抽屉统一容器实现
@@ -37,6 +39,7 @@ export const EmbeddedChatDock: React.FC<EmbeddedChatDockProps> = ({
   panel,
   aboveMessages,
   senderPrefix,
+  footer,
 }) => (
   <DockRoot
     className={`embedded-ai-dock ${panel.hasConversation ? 'is-chat' : 'is-empty'} ref-right ref-right--editor-chat ref-right--editor-shell ${
@@ -50,6 +53,7 @@ export const EmbeddedChatDock: React.FC<EmbeddedChatDockProps> = ({
         layout="editor-rail"
         aboveMessages={aboveMessages}
         senderPrefix={senderPrefix}
+        footer={footer}
       />
     </div>
   </DockRoot>

@@ -1,6 +1,6 @@
 // info WallpaperPanel — 壁纸 AI 抽屉内容：YunaScope + I18n + 统一 IDE 对话抽屉
 // info 会话/流式/历史全部走 yuna threads + chat:send，并携带壁纸 feature 信封；快捷指令直接走同一发送路径
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import {
   AppShellProviders,
@@ -55,12 +55,15 @@ const WallpaperPanelBody: React.FC<
   const { t } = useI18n();
   // info 抽屉固定工作区（线程/文件/知识库按此隔离，不可切换）
   const featureWorkspace = useYunaFeatureWorkspace('wallpaper');
+  // info 本轮联网搜索开关（Composer + 菜单受控）
+  const [webSearch, setWebSearch] = useState(false);
 
   // info 嵌入会话：yuna threads + chat:send 流式，携带壁纸 feature 信封（快捷动作上下文）
   const embedded = useYunaEmbeddedChat({
     cwd: featureWorkspace,
     t,
     panelLabel: '壁纸面板',
+    webSearch: webSearch ? true : undefined,
     createEnvelopeShell: createWallpaperEnvelopeShell,
   });
   // info 面板对话数据源
@@ -86,6 +89,8 @@ const WallpaperPanelBody: React.FC<
     workspacePath: featureWorkspace,
     composerLocked: false,
     imageUploadSupported,
+    webSearch,
+    onWebSearchChange: setWebSearch,
   });
   // info yuna 线程列表刷新入口
   const refreshThreadsApi = embedded.threadsApi.threads.refreshThreads;

@@ -26,6 +26,8 @@ export interface UseYunaEmbeddedChatParams {
   getTerminalSnapshot?: () => string | undefined;
   // info 终端会话标识
   sessionKey?: string;
+  // info 终端标签标题（随 featureContext 透传）
+  terminalTitle?: string;
   // info 面板翻译函数
   t: YunaPanelProps['t'];
   // info 交互门降级文案中的面板名称（缺省终端面板）
@@ -52,7 +54,7 @@ export interface YunaEmbeddedChatResult {
 
 // info 组装嵌入会话（threads + 流式事件 + 审批 + feature 信封）
 export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbeddedChatResult {
-  const { mode = 'resident', cwd, threadWorkspaceRoot, getTerminalSnapshot, sessionKey, t, panelLabel, selectedKnowledgeBaseIds, webSearch, createEnvelopeShell } = params;
+  const { mode = 'resident', cwd, threadWorkspaceRoot, getTerminalSnapshot, sessionKey, terminalTitle, t, panelLabel, selectedKnowledgeBaseIds, webSearch, createEnvelopeShell } = params;
 
   // info 平台壳：主窗口/终端窗口首次使用即安装（幂等），提供 threads/chat 真实通道
   const shell = useMemo<YunaShell | undefined>(() => {
@@ -64,12 +66,18 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
   }, []);
 
   // info 信封上下文使用 ref：模式/目录变化不重建壳、不重订阅
-  const contextRef = useRef<{ mode: TerminalAiMode; cwd?: string; sessionKey?: string }>({
+  const contextRef = useRef<{
+    mode: TerminalAiMode;
+    cwd?: string;
+    sessionKey?: string;
+    terminalTitle?: string;
+  }>({
     mode,
     cwd,
     sessionKey,
+    terminalTitle,
   });
-  contextRef.current = { mode, cwd, sessionKey };
+  contextRef.current = { mode, cwd, sessionKey, terminalTitle };
   // info 快照读取器单独用 ref 固定，发送时才真正读取终端输出
   const snapshotReaderRef = useRef(getTerminalSnapshot);
   snapshotReaderRef.current = getTerminalSnapshot;
@@ -97,7 +105,8 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
   const threadsApi = useYunaEmbeddedThreads({
     shell,
     resetStreamingSession: streaming.resetStreamingSession,
-    cwd: threadWorkspaceRoot ?? cwd,
+    cwd,
+    threadWorkspaceRoot,
   });
   // info 发送/订阅/审批运行态（无会话时自动建会）
   const session = useYunaEmbeddedSession({
@@ -109,6 +118,8 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
     workspaceRoot: threadWorkspaceRoot ?? cwd,
     selectedKnowledgeBaseIds,
     webSearch,
+    // info 终端 ACP（claude/opencode）由主进程路由模型，跳过 yuna 模型门
+    skipModelCheck: mode !== 'resident',
     panelLabel,
   });
 
@@ -163,6 +174,16 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
       firstTokenAtRef: streaming.firstTokenAtRef,
       toolApprovalRequest: session.toolApprovalRequest,
       respondToolApproval: session.respondToolApproval,
+      // info 四个交互门：面板真实承载可变审批/提问/恢复决策
+      cfgApprovalRequest: session.cfgApprovalRequest,
+      respondCfgApproval: session.respondCfgApproval,
+      cfgApprovalSubmitting: session.cfgApprovalSubmitting,
+      userInputRequest: session.userInputRequest,
+      onUserInputSubmit: session.onUserInputSubmit,
+      mistakeLimitRequest: session.mistakeLimitRequest,
+      respondMistakeLimit: session.respondMistakeLimit,
+      firstChunkGateRequest: session.firstChunkGateRequest,
+      respondFirstChunkGate: session.respondFirstChunkGate,
       onRetryFailedAssistant: session.onRetryFailedAssistant,
       currentThreadModelId: threadsApi.currentThreadModelId,
       setCurrentThreadModelId: threadsApi.setCurrentThreadModelId,
@@ -171,11 +192,20 @@ export function useYunaEmbeddedChat(params: UseYunaEmbeddedChatParams): YunaEmbe
     }),
     [
       selectedKnowledgeBaseIds,
+      session.cfgApprovalRequest,
+      session.cfgApprovalSubmitting,
       session.composerMode,
+      session.firstChunkGateRequest,
       session.lastTurnUsage,
+      session.mistakeLimitRequest,
       session.onRetryFailedAssistant,
+      session.onUserInputSubmit,
+      session.respondCfgApproval,
+      session.respondFirstChunkGate,
+      session.respondMistakeLimit,
       session.respondToolApproval,
       session.toolApprovalRequest,
+      session.userInputRequest,
       streaming.awaitingReply,
       streaming.firstTokenAtRef,
       streaming.streamStartedAtRef,

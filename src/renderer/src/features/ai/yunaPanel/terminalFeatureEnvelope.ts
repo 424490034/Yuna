@@ -16,6 +16,8 @@ export interface TerminalFeatureContextInput {
   cwd?: string;
   // info 终端会话标识（取不到时省略）
   sessionKey?: string;
+  // info 终端标签标题（取不到时省略）
+  terminalTitle?: string;
 }
 
 // info 与主进程 featureEnvelope 白名单一致的上下文字段
@@ -28,6 +30,8 @@ export interface TerminalFeatureContext {
   cwd?: string;
   // info 终端会话标识
   sessionKey?: string;
+  // info 终端标签标题
+  terminalTitle?: string;
 }
 
 // info 终端特性信封
@@ -44,6 +48,8 @@ const SNAPSHOT_MAX_CHARS = 200_000;
 const CWD_MAX_CHARS = 2_000;
 // info 主进程白名单：sessionKey 上限 500 字符
 const SESSION_KEY_MAX_CHARS = 500;
+// info 主进程白名单：终端标题上限 500 字符
+const TERMINAL_TITLE_MAX_CHARS = 500;
 
 // info 需要携带信封的 chat 通道（chat:steer 参数为位置参数，不参与）
 const ENVELOPE_CHANNELS: ReadonlySet<string> = new Set(['chat:send', 'queue:enqueue', 'chat:editResend']);
@@ -86,6 +92,10 @@ export function buildTerminalFeatureEnvelope(
   const sessionKey = normalizeOptionalText(input.sessionKey, SESSION_KEY_MAX_CHARS);
   if (sessionKey) {
     context.sessionKey = sessionKey;
+  }
+  const terminalTitle = normalizeOptionalText(input.terminalTitle, TERMINAL_TITLE_MAX_CHARS);
+  if (terminalTitle) {
+    context.terminalTitle = terminalTitle;
   }
   return { featureType: 'terminal', featureContext: context };
 }

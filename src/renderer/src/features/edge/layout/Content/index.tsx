@@ -34,7 +34,7 @@ import {
 /**
  * Content 组件属性
  */
-interface ElementSelectionControls {
+export interface ElementSelectionControls {
   /** 当前页面是否支持元素选择 */
   isElementSelectionSupported: boolean;
 

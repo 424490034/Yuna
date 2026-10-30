@@ -11,7 +11,7 @@ import {
 import type { ChatMessage } from '../../../../../../packages/ide/src/features/yuna/panelEntry';
 import { readSelectedModelId } from '../../../../ai/yunaPanel/modelBridge';
 import { buildYunaEmbeddedRuntime } from '../../../../ai/yunaPanel/yunaEmbeddedRuntime';
-import { useYunaUnsupportedGates } from '../../../../ai/yunaPanel/useYunaUnsupportedGates';
+import { useYunaInteractionGates } from '../../../../ai/yunaPanel/useYunaInteractionGates';
 import { buildYunaSendRequest } from '../../../../ai/yunaPanel/yunaSendAdapter';
 import { resolveCurrentThreadModelId } from '../../../../ai/yunaPanel/threadModel';
 import type { YunaPanelProps, YunaPanelSendSegments } from '../../../../ai/yunaPanel/types';
@@ -42,13 +42,15 @@ export interface UseEdgeYunaSessionParams {
   t: YunaPanelProps['t'];
   // info 当前项目根（随轮次透传给内核；缺省为空）
   workspaceRoot?: string;
+  // info 本轮联网搜索开关（缺省维持既有工具面）
+  webSearch?: boolean;
 }
 
 // info Edge 嵌入会话运行态（浏览器域，capabilities 走审批策略）
 export function useEdgeYunaSession(
   params: UseEdgeYunaSessionParams,
 ): EdgeYunaSessionApi {
-  const { shell, streaming, threads, ensureThread, t, workspaceRoot } = params;
+  const { shell, streaming, threads, ensureThread, t, workspaceRoot, webSearch } = params;
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
   // info 当前线程模型覆盖（空=回落全局默认）
@@ -78,6 +80,9 @@ export function useEdgeYunaSession(
   // info 编辑重发锚点（发送前写入，流式 hook 读取后复位）
   const editResendIndexRef = useRef<number | null>(null);
   composerModeRef.current = composerMode; // info 保持 ref 与状态同步
+  // info 联网开关经 ref 读取最新值（缺省 undefined 不改变既有工具面）
+  const webSearchRef = useRef(webSearch);
+  webSearchRef.current = webSearch;
   // info 工具参数预览清理计时器（订阅契约要求）
   const streamingToolPreviewClearTimerRef = useRef<number | null>(null);
   // info 计划执行标记（侧栏不承载，保持空值）
@@ -111,28 +116,10 @@ export function useEdgeYunaSession(
     current.setMessagesThreadId(current.currentIdRef.current);
   }, []);
 
-  // info 交互门降级：无 UI 的审批/提问/错误上限/首包预警直接终止本轮并提示
-  const notifyGateDegrade = useCallback(
-    (label: string) => {
-      flashComposerAttachErr(`当前侧栏暂不支持${label}，已终止本轮；请在 IDE 窗口继续。`);
-    },
-    [flashComposerAttachErr],
-  );
-  // info 终止指定线程当前轮
-  const abortTurn = useCallback(
-    (threadId: string) => {
-      void shell?.invoke('chat:abort', threadId);
-    },
-    [shell],
-  );
-  // info 四个交互门的降级 setter
-  const gates = useYunaUnsupportedGates({
-    notify: notifyGateDegrade,
-    abortTurn,
-    currentThreadId: readCurrentThreadId,
-  });
+  // info 交互门真实接线：cfg 审批/用户输入/错误上限/首包预警由面板承载
+  const gates = useYunaInteractionGates({ shell });
   // info 单取复位入口，保证发送回调稳定
-  const resetGateDegrade = gates.resetGateDegrade;
+  const resetInteractionGates = gates.resetInteractionGates;
   // info 流式/发送运行时（模式随面板选择同步到事件处理）
   const runtime = buildYunaEmbeddedRuntime({
     shell,
@@ -210,13 +197,14 @@ export function useEdgeYunaSession(
       }
       // info 仅对显式 permissionMode=auto 的线程启用自动审批
       activateAutoApprove(threadId, isAutoApprovePermissionMode(policy.permissionMode));
-      resetGateDegrade();
+      resetInteractionGates();
       await sendMessage(request.text, {
         threadId,
         // info 当前模式随发送传给内核（不拼进文本）
         modeOverride: composerModeRef.current,
         ...(modelId ? { modelIdOverride: modelId } : {}),
         ...(request.segments ? { segments: request.segments } : {}),
+        ...(webSearchRef.current !== undefined ? { webSearch: webSearchRef.current } : {}),
       });
     },
     [
@@ -224,7 +212,7 @@ export function useEdgeYunaSession(
       applyCapabilities,
       ensureThread,
       flashComposerAttachErr,
-      resetGateDegrade,
+      resetInteractionGates,
       sendMessage,
       t,
     ],
@@ -247,7 +235,7 @@ export function useEdgeYunaSession(
         flashComposerAttachErr(t('app.chatSendFailed'));
         return;
       }
-      resetGateDegrade();
+      resetInteractionGates();
       // info 发送前写入锚点，保证控制器走 chat:editResend 而非追加消息
       editResendIndexRef.current = visibleIndex;
       try {
@@ -256,13 +244,14 @@ export function useEdgeYunaSession(
           modeOverride: composerModeRef.current,
           ...(modelId ? { modelIdOverride: modelId } : {}),
           ...(request.segments ? { segments: request.segments } : {}),
+          ...(webSearchRef.current !== undefined ? { webSearch: webSearchRef.current } : {}),
         });
       } finally {
         // info 成功/失败后都清空锚点，避免影响下一次普通发送
         editResendIndexRef.current = null;
       }
     },
-    [flashComposerAttachErr, resetGateDegrade, sendMessage, t],
+    [flashComposerAttachErr, resetInteractionGates, sendMessage, t],
   );
 
   // info 中止当前生成：返回 Promise 供输入区在请求期间展示 loading
@@ -301,5 +290,15 @@ export function useEdgeYunaSession(
     unsupportedCapabilities: approval.unsupportedCapabilities,
     composerMode,
     setComposerMode,
+    // info 四个交互门：载荷与回写由面板真实承载
+    cfgApprovalRequest: gates.cfgApprovalRequest,
+    respondCfgApproval: gates.respondCfgApproval,
+    cfgApprovalSubmitting: gates.cfgApprovalSubmitting,
+    userInputRequest: gates.userInputRequest,
+    onUserInputSubmit: gates.onUserInputSubmit,
+    mistakeLimitRequest: gates.mistakeLimitRequest,
+    respondMistakeLimit: gates.respondMistakeLimit,
+    firstChunkGateRequest: gates.firstChunkGateRequest,
+    respondFirstChunkGate: gates.respondFirstChunkGate,
   };
 }

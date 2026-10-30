@@ -137,6 +137,15 @@ function IconAsk({ className }: { className?: string }) {
 	);
 }
 
+function IconGlobe({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<circle cx="12" cy="12" r="10" />
+			<path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+		</svg>
+	);
+}
+
 function IconImage({ className }: { className?: string }) {
 	return (
 		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
@@ -256,6 +265,9 @@ type Props = {
 	// info 禁用模式（嵌入宿主缺少对应 UI 时置灰并给出说明）
 	disabledModes?: ComposerMode[];
 	onPickImages?: () => Promise<void> | void;
+	// info 本轮联网搜索开关（宿主传入时展示切换行）
+	webSearch?: boolean;
+	onToggleWebSearch?: (next: boolean) => void;
 	skills?: ComposerPlusSkillItem[];
 	onInsertSkill?: (slug: string, name: string) => Promise<void> | void;
 	onOpenSkillSettings?: () => void;
@@ -297,6 +309,8 @@ export function ComposerPlusMenu({
 	onSelectMode,
 	disabledModes = [],
 	onPickImages,
+	webSearch = false,
+	onToggleWebSearch,
 	skills = [],
 	onInsertSkill,
 	onOpenSkillSettings,
@@ -643,6 +657,25 @@ export function ComposerPlusMenu({
 					</span>
 					<span className="ref-plus-menu-label">{t('composer.plusImage')}</span>
 				</button>
+				{onToggleWebSearch ? (
+					<button
+						type="button"
+						className={`ref-plus-menu-row ref-plus-menu-row--sub ${webSearch ? 'is-active' : ''}`}
+						role="menuitemcheckbox"
+						aria-checked={webSearch}
+						onMouseEnter={() => setSubmenu(null)}
+						onFocus={() => setSubmenu(null)}
+						onClick={() => onToggleWebSearch(!webSearch)}
+					>
+						<span className="ref-plus-menu-ico">
+							<IconGlobe />
+						</span>
+						<span className="ref-plus-menu-label">{t('composer.plusWebSearch')}</span>
+						<span className="ref-plus-menu-check" aria-hidden>
+							{webSearch ? <IconCheck /> : null}
+						</span>
+					</button>
+				) : null}
 				<button
 					type="button"
 					className={`ref-plus-menu-row ref-plus-menu-row--sub ${submenu === 'skills' ? 'is-active' : ''}`}

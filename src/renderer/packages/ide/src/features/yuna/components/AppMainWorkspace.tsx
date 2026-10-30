@@ -1158,6 +1158,8 @@ function AppMainWorkspaceInner() {
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   /** Plus 附加菜单是否展开 */
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  /** 本轮联网搜索开关（+ 菜单切换；仅开启时随发送透传 webSearch=true） */
+  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
   /** Composer 知识库多选状态（+ 菜单展开时拉列表；已选 id 随 chat:send 透传注入 system 上下文） */
   const composerKnowledgeBases = useComposerKnowledgeBases(plusMenuOpen);
   /** 编码 CLI ACP 绑定表（T20 发送分流：threadId → binding；随 loadMessages 与选择回调维护） */
@@ -4063,6 +4065,8 @@ function AppMainWorkspaceInner() {
     await sendMessage(text, {
       ...opts,
       ...(autoCreatedThreadId ? { threadId: autoCreatedThreadId } : null),
+      // info 联网开关仅开启时透传 true（关闭保持既有工具面）
+      ...(webSearchEnabled ? { webSearch: true } : {}),
       segments,
     });
     // info 发送成功记录输入历史（结构化 parts：chip 随历史恢复；内联重发不计入）
@@ -9601,6 +9605,8 @@ function AppMainWorkspaceInner() {
             layoutSwitchPending={layoutSwitchPending}
             layoutSwitchTarget={layoutSwitchTarget}
             plusMenuOpen={plusMenuOpen}
+            webSearchEnabled={webSearchEnabled}
+            onToggleWebSearch={setWebSearchEnabled}
             handleClosePlusMenu={handleClosePlusMenu}
             plusMenuAnchorRefForDropdown={plusMenuAnchorRefForDropdown}
             composerMode={composerMode}

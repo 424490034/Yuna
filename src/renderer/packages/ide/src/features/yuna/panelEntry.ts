@@ -65,6 +65,11 @@ export type { ModelPickerItem } from './components/menus/ModelPickerDropdown';
 export type { ModelPickerOptionsCapability } from './components/panel/ModelPickerPopover';
 export type { ThinkingLevel } from './types/ipcTypes';
 export { THINKING_EFFORT_IDS } from './types/ipcTypes';
+// info 交互门载荷：嵌入抽屉接线 cfg 审批/用户输入/错误上限/首包预警时复用同一契约
+export type { CfgApprovalDecision, CfgApprovalPayload } from './components/panel/CfgApprovalCard';
+export type { MistakeLimitPayload } from './components/panel/AgentMistakeLimitDialog';
+export type { FirstChunkGatePayload } from './components/panel/AgentFirstChunkGateDialog';
+export type { AgentUserInputRequest } from './types/agentSessionTypes';
 export { segmentsToWireText, userMessageToSegments } from './utils/composerSegments';
 // info 消息 parts 还原为 Composer 片段（内联编辑重发入口复用）
 export { partsToSegments } from './utils/messageParts';

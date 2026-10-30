@@ -57,6 +57,9 @@ export interface BuildComposerOverlaysConfigArgs {
 	// info + 菜单数据与选择回调
 	skills: ComposerPlusSkillItem[];
 	onInsertSkill: (slug: string, name: string) => void;
+	// info 本轮联网搜索开关（宿主传入时展示切换行）
+	webSearch?: boolean;
+	onToggleWebSearch?: (next: boolean) => void;
 	knowledgeBases: ComposerPlusKnowledgeBaseItem[];
 	knowledgeBasesLoading?: boolean;
 	knowledgeBasesError?: boolean;
@@ -92,6 +95,8 @@ export function buildComposerOverlaysConfig(
 			},
 			skills: args.skills,
 			onInsertSkill: args.onInsertSkill,
+			webSearch: args.webSearch === true,
+			onToggleWebSearch: args.onToggleWebSearch,
 			knowledgeBases: args.knowledgeBases,
 			knowledgeBasesLoading: args.knowledgeBasesLoading === true,
 			knowledgeBasesError: args.knowledgeBasesError === true,

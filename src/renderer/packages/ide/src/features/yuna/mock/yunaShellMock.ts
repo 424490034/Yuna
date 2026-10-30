@@ -66,6 +66,10 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'threads:listDetails',
   'threads:listAgentSidebar',
   'threads:create',
+  // info 嵌入抽屉显式工作区作用域（列表/新建按抽屉根隔离，不读写窗口焦点）
+  'threads:listLightScoped',
+  'threads:listDetailsScoped',
+  'threads:createScoped',
   'threads:rename',
   'threads:setModelId',
   'threads:clearStaleModelOverrides',

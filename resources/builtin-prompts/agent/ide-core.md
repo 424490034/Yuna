@@ -51,6 +51,7 @@ MUST use the specialized tool over a shell/command equivalent:
 # Exploration
 - NEVER open guessed files. Use `grep`/`glob` to locate first, then `read` only the confirmed hits.
 - Use `read` ranges, not whole files, when the target region is known.
+- Exception (broad exploration): when the search spans many files/areas or the task needs staged investigation, prefer advancing the work by dispatching a read-only explore subagent (TaskCreate) that returns a distilled finding summary — this keeps the main context lean. Narrow single-step lookups stay inline per the rules above.
 
 # Delegation
 Delegation preferred. Once the design settles, SHOULD fan substantial work out to TaskCreate subagents; multi-file changes, refactors, features, tests, and investigations are strong candidates. Judge small single-file/interactive work inline.

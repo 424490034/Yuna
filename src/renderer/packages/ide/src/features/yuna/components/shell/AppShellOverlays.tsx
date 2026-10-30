@@ -161,6 +161,9 @@ export type AppShellOverlaysProps = {
 	composerKnowledgeBases: ComposerPlusKnowledgeBaseItem[];
 	selectedKnowledgeBaseIds: number[];
 	onToggleKnowledgeBase: (id: number) => void;
+	/** 本轮联网搜索开关（+ 菜单切换；开启时随发送透传 webSearch=true） */
+	webSearchEnabled: boolean;
+	onToggleWebSearch: (next: boolean) => void;
 	/** 编码 CLI ACP 选择器（T20 入口接线：undefined 时隐藏入口；父层按 hasConversation 控制传入） */
 	codeCliItems?: CodeCliMenuItem[];
 	onSelectCodeCli?: (cliId: string) => void;
@@ -289,6 +292,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	composerKnowledgeBases,
 	selectedKnowledgeBaseIds,
 	onToggleKnowledgeBase,
+	webSearchEnabled,
+	onToggleWebSearch,
 	codeCliItems,
 	onSelectCodeCli,
 	onOpenCodeCliSettings,
@@ -534,6 +539,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				knowledgeBases={composerKnowledgeBases}
 				selectedKnowledgeBaseIds={selectedKnowledgeBaseIds}
 				onToggleKnowledgeBase={onToggleKnowledgeBase}
+				webSearch={webSearchEnabled}
+				onToggleWebSearch={onToggleWebSearch}
 				// info 编码 CLI ACP 选择器（T20：undefined 隐藏入口，父层按 hasConversation 控制）
 				codeCliItems={codeCliItems}
 				onSelectCodeCli={onSelectCodeCli}

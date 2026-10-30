@@ -40,13 +40,13 @@ const TAB: EdgeTabInfo = { id: 'tab-1', title: '示例页', url: 'https://exampl
 function installShell(): void {
   listeners = new Set<ShellListener>();
   const invoke = jest.fn(async (channel: string, ..._args: unknown[]) => {
-    if (channel === 'threads:listLight') {
+    if (channel === 'threads:listLight' || channel === 'threads:listLightScoped') {
       return { threads: embeddedChatState.threads, currentId: embeddedChatState.currentId };
     }
     if (channel === 'threads:messages') {
       return { ok: true, messages: embeddedChatState.messages };
     }
-    if (channel === 'threads:create') {
+    if (channel === 'threads:create' || channel === 'threads:createScoped') {
       if (failCreate) {
         return { ok: false };
       }
@@ -99,8 +99,13 @@ const T = (key: string): string =>
   key === 'app.chatSendFailed' ? '无法开始对话，请重试。' : key;
 
 // info 渲染 hook 并等首轮线程刷新落地，避免跨 act 的状态更新告警
-async function renderChatHook(tabInfo: EdgeTabInfo | null, t: (key: string) => string = T) {
-  const rendered = renderHook(() => useEdgeYunaChat({ tabInfo, t }));
+async function renderChatHook(
+  tabInfo: EdgeTabInfo | null,
+  t: (key: string) => string = T,
+  cwd = '/workspace/project-a',
+) {
+  // info 抽屉固定工作区：Edge 面板实际传入 featureWorkspace，测试同口径
+  const rendered = renderHook(() => useEdgeYunaChat({ tabInfo, cwd, t }));
   await act(async () => undefined);
   return rendered;
 }
@@ -205,6 +210,18 @@ describe('useEdgeYunaChat', () => {
     });
   });
 
+  it('联网搜索开关随发送透传 webSearch', async () => {
+    const { result } = renderHook(() =>
+      useEdgeYunaChat({ tabInfo: TAB, cwd: '/workspace/project-a', webSearch: true, t: T }),
+    );
+
+    await act(async () => {
+      await result.current.source.sendMessage('搜一下');
+    });
+
+    expect(sentPayload().webSearch).toBe(true);
+  });
+
   it('无会话时先自动建会再发送', async () => {
     embeddedChatState.threads = [];
     embeddedChatState.currentId = null;
@@ -215,8 +232,8 @@ describe('useEdgeYunaChat', () => {
     });
 
     const called = channels();
-    expect(called).toContain('threads:create');
-    expect(called.indexOf('threads:create')).toBeLessThan(called.indexOf('chat:send'));
+    expect(called).toContain('threads:createScoped');
+    expect(called.indexOf('threads:createScoped')).toBeLessThan(called.indexOf('chat:send'));
     expect(sentPayload().threadId).toBe('t2');
     expect(result.current.native.currentId).toBe('t2');
   });
@@ -350,7 +367,8 @@ describe('useEdgeYunaChat', () => {
       await result.current.source.selectSession?.('t2');
     });
 
-    expect(shell.invoke).toHaveBeenCalledWith('threads:select', 't2');
+    // info 显式作用域不写窗口焦点，仅本地切换
+    expect(shell.invoke).not.toHaveBeenCalledWith('threads:select', 't2');
     expect(result.current.source.activeSessionId).toBe('t2');
     expect(result.current.native.persistedMessages.at(-1)?.content).toBe('会话二消息');
   });
@@ -369,17 +387,17 @@ describe('useEdgeYunaChat', () => {
     });
 
     const createCall = shell.invoke.mock.calls.find(
-      ([channel]) => channel === 'threads:create',
+      ([channel]) => channel === 'threads:createScoped',
     );
     expect(createCall?.[1]).toBe('/workspace/project-b');
   });
 
-  it('交互门无 UI 时给出可见降级并终止本轮', async () => {
+  it('交互门由面板真实承载，不再降级中止本轮', async () => {
     const { result } = await renderChatHook(TAB);
 
     emit({ type: 'cfg_approval_request', threadId: 't1', approvalId: 'c1' });
 
-    expect(shell.invoke).toHaveBeenCalledWith('chat:abort', 't1');
-    expect(result.current.native.persistedMessages.at(-1)?.content).toContain('IDE 窗口');
+    expect(shell.invoke).not.toHaveBeenCalledWith('chat:abort', expect.anything());
+    expect(result.current.native.cfgApprovalRequest?.approvalId).toBe('c1');
   });
 });

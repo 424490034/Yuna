@@ -95,6 +95,11 @@ export const WnTerminal = () => {
     return terminalGlobalList.find((t) => t.id === terminalKey)?.projectPath;
   }, [terminalGlobalList, terminalKey]);
 
+  // info 当前终端标签标题（随 AI 信封传给主进程，供模型按标签寻址）
+  const terminalTitle = useMemo(() => {
+    return terminalGlobalList.find((t) => t.id === terminalKey)?.projectName;
+  }, [terminalGlobalList, terminalKey]);
+
   const terminalList = useMemo((): TerminalType[] => {
     return terminalGlobalList;
   }, [terminalGlobalList]);
@@ -199,6 +204,7 @@ export const WnTerminal = () => {
               workspaceKind="terminal"
               workspacePath={cwd}
               terminalSessionKey={terminalKey}
+              terminalTitle={terminalTitle}
               getTerminalSnapshot={getTerminalOutput}
               onClose={() => setAiPanelVisible(false)}
             />

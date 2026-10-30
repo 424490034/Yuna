@@ -162,6 +162,8 @@ export const TerminalIntegrationPage = () => {
   }, [panes, activeAiPaneId]);
 
   const activeAiCwd = activeAiPane?.path || undefined;
+  // info 当前 AI 窗格标签标题（随 featureContext.terminalTitle 透传）
+  const activeAiTitle = activeAiPane?.title || undefined;
 
   // info AI 按钮点击处理（支持 Grid 模式每窗格独立切换）
   const handlePaneAiToggle = useCallback(
@@ -537,6 +539,7 @@ export const TerminalIntegrationPage = () => {
               workspaceKind="terminal-integration"
               workspacePath={activeAiCwd}
               terminalSessionKey={activeAiPaneId}
+              terminalTitle={activeAiTitle}
               getTerminalSnapshot={getTerminalOutput}
               onClose={() => setAiDrawerVisible(false)}
             />

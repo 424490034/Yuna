@@ -58,12 +58,12 @@ function installShell(): void {
     done: false,
     listeners: new Set<ShellListener>(),
     invoke: jest.fn(async (channel: string) => {
-      if (channel === 'threads:listLight') {
+      if (channel === 'threads:listLight' || channel === 'threads:listLightScoped') {
         return shellState.created
           ? { threads: [{ id: 't-real', title: '真实会话' }], currentId: 't-real' }
           : { threads: [], currentId: null };
       }
-      if (channel === 'threads:create') {
+      if (channel === 'threads:create' || channel === 'threads:createScoped') {
         shellState.created = true;
         return { ok: true, id: 't-real', title: '真实会话' };
       }
@@ -137,8 +137,8 @@ describe('useYunaEmbeddedChat 真实 hook 集成', () => {
 
     // info 自动建会先于发送
     const channels = shellState.invoke.mock.calls.map(([channel]) => channel);
-    expect(channels).toContain('threads:create');
-    expect(channels.indexOf('threads:create')).toBeLessThan(channels.indexOf('chat:send'));
+    expect(channels).toContain('threads:createScoped');
+    expect(channels.indexOf('threads:createScoped')).toBeLessThan(channels.indexOf('chat:send'));
 
     // info 真实 hook 发出的载荷：agent 模式 + 终端信封
     const payload = lastChatPayload();

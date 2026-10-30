@@ -21,6 +21,7 @@ import { useTabManager } from './hooks/useTabManager';
 import { AiSidebar } from './components/AiSidebar';
 import { AiToggleButton } from './components/AiSidebar/components/AiToggleButton';
 import type { EdgeWebViewRef } from './components/EdgeWebView';
+import type { CapturedElement } from './components/AiSidebar/types';
 
 /**
  * Edge 浏览器页面组件
@@ -74,6 +75,8 @@ export const EdgePage = () => {
 
   // info AI 面板展开状态（会话与发送态由 yuna 嵌入会话持有）
   const [isPanelOpen, setIsPanelOpen] = useState(false);
+  // info 页面元素选择结果（由内容区回传，面板消费后写入输入区）
+  const [capturedElement, setCapturedElement] = useState<CapturedElement | null>(null);
 
   // info 获取 webview ref 的方法（通过 Content 组件 controls 暴露）
   // info 初始返回 null，由 Content 内部覆盖实际实现
@@ -220,6 +223,7 @@ export const EdgePage = () => {
           createTab={createTab}
           homeUrl={settings.homeUrl}
           omniboxSettings={settings}
+          onElementSelected={(element) => setCapturedElement(element)}
           aiPanel={(controls) => {
             // info F8 同步 webview ref 给 AI 侧栏截图入口
             // info 注：controls.getWebViewRef 是 useMemo 稳定引用（来自 Content 的 elementSelectionControls）
@@ -229,6 +233,9 @@ export const EdgePage = () => {
             return (
               <AiSidebar
                 getWebViewRef={getWebViewRef}
+                elementSelection={controls}
+                capturedElement={capturedElement}
+                onElementConsumed={() => setCapturedElement(null)}
                 onClose={closePanel}
                 title={
                   activeTab?.title
@@ -254,6 +261,7 @@ export const EdgePage = () => {
   }, [
     activeTab,
     activeTabId,
+    capturedElement,
     closePanel,
     createTab,
     getWebViewRef,

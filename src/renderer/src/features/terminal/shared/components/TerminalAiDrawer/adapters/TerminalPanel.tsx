@@ -1,6 +1,6 @@
 // info TerminalPanel — 终端 AI 抽屉内容：YunaScope + I18n + 壳 Provider + 统一对话抽屉
 // info 线程与对话同源 IDE 编辑器右抽屉；终端差异仅在发送时注入 feature 信封
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import {
   AppShellProviders,
@@ -48,6 +48,8 @@ export interface TerminalPanelProps {
   workspacePath?: string;
   // info 当前终端会话标识（featureContext.sessionKey）
   terminalSessionKey?: string;
+  // info 当前终端标签标题（featureContext.terminalTitle）
+  terminalTitle?: string;
   // info 读取当前终端输出快照（取不到时返回空串/undefined）
   getTerminalSnapshot?: () => string | undefined;
 }
@@ -57,11 +59,21 @@ const TerminalPanelBody: React.FC<
   Omit<TerminalPanelProps, 'visible'> & {
     theme: Theme;
   }
-> = ({ onClose, workspaceKind, workspacePath, terminalSessionKey, getTerminalSnapshot, theme }) => {
+> = ({
+  onClose,
+  workspaceKind,
+  workspacePath,
+  terminalSessionKey,
+  terminalTitle,
+  getTerminalSnapshot,
+  theme,
+}) => {
   // info 面板翻译函数（yuna I18n 作用域内）
   const { t } = useI18n();
   // info 抽屉固定工作区（线程/文件/知识库按此隔离，不可切换）
   const featureWorkspace = useYunaFeatureWorkspace(workspaceKind);
+  // info 本轮联网搜索开关（Composer + 菜单受控）
+  const [webSearch, setWebSearch] = useState(false);
   // info 上下文项目：终端 cwd 用于 featureContext，不改变线程固定工作区
   const project = useContextProject({ kind: 'terminal', cwd: workspacePath, workspacePath });
   // info 当前生效项目根（无项目时安全降级为空）
@@ -73,6 +85,8 @@ const TerminalPanelBody: React.FC<
     threadWorkspaceRoot: featureWorkspace,
     getTerminalSnapshot,
     sessionKey: terminalSessionKey,
+    terminalTitle,
+    webSearch: webSearch ? true : undefined,
     t,
   });
   // info 面板对话数据源
@@ -116,6 +130,8 @@ const TerminalPanelBody: React.FC<
     workspacePath: featureWorkspace ?? projectPath,
     composerLocked: false,
     imageUploadSupported,
+    webSearch,
+    onWebSearchChange: setWebSearch,
   });
   // info 面板所需真实壳上下文
   const shellProviders = useYunaShellProviders({ theme, workspacePath: featureWorkspace });
