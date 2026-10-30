@@ -10,6 +10,7 @@ import {
   userMessageToSegments,
 } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import { useYunaComposerProps } from './useYunaComposerProps';
+import { useYunaModelOptions } from './modelBridge';
 import { useYunaPanelModelSend } from './useYunaPanelModelSend';
 import { useYunaPanelRuntimeState } from './useYunaPanelRuntimeState';
 import { buildYunaSendRequest, dispatchYunaEditResend } from './yunaSendAdapter';
@@ -42,6 +43,8 @@ export function useYunaPanelProps(
     saving: globalModelSaving,
     onModelChange: onGlobalModelChange,
   } = model;
+  // info 模型编辑能力：思考档位/更大上下文/多模态直接读写设置快照
+  const modelOptions = useYunaModelOptions(t);
   // info 线程模型保存中：写入期间禁用胶囊并展示 loading
   const [threadModelSaving, setThreadModelSaving] = useState(false);
   // info 同步门闩：覆盖同一事件循环内的连续选择
@@ -288,6 +291,7 @@ export function useYunaPanelProps(
     defaultModel,
     modelPickerItems,
     onModelChange: handleModelChange,
+    modelOptions,
     planReviewIsBuilt: false,
     onPlanBuild: NOOP,
     onPlanReviewClose: NOOP,
@@ -338,6 +342,7 @@ export function useYunaPanelProps(
     messagesViewportRef,
     messagesTrackRef,
     modelPickerItems,
+    modelOptions,
     onAllowAlwaysToolApproval,
     onChatPanelDropFiles,
     onMessagesScroll,

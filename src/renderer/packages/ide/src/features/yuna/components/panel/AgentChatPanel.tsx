@@ -42,7 +42,7 @@ import { ChatComposer, type ComposerAnchorSlot } from './ChatComposer';
 import { ComposerOverlaysMount, type ComposerOverlaysApi } from './ComposerOverlaysMount';
 import type { ComposerOverlaysCapability } from './ComposerOverlays';
 import type { AtComposerSlot } from '../../hooks/useComposerAtMention';
-import { ModelPickerPopover } from './ModelPickerPopover';
+import { ModelPickerPopover, type ModelPickerOptionsCapability } from './ModelPickerPopover';
 import { PlanQuestionDialog } from './PlanQuestionDialog';
 import { UserInputRequestDialog } from './UserInputRequestDialog';
 import { SkillScopeDialog } from './SkillScopeDialog';
@@ -219,6 +219,8 @@ export type AgentChatPanelProps = {
 	modelPickerItems: ComponentProps<typeof PlanReviewPanel>['modelItems'];
 	/** 选择模型：仅四入口宿主传入时面板接管模型浮层（IDE 自带全局浮层，不传则行为不变） */
 	onModelChange?: (modelId: string) => void;
+	/** 模型编辑能力：宿主传入时浮层每行展示「编辑」并展开选项面板 */
+	modelOptions?: ModelPickerOptionsCapability;
 	planReviewIsBuilt: boolean;
 	onPlanBuild: (modelId: string) => void;
 	onPlanReviewClose: () => void;
@@ -435,6 +437,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	defaultModel,
 	modelPickerItems,
 	onModelChange,
+	modelOptions,
 	planReviewIsBuilt,
 	onPlanBuild,
 	onPlanReviewClose,
@@ -2724,6 +2727,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			saving={sharedComposerProps.modelSaving === true}
 			onSelectModel={handleModelPickerSelect}
 			onClose={handleModelPickerClose}
+			modelOptions={modelOptions}
 		/>
 	) : null;
 

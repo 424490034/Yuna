@@ -8,6 +8,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { AgentChatPanel, type AgentChatPanelProps } from '../AgentChatPanel';
 import { createTranslate, I18nProvider } from '../../../i18n';
 import type { ModelPickerItem } from '../../menus/ModelPickerDropdown';
+import type { ModelPickerOptionsCapability } from '../ModelPickerPopover';
 
 // info 富输入依赖 react-dom/server，与模型浮层契约无关，替换为空壳
 jest.mock('../ComposerRichInput', () => ({
@@ -129,9 +130,11 @@ interface HarnessProps {
 	items: ModelPickerItem[];
 	defaultModel: string;
 	onModelChange?: (modelId: string) => void;
+	// info 模型编辑能力（传入后浮层展示「编辑」入口）
+	modelOptions?: ModelPickerOptionsCapability;
 }
 
-function ModelPickerHarness({ items, defaultModel, onModelChange }: HarnessProps) {
+function ModelPickerHarness({ items, defaultModel, onModelChange, modelOptions }: HarnessProps) {
 	const [modelPickerOpen, setModelPickerOpen] = useState(false);
 	const base = useMemo(() => buildPanelProps(), []);
 	const sharedComposerProps = useMemo(
@@ -145,6 +148,7 @@ function ModelPickerHarness({ items, defaultModel, onModelChange }: HarnessProps
 			defaultModel={defaultModel}
 			modelPickerItems={items}
 			onModelChange={onModelChange}
+			modelOptions={modelOptions}
 		/>
 	);
 }
@@ -215,6 +219,40 @@ describe('AgentChatPanel 模型选择浮层', () => {
 		fireEvent.keyDown(options[1]!, { key: 'Enter' });
 		expect(onModelChange).toHaveBeenCalledWith('model-2');
 		expect(screen.queryByTestId('model-picker-popover')).toBeNull();
+	});
+
+	it('传入 modelOptions 时「编辑」展开选项面板并回写开关，返回后回到模型列表', () => {
+		const onMultimodalChange = jest.fn();
+		const onMaxContextChange = jest.fn();
+		const modelOptions: ModelPickerOptionsCapability = {
+			getThinkingLevel: () => 'high',
+			onThinkingLevelChange: jest.fn(),
+			getMaxContext: () => false,
+			onMaxContextChange,
+			getMultimodal: () => false,
+			onMultimodalChange,
+		};
+		const { container } = renderPanel({
+			items: MODEL_ITEMS,
+			defaultModel: 'model-1',
+			onModelChange: jest.fn(),
+			modelOptions,
+		});
+
+		fireEvent.click(container.querySelector('.ref-model-pill')!);
+		// info 第一行「编辑」进入选项面板
+		fireEvent.click(container.querySelector('.ref-model-dd-edit')!);
+		expect(container.querySelector('.ref-model-dd-inner')).toBeNull();
+		expect(container.querySelector('.ref-model-opts-toggle-row')).toBeTruthy();
+
+		// info 多模态开关位于第二个 switchblock，写入当前编辑模型
+		const switches = container.querySelectorAll('[role="switch"]');
+		fireEvent.click(switches[1]!);
+		expect(onMultimodalChange).toHaveBeenCalledWith('model-1', true);
+
+		// info 返回模型列表
+		fireEvent.click(container.querySelector('.ref-model-opts-collapse')!);
+		expect(container.querySelector('.ref-model-dd-inner')).toBeTruthy();
 	});
 
 	it('未传 onModelChange 时点击胶囊不渲染面板内浮层（IDE 既有行为不变）', () => {

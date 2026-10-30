@@ -61,6 +61,10 @@ export {
 } from './utils/modelCatalog';
 export type { UserLlmProvider, UserModelEntry } from './utils/modelCatalog';
 export type { ModelPickerItem } from './components/menus/ModelPickerDropdown';
+// info 模型编辑能力与思考档位：嵌入宿主装配编辑面板时复用同一契约
+export type { ModelPickerOptionsCapability } from './components/panel/ModelPickerPopover';
+export type { ThinkingLevel } from './types/ipcTypes';
+export { THINKING_EFFORT_IDS } from './types/ipcTypes';
 export { segmentsToWireText, userMessageToSegments } from './utils/composerSegments';
 // info 消息 parts 还原为 Composer 片段（内联编辑重发入口复用）
 export { partsToSegments } from './utils/messageParts';

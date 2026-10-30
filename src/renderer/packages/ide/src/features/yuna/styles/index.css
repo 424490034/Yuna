@@ -21164,6 +21164,11 @@ button.ref-scm-section-head--toggle:hover {
   padding: 6px;
 }
 
+/* 浮层列表无地球图标：两列布局保证模型说明占满剩余宽度 */
+.ref-model-dd-row--list {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .ref-model-dd-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

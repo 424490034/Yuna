@@ -40,6 +40,15 @@ jest.mock('../modelBridge', () => ({
     };
   },
   readSelectedModelId: () => mockModelBridgeState.defaultModel,
+  // info 模型编辑能力桩：仅验证面板 props 装配，不触达设置通道
+  useYunaModelOptions: () => ({
+    getThinkingLevel: () => 'high',
+    onThinkingLevelChange: jest.fn(),
+    getMaxContext: () => false,
+    onMaxContextChange: jest.fn(),
+    getMultimodal: () => false,
+    onMultimodalChange: jest.fn(),
+  }),
 }));
 
 // info panelEntry 闭包依赖 import.meta.env，测试以最小契约替代

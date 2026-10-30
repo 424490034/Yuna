@@ -1,6 +1,11 @@
 // info yuna 模型桥：把设置快照注入面板模型 props，并在发送时同步旧内核 modelId
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import type { LoadedSettingsSnapshot, ModelPickerItem } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import { message } from 'antd';
+import type {
+  LoadedSettingsSnapshot,
+  ModelPickerItem,
+  ModelPickerOptionsCapability,
+} from '../../../../packages/ide/src/features/yuna/panelEntry';
 import {
   canUseYunaSettingsTransport,
   ensureYunaSettingsLoaded,
@@ -9,6 +14,12 @@ import {
   subscribeBridgeState,
 } from './modelBridgeCore';
 import type { YunaModelBridgeStatus } from './modelBridgeCore';
+import {
+  readYunaModelSwitch,
+  readYunaModelThinkingLevel,
+  setYunaModelSwitch,
+  setYunaModelThinkingLevel,
+} from './modelBridgeOptions';
 import { buildModelPickerItems } from './modelBridgeCatalog';
 import type { Translate } from './modelBridgeCatalog';
 import { stripPlatformModelsFromSnapshot } from './modelBridgePlatform';
@@ -120,6 +131,41 @@ export function useYunaModelBridge(params: {
     saving,
     onModelChange,
   };
+}
+
+// info 模型编辑能力：思考档位/更大上下文/多模态，直接读写共享设置快照
+export function useYunaModelOptions(t: Translate): ModelPickerOptionsCapability {
+  // info 订阅设置快照变化：编辑开关写入后驱动面板重新读取最新值
+  useSyncExternalStore(subscribeBridgeState, getBridgeState, getBridgeState);
+  return useMemo<ModelPickerOptionsCapability>(
+    () => ({
+      getThinkingLevel: (modelId) => readYunaModelThinkingLevel(modelId),
+      onThinkingLevelChange: (modelId, level) => {
+        void setYunaModelThinkingLevel(modelId, level).then((ok) => {
+          if (!ok) {
+            message.error(t('modelPicker.saveFailed'));
+          }
+        });
+      },
+      getMaxContext: (modelId) => readYunaModelSwitch(modelId, 'maxContextByModelId'),
+      onMaxContextChange: (modelId, on) => {
+        void setYunaModelSwitch(modelId, 'maxContextByModelId', on).then((ok) => {
+          if (!ok) {
+            message.error(t('modelPicker.saveFailed'));
+          }
+        });
+      },
+      getMultimodal: (modelId) => readYunaModelSwitch(modelId, 'multimodalByModelId'),
+      onMultimodalChange: (modelId, on) => {
+        void setYunaModelSwitch(modelId, 'multimodalByModelId', on).then((ok) => {
+          if (!ok) {
+            message.error(t('modelPicker.saveFailed'));
+          }
+        });
+      },
+    }),
+    [t],
+  );
 }
 
 // info 读取当前生效模型的图片输入能力（入口组件在 Provider 外传给面板）

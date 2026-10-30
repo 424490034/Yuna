@@ -1,7 +1,7 @@
 import {
 	useCallback,
 	useEffect,
-	useLayoutEffect,
+	useMemo,
 	useRef,
 	useState,
 	type CSSProperties,
@@ -10,14 +10,29 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../i18n';
-import { getYunaPopupContainer } from '../../utils/yunaPopupContainer';
 import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
-import {
-	computeModelPickerPanelLayout,
-	type ModelPickerPanelLayout,
-} from './modelPickerPopoverLayout';
+import type { ThinkingLevel } from '../../types/ipcTypes';
+import { ModelPickerList } from './ModelPickerList';
+import { ModelPickerOptionsPanel } from './ModelPickerOptionsPanel';
+import { useModelPickerPopoverLayout } from './useModelPickerPopoverLayout';
 
-// info 面板内模型选择浮层入参
+// info 模型编辑能力：宿主提供时浮层展示「编辑」入口与选项面板
+export interface ModelPickerOptionsCapability {
+	// info 读取思考档位
+	getThinkingLevel: (modelId: string) => ThinkingLevel;
+	// info 写入思考档位
+	onThinkingLevelChange: (modelId: string, level: ThinkingLevel) => void;
+	// info 读取更大上下文开关
+	getMaxContext: (modelId: string) => boolean;
+	// info 切换更大上下文
+	onMaxContextChange: (modelId: string, on: boolean) => void;
+	// info 读取多模态开关
+	getMultimodal: (modelId: string) => boolean;
+	// info 切换多模态
+	onMultimodalChange: (modelId: string, on: boolean) => void;
+}
+
+// info 模型浮层入参
 export interface ModelPickerPopoverProps {
 	// info 是否展开
 	open: boolean;
@@ -35,9 +50,11 @@ export interface ModelPickerPopoverProps {
 	onClose: () => void;
 	// info 模型保存中（嵌入面板传入）；期间禁用选择并展示 loading
 	saving?: boolean;
+	// info 模型编辑能力（缺省时仅展示模型列表）
+	modelOptions?: ModelPickerOptionsCapability;
 }
 
-// info 面板内模型选择浮层：挂载到 .yuna-scope，禁止 portal 到 body
+// info 模型浮层：挂载到锚点所在 yuna 作用域，并按容器可见区域收敛
 export function ModelPickerPopover({
 	open,
 	anchorRef,
@@ -47,50 +64,32 @@ export function ModelPickerPopover({
 	onSelectModel,
 	onClose,
 	saving = false,
+	modelOptions,
 }: ModelPickerPopoverProps) {
 	const { t } = useI18n();
 	const menuRef = useRef<HTMLDivElement | null>(null);
-	// info 选项按钮引用：用于打开时聚焦与方向键导航
-	const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+	// info 选项节点引用：用于打开时聚焦与方向键导航
+	const optionRefs = useRef<Array<HTMLDivElement | null>>([]);
 	// info 只在每次打开时聚焦首个选项，滚动重算位置不抢焦点
 	const focusedOnceRef = useRef(false);
-	const [container, setContainer] = useState<HTMLElement | null>(null);
-	const [layout, setLayout] = useState<ModelPickerPanelLayout | null>(null);
+	// info 浮层挂载容器与定位结果（按容器可见区域收敛）
+	const { container, layout } = useModelPickerPopoverLayout({ open, anchorRef });
+	// info 当前处于编辑面板的模型 id（空=展示模型列表）
+	const [editingId, setEditingId] = useState<string | null>(null);
 
-	// info 打开时解析锚点所在的 yuna 作用域作为挂载容器
-	useLayoutEffect(() => {
+	// info 编辑面板对应的模型条目
+	const editingItem = useMemo(
+		() => (editingId ? items.find((item) => item.id === editingId) ?? null : null),
+		[editingId, items]
+	);
+	const editing = editingItem !== null;
+
+	// info 关闭时重置编辑态，下次打开回到模型列表
+	useEffect(() => {
 		if (!open) {
-			setContainer(null);
-			setLayout(null);
-			return;
+			setEditingId(null);
 		}
-		setContainer(getYunaPopupContainer(anchorRef.current));
-	}, [open, anchorRef]);
-
-	// info 重算浮层位置
-	const updateLayout = useCallback(() => {
-		const anchor = anchorRef.current;
-		if (!anchor) {
-			return;
-		}
-		setLayout(computeModelPickerPanelLayout(anchor));
-	}, [anchorRef]);
-
-	// info 打开期间跟随窗口尺寸与滚动重算位置
-	useLayoutEffect(() => {
-		if (!open || !container) {
-			return;
-		}
-		updateLayout();
-		const frame = requestAnimationFrame(updateLayout);
-		window.addEventListener('resize', updateLayout);
-		window.addEventListener('scroll', updateLayout, true);
-		return () => {
-			cancelAnimationFrame(frame);
-			window.removeEventListener('resize', updateLayout);
-			window.removeEventListener('scroll', updateLayout, true);
-		};
-	}, [open, container, updateLayout]);
+	}, [open]);
 
 	// info 点击浮层与锚点之外或按 Esc 关闭
 	useEffect(() => {
@@ -123,7 +122,7 @@ export function ModelPickerPopover({
 			focusedOnceRef.current = false;
 			return;
 		}
-		if (focusedOnceRef.current || items.length === 0) {
+		if (focusedOnceRef.current || editing || items.length === 0) {
 			return;
 		}
 		const first = optionRefs.current[0];
@@ -131,11 +130,16 @@ export function ModelPickerPopover({
 			first.focus();
 			focusedOnceRef.current = true;
 		}
-	}, [open, items, container, layout]);
+	}, [open, items, container, layout, editing]);
 
-	// info 方向键循环切换选项，Enter 直接选择当前聚焦项
+	// info 注册列表选项节点
+	const registerOption = useCallback((index: number, el: HTMLDivElement | null) => {
+		optionRefs.current[index] = el;
+	}, []);
+
+	// info 方向键循环切换选项，Enter 直接选择当前聚焦项（编辑面板内不拦截）
 	const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-		if (saving || items.length === 0) {
+		if (saving || editing || items.length === 0) {
 			return;
 		}
 		const focusedIndex = optionRefs.current.findIndex((el) => el === document.activeElement);
@@ -166,74 +170,55 @@ export function ModelPickerPopover({
 		left: layout.left,
 		width: layout.width,
 		maxHeight: layout.maxHeight,
-		overflowY: 'auto',
+		overflowY: editing ? 'hidden' : 'auto',
 		top: layout.top ?? undefined,
 		bottom: layout.bottom ?? undefined,
+		...(editing ? { display: 'flex', flexDirection: 'column' } : null),
 	};
 
 	return createPortal(
 		<div
 			ref={menuRef}
-			className={`ref-model-dd${layout.placement === 'above' ? ' ref-model-dd--above' : ''}`}
+			className={`ref-model-dd${layout.placement === 'above' ? ' ref-model-dd--above' : ''}${
+				editing ? ' ref-model-dd--opts-open' : ''
+			}`}
 			style={panelStyle}
-			role="listbox"
-			aria-label={t('modelPicker.selectAria')}
+			role={editing ? 'presentation' : 'listbox'}
+			aria-label={editing ? t('thinking.panelAria') : t('modelPicker.selectAria')}
 			aria-busy={saving || undefined}
 			data-testid="model-picker-popover"
 			onKeyDown={handleMenuKeyDown}
 		>
-			{saving ? (
-				<div className="ref-model-dd-saving" role="status">
-					<span className="ref-inline-spinner" aria-hidden />
-					<span>{t('modelPicker.saving')}</span>
-				</div>
-			) : null}
-			{items.length === 0 ? (
-				<div className="ref-model-dd-empty">
-					<p className="ref-model-dd-empty-text">{emptyHint}</p>
-				</div>
+			{editing && editingItem ? (
+				<aside
+					className="ref-model-dd-col--opts"
+					aria-label={t('thinking.panelAria')}
+					style={{ flex: '1 1 auto', width: '100%', minHeight: 0 }}
+				>
+					<ModelPickerOptionsPanel
+						modelLabel={editingItem.label}
+						modelDescription={editingItem.description}
+						thinkingLevel={modelOptions?.getThinkingLevel(editingItem.id) ?? 'off'}
+						maxContextOn={modelOptions?.getMaxContext(editingItem.id) ?? false}
+						multimodalOn={modelOptions?.getMultimodal(editingItem.id) ?? false}
+						onThinkingLevelChange={(level) =>
+							modelOptions?.onThinkingLevelChange(editingItem.id, level)
+						}
+						onMaxContextChange={(on) => modelOptions?.onMaxContextChange(editingItem.id, on)}
+						onMultimodalChange={(on) => modelOptions?.onMultimodalChange(editingItem.id, on)}
+						onBack={() => setEditingId(null)}
+					/>
+				</aside>
 			) : (
-				<div className="ref-model-dd-inner">
-					{items.map((item, index) => {
-						const selected = item.id === selectedId;
-						return (
-							<button
-								key={item.id}
-								ref={(el) => {
-									optionRefs.current[index] = el;
-								}}
-								type="button"
-								role="option"
-								aria-selected={selected}
-								className={`ref-model-dd-row${selected ? ' is-selected' : ''}`}
-								data-model-id={item.id}
-								disabled={saving}
-								onClick={() => {
-									if (saving) {
-										return;
-									}
-									onSelectModel(item.id);
-								}}
-							>
-								<span className="ref-model-dd-main">
-									<span className="ref-model-dd-title-row">
-										<span className="ref-model-dd-label" title={item.label}>
-											{item.label}
-										</span>
-									</span>
-									{item.providerLabel ? (
-										<span className="ref-model-dd-provider-meta" title={item.providerLabel}>
-											{item.providerLabel}
-										</span>
-									) : null}
-									{item.description ? (
-										<span className="ref-model-dd-sub">{item.description}</span>
-									) : null}
-								</span>
-							</button>
-						);
-					})}
-				</div>
+				<ModelPickerList
+					items={items}
+					selectedId={selectedId}
+					saving={saving}
+					emptyHint={emptyHint}
+					onSelectModel={onSelectModel}
+					onEditModel={modelOptions ? setEditingId : () => undefined}
+					registerOption={registerOption}
+				/>
 			)}
 		</div>,
 		container
