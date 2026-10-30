@@ -88,6 +88,11 @@ export type StreamingSendOptions = {
 	segments?: ComposerSegment[];
 	/** 本轮联网开关：缺省维持现状，显式 false 时本轮禁用联网工具 */
 	webSearch?: boolean;
+	/**
+	 * 跳过模型门校验：终端 claude/opencode 由主进程 ACP 路由承接，
+	 * 不依赖 yuna 模型；置 true 时无模型也可发送。
+	 */
+	skipModelCheck?: boolean;
 };
 
 type StreamingSendRuntime = {
@@ -555,7 +560,8 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		const effectiveModelId = (
 			opts?.modelIdOverride || rt.currentThreadModelId || rt.defaultModel
 		).trim();
-		if (!effectiveModelId) {
+		// info 终端 ACP 通道自行解析模型：显式跳过时不因无 yuna 模型阻断发送
+		if (!effectiveModelId && opts?.skipModelCheck !== true) {
 			(rt.flashBanner ?? rt.flashComposerAttachErr)(rt.t('app.noModelSelected'));
 			return;
 		}

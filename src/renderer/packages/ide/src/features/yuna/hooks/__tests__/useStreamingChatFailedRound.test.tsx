@@ -127,4 +127,17 @@ describe('useStreamingChat 发送前置失败保留失败轮', () => {
     expect(withoutBanner.flashComposerAttachErr).toHaveBeenCalledWith('app.noModelSelected');
     expect(withoutBanner.setMessages).not.toHaveBeenCalled();
   });
+
+  it('skipModelCheck 时无模型仍发送（终端 ACP 通道自解析模型）', async () => {
+    const ctx = buildRuntime({ withBanner: true });
+    ctx.runtime = { ...ctx.runtime, defaultModel: '', currentThreadModelId: '' } as ControlsRuntime;
+    const { result } = renderHook(() => useStreamingChatControls(ctx.runtime));
+
+    await act(async () => {
+      await result.current.sendMessage('ACP 消息', { skipModelCheck: true });
+    });
+
+    expect(ctx.flashBanner).not.toHaveBeenCalledWith('app.noModelSelected');
+    expect(ctx.invoke).toHaveBeenCalledWith('chat:send', expect.anything());
+  });
 });

@@ -6156,6 +6156,11 @@ function workspaceRootsEqual(
   return normalize(a) === normalize(b);
 }
 
+/** 外部显式作用域根 → folder 身份键（嵌入抽屉专用：不依赖窗口根登记，互不串区） */
+function identityKeyForExplicitRoot(root: string): string {
+  return `folder:${path.resolve(root).replace(/\\/g, '/').toLowerCase()}`;
+}
+
 /** 按归属工作区过滤线程（身份键或存量裸路径；无根时段线程归 null scope） */
 function threadsForWorkspaceRoot(
   snapshot: IdeChatSnapshot,
@@ -6399,6 +6404,63 @@ async function dispatchChatRpcAction(
         currentId: resolveScopedCurrentId(snapshot, yunaWinId, raw),
       };
     }
+    // info 嵌入抽屉线程列表（显式作用域根；不读写窗口根与焦点，四入口各自隔离）
+    case 'threads:listLightScoped': {
+      const scopeRoot = asString(argAt(args, 0)).trim();
+      if (!scopeRoot) {
+        return { ok: false, error: 'invalid-scope-root' };
+      }
+      const snapshot = readSnapshot();
+      const now = Date.now();
+      const scoped = threadsForWorkspaceRoot(
+        snapshot,
+        identityKeyForExplicitRoot(scopeRoot),
+      );
+      const threads = scoped.map((t) =>
+        buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now)
+      );
+      return { ok: true, threads };
+    }
+    // info 嵌入抽屉线程详情（显式作用域根；摘要增量重算与全量列表同口径）
+    case 'threads:listDetailsScoped': {
+      const scopeRoot = asString(argAt(args, 0)).trim();
+      if (!scopeRoot) {
+        return { ok: false, error: 'invalid-scope-root' };
+      }
+      const snapshot = readSnapshot();
+      const now = Date.now();
+      const raw = threadsForWorkspaceRoot(
+        snapshot,
+        identityKeyForExplicitRoot(scopeRoot),
+      );
+      const requestedVersions = parseRequestedThreadVersions(argAt(args, 1));
+      const threads: ThreadSidebarDetailRow[] = [];
+      let cacheMissesSinceYield = 0;
+      let rowsSinceYield = 0;
+      for (const t of raw) {
+        if (requestedVersions && requestedVersions.get(t.id) !== t.updatedAt) {
+          continue;
+        }
+        const { row, cacheHit } = buildThreadSidebarRow(
+          t,
+          snapshot.messages[t.id] ?? [],
+          now
+        );
+        threads.push(row);
+        cacheMissesSinceYield += cacheHit ? 0 : 1;
+        rowsSinceYield += 1;
+        if (
+          cacheMissesSinceYield >= THREAD_SUMMARIZE_BATCH ||
+          rowsSinceYield >= THREAD_CACHED_ROW_BATCH
+        ) {
+          cacheMissesSinceYield = 0;
+          rowsSinceYield = 0;
+          await yieldToEventLoop();
+        }
+      }
+      pruneSummaryCache(new Set(snapshot.threads.map((t) => t.id)));
+      return { ok: true, threads };
+    }
     // info agent 侧栏线程列表（按请求工作区 path 逐项过滤各自归属线程；listThreads(resolved) scope 语义）
     case 'threads:listAgentSidebar': {
       const snapshot = readSnapshot();
@@ -6485,6 +6547,27 @@ async function dispatchChatRpcAction(
       };
       snapshot.threads.unshift(thread);
       writeCurrentId(snapshot, yunaWinId, thread.id);
+      writeSnapshot(snapshot);
+      return { ok: true, id: thread.id, title: thread.title };
+    }
+    // info 嵌入抽屉新建线程（显式作用域根；不登记窗口根、不写窗口焦点，四入口互不干扰）
+    case 'threads:createScoped': {
+      const scopeRoot = asString(argAt(args, 0)).trim();
+      if (!scopeRoot) {
+        return { ok: false, error: 'invalid-scope-root' };
+      }
+      const snapshot = readSnapshot();
+      const now = Date.now();
+      const thread: IdeChatThread = {
+        id: `thread-${now}-${randomUUID().slice(0, 6)}`,
+        title: DEFAULT_THREAD_TITLE,
+        createdAt: now,
+        updatedAt: now,
+        previewCount: 0,
+        hasUserMessages: false,
+        workspaceRoot: identityKeyForExplicitRoot(scopeRoot),
+      };
+      snapshot.threads.unshift(thread);
       writeSnapshot(snapshot);
       return { ok: true, id: thread.id, title: thread.title };
     }

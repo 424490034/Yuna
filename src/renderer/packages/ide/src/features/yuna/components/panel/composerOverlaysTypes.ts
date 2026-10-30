@@ -38,6 +38,9 @@ export interface UseComposerOverlaysControllerParams {
 	onOpenFile?: (rel: string) => void;
 	// info 宿主受控知识库选择（未传时控制器使用内部 hook）
 	knowledgeBases?: ComposerKnowledgeBasesControl;
+	// info 本轮联网搜索开关（宿主传入时 + 菜单展示切换行）
+	webSearch?: boolean;
+	onToggleWebSearch?: (next: boolean) => void;
 }
 
 // info 控制器输出：四菜单配置 + 输入区同步/键盘回调

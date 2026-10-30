@@ -20,6 +20,7 @@ describe('terminalFeatureEnvelope', () => {
         mode,
         cwd: 'D:/work/demo',
         sessionKey: 'terminal-1',
+        terminalTitle: '项目终端',
         terminalSnapshot: 'snapshot',
       });
       expect(envelope).toEqual({
@@ -29,6 +30,7 @@ describe('terminalFeatureEnvelope', () => {
           terminalSnapshot: 'snapshot',
           cwd: 'D:/work/demo',
           sessionKey: 'terminal-1',
+          terminalTitle: '项目终端',
         },
       });
     },

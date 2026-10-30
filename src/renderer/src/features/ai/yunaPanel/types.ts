@@ -136,6 +136,19 @@ export interface YunaPanelNativeRuntime {
   toolApprovalRequest: YunaPanelProps['toolApprovalRequest'];
   // info 审批决策回写
   respondToolApproval: YunaPanelProps['respondToolApproval'];
+  // info cfg 写审批卡与回写
+  cfgApprovalRequest?: YunaPanelProps['cfgApprovalRequest'];
+  respondCfgApproval?: YunaPanelProps['respondCfgApproval'];
+  cfgApprovalSubmitting?: YunaPanelProps['cfgApprovalSubmitting'];
+  // info 用户输入请求与回写
+  userInputRequest?: YunaPanelProps['userInputRequest'];
+  onUserInputSubmit?: YunaPanelProps['onUserInputSubmit'];
+  // info 错误上限确认与回写
+  mistakeLimitRequest?: YunaPanelProps['mistakeLimitRequest'];
+  respondMistakeLimit?: YunaPanelProps['respondMistakeLimit'];
+  // info 首包预警与回写
+  firstChunkGateRequest?: YunaPanelProps['firstChunkGateRequest'];
+  respondFirstChunkGate?: YunaPanelProps['respondFirstChunkGate'];
   // info 失败轮重试入口
   onRetryFailedAssistant?: YunaPanelProps['onRetryFailedAssistant'];
   // info 当前线程模型覆盖（空=回落全局默认）
@@ -162,6 +175,10 @@ export interface UseYunaPanelPropsParams {
   composerLocked?: boolean;
   // info 当前模型是否支持图片输入（缺省不允许，避免把图片发给非视觉模型）
   imageUploadSupported?: boolean;
+  // info 本轮联网搜索开关（宿主受控；缺省不展示切换行）
+  webSearch?: boolean;
+  // info 切换联网搜索开关
+  onWebSearchChange?: (next: boolean) => void;
 }
 
 // info 面板公共插槽由宿主注入，这里只产出其余必填 props

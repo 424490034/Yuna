@@ -41,6 +41,9 @@ export interface ComposerOverlaysCapability {
 	disabledModes?: ComposerMode[];
 	// info 宿主受控知识库选择（未传时由面板内部 hook 维护，IDE 行为不变）
 	knowledgeBases?: ComposerKnowledgeBasesControl;
+	// info 本轮联网搜索开关（宿主传入时 + 菜单展示切换行）
+	webSearch?: boolean;
+	onToggleWebSearch?: (next: boolean) => void;
 }
 
 // info 浮层组件入参

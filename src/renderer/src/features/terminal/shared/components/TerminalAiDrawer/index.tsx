@@ -19,6 +19,8 @@ interface TerminalAiDrawerProps {
   workspacePath?: string;
   // info 当前终端会话标识（featureContext.sessionKey）
   terminalSessionKey?: string;
+  // info 当前终端标签标题（featureContext.terminalTitle）
+  terminalTitle?: string;
   // info 读取当前终端输出快照（featureContext.terminalSnapshot）
   getTerminalSnapshot?: () => string | undefined;
   // info 关闭面板回调
@@ -27,7 +29,15 @@ interface TerminalAiDrawerProps {
 
 // info 终端 AI 抽屉：仅保留壳，线程与流式全部交给 TerminalPanel 内的 yuna 链路
 export function TerminalAiDrawer(props: TerminalAiDrawerProps): JSX.Element {
-  const { visible, workspaceKind, workspacePath, terminalSessionKey, getTerminalSnapshot, onClose } = props;
+  const {
+    visible,
+    workspaceKind,
+    workspacePath,
+    terminalSessionKey,
+    terminalTitle,
+    getTerminalSnapshot,
+    onClose,
+  } = props;
   // info 抽屉固定深色主题：与 IDE 编辑器右抽屉一致
 
   return (
@@ -43,6 +53,7 @@ export function TerminalAiDrawer(props: TerminalAiDrawerProps): JSX.Element {
         workspaceKind={workspaceKind}
         workspacePath={workspacePath}
         terminalSessionKey={terminalSessionKey}
+        terminalTitle={terminalTitle}
         getTerminalSnapshot={getTerminalSnapshot}
       />
     </ResizableAiDrawer>

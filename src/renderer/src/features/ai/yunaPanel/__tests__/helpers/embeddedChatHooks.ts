@@ -23,7 +23,13 @@ interface StubShell {
 }
 
 // info 线程状态桩
-export function useThreads(shell: StubShell | undefined) {
+export function useThreads(
+  shell: StubShell | undefined,
+  options?: { scopeRoot?: string },
+) {
+  // info 显式作用域（与真实 useThreads 同口径：抽屉列表按工作区隔离）
+  const scoped = options !== undefined;
+  const scopeRoot = options?.scopeRoot?.trim() ?? '';
   const [threads, setThreads] = useState<EmbeddedThreadRow[]>(embeddedChatState.threads);
   const [currentId, setCurrentId] = useState<string | null>(embeddedChatState.currentId);
   const [msgState, setMsgState] = useState({
@@ -47,9 +53,14 @@ export function useThreads(shell: StubShell | undefined) {
     },
     [shell],
   );
-  // info 刷新线程列表
+  // info 刷新线程列表（显式作用域未就绪时跳过，避免串区）
   const refreshThreads = useCallback(async () => {
-    const raw = await shell?.invoke('threads:listLight');
+    if (scoped && !scopeRoot) {
+      return embeddedChatState.currentId;
+    }
+    const raw = await (scoped
+      ? shell?.invoke('threads:listLightScoped', scopeRoot)
+      : shell?.invoke('threads:listLight'));
     const rows =
       raw && typeof raw === 'object'
         ? (raw as { threads?: EmbeddedThreadRow[] }).threads
@@ -59,7 +70,7 @@ export function useThreads(shell: StubShell | undefined) {
       setThreads(rows);
     }
     return embeddedChatState.currentId;
-  }, [shell]);
+  }, [scopeRoot, scoped, shell]);
   // info 写入消息
   const setMessages = useCallback(
     (updater: EmbeddedChatMessage[] | ((prev: EmbeddedChatMessage[]) => EmbeddedChatMessage[])) => {

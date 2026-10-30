@@ -12,8 +12,10 @@ export interface UseYunaEmbeddedThreadsParams {
   shell: YunaShell | undefined;
   // info 切线程时清理流式运行态
   resetStreamingSession: () => void;
-  // info 终端当前工作目录（建会时作为线程工作区根）
+  // info 终端当前工作目录（无固定工作区时的建会根）
   cwd?: string;
+  // info 抽屉固定工作区（线程归属与列表隔离根；优先于 cwd）
+  threadWorkspaceRoot?: string;
 }
 
 // info hook 输出
@@ -47,23 +49,26 @@ function readCreatedThreadId(value: unknown): string | null {
 export function useYunaEmbeddedThreads(
   params: UseYunaEmbeddedThreadsParams,
 ): YunaEmbeddedThreadsApi {
-  const { shell, resetStreamingSession, cwd } = params;
-  // info yuna 线程/消息状态（与 IDE 共享存储）
-  const threads = useThreads(shell);
+  const { shell, resetStreamingSession, cwd, threadWorkspaceRoot } = params;
+  // info 抽屉线程作用域：固定工作区优先，无固定工作区时回落当前 cwd
+  const scopeRoot = (threadWorkspaceRoot ?? cwd ?? '').trim();
+  // info yuna 线程/消息状态（存储共享，列表按作用域隔离）
+  const threads = useThreads(shell, { scopeRoot });
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
   // info 线程加载中
   const [loading, setLoading] = useState(false);
 
-  // info 创建线程：cwd 作为线程工作区根（无 cwd 回落窗口登记种子），返回新线程 id
+  // info 创建线程：固定工作区作为线程归属根（无固定工作区时回落 cwd / 窗口登记种子）
   const createThreadInternal = useCallback(async (): Promise<string | null> => {
-    if (!shell) {
+    // info 作用域未就绪时不建会（防止落到窗口根造成跨区会话）
+    if (!shell || !scopeRoot) {
       return null;
     }
     setLoading(true);
     try {
-      const createArgs = cwd && cwd.trim() ? [cwd.trim()] : [];
-      const threadId = readCreatedThreadId(await shell.invoke('threads:create', ...createArgs));
+      const created = await shell.invoke('threads:createScoped', scopeRoot);
+      const threadId = readCreatedThreadId(created);
       if (!threadId) {
         return null;
       }
@@ -75,7 +80,7 @@ export function useYunaEmbeddedThreads(
     } finally {
       setLoading(false);
     }
-  }, [cwd, shell, resetStreamingSession]);
+  }, [scopeRoot, shell, resetStreamingSession]);
 
   // info 新建线程（显式新建按钮）
   const createThread = useCallback(async (): Promise<void> => {
@@ -99,7 +104,10 @@ export function useYunaEmbeddedThreads(
       }
       setLoading(true);
       try {
-        await shell.invoke('threads:select', threadId);
+        // info 显式作用域不写窗口焦点（四入口共享窗口，焦点由本地维护）
+        if (!scopeRoot) {
+          await shell.invoke('threads:select', threadId);
+        }
         threadsRef.current.setCurrentId(threadId);
         resetStreamingSession();
         await threadsRef.current.loadMessages(threadId);
@@ -107,13 +115,13 @@ export function useYunaEmbeddedThreads(
         setLoading(false);
       }
     },
-    [shell, resetStreamingSession],
+    [scopeRoot, shell, resetStreamingSession],
   );
 
-  // info 挂载时刷新共享线程列表
+  // info 挂载或作用域解析完成时刷新本作用域线程列表
   useEffect(() => {
     void threadsRef.current.refreshThreads();
-  }, [shell]);
+  }, [scopeRoot, shell]);
 
   // info 当前线程模型覆盖（线程列表或当前线程变化时同步）
   const currentThreadModelId = useMemo(

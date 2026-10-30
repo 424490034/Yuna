@@ -23,13 +23,15 @@ export interface UseEdgeYunaChatParams {
   tabInfo: EdgeTabInfo | null;
   // info 当前项目根（新建线程作为工作区根；缺省不传）
   cwd?: string;
+  // info 本轮联网搜索开关（宿主 Composer 切换）
+  webSearch?: boolean;
   // info yuna 翻译函数（失败/无模型/会话占用等提示使用本地化文案）
   t: YunaPanelProps['t'];
 }
 
 // info 组装 Edge 侧栏嵌入会话（threads + 流式事件 + 审批 + browser 信封 + capabilities）
 export function useEdgeYunaChat(params: UseEdgeYunaChatParams): EdgeYunaChatResult {
-  const { tabInfo, cwd, t } = params;
+  const { tabInfo, cwd, webSearch, t } = params;
 
   // info 平台壳：主窗口首次使用即安装（幂等），提供 threads/chat 真实通道
   const shell = useMemo<YunaShell | undefined>(() => {
@@ -67,6 +69,7 @@ export function useEdgeYunaChat(params: UseEdgeYunaChatParams): EdgeYunaChatResu
     ensureThread: threadsApi.ensureThread,
     t,
     workspaceRoot: cwd,
+    webSearch,
   });
 
   // info 嵌入会话发送入口（稳定引用）
@@ -130,17 +133,36 @@ export function useEdgeYunaChat(params: UseEdgeYunaChatParams): EdgeYunaChatResu
       firstTokenAtRef: streaming.firstTokenAtRef,
       toolApprovalRequest: session.toolApprovalRequest,
       respondToolApproval: session.respondToolApproval,
+      // info 四个交互门由面板真实承载
+      cfgApprovalRequest: session.cfgApprovalRequest,
+      respondCfgApproval: session.respondCfgApproval,
+      cfgApprovalSubmitting: session.cfgApprovalSubmitting,
+      userInputRequest: session.userInputRequest,
+      onUserInputSubmit: session.onUserInputSubmit,
+      mistakeLimitRequest: session.mistakeLimitRequest,
+      respondMistakeLimit: session.respondMistakeLimit,
+      firstChunkGateRequest: session.firstChunkGateRequest,
+      respondFirstChunkGate: session.respondFirstChunkGate,
       onRetryFailedAssistant: session.onRetryFailedAssistant,
       currentThreadModelId: threadsApi.currentThreadModelId,
       setCurrentThreadModelId: threadsApi.setCurrentThreadModelId,
       composerMode: session.composerMode,
     }),
     [
+      session.cfgApprovalRequest,
+      session.cfgApprovalSubmitting,
       session.composerMode,
+      session.firstChunkGateRequest,
       session.lastTurnUsage,
+      session.mistakeLimitRequest,
       session.onRetryFailedAssistant,
+      session.onUserInputSubmit,
+      session.respondCfgApproval,
+      session.respondFirstChunkGate,
+      session.respondMistakeLimit,
       session.respondToolApproval,
       session.toolApprovalRequest,
+      session.userInputRequest,
       streaming.awaitingReply,
       streaming.firstTokenAtRef,
       streaming.streamStartedAtRef,

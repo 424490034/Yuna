@@ -12,6 +12,7 @@ import {
 import { incomingMissesUnsentFailedRound } from './threadProjectionGuards';
 import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
 import { debugLog } from '../utils/debugLog';
+import { isDevEnv } from '../components/panel/devEnv';
 import { resolveEffectiveCurrentId } from '../utils/threadFocusOwnership';
 
 type Shell = NonNullable<Window['yunaShell']>;
@@ -126,7 +127,13 @@ function incomingMissesTrailingFinalAssistant(
  * 管理线程列表、当前线程、消息及导航历史。
  * 暴露 resetThreadState() 供切换工作区时统一清空。
  */
-export function useThreads(shell: Shell | undefined) {
+export function useThreads(
+	shell: Shell | undefined,
+	options?: { scopeRoot?: string }
+) {
+	// info 显式工作区作用域（嵌入抽屉传入：列表/新建均按该根过滤，不依赖窗口根）
+	const scoped = options !== undefined;
+	const scopeRoot = options?.scopeRoot?.trim() ?? '';
 	const [threads, setThreads] = useState<ThreadInfo[]>([]);
 	const threadsRef = useRef<ThreadInfo[]>([]);
 	threadsRef.current = threads;
@@ -193,12 +200,16 @@ export function useThreads(shell: Shell | undefined) {
 
 	const refreshThreads = useCallback(async (options?: RefreshThreadsOptions) => {
 		if (!shell) return null;
+		// info 抽屉作用域尚未解析（首帧从 URL/RPC 取工作区）时不拉全局列表，避免短暂串区
+		if (scoped && !scopeRoot) return null;
 		const gen = ++threadListFetchGenRef.current;
 		const shouldApply = () => gen === threadListFetchGenRef.current && (!options?.shouldApply || options.shouldApply());
 		const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
-		const r = (await shell.invoke('threads:listLight')) as {
+		const r = (scopeRoot
+			? await shell.invoke('threads:listLightScoped', scopeRoot)
+			: await shell.invoke('threads:listLight')) as {
 			threads: ThreadInfo[];
-			currentId: string | null;
+			currentId?: string | null;
 		};
 		if (!shouldApply()) {
 			if (t0 && typeof performance !== 'undefined') {
@@ -207,16 +218,22 @@ export function useThreads(shell: Shell | undefined) {
 			return currentIdRef.current;
 		}
 		const lightRows = r.threads ?? [];
-		// info 焦点归属裁决：本地已有有效焦点时不被服务端回退值夺权（多窗口串台防线）
-		let effectiveId = resolveEffectiveCurrentId(currentIdRef.current, r.currentId ?? null, lightRows);
-		// info 本窗口尚无有效焦点（首次打开 / 切走工作区）时显式登记列表首个会话：
-		// info 保住「打开即见上次会话」的体验，同时把归属写进服务端，
-		// info 使本窗口焦点不再随其他窗口的最近活跃会话漂移（服务端已不再代选）
+		// info 焦点归属裁决：本地已有有效焦点时不被服务端回退值夺权（多窗口串台防线）；
+		// info 显式作用域不读取服务端窗口焦点（四入口共享同一窗口，焦点各自本地维护）
+		let effectiveId = resolveEffectiveCurrentId(
+			currentIdRef.current,
+			scopeRoot ? null : (r.currentId ?? null),
+			lightRows
+		);
+		// info 本窗口尚无有效焦点（首次打开 / 切走工作区）时取列表首个会话：
+		// info 临时窗口把归属写进服务端；显式作用域仅落在本地，避免污染窗口焦点
 		if (!effectiveId && lightRows.length > 0) {
 			effectiveId = lightRows[0].id;
-			void Promise.resolve(shell.invoke('threads:select', effectiveId)).catch((err) => {
-				console.warn('[perf] refreshThreads: initial focus select failed', err);
-			});
+			if (!scopeRoot) {
+				void Promise.resolve(shell.invoke('threads:select', effectiveId)).catch((err) => {
+					console.warn('[perf] refreshThreads: initial focus select failed', err);
+				});
+			}
 		}
 		// setCurrentId 必须紧急（触发 loadMessages effect 和导航历史更新）。
 		// setThreads 是侧栏列表，非紧急，用 transition 避免阻塞消息加载路径。
@@ -231,10 +248,9 @@ export function useThreads(shell: Shell | undefined) {
 		void (async () => {
 			const tDetails = typeof performance !== 'undefined' ? performance.now() : 0;
 			try {
-				const detailResult = (await shell.invoke(
-					'threads:listDetails',
-					threadListVersions(lightRows)
-				)) as {
+				const detailResult = (await (scopeRoot
+					? shell.invoke('threads:listDetailsScoped', scopeRoot, threadListVersions(lightRows))
+					: shell.invoke('threads:listDetails', threadListVersions(lightRows)))) as {
 					threads?: ThreadInfo[];
 					currentId?: string | null;
 				};
@@ -260,7 +276,7 @@ export function useThreads(shell: Shell | undefined) {
 			}
 		})();
 		return effectiveId;
-	}, [shell]);
+	}, [scopeRoot, scoped, shell]);
 
 	const refreshAgentSidebarThreads = useCallback(
 		async (paths: string[]) => {
@@ -319,7 +335,7 @@ export function useThreads(shell: Shell | undefined) {
 			let inflight = loadMessagesInflightByIdRef.current.get(id);
 			if (!inflight) {
 				inflight = (async () => {
-					const dev = import.meta.env.DEV;
+					const dev = isDevEnv;
 					const tIpcStart = dev && typeof performance !== 'undefined' ? performance.now() : 0;
 					try {
 						const r = (await shell.invoke('threads:messages', id)) as {

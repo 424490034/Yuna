@@ -3662,6 +3662,27 @@ body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
 .embedded-ai-dock .ref-editor-rail-context-strip {
 	display: none;
 }
+/* info 输入区底部扩展：页面元素选择按钮（Edge 抽屉） */
+.embedded-ai-dock .edge-element-select-btn {
+	height: 24px;
+	padding: 0 10px;
+	border: 1px solid var(--void-border);
+	border-radius: 6px;
+	background: transparent;
+	color: var(--void-fg-2);
+	font-size: 12px;
+	font-family: inherit;
+	cursor: pointer;
+}
+.embedded-ai-dock .edge-element-select-btn:hover {
+	color: var(--void-fg-0);
+	background: var(--void-bg-2);
+}
+.embedded-ai-dock .edge-element-select-btn.is-active {
+	color: var(--void-fg-0);
+	border-color: var(--void-ring, var(--void-border));
+	background: var(--void-bg-3);
+}
 
 /* info 外部磁盘变更提示条（活动 tab 存在未保存修改且磁盘已变化时展示，文件变更通知展示位） */
 .ref-editor-external-change {

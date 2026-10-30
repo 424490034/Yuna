@@ -5,6 +5,8 @@ import { useSelector } from 'react-redux';
 import type { AllReducers } from '../../../../reducers';
 import type { BrowserTab } from '../../types';
 import type { EdgeWebViewRef } from '../EdgeWebView';
+import type { ElementSelectionControls } from '../../layout';
+import type { CapturedElement } from './types';
 import { useTabContext } from './hooks/useTabContext';
 import { EdgePanel } from './adapters/EdgePanel';
 
@@ -12,6 +14,12 @@ import { EdgePanel } from './adapters/EdgePanel';
 interface EdgeChatPanelProps {
   // info 读取当前 WebView 引用（截图入口使用）
   getWebViewRef?: () => EdgeWebViewRef | null;
+  // info 页面元素选择控制器（内容区回传）
+  elementSelection?: ElementSelectionControls;
+  // info 已捕获页面元素（面板消费后清空）
+  capturedElement?: CapturedElement | null;
+  // info 元素消费完成回调
+  onElementConsumed?: () => void;
   className?: string;
   onClose?: () => void;
   title?: string;
@@ -30,7 +38,15 @@ function useActiveBrowserTab(): BrowserTab | null {
 
 // info Edge AI 侧栏：当前标签页上下文 + yuna 面板容器
 export function EdgeChatPanel(props: EdgeChatPanelProps): JSX.Element {
-  const { className, onClose, title, getWebViewRef } = props;
+  const {
+    className,
+    onClose,
+    title,
+    getWebViewRef,
+    elementSelection,
+    capturedElement,
+    onElementConsumed,
+  } = props;
 
   // info 当前标签页上下文（头部展示 URL 主机名与标题，同时作为 browser 信封输入）
   const activeTab = useActiveBrowserTab();
@@ -42,6 +58,9 @@ export function EdgeChatPanel(props: EdgeChatPanelProps): JSX.Element {
       tabInfo={tabInfo}
       title={title}
       getWebViewRef={getWebViewRef}
+      elementSelection={elementSelection}
+      capturedElement={capturedElement}
+      onElementConsumed={onElementConsumed}
       onClose={onClose}
     />
   );

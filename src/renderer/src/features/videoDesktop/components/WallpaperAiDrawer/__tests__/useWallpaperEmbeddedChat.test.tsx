@@ -50,13 +50,13 @@ let failCreate = false;
 function installShell(): void {
   listeners = new Set<ShellListener>();
   const invoke = jest.fn(async (channel: string, ...args: unknown[]) => {
-    if (channel === 'threads:listLight') {
+    if (channel === 'threads:listLight' || channel === 'threads:listLightScoped') {
       return { threads: embeddedChatState.threads, currentId: embeddedChatState.currentId };
     }
     if (channel === 'threads:messages') {
       return { ok: true, messages: [{ role: 'user', content: `msg-${String(args[0])}` }] };
     }
-    if (channel === 'threads:create') {
+    if (channel === 'threads:create' || channel === 'threads:createScoped') {
       if (failCreate) {
         return { ok: false, error: 'thread-create-failed' };
       }
@@ -102,6 +102,7 @@ function renderWallpaperChat() {
   return renderHook(() =>
     useYunaEmbeddedChat({
       t: (key: string) => key,
+      cwd: '/home/yuna-ai/wallpaper',
       createEnvelopeShell: createWallpaperEnvelopeShell,
     }),
   );
@@ -198,8 +199,8 @@ describe('壁纸嵌入会话', () => {
     });
 
     const channels = shell.invoke.mock.calls.map(([channel]) => channel);
-    expect(channels).toContain('threads:create');
-    expect(channels.indexOf('threads:create')).toBeLessThan(channels.indexOf('chat:send'));
+    expect(channels).toContain('threads:createScoped');
+    expect(channels.indexOf('threads:createScoped')).toBeLessThan(channels.indexOf('chat:send'));
     expect(sentPayload().threadId).toBe('t2');
     expect(sentPayload().featureType).toBe('wallpaper');
   });
@@ -249,10 +250,9 @@ describe('壁纸嵌入会话', () => {
 
     emit({ type: 'cfg_approval_request', threadId: 't1', approvalId: 'c1' });
 
-    expect(shell.invoke).toHaveBeenCalledWith('chat:abort', 't1');
-    expect(result.current.native.persistedMessages.at(-1)?.content).toContain(
-      '壁纸面板暂不支持',
-    );
+    // info 交互门由面板真实承载，不再降级中止本轮
+    expect(shell.invoke).not.toHaveBeenCalledWith('chat:abort', expect.anything());
+    expect(result.current.native.cfgApprovalRequest?.approvalId).toBe('c1');
   });
 
   it('新建/切换线程走 yuna threads 入口', async () => {
@@ -261,13 +261,14 @@ describe('壁纸嵌入会话', () => {
     await act(async () => {
       await result.current.source.createSession?.();
     });
-    expect(shell.invoke).toHaveBeenCalledWith('threads:create');
+    expect(shell.invoke).toHaveBeenCalledWith('threads:createScoped', '/home/yuna-ai/wallpaper');
     expect(result.current.native.currentId).toBe('t2');
 
     await act(async () => {
       await result.current.source.selectSession?.('t1');
     });
-    expect(shell.invoke).toHaveBeenCalledWith('threads:select', 't1');
+    // info 显式作用域不写窗口焦点
+    expect(shell.invoke).not.toHaveBeenCalledWith('threads:select', 't1');
     expect(result.current.native.currentId).toBe('t1');
   });
 });

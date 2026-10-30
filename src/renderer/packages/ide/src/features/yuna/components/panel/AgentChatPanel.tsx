@@ -117,7 +117,6 @@ import {
 	findCompactionFallbackIndex,
 	findNearestAssistantIndex,
 	hasSubAgentContent,
-	subAgentCardBodyLabel,
 } from '../../utils/subAgentChatProjection';
 
 type SharedComposerProps = Omit<
@@ -662,10 +661,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		if (agents.length === 0) {
 			return null;
 		}
+		// info 单行卡片：状态徽章 + 只读徽章 + 标题（弹性占满，单行省略号）+ 耗时
 		const renderGrid = (gridAgents: typeof agents) => (
 			<div className="ref-sub-agent-task-card-grid">
 				{gridAgents.map((agent) => {
-					const summary = subAgentCardBodyLabel(t, agent.status);
 					const selected = agentSession?.selectedAgentId === agent.id;
 					return (
 						<button
@@ -683,8 +682,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							<span className="ref-sub-agent-task-card-elapsed">
 								{formatTaskElapsed(agent.startedAt, agent.closedAt)}
 							</span>
-							<span className="ref-sub-agent-task-card-summary">{summary}</span>
-							<span className="ref-sub-agent-task-card-action">{t('agent.session.openDetails')}</span>
 						</button>
 					);
 				})}
@@ -2818,6 +2815,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					onSelectMode={composerOverlays?.onSelectMode}
 					disabledModes={composerOverlays?.disabledModes}
 					knowledgeBases={composerOverlays?.knowledgeBases}
+					webSearch={composerOverlays?.webSearch}
+					onToggleWebSearch={composerOverlays?.onToggleWebSearch}
 					setComposerSegments={setComposerSegments}
 					setInlineResendSegments={setInlineResendSegments}
 					composerRichHeroRef={sharedComposerProps.composerRichHeroRef}
