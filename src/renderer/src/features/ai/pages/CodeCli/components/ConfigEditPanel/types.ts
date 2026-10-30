@@ -29,6 +29,12 @@ export interface ConfigEditSubmitInput {
   noPrimaryModel?: boolean;
   // info 模型元数据（模型目录透传，后端写入 modelLabel/contextWindow/reasoning/image）
   modelMeta?: { modelLabel?: string; contextWindow?: number; supportsReasoning?: boolean; supportsImage?: boolean };
+  // info 多模态（图片输入）开关（显式值随 partial 落入 providerConfig.supportsImage）
+  supportsImage?: boolean;
+  // info 1M 上下文开关（true 时 modelMeta.contextWindow 提升至不低于 CLI_MAX_CONTEXT_TOKENS）
+  maxContext?: boolean;
+  // info 启动参数（trim 后随 partial 落入 providerConfig.parameters，空串表示清空）
+  parameters?: string;
 }
 
 // info 配置编辑面板接口

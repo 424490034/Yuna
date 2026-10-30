@@ -2,11 +2,13 @@
 // info 网关模式将 baseUrl/apiKey 指向本地网关，真实 key 不落盘；底层供应商 id 记录于 config
 import { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
-import { Alert, Button, Select, Spin } from 'antd';
+import { Alert, Button, Input, Select, Spin, Switch } from 'antd';
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { Modal } from '../../../../../components/Modal';
 import type { CliProviderConfig } from '../../../../../../../shared/types/codeCli';
+import { CLI_MAX_CONTEXT_TOKENS } from '../../../../../../../shared/types/codeCli';
+import { isSafeLaunchParameters } from '../../../../../../../shared/utils/launchParameters';
 import type { ProviderAccount } from '../../../../openclaw/lib/providers';
 import type { ConfigEditModelMeta } from './ConfigEditPanel';
 
@@ -17,6 +19,12 @@ export interface GatewayConfigSubmitInput {
   config: Record<string, unknown>;
   // info 模型元数据（模型目录透传，后端写入 modelLabel/contextWindow/reasoning）
   modelMeta?: { modelLabel?: string; contextWindow?: number; supportsReasoning?: boolean; supportsImage?: boolean };
+  // info 多模态（图片输入）开关（缺省不改写既有值）
+  supportsImage?: boolean;
+  // info 1M 上下文开关（true 时 modelMeta.contextWindow 提升至不低于 CLI_MAX_CONTEXT_TOKENS）
+  maxContext?: boolean;
+  // info 启动参数（trim 后随 partial 落入 providerConfig.parameters，空串表示清空）
+  parameters?: string;
 }
 
 // info 网关配置面板接口
@@ -66,6 +74,23 @@ const StyledSelect = styled(Select<string>)`
   width: 100%;
 `;
 
+// info 能力行（字段名居左、开关居右，覆盖 FieldLabel 下边距保持行内垂直居中）
+const CapabilityRow = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+
+  ${FieldLabel} {
+    margin-bottom: 0;
+  }
+`;
+
+// info 启动参数区域（位于能力开关行下方）
+const ParameterField = styled.div`
+  margin-top: 4px;
+`;
+
 /** 本地 API 网关配置面板 */
 export function GatewayConfigModal({
   open,
@@ -86,6 +111,12 @@ export function GatewayConfigModal({
   const [configError, setConfigError] = useState('');
   // info 提交中
   const [submitting, setSubmitting] = useState(false);
+  // info 多模态（图片输入）开关值
+  const [supportsImage, setSupportsImage] = useState(false);
+  // info 1M 上下文开关值
+  const [maxContext, setMaxContext] = useState(false);
+  // info 启动参数草稿（提交前 trim 校验）
+  const [parameters, setParameters] = useState('');
 
   // info 面板打开/切换时初始化表单（回显已有 providerId 与 modelId）
   useEffect(() => {
@@ -96,6 +127,10 @@ export function GatewayConfigModal({
         : null;
     setSelectedProviderId(savedProviderId);
     setSelectedModelId(providerConfig?.modelId ?? null);
+    // info 模型能力三字段回显当前网关提供商配置
+    setSupportsImage(providerConfig?.supportsImage ?? false);
+    setMaxContext(providerConfig?.maxContext === true);
+    setParameters(providerConfig?.parameters ?? '');
     setConfigError('');
     setSubmitting(false);
   }, [open, providerConfig]);
@@ -131,6 +166,12 @@ export function GatewayConfigModal({
       setConfigError('请先选择模型');
       return;
     }
+    // info 启动参数 trim 后非空需过安全白名单，非法直接中止提交
+    const trimmedParameters = parameters.trim();
+    if (trimmedParameters && !isSafeLaunchParameters(trimmedParameters)) {
+      setConfigError('启动参数包含不安全字符，请检查后重试');
+      return;
+    }
     setSubmitting(true);
     try {
       // info 选中模型的元数据（模型目录透传，供后端写入 modelLabel/contextWindow/reasoning）
@@ -139,13 +180,24 @@ export function GatewayConfigModal({
         modelId: selectedModelId,
         providerId: selectedProviderId,
         config: { gatewayProviderId: selectedProviderId },
+        // info 模型能力三字段随提交落网关 providerConfig
+        supportsImage,
+        maxContext,
+        parameters: trimmedParameters,
         ...(modelMeta
           ? {
               modelMeta: {
                 modelLabel: modelMeta.name,
-                contextWindow: modelMeta.contextWindow,
+                // info 1M 上下文开启时取目录值与常量的较大者，避免缩短既有窗口
+                contextWindow: maxContext
+                  ? Math.max(
+                      modelMeta.contextWindow ?? 0,
+                      CLI_MAX_CONTEXT_TOKENS,
+                    )
+                  : modelMeta.contextWindow,
                 supportsReasoning: modelMeta.supportsReasoning,
-                supportsImage: modelMeta.supportsImage,
+                // info 多模态以开关值为准，覆盖目录默认
+                supportsImage,
               },
             }
           : {}),
@@ -211,6 +263,47 @@ export function GatewayConfigModal({
             disabled={!selectedProviderId}
           />
         )}
+      </FormSection>
+      {/* info 模型能力（多模态/1M 上下文开关 + 启动参数，随网关提供商配置持久化） */}
+      <FormSection>
+        <FieldLabel>模型能力</FieldLabel>
+        <CapabilityRow>
+          <FieldLabel>支持多模态（图片输入）</FieldLabel>
+          <Switch
+            size="small"
+            checked={supportsImage}
+            onChange={(checked) => {
+              setSupportsImage(checked);
+              setConfigError('');
+            }}
+            disabled={submitting}
+          />
+        </CapabilityRow>
+        <CapabilityRow>
+          <FieldLabel>启用 1M 上下文</FieldLabel>
+          <Switch
+            size="small"
+            checked={maxContext}
+            onChange={(checked) => {
+              setMaxContext(checked);
+              setConfigError('');
+            }}
+            disabled={submitting}
+          />
+        </CapabilityRow>
+        <ParameterField>
+          <FieldLabel>启动参数（可选）</FieldLabel>
+          {/* info 启动参数输入（追加在启动命令后，随提供商配置自动携带） */}
+          <Input
+            value={parameters}
+            placeholder="例如：--auto"
+            onChange={(event) => {
+              setParameters(event.target.value);
+              setConfigError('');
+            }}
+            disabled={submitting}
+          />
+        </ParameterField>
       </FormSection>
       {configError && <Alert type="error" showIcon message={configError} />}
     </Modal>

@@ -1,8 +1,9 @@
-// info 编码 CLI 配置编辑面板（模型选择 + 模型模式切换 + 工具参数可视化表单 + raw JSON 视图）
-import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Segmented, Spin } from 'antd';
+// info 编码 CLI 配置编辑面板（模型选择 + 模型能力开关 + 模型模式切换 + 工具参数可视化表单 + raw JSON 视图）
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Button, Input, Segmented, Spin, Switch } from 'antd';
 import { FileTextOutlined } from '@ant-design/icons';
-import { isFileConfiguredCli } from '../../../../../../../../shared/types/codeCli';
+import { CLI_MAX_CONTEXT_TOKENS, isFileConfiguredCli } from '../../../../../../../../shared/types/codeCli';
+import { isSafeLaunchParameters } from '../../../../../../../../shared/utils/launchParameters';
 import { hasToolFields } from '../../constants/toolFields';
 import {
   hasClaudeDetailedModels,
@@ -13,12 +14,14 @@ import { RawConfigEditor } from '../RawConfigEditor';
 import { ToolFields } from '../ToolFields';
 import { ClaudeRoleModelFields } from '../ClaudeRoleModelFields';
 import {
+  CapabilityRow,
   ConfigEditor,
   FieldLabel,
   ForeignAlertWrap,
   FormSection,
   LockedFields,
   ModeHeader,
+  ParameterField,
   StyledSelect,
 } from './styles';
 import type { ClaudeModelMode, ConfigEditPanelProps } from './types';
@@ -60,6 +63,14 @@ export function ConfigEditPanel({
   const [submitting, setSubmitting] = useState(false);
   // info raw 文件编辑器可见（仅文件配置类工具）
   const [rawEditorOpen, setRawEditorOpen] = useState(false);
+  // info 多模态（图片输入）开关值
+  const [supportsImage, setSupportsImage] = useState(false);
+  // info 1M 上下文开关值
+  const [maxContext, setMaxContext] = useState(false);
+  // info 启动参数草稿（提交前 trim 校验）
+  const [parameters, setParameters] = useState('');
+  // info 多模态开关是否已被用户显式切换（显式后切换模型不再覆盖）
+  const supportsImageTouchedRef = useRef(false);
 
   // info 是否 Claude 工具（模型模式切换仅 Claude 展示）
   const isClaudeTool = cliTool === 'claude-code';
@@ -74,6 +85,15 @@ export function ConfigEditPanel({
     );
     setConfig(initial);
     setRawConfig(JSON.stringify(initial, null, 2));
+    // info 目录中既有模型的多模态能力（配置未显式设置时的初值兜底）
+    const catalogSupportsImage =
+      models.find((model) => model.id === providerConfig?.modelId)
+        ?.supportsImage ?? false;
+    setSupportsImage(providerConfig?.supportsImage ?? catalogSupportsImage);
+    setMaxContext(providerConfig?.maxContext === true);
+    setParameters(providerConfig?.parameters ?? '');
+    // info 配置显式携带开关值时视为已设置，切换模型不覆盖
+    supportsImageTouchedRef.current = providerConfig?.supportsImage !== undefined;
     setConfigError('');
     setSubmitting(false);
   }, [open, provider?.id, isClaudeTool]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -90,6 +110,30 @@ export function ConfigEditPanel({
   const handleToolFieldsChange = (next: Record<string, unknown>) => {
     setConfig(next);
     setRawConfig(JSON.stringify(next, null, 2));
+    setConfigError('');
+  };
+
+  // info 多模态开关切换（记录显式设置，后续切换模型不再覆盖）
+  const handleSupportsImageChange = (checked: boolean) => {
+    supportsImageTouchedRef.current = true;
+    setSupportsImage(checked);
+    setConfigError('');
+  };
+
+  // info 1M 上下文开关切换
+  const handleMaxContextChange = (checked: boolean) => {
+    setMaxContext(checked);
+    setConfigError('');
+  };
+
+  // info 模型切换：多模态未显式设置时按新模型目录能力刷新开关
+  const handleModelChange = (value: string) => {
+    setSelectedModelId(value);
+    if (!supportsImageTouchedRef.current) {
+      setSupportsImage(
+        models.find((model) => model.id === value)?.supportsImage ?? false,
+      );
+    }
     setConfigError('');
   };
 
@@ -121,6 +165,12 @@ export function ConfigEditPanel({
       setConfigError('参数 JSON 格式不合法，请检查后重试');
       return;
     }
+    // info 启动参数 trim 后非空需过安全白名单，非法直接中止提交
+    const trimmedParameters = parameters.trim();
+    if (trimmedParameters && !isSafeLaunchParameters(trimmedParameters)) {
+      setConfigError('启动参数包含不安全字符，请检查后重试');
+      return;
+    }
     setSubmitting(true);
     try {
       // info common 模式提交剥离角色模型 env 键，保持配置文件主模型语义
@@ -136,13 +186,24 @@ export function ConfigEditPanel({
         config: nextConfig,
         // info detailed 模式显式传 noPrimaryModel，后端跳过主模型回退/校验（角色模型写 env）
         noPrimaryModel: isDetailed || undefined,
+        // info 模型能力三字段随提交落 providerConfig
+        supportsImage,
+        maxContext,
+        parameters: trimmedParameters,
         ...(modelMeta
           ? {
               modelMeta: {
                 modelLabel: modelMeta.name,
-                contextWindow: modelMeta.contextWindow,
+                // info 1M 上下文开启时取目录值与常量的较大者，避免缩短既有窗口
+                contextWindow: maxContext
+                  ? Math.max(
+                      modelMeta.contextWindow ?? 0,
+                      CLI_MAX_CONTEXT_TOKENS,
+                    )
+                  : modelMeta.contextWindow,
                 supportsReasoning: modelMeta.supportsReasoning,
-                supportsImage: modelMeta.supportsImage,
+                // info 多模态以开关值为准，覆盖目录默认
+                supportsImage,
               },
             }
           : {}),
@@ -207,15 +268,47 @@ export function ConfigEditPanel({
           <StyledSelect
             placeholder="请选择模型"
             value={selectedModelId ?? undefined}
-            onChange={(value) => {
-              setSelectedModelId(value);
-              setConfigError('');
-            }}
+            onChange={handleModelChange}
             options={modelOptions}
             showSearch
             optionFilterProp="label"
           />
         )}
+      </FormSection>
+      {/* info 模型能力（多模态/1M 上下文开关 + 启动参数，随提供商配置持久化） */}
+      <FormSection>
+        <FieldLabel>模型能力</FieldLabel>
+        <CapabilityRow>
+          <FieldLabel>支持多模态（图片输入）</FieldLabel>
+          <Switch
+            size="small"
+            checked={supportsImage}
+            onChange={handleSupportsImageChange}
+            disabled={submitting}
+          />
+        </CapabilityRow>
+        <CapabilityRow>
+          <FieldLabel>启用 1M 上下文</FieldLabel>
+          <Switch
+            size="small"
+            checked={maxContext}
+            onChange={handleMaxContextChange}
+            disabled={submitting}
+          />
+        </CapabilityRow>
+        <ParameterField>
+          <FieldLabel>启动参数（可选）</FieldLabel>
+          {/* info 启动参数输入（追加在启动命令后，随提供商配置自动携带） */}
+          <Input
+            value={parameters}
+            placeholder="例如：--auto"
+            onChange={(event) => {
+              setParameters(event.target.value);
+              setConfigError('');
+            }}
+            disabled={submitting}
+          />
+        </ParameterField>
       </FormSection>
       {/* info 工具参数可视化表单（按工具渲染权限/推理/开关字段；foreign 模式锁定，raw 编辑不受影响） */}
       {hasToolFields(cliTool) && (
