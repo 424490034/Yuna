@@ -20,7 +20,6 @@ import {
   mergeWebSearchStoreConfig,
 } from './builtinToolsWebSearch';
 import { useBuiltinToolEnable } from './useBuiltinToolEnable';
-import { EmptyHint, PanelLead, PanelRoot } from './builtinTools.styles';
 
 /**
  * 内置工具设置面板
@@ -189,29 +188,27 @@ export function BuiltinToolsPanel() {
 
   return (
     <div className="ref-settings-panel" ref={attachRoot}>
-      <PanelRoot>
-        <PanelLead>{t('settings.builtinTools.lead')}</PanelLead>
-        {loading ? (
-          <EmptyHint>{t('settings.builtinTools.loading')}</EmptyHint>
-        ) : (
-          <BuiltinToolsCardList
-            t={t}
-            expandedId={expandedId}
-            onToggle={handleToggle}
-            settings={settings ?? {}}
-            webSearch={webSearch}
-            webSearchFields={webSearchFields}
-            webSearchConfigured={webSearchConfigured}
-            buildWebSearchValues={buildWebSearchValues}
-            onEditWebSearch={openWebSearchEdit}
-            onEditBuiltin={openBuiltinEdit}
-            githubEnabled={githubEnabled}
-            githubToggling={githubToggling}
-            githubError={githubError}
-            onToggleGithub={toggleGithub}
-          />
-        )}
-      </PanelRoot>
+      <p className="ref-settings-lead">{t('settings.builtinTools.lead')}</p>
+      {loading ? (
+        <p className="ref-builtin-tool-empty">{t('settings.builtinTools.loading')}</p>
+      ) : (
+        <BuiltinToolsCardList
+          t={t}
+          expandedId={expandedId}
+          onToggle={handleToggle}
+          settings={settings ?? {}}
+          webSearch={webSearch}
+          webSearchFields={webSearchFields}
+          webSearchConfigured={webSearchConfigured}
+          buildWebSearchValues={buildWebSearchValues}
+          onEditWebSearch={openWebSearchEdit}
+          onEditBuiltin={openBuiltinEdit}
+          githubEnabled={githubEnabled}
+          githubToggling={githubToggling}
+          githubError={githubError}
+          onToggleGithub={toggleGithub}
+        />
+      )}
       {/* info 配置编辑抽屉（挂载当前窗口浮层根） */}
       <BuiltinToolEditDrawer
         open={editTarget !== null}
