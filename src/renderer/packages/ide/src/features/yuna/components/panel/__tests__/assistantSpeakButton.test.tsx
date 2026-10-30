@@ -42,7 +42,7 @@ beforeEach(() => {
 });
 
 describe('AssistantSpeakButton 状态流转', () => {
-  it('点击朗读：请求中 loading，成功后切换为停止朗读', async () => {
+  it('点击朗读：请求中 loading，成功后切换为停止图标', async () => {
     let resolveSpeak: (value: unknown) => void = () => undefined;
     mockSpeak.mockReturnValue(
       new Promise((resolve) => {
@@ -53,15 +53,29 @@ describe('AssistantSpeakButton 状态流转', () => {
 
     fireEvent.click(screen.getByRole('button'));
 
-    expect(screen.getByText('朗读中…')).not.toBeNull();
+    expect(screen.getByRole('button').getAttribute('aria-label')).toBe('朗读中…');
     expect(screen.getByRole('button')).toBeDisabled();
     // info Markdown 语法在提交请求前被剥离
     expect(mockSpeak).toHaveBeenCalledWith({ data: { text: '你好 世界' } });
 
     resolveSpeak({ data: { ok: true } });
 
-    await waitFor(() => expect(screen.getByText('停止朗读')).not.toBeNull());
+    await waitFor(() =>
+      expect(screen.getByRole('button').getAttribute('aria-label')).toBe('停止朗读')
+    );
     expect(screen.getByRole('button')).not.toBeDisabled();
+    // info 播放态图标切换为停止方块
+    expect(screen.getByRole('button').querySelector('rect')).not.toBeNull();
+  });
+
+  it('按钮为纯图标：无可见文案且保留无障碍属性', () => {
+    const view = renderHarness();
+    const button = screen.getByRole('button');
+
+    expect(button.className).toContain('ref-speak-btn--icon');
+    expect(button.getAttribute('title')).toBe('朗读这条回复');
+    expect(button.textContent?.trim()).toBe('');
+    expect(view.container.querySelector('.ref-speak-label')).toBeNull();
   });
 
   it('播放中再次点击：调用停止并复位为朗读', async () => {
@@ -69,11 +83,15 @@ describe('AssistantSpeakButton 状态流转', () => {
     renderHarness();
 
     fireEvent.click(screen.getByRole('button'));
-    await waitFor(() => expect(screen.getByText('停止朗读')).not.toBeNull());
+    await waitFor(() =>
+      expect(screen.getByRole('button').getAttribute('aria-label')).toBe('停止朗读')
+    );
 
     fireEvent.click(screen.getByRole('button'));
 
-    await waitFor(() => expect(screen.getByText('朗读这条回复')).not.toBeNull());
+    await waitFor(() =>
+      expect(screen.getByRole('button').getAttribute('aria-label')).toBe('朗读这条回复')
+    );
     expect(mockStop).toHaveBeenCalledTimes(1);
   });
 
@@ -93,7 +111,9 @@ describe('AssistantSpeakButton 状态流转', () => {
     const view = renderHarness();
 
     fireEvent.click(screen.getByRole('button'));
-    await waitFor(() => expect(screen.getByText('停止朗读')).not.toBeNull());
+    await waitFor(() =>
+      expect(screen.getByRole('button').getAttribute('aria-label')).toBe('停止朗读')
+    );
 
     view.unmount();
 

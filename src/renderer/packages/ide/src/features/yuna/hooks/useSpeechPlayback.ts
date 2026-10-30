@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSpeakVoice, useStopVoice } from '../apis/voice';
-import { stripMarkdownForSpeech } from '../utils/speechText';
+import { splitSpeechSegments, toSpeechText } from '../utils/speechText';
 
 /** 单条消息的朗读状态 */
 export type SpeechPlaybackState = 'idle' | 'pending' | 'playing';
@@ -58,7 +58,8 @@ export function useSpeechPlayback(resetKey: string | null): SpeechPlaybackContro
       if (activeKey !== null) {
         await stop();
       }
-      const spoken = stripMarkdownForSpeech(text).trim();
+      // info 逐段切分后用换行连接，由主进程按行分段朗读，避免超长段落
+      const spoken = splitSpeechSegments(toSpeechText(text)).join('\n');
       if (!spoken) {
         return;
       }

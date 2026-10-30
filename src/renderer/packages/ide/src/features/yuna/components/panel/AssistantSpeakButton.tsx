@@ -1,4 +1,4 @@
-/** 助手消息朗读按钮（悬停操作条，纯展示） */
+/** 助手消息朗读按钮（纯图标，无可见文字） */
 
 import { useI18n } from '../../i18n';
 import type { SpeechPlaybackState } from '../../hooks/useSpeechPlayback';
@@ -38,11 +38,12 @@ function SpeakIcon({ playing }: { playing: boolean }) {
   );
 }
 
-/** 助手消息朗读按钮 */
+/** 助手消息朗读按钮：仅展示图标，文字仅供无障碍读屏 */
 export function AssistantSpeakButton({ state, failed, onToggle }: Props) {
   const { t } = useI18n();
   const isPlaying = state === 'playing';
   const isPending = state === 'pending';
+  // info 文案只用于 title / aria-label，不在视觉上呈现
   const label = isPending
     ? t('agent.message.speaking')
     : isPlaying
@@ -54,17 +55,16 @@ export function AssistantSpeakButton({ state, failed, onToggle }: Props) {
     <div className={`ref-speak-bar${isPlaying || isPending ? ' is-active' : ''}`}>
       <button
         type="button"
-        className={`ref-speak-btn${isPlaying ? ' is-playing' : ''}`}
+        className={`ref-speak-btn ref-speak-btn--icon${isPlaying ? ' is-playing' : ''}`}
         title={title}
         aria-label={title}
         aria-busy={isPending}
         disabled={isPending}
         onClick={onToggle}
       >
-        <span className="ref-speak-icon" aria-hidden>
+        <span className="ref-speak-icon" aria-hidden="true">
           <SpeakIcon playing={isPlaying} />
         </span>
-        <span className="ref-speak-label">{label}</span>
       </button>
     </div>
   );
