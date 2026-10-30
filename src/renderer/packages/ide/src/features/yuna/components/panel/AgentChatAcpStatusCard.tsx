@@ -33,12 +33,19 @@ export const AgentChatAcpStatusCard = memo(function AgentChatAcpStatusCard() {
   const toolName = bound ? CODE_CLI_TOOL_PRESET_MAP[bound.cliId as CodeCli]?.name ?? bound.cliId : '';
 
   // info 重试/启动：ensure 语义 start-session（服务端幂等），成功后由 state_change 推送收敛卡片
+  // info 绑定记录的 model（目录 id）随请求透传，重试路径与首次启动保持同一凭证来源
   const handleStart = useCallback(() => {
     const threadId = getAcpVisibleThreadId();
     if (!threadId || starting) {
       return;
     }
-    fetchStart({ data: { threadId, cliId: bound?.cliId ?? '' } })
+    fetchStart({
+      data: {
+        threadId,
+        cliId: bound?.cliId ?? '',
+        ...(bound?.model ? { model: bound.model } : {}),
+      },
+    })
       .then((res) => {
         const data = res.data?.data as { error?: { message?: string } } | undefined;
         if (data?.error) {
@@ -48,7 +55,7 @@ export const AgentChatAcpStatusCard = memo(function AgentChatAcpStatusCard() {
       .catch(() => {
         message.error(t('agent.acp.status.startFailed'));
       });
-  }, [bound?.cliId, starting, fetchStart, message, t]);
+  }, [bound?.cliId, bound?.model, starting, fetchStart, message, t]);
 
   // info 无绑定或已 active：不渲染（active 后状态卡消失，由 aionui 同款语义）
   if (!bound || !state || state === 'active') {

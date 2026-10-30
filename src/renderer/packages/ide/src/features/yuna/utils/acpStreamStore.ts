@@ -15,7 +15,7 @@ let visibleThreadId: string | null = null;
 // info per-thread 绑定快照（T23：选择回调/loadMessages 恢复写入；徽标与选择器渲染门控；T26 携带 YOLO 态）
 const boundByThread = new Map<
   string,
-  { cliId: string; sessionInit?: AcpSessionInit; supportsYolo?: boolean; yoloAutoAnswer?: boolean }
+  { cliId: string; model?: string; sessionInit?: AcpSessionInit; supportsYolo?: boolean; yoloAutoAnswer?: boolean }
 >();
 // info 订阅者集合（bump 通知）
 const listeners = new Set<() => void>();
@@ -195,12 +195,14 @@ export function restoreAcpStreamSnapshot(
 /** 写入线程绑定快照（T23：选择回调成功/loadMessages 恢复；T26 支持合并 YOLO 态；存在则合并更新） */
 export function setAcpThreadBinding(
   threadId: string,
-  binding: { cliId: string; sessionInit?: AcpSessionInit; supportsYolo?: boolean; yoloAutoAnswer?: boolean }
+  binding: { cliId: string; model?: string; sessionInit?: AcpSessionInit; supportsYolo?: boolean; yoloAutoAnswer?: boolean }
 ): void {
   const existing = boundByThread.get(threadId);
   boundByThread.set(threadId, {
     cliId: binding.cliId,
     // info 显式传 undefined 的字段保留旧值（合并语义，STATE 对账可单独补 YOLO 态）
+    // info model：绑定记录的对话框模型目录 id（状态卡重试透传复用同一凭证来源）
+    ...(binding.model !== undefined ? { model: binding.model } : existing?.model !== undefined ? { model: existing.model } : {}),
     ...(binding.sessionInit ? { sessionInit: binding.sessionInit } : existing?.sessionInit ? { sessionInit: existing.sessionInit } : {}),
     ...(binding.supportsYolo !== undefined ? { supportsYolo: binding.supportsYolo } : existing?.supportsYolo !== undefined ? { supportsYolo: existing.supportsYolo } : {}),
     ...(binding.yoloAutoAnswer !== undefined ? { yoloAutoAnswer: binding.yoloAutoAnswer } : existing?.yoloAutoAnswer !== undefined ? { yoloAutoAnswer: existing.yoloAutoAnswer } : {}),
@@ -218,6 +220,7 @@ export function removeAcpThreadBinding(threadId: string): void {
 /** 当前查看线程的绑定快照（徽标/选择器/YOLO 开关渲染门控；无绑定 null） */
 export function getAcpVisibleBound(): {
   cliId: string;
+  model?: string;
   sessionInit?: AcpSessionInit;
   supportsYolo?: boolean;
   yoloAutoAnswer?: boolean;
@@ -246,6 +249,7 @@ export function useAcpPendingMap(): ReadonlyMap<string, PendingPermission> {
 /** 当前查看线程绑定订阅 hook（T23 会话头徽标数据源；T26 含 YOLO 态） */
 export function useAcpVisibleBound(): {
   cliId: string;
+  model?: string;
   sessionInit?: AcpSessionInit;
   supportsYolo?: boolean;
   yoloAutoAnswer?: boolean;

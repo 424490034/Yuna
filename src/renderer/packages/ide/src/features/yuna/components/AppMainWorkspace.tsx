@@ -1143,6 +1143,8 @@ function AppMainWorkspaceInner() {
   const composerKnowledgeBases = useComposerKnowledgeBases(plusMenuOpen);
   /** 编码 CLI ACP 绑定表（T20 发送分流：threadId → binding；随 loadMessages 与选择回调维护） */
   const codeCliAcpBindingsRef = useRef<Record<string, import('../../../../../../../shared/types/codeCliAcp').CodeCliAcpBinding>>({});
+  /** 编码 CLI ACP 启动在途标记（threadId → 取消句柄：模式行切换时标记取消，阻止启动成功后固化绑定复活） */
+  const codeCliAcpStartInFlightRef = useRef<Map<string, { cancelled: boolean }>>(new Map());
   /** ACP 菜单数据源（configs 快照 + 供应商启用态；菜单展开时刷新） */
   const codeCliAcpMenuConfigs = useAcpMenuSource(plusMenuOpen);
   /** ACP 选择器菜单项（三级条件链合成：安装 → 供应商启用 → ACP 开关；入口渲染由父层按 hasConversation 控制） */
@@ -2964,8 +2966,8 @@ function AppMainWorkspaceInner() {
           ...codeCliAcpBindingsRef.current,
           [threadId]: binding,
         };
-        // info 绑定快照写入 store（T23 会话头徽标渲染门控；sessionInit 由 T24 state-snapshot 补齐）
-        setAcpThreadBinding(threadId, { cliId: binding.cliId });
+        // info 绑定快照写入 store（T23 会话头徽标渲染门控；sessionInit 由 T24 state-snapshot 补齐；model 随恢复透传供重试复用）
+        setAcpThreadBinding(threadId, { cliId: binding.cliId, ...(binding.model ? { model: binding.model } : {}) });
       } else if (codeCliAcpBindingsRef.current[threadId]) {
         const next = { ...codeCliAcpBindingsRef.current };
         delete next[threadId];
@@ -3034,10 +3036,17 @@ function AppMainWorkspaceInner() {
       // info 主进程幂等（存活返回现状/dormant 唤醒/无会话新建），
       // info 状态经 state_change 推送自然收敛到状态卡；失败静默（状态卡 error 态承载重试入口）
       const bindingCliId = codeCliAcpBindingsRef.current[currentId].cliId;
+      // info 预热沿用启动语义：绑定中记录的期望模型随 ensure 透传（主进程按所选提供商解析凭证）；旧绑定无 model 沿用面板链路
+      const bindingModel = codeCliAcpBindingsRef.current[currentId].model;
       void axiosInstance
         .post(
           NodeIPCServerUrl.CodeCliAcpStartSession,
-          { threadId: currentId, cliId: bindingCliId, ...(workspace ? { cwd: workspace } : {}) },
+          {
+            threadId: currentId,
+            cliId: bindingCliId,
+            ...(bindingModel ? { model: bindingModel } : {}),
+            ...(workspace ? { cwd: workspace } : {}),
+          },
           // info 握手最坏链路（initialize×2 + session/new）覆盖默认 30s 超时
           { timeout: 480_000 },
         )
@@ -3570,6 +3579,12 @@ function AppMainWorkspaceInner() {
       if (!shell) {
         return;
       }
+      // info 模型拦截：ACP 启动以对话框当前生效模型驱动（提供商凭证复用），未选模型直接提示不发请求
+      const effectiveModelId = (currentThreadModelId || defaultModel || '').trim();
+      if (!effectiveModelId) {
+        showTransientToast(false, t('app.codeCliAcpModelRequired'));
+        return;
+      }
       // info 确保目标会话：仅新会话可选 CLI（入口已按 hasConversation 锁定），无 currentId 时自动创建
       let targetThreadId = currentId;
       if (!targetThreadId) {
@@ -3585,6 +3600,9 @@ function AppMainWorkspaceInner() {
           return;
         }
       }
+      // info 在途标记登记（令牌持有本 start 身份）：模式行切换标记取消；兄弟 start 顶替时以身份比较识别
+      const inFlightToken = { cancelled: false };
+      codeCliAcpStartInFlightRef.current.set(targetThreadId, inFlightToken);
       try {
         // info ACP 超时按 CLI 握手预算派生（≥3×handshake：initialize 重试×2 + session/new；上限 480s 防 claude 系长握手被 abort）
         const handshakeMs = CODE_CLI_TOOL_PRESET_MAP[cliId as CodeCli]?.acp?.handshakeTimeoutMs ?? 120_000;
@@ -3604,12 +3622,14 @@ function AppMainWorkspaceInner() {
             cwd: workspace ?? '',
           },
         };
-        setAcpThreadBinding(targetThreadId, { cliId });
+        setAcpThreadBinding(targetThreadId, { cliId, model: effectiveModelId });
         // info 选定即 connecting：状态卡即时反馈（成功/失败由 state_change 推送收敛）
         markAcpSessionState(targetThreadId, 'connecting');
         const res = await axiosInstance.post(NodeIPCServerUrl.CodeCliAcpStartSession, {
           threadId: targetThreadId,
           cliId,
+          // info 对话框模型驱动：传入当前生效模型目录 id（providerId/apiModelId），主进程按所选提供商解析凭证
+          model: effectiveModelId,
           // info 会话工作区：CLI 工具执行以当前工作区为根（缺省时主进程回落自身 cwd）
           ...(workspace ? { cwd: workspace } : {}),
         }, { timeout: startTimeoutMs });
@@ -3632,6 +3652,12 @@ function AppMainWorkspaceInner() {
           showTransientToast(false, data?.error?.message || t('app.codeCliAcpStartFailed'));
           return;
         }
+        // info 用户已切回内置模式（取消/顶替）：占位绑定已被解绑或被新 start 接管，此处终止本次后端会话并放弃固化
+        const inFlightCurrent = codeCliAcpStartInFlightRef.current.get(targetThreadId);
+        if (inFlightCurrent !== inFlightToken || inFlightToken.cancelled) {
+          void axiosInstance.post(NodeIPCServerUrl.CodeCliAcpStop, { threadId: targetThreadId }).catch(() => {});
+          return;
+        }
         // info 绑定固化 ref：acpSessionId 覆盖占位值，随后的 sendMessage 立即按 ACP 会话分流
         codeCliAcpBindingsRef.current = {
           ...codeCliAcpBindingsRef.current,
@@ -3640,15 +3666,17 @@ function AppMainWorkspaceInner() {
             // info 菜单项 cliId 源自 CodeCli preset id（选择器数据源），此处收敛类型
             cliId: cliId as import('../../../../../../../shared/types/codeCliAcp').CodeCliAcpBinding['cliId'],
             acpSessionId: data.acpSessionId,
-            model: null,
+            // info 绑定固化携带本次启动的生效模型（预热唤醒路径透传主进程复用同一凭证来源）
+            model: effectiveModelId,
             mode: null,
             gen: 0,
             cwd: workspace ?? '',
           },
         };
-        // info 绑定快照写入 store（T23 会话头徽标/选择器渲染门控 + 候选列表数据源）
+        // info 绑定快照写入 store（T23 会话头徽标/选择器渲染门控 + 候选列表数据源；model 供状态卡重试透传）
         setAcpThreadBinding(targetThreadId, {
           cliId,
+          model: effectiveModelId,
           sessionInit: {
             acpSessionId: data.acpSessionId,
             models: data.models ?? [],
@@ -3679,9 +3707,36 @@ function AppMainWorkspaceInner() {
         removeAcpThreadBinding(targetThreadId);
         markAcpSessionState(targetThreadId, 'error');
         showTransientToast(false, e instanceof Error ? e.message : String(e));
+      } finally {
+        // info 在途标记注销：仅当 Map 中仍是本 start 令牌时删除，防止误删兄弟 start 的标记
+        if (codeCliAcpStartInFlightRef.current.get(targetThreadId) === inFlightToken) {
+          codeCliAcpStartInFlightRef.current.delete(targetThreadId);
+        }
       }
     },
-    [shell, currentId, refreshThreads, setCurrentId, showTransientToast, t, workspace],
+    [shell, currentId, refreshThreads, setCurrentId, showTransientToast, t, workspace, currentThreadModelId, defaultModel],
+  );
+
+  /** 模式行点击（+ 菜单）：新线程阶段存在 ACP 绑定时先解绑并终止后端会话，恢复内置模式选中态 */
+  const handleSelectComposerMode = useCallback(
+    (mode: ComposerMode) => {
+      // info 仅新线程（无会话）允许解绑：进行中的 ACP 会话保持现状，避免误杀（有会话时入口已隐藏且仅切模式）
+      if (!hasConversation && currentId && codeCliAcpBindingsRef.current[currentId]) {
+        // info 标记取消：start 在途时成功固化分支据此放弃写入，防止绑定复活
+        const inFlight = codeCliAcpStartInFlightRef.current.get(currentId);
+        if (inFlight) {
+          inFlight.cancelled = true;
+        }
+        // info 清理占位/固化绑定（ref + store）：勾选态与消息分流随即恢复内置模式
+        const { [currentId]: _removed, ...restBindings } = codeCliAcpBindingsRef.current;
+        codeCliAcpBindingsRef.current = restBindings;
+        removeAcpThreadBinding(currentId);
+        // info best-effort 终止后端启动中的 ACP 会话（失败静默：绑定已清，消息不会再误分流）
+        void axiosInstance.post(NodeIPCServerUrl.CodeCliAcpStop, { threadId: currentId }).catch(() => {});
+      }
+      setComposerModePersist(mode);
+    },
+    [currentId, hasConversation, setComposerModePersist],
   );
 
   /** 切换左侧栏显隐 */
@@ -9207,7 +9262,8 @@ function AppMainWorkspaceInner() {
             handleClosePlusMenu={handleClosePlusMenu}
             plusMenuAnchorRefForDropdown={plusMenuAnchorRefForDropdown}
             composerMode={composerMode}
-            setComposerModePersist={setComposerModePersist}
+            // info 模式行点击经包装回调：新线程阶段解绑 ACP，恢复内置模式选中态
+            setComposerModePersist={handleSelectComposerMode}
             onComposerPickImages={() => void onPickComposerImages()}
             composerPlusSkills={composerPlusSkills}
             onComposerInsertSkill={insertComposerSkillInvocation}
