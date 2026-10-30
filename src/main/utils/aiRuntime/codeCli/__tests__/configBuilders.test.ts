@@ -5,6 +5,7 @@ import type { CliConfigWriteFile } from '../../../../../shared/types/codeCli';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../shared/data/presets/codeCliTools';
 import { buildConfigFiles, clearConfigFiles, validateExistingConfigsParseable } from '../configBuilders';
 import { parseDocument } from 'yaml';
+import { parse as parseToml } from 'smol-toml';
 
 // info 解析 yaml 文本为文档（断言用）
 function parseYamlDocument(text: string) {
@@ -334,6 +335,56 @@ describe('buildConfigFiles', () => {
     expect(responsesObj.provider['yuna-openai'].npm).toBe('@ai-sdk/openai');
   });
 
+  // info 多模态开关：图片输入时主模型与备用模型条目均写 modalities（备用按主模型能力兜底）
+  it('opencode supportsImage 时写 modalities（主模型与备用模型同步）', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
+      providerName: 'openai',
+      resolved: {
+        apiKey: 'sk-open',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'gpt-5',
+        supportsImage: true,
+        fallbackModels: ['alt-1'],
+      },
+    });
+    const obj = JSON.parse(contentOf(files[0] as CliConfigWriteFile));
+    const models = obj.provider['yuna-openai'].models as Record<string, Record<string, unknown>>;
+    // info 主模型与备用模型条目都声明图片输入能力（schema：input/output 均必填，输出固定 text）
+    expect(models['gpt-5'].modalities).toEqual({
+      input: ['text', 'image'],
+      output: ['text'],
+    });
+    expect(models['alt-1'].modalities).toEqual({
+      input: ['text', 'image'],
+      output: ['text'],
+    });
+  });
+
+  // info 多模态开关缺省/关闭：不注入 modalities 键（保持既有写盘形状，不回归）
+  it('opencode supportsImage 缺省或 false 时不写 modalities', () => {
+    const defaultFiles = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
+      providerName: 'openai',
+      resolved: { apiKey: 'sk-open', baseUrl: 'https://api.example.com/v1', model: 'gpt-5' },
+    });
+    const defaultObj = JSON.parse(contentOf(defaultFiles[0] as CliConfigWriteFile));
+    expect(defaultObj.provider['yuna-openai'].models['gpt-5'].modalities).toBeUndefined();
+
+    const falseFiles = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.OPEN_CODE]!,
+      providerName: 'openai',
+      resolved: {
+        apiKey: 'sk-open',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'gpt-5',
+        supportsImage: false,
+      },
+    });
+    const falseObj = JSON.parse(contentOf(falseFiles[0] as CliConfigWriteFile));
+    expect(falseObj.provider['yuna-openai'].models['gpt-5'].modalities).toBeUndefined();
+  });
+
   it('pi 按供应商协议推导 api 类型（anthropic-messages，baseUrl 仅去尾斜杠）', () => {
     const files = buildConfigFiles({
       preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.PI]!,
@@ -510,6 +561,50 @@ describe('buildConfigFiles', () => {
     expect(configText).toContain('[providers.yuna-kimi]');
     expect(configText).toContain('api_key = "sk-kimi"');
     expect(configText).toContain('[models.yuna-kimi]');
+  });
+
+  // info Kimi 备用模型展开：主模型条目不动，备选以 providerKey/model 为 key 追加（default_model 引用不破坏）
+  it('kimi 展开 fallbackModels（备选条目追加，主模型引用不变）', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.KIMI_CODE]!,
+      providerName: 'kimi',
+      resolved: {
+        apiKey: 'sk-kimi',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'kimi-k2',
+        fallbackModels: ['alt-1', 'alt-2'],
+      },
+    });
+    const obj = parseToml(contentOf(files[0] as CliConfigWriteFile)) as {
+      default_model: string;
+      models: Record<string, { provider: string; model: string; max_context_size: number }>;
+    };
+    // info 主模型条目与 default_model 引用保持不变
+    expect(obj.default_model).toBe('yuna-kimi');
+    expect(obj.models['yuna-kimi'].model).toBe('kimi-k2');
+    // info 备用模型以 providerKey/model 为 key 追加条目（同一供应商账户共用上下文窗口兜底）
+    expect(obj.models['yuna-kimi/alt-1']).toEqual({
+      provider: 'yuna-kimi',
+      model: 'alt-1',
+      max_context_size: 128000,
+    });
+    expect(obj.models['yuna-kimi/alt-2']).toEqual({
+      provider: 'yuna-kimi',
+      model: 'alt-2',
+      max_context_size: 128000,
+    });
+  });
+
+  it('kimi 未配置 fallbackModels 时仅写主模型（行为不回归）', () => {
+    const files = buildConfigFiles({
+      preset: CODE_CLI_TOOL_PRESET_MAP[CodeCli.KIMI_CODE]!,
+      providerName: 'kimi',
+      resolved: { apiKey: 'sk-kimi', baseUrl: 'https://api.example.com/v1', model: 'kimi-k2' },
+    });
+    const obj = parseToml(contentOf(files[0] as CliConfigWriteFile)) as {
+      models: Record<string, unknown>;
+    };
+    expect(Object.keys(obj.models)).toEqual(['yuna-kimi']);
   });
 
   it('hermes 生成 hermes-config（yaml model 段）与 hermes-env（真实密钥）', () => {
