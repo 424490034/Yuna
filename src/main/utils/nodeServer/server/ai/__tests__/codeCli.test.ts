@@ -163,7 +163,9 @@ import {
   getConnectionHandler,
 } from '../codeCli';
 // info 直接调用共享运行时（install/upgrade 分流契约锁定，Task 4.5 回归）
-import { runPackageInstall, detectToolSource } from '../codeCli/runtime';
+import { runPackageInstall, detectToolSource, applyGatewayOverride } from '../codeCli/runtime';
+// info ACP 驱动复用入口（结构化写盘核心路径抽函数）
+import { writeForProvider } from '../codeCli/writeConfig';
 
 // 构造统一请求体
 const makeRequest = <T>(body: T) => ({ requestBody: { body } });
@@ -1183,6 +1185,23 @@ describe('writeConfigFilesHandler', () => {
     expect(ctx.resolved.model).toBe('p1:claude-sonnet-4-5');
   });
 
+  it('网关模式写盘 fallbackModels 转地址格式', async () => {
+    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ 'claude-code': { providers: { p1: { modelId: 'claude-3' } }, current: 'p1', installStatus: 'installed' } });
+    mocked.getProviderService.mockReturnValue({
+      getAccount: jest.fn().mockResolvedValue({ id: 'p1', label: 'P', baseUrl: 'https://real.example', model: 'm1', fallbackModels: ['alt-1', 'alt-2'] }),
+      listAccounts: jest.fn().mockResolvedValue([]),
+    });
+    mocked.getApiKey.mockResolvedValue('sk-real');
+    mockGatewayRuntime.mockResolvedValue({ baseUrl: 'http://127.0.0.1:9100', apiKey: 'gw-key' });
+    mocked.buildConfigFiles.mockReturnValue([{ target: 'claude-settings', content: '{}' }]);
+    mocked.writeConfigFiles.mockResolvedValue({ ok: true });
+    const result = await writeConfigFilesHandler(makeRequest({ toolId: 'claude-code', providerId: 'p1', gateway: true }));
+    expect(result.data.success).toBe(true);
+    const ctx = mocked.buildConfigFiles.mock.calls[0][0];
+    // info 网关按 providerId:apiModelId 路由，备用模型同样转地址格式
+    expect(ctx.resolved.fallbackModels).toEqual(['p1:alt-1', 'p1:alt-2']);
+  });
+
   it('store modelId 为目录 id 时剥离前缀后写盘', async () => {
     mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ 'claude-code': { providers: { p1: { modelId: 'p1/claude-3' } }, current: 'p1', installStatus: 'installed' } });
     mocked.getProviderService.mockReturnValue({
@@ -1365,5 +1384,64 @@ describe('getConnectionHandler 连接对账', () => {
   it('非文件配置工具（qoder-cli）matches 为 null', async () => {
     const result = await getConnectionHandler(makeRequest({ toolId: 'qoder-cli' }));
     expect(result.data.matches).toBeNull();
+  });
+});
+
+// info 网关覆盖单元测试（直接调用共享运行时，锁定 fallbackModels 透传契约）
+describe('applyGatewayOverride', () => {
+  it('applyGatewayOverride 透传 fallbackModels', () => {
+    const resolved = {
+      apiKey: 'sk-real', baseUrl: 'https://api.example.com', model: 'main-model',
+      providerName: 'prov', fallbackModels: ['alt-1', 'alt-2'],
+    };
+    const out = applyGatewayOverride(
+      resolved as never,
+      { baseUrl: 'http://127.0.0.1:1', apiKey: 'gw' },
+      'prov-id',
+    );
+    expect(out.fallbackModels).toEqual(['alt-1', 'alt-2']);
+  });
+});
+
+// info ACP 驱动复用入口：providerId 结构化写盘 + 可选 enable 语义 current 联动
+describe('writeForProvider', () => {
+  // info 复用结构化写盘链路的最小 mock 预置（provider 解析 + 写盘成功）
+  const mockProviderWrite = (): void => {
+    mockBinaryPreferenceStore.getToolStates.mockResolvedValue({ 'claude-code': { providers: { p1: { modelId: 'claude-3' } }, current: null, installStatus: 'installed' } });
+    mocked.getProviderService.mockReturnValue({
+      getAccount: jest.fn().mockResolvedValue({ id: 'p1', label: 'P', baseUrl: 'https://x', model: 'm1' }),
+      listAccounts: jest.fn().mockResolvedValue([]),
+    });
+    mocked.getApiKey.mockResolvedValue('sk');
+    mocked.buildConfigFiles.mockReturnValue([{ target: 'claude-settings', content: '{}' }]);
+    mocked.writeConfigFiles.mockResolvedValue({ ok: true });
+  };
+
+  it('写盘成功且 updateCurrent 时更新工具 current 提供商', async () => {
+    mockProviderWrite();
+    const result = await writeForProvider({ toolId: 'claude-code', providerId: 'p1', updateCurrent: true });
+    expect(result.ok).toBe(true);
+    expect(mocked.writeConfigFiles).toHaveBeenCalledWith('claude-code', [{ target: 'claude-settings', content: '{}' }]);
+    // info enable 语义仅改 current，保留其余工具状态字段
+    expect(mockBinaryPreferenceStore.setToolState).toHaveBeenCalledWith(
+      'claude-code',
+      expect.objectContaining({ current: 'p1', installStatus: 'installed' }),
+    );
+  });
+
+  it('默认不更新 current（面板路径语义不变）', async () => {
+    mockProviderWrite();
+    const result = await writeForProvider({ toolId: 'claude-code', providerId: 'p1' });
+    expect(result.ok).toBe(true);
+    expect(mocked.writeConfigFiles).toHaveBeenCalledTimes(1);
+    expect(mockBinaryPreferenceStore.setToolState).not.toHaveBeenCalled();
+  });
+
+  it('provider 未配置 API Key 返回失败且不写盘', async () => {
+    mockProviderWrite();
+    mocked.getApiKey.mockResolvedValue(null);
+    const result = await writeForProvider({ toolId: 'claude-code', providerId: 'p1' });
+    expect(result.ok).toBe(false);
+    expect(mocked.writeConfigFiles).not.toHaveBeenCalled();
   });
 });
