@@ -82,10 +82,12 @@ export const MALFORMED_FUNCTION_CALL_MAX_RETRIES = 3;
  * 畸形工具调用错误识别（上游以错误码拒绝文本化调用时的错误文本形态）：
  * 上游拒绝模型把工具调用「写成文本」（Gemini MALFORMED_FUNCTION_CALL 等）——
  * 调用未执行、无需回滚，保留失败产出并附纠正指令续跑即可。
+ * 兼容结构化分类码形态：分类路径下错误文本是中文文案（「AI 返回格式异常」），
+ * 须同时识别 AIRUNTIME_MALFORMED_RESPONSE 码（evt.code 前缀合并文本）。
  * @param errorText 错误码 + 消息合并文本
  */
 export function isMalformedFunctionCallError(errorText: string): boolean {
-  return /\bmalformed.?function.?call\b/i.test(errorText);
+  return /\bmalformed.?function.?call\b/i.test(errorText) || /\bAIRUNTIME_MALFORMED_RESPONSE\b/i.test(errorText);
 }
 
 /** 畸形工具调用纠正指令基础文案（重发原生 function call、禁止文本转述） */

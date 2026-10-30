@@ -9,10 +9,10 @@
  * → 列表渲染 → 弹框草稿编辑 → 保存时逐键提交。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Modal } from 'antd';
 import { useI18n } from '../../i18n';
 import { getServePort } from '../../../../config/setupAxios';
 import * as S from './SettingsExtensionConfigurationCard.styles';
+import { ThemeModal } from './codeCli/dialogs/configEdit.styles';
 import { ExtensionConfigObjectEditor } from './ExtensionConfigObjectEditor';
 import {
 	getExtensionConfiguration,
@@ -250,7 +250,7 @@ export function SettingsExtensionConfigurationCard() {
 				</S.ExtList>
 			)}
 			{/* info 扩展配置弹框：统一保存按钮；挂载到设置浮层根避免被裁剪 */}
-			<Modal
+			<ThemeModal
 				open={openId !== null}
 				title={activeContribution ? (activeContribution.displayName ?? activeContribution.title) : null}
 				onCancel={closeEditor}
@@ -300,7 +300,7 @@ export function SettingsExtensionConfigurationCard() {
 							})
 						: null}
 				</S.ConfigList>
-			</Modal>
+			</ThemeModal>
 		</S.Card>
 	);
 }

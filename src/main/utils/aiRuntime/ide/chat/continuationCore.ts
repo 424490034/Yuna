@@ -37,6 +37,8 @@ export interface TurnCompletionSignal {
   thinkingLoopDetected?: boolean;
   /** 本轮是否发生轮内压缩死路停驻（死路状态下不自动续跑） */
   midTurnDeadEnd?: boolean;
+  /** 本轮因传输类瞬态错误截断（已有可见产出按正常完成收尾，自愈续跑最高优先） */
+  transportTruncated?: boolean;
 }
 
 /**
@@ -60,6 +62,7 @@ export function isEmptyStopTurn(signal: TurnCompletionSignal): boolean {
 
 /** 续跑原因（用于日志/事件展示与命中优先级） */
 export type ContinuationReason =
+  | 'transport-truncated'
   | 'empty-stop'
   | 'budget'
   | 'inline-edit'
@@ -98,6 +101,8 @@ export interface ContinuationGuardContext {
   hasInlineEditPayload?: boolean;
   /** unexpected-stop judge 结论（undefined = 未判定 / 未配置 judge） */
   unexpectedStop: boolean | undefined;
+  /** 本轮因传输类瞬态错误截断（已有可见产出按正常完成收尾，自愈续跑从中断处继续） */
+  transportTruncated?: boolean;
 }
 
 /** 续跑判定结果 */
@@ -112,7 +117,10 @@ export interface ContinuationDecision {
 export function resolveContinuationReason(
   ctx: ContinuationGuardContext,
 ): ContinuationReason | undefined {
-  // info 机器可判定信号优先：空停 > 步数耗尽（预算）> 正文内联 edit 载荷 > judge 判定的意外停 > 未完成 todo
+  // info 机器可判定信号优先：传输截断（自愈最高）> 空停 > 步数耗尽（预算）> 正文内联 edit 载荷 > judge 判定的意外停 > 未完成 todo
+  if (ctx.transportTruncated === true) {
+    return 'transport-truncated';
+  }
   if (ctx.completion === 'empty-stop') {
     return 'empty-stop';
   }

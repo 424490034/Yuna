@@ -71,13 +71,13 @@ export const ActionButton = styled.button`
 
 /** 危险操作按钮 */
 export const DangerButton = styled(ActionButton)`
-	color: var(--void-danger, #d9534f);
+	color: var(--void-status-error);
 `;
 
 /** 错误文本 */
 export const ErrorText = styled.p`
 	margin: 0;
-	color: var(--void-danger, #d9534f);
+	color: var(--void-status-error);
 	font-size: 12px;
 `;
 
@@ -169,7 +169,7 @@ export const Badge = styled.span<{ $tone?: 'project' | 'user' | 'plugin' | 'buil
 	border: 1px solid var(--void-border-soft);
 	color: ${(props) =>
 		props.$tone === 'project'
-			? 'var(--void-accent, #4c8dff)'
+			? 'var(--void-accent)'
 			: props.$tone === 'muted'
 				? 'var(--void-fg-3)'
 				: 'var(--void-fg-2)'};

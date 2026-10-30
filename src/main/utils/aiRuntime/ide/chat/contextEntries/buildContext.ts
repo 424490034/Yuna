@@ -111,12 +111,17 @@ function createViewItem(
 /** 按压缩记录折叠发送视图（摘要置顶，被覆盖的消息条目遮蔽） */
 function foldByCompaction(items: ContextViewItem[], entry: CompactionContextEntry, shadowed: Set<string>): void {
   const anchor = items.findIndex((item) => item.entryId === entry.firstKeptEntryId);
-  // 锚点未命中：按压缩边界折叠（保留尾部为空），避免压缩静默失效导致上下文反弹
-  const cut = anchor >= 0 ? anchor : items.length;
-  for (const item of items.slice(0, cut)) {
+  if (anchor < 0) {
+    // info 锚点失配兜底：压缩指向的保留起点不在当前视图（历史残缺/记录滞后/首次压缩为空视图），
+    // info 保留全部现有消息并只置顶摘要卡——失配时把已积累上下文折叠成单卡会放大丢失；
+    // info 压缩失效仅损失预算收益（上下文反弹），不丢会话上下文
+    items.unshift(createViewItem(entry.id, 'user', entry.summary, true));
+    return;
+  }
+  for (const item of items.slice(0, anchor)) {
     if (!item.summary) shadowed.add(item.entryId);
   }
-  const kept = anchor >= 0 ? items.slice(anchor) : [];
+  const kept = items.slice(anchor);
   items.length = 0;
   items.push(createViewItem(entry.id, 'user', entry.summary, true));
   items.push(...kept);

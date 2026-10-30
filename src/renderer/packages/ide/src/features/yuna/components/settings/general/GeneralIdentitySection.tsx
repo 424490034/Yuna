@@ -86,11 +86,11 @@ export function GeneralIdentitySection({ providerIdentity, onChange }: GeneralId
 			<h2 className="ref-settings-subhead">{t('settings.general.identityTitle')}</h2>
 			<div className="ref-settings-agent-card">
 				<div className="ref-settings-agent-card-title">{t('settings.general.identityTitle')}</div>
-				<p className="ref-settings-agent-card-desc" style={{ marginTop: 8 }}>
+				<p className="ref-settings-agent-card-desc ref-settings-a-desc-top">
 					{t('settings.general.identityLead')}
 				</p>
 
-				<div className="ref-settings-field" style={{ marginTop: 18 }}>
+				<div className="ref-settings-field ref-settings-field--card-lead">
 					<span>{t('settings.general.identityPreset')}</span>
 					<VoidSelect
 						ariaLabel={t('settings.general.identityPreset')}
@@ -133,18 +133,18 @@ export function GeneralIdentitySection({ providerIdentity, onChange }: GeneralId
 						onPatchExtraHeader={patchExtraHeader}
 					/>
 				) : (
-					<p className="ref-settings-field-hint" style={{ marginTop: 4 }}>
+					<p className="ref-settings-field-hint ref-settings-a-hint-top4">
 						{presetHint}
 					</p>
 				)}
 			</div>
 
-			<div className="ref-settings-agent-card" style={{ marginTop: -8 }}>
+			<div className="ref-settings-agent-card ref-settings-a-card-overlap">
 				<div className="ref-settings-agent-card-title">{t('settings.general.identityPreview')}</div>
-				<p className="ref-settings-agent-card-desc" style={{ marginTop: 8 }}>
+				<p className="ref-settings-agent-card-desc ref-settings-a-desc-top">
 					{t('settings.general.identityPreviewHint')}
 				</p>
-				<div className="ref-settings-field-hint" style={{ marginTop: 14 }}>
+				<div className="ref-settings-field-hint ref-settings-a-hint-top14">
 					<div>
 						<strong>User-Agent:</strong> <code className="ref-settings-code">{preview.userAgent}</code>
 					</div>

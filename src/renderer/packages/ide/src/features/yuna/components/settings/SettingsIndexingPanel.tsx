@@ -88,7 +88,7 @@ export function SettingsIndexingPanel({
 		<div className="ref-settings-panel ref-settings-panel--indexing">
 			<p className="ref-settings-lead">{t('settings.indexing.lead')}</p>
 
-			<h2 className="ref-settings-subhead" style={{ marginTop: 28 }}>
+			<h2 className="ref-settings-subhead ref-settings-b1b-section-gap">
 				{t('settings.indexing.memoryTitle')}
 			</h2>
 			<p className="ref-settings-proxy-hint">{t('settings.indexing.memoryLead')}</p>
@@ -99,14 +99,14 @@ export function SettingsIndexingPanel({
 						<p className="ref-settings-agent-card-desc">{t('settings.indexing.memoryLayoutDesc')}</p>
 					</div>
 				</div>
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 12 }}>
+				<div className="ref-settings-agent-card-row ref-settings-b1b-row-gap">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('settings.indexing.memoryAgentTitle')}</div>
 						<p className="ref-settings-agent-card-desc">{t('settings.indexing.memoryAgentDesc')}</p>
 					</div>
 				</div>
 			</div>
-			<h2 className="ref-settings-subhead" style={{ marginTop: 24 }}>
+			<h2 className="ref-settings-subhead">
 				{t('settings.indexing.memoryStatsTitle')}
 			</h2>
 			<p className="ref-settings-proxy-hint">{t('settings.indexing.memoryStatsHint')}</p>
@@ -169,7 +169,7 @@ export function SettingsIndexingPanel({
 				</button>
 			</div>
 
-			<h2 className="ref-settings-subhead" style={{ marginTop: 28 }}>
+			<h2 className="ref-settings-subhead ref-settings-b1b-section-gap">
 				{t('agentBehavior.memoryExtractionTitle')}
 			</h2>
 			<p className="ref-settings-proxy-hint">{t('agentBehavior.memoryExtractionDesc')}</p>
@@ -197,7 +197,7 @@ export function SettingsIndexingPanel({
 						<span className="ref-settings-toggle-knob" />
 					</button>
 				</div>
-				<div className="ref-settings-agent-card-row" style={{ marginTop: 12, alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+				<div className="ref-settings-agent-card-row ref-settings-b1b-row-wrap">
 					<label className="ref-settings-field ref-settings-field--compact">
 						<span>{t('agentBehavior.memFirst')}</span>
 						<input

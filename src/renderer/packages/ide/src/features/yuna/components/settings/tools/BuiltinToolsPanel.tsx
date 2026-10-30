@@ -9,18 +9,23 @@ import {
   useUpdateBuiltinMcpSettings,
   useWebSearchConfigQuery,
   useWebSearchConfigSave,
+  useWebSearchTestProvider,
+} from '../../../apis/builtinTools';
+import type {
+  WebSearchTestProviderInput,
+  WebSearchTestProviderResult,
 } from '../../../apis/builtinTools';
 import { BUILTIN_TOOL_CARDS, WEB_SEARCH_CARD_ID, pickSettingsValue } from '../../../hooks/builtinToolCards';
 import type { BuiltinConfigField, DrawerEditTarget } from './builtinTools.types';
 import { BuiltinToolEditDrawer } from './BuiltinToolEditDrawer';
 import { BuiltinToolsCardList } from './BuiltinToolsCardList';
+import { WebSearchProviderDrawer } from './WebSearchProviderDrawer';
 import {
   buildWebSearchFields,
   buildWebSearchValues as collectWebSearchValues,
   mergeWebSearchStoreConfig,
 } from './builtinToolsWebSearch';
 import { useBuiltinToolEnable } from './useBuiltinToolEnable';
-import { EmptyHint, PanelLead, PanelRoot } from './builtinTools.styles';
 
 /**
  * 内置工具设置面板
@@ -45,6 +50,8 @@ export function BuiltinToolsPanel() {
   const [webSearchRes, refetchWebSearch] = useWebSearchConfigQuery();
   // info 网页搜索配置保存
   const [, saveWebSearch] = useWebSearchConfigSave();
+  // info 网页搜索源连接测试
+  const [, runTestProvider] = useWebSearchTestProvider();
   // info GitHub CLI 真实运行态与启停
   const {
     githubEnabled,
@@ -181,6 +188,15 @@ export function BuiltinToolsPanel() {
     [editTarget, refetchSettings, refetchWebSearch, saveWebSearch, t, updateSettings, webSearch],
   );
 
+  // info 连接测试回调（返回后端结果供卡片展示）
+  const handleTestProvider = useCallback(
+    async (input: WebSearchTestProviderInput): Promise<WebSearchTestProviderResult> => {
+      const response = await runTestProvider({ data: input });
+      return response.data.data;
+    },
+    [runTestProvider],
+  );
+
   // info 关闭抽屉
   const closeDrawer = useCallback(() => setEditTarget(null), []);
 
@@ -189,40 +205,51 @@ export function BuiltinToolsPanel() {
 
   return (
     <div className="ref-settings-panel" ref={attachRoot}>
-      <PanelRoot>
-        <PanelLead>{t('settings.builtinTools.lead')}</PanelLead>
-        {loading ? (
-          <EmptyHint>{t('settings.builtinTools.loading')}</EmptyHint>
-        ) : (
-          <BuiltinToolsCardList
-            t={t}
-            expandedId={expandedId}
-            onToggle={handleToggle}
-            settings={settings ?? {}}
-            webSearch={webSearch}
-            webSearchFields={webSearchFields}
-            webSearchConfigured={webSearchConfigured}
-            buildWebSearchValues={buildWebSearchValues}
-            onEditWebSearch={openWebSearchEdit}
-            onEditBuiltin={openBuiltinEdit}
-            githubEnabled={githubEnabled}
-            githubToggling={githubToggling}
-            githubError={githubError}
-            onToggleGithub={toggleGithub}
-          />
-        )}
-      </PanelRoot>
-      {/* info 配置编辑抽屉（挂载当前窗口浮层根） */}
-      <BuiltinToolEditDrawer
-        open={editTarget !== null}
-        title={editTarget?.title ?? ''}
-        fields={editTarget?.fields ?? []}
-        values={editTarget?.values ?? {}}
-        saving={saving}
-        containerEl={containerEl}
-        onSubmit={handleEditSubmit}
-        onClose={closeDrawer}
-      />
+      <p className="ref-settings-lead">{t('settings.builtinTools.lead')}</p>
+      {loading ? (
+        <p className="ref-builtin-tool-empty">{t('settings.builtinTools.loading')}</p>
+      ) : (
+        <BuiltinToolsCardList
+          t={t}
+          expandedId={expandedId}
+          onToggle={handleToggle}
+          settings={settings ?? {}}
+          webSearch={webSearch}
+          webSearchFields={webSearchFields}
+          webSearchConfigured={webSearchConfigured}
+          buildWebSearchValues={buildWebSearchValues}
+          onEditWebSearch={openWebSearchEdit}
+          onEditBuiltin={openBuiltinEdit}
+          githubEnabled={githubEnabled}
+          githubToggling={githubToggling}
+          githubError={githubError}
+          onToggleGithub={toggleGithub}
+        />
+      )}
+      {/* info 网页搜索源富配置抽屉（挂载当前窗口浮层根） */}
+      {editTarget?.cardId === WEB_SEARCH_CARD_ID ? (
+        <WebSearchProviderDrawer
+          open
+          title={editTarget.title}
+          config={webSearch}
+          saving={saving}
+          containerEl={containerEl}
+          onSubmit={handleEditSubmit}
+          onClose={closeDrawer}
+          testProvider={handleTestProvider}
+        />
+      ) : (
+        <BuiltinToolEditDrawer
+          open={editTarget !== null}
+          title={editTarget?.title ?? ''}
+          fields={editTarget?.fields ?? []}
+          values={editTarget?.values ?? {}}
+          saving={saving}
+          containerEl={containerEl}
+          onSubmit={handleEditSubmit}
+          onClose={closeDrawer}
+        />
+      )}
     </div>
   );
 }

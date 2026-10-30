@@ -1,6 +1,9 @@
 ---
 name: wps-office-automation-skill
-description: WPS Office automation skill for document, spreadsheet, presentation and PDF processing
+description: |
+  WPS Office 办公自动化技能，支持文档、表格、演示、PDF 全格式智能处理：公文生成、智能润色、
+  合同审查、数据清洗与分析、图表生成、PPT 大纲与排版、PDF 转换提取、合并拆分。
+  当用户需要生成或润色文档、处理 Excel 数据、制作 PPT、转换或提取 PDF 时使用此技能。
 ---
 
 # WPS Office Automation Skill

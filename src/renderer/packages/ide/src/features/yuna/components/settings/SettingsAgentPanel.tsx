@@ -618,13 +618,13 @@ export function SettingsAgentPanel({
 					) : null}
 				</div>
 				{pluginCommands.length > 0 ? (
-					<details className="ref-settings-provider-details" style={{ marginBottom: 14 }}>
+					<details className="ref-settings-provider-details ref-settings-a-details-gap">
 						<summary className="ref-settings-provider-summary">
 							<span className="ref-settings-provider-summary-chev" aria-hidden />
 							<span className="ref-settings-provider-summary-text">{t('agentSettings.pluginCommandsTitle')}</span>
 							<span className="ref-settings-provider-summary-tag">{String(pluginCommands.length)}</span>
 						</summary>
-						<ul className="ref-settings-agent-skill-disk-list" style={{ marginTop: 14 }}>
+						<ul className="ref-settings-agent-skill-disk-list ref-settings-a-list-top14">
 							{pluginCommands.map((c) => (
 								<li key={c.id} className="ref-settings-agent-skill-disk-card">
 									<div className="ref-settings-agent-skill-disk-main">

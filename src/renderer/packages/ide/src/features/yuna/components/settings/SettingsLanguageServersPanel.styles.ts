@@ -126,10 +126,10 @@ export const Button = styled.button<{ $variant?: 'primary' | 'ghost' | 'danger' 
 			? `
 		border-color: color-mix(in srgb, var(--void-ring) 72%, black 28%);
 		background: var(--void-ring);
-		color: #ffffff;
+		color: var(--void-accent-contrast);
 		&:hover:not(:disabled) {
 			background: color-mix(in srgb, var(--void-ring) 88%, white 12%);
-			color: #ffffff;
+			color: var(--void-accent-contrast);
 		}
 	`
 			: ''}

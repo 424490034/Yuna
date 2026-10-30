@@ -2,25 +2,28 @@
  * 设置页共享 Tab 样式（styled-components）。
  *
  * 由生态页 TabBar 泛化而来：颜色/圆角一律取主题 CSS 变量（--void-*），
- * 随深浅色与自定义主题切换；供各聚合设置面板复用。
+ * 间距/字号/圆角取 ide styles 设计令牌；供各聚合设置面板复用。
  */
 
 import styled from 'styled-components';
+import { FontSize } from '../../../../styles/FontSize';
+import { Radius } from '../../../../styles/Radius';
+import { Spacing } from '../../../../styles/Spacing';
 
 /** 聚合面板容器 */
 export const SettingsTabPanel = styled.div`
 	display: flex;
 	flex-direction: column;
-	gap: 14px;
-	padding: 4px 2px 24px;
+	gap: ${Spacing.MDL};
+	padding: ${Spacing.XS} ${Spacing.XS} ${Spacing.XL};
 `;
 
 /** Tab 栏 */
 export const SettingsTabBar = styled.div`
 	display: flex;
 	flex-wrap: wrap;
-	gap: 6px;
-	padding-bottom: 4px;
+	gap: ${Spacing.XSM};
+	padding-bottom: ${Spacing.XS};
 	border-bottom: 1px solid var(--void-border-soft);
 `;
 
@@ -28,11 +31,11 @@ export const SettingsTabBar = styled.div`
 export const SettingsTabButton = styled.button<{ $active?: boolean }>`
 	appearance: none;
 	border: 1px solid ${(props) => (props.$active ? 'var(--void-border-soft)' : 'transparent')};
-	border-radius: 8px;
+	border-radius: ${Radius.Medium};
 	background: ${(props) => (props.$active ? 'var(--void-bg-1)' : 'transparent')};
 	color: ${(props) => (props.$active ? 'var(--void-fg-0)' : 'var(--void-fg-2)')};
-	font-size: 12px;
-	padding: 6px 12px;
+	font-size: ${FontSize.Small};
+	padding: ${Spacing.XSM} ${Spacing.MD};
 	cursor: pointer;
 
 	&:hover {

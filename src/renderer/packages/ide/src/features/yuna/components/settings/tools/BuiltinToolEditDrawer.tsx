@@ -1,19 +1,8 @@
 // info 内置工具配置编辑抽屉（antd Drawer + Form，提交 loading 态）
 import { useCallback, useMemo } from 'react';
 import { Button, Drawer, Form, Input, InputNumber, Switch } from 'antd';
-import styled from 'styled-components';
 import { useI18n } from '../../../i18n';
 import type { BuiltinConfigField } from './builtinTools.types';
-
-// info 保存按钮（顶部留白与表单分隔）
-const SaveButton = styled(Button)`
-  margin-top: 8px;
-`;
-
-// info 数字输入（整行宽度）
-const FullWidthNumber = styled(InputNumber)`
-  width: 100%;
-`;
 
 // info 表单值形态（key → 可序列化值）
 type FormValues = Record<string, unknown>;
@@ -82,7 +71,7 @@ export function BuiltinToolEditDrawer(props: BuiltinToolEditDrawerProps) {
       if (field.kind === 'number') {
         return (
           <Form.Item key={field.key} name={field.key} label={label}>
-            <FullWidthNumber />
+            <InputNumber />
           </Form.Item>
         );
       }
@@ -110,15 +99,19 @@ export function BuiltinToolEditDrawer(props: BuiltinToolEditDrawerProps) {
       title={title}
       destroyOnHidden
       onClose={onClose}
+      // info 抽屉主题化根类（仅用 --void-* 令牌）
+      rootClassName="ref-builtin-drawer"
       // info 抽屉挂载到当前窗口设置浮层根，避免祖先 transform 限制 fixed 层级
       getContainer={containerEl ?? false}
     >
       <Form form={form} layout="vertical" initialValues={initialValues} onFinish={handleFinish}>
         {fields.map(renderField)}
         {/* info 保存按钮：请求期间强制 loading，防重复提交 */}
-        <SaveButton type="primary" htmlType="submit" loading={saving}>
-          {saving ? t('settings.builtinTools.saving') : t('common.save')}
-        </SaveButton>
+        <div className="ref-builtin-tool-actions">
+          <Button type="primary" htmlType="submit" loading={saving}>
+            {saving ? t('settings.builtinTools.saving') : t('common.save')}
+          </Button>
+        </div>
       </Form>
     </Drawer>
   );

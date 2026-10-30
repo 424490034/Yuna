@@ -49,12 +49,12 @@ const PERMISSION_MODE_LABEL: Record<string, string> = {
 };
 
 const PLATFORM_META: Record<BotPlatform, { accent: string }> = {
-	telegram: { accent: '#2aabee' },
-	slack: { accent: '#e01e5a' },
-	discord: { accent: '#5865f2' },
-	feishu: { accent: '#00c2b8' },
-	qq: { accent: '#12b7f5' },
-	wechat: { accent: '#07c160' },
+	telegram: { accent: 'var(--void-bot-brand-telegram)' },
+	slack: { accent: 'var(--void-bot-brand-slack)' },
+	discord: { accent: 'var(--void-bot-brand-discord)' },
+	feishu: { accent: 'var(--void-bot-brand-feishu)' },
+	qq: { accent: 'var(--void-bot-brand-qq)' },
+	wechat: { accent: 'var(--void-bot-brand-wechat)' },
 };
 
 /** Telegram 平台矢量图标 */
@@ -507,17 +507,13 @@ function FeishuAuthSection({ t, draft, onChangeDraft, shell }: FeishuAuthSection
 	};
 
 	return (
-		<div className="ref-settings-field" style={{ gridColumn: '1 / -1' }}>
+		<div className="ref-settings-field ref-settings-a-span-all">
 			<span>{t('settings.bots.field.feishuAuth')}</span>
-			<div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+			<div className="ref-settings-a-bot-auth-row">
 				<span
-					style={{
-						padding: '2px 8px',
-						borderRadius: 6,
-						fontSize: 12,
-						background: hasToken && !expired ? 'rgba(34,197,94,0.15)' : 'rgba(148,163,184,0.15)',
-						color: hasToken && !expired ? '#16a34a' : expired ? '#dc2626' : '#64748b',
-					}}
+					className={`ref-settings-a-bot-auth-badge${
+						hasToken && !expired ? ' is-ok' : expired ? ' is-expired' : ''
+					}`}
 				>
 					{statusText}
 				</span>
@@ -532,7 +528,7 @@ function FeishuAuthSection({ t, draft, onChangeDraft, shell }: FeishuAuthSection
 					</button>
 				) : (
 					<>
-						<span style={{ fontSize: 12, color: '#64748b' }}>{t('settings.bots.feishuAuth.buttonRunning')}</span>
+						<span className="ref-settings-a-bot-auth-running">{t('settings.bots.feishuAuth.buttonRunning')}</span>
 						<button type="button" className="ref-settings-bot-modal-btn is-ghost" onClick={handleCancel}>
 							{t('settings.bots.feishuAuth.cancel')}
 						</button>
@@ -553,7 +549,7 @@ function FeishuAuthSection({ t, draft, onChangeDraft, shell }: FeishuAuthSection
 				{t('settings.bots.feishuAuth.hintIntro')}
 				<br />
 				{callbackUrls.map((url) => (
-					<code key={url} style={{ display: 'block', fontSize: 11 }}>
+					<code key={url} className="ref-settings-a-callback-url">
 						{url}
 					</code>
 				))}

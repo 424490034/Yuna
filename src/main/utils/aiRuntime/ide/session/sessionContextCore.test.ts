@@ -1,4 +1,9 @@
-import { deriveCurrentView, deriveTranscriptView } from './sessionContextCore';
+import {
+  collectArchivedMessageIds,
+  deriveCurrentView,
+  deriveTranscriptView,
+  mergeHydratedThreadMessages,
+} from './sessionContextCore';
 import type { SessionEntry } from './sessionEntriesCore';
 
 describe('sessionContextCore.deriveCurrentView', () => {
@@ -57,7 +62,7 @@ describe('sessionContextCore.deriveCurrentView', () => {
     expect(view.messages).toEqual([]);
   });
 
-  it('compaction：firstKeptEntryId 未命中时按边界折叠（压缩不静默失效）', () => {
+  it('compaction：锚点失配兜底保留全部现有消息并置顶摘要卡（不放大丢失）', () => {
     const entries: SessionEntry[] = [
       { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'a' },
       { id: 'm2', parentId: 'm1', timestamp: 2, kind: 'message', role: 'assistant', content: 'b' },
@@ -65,7 +70,8 @@ describe('sessionContextCore.deriveCurrentView', () => {
       { id: 'c1', parentId: 'm3', timestamp: 4, kind: 'compaction', summary: '摘要', firstKeptEntryId: 'ghost', tokensBefore: 100 },
     ];
     const view = deriveCurrentView(entries);
-    expect(view.messages.map((m) => m.content)).toEqual(['摘要']);
+    expect(view.messages.map((m) => m.content)).toEqual(['摘要', 'a', 'b', 'c']);
+    expect(view.items[0].entryId).toBe('c1');
   });
 });
 
@@ -89,6 +95,19 @@ describe('sessionContextCore.deriveTranscriptView', () => {
     expect(deriveTranscriptView(withCompaction).messages.length).toBeGreaterThan(
       deriveCurrentView(withCompaction).messages.length,
     );
+  });
+
+  it('compaction 锚点失配：全量视图卡片计数按失配口径（覆盖 0 条，全部保留）', () => {
+    const entries: SessionEntry[] = [
+      { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'a' },
+      { id: 'm2', parentId: 'm1', timestamp: 2, kind: 'message', role: 'assistant', content: 'b' },
+      { id: 'c1', parentId: 'm2', timestamp: 3, kind: 'compaction', summary: '摘要', firstKeptEntryId: 'ghost', tokensBefore: 100 },
+    ];
+    const view = deriveTranscriptView(entries);
+    const card = view.messages.find((m) => (m.meta as { compaction?: unknown } | undefined)?.compaction);
+    const meta = card?.meta as { compaction?: { compressedCount?: number; keptCount?: number } } | undefined;
+    expect(meta?.compaction?.compressedCount).toBe(0);
+    expect(meta?.compaction?.keptCount).toBe(2);
   });
 
   it('branch_summary 不截断：分叉摘要卡内联，当前分支消息全保留', () => {
@@ -199,5 +218,140 @@ describe('sessionContextCore.deriveTranscriptView', () => {
     const card = view.messages.find((m) => (m.meta as { compaction?: unknown } | undefined)?.compaction);
     expect(card?.content).toBe('唯一摘要');
     expect((card?.meta as { compaction?: { superseded?: boolean } }).compaction?.superseded).toBe(false);
+  });
+});
+
+/** hydrate 合并：JSONL 权威视图与内存快照的分歧合并（超集判定吸收为纯采纳） */
+describe('sessionContextCore.mergeHydratedThreadMessages', () => {
+  it('JSONL 滞后：快照独有且未归档的消息保留不丢（视图为快照前缀）', () => {
+    const current = [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }];
+    const view = [{ id: 'm1' }, { id: 'm2' }];
+    const merged = mergeHydratedThreadMessages(current, view, new Set());
+    expect(merged.messages).toEqual([{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }]);
+    expect(merged.snapshotOnlyCount).toBe(1);
+    expect(merged.archivedCount).toBe(0);
+    expect(merged.appendedCount).toBe(1);
+    // info 合并结果与快照序列一致：无需覆盖，不判变更
+    expect(merged.changed).toBe(false);
+  });
+
+  it('JSONL 折叠领先：快照消息已被归档折叠出视图时不复活（采纳视图）', () => {
+    const current = [{ id: 'm1' }, { id: 'm2' }];
+    const view = [{ id: 'c1' }, { id: 'm2' }];
+    const merged = mergeHydratedThreadMessages(current, view, new Set(['m1']));
+    expect(merged.messages).toEqual([{ id: 'c1' }, { id: 'm2' }]);
+    expect(merged.snapshotOnlyCount).toBe(1);
+    expect(merged.archivedCount).toBe(1);
+    expect(merged.appendedCount).toBe(0);
+    expect(merged.changed).toBe(true);
+  });
+
+  it('混合分歧：归档不复活与滞后追加同时分流', () => {
+    const current = [{ id: 'a1' }, { id: 'a2' }, { id: 'a3' }, { id: 'a4' }];
+    const view = [{ id: 'card' }, { id: 'a4' }];
+    const merged = mergeHydratedThreadMessages(current, view, new Set(['a1', 'a2']));
+    // info a1/a2 已归档不复活，a3 为 JSONL 滞后追加
+    expect(merged.messages).toEqual([{ id: 'card' }, { id: 'a4' }, { id: 'a3' }]);
+    expect(merged.snapshotOnlyCount).toBe(3);
+    expect(merged.archivedCount).toBe(2);
+    expect(merged.appendedCount).toBe(1);
+    expect(merged.changed).toBe(true);
+  });
+
+  it('超集成立：视图含全部快照 id，吸收为纯采纳（无分歧计数）', () => {
+    const current = [{ id: 'm1' }, { id: 'm2' }];
+    const view = [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }];
+    const merged = mergeHydratedThreadMessages(current, view, new Set());
+    expect(merged.messages).toEqual(view);
+    expect(merged.snapshotOnlyCount).toBe(0);
+    expect(merged.changed).toBe(true);
+  });
+
+  it('视图与快照完全一致：不判变更（跳过无意义覆盖）', () => {
+    const current = [{ id: 'm1' }, { id: 'm2' }];
+    const view = [{ id: 'm1' }, { id: 'm2' }];
+    const merged = mergeHydratedThreadMessages(current, view, new Set());
+    expect(merged.changed).toBe(false);
+  });
+
+  it('空视图（JSONL 无当前分支内容）：保留快照原样不判变更', () => {
+    const current = [{ id: 'm1' }, { id: 'm2' }];
+    const merged = mergeHydratedThreadMessages(current, [], new Set());
+    expect(merged.messages).toEqual([{ id: 'm1' }, { id: 'm2' }]);
+    expect(merged.snapshotOnlyCount).toBe(0);
+    expect(merged.changed).toBe(false);
+  });
+
+  it('current 为 undefined（新线程）：采纳视图序列', () => {
+    const view = [{ id: 'm1' }];
+    const merged = mergeHydratedThreadMessages(undefined, view, new Set());
+    expect(merged.messages).toEqual(view);
+    expect(merged.changed).toBe(true);
+  });
+
+  it('压缩中断回滚：快照独有压缩卡被丢弃（rolledBackCount 计数，不追加）', () => {
+    // info 显式统一元素类型：防止泛型 T 收窄到 { id } 后回调参数丢失 meta
+    type CompactionCardMsg = { id: string; meta?: { compaction?: { level: string } } };
+    const current: CompactionCardMsg[] = [
+      { id: 'card1', meta: { compaction: { level: 'summary' } } },
+      { id: 'm4' },
+    ];
+    const view: CompactionCardMsg[] = [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }, { id: 'm4' }];
+    const merged = mergeHydratedThreadMessages(current, view, new Set(), {
+      isCompactionCard: (m) => m.meta?.compaction != null,
+    });
+    expect(merged.messages).toEqual(view);
+    expect(merged.rolledBackCount).toBe(1);
+    expect(merged.snapshotOnlyCount).toBe(0);
+    expect(merged.appendedCount).toBe(0);
+    expect(merged.changed).toBe(true);
+  });
+
+  it('压缩投影去重：视图自带投影卡，快照旧卡（不同 id）丢弃不重复', () => {
+    const current = [
+      { id: 'snapCard', meta: { compaction: { level: 'summary' } } },
+      { id: 'm4' },
+    ];
+    const view = [
+      { id: 'entryCard', meta: { compaction: { level: 'summary' } } },
+      { id: 'm4' },
+    ];
+    const merged = mergeHydratedThreadMessages(current, view, new Set(['m1', 'm2']), {
+      isCompactionCard: (m) => m.meta?.compaction != null,
+    });
+    // info 仅视图侧卡保留（id=entry id），快照侧旧投影卡去重丢弃
+    expect(merged.messages).toEqual(view);
+    expect(merged.rolledBackCount).toBe(1);
+    expect(merged.changed).toBe(true);
+  });
+
+  it('未传谓词：独有消息维持追加语义（既有调用不受影响）', () => {
+    const current = [{ id: 'm1' }, { id: 'mx' }];
+    const view = [{ id: 'm1' }];
+    const merged = mergeHydratedThreadMessages(current, view, new Set());
+    expect(merged.messages).toEqual([{ id: 'm1' }, { id: 'mx' }]);
+    expect(merged.appendedCount).toBe(1);
+    expect(merged.rolledBackCount).toBe(0);
+  });
+});
+
+/** 归档判据提取：仅消息承载条目（message/custom_message）参与 */
+describe('sessionContextCore.collectArchivedMessageIds', () => {
+  it('收集 message 与 custom_message 的 id，忽略压缩/分叉等标记条目', () => {
+    const entries: SessionEntry[] = [
+      { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'a' },
+      { id: 'c1', parentId: 'm1', timestamp: 2, kind: 'compaction', summary: '摘要', firstKeptEntryId: 'm1', tokensBefore: 10 },
+      { id: 'cm1', parentId: 'c1', timestamp: 3, kind: 'custom_message', role: 'user', content: 'b' },
+      { id: 'br', parentId: 'cm1', timestamp: 4, kind: 'branch_summary', summary: '分叉' },
+    ];
+    const ids = collectArchivedMessageIds(entries);
+    expect(ids.has('m1')).toBe(true);
+    expect(ids.has('cm1')).toBe(true);
+    expect(ids.has('c1')).toBe(false);
+    expect(ids.has('br')).toBe(false);
+  });
+
+  it('空 entries 返回空集合', () => {
+    expect(collectArchivedMessageIds([]).size).toBe(0);
   });
 });

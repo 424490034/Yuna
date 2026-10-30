@@ -235,12 +235,27 @@ const CONTEXT_OVERFLOW_PATTERNS = [
   'maximum context length',
   'prompt is too long',
   'exceeds model context window',
+  'exceeds the context window',
   'context overflow:',
   'input tokens exceeds',
   'tokens exceeds the model',
   'model_context_window_exceeded',
   'stop reason: model_context_window_exceeded',
+  // info 多 provider 溢出文案形态（证据登记，宽松前缀防漏报）
+  'input is too long',
+  'input token count',
+  'reduce the length of the messages',
+  'exceeds the available context size',
+  'context window exceeds limit',
+  'greater than the context length',
+  'exceeded model token limit',
+  'token limit exceeded',
+  'too many tokens',
 ];
+
+// info 国内网关中文溢出形态：上下文/对话/输入 与 超出/超限/过长/过大 共现才判定（裸词太宽会误伤配置类文案）
+const CONTEXT_OVERFLOW_CN_RE =
+  /(上下文|对话|输入|token|tokens)[^\n]{0,12}(超出|超限|过长|过大|超长|太长)|(超出|超限|过长|超长)[^\n]{0,8}(上下文|窗口|长度)/i;
 
 const CONTEXT_OVERFLOW_HINT_RE =
   /context.*overflow|context window.*(too (?:large|long)|exceed|over|limit|max(?:imum)?|requested|sent|tokens)|prompt.*(too (?:large|long)|exceed|over|limit|max(?:imum)?)|(?:request|input).*(?:context|window|length|token).*(too (?:large|long)|exceed|over|limit|max(?:imum)?)/i;
@@ -262,6 +277,11 @@ export function isContextOverflowError(errorMessage?: string): boolean {
     lower.includes('maximum context length');
 
   if (CONTEXT_OVERFLOW_PATTERNS.some((p) => lower.includes(p))) {
+    return true;
+  }
+
+  // info 国内网关中文溢出形态（共现正则，见 CONTEXT_OVERFLOW_CN_RE）
+  if (CONTEXT_OVERFLOW_CN_RE.test(errorMessage)) {
     return true;
   }
 

@@ -3,7 +3,13 @@ import { aiLogger } from '../../logger';
 import { getHeadersFromError, getRetryAfterMsFromHeaders } from './retryAfterCore';
 import { extractQuotaResetMs } from './fetchRetryQuotaCore';
 import { buildStreamErrorFlags, type StreamErrorFlags } from './streamErrorFlags';
-import { buildNetworkFailureMessage, CHROMIUM_TRANSIENT_NET_ERROR_PATTERN } from './networkErrorCopy';
+import {
+  isAccountPolicyText,
+  isContentBlockedText,
+  isGatewayFlaky400Text,
+  isTlsFailureText,
+} from './streamErrorFlags';
+import { buildNetworkFailureMessage, isChromiumTransientNetError } from './networkErrorCopy';
 
 /** AI SDK 错误可能携带的 HTTP 结构化字段（类型安全替代 as any） */
 interface HttpErrorFields {
@@ -192,6 +198,68 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
     );
   }
 
+  // info TLS 证书验证失败：确定性传输失败，重试无益（重放同结果），
+  // info 专属文案指引排查 TLS-inspecting 代理 / 系统 CA，不落通用兜底
+  if (isTlsFailureText(errorMsg)) {
+    return new AiRuntimeError(
+      'AIRUNTIME_TLS_ERROR',
+      'TLS 证书验证失败，请检查代理或系统证书设置',
+      detailWithShell,
+      false,
+      statusCode,
+      undefined,
+      error,
+    );
+  }
+
+  // info 内容安全拦截：provider 安全策略拒绝生成（content_filter/content policy），
+  // info 同请求重放必然同结果，终态收尾并透出拦截原因。
+  // info 状态码门控：仅 400/403/无状态码形态 — 5xx + moderation 类文案是服务端故障
+  // info（如 "internal error in moderation service"），保持 SERVER_ERROR 可重试不被误吞
+  if (
+    (statusCode === undefined || statusCode === 400 || statusCode === 403) &&
+    isContentBlockedText(errorMsg)
+  ) {
+    return new AiRuntimeError(
+      'AIRUNTIME_CONTENT_BLOCKED',
+      '内容被安全策略拦截，请调整提问内容后重试',
+      detailWithShell,
+      false,
+      statusCode,
+      undefined,
+      error,
+    );
+  }
+
+  // info 网关 flaky 400 登记表：有效载荷被网关间歇性拒绝（阿里多模态网关/Fireworks NaN），
+  // info 字节级重放可成功 — 先于 4xx 终态判定豁免为可重试服务端错误
+  if (statusCode === 400 && isGatewayFlaky400Text(errorMsg)) {
+    return new AiRuntimeError(
+      'AIRUNTIME_SERVER_ERROR',
+      'AI 服务暂时不可用，请稍后重试',
+      detailWithShell,
+      true,
+      400,
+      undefined,
+      error,
+    );
+  }
+
+  // info 账户/组织政策拒绝（凭据有效但 org/plan/model 策略不允许）：
+  // info 与认证失败语义分离 — 轮转兄弟凭据必然同败、不抹凭据，提示用户检查账户权限；
+  // info 政策文案本身高信号，无状态码形态（SDK 包装丢失状态）同样命中
+  if ((statusCode === undefined || statusCode === 403) && isAccountPolicyText(errorMsg)) {
+    return new AiRuntimeError(
+      'AIRUNTIME_ACCOUNT_POLICY',
+      'AI 服务拒绝访问（账户或组织策略限制），请检查账户权限或联系服务商',
+      detailWithShell,
+      false,
+      statusCode === 403 ? 403 : undefined,
+      undefined,
+      error,
+    );
+  }
+
   if (statusCode === 401 || statusCode === 403) {
     return new AiRuntimeError(
       'AIRUNTIME_UNAUTHORIZED',
@@ -240,7 +308,8 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
   if (
     /no output generated|check the stream for errors|no response (?:data|received)|empty response/i.test(
       errorMsg,
-    )
+    ) ||
+    /\bthought-only response without final output\b/i.test(errorMsg)
   ) {
     return new AiRuntimeError(
       'AIRUNTIME_NETWORK_ERROR',
@@ -253,9 +322,39 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
     );
   }
 
+  // info 模型输出畸形工具调用：重放可自愈（同口径可重试，交由重放安全门决定重跑）
+  if (/malformed[_. ]?(?:function[_. ]?call|tool[_. ]?call|response)|unexpected[_. ]?tool[_. ]?call/i.test(errorMsg)) {
+    return new AiRuntimeError(
+      'AIRUNTIME_MALFORMED_RESPONSE',
+      'AI 返回格式异常，正在自动恢复',
+      detailWithShell,
+      true,
+      undefined,
+      undefined,
+      error,
+    );
+  }
+
+  // info provider 返回 error finish_reason / Responses 过期 item 引用：瞬态可重试
+  if (
+    /Provider (?:returned error finish_reason|finish_reason:\s*error)/i.test(errorMsg) ||
+    /Item with id ['"][^'"]+['"] not found|previous[ _]response/i.test(errorMsg)
+  ) {
+    return new AiRuntimeError(
+      'AIRUNTIME_SERVER_ERROR',
+      'AI 服务暂时不可用，请稍后重试',
+      detailWithShell,
+      true,
+      undefined,
+      undefined,
+      error,
+    );
+  }
+
   // info Chromium/Electron 网络栈错误（net::ERR_* 文案冒泡，不携带 errno 形态）：
+  // info 白名单瞬态码 + 未收录码家族兜底（排除确定性码后默认瞬态），
   // info 瞬态连接类与 DNS/离线/超时同口径判可重试，文案由 networkErrorCopy 按类别细分
-  if (CHROMIUM_TRANSIENT_NET_ERROR_PATTERN.test(errorMsg)) {
+  if (isChromiumTransientNetError(errorMsg)) {
     return new AiRuntimeError(
       'AIRUNTIME_NETWORK_ERROR',
       buildNetworkFailureMessage(error) ?? 'AI 连接中断，请重试',

@@ -73,6 +73,46 @@ export const useWebSearchConfigSave = () =>
     { manual: true },
   );
 
+// info 搜索源连接测试入参
+export interface WebSearchTestProviderInput {
+  // info 搜索源标识
+  providerId: string;
+  // info 本次测试使用的 API Key
+  apiKey?: string;
+  // info 本次测试使用的接口地址
+  baseUrl?: string;
+}
+
+// info 搜索结果样例
+export interface WebSearchTestSample {
+  // info 结果标题
+  title: string;
+  // info 结果链接
+  url: string;
+}
+
+// info 搜索源连接测试结果
+export interface WebSearchTestProviderResult {
+  // info 是否成功
+  ok: boolean;
+  // info 耗时（毫秒）
+  latencyMs: number;
+  // info 首条结果样例
+  sample?: WebSearchTestSample;
+  // info 失败原因
+  error?: string;
+}
+
+// info 测试单个搜索源连接（显式源、不降级）
+export const useWebSearchTestProvider = () =>
+  useRequest<{ data: WebSearchTestProviderResult }, WebSearchTestProviderInput>(
+    {
+      url: NodeIPCServerUrl.WebSearchTestProvider,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
 // info MCP server 运行状态（与主进程 McpServerRuntimeInfo 兼容子集）
 export interface McpServerRuntimeState {
   // info 运行态（connected/connecting/error/disconnected 等）

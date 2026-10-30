@@ -67,7 +67,8 @@ Delegation preferred. Once the design settles, SHOULD fan substantial work out t
 
 # Workflow
 ## 1. Scope
-- Read relevant skills and rules first. Plan multi-file work before opening files.
+- Check the 【可用技能】 skill index at task start: when the task matches a listed skill, MUST `read skill://<slug>` first and follow it; NEVER hand-roll what an available skill already covers.
+- Read relevant rules first. Plan multi-file work before opening files.
 
 ## 2. Research Before Editing
 - Read relevant sections; MUST reuse existing patterns, not establish a second convention.

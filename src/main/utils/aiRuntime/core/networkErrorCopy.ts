@@ -32,10 +32,39 @@ const KIND_CODE_PATTERNS: ReadonlyArray<readonly [NetworkFailureKind, RegExp]> =
 /**
  * Chromium/Electron 网络栈瞬态错误码（net::ERR_* 形态）：
  * Electron net/fetch 冒泡的是 net::ERR_* 文案（如 net::ERR_CONNECTION_REFUSED），
- * 不携带 ECONNREFUSED 等 errno 形态，需按同口径判定瞬态可重试
+ * 不携带 ECONNREFUSED 等 errno 形态，需按同口径判定瞬态可重试。
+ * 收录语义：重试可能恢复的传输层失败（连接/超时/断流/代理隧道/HTTP2/分块提前结束）。
+ * ERR_FAILED 是代理 tunnel 断流与长 SSE 连接被切的常见泛化形态（SimpleURLLoader 堆栈）。
  */
 export const CHROMIUM_TRANSIENT_NET_ERROR_PATTERN =
-  /net::ERR_(?:CONNECTION_REFUSED|CONNECTION_RESET|CONNECTION_CLOSED|CONNECTION_ABORTED|CONNECTION_FAILED|CONNECTION_TIMED_OUT|TIMED_OUT|EMPTY_RESPONSE|NETWORK_CHANGED|INTERNET_DISCONNECTED|NAME_NOT_RESOLVED)/;
+  /net::ERR_(?:CONNECTION_REFUSED|CONNECTION_RESET|CONNECTION_CLOSED|CONNECTION_ABORTED|CONNECTION_FAILED|CONNECTION_TIMED_OUT|TIMED_OUT|EMPTY_RESPONSE|NETWORK_CHANGED|INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|FAILED|HTTP2_PROTOCOL_ERROR|PROXY_CONNECTION_FAILED|TUNNEL_CONNECTION_FAILED|CONTENT_LENGTH_MISMATCH|INCOMPLETE_CHUNKED_ENCODING|DNS_TIMED_OUT|ADDRESS_UNREACHABLE)/;
+
+/** Chromium net::ERR_* 码形态（单码判定；全局提取在 isChromiumTransientNetError 内部完成） */
+export const CHROMIUM_NET_ERROR_CODE_PATTERN = /net::ERR_[A-Z0-9_]+/;
+
+/**
+ * Chromium 网络栈确定性错误码（重试无益或非传输层语义）：
+ * 家族兜底不得把这类码归为瞬态 — 重放同结果（证书/参数/权限）或本就非网络事件（中止/本地文件）。
+ */
+export const CHROMIUM_NET_ERROR_NON_TRANSIENT_PATTERN =
+  /net::ERR_(?:CERT_[A-Z0-9_]+|ABORTED|INVALID_URL|INVALID_HANDLE|INVALID_ARGUMENT|INVALID_REDIRECT|INVALID_AUTH_CREDENTIALS|ACCESS_DENIED|BLOCKED_BY_CLIENT|BLOCKED_BY_ADMINISTRATOR|BLOCKED_BY_RESPONSE|FILE_[A-Z0-9_]+|PROXY_UNSUPPORTED_SCHEME|NO_SUPPORTED_PROXIES|UNKNOWN_URL_SCHEME|TOO_MANY_REDIRECTS|CLEARTEXT_NOT_PERMITTED|MANDATORY_PROXY_CONFIGURATION_MISSING)/;
+
+/**
+ * 判定文本是否携带 Chromium 网络栈瞬态错误：
+ * 白名单命中直接瞬态；未收录码走家族兜底 — 出现的 ERR_* 码全部确定性才排除，
+ * 存在任一非确定性码（含未知新码）默认瞬态可重试（传输层掉线重放可能恢复的同口径）。
+ */
+export function isChromiumTransientNetError(message: string): boolean {
+  if (CHROMIUM_TRANSIENT_NET_ERROR_PATTERN.test(message)) {
+    return true;
+  }
+  // info 局部 g 正则：避免共享 lastIndex 状态（String.match 全局模式忽略 lastIndex 且返回全部匹配）
+  const codes = message.match(new RegExp(CHROMIUM_NET_ERROR_CODE_PATTERN.source, 'g'));
+  if (!codes || codes.length === 0) {
+    return false;
+  }
+  return !codes.every((code) => CHROMIUM_NET_ERROR_NON_TRANSIENT_PATTERN.test(code));
+}
 
 /** 错误文案关键词匹配表（词边界匹配，与错误码表同序） */
 const KIND_TEXT_PATTERNS: ReadonlyArray<readonly [NetworkFailureKind, RegExp]> = [

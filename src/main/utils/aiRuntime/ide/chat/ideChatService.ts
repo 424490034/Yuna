@@ -310,6 +310,7 @@ import type { IdeAgentTurnProfile } from './ideAgentProfileCore';
 // info xd:// 装配运行时：挂载计划 + 设备状态编译 + 协议路由接线（agent.xdevTools 开关消费点）
 import {
   buildIdeXdevRuntime,
+  ensureRouterRegistered,
   toSessionXdevState,
   registerThreadXdevRuntime,
   getThreadXdevRuntime,
@@ -2130,6 +2131,7 @@ async function classifyAutoThinkingLevelViaLlm(
 /**
  * 用当前会话模型对压缩区间的历史生成摘要（L2）：
  * 输入渲染后按总量预算截断；传输层瞬时错误自动重试，非瞬时错误直接失败；
+ * 空历史短路返回 null（无内容可摘要，禁止对空区间空跑 LLM 生成空摘要）；
  * 连续失败达熔断阈值后跳过 LLM 调用（半开恢复）；全部失败路径回落 extractive 原文摘录，
  * 兜底文本以 isFallback 标记（调用方不持久化为跨轮摘要——：失败不产出正式摘要）
  */
@@ -2141,6 +2143,11 @@ async function generateHistorySummary(
   /** 记忆后端压缩前上下文（拼入摘要 prompt；无则不注入） */
   extraContext?: string,
 ): Promise<{ text: string; isFallback: boolean } | null> {
+  // info 空历史短路：摘要区间为空（保留窗口覆盖全部消息/历史被截断）时无内容可摘要，
+  // info 禁止对空区间发起 LLM 调用生成"无任务记录"式空摘要并污染跨轮缓存
+  if (history.length === 0) {
+    return null;
+  }
   // info 熔断短路：连续失败达阈值后不再发起请求（避免每轮发送都等待注定失败的请求）；
   // info 半开恢复：熔断 5 分钟后放行一次探活请求（瞬时故障不再永久降级至重启）
   if (historySummaryConsecutiveFailures >= HISTORY_SUMMARY_FAILURE_TRIP_LIMIT) {
@@ -11349,27 +11356,31 @@ export async function buildIdeToolSet(
   // info URL 分流回填（晚绑定）：execute 闭包持有 nativeOptions 引用，
   // 设备状态/开关/会话身份在挂载计划计算完成后注入
   if (nativeOptions) {
+    // info 协议路由进程级注册（读分流不依赖 xdev 开关：skill:// 等读协议始终可路由；幂等）
+    ensureRouterRegistered();
+    // info 写/edit 分流开关：仅 xdev 开启时激活（变更类 URL 分流保持灰度门控）
     nativeOptions.urlDispatchEnabled = xdevRuntime !== null;
     // info plan/ask 只读模式：workspace 类别 URL 写拒绝（设备 tier=write/exec 拒、sandbox/device 放行）
     nativeOptions.urlReadonlyMode =
       mode === 'plan' || (mode !== undefined && isModeWithoutMcpTools(mode as Parameters<typeof isModeWithoutMcpTools>[0]));
-    nativeOptions.urlSession = xdevRuntime
-      ? {
-          workspaceRoot: workspaceRoot ? path.resolve(workspaceRoot) : '',
-          threadId,
-          xdevSessionState: toSessionXdevState(xdevRuntime, threadId),
-          // info local:// 会话根映射（scratch 按线程派生；无 artifactsDir 时退临时短根）
-          localProtocolOptions: threadId ? { sessionId: threadId } : undefined,
-          // info cfg:// 写门字段（子代理深度 + 交互审批能力 + 执行策略）
-          settingsApproval,
-          alwaysAllow: alwaysAllowExecution,
-          taskDepth: sessionFacts.isSubagent ? 1 : 0,
-          // info 当前会话分支 entry 读取器（history://current/full 数据源；JSONL 写路径维护的进程缓存）
-          getSessionBranch: (id) => getCachedSessionEntries(id),
-          // info 实验性上下文管理开关（缺省开启；显式 false 或关闭时 current/full 报错）
-          experimentalContextManagement: readAgentSettingsSnapshot().experimentalContextManagement !== false,
-        }
-      : undefined;
+    // info 会话形状恒定注入（读分流数据源）：xdev 关闭时仅缺设备状态，
+    // 读协议 skill://（技能经进程级注册兜底）/memory:// 等照常路由
+    nativeOptions.urlSession = {
+      workspaceRoot: workspaceRoot ? path.resolve(workspaceRoot) : '',
+      threadId,
+      // info xdev 开启时注入设备状态（xd:// 设备读 + 写门会话绑定）
+      ...(xdevRuntime ? { xdevSessionState: toSessionXdevState(xdevRuntime, threadId) } : {}),
+      // info local:// 会话根映射（scratch 按线程派生；无 artifactsDir 时退临时短根）
+      localProtocolOptions: threadId ? { sessionId: threadId } : undefined,
+      // info cfg:// 写门字段（子代理深度 + 交互审批能力 + 执行策略）
+      settingsApproval,
+      alwaysAllow: alwaysAllowExecution,
+      taskDepth: sessionFacts.isSubagent ? 1 : 0,
+      // info 当前会话分支 entry 读取器（history://current/full 数据源；JSONL 写路径维护的进程缓存）
+      getSessionBranch: (id) => getCachedSessionEntries(id),
+      // info 实验性上下文管理开关（缺省开启；显式 false 或关闭时 current/full 报错）
+      experimentalContextManagement: readAgentSettingsSnapshot().experimentalContextManagement !== false,
+    };
     // info 设备执行权限门装配（动态派发路径）：外层 write 门已批准时经 xdevApproved 打标短路，
     // info 仅对未经外层门的动态设备执行弹审批，避免双重弹窗
     if (xdevRuntime && interaction) {
@@ -12027,9 +12038,13 @@ function buildContinuationNudgeSection(options: {
     return '';
   }
   const texts: ContinuationNudgeTexts = {
+    transportTruncated: catalogPromptText(
+      'runtime.continuation.transportTruncated',
+      '你上一条回复因网络中断被截断，已有内容已保留。请从中断处继续输出，与已有内容自然衔接；不要重复已有内容，不要重述任务背景。',
+    ),
     emptyStop: catalogPromptText(
       'runtime.continuation.emptyStop',
-      '你上一步未调用工具便结束了，任务可能未完成。请继续推进未完成的工作；若确已完成请明确说明并给出最终结果。',
+      '你上一步未调用工具便结束了，任务可能未完成。请继续推进未完成的工作；若你已完成分析或思考，请直接给出最终答案与结论，不要只输出思考过程。',
     ),
     unexpectedStop: catalogPromptText(
       'runtime.continuation.unexpectedStop',
@@ -12157,6 +12172,11 @@ async function buildIdeSystemPrompt(
 ): Promise<string> {
   const baseSection = catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT);
   const sections: string[] = [baseSection];
+  // info 网络研究规范段：静态文本紧随基础段注入（不随请求变化，保护 provider 前缀缓存）
+  const webResearchSection = catalogPromptText('agent.webResearch', '');
+  if (webResearchSection.trim()) {
+    sections.push(webResearchSection);
+  }
   // info 智能体专属身份提示：紧随通用基座注入，明确本轮以该智能体身份执行
   const agentPromptSection = agentProfile ? buildIdeAgentPromptSection(agentProfile) : null;
   if (agentPromptSection) {
@@ -14378,6 +14398,8 @@ async function tryInlineTurnAutoRetry(params: {
   options: IdeChatTurnOptions;
   /** 是否携带流序号（中止收尾 done 事件透传） */
   hasNonce: boolean;
+  /** 失败 attempt 的 token 入账回调（自愈收尾前调用，防静默丢账） */
+  onTurnErrorUsage?: () => void;
 }): Promise<boolean> {
   const { threadId, controller, turnBuilder, openToolCalls, evt, options, hasNonce } = params;
   const autoRetryAttempt = options.autoRetryAttempt ?? 0;
@@ -14407,6 +14429,46 @@ async function tryInlineTurnAutoRetry(params: {
     aiLogger.warn(
       `[ide-agent] 轮次自动重试门拒绝: thread=${threadId} attempt=${autoRetryAttempt} aborted=${controller.signal.aborted} hasVisibleOutput=${!turnBuilder.isEmpty() || openToolCalls.length > 0} retryable=${String(classified.retryable)} usageLimit=${usageLimitFailure} evtCode=${evt.code ?? '<none>'} evtMsg=${evt.message}`,
     );
+    // info 断流自愈（模型自愈、用户无感）：门拒绝但命中「传输类瞬态 + 纯文本产出」时，
+    // info 按正常完成收尾并以 transportTruncated 信号触发通用续跑（同外层 catch 自愈口径）。
+    // info 仅纯文本产出（countToolCalls===0）：悬空工具调用落入历史会令续跑轮被 provider 拒绝
+    const healTransportCode =
+      evt.code === 'AIRUNTIME_NETWORK_ERROR' ||
+      evt.code === 'AIRUNTIME_SERVER_ERROR' ||
+      evt.code === 'AIRUNTIME_MALFORMED_RESPONSE' ||
+      evt.code === 'STREAM_IDLE_TIMEOUT';
+    const healEligible =
+      !controller.signal.aborted &&
+      !turnBuilder.isEmpty() &&
+      turnBuilder.countToolCalls() === 0 &&
+      classified.retryable === true &&
+      healTransportCode &&
+      !usageLimitFailure;
+    if (healEligible) {
+      const healedText = turnBuilder.flattenText();
+      aiLogger.warn(
+        `[ide-agent] 断流自愈（inline）: thread=${threadId} 已产出 ${healedText.length} 字，按正常完成收尾并触发续跑 evtCode=${evt.code ?? '<none>'}`,
+      );
+      params.onTurnErrorUsage?.();
+      try {
+        options.onFinish?.(turnBuilder.serialize(), healedText);
+      } catch {
+        /* 落库失败静默 */
+      }
+      pushIdeChatEvent(options.yunaWinId, {
+        type: 'done',
+        threadId,
+        text: turnBuilder.serialize(),
+        ...(hasNonce ? { streamNonce: options.streamNonce } : {}),
+      });
+      options.onSettled?.('completed', healedText, {
+        outcome: 'completed',
+        hadToolCalls: false,
+        assistantText: healedText,
+        transportTruncated: true,
+      });
+      return true;
+    }
     return false;
   }
   const autoRetryDelayMs = computeTurnAutoRetryDelayMs(autoRetryAttempt);
@@ -16908,6 +16970,7 @@ export async function runIdeChatTurn(
             evt,
             options,
             hasNonce,
+            onTurnErrorUsage: recordTurnErrorUsage,
           });
           if (inlineRetried) {
             return;
@@ -17275,6 +17338,7 @@ export async function runIdeChatTurn(
             evt,
             options,
             hasNonce,
+            onTurnErrorUsage: recordTurnErrorUsage,
           });
           if (inlineRetriedResume) {
             return;
@@ -18692,6 +18756,61 @@ export async function runIdeChatTurn(
       aiLogger.warn(
         `[ide-agent] 载荷拒绝判定（阻断自动续跑）: thread=${threadId} reason=${payloadRejection.reason}`,
       );
+    }
+    // info 断流自愈（模型自愈、用户无感）：传输类瞬态错误 + 本轮已有「纯文本产出」时，
+    // info 按正常完成收尾（partial 正常落库、无错误气泡），并以 transportTruncated 信号
+    // info 触发通用续跑（nudge 要求模型从中断处继续）。安全边界：
+    // info - 仅纯文本产出（countToolCalls===0）：悬空工具调用落入历史会令续跑轮被 provider 拒绝；
+    // info - 溢出/载荷拒绝显式排除（retryable 形态的溢出若被自愈捕获会重发超限历史空转）；
+    // info - 用量上限不在此列（同模型必复现，交回退链）；中止轮交中止收尾分支；
+    // info - 恢复层次：无产出重放（autoRetryGate）→ 本自愈续跑 → 溢出链 → 模型回退 → 终态
+    {
+      const healDesc = describeStreamError(err);
+      const healUsageLimit = isUsageLimitOutcome(
+        healDesc.statusCode,
+        `${healDesc.code ?? ''} ${healDesc.message}`,
+      );
+      const healTransportCode =
+        healDesc.code === 'AIRUNTIME_NETWORK_ERROR' ||
+        healDesc.code === 'AIRUNTIME_SERVER_ERROR' ||
+        healDesc.code === 'AIRUNTIME_MALFORMED_RESPONSE' ||
+        healDesc.code === 'STREAM_IDLE_TIMEOUT';
+      const healEligible =
+        !controller.signal.aborted &&
+        !turnBuilder.isEmpty() &&
+        turnBuilder.countToolCalls() === 0 &&
+        healDesc.retryable === true &&
+        healTransportCode &&
+        !healUsageLimit &&
+        !payloadRejection.blockAutoContinue &&
+        !isContextOverflowError(err);
+      if (healEligible) {
+        const healedText = turnBuilder.flattenText();
+        aiLogger.warn(
+          `[ide-agent] 断流自愈: thread=${threadId} 已产出 ${healedText.length} 字，按正常完成收尾并触发续跑 error=${healDesc.code}`,
+        );
+        // info 失败 attempt 已消耗 token 照常入账（purpose=turn-error，防静默丢账）
+        recordTurnErrorUsage();
+        // info 正常落库（无错误原因行，与正常轮同入口）：渲染层回读得到完整 partial
+        try {
+          onFinish?.(turnBuilder.serialize(), healedText);
+        } catch {
+          /* 落库失败静默 */
+        }
+        pushIdeChatEvent(yunaWinId, {
+          type: 'done',
+          threadId,
+          text: turnBuilder.serialize(),
+          ...(hasNonce ? { streamNonce } : {}),
+        });
+        onSettled?.('completed', healedText, {
+          outcome: 'completed',
+          hadToolCalls: false,
+          assistantText: healedText,
+          transportTruncated: true,
+        });
+        return;
+      }
     }
     // info 溢出统一尝试链：当前轮失败（记录原因）→ 压缩后重试当前模型 → 按统一候选顺序逐个降级；
     // info 每次失败都把模型与原因写入尝试链，候选耗尽后带完整链条收尾（不再用旧模型错误重复降级）

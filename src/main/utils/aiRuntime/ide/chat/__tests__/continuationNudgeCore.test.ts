@@ -7,6 +7,7 @@ const texts = {
   budget: 'BUDGET',
   inlineEdit: 'INLINE',
   unfinishedTodo: 'TODO',
+  transportTruncated: 'TRUNCATED',
 };
 
 describe('pickContinuationNudgeText', () => {
@@ -16,6 +17,7 @@ describe('pickContinuationNudgeText', () => {
     expect(pickContinuationNudgeText('budget', texts)).toBe('BUDGET');
     expect(pickContinuationNudgeText('inline-edit', texts)).toBe('INLINE');
     expect(pickContinuationNudgeText('unfinished-todo', texts)).toBe('TODO');
+    expect(pickContinuationNudgeText('transport-truncated', texts)).toBe('TRUNCATED');
   });
 });
 

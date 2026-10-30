@@ -198,6 +198,18 @@ describe('decideTransportRetry 传输层重试统一决策', () => {
       reason: 'UNKNOWN',
     });
   });
+
+  it('Chromium 网络栈瞬态码 → 传输类退避（与 isRetryableTransportError 同口径）', () => {
+    const d = decideTransportRetry(new Error('net::ERR_FAILED'), 1);
+    expect(d.retryable).toBe(true);
+    expect(d.reason).toBe('transport');
+    expect(decideTransportRetry(new Error('net::ERR_HTTP2_PROTOCOL_ERROR'), 0).retryable).toBe(true);
+    // info 确定性码不经家族兜底误判为传输瞬态
+    expect(decideTransportRetry(new Error('net::ERR_CERT_AUTHORITY_INVALID'), 0)).toMatchObject({
+      retryable: false,
+      reason: 'UNKNOWN',
+    });
+  });
 });
 
 // info 构造带底层错误码的错误对象（模拟 Node 网络栈 errno 形态）

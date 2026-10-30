@@ -236,12 +236,12 @@ export const ActionButton = styled.button<{ $variant?: 'primary' | 'ghost' }>`
 	${(p) =>
 		p.$variant === 'primary'
 			? `
-		border-color: color-mix(in srgb, var(--void-ring) 72%, black 28%);
+		border-color: color-mix(in srgb, var(--void-ring) 72%, var(--void-bg-0) 28%);
 		background: var(--void-ring);
-		color: #ffffff;
+		color: var(--void-accent-contrast);
 		&:hover:not(:disabled) {
-			background: color-mix(in srgb, var(--void-ring) 88%, white 12%);
-			color: #ffffff;
+			background: color-mix(in srgb, var(--void-ring) 88%, var(--void-bg-0) 12%);
+			color: var(--void-accent-contrast);
 		}
 	`
 			: ''}

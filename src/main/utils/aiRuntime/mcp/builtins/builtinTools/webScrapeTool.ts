@@ -4,6 +4,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { aiLogger } from '../../../../logger';
+import { catalogToolDesc } from '../../../core/tools/builtins/catalogToolDesc';
 import { scrapeUrls } from '../../../../ai/tools/websearch/scrapers/registry';
 import type {
   ScrapeResult,
@@ -77,9 +78,11 @@ export function registerWebScrapeTool(server: McpServer): void {
   server.registerTool(
     WEB_SCRAPE_TOOL_NAME,
     {
-      description:
+      description: catalogToolDesc(
+        'tool.webScrape',
         '从精选站点(arXiv/npm/PyPI/GitHub/MDN/Stack Overflow/Wikipedia/HN/crates.io/NuGet/PubMed/Semantic Scholar/bioRxiv/Crossref/Open Library/Reddit/YouTube)' +
-        '抓取结构化正文,其他站点自动降级为通用网页抓取。当已有具体 URL 且需要高质量正文时使用。',
+          '抓取结构化正文,其他站点自动降级为通用网页抓取。当已有具体 URL 且需要高质量正文时使用。',
+      ),
       inputSchema: {
         urls: z
           .array(z.string().trim().url('URL 必须有效'))

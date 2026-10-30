@@ -1,10 +1,47 @@
-﻿/* structure tokens (independent of light/dark mode) */
+﻿﻿﻿﻿/* structure tokens (independent of light/dark mode) */
 :root {
   --void-ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
   --void-ease-spring: cubic-bezier(0.34, 1.2, 0.64, 1);
   --void-radius-lg: 12px;
   --void-radius-xl: 20px;
   --void-pill: 999px;
+  /* 遮罩层与品牌商标色（固定值，不随明暗主题切换） */
+  --void-overlay-scrim: rgba(0, 0, 0, 0.5);
+  --void-bot-brand-telegram: #2aabee;
+  --void-bot-brand-slack: #e01e5a;
+  --void-bot-brand-discord: #5865f2;
+  --void-bot-brand-feishu: #00c2b8;
+  --void-bot-brand-qq: #12b7f5;
+  --void-bot-brand-wechat: #07c160;
+  --void-oauth-mark-base: #ffffff;
+  --void-oauth-codex-1: #b1a7ff;
+  --void-oauth-codex-2: #7a9dff;
+  --void-oauth-codex-3: #3941ff;
+  --void-oauth-claude: #d97757;
+  --void-oauth-antigravity-01: #3789f9;
+  --void-oauth-antigravity-02: #6d80d8;
+  --void-oauth-antigravity-03: #d78240;
+  --void-oauth-antigravity-04: #3294cc;
+  --void-oauth-antigravity-05: #e45c49;
+  --void-oauth-antigravity-06: #90ae64;
+  --void-oauth-antigravity-07: #53a89a;
+  --void-oauth-antigravity-08: #b5677d;
+  --void-oauth-antigravity-09: #778998;
+  --void-oauth-antigravity-10: #3390df;
+  --void-oauth-antigravity-11: #3fa1b7;
+  --void-oauth-antigravity-12: #8277bb;
+  --void-oauth-antigravity-13: #4989cf;
+  --void-oauth-antigravity-14: #71b774;
+  --void-oauth-antigravity-15: #6687e9;
+  --void-oauth-antigravity-16: #c7af38;
+  --void-oauth-antigravity-17: #ef842a;
+  --void-oauth-antigravity-18: #cd5d67;
+  --void-oauth-antigravity-19: #f35241;
+  --void-oauth-antigravity-20: #a667a2;
+  --void-oauth-antigravity-21: #a4b34c;
+  --void-oauth-antigravity-22: #617fcf;
+  --void-oauth-antigravity-23: #9d7784;
+  --void-oauth-antigravity-24: #bc7f59;
   --void-scrollbar-size: 8px;
   --void-user-composer-font-size: 14px;
   --void-user-composer-line-height: 1.5;
@@ -29865,6 +29902,288 @@ select.ref-settings-native-select:focus {
   text-decoration: underline;
 }
 
+/* 内置工具设置：卡片骨架沿用 MCP 行样式，仅补充标题描述、正文与操作区 */
+.ref-builtin-tools-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 卡片头点击区：复用 ref-mcp-server-head 布局，重置按钮原生外观 */
+.ref-builtin-tool-head {
+  appearance: none;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-builtin-tool-desc {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--void-fg-3);
+}
+
+.ref-builtin-tool-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 14px 14px;
+  border-top: 1px solid var(--void-border-soft);
+}
+
+.ref-builtin-tool-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ref-builtin-tool-field-label {
+  font-size: 12px;
+  color: var(--void-fg-2);
+}
+
+.ref-builtin-tool-field-value {
+  font-size: 13px;
+  color: var(--void-fg-0);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.ref-builtin-tool-empty {
+  font-size: 12px;
+  color: var(--void-fg-3);
+}
+
+.ref-builtin-tool-inline-error {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--void-status-error);
+  word-break: break-all;
+}
+
+.ref-builtin-tool-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+/* 网页搜索源抽屉：说明区、分组、源卡片与免费链（仅使用 --void-* 令牌） */
+.ref-ws-intro {
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-1);
+  padding: 14px 16px;
+}
+
+.ref-ws-intro-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--void-fg-3);
+}
+
+.ref-ws-default-field {
+  margin: 12px 0 0;
+}
+
+.ref-ws-default-field .ant-form-item-label > label {
+  font-size: 12px;
+  color: var(--void-fg-2);
+}
+
+.ref-ws-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.ref-ws-group-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--void-fg-2);
+}
+
+.ref-ws-provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ref-ws-provider-card,
+.ref-ws-free-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-1);
+  padding: 14px 16px;
+}
+
+.ref-ws-free-card {
+  margin-top: 12px;
+}
+
+.ref-ws-provider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ref-ws-provider-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--void-fg-0);
+}
+
+.ref-ws-provider-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--void-fg-3);
+}
+
+.ref-ws-provider-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ref-ws-provider-link {
+  color: var(--void-accent);
+  text-decoration: none;
+}
+
+.ref-ws-provider-link:hover {
+  text-decoration: underline;
+}
+
+.ref-ws-provider-field {
+  margin: 0;
+}
+
+.ref-ws-provider-field .ant-form-item-label {
+  padding-bottom: 2px;
+}
+
+.ref-ws-provider-field .ant-form-item-label > label {
+  font-size: 12px;
+  color: var(--void-fg-2);
+}
+
+.ref-ws-provider-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 2px;
+}
+
+.ref-ws-provider-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ref-ws-test-result {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-all;
+}
+
+.ref-ws-test-result--ok {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--void-status-success);
+}
+
+.ref-ws-test-result--error {
+  color: var(--void-status-error);
+}
+
+.ref-ws-test-latency {
+  font-weight: 600;
+}
+
+.ref-ws-test-sample {
+  color: var(--void-accent);
+  text-decoration: none;
+}
+
+.ref-ws-test-sample:hover {
+  text-decoration: underline;
+}
+
+.ref-ws-free-chain {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--void-fg-2);
+  word-break: break-word;
+}
+
+.ref-ws-actions {
+  margin-top: 16px;
+}
+
+/* 内置工具编辑抽屉：沿用设置页底色、描边与表单字号 */
+.ref-builtin-drawer .ant-drawer-content {
+  background: var(--void-bg-1);
+}
+
+.ref-builtin-drawer .ant-drawer-header {
+  border-bottom: 1px solid var(--void-border-soft);
+}
+
+.ref-builtin-drawer .ant-drawer-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--void-fg-0);
+}
+
+.ref-builtin-drawer .ant-drawer-body {
+  padding: 16px;
+}
+
+.ref-builtin-drawer .ant-form-item-label > label {
+  font-size: 12px;
+  color: var(--void-fg-2);
+}
+
+.ref-builtin-drawer .ant-input,
+.ref-builtin-drawer .ant-input-number,
+.ref-builtin-drawer .ant-input-affix-wrapper {
+  background: var(--void-bg-2);
+  border-color: var(--void-border);
+  border-radius: 6px;
+}
+
+.ref-builtin-drawer .ant-input-number {
+  width: 100%;
+}
+
+.ref-builtin-drawer .ant-drawer-footer {
+  border-top: 1px solid var(--void-border-soft);
+}
+
 /* MCP JSON Editor */
 .ref-settings-mcp-mode-switch {
   display: inline-flex;
@@ -33583,4 +33902,366 @@ select.ref-settings-native-select:focus {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	margin: 4px 0 6px;
+}
+
+/* A 组设置页：区块内静态间距与状态色（仅使用 --void-* 令牌） */
+.ref-settings-a-desc-top {
+	margin-top: 8px;
+}
+
+.ref-settings-a-hint-top4 {
+	margin-top: 4px;
+}
+
+.ref-settings-a-hint-top14 {
+	margin-top: 14px;
+}
+
+.ref-settings-a-hint-flush {
+	margin-top: 0;
+}
+
+.ref-settings-a-card-overlap {
+	margin-top: -8px;
+}
+
+.ref-settings-a-status-error {
+	color: var(--void-status-error);
+}
+
+.ref-settings-a-desc-block {
+	margin: 8px 0 12px;
+}
+
+.ref-settings-a-desc-inline {
+	margin: 4px 0 8px;
+}
+
+.ref-settings-a-field-first {
+	margin-top: 4px;
+	margin-bottom: 4px;
+}
+
+.ref-settings-a-field-tight {
+	margin-top: 8px;
+	margin-bottom: 4px;
+}
+
+.ref-settings-a-field-section {
+	margin-top: 12px;
+	margin-bottom: 4px;
+}
+
+.ref-settings-a-field-top8 {
+	margin-top: 8px;
+}
+
+.ref-settings-a-row-spaced {
+	margin-top: 12px;
+}
+
+.ref-settings-a-row-spaced-center {
+	margin-top: 12px;
+	align-items: center;
+}
+
+.ref-settings-a-row-top16 {
+	margin-top: 16px;
+}
+
+.ref-settings-a-input-full {
+	width: 100%;
+}
+
+.ref-settings-a-empty-top {
+	margin-top: 10px;
+}
+
+.ref-settings-a-list-top12 {
+	margin-top: 12px;
+}
+
+.ref-settings-a-list-top14 {
+	margin-top: 14px;
+}
+
+.ref-settings-a-details-gap {
+	margin-bottom: 14px;
+}
+
+.ref-settings-a-newbtn-top {
+	margin-top: 10px;
+}
+
+.ref-settings-a-rule-field-narrow {
+	min-width: 160px;
+	flex: 0 1 200px;
+}
+
+.ref-settings-a-rule-field-grow {
+	flex: 1;
+	min-width: 140px;
+}
+
+.ref-settings-a-hint-tight {
+	margin: 6px 0 0;
+}
+
+.ref-settings-a-hint-tight4 {
+	margin: 4px 0 0;
+}
+
+.ref-settings-a-repo-path {
+	font-size: 12px;
+	line-height: 1.5;
+	word-break: break-all;
+}
+
+.ref-settings-a-model-ellipsis {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-settings-a-disabled-mask {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: inherit;
+	font-weight: 700;
+	background: var(--void-overlay-scrim);
+	color: var(--void-fg-0);
+}
+
+.ref-settings-a-team-grid {
+	display: grid;
+	gap: 16px;
+}
+
+.ref-settings-a-team-shell-pad {
+	padding: 16px;
+}
+
+.ref-settings-a-team-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: flex-start;
+	gap: 16px;
+}
+
+.ref-settings-a-team-head-gap {
+	margin-bottom: 16px;
+}
+
+.ref-settings-a-team-title-gap {
+	margin-bottom: 12px;
+}
+
+.ref-settings-a-team-role-block {
+	margin-bottom: 20px;
+}
+
+.ref-settings-a-team-grid-gap {
+	margin-bottom: 16px;
+}
+
+.ref-settings-a-team-actions {
+	justify-content: space-between;
+	margin-top: 24px;
+}
+
+.ref-settings-a-team-actions-right {
+	display: flex;
+	gap: 10px;
+}
+
+.ref-settings-a-team-modal {
+	width: 500px;
+	max-width: 90vw;
+}
+
+.ref-settings-a-team-modal-title {
+	margin-bottom: 24px;
+	font-size: 18px;
+}
+
+.ref-settings-a-prompt-editor {
+	min-height: 120px;
+	resize: vertical;
+}
+
+.ref-settings-a-span-all {
+	grid-column: 1 / -1;
+}
+
+.ref-settings-a-bot-auth-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.ref-settings-a-bot-auth-badge {
+	padding: 2px 8px;
+	border-radius: 6px;
+	font-size: 12px;
+	background: var(--void-bg-2);
+	color: var(--void-fg-3);
+}
+
+.ref-settings-a-bot-auth-badge.is-ok {
+	background: var(--void-status-success-soft);
+	color: var(--void-status-success);
+}
+
+.ref-settings-a-bot-auth-badge.is-expired {
+	background: var(--void-status-error-soft);
+	color: var(--void-status-error);
+}
+
+.ref-settings-a-bot-auth-running {
+	font-size: 12px;
+	color: var(--void-fg-3);
+}
+
+.ref-settings-a-callback-url {
+	display: block;
+	font-size: 11px;
+}
+
+/* 提供商模型状态提示：成功保持默认提示色，失败走错误令牌 */
+.ref-settings-provider-models-status {
+	margin-top: 8px;
+}
+
+/* 发现结果弹窗中的紧凑间距 */
+.ref-settings-a-search-copy {
+	margin-bottom: 10px;
+}
+
+/* B1a 组设置页：技能/插件/扩展区块静态间距与导入错误态（仅使用 --void-* 令牌） */
+.ref-settings-b1a-icon-gap-right {
+	margin-right: 4px;
+}
+
+.ref-settings-b1a-details-gap {
+	margin-bottom: 14px;
+}
+
+.ref-settings-b1a-list-gap-top {
+	margin-top: 14px;
+}
+
+.ref-settings-b1a-hint-top10 {
+	margin-top: 10px;
+}
+
+.ref-settings-b1a-import-error {
+	margin-top: 12px;
+	color: var(--void-status-error);
+}
+
+/* ===== B1b 设置页主题令牌化追加区（仅 --void-* 令牌；新增类统一 ref-settings-b1b-* 前缀） ===== */
+
+:root {
+	/* 用量统计图表令牌别名：面板代码只引用 --void-* 变量 */
+	--void-usage-chart-0: var(--ref-usage-chart-0);
+	--void-usage-chart-1: var(--ref-usage-chart-1);
+	--void-usage-chart-2: var(--ref-usage-chart-2);
+	--void-usage-chart-3: var(--ref-usage-chart-3);
+	--void-usage-chart-4: var(--ref-usage-chart-4);
+	--void-usage-chart-5: var(--ref-usage-chart-5);
+	--void-usage-chart-6: var(--ref-usage-chart-6);
+	--void-usage-chart-7: var(--ref-usage-chart-7);
+	--void-usage-chart-8: var(--ref-usage-chart-8);
+	--void-usage-chart-grid: var(--ref-usage-chart-grid);
+	--void-usage-chart-axis: var(--ref-usage-chart-axis);
+	/* 进度条等细线元素的极小圆角 */
+	--void-radius-xs: 2px;
+}
+
+/* 区块标题上间距（紧随卡片后的大分区） */
+.ref-settings-b1b-section-gap {
+	margin-top: 28px;
+}
+
+/* 卡片内次级行上间距 */
+.ref-settings-b1b-row-gap {
+	margin-top: 12px;
+}
+
+/* 卡片内宽松行上间距 */
+.ref-settings-b1b-row-gap-lg {
+	margin-top: 16px;
+}
+
+/* 可换行的多字段行（居中换行 + 12px 间隔） */
+.ref-settings-b1b-row-wrap {
+	margin-top: 12px;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 12px;
+}
+
+/* 弹性占满剩余宽度的内容列 */
+.ref-settings-b1b-flex-col {
+	flex: 1;
+	min-width: 0;
+}
+
+/* 版本更新说明（保留换行） */
+.ref-settings-b1b-release-notes {
+	margin-top: 8px;
+	white-space: pre-wrap;
+}
+
+/* 卡片内操作按钮组 */
+.ref-settings-b1b-actions {
+	margin-top: 12px;
+}
+
+/* 下载进度容器 */
+.ref-settings-b1b-progress {
+	margin-top: 8px;
+	margin-bottom: 8px;
+}
+
+/* 下载进度轨道 */
+.ref-settings-b1b-progress-track {
+	width: 100%;
+	height: 4px;
+	background: var(--void-bg-2);
+	border-radius: var(--void-radius-xs);
+}
+
+/* 下载进度条（宽度由运行时百分比驱动） */
+.ref-settings-b1b-progress-bar {
+	height: 100%;
+	background: var(--void-ring);
+	border-radius: var(--void-radius-xs);
+	transition: width 0.3s ease;
+}
+
+/* 下载速率后缀 */
+.ref-settings-b1b-rate {
+	margin-left: 8px;
+}
+
+/* 错误标题（危险语义色） */
+.ref-settings-b1b-error-title {
+	color: var(--void-status-danger);
+}
+
+/* 依赖开关关闭时的禁用外观 */
+.ref-settings-b1b-toggle-dim {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+/* 用量图表图例排版（替代 recharts wrapperStyle 内联视觉） */
+.ref-settings-b1b-usage-chart .recharts-legend-wrapper {
+	font-size: 12px;
+	color: var(--void-fg-3);
 }
