@@ -5470,10 +5470,25 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 .ref-md-root h1,
 .ref-md-root h2,
 .ref-md-root h3 {
-  margin: 0.75em 0 0.35em;
-  font-size: 1.05em;
+  margin: 0 0 0.35em;
   font-weight: 600;
   color: var(--void-fg-0);
+}
+
+/* 标题层级：以正文 13px 为基准逐级放大，避免 h1/h2/h3 视觉同号 */
+.ref-md-root h1 {
+  margin-top: 0.9em;
+  font-size: 1.25em;
+}
+
+.ref-md-root h2 {
+  margin-top: 0.8em;
+  font-size: 1.15em;
+}
+
+.ref-md-root h3 {
+  margin-top: 0.65em;
+  font-size: 1.02em;
 }
 
 .ref-md-root ul,
@@ -5515,9 +5530,13 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   font-size: 11px;
 }
 
+/* 行内代码：与围栏代码块同源底色 + 细描边，保证与正文可区分且不挤压正文行高 */
 .ref-md-root :not(pre) > code {
-  padding: 2px 6px;
+  padding: 1px 5px;
+  border: 1px solid var(--void-border-soft);
   border-radius: 6px;
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
   font-size: 0.9em;
 }
 
@@ -21034,6 +21053,13 @@ button.ref-scm-section-head--toggle:hover {
   gap: 0;
 }
 
+/* 编辑态下选项列独占弹层宽度，撑满容器且允许内部滚动 */
+.ref-model-dd--opts-open .ref-model-dd-col--opts {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+}
+
 .ref-model-opts-collapse {
   display: flex;
   align-items: center;
@@ -27261,6 +27287,16 @@ select.ref-settings-native-select:focus {
 .ref-plan-todo-text {
   flex: 1;
   min-width: 0;
+}
+
+/* 待办勾选框：未完成用弱前景，完成后用状态警示色（对话区与计划卡共用） */
+.ref-plan-todo .ref-plan-todo-check {
+  color: var(--void-fg-3);
+  flex-shrink: 0;
+}
+
+.ref-plan-todo.is-done .ref-plan-todo-check {
+  color: var(--void-status-warning);
 }
 
 .ref-plan-todo.is-active {

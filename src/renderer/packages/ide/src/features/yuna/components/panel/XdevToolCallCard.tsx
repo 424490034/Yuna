@@ -46,9 +46,13 @@ const TierBadge = styled.span<{ $tone: 'read' | 'write' | 'exec' }>`
 	border-radius: 4px;
 	font-size: ${FontSize.XXSmall};
 	font-weight: ${FontWeight.Medium};
-	color: #fff;
+	color: var(--void-bg-0);
 	background: ${({ $tone }) =>
-		$tone === 'read' ? Color.Success : $tone === 'write' ? Color.Warning : Color.Error};
+		$tone === 'read'
+			? 'var(--void-status-success)'
+			: $tone === 'write'
+				? 'var(--void-status-warning)'
+				: 'var(--void-status-error)'};
 	white-space: nowrap;
 `;
 

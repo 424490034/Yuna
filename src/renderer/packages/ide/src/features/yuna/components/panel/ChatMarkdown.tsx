@@ -923,21 +923,28 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 										{active ? (
 											<span className="ref-plan-todo-spinner" aria-hidden />
 										) : (
-											<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden>
+											<svg
+												className="ref-plan-todo-check"
+												width="16"
+												height="16"
+												viewBox="0 0 16 16"
+												fill="none"
+												aria-hidden
+											>
 												<rect
 													x="1"
 													y="1"
 													width="14"
 													height="14"
 													rx="3"
-													stroke={done ? '#e8a848' : '#555'}
+													stroke="currentColor"
 													strokeWidth="1.5"
-													fill={done ? '#e8a848' : 'none'}
+													fill={done ? 'currentColor' : 'none'}
 												/>
 												{done ? (
 													<path
 														d="M4.5 8l2.5 2.5 4.5-5"
-														stroke="#1a1a1a"
+														stroke="var(--void-bg-0)"
 														strokeWidth="1.8"
 														strokeLinecap="round"
 														strokeLinejoin="round"

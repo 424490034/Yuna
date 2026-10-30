@@ -193,7 +193,6 @@ export function ModelPickerPopover({
 				<aside
 					className="ref-model-dd-col--opts"
 					aria-label={t('thinking.panelAria')}
-					style={{ flex: '1 1 auto', width: '100%', minHeight: 0 }}
 				>
 					<ModelPickerOptionsPanel
 						modelLabel={editingItem.label}

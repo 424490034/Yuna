@@ -41,9 +41,9 @@ export function ComposerContextMeter({
 	const dashOffset = C * (1 - ratio);
 	const stroke =
 		ratio >= 0.95
-			? 'var(--void-git-deleted, #e5534b)'
+			? 'var(--void-git-deleted)'
 			: ratio >= 0.8
-				? 'var(--void-git-modified, #d4a017)'
+				? 'var(--void-git-modified)'
 				: 'color-mix(in srgb, var(--void-accent) 82%, var(--void-fg-2))';
 
 	const usedStr = formatTokenCountShort(tokens);
