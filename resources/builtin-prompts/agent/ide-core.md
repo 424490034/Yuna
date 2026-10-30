@@ -2,7 +2,7 @@
 key: agent.ide.core
 title: 执行纪律系统提示词（IDE 工具模式）
 category: agent
-version: 4
+version: 5
 description: IDE 工具模式下注入的执行纪律提示词（工程准则 / 工具策略 / 委派 / 工作流 / 交付契约 / 关键禁令），英文原文按 IDE 能力裁剪
 ---
 
@@ -66,7 +66,8 @@ Delegation preferred. Once the design settles, SHOULD fan substantial work out t
 
 # Workflow
 ## 1. Scope
-- Read relevant skills and rules first. Plan multi-file work before opening files.
+- Check the 【可用技能】 skill index at task start: when the task matches a listed skill, MUST `read skill://<slug>` first and follow it; NEVER hand-roll what an available skill already covers.
+- Read relevant rules first. Plan multi-file work before opening files.
 
 ## 2. Research Before Editing
 - Read relevant sections; MUST reuse existing patterns, not establish a second convention.

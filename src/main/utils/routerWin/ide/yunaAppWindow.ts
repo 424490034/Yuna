@@ -27,6 +27,7 @@ import {
   isUntitledConfigPath,
   readWorkspaceSnapshotV2,
   resolveStartupConfigPath,
+  settleStartupUntitledSeedSync,
   workspaceFileIdentityOf,
   writeWorkspaceSnapshotV2,
 } from '../../nodeServer/server/ideAsync/workspaceSnapshot';
@@ -287,6 +288,8 @@ export const registerYunaHostWindow = (win: BrowserWindow): string => {
   // info 宿主窗口同样登记窗口根（种子=全局「上次工作区」，含 untitled 载体以保身份一致）：
   // info 工作区 RPC 一律按窗口解析，运行期不再回落全局快照，
   // info 避免其他窗口切换工作区带动本窗口编辑器页面的提交画布
+  // info 结算启动恢复种子：扫描 untitled 目录回挂最新可解析载体并清理孤儿（防种子失效丢身份）
+  settleStartupUntitledSeedSync();
   const hostSeed = readWorkspaceSnapshotV2();
   registerWindowRoot(yunaWinId, hostSeed.root, resolveStartupConfigPath(hostSeed));
   win.once('closed', () => {
@@ -424,6 +427,8 @@ const createYunaWindow = (opts: {
       registerWindowRoot(yunaWinId, null);
     } else {
       // info 其余布局窗口（agent 等）：以全局「上次工作区」为种子（含 untitled 与已保存载体），保持既有初始显示
+      // info 结算幂等：宿主窗口通常已结算，此处兜底先于种子读取（不经宿主直接开 agent 布局窗口的场景）
+      settleStartupUntitledSeedSync();
       const seed = readWorkspaceSnapshotV2();
       registerWindowRoot(yunaWinId, seed.root, resolveStartupConfigPath(seed));
     }

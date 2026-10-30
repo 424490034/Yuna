@@ -224,7 +224,12 @@ import type { MessageContentBlock } from '../../../aiRuntime/ide/session/session
 // info 会话文件维护（磁盘扫描 → GC 判定 → 续跑规划；活跃线程由在途写入判定）
 import { runSessionMaintenance } from '../../../aiRuntime/ide/session/sessionMaintenanceHost';
 // info 当前视图折叠（JSONL 权威读取时按 compaction/branch 折叠为当前视图）
-import { deriveCurrentView, deriveTranscriptView } from '../../../aiRuntime/ide/session/sessionContextCore';
+import {
+  collectArchivedMessageIds,
+  deriveCurrentView,
+  deriveTranscriptView,
+  mergeHydratedThreadMessages,
+} from '../../../aiRuntime/ide/session/sessionContextCore';
 // info 压缩落盘核心（镜像原文 → 解析首个保留 entry → 追加压缩标记，两条压缩路径共用）
 import { persistCompactionEntryCore } from '../../../aiRuntime/ide/chat/compactionPersistCore';
 // info 压缩救援分隔线 + 节省账目（WS-AC 落库接线：分隔线消息构建/重复抑制/账目追加）
@@ -362,7 +367,7 @@ import { extractInlineSloppyEditPayloads } from '../../../aiRuntime/ide/chat/inl
 import {
   readIdeIdentityForWindow,
   readIdeRootForWindow,
-  registerWindowRoot,
+  registerWindowRootIfVacant,
 } from './workspaceWindowRoots';
 import {
   readRefsForIdentityWithFile,
@@ -442,7 +447,11 @@ import {
   stringifyAgentAssistantPayload,
 } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
 // info 防抖持久化核心（合并高频快照写入）
-import { createDebouncedPersist } from '../../../aiRuntime/ide/chat/chatPersistCore';
+import {
+  computeThreadMessageSignature,
+  createDebouncedPersist,
+  diffThreadMessageChanges,
+} from '../../../aiRuntime/ide/chat/chatPersistCore';
 // info 跨窗口广播（标题升级后通知全部 async 窗口刷新）
 import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
 // info 侧栏线程摘要（签名指纹 + LRU 缓存 + diff 统计 + 副标题提取）
@@ -1448,7 +1457,13 @@ export function writeSnapshot(snapshot: IdeChatSnapshot): void {
   chatSnapshotPersist.push(snapshot);
   // info JSONL choke point：快照落盘时镜像已变更线程的消息到 JSONL，
   // info 覆盖全部 `messages[threadId]` 直改点（队列/goal/compact/空轮丢弃等），防镜像滞后。
-  mirrorChangedThreadsToJsonl(snapshot);
+  const messageChanged = mirrorChangedThreadsToJsonl(snapshot);
+  if (messageChanged) {
+    // info 关键消息同步落盘：消息变更立即冲刷防抖窗口（用户消息/助手终态/重发/
+    // info 压缩改写/队列出队/中断轮补写等全部消息写入共用此判定），防进程崩溃
+    // info 窗口丢失对话内容；非消息写入（流式回写/标题/压缩状态）保持防抖合并。
+    chatSnapshotPersist.flush();
+  }
 }
 
 /** 保留治理执行间隔（毫秒）：限流降级判定开销 */
@@ -1521,34 +1536,26 @@ function applyThreadRetention(snapshot: IdeChatSnapshot): void {
 }
 
 /** 线程消息镜像签名缓存（长度 + 末条 id）：长度/末条变化即视为变更 */
-const lastMirroredSignatures = new Map<string, string>();
+let lastMirroredSignatures = new Map<string, string>();
 
-/** 计算线程消息签名（长度 + 末条 id；追加/截断/重写均改变签名） */
-function messageSignature(messages: readonly IdeChatMessage[] | undefined): string {
-  const list = messages ?? [];
-  return `${list.length}:${list[list.length - 1]?.id ?? ''}`;
-}
-
-/** 镜像已变更线程到 JSONL（签名去重；删除线程清缓存，文件删除由线程删除路径处理） */
-function mirrorChangedThreadsToJsonl(snapshot: IdeChatSnapshot): void {
-  for (const [threadId, messages] of Object.entries(snapshot.messages)) {
-    const signature = messageSignature(messages);
-    if (lastMirroredSignatures.get(threadId) === signature) continue;
-    lastMirroredSignatures.set(threadId, signature);
+/** 镜像已变更线程到 JSONL，返回是否存在线程消息变更（供关键消息同步落盘判定） */
+function mirrorChangedThreadsToJsonl(snapshot: IdeChatSnapshot): boolean {
+  const diff = diffThreadMessageChanges(snapshot.messages, lastMirroredSignatures);
+  lastMirroredSignatures = diff.nextSignatures;
+  // info 逐线程追加 JSONL 条目（签名去重）；删除线程仅清缓存，文件删除由线程删除路径处理
+  for (const threadId of diff.changedThreadIds) {
     appendSessionEntry(threadId);
   }
-  for (const threadId of [...lastMirroredSignatures.keys()]) {
-    if (!(threadId in snapshot.messages)) lastMirroredSignatures.delete(threadId);
-  }
+  return diff.changedThreadIds.length > 0;
 }
 
 /** JSONL 读取权威标记（首载后异步触发一次） */
 let sessionHydrated = false;
 
 /**
- * JSONL 读取权威（保守）：首载后异步用磁盘 JSONL 的**当前视图**覆盖快照消息。
- * 仅当 JSONL 视图为快照消息的**超集**（含全部快照消息 id）时覆盖，绝不丢消息；
- * JSONL 滞后/不足时保留快照（安全回退）。
+ * JSONL 读取权威：首载后异步用磁盘 JSONL 的**当前视图**与快照消息合并。
+ * 视图全量采纳；快照独有消息按归档判据分流（已折叠归档的不复活、JSONL 滞后的追加），
+ * 空视图保留快照——结构性分歧覆盖 + 绝不丢消息。
  */
 async function hydrateSnapshotFromJsonl(): Promise<void> {
   const snapshot = snapshotCache;
@@ -1568,15 +1575,26 @@ async function hydrateSnapshotFromJsonl(): Promise<void> {
       const view = deriveCurrentView(loaded.entries);
       const jsonlMessages = view.items.map((item) => item.message) as unknown as IdeChatMessage[];
       const current = snapshot.messages[thread.id] ?? [];
-      // info entries 已读入即入缓存（含压缩前原文）：供全量视图渲染与历史搜索复用，
-      // info 避免超集不成立时白读一次磁盘却丢失缓存
+      // info entries 已读入即入缓存（含压缩前原文）：供全量视图渲染与历史搜索复用
       cacheThreadSessionEntries(thread.id, loaded.entries);
-      // info 超集判定：JSONL 含全部当前快照 id 才覆盖（防 JSONL 滞后丢消息）
-      const superset = current.every((message) => jsonlMessages.some((candidate) => candidate.id === message.id));
-      if (!superset) continue;
-      snapshot.messages[thread.id] = jsonlMessages;
-      lastMirroredSignatures.set(thread.id, messageSignature(jsonlMessages));
-      changed = true;
+      // info hydrate 合并：JSONL 视图全量采纳，快照独有消息按归档判据分流——
+      // info 已折叠归档的不复活（采纳视图），JSONL 滞后的追加到尾部（不丢快照消息）；
+      // info 快照独有压缩投影卡一律丢弃：凭证存在时视图自带卡（去重防双卡），
+      // info 凭证缺失（压缩中断）即回滚折叠（压缩未提交不生效）；超集成立吸收为纯采纳
+      const archivedIds = collectArchivedMessageIds(loaded.entries);
+      const merged = mergeHydratedThreadMessages(current, jsonlMessages, archivedIds, {
+        isCompactionCard: isIdeCompactionCard,
+      });
+      if (merged.changed && (merged.snapshotOnlyCount > 0 || merged.rolledBackCount > 0)) {
+        aiLogger.warn(
+          `[ide-chat] JSONL hydrate 分歧合并: threadId=${thread.id}, snapshotOnly=${merged.snapshotOnlyCount}, archived=${merged.archivedCount}, appended=${merged.appendedCount}, rolledBack=${merged.rolledBackCount}`,
+        );
+      }
+      snapshot.messages[thread.id] = merged.messages;
+      lastMirroredSignatures.set(thread.id, computeThreadMessageSignature(merged.messages));
+      if (merged.changed) {
+        changed = true;
+      }
     } catch {
       // info 单线程 JSONL 读取失败不影响其余
     }
@@ -2777,8 +2795,10 @@ function asStringList(value: unknown): string[] | undefined {
 
 /** 将未知值收窄为续跑原因（白名单校验；非法返回 undefined） */
 function asContinuationReason(value: unknown): ContinuationReason | undefined {
-  return value === 'empty-stop' ||
+  return value === 'transport-truncated' ||
+    value === 'empty-stop' ||
     value === 'budget' ||
+    value === 'inline-edit' ||
     value === 'unexpected-stop' ||
     value === 'unfinished-todo'
     ? value
@@ -4045,6 +4065,7 @@ function buildContinuationContext(
     hasUnfinishedTodo: boolean;
     hasInlineEditPayload: boolean;
     unexpectedStop: boolean | undefined;
+    transportTruncated?: boolean;
   },
 ): ContinuationGuardContext {
   const settings = readAutoContinuationSettings();
@@ -4059,6 +4080,7 @@ function buildContinuationContext(
     hasUnfinishedTodo: completion.hasUnfinishedTodo,
     hasInlineEditPayload: completion.hasInlineEditPayload,
     unexpectedStop: completion.unexpectedStop,
+    transportTruncated: completion.transportTruncated,
   };
 }
 
@@ -4198,6 +4220,7 @@ async function scheduleGenericContinuationTurn(
     hasUnfinishedTodo,
     hasInlineEditPayload,
     unexpectedStop: undefined,
+    transportTruncated: signal.transportTruncated === true,
   });
   let reason = resolveContinuationReason(baseCtx);
   // info text-stop 且无其他机器信号：以 judge 判定「声称要做却停住」，命中才续跑
@@ -6466,10 +6489,11 @@ async function dispatchChatRpcAction(
     case 'threads:create': {
       const snapshot = readSnapshot();
       const now = Date.now();
-      // info 可选建会根：终端入口传当前 cwd，先登记窗口根再派生身份（不改全局工作区）
+      // info 可选建会根：终端入口传当前 cwd，不改全局工作区；
+      // info 护栏：仅空根窗口登记（同根幂等/异根拒绝），防目录 cwd 覆盖窗口载体身份导致会话绑错身份键
       const requestedRoot = asString(argAt(args, 0)).trim();
       if (requestedRoot) {
-        registerWindowRoot(yunaWinId, requestedRoot);
+        registerWindowRootIfVacant(yunaWinId, requestedRoot);
       }
       const thread: IdeChatThread = {
         // info id 带时间戳后缀，避免同毫秒并发创建重复 id

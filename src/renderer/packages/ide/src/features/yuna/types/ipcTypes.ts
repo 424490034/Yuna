@@ -248,8 +248,14 @@ type ChatStreamPayloadCore =
 			round: number;
 			/** 自动续跑上限 */
 			maxRounds: number;
-			/** 续跑原因：空停 / 步数耗尽 / 正文内联 edit 载荷 / 意外停 / 未完成待办 */
-			reason: 'empty-stop' | 'budget' | 'inline-edit' | 'unexpected-stop' | 'unfinished-todo';
+			/** 续跑原因：传输截断自愈 / 空停 / 步数耗尽 / 正文内联 edit 载荷 / 意外停 / 未完成待办 */
+			reason:
+				| 'transport-truncated'
+				| 'empty-stop'
+				| 'budget'
+				| 'inline-edit'
+				| 'unexpected-stop'
+				| 'unfinished-todo';
 	  }
 	| {
 			threadId: string;
