@@ -160,9 +160,10 @@ describe('buildContext · 压缩遮蔽', () => {
     expect(result.stats.compactionCount).toBe(1);
   });
 
-  it('锚点未命中时按压缩边界折叠（不静默失效）', () => {
+  it('锚点失配兜底：保留全部现有消息并置顶摘要卡（不放大丢失）', () => {
     const entries: ContextEntry[] = [
       messageEntry('m1', 'user', '旧消息'),
+      messageEntry('m2', 'assistant', '旧回答'),
       {
         id: 'k1',
         parentId: null,
@@ -175,8 +176,49 @@ describe('buildContext · 压缩遮蔽', () => {
       },
     ];
     const result = buildContext(entries);
-    expect(result.messages).toEqual([{ role: 'user', content: '唯一摘要' }]);
-    expect(result.shadowedEntryIds).toEqual(['m1']);
+    // info 失配时摘要卡置顶、已积累消息全保留（压缩失效只损失预算收益，不丢会话上下文）
+    expect(result.messages).toEqual([
+      { role: 'user', content: '唯一摘要' },
+      { role: 'user', content: '旧消息' },
+      { role: 'assistant', content: '旧回答' },
+    ]);
+    expect(result.shadowedEntryIds).toEqual([]);
+    expect(result.stats.compactionCount).toBe(1);
+  });
+
+  it('锚点失配兜底：二次压缩失配不遮蔽首轮摘要与保留消息', () => {
+    const entries: ContextEntry[] = [
+      messageEntry('m1', 'user', '旧消息'),
+      {
+        id: 'k1',
+        parentId: null,
+        timestamp: 2,
+        version: 1,
+        kind: 'compaction',
+        summary: '首轮摘要',
+        firstKeptEntryId: 'm1',
+        tokensBefore: 100,
+      },
+      messageEntry('m2', 'user', '新消息'),
+      {
+        id: 'k2',
+        parentId: null,
+        timestamp: 3,
+        version: 1,
+        kind: 'compaction',
+        summary: '失配摘要',
+        firstKeptEntryId: 'ghost',
+        tokensBefore: 200,
+      },
+    ];
+    const result = buildContext(entries);
+    expect(result.messages).toEqual([
+      { role: 'user', content: '失配摘要' },
+      { role: 'user', content: '首轮摘要' },
+      { role: 'user', content: '旧消息' },
+      { role: 'user', content: '新消息' },
+    ]);
+    expect(result.shadowedEntryIds).toEqual([]);
   });
 });
 

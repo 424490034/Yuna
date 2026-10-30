@@ -87,6 +87,21 @@ describe('resolveContinuationReason', () => {
     );
   });
 
+  it('传输截断信号最高优先（自愈：高于空停/预算/judge/todo）', () => {
+    expect(
+      resolveContinuationReason(
+        baseContext({
+          transportTruncated: true,
+          completion: 'empty-stop',
+          stepExhausted: true,
+          hasInlineEditPayload: true,
+          unexpectedStop: true,
+          hasUnfinishedTodo: true,
+        }),
+      ),
+    ).toBe('transport-truncated');
+  });
+
   it('无任何信号 → 无原因', () => {
     expect(resolveContinuationReason(baseContext())).toBeUndefined();
   });

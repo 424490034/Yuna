@@ -21,6 +21,7 @@ import { StoreStorageKey } from '../../../../../consts';
 import { workspaceStore, writeWorkspaceSnapshotV2 } from '../workspaceSnapshot';
 import {
   registerWindowRoot,
+  registerWindowRootIfVacant,
   unregisterWindowRoot,
   readWindowRoot,
   readWindowRootEntryForCaller,
@@ -352,5 +353,41 @@ describe('平台窗口不作为工作区业主', () => {
     // info 普通窗口仍可被业主查询命中
     registerWindowRoot('win-editor', 'D:/work/proj-a');
     expect(findWindowRootByPath('D:/work/proj-a')).toBe('win-editor');
+  });
+});
+
+describe('建会根登记护栏 registerWindowRootIfVacant', () => {
+  it('未登记窗口：登记并生效', () => {
+    expect(registerWindowRootIfVacant('win-t1', 'D:/work/proj')).toBe('registered');
+    expect(readWindowRoot('win-t1')).toBe(path.resolve('D:/work/proj'));
+  });
+
+  it('显式空根窗口（blank 态）：登记并生效', () => {
+    registerWindowRoot('win-t2', null);
+    expect(registerWindowRootIfVacant('win-t2', 'D:/work/proj')).toBe('registered');
+    expect(readWindowRoot('win-t2')).toBe(path.resolve('D:/work/proj'));
+  });
+
+  it('同根幂等：保留既有注册形态（载体 configPath 不被抹除）', () => {
+    registerWindowRoot('win-t3', 'D:/work/proj', 'C:/u/workspaces/1.yuna-workspace');
+    expect(registerWindowRootIfVacant('win-t3', path.resolve('D:/work/proj'))).toBe('idempotent');
+    const entry = readWindowRootEntryForCaller('win-t3');
+    expect(entry?.configPath).toBe('C:/u/workspaces/1.yuna-workspace');
+    expect(entry?.root).toBe(path.resolve('D:/work/proj'));
+  });
+
+  it('异根拒绝：窗口条目不变（载体身份不被目录 cwd 覆盖）', () => {
+    registerWindowRoot('win-t4', 'D:/work/proj', 'C:/u/workspaces/1.yuna-workspace');
+    expect(registerWindowRootIfVacant('win-t4', 'D:/work/other')).toBe('rejected');
+    const entry = readWindowRootEntryForCaller('win-t4');
+    expect(entry?.root).toBe(path.resolve('D:/work/proj'));
+    expect(entry?.configPath).toBe('C:/u/workspaces/1.yuna-workspace');
+    // info 身份键仍是载体文件身份（untitled 前缀），历史会话不漂移
+    expect(readIdeIdentityForWindow('win-t4')).toBe('untitled:c:/u/workspaces/1.yuna-workspace');
+  });
+
+  it('大小写与斜杠归一后同根按幂等处理', () => {
+    registerWindowRoot('win-t5', 'D:/Work/Proj');
+    expect(registerWindowRootIfVacant('win-t5', 'D:/WORK/PROJ/')).toBe('idempotent');
   });
 });

@@ -63,6 +63,32 @@ export function registerWindowRoot(
   });
 }
 
+/** 建会根登记判定结果：registered=已登记生效；idempotent=同根幂等跳过；rejected=异根拒绝 */
+export type RegisterWindowRootIfVacantResult = 'registered' | 'idempotent' | 'rejected';
+
+/**
+ * 建会根登记护栏（终端 cwd 建会通道专用）：
+ * 仅窗口条目为空根（root 与 configPath 均空，含未登记）时登记；
+ * 已挂目录且同根幂等跳过（保留 configPath 注册形态）；异根一律拒绝。
+ * 防终端 cwd 覆盖窗口已注册的载体身份——否则会话绑错身份键，重启后该载体下历史不可见。
+ */
+export function registerWindowRootIfVacant(
+  yunaWinId: string,
+  root: string,
+): RegisterWindowRootIfVacantResult {
+  const entry = windowRootsByYunaWinId.get(yunaWinId);
+  const targetNorm = normRootKey(path.resolve(root));
+  if (!entry || (!entry.root && !entry.configPath)) {
+    registerWindowRoot(yunaWinId, root);
+    return 'registered';
+  }
+  // info 同根幂等：不重写条目（防 configPath 被目录形态覆盖），身份键维持载体文件语义
+  if (entry.root && normRootKey(entry.root) === targetNorm) {
+    return 'idempotent';
+  }
+  return 'rejected';
+}
+
 /** 注销窗口工作区根（窗口销毁时调用；注销后该窗口按无根窗口处理） */
 export function unregisterWindowRoot(yunaWinId: string): void {
   windowRootsByYunaWinId.delete(yunaWinId);

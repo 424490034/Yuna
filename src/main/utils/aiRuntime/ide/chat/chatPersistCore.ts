@@ -71,3 +71,50 @@ export function createDebouncedPersist<T>(
     hasPending: () => pending !== null,
   };
 }
+
+/** 计算线程消息签名（长度 + 末条 id）：追加/截断/重写末条均改变签名 */
+export function computeThreadMessageSignature(
+  messages: readonly { id?: string }[] | undefined
+): string {
+  const list = messages ?? [];
+  return `${list.length}:${list[list.length - 1]?.id ?? ''}`;
+}
+
+/**
+ * 线程消息变更差分（纯核心）：按签名比对快照消息与已镜像缓存，
+ * 返回变更线程（追加/截断/重写/新增）、消失线程（删除）与下一版签名缓存。
+ * 供 JSONL 镜像去重与「消息变更即关键落盘」判定共用同一份事实。
+ */
+export function diffThreadMessageChanges(
+  messagesByThread: Record<string, readonly { id?: string }[] | undefined>,
+  prevSignatures: ReadonlyMap<string, string>
+): {
+  /** 消息签名相对缓存发生变化的线程（需镜像与立即落盘） */
+  changedThreadIds: string[];
+  /** 已从快照消失的线程（需清理镜像缓存） */
+  removedThreadIds: string[];
+  /** 差分后的下一版签名缓存 */
+  nextSignatures: Map<string, string>;
+} {
+  const nextSignatures = new Map(prevSignatures);
+  const changedThreadIds: string[] = [];
+  // info 遍历快照线程：签名变化即记为变更（覆盖新增/追加/截断/重写末条）
+  for (const [threadId, messages] of Object.entries(messagesByThread)) {
+    const signature = computeThreadMessageSignature(messages);
+    if (nextSignatures.get(threadId) === signature) {
+      continue;
+    }
+    nextSignatures.set(threadId, signature);
+    changedThreadIds.push(threadId);
+  }
+  const removedThreadIds: string[] = [];
+  // info 快照中消失的线程从缓存清除并记为移除（文件删除由线程删除路径处理）
+  for (const threadId of [...nextSignatures.keys()]) {
+    if (threadId in messagesByThread) {
+      continue;
+    }
+    nextSignatures.delete(threadId);
+    removedThreadIds.push(threadId);
+  }
+  return { changedThreadIds, removedThreadIds, nextSignatures };
+}

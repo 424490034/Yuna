@@ -5,6 +5,9 @@
  * 3. 中英文错误文案均覆盖（国内 provider 的中文额度文案是常见形态）
  */
 
+// info Chromium 网络栈瞬态判定（白名单 + 家族兜底，与 isRetryableTransportError 同口径单一事实源）
+import { isChromiumTransientNetError } from './networkErrorCopy';
+
 /** 限流/额度类错误细分原因 */
 export type RateLimitReason =
   | 'QUOTA_EXHAUSTED'
@@ -248,11 +251,12 @@ export function decideTransportRetry(e: unknown, attempt: number): TransportRetr
     return { retryable: false, delayMs: 0, reason: 'QUOTA_EXHAUSTED' };
   }
 
-  // info 传输类连接错误沿用指数退避（有界抖动），与既有行为保持一致
+  // info 传输类连接错误沿用指数退避（有界抖动），与既有行为保持一致；
+  // info Chromium net::ERR_* 判定与 isRetryableTransportError 同口径（白名单 + 家族兜底）
   const transportMatch =
     /ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|fetch failed|NetworkError|socket|premature close|Connection error|Request timed out|timeout/i.test(
       message,
-    );
+    ) || isChromiumTransientNetError(message);
   // info 显式 5xx/408/409 属瞬态服务端抖动，沿用既有指数退避（避免短抖动被拉长到分级退避的秒级等待）
   const transientStatus =
     typeof status === 'number' && ([408, 409].includes(status) || (status >= 500 && status <= 599));

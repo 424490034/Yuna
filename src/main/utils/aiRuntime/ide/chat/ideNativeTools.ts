@@ -25,7 +25,7 @@ import { isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
 // info 防过期编辑门 seen 登记（read 读取 / write/edit 写成功后登记，edit 前校验）
 import { hasSeenCurrentVersion, markFileSeen } from './ideReadFileCache';
 import { isSpeculativeReadScopeActive } from './speculativeReadScope';
-// info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等协议路由；仅 IDE 模式 + xdev 开关激活）
+// info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等协议路由；读分流装配 urlSession 后恒可用，写/edit 随开关激活）
 import {
 	executeInternalUrlRead,
 	executeInternalUrlWrite,
@@ -107,7 +107,7 @@ export interface IdeNativeToolOptions {
   extraReadableRoots?: string[];
   /** 内部 URL 分流上下文（装配侧编译；缺省时 URL 分流不激活，走原文件管道） */
   urlSession?: IdeUrlSessionShape;
-  /** 内部 URL 分流开关（装配侧读取 agent.xdevTools 设置；缺省 false 走原管道） */
+  /** 写/edit URL 分流开关（装配侧读取 agent.xdevTools 设置；仅门控变更类分流，读分流不受限） */
   urlDispatchEnabled?: boolean;
   /** 只读模式（plan/ask）：workspace 类别 URL 写拒绝（sandbox/device 放行） */
   urlReadonlyMode?: boolean;
@@ -271,12 +271,14 @@ function buildIdeNativeTool(
         }
       }
       // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等）：仅 URL 形态目标，
-      // 白名单校验之前承接（URL 命名空间与本地文件路径隔离；未激活/非 URL 返回 null 走原管道）
+      // 白名单校验之前承接（URL 命名空间与本地文件路径隔离；非 URL 返回 null 走原管道；
+      // 读分流恒可用，写/edit 分流随 urlDispatchEnabled 门控）
       if (rawPath && isIdeUrlTarget(rawPath) && options.urlSession) {
         const session = options.urlSession;
         // info edit 的 file-backed URL 目标：解析为落盘路径后重写参数走原 edit 管道
-        // info （仅 fileWritable scheme 可编辑；handler 写/只读 scheme 报模型可读拒绝）
-        if (proxyTool.name === 'edit') {
+        // info （仅 fileWritable scheme 可编辑；handler 写/只读 scheme 报模型可读拒绝；
+        // info edit 属变更类：随写分流开关门控）
+        if (proxyTool.name === 'edit' && options.urlDispatchEnabled === true) {
           const resolution = await resolveInternalUrlEditTarget(rawPath, {
             cwd: session.workspaceRoot,
             sessionId: session.threadId,
@@ -334,8 +336,8 @@ function buildIdeNativeTool(
             return urlResult;
           }
         } else {
+          // info 读分流不设开关门（skill:// 等读协议始终可路由；技能数据源走进程级注册兜底）
           const urlResult = await executeInternalUrlRead(rawPath, {
-            enabled: options.urlDispatchEnabled === true,
             context: {
               cwd: session.workspaceRoot,
               sessionId: session.threadId,

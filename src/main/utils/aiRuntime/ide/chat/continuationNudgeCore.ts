@@ -10,6 +10,8 @@ import type { ContinuationReason } from './continuationCore';
 
 /** 各续跑原因对应的提示词文本（调用方从提示词目录解析后注入） */
 export interface ContinuationNudgeTexts {
+  /** 传输截断自愈续跑（上条回复因网络中断被截断，从中断处继续） */
+  transportTruncated: string;
   /** 无工具调用且无正文的 idle 续跑 */
   emptyStop: string;
   /** judge 判定「声称要做却停住」的续跑 */
@@ -42,6 +44,8 @@ export function pickContinuationNudgeText(
   texts: ContinuationNudgeTexts,
 ): string {
   switch (reason) {
+    case 'transport-truncated':
+      return texts.transportTruncated;
     case 'empty-stop':
       return texts.emptyStop;
     case 'unexpected-stop':

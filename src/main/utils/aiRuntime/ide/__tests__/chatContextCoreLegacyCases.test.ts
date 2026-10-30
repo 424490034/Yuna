@@ -432,6 +432,21 @@ describe('chatContextCore shouldRegenerateSummary', () => {
     };
     expect(shouldRegenerateSummary(cache, history, 20)).toBe(true);
   });
+
+  it('用例5：空历史无需摘要（无缓存也不触发空跑生成）', () => {
+    // info 空历史无内容可摘要：判定复用（false），由调用方跳过 LLM 摘要生成
+    expect(shouldRegenerateSummary(undefined, [], 1000)).toBe(false);
+  });
+
+  it('用例6：空历史且基线错位仍无需摘要（不因越界基线触发空跑生成）', () => {
+    // info 空历史下任何基线都越界：但无内容可摘要，禁止对空区间发起 LLM 摘要
+    const cache: SummaryCache = {
+      summarizedUpTo: 10,
+      lastSummary: '摘'.repeat(40),
+      lastSummaryAt: Date.now(),
+    };
+    expect(shouldRegenerateSummary(cache, [], 20)).toBe(false);
+  });
 });
 
 /** computeCompactTokenLimit：触发线取窗口 85%（窗口−15% 预留，无比例上限收紧） */

@@ -3110,6 +3110,7 @@ export const messagesZhCN: Record<string, string> = {
   'agentSettings.compactionThresholdsSave': '保存',
   'agentSettings.compactionThresholdsSaving': '保存中…',
   'agent.continuationScheduled': '自动续跑 {{round}}/{{maxRounds}}：{{reason}}',
+  'agent.continuation.reason.transport-truncated': '网络波动，自动继续输出',
   'agent.continuation.reason.empty-stop': '模型空转停下',
   'agent.continuation.reason.budget': '达到工具步数上限',
   'agent.continuation.reason.inline-edit': '修改载荷未通过 edit 工具发起',

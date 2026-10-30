@@ -5,6 +5,7 @@
 // info 覆盖：上游原始错误详情（detail）与状态码透出，供错误事件与界面和日志同源展示
 
 import { classifyStreamError, describeStreamError } from '../streamErrorHandler';
+import { isChromiumTransientNetError } from '../networkErrorCopy';
 import { AiRuntimeError } from '../types';
 
 /** 构造带状态码的错误对象（模拟 SDK 抛出的 HTTP 错误） */
@@ -209,5 +210,168 @@ describe('describeStreamError Chromium 网络栈瞬态分类（net::ERR_*）', (
     const desc = describeStreamError(new Error('net::ERR_INVALID_URL'));
     expect(desc.retryable).toBe(false);
     expect(desc.code).toBe('AIRUNTIME_TOOL_CALL_FAILED');
+  });
+
+  it('net::ERR_FAILED（代理/网关断流泛化形态）→ 归网络瞬态可重试', () => {
+    // info 代理 tunnel 断流/长 SSE 连接被切时 SimpleURLLoader 报泛化 ERR_FAILED（无 errno 对应）
+    const desc = describeStreamError(new Error('net::ERR_FAILED'));
+    expect(desc.code).toBe('AIRUNTIME_NETWORK_ERROR');
+    expect(desc.retryable).toBe(true);
+    expect(desc.message).toBe('AI 连接中断，请重试');
+  });
+
+  it('HTTP/2 协议错误、代理隧道断开、chunked 提前结束 → 归网络瞬态可重试', () => {
+    for (const msg of [
+      'net::ERR_HTTP2_PROTOCOL_ERROR',
+      'net::ERR_PROXY_CONNECTION_FAILED',
+      'net::ERR_TUNNEL_CONNECTION_FAILED',
+      'net::ERR_INCOMPLETE_CHUNKED_ENCODING',
+    ]) {
+      expect(describeStreamError(new Error(msg)).retryable).toBe(true);
+    }
+  });
+
+  it('未收录的新 net::ERR_* 码 → 家族兜底归网络瞬态', () => {
+    const desc = describeStreamError(new Error('net::ERR_SOME_NEW_TRANSIENT_CODE'));
+    expect(desc.code).toBe('AIRUNTIME_NETWORK_ERROR');
+    expect(desc.retryable).toBe(true);
+  });
+
+  it('确定性证书错误 → TLS 专属分类（终态不重试，不再落通用兜底）', () => {
+    const desc = describeStreamError(new Error('net::ERR_CERT_AUTHORITY_INVALID'));
+    expect(desc.code).toBe('AIRUNTIME_TLS_ERROR');
+    expect(desc.retryable).toBe(false);
+  });
+
+  it('主动中止（net::ERR_ABORTED）→ 不归网络瞬态（保持终态失败兜底）', () => {
+    const desc = describeStreamError(new Error('net::ERR_ABORTED'));
+    expect(desc.code).toBe('AIRUNTIME_TOOL_CALL_FAILED');
+    expect(desc.retryable).toBe(false);
+  });
+});
+
+describe('isChromiumTransientNetError 家族兜底直测', () => {
+  it('无 ERR 码文本 → false（不误伤非 Chromium 错误）', () => {
+    expect(isChromiumTransientNetError('ECONNRESET connection reset by peer')).toBe(false);
+    expect(isChromiumTransientNetError('some provider weirdness')).toBe(false);
+    expect(isChromiumTransientNetError('')).toBe(false);
+  });
+
+  it('混合码：存在任一非确定性码 → 判瞬态（every 语义）', () => {
+    expect(isChromiumTransientNetError('net::ERR_CERT_DATE_INVALID net::ERR_SOME_UNKNOWN_Y')).toBe(true);
+  });
+
+  it('全部确定性码 → false', () => {
+    expect(isChromiumTransientNetError('net::ERR_CERT_DATE_INVALID net::ERR_BLOCKED_BY_CLIENT')).toBe(false);
+  });
+
+  it('重定向/代理认证等确定性码 → false', () => {
+    for (const msg of [
+      'net::ERR_TOO_MANY_REDIRECTS',
+      'net::ERR_INVALID_AUTH_CREDENTIALS',
+      'net::ERR_CLEARTEXT_NOT_PERMITTED',
+    ]) {
+      expect(isChromiumTransientNetError(msg)).toBe(false);
+    }
+  });
+});
+
+describe('describeStreamError 结构化维度扩展（对齐 omp flags 设计）', () => {
+  it('TLS 证书验证失败 → 专属文案 + 不可重试（终态确定性）', () => {
+    for (const msg of [
+      'net::ERR_CERT_AUTHORITY_INVALID',
+      'unable to verify the first certificate',
+      'self-signed certificate in certificate chain',
+    ]) {
+      const desc = describeStreamError(new Error(msg));
+      expect(desc.code).toBe('AIRUNTIME_TLS_ERROR');
+      expect(desc.retryable).toBe(false);
+      expect(desc.message).toContain('TLS');
+      expect(desc.flags?.tls).toBe(true);
+    }
+  });
+
+  it('403 账户/组织政策拒绝 → AccountPolicy 分类（非认证失败语义）', () => {
+    for (const msg of [
+      'OAuth authentication is currently not allowed for this organization',
+      'HTTP 403: {"type":"error","error":{"type":"permission_error","message":"Request not allowed"}}',
+    ]) {
+      const desc = describeStreamError(new Error(msg));
+      expect(desc.code).toBe('AIRUNTIME_ACCOUNT_POLICY');
+      expect(desc.retryable).toBe(false);
+      expect(desc.flags?.accountPolicy).toBe(true);
+    }
+  });
+
+  it('普通 403（无政策文案）→ 保持认证失败分类（回归）', () => {
+    const desc = describeStreamError(errWithStatus(403, 'HTTP 403: Forbidden'));
+    expect(desc.code).toBe('AIRUNTIME_UNAUTHORIZED');
+    expect(desc.flags?.accountPolicy).toBeUndefined();
+  });
+
+  it('内容安全拦截 → ContentBlocked 终态分类 + 专属文案', () => {
+    for (const msg of [
+      'HTTP 400: content_filter: response blocked by safety system',
+      'request rejected due to content policy violation',
+      'content blocked by provider moderation',
+    ]) {
+      const desc = describeStreamError(new Error(msg));
+      expect(desc.code).toBe('AIRUNTIME_CONTENT_BLOCKED');
+      expect(desc.retryable).toBe(false);
+      expect(desc.flags?.contentBlocked).toBe(true);
+    }
+  });
+
+  it('5xx + moderation 类文案 → 保持 SERVER_ERROR 可重试（不被 ContentBlocked 误吞）', () => {
+    const desc = describeStreamError(errWithStatus(500, 'internal error in moderation service'));
+    expect(desc.code).toBe('AIRUNTIME_SERVER_ERROR');
+    expect(desc.retryable).toBe(true);
+    // info flags 为文本级形态标记（detected），处置由分类分支的状态码门控决定
+  });
+
+  it('模型输出畸形工具调用 → 可重试（重放自愈）', () => {
+    for (const msg of [
+      'malformed function call: arguments do not match schema',
+      'unexpected_tool_call emitted by model',
+    ]) {
+      const desc = describeStreamError(new Error(msg));
+      expect(desc.retryable).toBe(true);
+      expect(desc.flags?.malformedFunctionCall).toBe(true);
+    }
+  });
+
+  it('provider 返回 error finish_reason → 可重试瞬态', () => {
+    const desc = describeStreamError(
+      new Error('Provider returned error finish_reason: error'),
+    );
+    expect(desc.retryable).toBe(true);
+    expect(desc.flags?.providerFinishError).toBe(true);
+  });
+
+  it('Responses 过期 item 引用 → 可重试瞬态（StaleResponsesItem）', () => {
+    const desc = describeStreamError(
+      new Error("Item with id 'resp_abc123' not found. Check previous response id."),
+    );
+    expect(desc.retryable).toBe(true);
+    expect(desc.flags?.staleResponsesItem).toBe(true);
+  });
+
+  it('网关 flaky 400 登记表命中 → 可重试（重放成功同口径）', () => {
+    for (const msg of [
+      'HTTP 400: The provided URL does not appear to be valid',
+      'HTTP 400: Floating point NaN (not-a-number) is detected in generation',
+    ]) {
+      const desc = describeStreamError(errWithStatus(400, msg));
+      expect(desc.code).toBe('AIRUNTIME_SERVER_ERROR');
+      expect(desc.retryable).toBe(true);
+    }
+  });
+
+  it('thought-only 空输出 → EmptyResponse 维度标记（可重试）', () => {
+    const desc = describeStreamError(
+      new Error('thought-only response without final output'),
+    );
+    expect(desc.retryable).toBe(true);
+    expect(desc.flags?.emptyResponse).toBe(true);
   });
 });

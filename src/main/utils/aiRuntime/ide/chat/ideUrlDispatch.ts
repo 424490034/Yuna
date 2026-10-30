@@ -1,10 +1,12 @@
 /**
- * read/write 工具的内部 URL 分流执行层（仅 IDE 模式 + xdev 开关激活）。
+ * read/write 工具的内部 URL 分流执行层（IDE 模式装配 urlSession 后激活）。
  *
  * read：URL 身份识别 → normalize → canResolve → split 剥读选择器 →
  *       resource 读（skill:// 加 provenance 前缀）或 file-backed locate 走原管道。
+ *       读分流不设开关门（读协议 skill:// 等始终可路由；激活由调用方 urlSession 装配控制）。
  * write：writeTarget → peelWriteSelector → writeTier（policyKey 审批）→
  *        plan/ask 拒写（scope 门）→ router.write → xdevApproved 打标透传。
+ *        写分流保持开关门控（变更类操作随 agent.xdevTools 灰度）。
  *
  * 非 URL 输入返回 null，调用方走原文件管道（官方契约零影响）。
  */
@@ -109,8 +111,6 @@ function applyReadSelector(content: string, sel: string | undefined): string {
 
 /** 读分流选项（审批回调注入缝） */
 export interface IdeUrlReadDispatchOptions {
-	/** 是否激活（ide 模式 + xdev 开关）；false 恒走原管道 */
-	enabled: boolean;
 	/** 会话上下文（装配侧编译产出） */
 	context?: ResolveContext;
 }
@@ -210,15 +210,20 @@ export function isIdeUrlTarget(path: string): boolean {
 
 /**
  * read 分流执行：URL → 路由目标（file-backed 走文件管道 + 选择器；resource 走 resolve）。
- * 非 URL、未激活、未注册 scheme 返回 null（调用方走原文件管道）。
+ * 非 URL、未注册 scheme 返回 null（调用方走原文件管道）；读分流不设开关门。
  * @param rawPath 模型传入路径（可含读选择器）
  * @param options 分流选项
- * @returns 资源文本；非 URL/未激活/未注册时 null
+ * @returns 资源文本；非 URL/未注册时 null
  */
 export async function executeInternalUrlRead(rawPath: string, options: IdeUrlReadDispatchOptions): Promise<string | null> {
-	if (!options.enabled || !isIdeUrlTarget(rawPath)) return null;
+	if (!isIdeUrlTarget(rawPath)) return null;
 	const router = IdeUrlRouter.instance();
 	if (!router.canResolve(rawPath)) return null;
+	// info skill:// 读结果加 provenance 前缀行（来源可溯，防提示注入归属混淆；file-backed/resource 两分支共用）
+	const skillPrefix =
+		parseInternalUrl(router.split(rawPath).path).protocol.replace(/:$/, '').toLowerCase() === 'skill'
+			? `[read from ${rawPath}]\n\n`
+			: '';
 	try {
 		// info 路由目标：file-backed scheme 命中 locate 走文件读取管道；其余走 resolve
 		const target = await router.target(rawPath, options.context);
@@ -231,18 +236,15 @@ export async function executeInternalUrlRead(rawPath: string, options: IdeUrlRea
 			}
 			const raw = await fs.readFile(target.path, 'utf8');
 			// info 读选择器：raw/行范围切片（选择器解析错误原样报出）
-			return applyReadSelector(raw, target.sel);
+			return skillPrefix + applyReadSelector(raw, target.sel);
 		}
 		// info resource：解析内容；file-backed 未命中 locate 时回落 resolve
 		const bare = router.split(rawPath).path;
 		const resource = await router.resolve(bare, options.context);
-		// info skill:// 资源加 provenance 前缀行（来源可溯，防提示注入归属混淆）
-		const scheme = parseInternalUrl(bare).protocol.replace(/:$/, '').toLowerCase();
-		const prefix = scheme === 'skill' ? `[read from ${rawPath}]\n\n` : '';
 		// info shape==='value'：离散提取值原样返回（无行选择器、无分页）
-		if (resource.shape === 'value') return `${prefix}${resource.content}`;
+		if (resource.shape === 'value') return `${skillPrefix}${resource.content}`;
 		// info resource 内容按选择器切片（文档型资源的行范围）
-		return `${prefix}${applyReadSelector(resource.content, target?.sel)}`;
+		return `${skillPrefix}${applyReadSelector(resource.content, target?.sel)}`;
 	} catch (error) {
 		// info 路由解析错误以 error: 前缀文本返回（模型可读自修复）
 		return `error: ${error instanceof Error ? error.message : String(error)}`;

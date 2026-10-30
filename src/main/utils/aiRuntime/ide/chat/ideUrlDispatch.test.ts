@@ -1,4 +1,4 @@
-﻿import * as fs from 'node:fs/promises';
+import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -39,22 +39,62 @@ describe('read/write 协议路由分流', () => {
 	it('read：xd:// 列表 + 设备文档', async () => {
 		const env = await makeEnv();
 		try {
-			const listing = await executeInternalUrlRead('xd://', { enabled: true, context: env.context });
+			const listing = await executeInternalUrlRead('xd://', { context: env.context });
 			expect(listing).toContain('1 mounted tool devices.');
-			const docs = await executeInternalUrlRead('xd://memory_search', { enabled: true, context: env.context });
+			const docs = await executeInternalUrlRead('xd://memory_search', { context: env.context });
 			expect(docs).toContain('# memory_search');
 		} finally {
 			await fs.rm(env.root, { recursive: true, force: true });
 		}
 	});
 
-	it('read：未激活返回 null（走原管道）；非 URL 返回 null', async () => {
+	it('read：非 URL 返回 null（走原管道）；未注册 scheme 返回 null', async () => {
 		const env = await makeEnv();
 		try {
-			expect(await executeInternalUrlRead('xd://', { enabled: false, context: env.context })).toBeNull();
-			expect(await executeInternalUrlRead('src/a.ts', { enabled: true, context: env.context })).toBeNull();
+			expect(await executeInternalUrlRead('src/a.ts', { context: env.context })).toBeNull();
 			// info 未注册 scheme 且无 MCP 兜底：canResolve false → null 走原管道
-			expect(await executeInternalUrlRead('custom://x', { enabled: true, context: env.context })).toBeNull();
+			expect(await executeInternalUrlRead('custom://x', { context: env.context })).toBeNull();
+		} finally {
+			await fs.rm(env.root, { recursive: true, force: true });
+		}
+	});
+
+	it('read：skill:// 经进程级技能注册路由（读分流不设开关门）', async () => {
+		IdeUrlRouter.resetForTests();
+		const { IdeSkillUrlHandler, setProcessSkills } = await import('./ideSkillUrlCore');
+		const skillRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-skill-'));
+		const skillDir = path.join(skillRoot, 'demo');
+		await fs.mkdir(skillDir, { recursive: true });
+		await fs.writeFile(path.join(skillDir, 'SKILL.md'), '# demo skill body', 'utf8');
+		setProcessSkills([
+			{
+				name: 'demo',
+				filePath: `${skillDir.replace(/\\/g, '/')}/SKILL.md`,
+				baseDir: skillDir.replace(/\\/g, '/'),
+			},
+		]);
+		IdeUrlRouter.instance().register(new IdeSkillUrlHandler());
+		try {
+			// info 无会话技能清单：进程级注册兜底（开关关闭时读分流的技能数据源）
+			const out = await executeInternalUrlRead('skill://demo', {});
+			expect(out).toContain('[read from skill://demo]');
+			expect(out).toContain('# demo skill body');
+		} finally {
+			setProcessSkills([]);
+			IdeUrlRouter.resetForTests();
+			await fs.rm(skillRoot, { recursive: true, force: true });
+		}
+	});
+
+	it('write：enabled=false 恒返回 null（写分流保持开关门控）', async () => {
+		const env = await makeEnv();
+		try {
+			const result = await executeInternalUrlWrite('local://x.md', 'x', {
+				enabled: false,
+				context: env.context,
+				writeContext: { session: env.session, toolCall: { id: 'c6' } },
+			});
+			expect(result).toBeNull();
 		} finally {
 			await fs.rm(env.root, { recursive: true, force: true });
 		}

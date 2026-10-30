@@ -457,4 +457,15 @@ describe('isRetryableTransportError 瞬态判定', () => {
     expect(isRetryableTransportError(new Error('connect ECONNREFUSED 127.0.0.1:9'))).toBe(true);
     expect(isRetryableTransportError(new Error('net::ERR_INVALID_URL'))).toBe(false);
   });
+
+  it('Chromium 泛化失败与家族兜底 → 可重试；确定性码保持不可重试', () => {
+    // info ERR_FAILED 是代理断流/长 SSE 切断的泛化形态（SimpleURLLoader 堆栈），重试可恢复
+    expect(isRetryableTransportError(new Error('net::ERR_FAILED'))).toBe(true);
+    // info 家族兜底：未收录的新码排除确定性语义后默认瞬态
+    expect(isRetryableTransportError(new Error('net::ERR_HTTP2_PROTOCOL_ERROR'))).toBe(true);
+    // info 确定性码（参数错误/证书/主动中止）不因家族兜底而误重试
+    expect(isRetryableTransportError(new Error('net::ERR_INVALID_URL'))).toBe(false);
+    expect(isRetryableTransportError(new Error('net::ERR_CERT_AUTHORITY_INVALID'))).toBe(false);
+    expect(isRetryableTransportError(new Error('net::ERR_ABORTED'))).toBe(false);
+  });
 });

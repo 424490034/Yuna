@@ -1,3 +1,7 @@
+import fsSync from 'node:fs';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { StoreStorageKey } from '../../../../../consts';
 import {
   buildCurrentFolders,
@@ -5,8 +9,10 @@ import {
   normalizeIdentityKey,
   readRefsForIdentity,
   readWorkspaceSnapshotV2,
+  resetStartupSeedSettleForTest,
   resolveStartupConfigPath,
   resolveWorkspaceIdentityPreference,
+  settleStartupUntitledSeedSync,
   writeWorkspaceSnapshotV2,
   workspaceStore,
   type IdeWorkspaceSnapshotV2,
@@ -235,5 +241,177 @@ describe('工作区身份解析优先级（参考项目读取同源）', () => {
     expect(readRefsForIdentity(snapshot, identity ?? '')).toEqual(['D:\\code\\ref-window']);
     // info 回归基线：修复前用全局身份取 refs 得到空清单（模型读不到参考项目）
     expect(readRefsForIdentity(snapshot, 'folder:d:/work/global')).toEqual([]);
+  });
+});
+
+describe('启动种子结算（untitled 扫描回挂）', () => {
+  let base = '';
+  let untitledDir = '';
+  let mainRootA = '';
+  let mainRootB = '';
+
+  /** 路径 → 身份键归一形（normRootKey 同构） */
+  const normKeyOf = (p: string): string =>
+    p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+
+  /** 在 untitled 目录写载体文件（folders 首项即主项目；broken 模拟损坏孤儿） */
+  async function writeCarrier(fileName: string, mainRoot: string, broken = false): Promise<string> {
+    const abs = path.join(untitledDir, fileName);
+    await fs.writeFile(
+      abs,
+      broken ? '{broken-json' : JSON.stringify({ folders: [{ path: mainRoot }] }),
+      'utf-8',
+    );
+    return abs;
+  }
+
+  beforeEach(async () => {
+    base = await fs.mkdtemp(path.join(os.tmpdir(), 'ws-seed-'));
+    untitledDir = path.join(base, 'workspaces');
+    await fs.mkdir(untitledDir, { recursive: true });
+    mainRootA = path.join(base, 'proj-a');
+    mainRootB = path.join(base, 'proj-b');
+    await fs.mkdir(mainRootA, { recursive: true });
+    await fs.mkdir(mainRootB, { recursive: true });
+    clearWorkspaceSnapshotStore();
+    resetStartupSeedSettleForTest();
+  });
+
+  afterEach(async () => {
+    await fs.rm(base, { recursive: true, force: true });
+  });
+
+  it('种子载体有效：直通使用（不回挂）', async () => {
+    const carrier = await writeCarrier('1700000000000-aaaa1111.yuna-workspace', mainRootA);
+    writeWorkspaceSnapshotV2({
+      root: path.resolve(mainRootA),
+      recents: [carrier],
+      refsByProject: {},
+      untitledConfigPath: carrier,
+      lastConfigPath: carrier,
+    });
+    const r = settleStartupUntitledSeedSync({ untitledDir });
+    expect(r).toEqual({ configPath: carrier, repaired: false, removedOrphans: 0 });
+    expect(fsSync.existsSync(carrier)).toBe(true);
+    expect(readWorkspaceSnapshotV2().lastConfigPath).toBe(carrier);
+  });
+
+  it('种子失效：回挂文件名时间戳最新的可解析载体', async () => {
+    const oldCarrier = await writeCarrier('1700000000000-aaaa1111.yuna-workspace', mainRootA);
+    const newCarrier = await writeCarrier('1800000000000-bbbb2222.yuna-workspace', mainRootB);
+    writeWorkspaceSnapshotV2({
+      root: path.resolve(mainRootA),
+      recents: [],
+      refsByProject: {},
+      untitledConfigPath: null,
+      lastConfigPath: path.join(untitledDir, 'ghost.yuna-workspace'),
+    });
+    const r = settleStartupUntitledSeedSync({ untitledDir });
+    expect(r).toEqual({ configPath: newCarrier, repaired: true, removedOrphans: 0 });
+    const snapshot = readWorkspaceSnapshotV2();
+    expect(snapshot.root).toBe(path.resolve(mainRootB));
+    expect(snapshot.lastConfigPath).toBe(newCarrier);
+    expect(snapshot.untitledConfigPath).toBe(newCarrier);
+    expect(snapshot.identity).toBe(`untitled:${normKeyOf(newCarrier)}`);
+    // info 旧载体非孤儿：保留不删（历史载体可经最近列表手动重开）
+    expect(fsSync.existsSync(oldCarrier)).toBe(true);
+  });
+
+  it('孤儿载体：删除文件并从 recents 移除（有效载体保留并回挂）', async () => {
+    const goodCarrier = await writeCarrier('1800000000000-bbbb2222.yuna-workspace', mainRootB);
+    const badCarrier = await writeCarrier('1790000000000-cccc3333.yuna-workspace', mainRootA, true);
+    writeWorkspaceSnapshotV2({
+      root: path.resolve(mainRootB),
+      recents: [badCarrier, goodCarrier],
+      refsByProject: {},
+      untitledConfigPath: null,
+      lastConfigPath: null,
+    });
+    const r = settleStartupUntitledSeedSync({ untitledDir });
+    expect(r.removedOrphans).toBe(1);
+    expect(fsSync.existsSync(badCarrier)).toBe(false);
+    expect(fsSync.existsSync(goodCarrier)).toBe(true);
+    const snapshot = readWorkspaceSnapshotV2();
+    expect(snapshot.recents).toEqual([goodCarrier]);
+    expect(r.configPath).toBe(goodCarrier);
+    expect(snapshot.lastConfigPath).toBe(goodCarrier);
+  });
+
+  it('种子有效时仍清理目录内孤儿（recents 同步剔除）', async () => {
+    const carrier = await writeCarrier('1800000000000-bbbb2222.yuna-workspace', mainRootB);
+    const bad = await writeCarrier('1700000000000-aaaa1111.yuna-workspace', mainRootA, true);
+    writeWorkspaceSnapshotV2({
+      root: path.resolve(mainRootB),
+      recents: [bad, carrier],
+      refsByProject: {},
+      untitledConfigPath: carrier,
+      lastConfigPath: carrier,
+    });
+    const r = settleStartupUntitledSeedSync({ untitledDir });
+    expect(r).toEqual({ configPath: carrier, repaired: false, removedOrphans: 1 });
+    expect(fsSync.existsSync(bad)).toBe(false);
+    expect(readWorkspaceSnapshotV2().recents).toEqual([carrier]);
+  });
+
+  it('种子与目录均无有效载体：失效种子置空，回落目录身份', async () => {
+    const badCarrier = await writeCarrier('1700000000000-aaaa1111.yuna-workspace', mainRootA, true);
+    writeWorkspaceSnapshotV2({
+      root: path.resolve(mainRootA),
+      recents: [badCarrier],
+      refsByProject: {},
+      untitledConfigPath: badCarrier,
+      lastConfigPath: badCarrier,
+    });
+    const r = settleStartupUntitledSeedSync({ untitledDir });
+    expect(r).toEqual({ configPath: null, repaired: true, removedOrphans: 1 });
+    const snapshot = readWorkspaceSnapshotV2();
+    expect(snapshot.root).toBe(path.resolve(mainRootA));
+    expect(snapshot.lastConfigPath).toBeNull();
+    expect(snapshot.untitledConfigPath).toBeNull();
+    expect(snapshot.recents).toEqual([]);
+    expect(fsSync.existsSync(badCarrier)).toBe(false);
+  });
+
+  it('幂等：同进程二次调用直通（不再扫描清理）', async () => {
+    const badCarrier = await writeCarrier('1700000000000-aaaa1111.yuna-workspace', mainRootA, true);
+    writeWorkspaceSnapshotV2({
+      root: path.resolve(mainRootA),
+      recents: [badCarrier],
+      refsByProject: {},
+      untitledConfigPath: null,
+      lastConfigPath: badCarrier,
+    });
+    const first = settleStartupUntitledSeedSync({ untitledDir });
+    expect(first.removedOrphans).toBe(1);
+    const second = settleStartupUntitledSeedSync({ untitledDir });
+    expect(second).toEqual({ configPath: null, repaired: false, removedOrphans: 0 });
+  });
+
+  it('目录不存在：安全直通（读取既有种子）', () => {
+    writeWorkspaceSnapshotV2({
+      root: path.resolve(mainRootA),
+      recents: [],
+      refsByProject: {},
+      untitledConfigPath: null,
+      lastConfigPath: null,
+    });
+    const r = settleStartupUntitledSeedSync({ untitledDir: path.join(base, 'ghost-dir') });
+    expect(r).toEqual({ configPath: null, repaired: false, removedOrphans: 0 });
+  });
+
+  it('recents 死条目清理：指向已删除 untitled 载体的条目剔除（目录外已保存文件条目保留）', async () => {
+    const goodCarrier = await writeCarrier('1800000000000-bbbb2222.yuna-workspace', mainRootB);
+    const ghostTmp = path.join(untitledDir, '1700000000000-dddd4444.yuna-workspace');
+    const savedElsewhere = path.join(base, 'elsewhere.yuna-workspace');
+    writeWorkspaceSnapshotV2({
+      root: path.resolve(mainRootB),
+      recents: [ghostTmp, savedElsewhere, goodCarrier],
+      refsByProject: {},
+      untitledConfigPath: null,
+      lastConfigPath: goodCarrier,
+    });
+    const r = settleStartupUntitledSeedSync({ untitledDir });
+    expect(r).toEqual({ configPath: goodCarrier, repaired: false, removedOrphans: 0 });
+    expect(readWorkspaceSnapshotV2().recents).toEqual([savedElsewhere, goodCarrier]);
   });
 });

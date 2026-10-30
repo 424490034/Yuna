@@ -3182,6 +3182,7 @@ export const messagesEn: Record<string, string> = {
   'agentSettings.compactionThresholdsSave': 'Save',
   'agentSettings.compactionThresholdsSaving': 'Saving…',
   'agent.continuationScheduled': 'Auto-continue {{round}}/{{maxRounds}}: {{reason}}',
+  'agent.continuation.reason.transport-truncated': 'network hiccup, continuing automatically',
   'agent.continuation.reason.empty-stop': 'model idled without a tool call',
   'agent.continuation.reason.budget': 'tool-step budget reached',
   'agent.continuation.reason.inline-edit': 'edit payload was not sent via the edit tool',
