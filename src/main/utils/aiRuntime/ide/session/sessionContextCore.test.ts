@@ -290,11 +290,13 @@ describe('sessionContextCore.mergeHydratedThreadMessages', () => {
   });
 
   it('压缩中断回滚：快照独有压缩卡被丢弃（rolledBackCount 计数，不追加）', () => {
-    const current = [
+    // info 显式统一元素类型：防止泛型 T 收窄到 { id } 后回调参数丢失 meta
+    type CompactionCardMsg = { id: string; meta?: { compaction?: { level: string } } };
+    const current: CompactionCardMsg[] = [
       { id: 'card1', meta: { compaction: { level: 'summary' } } },
       { id: 'm4' },
     ];
-    const view = [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }, { id: 'm4' }];
+    const view: CompactionCardMsg[] = [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }, { id: 'm4' }];
     const merged = mergeHydratedThreadMessages(current, view, new Set(), {
       isCompactionCard: (m) => m.meta?.compaction != null,
     });
