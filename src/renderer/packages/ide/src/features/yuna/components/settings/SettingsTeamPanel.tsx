@@ -365,7 +365,7 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 						<div className="ref-settings-team-section-head">
 							<div>
 								<h3 className="ref-settings-team-section-title">{t('settings.team.builtinRosterTitle')}</h3>
-								<p className="ref-settings-proxy-hint" style={{ margin: '6px 0 0' }}>
+								<p className="ref-settings-proxy-hint ref-settings-a-hint-tight">
 									{builtinLeader
 										? t('settings.team.builtinLeaderHint', { leader: builtinLeader.name })
 										: t('settings.team.builtinLeaderFallback')}
@@ -373,7 +373,7 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 							</div>
 							<div className="ref-settings-team-stat ref-settings-team-stat--repo">
 								<span className="ref-settings-team-stat-label">{t('settings.team.builtinPath')}</span>
-								<strong style={{ fontSize: 12, lineHeight: 1.5, wordBreak: 'break-all' }}>
+								<strong className="ref-settings-a-repo-path">
 									{builtinCatalog?.repoPath ?? FALLBACK_BUILTIN_REPO_PATH}
 								</strong>
 							</div>
@@ -426,7 +426,7 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 						<div className="ref-settings-team-section-head ref-settings-team-section-head--tight">
 							<div>
 								<h4 className="ref-settings-team-section-subtitle">{t('settings.team.builtinRoleOverridesTitle')}</h4>
-								<p className="ref-settings-proxy-hint" style={{ margin: '4px 0 0' }}>
+								<p className="ref-settings-proxy-hint ref-settings-a-hint-tight4">
 									{t('settings.team.builtinRoleOverridesLead')}
 								</p>
 							</div>
@@ -513,24 +513,10 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 											<polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
 											<line x1="12" y1="22.08" x2="12" y2="12"></line>
 										</svg>
-										<span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{modelText}</span>
+										<span className="ref-settings-a-model-ellipsis">{modelText}</span>
 									</div>
 									{!role.enabled && (
-										<div
-											style={{
-												position: 'absolute',
-												top: 0,
-												bottom: 0,
-												left: 0,
-												right: 0,
-												background: 'rgba(0,0,0,0.5)',
-												display: 'flex',
-												alignItems: 'center',
-												justifyContent: 'center',
-												borderRadius: 'inherit',
-												fontWeight: 'bold',
-											}}
-										>
+										<div className="ref-settings-a-disabled-mask">
 											Disabled
 										</div>
 									)}
@@ -549,8 +535,8 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 			)}
 
 			<section className="ref-settings-team-section">
-				<h3 className="ref-settings-team-section-title" style={{ marginBottom: 12 }}>{t('settings.team.reviewersTitle')}</h3>
-				<div style={{ display: 'grid', gap: 16 }}>
+				<h3 className="ref-settings-team-section-title ref-settings-a-team-title-gap">{t('settings.team.reviewersTitle')}</h3>
+				<div className="ref-settings-a-team-grid">
 					{([
 						{
 							key: 'planReviewer' as const,
@@ -567,19 +553,15 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 							value: value.deliveryReviewer,
 						},
 					]).map((reviewerConfig) => (
-						<div key={reviewerConfig.key} className="ref-settings-team-shell" style={{ padding: 16 }}>
+						<div key={reviewerConfig.key} className="ref-settings-team-shell ref-settings-a-team-shell-pad">
 							<div
-								style={{
-									display: 'flex',
-									justifyContent: 'space-between',
-									alignItems: 'flex-start',
-									gap: 16,
-									marginBottom: reviewerConfig.value ? 16 : 0,
-								}}
+								className={`ref-settings-a-team-head${
+									reviewerConfig.value ? ' ref-settings-a-team-head-gap' : ''
+								}`}
 							>
 								<div>
 									<strong>{reviewerConfig.label}</strong>
-									<p className="ref-settings-proxy-hint" style={{ margin: '6px 0 0' }}>
+									<p className="ref-settings-proxy-hint ref-settings-a-hint-tight">
 										{reviewerConfig.value ? reviewerConfig.hint : t('settings.team.reviewerFallbackHint')}
 									</p>
 								</div>
@@ -599,7 +581,7 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 							</div>
 							{reviewerConfig.value ? (
 								<>
-									<div className="ref-settings-team-role-grid" style={{ marginBottom: 16 }}>
+									<div className="ref-settings-team-role-grid ref-settings-a-team-grid-gap">
 										<label className="ref-settings-field ref-settings-field--compact">
 											<span>{t('settings.team.roleName')}</span>
 											<input
@@ -625,7 +607,7 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 												options={reviewerModelOptions}
 											/>
 										</label>
-										<label className="ref-settings-field ref-settings-field--compact" style={{ gridColumn: '1 / -1' }}>
+										<label className="ref-settings-field ref-settings-field--compact ref-settings-a-span-all">
 											<span>{t('settings.team.toolsCsv')}</span>
 											<input
 												value={(reviewerConfig.value.allowedTools ?? []).join(', ')}
@@ -643,8 +625,7 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 									<label className="ref-settings-field">
 										<span>{t('settings.team.prompt')}</span>
 										<textarea
-											className="ref-settings-models-search"
-											style={{ minHeight: 120, resize: 'vertical' }}
+											className="ref-settings-models-search ref-settings-a-prompt-editor"
 											value={reviewerConfig.value.systemPrompt}
 											onChange={(event) =>
 												patchNamedReviewer(reviewerConfig.key, reviewerConfig.kind, {
@@ -662,10 +643,10 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 
 			{teamSource === 'custom' && editingRole ? (
 				<div className="modal-backdrop" onClick={() => setEditingRole(null)}>
-					<div className="modal" onClick={(event) => event.stopPropagation()} style={{ width: 500, maxWidth: '90vw' }}>
-						<h2 style={{ marginBottom: 24, fontSize: 18 }}>{editingRole.name || t('settings.team.untitledRole')}</h2>
+					<div className="modal ref-settings-a-team-modal" onClick={(event) => event.stopPropagation()}>
+						<h2 className="ref-settings-a-team-modal-title">{editingRole.name || t('settings.team.untitledRole')}</h2>
 
-						<div className="ref-settings-team-role-head" style={{ marginBottom: 20 }}>
+						<div className="ref-settings-team-role-head ref-settings-a-team-role-block">
 							<div>
 								<p>{editingRole.assignmentKey || editingRole.roleType}</p>
 							</div>
@@ -679,7 +660,7 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 							</label>
 						</div>
 
-						<div className="ref-settings-team-role-grid" style={{ marginBottom: 16 }}>
+						<div className="ref-settings-team-role-grid ref-settings-a-team-grid-gap">
 							<label className="ref-settings-field ref-settings-field--compact">
 								<span>{t('settings.team.roleName')}</span>
 								<input
@@ -715,7 +696,7 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 									options={teamModelOptions}
 								/>
 							</label>
-							<label className="ref-settings-field ref-settings-field--compact" style={{ gridColumn: '1 / -1' }}>
+							<label className="ref-settings-field ref-settings-field--compact ref-settings-a-span-all">
 								<span>{t('settings.team.toolsCsv')}</span>
 								<input
 									value={(editingRole.allowedTools ?? []).join(', ')}
@@ -734,14 +715,13 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 						<label className="ref-settings-field">
 							<span>{t('settings.team.prompt')}</span>
 							<textarea
-								className="ref-settings-models-search"
-								style={{ minHeight: 120, resize: 'vertical' }}
+								className="ref-settings-models-search ref-settings-a-prompt-editor"
 								value={editingRole.systemPrompt}
 								onChange={(event) => patchEditingRole({ systemPrompt: event.target.value })}
 							/>
 						</label>
 
-						<div className="modal-actions" style={{ justifyContent: 'space-between', marginTop: 24 }}>
+						<div className="modal-actions ref-settings-a-team-actions">
 							<button
 								type="button"
 								className="ref-settings-remove-model"
@@ -749,7 +729,7 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 							>
 								{t('settings.team.removeRole')}
 							</button>
-							<div style={{ display: 'flex', gap: 10 }}>
+							<div className="ref-settings-a-team-actions-right">
 								<button
 									type="button"
 									className="ref-settings-remove-model"

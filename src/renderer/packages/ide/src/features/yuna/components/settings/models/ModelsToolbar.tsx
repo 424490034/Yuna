@@ -102,8 +102,9 @@ export function ModelsToolbar(props: ModelsToolbarProps) {
 			</div>
 			{oauthLoginState.status === 'done' && oauthLoginState.message ? (
 				<p
-					className="ref-settings-field-hint ref-settings-oauth-login-message"
-					style={{ color: oauthLoginState.ok === false ? 'var(--void-danger, #ef4444)' : undefined }}
+					className={`ref-settings-field-hint ref-settings-oauth-login-message${
+						oauthLoginState.ok === false ? ' ref-settings-a-status-error' : ''
+					}`}
 				>
 					{oauthLoginState.message}
 				</p>

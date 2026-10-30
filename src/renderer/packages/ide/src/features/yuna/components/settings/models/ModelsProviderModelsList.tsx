@@ -110,11 +110,9 @@ export function ModelsProviderModelsList(props: ModelsProviderModelsListProps) {
 			</div>
 			{discoverState?.status === 'done' && discoverState.message ? (
 				<p
-					className="ref-settings-field-hint"
-					style={{
-						marginTop: 8,
-						color: discoverState.ok === false ? 'var(--void-danger, #ef4444)' : undefined,
-					}}
+					className={`ref-settings-field-hint ref-settings-provider-models-status${
+						discoverState.ok === false ? ' ref-settings-a-status-error' : ''
+					}`}
 				>
 					{discoverState.message}
 				</p>
