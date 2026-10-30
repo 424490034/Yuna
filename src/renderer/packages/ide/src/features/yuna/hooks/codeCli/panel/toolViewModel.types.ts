@@ -27,6 +27,12 @@ export interface ConfigSubmitInput {
   };
   // info Claude detailed 模式：不写主模型（角色模型写 env）
   noPrimaryModel?: boolean;
+  // info 多模态开关值（写入 providerConfig.supportsImage）
+  supportsImage?: boolean;
+  // info 1M 上下文开关值（写入 providerConfig.maxContext）
+  maxContext?: boolean;
+  // info 启动参数（写入 providerConfig.parameters，空串表示清空）
+  parameters?: string;
 }
 
 // info 网关配置提交入参
@@ -40,6 +46,12 @@ export interface GatewaySubmitInput {
     supportsReasoning?: boolean;
     supportsImage?: boolean;
   };
+  // info 多模态开关值（写入 providerConfig.supportsImage）
+  supportsImage?: boolean;
+  // info 1M 上下文开关值（写入 providerConfig.maxContext）
+  maxContext?: boolean;
+  // info 启动参数（写入 providerConfig.parameters，空串表示清空）
+  parameters?: string;
 }
 
 // info 视图模型操作句柄全集
@@ -100,10 +112,6 @@ export interface ToolViewModel {
   launchModelOptions: { id: string; name: string }[];
   // info 启动对话框模型选择回调（写入本次启动模型）
   onSelectLaunchModel: (modelId: string) => void;
-  // info 启动副指令草稿（LaunchDialog 受控输入值）
-  launchParametersDraft: string;
-  // info 启动副指令草稿变更回调
-  onChangeLaunchParameters: (value: string) => void;
   // info 连接对账不一致警示数据
   connectionMismatch: { currentModel: string; onDiskModel: string | null } | null;
   // info 连接对账手动刷新

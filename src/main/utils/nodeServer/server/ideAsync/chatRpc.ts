@@ -96,6 +96,8 @@ import { handleLoopCommand, settleLoopTurn } from '../../../aiRuntime/ide/chat/l
 import { startCleanseRun, getCleanseRunSnapshot, type CleanseServiceDeps } from '../../../aiRuntime/ide/cleanse/cleanseService';
 // info 会话回退（rewind）：核心计划 + 宿主桥接注册
 import { buildRewindSummary, planResumeFromSummary, planRewind } from '../../../aiRuntime/ide/chat/rewindCore';
+// info 交互门通知点击回调注册（聚焦后定位会话，解耦通知核心与 chatRpc 循环依赖）
+import { registerIdeChatNotifyClickHandler } from '../../../aiRuntime/ide/chat/ideChatNotifyCore';
 import {
   registerInTurnRewindExecutor,
   registerRewindHandler,
@@ -253,6 +255,7 @@ import {
   deriveFinishedEntry,
   deriveStartedEntry,
   reconcileOrphanEntries,
+  reconcileStaleEntriesOnFetch,
   type IdeAgentSessionEntry,
 } from '../../../aiRuntime/ide/chat/agentSessionCore';
 import { buildInverseUnifiedDiff } from '../../../aiRuntime/ide/chat/agentSnapshotCore';
@@ -2646,6 +2649,92 @@ function reconcileAgentSessionsOnBoot(): void {
 reconcileAgentSessionsOnBoot();
 // info 模块加载即恢复子 agent 任务表（重启后抽屉回放数据源）
 restoreSubAgentTasksOnBoot();
+// info 模块加载即注册通知点击回调：聚焦窗口后复刻 threads:select 语义定位会话
+registerIdeChatNotifyClickHandler(focusIdeThreadForWindow);
+
+/**
+ * 判定线程是否仍有活跃信号（拉取时对账用，防孤儿误杀）
+ * 四重信号：运行轮 / 团队会话 / 活跃子任务 / 挂起交互门 / ACP 绑定运行态
+ */
+function isAgentThreadActive(threadId: string): boolean {
+  // info 对话轮 / 团队会话运行中
+  if (isIdeChatRunning(threadId) || isTeamSessionRunning(threadId)) {
+    return true;
+  }
+  // info 活跃子 Agent 任务（TaskCreate 后台收尾等）
+  if (hasActiveSubAgentTaskForThread(threadId)) {
+    return true;
+  }
+  // info 挂起交互门（活 waiter + 快照恢复态门）：等用户响应期间不算孤儿
+  const snapshot = readSnapshot();
+  const gates = mergePendingInteractionSources(
+    listPendingInteractionsForThread(threadId),
+    snapshot.pendingInteractions[threadId] ?? [],
+  );
+  if (gates.length > 0) {
+    return true;
+  }
+  // info ACP 绑定会话不走 runningTurns：以运行态快照兜底（回合中/挂权限/排队均算活跃）
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getAcpRuntimeSnapshotForThread } = require('../ai/codeCliAcp') as typeof import('../ai/codeCliAcp');
+    const acp = getAcpRuntimeSnapshotForThread(threadId);
+    if (
+      acp &&
+      (acp.turnActive || acp.pendingPermissions.length > 0 || acp.queue.length > 0)
+    ) {
+      return true;
+    }
+  } catch {
+    // info ACP 模块不可用（测试环境）：跳过该信号
+  }
+  return false;
+}
+
+/**
+ * 拉取时对账：将快照中无活跃信号的孤儿条目收敛为 failed 并落库推送
+ * @param snapshot 当前快照（就地修改 agentSessions）
+ * @param yunaWinId 发起窗口（收敛推送路由）
+ * @param threadIds 参与对账的线程集合
+ * @returns 是否发生收敛
+ */
+function reconcileStaleAgentSession(
+  snapshot: IdeChatSnapshot,
+  yunaWinId: string,
+  threadIds: string[],
+): boolean {
+  const candidateEntries: Record<string, IdeAgentSessionEntry> = {};
+  for (const threadId of threadIds) {
+    const entry = snapshot.agentSessions[threadId];
+    if (entry) {
+      candidateEntries[threadId] = entry;
+    }
+  }
+  const updates = reconcileStaleEntriesOnFetch(
+    candidateEntries,
+    isAgentThreadActive,
+    Date.now(),
+  );
+  if (updates.length === 0) {
+    return false;
+  }
+  for (const { key, entry } of updates) {
+    snapshot.agentSessions[key] = entry;
+  }
+  writeSnapshot(snapshot);
+  for (const { key } of updates) {
+    scheduleAgentSessionSync(yunaWinId, key);
+  }
+  return true;
+}
+
+/** 通知点击定位：复刻 threads:select 语义（登记焦点 + 定向推送焦点变更事件） */
+export function focusIdeThreadForWindow(yunaWinId: string, threadId: string): void {
+  const snapshot = readSnapshot();
+  writeCurrentId(snapshot, yunaWinId, threadId || null);
+  writeSnapshot(snapshot);
+  pushIdeChatEvent(yunaWinId, { type: 'threads_focus_changed', threadId });
+}
 
 /** RPC 请求动作 → 参数元组 */
 export type IdeChatRpcReq = {
@@ -6258,6 +6347,8 @@ async function dispatchChatRpcAction(
       // info 按当前工作区身份键过滤（untitled/file 态线程归属身份键，裸 root 查不到）
       // info 身份按调用窗口解析（窗口级工作区隔离：editor 窗口列自身项目的会话）
       const scoped = threadsForWorkspaceRoot(snapshot, readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId));
+      // info 拉取时对账：侧栏可见线程中的孤儿条目收敛（仅可疑状态做活跃判定，纯内存零 IO）
+      reconcileStaleAgentSession(snapshot, yunaWinId, scoped.map((t) => t.id));
       const threads = scoped.map((t) =>
         buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now)
       );
@@ -6530,6 +6621,10 @@ async function dispatchChatRpcAction(
     case 'threads:messages': {
       const threadId = asString(argAt(args, 0));
       const snapshot = readSnapshot();
+      // info 拉取时对账：崩溃遗留的 running/waiting_input 孤儿条目收敛为 failed（防幽灵进行中）
+      if (snapshot.agentSessions[threadId]) {
+        reconcileStaleAgentSession(snapshot, yunaWinId, [threadId]);
+      }
       // info 待办恢复：进程重启后从工作区待办文件回灌（待办不随重启丢失）
       const workspaceRootForTodos = readIdeWorkspaceRoot();
       if (workspaceRootForTodos && threadId) {
@@ -6603,6 +6698,10 @@ async function dispatchChatRpcAction(
         (item) => item.threadId === threadId,
       );
       const snapshot = readSnapshot();
+      // info 拉取时对账：崩溃遗留的 running/waiting_input 孤儿条目收敛为 failed（防幽灵进行中）
+      if (!running && snapshot.agentSessions[threadId]) {
+        reconcileStaleAgentSession(snapshot, yunaWinId, [threadId]);
+      }
       const entry = snapshot.agentSessions[threadId];
       if (!running && !entry) {
         return { ok: true, session: null };

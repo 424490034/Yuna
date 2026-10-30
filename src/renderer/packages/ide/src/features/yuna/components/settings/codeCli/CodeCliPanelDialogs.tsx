@@ -123,8 +123,6 @@ export function CodeCliPanelDialogs({ vm, containerEl, showError, onCloseError }
         onLaunch={vm.handlers.launch}
         launching={vm.versionCard.launching}
         installed={vm.versionStatus.installed}
-        parameters={vm.launchParametersDraft}
-        onChangeParameters={vm.onChangeLaunchParameters}
         containerEl={containerEl}
       />
       <BinaryInstallErrorDialog

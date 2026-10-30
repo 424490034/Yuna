@@ -58,8 +58,6 @@ export function useCliPanel() {
     togglePinTool,
     setTerminal,
     setDirectory,
-    setLaunchParameters,
-    launchParameters,
     selectFolder,
     refreshConfigs,
   } = useCodeCli();
@@ -207,8 +205,6 @@ export function useCliPanel() {
   const [launchOpen, setLaunchOpen] = useState(false);
   // info 启动对话框本次选择的模型 id（完整 provider/model 格式；null 使用配置默认）
   const [launchModelId, setLaunchModelId] = useState<string | null>(null);
-  // info 启动副指令草稿（对话框输入，启动成功后写回工具配置）
-  const [launchParametersDraft, setLaunchParametersDraft] = useState('');
   // info 网关配置面板可见（选底层供应商 + 模型）
   const [gatewayConfigOpen, setGatewayConfigOpen] = useState(false);
   // info 启用/停用操作中的 provider id
@@ -218,11 +214,6 @@ export function useCliPanel() {
   useEffect(() => {
     setLaunchModelId(currentProviderConfig?.modelId ?? null);
   }, [currentProviderConfig?.modelId]);
-
-  // info 启动对话框打开时以持久化的启动副指令重置草稿（关闭期间的草稿下次打开不残留）
-  useEffect(() => {
-    if (launchOpen) setLaunchParametersDraft(launchParameters ?? '');
-  }, [launchOpen, launchParameters]);
 
   // info 当前 provider 账户（启动模型选项来源：主模型 + 备用模型）
   const currentLaunchProvider = useMemo(
@@ -301,9 +292,6 @@ export function useCliPanel() {
     currentProviderId,
     currentProviderConfig,
     launchModelId,
-    launchParameters,
-    launchParametersDraft,
-    setLaunchParameters,
     upsertProviderConfig,
     isCurrentOwnLogin,
     isCurrentGateway,
@@ -354,9 +342,6 @@ export function useCliPanel() {
     launchModelId,
     launchModelOptions,
     setLaunchModelId,
-    // info 启动副指令草稿 + 修改回调（由 CodeCliPanel 传入 LaunchDialog）
-    launchParametersDraft,
-    setLaunchParametersDraft,
     gatewayConfigOpen,
     terminals,
     directory,

@@ -11,12 +11,25 @@ import type {
   CliSpawnSpec,
   PendingPermission,
 } from '../../../../../shared/types/codeCliAcp';
-import type { CodeCli, CodeCliAcpPreset } from '../../../../../shared/types/codeCli';
+import type { CodeCli, CodeCliAcpPreset, CliProviderConfig, ResolvedProviderConfig } from '../../../../../shared/types/codeCli';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../shared/data/presets/codeCliTools';
+import { isFileConfiguredCli } from '../../../../../shared/types/codeCli';
 import { CodeCliAcpService, AcpServiceError } from '../../../codeCliAcp/service';
 import { buildAcpSpawnEnv } from '../../../codeCliAcp/spawn-env';
 import { applyLaunchPolicy } from '../../../codeCliAcp/launch-policy';
-import { buildLaunchEnv, resolveToolProvider, applyGatewayOverride, resolveGatewayRuntime } from './codeCli/runtime';
+import { buildLaunchEnv, resolveToolProvider, applyGatewayOverride, resolveGatewayRuntime, resolveProviderConfig, resolveProviderConfigBlock } from './codeCli/runtime';
+import { resolveLaunchCapability } from '../../../aiRuntime/codeCli/launchCapabilityCore';
+import { writeForProvider } from './codeCli/writeConfig';
+// info 面板工具状态存储（per-provider configBlob 读取）；静态 import 与 writeConfig 等模块一致，无加载期副作用
+import { BinaryPreferenceStore } from '../../store/ai/binaryPreference';
+// info 对话框条目驱动解析依赖：IDE 设置快照（模型条目/本地 provider）+ 平台账户缓存反解（与 ideChatService 同源）
+import { StoreStorageKey } from '../../../../consts';
+import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
+import { resolveIdeModelFromPlatformAccounts } from '../../../aiRuntime/ide/chat/idePlatformModelResolver';
+import {
+  ensureOpenClawAccountCacheFresh,
+  getCachedOpenClawAccounts,
+} from '../../../aiRuntime/ide/chat/openclawAccountCache';
 
 // info 服务单例（懒创建：依赖主进程事件广播在 W4 接线后可用）
 let serviceInstance: CodeCliAcpService | null = null;
@@ -168,7 +181,8 @@ function getService(): CodeCliAcpService {
         const { createCliDialect } = require('../../../codeCliAcp/dialect') as typeof import('../../../codeCliAcp/dialect');
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const { normalizeSessionUpdate } = require('../../../codeCliAcp/normalize') as typeof import('../../../codeCliAcp/normalize');
-        const spec = await getSpawnSpecInternal(cliId, mode);
+        // info 对话框模型驱动启动：按 threadId 取一次性凭证覆盖（handler 设置，ensureSession 结束后清理）
+        const spec = await getSpawnSpecInternal(cliId, mode, pendingCredentialOverrides.get(threadId));
         const conn = createAcpConnection({
           cliId: String(cliId),
           spec,
@@ -241,8 +255,211 @@ function getPresetInternal(cliId: CodeCli): CodeCliAcpPreset {
   return preset;
 }
 
+// info 对话框模型驱动的凭证覆盖（handler 解析 → createConnection 消费，按 threadId 一次性传递）
+interface AcpCredentialOverride {
+  // info 以所选模型条目解析出的凭证（model 已覆盖为裸模型 id）
+  resolved: ResolvedProviderConfig;
+  // info 所选裸模型 id，默认选中兜底匹配用
+  apiModelId: string;
+  // info 写盘/面板联动目标提供商 id（平台条目=账户 id；本地条目=本地 provider id）
+  providerId: string;
+  // info 条目元数据透传（builders 写模型展示名/上下文窗口）
+  modelMeta?: { modelLabel?: string; contextWindow?: number };
+  // info enable 语义：平台条目联动面板 current；本地条目不在 CLI 面板账户体系内，不联动
+  updateCurrent: boolean;
+}
+
+// info 凭证覆盖暂存（threadId → 覆盖）：ensureSession 期间由 createConnection 读取，结束后清理
+const pendingCredentialOverrides = new Map<string, AcpCredentialOverride>();
+
+// info 对话框模型 id 的三种目录形态（与渲染层 UserModelEntry.id 同源）：
+// info ① uuid 本地条目 id ② ocm-<accountKey>-<model> 平台分组条目 ③ providerId/model 复合直传（CLI config id 场景）
+
+// info 写盘型 CLI 的结构化写盘准备（configBlob 读取 + 能力开关应用 + 网关同源判定 + enable 联动入参）
+async function prepareFileCliWrite(
+  cliId: CodeCli,
+  providerId: string,
+  apiModelId: string,
+  updateCurrent: boolean,
+  modelMeta?: { modelLabel?: string; contextWindow?: number },
+): Promise<void> {
+  // info per-provider 配置块（面板保存的自定义参数 + 能力开关）；存储层不可用（测试环境/IO 异常）时按无配置处理
+  let configBlob: Record<string, unknown> = {};
+  let providerConfigBlock: CliProviderConfig | null = null;
+  try {
+    const states = await BinaryPreferenceStore.getToolStates();
+    providerConfigBlock = states[cliId]?.providers?.[providerId] ?? null;
+    configBlob = providerConfigBlock?.config ?? {};
+  } catch {
+    // info 存储层不可用：无自定义参数
+  }
+  // info 启动能力解析：per-provider 能力开关（多模态/1M 上下文）应用于模型元数据（与面板写盘同口径）
+  const { modelMeta: effectiveModelMeta } = resolveLaunchCapability({
+    providerConfig: providerConfigBlock,
+    modelMeta,
+  });
+  // info 网关判定与 spawn 链路同源：网关运行时可用即走网关写盘（真实 key 不落盘）
+  const gateway = (await resolveGatewayRuntime()) !== null;
+  const result = await writeForProvider({
+    toolId: cliId,
+    providerId,
+    config: configBlob,
+    model: apiModelId,
+    gateway,
+    modelMeta: effectiveModelMeta,
+    updateCurrent,
+  });
+  if (!result.ok) {
+    throw new AcpServiceError('unknown', `编码 CLI 配置写入失败: ${result.message}`);
+  }
+}
+
+// info 解析对话框模型驱动的凭证来源（条目驱动，与 ideChatService 模型解析同源）：
+// info ① 条目命中：平台账户条目经账户缓存反解 accountId → resolveProviderConfig（凭证+备用模型全量）；
+// info   本地 provider 条目用快照凭证 + requestName（本地 id 不在 CLI 面板账户体系，不联动 current）
+// info ② 条目缺失：含 '/' 按 providerId/model 直解兼容；ocm- 前缀条目失效明确报错；其余裸 id 沿用既有 setConfig 语义
+// info 写盘型 CLI 在 spawn 前执行一次结构化写盘（CLI 自身上报主模型+备用模型）；env 型凭证直接以解析结果构建
+async function resolveAcpCredentialSource(cliId: CodeCli, model: string): Promise<AcpCredentialOverride | null> {
+  const toolPreset = CODE_CLI_TOOL_PRESET_MAP[cliId];
+  if (!toolPreset) return null;
+
+  // info IDE 设置快照：模型条目 + 本地 provider 凭证（与渲染层 UserModelEntry/UserLlmProvider 同构）
+  const snapshot = getIdeYunaSettingsStore().get(StoreStorageKey.IdeYunaSettingsStore) as
+    | {
+        models?: {
+          providers?: Array<{
+            id: string;
+            displayName?: string;
+            paradigm?: string;
+            apiKey?: string;
+            baseURL?: string;
+            migratedToAccountId?: string;
+          }>;
+          entries?: Array<{
+            id: string;
+            providerId: string;
+            displayName?: string;
+            requestName?: string;
+            contextWindowTokens?: number;
+          }>;
+        };
+      }
+    | undefined;
+  const entry = (snapshot?.models?.entries ?? []).find((e) => e.id === model);
+
+  // info 分支一：条目缺失的兼容语义
+  if (!entry) {
+    const sepIndex = model.indexOf('/');
+    if (sepIndex > 0 && sepIndex < model.length - 1) {
+      // info providerId/model 复合直传（CLI config id 或旧格式）：按提供商直解
+      const providerId = model.slice(0, sepIndex);
+      const apiModelId = model.slice(sepIndex + 1);
+      const provider = await resolveProviderConfig(providerId);
+      if (!provider) {
+        throw new AcpServiceError('unknown', `模型目录提供商不可用: ${providerId}（请在设置中启用该提供商）`);
+      }
+      if (isFileConfiguredCli(toolPreset.id)) {
+        await prepareFileCliWrite(cliId, providerId, apiModelId, true);
+      }
+      return {
+        resolved: { ...provider, model: apiModelId },
+        apiModelId,
+        providerId,
+        updateCurrent: true,
+      };
+    }
+    if (model.startsWith('ocm-')) {
+      // info 平台分组条目 id 形状但条目已失效：明确报错，禁止整串目录 id 下发 CLI
+      throw new AcpServiceError('unknown', `模型条目不存在: ${model}（请在设置中检查该模型）`);
+    }
+    // info 其余裸 id：CLI 自身 config id 直传场景，沿用既有 setConfig 语义
+    return null;
+  }
+
+  // info 分支二：条目驱动解析（模型元数据统一透传 builders）
+  const modelMeta = {
+    modelLabel: entry.displayName,
+    contextWindow: entry.contextWindowTokens,
+  };
+  const provider = (snapshot?.models?.providers ?? []).find((p) => p.id === entry.providerId);
+  ensureOpenClawAccountCacheFresh();
+  const platform = resolveIdeModelFromPlatformAccounts(
+    {
+      entry,
+      provider: provider
+        ? {
+            providerId: provider.id,
+            apiKey: provider.apiKey,
+            migratedToAccountId: provider.migratedToAccountId,
+          }
+        : null,
+    },
+    getCachedOpenClawAccounts(),
+  );
+
+  // info 平台账户条目：accountId → 账户凭证 + fallbackModels（enable 语义联动面板 current）
+  if (platform) {
+    const resolved = await resolveProviderConfig(platform.accountId);
+    if (!resolved) {
+      throw new AcpServiceError('unknown', `模型目录提供商不可用: ${platform.accountId}（请在设置中启用该提供商）`);
+    }
+    if (isFileConfiguredCli(toolPreset.id)) {
+      await prepareFileCliWrite(cliId, platform.accountId, platform.modelId, true, modelMeta);
+    }
+    return {
+      resolved: { ...resolved, model: platform.modelId },
+      apiModelId: platform.modelId,
+      providerId: platform.accountId,
+      modelMeta,
+      updateCurrent: true,
+    };
+  }
+
+  // info 本地 provider 条目：快照凭证 + requestName 裸名（无备用模型概念，不联动面板）
+  if (!provider) {
+    throw new AcpServiceError('unknown', `模型「${entry.displayName || entry.id}」缺少 Provider 配置`);
+  }
+  const apiKey = typeof provider.apiKey === 'string' ? provider.apiKey.trim() : '';
+  if (!apiKey) {
+    throw new AcpServiceError('unknown', `Provider「${provider.displayName || provider.id}」未配置 API Key`);
+  }
+  const requestName = (entry.requestName ?? '').trim();
+  if (!requestName) {
+    throw new AcpServiceError('unknown', `模型「${entry.displayName || entry.id}」未配置请求名称`);
+  }
+  // info 渲染层范式 → aiRuntime API 协议映射（与 ideChatService 本地分支同语义）
+  const apiProtocol =
+    provider.paradigm === 'anthropic'
+      ? ('anthropic-messages' as const)
+      : provider.paradigm === 'gemini'
+        ? ('google-gemini' as const)
+        : ('openai-completions' as const);
+  if (isFileConfiguredCli(toolPreset.id)) {
+    await prepareFileCliWrite(cliId, entry.providerId, requestName, false, modelMeta);
+  }
+  return {
+    resolved: {
+      apiKey,
+      baseUrl: provider.baseURL ?? null,
+      model: requestName,
+      providerName: provider.displayName || provider.id,
+      apiProtocol,
+      fallbackModels: [],
+    },
+    apiModelId: requestName,
+    providerId: entry.providerId,
+    modelMeta,
+    updateCurrent: false,
+  };
+}
+
 // info 合成 spawn 规格：mise bin（acpBinName 优先，回退 executable）+ 运行 env 注入（安装态分支 + 凭证）
-async function getSpawnSpecInternal(cliId: CodeCli, mode?: string | null): Promise<CliSpawnSpec> {
+// info credentialOverride：对话框模型驱动启动时以所选提供商凭证替代面板链路解析
+async function getSpawnSpecInternal(
+  cliId: CodeCli,
+  mode?: string | null,
+  credentialOverride?: AcpCredentialOverride,
+): Promise<CliSpawnSpec> {
   const toolPreset = CODE_CLI_TOOL_PRESET_MAP[cliId];
   if (!toolPreset) {
     throw new AcpServiceError('not_installed', `未知 CLI ${cliId}`);
@@ -250,11 +467,27 @@ async function getSpawnSpecInternal(cliId: CodeCli, mode?: string | null): Promi
   const acpPreset = toolPreset.acp;
   // info adapter 型用 acpBinName（mise 解析），native 型用 CLI executable
   const command = acpPreset?.kind === 'adapter' && acpPreset.acpBinName ? acpPreset.acpBinName : toolPreset.executable;
-  const args = acpPreset?.acpArgs ?? [];
-  // info 凭证注入：复用现有 provider 解析 + 网关覆盖 + 启动 env 构建
+  let args = acpPreset?.acpArgs ?? [];
+  // info ACP 启动副指令：对话框驱动用所选供应商，否则回落面板当前供应商（与面板/终端同源存储）；
+  // info 仅 native 形态（CLI 本体进程）追加——adapter 形态进程是协议桥接器，
+  // info 透传 CLI 私有 flag 会被桥接器拒参导致 ACP 启动失败；不安全副指令经白名单校验直接拒绝 spawn
+  if (acpPreset?.kind === 'native') {
+    const providerConfigBlock = await resolveProviderConfigBlock(
+      cliId,
+      credentialOverride?.providerId,
+    );
+    const { parameters } = resolveLaunchCapability({
+      providerConfig: providerConfigBlock,
+    });
+    if (parameters) {
+      // info 副指令已过白名单（无引号/shell 元字符），按空白分词并入 argv
+      args = [...args, ...parameters.split(/\s+/)];
+    }
+  }
+  // info 凭证注入：复用现有 provider 解析 + 网关覆盖 + 启动 env 构建；对话框驱动时以覆盖凭证优先
   let credentialEnv: Record<string, string> = {};
   try {
-    const resolved = await resolveToolProvider(cliId);
+    const resolved = credentialOverride?.resolved ?? (await resolveToolProvider(cliId));
     if (resolved) {
       const gateway = await resolveGatewayRuntime();
       if (gateway) {
@@ -335,28 +568,58 @@ export async function acpStartSessionHandler(rawInput: unknown): Promise<AcpSess
     }
     // info T46 换绑解锁：线程已绑定其他 CLI 时允许切换——由 service.ensureSession 关闭旧会话（清 sid/进程）后以新 cliId 重建
     // info ensure 语义：无会话新建 / dormant 唤醒 / 存活幂等返回（ensure-on-mount 与发送兜底共用入口）
-    const init = await getService().ensureSession(threadId, input.cliId, resolvedCwd);
-    // info T20：绑定落库（服务端 binding 变更点经 onBindingPersist 增量回写；此处固化首次绑定）
+    // info 对话框模型驱动：目录 id（providerId/apiModelId）→ 解析所选提供商凭证（写盘型执行一次结构化写盘，env 型直接构建）；
+    // info 目录前缀提供商不可用直接拒绝启动；非目录 id（CLI 配置 id）沿用既有 setConfig 语义
+    const credentialSource = input.model
+      ? await resolveAcpCredentialSource(input.cliId, input.model)
+      : null;
+    if (credentialSource) {
+      pendingCredentialOverrides.set(threadId, credentialSource);
+    }
     try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { persistIdeAcpBinding } = require('../ideAsync/chatRpc') as typeof import('../ideAsync/chatRpc');
-      // info 从 service 读取当前 binding 快照（含 sid/初始配置）
-      persistIdeAcpBinding({
-        threadId,
-        cliId: input.cliId,
-        acpSessionId: init.acpSessionId,
-        model: input.model ?? null,
-        mode: null,
-        gen: 0,
-        cwd: resolvedCwd,
-      });
-    } catch {
-      // info 存储层不可用（测试环境）：跳过持久化
+      const init = await getService().ensureSession(threadId, input.cliId, resolvedCwd);
+      // info T20：绑定落库（服务端 binding 变更点经 onBindingPersist 增量回写；此处固化首次绑定）
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { persistIdeAcpBinding } = require('../ideAsync/chatRpc') as typeof import('../ideAsync/chatRpc');
+        // info 从 service 读取当前 binding 快照（含 sid/初始配置）
+        persistIdeAcpBinding({
+          threadId,
+          cliId: input.cliId,
+          acpSessionId: init.acpSessionId,
+          model: input.model ?? null,
+          mode: null,
+          gen: 0,
+          cwd: resolvedCwd,
+        });
+      } catch {
+        // info 存储层不可用（测试环境）：跳过持久化
+      }
+      if (credentialSource) {
+        // info 默认选中兜底：CLI 上报当前模型与所选裸模型 id 不一致时，
+        // info 在会话模型列表中按 === / 以裸模型 id 结尾 / 含 :裸模型 id 匹配后纠正（未命中跳过，CLI 已用主模型）
+        if (init.currentModelId && init.currentModelId !== credentialSource.apiModelId) {
+          const matched = init.models.find(
+            (m) =>
+              m.modelId === credentialSource.apiModelId ||
+              m.modelId.endsWith(`/${credentialSource.apiModelId}`) ||
+              m.modelId.includes(`:${credentialSource.apiModelId}`),
+          );
+          if (matched && matched.modelId !== init.currentModelId) {
+            await getService().setConfig(threadId, { model: matched.modelId });
+          }
+        }
+      } else if (input.model) {
+        await getService().setConfig(threadId, { model: input.model });
+      }
+      return init;
+    } finally {
+      // info 覆盖为一次性传递：ensureSession 结束（含失败）即清理，防跨请求残留
+      // info 仅清理自己 set 的覆盖（引用相等）：同线程并发启动时后到覆盖胜出，先到请求不得误删后到凭证
+      if (pendingCredentialOverrides.get(threadId) === credentialSource) {
+        pendingCredentialOverrides.delete(threadId);
+      }
     }
-    if (input.model) {
-      await getService().setConfig(threadId, { model: input.model });
-    }
-    return init;
   } catch (error) {
     return toErrorResponse(error);
   }
@@ -632,6 +895,34 @@ export async function acpStateHandler(rawInput: unknown): Promise<{
     return { snapshot: getService().getSnapshot(requireThreadId(threadId)) };
   } catch (error) {
     return toErrorResponse(error);
+  }
+}
+
+/**
+ * 供对账层查询线程 ACP 运行态（无会话或服务未初始化返回 null，不抛错）
+ * info 查询语义：仅读内存快照，不触发服务单例创建（与 acpStateHandler 的服务按需初始化区分）
+ */
+export function getAcpRuntimeSnapshotForThread(threadId: string): {
+  turnActive: boolean;
+  queue: { id: string; text: string }[];
+  pendingPermissions: PendingPermission[];
+} | null {
+  try {
+    if (!serviceInstance) {
+      return null;
+    }
+    const snapshot = serviceInstance.getSnapshot(threadId);
+    if (!snapshot) {
+      return null;
+    }
+    return {
+      turnActive: snapshot.turnActive,
+      queue: snapshot.queue,
+      pendingPermissions: snapshot.pendingPermissions,
+    };
+  } catch {
+    // info 服务异常（测试环境/进程退出）：按无会话处理
+    return null;
   }
 }
 

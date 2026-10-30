@@ -1,9 +1,11 @@
 import {
 	Children,
 	Fragment,
+	createContext,
 	isValidElement,
 	memo,
 	useCallback,
+	useContext,
 	useMemo,
 	useState,
 	type ComponentProps,
@@ -23,6 +25,8 @@ import { XdevToolCallCard } from './XdevToolCallCard';
 import { extractXdevDispatch, deriveXdevFromCall } from '../../../../types/xdevDispatch';
 import { AgentDiffCard } from './AgentDiffCard';
 import { AgentStreamingFenceCard } from './AgentStreamingFenceCard';
+import { WidgetBlock } from './WidgetBlock';
+import { isDynamicUiFenceLanguage, DYNAMIC_UI_FENCE_LANGUAGE } from './widgetBlockUtils';
 import { AgentEditCard } from './AgentEditCard';
 import { AgentResultCard } from './AgentResultCard';
 import { AgentToolCard } from './AgentToolCard';
@@ -155,6 +159,10 @@ const markdownComponents: MarkdownComponents = {
 	pre: ({ children, node: _node, ...props }) => {
 		const codeEl = Children.toArray(children).find(isMarkdownCodeElement);
 		const text = codeEl ? flattenCodeText(codeEl.props.children) : '';
+		// dynamic-ui 围栏分流：language-dynamic-ui 代码块按上下文渲染占位卡或沙箱 iframe 组件
+		if (codeEl && isDynamicUiFenceLanguage(codeEl.props.className)) {
+			return <DynamicUiFenceSlot content={text} />;
+		}
 		// info 围栏代码块 URL 互链：http(s) URL 渲染为整段锚点，长 URL 软换行后
 		// 各视觉片段同属一个锚点（配合 .ref-md-root pre code a 的 anywhere 断行）
 		const parts = text.includes('://') ? splitCodeTextByUrlParts(text) : null;
@@ -178,6 +186,21 @@ const markdownComponents: MarkdownComponents = {
 		);
 	},
 };
+
+/** dynamic-ui 围栏展示模式：placeholder=分析/流式期间仅渲染占位卡；full=渲染完整沙箱组件 */
+export const DynamicUiFenceModeContext = createContext<'full' | 'placeholder'>('full');
+
+/** dynamic-ui 围栏渲染槽位属性：围栏 body（完整 widget HTML） */
+type DynamicUiFenceSlotProps = { content: string };
+
+/** dynamic-ui 围栏渲染槽位：按最近 Provider 的模式分派占位卡或完整可视化组件 */
+function DynamicUiFenceSlot({ content }: DynamicUiFenceSlotProps) {
+	const mode = useContext(DynamicUiFenceModeContext);
+	if (mode === 'placeholder') {
+		return <AgentStreamingFenceCard lang={DYNAMIC_UI_FENCE_LANGUAGE} body="" />;
+	}
+	return <WidgetBlock content={content} />;
+}
 
 function thinkingGroupRenderMeta(
 	chunks: ThinkingSegment[],
@@ -272,6 +295,8 @@ type Props = {
 	onRunCommand?: (cmd: string) => void;
 	streamingToolPreview?: StreamingToolPreview | null;
 	showAgentWorking?: boolean;
+	/** 强制 dynamic-ui 围栏渲染模式：placeholder=占位卡（如 ACP 流式草稿区）；缺省按 showAgentWorking 分流 */
+	dynamicUiMode?: 'full' | 'placeholder';
 	hidePendingActivityTextCluster?: boolean;
 	/** 对话错误气泡：强制易读配色并避免 Agent 解析路径漏字 */
 	assistantBubbleVariant?: 'default' | 'error';
@@ -503,6 +528,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	onRunCommand,
 	streamingToolPreview,
 	showAgentWorking = false,
+	dynamicUiMode,
 	hidePendingActivityTextCluster: forceHidePendingActivityTextCluster = false,
 	liveAgentBlocksState = null,
 	liveThoughtMeta = null,
@@ -672,6 +698,9 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				chunks={[{ id: 'history-thinking', text: historyThinking }]}
 			/>
 		) : null;
+	// info 输出中（流式或打字机未结束）可视化围栏恒渲染骨架占位卡，回合结束才渲染沙箱组件，避免逐帧重建闪烁
+	const dynamicUiFenceMode =
+		dynamicUiMode ?? (showAgentWorking || typewriter ? 'placeholder' : 'full');
 
 	if (!agentMarkdown) {
 		// info 协议原文防御：failed/error 变体等非 agent 渲染路径收到包络时改渲染可读文本，防 JSON 直出
@@ -700,14 +729,16 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				? `ref-md-root ref-md-root--chat-error${agentUi ? ' ref-md-root--agent-chat' : ''}`
 				: 'ref-md-root';
 		return (
-			<div
-				className={plainClass}
-				data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
-				style={rootTurnFocusFillStyle}
-			>
-				{historyThoughtNode}
-				<TypewriterMd text={content} enabled={typewriter} />
-			</div>
+			<DynamicUiFenceModeContext.Provider value={dynamicUiFenceMode}>
+				<div
+					className={plainClass}
+					data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
+					style={rootTurnFocusFillStyle}
+				>
+					{historyThoughtNode}
+					<TypewriterMd text={content} enabled={typewriter} />
+				</div>
+			</DynamicUiFenceModeContext.Provider>
 		);
 	}
 
@@ -766,6 +797,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				);
 			case 'streaming_code':
 				return <AgentStreamingFenceCard key={`u-${i}`} lang={seg.lang} body={seg.body} />;
+			case 'dynamic_ui':
+				return <DynamicUiFenceSlot key={`u-${i}`} content={seg.content} />;
 			case 'file_edit': {
 				const changeKey = fileEditChangeKey(seg);
 				const isReverted =
@@ -829,12 +862,17 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				);
 			case 'tool_call':
 				// info 渲染门抽为纯函数（utils/toolCallSegmentGate）：
-				// info live blocks 路径不丢弃，否则流式期间工具调用 UI 整体缺失、回合结束才恢复
+				// info live blocks 路径不丢弃；文本 marker 路径仅在与流式预览同工具重复时抑制，
+				// info 否则 tool_call 到达（预览清除）到 tool_result 之间执行期 UI 空窗
 				if (
 					!shouldRenderToolCallSegment({
 						hidePendingActivityTextCluster,
 						showAgentWorking,
 						useLiveBlockRender,
+						previewMatchesTool:
+							streamingToolPreview != null &&
+							!useLiveBlockRender &&
+							streamingToolPreview.name === (seg as { name?: string }).name,
 					})
 				) {
 					return null;
@@ -940,29 +978,32 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 
 	if (renderMode === 'preflight') {
 		if (!hasPreflightShellContent && !showLiveThinkingTailAfterPreflight) return null;
+		// info 分析期可视化组件恒为占位卡：preflight 段不渲染沙箱 iframe，避免流式期间闪动
 		return (
-			<div
-				className={agentRootClass}
-				data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
-				style={rootTurnFocusFillStyle}
-			>
-				{hasPreflightShellContent ? (
-					<AgentPreflightShell
-						liveTurn={showAgentWorking}
-						hasOutcome={hasOutcome}
-						awaitingAsyncWork={awaitingAsyncWork}
-						onStopAwaitingAsyncWork={onStopAwaitingAsyncWork}
-						phase={liveThoughtMeta?.phase ?? (showAgentWorking ? 'thinking' : 'done')}
-						tokenUsage={liveThoughtMeta?.tokenUsage ?? null}
-						instantToggle={preflightInstantToggle}
-						shouldInstantToggle={shouldInstantTogglePreflight}
-						onLayoutChange={onPreflightLayoutChange}
-					>
-						{preflight.map((seg, i) => renderUnitNode(seg, i, { insideShell: true }))}
-					</AgentPreflightShell>
-				) : null}
-				{showLiveThinkingTailAfterPreflight ? <LiveThinkingStatus key="live-thinking-tail" /> : null}
-			</div>
+			<DynamicUiFenceModeContext.Provider value="placeholder">
+				<div
+					className={agentRootClass}
+					data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
+					style={rootTurnFocusFillStyle}
+				>
+					{hasPreflightShellContent ? (
+						<AgentPreflightShell
+							liveTurn={showAgentWorking}
+							hasOutcome={hasOutcome}
+							awaitingAsyncWork={awaitingAsyncWork}
+							onStopAwaitingAsyncWork={onStopAwaitingAsyncWork}
+							phase={liveThoughtMeta?.phase ?? (showAgentWorking ? 'thinking' : 'done')}
+							tokenUsage={liveThoughtMeta?.tokenUsage ?? null}
+							instantToggle={preflightInstantToggle}
+							shouldInstantToggle={shouldInstantTogglePreflight}
+							onLayoutChange={onPreflightLayoutChange}
+						>
+							{preflight.map((seg, i) => renderUnitNode(seg, i, { insideShell: true }))}
+						</AgentPreflightShell>
+					) : null}
+					{showLiveThinkingTailAfterPreflight ? <LiveThinkingStatus key="live-thinking-tail" /> : null}
+				</div>
+			</DynamicUiFenceModeContext.Provider>
 		);
 	}
 
@@ -982,26 +1023,31 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 			);
 		}
 		if (outcome.length === 1 && outcome[0]!.type === 'markdown') {
+			// info 单 markdown 段：输出中可视化围栏渲染占位卡，回合结束才渲染完整组件
 			return (
+				<DynamicUiFenceModeContext.Provider value={dynamicUiFenceMode}>
+					<div
+						className={agentRootClass}
+						data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
+						style={rootTurnFocusFillStyle}
+					>
+						<TypewriterMd text={outcome[0]!.text} enabled={typewriter} />
+						{showLiveThinkingTailInOutcome ? <LiveThinkingStatus key="live-thinking-tail" /> : null}
+					</div>
+				</DynamicUiFenceModeContext.Provider>
+			);
+		}
+		return (
+			<DynamicUiFenceModeContext.Provider value={dynamicUiFenceMode}>
 				<div
 					className={agentRootClass}
 					data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
 					style={rootTurnFocusFillStyle}
 				>
-					<TypewriterMd text={outcome[0]!.text} enabled={typewriter} />
+					{outcome.map((seg, i) => renderUnitNode(seg, i))}
 					{showLiveThinkingTailInOutcome ? <LiveThinkingStatus key="live-thinking-tail" /> : null}
 				</div>
-			);
-		}
-		return (
-			<div
-				className={agentRootClass}
-				data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
-				style={rootTurnFocusFillStyle}
-			>
-				{outcome.map((seg, i) => renderUnitNode(seg, i))}
-				{showLiveThinkingTailInOutcome ? <LiveThinkingStatus key="live-thinking-tail" /> : null}
-			</div>
+			</DynamicUiFenceModeContext.Provider>
 		);
 	}
 
@@ -1024,13 +1070,15 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				);
 			}
 			return (
-				<div
-					className={agentRootClass}
-					data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
-					style={rootTurnFocusFillStyle}
-				>
-					<TypewriterMd text={content} enabled={typewriter} />
-				</div>
+				<DynamicUiFenceModeContext.Provider value={dynamicUiFenceMode}>
+					<div
+						className={agentRootClass}
+						data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
+						style={rootTurnFocusFillStyle}
+					>
+						<TypewriterMd text={content} enabled={typewriter} />
+					</div>
+				</DynamicUiFenceModeContext.Provider>
 			);
 		}
 		return (
@@ -1042,25 +1090,30 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		);
 	}
 	if (renderUnits.length === 1 && renderUnits[0]!.type === 'markdown') {
+		// info 单 markdown 段：输出中可视化围栏渲染占位卡，回合结束才渲染完整组件
 		return (
+			<DynamicUiFenceModeContext.Provider value={dynamicUiFenceMode}>
+				<div
+					className={agentRootClass}
+					data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
+					style={rootTurnFocusFillStyle}
+				>
+					<TypewriterMd text={renderUnits[0]!.text} enabled={typewriter} />
+				</div>
+			</DynamicUiFenceModeContext.Provider>
+		);
+	}
+
+	return (
+		<DynamicUiFenceModeContext.Provider value={dynamicUiFenceMode}>
 			<div
 				className={agentRootClass}
 				data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
 				style={rootTurnFocusFillStyle}
 			>
-				<TypewriterMd text={renderUnits[0]!.text} enabled={typewriter} />
+				{renderUnits.map((seg, i) => renderUnitNode(seg, i))}
+				{showLiveThinkingTail ? <LiveThinkingStatus key="live-thinking-tail" /> : null}
 			</div>
-		);
-	}
-
-	return (
-		<div
-			className={agentRootClass}
-			data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
-			style={rootTurnFocusFillStyle}
-		>
-			{renderUnits.map((seg, i) => renderUnitNode(seg, i))}
-			{showLiveThinkingTail ? <LiveThinkingStatus key="live-thinking-tail" /> : null}
-		</div>
+		</DynamicUiFenceModeContext.Provider>
 	);
 });

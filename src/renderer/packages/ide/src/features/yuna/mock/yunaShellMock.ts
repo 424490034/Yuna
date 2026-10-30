@@ -402,6 +402,8 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'workspace:lsp:hover',
   'workspace:lsp:definition',
   'workspace:lsp:diagnostics',
+  // info 面包屑符号段：文件内符号列表（documentSymbol）
+  'workspace:lsp:documentSymbol',
   // info 下载型语言服务器：通用 LSP 单入口（补全/悬停/跳转/诊断数据源）与管理通道（设置面板数据源）
   'workspace:lsp:generic',
   'workspace:lsp:manage',

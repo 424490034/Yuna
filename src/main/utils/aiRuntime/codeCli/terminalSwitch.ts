@@ -16,8 +16,10 @@ import {
 import {
   buildLaunchEnv,
   resolveToolProvider,
+  resolveProviderConfigBlock,
   detectToolSource,
 } from '../../nodeServer/server/ai/codeCli/runtime';
+import { resolveLaunchCapability } from './launchCapabilityCore';
 
 // info 会话内启动编码 CLI 的命令结果
 export type CodeCliTerminalOrder = {
@@ -43,6 +45,12 @@ export async function buildCodeCliTerminalOrder(
     return null;
   }
   const resolved = await resolveToolProvider(preset.id);
+  // info 启动副指令：读取当前供应商配置块（与面板同源存储），trim + 白名单校验，
+  // info 不安全直接抛错拒绝构建（防命令注入，与启动器同源拒绝语义）
+  const providerConfigBlock = await resolveProviderConfigBlock(preset.id);
+  const { parameters } = resolveLaunchCapability({
+    providerConfig: providerConfigBlock,
+  });
   // info 判定安装来源（只读探测，不触发安装）；未命中（工具未装）时兜底托管，保持既有启动语义
   const source = (await detectToolSource(preset.id, preset.executable)) ?? 'managed';
   const isSystemInstall = source === 'system';
@@ -77,16 +85,30 @@ export async function buildCodeCliTerminalOrder(
       };
   const order =
     process.platform === 'win32'
-      ? buildPowerShellOrder(cmdEnv, preset.executable, isSystemInstall)
-      : buildBashOrder(cmdEnv, preset.executable, isSystemInstall);
+      ? buildPowerShellOrder({
+          env: cmdEnv,
+          executable: preset.executable,
+          isSystemInstall,
+          parameters,
+        })
+      : buildBashOrder({
+          env: cmdEnv,
+          executable: preset.executable,
+          isSystemInstall,
+          parameters,
+        });
   // info 短启动命令：env 已注入进程，托管安装仅执行 mise exec 启动工具，系统安装直接调用可执行文件，
   // info 消除长 env 命令回显；与完整命令串一致用绝对路径调用 mise，规避 PowerShell 5.1 命令发现缓存与 profile 篡改 PATH
-  const execOrder = isSystemInstall
+  const execOrderBase = isSystemInstall
     ? preset.executable
     : process.platform === 'win32'
       ? '& "$env:USERPROFILE\\.yuan-platform\\bin\\mise.exe" exec -- ' +
         preset.executable
       : `"$HOME/.yuan-platform/bin/mise" exec -- ${preset.executable}`;
+  // info 启动副指令拼接（白名单已封死 shell 元字符，空格直拼两平台安全）
+  const execOrder = parameters
+    ? `${execOrderBase} ${parameters}`
+    : execOrderBase;
   return { order, title: preset.name, env, execOrder };
 }
 
@@ -95,16 +117,25 @@ function escapePowerShell(value: string): string {
   return value.replace(/[`"$]/g, '`$&');
 }
 
+// info 终端启动命令构建入参（env 注入 + 可执行文件 + 安装形态 + 启动副指令）
+interface TerminalOrderBuildInput {
+  // info 待注入的环境变量
+  env: Record<string, string>;
+  // info 工具可执行文件
+  executable: string;
+  // info 是否系统安装（决定是否用 mise exec 包装）
+  isSystemInstall: boolean;
+  // info 启动副指令（空串表示不追加，调用前须过白名单校验）
+  parameters: string;
+}
+
 // info 生成 Windows PowerShell 命令：逐项设置 $env（用户目录前缀变量化），最后启动工具
 // info 变量化顺序必须在转义之后：转义后的值再替换 homedir，注入的 $env:USERPROFILE 保留展开语义
 // info PATH 以 $env:PATH 追加原会话路径，避免展开完整系统 PATH 导致超长/乱码
 // info 托管安装用 & "$env:USERPROFILE\...\mise.exe" 绝对路径调用，绕过 PowerShell 5.1 命令发现缓存；
 // info 系统安装直接执行可执行文件（ambient $env:PATH 已可解析）
-function buildPowerShellOrder(
-  env: Record<string, string>,
-  executable: string,
-  isSystemInstall: boolean,
-): string {
+function buildPowerShellOrder(input: TerminalOrderBuildInput): string {
+  const { env, executable, isSystemInstall, parameters } = input;
   const homeDir = homedir();
   const homeVar = '$env:USERPROFILE';
   const assignments = Object.entries(env).map(([key, value]) => {
@@ -116,7 +147,9 @@ function buildPowerShellOrder(
   const launch = isSystemInstall
     ? executable
     : `& "$env:USERPROFILE\\.yuan-platform\\bin\\mise.exe" exec -- ${executable}`;
-  return `${assignments.join('; ')}; ${launch}`;
+  // info 启动副指令拼接（白名单已封死 shell 元字符，空格直拼安全）
+  const launchWithParams = parameters ? `${launch} ${parameters}` : launch;
+  return `${assignments.join('; ')}; ${launchWithParams}`;
 }
 
 // info 转义 bash 单引号字符串内的单引号
@@ -126,11 +159,8 @@ function escapeBashSingle(value: string): string {
 
 // info 生成 POSIX bash 命令：逐项设置环境变量（用户目录前缀变量化），PATH 保留原值追加，最后启动工具
 // info 托管安装经 "$HOME/.yuan-platform/bin/mise" exec 启动；系统安装直接执行可执行文件（ambient PATH 已可解析）
-function buildBashOrder(
-  env: Record<string, string>,
-  executable: string,
-  isSystemInstall: boolean,
-): string {
+function buildBashOrder(input: TerminalOrderBuildInput): string {
+  const { env, executable, isSystemInstall, parameters } = input;
   const homeDir = homedir();
   const homeVar = '$HOME';
   const assignments: string[] = [];
@@ -148,5 +178,7 @@ function buildBashOrder(
   const launch = isSystemInstall
     ? executable
     : `"$HOME/.yuan-platform/bin/mise" exec -- ${executable}`;
-  return `${assignments.join('; ')}; ${launch}`;
+  // info 启动副指令拼接（白名单已封死 shell 元字符，空格直拼安全）
+  const launchWithParams = parameters ? `${launch} ${parameters}` : launch;
+  return `${assignments.join('; ')}; ${launchWithParams}`;
 }

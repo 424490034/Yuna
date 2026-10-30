@@ -10,6 +10,7 @@ import {
 	CompletionRequest,
 	DefinitionRequest,
 	DocumentFormattingRequest,
+	DocumentSymbolRequest,
 	HoverRequest,
 	ReferencesRequest,
 } from 'vscode-languageserver-protocol';
@@ -20,7 +21,13 @@ import type { LspSessionStarter } from './lspSessionManager';
 import { createLspSessionStarter } from './lspSessionStarter';
 
 /** 支持的语义查询类型 */
-export type LspQueryKind = 'completion' | 'hover' | 'definition' | 'references' | 'formatting';
+export type LspQueryKind =
+	| 'completion'
+	| 'hover'
+	| 'definition'
+	| 'references'
+	| 'formatting'
+	| 'documentSymbol';
 
 /** 语义查询入参（line / character 均为 1 起始，与编辑器口径一致） */
 export interface LspQueryInput {
@@ -155,6 +162,11 @@ export class LspLanguageService {
 				return manager.requestForDocument(uri, DocumentFormattingRequest.type, {
 					textDocument: { uri },
 					options: { tabSize: 2, insertSpaces: true },
+				});
+			case 'documentSymbol':
+				// info 文件内符号树（面包屑符号段数据源；无需光标位置）
+				return manager.requestForDocument(uri, DocumentSymbolRequest.type, {
+					textDocument: { uri },
 				});
 			default:
 				return null;

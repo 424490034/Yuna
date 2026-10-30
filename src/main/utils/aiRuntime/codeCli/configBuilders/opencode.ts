@@ -101,6 +101,11 @@ function buildOpenCodeModelConfig(
     protocol,
     forceReasoning || resolved.supportsReasoning === true,
   );
+  // info 多模态：图片输入按能力标记写 modalities（schema：input/output 均必填，对话场景输出固定 text）
+  // info 主模型与备用模型共用本函数，备用条目自动按主模型能力兜底
+  if (resolved.supportsImage === true) {
+    modelConfig.modalities = { input: ['text', 'image'], output: ['text'] };
+  }
   return modelConfig;
 }
 

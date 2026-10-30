@@ -1,5 +1,7 @@
-// info 配置编辑弹窗提交逻辑 hook（校验 + 模式剥离 + 模型元数据透传）
+// info 配置编辑弹窗提交逻辑 hook（校验 + 模式剥离 + 模型元数据透传 + 模型能力字段组装）
 import { useCallback } from 'react';
+import { CLI_MAX_CONTEXT_TOKENS } from '../../../../../../../../../../shared/types/codeCli';
+import { isSafeLaunchParameters } from '../../../../../../../../../../shared/utils/launchParameters';
 import {
   hasClaudeDetailedModels,
   stripClaudeDetailedModels,
@@ -26,6 +28,12 @@ export interface UseConfigEditSubmitParams {
   selectedModelId: string | null;
   // info 全量模型列表（提交时提取选中模型元数据）
   models: ConfigEditModelMeta[];
+  // info 多模态开关值
+  supportsImage: boolean;
+  // info 1M 上下文开关值
+  maxContext: boolean;
+  // info 启动参数草稿值（非空且不安全时拦截提交）
+  parameters: string;
   // info 提交回调（上层负责持久化 + 写配置文件）
   onSubmit: (input: ConfigEditSubmitInput) => Promise<void> | void;
   // info 校验错误提示 setter
@@ -47,6 +55,9 @@ export function useConfigEditSubmit(
     rawConfig,
     selectedModelId,
     models,
+    supportsImage,
+    maxContext,
+    parameters,
     onSubmit,
     setConfigError,
     setSubmitting,
@@ -74,6 +85,12 @@ export function useConfigEditSubmit(
       setConfigError(t('settings.codeCli.dialog.invalidJson'));
       return;
     }
+    // info 启动参数去空白后过白名单，不安全直接拦截（主进程启动器同源校验兜底）
+    const trimmedParameters = parameters.trim();
+    if (trimmedParameters && !isSafeLaunchParameters(trimmedParameters)) {
+      setConfigError(t('settings.codeCli.dialog.launch.parametersUnsafe'));
+      return;
+    }
     setSubmitting(true);
     try {
       // info common 模式提交剥离角色模型 env 键，保持配置文件主模型语义
@@ -91,12 +108,20 @@ export function useConfigEditSubmit(
           ? {
               modelMeta: {
                 modelLabel: modelMeta.name,
-                contextWindow: modelMeta.contextWindow,
+                // info 1M 开关开启时取目录窗口与 1M 的较大者，关闭时保留目录原值
+                contextWindow: maxContext
+                  ? Math.max(modelMeta.contextWindow ?? 0, CLI_MAX_CONTEXT_TOKENS)
+                  : modelMeta.contextWindow,
                 supportsReasoning: modelMeta.supportsReasoning,
-                supportsImage: modelMeta.supportsImage,
+                // info 多模态以开关值为准（目录值仅作初值兜底）
+                supportsImage,
               },
             }
           : {}),
+        // info 模型能力三字段随 partial 落 providerConfig
+        supportsImage,
+        maxContext,
+        parameters: trimmedParameters,
       });
       onClose();
     } catch {
@@ -111,6 +136,9 @@ export function useConfigEditSubmit(
     rawConfig,
     selectedModelId,
     models,
+    supportsImage,
+    maxContext,
+    parameters,
     onSubmit,
     setConfigError,
     setSubmitting,

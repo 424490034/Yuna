@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createExplorerModel, type ExplorerModel } from './explorerModel';
 import { flattenRows, type ExplorerRow } from './flattenRows';
+import type { ExplorerSortOrder } from './explorerSort';
 import { useExplorerInlineEdit } from './useExplorerInlineEdit';
 import type { ExplorerSelectionState } from './behaviorTable';
 import type { DirListData, ExplorerInlineEdit } from './types';
@@ -24,6 +25,8 @@ export type UseExplorerModelParams = {
 	onCommitNew?: (rootKey: string, parentRel: string, name: string, kind: 'file' | 'dir') => Promise<boolean>;
 	/** 重命名提交回调（动作桥注入；缺省拒绝提交保持编辑态。rootKey=条目所属根键） */
 	onCommitRename?: (rootKey: string, rel: string, isDir: boolean, nextName: string) => Promise<boolean>;
+	/** 同级排序模式（持久化偏好注入；缺省 default=文件夹在前按名） */
+	sortOrder?: ExplorerSortOrder;
 };
 
 /** hook 产出（ExplorerTree 消费契约） */
@@ -417,12 +420,14 @@ export function useExplorerModel(p: UseExplorerModelParams): UseExplorerModelRes
 		})();
 	}, [fetchDir]);
 
-	/** 可见行（version 作为模型可变结构的重算信号） */
+	/** 可见行（version 作为模型可变结构的重算信号；排序模式参与派生） */
 	const model = modelRef.current;
+	/** 生效排序模式（未注入回退 default） */
+	const sortOrder: ExplorerSortOrder = p.sortOrder ?? 'default';
 	const rows = useMemo(() => {
 		void version;
-		return model ? flattenRows(model, { expanded, order: 'default' }) : [];
-	}, [model, expanded, version]);
+		return model ? flattenRows(model, { expanded, order: sortOrder }) : [];
+	}, [model, expanded, version, sortOrder]);
 
 	/** 目录截断查询（透传模型） */
 	const isTruncated = useCallback(

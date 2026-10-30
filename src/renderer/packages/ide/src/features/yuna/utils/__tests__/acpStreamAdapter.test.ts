@@ -180,13 +180,19 @@ describe('AcpStreamAdapter update 折叠（T21）', () => {
     expect((planBlocks[0] as { entries: unknown[] }).entries).toHaveLength(2);
   });
 
-  it('available_commands_update 覆盖 commands 块', () => {
+  it('available_commands_update 覆盖 commands 块；空命令移除已有块且不新建', () => {
     let draft = createEmptyAcpChatDraft();
+    // info 非空命令：建立块
     draft = apply(draft, makeUpdate(1, { kind: 'available_commands_update', commands: [{ name: '/init', description: '初始化' }] }))!.draft;
-    draft = apply(draft, makeUpdate(2, { kind: 'available_commands_update', commands: [] }))!.draft;
     const cmdBlocks = draft.blocks.filter((b) => b.type === 'commands');
     expect(cmdBlocks).toHaveLength(1);
-    expect((cmdBlocks[0] as { commands: unknown[] }).commands).toEqual([]);
+    expect((cmdBlocks[0] as { commands: unknown[] }).commands).toEqual([{ name: '/init', description: '初始化' }]);
+    // info 空命令：移除已有块（无内容不展示）
+    draft = apply(draft, makeUpdate(2, { kind: 'available_commands_update', commands: [] }))!.draft;
+    expect(draft.blocks.filter((b) => b.type === 'commands')).toHaveLength(0);
+    // info 空命令且无已有块：静默不新建
+    draft = apply(draft, makeUpdate(3, { kind: 'available_commands_update', commands: [] }))!.draft;
+    expect(draft.blocks.filter((b) => b.type === 'commands')).toHaveLength(0);
   });
 
   it('config_sync 更新 draft.config（不进块列表）', () => {

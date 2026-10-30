@@ -6,6 +6,7 @@ import { useSearchHistory } from '../../hooks/useSearchHistory';
 import { buildTextReplacer, replaceOneMatch, type TextReplaceOptions } from '../../utils/contentReplaceUtils';
 import { byteOffsetToColumn } from '../../utils/searchMatchColumns';
 import { formatAllResultsForClipboard } from '../../utils/searchResultFormat';
+import { SEARCH_INCLUDE_PRESETS, toggleIncludePreset } from '../../utils/searchSettings';
 import { SearchResultsList, type SearchResultsListHandle } from './SearchResultsList';
 import { SearchReplacePreview } from './SearchReplacePreview';
 import type { SettingsNavId } from '../../types/settingsNav';
@@ -99,8 +100,10 @@ export const SearchPanel = memo(function SearchPanel({
 	const [globOpen, setGlobOpen] = useState(false);
 	// 替换区展开态（VS Code 语义：点击箭头展开替换框）
 	const [replaceOpen, setReplaceOpen] = useState(true);
-	// 遵循 .gitignore（默认开启）
+	// 遵循 .gitignore（忽略文件层，默认开启）
 	const [respectGitIgnore, setRespectGitIgnore] = useState(true);
+	// 使用排除设置（排除层，默认开启；与忽略文件层正交）
+	const [respectExcludeSettings, setRespectExcludeSettings] = useState(true);
 	// 替换预览范围（null = 未打开预览）
 	const [previewFiles, setPreviewFiles] = useState<ContentSearchFileGroup[] | null>(null);
 	// 替换执行进行中
@@ -124,8 +127,8 @@ export const SearchPanel = memo(function SearchPanel({
 	const historyCursorRef = useRef(-1);
 
 	const inputs = useMemo(
-		() => ({ query, replacement, matchCase, wholeWord, isRegex, include, exclude, respectGitIgnore, contextLines }),
-		[query, replacement, matchCase, wholeWord, isRegex, include, exclude, respectGitIgnore, contextLines],
+		() => ({ query, replacement, matchCase, wholeWord, isRegex, include, exclude, respectGitIgnore, respectExcludeSettings, contextLines }),
+		[query, replacement, matchCase, wholeWord, isRegex, include, exclude, respectGitIgnore, respectExcludeSettings, contextLines],
 	);
 	const { groups, truncated, searching, regexError, errors, showLineNumbers, rerun } = useContentSearch({ shell, inputs, findScope, onRecord: record });
 
@@ -389,6 +392,7 @@ export const SearchPanel = memo(function SearchPanel({
 					const resp = (await shell.invoke('search:contentReplace', {
 						...replaceOptions,
 						respectGitIgnore,
+						respectExcludeSettings,
 						files: diskFiles,
 					})) as { ok?: boolean; files?: Array<{ count: number }>; total?: number };
 					if (resp?.ok) {
@@ -412,7 +416,7 @@ export const SearchPanel = memo(function SearchPanel({
 				setReplaceBusy(false);
 			}
 		},
-		[shell, replaceInActiveBuffer, replaceOptions, isDirtyTab, respectGitIgnore, notify, t, onAfterReplace, rerun, record, replacement],
+		[shell, replaceInActiveBuffer, replaceOptions, isDirtyTab, respectGitIgnore, respectExcludeSettings, notify, t, onAfterReplace, rerun, record, replacement],
 	);
 
 	/** 单条替换（激活缓冲优先，其余磁盘读改写；位置内容校验失败则提示重搜） */
@@ -496,6 +500,20 @@ export const SearchPanel = memo(function SearchPanel({
 	/** 正则错误态（输入框即时提示） */
 	const regexInvalid = regexError != null;
 
+	/** 文件类型预设 chip 点击：toggle include 输入框中对应 glob（复用 parseGlobs 同语义分隔） */
+	const handleTogglePreset = useCallback(
+		(glob: string) => {
+			setInclude((prev) => toggleIncludePreset(prev, glob));
+		},
+		[],
+	);
+
+	/** 预设是否已激活（chip 高亮态，与 include 输入内容实时联动） */
+	const presetActive = useCallback(
+		(glob: string): boolean => include.split(/[\s,]+/).filter(Boolean).includes(glob),
+		[include],
+	);
+
 	return (
 		<>
 			<div className="ref-search-panel">
@@ -557,6 +575,21 @@ export const SearchPanel = memo(function SearchPanel({
 							placeholder={t('search.includePlaceholder')}
 							aria-label={t('search.includePlaceholder')}
 						/>
+						<div className="ref-search-preset-row" role="group" aria-label={t('search.includePresets')}>
+							<span className="ref-search-preset-title">{t('search.includePresets')}</span>
+							{SEARCH_INCLUDE_PRESETS.map((preset) => (
+								<button
+									key={preset.value}
+									type="button"
+									className={`ref-search-preset-chip${presetActive(preset.value) ? ' is-active' : ''}`}
+									aria-pressed={presetActive(preset.value)}
+									title={preset.value}
+									onClick={() => handleTogglePreset(preset.value)}
+								>
+									{preset.label}
+								</button>
+							))}
+						</div>
 						<input
 							type="text"
 							value={exclude}
@@ -567,7 +600,11 @@ export const SearchPanel = memo(function SearchPanel({
 						/>
 						<label className="ref-search-ignore-toggle">
 							<input type="checkbox" checked={respectGitIgnore} onChange={(e) => setRespectGitIgnore(e.target.checked)} />
-							{t('search.respectGitIgnore')}
+							{t('search.respectIgnoreFiles')}
+						</label>
+						<label className="ref-search-ignore-toggle">
+							<input type="checkbox" checked={respectExcludeSettings} onChange={(e) => setRespectExcludeSettings(e.target.checked)} />
+							{t('search.respectExcludeSettings')}
 						</label>
 						{openSettingsPage ? (
 							<button

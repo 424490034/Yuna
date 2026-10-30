@@ -293,9 +293,11 @@ export function registerLspBridge(opts: LspBridgeOptions): void {
 }
 
 /**
- * 为编辑器挂载 Ctrl+Click 直通跳转（每次编辑器实例挂载后调用）。
- * monaco 内置 gotoSymbol 的 Action 打开链路在 standalone 环境对未打开文件静默失败，
- * 此处直连本仓库链路：Ctrl+Click 符号 → 查定义 → 交由工作区 tab 打开目标文件。
+ * 为编辑器挂载 Ctrl+Click 定义 Peek（每次编辑器实例挂载后调用）。
+ * 主流编辑器语义：Ctrl+Click 命中定义时不再绕过 provider 直跳，
+ * 改为走 Monaco 内置定义流程（peek widget）——单定义直跳、多定义弹 peek 列表；
+ * peek 内/直跳的跨文件打开由 registerEditorOpener 拦截转工作区 tab（跨根 onOpenLocation 保留）。
+ * 仅当内置 peek 动作不可用或查询无命中时回落 onOpenLocation 直跳。
  */
 export function attachCtrlClickJump(
   editor: Monaco.editor.IStandaloneCodeEditor,
@@ -322,12 +324,22 @@ export function attachCtrlClickJump(
     e.event.preventDefault();
     e.event.stopPropagation();
     void queryDefinitionLocations(model, position).then((hits) => {
-      const first = hits[0];
-      if (!first) {
+      // info 无命中回落内置流程：provider 可能命中其他来源（如扩展宿主），不拦截
+      if (hits.length === 0) {
         return;
       }
+      // info 检查与触发用同一 action（peek 语义自洽：可用性探测结果与实际执行保持一致）
+      const peekAvailable = editor.getAction('editor.action.peekDefinition');
+      if (peekAvailable) {
+        // info 内置 peek 流程：provider 已注册（本桥 + 扩展宿主）会返回数据；
+        // info 单定义直跳/多定义弹列表由 peek 语义接管，打开链路统一走 editorOpener
+        peekAvailable.run();
+        return;
+      }
+      // info peek 不可用（standalone 裁剪环境）：保留既有直通链路，多结果取首个
+      const first = hits[0];
       const ctx = bridgeCtx;
-      if (!ctx?.onOpenLocation) {
+      if (!first || !ctx?.onOpenLocation) {
         return;
       }
       // info 跳转落点为定义起始行；rootKey 携带归属（参考项目文件打开其所在根 tab）

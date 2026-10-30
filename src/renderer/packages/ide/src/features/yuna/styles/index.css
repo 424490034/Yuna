@@ -4341,7 +4341,9 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   min-width: 0;
 }
 
-.ref-turn-container:not(:last-child) {
+/* 非末轮容器间距：依赖显式 --last 标记而非 :last-child，
+   因 track 尾部常驻兄弟节点（AcpStream/权限卡/队列条）使最后轮次永失 :last-child */
+.ref-turn-container:not(.ref-turn-container--last) {
   padding-bottom: 50px;
 }
 
@@ -17099,6 +17101,44 @@ body.is-resizing-browser-capture-dock {
 
 .ref-search-open-settings:hover {
   color: var(--void-fg);
+}
+
+/* info 文件类型预设 chips 行（include 输入框下方，快捷选用语言 glob） */
+.ref-search-preset-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: 22px;
+}
+
+/* info 预设区标题（弱化文案，不抢 chip 焦点） */
+.ref-search-preset-title {
+  font-size: 11px;
+  color: var(--void-fg-3);
+  margin-right: 2px;
+}
+
+/* info 预设 chip（toggle 按钮：激活态反色提示已含该 glob） */
+.ref-search-preset-chip {
+  padding: 1px 7px;
+  border: 1px solid var(--void-border);
+  border-radius: 8px;
+  background: var(--void-bg-0);
+  color: var(--void-fg-2);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.ref-search-preset-chip:hover {
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+}
+
+.ref-search-preset-chip.is-active {
+  background: var(--void-bg-2);
+  border-color: var(--void-fg-3);
+  color: var(--void-fg-0);
 }
 
 /* info 元信息行（glob 开关 + 计数 + 全部替换） */

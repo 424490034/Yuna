@@ -34,6 +34,7 @@ import {
 import { runGenericLspAction, getGenericLspService } from './lspRpcCore';
 import {
   toLegacyDiagnostics,
+  toLegacyDocumentSymbols,
   toLegacyHover,
   toLegacyLocations,
 } from './workspaceLspStackB';
@@ -2944,6 +2945,36 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           character,
         });
         return { ok: true, hover: toLegacyHover(result) };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
+    // info LSP 文件内符号（面包屑符号段数据源；可选 rootKey 指向参考项目）
+    case 'workspace:lsp:documentSymbol': {
+      const relPath = asString(argAt(args, 0));
+      const lspRoot = resolveLspQueryRoot(folders, root, asString(argAt(args, 1)));
+      if (!lspRoot || !relPath) {
+        return { ok: false, error: 'invalid-lsp-payload' };
+      }
+      try {
+        const genericService = getGenericLspService();
+        const filePath = resolveInRoot(lspRoot.absPath, relPath);
+        if (!filePath) {
+          return { ok: false, error: 'path-outside-workspace' };
+        }
+        const result = await genericService.query({
+          workspaceRoot: lspRoot.absPath,
+          filePath,
+          kind: 'documentSymbol',
+          line: 1,
+          character: 1,
+        });
+        return {
+          ok: true,
+          items: toLegacyDocumentSymbols(result),
+          rootKey: lspRoot.rootKey,
+        };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }

@@ -41,24 +41,91 @@
       "autoEnable": true
     },
     {
+      "slug": "webapp-testing",
+      "repo": "anthropics/skills",
+      "repoPath": "skills/webapp-testing",
+      "ref": "main",
+      "version": "main",
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "mcp-builder",
+      "repo": "anthropics/skills",
+      "repoPath": "skills/mcp-builder",
+      "ref": "main",
+      "version": "main",
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "web-artifacts-builder",
+      "repo": "anthropics/skills",
+      "repoPath": "skills/web-artifacts-builder",
+      "ref": "main",
+      "version": "main",
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "canvas-design",
+      "repo": "anthropics/skills",
+      "repoPath": "skills/canvas-design",
+      "ref": "main",
+      "version": "main",
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "theme-factory",
+      "repo": "anthropics/skills",
+      "repoPath": "skills/theme-factory",
+      "ref": "main",
+      "version": "main",
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
       "slug": "computer-info",
       "local": true,
-      "autoEnable": true
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "wps-office-automation-skill",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "dynamic-ui",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
     },
     {
       "slug": "cron-info",
       "local": true,
-      "autoEnable": true
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
     },
     {
       "slug": "desktop-wallpaper",
       "local": true,
-      "autoEnable": true
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
     },
     {
       "slug": "share-folder",
       "local": true,
-      "autoEnable": true
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "dlna",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
     },
     {
       "slug": "agent-behavior",

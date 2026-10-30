@@ -621,7 +621,7 @@ export function ComposerPlusMenu({
 								<span className="ref-plus-menu-ico">{modeIcon(m.id)}</span>
 								<span className="ref-plus-menu-label">{m.label}</span>
 								<span className="ref-plus-menu-check" aria-hidden>
-									{mode === m.id ? <IconCheck /> : null}
+									{mode === m.id && !acpActiveCliId ? <IconCheck /> : null}
 								</span>
 							</button>
 						</Fragment>

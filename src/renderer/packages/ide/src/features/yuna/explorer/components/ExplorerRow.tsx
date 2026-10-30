@@ -15,6 +15,9 @@ const INDENT_STEP = 8;
 /** 基础缩进（TreeRenderer.DefaultIndent = 8） */
 const DEFAULT_INDENT = 8;
 
+/** 命中高亮区间（半开区间 [start, end)，坐标为行显示名原始字符位） */
+export type RowMatchRange = { start: number; end: number };
+
 /** git 状态字母 → 主题 git 色（U/M/A/D/C/I；随主题预设适配） */
 function gitStatusColor(label: string): string {
 	switch (label.toLowerCase()) {
@@ -45,6 +48,24 @@ const StatusName = styled.span<{ color: string }>`
 	color: ${(p) => p.color};
 `;
 
+/** 命中区间内文本（过滤高亮前景） */
+const MatchSpan = styled.span`
+	background: var(--void-accent-soft, rgba(64, 140, 255, 0.16));
+	color: var(--void-fg-0);
+`;
+
+/** 目录后代命中角标（行右侧数字徽标） */
+const MatchBadge = styled.span`
+	flex-shrink: 0;
+	margin-left: 6px;
+	padding: 0 5px;
+	border-radius: 9px;
+	font-size: 11px;
+	line-height: 16px;
+	background: var(--void-bg-3);
+	color: var(--void-fg-1);
+`;
+
 /** 组件 props：行数据 + 渲染所需外部状态（选择/焦点/git/拖放由树层接线） */
 export type ExplorerRowProps = {
 	row: ExplorerRow;
@@ -66,6 +87,10 @@ export type ExplorerRowProps = {
 	missing?: boolean;
 	/** 失联根行名称后缀（如「（未找到）」） */
 	missingSuffix?: string;
+	/** 过滤命中区间（组合显示名坐标；压缩行含前段；无命中省略） */
+	matchRanges?: RowMatchRange[];
+	/** 目录后代命中计数（>0 时行右侧渲染角标） */
+	matchCount?: number;
 	/** 虚拟行定位（react-virtual 注入） */
 	style: CSSProperties;
 	/** 是否可拖拽 */
@@ -121,6 +146,47 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 
 	/** 失联根行：名称灰态 + 后缀；正常行走 git 状态着色 */
 	const isMissingRow = Boolean(p.missing);
+	/** 是否有命中区间（过滤高亮态） */
+	const hasMatch = (p.matchRanges?.length ?? 0) > 0;
+	/** 组合显示名（前段弱化 + 末段着色整体串；命中切分坐标基准） */
+	const fullLabel = `${trailPrefix}${tailName}`;
+	/** 命中切分产物：区间外的普通文本与区间内高亮文本交错序列 */
+	const labelParts: Array<{ text: string; hit: boolean }> = [];
+	if (hasMatch) {
+		/** 游标（上一区间结束位） */
+		let cursor = 0;
+		for (const r of p.matchRanges ?? []) {
+			if (r.start > cursor) {
+				labelParts.push({ text: fullLabel.slice(cursor, r.start), hit: false });
+			}
+			labelParts.push({ text: fullLabel.slice(r.start, r.end), hit: true });
+			cursor = Math.max(cursor, r.end);
+		}
+		if (cursor < fullLabel.length) {
+			labelParts.push({ text: fullLabel.slice(cursor), hit: false });
+		}
+	}
+
+	/** 名称内容（按优先级：命中切分 > 失联根 > git 着色 > 默认；压缩行前段弱化色在命中态让位高亮切分） */
+	const renderName = () => {
+		if (hasMatch) {
+			return labelParts.map((part, i) => (part.hit ? <MatchSpan key={i}>{part.text}</MatchSpan> : <span key={i}>{part.text}</span>));
+		}
+		if (isMissingRow) {
+			return (
+				<>
+					{tailName}
+					{p.missingSuffix ? <span className="yuna-missing-suffix">{p.missingSuffix}</span> : null}
+				</>
+			);
+		}
+		return (
+			<>
+				{trailPrefix ? <TrailName>{trailPrefix}</TrailName> : null}
+				{nameColor ? <StatusName color={nameColor}>{tailName}</StatusName> : <span>{tailName}</span>}
+			</>
+		);
+	};
 
 	return (
 		<div
@@ -151,13 +217,12 @@ export const ExplorerRowView = memo(function ExplorerRowView(p: ExplorerRowProps
 						</span>
 						<span className="monaco-icon-label-container">
 							<span className="monaco-icon-name-container">
-								<span className={isMissingRow ? 'label-name yuna-missing-root' : 'label-name'}>
-									{trailPrefix ? <TrailName>{trailPrefix}</TrailName> : null}
-									{!isMissingRow && nameColor ? <StatusName color={nameColor}>{tailName}</StatusName> : <span>{tailName}</span>}
-									{isMissingRow && p.missingSuffix ? <span className="yuna-missing-suffix">{p.missingSuffix}</span> : null}
+								<span className={isMissingRow && !hasMatch ? 'label-name yuna-missing-root' : 'label-name'}>
+									{renderName()}
 								</span>
 							</span>
 						</span>
+						{isDir && (p.matchCount ?? 0) > 0 ? <MatchBadge>{p.matchCount}</MatchBadge> : null}
 					</div>
 				</div>
 			</div>

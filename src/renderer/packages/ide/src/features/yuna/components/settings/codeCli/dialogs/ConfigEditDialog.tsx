@@ -10,6 +10,7 @@ import { useConfigEditSubmit } from './configEdit.hooks';
 import { RawConfigEditor } from './RawConfigEditor';
 import { ToolParamsSection } from './ToolParamsSection';
 import { ClaudeRoleModelFields } from './claudeRoleModelFields';
+import { ModelCapabilitiesFields } from './ModelCapabilitiesFields';
 import {
   ConfigEditor,
   FieldLabel,
@@ -55,6 +56,12 @@ export function ConfigEditDialog({
   const [submitting, setSubmitting] = useState(false);
   // info raw 文件编辑器可见（仅文件配置类工具）
   const [rawEditorOpen, setRawEditorOpen] = useState(false);
+  // info 多模态开关值（初值 providerConfig.supportsImage，缺省回落目录值）
+  const [supportsImage, setSupportsImage] = useState(false);
+  // info 1M 上下文开关值（初值 providerConfig.maxContext === true）
+  const [maxContext, setMaxContext] = useState(false);
+  // info 启动参数草稿值（初值 providerConfig.parameters）
+  const [parameters, setParameters] = useState('');
 
   // info 是否 Claude 工具（模型模式切换仅 Claude 展示）
   const isClaudeTool = cliTool === 'claude-code';
@@ -63,6 +70,9 @@ export function ConfigEditDialog({
   // info 最新供应商配置引用（effect 初始化读取，避免对象身份变化触发重置）
   const providerConfigRef = useRef(providerConfig);
   providerConfigRef.current = providerConfig;
+  // info 最新模型目录引用（初始化回落目录 supportsImage 时读取，避免加载完成触发重置）
+  const modelsRef = useRef(models);
+  modelsRef.current = models;
 
   // info 弹窗打开/切换供应商时初始化表单
   useEffect(() => {
@@ -71,12 +81,19 @@ export function ConfigEditDialog({
     const latestConfig = providerConfigRef.current;
     // info 已有配置对象
     const initial = latestConfig?.config ?? {};
+    // info 已保存主模型的目录元数据（supportsImage 初值兜底来源）
+    const catalogMeta = modelsRef.current.find(
+      (model) => model.id === latestConfig?.modelId,
+    );
     setSelectedModelId(latestConfig?.modelId ?? null);
     setClaudeModelMode(
       isClaudeTool && hasClaudeDetailedModels(initial) ? 'detailed' : 'common',
     );
     setConfig(initial);
     setRawConfig(JSON.stringify(initial, null, 2));
+    setSupportsImage(latestConfig?.supportsImage ?? catalogMeta?.supportsImage ?? false);
+    setMaxContext(latestConfig?.maxContext === true);
+    setParameters(latestConfig?.parameters ?? '');
     setConfigError('');
     setSubmitting(false);
     setRawEditorOpen(false);
@@ -109,7 +126,7 @@ export function ConfigEditDialog({
     setConfigError('');
   };
 
-  // info 提交处理函数（校验/模式剥离/模型元数据透传逻辑见 configEdit.hooks）
+  // info 提交处理函数（校验/模式剥离/模型元数据/模型能力字段透传逻辑见 configEdit.hooks）
   const handleSubmit = useConfigEditSubmit({
     isClaudeTool,
     claudeModelMode,
@@ -117,6 +134,9 @@ export function ConfigEditDialog({
     rawConfig,
     selectedModelId,
     models,
+    supportsImage,
+    maxContext,
+    parameters,
     onSubmit,
     setConfigError,
     setSubmitting,
@@ -187,6 +207,24 @@ export function ConfigEditDialog({
           />
         )}
       </FormSection>
+      {/* info 模型能力区（多模态/1M 上下文开关 + 启动参数，落 providerConfig 三字段） */}
+      <ModelCapabilitiesFields
+        supportsImage={supportsImage}
+        maxContext={maxContext}
+        parameters={parameters}
+        onSupportsImageChange={(value) => {
+          setSupportsImage(value);
+          setConfigError('');
+        }}
+        onMaxContextChange={(value) => {
+          setMaxContext(value);
+          setConfigError('');
+        }}
+        onParametersChange={(value) => {
+          setParameters(value);
+          setConfigError('');
+        }}
+      />
       {/* info 工具参数可视化表单（按工具渲染权限/推理/开关字段；foreign 模式锁定，raw 编辑不受影响） */}
       {hasToolFields(cliTool) && (
         <ToolParamsSection

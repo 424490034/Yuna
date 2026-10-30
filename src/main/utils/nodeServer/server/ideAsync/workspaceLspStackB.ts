@@ -7,7 +7,14 @@
  */
 import path from 'node:path';
 
-import type { Diagnostic, Location, LocationLink } from 'vscode-languageserver-protocol';
+import type {
+  Diagnostic,
+  DocumentSymbol,
+  Location,
+  LocationLink,
+  SymbolInformation,
+  SymbolKind,
+} from 'vscode-languageserver-protocol';
 
 import { toMonacoLocations } from '../../../aiRuntime/ide/lsp/lspResultMapping';
 
@@ -116,6 +123,94 @@ export function toLegacyLocations(
       character: location.range.startColumn,
     };
   });
+}
+
+/** 遗留文件内符号形状（面包屑符号段契约） */
+export interface LegacyDocumentSymbol {
+  /** 符号名 */
+  name: string;
+  /** 1 起始定义行号 */
+  line: number;
+  /** 符号种类 */
+  kind: string;
+  /** 外层容器符号名（嵌套成员） */
+  container?: string;
+}
+
+/** vscode SymbolKind 数字 → 面包屑种类名 */
+function symbolKindName(kind: SymbolKind | undefined): string {
+  switch (kind) {
+    case 2:
+      return 'module';
+    case 3:
+      return 'namespace';
+    case 4:
+      return 'package';
+    case 5:
+      return 'class';
+    case 6:
+      return 'method';
+    case 7:
+      return 'property';
+    case 8:
+      return 'field';
+    case 9:
+      return 'constructor';
+    case 10:
+      return 'enum';
+    case 11:
+      return 'interface';
+    case 12:
+      return 'function';
+    case 13:
+      return 'variable';
+    case 14:
+      return 'constant';
+    case 22:
+      return 'enumMember';
+    case 23:
+      return 'struct';
+    case 24:
+      return 'event';
+    case 26:
+      return 'typeParameter';
+    default:
+      return 'symbol';
+  }
+}
+
+/** 栈 B documentSymbol 结果（DocumentSymbol[] / SymbolInformation[]）→ 遗留扁平符号列表 */
+export function toLegacyDocumentSymbols(result: unknown): LegacyDocumentSymbol[] {
+  if (!Array.isArray(result)) return [];
+  const out: LegacyDocumentSymbol[] = [];
+  // info 深度优先展开 DocumentSymbol 树，子符号记录直接父级名作为容器
+  const walk = (node: DocumentSymbol, container?: string): void => {
+    const line = node.selectionRange?.start?.line ?? node.range?.start?.line ?? 0;
+    out.push({
+      name: node.name,
+      line: line + 1,
+      kind: symbolKindName(node.kind),
+      ...(container ? { container } : {}),
+    });
+    for (const child of node.children ?? []) {
+      walk(child, node.name);
+    }
+  };
+  for (const entry of result) {
+    if (!entry || typeof entry !== 'object') continue;
+    if ('location' in entry) {
+      const info = entry as SymbolInformation;
+      out.push({
+        name: info.name,
+        line: info.location.range.start.line + 1,
+        kind: symbolKindName(info.kind),
+        ...(info.containerName ? { container: info.containerName } : {}),
+      });
+      continue;
+    }
+    walk(entry as DocumentSymbol);
+  }
+  return out;
 }
 
 /** 栈 B 悬停（Monaco markdown）→ 遗留悬停（display/documentation 拆分） */

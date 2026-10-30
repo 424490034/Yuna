@@ -269,6 +269,8 @@ export interface OpenClawSkill {
   source: 'bundled' | 'installed' | 'managed';
   // info 文件内容 SHA-256 校验和，用于增量更新检测
   checksum: string;
+  // info 技能基目录绝对路径（skill:// 协议寻址与目录资源读取依赖）
+  skillDir?: string;
 }
 
 // info AiRuntimeCore 运行时错误

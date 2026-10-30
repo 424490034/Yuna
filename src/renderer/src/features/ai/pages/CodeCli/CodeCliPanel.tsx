@@ -51,8 +51,6 @@ export function CodeCliPanel() {
     launchModelId,
     launchModelOptions,
     setLaunchModelId,
-    launchParametersDraft,
-    setLaunchParametersDraft,
     gatewayConfigOpen,
     terminals,
     directory,
@@ -215,8 +213,6 @@ export function CodeCliPanel() {
         onSelectModel={setLaunchModelId}
         // info 未安装时禁用启动（引导先安装）
         installed={statuses[selectedCliTool]?.installed}
-        parameters={launchParametersDraft}
-        onChangeParameters={setLaunchParametersDraft}
       />
     </PanelWrapper>
   );

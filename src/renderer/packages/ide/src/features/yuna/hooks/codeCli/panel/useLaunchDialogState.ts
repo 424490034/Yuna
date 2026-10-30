@@ -12,8 +12,6 @@ interface UseLaunchDialogStateDeps {
   currentProviderId: string | null;
   // info 当前启用的模型 id（变化时重置启动模型为配置默认）
   currentProviderModelId: string | null | undefined;
-  // info 持久化的启动副指令（工具配置值，弹窗打开时用于重置草稿）
-  persistedParameters?: string;
 }
 
 // info 弹窗状态与启动模型派生 hook
@@ -21,7 +19,6 @@ export function useLaunchDialogState({
   accounts,
   currentProviderId,
   currentProviderModelId,
-  persistedParameters,
 }: UseLaunchDialogStateDeps) {
   // info 配置编辑面板编辑中的供应商
   const [editingProvider, setEditingProvider] = useState<ProviderAccount | null>(null);
@@ -29,8 +26,6 @@ export function useLaunchDialogState({
   const [launchOpen, setLaunchOpen] = useState(false);
   // info 启动对话框所选模型 id
   const [launchModelId, setLaunchModelId] = useState<string | null>(null);
-  // info 启动副指令草稿（对话框输入，启动成功后写回工具配置）
-  const [launchParametersDraft, setLaunchParametersDraft] = useState('');
   // info 网关配置面板可见
   const [gatewayConfigOpen, setGatewayConfigOpen] = useState(false);
 
@@ -38,11 +33,6 @@ export function useLaunchDialogState({
   useEffect(() => {
     setLaunchModelId(currentProviderModelId ?? null);
   }, [currentProviderModelId]);
-
-  // info 启动对话框打开时以持久化的启动副指令重置草稿（关闭期间的草稿下次打开不残留）
-  useEffect(() => {
-    if (launchOpen) setLaunchParametersDraft(persistedParameters ?? '');
-  }, [launchOpen, persistedParameters]);
 
   // info 当前启用的 provider 账户
   const currentLaunchProvider = useMemo(
@@ -63,9 +53,6 @@ export function useLaunchDialogState({
     launchModelId,
     // info 启动对话框模型选择（Task 11 弹窗接线消费）
     setLaunchModelId,
-    // info 启动副指令草稿（弹窗接线消费）
-    launchParametersDraft,
-    setLaunchParametersDraft,
     gatewayConfigOpen,
     setGatewayConfigOpen,
     currentLaunchProvider,

@@ -249,6 +249,25 @@ describe('editorCommands', () => {
 		expect(P0_KEYBINDINGS['ctrl+k u']).toBe('workbench.action.closeUnmodifiedEditors');
 	});
 
+	it('MRU 标签切换与导航历史：键位映射与 glue 回调分发', () => {
+		expect(P0_KEYBINDINGS['ctrl+tab']).toBe('workbench.action.openNextRecentlyUsedEditor');
+		expect(P0_KEYBINDINGS['ctrl+shift+tab']).toBe('workbench.action.openPreviousRecentlyUsedEditor');
+		expect(P0_KEYBINDINGS['alt+arrowleft']).toBe('workbench.action.navigateBack');
+		expect(P0_KEYBINDINGS['alt+arrowright']).toBe('workbench.action.navigateForward');
+		const onOpenRecentTab = jest.fn();
+		const onNavHistory = jest.fn();
+		const api = mkApi({ onOpenRecentTab, onNavHistory });
+		const cmds = createEditorCommands(api);
+		cmds['workbench.action.openNextRecentlyUsedEditor']();
+		expect(onOpenRecentTab).toHaveBeenLastCalledWith(1);
+		cmds['workbench.action.openPreviousRecentlyUsedEditor']();
+		expect(onOpenRecentTab).toHaveBeenLastCalledWith(-1);
+		cmds['workbench.action.navigateBack']();
+		expect(onNavHistory).toHaveBeenLastCalledWith('back');
+		cmds['workbench.action.navigateForward']();
+		expect(onNavHistory).toHaveBeenLastCalledWith('forward');
+	});
+
 	it('chord 键位：ctrl+k 前导等待后组合分发', () => {
 		const handler = createChordKeybindingHandler({
 			'ctrl+k ctrl+arrowleft': 'workbench.action.focusLeftGroup',

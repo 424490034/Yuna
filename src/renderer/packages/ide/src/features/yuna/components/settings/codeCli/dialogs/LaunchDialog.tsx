@@ -36,10 +36,6 @@ export interface LaunchDialogProps {
   onLaunch: () => void;
   // info 启动中
   launching: boolean;
-  // info 启动副指令草稿值（受控，由父级持有）
-  parameters?: string;
-  // info 启动副指令草稿变更回调
-  onChangeParameters?: (value: string) => void;
   // info 工具是否已安装（未安装时禁用启动，引导先安装）
   installed?: boolean;
   // info 弹窗挂载容器（独立窗口内挂到窗口容器，未传时走 antd 默认）
@@ -66,8 +62,6 @@ export function LaunchDialog({
   onSelectModel,
   onSelectFolder,
   onSelectTerminal,
-  parameters,
-  onChangeParameters,
   onLaunch,
   launching,
   installed = true,
@@ -114,16 +108,6 @@ export function LaunchDialog({
             {t('settings.codeCli.panel.selectWorkdirButton')}
           </Button>
         </DirectoryRow>
-      </FormSection>
-      <FormSection>
-        <FieldLabel>{t('settings.codeCli.dialog.launch.parametersLabel')}</FieldLabel>
-        {/* info 启动副指令输入（追加在启动命令后，如 --auto；启动成功后写回工具配置） */}
-        <Input
-          value={parameters ?? ''}
-          placeholder={t('settings.codeCli.dialog.launch.parametersPlaceholder')}
-          onChange={(event) => onChangeParameters?.(event.target.value)}
-          disabled={launching}
-        />
       </FormSection>
       {terminals.length > 0 && (
         <FormSection>

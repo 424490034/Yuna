@@ -2638,10 +2638,11 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		}
 
 		if (currentTurnNodes.length > 0) {
+			// info 收尾轮次容器：显式标记最后一个轮次容器，避免 track 尾部兄弟节点导致 :last-child 失效
 			containers.push(
 				<div
 					key={`turn-${currentTurnOwner}-${containers.length}`}
-					className="ref-turn-container"
+					className="ref-turn-container ref-turn-container--last"
 					data-turn-owner={currentTurnOwner ?? undefined}
 				>
 					{currentTurnNodes}

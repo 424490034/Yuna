@@ -56,6 +56,7 @@
     "check:wiring": "tsx scripts/check-core-wiring.ts",
     "check": "node scripts/check-parallel.mjs",
     "check:fast": "node scripts/check-parallel.mjs --fast",
+    "check:gate": "tsx scripts/check-gate.ts",
     "check:push": "node scripts/check-parallel.mjs --push",
     "typecheck:watch": "node node_modules/@typescript/native-preview/bin/tsgo --noEmit --incremental --watch -p tsconfig.main.json",
     "bundle:preinstalled-skills": "node scripts/bundle-preinstalled-skills.mjs",

@@ -153,9 +153,6 @@ export function useToolPanelViewModel(
     launchModelId: runtime.launchModelId,
     launchModelOptions: runtime.launchModelOptions,
     onSelectLaunchModel: runtime.setLaunchModelId,
-    // info 启动副指令草稿 + 修改回调（LaunchDialog 受控输入）
-    launchParametersDraft: runtime.launchParametersDraft,
-    onChangeLaunchParameters: runtime.setLaunchParametersDraft,
     connectionMismatch,
     mismatchRefresh,
     claudeLoginStatus,

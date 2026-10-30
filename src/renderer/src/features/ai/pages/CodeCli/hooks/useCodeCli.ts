@@ -174,9 +174,6 @@ export function useCodeCli() {
   // info 当前工具的工作目录
   const directory = currentToolState.directory;
 
-  // info 当前工具的启动副指令（持久化值，启动时追加在启动命令后）
-  const launchParameters = currentToolState.parameters;
-
   // info 当前工具的 provider 配置表
   const providerConfigs = currentToolState.providers;
 
@@ -219,6 +216,24 @@ export function useCodeCli() {
         ...(partial.sortIndex !== undefined || existing?.sortIndex !== undefined
           ? { sortIndex: partial.sortIndex ?? existing?.sortIndex }
           : {}),
+        // info 多模态开关：partial 显式携带则写入，否则保留既有值
+        ...('supportsImage' in partial
+          ? { supportsImage: partial.supportsImage }
+          : existing?.supportsImage !== undefined
+            ? { supportsImage: existing.supportsImage }
+            : {}),
+        // info 1M 上下文开关：partial 显式携带则写入，否则保留既有值
+        ...('maxContext' in partial
+          ? { maxContext: partial.maxContext }
+          : existing?.maxContext !== undefined
+            ? { maxContext: existing.maxContext }
+            : {}),
+        // info 启动参数：partial 显式携带则写入（'' 为显式清空），否则保留既有值
+        ...('parameters' in partial
+          ? { parameters: partial.parameters }
+          : existing?.parameters !== undefined
+            ? { parameters: existing.parameters }
+            : {}),
       };
       await patchToolState(toolId, (prev) => ({
         ...prev,
@@ -281,17 +296,6 @@ export function useCodeCli() {
     [patchToolState, selectedCliTool],
   );
 
-  // info 设置启动副指令（空串表示清空）
-  const setLaunchParameters = useCallback(
-    async (value: string) => {
-      await patchToolState(selectedCliTool, (prev) => ({
-        ...prev,
-        parameters: value,
-      }));
-    },
-    [patchToolState, selectedCliTool],
-  );
-
   // info 打开系统目录选择器并写入工作目录（走主进程 dialog:open IPC）
   const selectFolder = useCallback(async (): Promise<string | null> => {
     const result = (await window.electron?.ipcRenderer.invokeMessage(
@@ -329,8 +333,6 @@ export function useCodeCli() {
     togglePinTool,
     setTerminal,
     setDirectory,
-    setLaunchParameters,
-    launchParameters,
     selectFolder,
     refreshConfigs,
   };

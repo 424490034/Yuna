@@ -16,6 +16,12 @@ import { ExplorerContextMenu, type ExplorerMenuRunner, type ExplorerMenuState } 
 import { ExplorerRowView } from './components/ExplorerRow';
 import { ExplorerIconFonts } from './fileIcons';
 import { ExplorerScrollbar } from './ExplorerScrollbar';
+import { ExplorerFilterInput } from './components/ExplorerFilterInput';
+import {
+  filterTreeRows,
+  type ExplorerFilterRange,
+} from './explorerFilterCore';
+import { useExplorerSortPrefs } from './explorerSortPrefs';
 import './styles/vscodeExplorer.css';
 import { ExplorerInlineInput } from './components/ExplorerInlineInput';
 import { ExplorerEmptyView } from './components/ExplorerEmptyView';
@@ -28,6 +34,23 @@ const ROW_HEIGHT = 22;
 const OVERSCAN = 10;
 /** 空目录聚合状态（查表未命中该根时的兜底，避免逐次分配） */
 const EMPTY_AGGREGATED: Map<string, string> = new Map();
+/** 过滤输入防抖时长 */
+const FILTER_DEBOUNCE_MS = 200;
+
+/** 过滤输入 + 结果计数行（树区顶部，VS Code explorer filter 观感） */
+const FilterBar = styled.div`
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 4px 8px;
+`;
+
+/** 过滤截断提示行 */
+const FilterTruncatedHint = styled.div`
+	font-size: 11px;
+	color: var(--void-fg-2);
+	user-select: none;
+`;
 
 /** 树滚动容器 */
 const TreeScroll = styled.div`
@@ -81,12 +104,72 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 	const [treeFocused, setTreeFocused] = useState(false);
 	/** 右键菜单状态（row=null 表示树空白区） */
 	const [menu, setMenu] = useState<ExplorerMenuState | null>(null);
+	/** 过滤输入框即时值（受控） */
+	const [filterDraft, setFilterDraft] = useState('');
+	/** 生效过滤查询（防抖后落地） */
+	const [filterQuery, setFilterQuery] = useState('');
+	/** 过滤输入框引用（Ctrl+F 聚焦 / Esc 后焦点回树用） */
+	const filterInputRef = useRef<HTMLInputElement | null>(null);
+	/** 过滤防抖计时器 */
+	const filterDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-	// 数据编排（懒加载/fsEpoch 重拉/reveal 定位/内联编辑状态机）
+	// 排序偏好（模块级外部 store + localStore 持久化；多实例共享）
+	const { sortOrder } = useExplorerSortPrefs();
+
+	/** 过滤输入转发：即时更新 draft 并 200ms 防抖落地 query */
+	const handleFilterChange = useCallback((v: string) => {
+		setFilterDraft(v);
+		if (filterDebounceRef.current) {
+			clearTimeout(filterDebounceRef.current);
+		}
+		filterDebounceRef.current = setTimeout(() => setFilterQuery(v), FILTER_DEBOUNCE_MS);
+	}, []);
+
+	/** Esc 清空过滤：还原 draft/query 并还焦点到树容器 */
+	const handleFilterEscape = useCallback(() => {
+		if (filterDebounceRef.current) {
+			clearTimeout(filterDebounceRef.current);
+			filterDebounceRef.current = null;
+		}
+		setFilterDraft('');
+		setFilterQuery('');
+		containerRef.current?.focus();
+	}, []);
+
+	// 卸载清理防抖计时器
+	useEffect(() => {
+		return () => {
+			if (filterDebounceRef.current) {
+				clearTimeout(filterDebounceRef.current);
+			}
+		};
+	}, []);
+
+	// Ctrl+F（树容器持有焦点时）聚焦过滤框；编辑器聚焦不受影响（本监听仅挂树容器，不抢全局）
+	// info 依赖 folderMissing：失联/恢复切换会整体换挂 TreeScroll 节点，空依赖会让监听挂在已卸载节点上失挂
+	useEffect(() => {
+		const el = containerRef.current;
+		if (!el) {
+			return undefined;
+		}
+		const onKeyDown = (e: KeyboardEvent) => {
+			if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+				e.preventDefault();
+				e.stopPropagation();
+				filterInputRef.current?.focus();
+				filterInputRef.current?.select();
+			}
+		};
+		el.addEventListener('keydown', onKeyDown);
+		return () => el.removeEventListener('keydown', onKeyDown);
+	}, [folderMissing]);
+
+	// 数据编排（懒加载/fsEpoch 重拉/reveal 定位/内联编辑状态机；排序接持久化偏好）
 	const model = useExplorerModel({
 		shell,
 		roots,
 		fsEpoch,
+		sortOrder,
 		// info 定位根键取激活 tab 归属根（多根树定位到对应子树），缺省回落树焦点根（单根树/旧调用零改动）
 		revealTarget: useMemo(() => (selectedRel ? { rootKey: selectedRootKey ?? treeRootKey, rel: selectedRel } : null), [selectedRel, selectedRootKey, treeRootKey]),
 		onCommitNew: useCallback(
@@ -114,20 +197,32 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 	});
 	const { rows, expanded, toggleDir, collapseAll, selection, setSelection, inlineEdit, ensureDirLoaded, refresh, expandDir } = model;
 
+	/** 过滤派生：有查询时过滤模式产出可见行 + 命中区间 + 目录角标（空查询 rows 原引用直通） */
+	const filtered = useMemo(
+		() => filterTreeRows(rows, filterQuery, { mode: 'filter' }),
+		[rows, filterQuery],
+	);
+	/** 实际渲染行（过滤后） */
+	const visibleRows = filtered.rows;
+	/** 行 key → 命中区间（行渲染高亮） */
+	const highlightByKey = filtered.highlightByKey;
+	/** 行 key → 目录后代命中数（目录角标） */
+	const countByKey = filtered.countByKey;
+
 	/** 焦点根键（键盘焦点行所属根；无焦点回退首个根。空白区/键盘操作的上下文根） */
 	const focusRootKey = useMemo(() => {
 		if (selection.focusKey) {
-			const hit = rows.find((r) => r.key === selection.focusKey);
+			const hit = visibleRows.find((r) => r.key === selection.focusKey);
 			if (hit) {
 				return hit.node.rootKey;
 			}
 		}
 		return treeRootKey;
-	}, [selection.focusKey, rows, treeRootKey]);
+	}, [selection.focusKey, visibleRows, treeRootKey]);
 
 	// 拖拽编排（仓内移动/仓外导入/投放高亮/悬停 500ms 自动展开；按行所属根解析动作与根键）
 	const dnd = useExplorerDragDrop({
-		rows,
+		rows: visibleRows,
 		selection,
 		actionsOfRow: useCallback((row: ExplorerRow | null) => actionsOf(row?.node.rootKey), [actionsOf]),
 		rootKeyOfRow: useCallback((row: ExplorerRow | null) => row?.node.rootKey ?? focusRootKey, [focusRootKey]),
@@ -141,13 +236,13 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 	/** 行 key → 索引映射（事件委托定位） */
 	const keyIndex = useMemo(() => {
 		const m = new Map<string, number>();
-		rows.forEach((r, i) => m.set(r.key, i));
+		visibleRows.forEach((r, i) => m.set(r.key, i));
 		return m;
-	}, [rows]);
+	}, [visibleRows]);
 
 	/** 行标签快照（type-ahead 读取最新 rows） */
-	const rowsRef = useRef(rows);
-	rowsRef.current = rows;
+	const rowsRef = useRef(visibleRows);
+	rowsRef.current = visibleRows;
 	/** type-ahead 匹配器（800ms 重置） */
 	const typeAheadRef = useRef(createTypeAhead(() => rowsRef.current.map((r) => r.node.name)));
 
@@ -164,22 +259,22 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 		let parentDepth = -1;
 		/** 插入索引 */
 		let index = 0;
-		for (let i = 0; i < rows.length; i++) {
-			const rel = rows[i].node.rel;
-			if (rows[i].node.rootKey !== targetRootKey) {
+		for (let i = 0; i < visibleRows.length; i++) {
+			const rel = visibleRows[i].node.rel;
+			if (visibleRows[i].node.rootKey !== targetRootKey) {
 				continue;
 			}
 			const isParent = rel === parentRel;
 			const isDesc = parentRel === '' ? rel !== '' : rel.startsWith(`${parentRel}/`);
 			if (isParent) {
-				parentDepth = rows[i].depth;
+				parentDepth = visibleRows[i].depth;
 			}
 			if (isParent || isDesc) {
 				index = i + 1;
 			}
 		}
 		return { index, depth: parentDepth >= 0 ? parentDepth + 1 : 1 };
-	}, [inlineNew, rows]);
+	}, [inlineNew, visibleRows]);
 
 	// 新建时展开并加载目标目录（VS Code：setEditable 自动 reveal 目标目录后内联输入）
 	useEffect(() => {
@@ -192,7 +287,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 
 	// 虚拟滚动（行高 22、overscan 10；新建输入行计入总数）
 	const virtualizer = useVirtualizer({
-		count: rows.length + (inlineNewSpot ? 1 : 0),
+		count: visibleRows.length + (inlineNewSpot ? 1 : 0),
 		getScrollElement: () => containerRef.current,
 		estimateSize: () => ROW_HEIGHT,
 		overscan: OVERSCAN,
@@ -212,25 +307,25 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 	/** 由事件目标定位行（容器级事件委托） */
 	const rowFromEvent = useCallback(
 		(e: { target: EventTarget | null }): { index: number; row: ExplorerRow } | null => {
-			const el = (e.target as HTMLElement | null)?.closest('[data-key]');
-			if (!el) {
-				return null;
-			}
-			const idx = keyIndex.get(el.getAttribute('data-key') ?? '');
-			return idx === undefined ? null : { index: idx, row: rows[idx] };
-		},
-		[keyIndex, rows],
+		const el = (e.target as HTMLElement | null)?.closest('[data-key]');
+		if (!el) {
+			return null;
+		}
+		const idx = keyIndex.get(el.getAttribute('data-key') ?? '');
+		return idx === undefined ? null : { index: idx, row: visibleRows[idx] };
+	},
+		[keyIndex, visibleRows],
 	);
 
 	/** 聚焦并单选指定索引行 */
 	const focusIndex = useCallback(
 		(index: number) => {
-			const row = rows[Math.max(0, Math.min(rows.length - 1, index))];
+			const row = visibleRows[Math.max(0, Math.min(visibleRows.length - 1, index))];
 			if (row) {
 				setSelection({ focusKey: row.key, selected: new Set([row.key]), anchorKey: row.key });
 			}
 		},
-		[rows, setSelection],
+		[visibleRows, setSelection],
 	);
 
 	/** 单击：选择语义（ctrl/shift 多选）+ 目录行 toggle 展开 + 文件行打开（VS Code 单击打开/预览语义；按行所属根） */
@@ -240,7 +335,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 			if (!hit || inlineEdit.edit) {
 				return;
 			}
-			setSelection(applyRowClick(rows, selection, hit.index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }));
+			setSelection(applyRowClick(visibleRows, selection, hit.index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }));
 			if (e.ctrlKey || e.shiftKey || hit.row.isTruncationMarker) {
 				return;
 			}
@@ -250,7 +345,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 				onOpenFile(hit.row.node.rel, hit.row.node.rootKey);
 			}
 		},
-		[rowFromEvent, inlineEdit.edit, rows, selection, setSelection, toggleDir, onOpenFile],
+		[rowFromEvent, inlineEdit.edit, visibleRows, selection, setSelection, toggleDir, onOpenFile],
 	);
 
 	/** 双击：文件行转正固定打开（非预览；目录行单击已 toggle，双击不重复处理） */
@@ -323,14 +418,14 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 			const items = [...selection.selected]
 				.map((k) => keyIndex.get(k))
 				.filter((i): i is number => i !== undefined)
-				.filter((i) => !rows[i].isTruncationMarker && rows[i].node.rootKey === contextRootKey)
-				.map((i) => ({ rel: rows[i].node.rel, isDir: rows[i].node.kind === 'dir' }));
+				.filter((i) => !visibleRows[i].isTruncationMarker && visibleRows[i].node.rootKey === contextRootKey)
+				.map((i) => ({ rel: visibleRows[i].node.rel, isDir: visibleRows[i].node.kind === 'dir' }));
 			if (items.length === 0) {
 				return;
 			}
 			setClipboard({ mode: op, items, rootKey: contextRootKey });
 		},
-		[actionsOf, focusRootKey, clipboard, setClipboard, selection.selected, keyIndex, rows],
+		[actionsOf, focusRootKey, clipboard, setClipboard, selection.selected, keyIndex, visibleRows],
 	);
 
 	/** 菜单落点目录：目录行=自身；文件行=父目录；空白区=仓根 */
@@ -346,7 +441,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 			const indices = [...selection.selected]
 				.map((k) => keyIndex.get(k))
 				.filter((i): i is number => i !== undefined)
-				.filter((i) => !rows[i].isTruncationMarker)
+				.filter((i) => !visibleRows[i].isTruncationMarker)
 				.sort((a, b) => a - b);
 			if (indices.length === 0) {
 				return;
@@ -354,24 +449,24 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 			// 按根分组分派（多根合并树：各根动作桥独立；失败任一组即视为未成功）
 			const relsByRoot = new Map<string, string[]>();
 			indices.forEach((i) => {
-				const rootKey = rows[i].node.rootKey;
+				const rootKey = visibleRows[i].node.rootKey;
 				const list = relsByRoot.get(rootKey);
 				if (list) {
-					list.push(rows[i].node.rel);
+					list.push(visibleRows[i].node.rel);
 				} else {
-					relsByRoot.set(rootKey, [rows[i].node.rel]);
+					relsByRoot.set(rootKey, [visibleRows[i].node.rel]);
 				}
 			});
-			const rels = indices.map((i) => rows[i].node.rel);
+			const rels = indices.map((i) => visibleRows[i].node.rel);
 			// 焦点转移目标（同步计算，key 路径派生跨 fsEpoch 刷新稳定）：被删集首行之后首个非被删行，
 			// 若与其同父（下一兄弟）则聚焦；否则（无兄弟）回退父目录行
-			const anchorRow = rows[indices[0]];
+			const anchorRow = visibleRows[indices[0]];
 			/** 被删集首行的目录后代前缀 */
 			const prefix = `${anchorRow.node.rel}/`;
 			/** 焦点目标行 */
 			let target: ExplorerRow | null = null;
-			for (let i = indices[0] + 1; i < rows.length; i++) {
-				const r = rows[i];
+			for (let i = indices[0] + 1; i < visibleRows.length; i++) {
+				const r = visibleRows[i];
 				if (rels.includes(r.node.rel) || r.node.rel.startsWith(prefix)) {
 					continue;
 				}
@@ -381,7 +476,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 				break;
 			}
 			if (!target && anchorRow.node.parent) {
-				target = rows.find((r) => r.node === anchorRow.node.parent) ?? null;
+				target = visibleRows.find((r) => r.node === anchorRow.node.parent) ?? null;
 			}
 			void Promise.all(
 				[...relsByRoot.entries()].map(([rootKey, groupRels]) => {
@@ -401,7 +496,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 				}
 			});
 		},
-		[actionsOf, selection.selected, selection.focusKey, keyIndex, rows, focusIndex, setSelection],
+		[actionsOf, selection.selected, selection.focusKey, keyIndex, visibleRows, focusIndex, setSelection],
 	);
 
 	/** 添加到对话（newChat=true 新建对话；B7.2 IDE 保留动作；rootKey 决定使用哪根动作桥；label 为 chip 文案覆盖） */
@@ -487,7 +582,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 			}
 			const action = dispatchKey(e.key, { ctrl: e.ctrlKey || e.metaKey });
 			const cur = selection.focusKey ? keyIndex.get(selection.focusKey) ?? -1 : -1;
-			const curRow = cur >= 0 ? rows[cur] : null;
+			const curRow = cur >= 0 ? visibleRows[cur] : null;
 			switch (action.type) {
 				case 'focus-move': {
 					const base = cur < 0 ? (action.delta > 0 ? -1 : 0) : cur;
@@ -557,7 +652,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 				}
 			}
 		},
-		[inlineEdit, selection, keyIndex, rows, expanded, toggleDir, onOpenFile, focusIndex, focusParentOf, handleClipboard, deleteSelection],
+		[inlineEdit, selection, keyIndex, visibleRows, expanded, toggleDir, onOpenFile, focusIndex, focusParentOf, handleClipboard, deleteSelection],
 	);
 
 	// 对外命令：标题栏 inline 新建 / 折叠全部 / 手动刷新（兼容旧 WorkspaceExplorerHandle）
@@ -566,7 +661,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 		() => ({
 			beginCreate: (kind) => {
 				// VS Code：以当前选中项为基准（目录=自身；文件=其父目录；无选中=焦点根仓根）
-				const focusRow = selection.focusKey ? rows.find((r) => r.key === selection.focusKey) ?? null : null;
+				const focusRow = selection.focusKey ? visibleRows.find((r) => r.key === selection.focusKey) ?? null : null;
 				const parentRel = focusRow ? (focusRow.node.kind === 'dir' ? focusRow.node.rel : focusRow.node.parent?.rel ?? '') : '';
 				const targetRootKey = focusRow?.node.rootKey ?? focusRootKey;
 				inlineEdit.begin({ kind: kind === 'dir' ? 'new-dir' : 'new-file', parentRel, rootKey: targetRootKey });
@@ -574,7 +669,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 			collapseAll: () => collapseAll(),
 			refresh: () => refresh(),
 		}),
-		[inlineEdit, collapseAll, refresh, selection.focusKey, rows, focusRootKey],
+		[inlineEdit, collapseAll, refresh, selection.focusKey, visibleRows, focusRootKey],
 	);
 
 	/** 按根聚合 git 状态（文件级 → 祖先目录映射；各根独立聚合避免跨根 rel 冲突） */
@@ -605,7 +700,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 	if (folderMissing) {
 		return (
 			<TreeHost>
-				<TreeScroll ref={containerRef} className="yuna-explorer" role="tree" data-testid="explorer-tree">
+				<TreeScroll ref={containerRef} className="yuna-explorer" role="tree" data-testid="explorer-tree" data-explorer-tree>
 					<ExplorerEmptyView text={t('app.folderMissingHint')} missing />
 				</TreeScroll>
 				<ExplorerScrollbar scrollRef={containerRef} />
@@ -615,12 +710,17 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 
 	return (
 		<TreeHost>
+			<FilterBar>
+				<ExplorerFilterInput ref={filterInputRef} value={filterDraft} onChange={handleFilterChange} onEscape={handleFilterEscape} />
+				{filtered.truncated ? <FilterTruncatedHint role="status">{t('explorer.filterTruncated')}</FilterTruncatedHint> : null}
+			</FilterBar>
 			<TreeScroll
 			ref={containerRef}
 			className="yuna-explorer"
 			role="tree"
 			tabIndex={0}
 			data-testid="explorer-tree"
+			data-explorer-tree
 			onFocus={() => setTreeFocused(true)}
 			onBlur={(e) => {
 				// 焦点仍在容器内（如 inline 输入框）不算失焦
@@ -640,7 +740,12 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 		>
 			{/* Seti/codicon 图标字体（@font-face 全局注入一次） */}
 			<ExplorerIconFonts />
-			{rows.length === 0 && !inlineEdit.edit ? <ExplorerEmptyView text={t('explorer.empty')} missing={false} /> : null}
+			{/* 空态区分：过滤无命中给专用文案，「无文件」仅留给真实空目录 */}
+			{visibleRows.length === 0 && filterQuery.trim() ? (
+				<ExplorerEmptyView text={t('explorer.filterNoResults')} missing={false} />
+			) : visibleRows.length === 0 && !inlineEdit.edit ? (
+				<ExplorerEmptyView text={t('explorer.empty')} missing={false} />
+			) : null}
 			<div className="monaco-list-rows" style={{ height: virtualizer.getTotalSize() }}>
 				{virtualizer.getVirtualItems().map((vi) => {
 					// 新建输入行（VS Code：作为目标目录最后一个子项内联插入）
@@ -656,7 +761,7 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 					}
 					/** 插入位之后的虚拟行索引回退 1 映射到真实行 */
 					const rowIndex = inlineNewSpot && vi.index > inlineNewSpot.index ? vi.index - 1 : vi.index;
-					const row = rows[rowIndex];
+					const row = visibleRows[rowIndex];
 					// 内联编辑行替换目标行（重命名；按「所属根 + 相对路径」精确匹配：多根同名条目不串行）
 					if (inlineEdit.edit && inlineEdit.edit.kind === 'rename' && row.node.rootKey === inlineEdit.edit.rootKey && row.node.rel === inlineEdit.edit.rel) {
 						return (
@@ -681,6 +786,8 @@ export const ExplorerTree = forwardRef<WorkspaceExplorerHandle, ExplorerTreeProp
 							missingSuffix={missingRootKeys.has(row.node.rootKey) && row.node.rel === '' ? t('app.folderMissingSuffix') : ''}
 							activeDepth={activeDepthOf(row)}
 							dropTarget={dnd.dropTargetKey === row.key}
+							matchRanges={highlightByKey.get(row.key) as ExplorerFilterRange[] | undefined}
+							matchCount={countByKey.get(row.key)}
 							style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: vi.size, transform: `translateY(${vi.start}px)` }}
 							draggable={Boolean(actionsOf(row.node.rootKey))}
 							onDragStart={(e) => dnd.onRowDragStart(e, row)}

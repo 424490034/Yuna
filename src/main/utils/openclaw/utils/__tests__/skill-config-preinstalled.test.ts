@@ -161,4 +161,72 @@ describe('ensurePreinstalledSkillsInstalled', () => {
       false,
     );
   });
+
+  // 写入带 targets 的清单文件（targets 传入时写入，否则省略字段）
+  async function writeManifestWithTargets(
+    root: string,
+    skills: Array<{ slug: string; targets?: string[] }>,
+  ): Promise<string> {
+    const manifestPath = join(root, 'preinstalled-manifest.json');
+    await writeFile(
+      manifestPath,
+      JSON.stringify({
+        skills: skills.map((item) =>
+          item.targets ? { slug: item.slug, local: true, targets: item.targets } : { slug: item.slug, local: true },
+        ),
+      }),
+      'utf-8',
+    );
+    return manifestPath;
+  }
+
+  it('双目标部署：targets 含 yuna 时同时部署 openclaw 与 yuna 目录', async () => {
+    const sourceRoot = await createTempDir('yuanx-skill-src-');
+    const openclawRoot = await createTempDir('yuanx-skill-openclaw-');
+    const yunaRoot = await createTempDir('yuanx-skill-yuna-');
+    await writeSkill(sourceRoot, 'webapp-testing', 'webapp-testing V1');
+    await writeLock(sourceRoot, [{ slug: 'webapp-testing', contentHash: 'hash-v1' }]);
+    const manifestPath = await writeManifestWithTargets(sourceRoot, [
+      { slug: 'webapp-testing', targets: ['openclaw', 'yuna'] },
+    ]);
+
+    await ensurePreinstalledSkillsInstalled({
+      manifestPath,
+      sourceRoot,
+      targetRoot: openclawRoot,
+      yunaTargetRoot: yunaRoot,
+    });
+
+    // info 两个目标目录均完成部署且写入 marker
+    expect(await readFile(join(openclawRoot, 'webapp-testing', 'SKILL.md'), 'utf-8')).toBe(
+      'webapp-testing V1',
+    );
+    expect(await readFile(join(yunaRoot, 'webapp-testing', 'SKILL.md'), 'utf-8')).toBe(
+      'webapp-testing V1',
+    );
+    expect((await readMarker(openclawRoot, 'webapp-testing')).version).toBe('hash-v1');
+    expect((await readMarker(yunaRoot, 'webapp-testing')).version).toBe('hash-v1');
+  });
+
+  it('缺省目标：targets 未设置时仅部署 openclaw，不进 yuna 目录', async () => {
+    const sourceRoot = await createTempDir('yuanx-skill-src-');
+    const openclawRoot = await createTempDir('yuanx-skill-openclaw-');
+    const yunaRoot = await createTempDir('yuanx-skill-yuna-');
+    await writeSkill(sourceRoot, 'cron-info', 'cron-info V1');
+    await writeLock(sourceRoot, [{ slug: 'cron-info', contentHash: 'hash-v1' }]);
+    const manifestPath = await writeManifestWithTargets(sourceRoot, [
+      { slug: 'cron-info' },
+    ]);
+
+    await ensurePreinstalledSkillsInstalled({
+      manifestPath,
+      sourceRoot,
+      targetRoot: openclawRoot,
+      yunaTargetRoot: yunaRoot,
+    });
+
+    // info openclaw 已部署，yuna 目录未被创建
+    expect(existsSync(join(openclawRoot, 'cron-info', 'SKILL.md'))).toBe(true);
+    expect(existsSync(join(yunaRoot, 'cron-info'))).toBe(false);
+  });
 });

@@ -40,10 +40,31 @@ export function useCliConfigSubmit(deps: UseCliConfigSubmitDeps) {
       };
       // info Claude detailed 模式：不写主模型（角色模型写 env）
       noPrimaryModel?: boolean;
+      // info 多模态（图片输入）开关（缺省不改写既有值）
+      supportsImage?: boolean;
+      // info 1M 上下文开关（缺省不改写既有值）
+      maxContext?: boolean;
+      // info 启动参数（空串显式清空）
+      parameters?: string;
     }) => {
-      const { modelId, config, modelMeta, noPrimaryModel } = input;
+      const {
+        modelId,
+        config,
+        modelMeta,
+        noPrimaryModel,
+        supportsImage,
+        maxContext,
+        parameters,
+      } = input;
       if (!editingProvider) return;
-      await upsertProviderConfig(editingProvider.id, { modelId, config });
+      await upsertProviderConfig(editingProvider.id, {
+        modelId,
+        config,
+        // info 模型能力三字段仅在显式携带时写入，缺省由 upsert 保留既有值
+        ...(supportsImage !== undefined ? { supportsImage } : {}),
+        ...(maxContext !== undefined ? { maxContext } : {}),
+        ...(parameters !== undefined ? { parameters } : {}),
+      });
       // info DSH 配置由托管服务自身管理，保存仅落 preference，不写配置文件
       if (
         currentProviderId === editingProvider.id &&
@@ -82,10 +103,24 @@ export function useCliConfigSubmit(deps: UseCliConfigSubmitDeps) {
         supportsReasoning?: boolean;
         supportsImage?: boolean;
       };
+      // info 多模态（图片输入）开关（缺省不改写既有值）
+      supportsImage?: boolean;
+      // info 1M 上下文开关（缺省不改写既有值）
+      maxContext?: boolean;
+      // info 启动参数（空串显式清空）
+      parameters?: string;
     }) => {
       await upsertProviderConfig(CLI_API_GATEWAY_PROVIDER_ID, {
         modelId: input.modelId,
         config: input.config,
+        // info 模型能力三字段仅在显式携带时写入，缺省由 upsert 保留既有值
+        ...(input.supportsImage !== undefined
+          ? { supportsImage: input.supportsImage }
+          : {}),
+        ...(input.maxContext !== undefined
+          ? { maxContext: input.maxContext }
+          : {}),
+        ...(input.parameters !== undefined ? { parameters: input.parameters } : {}),
       });
       // info DSH 配置由托管服务自身管理，保存仅落 preference，不写配置文件
       if (

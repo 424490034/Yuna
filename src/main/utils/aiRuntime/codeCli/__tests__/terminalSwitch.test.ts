@@ -47,6 +47,7 @@ jest.mock('../../../nodeServer/server/ai/codeCli/runtime', () => ({
   buildLaunchEnv: jest.fn(),
   resolveToolProvider: jest.fn(),
   detectToolSource: jest.fn(),
+  resolveProviderConfigBlock: jest.fn(),
 }));
 
 import { buildCodeCliTerminalOrder } from '../terminalSwitch';
@@ -54,11 +55,13 @@ import {
   buildLaunchEnv,
   resolveToolProvider,
   detectToolSource,
+  resolveProviderConfigBlock,
 } from '../../../nodeServer/server/ai/codeCli/runtime';
 
 const mockBuildLaunchEnv = buildLaunchEnv as jest.Mock;
 const mockResolveToolProvider = resolveToolProvider as jest.Mock;
 const mockDetectToolSource = detectToolSource as jest.Mock;
+const mockResolveProviderConfigBlock = resolveProviderConfigBlock as jest.Mock;
 
 describe('buildCodeCliTerminalOrder（win32 PowerShell 分支）', () => {
   beforeEach(() => {
@@ -75,6 +78,8 @@ describe('buildCodeCliTerminalOrder（win32 PowerShell 分支）', () => {
       ANTHROPIC_AUTH_TOKEN: 'sk-test',
       DISABLE_AUTOUPDATER: '1',
     });
+    // info 默认当前供应商无配置块（未配置启动副指令，命令不追加）
+    mockResolveProviderConfigBlock.mockResolvedValue(null);
   });
 
   it('未知 preset 返回 null', async () => {
@@ -117,5 +122,36 @@ describe('buildCodeCliTerminalOrder（win32 PowerShell 分支）', () => {
     expect(result!.order).toContain('; claude');
     // info 短启动命令：直接调用可执行文件
     expect(result!.execOrder).toBe('claude');
+  });
+
+  it('托管安装：当前供应商配置带启动副指令时拼进 order 与 execOrder', async () => {
+    mockDetectToolSource.mockResolvedValue('managed');
+    mockResolveProviderConfigBlock.mockResolvedValue({ parameters: '--auto' });
+    const result = await buildCodeCliTerminalOrder('claude-code');
+    expect(result).not.toBeNull();
+    // info 完整命令串与短启动命令都携带副指令（与面板启动同源语义）
+    expect(result!.order).toContain('exec -- claude --auto');
+    expect(result!.execOrder).toBe(
+      '& "$env:USERPROFILE\\.yuan-platform\\bin\\mise.exe" exec -- claude --auto',
+    );
+  });
+
+  it('系统安装：副指令直接拼接在可执行文件后', async () => {
+    mockDetectToolSource.mockResolvedValue('system');
+    mockResolveProviderConfigBlock.mockResolvedValue({ parameters: '-p ok' });
+    const result = await buildCodeCliTerminalOrder('claude-code');
+    expect(result).not.toBeNull();
+    expect(result!.order).toContain('; claude -p ok');
+    expect(result!.execOrder).toBe('claude -p ok');
+  });
+
+  it('启动副指令含不安全字符：拒绝构建（不产出命令）', async () => {
+    mockDetectToolSource.mockResolvedValue('managed');
+    mockResolveProviderConfigBlock.mockResolvedValue({
+      parameters: '--print; rm -rf /',
+    });
+    await expect(buildCodeCliTerminalOrder('claude-code')).rejects.toThrow(
+      '启动参数包含不安全字符',
+    );
   });
 });

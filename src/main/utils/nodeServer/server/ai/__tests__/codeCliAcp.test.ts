@@ -57,18 +57,75 @@ jest.mock('../../ideAsync/chatRpc', () => ({
 // info mock 编码 CLI 偏好存储（安装态分支 envMode 产出断言；默认托管安装）
 // info 路径以 handler 内 require 的模块身份为准（jest 按解析后模块匹配 mock）
 const mockInstallStatus: Record<string, string> = {};
+// info per-provider 配置块（对话框模型驱动写盘入参断言用，含能力开关与启动副指令）
+const mockCliProviders: Record<
+  string,
+  Record<
+    string,
+    {
+      modelId?: string;
+      config?: Record<string, unknown>;
+      supportsImage?: boolean;
+      maxContext?: boolean;
+      parameters?: string;
+    }
+  >
+> = {};
+// info 工具当前供应商（ACP spawn 副指令取数断言用）
+const mockCliCurrent: Record<string, string | null | undefined> = {};
 jest.mock('../../../store/ai/binaryPreference', () => ({
   BinaryPreferenceStore: {
     getToolStates: async () => ({
-      'opencode': { installStatus: mockInstallStatus['opencode'] ?? 'installed' },
+      'opencode': {
+        installStatus: mockInstallStatus['opencode'] ?? 'installed',
+        providers: mockCliProviders['opencode'],
+        current: mockCliCurrent['opencode'],
+      },
+      'claude-code': {
+        installStatus: mockInstallStatus['claude-code'] ?? 'installed',
+        providers: mockCliProviders['claude-code'],
+        current: mockCliCurrent['claude-code'],
+      },
     }),
     setAcpEnabled: async () => undefined,
   },
 }));
 
+// info mock 对话框模型驱动写盘入口（真实实现依赖完整写盘链路，handler 层仅断言入参契约）
+jest.mock('../codeCli/writeConfig', () => ({
+  writeForProvider: jest.fn(),
+}));
+
+// info 部分共享运行时：保留 buildLaunchEnv 等真实实现，仅 mock 提供商解析（对话框模型驱动凭证来源）
+jest.mock('../codeCli/runtime', () => ({
+  ...jest.requireActual('../codeCli/runtime'),
+  resolveProviderConfig: jest.fn(),
+}));
+
+// info mock IDE 设置快照（条目驱动解析数据源：模型条目 + 本地 provider 凭证）
+const mockIdeSnapshot: { models?: { providers?: unknown[]; entries?: unknown[] } } = {};
+jest.mock('../../../../aiRuntime/ide/chat/ideYunaSettingsStore', () => ({
+  getIdeYunaSettingsStore: () => ({
+    get: () => mockIdeSnapshot,
+  }),
+}));
+
+// info mock 平台账户缓存（ocm- 条目反解账户的真实数据源；splitPlatformEntryId 走真实实现）
+const mockPlatformAccounts: Array<Record<string, unknown>> = [];
+jest.mock('../../../../aiRuntime/ide/chat/openclawAccountCache', () => ({
+  ensureOpenClawAccountCacheFresh: () => undefined,
+  getCachedOpenClawAccounts: () => mockPlatformAccounts,
+}));
+
 // info 被测模块与被 mock 的存储层（jest.mock 提升后 import 拿到 mock 引用）
 import * as handlers from '../codeCliAcp';
 import * as chatRpcModule from '../../ideAsync/chatRpc';
+import * as writeConfigModule from '../codeCli/writeConfig';
+import * as runtimeModule from '../codeCli/runtime';
+
+// info mock 引用（对话框模型驱动用例断言）
+const writeForProviderMock = writeConfigModule.writeForProvider as jest.Mock;
+const resolveProviderConfigMock = runtimeModule.resolveProviderConfig as jest.Mock;
 
 // info mock 存储层形状（宽松于真实模块签名：cliId 字符串直传、测试探针方法）
 type ChatRpcMock = {
@@ -88,6 +145,12 @@ describe('codeCliAcp handlers', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     handlers.setAcpServiceForTest(mockService);
+    // info 条目/账户数据逐用例重置（防止用例间污染）
+    delete mockIdeSnapshot.models;
+    mockPlatformAccounts.length = 0;
+    // info per-provider 配置块与当前供应商逐用例重置（写盘开关/spawn 副指令用例隔离）
+    for (const key of Object.keys(mockCliProviders)) delete mockCliProviders[key];
+    for (const key of Object.keys(mockCliCurrent)) delete mockCliCurrent[key];
   });
 
   // info startSession 缺 threadId → 错误出口
@@ -140,6 +203,179 @@ describe('codeCliAcp handlers', () => {
     });
     await handlers.acpStartSessionHandler({ threadId: 't9', cliId: 'claude-code' } as never);
     expect(chatRpcMock.readIdeAcpBinding('t9')).toMatchObject({ threadId: 't9', cliId: 'claude-code', acpSessionId: 'sid-1' });
+  });
+
+  // info 对话框模型驱动（写盘型 CLI）：目录 id 解析所选提供商 → 结构化写盘（enable 语义联动 current）
+  it('startSession 目录模型驱动写盘型 CLI 执行 writeForProvider', async () => {
+    (mockService.ensureSession as jest.Mock).mockResolvedValue({
+      acpSessionId: 'sid-m1', models: [], modes: [], configOptions: [], authMethods: [],
+    });
+    mockCliProviders['opencode'] = { 'prov-1': { modelId: 'prov-1/main-model', config: { detailed: true } } };
+    resolveProviderConfigMock.mockResolvedValue({ apiKey: 'sk-1', baseUrl: 'https://api.example.com', model: 'm1', providerName: 'p1' });
+    writeForProviderMock.mockResolvedValue({ ok: true });
+    const result = await handlers.acpStartSessionHandler({ threadId: 't-m1', cliId: CodeCli.OPEN_CODE, model: 'prov-1/main-model' } as never);
+    expect('error' in result ? result.error : undefined).toBeUndefined();
+    expect(resolveProviderConfigMock).toHaveBeenCalledWith('prov-1');
+    // info 写盘入参契约：所选提供商 + 裸模型 id + 面板 configBlob + enable 语义联动
+    expect(writeForProviderMock).toHaveBeenCalledWith(expect.objectContaining({
+      toolId: CodeCli.OPEN_CODE,
+      providerId: 'prov-1',
+      model: 'main-model',
+      config: { detailed: true },
+      updateCurrent: true,
+    }));
+    // info 目录 id 不允许裸名下发 setConfigOption（CLI 仅识别自身 config id）
+    expect(mockService.setConfig).not.toHaveBeenCalled();
+  });
+
+  // info 对话框模型驱动（env 型 CLI）：不触发写盘，凭证以解析结果构建（antigravity 为纯 env 注入型）
+  it('startSession 目录模型驱动 env 型 CLI 不写盘', async () => {
+    (mockService.ensureSession as jest.Mock).mockResolvedValue({
+      acpSessionId: 'sid-m2', models: [], modes: [], configOptions: [], authMethods: [],
+    });
+    resolveProviderConfigMock.mockResolvedValue({ apiKey: 'sk-1', baseUrl: 'https://api.example.com', model: 'm1', providerName: 'p1' });
+    const result = await handlers.acpStartSessionHandler({ threadId: 't-m2', cliId: CodeCli.ANTIGRAVITY_CLI, model: 'prov-1/main-model' } as never);
+    expect('error' in result ? result.error : undefined).toBeUndefined();
+    expect(writeForProviderMock).not.toHaveBeenCalled();
+    // info 非目录 id 之外的模型驱动不落 setConfig（默认选中兜底仅在模型列表命中时纠正）
+    expect(mockService.setConfig).not.toHaveBeenCalled();
+  });
+
+  // info 对话框模型驱动：目录前缀提供商不可用 → 错误出口且不启动会话（不 spawn）
+  it('startSession 提供商不可用返回错误且不 ensureSession', async () => {
+    resolveProviderConfigMock.mockResolvedValue(null);
+    const result = await handlers.acpStartSessionHandler({ threadId: 't-m3', cliId: CodeCli.OPEN_CODE, model: 'gone/main-model' } as never);
+    expect(result).toMatchObject({ error: { errorKind: 'unknown' } });
+    expect(String((result as { error?: { message?: string } }).error?.message)).toContain('不可用');
+    expect(mockService.ensureSession).not.toHaveBeenCalled();
+  });
+
+  // info 默认选中兜底：CLI 上报当前模型与所选不一致时按目录模型 id 匹配会话模型列表后纠正
+  it('startSession 默认选中兜底匹配会话模型列表', async () => {
+    (mockService.ensureSession as jest.Mock).mockResolvedValue({
+      acpSessionId: 'sid-m4', currentModelId: 'other-model',
+      models: [{ modelId: 'opencode/main-model', name: 'Main' }, { modelId: 'other', name: 'Other' }],
+      modes: [], configOptions: [], authMethods: [],
+    });
+    resolveProviderConfigMock.mockResolvedValue({ apiKey: 'sk-1', baseUrl: 'https://api.example.com', model: 'm1', providerName: 'p1' });
+    writeForProviderMock.mockResolvedValue({ ok: true });
+    await handlers.acpStartSessionHandler({ threadId: 't-m4', cliId: CodeCli.OPEN_CODE, model: 'prov-1/main-model' } as never);
+    // info 命中以裸模型 id 结尾的 CLI config id，纠正为 CLI 语义模型条目
+    expect(mockService.setConfig).toHaveBeenCalledWith('t-m4', { model: 'opencode/main-model' });
+  });
+
+  // info 非目录 id（无 / 前缀）沿用既有 setConfig 语义（CLI 配置 id 直传）
+  it('startSession 非目录模型 id 沿用既有 setConfig 语义', async () => {
+    (mockService.ensureSession as jest.Mock).mockResolvedValue({
+      acpSessionId: 'sid-m5', models: [], modes: [], configOptions: [], authMethods: [],
+    });
+    await handlers.acpStartSessionHandler({ threadId: 't-m5', cliId: CodeCli.CLAUDE_CODE, model: 'legacy-cli-model' } as never);
+    expect(mockService.setConfig).toHaveBeenCalledWith('t-m5', { model: 'legacy-cli-model' });
+    expect(resolveProviderConfigMock).not.toHaveBeenCalled();
+  });
+
+  // info 对话框条目驱动（截图回归）：ocm- 平台分组条目经账户缓存反解 accountId → env 型注入账户凭证
+  it('startSession ocm- 平台条目驱动 env 型 CLI 注入账户凭证', async () => {
+    (mockService.ensureSession as jest.Mock).mockResolvedValue({
+      acpSessionId: 'sid-p1', models: [], modes: [], configOptions: [], authMethods: [],
+    });
+    const accountId = 'custom-cbacea84-a1b6-42f1-a1e9-6fdccf74a5b7';
+    mockIdeSnapshot.models = {
+      entries: [
+        { id: `ocm-${accountId}-deepseek-v4-flash`, providerId: `ocp-${accountId}`, displayName: 'DeepSeek V4 Flash', requestName: 'deepseek-v4-flash' },
+      ],
+      providers: [{ id: `ocp-${accountId}`, displayName: 'Custom', paradigm: 'openai-compatible' }],
+    };
+    mockPlatformAccounts.length = 0;
+    mockPlatformAccounts.push({
+      id: accountId, vendorId: 'custom', label: 'Custom', baseUrl: 'https://api.example.com',
+      apiProtocol: 'openai-completions', apiKey: 'sk-1', runtimeKey: 'custom-portal',
+    });
+    resolveProviderConfigMock.mockResolvedValue({ apiKey: 'sk-1', baseUrl: 'https://api.example.com', model: 'deepseek-v4-flash', providerName: 'Custom' });
+    const result = await handlers.acpStartSessionHandler({
+      threadId: 't-p1', cliId: CodeCli.ANTIGRAVITY_CLI, model: `ocm-${accountId}-deepseek-v4-flash`,
+    } as never);
+    expect('error' in result ? result.error : undefined).toBeUndefined();
+    // info 账户段最长前缀反解 → 平台账户凭证解析
+    expect(resolveProviderConfigMock).toHaveBeenCalledWith(accountId);
+    expect(writeForProviderMock).not.toHaveBeenCalled();
+    // info 目录条目 id 禁止整串下发 setConfig（CLI 仅识别自身模型 id）
+    expect(mockService.setConfig).not.toHaveBeenCalled();
+  });
+
+  // info 对话框条目驱动：平台条目 + 写盘型 CLI → writeForProvider 收账户 id + 条目元数据（enable 联动）
+  it('startSession 平台条目驱动写盘型 CLI 传账户 id 与条目元数据', async () => {
+    (mockService.ensureSession as jest.Mock).mockResolvedValue({
+      acpSessionId: 'sid-p2', models: [], modes: [], configOptions: [], authMethods: [],
+    });
+    const accountId = 'custom-cbacea84-a1b6-42f1-a1e9-6fdccf74a5b7';
+    mockIdeSnapshot.models = {
+      entries: [
+        { id: `ocm-${accountId}-deepseek-v4-flash`, providerId: `ocp-${accountId}`, displayName: 'DeepSeek V4 Flash', requestName: 'deepseek-v4-flash', contextWindowTokens: 131072 },
+      ],
+      providers: [{ id: `ocp-${accountId}`, displayName: 'Custom', paradigm: 'openai-compatible' }],
+    };
+    mockPlatformAccounts.length = 0;
+    mockPlatformAccounts.push({
+      id: accountId, vendorId: 'custom', label: 'Custom', baseUrl: 'https://api.example.com',
+      apiProtocol: 'openai-completions', apiKey: 'sk-1', runtimeKey: 'custom-portal',
+    });
+    mockCliProviders[CodeCli.CLAUDE_CODE] = { [accountId]: { config: { detailed: true } } };
+    resolveProviderConfigMock.mockResolvedValue({ apiKey: 'sk-1', baseUrl: 'https://api.example.com', model: 'deepseek-v4-flash', providerName: 'Custom' });
+    writeForProviderMock.mockResolvedValue({ ok: true });
+    const result = await handlers.acpStartSessionHandler({
+      threadId: 't-p2', cliId: CodeCli.CLAUDE_CODE, model: `ocm-${accountId}-deepseek-v4-flash`,
+    } as never);
+    expect('error' in result ? result.error : undefined).toBeUndefined();
+    expect(writeForProviderMock).toHaveBeenCalledWith(expect.objectContaining({
+      toolId: CodeCli.CLAUDE_CODE,
+      providerId: accountId,
+      model: 'deepseek-v4-flash',
+      modelMeta: { modelLabel: 'DeepSeek V4 Flash', contextWindow: 131072 },
+      updateCurrent: true,
+    }));
+    expect(mockService.setConfig).not.toHaveBeenCalled();
+  });
+
+  // info 对话框条目驱动：本地 provider 条目（uuid id）→ 本地快照凭证 + requestName，不联动面板 current
+  it('startSession 本地条目驱动写盘型 CLI 用本地凭证且不联动面板', async () => {
+    (mockService.ensureSession as jest.Mock).mockResolvedValue({
+      acpSessionId: 'sid-p3', models: [], modes: [], configOptions: [], authMethods: [],
+    });
+    mockIdeSnapshot.models = {
+      entries: [
+        { id: 'entry-local-1', providerId: 'prov-local-1', displayName: 'Local Model', requestName: 'local-model', contextWindowTokens: 128000 },
+      ],
+      providers: [
+        { id: 'prov-local-1', displayName: 'Local Prov', paradigm: 'openai-compatible', apiKey: 'sk-local', baseURL: 'https://local.example.com' },
+      ],
+    };
+    mockPlatformAccounts.length = 0;
+    writeForProviderMock.mockResolvedValue({ ok: true });
+    const result = await handlers.acpStartSessionHandler({
+      threadId: 't-p3', cliId: CodeCli.OPEN_CODE, model: 'entry-local-1',
+    } as never);
+    expect('error' in result ? result.error : undefined).toBeUndefined();
+    // info 本地条目不走平台账户解析
+    expect(resolveProviderConfigMock).not.toHaveBeenCalled();
+    expect(writeForProviderMock).toHaveBeenCalledWith(expect.objectContaining({
+      toolId: CodeCli.OPEN_CODE,
+      providerId: 'prov-local-1',
+      model: 'local-model',
+      modelMeta: { modelLabel: 'Local Model', contextWindow: 128000 },
+      updateCurrent: false,
+    }));
+  });
+
+  // info 条目不存在且无 '/' 前缀 → 明确报错（目录 id 失效场景，不再 legacy setConfig 整串下发）
+  it('startSession 条目不存在的非目录 id 返回错误且不启动', async () => {
+    mockIdeSnapshot.models = { entries: [], providers: [] };
+    const result = await handlers.acpStartSessionHandler({
+      threadId: 't-p4', cliId: CodeCli.CLAUDE_CODE, model: 'ocm-gone-deepseek-v4-flash',
+    } as never);
+    expect(result).toMatchObject({ error: { errorKind: 'unknown' } });
+    expect(String((result as { error?: { message?: string } }).error?.message)).toContain('模型条目不存在');
+    expect(mockService.ensureSession).not.toHaveBeenCalled();
   });
 
   // info T20：prompt 直发消息落库（binding 元数据进 meta）+ 即返 turnId/msgId
@@ -241,6 +477,64 @@ describe('codeCliAcp handlers', () => {
     expect(system.envMode).toBe('system');
     expect(system.env.MISE_DATA_DIR).toBeUndefined();
     mockInstallStatus[CodeCli.OPEN_CODE] = 'installed';
+  });
+
+  // info 启动能力开关（多模态/1M 上下文）在 ACP 写盘链路的应用：providerConfig 开关覆盖条目元数据
+  it('startSession 写盘应用 providerConfig 能力开关（supportsImage + maxContext）', async () => {
+    (mockService.ensureSession as jest.Mock).mockResolvedValue({
+      acpSessionId: 'sid-cap1', models: [], modes: [], configOptions: [], authMethods: [],
+    });
+    // info 当前供应商显式开两个开关（131072 窗口应抬升到 1M，多模态应为 true）
+    mockCliProviders[CodeCli.OPEN_CODE] = {
+      'prov-cap': { config: {}, supportsImage: true, maxContext: true },
+    };
+    mockCliCurrent[CodeCli.OPEN_CODE] = 'prov-cap';
+    writeForProviderMock.mockResolvedValue({ ok: true });
+    mockIdeSnapshot.models = {
+      entries: [
+        { id: 'entry-cap-1', providerId: 'prov-cap', displayName: 'Cap Model', requestName: 'cap-model', contextWindowTokens: 131072 },
+      ],
+      providers: [
+        { id: 'prov-cap', displayName: 'Local', paradigm: 'openai-compatible', apiKey: 'sk-cap', baseURL: 'https://local.example.com' },
+      ],
+    };
+    const result = await handlers.acpStartSessionHandler({
+      threadId: 't-cap1', cliId: CodeCli.OPEN_CODE, model: 'entry-cap-1',
+    } as never);
+    expect('error' in result ? result.error : undefined).toBeUndefined();
+    // info 写盘元数据：窗口取 max(目录, 1M)，多模态以开关值为准
+    expect(writeForProviderMock).toHaveBeenCalledWith(expect.objectContaining({
+      modelMeta: { modelLabel: 'Cap Model', contextWindow: 1_000_000, supportsImage: true },
+    }));
+  });
+
+  // info ACP 启动副指令：native 形态（CLI 本体进程）拼进 spawn args（与面板/终端统一携带）
+  it('getSpawnSpec native 形态追加启动副指令', async () => {
+    mockCliProviders[CodeCli.OPEN_CODE] = { 'prov-spawn': { parameters: '--auto' } };
+    mockCliCurrent[CodeCli.OPEN_CODE] = 'prov-spawn';
+    const spec = await handlers.getSpawnSpecForTest(CodeCli.OPEN_CODE);
+    // info opencode native 形态：acp 子命令之后追加副指令（whitespace 分词）
+    expect(spec.args).toEqual(['acp', '--auto']);
+  });
+
+  // info ACP 启动副指令：adapter 形态（协议桥接二进制）不追加，避免 CLI 私有 flag 被桥接器拒参
+  it('getSpawnSpec adapter 形态不追加启动副指令', async () => {
+    mockCliProviders[CodeCli.CLAUDE_CODE] = { 'prov-spawn': { parameters: '--auto' } };
+    mockCliCurrent[CodeCli.CLAUDE_CODE] = 'prov-spawn';
+    const spec = await handlers.getSpawnSpecForTest(CodeCli.CLAUDE_CODE);
+    // info claude adapter 形态：args 保持原样（桥接器进程不接收 CLI 私有 flag）
+    expect(spec.args).toEqual([]);
+  });
+
+  // info ACP 启动副指令：不安全字符与启动器同源拒绝（spawn 构建直接失败）
+  it('getSpawnSpec 副指令不安全时拒绝构建', async () => {
+    mockCliProviders[CodeCli.OPEN_CODE] = {
+      'prov-spawn': { parameters: '--print; rm -rf /' },
+    };
+    mockCliCurrent[CodeCli.OPEN_CODE] = 'prov-spawn';
+    await expect(handlers.getSpawnSpecForTest(CodeCli.OPEN_CODE)).rejects.toThrow(
+      '启动参数包含不安全字符',
+    );
   });
 });
 

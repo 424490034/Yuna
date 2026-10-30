@@ -49,6 +49,8 @@ export interface SearchSettings {
 	showLineNumbers: boolean;
 	/** search.useIgnoreFiles：使用 .gitignore/.ignore */
 	useIgnoreFiles: boolean;
+	/** search.respectExcludeSettings：使用排除设置（search.exclude / files.exclude 叠加；与忽略文件层独立） */
+	respectExcludeSettings: boolean;
 	/** search.useGlobalIgnoreFiles：使用 git 全局忽略文件（依赖 useIgnoreFiles） */
 	useGlobalIgnoreFiles: boolean;
 	/** search.useParentIgnoreFiles：使用父目录忽略文件（依赖 useIgnoreFiles） */
@@ -70,6 +72,7 @@ export const DEFAULT_SEARCH_SETTINGS: SearchSettings = {
 	smartCase: true,
 	showLineNumbers: true,
 	useIgnoreFiles: true,
+	respectExcludeSettings: true,
 	useGlobalIgnoreFiles: false,
 	useParentIgnoreFiles: false,
 	encoding: 'utf8',
@@ -133,6 +136,7 @@ function sanitize(raw: Partial<SearchSettings> | undefined): SearchSettings {
 		smartCase: bool(raw?.smartCase, DEFAULT_SEARCH_SETTINGS.smartCase),
 		showLineNumbers: bool(raw?.showLineNumbers, DEFAULT_SEARCH_SETTINGS.showLineNumbers),
 		useIgnoreFiles: bool(raw?.useIgnoreFiles, DEFAULT_SEARCH_SETTINGS.useIgnoreFiles),
+		respectExcludeSettings: bool(raw?.respectExcludeSettings, DEFAULT_SEARCH_SETTINGS.respectExcludeSettings),
 		// info 全局/父目录忽略依赖主开关：主开关关闭时两者强制关闭
 		useGlobalIgnoreFiles: bool(raw?.useGlobalIgnoreFiles, DEFAULT_SEARCH_SETTINGS.useGlobalIgnoreFiles) && bool(raw?.useIgnoreFiles, true),
 		useParentIgnoreFiles: bool(raw?.useParentIgnoreFiles, DEFAULT_SEARCH_SETTINGS.useParentIgnoreFiles) && bool(raw?.useIgnoreFiles, true),
@@ -156,4 +160,46 @@ export function toMaxFileSizeBytes(maxFileSizeMb: number): number | undefined {
 		return undefined;
 	}
 	return Math.floor(maxFileSizeMb * 1024 * 1024);
+}
+
+/**
+ * 文件类型预设（搜索 include 快捷选用）：主流后端语言源码扩展名 glob。
+ * 语义镜像主进程 searchExcludeDefaults 的 BACKEND_SOURCE_INCLUDE_PRESETS
+ * （渲染层不能直接 import 主进程模块，两处常量需同步维护）。
+ */
+export const SEARCH_INCLUDE_PRESETS: ReadonlyArray<{ label: string; value: string }> = [
+	{ label: 'Py', value: '*.py' },
+	{ label: 'Go', value: '*.go' },
+	{ label: 'Java', value: '*.java' },
+	{ label: 'Kotlin', value: '*.kt' },
+	{ label: 'RS', value: '*.rs' },
+	{ label: 'PHP', value: '*.php' },
+	{ label: 'Ruby', value: '*.rb' },
+	{ label: 'C', value: '*.c' },
+	{ label: 'C++', value: '*.cpp' },
+	{ label: 'C#', value: '*.cs' },
+	{ label: 'Swift', value: '*.swift' },
+	{ label: 'Scala', value: '*.scala' },
+];
+
+/**
+ * toggle include 预设：输入串中已含该 glob 则移除，否则追加（空白/逗号分隔，去重保持顺序）。
+ * 分隔语义与 useContentSearch 的 parseGlobs 一致。
+ */
+export function toggleIncludePreset(raw: string, glob: string): string {
+	// 现有项解析（空白/逗号分隔，剔除空项）
+	const items = raw.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+	// toggle：存在则移除，否则追加
+	const next = items.includes(glob) ? items.filter((item) => item !== glob) : [...items, glob];
+	// 去重保持首次出现顺序
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const item of next) {
+		if (seen.has(item)) {
+			continue;
+		}
+		seen.add(item);
+		out.push(item);
+	}
+	return out.join(' ');
 }
