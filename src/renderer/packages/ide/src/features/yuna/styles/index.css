@@ -4329,7 +4329,9 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   min-width: 0;
 }
 
-.ref-turn-container:not(:last-child) {
+/* 非末轮容器间距：依赖显式 --last 标记而非 :last-child，
+   因 track 尾部常驻兄弟节点（AcpStream/权限卡/队列条）使最后轮次永失 :last-child */
+.ref-turn-container:not(.ref-turn-container--last) {
   padding-bottom: 50px;
 }
 
