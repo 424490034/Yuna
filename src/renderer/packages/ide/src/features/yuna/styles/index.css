@@ -33854,10 +33854,6 @@ select.ref-settings-native-select:focus {
 	margin-top: -8px;
 }
 
-.ref-settings-a-lead-compact {
-	margin-bottom: 10px;
-}
-
 .ref-settings-a-status-error {
 	color: var(--void-status-error);
 }
@@ -33963,7 +33959,7 @@ select.ref-settings-native-select:focus {
 	align-items: center;
 	justify-content: center;
 	border-radius: inherit;
-	font-weight: 600;
+	font-weight: 700;
 	background: var(--void-overlay-scrim);
 	color: var(--void-fg-0);
 }
