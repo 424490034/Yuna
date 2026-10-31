@@ -93,6 +93,37 @@ describe('IdeHistoryUrlHandler 跨会话磁盘兜底', () => {
     expect(options.map((option) => option.value).sort()).toEqual(['disk-1', 'mem-1']);
   });
 
+  it('只读聚焦会话：磁盘兜底仅扫源目录，不可枚举注册表全目录', async () => {
+    const source = fs.mkdtempSync(path.join(os.tmpdir(), 'ide-history-seance-'));
+    fs.writeFileSync(path.join(source, 'source-1.md'), '源会话转录', 'utf-8');
+    try {
+      const context = {
+        sessionId: 'seance-1',
+        seanceSourceArtifactsDir: source,
+      } as ResolveContext;
+      const handler = new IdeHistoryUrlHandler();
+      // info 索引：源目录磁盘转录在列，注册表目录的磁盘转录不可见
+      const index = await handler.resolve(makeUrl(''), context);
+      expect(index.content).toContain('history://source-1');
+      expect(index.content).not.toContain('history://disk-1');
+      // info 源目录转录可读
+      const hit = await handler.resolve(makeUrl('source-1'), context);
+      expect(hit.content).toContain('源会话转录');
+      // info 注册表目录的磁盘转录按未知线程报错（不回退全量扫描）
+      await expect(handler.resolve(makeUrl('disk-1'), context)).rejects.toThrow(/Unknown history thread/);
+      // info 补全同样受限
+      const options = await handler.complete(undefined, context);
+      const values = options.map((option) => option.value);
+      expect(values).toContain('source-1');
+      expect(values).not.toContain('disk-1');
+      // info locate 不得指向注册表目录的转录
+      expect(await handler.locate(makeUrl('disk-1'), context)).toBeNull();
+      expect(await handler.locate(makeUrl('source-1'), context)).toBe(path.join(source, 'source-1.md'));
+    } finally {
+      fs.rmSync(source, { recursive: true, force: true });
+    }
+  });
+
   it('磁盘 JSONL 会话文件兜底命中 + locate 返回路径', async () => {
     const sessionFile = path.join(dir, 'sess-1.jsonl');
     await writeSessionFile(sessionFile, { threadId: 'sess-1', workspaceKey: 'w', title: 'x', createdAt: 1 }, [

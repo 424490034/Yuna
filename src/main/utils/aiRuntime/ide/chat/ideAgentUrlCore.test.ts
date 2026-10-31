@@ -10,9 +10,15 @@ import {
 import { AgentRegistryCore } from '../registry/agentRegistryCore';
 import type { InternalUrl, WriteContext } from './ideUrlRouterTypes';
 
-/** 最小 InternalUrl 桩 */
+/** 最小 InternalUrl 桩（pathname/searchParams 由 URL 形态必备字段补齐） */
 function makeUrl(host: string): InternalUrl {
-  return { rawHost: host, hostname: host, href: `agent://${host}` } as unknown as InternalUrl;
+  return {
+    rawHost: host,
+    hostname: host,
+    href: `agent://${host}`,
+    pathname: '/',
+    searchParams: new URLSearchParams(),
+  } as unknown as InternalUrl;
 }
 
 describe('IdeAgentUrlHandler 跨会话磁盘合并', () => {
@@ -88,7 +94,7 @@ describe('IdeAgentUrlHandler 跨会话磁盘合并', () => {
     setIrcSendProvider(undefined);
   });
 
-  it('write 鉴权失败返回拒绝文本', async () => {
+  it('write 鉴权失败：回执携带 isError（写失败可辨识）', async () => {
     setIrcSendProvider({
       resolveSenderId: () => 'main',
       canSend: () => ({ ok: false, error: 'IRC 未启用' }),
@@ -97,6 +103,8 @@ describe('IdeAgentUrlHandler 跨会话磁盘合并', () => {
     });
     const result = await new IdeAgentUrlHandler().write(makeUrl('sub-1'), 'x', {} as WriteContext);
     expect(JSON.stringify(result)).toContain('IRC 未启用');
+    // info 拒绝文本之外必须置错误标记，避免被当作成功投递
+    expect(result.isError).toBe(true);
     setIrcSendProvider(undefined);
   });
 });

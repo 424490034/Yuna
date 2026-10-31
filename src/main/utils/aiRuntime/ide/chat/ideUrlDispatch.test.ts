@@ -7,9 +7,10 @@ import { IdeLocalUrlHandler } from './ideLocalUrlCore';
 import { IdeXdevProtocolHandler } from './ideXdevProtocol';
 import { makeXdevTool } from './ideXdevCore.testHelpers';
 import type { XdevState } from './ideXdevCore';
-import { executeInternalUrlRead, executeInternalUrlWrite, isIdeUrlTarget, parseIdeUrlFileWriteTarget } from './ideUrlDispatch';
-import type { ResolveContext, UrlToolSession } from './ideUrlRouterTypes';
+import { executeInternalUrlRead, executeInternalUrlWrite, isIdeUrlTarget, parseIdeUrlFileWriteTarget, resolveUrlWriteGateAction } from './ideUrlDispatch';
+import type { InternalUrl, ProtocolHandler, ResolveContext, UrlToolSession } from './ideUrlRouterTypes';
 import { parseInternalUrl } from './ideUrlParseCore';
+import type { InteractionSafetySettings } from './toolPermissionRuleEngine';
 
 /** 构建路由环境（local + xd handler 注册；返回会话上下文） */
 async function makeEnv(): Promise<{ context: ResolveContext; session: UrlToolSession; root: string; state: XdevState }> {
@@ -174,6 +175,121 @@ describe('read/write 协议路由分流', () => {
 		} finally {
 			await fs.rm(env.root, { recursive: true, force: true });
 		}
+	});
+
+	it('write：cancels 目标只读模式放行；非 cancels 的 workspace 写仍拒', async () => {
+		const env = await makeEnv();
+		const router = IdeUrlRouter.instance();
+		// info 声明一个 workspace 类别的可写 scheme：cancels 命中时只读模式放行，否则拒
+		const cancelHandler: ProtocolHandler = {
+			scheme: 'demojob',
+			spec: {
+				backing: 'device',
+				selectors: 'none',
+				immutable: true,
+				write: {
+					via: 'handler',
+					payload: 'verbatim',
+					scope: 'workspace',
+					// info tier=read：本用例只验证 cancels 只读放行门，审批门（exec/write）由 resolveUrlWriteGateAction 套件覆盖
+					tier: () => 'read',
+					cancels: (url: InternalUrl) => (url.rawPathname ?? '').endsWith('/kill'),
+				},
+			},
+			async resolve(url) {
+				return { url: url.href, content: '', contentType: 'text/plain' };
+			},
+			async write() {
+				return { content: [{ type: 'text', text: 'cancelled' }] };
+			},
+		};
+		router.register(cancelHandler);
+		try {
+			const cancelled = await executeInternalUrlWrite('demojob://job-1/kill', '', {
+				enabled: true,
+				context: env.context,
+				readonlyMode: true,
+				writeContext: { session: env.session, toolCall: { id: 'cancels-1' } },
+			});
+			expect(cancelled).toBe('cancelled');
+			const mutated = await executeInternalUrlWrite('demojob://job-1/start', 'go', {
+				enabled: true,
+				context: env.context,
+				readonlyMode: true,
+				writeContext: { session: env.session, toolCall: { id: 'cancels-2' } },
+			});
+			expect(mutated).toContain('error: 当前会话为只读模式');
+		} finally {
+			await fs.rm(env.root, { recursive: true, force: true });
+		}
+	});
+});
+
+/** 构造安全设置快照（fail-closed 门测试用；缺省无规则 + rules 档） */
+function makeSafety(overrides?: Partial<InteractionSafetySettings>): InteractionSafetySettings {
+	return {
+		confirmWrites: false,
+		mistakeLimitEnabled: false,
+		mistakeThreshold: 3,
+		shellPermissionMode: 'rules',
+		skipSafeShellCommandsConfirm: false,
+		shouldAvoidPermissionPrompts: false,
+		toolPermissionRules: [],
+		...overrides,
+	};
+}
+
+describe('resolveUrlWriteGateAction（URL 写审批门 fail-closed）', () => {
+	it('规则无命中：rules 档 ask（不落兜底 pass）', () => {
+		expect(resolveUrlWriteGateAction({ safety: makeSafety(), policyKey: 'xd://memory_search' })).toBe('ask');
+		expect(resolveUrlWriteGateAction({ safety: makeSafety(), policyKey: 'proc' })).toBe('ask');
+	});
+
+	it('allow 规则命中：pass；deny 规则命中：reject', () => {
+		const allow = makeSafety({
+			toolPermissionRules: [{ behavior: 'allow', toolName: 'xd://memory_search' }],
+		});
+		expect(resolveUrlWriteGateAction({ safety: allow, policyKey: 'xd://memory_search' })).toBe('pass');
+		const deny = makeSafety({
+			toolPermissionRules: [{ behavior: 'deny', toolName: 'xd://memory_search' }],
+		});
+		expect(resolveUrlWriteGateAction({ safety: deny, policyKey: 'xd://memory_search' })).toBe('reject');
+	});
+
+	it('always 档无 ask 规则：pass；显式 ask 规则优先于 always 档', () => {
+		const always = makeSafety({ shellPermissionMode: 'always' });
+		expect(resolveUrlWriteGateAction({ safety: always, policyKey: 'xd://shell' })).toBe('pass');
+		const alwaysAsk = makeSafety({
+			shellPermissionMode: 'always',
+			toolPermissionRules: [{ behavior: 'ask', toolName: 'xd://shell' }],
+		});
+		expect(resolveUrlWriteGateAction({ safety: alwaysAsk, policyKey: 'xd://shell' })).toBe('ask');
+	});
+
+	it('url 入规则引擎匹配字段：ruleContent 命中目标 URL 时 deny 生效；无 url 时不命中', () => {
+		const denyByPath = makeSafety({
+			toolPermissionRules: [{ behavior: 'deny', toolName: 'local', ruleContent: 'local://secrets' }],
+		});
+		// info 带 url：归一 path 进匹配字段，ruleContent 子串命中 → reject
+		expect(
+			resolveUrlWriteGateAction({ safety: denyByPath, policyKey: 'local', url: 'local://secrets/keys.txt' }),
+		).toBe('reject');
+		// info 不带 url：匹配字段为空，规则不命中 → fail-closed ask
+		expect(resolveUrlWriteGateAction({ safety: denyByPath, policyKey: 'local' })).toBe('ask');
+		// info url 与规则目标无关：不命中 → ask（不误伤）
+		expect(
+			resolveUrlWriteGateAction({ safety: denyByPath, policyKey: 'local', url: 'local://notes/draft.md' }),
+		).toBe('ask');
+	});
+
+	it('url 入规则引擎匹配字段：allow 规则按目标 URL 命中时 pass', () => {
+		const allowByPath = makeSafety({
+			shellPermissionMode: 'rules',
+			toolPermissionRules: [{ behavior: 'allow', toolName: 'local', ruleContent: 'local://notes' }],
+		});
+		expect(
+			resolveUrlWriteGateAction({ safety: allowByPath, policyKey: 'local', url: 'local://notes/a.md' }),
+		).toBe('pass');
 	});
 });
 

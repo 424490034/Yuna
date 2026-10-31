@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
+import type { MnemopiMemoryHit } from '../chat/ideMemoryUrlCore';
 import type {
   MemoryBackend,
   MemoryBackendOperationContext,
@@ -66,6 +67,27 @@ export async function listMnemopiIds(agentDir: string, cwd: string): Promise<str
 // info 按 id 查找默认 bank 记录正文（memory://<id> 数据源）
 export async function findMnemopiById(agentDir: string, cwd: string, id: string): Promise<string | undefined> {
   return (await readDefaultBank(agentDir, cwd)).find((record) => record.id === id)?.content;
+}
+
+// info 按 id 查找默认 bank 记忆行（结构化命中：bank/store/来源/时间戳；
+// 存储形态未携带的字段——memory_type/importance/metadata 等——按省略处理）
+export async function findMnemopiHitById(
+  agentDir: string,
+  cwd: string,
+  id: string,
+): Promise<MnemopiMemoryHit | undefined> {
+  const record = (await readDefaultBank(agentDir, cwd)).find((item) => item.id === id);
+  if (!record) return undefined;
+  return {
+    bank: resolveMnemopiBank('per-project', cwd),
+    store: defaultBankFile(agentDir, cwd),
+    row: {
+      id: record.id,
+      content: record.content,
+      ...(record.source ? { source: record.source } : {}),
+      timestamp: new Date(record.ts).toISOString(),
+    },
+  };
 }
 
 // info 构造 mnemopi 后端

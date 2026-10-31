@@ -32,6 +32,8 @@ jest.mock('../../../skills/SkillManagerService', () => ({
 jest.mock('../../../mcp/McpClientRuntime', () => ({
   McpClientRuntime: {
     getAllRuntimeInfos: () => ({}),
+    // info 连接状态订阅（目录缓存失效接线消费；测试环境空实现返回退订函数）
+    onStatusChanged: () => () => undefined,
     callTool: jest.fn(async () => ({
       isError: false,
       content: [{ type: 'text', text: 'ok' }],

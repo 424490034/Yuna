@@ -26,7 +26,7 @@ export interface UnexpectedStopJudgeOptions {
   message: string;
   /** 输出上限（默认 8：仅需一个 YES/NO token） */
   maxOutputTokens?: number;
-  /** 单次判定超时（默认 15s，与上游同量级） */
+  /** 单次判定超时（默认 15s，与模型服务调用同量级） */
   timeoutMs?: number;
   /** 是否使用结果缓存（默认 true：同文本不重复调用） */
   useCache?: boolean;

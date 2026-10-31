@@ -8,11 +8,17 @@ import type { IdeToolCallInput } from '../../../../ai/tools/ide/clientTypes';
 import type { IdeToolWorkerClient } from '../../../../ai/tools/ide/IdeToolWorkerClient';
 import { getRequestContextValue } from '../../../core/requestContext';
 import * as catalogToolDescModule from '../../../core/tools/builtins/catalogToolDesc';
+import * as forgeInvalidationModule from '../ideForgeCacheInvalidationCore';
+import * as forgeCacheModule from '../ideForgeCacheCore';
+import * as issuePrModule from '../ideIssuePrUrlCore';
+import { IdeUrlRouter } from '../ideUrlRouterCore';
+import { IdeLocalUrlHandler } from '../ideLocalUrlCore';
 import {
   buildIdeNativeToolEntries,
   clearIdeNativeDescribeCache,
   isIdeNativeToolMode,
   resolveOmpTierModelName,
+  unwrapHashlineDisplayPath,
 } from '../ideNativeTools';
 
 // info 全量并发跑时 IDE 五件套构建冷启动可能超 jest 默认 5s，放宽到 30s 防超时连锁失败
@@ -64,6 +70,15 @@ describe('ideNativeTools', () => {
 
   it('isIdeNativeToolMode 依据模式开关返回布尔值', () => {
     expect(typeof isIdeNativeToolMode()).toBe('boolean');
+  });
+
+  it('unwrapHashlineDisplayPath：剥 read 展示前缀还原内层 URL（防绕过分流）', () => {
+    expect(unwrapHashlineDisplayPath('[local://x.md#ABCD]')).toBe('local://x.md');
+    expect(unwrapHashlineDisplayPath('  [skill://demo/SKILL.md#deadbeef]\n')).toBe('skill://demo/SKILL.md');
+    // info 已是裸 URL / 普通路径原样返回（不误剥）
+    expect(unwrapHashlineDisplayPath('local://x.md')).toBe('local://x.md');
+    expect(unwrapHashlineDisplayPath('src/index.ts')).toBe('src/index.ts');
+    expect(unwrapHashlineDisplayPath('[notes#draft]')).toBe('[notes#draft]');
   });
 
   it('read 执行：透传参数并携带 cwd/sessionKey，结果转文本', async () => {
@@ -452,14 +467,112 @@ describe('describe 分档描述缓存', () => {
     const mock = createMockClient({ content: [] }) as unknown as IdeToolWorkerClient & {
       describe: jest.Mock;
     };
-    mock.describe = jest.fn(async (tool: string) => ({
-      description: `分档:${tool}`,
-      parameters: { type: 'object' },
+    mock.describe = jest.fn(async () => ({
+      description: '分档',
+      parameters: { type: 'object', properties: {} },
     }));
-    const { options } = buildOptions({ client: mock, model: 'cache-test-model-4' });
+    const { options } = buildOptions({ client: mock, model: 'cache-test-model-5' });
     await buildIdeNativeToolEntries(options);
     clearIdeNativeDescribeCache();
     await buildIdeNativeToolEntries(options);
     expect(mock.describe).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('ideNativeTools bash forge 缓存失效接线', () => {
+  it('bash 执行前调用 invalidateForgeCacheForBashCommand（命令串透传）', async () => {
+    // info 打桩短路真实失效（避免测试触碰真实 forge 缓存库），仅断言接线调用
+    const spy = jest
+      .spyOn(forgeInvalidationModule, 'invalidateForgeCacheForBashCommand')
+      .mockImplementation(() => undefined);
+    try {
+      const mock = createMockClient({ content: [{ type: 'text', text: 'closed' }] });
+      const { options } = buildOptions({ client: mock, interaction: { threadId: 'thread-1' } });
+      const entries = await buildIdeNativeToolEntries(options);
+      await entries.bash.execute({ command: 'gh issue close 12' });
+      expect(spy).toHaveBeenCalledWith('gh issue close 12');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('bash 成功且含 git push 时按默认仓库失效 PR 行', async () => {
+    const repoSpy = jest
+      .spyOn(issuePrModule, 'resolveDefaultRepo')
+      .mockResolvedValue('acme/app');
+    const prSpy = jest
+      .spyOn(forgeCacheModule, 'invalidateForgePullRequestsForRepo')
+      .mockImplementation(() => undefined);
+    try {
+      const mock = createMockClient({ content: [{ type: 'text', text: 'pushed' }] });
+      const { options } = buildOptions({ client: mock, interaction: { threadId: 'thread-1' } });
+      const entries = await buildIdeNativeToolEntries(options);
+      await entries.bash.execute({ command: 'git push origin main' });
+      // info fire-and-forget 链：等一个宏任务让 then 回调落定
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(repoSpy).toHaveBeenCalledWith(options.workspaceRoot);
+      expect(prSpy).toHaveBeenCalledWith('acme/app');
+    } finally {
+      repoSpy.mockRestore();
+      prSpy.mockRestore();
+    }
+  });
+
+  it('bash 失败时不触发 PR 失效', async () => {
+    const repoSpy = jest
+      .spyOn(issuePrModule, 'resolveDefaultRepo')
+      .mockResolvedValue('acme/app');
+    const prSpy = jest
+      .spyOn(forgeCacheModule, 'invalidateForgePullRequestsForRepo')
+      .mockImplementation(() => undefined);
+    try {
+      const mock = createMockClient({
+        content: [{ type: 'text', text: 'rejected' }],
+        isError: true,
+      });
+      const { options } = buildOptions({ client: mock, interaction: { threadId: 'thread-1' } });
+      const entries = await buildIdeNativeToolEntries(options);
+      await entries.bash.execute({ command: 'git push origin main' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(repoSpy).not.toHaveBeenCalled();
+      expect(prSpy).not.toHaveBeenCalled();
+    } finally {
+      repoSpy.mockRestore();
+      prSpy.mockRestore();
+    }
+  });
+});
+
+describe('ideNativeTools read 图片 ?q= 分流接线', () => {
+  it('read 普通图片路径剥 ?q= 后进 worker，结果附视觉问法指引', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: '[image resource]' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.read.execute({ path: 'shot.png?q=图里有几个按钮' });
+    expect(mock.calls[0].params).toEqual({ path: 'shot.png' });
+    expect(String(output)).toContain('shot.png?q=<question>');
+  });
+
+  it('read 非图片路径剥 ?q= 但不附指引', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: '正文' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.read.execute({ path: 'notes.txt?q=whatever' });
+    expect(mock.calls[0].params).toEqual({ path: 'notes.txt' });
+    expect(String(output)).toBe('正文');
+  });
+
+  it('read 声明 imageQuestion 的 URL（local://）剥 ?q= 后进 URL 分流', async () => {
+    const router = IdeUrlRouter.instance();
+    router.register(new IdeLocalUrlHandler());
+    try {
+      const mock = createMockClient({ content: [{ type: 'text', text: 'x' }] });
+      const { options } = buildOptions({ client: mock });
+      const entries = await buildIdeNativeToolEntries(options);
+      await entries.read.execute({ path: 'local://img/shot.png?q=what' });
+      expect(mock.calls[0].params).toEqual({ path: 'local://img/shot.png' });
+    } finally {
+      IdeUrlRouter.resetForTests();
+    }
   });
 });

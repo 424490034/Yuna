@@ -68,6 +68,8 @@ import {
   type SecurityFinding,
 } from '../../../aiRuntime/core/sarifCore';
 import { findCredentials } from '../../../aiRuntime/core/credentialPatternsCore';
+// info 持久扫描库登记（security:// 协议的 store 数据源）
+import { registerSecurityScan } from '../../../aiRuntime/ide/chat/ideSecurityScanStoreCore';
 import {
   createSecurityProvenance,
   createWorkflowFingerprint,
@@ -431,6 +433,39 @@ async function runCommitPreflight(input: {
       await fs.mkdir(dir, { recursive: true });
       sarifPath = path.join(dir, `preflight-${Date.now()}.sarif`);
       await fs.writeFile(sarifPath, JSON.stringify(doc, null, 2), 'utf8');
+      // info 登记持久扫描库（security:// 的 store 数据源；登记失败不覆盖原始阻断结论）
+      try {
+        await registerSecurityScan({
+          id: path.basename(sarifPath).replace(/\.sarif$/i, ''),
+          producer: 'yuna-preflight',
+          ...(process.env.npm_package_version ? { producerVersion: process.env.npm_package_version } : {}),
+          repositoryRoot: input.topLevel,
+          coverage: {
+            completeness: 'staged-files',
+            stagedFileCount: files.length,
+            scannedFileCount: contents.length,
+            blocked: true,
+          },
+          provenance,
+          findings: findings.map((finding) => ({
+            id: finding.id,
+            ruleId: finding.ruleId,
+            title: finding.title,
+            summary: finding.summary,
+            severity: finding.severity.level,
+            fingerprint: finding.fingerprint,
+            locations: finding.locations.map((location) => ({
+              path: location.path,
+              ...(location.startLine !== undefined ? { startLine: location.startLine } : {}),
+              ...(location.endLine !== undefined ? { endLine: location.endLine } : {}),
+            })),
+            ...(finding.confidence ? { confidence: finding.confidence } : {}),
+            ...(finding.disposition ? { disposition: finding.disposition } : {}),
+          })),
+        });
+      } catch (registerError) {
+        aiLogger.warn('[gitRpc] 安全扫描登记失败', registerError);
+      }
     } catch {
       // info SARIF 落盘失败不覆盖原始阻断结论
       sarifPath = undefined;

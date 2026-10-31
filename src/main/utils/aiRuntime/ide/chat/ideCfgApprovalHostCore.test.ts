@@ -174,4 +174,26 @@ describe('cfg 审批宿主装配', () => {
       }),
     ).rejects.toThrow();
   });
+
+  it('per-write 信号优先于装配期信号：已中止的写按 deny 结算', async () => {
+    // info 装配期信号存活，写信号已中止 → 审批等待应随写信号结算
+    installCfgApprovalHost({
+      threadId: 't1',
+      signal: new AbortController().signal,
+      emit: () => undefined,
+    });
+    const writeController = new AbortController();
+    writeController.abort();
+    const result = await resolveCfgWrite({
+      threadId: 't1',
+      handle,
+      value: false,
+      save: false,
+      settings: makeSettings(),
+      settingsApproval: true,
+      taskDepth: 0,
+      signal: writeController.signal,
+    });
+    expect(result.outcome).toBe('declined');
+  });
 });

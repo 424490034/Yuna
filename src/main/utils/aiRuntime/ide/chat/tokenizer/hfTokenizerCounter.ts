@@ -13,7 +13,7 @@
  * 计数时抛出可识别错误（消息含「词表缺失」、族名与安装指引），由计量门面统一降级。
  *
  * SHA 严格校验：文件就位但登记摘要为空（未验证）或与实际内容不符（被篡改 /
- * 上游变更）时，同样判定为不可用，原因经 `describeUnavailable` 上报门面，
+ * 词表发布方变更）时，同样判定为不可用，原因经 `describeUnavailable` 上报门面，
  * 由门面降级到近似层并携带 `table-unverified` / `sha-mismatch` 可观测原因。
  */
 import { existsSync, readFileSync } from 'node:fs';

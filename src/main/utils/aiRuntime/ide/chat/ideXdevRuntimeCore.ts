@@ -20,12 +20,18 @@ import { IdeBuiltinDocsUrlHandler } from './ideBuiltinDocsUrlCore';
 import { IdeSshUrlHandler } from './ideSshUrlCore';
 import { IdeCfgUrlHandler } from './ideCfgUrlCore';
 import { IdeConflictUrlHandler } from './ideConflictUrlCore';
+import { IdeSecurityUrlHandler } from './ideSecurityUrlCore';
+import { IdeIssueUrlHandler, IdePrUrlHandler } from './ideIssuePrUrlCore';
+import { IdeMrUrlHandler } from './ideMrUrlCore';
+import { IdeVaultUrlHandler } from './ideVaultUrlCore';
+import { IdeOutUrlHandler, setOutRepliesActive } from './ideOutUrlCore';
 import { registerCoreSettings } from '../settings/defaultSettingsCatalogCore';
 import { createIdeMcpResourceProvider } from './ideMcpProviderCore';
 import {
 	createSubAgentRecordProvider,
 	createAsyncJobControlProvider,
 	createHistoryRecordProvider,
+	createServiceControl,
 	type IdeHistorySnapshotAccessor,
 } from './ideXdevProvidersCore';
 import type { SubAgentRegistry } from './subAgentCore';
@@ -60,7 +66,7 @@ import { writeKernelLspConfigFile } from './kernelLspConfigBridge';
 import { getIdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
 import type { SchemeHostFacts } from './ideUrlPromptDocs';
 import type { ResolveContext } from './ideUrlRouterTypes';
-import type { UrlRuleMeta, UrlSkillMeta } from './ideUrlRouterTypes';
+import type { UrlRuleMeta, UrlSkillMeta, UrlToolTier } from './ideUrlRouterTypes';
 import type { IdeToolEntryLike } from './ideXdevMountPlanCore';
 
 /** 装配输入（ideChatService 传出的轮次上下文最小面） */
@@ -138,6 +144,18 @@ export function ensureRouterRegistered(): void {
 	// info 冲突块（conflict:// 读整块/单侧 + splice 写解析）
 	router.register(new IdeConflictUrlHandler());
 	router.register(new IdeXdevProtocolHandler());
+	// info 安全扫描结果树（只读；agent.securityEnabled 门禁）
+	router.register(new IdeSecurityUrlHandler());
+	// info GitHub issue 只读（gh CLI 实时渲染；PATH 门禁）
+	router.register(new IdeIssueUrlHandler());
+	// info GitHub PR 只读 + diff 家族（gh CLI 实时渲染；PATH 门禁）
+	router.register(new IdePrUrlHandler());
+	// info GitLab MR diff 家族（glab CLI 实时渲染；PATH 门禁）
+	router.register(new IdeMrUrlHandler());
+	// info Obsidian 库读写（CLI 门禁 + agent.vaultTools 设置门禁）
+	router.register(new IdeVaultUrlHandler());
+	// info 回合中用户回复通道（write-only；会话可达性门禁）
+	router.register(new IdeOutUrlHandler());
 	// info MCP 资源提供方接线（mcp:// handler 与 skill:// 未知名兜底的共同数据源）
 	const mcpProvider = createIdeMcpResourceProvider();
 	setMcpResourceProvider(mcpProvider);
@@ -156,6 +174,49 @@ function extractJsonSchema(entry: IdeToolEntryLike): unknown {
 	return candidate.inputSchema ?? candidate.parameters;
 }
 
+/** 合法档位集合（非法自声明 fail-closed 到 exec） */
+const VALID_TIERS: ReadonlySet<string> = new Set(['read', 'write', 'exec']);
+
+/**
+ * 解析挂载设备的写审批档位函数（协议规范语义：由被包裹工具自身的
+ * approval(args) 得档位，缺省按族兜底）。解析顺序：
+ * 1. 工具自声明 approvalTier(args) —— 真实档位来源（同步决策）
+ * 2. needsApproval 布尔：false → read（免审只读）、true → write（需审批写类）
+ * 3. needsApproval 函数：无法同步求值，保守取 write（需审批，不升 exec）
+ * 4. 缺省按族：mcp__ 前缀 → write（防只读误判）；内建 → read
+ * 任何非法返回值 fail-closed 到 exec（绝不静默放行）。
+ * @param name 设备名
+ * @param entry 工具条目
+ * @returns 档位函数（入参为写 payload 解析后的 args）
+ */
+export function resolveDeviceApprovalTier(
+	name: string,
+	entry: unknown,
+): (args: Record<string, unknown>) => UrlToolTier {
+	const shaped = entry as { approvalTier?: unknown; needsApproval?: unknown } | null;
+	const declared = shaped?.approvalTier;
+	if (typeof declared === 'function') {
+		return (args: Record<string, unknown>): UrlToolTier => {
+			try {
+				const tier = (declared as (input: Record<string, unknown>) => unknown)(args);
+				return typeof tier === 'string' && VALID_TIERS.has(tier) ? (tier as UrlToolTier) : 'exec';
+			} catch {
+				return 'exec';
+			}
+		};
+	}
+	const gate = shaped?.needsApproval;
+	if (typeof gate === 'boolean') {
+		const tier: UrlToolTier = gate ? 'write' : 'read';
+		return () => tier;
+	}
+	if (typeof gate === 'function') {
+		return () => 'write';
+	}
+	if (name.startsWith('mcp__')) return () => 'write';
+	return () => 'read';
+}
+
 /**
  * 构建轮次 xd 装配运行时。
  * xdev 关闭返回 null（调用方保持原工具集）；开启时：
@@ -170,6 +231,8 @@ export function buildIdeXdevRuntime(
 	tools: Record<string, unknown>,
 	input: IdeXdevRuntimeInput,
 ): IdeXdevRuntime | null {
+	// info out:// 回复通道可达性按轮次刷新（xdev 关闭路径同样更新，防状态残留）
+	setOutRepliesActive(input.sessionFacts?.hasInteractiveUi === true);
 	const settings = readIdeXdevSettings();
 	if (!settings.enabled) return null;
 	ensureRouterRegistered();
@@ -179,7 +242,15 @@ export function buildIdeXdevRuntime(
 		applySubAgentProvider(createSubAgentRecordProvider(input.subAgentRegistry, input.threadId));
 	}
 	if (input.jobManager) {
-		applyJobProvider(createAsyncJobControlProvider(input.jobManager));
+		// info proc:// 数据源：任务管理器 + 子代理注册表（job 外 agent 枚举/终止）+
+		// info 常驻服务控制面（stdin/mode/stop 真实守护进程通道；能力开关在控制面内部逐调用校验）
+		const serviceControl = createServiceControl(input.workspaceRoot);
+		applyJobProvider(
+			createAsyncJobControlProvider(input.jobManager, {
+				...(input.subAgentRegistry ? { subAgentRegistry: input.subAgentRegistry } : {}),
+				...(serviceControl ? { serviceControl } : {}),
+			}),
+		);
 	}
 	if (input.historyAccessor) {
 		applyHistoryProvider(createHistoryRecordProvider(input.historyAccessor));
@@ -195,11 +266,13 @@ export function buildIdeXdevRuntime(
 		...(input.declaredModes ? { declaredModes: input.declaredModes } : {}),
 	});
 
-	// info 设备编译：schema 提取 + MCP 工具恒 write 档（防只读误判；内建设备 read 档）
+	// info 设备编译：schema 提取 + 审批档位按工具自声明/族兜底解析（见 resolveDeviceApprovalTier）
 	const deviceTools = new Map<string, XdevToolInstance>();
 	for (const entry of plan.mounted) {
-		const approvalTier = entry.name.startsWith('mcp__') ? () => 'write' as const : () => 'read' as const;
-		deviceTools.set(entry.name, toXdevToolInstance(entry, extractJsonSchema(entry.tool), approvalTier));
+		deviceTools.set(
+			entry.name,
+			toXdevToolInstance(entry, extractJsonSchema(entry.tool), resolveDeviceApprovalTier(entry.name, entry.tool)),
+		);
 	}
 	// info 顶层豁免工具并集派发：XDEV_KEEP_TOP_LEVEL 名单内的顶层工具亦编译为设备实例，
 	// info 使 write xd://<tool> 可派发（mounted ∪ active 并集语义）。
@@ -492,11 +565,13 @@ export function syncProcessSkills(skills: readonly SkillLike[]): UrlSkillMeta[] 
  * @param rules 装配规则清单（name → 正文；来源 = .yuna/rules 磁盘规则 + 设置域规则）
  * @returns rule:// 元数据列表
  */
-export function syncProcessRules(rules: ReadonlyArray<{ name: string; content: string; filePath?: string }>): UrlRuleMeta[] {
+export function syncProcessRules(rules: ReadonlyArray<{ name: string; content: string; filePath?: string; description?: string }>): UrlRuleMeta[] {
 	const metas: UrlRuleMeta[] = rules.map((rule) => ({
 		name: rule.name,
 		content: rule.content,
 		filePath: rule.filePath,
+		// info description 透传：rule:// 补全候选展示（frontmatter description）
+		...(rule.description ? { description: rule.description } : {}),
 	}));
 	setProcessRules(metas);
 	return metas;
@@ -559,7 +634,7 @@ export function createDeviceOnlyWriteTransport(
  * 4. MCP 路由投影（mcp__ → xd:// 映射，64 条/4000 字符上限）
  *
  * 空挂载且有 scheme 文档面时仅产出文档面（skill:// 等 scheme 独立于设备挂载，
- * 只要装配侧有可读技能就应广告——对照上游「无设备也能读技能」语义）；
+ * 只要装配侧有可读技能就应广告）；
  * 空挂载且无文档面返回空串（`rendered.includes('xd://')` 认领语义不变）。
  * @param runtime 轮次装配运行时
  * @returns system 段文本；空挂载且无文档面时空串

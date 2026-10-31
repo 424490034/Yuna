@@ -114,7 +114,7 @@ export interface XdevState {
 	readonly isActive: (name: string) => boolean;
 	/** 规范渲染器解析（渲染层委派用；缺省时按工具映射直取） */
 	readonly resolve?: (name: string) => XdevToolInstance | undefined;
-	/** 执行装饰器（权限门等；yuna 无 ACP 权限门对等物，保留接缝） */
+	/** 执行装饰器（权限门等；本实现不接 ACP 权限门，保留接缝） */
 	decorateExecution?(tool: XdevToolInstance): XdevToolInstance;
 }
 

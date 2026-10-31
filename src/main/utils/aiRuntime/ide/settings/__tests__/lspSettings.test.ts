@@ -7,7 +7,7 @@ import {
 } from '../lspSettings';
 
 describe('YUNA_LSP_DEFAULTS', () => {
-  it('默认值对齐 omp 上游缺省', () => {
+  it('默认值与内核 LSP 配置缺省一致', () => {
     expect(YUNA_LSP_DEFAULTS).toEqual({
       enabled: true,
       lazy: true,

@@ -7,14 +7,143 @@
 /** 后台任务类型（当前仅 bash 命令；预留扩展位） */
 export type IdeAsyncJobType = 'bash';
 
+/** 单条管道流的列举信息（proc://<id>/streams 行渲染） */
+export interface IdeJobStreamInfo {
+  /** 流序号（/streams/<n> 寻址键） */
+  id: number;
+  /** 是否仍开放（任务结算后关闭） */
+  open: boolean;
+  /** 累计字节数（含已丢弃头部） */
+  total: number;
+  /** 生产者描述（如命令 stdout） */
+  producer: string;
+  /** 消费者描述（如任务输出缓冲） */
+  consumer: string;
+}
+
+/** 单条管道流的读取载荷（start>0 表示头部已丢弃的字节数） */
+export interface IdeJobStreamChunk {
+  /** 保留的字节 */
+  data: Buffer;
+  /** 头部已丢弃字节数（有界尾部保留的前缀丢弃量） */
+  start: number;
+}
+
+/** 任务管道流保留面（proc://<id>/streams 读取；随任务行存续） */
+export interface IdeJobPipeStreams {
+  /** 列举全部流 */
+  list(): IdeJobStreamInfo[];
+  /** 读取某条流的保留字节；未命中返回 undefined */
+  read(id: number): IdeJobStreamChunk | undefined;
+  /** 结算时关闭全部流（进程退出后管道不再有字节） */
+  closeAll(): void;
+}
+
+/**
+ * 有界尾部管道流记录器：spawn 站点喂入字节，超过上限时从头部丢弃。
+ * 任务结算时调用 closeAll 将全部流标记为关闭（open=false）。
+ */
+export class IdeJobStreamRecorder implements IdeJobPipeStreams {
+  /** 流表（按注册顺序的序号寻址） */
+  private readonly streams: Array<{
+    producer: string;
+    consumer: string;
+    chunks: Buffer[];
+    /** 当前保留字节数 */
+    bytes: number;
+    /** 累计字节数（含丢弃） */
+    total: number;
+    /** 头部已丢弃字节数 */
+    dropped: number;
+    open: boolean;
+  }> = [];
+
+  /**
+   * @param maxBytesPerStream 单流尾部保留上限（字节；缺省 512KB）
+   */
+  constructor(private readonly maxBytesPerStream: number = 512 * 1024) {}
+
+  /**
+   * 注册一条流。
+   * @param producer 生产者描述
+   * @param consumer 消费者描述
+   * @returns 流序号（/streams/<n> 寻址键）
+   */
+  add(producer: string, consumer: string): number {
+    this.streams.push({
+      producer,
+      consumer,
+      chunks: [],
+      bytes: 0,
+      total: 0,
+      dropped: 0,
+      open: true,
+    });
+    return this.streams.length - 1;
+  }
+
+  /**
+   * 追加一段字节；超出尾部上限时从头部丢弃（记录丢弃量供读取端提示）。
+   * @param id 流序号
+   * @param chunk 字节块
+   */
+  append(id: number, chunk: Buffer): void {
+    const stream = this.streams[id];
+    if (!stream) return;
+    stream.chunks.push(chunk);
+    stream.bytes += chunk.length;
+    stream.total += chunk.length;
+    while (stream.bytes > this.maxBytesPerStream && stream.chunks.length > 0) {
+      const head = stream.chunks[0];
+      const excess = stream.bytes - this.maxBytesPerStream;
+      if (head.length <= excess) {
+        stream.chunks.shift();
+        stream.bytes -= head.length;
+        stream.dropped += head.length;
+      } else {
+        stream.chunks[0] = head.subarray(excess);
+        stream.bytes -= excess;
+        stream.dropped += excess;
+      }
+    }
+  }
+
+  /** 结算时关闭全部流（进程退出后管道不再有字节） */
+  closeAll(): void {
+    for (const stream of this.streams) {
+      stream.open = false;
+    }
+  }
+
+  /** 列举全部流 */
+  list(): IdeJobStreamInfo[] {
+    return this.streams.map((stream, id) => ({
+      id,
+      open: stream.open,
+      total: stream.total,
+      producer: stream.producer,
+      consumer: stream.consumer,
+    }));
+  }
+
+  /** 读取某条流的保留字节（start=头部丢弃量） */
+  read(id: number): IdeJobStreamChunk | undefined {
+    const stream = this.streams[id];
+    if (!stream) return undefined;
+    return { data: Buffer.concat(stream.chunks), start: stream.dropped };
+  }
+}
+
 /** 后台任务行（投递与查询的单一数据载体） */
 export interface IdeAsyncJob {
   id: string;
-  /** 归属线程（投递路由与批量取消的键） */
+  /** 归属线程（投递路由与批量取消的键；proc:// 归属隔离判据） */
   threadId: string;
   type: IdeAsyncJobType;
   status: 'running' | 'completed' | 'failed' | 'cancelled';
   startTime: number;
+  /** 结算时刻（running 时缺省；endTime - startTime = 冻结运行时长） */
+  endTime?: number;
   /** 任务标签（命令摘要，渲染层卡片与 notice 文案共用） */
   label: string;
   abortController: AbortController;
@@ -26,6 +155,8 @@ export interface IdeAsyncJob {
   delivered: boolean;
   /** 派发该命令的对话轮所用模型 id（投递轮透传，防回落默认模型） */
   modelId?: string;
+  /** 保留的管道流（注册时由 spawn 站点挂载；proc://<id>/streams 读取） */
+  streams?: IdeJobPipeStreams;
 }
 
 /** 任务工作体：接收任务自己的中止信号，resolve 为最终结果文本 */
@@ -197,6 +328,8 @@ export class IdeAsyncJobManagerCore {
     label: string;
     /** 派发该命令的对话轮模型 id（投递轮透传） */
     modelId?: string;
+    /** 保留的管道流（可选；转后台时由 spawn 站点挂载 stdout/stderr 记录器） */
+    streams?: IdeJobPipeStreams;
     run: IdeAsyncJobRunner;
   }): IdeAsyncJob | null {
     if (this.disposed) {
@@ -219,6 +352,7 @@ export class IdeAsyncJobManagerCore {
       abortController: new AbortController(),
       delivered: false,
       ...(input.modelId ? { modelId: input.modelId } : {}),
+      ...(input.streams ? { streams: input.streams } : {}),
     };
     this.jobs.set(job.id, job);
     // info 落盘记录（宿主注入 journal 时；不落命令正文与输出）
@@ -236,6 +370,8 @@ export class IdeAsyncJobManagerCore {
     const jobPromise = input
       .run(job.abortController.signal)
       .then((text) => {
+        // info 结算时刻落行（endTime - startTime = 冻结运行时长，proc:// 渲染消费）
+        job.endTime = Date.now();
         // info 已取消的任务保持 cancelled：工作体忽略中止信号而正常返回时不得改回 completed
         // info （否则被取消的任务仍会产出回执，污染已被作废的对话）
         if (job.status === 'cancelled') {
@@ -245,6 +381,8 @@ export class IdeAsyncJobManagerCore {
         job.resultText = text;
       })
       .catch((err: unknown) => {
+        // info 结算时刻落行（失败/中止同样冻结时长）
+        job.endTime = Date.now();
         if (job.abortController.signal.aborted) {
           job.status = 'cancelled';
           job.errorText = err instanceof Error ? err.message : String(err);
@@ -265,6 +403,8 @@ export class IdeAsyncJobManagerCore {
   private settle(job: IdeAsyncJob): void {
     // info 结算行统一按 retention 调度回收（未投递也不泄漏）；投递完成后改调 consumed 短窗口
     this.scheduleEviction(job.id, this.opts.retentionMs);
+    // info 管道流关闭：进程退出后管道不再有字节，open 状态如实反映
+    job.streams?.closeAll();
     // info 结算态归一：completed 之外的结算（failed/cancelled/running 兜底）统一按 failed 通知与投递
     // info cancelled 单列：被用户中止或对话重写作废的任务不是「失败」，通知文案须区分
     const settledStatus: 'completed' | 'failed' | 'cancelled' =
@@ -711,6 +851,8 @@ export class IdeAsyncJobManagerCore {
       type: input.type,
       status: 'failed',
       startTime: input.startTime,
+      // info 恢复行即已结算：恢复时刻作为冻结时长的终点
+      endTime: Date.now(),
       label: input.label,
       abortController: new AbortController(),
       errorText: input.reason,

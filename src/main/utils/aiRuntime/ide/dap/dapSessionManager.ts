@@ -163,7 +163,7 @@ export interface DapLaunchInput {
   };
   /** 父会话线程（适配器发起的子会话） */
   parentThreadId?: string;
-  /** 上游已完成用户审批（聊天工具门禁通过后置 true） */
+  /** 调用方已完成用户审批（聊天工具门禁通过后置 true） */
   processApproved?: boolean;
   /** 反向请求审批回调（runInTerminal/startDebugging） */
   approveReverseRequest?: DapProcessApproval;
@@ -191,7 +191,7 @@ export interface DapAttachInput {
   signal?: AbortSignal;
   /** 父会话线程 */
   parentThreadId?: string;
-  /** 上游已完成用户审批（聊天工具门禁通过后置 true） */
+  /** 调用方已完成用户审批（聊天工具门禁通过后置 true） */
   processApproved?: boolean;
   /** 反向请求审批回调（runInTerminal/startDebugging） */
   approveReverseRequest?: DapProcessApproval;
@@ -280,7 +280,7 @@ export class DapSessionManager {
 
   /** 启动调试 */
   async launch(input: DapLaunchInput): Promise<DapSessionSummary> {
-    // info 进程边界审批：未经上游用户确认不得静默拉起调试进程
+    // info 进程边界审批：未经调用方用户确认不得静默拉起调试进程
     if (input.processApproved !== true) {
       throw new Error('DAP 启动需要用户审批');
     }

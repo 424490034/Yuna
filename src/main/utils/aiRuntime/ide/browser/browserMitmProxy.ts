@@ -32,7 +32,7 @@ const MAX_CAPTURE_BODY_BYTES = 2 * 1024 * 1024;
 // 叶子证书安全上下文缓存上限
 const MAX_CERT_CACHE_SIZE = 300;
 
-// 逐跳头（不应转发给上游）
+// 逐跳头（不应转发给目标站点）
 const HOP_BY_HOP_HEADERS = new Set([
 	'connection',
 	'keep-alive',
@@ -448,7 +448,7 @@ class BrowserCaptureMitmProxyService {
 		this.tlsHttpServer?.emit('connection', tlsSocket);
 	}
 
-	// 处理代理请求：CA 下载短路；其余转发上游并捕获请求/响应
+	// 处理代理请求：CA 下载短路；其余转发目标站点并捕获请求/响应
 	private handleProxyRequest(
 		clientReq: http.IncomingMessage,
 		clientRes: http.ServerResponse,
@@ -724,7 +724,7 @@ function isCaDownloadRequest(rawUrl: string | undefined): boolean {
 	}
 }
 
-// 构建上游请求头：剔除逐跳头、重写 Host、追加 via 标记
+// 构建转发请求头：剔除逐跳头、重写 Host、追加 via 标记
 function buildUpstreamHeaders(headers: http.IncomingHttpHeaders, hostHeader: string): http.OutgoingHttpHeaders {
 	const out: http.OutgoingHttpHeaders = {};
 	for (const [name, value] of Object.entries(headers)) {

@@ -1,5 +1,6 @@
 // info 会话级冲突登记：按 threadId 隔离冲突块注册表，供 conflict:// 读写寻址
-import type { ConflictBlock } from './ideConflictDetectCore';
+import { conflictRegionsEqual } from './ideConflictDetectCore';
+import type { ConflictBlock, ConflictFileScan } from './ideConflictDetectCore';
 
 // info 冲突登记项（冲突块 + 稳定 id + 所属文件绝对路径）
 export interface ConflictEntry extends ConflictBlock {
@@ -16,15 +17,20 @@ export class ConflictHistory {
   // info id → 登记项
   private entriesById = new Map<number, ConflictEntry>();
 
-  // info 登记冲突块组：同 path+startLine 复用既有 id 并刷新记录体，否则分配新 id
+  /**
+   * 登记冲突块组：同 path+startLine 且记录体全等才复用既有 id；
+   * 同位置但内容已变（越界编辑/块被改写）时旧 id 退役、另起新 id，
+   * 防止「内容变了还继承旧 id」导致按 id 写回改错块。
+   * @param absolutePath 冲突块所在文件
+   * @param blocks 扫描到的完整块
+   * @returns 本次登记项（id 升序按入参顺序）
+   */
   register(absolutePath: string, blocks: readonly ConflictBlock[]): ConflictEntry[] {
     const registered: ConflictEntry[] = [];
     for (const block of blocks) {
-      const existing = this.findByPathAndStart(absolutePath, block.startLine);
-      if (existing) {
-        const refreshed: ConflictEntry = { ...block, id: existing.id, absolutePath };
-        this.entriesById.set(existing.id, refreshed);
-        registered.push(refreshed);
+      const reused = this.reuseAtPosition(absolutePath, block);
+      if (reused) {
+        registered.push(reused);
         continue;
       }
       const id = this.nextId;
@@ -34,6 +40,60 @@ export class ConflictHistory {
       registered.push(entry);
     }
     return registered;
+  }
+
+  /**
+   * 以一次文件扫描结果对账该文件的登记项：
+   * 1) 先匹配同起始行且同内容的块（身份完全一致）；
+   * 2) 再按「最近的同内容块」跟随行漂移（上方编辑推挤导致的行号位移）；
+   * 3) 已匹配的刷新为新行号；消失的块退役（截断扫描窗口之外的不退役）。
+   * 只刷新已登记块，不登记未见过的新块（发现新块由 read 侧登记负责）。
+   * @param absolutePath 目标文件
+   * @param scan 该文件的扫描结果
+   */
+  reconcilePath(absolutePath: string, scan: ConflictFileScan): void {
+    const entries = this.entries().filter((entry) => entry.absolutePath === absolutePath);
+    if (entries.length === 0) return;
+    const available = new Set(scan.blocks);
+    const matched = new Map<ConflictEntry, ConflictBlock>();
+    // info 第一优先：同起始行 + 同内容（同形块不互相串位）
+    for (const entry of entries) {
+      for (const block of available) {
+        if (block.startLine === entry.startLine && conflictRegionsEqual(entry, block)) {
+          matched.set(entry, block);
+          available.delete(block);
+          break;
+        }
+      }
+    }
+    // info 第二优先：内容全等但行号位移时取最近的块（行漂移跟随）
+    for (const entry of entries) {
+      if (matched.has(entry)) continue;
+      let nearest: ConflictBlock | undefined;
+      let distance = Number.POSITIVE_INFINITY;
+      for (const block of available) {
+        const delta = Math.abs(block.startLine - entry.startLine);
+        if (delta < distance && conflictRegionsEqual(entry, block)) {
+          nearest = block;
+          distance = delta;
+        }
+      }
+      if (nearest) {
+        matched.set(entry, nearest);
+        available.delete(nearest);
+      }
+    }
+    for (const entry of entries) {
+      const block = matched.get(entry);
+      if (block) {
+        this.entriesById.set(entry.id, { ...entry, ...block });
+        continue;
+      }
+      // info 扫描被字节上限截断时，窗口之外的登记块无法证伪 → 保留（不误删）
+      if (scan.truncatedAtLine === undefined || entry.endLine < scan.truncatedAtLine) {
+        this.entriesById.delete(entry.id);
+      }
+    }
   }
 
   // info 按 id 取登记项
@@ -65,12 +125,24 @@ export class ConflictHistory {
     this.entriesById.clear();
   }
 
-  // info 同 path+startLine 查找（去重复用键）
-  private findByPathAndStart(absolutePath: string, startLine: number): ConflictEntry | undefined {
-    for (const entry of this.entriesById.values()) {
-      if (entry.absolutePath === absolutePath && entry.startLine === startLine) {
-        return entry;
+  /**
+   * 同 path+startLine 复用既有 id：仅当记录体全等时复用并刷新元数据；
+   * 内容已变则退役旧 id（返回 undefined 让调用方另起新 id）。
+   * @param absolutePath 冲突块所在文件
+   * @param block 待登记块
+   * @returns 可复用的登记项；无复用候选 undefined
+   */
+  private reuseAtPosition(absolutePath: string, block: ConflictBlock): ConflictEntry | undefined {
+    for (const existing of [...this.entriesById.values()]) {
+      if (existing.absolutePath !== absolutePath || existing.startLine !== block.startLine) continue;
+      if (!conflictRegionsEqual(existing, block)) {
+        // info 同位置内容已变：旧 id 退役，防止按旧 id 写回改错块
+        this.entriesById.delete(existing.id);
+        continue;
       }
+      const merged: ConflictEntry = { ...block, id: existing.id, absolutePath };
+      this.entriesById.set(existing.id, merged);
+      return merged;
     }
     return undefined;
   }

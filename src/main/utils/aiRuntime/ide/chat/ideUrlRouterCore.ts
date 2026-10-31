@@ -152,7 +152,7 @@ function splitInternalUrlSel(
 /**
  * 进程级 scheme 注册表；工具经其 spec 驱动 API 路由内部 URL。
  * 构造时不注册任何 handler：首期 10 scheme 由装配侧逐个 register
- * （裁剪自上游构造函数全量注册的形态，避免把非首期文件拖入编译图）。
+ * （注册时机交给装配侧，避免把非首期文件拖入编译图）。
  */
 export class IdeUrlRouter {
 	/** 进程级单例 */

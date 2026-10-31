@@ -1,6 +1,6 @@
 import { IdeSshUrlHandler } from './ideSshUrlCore';
 import { parseInternalUrl } from './ideUrlParseCore';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 
 // info mock Profile 体系与 SFTP 服务（单测覆盖解析/分支；真实远端连接不在单测）
 jest.mock('../terminal/terminalProfileStore', () => ({
@@ -13,6 +13,7 @@ jest.mock('../terminal/terminalSftpService', () => ({
 	statTerminalSftpPath: jest.fn(),
 	listTerminalSftpDirectory: jest.fn(),
 	downloadTerminalSftpFile: jest.fn(),
+	uploadTerminalSftpFile: jest.fn(),
 }));
 
 import { listTerminalToolProfiles, resolveSftpProfileSnapshot } from '../terminal/terminalProfileStore';
@@ -23,6 +24,7 @@ import {
 	openTerminalSftpConnection,
 	statTerminalSftpPath,
 } from '../terminal/terminalSftpService';
+import { resetSshUrlConnectionManagerForTests } from './ideSshUrlConnectionCore';
 
 const mockedProfiles = listTerminalToolProfiles as jest.Mock;
 const mockedSnapshot = resolveSftpProfileSnapshot as jest.Mock;
@@ -35,11 +37,18 @@ const mockedClose = closeTerminalSftpConnection as jest.Mock;
 describe('ssh:// handler', () => {
 	const handler = new IdeSshUrlHandler();
 
-	beforeEach(() => {
+	beforeEach(async () => {
 		jest.clearAllMocks();
+		// info 每例复位连接管理器：复用连接不跨例泄漏
+		await resetSshUrlConnectionManagerForTests();
 		mockedProfiles.mockResolvedValue([{ id: 'p1', name: 'prod', kind: 'ssh', target: 'deploy@10.0.0.1' }]);
 		mockedSnapshot.mockResolvedValue({ id: 'p1', name: 'prod', kind: 'ssh', sshHost: '10.0.0.1', sshPort: 22, sshUser: 'deploy' });
 		mockedClose.mockResolvedValue(true);
+		mockedOpen.mockResolvedValue({ ok: true, connectionId: 'c1', initialPath: '/home/deploy' });
+	});
+
+	afterEach(async () => {
+		await resetSshUrlConnectionManagerForTests();
 	});
 
 	it('spec：remote backing + exec 读档 + 端口 authority + 可写', () => {
@@ -51,8 +60,7 @@ describe('ssh:// handler', () => {
 		expect(handler.spec.write?.via).toBe('handler');
 	});
 
-	it('目录：给列表（目录优先标记）并释放连接', async () => {
-		mockedOpen.mockResolvedValue({ ok: true, connectionId: 'c1', initialPath: '/' });
+	it('目录：给列表（目录优先标记）且连接复用不即关', async () => {
 		mockedStat.mockResolvedValue({ type: 'd', size: 0 });
 		mockedList.mockResolvedValue([
 			{ name: 'logs', type: 'd', size: 0 },
@@ -61,18 +69,30 @@ describe('ssh:// handler', () => {
 		const resource = await handler.resolve(parseInternalUrl('ssh://prod/var/app'));
 		expect(resource.isDirectory).toBe(true);
 		expect(resource.content.split('\n')).toEqual(['logs/', 'app.log']);
-		expect(mockedClose).toHaveBeenCalledWith('c1');
+		// info 连接复用：操作完成后不由调用方关闭（空闲超时/退出时统一回收）
+		expect(mockedClose).not.toHaveBeenCalled();
 	});
 
-	it('文件：经临时文件读取后清理连接与临时文件', async () => {
-		mockedOpen.mockResolvedValue({ ok: true, connectionId: 'c2', initialPath: '/' });
+	it('同 Profile 连续操作复用同一条连接（只建连一次）', async () => {
+		mockedStat.mockResolvedValue({ type: 'd', size: 0 });
+		mockedList.mockResolvedValue([]);
+		await handler.resolve(parseInternalUrl('ssh://prod/var'));
+		await handler.resolve(parseInternalUrl('ssh://prod/etc'));
+		expect(mockedOpen).toHaveBeenCalledTimes(1);
+		expect(mockedClose).not.toHaveBeenCalled();
+	});
+
+	it('文件：经临时文件读取后清理临时文件（连接保留复用）', async () => {
 		mockedStat.mockResolvedValue({ type: '-', size: 5 });
 		mockedDownload.mockImplementation(async (_c: string, _r: string, local: string) => {
 			await writeFile(local, 'hello', 'utf8');
 		});
 		const resource = await handler.resolve(parseInternalUrl('ssh://prod/etc/motd'));
 		expect(resource.content).toBe('hello');
-		expect(mockedClose).toHaveBeenCalledWith('c2');
+		// info 下载用的临时文件读后即删
+		const [, , localPath] = mockedDownload.mock.calls[0] as [string, string, string];
+		await expect(readFile(localPath, 'utf8')).rejects.toThrow();
+		expect(mockedClose).not.toHaveBeenCalled();
 	});
 
 	it('未知 profile 报错列可用；缺 profile 报错', async () => {
@@ -84,9 +104,41 @@ describe('ssh:// handler', () => {
 	it('认证需求/连接失败诚实报错；超限指引用下载', async () => {
 		mockedOpen.mockResolvedValue({ ok: false, error: 'auth', authRequired: { kind: 'password', prompt: 'pw' } });
 		await expect(handler.resolve(parseInternalUrl('ssh://prod/x'))).rejects.toThrow(/需要密码交互认证/);
-		mockedOpen.mockResolvedValue({ ok: true, connectionId: 'c3', initialPath: '/' });
+		mockedOpen.mockResolvedValue({ ok: true, connectionId: 'c3', initialPath: '/home/deploy' });
 		mockedStat.mockResolvedValue({ type: '-', size: 2 * 1024 * 1024 });
 		await expect(handler.resolve(parseInternalUrl('ssh://prod/big'))).rejects.toThrow(/exceeds/);
+	});
+
+	it('/~/ 与 /~ 展开远端 HOME；/~user 具名用户拒绝', async () => {
+		mockedStat.mockResolvedValue({ type: '-', size: 3 });
+		mockedDownload.mockImplementation(async (_c: string, _r: string, local: string) => {
+			await writeFile(local, 'abc', 'utf8');
+		});
+		await handler.resolve(parseInternalUrl('ssh://prod/~/notes/todo.md'));
+		expect(mockedStat.mock.calls[0]?.[1]).toBe('/home/deploy/notes/todo.md');
+
+		await handler.resolve(parseInternalUrl('ssh://prod/~'));
+		expect(mockedStat.mock.calls[1]?.[1]).toBe('/home/deploy');
+
+		await expect(handler.resolve(parseInternalUrl('ssh://prod/~alice/x'))).rejects.toThrow(/named-user/);
+		// info HOME 解析按 Profile 缓存：两次展开只建连一次
+		expect(mockedOpen).toHaveBeenCalledTimes(1);
+	});
+
+	it('readDirectory 返回结构化子条目（类型映射）', async () => {
+		mockedList.mockResolvedValue([
+			{ name: 'src', type: 'd', size: 0 },
+			{ name: 'a.ts', type: '-', size: 1 },
+			{ name: 'link', type: 'l', size: 0 },
+			{ name: 'sock', type: 's', size: 0 },
+		]);
+		const entries = await handler.readDirectory(parseInternalUrl('ssh://prod/var/app'));
+		expect(entries).toEqual([
+			{ name: 'src', fileType: 'dir' },
+			{ name: 'a.ts', fileType: 'file' },
+			{ name: 'link', fileType: 'symlink' },
+			{ name: 'sock', fileType: 'socket' },
+		]);
 	});
 
 	it('complete 仅返回 ssh profile', async () => {

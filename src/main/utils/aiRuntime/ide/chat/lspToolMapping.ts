@@ -10,7 +10,7 @@ import {
   takeLspWriteBatch,
 } from './lspWriteBatchCore';
 
-/** omp lspSchema 全部 14 action（与上游 lsp 工具契约一致） */
+/** lspSchema 全部 14 action（lsp 工具契约面） */
 export const LSP_ACTION_ENUM = [
   'diagnostics',
   'definition',
@@ -31,7 +31,7 @@ export const LSP_ACTION_ENUM = [
 /** lsp action 类型 */
 export type LspAction = (typeof LSP_ACTION_ENUM)[number];
 
-/** 只读 action 集合（审批分级 read；与上游 LSP_READONLY_ACTIONS 一致） */
+/** 只读 action 集合（审批分级 read；即 LSP_READONLY_ACTIONS 名单） */
 export const LSP_ACTIONS_READONLY: ReadonlySet<string> = new Set([
   'diagnostics',
   'definition',
@@ -210,7 +210,7 @@ export async function runLspWriteThroughNotice(params: {
   }
 }
 
-/** 轮末统一 flush：采集本线程批内全部文件的最终态诊断（omp 批次 flush 等价物；返回可注入的诊断文本） */
+/** 轮末统一 flush：采集本线程批内全部文件的最终态诊断（批次 flush；返回可注入的诊断文本） */
 export async function flushLspWriteBatch(threadId: string): Promise<string | null> {
   const entries = takeLspWriteBatch(threadId);
   if (entries.length === 0) {

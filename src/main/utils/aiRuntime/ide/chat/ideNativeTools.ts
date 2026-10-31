@@ -35,8 +35,17 @@ import {
 	type IdeUrlWriteDispatchOptions,
 } from './ideUrlDispatch';
 import type { IdeUrlSessionShape } from './ideUrlContextCore';
+import { IdeUrlRouter } from './ideUrlRouterCore';
 // info conflict:// 冲突读支持（:conflicts 选择器前置 + read 结果尾部 footer 登记）
 import { buildConflictReadFooter, readConflictsSelector, splitConflictsSelector } from './ideConflictUriCore';
+// info 图片路径 ?q= 视觉问答剥离 + 不可内联时的视觉问法指引
+import { formatImageQuestionGuidance, splitImageQuestionTarget } from './ideLocalUrlCore';
+// info 可内联图片扩展名判定（read 图片目标识别）
+import { isViewableImageExtension } from './viewImageCore';
+// info bash 写操作 forge 缓存失效（gh 写命令/命令成功后 git push 两类）
+import { invalidateForgeCacheForBashCommand } from './ideForgeCacheInvalidationCore';
+import { invalidateForgePullRequestsForRepo } from './ideForgeCacheCore';
+import { resolveDefaultRepo } from './ideIssuePrUrlCore';
 // info 分层档位类型（entry.loadMode 声明用；名单与兜底语义真源在 ideToolLoadModeCore）
 import type { ToolLoadMode } from './ideToolLoadModeCore';
 
@@ -178,10 +187,26 @@ function ideToolResultToText(result: unknown): string {
     .join('\n');
 }
 
-/** 从 IDE 参数提取主路径字段（read/write 用 path；grep/glob 用 path 可选） */
+/** hashline 快照头（read 输出首行 `[path#hash]`；path 被模型带成该形态时剥内层） */
+const HASHLINE_PATH_PREFIX_PATTERN = /^\s*\[([^\][\n#]+)#[^\][\n]+\]/;
+
+/**
+ * 剥离 path 参数上的 hashline 展示前缀（`[path#hash]` → 内层 path）。
+ * 仅内层确为内部 URL 时剥离（普通本地文件路径零影响）。
+ * @param value path 参数原串
+ * @returns 剥离后的路径/URL；无前缀或内层非 URL 时原样返回
+ */
+export function unwrapHashlineDisplayPath(value: string): string {
+  if (isIdeUrlTarget(value)) return value;
+  const wrapped = HASHLINE_PATH_PREFIX_PATTERN.exec(value)?.[1]?.trim();
+  if (wrapped && isIdeUrlTarget(wrapped)) return wrapped;
+  return value;
+}
+
+/** 从 IDE 参数提取主路径字段（read/write 用 path；带 hashline 展示前缀时剥内层防 URL 分流被绕过） */
 function extractMainPath(params: Record<string, unknown>): string | undefined {
   const value = params.path;
-  return typeof value === 'string' && value !== '' ? value : undefined;
+  return typeof value === 'string' && value !== '' ? unwrapHashlineDisplayPath(value) : undefined;
 }
 
 /** 相对路径换算（供快照登记/LSP/触碰使用；绝对路径转工作区相对，非本地路径原样） */
@@ -256,6 +281,17 @@ function buildIdeNativeTool(
       // info params/rawPath 可重绑定：edit 的 file-backed URL 目标解析为真实路径后重写走原管道
       let params = rawParams;
       let rawPath = extractPathCandidate(params);
+      // info read 图片路径分流：声明 imageQuestion 的 scheme（local://、attachment://）与
+      // info 普通文件路径剥离 `?q=` 视觉问答参数（剥离后路径接管后续分流）
+      if (proxyTool.name === 'read' && rawPath) {
+        const split = splitImageQuestionTarget(rawPath, (scheme) =>
+          IdeUrlRouter.instance().specs().get(scheme)?.imageQuestion === true,
+        );
+        if (split.path !== rawPath) {
+          params = { ...params, path: split.path };
+          rawPath = split.path;
+        }
+      }
       // info `:conflicts` 读选择器（本地文件前置拦截：整文件扫描 + 紧凑冲突索引；URL 目标不适用）
       if (proxyTool.name === 'read' && rawPath && !isIdeUrlTarget(rawPath)) {
         const { filePath, conflicts } = splitConflictsSelector(rawPath);
@@ -355,6 +391,10 @@ function buildIdeNativeTool(
             },
           });
           if (urlResult !== null) {
+            // info URL 读命中图片目标（文本管道不可内联）：附视觉问法指引（?q= 通道说明）
+            if (proxyTool.name === 'read' && isViewableImageExtension(rawPath)) {
+              return `${urlResult}\n${formatImageQuestionGuidance(rawPath)}`;
+            }
             return urlResult;
           }
         }
@@ -456,6 +496,11 @@ function buildIdeNativeTool(
       if (isMutating && options.threadId && relPath) {
         await options.registerSnapshot?.(options.threadId, relPath, options.workspaceRoot);
       }
+      // info bash 执行前失效 forge 缓存：gh 写命令命中按编号/仓库分派（无 gh 零副作用，
+      // info 写后 issue:// / pr:// 读取立即反映新状态而不是软 TTL 陈旧快照）
+      if (proxyTool.name === 'bash') {
+        invalidateForgeCacheForBashCommand(String(params.command ?? ''));
+      }
       // info 经 IDE 代理执行（会话键=threadId，cwd=工作区根，超时/中止由代理工具统一处理）
       const context: ToolExecutionContext = {
         toolCallId: `ide-IDE-${proxyTool.name}`,
@@ -495,6 +540,26 @@ function buildIdeNativeTool(
         if (footer) {
           text += `\n${footer}`;
         }
+      }
+      // info read 图片目标（本地路径；文本管道不可内联）：附视觉问法指引（?q= 通道说明）
+      if (
+        !resultShaped?.isError &&
+        proxyTool.name === 'read' &&
+        guardPath &&
+        isViewableImageExtension(guardPath)
+      ) {
+        text += `\n${formatImageQuestionGuidance(guardPath)}`;
+      }
+      // info bash 成功后 git push 失效 PR 行：push 改写远端 PR 基线，
+      // info 缓存的 PR 列表/diff 立即作废（仓库解析失败静默；成功路径 fire-and-forget）
+      if (
+        !resultShaped?.isError &&
+        proxyTool.name === 'bash' &&
+        String(params.command ?? '').includes('git push')
+      ) {
+        void resolveDefaultRepo(options.workspaceRoot)
+          .then((repo) => invalidateForgePullRequestsForRepo(repo))
+          .catch(() => undefined);
       }
       return text;
     },

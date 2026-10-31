@@ -413,7 +413,7 @@ async function buildTeamKnowledgeBaseSection(
   );
 }
 
-/** 依赖 handoff 段：上游任务输出作为权威输入 */
+/** 依赖 handoff 段：被依赖任务的输出作为权威输入 */
 function buildDependencyHandoffSection(
   task: TeamCoreTask,
   tasksById: Map<string, TeamCoreTask>,
@@ -1592,14 +1592,14 @@ async function runExpertTask(
           model: createLanguageModel(resolution.config),
           system: buildExpertSystemPrompt(expert),
           // info 心跳透传：provider 保活帧（SSE 注释/ping）以 raw part 抵达 fullStream，
-          // info 供流适配器看门狗续期（专家执行长静默期上游只发心跳不被误杀）
+          // info 供流适配器看门狗续期（专家执行长静默期远端只发心跳不被误杀）
           includeRawChunks: true,
           // info 完整任务包：用户请求/计划摘要/全计划分解/任务/验收/依赖 handoffs
           prompt:
             [
               task.kind === 'discuss'
                 ? '这是一次纯讨论任务（kind: discuss）：只做分析与方案探讨，不要修改任何文件、不要给出 diff 或实现代码；可用只读工具核实观点，但产出是纯文本的结构化结论（可选方案/权衡/风险/建议）。'
-                : '你是在 Team Lead 下的执行专家：以上游依赖产出为权威输入，在分工范围内产出具体交付物；如修改文件，列出变更清单（修改前先用 read_file/grep 了解现状；变更可在会话中审阅与回滚）。',
+                : '你是在 Team Lead 下的执行专家：以被依赖任务的产出为权威输入，在分工范围内产出具体交付物；如修改文件，列出变更清单（修改前先用 read_file/grep 了解现状；变更可在会话中审阅与回滚）。',
               '',
               '## 原始用户请求',
               // info 澄清答案并入（若发生澄清）：专家可见完整需求上下文
@@ -1620,7 +1620,7 @@ async function runExpertTask(
                 ? task.acceptanceCriteria.map((c) => `- ${c}`)
                 : ['- (none provided)']),
               '',
-              '## 上游依赖产出（handoffs）',
+              '## 被依赖任务产出（handoffs）',
               buildDependencyHandoffSection(task, tasksById),
               '',
               `【工具步数预算】你有最多 ${maxSteps} 步工具调用；请规划好探查节奏，无论探查是否完备，最终必须输出完整结论文本。`,
@@ -3070,7 +3070,7 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
     return;
   }
 
-  // info 澄清模式出口：lead 判定需求不清时把澄清问题交付用户（上游三态决策的 CLARIFY 语义）
+  // info 澄清模式出口：lead 判定需求不清时把澄清问题交付用户（三态决策的 CLARIFY 语义）
   if (planJson && String(planJson.mode ?? '').trim().toLowerCase() === 'clarify') {
     const clarifyText =
       String(planJson.text ?? planJson.answer ?? '').trim() ||

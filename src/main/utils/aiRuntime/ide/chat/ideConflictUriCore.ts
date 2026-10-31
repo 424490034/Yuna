@@ -1,5 +1,6 @@
-// info conflict:// URL 读写：解析 URI、渲染/登记冲突块、splice 写解析
+// info conflict:// URL 读写：解析 URI、对账登记、渲染/登记冲突块、splice 写解析
 import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 import { getConflictHistory } from './ideConflictHistoryCore';
 import type { ConflictEntry } from './ideConflictHistoryCore';
 import {
@@ -7,10 +8,16 @@ import {
   OURS_PREFIX,
   SEPARATOR,
   THEIRS_PREFIX,
+  buildRecordedRegion,
+  conflictRegionsEqual,
   formatConflictSummary,
   formatConflictWarning,
+  reconcileRegisteredConflicts,
+  scanConflictLines,
   scanFileForConflicts,
 } from './ideConflictDetectCore';
+import { editStoreBucket, editStoreFor, registerEditSnapshot } from './tools/editIntegration';
+import { invalidateCachedFileText } from './ideReadFileCache';
 
 // info 可选侧
 export type ConflictScope = 'ours' | 'theirs' | 'base';
@@ -134,8 +141,66 @@ export function renderConflictRegion(
   return { lines: out, startLine: entry.startLine };
 }
 
+// info 缺失 id 诊断里单文件列举的 id 上限（会话经 :conflicts 扫描后可能登记数百个 id）
+const REGISTERED_IDS_PER_FILE_LIMIT = 20;
+
+// info 缺失 id 诊断里列举的文件数上限
+const REGISTERED_FILES_LIMIT = 20;
+
+// info 超出列举上限时的省略文案
+function hiddenSuffix(hidden: number, noun: string): string {
+  return hidden > 0 ? ` (+${hidden} more${noun})` : '';
+}
+
+// info 按文件分组列出全部已登记 id（缺失 id 报错的 `Registered:` 尾段）
+function formatRegisteredList(entries: readonly ConflictEntry[]): string {
+  const byPath = new Map<string, number[]>();
+  for (const entry of entries) {
+    const ids = byPath.get(entry.absolutePath) ?? [];
+    ids.push(entry.id);
+    byPath.set(entry.absolutePath, ids);
+  }
+  if (byPath.size === 0) return 'No conflicts are registered.';
+  const files = [...byPath]
+    .slice(0, REGISTERED_FILES_LIMIT)
+    .map(
+      ([absolutePath, ids]) =>
+        `${ids
+          .slice(0, REGISTERED_IDS_PER_FILE_LIMIT)
+          .map((id) => `#${id}`)
+          .join(', ')}${hiddenSuffix(ids.length - REGISTERED_IDS_PER_FILE_LIMIT, '')} in ${absolutePath}`,
+    );
+  return `Registered: ${files.join('; ')}${hiddenSuffix(byPath.size - REGISTERED_FILES_LIMIT, ' files')}.`;
+}
+
+/**
+ * 取登记项：先对该块所在文件做读前对账（行号漂移跟随、消失块退役），再按 id 取。
+ * 对账缺失的 id 会给出按文件分组的 `Registered:` 清单与 `:conflicts` 指引。
+ * @param threadId 会话线程 id
+ * @param id 冲突 id
+ * @returns 登记项
+ */
+async function requireEntry(threadId: string, id: number): Promise<ConflictEntry> {
+  const history = getConflictHistory(threadId);
+  // info 仅复核被寻址块所在文件；其余文件的 id 保持原样直到被触及
+  const registered = history.get(id);
+  if (registered) {
+    await reconcileRegisteredConflicts(history, registered.absolutePath);
+  }
+  const entry = history.get(id);
+  if (!entry) {
+    throw new Error(
+      `Conflict #${id} not found: it was resolved, became stale, or no \`read\` has shown its block yet (a ranged read registers only the blocks it shows, so unseen blocks' ids can't be guessed). Read \`<path>:conflicts\` on the file to list and register its blocks. ${formatRegisteredList(
+        history.entries(),
+      )}`,
+    );
+  }
+  return entry;
+}
+
 // info 读 conflict URI（整块 / 单侧）；通配为写专用，读即抛错
-export function readConflictUri(threadId: string, rawHref: string): ConflictRegionRead {
+// info 读前先对账被寻址文件：行号漂移跟随、消失块退役后再解析 id
+export async function readConflictUri(threadId: string, rawHref: string): Promise<ConflictRegionRead> {
   const target = parseConflictUri(rawHref);
   if (!target) {
     throw new Error(
@@ -147,12 +212,7 @@ export function readConflictUri(threadId: string, rawHref: string): ConflictRegi
       'Reading `conflict://*` is not supported — wildcards are write-only. Use the `<path>:conflicts` read selector for the full list, or read `conflict://<N>` to inspect a single block.',
     );
   }
-  const entry = getConflictHistory(threadId).get(target.id);
-  if (!entry) {
-    throw new Error(
-      `Conflict #${target.id} not found. Conflict ids are registered when \`read\` surfaces a marker block; re-read the file to get a current id.`,
-    );
-  }
+  const entry = await requireEntry(threadId, target.id);
   const region = renderConflictRegion(entry, target.scope);
   return { text: region.lines.join('\n'), startLine: region.startLine, absolutePath: entry.absolutePath };
 }
@@ -202,6 +262,41 @@ export interface ConflictWriteResult {
   text: string;
   // info 单块写入落盘路径（批量时为 undefined）
   resolvedPath?: string;
+  // info 部分失败（批量写部分文件失败）时置位，派发层按 error: 前缀回执
+  isError?: boolean;
+}
+
+// info 写前剥离 hashline 快照头的回执文案（模型可知内容被自动清理过）
+const STRIPPED_NOTE = 'Note: auto-stripped hashline display prefixes from content before writing.';
+
+// info read 输出的 hashline 快照头（首行 `[path#hash]`；与派发层剥离规则同源）
+const HASHLINE_HEADER_RE = /^\s*\[[^\][\n#]+#[^\][\n]+\]\s*\r?\n/;
+
+/**
+ * 写前剥离 read 展示前缀（hashline 快照头）。
+ * conflict:// 为 `payload: 'verbatim'`（per-id 指令头必须原样传到 handler），
+ * 派发层的统一剥离不适用 → 在本 handler 内部剥离，避免快照头混入落盘内容。
+ * 行号前缀剥离刻意不启用：read 输出行号格式并非稳定契约，误剥风险高于收益。
+ * @param content 模型原始写内容
+ * @returns 剥离后内容与是否发生剥离
+ */
+function stripWriteContent(content: string): { text: string; stripped: boolean } {
+  if (!HASHLINE_HEADER_RE.test(content)) return { text: content, stripped: false };
+  return { text: content.replace(HASHLINE_HEADER_RE, ''), stripped: true };
+}
+
+/**
+ * 中止检查：已中止即抛出中止原因。
+ * 部分运行时的 AbortSignal 没有 `throwIfAborted`（按 reason 回退，语义等价）。
+ * @param signal 中止信号（缺省不检查）
+ */
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (!signal?.aborted) return;
+  if (typeof signal.throwIfAborted === 'function') {
+    signal.throwIfAborted();
+    return;
+  }
+  throw signal.reason ?? new DOMException('This operation was aborted', 'AbortError');
 }
 
 // info splice 结果（新文本 + 边界回声裁剪计数）
@@ -217,21 +312,6 @@ export interface ConflictSplice {
 // info 剥离行尾 \r
 function stripTrailingCr(line: string): string {
   return line.endsWith('\r') ? line.slice(0, -1) : line;
-}
-
-// info 重建登记块在文件中的标记行序列
-function buildRecordedRegion(entry: ConflictEntry): string[] {
-  const out: string[] = [];
-  out.push(markerLine(OURS_PREFIX, entry.oursLabel));
-  out.push(...entry.oursLines);
-  if (entry.baseLines !== undefined) {
-    out.push(markerLine(BASE_PREFIX, entry.baseLabel));
-    out.push(...entry.baseLines);
-  }
-  out.push(SEPARATOR);
-  out.push(...entry.theirsLines);
-  out.push(markerLine(THEIRS_PREFIX, entry.theirsLabel));
-  return out;
 }
 
 // info 连续匹配：容忍磁盘 CRLF（登记行按 LF 存储）
@@ -393,17 +473,6 @@ export function expandContentTokens(content: string, entry: ConflictEntry): stri
   return out.join('\n');
 }
 
-// info 两块记录体内容全等判定
-function conflictRegionsEqual(a: ConflictEntry, b: ConflictEntry): boolean {
-  const ra = buildRecordedRegion(a);
-  const rb = buildRecordedRegion(b);
-  if (ra.length !== rb.length) return false;
-  for (let i = 0; i < ra.length; i += 1) {
-    if (ra[i] !== rb[i]) return false;
-  }
-  return true;
-}
-
 // info 记录体是否仍存在于内容中（LF 归一）
 function conflictRegionPresent(content: string, entry: ConflictEntry): boolean {
   const region = buildRecordedRegion(entry).join('\n');
@@ -411,11 +480,43 @@ function conflictRegionPresent(content: string, entry: ConflictEntry): boolean {
   return normalized.includes(region);
 }
 
-// info per-id 指令行（`1: @ours` / `#1 = @ours`）
-const BULK_DIRECTIVE_RE = /^#?(\d+)\s*[:=]\s*(@ours|@theirs|@base|@both)$/;
+// info 目标是否存在（写前存在性检查；不可读/已删除一律视为不存在）
+async function targetExists(absolutePath: string): Promise<boolean> {
+  try {
+    await fs.stat(absolutePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
-// info 解析 per-id 指令块；无任何指令行返回 null（统一模式）；混入非指令行抛错
-function parseBulkDirectives(content: string): Map<number, string> | null {
+// info per-id 指令行：`1: @ours` / `#1 = @ours`，容忍复制来的行号展示前缀（`40:1: @ours`）
+const BULK_DIRECTIVE_RE = /^(?:\d+:)?#?(\d+)\s*[:=]\s*(@ours|@theirs|@base|@both)$/;
+
+/**
+ * per-id 指令行头部（`<id>:` / `<id>=`，可带 `#` 与行号前缀），不看取值是否为合法
+ * `@side` token —— 用于识别「字面量/多行取值的 per-id 块」并精准报错。
+ */
+const BULK_DIRECTIVE_HEAD_RE = /^(?:\d+:)?#?(\d+)\s*[:=]/;
+
+// info 报错文案里的指令行截断（超 60 字符只留前 57 + 省略号）
+function truncateDirectiveLine(line: string): string {
+  return line.length > 60 ? `${line.slice(0, 57)}…` : line;
+}
+
+/**
+ * 解析 `conflict://*` per-id 指令内容：每个非空行必须是 `<id>: @side`。
+ * 返回 null 表示不是 per-id 块（走统一 bulk 模式）。
+ *
+ * 关键守卫：内容以已登记 id 的 `<id>:` 开头却混入字面量/多行取值时必须报错，
+ * 不能悄悄退化成统一 bulk —— 否则指令文本（或 hashline 模式下剥掉 `<id>:` 头的
+ * 文本）会被糊进每一个冲突块并假报成功。per-id bulk 只接受 token，字面量/
+ * 多行替换必须走单块 `conflict://<N>` 写。
+ * @param content 写内容（原始或剥离后）
+ * @param registeredIds 当前已登记的冲突 id 集合
+ * @returns id → 侧 token 映射；非 per-id 块返回 null
+ */
+function parseBulkDirectives(content: string, registeredIds: ReadonlySet<number>): Map<number, string> | null {
   const map = new Map<number, string>();
   const stray: string[] = [];
   let sawDirective = false;
@@ -434,35 +535,154 @@ function parseBulkDirectives(content: string): Map<number, string> | null {
     }
     map.set(id, match[2]);
   }
-  if (!sawDirective) return null;
+  // info 无合法指令行时的字面量 per-id 块判定：首行以已登记 id 的头部开头、
+  // info 没有任何头部指向未登记 id，且（每行都是登记 id 头部 或 至少两个不同
+  // info 登记 id 领起）→ 视为「字面量/多行取值的 per-id 块」并进入下方报错
+  if (!sawDirective) {
+    const heads = stray.map((line) => {
+      const head = line.match(BULK_DIRECTIVE_HEAD_RE);
+      return head ? Number.parseInt(head[1], 10) : undefined;
+    });
+    const registeredHeads = heads.filter((id) => id !== undefined && registeredIds.has(id));
+    const literalPerIdBlock =
+      heads[0] !== undefined &&
+      registeredIds.has(heads[0]) &&
+      heads.every((id) => id === undefined || registeredIds.has(id)) &&
+      (registeredHeads.length === heads.length || new Set(registeredHeads).size >= 2);
+    if (!literalPerIdBlock) return null;
+  }
   if (stray.length > 0) {
+    const sample = stray[0];
+    const tokenHint = BULK_DIRECTIVE_HEAD_RE.test(sample)
+      ? 'Per-id bulk only accepts the tokens @ours/@theirs/@base/@both — one side per id, single line. '
+      : '';
     throw new Error(
-      `Malformed \`conflict://*\` per-id block: ${stray.length} line(s) are not \`<id>: @side\` directives (first: \`${stray[0]}\`). Per-id bulk only accepts @ours/@theirs/@base/@both, one side per id, single line.`,
+      `Malformed \`conflict://*\` per-id block: ${stray.length} line(s) are not \`<id>: @side\` directives (first: \`${truncateDirectiveLine(
+        sample,
+      )}\`). ` +
+        tokenHint +
+        'Literal or multi-line replacement content isn\'t supported in a per-id block — resolve those blocks with individual `write({ path: "conflict://<N>", content })` calls (you can issue several at once). ' +
+        'For a pure pick-a-side pass, make every non-empty line `<id>: @ours` (or @theirs/@base/@both).',
     );
   }
   return map;
 }
 
-// info 取登记项（缺失抛错）
-function requireEntry(threadId: string, id: number): ConflictEntry {
-  const entry = getConflictHistory(threadId).get(id);
-  if (!entry) {
-    throw new Error(
-      `Conflict #${id} not found. Conflict ids are registered when \`read\` surfaces a marker block; re-read the file to get a current id.`,
-    );
+/**
+ * 优先用剥离前的原始内容解析 per-id 指令，失败再回落到剥离后内容。
+ * 原始优先：`<id>:` 指令头与 hashline 行号展示前缀同形，剥离可能吃掉指令头；
+ * 两者内容相同时一次解析决定一切，畸形块错误直接透出（不被回落链吞掉后
+ * 静默退化成统一 bulk）。
+ * @param raw 模型原始写内容
+ * @param stripped 剥离展示前缀后的内容
+ * @param registeredIds 已登记 id 集合
+ * @returns 指令映射；非 per-id 块 null
+ */
+function resolveBulkDirectives(
+  raw: string,
+  stripped: string,
+  registeredIds: ReadonlySet<number>,
+): Map<number, string> | null {
+  if (raw === stripped) return parseBulkDirectives(raw, registeredIds);
+  let rawResult: Map<number, string> | null;
+  try {
+    rawResult = parseBulkDirectives(raw, registeredIds);
+  } catch (rawError) {
+    try {
+      const fallback = parseBulkDirectives(stripped, registeredIds);
+      if (fallback) return fallback;
+    } catch {
+      // info 剥离后内容同样畸形：以原始内容的错误为准透出
+    }
+    throw rawError;
   }
-  return entry;
+  return rawResult ?? parseBulkDirectives(stripped, registeredIds);
 }
 
-// info 单块写：token 展开 → splice → 落盘 → 清理登记（含过期同形块）
-async function resolveConflict(threadId: string, entry: ConflictEntry, content: string): Promise<ConflictWriteResult> {
+/**
+ * 冲突写落盘副作用链（落盘后的登记刷新、缓存失效与编辑快照登记）：
+ * - edit-store 失效：编辑快照与 seen-lines 不再引用写前内容
+ * - read 指纹缓存失效：写后立即读不落回写前文本（缓存自校验外的双保险）
+ * - 登记表写后重扫：刷新本文件剩余块的行号（写后 reconcilePath 重扫）
+ * - 写后快照登记：记录写后全文版本并返回段头标签（回执 `[path#tag]` 提示段）
+ *
+ * 刻意不接的两项：LSP 透写 —— 文件内可能仍有未解决标记，
+ * 格式化会破坏标记、诊断也只是标记噪声；bumpFileMutationVersion —— 该机制用于丢弃
+ * 迟到诊断，本仓库延迟诊断按内容指纹去重，不需要文件变更版本。
+ * @param params 写落盘事实
+ * @returns 写后快照（展示路径 + 段头标签）
+ */
+function afterConflictWrite(params: {
+  // info 会话线程 id
+  threadId: string;
+  // info 冲突文件绝对路径
+  absolutePath: string;
+  // info 写后全文
+  newContent: string;
+  // info 调用会话工作区根（edit-store 分桶与展示路径）
+  cwd?: string;
+}): { snapshotPath: string; tag: string } {
+  const { threadId, absolutePath, newContent, cwd } = params;
+  // info 编辑会话存储按「线程 + 工作区」分桶，与写/编辑工具同一取桶口径
+  const store = editStoreFor(editStoreBucket(threadId, cwd ?? ''));
+  store.invalidate(absolutePath);
+  invalidateCachedFileText(absolutePath);
+  getConflictHistory(threadId).reconcilePath(absolutePath, {
+    blocks: scanConflictLines(newContent.split('\n'), 1),
+    scanTruncated: false,
+  });
+  // info 登记写后全文快照：后续 edit 的 `[path#tag]` 段头据此核对写后内容
+  const snapshotPath = conflictSnapshotPath(absolutePath, cwd);
+  const tag = registerEditSnapshot(store, snapshotPath, newContent);
+  return { snapshotPath, tag };
+}
+
+/**
+ * 快照段头的展示路径：工作区内取相对路径（与写/编辑工具回执同口径），
+ * 区外或未给工作区时保留绝对路径。
+ * @param absolutePath 冲突文件绝对路径
+ * @param cwd 调用会话工作区根
+ * @returns 展示路径（POSIX 分隔）
+ */
+function conflictSnapshotPath(absolutePath: string, cwd?: string): string {
+  if (!cwd) return absolutePath;
+  const relative = path.relative(path.resolve(cwd), absolutePath);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return absolutePath;
+  return relative.split(path.sep).join('/');
+}
+
+/**
+ * 单块写：存在性检查 → token 展开 → splice → 落盘 → 登记清理与副作用链。
+ * @param params 单块写入参数
+ * @returns 写结果文本
+ */
+async function resolveConflict(params: {
+  // info 会话线程 id
+  threadId: string;
+  // info 已对账的登记项
+  entry: ConflictEntry;
+  // info 剥离展示前缀后的替换内容
+  content: string;
+  // info 是否发生过剥离（回执提示）
+  stripped: boolean;
+  // info 调用会话工作区根（edit-store 分桶）
+  cwd?: string;
+  // info 调用方中止信号
+  signal?: AbortSignal;
+}): Promise<ConflictWriteResult> {
+  const { threadId, entry, content, stripped, cwd, signal } = params;
+  throwIfAborted(signal);
+  if (!(await targetExists(entry.absolutePath))) {
+    throw new Error(`Conflict #${entry.id} target '${entry.absolutePath}' no longer exists.`);
+  }
   const expanded = expandContentTokens(content, entry);
   const originalText = await fs.readFile(entry.absolutePath, 'utf-8');
   const splice = spliceConflict(originalText, entry, expanded);
+  throwIfAborted(signal);
   await fs.writeFile(entry.absolutePath, splice.text, 'utf-8');
   const history = getConflictHistory(threadId);
   history.invalidate(entry.id);
-  // info 清理过期同形块：登记体相同但已不在新内容中（越界编辑后重读产生的双登记）
+  // info 独有补救：登记体相同但已不在新内容中的同形块一并退役（越界编辑后重读产生的双登记）
   for (const other of history.entries()) {
     if (
       other.absolutePath === entry.absolutePath &&
@@ -472,8 +692,15 @@ async function resolveConflict(threadId: string, entry: ConflictEntry, content: 
       history.invalidate(other.id);
     }
   }
-  const range = entry.startLine === entry.endLine ? `line ${entry.startLine}` : `lines ${entry.startLine}–${entry.endLine}`;
+  const snapshot = afterConflictWrite({ threadId, absolutePath: entry.absolutePath, newContent: splice.text, cwd });
+  const range =
+    entry.startLine === entry.endLine ? `line ${entry.startLine}` : `lines ${entry.startLine}–${entry.endLine}`;
   let text = `Resolved conflict #${entry.id} at ${range} in ${entry.absolutePath}.`;
+  // info 快照提示段：写后全文段头标签，后续 edit 按 [path#tag] 核对写后内容
+  text += `\n[${snapshot.snapshotPath}#${snapshot.tag}]`;
+  if (stripped) {
+    text += `\n${STRIPPED_NOTE}`;
+  }
   const echoTrimmed = splice.trimmedLeading + splice.trimmedTrailing;
   if (echoTrimmed > 0) {
     text += `\nNote: dropped ${echoTrimmed} content line(s) that duplicated the code adjacent to the conflict region — writes replace only the marker block; surrounding lines stay in place.`;
@@ -481,20 +708,47 @@ async function resolveConflict(threadId: string, entry: ConflictEntry, content: 
   return { text, resolvedPath: entry.absolutePath };
 }
 
-// info 批量写：按文件分组、降序 splice、逐文件 all-or-nothing
-async function resolveAllConflicts(threadId: string, content: string): Promise<ConflictWriteResult> {
+/**
+ * 批量写 `conflict://*`：全量对账 → 指令/统一模式分派 → 按文件分组、降序 splice、
+ * 逐文件 all-or-nothing。结果按文件给出计数，部分失败以 isError 回执，
+ * 全部失败以错误文本抛出（登记项保持完整以便重试）。
+ * @param params 批量写入参数
+ * @returns 写结果（含部分失败标记）
+ */
+async function resolveAllConflicts(params: {
+  // info 会话线程 id
+  threadId: string;
+  // info 剥离后的写内容（统一模式与回落解析用）
+  content: string;
+  // info 是否发生过剥离
+  stripped: boolean;
+  // info 模型原始写内容（per-id 指令优先按此解析）
+  rawContent: string;
+  // info 调用会话工作区根（edit-store 分桶）
+  cwd?: string;
+  // info 调用方中止信号
+  signal?: AbortSignal;
+}): Promise<ConflictWriteResult> {
+  const { threadId, content, stripped, rawContent, cwd, signal } = params;
   const history = getConflictHistory(threadId);
+  // info 批量写前先全量对账：行漂移跟随、消失块退役，避免按旧行号错位拼接
+  await reconcileRegisteredConflicts(history);
   const allEntries = history.entries();
   if (allEntries.length === 0) {
-    throw new Error('`conflict://*` has nothing to resolve — no conflicts are currently registered. Re-read the file(s) first.');
+    throw new Error(
+      '`conflict://*` has nothing to resolve — no conflicts are currently registered. Re-read the file(s) with conflicts first.',
+    );
   }
-  const directives = parseBulkDirectives(content);
+  const known = new Set(allEntries.map((entry) => entry.id));
+  // info per-id 指令模式：解析自剥离前内容（`<id>:` 头会被行号前缀剥离误伤）
+  const directives = resolveBulkDirectives(rawContent, content, known);
   if (directives) {
-    const known = new Set(allEntries.map((entry) => entry.id));
     const unknown = [...directives.keys()].filter((id) => !known.has(id));
     if (unknown.length > 0) {
       throw new Error(
-        `Bulk directive references unknown conflict id(s) ${unknown.map((id) => `#${id}`).join(', ')}. Currently registered: ${allEntries.map((e) => `#${e.id}`).join(', ')}.`,
+        `Bulk directive references unknown conflict id(s) ${unknown.map((id) => `#${id}`).join(', ')}. Currently registered: ${allEntries
+          .map((entry) => `#${entry.id}`)
+          .join(', ')}.`,
       );
     }
   }
@@ -508,18 +762,29 @@ async function resolveAllConflicts(threadId: string, content: string): Promise<C
     byFile.set(entry.absolutePath, bucket);
   }
 
-  let resolvedCount = 0;
-  let echoTrimmed = 0;
-  let filesTouched = 0;
-  const failures: string[] = [];
+  const succeededFiles: Array<{ absolutePath: string; count: number }> = [];
+  const failedFiles: Array<{ absolutePath: string; count: number; error: string }> = [];
+  // info 成功文件的写后快照段头（回执提示段数据源）
+  const snapshots: string[] = [];
+  let totalResolvedIds = 0;
+  let totalEchoTrimmed = 0;
 
   for (const [absolutePath, fileEntries] of byFile) {
+    if (!(await targetExists(absolutePath))) {
+      failedFiles.push({ absolutePath, count: fileEntries.length, error: 'file no longer exists' });
+      continue;
+    }
+    // info 降序拼接：先处理文件靠后的块，前面块的行号锚点不被破坏
     fileEntries.sort((a, b) => b.startLine - a.startLine);
     let text: string;
     try {
       text = await fs.readFile(absolutePath, 'utf-8');
     } catch (error) {
-      failures.push(`${absolutePath} (${error instanceof Error ? error.message : String(error)})`);
+      failedFiles.push({
+        absolutePath,
+        count: fileEntries.length,
+        error: error instanceof Error ? error.message : String(error),
+      });
       continue;
     }
     let failure: string | undefined;
@@ -529,7 +794,7 @@ async function resolveAllConflicts(threadId: string, content: string): Promise<C
         const expanded = expandContentTokens(contentFor(entry), entry);
         const splice = spliceConflict(text, entry, expanded);
         text = splice.text;
-        echoTrimmed += splice.trimmedLeading + splice.trimmedTrailing;
+        totalEchoTrimmed += splice.trimmedLeading + splice.trimmedTrailing;
         resolved.push(entry);
       } catch (error) {
         failure = error instanceof Error ? error.message : String(error);
@@ -537,51 +802,117 @@ async function resolveAllConflicts(threadId: string, content: string): Promise<C
       }
     }
     if (failure !== undefined) {
-      // info all-or-nothing：文件内任一块失败则整文件不写
-      failures.push(`${absolutePath} (${failure})`);
+      // info all-or-nothing：文件内任一块失败则整文件不写，登记保持完整可重试
+      failedFiles.push({ absolutePath, count: fileEntries.length, error: failure });
       continue;
     }
+    throwIfAborted(signal);
     await fs.writeFile(absolutePath, text, 'utf-8');
     for (const entry of resolved) history.invalidate(entry.id);
-    resolvedCount += resolved.length;
-    filesTouched += 1;
+    const snapshot = afterConflictWrite({ threadId, absolutePath, newContent: text, cwd });
+    snapshots.push(`${snapshot.snapshotPath}#${snapshot.tag}`);
+    succeededFiles.push({ absolutePath, count: resolved.length });
+    totalResolvedIds += resolved.length;
   }
 
-  if (resolvedCount === 0 && failures.length > 0) {
-    throw new Error(`Failed to resolve conflicts: ${failures.join('; ')}`);
+  const summaryLines: string[] = [];
+  const fileWord = (count: number) => (count === 1 ? 'file' : 'files');
+  const conflictWord = (count: number) => (count === 1 ? 'conflict' : 'conflicts');
+  if (succeededFiles.length > 0) {
+    summaryLines.push(
+      `Resolved ${totalResolvedIds} ${conflictWord(totalResolvedIds)} across ${succeededFiles.length} ${fileWord(
+        succeededFiles.length,
+      )}:`,
+    );
+    for (const file of succeededFiles) {
+      summaryLines.push(`  ${file.absolutePath}: ${file.count} ${conflictWord(file.count)}`);
+    }
+    // info 快照提示段：逐文件写后全文段头标签（后续 edit 按 [path#tag] 核对）
+    for (const snapshot of snapshots) {
+      summaryLines.push(`  [${snapshot}]`);
+    }
   }
-  const conflictWord = resolvedCount === 1 ? 'conflict' : 'conflicts';
-  const lines = [`Resolved ${resolvedCount} ${conflictWord} across ${filesTouched} file(s).`];
-  if (directives && selected.length < allEntries.length) {
-    const remaining = allEntries.filter((entry) => !directives.has(entry.id)).map((entry) => `#${entry.id}`);
-    lines.push(`Directive mode: ${remaining.length} unlisted conflict(s) still registered (${remaining.join(', ')}).`);
+  if (directives) {
+    const remaining = history
+      .entries()
+      .filter((entry) => !directives.has(entry.id))
+      .map((entry) => `#${entry.id}`);
+    if (remaining.length > 0) {
+      summaryLines.push(
+        `Directive mode: ${remaining.length} unlisted ${conflictWord(remaining.length)} still registered (${remaining.join(
+          ', ',
+        )}).`,
+      );
+    }
   }
-  if (echoTrimmed > 0) {
-    lines.push(`Note: dropped ${echoTrimmed} content line(s) that duplicated code adjacent to conflict regions.`);
+  if (totalEchoTrimmed > 0) {
+    summaryLines.push(
+      `Note: dropped ${totalEchoTrimmed} content line(s) that duplicated code adjacent to conflict regions — writes replace only the marker block; surrounding lines stay in place.`,
+    );
   }
-  if (failures.length > 0) {
-    lines.push(`Failed to resolve: ${failures.join('; ')}`);
+  if (failedFiles.length > 0) {
+    summaryLines.push(
+      `Failed to resolve ${failedFiles.length} ${fileWord(failedFiles.length)} — registered entries left intact for retry:`,
+    );
+    for (const file of failedFiles) {
+      summaryLines.push(`  ${file.absolutePath}: ${file.count} ${conflictWord(file.count)} (${file.error})`);
+    }
   }
-  return { text: lines.join('\n') };
+  // info 指令模式的 `40:` 头与 hashline 行号前缀同形，剥离开关切勿掩盖指令解析
+  if (stripped && !directives) {
+    summaryLines.push(STRIPPED_NOTE);
+  }
+  const resultText = summaryLines.join('\n');
+  if (failedFiles.length > 0 && succeededFiles.length === 0) {
+    throw new Error(resultText);
+  }
+  return { text: resultText, isError: failedFiles.length > 0 ? true : undefined };
 }
 
-// info 写 conflict URI：单块或 `conflict://*` 批量；scoped URI 只读
-export async function writeConflictUri(
-  threadId: string,
-  rawHref: string,
-  content: string,
-): Promise<ConflictWriteResult> {
+/** 写 conflict URI 的入参（会话身份与调用方上下文对象入参） */
+export interface ConflictWriteRequest {
+  // info 会话线程 id（登记表隔离键）
+  threadId: string;
+  // info 冲突 URI（conflict://<N> / conflict://*）
+  rawHref: string;
+  // info 模型原始写内容
+  content: string;
+  // info 调用会话工作区根（edit-store 分桶）
+  cwd?: string;
+  // info 调用方中止信号
+  signal?: AbortSignal;
+}
+
+/**
+ * 写 conflict URI：单块或 `conflict://*` 批量；scoped URI 只读。
+ * 写内容先剥离 read 展示前缀（派发层对 verbatim 载荷不剥离），per-id 指令按原始内容解析。
+ * @param request 写请求
+ * @returns 写结果
+ */
+export async function writeConflictUri(request: ConflictWriteRequest): Promise<ConflictWriteResult> {
+  const { threadId, rawHref, content, cwd, signal } = request;
+  // info 中止信号在读写任一阶段先检查，避免对账/落盘在轮次已取消后继续推进
+  throwIfAborted(signal);
   const target = parseConflictUri(rawHref);
   if (!target) {
     throw new Error(`Invalid conflict URI '${rawHref}': must be 'conflict://<N>', 'conflict://<N>/<scope>', or 'conflict://*'.`);
   }
   if (target.scope) {
     throw new Error(
-      `Conflict URI scope '/${target.scope}' is read-only — read \`conflict://${target.id}/${target.scope}\` to inspect that side. To write, drop the scope and put the chosen content (or shorthand like \`@${target.scope}\`) in \`content\`.`,
+      `Conflict URI scope '/${target.scope}' is read-only — read \`conflict://${target.id}/${target.scope}\` to inspect that side. To write, drop the scope (\`conflict://${target.id}\`) and put the chosen content (or shorthand like \`@${target.scope}\`) in \`content\`.`,
     );
   }
+  const { text: cleanContent, stripped } = stripWriteContent(content);
   if (target.id === '*') {
-    return resolveAllConflicts(threadId, content);
+    return resolveAllConflicts({ threadId, content: cleanContent, stripped, rawContent: content, cwd, signal });
   }
-  return resolveConflict(threadId, requireEntry(threadId, target.id), content);
+  // info 写前同样对账被寻址文件，避免按旧行号拼接
+  return resolveConflict({
+    threadId,
+    entry: await requireEntry(threadId, target.id),
+    content: cleanContent,
+    stripped,
+    cwd,
+    signal,
+  });
 }

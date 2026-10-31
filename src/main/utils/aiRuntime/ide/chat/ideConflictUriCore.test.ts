@@ -20,6 +20,28 @@ import {
   type ConflictEntry,
 } from './ideConflictHistoryCore';
 import { scanConflictLines } from './ideConflictDetectCore';
+import { editStoreBucket, editStoreFor, registerEditSnapshot } from './tools/editIntegration';
+
+/** diff3 冲突块（登记与渲染共用） */
+const DIFF3_BODY = ['<<<<<<< HEAD', 'o', '||||||| base', 'b', '=======', 't', '>>>>>>> feature'];
+
+/** 2-way 冲突块 */
+const TWOWAY_BODY = ['<<<<<<< H', 'o', '=======', 't', '>>>>>>> y'];
+
+/** 双块文件（两块 2-way 冲突，中间隔一行） */
+const TWO_BLOCK_BODY = [
+  '<<<<<<< H',
+  'o1',
+  '=======',
+  't1',
+  '>>>>>>> y',
+  'keep',
+  '<<<<<<< H',
+  'o2',
+  '=======',
+  't2',
+  '>>>>>>> y',
+];
 
 // info 登记一个 diff3 冲突块并返回登记项
 function registerDiff3(): ConflictEntry {
@@ -38,6 +60,13 @@ function registerDiff3(): ConflictEntry {
       theirsLines: ['t'],
     },
   ])[0];
+}
+
+// info 创建临时目录内的冲突文件（内容 = 指定行数组）
+function writeConflictFile(dir: string, name: string, body: string[]): string {
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, body.join('\n'), 'utf-8');
+  return file;
 }
 
 describe('parseConflictUri', () => {
@@ -90,33 +119,72 @@ describe('renderConflictRegion', () => {
   });
 });
 
-describe('readConflictUri', () => {
+describe('readConflictUri（读前对账）', () => {
+  let dir = '';
+
   beforeEach(() => {
     clearConflictHistoriesForTests();
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ide-conflict-read-'));
   });
 
-  it('读裸块返回整块标记文本与起始行号', () => {
-    registerDiff3();
-    const region = readConflictUri('t1', 'conflict://1');
-    expect(region.startLine).toBe(10);
-    expect(region.absolutePath).toBe('/repo/a.ts');
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // info 落一个 diff3 块文件并登记，返回文件路径
+  function seedDiff3(name = 'a.ts'): string {
+    const file = writeConflictFile(dir, name, DIFF3_BODY);
+    getConflictHistory('t1').register(file, scanConflictLines(DIFF3_BODY, 1));
+    return file;
+  }
+
+  it('读裸块返回整块标记文本与起始行号', async () => {
+    const file = seedDiff3();
+    const region = await readConflictUri('t1', 'conflict://1');
+    expect(region.startLine).toBe(1);
+    expect(region.absolutePath).toBe(file);
     expect(region.text).toContain('<<<<<<< HEAD');
     expect(region.text).toContain('>>>>>>> feature');
   });
 
-  it('读单侧返回该侧正文', () => {
-    registerDiff3();
-    expect(readConflictUri('t1', 'conflict://1/ours').text).toBe('o');
+  it('读单侧返回该侧正文', async () => {
+    seedDiff3();
+    expect((await readConflictUri('t1', 'conflict://1/ours')).text).toBe('o');
   });
 
-  it('conflict://* 读抛错（写专用）', () => {
-    registerDiff3();
-    expect(() => readConflictUri('t1', 'conflict://*')).toThrow();
+  it('conflict://* 读抛错（写专用）', async () => {
+    seedDiff3();
+    await expect(readConflictUri('t1', 'conflict://*')).rejects.toThrow();
   });
 
-  it('未知 id 抛错', () => {
-    registerDiff3();
-    expect(() => readConflictUri('t1', 'conflict://99')).toThrow();
+  it('未知 id 抛错并附 Registered 按文件清单', async () => {
+    seedDiff3('listed.ts');
+    await expect(readConflictUri('t1', 'conflict://99')).rejects.toThrow(/Registered: #1 in .*listed\.ts/);
+  });
+
+  it('无任何登记时诊断为 No conflicts are registered', async () => {
+    await expect(readConflictUri('t-empty', 'conflict://7')).rejects.toThrow(/No conflicts are registered/);
+  });
+
+  it('读前对账：上方插入行导致的行号漂移跟随（id 不变）', async () => {
+    const file = seedDiff3();
+    fs.writeFileSync(file, ['const a = 1;', 'const b = 2;', ...DIFF3_BODY].join('\n'), 'utf-8');
+    const region = await readConflictUri('t1', 'conflict://1');
+    // info 漂移后起始行 1→3，id 仍为 1（读前对账刷新登记行号）
+    expect(region.startLine).toBe(3);
+    expect(getConflictHistory('t1').get(1)?.endLine).toBe(9);
+  });
+
+  it('读前对账：块被移除后读该 id 报 not found（登记已退役）', async () => {
+    const file = seedDiff3();
+    fs.writeFileSync(file, 'const a = 1;\n', 'utf-8');
+    await expect(readConflictUri('t1', 'conflict://1')).rejects.toThrow(/not found/);
+  });
+
+  it('读前对账：文件被删除后读该 id 报 not found', async () => {
+    const file = seedDiff3('deleted.ts');
+    fs.rmSync(file);
+    await expect(readConflictUri('t1', 'conflict://1')).rejects.toThrow(/not found/);
   });
 });
 
@@ -146,7 +214,7 @@ describe('冲突读后处理（:conflicts 选择器 + read footer）', () => {
     expect(summary).toContain('1 unresolved conflict');
     expect(summary).toContain('#1  L1-5');
     // info 登记后 conflict://1 可读
-    expect(readConflictUri('t-rc', 'conflict://1').text).toContain('<<<<<<< HEAD');
+    expect((await readConflictUri('t-rc', 'conflict://1')).text).toContain('<<<<<<< HEAD');
   });
 
   it('buildConflictReadFooter 无冲突返回空串，有冲突返回警告并登记', async () => {
@@ -248,7 +316,7 @@ describe('spliceConflict', () => {
   });
 });
 
-describe('writeConflictUri', () => {
+describe('writeConflictUri（写前对账 + 剥离 + 指令守卫 + 副作用链）', () => {
   let dir = '';
 
   beforeEach(() => {
@@ -262,8 +330,7 @@ describe('writeConflictUri', () => {
 
   // info 写一个含单块冲突的文件并登记
   function seed(threadId: string, name: string, body: string[]): { file: string; entry: ConflictEntry } {
-    const file = path.join(dir, name);
-    fs.writeFileSync(file, body.join('\n'), 'utf-8');
+    const file = writeConflictFile(dir, name, body);
     const block = scanConflictLines(body, 1)[0];
     const entry = getConflictHistory(threadId).register(file, [block])[0];
     return { file, entry };
@@ -272,66 +339,186 @@ describe('writeConflictUri', () => {
   it('单块 @ours 写：替换标记块并落盘，块外行保留', async () => {
     const body = ['pre', '<<<<<<< HEAD', 'o', '=======', 't', '>>>>>>> y', 'post'];
     const { file } = seed('t1', 'a.ts', body);
-    const result = await writeConflictUri('t1', 'conflict://1', '@ours');
+    const result = await writeConflictUri({ threadId: 't1', rawHref: 'conflict://1', content: '@ours' });
     expect(fs.readFileSync(file, 'utf-8')).toBe(['pre', 'o', 'post'].join('\n'));
     expect(result.text).toContain('#1');
     expect(result.resolvedPath).toBe(file);
+    expect(result.isError).toBeUndefined();
   });
 
   it('scoped URI（/ours）写拒绝', async () => {
-    const { entry } = seed('t2', 'b.ts', ['<<<<<<< H', 'o', '=======', 't', '>>>>>>> y']);
-    await expect(writeConflictUri('t2', `conflict://${entry.id}/ours`, 'x')).rejects.toThrow();
+    const { entry } = seed('t2', 'b.ts', TWOWAY_BODY);
+    await expect(
+      writeConflictUri({ threadId: 't2', rawHref: `conflict://${entry.id}/ours`, content: 'x' }),
+    ).rejects.toThrow();
   });
 
-  it('统一模式 * 批量解析同文件多块', async () => {
-    const body = [
-      '<<<<<<< H',
-      'o1',
-      '=======',
-      't1',
-      '>>>>>>> y',
-      'keep',
-      '<<<<<<< H',
-      'o2',
-      '=======',
-      't2',
-      '>>>>>>> y',
-    ];
-    const file = path.join(dir, 'c.ts');
-    fs.writeFileSync(file, body.join('\n'), 'utf-8');
-    const blocks = scanConflictLines(body, 1);
-    getConflictHistory('t3').register(file, blocks);
-    const result = await writeConflictUri('t3', 'conflict://*', '@theirs');
+  it('写前对账：目标块被外部改动 → not found（不按旧行号错拼）', async () => {
+    const { file, entry } = seed('t3', 'c.ts', TWOWAY_BODY);
+    fs.writeFileSync(file, ['<<<<<<< H', 'CHANGED', '=======', 't', '>>>>>>> y'].join('\n'), 'utf-8');
+    await expect(
+      writeConflictUri({ threadId: 't3', rawHref: `conflict://${entry.id}`, content: 'x' }),
+    ).rejects.toThrow(/not found/);
+    // info 拒绝写回，文件保持外部改动后的状态
+    expect(fs.readFileSync(file, 'utf-8')).toContain('CHANGED');
+  });
+
+  it('写前剥离 hashline 快照头并附 STRIPPED_NOTE 回执', async () => {
+    const body = ['pre', '<<<<<<< HEAD', 'o', '=======', 't', '>>>>>>> y', 'post'];
+    const { file } = seed('t4', 'd.ts', body);
+    const result = await writeConflictUri({
+      threadId: 't4',
+      rawHref: 'conflict://1',
+      content: '[d.ts#AB12]\n@ours',
+    });
+    // info 快照头是展示产物，不进落盘内容
+    expect(fs.readFileSync(file, 'utf-8')).toBe(['pre', 'o', 'post'].join('\n'));
+    expect(result.text).toContain('auto-stripped hashline display prefixes');
+  });
+
+  it('统一模式 * 批量解析同文件多块 + 每文件计数', async () => {
+    const file = writeConflictFile(dir, 'e.ts', TWO_BLOCK_BODY);
+    getConflictHistory('t5').register(file, scanConflictLines(TWO_BLOCK_BODY, 1));
+    const result = await writeConflictUri({ threadId: 't5', rawHref: 'conflict://*', content: '@theirs' });
     expect(fs.readFileSync(file, 'utf-8')).toBe(['t1', 'keep', 't2'].join('\n'));
-    expect(result.text).toContain('2');
+    expect(result.text).toContain('Resolved 2 conflicts across 1 file:');
+    expect(result.text).toContain(`${file}: 2 conflicts`);
+    // info 批量回执逐文件携带写后快照提示段（缩进两级）
+    expect(result.text).toMatch(/\n {2}\[[^\]\n]+#[0-9A-Fa-f]{4}\]/);
+    expect(result.isError).toBeUndefined();
   });
 
   it('per-id 指令模式：1: @ours / 2: @theirs', async () => {
-    const body = [
-      '<<<<<<< H',
-      'o1',
-      '=======',
-      't1',
-      '>>>>>>> y',
-      'keep',
-      '<<<<<<< H',
-      'o2',
-      '=======',
-      't2',
-      '>>>>>>> y',
-    ];
-    const file = path.join(dir, 'd.ts');
-    fs.writeFileSync(file, body.join('\n'), 'utf-8');
-    const blocks = scanConflictLines(body, 1);
-    const entries = getConflictHistory('t4').register(file, blocks);
-    const result = await writeConflictUri('t4', 'conflict://*', `${entries[0].id}: @ours\n${entries[1].id}: @theirs`);
+    const file = writeConflictFile(dir, 'f.ts', TWO_BLOCK_BODY);
+    const entries = getConflictHistory('t6').register(file, scanConflictLines(TWO_BLOCK_BODY, 1));
+    const result = await writeConflictUri({
+      threadId: 't6',
+      rawHref: 'conflict://*',
+      content: `${entries[0].id}: @ours\n${entries[1].id}: @theirs`,
+    });
     expect(fs.readFileSync(file, 'utf-8')).toBe(['o1', 'keep', 't2'].join('\n'));
     expect(result.text).toContain('2');
   });
 
+  it('per-id 指令容忍复制的行号展示前缀（40:1: @ours）', async () => {
+    const file = writeConflictFile(dir, 'g.ts', TWO_BLOCK_BODY);
+    const entries = getConflictHistory('t7').register(file, scanConflictLines(TWO_BLOCK_BODY, 1));
+    const result = await writeConflictUri({
+      threadId: 't7',
+      rawHref: 'conflict://*',
+      content: `40:${entries[0].id}: @ours\n41:${entries[1].id}: @theirs`,
+    });
+    expect(fs.readFileSync(file, 'utf-8')).toBe(['o1', 'keep', 't2'].join('\n'));
+    expect(result.isError).toBeUndefined();
+  });
+
+  it('字面量 per-id 块守卫：非 token 取值报错且文件不动', async () => {
+    const file = writeConflictFile(dir, 'h.ts', TWO_BLOCK_BODY);
+    const entries = getConflictHistory('t8').register(file, scanConflictLines(TWO_BLOCK_BODY, 1));
+    const literal = `${entries[0].id}: resolved one\n${entries[1].id}: resolved two`;
+    await expect(
+      writeConflictUri({ threadId: 't8', rawHref: 'conflict://*', content: literal }),
+    ).rejects.toThrow(/per-id block/);
+    // info 守卫拦下后不得退化成统一 bulk（否则指令文本被糊进每个冲突块）
+    expect(fs.readFileSync(file, 'utf-8')).toBe(TWO_BLOCK_BODY.join('\n'));
+  });
+
+  it('批量：directive 只覆盖部分 id 时提示剩余登记', async () => {
+    const file = writeConflictFile(dir, 'i.ts', TWO_BLOCK_BODY);
+    const entries = getConflictHistory('t9').register(file, scanConflictLines(TWO_BLOCK_BODY, 1));
+    const result = await writeConflictUri({
+      threadId: 't9',
+      rawHref: 'conflict://*',
+      content: `${entries[0].id}: @ours`,
+    });
+    expect(result.text).toContain('unlisted conflict');
+    expect(result.text).toContain(`#${entries[1].id}`);
+    // info 未列入指令的块保持登记与文件原状
+    expect(getConflictHistory('t9').get(entries[1].id)).not.toBeUndefined();
+    expect(fs.readFileSync(file, 'utf-8')).toContain('t2');
+  });
+
+  it('批量：部分失败 isError 置位，失败文件保持完整可重试', async () => {
+    const diff3 = writeConflictFile(dir, 'ok.ts', DIFF3_BODY);
+    const twoWay = writeConflictFile(dir, 'bad.ts', TWOWAY_BODY);
+    getConflictHistory('t10').register(diff3, scanConflictLines(DIFF3_BODY, 1));
+    const badEntry = getConflictHistory('t10').register(twoWay, scanConflictLines(TWOWAY_BODY, 1))[0];
+    // info @base 在 2-way 冲突上必然失败 → ok.ts 成功、bad.ts 整文件不写
+    const result = await writeConflictUri({ threadId: 't10', rawHref: 'conflict://*', content: '@base' });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('Failed to resolve 1 file');
+    expect(fs.readFileSync(twoWay, 'utf-8')).toBe(TWOWAY_BODY.join('\n'));
+    expect(getConflictHistory('t10').get(badEntry.id)).not.toBeUndefined();
+    expect(fs.readFileSync(diff3, 'utf-8')).toBe('b');
+  });
+
+  it('批量：全部失败时以摘要抛错', async () => {
+    const { file } = seed('t11', 'only.ts', TWOWAY_BODY);
+    await expect(writeConflictUri({ threadId: 't11', rawHref: 'conflict://*', content: '@base' })).rejects.toThrow(
+      /Failed to resolve 1 file/,
+    );
+    expect(fs.readFileSync(file, 'utf-8')).toBe(TWOWAY_BODY.join('\n'));
+  });
+
+  it('写后副作用链：edit-store 失效 + 写后对账刷新剩余块行号', async () => {
+    const file = writeConflictFile(dir, 'side.ts', TWO_BLOCK_BODY);
+    const entries = getConflictHistory('t-side').register(file, scanConflictLines(TWO_BLOCK_BODY, 1));
+    const store = editStoreFor(editStoreBucket('t-side', ''));
+    registerEditSnapshot(store, file, '写前旧内容');
+    expect(store.versions(file)).toHaveLength(1);
+
+    const result = await writeConflictUri({ threadId: 't-side', rawHref: 'conflict://1', content: '@ours', cwd: '' });
+
+    // info 写前快照失效后立即登记写后全文（唯一保留版本即写后内容）
+    expect(store.versions(file)).toHaveLength(1);
+    expect(store.versions(file)[0]?.text).toBe(
+      ['o1', 'keep', '<<<<<<< H', 'o2', '=======', 't2', '>>>>>>> y'].join('\n'),
+    );
+    // info 回执携带写后快照提示段 [path#tag]（后续 edit 据此核对写后内容）
+    expect(result.text).toMatch(/\n\[[^\]\n]+#[0-9A-Fa-f]{4}\]/);
+    // info 写后重扫：剩余块行号 7→3（首块被替换后上移），id 不变
+    expect(getConflictHistory('t-side').get(entries[1].id)?.startLine).toBe(3);
+    expect(fs.readFileSync(file, 'utf-8')).toBe(['o1', 'keep', '<<<<<<< H', 'o2', '=======', 't2', '>>>>>>> y'].join('\n'));
+  });
+
+  it('中止信号：signal 已中止时写入拒绝', async () => {
+    const { entry } = seed('t-sig', 'sig.ts', TWOWAY_BODY);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      writeConflictUri({
+        threadId: 't-sig',
+        rawHref: `conflict://${entry.id}`,
+        content: '@ours',
+        signal: controller.signal,
+      }),
+      // info 以中止错误透出（AbortError），而不是被吞成普通失败
+    ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
   it('@base 无基段：单块写抛错', async () => {
-    seed('t5', 'e.ts', ['<<<<<<< H', 'o', '=======', 't', '>>>>>>> y']);
-    await expect(writeConflictUri('t5', 'conflict://1', '@base')).rejects.toThrow();
+    const { entry } = seed('t12', 'k.ts', TWOWAY_BODY);
+    await expect(
+      writeConflictUri({ threadId: 't12', rawHref: `conflict://${entry.id}`, content: '@base' }),
+    ).rejects.toThrow();
+  });
+
+  it('越界编辑后重读的同形双登记：写后新旧两个 id 均不再可寻址', async () => {
+    const file = writeConflictFile(dir, 'dup.ts', TWOWAY_BODY);
+    const history = getConflictHistory('t-dup');
+    const [stale] = history.register(file, scanConflictLines(TWOWAY_BODY, 1));
+    // info 越界编辑把块下推 2 行，重读再次登记同内容块 → 形成同形双登记（旧 id 行号已过期）
+    fs.writeFileSync(file, ['const a = 1;', 'const b = 2;', ...TWOWAY_BODY].join('\n'), 'utf-8');
+    const [fresh] = history.register(file, scanConflictLines(['const a = 1;', 'const b = 2;', ...TWOWAY_BODY], 1));
+    expect(fresh.id).not.toBe(stale.id);
+    expect(history.entries()).toHaveLength(2);
+
+    await writeConflictUri({ threadId: 't-dup', rawHref: `conflict://${fresh.id}`, content: '@ours' });
+
+    // info 新鲜 id 解析后退役，过期 id 在写前对账/写后重扫时退役（过期同形块不残留）
+    expect(history.get(fresh.id)).toBeUndefined();
+    expect(history.get(stale.id)).toBeUndefined();
+    expect(fs.readFileSync(file, 'utf-8')).toBe(['const a = 1;', 'const b = 2;', 'o'].join('\n'));
   });
 });
 

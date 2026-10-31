@@ -57,7 +57,7 @@ export type ShellIntegrationInjectionParams = {
 	scriptRootOverride?: string;
 };
 
-/** 注入构建的环境开关（上游 ITerminalProcessOptions.shellIntegration） */
+/** 注入构建的环境开关（ITerminalProcessOptions.shellIntegration） */
 export type ShellIntegrationBuildOptions = {
 	/** 全局开关（关闭直接 failure:InjectionSettingDisabled） */
 	enabled: boolean;
@@ -86,16 +86,16 @@ function requiredScriptFile(shell: string, platform: NodeJS.Platform): string {
 	}
 }
 
-/** pwsh 系登录参数（上游 pwshLoginArgs） */
+/** pwsh 系登录参数（pwshLoginArgs） */
 const pwshLoginArgs = ['-login', '-l'];
-/** POSIX 登录参数（上游 shLoginArgs） */
+/** POSIX 登录参数（shLoginArgs） */
 const shLoginArgs = ['--login', '-l'];
-/** POSIX 交互参数（上游 shInteractiveArgs） */
+/** POSIX 交互参数（shInteractiveArgs） */
 const shInteractiveArgs = ['-i', '--interactive'];
-/** pwsh 隐含参数（上游 pwshImpliedArgs） */
+/** pwsh 隐含参数（pwshImpliedArgs） */
 const pwshImpliedArgs = ['-nol', '-nologo'];
 
-/** 上游 ShellIntegrationExecutable：参数表键 */
+/** ShellIntegrationExecutable 参数表键 */
 const enum ShellIntegrationExecutable {
 	WindowsPwsh = 'windows-pwsh',
 	WindowsPwshLogin = 'windows-pwsh-login',
@@ -108,9 +108,9 @@ const enum ShellIntegrationExecutable {
 	FishLogin = 'fish-login',
 }
 
-/** 上游 shellIntegrationArgs 参数表（1:1） */
+/** shellIntegrationArgs 参数表（1:1） */
 const shellIntegrationArgs = new Map<ShellIntegrationExecutable, string[]>();
-// info try/catch 吞执行策略错误（archive 发行版场景，上游注释同义）
+// info try/catch 吞执行策略错误（archive 发行版场景按同义路径处理）
 shellIntegrationArgs.set(ShellIntegrationExecutable.WindowsPwsh, ['-noexit', '-command', 'try { . "{0}\\shellIntegration.ps1" } catch {}{1}']);
 shellIntegrationArgs.set(ShellIntegrationExecutable.WindowsPwshLogin, ['-l', '-noexit', '-command', 'try { . "{0}\\shellIntegration.ps1" } catch {}{1}']);
 shellIntegrationArgs.set(ShellIntegrationExecutable.Pwsh, ['-noexit', '-command', '. "{0}/shellIntegration.ps1"{1}']);
@@ -121,7 +121,7 @@ shellIntegrationArgs.set(ShellIntegrationExecutable.Bash, ['--init-file', '{0}/s
 shellIntegrationArgs.set(ShellIntegrationExecutable.Fish, ['--init-command', 'source "{0}/shellIntegration.fish"']);
 shellIntegrationArgs.set(ShellIntegrationExecutable.FishLogin, ['-l', '--init-command', 'source "{0}/shellIntegration.fish"']);
 
-/** 判定 pwsh 登录参数（上游 arePwshLoginArgs） */
+/** 判定 pwsh 登录参数（arePwshLoginArgs） */
 export function arePwshLoginArgs(originalArgs: string[] | undefined): boolean {
 	const args = originalArgs ?? [];
 	const lower = args.map((a) => a.toLowerCase());
@@ -133,22 +133,22 @@ export function arePwshLoginArgs(originalArgs: string[] | undefined): boolean {
 	);
 }
 
-/** 判定 pwsh 隐含参数（上游 arePwshImpliedArgs：无参数也命中） */
+/** 判定 pwsh 隐含参数（arePwshImpliedArgs：无参数也命中） */
 export function arePwshImpliedArgs(originalArgs: string[] | undefined): boolean {
 	const args = originalArgs ?? [];
 	const lower = args.map((a) => a.toLowerCase());
 	return args.length === 0 || (args.length === 1 && pwshImpliedArgs.includes(lower[0] ?? ''));
 }
 
-/** 判定 zsh/bash/fish 登录参数（上游 areZshBashFishLoginArgs；过滤交互参数后单参命中） */
+/** 判定 zsh/bash/fish 登录参数（areZshBashFishLoginArgs；过滤交互参数后单参命中） */
 export function areZshBashFishLoginArgs(originalArgs: string[] | undefined): boolean {
 	const filtered = (originalArgs ?? []).filter((arg) => !shInteractiveArgs.includes(arg.toLowerCase()));
 	return filtered.length === 1 && shLoginArgs.includes(filtered[0]?.toLowerCase() ?? '');
 }
 
 /**
- * 生成 shell integration 注入参数与环境混入项（上游 getShellIntegrationInjection 1:1 流程；
- * sticky bit 与上游 async chmod 的差异：本会话创建路径同步执行，语义一致）。
+ * 生成 shell integration 注入参数与环境混入项（getShellIntegrationInjection 1:1 流程；
+ * sticky bit 与 async chmod 的差异：本会话创建路径同步执行，语义一致）。
  */
 export function getShellIntegrationInjection(
 	params: ShellIntegrationInjectionParams,
@@ -156,11 +156,11 @@ export function getShellIntegrationInjection(
 ): ShellIntegrationInjection {
 	const { executable, originalArgs } = params;
 	const platform = params.platform ?? process.platform;
-	// info 全局开关关闭（上游 ShellIntegrationInjectionFailureReason.InjectionSettingDisabled）
+	// info 全局开关关闭（ShellIntegrationInjectionFailureReason.InjectionSettingDisabled）
 	if (!options.enabled) {
 		return { type: 'failure', reason: 'InjectionSettingDisabled' };
 	}
-	// info 无可执行文件（上游 NoExecutable）
+	// info 无可执行文件（NoExecutable）
 	if (!executable) {
 		return { type: 'failure', reason: 'NoExecutable' };
 	}
@@ -179,11 +179,11 @@ export function getShellIntegrationInjection(
 	const envMixin: Record<string, string> = {
 		VSCODE_INJECTION: '1',
 		// info 各 shell 激活脚本的环境前置：fish 脚本以「TERM_PROGRAM 等于 vscode」为门控，不匹配即 exit；
-		// info pwsh/bash/zsh 的自动激活段亦以该变量为前提。上游在终端环境构建阶段对所有会话统一设置该变量，
+		// info pwsh/bash/zsh 的自动激活段亦以该变量为前提。终端环境构建阶段对所有会话统一设置该变量，
 		// info 本项目 IDE 终端会话环境未设置，故在注入成功时补齐（非注入会话不受影响）
 		TERM_PROGRAM: 'vscode',
 	};
-	// info nonce 可选（上游 options.shellIntegration.nonce）
+	// info nonce 可选（options.shellIntegration.nonce）
 	if (params.nonce) {
 		envMixin.VSCODE_NONCE = params.nonce;
 	}
@@ -192,7 +192,7 @@ export function getShellIntegrationInjection(
 	if (platform === 'win32') {
 		if (shell === 'pwsh.exe' || shell === 'powershell.exe') {
 			// info 本项目差异：本会话带 UTF-8 初始化串（-NoProfile -Command …），
-			// 上游模板为默认参数表；此处把 UTF-8 串并入 {1} 位置，等价 `catch {}{1}` 槽位。
+			// 模板缺省为默认参数表；此处把 UTF-8 串并入 {1} 位置，等价 `catch {}{1}` 槽位。
 			const utf8 = params.pwshUtf8Command ?? '';
 			if (!originalArgs || originalArgs.length === 0 || arePwshImpliedArgs(originalArgs)) {
 				newArgs = [...(shellIntegrationArgs.get(ShellIntegrationExecutable.WindowsPwsh) ?? [])];
@@ -207,8 +207,8 @@ export function getShellIntegrationInjection(
 				// info 用函数型替换：脚本根路径若含 $& 等替换模式，字符串型 replace 会被静默改写
 				.replace('{1}', () => (utf8 ? `; ${utf8}` : ''));
 			// info 本项目基线保留（决策 A）：默认 pwsh 会话注入前带 -NoLogo -NoProfile -ExecutionPolicy Bypass，
-			// 上游模板会整体替换参数丢掉基线；仅当携带 UTF-8 初始化串（基线场景）时回补头部基线参数，
-			// 用户显式传参的会话沿用上游替换语义不动。
+			// 模板会整体替换参数丢掉基线参数；仅当携带 UTF-8 初始化串（基线场景）时回补头部基线参数，
+			// 用户显式传参的会话沿用模板替换语义不动。
 			if (utf8) {
 				newArgs = ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', ...newArgs];
 			}
@@ -279,7 +279,7 @@ export function getShellIntegrationInjection(
 			}
 			newArgs[newArgs.length - 1] = (newArgs[newArgs.length - 1] ?? '').replace('{0}', () => scriptRoot);
 
-			// info 把 .zshrc 等移入专用 ZDOTDIR 激活脚本（上游同款流程）
+			// info 把 .zshrc 等移入专用 ZDOTDIR 激活脚本
 			let username = 'unknown';
 			try {
 				username = userInfo().username;
@@ -288,7 +288,7 @@ export function getShellIntegrationInjection(
 			}
 			// info 临时目录根先归一化（macOS 的 /tmp 为符号链接，未归一化时机不对会导致 zsh 读不到 ZDOTDIR）
 			const zdotdir = join(params.tmpDir ?? resolveRealTmpDir(), `${username}-${params.applicationName ?? 'yuna'}-zsh`);
-			// info sticky bit：防其他用户删改（上游 0o1700；ENOENT 时建目录后补；失败原因对上游分类）
+			// info sticky bit：防其他用户删改（0o1700；ENOENT 时建目录后补；失败原因分类上报）
 			if (!params.skipStickyBit) {
 				try {
 					chmodSync(zdotdir, 0o1700);

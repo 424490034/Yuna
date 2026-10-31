@@ -24,9 +24,50 @@ import type {
 	WriteContext,
 } from './ideUrlRouterTypes';
 import { parseInternalUrl } from './ideUrlParseCore';
+import { urlApprovalMatchFields } from '../../core/tools/approvalTargets';
+import {
+	hasMatchingAskRule,
+	resolveEffectiveToolPermissionRules,
+	resolveToolPermissionFromRules,
+} from './toolPermissionRuleEngine';
+import type { InteractionSafetySettings } from './toolPermissionRuleEngine';
 
-/** plan/ask 模式仍放行的写类别（sandbox scratch + 协调面；设备执行属写类，只读模式拒绝） */
-const PLAN_ALLOWED_SCOPES: ReadonlySet<SchemeWriteScope> = new Set(['sandbox', 'coordination']);
+/** URL 写审批门动作（fail-closed 语义） */
+export type UrlWriteGateAction = 'pass' | 'ask' | 'reject';
+
+/**
+ * URL 写审批门判定（fail-closed，与 MCP 工具门同语义）：
+ * 一级规则 deny → reject；allow → pass；
+ * 执行策略「总是允许」且无显式 ask 规则 → pass；
+ * 其余（规则无命中 / 命中 ask）→ ask（挂审批卡，绝不静默放行）。
+ * 规则匹配按目标 URL 的归一字段入引擎（写类规则可按 path glob/后缀命中）。
+ * @param input 安全设置快照 + policyKey（xd://<device> 或 scheme 名）+ 目标 URL（可缺省）
+ * @returns 门动作
+ */
+export function resolveUrlWriteGateAction(input: {
+	safety: InteractionSafetySettings;
+	policyKey: string;
+	url?: string;
+}): UrlWriteGateAction {
+	const { safety, policyKey, url } = input;
+	// info 目标 URL 入规则引擎匹配字段（归一形态 path；缺省空字段保持旧行为）
+	const call = {
+		name: policyKey,
+		arguments: url !== undefined ? urlApprovalMatchFields(url) : ({} as Record<string, unknown>),
+	};
+	const rules = resolveEffectiveToolPermissionRules(safety);
+	const perm = resolveToolPermissionFromRules(call, rules, {
+		avoidPermissionPrompts: safety.shouldAvoidPermissionPrompts,
+	});
+	if (perm === 'deny') return 'reject';
+	if (perm === 'allow') return 'pass';
+	// info 执行策略「总是允许」与 MCP 门一致放行（仅显式 ask 规则优先）
+	if (!hasMatchingAskRule(call, rules) && safety.shellPermissionMode === 'always') return 'pass';
+	return 'ask';
+}
+
+/** plan/ask 模式仍放行的写类别（sandbox scratch + 协调面；设备执行属写类，只读模式拒绝；reply 档不改工作区同放行） */
+const PLAN_ALLOWED_SCOPES: ReadonlySet<SchemeWriteScope> = new Set(['sandbox', 'coordination', 'reply']);
 
 /** 图片扩展名集合（read 图片通道判定；yuna read 走文本管道，图片给协商提示） */
 const IMAGE_EXTS: ReadonlySet<string> = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico', '.svg']);
@@ -123,7 +164,7 @@ export interface IdeUrlWriteDispatchOptions {
 	context?: ResolveContext;
 	/** 写上下文（signal + toolCall，xdevApproved 打标载体） */
 	writeContext?: WriteContext;
-	/** plan/ask 只读模式（workspace 类别拒写） */
+	/** plan/ask 只读模式（workspace 类别拒写；sandbox/coordination/reply 与 cancels 目标放行） */
 	readonlyMode?: boolean;
 	/**
 	 * 审批回调：writeTier 决策 → 放行判定。
@@ -144,7 +185,7 @@ const HASHLINE_HEADER_RE = /^\s*\[[^\][\n#]+#[^\][\n]+\]\s*\r?\n/;
 /**
  * 剥离写内容中的 read 展示前缀（hashline 快照头）。
  * 模型常把 read 输出原样复制进 write content；快照头是展示产物而非内容本体。
- * （行号前缀剥离未启用：yuna read 输出行号格式与上游不同，误剥风险高于收益。）
+ * （行号前缀剥离未启用：read 输出行号格式并非稳定契约，误剥风险高于收益。）
  * @param content 原始写内容
  * @returns 剥离后内容
  */
@@ -297,11 +338,14 @@ export async function executeInternalUrlWrite(
 		if (reason && typeof decision !== 'string' && decision.policy === 'deny') {
 			return `error: ${reason}`;
 		}
-		// info plan/ask 只读模式：workspace 类别拒写（sandbox/device/coordination 放行）
+		// info plan/ask 只读模式：workspace 类别拒写（sandbox/coordination/reply 放行；
+		// info device 执行属写类被拒）；cancels 目标（proc://<id>/kill 等）仅取消后台工作
+		// info 不改工作区，与 coordination 同门放行（审批仍按 tier 执行）
 		if (options.readonlyMode) {
 			const spec = writeTarget.spec;
 			const scope = spec.write?.scope;
-			if (scope && !PLAN_ALLOWED_SCOPES.has(scope)) {
+			const cancelsWrite = spec.write?.cancels?.(writeTarget.url) === true;
+			if (scope && !PLAN_ALLOWED_SCOPES.has(scope) && !cancelsWrite) {
 				return `error: 当前会话为只读模式（${bare} 属 workspace 变更）。local:// scratch 仍可用；设备执行等写类操作被拒绝。`;
 			}
 		}

@@ -4,7 +4,7 @@
  * IDE 文件套件（read/write/edit/grep/glob/ast_grep）的模型 facing 提示词已随
  * ide-tool-catalog.json 搬入本仓库（与 LLM wire 同源）。本模块把目录条目
  * 转换为提示词目录动态条目（key: tool.ide<Name>），供设置页提示词面板
- * 展示/覆盖编辑；IDE 上游升级时重新 dump catalog 后一键同步即可刷新。
+ * 展示/覆盖编辑；IDE 工具目录升级时重新 dump catalog 后一键同步即可刷新。
  */
 
 import type { BuiltinPromptDef } from '../../../aiRuntime/ide/prompts/builtinPromptCatalog';

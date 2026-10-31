@@ -2,7 +2,7 @@
  * 能力工具 schema 一致性测试：主进程 zod 入参与 worker wire schema 必须同源
  *
  * 覆盖：动作枚举 / 顶层参数集合 / 方法链单步必填 / 嵌套子参数集合
- * 目的：两侧 schema 漂移会让上游能力包校验失败（模型侧只见不透明错误），须在单测层面拦住
+ * 目的：两侧 schema 漂移会让能力包校验失败（模型侧只见不透明错误），须在单测层面拦住
  */
 import { z } from 'zod';
 
@@ -106,7 +106,7 @@ describe('能力工具 schema 一致性', () => {
     expect(COMPUTER_CAPABILITY_PARAMETERS.required).toEqual(['action']);
   });
 
-  it('方法链单步必含 args（上游能力包按必填校验）', () => {
+  it('方法链单步必含 args（能力包按必填校验）', () => {
     const browserStep = readWire(BROWSER_CAPABILITY_PARAMETERS).chain?.items?.required;
     const computerStep = readWire(COMPUTER_CAPABILITY_PARAMETERS).chain?.items?.required;
     expect(browserStep).toContain('args');

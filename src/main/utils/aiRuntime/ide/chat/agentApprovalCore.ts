@@ -66,7 +66,7 @@ export type RestrictedFolderGateAction = 'ask' | 'reject';
 /**
  * 受限目录审批升级判定（统一语义）：
  * 命中受限目录时交互场景升级为显式审批、无 UI 场景直接拒绝；未命中返回 undefined。
- * deny 策略在本判定上游（规则引擎）先行拒绝，优先级不受升级影响。
+ * deny 策略由规则引擎先行拒绝，优先级不受审批升级影响。
  */
 export function resolveRestrictedFolderGateAction(input: {
   restrictedFolders: readonly string[];

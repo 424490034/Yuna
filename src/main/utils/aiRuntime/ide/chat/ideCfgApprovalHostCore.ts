@@ -37,7 +37,7 @@ let waitCfgApprovalSeq = 0;
 export function waitCfgApproval(params: {
   // info 线程 id
   threadId: string;
-  // info 轮次中止信号（中止按 deny 结算，与上游「关闭弹窗即拒绝」一致）
+  // info 轮次中止信号（中止按 deny 结算，与「关闭弹窗即拒绝」语义一致）
   signal: AbortSignal;
   // info 事件发射（渲染层审批卡数据源）
   emit: (event: CfgApprovalRequestEvent) => void;

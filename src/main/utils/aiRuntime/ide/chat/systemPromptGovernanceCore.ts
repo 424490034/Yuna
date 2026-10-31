@@ -140,7 +140,7 @@ export function dedupeAppendedBlocksAgainstBase(baseText: string, appendText: st
  * 恒注入规则去重（先到先得）：正文被外部注入源或先序已保留规则完整包含的规则剔除。
  * 部分重叠或段落交错不剔除（精确包含，非模糊去重）；空正文规则剔除。
  * @param rules 恒注入规则列表（调用方保证顺序即注入优先级）
- * @param externalSources 其他注入源正文（身份预设/上游已注入内容等）
+ * @param externalSources 其他注入源正文（身份预设/既有系统提示已注入内容等）
  */
 export function dedupeAlwaysApplyRulesWithSources(
   rules: AgentPrepRule[],

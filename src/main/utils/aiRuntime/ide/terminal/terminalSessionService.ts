@@ -338,7 +338,7 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 				nonce: opts.shellIntegration.nonce,
 				pwshUtf8Command: utf8Command,
 				// info zsh：用户原配置目录取会话环境（脚本据此在专用 ZDOTDIR 内回收用户自身配置）；
-				// info 来源为合并后的会话环境（含继承环境与调用方注入项），与上游「取完整 pty 环境」一致
+				// info 来源为合并后的会话环境（含继承环境与调用方注入项），与「取完整 pty 环境」口径一致
 				envZdotdir: mergedEnv.ZDOTDIR,
 			},
 			{ enabled: true },
@@ -346,7 +346,7 @@ export function createTerminalSession(opts: TerminalSessionCreateOpts = {}): Ter
 		if (injection.type === 'injection') {
 			spawnArgs = injection.newArgs;
 			mergedEnv = { ...mergedEnv, ...injection.envMixin };
-			// info zsh：把激活脚本复制进 ZDOTDIR（上游 filesToCopy 1:1；先确保目录存在，上游同样建目录后复制）
+			// info zsh：把激活脚本复制进 ZDOTDIR（filesToCopy 1:1；先确保目录存在，缺目录时同样建目录后复制）
 			for (const file of injection.filesToCopy ?? []) {
 				try {
 					mkdirSync(dirname(file.dest), { recursive: true });

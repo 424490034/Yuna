@@ -45,6 +45,39 @@ export interface ProcReadDetails {
 }
 
 /**
+ * 设置读操作渲染快照（cfg:// 读产出，转录卡片消费）。
+ */
+export interface CfgReadDetails {
+	/** 读取的点分设置路径或命名空间；整树读取为空串 */
+	path: string;
+	/** 列表中的设置条目数 */
+	count: number;
+	/** 有效值与 schema 默认值不同的条目数 */
+	modified: number;
+}
+
+/** 设置写结果档位（cfg:// 写产出） */
+export type CfgWriteOutcome = 'applied' | 'declined' | 'unchanged';
+
+/**
+ * 设置写操作渲染快照（cfg:// 写产出，转录卡片消费；值为展示格式，凭据已脱敏）。
+ */
+export interface CfgWriteDetails {
+	/** 点分设置路径 */
+	path: string;
+	/** 是否持久化到配置文件（而非仅会话作用域） */
+	save: boolean;
+	/** 写前值（展示格式） */
+	previous: string;
+	/** 写入值（展示格式） */
+	value: string;
+	/** 写结果档位 */
+	outcome: CfgWriteOutcome;
+	/** 持久化后被更高优先级层遮蔽时的有效值 */
+	effective?: string;
+}
+
+/**
  * 转录卡片渲染状态（handler 写操作附加到 write 工具结果上的结构化快照）。
  * 按 yuna 渲染能力裁剪：仅保留 xdev 与 proc 两个分支。
  */
@@ -53,6 +86,8 @@ export interface InternalWriteDetails {
 	xdev?: XdevRenderDispatch;
 	/** 后台任务写操作渲染快照（proc:// 写操作产出） */
 	proc?: ProcWriteDetails;
+	/** 设置写操作渲染快照（cfg:// 写操作产出） */
+	cfg?: CfgWriteDetails;
 	/** 写操作实际落盘的绝对路径（供转录卡片文件链接） */
 	resolvedPath?: string;
 }
@@ -117,8 +152,9 @@ export type SchemeSelectors = 'lines' | 'none' | 'opaque';
  * - sandbox：会话 scratch 空间（local://）；plan 模式与 device-only 会话放行
  * - coordination：对等消息（agent://）；恒放行
  * - device：工具设备派发（xd://）；恒放行，设备自执行其策略
+ * - reply：仅产生对等回复的写（out:// 类）；不改工作区，只读模式放行
  */
-export type SchemeWriteScope = 'workspace' | 'sandbox' | 'coordination' | 'device';
+export type SchemeWriteScope = 'workspace' | 'sandbox' | 'coordination' | 'device' | 'reply';
 
 /**
  * 审批档位（工具审批门 tier 的最小定义）。
@@ -201,6 +237,11 @@ export interface SchemeWritePolicy {
 		content: string | undefined,
 		session: UrlToolSession | undefined,
 	): UrlToolTier | { tier: UrlToolTier; policy?: string; reason?: string; policyKey?: string };
+	/**
+	 * scheme 可接受的最大写载荷（UTF-8 字节）；超出即拒（协议规范的 shell 写超限语义）。
+	 * 缺省不限制。
+	 */
+	maxBytes?: number;
 	/** true 时 write 可省略 content（如 proc://<id>/kill） */
 	contentOptional?(url: InternalUrl): boolean;
 	/**
@@ -252,6 +293,20 @@ export interface LocateOptions {
 	localOnly?: boolean;
 }
 
+/** 结构化目录条目类型（协议规范文件系统线格式的最小内联定义） */
+export type UrlDirectoryFileType = 'file' | 'dir' | 'symlink' | 'fifo' | 'socket' | 'char' | 'block';
+
+/**
+ * 结构化目录条目（readDirectory 钩子返回形状）。
+ * 条目名为原始 basename，不含路径前缀。
+ */
+export interface UrlDirectoryEntry {
+	/** 条目名（原始 basename） */
+	name: string;
+	/** 条目类型 */
+	fileType: UrlDirectoryFileType;
+}
+
 /**
  * 会话事实快照，决定 system 段广告哪些 scheme。
  * 每次 prompt 构建构建一次；handler 在 promptDoc 中仅读这些字段。
@@ -267,6 +322,8 @@ export interface SchemeHost {
 	securityEnabled: boolean;
 	/** 本会话用户审批设置写操作（yuna 首期恒 false） */
 	settingsApproval: boolean;
+	/** 对等回复类写（reply 档）在本会话可达（缺省 false 不广告） */
+	outReplies?: boolean;
 }
 
 /**
@@ -285,12 +342,16 @@ export interface InternalResource {
 	size?: number;
 	/** 底层文件系统路径（调试用，不暴露给模型） */
 	sourcePath?: string;
+	/** 摘录内容在源文件中的首行偏移（选择器仍相对 content 计算） */
+	sourceStartLine?: number;
 	/** 解析附加说明 */
 	notes?: string[];
 	/** 仅转录渲染用的结构化快照 */
 	details?: {
 		/** 后台任务读快照 */
 		proc?: ProcReadDetails;
+		/** 设置读快照 */
+		cfg?: CfgReadDetails;
 		/** 无前缀文本 + 行号偏移（内容带行前缀时供渲染卡片使用） */
 		display?: { text: string; startLine: number; lineNumbers?: Array<number | null> };
 	};
@@ -352,12 +413,16 @@ export interface ResolveContext {
 	sessionFile?: string;
 	/** 调用会话的稳定线程 id（无会话文件时按此精确绑定） */
 	sessionId?: string;
+	/** 调用会话的源工件目录（补全绑定用标量；工具解析路径读会话字段） */
+	seanceSourceArtifactsDir?: string;
 	/** 调用方中止信号 */
 	signal?: AbortSignal;
 	/** 调用方 local:// 根映射（多会话宿主正确性） */
 	localProtocolOptions?: LocalProtocolOptions;
 	/** 调用方已加载技能（优先于进程全局技能状态） */
 	skills?: readonly UrlSkillMeta[];
+	/** true 时搜索遍历可跟随技能链接（仅限插件根/本地技能根内） */
+	containSkillPaths?: boolean;
 	/** 调用方适用的规则集（优先于进程全局快照） */
 	rules?: readonly UrlRuleMeta[];
 	/** 会话附件注册列表（attachment:// 编号寻址） */
@@ -522,6 +587,11 @@ export interface ProtocolHandler {
 	 * 叶子 url 必须经 resolve 往返成立。
 	 */
 	enumerate?(url: InternalUrl, context?: ResolveContext): Promise<Array<{ url: string; content: string }>>;
+	/**
+	 * 结构化目录遍历：返回远端/虚拟目录的即时子条目，
+	 * 不渲染列表文本也不物化本地目录；条目名为原始 basename。
+	 */
+	readDirectory?(url: InternalUrl, context?: ResolveContext): Promise<UrlDirectoryEntry[]>;
 	/**
 	 * 一行 system 段文档面：host 描述的会话可用时返回文案；undefined 省略该 scheme。
 	 * 仅由发出其 URL 的工具文档化的 scheme（attachment://）不实现此方法。

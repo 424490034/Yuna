@@ -63,7 +63,7 @@ describe('chatContinuationCore', () => {
 
 
 describe('畸形工具调用纠正续跑（畸形调用纠正语义）', () => {
-  it('识别上游拒绝文本化调用的错误文本', () => {
+  it('识别模型服务拒绝文本化调用的错误文本', () => {
     expect(isMalformedFunctionCallError('MALFORMED_FUNCTION_CALL: ...')).toBe(true);
     expect(isMalformedFunctionCallError('error: malformed function call')).toBe(true);
     expect(isMalformedFunctionCallError('malformed-function-call')).toBe(true);

@@ -140,6 +140,18 @@ function safeParseArgs(content: string): Record<string, unknown> {
 }
 
 /**
+ * 从内层设备执行结果读取 useless 标志（结构透传；不依赖 any）。
+ * 问题上报/结论类设备可在结果上标记 useless（模型侧不重复尝试）；
+ * 本仓库暂无该类设备，通道按结构判定预留并生效。
+ * @param result 内层执行结果
+ * @returns 是否携带 useless=true
+ */
+function readUselessFlag(result: { text: string; details?: unknown; isError?: boolean }): boolean {
+	const flagged = (result as { useless?: unknown }).useless;
+	return flagged === true;
+}
+
+/**
  * xd:// 协议 handler。
  * 会话绑定：resolve/write 均要求 ResolveContext/WriteContext.session 提供
  * xdevState（装配侧注入）；缺省时诚实报错而非静默空清单。
@@ -218,9 +230,10 @@ export class IdeXdevProtocolHandler implements ProtocolHandler {
 	/**
 	 * 写路径：JSON payload 派发到设备工具。
 	 * 根 URL 拒绝并列出设备；help 分流返回文档；执行结果包装为模型可见文本。
+	 * 写入必须携带工具调用上下文（write 工具传输面；缺 toolCall 拒绝，防绕过写门直发）。
 	 * @param url 已解析 URL
-	 * @param content 写入内容
-	 * @param context 写上下文（toolCall.context 承载 xdevApproved 打标）
+	 * @param content 内容
+	 * @param context 写上下文（toolCall 必需，承载 xdevApproved 打标与 onUpdate）
 	 * @returns 写结果（details.xdev 供渲染层委托）
 	 */
 	async write(url: InternalUrl, content: string, context?: WriteContext): Promise<InternalWriteResult> {
@@ -234,15 +247,22 @@ export class IdeXdevProtocolHandler implements ProtocolHandler {
 			);
 		}
 		const canonicalName = stripXdUrlPrefix(target.name);
+		const toolCall = context?.toolCall;
+		if (!toolCall) {
+			throw new Error(`xd://${canonicalName} 只能由 write 工具写入（缺少工具调用上下文）。`);
+		}
 		const { result, xdev } = await dispatchXdevTool(state, canonicalName, content, {
 			signal: context?.signal,
-			onUpdate: (partial) => context?.toolCall?.onUpdate?.(partial),
-			context: context?.toolCall?.context as Record<string, unknown> | undefined,
+			onUpdate: (partial) => toolCall.onUpdate?.(partial),
+			// info toolCall.id 经上下文透传给内层执行（dispatch 无独立 id 入参，经 context 通道携带）
+			context: { ...(toolCall.context ?? {}), toolCallId: toolCall.id } as Record<string, unknown>,
 		});
 		return {
 			content: [{ type: 'text', text: result.text }],
 			details: { xdev: { ...xdev, inner: result.details ?? xdev.inner } },
 			isError: result.isError,
+			// info useless 标志结构透传：内层设备结果携带 useless=true 时同步给写结果（模型侧不重复尝试）
+			...(readUselessFlag(result) ? { useless: true } : {}),
 		};
 	}
 }
