@@ -7,6 +7,7 @@ import {
   CloseCircleOutlined,
   DeleteOutlined,
   DownloadOutlined,
+  ReloadOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
 import type { TFunction } from '../../../i18n/types';
@@ -84,6 +85,8 @@ interface LocalModelCardProps {
   onCancel: () => void;
   /** 删除 */
   onRemove: () => void;
+  /** 手动重置（清理残留/中断卡死下载） */
+  onReset: () => void;
 }
 
 /** 本地模型卡片 */
@@ -102,6 +105,7 @@ export function LocalModelCard(props: LocalModelCardProps) {
     onDownload,
     onCancel,
     onRemove,
+    onReset,
   } = props;
   const statusDisplay = resolveStatusDisplay(status, progress, t);
   const isUnsupported = status === 'unsupported';
@@ -156,6 +160,11 @@ export function LocalModelCard(props: LocalModelCardProps) {
         {status === 'error' ? (
           <Button size="small" icon={<DownloadOutlined />} onClick={onDownload}>
             {t('settings.localModels.action.retry')}
+          </Button>
+        ) : null}
+        {!isUnsupported ? (
+          <Button size="small" icon={<ReloadOutlined />} onClick={onReset}>
+            {t('settings.localModels.action.reset')}
           </Button>
         ) : null}
       </div>

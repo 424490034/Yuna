@@ -12,6 +12,7 @@ import {
   useLocalModelCancel,
   useLocalModelDownload,
   useLocalModelRemove,
+  useLocalModelReset,
   useLocalModelSettingsSave,
 } from './localModelsApi';
 import { buildQuery } from './localModelsModel';
@@ -59,6 +60,8 @@ export interface LocalModelActions {
   cancel: (kind: LocalModelKind) => Promise<void>;
   /** 删除模型 */
   remove: (kind: LocalModelKind) => Promise<void>;
+  /** 手动重置（中断下载并清理残留） */
+  reset: (kind: LocalModelKind) => Promise<void>;
 }
 
 /** 本地模型操作 Hook */
@@ -79,6 +82,7 @@ export function useLocalModelActions(input: LocalModelActionsInput): LocalModelA
   const [, downloadModel] = useLocalModelDownload();
   const [, cancelDownload] = useLocalModelCancel();
   const [, removeModel] = useLocalModelRemove();
+  const [, resetModel] = useLocalModelReset();
   const [, settingsSave] = useLocalModelSettingsSave();
 
   /** 保存下载源 */
@@ -167,5 +171,22 @@ export function useLocalModelActions(input: LocalModelActionsInput): LocalModelA
     [refreshStatus, removeModel, sttTier, t, ttsModel],
   );
 
-  return { saveMirror, changeSttTier, changeTtsModel, download, cancel, remove };
+  /** 手动重置：清空残留/中断卡死下载并回到未下载态 */
+  const reset = useCallback(
+    async (kind: LocalModelKind): Promise<void> => {
+      try {
+        const result = await resetModel({ data: buildQuery(kind, sttTier, ttsModel) });
+        if (result?.data) {
+          applySnapshot(kind, result.data);
+        }
+        message.success(t('settings.localModels.resetSuccess'));
+        await refreshStatus(buildQuery(kind, sttTier, ttsModel));
+      } catch {
+        message.error(t('settings.localModels.resetFailed'));
+      }
+    },
+    [applySnapshot, refreshStatus, resetModel, sttTier, t, ttsModel],
+  );
+
+  return { saveMirror, changeSttTier, changeTtsModel, download, cancel, remove, reset };
 }

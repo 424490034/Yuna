@@ -25,6 +25,7 @@ jest.mock('../../../../../apis/aiRuntime/localModel', () => ({
   useLocalModelDownload: () => [{ loading: false }, mockDownload],
   useLocalModelCancel: () => [{ loading: false }, mockCancel],
   useLocalModelRemove: () => [{ loading: false }, mockRemove],
+  useLocalModelReset: () => [{ loading: false }, jest.fn()],
   useLocalModelSettingsGet: () => [{ loading: false }, mockSettingsGet],
   useLocalModelSettingsSave: () => [{ loading: false }, mockSettingsSave],
 }));

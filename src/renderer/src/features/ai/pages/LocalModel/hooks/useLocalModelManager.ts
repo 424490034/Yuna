@@ -7,6 +7,7 @@ import {
   useLocalModelDownload,
   useLocalModelCancel,
   useLocalModelRemove,
+  useLocalModelReset,
   useLocalModelSettingsGet,
   useLocalModelSettingsSave,
   type LocalModelQuery,
@@ -48,6 +49,7 @@ export interface LocalModelManager {
   download: (kind: LocalModelKind) => Promise<void>;
   cancel: (kind: LocalModelKind) => Promise<void>;
   remove: (kind: LocalModelKind) => Promise<void>;
+  reset: (kind: LocalModelKind) => Promise<void>;
 }
 
 /** 本地模型页面状态管理 */
@@ -68,6 +70,7 @@ export function useLocalModelManager(): LocalModelManager {
   const [, downloadModel] = useLocalModelDownload();
   const [, cancelDownload] = useLocalModelCancel();
   const [, removeModel] = useLocalModelRemove();
+  const [, resetModel] = useLocalModelReset();
   const [, settingsGet] = useLocalModelSettingsGet();
   const [, settingsSave] = useLocalModelSettingsSave();
 
@@ -237,6 +240,19 @@ export function useLocalModelManager(): LocalModelManager {
     [removeModel, refreshStatus, sttTier, ttsModel],
   );
 
+  // info 手动重置：中断下载并清理残留，供安装异常时恢复
+  const reset = useCallback(
+    async (kind: LocalModelKind): Promise<void> => {
+      const result = await resetModel({ data: buildQuery(kind, sttTier, ttsModel) });
+      if (result.data) {
+        setStatuses((prev) => ({ ...prev, [kind]: result.data?.status ?? prev[kind] }));
+      }
+      message.success('已完成重置，可重新下载');
+      await refreshStatus(buildQuery(kind, sttTier, ttsModel));
+    },
+    [refreshStatus, resetModel, sttTier, ttsModel],
+  );
+
   return {
     statuses,
     progress,
@@ -253,5 +269,6 @@ export function useLocalModelManager(): LocalModelManager {
     download,
     cancel,
     remove,
+    reset,
   };
 }

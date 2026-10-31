@@ -1585,6 +1585,13 @@ export const messagesEn: Record<string, string> = {
   'settings.localModels.removeBlocked': 'This model is in use by the knowledge base and cannot be deleted.',
   'settings.localModels.removeSuccess': 'Model deleted',
   'settings.localModels.removeFailed': 'Failed to delete. Please try again later.',
+  'settings.localModels.action.reset': 'Reset',
+  'settings.localModels.resetConfirmTitle': 'Reset local model',
+  'settings.localModels.resetConfirmContent':
+    'This interrupts any download and deletes leftover or downloaded files for "{{name}}". You will need to download again. Continue?',
+  'settings.localModels.resetConfirmOk': 'Reset',
+  'settings.localModels.resetSuccess': 'Reset complete. You can download again.',
+  'settings.localModels.resetFailed': 'Reset failed. Please try again later.',
   'settings.localModels.unsupportedNotice': 'The current platform (Intel Mac) does not support local models.',
   'settings.builtinTools.lead': 'View platform built-in tools and their configuration. Click a card to expand details, click Edit to modify',
   'settings.builtinTools.loading': 'Loading built-in tool settings…',

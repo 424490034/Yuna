@@ -294,6 +294,7 @@ export default {
   [NodeIPCServerUrl.LocalModelRemove]: LocalModelFunc.remove,
   [NodeIPCServerUrl.LocalModelSettingsGet]: LocalModelFunc.settingsGet,
   [NodeIPCServerUrl.LocalModelSettingsSave]: LocalModelFunc.settingsSave,
+  [NodeIPCServerUrl.LocalModelReset]: LocalModelFunc.reset,
 
   // 文件处理器配置
   [NodeIPCServerUrl.FileProcessorSetDefault]: FileProcessingFunc.setDefault,

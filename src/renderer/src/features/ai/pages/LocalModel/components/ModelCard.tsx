@@ -7,6 +7,7 @@ import {
   CloseCircleOutlined,
   DeleteOutlined,
   DownloadOutlined,
+  ReloadOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
 import { Color } from '../../../../../styles/Color';
@@ -122,6 +123,8 @@ interface ModelCardProps {
   onCancel: () => void;
   /** 删除 */
   onRemove: () => void;
+  /** 手动重置（中断下载并清理残留） */
+  onReset: () => void;
 }
 
 export const ModelCard: React.FC<ModelCardProps> = ({
@@ -135,6 +138,7 @@ export const ModelCard: React.FC<ModelCardProps> = ({
   onDownload,
   onCancel,
   onRemove,
+  onReset,
 }) => {
   const isUnsupported = status === 'unsupported';
   const detailText = buildDetailText(detail);
@@ -188,6 +192,11 @@ export const ModelCard: React.FC<ModelCardProps> = ({
         {status === 'error' && (
           <Button icon={<DownloadOutlined />} onClick={onDownload}>
             重试
+          </Button>
+        )}
+        {!isUnsupported && (
+          <Button icon={<ReloadOutlined />} onClick={onReset}>
+            重置
           </Button>
         )}
       </ActionRow>

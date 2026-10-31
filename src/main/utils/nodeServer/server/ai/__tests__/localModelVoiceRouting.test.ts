@@ -53,4 +53,17 @@ describe('localModel 端点 kind 分发', () => {
     const loaded = await localModel.settingsGet();
     expect(loaded.hfMirror).toBe('https://hf-mirror.com');
   });
+
+  it('重置端点支持各 kind 并返回未下载态（含语音参数）', async () => {
+    await expect(localModel.reset(request({ kind: 'embedding' }))).resolves.toEqual(
+      expect.objectContaining({ status: 'not_downloaded', progress: 0 }),
+    );
+    await expect(localModel.reset(request({ kind: 'stt', tier: 'tiny' }))).resolves.toEqual(
+      expect.objectContaining({ status: 'not_downloaded' }),
+    );
+    await expect(localModel.reset(request({ kind: 'tts', modelId: 'speecht5' }))).resolves.toEqual(
+      expect.objectContaining({ status: 'not_downloaded' }),
+    );
+    await expect(localModel.reset(request({ kind: 'llm' }))).rejects.toThrow('Unknown model kind: llm');
+  });
 });

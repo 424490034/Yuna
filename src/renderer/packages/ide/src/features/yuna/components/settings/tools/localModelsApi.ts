@@ -38,6 +38,13 @@ export const useLocalModelRemove = () =>
     { manual: true },
   );
 
+/** 手动重置本地模型（中断下载并清理残留，手动触发） */
+export const useLocalModelReset = () =>
+  useRequest<LocalModelStatusPayload, LocalModelQuery>(
+    { url: NodeIPCServerUrl.LocalModelReset, method: 'post' },
+    { manual: true },
+  );
+
 /** 读取本地模型设置（手动触发） */
 export const useLocalModelSettingsGet = () =>
   useRequest<LocalModelSettingsPayload, Record<string, never>>(

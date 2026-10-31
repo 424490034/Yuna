@@ -1553,6 +1553,13 @@ export const messagesZhCN: Record<string, string> = {
   'settings.localModels.removeBlocked': '该模型正在被知识库引用，无法删除',
   'settings.localModels.removeSuccess': '模型已删除',
   'settings.localModels.removeFailed': '删除失败，请稍后重试',
+  'settings.localModels.action.reset': '重置',
+  'settings.localModels.resetConfirmTitle': '重置本地模型',
+  'settings.localModels.resetConfirmContent':
+    '将中断下载并删除「{{name}}」的残留或已下载文件，之后需要重新下载。确定继续吗？',
+  'settings.localModels.resetConfirmOk': '重置',
+  'settings.localModels.resetSuccess': '已重置，可重新下载',
+  'settings.localModels.resetFailed': '重置失败，请稍后重试',
   'settings.localModels.unsupportedNotice': '当前平台（Intel Mac）不支持运行本地模型',
   'settings.builtinTools.lead': '查看平台内置工具与各工具的配置项，点卡片展开详情，点「编辑」修改配置',
   'settings.builtinTools.loading': '内置工具配置加载中…',

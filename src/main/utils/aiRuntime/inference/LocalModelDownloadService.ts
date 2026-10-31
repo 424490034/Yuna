@@ -130,6 +130,32 @@ export abstract class LocalModelDownloadService {
     this.abortController?.abort(new Error('download cancelled'))
   }
 
+  /**
+   * 手动重置：中断在途下载并清理残留（不完整/损坏文件），恢复到未下载状态
+   * 供下载失败、卡死或状态异常时由用户主动触发
+   * @returns 是否清理到磁盘文件
+   */
+  async reset(): Promise<{ removed: boolean }> {
+    // info 先中止在途下载，避免清理时文件仍被写入
+    this.cancel()
+    const inflight = this.inFlight
+    if (inflight) {
+      try {
+        await inflight
+      } catch {
+        // info 取消导致的失败属预期，忽略
+      }
+    }
+    const result = await this.remove().catch(() => ({ removed: false }))
+    // info 复位内部状态与进度，广播未下载态供前端刷新
+    this.downloading = false
+    this.currentProgress = 0
+    this.abortController = null
+    this.inFlight = null
+    this.onProgress({ status: 'not_downloaded', percent: 0 })
+    return result
+  }
+
   // 进度回调，存储当前进度并广播到所有窗口
   protected onProgress(payload: LocalModelDownloadProgress): void {
     this.currentProgress = payload.percent

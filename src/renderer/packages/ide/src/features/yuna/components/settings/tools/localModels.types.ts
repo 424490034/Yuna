@@ -84,4 +84,6 @@ export interface LocalModelsController {
   cancel: (kind: LocalModelKind) => Promise<void>;
   /** 删除模型 */
   remove: (kind: LocalModelKind) => Promise<void>;
+  /** 手动重置（中断下载并清理残留） */
+  reset: (kind: LocalModelKind) => Promise<void>;
 }

@@ -144,7 +144,22 @@ export function LocalModelsPanel() {
               />
             ) : undefined;
 
-          return (
+  /** 请求重置确认，确认后中断下载并清理残留 */
+  const requestReset = useCallback(
+    (kind: LocalModelKind, title: string) => {
+      Modal.confirm({
+        title: t('settings.localModels.resetConfirmTitle'),
+        content: t('settings.localModels.resetConfirmContent', { name: title }),
+        okText: t('settings.localModels.resetConfirmOk'),
+        cancelText: t('settings.localModels.removeConfirmCancel'),
+        getContainer: resolveModalContainer(containerEl),
+        onOk: () => controller.reset(kind),
+      });
+    },
+    [containerEl, controller, t],
+  );
+
+  return (
             <LocalModelCard
               key={card.kind}
               kind={card.kind}
@@ -160,6 +175,7 @@ export function LocalModelsPanel() {
               onDownload={() => void controller.download(card.kind)}
               onCancel={() => void controller.cancel(card.kind)}
               onRemove={() => requestRemove(card.kind, card.title)}
+              onReset={() => requestReset(card.kind, card.title)}
             />
           );
         })}

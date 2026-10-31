@@ -136,6 +136,7 @@ export const LocalModelPage: React.FC = () => {
         onDownload={() => void manager.download(config.kind as LocalModelKind)}
         onCancel={() => void manager.cancel(config.kind as LocalModelKind)}
         onRemove={() => void manager.remove(config.kind as LocalModelKind)}
+        onReset={() => void manager.reset(config.kind as LocalModelKind)}
       />
     );
   };

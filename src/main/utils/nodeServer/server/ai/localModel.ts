@@ -132,6 +132,16 @@ export async function remove(requestData: LocalModelRequest): Promise<{ removed:
   return result
 }
 
+// info 手动重置本地模型（中断下载并清理残留，供异常时用户主动恢复）
+export async function reset(requestData: LocalModelRequest): Promise<LocalModelSnapshot> {
+  const body = requestData.requestBody.body
+  const kind = parseKind(body.kind)
+  const service = resolveService(body)
+  await service.reset()
+  await cleanupOnnxRuntime(kind)
+  return snapshot(service)
+}
+
 // info 读取本地模型设置
 export async function settingsGet(): Promise<ReturnType<typeof getLocalModelsSettings>> {
   return getLocalModelsSettings()

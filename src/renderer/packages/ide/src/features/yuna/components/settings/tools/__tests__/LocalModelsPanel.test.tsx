@@ -32,6 +32,8 @@ const mockDownload = jest.fn();
 const mockCancel = jest.fn();
 // info 删除替身
 const mockRemove = jest.fn();
+// info 重置替身
+const mockReset = jest.fn();
 // info 设置读取替身
 const mockSettingsGet = jest.fn();
 // info 设置保存替身
@@ -43,6 +45,7 @@ jest.mock('../localModelsApi', () => ({
   useLocalModelDownload: () => [{}, mockDownload],
   useLocalModelCancel: () => [{}, mockCancel],
   useLocalModelRemove: () => [{}, mockRemove],
+  useLocalModelReset: () => [{}, mockReset],
   useLocalModelSettingsGet: () => [{}, mockSettingsGet],
   useLocalModelSettingsSave: () => [{}, mockSettingsSave],
 }));
@@ -182,6 +185,28 @@ describe('LocalModelsPanel 本地模型管理面板', () => {
     await waitFor(() => expect(mockRemove).toHaveBeenCalledWith({ data: { kind: 'tts', modelId: 'kokoro' } }));
     expect(confirmSpy).toHaveBeenCalled();
     // info 显式卸载，确保下载轮询定时器立即停止
+    view.unmount();
+  });
+
+  it('手动重置按钮确认后调用 reset 接口并携带模型参数', async () => {
+    useStatusTable({
+      embedding: { status: 'error', progress: 0 },
+      ocr: { status: 'not_downloaded', progress: 0 },
+      stt: { status: 'not_downloaded', progress: 0 },
+      tts: { status: 'not_downloaded', progress: 0 },
+    });
+    mockReset.mockResolvedValue({ data: { status: 'not_downloaded', progress: 0 } });
+    const confirmSpy = jest.spyOn(Modal, 'confirm').mockImplementation((config) => {
+      const onOk = (config as { onOk?: () => unknown }).onOk;
+      void onOk?.();
+      return { destroy: jest.fn(), update: jest.fn() } as never;
+    });
+    const view = renderPanel();
+    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(4));
+
+    fireEvent.click(within(cardFor('本地 Embedding 模型')).getByRole('button', { name: /重置/ }));
+    await waitFor(() => expect(mockReset).toHaveBeenCalledWith({ data: { kind: 'embedding' } }));
+    expect(confirmSpy).toHaveBeenCalled();
     view.unmount();
   });
 
