@@ -3,7 +3,6 @@
 
 import { useMemo, useState } from 'react';
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontFamily } from '../../../../styles/FontFamily';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
@@ -28,9 +27,9 @@ export type AcpToolBlock = {
 
 // info 卡容器（CardBg + 边框，跟随消息流卡片语言）
 const Card = styled.div`
-  border: 1px solid ${Color.BorderColor};
-  border-radius: ${Radius.Medium};
-  background: ${Color.CardBg};
+  border: 1px solid var(--void-border-soft);
+  border-radius: ${Radius.Large};
+  background: var(--void-bg-1);
   overflow: hidden;
 `;
 
@@ -40,7 +39,7 @@ const Head = styled.button<{ $clickable: boolean }>`
   align-items: center;
   gap: ${Spacing.SM};
   width: 100%;
-  padding: ${Spacing.SM} ${Spacing.MD};
+  padding: ${Spacing.SM} 10px;
   border: none;
   background: transparent;
   cursor: ${(props) => (props.$clickable ? 'pointer' : 'default')};
@@ -53,7 +52,7 @@ const Title = styled.span`
   min-width: 0;
   font-size: ${FontSize.Small};
   font-weight: ${FontWeight.Medium};
-  color: ${Color.TextPrimary};
+  color: var(--void-fg-0);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -62,28 +61,43 @@ const Title = styled.span`
 // info 状态徽标（语义色：进行中=Primary / 完成=TextSecondary / 失败=Error）
 const StatusChip = styled.span<{ $tone: 'primary' | 'muted' | 'error' }>`
   flex: none;
-  font-size: ${FontSize.XSmall};
-  font-weight: ${FontWeight.Medium};
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: ${FontSize.XXSmall};
+  font-weight: ${FontWeight.SemiBold};
   color: ${(props) =>
-    props.$tone === 'primary' ? Color.Primary : props.$tone === 'error' ? Color.Error : Color.TextSecondary};
+    props.$tone === 'primary'
+      ? 'var(--void-accent)'
+      : props.$tone === 'error'
+        ? 'var(--void-status-error)'
+        : 'var(--void-fg-2)'};
+  background: ${(props) =>
+    props.$tone === 'primary'
+      ? 'color-mix(in srgb, var(--void-accent) 12%, transparent)'
+      : props.$tone === 'error'
+        ? 'color-mix(in srgb, var(--void-status-error) 12%, transparent)'
+        : 'color-mix(in srgb, var(--void-fg-0) 4%, transparent)'};
 `;
 
 // info 展开提示文案
 const ToggleHint = styled.span`
   flex: none;
   font-size: ${FontSize.XSmall};
-  color: ${Color.TextSecondary};
+  color: var(--void-fg-2);
 `;
 
 // info 终端输出区（等宽、深浅主题经 CardBg 承载、首行摘要或全文）
 const TerminalBody = styled.pre<{ $collapsed: boolean }>`
   margin: 0;
   padding: ${Spacing.SM} ${Spacing.MD};
-  border-top: 1px solid ${Color.BorderColor};
+  border-top: 1px solid var(--void-border-soft);
   font-family: ${FontFamily.Mono};
   font-size: ${FontSize.XSmall};
   line-height: 1.6;
-  color: ${Color.TextPrimary};
+  color: var(--void-fg-1);
+  background: var(--void-bg-2);
   white-space: pre-wrap;
   word-break: break-all;
   max-height: ${(props) => (props.$collapsed ? '2.4em' : '320px')};
@@ -94,11 +108,12 @@ const TerminalBody = styled.pre<{ $collapsed: boolean }>`
 const ContentBody = styled.pre`
   margin: 0;
   padding: ${Spacing.SM} ${Spacing.MD};
-  border-top: 1px solid ${Color.BorderColor};
+  border-top: 1px solid var(--void-border-soft);
   font-family: ${FontFamily.Mono};
   font-size: ${FontSize.XSmall};
   line-height: 1.6;
-  color: ${Color.TextSecondary};
+  color: var(--void-fg-2);
+  background: var(--void-bg-2);
   white-space: pre-wrap;
   word-break: break-all;
   max-height: 240px;

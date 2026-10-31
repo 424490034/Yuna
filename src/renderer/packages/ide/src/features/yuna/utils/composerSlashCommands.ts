@@ -1,3 +1,4 @@
+import { YUNA_BUILTIN_SLASH_COMMANDS } from '../../../../../../../shared/ai/agentSlashCommands';
 import { isPluginImportedCommand, type AgentCommand } from '../types/agentSettingsTypes';
 import type { SkillInvokeMenuItem } from './composerSkillInvocations';
 import type { SlashCommandToken } from '../utils/composerSegments';
@@ -117,7 +118,18 @@ export function mergeSlashMenuEntries(userCommands: AgentCommand[] | undefined):
 		insert: r.insert,
 		source: 'builtin' as const,
 	}));
-	return [...builtins, ...userEntries, ...runtimeEntries];
+	// info 平台内置命令补位：已在菜单出现的同名命令（含运行时命令）不重复注入
+	const takenWithRuntime = new Set([...takenNames, ...runtimeEntries.map((entry) => entry.name)]);
+	const yunaEntries: SlashMenuEntry[] = YUNA_BUILTIN_SLASH_COMMANDS.filter(
+		(command) => !takenWithRuntime.has(command.name.toLowerCase()),
+	).map((command) => ({
+		id: `yuna-${command.name}`,
+		name: command.name.toLowerCase(),
+		descriptionLiteral: command.description,
+		insert: { type: 'chip', chip: command.name },
+		source: 'builtin' as const,
+	}));
+	return [...builtins, ...userEntries, ...runtimeEntries, ...yunaEntries];
 }
 
 /** 提示词模板条目（.yuna/prompts/*.md；渲染层经 workspace:listPromptTemplates 拉取） */

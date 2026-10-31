@@ -22,6 +22,12 @@ jest.mock('../../../hooks/useComposerKnowledgeBases', () => ({
 jest.mock('../../../hooks/useComposerSlashCommand', () => ({ useComposerSlashCommand: jest.fn() }));
 jest.mock('../../../hooks/useComposerUrlCompletion', () => ({ useComposerUrlCompletion: jest.fn() }));
 jest.mock('../../../apis/urlCompletion', () => ({ useUrlCompletionSchemes: jest.fn() }));
+// info 联网搜索入口可用性由独立 hook 提供，装配测试直接给定判定
+let mockWebSearchAvailable = true;
+jest.mock('../../../hooks/useWebSearchAvailability', () => ({
+	useWebSearchAvailability: () => ({ available: mockWebSearchAvailable, loaded: true }),
+	notifyWebSearchConfigChanged: jest.fn(),
+}));
 jest.mock('../../shell/appShellContexts', () => ({
 	useAppShellSettings: jest.fn(),
 	useAppShellWorkspace: jest.fn(),
@@ -77,6 +83,7 @@ function buildParams(): UseComposerOverlaysControllerParams {
 }
 
 beforeEach(() => {
+	mockWebSearchAvailable = true;
 	mockToggleMcp.mockClear();
 	mockRetryMcp.mockClear();
 	mockReloadMcp.mockClear();
@@ -173,8 +180,7 @@ describe('useComposerOverlaysController MCP 接入', () => {
 	});
 
 	// info 技能与知识库既有透传行为回归
-	it('技能与知识库仍透传到菜单', () => {
-		const wrapper = ({ children }: { children: ReactNode }) => <I18nProvider>{children}</I18nProvider>;
+	it('技能与知识库仍透传到菜单', () => {		const wrapper = ({ children }: { children: ReactNode }) => <I18nProvider>{children}</I18nProvider>;
 		const { result } = renderHook(() => useComposerOverlaysController(buildParams()), { wrapper });
 		const plusMenu = result.current.config.plusMenu;
 
@@ -208,5 +214,28 @@ describe('useComposerOverlaysController MCP 接入', () => {
 
 		plusMenu.onToggleKnowledgeBase?.(7);
 		expect(controlled.toggle).toHaveBeenCalledWith(7);
+	});
+
+	// info 未配置可用搜索源时不向菜单下发联网搜索入口
+	it('联网搜索不可用时不提供开关', () => {
+		mockWebSearchAvailable = false;
+		const onToggleWebSearch = jest.fn();
+		const params = { ...buildParams(), webSearch: true, onToggleWebSearch };
+		const wrapper = ({ children }: { children: ReactNode }) => <I18nProvider>{children}</I18nProvider>;
+		const { result } = renderHook(() => useComposerOverlaysController(params), { wrapper });
+
+		expect(result.current.config.plusMenu.webSearch).toBe(false);
+		expect(result.current.config.plusMenu.onToggleWebSearch).toBeUndefined();
+	});
+
+	// info 可用时透传宿主开关状态与切换回调
+	it('联网搜索可用时透传开关与回调', () => {
+		const onToggleWebSearch = jest.fn();
+		const params = { ...buildParams(), webSearch: true, onToggleWebSearch };
+		const wrapper = ({ children }: { children: ReactNode }) => <I18nProvider>{children}</I18nProvider>;
+		const { result } = renderHook(() => useComposerOverlaysController(params), { wrapper });
+
+		expect(result.current.config.plusMenu.webSearch).toBe(true);
+		expect(result.current.config.plusMenu.onToggleWebSearch).toBe(onToggleWebSearch);
 	});
 });

@@ -1616,6 +1616,12 @@
 	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--void-accent-cool) 10%, transparent);
 }
 
+/* 联网搜索开关行悬停：固定使用第三级背景令牌，优先于列表行通用悬停底色 */
+:root[data-ui-style='mac-codex'] .ref-plus-menu-row--web-search:hover:not(:disabled),
+:root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-plus-menu-row--web-search:hover:not(:disabled) {
+	background: var(--void-bg-3);
+}
+
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-right-toolbar,
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-git-card-head,
 :root[data-ui-style='mac-codex'][data-color-scheme='dark'] .ref-settings-provider-summary,

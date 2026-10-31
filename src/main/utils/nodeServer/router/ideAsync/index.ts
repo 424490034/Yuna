@@ -18,6 +18,7 @@ import ideExtensionsRpc from '../../server/ideAsync/extensionsRpc'
 import ideExtensionFile from '../../server/ideAsync/extensionsFile'
 import ideWorkspaceFile from '../../server/ideAsync/workspaceFile'
 import ideEcosystemRpc from '../../server/ideAsync/ecosystemRpc'
+import ideVoiceSpeak, { ideVoiceStop } from '../../server/ideAsync/voiceRpc'
 
 export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeTerminalRpc]: ideTerminalRpc,
@@ -39,4 +40,6 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeExtensionFile]: ideExtensionFile,
   [NodeIPCServerUrl.IdeWorkspaceFile]: ideWorkspaceFile,
   [NodeIPCServerUrl.IdeEcosystemRpc]: ideEcosystemRpc,
+  [NodeIPCServerUrl.IdeVoiceSpeak]: ideVoiceSpeak,
+  [NodeIPCServerUrl.IdeVoiceStop]: ideVoiceStop,
 }

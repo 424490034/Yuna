@@ -1,4 +1,4 @@
-﻿﻿﻿﻿/* structure tokens (independent of light/dark mode) */
+/* structure tokens (independent of light/dark mode) */
 :root {
   --void-ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
   --void-ease-spring: cubic-bezier(0.34, 1.2, 0.64, 1);
@@ -4863,6 +4863,104 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   color: var(--void-fg-1);
 }
 
+/* ── 设备调用投影卡（xd://<tool>，与 ref-tool-card 同一视觉语言） ── */
+.ref-xdev-card {
+  margin: 4px 0;
+  border: 1px solid var(--void-border-soft);
+  border-radius: 10px;
+  background: var(--void-bg-1);
+  overflow: hidden;
+  font-size: 12px;
+}
+
+.ref-xdev-card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  color: var(--void-fg-0);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-xdev-card-header:hover {
+  background: var(--void-bg-3);
+}
+
+.ref-xdev-card-name {
+  flex: none;
+  color: var(--void-accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ref-xdev-card-tier {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--void-bg-0);
+  white-space: nowrap;
+}
+
+.ref-xdev-card-tier--read {
+  background: var(--void-status-success);
+}
+
+.ref-xdev-card-tier--write {
+  background: var(--void-status-warning);
+}
+
+.ref-xdev-card-tier--exec {
+  background: var(--void-status-error);
+}
+
+.ref-xdev-card-meta {
+  flex: none;
+  color: var(--void-fg-2);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.ref-xdev-card-status {
+  flex: none;
+  font-weight: 700;
+}
+
+.ref-xdev-card-status--pending {
+  color: var(--void-fg-3);
+}
+
+.ref-xdev-card-status--ok {
+  color: var(--void-status-success);
+}
+
+.ref-xdev-card-status--err {
+  color: var(--void-status-error);
+}
+
+.ref-xdev-card-body {
+  margin: 0;
+  padding: 8px 10px;
+  border-top: 1px solid var(--void-border-soft);
+  background: var(--void-bg-2);
+  color: var(--void-fg-1);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: auto;
+  max-height: 240px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
 .ref-msg-aside-label {
   margin-top: 4px;
   color: var(--void-fg-1);
@@ -5470,10 +5568,25 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 .ref-md-root h1,
 .ref-md-root h2,
 .ref-md-root h3 {
-  margin: 0.75em 0 0.35em;
-  font-size: 1.05em;
+  margin: 0 0 0.35em;
   font-weight: 600;
   color: var(--void-fg-0);
+}
+
+/* 标题层级：以正文 13px 为基准逐级放大，避免 h1/h2/h3 视觉同号 */
+.ref-md-root h1 {
+  margin-top: 0.9em;
+  font-size: 1.25em;
+}
+
+.ref-md-root h2 {
+  margin-top: 0.8em;
+  font-size: 1.15em;
+}
+
+.ref-md-root h3 {
+  margin-top: 0.65em;
+  font-size: 1.02em;
 }
 
 .ref-md-root ul,
@@ -5515,9 +5628,13 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   font-size: 11px;
 }
 
+/* 行内代码：与围栏代码块同源底色 + 细描边，保证与正文可区分且不挤压正文行高 */
 .ref-md-root :not(pre) > code {
-  padding: 2px 6px;
+  padding: 1px 5px;
+  border: 1px solid var(--void-border-soft);
   border-radius: 6px;
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
   font-size: 0.9em;
 }
 
@@ -6081,17 +6198,23 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
 }
 
 .ref-sub-agent-md-body {
+  min-width: 0;
   font-size: 0.95em;
+  overflow-wrap: anywhere;
 }
 
 .ref-msg-slot--sub-agents {
   width: min(100%, 720px);
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .ref-sub-agent-task-card-grid {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   width: 100%;
+  box-sizing: border-box;
 }
 
 .ref-sub-agent-task-card {
@@ -6099,6 +6222,10 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
   padding: 8px 10px;
   border: 1px solid color-mix(in srgb, var(--void-border) 82%, transparent);
   border-radius: 8px;
@@ -6139,10 +6266,17 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   color: var(--void-fg-2);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .ref-sub-agent-task-card .ref-agent-session-status {
   flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.ref-sub-agent-task-card > span:not(.ref-sub-agent-task-card-title) {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .ref-sub-agent-task-card--running {
@@ -21018,6 +21152,13 @@ button.ref-scm-section-head--toggle:hover {
   gap: 0;
 }
 
+/* 编辑态下选项列独占弹层宽度，撑满容器且允许内部滚动 */
+.ref-model-dd--opts-open .ref-model-dd-col--opts {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+}
+
 .ref-model-opts-collapse {
   display: flex;
   align-items: center;
@@ -21546,11 +21687,16 @@ button.ref-scm-section-head--toggle:hover {
 }
 
 .ref-plus-menu-row:hover:not(:disabled) {
-  background: var(--void-bg-2);
+  background: var(--void-bg-3);
+}
+
+/* 联网搜索开关行：悬停底色固定使用第三级背景令牌 */
+.ref-plus-menu-row--web-search:hover:not(:disabled) {
+  background: var(--void-bg-3);
 }
 
 .ref-plus-menu-row.is-active {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--void-bg-3);
 }
 
 .ref-plus-menu-row:disabled {
@@ -27247,6 +27393,16 @@ select.ref-settings-native-select:focus {
   min-width: 0;
 }
 
+/* 待办勾选框：未完成用弱前景，完成后用状态警示色（对话区与计划卡共用） */
+.ref-plan-todo .ref-plan-todo-check {
+  color: var(--void-fg-3);
+  flex-shrink: 0;
+}
+
+.ref-plan-todo.is-done .ref-plan-todo-check {
+  color: var(--void-status-warning);
+}
+
 .ref-plan-todo.is-active {
   color: var(--void-accent, #6ea8fe);
 }
@@ -29977,6 +30133,23 @@ select.ref-settings-native-select:focus {
   margin-top: 2px;
 }
 
+/* 行内次级操作按钮：以令牌覆盖 antd 默认外观，与卡片底色保持一致 */
+button.ref-settings-inline-btn:not(:disabled) {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--void-border);
+  border-radius: 6px;
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+  font-size: 12px;
+}
+
+button.ref-settings-inline-btn:not(:disabled):hover {
+  border-color: var(--void-border);
+  background: var(--void-bg-3);
+  color: var(--void-fg-0);
+}
+
 /* 网页搜索源抽屉：说明区、分组、源卡片与免费链（仅使用 --void-* 令牌） */
 .ref-ws-intro {
   border: 1px solid var(--void-border-soft);
@@ -30144,44 +30317,197 @@ select.ref-settings-native-select:focus {
   margin-top: 16px;
 }
 
-/* 内置工具编辑抽屉：沿用设置页底色、描边与表单字号 */
-.ref-builtin-drawer .ant-drawer-content {
+/* 内置工具与搜索源抽屉：沿用设置页底色、描边与表单字号（antd v6 内容层为 .ant-drawer-section） */
+.ref-builtin-drawer .ant-drawer-content,
+.ref-ws-drawer .ant-drawer-content {
   background: var(--void-bg-1);
 }
 
-.ref-builtin-drawer .ant-drawer-header {
-  border-bottom: 1px solid var(--void-border-soft);
+.ref-builtin-drawer .ant-drawer-section,
+.ref-ws-drawer .ant-drawer-section,
+.ref-builtin-drawer.ant-drawer .ant-drawer-section,
+.ref-ws-drawer.ant-drawer .ant-drawer-section {
+  background: var(--void-bg-1);
 }
 
-.ref-builtin-drawer .ant-drawer-title {
+.ref-builtin-drawer .ant-drawer-header,
+.ref-ws-drawer .ant-drawer-header,
+.ref-builtin-drawer.ant-drawer .ant-drawer-header,
+.ref-ws-drawer.ant-drawer .ant-drawer-header {
+  border-bottom: 1px solid var(--void-border-soft);
+  background: transparent;
+}
+
+.ref-builtin-drawer .ant-drawer-title,
+.ref-ws-drawer .ant-drawer-title {
   font-size: 14px;
   font-weight: 600;
   color: var(--void-fg-0);
 }
 
-.ref-builtin-drawer .ant-drawer-body {
+.ref-builtin-drawer .ant-drawer-body,
+.ref-ws-drawer .ant-drawer-body {
   padding: 16px;
+  color: var(--void-fg-1);
 }
 
-.ref-builtin-drawer .ant-form-item-label > label {
+.ref-builtin-drawer .ant-form-item-label > label,
+.ref-ws-drawer .ant-form-item-label > label {
   font-size: 12px;
   color: var(--void-fg-2);
 }
 
-.ref-builtin-drawer .ant-input,
-.ref-builtin-drawer .ant-input-number,
-.ref-builtin-drawer .ant-input-affix-wrapper {
+.ref-builtin-drawer .ant-input.ant-input-outlined,
+.ref-builtin-drawer .ant-input-number.ant-input-number-outlined,
+.ref-builtin-drawer .ant-input-affix-wrapper.ant-input-affix-wrapper,
+.ref-builtin-drawer .ant-select.ant-select-outlined .ant-select-selector,
+.ref-ws-drawer .ant-input.ant-input-outlined,
+.ref-ws-drawer .ant-input-number.ant-input-number-outlined,
+.ref-ws-drawer .ant-input-affix-wrapper.ant-input-affix-wrapper,
+.ref-ws-drawer .ant-select.ant-select-outlined .ant-select-selector {
+  border: 1px solid var(--void-border);
+  border-radius: 6px;
   background: var(--void-bg-2);
-  border-color: var(--void-border);
+  color: var(--void-fg-0);
+}
+
+.ref-builtin-drawer .ant-input::placeholder,
+.ref-ws-drawer .ant-input::placeholder,
+.ref-builtin-drawer .ant-select-selection-placeholder,
+.ref-ws-drawer .ant-select-selection-placeholder {
+  color: var(--void-fg-3);
+}
+
+/* 表单聚焦态统一使用主题描边环，去掉 antd 默认蓝色阴影 */
+.ref-builtin-drawer .ant-input.ant-input-outlined:focus,
+.ref-builtin-drawer .ant-input.ant-input-outlined:focus-within,
+.ref-builtin-drawer .ant-input-affix-wrapper-focused,
+.ref-ws-drawer .ant-input.ant-input-outlined:focus,
+.ref-ws-drawer .ant-input.ant-input-outlined:focus-within,
+.ref-ws-drawer .ant-input-affix-wrapper-focused,
+.ref-builtin-drawer .ant-select-focused .ant-select-selector,
+.ref-ws-drawer .ant-select-focused .ant-select-selector {
+  border-color: var(--void-ring);
+  box-shadow: none;
+}
+
+/* 默认搜索源下拉：触发器与下拉面板统一令牌外观 */
+/* 默认搜索源下拉：antd v6 背景/描边在根节点，需按根类覆盖 */
+.ref-ws-drawer .ant-select.ref-ws-select {
+  background: var(--void-bg-2);
+  border: 1px solid var(--void-border);
   border-radius: 6px;
 }
 
-.ref-builtin-drawer .ant-input-number {
+.ref-ws-drawer .ant-select.ref-ws-select .ant-select-content {
+  color: var(--void-fg-0);
+}
+
+.ref-ws-drawer .ant-select.ref-ws-select .ant-select-arrow,
+.ref-ws-drawer .ant-select.ref-ws-select .ant-select-suffix {
+  color: var(--void-fg-2);
+}
+
+.ref-ws-drawer .ant-select.ref-ws-select:hover {
+  border-color: var(--void-fg-3);
+}
+
+.ref-ws-drawer .ant-select.ref-ws-select.ant-select-focused {
+  border-color: var(--void-ring);
+  box-shadow: none;
+}
+
+/* 抽屉关闭按钮主题化（antd 默认圆形高亮与主题不符） */
+.ref-builtin-drawer .ant-drawer-close,
+.ref-ws-drawer .ant-drawer-close {
+  border-radius: 6px;
+  background: transparent;
+  color: var(--void-fg-2);
+}
+
+.ref-builtin-drawer .ant-drawer-close:hover,
+.ref-ws-drawer .ant-drawer-close:hover {
+  background: var(--void-bg-3);
+  color: var(--void-fg-0);
+}
+
+.ref-ws-select .ant-select-selector {
+  border: 1px solid var(--void-border);
+  border-radius: 6px;
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+}
+
+.ref-ws-select .ant-select-selection-item {
+  color: var(--void-fg-0);
+}
+
+.ref-ws-select.ant-select-focused .ant-select-selector {
+  border-color: var(--void-ring);
+  box-shadow: none;
+}
+
+.ref-ws-select-popup.ant-select-dropdown {
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+}
+
+.ref-ws-select-popup .ant-select-item {
+  color: var(--void-fg-0);
+}
+
+.ref-ws-select-popup .ant-select-item-option-active:not(.ant-select-item-option-disabled) {
+  background: var(--void-bg-3);
+}
+
+.ref-ws-select-popup .ant-select-item-option-selected:not(.ant-select-item-option-disabled) {
+  background: var(--void-bg-3);
+  color: var(--void-accent);
+}
+
+.ref-builtin-drawer .ant-input-number,
+.ref-ws-drawer .ant-input-number {
   width: 100%;
 }
 
-.ref-builtin-drawer .ant-drawer-footer {
+.ref-builtin-drawer .ant-drawer-footer,
+.ref-ws-drawer .ant-drawer-footer {
   border-top: 1px solid var(--void-border-soft);
+}
+
+/* 抽屉内次级按钮（连接测试/取消等）：与卡片内行内按钮同一套令牌外观 */
+.ref-builtin-drawer .ant-btn:not(.ant-btn-primary):not(:disabled),
+.ref-ws-drawer .ant-btn:not(.ant-btn-primary):not(:disabled) {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--void-border);
+  border-radius: 6px;
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+  font-size: 12px;
+}
+
+.ref-builtin-drawer .ant-btn:not(.ant-btn-primary):not(:disabled):hover,
+.ref-ws-drawer .ant-btn:not(.ant-btn-primary):not(:disabled):hover {
+  border-color: var(--void-border);
+  background: var(--void-bg-3);
+  color: var(--void-fg-0);
+}
+
+/* 抽屉内主按钮（保存等）：主题强调色底 + 低对比前景 */
+.ref-builtin-drawer .ant-btn-primary:not(:disabled),
+.ref-ws-drawer .ant-btn-primary:not(:disabled) {
+  border: 1px solid var(--void-accent);
+  border-radius: 6px;
+  background: var(--void-accent);
+  color: var(--void-bg-0);
+}
+
+.ref-builtin-drawer .ant-btn-primary:not(:disabled):hover,
+.ref-ws-drawer .ant-btn-primary:not(:disabled):hover {
+  border-color: var(--void-accent);
+  background: color-mix(in srgb, var(--void-accent) 86%, var(--void-fg-0));
+  color: var(--void-bg-0);
 }
 
 /* MCP JSON Editor */
@@ -34264,4 +34590,131 @@ select.ref-settings-native-select:focus {
 .ref-settings-b1b-usage-chart .recharts-legend-wrapper {
 	font-size: 12px;
 	color: var(--void-fg-3);
+}
+
+/* 消息朗读操作条：悬停可见，仅使用 --void-* 令牌 */
+.ref-speak-bar {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-top: 4px;
+	opacity: 0;
+	transition: opacity 0.15s ease;
+}
+
+.ref-msg-slot--assistant:hover .ref-speak-bar,
+.ref-speak-bar:focus-within,
+.ref-speak-bar.is-active {
+	opacity: 1;
+}
+
+.ref-speak-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 6px;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--void-fg-2);
+	font-size: 12px;
+	line-height: 1.4;
+	cursor: pointer;
+}
+
+.ref-speak-btn:hover:not(:disabled) {
+	background: var(--void-bg-3);
+}
+
+.ref-speak-btn:focus-visible {
+	outline: 1px solid var(--void-ring);
+	outline-offset: 1px;
+}
+
+.ref-speak-btn.is-playing {
+	color: var(--void-accent);
+}
+
+.ref-speak-btn:disabled {
+	opacity: 0.7;
+	cursor: progress;
+}
+
+.ref-speak-icon {
+	display: inline-flex;
+	width: 14px;
+	height: 14px;
+}
+
+.ref-speak-icon svg {
+	width: 100%;
+	height: 100%;
+}
+
+/* ref-speak-icon-button: 朗读按钮图标化（24×24 居中，无可见文案） */
+.ref-speak-btn--icon {
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	gap: 0;
+	align-items: center;
+	justify-content: center;
+}
+
+.ref-speak-btn--icon .ref-speak-icon {
+	width: 16px;
+	height: 16px;
+	align-items: center;
+	justify-content: center;
+}
+
+/* ref-voice-*: 语音输入麦克风状态与错误提示 */
+.ref-mic-btn.ref-voice-mic {
+	cursor: pointer;
+	opacity: 1;
+	color: var(--void-fg-1);
+}
+
+.ref-mic-btn.ref-voice-mic:hover:not(:disabled) {
+	border-color: var(--void-border);
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+.ref-mic-btn.ref-voice-mic:disabled {
+	cursor: not-allowed;
+	opacity: 0.45;
+}
+
+.ref-mic-btn.ref-voice-mic.is-recording {
+	border-color: var(--void-status-danger);
+	background: var(--void-bg-2);
+	color: var(--void-status-danger);
+	animation: ref-voice-mic-pulse 1.2s ease-in-out infinite;
+}
+
+.ref-mic-btn.ref-voice-mic .ref-inline-spinner {
+	width: 14px;
+	height: 14px;
+}
+
+.ref-voice-error {
+	margin-top: 8px;
+	padding: 6px 10px;
+	border: 1px solid var(--void-status-danger);
+	border-radius: var(--void-radius-lg);
+	background: var(--void-bg-1);
+	color: var(--void-status-danger);
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+@keyframes ref-voice-mic-pulse {
+	0%,
+	100% {
+		opacity: 1;
+	}
+	50% {
+		opacity: 0.45;
+	}
 }

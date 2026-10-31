@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { Spacing } from '../../../../styles/Spacing';
 import { useI18n } from '../../i18n/I18nContext';
@@ -44,12 +43,12 @@ const SessionScopeRow = styled.label<{ $degraded: boolean }>`
 	align-items: center;
 	gap: ${Spacing.XS};
 	font-size: ${FontSize.Small};
-	color: ${(props) => (props.$degraded ? Color.TextDesc : Color.TextSecondary)};
+	color: ${(props) => (props.$degraded ? 'var(--void-fg-3)' : 'var(--void-fg-2)')};
 	cursor: ${(props) => (props.$degraded ? 'not-allowed' : 'pointer')};
 
 	input {
 		margin: 0;
-		accent-color: ${Color.Primary};
+		accent-color: var(--void-accent);
 	}
 `;
 

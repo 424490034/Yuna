@@ -2,7 +2,6 @@
 // info 复用既有 todo 卡视觉语言（条目勾选/spinner/文本），独立于 yuna plan 模式状态；条目只读（由 CLI 驱动）
 
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { Radius } from '../../../../styles/Radius';
@@ -23,16 +22,16 @@ const Card = styled.div`
   flex-direction: column;
   gap: ${Spacing.SM};
   padding: ${Spacing.MD};
-  border: 1px solid ${Color.BorderColor};
-  border-radius: ${Radius.Medium};
-  background: ${Color.CardBg};
+  border: 1px solid var(--void-border-soft);
+  border-radius: ${Radius.Large};
+  background: var(--void-bg-1);
 `;
 
 // info 卡标题
 const Head = styled.span`
   font-size: ${FontSize.Small};
   font-weight: ${FontWeight.Medium};
-  color: ${Color.TextPrimary};
+  color: var(--void-fg-0);
 `;
 
 // info 条目列表
@@ -59,11 +58,11 @@ const Mark = styled.span<{ $status: AcpPlanEntry['status'] }>`
   height: 14px;
   margin-top: 2px;
   border-radius: ${Radius.Full};
-  border: 1.5px solid ${(props) => (props.$status === 'pending' ? Color.TextDesc : Color.Primary)};
+  border: 1.5px solid ${(props) => (props.$status === 'pending' ? 'var(--void-fg-3)' : 'var(--void-accent)')};
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: ${Color.Primary};
+  color: var(--void-accent);
 `;
 
 // info 进行中环内的扇形（视觉同既有 todo 卡 spinner 语义）
@@ -71,14 +70,14 @@ const SpinDot = styled.span`
   width: 6px;
   height: 6px;
   border-radius: ${Radius.Full};
-  background: ${Color.Primary};
+  background: var(--void-accent);
 `;
 
 // info 条目文本（完成态弱化）
 const ItemText = styled.span<{ $status: AcpPlanEntry['status'] }>`
   font-size: ${FontSize.Small};
   line-height: 1.5;
-  color: ${(props) => (props.$status === 'completed' ? Color.TextSecondary : Color.TextPrimary)};
+  color: ${(props) => (props.$status === 'completed' ? 'var(--void-fg-2)' : 'var(--void-fg-0)')};
   text-decoration: ${(props) => (props.$status === 'completed' ? 'line-through' : 'none')};
 `;
 

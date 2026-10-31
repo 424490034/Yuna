@@ -34,6 +34,7 @@ import type { SettingsPageProps } from '../settings/SettingsPage';
 import type { CaretRectSnapshot } from '../../utils/caretRectSnapshot';
 import type { AtMenuItem } from '../../utils/composerAtMention';
 import type { SlashCommandListRow } from '../../utils/composerSlashCommands';
+import { useWebSearchAvailability } from '../../hooks/useWebSearchAvailability';
 import type { TFunction } from '../../i18n';
 import type { ThinkingLevel } from '../../types/ipcTypes';
 import type { StreamingToast } from '../../hooks/useStreamingChat';
@@ -360,6 +361,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	/** 多模态开关最新全表 ref（语义同上） */
 	const multimodalByModelIdRef = useRef(multimodalByModelId);
 	multimodalByModelIdRef.current = multimodalByModelId;
+	/** 联网搜索入口可用性（已开启且存在已填 Key 的搜索源；不可用时不展示入口） */
+	const { available: webSearchAvailable } = useWebSearchAvailability();
 	/** 执行扩展命令：命令未注册或处理器抛错时如实提示（不静默吞掉） */
 	const handleRunExtensionCommand = useCallback(
 		(id: string) => {
@@ -540,7 +543,7 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				selectedKnowledgeBaseIds={selectedKnowledgeBaseIds}
 				onToggleKnowledgeBase={onToggleKnowledgeBase}
 				webSearch={webSearchEnabled}
-				onToggleWebSearch={onToggleWebSearch}
+				onToggleWebSearch={webSearchAvailable ? onToggleWebSearch : undefined}
 				// info 编码 CLI ACP 选择器（T20：undefined 隐藏入口，父层按 hasConversation 控制）
 				codeCliItems={codeCliItems}
 				onSelectCodeCli={onSelectCodeCli}

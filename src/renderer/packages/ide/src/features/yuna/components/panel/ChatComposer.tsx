@@ -4,8 +4,10 @@ import {
 	type ReactNode,
 	type RefObject,
 	type SetStateAction,
+	useCallback,
 	useContext,
 	useEffect,
+	useMemo,
 	useState,
 } from 'react';
 
@@ -29,6 +31,9 @@ import {
 	IconStop,
 } from '../common/icons';
 import { type AtComposerSlot } from '../../hooks/useComposerAtMention';
+import { useSttSettings } from '../../hooks/useSttSettings';
+import { useVoiceConversation } from '../../hooks/useVoiceConversation';
+import { markVoiceTurnPending, requestVoicePlaybackStop } from '../../utils/voiceTurnSignal';
 
 export type ComposerAnchorSlot = 'hero' | 'bottom' | 'inline';
 
@@ -80,6 +85,8 @@ interface ChatComposerProps {
 	/** 未传时尝试使用 ComposerActionsContext（App 根已提供） */
 	onAbort?: () => void;
 	onSend?: () => void;
+	/** 以指定文本直接发送（语音转写等纯文本入口；未提供时麦克风不可用） */
+	onSendText?: (text: string) => void;
 	onNewThread?: () => void;
 	onExplorerOpenFile?: (rel: string, lineRange?: ComposerLineRange) => void;
 	/** 图片上传（多模态模型可用；门控由调用方按当前模型判定） */
@@ -144,6 +151,7 @@ export function ChatComposer({
 	setModelPickerAnchorSlot,
 	onAbort,
 	onSend,
+	onSendText,
 	onNewThread,
 	onExplorerOpenFile,
 	onPickImages,
@@ -169,6 +177,75 @@ export function ChatComposer({
 	if (!onSendFn || !onAbortFn || !onNewThreadFn || !onExplorerOpenFileFn) {
 		throw new Error('ChatComposer requires onSend/onAbort/onNewThread/onExplorerOpenFile or ComposerActionsProvider');
 	}
+	/** 纯文本直发入口（语音转写使用；优先上下文注入） */
+	const onSendTextFn = injected?.onSendText ?? onSendText;
+	/** 语音输入设置 */
+	const sttSettings = useSttSettings();
+	/** 转写完成：标记语音轮次并直接发送 */
+	const handleVoiceTranscript = useCallback(
+		(text: string) => {
+			const trimmed = text.trim();
+			if (!trimmed || !onSendTextFn) {
+				return;
+			}
+			markVoiceTurnPending();
+			onSendTextFn(trimmed);
+		},
+		[onSendTextFn],
+	);
+	const voice = useVoiceConversation({
+		language: sttSettings.language,
+		onTranscript: handleVoiceTranscript,
+	});
+	const { start: startVoice, stop: stopVoice, cancel: cancelVoice, clearError: clearVoiceError } = voice;
+	/** 语音错误文案（含服务端细节） */
+	const voiceErrorText = useMemo(() => {
+		if (!voice.error) {
+			return '';
+		}
+		const base = t(voice.error.key);
+		return voice.error.detail ? `${base}（${voice.error.detail}）` : base;
+	}, [voice.error, t]);
+	/** 语音输入是否具备使用条件 */
+	const voiceUsable = sttSettings.enabled && Boolean(onSendTextFn) && !awaitingReply;
+	/** 转写/请求阶段：按钮禁用并展示 loading */
+	const voiceBusy =
+		voice.status === 'requesting' || voice.status === 'transcribing' || voice.status === 'sending';
+	/** 录音中 */
+	const voiceRecording = voice.status === 'recording';
+	/** 麦克风按钮提示 */
+	const voiceTitle = !sttSettings.enabled
+		? t('app.voiceDisabledTitle')
+		: !onSendTextFn
+			? t('app.voiceUnavailableTitle')
+			: awaitingReply
+				? t('app.voiceAwaitingTitle')
+				: voiceRecording
+					? t('app.voiceStopTitle')
+					: voiceBusy
+						? t('app.voiceTranscribing')
+						: t('app.voiceStartTitle');
+	/** 麦克风点击：开始录音 / 结束录音 */
+	const handleVoiceClick = useCallback(() => {
+		if (!voiceUsable || voiceBusy) {
+			return;
+		}
+		if (voice.status === 'recording') {
+			void stopVoice();
+			return;
+		}
+		if (voice.status === 'idle') {
+			clearVoiceError();
+			requestVoicePlaybackStop();
+			void startVoice();
+		}
+	}, [voice.status, voiceUsable, voiceBusy, stopVoice, clearVoiceError, startVoice]);
+	// info 关闭语音输入时立即释放正在使用的麦克风
+	useEffect(() => {
+		if (!sttSettings.enabled) {
+			cancelVoice();
+		}
+	}, [sttSettings.enabled, cancelVoice]);
 	const isHero = variant === 'editor-hero';
 	const richRef =
 		slot === 'hero'
@@ -378,12 +455,20 @@ export function ChatComposer({
 					</button>
 					<button
 						type="button"
-						className="ref-mic-btn"
-						disabled
-						title={t('app.voiceSoonTitle')}
-						aria-label={t('app.voiceSoonAria')}
+						className={`ref-mic-btn ref-voice-mic${voiceRecording ? ' is-recording' : ''}`}
+						data-role="composer-voice-btn"
+						disabled={!voiceUsable || voiceBusy}
+						title={voiceTitle}
+						aria-label={voiceTitle}
+						aria-busy={voiceBusy ? true : undefined}
+						aria-pressed={voiceRecording}
+						onClick={handleVoiceClick}
 					>
-						<IconMic className="ref-mic-btn-svg" />
+						{voiceBusy ? (
+							<span className="ref-inline-spinner" aria-hidden />
+						) : (
+							<IconMic className="ref-mic-btn-svg" />
+						)}
 					</button>
 					<button
 						type="button"
@@ -418,6 +503,11 @@ export function ChatComposer({
 					</button>
 				</div>
 			</div>
+			{voiceErrorText ? (
+				<div className="ref-voice-error" role="alert">
+					{voiceErrorText}
+				</div>
+			) : null}
 		</div>
 	);
 

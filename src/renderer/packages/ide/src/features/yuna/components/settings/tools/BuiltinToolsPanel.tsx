@@ -1,14 +1,12 @@
 // info 内置工具设置面板
 // info 卡片列表展示 BUILTIN_SERVER_DEFS 全部内置工具 + 网页搜索源卡片
 // info 点卡片内联展开配置；点「编辑」打开 Drawer 抽屉编辑（Form 提交 loading 态）
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { message } from 'antd';
 import { useI18n } from '../../../i18n';
 import {
   useBuiltinMcpSettings,
   useUpdateBuiltinMcpSettings,
-  useWebSearchConfigQuery,
-  useWebSearchConfigSave,
   useWebSearchTestProvider,
 } from '../../../apis/builtinTools';
 import type {
@@ -20,11 +18,7 @@ import type { BuiltinConfigField, DrawerEditTarget } from './builtinTools.types'
 import { BuiltinToolEditDrawer } from './BuiltinToolEditDrawer';
 import { BuiltinToolsCardList } from './BuiltinToolsCardList';
 import { WebSearchProviderDrawer } from './WebSearchProviderDrawer';
-import {
-  buildWebSearchFields,
-  buildWebSearchValues as collectWebSearchValues,
-  mergeWebSearchStoreConfig,
-} from './builtinToolsWebSearch';
+import { useWebSearchPanelConfig } from './useWebSearchPanelConfig';
 import { useBuiltinToolEnable } from './useBuiltinToolEnable';
 
 /**
@@ -46,10 +40,15 @@ export function BuiltinToolsPanel() {
   const [settingsRes, refetchSettings] = useBuiltinMcpSettings();
   // info 内置设置更新
   const [, updateSettings] = useUpdateBuiltinMcpSettings();
-  // info 网页搜索配置查询（挂载即拉取）
-  const [webSearchRes, refetchWebSearch] = useWebSearchConfigQuery();
-  // info 网页搜索配置保存
-  const [, saveWebSearch] = useWebSearchConfigSave();
+  // info 网页搜索配置查询、保存与保存后刷新
+  const {
+    config: webSearch,
+    loaded: webSearchLoaded,
+    configured: webSearchConfigured,
+    fields: webSearchFields,
+    buildValues: buildWebSearchValues,
+    save: saveWebSearch,
+  } = useWebSearchPanelConfig();
   // info 网页搜索源连接测试
   const [, runTestProvider] = useWebSearchTestProvider();
   // info GitHub CLI 真实运行态与启停
@@ -63,14 +62,6 @@ export function BuiltinToolsPanel() {
 
   // info 内置设置数据
   const settings = settingsRes.data?.data;
-  // info 网页搜索配置数据
-  const webSearch = webSearchRes.data?.data;
-
-  // info 网页搜索卡片启用徽标（任一 search 类型 provider 配置了 apiKey）
-  const webSearchConfigured = useMemo(
-    () => (webSearch?.providers ?? []).some((provider) => provider.type === 'search' && Boolean(provider.apiKey)),
-    [webSearch],
-  );
 
   // info 卡片头点击展开/收起（切换卡片时清除内联错误）
   const handleToggle = useCallback(
@@ -96,18 +87,6 @@ export function BuiltinToolsPanel() {
       return result;
     },
     [settings],
-  );
-
-  // info 组装网页搜索卡片的当前值快照（预设与库中已存 providers 并集）
-  const buildWebSearchValues = useCallback(
-    (): Record<string, unknown> => collectWebSearchValues(webSearch?.providers ?? []),
-    [webSearch],
-  );
-
-  // info 网页搜索卡片字段（预设与库中已存 providers 并集，顺序稳定）
-  const webSearchFields = useMemo<BuiltinConfigField[]>(
-    () => buildWebSearchFields(webSearch?.providers ?? []),
-    [webSearch],
   );
 
   // info 打开内置工具编辑抽屉
@@ -141,14 +120,10 @@ export function BuiltinToolsPanel() {
     (values: Record<string, unknown>) => {
       if (!editTarget) return;
       if (editTarget.cardId === WEB_SEARCH_CARD_ID) {
-        // info 网页搜索：库内缺 providers 或整份缺失时用默认骨架 + 预设并集补齐后保存
-        const next = mergeWebSearchStoreConfig(webSearch, values);
+        // info 网页搜索：保存成功即回填卡片并关闭抽屉，后台重查同步服务端数据
         setSaving(true);
-        saveWebSearch({ data: next })
-          .then(() => {
-            refetchWebSearch();
-            setEditTarget(null);
-          })
+        saveWebSearch(values)
+          .then(() => setEditTarget(null))
           .catch(() => {
             message.error(t('settings.builtinTools.saveFailed'));
           })
@@ -185,7 +160,7 @@ export function BuiltinToolsPanel() {
         })
         .finally(() => setSaving(false));
     },
-    [editTarget, refetchSettings, refetchWebSearch, saveWebSearch, t, updateSettings, webSearch],
+    [editTarget, refetchSettings, saveWebSearch, t, updateSettings],
   );
 
   // info 连接测试回调（返回后端结果供卡片展示）
@@ -201,7 +176,7 @@ export function BuiltinToolsPanel() {
   const closeDrawer = useCallback(() => setEditTarget(null), []);
 
   // info 数据加载中
-  const loading = !settingsRes.data || !webSearchRes.data;
+  const loading = !settingsRes.data || !webSearchLoaded;
 
   return (
     <div className="ref-settings-panel" ref={attachRoot}>

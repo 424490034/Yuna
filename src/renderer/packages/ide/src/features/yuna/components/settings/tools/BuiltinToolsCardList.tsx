@@ -99,7 +99,12 @@ export function BuiltinToolsCardList(props: BuiltinToolsCardListProps) {
             })}
             <div className="ref-builtin-tool-actions">
               {/* info 编辑入口（aria-label 固定可访问名，避免卡片描述干扰检索） */}
-              <Button size="small" aria-label="edit-builtin-card" onClick={props.onEditWebSearch}>
+              <Button
+                size="small"
+                className="ref-settings-inline-btn"
+                aria-label="edit-builtin-card"
+                onClick={props.onEditWebSearch}
+              >
                 {t('settings.builtinTools.edit')}
               </Button>
             </div>
@@ -173,7 +178,12 @@ export function BuiltinToolsCardList(props: BuiltinToolsCardListProps) {
                 {card.configFields.length > 0 && (
                   <div className="ref-builtin-tool-actions">
                     {/* info 编辑入口（aria-label 固定可访问名，避免卡片描述干扰检索） */}
-                    <Button size="small" aria-label="edit-builtin-card" onClick={() => props.onEditBuiltin(card.builtinId)}>
+                    <Button
+                      size="small"
+                      className="ref-settings-inline-btn"
+                      aria-label="edit-builtin-card"
+                      onClick={() => props.onEditBuiltin(card.builtinId)}
+                    >
                       {t('settings.builtinTools.edit')}
                     </Button>
                   </div>

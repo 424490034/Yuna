@@ -1,0 +1,100 @@
+import { systemTtsHost } from '../../../../aiRuntime/ide/voice/systemTtsHost';
+import ideVoiceSpeak, { ideVoiceStop, splitSpeechChunks } from '../voiceRpc';
+
+jest.mock('../../../../aiRuntime/ide/voice/systemTtsHost', () => ({
+  systemTtsHost: {
+    speak: jest.fn(),
+    stop: jest.fn(),
+  },
+}));
+
+/** 朗读宿主替身 */
+const speakMock = jest.mocked(systemTtsHost.speak);
+const stopMock = jest.mocked(systemTtsHost.stop);
+
+/** 构造路由处理入参（仅保留请求体） */
+function buildProps(body: unknown): Parameters<typeof ideVoiceSpeak>[0] {
+  return { requestBody: { body } } as unknown as Parameters<typeof ideVoiceSpeak>[0];
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+});
+
+describe('朗读接口 · speak', () => {
+  it('文本为空或仅空白时拒绝受理', async () => {
+    await expect(ideVoiceSpeak(buildProps({ text: '' }))).resolves.toEqual({
+      ok: false,
+      error: 'empty-text',
+    });
+    await expect(ideVoiceSpeak(buildProps({ text: '   ' }))).resolves.toEqual({
+      ok: false,
+      error: 'empty-text',
+    });
+    await expect(ideVoiceSpeak(buildProps({}))).resolves.toEqual({
+      ok: false,
+      error: 'empty-text',
+    });
+    expect(speakMock).not.toHaveBeenCalled();
+  });
+
+  it('正常文本去空白后入队并立即返回成功', async () => {
+    speakMock.mockResolvedValue(undefined);
+
+    const result = await ideVoiceSpeak(buildProps({ text: '  你好，世界  ' }));
+
+    expect(result).toEqual({ ok: true });
+    expect(speakMock).toHaveBeenCalledTimes(1);
+    expect(speakMock).toHaveBeenCalledWith('你好，世界', 0);
+  });
+
+  it('入队异常时返回失败原因', async () => {
+    speakMock.mockImplementation(() => {
+      throw new Error('朗读通道不可用');
+    });
+
+    const result = await ideVoiceSpeak(buildProps({ text: '测试' }));
+
+    expect(result).toEqual({ ok: false, error: '朗读通道不可用' });
+  });
+});
+
+describe('朗读接口 · stop', () => {
+  it('调用宿主停止并返回成功', async () => {
+    const result = await ideVoiceStop();
+
+    expect(result).toEqual({ ok: true });
+    expect(stopMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('朗读分片 · splitSpeechChunks', () => {
+  it('按行切分并丢弃空行', () => {
+    expect(splitSpeechChunks('第一行\n\n第二行\n')).toEqual(['第一行', '第二行']);
+  });
+
+  it('超长行按句末标点切分且每段不超过上限', () => {
+    const line = `${'甲'.repeat(300)}。${'乙'.repeat(300)}。`;
+    const chunks = splitSpeechChunks(line);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(400);
+    }
+    expect(chunks.join('')).toBe(line);
+  });
+
+  it('无标点长文本硬切且保持顺序', () => {
+    const line = '丙'.repeat(900);
+    const chunks = splitSpeechChunks(line);
+    expect(chunks.length).toBe(3);
+    expect(chunks.join('')).toBe(line);
+  });
+
+  it('分片后逐段入队', async () => {
+    speakMock.mockResolvedValue(undefined);
+    const result = await ideVoiceSpeak(buildProps({ text: '甲'.repeat(900) }));
+    expect(result).toEqual({ ok: true });
+    expect(speakMock).toHaveBeenCalledTimes(3);
+    expect(speakMock.mock.calls.map((call) => call[0].length)).toEqual([400, 400, 100]);
+  });
+});

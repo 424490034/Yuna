@@ -2,13 +2,14 @@
  * BuiltinToolsPanel.test — 内置工具设置面板契约测试
  * 覆盖：卡片渲染与展开 / 网页搜索源卡片 / 编辑抽屉开合与表单提交
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { message } from 'antd';
 import { MessageChannel as NodeMessageChannel } from 'worker_threads';
 import { I18nProvider } from '../../../../i18n';
 import type { WebSearchStoreConfig } from '../../../../apis/builtinTools';
+import { WEB_SEARCH_CONFIG_CHANGED_EVENT } from '../../../../hooks/useWebSearchAvailability';
 import { BuiltinToolsPanel } from '../BuiltinToolsPanel';
 
 // info MessageChannel polyfill（jsdom 未提供，antd 调度依赖）
@@ -182,8 +183,53 @@ describe('BuiltinToolsPanel 内置工具设置面板', () => {
     expect(mockRefetchWebSearch).toHaveBeenCalled();
   }, 120000);
 
-  it('保存失败时提示错误并保留抽屉', async () => {
-    // info 保存失败替身
+  it('网页搜索保存成功后外层卡片值与徽标立即更新且抽屉关闭', async () => {
+    // info 初始无任何 Key（徽标未配置）
+    mockWebSearchConfig = {
+      enabled: true,
+      defaultSearchProvider: 'jina',
+      defaultFetchProvider: 'jina-reader',
+      providers: [
+        { id: 'jina', name: 'Jina AI', type: 'search', apiKey: '', baseUrl: 'https://s.jina.ai', enabled: true },
+      ],
+    };
+    // info 重查挂起：验证保存后乐观值立即生效
+    let resolveRefetch: () => void = () => undefined;
+    mockRefetchWebSearch.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRefetch = resolve;
+        }) as never,
+    );
+    // info 监听全局配置变更事件
+    const changed = jest.fn();
+    window.addEventListener(WEB_SEARCH_CONFIG_CHANGED_EVENT, changed);
+    renderPanel();
+    const head = screen.getByRole('button', { name: /网页搜索源/ });
+    expect(within(head).getByText('未配置')).toBeInTheDocument();
+    // info 打开抽屉并填写 Jina Key 后保存
+    fireEvent.click(head);
+    fireEvent.click(screen.getByRole('button', { name: 'edit-builtin-card' }));
+    const jinaInput = await screen.findByLabelText('Jina AI', {}, { timeout: 3000 });
+    fireEvent.change(jinaInput, { target: { value: 'new-jina-key' } });
+    fireEvent.click(screen.getByRole('button', { name: /保 ?存/ }));
+    await waitFor(() => expect(mockSaveWebSearch).toHaveBeenCalled());
+    // info 徽标与脱敏值立即更新
+    await waitFor(() => expect(within(head).getByText('已配置')).toBeInTheDocument());
+    expect(screen.getByText('new****')).toBeInTheDocument();
+    // info 抽屉立即关闭
+    await waitFor(() => expect(screen.queryByLabelText('Jina AI')).not.toBeInTheDocument());
+    // info 已派发全局配置变更事件
+    expect(changed).toHaveBeenCalled();
+    // info 重查返回服务端数据后仍保持新值
+    const savedCall = mockSaveWebSearch.mock.calls[0] as unknown[] | undefined;
+    mockWebSearchConfig = (savedCall?.[0] as { data: WebSearchStoreConfig }).data;
+    resolveRefetch();
+    await waitFor(() => expect(within(head).getByText('已配置')).toBeInTheDocument());
+    window.removeEventListener(WEB_SEARCH_CONFIG_CHANGED_EVENT, changed);
+  }, 120000);
+
+  it('保存失败时提示错误并保留抽屉', async () => {    // info 保存失败替身
     mockSaveWebSearch.mockRejectedValueOnce(new Error('save failed') as never);
     // info 错误提示监听
     const errorSpy = jest.spyOn(message, 'error').mockImplementation(() => ({} as never));

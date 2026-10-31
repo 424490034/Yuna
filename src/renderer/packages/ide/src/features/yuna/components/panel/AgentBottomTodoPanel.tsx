@@ -107,7 +107,7 @@ export const AgentBottomTodoPanel = memo<Props>(function AgentBottomTodoPanel({
 											{done ? (
 												<path
 													d="M4.5 8l2.5 2.5 4.5-5"
-													stroke="var(--void-bg-3, #1a1a1a)"
+													stroke="var(--void-bg-0)"
 													strokeWidth="1.8"
 													strokeLinecap="round"
 													strokeLinejoin="round"

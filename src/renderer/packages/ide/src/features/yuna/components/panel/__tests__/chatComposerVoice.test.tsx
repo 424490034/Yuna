@@ -1,0 +1,187 @@
+/**
+ * ChatComposer 语音入口测试：开关门控、录音态点击停止、转写后直接发送。
+ * 录音与网络链路由 hook 替身接管，仅验证输入区接线与视觉状态。
+ */
+import { act, fireEvent, render } from '@testing-library/react';
+import type { ReactElement } from 'react';
+
+import { I18nProvider } from '../../../i18n/I18nContext';
+import {
+  isVoiceTurnPending,
+  resetVoiceTurnSignalForTests,
+} from '../../../utils/voiceTurnSignal';
+import { useSttSettings } from '../../../hooks/useSttSettings';
+import {
+  useVoiceConversation,
+  type UseVoiceConversationParams,
+  type VoiceConversationController,
+} from '../../../hooks/useVoiceConversation';
+import { ChatComposer } from '../ChatComposer';
+
+/** 切断重编译链与 ACP 订阅（与本测试无关） */
+jest.mock('../ComposerRichInput', () => ({
+  ComposerRichInput: () => <div data-role="rich-input-stub" />,
+}));
+jest.mock('../../../utils/acpStreamStore', () => ({
+  useAcpVisibleBound: () => null,
+}));
+jest.mock('../../../utils/composerRichDom', () => ({
+  placeCaretAtEndOfRichRoot: jest.fn(),
+  placeCaretAtStartOfRichRoot: jest.fn(),
+  readSegmentsFromRoot: jest.fn(() => []),
+  writeSegmentsToRoot: jest.fn(),
+}));
+jest.mock('../../../hooks/useSttSettings', () => ({
+  useSttSettings: jest.fn(),
+}));
+jest.mock('../../../hooks/useVoiceConversation', () => ({
+  useVoiceConversation: jest.fn(),
+}));
+
+/** 设置 hook 替身 */
+const mockedSttSettings = jest.mocked(useSttSettings);
+/** 语音状态机替身 */
+const mockedVoiceConversation = jest.mocked(useVoiceConversation);
+
+/** 最近一次传入状态机的参数（用于触发转写回调） */
+let lastVoiceParams: UseVoiceConversationParams | null = null;
+
+/** 构造状态机返回 */
+function makeController(
+  overrides: Partial<VoiceConversationController> = {},
+): VoiceConversationController {
+  return {
+    status: 'idle',
+    error: null,
+    start: jest.fn(async () => undefined),
+    stop: jest.fn(async () => undefined),
+    cancel: jest.fn(),
+    clearError: jest.fn(),
+    ...overrides,
+  };
+}
+
+/** 输入区最小 props */
+function buildProps(
+  overrides: Partial<Parameters<typeof ChatComposer>[0]> = {},
+): Parameters<typeof ChatComposer>[0] {
+  return {
+    slot: 'bottom' as const,
+    segments: [],
+    setSegments: jest.fn(),
+    canSend: true,
+    showGitBranchRow: false,
+    composerRichBottomRef: { current: null },
+    composerRichHeroRef: { current: null },
+    composerRichInlineRef: { current: null },
+    plusAnchorBottomRef: { current: null },
+    plusAnchorHeroRef: { current: null },
+    plusAnchorInlineRef: { current: null },
+    modelPillBottomRef: { current: null },
+    modelPillHeroRef: { current: null },
+    modelPillInlineRef: { current: null },
+    composerMode: 'ask' as const,
+    hasConversation: true,
+    composerPlaceholder: 'placeholder',
+    followUpComposerPlaceholder: 'placeholder',
+    plusMenuOpen: false,
+    modelPickerOpen: false,
+    modelPillLabel: 'Model',
+    awaitingReply: false,
+    resendFromUserIndex: null,
+    composerGitBranchAnchorRef: { current: null },
+    setPlusMenuAnchorSlot: jest.fn(),
+    setModelPickerOpen: jest.fn(),
+    setPlusMenuOpen: jest.fn(),
+    setModelPickerAnchorSlot: jest.fn(),
+    onSend: jest.fn(),
+    onSendText: jest.fn(),
+    onAbort: jest.fn(),
+    onNewThread: jest.fn(),
+    onExplorerOpenFile: jest.fn(),
+    onPickImages: jest.fn(),
+    imageUploadSupported: false,
+    pickingImages: false,
+    persistComposerAttachments: jest.fn(async () => []),
+    syncComposerOverlays: jest.fn(),
+    setResendFromUserIndex: jest.fn(),
+    setInlineResendSegments: jest.fn(),
+    slashCommandKeyDown: jest.fn(() => false),
+    atMentionKeyDown: jest.fn(() => false),
+    urlCompletionKeyDown: jest.fn(() => false),
+    ...overrides,
+  };
+}
+
+/** 渲染输入区 */
+function renderComposer(element: ReactElement) {
+  return render(<I18nProvider>{element}</I18nProvider>);
+}
+
+describe('ChatComposer 语音输入', () => {
+  beforeEach(() => {
+    resetVoiceTurnSignalForTests();
+    lastVoiceParams = null;
+    mockedSttSettings.mockReturnValue({ enabled: false, language: 'auto' });
+    mockedVoiceConversation.mockImplementation((params) => {
+      lastVoiceParams = params;
+      return makeController();
+    });
+  });
+
+  it('语音输入关闭时麦克风禁用并提示去设置', () => {
+    const { container } = renderComposer(<ChatComposer {...buildProps()} />);
+    const mic = container.querySelector<HTMLButtonElement>('[data-role="composer-voice-btn"]');
+    expect(mic).not.toBeNull();
+    expect(mic?.disabled).toBe(true);
+    expect(mic?.getAttribute('title')).toContain('未开启');
+  });
+
+  it('语音输入开启时麦克风可点击并开始录音', () => {
+    const controller = makeController();
+    mockedSttSettings.mockReturnValue({ enabled: true, language: 'zh' });
+    mockedVoiceConversation.mockImplementation((params) => {
+      lastVoiceParams = params;
+      return controller;
+    });
+    const { container } = renderComposer(<ChatComposer {...buildProps()} />);
+    const mic = container.querySelector<HTMLButtonElement>('[data-role="composer-voice-btn"]');
+    expect(mic?.disabled).toBe(false);
+    fireEvent.click(mic as HTMLButtonElement);
+    expect(controller.start).toHaveBeenCalledTimes(1);
+    expect(lastVoiceParams?.language).toBe('zh');
+  });
+
+  it('录音中点击麦克风结束录音并展示高亮态', () => {
+    const controller = makeController({ status: 'recording' });
+    mockedSttSettings.mockReturnValue({ enabled: true, language: 'auto' });
+    mockedVoiceConversation.mockReturnValue(controller);
+    const { container } = renderComposer(<ChatComposer {...buildProps()} />);
+    const mic = container.querySelector<HTMLButtonElement>('[data-role="composer-voice-btn"]');
+    expect(mic?.classList.contains('is-recording')).toBe(true);
+    fireEvent.click(mic as HTMLButtonElement);
+    expect(controller.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('转写完成直接发送并标记语音轮次', () => {
+    const onSendText = jest.fn();
+    mockedSttSettings.mockReturnValue({ enabled: true, language: 'auto' });
+    renderComposer(<ChatComposer {...buildProps({ onSendText })} />);
+
+    act(() => {
+      lastVoiceParams?.onTranscript('  你好  ');
+    });
+
+    expect(onSendText).toHaveBeenCalledWith('你好');
+    expect(isVoiceTurnPending()).toBe(true);
+  });
+
+  it('错误信息以可读文本展示', () => {
+    mockedSttSettings.mockReturnValue({ enabled: true, language: 'auto' });
+    mockedVoiceConversation.mockReturnValue(
+      makeController({ error: { key: 'app.voiceErrPermission' } }),
+    );
+    const { getByRole } = renderComposer(<ChatComposer {...buildProps()} />);
+    expect(getByRole('alert').textContent).toContain('未授权麦克风');
+  });
+});

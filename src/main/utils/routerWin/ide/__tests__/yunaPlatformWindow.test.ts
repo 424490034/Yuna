@@ -37,6 +37,7 @@ jest.mock('../../../nodeServer/server/ideAsync/workspaceSnapshot', () => ({
   isUntitledConfigPath: jest.fn(() => false),
   readWorkspaceSnapshotV2: jest.fn(() => ({ root: null })),
   resolveStartupConfigPath: jest.fn(() => null),
+  settleStartupUntitledSeedSync: jest.fn(),
   workspaceFileIdentityOf: jest.fn(),
   writeWorkspaceSnapshotV2: jest.fn(),
 }));

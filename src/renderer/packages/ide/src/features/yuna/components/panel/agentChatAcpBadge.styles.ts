@@ -1,7 +1,6 @@
 // info ACP 会话头徽标样式（T23）：五态语义色映射（DESIGN.md §3）+ 唤醒按钮 + 模型/模式选择器
 
 import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { Radius } from '../../../../styles/Radius';
@@ -23,15 +22,15 @@ export const Dot = styled.span<{ $tone: 'primary' | 'primaryAlpha' | 'muted' | '
   border-radius: ${Radius.Full};
   background: ${(props) =>
     props.$tone === 'primary'
-      ? Color.Primary
+      ? 'var(--void-accent)'
       : props.$tone === 'primaryAlpha'
-        ? Color.PrimaryLight
+        ? 'color-mix(in srgb, var(--void-accent) 12%, transparent)'
         : props.$tone === 'warn'
-          ? Color.TextDesc
+          ? 'var(--void-fg-3)'
           : props.$tone === 'error'
-            ? Color.Error
-            : Color.TextSecondary};
-  border: 1px solid ${Color.BorderColor};
+            ? 'var(--void-status-error)'
+            : 'var(--void-fg-2)'};
+  border: 1px solid var(--void-border-soft);
   animation: ${(props) => (props.$tone === 'primaryAlpha' ? 'acp-badge-pulse 1.2s ease-in-out infinite' : 'none')};
 
   @keyframes acp-badge-pulse {
@@ -50,7 +49,7 @@ export const StateText = styled.span`
   flex: none;
   font-size: ${FontSize.XSmall};
   font-weight: ${FontWeight.Medium};
-  color: ${Color.TextSecondary};
+  color: var(--void-fg-2);
 `;
 
 // info 立即唤醒文字按钮（dormant 态专属）
@@ -61,7 +60,7 @@ export const WakeButton = styled.button<{ $loading?: boolean }>`
   padding: 0;
   font-size: ${FontSize.XSmall};
   font-weight: ${FontWeight.Medium};
-  color: ${Color.Primary};
+  color: var(--void-accent);
   cursor: ${(props) => (props.$loading ? 'wait' : 'pointer')};
   opacity: ${(props) => (props.$loading ? 0.6 : 1)};
 `;
@@ -70,7 +69,7 @@ export const WakeButton = styled.button<{ $loading?: boolean }>`
 export const ErrorText = styled.span`
   flex: none;
   font-size: ${FontSize.XSmall};
-  color: ${Color.Error};
+  color: var(--void-status-error);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -89,7 +88,7 @@ export const ConfigRow = styled.div`
 export const ConfigLabel = styled.span`
   flex: none;
   font-size: ${FontSize.XSmall};
-  color: ${Color.TextSecondary};
+  color: var(--void-fg-2);
 `;
 
 // info 选择器包裹（antd Select 尺寸收敛）
@@ -109,7 +108,7 @@ export const SelectWrap = styled.div<{ $loading?: boolean }>`
 export const PendingHint = styled.span`
   flex: none;
   font-size: ${FontSize.XSmall};
-  color: ${Color.Primary};
+  color: var(--void-accent);
 `;
 
 // info YOLO 开关项（T26：标签 + Switch 横排；supportsYolo 门控渲染）

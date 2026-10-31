@@ -4088,6 +4088,14 @@ function AppMainWorkspaceInner() {
     void onSend();
   }, [onSend]);
 
+  /** 以给定文本直接发送（语音转写等纯文本入口） */
+  const composerInvokeSendText = useCallback(
+    (text: string) => {
+      void onSend(text);
+    },
+    [onSend],
+  );
+
   /** 订阅聚焦指定会话事件（托盘/其他窗口发起） */
   useEffect(() => {
     const handler = (event: Event) => {
@@ -9142,6 +9150,7 @@ function AppMainWorkspaceInner() {
   const composerActions = useMemo(
     () => ({
       onSend: composerInvokeSend,
+      onSendText: composerInvokeSendText,
       onAbort,
       onNewThread: composerInvokeNewThread,
       onExplorerOpenFile: composerExplorerOpenRel,
@@ -9150,6 +9159,7 @@ function AppMainWorkspaceInner() {
     }),
     [
       composerInvokeSend,
+      composerInvokeSendText,
       onAbort,
       composerInvokeNewThread,
       composerExplorerOpenRel,

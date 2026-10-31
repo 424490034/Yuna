@@ -5,6 +5,7 @@ import { useComposerAtMention, type AtComposerSlot } from '../../hooks/useCompos
 import { useComposerSlashCommand } from '../../hooks/useComposerSlashCommand';
 import { useComposerUrlCompletion } from '../../hooks/useComposerUrlCompletion';
 import { useComposerKnowledgeBases } from '../../hooks/useComposerKnowledgeBases';
+import { useWebSearchAvailability } from '../../hooks/useWebSearchAvailability';
 import { useUrlCompletionSchemes } from '../../apis/urlCompletion';
 import { extractInternalUrlContext } from '../../utils/composerUrlToken';
 import { getAtMentionRange } from '../../utils/composerAtMention';
@@ -41,6 +42,8 @@ export function useComposerOverlaysController(
 	const knowledgeBases = params.knowledgeBases ?? internalKnowledgeBases;
 	// info MCP 服务列表与启停/重试（真实 mcp:* 通道；菜单展开时拉取）
 	const mcpMenu = useComposerMcpMenu(params.plusMenuOpen);
+	// info 联网搜索入口可用性（已开启且存在已填 Key 的搜索源；不可用时不展示入口）
+	const { available: webSearchAvailable } = useWebSearchAvailability();
 
 	// info internal-URL scheme 首次同步时拉取一次（未触发补全前不发请求）
 	const [urlSchemes, setUrlSchemes] = useState<string[]>([]);
@@ -183,7 +186,6 @@ export function useComposerOverlaysController(
 			: params.slot === 'inline'
 				? params.plusAnchorInlineRef
 				: params.plusAnchorBottomRef;
-
 	// info 四菜单配置（锚点/打开状态/选择回调）
 	const config = useMemo<ComposerOverlaysConfig>(
 		() =>
@@ -195,8 +197,8 @@ export function useComposerOverlaysController(
 				plusAnchorRef,
 				skills,
 				onInsertSkill: handleInsertSkill,
-				webSearch: params.webSearch,
-				onToggleWebSearch: params.onToggleWebSearch,
+				webSearch: webSearchAvailable ? params.webSearch : undefined,
+				onToggleWebSearch: webSearchAvailable ? params.onToggleWebSearch : undefined,
 				knowledgeBases: knowledgeBases.bases,
 				knowledgeBasesLoading: knowledgeBases.loading,
 				knowledgeBasesError: knowledgeBases.error,
@@ -236,6 +238,7 @@ export function useComposerOverlaysController(
 			skills,
 			slashCommand,
 			urlCompletion,
+			webSearchAvailable,
 		]
 	);
 

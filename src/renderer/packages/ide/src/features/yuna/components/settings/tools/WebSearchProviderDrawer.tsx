@@ -1,5 +1,5 @@
 // info 网页搜索源富配置抽屉（联网机制说明、默认源、分组源卡片、免费链与整份保存）
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Button, Drawer, Form, Select } from 'antd';
 import type { FormInstance } from 'antd';
 import { useI18n } from '../../../i18n';
@@ -124,6 +124,22 @@ export function WebSearchProviderDrawer(props: WebSearchProviderDrawerProps) {
     [onSubmit],
   );
 
+  // info 抽屉内文档/样例外链统一交给系统浏览器打开，避免内嵌窗口导航
+  const handleExternalLinkClick = useCallback((event: MouseEvent<HTMLFormElement>) => {
+    const target = event.target as HTMLElement | null;
+    const anchor = target?.closest<HTMLAnchorElement>('a[href]');
+    if (!anchor) return;
+    const href = anchor.getAttribute('href');
+    if (!href || !/^https?:\/\//i.test(href)) return;
+    event.preventDefault();
+    const shell = window.yunaShell;
+    if (shell) {
+      void shell.invoke('shell:openExternalUrl', href).catch(() => {});
+      return;
+    }
+    window.open(href, '_blank', 'noopener,noreferrer');
+  }, []);
+
   return (
     <Drawer
       open={open}
@@ -136,7 +152,13 @@ export function WebSearchProviderDrawer(props: WebSearchProviderDrawerProps) {
       // info 挂载当前窗口设置浮层根，避免祖先 transform 限制 fixed 层级
       getContainer={containerEl ?? false}
     >
-      <Form form={form} layout="vertical" initialValues={initialValues} onFinish={handleFinish}>
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={initialValues}
+        onFinish={handleFinish}
+        onClick={handleExternalLinkClick}
+      >
         {/* info 顶部说明区：联网搜索调度机制 + 默认搜索源 */}
         <section className="ref-ws-intro">
           <p className="ref-ws-intro-desc">{t('settings.builtinTools.ws.intro')}</p>
@@ -145,7 +167,11 @@ export function WebSearchProviderDrawer(props: WebSearchProviderDrawerProps) {
             name="defaultSearchProvider"
             label={t('settings.builtinTools.ws.defaultProvider')}
           >
-            <Select options={defaultOptions} />
+            <Select
+              options={defaultOptions}
+              // info 触发器与下拉面板挂载令牌类，避免落到 antd 默认深色外观
+              classNames={{ root: 'ref-ws-select', popup: { root: 'ref-ws-select-popup' } }}
+            />
           </Form.Item>
         </section>
         {/* info 按分组渲染源卡片 */}

@@ -1,77 +1,8 @@
 import { memo, useState } from 'react';
-import styled from 'styled-components';
-import { Color } from '../../../../styles/Color';
-import { FontSize } from '../../../../styles/FontSize';
-import { FontWeight } from '../../../../styles/FontWeight';
 import type { XdevRenderDispatch } from '../../../../types/xdevDispatch';
 
 /** 设备调用结果预览字符预算（展开前） */
 const ARGS_PREVIEW_CHARS = 300;
-
-/** 卡片容器（设备调用投影：xd:// 主题） */
-const XdevCard = styled.div`
-	border: 1px solid ${Color.BorderColor};
-	border-radius: 6px;
-	margin: 4px 0;
-	overflow: hidden;
-	background: ${Color.Background};
-`;
-
-/** 头部按钮（点击展开参数详情） */
-const XdevHeader = styled.button`
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	width: 100%;
-	padding: 6px 10px;
-	border: none;
-	background: transparent;
-	cursor: pointer;
-	font-size: ${FontSize.Small};
-	color: ${Color.TextPrimary};
-	text-align: left;
-`;
-
-/** 设备名标签（等宽突出） */
-const XdevName = styled.span`
-	font-family: monospace;
-	font-weight: ${FontWeight.Medium};
-	color: ${Color.Primary};
-	white-space: nowrap;
-`;
-
-/** tier 徽标（read 免审 / write 审批 / exec 特权） */
-const TierBadge = styled.span<{ $tone: 'read' | 'write' | 'exec' }>`
-	padding: 1px 6px;
-	border-radius: 4px;
-	font-size: ${FontSize.XXSmall};
-	font-weight: ${FontWeight.Medium};
-	color: #fff;
-	background: ${({ $tone }) =>
-		$tone === 'read' ? Color.Success : $tone === 'write' ? Color.Warning : Color.Error};
-	white-space: nowrap;
-`;
-
-/** 形态标记（execute/help） */
-const ModeTag = styled.span`
-	font-size: ${FontSize.XXSmall};
-	color: ${Color.TextSecondary};
-	white-space: nowrap;
-`;
-
-/** 折叠体（参数 JSON 详情） */
-const XdevBody = styled.pre`
-	margin: 0;
-	padding: 8px 10px;
-	border-top: 1px solid ${Color.BorderColor};
-	background: ${Color.Background};
-	font-size: ${FontSize.Small};
-	line-height: 1.5;
-	overflow: auto;
-	max-height: 240px;
-	white-space: pre-wrap;
-	word-break: break-all;
-`;
 
 type Props = {
 	/** 设备派发元数据（write 工具结果 details.xdev） */
@@ -80,10 +11,18 @@ type Props = {
 	status: 'pending' | 'ok' | 'err';
 };
 
+/** 状态符号展示字符（与工具卡状态语义一致） */
+const STATUS_GLYPH: Record<Props['status'], string> = {
+	pending: '⏳',
+	ok: '✓',
+	err: '✗',
+};
+
 /**
  * 设备调用投影卡：标题 xd://<name> + tier 徽标 + 形态标记 + 折叠 JSON args。
  * 流式期间 content 是 JSON args 原文——本卡绝不渲染该原文（防泄漏），
  * 仅显示设备名与 args 键名骨架；help 形态展示文档结果全文。
+ * 视觉与 ref-tool-card 一致，全部类名见 styles/index.css 的 ref-xdev-card*。
  */
 export const XdevToolCallCard = memo(function XdevToolCallCard({ xdev, status }: Props) {
 	/** 展开态（args 详情可见性） */
@@ -98,23 +37,32 @@ export const XdevToolCallCard = memo(function XdevToolCallCard({ xdev, status }:
 			? `${argsPreview.slice(0, ARGS_PREVIEW_CHARS)}\n... (truncated)`
 			: argsPreview;
 	return (
-		<XdevCard>
-			<XdevHeader type="button" onClick={() => setExpanded((e) => !e)} aria-expanded={expanded}>
-				<XdevName>{`xd://${xdev.tool}`}</XdevName>
-				{xdev.tier && <TierBadge $tone={xdev.tier}>{xdev.tier}</TierBadge>}
-				<ModeTag>{isHelp ? 'docs' : 'execute'}</ModeTag>
-				{!isHelp && argKeys.length > 0 && (
-					<span title={argKeys.join(', ')}>{argKeys.length} args</span>
+		<div className="ref-xdev-card">
+			<button
+				type="button"
+				className="ref-xdev-card-header"
+				onClick={() => setExpanded((e) => !e)}
+				aria-expanded={expanded}
+			>
+				<span className="ref-xdev-card-name">{`xd://${xdev.tool}`}</span>
+				{xdev.tier && (
+					<span className={`ref-xdev-card-tier ref-xdev-card-tier--${xdev.tier}`}>{xdev.tier}</span>
 				)}
-				{status === 'pending' && <span>⏳</span>}
-				{status === 'ok' && <span>✓</span>}
-				{status === 'err' && <span>✗</span>}
-			</XdevHeader>
+				<span className="ref-xdev-card-meta">{isHelp ? 'docs' : 'execute'}</span>
+				{!isHelp && argKeys.length > 0 && (
+					<span className="ref-xdev-card-meta" title={argKeys.join(', ')}>
+						{argKeys.length} args
+					</span>
+				)}
+				<span className={`ref-xdev-card-status ref-xdev-card-status--${status}`}>
+					{STATUS_GLYPH[status]}
+				</span>
+			</button>
 			{expanded && (
-				<XdevBody>
+				<pre className="ref-xdev-card-body">
 					{isHelp ? '(device docs — see result text)' : truncated}
-				</XdevBody>
+				</pre>
 			)}
-		</XdevCard>
+		</div>
 	);
 });
