@@ -174,6 +174,18 @@ export function useYunaComposerProps(
     dispatchYunaSend(sendRef.current, request);
   }, [composerSegments]);
 
+  // info 纯文本直发（语音转写等入口）：锁定期间忽略，空文本不发送
+  const handleSendText = useCallback((text: string) => {
+    if (lockedRef.current) {
+      return;
+    }
+    const request = buildYunaSendRequest(text);
+    if (!request) {
+      return;
+    }
+    dispatchYunaSend(sendRef.current, request);
+  }, []);
+
   // info 中止生成：请求期间保持 loading 并禁用重复点击，失败可见提示
   const handleAbort = useCallback(() => {
     if (stoppingRef.current) {
@@ -267,6 +279,7 @@ export function useYunaComposerProps(
     setModelPickerAnchorSlot: NOOP,
     onAbort: handleAbort,
     onSend: handleSend,
+    onSendText: handleSendText,
     onNewThread: handleNewThread,
     onExplorerOpenFile: handleOpenFile,
     onPickImages: attachments.onPickImages,
@@ -288,6 +301,7 @@ export function useYunaComposerProps(
     handleNewThread,
     handleOpenFile,
     handleSend,
+    handleSendText,
     hasConversation,
     hasModelOptions,
     hasUsableModel,

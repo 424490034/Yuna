@@ -105,6 +105,7 @@ import { isDevEnv } from './devEnv';
 import { IconArrowDown, IconChevron, IconDoc, IconRefresh } from '../common/icons';
 import { AssistantSpeakButton } from './AssistantSpeakButton';
 import { useSpeechPlayback } from '../../hooks/useSpeechPlayback';
+import { consumeVoiceTurnPending, onVoicePlaybackStopRequested } from '../../utils/voiceTurnSignal';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
 import { isAsideChatMessage, type ChatMessage } from '../../types/threadTypes';
 import type { TeamSessionState } from '../../hooks/useTeamSession';
@@ -896,6 +897,44 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const conversationRenderKey = buildConversationRenderKey(messagesThreadId, composerMode);
 	// info 消息朗读播放态：切换会话或卸载面板时自动停止，避免串音
 	const speechPlayback = useSpeechPlayback(messagesThreadId);
+	/** 上一轮等待态：用于识别「语音发起轮」的回复完成时刻 */
+	const prevAwaitingReplyRef = useRef(awaitingReply);
+	// info 语音发起的轮次结束：消费标记并自动朗读最新助手回复（单次只读一遍）
+	useEffect(() => {
+		const wasAwaiting = prevAwaitingReplyRef.current;
+		prevAwaitingReplyRef.current = awaitingReply;
+		if (!wasAwaiting || awaitingReply) {
+			return;
+		}
+		if (!consumeVoiceTurnPending()) {
+			return;
+		}
+		// info 只朗读本轮用户消息之后的助手回复，避免回落朗读历史消息
+		const replyIndex = lastAssistantInLatestTurnIndex;
+		const message = replyIndex >= 0 ? displayMessages[replyIndex] : undefined;
+		const content = message?.content?.trim() ?? '';
+		if (!content) {
+			return;
+		}
+		const speakKey = `speak-${conversationRenderKey}-${replyIndex}`;
+		void speechPlayback.toggle(speakKey, content);
+	}, [
+		awaitingReply,
+		lastAssistantInLatestTurnIndex,
+		displayMessages,
+		conversationRenderKey,
+		speechPlayback,
+	]);
+	/** 停止朗读入口镜像（新语音开始时由输入区触发） */
+	const stopSpeechRef = useRef(speechPlayback.stop);
+	stopSpeechRef.current = speechPlayback.stop;
+	useEffect(
+		() =>
+			onVoicePlaybackStopRequested(() => {
+				void stopSpeechRef.current();
+			}),
+		[],
+	);
 	const dropDepthRef = useRef(0);
 	const [chatPanelFileDragOver, setChatPanelFileDragOver] = useState(false);
 	const [bottomTodoCollapsed, setBottomTodoCollapsed] = useState(true);

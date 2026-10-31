@@ -34667,3 +34667,54 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	align-items: center;
 	justify-content: center;
 }
+
+/* ref-voice-*: 语音输入麦克风状态与错误提示 */
+.ref-mic-btn.ref-voice-mic {
+	cursor: pointer;
+	opacity: 1;
+	color: var(--void-fg-1);
+}
+
+.ref-mic-btn.ref-voice-mic:hover:not(:disabled) {
+	border-color: var(--void-border);
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+.ref-mic-btn.ref-voice-mic:disabled {
+	cursor: not-allowed;
+	opacity: 0.45;
+}
+
+.ref-mic-btn.ref-voice-mic.is-recording {
+	border-color: var(--void-status-danger);
+	background: var(--void-bg-2);
+	color: var(--void-status-danger);
+	animation: ref-voice-mic-pulse 1.2s ease-in-out infinite;
+}
+
+.ref-mic-btn.ref-voice-mic .ref-inline-spinner {
+	width: 14px;
+	height: 14px;
+}
+
+.ref-voice-error {
+	margin-top: 8px;
+	padding: 6px 10px;
+	border: 1px solid var(--void-status-danger);
+	border-radius: var(--void-radius-lg);
+	background: var(--void-bg-1);
+	color: var(--void-status-danger);
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+@keyframes ref-voice-mic-pulse {
+	0%,
+	100% {
+		opacity: 1;
+	}
+	50% {
+		opacity: 0.45;
+	}
+}
