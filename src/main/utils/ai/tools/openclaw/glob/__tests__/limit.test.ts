@@ -61,5 +61,11 @@ describe('openclawGlob 结果限制与候选上限', () => {
     expect(shaped.returned).toBe(2);
     expect(shaped.truncated).toBe(true);
     expect(shaped.results).toHaveLength(2);
+
+    // 断言 globby 收到 gitignore 选项（接 gitignore 级联过滤）
+    expect(globbyMock).toHaveBeenCalledWith(
+      '**/*.txt',
+      expect.objectContaining({ gitignore: true }),
+    );
   }, 10000);
 });

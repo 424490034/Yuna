@@ -105,6 +105,7 @@ export const openclawGlobTool: AnyAgentTool<GlobToolParams> = {
         dot: dot === true,
         followSymbolicLinks: follow === true,
         deep: maxDepth,
+        gitignore: true,
       });
 
       // 候选硬上限截断（超限时先截候选再 stat/排序；total 仍报全量匹配数）
