@@ -1,5 +1,5 @@
 import { systemTtsHost } from '../../../../aiRuntime/ide/voice/systemTtsHost';
-import ideVoiceSpeak, { ideVoiceStop } from '../voiceRpc';
+import ideVoiceSpeak, { ideVoiceStop, splitSpeechChunks } from '../voiceRpc';
 
 jest.mock('../../../../aiRuntime/ide/voice/systemTtsHost', () => ({
   systemTtsHost: {
@@ -65,5 +65,36 @@ describe('朗读接口 · stop', () => {
 
     expect(result).toEqual({ ok: true });
     expect(stopMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('朗读分片 · splitSpeechChunks', () => {
+  it('按行切分并丢弃空行', () => {
+    expect(splitSpeechChunks('第一行\n\n第二行\n')).toEqual(['第一行', '第二行']);
+  });
+
+  it('超长行按句末标点切分且每段不超过上限', () => {
+    const line = `${'甲'.repeat(300)}。${'乙'.repeat(300)}。`;
+    const chunks = splitSpeechChunks(line);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(400);
+    }
+    expect(chunks.join('')).toBe(line);
+  });
+
+  it('无标点长文本硬切且保持顺序', () => {
+    const line = '丙'.repeat(900);
+    const chunks = splitSpeechChunks(line);
+    expect(chunks.length).toBe(3);
+    expect(chunks.join('')).toBe(line);
+  });
+
+  it('分片后逐段入队', async () => {
+    speakMock.mockResolvedValue(undefined);
+    const result = await ideVoiceSpeak(buildProps({ text: '甲'.repeat(900) }));
+    expect(result).toEqual({ ok: true });
+    expect(speakMock).toHaveBeenCalledTimes(3);
+    expect(speakMock.mock.calls.map((call) => call[0].length)).toEqual([400, 400, 100]);
   });
 });
