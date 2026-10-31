@@ -3,10 +3,20 @@
 // info 窗口身份通过 URL query 参数 yunaWinId 传递给渲染层，nodeServer 调用凭此定位窗口
 // info 每 host 维度复用：同 host 同 kind(+surface) 已有存活窗口时聚焦，否则新建
 
-import { BrowserWindow, dialog, screen, shell, type Rectangle } from 'electron';
+import {
+  BrowserWindow,
+  dialog,
+  screen,
+  shell,
+  systemPreferences,
+  type Rectangle,
+  type WebContents,
+} from 'electron';
+import log from 'electron-log';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { PreloadPath } from '../../../main';
+import { attachMediaPermissionPolicy } from '../../mediaPermissionPolicy';
 import { appPath, isDevelopment } from '../../../config/config';
 import { IpcMainKey } from '../../../consts';
 import { pickYunaUiAppearance } from './yunaUiAppearanceBroadcast';
@@ -70,6 +80,35 @@ const childIdsByHost = new Map<string, Map<string, string>>();
 
 /** 平台窗口 → yunaWinId 映射（幂等登记；同时用于 IDE 退出时排除平台窗口） */
 const platformWindowIds = new WeakMap<BrowserWindow, string>();
+
+/** 判定 webContents 是否属于已登记的本应用窗口 */
+const isAppWebContents = (webContents: WebContents): boolean => {
+  const owner = BrowserWindow.fromWebContents(webContents);
+  if (!owner || owner.isDestroyed()) {
+    return false;
+  }
+  for (const entry of entriesByYunaId.values()) {
+    if (entry.win === owner) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/** 为本应用窗口会话安装媒体权限策略（同一会话幂等，仅放行本应用页面的媒体请求） */
+const ensureMediaPermissionPolicy = (win: BrowserWindow): void => {
+  // info 会话缺失（测试桩窗口等）时跳过，不影响窗口其余初始化
+  const targetSession = win.webContents?.session;
+  if (!targetSession) {
+    return;
+  }
+  attachMediaPermissionPolicy(targetSession, {
+    platform: process.platform,
+    isAppWebContents,
+    requestMicrophoneAccess: () => systemPreferences.askForMediaAccess('microphone'),
+    logDebug: (message) => log.debug(message),
+  });
+};
 
 /** 子窗口复用 key：layout 按 surface 区分，其余按 kind 区分 */
 const resolveChildKey = (
@@ -285,6 +324,8 @@ export const registerYunaHostWindow = (win: BrowserWindow): string => {
     surface: null,
     hostYunaWinId: yunaWinId,
   });
+  // info 宿主窗口放行本应用页面的麦克风/摄像头权限（会话级幂等安装）
+  ensureMediaPermissionPolicy(win);
   // info 宿主窗口同样登记窗口根（种子=全局「上次工作区」，含 untitled 载体以保身份一致）：
   // info 工作区 RPC 一律按窗口解析，运行期不再回落全局快照，
   // info 避免其他窗口切换工作区带动本窗口编辑器页面的提交画布
@@ -339,6 +380,8 @@ export const registerYunaPlatformWindow = (
     hostYunaWinId: yunaWinId,
   });
   platformWindowIds.set(win, yunaWinId);
+  // info 平台窗口（主窗口/终端集成窗口）放行本应用页面的麦克风/摄像头权限
+  ensureMediaPermissionPolicy(win);
   // info 标记为平台窗口：仅参与身份解析与事件投递，不作为工作区业主参与打开/聚焦判定
   markPlatformWindow(yunaWinId);
   // info 以全局「上次工作区」为种子登记窗口根：threads:/workspace: RPC 按窗口解析，
@@ -409,6 +452,8 @@ const createYunaWindow = (opts: {
     hostYunaWinId: opts.hostYunaWinId,
   };
   entriesByYunaId.set(yunaWinId, entry);
+  // info async 独立窗口放行本应用页面的麦克风/摄像头权限
+  ensureMediaPermissionPolicy(win);
   win.once('closed', () => cleanupEntry(entry));
   // info 布局窗口（agent/editor）一律登记窗口根：工作区/会话/git RPC 按窗口自身条目解析，不回落全局快照，
   // info 否则本窗口的提交画布/会话列表会跟随其他窗口切换全局工作区而漂移（画布串味根因）
