@@ -7044,8 +7044,8 @@ function AppMainWorkspaceInner() {
     composerSegments,
   ]);
 
-  // info 桌宠费用 pill（usageStats:threadCost 轮询当前会话累计；统计关闭时为 null 自动隐藏）
-  const composerCost = useThreadCost(shell, currentId ?? '');
+  // info 桌宠费用 pill（threadCost 轮询当前会话累计；统计关闭时为 null 自动隐藏）
+  const composerCost = useThreadCost(currentId ?? '');
 
   // info 循环运行态订阅（AK5）：loop_state 推送写入外部 store，此处订阅当前线程驱动状态行
   const loopRunStatus = useLoopRunStatus(currentId);

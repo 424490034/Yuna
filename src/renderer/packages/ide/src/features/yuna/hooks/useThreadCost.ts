@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { axiosInstance } from '../../../config/setupAxios';
+import { NodeIPCServerUrl } from '../../../consts/request';
 
 /** 会话费用聚合 summary（与主进程 ThreadUsageSummary 一致） */
 export type ThreadCostSummary = {
@@ -22,9 +24,6 @@ export type ThreadCostResp = {
 	error?: string;
 };
 
-/** shell.invoke 桥最小类型（与 yuna shell 契约一致） */
-type ShellLike = { invoke: (channel: string, ...args: unknown[]) => Promise<unknown> };
-
 /** 轮询间隔（毫秒） */
 const COST_POLL_MS = 8000;
 
@@ -36,38 +35,46 @@ export type ThreadCostState = {
 	buckets: { cacheRead: number; input: number; output: number } | null;
 };
 
+/** 从窗口地址解析 yunaWinId（与 platformYunaShell 同款口径） */
+const readYunaWinId = (): string => {
+	try {
+		return new URLSearchParams(window.location.search).get('yunaWinId') ?? '';
+	} catch {
+		return '';
+	}
+};
+
 /**
- * 当前会话费用（usageStats:threadCost 轮询；shell 桥调用）
- * @param shell yuna shell 桥（可能为空：浏览器 mock）
+ * 当前会话费用（直连 nodeServer /ide/chat/rpc 轮询；不经 shell 委托链）
  * @param threadId 当前会话 id（空=无会话不查询）
  */
-export const useThreadCost = (
-	shell: ShellLike | null | undefined,
-	threadId: string,
-): ThreadCostState => {
+export const useThreadCost = (threadId: string): ThreadCostState => {
 	/** 会话累计费用 */
 	const [sessionCostCny, setSessionCostCny] = useState<number | null>(null);
 	/** 三桶明细 */
 	const [buckets, setBuckets] = useState<ThreadCostState['buckets']>(null);
-	/** 会话切换标记（切换即重置累计起点） */
+	/** 会话切换标记（切换即立即刷新） */
 	const lastThreadRef = useRef('');
 
 	/** 拉取一次费用 */
 	const fetchCost = useCallback(async () => {
-		if (!shell || !threadId) {
+		if (!threadId) {
+			setSessionCostCny(null);
+			setBuckets(null);
 			return;
 		}
 		try {
-			const resp = (await shell.invoke('usageStats:threadCost', {
-				threadId,
-				fromMs: 0,
-			})) as ThreadCostResp;
-			if (resp?.ok && resp.summary && resp.summary.turnCount > 0) {
-				setSessionCostCny(resp.summary.total);
+			const { data } = await axiosInstance.post(NodeIPCServerUrl.IdeChatRpc, {
+				action: 'usageStats:threadCost',
+				args: [{ threadId, fromMs: 0 }],
+				yunaWinId: readYunaWinId(),
+			});
+			if (data?.ok && data.summary && data.summary.turnCount > 0) {
+				setSessionCostCny(data.summary.total);
 				setBuckets({
-					cacheRead: resp.summary.cacheRead,
-					input: resp.summary.input,
-					output: resp.summary.output,
+					cacheRead: data.summary.cacheRead,
+					input: data.summary.input,
+					output: data.summary.output,
 				});
 			} else {
 				setSessionCostCny(null);
@@ -78,7 +85,7 @@ export const useThreadCost = (
 			setSessionCostCny(null);
 			setBuckets(null);
 		}
-	}, [shell, threadId]);
+	}, [threadId]);
 
 	/** 轮询 + 会话切换即刷 */
 	useEffect(() => {

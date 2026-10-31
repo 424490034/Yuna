@@ -1,6 +1,6 @@
 import React, { useCallback } from 'react';
 import styled from 'styled-components';
-import peekEdgeSrc from '../../../../assets/peek/peek-edge.png';
+import peekEdgeSrc from '../../assets/peek/peek-edge.png';
 import type { PeekSide } from './hooks/usePetRoam';
 
 /** 贴边方向（与漫游引擎共用类型） */
