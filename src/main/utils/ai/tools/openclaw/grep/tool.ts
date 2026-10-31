@@ -5,6 +5,7 @@ import type { AnyAgentTool } from '../../_shared/toolTypes';
 import { aiLogger } from '../../../../logger';
 import { resolvePath } from '../utils/workspace';
 import { toFileRefText } from '../utils/fileRef';
+import { createGitignoreCascade, fsGitignoreIo } from '../../../../gitignoreCascadeCore';
 
 /**
  * 输出模式列表
@@ -194,12 +195,16 @@ export const openclawGrepTool: AnyAgentTool<GrepToolParams> = {
         globPatterns = getGlobPatternsForType(type);
       }
 
+      // info 每次搜索新建级联（.gitignore 变更即时生效；搜索本身 IO 摊薄读取成本）
+      const gitignore = createGitignoreCascade(workingPath, fsGitignoreIo);
+
       // 获取所有文件
       const files: string[] = [];
-      const collectFiles = async (dir: string): Promise<void> => {
+      const collectFiles = async (dir: string, relDir: string): Promise<void> => {
         const entries = await fs.readdir(dir, { withFileTypes: true });
         for (const entry of entries) {
           const fullPath = path.join(dir, entry.name);
+          const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
 
           // 跳过排除的模式
           if (exclude && exclude.some((ex) => entry.name.includes(ex))) {
@@ -215,8 +220,16 @@ export const openclawGrepTool: AnyAgentTool<GrepToolParams> = {
             ) {
               continue;
             }
-            await collectFiles(fullPath);
+            // info .gitignore 级联：目录被忽略整棵短路
+            if (await gitignore.isIgnored(rel, true)) {
+              continue;
+            }
+            await collectFiles(fullPath, rel);
           } else if (entry.isFile()) {
+            // info .gitignore 级联：文件被忽略不进入候选
+            if (await gitignore.isIgnored(rel, false)) {
+              continue;
+            }
             // 检查文件是否匹配 glob 模式
             if (globPatterns.length > 0) {
               if (!matchesGlob(fullPath, globPatterns)) {
@@ -228,7 +241,7 @@ export const openclawGrepTool: AnyAgentTool<GrepToolParams> = {
         }
       };
 
-      await collectFiles(workingPath);
+      await collectFiles(workingPath, '');
 
       // 搜索文件内容
       const results: FileMatchResult[] = [];
