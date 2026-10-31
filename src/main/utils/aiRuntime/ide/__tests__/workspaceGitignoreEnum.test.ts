@@ -60,4 +60,19 @@ describe('工作区枚举 .gitignore 级联', () => {
     expect(out).toContain('### 工作区目录:');
     expect(out).toContain('包含 5 个文件');
   });
+
+  it('被忽略文件不占枚举配额', async () => {
+    // info 独立子工作区：.gitignore 忽略 a*.ts，多个被忽略文件按字典序先于 visible.ts 出现
+    const quotaRoot = path.join(root, 'quota-ws');
+    await fs.mkdir(quotaRoot, { recursive: true });
+    await fs.writeFile(path.join(quotaRoot, '.gitignore'), 'a*.ts\n', 'utf-8');
+    for (let i = 0; i < 6; i += 1) {
+      await fs.writeFile(path.join(quotaRoot, `a${i}.ts`), 'x', 'utf-8');
+    }
+    await fs.writeFile(path.join(quotaRoot, 'visible.ts'), 'export {};\n', 'utf-8');
+    // info 小配额 2：被忽略文件若计入 maxFiles，visible.ts 会被截断
+    const files = await listWorkspaceRelativeFiles(quotaRoot, 2);
+    expect(files).toContain('visible.ts');
+    expect(files).not.toContain('a0.ts');
+  });
 });
