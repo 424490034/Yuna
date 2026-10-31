@@ -4,7 +4,7 @@
  * 口径：
  * - 复用播放队列保证串行，后到文本排队；
  * - Windows 走 PowerShell + System.Speech，macOS 走 say，Linux 走 spd-say；
- * - 文本通过 stdin 传入（Windows）或参数传入（macOS/Linux），不拼接 shell 命令；
+ * - 文本经 base64 环境变量传入（Windows）或参数传入（macOS/Linux），不拼接 shell 命令；
  * - 中断 `stop` 需同时杀掉正在朗读的子进程，避免「已停止但仍在出声」；
  * - 单段失败通过 `onError` 上报，不阻断后续片段。
  */
@@ -53,10 +53,11 @@ export interface SystemTtsHostDeps {
   resolveDefaults?: () => TtsSegmentOptions;
 }
 
-/** Windows PowerShell 朗读脚本（文本从 stdin 读取，避免命令注入） */
+/** Windows PowerShell 朗读脚本（文本经 base64 环境变量解码，绕开控制台代码页） */
 const WINDOWS_SPEAK_SCRIPT = [
   'Add-Type -AssemblyName System.Speech;',
-  '$text = [Console]::In.ReadToEnd();',
+  'if (-not $env:TTS_TEXT_B64) { exit 2 };',
+  'try { $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:TTS_TEXT_B64)) } catch { exit 3 };',
   '$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer;',
   'if ($env:TTS_VOICE) { $synth.SelectVoice($env:TTS_VOICE) };',
   'if ($env:TTS_RATE) { $synth.Rate = [int]$env:TTS_RATE };',
@@ -79,16 +80,15 @@ function killActiveTtsChild(): void {
   activeTtsChild = null;
 }
 
-/** 等待子进程结束 */
+/** 等待子进程结束（不占用 stdin，避免管道超时挂起） */
 function waitForExit(
   command: string,
   args: string[],
-  input?: string,
   env?: NodeJS.ProcessEnv,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
-      stdio: [input === undefined ? 'ignore' : 'pipe', 'ignore', 'ignore'],
+      stdio: 'ignore',
       windowsHide: true,
       ...(env ? { env } : {}),
     });
@@ -107,9 +107,6 @@ function waitForExit(
         reject(new Error(`TTS 进程退出码 ${code ?? 'unknown'}`));
       }
     });
-    if (input !== undefined && child.stdin) {
-      child.stdin.end(input, 'utf8');
-    }
   });
 }
 
@@ -125,7 +122,15 @@ function clampRate(rate: number | undefined): number | undefined {
 export const defaultTtsSegmentRunner: TtsSegmentRunner = async (text, options) => {
   const rate = clampRate(options?.rate);
   if (process.platform === 'win32') {
-    const env: NodeJS.ProcessEnv = { ...process.env };
+    // info 空文本不启动进程，避免无意义的 PowerShell 解码与退出码错误
+    if (!text.trim()) {
+      return;
+    }
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      // info UTF-8 base64 传文本，规避 PowerShell 5.1 控制台代码页解码（中文乱码根因）
+      TTS_TEXT_B64: Buffer.from(text, 'utf8').toString('base64'),
+    };
     if (options?.voice) {
       env.TTS_VOICE = options.voice;
     }
@@ -135,7 +140,6 @@ export const defaultTtsSegmentRunner: TtsSegmentRunner = async (text, options) =
     await waitForExit(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_SPEAK_SCRIPT],
-      text,
       env,
     );
     return;

@@ -4,7 +4,103 @@
  * @jest-environment node
  */
 
-import { createSystemTtsHost, type TtsSegmentRunner } from '../systemTtsHost';
+// info 隔离真实子进程：Windows 链路只校验 spawn 参数与环境变量
+jest.mock('node:child_process', () => ({
+  spawn: jest.fn(),
+}));
+
+import { EventEmitter } from 'node:events';
+import type { ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import {
+  createSystemTtsHost,
+  defaultTtsSegmentRunner,
+  type TtsSegmentRunner,
+} from '../systemTtsHost';
+
+/** 被 mock 的 spawn 句柄 */
+const mockSpawn = spawn as jest.MockedFunction<typeof spawn>;
+
+/** 构造可控假子进程（EventEmitter + kill 桩） */
+function makeFakeChild(): EventEmitter & { kill: jest.Mock } {
+  const child = new EventEmitter() as EventEmitter & { kill: jest.Mock };
+  child.kill = jest.fn();
+  return child;
+}
+
+/** 构造在微任务后以指定退出码结束的假子进程 */
+function makeFakeChildExiting(code: number | null): ChildProcess {
+  const child = makeFakeChild();
+  queueMicrotask(() => child.emit('close', code));
+  return child as unknown as ChildProcess;
+}
+
+/** process.platform 为值属性，用 defineProperty 打桩并在用例后还原 */
+const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+
+/** 临时替换 process.platform（平台分支依赖） */
+function setPlatform(platform: NodeJS.Platform): void {
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+}
+
+beforeEach(() => {
+  mockSpawn.mockReset();
+});
+
+afterEach(() => {
+  defaultTtsSegmentRunner.stop?.();
+  if (originalPlatformDescriptor) {
+    Object.defineProperty(process, 'platform', originalPlatformDescriptor);
+  }
+});
+
+describe('defaultTtsSegmentRunner Windows 传文本', () => {
+  it('经环境变量 base64 传文本且不使用 stdin', async () => {
+    setPlatform('win32');
+    mockSpawn.mockImplementation(() => makeFakeChildExiting(0));
+
+    const text = '第一段：中文标点，换行\n第二段 emoji 🎙️';
+    await defaultTtsSegmentRunner(text);
+
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+    const [command, args, options] = mockSpawn.mock.calls[0] as [
+      string,
+      string[],
+      { stdio: unknown; env: NodeJS.ProcessEnv },
+    ];
+    expect(command).toBe('powershell.exe');
+    expect(options.stdio).toBe('ignore');
+    const encoded = options.env.TTS_TEXT_B64;
+    expect(typeof encoded).toBe('string');
+    expect(Buffer.from(encoded as string, 'base64').toString('utf8')).toBe(text);
+    // info 文本只走环境变量，脚本不再读 stdin
+    const script = args[args.length - 1];
+    expect(script).toContain('$env:TTS_TEXT_B64');
+    expect(script).not.toContain('[Console]::In');
+    // info 未指定音色时不强制 SelectVoice，沿用系统默认
+    expect(options.env.TTS_VOICE).toBeUndefined();
+  });
+
+  it('空文本不启动进程', async () => {
+    setPlatform('win32');
+    await defaultTtsSegmentRunner(' \n\t ');
+    expect(mockSpawn).not.toHaveBeenCalled();
+  });
+
+  it('退出码非零经 onError 上报', async () => {
+    setPlatform('win32');
+    mockSpawn.mockImplementation(() => makeFakeChildExiting(2));
+    const onError = jest.fn();
+    const host = createSystemTtsHost(defaultTtsSegmentRunner, { onError });
+
+    await host.speak('会失败');
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0][0]).toBeInstanceOf(Error);
+    expect((onError.mock.calls[0][0] as Error).message).toBe('TTS 进程退出码 2');
+    expect(onError.mock.calls[0][1]).toBe('会失败');
+  });
+});
 
 describe('systemTtsHost', () => {
   it('多段朗读严格串行', async () => {
