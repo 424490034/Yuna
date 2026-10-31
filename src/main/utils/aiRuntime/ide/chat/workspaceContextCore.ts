@@ -577,10 +577,11 @@ export async function listWorkspaceRelativeFiles(
   maxFiles = 5000,
   opts?: { includeDotDirs?: boolean; ignoreDirs?: string[] },
 ): Promise<string[]> {
-  const skipDirs = new Set(opts?.ignoreDirs ?? DEFAULT_WORKSPACE_SKIP_DIRS);
+  // info 直接传递数组（缓存键对 ignoreDirs 顺序无关，无需 Set 去重中转）
+  const skipDirs = opts?.ignoreDirs ?? DEFAULT_WORKSPACE_SKIP_DIRS;
   const walkOptions: FsWalkOptions = {
     includeDotDirs: Boolean(opts?.includeDotDirs),
-    ignoreDirs: [...skipDirs],
+    ignoreDirs: skipDirs,
     maxFiles,
     followLinks: false,
     respectGitignore: true,

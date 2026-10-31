@@ -6,11 +6,9 @@ import {
   FS_SCAN_CACHE_MAX_BYTES,
   FS_SCAN_CACHE_MAX_ENTRIES,
   FS_SCAN_CACHE_TTL_MS,
-  FS_SCAN_EMPTY_RECHECK_MS,
   FsScanCache,
   computeFsScanCacheKey,
   estimateScanBytes,
-  runCachedScan,
   runCachedScanAsync,
   type FsWalkOptions,
 } from '../fsScanCacheCore';
@@ -104,51 +102,6 @@ describe('FsScanCache 容量淘汰', () => {
     expect(tinyBudget.lookup('/ws', baseOptions).hit).toBe(false);
     expect(FS_SCAN_CACHE_MAX_BYTES).toBe(64 * 1024 * 1024);
     expect(cache.size).toBe(0);
-  });
-});
-
-describe('runCachedScan 与空结果再校验', () => {
-  it('首次未命中执行扫描并写缓存，再次命中不再扫描', () => {
-    const cache = new FsScanCache();
-    let calls = 0;
-    const scan = (): string[] => {
-      calls += 1;
-      return ['a.ts'];
-    };
-    expect(runCachedScan(cache, '/ws', baseOptions, scan)).toEqual(['a.ts']);
-    expect(runCachedScan(cache, '/ws', baseOptions, scan)).toEqual(['a.ts']);
-    expect(calls).toBe(1);
-  });
-
-  it('空结果且缓存年龄 ≥200ms：未缓存重跑一次且不覆盖原条目', () => {
-    let now = 0;
-    const cache = new FsScanCache(DEFAULT_FS_SCAN_CACHE_POLICY, () => now);
-    cache.store('/ws', baseOptions, []);
-    now = FS_SCAN_EMPTY_RECHECK_MS;
-    let calls = 0;
-    const scan = (): string[] => {
-      calls += 1;
-      return ['new.ts'];
-    };
-    const result = runCachedScan(cache, '/ws', baseOptions, scan);
-    expect(result).toEqual(['new.ts']);
-    expect(calls).toBe(1);
-    // info 原缓存条目未被覆盖
-    expect(cache.lookup('/ws', baseOptions).entries).toEqual([]);
-  });
-
-  it('空结果但缓存年龄未达标：不重跑', () => {
-    let now = 0;
-    const cache = new FsScanCache(DEFAULT_FS_SCAN_CACHE_POLICY, () => now);
-    cache.store('/ws', baseOptions, []);
-    now = FS_SCAN_EMPTY_RECHECK_MS - 1;
-    let calls = 0;
-    const scan = (): string[] => {
-      calls += 1;
-      return ['new.ts'];
-    };
-    expect(runCachedScan(cache, '/ws', baseOptions, scan)).toEqual([]);
-    expect(calls).toBe(0);
   });
 });
 

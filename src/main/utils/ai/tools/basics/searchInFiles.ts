@@ -177,7 +177,7 @@ export const searchInFiles: AnyAgentTool<SearchInFilesParams> = {
       await searchInDirectory(directory, '', {
         gitignore: createGitignoreCascade(directory, fsGitignoreIo),
         query,
-        ...(extensions !== undefined ? { extensions } : {}),
+        extensions,
         exclude,
         results,
       });
