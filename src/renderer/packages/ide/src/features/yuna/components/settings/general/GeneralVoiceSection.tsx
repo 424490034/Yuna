@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { DEFAULT_TTS_SETTINGS, TTS_RATE_MAX, TTS_RATE_MIN, normalizeTtsRate, normalizeTtsSettings, type TtsSettings } from '../../../../../../../../../shared/ide/ttsSettings';
 import { useI18n } from '../../../i18n';
+import { GeneralVoiceInputFields } from './GeneralVoiceInputFields';
 import {
 	Section,
 	SectionTitle,
@@ -118,6 +119,7 @@ export function GeneralVoiceSection({ shell }: GeneralVoiceSectionProps) {
 	}, [persistTts]);
 
 	return (
+		<>
 		<Section>
 			<SectionTitle>{t('settings.general.voiceTitle')}</SectionTitle>
 			<CardDesc>{t('settings.general.voiceLead')}</CardDesc>
@@ -184,5 +186,8 @@ export function GeneralVoiceSection({ shell }: GeneralVoiceSectionProps) {
 				</ResetButton>
 			</ActionsRow>
 		</Section>
+
+		<GeneralVoiceInputFields shell={shell} />
+		</>
 	);
 }
