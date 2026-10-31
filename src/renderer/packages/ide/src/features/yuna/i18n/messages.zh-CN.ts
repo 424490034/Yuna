@@ -1510,7 +1510,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.tab.localModels': '本地模型',
   'settings.localModels.lead': '管理本地 Embedding、OCR 与语音模型，首次使用需下载',
   'settings.localModels.mirrorLabel': '模型下载源',
-  'settings.localModels.mirrorPlaceholder': 'https://huggingface.co（留空使用官方源）',
+  'settings.localModels.mirrorPlaceholder': 'https://hf-mirror.com（留空使用官方源）',
   'settings.localModels.mirrorHint': '可填写 HuggingFace 兼容镜像，例如 https://hf-mirror.com',
   'settings.localModels.mirrorSave': '保存',
   'settings.localModels.mirrorSaved': '下载源已保存',

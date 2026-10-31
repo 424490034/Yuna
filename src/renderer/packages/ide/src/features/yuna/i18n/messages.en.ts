@@ -1542,7 +1542,7 @@ export const messagesEn: Record<string, string> = {
   'settings.tab.localModels': 'Local Models',
   'settings.localModels.lead': 'Manage local embedding, OCR, and voice models. Download is required on first use.',
   'settings.localModels.mirrorLabel': 'Model download source',
-  'settings.localModels.mirrorPlaceholder': 'https://huggingface.co (leave empty to use the official source)',
+  'settings.localModels.mirrorPlaceholder': 'https://hf-mirror.com (leave empty to use the official source)',
   'settings.localModels.mirrorHint': 'A HuggingFace-compatible mirror is supported, for example https://hf-mirror.com',
   'settings.localModels.mirrorSave': 'Save',
   'settings.localModels.mirrorSaved': 'Download source saved',
