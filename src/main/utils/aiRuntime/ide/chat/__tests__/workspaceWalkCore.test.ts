@@ -114,6 +114,36 @@ describe('walkWorkspace', () => {
   });
 });
 
+describe('walkWorkspace gitignore 级联短路', () => {
+  it('被忽略目录整棵跳过、被忽略文件不入结果、未配置时行为不变', async () => {
+    // info 内存树：根含 a.ts、skip.log、skipme/（目录）、sub/b.ts；skipme 下有 deep.ts
+    const io = makeIo({
+      '/ws': [file('a.ts'), file('skip.log'), dir('skipme'), dir('sub')],
+      '/ws/skipme': [file('deep.ts')],
+      '/ws/sub': [file('b.ts')],
+    });
+    // info 级联桩：仅 skip.log 与 skipme 被忽略
+    const cascade = {
+      isIgnored: async (rel: string): Promise<boolean> => rel === 'skip.log' || rel === 'skipme',
+    };
+    const options = opts({ maxFiles: Number.POSITIVE_INFINITY, order: 'path' });
+    const withGitignore = await walkWorkspace('/ws', { ...options, gitignore: cascade }, io);
+    const relPaths = rels(withGitignore);
+    expect(relPaths).toContain('a.ts');
+    expect(relPaths).toContain('sub/b.ts');
+    expect(relPaths).not.toContain('skip.log');
+    expect(relPaths).not.toContain('skipme/deep.ts');
+
+    // info 未配置 gitignore 时行为不变（忽略项全部出现）
+    const without = await walkWorkspace('/ws', options, makeIo({
+      '/ws': [file('a.ts'), file('skip.log'), dir('skipme'), dir('sub')],
+      '/ws/skipme': [file('deep.ts')],
+      '/ws/sub': [file('b.ts')],
+    }));
+    expect(rels(without)).toEqual(expect.arrayContaining(['skip.log', 'skipme/deep.ts']));
+  });
+});
+
 /** 深树（多层波次，验证输出序与串行 BFS 一致） */
 const DEEP_TREE: Record<string, WalkDirEntry[]> = {
   '/ws': [file('r.ts'), dir('d1'), dir('d2')],
