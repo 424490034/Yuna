@@ -17,14 +17,13 @@ import {
   type TtsPlaybackQueue,
 } from './ttsPlaybackCore';
 import { resolveTtsOptions } from './ttsSettingsCore';
+import { resolveVoiceTtsSettings } from './voiceSettingsCore';
+import { createTtsDispatcher, type RemoteTtsEngineId } from './ttsEngines/engineDispatch';
+import { createSystemTtsEngine } from './ttsEngines/systemTtsEngine';
+import type { TtsEngine, TtsSpeakOptions } from './ttsEngines/types';
 
 /** 单段朗读参数（音色 / 语速） */
-export interface TtsSegmentOptions {
-  /** 音色名（平台相关；空值用系统默认） */
-  voice?: string;
-  /** 语速（-10 ~ 10，0 为默认） */
-  rate?: number;
-}
+export type TtsSegmentOptions = TtsSpeakOptions;
 
 /** 单段朗读执行器（可注入测试；`stop` 用于中断当前进程） */
 export type TtsSegmentRunner = ((
@@ -118,8 +117,8 @@ function clampRate(rate: number | undefined): number | undefined {
   return Math.max(-10, Math.min(10, Math.round(rate)));
 }
 
-/** 默认执行器：按平台调用系统语音 */
-export const defaultTtsSegmentRunner: TtsSegmentRunner = async (text, options) => {
+/** 系统语音执行器：按平台调用系统语音 */
+const systemTtsSegmentRunner: TtsSegmentRunner = async (text, options) => {
   const rate = clampRate(options?.rate);
   if (process.platform === 'win32') {
     // info 空文本不启动进程，避免无意义的 PowerShell 解码与退出码错误
@@ -167,7 +166,36 @@ export const defaultTtsSegmentRunner: TtsSegmentRunner = async (text, options) =
   await waitForExit('spd-say', args);
 };
 
-defaultTtsSegmentRunner.stop = killActiveTtsChild;
+systemTtsSegmentRunner.stop = killActiveTtsChild;
+
+/** 按需加载 Edge / 本地引擎（避免主进程启动即加载转码与模型依赖） */
+async function loadRemoteTtsEngine(engine: RemoteTtsEngineId): Promise<TtsEngine> {
+  if (engine === 'edge') {
+    const module = await import('./ttsEngines/edgeTtsEngine');
+    return module.edgeTtsEngine;
+  }
+  const module = await import('./ttsEngines/localTtsEngine');
+  return module.localTtsEngine;
+}
+
+/** 进程级调度器：每段按设置选引擎，失败回退系统语音 */
+const ttsDispatcher = createTtsDispatcher({
+  resolveSettings: () => resolveVoiceTtsSettings(),
+  system: createSystemTtsEngine(systemTtsSegmentRunner),
+  loadEngine: loadRemoteTtsEngine,
+  warn: (message, error) => {
+    console.warn(message, error);
+  },
+  info: (message) => {
+    console.info(message);
+  },
+});
+
+/** 默认执行器：按设置调度引擎，在线/本地失败回退系统语音 */
+export const defaultTtsSegmentRunner: TtsSegmentRunner = Object.assign(
+  (text: string, options?: TtsSegmentOptions) => ttsDispatcher.run(text, options),
+  { stop: () => ttsDispatcher.stop() },
+);
 
 /**
  * 创建朗读宿主

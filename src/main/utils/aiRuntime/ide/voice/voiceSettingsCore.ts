@@ -1,8 +1,8 @@
 /**
- * voiceSettingsCore - 语音转写设置读取核心（settings 自由域 voice）
+ * voiceSettingsCore - 语音设置读取核心（settings 自由域 voice）
  *
- * 口径：voice.sttEngine / voice.sttLocalModel / voice.sttLanguage
- * stt 路由与后续 TTS 复用同一解析，保证本地/云端分流一致。
+ * 口径：voice.stt* 为语音转写，voice.tts* / edge* / localTts* 为语音合成；
+ * 路由与朗读宿主复用同一解析，保证本地/在线分流一致。
  */
 
 import { StoreStorageKey } from '../../../../consts';
@@ -11,6 +11,11 @@ import {
   normalizeVoiceSttSettings,
   type VoiceSttSettings,
 } from '../../../../../shared/ide/voiceSttSettings';
+import {
+  normalizeVoiceTtsSettings,
+  type VoiceTtsEngine,
+  type VoiceTtsSettings,
+} from '../../../../../shared/ide/voiceTtsSettings';
 
 export {
   DEFAULT_VOICE_STT_SETTINGS,
@@ -25,6 +30,21 @@ export {
   type VoiceSttLanguage,
   type VoiceSttSettings,
 } from '../../../../../shared/ide/voiceSttSettings';
+
+export {
+  DEFAULT_EDGE_VOICE,
+  DEFAULT_VOICE_TTS_ENGINE,
+  DEFAULT_VOICE_TTS_SETTINGS,
+  EDGE_TTS_VOICES,
+  VOICE_TTS_ENGINES,
+  normalizeEdgeVoice,
+  normalizeLocalTtsModel,
+  normalizeLocalTtsVoice,
+  normalizeVoiceTtsEngine,
+  normalizeVoiceTtsSettings,
+  type VoiceTtsEngine,
+  type VoiceTtsSettings,
+} from '../../../../../shared/ide/voiceTtsSettings';
 
 /** 解析输入（注入设置快照，测试可覆盖） */
 export interface ResolveVoiceSettingsInput {
@@ -53,6 +73,19 @@ export function resolveVoiceSttSettings(
 ): VoiceSttSettings {
   const root = input?.settingsRoot ?? readSettingsRoot();
   return normalizeVoiceSttSettings(root.voice);
+}
+
+/** 解析语音合成设置：读取 voice 域并归一化 */
+export function resolveVoiceTtsSettings(
+  input?: ResolveVoiceSettingsInput,
+): VoiceTtsSettings {
+  const root = input?.settingsRoot ?? readSettingsRoot();
+  return normalizeVoiceTtsSettings(root.voice);
+}
+
+/** 解析当前朗读引擎（供运行时调度读取） */
+export function resolveTtsEngine(input?: ResolveVoiceSettingsInput): VoiceTtsEngine {
+  return resolveVoiceTtsSettings(input).ttsEngine;
 }
 
 /** 是否走本地识别引擎 */
