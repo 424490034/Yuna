@@ -49,6 +49,13 @@ function parseKind(kind: string): LocalModelKind {
 }
 
 // info 按 kind 解析服务单例；语音模型同时应用当前选择
+/** 查询本地模型就绪态（桌宠语音自检等外部消费；kind+tier/modelId 定位服务） */
+export function queryLocalModelReady(body: LocalModelBody): boolean {
+  const service = resolveService(body)
+  const snap = snapshot(service)
+  return snap.status === 'ready'
+}
+
 function resolveService(body: LocalModelBody): LocalModelDownloadService {
   const kind = parseKind(body.kind)
   switch (kind) {

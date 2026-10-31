@@ -22,6 +22,7 @@ import { ANIMATION_GROUPS } from './consts/animations';
 import { PET_PHRASES, pickPhrase } from './consts/phrases';
 import { clamp } from './utils/schedule';
 import { usePetSettingsUpdate } from '../../../../apis/ai/petDesktop';
+import { usePetVoiceInput } from './hooks/usePetVoiceInput';
 
 /** 宠物显示尺寸夹取区间（px，与设置存储/RPC 白名单一致），实际值取设置快照 */
 const PET_SIZE_MIN = 40;
@@ -71,6 +72,25 @@ const BoardToggle = styled.button`
   }
 `;
 
+/** 🎤 语音输入按钮（宠物左上角小徽标；STT 不可用时不渲染） */
+const MicToggle = styled.button`
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  border: none;
+  border-radius: 999px;
+  width: 26px;
+  height: 26px;
+  font-size: 13px;
+  cursor: pointer;
+  background: rgba(20, 22, 28, 0.85);
+  z-index: 15;
+
+  &:hover {
+    background: rgba(40, 44, 54, 0.95);
+  }
+`;
+
 /** 舞台包装（气泡锚点 + 命中检测容器） */
 const StageBox = styled.div`
   position: relative;
@@ -87,10 +107,37 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
     bubbleMessage,
     playIdleCycle,
     playSpecial,
+    showMessage,
   } = animation;
 
   /** 设置快照订阅（'settings' 事件维护；含 ref 供回调读最新值） */
   const { settings, settingsRef } = usePetSettings();
+
+  /** 语音输入（挂载自检 TTS/STT；麦克风录音 → ide 转写） */
+  const voiceInput = usePetVoiceInput();
+  /** 语音能力提醒已展示标记（每次会话仅提醒一次） */
+  const voiceNoticeShownRef = useRef(false);
+  /** 最近一次转写文本引用（气泡点击复制源） */
+  const lastTranscriptRef = useRef('');
+  /** TTS/STT 自检结果变化：不可用时气泡提醒一次 */
+  useEffect(() => {
+    const status = voiceInput.voiceStatus;
+    if (!status || voiceNoticeShownRef.current) {
+      return;
+    }
+    voiceNoticeShownRef.current = true;
+    if (!status.tts.ok || !status.stt.ok) {
+      /** 缺失项文案（TTS/STT 分开列） */
+      const missing: string[] = [];
+      if (!status.tts.ok) {
+        missing.push('语音播报');
+      }
+      if (!status.stt.ok) {
+        missing.push('语音输入');
+      }
+      showMessage(`${missing.join('、')}未就绪，可在 ide 设置 → 语音中配置`);
+    }
+  }, [voiceInput.voiceStatus, showMessage]);
 
   /** 宠物显示尺寸（从设置夹取 240-400；缺失时兜底 260） */
   const petSize = useMemo(
@@ -164,15 +211,32 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
   /** 智能跳转控制器（clickToIde 开关与防重复点击在控制器内判定） */
   const { focusThread } = useFocusThread({ settingsRef });
 
-  /** 气泡点击跳转（bubbleActionRef 携带线程 id 时请求主进程聚焦 ide 会话） */
-  const handleBubbleClick = useCallback(() => {
+
+
+  /** 气泡点击（无跳转目标时复制最近转写文本到剪贴板） */
+  const handleBubbleCopy = useCallback(() => {
     const threadId = animation.bubbleActionRef.current;
-    if (!threadId) {
+    if (threadId) {
+      focusThread(threadId);
+      animation.showMessage('');
       return;
     }
-    animation.showMessage('');
-    focusThread(threadId);
+    const text = lastTranscriptRef.current;
+    if (text) {
+      void navigator.clipboard?.writeText(text).catch(() => undefined);
+    }
   }, [animation, focusThread]);
+
+  /** 转写文本变化 → 气泡展示（可复制，8s 自动消退） */
+  useEffect(() => {
+    if (!voiceInput.transcript) {
+      return;
+    }
+    lastTranscriptRef.current = voiceInput.transcript;
+    showMessage(`${voiceInput.transcript}\n（已识别，点击气泡可复制）`);
+    // info 转写文本展示后即清（气泡层复制走 PetBubble onClick 的 threadId 分支外的复制路径）
+    voiceInput.clearTranscript();
+  }, [voiceInput.transcript, showMessage, voiceInput]);
 
   /** 📊 看板开关切换 */
   const handleBoardToggle = useCallback(() => {
@@ -320,7 +384,18 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
         $frozen={!(settings?.roamEnabled ?? true) || peekSide !== null}
       >
         <StageBox onMouseEnter={handlePetEnter} onMouseLeave={handlePetLeave}>
-          <PetBubble message={bubbleText} onClick={handleBubbleClick} />
+          <PetBubble message={bubbleText} onClick={handleBubbleCopy} />
+          {voiceInput.sttAvailable && (
+            <MicToggle
+              onClick={(e) => {
+                e.stopPropagation();
+                voiceInput.toggleRecording();
+              }}
+              title={voiceInput.recording ? '停止并识别' : '语音输入'}
+            >
+              {voiceInput.recording ? '⏹' : voiceInput.transcribing ? '…' : '🎤'}
+            </MicToggle>
+          )}
           {settings?.costEnabled && usageReport && usageReport.recent24h.turns > 0 && (
             <BoardToggle
               onClick={handleBoardToggle}

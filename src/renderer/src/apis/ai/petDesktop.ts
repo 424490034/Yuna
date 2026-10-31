@@ -3,6 +3,7 @@ import { useRequest } from '../../hooks/useRequest';
 import type {
   PetDesktopBounds,
   PetDesktopStatus,
+  PetVoiceStatus,
 } from '../../../../main/utils/routerWin/kkDesktop/types';
 import type { PetSettings } from '../../../../main/utils/petDesktop/petSettings';
 
@@ -70,4 +71,34 @@ export const usePetDesktopFocusThread = () =>
     method: 'post',
   });
 
-export type { PetDesktopBounds, PetDesktopStatus, PetSettings };
+/** 桌宠语音能力自检（TTS/STT 引擎与模型就绪态，跟随 ide 语音设置） */
+export const usePetVoiceStatus = () =>
+  useRequest<PetVoiceStatus>({
+    url: NodeIPCServerUrl.PetDesktopVoiceStatus,
+    method: 'post',
+  });
+
+/** 语音转写请求体（audioBase64 不含 data: 前缀） */
+export interface PetSttTranscribeBody {
+  /** 音频 base64 数据 */
+  audioBase64: string;
+  /** 音频文件名（决定临时文件扩展名） */
+  audioFileName: string;
+  /** ISO-639-1 语言码；自动检测时不传 */
+  language?: string;
+}
+
+/** 语音转写响应体 */
+export interface PetSttTranscribeResponse {
+  /** 转写文本 */
+  text: string;
+}
+
+/** 语音转写（ide AIAudioSTT 通道；跟随 ide 语音设置的 local/cloud 引擎） */
+export const usePetSttTranscribe = () =>
+  useRequest<PetSttTranscribeResponse, PetSttTranscribeBody>({
+    url: NodeIPCServerUrl.AIAudioSTT,
+    method: 'post',
+  });
+
+export type { PetDesktopBounds, PetDesktopStatus, PetSettings, PetVoiceStatus };
