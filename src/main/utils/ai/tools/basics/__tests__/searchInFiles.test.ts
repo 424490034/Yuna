@@ -70,4 +70,22 @@ describe('searchInFiles 目录递归搜索', () => {
     expect(details?.total).toBe(1);
     expect(details?.results?.[0]).toContain('keep.ts');
   }, 10000);
+
+  it('.gitignore 忽略项不命中、否定恢复项命中', async () => {
+    await fs.writeFile(path.join(tmpRoot, '.gitignore'), '*.ignored\n!important.ignored\n', 'utf-8');
+    await fs.writeFile(path.join(tmpRoot, 'a.ignored'), 'needle here\n', 'utf-8');
+    await fs.writeFile(path.join(tmpRoot, 'important.ignored'), 'needle kept\n', 'utf-8');
+    await fs.writeFile(path.join(tmpRoot, 'b.txt'), 'needle plain\n', 'utf-8');
+
+    const output = await searchInFiles.execute({
+      directory: tmpRoot,
+      query: 'needle',
+    });
+
+    const details = (output as { details?: { total?: number; results?: string[] } }).details;
+    const joined = (details?.results ?? []).join('\n');
+    expect(joined).toContain('important.ignored');
+    expect(joined).toContain('b.txt');
+    expect(joined).not.toContain('a.ignored');
+  }, 10000);
 });
