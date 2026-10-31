@@ -11,6 +11,7 @@ import {
   computeFsScanCacheKey,
   estimateScanBytes,
   runCachedScan,
+  runCachedScanAsync,
   type FsWalkOptions,
 } from '../fsScanCacheCore';
 
@@ -166,5 +167,38 @@ describe('FsScanCache.invalidate', () => {
     cache.invalidate('/ws/sub/file.ts');
     expect(cache.lookup('/ws', baseOptions).hit).toBe(false);
     expect(cache.lookup('/other', baseOptions).hit).toBe(true);
+  });
+});
+
+describe('FsWalkOptions.respectGitignore 键分区', () => {
+  it('gitignore 开关不同的扫描不共享缓存', () => {
+    expect(computeFsScanCacheKey('/ws', baseOptions)).toBe(
+      computeFsScanCacheKey('/ws', { ...baseOptions, respectGitignore: false }),
+    );
+    expect(computeFsScanCacheKey('/ws', baseOptions)).not.toBe(
+      computeFsScanCacheKey('/ws', { ...baseOptions, respectGitignore: true }),
+    );
+  });
+});
+
+describe('runCachedScanAsync 异步扫描缓存', () => {
+  it('未命中执行异步扫描并写缓存；命中不再执行', async () => {
+    const cache = new FsScanCache();
+    const scan = jest.fn(async () => ['a.ts']);
+    const first = await runCachedScanAsync(cache, '/ws', baseOptions, scan);
+    const second = await runCachedScanAsync(cache, '/ws', baseOptions, scan);
+    expect(first).toEqual(['a.ts']);
+    expect(second).toEqual(['a.ts']);
+    expect(scan).toHaveBeenCalledTimes(1);
+  });
+
+  it('空结果且缓存年龄达标时未缓存重跑', async () => {
+    let now = 1000;
+    const cache = new FsScanCache(DEFAULT_FS_SCAN_CACHE_POLICY, () => now);
+    const scan = jest.fn(async () => []);
+    await runCachedScanAsync(cache, '/ws', baseOptions, scan);
+    now += DEFAULT_FS_SCAN_CACHE_POLICY.emptyRecheckMs + 1;
+    await runCachedScanAsync(cache, '/ws', baseOptions, scan);
+    expect(scan).toHaveBeenCalledTimes(2);
   });
 });

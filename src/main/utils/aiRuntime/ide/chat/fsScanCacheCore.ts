@@ -18,6 +18,8 @@ export interface FsWalkOptions {
   maxFiles: number;
   /** 是否跟随符号链接 */
   followLinks: boolean;
+  /** 是否按 .gitignore 级联过滤（参与键分区；缺省 false） */
+  respectGitignore?: boolean;
 }
 
 /** 缓存策略参数 */
@@ -75,6 +77,7 @@ export function computeFsScanCacheKey(root: string, options: FsWalkOptions): str
     normalizeScanRoot(root),
     String(options.includeDotDirs),
     String(options.followLinks),
+    String(options.respectGitignore === true),
     String(options.maxFiles),
     ignore,
   ].join('\u0001');
@@ -238,6 +241,35 @@ export function runCachedScan(
     return lookup.entries;
   }
   const entries = scan(root, options);
+  cache.store(root, options, entries);
+  return entries;
+}
+
+/**
+ * 带缓存的异步扫描执行：语义与 runCachedScan 一致（命中回副本、空结果年龄达标重跑、
+ * 未命中执行后写缓存），仅扫描函数为异步。
+ * @param cache 缓存实例
+ * @param root 扫描根
+ * @param options 遍历选项
+ * @param scan 异步扫描函数（root/options → 相对路径列表）
+ * @param policy 缓存策略（默认缺省策略）
+ */
+export async function runCachedScanAsync(
+  cache: FsScanCache,
+  root: string,
+  options: FsWalkOptions,
+  scan: (root: string, options: FsWalkOptions) => Promise<string[]>,
+  policy: FsScanCachePolicy = DEFAULT_FS_SCAN_CACHE_POLICY,
+): Promise<string[]> {
+  const lookup = cache.lookup(root, options);
+  if (lookup.hit) {
+    const recheckMs = policy.emptyRecheckMs;
+    if (recheckMs > 0 && lookup.entries.length === 0 && lookup.ageMs >= recheckMs) {
+      return scan(root, options);
+    }
+    return lookup.entries;
+  }
+  const entries = await scan(root, options);
   cache.store(root, options, entries);
   return entries;
 }
