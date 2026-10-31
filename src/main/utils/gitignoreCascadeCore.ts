@@ -1,6 +1,6 @@
 /**
  * gitignoreCascadeCore — 嵌套 .gitignore 级联忽略判定。
- * 按目录懒加载 .gitignore（每目录一个 ignore 实例 + 内容缓存），
+ * 按目录懒加载 .gitignore（每目录缓存 in-flight 加载 Promise，保证每目录仅读取一次），
  * 沿「根 → 深」逐层用各层模式裁决（深层 unignored 推翻浅层 ignored）；
  * 目录条目以尾 '/' 参与匹配；判定 IO 经适配层注入（测试用内存实现）。
  */
@@ -46,24 +46,34 @@ type IgnoreInstance = ReturnType<typeof ignore>;
  */
 export function createGitignoreCascade(root: string, io: GitignoreIo): GitignoreCascade {
   const normalizedRoot = root.replace(/\\/g, '/').replace(/\/+$/, '');
-  // info 每目录 ignore 实例缓存（key=目录相对根路径，根为 ''；null=该层无 .gitignore）
-  const matchers = new Map<string, IgnoreInstance | null>();
+  // info 每目录 ignore 实例的 in-flight 加载缓存（key=目录相对根路径，根为 ''；值 null=该层无 .gitignore）
+  const matchers = new Map<string, Promise<IgnoreInstance | null>>();
 
-  /** 懒加载指定目录的 .gitignore 实例 */
+  /** 懒加载指定目录的 .gitignore 实例（并发调用共享同一次读取） */
   async function matcherFor(dirRel: string): Promise<IgnoreInstance | null> {
     const cached = matchers.get(dirRel);
     if (cached !== undefined) {
       return cached;
     }
-    const abs = dirRel ? `${normalizedRoot}/${dirRel}/.gitignore` : `${normalizedRoot}/.gitignore`;
-    const content = await io.readFile(abs);
-    let instance: IgnoreInstance | null = null;
-    if (content !== null) {
+    const load: Promise<IgnoreInstance | null> = (async () => {
+      const abs = dirRel ? `${normalizedRoot}/${dirRel}/.gitignore` : `${normalizedRoot}/.gitignore`;
+      const content = await io.readFile(abs);
+      if (content === null) {
+        return null;
+      }
       // info 构造器不收 pattern 数组，必须经 add 注入
-      instance = ignore().add(content);
+      return ignore().add(content);
+    })();
+    matchers.set(dirRel, load);
+    try {
+      return await load;
+    } catch (error) {
+      // info 加载失败（注入的 Io 可能抛错）：清缓存以保留下次重试的懒加载语义
+      if (matchers.get(dirRel) === load) {
+        matchers.delete(dirRel);
+      }
+      throw error;
     }
-    matchers.set(dirRel, instance);
-    return instance;
   }
 
   return {

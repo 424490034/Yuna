@@ -56,4 +56,21 @@ describe('gitignoreCascadeCore 嵌套 .gitignore 级联', () => {
     expect(await cascade.isIgnored('./skip', true)).toBe(true);
     expect(await cascade.isIgnored('', true)).toBe(false);
   });
+
+  it('并发探测同一目录只触发一次 .gitignore 读取', async () => {
+    let reads = 0;
+    const io: GitignoreIo = {
+      readFile: async () => {
+        reads += 1;
+        return '*.log';
+      },
+    };
+    const cascade = createGitignoreCascade('/ws', io);
+    const results = await Promise.all([
+      cascade.isIgnored('a.log', false),
+      cascade.isIgnored('b.log', false),
+    ]);
+    expect(results).toEqual([true, true]);
+    expect(reads).toBe(1);
+  });
 });
