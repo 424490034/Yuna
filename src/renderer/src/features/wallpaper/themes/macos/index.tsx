@@ -135,8 +135,6 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
     macOSAudioVisualizationVariant,
     macOSAudioVisualizationAudioSource,
     macOSKKOrbFixedPositionEnabled,
-    macOSKKOrbVoiceEnabled,
-    macOSKKOrbVoiceEngine,
   } = useContextMenu();
   const [, fetchCodeCliConfigsLite] = useGetCodeCliConfigsLite();
   const [codeCliList, fetchProjectList] = useProjectList(500);
@@ -311,12 +309,6 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
               checked =
                 String(it.payload) === String(macOSKKOrbFixedPositionEnabled);
             }
-            if (it.action === MacContextActionKeys.KKOrbVoiceToggle) {
-              checked = it.payload === 'true' && macOSKKOrbVoiceEnabled;
-            }
-            if (it.action === MacContextActionKeys.KKOrbVoiceEngineChange) {
-              checked = it.payload === macOSKKOrbVoiceEngine;
-            }
             if (it.action === MacContextActionKeys.DockPositionChange) {
               checked = it.payload === dockPosition;
             }
@@ -375,8 +367,6 @@ const MacOSComp = ({ bottom }: MacOSThemeProps) => {
       macOSAudioVisualizationVariant,
       macOSAudioVisualizationAudioSource,
       macOSKKOrbFixedPositionEnabled,
-      macOSKKOrbVoiceEnabled,
-      macOSKKOrbVoiceEngine,
       dockPosition,
       menuBarPosition,
     ],

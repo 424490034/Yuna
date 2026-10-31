@@ -300,6 +300,9 @@ import {
 import { clearSessionApprovals } from '../../../aiRuntime/core/tools/approvalSessionMemory';
 // info 会话锚点：只读快照包装（跨会话索引消费）
 import { toReadonlySnapshot } from '../../../aiRuntime/ide/registry/sessionAnchorCore';
+// info 桌宠费用内核（会话费用聚合；价目取桌宠设置）
+import { aggregateThreadUsage, buildPeakContext } from '../../../petDesktop/petUsageCost';
+import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
 // info cfg:// 写审批回执（三态：once/session/deny）+ 待审批查询（E2E/外部回执）
 import { listPendingCfgApprovals, resolveCfgApproval } from '../../../aiRuntime/ide/chat/ideCfgApprovalHostCore';
 import type { CfgApproval } from '../../../aiRuntime/ide/chat/ideCfgApprovalCore';
@@ -7968,6 +7971,29 @@ async function dispatchChatRpcAction(
         agentLineByDay: readAgentLineByDay(),
         tokenEvents: readIdeUsageEvents(),
       };
+    }
+    // info 桌宠费用内核：按会话聚合费用（价目取桌宠设置 pricing；统计关闭返回 disabled）
+    case 'usageStats:threadCost': {
+      const setting = readIdeUsageStatsSetting();
+      if (!setting.enabled) {
+        return { ok: false, reason: 'disabled' };
+      }
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = typeof payload.threadId === 'string' ? payload.threadId : '';
+      if (!threadId) {
+        return { ok: false, error: 'invalid-threadId' };
+      }
+      const fromMs = typeof payload.fromMs === 'number' ? payload.fromMs : 0;
+      const toMs = typeof payload.toMs === 'number' ? payload.toMs : Date.now() + 1;
+      const summary = aggregateThreadUsage(
+        readIdeUsageEvents(),
+        threadId,
+        fromMs,
+        toMs,
+        getPetSettingsStore().getSettings().pricing,
+        buildPeakContext(getPetSettingsStore().getSettings()),
+      );
+      return { ok: true, summary };
     }
     // info 范围用量（小时 rollup + 脏小时回扫；面板区间指标数据源）
     case 'usageStats:range': {

@@ -97,7 +97,6 @@ describe('旧 Trace 下线', () => {
       'src/main/utils/aiRuntime/observability/index.ts',
       'src/main/utils/aiRuntime/observability/runtime/NodeTraceService.ts',
       'src/main/utils/aiRuntime/observability/storage/TraceStorageService.ts',
-      'src/renderer/src/features/ai/pages/TraceSettings/components/AIKK/AIKKSettings.tsx',
       'src/renderer/src/features/ai/pages/TraceSettings/components/WebSearchSettings.tsx',
       'src/renderer/src/features/ai/pages/TraceSettings/components/FileProcessingTabContent.tsx',
     ];

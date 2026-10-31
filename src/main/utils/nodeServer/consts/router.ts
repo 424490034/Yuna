@@ -141,60 +141,16 @@ export enum NodeIPCServerUrl {
   AIKnowledgeVectorModelDel = '/ai/knowledge/vector-model/del',
   AIKnowledgeVectorModelTest = '/ai/knowledge/vector-model/test',
 
-  // info AI aiKK 人格系统相关接口
-  AIKKConfigGet = '/ai/aiKK/config/get',
-  AIKKConfigSet = '/ai/aiKK/config/set',
-  AIKKConfigReset = '/ai/aiKK/config/reset',
-  AIKKPersonalityOptions = '/ai/aiKK/personality/options',
-  AIKKPersonalityTemplate = '/ai/aiKK/personality/template',
-  AIKKFilesGenerate = '/ai/aiKK/files/generate',
-  AIKKFilesExisting = '/ai/aiKK/files/existing',
-  AIKKDeployCheck = '/ai/aiKK/deploy/check',
-  AIKKDeployExecute = '/ai/aiKK/deploy/execute',
-  // info AI aiKK 对话相关接口
-  AIKKChatSend = '/ai/aiKK/chat/send',
-  AIKKChatHistory = '/ai/aiKK/chat/history',
-  AIKKChatReset = '/ai/aiKK/chat/reset',
-  // info AI aiKK 宠物状态相关接口
-  AIKKPetStatus = '/ai/aiKK/pet/status',
-  // info AI aiKK 通信测试相关接口
-  AIKKCommunicationTest = '/ai/aiKK/communication/test',
-  // info AI aiKK 诊断相关接口
-  AIKKDiagnosticStatus = '/ai/aiKK/diagnostic/status',
-  AIKKEventsRecent = '/ai/aiKK/events/recent',
-  AIKKNotifyStatus = '/ai/aiKK/notify/status',
-  AIKKNotifyReceive = '/ai/aiKK/notify/receive',
-  // info AI aiKK 桌面窗口相关接口
-  AIKKDesktopStatus = '/ai/aiKK/desktop/status',
-  AIKKDesktopOpen = '/ai/aiKK/desktop/open',
-  AIKKDesktopShow = '/ai/aiKK/desktop/show',
-  AIKKDesktopHide = '/ai/aiKK/desktop/hide',
-  AIKKDesktopClose = '/ai/aiKK/desktop/close',
-  AIKKDesktopBoundsSet = '/ai/aiKK/desktop/bounds/set',
-  // info AI aiKK 录音互斥相关接口
-  AIKKRecordingSessionAcquire = '/ai/aiKK/recording/session/acquire',
-  AIKKRecordingSessionRelease = '/ai/aiKK/recording/session/release',
-  AIKKRecordingSessionStatus = '/ai/aiKK/recording/session/status',
-  AIKKRecordingSessionRenew = '/ai/aiKK/recording/session/renew',
-  // info AI aiKK 语音相关接口
-  AIKKVoiceSpeak = '/ai/aiKK/voice/speak',
-  AIKKVoiceToggle = '/ai/aiKK/voice/toggle',
-  AIKKVoiceEngineSet = '/ai/aiKK/voice/engine/set',
-  AIKKVoiceCheck = '/ai/aiKK/voice/check',
-  AIKKVoiceConfigGet = '/ai/aiKK/voice/config/get',
-  AIKKVoiceConfigSet = '/ai/aiKK/voice/config/set',
-  // info AI aiKK 语音缓存相关接口
-  AIKKVoiceCacheGenerate = '/ai/aiKK/voice/cache/generate',
-  AIKKVoiceCacheList = '/ai/aiKK/voice/cache/list',
-  AIKKVoiceCacheClear = '/ai/aiKK/voice/cache/clear',
-  AIKKVoiceCachePhrases = '/ai/aiKK/voice/cache/phrases',
-  // info AI aiKK 模型相关接口
-  AIKKModelCurrent = '/ai/aiKK/model/current',
-  AIKKModelSwitch = '/ai/aiKK/model/switch',
-  AIKKModelNext = '/ai/aiKK/model/next',
-  AIKKModelList = '/ai/aiKK/model/list',
-  // info AI aiKK 截图相关接口
-  AIKKScreenshot = '/ai/aiKK/screenshot',
+  // info AI 桌宠窗口管理相关接口
+  PetDesktopStatus = '/ai/petDesktop/status',
+  PetDesktopOpen = '/ai/petDesktop/open',
+  PetDesktopShow = '/ai/petDesktop/show',
+  PetDesktopHide = '/ai/petDesktop/hide',
+  PetDesktopBoundsSet = '/ai/petDesktop/bounds/set',
+  // info 桌宠点击气泡跳转 ide 会话
+  PetDesktopFocusThread = '/ai/petDesktop/focus-thread',
+  PetDesktopForwardHit = '/ai/petDesktop/forward-hit',
+  PetSettingsUpdate = '/ai/petDesktop/settings/update',
 
   // info 视频剪辑合成接口
   VideoClipAudioLoopToVideo = '/video/clip/audio/loop/to/video',
@@ -1393,6 +1349,8 @@ export enum NodeIPCServerUrl {
   IdeExtensionFile = '/ide/extensions/file',
   // info IDE 生态 RPC（发现清单 + 工作区钩子状态/审批）
   IdeEcosystemRpc = '/ide/ecosystem/rpc',
+  // info IDE 桌宠设置 RPC（读取/更新桌宠设置快照，更新后推送桌宠窗口）
+  IdePetSettingsRpc = '/ide/pet-settings/rpc',
   // info IDE 语音朗读（文本入队）
   IdeVoiceSpeak = '/ide/voice/speak',
   // info IDE 语音朗读（停止并清空队列）

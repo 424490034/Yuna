@@ -1,0 +1,171 @@
+/**
+ * 「桌宠」提示音字段组：开关 + 音量滑杆 + 自定义音频上传/恢复默认音。
+ */
+
+import { useCallback, useMemo, useRef, useState } from 'react';
+import type { ChangeEvent } from 'react';
+import type { PetSettings } from '../../../../../../../../../main/utils/petDesktop/petSettings';
+import { useI18n } from '../../../i18n';
+import {
+	GroupTitle,
+	ToggleRow,
+	ToggleTextCol,
+	ToggleLabel,
+	FieldHint,
+	SliderRow,
+	VolumeSlider,
+	SliderValue,
+	ActionsRow,
+	SecondaryButton,
+	HiddenFileInput,
+} from './generalPetSection.styles';
+
+/** 自定义音频文件大小上限（1MB） */
+const SOUND_MAX_BYTES = 1024 * 1024;
+
+/** 提示音字段组入参 */
+export interface GeneralPetSoundFieldsProps {
+	/** 当前设置快照（容器已保证非空） */
+	settings: PetSettings;
+	/** 是否存在在途保存请求 */
+	saving: boolean;
+	/** 当前保存中的字段键（驱动按钮文案） */
+	savingKey: string;
+	/** 字段补丁持久化（容器下发） */
+	persistField: (patch: Partial<PetSettings>, fieldKey: string) => void;
+}
+
+/**
+ * 「桌宠」提示音字段组
+ */
+export function GeneralPetSoundFields({ settings, saving, savingKey, persistField }: GeneralPetSoundFieldsProps) {
+	const { t } = useI18n();
+	const [soundError, setSoundError] = useState('');
+	const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+	/** 提示音开关切换 */
+	const handleSoundToggle = useCallback(() => {
+		persistField({ soundEnabled: !settings.soundEnabled }, 'soundEnabled');
+	}, [settings.soundEnabled, persistField]);
+
+	/** 音量滑杆变更（数值即改即存） */
+	const handleVolumeChange = useCallback(
+		(event: ChangeEvent<HTMLInputElement>) => {
+			const volume = Math.min(100, Math.max(0, Math.round(Number(event.target.value))));
+			persistField({ soundVolume: volume }, 'soundVolume');
+		},
+		[persistField],
+	);
+
+	/** 触发音频文件选择 */
+	const handlePickSound = useCallback(() => {
+		setSoundError('');
+		fileInputRef.current?.click();
+	}, []);
+
+	/** 音频文件读取并落盘（≤1MB → FileReader 转 dataURL） */
+	const handleSoundFile = useCallback(
+		(event: ChangeEvent<HTMLInputElement>) => {
+			const file = event.target.files?.[0];
+			// info 允许重复选择同一文件：每次读取后重置 input 值
+			event.target.value = '';
+			if (!file) {
+				return;
+			}
+			if (file.size > SOUND_MAX_BYTES) {
+				setSoundError(t('settings.general.petSoundTooLarge'));
+				return;
+			}
+			setSoundError('');
+			const reader = new FileReader();
+			reader.onload = () => {
+				const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+				if (!dataUrl.startsWith('data:audio/')) {
+					setSoundError(t('settings.general.petSoundUploadFailed'));
+					return;
+				}
+				persistField({ soundDataUrl: dataUrl }, 'soundDataUrl');
+			};
+			reader.onerror = () => {
+				setSoundError(t('settings.general.petSoundUploadFailed'));
+			};
+			reader.readAsDataURL(file);
+		},
+		[persistField, t],
+	);
+
+	/** 清空自定义音频（恢复内置合成音） */
+	const handleResetSound = useCallback(() => {
+		setSoundError('');
+		persistField({ soundDataUrl: '' }, 'soundDataUrl');
+	}, [persistField]);
+
+	/** 音频按钮文案（保存中显示进度提示；有自定义音频时为恢复默认音） */
+	const soundActionText = useMemo(() => {
+		if (saving && savingKey === 'soundDataUrl') {
+			return t('settings.general.petSoundSaving');
+		}
+		return settings.soundDataUrl
+			? t('settings.general.petSoundReset')
+			: t('settings.general.petSoundUploadButton');
+	}, [saving, savingKey, settings.soundDataUrl, t]);
+
+	return (
+		<>
+			<GroupTitle>{t('settings.general.petSoundGroup')}</GroupTitle>
+			<ToggleRow>
+				<ToggleTextCol>
+					<ToggleLabel>{t('settings.general.petSoundToggle')}</ToggleLabel>
+					<FieldHint>{t('settings.general.petSoundToggleHint')}</FieldHint>
+				</ToggleTextCol>
+				<button
+					type="button"
+					className={`ref-settings-toggle ${settings.soundEnabled ? 'is-on' : ''}`}
+					role="switch"
+					aria-checked={settings.soundEnabled}
+					aria-label={t('settings.general.petSoundToggle')}
+					disabled={saving}
+					onClick={handleSoundToggle}
+				>
+					<span className="ref-settings-toggle-knob" />
+				</button>
+			</ToggleRow>
+			{settings.soundEnabled ? (
+				<>
+					<SliderRow>
+						<ToggleLabel>{t('settings.general.petSoundVolume')}</ToggleLabel>
+						<VolumeSlider
+							type="range"
+							min={0}
+							max={100}
+							step={1}
+							value={settings.soundVolume}
+							aria-label={t('settings.general.petSoundVolume')}
+							disabled={saving}
+							onChange={handleVolumeChange}
+						/>
+						<SliderValue>{settings.soundVolume}</SliderValue>
+					</SliderRow>
+					<ActionsRow>
+						<ToggleLabel>{t('settings.general.petSoundUpload')}</ToggleLabel>
+						<SecondaryButton
+							type="button"
+							disabled={saving}
+							onClick={settings.soundDataUrl ? handleResetSound : handlePickSound}
+						>
+							{soundActionText}
+						</SecondaryButton>
+						<HiddenFileInput
+							ref={fileInputRef}
+							type="file"
+							accept="audio/*"
+							onChange={handleSoundFile}
+						/>
+					</ActionsRow>
+					<FieldHint>{t('settings.general.petSoundUploadHint')}</FieldHint>
+					{soundError ? <FieldHint>{soundError}</FieldHint> : null}
+				</>
+			) : null}
+		</>
+	);
+}

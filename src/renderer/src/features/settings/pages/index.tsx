@@ -4,7 +4,6 @@ import { SettingSubChildMenu, SettingSubMenuType } from '../types';
 import { YuanPlatformShortcut } from './YuanPlatformShortcut';
 import { DesktopAppShortcut } from './DesktopAppShortcut';
 import { AIAgentAppConfig } from './AIAgentAppConfig';
-import AIKKConfigPage from './AIKKConfig';
 import { SecurityPage } from './Security';
 
 export type SettingsPagesCompProps<T = string | Record<string, unknown>> = {
@@ -26,7 +25,6 @@ export const SettingsPagesComp = (props: SettingsPagesCompProps) => {
       ),
       [SettingsMenuKeys.DesktopAppShortcut]: <DesktopAppShortcut {...props} />,
       [SettingsMenuKeys.YuanPlatformAIAgentConfig]: <AIAgentAppConfig />,
-      [SettingsMenuKeys.AIKKConfig]: <AIKKConfigPage />,
       [SettingsMenuKeys.Security]: <SecurityPage />,
     }[menuKey as SettingsMenuKeys.YuanPlatformShortcut];
   }, [menuKey, props]);

@@ -1,4 +1,5 @@
 import type { WheelEvent } from 'react';
+import type { PetControlTileModel } from './hooks/usePetControlTile';
 
 export type ControlCenterToggleModel = {
   enabled: boolean;
@@ -32,18 +33,6 @@ export type ControlCenterQuickToggleModel = {
   onToggle: () => Promise<void>;
 };
 
-export type AIKKControlTileModel = {
-  enabled: boolean;
-  loading: boolean;
-  disabled: boolean;
-  gatewayLabel: string;
-  agentLabel: string;
-  desktopLabel: string;
-  hintText: string | null;
-  onToggle: () => Promise<void>;
-  onShow: () => Promise<void>;
-};
-
 export type ControlCenterPopupPanelModel = {
   wlan: ControlCenterToggleModel;
   bluetooth: ControlCenterToggleModel;
@@ -52,7 +41,7 @@ export type ControlCenterPopupPanelModel = {
   microphone: ControlCenterMicModel;
   awake: ControlCenterQuickToggleModel;
   monitor: ControlCenterQuickToggleModel;
-  kkOrb: AIKKControlTileModel;
+  pet: PetControlTileModel;
   quickDockSync: ControlCenterQuickToggleModel;
   onOpenSystem: () => void;
 };

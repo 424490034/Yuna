@@ -1,0 +1,496 @@
+import { BrowserWindow } from 'electron';
+import { aiLogger } from '../logger';
+import {
+  getIdeRunningTurnSummaries,
+  listSubAgentSnapshotViews,
+} from '../aiRuntime/ide/chat/ideChatService';
+import { readSnapshot } from '../nodeServer/server/ideAsync/chatRpc';
+import { readIdeUsageEvents } from '../aiRuntime/ide/chat/usageStatsService';
+import { readIdeUsageStatsSetting } from '../aiRuntime/ide/chat/ideChatService';
+import {
+  buildPeakContext,
+  aggregateThreadUsage,
+  aggregateUsageByHour,
+  aggregateUsageByDay,
+  type ThreadUsageSummary,
+  type HourBucket,
+  type DayBucket,
+} from './petUsageCost';
+import { getPetSettingsStore } from './petSettingsStore';
+import type { PetSettingsSnapshot } from './petSettings';
+
+/** 桌宠事件 IPC 频道名（preload 侧同名常量白名单校验） */
+export const PET_DESKTOP_EVENT_CHANNEL = 'pet-desktop:event';
+
+/** 长任务提醒阈值（毫秒，与原库默认一致） */
+const LONG_WORK_THRESHOLD_MS = 10 * 60 * 1000;
+
+/** 轮询间隔（毫秒） */
+const POLL_INTERVAL_MS = 1000;
+
+/** 收工事件负载 */
+export type PetWorkEndPayload = {
+  type: 'work-end';
+  threadId: string;
+  /** 任务标题（线程 title） */
+  title: string;
+  /** 用时（毫秒） */
+  durationMs: number;
+  /** 是否成功完成（false=失败/中止） */
+  ok: boolean;
+  /** 结果摘要（截断） */
+  resultSummary: string;
+  /** 本轮 token 用量与费用（costEnabled 开启时计算；关闭时 tokens 有值费用为 0） */
+  usage: ThreadUsageSummary | null;
+};
+
+/** 用量报表事件负载（📊 看板数据源；收工后随 work-end 推送） */
+export type PetUsageReportPayload = {
+  type: 'usage-report';
+  /** 近 24 小时小时桶 */
+  hours: HourBucket[];
+  /** 近 7 天日桶 */
+  days: DayBucket[];
+  /** 近 24 小时汇总 */
+  recent24h: { total: number; tokens: number; turns: number };
+  /** 今日（北京）汇总 */
+  today: { total: number; tokens: number; turns: number };
+  /** 缓存命中率（prompt 侧：cacheRead/(input+cacheWrite+cacheRead)；无数据为 null） */
+  cacheHitRate: number | null;
+};
+
+/** 开工事件负载 */
+export type PetWorkStartPayload = {
+  type: 'work-start';
+  threadId: string;
+  /** 任务标题（线程 title） */
+  title: string;
+};
+
+/** 长任务事件负载 */
+export type PetWorkLongPayload = {
+  type: 'work-long';
+  threadId: string;
+  /** 任务标题 */
+  title: string;
+  /** 已运行时长（毫秒） */
+  durationMs: number;
+};
+
+/** 等待输入事件负载 */
+export type PetWaitingInputPayload = {
+  type: 'waiting-input';
+  threadId: string;
+  /** 任务标题 */
+  title: string;
+  /** 输入摘要（截断） */
+  inputSummary: string;
+};
+
+/** 子任务终态事件负载 */
+export type PetSubTaskSettledPayload = {
+  type: 'subtask-settled';
+  /** 子任务 id（ta-N） */
+  taskId: string;
+  /** 归属线程 id（跳转目标） */
+  threadId: string;
+  /** 任务标题（prompt 首行截断） */
+  title: string;
+  /** 是否成功 */
+  ok: boolean;
+  /** 用时（毫秒） */
+  durationMs: number;
+  /** 结果摘要（截断） */
+  resultSummary: string;
+  /** 子任务用量与费用（usage 事件含子任务线程时聚合；无数据为 null） */
+  usage: ThreadUsageSummary | null;
+};
+
+/** 通用提醒事件负载（番茄钟/深夜关怀/小剧场等本地提醒经桥推送） */
+export type PetNoticePayload = {
+  type: 'notice';
+  /** 提醒类别 */
+  kind: 'pomodoro' | 'night-care' | 'theater';
+  /** 提醒文案 */
+  text: string;
+};
+
+/** 工作输出打字机事件负载 */
+export type PetWorkOutputPayload = {
+  type: 'work-output';
+  threadId: string;
+  /** 最近 assistant 输出尾部（截断，供打字机气泡） */
+  text: string;
+};
+
+/** 桌宠事件负载联合 */
+export type PetIdeEvent =
+  | PetWorkStartPayload
+  | PetWorkEndPayload
+  | PetWorkLongPayload
+  | PetWaitingInputPayload
+  | PetSubTaskSettledPayload
+  | PetWorkOutputPayload
+  | PetNoticePayload
+  | PetUsageReportPayload
+  | PetSettingsSnapshot;
+
+
+/** 按当前设置聚合指定线程的用量费用（ide 用量统计未启用或无数据时返回 null） */
+const buildThreadUsage = (
+  threadId: string,
+  fromMs: number,
+  toMs: number,
+): ThreadUsageSummary | null => {
+  try {
+    // info ide 用量统计总开关（设置页 usageStats.enabled）关闭时不采集
+    if (!readIdeUsageStatsSetting().enabled) {
+      return null;
+    }
+    const events = readIdeUsageEvents();
+    if (events.length === 0) {
+      return null;
+    }
+    const pricing = getPetSettingsStore().getSettings().pricing;
+    return aggregateThreadUsage(events, threadId, fromMs, toMs, pricing, buildPeakContext(getPetSettingsStore().getSettings()));
+  } catch (err) {
+    aiLogger.warn(
+      `[petIdeEventBridge] 用量聚合失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return null;
+  }
+};
+
+/** 构建用量报表（近 24 小时小时桶 + 近 7 天日桶 + 汇总/命中率） */
+const buildUsageReport = (): PetUsageReportPayload => {
+  /** 默认空报表 */
+  const empty: PetUsageReportPayload = {
+    type: 'usage-report',
+    hours: [],
+    days: [],
+    recent24h: { total: 0, tokens: 0, turns: 0 },
+    today: { total: 0, tokens: 0, turns: 0 },
+    cacheHitRate: null,
+  };
+  try {
+    if (!readIdeUsageStatsSetting().enabled) {
+      return empty;
+    }
+    const events = readIdeUsageEvents();
+    if (events.length === 0) {
+      return empty;
+    }
+    const pricing = getPetSettingsStore().getSettings().pricing;
+    const now = Date.now();
+    /** 小时桶（近 24 小时） */
+    const hours = aggregateUsageByHour(events, now - 24 * 3600_000, now + 1, pricing, buildPeakContext(getPetSettingsStore().getSettings()));
+    /** 日桶（近 7 天） */
+    const days = aggregateUsageByDay(events, now - 7 * 24 * 3600_000, now + 1, pricing, buildPeakContext(getPetSettingsStore().getSettings()));
+    /** 近 24 小时汇总（小时桶求和） */
+    const recent24h = hours.reduce(
+      (acc, b) => ({
+        total: acc.total + b.total,
+        tokens: acc.tokens + b.inputTokens + b.outputTokens + b.cacheReadTokens + b.cacheWriteTokens,
+        turns: acc.turns + b.turnCount,
+      }),
+      { total: 0, tokens: 0, turns: 0 },
+    );
+    // info 今日（北京）汇总：日桶取最后一天（聚合按北京日分桶，当天即最后一桶）
+    const lastDay = days[days.length - 1];
+    const today = lastDay
+      ? {
+          total: lastDay.total,
+          tokens:
+            lastDay.inputTokens + lastDay.outputTokens + lastDay.cacheReadTokens + lastDay.cacheWriteTokens,
+          turns: lastDay.turnCount,
+        }
+      : { total: 0, tokens: 0, turns: 0 };
+    /** 缓存命中率（窗口内 prompt 侧口径） */
+    let promptTotal = 0;
+    let cacheReadTotal = 0;
+    for (const b of hours) {
+      promptTotal += b.inputTokens + b.cacheWriteTokens + b.cacheReadTokens;
+      cacheReadTotal += b.cacheReadTokens;
+    }
+    const cacheHitRate = promptTotal > 0 ? cacheReadTotal / promptTotal : null;
+    return { type: 'usage-report', hours, days, recent24h, today, cacheHitRate };
+  } catch (err) {
+    aiLogger.warn(
+      `[petIdeEventBridge] 用量报表构建失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return empty;
+  }
+};
+
+/** 桥接器是否已启动 */
+let started = false;
+
+/** 轮询定时器 */
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+/** 上一轮次的运行中线程集合 */
+let prevRunningIds: string[] = [];
+
+/** 本轮开工时间戳（收工时长口径：开工→全部收工） */
+let workStartAt = 0;
+
+/** 已提醒长任务的线程集合（轮次结束即清除） */
+const longNotifiedThreads = new Set<string>();
+
+/** 已提醒等待输入的线程集合（状态离开即清除） */
+const waitingNotifiedThreads = new Set<string>();
+
+/** 已提醒终态的子任务集合（离开活跃态提醒一次后记录） */
+const settledSubTasks = new Set<string>();
+
+/** 上一 tick 工作输出文本（打字机去重：文本无变化不重推） */
+let prevWorkOutputText = '';
+
+/** 文本截断 */
+const truncate = (text: string, max: number): string => {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  return normalized.length > max ? `${normalized.slice(0, max)}…` : normalized;
+};
+
+/** 桌宠窗口引用（由 routerWin/kkDesktop/win.ts 注册/注销） */
+let petWindow: BrowserWindow | null = null;
+
+/** 注册桌宠窗口引用（创建时调用；传 null 注销） */
+export function registerPetWindow(win: BrowserWindow | null): void {
+  petWindow = win;
+}
+
+/** 推送事件到桌宠窗口 */
+const pushEvent = (event: PetIdeEvent): void => {
+  if (!petWindow || petWindow.isDestroyed()) {
+    return;
+  }
+  petWindow.webContents.send(PET_DESKTOP_EVENT_CHANNEL, event);
+};
+
+/** 读取线程标题（快照 threads 中查 title；查不到回退 threadId） */
+const readThreadTitle = (threadId: string): string => {
+  try {
+    const thread = readSnapshot().threads.find((t) => t.id === threadId);
+    return truncate(thread?.title ?? '', 40) || threadId;
+  } catch {
+    return threadId;
+  }
+};
+
+/** 轮询一次运行态并计算事件 */
+const pollOnce = (): void => {
+  try {
+    // info 单 tick 内快照只读一次，运行轮摘要只取一次（防重复读取）
+    const runningTurns = getIdeRunningTurnSummaries();
+    const runningIds = runningTurns.map((t) => t.threadId);
+
+    // info 无桌宠窗口时仅维护状态基线，不做快照读取与推送
+    if (!petWindow || petWindow.isDestroyed()) {
+      prevRunningIds = runningIds;
+      return;
+    }
+
+    const now = Date.now();
+
+    // info 开工：运行线程由空转为非空（聚合语义：任一会话开始即开工，只播一次）
+    if (prevRunningIds.length === 0 && runningIds.length > 0) {
+      longNotifiedThreads.clear();
+      waitingNotifiedThreads.clear();
+      settledSubTasks.clear();
+      workStartAt = now;
+      pushEvent({
+        type: 'work-start',
+        threadId: runningIds[0],
+        title: readThreadTitle(runningIds[0]),
+      });
+    }
+
+    // info 收工：运行线程由非空转为空（全部会话结束才收工；结果取最后收工线程）
+    if (prevRunningIds.length > 0 && runningIds.length === 0) {
+      const agentSessions = readSnapshot().agentSessions;
+      let lastEntry: (typeof agentSessions)[string] | null = null;
+      let lastThreadId = prevRunningIds[0];
+      for (const threadId of prevRunningIds) {
+        const entry = agentSessions[threadId];
+        if (entry && (!lastEntry || entry.updatedAt > lastEntry.updatedAt)) {
+          lastEntry = entry;
+          lastThreadId = threadId;
+        }
+      }
+      const durationMs =
+        workStartAt > 0
+          ? Math.max(0, now - workStartAt)
+          : lastEntry
+            ? Math.max(0, lastEntry.updatedAt - lastEntry.startedAt)
+            : 0;
+      // info 用量聚合窗口：开工→收工；开工时间缺失时回退本轮收工线程自身 startedAt
+      const usageFromMs =
+        workStartAt > 0
+          ? workStartAt
+          : lastEntry
+            ? lastEntry.startedAt
+            : Math.max(0, now - durationMs);
+      const threadUsage = buildThreadUsage(lastThreadId, usageFromMs, now + 1);
+      workStartAt = 0;
+      longNotifiedThreads.clear();
+      pushEvent({
+        type: 'work-end',
+        threadId: lastThreadId,
+        title: readThreadTitle(lastThreadId),
+        durationMs,
+        ok: lastEntry ? lastEntry.status === 'completed' : true,
+        resultSummary: truncate(lastEntry?.lastResultSummary ?? '', 120),
+        usage: threadUsage,
+      });
+      // info 用量统计启用时随收工推送报表（看板数据源）
+      if (readIdeUsageStatsSetting().enabled) {
+        pushEvent(buildUsageReport());
+      }
+    }
+
+    // info 长任务提醒：任一运行轮超过阈值且未提醒过
+    for (const summary of runningTurns) {
+      const durationMs = now - summary.startedAt;
+      if (durationMs >= LONG_WORK_THRESHOLD_MS && !longNotifiedThreads.has(summary.threadId)) {
+        longNotifiedThreads.add(summary.threadId);
+        pushEvent({
+          type: 'work-long',
+          threadId: summary.threadId,
+          title: readThreadTitle(summary.threadId),
+          durationMs,
+        });
+      }
+    }
+
+    // info 等待输入提醒：会话进入 waiting_input 且未提醒过
+    if (runningIds.length > 0 || waitingNotifiedThreads.size > 0) {
+      const agentSessions = readSnapshot().agentSessions;
+      for (const [threadId, entry] of Object.entries(agentSessions)) {
+        if (entry.status !== 'waiting_input') {
+          waitingNotifiedThreads.delete(threadId);
+          continue;
+        }
+        if (waitingNotifiedThreads.has(threadId)) {
+          continue;
+        }
+        waitingNotifiedThreads.add(threadId);
+        pushEvent({
+          type: 'waiting-input',
+          threadId,
+          title: readThreadTitle(threadId),
+          inputSummary: truncate(entry.lastInputSummary, 80),
+        });
+      }
+    }
+
+    // info 工作输出打字机：取任一运行线程的最近 assistant 输出尾部（文本变化才推）
+    if (runningIds.length > 0) {
+      const agentSessions = readSnapshot().agentSessions;
+      let latestText = '';
+      for (const threadId of runningIds) {
+        const entry = agentSessions[threadId];
+        const text = entry?.lastOutputSummary ?? '';
+        if (text.length > latestText.length) {
+          latestText = text;
+        }
+      }
+      if (latestText && latestText !== prevWorkOutputText) {
+        prevWorkOutputText = latestText;
+        pushEvent({
+          type: 'work-output',
+          threadId: runningIds[0],
+          text: truncate(latestText, 120),
+        });
+      }
+    } else {
+      prevWorkOutputText = '';
+    }
+
+    // info 子任务终态提醒：遍历快照会话线程的子任务视图，进入终态且未提醒过则推送
+    try {
+      const agentSessions = readSnapshot().agentSessions;
+      for (const threadId of Object.keys(agentSessions)) {
+        const views = listSubAgentSnapshotViews(threadId);
+        for (const view of views) {
+          const settled =
+            view.status === 'completed' ||
+            view.status === 'failed' ||
+            view.status === 'stopped';
+          if (!settled || settledSubTasks.has(view.id)) {
+            continue;
+          }
+          settledSubTasks.add(view.id);
+          pushEvent({
+            type: 'subtask-settled',
+            taskId: view.id,
+            threadId,
+            title: truncate(view.title, 40),
+            ok: view.status === 'completed',
+            durationMs: Math.max(0, view.updatedAt - view.startedAt),
+            resultSummary: truncate(
+              view.lastResultSummary || view.lastOutputSummary,
+              120,
+            ),
+            usage: buildThreadUsage(
+              threadId,
+              view.startedAt,
+              view.updatedAt + 1,
+            ),
+          });
+        }
+      }
+      // info 终态集合防膨胀：超阈值全量重建（遗漏概率极低且代价可接受）
+      if (settledSubTasks.size > 500) {
+        settledSubTasks.clear();
+      }
+    } catch (subErr) {
+      aiLogger.warn(
+        `[petIdeEventBridge] 子任务轮询失败: ${subErr instanceof Error ? subErr.message : String(subErr)}`,
+      );
+    }
+
+    prevRunningIds = runningIds;
+  } catch (err) {
+    aiLogger.warn(
+      `[petIdeEventBridge] 轮询失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+};
+
+/** 启动桥接器（幂等） */
+export function initPetIdeEventBridge(): void {
+  if (started) {
+    return;
+  }
+  started = true;
+  prevRunningIds = getIdeRunningTurnSummaries().map((t) => t.threadId);
+  pollTimer = setInterval(pollOnce, POLL_INTERVAL_MS);
+  aiLogger.info('[petIdeEventBridge] 已启动（1s 轮询 ide 运行态）');
+}
+
+/** 停止桥接器（供测试与优雅退出使用） */
+export function destroyPetIdeEventBridge(): void {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  started = false;
+  prevRunningIds = [];
+  workStartAt = 0;
+  prevWorkOutputText = '';
+  longNotifiedThreads.clear();
+  waitingNotifiedThreads.clear();
+  settledSubTasks.clear();
+}
+
+/** 推送最新设置快照到桌宠窗口（设置页更新后即时生效） */
+export function pushPetSettingsSnapshot(): void {
+  try {
+    pushEvent(getPetSettingsStore().buildSnapshot());
+  } catch (err) {
+    aiLogger.warn(
+      `[petIdeEventBridge] 设置快照推送失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}

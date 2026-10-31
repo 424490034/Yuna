@@ -28,6 +28,7 @@ import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type CfgApprovalDecision } from './panel/CfgApprovalCard';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
 import { ComposerLoopStatusBar } from './panel/ComposerLoopStatusBar';
+import { useThreadCost } from '../hooks/useThreadCost';
 import { useLoopRunStatus } from '../hooks/loopRunStore';
 import { AgentSessionPanel } from './panel/AgentSessionPanel';
 import { TeamRoleWorkflowPanel } from './panel/TeamRoleWorkflowPanel';
@@ -4119,6 +4120,26 @@ function AppMainWorkspaceInner() {
     };
   }, [refreshThreads, setCurrentId, loadMessages]);
 
+  /** 订阅桌宠跳转会话事件（主进程 petFocusThread 广播；转派同款 CustomEvent 复用既有聚焦逻辑） */
+  useEffect(() => {
+    const unsubscribe = window.electron?.ipcRenderer.on(
+      'pet:focus-thread',
+      (payload: unknown) => {
+        const threadId =
+          typeof (payload as { threadId?: unknown })?.threadId === 'string'
+            ? (payload as { threadId: string }).threadId
+            : '';
+        if (!threadId) return;
+        window.dispatchEvent(
+          new CustomEvent('yuna-shell:focusThread', { detail: { threadId } }),
+        );
+      },
+    );
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
+
   /** 订阅打开设置页事件（ACP 状态卡「打开编码 CLI 设置」等内嵌入口发起；旧 id 经重定向映射解析） */
   useEffect(() => {
     const handler = (event: Event) => {
@@ -7023,6 +7044,9 @@ function AppMainWorkspaceInner() {
     composerSegments,
   ]);
 
+  // info 桌宠费用 pill（usageStats:threadCost 轮询当前会话累计；统计关闭时为 null 自动隐藏）
+  const composerCost = useThreadCost(shell, currentId ?? '');
+
   // info 循环运行态订阅（AK5）：loop_state 推送写入外部 store，此处订阅当前线程驱动状态行
   const loopRunStatus = useLoopRunStatus(currentId);
   // info 循环停止请求进行中（按钮禁用防重复提交）
@@ -7066,6 +7090,7 @@ function AppMainWorkspaceInner() {
       composerGitBranchAnchorRef,
       onBeforeToggleGitBranchPicker,
       composerContextMeter,
+      composerCost,
       setPlusMenuAnchorSlot,
       setModelPickerOpen,
       setPlusMenuOpen,
@@ -7108,6 +7133,7 @@ function AppMainWorkspaceInner() {
       composerGitBranchAnchorRef,
       onBeforeToggleGitBranchPicker,
       composerContextMeter,
+      composerCost,
       setPlusMenuAnchorSlot,
       setModelPickerOpen,
       setPlusMenuOpen,

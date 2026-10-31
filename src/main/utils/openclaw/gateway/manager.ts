@@ -81,7 +81,6 @@ import {
 } from './startup-stderr';
 import { runGatewayStartupSequence } from './startup-orchestrator';
 import { buildGatewayHealthSummary } from '../utils/gateway-health';
-import { DeployService } from '../../nodeServer/server/ai/aiKK/services/deployService';
 import { existsSync } from 'fs';
 import { ensureMiseNodeReady } from '../../binary/binaryUnpacker';
 import { getMiseNodeExecutablePath } from '../../binary/binaryEnv';
@@ -463,25 +462,6 @@ export class GatewayManager extends EventEmitter {
     warmupManagedPythonReadiness();
 
     try {
-      /** 确保 aiKK skills 已部署（首次启动时自动生成人设文件） */
-      try {
-        const deployService = DeployService.getInstance();
-        const deployResult = await deployService.deploy({ force: false });
-
-        if (deployResult.success && deployResult.writtenFiles.length > 0) {
-          logger.info(
-            `[aiKK] 首次部署成功，已创建 ${deployResult.writtenFiles.length} 个文件`,
-          );
-        } else if (!deployResult.success) {
-          logger.warn(`[aiKK] 部署警告: ${deployResult.error || '未知错误'}`);
-        }
-      } catch (deployError) {
-        /** 部署失败不阻塞 Gateway 启动，仅记录警告 */
-        logger.warn(
-          `[aiKK] 部署异常: ${deployError instanceof Error ? deployError.message : String(deployError)}`,
-        );
-      }
-
       await runGatewayStartupSequence({
         port: this.status.port,
         hasOwnedProcess: () => this.process != null && this.ownsProcess,

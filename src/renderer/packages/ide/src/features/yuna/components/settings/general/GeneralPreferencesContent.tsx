@@ -16,6 +16,7 @@ import { SettingsCapabilityPanel } from '../SettingsCapabilityPanel';
 import { SettingsPreferencesSection } from '../SettingsPreferencesSection';
 import { SettingsRoleModelsPanel } from '../SettingsRoleModelsPanel';
 import { GeneralIdentitySection } from './GeneralIdentitySection';
+import { GeneralPetSection } from './GeneralPetSection';
 import { GeneralProxySection } from './GeneralProxySection';
 import { GeneralVoiceSection } from './GeneralVoiceSection';
 
@@ -97,6 +98,8 @@ export function GeneralPreferencesContent(props: GeneralPreferencesContentProps)
 			<SettingsPreferencesSection value={props.startupWindowPreference} onChange={props.onChangeStartupWindowPreference} />
 
 			<GeneralVoiceSection shell={props.shell} />
+
+			<GeneralPetSection shell={props.shell} />
 
 			<GeneralIdentitySection providerIdentity={props.providerIdentity} onChange={props.onChangeProviderIdentity} />
 

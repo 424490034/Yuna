@@ -48,7 +48,7 @@ export const ControlCenterPanel: React.FC<ControlCenterPanelProps> = ({
     <ControlCenterQuickSettings
       awake={panel.awake}
       monitor={panel.monitor}
-      kkOrb={panel.kkOrb}
+      pet={panel.pet}
       quickDockSync={panel.quickDockSync}
       onOpenSystem={panel.onOpenSystem}
     />

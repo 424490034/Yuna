@@ -223,6 +223,7 @@ export interface InteractionState {
 }
 
 /** 工具栏按钮类型 */
+/** 工具栏按钮类型 */
 export type ToolbarButtonType = 'chat' | 'voice';
 
 /** 模型信息（前端使用） */
@@ -237,24 +238,4 @@ export interface KKModelInfo {
   color: string;
   /** 服务商 */
   provider: string;
-}
-
-/** 模型切换结果（前端使用） */
-export interface KKModelSwitchResult {
-  /** 是否成功 */
-  success: boolean;
-  /** 模型信息 */
-  model: KKModelInfo | null;
-  /** 错误信息 */
-  error: string | null;
-}
-
-/** 截图结果（前端使用） */
-export interface KKScreenshotResult {
-  /** 是否成功 */
-  success: boolean;
-  /** 文件路径 */
-  filepath: string | null;
-  /** 错误信息 */
-  error: string | null;
 }

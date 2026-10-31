@@ -1,12 +1,11 @@
 // info 设置页面 - Tab 切换架构
-// info 精灵球配置（AIKK）+ 联网搜索 + 文档处理
+// info 联网搜索 + 文档处理
 import React, { useState } from 'react';
 import styled from 'styled-components';
 import { Tabs } from 'antd';
 import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
-import { AIKKSettings } from './components/AIKK/AIKKSettings';
 import { WebSearchSettings } from './components/WebSearchSettings';
 import { FileProcessingTabContent } from './components/FileProcessingTabContent';
 
@@ -56,11 +55,6 @@ const TabContent = styled.div`
 /** 设置页面 Tab 配置 */
 const SETTINGS_TABS = [
   {
-    key: 'aikk',
-    label: '精灵球配置',
-    children: <AIKKSettings />,
-  },
-  {
     key: 'websearch',
     label: '联网搜索',
     children: <WebSearchSettings />,
@@ -75,7 +69,7 @@ const SETTINGS_TABS = [
 /** 设置页面主组件 */
 export const TraceSettingsPage: React.FC = () => {
   /** 当前激活的 Tab */
-  const [activeTab, setActiveTab] = useState<string>('aikk');
+  const [activeTab, setActiveTab] = useState<string>('websearch');
 
   return (
     <Wrapper>
@@ -83,7 +77,7 @@ export const TraceSettingsPage: React.FC = () => {
         <TitleSection>
           <Title>设置</Title>
           <Subtitle>
-            精灵球配置、联网搜索与文档处理
+            联网搜索与文档处理
           </Subtitle>
         </TitleSection>
       </Header>

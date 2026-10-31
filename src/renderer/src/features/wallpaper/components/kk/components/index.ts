@@ -9,7 +9,3 @@ export type {
   LyricsMessage,
   LyricsMessageType,
 } from './LyricsOverlay';
-export { Toolbar } from './Toolbar';
-export type { ToolbarProps } from './Toolbar';
-export { InputBar } from './InputBar';
-export type { InputBarProps } from './InputBar';

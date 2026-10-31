@@ -83,20 +83,6 @@ export const Apps = [
     ],
   },
   {
-    type: SettingMenuType.Tile,
-    name: 'aiKK 人格配置',
-    desc: 'AI 人格预设和人设文件生成',
-    icon: '🤖',
-    menuKey: SettingsMenuKeys.AIKKConfig,
-    childMenu: [
-      {
-        type: SettingMenuType.CustomComp,
-        menuKey: SettingsMenuKeys.AIKKConfig,
-        childMenu: [],
-      },
-    ],
-  },
-  {
     type: SettingMenuType.TileApp,
     name: '外部访问安全',
     desc: '外部局域网访问的 TOTP 二次验证管理',

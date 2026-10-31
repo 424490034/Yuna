@@ -90,21 +90,8 @@ export type TerminalSessionExitEvent = {
   signal?: number;
 };
 
-const AIKK_EVENT_CHANNELS = [
-  'aikk-message',
-  'aikk-status-change',
-  'aikk-mood-change',
-  'aikk-model-changed',
-  'aikk-diagnostic-updated',
-  'aikk-desktop-command',
-  'aikk-recording-session-change',
-] as const;
-
-type AIKKEventChannel = (typeof AIKK_EVENT_CHANNELS)[number];
-
-const isAIKKEventChannel = (channel: string): channel is AIKKEventChannel => {
-  return AIKK_EVENT_CHANNELS.includes(channel as AIKKEventChannel);
-};
+/** 桌宠事件白名单频道（与主进程 petIdeEventBridge 常量一致） */
+const PET_DESKTOP_EVENT_CHANNEL = 'pet-desktop:event';
 
 export type StoreApi = {
   set: <T>(key: StoreStorageKey | string, data: T) => void;
@@ -326,18 +313,15 @@ contextBridge.exposeInMainWorld('electron', {
       };
     },
   },
-  aiKK: {
-    onEvent(channel: string, func: (payload: unknown) => void) {
-      if (!isAIKKEventChannel(channel)) {
-        return undefined;
-      }
+  pet: {
+    onEvent(func: (payload: unknown) => void) {
       const subscription = (_event: IpcRendererEvent, payload: unknown) => {
         func(payload);
       };
-      ipcRenderer.on(channel, subscription);
+      ipcRenderer.on(PET_DESKTOP_EVENT_CHANNEL, subscription);
 
       return () => {
-        ipcRenderer.removeListener(channel, subscription);
+        ipcRenderer.removeListener(PET_DESKTOP_EVENT_CHANNEL, subscription);
       };
     },
   },

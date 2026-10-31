@@ -13,8 +13,6 @@ export enum SettingsMenuKeys {
   YuanSystemShortcutConfig = 'YUAN_SYSTEM_SHORTCUT_CONFIG',
   // info 乐享AI => 密钥配置页
   YuanPlatformAIAgentConfig = 'YUAN_PLATFORM_AI_AGENT_CONFIG',
-  // info 乐享AI => aiKK 人格配置页
-  AIKKConfig = 'AIKK_CONFIG',
   // info 外部访问安全 => TOTP 绑定管理页
   Security = 'SECURITY',
   Init = 'INIT',

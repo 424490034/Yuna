@@ -12,16 +12,7 @@ import {
   useRecorderFullClose,
   useRecorderFullGetDesktopSource,
 } from './apis/recorderFull';
-import {
-  useAIKKRecordingSessionAcquire,
-  useAIKKRecordingSessionRelease,
-  useAIKKRecordingSessionRenew,
-} from '../../apis/ai/aiKK';
 import { IpcMainKey } from '../../consts/ipcRenderer';
-
-const RECORDER_FULL_OWNER = 'recorder-full';
-const RECORDING_SESSION_TTL_MS = 45_000;
-const RECORDING_SESSION_RENEW_INTERVAL_MS = 30_000;
 
 // 操作栏采用 demo“键帽”风格容器
 const FloatingControlBar = styled.div`
@@ -197,8 +188,6 @@ export const RecorderFullPage = () => {
   const audioContextRef = useRef<AudioContext | null>(null);
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
   const micLevelRafRef = useRef<number | null>(null);
-  const recordingRenewTimerRef = useRef<number | null>(null);
-  const recordingSessionAcquiredRef = useRef(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   // 还原时需要恢复max-width标志
   const needsRestoreMaxWidthRef = useRef(false);
@@ -245,9 +234,6 @@ export const RecorderFullPage = () => {
   // API hooks
   const [, closeWin] = useRecorderFullClose();
   const [, getDesktopSource] = useRecorderFullGetDesktopSource();
-  const [, acquireRecordingSession] = useAIKKRecordingSessionAcquire();
-  const [, releaseRecordingSession] = useAIKKRecordingSessionRelease();
-  const [, renewRecordingSession] = useAIKKRecordingSessionRenew();
 
   function formatTime(total: number) {
     const h = Math.floor(total / 3600);
@@ -318,58 +304,9 @@ export const RecorderFullPage = () => {
     setIsMicVoiceActive(false);
   }
 
-  const stopRecordingSessionRenew = useCallback(() => {
-    if (recordingRenewTimerRef.current !== null) {
-      window.clearInterval(recordingRenewTimerRef.current);
-      recordingRenewTimerRef.current = null;
-    }
-  }, []);
-
-  const startRecordingSessionRenew = useCallback(() => {
-    stopRecordingSessionRenew();
-    recordingRenewTimerRef.current = window.setInterval(() => {
-      void renewRecordingSession({
-        data: {
-          owner: RECORDER_FULL_OWNER,
-          ttlMs: RECORDING_SESSION_TTL_MS,
-        },
-      });
-    }, RECORDING_SESSION_RENEW_INTERVAL_MS);
-  }, [renewRecordingSession, stopRecordingSessionRenew]);
-
-  const releaseRecorderFullSession = useCallback(
-    async (reason: 'manual' | 'permission-denied' | 'unmount') => {
-      stopRecordingSessionRenew();
-      if (!recordingSessionAcquiredRef.current) {
-        return;
-      }
-      recordingSessionAcquiredRef.current = false;
-      await releaseRecordingSession({
-        data: {
-          owner: RECORDER_FULL_OWNER,
-          reason,
-        },
-      });
-    },
-    [releaseRecordingSession, stopRecordingSessionRenew],
-  );
-
   async function startRecordingElectron() {
-    const session = await acquireRecordingSession({
-      data: {
-        owner: RECORDER_FULL_OWNER,
-        sourceKind: 'mixed',
-        ttlMs: RECORDING_SESSION_TTL_MS,
-      },
-    });
-    if (!session?.data?.success) {
-      return;
-    }
-    recordingSessionAcquiredRef.current = true;
-
-    try {
-      const resp = await getDesktopSource();
-      const source = resp?.data ?? null;
+    const resp = await getDesktopSource();
+    const source = resp?.data ?? null;
 
     if (!source || !source.id) {
       const fallback = await navigator.mediaDevices.getDisplayMedia({
@@ -377,7 +314,6 @@ export const RecorderFullPage = () => {
         audio: true,
       });
       setupRecorder(fallback);
-      startRecordingSessionRenew();
       return;
     }
 
@@ -424,12 +360,7 @@ export const RecorderFullPage = () => {
       ...destination.stream.getAudioTracks(),
     ]);
 
-      setupRecorder(mixedStream);
-      startRecordingSessionRenew();
-    } catch (err) {
-      await releaseRecorderFullSession('permission-denied');
-      throw err;
-    }
+    setupRecorder(mixedStream);
   }
 
   // 静音/取消静音
@@ -475,7 +406,6 @@ export const RecorderFullPage = () => {
       mediaStream.current?.getTracks().forEach((t) => t.stop());
       micStream.current?.getTracks().forEach((t) => t.stop());
       stopMicLevelMonitor();
-      void releaseRecorderFullSession('manual');
       audioContextRef.current?.close();
       audioContextRef.current = null;
       micAnalyserRef.current = null;
@@ -556,7 +486,6 @@ export const RecorderFullPage = () => {
   }
 
   function handleCloseWin() {
-    void releaseRecorderFullSession('manual');
     closeWin();
   }
 
@@ -626,12 +555,6 @@ export const RecorderFullPage = () => {
     },
     [handleResizeMouseMove, handleResizeMouseUp],
   );
-
-  useEffect(() => {
-    return () => {
-      void releaseRecorderFullSession('unmount');
-    };
-  }, [releaseRecorderFullSession]);
 
   // 监听容器尺寸变化，同步窗口大小
   useEffect(() => {

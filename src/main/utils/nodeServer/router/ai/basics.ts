@@ -48,8 +48,6 @@ import AIKnowledgeVectorModelEditFunc from '../../server/ai/knowledge/vectorMode
 import AIKnowledgeVectorModelDelFunc from '../../server/ai/knowledge/vectorModel/del';
 import AIKnowledgeVectorModelTestFunc from '../../server/ai/knowledge/vectorModel/test';
 
-import * as AIKKFunc from '../../server/ai/aiKK';
-
 import AIAudioTTSFunc from '../../server/ai/audio/tts';
 import AIAudioSTTFunc from '../../server/ai/audio/stt';
 import AIAudioSTTEndpointFunc from '../../server/ai/audio/sttEndpoint';
@@ -86,6 +84,15 @@ import AIMusicSunoGetFeedFunc from '../../server/ai/music/suno/getFeed';
 import AIMusicSunoFetchTasksFunc from '../../server/ai/music/suno/fetchTasks';
 
 import AISubagentRouter from './subagent';
+
+import PetDesktopStatusFunc from '../../server/ai/petDesktop/status';
+import PetDesktopOpenFunc from '../../server/ai/petDesktop/open';
+import PetDesktopShowFunc from '../../server/ai/petDesktop/show';
+import PetDesktopHideFunc from '../../server/ai/petDesktop/hide';
+import PetDesktopBoundsSetFunc from '../../server/ai/petDesktop/boundsSet';
+import PetDesktopFocusThreadFunc from '../../server/ai/petDesktop/focusThread';
+import PetDesktopForwardHitFunc from '../../server/ai/petDesktop/forwardHit';
+import PetSettingsUpdateFunc from '../../server/ai/petDesktop/settings';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
 import * as FileProcessingFunc from '../../server/ai/fileProcessing';
@@ -235,57 +242,18 @@ export default {
   [NodeIPCServerUrl.AIKnowledgeVectorModelDel]: AIKnowledgeVectorModelDelFunc,
   [NodeIPCServerUrl.AIKnowledgeVectorModelTest]: AIKnowledgeVectorModelTestFunc,
 
-  // aiKK 人格系统
-  [NodeIPCServerUrl.AIKKConfigGet]: AIKKFunc.configGet,
-  [NodeIPCServerUrl.AIKKConfigSet]: AIKKFunc.configSet,
-  [NodeIPCServerUrl.AIKKConfigReset]: AIKKFunc.configReset,
-  [NodeIPCServerUrl.AIKKPersonalityOptions]: AIKKFunc.personalityOptions,
-  [NodeIPCServerUrl.AIKKPersonalityTemplate]: AIKKFunc.personalityTemplate,
-  [NodeIPCServerUrl.AIKKFilesExisting]: AIKKFunc.filesExisting,
-  [NodeIPCServerUrl.AIKKFilesGenerate]: AIKKFunc.filesGenerate,
-  [NodeIPCServerUrl.AIKKDeployCheck]: AIKKFunc.deployCheck,
-  [NodeIPCServerUrl.AIKKDeployExecute]: AIKKFunc.deployExecute,
-  // aiKK 聊天通信
-  [NodeIPCServerUrl.AIKKChatSend]: AIKKFunc.chatSend,
-  [NodeIPCServerUrl.AIKKChatHistory]: AIKKFunc.chatHistory,
-  [NodeIPCServerUrl.AIKKChatReset]: AIKKFunc.chatReset,
-  [NodeIPCServerUrl.AIKKPetStatus]: AIKKFunc.petStatus,
-  [NodeIPCServerUrl.AIKKCommunicationTest]: AIKKFunc.communicationTest,
-  [NodeIPCServerUrl.AIKKDiagnosticStatus]: AIKKFunc.diagnosticStatus,
-  [NodeIPCServerUrl.AIKKEventsRecent]: AIKKFunc.eventsRecent,
-  [NodeIPCServerUrl.AIKKNotifyStatus]: AIKKFunc.notifyStatus,
-  [NodeIPCServerUrl.AIKKNotifyReceive]: AIKKFunc.notifyReceive,
-  [NodeIPCServerUrl.AIKKRecordingSessionAcquire]: AIKKFunc.recordingSessionAcquire,
-  [NodeIPCServerUrl.AIKKRecordingSessionRelease]: AIKKFunc.recordingSessionRelease,
-  [NodeIPCServerUrl.AIKKRecordingSessionStatus]: AIKKFunc.recordingSessionStatus,
-  [NodeIPCServerUrl.AIKKRecordingSessionRenew]: AIKKFunc.recordingSessionRenew,
-  [NodeIPCServerUrl.AIKKDesktopStatus]: AIKKFunc.desktopStatus,
-  [NodeIPCServerUrl.AIKKDesktopOpen]: AIKKFunc.desktopOpen,
-  [NodeIPCServerUrl.AIKKDesktopShow]: AIKKFunc.desktopShow,
-  [NodeIPCServerUrl.AIKKDesktopHide]: AIKKFunc.desktopHide,
-  [NodeIPCServerUrl.AIKKDesktopClose]: AIKKFunc.desktopClose,
-  [NodeIPCServerUrl.AIKKDesktopBoundsSet]: AIKKFunc.desktopBoundsSet,
-  // aiKK 语音系统
-  [NodeIPCServerUrl.AIKKVoiceSpeak]: AIKKFunc.voiceSpeak,
-  [NodeIPCServerUrl.AIKKVoiceToggle]: AIKKFunc.voiceToggle,
-  [NodeIPCServerUrl.AIKKVoiceEngineSet]: AIKKFunc.voiceEngineSet,
-  [NodeIPCServerUrl.AIKKVoiceCheck]: AIKKFunc.voiceCheck,
-  [NodeIPCServerUrl.AIKKVoiceConfigGet]: AIKKFunc.voiceConfigGet,
-  [NodeIPCServerUrl.AIKKVoiceConfigSet]: AIKKFunc.voiceConfigSet,
-  // aiKK 语音缓存系统
-  [NodeIPCServerUrl.AIKKVoiceCacheGenerate]: AIKKFunc.voiceCacheGenerate,
-  [NodeIPCServerUrl.AIKKVoiceCacheList]: AIKKFunc.voiceCacheList,
-  [NodeIPCServerUrl.AIKKVoiceCacheClear]: AIKKFunc.voiceCacheClear,
-  [NodeIPCServerUrl.AIKKVoiceCachePhrases]: AIKKFunc.voiceCachePhrases,
-  // aiKK 模型切换
-  [NodeIPCServerUrl.AIKKModelCurrent]: AIKKFunc.modelCurrent,
-  [NodeIPCServerUrl.AIKKModelSwitch]: AIKKFunc.modelSwitch,
-  [NodeIPCServerUrl.AIKKModelNext]: AIKKFunc.modelNext,
-  [NodeIPCServerUrl.AIKKModelList]: AIKKFunc.modelList,
-  // aiKK 截图
-  [NodeIPCServerUrl.AIKKScreenshot]: AIKKFunc.screenshot,
   // F38 子智能体管理
   ...AISubagentRouter,
+
+  // 桌宠窗口管理
+  [NodeIPCServerUrl.PetDesktopStatus]: PetDesktopStatusFunc,
+  [NodeIPCServerUrl.PetDesktopOpen]: PetDesktopOpenFunc,
+  [NodeIPCServerUrl.PetDesktopShow]: PetDesktopShowFunc,
+  [NodeIPCServerUrl.PetDesktopHide]: PetDesktopHideFunc,
+  [NodeIPCServerUrl.PetDesktopBoundsSet]: PetDesktopBoundsSetFunc,
+  [NodeIPCServerUrl.PetDesktopFocusThread]: PetDesktopFocusThreadFunc,
+  [NodeIPCServerUrl.PetDesktopForwardHit]: PetDesktopForwardHitFunc,
+  [NodeIPCServerUrl.PetSettingsUpdate]: PetSettingsUpdateFunc,
 
   // 本地模型管理
   [NodeIPCServerUrl.LocalModelStatus]: LocalModelFunc.status,

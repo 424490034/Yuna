@@ -10,17 +10,6 @@ export type {
   LyricsMessageType,
 } from './components/LyricsOverlay';
 
-/** aiKK Hooks 导出 */
-export {
-  useAikkListener,
-  useAikkState,
-  AIKK_IPC_CHANNELS,
-  type AikkMessage,
-  type AikkMoodChangeEvent,
-  type AikkStatusChangeEvent,
-  type AikkListenerCallbacks,
-} from './hooks';
-
 /** 类型导出 */
 export type {
   FluidOrbProps,

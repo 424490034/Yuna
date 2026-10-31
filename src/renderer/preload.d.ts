@@ -51,15 +51,6 @@ export type ElectronStore = {
   has: (storeKey: StoreStorageKey | string) => boolean;
 };
 
-export type AIKKSafeEventChannel =
-  | 'aikk-message'
-  | 'aikk-status-change'
-  | 'aikk-mood-change'
-  | 'aikk-model-changed'
-  | 'aikk-diagnostic-updated'
-  | 'aikk-desktop-command'
-  | 'aikk-recording-session-change';
-
 export interface EdgeWindowBounds {
   x: number;
   y: number;
@@ -185,11 +176,9 @@ export type IdeWindowApi = {
   ) => () => void;
 };
 
-export type AIKKSafeEventApi = {
-  onEvent: (
-    channel: AIKKSafeEventChannel,
-    func: (payload: unknown) => void,
-  ) => (() => void) | undefined;
+/** 桌宠事件 API（主进程 petIdeEventBridge 推送） */
+export type PetSafeEventApi = {
+  onEvent: (func: (payload: unknown) => void) => () => void;
 };
 
 declare global {
@@ -216,6 +205,7 @@ declare global {
         basename: (filePath: string) => string;
       };
       store: ElectronStore;
+      pet: PetSafeEventApi;
       // remote: RemoteMainInterface;
       ipcRenderer: {
         sendMessage<T = void>(channel: Channels, args?: unknown[]): T;
@@ -227,7 +217,6 @@ declare global {
         once(channel: Channels, func: (...args: unknown[]) => void): void;
         off(channel: Channels, func: (...args: unknown[]) => void): void;
       };
-      aiKK: AIKKSafeEventApi;
       edge: EdgeWindowApi;
       terminalIntegration: TerminalIntegrationWindowApi;
       ide: IdeWindowApi;

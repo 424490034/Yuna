@@ -13,6 +13,7 @@ import {
 	type GitUnavailableReason,
 } from '../../utils/gitAvailability';
 import { ComposerContextMeter } from './ComposerContextMeter';
+import { ComposerCostPill } from './ComposerCostPill';
 import type { ContextEstimate } from '../../utils/contextMeterFormat';
 import { IconChevron, IconGitSCM } from '../common/icons';
 
@@ -37,6 +38,11 @@ export type ComposerGitBranchRowProps = {
 	onBeforeToggleGitBranchPicker?: () => void;
 	/** 当前模型在设置中填写了上下文窗口时由 ChatComposer 传入 */
 	contextMeter?: ComposerContextMeterState | null;
+	/** 桌宠费用 pill 数据（会话累计 + 三桶；null=统计关闭自动隐藏） */
+	cost?: {
+		sessionCostCny: number | null;
+		buckets: { cacheRead: number; input: number; output: number } | null;
+	} | null;
 };
 
 /**
@@ -44,7 +50,7 @@ export type ComposerGitBranchRowProps = {
  * 避免 fullStatus 等更新时整份 composer props 引用失效。
  */
 export const ComposerGitBranchRow = forwardRef<HTMLButtonElement, ComposerGitBranchRowProps>(
-	function ComposerGitBranchRow({ onBeforeToggleGitBranchPicker, contextMeter }, ref) {
+	function ComposerGitBranchRow({ onBeforeToggleGitBranchPicker, contextMeter, cost }, ref) {
 		const { shell, t } = useAppShellChromeCore();
 		const { gitBranch, gitLines, gitStatusOk, gitBranchPickerOpen } = useAppShellGitMeta();
 		const { setGitBranchPickerOpen } = useAppShellGitActions();
@@ -93,6 +99,12 @@ export const ComposerGitBranchRow = forwardRef<HTMLButtonElement, ComposerGitBra
 							t={t}
 						/>
 					) : null}
+					<ComposerCostPill
+						sessionCostCny={cost?.sessionCostCny ?? null}
+						turnCostCny={null}
+						buckets={cost?.buckets ?? null}
+						t={t}
+					/>
 					<button
 						ref={ref}
 						type="button"

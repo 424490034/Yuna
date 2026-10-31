@@ -8,7 +8,6 @@ import type { Channels } from '../main/preload';
 import type { VideoGetInitCoverInWorkerProps } from '../main/utils/node/workers/screenshot_worker';
 import type { StoreStorageKey } from '../main/consts';
 import type {
-  AIKKSafeEventChannel,
   EdgeWindowBounds,
   EdgeWindowApi,
   IdeWindowApi,
@@ -192,13 +191,10 @@ export function injectBrowserMock(): void {
         warn(`IPC off: ${String(_channel)}`);
       },
     },
-    aiKK: {
-      onEvent: (
-        _channel: AIKKSafeEventChannel,
-        _func: (payload: unknown) => void,
-      ) => {
-        warn(`aiKK.onEvent: ${String(_channel)}`);
-        return undefined;
+    pet: {
+      onEvent: (_func: (payload: unknown) => void) => {
+        warn('pet.onEvent');
+        return () => {};
       },
     },
     edge: mockEdge,

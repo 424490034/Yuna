@@ -35,14 +35,6 @@ import {
   AudioFrequencySource,
   AudioFrequencySourceKeys,
 } from '../../../components/AudioVisualization/types/audioFrequencyConsts';
-import {
-  useAIKKVoiceToggle,
-  useAIKKVoiceEngineSet,
-  useAIKKScreenshot,
-  useAIKKChatReset,
-  useAIKKVoiceCacheGenerate,
-  useAIKKVoiceCacheClear,
-} from '../../../../../apis/ai/aiKK';
 
 export type MacContextActionResult = {
   type: 'handled' | 'component' | 'ignore' | 'close';
@@ -80,8 +72,6 @@ export const useMacContextAction = () => {
     setMacOSAudioVisualizationVariant,
     setMacOSAudioVisualizationAudioSource,
     setMacOSKKOrbFixedPositionEnabled,
-    setMacOSKKOrbVoiceEnabled,
-    setMacOSKKOrbVoiceEngine,
   } = useContextMenu();
   const { dockPosition, menuBarPosition, updateSettings } = useMacOSSettings();
   const { setDesktopAppViewMode } = useWindowViewMode();
@@ -101,14 +91,6 @@ export const useMacContextAction = () => {
   const [, lastVideoFetch] = useDesktopVideoLastCheckout();
   const [, nextVideoFetch] = useDesktopVideoNextCheckout();
   const [, { onDockInitAppStart }] = useSystemStart();
-
-  /** 精灵球 API hooks */
-  const [, voiceToggleFetch] = useAIKKVoiceToggle();
-  const [, voiceEngineSetFetch] = useAIKKVoiceEngineSet();
-  const [, screenshotFetch] = useAIKKScreenshot();
-  const [, chatResetFetch] = useAIKKChatReset();
-  const [, voiceCacheGenerateFetch] = useAIKKVoiceCacheGenerate();
-  const [, voiceCacheClearFetch] = useAIKKVoiceCacheClear();
 
   const resolveLayoutSettings = useCallback(
     (
@@ -511,42 +493,6 @@ export const useMacContextAction = () => {
           setMacOSKKOrbFixedPositionEnabled(enabled);
           return { type: 'handled' };
         }
-
-        case MacContextActionKeys.KKOrbVoiceToggle: {
-          const voiceEnabled = item.payload === 'true';
-          setMacOSKKOrbVoiceEnabled(voiceEnabled);
-          voiceToggleFetch({ data: { enabled: voiceEnabled } });
-          return { type: 'handled' };
-        }
-
-        case MacContextActionKeys.KKOrbVoiceEngineChange: {
-          const engine = item.payload as 'edge' | 'minimax';
-          if (engine) {
-            setMacOSKKOrbVoiceEngine(engine);
-            voiceEngineSetFetch({ data: { engine } });
-          }
-          return { type: 'handled' };
-        }
-
-        case MacContextActionKeys.KKOrbScreenshot: {
-          screenshotFetch({ data: { reason: 'context-menu' } });
-          return { type: 'handled' };
-        }
-
-        case MacContextActionKeys.KKOrbChatReset: {
-          chatResetFetch({ data: { agentId: undefined } });
-          return { type: 'handled' };
-        }
-
-        case MacContextActionKeys.KKOrbVoiceCacheGenerate: {
-          voiceCacheGenerateFetch({ data: { force: false } });
-          return { type: 'handled' };
-        }
-
-        case MacContextActionKeys.KKOrbVoiceCacheClear: {
-          voiceCacheClearFetch();
-          return { type: 'handled' };
-        }
       }
 
       return { type: 'close' };
@@ -574,19 +520,11 @@ export const useMacContextAction = () => {
       setMacOSAudioVisualizationVariant,
       setMacOSAudioVisualizationAudioSource,
       setMacOSKKOrbFixedPositionEnabled,
-      setMacOSKKOrbVoiceEnabled,
-      setMacOSKKOrbVoiceEngine,
       openInternalApp,
       dockItems,
       openCmd,
       openPowerShell,
       openCodeCli,
-      voiceToggleFetch,
-      voiceEngineSetFetch,
-      screenshotFetch,
-      chatResetFetch,
-      voiceCacheGenerateFetch,
-      voiceCacheClearFetch,
       pinTemporaryItem,
       setDesktopAppViewMode,
       updateSettings,
