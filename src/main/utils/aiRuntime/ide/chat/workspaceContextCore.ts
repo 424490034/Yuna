@@ -7,6 +7,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { createGitignoreCascade, fsGitignoreIo } from '../../../gitignoreCascadeCore';
 import { FsScanCache, runCachedScanAsync, type FsWalkOptions } from './fsScanCacheCore';
 import { walkWorkspace, type WalkIo } from './workspaceWalkCore';
 
@@ -306,6 +307,7 @@ async function countFilesUnderDir(absDir: string): Promise<number> {
       followLinks: 'never',
       detail: 'minimal',
       order: 'unordered',
+      gitignore: createGitignoreCascade(absDir, fsGitignoreIo),
     },
     localWalkIo,
   );
@@ -581,7 +583,7 @@ export async function listWorkspaceRelativeFiles(
     ignoreDirs: [...skipDirs],
     maxFiles,
     followLinks: false,
-    respectGitignore: false,
+    respectGitignore: true,
   };
   return runCachedScanAsync(
     workspaceScanCache,
@@ -598,6 +600,7 @@ export async function listWorkspaceRelativeFiles(
           followLinks: 'never',
           detail: 'minimal',
           order: 'path',
+          gitignore: createGitignoreCascade(scanRoot, fsGitignoreIo),
         },
         localWalkIo,
       );
