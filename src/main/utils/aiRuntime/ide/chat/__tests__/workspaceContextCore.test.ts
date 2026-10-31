@@ -80,29 +80,29 @@ describe('expandUserTextWithWorkspaceFiles 目录引用', () => {
 
   const known = ['README.md', 'src/a.ts', 'src/nested/b.ts'];
 
-  it('@目录引用 注入提示块（含文件计数），不展开内容', () => {
-    const out = expandUserTextWithWorkspaceFiles('帮我分析 @src 这个目录', root, known);
+  it('@目录引用 注入提示块（含文件计数），不展开内容', async () => {
+    const out = await expandUserTextWithWorkspaceFiles('帮我分析 @src 这个目录', root, known);
     expect(out).toContain('### 工作区目录: src');
     expect(out).toContain('包含 2 个文件');
     expect(out).not.toContain('```');
     expect(out).not.toContain('export const a');
   });
 
-  it('@文件引用 仍注入文件内容块', () => {
-    const out = expandUserTextWithWorkspaceFiles('看看 @src/a.ts', root, known);
+  it('@文件引用 仍注入文件内容块', async () => {
+    const out = await expandUserTextWithWorkspaceFiles('看看 @src/a.ts', root, known);
     expect(out).toContain('### 工作区文件: src/a.ts');
     expect(out).toContain('export const a = 1;');
   });
 
-  it('目录与文件前缀并存：@文件精确路径优先命中文件', () => {
-    const out = expandUserTextWithWorkspaceFiles('看 @src/a.ts 与 @src', root, known);
+  it('目录与文件前缀并存：@文件精确路径优先命中文件', async () => {
+    const out = await expandUserTextWithWorkspaceFiles('看 @src/a.ts 与 @src', root, known);
     expect(out).toContain('### 工作区文件: src/a.ts');
     expect(out).toContain('### 工作区目录: src');
   });
 
-  it('无命中时原文返回', () => {
+  it('无命中时原文返回', async () => {
     const text = '没有任何引用的消息';
-    expect(expandUserTextWithWorkspaceFiles(text, root, known)).toBe(text);
+    expect(await expandUserTextWithWorkspaceFiles(text, root, known)).toBe(text);
   });
 });
 

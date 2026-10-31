@@ -45,7 +45,7 @@ describe('workspaceContextCore @ 引用展开', () => {
     expect(refs).toEqual([]);
   });
 
-  it('真实目录列举跳过 node_modules 与隐藏目录', () => {
+  it('真实目录列举跳过 node_modules 与隐藏目录', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wsctx-'));
     try {
       fs.mkdirSync(path.join(tmp, 'src'), { recursive: true });
@@ -54,7 +54,7 @@ describe('workspaceContextCore @ 引用展开', () => {
       fs.writeFileSync(path.join(tmp, 'src', 'a.ts'), 'x');
       fs.writeFileSync(path.join(tmp, 'node_modules', 'x', 'i.js'), 'x');
       fs.writeFileSync(path.join(tmp, '.git', 'config'), 'x');
-      const files = listWorkspaceRelativeFiles(tmp);
+      const files = await listWorkspaceRelativeFiles(tmp);
       expect(files).toContain('src/a.ts');
       expect(files.some((f) => f.includes('node_modules'))).toBe(false);
       expect(files.some((f) => f.includes('.git'))).toBe(false);

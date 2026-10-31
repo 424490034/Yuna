@@ -5009,19 +5009,19 @@ const MULTI_ROOT_ENUMERATE_OPTS = {
  * 参考候选以绝对路径形态天然与主根相对模式隔离（相对 scope/pattern 不会误命中）。
  * 分组形态供 glob 每根独立过滤与窗口预截断（参考根结果不因主根命中过多被挤占）
  */
-function collectMultiRootCandidateGroups(
+async function collectMultiRootCandidateGroups(
   workspaceRoot: string | undefined,
   referenceRoots?: string[],
-): string[][] {
+): Promise<string[][]> {
   const groups: string[][] = [];
   if (workspaceRoot) {
-    groups.push(listWorkspaceRelativeFiles(workspaceRoot, Infinity, MULTI_ROOT_ENUMERATE_OPTS));
+    groups.push(await listWorkspaceRelativeFiles(workspaceRoot, Infinity, MULTI_ROOT_ENUMERATE_OPTS));
   }
   for (const root of referenceRoots ?? []) {
     if (!root || !root.trim()) continue;
     const prefix = `${path.resolve(root).replace(/\\/g, '/').replace(/\/+$/, '')}/`;
     groups.push(
-      listWorkspaceRelativeFiles(root, Infinity, MULTI_ROOT_ENUMERATE_OPTS).map(
+      (await listWorkspaceRelativeFiles(root, Infinity, MULTI_ROOT_ENUMERATE_OPTS)).map(
         (rel) => `${prefix}${rel}`,
       ),
     );
@@ -6043,7 +6043,7 @@ export async function buildIdeToolSet(
         // info 无上限全量枚举：候选不截断，命中数按全量统计——
         // info 枚举阶段截断会让大仓库后字母序目录（含根级 package.json）整树漏出候选集误报不存在
         // info 多根工作区：参考项目根以「根绝对路径 + / + 相对」形态并入候选集，按根分组
-        const candidateGroups = collectMultiRootCandidateGroups(workspaceRoot, referenceRoots);
+        const candidateGroups = await collectMultiRootCandidateGroups(workspaceRoot, referenceRoots);
         // info 可选子目录限定：模式拼接子目录前缀（与 语义一致，相对搜索根匹配）
         // info 规范化：去 './' 前缀；绝对路径且位于工作区内时转为相对（越界拒绝）
         let scopeDir = (input.path ?? '').trim().replace(/\\/g, '/');
@@ -15923,7 +15923,7 @@ export async function runIdeChatTurn(
       });
     }
     // info @ 引用展开：最后一条 user 消息中的 @工作区文件 注入文件内容（仅影响发往模型的副本）
-    const expandedHistory = cloneMessagesWithExpandedLastUser(
+    const expandedHistory = await cloneMessagesWithExpandedLastUser(
       compactedHistory,
       workspaceRoot,
       turnWorkspaceFiles,

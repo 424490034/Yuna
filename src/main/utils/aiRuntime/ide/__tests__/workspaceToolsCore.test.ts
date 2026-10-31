@@ -178,7 +178,7 @@ describe('workspaceToolsCore 读/搜工具纯核心', () => {
 });
 
 describe('listWorkspaceRelativeFiles 枚举顺序与配额语义', () => {
-  it('当前层文件先于子目录收集：根级文件不会被深层大目录挤掉配额', () => {
+  it('当前层文件先于子目录收集：根级文件不会被深层大目录挤掉配额', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'yuna-glob-'));
     try {
       // info aaa/ 11 个文件填满配额（字母序先于 package.json），复现根级文件漏枚举
@@ -190,14 +190,14 @@ describe('listWorkspaceRelativeFiles 枚举顺序与配额语义', () => {
       writeFileSync(path.join(root, 'zdir', 'README.md'), 'x');
       writeFileSync(path.join(root, 'package.json'), '{}');
 
-      const files = listWorkspaceRelativeFiles(root, 12);
+      const files = await listWorkspaceRelativeFiles(root, 12);
       // info 当前层文件优先：package.json 第一位，配额耗尽只丢深层 zdir
       expect(files[0]).toBe('package.json');
       expect(files).toHaveLength(12);
       expect(files).not.toContain('zdir/README.md');
 
       // info 无上限枚举（glob/grep/@ 展开调用形态）：全量收集 + 匹配后截断
-      const all = listWorkspaceRelativeFiles(root, Infinity);
+      const all = await listWorkspaceRelativeFiles(root, Infinity);
       expect(all).toHaveLength(13);
       expect(all).toContain('package.json');
       expect(all).toContain('zdir/README.md');
