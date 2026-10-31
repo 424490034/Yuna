@@ -35,8 +35,10 @@ function resolveSchemePromptDoc(scheme: string, fallback: string): string {
 /** skill:// 内置 fallback 文案（目录缺失时的兜底；正文与 urlscheme/url-skill.md 一致） */
 const FALLBACK_SKILL_PROMPT_DOC = [
 	'skill://<name> — 读取技能 SKILL.md 全文；skill://<name>/<path> 读取技能目录内相对路径资源。',
+	'命名空间化技能（如插件技能 `<ns>/<name>`）用 `skill://<ns>/<path...>` 寻址：首段与技能名拼合精确匹配，命中命名空间技能后其余段为技能内路径；未命中命名空间时按裸技能名解读。',
 	'匹配到技能时必须先 read skill://<name> 获取正文再执行。',
-	'未被本地技能占用的 skill:// URI 若由 MCP server 广播，将自动路由到该资源（本地技能恒优先）。',
+	'未被本地技能占用的 skill:// URI 若由 MCP server 广播具体资源，将自动路由到该资源（本地技能恒优先；该兜底仅精确匹配已广播的资源 URI，不做 URI 模板匹配）。',
+	'URI 模板（如 notes://item/{id}）只经显式 `mcp://` 读取参与匹配；skill:// 不做模板展开。',
 ].join('\n');
 
 /** mcp:// 内置 fallback 文案（目录缺失时的兜底；正文与 urlscheme/url-mcp.md 一致） */
@@ -44,6 +46,7 @@ const FALLBACK_MCP_PROMPT_DOC = [
 	'mcp://<resource-uri> — 读取 MCP server 广播的资源。',
 	'无对应处理器的自定义 scheme URI（如 server 广播的原生资源地址）也会自动路由到广播它的 MCP server。',
 	'URI 模板（如 notes://item/{id}）同样参与匹配；读取失败时错误信息会列出全部可用资源与模板。',
+	'模板匹配只发生在显式 `mcp://` 读取路径；skill:// 未知名兜底仅精确匹配已广播的具体资源 URI，不做模板匹配。',
 ].join('\n');
 
 /** memory:// 内置 fallback 文案（目录缺失时的兜底；正文与 urlscheme/url-memory.md 一致） */
@@ -59,10 +62,11 @@ const FALLBACK_RULE_PROMPT_DOC =
 
 /** history:// 内置 fallback 文案（目录缺失时的兜底；正文与 urlscheme/url-history.md 一致） */
 const FALLBACK_HISTORY_PROMPT_DOC = [
-	'history:// — 会话历史索引（只读）：列出已注册会话及其转录入口（id/status/kind/parent/最近活动五列）。',
-	'history://<threadId> — 读取该会话的完整转录 markdown（Entry 标头含 Parent/Timestamp，消息体按结构化块渲染；索引不含未注册会话）。',
+	'history:// — 会话历史索引（只读）：列出已注册会话及其转录入口（id/status/kind/parent/最近活动五列；索引同样含磁盘转录行并标注来源）。',
+	'history://<threadId> — 读取该会话的完整转录 markdown（Entry 标头含 Parent/Timestamp，消息体按结构化块渲染）。',
 	'history://current/full — 当前会话分支全量转录：压缩前原文、压缩边界（首个保留条目与压缩前 token 数）与摘要卡按分支顺序内联，不折叠。',
 	'history://current/compacted — 当前会话分支折叠视图：压缩区间折叠为摘要，与模型上下文同口径。',
+	'大转录用行选择器分页读取：history://current/full:1-200 或 history://<threadId>:1-200（:raw 保留原样行）。',
 	'磁盘上的会话文件同样以格式化 markdown 返回（不是原始 JSONL）；运行中尚未落盘的会话给出起始时间占位。',
 	'需要回顾早期会话内容、工具调用与上下文压缩前的原文时使用（当前会话上下文只含压缩后的视图）。',
 ].join('\n');
@@ -81,6 +85,7 @@ const FALLBACK_AGENT_PROMPT_DOC = [
 const FALLBACK_PROC_PROMPT_DOC = [
 	'proc:// — 后台任务、运行中子代理与常驻服务列表；proc://<id> — 单目标状态（任务给结果/错误，子代理给活动与 agent:// 转录指针，服务附日志尾部与日志文件定位）。',
 	'proc://<id>/streams 列出后台任务保留的管道流；proc://<id>/streams/<n> 读取第 n 条流的保留字节（仅挂载了流记录器的任务可读）。',
+	'流式输出被 `| tail`/`| grep` 等管道截留期间，读 /streams/<n> 即可看到已流出的字节；禁止为看到输出而重跑原命令。',
 	'write proc://<id>/kill 终止任务/子代理/服务（无需内容，可省略 content）；write proc://<service>（content 为其 stdin，空 content 为回车）向常驻服务写入输入；write proc://<service>/mode content 为 persist、session 或 detached 切换服务生命周期。',
 	'stdin 与 mode 仅常驻服务可用；进程内任务与子代理无输入通道，写入会被拒绝并引导用 kill。读取 /kill、/mode 不产生任何效果（只可写入）。',
 ].join('\n');
@@ -95,12 +100,16 @@ const FALLBACK_LOCAL_PROMPT_DOC = [
 const FALLBACK_IDE_PROMPT_DOC = [
 	'ide:// — IDE 内置文档清单（内置提示词语料按分类分组）；ide://<key> — 读取单条文档正文。',
 	'文档 key 形如 agent.system.base（见清单）；用户覆盖生效时以覆盖文本为准。',
+	'grep/glob 的 path 可为内部 URL（如 ide://），在该资源作用域内匹配。',
+	'仅在需要了解本机 harness（内置提示词语料/能力清单）时再读取；日常任务直接按已有工具与技能执行，无需先浏览清单。',
 ].join('\n');
 
 /** ssh:// 内置 fallback 文案（目录缺失时的兜底；正文与 urlscheme/url-ssh.md 一致） */
 const FALLBACK_SSH_PROMPT_DOC = [
 	'ssh://<profile>/<远程路径> — 读取远端文件内容（目录给单层列表）；write 同样可用：经 SFTP 上传写回远端文件（exec 档审批），并非只读。',
-	'profile 为终端配置的 SSH 连接名（见终端面板）；仅按名寻址已配置的 Profile 目标，不接受 user@/端口覆盖，未配置的任意目的地请改用 shell 命令。',
+	'裸 `ssh://`（或 `ssh:///`）不带 host 时列出全部已配置 SSH 主机的索引清单。',
+	'profile 为终端配置的 SSH 连接名（见终端面板；名称含特殊字符时用百分号编码）；仅按名寻址已配置的 Profile 目标，不接受 user@/端口覆盖，未配置的任意目的地请改用 shell 命令。',
+	'路径中字面出现 `:` `?` `#` 时须百分号编码为 %3A %3F %23（`:N-M` 行选择器与 authority 尾部端口除外），否则会被误解析为选择器/查询/片段。',
 	'路径 `/~` 与 `/~/...` 展开为该连接账号的远端 HOME（`/~user` 具名用户路径不支持）。',
 	'远端须以 POSIX 语义寻址：`/` 分隔的绝对路径；读取仅接受 UTF-8 文本且单文件 ≤1 MiB（超限/二进制/特殊文件显式拒绝，改用 sshfs 挂载或远端 shell 命令）。',
 	'远端资源不可本地定位（无本地后备路径），搜索走虚拟资源通道。',

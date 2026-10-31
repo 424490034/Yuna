@@ -5,6 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { IdeUrlRouter } from '../../ide/chat/ideUrlRouterCore';
+import { expandTildePath } from '../../ide/chat/restrictedFolderCore';
 
 // info 递归搜索树键前缀（\0 不可能出现在真实路径/URL 中，键天然不透明）
 const APPROVAL_TREE_SEARCH_PREFIX = 'tree\0';
@@ -16,6 +17,16 @@ const APPROVAL_TREE_SEARCH_PREFIX = 'tree\0';
  */
 export function approvalTreeSearchKey(directoryKey: string): string {
   return `${APPROVAL_TREE_SEARCH_PREFIX}${directoryKey}`;
+}
+
+/**
+ * 树键反查目录键：还原铸造该树键的目录键。
+ * 非树键返回 undefined（目录受限判定等场景需要从树键还原作用目录）。
+ */
+export function approvalTreeSearchFolderKey(key: string): string | undefined {
+  return key.startsWith(APPROVAL_TREE_SEARCH_PREFIX)
+    ? key.slice(APPROVAL_TREE_SEARCH_PREFIX.length)
+    : undefined;
 }
 
 /** 解析最深已存在祖先的 realpath（目标尚不存在时也可归一） */
@@ -41,6 +52,15 @@ function realpathThroughMissing(target: string): string {
 export function approvalCacheKeyForPath(target: string): string {
   const resolved = realpathThroughMissing(target);
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+/**
+ * read/write/edit 目标文件键派生：绝对化 + symlink 穿越 + Windows 大小写折叠。
+ * 三种入参形态（绝对路径 / 相对路径 / 缺失尾部）统一走同一归一，键与既有
+ * 文件系统审批键完全同构（复用 approvalCacheKeyForPath，grant 可跨工具命中）。
+ */
+export function approvalKeyForFilePath(filePath: string): string {
+  return approvalCacheKeyForPath(filePath);
 }
 
 /** 目录审批键：文件键 + 尾部分隔符（目录授权专属形态，与文件键天然不等） */
@@ -149,6 +169,151 @@ export function isApprovalPublicUrl(url: string): boolean {
     return true;
   }
   return true;
+}
+
+/**
+ * 公网读豁免：目标键为公网 http(s)/无 scheme 域名形态 URL 时读取免审批。
+ * isApprovalPublicUrl 判定的语义封装——生产接线于 searchApprovalTargets 的
+ * 搜索根审批键派生（公网根不产键即跳过审批检查）；read 工具主链
+ * （ideNativeTools read 分支 / executeInternalUrlRead）无审批决策点，
+ * 未来 readTier 门接入读审批时可复用本判定。
+ * 内网/回环/文件键/树键/内部 URL 均不豁免（返回 false）。
+ */
+export function shouldExemptPublicUrlRead(targetKey: string): boolean {
+  return isReadableWebUrl(targetKey) && isApprovalPublicUrl(targetKey);
+}
+
+/**
+ * 目标键是否指向真实文件：树键恒 false（不透明键，磁盘上无对应物）；
+ * 内部 URL 与可读公网 URL 非文件；其余按 statSync 判定——
+ * 目录为 false，文件为 true，尚不存在的路径按文件算（write 目标靠审批才存在）。
+ */
+export function approvalTargetNamesFile(target: string): boolean {
+  // info 递归搜索树键是不透明键：磁盘上没有东西叫这个名字，永不为文件
+  if (target.startsWith(APPROVAL_TREE_SEARCH_PREFIX)) {
+    return false;
+  }
+  // info 已注册内部 URL 与可读公网 URL 不是文件
+  if (normalizeApprovalTargetUrl(target) !== undefined || isReadableWebUrl(target)) {
+    return false;
+  }
+  try {
+    return !fs.statSync(target).isDirectory();
+  } catch {
+    return true;
+  }
+}
+
+// info 目录列举扫描上限：超出后计数为下界，巨目录不会拖死审批提示
+const APPROVAL_FOLDER_SCAN_LIMIT = 200;
+
+/** 目录一层授权可达的内容：自身条目（最多 limit 条具名） */
+export interface ApprovalFolderListing {
+  /** 条目名（排序后，目录带尾斜杠），至多 limit 条 */
+  readonly entries: readonly string[];
+  /** 超出 limit 未具名的条目数 */
+  readonly rest: number;
+  readonly folders: number;
+  readonly files: number;
+  readonly total: number;
+  /** 扫描在上限处停止，各计数为下界 */
+  readonly truncated: boolean;
+}
+
+/**
+ * 目录键一层内容列举（供审批提示展示「目录授权将放行什么」）：
+ * 只列一层——目录授权就覆盖这么深；目录条目带尾斜杠（它们需各自审批）。
+ * 异步读取并在 {@link APPROVAL_FOLDER_SCAN_LIMIT} 处截断，巨目录不阻塞事件循环；
+ * 目录不可读返回 undefined。
+ */
+export async function approvalFolderListing(
+  directory: string,
+  limit: number,
+): Promise<ApprovalFolderListing | undefined> {
+  let handle: fs.Dir;
+  try {
+    handle = await fs.promises.opendir(directory);
+  } catch {
+    return undefined;
+  }
+  const scanned: string[] = [];
+  let folders = 0;
+  let total = 0;
+  let truncated = false;
+  try {
+    for await (const entry of handle) {
+      if (scanned.length >= APPROVAL_FOLDER_SCAN_LIMIT) {
+        truncated = true;
+        break;
+      }
+      const isFolder = entry.isDirectory();
+      if (isFolder) {
+        folders++;
+      }
+      total++;
+      scanned.push(isFolder ? `${entry.name}/` : entry.name);
+    }
+  } catch {
+    // info 中途读失败仍展示已列出的部分
+  } finally {
+    await handle.close().catch(() => {});
+  }
+  scanned.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const entries = scanned.slice(0, Math.max(0, limit));
+  return { entries, rest: total - entries.length, folders, files: total - folders, total, truncated };
+}
+
+/** candidate 是否为 root 自身或其下级（键域内比较，兄弟前缀天然不误配） */
+function isApprovalPathWithin(rootKey: string, candidateKey: string): boolean {
+  const relative = path.relative(rootKey, candidateKey);
+  if (relative === '') {
+    return true;
+  }
+  // info `..name` 是下级不是逃逸：仅 `..` 段开头才离开 root
+  return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`);
+}
+
+/**
+ * 受限目录升级理由（按键比对）：目标键命中受限目录时返回提示理由，未命中返回 undefined。
+ * 受限目录覆盖自身及全部下级；树键根在受限目录上方同样命中（递归会读入受限内容）；
+ * 配置条目支持 ~ 与相对路径（相对条目按 cwd 解析，缺省进程 cwd）；
+ * URL 类目标键（内部/公网）与目录无涉，恒 undefined。
+ * @param key 审批目标键（文件键/目录键/树键）
+ * @param restrictedFolders 受限目录配置条目
+ * @param cwd 相对条目的解析基准（缺省进程 cwd）
+ */
+export function restrictedFolderReason(
+  key: string,
+  restrictedFolders: readonly string[],
+  cwd?: string,
+): string | undefined {
+  if (restrictedFolders.length === 0) {
+    return undefined;
+  }
+  // info 树键还原目录键并标记递归；非树键按原键单层判定
+  const treeFolder = approvalTreeSearchFolderKey(key);
+  const subjectKey = treeFolder ?? key;
+  const recursive = treeFolder !== undefined;
+  // info URL 类目标键不是绝对路径，与目录无涉
+  if (!path.isAbsolute(subjectKey)) {
+    return undefined;
+  }
+  const base = cwd ?? process.cwd();
+  for (const entry of restrictedFolders) {
+    if (typeof entry !== 'string' || entry.trim() === '') {
+      continue;
+    }
+    // info 与配置同形态展示（未大小写折叠），键比对走同一归一
+    const label = path.resolve(base, expandTildePath(entry.trim()));
+    const folderKey = approvalCacheKeyForPath(label);
+    if (
+      isApprovalPathWithin(folderKey, subjectKey) ||
+      (recursive && isApprovalPathWithin(subjectKey, folderKey))
+    ) {
+      return `受限目录：${label}`;
+    }
+  }
+  return undefined;
 }
 
 /**

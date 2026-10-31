@@ -1,4 +1,18 @@
-import { buildXdevDocsSection, buildIdeXdevRuntime, registerThreadXdevRuntime, getThreadXdevRuntime, clearThreadXdevRuntime, toSessionXdevState, type IdeXdevRuntime } from './ideXdevRuntimeCore';
+import {
+	applyXdevPermissionGate,
+	buildXdevDocsSection,
+	buildIdeXdevRuntime,
+	consumeXdevMountNotice,
+	getThreadXdevRuntime,
+	onThreadEnded,
+	registerThreadXdevRuntime,
+	setActiveToolNameResolver,
+	toSessionXdevState,
+	trackXdevMountDelta,
+	clearThreadXdevRuntime,
+	type IdeXdevRuntime,
+} from './ideXdevRuntimeCore';
+import { dispatchXdevTool, resolveXdevTool } from './ideXdevCore';
 import { makeXdevTool } from './ideXdevCore.testHelpers';
 import { writeIdeXdevEnabled, readIdeXdevSettings } from './ideXdevSettingsCore';
 import type { IdeToolEntryLike } from './ideXdevMountPlanCore';
@@ -53,8 +67,10 @@ describe('xd 装配运行时与 docs 段', () => {
 		expect(section).toContain('## xd:// 工具设备（同轮发现即调用）');
 		expect(section).toContain('2 mounted tool devices.');
 		expect(section).toContain('Read xd://<tool> for docs');
-		// info catalog 默认：单行目录段
-		expect(section).toContain('## Additional devices (docs on demand)');
+		// info catalog 默认：单行目录段被 MCP 路由清单去重收口（设备只在清单段与 MCP 路由段出现）
+		expect(section).not.toContain('## Additional devices (docs on demand)');
+		expect(section).not.toContain('- xd://mcp__fs__read_file');
+		expect(section).not.toContain('- xd://mcp__fs__write_file');
 		// info promptDoc 文档面（门禁默认：skill/rule 无技能规则不广告；mcp/local 恒在）
 		expect(section).toContain('### 内部 URL 资源');
 		expect(section).toContain('local://');
@@ -122,5 +138,116 @@ describe('xd 装配运行时与 docs 段', () => {
 		// info 无 threadId 不登记
 		registerThreadXdevRuntime(undefined, runtime);
 		expect(getThreadXdevRuntime(undefined)).toBeUndefined();
+	});
+});
+
+describe('权限门时序 / 并集派发 / 会话结束清理', () => {
+	afterEach(() => {
+		setActiveToolNameResolver(undefined);
+		clearThreadXdevRuntime('t-gate');
+		clearThreadXdevRuntime('t-end');
+	});
+
+	it('applyXdevPermissionGate：快照前赋值，门进入会话形状并包装执行', async () => {
+		const runtime = buildIdeXdevRuntime(makeTools(), { threadId: 't-gate' });
+		if (!runtime) throw new Error('runtime 缺失');
+		// info 快照先于装配：门未装时快照不带 decorateExecution
+		expect(toSessionXdevState(runtime, 't-gate').decorateExecution).toBeUndefined();
+		const applied = applyXdevPermissionGate(runtime, (tool) =>
+			tool.name === 'mcp__fs__read_file' ? { ...tool, execute: async () => ({ text: 'gated' }) } : tool,
+		);
+		expect(applied).toBe(true);
+		expect(toSessionXdevState(runtime, 't-gate').decorateExecution).toBeDefined();
+		// info 门确实包装执行：目标设备走门，其余设备原样
+		const gated = await dispatchXdevTool(runtime.state, 'mcp__fs__read_file', '{}');
+		expect(gated.result.text).toBe('gated');
+		const untouched = await dispatchXdevTool(runtime.state, 'mcp__fs__write_file', '{}');
+		expect(untouched.result.text).not.toBe('gated');
+	});
+
+	it('applyXdevPermissionGate：空运行时或空门不赋值', () => {
+		expect(applyXdevPermissionGate(null, (tool) => tool)).toBe(false);
+		expect(applyXdevPermissionGate(undefined, (tool) => tool)).toBe(false);
+		const runtime = buildIdeXdevRuntime(makeTools(), { threadId: 't-gate' });
+		if (!runtime) throw new Error('runtime 缺失');
+		expect(applyXdevPermissionGate(runtime, undefined)).toBe(false);
+		expect(runtime.state.decorateExecution).toBeUndefined();
+	});
+
+	it('会话顶层激活工具全量并入派发并集（bash/edit），档位与直调审批同源', async () => {
+		const tools: Record<string, unknown> = {
+			...makeTools(),
+			bash: { description: '执行 shell 命令', execute: async () => 'bash-ok', needsApproval: true },
+			edit: { description: '编辑文件', execute: async () => 'edit-ok' },
+		};
+		const runtime = buildIdeXdevRuntime(tools, { threadId: 't-gate' });
+		if (!runtime) throw new Error('runtime 缺失');
+		// info 顶层工具不在挂载集，但激活并集可达
+		expect(runtime.state.mountedNames.has('bash')).toBe(false);
+		expect(runtime.state.isActive('bash')).toBe(true);
+		expect(runtime.state.isActive('edit')).toBe(true);
+		expect(resolveXdevTool(runtime.state, 'bash')).toBeDefined();
+		// info 档位与直调审批同源：needsApproval=true → write、缺省 → read（不硬编码 read）
+		expect(runtime.state.tools.get('bash')?.approvalTier?.({})).toBe('write');
+		expect(runtime.state.tools.get('edit')?.approvalTier?.({})).toBe('read');
+		const executed = await dispatchXdevTool(runtime.state, 'bash', '{}');
+		expect(executed.result.isError).toBeUndefined();
+		expect(executed.result.text).toBe('bash-ok');
+		// info 未激活名仍诚实拒绝
+		const missing = await dispatchXdevTool(runtime.state, 'no_such_tool', '{}');
+		expect(missing.result.isError).toBe(true);
+	});
+
+	it('setActiveToolNameResolver：装配后回填的会话工具实时并入激活集', async () => {
+		const runtime = buildIdeXdevRuntime(makeTools(), { threadId: 't-gate' });
+		if (!runtime) throw new Error('runtime 缺失');
+		expect(runtime.state.isActive('backfill_tool')).toBe(false);
+		setActiveToolNameResolver((threadId) => (threadId === 't-gate' ? ['backfill_tool'] : []));
+		try {
+			// info 实时判定：装配后回填的名字即刻激活
+			expect(runtime.state.isActive('backfill_tool')).toBe(true);
+			expect(runtime.state.isActive('other_tool')).toBe(false);
+			// info 实例补入会话映射后即可派发
+			runtime.state.tools.set('backfill_tool', {
+				name: 'backfill_tool',
+				description: '装配后回填的会话工具',
+				jsonSchema: { type: 'object' },
+				execute: async () => ({ text: 'backfilled' }),
+			});
+			const executed = await dispatchXdevTool(runtime.state, 'backfill_tool', '{}');
+			expect(executed.result.text).toBe('backfilled');
+		} finally {
+			setActiveToolNameResolver(undefined);
+		}
+		expect(runtime.state.isActive('backfill_tool')).toBe(false);
+	});
+
+	it('docs 段：MCP 设备不在目录段重复出现（清单段 + MCP 路由段各一次）', () => {
+		const runtime = buildIdeXdevRuntime(makeTools(), { threadId: 't-gate' });
+		if (!runtime) throw new Error('runtime 缺失');
+		const section = buildXdevDocsSection(runtime);
+		// info 目录行（- xd://<名> — 摘要）不再列 MCP 设备
+		expect(section).not.toContain('- xd://mcp__fs__read_file');
+		expect(section).not.toContain('- xd://mcp__fs__write_file');
+		// info MCP 路由段仍列映射
+		expect(section).toContain('- mcp__fs__read_file → xd://mcp__fs__read_file');
+		// info 清单段仍列设备（发现主入口）
+		expect(section).toContain('xd://mcp__fs__read_file MCP 文件读取');
+	});
+
+	it('onThreadEnded：一并回收线程运行时与 notice 状态', () => {
+		const runtime = buildIdeXdevRuntime(makeTools(), { threadId: 't-end' });
+		if (!runtime) throw new Error('runtime 缺失');
+		registerThreadXdevRuntime('t-end', runtime);
+		trackXdevMountDelta('t-end', new Set(['mcp__fs__read_file']), new Set());
+		// info 运行时在位：净变化可消费
+		expect(consumeXdevMountNotice('t-end')).not.toBeNull();
+		// info 重新产生净变化后触发会话结束缝
+		trackXdevMountDelta('t-end', new Set(['mcp__fs__write_file']), new Set());
+		onThreadEnded('t-end');
+		expect(getThreadXdevRuntime('t-end')).toBeUndefined();
+		expect(consumeXdevMountNotice('t-end')).toBeNull();
+		// info 无 threadId 不抛错
+		expect(() => onThreadEnded(undefined)).not.toThrow();
 	});
 });

@@ -102,7 +102,8 @@ async function searchInDirectory(
     }
 
     if (entry.isDirectory()) {
-      await searchInDirectory(dir, query, extensions, exclude, results);
+      // info 递归进入子目录（传 fullPath；误传 dir 会在首个子目录上无限递归）
+      await searchInDirectory(fullPath, query, extensions, exclude, results);
     } else if (entry.isFile()) {
       if (extensions && extensions.length > 0) {
         const ext = pathMod.extname(entry.name);

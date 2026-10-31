@@ -103,4 +103,6 @@ export interface UrlShellFsSessionOptions {
 	onReply?: (text: string) => void;
 	/** 审批注入缝（超档写请求会话审批链；缺省 fail-closed） */
 	requestApproval?: UrlShellApprovalFn;
+	/** 临时物化根目录（缺省系统临时目录；测试可注入受控目录隔离清理断言） */
+	tempRootDir?: string;
 }

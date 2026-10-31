@@ -90,6 +90,86 @@ export function createExecFileCli(bin: string): ForgeCli {
 /** gh CLI 实例（issue:// 与 pr:// 数据源） */
 export const ghCli: ForgeCli = createExecFileCli('gh');
 
+/** gh --json 中的可选字段（旧版 gh 不认识时需剔除重试） */
+const GH_STATE_REASON_FIELD = 'stateReason';
+
+/** PR 行内评审评论分页页大小 */
+export const REVIEW_COMMENTS_PAGE_SIZE = 100;
+
+/** PR 行内评审评论分页页数上限（接口异常时防死循环） */
+const REVIEW_COMMENTS_MAX_PAGES = 100;
+
+/** PR 文件级 diff 分页页大小（聚合 diff 超限的回退通道） */
+export const PR_DIFF_FILES_PAGE_SIZE = 100;
+
+/** PR 文件级 diff 分页页数上限（接口异常时防死循环） */
+const PR_DIFF_FILES_MAX_PAGES = 100;
+
+/** PR 文件级 diff 文件数上限（超出显式报错，防止拉爆内存） */
+export const PR_DIFF_FILES_MAX = 3000;
+
+/** 详情文件预览条数上限（超出给省略计数） */
+const FILE_PREVIEW_LIMIT = 50;
+
+/**
+ * gh --json 报错是否指向指定字段（旧版 gh 不认识该字段）。
+ * @param error 捕获到的错误
+ * @param field 目标字段名
+ * @returns 是否为该字段的 Unknown JSON field 报错
+ */
+export function ghJsonErrorNamesField(error: unknown, field: string): boolean {
+	if (!(error instanceof Error)) return false;
+	if (!/unknown json field/i.test(error.message)) return false;
+	return error.message.includes(`"${field}"`) || error.message.includes(`'${field}'`) || error.message.includes(field);
+}
+
+/**
+ * 从 --json 参数中剔除指定字段。
+ * @param args 原始 argv
+ * @param field 目标字段名
+ * @returns 剔除后的 argv；参数中无该字段返回 undefined
+ */
+export function dropJsonField(args: readonly string[], field: string): string[] | undefined {
+	const next = [...args];
+	const jsonIndex = next.indexOf('--json');
+	if (jsonIndex < 0) return undefined;
+	const fields = next[jsonIndex + 1];
+	if (!fields) return undefined;
+	const splitFields = fields.split(',');
+	const kept = splitFields.filter((candidate) => candidate !== field);
+	if (kept.length === splitFields.length) return undefined;
+	next[jsonIndex + 1] = kept.join(',');
+	return next;
+}
+
+/**
+ * 执行 gh 详情 --json（stateReason 不被识别时剔除该字段重试一次）。
+ * @param cli CLI 数据源
+ * @param args 原始 argv（含 --json 字段列表）
+ * @param options cwd 与中止信号
+ * @returns 详情对象
+ */
+async function runViewJson(
+	cli: ForgeCli,
+	args: readonly string[],
+	options: { cwd: string; signal?: AbortSignal },
+): Promise<Record<string, unknown>> {
+	let payload: string;
+	try {
+		payload = await cli.run(args, options);
+	} catch (error) {
+		if (!ghJsonErrorNamesField(error, GH_STATE_REASON_FIELD)) throw error;
+		const retryArgs = dropJsonField(args, GH_STATE_REASON_FIELD);
+		if (!retryArgs) throw error;
+		payload = await cli.run(retryArgs, options);
+	}
+	const parsed: unknown = JSON.parse(payload);
+	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+		throw new Error('gh view returned an unexpected JSON payload');
+	}
+	return parsed as Record<string, unknown>;
+}
+
 /** 会话 cwd 解析（会话上下文优先，缺省进程目录） */
 export function resolveCwd(context?: ResolveContext): string {
 	return context?.cwd ?? process.cwd();
@@ -216,6 +296,45 @@ export interface ForgeDiffPayload {
 	lines: string[];
 }
 
+/** 引号包裹的合成 diff 头（含转义序列；路径含空白/控制字符时的形态） */
+const QUOTED_DIFF_GIT_HEADER = /^diff --git "((?:\\.|[^"\\])*)" "((?:\\.|[^"\\])*)"$/;
+
+/**
+ * 还原引号包裹路径中的转义（\n \r \t \\ \" 与八进制控制符）。
+ * @param raw 引号内原文
+ * @returns 还原后的路径
+ */
+function unescapeQuotedDiffPath(raw: string): string {
+	return raw.replace(/\\(?:(\d{1,3})|(.))/g, (_match, octal: string | undefined, escaped: string | undefined) => {
+		if (octal !== undefined) return String.fromCharCode(Number.parseInt(octal, 8));
+		if (escaped === 'n') return '\n';
+		if (escaped === 'r') return '\r';
+		if (escaped === 't') return '\t';
+		return escaped ?? '';
+	});
+}
+
+/**
+ * 匹配 diff --git 头为旧/新路径（普通与引号包裹两形态）。
+ * @param line diff 头行
+ * @returns 路径对；非 diff 头返回 undefined
+ */
+function matchDiffGitHeader(line: string): { oldPath: string; path: string } | undefined {
+	const quoted = QUOTED_DIFF_GIT_HEADER.exec(line);
+	if (quoted) {
+		// info 引号内含 a/ b/ 前缀，剥除后得到纯文件路径
+		const oldToken = unescapeQuotedDiffPath(quoted[1] ?? '');
+		const newToken = unescapeQuotedDiffPath(quoted[2] ?? '');
+		return {
+			oldPath: oldToken.startsWith('a/') ? oldToken.slice(2) : oldToken,
+			path: newToken.startsWith('b/') ? newToken.slice(2) : newToken,
+		};
+	}
+	const plain = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+	if (plain) return { oldPath: plain[1] ?? '', path: plain[2] ?? '' };
+	return undefined;
+}
+
 /**
  * 解析 unified diff 为按文件切片的载荷（diff --git 头分隔）。
  * @param unified unified diff 文本
@@ -237,11 +356,11 @@ export function parseUnifiedDiff(unified: string): ForgeDiffPayload {
 	};
 	for (let index = 0; index < lines.length; index += 1) {
 		const line = lines[index] ?? '';
-		const header = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+		const header = matchDiffGitHeader(line);
 		if (header) {
 			finish(index);
-			const oldPath = header[1] ?? '';
-			const path = header[2] ?? '';
+			const oldPath = header.oldPath;
+			const path = header.path;
 			current = {
 				path,
 				additions: 0,
@@ -520,13 +639,15 @@ async function resolveRepoOrThrow(scheme: 'issue' | 'pr', repo: string | undefin
 const FALLBACK_ISSUE_PROMPT_DOC = [
 	'issue://<N> / issue://<owner>/<repo>/<N> — 读取 GitHub issue（含评论）；issue:// 列当前仓库近期 issue。',
 	'列表参数 ?state=&limit=&author=&label=；?comments=0 抑制评论。单条经本地缓存（注记新鲜度；刷新失败降级缓存并警示）。需 gh CLI 在 PATH 且会话可解析 git origin。',
+	'单条详情含 URL 行与状态原因（state reason）；缓存行按 gh 凭据指纹分账户隔离。',
 ].join('\n');
 
 /** pr:// 内置 fallback 文案（目录缺失时的兜底；正文与 urlscheme/url-pr.md 一致） */
 const FALLBACK_PR_PROMPT_DOC = [
 	'pr://<N> / pr://<owner>/<repo>/<N> — 读取 GitHub PR（含评论与 diff 指引）；pr:// 列近期 PR。',
-	'PR diff 三态：pr://<N>/diff（文件清单）、/diff/all（全量 unified diff）、/diff/<i>（单文件，1 起）；追加 ?at=<fetchedAt> 可钉住缓存代次快照。',
+	'PR diff 三态：pr://<N>/diff（文件清单）、/diff/all（全量 unified diff）、/diff/<i>（单文件，1 起）；追加 ?at=<fetchedAt> 可钉住缓存代次快照。超限大 PR 自动降级为文件级接口重组 diff，无 patch 文件（二进制/单文件过大）标记 patch unavailable。',
 	'列表参数 ?state=&limit=&author=&label=；?comments=0 抑制评论。单条/diff 经本地缓存（注记新鲜度）。需 gh CLI 在 PATH。',
+	'单条详情含 URL 行、评审决议与合并状态、文件预览（前 50 条）、Reviews 段与行内评审评论段（分页拉取，坏项跳过不截断分页）。',
 ].join('\n');
 
 /** 文档面解析（内置提示词目录优先，缺条目回退内置文本） */
@@ -582,32 +703,62 @@ async function resolveForgeUrl(
 		return await resolvePrDiffResource(scheme, url, parsed, context, cli, cache, cwd);
 	}
 	const repo = await resolveRepoOrThrow(scheme, parsed.repo, context);
+	// info issue 补 url 与 stateReason；PR 补 url/评审决议/合并状态/文件/评审
 	const jsonFields =
 		scheme === 'issue'
-			? ['number', 'title', 'state', 'stateReason', 'author', 'labels', 'createdAt', 'updatedAt', 'body', 'comments']
-			: ['number', 'title', 'state', 'isDraft', 'author', 'baseRefName', 'headRefName', 'labels', 'createdAt', 'updatedAt', 'body', 'comments'];
+			? ['number', 'title', 'state', 'stateReason', 'author', 'labels', 'createdAt', 'updatedAt', 'url', 'body', 'comments']
+			: [
+					'number',
+					'title',
+					'state',
+					'isDraft',
+					'author',
+					'baseRefName',
+					'headRefName',
+					'labels',
+					'createdAt',
+					'updatedAt',
+					'url',
+					'reviewDecision',
+					'mergeStateStatus',
+					'files',
+					'reviews',
+					'body',
+					'comments',
+				];
 	const lookup = await cache.getOrFetchView<Record<string, unknown>>({
 		repo,
 		kind: scheme,
 		number: parsed.number,
 		includeComments: parsed.comments,
 		fetchFresh: async () => {
+			const cliOptions = { cwd, ...(context?.signal ? { signal: context.signal } : {}) };
 			let item: Record<string, unknown>;
 			try {
-				item = JSON.parse(
-					await cli.run([scheme, 'view', String(parsed.number), '--repo', repo, '--json', jsonFields.join(',')], {
-						cwd,
-						...(context?.signal ? { signal: context.signal } : {}),
-					}),
-				) as Record<string, unknown>;
+				item = await runViewJson(cli, [scheme, 'view', String(parsed.number), '--repo', repo, '--json', jsonFields.join(',')], cliOptions);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				throw new Error(`${scheme}:// resolution failed: ${message}`);
 			}
-			return { rendered: renderSingleItem(scheme, repo, item, parsed.comments), payload: item };
+			// info PR 行内评审评论走 gh api 分页；拉取失败降级为不可用注记而非整体失败
+			if (scheme === 'pr' && parsed.comments && typeof item.number === 'number') {
+				try {
+					item.reviewComments = await fetchPrReviewComments(cli, repo, item.number, cliOptions);
+				} catch (error) {
+					const message = error instanceof Error ? error.message : String(error);
+					item.reviewCommentsError = message.slice(0, 200);
+				}
+			}
+			return {
+				rendered: renderSingleItem(scheme, repo, item, parsed.comments),
+				payload: item,
+				...(typeof item.url === 'string' && item.url ? { sourceUrl: item.url } : {}),
+			};
 		},
 	});
 	const notes: string[] = [formatFreshnessNote(lookup.status, lookup.fetchedAt)];
+	// info source_url 供缓存行溯源（渲染正文之外的权威页面地址）
+	if (lookup.sourceUrl) notes.push(`Source page: ${lookup.sourceUrl}`);
 	if (!parsed.comments) notes.push('Comments disabled');
 	if (scheme === 'pr') notes.push(`Diff: pr://${repo}/${parsed.number}/diff`);
 	const content =
@@ -654,10 +805,15 @@ async function resolvePrDiffResource(
 		number: parsed.number,
 		includeComments: false,
 		fetchFresh: async () => {
-			const unified = await cli.run(['pr', 'diff', String(parsed.number), '--repo', repo], {
-				cwd,
-				...(context?.signal ? { signal: context.signal } : {}),
-			});
+			const cliOptions = { cwd, ...(context?.signal ? { signal: context.signal } : {}) };
+			let unified: string;
+			try {
+				unified = await cli.run(['pr', 'diff', String(parsed.number), '--repo', repo], cliOptions);
+			} catch (error) {
+				// info 聚合 diff 超限（大 PR）：降级为文件级 API 分页重组，其余错误原样上抛
+				if (!isPrDiffTooLargeError(error)) throw error;
+				unified = await fetchPrDiffViaFilesApi(cli, repo, parsed.number, cliOptions);
+			}
 			const payload = parseUnifiedDiff(unified);
 			return { rendered: unified, payload: payload.files };
 		},
@@ -686,7 +842,352 @@ async function resolvePrDiffResource(
 	return { ...resource, notes: [...(resource.notes ?? []), freshness, ...(snapshotQuery ? [`Pin snapshot: ${baseUrl}/diff${snapshotQuery}`] : [])] };
 }
 
-/** 渲染单条视图（标题 + 字段 + 正文 + 评论） */
+/** gh api 行内评审评论项（规范化后的形状） */
+interface GhReviewComment {
+	/** 评论 id（数字；坏项判定依据） */
+	id: number;
+	/** 作者登录名 */
+	author?: string;
+	/** 评论正文 */
+	body?: string;
+	/** 创建时刻 */
+	createdAt?: string;
+	/** 回复目标评论 id */
+	inReplyToId?: number;
+	/** diff 行号（缺省取原始行号） */
+	line?: number;
+	/** 文件路径 */
+	path?: string;
+	/** diff 侧 */
+	side?: string;
+	/** 页面地址 */
+	url?: string;
+}
+
+/**
+ * 规范化 gh api 评论项；坏项（非对象或缺数字 id）返回 null。
+ * @param raw 原始条目
+ * @returns 规范化评论；坏项 null
+ */
+function normalizeReviewComment(raw: unknown): GhReviewComment | null {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+	const entry = raw as Record<string, unknown>;
+	if (typeof entry.id !== 'number') return null;
+	const comment: GhReviewComment = { id: entry.id };
+	if (typeof entry.user === 'object' && entry.user) {
+		const login = (entry.user as Record<string, unknown>).login;
+		if (typeof login === 'string') comment.author = login;
+	}
+	if (typeof entry.body === 'string') comment.body = entry.body;
+	if (typeof entry.created_at === 'string') comment.createdAt = entry.created_at;
+	if (typeof entry.in_reply_to_id === 'number') comment.inReplyToId = entry.in_reply_to_id;
+	const line = typeof entry.line === 'number' ? entry.line : entry.original_line;
+	if (typeof line === 'number') comment.line = line;
+	if (typeof entry.path === 'string') comment.path = entry.path;
+	if (typeof entry.side === 'string') comment.side = entry.side;
+	if (typeof entry.html_url === 'string') comment.url = entry.html_url;
+	return comment;
+}
+
+/**
+ * 分页拉取 PR 行内评审评论（坏项跳过但绝不截断后续分页）。
+ * @param cli CLI 数据源
+ * @param repo 仓库引用（可带 host）
+ * @param number PR 编号
+ * @param options cwd 与中止信号
+ * @returns 规范化评论列表
+ */
+async function fetchPrReviewComments(
+	cli: ForgeCli,
+	repo: string,
+	number: number,
+	options: { cwd: string; signal?: AbortSignal },
+): Promise<GhReviewComment[]> {
+	const first = repo.trim().split('/')[0] ?? '';
+	const hasHost = first.includes('.');
+	const host = hasHost ? first : undefined;
+	const slug = hasHost ? repo.slice(repo.indexOf('/') + 1) : repo;
+	const comments: GhReviewComment[] = [];
+	for (let page = 1; page <= REVIEW_COMMENTS_MAX_PAGES; page += 1) {
+		const args = [
+			'api',
+			...(host ? ['--hostname', host] : []),
+			'--method',
+			'GET',
+			`/repos/${slug}/pulls/${number}/comments`,
+			'-F',
+			`per_page=${REVIEW_COMMENTS_PAGE_SIZE}`,
+			'-F',
+			`page=${page}`,
+		];
+		const parsed: unknown = JSON.parse(await cli.run(args, options));
+		if (!Array.isArray(parsed)) throw new Error('gh api pull review comments returned an unexpected JSON payload');
+		for (const raw of parsed) {
+			const comment = normalizeReviewComment(raw);
+			if (comment) comments.push(comment);
+		}
+		// info 按原始页长度翻页：坏项被过滤也不提前截断后续分页
+		if (parsed.length < REVIEW_COMMENTS_PAGE_SIZE) break;
+	}
+	return comments;
+}
+
+/** gh api pulls/{n}/files 单条目（patch 对二进制/过大文件缺省） */
+export interface GhPrDiffFileEntry {
+	/** 文件路径 */
+	filename?: string;
+	/** 重命名前路径 */
+	previous_filename?: string;
+	/** 变更状态（added/removed/renamed/modified） */
+	status?: string;
+	/** 新增行数 */
+	additions?: number;
+	/** 删除行数 */
+	deletions?: number;
+	/** unified diff 片段（可缺省） */
+	patch?: string;
+}
+
+/**
+ * 识别 gh pr diff 的聚合超限错误（HTTP 406 / 行数上限 / too_large）。
+ * @param error 捕获到的错误
+ * @returns 是否为聚合 diff 超限错误
+ */
+export function isPrDiffTooLargeError(error: unknown): boolean {
+	const message = error instanceof Error ? error.message : String(error);
+	return (
+		/\bHTTP 406\b/.test(message) ||
+		/exceeded the maximum number of lines/i.test(message) ||
+		/\btoo_large\b/.test(message)
+	);
+}
+
+/**
+ * 格式化合成 diff 头中的路径（含空白/引号/控制字符时引号包裹并转义）。
+ * @param prefix a/ 或 b/ 前缀
+ * @param path 文件路径
+ * @returns diff 头路径 token
+ */
+export function formatSyntheticDiffPath(prefix: 'a/' | 'b/', path: string): string {
+	const prefixedPath = `${prefix}${path}`;
+	// info 控制字符/空白/引号/反斜杠触发引号包裹（否则按原样输出）
+	const needsQuoting = Array.from(prefixedPath).some((char) => {
+		const code = char.charCodeAt(0);
+		return code < 32 || /\s/.test(char) || char === '"' || char === '\\';
+	});
+	if (!needsQuoting) return prefixedPath;
+	let escaped = '';
+	for (const char of prefixedPath) {
+		switch (char) {
+			case '\\':
+				escaped += '\\\\';
+				break;
+			case '"':
+				escaped += '\\"';
+				break;
+			case '\n':
+				escaped += '\\n';
+				break;
+			case '\r':
+				escaped += '\\r';
+				break;
+			case '\t':
+				escaped += '\\t';
+				break;
+			default: {
+				const code = char.charCodeAt(0);
+				escaped += code < 32 ? `\\${code.toString(8).padStart(3, '0')}` : char;
+			}
+		}
+	}
+	return `"${escaped}"`;
+}
+
+/**
+ * 由单条文件级 API 条目合成 diff --git 段（段边界与聚合 diff 输出一致）。
+ * 无 patch 的条目（二进制/单文件过大）以标记行保留可见性而非丢弃。
+ * @param file 文件级条目
+ * @returns 合成段；缺 filename 返回 undefined
+ */
+export function buildSyntheticDiffSection(file: GhPrDiffFileEntry): string | undefined {
+	const newPath = file.filename;
+	if (!newPath) return undefined;
+	const status = file.status ?? 'modified';
+	const oldPath = file.previous_filename ?? newPath;
+	const oldDiffPath = formatSyntheticDiffPath('a/', oldPath);
+	const newDiffPath = formatSyntheticDiffPath('b/', newPath);
+	const lines: string[] = [`diff --git ${oldDiffPath} ${newDiffPath}`];
+	if (status === 'added') {
+		lines.push('new file mode 100644');
+	} else if (status === 'removed') {
+		lines.push('deleted file mode 100644');
+	} else if (status === 'renamed' || file.previous_filename) {
+		lines.push(`rename from ${oldPath}`, `rename to ${newPath}`);
+	}
+	if (typeof file.patch === 'string' && file.patch.length > 0) {
+		lines.push(status === 'added' ? '--- /dev/null' : `--- ${oldDiffPath}`);
+		lines.push(status === 'removed' ? '+++ /dev/null' : `+++ ${newDiffPath}`);
+		lines.push(file.patch);
+	} else {
+		lines.push(`* patch unavailable (binary or too large); additions ${file.additions ?? 0}, deletions ${file.deletions ?? 0}`);
+	}
+	return lines.join('\n');
+}
+
+/**
+ * 分页拉取文件级接口并重组 unified diff（聚合 diff 超限的回退通道）。
+ * 文件级 patch 不受聚合行数上限约束，超大 PR 也能重组出完整段边界。
+ * @param cli CLI 数据源
+ * @param repo 仓库引用（可带 host）
+ * @param number PR 编号
+ * @param options cwd 与中止信号
+ * @returns 重组后的 unified diff 文本
+ */
+async function fetchPrDiffViaFilesApi(
+	cli: ForgeCli,
+	repo: string,
+	number: number,
+	options: { cwd: string; signal?: AbortSignal },
+): Promise<string> {
+	const first = repo.trim().split('/')[0] ?? '';
+	const hasHost = first.includes('.');
+	const host = hasHost ? first : undefined;
+	const slug = hasHost ? repo.slice(repo.indexOf('/') + 1) : repo;
+	/** 执行 gh api GET 并解析 JSON */
+	const runApi = async (path: string, extra: readonly string[]): Promise<unknown> => {
+		const args = ['api', ...(host ? ['--hostname', host] : []), '--method', 'GET', path, ...extra];
+		return JSON.parse(await cli.run(args, options)) as unknown;
+	};
+	// info 文件数上限预检：超限显式报错，防止上千文件拉爆内存
+	const pull = await runApi(`/repos/${slug}/pulls/${number}`, []);
+	const changedFiles =
+		pull && typeof pull === 'object' && !Array.isArray(pull) && typeof (pull as Record<string, unknown>).changed_files === 'number'
+			? ((pull as Record<string, unknown>).changed_files as number)
+			: 0;
+	if (changedFiles > PR_DIFF_FILES_MAX) {
+		throw new Error(
+			`pull request changes ${changedFiles} files, exceeding the ${PR_DIFF_FILES_MAX}-file limit for the per-file diff API`,
+		);
+	}
+	const sections: string[] = [];
+	for (let page = 1; page <= PR_DIFF_FILES_MAX_PAGES; page += 1) {
+		const parsed = await runApi(`/repos/${slug}/pulls/${number}/files`, [
+			'-F',
+			`per_page=${PR_DIFF_FILES_PAGE_SIZE}`,
+			'-F',
+			`page=${page}`,
+		]);
+		if (!Array.isArray(parsed)) throw new Error('gh api pull files returned an unexpected JSON payload');
+		for (const raw of parsed) {
+			if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+			const section = buildSyntheticDiffSection(raw as GhPrDiffFileEntry);
+			if (section) sections.push(section);
+		}
+		// info 按原始页长度翻页：坏项被过滤也不提前截断后续分页
+		if (parsed.length < PR_DIFF_FILES_PAGE_SIZE) break;
+	}
+	// info 尾部换行与聚合输出一致，保证按 diff --git 切分的边界相同
+	return sections.length > 0 ? `${sections.join('\n')}\n` : '';
+}
+
+/**
+ * 渲染 PR 文件预览（前 FILE_PREVIEW_LIMIT 条，超出给省略计数）。
+ * @param value files 字段
+ * @returns 段落行
+ */
+function formatPrFiles(value: unknown): string[] {
+	if (!Array.isArray(value) || value.length === 0) return [];
+	const lines = [`## Files (${value.length})`, ''];
+	for (const raw of value.slice(0, FILE_PREVIEW_LIMIT)) {
+		const file = (raw ?? {}) as Record<string, unknown>;
+		const filePath = typeof file.path === 'string' ? file.path : '(unknown file)';
+		const changeType = typeof file.changeType === 'string' && file.changeType ? file.changeType : 'CHANGED';
+		const additions = typeof file.additions === 'number' ? file.additions : 0;
+		const deletions = typeof file.deletions === 'number' ? file.deletions : 0;
+		lines.push(`- ${filePath} [${changeType}] (+${additions} -${deletions})`);
+	}
+	if (value.length > FILE_PREVIEW_LIMIT) lines.push(`[…${value.length - FILE_PREVIEW_LIMIT} files elided…]`);
+	return lines;
+}
+
+/**
+ * 渲染 PR Reviews 段（评审状态、提交与正文）。
+ * @param value reviews 字段
+ * @returns 段落行；空列表返回空数组
+ */
+function formatReviewsSection(value: unknown): string[] {
+	if (!Array.isArray(value) || value.length === 0) return [];
+	const lines = [`## Reviews (${value.length})`, ''];
+	value.forEach((raw, index) => {
+		if (index > 0) lines.push('');
+		const review = (raw ?? {}) as Record<string, unknown>;
+		const login = (review.author as { login?: string } | undefined)?.login ?? 'unknown';
+		const submittedAt = typeof review.submittedAt === 'string' ? review.submittedAt : '';
+		const reviewState = typeof review.state === 'string' && review.state ? ` [${review.state}]` : '';
+		const commit = review.commit as { oid?: unknown } | undefined;
+		const oid = commit && typeof commit.oid === 'string' ? commit.oid : '';
+		lines.push(`### @${login}${submittedAt ? ` - ${submittedAt}` : ''}${reviewState}`);
+		if (oid) lines.push('', `Commit: ${oid.slice(0, 8)}`);
+		lines.push('', typeof review.body === 'string' && review.body.trim() ? review.body : '_(no review body)_');
+	});
+	return lines;
+}
+
+/**
+ * 渲染 PR 行内评审评论段（位置、侧、回复与地址）。
+ * @param value reviewComments 字段
+ * @returns 段落行；空列表返回空数组
+ */
+function formatReviewCommentsSection(value: unknown): string[] {
+	if (!Array.isArray(value) || value.length === 0) return [];
+	const lines = [`## Review Comments (${value.length})`, ''];
+	value.forEach((raw, index) => {
+		if (index > 0) lines.push('');
+		const comment = (raw ?? {}) as Record<string, unknown>;
+		const login = (comment.author as { login?: string } | undefined)?.login ?? 'unknown';
+		const createdAt = typeof comment.createdAt === 'string' ? comment.createdAt : '';
+		lines.push(`### @${login}${createdAt ? ` · ${createdAt}` : ''}`);
+		const path = typeof comment.path === 'string' ? comment.path : '';
+		const line = typeof comment.line === 'number' ? comment.line : undefined;
+		if (path) lines.push(`Location: ${line === undefined ? path : `${path}:${line}`}`);
+		if (typeof comment.side === 'string' && comment.side) lines.push(`Side: ${comment.side}`);
+		if (typeof comment.inReplyToId === 'number') lines.push(`Reply to: ${comment.inReplyToId}`);
+		if (typeof comment.url === 'string' && comment.url) lines.push(`URL: ${comment.url}`);
+		lines.push('', typeof comment.body === 'string' && comment.body ? comment.body : '_(no comment body)_');
+	});
+	return lines;
+}
+
+/**
+ * 渲染普通评论段（启用评论时恒渲染；空态给占位）。
+ * @param value comments 字段
+ * @returns 段落行
+ */
+function formatCommentsSection(value: unknown): string[] {
+	const list = Array.isArray(value) ? value : [];
+	const lines = [`## Comments${list.length > 0 ? ` (${list.length})` : ''}`, ''];
+	if (list.length === 0) {
+		lines.push('_(no comments)_');
+		return lines;
+	}
+	list.forEach((raw, index) => {
+		if (index > 0) lines.push('');
+		const comment = (raw ?? {}) as Record<string, unknown>;
+		const login = (comment.author as { login?: string } | undefined)?.login ?? '?';
+		const createdAt = typeof comment.createdAt === 'string' ? comment.createdAt : '';
+		lines.push(`### @${login} (${createdAt})`, '', typeof comment.body === 'string' ? comment.body : '');
+	});
+	return lines;
+}
+
+/**
+ * 渲染单条视图（标题 + 字段 + 正文 + 文件预览 + 评审 + 评论）。
+ * @param scheme issue 或 pr
+ * @param repo 仓库引用
+ * @param item 详情对象
+ * @param comments 是否渲染评论相关段落
+ * @returns markdown 正文
+ */
 function renderSingleItem(scheme: 'issue' | 'pr', repo: string, item: Record<string, unknown>, comments: boolean): string {
 	const number = item.number ?? '?';
 	const title = item.title ?? '(no title)';
@@ -694,35 +1195,48 @@ function renderSingleItem(scheme: 'issue' | 'pr', repo: string, item: Record<str
 	const author = (item.author as { login?: string } | undefined)?.login ?? '?';
 	const draft = scheme === 'pr' && item.isDraft === true ? ' [draft]' : '';
 	const labels = ((item.labels ?? []) as Array<{ name?: string }>).map((label) => label.name).filter(Boolean).join(', ');
-	const created = item.createdAt ?? '';
-	const updated = item.updatedAt ?? '';
+	const created = typeof item.createdAt === 'string' ? item.createdAt : '';
+	const updated = typeof item.updatedAt === 'string' ? item.updatedAt : '';
+	// info 状态原因仅 issue 返回（完成/不计划等关闭原因）
+	const stateReason = typeof item.stateReason === 'string' ? item.stateReason : '';
+	const reviewDecision = typeof item.reviewDecision === 'string' ? item.reviewDecision : '';
+	const mergeStateStatus = typeof item.mergeStateStatus === 'string' ? item.mergeStateStatus : '';
+	const url = typeof item.url === 'string' ? item.url : '';
 	const body = typeof item.body === 'string' && item.body.trim() ? item.body : '_(no description)_';
-	const sections = [
-		`# ${scheme}://${repo}/${number}: ${title}`,
-		'',
-		`- State: **${state}${draft}**`,
-		`- Author: @${author}`,
-		labels ? `- Labels: ${labels}` : '',
-		created ? `- Created: ${created}` : '',
-		updated ? `- Updated: ${updated}` : '',
-		scheme === 'pr' && typeof item.baseRefName === 'string' ? `- Branch: \`${item.headRefName ?? '?'}\` → \`${item.baseRefName}\`` : '',
-		'',
-		'## Description',
-		'',
-		body,
-	];
-	if (comments) {
-		const list = (item.comments ?? []) as Array<{ author?: { login?: string }; body?: string; createdAt?: string }>;
-		sections.push('', '## Comments', '');
-		if (list.length === 0) {
-			sections.push('_(no comments)_');
-		} else {
-			for (const comment of list) {
-				sections.push(`### @${comment.author?.login ?? '?'} (${comment.createdAt ?? ''})`, '', comment.body ?? '', '');
-			}
-		}
+	const lines: string[] = [`# ${scheme}://${repo}/${number}: ${title}`, '', `- State: **${state}${draft}**`];
+	if (stateReason) lines.push(`- State reason: ${stateReason}`);
+	lines.push(`- Author: @${author}`);
+	if (labels) lines.push(`- Labels: ${labels}`);
+	if (created) lines.push(`- Created: ${created}`);
+	if (updated) lines.push(`- Updated: ${updated}`);
+	if (scheme === 'pr' && typeof item.baseRefName === 'string') {
+		lines.push(`- Branch: \`${typeof item.headRefName === 'string' ? item.headRefName : '?'}\` → \`${item.baseRefName}\``);
 	}
-	return `${sections.filter((line, index) => line !== '' || sections[index - 1] !== '').join('\n')}\n`;
+	// info 评审决议与合并状态仅 PR 返回
+	if (reviewDecision) lines.push(`- Review decision: ${reviewDecision}`);
+	if (mergeStateStatus) lines.push(`- Merge state: ${mergeStateStatus}`);
+	if (url) lines.push(`- URL: ${url}`);
+	lines.push('', '## Description', '', body);
+	// info 段落前补一个空行，避免连续空行
+	const appendSection = (section: string[]): void => {
+		if (section.length === 0) return;
+		if (lines[lines.length - 1] !== '') lines.push('');
+		lines.push(...section);
+	};
+	if (scheme === 'pr') appendSection(formatPrFiles(item.files));
+	if (comments) {
+		if (scheme === 'pr') {
+			appendSection(formatReviewsSection(item.reviews));
+			const reviewCommentsError = typeof item.reviewCommentsError === 'string' ? item.reviewCommentsError : '';
+			appendSection(
+				reviewCommentsError
+					? ['## Review Comments', '', `_(unavailable: ${reviewCommentsError})_`]
+					: formatReviewCommentsSection(item.reviewComments),
+			);
+		}
+		appendSection(formatCommentsSection(item.comments));
+	}
+	return `${lines.join('\n')}\n`;
 }
 
 /** 构建资源（补 size） */

@@ -15,6 +15,11 @@ export interface XdevRenderDispatch {
 	args?: Record<string, unknown>;
 	/** 审批档位（read 免审 / write 审批 / exec 特权；解析失败缺省） */
 	tier?: 'read' | 'write' | 'exec';
+	/**
+	 * 被派发工具的只读声明（工具元数据 readOnlyHint；未声明时缺省）。
+	 * 渲染层仅类型同步：XdevToolCallCard 当前无只读视觉位，不据此新造外观。
+	 */
+	readOnlyHint?: boolean;
 	/** 内层工具执行的原始结果细节 */
 	inner?: unknown;
 }

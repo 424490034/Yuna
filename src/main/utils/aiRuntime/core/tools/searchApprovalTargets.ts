@@ -12,8 +12,8 @@ import {
   approvalDirectoryKey,
   approvalTargetKey,
   approvalTreeSearchKey,
-  isApprovalPublicUrl,
   isReadableWebUrl,
+  shouldExemptPublicUrlRead,
 } from './approvalTargets';
 
 // info 执行侧路径列表分隔符（a;b / a,b / 空白分隔的多根形态）
@@ -65,8 +65,9 @@ function searchRootApprovalKey(root: string, cwd: string, recursive: boolean): s
     return undefined;
   }
   if (isReadableWebUrl(root)) {
-    // info 公网页与公开读同豁免；私网主机与文件同审
-    return isApprovalPublicUrl(root) ? undefined : approvalTargetKey(cwd, root);
+    // info 公网 URL 读免审（shouldExemptPublicUrlRead 唯一生产接线：true → 不产键即跳过审批检查）；
+    // info 内网主机与文件同审（产目标键进入审批链）
+    return shouldExemptPublicUrlRead(root) ? undefined : approvalTargetKey(cwd, root);
   }
   const router = IdeUrlRouter.instance();
   const normalized = router.normalize(root);

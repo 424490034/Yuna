@@ -2,6 +2,11 @@ import { parseInternalUrl } from './ideUrlParseCore';
 import {
 	IdeIssueUrlHandler,
 	IdePrUrlHandler,
+	buildSyntheticDiffSection,
+	dropJsonField,
+	formatSyntheticDiffPath,
+	ghJsonErrorNamesField,
+	isPrDiffTooLargeError,
 	parseForgeItemUrl,
 	parseGitRemoteRepoRef,
 	parseUnifiedDiff,
@@ -149,6 +154,23 @@ describe('forge 解析助手', () => {
 				noun: 'PR',
 			}),
 		).toThrow(/out of range/);
+	});
+
+	it('parseUnifiedDiff：引号包裹转义路径头识别为单文件切片', () => {
+		const unified = [
+			'diff --git "a/src/a b.ts" "b/src/a b.ts"',
+			'--- "a/src/a b.ts"',
+			'+++ "b/src/a b.ts"',
+			'@@ -1 +1 @@',
+			'-x',
+			'+y',
+			'',
+		].join('\n');
+		const payload = parseUnifiedDiff(unified);
+		expect(payload.files).toHaveLength(1);
+		expect(payload.files[0]?.path).toBe('src/a b.ts');
+		expect(payload.files[0]?.additions).toBe(1);
+		expect(payload.files[0]?.deletions).toBe(1);
 	});
 
 	it('parseForgeItemUrl：四形态 + enterprise 前缀 + issue 无 diff 拒绝', () => {
@@ -344,5 +366,400 @@ describe('缓存集成（注入内存门面）', () => {
 		await expect(handler.resolve(parseInternalUrl('pr://acme/app/7/diff?at=42'), { cwd: '/tmp' })).rejects.toThrow(
 			/is not available/,
 		);
+	});
+});
+
+describe('gh --json 旧版本回退', () => {
+	it('ghJsonErrorNamesField：只认 Unknown JSON field 且指向目标字段', () => {
+		expect(ghJsonErrorNamesField(new Error('gh failed: Unknown JSON field: "stateReason"'), 'stateReason')).toBe(true);
+		expect(ghJsonErrorNamesField(new Error("gh failed: Unknown JSON field: 'stateReason'"), 'stateReason')).toBe(true);
+		expect(ghJsonErrorNamesField(new Error('gh failed: Unknown JSON field: "title"'), 'stateReason')).toBe(false);
+		expect(ghJsonErrorNamesField(new Error('gh failed: authentication error'), 'stateReason')).toBe(false);
+		expect(ghJsonErrorNamesField('not-an-error', 'stateReason')).toBe(false);
+	});
+
+	it('dropJsonField：剔除字段或返回 undefined', () => {
+		expect(dropJsonField(['issue', 'view', '1', '--json', 'number,stateReason,url'], 'stateReason')).toEqual([
+			'issue',
+			'view',
+			'1',
+			'--json',
+			'number,url',
+		]);
+		expect(dropJsonField(['issue', 'view', '1', '--json', 'number,url'], 'stateReason')).toBeUndefined();
+		expect(dropJsonField(['issue', 'view', '1'], 'stateReason')).toBeUndefined();
+	});
+
+	it('stateReason 不被识别：剔除字段重试成功并渲染其余字段', async () => {
+		const seen: string[][] = [];
+		const retryPayload = JSON.stringify({
+			number: 7,
+			title: 'Bug title',
+			state: 'CLOSED',
+			author: { login: 'alice' },
+			labels: [],
+			createdAt: '2026-01-01',
+			updatedAt: '2026-01-02',
+			url: 'https://github.com/acme/app/issues/7',
+			body: 'Steps',
+			comments: [],
+		});
+		const cli = makeCli({
+			respond: (args) => {
+				seen.push([...args]);
+				const jsonFields = args[args.length - 1] ?? '';
+				if (jsonFields.includes('stateReason')) throw new Error('gh failed: Unknown JSON field: "stateReason"');
+				return retryPayload;
+			},
+		});
+		const resource = await new IdeIssueUrlHandler(cli, makeMemoryCache()).resolve(parseInternalUrl('issue://acme/app/7'), {
+			cwd: '/tmp',
+		});
+		expect(seen).toHaveLength(2);
+		expect(seen[0]?.[seen[0].length - 1]).toContain('stateReason');
+		expect(seen[1]?.[seen[1].length - 1]).not.toContain('stateReason');
+		expect(resource.content).toContain('- URL: https://github.com/acme/app/issues/7');
+		expect(resource.content).not.toContain('- State reason:');
+	});
+});
+
+describe('issue 详情增强', () => {
+	/** 含 URL 与状态原因的 issue 详情 */
+	const ISSUE_DETAIL_JSON = JSON.stringify({
+		number: 7,
+		title: 'Bug title',
+		state: 'CLOSED',
+		stateReason: 'not_planned',
+		author: { login: 'alice' },
+		labels: [{ name: 'bug' }],
+		createdAt: '2026-01-01',
+		updatedAt: '2026-01-02',
+		url: 'https://github.com/acme/app/issues/7',
+		body: 'Steps to reproduce',
+		comments: [{ author: { login: 'bob' }, body: 'reproduced', createdAt: '2026-01-03' }],
+	});
+
+	it('渲染 URL 行与状态原因，并以 source_url 注记溯源', async () => {
+		const handler = new IdeIssueUrlHandler(makeCli({ respond: () => ISSUE_DETAIL_JSON }), makeMemoryCache());
+		const resource = await handler.resolve(parseInternalUrl('issue://acme/app/7'), { cwd: '/tmp' });
+		expect(resource.content).toContain('- State reason: not_planned');
+		expect(resource.content).toContain('- URL: https://github.com/acme/app/issues/7');
+		expect(resource.notes).toContain('Source page: https://github.com/acme/app/issues/7');
+	});
+});
+
+describe('pr 详情增强', () => {
+	/** 含 URL/评审决议/合并状态/文件/评审的 PR 详情 */
+	const PR_RICH_JSON = JSON.stringify({
+		number: 9,
+		title: 'Add feature',
+		state: 'OPEN',
+		isDraft: false,
+		author: { login: 'carol' },
+		baseRefName: 'main',
+		headRefName: 'feat/x',
+		labels: [],
+		createdAt: '2026-01-01',
+		updatedAt: '2026-01-02',
+		url: 'https://github.com/acme/app/pull/9',
+		reviewDecision: 'APPROVED',
+		mergeStateStatus: 'CLEAN',
+		files: [{ path: 'src/a.ts', changeType: 'MODIFIED', additions: 3, deletions: 1 }],
+		reviews: [
+			{
+				author: { login: 'dave' },
+				state: 'APPROVED',
+				submittedAt: '2026-01-03',
+				commit: { oid: 'abcdef1234567890' },
+				body: 'lgtm',
+			},
+		],
+		body: 'description',
+		comments: [],
+	});
+
+	/** gh api 单条行内评审评论 */
+	const REVIEW_COMMENT_ITEM = JSON.stringify({
+		id: 42,
+		user: { login: 'erin' },
+		body: 'nit',
+		created_at: '2026-01-04',
+		path: 'src/a.ts',
+		line: 10,
+		side: 'RIGHT',
+		in_reply_to_id: 7,
+		html_url: 'https://github.com/acme/app/pull/9#discussion_r42',
+	});
+
+	/** 渲染 URL/评审决议/合并状态/文件预览/Reviews/行内评审评论 */
+	it('单条渲染六类增强字段', async () => {
+		const apiSeen: string[][] = [];
+		const cli = makeCli({
+			respond: (args) => {
+				if (args[0] === 'api') {
+					apiSeen.push([...args]);
+					return `[${REVIEW_COMMENT_ITEM}]`;
+				}
+				return PR_RICH_JSON;
+			},
+		});
+		const resource = await new IdePrUrlHandler(cli, makeMemoryCache()).resolve(parseInternalUrl('pr://acme/app/9'), {
+			cwd: '/tmp',
+		});
+		expect(resource.content).toContain('- URL: https://github.com/acme/app/pull/9');
+		expect(resource.content).toContain('- Review decision: APPROVED');
+		expect(resource.content).toContain('- Merge state: CLEAN');
+		expect(resource.content).toContain('## Files (1)');
+		expect(resource.content).toContain('- src/a.ts [MODIFIED] (+3 -1)');
+		expect(resource.content).toContain('## Reviews (1)');
+		expect(resource.content).toContain('### @dave - 2026-01-03 [APPROVED]');
+		expect(resource.content).toContain('Commit: abcdef12');
+		expect(resource.content).toContain('## Review Comments (1)');
+		expect(resource.content).toContain('Location: src/a.ts:10');
+		expect(resource.content).toContain('Side: RIGHT');
+		expect(resource.content).toContain('Reply to: 7');
+		expect(resource.content).toContain('URL: https://github.com/acme/app/pull/9#discussion_r42');
+		expect(apiSeen).toHaveLength(1);
+		expect(apiSeen[0]).toEqual(
+			expect.arrayContaining(['api', '--method', 'GET', '/repos/acme/app/pulls/9/comments', 'per_page=100', 'page=1']),
+		);
+	});
+
+	it('comments=0：抑制评审与评论段，且不发起 gh api 拉取', async () => {
+		let apiCalls = 0;
+		const cli = makeCli({
+			respond: (args) => {
+				if (args[0] === 'api') {
+					apiCalls += 1;
+					return '[]';
+				}
+				return PR_RICH_JSON;
+			},
+		});
+		const resource = await new IdePrUrlHandler(cli, makeMemoryCache()).resolve(
+			parseInternalUrl('pr://acme/app/9?comments=0'),
+			{ cwd: '/tmp' },
+		);
+		expect(apiCalls).toBe(0);
+		expect(resource.content).not.toContain('## Reviews');
+		expect(resource.content).not.toContain('## Review Comments');
+		expect(resource.content).not.toContain('## Comments');
+		expect(resource.content).toContain('## Files (1)');
+	});
+
+	it('文件预览：前 50 条 + 省略计数', async () => {
+		const files = Array.from({ length: 55 }, (_, index) => ({
+			path: `src/f${index}.ts`,
+			changeType: 'MODIFIED',
+			additions: 1,
+			deletions: 0,
+		}));
+		const payload = JSON.stringify({ ...JSON.parse(PR_RICH_JSON), files });
+		const cli = makeCli({
+			respond: (args) => (args[0] === 'api' ? '[]' : payload),
+		});
+		const resource = await new IdePrUrlHandler(cli, makeMemoryCache()).resolve(parseInternalUrl('pr://acme/app/9'), {
+			cwd: '/tmp',
+		});
+		expect(resource.content).toContain('## Files (55)');
+		expect(resource.content).toContain('src/f49.ts');
+		expect(resource.content).toContain('[…5 files elided…]');
+		expect(resource.content).not.toContain('src/f50.ts');
+	});
+
+	it('分页拉取：满页即使含坏项也继续翻页（坏项只跳过不截断）', async () => {
+		const pageOne = Array.from({ length: 100 }, (_, index) =>
+			index === 50 ? { user: { login: 'x' }, body: 'missing-id' } : { id: 1000 + index, user: { login: 'x' }, body: `c${index}` },
+		);
+		const pageTwo = [{ id: 2000, user: { login: 'y' }, body: 'second-page' }];
+		const apiSeen: string[][] = [];
+		const cli = makeCli({
+			respond: (args) => {
+				if (args[0] === 'api') {
+					apiSeen.push([...args]);
+					return JSON.stringify(args.includes('page=1') ? pageOne : pageTwo);
+				}
+				return PR_RICH_JSON;
+			},
+		});
+		const resource = await new IdePrUrlHandler(cli, makeMemoryCache()).resolve(parseInternalUrl('pr://acme/app/9'), {
+			cwd: '/tmp',
+		});
+		expect(apiSeen).toHaveLength(2);
+		expect(resource.content).toContain('## Review Comments (100)');
+		expect(resource.content).toContain('c0');
+		expect(resource.content).toContain('second-page');
+		expect(resource.content).not.toContain('missing-id');
+	});
+
+	it('行内评审评论拉取失败：降级为不可用段而非整体失败', async () => {
+		const cli = makeCli({ respond: () => PR_RICH_JSON });
+		const resource = await new IdePrUrlHandler(cli, makeMemoryCache()).resolve(parseInternalUrl('pr://acme/app/9'), {
+			cwd: '/tmp',
+		});
+		expect(resource.content).toContain('## Review Comments');
+		expect(resource.content).toContain('_(unavailable:');
+		expect(resource.content).toContain('- Review decision: APPROVED');
+	});
+});
+
+describe('大 PR diff 降级回退', () => {
+	/** 聚合 diff 超限错误（gh CLI 包装后的消息形态） */
+	const TOO_LARGE_ERROR = 'gh failed: HTTP 406: https://api.github.com/repos/acme/app/pulls/7/diff - Diff is too large';
+
+	/** 文件级 API 条目：带 patch 与无 patch（二进制） */
+	const FILES_WITH_BINARY = [
+		{ filename: 'src/a.ts', status: 'modified', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-old\n+new' },
+		{ filename: 'assets/logo.png', status: 'added', additions: 0, deletions: 0 },
+	];
+
+	it('isPrDiffTooLargeError：HTTP 406 / 行数上限 / too_large 识别，其余不误判', () => {
+		expect(isPrDiffTooLargeError(new Error('gh failed: HTTP 406: Diff is too large'))).toBe(true);
+		expect(isPrDiffTooLargeError(new Error('gh failed: exceeded the maximum number of lines'))).toBe(true);
+		expect(isPrDiffTooLargeError(new Error('gh failed: validation failed: too_large'))).toBe(true);
+		expect(isPrDiffTooLargeError(new Error('gh failed: authentication error'))).toBe(false);
+		expect(isPrDiffTooLargeError('not-an-error')).toBe(false);
+	});
+
+	it('buildSyntheticDiffSection：有 patch 合成头；无 patch 打标记；缺 filename 返回 undefined', () => {
+		const withPatch = buildSyntheticDiffSection({
+			filename: 'src/a.ts',
+			status: 'modified',
+			additions: 1,
+			deletions: 1,
+			patch: '@@ -1 +1 @@',
+		});
+		expect(withPatch).toBe(['diff --git a/src/a.ts b/src/a.ts', '--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1 +1 @@'].join('\n'));
+		const without = buildSyntheticDiffSection({ filename: 'assets/logo.png', status: 'added', additions: 3, deletions: 0 });
+		expect(without).toContain('new file mode 100644');
+		expect(without).toContain('* patch unavailable (binary or too large); additions 3, deletions 0');
+		expect(buildSyntheticDiffSection({})).toBeUndefined();
+	});
+
+	it('formatSyntheticDiffPath：普通路径原样；含空白/控制字符引号包裹转义', () => {
+		expect(formatSyntheticDiffPath('a/', 'src/a.ts')).toBe('a/src/a.ts');
+		expect(formatSyntheticDiffPath('a/', 'src/a b.ts')).toBe('"a/src/a b.ts"');
+		expect(formatSyntheticDiffPath('b/', 'src/a"b.ts')).toBe('"b/src/a\\"b.ts"');
+	});
+
+	it('pr diff：聚合接口超限降级文件级 API（重组 + 无 patch 标记 + 缓存复用）', async () => {
+		const seen: string[][] = [];
+		const cli = makeCli({
+			respond: (args) => {
+				seen.push([...args]);
+				if (args[0] === 'pr') throw new Error(TOO_LARGE_ERROR);
+				if (args[0] === 'api' && args.some((a) => a.endsWith('/pulls/7/files'))) return JSON.stringify(FILES_WITH_BINARY);
+				if (args[0] === 'api' && args.some((a) => a.endsWith('/pulls/7'))) return JSON.stringify({ changed_files: 2 });
+				return undefined;
+			},
+		});
+		const handler = new IdePrUrlHandler(cli, makeMemoryCache());
+		const list = await handler.resolve(parseInternalUrl('pr://acme/app/7/diff'), { cwd: '/tmp' });
+		expect(list.content).toContain('src/a.ts');
+		expect(list.content).toContain('assets/logo.png');
+		const all = await handler.resolve(parseInternalUrl('pr://acme/app/7/diff/all'), { cwd: '/tmp' });
+		expect(all.content).toContain('diff --git a/src/a.ts b/src/a.ts');
+		expect(all.content).toContain('--- a/src/a.ts');
+		expect(all.content).toContain('+++ b/src/a.ts');
+		expect(all.content).toContain('* patch unavailable (binary or too large); additions 0, deletions 0');
+		const slice = await handler.resolve(parseInternalUrl('pr://acme/app/7/diff/2'), { cwd: '/tmp' });
+		expect(slice.content).toContain('patch unavailable');
+		// info CLI 形态：先聚合后文件级（meta + files）；回退结果经缓存，后续解析不再触 CLI
+		expect(seen[0]).toEqual(['pr', 'diff', '7', '--repo', 'acme/app']);
+		expect(seen[1]).toEqual(['api', '--method', 'GET', '/repos/acme/app/pulls/7']);
+		expect(seen[2]).toEqual(['api', '--method', 'GET', '/repos/acme/app/pulls/7/files', '-F', 'per_page=100', '-F', 'page=1']);
+		expect(seen).toHaveLength(3);
+	});
+
+	it('pr diff：enterprise host 仓库回退走 --hostname', async () => {
+		const seen: string[][] = [];
+		const cli = makeCli({
+			respond: (args) => {
+				seen.push([...args]);
+				if (args[0] === 'pr') throw new Error(TOO_LARGE_ERROR);
+				if (args[0] === 'api' && args.includes('/repos/acme/app/pulls/3/files')) return '[]';
+				if (args[0] === 'api' && args.includes('/repos/acme/app/pulls/3')) return JSON.stringify({ changed_files: 0 });
+				return undefined;
+			},
+		});
+		const handler = new IdePrUrlHandler(cli, makeMemoryCache());
+		const list = await handler.resolve(parseInternalUrl('pr://ghe.example.com/acme/app/3/diff'), { cwd: '/tmp' });
+		expect(seen[1]).toEqual(['api', '--hostname', 'ghe.example.com', '--method', 'GET', '/repos/acme/app/pulls/3']);
+		expect(seen[2]).toEqual([
+			'api',
+			'--hostname',
+			'ghe.example.com',
+			'--method',
+			'GET',
+			'/repos/acme/app/pulls/3/files',
+			'-F',
+			'per_page=100',
+			'-F',
+			'page=1',
+		]);
+		expect(list.content).toContain('_No file changes._');
+	});
+
+	it('pr diff：文件级 API 满页继续翻页，跨页文件全部重组', async () => {
+		const pageOne = Array.from({ length: 100 }, (_, index) => ({
+			filename: `src/f${index}.ts`,
+			status: 'modified',
+			additions: 1,
+			deletions: 0,
+			patch: '@@ -0,0 +1 @@\n+x',
+		}));
+		const pageTwo = [{ filename: 'src/last.ts', status: 'modified', additions: 1, deletions: 0, patch: '@@ -0,0 +1 @@\n+y' }];
+		const seen: string[][] = [];
+		const cli = makeCli({
+			respond: (args) => {
+				seen.push([...args]);
+				if (args[0] === 'pr') throw new Error(TOO_LARGE_ERROR);
+				if (args[0] === 'api' && args.some((a) => a.endsWith('/pulls/7/files'))) {
+					return JSON.stringify(args.includes('page=1') ? pageOne : pageTwo);
+				}
+				if (args[0] === 'api') return JSON.stringify({ changed_files: 101 });
+				return undefined;
+			},
+		});
+		const handler = new IdePrUrlHandler(cli, makeMemoryCache());
+		const list = await handler.resolve(parseInternalUrl('pr://acme/app/7/diff'), { cwd: '/tmp' });
+		expect(list.content).toContain('101 files');
+		expect(list.content).toContain('src/f99.ts');
+		expect(list.content).toContain('src/last.ts');
+		const fileCalls = seen.filter((args) => args.some((a) => a.endsWith('/pulls/7/files')));
+		expect(fileCalls).toHaveLength(2);
+		expect(fileCalls[0]).toContain('page=1');
+		expect(fileCalls[1]).toContain('page=2');
+	});
+
+	it('pr diff：文件数超过上限显式报错且不发起 files 分页', async () => {
+		const seen: string[][] = [];
+		const cli = makeCli({
+			respond: (args) => {
+				seen.push([...args]);
+				if (args[0] === 'pr') throw new Error(TOO_LARGE_ERROR);
+				if (args[0] === 'api') return JSON.stringify({ changed_files: 3001 });
+				return undefined;
+			},
+		});
+		const handler = new IdePrUrlHandler(cli, makeMemoryCache());
+		await expect(handler.resolve(parseInternalUrl('pr://acme/app/7/diff'), { cwd: '/tmp' })).rejects.toThrow(/3000-file limit/);
+		expect(seen.some((args) => args.some((a) => a.endsWith('/pulls/7/files')))).toBe(false);
+	});
+
+	it('pr diff：普通 CLI 失败不触发文件级回退', async () => {
+		let apiCalls = 0;
+		const cli = makeCli({
+			respond: (args) => {
+				if (args[0] === 'api') {
+					apiCalls += 1;
+					return '[]';
+				}
+				throw new Error('gh failed: authentication error');
+			},
+		});
+		const handler = new IdePrUrlHandler(cli, makeMemoryCache());
+		await expect(handler.resolve(parseInternalUrl('pr://acme/app/7/diff'), { cwd: '/tmp' })).rejects.toThrow(/authentication error/);
+		expect(apiCalls).toBe(0);
 	});
 });

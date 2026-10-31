@@ -24,6 +24,7 @@ import {
 } from './ideUrlFsResourceCore';
 import {
 	findStaleSkillStandIn,
+	getSkillRediscoveryCapabilities,
 	getSkillRediscoveryHook,
 	isMissingFile,
 	isSkillSuperseded,
@@ -166,16 +167,13 @@ async function skillTargetPath(
 		resolvedPath = path.resolve(skill.baseDir, relativePath);
 		const resolvedBaseDir = path.resolve(skill.baseDir);
 		if (!resolvedPath.startsWith(resolvedBaseDir + path.sep) && resolvedPath !== resolvedBaseDir) {
-			throw new UrlContainmentError(`skill:// path escapes skill base dir: ${url.href}`);
+			throw new UrlContainmentError(`skill:// path escapes skill base dir (Path traversal is not allowed): ${url.href}`);
 		}
 	}
 
 	if (!skill.containRoot && !contain) return { skill, path: resolvedPath };
-	// info 包裹根先 realpath（共享校验要求真实根；本地技能根自身可为 symlink，插件根失败回退词法根）
-	const pluginRoot = skill.containRoot;
-	const containRoot = pluginRoot
-		? await fs.realpath(pluginRoot).catch(() => path.resolve(pluginRoot))
-		: await fs.realpath(skill.baseDir);
+	// info 包裹根先 realpath（共享校验要求真实根；失败即拒绝，fail-closed，不回退词法根）
+	const containRoot = await fs.realpath(skill.containRoot ?? skill.baseDir);
 	// info 本地技能根自身可为 symlink：把词法子路径重基到真实根上再走共享校验
 	const containmentPath = skill.containRoot
 		? resolvedPath
@@ -212,7 +210,8 @@ async function statIfExists(filePath: string): Promise<Awaited<ReturnType<typeof
 /**
  * 构建重发现宿主：宿主持有清单 = 进程快照（每轮 syncProcessSkills 刷新，
  * 即宿主真源；快照为空时退回调用方清单作固定清单）；
- * 重同步回调经 setSkillRediscoveryHook 注入（装配侧接线），缺省固定清单语义。
+ * 重同步回调经 setSkillRediscoveryHook 注入（装配侧接线），缺省固定清单语义；
+ * 重指回写 / 缓存清理 / 全量发现兜底经 setSkillRediscoveryCapabilities 注入。
  * @param skills 本次解析使用的技能清单
  * @returns 重发现宿主
  */
@@ -221,6 +220,7 @@ function contextRediscoveryHost(skills: readonly UrlSkillMeta[]): SkillRediscove
 	return {
 		skills: snapshot.length > 0 ? snapshot : skills,
 		refreshSkills: getSkillRediscoveryHook(),
+		...getSkillRediscoveryCapabilities(),
 	};
 }
 

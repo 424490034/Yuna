@@ -18,6 +18,11 @@ export interface XdevRenderDispatch {
 	args?: Record<string, unknown>;
 	/** 审批档位（解析失败或缺省时缺省） */
 	tier?: UrlToolTier;
+	/**
+	 * 被派发工具的只读声明（工具元数据 readOnlyHint；未声明时缺省）。
+	 * 派发时刻采集，渲染层据此按只读归类本次调用。
+	 */
+	readOnlyHint?: boolean;
 	/** 内层工具执行的原始结果细节 */
 	inner?: unknown;
 }

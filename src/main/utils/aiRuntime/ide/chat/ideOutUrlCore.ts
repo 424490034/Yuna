@@ -33,7 +33,7 @@ const SUBAGENT =
 const FALLBACK_OUT_PROMPT_DOC = [
 	'out://：write Markdown（≤64 KiB）向用户展示回合中回复，不结束当前回合；用于任务中途回答提问或按要求汇报进度后继续工作。',
 	'仅主会话可用；子代理不可用。读取 out:// 不被允许（write-only）。',
-	'bash 输出可经 `> out://` / `>> out://` 重定向投递为回复（命令执行完随命令结果回显；仅主会话可用，同样 64 KiB 上限）。',
+	'bash 输出可经 `> out://` / `>> out://` 重定向投递，回复展示为对话中的 assistant 文本（正常不随命令结果回显；线程无注入缝时兜底回显）；仅主会话可用，同样 64 KiB 上限。',
 ].join('\n');
 
 /**

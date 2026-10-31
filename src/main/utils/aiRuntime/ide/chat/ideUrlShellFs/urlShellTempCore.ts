@@ -9,21 +9,39 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+/** 临时目录管理器构造选项 */
+export interface UrlShellTempStoreOptions {
+	/**
+	 * 临时根目录解析器（缺省取系统临时目录）。
+	 * 测试可注入受控目录，使清理断言不受并行进程干扰。
+	 */
+	resolveRootDir?: () => string;
+}
+
 /**
  * 临时目录管理器（每会话一个实例）。
  */
 export class UrlShellTempStore {
 	/** 已创建且未释放的临时根目录 */
 	readonly #created = new Set<string>();
+	/** 临时根目录解析器 */
+	readonly #resolveRootDir: () => string;
 	/** 低层查询共用的会话目录（惰性） */
 	#shared: string | null = null;
+
+	/**
+	 * @param options 构造选项（缺省系统临时目录）
+	 */
+	constructor(options?: UrlShellTempStoreOptions) {
+		this.#resolveRootDir = options?.resolveRootDir ?? (() => os.tmpdir());
+	}
 
 	/**
 	 * 创建独立临时根目录并登记（prepare 改写专用）。
 	 * @returns 临时根目录绝对路径
 	 */
 	async create(): Promise<string> {
-		const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-urlfs-'));
+		const dir = await fs.mkdtemp(path.join(this.#resolveRootDir(), 'yuna-urlfs-'));
 		this.#created.add(dir);
 		return dir;
 	}

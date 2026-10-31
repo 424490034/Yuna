@@ -28,6 +28,9 @@ const DENIED_MESSAGE_RE = /\b(?:not allowed|escapes|outside)\b/i;
 /** 缺失类消息特征 */
 const MISSING_MESSAGE_RE = /\b(?:not found|unknown|does not exist|no such|unavailable)\b/i;
 
+/** MCP 资源未命中消息特征（errno 归 ENOENT，不落 EIO 兜底） */
+const MCP_MISS_MESSAGE_RE = /\bno mcp server has resource\b/i;
+
 /** 非法类消息特征 */
 const INVALID_MESSAGE_RE = /\b(?:requires? an?|invalid|malformed)\b/i;
 
@@ -162,7 +165,7 @@ export function classifyUrlShellError(error: unknown, signal?: AbortSignal): str
 	if (typeof code === 'string' && ERRNO_CODE_RE.test(code)) return code;
 	// info handler 以普通 Error 报拒绝/缺失/非法：按消息特征归类
 	if (DENIED_MESSAGE_RE.test(message)) return 'EACCES';
-	if (MISSING_MESSAGE_RE.test(message)) return 'ENOENT';
+	if (MISSING_MESSAGE_RE.test(message) || MCP_MISS_MESSAGE_RE.test(message)) return 'ENOENT';
 	if (INVALID_MESSAGE_RE.test(message)) return 'EINVAL';
 	return 'EIO';
 }

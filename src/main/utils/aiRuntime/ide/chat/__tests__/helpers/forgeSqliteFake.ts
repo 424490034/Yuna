@@ -5,7 +5,7 @@
  */
 
 /** 单元格值类型 */
-type Cell = string | number;
+type Cell = string | number | null;
 
 /** 内存行 */
 type Row = Record<string, Cell>;
@@ -19,13 +19,13 @@ interface FakeState {
 }
 
 /** 实时行主键序列化（分隔符 | 不会出现在键字段的规范形态） */
-function liveKeyOf(repo: string, kind: string, number: number, includeComments: number): string {
-	return [repo, kind, number, includeComments].join('|');
+function liveKeyOf(authKey: string, repo: string, kind: string, number: number, includeComments: number): string {
+	return [authKey, repo, kind, number, includeComments].join('|');
 }
 
 /** 代次行主键序列化 */
-function generationKeyOf(repo: string, kind: string, number: number, fetchedAt: number): string {
-	return [repo, kind, number, fetchedAt].join('|');
+function generationKeyOf(authKey: string, repo: string, kind: string, number: number, fetchedAt: number): string {
+	return [authKey, repo, kind, number, fetchedAt].join('|');
 }
 
 /** SQL 语句替身：prepare 后按动词+表名分发 */
@@ -49,12 +49,12 @@ class FakeStatement {
 	get(...params: Cell[]): Row | undefined {
 		const sql = this.#sql;
 		if (sql.includes('FROM forge_view_cache ')) {
-			const [repo, kind, number, includeComments] = params as [string, string, number, number];
-			return this.#state.live.get(liveKeyOf(repo, kind, number, includeComments));
+			const [authKey, repo, kind, number, includeComments] = params as [string, string, string, number, number];
+			return this.#state.live.get(liveKeyOf(authKey, repo, kind, number, includeComments));
 		}
 		if (sql.includes('FROM forge_view_cache_generation')) {
-			const [repo, kind, number, fetchedAt] = params as [string, string, number, number];
-			return this.#state.generations.get(generationKeyOf(repo, kind, number, fetchedAt));
+			const [authKey, repo, kind, number, fetchedAt] = params as [string, string, string, number, number];
+			return this.#state.generations.get(generationKeyOf(authKey, repo, kind, number, fetchedAt));
 		}
 		return undefined;
 	}
@@ -63,7 +63,8 @@ class FakeStatement {
 	run(...params: Cell[]): { changes: number } {
 		const sql = this.#sql;
 		if (sql.startsWith('INSERT OR REPLACE INTO forge_view_cache ')) {
-			const [repo, kind, number, includeComments, fetchedAt, payload, rendered] = params as [
+			const [authKey, repo, kind, number, includeComments, fetchedAt, payload, rendered, sourceUrl] = params as [
+				string,
 				string,
 				string,
 				number,
@@ -71,8 +72,10 @@ class FakeStatement {
 				number,
 				string,
 				string,
+				string | null,
 			];
-			this.#state.live.set(liveKeyOf(repo, kind, number, includeComments), {
+			this.#state.live.set(liveKeyOf(authKey, repo, kind, number, includeComments), {
+				auth_key: authKey,
 				repo,
 				kind,
 				number,
@@ -80,11 +83,13 @@ class FakeStatement {
 				fetched_at: fetchedAt,
 				payload,
 				rendered,
+				source_url: sourceUrl ?? '',
 			});
 			return { changes: 1 };
 		}
 		if (sql.startsWith('INSERT INTO forge_view_cache_generation ')) {
-			const [repo, kind, number, fetchedAt, retainedAt, payload, rendered] = params as [
+			const [authKey, repo, kind, number, fetchedAt, retainedAt, payload, rendered, sourceUrl] = params as [
+				string,
 				string,
 				string,
 				number,
@@ -92,12 +97,14 @@ class FakeStatement {
 				number,
 				string,
 				string,
+				string | null,
 			];
-			const key = generationKeyOf(repo, kind, number, fetchedAt);
+			const key = generationKeyOf(authKey, repo, kind, number, fetchedAt);
 			if (this.#state.generations.has(key)) {
 				throw new Error('SQLITE_CONSTRAINT_PRIMARYKEY: UNIQUE constraint failed');
 			}
 			this.#state.generations.set(key, {
+				auth_key: authKey,
 				repo,
 				kind,
 				number,
@@ -105,18 +112,23 @@ class FakeStatement {
 				retained_at: retainedAt,
 				payload,
 				rendered,
+				source_url: sourceUrl ?? '',
 			});
 			return { changes: 1 };
 		}
 		if (sql.startsWith('UPDATE forge_view_cache_generation SET retained_at')) {
-			const [retainedAt, repo, kind, number, fetchedAt] = params as [number, string, string, number, number];
-			const row = this.#state.generations.get(generationKeyOf(repo, kind, number, fetchedAt));
+			const [retainedAt, authKey, repo, kind, number, fetchedAt] = params as [number, string, string, string, number, number];
+			const row = this.#state.generations.get(generationKeyOf(authKey, repo, kind, number, fetchedAt));
 			if (row) row.retained_at = retainedAt;
 			return { changes: row ? 1 : 0 };
 		}
-		if (sql.startsWith('DELETE FROM forge_view_cache_generation WHERE repo = ? AND kind = ? AND number = ? AND fetched_at = ?')) {
-			const [repo, kind, number, fetchedAt] = params as [string, string, number, number];
-			return { changes: this.#state.generations.delete(generationKeyOf(repo, kind, number, fetchedAt)) ? 1 : 0 };
+		if (
+			sql.startsWith(
+				'DELETE FROM forge_view_cache_generation WHERE auth_key = ? AND repo = ? AND kind = ? AND number = ? AND fetched_at = ?',
+			)
+		) {
+			const [authKey, repo, kind, number, fetchedAt] = params as [string, string, string, number, number];
+			return { changes: this.#state.generations.delete(generationKeyOf(authKey, repo, kind, number, fetchedAt)) ? 1 : 0 };
 		}
 		if (sql.startsWith('DELETE FROM forge_view_cache_generation WHERE retained_at < ?')) {
 			const cutoff = params[0] as number;
@@ -147,7 +159,14 @@ class FakeStatement {
 		}
 		if (sql.startsWith('DELETE FROM forge_view_cache WHERE repo = ? AND kind = ? AND number = ? AND include_comments = ?')) {
 			const [repo, kind, number, includeComments] = params as [string, string, number, number];
-			return { changes: this.#state.live.delete(liveKeyOf(repo, kind, number, includeComments)) ? 1 : 0 };
+			let changes = 0;
+			for (const [key, row] of this.#state.live) {
+				if (row.repo === repo && row.kind === kind && row.number === number && row.include_comments === includeComments) {
+					this.#state.live.delete(key);
+					changes += 1;
+				}
+			}
+			return { changes };
 		}
 		if (sql.startsWith('DELETE FROM forge_view_cache WHERE repo = ? AND kind = ? AND number = ?')) {
 			const [repo, kind, number] = params as [string, string, number];
@@ -221,9 +240,13 @@ export class FakeDatabase {
 	/** 进程级共享状态（跨实例观察行数据） */
 	static sharedState: FakeState = { live: new Map(), generations: new Map() };
 
+	/** 最近一次 exec 的 SQL（断言 schema 重建用） */
+	static lastExecSql = '';
+
 	/** 清空共享行数据（beforeEach 用） */
 	static resetSharedState(): void {
 		FakeDatabase.sharedState = { live: new Map(), generations: new Map() };
+		FakeDatabase.lastExecSql = '';
 	}
 
 	/** 语句准备 */
@@ -231,9 +254,12 @@ export class FakeDatabase {
 		return new FakeStatement(this.#state, sql);
 	}
 
-	/** 建表/PRAGMA（内存中无操作） */
-	exec(_sql: string): void {
-		// info 内存替身无需真实建表
+	/** 建表/PRAGMA/删表（内存中按语句分发：DROP 清空对应行表） */
+	exec(sql: string): void {
+		FakeDatabase.lastExecSql = `${FakeDatabase.lastExecSql}\n${sql}`;
+		// info 版本重建：DROP 表即清空对应内存行
+		if (/DROP TABLE IF EXISTS forge_view_cache_generation/.test(sql)) this.#state.generations.clear();
+		if (/DROP TABLE IF EXISTS forge_view_cache\s|DROP TABLE IF EXISTS forge_view_cache;/.test(sql)) this.#state.live.clear();
 	}
 
 	/** 关闭（无操作） */

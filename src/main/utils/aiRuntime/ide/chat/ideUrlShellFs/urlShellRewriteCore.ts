@@ -14,6 +14,21 @@ import {
 } from './urlShellTokenizer';
 import { isUrlShellPath } from './urlShellPathCore';
 
+/** `--opt=URL` / `-o=URL` 词形态（`=` 之后整段是值；值可为 URL） */
+const OPTION_URL_VALUE_RE = /^(-{1,2}[A-Za-z0-9][\w-]*)=([\s\S]+)$/;
+
+/**
+ * 解析 `--opt=URL` 词：值部分为 URL 时返回选项前缀与值 URL。
+ * 与整词 URL 改写并列的第二形态：`--name=` 的值部分按普通操作数解析。
+ * @param value word 的去引号值
+ * @returns 命中返回前缀与值 URL；否则 null
+ */
+function matchUrlShellOptionValue(value: string): { prefix: string; url: string } | null {
+	const match = OPTION_URL_VALUE_RE.exec(value);
+	if (!match || !isUrlShellPath(match[2])) return null;
+	return { prefix: match[1], url: match[2] };
+}
+
 /** 改写依赖（会话侧以闭包注入，保持本模块纯词法） */
 export interface UrlShellRewriteDeps {
 	/** shell 字符串族（引号策略） */
@@ -66,8 +81,9 @@ export interface UrlShellRewriteResult {
  * 把命令中的 scheme:// 操作数改写为宿主路径。
  *
  * 位置判定：重定向操作符后的词是读/写目标；段首 `cd` 后的词是目录目标；
- * 其余 URL 词是普通操作数。重定向目标不做 glob（POSIX 语义），引号包裹的
- * 操作数也不展开 glob。无 URL 时原文逐字返回。
+ * 其余 URL 词是普通操作数。除整词 URL 外，普通操作数位的 `--name=URL`
+ * 值部分同样按普通操作数解析改写。重定向目标不做 glob（POSIX 语义），
+ * 引号包裹的操作数也不展开 glob。无 URL 时原文逐字返回。
  * @param deps 会话侧注入的解析依赖
  * @param command 原始命令文本
  * @returns 改写产出
@@ -118,7 +134,18 @@ export async function rewriteUrlShellCommand(
 			cdTarget = true;
 			continue;
 		}
-		if (!isUrlShellPath(token.value)) continue;
+		// info 整词非 URL：尝试 --opt=URL 值形态（仅普通操作数位，重定向/cd 位不识别）
+		if (!isUrlShellPath(token.value)) {
+			const option = redirect === null && !asCdTarget ? matchUrlShellOptionValue(token.value) : null;
+			if (!option) continue;
+			const optionPaths = await deps.resolveOperands(option.url, token.quoted);
+			const optionText = optionPaths.map((item) => quoteUrlShellWord(item, deps.shellFamily)).join(' ');
+			if (optionText !== option.url) {
+				replacements.push({ start: token.start, end: token.end, text: `${option.prefix}=${optionText}` });
+			}
+			redirect = null;
+			continue;
+		}
 		const replacement = await resolvePosition({
 			deps,
 			url: token.value,

@@ -38,6 +38,7 @@ import {
   createIdeChatMessageId,
   getIdeRunningTurnSummaries,
   isIdeChatRunning,
+  onIdeThreadEnded,
   pushIdeChatEvent,
   readIdeMemoryExtractionThresholds,
   readIdeUsageEvents,
@@ -6730,6 +6731,9 @@ async function dispatchChatRpcAction(
       abortInteractionWaitersForThread(threadId);
       // info 联动失效会话范围审批记忆（approve-for-session：会话结束记忆失效）
       clearSessionApprovals(threadId);
+      // info 会话结束清理：xdev 线程运行时与 notice、out:// 回复注入缝、
+      // info 会话顶层工具名表 + conflict 历史分桶（防进程级注册表随线程数累积）
+      onIdeThreadEnded(threadId);
       // info 联动清理线程快照（磁盘快照残留会导致误回滚）
       clearThreadSnapshots(threadId);
       const snapshot = readSnapshot();

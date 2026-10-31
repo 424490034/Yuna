@@ -61,6 +61,8 @@ interface FileMatchResult {
   file: string;
   matches: MatchResult[];
   count: number;
+  /** 文件行数组（仅请求上下文行时保留，供 context 构建取前后行原文） */
+  lines: string[] | null;
 }
 
 /**
@@ -232,6 +234,11 @@ export const openclawGrepTool: AnyAgentTool<GrepToolParams> = {
       const results: FileMatchResult[] = [];
       let totalOutputLines = 0;
 
+      // info 上下文行需求前置：仅请求 context/before/after 时才在结果上保留整文件行数组
+      const contextBefore = beforeContext ?? context ?? 0;
+      const contextAfter = afterContext ?? context ?? 0;
+      const keepFileLines = contextBefore > 0 || contextAfter > 0;
+
       for (const file of files) {
         // 检查文件大小
         try {
@@ -280,6 +287,7 @@ export const openclawGrepTool: AnyAgentTool<GrepToolParams> = {
             file,
             matches,
             count: matches.length,
+            lines: keepFileLines ? lines : null,
           });
 
           // 检查输出行数限制
@@ -323,9 +331,6 @@ export const openclawGrepTool: AnyAgentTool<GrepToolParams> = {
       }
 
       // content 模式
-      const contextBefore = beforeContext ?? context ?? 0;
-      const contextAfter = afterContext ?? context ?? 0;
-
       const contentResults: Array<{
         file: string;
         line: number;
@@ -334,11 +339,12 @@ export const openclawGrepTool: AnyAgentTool<GrepToolParams> = {
       }> = [];
 
       for (const fileResult of results) {
+        // info 上下文取整文件行数组（search 阶段按需保留；非上下文请求时为空数组）
+        const fileLines = fileResult.lines ?? [];
         for (const match of fileResult.matches) {
           // 添加上下文
           const contextLines: Array<{ line: number; content: string }> = [];
           if (contextBefore > 0 || contextAfter > 0) {
-            const lines = match.content.split('\n');
             const baseLine = match.line;
 
             for (let i = 1; i <= contextBefore; i++) {
@@ -346,17 +352,17 @@ export const openclawGrepTool: AnyAgentTool<GrepToolParams> = {
               if (ctxLine >= 1) {
                 contextLines.unshift({
                   line: ctxLine,
-                  content: lines[ctxLine - 1] || '',
+                  content: fileLines[ctxLine - 1] ?? '',
                 });
               }
             }
 
             for (let i = 1; i <= contextAfter; i++) {
               const ctxLine = baseLine + i;
-              if (ctxLine <= lines.length) {
+              if (ctxLine <= fileLines.length) {
                 contextLines.push({
                   line: ctxLine,
-                  content: lines[ctxLine - 1] || '',
+                  content: fileLines[ctxLine - 1] ?? '',
                 });
               }
             }

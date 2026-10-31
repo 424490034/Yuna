@@ -211,18 +211,49 @@ const FUZZY_MAX_COMPARISONS = 200_000;
 const FUZZY_LINE_COMPARE_CHARS = 400;
 
 /** 阶梯层 → 策略标签（命中档位在结果话术中可见） */
-const STAGE_LABEL: Record<FuzzyStage, string> = {
+export const FUZZY_STAGE_LABEL: Record<FuzzyStage, string> = {
   default: 'fuzzy-0.95',
   sequence: 'fuzzy-0.92',
   fallback: 'fuzzy-0.8',
   none: 'none',
 };
 
+/** 最接近但未达接受条件的窗口信息（结构化报错话术数据源） */
+export interface FuzzyClosestInfo {
+  /** 最优窗口置信度（0~1） */
+  confidence: number;
+  /** 窗口首行（1 起） */
+  startLine: number;
+}
+
 /** 阈值阶梯模糊匹配结果 */
 export type FuzzyLadderOutcome =
-  | { kind: 'match'; matchedOld: string; matchedNew: string; strategy: string }
-  | { kind: 'ambiguous'; confidence: number; stage: FuzzyStage }
-  | { kind: 'none' };
+  | {
+      kind: 'match';
+      matchedOld: string;
+      matchedNew: string;
+      strategy: string;
+      /** 命中窗口在 fileText 中的起始字符偏移 */
+      start: number;
+      /** 命中窗口在 fileText 中的结束字符偏移（不含其后换行） */
+      end: number;
+    }
+  | {
+      kind: 'ambiguous';
+      confidence: number;
+      stage: FuzzyStage;
+      /** 过阈候选数量（1 = 单候选未达接受条件） */
+      candidates: number;
+      /** 最优候选窗口首行（1 起；无候选时 null） */
+      startLine: number | null;
+    }
+  | { kind: 'none'; closest?: FuzzyClosestInfo };
+
+/** 阶梯匹配的可选约束 */
+export interface FuzzyLadderOptions {
+  /** 排除的字符区间（replace_all 迭代时跳过已命中窗口） */
+  excluded?: ReadonlyArray<{ start: number; end: number }>;
+}
 
 /** 相似度计算用行形态（去行尾 CR、去首尾空白并按字符上限截断） */
 function comparableLine(line: string): string {
@@ -236,11 +267,13 @@ function comparableLine(line: string): string {
  * 精确与容差层全部落空后的阈值阶梯模糊匹配：
  * 逐行相似度取均值作为窗口置信度，再按 0.95 / 0.92 / 0.8 三档与主导性判定命中；
  * 多个近似窗口互不压倒时判为歧义，交由调用方提示补充上下文。
+ * 支持字符区间排除（replace_all 迭代）与 closest 信息追踪（结构化报错）。
  */
 export function resolveFuzzyLadderMatch(
   fileText: string,
   oldString: string,
   newString: string,
+  options?: FuzzyLadderOptions,
 ): FuzzyLadderOutcome {
   const oldLines = oldString.replace(/\r\n/g, '\n').split('\n');
   const fileLines = fileText.split('\n');
@@ -255,31 +288,56 @@ export function resolveFuzzyLadderMatch(
   ) {
     return { kind: 'none' };
   }
+  // info 行首字符偏移表（窗口字符区间与排除判定共用，lineStarts[n] = 全文长度 + 1）
+  const lineStarts = new Array<number>(fileLines.length + 1);
+  lineStarts[0] = 0;
+  for (let i = 0; i < fileLines.length; i += 1) {
+    lineStarts[i + 1] = lineStarts[i] + fileLines[i].length + 1;
+  }
+  const excluded = options?.excluded ?? [];
   const pattern = oldLines.map(comparableLine);
   const candidates: FuzzyCandidate[] = [];
+  // info closest 追踪：全窗口（含未过 0.8 门槛的）最优置信度，供报错话术取首差异对
+  let closest: FuzzyClosestInfo | undefined;
   for (let start = 0; start < windows; start += 1) {
+    const windowStart = lineStarts[start];
+    const windowEnd = lineStarts[start + oldLines.length] - 1;
+    // info 区间排除：与任一已命中区间重叠的窗口整体跳过（不参与候选与 closest）
+    if (excluded.some((range) => windowStart < range.end && windowEnd > range.start)) {
+      continue;
+    }
     let sum = 0;
     for (let offset = 0; offset < oldLines.length; offset += 1) {
       sum += similarity(pattern[offset], comparableLine(fileLines[start + offset] ?? ''));
     }
     const confidence = sum / oldLines.length;
+    if (!closest || confidence > closest.confidence) {
+      closest = { confidence, startLine: start + 1 };
+    }
     if (confidence >= FALLBACK_THRESHOLD) {
       candidates.push({ index: start, confidence });
     }
   }
   const selection = selectFuzzyCandidate(candidates);
   if (selection.index === null) {
-    return { kind: 'none' };
+    return closest !== undefined ? { kind: 'none', closest } : { kind: 'none' };
   }
   // info 接受条件：主导命中（≥0.97 且与次优差距 ≥0.08），或唯一候选且达到 0.92 档
   const strong =
     selection.dominant ||
     (candidates.length === 1 && selection.confidence >= SEQUENCE_FUZZY_THRESHOLD);
   if (!strong) {
-    return { kind: 'ambiguous', confidence: selection.confidence, stage: selection.stage };
+    return {
+      kind: 'ambiguous',
+      confidence: selection.confidence,
+      stage: selection.stage,
+      candidates: candidates.length,
+      startLine: selection.index + 1,
+    };
   }
+  const startIdx = selection.index;
   const fileHasCrlf = fileText.includes('\r\n');
-  const matchedOld = fileLines.slice(selection.index, selection.index + oldLines.length).join('\n');
+  const matchedOld = fileLines.slice(startIdx, startIdx + oldLines.length).join('\n');
   const matchedNew = newString
     .replace(/\r\n/g, '\n')
     .split('\n')
@@ -288,6 +346,8 @@ export function resolveFuzzyLadderMatch(
     kind: 'match',
     matchedOld,
     matchedNew,
-    strategy: STAGE_LABEL[selection.stage],
+    strategy: FUZZY_STAGE_LABEL[selection.stage],
+    start: lineStarts[startIdx],
+    end: lineStarts[startIdx + oldLines.length] - 1,
   };
 }

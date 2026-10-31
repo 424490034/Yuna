@@ -128,6 +128,16 @@ describe('searchApprovalTargets', () => {
 
     it('公网 URL 根免审不产键', () => {
       expect(grepApprovalCacheTargets(['https://example.com/docs'], root)).toBeUndefined();
+      expect(grepApprovalCacheTargets(['www.example.com/docs'], root)).toBeUndefined();
+    });
+
+    it('内网 web URL 根按目标键产键（shouldExemptPublicUrlRead=false 不豁免）', () => {
+      expect(grepApprovalCacheTargets(['http://192.168.1.5/a'], root)).toEqual([
+        'http://192.168.1.5/a',
+      ]);
+      expect(grepApprovalCacheTargets(['https://svc.internal/x'], root)).toEqual([
+        'https://svc.internal/x',
+      ]);
     });
 
     it('内网 URL 根按目标键产键', () => {

@@ -1,5 +1,6 @@
 import { parseInternalUrl } from './ideUrlParseCore';
 import { IdeMrUrlHandler, parseMrUrl, type ParsedMrUrl } from './ideMrUrlCore';
+import { setMrEnvTokenGuardDepsForTests } from './ideMrEnvTokenGuardCore';
 import { IdePrUrlHandler, type ForgeCli } from './ideIssuePrUrlCore';
 import type { ForgeCacheApi, ForgeCacheLookupOptions } from './ideForgeCacheCore';
 
@@ -184,5 +185,103 @@ describe('mr:// 缓存与跨 scheme 一致性', () => {
 		const prSlice = await prHandler.resolve(parseInternalUrl('pr://acme/app/7/diff/1'), { cwd: '/tmp' });
 		const mrSlice = await mrHandler.resolve(parseInternalUrl('mr://gitlab.example.com/group/proj/7/diff/1'), { cwd: '/tmp' });
 		expect(prSlice.content).toBe(mrSlice.content);
+	});
+});
+
+describe('mr:// 凭据外泄防护（环境令牌 host 门）', () => {
+	/** 原始环境令牌（用例结束恢复） */
+	const originalToken = process.env.GITLAB_TOKEN;
+
+	beforeEach(() => {
+		process.env.GITLAB_TOKEN = 'guard-test-token';
+		// info 测试注入：无配置 hosts、无 origin，避免读取本机 glab 配置
+		setMrEnvTokenGuardDepsForTests({
+			env: process.env,
+			readGlabConfigHosts: () => [],
+			resolveOriginHost: async () => undefined,
+		});
+	});
+
+	afterEach(() => {
+		setMrEnvTokenGuardDepsForTests();
+		if (originalToken === undefined) delete process.env.GITLAB_TOKEN;
+		else process.env.GITLAB_TOKEN = originalToken;
+	});
+
+	it('非受信 host：拒绝抓取且 CLI 一次都不被调用', async () => {
+		const cli = makeCli();
+		const handler = new IdeMrUrlHandler(cli, makeCountingCache());
+		await expect(
+			handler.resolve(parseInternalUrl('mr://evil.example.com/group/proj/5/diff'), { cwd: '/tmp' }),
+		).rejects.toThrow(/Refusing to send GitLab token environment variables to evil\.example\.com/);
+		expect(cli.seen).toHaveLength(0);
+	});
+
+	it('受信 host（GITLAB_HOST）：放行并正常渲染 diff', async () => {
+		setMrEnvTokenGuardDepsForTests({
+			env: { ...process.env, GITLAB_HOST: 'https://gitlab.example.com' },
+			readGlabConfigHosts: () => [],
+			resolveOriginHost: async () => undefined,
+		});
+		const cli = makeCli();
+		const handler = new IdeMrUrlHandler(cli, makeCountingCache());
+		const resource = await handler.resolve(parseInternalUrl('mr://gitlab.example.com/group/proj/5/diff'), {
+			cwd: '/tmp',
+		});
+		expect(resource.content).toContain('x.ts');
+		expect(cli.seen).toHaveLength(1);
+	});
+
+	it('无环境令牌：非受信 host 也放行（无外泄面）', async () => {
+		delete process.env.GITLAB_TOKEN;
+		const handler = new IdeMrUrlHandler(makeCli(), makeCountingCache());
+		const resource = await handler.resolve(parseInternalUrl('mr://evil.example.com/group/proj/5/diff'), {
+			cwd: '/tmp',
+		});
+		expect(resource.content).toContain('x.ts');
+	});
+});
+
+describe('mr:// 旧版本 glab 回退', () => {
+	/** 不认识 --raw 的 glab 替身（回退请求成功返回 diff） */
+	function makeRawlessCli(): ForgeCli & { seen: string[][] } {
+		const seen: string[][] = [];
+		return {
+			seen,
+			available: () => true,
+			run: async (args) => {
+				seen.push([...args]);
+				if (args.includes('--raw')) throw new Error('glab failed: unknown flag: --raw');
+				return 'diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n-a\n+b\n';
+			},
+		};
+	}
+
+	it('--raw 失败：回退 --no-color 抓取并附升级提示', async () => {
+		const cli = makeRawlessCli();
+		const handler = new IdeMrUrlHandler(cli, makeCountingCache());
+		const resource = await handler.resolve(parseInternalUrl('mr://gitlab.example.com/group/proj/5/diff'), {
+			cwd: '/tmp',
+		});
+		expect(cli.seen).toHaveLength(2);
+		expect(cli.seen[0]).toContain('--raw');
+		expect(cli.seen[1]).not.toContain('--raw');
+		expect(cli.seen[1]).toContain('--no-color');
+		expect(resource.content).toContain('x.ts');
+		expect(resource.notes?.some((note) => note.includes('upgrade glab'))).toBe(true);
+	});
+
+	it('非 --raw 原因的失败：不回退直接上抛', async () => {
+		const cli: ForgeCli = {
+			available: () => true,
+			run: async (args) => {
+				if (args.includes('--raw')) throw new Error('glab failed: authentication error');
+				throw new Error('glab failed: authentication error');
+			},
+		};
+		const handler = new IdeMrUrlHandler(cli, makeCountingCache());
+		await expect(
+			handler.resolve(parseInternalUrl('mr://gitlab.example.com/group/proj/5/diff'), { cwd: '/tmp' }),
+		).rejects.toThrow(/mr:\/\/ diff resolution failed/);
 	});
 });

@@ -45,6 +45,8 @@ export function parseXdTopicUrl(input: string): { name: string; topic: string } 
 
 /**
  * 流式路径前缀是否仍可能成长为 xd:// URL（渲染层防泄漏判定用）。
+ * 生产导出：渲染层流式输出前缀判定的唯一入口（前缀命中即抑制该段直出，
+ * 等协议读/写落定后再呈现），消费方按需注入接线。
  * @param partialPath 流式中的部分路径
  * @returns 可能成为 xd:// 时 true
  */

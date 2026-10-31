@@ -37,7 +37,7 @@ import {
 import type { SubAgentRegistry } from './subAgentCore';
 import type { IdeAsyncJobManagerCore } from './asyncJobManagerCore';
 import { readIdeXdevSettings } from './ideXdevSettingsCore';
-import { XDEV_KEEP_TOP_LEVEL, type ToolLoadMode } from './ideToolLoadModeCore';
+import type { ToolLoadMode } from './ideToolLoadModeCore';
 import {
 	computeXdevMountPlan,
 	toXdevToolInstance,
@@ -104,8 +104,44 @@ export interface IdeXdevRuntime {
 /** 协议路由注册守卫（进程级一次；重复注册幂等） */
 let routerRegistered = false;
 
+/** 会话激活工具名解析器（激活并集的实时来源；缺省只按挂载计划顶层集合） */
+let activeToolNameResolver: ((threadId?: string) => Iterable<string> | undefined) | undefined;
+
 /**
- * 注册首期 10 scheme 协议 handler（进程级幂等）+ 接线 MCP 资源提供方。
+ * 注入会话激活工具名解析（激活并集的实时来源）。
+ * 装配期不编译本不存在的实例；装配后会话工具集回填的名字经此实时判定激活
+ * ——调用方把实例补进 `runtime.state.tools` 即可经 write xd://<name> 派发。
+ * @param fn 解析函数；undefined 恢复「仅挂载计划顶层集合」的默认行为
+ */
+export function setActiveToolNameResolver(
+	fn: ((threadId?: string) => Iterable<string> | undefined) | undefined,
+): void {
+	activeToolNameResolver = fn;
+}
+
+/**
+ * 注入缝实时激活判定（异常 fail-closed 视为未激活，派发侧诚实报 not found）。
+ * @param name 待判定工具名
+ * @param threadId 线程 id（透传给解析器）
+ * @returns 注入的会话工具集包含该名时 true
+ */
+function isInjectedActive(name: string, threadId?: string): boolean {
+	if (!activeToolNameResolver) return false;
+	try {
+		const names = activeToolNameResolver(threadId);
+		if (!names) return false;
+		if (names instanceof Set) return names.has(name);
+		for (const candidate of names) {
+			if (candidate === name) return true;
+		}
+		return false;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * 注册全量 scheme 协议 handler（进程级幂等）+ 接线 MCP 资源提供方。
  * 注册顺序 = system 段文档面呈现顺序。
  * 导出供补全 RPC 在首个对话轮前保证路由已就绪（否则 scheme 列表为空）。
  */
@@ -124,7 +160,7 @@ export function ensureRouterRegistered(): void {
 			.catch(() => undefined);
 	});
 	const router = IdeUrlRouter.instance();
-	// info 首期 10 scheme：skill/rule/memory/agent/history/local/proc/mcp/attachment/xd
+	// info 全量 scheme：skill/rule/memory/agent/history/local/proc/mcp/attachment/xd 等
 	router.register(new IdeSkillUrlHandler());
 	router.register(new IdeRuleUrlHandler());
 	router.register(new IdeMemoryUrlHandler());
@@ -221,10 +257,11 @@ export function resolveDeviceApprovalTier(
  * 构建轮次 xd 装配运行时。
  * xdev 关闭返回 null（调用方保持原工具集）；开启时：
  * 1. 计算挂载计划（discoverable 全移出为设备）
- * 2. 设备编译为 XdevToolInstance（schema/审批档位提取）
+ * 2. 设备编译为 XdevToolInstance（schema/审批档位提取）；
+ *    顶层激活工具全量并入派发并集（mounted ∪ active）
  * 3. 注册协议 handler + 注入进程级提供方
  * @param tools 完整工具集（IDE 五件套 + web/kb/memory/goal + MCP 注入后）
- * @param _input 轮次上下文（workspaceRoot/threadId；设备状态经线程注册表持有，暂不消费）
+ * @param input 轮次上下文（workspaceRoot/threadId/sessionFacts/declaredModes）
  * @returns 运行时；xdev 关闭 null
  */
 export function buildIdeXdevRuntime(
@@ -274,20 +311,21 @@ export function buildIdeXdevRuntime(
 			toXdevToolInstance(entry, extractJsonSchema(entry.tool), resolveDeviceApprovalTier(entry.name, entry.tool)),
 		);
 	}
-	// info 顶层豁免工具并集派发：XDEV_KEEP_TOP_LEVEL 名单内的顶层工具亦编译为设备实例，
-	// info 使 write xd://<tool> 可派发（mounted ∪ active 并集语义）。
-	const activeNames = new Set<string>();
-	for (const [name, entry] of Object.entries(plan.topTools)) {
-		if (!(name in XDEV_KEEP_TOP_LEVEL)) continue;
-		activeNames.add(name);
+	// info 顶层激活并集派发：keep-top-level ∪ 当前会话全部激活工具。
+	// info 会话顶层工具全量编译为设备实例，使 write xd://<tool> 可派发（mounted ∪ active 语义）；
+	// info 装配后回填的会话工具经 setActiveToolNameResolver 实时并入（见 isInjectedActive）。
+	const activeNames = new Set<string>(Object.keys(plan.topTools));
+	for (const name of activeNames) {
+		const entry = plan.topTools[name];
+		if (!entry) continue;
 		const entryLike = entry as IdeToolEntryLike;
 		deviceTools.set(
 			name,
 			toXdevToolInstance(
 				{ name, tool: entryLike, summary: name, dynamic: !builtInNames.has(name) },
 				extractJsonSchema(entryLike),
-				// info 顶层豁免工具均为只读/交互类：内层档位 read（外层 write 门仍生效）
-				() => 'read' as const,
+				// info 顶层工具档位与直调审批同源（自声明/needsApproval/族兜底），不硬编码 read
+				resolveDeviceApprovalTier(name, entryLike),
 			),
 		);
 	}
@@ -295,7 +333,7 @@ export function buildIdeXdevRuntime(
 		tools: deviceTools,
 		mountedNames: new Set(plan.mounted.map((entry) => entry.name)),
 		builtInNames,
-		isActive: (name: string) => activeNames.has(name),
+		isActive: (name: string) => activeNames.has(name) || isInjectedActive(name, input.threadId),
 	};
 
 	// info MCP 路由投影（挂载的 mcp__ 名单 → xd:// 指引；进 prompt 签名）
@@ -311,6 +349,24 @@ export function buildIdeXdevRuntime(
 	// info 进程级最近运行时（补全等非轮次场景兜底数据源）
 	lastXdevRuntime = runtime;
 	return runtime;
+}
+
+/**
+ * 装配设备执行权限门（时序收口）。
+ * 必须在 state 创建之后、`toSessionXdevState` 快照之前调用——快照按值复制
+ * decorateExecution，晚于快照赋值会让权限门只留在 runtime.state、进不了
+ * 会话形状（派发面拿不到门，等于没装）。
+ * @param runtime 装配运行时（null/undefined 视为无事发生）
+ * @param gate 执行装饰器（权限门等）；undefined 不赋值
+ * @returns 实际完成赋值时 true
+ */
+export function applyXdevPermissionGate(
+	runtime: IdeXdevRuntime | null | undefined,
+	gate: ((tool: XdevToolInstance) => XdevToolInstance) | undefined,
+): boolean {
+	if (!runtime || !gate) return false;
+	runtime.state.decorateExecution = gate;
+	return true;
 }
 
 /**
@@ -505,6 +561,16 @@ export function clearThreadXdevRuntime(threadId: string | undefined): void {
 	if (threadId) threadRuntimes.delete(threadId);
 }
 
+/**
+ * 会话结束清理缝（波次2 在会话结束处调用）：
+ * 一并回收线程 notice 状态与轮次运行时，防注册表随线程数累积。
+ * @param threadId 线程 id
+ */
+export function onThreadEnded(threadId: string | undefined): void {
+	clearThreadNoticeState(threadId);
+	clearThreadXdevRuntime(threadId);
+}
+
 /** 技能条目最小面（磁盘技能 AgentPrepSkill 与插件技能 PluginSkillItem 的并集） */
 interface SkillLike {
 	/** 目录名（寻址键候选） */
@@ -629,7 +695,8 @@ export function createDeviceOnlyWriteTransport(
  *
  * 组成（按序）：
  * 1. 设备清单（read xd:// 一次呈现挂载目录 + 使用说明——发现主入口）
- * 2. 文档策略产物（catalog 默认：单行目录；inline/builtins：预算内内联完整文档）
+ * 2. 文档策略产物（catalog 默认：单行目录；inline/builtins：预算内内联完整文档；
+ *    MCP 路由清单已列出的设备不重复进目录行）
  * 3. 内部 URL scheme 文档面（skill://memory:// 等 promptDoc 行，门禁过滤）
  * 4. MCP 路由投影（mcp__ → xd:// 映射，64 条/4000 字符上限）
  *
@@ -658,7 +725,9 @@ export function buildXdevDocsSection(runtime: IdeXdevRuntime): string {
 	const listing = xdevListing(state);
 	// info 文档策略：catalog 默认单行目录；inline/builtins 按预算内联（外部描述 200 字节截断）
 	const docsPlan = planXdevPromptDocs(state, settings.docsMode, settings.inlineDevices);
-	const docsRendered = renderXdevPromptDocs(docsPlan);
+	// info MCP 路由清单已成段列出的设备去重：目录行不再重复列同一设备
+	const routedCatalogNames = new Set([...state.mountedNames].filter((name) => name.startsWith('mcp__')));
+	const docsRendered = renderXdevPromptDocs(docsPlan, routedCatalogNames);
 	const sections = [
 		'## xd:// 工具设备（同轮发现即调用）',
 		'',

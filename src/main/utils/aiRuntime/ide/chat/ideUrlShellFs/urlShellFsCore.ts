@@ -31,6 +31,7 @@ import {
 } from './urlShellQueryCore';
 import { UrlShellReplyChannel } from './urlShellReplySinkCore';
 import { assertUrlShellWriteTierAllowed } from './urlShellRouteCore';
+import { linkUrlShellEntry, renameUrlShellEntry, type UrlShellMutateContext } from './urlShellMutateCore';
 import { UrlShellTempStore } from './urlShellTempCore';
 import { rewriteUrlShellCommand, type UrlShellRewriteDeps } from './urlShellRewriteCore';
 import { UrlFsError } from './types';
@@ -81,7 +82,11 @@ export class IdeUrlShellFsSession {
 			requestApproval: options.requestApproval,
 			replyEnabled: this.#reply.replyEnabled,
 		};
-		this.#temp = new UrlShellTempStore();
+		// info 临时根目录：会话选项可注入受控目录（缺省系统临时目录）
+		const tempRootDir = options.tempRootDir;
+		this.#temp = new UrlShellTempStore(
+			tempRootDir === undefined ? undefined : { resolveRootDir: () => tempRootDir },
+		);
 		this.#shellFamily = options.shellFamily ?? 'posix';
 	}
 
@@ -171,6 +176,24 @@ export class IdeUrlShellFsSession {
 	}
 
 	/**
+	 * 同 scheme rename（跨 scheme 报 EXDEV；目标经写档位门禁）。
+	 * @param from 源 URL
+	 * @param to 目标 URL
+	 */
+	async rename(from: string, to: string): Promise<void> {
+		await renameUrlShellEntry(this.#mutateContext(), from, to);
+	}
+
+	/**
+	 * 同 scheme link（跨 scheme 报 EXDEV；目标经写档位门禁）。
+	 * @param from 源 URL
+	 * @param to 目标 URL
+	 */
+	async link(from: string, to: string): Promise<void> {
+		await linkUrlShellEntry(this.#mutateContext(), from, to);
+	}
+
+	/**
 	 * 打开 out:// 回复槽（档位门禁经审批缝；档位通过后才开句柄）。
 	 * @param url 回复目标 URL
 	 * @returns 句柄号
@@ -236,6 +259,20 @@ export class IdeUrlShellFsSession {
 			resolver: this.#resolver,
 			signal: this.#resolver.context.signal,
 			sharedTempDir: () => this.#temp.shared(),
+		};
+	}
+
+	/**
+	 * 组装变更上下文（rename/link 共用；门禁字段与操作数上下文同源）。
+	 * @returns 变更上下文
+	 */
+	#mutateContext(): UrlShellMutateContext {
+		return {
+			resolver: this.#resolver,
+			router: this.#operands.router,
+			tier: this.#operands.tier,
+			session: this.#operands.session,
+			requestApproval: this.#operands.requestApproval,
 		};
 	}
 }

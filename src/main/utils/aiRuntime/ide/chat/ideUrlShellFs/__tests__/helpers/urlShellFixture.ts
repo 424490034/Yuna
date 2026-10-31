@@ -70,6 +70,13 @@ export async function createUrlShellFixture(): Promise<UrlShellFixture> {
 	router.register(new VirtualDocHandler());
 	router.register(new ReadDirectoryOnlyHandler());
 	router.register(new HandlerWriteHandler());
+	router.register(new McpMissHandler());
+	// info containment 校验用：根内条目正常定位，out/* 故意逃出根
+	const escRoot = path.join(localRoot, 'esc-root');
+	const escOutside = await fs.mkdtemp(path.join(os.tmpdir(), 'urlshell-esc-outside-'));
+	await fs.mkdir(path.join(escRoot, 'in'), { recursive: true });
+	await fs.mkdir(path.join(escOutside, 'sub'), { recursive: true });
+	router.register(new EscapeRootHandler(escRoot, escOutside));
 
 	// info 恢复生产侧回复通道开关原值（进程级状态）
 	const previousReplies = isOutRepliesActive();
@@ -97,6 +104,7 @@ export async function createUrlShellFixture(): Promise<UrlShellFixture> {
 		async dispose() {
 			setOutRepliesActive(previousReplies);
 			await fs.rm(localRoot, { recursive: true, force: true });
+			await fs.rm(escOutside, { recursive: true, force: true });
 		},
 	};
 }
@@ -268,5 +276,73 @@ class HandlerWriteHandler implements ProtocolHandler {
 	/** 写钩子成功回执 */
 	async write(): Promise<void> {
 		return undefined;
+	}
+}
+
+/** MCP 资源未命中测试 handler（errno 归 ENOENT 用） */
+class McpMissHandler implements ProtocolHandler {
+	readonly scheme = 'mpm';
+	/** 虚拟只读：解析恒报 MCP 资源未命中 */
+	readonly spec: SchemeSpec = {
+		backing: 'virtual',
+		selectors: 'none',
+		immutable: true,
+	};
+
+	/**
+	 * 恒抛 MCP 资源未命中消息（与生产 mcp handler 未命中文案同形）。
+	 * @param url 已解析 URL
+	 * @returns 永不返回
+	 */
+	async resolve(url: InternalUrl): Promise<InternalResource> {
+		throw new Error(`No MCP server has resource "${url.href}".\n\nAvailable resources:\n- mcp://demo/a`);
+	}
+}
+
+/** 根外逃逸测试 handler（cwd containment 校验用）：out/* 定位到根目录之外 */
+class EscapeRootHandler implements ProtocolHandler {
+	readonly scheme = 'esc';
+	/** 可变 file-backed：写档位 read（只验证读/containment 路径） */
+	readonly spec: SchemeSpec = {
+		backing: 'file',
+		selectors: 'none',
+		immutable: false,
+		pathAuthority: true,
+		linkable: true,
+		write: { via: 'file', payload: 'text', scope: 'sandbox', tier: () => 'read' },
+	};
+	/** 声明根目录 */
+	readonly #rootDir: string;
+	/** 根外目录（out/* 的逃逸目标） */
+	readonly #outsideDir: string;
+
+	/**
+	 * @param rootDir 声明根目录
+	 * @param outsideDir 根外目录
+	 */
+	constructor(rootDir: string, outsideDir: string) {
+		this.#rootDir = rootDir;
+		this.#outsideDir = outsideDir;
+	}
+
+	/** 按定位规则读取条目内容 */
+	async resolve(url: InternalUrl): Promise<InternalResource> {
+		const target = await this.locate(url);
+		const content = target === null ? '' : await fs.readFile(target, 'utf8');
+		return { url: url.href, content, contentType: 'text/plain' };
+	}
+
+	/** out/* 逃出声明根，其余条目落在根内 */
+	async locate(url: InternalUrl): Promise<string | null> {
+		const rel = urlRelative(url);
+		if (rel.startsWith('out/')) return path.join(this.#outsideDir, ...rel.split('/').slice(1));
+		return path.join(this.#rootDir, ...rel.split('/').filter(Boolean));
+	}
+
+	/** 同步定位（sandbox 写策略不变量要求） */
+	locateSync(url: InternalUrl): string {
+		const rel = urlRelative(url);
+		if (rel.startsWith('out/')) return path.join(this.#outsideDir, ...rel.split('/').slice(1));
+		return path.join(this.#rootDir, ...rel.split('/').filter(Boolean));
 	}
 }

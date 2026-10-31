@@ -4,9 +4,18 @@
  * forge_view_cache 行，使写后的 issue:// / pr:// 读取立即反映新状态而不是
  * 最长软 TTL 陈旧快照。过度失效优于陈旧（一次多余 miss 代价远小于陈旧展示）。
  *
- * 接线点：bash 工具执行入口（执行前调用 invalidateForgeCacheForBashCommand）。
+ * 接线点：bash 工具执行入口（执行前调用 invalidateForgeCacheForBashCommand；
+ * 执行成功后调用 invalidateForgeCacheForBashResult 处理 git push 目标）。
  */
-import { invalidateForgeCacheForNumber, invalidateForgeCacheForRepo } from './ideForgeCacheCore';
+import { execFile } from 'node:child_process';
+import * as path from 'node:path';
+
+import {
+	invalidateForgeCacheForNumber,
+	invalidateForgeCacheForRepo,
+	invalidateForgePullRequestsForRepo,
+} from './ideForgeCacheCore';
+import { parseGitRemoteRepoRef } from './ideIssuePrUrlCore';
 
 /** issue 写子命令（变更可见状态或渲染正文） */
 const MUTATING_ISSUE_SUBCMDS: ReadonlySet<string> = new Set([
@@ -192,5 +201,173 @@ export function invalidateForgeCacheForBashCommand(command: string): void {
 		if (!hit) continue;
 		if (hit.number !== undefined) invalidateForgeCacheForNumber(hit.number);
 		else invalidateForgeCacheForRepo(hit.repo);
+	}
+}
+
+/** git push 取值 flag（下一 token 为其值，需跳过避免误认远端名） */
+const PUSH_VALUE_FLAGS: ReadonlySet<string> = new Set(['--receive-pack', '--exec', '-o', '--push-option']);
+
+/** 重定向词（2>&1 词法化为 2>，>/dev/null 同理） */
+const REDIRECT_PATTERN = /^\d*[<>]/;
+
+/** push 目标解析的 git 注入（测试替身） */
+export interface PushTargetDeps {
+	/** git 子命令执行（返回 stdout 去空白；失败/空输出 undefined） */
+	runGit?: (args: readonly string[], cwd: string) => Promise<string | undefined>;
+}
+
+/** 单段 push 解析结果 */
+export interface PushSegment {
+	/** -C 叠加后的 git 工作目录 */
+	cwd: string;
+	/** 显式远端名（位置参数或 --repo；未给出 undefined） */
+	remote?: string;
+	/** dry-run：不产生真实推送 */
+	dryRun: boolean;
+}
+
+/**
+ * 执行 git 子命令（默认实现）。
+ * @param args git 参数
+ * @param cwd 工作目录
+ * @returns stdout 去空白；失败或空输出 undefined
+ */
+async function runGit(args: readonly string[], cwd: string): Promise<string | undefined> {
+	return await new Promise((resolve) => {
+		execFile('git', [...args], { timeout: 10_000, windowsHide: true, cwd }, (error, stdout) => {
+			const text = String(stdout ?? '').trim();
+			resolve(error || !text ? undefined : text);
+		});
+	});
+}
+
+/** 空白结果归一为 undefined（注入替身可能返回空串） */
+function nonEmpty(value: string | undefined): string | undefined {
+	return value && value.trim() ? value.trim() : undefined;
+}
+
+/**
+ * 解析单段 shell argv 是否为 git push，并提取工作目录/远端/dry-run。
+ * @param tokens 单段 shell argv
+ * @param initialCwd 调用方工作目录
+ * @returns 解析结果；非 git push 返回 null
+ */
+export function parsePushSegment(tokens: readonly string[], initialCwd: string): PushSegment | null {
+	const first = path.basename(tokens[0] ?? '');
+	if (first.replace(/\.exe$/i, '').toLowerCase() !== 'git') return null;
+	let cwd = initialCwd;
+	let index = 1;
+	// info 吃掉 push 之前的全局参数（-C 目录 / 分页器开关）
+	for (; index < tokens.length; index += 1) {
+		const token = tokens[index] ?? '';
+		if (token === '-C') {
+			cwd = path.resolve(cwd, tokens[index + 1] ?? '');
+			index += 1;
+		} else if (token.startsWith('-C') && token.length > 2) {
+			cwd = path.resolve(cwd, token.slice(2));
+		} else if (token === '--no-pager' || token === '--paginate') {
+			continue;
+		} else {
+			break;
+		}
+	}
+	if (tokens[index] !== 'push') return null;
+	let positional: string | undefined;
+	let repoFlag: string | undefined;
+	let dryRun = false;
+	for (index += 1; index < tokens.length; index += 1) {
+		const token = tokens[index] ?? '';
+		// info 重定向词到此为止（2>&1 / >/dev/null 不属于 push 参数）
+		if (REDIRECT_PATTERN.test(token)) break;
+		if (token === '--dry-run' || /^-[^-]*n/.test(token)) {
+			dryRun = true;
+			break;
+		}
+		if (token === '--repo') {
+			repoFlag = tokens[index + 1];
+			index += 1;
+			continue;
+		}
+		if (token.startsWith('--repo=')) {
+			repoFlag = token.slice('--repo='.length);
+			continue;
+		}
+		if (PUSH_VALUE_FLAGS.has(token)) {
+			index += 1;
+			continue;
+		}
+		if (token === '--') {
+			positional ??= tokens[index + 1];
+			break;
+		}
+		if (!token.startsWith('-')) positional ??= token;
+	}
+	const remote = positional ?? repoFlag;
+	return dryRun ? { cwd, dryRun: true } : { cwd, dryRun: false, ...(remote ? { remote } : {}) };
+}
+
+/**
+ * 解析 git push 实际推送的仓库引用。
+ * 远端名优先级：位置参数 > --repo > branch.<b>.pushRemote > remote.pushDefault >
+ * branch.<b>.remote > 单个 remote > origin；URL 取 remote.<name>.pushurl > url。
+ * dry-run 与非 push 调用返回 undefined（不产生真实推送）。
+ * @param tokens 单段 shell argv
+ * @param cwd 调用方工作目录
+ * @param deps git 执行注入（测试替身）
+ * @returns 被推送仓库引用；不可解析 undefined
+ */
+export async function resolvePushedRepo(
+	tokens: readonly string[],
+	cwd: string,
+	deps?: PushTargetDeps,
+): Promise<string | undefined> {
+	const segment = parsePushSegment(tokens, cwd);
+	if (!segment || segment.dryRun) return undefined;
+	const git = deps?.runGit ?? runGit;
+	const workdir = segment.cwd;
+	let remote = segment.remote;
+	if (!remote) {
+		const branch = nonEmpty(await git(['rev-parse', '--abbrev-ref', 'HEAD'], workdir));
+		// info 按 git 的取值优先级逐级回退（命中即停，少跑一次 git）
+		const branchConfig = async (key: string): Promise<string | undefined> =>
+			branch ? nonEmpty(await git(['config', '--get', `branch.${branch}.${key}`], workdir)) : undefined;
+		remote =
+			(await branchConfig('pushRemote')) ??
+			(nonEmpty(await git(['config', '--get', 'remote.pushDefault'], workdir)) ??
+				(await branchConfig('remote')));
+		if (!remote) {
+			const listing = nonEmpty(await git(['remote'], workdir));
+			const remotes = listing ? listing.split('\n').map((name) => name.trim()).filter(Boolean) : [];
+			remote = remotes.length === 1 ? remotes[0] : 'origin';
+		}
+	}
+	const pushUrl = nonEmpty(await git(['config', '--get', `remote.${remote}.pushurl`], workdir));
+	const url = pushUrl ?? (nonEmpty(await git(['config', '--get', `remote.${remote}.url`], workdir)) ?? remote);
+	const ref = parseGitRemoteRepoRef(url);
+	return ref ?? undefined;
+}
+
+/**
+ * bash 执行成功后：解析命令中的 git push 目标仓库并失效其 PR 行。
+ * 与编号/仓库检测同理，目标解析失败按不过度失效处理（一次陈旧优于误清他仓）。
+ * @param command 已执行的 bash 命令串
+ * @param cwd 会话工作区根
+ * @param result 执行结果（仅 exitCode 0 生效）
+ * @param deps git 执行注入（测试替身）
+ */
+export async function invalidateForgeCacheForBashResult(
+	command: string,
+	cwd: string,
+	result: { exitCode?: number },
+	deps?: PushTargetDeps,
+): Promise<void> {
+	if (result.exitCode !== 0 || !command.includes('push')) return;
+	for (const tokens of tokenizeShellSegments(command)) {
+		try {
+			const repo = await resolvePushedRepo(tokens, cwd, deps);
+			if (repo) invalidateForgePullRequestsForRepo(repo);
+		} catch {
+			// info 目标解析失败跳过该段（不影响其余段失效）
+		}
 	}
 }

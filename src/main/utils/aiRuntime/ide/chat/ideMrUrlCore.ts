@@ -19,6 +19,7 @@ import {
 	type ForgeDiffFile,
 } from './ideIssuePrUrlCore';
 import { defaultForgeCache, formatFreshnessNote, type ForgeCacheApi } from './ideForgeCacheCore';
+import { assertGitlabHostTrustedForEnvToken } from './ideMrEnvTokenGuardCore';
 import { resolvePromptText } from '../prompts/builtinPromptCatalog';
 import type {
 	InternalResource,
@@ -36,6 +37,7 @@ export const glabCli: ForgeCli = createExecFileCli('glab');
 const FALLBACK_MR_PROMPT_DOC = [
 	'mr://<host>/<group>/<project>/<iid>/diff — 读取 GitLab MR 变更文件清单；/diff/all 全量 unified diff，/diff/<i> 单文件（1 起）。',
 	'mr://<iid>/diff 短形按会话 git origin 解析项目。diff 经本地缓存（注记新鲜度）。需 glab CLI 在 PATH。',
+	'抓取前校验目标 host 受信（gitlab.com / GITLAB_HOST / glab 配置 / 本仓库 git origin）；环境变量携带 GitLab 令牌时非受信 host 拒绝抓取。',
 ].join('\n');
 
 /** mr:// 文档面解析（内置提示词目录优先，缺条目回退内置文本） */
@@ -186,16 +188,36 @@ export class IdeMrUrlHandler implements ProtocolHandler {
 					);
 				}
 			}
+			// info 凭据门：环境令牌只允许发往受信 host（校验失败即拒绝抓取）
+			await assertGitlabHostTrustedForEnvToken(project.split('/')[0] ?? '', cwd, {
+				...(context?.signal ? { signal: context.signal } : {}),
+			});
+			// info 记录是否走了无 --raw 回退（仅实时抓取时为 true）
+			let rawFallback = false;
 			const lookup = await this.#cache.getOrFetchView<ForgeDiffFile[]>({
 				repo: project,
 				kind: 'mr-diff',
 				number: parsed.iid,
 				includeComments: false,
 				fetchFresh: async () => {
-					const unified = await this.#cli.run(['mr', 'diff', String(parsed.iid), '--repo', project, '--no-color'], {
-						cwd,
-						...(context?.signal ? { signal: context.signal } : {}),
-					});
+					const baseArgs = ['mr', 'diff', String(parsed.iid), '--repo', project];
+					let unified: string;
+					try {
+						// info --raw 才能拿到单份 unified diff；老版本 glab 不认识该 flag
+						unified = await this.#cli.run([...baseArgs, '--raw', '--no-color'], {
+							cwd,
+							...(context?.signal ? { signal: context.signal } : {}),
+						});
+					} catch (error) {
+						const message = error instanceof Error ? error.message : String(error);
+						if (!message.includes('--raw')) throw error;
+						// info 回退无 --raw 抓取并提示升级（否则 diff 可能混入多余版本头）
+						unified = await this.#cli.run([...baseArgs, '--no-color'], {
+							cwd,
+							...(context?.signal ? { signal: context.signal } : {}),
+						});
+						rawFallback = true;
+					}
 					// info 缓存行负载存文件清单；渲染正文（unified diff）供三态切片重建
 					return { rendered: unified, payload: parseUnifiedDiff(unified).files };
 				},
@@ -207,7 +229,11 @@ export class IdeMrUrlHandler implements ProtocolHandler {
 				noun: 'MR',
 			});
 			const freshness = formatFreshnessNote(lookup.status, lookup.fetchedAt);
-			return { ...resource, notes: [...(resource.notes ?? []), freshness] };
+			const notes = [...(resource.notes ?? []), freshness];
+			if (rawFallback) {
+				notes.push(`glab is too old for 'mr diff --raw'; fell back to plain output for ${project} — upgrade glab for exact per-file parsing.`);
+			}
+			return { ...resource, notes };
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			if (message.startsWith('mr://')) throw error;

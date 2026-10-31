@@ -8,8 +8,12 @@
  * 无 IO / 无事件，便于单测；调用方（ideChatService）负责交互门与事件推送。
  */
 
+import path from 'node:path';
+
 import type { InteractionSafetySettings } from './toolPermissionRuleEngine';
 import { findRestrictedFolderReason } from './restrictedFolderCore';
+// info 审批目标键派生：受限目录升级判定的按键比对口径（symlink 穿越 + 大小写折叠）
+import { approvalKeyForFilePath, restrictedFolderReason } from '../../core/tools/approvalTargets';
 
 // info 权限规则引擎门面：规则形状、名称/内容匹配与三级优先级解析
 export type {
@@ -63,10 +67,38 @@ export interface RestrictedFolderSafetySettings extends InteractionSafetySetting
 /** 受限目录审批升级结论（ask=显式审批 reject=拒绝） */
 export type RestrictedFolderGateAction = 'ask' | 'reject';
 
+/** 非本地寻址（URL 形态）判定（URL 目标与目录无涉，不参与受限目录键比对） */
+const RESTRICT_FOLDER_URL_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//i;
+
+/**
+ * 从门入参抽取文件目标的审批键（按键比对口径）：
+ * path / file_path 字段为本地路径时归一为规范文件键（绝对化 + symlink 穿越 + 大小写折叠），
+ * 相对路径按会话 cwd 解析；URL 形态、空值与无路径入参不产键（回落路径口径判定）。
+ * @param args 工具门入参
+ * @param cwd 会话工作目录（相对路径解析基准；缺省进程 cwd）
+ */
+function restrictedFolderTargetKey(
+  args: Record<string, unknown>,
+  cwd?: string,
+): string | undefined {
+  const raw = args.path ?? args.file_path;
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (RESTRICT_FOLDER_URL_PATTERN.test(trimmed)) {
+    return undefined;
+  }
+  const base = cwd ?? process.cwd();
+  return approvalKeyForFilePath(path.isAbsolute(trimmed) ? trimmed : path.resolve(base, trimmed));
+}
+
 /**
  * 受限目录审批升级判定（统一语义）：
  * 命中受限目录时交互场景升级为显式审批、无 UI 场景直接拒绝；未命中返回 undefined。
  * deny 策略由规则引擎先行拒绝，优先级不受审批升级影响。
+ * 判定口径双轨：优先按键比对（symlink 穿越 + 大小写折叠，覆盖相对/绝对/symlink 异写法），
+ * 未命中回落既有路径口径（无路径主体的 cwd 判定等覆盖面保持不变）。
  */
 export function resolveRestrictedFolderGateAction(input: {
   restrictedFolders: readonly string[];
@@ -76,12 +108,21 @@ export function resolveRestrictedFolderGateAction(input: {
   /** 是否存在交互 UI（审批卡） */
   interactive: boolean;
 }): { action: RestrictedFolderGateAction; reason: string } | undefined {
-  const reason = findRestrictedFolderReason({
-    folders: input.restrictedFolders,
-    toolName: input.toolName,
-    args: input.args,
-    ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
-  });
+  // info 按键比对先行：目标键命中受限目录即升级（URL/无路径目标不产键走回落）
+  const targetKey = restrictedFolderTargetKey(input.args, input.cwd);
+  const keyReason =
+    targetKey !== undefined
+      ? restrictedFolderReason(targetKey, input.restrictedFolders, input.cwd)
+      : undefined;
+  // info 路径口径回落：cwd 主体判定等无键场景覆盖面保持不变
+  const reason =
+    keyReason ??
+    findRestrictedFolderReason({
+      folders: input.restrictedFolders,
+      toolName: input.toolName,
+      args: input.args,
+      ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
+    });
   if (reason === undefined) {
     return undefined;
   }

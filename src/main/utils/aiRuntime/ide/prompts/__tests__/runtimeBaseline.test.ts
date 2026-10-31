@@ -102,6 +102,46 @@ describe('runtimeBaseline 工具 description 快照', () => {
   });
 });
 
+/** ideChatService 源码路径（subagent fallback 常量数据源；该模块重依赖链不可在 jest 直接加载，走源码契约） */
+const chatServiceSourcePath = path.join(__dirname, '..', '..', 'chat', 'ideChatService.ts');
+
+/**
+ * 还原 SUBAGENT_BASE_SYSTEM_PROMPT 常量文本：定位数组字面量后逐元素剥引号与尾逗号，
+ * 行尾 `+` 的跨行拼接碎片并入同一元素（不额外换行），元素之间以换行连接
+ * @returns 常量文本
+ */
+function readSubagentBaseFallbackText(): string {
+  const source = fs.readFileSync(chatServiceSourcePath, 'utf8');
+  const anchor = 'const SUBAGENT_BASE_SYSTEM_PROMPT = [';
+  const start = source.indexOf(anchor);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const end = source.indexOf("].join('\\n');", start + anchor.length);
+  expect(end).toBeGreaterThanOrEqual(0);
+  const parts: string[] = [];
+  let pending = '';
+  for (const raw of source.slice(start + anchor.length, end).split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (trimmed === '') continue;
+    // info 行尾 `+` 表示同一数组元素跨行拼接（碎片并入 pending 后不换行）
+    const continues = trimmed.endsWith('+');
+    let piece = continues ? trimmed.slice(0, -1).trimEnd() : trimmed;
+    if (piece.endsWith(',')) piece = piece.slice(0, -1).trimEnd();
+    if (piece.startsWith("'") && piece.endsWith("'")) piece = piece.slice(1, -1);
+    pending += piece.replace(/\\'/g, "'").replace(/\\\\/g, '\\');
+    if (!continues) {
+      parts.push(pending);
+      pending = '';
+    }
+  }
+  return parts.join('\n');
+}
+
+/** 取「## 同伴通信」起至文本末尾的段落（无该段时返回空串） */
+function peerSectionText(text: string): string {
+  const index = text.indexOf('## 同伴通信');
+  return index >= 0 ? text.slice(index) : '';
+}
+
 describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
   beforeAll(() => {
     scanBuiltinPromptCatalogFromDir(repoPromptsRoot());
@@ -121,6 +161,14 @@ describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
     for (const key of phase1Keys) {
       expect(getBuiltinPrompt(key)).not.toBeNull();
     }
+  });
+
+  it('agent.subagent.base 同伴通信段：base.md 正文与代码 fallback 逐字一致', () => {
+    // info 目录正文（base.md）取同伴通信段
+    const mdSection = peerSectionText(getBuiltinPrompt('agent.subagent.base')?.defaultText ?? '');
+    expect(mdSection).not.toBe('');
+    // info 代码 fallback 取同一段逐字比对（两处文案漂移即失败）
+    expect(peerSectionText(readSubagentBaseFallbackText())).toBe(mdSection);
   });
 
   it('IDE 工具模式执行纪律提示词 key 存在（agent.ide.core）', () => {

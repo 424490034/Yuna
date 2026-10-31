@@ -82,7 +82,7 @@ describe('命令通道 URL 文件系统接线（run_command）', () => {
     expect(block).toContain('error: ${err.code} ${err.message}');
     // info 超档写审批缝与原生工具 URL 写门共用同一 fail-closed 工厂
     expect(block).toContain('requestApproval: createUrlWriteApprovalFn(interaction)');
-    // info out:// 回复经 finalize 投递并随命令结果回显
+    // info out:// 回复经 finalize 投递（注入缝入转录；线程无注入缝时兜底回显）
     expect(block).toContain('const finalized = await urlShellSession.finalize(urlShellPrepared');
   });
 

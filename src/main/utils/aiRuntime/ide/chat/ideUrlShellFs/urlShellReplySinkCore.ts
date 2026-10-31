@@ -254,3 +254,18 @@ function schemeOf(url: string): string {
 function messageOf(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
+
+/**
+ * out:// 回复投递回调工厂：把回复通道的用户投递缝接到真实投递函数。
+ *
+ * 装配侧（命令执行链）用真实用户回复出口构造回调，注入会话 onReply；
+ * 空白文本防御性拦截（回复通道已过滤，此处兜底防误投）。
+ * @param onDeliver 真实投递函数（同步执行）
+ * @returns 可注入会话的回复回调
+ */
+export function createOutReplyDeliverer(onDeliver: (text: string) => void): (text: string) => void {
+	return (text: string) => {
+		if (text.trim().length === 0) return;
+		onDeliver(text);
+	};
+}

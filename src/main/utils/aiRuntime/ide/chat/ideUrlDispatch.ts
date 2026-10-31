@@ -13,6 +13,8 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+// info dispatch 层结构化日志（错误路径 + 审批拒绝；URL 脱敏后落盘）
+import { aiLogger } from '../../../logger';
 import { IdeUrlRouter } from './ideUrlRouterCore';
 import type {
 	ResolveContext,
@@ -71,6 +73,109 @@ const PLAN_ALLOWED_SCOPES: ReadonlySet<SchemeWriteScope> = new Set(['sandbox', '
 
 /** 图片扩展名集合（read 图片通道判定；yuna read 走文本管道，图片给协商提示） */
 const IMAGE_EXTS: ReadonlySet<string> = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico', '.svg']);
+
+/** URL 写执行详情（调用方观察面：reply 档写的用户可见回复正文 + handler 无价值标记） */
+export interface IdeUrlWriteDetails {
+	/** reply 档写（out:// 等）的回复正文：装配侧据此注入转录为 assistant 文本 */
+	reply?: string;
+	/** handler 结果的无价值标记（工具卡不展示；渲染抑制由渲染层消费） */
+	useless?: boolean;
+}
+
+/** 线程 out:// 回复注入器（threadId → 注入回调；回合装配时注册，轮末/会话结束清除） */
+const outReplyInjectors = new Map<string, (reply: string) => void>();
+
+/**
+ * 注入 out:// 用户可见回复的线程级回调（装配侧接线缝）。
+ * @param threadId 会话线程 id（缺失不登记）
+ * @param injector 注入实现；undefined 解除登记
+ */
+export function setOutReplyInjector(
+	threadId: string | undefined,
+	injector: ((reply: string) => void) | undefined,
+): void {
+	if (!threadId) return;
+	if (injector) outReplyInjectors.set(threadId, injector);
+	else outReplyInjectors.delete(threadId);
+}
+
+/**
+ * 该线程是否已登记回复注入器（命令通道据此决定回复正文是否回显进工具结果）。
+ * @param threadId 会话线程 id
+ * @returns 已登记 true
+ */
+export function hasOutReplyInjector(threadId: string | undefined): boolean {
+	return threadId !== undefined && outReplyInjectors.has(threadId);
+}
+
+/**
+ * 投递 reply 档写的回复正文：空白不投递；线程未登记注入器时丢弃。
+ * @param threadId 会话线程 id
+ * @param reply 回复正文
+ * @returns 实际投递 true
+ */
+export function deliverOutReply(threadId: string | undefined, reply: string): boolean {
+	if (!threadId || reply.trim().length === 0) return false;
+	const injector = outReplyInjectors.get(threadId);
+	if (!injector) return false;
+	injector(reply);
+	return true;
+}
+
+/**
+ * 解除线程回复注入器：仅当仍是本轮回登记的实现时才摘除。
+ * 轮次回退重跑会由重跑轮重新登记；上一轮 finally 盲删会把重跑轮的在途注册一并摘掉。
+ * @param threadId 会话线程 id
+ * @param injector 本轮登记的注入实现
+ */
+export function releaseOutReplyInjector(threadId: string | undefined, injector: (reply: string) => void): void {
+	if (!threadId) return;
+	if (outReplyInjectors.get(threadId) === injector) outReplyInjectors.delete(threadId);
+}
+
+/**
+ * dispatch 层日志用 scheme（无 scheme 形态回退 unknown）。
+ * @param rawPath 模型传入目标
+ * @returns 小写 scheme
+ */
+function schemeOfTarget(rawPath: string): string {
+	return /^([a-z][a-z0-9+.-]*):\/\//i.exec(rawPath)?.[1]?.toLowerCase() ?? 'unknown';
+}
+
+/**
+ * 日志用目标脱敏形态：只保留 scheme + 路径前缀，query/fragment 一律不落日志。
+ * @param rawPath 模型传入目标
+ * @returns 脱敏后的短目标串
+ */
+function redactUrlForLog(rawPath: string): string {
+	const match = /^([a-z][a-z0-9+.-]*):\/\/([^?#]*)/i.exec(rawPath);
+	if (!match) return rawPath.slice(0, 48);
+	const scheme = match[1];
+	const pathname = match[2] ?? '';
+	return pathname.length > 32 ? `${scheme}://${pathname.slice(0, 32)}...` : `${scheme}://${pathname}`;
+}
+
+/**
+ * 剥掉错误文本里 URL 的 query 段（敏感参数不落日志；无 query 的 URL 原样保留）。
+ * @param text 原始错误文本
+ * @returns query 已脱敏的文本
+ */
+function redactUrlQueries(text: string): string {
+	return text.replace(/([a-z][a-z0-9+.-]*:\/\/[^\s?#]*)\?[^\s)'"]+/gi, '$1?...');
+}
+
+/**
+ * dispatch 层结构化失败日志（scheme + operation + error；目标串与 query 均脱敏）。
+ * @param input 失败上下文
+ */
+function logUrlDispatchFailure(input: { rawPath: string; operation: 'read' | 'write'; error: string }): void {
+	aiLogger.warn('[ide-url] dispatch failure', {
+		scheme: schemeOfTarget(input.rawPath),
+		operation: input.operation,
+		error: redactUrlQueries(input.error),
+		target: redactUrlForLog(input.rawPath),
+	});
+}
 
 /** 行选择器分片（`1-50` / `12` / `30+5` / `-20`） */
 interface LineRange {
@@ -174,6 +279,8 @@ export interface IdeUrlWriteDispatchOptions {
 	 * @returns 放行 true / 拒绝 false
 	 */
 	requestApproval?: (decision: { tier: UrlToolTier; reason?: string }, policyKey: string, url: string) => Promise<boolean>;
+	/** 详情回填袋（reply 档写的回复正文与 useless 标记；生产路径另经线程注入缝投递转录） */
+	details?: IdeUrlWriteDetails;
 }
 
 /** 读截断提示尾标记（写回截断读投影的检测锚；`assertNotShorterReadProjection` 语义） */
@@ -287,8 +394,10 @@ export async function executeInternalUrlRead(rawPath: string, options: IdeUrlRea
 		// info resource 内容按选择器切片（文档型资源的行范围）
 		return `${skillPrefix}${applyReadSelector(resource.content, target?.sel)}`;
 	} catch (error) {
-		// info 路由解析错误以 error: 前缀文本返回（模型可读自修复）
-		return `error: ${error instanceof Error ? error.message : String(error)}`;
+		// info 路由解析错误以 error: 前缀文本返回（模型可读自修复）+ 结构化失败日志
+		const message = error instanceof Error ? error.message : String(error);
+		logUrlDispatchFailure({ rawPath, operation: 'read', error: message });
+		return `error: ${message}`;
 	}
 }
 
@@ -336,6 +445,7 @@ export async function executeInternalUrlWrite(
 			typeof decision === 'string' ? bare.split('://')[0] : decision.policyKey ?? bare.split('://')[0];
 		// info 只读拒绝（无 spec.write 的 scheme 在门禁即拒，不弹审批）
 		if (reason && typeof decision !== 'string' && decision.policy === 'deny') {
+			logUrlDispatchFailure({ rawPath: bare, operation: 'write', error: reason });
 			return `error: ${reason}`;
 		}
 		// info plan/ask 只读模式：workspace 类别拒写（sandbox/coordination/reply 放行；
@@ -355,6 +465,11 @@ export async function executeInternalUrlWrite(
 				? await options.requestApproval({ tier, reason }, policyKey, bare)
 				: false;
 			if (!approved) {
+				logUrlDispatchFailure({
+					rawPath: bare,
+					operation: 'write',
+					error: reason ?? '用户未批准此次写入',
+				});
 				return `error: 用户未批准此次写入（${bare}）。`;
 			}
 		}
@@ -381,9 +496,18 @@ export async function executeInternalUrlWrite(
 			.map((block) => (block.type === 'text' ? block.text : ''))
 			.filter(Boolean)
 			.join('\n');
+		// info handler 无价值标记回填详情（工具卡不展示；渲染抑制由渲染层消费）
+		if (options.details && result.useless === true) options.details.useless = true;
+		// info reply 档写（out:// 等）：回复正文不走工具卡，回填详情并经线程注入缝转为 assistant 文本
+		if (writeTarget.spec.write?.scope === 'reply' && result.isError !== true) {
+			if (options.details) options.details.reply = content;
+			deliverOutReply(options.writeContext?.session?.threadId ?? options.context?.sessionId, content);
+		}
 		return result.isError ? `error: ${text}` : text;
 	} catch (error) {
-		return `error: ${error instanceof Error ? error.message : String(error)}`;
+		const message = error instanceof Error ? error.message : String(error);
+		logUrlDispatchFailure({ rawPath, operation: 'write', error: message });
+		return `error: ${message}`;
 	}
 }
 

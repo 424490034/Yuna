@@ -638,6 +638,31 @@ describe('受限目录审批升级', () => {
     expect(miss).toBeUndefined();
   });
 
+  it('按键比对口径：相对路径按 cwd 解析后命中受限目录（与绝对路径同判）', () => {
+    // info 相对路径经审批键归一（绝对化 + symlink 穿越 + 大小写折叠）后与受限目录键比对
+    const relativeHit = resolveRestrictedFolderGateAction({
+      restrictedFolders: [secretDir],
+      toolName: 'write_file',
+      args: { path: 'secrets/new.txt' },
+      cwd: workRoot,
+      interactive: false,
+    });
+    expect(relativeHit?.action).toBe('reject');
+    expect(relativeHit?.reason).toContain('secrets');
+  });
+
+  it('按键比对口径：URL 形态目标不产键、不误报受限目录', () => {
+    // info URL 目标与目录无涉：既不命中键比对，路径口径也跳过 URL 主体
+    const miss = resolveRestrictedFolderGateAction({
+      restrictedFolders: [secretDir],
+      toolName: 'write_file',
+      args: { path: 'skill://demo/SKILL.md' },
+      cwd: workRoot,
+      interactive: false,
+    });
+    expect(miss).toBeUndefined();
+  });
+
   it('deny 策略优先级不受受限目录升级影响（规则 deny 先行拒绝）', () => {
     // info 规则引擎 deny 在默认闸门之前先行拒绝：受限目录升级只升级放行，不降级 deny
     const denyRules: AgentToolPermissionRule[] = [

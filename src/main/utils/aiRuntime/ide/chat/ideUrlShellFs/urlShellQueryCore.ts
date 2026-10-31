@@ -5,10 +5,11 @@
  * 渲染资源以内容字节与只读语义呈现（目录为 0 字节、无宿主时间）。
  */
 import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 
 import type { UrlShellPathResolver } from './urlShellPathResolverCore';
 import { isUrlShellPath } from './urlShellPathCore';
-import { toUrlShellFsError } from './urlShellRouteCore';
+import { toUrlShellFsError, type UrlShellRoute } from './urlShellRouteCore';
 import { resolveUrlResource } from './urlShellMaterializeCore';
 import { UrlFsError, type UrlShellFileStat } from './types';
 
@@ -74,6 +75,10 @@ export async function readUrlShellPrefix(
 	input: string,
 	maxBytes: number,
 ): Promise<Uint8Array> {
+	// info 读取上限入参校验（负数/非整数按协议错误拒绝，防止静默截断歧义）
+	if (!Number.isInteger(maxBytes) || maxBytes < 0) {
+		throw new UrlFsError('EINVAL', `readPrefix maxBytes must be a non-negative integer: ${maxBytes}`);
+	}
 	// info URL：经读路径解析（定位或物化）后按宿主文件读取
 	const target = isUrlShellPath(input)
 		? await ctx.resolver.resolveReadPath(ctx.resolver.route(input), input, ctx.sharedTempDir)
@@ -88,12 +93,56 @@ export async function readUrlShellPrefix(
 
 /**
  * 解析 URL 工作目录为宿主目录路径（供真实 shell 进入）。
+ *
+ * 生产门禁三连：读档位校验（route）→ 目录存在与目录形态（resolveDirectoryPath）
+ * → containment 校验（file-backed 候选的 realpath 不得逃出 scheme 根 realpath）。
  * @param ctx 查询入参
  * @param input 层级 URL
  * @returns 宿主目录路径
  */
 export async function resolveUrlShellCwd(ctx: UrlShellQueryContext, input: string): Promise<string> {
-	return ctx.resolver.resolveDirectoryPath(ctx.resolver.route(input), input, ctx.sharedTempDir);
+	const route = ctx.resolver.route(input);
+	const candidate = await ctx.resolver.resolveDirectoryPath(route, input, ctx.sharedTempDir);
+	await assertUrlShellCwdContained(ctx, route, input, candidate);
+	return candidate;
+}
+
+/**
+ * realpath 兜底解析（失败返回 null，竞态删除不阻断调用方）。
+ * @param target 目标路径
+ * @returns 规范路径；解析失败 null
+ */
+async function realpathSafe(target: string): Promise<string | null> {
+	return fs.realpath(target).catch(() => null);
+}
+
+/**
+ * cwd containment 校验：file-backed 候选目录的 realpath 不得逃出 scheme 根。
+ * 根定位不到（无 locate 或根缺失）时跳过；虚拟/物化候选由本模块构造在
+ * 临时根内，天然受控。
+ * @param ctx 查询入参
+ * @param route 路由结果
+ * @param url 层级 URL（错误文案用）
+ * @param candidate 已通过目录形态校验的候选路径
+ */
+async function assertUrlShellCwdContained(
+	ctx: UrlShellQueryContext,
+	route: UrlShellRoute,
+	url: string,
+	candidate: string,
+): Promise<void> {
+	if (route.spec.backing !== 'file' || !route.handler?.locate) return;
+	const root = await ctx.resolver
+		.locate(`${route.scheme}://`, { directory: true, create: false })
+		.catch(() => null);
+	if (root === null) return;
+	const [realRoot, realCandidate] = await Promise.all([realpathSafe(root), realpathSafe(candidate)]);
+	if (realRoot === null || realCandidate === null) return;
+	const relative = path.relative(realRoot, realCandidate);
+	// info 跨根（含不同盘符的绝对相对结果）即视为逃逸
+	if (relative.startsWith('..') || path.isAbsolute(relative)) {
+		throw new UrlFsError('EACCES', `Working directory escapes the ${route.scheme}:// root: ${url}`);
+	}
 }
 
 /**
