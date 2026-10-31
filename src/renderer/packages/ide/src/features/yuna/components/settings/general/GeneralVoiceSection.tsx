@@ -149,7 +149,7 @@ export function GeneralVoiceSection({ shell }: GeneralVoiceSectionProps) {
 
 	return (
 		<>
-		<Section>
+		<Section className="ref-voice-section ref-voice-section--tts">
 			<SectionTitle>{t('settings.general.voiceTitle')}</SectionTitle>
 			<CardDesc>{t('settings.general.voiceLead')}</CardDesc>
 
@@ -176,7 +176,7 @@ export function GeneralVoiceSection({ shell }: GeneralVoiceSectionProps) {
 						<ActionsRow>
 							<button
 								type="button"
-								className="ref-settings-add-model ref-settings-add-model--small"
+								className="ref-voice-step"
 								onClick={() => handleRateStep(-1)}
 								aria-label={t('settings.general.voiceRateDecrease')}
 								disabled={!shell}
@@ -201,7 +201,7 @@ export function GeneralVoiceSection({ shell }: GeneralVoiceSectionProps) {
 							/>
 							<button
 								type="button"
-								className="ref-settings-add-model ref-settings-add-model--small"
+								className="ref-voice-step"
 								onClick={() => handleRateStep(1)}
 								aria-label={t('settings.general.voiceRateIncrease')}
 								disabled={!shell}

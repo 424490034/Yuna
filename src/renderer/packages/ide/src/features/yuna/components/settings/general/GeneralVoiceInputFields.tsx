@@ -165,7 +165,7 @@ export function GeneralVoiceInputFields({ shell }: GeneralVoiceInputFieldsProps)
   );
 
   return (
-    <Section>
+    <Section className="ref-voice-section ref-voice-section--stt">
       <SectionTitle>{t('settings.general.voiceInputTitle')}</SectionTitle>
       <CardDesc>{t('settings.general.voiceInputLead')}</CardDesc>
 
@@ -177,7 +177,7 @@ export function GeneralVoiceInputFields({ shell }: GeneralVoiceInputFieldsProps)
           <button
             id="ref-settings-stt-enabled"
             type="button"
-            className={`ref-settings-toggle ${stt.enabled ? 'is-on' : ''}`}
+            className={`ref-settings-toggle ref-voice-toggle ${stt.enabled ? 'is-on' : ''}`}
             role="switch"
             aria-checked={stt.enabled}
             aria-label={t('settings.general.voiceInputToggle')}
