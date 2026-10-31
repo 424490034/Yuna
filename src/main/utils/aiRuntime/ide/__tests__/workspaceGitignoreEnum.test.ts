@@ -14,13 +14,16 @@ let root = '';
 describe('工作区枚举 .gitignore 级联', () => {
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'ws-gitignore-'));
-    await fs.writeFile(path.join(root, '.gitignore'), '*.log\n!keep.log\nbuild/\n', 'utf-8');
+    await fs.writeFile(path.join(root, '.gitignore'), '*.log\n!keep.log\nbuild/\nartifacts/\n', 'utf-8');
     await fs.mkdir(path.join(root, 'sub'), { recursive: true });
     await fs.writeFile(path.join(root, 'sub', '.gitignore'), 'secret.txt\n', 'utf-8');
     await fs.writeFile(path.join(root, 'a.log'), 'x', 'utf-8');
     await fs.writeFile(path.join(root, 'keep.log'), 'x', 'utf-8');
     await fs.mkdir(path.join(root, 'build'), { recursive: true });
     await fs.writeFile(path.join(root, 'build', 'out.js'), 'x', 'utf-8');
+    // info artifacts 不在默认忽略集，其排除只能来自级联尾斜杠模式（区分性用例）
+    await fs.mkdir(path.join(root, 'artifacts'), { recursive: true });
+    await fs.writeFile(path.join(root, 'artifacts', 'keep.txt'), 'x', 'utf-8');
     await fs.writeFile(path.join(root, 'sub', 'secret.txt'), 'x', 'utf-8');
     await fs.writeFile(path.join(root, 'sub', 'ok.ts'), 'export {};\n', 'utf-8');
     await fs.writeFile(path.join(root, 'plain.txt'), 'x', 'utf-8');
@@ -40,6 +43,8 @@ describe('工作区枚举 .gitignore 级联', () => {
     expect(files).toContain('sub/ok.ts');
     expect(files).not.toContain('a.log');
     expect(files).not.toContain('build/out.js');
+    // info artifacts 不在默认忽略集，此断言区分性覆盖级联尾斜杠目录模式
+    expect(files).not.toContain('artifacts/keep.txt');
     expect(files).not.toContain('sub/secret.txt');
   });
 
@@ -51,7 +56,7 @@ describe('工作区枚举 .gitignore 级联', () => {
       folders,
     );
     // info 目录内文件：keep.log/plain.txt/sub/ok.ts 计入（.gitignore 与 sub/.gitignore 为配置文件计入 5）
-    // info a.log/build/out.js/sub/secret.txt 被排除
+    // info a.log/build/out.js/artifacts/keep.txt/sub/secret.txt 被排除
     expect(out).toContain('### 工作区目录:');
     expect(out).toContain('包含 5 个文件');
   });
