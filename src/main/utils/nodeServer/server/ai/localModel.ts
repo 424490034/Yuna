@@ -1,109 +1,146 @@
+// info 本地模型管理端点
+// info 按 kind 分发到对应下载服务，并暴露下载源设置读写
+
 import { localEmbeddingDownloadService } from '../../../aiRuntime/inference/LocalEmbeddingDownloadService'
 import { localOcrDownloadService } from '../../../aiRuntime/inference/LocalOcrDownloadService'
+import { localSttDownloadService } from '../../../aiRuntime/inference/LocalSttDownloadService'
+import { localTtsDownloadService } from '../../../aiRuntime/inference/LocalTtsDownloadService'
+import {
+  getLocalModelsSettings,
+  normalizeHfMirror,
+  updateLocalModelsSettings,
+} from '../../../aiRuntime/inference/localModelSettings'
+import {
+  isLocalModelKind,
+  type LocalModelDownloadService,
+  type LocalModelKind,
+  type LocalModelStatus as LocalModelState,
+} from '../../../aiRuntime/inference/LocalModelDownloadService'
 import { onnxRuntimeBinaryService } from '../../../aiRuntime/inference/OnnxRuntimeBinaryService'
 import { aiLogger } from '../../../logger'
 
-// 获取本地模型状态（含进度）
-export async function status(requestData: { requestBody: { body: { kind: string } } }) {
-  const { kind } = requestData.requestBody.body
-  if (kind === 'embedding') {
-    return {
-      status: localEmbeddingDownloadService.getStatus(),
-      progress: localEmbeddingDownloadService.getProgress(),
-    }
-  }
-  if (kind === 'ocr') {
-    return {
-      status: localOcrDownloadService.getStatus(),
-      progress: localOcrDownloadService.getProgress(),
-    }
-  }
-  throw new Error(`Unknown model kind: ${kind}`)
+// info 请求体
+interface LocalModelBody {
+  kind: string
+  tier?: unknown
+  modelId?: unknown
 }
 
-// 下载本地模型（非阻塞，后台下载）
-export async function download(requestData: { requestBody: { body: { kind: string } } }) {
-  const { kind } = requestData.requestBody.body
-  if (kind === 'embedding') {
-    // 立即返回当前状态，后台继续下载，进度通过 IPC 广播
-    localEmbeddingDownloadService.download().catch((error) => {
-      // 用户主动取消使用 info 级别记录，避免误报
-      if (error?.message?.includes('cancelled')) {
-        aiLogger.info(`[localModel] embedding download cancelled by user`)
-      } else {
-        aiLogger.error(`[localModel] background embedding download error:`, error)
-      }
-      // 下载失败时清理共享 onnxruntime（取消时也清理）
-      onnxRuntimeBinaryService.removeIfUnused(false).catch(() => {})
-    })
-    return {
-      status: localEmbeddingDownloadService.getStatus(),
-      progress: localEmbeddingDownloadService.getProgress(),
-    }
-  }
-  if (kind === 'ocr') {
-    localOcrDownloadService.download().catch((error) => {
-      // 用户主动取消使用 info 级别记录，避免误报
-      if (error?.message?.includes('cancelled')) {
-        aiLogger.info(`[localModel] ocr download cancelled by user`)
-      } else {
-        aiLogger.error(`[localModel] background ocr download error:`, error)
-      }
-      // 下载失败时清理共享 onnxruntime（取消时也清理）
-      onnxRuntimeBinaryService.removeIfUnused(false).catch(() => {})
-    })
-    return {
-      status: localOcrDownloadService.getStatus(),
-      progress: localOcrDownloadService.getProgress(),
-    }
-  }
-  throw new Error(`Unknown model kind: ${kind}`)
+// info 端点请求结构
+interface LocalModelRequest {
+  requestBody: { body: LocalModelBody }
 }
 
-// 取消下载
-export async function cancel(requestData: { requestBody: { body: { kind: string } } }) {
-  const { kind } = requestData.requestBody.body
-  if (kind === 'embedding') {
-    localEmbeddingDownloadService.cancel()
-    // 取消下载时清理共享 onnxruntime
-    onnxRuntimeBinaryService.removeIfUnused(false).catch(() => {})
-    return {
-      status: localEmbeddingDownloadService.getStatus(),
-      progress: localEmbeddingDownloadService.getProgress(),
-    }
-  }
-  if (kind === 'ocr') {
-    localOcrDownloadService.cancel()
-    // 取消下载时清理共享 onnxruntime
-    onnxRuntimeBinaryService.removeIfUnused(false).catch(() => {})
-    return {
-      status: localOcrDownloadService.getStatus(),
-      progress: localOcrDownloadService.getProgress(),
-    }
-  }
-  throw new Error(`Unknown model kind: ${kind}`)
+// info 设置保存请求结构
+interface LocalModelSettingsRequest {
+  requestBody: { body: { hfMirror?: unknown } }
 }
 
-// 删除本地模型
-export async function remove(requestData: { requestBody: { body: { kind: string } } }) {
-  const { kind } = requestData.requestBody.body
-  if (kind === 'embedding') {
-    const result = await localEmbeddingDownloadService.remove()
-    // 删除模型后清理共享 onnxruntime
-    const ocrStatus = localOcrDownloadService.getStatus()
-    await onnxRuntimeBinaryService.removeIfUnused(
-      ocrStatus === 'ready' || ocrStatus === 'downloading',
-    ).catch(() => {})
-    return result
+// info 状态响应
+interface LocalModelSnapshot {
+  status: LocalModelState
+  progress: number
+}
+
+// info 校验并解析 kind，未知 kind 依旧拒绝
+function parseKind(kind: string): LocalModelKind {
+  if (!isLocalModelKind(kind)) throw new Error(`Unknown model kind: ${kind}`)
+  return kind
+}
+
+// info 按 kind 解析服务单例；语音模型同时应用当前选择
+function resolveService(body: LocalModelBody): LocalModelDownloadService {
+  const kind = parseKind(body.kind)
+  switch (kind) {
+    case 'embedding':
+      return localEmbeddingDownloadService
+    case 'ocr':
+      return localOcrDownloadService
+    case 'stt':
+      if (body.tier !== undefined) localSttDownloadService.selectTier(body.tier)
+      return localSttDownloadService
+    case 'tts':
+      if (body.modelId !== undefined) localTtsDownloadService.selectModel(body.modelId)
+      return localTtsDownloadService
   }
-  if (kind === 'ocr') {
-    const result = await localOcrDownloadService.remove()
-    // 删除模型后清理共享 onnxruntime
-    const embeddingStatus = localEmbeddingDownloadService.getStatus()
-    await onnxRuntimeBinaryService.removeIfUnused(
-      embeddingStatus === 'ready' || embeddingStatus === 'downloading',
-    ).catch(() => {})
-    return result
-  }
-  throw new Error(`Unknown model kind: ${kind}`)
+}
+
+// info 生成当前服务快照
+function snapshot(service: LocalModelDownloadService): LocalModelSnapshot {
+  return { status: service.getStatus(), progress: service.getProgress() }
+}
+
+// info 仅 embedding / ocr 依赖共享 onnxruntime
+function needsOnnxRuntime(kind: LocalModelKind): boolean {
+  return kind === 'embedding' || kind === 'ocr'
+}
+
+// info 清理共享 onnxruntime（仅当其他 onnx 模型不再使用时）
+async function cleanupOnnxRuntime(kind: LocalModelKind): Promise<void> {
+  if (!needsOnnxRuntime(kind)) return
+  const otherStatus =
+    kind === 'embedding' ? localOcrDownloadService.getStatus() : localEmbeddingDownloadService.getStatus()
+  await onnxRuntimeBinaryService
+    .removeIfUnused(otherStatus === 'ready' || otherStatus === 'downloading')
+    .catch(() => {})
+}
+
+// info 后台下载并记录失败
+function startBackgroundDownload(service: LocalModelDownloadService, kind: LocalModelKind): void {
+  service.download().catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error)
+    if (message.includes('cancelled')) {
+      aiLogger.info(`[localModel] ${kind} download cancelled by user`)
+    } else {
+      aiLogger.error(`[localModel] background ${kind} download error:`, error)
+    }
+    cleanupOnnxRuntime(kind).catch(() => {})
+  })
+}
+
+// info 获取本地模型状态（含进度）
+export async function status(requestData: LocalModelRequest): Promise<LocalModelSnapshot> {
+  return snapshot(resolveService(requestData.requestBody.body))
+}
+
+// info 下载本地模型（非阻塞，后台下载）
+export async function download(requestData: LocalModelRequest): Promise<LocalModelSnapshot> {
+  const body = requestData.requestBody.body
+  const kind = parseKind(body.kind)
+  const service = resolveService(body)
+  startBackgroundDownload(service, kind)
+  return snapshot(service)
+}
+
+// info 取消下载
+export async function cancel(requestData: LocalModelRequest): Promise<LocalModelSnapshot> {
+  const body = requestData.requestBody.body
+  const kind = parseKind(body.kind)
+  const service = resolveService(body)
+  service.cancel()
+  await cleanupOnnxRuntime(kind)
+  return snapshot(service)
+}
+
+// info 删除本地模型
+export async function remove(requestData: LocalModelRequest): Promise<{ removed: boolean }> {
+  const body = requestData.requestBody.body
+  const kind = parseKind(body.kind)
+  const service = resolveService(body)
+  const result = await service.remove()
+  await cleanupOnnxRuntime(kind)
+  return result
+}
+
+// info 读取本地模型设置
+export async function settingsGet(): Promise<ReturnType<typeof getLocalModelsSettings>> {
+  return getLocalModelsSettings()
+}
+
+// info 保存本地模型设置（按域合并）
+export async function settingsSave(
+  requestData: LocalModelSettingsRequest,
+): Promise<ReturnType<typeof getLocalModelsSettings>> {
+  const body = requestData.requestBody.body ?? {}
+  return updateLocalModelsSettings({ hfMirror: normalizeHfMirror(body.hfMirror) })
 }

@@ -357,6 +357,8 @@ export enum StoreStorageKey {
   McpBuiltinSettingsStore = 'MCP_BUILTIN_SETTINGS_STORE',
   // info Feature 设置
   FeatureSettingsStore = 'FEATURE_SETTINGS_STORE',
+  // info 本地模型设置（下载源等）
+  LocalModelsSettingsStore = 'LOCAL_MODELS_SETTINGS_STORE',
 
   // info 业务项目数据库
   ProjectManageStore = 'PROJECTMANAGESTORE',

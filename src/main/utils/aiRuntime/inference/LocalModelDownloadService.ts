@@ -25,7 +25,15 @@ export interface LocalModelDownloadIpcPayload {
 export type LocalModelStatus = 'not_downloaded' | 'downloading' | 'ready' | 'error' | 'unsupported'
 
 // 本地模型种类
-export type LocalModelKind = 'embedding' | 'ocr'
+export type LocalModelKind = 'embedding' | 'ocr' | 'stt' | 'tts'
+
+// 全部本地模型种类，用于运行时校验
+export const LOCAL_MODEL_KINDS: readonly LocalModelKind[] = ['embedding', 'ocr', 'stt', 'tts']
+
+// 判断字符串是否为合法模型种类
+export function isLocalModelKind(value: unknown): value is LocalModelKind {
+  return typeof value === 'string' && (LOCAL_MODEL_KINDS as readonly string[]).includes(value)
+}
 
 /**
  * 本地模型下载抽象基类

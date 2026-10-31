@@ -1066,6 +1066,8 @@ export enum NodeIPCServerUrl {
   LocalModelDownload = '/ai/local-model/download',
   LocalModelCancel = '/ai/local-model/cancel',
   LocalModelRemove = '/ai/local-model/remove',
+  LocalModelSettingsGet = '/ai/local-model/settings/get',
+  LocalModelSettingsSave = '/ai/local-model/settings/save',
 
   // info 文件处理器配置
   FileProcessorList = '/ai/file-processor/list',

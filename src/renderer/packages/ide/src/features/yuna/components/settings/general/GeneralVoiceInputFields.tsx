@@ -1,16 +1,23 @@
 /**
- * 通用面板「语音输入」字段组：开关 + 识别语言（持久化域：stt）。
- *
- * 读写链：本组件 → yunaShell settings:get/set → /ide/settings/rpc → ide-yuna-settings stt 域。
+ * 通用面板「语音输入」字段组：开关 + 识别引擎 + 本地模型档位 + 识别语言
+ * 读写链：本组件 → yunaShell settings:get/set → /ide/settings/rpc → ide-yuna-settings
+ * 引擎/档位/语言落在 voice 域；开关与语言同步写 stt 域，保持既有语音输入链路兼容。
  */
 
 import { useCallback, useEffect, useState } from 'react';
 import {
   DEFAULT_STT_SETTINGS,
-  normalizeSttLanguage,
   normalizeSttSettings,
   type SttSettings,
 } from '../../../../../../../../../shared/ide/sttSettings';
+import {
+  DEFAULT_VOICE_STT_SETTINGS,
+  normalizeLocalSttTier,
+  normalizeVoiceSttLanguage,
+  normalizeVoiceSttSettings,
+  type VoiceSttEngine,
+  type VoiceSttSettings,
+} from '../../../../../../../../../shared/ide/voiceSttSettings';
 import { useI18n } from '../../../i18n';
 import { VoidSelect } from '../../common/VoidSelect';
 import {
@@ -26,7 +33,13 @@ import {
 /** settings:get 响应中与本字段组相关的形状 */
 type SettingsSnapshot = {
   stt?: unknown;
+  voice?: unknown;
 } & Record<string, unknown>;
+
+/** 判断未知值是否为普通对象 */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
 
 interface GeneralVoiceInputFieldsProps {
   /** 渲染进程 shell（null 时不落盘，仅本地编辑） */
@@ -39,9 +52,10 @@ interface GeneralVoiceInputFieldsProps {
 export function GeneralVoiceInputFields({ shell }: GeneralVoiceInputFieldsProps) {
   const { t } = useI18n();
   const [stt, setStt] = useState<SttSettings>(DEFAULT_STT_SETTINGS);
+  const [voice, setVoice] = useState<VoiceSttSettings>(DEFAULT_VOICE_STT_SETTINGS);
   const [loadFailed, setLoadFailed] = useState(false);
 
-  // info 挂载时经 settings:get 读取 stt 域回显
+  // info 挂载时经 settings:get 读取 stt/voice 域回显
   useEffect(() => {
     let cancelled = false;
     if (!shell) {
@@ -50,9 +64,19 @@ export function GeneralVoiceInputFields({ shell }: GeneralVoiceInputFieldsProps)
     shell
       .invoke('settings:get')
       .then((snapshot) => {
-        if (!cancelled) {
-          setStt(normalizeSttSettings((snapshot as SettingsSnapshot | undefined)?.stt));
+        if (cancelled) {
+          return;
         }
+        const snap = snapshot as SettingsSnapshot | undefined;
+        const nextStt = normalizeSttSettings(snap?.stt);
+        const nextVoice = normalizeVoiceSttSettings(snap?.voice);
+        // info voice.sttLanguage 未写入时沿用既有 stt.language，避免老用户语言设置丢失
+        const voiceLanguageSet =
+          isRecord(snap?.voice) && typeof snap.voice.sttLanguage === 'string';
+        setStt(nextStt);
+        setVoice(
+          voiceLanguageSet ? nextVoice : { ...nextVoice, sttLanguage: nextStt.language },
+        );
       })
       .catch(() => {
         if (!cancelled) {
@@ -64,7 +88,7 @@ export function GeneralVoiceInputFields({ shell }: GeneralVoiceInputFieldsProps)
     };
   }, [shell]);
 
-  /** 写回 stt 域（settings:set 二级合并只携带变更字段） */
+  /** 写回 stt 域（开关与语言） */
   const persistStt = useCallback(
     (next: SttSettings) => {
       setStt(next);
@@ -78,17 +102,66 @@ export function GeneralVoiceInputFields({ shell }: GeneralVoiceInputFieldsProps)
     [shell],
   );
 
+  /** 写回 voice 域（引擎/档位/语言） */
+  const persistVoice = useCallback(
+    (next: VoiceSttSettings) => {
+      setVoice(next);
+      if (!shell) {
+        return;
+      }
+      void shell
+        .invoke('settings:set', {
+          voice: {
+            sttEngine: next.sttEngine,
+            sttLocalModel: next.sttLocalModel,
+            sttLanguage: next.sttLanguage,
+          },
+        })
+        .catch(() => undefined);
+    },
+    [shell],
+  );
+
   /** 切换语音输入开关 */
   const handleToggle = useCallback(() => {
     persistStt({ ...stt, enabled: stt.enabled !== true });
   }, [stt, persistStt]);
 
-  /** 切换识别语言 */
+  /** 切换识别引擎 */
+  const handleEngineChange = useCallback(
+    (value: string) => {
+      const sttEngine: VoiceSttEngine = value === 'cloud' ? 'cloud' : 'local';
+      persistVoice({ ...voice, sttEngine });
+    },
+    [voice, persistVoice],
+  );
+
+  /** 切换本地模型档位 */
+  const handleModelChange = useCallback(
+    (value: string) => {
+      persistVoice({ ...voice, sttLocalModel: normalizeLocalSttTier(value) });
+    },
+    [voice, persistVoice],
+  );
+
+  /** 切换识别语言（同步 voice 与 stt 域） */
   const handleLanguageChange = useCallback(
     (value: string) => {
-      persistStt({ ...stt, language: normalizeSttLanguage(value) });
+      const sttLanguage = normalizeVoiceSttLanguage(value);
+      const next = { ...voice, sttLanguage };
+      setVoice(next);
+      setStt((prev) => ({ ...prev, language: sttLanguage }));
+      if (!shell) {
+        return;
+      }
+      void shell
+        .invoke('settings:set', {
+          voice: { sttLanguage },
+          stt: { language: sttLanguage },
+        })
+        .catch(() => undefined);
     },
-    [stt, persistStt],
+    [shell, voice],
   );
 
   return (
@@ -117,13 +190,50 @@ export function GeneralVoiceInputFields({ shell }: GeneralVoiceInputFieldsProps)
       </FieldRow>
 
       <FieldRow>
+        <FieldLabel htmlFor="ref-settings-stt-engine">
+          {t('settings.general.voiceInputEngine')}
+        </FieldLabel>
+        <VoidSelect
+          id="ref-settings-stt-engine"
+          ariaLabel={t('settings.general.voiceInputEngine')}
+          value={voice.sttEngine}
+          onChange={handleEngineChange}
+          options={[
+            { value: 'local', label: t('settings.general.voiceInputEngineLocal') },
+            { value: 'cloud', label: t('settings.general.voiceInputEngineCloud') },
+          ]}
+        />
+        <FieldHint>{t('settings.general.voiceInputEngineHint')}</FieldHint>
+      </FieldRow>
+
+      <FieldRow>
+        <FieldLabel htmlFor="ref-settings-stt-model">
+          {t('settings.general.voiceInputModel')}
+        </FieldLabel>
+        <VoidSelect
+          id="ref-settings-stt-model"
+          ariaLabel={t('settings.general.voiceInputModel')}
+          value={voice.sttLocalModel}
+          onChange={handleModelChange}
+          options={[
+            { value: 'tiny', label: t('settings.general.voiceInputModelTiny') },
+            { value: 'base', label: t('settings.general.voiceInputModelBase') },
+            { value: 'small', label: t('settings.general.voiceInputModelSmall') },
+          ]}
+        />
+        {voice.sttEngine === 'local' ? (
+          <FieldHint>{t('settings.general.voiceInputModelHint')}</FieldHint>
+        ) : null}
+      </FieldRow>
+
+      <FieldRow>
         <FieldLabel htmlFor="ref-settings-stt-language">
           {t('settings.general.voiceInputLanguage')}
         </FieldLabel>
         <VoidSelect
           id="ref-settings-stt-language"
           ariaLabel={t('settings.general.voiceInputLanguage')}
-          value={stt.language}
+          value={voice.sttLanguage}
           onChange={handleLanguageChange}
           options={[
             { value: 'auto', label: t('settings.general.voiceInputLanguageAuto') },
