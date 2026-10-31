@@ -1,0 +1,53 @@
+// info 本地模型管理 API hooks
+// info 统一通过 nodeServer 提供状态查询、下载、取消、删除与下载源设置读写
+
+import { useRequest } from '../../../../../hooks/useRequest';
+import { NodeIPCServerUrl } from '../../../../../consts/request';
+import type {
+  LocalModelQuery,
+  LocalModelRemovePayload,
+  LocalModelSettingsPayload,
+  LocalModelStatusPayload,
+} from './localModels.types';
+
+/** 查询本地模型状态（手动触发） */
+export const useLocalModelStatus = () =>
+  useRequest<LocalModelStatusPayload, LocalModelQuery>(
+    { url: NodeIPCServerUrl.LocalModelStatus, method: 'post' },
+    { manual: true },
+  );
+
+/** 下载本地模型（手动触发） */
+export const useLocalModelDownload = () =>
+  useRequest<LocalModelStatusPayload, LocalModelQuery>(
+    { url: NodeIPCServerUrl.LocalModelDownload, method: 'post' },
+    { manual: true },
+  );
+
+/** 取消下载本地模型（手动触发） */
+export const useLocalModelCancel = () =>
+  useRequest<LocalModelStatusPayload, LocalModelQuery>(
+    { url: NodeIPCServerUrl.LocalModelCancel, method: 'post' },
+    { manual: true },
+  );
+
+/** 删除本地模型（手动触发） */
+export const useLocalModelRemove = () =>
+  useRequest<LocalModelRemovePayload, LocalModelQuery>(
+    { url: NodeIPCServerUrl.LocalModelRemove, method: 'post' },
+    { manual: true },
+  );
+
+/** 读取本地模型设置（手动触发） */
+export const useLocalModelSettingsGet = () =>
+  useRequest<LocalModelSettingsPayload, Record<string, never>>(
+    { url: NodeIPCServerUrl.LocalModelSettingsGet, method: 'post' },
+    { manual: true },
+  );
+
+/** 保存本地模型设置（手动触发） */
+export const useLocalModelSettingsSave = () =>
+  useRequest<LocalModelSettingsPayload, Partial<LocalModelSettingsPayload>>(
+    { url: NodeIPCServerUrl.LocalModelSettingsSave, method: 'post' },
+    { manual: true },
+  );
