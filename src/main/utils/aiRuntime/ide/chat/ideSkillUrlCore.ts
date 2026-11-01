@@ -8,7 +8,8 @@
  * - 未知名兜底：MCP 广播资源（5 秒总预算）
  *
  * 技能清单来自调用方上下文（ResolveContext.skills，装配侧注入）；
- * 无上下文时回退进程级注册（装配侧 setActiveSkills 维护）。
+ * 无上下文时回退进程级注册（装配侧 syncProcessSkills 维护）。
+ * 陈旧检测 + 重发现链路见 ideSkillRediscovery（宿主持有清单 = 每轮快照）。
  */
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -21,7 +22,16 @@ import {
 	UrlContainmentError,
 	validateRelativePath,
 } from './ideUrlFsResourceCore';
-import { getMcpResourceProvider, type McpResourceReader } from './ideMcpUrlCore';
+import {
+	findStaleSkillStandIn,
+	getSkillRediscoveryCapabilities,
+	getSkillRediscoveryHook,
+	isMissingFile,
+	isSkillSuperseded,
+	rediscoverSkills,
+	type SkillRediscoveryHost,
+} from './ideSkillRediscovery';
+import { getMcpResourceProvider, McpResourceNotFoundError, type McpResourceReader } from './ideMcpUrlCore';
 import type {
 	InternalResource,
 	InternalUrl,
@@ -43,9 +53,7 @@ class UnknownSkillError extends Error {}
  */
 const UNKNOWN_SKILL_MCP_WAIT_MS = 5_000;
 
-/**
- * 进程级技能注册（装配侧经 setProcessSkills 注入；上下文缺省时兜底）。
- */
+/** 进程级技能注册（装配侧经 setProcessSkills 注入；上下文缺省时兜底） */
 let processSkills: readonly UrlSkillMeta[] = [];
 
 /**
@@ -77,22 +85,32 @@ export function setSkillMcpReader(reader: McpResourceReader | undefined): void {
 	mcpReader = reader;
 }
 
+/** 判断错误是否为 ENOENT（目标缺失） */
+function isEnoent(error: unknown): boolean {
+	return (error as NodeJS.ErrnoException)?.code === 'ENOENT';
+}
+
+/** skill:// URL 的目标路径与持有它的技能 */
+interface SkillTarget {
+	skill: UrlSkillMeta;
+	path: string;
+}
+
+/** skill:// URL 命名的技能与 URL 内路径 */
+interface UrlSkill {
+	skill: UrlSkillMeta;
+	urlPath: string;
+}
+
 /**
- * 解析 skill:// URL 指向的磁盘路径（遍历与插件包裹校验后）。
- * 裸 URL 指向指令文件；directory 时指向基目录。
- * 插件技能（containRoot 存在）：目标必须规范落在插件包根内（symlink 不得逃出包）。
+ * 在技能清单中查找 URL 命名的技能。
+ * 命名空间化技能（<plugin>/<name>）横跨 host 与首段路径：技能名不含 /，
+ * 精确匹配无歧义且优先于「与命名空间同名的裸技能」路径解读。
  * @param url 已解析 URL
  * @param skills 技能清单
- * @param directory 裸 URL 是否定位目录形态
- * @param create 写目标校验开关（locate create 路径传 true；读路径 false）
- * @returns 磁盘绝对路径
+ * @returns 命中技能与 URL 内路径；未知名抛 UnknownSkillError（可被 MCP 兜底）
  */
-async function skillTargetPath(
-	url: InternalUrl,
-	skills: readonly UrlSkillMeta[],
-	directory: boolean,
-	create = false,
-): Promise<string> {
+function findUrlSkill(url: InternalUrl, skills: readonly UrlSkillMeta[]): UrlSkill {
 	const skillName = url.rawHost || url.hostname;
 	if (!skillName) {
 		throw new Error('skill:// URL requires a skill name: skill://<name>');
@@ -101,8 +119,6 @@ async function skillTargetPath(
 	let urlPath = url.rawPathname ?? url.pathname;
 	let skill: UrlSkillMeta | undefined;
 	if (urlPath.length > 1) {
-		// info 命名空间化技能（<plugin>/<name>）横跨 host 与首段路径：
-		// 技能名不含 /，精确匹配无歧义且优先于「与命名空间同名的裸技能」路径解读
 		const slash = urlPath.indexOf('/', 1);
 		const namespaced = `${skillName}/${decodeURIComponent(slash === -1 ? urlPath.slice(1) : urlPath.slice(1, slash))}`;
 		skill = skills.find((candidate) => candidate.name === namespaced);
@@ -114,8 +130,29 @@ async function skillTargetPath(
 		const availableStr = available.length > 0 ? available.join(', ') : 'none';
 		throw new UnknownSkillError(`Unknown skill: ${skillName}\nAvailable: ${availableStr}`);
 	}
+	return { skill, urlPath };
+}
 
-	// info 裸 URL → SKILL.md（directory 时基目录）；带路径 → 基目录内相对解析
+/**
+ * 解析 skill:// URL 在技能内指向的磁盘路径（遍历与包裹校验后）。
+ * 裸 URL 指向指令文件（directory 时基目录）；带路径在基目录内相对解析。
+ * 包裹校验：插件技能（containRoot）恒校验——目标必须规范落在插件包根内；
+ * 本地技能根仅在 contain 时校验（containSkillPaths 选项：搜索/写目标
+ * 需要本地路径时防 symlink 逃出技能根）。
+ * @param url 已解析 URL
+ * @param named 技能与 URL 内路径
+ * @param directory 裸 URL 是否定位目录形态
+ * @param create 写目标校验开关（locate create 路径传 true；读路径 false）
+ * @param contain 本地技能根是否也做包裹校验
+ * @returns 技能目标（词法或真实路径）
+ */
+async function skillTargetPath(
+	url: InternalUrl,
+	{ skill, urlPath }: UrlSkill,
+	directory: boolean,
+	create = false,
+	contain = false,
+): Promise<SkillTarget> {
 	let resolvedPath: string;
 	if (!urlPath || urlPath === '/') {
 		resolvedPath = path.resolve(directory ? skill.baseDir : skill.filePath);
@@ -130,24 +167,153 @@ async function skillTargetPath(
 		resolvedPath = path.resolve(skill.baseDir, relativePath);
 		const resolvedBaseDir = path.resolve(skill.baseDir);
 		if (!resolvedPath.startsWith(resolvedBaseDir + path.sep) && resolvedPath !== resolvedBaseDir) {
-			throw new UrlContainmentError(`skill:// path escapes skill base dir: ${url.href}`);
+			throw new UrlContainmentError(`skill:// path escapes skill base dir (Path traversal is not allowed): ${url.href}`);
 		}
 	}
 
-	// info 插件技能包裹校验：目标必须规范落在插件包根内（含 base 目录与 SKILL.md 本身；
-	// 插件内 symlink 可指向同包文件，但逃出包即拒绝）
-	if (skill.containRoot) {
-		const containRoot = skill.containRoot;
-		const realRoot = await fs.realpath(containRoot).catch(() => path.resolve(containRoot));
-		const contained = await containedRealPath(resolvedPath, realRoot, 'skill', url.href).catch(() => undefined);
-		// info 存在（或包内可达）按真实路径返回；不存在时：读路径返回词法路径
-		// info 让上层 stat 产出 File not found（悬空 symlink 的读取诊断）；
-		// info 写路径（create）走可创建校验（fail-closed：悬空 symlink 穿透写拒绝）
-		if (contained !== undefined) return contained;
-		if (!create) return resolvedPath;
-		await ensureCreatableWithinRoot(resolvedPath, realRoot, 'skill', url.href);
+	if (!skill.containRoot && !contain) return { skill, path: resolvedPath };
+	// info 包裹根先 realpath（共享校验要求真实根；失败即拒绝，fail-closed，不回退词法根）
+	const containRoot = await fs.realpath(skill.containRoot ?? skill.baseDir);
+	// info 本地技能根自身可为 symlink：把词法子路径重基到真实根上再走共享校验
+	const containmentPath = skill.containRoot
+		? resolvedPath
+		: path.resolve(containRoot, path.relative(path.resolve(skill.baseDir), resolvedPath));
+	const escape = `skill:// path resolves outside the ${skill.containRoot ? 'plugin' : 'skill'} root: ${url.href}`;
+	// info 包裹逃逸必须上抛（读路径同样拒绝），仅「目标不存在」走 create/词法回退
+	const contained = await containedRealPath(containmentPath, containRoot, 'skill', url.href);
+	if (contained !== undefined) return { skill, path: contained };
+	if (create) {
+		try {
+			await ensureCreatableWithinRoot(containmentPath, containRoot, 'skill', url.href);
+		} catch (error) {
+			// info 插件/技能根视角的逃逸改写为统一措辞（与读路径一致）
+			throw error instanceof UrlContainmentError ? new UrlContainmentError(escape) : error;
+		}
 	}
-	return resolvedPath;
+	return { skill, path: resolvedPath };
+}
+
+/**
+ * 统计路径状态；不存在返回 null（不抛）。
+ * @param filePath 目标路径
+ * @returns 状态；ENOENT null
+ */
+async function statIfExists(filePath: string): Promise<Awaited<ReturnType<typeof fs.stat>> | null> {
+	try {
+		return await fs.stat(filePath);
+	} catch (error) {
+		if (isEnoent(error)) return null;
+		throw error;
+	}
+}
+
+/**
+ * 构建重发现宿主：宿主持有清单 = 进程快照（每轮 syncProcessSkills 刷新，
+ * 即宿主真源；快照为空时退回调用方清单作固定清单）；
+ * 重同步回调经 setSkillRediscoveryHook 注入（装配侧接线），缺省固定清单语义；
+ * 重指回写 / 缓存清理 / 全量发现兜底经 setSkillRediscoveryCapabilities 注入。
+ * @param skills 本次解析使用的技能清单
+ * @returns 重发现宿主
+ */
+function contextRediscoveryHost(skills: readonly UrlSkillMeta[]): SkillRediscoveryHost {
+	const snapshot = getProcessSkills();
+	return {
+		skills: snapshot.length > 0 ? snapshot : skills,
+		refreshSkills: getSkillRediscoveryHook(),
+		...getSkillRediscoveryCapabilities(),
+	};
+}
+
+/** 已定位的 skill:// 目标；stats 为 null 表示目标不存在 */
+interface LocatedSkillTarget {
+	path: string;
+	stats: Awaited<ReturnType<typeof fs.stat>> | null;
+}
+
+/**
+ * 目标是否必须重新解析：目标缺失且其技能自身文件也缺失，
+ * 或可重同步宿主的新鲜清单已把该技能改址（isSkillSuperseded）。
+ * @param target 已定位目标
+ * @param stats 目标状态
+ * @param host 重发现宿主
+ * @returns 陈旧 true
+ */
+async function isStaleTarget(
+	target: SkillTarget,
+	stats: Awaited<ReturnType<typeof fs.stat>> | null,
+	host: SkillRediscoveryHost,
+): Promise<boolean> {
+	// info 技能本体缺失（仅 ENOENT 判缺；EACCES/EIO 不下结论）即陈旧
+	if (!stats && (await isMissingFile(target.skill.filePath))) return true;
+	return isSkillSuperseded(target.skill, host);
+}
+
+/**
+ * skillTargetPath 的定位链：技能清单陈旧（文件缺失 / 注册表改址）时，
+ * 先从宿主持有清单找替身（上下文清单为旧拷贝的场景：复制的工具会话、
+ * 重发现前开始的读取），仍陈旧再经重发现一轮找替身；
+ * 重发现也无替身时抛普通 Unknown skill（非 UnknownSkillError——
+ * 升级丢弃的技能不得被 MCP 兜底或二次查表用碰撞技能冒名）。
+ * @param url 已解析 URL
+ * @param context 调用方上下文
+ * @param directory 裸 URL 是否定位目录形态
+ * @param create 写目标校验开关
+ * @param contain 本地技能根包裹校验开关
+ * @returns 定位目标与状态
+ */
+async function locateSkillTarget(
+	url: InternalUrl,
+	context: ResolveContext | undefined,
+	directory: boolean,
+	create = false,
+	contain = false,
+): Promise<LocatedSkillTarget> {
+	const skills = context?.skills ?? getProcessSkills();
+	const named = findUrlSkill(url, skills);
+	let target = await skillTargetPath(url, named, directory, create, contain);
+	let stats = await statIfExists(target.path);
+	const host = contextRediscoveryHost(skills);
+	if (await isStaleTarget(target, stats, host)) {
+		const held = host.skills !== skills ? findStaleSkillStandIn(named.skill, host.skills) : undefined;
+		if (held) {
+			const heldTarget = await skillTargetPath(url, { skill: held, urlPath: named.urlPath }, directory, create, contain);
+			const heldStats = await statIfExists(heldTarget.path);
+			if (!(await isStaleTarget(heldTarget, heldStats, host))) return { path: heldTarget.path, stats: heldStats };
+		}
+		const rediscovered = findStaleSkillStandIn(named.skill, await rediscoverSkills(host));
+		if (!rediscovered) throw new Error(`Unknown skill: ${named.skill.name}`);
+		target = await skillTargetPath(url, { skill: rediscovered, urlPath: named.urlPath }, directory, create, contain);
+		stats = await statIfExists(target.path);
+	}
+	return { path: target.path, stats };
+}
+
+/**
+ * 读取已定位目标；目标不存在抛 File not found（悬空 symlink 的读取诊断）。
+ * @param url 已解析 URL
+ * @param target 已定位目标
+ * @returns 资源
+ */
+async function readSkillTarget(url: InternalUrl, target: LocatedSkillTarget): Promise<InternalResource> {
+	const { path: targetPath, stats } = target;
+	if (!stats) throw new Error(`File not found: ${targetPath}`);
+
+	if (stats.isDirectory()) {
+		return buildDirectoryResource(url.href, targetPath);
+	}
+	if (!stats.isFile()) {
+		throw new Error(`skill:// URL must resolve to a file or directory: ${url.href}`);
+	}
+
+	const content = await fs.readFile(targetPath, 'utf8');
+	return {
+		url: url.href,
+		content,
+		contentType: contentTypeForPath(targetPath),
+		size: Buffer.byteLength(content, 'utf-8'),
+		sourcePath: targetPath,
+		notes: [],
+	};
 }
 
 /**
@@ -169,17 +335,18 @@ export class IdeSkillUrlHandler implements ProtocolHandler {
 	}
 
 	/**
-	 * 解析技能资源。未知名回退 MCP 资源（5 秒总预算）；MCP 未配置或未命中
-	 * 时保持原 UnknownSkill 诊断（技能确实未知，不因兜底失败改变结论）。
+	 * 解析技能资源。未知名回退 MCP 资源（5 秒总预算）：类型化
+	 * McpResourceNotFoundError 表示 server 确认未广播该 URI（保持原 Unknown skill
+	 * 诊断，本地技能恒优先）；其余为 MCP 传输/server 故障，连同 Unknown skill
+	 * 判定一并外露真实故障原因，模型据此区分「名字拼错」与「server 不可用」。
 	 * @param url 已解析 URL
 	 * @param context 调用方上下文
 	 * @returns 资源
 	 */
 	async resolve(url: InternalUrl, context?: ResolveContext): Promise<InternalResource> {
-		const skills = context?.skills ?? processSkills;
-		let targetPath: string;
+		let target: LocatedSkillTarget;
 		try {
-			targetPath = await skillTargetPath(url, skills, false, false);
+			target = await locateSkillTarget(url, context, false, false, false);
 		} catch (error) {
 			if (!(error instanceof UnknownSkillError)) throw error;
 			// info 已加载技能恒优先；否则取 MCP server 在同一 URI 上广播的资源
@@ -193,72 +360,57 @@ export class IdeSkillUrlHandler implements ProtocolHandler {
 					signal: context?.signal,
 				});
 			} catch (readError) {
+				// info 中止：随调用方信号原样抛出
 				if (context?.signal?.aborted) throw readError;
-				throw error;
+				// info 类型化未命中 = server 确认未广播该 URI：维持原 Unknown skill 诊断
+				if (readError instanceof McpResourceNotFoundError) throw error;
+				// info 传输/server 故障：附在 Unknown skill 判定之后外露（不再吞成 Unknown skill）
+				const reason = readError instanceof Error ? readError.message : String(readError);
+				throw new Error(
+					`${error instanceof Error ? error.message : String(error)}\nMCP fallback failed (transport/server failure, not a name miss): ${reason}`,
+				);
 			}
 			if (!resource) throw error;
 			// info 正文尺寸由 server 决定：维持 read 常规结果上限（unbounded 关闭）
 			return { ...resource, unbounded: false };
 		}
 
-		let stats: Awaited<ReturnType<typeof fs.stat>>;
 		try {
-			stats = await fs.stat(targetPath);
+			return await readSkillTarget(url, target);
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
-				throw new Error(`File not found: ${targetPath}`);
-			}
-			throw error;
+			if (!isEnoent(error)) throw error;
+			// info 定位后读取前目标被移除（插件升级发布新版本并删除旧目录的竞态）：
+			// info 重定位一次——此时旧技能已判陈旧，链路会经替身/重发现找到新路径
+			return readSkillTarget(url, await locateSkillTarget(url, context, false, false, false));
 		}
-
-		// info 目录 → 目录列表资源（immutable 防编辑锚点）
-		if (stats.isDirectory()) {
-			return buildDirectoryResource(url.href, targetPath);
-		}
-		if (!stats.isFile()) {
-			throw new Error(`skill:// URL must resolve to a file or directory: ${url.href}`);
-		}
-
-		const content = await fs.readFile(targetPath, 'utf8');
-		return {
-			url: url.href,
-			content,
-			contentType: contentTypeForPath(targetPath),
-			size: Buffer.byteLength(content, 'utf-8'),
-			sourcePath: targetPath,
-			notes: [],
-		};
 	}
 
 	/**
-	 * 定位技能文件/目录；options.directory 把裸 skill://<name> 映射到技能基目录。
-	 * 条目缺失（或悬空 symlink）返回 null。
+	 * 定位技能文件/目录；options.directory 把裸 skill://<name> 映射到技能基目录，
+	 * options.create 返回可创建路径（绝不创建任何东西）。
+	 * 条目缺失（或悬空 symlink）返回 null；containSkillPaths 开启时本地技能根
+	 * 也做包裹校验（搜索/写目标防 symlink 逃出技能根）。
 	 * @param url 已解析 URL
 	 * @param context 调用方上下文
 	 * @param options 定位选项
 	 * @returns 本地路径；未命中 null
 	 */
 	async locate(url: InternalUrl, context?: ResolveContext, options?: LocateOptions): Promise<string | null> {
-		const skills = context?.skills ?? processSkills;
-		let targetPath: string;
+		let target: LocatedSkillTarget;
 		try {
-			targetPath = await skillTargetPath(url, skills, options?.directory === true, options?.create === true);
+			target = await locateSkillTarget(
+				url,
+				context,
+				options?.directory === true,
+				options?.create === true,
+				context?.containSkillPaths === true,
+			);
 		} catch (error) {
 			// info 未知名但 MCP 可用：交由 resolve 的 MCP 兜底结算（locate 未知即 null）
 			if (error instanceof UnknownSkillError && !options?.localOnly && getMcpResourceProvider()) return null;
 			throw error;
 		}
-		if (options?.create) {
-			// info 写目标校验已在 skillTargetPath 内完成（containRoot 包含 / 悬空 symlink 拒绝）
-			return targetPath;
-		}
-		try {
-			await fs.stat(targetPath);
-			return targetPath;
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
-			throw error;
-		}
+		return options?.create || target.stats ? target.path : null;
 	}
 
 	/**
@@ -268,7 +420,7 @@ export class IdeSkillUrlHandler implements ProtocolHandler {
 	 * @returns 候选列表
 	 */
 	async complete(_query?: string, context?: ResolveContext): Promise<Array<{ value: string; description?: string }>> {
-		return (context?.skills ?? processSkills).map((skill) => ({
+		return (context?.skills ?? getProcessSkills()).map((skill) => ({
 			value: skill.name,
 			...(skill.description ? { description: skill.description } : {}),
 		}));

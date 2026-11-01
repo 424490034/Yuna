@@ -4,7 +4,7 @@ import * as path from 'node:path';
 
 import { createOffBackend } from './offBackend';
 import { createLocalBackend } from './localBackend';
-import { createMnemopiBackend, resolveMnemopiBank } from './mnemopiBackend';
+import { createMnemopiBackend, findMnemopiHitById, resolveMnemopiBank } from './mnemopiBackend';
 
 describe('memory backends', () => {
   let dir = '';
@@ -49,5 +49,24 @@ describe('memory backends', () => {
     await perProject.save!({ agentDir: dir, cwd: 'C:/a' }, { content: '项目A记忆' });
     expect((await perProject.search!({ agentDir: dir, cwd: 'C:/a' }, '项目A')).count).toBe(1);
     expect((await perProject.search!({ agentDir: dir, cwd: 'C:/b' }, '项目A')).count).toBe(0);
+  });
+
+  it('findMnemopiHitById：结构化命中携带 bank/store/时间戳；未命中 undefined', async () => {
+    const backend = createMnemopiBackend({ bankScoping: 'per-project' });
+    const saved = await backend.save!({ agentDir: dir, cwd: 'C:/a' }, { content: '结构化记忆正文', source: 'unit-test' });
+    const id = saved.ids?.[0];
+    expect(id).toBeDefined();
+    const hit = await findMnemopiHitById(dir, 'C:/a', id ?? '');
+    expect(hit?.bank).toBe(resolveMnemopiBank('per-project', 'C:/a'));
+    expect(hit?.store).toContain('mnemopi');
+    expect(hit?.row.id).toBe(id);
+    expect(hit?.row.content).toBe('结构化记忆正文');
+    expect(hit?.row.source).toBe('unit-test');
+    expect(typeof hit?.row.timestamp).toBe('string');
+    // info 存储形态未携带的字段按省略处理（不虚构元数据）
+    expect(hit?.row.memory_type).toBeUndefined();
+    expect(hit?.row.importance).toBeUndefined();
+    // info 未命中返回 undefined（调用方按 not-found 报错）
+    expect(await findMnemopiHitById(dir, 'C:/a', 'missing-id')).toBeUndefined();
   });
 });

@@ -43,9 +43,9 @@ describe('expandStructuredUserRefsWithWorkspaceFiles', () => {
     fs.rmSync(outsideRoot, { recursive: true, force: true });
   });
 
-  it('主项目 file_ref 注入相对路径 label 的内容块', () => {
+  it('主项目 file_ref 注入相对路径 label 的内容块', async () => {
     const folders = buildStructuredWorkspaceFolders(mainRoot, [refRoot]);
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       '看看 @src/a.ts',
       [{ kind: 'file_ref', relPath: 'src/a.ts' }],
       folders,
@@ -54,9 +54,9 @@ describe('expandStructuredUserRefsWithWorkspaceFiles', () => {
     expect(out).toContain('export const a = 1;');
   });
 
-  it('参考项目 file_ref 注入绝对路径 label 的内容块', () => {
+  it('参考项目 file_ref 注入绝对路径 label 的内容块', async () => {
     const folders = buildStructuredWorkspaceFolders(mainRoot, [refRoot]);
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       '看看 @lib/b.ts',
       [{ kind: 'file_ref', relPath: 'lib/b.ts', rootKey: normalizeStructuredRootKey(refRoot) }],
       folders,
@@ -65,9 +65,9 @@ describe('expandStructuredUserRefsWithWorkspaceFiles', () => {
     expect(out).toContain('export const b = 2;');
   });
 
-  it('参考项目目录引用注入绝对路径 label 的目录提示（含文件计数）', () => {
+  it('参考项目目录引用注入绝对路径 label 的目录提示（含文件计数）', async () => {
     const folders = buildStructuredWorkspaceFolders(mainRoot, [refRoot]);
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       '分析 @lib 目录',
       [{ kind: 'file_ref', relPath: 'lib', rootKey: normalizeStructuredRootKey(refRoot), isDir: true }],
       folders,
@@ -77,9 +77,9 @@ describe('expandStructuredUserRefsWithWorkspaceFiles', () => {
     expect(out).not.toContain('```');
   });
 
-  it('主项目根引用（relPath=「.」）注入根名 label 的目录提示', () => {
+  it('主项目根引用（relPath=「.」）注入根名 label 的目录提示', async () => {
     const folders = buildStructuredWorkspaceFolders(mainRoot, [refRoot]);
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       '分析整个项目',
       [{ kind: 'file_ref', relPath: '.', isDir: true }],
       folders,
@@ -89,9 +89,9 @@ describe('expandStructuredUserRefsWithWorkspaceFiles', () => {
     expect(out).not.toContain('```');
   });
 
-  it('参考项目根引用（relPath=「.」+ rootKey）注入绝对路径 label 的目录提示', () => {
+  it('参考项目根引用（relPath=「.」+ rootKey）注入绝对路径 label 的目录提示', async () => {
     const folders = buildStructuredWorkspaceFolders(mainRoot, [refRoot]);
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       '分析参考项目',
       [{ kind: 'file_ref', relPath: '.', isDir: true, rootKey: normalizeStructuredRootKey(refRoot) }],
       folders,
@@ -100,10 +100,10 @@ describe('expandStructuredUserRefsWithWorkspaceFiles', () => {
     expect(out).toContain('包含 1 个文件');
   });
 
-  it('rootKey 指向非参考根时安全跳过，不注入任何块', () => {
+  it('rootKey 指向非参考根时安全跳过，不注入任何块', async () => {
     const folders = buildStructuredWorkspaceFolders(mainRoot, [refRoot]);
     const text = '看看 @secret.ts';
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       text,
       [{ kind: 'file_ref', relPath: 'secret.ts', rootKey: normalizeStructuredRootKey(outsideRoot) }],
       folders,
@@ -135,9 +135,9 @@ describe('跨根兜底（无 rootKey 的相对路径）', () => {
     fs.rmSync(refRoot, { recursive: true, force: true });
   });
 
-  it('仅存在于参考根的文件：主根未命中时回退参考根并注入绝对路径 label', () => {
+  it('仅存在于参考根的文件：主根未命中时回退参考根并注入绝对路径 label', async () => {
     const folders = buildStructuredWorkspaceFolders(mainRoot, [refRoot]);
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       '看看 @lib/b.ts',
       [{ kind: 'file_ref', relPath: 'lib/b.ts' }],
       folders,
@@ -146,9 +146,9 @@ describe('跨根兜底（无 rootKey 的相对路径）', () => {
     expect(out).toContain('export const b = 2;');
   });
 
-  it('仅存在于参考根的目录：主根未命中时回退参考根并注入目录提示', () => {
+  it('仅存在于参考根的目录：主根未命中时回退参考根并注入目录提示', async () => {
     const folders = buildStructuredWorkspaceFolders(mainRoot, [refRoot]);
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       '分析 @lib 目录',
       [{ kind: 'file_ref', relPath: 'lib', isDir: true }],
       folders,
@@ -157,9 +157,9 @@ describe('跨根兜底（无 rootKey 的相对路径）', () => {
     expect(out).toContain('包含 1 个文件');
   });
 
-  it('主根已命中时主根优先，不因参考根同名文件改标签', () => {
+  it('主根已命中时主根优先，不因参考根同名文件改标签', async () => {
     const folders = buildStructuredWorkspaceFolders(mainRoot, [refRoot]);
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       '看看 @src/a.ts',
       [{ kind: 'file_ref', relPath: 'src/a.ts' }],
       folders,
@@ -170,10 +170,10 @@ describe('跨根兜底（无 rootKey 的相对路径）', () => {
     expect(out).not.toContain(`${toFwd(refRoot)}/src/a.ts`);
   });
 
-  it('显式参考 rootKey 但参考根未命中时不跨根回退（安全跳过）', () => {
+  it('显式参考 rootKey 但参考根未命中时不跨根回退（安全跳过）', async () => {
     const folders = buildStructuredWorkspaceFolders(mainRoot, [refRoot]);
     const text = '看看 @src/only-main.ts';
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       text,
       [{ kind: 'file_ref', relPath: 'src/only-main.ts', rootKey: normalizeStructuredRootKey(refRoot) }],
       folders,
@@ -182,10 +182,10 @@ describe('跨根兜底（无 rootKey 的相对路径）', () => {
     expect(out).toBe(text);
   });
 
-  it('主根与参考根均未命中时原样返回', () => {
+  it('主根与参考根均未命中时原样返回', async () => {
     const folders = buildStructuredWorkspaceFolders(mainRoot, [refRoot]);
     const text = '看看 @nowhere/x.ts';
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       text,
       [{ kind: 'file_ref', relPath: 'nowhere/x.ts' }],
       folders,
@@ -207,8 +207,8 @@ describe('cloneMessagesWithExpandedLastUser 结构化优先/文本回退', () =>
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it('末条 user 无 parts 时回退文本 @ 扫描注入', () => {
-    const out = cloneMessagesWithExpandedLastUser(
+  it('末条 user 无 parts 时回退文本 @ 扫描注入', async () => {
+    const out = await cloneMessagesWithExpandedLastUser(
       [{ role: 'user', content: '看 @src/a.ts' }],
       root,
       ['src/a.ts'],
@@ -217,8 +217,8 @@ describe('cloneMessagesWithExpandedLastUser 结构化优先/文本回退', () =>
     expect(out[0].content).toContain('export const a = 1;');
   });
 
-  it('末条 user 带结构化 file_ref 时走结构化路径且仅注入一次', () => {
-    const out = cloneMessagesWithExpandedLastUser(
+  it('末条 user 带结构化 file_ref 时走结构化路径且仅注入一次', async () => {
+    const out = await cloneMessagesWithExpandedLastUser(
       [
         {
           role: 'user',
@@ -234,8 +234,8 @@ describe('cloneMessagesWithExpandedLastUser 结构化优先/文本回退', () =>
     expect(out[0].content).toContain('export const a = 1;');
   });
 
-  it('末条 user 带 parts 但无文件引用时不做文本回退（按契约仅结构化）', () => {
-    const out = cloneMessagesWithExpandedLastUser(
+  it('末条 user 带 parts 但无文件引用时不做文本回退（按契约仅结构化）', async () => {
+    const out = await cloneMessagesWithExpandedLastUser(
       [
         {
           role: 'user',
@@ -267,9 +267,9 @@ describe('file_ref 行范围快照按行裁剪注入', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it('带 startLine/endLine 时仅注入该行范围并标注行号后缀', () => {
+  it('带 startLine/endLine 时仅注入该行范围并标注行号后缀', async () => {
     const folders = buildStructuredWorkspaceFolders(root, []);
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       '看看 @src/multi.ts',
       [{ kind: 'file_ref', relPath: 'src/multi.ts', startLine: 2, endLine: 3 }],
       folders,
@@ -281,9 +281,9 @@ describe('file_ref 行范围快照按行裁剪注入', () => {
     expect(out).not.toContain('line four');
   });
 
-  it('单行选区标注为 :N 且仅注入该行', () => {
+  it('单行选区标注为 :N 且仅注入该行', async () => {
     const folders = buildStructuredWorkspaceFolders(root, []);
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       '看看 @src/multi.ts',
       [{ kind: 'file_ref', relPath: 'src/multi.ts', startLine: 4, endLine: 4 }],
       folders,
@@ -293,9 +293,9 @@ describe('file_ref 行范围快照按行裁剪注入', () => {
     expect(out).not.toContain('line three');
   });
 
-  it('endLine 越界时裁剪到文件末行（有效行数不含末尾空行）', () => {
+  it('endLine 越界时裁剪到文件末行（有效行数不含末尾空行）', async () => {
     const folders = buildStructuredWorkspaceFolders(root, []);
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       '看看 @src/multi.ts',
       [{ kind: 'file_ref', relPath: 'src/multi.ts', startLine: 3, endLine: 999 }],
       folders,
@@ -305,9 +305,9 @@ describe('file_ref 行范围快照按行裁剪注入', () => {
     expect(out).toContain('line five');
   });
 
-  it('startLine 越界（超出文件有效行数）时回落整文件注入', () => {
+  it('startLine 越界（超出文件有效行数）时回落整文件注入', async () => {
     const folders = buildStructuredWorkspaceFolders(root, []);
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       '看看 @src/multi.ts',
       [{ kind: 'file_ref', relPath: 'src/multi.ts', startLine: 100, endLine: 120 }],
       folders,
@@ -317,9 +317,9 @@ describe('file_ref 行范围快照按行裁剪注入', () => {
     expect(out).toContain('line five');
   });
 
-  it('非法行范围（仅 endLine / startLine 非数字）回落整文件注入', () => {
+  it('非法行范围（仅 endLine / startLine 非数字）回落整文件注入', async () => {
     const folders = buildStructuredWorkspaceFolders(root, []);
-    const missingStart = expandStructuredUserRefsWithWorkspaceFiles(
+    const missingStart = await expandStructuredUserRefsWithWorkspaceFiles(
       '看看 @src/multi.ts',
       [{ kind: 'file_ref', relPath: 'src/multi.ts', endLine: 3 }],
       folders,
@@ -327,7 +327,7 @@ describe('file_ref 行范围快照按行裁剪注入', () => {
     expect(missingStart).toContain('### 工作区文件: src/multi.ts\n');
     expect(missingStart).toContain('line one');
 
-    const badStart = expandStructuredUserRefsWithWorkspaceFiles(
+    const badStart = await expandStructuredUserRefsWithWorkspaceFiles(
       '看看 @src/multi.ts',
       [{ kind: 'file_ref', relPath: 'src/multi.ts', startLine: 'abc', endLine: 3 }],
       folders,
@@ -336,9 +336,9 @@ describe('file_ref 行范围快照按行裁剪注入', () => {
     expect(badStart).toContain('line one');
   });
 
-  it('同一文件的不同行范围各自注入（去重键含行范围）', () => {
+  it('同一文件的不同行范围各自注入（去重键含行范围）', async () => {
     const folders = buildStructuredWorkspaceFolders(root, []);
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       '看看',
       [
         { kind: 'file_ref', relPath: 'src/multi.ts', startLine: 1, endLine: 1 },
@@ -352,9 +352,9 @@ describe('file_ref 行范围快照按行裁剪注入', () => {
     expect(out).toContain('line three');
   });
 
-  it('无行范围时保持整文件注入（label 无后缀，兼容旧格式）', () => {
+  it('无行范围时保持整文件注入（label 无后缀，兼容旧格式）', async () => {
     const folders = buildStructuredWorkspaceFolders(root, []);
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       '看看 @src/multi.ts',
       [{ kind: 'file_ref', relPath: 'src/multi.ts' }],
       folders,

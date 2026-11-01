@@ -44,8 +44,8 @@ export interface IdeUsageEvent {
   cacheWrite?: number;
   /** 对话模式（agent/plan/team 等，渲染端 Mode 列展示用） */
   mode?: string;
-  /** 事件目的（缺省轮次；cache-warm=缓存预热请求；turn-error=失败/中止轮已消耗用量落账） */
-  purpose?: 'turn' | 'cache-warm' | 'turn-error';
+  /** 事件目的（缺省轮次；cache-warm=缓存预热请求；turn-error=失败/中止轮已消耗用量落账；subagent=子代理轮流量按父线程归集） */
+  purpose?: 'turn' | 'cache-warm' | 'turn-error' | 'subagent';
 }
 
 /** 用量事件保留上限（超出淘汰最旧） */
@@ -256,7 +256,8 @@ export interface ThreadCacheMetrics {
 
 /**
  * 逐会话缓存效果聚合（纯函数；按 threadId 过滤 turn/warm 事件；用于核对 90-95% 命中率目标）。
- * turn-error（失败/中止轮）不计入：失败遥测的 partial 用量非完整轮次样本，混入会污染命中率口径。
+ * turn-error（失败/中止轮）不计入：失败遥测的 partial 用量非完整轮次样本，混入会污染命中率口径；
+ * subagent（子代理轮）计入：按父线程归集的完整轮次样本，缓存效果随会话口径聚合。
  * @param events 用量事件
  * @param threadId 线程 id
  * @returns 缓存指标

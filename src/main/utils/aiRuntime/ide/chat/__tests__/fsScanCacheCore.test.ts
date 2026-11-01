@@ -6,11 +6,10 @@ import {
   FS_SCAN_CACHE_MAX_BYTES,
   FS_SCAN_CACHE_MAX_ENTRIES,
   FS_SCAN_CACHE_TTL_MS,
-  FS_SCAN_EMPTY_RECHECK_MS,
   FsScanCache,
   computeFsScanCacheKey,
   estimateScanBytes,
-  runCachedScan,
+  runCachedScanAsync,
   type FsWalkOptions,
 } from '../fsScanCacheCore';
 
@@ -106,51 +105,6 @@ describe('FsScanCache 容量淘汰', () => {
   });
 });
 
-describe('runCachedScan 与空结果再校验', () => {
-  it('首次未命中执行扫描并写缓存，再次命中不再扫描', () => {
-    const cache = new FsScanCache();
-    let calls = 0;
-    const scan = (): string[] => {
-      calls += 1;
-      return ['a.ts'];
-    };
-    expect(runCachedScan(cache, '/ws', baseOptions, scan)).toEqual(['a.ts']);
-    expect(runCachedScan(cache, '/ws', baseOptions, scan)).toEqual(['a.ts']);
-    expect(calls).toBe(1);
-  });
-
-  it('空结果且缓存年龄 ≥200ms：未缓存重跑一次且不覆盖原条目', () => {
-    let now = 0;
-    const cache = new FsScanCache(DEFAULT_FS_SCAN_CACHE_POLICY, () => now);
-    cache.store('/ws', baseOptions, []);
-    now = FS_SCAN_EMPTY_RECHECK_MS;
-    let calls = 0;
-    const scan = (): string[] => {
-      calls += 1;
-      return ['new.ts'];
-    };
-    const result = runCachedScan(cache, '/ws', baseOptions, scan);
-    expect(result).toEqual(['new.ts']);
-    expect(calls).toBe(1);
-    // info 原缓存条目未被覆盖
-    expect(cache.lookup('/ws', baseOptions).entries).toEqual([]);
-  });
-
-  it('空结果但缓存年龄未达标：不重跑', () => {
-    let now = 0;
-    const cache = new FsScanCache(DEFAULT_FS_SCAN_CACHE_POLICY, () => now);
-    cache.store('/ws', baseOptions, []);
-    now = FS_SCAN_EMPTY_RECHECK_MS - 1;
-    let calls = 0;
-    const scan = (): string[] => {
-      calls += 1;
-      return ['new.ts'];
-    };
-    expect(runCachedScan(cache, '/ws', baseOptions, scan)).toEqual([]);
-    expect(calls).toBe(0);
-  });
-});
-
 describe('FsScanCache.invalidate', () => {
   it('无路径清空全部条目', () => {
     const cache = new FsScanCache();
@@ -166,5 +120,38 @@ describe('FsScanCache.invalidate', () => {
     cache.invalidate('/ws/sub/file.ts');
     expect(cache.lookup('/ws', baseOptions).hit).toBe(false);
     expect(cache.lookup('/other', baseOptions).hit).toBe(true);
+  });
+});
+
+describe('FsWalkOptions.respectGitignore 键分区', () => {
+  it('gitignore 开关不同的扫描不共享缓存', () => {
+    expect(computeFsScanCacheKey('/ws', baseOptions)).toBe(
+      computeFsScanCacheKey('/ws', { ...baseOptions, respectGitignore: false }),
+    );
+    expect(computeFsScanCacheKey('/ws', baseOptions)).not.toBe(
+      computeFsScanCacheKey('/ws', { ...baseOptions, respectGitignore: true }),
+    );
+  });
+});
+
+describe('runCachedScanAsync 异步扫描缓存', () => {
+  it('未命中执行异步扫描并写缓存；命中不再执行', async () => {
+    const cache = new FsScanCache();
+    const scan = jest.fn(async () => ['a.ts']);
+    const first = await runCachedScanAsync(cache, '/ws', baseOptions, scan);
+    const second = await runCachedScanAsync(cache, '/ws', baseOptions, scan);
+    expect(first).toEqual(['a.ts']);
+    expect(second).toEqual(['a.ts']);
+    expect(scan).toHaveBeenCalledTimes(1);
+  });
+
+  it('空结果且缓存年龄达标时未缓存重跑', async () => {
+    let now = 1000;
+    const cache = new FsScanCache(DEFAULT_FS_SCAN_CACHE_POLICY, () => now);
+    const scan = jest.fn(async () => []);
+    await runCachedScanAsync(cache, '/ws', baseOptions, scan);
+    now += DEFAULT_FS_SCAN_CACHE_POLICY.emptyRecheckMs + 1;
+    await runCachedScanAsync(cache, '/ws', baseOptions, scan);
+    expect(scan).toHaveBeenCalledTimes(2);
   });
 });

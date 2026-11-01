@@ -3,8 +3,11 @@
  * internal-URL 路由的 McpResourceProvider 缝（mcp:// handler 与 skill:// 兜底消费）。
  *
  * 资源目录按 server 懒加载并缓存（运行时发现为异步，而 provider 的目录查询是
- * 同步接口）；ensureServerResources 负责填充缓存。
- * 说明：yuna 运行时当前不暴露 URI 模板发现，templates 恒为空数组。
+ * 同步接口）；ensureServerResources 负责填充缓存（每次调用都重取，不复用旧条目）。
+ * URI 模板经 listDiscoveredResourceTemplates（协议 listResources 响应携带
+ * resourceTemplates）填充并参与模板匹配路径。
+ * 连接状态变化（重连/换配置）时经 onStatusChanged 订阅整体失效缓存，
+ * 防止旧连接的目录条目陈旧命中。
  */
 import { McpClientRuntime } from '../../mcp/McpClientRuntime';
 import type {
@@ -15,11 +18,24 @@ import type {
 /** 单 server 资源目录缓存（serverId → 目录） */
 const catalogCache = new Map<string, McpServerResourceCatalog>();
 
+/** 状态变更订阅守卫（进程级一次；防 createIdeMcpResourceProvider 重复订阅） */
+let statusWired = false;
+
 /**
- * 清空资源目录缓存（MCP 配置/连接变化时调用，防陈旧目录）。
+ * 清空资源目录缓存（连接状态变化时经订阅自动调用；配置重载等场景亦可手动调用）。
  */
 export function clearMcpCatalogCache(): void {
 	catalogCache.clear();
+}
+
+/**
+ * 接线连接状态变更 → 目录缓存失效（进程级一次）。
+ * server 断开/重连/换配置后其资源目录可能整体换代，缓存必须失效重取。
+ */
+function ensureCatalogCacheWiring(): void {
+	if (statusWired) return;
+	statusWired = true;
+	McpClientRuntime.onStatusChanged(() => clearMcpCatalogCache());
 }
 
 /**
@@ -27,6 +43,7 @@ export function clearMcpCatalogCache(): void {
  * @returns provider 实现
  */
 export function createIdeMcpResourceProvider(): McpResourceProvider {
+	ensureCatalogCacheWiring();
 	return {
 		/** 已连接 server 列表（运行时状态过滤） */
 		getConnectedServers(): string[] {
@@ -39,7 +56,7 @@ export function createIdeMcpResourceProvider(): McpResourceProvider {
 		getServerResources(name: string): McpServerResourceCatalog | undefined {
 			return catalogCache.get(name);
 		},
-		/** 加载单 server 资源目录并填充缓存（发现失败按空目录处理，不阻塞读取） */
+		/** 加载单 server 资源目录并填充缓存（每次重取；发现失败按空目录处理，不阻塞读取） */
 		async ensureServerResources(name: string): Promise<void> {
 			try {
 				const [resources, templates] = await Promise.all([

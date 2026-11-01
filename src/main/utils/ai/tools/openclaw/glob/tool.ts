@@ -38,6 +38,19 @@ interface FileInfo {
   isDirectory: boolean;
 }
 
+/** 单次 stat 并发批大小（防句柄风暴，保持 IO 吞吐） */
+const STAT_BATCH_SIZE = 32;
+
+/**
+ * glob 候选硬上限：全量 stat/排序前先截候选（防万级候选的全量 stat 卡顿）。
+ * 未超上限时保持全量排序语义；total/truncated 仍按 globby 全量数计算。
+ * @param limit 模型请求的返回上限
+ * @returns 候选硬上限（至少 2000）
+ */
+export function globCandidateCap(limit: number): number {
+  return Math.max(limit * 10, 2000);
+}
+
 /**
  * OpenClaw Glob 工具
  * 文件模式匹配搜索工具
@@ -92,23 +105,32 @@ export const openclawGlobTool: AnyAgentTool<GlobToolParams> = {
         dot: dot === true,
         followSymbolicLinks: follow === true,
         deep: maxDepth,
+        gitignore: true,
       });
 
-      // 获取文件信息并排序
-      const fileInfos: FileInfo[] = [];
+      // 候选硬上限截断（超限时先截候选再 stat/排序；total 仍报全量匹配数）
+      const candidateCap = globCandidateCap(limit);
+      const candidates =
+        matches.length > candidateCap ? matches.slice(0, candidateCap) : matches;
 
-      for (const filePath of matches) {
-        try {
-          const stats = await fs.stat(filePath);
-          fileInfos.push({
-            path: filePath,
-            mtime: stats.mtime,
-            size: stats.size,
-            isDirectory: stats.isDirectory(),
-          });
-        } catch {
-          // 忽略无法访问的文件
-        }
+      // 获取文件信息：分批并发 stat（替代全量串行 await）
+      const fileInfos: FileInfo[] = [];
+      for (let i = 0; i < candidates.length; i += STAT_BATCH_SIZE) {
+        const batch = candidates.slice(i, i + STAT_BATCH_SIZE);
+        const stats = await Promise.all(
+          batch.map((filePath) => fs.stat(filePath).catch(() => null)),
+        );
+        batch.forEach((filePath, index) => {
+          const stat = stats[index];
+          if (stat) {
+            fileInfos.push({
+              path: filePath,
+              mtime: stat.mtime,
+              size: stat.size,
+              isDirectory: stat.isDirectory(),
+            });
+          }
+        });
       }
 
       // 排序

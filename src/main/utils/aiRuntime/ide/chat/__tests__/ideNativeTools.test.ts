@@ -1,6 +1,7 @@
 // info ideNativeTools 单测：IDE 五件套 IDE 包装（白名单/审批门/快照/触碰/结果转文本）
 // info IdeToolWorkerClient 经 options.client 注入 mock，不拉起真实进程
 
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 
@@ -8,11 +9,19 @@ import type { IdeToolCallInput } from '../../../../ai/tools/ide/clientTypes';
 import type { IdeToolWorkerClient } from '../../../../ai/tools/ide/IdeToolWorkerClient';
 import { getRequestContextValue } from '../../../core/requestContext';
 import * as catalogToolDescModule from '../../../core/tools/builtins/catalogToolDesc';
+import { approvalKeyForFilePath } from '../../../core/tools/approvalTargets';
+import * as forgeInvalidationModule from '../ideForgeCacheInvalidationCore';
+import { IdeBuiltinDocsUrlHandler } from '../ideBuiltinDocsUrlCore';
+import { IdeConflictUrlHandler } from '../ideConflictUrlCore';
+import { readConflictsSelector } from '../ideConflictUriCore';
+import { IdeUrlRouter } from '../ideUrlRouterCore';
+import { IdeLocalUrlHandler } from '../ideLocalUrlCore';
 import {
   buildIdeNativeToolEntries,
   clearIdeNativeDescribeCache,
   isIdeNativeToolMode,
   resolveOmpTierModelName,
+  unwrapHashlineDisplayPath,
 } from '../ideNativeTools';
 
 // info 全量并发跑时 IDE 五件套构建冷启动可能超 jest 默认 5s，放宽到 30s 防超时连锁失败
@@ -30,7 +39,7 @@ function createMockClient(result: unknown): IdeToolWorkerClient & { calls: IdeTo
   } as unknown as IdeToolWorkerClient & { calls: IdeToolCallInput[] };
 }
 
-/** 基础构建选项（注入 mock client 与采集器） */
+/** 基础构建选项（注入 mock client 与采集器；缺省 client 亦为 mock，不拉起真实 worker 进程） */
 function buildOptions(overrides?: Record<string, unknown>) {
   const touches: string[] = [];
   const options = {
@@ -40,6 +49,7 @@ function buildOptions(overrides?: Record<string, unknown>) {
     emitApproval: jest.fn(),
     resolveGate: jest.fn(() => ({ action: 'pass' as const })),
     onFileTouch: (relPath: string) => touches.push(relPath),
+    client: createMockClient({ content: [] }),
     ...overrides,
   };
   return { options, touches };
@@ -53,17 +63,27 @@ describe('ideNativeTools', () => {
     expect(String(entries.read.description)).toContain('Workspace root:');
   });
 
-  /** 分层灰度：ast_grep 条目显式声明 discoverable 档位（装配侧 declaredModes 数据源） */
-  it('ast_grep 条目声明 discoverable 档位；其余工具不声明', async () => {
+  /** 分层灰度：档表登记工具在条目上显式声明 discoverable（装配侧 declaredModes 数据源） */
+  it('ast_grep 与 debug 条目声明 discoverable 档位；其余工具不声明', async () => {
     const { options } = buildOptions();
     const entries = await buildIdeNativeToolEntries(options);
     expect(entries.ast_grep.loadMode).toBe('discoverable');
+    expect(entries.debug.loadMode).toBe('discoverable');
     expect(entries.read.loadMode).toBeUndefined();
-    expect(entries.debug.loadMode).toBeUndefined();
+    expect(entries.bash.loadMode).toBeUndefined();
   });
 
   it('isIdeNativeToolMode 依据模式开关返回布尔值', () => {
     expect(typeof isIdeNativeToolMode()).toBe('boolean');
+  });
+
+  it('unwrapHashlineDisplayPath：剥 read 展示前缀还原内层 URL（防绕过分流）', () => {
+    expect(unwrapHashlineDisplayPath('[local://x.md#ABCD]')).toBe('local://x.md');
+    expect(unwrapHashlineDisplayPath('  [skill://demo/SKILL.md#deadbeef]\n')).toBe('skill://demo/SKILL.md');
+    // info 已是裸 URL / 普通路径原样返回（不误剥）
+    expect(unwrapHashlineDisplayPath('local://x.md')).toBe('local://x.md');
+    expect(unwrapHashlineDisplayPath('src/index.ts')).toBe('src/index.ts');
+    expect(unwrapHashlineDisplayPath('[notes#draft]')).toBe('[notes#draft]');
   });
 
   it('read 执行：透传参数并携带 cwd/sessionKey，结果转文本', async () => {
@@ -452,14 +472,354 @@ describe('describe 分档描述缓存', () => {
     const mock = createMockClient({ content: [] }) as unknown as IdeToolWorkerClient & {
       describe: jest.Mock;
     };
-    mock.describe = jest.fn(async (tool: string) => ({
-      description: `分档:${tool}`,
-      parameters: { type: 'object' },
+    mock.describe = jest.fn(async () => ({
+      description: '分档',
+      parameters: { type: 'object', properties: {} },
     }));
-    const { options } = buildOptions({ client: mock, model: 'cache-test-model-4' });
+    const { options } = buildOptions({ client: mock, model: 'cache-test-model-5' });
     await buildIdeNativeToolEntries(options);
     clearIdeNativeDescribeCache();
     await buildIdeNativeToolEntries(options);
     expect(mock.describe).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('ideNativeTools bash forge 缓存失效接线', () => {
+  it('bash 执行前调用 invalidateForgeCacheForBashCommand（命令串透传）', async () => {
+    // info 打桩短路真实失效（避免测试触碰真实 forge 缓存库），仅断言接线调用
+    const spy = jest
+      .spyOn(forgeInvalidationModule, 'invalidateForgeCacheForBashCommand')
+      .mockImplementation(() => undefined);
+    try {
+      const mock = createMockClient({ content: [{ type: 'text', text: 'closed' }] });
+      const { options } = buildOptions({ client: mock, interaction: { threadId: 'thread-1' } });
+      const entries = await buildIdeNativeToolEntries(options);
+      await entries.bash.execute({ command: 'gh issue close 12' });
+      expect(spy).toHaveBeenCalledWith('gh issue close 12');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('bash 成功后按 argv 精确解析 git push 并失效目标仓库 PR 行', async () => {
+    // info 执行后失效链路：命令串 + 工作区根 + exitCode 0 三参透传（目标解析在核心内完成）
+    const spy = jest
+      .spyOn(forgeInvalidationModule, 'invalidateForgeCacheForBashResult')
+      .mockResolvedValue(undefined);
+    try {
+      const mock = createMockClient({ content: [{ type: 'text', text: 'pushed' }] });
+      const { options } = buildOptions({ client: mock, interaction: { threadId: 'thread-1' } });
+      const entries = await buildIdeNativeToolEntries(options);
+      await entries.bash.execute({ command: 'git push origin main' });
+      // info 失效为 fire-and-forget 异步链：等一个宏任务让调用落定
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(spy).toHaveBeenCalledWith('git push origin main', options.workspaceRoot, { exitCode: 0 });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('bash 失败时不触发执行后失效', async () => {
+    const spy = jest
+      .spyOn(forgeInvalidationModule, 'invalidateForgeCacheForBashResult')
+      .mockResolvedValue(undefined);
+    try {
+      const mock = createMockClient({
+        content: [{ type: 'text', text: 'rejected' }],
+        isError: true,
+      });
+      const { options } = buildOptions({ client: mock, interaction: { threadId: 'thread-1' } });
+      const entries = await buildIdeNativeToolEntries(options);
+      await entries.bash.execute({ command: 'git push origin main' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('ideNativeTools read 图片 ?q= 分流接线', () => {
+  it('read 普通图片路径剥 ?q= 后进 worker，结果附视觉问法指引', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: '[image resource]' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.read.execute({ path: 'shot.png?q=图里有几个按钮' });
+    expect(mock.calls[0].params).toEqual({ path: 'shot.png' });
+    expect(String(output)).toContain('shot.png?q=<question>');
+  });
+
+  it('read 非图片路径剥 ?q= 但不附指引', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: '正文' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.read.execute({ path: 'notes.txt?q=whatever' });
+    expect(mock.calls[0].params).toEqual({ path: 'notes.txt' });
+    expect(String(output)).toBe('正文');
+  });
+
+  it('read 声明 imageQuestion 的 URL（local://）剥 ?q= 后进 URL 分流', async () => {
+    const router = IdeUrlRouter.instance();
+    router.register(new IdeLocalUrlHandler());
+    try {
+      const mock = createMockClient({ content: [{ type: 'text', text: 'x' }] });
+      const { options } = buildOptions({ client: mock });
+      const entries = await buildIdeNativeToolEntries(options);
+      await entries.read.execute({ path: 'local://img/shot.png?q=what' });
+      expect(mock.calls[0].params).toEqual({ path: 'local://img/shot.png' });
+    } finally {
+      IdeUrlRouter.resetForTests();
+    }
+  });
+});
+
+describe('ideNativeTools grep/glob URL 作用域搜索接线', () => {
+  /** 基础构建选项 + urlSession（URL 分流上下文激活） */
+  function buildUrlOptions(overrides?: Record<string, unknown>) {
+    return buildOptions({
+      urlSession: { workspaceRoot: os.tmpdir(), threadId: 'thread-1' },
+      ...overrides,
+    });
+  }
+
+  it('grep path 为内部 URL（ide://）时走 enumerate 内容搜索分支，不进 worker', async () => {
+    IdeUrlRouter.resetForTests();
+    IdeUrlRouter.instance().register(new IdeBuiltinDocsUrlHandler());
+    try {
+      const mock = createMockClient({ content: [{ type: 'text', text: '不该出现' }] });
+      const { options } = buildUrlOptions({ client: mock });
+      const entries = await buildIdeNativeToolEntries(options);
+      const output = await entries.grep.execute({ pattern: 'IDE', path: 'ide://' });
+      // info 搜索分支命中：返回 URL+正文清单，worker 不参与
+      expect(String(output)).toContain('ide://');
+      expect(mock.calls).toHaveLength(0);
+    } finally {
+      IdeUrlRouter.resetForTests();
+    }
+  });
+
+  it('glob path 为内部 URL（ide://）时走 enumerate 通配匹配分支', async () => {
+    IdeUrlRouter.resetForTests();
+    IdeUrlRouter.instance().register(new IdeBuiltinDocsUrlHandler());
+    try {
+      const mock = createMockClient({ content: [{ type: 'text', text: '不该出现' }] });
+      const { options } = buildUrlOptions({ client: mock });
+      const entries = await buildIdeNativeToolEntries(options);
+      const output = await entries.glob.execute({ pattern: 'ide://*', path: 'ide://' });
+      expect(String(output)).toContain('ide://');
+      expect(mock.calls).toHaveLength(0);
+    } finally {
+      IdeUrlRouter.resetForTests();
+    }
+  });
+
+  it('grep URL 作用域无命中返回统计文案', async () => {
+    IdeUrlRouter.resetForTests();
+    IdeUrlRouter.instance().register(new IdeBuiltinDocsUrlHandler());
+    try {
+      const mock = createMockClient({ content: [] });
+      const { options } = buildUrlOptions({ client: mock });
+      const entries = await buildIdeNativeToolEntries(options);
+      const output = await entries.grep.execute({ pattern: 'zzz-不会命中的模式zzz', path: 'ide://' });
+      expect(String(output)).toContain('No matches in ide://');
+      expect(mock.calls).toHaveLength(0);
+    } finally {
+      IdeUrlRouter.resetForTests();
+    }
+  });
+
+  it('grep 普通本地路径不回归：URL 搜索分支跳过，透传 worker', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'src|1:hit' }] });
+    const { options } = buildUrlOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.grep.execute({ pattern: 'hit', path: 'src' });
+    expect(output).toBe('src|1:hit');
+    expect(mock.calls).toHaveLength(1);
+    expect(mock.calls[0].tool).toBe('grep');
+    expect(mock.calls[0].params).toEqual({ pattern: 'hit', path: 'src' });
+  });
+
+  it('grep 未注册 scheme 的 URL：搜索分支返回 null 后走原管道透传 worker', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: '原管道诊断' }] });
+    const { options } = buildUrlOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.grep.execute({ pattern: 'hit', path: 'custom://x' });
+    expect(output).toBe('原管道诊断');
+    expect(mock.calls).toHaveLength(1);
+    expect(mock.calls[0].params).toEqual({ pattern: 'hit', path: 'custom://x' });
+  });
+});
+
+describe('ideNativeTools `<file>:conflict://N` 误拼前缀归一接线', () => {
+  const CONFLICT_FILE = '<<<<<<< HEAD\nours-line\n=======\ntheirs-line\n>>>>>>> branch\n';
+
+  /** 准备带冲突标记的工作区文件并登记冲突块（threadId 隔离；各用例独立线程防登记串扰） */
+  async function setupConflictWorkspace(root: string, threadId: string): Promise<string> {
+    const abs = path.join(root, 'w.ts');
+    await fs.writeFile(abs, CONFLICT_FILE, 'utf8');
+    await readConflictsSelector(threadId, abs, 'w.ts');
+    return abs;
+  }
+
+  it('read `<file>:conflict://N`：前缀归一后经 conflict:// 读出冲突块并附剥离说明', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ide-native-conflict-'));
+    IdeUrlRouter.resetForTests();
+    IdeUrlRouter.instance().register(new IdeConflictUrlHandler());
+    try {
+      await setupConflictWorkspace(root, 'thread-conflict-read');
+      const mock = createMockClient({ content: [] });
+      const { options } = buildOptions({
+        client: mock,
+        urlSession: { workspaceRoot: root, threadId: 'thread-conflict-read' },
+      });
+      const entries = await buildIdeNativeToolEntries(options);
+      const output = await entries.read.execute({ path: 'w.ts:conflict://1' });
+      // info 归一后走 conflict:// URL 读：命中登记块内容 + 前缀剥离说明
+      expect(String(output)).toContain('ours-line');
+      expect(String(output)).toContain('theirs-line');
+      expect(String(output)).toContain('stripped erroneous');
+      // info URL 分流接管，worker 不参与
+      expect(mock.calls).toHaveLength(0);
+    } finally {
+      IdeUrlRouter.resetForTests();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('write `<file>:conflict://N`：前缀归一后经 conflict:// splice 写并附剥离说明', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ide-native-conflict-w-'));
+    IdeUrlRouter.resetForTests();
+    IdeUrlRouter.instance().register(new IdeConflictUrlHandler());
+    try {
+      const abs = await setupConflictWorkspace(root, 'thread-conflict-write');
+      const mock = createMockClient({ content: [] });
+      const { options } = buildOptions({
+        client: mock,
+        urlSession: { workspaceRoot: root, threadId: 'thread-conflict-write' },
+        urlDispatchEnabled: true,
+        requestUrlApproval: jest.fn(async () => true),
+      });
+      const entries = await buildIdeNativeToolEntries(options);
+      const output = await entries.write.execute({ path: 'w.ts:conflict://1', content: '@ours' });
+      expect(String(output)).toContain('Resolved conflict #1');
+      expect(String(output)).toContain('stripped erroneous');
+      // info splice 已落盘：冲突标记消失、选中侧内容保留
+      const after = await fs.readFile(abs, 'utf8');
+      expect(after).toContain('ours-line');
+      expect(after).not.toContain('=======');
+      expect(mock.calls).toHaveLength(0);
+    } finally {
+      IdeUrlRouter.resetForTests();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('裸 conflict://N 不误剥（无前缀时原样分流）', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ide-native-conflict-bare-'));
+    IdeUrlRouter.resetForTests();
+    IdeUrlRouter.instance().register(new IdeConflictUrlHandler());
+    try {
+      await setupConflictWorkspace(root, 'thread-conflict-bare');
+      const mock = createMockClient({ content: [] });
+      const { options } = buildOptions({
+        client: mock,
+        urlSession: { workspaceRoot: root, threadId: 'thread-conflict-bare' },
+      });
+      const entries = await buildIdeNativeToolEntries(options);
+      const output = await entries.read.execute({ path: 'conflict://1' });
+      expect(String(output)).toContain('ours-line');
+      expect(String(output)).not.toContain('stripped erroneous');
+    } finally {
+      IdeUrlRouter.resetForTests();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('ideNativeTools write/edit 审批键与审批提示数据接线', () => {
+  it('write 审批挂起时携带规范文件键作为会话记忆 path（approvalKeyForFilePath 归一）', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'ok' }] });
+    const waitApproval = jest.fn(async () => true);
+    const { options } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      resolveGate: jest.fn(() => ({ action: 'ask' as const, reason: '需批准' })),
+      waitApproval,
+    });
+    const entries = await buildIdeNativeToolEntries(options);
+    await entries.write.execute({ path: 'a.txt', content: 'hi' });
+    expect(waitApproval).toHaveBeenCalledTimes(1);
+    const waitArg = (waitApproval.mock.calls as unknown[][])[0]![0] as {
+      path?: string;
+      args?: Record<string, unknown>;
+    };
+    // info 审批卡展示路径保持工作区相对（用户可读）
+    expect(waitArg.path).toBe('a.txt');
+    // info 会话记忆键 path 字段被规范文件键覆盖（绝对化 + symlink 穿越 + 大小写折叠）
+    const abs = path.join(options.workspaceRoot, 'a.txt');
+    expect(waitArg.args).toEqual({ path: approvalKeyForFilePath(abs) });
+  });
+
+  it('write 目标为目录时审批卡附一层清单详情（目录授权将放行什么）', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ide-native-folder-detail-'));
+    try {
+      await fs.mkdir(path.join(root, 'target-dir'));
+      await fs.writeFile(path.join(root, 'target-dir', 'inner.txt'), 'x', 'utf8');
+      const mock = createMockClient({ content: [{ type: 'text', text: 'ok' }] });
+      const waitApproval = jest.fn(async () => true);
+      const { options } = buildOptions({
+        client: mock,
+        workspaceRoot: root,
+        interaction: { threadId: 'thread-1' },
+        resolveGate: jest.fn(() => ({ action: 'ask' as const, reason: '需批准' })),
+        waitApproval,
+      });
+      const entries = await buildIdeNativeToolEntries(options);
+      await entries.write.execute({ path: 'target-dir', content: '' });
+      const waitArg = (waitApproval.mock.calls as unknown[][])[0]![0] as {
+        detail?: string;
+      };
+      // info 目录目标：detail 附一层清单（含目录条目名与授权语义）
+      expect(String(waitArg.detail)).toContain('目录目标');
+      expect(String(waitArg.detail)).toContain('inner.txt');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('write 文件目标不附目录清单详情（路径展示已足够）', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'ok' }] });
+    const waitApproval = jest.fn(async () => true);
+    const { options } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      resolveGate: jest.fn(() => ({ action: 'ask' as const, reason: '需批准' })),
+      waitApproval,
+    });
+    const entries = await buildIdeNativeToolEntries(options);
+    await entries.write.execute({ path: 'a.txt', content: 'hi' });
+    const waitArg = (waitApproval.mock.calls as unknown[][])[0]![0] as {
+      detail?: string;
+    };
+    expect(waitArg.detail).toBeUndefined();
+  });
+
+  it('bash 审批不携带文件记忆键与目录详情（命令走 command 通道）', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'out' }] });
+    const waitApproval = jest.fn(async () => false);
+    const { options } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      resolveGate: jest.fn(() => ({ action: 'ask' as const, reason: '需批准' })),
+      waitApproval,
+    });
+    const entries = await buildIdeNativeToolEntries(options);
+    await entries.bash.execute({ command: 'echo hi' });
+    const waitArg = (waitApproval.mock.calls as unknown[][])[0]![0] as {
+      args?: Record<string, unknown>;
+      detail?: string;
+    };
+    expect(waitArg.args).toBeUndefined();
+    expect(waitArg.detail).toBeUndefined();
   });
 });

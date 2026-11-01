@@ -47,7 +47,7 @@ export interface YunaLspSettings {
   diagnosticsDeduplicate: boolean;
   /** 请求超时（秒） */
   requestTimeout: number;
-  /** 自定义服务器映射（同名覆盖上游 defaults） */
+  /** 自定义服务器映射（同名覆盖内核 LSP 缺省） */
   servers: Record<string, YunaLspServerConfig>;
 }
 

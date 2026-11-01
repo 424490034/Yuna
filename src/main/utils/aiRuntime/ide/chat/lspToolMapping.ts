@@ -9,8 +9,9 @@ import {
   shouldFlushImmediately,
   takeLspWriteBatch,
 } from './lspWriteBatchCore';
+import type { UrlToolTier } from './ideUrlRouterTypes';
 
-/** omp lspSchema 全部 14 action（与上游 lsp 工具契约一致） */
+/** lspSchema 全部 14 action（lsp 工具契约面） */
 export const LSP_ACTION_ENUM = [
   'diagnostics',
   'definition',
@@ -31,7 +32,7 @@ export const LSP_ACTION_ENUM = [
 /** lsp action 类型 */
 export type LspAction = (typeof LSP_ACTION_ENUM)[number];
 
-/** 只读 action 集合（审批分级 read；与上游 LSP_READONLY_ACTIONS 一致） */
+/** 只读 action 集合（审批分级 read；即 LSP_READONLY_ACTIONS 名单） */
 export const LSP_ACTIONS_READONLY: ReadonlySet<string> = new Set([
   'diagnostics',
   'definition',
@@ -93,6 +94,18 @@ export function resolveLspActionTimeoutMs(timeout: number | undefined): number {
 /** 判定 action 是否只读（审批分级用） */
 export function isReadonlyLspAction(action: LspAction): boolean {
   return LSP_ACTIONS_READONLY.has(action);
+}
+
+/**
+ * 解析 lsp 设备写审批档位（xd:// 设备档位管线消费的同步决策）。
+ * 只读 action 免审（read）；写类 action 与非法/缺省 action 一律 fail-closed 到 exec，
+ * 分流口径与 lsp 执行器内联的写类审批闸一致（isReadonlyLspAction 同源判定）。
+ * @param args 设备写 payload 解析后的参数
+ * @returns 审批档位
+ */
+export function resolveLspDeviceApprovalTier(args: Record<string, unknown>): UrlToolTier {
+  const action = args.action;
+  return isLspAction(action) && isReadonlyLspAction(action) ? 'read' : 'exec';
 }
 
 /** 经 worker call 帧转发 lsp action 到内核执行（omp LspTool 已格式化文本直接透传） */
@@ -210,7 +223,7 @@ export async function runLspWriteThroughNotice(params: {
   }
 }
 
-/** 轮末统一 flush：采集本线程批内全部文件的最终态诊断（omp 批次 flush 等价物；返回可注入的诊断文本） */
+/** 轮末统一 flush：采集本线程批内全部文件的最终态诊断（批次 flush；返回可注入的诊断文本） */
 export async function flushLspWriteBatch(threadId: string): Promise<string | null> {
   const entries = takeLspWriteBatch(threadId);
   if (entries.length === 0) {

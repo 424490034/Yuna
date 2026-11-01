@@ -1,4 +1,4 @@
-// info 内核 LSP 写批聚合：同一轮的多次写仅做直写同步，轮末统一 flush 采集诊断（omp getLspBatchRequest 等价物）
+// info 内核 LSP 写批聚合：同一轮的多次写仅做直写同步，轮末统一 flush 采集诊断（getLspBatchRequest 批量采集）
 // info 聚合键 = threadId + 文件（同文件多次编辑只保留最后一次内容，避免重复采集）
 
 /** 待 flush 的写条目（同文件仅保留最后一次） */

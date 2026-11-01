@@ -74,6 +74,47 @@ export type TeamRoleScope = {
 	teamRoleType: 'team_lead' | 'frontend' | 'backend' | 'qa' | 'reviewer' | 'custom';
 };
 
+/** 与主进程 DapSessionSummary 一致的渲染端独立定义（避免跨进程 import） */
+export type IdeDapSessionSnapshot = {
+	id: string;
+	threadId: string;
+	adapter: string;
+	program: string;
+	state: 'launching' | 'configuring' | 'stopped' | 'running' | 'terminated';
+	status: 'launching' | 'configuring' | 'stopped' | 'running' | 'terminated';
+	cwd: string;
+	launchedAt: string;
+	lastUsedAt: string;
+	capabilities: Record<string, unknown>;
+	breakpointFiles: number;
+	breakpointCount: number;
+	functionBreakpointCount: number;
+	outputBytes: number;
+	outputTruncated: boolean;
+	exitCode: number | null;
+	needsConfigurationDone: boolean;
+	stopReason?: string;
+	stopDescription?: string;
+	dapThreadId?: number;
+	frameId?: number;
+	frameName?: string;
+	source?: string;
+	line?: number;
+	column?: number;
+	instructionPointerReference?: string;
+	parentThreadId?: string;
+	childSessionIds?: string[];
+};
+
+/** ide_dap_state 事件种类（与主进程 DapSessionChangeKind 一致） */
+export type IdeDapStateKind =
+	| 'stopped'
+	| 'continued'
+	| 'exited'
+	| 'terminated'
+	| 'sessionListChanged'
+	| 'output';
+
 type ChatStreamPayloadCore =
 	| ({ threadId: string; type: 'delta'; text: string; teamRoleScope?: TeamRoleScope } & ChatStreamNest)
 	| {
@@ -276,6 +317,28 @@ type ChatStreamPayloadCore =
 			threadId: string;
 			type: 'threads_focus_changed';
 			/** 本窗口焦点登记变更后的线程（自动化/调试直连 select 后定向推送；渲染层据此同步 currentId） */
+	  }
+	| {
+			threadId: string;
+			type: 'ide_dap_state';
+			/** DAP 会话 id */
+			sessionId: string;
+			/** 变更种类 */
+			kind: IdeDapStateKind;
+			/** 停止原因 */
+			stopReason?: string;
+			/** DAP 线程号 */
+			dapThreadId?: number;
+			/** 停止帧 */
+			frameId?: number;
+			/** 停止源文件 */
+			source?: string;
+			/** 停止行号 */
+			line?: number;
+			/** 停止列号 */
+			column?: number;
+			/** 全部会话快照（发送时刻全量） */
+			sessions: IdeDapSessionSnapshot[];
 	  }
 	| {
 			threadId: string;

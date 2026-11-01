@@ -7,7 +7,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { FsScanCache, runCachedScan, type FsWalkOptions } from './fsScanCacheCore';
+import { createGitignoreCascade, fsGitignoreIo } from '../../../gitignoreCascadeCore';
+import { FsScanCache, runCachedScanAsync, type FsWalkOptions } from './fsScanCacheCore';
+import { walkWorkspace, type WalkIo } from './workspaceWalkCore';
 
 /** 内联图片上限（2MB）与扩展名白名单 */
 const INLINE_IMAGE_MAX_BYTES = 2_000_000;
@@ -142,11 +144,11 @@ export function collectDirPrefixesFromFiles(files: readonly string[]): string[] 
  * @param knownFiles 可选的工作区文件相对路径列表（同轮已枚举时传入复用，避免重复全量扫描；缺省时自枚举）
  * @returns 展开后的文本（无命中时原样返回）
  */
-export function expandUserTextWithWorkspaceFiles(
+export async function expandUserTextWithWorkspaceFiles(
   text: string,
   workspaceRoot: string,
   knownFiles?: string[],
-): string {
+): Promise<string> {
   let known: string[];
   try {
     if (knownFiles) {
@@ -154,7 +156,7 @@ export function expandUserTextWithWorkspaceFiles(
       known = knownFiles;
     } else {
       // info 全量枚举：@ 引用需精确验证路径存在，配额截断会让根级/后字母序路径（如 package.json）展开失败
-      known = listWorkspaceRelativeFiles(workspaceRoot, Infinity);
+      known = await listWorkspaceRelativeFiles(workspaceRoot, Infinity);
     }
   } catch {
     return text;
@@ -181,11 +183,11 @@ export function expandUserTextWithWorkspaceFiles(
       if (full !== rootAbs && !full.startsWith(rootAbs + path.sep)) {
         continue;
       }
-      const stat = fs.statSync(full);
+      const stat = await fs.promises.stat(full);
       if (!stat.isFile()) {
         continue;
       }
-      const buf = fs.readFileSync(full);
+      const buf = await fs.promises.readFile(full);
       const ext = path.extname(rel).slice(1).toLowerCase();
       if (INLINE_IMAGE_EXTS.has(ext) && buf.length > 0 && buf.length <= INLINE_IMAGE_MAX_BYTES) {
         const mime = mimeForInlineImage(ext);
@@ -295,25 +297,21 @@ function resolveStructuredRefRoots(
 }
 
 /** 递归统计目录下文件数（结构化目录引用提示用；跳过噪音目录，仅计数不读内容） */
-function countFilesUnderDir(absDir: string): number {
-  let count = 0;
-  const walk = (dir: string): void => {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (entry.isFile()) {
-        count += 1;
-      } else if (entry.isDirectory() && !entry.name.startsWith('.') && !STRUCTURED_SKIP_DIRS.has(entry.name)) {
-        walk(path.join(dir, entry.name));
-      }
-    }
-  };
-  walk(absDir);
-  return count;
+async function countFilesUnderDir(absDir: string): Promise<number> {
+  const entries = await walkWorkspace(
+    absDir,
+    {
+      includeDotDirs: false,
+      ignoreDirs: [...STRUCTURED_SKIP_DIRS],
+      maxFiles: Number.POSITIVE_INFINITY,
+      followLinks: 'never',
+      detail: 'minimal',
+      order: 'unordered',
+      gitignore: createGitignoreCascade(absDir, fsGitignoreIo),
+    },
+    localWalkIo,
+  );
+  return entries.reduce((count, entry) => count + (entry.type === 'file' ? 1 : 0), 0);
 }
 
 /** 结构化引用行范围（1-based 闭区间；编辑器选区添加时写入 file_ref） */
@@ -348,22 +346,22 @@ function formatStructuredLineRangeSuffix(range: StructuredRefLineRange): string 
  * @param lineRange 行范围快照（编辑器选区添加）：仅对文本文件生效，命中有效行数时注入选中行并标注行号后缀
  * @returns 引用块；路径不存在/读取失败返回 null（安全跳过）
  */
-function buildStructuredRefBlock(
+async function buildStructuredRefBlock(
   full: string,
   label: string,
   isDir: boolean,
   lineRange?: StructuredRefLineRange | null,
-): string | null {
+): Promise<string | null> {
   try {
-    const stat = fs.statSync(full);
+    const stat = await fs.promises.stat(full);
     if (isDir || stat.isDirectory()) {
-      const fileCount = countFilesUnderDir(full);
+      const fileCount = await countFilesUnderDir(full);
       return `### 工作区目录: ${label}\n（目录引用，包含 ${fileCount} 个文件；如需文件内容请用工具读取。）\n`;
     }
     if (!stat.isFile()) {
       return null;
     }
-    const buf = fs.readFileSync(full);
+    const buf = await fs.promises.readFile(full);
     const ext = path.extname(full).slice(1).toLowerCase();
     if (INLINE_IMAGE_EXTS.has(ext) && buf.length > 0 && buf.length <= INLINE_IMAGE_MAX_BYTES) {
       const mime = mimeForInlineImage(ext);
@@ -432,11 +430,11 @@ export function buildStructuredWorkspaceFolders(
  * @param parts 末条用户消息结构化 parts（宽松读取，仅处理 file_ref/image_ref）
  * @param folders 工作区根集合（kind 决定 label 形式）
  */
-export function expandStructuredUserRefsWithWorkspaceFiles(
+export async function expandStructuredUserRefsWithWorkspaceFiles(
   text: string,
   parts: readonly unknown[],
   folders: readonly StructuredWorkspaceFolder[],
-): string {
+): Promise<string> {
   const blocks: string[] = [];
   const seen = new Set<string>();
   for (const part of parts) {
@@ -478,7 +476,7 @@ export function expandStructuredUserRefsWithWorkspaceFiles(
       if (seen.has(dedupeKey)) {
         break;
       }
-      const block = buildStructuredRefBlock(full, label, isDir, lineRange);
+      const block = await buildStructuredRefBlock(full, label, isDir, lineRange);
       if (block) {
         seen.add(dedupeKey);
         blocks.push(block);
@@ -541,6 +539,24 @@ export const DEFAULT_WORKSPACE_SKIP_DIRS: readonly string[] = [
  */
 const workspaceScanCache = new FsScanCache();
 
+/** 本地文件系统 WalkIo（枚举/计数共用；gitignore 读取经级联自带 IO） */
+const localWalkIo: WalkIo = {
+  async readdir(dir) {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    return entries.map((entry) => ({
+      name: entry.name,
+      isDirectory: entry.isDirectory(),
+      isFile: entry.isFile(),
+      isSymbolicLink: entry.isSymbolicLink(),
+    }));
+  },
+  async stat(target) {
+    const stats = await fs.promises.stat(target);
+    return { mtimeMs: stats.mtimeMs, size: stats.size, isFile: stats.isFile() };
+  },
+  join: (...parts) => path.join(...parts),
+};
+
 /**
  * 失效工作区目录扫描缓存（写/删/重命名成功后调用）。
  * 无路径清空全部；有路径删除缓存根为其前缀的条目。
@@ -552,66 +568,46 @@ export function invalidateWorkspaceScanCache(targetPath?: string): void {
 /**
  * 列举工作区相对路径（忽略 node_modules/.git/dist 等噪音目录，上限 maxFiles 文件）。
  * 结果经共享缓存（键含完整遍历选项）复用；空结果在缓存年龄达标时未缓存重跑一次。
+ * 异步实现走 walkWorkspace（BFS、波内并发 readdir），IO 不再阻塞主进程。
  * @param opts includeDotDirs 时纳入点开头目录；ignoreDirs 覆盖默认忽略集
- * @param maxFiles 枚举配额上限；传 Infinity 全量枚举（
- *   截断只发生在匹配/展示之后，枚举阶段截断会让大仓库后字母序目录整树漏出候选集）
+ * @param maxFiles 枚举配额上限；传 Infinity 全量枚举
  */
-export function listWorkspaceRelativeFiles(
+export async function listWorkspaceRelativeFiles(
   root: string,
   maxFiles = 5000,
   opts?: { includeDotDirs?: boolean; ignoreDirs?: string[] },
-): string[] {
-  const SKIP_DIRS = new Set(opts?.ignoreDirs ?? DEFAULT_WORKSPACE_SKIP_DIRS);
+): Promise<string[]> {
+  // info 直接传递数组（缓存键对 ignoreDirs 顺序无关，无需 Set 去重中转）
+  const skipDirs = opts?.ignoreDirs ?? DEFAULT_WORKSPACE_SKIP_DIRS;
   const walkOptions: FsWalkOptions = {
     includeDotDirs: Boolean(opts?.includeDotDirs),
-    ignoreDirs: [...SKIP_DIRS],
+    ignoreDirs: skipDirs,
     maxFiles,
     followLinks: false,
+    respectGitignore: true,
   };
-  return runCachedScan(workspaceScanCache, root, walkOptions, () => {
-    const out: string[] = [];
-    const walk = (dir: string, prefix: string): void => {
-      if (out.length >= maxFiles) {
-        return;
-      }
-      let entries: fs.Dirent[];
-      try {
-        entries = fs.readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return;
-      }
-      // info 确定性枚举：当前层文件先收集，子目录再按字典序下钻（浅层优先），
-      // info 深层大目录填满配额时根级/浅层文件不漏枚举
-      const fileNames = entries
-        .filter((e) => e.isFile())
-        .map((e) => e.name)
-        .sort((a, b) => a.localeCompare(b));
-      const dirNames = entries
-        .filter((e) => e.isDirectory())
-        .map((e) => e.name)
-        .sort((a, b) => a.localeCompare(b));
-      for (const name of fileNames) {
-        if (out.length >= maxFiles) {
-          return;
-        }
-        out.push(prefix ? `${prefix}/${name}` : name);
-      }
-      for (const name of dirNames) {
-        if (out.length >= maxFiles) {
-          return;
-        }
-        if (SKIP_DIRS.has(name)) {
-          continue;
-        }
-        if (name.startsWith('.') && !opts?.includeDotDirs) {
-          continue;
-        }
-        walk(path.join(dir, name), prefix ? `${prefix}/${name}` : name);
-      }
-    };
-    walk(root, '');
-    return out;
-  });
+  return runCachedScanAsync(
+    workspaceScanCache,
+    root,
+    walkOptions,
+    async (scanRoot, scanOptions) => {
+      // info order=path：层内字典序保证确定性（浅层优先的 BFS 截断语义）
+      const entries = await walkWorkspace(
+        scanRoot,
+        {
+          includeDotDirs: scanOptions.includeDotDirs,
+          ignoreDirs: scanOptions.ignoreDirs,
+          maxFiles: scanOptions.maxFiles,
+          followLinks: 'never',
+          detail: 'minimal',
+          order: 'path',
+          gitignore: createGitignoreCascade(scanRoot, fsGitignoreIo),
+        },
+        localWalkIo,
+      );
+      return entries.filter((entry) => entry.type === 'file').map((entry) => entry.rel);
+    },
+  );
 }
 
 /** 树摘要资源/二进制扩展名过滤名单 */
@@ -735,9 +731,14 @@ export function buildWorkspaceTreeSummary(files: string[], maxLines = 150): stri
  * @param knownFiles 可选的工作区文件列表（透传给 @ 引用展开复用，缺省时自枚举）
  * @param referenceRoots 参考项目根列表（结构化引用按 rootKey 解析到多根）
  */
-export function cloneMessagesWithExpandedLastUser<
+export async function cloneMessagesWithExpandedLastUser<
   T extends { role: string; content: string; parts?: unknown[] },
->(messages: T[], workspaceRoot?: string, knownFiles?: string[], referenceRoots?: string[]): T[] {
+>(
+  messages: T[],
+  workspaceRoot?: string,
+  knownFiles?: string[],
+  referenceRoots?: string[],
+): Promise<T[]> {
   if (!workspaceRoot) {
     return messages;
   }
@@ -750,12 +751,12 @@ export function cloneMessagesWithExpandedLastUser<
       // info 否则回退文本 @ 扫描——两条路径互斥，保证引用不重复注入
       const content =
         parts.length > 0
-          ? expandStructuredUserRefsWithWorkspaceFiles(
+          ? await expandStructuredUserRefsWithWorkspaceFiles(
               current.content,
               parts,
               buildStructuredWorkspaceFolders(workspaceRoot, referenceRoots),
             )
-          : expandUserTextWithWorkspaceFiles(current.content, workspaceRoot, knownFiles);
+          : await expandUserTextWithWorkspaceFiles(current.content, workspaceRoot, knownFiles);
       clone[i] = { ...current, content };
       break;
     }

@@ -102,61 +102,94 @@ describe('agent:// handler', () => {
 
 describe('proc:// handler', () => {
 	const handler = new IdeProcUrlHandler();
+	/** 测试会话（session.threadId 为归属 ownerId） */
+	const session = { threadId: 't-proc' };
 
 	afterEach(() => {
 		setAsyncJobControlProvider(undefined);
 	});
 
-	/** 测试提供方（一台运行中任务 + kill/stdin 记录） */
-	function makeProvider(): AsyncJobControlProvider & { killed: string[]; stdin: Array<[string, string]> } {
+	/** 测试提供方（一台运行中任务 + kill 记录） */
+	function makeProvider(): AsyncJobControlProvider & { killed: string[] } {
 		const provider = {
 			killed: [] as string[],
-			stdin: [] as Array<[string, string]>,
-			listJobs: () => [{ id: 'job-1', title: '测试服务', status: 'running', summary: 'listening on 3000' }],
-			getJob: (id: string) =>
-				id === 'job-1' ? { id, title: '测试服务', status: 'running', summary: 'listening on 3000' } : undefined,
+			listJobs: (ownerId?: string) =>
+				ownerId === 't-proc'
+					? [
+							{
+								id: 'job-1',
+								title: '测试任务',
+								status: 'running',
+								resultText: 'listening on 3000',
+								type: 'bash',
+								startTime: Date.now() - 125_000,
+							},
+						]
+					: [],
+			getJob: (id: string, ownerId?: string) =>
+				ownerId === 't-proc' && id === 'job-1'
+					? {
+							id,
+							title: '测试任务',
+							status: 'running',
+							resultText: 'listening on 3000',
+							type: 'bash',
+							startTime: Date.now() - 125_000,
+						}
+					: undefined,
 			killJob: async (id: string) => {
 				provider.killed.push(id);
-				return true;
-			},
-			sendStdin: async (id: string, input: string) => {
-				provider.stdin.push([id, input]);
 				return true;
 			},
 		};
 		return provider;
 	}
 
-	it('列表 + 单任务状态', async () => {
+	it('列表 + 单任务状态（会话归属过滤）', async () => {
 		setAsyncJobControlProvider(makeProvider());
-		const list = await handler.resolve(parseInternalUrl('proc://'));
-		expect(list.content).toContain('proc://job-1 — 测试服务（running）');
-		expect(list.content).toContain('kill');
-		const job = await handler.resolve(parseInternalUrl('proc://job-1'));
+		const list = await handler.resolve(parseInternalUrl('proc://'), { session });
+		expect(list.content).toContain('proc://job-1 [bash] running');
+		expect(list.isDirectory).toBe(true);
+		const job = await handler.resolve(parseInternalUrl('proc://job-1'), { session });
 		expect(job.content).toContain('listening on 3000');
+		// info 跨会话（不同 ownerId）不可见
+		const other = await handler.resolve(parseInternalUrl('proc://'), { session: { threadId: 't-other' } });
+		expect(other.content).toContain('（无后台任务');
 	});
 
 	it('kill 写（cancels 语义 + contentOptional）', async () => {
 		const provider = makeProvider();
 		setAsyncJobControlProvider(provider);
-		const result = await handler.write(parseInternalUrl('proc://job-1/kill'), '', {});
+		const result = await handler.write(parseInternalUrl('proc://job-1/kill'), '', { session });
 		expect(result.content[0]).toMatchObject({ type: 'text' });
 		expect((result.content[0] as { text: string }).text).toContain('已终止');
 		expect(result.details?.proc?.action).toBe('kill');
 		// info spec.contentOptional 仅 kill 生效
 		expect(handler.spec.write?.contentOptional?.(parseInternalUrl('proc://job-1/kill'))).toBe(true);
-		expect(handler.spec.write?.contentOptional?.(parseInternalUrl('proc://job-1/stdin'))).toBe(false);
+		expect(handler.spec.write?.contentOptional?.(parseInternalUrl('proc://job-1'))).toBe(false);
 		expect(handler.spec.write?.cancels?.(parseInternalUrl('proc://job-1/kill'))).toBe(true);
 	});
 
-	it('stdin 写需非空 content；非法动作拒绝；未知任务拒绝', async () => {
+	it('非法动作拒绝；未知任务拒绝；stdin/mode 被拒绝并引导', async () => {
 		const provider = makeProvider();
 		setAsyncJobControlProvider(provider);
-		await handler.write(parseInternalUrl('proc://job-1/stdin'), 'quit\n', {});
-		expect(provider.stdin[0]).toEqual(['job-1', 'quit\n']);
-		await expect(handler.write(parseInternalUrl('proc://job-1/stdin'), '', {})).rejects.toThrow(/非空 content/);
-		await expect(handler.write(parseInternalUrl('proc://job-1/nope'), 'x', {})).rejects.toThrow(/Unknown proc/);
-		await expect(handler.write(parseInternalUrl('proc://nope/kill'), '', {})).rejects.toThrow(/Unknown background job/);
+		await expect(
+			handler.write(parseInternalUrl('proc://job-1/nope'), 'x', { session }),
+		).rejects.toThrow(/可用形态/);
+		await expect(
+			handler.write(parseInternalUrl('proc://nope/kill'), '', { session }),
+		).rejects.toThrow(/未找到/);
+		// info 进程内任务 stdin 被精准拒绝并引导 kill
+		await expect(
+			handler.write(parseInternalUrl('proc://job-1'), 'quit\n', { session }),
+		).rejects.toThrow(/进程内任务.*stdin/);
+		// info 读 /kill /mode 只读保护
+		await expect(handler.resolve(parseInternalUrl('proc://job-1/kill'), { session })).rejects.toThrow(
+			/只可写入/,
+		);
+		await expect(handler.resolve(parseInternalUrl('proc://job-1/mode'), { session })).rejects.toThrow(
+			/只可写入/,
+		);
 	});
 });
 

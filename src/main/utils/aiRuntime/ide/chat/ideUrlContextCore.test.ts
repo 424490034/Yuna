@@ -80,6 +80,13 @@ describe('轮次上下文编译', () => {
 		expect(xdevTierResolver(undefined)).toBeUndefined();
 	});
 
+	it('只读聚焦会话源工件目录穿线到读上下文（缺省不注入）', () => {
+		const session = makeSession();
+		session.seanceSourceArtifactsDir = 'D:/transcripts/src-thread';
+		expect(sessionResolveContext(session).seanceSourceArtifactsDir).toBe('D:/transcripts/src-thread');
+		expect(sessionResolveContext(makeSession()).seanceSourceArtifactsDir).toBeUndefined();
+	});
+
 	it('local 根选项提取', () => {
 		const session = makeSession();
 		session.localProtocolOptions = { sessionId: 'thread-1', artifactsDir: 'D:/repo/.yuna/tmp' };

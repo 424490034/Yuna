@@ -38,6 +38,7 @@ import {
   createIdeChatMessageId,
   getIdeRunningTurnSummaries,
   isIdeChatRunning,
+  onIdeThreadEnded,
   pushIdeChatEvent,
   readIdeMemoryExtractionThresholds,
   readIdeUsageEvents,
@@ -183,9 +184,11 @@ import { extractTurnThinking } from '../../../aiRuntime/ide/chat/thinkingPersist
 // info agent:// 写投递信号seam（IRC 总线 + 发送提供方）。
 import { setIrcSendProvider } from '../../../aiRuntime/ide/chat/ideAgentUrlCore';
 // info memory:// 多后端寻址装配。
-import { setMemoryUrlProvider } from '../../../aiRuntime/ide/chat/ideMemoryUrlCore';
+import { setMemoryUrlProvider, setMemorySessionRegistry } from '../../../aiRuntime/ide/chat/ideMemoryUrlCore';
+import { setSchemeHostMemoryBackendReader } from '../../../aiRuntime/ide/chat/ideUrlPromptDocs';
+import { migrateLocalArtifactsForOptions } from '../../../aiRuntime/ide/chat/ideLocalUrlCore';
 import { resolveMemoryBackend } from '../../../aiRuntime/ide/memory/resolveMemoryBackend';
-import { findMnemopiById, listMnemopiIds } from '../../../aiRuntime/ide/memory/mnemopiBackend';
+import { findMnemopiHitById, listMnemopiIds } from '../../../aiRuntime/ide/memory/mnemopiBackend';
 // info IRC 进程总线 + agent 注册表装配
 import { IrcBus, isIrcEnabled } from '../../../aiRuntime/ide/irc/ircBusCore';
 import { IrcBridgeCore } from '../../../aiRuntime/ide/irc/ircBridgeCore';
@@ -1922,6 +1925,29 @@ function ensureHistoryProviderWired(): void {
         if (!thread) return undefined;
         return sessionFilePath({ root, workspaceKey: thread.workspaceRoot ?? 'untitled', threadId });
       },
+      // info 富转录 entry：进程 entries 缓存优先，未命中回落该线程会话 JSONL 只读读取
+      getTranscriptEntries: async (threadId: string): Promise<readonly SessionEntry[] | undefined> => {
+        const cached = getCachedSessionEntries(threadId);
+        if (cached && cached.length > 0) {
+          return cached;
+        }
+        const ctx = sessionStoreContext(threadId);
+        if (!ctx) {
+          return undefined;
+        }
+        try {
+          const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
+          const entries = await readSessionEntries(file);
+          if (entries.length > 0) {
+            // info 回读命中即回填缓存（后续渲染与 JSONL 写路径共用同一缓存）
+            cacheThreadSessionEntries(threadId, entries);
+            return entries;
+          }
+        } catch {
+          // info 会话文件不可读：回落消息投影
+        }
+        return undefined;
+      },
     }),
   );
 }
@@ -1960,7 +1986,13 @@ function ensureIrcWired(): void {
         ? { ok: true }
         : { ok: false, error: 'IRC 已禁用（设置 irc=false）。' };
     },
-    send: (from, to, body) => IrcBus.global().send({ from, to, body }),
+    // info ?progress 进度更新：投递正文附进度标记（收件方据此知道随后还有正式回复）
+    send: (from, to, body, options) =>
+      IrcBus.global().send({
+        from,
+        to,
+        body: options?.progress ? `${body} (progress; reply follows)` : body,
+      }),
     broadcastTargets: (senderId) => AgentRegistryCore.global().listVisibleTo(senderId).map((ref) => ref.id),
   });
 }
@@ -2035,10 +2067,34 @@ function ensureMemoryWired(): void {
       return '';
     }
   };
+  // info 记忆后端 id（设置域解析；提供方与会话注册表同源）
+  const resolveBackendId = (): string => resolveMemoryBackend(readIdeSettingsRootSnapshot()).id;
   setMemoryUrlProvider({
-    backendId: () => resolveMemoryBackend(readIdeSettingsRootSnapshot()).id,
-    findById: (cwd, id) => findMnemopiById(agentDir(), cwd, id),
+    backendId: resolveBackendId,
+    // info 结构化命中（bank/store/时间戳/来源）：memory://<id> 渲染 YAML 元数据头
+    findById: (cwd, id) => findMnemopiHitById(agentDir(), cwd, id),
     listIds: (cwd) => listMnemopiIds(agentDir(), cwd),
+  });
+  // info SchemeHost.memoryBackend 同源注入：scheme 文档段广告与提供方真实后端一致
+  setSchemeHostMemoryBackendReader(resolveBackendId);
+  // info memory:// 会话注册表：活跃会话投影（threadId→sessionId、会话 JSONL→sessionFile、
+  // info 工作区根→cwd（仅 folder: 身份键可剥前缀还原为归一路径）、后端设置→backendId）
+  setMemorySessionRegistry({
+    list: () => {
+      const root = sessionStoreRoot();
+      return readSnapshot().threads.map((thread) => {
+        // info workspaceRoot 存储形态：folder:<归一路径> 剥前缀还原 cwd；
+        // info untitled:/file: 身份键无文件系统 cwd（精确身份仍可经 sessionId/sessionFile 绑定）
+        const stored = thread.workspaceRoot ?? '';
+        const cwd = stored.startsWith('folder:') ? stored.slice('folder:'.length) : undefined;
+        return {
+          sessionId: thread.id,
+          ...(root ? { sessionFile: sessionFilePath({ root, workspaceKey: thread.workspaceRoot ?? 'untitled', threadId: thread.id }) } : {}),
+          ...(cwd ? { cwd } : {}),
+          backendId: resolveBackendId(),
+        };
+      });
+    },
   });
 }
 
@@ -4366,6 +4422,17 @@ function dispatchTurn(
         `[ide-chat] 计划文件保存失败: ${err instanceof Error ? err.message : String(err)}`,
       );
     });
+    // info 计划从批准转入执行的一次性 local:// 工件迁移：当前计划态与执行态共用
+    // info 同一线程根（迁移为无操作）；若后续两态根分离（如计划专用根），此接线点
+    // info 自动完成 scratch 工件随迁（幂等：同根/源缺失均为无操作）
+    void migrateLocalArtifactsForOptions(
+      { sessionId: threadId },
+      { sessionId: threadId },
+    ).catch((err) => {
+      aiLogger.warn(
+        `[ide-chat] 计划执行 local:// 工件迁移失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
   }
 
   // info creator 向导载荷映射内置角色（skill/rule/subagent 创建向导由渲染层 sending 前收集）
@@ -6667,6 +6734,9 @@ async function dispatchChatRpcAction(
       abortInteractionWaitersForThread(threadId);
       // info 联动失效会话范围审批记忆（approve-for-session：会话结束记忆失效）
       clearSessionApprovals(threadId);
+      // info 会话结束清理：xdev 线程运行时与 notice、out:// 回复注入缝、
+      // info 会话顶层工具名表 + conflict 历史分桶（防进程级注册表随线程数累积）
+      onIdeThreadEnded(threadId);
       // info 联动清理线程快照（磁盘快照残留会导致误回滚）
       clearThreadSnapshots(threadId);
       const snapshot = readSnapshot();

@@ -15,6 +15,40 @@ const PROVENANCE_LABELS: Record<SettingLayer, string> = {
 // info 树注释最大字符数（超出截断加省略号）
 const TREE_COMMENT_MAX_CHARS = 120;
 
+// info 结构化深比较（递归；对象键序不敏感，供 modified 统计与写「值未变」判定复用）
+export function cfgDeepEqual(a: unknown, b: unknown): boolean {
+  // info 原始值直接判定（NaN 视为相等）
+  if (Object.is(a, b)) {
+    return true;
+  }
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return false;
+  }
+  // info 数组：长度与逐项深比较
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    return a.every((item, index) => cfgDeepEqual(item, b[index]));
+  }
+  // info 记录：键集一致且各键深比较（键序不敏感）
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) {
+    return false;
+  }
+  return leftKeys.every(
+    (key) => Object.prototype.hasOwnProperty.call(right, key) && cfgDeepEqual(left[key], right[key]),
+  );
+}
+
+// info 来源层 → 人类可读标签（审批卡 shadowedBy 与写结果 provenance 文案共用）
+export function cfgProvenanceLabel(layer: SettingLayer): string {
+  return PROVENANCE_LABELS[layer];
+}
+
 // info 解析结果：路径 + 叶子 + 命名空间成员
 export interface CfgResolvedSegments {
   // info 规范大小写路径
@@ -75,38 +109,62 @@ export function renderCfgLeaf(settings: LayeredSettings, handle: SettingHandle):
   return lines.join('\n');
 }
 
-// info 渲染命名空间子树（strip 前缀 + 相对缩进 + 注释）
+// info 树行注释（enum 值 | 非默认 default 提示 | 描述首句；空注释返回空串）
+function treeComment(handle: SettingHandle, value: unknown): string {
+  const commentParts: string[] = [];
+  if (handle.type === 'enum' && handle.enumValues.length > 0) {
+    commentParts.push(handle.enumValues.join('|'));
+  }
+  // info 深比较判定非默认（格式化字符串比较会误报键序差异）
+  if (!cfgDeepEqual(value, handle.default)) {
+    commentParts.push(`default ${formatSettingValue(handle, handle.default)}`);
+  }
+  if (handle.definition.description) {
+    commentParts.push(firstSentence(handle.definition.description));
+  }
+  const comment = commentParts.join(' · ');
+  if (!comment) {
+    return '';
+  }
+  const truncated = comment.length > TREE_COMMENT_MAX_CHARS ? `${comment.slice(0, TREE_COMMENT_MAX_CHARS)}…` : comment;
+  return `  # ${truncated}`;
+}
+
+// info 渲染命名空间子树（strip 前缀 + 中间命名空间头行 + 相对缩进 + 注释）
 export function renderCfgTree(
   settings: LayeredSettings,
   members: readonly SettingHandle[],
   path: string,
 ): { text: string; modified: number } {
-  const prefix = path ? `${path}.` : '';
+  // info 按 id 排序：同层命名空间成员连续，头行只输出一次
+  const sorted = [...members].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const strip = path ? path.length + 1 : 0;
   const lines: string[] = [];
   let modified = 0;
-  for (const handle of members) {
+  // info 已展开命名空间栈（跟踪当前输出深度，跨成员复用头行）
+  const opened: string[] = [];
+  for (const handle of sorted) {
+    // info 相对路径段（剥除请求前缀）
+    const segments = handle.id.slice(strip).split('.');
+    // info 与已展开栈的公共前缀深度：更深差异的命名空间行需先闭合
+    let shared = 0;
+    while (shared < opened.length && shared < segments.length - 1 && opened[shared] === segments[shared]) {
+      shared += 1;
+    }
+    opened.length = shared;
+    // info 输出中间命名空间头行（仅非叶子段）
+    for (let depth = shared; depth < segments.length - 1; depth += 1) {
+      lines.push(`${'  '.repeat(depth)}${segments[depth]}:`);
+      opened.push(segments[depth] as string);
+    }
     const value = settings.get(handle);
-    const valueText = formatSettingValue(handle, value);
-    const defaultText = formatSettingValue(handle, handle.default);
-    if (valueText !== defaultText) {
+    // info 深比较统计非默认条目
+    if (!cfgDeepEqual(value, handle.default)) {
       modified += 1;
     }
-    const relative = handle.id.startsWith(prefix) ? handle.id.slice(prefix.length) : handle.id;
-    const indent = '  '.repeat(Math.max(0, relative.split('.').length - 1));
-    const commentParts: string[] = [];
-    if (handle.type === 'enum' && handle.enumValues.length > 0) {
-      commentParts.push(handle.enumValues.join('|'));
-    }
-    if (valueText !== defaultText) {
-      commentParts.push(`default ${defaultText}`);
-    }
-    if (handle.definition.description) {
-      commentParts.push(firstSentence(handle.definition.description));
-    }
-    const comment = commentParts.join(' · ');
-    const truncated = comment.length > TREE_COMMENT_MAX_CHARS ? `${comment.slice(0, TREE_COMMENT_MAX_CHARS)}…` : comment;
-    const suffix = truncated ? `  # ${truncated}` : '';
-    lines.push(`${indent}${relative}: ${valueText}${suffix}`);
+    const indent = '  '.repeat(segments.length - 1);
+    const relative = segments.at(-1) ?? handle.id;
+    lines.push(`${indent}${relative}: ${formatSettingValue(handle, value)}${treeComment(handle, value)}`);
   }
   return { text: lines.join('\n'), modified };
 }

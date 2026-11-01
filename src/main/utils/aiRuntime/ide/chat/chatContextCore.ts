@@ -1655,7 +1655,7 @@ export function compactHistoryForSend(
     };
   }
   // info 深度工具结果折叠（丢条前的最后一道防线）：
-  // info 上游两道裁剪都有上限——跨轮预算仅占有效窗口 15%，L1 收紧只降单轮预算上限；
+  // info 两道裁剪都有上限——跨轮预算仅占有效窗口 15%，L1 收紧只降单轮预算上限；
   // info 两者用尽仍超限时只能靠 L2 摘要丢弃整个消息区间，用户滚动即看不到那段历史。
   // info 此处不限总量，把压缩区内所有净收益为正的工具结果全部折叠为短占位：
   // info 工具结果正文是 token 大头，折叠后通常即可达标，从而保住全部消息条目。
@@ -1715,7 +1715,7 @@ export function compactHistoryForSend(
   }
   // info 保留窗口必须以 user 消息开头（与 computeRetainStart 的 user 边界不变量一致）：
   // 逐条扣减只按 token 停，可能停在 assistant 上（如 compactCount 落在某轮 assistant 内），
-  // 那样请求会以 assistant 轮次开头而被上游拒绝；此处回退到被丢弃区间内最近的 user 边界。
+  // 那样请求会以 assistant 轮次开头而被模型服务拒绝；此处回退到被丢弃区间内最近的 user 边界。
   // info 下界取 1：找不到内部 user 边界时保持扣减结果（宁可略微超限，也不整体不丢）
   for (let j = compactCount - 1; j > 0; j -= 1) {
     if (tightened[j].role === 'user') {

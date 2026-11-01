@@ -70,6 +70,59 @@ describe('xd 协议 handler', () => {
 		).rejects.toThrow(/需要设备名/);
 	});
 
+	it('缺 toolCall 拒绝写入（只能由 write 工具写入）', async () => {
+		const { session } = makeContext(makeState());
+		await expect(
+			handler.write(parseInternalUrl('xd://memory_search'), '{"filename":"a.md"}', { session }),
+		).rejects.toThrow(/只能由 write 工具写入/);
+		await expect(
+			handler.write(parseInternalUrl('xd://memory_search'), '{"filename":"a.md"}', {}),
+		).rejects.toThrow(/缺少会话上下文|只能由 write 工具写入/);
+	});
+
+	it('toolCall.id 经执行上下文透传给内层设备', async () => {
+		const { session } = makeContext(makeState());
+		const seen: Array<Record<string, unknown> | undefined> = [];
+		const state = session.xdevState as XdevState;
+		const tool = state.tools.get('memory_search');
+		if (tool) {
+			tool.execute = async (_args, opts) => {
+				seen.push((opts as { context?: Record<string, unknown> } | undefined)?.context);
+				return { text: 'ok' };
+			};
+		}
+		await handler.write(parseInternalUrl('xd://memory_search'), '{"filename":"a.md"}', {
+			session,
+			toolCall: { id: 'tc-42', context: { xdevApproved: true } },
+		});
+		expect(seen[0]?.toolCallId).toBe('tc-42');
+		expect(seen[0]?.xdevApproved).toBe(true);
+	});
+
+	it('内层结果 useless 标志透传到写结果', async () => {
+		const { session } = makeContext(makeState());
+		const state = session.xdevState as XdevState;
+		const tool = state.tools.get('memory_search');
+		if (tool) {
+			// info 结构透传：内层结果携带 useless=true 时写结果同步标记
+			tool.execute = async () => ({ text: 'noop', useless: true }) as { text: string; useless: boolean };
+		}
+		const result = await handler.write(parseInternalUrl('xd://memory_search'), '{"filename":"a.md"}', {
+			session,
+			toolCall: { id: 'c9' },
+		});
+		expect(result.useless).toBe(true);
+		// info 未标记时缺省不设置
+		if (tool) {
+			tool.execute = async () => ({ text: 'ok' });
+		}
+		const plain = await handler.write(parseInternalUrl('xd://memory_search'), '{"filename":"a.md"}', {
+			session,
+			toolCall: { id: 'c10' },
+		});
+		expect(plain.useless).toBeUndefined();
+	});
+
 	it('写设备执行并透传 xdevApproved 上下文；结果带 xdev 派发元数据', async () => {
 		const { session } = makeContext(makeState());
 		const seen: Array<unknown> = [];

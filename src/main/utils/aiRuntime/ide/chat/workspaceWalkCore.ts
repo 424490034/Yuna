@@ -9,6 +9,8 @@
  * - 目录打开错误经 onDirError 上报后继续（缺省静默跳过）。
  */
 
+import type { GitignoreCascade } from '../../../gitignoreCascadeCore';
+
 /** 目录项（readdir 适配产物） */
 export interface WalkDirEntry {
   name: string;
@@ -54,6 +56,8 @@ export interface WalkRunOptions {
   followLinks: 'never' | 'roots' | 'always';
   detail: 'minimal' | 'full';
   order: 'unordered' | 'path';
+  /** .gitignore 级联（可选；缺省不启用，行为不变） */
+  gitignore?: GitignoreCascade;
 }
 
 /** stat 并发上限（full 细节采集） */
@@ -132,12 +136,20 @@ export async function walkWorkspace(
           if (entry.isSymbolicLink && options.followLinks !== 'always') {
             continue;
           }
+          // info gitignore 级联：目录被忽略则整棵短路（不入队不下钻）
+          if (options.gitignore && (await options.gitignore.isIgnored(rel, true))) {
+            continue;
+          }
           queue.push(rel);
           continue;
         }
         if (entry.isFile) {
           if (files.length >= options.maxFiles) {
             break;
+          }
+          // info gitignore 级联：文件被忽略不计入结果（也不占配额）
+          if (options.gitignore && (await options.gitignore.isIgnored(rel, false))) {
+            continue;
           }
           files.push({ rel, type: 'file' });
         }

@@ -103,7 +103,7 @@ function resolveModelVerdict(input: FailureAttributionInput, rawMessage: string)
   ) {
     return {
       label: 'model.quota-exceeded',
-      message: '模型额度不足，请求被上游拒绝',
+      message: '模型额度不足，请求被服务端拒绝',
       suggestions: ['改用额度更充足或更小规格的模型，或等待额度恢复后再试'],
       retryable: false,
       confidence: 0.95,

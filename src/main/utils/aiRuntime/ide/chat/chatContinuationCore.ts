@@ -75,12 +75,12 @@ export function buildStreamDropContinueMessages(
   ];
 }
 
-/** 畸形工具调用续跑上限（每 prompt 上限 3 次，防异常上游无限循环） */
+/** 畸形工具调用续跑上限（每 prompt 上限 3 次，防异常重试无限循环） */
 export const MALFORMED_FUNCTION_CALL_MAX_RETRIES = 3;
 
 /**
- * 畸形工具调用错误识别（上游以错误码拒绝文本化调用时的错误文本形态）：
- * 上游拒绝模型把工具调用「写成文本」（Gemini MALFORMED_FUNCTION_CALL 等）——
+ * 畸形工具调用错误识别（模型服务以错误码拒绝文本化调用时的错误文本形态）：
+ * 模型服务拒绝把工具调用「写成文本」（Gemini MALFORMED_FUNCTION_CALL 等）——
  * 调用未执行、无需回滚，保留失败产出并附纠正指令续跑即可。
  * 兼容结构化分类码形态：分类路径下错误文本是中文文案（「AI 返回格式异常」），
  * 须同时识别 AIRUNTIME_MALFORMED_RESPONSE 码（evt.code 前缀合并文本）。
@@ -92,7 +92,7 @@ export function isMalformedFunctionCallError(errorText: string): boolean {
 
 /** 畸形工具调用纠正指令基础文案（重发原生 function call、禁止文本转述） */
 export const MALFORMED_FUNCTION_CALL_INSTRUCTION =
-  '上一轮的工具调用被上游拒绝：调用是畸形的，未被执行。以文本写出的调用（代码块、call:xxx、tool_code 等）都不是真正的调用。请立刻通过原生 function-calling 接口重新发起原定调用，参数为符合工具 schema 的 JSON 对象；不要输出解释，不要复述。';
+  '上一轮的工具调用被模型服务拒绝：调用是畸形的，未被执行。以文本写出的调用（代码块、call:xxx、tool_code 等）都不是真正的调用。请立刻通过原生 function-calling 接口重新发起原定调用，参数为符合工具 schema 的 JSON 对象；不要输出解释，不要复述。';
 
 /**
  * 构造畸形工具调用纠正指令（叠加尝试次数）

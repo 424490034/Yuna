@@ -5,6 +5,8 @@
  * 匹配；resolve 返回文本说明（不含图片字节），真实图片由 read 经 locate
  * （返回源文件路径，file backing）走文件管道按图片渲染。
  * 无 promptDoc：该 scheme 仅由发出它的工具文档化（刻意设计）。
+ * spec.imageQuestion 声明由读路径消费：读目标经
+ * ideLocalUrlCore.splitImageQuestionTarget 剥 `?q=` 转视觉模型问答。
  */
 import type {
 	InternalResource,
@@ -37,6 +39,8 @@ export class IdeAttachmentUrlHandler implements ProtocolHandler {
 
 	/**
 	 * 解析附件元数据（文本说明；图片本身经 locate 走文件管道）。
+	 * 错误语义：工具级用户可读失败以 Error 上抛，文案给出可用 URI 与补救指引，
+	 * 路由器/工具链按 Error 传播至模型。
 	 * @param url 已解析 URL
 	 * @param context 调用方上下文（attachments 注入）
 	 * @returns 资源

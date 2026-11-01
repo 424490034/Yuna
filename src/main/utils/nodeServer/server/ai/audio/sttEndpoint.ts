@@ -11,9 +11,16 @@ import type { LogicFuncProps } from '../../../router';
 import {
   createSttEndpointDetector,
   type SttEndpointDetector,
-  type SttEndpointEvent,
-  type SttEndpointOptions,
 } from '../../../../aiRuntime/ide/voice/sttRuntimeCore';
+// info 跨进程契约类型下沉 shared（渲染层不得经类型引用触达主进程模块）
+import type {
+  SttEndpointEvent,
+  SttEndpointRequest,
+  SttEndpointResponse,
+} from '../../../../../../shared/ide/sttEndpoint';
+
+// info 类型定义已下沉 shared；保留具名再导出供既有引用（如本目录测试）不迁移
+export type { SttEndpointRequest, SttEndpointResponse };
 
 /** 会话空闲回收阈值（毫秒） */
 const SESSION_IDLE_TTL_MS = 5 * 60 * 1000;
@@ -28,33 +35,6 @@ interface EndpointSession {
 
 /** 会话表（按渲染层会话 id） */
 const sessions = new Map<string, EndpointSession>();
-
-/** 请求动作 */
-export type SttEndpointAction = 'start' | 'push' | 'finish' | 'cancel';
-
-/** 请求体 */
-export interface SttEndpointRequest {
-  /** 动作 */
-  action: SttEndpointAction;
-  /** 会话 id */
-  sessionId: string;
-  /** push 时的逐帧能量（0~1） */
-  energies?: number[];
-  /** start 时的检测配置 */
-  options?: SttEndpointOptions;
-}
-
-/** 响应体 */
-export interface SttEndpointResponse {
-  /** 是否执行成功 */
-  ok: boolean;
-  /** 端点事件 */
-  events: SttEndpointEvent[];
-  /** 当前是否处于语音段 */
-  speaking: boolean;
-  /** 错误码 */
-  error?: string;
-}
 
 /** 空响应 */
 const EMPTY_RESPONSE: SttEndpointResponse = { ok: false, events: [], speaking: false };

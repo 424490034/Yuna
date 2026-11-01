@@ -80,7 +80,7 @@ describe('Windows pwsh 注入（默认会话场景）', () => {
 		}
 		// info 基线参数在最前（与 powerShellInteractiveArgs 头部一致）
 		expect(r.newArgs.slice(0, 4)).toEqual(['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass']);
-		// info 参数表为上游模板；脚本根取真实解析结果，模板槽位格式与上游一致
+		// info 参数表为模板缺省；脚本根取真实解析结果，模板槽位格式一致
 		expect(r.newArgs[4]).toBe('-noexit');
 		expect(r.newArgs[5]).toBe('-command');
 		const cmd = r.newArgs[6] ?? '';
@@ -94,7 +94,7 @@ describe('Windows pwsh 注入（默认会话场景）', () => {
 		});
 	});
 
-	it('无 UTF-8 串时保持上游模板 1:1（不回补基线）', () => {
+	it('无 UTF-8 串时保持模板 1:1（不回补基线）', () => {
 		const r = getShellIntegrationInjection(makeParams({ platform: 'win32' }), ENABLED);
 		if (r.type !== 'injection') {
 			throw new Error('expect injection');
@@ -268,7 +268,7 @@ describe('zsh（ZDOTDIR 隔离流程）', () => {
 			throw new Error('expect injection');
 		}
 		expect(r.newArgs).toEqual(['-il']);
-		// info zsh 登录分支不设 VSCODE_SHELL_LOGIN（与上游一致：zsh 由 -il 自身加载 profile）
+		// info zsh 登录分支不设 VSCODE_SHELL_LOGIN（zsh 由 -il 自身加载 profile）
 		expect(r.envMixin.VSCODE_SHELL_LOGIN).toBeUndefined();
 	});
 

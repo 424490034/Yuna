@@ -10,7 +10,12 @@
 /** 只读聚焦会话子代理别名 */
 export const SEANCE_AGENT_NAME = 'seance';
 
-/** 只读聚焦会话只读工具白名单（聚焦语义：仅检索面，不含记忆与 MCP 资源） */
+/**
+ * 只读聚焦会话只读工具白名单（聚焦语义：仅检索面，不含记忆与 MCP 资源）。
+ * 已外移设备档的工具（lsp/lsp_diagnostics）不在顶层键名交集内：
+ * 只读面经设备发现面（read xd:// 清单 → write xd://<tool>）仅承接 read 档动作，
+ * 写/执行类动作在只读会话按设备档位失败关闭（无审批通道），副作用工具不可达。
+ */
 export const SEANCE_TOOL_NAMES: readonly string[] = [
   'read_file',
   'list_dir',

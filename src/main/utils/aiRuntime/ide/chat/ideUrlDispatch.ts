@@ -5,7 +5,8 @@
  *       resource 读（skill:// 加 provenance 前缀）或 file-backed locate 走原管道。
  *       读分流不设开关门（读协议 skill:// 等始终可路由；激活由调用方 urlSession 装配控制）。
  * write：writeTarget → peelWriteSelector → writeTier（policyKey 审批）→
- *        plan/ask 拒写（scope 门）→ router.write → xdevApproved 打标透传。
+ *        plan/ask/debug 拒写（scope 门；device 档放行但收窄到挂载集，
+ *        由设备档位门按 payload 送审）→ router.write → xdevApproved 打标透传。
  *        写分流保持开关门控（变更类操作随 agent.xdevTools 灰度）。
  *
  * 非 URL 输入返回 null，调用方走原文件管道（官方契约零影响）。
@@ -13,6 +14,8 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+// info dispatch 层结构化日志（错误路径 + 审批拒绝；URL 脱敏后落盘）
+import { aiLogger } from '../../../logger';
 import { IdeUrlRouter } from './ideUrlRouterCore';
 import type {
 	ResolveContext,
@@ -24,12 +27,157 @@ import type {
 	WriteContext,
 } from './ideUrlRouterTypes';
 import { parseInternalUrl } from './ideUrlParseCore';
+import { parseXdUrl } from './ideToolLoadModeCore';
+import { urlApprovalMatchFields } from '../../core/tools/approvalTargets';
+import {
+	hasMatchingAskRule,
+	resolveEffectiveToolPermissionRules,
+	resolveToolPermissionFromRules,
+} from './toolPermissionRuleEngine';
+import type { InteractionSafetySettings } from './toolPermissionRuleEngine';
 
-/** plan/ask 模式仍放行的写类别（sandbox scratch + 协调面；设备执行属写类，只读模式拒绝） */
-const PLAN_ALLOWED_SCOPES: ReadonlySet<SchemeWriteScope> = new Set(['sandbox', 'coordination']);
+/** URL 写审批门动作（fail-closed 语义） */
+export type UrlWriteGateAction = 'pass' | 'ask' | 'reject';
+
+/**
+ * URL 写审批门判定（fail-closed，与 MCP 工具门同语义）：
+ * 一级规则 deny → reject；allow → pass；
+ * 执行策略「总是允许」且无显式 ask 规则 → pass；
+ * 其余（规则无命中 / 命中 ask）→ ask（挂审批卡，绝不静默放行）。
+ * 规则匹配按目标 URL 的归一字段入引擎（写类规则可按 path glob/后缀命中）。
+ * @param input 安全设置快照 + policyKey（xd://<device> 或 scheme 名）+ 目标 URL（可缺省）
+ * @returns 门动作
+ */
+export function resolveUrlWriteGateAction(input: {
+	safety: InteractionSafetySettings;
+	policyKey: string;
+	url?: string;
+}): UrlWriteGateAction {
+	const { safety, policyKey, url } = input;
+	// info 目标 URL 入规则引擎匹配字段（归一形态 path；缺省空字段保持旧行为）
+	const call = {
+		name: policyKey,
+		arguments: url !== undefined ? urlApprovalMatchFields(url) : ({} as Record<string, unknown>),
+	};
+	const rules = resolveEffectiveToolPermissionRules(safety);
+	const perm = resolveToolPermissionFromRules(call, rules, {
+		avoidPermissionPrompts: safety.shouldAvoidPermissionPrompts,
+	});
+	if (perm === 'deny') return 'reject';
+	if (perm === 'allow') return 'pass';
+	// info 执行策略「总是允许」与 MCP 门一致放行（仅显式 ask 规则优先）
+	if (!hasMatchingAskRule(call, rules) && safety.shellPermissionMode === 'always') return 'pass';
+	return 'ask';
+}
+
+/** plan/ask 模式仍放行的写类别（sandbox scratch + 协调面；reply 档不改工作区同放行；device 档另走设备档位门） */
+const PLAN_ALLOWED_SCOPES: ReadonlySet<SchemeWriteScope> = new Set(['sandbox', 'coordination', 'reply']);
 
 /** 图片扩展名集合（read 图片通道判定；yuna read 走文本管道，图片给协商提示） */
 const IMAGE_EXTS: ReadonlySet<string> = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico', '.svg']);
+
+/** URL 写执行详情（调用方观察面：reply 档写的用户可见回复正文 + handler 无价值标记） */
+export interface IdeUrlWriteDetails {
+	/** reply 档写（out:// 等）的回复正文：装配侧据此注入转录为 assistant 文本 */
+	reply?: string;
+	/** handler 结果的无价值标记（工具卡不展示；渲染抑制由渲染层消费） */
+	useless?: boolean;
+}
+
+/** 线程 out:// 回复注入器（threadId → 注入回调；回合装配时注册，轮末/会话结束清除） */
+const outReplyInjectors = new Map<string, (reply: string) => void>();
+
+/**
+ * 注入 out:// 用户可见回复的线程级回调（装配侧接线缝）。
+ * @param threadId 会话线程 id（缺失不登记）
+ * @param injector 注入实现；undefined 解除登记
+ */
+export function setOutReplyInjector(
+	threadId: string | undefined,
+	injector: ((reply: string) => void) | undefined,
+): void {
+	if (!threadId) return;
+	if (injector) outReplyInjectors.set(threadId, injector);
+	else outReplyInjectors.delete(threadId);
+}
+
+/**
+ * 该线程是否已登记回复注入器（命令通道据此决定回复正文是否回显进工具结果）。
+ * @param threadId 会话线程 id
+ * @returns 已登记 true
+ */
+export function hasOutReplyInjector(threadId: string | undefined): boolean {
+	return threadId !== undefined && outReplyInjectors.has(threadId);
+}
+
+/**
+ * 投递 reply 档写的回复正文：空白不投递；线程未登记注入器时丢弃。
+ * @param threadId 会话线程 id
+ * @param reply 回复正文
+ * @returns 实际投递 true
+ */
+export function deliverOutReply(threadId: string | undefined, reply: string): boolean {
+	if (!threadId || reply.trim().length === 0) return false;
+	const injector = outReplyInjectors.get(threadId);
+	if (!injector) return false;
+	injector(reply);
+	return true;
+}
+
+/**
+ * 解除线程回复注入器：仅当仍是本轮回登记的实现时才摘除。
+ * 轮次回退重跑会由重跑轮重新登记；上一轮 finally 盲删会把重跑轮的在途注册一并摘掉。
+ * @param threadId 会话线程 id
+ * @param injector 本轮登记的注入实现
+ */
+export function releaseOutReplyInjector(threadId: string | undefined, injector: (reply: string) => void): void {
+	if (!threadId) return;
+	if (outReplyInjectors.get(threadId) === injector) outReplyInjectors.delete(threadId);
+}
+
+/**
+ * dispatch 层日志用 scheme（无 scheme 形态回退 unknown）。
+ * @param rawPath 模型传入目标
+ * @returns 小写 scheme
+ */
+function schemeOfTarget(rawPath: string): string {
+	return /^([a-z][a-z0-9+.-]*):\/\//i.exec(rawPath)?.[1]?.toLowerCase() ?? 'unknown';
+}
+
+/**
+ * 日志用目标脱敏形态：只保留 scheme + 路径前缀，query/fragment 一律不落日志。
+ * @param rawPath 模型传入目标
+ * @returns 脱敏后的短目标串
+ */
+function redactUrlForLog(rawPath: string): string {
+	const match = /^([a-z][a-z0-9+.-]*):\/\/([^?#]*)/i.exec(rawPath);
+	if (!match) return rawPath.slice(0, 48);
+	const scheme = match[1];
+	const pathname = match[2] ?? '';
+	return pathname.length > 32 ? `${scheme}://${pathname.slice(0, 32)}...` : `${scheme}://${pathname}`;
+}
+
+/**
+ * 剥掉错误文本里 URL 的 query 段（敏感参数不落日志；无 query 的 URL 原样保留）。
+ * @param text 原始错误文本
+ * @returns query 已脱敏的文本
+ */
+function redactUrlQueries(text: string): string {
+	return text.replace(/([a-z][a-z0-9+.-]*:\/\/[^\s?#]*)\?[^\s)'"]+/gi, '$1?...');
+}
+
+/**
+ * dispatch 层结构化失败日志（scheme + operation + error；目标串与 query 均脱敏）。
+ * @param input 失败上下文
+ */
+function logUrlDispatchFailure(input: { rawPath: string; operation: 'read' | 'write'; error: string }): void {
+	aiLogger.warn('[ide-url] dispatch failure', {
+		scheme: schemeOfTarget(input.rawPath),
+		operation: input.operation,
+		error: redactUrlQueries(input.error),
+		target: redactUrlForLog(input.rawPath),
+	});
+}
 
 /** 行选择器分片（`1-50` / `12` / `30+5` / `-20`） */
 interface LineRange {
@@ -123,7 +271,7 @@ export interface IdeUrlWriteDispatchOptions {
 	context?: ResolveContext;
 	/** 写上下文（signal + toolCall，xdevApproved 打标载体） */
 	writeContext?: WriteContext;
-	/** plan/ask 只读模式（workspace 类别拒写） */
+	/** plan/ask 只读模式（workspace 类别拒写；sandbox/coordination/reply 与 cancels 目标放行） */
 	readonlyMode?: boolean;
 	/**
 	 * 审批回调：writeTier 决策 → 放行判定。
@@ -133,6 +281,8 @@ export interface IdeUrlWriteDispatchOptions {
 	 * @returns 放行 true / 拒绝 false
 	 */
 	requestApproval?: (decision: { tier: UrlToolTier; reason?: string }, policyKey: string, url: string) => Promise<boolean>;
+	/** 详情回填袋（reply 档写的回复正文与 useless 标记；生产路径另经线程注入缝投递转录） */
+	details?: IdeUrlWriteDetails;
 }
 
 /** 读截断提示尾标记（写回截断读投影的检测锚；`assertNotShorterReadProjection` 语义） */
@@ -144,7 +294,7 @@ const HASHLINE_HEADER_RE = /^\s*\[[^\][\n#]+#[^\][\n]+\]\s*\r?\n/;
 /**
  * 剥离写内容中的 read 展示前缀（hashline 快照头）。
  * 模型常把 read 输出原样复制进 write content；快照头是展示产物而非内容本体。
- * （行号前缀剥离未启用：yuna read 输出行号格式与上游不同，误剥风险高于收益。）
+ * （行号前缀剥离未启用：read 输出行号格式并非稳定契约，误剥风险高于收益。）
  * @param content 原始写内容
  * @returns 剥离后内容
  */
@@ -246,8 +396,10 @@ export async function executeInternalUrlRead(rawPath: string, options: IdeUrlRea
 		// info resource 内容按选择器切片（文档型资源的行范围）
 		return `${skillPrefix}${applyReadSelector(resource.content, target?.sel)}`;
 	} catch (error) {
-		// info 路由解析错误以 error: 前缀文本返回（模型可读自修复）
-		return `error: ${error instanceof Error ? error.message : String(error)}`;
+		// info 路由解析错误以 error: 前缀文本返回（模型可读自修复）+ 结构化失败日志
+		const message = error instanceof Error ? error.message : String(error);
+		logUrlDispatchFailure({ rawPath, operation: 'read', error: message });
+		return `error: ${message}`;
 	}
 }
 
@@ -295,23 +447,48 @@ export async function executeInternalUrlWrite(
 			typeof decision === 'string' ? bare.split('://')[0] : decision.policyKey ?? bare.split('://')[0];
 		// info 只读拒绝（无 spec.write 的 scheme 在门禁即拒，不弹审批）
 		if (reason && typeof decision !== 'string' && decision.policy === 'deny') {
+			logUrlDispatchFailure({ rawPath: bare, operation: 'write', error: reason });
 			return `error: ${reason}`;
 		}
-		// info plan/ask 只读模式：workspace 类别拒写（sandbox/device/coordination 放行）
+		// info 设备目标判定（只读收窄与审批归属共用）：xd:// 名称 + 是否挂载
+		const xdTarget = writeTarget.spec.write?.scope === 'device' ? parseXdUrl(bare) : null;
+		const mountedNames = options.writeContext?.session?.xdevState?.mountedNames;
+		const deviceMounted =
+			xdTarget?.name != null && mountedNames instanceof Set && mountedNames.has(xdTarget.name);
+		// info plan/ask/debug 只读模式：workspace 类别拒写（sandbox/coordination/reply 放行；
+		// info device 档收窄到挂载集——xd:// 派发仅挂载设备可达，顶层激活的副作用工具
+		// info（写/命令族）不在挂载名单内，防止经设备面绕过只读剥离约束；
+		// info 挂载设备的写/exec 档仍按设备档位逐调用送审，read 档免审）；
+		// info cancels 目标（proc://<id>/kill 等）仅取消后台工作不改工作区，与 coordination 同门放行
 		if (options.readonlyMode) {
 			const spec = writeTarget.spec;
 			const scope = spec.write?.scope;
-			if (scope && !PLAN_ALLOWED_SCOPES.has(scope)) {
-				return `error: 当前会话为只读模式（${bare} 属 workspace 变更）。local:// scratch 仍可用；设备执行等写类操作被拒绝。`;
+			const cancelsWrite = spec.write?.cancels?.(writeTarget.url) === true;
+			if (scope === 'device') {
+				// info 只读会话 device 档一律要求 xd:// 且已挂载：未知设备承载 scheme 无档位治理，
+				// info 按失败关闭拒绝（防未来新增 handler 在只读模式静默开口）
+				if (xdTarget === null || !deviceMounted) {
+					return `error: 当前会话为只读模式：仅挂载设备可经设备面派发（${bare} 已拒绝）。local:// scratch 仍可用；工作区写入被拒绝。`;
+				}
+			} else if (scope && !PLAN_ALLOWED_SCOPES.has(scope) && !cancelsWrite) {
+				return `error: 当前会话为只读模式（${bare} 属 workspace 变更）。local:// scratch 仍可用；工作区写入被拒绝。`;
 			}
 		}
+		// info 审批归属：挂载设备与非 xd scheme 由外层 URL 门审批；
+		// info 顶层激活工具（未挂载）保留自身 execute 内审批门（直调同源），外层不重复弹卡
+		const outerApprovalOwned = options.readonlyMode || xdTarget === null || deviceMounted;
 		// info 审批回调（tier=read 恒放行；上层未注入回调时 write/exec 请求视为未批准）
-		if (tier !== 'read') {
+		if (tier !== 'read' && outerApprovalOwned) {
 			const approved = options.requestApproval
 				? await options.requestApproval({ tier, reason }, policyKey, bare)
 				: false;
 			if (!approved) {
-				return `error: 用户未批准此次写入（${bare}）。`;
+				// info 拒绝文案按是否具备审批通道区分（无通道 = fail-closed，不是用户否决）
+				const denial = options.requestApproval
+					? '用户未批准此次写入'
+					: '当前会话未注入审批通道，执行/写入类目标按失败关闭拒绝';
+				logUrlDispatchFailure({ rawPath: bare, operation: 'write', error: reason ?? denial });
+				return `error: ${denial}（${bare}）。`;
 			}
 		}
 		// info 审批通过打标 xdevApproved（内层工具据此短路二次审批）
@@ -337,9 +514,18 @@ export async function executeInternalUrlWrite(
 			.map((block) => (block.type === 'text' ? block.text : ''))
 			.filter(Boolean)
 			.join('\n');
+		// info handler 无价值标记回填详情（工具卡不展示；渲染抑制由渲染层消费）
+		if (options.details && result.useless === true) options.details.useless = true;
+		// info reply 档写（out:// 等）：回复正文不走工具卡，回填详情并经线程注入缝转为 assistant 文本
+		if (writeTarget.spec.write?.scope === 'reply' && result.isError !== true) {
+			if (options.details) options.details.reply = content;
+			deliverOutReply(options.writeContext?.session?.threadId ?? options.context?.sessionId, content);
+		}
 		return result.isError ? `error: ${text}` : text;
 	} catch (error) {
-		return `error: ${error instanceof Error ? error.message : String(error)}`;
+		const message = error instanceof Error ? error.message : String(error);
+		logUrlDispatchFailure({ rawPath, operation: 'write', error: message });
+		return `error: ${message}`;
 	}
 }
 

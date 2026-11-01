@@ -26,6 +26,10 @@ describe('失败/中止轮 usage 落账接线（purpose=turn-error）', () => {
     expect(usageStatsSource).toContain("'turn-error'");
   });
 
+  it('usage 事件 purpose 联合类型含 subagent（子代理轮流量按父线程归集）', () => {
+    expect(usageStatsSource).toContain("'subagent'");
+  });
+
   it('onStepFinish 实时累计步级用量到轮级落账源（失败路径可用）', () => {
     // info 累计器声明（无步级用量时以全 0 结构兜底落账）
     expect(chatServiceSource).toMatch(/let turnErrorUsage: AccumulatedUsage = \{/);
@@ -41,6 +45,26 @@ describe('失败/中止轮 usage 落账接线（purpose=turn-error）', () => {
     expect(chatServiceSource).toMatch(/purpose: 'turn-error'/);
     // info recorded 标志防多收尾路径双计
     expect(chatServiceSource).toMatch(/if \(turnErrorUsageRecorded\) \{/);
+  });
+
+  it('成功轮入账后置防双计标志（收尾段异常不二次入账）', () => {
+    // info 成功轮 purpose=turn 落账即置标志（先于计价/成本闸/观测），外层 catch 幂等跳过
+    const successIdx = chatServiceSource.indexOf('const attribution = recordTurnUsage({');
+    expect(successIdx).toBeGreaterThanOrEqual(0);
+    const before = chatServiceSource.slice(Math.max(0, successIdx - 900), successIdx);
+    expect(before).toContain('turnErrorUsageRecorded = true;');
+  });
+
+  it('recordTurnErrorUsage 同点补成本闸入账（有实效用量并入累计器，全零/非法不入账）', () => {
+    const idx = chatServiceSource.indexOf('const recordTurnErrorUsage = (): void => {');
+    expect(idx).toBeGreaterThanOrEqual(0);
+    const block = chatServiceSource.slice(idx, idx + 1600);
+    // info 成本闸启用门 + 有效用量提取（复用 extractSubagentGateUsage 同类判定）
+    expect(block).toContain('if (costGateArmed)');
+    expect(block).toContain('extractSubagentGateUsage(');
+    // info 按同链计价并入累计器 + 观测发射（action 区分 record-error）
+    expect(block).toContain('costGateStore.recordTurn({');
+    expect(block).toContain("action: 'record-error'");
   });
 
   it('全部失败/中止收尾路径接线落账（≥10 处，覆盖错误轮/中止轮/重试前/回退前）', () => {
@@ -83,6 +107,17 @@ describe('失败/中止轮 usage 落账接线（purpose=turn-error）', () => {
     const metrics = aggregateThreadCacheMetrics(events, 'a');
     expect(metrics.turns).toBe(1);
     expect(metrics.inputTokens).toBe(1000);
+  });
+
+  it('缓存效果聚合计入 subagent 事件（按父线程归集的完整轮次样本）', () => {
+    const events: IdeUsageEvent[] = [
+      { at: 1, modelId: 'm', threadId: 'a', input: 1000, cacheRead: 800 },
+      { at: 2, modelId: 'm', threadId: 'a', purpose: 'subagent', input: 500, cacheRead: 400 },
+    ];
+    const metrics = aggregateThreadCacheMetrics(events, 'a');
+    expect(metrics.turns).toBe(2);
+    expect(metrics.inputTokens).toBe(1500);
+    expect(metrics.cacheReadTokens).toBe(1200);
   });
 });
 

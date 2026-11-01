@@ -5,7 +5,12 @@
 
 import type { RuntimeSubagentDefinition, SubagentProfileKind } from './subagentProfileCore';
 
-/** explore profile 只读工具名单（∩ 现有工具集后生效；禁写/禁执行/禁二次派发） */
+/**
+ * explore profile 只读工具名单（∩ 现有工具集后生效；禁写/禁执行/禁二次派发）。
+ * 已外移设备档的工具（lsp/lsp_diagnostics/memory_read）不在顶层键名交集内：
+ * 只读面经设备发现面（read xd:// 清单 → write xd://<tool>）仅承接 read 档动作，
+ * 写/执行类动作在只读会话按设备档位失败关闭（无审批通道），副作用工具不可达。
+ */
 export const EXPLORE_TOOL_NAMES: readonly string[] = [
   'read_file',
   'list_dir',

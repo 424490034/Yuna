@@ -45,7 +45,7 @@ export const ENVIRONMENT_CLUE_RULES: readonly EnvironmentClueRule[] = [
   },
   {
     label: 'env.network-unreachable',
-    message: '网络或代理端点不可达，请求无法送达上游',
+    message: '网络或代理端点不可达，请求无法送达服务端',
     suggestions: ['确认网络连通性与代理配置，验证目标地址可达后再重试'],
     retryable: true,
     pattern: /(econnrefused|econnreset|enotfound|enetunreach|ehostunreach|network is unreachable|connection refused|connection reset|网络不可达|无法连接|连接失败)/i,

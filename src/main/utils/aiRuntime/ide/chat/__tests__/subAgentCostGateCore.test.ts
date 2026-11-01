@@ -6,8 +6,9 @@ import {
   buildSubagentGateRefusalText,
   extractSubagentGateUsage,
   sumStepCacheTokens,
+  sumStepGateUsage,
 } from '../subAgentCostGateCore';
-import { createCostGateStore } from '../costGateCore';
+import { createCostGateStore, extractGateUsage } from '../costGateCore';
 
 describe('extractSubagentGateUsage 子代理轮入闸用量提取', () => {
   it('总量有效返回入闸用量（缓存腿非零透传，零腿省略）', () => {
@@ -65,6 +66,68 @@ describe('sumStepCacheTokens 步级缓存腿汇总', () => {
   it('空步列表/无用量步跳过，返回零腿', () => {
     expect(sumStepCacheTokens([])).toEqual({ cacheReadTokens: 0, cacheWriteTokens: 0 });
     expect(sumStepCacheTokens([{}, { usage: undefined }])).toEqual({ cacheReadTokens: 0, cacheWriteTokens: 0 });
+  });
+});
+
+describe('sumStepGateUsage 步级用量聚合（totalUsage 不可用兜底）', () => {
+  it('跨步累加总量与缓存腿，返回入闸用量', () => {
+    const usage = sumStepGateUsage([
+      {
+        usage: {
+          inputTokens: 100,
+          outputTokens: 10,
+          inputTokenDetails: { cacheReadTokens: 40, cacheWriteTokens: 5 },
+        },
+      },
+      {
+        usage: {
+          inputTokens: 200,
+          outputTokens: 20,
+          cacheReadInputTokens: 60,
+          cacheWriteInputTokens: 7,
+        },
+      },
+    ]);
+    expect(usage).toEqual({
+      inputTokens: 300,
+      outputTokens: 30,
+      cacheReadTokens: 100,
+      cacheWriteTokens: 12,
+    });
+  });
+
+  it('空步列表/全零步返回 null 不入账', () => {
+    expect(sumStepGateUsage([])).toBeNull();
+    expect(
+      sumStepGateUsage([
+        { usage: { inputTokens: 0, outputTokens: 0 } },
+        {},
+      ]),
+    ).toBeNull();
+  });
+});
+
+describe('extractGateUsage 入闸用量提取核（共用）', () => {
+  it('有效总量返回入闸用量（缓存腿非零透传，零腿省略）', () => {
+    expect(
+      extractGateUsage({
+        total: { inputTokens: 1200, outputTokens: 300 },
+        cacheReadTokens: 800,
+        cacheWriteTokens: 0,
+      }),
+    ).toEqual({ inputTokens: 1200, outputTokens: 300, cacheReadTokens: 800 });
+  });
+
+  it('总量缺省/全零/非有限返回 null 不入账', () => {
+    expect(extractGateUsage({ total: undefined, cacheReadTokens: 0, cacheWriteTokens: 0 })).toBeNull();
+    expect(extractGateUsage({ total: { inputTokens: 0, outputTokens: 0 }, cacheReadTokens: 5, cacheWriteTokens: 0 })).toBeNull();
+    expect(
+      extractGateUsage({
+        total: { inputTokens: Number.NaN, outputTokens: 10 },
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      }),
+    ).toBeNull();
   });
 });
 

@@ -11,7 +11,7 @@ const extraArtifactsDirs = new Set<string>();
 // info 磁盘递归扫描最大深度
 const MAX_SCAN_DEPTH = 8;
 
-// info 转录文件扩展名（yuna 子代理 transcript 为 .md；兼容上游 .jsonl）
+// info 转录文件扩展名（子代理 transcript 为 .md；兼容外部导入的 .jsonl）
 const TRANSCRIPT_EXTS = ['.md', '.jsonl'] as const;
 
 // info 注册临时工件目录（返回取消函数）
@@ -67,9 +67,23 @@ async function readDirEntries(dir: string): Promise<Dirent[] | null> {
   }
 }
 
-// info 递归扫描工件目录，按 agent id 索引转录（first-hit；排除 __advisor*；深度上限）
-export async function sessionFilesFromDisk(preferredDir?: string): Promise<Map<string, string>> {
-  const dirs = preferredDir ? [preferredDir, ...artifactsDirsFromRegistry()] : artifactsDirsFromRegistry();
+/**
+ * 递归扫描工件目录，按 agent id 索引转录（first-hit；排除 __advisor*；深度上限）。
+ * @param preferredDir 调用方工件目录（缺省退注册表全量）
+ * @param options.onlyPreferred true 时仅扫 preferredDir（不追加注册表目录：
+ *        只读聚焦会话等受限调用方只允许看见自己的源目录，不得枚举全部会话）
+ */
+export async function sessionFilesFromDisk(
+  preferredDir?: string,
+  options?: { onlyPreferred?: boolean },
+): Promise<Map<string, string>> {
+  const dirs = options?.onlyPreferred
+    ? preferredDir
+      ? [preferredDir]
+      : []
+    : preferredDir
+      ? [preferredDir, ...artifactsDirsFromRegistry()]
+      : artifactsDirsFromRegistry();
   const found = new Map<string, string>();
   const seenDirs = new Set<string>();
 

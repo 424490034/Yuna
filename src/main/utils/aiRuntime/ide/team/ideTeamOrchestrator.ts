@@ -22,7 +22,16 @@ import {
   buildIdeToolSet,
   buildTeamInteractionContext,
   registerTeamGateObserver,
+  costGateStore,
+  resolveCostGateBudgets,
+  resolveModelPrices,
 } from '../chat/ideChatService';
+import { formatUsd } from '../chat/costGateCore';
+import { extractSubagentGateUsage } from '../chat/subAgentCostGateCore';
+// info 只读形态设备传输补位（外移设备在专家/规划工具面保持可达）
+import { ensureDeviceOnlyWriteTransport } from '../chat/ideXdevRuntimeCore';
+import { emitObserve } from '../../core/strategy-events/strategyEventBus';
+import { STRATEGY_OBSERVE_ERROR_CLASSIFIED } from '../../core/strategy-events/eventTypes';
 import { ensureFreshIdeProviderToken } from '../chat/providerTokenRefreshService';
 import { getIdeYunaSettingsStore } from '../chat/ideYunaSettingsStore';
 import { temperatureForIdeComposerMode } from '../chat/chatModeCore';
@@ -413,7 +422,7 @@ async function buildTeamKnowledgeBaseSection(
   );
 }
 
-/** 依赖 handoff 段：上游任务输出作为权威输入 */
+/** 依赖 handoff 段：被依赖任务的输出作为权威输入 */
 function buildDependencyHandoffSection(
   task: TeamCoreTask,
   tasksById: Map<string, TeamCoreTask>,
@@ -781,17 +790,61 @@ function buildDiscussFallbackTask(
   };
 }
 
-/** 非流式 generateText 用量统计（事件级统计）：逐 step 累加落盘用量面板 */
-function recordTeamGenerateUsage(
-  res: { steps?: unknown[] },
-  modelId: string,
-): void {
+/** 团队轮成本闸收口：本轮用量按团队会话线程 id 归集并入累计器（预算未配置时零开销直通） */
+function recordTeamCostGateTurn(input: {
+  threadId: string;
+  modelId: string;
+  vendorId: string;
+  usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
+}): void {
+  const budgets = resolveCostGateBudgets();
+  if (!(budgets.sessionBudgetUsd > 0 || budgets.dailyBudgetUsd > 0)) {
+    return;
+  }
+  const gateUsage = extractSubagentGateUsage({
+    total: { inputTokens: input.usage.inputTokens, outputTokens: input.usage.outputTokens },
+    cacheReadTokens: input.usage.cacheReadTokens,
+    cacheWriteTokens: input.usage.cacheWriteTokens,
+  });
+  if (!gateUsage) {
+    return;
+  }
+  const record = costGateStore.recordTurn({
+    threadId: input.threadId,
+    modelId: input.modelId,
+    usage: gateUsage,
+    prices: resolveModelPrices(),
+    nowMs: Date.now(),
+  });
+  // info 观测：团队轮入账发射（error_classified 复用 + action 区分 team，快照透出两档累计）
+  emitObserve(
+    STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+    {
+      phase: 'cost-gate',
+      action: 'team-record',
+      retryable: false,
+      truncated: false,
+      transport: input.vendorId,
+      cont: false,
+      reason: `团队轮成本 ${formatUsd(record.turnCostUsd)}，会话累计 ${formatUsd(record.sessionSpentUsd)}，单日累计 ${formatUsd(record.dailySpentUsd)}`,
+    },
+    { threadId: input.threadId },
+  );
+}
+
+/** 非流式 generateText 用量统计（事件级统计）：逐 step 累加落盘用量面板 + 成本闸收口 */
+function recordTeamGenerateUsage(input: {
+  res: { steps?: unknown[] };
+  modelId: string;
+  threadId: string;
+  vendorId: string;
+}): void {
   try {
     let inputTokens = 0;
     let outputTokens = 0;
     let cacheReadTokens = 0;
     let cacheWriteTokens = 0;
-    for (const step of res.steps ?? []) {
+    for (const step of input.res.steps ?? []) {
       const u = extractStepUsage(step as Parameters<typeof extractStepUsage>[0]);
       if (!u) continue;
       inputTokens += u.inputTokens;
@@ -802,12 +855,19 @@ function recordTeamGenerateUsage(
     if (inputTokens > 0 || outputTokens > 0) {
       recordUsageEvent({
         at: Date.now(),
-        modelId,
+        modelId: input.modelId,
         input: inputTokens,
         output: outputTokens,
         cacheRead: cacheReadTokens,
         cacheWrite: cacheWriteTokens,
         mode: 'team',
+      });
+      // info 成本闸收口：非流式调用已消耗 token 并入团队会话线程累计器（不遗漏）
+      recordTeamCostGateTurn({
+        threadId: input.threadId,
+        modelId: input.modelId,
+        vendorId: input.vendorId,
+        usage: { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens },
       });
     }
   } catch {
@@ -875,6 +935,13 @@ async function runLeadPlanningWithClarification(
       if (fullTools[name]) {
         readOnlyTools[name] = fullTools[name];
       }
+    }
+    // info 规划面补 device-only write 传输：只读探查工具无顶层 write，外移设备经此派发可达
+    if (Object.keys(readOnlyTools).length > 0) {
+      ensureDeviceOnlyWriteTransport(readOnlyTools, {
+        workspaceRoot: ctx.workspaceRoot,
+        threadId: ctx.record.threadId,
+      });
     }
   } catch (err) {
     aiLogger.warn(
@@ -1041,7 +1108,12 @@ async function runLeadPlanningWithClarification(
       );
       const assistantText = res.text ?? '';
       // info 规划阶段 usage 统计（非流式调用此前不计费）
-      recordTeamGenerateUsage(res, resolution.config.modelId);
+      recordTeamGenerateUsage({
+        res,
+        modelId: resolution.config.modelId,
+        threadId: ctx.record.threadId,
+        vendorId: resolution.config.vendorId,
+      });
       // info 模型直接产出计划（未调提问工具或最终轮）：结束澄清回路
       if (!res.toolCalls || res.toolCalls.length === 0 || isFinalRound) {
         // info 结构化澄清兜底：lead 声明 mode=clarify 却未调用提问工具时，
@@ -1178,6 +1250,11 @@ async function runExpertCompletion(
       tools = Object.fromEntries(
         Object.entries(fullTools).filter(([name]) => allowedNames.includes(name)),
       );
+      // info 裁剪后补 device-only write 传输（白名单移除 write 时外移设备仍可达）
+      ensureDeviceOnlyWriteTransport(tools as Record<string, unknown>, {
+        workspaceRoot: ctx.workspaceRoot,
+        threadId: ctx.record.threadId,
+      });
       // info 非 lead 的 completion 链路补注册升级上报（评审/汇总亦可 escalate）
       const lead = resolveLead(ctx.settings);
       if (lead && lead.id !== expert.id && !tools['escalate_to_lead']) {
@@ -1221,7 +1298,12 @@ async function runExpertCompletion(
     );
     // info 预算内停在 tool-calls 且无文本：追加无工具收尾调用，强制产出结论文本（与专家任务收尾同语义）
     // info completion 主调用 usage 统计（非流式调用此前不计费）
-    recordTeamGenerateUsage(result, resolution.config.modelId);
+    recordTeamGenerateUsage({
+      res: result,
+      modelId: resolution.config.modelId,
+      threadId: ctx.record.threadId,
+      vendorId: resolution.config.vendorId,
+    });
     if (result.finishReason === 'tool-calls' && !result.text.trim() && !ctx.controller.signal.aborted) {
       // info 工具轨迹注入：收尾基于已执行的工具调用而非凭空推断
       const toolTrace = (result.steps ?? [])
@@ -1261,7 +1343,12 @@ async function runExpertCompletion(
       );
       const wrapUpText = wrapUp.text.trim();
       // info completion 收尾调用 usage 统计（非流式调用此前不计费）
-      recordTeamGenerateUsage(wrapUp, resolution.config.modelId);
+      recordTeamGenerateUsage({
+        res: wrapUp,
+        modelId: resolution.config.modelId,
+        threadId: ctx.record.threadId,
+        vendorId: resolution.config.vendorId,
+      });
       if (wrapUpText) {
         return wrapUpText;
       }
@@ -1568,6 +1655,11 @@ async function runExpertTask(
         filteredTools[name] = fullTools[name];
       }
     }
+    // info 裁剪后补 device-only write 传输（白名单/discuss 只读面移除 write 时外移设备仍可达）
+    ensureDeviceOnlyWriteTransport(filteredTools, {
+      workspaceRoot: ctx.workspaceRoot,
+      threadId: ctx.record.threadId,
+    });
     const tools: ToolSet = filteredTools as ToolSet;
     // info 专家间通信工具：peer 咨询与 lead 升级（同步 completion 直答；注册前先置空以兼容无 lead 场景）
     await registerPeerCommunicationTools(
@@ -1592,14 +1684,14 @@ async function runExpertTask(
           model: createLanguageModel(resolution.config),
           system: buildExpertSystemPrompt(expert),
           // info 心跳透传：provider 保活帧（SSE 注释/ping）以 raw part 抵达 fullStream，
-          // info 供流适配器看门狗续期（专家执行长静默期上游只发心跳不被误杀）
+          // info 供流适配器看门狗续期（专家执行长静默期远端只发心跳不被误杀）
           includeRawChunks: true,
           // info 完整任务包：用户请求/计划摘要/全计划分解/任务/验收/依赖 handoffs
           prompt:
             [
               task.kind === 'discuss'
                 ? '这是一次纯讨论任务（kind: discuss）：只做分析与方案探讨，不要修改任何文件、不要给出 diff 或实现代码；可用只读工具核实观点，但产出是纯文本的结构化结论（可选方案/权衡/风险/建议）。'
-                : '你是在 Team Lead 下的执行专家：以上游依赖产出为权威输入，在分工范围内产出具体交付物；如修改文件，列出变更清单（修改前先用 read_file/grep 了解现状；变更可在会话中审阅与回滚）。',
+                : '你是在 Team Lead 下的执行专家：以被依赖任务的产出为权威输入，在分工范围内产出具体交付物；如修改文件，列出变更清单（修改前先用 read_file/grep 了解现状；变更可在会话中审阅与回滚）。',
               '',
               '## 原始用户请求',
               // info 澄清答案并入（若发生澄清）：专家可见完整需求上下文
@@ -1620,7 +1712,7 @@ async function runExpertTask(
                 ? task.acceptanceCriteria.map((c) => `- ${c}`)
                 : ['- (none provided)']),
               '',
-              '## 上游依赖产出（handoffs）',
+              '## 被依赖任务产出（handoffs）',
               buildDependencyHandoffSection(task, tasksById),
               '',
               `【工具步数预算】你有最多 ${maxSteps} 步工具调用；请规划好探查节奏，无论探查是否完备，最终必须输出完整结论文本。`,
@@ -1774,6 +1866,13 @@ async function runExpertTask(
           cacheWrite: cacheWriteTokens,
           mode: 'team',
         });
+        // info 成本闸收口：专家流式轮已消耗 token 并入团队会话线程累计器（不遗漏）
+        recordTeamCostGateTurn({
+          threadId: ctx.record.threadId,
+          modelId: resolution.config.modelId,
+          vendorId: resolution.config.vendorId,
+          usage: { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens },
+        });
       }
     } catch {
       // info 中止等场景无用量可取，静默跳过
@@ -1846,7 +1945,12 @@ async function runExpertTask(
         );
         const wrapUpText = extractNarrative(wrapUp.text);
         // info 专家任务收尾调用 usage 统计（非流式调用此前不计费）
-        recordTeamGenerateUsage(wrapUp, resolution.config.modelId);
+        recordTeamGenerateUsage({
+          res: wrapUp,
+          modelId: resolution.config.modelId,
+          threadId: ctx.record.threadId,
+          vendorId: resolution.config.vendorId,
+        });
         if (wrapUpText) {
           // info 过程旁白与收尾结论都保留（全量文本 result 语义），结论在后
           result = result
@@ -3070,7 +3174,7 @@ async function runTeamStateMachine(ctx: TeamRuntimeContext): Promise<void> {
     return;
   }
 
-  // info 澄清模式出口：lead 判定需求不清时把澄清问题交付用户（上游三态决策的 CLARIFY 语义）
+  // info 澄清模式出口：lead 判定需求不清时把澄清问题交付用户（三态决策的 CLARIFY 语义）
   if (planJson && String(planJson.mode ?? '').trim().toLowerCase() === 'clarify') {
     const clarifyText =
       String(planJson.text ?? planJson.answer ?? '').trim() ||
@@ -3318,6 +3422,32 @@ export function startTeamTurn(input: {
   }
   if (resolveLead(input.settings) === null) {
     return { ok: false, error: 'team-lead-missing：团队设置中无可用专家' };
+  }
+  // info 成本闸轮前判定（团队轮）：预算耗尽即拒付本轮团队轮，不进入状态机（与主轮/子代理同门同累计器）
+  const teamGateBudgets = resolveCostGateBudgets();
+  if (teamGateBudgets.sessionBudgetUsd > 0 || teamGateBudgets.dailyBudgetUsd > 0) {
+    const teamGateRefusal = costGateStore.judge(input.threadId, teamGateBudgets, Date.now());
+    if (teamGateRefusal) {
+      aiLogger.warn(
+        `[ide-team] 成本闸拒付: thread=${input.threadId} scope=${teamGateRefusal.scope} spent=${teamGateRefusal.spentUsd} budget=${teamGateRefusal.budgetUsd}`,
+      );
+      // info 观测：团队轮拦截发生（error_classified 复用 + action 区分 team）
+      emitObserve(
+        STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+        {
+          phase: 'cost-gate',
+          action: 'team-abort',
+          retryable: false,
+          truncated: false,
+          transport: 'team',
+          cont: false,
+          reason: teamGateRefusal.message,
+        },
+        { threadId: input.threadId },
+      );
+      // info 拒付收口：经返回通道透出（不静默吞掉，调用方按既有 team 错误形态提示）
+      return { ok: false, error: teamGateRefusal.message };
+    }
   }
 
   const controller = new AbortController();

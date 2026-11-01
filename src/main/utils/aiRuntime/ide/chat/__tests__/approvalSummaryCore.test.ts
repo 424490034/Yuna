@@ -1,8 +1,12 @@
-// info 审批载荷可读化纯核心单测 — MCP 工具与设备写审批摘要
+// info 审批载荷可读化纯核心单测 — MCP 工具、设备写审批与文件/目录目标审批详情
 
 import { describe, expect, it } from '@jest/globals';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 
 import {
+  describeApprovalFolderTargetDetail,
   describeMcpApprovalDetail,
   describeUrlApprovalDetail,
 } from '../approvalSummaryCore';
@@ -66,5 +70,50 @@ describe('describeUrlApprovalDetail', () => {
     expect(describeUrlApprovalDetail('xd://a', '')).toBe('设备 a 写入：xd://a');
     const long = `xd://a/${'x'.repeat(300)}`;
     expect(describeUrlApprovalDetail('xd://a', long)).toContain('…');
+  });
+});
+
+describe('describeApprovalFolderTargetDetail（文件/目录分流审批详情）', () => {
+  it('文件目标返回 undefined（路径展示已足够，不附清单）', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'approval-detail-file-'));
+    try {
+      const file = path.join(root, 'a.txt');
+      await fs.writeFile(file, 'x', 'utf8');
+      expect(await describeApprovalFolderTargetDetail(file)).toBeUndefined();
+      // info 尚不存在的路径按文件口径（write 目标靠审批才存在）
+      expect(await describeApprovalFolderTargetDetail(path.join(root, 'missing.txt'))).toBeUndefined();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('目录目标返回一层清单摘要（条目名 + 数量统计）', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'approval-detail-dir-'));
+    try {
+      await fs.mkdir(path.join(root, 'sub'));
+      await fs.writeFile(path.join(root, 'file.txt'), 'x', 'utf8');
+      const detail = await describeApprovalFolderTargetDetail(root);
+      expect(detail).toContain('目录目标');
+      expect(detail).toContain('sub/');
+      expect(detail).toContain('file.txt');
+      expect(detail).toContain('1 个子目录');
+      expect(detail).toContain('1 个文件');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('空目录返回空目录占位', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'approval-detail-empty-'));
+    try {
+      const detail = await describeApprovalFolderTargetDetail(root);
+      expect(detail).toContain('(空目录)');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('URL 类目标（内部已注册 / 可读公网）不附清单', async () => {
+    expect(await describeApprovalFolderTargetDetail('https://example.com/a')).toBeUndefined();
   });
 });

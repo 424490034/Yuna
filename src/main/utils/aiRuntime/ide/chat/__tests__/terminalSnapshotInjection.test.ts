@@ -30,7 +30,7 @@ describe('终端选区快照注入（端到端）', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it('快照落盘后 file_ref 注入命令与选中输出，模型可识别来源', () => {
+  it('快照落盘后 file_ref 注入命令与选中输出，模型可识别来源', async () => {
     // info 模拟「点击添加到对话」：冻结快照并落盘到工作区内
     const relPath = buildTerminalSnapshotRelPath(1700000000000, 'a1b2c3d4');
     const content = buildTerminalSnapshotContent({
@@ -45,7 +45,7 @@ describe('终端选区快照注入（端到端）', () => {
 
     // info 模拟发送：composer wire 文本 + 结构化 parts（与 segmentsToParts 产出一致）
     const folders = buildStructuredWorkspaceFolders(root, []);
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       `@${relPath} 看看这个报错`,
       [{ kind: 'file_ref', relPath }],
       folders,
@@ -61,7 +61,7 @@ describe('终端选区快照注入（端到端）', () => {
     expect(out).toContain('看看这个报错');
   });
 
-  it('cloneMessagesWithExpandedLastUser 对末条 user 完成注入（发送链路同款入口）', () => {
+  it('cloneMessagesWithExpandedLastUser 对末条 user 完成注入（发送链路同款入口）', async () => {
     const relPath = buildTerminalSnapshotRelPath(1700000001000, 'e5f6a7b8');
     const abs = path.join(root, ...relPath.split('/'));
     fs.mkdirSync(path.dirname(abs), { recursive: true });
@@ -71,7 +71,7 @@ describe('终端选区快照注入（端到端）', () => {
       'utf8',
     );
 
-    const out = cloneMessagesWithExpandedLastUser(
+    const out = await cloneMessagesWithExpandedLastUser(
       [{ role: 'user', content: `@${relPath}`, parts: [{ kind: 'file_ref', relPath }] }],
       root,
     );
@@ -80,11 +80,11 @@ describe('终端选区快照注入（端到端）', () => {
     expect(out[0].content).toContain('nothing to commit');
   });
 
-  it('快照文件被用户删除后安全跳过，不产生空注入块', () => {
+  it('快照文件被用户删除后安全跳过，不产生空注入块', async () => {
     const relPath = buildTerminalSnapshotRelPath(1700000002000, 'deadbeef');
     const folders = buildStructuredWorkspaceFolders(root, []);
     const text = `@${relPath} 看看`;
-    const out = expandStructuredUserRefsWithWorkspaceFiles(
+    const out = await expandStructuredUserRefsWithWorkspaceFiles(
       text,
       [{ kind: 'file_ref', relPath }],
       folders,

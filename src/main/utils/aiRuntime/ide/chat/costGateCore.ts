@@ -136,6 +136,31 @@ export function parseUsdPriceQuote(raw: unknown): UsdPriceQuote | null {
 }
 
 /**
+ * 入闸用量提取（收口共用）：总量缺省/全零/非有限返回 null 不入账
+ *
+ * @param input 入参：provider 总量 / 缓存读腿 / 缓存写腿
+ * @returns 入闸用量；无效总量返回 null（不入账，与 usage 缺失口径一致）
+ */
+export function extractGateUsage(input: {
+  total: { inputTokens?: number; outputTokens?: number } | undefined;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+}): GateTurnUsage | null {
+  const inputTokens = Number(input.total?.inputTokens ?? 0);
+  const outputTokens = Number(input.total?.outputTokens ?? 0);
+  // info 总量无效（缺省/全零/非有限）不入账：防脏数据虚增累计器
+  if (!Number.isFinite(inputTokens) || !Number.isFinite(outputTokens) || !(inputTokens > 0 || outputTokens > 0)) {
+    return null;
+  }
+  return {
+    inputTokens,
+    outputTokens,
+    ...(input.cacheReadTokens > 0 ? { cacheReadTokens: input.cacheReadTokens } : {}),
+    ...(input.cacheWriteTokens > 0 ? { cacheWriteTokens: input.cacheWriteTokens } : {}),
+  };
+}
+
+/**
  * 按轮次单价解析链计价（目录优先 → 设置回落 → 未知记 0；缓存读/写独立计入）
  * @param input 计价入参：模型 id / 轮次用量 / 设置单价表
  * @returns 本轮成本与单价来源

@@ -24,11 +24,11 @@ const ENABLED = process.env.YUNA_LSP_E2E === '1';
 const maybe = ENABLED ? describe : describe.skip;
 
 // info 必须在模块作用域设置：放在 beforeAll 里不生效（用例超时在排队时即已确定）
-// info 上游镜像实测极慢（download.eclipse.org 约 30KB/s，JDT LS 51MB 需约 30 分钟），
-// info 故整体放宽到 60 分钟，避免把「上游慢」误报成「实现失败」
+// info 下载镜像实测极慢（download.eclipse.org 约 30KB/s，JDT LS 51MB 需约 30 分钟），
+// info 故整体放宽到 60 分钟，避免把「镜像慢」误报成「实现失败」
 jest.setTimeout(3_600_000);
 
-// info 下载缓存目录：上游极慢（download.eclipse.org 约 30KB/s，JDT LS 51MB 需约 30 分钟），
+// info 下载缓存目录：镜像极慢（download.eclipse.org 约 30KB/s，JDT LS 51MB 需约 30 分钟），
 // info 若每次运行都重下会导致「启动参数调一次 = 等半小时」；归档按文件名缓存并跨运行复用。
 const CACHE_DIR = path.join(process.cwd(), 'node_modules', '.cache', 'lsp-e2e-cache');
 

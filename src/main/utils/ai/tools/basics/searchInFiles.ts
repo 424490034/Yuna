@@ -4,6 +4,11 @@ import * as pathMod from 'path';
 // info 搜索结果可能含文件内容片段，toModelOutput 控制模型视图
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import { toolError, toolOk } from '../_shared/toolResult';
+import {
+  createGitignoreCascade,
+  fsGitignoreIo,
+  type GitignoreCascade,
+} from '../../../gitignoreCascadeCore';
 
 /**
  * searchInFiles 工具的参数类型定义
@@ -77,45 +82,65 @@ function searchInFilesModelOutput(output: unknown): ToolModelOutput {
   return { type: 'json', value: success.details };
 }
 
+/** 递归搜索上下文（对象入参，避免位置参数膨胀） */
+interface SearchWalkContext {
+  /** .gitignore 级联判定器 */
+  gitignore: GitignoreCascade;
+  /** 搜索文本 */
+  query: string;
+  /** 文件扩展名限制（缺省全部） */
+  extensions?: string[];
+  /** 排除目录/文件名 */
+  exclude: string[];
+  /** 命中结果收集 */
+  results: string[];
+}
+
 /**
  * 递归搜索目录中的文件内容
- * @param dir - 目录路径
- * @param query - 搜索文本
- * @param extensions - 文件扩展名限制
- * @param exclude - 排除列表
- * @param results - 结果数组
+ * @param dir 当前目录绝对路径
+ * @param relDir 相对搜索根的目录路径（正斜杠；根为 ''）
+ * @param ctx 搜索上下文
  */
 async function searchInDirectory(
   dir: string,
-  query: string,
-  extensions: string[] | undefined,
-  exclude: string[],
-  results: string[],
+  relDir: string,
+  ctx: SearchWalkContext,
 ): Promise<void> {
   const entries = await fs.readdir(dir, { withFileTypes: true });
 
   for (const entry of entries) {
     const fullPath = pathMod.join(dir, entry.name);
+    const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
 
-    if (exclude.includes(entry.name)) {
+    if (ctx.exclude.includes(entry.name)) {
       continue;
     }
 
     if (entry.isDirectory()) {
-      await searchInDirectory(dir, query, extensions, exclude, results);
+      // info .gitignore 级联：目录被忽略整棵短路
+      if (await ctx.gitignore.isIgnored(rel, true)) {
+        continue;
+      }
+      // info 递归进入子目录（传 fullPath；误传 dir 会在首个子目录上无限递归）
+      await searchInDirectory(fullPath, rel, ctx);
     } else if (entry.isFile()) {
-      if (extensions && extensions.length > 0) {
+      // info .gitignore 级联：文件被忽略不进入候选
+      if (await ctx.gitignore.isIgnored(rel, false)) {
+        continue;
+      }
+      if (ctx.extensions && ctx.extensions.length > 0) {
         const ext = pathMod.extname(entry.name);
-        if (!extensions.includes(ext)) continue;
+        if (!ctx.extensions.includes(ext)) continue;
       }
 
       try {
         const content = await fs.readFile(fullPath, 'utf-8');
-        if (content.includes(query)) {
+        if (content.includes(ctx.query)) {
           const lines = content.split('\n');
           lines.forEach((line, index) => {
-            if (line.includes(query)) {
-              results.push(
+            if (line.includes(ctx.query)) {
+              ctx.results.push(
                 `${fullPath}:${index + 1}: ${line.trim().substring(0, 100)}`,
               );
             }
@@ -149,7 +174,13 @@ export const searchInFiles: AnyAgentTool<SearchInFilesParams> = {
     } = params;
     try {
       const results: string[] = [];
-      await searchInDirectory(directory, query, extensions, exclude, results);
+      await searchInDirectory(directory, '', {
+        gitignore: createGitignoreCascade(directory, fsGitignoreIo),
+        query,
+        extensions,
+        exclude,
+        results,
+      });
 
       // info D5: 返回 toolOk 包装（不再返回纯字符串），让 outputSchema 能约束返回结构
       const truncated = results.length > 100;

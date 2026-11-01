@@ -344,6 +344,10 @@ if (!gotTheLock) {
     void bootstrapLanguageSupport();
     // info LSP 诊断推送：语言服务器 publishDiagnostics 实时广播到全部窗口（渲染层落 markers）
     attachLspDiagnosticsPush();
+    // info DAP 状态事件推送：调试会话状态变更广播到全部窗口（渲染层 debugStateStore 消费；非阻塞）
+    void import('./utils/aiRuntime/ide/dap/dapEventPublisher').then((m) =>
+      m.startDapEventPublisher(),
+    );
     // info 预初始化 EdgeIpcBridge 单例，触发控制通道 handler 注册（register/unregister/navigation/destroy）
     // info 确保渲染进程 invoke('edge:register-session') 时 handler 已就绪
     getEdgeIpcBridge();

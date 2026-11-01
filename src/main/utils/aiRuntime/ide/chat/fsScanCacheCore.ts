@@ -2,7 +2,7 @@
  * fsScanCacheCore — 目录扫描缓存纯核心。
  *
  * 缓存键 = 根路径 + 完整遍历选项（任一项不同即分属不同分区，不共享扫描结果）：
- * 是否纳入点开头目录、忽略目录集（顺序无关）、文件上限、是否跟随符号链接。
+ * 是否纳入点开头目录、忽略目录集（顺序无关）、文件上限、是否跟随符号链接、是否按 .gitignore 过滤。
  * 策略：TTL 1000ms / 最多 16 条 / 累计负载上限 64MiB；条目超限按最旧淘汰。
  * 空结果再校验：命中缓存且结果为空、缓存年龄 ≥200ms 时，按未缓存再跑一次扫描
  * （不覆盖原缓存条目），覆盖「首次扫描时目录尚空、随后文件才出现」的场景。
@@ -18,6 +18,8 @@ export interface FsWalkOptions {
   maxFiles: number;
   /** 是否跟随符号链接 */
   followLinks: boolean;
+  /** 是否按 .gitignore 级联过滤（参与键分区；缺省 false） */
+  respectGitignore?: boolean;
 }
 
 /** 缓存策略参数 */
@@ -75,6 +77,7 @@ export function computeFsScanCacheKey(root: string, options: FsWalkOptions): str
     normalizeScanRoot(root),
     String(options.includeDotDirs),
     String(options.followLinks),
+    String(options.respectGitignore === true),
     String(options.maxFiles),
     ignore,
   ].join('\u0001');
@@ -213,31 +216,30 @@ export class FsScanCache {
 }
 
 /**
- * 带缓存的扫描执行：命中即返回副本；空结果且缓存年龄达标时未缓存重跑一次；
+ * 带缓存的异步扫描执行：命中即返回副本；空结果且缓存年龄达标时未缓存重跑一次；
  * 未命中则执行扫描并写缓存。
  * @param cache 缓存实例
  * @param root 扫描根
  * @param options 遍历选项
- * @param scan 实际扫描函数（root/options → 相对路径列表）
- * @param policy 缓存策略（默认缺省策略；用于取空结果再校验年龄）
+ * @param scan 异步扫描函数（root/options → 相对路径列表）
+ * @param policy 缓存策略（默认缺省策略）
  */
-export function runCachedScan(
+export async function runCachedScanAsync(
   cache: FsScanCache,
   root: string,
   options: FsWalkOptions,
-  scan: (root: string, options: FsWalkOptions) => string[],
+  scan: (root: string, options: FsWalkOptions) => Promise<string[]>,
   policy: FsScanCachePolicy = DEFAULT_FS_SCAN_CACHE_POLICY,
-): string[] {
+): Promise<string[]> {
   const lookup = cache.lookup(root, options);
   if (lookup.hit) {
     const recheckMs = policy.emptyRecheckMs;
-    // info 空结果再校验：首次扫描时目录尚空、随后文件出现；未缓存重跑，不覆盖原条目
     if (recheckMs > 0 && lookup.entries.length === 0 && lookup.ageMs >= recheckMs) {
       return scan(root, options);
     }
     return lookup.entries;
   }
-  const entries = scan(root, options);
+  const entries = await scan(root, options);
   cache.store(root, options, entries);
   return entries;
 }

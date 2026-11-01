@@ -259,6 +259,9 @@ importers:
       iconv-lite:
         specifier: ^0.6.3
         version: 0.6.3
+      ignore:
+        specifier: ^7.0.5
+        version: 7.0.5
       immer:
         specifier: ^11.1.4
         version: 11.1.11

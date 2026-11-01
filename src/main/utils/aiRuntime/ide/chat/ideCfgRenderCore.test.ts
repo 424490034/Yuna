@@ -74,4 +74,41 @@ describe('ideCfgRenderCore', () => {
     expect(text).toContain('off|on');
     expect(text).toContain('模式说明。');
   });
+
+  it('树渲染输出中间命名空间头行', () => {
+    registerSetting({ id: 'agent.a.b', type: 'boolean', default: false });
+    registerSetting({ id: 'agent.c', type: 'boolean', default: false });
+    registerSetting({ id: 'agent.d.e.f', type: 'string', default: 'x' });
+    const settings = createLayeredSettings();
+    const resolved = resolveCfgSegments(['agent']);
+    const { text } = renderCfgTree(settings, resolved.members, resolved.path);
+    expect(text).toBe(['a:', '  b: false', 'c: false', 'd:', '  e:', '    f: x'].join('\n'));
+  });
+
+  it('modified 深比较键序不敏感（record 键序不同不算修改）', () => {
+    registerSetting({ id: 'a.rec', type: 'record', default: { b: 2, a: 1 } });
+    const settings = createLayeredSettings();
+    const handle = lookupSetting('a.rec');
+    if (!handle) throw new Error('missing');
+    settings.override(handle, { a: 1, b: 2 });
+    const { text, modified } = renderCfgTree(settings, [handle], '');
+    expect(modified).toBe(0);
+    expect(text).not.toContain('default ');
+  });
+
+  it('modified 统计非默认条目', () => {
+    registerSetting({ id: 'a.flag', type: 'boolean', default: false });
+    registerSetting({ id: 'b.flag', type: 'boolean', default: false });
+    const settings = createLayeredSettings();
+    const handle = lookupSetting('a.flag');
+    if (!handle) throw new Error('missing');
+    settings.override(handle, true);
+    const handles = [lookupSetting('a.flag'), lookupSetting('b.flag')].filter(
+      (candidate): candidate is NonNullable<typeof candidate> => candidate !== undefined,
+    );
+    const { text, modified } = renderCfgTree(settings, handles, '');
+    expect(modified).toBe(1);
+    expect(text).toContain('flag: true  # default false');
+    expect(text).toContain('flag: false');
+  });
 });

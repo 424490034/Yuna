@@ -29,6 +29,10 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.xdevTools', type: 'boolean', default: true, description: 'xd:// 传输开关' },
   { id: 'agent.xdevDocs', type: 'enum', default: 'catalog', enumValues: ['inline', 'builtins', 'catalog'], description: '设备文档模式' },
   { id: 'agent.xdevInlineDevices', type: 'array', default: [], description: '内联设备名单' },
+  // info security:// 扫描结果读取开关（默认关闭；开启后可读本地预检扫描产物）
+  { id: 'agent.securityEnabled', type: 'boolean', default: false, description: 'security:// 扫描结果开关' },
+  // info vault:// Obsidian 库工具开关（默认关闭；开启且 CLI 可用时广告）
+  { id: 'agent.vaultTools', type: 'boolean', default: false, description: 'vault:// Obsidian 库工具开关' },
   // info 提示缓存 TTL（short=5m；long=1h，需端点支持 extended-cache-ttl）
   { id: 'agent.promptCacheTtl', type: 'enum', default: 'short', enumValues: ['short', 'long'], description: '提示缓存 TTL' },
   // info 命令执行通道能力开关（关闭时对应参数不暴露给模型）

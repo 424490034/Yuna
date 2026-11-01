@@ -101,6 +101,25 @@ export interface DapContinueOutcome {
   frameId?: number;
 }
 
+/** 会话状态变更种类 */
+export type DapSessionChangeKind =
+  | 'stopped'
+  | 'continued'
+  | 'exited'
+  | 'terminated'
+  | 'sessionListChanged';
+
+/** 会话状态变更通知 */
+export interface DapSessionChange {
+  /** 变更种类 */
+  kind: DapSessionChangeKind;
+  /** 关联会话摘要 */
+  summary: DapSessionSummary;
+}
+
+/** 会话状态变更监听器 */
+export type DapSessionChangeListener = (change: DapSessionChange) => void;
+
 /** 断点输入 */
 export interface DapSourceBreakpointInput {
   /** 源文件 */
@@ -163,7 +182,7 @@ export interface DapLaunchInput {
   };
   /** 父会话线程（适配器发起的子会话） */
   parentThreadId?: string;
-  /** 上游已完成用户审批（聊天工具门禁通过后置 true） */
+  /** 调用方已完成用户审批（聊天工具门禁通过后置 true） */
   processApproved?: boolean;
   /** 反向请求审批回调（runInTerminal/startDebugging） */
   approveReverseRequest?: DapProcessApproval;
@@ -191,7 +210,7 @@ export interface DapAttachInput {
   signal?: AbortSignal;
   /** 父会话线程 */
   parentThreadId?: string;
-  /** 上游已完成用户审批（聊天工具门禁通过后置 true） */
+  /** 调用方已完成用户审批（聊天工具门禁通过后置 true） */
   processApproved?: boolean;
   /** 反向请求审批回调（runInTerminal/startDebugging） */
   approveReverseRequest?: DapProcessApproval;
@@ -244,6 +263,36 @@ export class DapSessionManager {
   private activeThreadId: string | undefined;
   /** 空闲清理定时器 */
   private cleanupTimer: NodeJS.Timeout | undefined;
+  /** 会话状态变更监听器集合 */
+  private readonly changeListeners = new Set<DapSessionChangeListener>();
+
+  /** 订阅会话状态变更（返回退订函数） */
+  onChange(listener: DapSessionChangeListener): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
+
+  /** 通知会话状态变更（监听器异常互不影响） */
+  private notifyChange(kind: DapSessionChangeKind, managed: ManagedSession): void {
+    if (this.changeListeners.size === 0) {
+      return;
+    }
+    let summary: DapSessionSummary;
+    try {
+      summary = this.snapshot(managed);
+    } catch {
+      return;
+    }
+    for (const listener of [...this.changeListeners]) {
+      try {
+        listener({ kind, summary });
+      } catch {
+        // info 单个监听器异常不影响其余监听器
+      }
+    }
+  }
 
   /** 读取活跃会话 */
   getActiveSession(threadId?: string): DapSessionSummary | null {
@@ -280,7 +329,7 @@ export class DapSessionManager {
 
   /** 启动调试 */
   async launch(input: DapLaunchInput): Promise<DapSessionSummary> {
-    // info 进程边界审批：未经上游用户确认不得静默拉起调试进程
+    // info 进程边界审批：未经调用方用户确认不得静默拉起调试进程
     if (input.processApproved !== true) {
       throw new Error('DAP 启动需要用户审批');
     }
@@ -382,6 +431,7 @@ export class DapSessionManager {
     this.activeThreadId = input.threadId;
     this.installReverseHandlers(host, input.threadId);
     this.attachStateMachine(host, managed);
+    this.notifyChange('sessionListChanged', managed);
     try {
       summary.state = 'configuring';
       const init = await host.request(
@@ -530,6 +580,7 @@ export class DapSessionManager {
     this.activeThreadId = input.threadId;
     this.installReverseHandlers(host, input.threadId);
     this.attachStateMachine(host, managed);
+    this.notifyChange('sessionListChanged', managed);
     try {
       summary.state = 'configuring';
       const init = await host.request('initialize', {
@@ -1115,6 +1166,7 @@ export class DapSessionManager {
       this.disposeThread(child);
     }
     managed.summary.state = 'terminated';
+    this.notifyChange('terminated', managed);
     managed.disposeOutput?.();
     managed.host.dispose();
     this.sessions.delete(threadId);
@@ -1313,6 +1365,7 @@ export class DapSessionManager {
         summary.line = undefined;
         summary.column = undefined;
         summary.instructionPointerReference = undefined;
+        this.notifyChange('continued', managed);
         return;
       }
       if (event.event === 'exited') {
@@ -1321,10 +1374,12 @@ export class DapSessionManager {
           managed.debuggeeExitCode = body.exitCode;
         }
         summary.state = 'terminated';
+        this.notifyChange('exited', managed);
         return;
       }
       if (event.event === 'terminated') {
         summary.state = 'terminated';
+        this.notifyChange('terminated', managed);
       }
     });
   }
@@ -1440,6 +1495,7 @@ export class DapSessionManager {
           ? body.text
           : undefined;
     managed.summary.stopDescription = description;
+    this.notifyChange('stopped', managed);
   }
 
   /** 解析适配器 */

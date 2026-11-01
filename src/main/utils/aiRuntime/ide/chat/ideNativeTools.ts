@@ -32,16 +32,38 @@ import {
 	isIdeUrlTarget,
 	parseIdeUrlFileWriteTarget,
 	resolveInternalUrlEditTarget,
+	searchInternalUrlScope,
 	type IdeUrlWriteDispatchOptions,
 } from './ideUrlDispatch';
 import type { IdeUrlSessionShape } from './ideUrlContextCore';
-// info conflict:// 冲突读支持（:conflicts 选择器前置 + read 结果尾部 footer 登记）
-import { buildConflictReadFooter, readConflictsSelector, splitConflictsSelector } from './ideConflictUriCore';
+import { IdeUrlRouter } from './ideUrlRouterCore';
+// info conflict:// 冲突读支持（:conflicts 选择器前置 + read 结果尾部 footer 登记 + 误拼前缀归一）
+import {
+	buildConflictReadFooter,
+	readConflictsSelector,
+	recoverConflictUriPrefix,
+	splitConflictsSelector,
+} from './ideConflictUriCore';
+// info 图片路径 ?q= 视觉问答剥离 + 不可内联时的视觉问法指引
+import { formatImageQuestionGuidance, splitImageQuestionTarget } from './ideLocalUrlCore';
+// info 可内联图片扩展名判定（read 图片目标识别）
+import { isViewableImageExtension } from './viewImageCore';
+// info bash 写操作 forge 缓存失效（gh 写命令执行前 + git push 执行后按 argv 精确解析）
+import {
+	invalidateForgeCacheForBashCommand,
+	invalidateForgeCacheForBashResult,
+} from './ideForgeCacheInvalidationCore';
+// info 审批目标键派生（会话审批记忆键归一）与文件/目录审批提示数据
+import {
+	approvalKeyForFilePath,
+} from '../../core/tools/approvalTargets';
+// info 审批卡文件/目录分流详情（目录目标附一层清单）
+import { describeApprovalFolderTargetDetail } from './approvalSummaryCore';
 // info 分层档位类型（entry.loadMode 声明用；名单与兜底语义真源在 ideToolLoadModeCore）
 import type { ToolLoadMode } from './ideToolLoadModeCore';
 
 /** 分层灰度：显式声明 discoverable 档位的 IDE 原生工具（经 xd:// 设备承载） */
-const IDE_DISCOVERABLE_TOOLS: ReadonlySet<string> = new Set(['ast_grep']);
+const IDE_DISCOVERABLE_TOOLS: ReadonlySet<string> = new Set(['ast_grep', 'debug']);
 
 /** IDE 侧 IDE 工具交互面（从 IdeInteractionContext 提取的最小结构） */
 export interface IdeNativeToolInteraction {
@@ -178,10 +200,26 @@ function ideToolResultToText(result: unknown): string {
     .join('\n');
 }
 
-/** 从 IDE 参数提取主路径字段（read/write 用 path；grep/glob 用 path 可选） */
+/** hashline 快照头（read 输出首行 `[path#hash]`；path 被模型带成该形态时剥内层） */
+const HASHLINE_PATH_PREFIX_PATTERN = /^\s*\[([^\][\n#]+)#[^\][\n]+\]/;
+
+/**
+ * 剥离 path 参数上的 hashline 展示前缀（`[path#hash]` → 内层 path）。
+ * 仅内层确为内部 URL 时剥离（普通本地文件路径零影响）。
+ * @param value path 参数原串
+ * @returns 剥离后的路径/URL；无前缀或内层非 URL 时原样返回
+ */
+export function unwrapHashlineDisplayPath(value: string): string {
+  if (isIdeUrlTarget(value)) return value;
+  const wrapped = HASHLINE_PATH_PREFIX_PATTERN.exec(value)?.[1]?.trim();
+  if (wrapped && isIdeUrlTarget(wrapped)) return wrapped;
+  return value;
+}
+
+/** 从 IDE 参数提取主路径字段（read/write 用 path；带 hashline 展示前缀时剥内层防 URL 分流被绕过） */
 function extractMainPath(params: Record<string, unknown>): string | undefined {
   const value = params.path;
-  return typeof value === 'string' && value !== '' ? value : undefined;
+  return typeof value === 'string' && value !== '' ? unwrapHashlineDisplayPath(value) : undefined;
 }
 
 /** 相对路径换算（供快照登记/LSP/触碰使用；绝对路径转工作区相对，非本地路径原样） */
@@ -232,6 +270,42 @@ function debugApprovalSummary(params: Record<string, unknown>): string {
   return parts.join(' ');
 }
 
+/** grep/glob 的 URL 作用域匹配器构建（与自建工具语义一致：grep 内容正则 / glob 路径通配）
+ *  模式非法（正则编译失败）时返回 null 走原管道，由原管道给出自己的诊断
+ *  @param toolName 工具名（grep / glob）
+ *  @param params 工具调用入参（pattern 必备；grep 可带 case 开关）
+ *  @returns 匹配器；模式非法 null
+ */
+function buildInternalUrlScopeMatcher(
+  toolName: string,
+  params: Record<string, unknown>,
+): ((url: string, content: string) => boolean) | null {
+  const pattern = typeof params.pattern === 'string' ? params.pattern : '';
+  if (toolName === 'grep') {
+    // info grep 语义：内容正则（case 缺省敏感，与自建工具一致）
+    try {
+      const re = new RegExp(pattern, params.case === false ? 'i' : '');
+      return (_url, content) => re.test(content);
+    } catch {
+      return null;
+    }
+  }
+  // info glob 语义：路径通配转正则（** 跨目录 / * 单段 / ? 单字符），编译失败回退包含判定
+  const escaped = pattern
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*\*/g, '⟪GLOBSTAR⟫')
+    .replace(/\*/g, '[^/]*')
+    .replace(/\?/g, '.')
+    .replace(/⟪GLOBSTAR⟫/g, '.*');
+  let globRe: RegExp | null;
+  try {
+    globRe = new RegExp(`^${escaped}$`, 'i');
+  } catch {
+    globRe = null;
+  }
+  return (url) => (globRe !== null && globRe.test(url)) || url.includes(pattern);
+}
+
 /** 构建单个 IDE 工具的 IDE aiTool 包装 */
 function buildIdeNativeTool(
   proxyTool: AnyAgentTool,
@@ -256,6 +330,35 @@ function buildIdeNativeTool(
       // info params/rawPath 可重绑定：edit 的 file-backed URL 目标解析为真实路径后重写走原管道
       let params = rawParams;
       let rawPath = extractPathCandidate(params);
+      // info read 图片路径分流：声明 imageQuestion 的 scheme（local://、attachment://）与
+      // info 普通文件路径剥离 `?q=` 视觉问答参数（剥离后路径接管后续分流）
+      if (proxyTool.name === 'read' && rawPath) {
+        const split = splitImageQuestionTarget(rawPath, (scheme) =>
+          IdeUrlRouter.instance().specs().get(scheme)?.imageQuestion === true,
+        );
+        if (split.path !== rawPath) {
+          params = { ...params, path: split.path };
+          rawPath = split.path;
+        }
+      }
+      // info `<file>:conflict://N` 误拼前缀归一（read/write/edit 的 URL 识别入口）：
+      // info 剥前缀还原裸 conflict://N 再进后续分流，附剥离说明供模型自修复
+      let conflictPrefixNote: string | undefined;
+      if (
+        (proxyTool.name === 'read' || proxyTool.name === 'write' || proxyTool.name === 'edit') &&
+        rawPath &&
+        rawPath.includes('conflict://')
+      ) {
+        const recovered = recoverConflictUriPrefix(rawPath);
+        if (recovered.path !== rawPath) {
+          conflictPrefixNote = recovered.note;
+          params = rewriteEditPathCandidate(params, recovered.path);
+          rawPath = recovered.path;
+        }
+      }
+      // info 前缀归一说明附加（成功结果尾部提示；未发生归一时原样返回）
+      const withConflictPrefixNote = (text: string): string =>
+        conflictPrefixNote !== undefined ? `${text}\n${conflictPrefixNote}` : text;
       // info `:conflicts` 读选择器（本地文件前置拦截：整文件扫描 + 紧凑冲突索引；URL 目标不适用）
       if (proxyTool.name === 'read' && rawPath && !isIdeUrlTarget(rawPath)) {
         const { filePath, conflicts } = splitConflictsSelector(rawPath);
@@ -268,6 +371,25 @@ function buildIdeNativeTool(
             conflictsAbs,
             toRelativePath(filePath, options.workspaceRoot),
           );
+        }
+      }
+      // info grep/glob 的 URL 作用域搜索：path 为内部 URL（ide:// / skill:// 等）时
+      // info 经 enumerate 展开通配/正则匹配（与自建工具语义一致；非 URL 或 scheme
+      // info 不可枚举时返回 null 走原管道，原管道给出自己的诊断）
+      if (
+        (proxyTool.name === 'grep' || proxyTool.name === 'glob') &&
+        rawPath &&
+        isIdeUrlTarget(rawPath) &&
+        options.urlSession
+      ) {
+        const matcher = buildInternalUrlScopeMatcher(proxyTool.name, params);
+        if (matcher !== null) {
+          const session = options.urlSession;
+          const urlScope = await searchInternalUrlScope(rawPath, matcher, {
+            cwd: session.workspaceRoot,
+            ...(session.threadId !== undefined ? { sessionId: session.threadId } : {}),
+          });
+          if (urlScope !== null) return urlScope;
         }
       }
       // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等）：仅 URL 形态目标，
@@ -330,10 +452,12 @@ function buildIdeNativeTool(
           const fileWriteTarget = urlResult !== null ? parseIdeUrlFileWriteTarget(urlResult) : null;
           if (fileWriteTarget) {
             await fs.writeFile(fileWriteTarget, typeof params.content === 'string' ? params.content : '', 'utf8');
-            return `Successfully wrote ${Buffer.byteLength(String(params.content ?? ''), 'utf-8')} bytes to ${fileWriteTarget}`;
+            return withConflictPrefixNote(
+              `Successfully wrote ${Buffer.byteLength(String(params.content ?? ''), 'utf-8')} bytes to ${fileWriteTarget}`,
+            );
           }
           if (urlResult !== null) {
-            return urlResult;
+            return withConflictPrefixNote(urlResult);
           }
         } else {
           // info 读分流不设开关门（skill:// 等读协议始终可路由；技能数据源走进程级注册兜底）
@@ -355,7 +479,11 @@ function buildIdeNativeTool(
             },
           });
           if (urlResult !== null) {
-            return urlResult;
+            // info URL 读命中图片目标（文本管道不可内联）：附视觉问法指引（?q= 通道说明）
+            if (proxyTool.name === 'read' && isViewableImageExtension(rawPath)) {
+              return withConflictPrefixNote(`${urlResult}\n${formatImageQuestionGuidance(rawPath)}`);
+            }
+            return withConflictPrefixNote(urlResult);
           }
         }
       }
@@ -396,6 +524,11 @@ function buildIdeNativeTool(
           path: relPath,
           ...(command !== undefined ? { command } : {}),
         });
+        // info 文件目标审批详情分流：目录目标附一层清单（目录授权将放行什么），文件目标不附（路径展示已足够）
+        const approvalFolderDetail =
+          command === undefined && abs !== undefined
+            ? await describeApprovalFolderTargetDetail(abs)
+            : undefined;
         const approved =
           gate.action !== 'ask'
             ? gate.action === 'pass'
@@ -406,6 +539,13 @@ function buildIdeNativeTool(
                 emit: options.emitApproval,
                 toolName: gateKey,
                 ...(command ? { command } : { path: relPath }),
+                ...(approvalFolderDetail !== undefined ? { detail: approvalFolderDetail } : {}),
+                // info 会话审批记忆键归一：write/edit 以规范文件键（绝对化 + symlink 穿越 +
+                // info 大小写折叠）覆盖记忆键的 path 字段——审批卡仍展示 relPath，
+                // info 相对/绝对/symlink/大小写异写法同文件同键，approve-for-session 跨写法命中
+                ...(command === undefined && abs !== undefined
+                  ? { args: { path: approvalKeyForFilePath(abs) } }
+                  : {}),
               })));
         if (!approved) {
           return `error: ${gate.reason ?? '用户未批准此次文件写入。'}`;
@@ -456,6 +596,11 @@ function buildIdeNativeTool(
       if (isMutating && options.threadId && relPath) {
         await options.registerSnapshot?.(options.threadId, relPath, options.workspaceRoot);
       }
+      // info bash 执行前失效 forge 缓存：gh 写命令命中按编号/仓库分派（无 gh 零副作用，
+      // info 写后 issue:// / pr:// 读取立即反映新状态而不是软 TTL 陈旧快照）
+      if (proxyTool.name === 'bash') {
+        invalidateForgeCacheForBashCommand(String(params.command ?? ''));
+      }
       // info 经 IDE 代理执行（会话键=threadId，cwd=工作区根，超时/中止由代理工具统一处理）
       const context: ToolExecutionContext = {
         toolCallId: `ide-IDE-${proxyTool.name}`,
@@ -496,7 +641,27 @@ function buildIdeNativeTool(
           text += `\n${footer}`;
         }
       }
-      return text;
+      // info read 图片目标（本地路径；文本管道不可内联）：附视觉问法指引（?q= 通道说明）
+      if (
+        !resultShaped?.isError &&
+        proxyTool.name === 'read' &&
+        guardPath &&
+        isViewableImageExtension(guardPath)
+      ) {
+        text += `\n${formatImageQuestionGuidance(guardPath)}`;
+      }
+      // info bash 成功后精确失效 forge 缓存：按 argv 逐段解析 git push 目标仓库
+      // info （含 -C/远端名/pushurl 解析），命中即失效其 PR 行——写后的 pr:// 读取
+      // info 立即反映新基线；解析失败按不过度失效处理（一次陈旧优于误清他仓），
+      // info 与执行前失效链路（invalidateForgeCacheForBashCommand）互不替代
+      if (!resultShaped?.isError && proxyTool.name === 'bash') {
+        void invalidateForgeCacheForBashResult(
+          String(params.command ?? ''),
+          options.workspaceRoot,
+          { exitCode: 0 },
+        ).catch(() => undefined);
+      }
+      return withConflictPrefixNote(text);
     },
     // info aiTool 产物类型面过宽（execute 双参签名），使用面收敛为 IdeNativeToolEntry
   }) as unknown as IdeNativeToolEntry;

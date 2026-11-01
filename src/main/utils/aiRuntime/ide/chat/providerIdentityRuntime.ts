@@ -54,7 +54,7 @@ export type ResolvedProviderIdentitySettings = {
   sessionHeaderName: string;
   systemPromptPrefix: string;
   anthropicMetadataMode: 'yuna' | 'claude-code';
-  /** 上游 originator 头可选值（Codex 使用） */
+  /** originator 头可选值（Codex 使用） */
   originatorHeaderValue?: string;
   /** 追加请求头（custom 预设；其余预设恒空） */
   extraHeaders: ProviderIdentityExtraHeader[];

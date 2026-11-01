@@ -13,6 +13,7 @@
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { LRUCache } from 'lru-cache';
 
 import {
 	buildDirectoryResource,
@@ -32,6 +33,7 @@ import type {
 	SchemeSpec,
 } from './ideUrlRouterTypes';
 import { LOCAL_PROMPT_DOC } from './ideUrlPromptDocs';
+import { AgentRegistryCore } from '../registry/agentRegistryCore';
 
 /** Windows 根路径字符数阈值（超限退临时短根防 MAX_PATH） */
 const WINDOWS_LOCAL_ROOT_MAX_CHARS = 180;
@@ -52,7 +54,13 @@ const BINARY_FILE_EXTENSIONS = new Set([
 /** 写入指引注脚（文件资源 notes 携带） */
 const LOCAL_WRITE_NOTE = 'Use write path local://<file> to persist large intermediate artifacts across turns.';
 
-/** local:// 根映射选项（yuna 版：会话 id + 工件目录 + 测试覆盖根） */
+/**
+ * local:// 根映射选项（yuna 版：会话 id + 工件目录 + 测试覆盖根）。
+ *
+ * 架构适配说明（项 7）：采用值式快照而非回调式（getArtifactsDir/getSessionId
+ * 每次求值）——yuna 会话身份在轮次装配期即已确定（threadId + 工件目录随轮次
+ * 上下文固定），无「求值时刻变化」场景，值式避免跨层持有会话回调，形状更简单。
+ */
 export interface IdeLocalProtocolOptions {
 	/** 稳定会话 id（短根派生源；线程迁移后仍稳定） */
 	sessionId: string;
@@ -82,20 +90,51 @@ function shortLocalRoot(options: IdeLocalProtocolOptions): string {
 	return path.join(os.tmpdir(), 'yuna-local', safeSessionId(options.sessionId));
 }
 
-/** 进程级根覆盖（SDK/无会话调用方注入；omp LocalProtocolHandler.setOverride 对等物） */
-let globalRootOverride: string | undefined;
+/** 进程级根映射覆盖（SDK/无会话调用方注入；值式结构含 sessionId） */
+let globalOverrideOptions: IdeLocalProtocolOptions | undefined;
 
 /**
- * 安装进程级根覆盖（无会话路径场景；优先级低于调用方显式 overrideRoot）。
- * @param root 根路径；undefined 清除
+ * 安装进程级根映射覆盖（无会话路径场景：TUI 超链接解析、脚本求值等）。
+ * 优先级低于调用方上下文注入（多会话宿主会话 pinning 正确性）。
+ * @param options 根映射选项；undefined 清除
  */
-export function setLocalRootOverride(root: string | undefined): void {
-	globalRootOverride = root;
+export function setLocalRootOverride(options: IdeLocalProtocolOptions | undefined): void {
+	globalOverrideOptions = options;
+}
+
+/** 清除进程级根映射覆盖（测试用） */
+export function resetLocalRootOverrideForTests(): void {
+	globalOverrideOptions = undefined;
+}
+
+/**
+ * 解析 local:// 根映射选项（三级回退）：
+ * 1. 调用方上下文注入（发起 read/router.resolve 的会话身份，多会话宿主正确性关键）
+ * 2. 进程级覆盖（setLocalRootOverride 安装；无调用会话的路径使用）
+ * 3. 进程级 agent 注册表首个 main 会话兜底（yuna 会话架构适配：注册表持有
+ *    id 与工件目录，可派生完整选项）
+ * 全缺时 undefined（调用方按 No session 报错或返回空）。
+ * @param context 调用方上下文
+ * @returns 根映射选项；无来源 undefined
+ */
+export function resolveLocalOptions(context?: ResolveContext): IdeLocalProtocolOptions | undefined {
+	// info 第一级：上下文注入（调用会话 pinning）
+	const fromContext = context?.localProtocolOptions;
+	if (fromContext) return fromContext;
+	// info 第二级：进程级覆盖（含 sessionId 的完整选项）
+	if (globalOverrideOptions) return globalOverrideOptions;
+	// info 第三级：注册表 main 会话兜底（仅认 main 类别与已登记工件目录）
+	const main = AgentRegistryCore.global()
+		.list()
+		.find((ref) => ref.kind === 'main' && ref.artifactsDir);
+	if (!main?.artifactsDir) return undefined;
+	return { sessionId: main.id, artifactsDir: main.artifactsDir };
 }
 
 /**
  * 解析会话级 local:// 根；Windows 长路径在写入命中 MAX_PATH 前缩短。
- * 优先级：调用方 overrideRoot > 进程级覆盖 > artifactsDir/local > 临时短根。
+ * 优先级：调用方 overrideRoot > artifactsDir/local > 临时短根。
+ * （进程级覆盖的接入在 resolveLocalOptions 层完成，本函数只消费已解析选项。）
  * @param options 根选项
  * @param platform 目标平台（测试注入）
  * @returns 根绝对路径
@@ -103,8 +142,6 @@ export function setLocalRootOverride(root: string | undefined): void {
 export function resolveLocalRoot(options: IdeLocalProtocolOptions, platform: NodeJS.Platform = process.platform): string {
 	// info 测试显式覆盖根最高优先
 	if (options.overrideRoot) return path.resolve(options.overrideRoot);
-	// info 进程级覆盖（无会话注入场景）
-	if (!options.artifactsDir && globalRootOverride) return path.resolve(globalRootOverride);
 	if (options.artifactsDir) {
 		const candidate = path.resolve(options.artifactsDir, 'local');
 		// info Windows 长路径退短根
@@ -152,6 +189,106 @@ async function copyLocalArtifactEntries(sourceDir: string, destinationDir: strin
 			await fs.copyFile(sourcePath, destinationPath);
 		}
 	}
+}
+
+/**
+ * 会话切换（plan 批准-执行 / handoff 换根）时迁移 local:// 工件：
+ * 按两侧根选项各自解析根后递归复制。源根缺失或两侧同根为无操作。
+ * 本函数是会话服务层换根流程的稳定接线入口（plan 批准流程在其所在层调用）。
+ * @param source 源会话根选项
+ * @param destination 目标会话根选项
+ */
+export async function migrateLocalArtifactsForOptions(
+	source: IdeLocalProtocolOptions,
+	destination: IdeLocalProtocolOptions,
+): Promise<void> {
+	await copyLocalArtifacts(resolveLocalRoot(source), resolveLocalRoot(destination));
+}
+
+/** local:// 根内文件条目（picker/选择器消费形状） */
+export interface LocalFileEntry {
+	/** 根相对 POSIX 名（如 plans/x-plan.md） */
+	name: string;
+	/** local://<name> 稳定地址 */
+	url: string;
+	/** 根内绝对路径 */
+	path: string;
+	/** 字节大小 */
+	size: number;
+	/** 修改时间（毫秒） */
+	mtimeMs: number;
+}
+
+/**
+ * 会话根内全部常规文件，最新修改在前（同刻按名）；根缺失返回空。
+ * 不走补全缓存——picker 场景需要写入即见的即时视图；遍历跳过 symlink，
+ * 每个条目都是根内真实文件。
+ * @param options 根选项
+ * @returns 文件条目清单
+ */
+export async function listLocalFiles(options: IdeLocalProtocolOptions): Promise<LocalFileEntry[]> {
+	const root = path.resolve(resolveLocalRoot(options));
+	let names: string[];
+	try {
+		names = await listFilesRecursively(root);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return [];
+		throw error;
+	}
+	const entries = await Promise.all(
+		names.map(async (name): Promise<LocalFileEntry | null> => {
+			const filePath = path.join(root, name);
+			try {
+				const stat = await fs.stat(filePath);
+				return { name, url: `local://${name}`, path: filePath, size: stat.size, mtimeMs: stat.mtimeMs };
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+				throw error;
+			}
+		}),
+	);
+	return entries
+		.filter((entry): entry is LocalFileEntry => entry !== null)
+		.sort((a, b) => b.mtimeMs - a.mtimeMs || a.name.localeCompare(b.name));
+}
+
+/** imageQuestion scheme 判定（读路径注入路由器 spec 查询，避免本模块反向依赖路由器） */
+export type ImageQuestionSchemePredicate = (scheme: string) => boolean;
+
+/** 层级 scheme 提取（仅剥 scheme:// 前缀，不做完整 URL 解析） */
+const SCHEME_PREFIX_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//;
+
+/**
+ * 剥离 `?q=<问题>`（视觉模型问答）：仅对声明 imageQuestion 的 scheme
+ * （local://、attachment://）与普通文件路径生效；其余 URL 的 query 字符串
+ * 属 URL 自身语义，原样保留。读路径在分流前调用本函数完成消费链接线。
+ * @param input 读目标（URL 或文件路径）
+ * @param isImageQuestionScheme scheme 是否声明 imageQuestion 能力
+ * @returns 剥离结果（path 恒在；question 仅在存在 q 参数时给出）
+ */
+export function splitImageQuestionTarget(
+	input: string,
+	isImageQuestionScheme: ImageQuestionSchemePredicate,
+): { path: string; question?: string } {
+	// info 带 scheme 的 URL：未声明 imageQuestion 的 scheme 原样保留 query
+	if (input.includes('://')) {
+		const scheme = SCHEME_PREFIX_RE.exec(input)?.[1]?.toLowerCase();
+		if (!scheme || !isImageQuestionScheme(scheme)) return { path: input };
+	}
+	const queryIndex = input.indexOf('?');
+	if (queryIndex === -1) return { path: input };
+	const question = new URLSearchParams(input.slice(queryIndex + 1)).get('q') ?? undefined;
+	return question ? { path: input.slice(0, queryIndex), question } : { path: input };
+}
+
+/**
+ * 无视觉模型可直读图片时的问法指引文案（读路径在图片字节不可内联时附带，
+ * 引导模型改用 ?q= 视觉问答通道）。
+ * @param displayPath 面向模型展示的目标地址（URL 或相对路径）
+ * @returns 指引文案
+ */
+export function formatImageQuestionGuidance(displayPath: string): string {
+	return `To analyze the image, read \`${displayPath}?q=<question>\` to have the question answered by a vision model.`;
 }
 
 /**
@@ -217,9 +354,9 @@ export function resolveLocalUrlToPath(
 	return resolved;
 }
 
-/** 从上下文提取根选项（缺失报错——会话绑定资源） */
+/** 从上下文解析根选项（三级回退全缺时报错——会话绑定资源） */
 function requireOptions(context?: ResolveContext): IdeLocalProtocolOptions {
-	const options = context?.localProtocolOptions;
+	const options = resolveLocalOptions(context);
 	if (!options) {
 		throw new Error('No session - local:// unavailable');
 	}
@@ -247,19 +384,25 @@ async function listFilesRecursively(rootPath: string): Promise<string[]> {
 }
 
 /**
- * 构建根列表资源。
+ * 构建根列表资源（条目经 listLocalFiles 取同一清单真源，最新修改在前）。
  * @param url 已解析 URL
- * @param localRoot 根路径
+ * @param options 根选项（listLocalFiles 数据源）
+ * @param localRoot 根路径（Root 行展示）
  * @returns 列表资源
  */
-async function buildListing(url: InternalUrl, localRoot: string): Promise<InternalResource> {
-	const files = await listFilesRecursively(localRoot);
-	const listing = files.length === 0 ? '(empty)' : files.map((file) => `- [${file}](local://${file})`).join('\n');
+async function buildListing(
+	url: InternalUrl,
+	options: IdeLocalProtocolOptions,
+	localRoot: string,
+): Promise<InternalResource> {
+	const entries = await listLocalFiles(options);
+	const listing =
+		entries.length === 0 ? '(empty)' : entries.map((entry) => `- [${entry.name}](local://${entry.name})`).join('\n');
 	const content =
 		`# Local\n\n` +
 		`会话级 scratch 空间：大型中间数据、子代理交接与可复用规划工件。\n\n` +
 		`Root: ${localRoot}\n\n` +
-		`${files.length} file${files.length === 1 ? '' : 's'} available:\n\n` +
+		`${entries.length} file${entries.length === 1 ? '' : 's'} available:\n\n` +
 		`${listing}\n`;
 	return {
 		url: url.href,
@@ -431,12 +574,9 @@ async function locateLocalTarget(
 }
 
 /**
- * 补全列表缓存（键=根；短复用窗口避免每次键入重走目录树）。
+ * 补全列表缓存（键=根；LRU 上限 16 防多会话根挤爆内存，TTL 内复用避免每次键入重走目录树）。
  */
-const completionListings = new Map<string, { at: number; files: Promise<string[]> }>();
-
-/** 缓存 TTL（毫秒） */
-const COMPLETION_TTL_MS = 2000;
+const completionListings = new LRUCache<string, Promise<string[]>>({ max: 16, ttl: 2000 });
 
 /**
  * 带缓存的根内文件列举（补全用；TTL 内复用，失败即清缓存）。
@@ -445,9 +585,9 @@ const COMPLETION_TTL_MS = 2000;
  */
 function listCompletionFiles(localRoot: string): Promise<string[]> {
 	const cached = completionListings.get(localRoot);
-	if (cached && Date.now() - cached.at < COMPLETION_TTL_MS) return cached.files;
+	if (cached) return cached;
 	const files = listFilesRecursively(localRoot);
-	completionListings.set(localRoot, { at: Date.now(), files });
+	completionListings.set(localRoot, files);
 	files.catch(() => completionListings.delete(localRoot));
 	return files;
 }
@@ -457,7 +597,8 @@ function listCompletionFiles(localRoot: string): Promise<string[]> {
  */
 export class IdeLocalUrlHandler implements ProtocolHandler {
 	readonly scheme = 'local';
-	/** 会话 scratch：写经文件管道（locate create），审批按 read 档（sandbox 免审意图） */
+	/** 会话 scratch：写经文件管道（locate create），审批按 read 档（sandbox 免审意图）；
+	 *  imageQuestion 声明由读路径经 splitImageQuestionTarget 剥 `?q=` 消费（视觉问答） */
 	readonly spec: SchemeSpec = {
 		backing: 'file',
 		selectors: 'lines',
@@ -484,7 +625,7 @@ export class IdeLocalUrlHandler implements ProtocolHandler {
 		const options = requireOptions(context);
 		const resolved = await resolveLocalTarget(url, options);
 		if (resolved.kind === 'listing') {
-			return buildListing(url, resolved.root);
+			return buildListing(url, options, resolved.root);
 		}
 		if (resolved.kind === 'directory') {
 			return buildDirectoryResource(url.href, resolved.path, [LOCAL_WRITE_NOTE]);

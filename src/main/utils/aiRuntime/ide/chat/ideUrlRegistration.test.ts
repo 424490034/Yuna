@@ -1,9 +1,9 @@
 import { buildIdeXdevRuntime } from './ideXdevRuntimeCore';
 import { IdeUrlRouter } from './ideUrlRouterCore';
 
-/** 断言：装配后首期全量 scheme 注册到路由器（防装配侧漏注册） */
+/** 断言：装配后全量 scheme 注册到路由器（防装配侧漏注册） */
 describe('协议 handler 注册完整性', () => {
-	it('buildIdeXdevRuntime 装配后 15 scheme 全部注册（含二期、P1 与 P2 cfg://、conflict://）', async () => {
+	it('buildIdeXdevRuntime 装配后 21 scheme 全部注册（含 security/issue/pr/mr/vault/out 六个新增）', async () => {
 		IdeUrlRouter.resetForTests();
 		// info xdev 开启才装配注册
 		const runtime = buildIdeXdevRuntime(
@@ -14,7 +14,10 @@ describe('协议 handler 注册完整性', () => {
 		const router = IdeUrlRouter.instance();
 		const schemes = [...router.specs().keys()].sort();
 		expect(schemes).toEqual(
-			['agent', 'artifact', 'attachment', 'cfg', 'conflict', 'history', 'ide', 'local', 'mcp', 'memory', 'proc', 'rule', 'skill', 'ssh', 'xd'].sort(),
+			[
+				'agent', 'artifact', 'attachment', 'cfg', 'conflict', 'history', 'ide', 'issue', 'local', 'mcp', 'memory',
+				'mr', 'out', 'proc', 'pr', 'rule', 'security', 'skill', 'ssh', 'vault', 'xd',
+			].sort(),
 		);
 		// info 每 scheme 均可判定可路由（isBuiltin = 已注册）
 		for (const scheme of schemes) {

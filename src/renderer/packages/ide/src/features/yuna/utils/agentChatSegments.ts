@@ -112,6 +112,46 @@ export function isInternalUrlToolCall(name: string, args: unknown): boolean {
 	return typeof pathValue === 'string' && INTERNAL_URL_RE.test(pathValue.trim());
 }
 
+/** xd:// 前缀（流式路径前缀成长判定用） */
+const XD_URL_PREFIX = 'xd://';
+
+/**
+ * 流式路径前缀是否仍可能成长为 xd:// URL。
+ * 命中时调用方应抑制该前缀的文件卡投影（协议读/写落定后再按设备卡呈现）。
+ * @param partialPath 流式中的部分路径
+ * @returns 可能成为 xd:// 时 true
+ */
+export function couldBecomeXdUrl(partialPath: string): boolean {
+	if (partialPath.length <= XD_URL_PREFIX.length) {
+		return XD_URL_PREFIX.startsWith(partialPath.toLowerCase());
+	}
+	return partialPath.toLowerCase().startsWith(XD_URL_PREFIX);
+}
+
+/** reply 档 URL 写（out:// 等）的成功回执文案：主进程已将回复正文注入转录为 assistant 文本 */
+const USELESS_URL_WRITE_RECEIPT = 'Shown to the user.';
+
+/**
+ * 判定是否为「无价值」URL 写工具调用（useless）：reply 档写（out:// 等）。
+ * 命中时渲染层抑制工具卡——回复正文已作为 assistant 文本注入转录，再出卡即重复。
+ * 判定依据（useless/reply 标记不在 chatRpc 载荷上，渲染层仅见 args 与 result）：
+ * - path 非 out:// 恒不命中（渲染层可见的 reply 档 scheme 仅 out://）；
+ * - result 未落定（流式/执行中）：按 scheme 静态命中，抑制流式期闪现；
+ * - result 已落定：成功回执命中即抑制；错误结果保留工具卡（失败需可见）。
+ * @param name 工具名
+ * @param args 工具参数
+ * @param result 工具结果文本（流式未落定时为 undefined）
+ * @returns 命中返回 true
+ */
+export function isUselessUrlWriteToolCall(name: string, args: unknown, result: string | undefined): boolean {
+	if (name.toLowerCase() !== 'write') return false;
+	if (!isInternalUrlToolCall(name, args)) return false;
+	const pathValue = String((args as { path?: unknown } | undefined)?.path ?? '').trim().toLowerCase();
+	if (!pathValue.startsWith('out://')) return false;
+	if (result === undefined) return true;
+	return result.trim() === USELESS_URL_WRITE_RECEIPT;
+}
+
 export type PlanTodoSegment = {
 	type: 'plan_todo';
 	todos: Array<{
@@ -1353,6 +1393,10 @@ function buildStreamingFileEditSegment(mk: ParsedMarker): FileEditSegment | null
 	if (!pathGuess) {
 		return null;
 	}
+	// info 流式前缀正成长为 xd:// 形态：抑制文件卡投影（防协议 URL 落定前闪现错误文件渲染）
+	if (couldBecomeXdUrl(pathGuess)) {
+		return null;
+	}
 	if (mk.name === 'str_replace' || mk.name === 'Edit') {
 		const oldStr = stringArgOrStreamingTail(mk.args, mk.rawJson, OLD_STRING_ARG_KEYS);
 		const newStr = stringArgOrStreamingTail(mk.args, mk.rawJson, NEW_STRING_ARG_KEYS);
@@ -1398,6 +1442,10 @@ export function buildStreamingToolSegments(
 	const activity = summarizeToolActivity(mk, t);
 	// info 内部 URL 设备调用（read/write + scheme:// path）：投影为 tool_call 卡片，禁止裸渲染 JSON args
 	if (isInternalUrlToolCall(preview.name, mk.args)) {
+		// info reply 档写（out:// 等）：回复正文走 assistant 文本注入，流式期即抑制工具卡防闪现重复
+		if (isUselessUrlWriteToolCall(preview.name, mk.args, undefined)) {
+			return [];
+		}
 		return [activity, { type: 'tool_call', name: preview.name, args: mk.args }];
 	}
 	if (!WRITE_TOOLS.has(canonicalToolName(preview.name))) {
@@ -1539,7 +1587,10 @@ function extractToolSegments(content: string, t: TFunction): { segments: Assista
 		// info 内部 URL 设备调用（read/write + scheme:// path）：投影为 tool_call 卡片，
 		// info read 呈设备语义、write 不裸渲染 JSON args（与实时流一致）
 		if (isInternalUrlToolCall(mk.name, mk.args)) {
-			segments.push({ type: 'tool_call', name: mk.name, args: mk.args, result: mk.result, success: mk.success });
+			// info reply 档写（out:// 等）成功回执：回复正文已注入 assistant 文本，抑制工具卡防重复
+			if (!isUselessUrlWriteToolCall(mk.name, mk.args, mk.result)) {
+				segments.push({ type: 'tool_call', name: mk.name, args: mk.args, result: mk.result, success: mk.success });
+			}
 			cursor = mk.end;
 			continue;
 		}
@@ -1921,6 +1972,8 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 		for (const part of p.parts) {
 			if (part.type === 'text') {
 				if (part.text) merged.push(...segmentAssistantContentCore(part.text, t, options?.planUi));
+			} else if (isUselessUrlWriteToolCall(part.name, part.args, part.result)) {
+				// info reply 档写（out:// 等）回执：回复正文已在 text part 注入，抑制工具卡防重复
 			} else if (EXPLORE_ACTIVITY_TOOL_NAMES.has(part.name) && !isInternalUrlToolCall(part.name, part.args)) {
 				// info 探索类工具保留 legacy activity 行（groupActivities 折叠为「探索组」，与上游一致观感）
 				const mini = structuredToLegacyAgentXml({ _asyncAssistant: 1, v: 1, parts: [part] });

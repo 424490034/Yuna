@@ -98,8 +98,16 @@ export interface XdevDispatch {
 	 * help 派发与档位解析失败的调用缺省。
 	 */
 	tier?: UrlToolTier;
-	/** 被包裹工具执行返回的 details（未执行时缺省） */
+	/**
+	 * 被包裹工具执行返回的 details（未执行时缺省）
+	 */
 	inner?: unknown;
+	/**
+	 * 被包裹工具的只读声明（工具元数据 readOnlyHint；缺省表示未声明）。
+	 * 派发时刻采集：消费方据此把「本次真正跑过的工具」按只读归类，
+	 * 不受后续工具刷新改写同名工具的影响。
+	 */
+	readOnlyHint?: boolean;
 }
 
 /** 设备共享状态（xd:// 呈现层消费）。 */
@@ -114,7 +122,7 @@ export interface XdevState {
 	readonly isActive: (name: string) => boolean;
 	/** 规范渲染器解析（渲染层委派用；缺省时按工具映射直取） */
 	readonly resolve?: (name: string) => XdevToolInstance | undefined;
-	/** 执行装饰器（权限门等；yuna 无 ACP 权限门对等物，保留接缝） */
+	/** 执行装饰器（权限门等；本实现不接 ACP 权限门，保留接缝） */
 	decorateExecution?(tool: XdevToolInstance): XdevToolInstance;
 }
 
@@ -127,6 +135,53 @@ export const XDEV_EXTERNAL_DESCRIPTION_CAP = 200;
 
 /** 控制哪些挂载设备文档内联进 system 段。 */
 export type XdevDocsMode = 'inline' | 'builtins' | 'catalog';
+
+/** 第三方来源探测器：命中即按第三方元数据对待（截断 + 不可信标记） */
+let thirdPartyToolDetector: ((toolName: string) => boolean) | undefined;
+
+/**
+ * 注入第三方工具来源探测（注册表注入的非内置工厂来源）。
+ * @param fn 探测函数；undefined 恢复「仅按内置名单判定」的默认行为
+ */
+export function setThirdPartyToolDetector(fn: ((toolName: string) => boolean) | undefined): void {
+	thirdPartyToolDetector = fn;
+}
+
+/**
+ * 设备是否按第三方元数据对待（内置名单未收录 或 注入探测命中）。
+ * 一个布尔同时驱动描述截断与不可信标记，两处判定永不分歧。
+ * @param state 设备状态
+ * @param name 设备名
+ * @returns 第三方元数据时 true
+ */
+function isThirdPartyXdevTool(state: XdevState, name: string): boolean {
+	if (!state.builtInNames.has(name)) return true;
+	return thirdPartyToolDetector?.(name) === true;
+}
+
+/** 宽松参数校验判定器：命中即跳过整份 schema 校验（逃生口） */
+let lenientArgValidation: ((toolName: string) => boolean) | undefined;
+
+/**
+ * 注入宽松参数校验判定（工具自持参数契约、由内层自行拒答/自修复时逃生）。
+ * 缺省 undefined = 严格：schema 违规一律拒绝并内嵌 docs。
+ * 宽松仅豁免 schema 校验；畸形 JSON 与非对象 content 仍拒绝。
+ * @param fn 判定函数；undefined 恢复严格校验
+ */
+export function setLenientArgValidation(fn: ((toolName: string) => boolean) | undefined): void {
+	lenientArgValidation = fn;
+}
+
+/** 只读提示解析器：从工具元数据采集 readOnlyHint（缺省 = 未声明） */
+let readOnlyHintResolver: ((toolName: string) => boolean | undefined) | undefined;
+
+/**
+ * 注入只读提示解析（工具元数据 readOnlyHint 的采集源）。
+ * @param fn 解析函数；undefined 表示无元数据来源
+ */
+export function setReadOnlyHintResolver(fn: ((toolName: string) => boolean | undefined) | undefined): void {
+	readOnlyHintResolver = fn;
+}
 
 /**
  * 按 UTF-8 字节截断字符串（切点落在码点边界）。
@@ -155,9 +210,9 @@ function truncateHeadBytes(text: string, maxBytes: number): string {
 
 /**
  * 校验设备 args 是否符合 JSON Schema（轻量递归校验器）。
- * 支持 type/required/properties/items/enum/additionalProperties——覆盖设备
- * 派发参数校验所需的全部形态； refinement 关键词（min/max/pattern）不校验
- * （与展示渲染的省略一致）。
+ * 支持 type/required/properties/items/enum/additionalProperties/refinement
+ * （minimum/maximum/minLength/maxLength/pattern）——覆盖设备派发参数校验
+ * 所需的全部形态。
  * @param schema 线 wire JSON Schema
  * @param args 待校验参数
  * @param path 当前路径（递归用，根为「参数名」）
@@ -192,6 +247,28 @@ function validateAgainstSchema(schema: unknown, args: unknown, path: string): st
 	// info enum 校验
 	if (Array.isArray(node.enum) && node.enum.length > 0 && !node.enum.some((option) => option === args)) {
 		return `${path} 必须是 ${node.enum.map((option) => JSON.stringify(option)).join(' | ')} 之一`;
+	}
+	// info 数值范围校验（minimum/maximum）
+	if (typeof args === 'number') {
+		if (typeof node.minimum === 'number' && args < node.minimum) return `${path} 不能小于 ${node.minimum}`;
+		if (typeof node.maximum === 'number' && args > node.maximum) return `${path} 不能大于 ${node.maximum}`;
+	}
+	// info 字符串长度与模式校验（minLength/maxLength/pattern）
+	if (typeof args === 'string') {
+		if (typeof node.minLength === 'number' && args.length < node.minLength) {
+			return `${path} 长度不能少于 ${node.minLength}`;
+		}
+		if (typeof node.maxLength === 'number' && args.length > node.maxLength) {
+			return `${path} 长度不能超过 ${node.maxLength}`;
+		}
+		if (typeof node.pattern === 'string') {
+			// info 模式畸形按 schema 缺陷处理：跳过该项，不因坏 schema 拒绝参数
+			try {
+				if (!new RegExp(node.pattern).test(args)) return `${path} 不符合模式 ${node.pattern}`;
+			} catch {
+				// info 编译失败放行
+			}
+		}
 	}
 	// info 对象：required + properties 递归
 	if (type === 'object' && typeof args === 'object' && args !== null && !Array.isArray(args)) {
@@ -289,7 +366,8 @@ function renderDocs(inst: XdevToolInstance, heading = '#', descriptionCap?: numb
 /**
  * 解析并校验设备写的 JSON content（对被包裹工具线 wire schema）。
  * 剥离习惯性顶层 `i`（意图字段），schema 真声明 `i` 时保留。
- * 畸形 JSON/非对象 content 抛错；schema 违规错误内嵌完整 docs（自修复）。
+ * 畸形 JSON/非对象 content 抛错；schema 违规错误内嵌完整 docs（自修复）；
+ * 宽松判定命中的设备跳过 schema 校验（其余约束不变）。
  * 模型写入载荷不可信：剥离伪造的 `__parseError`/`__rawJson` 哨兵字段。
  * @param device 设备实例
  * @param content 写入内容
@@ -322,6 +400,8 @@ function parseDeviceArgs(
 	// info 剥伪造哨兵字段（模型写入载荷不可信）
 	delete args.__parseError;
 	delete args.__rawJson;
+	// info 宽松判定命中：跳过整份 schema 校验，原样放行（内层自行拒答/自修复）
+	if (lenientArgValidation?.(device.name) === true) return args;
 	// info schema 校验；违规错误内嵌完整 docs 供同轮自修复
 	const validation = validateDeviceArgs(device.jsonSchema, args);
 	if (!validation.ok) {
@@ -455,7 +535,9 @@ export function resolveMountedXdevTool(state: XdevState, name: string): XdevTool
 
 /**
  * 按名解析挂载工具的**可执行实例**（应用执行装饰器：权限门等）。
- * 动态派发路径（绕过外层 write 门的 `resolveMountedXdevExecutable`）经此取装饰后实例。
+ * 仅挂载集（与 resolveMountedXdevTool 同域）；派发路径改用
+ * `resolveXdevExecutableForDispatch`（挂载 ∪ 激活并集），本函数保留给
+ * 只按呈现集取实例的调用方。
  * @param state 设备状态
  * @param name 设备名（可带 xd:// 前缀，自动归一）
  * @returns 装饰后的可执行实例；未挂载时 undefined
@@ -464,6 +546,23 @@ export function resolveMountedXdevExecutable(state: XdevState, name: string): Xd
 	const tool = resolveMountedXdevTool(state, name);
 	if (!tool) return undefined;
 	return state.decorateExecution ? state.decorateExecution(tool) : tool;
+}
+
+/**
+ * 派发路径的**可执行实例**入口：挂载 ∪ 顶层激活并集解析 + 执行装饰器包装。
+ * 生产 dispatch 经此取实例——权限门（decorateExecution）在派发面上必然生效，
+ * 不再依赖仅覆盖挂载集的解析。
+ * @param state 设备状态
+ * @param name 设备名（可带 xd:// 前缀，自动归一）
+ * @returns 装饰后的可执行实例；未激活时 undefined
+ */
+export function resolveXdevExecutableForDispatch(
+	state: XdevState,
+	name: string,
+): XdevToolInstance | undefined {
+	const canonical = resolveXdevTool(state, stripXdUrlPrefix(name));
+	if (!canonical) return undefined;
+	return state.decorateExecution ? state.decorateExecution(canonical) : canonical;
 }
 
 /** 挂载工具按呈现顺序解析（规范映射来源）。 */
@@ -485,7 +584,7 @@ export function listXdevTools(state: XdevState): XdevToolInstance[] {
  */
 export function xdevEntries(state: XdevState): Array<{ name: string; summary: string; dynamic: boolean }> {
 	return listXdevTools(state).map((tool) => {
-		const dynamic = !state.builtInNames.has(tool.name);
+		const dynamic = isThirdPartyXdevTool(state, tool.name);
 		return {
 			name: tool.name,
 			summary: promptCatalogSummary(tool, dynamic ? XDEV_EXTERNAL_DESCRIPTION_CAP : undefined),
@@ -505,7 +604,8 @@ export function xdevListing(state: XdevState): string {
 		`${XD_URL_PREFIX} ${state.mountedNames.size} mounted tool devices.`,
 		...rows,
 		'',
-		`Read ${XD_URL_PREFIX}<tool> for docs + JSON schema; write the JSON args object to ${XD_URL_PREFIX}<tool> to execute. Active top-level tools accept the same dispatch.`,
+		// info 清单页脚描述与派发范围一致：挂载设备 ∪ 本回合全部顶层激活工具
+		`Read ${XD_URL_PREFIX}<tool> for docs + JSON schema; write the JSON args object to ${XD_URL_PREFIX}<tool> to execute. Mounted devices and every tool active at the top level this turn accept the same dispatch.`,
 		// info 直调回归收口指引：挂载设备不在顶层工具数组，直调未列出名会失败——经本清单重新发现
 		`If a familiar tool is absent from this turn's top-level tools, it is likely mounted here: read ${XD_URL_PREFIX} to rediscover it, then write ${XD_URL_PREFIX}<tool> to execute.`,
 	].join('\n');
@@ -569,8 +669,8 @@ export function planXdevPromptDocs(
 	const inlineGlobs = compileInlineGlobs(inlinePatterns);
 	let used = 0;
 	for (const tool of listXdevTools(state)) {
-		// info 外部设备描述按字节截断（完整文档仍可按需读取）
-		const descriptionCap = state.builtInNames.has(tool.name) ? undefined : XDEV_EXTERNAL_DESCRIPTION_CAP;
+		// info 第三方设备描述按字节截断（完整文档仍可按需读取）
+		const descriptionCap = isThirdPartyXdevTool(state, tool.name) ? XDEV_EXTERNAL_DESCRIPTION_CAP : undefined;
 		if (shouldInlineXdevTool(state, tool, mode, inlineGlobs)) {
 			const docs = renderDocs(tool, '##', descriptionCap);
 			// info 预算双闸：单设备上限 + 总量上限；超限落目录
@@ -586,15 +686,23 @@ export function planXdevPromptDocs(
 }
 
 /**
- * 渲染文档计划。listedElsewhere 中的设备不出目录行：调用方自行列出。
+ * 渲染文档计划。`routedCatalogNames`（已在别处成段列出，如 MCP 路由清单）
+ * 与 `listedElsewhere`（调用方自行列出）中的设备均不出目录行，防同一设备
+ * 在 system 段重复出现。
  * @param docs 文档计划
- * @param listedElsewhere 调用方已自行列出的设备名集合
+ * @param routedCatalogNames 已由路由清单段列出的设备名集合（第 2 参）
+ * @param listedElsewhere 调用方已自行列出的设备名集合（第 3 参）
  * @returns system 段文本
  */
-export function renderXdevPromptDocs(docs: XdevPromptDocs, listedElsewhere?: ReadonlySet<string>): string {
+export function renderXdevPromptDocs(
+	docs: XdevPromptDocs,
+	routedCatalogNames?: ReadonlySet<string>,
+	listedElsewhere?: ReadonlySet<string>,
+): string {
 	const lines: string[] = [];
 	for (const [name, summary] of docs.catalog) {
-		if (!listedElsewhere?.has(name)) lines.push(`- ${XD_URL_PREFIX}${name} — ${summary}`);
+		if (routedCatalogNames?.has(name) || listedElsewhere?.has(name)) continue;
+		lines.push(`- ${XD_URL_PREFIX}${name} — ${summary}`);
 	}
 	if (lines.length === 0) return docs.sections.join('\n\n');
 	const catalogSection = [
@@ -641,7 +749,7 @@ export function xdevDocsFor(
 	for (const name of names) {
 		const tool = resolveMountedXdevTool(state, name);
 		if (!tool || !shouldInlineXdevTool(state, tool, mode, inlineGlobs)) continue;
-		const descriptionCap = state.builtInNames.has(tool.name) ? undefined : XDEV_EXTERNAL_DESCRIPTION_CAP;
+		const descriptionCap = isThirdPartyXdevTool(state, tool.name) ? XDEV_EXTERNAL_DESCRIPTION_CAP : undefined;
 		const docs = renderDocs(tool, '##', descriptionCap);
 		if (docs.length > XDEV_DOCS_PER_DEVICE_CAP || used + docs.length > XDEV_DOCS_TOTAL_BUDGET) continue;
 		used += docs.length;
@@ -651,7 +759,7 @@ export function xdevDocsFor(
 }
 
 /**
- * 设备是否具备内联资格：mode 非 catalog 且（mode=inline 或 内置 或 命中 glob）。
+ * 设备是否具备内联资格：mode 非 catalog 且（mode=inline 或 第一方 或 命中 glob）。
  * @param state 设备状态
  * @param tool 设备实例
  * @param mode 文档模式
@@ -666,7 +774,7 @@ function shouldInlineXdevTool(
 ): boolean {
 	return (
 		mode !== 'catalog' &&
-		(mode === 'inline' || state.builtInNames.has(tool.name) || inlineGlobs.some((regex) => regex.test(tool.name)))
+		(mode === 'inline' || !isThirdPartyXdevTool(state, tool.name) || inlineGlobs.some((regex) => regex.test(tool.name)))
 	);
 }
 
@@ -711,8 +819,8 @@ export async function dispatchXdevTool(
 	let xdev: XdevDispatch = { tool: name, mode: 'execute' };
 	try {
 		const canonical = resolveRequiredXdevTool(state, name);
-		// info 执行装饰器（权限门等）：装饰后的实例承担 execute；schema/描述仍取自原实例
-		const executable = state.decorateExecution ? state.decorateExecution(canonical) : canonical;
+		// info 执行装饰器（权限门等）：经派发解析入口取装饰后实例；schema/描述仍取自原实例
+		const executable = resolveXdevExecutableForDispatch(state, canonical.name) ?? canonical;
 
 		// info help 分流：空/?/help 返回完整文档
 		if (HELP_CONTENT_RE.test(content)) {
@@ -732,6 +840,9 @@ export async function dispatchXdevTool(
 			tier = undefined;
 		}
 		xdev = { ...xdev, args: validated, tier };
+		// info 只读提示采集（工具元数据；派发时刻固化，不受后续工具刷新影响）
+		const readOnlyHint = readOnlyHintResolver?.(canonical.name);
+		if (readOnlyHint !== undefined) xdev = { ...xdev, readOnlyHint };
 		// info 内层部分流式更新包装为 xdev 派发元数据转发
 		const innerOnUpdate = opts?.onUpdate
 			? (partial: { content?: unknown; details?: unknown; isError?: boolean }) =>

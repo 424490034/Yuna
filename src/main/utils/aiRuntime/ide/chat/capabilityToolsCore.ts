@@ -79,7 +79,7 @@ export function toModelToolContent(result: unknown): ModelToolContent {
   };
   for (const block of source.content ?? []) {
     if (block.type === 'text' && typeof block.text === 'string') {
-      // info 上游错误结果按既有 error: 前缀约定呈现，模型可识别为失败而非正常输出
+      // info 能力执行错误按既有 error: 前缀约定呈现，模型可识别为失败而非正常输出
       value.push({
         type: 'text',
         text: source.isError === true ? `error: ${block.text}` : block.text,

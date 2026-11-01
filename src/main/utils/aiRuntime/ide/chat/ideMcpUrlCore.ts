@@ -318,6 +318,15 @@ export async function readMcpResource(
 	};
 }
 
+/** 无已连 MCP server 广播所请求的资源 URI（类型化未命中：skill:// 兜底据此区分「确认未广播」与传输故障） */
+export class McpResourceNotFoundError extends Error {
+	constructor(message: string) {
+		super(message);
+		// info 错误名固定（instanceof 判定 + 日志识别）
+		this.name = 'McpResourceNotFoundError';
+	}
+}
+
 /**
  * mcp:// 协议 handler。
  * 恒广告（system 段先于 MCP 发现构建，无可靠「已有 server」同步信号）。
@@ -332,7 +341,7 @@ export class IdeMcpUrlHandler implements ProtocolHandler {
 	}
 
 	/**
-	 * 解析 mcp:// 资源（provider 未注入时诚实报错）。
+	 * 解析 mcp:// 资源（provider 未注入时诚实报错；未命中抛类型化错误并列可用资源）。
 	 * @param url 已解析 URL
 	 * @param context 调用方上下文
 	 * @returns 资源
@@ -343,7 +352,7 @@ export class IdeMcpUrlHandler implements ProtocolHandler {
 		}
 		const resource = await readMcpResource(resourceProvider, url, { signal: context?.signal });
 		if (resource) return resource;
-		throw new Error(
+		throw new McpResourceNotFoundError(
 			`No MCP server has resource "${extractResourceUri(url)}".\n\nAvailable resources:\n${formatAvailableResources(resourceProvider)}`,
 		);
 	}

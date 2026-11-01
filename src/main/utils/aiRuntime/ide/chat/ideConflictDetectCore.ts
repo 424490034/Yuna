@@ -50,6 +50,37 @@ function matchMarker(line: string, prefix: string): string | null {
   return line.slice(prefix.length + 1);
 }
 
+// info 重建标记行（带可选 label；标记独占行时无 label）
+function markerLine(prefix: string, label: string | undefined): string {
+  return label && label.length > 0 ? `${prefix} ${label}` : prefix;
+}
+
+// info 重建块在文件中的标记行序列（对账、splice 定位、同形比较共用的唯一真源）
+export function buildRecordedRegion(block: ConflictBlock): string[] {
+  const out: string[] = [];
+  out.push(markerLine(OURS_PREFIX, block.oursLabel));
+  out.push(...block.oursLines);
+  if (block.baseLines !== undefined) {
+    out.push(markerLine(BASE_PREFIX, block.baseLabel));
+    out.push(...block.baseLines);
+  }
+  out.push(SEPARATOR);
+  out.push(...block.theirsLines);
+  out.push(markerLine(THEIRS_PREFIX, block.theirsLabel));
+  return out;
+}
+
+// info 两块记录体是否全等（忽略行号等源坐标，只比标记与三侧正文）
+export function conflictRegionsEqual(a: ConflictBlock, b: ConflictBlock): boolean {
+  const ra = buildRecordedRegion(a);
+  const rb = buildRecordedRegion(b);
+  if (ra.length !== rb.length) return false;
+  for (let i = 0; i < ra.length; i += 1) {
+    if (ra[i] !== rb[i]) return false;
+  }
+  return true;
+}
+
 // info 扫描已收集的行，返回窗口内完整闭合的冲突块
 // info 仅返回 ours + separator + closer 三者齐备的块；closer 越界的块丢弃（模型可扩大读取窗口）
 export function scanConflictLines(lines: readonly string[], firstLineNumber: number): ConflictBlock[] {
@@ -138,18 +169,83 @@ export function scanConflictLines(lines: readonly string[], firstLineNumber: num
 // info 整文件扫描默认字节上限（10MB）
 const SCAN_FILE_DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
 
+// info 整文件扫描结果（含截断事实，供对账保守判定）
+export interface ConflictFileScan {
+  // info 扫描窗口内的完整闭合块
+  blocks: ConflictBlock[];
+  // info 是否命中字节上限
+  scanTruncated: boolean;
+  // info 截断时：未扫描到的首行（1 基；该行之后的登记块不做退役判定）
+  truncatedAtLine?: number;
+}
+
 // info 整文件扫描冲突：按字节上限读取（病理大文件保持廉价），仅返回扫描前缀内的完整块
 export async function scanFileForConflicts(
   absolutePath: string,
   options: { maxBytes?: number } = {},
-): Promise<{ blocks: ConflictBlock[]; scanTruncated: boolean }> {
+): Promise<ConflictFileScan> {
   const maxBytes = options.maxBytes ?? SCAN_FILE_DEFAULT_MAX_BYTES;
   const buffer = await fs.readFile(absolutePath);
   const truncated = buffer.byteLength > maxBytes;
   const slice = truncated ? buffer.subarray(0, maxBytes) : buffer;
   const text = slice.toString('utf-8');
   // info 截断读可能留下半截末行；扫描器已容忍未闭合 opener，无需额外裁剪
-  return { blocks: scanConflictLines(text.split('\n'), 1), scanTruncated: truncated };
+  const lines = text.split('\n');
+  return {
+    blocks: scanConflictLines(lines, 1),
+    scanTruncated: truncated,
+    ...(truncated ? { truncatedAtLine: lines.length } : {}),
+  };
+}
+
+// info 对账所需的登记表面（登记表实现此接口，检测层只依赖行为不依赖具体类型）
+export interface ConflictReconcileRegistry {
+  // info 全部登记项（id 升序）
+  entries(): ConflictEntry[];
+  // info 以一次扫描结果刷新该文件的登记行号/退役消失块
+  reconcilePath(absolutePath: string, scan: ConflictFileScan): void;
+  // info 移除该文件全部登记（文件已消失）
+  invalidatePath(absolutePath: string): void;
+}
+
+// info 文件级不可读错误判定（消失/路径失效时退役该文件登记）
+function isFileGoneError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+/**
+ * 读前对账：按登记项重扫对应文件（仅触及已登记块），刷新行漂移、退役消失块。
+ * 只对账 `absolutePath` 指定文件（读/写只触及一个文件）；省略时对账全部已登记文件。
+ * 本实现复用 10MB 上限扫描做对账并携带
+ * `truncatedAtLine` —— 超出扫描窗口的登记块一律不退役（宁可保留过期行号由
+ * splice 按内容定位，也不误删仍存在的 id）。
+ * @param registry 登记表
+ * @param absolutePath 限定文件（缺省全部）
+ */
+export async function reconcileRegisteredConflicts(
+  registry: ConflictReconcileRegistry,
+  absolutePath?: string,
+): Promise<void> {
+  const byPath = new Map<string, ConflictEntry[]>();
+  for (const entry of registry.entries()) {
+    if (absolutePath !== undefined && entry.absolutePath !== absolutePath) continue;
+    const bucket = byPath.get(entry.absolutePath) ?? [];
+    bucket.push(entry);
+    byPath.set(entry.absolutePath, bucket);
+  }
+  for (const [file, entries] of byPath) {
+    // info 该文件已无登记项（并发清空）时跳过重扫
+    if (entries.length === 0) continue;
+    try {
+      const scan = await scanFileForConflicts(file);
+      registry.reconcilePath(file, scan);
+    } catch (error) {
+      // info 文件被删除/路径失效：该文件登记整体退役（id 不再可寻址）
+      if (!isFileGoneError(error)) throw error;
+      registry.invalidatePath(file);
+    }
+  }
 }
 
 // info 侧正文预览行数上限

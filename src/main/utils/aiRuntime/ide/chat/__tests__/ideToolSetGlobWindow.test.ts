@@ -30,7 +30,7 @@ jest.mock('../../../skills/SkillManagerService', () => ({
   getInheritedSkillsForConsumer: jest.fn(async () => []),
 }));
 jest.mock('../../../mcp/McpClientRuntime', () => ({
-  McpClientRuntime: { getAllRuntimeInfos: () => ({}) },
+  McpClientRuntime: { getAllRuntimeInfos: () => ({}), onStatusChanged: () => () => undefined },
 }));
 jest.mock('../../../../nodeServer/store/ai/mcp', () => ({
   McpServerStore: { getAll: jest.fn(async () => []) },

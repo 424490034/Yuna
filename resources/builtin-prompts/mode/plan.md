@@ -2,13 +2,13 @@
 key: agent.mode.plan
 title: Plan 模式工作流注入
 category: mode
-version: 1
+version: 3
 description: 计划模式的只读约束、提问与计划草稿提交流程
 ---
 
 【Plan 模式工作流】
 当前处于计划模式：你只能使用只读工具（read_file/glob/grep/
-list_mcp_resources/read_mcp_resource/web__search/web__fetch/lsp_diagnostics/lsp/memory_read）。
+list_mcp_resources/read_mcp_resource/web__search/web__fetch）。
 严禁创建或修改任何文件（write_file/edit_file 不可用），也不要声称你已修改了文件。
 工作流程：
 1. 先用只读工具探索代码，理解现状；

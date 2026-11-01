@@ -7,6 +7,7 @@
  */
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { LRUCache } from 'lru-cache';
 
 import type {
 	InternalResource,
@@ -23,6 +24,34 @@ const MAX_INLINE_ARTIFACT_BYTES = 8 * 1024 * 1024;
 
 /** 产物目录相对路径（与 commandOutputSpill 的 SHELL_SPILL_REL_DIR 一致） */
 export const ARTIFACT_REL_DIR = '.yuna/shell-output';
+
+/**
+ * 补全编号缓存（键=目录集；LRU 上限 8 + TTL 短复用窗口，避免每次键入全量重扫）。
+ */
+const completionIds = new LRUCache<string, Promise<string[]>>({ max: 8, ttl: 2000 });
+
+/** 并发扫描各目录的产物编号（仅目录缺失按空处理，其余错误上抛），升序去重 */
+async function scanArtifactIds(dirs: string[]): Promise<string[]> {
+	const listings = await Promise.all(
+		dirs.map(async (dir) => {
+			try {
+				return await fs.readdir(dir);
+			} catch (error) {
+				// info 仅 ENOENT 视为目录缺失；权限/IO/类型错误等真实故障必须上抛
+				if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return [];
+				throw error;
+			}
+		}),
+	);
+	const ids = new Set<string>();
+	for (const files of listings) {
+		for (const file of files) {
+			const parsed = /^(\d+)\./.exec(file);
+			if (parsed) ids.add(parsed[1]);
+		}
+	}
+	return [...ids].sort((a, b) => Number(a) - Number(b));
+}
 
 /** id 无任何产物文件支撑（locate 映射 null，resolve 暴露诊断） */
 class MissingArtifactError extends Error {}
@@ -47,6 +76,8 @@ function parseArtifactId(url: InternalUrl): string {
  * 产物目录（工作区根缺失时报错——产物是会话级落盘）。
  * 优先调用方显式 artifactsDir（pinned 语义：多根/多会话宿主按发起会话固定目录），
  * 否则按工作区根 `.yuna/shell-output`。
+ * seance 会话（seanceSourceArtifactsDir 注入）时仅扫「自身 + 被咨询源」两个目录，
+ * 不做注册表全量兜底——seance 只读自身与源的产物，其编号在源之后递增互不遮蔽。
  * @param context 调用方上下文
  * @returns 目录绝对路径
  */
@@ -55,14 +86,22 @@ function artifactDirs(context?: ResolveContext): string[] {
 	// info pinned 目录：调用方指定 artifactsDir 时优先（与 local:// 根映射同源）
 	const pinned = context?.localProtocolOptions?.artifactsDir;
 	const cwd = context?.cwd;
+	// info seance 源产物目录（ResolveContext.seanceSourceArtifactsDir 接入排序）：
+	// info 自身目录（pinned 优先，缺省退 cwd 落盘目录）在前，被咨询源随后；注册表兜底不参与
+	const seanceDir = context?.seanceSourceArtifactsDir;
+	if (seanceDir) {
+		if (pinned) dirs.push(path.resolve(pinned, 'shell-output'));
+		else if (cwd) dirs.push(path.join(path.resolve(cwd), ARTIFACT_REL_DIR));
+		dirs.push(path.join(path.resolve(seanceDir), 'shell-output'));
+		return dirs;
+	}
 	if (pinned) dirs.push(path.resolve(pinned, 'shell-output'));
 	if (cwd) dirs.push(path.join(path.resolve(cwd), ARTIFACT_REL_DIR));
-	// info 跨会话兜底（双源）：会话存在时追加注册表工件目录（每目录 + shell-output）
-	if (pinned || cwd) {
-		for (const dir of artifactsDirsFromRegistry(pinned ? { preferredDir: path.resolve(pinned) } : undefined)) {
-			const candidate = path.join(dir, 'shell-output');
-			if (!dirs.includes(candidate)) dirs.push(candidate);
-		}
+	// info 跨会话兜底（双源）：无条件追加注册表工件目录（每目录 + shell-output）；
+	// info 调用方未给 pinned/cwd 时仍能按登记表定位产物，兜底不因缺会话上下文而失效
+	for (const dir of artifactsDirsFromRegistry(pinned ? { preferredDir: path.resolve(pinned) } : undefined)) {
+		const candidate = path.join(dir, 'shell-output');
+		if (!dirs.includes(candidate)) dirs.push(candidate);
 	}
 	return dirs;
 }
@@ -163,6 +202,8 @@ export class IdeArtifactUrlHandler implements ProtocolHandler {
 
 	/**
 	 * 解析产物内容（超 8MB 指引用行选择器/文件路径工作流）。
+	 * 架构差异说明：本仓库 commandOutputSpill 恒落盘自洽——无工作区时写入器
+	 * 直接返回 null 不产生产物，不存在仅存在于内存的产物，故无内存读取分支。
 	 * @param url 已解析 URL
 	 * @param context 调用方上下文
 	 * @returns 资源
@@ -186,26 +227,20 @@ export class IdeArtifactUrlHandler implements ProtocolHandler {
 	}
 
 	/**
-	 * 产物编号补全候选（目录内编号升序）。
+	 * 产物编号补全候选（目录集键缓存；命中复用，未命中并发扫描合并升序）。
 	 * @param _query 未用查询
 	 * @param context 调用方上下文
 	 * @returns 候选列表
 	 */
 	async complete(_query?: string, context?: ResolveContext): Promise<Array<{ value: string }>> {
-		const ids = new Set<string>();
-		// info 双源候选目录合并编号（去重升序）
-		for (const dir of artifactDirs(context)) {
-			let files: string[];
-			try {
-				files = await fs.readdir(dir);
-			} catch {
-				continue;
-			}
-			for (const file of files) {
-				const parsed = /^(\d+)\./.exec(file);
-				if (parsed) ids.add(parsed[1]);
-			}
+		const dirs = artifactDirs(context);
+		const key = dirs.join('\0');
+		let ids = completionIds.get(key);
+		if (!ids) {
+			ids = scanArtifactIds(dirs);
+			completionIds.set(key, ids);
+			ids.catch(() => completionIds.delete(key));
 		}
-		return [...ids].sort((a, b) => Number(a) - Number(b)).map((value) => ({ value }));
+		return (await ids).map((value) => ({ value }));
 	}
 }

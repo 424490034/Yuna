@@ -60,6 +60,8 @@ export interface IdeUrlSessionShape {
 	getSessionBranch?: (threadId: string) => readonly SessionBranchEntry[] | undefined;
 	/** 实验性上下文管理开关（history://current/full 门禁） */
 	experimentalContextManagement?: boolean;
+	/** 只读聚焦会话的源工件目录（artifact:// agent:// history:// 的受限作用域数据源） */
+	seanceSourceArtifactsDir?: string;
 }
 
 /**
@@ -73,7 +75,7 @@ export function sessionLocalProtocolOptions(session: IdeUrlSessionShape): LocalP
 
 /**
  * 编译读上下文之外的 local:// 根映射解析（层级回退）。
- * yuna 无进程级 local 根映射注册表（上游的 AgentRegistry main 会话回退无对等物）：
+ * 本层不自动回退 local 根映射（AgentRegistry main 兜底在 local handler 侧完成）：
  * 仅消费显式上下文映射，缺失时 undefined（local handler 侧按会话派生短根兜底）。
  * @param context 读上下文
  * @returns local 根选项；无映射 undefined
@@ -103,6 +105,10 @@ export function sessionResolveContext(session: IdeUrlSessionShape): ResolveConte
 		taskDepth: session.taskDepth,
 		getSessionBranch: session.getSessionBranch,
 		experimentalContextManagement: session.experimentalContextManagement,
+		// info 只读聚焦会话：源工件目录穿线到路由上下文（受限作用域）
+		...(session.seanceSourceArtifactsDir
+			? { seanceSourceArtifactsDir: session.seanceSourceArtifactsDir }
+			: {}),
 	};
 }
 
