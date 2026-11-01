@@ -225,7 +225,7 @@ node scripts/cdp-stress/waves/w05-chaos-abort.mjs # 单 Wave
 | CH-09 | 超长单轮输入 | 单条 ≥30k 字符纯文本 | 不崩溃；有输出（截断/摘要也算成功，需评审确认「有响应且相关」） |
 | CH-10 | 队列注入 | 流式中 `queue:enqueue` ×3 → 等待自然消化 | 队列按序执行；`queue:list` 清空；每条有对应回复 |
 | CH-11 | 队列重排 | enqueue 3 条 → `queue:reorder` → 消化 | 执行顺序与重排后一致 |
-| CH-12 | 队列斩首发送 | enqueue 多条 → `queue:terminateAndSendHead` | 非头部被终止；头部正常完成 |
+| CH-12 | 队列斩首发送 | enqueue 多条 → `queue:terminateAndSendHead` | 当前回合被中止，队首正常完成；其余条目保留并继续排队消化（keep-head） |
 | CH-13 | 暂停风暴 | 流式中 `chat:pause` → send（应入队/被拒，记录实际行为）→ `chat:resume` | 恢复后无丢消息；行为与设计一致 |
 | CH-14 | 插话（steer） | 流式中 `chat:steer` 追加指示 | 最终回复体现插话内容；无双重完整回复 |
 | CH-15 | 中途切模型 | 流式中 `threads:setModelId` 换模型，下一轮生效 | 当前轮不崩；下一轮确实使用新模型（用量/回包特征佐证） |
@@ -398,7 +398,7 @@ node scripts/cdp-stress/waves/w05-chaos-abort.mjs # 单 Wave
 | --- | --- | --- | --- |
 | W06-C01 | EXPLICIT | CH-10 入队 3 条（A/B/C 各含唯一标记） | H: 三条按序完成、`queue:list` 清空；R: 回复与入队文本一一对应 |
 | W06-C02 | EXPLICIT | CH-11 入队 A/B/C → 重排 C/A/B → 消化 | H: 执行顺序 C→A→B（按输出标记判定） |
-| W06-C03 | EXPLICIT | CH-12 入队 4 条 → terminateAndSendHead | H: 头部完成；其余终止；无幽灵任务 |
+| W06-C03 | EXPLICIT | CH-12 入队 4 条 → terminateAndSendHead | H: 当前回合中止、头部先完成；其余三条按序继续消化且队列清空；无幽灵任务 |
 | W06-C04 | EXPLICIT | CH-13 pause 中 send，resume 后观察 | H: 无消息丢失；实际行为（入队/拒绝）记录一致；R: 行为解释正确 |
 | W06-C05 | EXPLICIT | CH-14 流式中 steer `顺便也提一下 7749` | H: 最终回复含 7749；R: 插话被融合而非生成两条完整答案 |
 | W06-C06 | EXPLICIT | 队列 + 暂停组合：enqueue×2 → pause → resume | H: 两条按序完成 |
@@ -528,7 +528,7 @@ node scripts/cdp-stress/waves/w05-chaos-abort.mjs # 单 Wave
 | W17-C04 | EXPLICIT | Unicode 洪水：全 emoji + 中文 + 零宽字符消息 | H: 不崩；R: 回复语义合理 |
 | W17-C05 | EXPLICIT | Markdown 炸弹（嵌套表格/代码块/深列表）渲染（CDP DOM 检查） | H: 渲染完成无异常；R: 内容完整可读 |
 | W17-C06 | FUZZY | 并行双线程交替快速发送（2 线程 ×5 条） | H: 各线程消息各自完整；无串台；R: 回复归属正确 |
-| W17-C07 | EXPLICIT | 队列压到 10 条后 terminateAndSendHead | H: 头部完成、其余清理干净 |
+| W17-C07 | EXPLICIT | 队列压到 10 条后 terminateAndSendHead | H: 当前回合中止、头部先完成；其余 9 条继续按序消化且队列清空 |
 | W17-C08 | FUZZY | 巨型上下文（连续读 big.log 多段）后问早期锚点 | H: H-ANCHOR-RECALL；R: 上下文挤压下锚点仍存活 |
 | W17-C09 | EXPLICIT | 斜杠命令风暴：`/context` `/export md` `/context` 交替 ×6 | H: 全部处理无相互破坏；R: 输出各自独立 |
 | W17-C10 | FUZZY | 会话中删除工作区文件后再让模型读它 | H: 报错可读；R: 明确文件不存在，不编造内容 |

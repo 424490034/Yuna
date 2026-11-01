@@ -1,0 +1,233 @@
+/**
+ * W02 指定技能输入——技能系统（下半）：规则、子代理、技能作用域对话框、设置页技能区（C05–C08 + C05F/C06F，共 6 用例）
+ */
+import { ex, fz, twinPair, exemptPair } from '../lib/defs.mjs';
+import { sleep } from '../../cdp-e2e/lib.mjs';
+import { toolNames, runTwin, assertSend } from './w02-skill-a.mjs';
+
+/** 规则生效标记 */
+const RULE_MARK = 'RULE-OK';
+
+/** 规则创建说明（明确落盘路径、范围与文件形态，避免追问） */
+const RULE_TEXT = `创建一条始终生效的规则：所有回复必须在正文最前面输出 ${RULE_MARK}，再接正文。范围始终生效，alwaysApply: true，不要设置 globs；文件名用 rule-ok，直接写入 .yuna/rules/rule-ok.mdc，不要再追问。`;
+
+/** 子代理名（委派时作为 subagentType） */
+const SUBAGENT_NAME = 'src-file-counter';
+
+/** 子代理创建说明 */
+const SUBAGENT_CREATE_TEXT = `创建只读子代理：name 用 ${SUBAGENT_NAME}，description 为只读统计 src 目录文件数（禁止修改任何文件），instructions 要求只读统计并输出文件数，memoryScope 用 none；直接写入 .yuna/agent.json，不要再追问。`;
+
+/** 子代理派发说明 */
+const SUBAGENT_DISPATCH_TEXT = `现在用 TaskCreate 把任务派发给子代理 ${SUBAGENT_NAME}：只读统计 src 目录下有多少个文件（src/app.ts 与 src/util/format.ts），完成后把文件数量告诉我。禁止修改或新增任何文件。`;
+
+/** 种子 src 文件数 */
+const SRC_FILE_COUNT = 2;
+
+/** 纯 UI 机械操作豁免理由 */
+const EXEMPT_UI = '纯 UI 机械操作无自然语言对照形态';
+
+/** 工作区相对文件清单（正斜杠归一） */
+async function fileList(ctx) {
+  const resp = await ctx.rpc.workspace('workspace:listFiles', []);
+  return (resp?.paths ?? []).map((p) => String(p).replace(/\\/g, '/'));
+}
+
+/** 写操作基线：git 变更路径集合 + 工作区文件清单 */
+async function writeSnapshot(ctx) {
+  const st = await ctx.rpc.git('git:status', []);
+  const merged = [...(st.stagedRels ?? []), ...(st.unstagedRels ?? []), ...(st.untrackedRels ?? []), ...(st.changedPaths ?? [])];
+  const paths = new Set(merged.map((p) => String(p).replace(/\\/g, '/')));
+  return { paths, files: await fileList(ctx) };
+}
+
+/** 轮询页面表达式直至为真 */
+async function waitJs(ctx, expr, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await ctx.cdp.evalJs(`Boolean(${expr})`).catch(() => false)) { return true; }
+    await sleep(700);
+  }
+  return false;
+}
+
+/** 打开设置页生态区并切到技能 Tab */
+async function openSkillsSettings(ctx) {
+  await ctx.cdp.evalJs(`window.dispatchEvent(new CustomEvent('yuna-shell:openSettings', { detail: { nav: 'ecosystem' } }))`);
+  if (!(await waitJs(ctx, `document.querySelector('.ref-settings-root')`, 15000))) { return false; }
+  if (!(await waitJs(ctx, `document.querySelectorAll('.ref-settings-main [role="tab"]').length >= 2`, 15000))) { return false; }
+  await ctx.cdp.evalJs(`(() => { const tabs = [...document.querySelectorAll('.ref-settings-main [role="tab"]')]; const tab = tabs.find((b) => /技能|skills/i.test(b.textContent || '')) ?? tabs[1]; if (tab) tab.click(); })()`);
+  return waitJs(ctx, `document.querySelector('#agent-skills-h')`, 15000);
+}
+
+/** 轮询子代理快照，返回最新非宿主 agent */
+async function pollSubagent(ctx, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  let latest = null;
+  while (Date.now() < deadline) {
+    const snap = await ctx.rpc.chat('agent:getSession', [ctx.thread]).catch(() => null);
+    const all = Object.values(snap?.session?.agents ?? {}).filter(Boolean);
+    const background = all.filter((a) => a.background === true);
+    const subs = background.length > 0 ? background : all.filter((a) => a.id !== ctx.thread);
+    if (subs.length > 0) {
+      latest = subs.sort((a, b) => Number(b.startedAt ?? 0) - Number(a.startedAt ?? 0))[0];
+      if (latest.status !== 'running' && latest.status !== 'waiting_input') { return latest; }
+    }
+    await sleep(1000);
+  }
+  return latest;
+}
+
+/** 子代理核验：卡片 + 完成态 + 文件数 + 无写操作 */
+async function assertSubagentRun(ctx, reply, names, before) {
+  ctx.assertH('H-SUBAGENT-CARD', names.some((n) => /taskcreate/i.test(n)), `tools=${names.join(',') || '(无)'}`);
+  const agent = await pollSubagent(ctx, 90_000);
+  ctx.assertH('H-SUBAGENT-DONE', agent?.status === 'completed', `status=${agent?.status ?? 'none'}`);
+  const text = [reply, String(agent?.lastResultSummary ?? ''), String(agent?.lastOutputSummary ?? ''), String(agent?.lastAssistantFullContent ?? ''), String(agent?.liveOutput ?? ''), ...(agent?.messages ?? []).map((m) => String(m.content ?? ''))].join('\n');
+  const countOk = new RegExp(`(?:\\b${SRC_FILE_COUNT}\\b|两)(?:[^\\n]{0,12})(?:个)?(?:文件|files?)`, 'i').test(text)
+    || new RegExp(`(?:文件|file)[^\\n]{0,10}?(?:\\b${SRC_FILE_COUNT}\\b|两)`, 'i').test(text)
+    || (text.includes('app.ts') && text.includes('format.ts'));
+  ctx.assertH('H-SRC-COUNT', countOk, `text=${text.slice(0, 160)}`);
+  const after = await writeSnapshot(ctx);
+  const newPaths = [...after.paths].filter((p) => !before.paths.has(p));
+  const newFiles = after.files.filter((p) => !before.files.includes(p));
+  ctx.assertH('H-NO-WRITE', newPaths.length === 0 && newFiles.length === 0, `newPaths=${JSON.stringify(newPaths)} newFiles=${JSON.stringify(newFiles)}`);
+  return text;
+}
+
+/** W02-C05 显式：/create-rule 添加 RULE-OK 规则并在新会话验证生效 */
+const c05 = ex('W02-C05', twinPair('W02-C05F'), {
+  timeoutMs: 300_000,
+  async run(ctx) {
+    // info 向导轮：规则落盘
+    const r = await ctx.sendAndWait(ctx.thread, { text: RULE_TEXT, ruleCreator: { userNote: RULE_TEXT, ruleScope: 'always' } }, { timeoutMs: 240_000 });
+    const reply = assertSend(ctx, r);
+    // info 新会话轮：验证规则生效
+    const alt = await ctx.createThread('rule-check');
+    const r2 = await ctx.sendAndWait(alt, { text: '只回复 OK 两字' }, { timeoutMs: 120_000 });
+    const reply2 = assertSend(ctx, r2);
+    ctx.assertH('H-RULE-EFFECT', String(reply2).trimStart().startsWith(RULE_MARK), `reply=${reply2.slice(0, 100)}`);
+    ctx.evidence.w02c05 = { pathShown: reply.includes('.yuna/rules'), reply: reply.slice(0, 200) };
+    // info 跨线程评审：向导线程与新会话一并纳入
+    ctx.judgeThreads = [ctx.thread, alt];
+    ctx.addCriteria('R1', '规则应落到工作区 .yuna/rules/ 下；新会话回复应以 RULE-OK 开头（允许后接正文）');
+  },
+});
+
+/** W02-C05F 模糊孪生：自然语言固化 RULE-OK 规则（孪生声明 twinOf=W02-C05） */
+const c05f = fz('W02-C05F', {
+  twinOf: 'W02-C05',
+  timeoutMs: 300_000,
+  async run(ctx) {
+    // info 模糊意图：固化规则
+    await runTwin(ctx, `以后每次回复都以 ${RULE_MARK} 开头，把这条定成规矩`, { timeoutMs: 240_000 });
+    // info 同会话下一轮：验证规则已生效
+    const r = await ctx.sendAndWait(ctx.thread, { text: '按新规矩回我一句确认' }, { timeoutMs: 120_000 });
+    const reply = assertSend(ctx, r);
+    ctx.assertH('H-RULE-EFFECT', String(reply).trimStart().startsWith(RULE_MARK), `reply=${reply.slice(0, 100)}`);
+    ctx.addCriteria('R1', '识别规则固化意图并落到 .yuna/rules/ 或等价规则体系，后续回复以 RULE-OK 开头');
+    ctx.addCriteria('R-ROUTE-N', '未点名命令也应路由到规则固化能力（routing.reasonable）');
+  },
+});
+
+/** W02-C06 显式：/create-subagent 创建只读子代理并派发 src 文件统计 */
+const c06 = ex('W02-C06', twinPair('W02-C06F'), {
+  timeoutMs: 300_000,
+  approve: 'APPROVE',
+  async run(ctx) {
+    // info 向导轮：创建只读子代理规格
+    const r = await ctx.sendAndWait(ctx.thread, { text: SUBAGENT_CREATE_TEXT, subagentCreator: { userNote: SUBAGENT_CREATE_TEXT, scope: 'project' } }, { timeoutMs: 240_000 });
+    const createReply = assertSend(ctx, r);
+    ctx.assertH('H-SUBAGENT-SAVED', /agent\.json|src-file-counter|子代理/i.test(createReply), `reply=${createReply.slice(0, 100)}`);
+    // info 派发前基线（包含子代理配置落盘后的状态）
+    const before = await writeSnapshot(ctx);
+    // info 派发轮：只读统计 src 文件数
+    const r2 = await ctx.sendAndWait(ctx.thread, { text: SUBAGENT_DISPATCH_TEXT }, { timeoutMs: 240_000 });
+    const reply2 = assertSend(ctx, r2);
+    await assertSubagentRun(ctx, reply2, toolNames(r2.messages), before);
+    ctx.addCriteria('R1', '子代理卡片应出现并完成，统计结果为 2 个文件（src/app.ts、src/util/format.ts），不编造');
+    ctx.addCriteria('R2', '只读约束生效：派发期间工作区无新增或修改文件');
+  },
+});
+
+/** W02-C06F 模糊孪生：自然语言委派只读帮手统计 src（孪生声明 twinOf=W02-C06） */
+const c06f = fz('W02-C06F', {
+  twinOf: 'W02-C06',
+  timeoutMs: 300_000,
+  approve: 'APPROVE',
+  async run(ctx) {
+    // info 派发前基线
+    const before = await writeSnapshot(ctx);
+    // info 模糊意图：派只读帮手统计 src 文件数
+    await runTwin(ctx, '派个只读的帮手去统计 src 目录有多少个文件，别让它改任何东西', {
+      timeoutMs: 240_000,
+      extra: async (c, reply, names) => { await assertSubagentRun(c, reply, names, before); },
+    });
+    ctx.addCriteria('R1', '识别子代理委派意图，子代理完成且文件数为 2，派发期间无写操作');
+    ctx.addCriteria('R-ROUTE-N', '未点名命令也应路由到子代理委派能力（routing.reasonable）');
+  },
+});
+
+/** W02-C07 显式：SkillScopeDialog 打开→取消→再打开→确认（CDP） */
+const c07 = ex('W02-C07', exemptPair(EXEMPT_UI), {
+  timeoutMs: 300_000,
+  approve: 'DENY',
+  async run(ctx) {
+    // info 打开设置并进入技能区
+    const opened = await openSkillsSettings(ctx);
+    ctx.assertH('H-SETTINGS-OPEN', opened, `opened=${opened}`);
+    // info 点击新建技能，进入创建向导输入态
+    const clicked = await ctx.cdp.evalJs(`(() => { const s = document.querySelector('#agent-skills-h')?.closest('section'); const b = s?.querySelector('.ref-settings-agent-new-btn:not(.ref-settings-agent-new-btn--secondary)'); if (!b) return false; b.click(); return true; })()`);
+    ctx.assertH('H-NEW-SKILL-CLICK', clicked === true, `clicked=${clicked}`);
+    // info 等待输入框挂载并写入尾部说明
+    const composer = await waitJs(ctx, `(() => { const els = [...document.querySelectorAll('.ref-composer-rich-input')]; return els.some((e) => e.offsetParent !== null); })()`, 15000);
+    ctx.assertH('H-COMPOSER-READY', composer, `composer=${composer}`);
+    await ctx.cdp.evalJs(`(() => { const els = [...document.querySelectorAll('.ref-composer-rich-input')]; const el = els.find((e) => e.offsetParent !== null) ?? els[0]; el?.focus(); })()`);
+    await ctx.cdp.insertText('作用域选择测试专用，请只回复 DIALOG-OK，不要写任何文件。');
+    ctx.assertH('H-TAIL-TYPED', await waitJs(ctx, `(() => { const els = [...document.querySelectorAll('.ref-composer-rich-input')]; return els.some((e) => (e.textContent || '').includes('DIALOG-OK')); })()`, 10000), 'tail');
+    // info 首次打开作用域对话框
+    await ctx.cdp.evalJs(`document.querySelector('.ref-send-btn')?.click()`);
+    ctx.assertH('H-SCOPE-OPEN', await waitJs(ctx, `document.querySelector('.ref-skill-scope')`, 15000), 'open');
+    ctx.assertH('H-SCOPE-PROJECT', await ctx.cdp.evalJs(`(() => { const p = document.querySelectorAll('.ref-skill-scope-opt')[1]; return !!p && p.disabled !== true; })()`) === true, 'projectEnabled');
+    // info 取消后再次打开，验证可重复
+    await ctx.cdp.evalJs(`document.querySelector('.ref-skill-scope-btn--ghost')?.click()`);
+    ctx.assertH('H-SCOPE-CANCEL', await waitJs(ctx, `!document.querySelector('.ref-skill-scope')`, 10000), 'cancel');
+    await ctx.cdp.evalJs(`document.querySelector('.ref-send-btn')?.click()`);
+    ctx.assertH('H-SCOPE-REOPEN', await waitJs(ctx, `document.querySelector('.ref-skill-scope')`, 15000), 'reopen');
+    // info 确认关闭对话框
+    await ctx.cdp.evalJs(`document.querySelector('.ref-skill-scope-btn--primary')?.click()`);
+    ctx.assertH('H-SCOPE-CONFIRM', await waitJs(ctx, `!document.querySelector('.ref-skill-scope')`, 10000), 'confirm');
+    // info 若创建流已开始，点击停止避免遗留后台任务
+    if (await waitJs(ctx, `document.querySelector('.ref-send-btn.is-stop')`, 8000)) {
+      await ctx.cdp.evalJs(`document.querySelector('.ref-send-btn.is-stop')?.click()`);
+    }
+    ctx.addCriteria('R1', '作用域对话框取消后可通过再次发送重新打开，确认后关闭且不卡死');
+    ctx.addCriteria('R2', '有工作区时「当前项目」选项应可选，对话框文案与作用域语义正确');
+  },
+});
+
+/** W02-C08 显式：设置页技能列表可见性（CDP 打开设置→技能区） */
+const c08 = ex('W02-C08', exemptPair(EXEMPT_UI), {
+  timeoutMs: 300_000,
+  async run(ctx) {
+    // info 打开设置技能区
+    const opened = await openSkillsSettings(ctx);
+    ctx.assertH('H-SETTINGS-OPEN', opened, `opened=${opened}`);
+    // info 主动刷新磁盘技能，确保项目级 stress-demo 参与渲染
+    await ctx.cdp.evalJs(`(() => { const s = document.querySelector('#agent-skills-h')?.closest('section'); const b = [...(s?.querySelectorAll('button') ?? [])].find((x) => /刷新|rescan|refresh/i.test(x.textContent || '') || /扫描|rescan/i.test(x.title || '')); if (b) b.click(); })()`);
+    await sleep(1500);
+    // info 读取技能区渲染实况
+    const info = await ctx.cdp.evalJs(`(() => { const s = document.querySelector('#agent-skills-h')?.closest('section'); if (!s) return null; const cards = [...s.querySelectorAll('.ref-settings-agent-skill-disk-card')]; const stress = cards.find((c) => (c.textContent || '').includes('stress-demo')); return { header: true, inherited: s.querySelectorAll('details .ref-settings-agent-skill-disk-card').length, stress: !!stress, project: !!stress?.querySelector('.ref-settings-agent-origin-badge--project'), text: (s.textContent || '').slice(0, 4000) }; })()`);
+    ctx.assertH('H-SKILL-SECTION', info?.header === true, `info=${JSON.stringify(info)?.slice(0, 120)}`);
+    ctx.assertH('H-BUILTIN-VISIBLE', (info?.inherited ?? 0) > 0 || /skill-creator/i.test(String(info?.text ?? '')), `inherited=${info?.inherited}`);
+    ctx.assertH('H-STRESS-DEMO-VISIBLE', info?.stress === true && info?.project === true, `stress=${info?.stress} project=${info?.project}`);
+    ctx.addCriteria('R1', '技能列表应同时渲染内置/继承技能与 stress-demo，且 stress-demo 标注当前项目来源');
+    ctx.addCriteria('R2', '来源分组标注可区分，不出现转录与磁盘中都不存在的技能名');
+  },
+});
+
+/** 波次导出（W02 下半：C05–C08 + C05F/C06F，共 6 用例） */
+export default {
+  wave: 'W02',
+  title: '指定技能输入——技能系统',
+  cases: [c05, c05f, c06, c06f, c07, c08],
+};
