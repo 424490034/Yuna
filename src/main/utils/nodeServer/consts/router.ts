@@ -1404,6 +1404,10 @@ export enum NodeIPCServerUrl {
   IdeDapVariables = '/ide/dap/variables',
   // info IDE 调试适配器清单（内置登记 + 本机可用性 + 安装提示）
   IdeDapAdapters = '/ide/dap/adapters',
+  // info IDE 调试执行面（服务端审批通过后执行调试动作）
+  IdeDapAction = '/ide/dap/action',
+  // info IDE 调试断点面（设置/移除/列出源码断点，支持未启动会话的待应用断点）
+  IdeDapBreakpoints = '/ide/dap/breakpoints',
 }
 
 export enum RequestRequestEnum {

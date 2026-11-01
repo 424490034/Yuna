@@ -73,18 +73,18 @@ function clearPending(sessionId: string): void {
 
 /** 组装事件载荷（会话列表在发送时刻取最新快照） */
 function buildPayload(change: DapSessionChange): IdeDapStateEventPayload {
-  const { summary } = change;
+  const summary = change.summary;
   return {
     type: 'ide_dap_state',
-    threadId: summary.threadId,
-    sessionId: summary.id,
+    threadId: summary?.threadId ?? change.threadId ?? '',
+    sessionId: summary?.id ?? '',
     kind: change.kind,
-    ...(summary.stopReason !== undefined ? { stopReason: summary.stopReason } : {}),
-    ...(summary.dapThreadId !== undefined ? { dapThreadId: summary.dapThreadId } : {}),
-    ...(summary.frameId !== undefined ? { frameId: summary.frameId } : {}),
-    ...(summary.source !== undefined ? { source: summary.source } : {}),
-    ...(summary.line !== undefined ? { line: summary.line } : {}),
-    ...(summary.column !== undefined ? { column: summary.column } : {}),
+    ...(summary?.stopReason !== undefined ? { stopReason: summary.stopReason } : {}),
+    ...(summary?.dapThreadId !== undefined ? { dapThreadId: summary.dapThreadId } : {}),
+    ...(summary?.frameId !== undefined ? { frameId: summary.frameId } : {}),
+    ...(summary?.source !== undefined ? { source: summary.source } : {}),
+    ...(summary?.line !== undefined ? { line: summary.line } : {}),
+    ...(summary?.column !== undefined ? { column: summary.column } : {}),
     sessions: dapSessionManager.listSessions(),
   };
 }
@@ -95,7 +95,8 @@ function buildPayload(change: DapSessionChange): IdeDapStateEventPayload {
  * @param change 会话变更
  */
 export function handleDapSessionChange(sink: DapStateEventSink, change: DapSessionChange): void {
-  const sessionId = change.summary.id;
+  // info 无会话的 pending 断点变更以线程键参与合并，避免不同线程互相覆盖
+  const sessionId = change.summary?.id ?? `pending:${change.threadId ?? ''}`;
   const terminal = change.kind === 'exited' || change.kind === 'terminated';
   clearPending(sessionId);
   if (terminal) {

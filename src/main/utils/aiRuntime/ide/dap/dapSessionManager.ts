@@ -107,18 +107,37 @@ export type DapSessionChangeKind =
   | 'continued'
   | 'exited'
   | 'terminated'
-  | 'sessionListChanged';
+  | 'sessionListChanged'
+  | 'breakpointsChanged';
 
 /** 会话状态变更通知 */
 export interface DapSessionChange {
   /** 变更种类 */
   kind: DapSessionChangeKind;
-  /** 关联会话摘要 */
-  summary: DapSessionSummary;
+  /** 关联会话摘要（pending 断点变更无会话时缺省） */
+  summary?: DapSessionSummary;
+  /** 变更所属线程（pending 断点变更无会话摘要时使用） */
+  threadId?: string;
 }
 
 /** 会话状态变更监听器 */
 export type DapSessionChangeListener = (change: DapSessionChange) => void;
+
+/** 源码断点条目（对外只读视图，file 恒为绝对路径） */
+export interface DapBreakpointItem {
+  /** 源文件（绝对路径） */
+  file: string;
+  /** 行号 */
+  line: number;
+  /** 条件 */
+  condition?: string;
+  /** 命中条件 */
+  hitCondition?: string;
+  /** 适配器是否确认 */
+  verified?: boolean;
+  /** 未确认原因 */
+  message?: string;
+}
 
 /** 断点输入 */
 export interface DapSourceBreakpointInput {
@@ -255,10 +274,67 @@ interface ManagedSession {
 /** 默认启动等待停止时长（毫秒） */
 const DEFAULT_STOP_WAIT_MS = 3000;
 
+/** 断点文件归一（斜杠统一，供跨平台比较） */
+function normalizeBreakpointFile(file: string): string {
+  return file.replace(/\\/g, '/');
+}
+
+/** 转换为对外断点条目 */
+function toBreakpointItem(file: string, entry: DapSourceBreakpointInput): DapBreakpointItem {
+  return {
+    file,
+    line: entry.line,
+    ...(entry.condition ? { condition: entry.condition } : {}),
+    ...(entry.hitCondition ? { hitCondition: entry.hitCondition } : {}),
+    ...(entry.verified !== undefined ? { verified: entry.verified } : {}),
+    ...(entry.message ? { message: entry.message } : {}),
+  };
+}
+
+/** 断点排序（文件 → 行号） */
+function sortBreakpointItems(items: DapBreakpointItem[]): DapBreakpointItem[] {
+  return items.sort((left, right) => {
+    const byFile = normalizeBreakpointFile(left.file).localeCompare(
+      normalizeBreakpointFile(right.file),
+    );
+    return byFile !== 0 ? byFile : left.line - right.line;
+  });
+}
+
+/** 合并启动初始断点与待应用断点（显式入参优先，去重键为文件+行号） */
+function mergeLaunchBreakpoints(
+  initial: readonly DapSourceBreakpointInput[],
+  pending: readonly DapBreakpointItem[],
+): DapSourceBreakpointInput[] {
+  const merged: DapSourceBreakpointInput[] = [...initial];
+  const seen = new Set(
+    initial.map((entry) => `${normalizeBreakpointFile(entry.file)}\u0000${entry.line}`),
+  );
+  for (const item of pending) {
+    const key = `${normalizeBreakpointFile(item.file)}\u0000${item.line}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    merged.push({
+      file: item.file,
+      line: item.line,
+      ...(item.condition ? { condition: item.condition } : {}),
+      ...(item.hitCondition ? { hitCondition: item.hitCondition } : {}),
+    });
+  }
+  return merged;
+}
+
 /** 会话管理器 */
 export class DapSessionManager {
   /** 线程 → 会话 */
   private readonly sessions = new Map<string, ManagedSession>();
+  /** 线程 → 待应用断点（未启动会话时暂存，launch 时合并应用） */
+  private readonly pendingBreakpoints = new Map<
+    string,
+    Map<string, DapSourceBreakpointInput[]>
+  >();
   /** 活跃线程 */
   private activeThreadId: string | undefined;
   /** 空闲清理定时器 */
@@ -285,9 +361,34 @@ export class DapSessionManager {
     } catch {
       return;
     }
+    this.emitChange({ kind, summary });
+  }
+
+  /** 通知断点变更（无会话的 pending 变更只携带线程） */
+  private notifyBreakpointsChanged(threadId: string, managed?: ManagedSession): void {
+    if (this.changeListeners.size === 0) {
+      return;
+    }
+    let summary: DapSessionSummary | undefined;
+    if (managed) {
+      try {
+        summary = this.snapshot(managed);
+      } catch {
+        summary = undefined;
+      }
+    }
+    this.emitChange({
+      kind: 'breakpointsChanged',
+      threadId,
+      ...(summary !== undefined ? { summary } : {}),
+    });
+  }
+
+  /** 分发变更（单个监听器异常不影响其余监听器） */
+  private emitChange(change: DapSessionChange): void {
     for (const listener of [...this.changeListeners]) {
       try {
-        listener({ kind, summary });
+        listener(change);
       } catch {
         // info 单个监听器异常不影响其余监听器
       }
@@ -333,6 +434,8 @@ export class DapSessionManager {
     if (input.processApproved !== true) {
       throw new Error('DAP 启动需要用户审批');
     }
+    // info 启动内 disposeThread 会清空 pending：先取快照，失败时回滚
+    const pendingBreakpoints = this.listPendingBreakpoints(input.threadId);
     this.ensureCleanupTimer();
     if (!input.parentThreadId) {
       this.ensureLaunchSlot();
@@ -455,7 +558,10 @@ export class DapSessionManager {
       summary.capabilities = init.body ?? {};
       summary.needsConfigurationDone =
         summary.capabilities.supportsConfigurationDoneRequest === true;
-      for (const breakpoint of input.breakpoints ?? []) {
+      for (const breakpoint of mergeLaunchBreakpoints(
+        input.breakpoints ?? [],
+        pendingBreakpoints,
+      )) {
         await this.setBreakpoint(
           breakpoint.file,
           breakpoint.line,
@@ -498,9 +604,13 @@ export class DapSessionManager {
       } else {
         summary.state = 'running';
       }
+      // info 初始断点全部应用成功：清空该线程待应用断点
+      this.pendingBreakpoints.delete(input.threadId);
       return this.snapshot(managed);
     } catch (error) {
       this.disposeThread(input.threadId);
+      // info 启动失败：回滚待应用断点，避免用户 gutter 断点丢失
+      this.restorePendingBreakpoints(input.threadId, pendingBreakpoints);
       throw error;
     }
   }
@@ -643,7 +753,7 @@ export class DapSessionManager {
     }
   }
 
-  /** 设置源断点（同文件同位置覆盖，保留其它行） */
+  /** 设置源断点（同文件同位置覆盖，保留其它行；无会话时写入待应用表） */
   async setBreakpoint(
     file: string,
     line: number,
@@ -651,6 +761,9 @@ export class DapSessionManager {
     hitCondition?: string,
     threadId?: string,
   ): Promise<Record<string, unknown> | undefined> {
+    if (!this.resolveSession(threadId)) {
+      return this.setPendingBreakpoint(threadId ?? '', file, line, condition, hitCondition);
+    }
     const managed = this.requireSession(threadId);
     return this.enqueueBreakpoint(managed, async () => {
       const absolute = path.resolve(managed.cwd, file);
@@ -668,8 +781,12 @@ export class DapSessionManager {
     });
   }
 
-  /** 移除源断点（保留其它行） */
+  /** 移除源断点（保留其它行；无会话时从待应用表移除） */
   async removeBreakpoint(file: string, line: number, threadId?: string): Promise<void> {
+    if (!this.resolveSession(threadId)) {
+      this.removePendingBreakpoint(threadId ?? '', file, line);
+      return;
+    }
     const managed = this.requireSession(threadId);
     await this.enqueueBreakpoint(managed, async () => {
       const absolute = path.resolve(managed.cwd, file);
@@ -678,6 +795,115 @@ export class DapSessionManager {
       );
       await this.syncSourceBreakpoints(managed, absolute, current);
     });
+  }
+
+  /** 列出会话源码断点（file 缺省返回全部；threadId 缺省聚合全部会话） */
+  listSourceBreakpoints(threadId?: string, file?: string): DapBreakpointItem[] {
+    const targets =
+      threadId !== undefined
+        ? [this.sessions.get(threadId)].filter(
+            (managed): managed is ManagedSession => managed !== undefined,
+          )
+        : [...this.sessions.values()];
+    const expected = file ? normalizeBreakpointFile(file) : undefined;
+    const items: DapBreakpointItem[] = [];
+    for (const managed of targets) {
+      for (const [absolute, entries] of managed.sourceBreakpoints) {
+        if (expected && normalizeBreakpointFile(absolute) !== expected) {
+          continue;
+        }
+        for (const entry of entries) {
+          items.push(toBreakpointItem(absolute, entry));
+        }
+      }
+    }
+    return sortBreakpointItems(items);
+  }
+
+  /** 列出待应用断点（未启动会话的 gutter 断点；file 缺省返回全部） */
+  listPendingBreakpoints(threadId: string, file?: string): DapBreakpointItem[] {
+    const table = this.pendingBreakpoints.get(threadId);
+    if (!table) {
+      return [];
+    }
+    const expected = file ? normalizeBreakpointFile(file) : undefined;
+    const items: DapBreakpointItem[] = [];
+    for (const [absolute, entries] of table) {
+      if (expected && normalizeBreakpointFile(absolute) !== expected) {
+        continue;
+      }
+      for (const entry of entries) {
+        items.push(toBreakpointItem(absolute, entry));
+      }
+    }
+    return sortBreakpointItems(items);
+  }
+
+  /** 写入待应用断点（同文件同位置覆盖），并通知断点变更 */
+  private setPendingBreakpoint(
+    threadId: string,
+    file: string,
+    line: number,
+    condition?: string,
+    hitCondition?: string,
+  ): Record<string, unknown> {
+    const absolute = path.isAbsolute(file) ? path.normalize(file) : path.resolve(file);
+    const table = this.pendingBreakpoints.get(threadId) ?? new Map<string, DapSourceBreakpointInput[]>();
+    const current = (table.get(absolute) ?? []).filter((entry) => entry.line !== line);
+    const entry: DapSourceBreakpointInput = {
+      file: absolute,
+      line,
+      ...(condition ? { condition } : {}),
+      ...(hitCondition ? { hitCondition } : {}),
+    };
+    current.push(entry);
+    current.sort((left, right) => left.line - right.line);
+    table.set(absolute, current);
+    this.pendingBreakpoints.set(threadId, table);
+    this.notifyBreakpointsChanged(threadId);
+    return { breakpoints: [toBreakpointItem(absolute, entry)], pending: true };
+  }
+
+  /** 移除待应用断点（文件无剩余行时移除文件键），并通知断点变更 */
+  private removePendingBreakpoint(threadId: string, file: string, line: number): void {
+    const table = this.pendingBreakpoints.get(threadId);
+    if (!table) {
+      return;
+    }
+    const absolute = path.isAbsolute(file) ? path.normalize(file) : path.resolve(file);
+    const current = (table.get(absolute) ?? []).filter((entry) => entry.line !== line);
+    if (current.length === 0) {
+      table.delete(absolute);
+    } else {
+      table.set(absolute, current);
+    }
+    if (table.size === 0) {
+      this.pendingBreakpoints.delete(threadId);
+    }
+    this.notifyBreakpointsChanged(threadId);
+  }
+
+  /** 回滚待应用断点（启动失败时恢复用户 gutter 断点） */
+  private restorePendingBreakpoints(
+    threadId: string,
+    items: readonly DapBreakpointItem[],
+  ): void {
+    if (items.length === 0) {
+      return;
+    }
+    const table = new Map<string, DapSourceBreakpointInput[]>();
+    for (const item of items) {
+      const absolute = path.isAbsolute(item.file) ? path.normalize(item.file) : path.resolve(item.file);
+      const entries = table.get(absolute) ?? [];
+      entries.push({
+        file: absolute,
+        line: item.line,
+        ...(item.condition ? { condition: item.condition } : {}),
+        ...(item.hitCondition ? { hitCondition: item.hitCondition } : {}),
+      });
+      table.set(absolute, entries);
+    }
+    this.pendingBreakpoints.set(threadId, table);
   }
 
   /** 设置函数断点（同名覆盖） */
@@ -826,6 +1052,8 @@ export class DapSessionManager {
         }
       }
     }
+    // info 验证结果已回写会话断点表：通知渲染层拉取最新列表
+    this.notifyBreakpointsChanged(managed.summary.threadId, managed);
     return primary;
   }
 
@@ -1156,8 +1384,9 @@ export class DapSessionManager {
     }
   }
 
-  /** 清理线程会话（级联子会话） */
+  /** 清理线程会话（级联子会话；同时清空该线程待应用断点） */
   disposeThread(threadId: string): void {
+    this.pendingBreakpoints.delete(threadId);
     const managed = this.sessions.get(threadId);
     if (!managed) {
       return;

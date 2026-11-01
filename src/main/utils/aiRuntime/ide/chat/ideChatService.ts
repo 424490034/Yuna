@@ -4857,7 +4857,7 @@ function toGateCallArgs(input: unknown): Record<string, unknown> {
  * shell 写法兼容旧 Bash 工具名；写类工具 path 取 file_path/path 宽松字段；
  * 能力工具（computer/browser）以完整调用入参装配，ruleContent 可按入参内容级命中。
  */
-function resolveToolGateDecision(
+export function resolveToolGateDecision(
   interaction: IdeInteractionContext,
   toolName: string,
   args: Record<string, unknown>,

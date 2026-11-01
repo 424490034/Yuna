@@ -26,6 +26,8 @@ import {
   handleDapVariables,
 } from '../../server/ideAsync/dapQuery'
 import { handleDapAdapters } from '../../server/ideAsync/dapAdapterQuery'
+import { handleDapAction } from '../../server/ideAsync/dapAction'
+import { handleDapBreakpoints } from '../../server/ideAsync/dapBreakpoints'
 
 export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeTerminalRpc]: ideTerminalRpc,
@@ -55,4 +57,7 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeDapScopes]: handleDapScopes,
   [NodeIPCServerUrl.IdeDapVariables]: handleDapVariables,
   [NodeIPCServerUrl.IdeDapAdapters]: handleDapAdapters,
+  // info 调试执行面与断点面（执行类动作经服务端审批；断点面向 gutter 直连）
+  [NodeIPCServerUrl.IdeDapAction]: handleDapAction,
+  [NodeIPCServerUrl.IdeDapBreakpoints]: handleDapBreakpoints,
 }

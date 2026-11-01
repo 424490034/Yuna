@@ -64,6 +64,8 @@ import {
   resumeSubagentFromInit,
   runBtwQuestion,
 } from '../../../aiRuntime/ide/chat/ideChatService';
+// info 线程删除联动清理该线程调试会话（含 pending 断点）
+import { disposeDapSession } from '../../../aiRuntime/ide/dap/dapToolSession';
 import {
   applyCompactionReusePatch,
   normalizeCompactionReuseStateMap,
@@ -6727,6 +6729,8 @@ async function dispatchChatRpcAction(
       removeIdeTeamSessionRecord(threadId);
       // info 终端域 ACP 会话联动关闭（无渲染层 binding 时同样需要；解除进程级路由标记）
       closeTerminalAcpSession(threadId);
+      // info 调试域会话联动清理（含未启动会话的 pending 断点，防线程删除后残留）
+      disposeDapSession(threadId);
       // info 联动解锁挂起交互门（abortIdeChat 已触发 abort 信号，此处兜底清理注册表）
       abortInteractionWaitersForThread(threadId);
       // info 联动失效会话范围审批记忆（approve-for-session：会话结束记忆失效）
