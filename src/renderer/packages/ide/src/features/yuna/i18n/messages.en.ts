@@ -3179,7 +3179,7 @@ export const messagesEn: Record<string, string> = {
   'agentSettings.xdevInlineDesc': 'Comma-separated device names or globs always inlined into the top-level tool array.',
   'agentSettings.xdevInlinePlaceholder': 'e.g. mcp__github__*, leave empty for none',
   'agentSettings.costGateTitle': 'Cost budgets',
-  'agentSettings.costGateDesc': 'Two tiers of USD budget gates: per-session cumulative and per-day cross-session. Once either is exhausted, further turns are refused; 0 = unlimited.',
+  'agentSettings.costGateDesc': 'Two tiers of USD budget gates: per-session cumulative and per-day cross-session. Once either is exhausted, further turns are refused; subagent and team traffic count toward the budget; 0 = unlimited.',
   'agentSettings.costGateSessionLabel': 'Session budget (USD)',
   'agentSettings.costGateSessionHintActive': 'Further turns stop once this session\u2019s cumulative spend reaches the budget.',
   'agentSettings.costGateDailyLabel': 'Daily budget (USD)',

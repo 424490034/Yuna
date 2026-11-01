@@ -3107,7 +3107,7 @@ export const messagesZhCN: Record<string, string> = {
   'agentSettings.xdevInlineDesc': '逗号分隔的设备名或通配符，命中的设备始终内联到顶层工具数组。',
   'agentSettings.xdevInlinePlaceholder': '如 mcp__github__*，留空则不强制',
   'agentSettings.costGateTitle': '成本预算',
-  'agentSettings.costGateDesc': '两档美元预算闸：单会话累计与单日跨会话累计，任一耗尽即拒付后续轮次；0 = 不限。',
+  'agentSettings.costGateDesc': '两档美元预算闸：单会话累计与单日跨会话累计，任一耗尽即拒付后续轮次；子代理与团队流量计入预算；0 = 不限。',
   'agentSettings.costGateSessionLabel': '会话预算（美元）',
   'agentSettings.costGateSessionHintActive': '本会话累计花费达到该预算后停止后续轮次。',
   'agentSettings.costGateDailyLabel': '单日预算（美元）',
