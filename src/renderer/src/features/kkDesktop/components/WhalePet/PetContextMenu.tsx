@@ -37,11 +37,12 @@ export type PetContextMenuProps = {
   onClose: () => void;
 };
 
-/** 菜单浮层（覆盖窗口接收外部点击关闭） */
+/** 菜单浮层（覆盖窗口接收外部点击关闭；no-drag 覆盖根容器 drag 继承） */
 const MenuOverlay = styled.div`
   position: fixed;
   inset: 0;
   z-index: 900;
+  -webkit-app-region: no-drag;
 `;
 
 /** 菜单面板 */
@@ -55,6 +56,7 @@ const MenuPanel = styled.div<{ $x: number; $y: number }>`
   background: rgba(24, 26, 32, 0.96);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
   z-index: 901;
+  -webkit-app-region: no-drag;
 `;
 
 /** 菜单项行 */

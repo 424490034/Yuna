@@ -16,7 +16,7 @@ const BUCKET_COLORS = {
   output: '#8b5cf6',
 } as const;
 
-/** 弹层容器 */
+/** 弹层容器（no-drag：挂载于 drag 根容器下，须显式覆盖继承） */
 const BoardShell = styled.div`
   position: absolute;
   top: 50%;
@@ -29,6 +29,7 @@ const BoardShell = styled.div`
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
   z-index: 100;
   backdrop-filter: blur(12px);
+  -webkit-app-region: no-drag;
 `;
 
 /** 头部行 */
