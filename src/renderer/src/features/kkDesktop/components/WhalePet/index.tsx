@@ -22,7 +22,7 @@ import { PetContextMenu, type PetMenuItemId } from './PetContextMenu';
 import { ANIMATION_GROUPS } from './consts/animations';
 import { PET_PHRASES, pickPhrase } from './consts/phrases';
 import { clamp } from './utils/schedule';
-import { usePetSettingsUpdate, usePetDesktopHide, usePetDesktopClose, usePetDesktopOpenSettings } from '../../../../apis/ai/petDesktop';
+import { usePetSettingsUpdate, usePetDesktopHide, usePetDesktopClose, usePetDesktopOpenSettings, usePetDesktopUsageReport } from '../../../../apis/ai/petDesktop';
 import { usePetVoiceInput } from './hooks/usePetVoiceInput';
 
 /** 宠物显示尺寸夹取区间（px，与设置存储/RPC 白名单一致），实际值取设置快照 */
@@ -246,17 +246,31 @@ export const WhalePet: React.FC = () => {
     voiceInput.clearTranscript();
   }, [voiceInput.transcript, showMessage, voiceInput]);
 
-  /** 📊 看板开关切换 */
-  const handleBoardToggle = useCallback(() => {
-    setBoardOpen((prev) => !prev);
-  }, []);
-
   /** 隐藏桌宠请求（走 nodeServer 隐藏窗口，控制中心磁贴可再唤出） */
   const [, fetchPetHide] = usePetDesktopHide();
   /** 退出桌宠请求（彻底销毁窗口） */
   const [, fetchPetClose] = usePetDesktopClose();
   /** 桌宠设置跳转请求（主进程聚焦 ide 并广播 openSettingsNav） */
   const [, fetchOpenSettings] = usePetDesktopOpenSettings();
+  /** 用量报表即时构建请求（主进程构建后经事件桥推送） */
+  const [, fetchUsageReport] = usePetDesktopUsageReport();
+
+  /** 📊 看板开关切换（角标按钮；打开时触发报表即时刷新） */
+  const handleBoardToggle = useCallback(() => {
+    setBoardOpen((prev) => {
+      if (!prev) {
+        void fetchUsageReport().catch(() => undefined);
+      }
+      return !prev;
+    });
+  }, [fetchUsageReport]);
+
+  /** 挂载即拉取一次用量报表（窗口重建后看板前置数据兜底） */
+  const mountReportRef = useRef(fetchUsageReport);
+  mountReportRef.current = fetchUsageReport;
+  useEffect(() => {
+    void mountReportRef.current().catch(() => undefined);
+  }, []);
 
   /** 菜单关闭 */
   const handleMenuClose = useCallback(() => {
@@ -275,7 +289,13 @@ export const WhalePet: React.FC = () => {
   const handleMenuSelect = useCallback(
     (id: PetMenuItemId) => {
       if (id === 'board') {
-        setBoardOpen((prev) => !prev);
+        setBoardOpen((prev) => {
+          // info 打开看板时触发报表即时刷新（数据经事件桥推送回填）
+          if (!prev) {
+            void fetchUsageReport().catch(() => undefined);
+          }
+          return !prev;
+        });
         return;
       }
       if (id === 'voice') {
@@ -302,7 +322,7 @@ export const WhalePet: React.FC = () => {
       }
       // info weather/balance 二期接入（依赖宿主 API），置灰不响应
     },
-    [voiceInput, interaction, fetchOpenSettings, fetchPetHide, fetchPetClose],
+    [voiceInput, interaction, fetchOpenSettings, fetchPetHide, fetchPetClose, fetchUsageReport],
   );
 
   /** 右键事件（宠物区原生 contextmenu；记录窗口内视口坐标） */

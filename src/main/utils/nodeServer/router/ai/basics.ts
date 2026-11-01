@@ -88,6 +88,7 @@ import AISubagentRouter from './subagent';
 import PetDesktopStatusFunc from '../../server/ai/petDesktop/status';
 import PetDesktopCloseFunc from '../../server/ai/petDesktop/close';
 import PetDesktopOpenSettingsFunc from '../../server/ai/petDesktop/openSettings';
+import PetDesktopUsageReportFunc from '../../server/ai/petDesktop/usageReport';
 import PetDesktopOpenFunc from '../../server/ai/petDesktop/open';
 import PetDesktopShowFunc from '../../server/ai/petDesktop/show';
 import PetDesktopHideFunc from '../../server/ai/petDesktop/hide';
@@ -257,6 +258,7 @@ export default {
   [NodeIPCServerUrl.PetDesktopFocusThread]: PetDesktopFocusThreadFunc,
   [NodeIPCServerUrl.PetDesktopOpenSettings]: PetDesktopOpenSettingsFunc,
   [NodeIPCServerUrl.PetDesktopVoiceStatus]: PetDesktopVoiceStatusFunc,
+  [NodeIPCServerUrl.PetDesktopUsageReport]: PetDesktopUsageReportFunc,
   [NodeIPCServerUrl.PetSettingsUpdate]: PetSettingsUpdateFunc,
 
   // 本地模型管理

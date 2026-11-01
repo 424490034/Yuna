@@ -154,6 +154,8 @@ export enum NodeIPCServerUrl {
   // info 桌宠右键跳转 ide 设置页桌宠区块
   PetDesktopOpenSettings = '/ai/petDesktop/open-settings',
   PetDesktopVoiceStatus = '/ai/petDesktop/voice-status',
+  // info 桌宠用量报表即时构建（看板打开时刷新）
+  PetDesktopUsageReport = '/ai/petDesktop/usage-report',
   PetSettingsUpdate = '/ai/petDesktop/settings/update',
 
   // info 视频剪辑合成接口

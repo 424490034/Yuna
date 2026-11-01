@@ -268,6 +268,11 @@ const pushEvent = (event: PetIdeEvent): void => {
   petWindow.webContents.send(PET_DESKTOP_EVENT_CHANNEL, event);
 };
 
+/** 构建并推送用量报表（挂载首次拉取与看板打开刷新共用） */
+export function pushUsageReport(): void {
+  pushEvent(buildUsageReport());
+}
+
 /** 读取线程标题（快照 threads 中查 title；查不到回退 threadId） */
 const readThreadTitle = (threadId: string): string => {
   try {

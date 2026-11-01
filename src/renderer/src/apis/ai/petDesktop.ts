@@ -85,6 +85,13 @@ export const usePetVoiceStatus = () =>
     method: 'post',
   });
 
+/** 用量报表即时构建（主进程构建后经事件桥推送窗口；看板打开时触发） */
+export const usePetDesktopUsageReport = () =>
+  useRequest<null>(
+    { url: NodeIPCServerUrl.PetDesktopUsageReport, method: 'post' },
+    { manual: true },
+  );
+
 /** 语音转写请求体（audioBase64 不含 data: 前缀） */
 export interface PetSttTranscribeBody {
   /** 音频 base64 数据 */
