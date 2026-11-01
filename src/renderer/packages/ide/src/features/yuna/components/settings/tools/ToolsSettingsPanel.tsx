@@ -1,5 +1,5 @@
 /**
- * 工具聚合设置面板：编码 CLI / 语言服务器 两 tab。
+ * 工具聚合设置面板：编码 CLI / 语言服务器 / 调试适配器 / 内置工具 四 tab。
  */
 
 import { Suspense, lazy, useCallback, useState } from 'react';
@@ -17,9 +17,12 @@ const SettingsLanguageServersPanel = lazy(() =>
 const BuiltinToolsPanel = lazy(() =>
 	import('./BuiltinToolsPanel').then((m) => ({ default: m.BuiltinToolsPanel })),
 );
+const SettingsDebugAdaptersPanel = lazy(() =>
+	import('./SettingsDebugAdaptersPanel').then((m) => ({ default: m.SettingsDebugAdaptersPanel })),
+);
 
 /** 工具聚合面板 tab id */
-export type ToolsSettingsTabId = 'codeCli' | 'languageServers' | 'builtinTools';
+export type ToolsSettingsTabId = 'codeCli' | 'languageServers' | 'debugAdapters' | 'builtinTools';
 
 /** 面板入参（自 SettingsPage 透传） */
 export interface ToolsSettingsPanelProps {
@@ -45,6 +48,7 @@ export function ToolsSettingsPanel(props: ToolsSettingsPanelProps) {
 	const tabs: SettingsTabDefinition<ToolsSettingsTabId>[] = [
 		{ id: 'codeCli', label: t('settings.tab.codeCli') },
 		{ id: 'languageServers', label: t('settings.tab.languageServers') },
+		{ id: 'debugAdapters', label: t('settings.tab.debugAdapters') },
 		{ id: 'builtinTools', label: t('settings.tab.builtinTools') },
 	];
 
@@ -59,6 +63,11 @@ export function ToolsSettingsPanel(props: ToolsSettingsPanelProps) {
 			<SettingsTabBody hidden={tab !== 'languageServers'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
 					<SettingsLanguageServersPanel shell={props.shell} />
+				</Suspense>
+			</SettingsTabBody>
+			<SettingsTabBody hidden={tab !== 'debugAdapters'}>
+				<Suspense fallback={<SettingsPanelSkeleton />}>
+					<SettingsDebugAdaptersPanel shell={props.shell} />
 				</Suspense>
 			</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'builtinTools'}>
