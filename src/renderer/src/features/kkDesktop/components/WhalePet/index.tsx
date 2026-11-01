@@ -48,6 +48,15 @@ const PetLayer = styled.div<{ $size: number }>`
   width: ${({ $size }) => $size}px;
   height: ${({ $size }) => $size}px;
   -webkit-app-region: no-drag;
+  z-index: 10;
+`;
+
+/** 看板外部点击遮罩（铺满窗口透明层；z-index 低于看板与宠物区、高于其余内容） */
+const BoardBackdrop = styled.div`
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  -webkit-app-region: no-drag;
 `;
 
 /** 📊 看板切换按钮（宠物右上角小徽标） */
@@ -277,6 +286,11 @@ export const WhalePet: React.FC = () => {
     setContextMenu(null);
   }, []);
 
+  /** 看板外部点击关闭 */
+  const handleBoardClose = useCallback(() => {
+    setBoardOpen(false);
+  }, []);
+
   /** 指针/睡眠/拖动交互（拖动经窗口代理转发主进程移动窗口） */
   const interaction = usePetInteractions({
     animation,
@@ -445,6 +459,8 @@ export const WhalePet: React.FC = () => {
 
   return (
     <PetRoot>
+      {/* 📊 看板打开时的外部点击遮罩（位于宠物层之下；点击看板与宠物以外的区域即关闭） */}
+      {boardOpen && <BoardBackdrop onClick={handleBoardClose} />}
       {/* 📊 用量看板弹层（costEnabled 开启且有数据时可在宠物上方触发） */}
       {boardOpen && usageReport && (
         <UsageBoard

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import type { HourBucket, DayBucket } from '../../../../../../main/utils/petDesktop/petUsageCost';
 import { formatCost, formatTokens, formatHourLabel, formatDayLabel } from './utils/usageFormat';
@@ -217,8 +217,21 @@ export const UsageBoard: React.FC<UsageBoardProps> = ({
   const barTotal = (b: BucketLike): number =>
     metric === 'cost' ? b.total : b.inputTokens + b.outputTokens + b.cacheReadTokens + b.cacheWriteTokens;
 
+  /** 空白点击关闭（点在 shell 空隙/标题区时关闭；交互控件、汇总区与图表内部不触发） */
+  const handleShellClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      const target = event.target as HTMLElement;
+      /** 命中交互控件（按钮/tab）、汇总数据区或图表内部则不算空白 */
+      if (target.closest('button, svg, [data-board-info]')) {
+        return;
+      }
+      onClose();
+    },
+    [onClose],
+  );
+
   return (
-    <BoardShell>
+    <BoardShell onClick={handleShellClick}>
       <BoardHeader>
         <BoardTitle>📊 分时段用量</BoardTitle>
         <CloseButton onClick={onClose}>关闭</CloseButton>
@@ -229,7 +242,7 @@ export const UsageBoard: React.FC<UsageBoardProps> = ({
         <ViewTab $active={metric === 'cost'} onClick={() => setMetric('cost')}>花费</ViewTab>
         <ViewTab $active={metric === 'tokens'} onClick={() => setMetric('tokens')}>token</ViewTab>
       </ViewTabs>
-      <SummaryRow>
+      <SummaryRow data-board-info>
         <SummaryCell>
           <SummaryLabel>近 24 小时</SummaryLabel>
           <SummaryValue>{formatCost(recent24h.total)}</SummaryValue>

@@ -7,8 +7,8 @@ export const PET_WINDOW_H_PADDING_PX = 40;
 /** 宠物窗口最小宽度（px） */
 export const PET_WINDOW_MIN_WIDTH_PX = 320;
 
-/** 看板模式窗口尺寸（容纳 560x320 看板 + 内边距） */
-export const PET_BOARD_WINDOW = { width: 608, height: 400 };
+/** 看板模式窗口尺寸（容纳 560x320 看板 + 四周外部点击缓冲区） */
+export const PET_BOARD_WINDOW = { width: 760, height: 480 };
 
 /** 宠物位置屏幕边距（px） */
 export const PET_POSITION_PADDING_PX = 8;
