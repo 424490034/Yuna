@@ -214,6 +214,13 @@ function createKKDesktopWin(): BrowserWindow {
   const initial = buildInitialBounds();
   prePeekBounds = null;
   dragBaseBounds = null;
+  // info 按形态边长计算宠物在初始窗口内的铺放坐标（底部居中；推送渲染层定位）
+  const initPetEdge = getPetSettingsStore().getSettings().skin === 'orb' ? ORB_PET_SIZE : getPetSettingsStore().getSettings().size;
+  currentPetInWindow = {
+    x: Math.round((initial.width - initPetEdge) / 2),
+    y: initial.height - initPetEdge,
+  };
+  currentPetBoard = null;
   kkDesktopWin = new BrowserWindow({
     title: 'Yuna 桌面宠物',
     show: false,

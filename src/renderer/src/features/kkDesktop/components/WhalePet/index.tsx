@@ -304,11 +304,14 @@ export const WhalePet: React.FC = () => {
   /** 形态宠物边长（精灵球固定 112，鲸鱼娘取设置尺寸；铺放兜底与穿透上报共用） */
   const petEdge = isOrb ? 112 : petSize;
 
-  /** 铺放坐标：宠物默认底部居中（主进程布局推送前兜底），看板用主进程规划坐标 */
-  const petLayout = useMemo(
-    () => petWindow.layout?.pet ?? { x: Math.round((window.innerWidth - petEdge) / 2), y: window.innerHeight - petEdge },
-    [petWindow.layout, petEdge],
-  );
+  /** 铺放坐标：主进程推送优先（pet={0,0} 视为无效推送回退兜底），否则底部居中兜底 */
+  const petLayout = useMemo(() => {
+    const pushed = petWindow.layout?.pet;
+    if (pushed && (pushed.x > 0 || pushed.y > 0)) {
+      return pushed;
+    }
+    return { x: Math.round((window.innerWidth - petEdge) / 2), y: window.innerHeight - petEdge };
+  }, [petWindow.layout, petEdge]);
   const boardLayout = boardOpen ? petWindow.layout?.board ?? null : null;
 
   /** 可交互矩形上报（主进程光标守卫数据源；宠物/贴边/看板/菜单/气泡变化即刷新） */
