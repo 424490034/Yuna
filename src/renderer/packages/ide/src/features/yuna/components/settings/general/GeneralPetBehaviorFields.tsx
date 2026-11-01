@@ -180,7 +180,6 @@ export function GeneralPetBehaviorFields({ settings, saving, makeToggleHandler, 
 					onChange={handleSizeChange}
 				/>
 			</SliderRow>
-			{renderToggle('roamEnabled', 'settings.general.petRoam', 'settings.general.petRoamHint')}
 
 			<GroupTitle>{t('settings.general.petBehaviorGroup')}</GroupTitle>
 			{renderToggle('clickToIde', 'settings.general.petClickToIde', 'settings.general.petClickToIdeHint')}

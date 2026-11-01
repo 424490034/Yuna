@@ -28,7 +28,6 @@ const DEFAULT_SETTINGS: PetSettings = {
   nightCareMinutes: 20,
   theaterEnabled: true,
   size: 260,
-  roamEnabled: true,
   posX: null,
   posY: null,
   clickToIde: true,
@@ -190,7 +189,6 @@ class PetSettingsStore {
       nightCareMinutes: clampInt(raw?.nightCareMinutes, 5, 60, d.nightCareMinutes),
       theaterEnabled: raw?.theaterEnabled !== false,
       size: clampInt(raw?.size, 40, 400, d.size),
-      roamEnabled: raw?.roamEnabled !== false,
       posX: typeof raw?.posX === 'number' && Number.isFinite(raw.posX) ? raw.posX : null,
       posY: typeof raw?.posY === 'number' && Number.isFinite(raw.posY) ? raw.posY : null,
       clickToIde: raw?.clickToIde !== false,
@@ -226,7 +224,6 @@ class PetSettingsStore {
       nightCareMinutes: clampInt(patch.nightCareMinutes ?? current.nightCareMinutes, 5, 60, current.nightCareMinutes),
       theaterEnabled: patch.theaterEnabled ?? current.theaterEnabled,
       size: clampInt(patch.size ?? current.size, 40, 400, current.size),
-      roamEnabled: patch.roamEnabled ?? current.roamEnabled,
       posX:
         patch.posX === null || (typeof patch.posX === 'number' && Number.isFinite(patch.posX))
           ? patch.posX

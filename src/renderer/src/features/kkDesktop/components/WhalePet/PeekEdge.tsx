@@ -60,7 +60,7 @@ export const PeekEdge: React.FC<PeekEdgeProps> = ({ side, size, onWake, onEnter,
   );
 
   return (
-    <PeekBox $side={side} onClick={handleClick} onMouseEnter={onEnter} onMouseLeave={onLeave}>
+    <PeekBox $side={side} data-pet-hit onClick={handleClick} onMouseEnter={onEnter} onMouseLeave={onLeave}>
       <PeekImage src={peekEdgeSrc} $size={size} $side={side} alt="peek" />
     </PeekBox>
   );

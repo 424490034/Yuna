@@ -39,7 +39,6 @@ const baseSnapshot = {
     nightCareMinutes: 20,
     theaterEnabled: true,
     size: 260,
-    roamEnabled: true,
     posX: null,
     posY: null,
     clickToIde: true,
@@ -97,15 +96,17 @@ describe('petSettingsRpc', () => {
     expect(mockPushSnapshot).toHaveBeenCalledTimes(1);
   });
 
-  // info update：非法布尔/未知字段被剔除
+  // info update：非法布尔/未知字段全部剔除时拒绝写入（no-valid-fields）
   it('update 动作剔除非法类型与未知字段', async () => {
-    await idePetSettingsRpc(
+    const resp = await idePetSettingsRpc(
       buildRequest({
         action: 'update',
-        patch: { enabled: 'yes', unknownKey: 1, roamEnabled: false } as Record<string, unknown>,
+        patch: { enabled: 'yes', unknownKey: 1 } as Record<string, unknown>,
       }),
     );
-    expect(mockUpdateSettings).toHaveBeenCalledWith({ roamEnabled: false });
+    expect(resp.ok).toBe(false);
+    expect(resp.error).toBe('no-valid-fields');
+    expect(mockUpdateSettings).not.toHaveBeenCalled();
   });
 
   // info update：soundDataUrl 仅接受 data:audio/ 前缀或空串

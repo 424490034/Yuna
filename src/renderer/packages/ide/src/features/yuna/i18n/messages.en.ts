@@ -2136,8 +2136,6 @@ export const messagesEn: Record<string, string> = {
   'settings.general.petTheaterHint': 'The pet performs random skits.',
   'settings.general.petAppearanceGroup': 'Appearance',
   'settings.general.petSize': 'Size (px)',
-  'settings.general.petRoam': 'Free roaming',
-  'settings.general.petRoamHint': 'Let the pet wander along screen edges.',
   'settings.general.petBehaviorGroup': 'Behavior',
   'settings.general.petClickToIde': 'Click notice to open thread',
   'settings.general.petClickToIdeHint': 'Clicking a pet notice focuses the IDE window and jumps to the thread.',

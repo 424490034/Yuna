@@ -3,10 +3,7 @@ import {
   clampPetPosition,
   detectEdgeSide,
   pickRoamTarget,
-  ROAM_INTERVAL_MAX_MS,
-  ROAM_INTERVAL_MIN_MS,
 } from '../utils/roam';
-import { randomDelay } from '../utils/schedule';
 
 /** 宠物舞台位置（视口内绝对坐标，px） */
 export type PetPosition = { x: number; y: number };
@@ -14,15 +11,13 @@ export type PetPosition = { x: number; y: number };
 /** 贴边方向 */
 export type PeekSide = 'left' | 'right';
 
-/** 漫游引擎入参 */
+/** 位置引擎入参 */
 export type PetRoamOptions = {
   /** 宠物显示尺寸 */
   petSize: number;
-  /** 是否允许漫游 */
-  roamEnabled: boolean;
-  /** 固定位置 X（null=跟随漫游） */
+  /** 固定位置 X（null=用默认右下角） */
   posX: number | null;
-  /** 固定位置 Y（null=跟随漫游） */
+  /** 固定位置 Y（null=用默认右下角） */
   posY: number | null;
   /** 拖动开始回调 */
   onDragStartMove: () => void;
@@ -30,7 +25,7 @@ export type PetRoamOptions = {
   onDragSettle: (position: PetPosition, side: PeekSide | null) => void;
 };
 
-/** 漫游引擎控制器 */
+/** 位置引擎控制器 */
 export type PetRoamController = {
   /** 当前位置 */
   position: PetPosition;
@@ -42,23 +37,23 @@ export type PetRoamController = {
   dragMove: (delta: { x: number; y: number }) => void;
   /** 拖动结束（贴边判定） */
   dragEnd: () => void;
-  /** 唤出（从贴边回到漫游态） */
+  /** 唤出（从贴边回到原位） */
   wake: () => void;
   /** 固定到指定位置 */
   fixTo: (x: number, y: number) => void;
-  /** 立即随机漫游一步 */
-  roamOnce: () => void;
 };
 
-/** 视口内真漫游引擎（绝对坐标 + CSS 缓动；拖拽改坐标；贴边判定） */
+/** 宠物位置引擎（固定位置 + 用户拖动；无自动漫游） */
 export const usePetRoam = (options: PetRoamOptions): PetRoamController => {
-  /** 当前位置 state */
+  /** 当前位置 state（初始：设置位置或默认右下角） */
   const [position, setPosition] = useState<PetPosition>(() =>
-    pickRoamTarget(options.petSize),
+    options.posX !== null && options.posY !== null
+      ? clampPetPosition(options.posX, options.posY, options.petSize)
+      : pickRoamTarget(options.petSize),
   );
   /** 当前贴边方向 */
   const [peekSide, setPeekSide] = useState<PeekSide | null>(null);
-  /** 最新位置引用（定时器与回调闭包读取） */
+  /** 最新位置引用（回调闭包读取） */
   const positionRef = useRef(position);
   positionRef.current = position;
   /** 拖动会话起点 */
@@ -66,8 +61,6 @@ export const usePetRoam = (options: PetRoamOptions): PetRoamController => {
   /** 最新入参引用 */
   const optionsRef = useRef(options);
   optionsRef.current = options;
-  /** 漫游定时器 */
-  const roamTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   /** 落地设置位置 */
   const applyPosition = useCallback((next: PetPosition) => {
@@ -75,32 +68,7 @@ export const usePetRoam = (options: PetRoamOptions): PetRoamController => {
     setPosition(next);
   }, []);
 
-  /** 随机漫游一步（仅漫游开启时生效） */
-  const roamOnce = useCallback(() => {
-    if (!optionsRef.current.roamEnabled) {
-      return;
-    }
-    applyPosition(pickRoamTarget(optionsRef.current.petSize));
-  }, [applyPosition]);
-
-  /** 漫游定时调度（周期性随机换点） */
-  useEffect(() => {
-    const schedule = () => {
-      roamTimerRef.current = setTimeout(() => {
-        roamOnce();
-        schedule();
-      }, randomDelay(ROAM_INTERVAL_MIN_MS, ROAM_INTERVAL_MAX_MS));
-    };
-    schedule();
-    return () => {
-      if (roamTimerRef.current) {
-        clearTimeout(roamTimerRef.current);
-        roamTimerRef.current = null;
-      }
-    };
-  }, [roamOnce]);
-
-  /** 设置联动：posX/posY 均有值时钉住初始/固定位置 */
+  /** 设置联动：posX/posY 均有值时钉住位置 */
   useEffect(() => {
     if (options.posX !== null && options.posY !== null) {
       applyPosition(clampPetPosition(options.posX, options.posY, options.petSize));
@@ -113,7 +81,7 @@ export const usePetRoam = (options: PetRoamOptions): PetRoamController => {
     optionsRef.current.onDragStartMove();
   }, []);
 
-  /** 拖动位移（拖拽会话期间更新位置，不移动窗口） */
+  /** 拖动位移（拖拽会话期间更新位置） */
   const dragMove = useCallback(
     (delta: { x: number; y: number }) => {
       const base = dragBaseRef.current;
@@ -138,10 +106,14 @@ export const usePetRoam = (options: PetRoamOptions): PetRoamController => {
     optionsRef.current.onDragSettle(current, side);
   }, []);
 
-  /** 唤出（贴边回到漫游态） */
+  /** 唤出（贴边回到贴边前位置） */
   const wake = useCallback(() => {
     setPeekSide(null);
-    applyPosition(pickRoamTarget(optionsRef.current.petSize));
+    applyPosition(clampPetPosition(
+      window.innerWidth - optionsRef.current.petSize - 24,
+      window.innerHeight - optionsRef.current.petSize - 8,
+      optionsRef.current.petSize,
+    ));
   }, [applyPosition]);
 
   /** 固定到指定位置（夹取到视口内） */
@@ -152,5 +124,5 @@ export const usePetRoam = (options: PetRoamOptions): PetRoamController => {
     [applyPosition],
   );
 
-  return { position, peekSide, dragStart, dragMove, dragEnd, wake, fixTo, roamOnce };
+  return { position, peekSide, dragStart, dragMove, dragEnd, wake, fixTo };
 };

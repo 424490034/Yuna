@@ -24,7 +24,6 @@ const FALLBACK_SETTINGS: PetSettings = {
   nightCareMinutes: 20,
   theaterEnabled: true,
   size: 260,
-  roamEnabled: true,
   posX: null,
   posY: null,
   clickToIde: true,

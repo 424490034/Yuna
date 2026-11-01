@@ -2103,8 +2103,6 @@ export const messagesZhCN: Record<string, string> = {
   'settings.general.petTheaterHint': '桌宠随机演出小剧场。',
   'settings.general.petAppearanceGroup': '外观',
   'settings.general.petSize': '尺寸（px）',
-  'settings.general.petRoam': '自由漫游',
-  'settings.general.petRoamHint': '桌宠在屏幕边缘随机走动。',
   'settings.general.petBehaviorGroup': '行为',
   'settings.general.petClickToIde': '点击通知跳转会话',
   'settings.general.petClickToIdeHint': '点击桌宠通知自动聚焦 ide 窗口并跳到对应会话。',

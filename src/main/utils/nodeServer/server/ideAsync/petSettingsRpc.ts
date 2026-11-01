@@ -33,7 +33,6 @@ const PET_SETTING_BOOL_KEYS = [
   'pomodoroEnabled',
   'nightCareEnabled',
   'theaterEnabled',
-  'roamEnabled',
   'clickToIde',
   'costEnabled',
 ] as const;

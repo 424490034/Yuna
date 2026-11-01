@@ -195,10 +195,9 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
     [stageRef, updatePetSettings],
   );
 
-  /** 漫游引擎（视口内真漫游 + 拖拽移动 + 贴边判定） */
+  /** 位置引擎（固定位置 + 用户拖动 + 贴边判定；无自动漫游） */
   const roam = usePetRoam({
     petSize,
-    roamEnabled: settings?.roamEnabled ?? true,
     posX: settings?.posX ?? null,
     posY: settings?.posY ?? null,
     onDragStartMove: useCallback(() => {
@@ -251,7 +250,7 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
     onWindowDragEnd: roam.dragEnd,
   });
 
-  /** 宠物区域进入：暂停穿透恢复交互 */
+  /** 宠物区域进入：暂停穿透恢复交互（forward 模式仅转发 mousemove，enter/leave 不可靠） */
   const handlePetEnter = useCallback(() => {
     forwardController(false);
   }, [forwardController]);
@@ -260,6 +259,18 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
   const handlePetLeave = useCallback(() => {
     forwardController(true);
   }, [forwardController]);
+
+  /**
+   * 根容器 mousemove 穿透判定（穿透窗口唯一可靠的事件源）：
+   * 命中宠物 hit 区（本体/气泡/按钮/贴边热区）退出穿透，其余恢复穿透
+   */
+  const handleRootMouseMove = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      const hit = (event.target as HTMLElement | null)?.closest?.('[data-pet-hit]');
+      forwardController(!hit);
+    },
+    [forwardController],
+  );
 
   /** 贴边偷看唤醒（回到贴边前位置并恢复待机动画） */
   const handlePeekWake = useCallback(() => {
@@ -347,10 +358,10 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
     playIdleCycle();
   }, [playIdleCycle]);
 
-  /** 贴边态渲染：本体隐藏仅展示贴边图（热区 hover 暂停穿透使点击可达） */
+  /** 贴边态渲染：本体隐藏仅展示贴边图（热区命中由根 mousemove 判定） */
   if (peekSide) {
     return (
-      <PetRoot>
+      <PetRoot onMouseMove={handleRootMouseMove}>
         <PeekEdge
           side={peekSide}
           size={petSize}
@@ -366,7 +377,7 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
   const bubbleText = workOutput.displayText || bubbleMessage;
 
   return (
-    <PetRoot>
+    <PetRoot onMouseMove={handleRootMouseMove}>
       {/* 📊 用量看板弹层（costEnabled 开启且有数据时可在宠物上方触发） */}
       {boardOpen && usageReport && (
         <UsageBoard
@@ -378,12 +389,8 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
           onClose={() => setBoardOpen(false)}
         />
       )}
-      <RoamBox
-        $x={roam.position.x}
-        $y={roam.position.y}
-        $frozen={!(settings?.roamEnabled ?? true) || peekSide !== null}
-      >
-        <StageBox onMouseEnter={handlePetEnter} onMouseLeave={handlePetLeave}>
+      <RoamBox $x={roam.position.x} $y={roam.position.y} $frozen={peekSide !== null}>
+        <StageBox data-pet-hit onMouseEnter={handlePetEnter} onMouseLeave={handlePetLeave}>
           <PetBubble message={bubbleText} onClick={handleBubbleCopy} />
           {voiceInput.sttAvailable && (
             <MicToggle

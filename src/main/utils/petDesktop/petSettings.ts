@@ -117,8 +117,6 @@ export interface PetSettings {
   theaterEnabled: boolean;
   /** 尺寸（px） */
   size: number;
-  /** 漫游开关 */
-  roamEnabled: boolean;
   /** 固定位置（两项均有值才生效；空=跟随角落） */
   posX: number | null;
   /** 固定位置 Y */
