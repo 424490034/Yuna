@@ -717,6 +717,25 @@ const createWindow = async () => {
   isBackendReady = true;
   mainWindow.webContents.send(IpcMainKey.BackendReady);
 
+  // info 主窗口调试会话同样拉起桌宠（YUNA_DEBUG_PET=0 可关；正常用户会话经控制中心 PetTile 手动开）
+  if (
+    (process as unknown as NodeJS.Process).env.YUNA_DEBUG_CDP_PORT &&
+    (process as unknown as NodeJS.Process).env.YUNA_DEBUG_PET !== '0'
+  ) {
+    try {
+      const { openKKDesktopWin } = await import(
+        './utils/routerWin/kkDesktop/win'
+      );
+      openKKDesktopWin();
+      log.info('[main] 调试会话已拉起桌宠窗口');
+    } catch (err) {
+      log.warn(
+        '[main] 桌宠窗口拉起失败（非阻断）:',
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+
   // info 进行注册快捷键
   mainGlobalShortcut(mainWindow);
 
@@ -841,6 +860,23 @@ const createIdeDebugSession = async () => {
   }
 
   Store.initRenderer();
+
+  // info 桌宠窗口随 IDE 调试会话一并拉起（CDP 测试两窗口同进程可达；
+  // YUNA_DEBUG_PET=0 可关闭）。直接调 win.ts 的打开入口，注册表与事件桥同步建立
+  if ((process as unknown as NodeJS.Process).env.YUNA_DEBUG_PET !== '0') {
+    try {
+      const { openKKDesktopWin } = await import(
+        './utils/routerWin/kkDesktop/win'
+      );
+      openKKDesktopWin();
+      log.info('[main] IDE 调试会话已拉起桌宠窗口');
+    } catch (err) {
+      log.warn(
+        '[main] 桌宠窗口拉起失败（非阻断）:',
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
 
   // IDE 窗口关闭时释放 Express 端口（IDE 菜单"退出"仅关 IDE 窗口时由 yunaQuitState 标记避免整应用退出）
   ideWin.on('closed', () => {

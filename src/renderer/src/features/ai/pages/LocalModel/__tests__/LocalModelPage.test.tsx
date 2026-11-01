@@ -14,6 +14,10 @@ const mockDownload = jest.fn();
 const mockCancel = jest.fn();
 // info 宿主删除触发器
 const mockRemove = jest.fn();
+// info 宿主下载源读取触发器
+const mockSettingsGet = jest.fn();
+// info 宿主下载源保存触发器
+const mockSettingsSave = jest.fn();
 
 // info 隔离宿主本地模型 API hooks
 jest.mock('../../../../../apis/aiRuntime/localModel', () => ({
@@ -21,6 +25,9 @@ jest.mock('../../../../../apis/aiRuntime/localModel', () => ({
   useLocalModelDownload: () => [{ loading: false }, mockDownload],
   useLocalModelCancel: () => [{ loading: false }, mockCancel],
   useLocalModelRemove: () => [{ loading: false }, mockRemove],
+  useLocalModelReset: () => [{ loading: false }, jest.fn()],
+  useLocalModelSettingsGet: () => [{ loading: false }, mockSettingsGet],
+  useLocalModelSettingsSave: () => [{ loading: false }, mockSettingsSave],
 }));
 
 import { LocalModelPage } from '../index';
@@ -60,6 +67,8 @@ beforeEach(() => {
   mockDownload.mockResolvedValue({ data: { status: 'downloading' } });
   mockCancel.mockResolvedValue({ data: { status: 'not_downloaded' } });
   mockRemove.mockResolvedValue({ data: { removed: true } });
+  mockSettingsGet.mockResolvedValue({ data: { hfMirror: '' } });
+  mockSettingsSave.mockResolvedValue({ data: { hfMirror: 'https://hf-mirror.com' } });
 });
 
 afterEach(() => {
@@ -187,5 +196,38 @@ describe('LocalModelPage 宿主源回归', () => {
         screen.getAllByRole('button', { name: /删\s*除/ }).length,
       ).toBeGreaterThan(0);
     });
+  });
+
+  it('语音识别卡片按默认档位下载', async () => {
+    render(<LocalModelPage />);
+
+    const downloadButtons = await screen.findAllByRole('button', {
+      name: /下\s*载/,
+    });
+    fireEvent.click(downloadButtons[2]);
+
+    expect(mockDownload).toHaveBeenCalledWith({
+      data: { kind: 'stt', tier: 'base' },
+    });
+  });
+
+  it('保存模型下载源写入宿主设置', async () => {
+    const successSpy = jest.spyOn(message, 'success').mockImplementation(() => {
+      return (() => undefined) as unknown as ReturnType<typeof message.success>;
+    });
+    render(<LocalModelPage />);
+
+    const input = await screen.findByPlaceholderText(/huggingface/i);
+    fireEvent.change(input, {
+      target: { value: 'https://hf-mirror.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    await waitFor(() => {
+      expect(mockSettingsSave).toHaveBeenCalledWith({
+        data: { hfMirror: 'https://hf-mirror.com' },
+      });
+    });
+    successSpy.mockRestore();
   });
 });

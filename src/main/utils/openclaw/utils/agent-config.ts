@@ -169,7 +169,7 @@ async function ensureDir(path: string): Promise<void> {
   }
 }
 
-/* 根据 identity 配置生成 IDENTITY.md 内容（导出供 aiKK 等模块复用，保证格式统一） */
+/* 根据 identity 配置生成 IDENTITY.md 内容，保证格式统一 */
 export function generateIdentityMdContent(
   identity: IdentityConfigInput,
 ): string {

@@ -1,0 +1,187 @@
+// info 本地模型管理面板
+// info 展示四类模型状态与操作，并支持下载源、识别档位与合成模型设置
+
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { Modal } from 'antd';
+import {
+  AudioOutlined,
+  CloudDownloadOutlined,
+  InboxOutlined,
+  SoundOutlined,
+} from '@ant-design/icons';
+import { useI18n } from '../../../i18n';
+import {
+  LOCAL_STT_MODELS,
+  LOCAL_TTS_MODELS,
+} from '../../../../../../../../../shared/ide/localVoiceModels';
+import { LocalModelCard } from './LocalModelCard';
+import { LocalModelMirrorSource } from './LocalModelMirrorSource';
+import {
+  LocalModelSttSelector,
+  LocalModelTtsSelector,
+} from './LocalModelVoiceSelectors';
+import { useLocalModels } from './useLocalModels';
+import type { LocalModelKind } from './localModels.types';
+
+/** 卡片基础配置 */
+interface LocalModelCardMeta {
+  /** 模型种类 */
+  kind: LocalModelKind;
+  /** 标题 */
+  title: string;
+  /** 描述 */
+  description: string;
+  /** 体积 */
+  size: string;
+  /** 图标 */
+  icon: ReactNode;
+}
+
+/** 解析弹窗挂载容器，避免挂载到 body */
+function resolveModalContainer(containerEl: HTMLElement | null): HTMLElement | false {
+  return containerEl ?? document.getElementById('root') ?? false;
+}
+
+/** 本地模型管理面板 */
+export function LocalModelsPanel() {
+  const { t } = useI18n();
+  const controller = useLocalModels(t);
+  const [containerEl, setContainerEl] = useState<HTMLElement | null>(null);
+
+  /** 根容器回调：定位设置浮层根作为弹窗挂载点 */
+  const attachRoot = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    setContainerEl(
+      node.closest<HTMLElement>('.ref-settings-root') ?? document.getElementById('root'),
+    );
+  }, []);
+
+  /** 语音模型体积文案 */
+  const sttSize = LOCAL_STT_MODELS[controller.sttTier].approxSizeMb;
+  const ttsSize = LOCAL_TTS_MODELS[controller.ttsModel].approxSizeMb;
+
+  /** 四张模型卡片配置 */
+  const cards = useMemo<LocalModelCardMeta[]>(
+    () => [
+      {
+        kind: 'embedding',
+        title: t('settings.localModels.embedding.name'),
+        description: t('settings.localModels.embedding.desc'),
+        size: t('settings.localModels.embedding.size'),
+        icon: <CloudDownloadOutlined />,
+      },
+      {
+        kind: 'ocr',
+        title: t('settings.localModels.ocr.name'),
+        description: t('settings.localModels.ocr.desc'),
+        size: t('settings.localModels.ocr.size'),
+        icon: <InboxOutlined />,
+      },
+      {
+        kind: 'stt',
+        title: t('settings.localModels.stt.name'),
+        description: t('settings.localModels.stt.desc'),
+        size: t('settings.localModels.sizeMb', { size: sttSize }),
+        icon: <AudioOutlined />,
+      },
+      {
+        kind: 'tts',
+        title: t('settings.localModels.tts.name'),
+        description: t('settings.localModels.tts.desc'),
+        size: t('settings.localModels.sizeMb', { size: ttsSize }),
+        icon: <SoundOutlined />,
+      },
+    ],
+    [sttSize, t, ttsSize],
+  );
+
+  /** 请求删除确认，确认后调用删除接口 */
+  const requestRemove = useCallback(
+    (kind: LocalModelKind, title: string) => {
+      Modal.confirm({
+        title: t('settings.localModels.removeConfirmTitle'),
+        content: t('settings.localModels.removeConfirmContent', { name: title }),
+        okText: t('settings.localModels.removeConfirmOk'),
+        cancelText: t('settings.localModels.removeConfirmCancel'),
+        okButtonProps: { danger: true },
+        getContainer: resolveModalContainer(containerEl),
+        onOk: () => controller.remove(kind),
+      });
+    },
+    [containerEl, controller, t],
+  );
+
+  /** 请求重置确认，确认后中断下载并清理残留 */
+  const requestReset = useCallback(
+    (kind: LocalModelKind, title: string) => {
+      Modal.confirm({
+        title: t('settings.localModels.resetConfirmTitle'),
+        content: t('settings.localModels.resetConfirmContent', { name: title }),
+        okText: t('settings.localModels.resetConfirmOk'),
+        cancelText: t('settings.localModels.removeConfirmCancel'),
+        getContainer: resolveModalContainer(containerEl),
+        onOk: () => controller.reset(kind),
+      });
+    },
+    [containerEl, controller, t],
+  );
+
+  return (
+    <div className="ref-settings-panel ref-local-model-panel" ref={attachRoot}>
+      <p className="ref-settings-lead">{t('settings.localModels.lead')}</p>
+
+      <LocalModelMirrorSource
+        value={controller.mirrorInput}
+        saving={controller.mirrorSaving}
+        t={t}
+        onChange={controller.setMirrorInput}
+        onSave={() => void controller.saveMirror()}
+      />
+
+      <div className="ref-local-model-list">
+        {cards.map((card) => {
+          const status = controller.statuses[card.kind];
+          const downloading = controller.downloadingKinds.has(card.kind);
+          const extra =
+            card.kind === 'stt' ? (
+              <LocalModelSttSelector
+                value={controller.sttTier}
+                disabled={downloading}
+                t={t}
+                onChange={(tier) => void controller.changeSttTier(tier)}
+              />
+            ) : card.kind === 'tts' ? (
+              <LocalModelTtsSelector
+                value={controller.ttsModel}
+                disabled={downloading}
+                t={t}
+                onChange={(model) => void controller.changeTtsModel(model)}
+              />
+            ) : undefined;
+
+            return (
+            <LocalModelCard
+              key={card.kind}
+              kind={card.kind}
+              title={card.title}
+              description={card.description}
+              size={card.size}
+              icon={card.icon}
+              status={status}
+              progress={controller.progress[card.kind]}
+              downloading={downloading}
+              extra={extra}
+              t={t}
+              onDownload={() => void controller.download(card.kind)}
+              onCancel={() => void controller.cancel(card.kind)}
+              onRemove={() => requestRemove(card.kind, card.title)}
+              onReset={() => requestReset(card.kind, card.title)}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export default LocalModelsPanel;

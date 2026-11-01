@@ -1,0 +1,74 @@
+import { useEffect } from 'react';
+
+/** 可交互矩形（窗口内 CSS 像素） */
+export type PetHitRect = { x: number; y: number; width: number; height: number };
+
+/** 上报入参 */
+export type PetHitAreaOptions = {
+  /** 宠物本体矩形（窗口内左上角 + 边长；null=形态未挂载/贴边） */
+  petRect: { x: number; y: number; size: number } | null;
+  /** 贴边热区方向（贴边时宠物本体隐藏） */
+  peekSide: 'left' | 'right' | null;
+  /** 看板打开态（打开时看板矩形自动纳入） */
+  boardOpen: boolean;
+  /** 右键菜单打开态（打开时菜单矩形自动纳入） */
+  contextMenuOpen: boolean;
+  /** 气泡可见态（有文案时气泡矩形纳入） */
+  bubbleVisible: boolean;
+};
+
+/** 命中区采集：扫描窗口内带 data-pet-hit 标记的元素 + 宠物本体 */
+const collectHitRects = (petRect: PetHitAreaOptions['petRect']): PetHitRect[] => {
+  /** 矩形集 */
+  const rects: PetHitRect[] = [];
+  if (petRect) {
+    rects.push({ x: petRect.x, y: petRect.y, width: petRect.size, height: petRect.size });
+  }
+  // info 弹层元素带 data-pet-hit 标记（看板/菜单/气泡/角标按钮），动态扫描覆盖
+  document.querySelectorAll<HTMLElement>('[data-pet-hit]').forEach((el) => {
+    const style = getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+      return;
+    }
+    const box = el.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) {
+      return;
+    }
+    rects.push({ x: box.x, y: box.y, width: box.width, height: box.height });
+  });
+  return rects;
+};
+
+/** 可交互矩形上报（窗口尺寸/矩形集变化即推送；穿透守卫数据源） */
+export const usePetHitArea = (options: PetHitAreaOptions): void => {
+  const {
+    petRect,
+    peekSide,
+    boardOpen,
+    contextMenuOpen,
+    bubbleVisible,
+  } = options;
+
+  useEffect(() => {
+    /** 序列化上报（引用变化不触发） */
+    const report = (): void => {
+      const rects = collectHitRects(peekSide ? null : petRect);
+      window.electron?.ipcRenderer.sendMessage(IpcMainKeyChannel, [
+        {
+          rects,
+          windowWidth: window.innerWidth,
+          windowHeight: window.innerHeight,
+        },
+      ]);
+    };
+    report();
+    // info 布局动态变化（气泡弹出/动画位移）期间持续同步，停止后仍保留末次上报
+    const timer = window.setInterval(report, 500);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [petRect, peekSide, boardOpen, contextMenuOpen, bubbleVisible]);
+};
+
+/** IPC 频道（与 main/consts IpcMainKey.PetHitArea 一致） */
+const IpcMainKeyChannel = 'pet:hit-area';

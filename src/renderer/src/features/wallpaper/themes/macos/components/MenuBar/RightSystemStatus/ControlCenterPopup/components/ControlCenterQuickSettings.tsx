@@ -2,20 +2,21 @@ import React, { useCallback, useMemo } from 'react';
 import { Button } from 'antd';
 import { IconPack } from '../../../../../../../../../components/Icon';
 import { Monitor, MonitorOne, SunOne, Sync } from '@icon-park/react';
-import type { AIKKControlTileModel, ControlCenterQuickToggleModel } from '../types';
-import { AIKKControlTile } from './AIKKControlTile';
+import type { ControlCenterQuickToggleModel } from '../types';
+import type { PetControlTileModel } from '../hooks/usePetControlTile';
+import { PetTile } from './PetTile';
 
 type ControlCenterQuickSettingsProps = {
   awake: ControlCenterQuickToggleModel;
   monitor: ControlCenterQuickToggleModel;
-  kkOrb: AIKKControlTileModel;
+  pet: PetControlTileModel;
   quickDockSync: ControlCenterQuickToggleModel;
   onOpenSystem: () => void;
 };
 
 export const ControlCenterQuickSettings: React.FC<
   ControlCenterQuickSettingsProps
-> = ({ awake, monitor, kkOrb, quickDockSync, onOpenSystem }) => {
+> = ({ awake, monitor, pet, quickDockSync, onOpenSystem }) => {
   // 专注模式按钮样式
   const awakeButtonClassName = useMemo(
     () =>
@@ -146,7 +147,7 @@ export const ControlCenterQuickSettings: React.FC<
           />
         </div>
 
-        <AIKKControlTile kkOrb={kkOrb} />
+        <PetTile pet={pet} />
 
         {/* info 快捷应用同步开关 */}
         <div className="flex items-center justify-between p-3 bg-white/10 rounded-xl hover:bg-white/20 transition-colors cursor-pointer">

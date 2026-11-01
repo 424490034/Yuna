@@ -1,0 +1,197 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { MutableRefObject } from 'react';
+import type { PetStageController } from '../PetStage';
+import { ANIMATION_GROUPS } from '../consts/animations';
+import { pickRandomAvoidRepeat, randomDelay } from '../utils/schedule';
+
+/** 桌宠阶段 */
+export type PetPhase =
+  | 'idle'
+  | 'special'
+  | 'drag'
+  | 'sleep-enter'
+  | 'sleep-loop'
+  | 'wake'
+  | 'time'
+  | 'work-start'
+  | 'work-loop';
+
+/** 待机轮换间隔（毫秒） */
+const IDLE_GAP_MIN_MS = 600;
+const IDLE_GAP_MAX_MS = 2400;
+/** 工作轮播切换间隔（毫秒） */
+const WORK_LOOP_INTERVAL_MS = 10500;
+/** 工作轮播插播概率（每次到点以该概率插入生活化动画） */
+const WORK_BREAK_CHANCE = 0.25;
+
+/** 动画控制器（供交互/事件/提醒层调用） */
+export type PetAnimationController = {
+  /** 舞台控制器引用 */
+  stageRef: MutableRefObject<PetStageController | null>;
+  /** 当前阶段引用 */
+  phaseRef: MutableRefObject<PetPhase>;
+  /** 是否处于 ide 工作中 */
+  isWorkingRef: MutableRefObject<boolean>;
+  /** 当前气泡文案 */
+  bubbleMessage: string;
+  /** 显示气泡文案（threadId 非空时气泡可点击跳转 ide 会话） */
+  showMessage: (text: string, threadId?: string) => void;
+  /** 气泡点击动作引用（当前气泡关联的跳转线程 id；空串不可点） */
+  bubbleActionRef: MutableRefObject<string>;
+  /** 清除待机轮换定时器 */
+  clearIdleTimer: () => void;
+  /** 回到待机轮播 */
+  playIdleCycle: () => void;
+  /** 播放一段单次动画后回待机 */
+  playSpecial: (name: string, bubble?: string) => void;
+  /** 启动工作轮播 */
+  startWorkLoop: () => void;
+  /** 停止工作轮播 */
+  stopWorkLoop: () => void;
+  /** 工作中插播一段单次动画 */
+  playWorkSpecial: (name: string) => void;
+};
+
+/** 喂食动画池权重池：基础待机占比更高 */
+const buildIdleWeightedPool = (): string[] => {
+  return [
+    ...ANIMATION_GROUPS.idlePool,
+    ANIMATION_GROUPS.idleBase,
+    ANIMATION_GROUPS.idleBase,
+    ANIMATION_GROUPS.idleBase,
+  ];
+};
+
+/** 桌宠动画编排（待机轮播/单次插播/工作轮播） */
+export const usePetAnimation = (): PetAnimationController => {
+  /** 舞台控制器引用 */
+  const stageRef = useRef<PetStageController>(null);
+  /** 当前阶段 */
+  const phaseRef = useRef<PetPhase>('idle');
+  /** 上一次待机动画 */
+  const lastIdleRef = useRef<string | null>(null);
+  /** 待机轮换定时器 */
+  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 工作轮播定时器 */
+  const workTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  /** 上一次工作动画 */
+  const lastWorkRef = useRef<string | null>(null);
+  /** 是否处于 ide 工作中 */
+  const isWorkingRef = useRef(false);
+  /** 气泡文案 */
+  const [bubbleMessage, setBubbleMessage] = useState('');
+  /** 气泡点击动作引用（当前气泡关联的跳转线程 id；空串不可点） */
+  const bubbleActionRef = useRef('');
+
+  /** 加权待机池 */
+  const idleWeightedPool = useMemo(() => buildIdleWeightedPool(), []);
+
+  /** 清除待机轮换定时器 */
+  const clearIdleTimer = useCallback(() => {
+    if (idleTimerRef.current) {
+      clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+    }
+  }, []);
+
+  /** 显示气泡文案（threadId 非空时记录点击跳转目标） */
+  const showMessage = useCallback((text: string, threadId = '') => {
+    bubbleActionRef.current = threadId;
+    setBubbleMessage(text);
+  }, []);
+
+  /** 回到待机轮播 */
+  const playIdleCycle = useCallback(() => {
+    phaseRef.current = 'idle';
+    clearIdleTimer();
+    const next = pickRandomAvoidRepeat(idleWeightedPool, lastIdleRef.current);
+    lastIdleRef.current = next;
+    stageRef.current?.play(next, {
+      onEnded: () => {
+        idleTimerRef.current = setTimeout(
+          () => playIdleCycle(),
+          randomDelay(IDLE_GAP_MIN_MS, IDLE_GAP_MAX_MS),
+        );
+      },
+    });
+  }, [clearIdleTimer, idleWeightedPool]);
+
+  /** 播放一段单次动画后回待机 */
+  const playSpecial = useCallback(
+    (name: string, bubble?: string) => {
+      phaseRef.current = 'special';
+      clearIdleTimer();
+      if (bubble) {
+        showMessage(bubble);
+      }
+      stageRef.current?.play(name, {
+        onEnded: () => playIdleCycle(),
+      });
+    },
+    [clearIdleTimer, playIdleCycle, showMessage],
+  );
+
+  /** 停止工作轮播定时器 */
+  const stopWorkLoop = useCallback(() => {
+    if (workTimerRef.current) {
+      clearInterval(workTimerRef.current);
+      workTimerRef.current = null;
+    }
+  }, []);
+
+  /** 启动工作轮播（每 10.5s 随机切换；约 25% 概率插播生活化动画） */
+  const startWorkLoop = useCallback(() => {
+    stopWorkLoop();
+    phaseRef.current = 'work-loop';
+    const playNext = () => {
+      const breakRoll = Math.random() < WORK_BREAK_CHANCE;
+      const next = breakRoll
+        ? pickRandomAvoidRepeat(ANIMATION_GROUPS.workBreakPool, lastWorkRef.current)
+        : pickRandomAvoidRepeat(ANIMATION_GROUPS.workPool, lastWorkRef.current);
+      lastWorkRef.current = next;
+      stageRef.current?.play(next);
+    };
+    playNext();
+    workTimerRef.current = setInterval(playNext, WORK_LOOP_INTERVAL_MS);
+  }, [stopWorkLoop]);
+
+  /** 工作中插播一段单次动画后回到轮播 */
+  const playWorkSpecial = useCallback(
+    (name: string) => {
+      stopWorkLoop();
+      stageRef.current?.play(name, {
+        onEnded: () => {
+          if (isWorkingRef.current) {
+            startWorkLoop();
+          } else {
+            playIdleCycle();
+          }
+        },
+      });
+    },
+    [playIdleCycle, startWorkLoop, stopWorkLoop],
+  );
+
+  /** 卸载清理全部定时器 */
+  useEffect(() => {
+    return () => {
+      clearIdleTimer();
+      stopWorkLoop();
+    };
+  }, [clearIdleTimer, stopWorkLoop]);
+
+  return {
+    stageRef,
+    phaseRef,
+    isWorkingRef,
+    bubbleMessage,
+    showMessage,
+    bubbleActionRef,
+    clearIdleTimer,
+    playIdleCycle,
+    playSpecial,
+    startWorkLoop,
+    stopWorkLoop,
+    playWorkSpecial,
+  };
+};

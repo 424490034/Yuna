@@ -36,12 +36,6 @@ export const SKILLS_FOLDER_PATH = path.join(
   isDevelopment ? './assets/skills' : '../assets/skills',
 );
 
-// info aiKK skills 文件夹路径
-export const AI_KK_SKILLS_PATH = path.join(
-  appPath,
-  isDevelopment ? './assets/kkSkills' : '../assets/kkSkills',
-);
-
 // info models.json文件地址
 export const MODELS_JSON_PATH = path.join(
   appPath,

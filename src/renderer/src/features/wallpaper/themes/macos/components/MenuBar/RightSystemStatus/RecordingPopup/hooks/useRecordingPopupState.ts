@@ -2,11 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMessage } from '../../../../../../../../../hooks/useMessage';
 import { useMenubarPopupMutex } from '../../../../../hooks/useMenubarPopupMutex';
 import {
-  useAIKKRecordingSessionAcquire,
-  useAIKKRecordingSessionRelease,
-  useAIKKRecordingSessionRenew,
-} from '../../../../../../../../../apis/ai/aiKK';
-import {
   useRecordingConfigQuery,
   useRecordingConfigUpdate,
   useRecordingHistoryCreate,
@@ -35,9 +30,6 @@ type RecordingRuntime = {
 
 const DEFAULT_MIME_TYPE = 'audio/webm';
 const DEFAULT_TIMER_TEXT = '00:00';
-const RECORDING_POPUP_OWNER = 'recording-popup';
-const RECORDING_SESSION_TTL_MS = 45_000;
-const RECORDING_SESSION_RENEW_INTERVAL_MS = 30_000;
 
 const formatElapsed = (elapsedMs: number) => {
   const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
@@ -71,8 +63,6 @@ export const useRecordingPopupState = (): RecordingPopupModel => {
   const { success, error, warning } = useMessage();
   const runtimeRef = useRef<RecordingRuntime | null>(null);
   const timerRef = useRef<number | null>(null);
-  const renewTimerRef = useRef<number | null>(null);
-  const sessionAcquiredRef = useRef(false);
   const [elapsedText, setElapsedText] = useState(DEFAULT_TIMER_TEXT);
   const [isRecording, setIsRecording] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -90,9 +80,6 @@ export const useRecordingPopupState = (): RecordingPopupModel => {
   const [, createHistory] = useRecordingHistoryCreate();
   const [, deleteHistory] = useRecordingHistoryDelete();
   const [, getDesktopSource] = useRecorderFullGetDesktopSource();
-  const [, acquireRecordingSession] = useAIKKRecordingSessionAcquire();
-  const [, releaseRecordingSession] = useAIKKRecordingSessionRelease();
-  const [, renewRecordingSession] = useAIKKRecordingSessionRenew();
 
   const queryConfigRef = useRef(queryConfig);
   queryConfigRef.current = queryConfig;
@@ -132,42 +119,6 @@ export const useRecordingPopupState = (): RecordingPopupModel => {
       setElapsedText(formatElapsed(Date.now() - runtime.startedAt));
     }, 1000);
   }, [stopTimer]);
-
-  const stopRenewRecordingSession = useCallback(() => {
-    if (renewTimerRef.current !== null) {
-      window.clearInterval(renewTimerRef.current);
-      renewTimerRef.current = null;
-    }
-  }, []);
-
-  const startRenewRecordingSession = useCallback(() => {
-    stopRenewRecordingSession();
-    renewTimerRef.current = window.setInterval(() => {
-      void renewRecordingSession({
-        data: {
-          owner: RECORDING_POPUP_OWNER,
-          ttlMs: RECORDING_SESSION_TTL_MS,
-        },
-      });
-    }, RECORDING_SESSION_RENEW_INTERVAL_MS);
-  }, [renewRecordingSession, stopRenewRecordingSession]);
-
-  const releasePopupRecordingSession = useCallback(
-    async (reason: 'manual' | 'permission-denied' | 'unmount') => {
-      stopRenewRecordingSession();
-      if (!sessionAcquiredRef.current) {
-        return;
-      }
-      sessionAcquiredRef.current = false;
-      await releaseRecordingSession({
-        data: {
-          owner: RECORDING_POPUP_OWNER,
-          reason,
-        },
-      });
-    },
-    [releaseRecordingSession, stopRenewRecordingSession],
-  );
 
   const createHistoryRef = useRef(createHistory);
   createHistoryRef.current = createHistory;
@@ -213,7 +164,6 @@ export const useRecordingPopupState = (): RecordingPopupModel => {
     } catch (err) {
       error(err instanceof Error ? err.message : '录音保存失败');
     } finally {
-      await releasePopupRecordingSession('manual');
       runtimeRef.current = null;
       setSaving(false);
       setIsRecording(false);
@@ -225,7 +175,6 @@ export const useRecordingPopupState = (): RecordingPopupModel => {
     convertAndSaveBlobToFile,
     error,
     refreshHistory,
-    releasePopupRecordingSession,
     success,
     warning,
   ]);
@@ -267,24 +216,6 @@ export const useRecordingPopupState = (): RecordingPopupModel => {
         warning('请至少开启一个录音来源');
         return;
       }
-
-      const sourceKind = enableMic && enableSystem ? 'mixed' : enableSystem ? 'system-audio' : 'microphone';
-      const session = await acquireRecordingSession({
-        data: {
-          owner: RECORDING_POPUP_OWNER,
-          sourceKind,
-          ttlMs: RECORDING_SESSION_TTL_MS,
-        },
-      });
-      if (!session?.data?.success) {
-        warning(
-          session?.data?.success === false
-            ? session.data.error
-            : '当前正在录音，请稍后再试',
-        );
-        return;
-      }
-      sessionAcquiredRef.current = true;
 
       const audioContext = new AudioContext();
       const destination = audioContext.createMediaStreamDestination();
@@ -366,22 +297,17 @@ export const useRecordingPopupState = (): RecordingPopupModel => {
       setIsPaused(false);
       setElapsedText(DEFAULT_TIMER_TEXT);
       syncTimer();
-      startRenewRecordingSession();
       success('开始录音');
     } catch (err) {
-      await releasePopupRecordingSession('permission-denied');
       error(err instanceof Error ? err.message : '开始录音失败');
     } finally {
       setIsLoadingRecording(false);
     }
   }, [
-    acquireRecordingSession,
     configState.microphoneEnabled,
     configState.systemAudioEnabled,
     error,
     isRecording,
-    releasePopupRecordingSession,
-    startRenewRecordingSession,
     success,
     syncTimer,
     warning,
@@ -463,9 +389,8 @@ export const useRecordingPopupState = (): RecordingPopupModel => {
   useEffect(() => {
     return () => {
       stopTimer();
-      void releasePopupRecordingSession('unmount');
     };
-  }, [releasePopupRecordingSession, stopTimer]);
+  }, [stopTimer]);
 
   const historyData = historyResult.data?.data;
 

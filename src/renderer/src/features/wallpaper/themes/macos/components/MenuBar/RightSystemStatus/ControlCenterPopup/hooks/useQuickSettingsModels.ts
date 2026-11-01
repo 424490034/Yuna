@@ -9,16 +9,13 @@ import {
 } from '../../../../../../../../../apis/monitor';
 import { useDesktopSetting } from '../../../../../../../../../apis/desktop';
 import { useDesktop } from '../../../../../providers/DesktopContext';
-import type {
-  AIKKControlTileModel,
-  ControlCenterQuickToggleModel,
-} from '../types';
-import { useAIKKControlTile } from './useAIKKControlTile';
+import type { ControlCenterQuickToggleModel } from '../types';
+import { usePetControlTile } from './usePetControlTile';
 
 type QuickSettingsModels = {
   awake: ControlCenterQuickToggleModel;
   monitor: ControlCenterQuickToggleModel;
-  kkOrb: AIKKControlTileModel;
+  pet: ReturnType<typeof usePetControlTile>;
   quickDockSync: ControlCenterQuickToggleModel;
   onOpenSystem: () => void;
 };
@@ -31,8 +28,8 @@ export const useQuickSettingsModels = (
   // info 获取桌面上下文中的快捷应用同步状态
   const { quickDockSyncEnabled, setQuickDockSyncEnabled } = useDesktop();
 
-  // info 获取独立 KK 桌面助手控制模型
-  const kkOrb = useAIKKControlTile(isOpen);
+  // info 获取桌宠开关控制模型
+  const pet = usePetControlTile(isOpen);
 
   const [{ data: isAwake, loading: awakeLoading }, checkAwake] =
     usePowerQuery();
@@ -87,7 +84,7 @@ export const useQuickSettingsModels = (
       loading: monitorToggleLoading,
       onToggle: onToggleMonitor,
     },
-    kkOrb,
+    pet,
     quickDockSync: {
       enabled: quickDockSyncEnabled,
       loading: false,

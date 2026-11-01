@@ -1,0 +1,110 @@
+/**
+ * TTS 引擎调度
+ *
+ * 口径：
+ * - 每段按当前设置选择引擎；
+ * - Edge / 本地模型失败自动回退系统语音并记录 warn，不中断队列；
+ * - 主动中断（TTS_ABORTED）不回退；
+ * - stop 同时终止当前引擎（连接 / 子进程）与已加载引擎。
+ */
+
+import type { VoiceTtsEngine, VoiceTtsSettings } from '../../../../../../shared/ide/voiceTtsSettings';
+import {
+  isTtsAbortError,
+  toErrorMessage,
+  type TtsEngine,
+  type TtsSpeakOptions,
+} from './types';
+
+/** 非系统引擎标识 */
+export type RemoteTtsEngineId = Exclude<VoiceTtsEngine, 'system'>;
+
+/** 调度依赖 */
+export interface TtsDispatcherDeps {
+  /** 读取语音合成设置 */
+  resolveSettings: () => VoiceTtsSettings;
+  /** 系统语音引擎 */
+  system: TtsEngine;
+  /** 按需加载 Edge / 本地引擎 */
+  loadEngine: (engine: RemoteTtsEngineId) => Promise<TtsEngine>;
+  /** 失败告警 */
+  warn?: (message: string, error: unknown) => void;
+  /** 引擎选择日志 */
+  info?: (message: string) => void;
+}
+
+/** 调度器 */
+export interface TtsDispatcher {
+  /** 朗读一段文本 */
+  run(text: string, options?: TtsSpeakOptions): Promise<void>;
+  /** 中断当前引擎 */
+  stop(): void;
+}
+
+/**
+ * 创建 TTS 引擎调度器
+ * @param deps 调度依赖
+ * @returns 调度器
+ */
+export function createTtsDispatcher(deps: TtsDispatcherDeps): TtsDispatcher {
+  const loaded = new Map<RemoteTtsEngineId, TtsEngine>();
+  let active: TtsEngine | null = null;
+  let stopped = false;
+
+  /** 获取或加载引擎 */
+  const getEngine = async (engine: RemoteTtsEngineId): Promise<TtsEngine> => {
+    const cached = loaded.get(engine);
+    if (cached) {
+      return cached;
+    }
+    const next = await deps.loadEngine(engine);
+    loaded.set(engine, next);
+    return next;
+  };
+
+  return {
+    /** 按设置调度引擎并执行回退 */
+    async run(text: string, options?: TtsSpeakOptions): Promise<void> {
+      stopped = false;
+      const settings = deps.resolveSettings();
+      const engineId = settings.ttsEngine;
+      const context = { text, settings, ...(options ? { options } : {}) };
+      deps.info?.(`[tts] 使用 ${engineId} 引擎朗读`);
+      if (engineId === 'system') {
+        active = deps.system;
+        await deps.system.speak(context);
+        return;
+      }
+      try {
+        const engine = await getEngine(engineId);
+        if (stopped) {
+          return;
+        }
+        active = engine;
+        await engine.speak(context);
+      } catch (error) {
+        if (isTtsAbortError(error) || stopped) {
+          return;
+        }
+        deps.warn?.(
+          `[tts] ${engineId} 引擎失败，自动回退系统语音：${toErrorMessage(error)}`,
+          error,
+        );
+        active = deps.system;
+        await deps.system.speak(context);
+      }
+    },
+    /** 终止当前引擎并标记中断 */
+    stop(): void {
+      stopped = true;
+      active?.stop();
+      active = null;
+      deps.system.stop();
+      for (const engine of loaded.values()) {
+        if (engine !== deps.system) {
+          engine.stop();
+        }
+      }
+    },
+  };
+}

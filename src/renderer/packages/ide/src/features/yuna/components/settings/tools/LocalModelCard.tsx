@@ -1,0 +1,173 @@
+// info 本地模型卡片
+// info 展示标题、描述、体积、状态徽标、下载进度与操作按钮
+
+import type { ReactNode } from 'react';
+import { Button, Progress } from 'antd';
+import {
+  CloseCircleOutlined,
+  DeleteOutlined,
+  DownloadOutlined,
+  ReloadOutlined,
+  WarningOutlined,
+} from '@ant-design/icons';
+import type { TFunction } from '../../../i18n/types';
+import type {
+  LocalModelKind,
+  LocalModelStatus,
+  LocalModelStatusDisplay,
+} from './localModels.types';
+
+/** 状态徽标样式映射 */
+const STATUS_CLASS: Record<LocalModelStatus, string> = {
+  not_downloaded: 'ref-mcp-status ref-mcp-status--not-started',
+  downloading: 'ref-mcp-status ref-mcp-status--connecting',
+  ready: 'ref-mcp-status ref-mcp-status--connected',
+  error: 'ref-mcp-status ref-mcp-status--error',
+  unsupported: 'ref-mcp-status ref-mcp-status--stopped',
+};
+
+/** 组装状态徽标展示 */
+function resolveStatusDisplay(
+  status: LocalModelStatus,
+  progress: number,
+  t: TFunction,
+): LocalModelStatusDisplay {
+  switch (status) {
+    case 'downloading':
+      return {
+        label: t('settings.localModels.status.downloadingProgress', {
+          percent: Math.round(progress),
+        }),
+        className: STATUS_CLASS.downloading,
+      };
+    case 'ready':
+      return { label: t('settings.localModels.status.ready'), className: STATUS_CLASS.ready };
+    case 'error':
+      return { label: t('settings.localModels.status.error'), className: STATUS_CLASS.error };
+    case 'unsupported':
+      return {
+        label: t('settings.localModels.status.unsupported'),
+        className: STATUS_CLASS.unsupported,
+      };
+    default:
+      return {
+        label: t('settings.localModels.status.notDownloaded'),
+        className: STATUS_CLASS.not_downloaded,
+      };
+  }
+}
+
+/** 本地模型卡片属性 */
+interface LocalModelCardProps {
+  /** 模型种类 */
+  kind: LocalModelKind;
+  /** 卡片标题 */
+  title: string;
+  /** 卡片描述 */
+  description: string;
+  /** 体积文案 */
+  size: string;
+  /** 标题图标 */
+  icon: ReactNode;
+  /** 状态标识 */
+  status: LocalModelStatus;
+  /** 下载进度 */
+  progress: number;
+  /** 是否下载中 */
+  downloading: boolean;
+  /** 内嵌选择控件 */
+  extra?: ReactNode;
+  /** 翻译函数 */
+  t: TFunction;
+  /** 下载 */
+  onDownload: () => void;
+  /** 取消 */
+  onCancel: () => void;
+  /** 删除 */
+  onRemove: () => void;
+  /** 手动重置（清理残留/中断卡死下载） */
+  onReset: () => void;
+}
+
+/** 本地模型卡片 */
+export function LocalModelCard(props: LocalModelCardProps) {
+  const {
+    kind,
+    title,
+    description,
+    size,
+    icon,
+    status,
+    progress,
+    downloading,
+    extra,
+    t,
+    onDownload,
+    onCancel,
+    onRemove,
+    onReset,
+  } = props;
+  const statusDisplay = resolveStatusDisplay(status, progress, t);
+  const isUnsupported = status === 'unsupported';
+  const isDownloading = status === 'downloading' || downloading;
+
+  return (
+    <div className="ref-local-model-card" data-model-kind={kind}>
+      <div className="ref-local-model-card-head">
+        <div className="ref-local-model-card-title">
+          <span className="ref-local-model-card-icon">{icon}</span>
+          <span>{title}</span>
+        </div>
+        <div className="ref-local-model-card-meta">
+          <span className="ref-local-model-card-size">{size}</span>
+          <span className={statusDisplay.className}>{statusDisplay.label}</span>
+        </div>
+      </div>
+
+      <p className="ref-local-model-card-desc">{description}</p>
+
+      {extra}
+
+      {isDownloading ? (
+        <div className="ref-local-model-progress">
+          <Progress percent={Math.round(progress)} status="active" size="small" />
+        </div>
+      ) : null}
+
+      {isUnsupported ? (
+        <div className="ref-local-model-unsupported">
+          <WarningOutlined />
+          <span>{t('settings.localModels.unsupportedNotice')}</span>
+        </div>
+      ) : null}
+
+      <div className="ref-local-model-actions">
+        {status === 'not_downloaded' && !isUnsupported ? (
+          <Button type="primary" size="small" icon={<DownloadOutlined />} onClick={onDownload}>
+            {t('settings.localModels.action.download')}
+          </Button>
+        ) : null}
+        {isDownloading ? (
+          <Button danger size="small" icon={<CloseCircleOutlined />} onClick={onCancel}>
+            {t('settings.localModels.action.cancel')}
+          </Button>
+        ) : null}
+        {status === 'ready' ? (
+          <Button danger size="small" icon={<DeleteOutlined />} onClick={onRemove}>
+            {t('settings.localModels.action.remove')}
+          </Button>
+        ) : null}
+        {status === 'error' ? (
+          <Button size="small" icon={<DownloadOutlined />} onClick={onDownload}>
+            {t('settings.localModels.action.retry')}
+          </Button>
+        ) : null}
+        {!isUnsupported ? (
+          <Button size="small" icon={<ReloadOutlined />} onClick={onReset}>
+            {t('settings.localModels.action.reset')}
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}

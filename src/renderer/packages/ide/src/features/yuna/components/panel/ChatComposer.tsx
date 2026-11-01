@@ -51,6 +51,11 @@ interface ChatComposerProps {
 	showGitBranchRow?: boolean;
 	/** 当前模型在设置中配置了上下文窗口时显示 Git 行左侧圆环 */
 	composerContextMeter?: ComposerContextMeterState | null;
+	/** 桌宠费用 pill 数据（会话累计 + 三桶；null=统计关闭自动隐藏） */
+	composerCost?: {
+		sessionCostCny: number | null;
+		buckets: { cacheRead: number; input: number; output: number } | null;
+	} | null;
 	composerRichHeroRef: ComposerRef;
 	composerRichBottomRef: ComposerRef;
 	composerRichInlineRef: ComposerRef;
@@ -122,6 +127,7 @@ export function ChatComposer({
 	extraClass,
 	showGitBranchRow = true,
 	composerContextMeter = null,
+	composerCost = null,
 	composerRichHeroRef,
 	composerRichBottomRef,
 	composerRichInlineRef,
@@ -521,6 +527,7 @@ export function ChatComposer({
 				ref={composerGitBranchAnchorRef}
 				onBeforeToggleGitBranchPicker={onBeforeToggleGitBranchPicker}
 				contextMeter={composerContextMeter}
+				cost={composerCost}
 			/>
 		) : null;
 

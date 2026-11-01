@@ -9181,6 +9181,60 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   padding: 0 14px 0 8px;
 }
 
+/* info 桌宠费用 pill（会话累计；与上下文计量条同排） */
+.ref-cost-pill-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.ref-cost-pill {
+  border: none;
+  background: transparent;
+  color: var(--void-fg-3, var(--void-fg-2));
+  font-size: 12px;
+  line-height: 1;
+  padding: 4px 6px;
+  border-radius: var(--void-radius-sm, 6px);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ref-cost-pill:hover {
+  background: color-mix(in srgb, var(--void-fg-3, var(--void-fg-2)) 12%, transparent);
+  color: var(--void-fg-1, var(--void-fg-0));
+}
+
+.ref-cost-pill-detail {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  min-width: 160px;
+  padding: 8px 10px;
+  border-radius: var(--void-radius-md, 10px);
+  background: var(--void-bg-1, var(--void-bg-0));
+  border: 1px solid var(--void-border-soft, var(--void-border));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ref-cost-pill-detail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--void-fg-2);
+}
+
+.ref-cost-pill-detail-row span:last-child {
+  color: var(--void-fg-0);
+  font-weight: 600;
+}
+
 .ref-composer-git-branch-trailing {
   display: inline-flex;
   align-items: center;
@@ -34734,3 +34788,237 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	border: 1px solid var(--void-fg-3);
 	background-color: transparent;
 }
+/* ref-voice-*: 语音设置区块控件尺寸、间距与主题令牌收口 */
+.ref-voice-section {
+	margin-bottom: 12px;
+}
+
+/* 选择触发器：与输入框统一 40px 高、6px 圆角、--void-border 描边 */
+:root[data-color-scheme] .ref-voice-section .ref-void-select .ref-void-select-trigger {
+	min-height: 40px;
+	padding: 9px 12px;
+	border: 1px solid var(--void-border);
+	border-radius: 6px;
+	background: var(--void-bg-0);
+	box-shadow: none;
+	font-size: 13px;
+	line-height: 1.35;
+}
+
+:root[data-color-scheme] .ref-voice-section .ref-void-select .ref-void-select-trigger:hover:not(:disabled) {
+	border-color: var(--void-border);
+	background: var(--void-bg-2);
+}
+
+:root[data-color-scheme] .ref-voice-section .ref-void-select .ref-void-select-trigger:focus {
+	border-color: var(--void-accent);
+	box-shadow: none;
+}
+
+/* 文本/数字输入：与选择器同高、同圆角、同描边 */
+.ref-voice-section input {
+	box-sizing: border-box;
+	min-height: 40px;
+	padding: 9px 12px;
+	border: 1px solid var(--void-border);
+	border-radius: 6px;
+	background: var(--void-bg-0);
+	color: var(--void-fg-0);
+	font-size: 13px;
+	line-height: 1.35;
+}
+
+.ref-voice-section input:focus {
+	border-color: var(--void-accent);
+}
+
+/* 语速步进按钮：次级中性外观，避免与主操作按钮混淆 */
+.ref-voice-section .ref-voice-step {
+	min-width: 40px;
+	min-height: 40px;
+	padding: 0 10px;
+	border: 1px solid var(--void-border);
+	border-radius: 6px;
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+	font-size: 13px;
+	font-weight: 600;
+	font-family: inherit;
+	cursor: pointer;
+}
+
+.ref-voice-section .ref-voice-step:hover:not(:disabled) {
+	background: var(--void-bg-3);
+}
+
+.ref-voice-section .ref-voice-step:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+/* 开关：统一走令牌，明暗主题均不出现固定绿色/白色 */
+.ref-voice-section .ref-settings-toggle {
+	color: var(--void-accent-contrast);
+	background: var(--void-bg-3);
+}
+
+.ref-voice-section .ref-settings-toggle.is-on {
+	background: var(--void-status-success);
+}
+
+.ref-voice-section .ref-settings-toggle-knob {
+	background: var(--void-accent-contrast);
+	box-shadow: 0 1px 2px color-mix(in srgb, var(--void-bg-0) 45%, transparent);
+}
+
+/* info 本地模型管理：下载源字段与模型卡片列表 */
+.ref-local-model-panel {
+	display: flex;
+	flex-direction: column;
+}
+
+.ref-local-model-mirror {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin-bottom: 12px;
+}
+
+.ref-local-model-mirror-label {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--void-fg-0);
+}
+
+.ref-local-model-mirror-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.ref-local-model-mirror-input {
+	flex: 1;
+}
+
+.ref-local-model-mirror-hint {
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--void-fg-3);
+}
+
+.ref-local-model-list {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.ref-local-model-card {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 14px 16px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: 10px;
+	background: var(--void-bg-1);
+}
+
+.ref-local-model-card-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.ref-local-model-card-title {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--void-fg-0);
+}
+
+.ref-local-model-card-icon {
+	display: inline-flex;
+	font-size: 16px;
+	color: var(--void-fg-2);
+}
+
+.ref-local-model-card-meta {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+}
+
+.ref-local-model-card-size {
+	font-size: 12px;
+	color: var(--void-fg-2);
+}
+
+.ref-local-model-card-desc {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--void-fg-3);
+}
+
+.ref-local-model-progress {
+	margin-top: 6px;
+}
+
+.ref-local-model-unsupported {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-top: 6px;
+	padding: 8px 10px;
+	border-radius: 6px;
+	background: var(--void-status-warning-soft);
+	color: var(--void-status-warning);
+	font-size: 12px;
+}
+
+.ref-local-model-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 6px;
+}
+
+.ref-local-model-selector {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 6px;
+}
+
+.ref-local-model-selector-label {
+	font-size: 12px;
+	color: var(--void-fg-2);
+	white-space: nowrap;
+}
+
+.ref-local-model-selector .ant-select {
+	min-width: 220px;
+}
+
+.ref-local-model-selector-meta {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--void-fg-3);
+}
+
+.ref-local-model-tag {
+	padding: 2px 6px;
+	border-radius: 5px;
+	background: var(--void-accent-soft);
+	color: var(--void-accent);
+	font-size: 10px;
+	font-weight: 600;
+}
+

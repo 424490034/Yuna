@@ -10,7 +10,7 @@ import styled from 'styled-components';
 export const Section = styled.section`
 	display: flex;
 	flex-direction: column;
-	gap: 10px;
+	gap: 12px;
 	padding: 14px 16px;
 	border: 1px solid var(--void-border-soft);
 	border-radius: var(--void-radius-lg, 12px);
@@ -21,16 +21,17 @@ export const Section = styled.section`
 export const SectionTitle = styled.h2`
 	margin: 0;
 	color: var(--void-fg-0);
-	font-size: 13px;
+	font-size: 14px;
 	font-weight: 600;
+	line-height: 1.45;
 `;
 
 /** 区块说明 */
 export const CardDesc = styled.p`
 	margin: 0;
-	color: var(--void-fg-2);
+	color: var(--void-fg-3);
 	font-size: 12px;
-	line-height: 1.6;
+	line-height: 1.45;
 `;
 
 /** 字段行 */
@@ -45,18 +46,22 @@ export const FieldLabel = styled.label`
 	color: var(--void-fg-0);
 	font-size: 12px;
 	font-weight: 500;
+	line-height: 1.5;
 `;
 
 /** 音色文本输入框 */
 export const TextInput = styled.input`
+	box-sizing: border-box;
 	width: 100%;
 	max-width: 360px;
-	padding: 6px 10px;
-	border: 1px solid var(--void-border-soft);
-	border-radius: 8px;
+	min-height: 40px;
+	padding: 9px 12px;
+	border: 1px solid var(--void-border);
+	border-radius: 6px;
 	background: var(--void-bg-0);
 	color: var(--void-fg-0);
-	font-size: 12px;
+	font-size: 13px;
+	line-height: 1.35;
 
 	&:focus {
 		outline: none;
@@ -88,12 +93,12 @@ export const FieldHint = styled.p`
 /** 恢复默认按钮 */
 export const ResetButton = styled.button`
 	appearance: none;
-	border: 1px solid var(--void-border-soft);
-	border-radius: 8px;
+	border: 1px solid var(--void-border);
+	border-radius: 6px;
 	background: transparent;
 	color: var(--void-fg-0);
 	font-size: 12px;
-	padding: 5px 10px;
+	padding: 6px 12px;
 	cursor: pointer;
 
 	&:disabled {

@@ -1,0 +1,89 @@
+// info 本地模型管理共享类型定义
+
+import type {
+  LocalSttTier,
+  LocalTtsModelId,
+} from '../../../../../../../../../shared/ide/localVoiceModels';
+
+/** 本地模型种类 */
+export type LocalModelKind = 'embedding' | 'ocr' | 'stt' | 'tts';
+
+/** 本地模型状态标识 */
+export type LocalModelStatus =
+  | 'not_downloaded'
+  | 'downloading'
+  | 'ready'
+  | 'error'
+  | 'unsupported';
+
+/** 本地模型状态查询入参 */
+export interface LocalModelQuery {
+  /** 模型种类 */
+  kind: LocalModelKind;
+  /** 语音识别档位 */
+  tier?: LocalSttTier;
+  /** 语音合成模型标识 */
+  modelId?: LocalTtsModelId;
+}
+
+/** 本地模型状态响应 */
+export interface LocalModelStatusPayload {
+  /** 状态标识 */
+  status: LocalModelStatus;
+  /** 下载进度百分比 */
+  progress?: number;
+}
+
+/** 删除本地模型响应 */
+export interface LocalModelRemovePayload {
+  /** 是否删除成功 */
+  removed: boolean;
+}
+
+/** 本地模型设置 */
+export interface LocalModelSettingsPayload {
+  /** HuggingFace 兼容镜像地址 */
+  hfMirror: string;
+}
+
+/** 卡片状态展示配置 */
+export interface LocalModelStatusDisplay {
+  /** 状态文案 */
+  label: string;
+  /** 状态徽标样式类 */
+  className: string;
+}
+
+/** 本地模型管理返回值 */
+export interface LocalModelsController {
+  /** 各模型状态 */
+  statuses: Record<LocalModelKind, LocalModelStatus>;
+  /** 各模型进度 */
+  progress: Record<LocalModelKind, number>;
+  /** 下载中的模型集合 */
+  downloadingKinds: Set<LocalModelKind>;
+  /** STT 档位 */
+  sttTier: LocalSttTier;
+  /** TTS 模型 */
+  ttsModel: LocalTtsModelId;
+  /** 下载源输入值 */
+  mirrorInput: string;
+  /** 下载源保存中 */
+  mirrorSaving: boolean;
+  /** 更新下载源输入 */
+  setMirrorInput: (value: string) => void;
+  /** 保存下载源 */
+  saveMirror: () => Promise<void>;
+  /** 切换 STT 档位 */
+  changeSttTier: (tier: LocalSttTier) => Promise<void>;
+  /** 切换 TTS 模型 */
+  changeTtsModel: (model: LocalTtsModelId) => Promise<void>;
+  /** 下载模型 */
+  download: (kind: LocalModelKind) => Promise<void>;
+  /** 取消下载 */
+  cancel: (kind: LocalModelKind) => Promise<void>;
+  /** 删除模型 */
+  remove: (kind: LocalModelKind) => Promise<void>;
+  /** 手动重置（中断下载并清理残留） */
+  reset: (kind: LocalModelKind) => Promise<void>;
+}

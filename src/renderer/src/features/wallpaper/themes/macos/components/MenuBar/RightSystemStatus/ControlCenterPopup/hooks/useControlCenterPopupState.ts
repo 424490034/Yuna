@@ -13,7 +13,7 @@ export const useControlCenterPopupState = (): ControlCenterPopupModel => {
   const brightness = useBrightnessModel();
   const volume = useVolumeModel(isOpen);
   const microphone = useMicrophoneModel(isOpen);
-  const { awake, monitor, kkOrb, quickDockSync, onOpenSystem } =
+  const { awake, monitor, pet, quickDockSync, onOpenSystem } =
     useQuickSettingsModels(isOpen);
 
   return {
@@ -28,7 +28,7 @@ export const useControlCenterPopupState = (): ControlCenterPopupModel => {
       microphone,
       awake,
       monitor,
-      kkOrb,
+      pet,
       quickDockSync,
       onOpenSystem,
     },

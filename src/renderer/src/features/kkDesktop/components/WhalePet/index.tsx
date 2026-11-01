@@ -1,0 +1,586 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import styled from 'styled-components';
+import { PetStage } from './PetStage';
+import { PetBubble } from './PetBubble';
+import { PeekEdge } from './PeekEdge';
+import { usePetWindow, type PeekSide } from './hooks/usePetWindow';
+import { usePetSettings } from './hooks/usePetSettings';
+import { usePetAnimation } from './hooks/usePetAnimation';
+import { usePetInteractions } from './hooks/usePetInteractions';
+import {
+  useIdeWorkEvents,
+  type WorkEndResult,
+} from './hooks/useIdeWorkEvents';
+import { useTimeAwareness, type TimeScene } from './hooks/useTimeAwareness';
+import { useLocalReminders, type LocalReminderSettings } from './hooks/useLocalReminders';
+import { usePetEventHandlers } from './hooks/usePetEventHandlers';
+import { useWorkOutputBubble } from './hooks/useWorkOutputBubble';
+import { useFocusThread } from './hooks/useFocusThread';
+import type { UsageReportPayload } from './hooks/useIdeWorkEvents';
+import { UsageBoard } from './UsageBoard';
+import { PetContextMenu, type PetMenuItemId } from './PetContextMenu';
+import { OrbPet } from '../OrbPet';
+import { ANIMATION_GROUPS } from './consts/animations';
+import { PET_PHRASES, pickPhrase } from './consts/phrases';
+import { clamp } from './utils/schedule';
+import { usePetSettingsUpdate, usePetDesktopHide, usePetDesktopClose, usePetDesktopOpenSettings, usePetDesktopUsageReport } from '../../../../apis/ai/petDesktop';
+import { usePetVoiceInput } from './hooks/usePetVoiceInput';
+import { usePetHitArea } from './hooks/usePetHitArea';
+
+/** 宠物显示尺寸夹取区间（px，与设置存储/RPC 白名单一致），实际值取设置快照 */
+const PET_SIZE_MIN = 40;
+const PET_SIZE_MAX = 400;
+/** 设置缺失时的兜底尺寸（px） */
+const PET_SIZE_FALLBACK = 260;
+
+/** 根容器（实体窗口内铺满；透明区不响应交互，窗口拖动仅经宠物本体） */
+const PetRoot = styled.div`
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+`;
+
+/** 宠物区（主进程铺放坐标定位；原生接收指针事件） */
+const PetLayer = styled.div<{ $x: number; $y: number; $size: number }>`
+  position: absolute;
+  left: ${({ $x }) => $x}px;
+  top: ${({ $y }) => $y}px;
+  width: ${({ $size }) => $size}px;
+  height: ${({ $size }) => $size}px;
+  -webkit-app-region: no-drag;
+  z-index: 10;
+`;
+
+/** 看板外部点击遮罩（铺满窗口透明层；z-index 低于看板与宠物区、高于其余内容） */
+const BoardBackdrop = styled.div`
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  -webkit-app-region: no-drag;
+`;
+
+/** 📊 看板切换按钮（宠物右上角小徽标） */
+const BoardToggle = styled.button`
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  border: none;
+  border-radius: 999px;
+  width: 26px;
+  height: 26px;
+  font-size: 13px;
+  cursor: pointer;
+  background: rgba(20, 22, 28, 0.85);
+  z-index: 15;
+
+  &:hover {
+    background: rgba(40, 44, 54, 0.95);
+  }
+`;
+
+/** 🎤 语音输入按钮（宠物左上角小徽标；STT 不可用时不渲染） */
+const MicToggle = styled.button`
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  border: none;
+  border-radius: 999px;
+  width: 26px;
+  height: 26px;
+  font-size: 13px;
+  cursor: pointer;
+  background: rgba(20, 22, 28, 0.85);
+  z-index: 15;
+
+  &:hover {
+    background: rgba(40, 44, 54, 0.95);
+  }
+`;
+
+/** 舞台包装（气泡锚点；原生接收指针事件） */
+const StageBox = styled.div`
+  position: relative;
+  -webkit-app-region: no-drag;
+`;
+
+/** DeepSeek 娘桌宠（全屏点击穿透 + 视口漫游 + 贴边偷看） */
+export const WhalePet: React.FC = () => {
+  /** 动画编排（待机轮播/单次插播/工作轮播） */
+  const animation = usePetAnimation();
+  const {
+    stageRef,
+    phaseRef,
+    isWorkingRef,
+    bubbleMessage,
+    playIdleCycle,
+    playSpecial,
+    showMessage,
+  } = animation;
+
+  /** 设置快照订阅（'settings' 事件维护；含 ref 供回调读最新值） */
+  const { settings, settingsRef } = usePetSettings();
+
+  /** 语音输入（挂载自检 TTS/STT；麦克风录音 → ide 转写） */
+  const voiceInput = usePetVoiceInput();
+
+  /** 语音能力提醒已展示标记（每次会话仅提醒一次） */
+  const voiceNoticeShownRef = useRef(false);
+  /** 最近一次转写文本引用（气泡点击复制源） */
+  const lastTranscriptRef = useRef('');
+  /** TTS/STT 自检结果变化：不可用时气泡提醒一次 */
+  useEffect(() => {
+    const status = voiceInput.voiceStatus;
+    if (!status || voiceNoticeShownRef.current) {
+      return;
+    }
+    voiceNoticeShownRef.current = true;
+    if (!status.tts.ok || !status.stt.ok) {
+      /** 缺失项文案（TTS/STT 分开列） */
+      const missing: string[] = [];
+      if (!status.tts.ok) {
+        missing.push('语音播报');
+      }
+      if (!status.stt.ok) {
+        missing.push('语音输入');
+      }
+      showMessage(`${missing.join('、')}未就绪，可在 ide 设置 → 语音中配置`);
+    }
+  }, [voiceInput.voiceStatus, showMessage]);
+
+  /** 宠物显示尺寸（从设置夹取 240-400；缺失时兜底 260） */
+  const petSize = useMemo(
+    () => clamp(settings?.size ?? PET_SIZE_FALLBACK, PET_SIZE_MIN, PET_SIZE_MAX),
+    [settings],
+  );
+
+  /** 贴边偷看状态（本体隐藏、动画暂停；与拖动互斥） */
+  const [peekSide, setPeekSide] = useState<PeekSide | null>(null);
+
+  /** 提醒调度设置切片引用（useLocalReminders 每 tick 读取） */
+  const reminderSettingsRef = useRef<LocalReminderSettings | null>(null);
+
+  /** 用量报表状态（📊 看板数据源；随收工推送刷新） */
+  const [usageReport, setUsageReport] = useState<UsageReportPayload | null>(null);
+  /** 📊 看板弹层开关 */
+  const [boardOpen, setBoardOpen] = useState(false);
+
+  /** 右键菜单状态（null=关闭；坐标为窗口内视口坐标） */
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+
+  /** 工作输出打字机气泡（单实例：handlers 喂入，渲染层消费同一实例） */
+  const workOutput = useWorkOutputBubble({
+    enabled: settings?.workOutputBubble ?? true,
+  });
+
+  /** ide 事件与本地提醒处理器 */
+  const {
+    handleWorkStart,
+    handleWorkEnd,
+    handleWorkLong,
+    handleWaitingInput,
+    handleSubTaskSettled,
+    handleWorkOutput,
+    handleNotice,
+    handlePomodoro,
+    handleNightCare,
+    handleTheater,
+  } = usePetEventHandlers({ animation, settings: { settings, settingsRef }, reminderSettingsRef, workOutput });
+
+  /** 位置记忆写入（拖动松手持久化宠物屏幕坐标，fire-and-forget） */
+  const [, updatePetSettings] = usePetSettingsUpdate();
+
+  /** 拖动落定回调（非贴边时持久化位置；贴边时记录方向并暂停动画） */
+  const handleDragSettle = useCallback(
+    (settle: { side: PeekSide | null; petX: number | null; petY: number | null }) => {
+      if (!settle.side) {
+        // info 非贴边落定：持久化宠物屏幕坐标（窗口位置由主进程管理）
+        if (settle.petX !== null && settle.petY !== null) {
+          void updatePetSettings({ data: { posX: settle.petX, posY: settle.petY } }).catch(
+            () => undefined,
+          );
+        }
+        return;
+      }
+      setPeekSide(settle.side);
+      stageRef.current?.stop();
+    },
+    [stageRef, updatePetSettings],
+  );
+
+  /** 窗口位置代理（拖动/贴边/尺寸经 IPC 由主进程执行） */
+  const petWindow = usePetWindow({
+    onDragStart: useCallback(() => {
+      setPeekSide(null);
+    }, []),
+    onDragSettle: handleDragSettle,
+  });
+
+  /** 当前形态（settings 未就绪时默认鲸鱼娘） */
+  const skin = settings?.skin ?? 'whale';
+  /** 是否精灵球形态 */
+  const isOrb = skin === 'orb';
+
+  /** 形态/尺寸变化 → 同步窗口边界（主进程按 skin 取对应 petEdge 重建宠物模式窗口） */
+  useEffect(() => {
+    petWindow.syncSize(petSize);
+    // info syncSize 引用稳定，按尺寸值与形态触发
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [petSize, skin]);
+
+  /** 看板开关 → 同步窗口边界（看板模式扩大窗口；仅开关值触发） */
+  useEffect(() => {
+    petWindow.syncBoard(boardOpen);
+    // info syncBoard 引用稳定，仅按开关值触发
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boardOpen]);
+
+  /** 智能跳转控制器（clickToIde 开关与防重复点击在控制器内判定） */
+  const { focusThread } = useFocusThread({ settingsRef });
+
+
+
+  /** 气泡点击（无跳转目标时复制最近转写文本到剪贴板） */
+  const handleBubbleCopy = useCallback(() => {
+    const threadId = animation.bubbleActionRef.current;
+    if (threadId) {
+      focusThread(threadId);
+      animation.showMessage('');
+      return;
+    }
+    const text = lastTranscriptRef.current;
+    if (text) {
+      void navigator.clipboard?.writeText(text).catch(() => undefined);
+    }
+  }, [animation, focusThread]);
+
+  /** 转写文本变化 → 气泡展示（可复制，8s 自动消退） */
+  useEffect(() => {
+    if (!voiceInput.transcript) {
+      return;
+    }
+    lastTranscriptRef.current = voiceInput.transcript;
+    showMessage(`${voiceInput.transcript}\n（已识别，点击气泡可复制）`);
+    // info 转写文本展示后即清（气泡层复制走 PetBubble onClick 的 threadId 分支外的复制路径）
+    voiceInput.clearTranscript();
+  }, [voiceInput.transcript, showMessage, voiceInput]);
+
+  /** 隐藏桌宠请求（走 nodeServer 隐藏窗口，控制中心磁贴可再唤出） */
+  const [, fetchPetHide] = usePetDesktopHide();
+  /** 退出桌宠请求（彻底销毁窗口） */
+  const [, fetchPetClose] = usePetDesktopClose();
+  /** 桌宠设置跳转请求（主进程聚焦 ide 并广播 openSettingsNav） */
+  const [, fetchOpenSettings] = usePetDesktopOpenSettings();
+  /** 用量报表即时构建请求（主进程构建后经事件桥推送） */
+  const [, fetchUsageReport] = usePetDesktopUsageReport();
+
+  /** 📊 看板开关切换（角标按钮；打开时触发报表即时刷新） */
+  const handleBoardToggle = useCallback(() => {
+    setBoardOpen((prev) => {
+      if (!prev) {
+        void fetchUsageReport().catch(() => undefined);
+      }
+      return !prev;
+    });
+  }, [fetchUsageReport]);
+
+  /** 挂载即拉取一次用量报表（窗口重建后看板前置数据兜底） */
+  const mountReportRef = useRef(fetchUsageReport);
+  mountReportRef.current = fetchUsageReport;
+  useEffect(() => {
+    void mountReportRef.current().catch(() => undefined);
+  }, []);
+
+  /** 菜单关闭 */
+  const handleMenuClose = useCallback(() => {
+    setContextMenu(null);
+  }, []);
+
+  /** 看板外部点击关闭 */
+  const handleBoardClose = useCallback(() => {
+    setBoardOpen(false);
+  }, []);
+
+  /** 形态宠物边长（精灵球固定 112，鲸鱼娘取设置尺寸；铺放兜底与穿透上报共用） */
+  const petEdge = isOrb ? 112 : petSize;
+
+  /** 铺放坐标：主进程推送优先（pet={0,0} 视为无效推送回退兜底），否则底部居中兜底 */
+  const petLayout = useMemo(() => {
+    const pushed = petWindow.layout?.pet;
+    if (pushed && (pushed.x > 0 || pushed.y > 0)) {
+      return pushed;
+    }
+    return { x: Math.round((window.innerWidth - petEdge) / 2), y: window.innerHeight - petEdge };
+  }, [petWindow.layout, petEdge]);
+  const boardLayout = boardOpen ? petWindow.layout?.board ?? null : null;
+
+  /** 可交互矩形上报（主进程光标守卫数据源；宠物/贴边/看板/菜单/气泡变化即刷新） */
+  usePetHitArea({
+    petRect: { x: petLayout.x, y: petLayout.y, size: petEdge },
+    peekSide,
+    boardOpen,
+    contextMenuOpen: contextMenu !== null,
+    // info 气泡文案非空即视为可见（bubbleText 在渲染尾部合成，此处用同源状态判断）
+    bubbleVisible: bubbleMessage.length > 0 || workOutput.displayText.length > 0,
+  });
+
+  /** 指针/睡眠/拖动交互（拖动经窗口代理转发主进程移动窗口） */
+  const interaction = usePetInteractions({
+    animation,
+    onWindowDragStart: petWindow.dragStart,
+    onWindowDragMove: petWindow.dragMove,
+    onWindowDragEnd: petWindow.dragEnd,
+  });
+
+  /** 右键事件（宠物区原生 contextmenu；记录窗口内视口坐标） */
+  const handleStageContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setContextMenu({ x: event.clientX, y: event.clientY });
+  }, []);
+
+  /** 贴边偷看唤醒（窗口回贴边前位置并恢复待机动画） */
+  const handlePeekWake = useCallback(() => {
+    setPeekSide(null);
+    petWindow.wake();
+    playIdleCycle();
+  }, [petWindow, playIdleCycle]);
+
+  /** 贴边期间持续冻结动画 */
+  useEffect(() => {
+    if (peekSide) {
+      stageRef.current?.stop();
+    }
+  }, [peekSide, stageRef]);
+
+  /** 时间感知（仅空闲阶段消费；贴边期间或总开关关闭时不触发） */
+  useTimeAwareness({
+    onTrigger: useCallback(
+      (scene: TimeScene) => {
+        if (phaseRef.current !== 'idle' || peekSide) {
+          return;
+        }
+        // info 总开关关闭时静默（禁用全部自动行为）
+        if (settings && !settings.enabled) {
+          return;
+        }
+        if (scene === 'morning') {
+          playSpecial(ANIMATION_GROUPS.timeMorning, pickPhrase(PET_PHRASES.morning));
+        } else if (scene === 'lunch') {
+          playSpecial(ANIMATION_GROUPS.timeLunch, pickPhrase(PET_PHRASES.lunch));
+        } else {
+          playSpecial(ANIMATION_GROUPS.timeNight, pickPhrase(PET_PHRASES.night));
+        }
+      },
+      [phaseRef, peekSide, playSpecial, settings],
+    ),
+  });
+
+  /** 订阅主进程 ide 工作事件（含打字机/提醒/设置分发） */
+  useIdeWorkEvents({
+    onWorkStart: (title: string) => {
+      // info 总开关关闭时静默工作链路表达（动画轮播仍由本地状态驱动，不播气泡/语音）
+      if (settingsRef.current && !settingsRef.current.enabled) {
+        return;
+      }
+      workOutput.stop();
+      handleWorkStart(title);
+    },
+    onWorkEnd: (result: WorkEndResult) => {
+      if (settingsRef.current && !settingsRef.current.enabled) {
+        return;
+      }
+      workOutput.stop();
+      handleWorkEnd(result);
+    },
+    onWorkLong: handleWorkLong,
+    onWaitingInput: handleWaitingInput,
+    onSubTaskSettled: handleSubTaskSettled,
+    onWorkOutput: handleWorkOutput,
+    onNotice: handleNotice,
+    onUsageReport: useCallback((report: UsageReportPayload) => {
+      setUsageReport(report);
+    }, []),
+    onSettings: () => undefined,
+  });
+
+  /** 本地提醒调度（interval + 时间戳判定） */
+  useLocalReminders({
+    callbacks: {
+      onPomodoro: handlePomodoro,
+      onNightCare: handleNightCare,
+      onTheater: handleTheater,
+    },
+    settingsRef: reminderSettingsRef,
+    workingState: { isWorking: () => isWorkingRef.current },
+  });
+
+  /** 挂载启动待机轮播 */
+  useEffect(() => {
+    playIdleCycle();
+  }, [playIdleCycle]);
+
+  /** 切换形态（写入设置即推送全链路：窗口尺寸、渲染层 skin 分流） */
+  const handleSkinToggle = useCallback(() => {
+    void updatePetSettings({ data: { skin: isOrb ? 'whale' : 'orb' } }).catch(() => undefined);
+  }, [isOrb, updatePetSettings]);
+
+  /** 菜单项动作分发（形态无关部分；feed 在 orb 形态由 KKOrb 自身点击回应兜底） */
+  const handleMenuSelect = useCallback(
+    (id: PetMenuItemId) => {
+      if (id === 'board') {
+        setBoardOpen((prev) => {
+          if (!prev) {
+            void fetchUsageReport().catch(() => undefined);
+          }
+          return !prev;
+        });
+        return;
+      }
+      if (id === 'voice') {
+        if (voiceInput.sttAvailable) {
+          voiceInput.toggleRecording();
+        }
+        return;
+      }
+      if (id === 'feed') {
+        // info 菜单显式喂食跳过冷却（双击保留冷却防连点）
+        interaction.feed({ force: true });
+        return;
+      }
+      if (id === 'settings') {
+        void fetchOpenSettings().catch(() => undefined);
+        return;
+      }
+      if (id === 'skin') {
+        handleSkinToggle();
+        return;
+      }
+      if (id === 'hide') {
+        void fetchPetHide().catch(() => undefined);
+        return;
+      }
+      if (id === 'quit') {
+        void fetchPetClose().catch(() => undefined);
+        return;
+      }
+      // info weather/balance 二期接入（依赖宿主 API），置灰不响应
+    },
+    [voiceInput, interaction, fetchOpenSettings, fetchPetHide, fetchPetClose, fetchUsageReport, handleSkinToggle],
+  );
+
+  /** 右键菜单项列表（切换项按当前形态显示目标名） */
+  const menuItems = useMemo(
+    () => [
+      { id: 'board' as const, label: boardOpen ? '收起用量看板' : '用量看板' },
+      ...(isOrb
+        ? []
+        : [{ id: 'voice' as const, label: '语音输入', disabled: !voiceInput.sttAvailable }]),
+      ...(isOrb
+        ? []
+        : [{ id: 'feed' as const, label: '喂食' }]),
+      { id: 'weather' as const, label: '明日天气（即将上线）', disabled: true },
+      { id: 'balance' as const, label: '余额查询（即将上线）', disabled: true },
+      { id: 'settings' as const, label: '桌宠设置', separatedBefore: true },
+      { id: 'skin' as const, label: isOrb ? '切换为鲸鱼娘' : '切换为精灵球' },
+      { id: 'hide' as const, label: '隐藏桌宠' },
+      { id: 'quit' as const, label: '退出桌宠' },
+    ],
+    [boardOpen, voiceInput.sttAvailable, isOrb],
+  );
+
+  /** 贴边态渲染：本体隐藏仅展示贴边图（热区命中由根 mousemove 判定） */
+  if (peekSide) {
+    return (
+      <PetRoot>
+        <PeekEdge
+          side={peekSide}
+          size={petSize}
+          onWake={handlePeekWake}
+        />
+      </PetRoot>
+    );
+  }
+
+  /** 打字机文本非空时替换常规气泡 */
+  const bubbleText = workOutput.displayText || bubbleMessage;
+
+  return (
+    <PetRoot>
+      {/* 📊 看板打开时的外部点击遮罩（位于宠物层之下；点击看板与宠物以外的区域即关闭） */}
+      {boardOpen && <BoardBackdrop onClick={handleBoardClose} />}
+      {/* 📊 用量看板弹层（主进程规划铺放坐标：头顶→左右→脚下） */}
+      {boardOpen && usageReport && boardLayout && (
+        <UsageBoard
+          hours={usageReport.hours}
+          days={usageReport.days}
+          recent24h={usageReport.recent24h}
+          today={usageReport.today}
+          cacheHitRate={usageReport.cacheHitRate}
+          $x={boardLayout.x}
+          $y={boardLayout.y}
+          onClose={() => setBoardOpen(false)}
+        />
+      )}
+      {/* 🐳 鲸鱼娘本体（orb 形态不渲染） */}
+      {!isOrb && (
+        <PetLayer $x={petLayout.x} $y={petLayout.y} $size={petEdge}>
+          <StageBox>
+            <PetBubble message={bubbleText} onClick={handleBubbleCopy} />
+            {voiceInput.sttAvailable && (
+              <MicToggle
+                onClick={(e) => {
+                  e.stopPropagation();
+                  voiceInput.toggleRecording();
+                }}
+                title={voiceInput.recording ? '停止并识别' : '语音输入'}
+                data-pet-hit
+              >
+                {voiceInput.recording ? '⏹' : voiceInput.transcribing ? '…' : '🎤'}
+              </MicToggle>
+            )}
+            {settings?.costEnabled && usageReport && usageReport.recent24h.turns > 0 && (
+              <BoardToggle
+                onClick={handleBoardToggle}
+                title="用量看板"
+                data-pet-hit
+              >
+                📊
+              </BoardToggle>
+            )}
+            <PetStage
+              ref={stageRef}
+              size={petSize}
+              onPointerDown={interaction.onPointerDown}
+              onPointerMove={interaction.onPointerMove}
+              onPointerUp={interaction.onPointerUp}
+              onPointerCancel={interaction.onPointerCancel}
+              onClick={interaction.onClick}
+              onDoubleClick={interaction.onDoubleClick}
+              onContextMenu={handleStageContextMenu}
+            />
+          </StageBox>
+        </PetLayer>
+      )}
+      {/* ⚪ 精灵球形态（复用同一套本地交互；菜单与鲸鱼娘同源） */}
+      {isOrb && (
+        <OrbPet
+          layout={petLayout}
+          petWindow={petWindow}
+          boardOpen={boardOpen}
+          onBoardClose={handleBoardClose}
+          menuItems={menuItems}
+          onMenuSelect={handleMenuSelect}
+        />
+      )}
+      {contextMenu && (
+        <PetContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={menuItems}
+          onSelect={handleMenuSelect}
+          onClose={handleMenuClose}
+        />
+      )}
+    </PetRoot>
+  );
+};

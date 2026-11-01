@@ -1,0 +1,171 @@
+/**
+ * Edge 在线神经语音引擎（无需 Key）
+ *
+ * 合成协议见 edgeProtocol；本文件负责转码、播放、临时文件清理与中断。
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import ffmpeg from 'fluent-ffmpeg';
+import { playWavFile, stopWavPlayback } from './playAudio';
+import { EDGE_TTS_TIMEOUT_MS, synthesizeEdgeAudio } from './edgeProtocol';
+import {
+  TtsEngineError,
+  createAbortError,
+  toErrorMessage,
+  type TtsEngine,
+  type TtsSpeakContext,
+} from './types';
+
+export {
+  EDGE_TTS_TIMEOUT_MS,
+  buildEdgeConfigMessage,
+  buildEdgeSsml,
+  buildEdgeSsmlMessage,
+  escapeXml,
+  generateSecMsGec,
+  parseEdgeAudioFrame,
+  resolveEdgeLanguage,
+  synthesizeEdgeAudio,
+  type EdgeSynthesisHooks,
+  type EdgeSynthesisSession,
+} from './edgeProtocol';
+
+/** 默认音色 */
+const FALLBACK_VOICE = 'zh-CN-XiaoxiaoNeural';
+
+/** Edge 引擎可注入依赖（测试可覆盖） */
+export interface EdgeTtsEngineDeps {
+  /** 合成器 */
+  synthesize?: (text: string, voice: string) => Promise<Buffer>;
+  /** 音频转码 */
+  convert?: (inputPath: string, outputPath: string) => Promise<void>;
+  /** 播放 */
+  play?: (filePath: string) => Promise<void>;
+  /** 终止播放 */
+  stopPlayback?: () => void;
+  /** 临时目录 */
+  tempDir?: () => string;
+  /** 超时毫秒 */
+  timeoutMs?: number;
+}
+
+/** ffmpeg 转 16kHz 单声道 wav */
+function convertToWav(inputPath: string, outputPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    ffmpeg(inputPath)
+      .audioFrequency(16000)
+      .audioChannels(1)
+      .audioCodec('pcm_s16le')
+      .format('wav')
+      .on('end', () => resolve())
+      .on('error', (error) => reject(error))
+      .save(outputPath);
+  });
+}
+
+/** 删除临时文件 */
+async function cleanupFiles(files: string[]): Promise<void> {
+  await Promise.all(
+    files.map(async (file) => {
+      try {
+        await fs.promises.unlink(file);
+      } catch {
+        // info 文件未创建或已清理
+      }
+    }),
+  );
+}
+
+/**
+ * 创建 Edge 语音引擎
+ * @param deps 可注入依赖
+ * @returns 引擎实例
+ */
+export function createEdgeTtsEngine(deps: EdgeTtsEngineDeps = {}): TtsEngine {
+  const timeoutMs = deps.timeoutMs ?? EDGE_TTS_TIMEOUT_MS;
+  const tempDir = deps.tempDir ?? (() => os.tmpdir());
+  const play = deps.play ?? playWavFile;
+  const stopPlayback = deps.stopPlayback ?? stopWavPlayback;
+  const convert = deps.convert ?? convertToWav;
+  let activeAbort: ((error: Error) => void) | null = null;
+  let aborted = false;
+
+  const synthesize =
+    deps.synthesize ??
+    ((text: string, voice: string) =>
+      synthesizeEdgeAudio(text, voice, {
+        timeoutMs,
+        onSession: (session) => {
+          activeAbort = session.abort;
+        },
+        onSettled: () => {
+          activeAbort = null;
+        },
+      }));
+
+  return {
+    /** 合成并播放一段文本 */
+    async speak(context: TtsSpeakContext): Promise<void> {
+      const text = context.text.trim();
+      if (!text) {
+        return;
+      }
+      aborted = false;
+      const voice = context.settings.edgeVoice || FALLBACK_VOICE;
+      const base = path.join(tempDir(), `edge-tts-${randomUUID()}`);
+      const mp3Path = `${base}.mp3`;
+      const wavPath = `${base}.wav`;
+      try {
+        let audio: Buffer;
+        try {
+          audio = await synthesize(text, voice);
+        } catch (error) {
+          if (aborted) {
+            throw createAbortError();
+          }
+          if (error instanceof TtsEngineError) {
+            throw error;
+          }
+          throw new TtsEngineError(
+            'EDGE_TTS_FAILED',
+            `Edge 语音合成失败：${toErrorMessage(error)}`,
+            error,
+          );
+        }
+        if (aborted) {
+          throw createAbortError();
+        }
+        await fs.promises.writeFile(mp3Path, audio);
+        try {
+          await convert(mp3Path, wavPath);
+        } catch (error) {
+          throw new TtsEngineError(
+            'EDGE_TTS_FAILED',
+            `Edge 音频转码失败：${toErrorMessage(error)}`,
+            error,
+          );
+        }
+        if (aborted) {
+          throw createAbortError();
+        }
+        await play(wavPath);
+      } finally {
+        activeAbort = null;
+        await cleanupFiles([mp3Path, wavPath]);
+      }
+    },
+    /** 中断连接与播放 */
+    stop(): void {
+      aborted = true;
+      activeAbort?.(createAbortError());
+      activeAbort = null;
+      stopPlayback();
+    },
+  };
+}
+
+/** 进程级 Edge 引擎 */
+export const edgeTtsEngine = createEdgeTtsEngine();

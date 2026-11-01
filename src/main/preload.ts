@@ -90,21 +90,8 @@ export type TerminalSessionExitEvent = {
   signal?: number;
 };
 
-const AIKK_EVENT_CHANNELS = [
-  'aikk-message',
-  'aikk-status-change',
-  'aikk-mood-change',
-  'aikk-model-changed',
-  'aikk-diagnostic-updated',
-  'aikk-desktop-command',
-  'aikk-recording-session-change',
-] as const;
-
-type AIKKEventChannel = (typeof AIKK_EVENT_CHANNELS)[number];
-
-const isAIKKEventChannel = (channel: string): channel is AIKKEventChannel => {
-  return AIKK_EVENT_CHANNELS.includes(channel as AIKKEventChannel);
-};
+/** 桌宠事件白名单频道（与主进程 petIdeEventBridge 常量一致） */
+const PET_DESKTOP_EVENT_CHANNEL = 'pet-desktop:event';
 
 export type StoreApi = {
   set: <T>(key: StoreStorageKey | string, data: T) => void;
@@ -326,18 +313,41 @@ contextBridge.exposeInMainWorld('electron', {
       };
     },
   },
-  aiKK: {
-    onEvent(channel: string, func: (payload: unknown) => void) {
-      if (!isAIKKEventChannel(channel)) {
-        return undefined;
-      }
+  pet: {
+    onEvent(func: (payload: unknown) => void) {
       const subscription = (_event: IpcRendererEvent, payload: unknown) => {
         func(payload);
       };
-      ipcRenderer.on(channel, subscription);
+      ipcRenderer.on(PET_DESKTOP_EVENT_CHANNEL, subscription);
+      // info 订阅就绪即请求主进程补推设置快照（消除 ready-to-show 早于渲染层订阅的竞态丢推）
+      ipcRenderer.send(IpcMainKey.PetSettingsSync);
 
       return () => {
-        ipcRenderer.removeListener(channel, subscription);
+        ipcRenderer.removeListener(PET_DESKTOP_EVENT_CHANNEL, subscription);
+      };
+    },
+    // info 拖动位移：按拖动会话累计位移移动窗口（主进程以首个 move 为基点）
+    moveWindow: (delta: { dx: number; dy: number }) => {
+      ipcRenderer.send(IpcMainKey.PetMoveWindow, delta);
+    },
+    // info 拖动落定：贴边判定并返回宠物屏幕坐标（null=贴边态）
+    finishDrag: (): Promise<{ side: 'left' | 'right' | null; petX: number | null; petY: number | null }> =>
+      ipcRenderer.invoke(IpcMainKey.PetFinishDrag),
+    // info 贴边唤出：窗口回到贴边前位置，返回宠物屏幕坐标
+    wakeWindow: (): Promise<{ petX: number | null; petY: number | null }> =>
+      ipcRenderer.invoke(IpcMainKey.PetWakeWindow),
+    // info 窗口尺寸同步：宠物尺寸变化或看板模式切换
+    setWindowSize: (payload: { size?: number; board?: boolean }): Promise<boolean> =>
+      ipcRenderer.invoke(IpcMainKey.PetSetWindowSize, payload),
+    // info 订阅铺放布局推送（宠物/看板窗口内坐标；board 为 null 表示宠物模式）
+    onBoardLayout: (func: (payload: { board: { x: number; y: number } | null; pet: { x: number; y: number } }) => void) => {
+      const subscription = (_event: IpcRendererEvent, payload: { board: { x: number; y: number } | null; pet: { x: number; y: number } }) => {
+        func(payload);
+      };
+      ipcRenderer.on(IpcMainKey.PetBoardLayout, subscription);
+
+      return () => {
+        ipcRenderer.removeListener(IpcMainKey.PetBoardLayout, subscription);
       };
     },
   },

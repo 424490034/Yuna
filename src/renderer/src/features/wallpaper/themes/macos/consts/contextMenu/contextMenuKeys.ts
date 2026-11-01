@@ -52,13 +52,6 @@ export const MacContextActionKeys = {
   WindowSystemPerformanceScreen: 'mac-window-system-performance-screen',
 
   KKOrbFixedPositionChange: 'mac-kk-orb-fixed-position-change',
-  KKOrbVoiceToggle: 'mac-kk-orb-voice-toggle',
-  KKOrbVoiceEngineChange: 'mac-kk-orb-voice-engine-change',
-  KKOrbScreenshot: 'mac-kk-orb-screenshot',
-  KKOrbModelNext: 'mac-kk-orb-model-next',
-  KKOrbChatReset: 'mac-kk-orb-chat-reset',
-  KKOrbVoiceCacheGenerate: 'mac-kk-orb-voice-cache-generate',
-  KKOrbVoiceCacheClear: 'mac-kk-orb-voice-cache-clear',
 } as const;
 
 export type MacContextAction =

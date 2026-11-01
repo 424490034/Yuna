@@ -27,6 +27,7 @@
 	--void-border: color-mix(in srgb, var(--void-fg-1) 14%, transparent);
 	--void-border-soft: color-mix(in srgb, var(--void-fg-1) 7%, transparent);
 	--void-ring: #37d6d4;
+	--void-on-accent: #0b1116;
 	--void-git-untracked: #59d9b8;
 	--void-git-modified: #ffb05b;
 	--void-git-added: #70d89d;

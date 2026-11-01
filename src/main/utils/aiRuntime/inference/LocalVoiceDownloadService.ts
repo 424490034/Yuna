@@ -1,0 +1,235 @@
+// info 本地语音模型下载服务基类
+// info 统一下载即加载、就绪标记、权重目录检测与删除流程，子类只提供模型选择与 pipeline 加载
+
+import fs from 'node:fs'
+import path from 'node:path'
+
+import { LocalModelDownloadService } from './LocalModelDownloadService'
+import { disposeVoicePipelines, type VoiceProgressHandler } from './localVoicePipeline'
+
+// info 下载目标
+export interface VoiceDownloadTarget {
+  /** 当前选择模型的标识 */
+  modelId: string
+  /** 主仓库 */
+  repo: string
+  /** 伴随仓库（如声码器） */
+  companionRepo?: string
+}
+
+// info 就绪标记内容
+export interface VoiceReadyMarker {
+  /** 模型标识 */
+  modelId: string
+  /** 完成时间 */
+  downloadedAt: string
+  /** 目录字节数 */
+  bytes: number
+}
+
+// info 就绪标记文件名
+const READY_MARKER = '.ready.json'
+
+// info 拼接仓库在缓存目录中的候选路径（兼容新旧缓存布局）
+function repoDirCandidates(modelsDir: string, repo: string): string[] {
+  return [
+    path.join(modelsDir, ...repo.split('/')),
+    path.join(modelsDir, `models--${repo.replace('/', '--')}`),
+  ]
+}
+
+// info 递归判断目录是否包含文件
+async function hasAnyFile(dir: string): Promise<boolean> {
+  let entries: fs.Dirent[]
+  try {
+    entries = await fs.promises.readdir(dir, { withFileTypes: true })
+  } catch {
+    return false
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      if (await hasAnyFile(full)) return true
+    } else if (entry.isFile()) {
+      return true
+    }
+  }
+  return false
+}
+
+// info 递归统计目录字节数
+async function directorySize(dir: string): Promise<number> {
+  let total = 0
+  let entries: fs.Dirent[]
+  try {
+    entries = await fs.promises.readdir(dir, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      total += await directorySize(full)
+    } else if (entry.isFile()) {
+      try {
+        total += (await fs.promises.stat(full)).size
+      } catch {
+        // info 忽略统计期间被删除的文件
+      }
+    }
+  }
+  return total
+}
+
+// info 读取就绪标记
+export async function readVoiceMarker(markerPath: string): Promise<VoiceReadyMarker | null> {
+  try {
+    const raw = await fs.promises.readFile(markerPath, 'utf8')
+    const parsed = JSON.parse(raw) as Partial<VoiceReadyMarker>
+    if (typeof parsed.modelId !== 'string') return null
+    return {
+      modelId: parsed.modelId,
+      downloadedAt: typeof parsed.downloadedAt === 'string' ? parsed.downloadedAt : '',
+      bytes: typeof parsed.bytes === 'number' ? parsed.bytes : 0,
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 语音模型下载服务基类
+ * 子类负责当前选择模型与 pipeline 加载，基类负责状态机衔接与磁盘清理
+ */
+export abstract class LocalVoiceDownloadService extends LocalModelDownloadService {
+  /** 模型缓存目录 */
+  protected abstract readonly modelsDir: string
+
+  /** 解析当前选择的下载目标 */
+  protected abstract resolveTarget(): VoiceDownloadTarget
+
+  /** 触发 pipeline 初始化（即下载） */
+  protected abstract loadPipeline(
+    target: VoiceDownloadTarget,
+    cacheDir: string,
+    progress: VoiceProgressHandler,
+    signal: AbortSignal,
+  ): Promise<void>
+
+  // info 就绪标记路径
+  private markerPath(): string {
+    return path.join(this.modelsDir, READY_MARKER)
+  }
+
+  // info 判断目标模型权重是否存在
+  protected async weightsPresent(target: VoiceDownloadTarget): Promise<boolean> {
+    for (const dir of repoDirCandidates(this.modelsDir, target.repo)) {
+      if (await hasAnyFile(dir)) return true
+    }
+    if (target.companionRepo) {
+      for (const dir of repoDirCandidates(this.modelsDir, target.companionRepo)) {
+        if (await hasAnyFile(dir)) return true
+      }
+    }
+    return false
+  }
+
+  // info 标记存在、模型匹配且权重目录非空时视为就绪
+  protected isReady(): boolean {
+    const marker = readMarkerSync(this.markerPath())
+    if (!marker || marker.modelId !== this.resolveTarget().modelId) return false
+    return hasAnyFileSync(this.modelsDir)
+  }
+
+  protected async performDownload(signal: AbortSignal): Promise<void> {
+    const target = this.resolveTarget()
+    await fs.promises.mkdir(this.modelsDir, { recursive: true })
+    await this.loadPipeline(
+      target,
+      this.modelsDir,
+      (payload) => this.onProgress(payload),
+      signal,
+    )
+    const marker: VoiceReadyMarker = {
+      modelId: target.modelId,
+      downloadedAt: new Date().toISOString(),
+      bytes: await directorySize(this.modelsDir),
+    }
+    await fs.promises.writeFile(this.markerPath(), JSON.stringify(marker), 'utf8')
+  }
+
+  protected override async cleanupAfterError(): Promise<void> {
+    await this.removeTargetFiles(await this.resolveTarget())
+  }
+
+  async remove(): Promise<{ removed: boolean }> {
+    const target = this.resolveTarget()
+    await disposeVoicePipelines(this.kind as 'stt' | 'tts')
+    const marker = await readVoiceMarker(this.markerPath())
+    const removed = await this.removeTargetFiles(target)
+    if (marker && marker.modelId === target.modelId) {
+      await fs.promises.rm(this.markerPath(), { force: true })
+    }
+    return { removed: removed || (marker?.modelId === target.modelId) }
+  }
+
+  // info 清除 transformers 缓存与仓库目录
+  private async removeTargetFiles(target: VoiceDownloadTarget): Promise<boolean> {
+    const repos = [target.repo, target.companionRepo].filter((repo): repo is string => Boolean(repo))
+    let removed = false
+    try {
+      const { ModelRegistry } = await import('@huggingface/transformers')
+      for (const repo of repos) {
+        await ModelRegistry.clear_cache(repo, { cache_dir: this.modelsDir })
+        removed = true
+      }
+    } catch {
+      // info 缓存 API 不可用时回退到目录删除
+    }
+    for (const repo of repos) {
+      for (const dir of repoDirCandidates(this.modelsDir, repo)) {
+        if (fs.existsSync(dir)) {
+          await fs.promises.rm(dir, { recursive: true, force: true })
+          removed = true
+        }
+      }
+    }
+    return removed
+  }
+}
+
+// info 同步读取标记（状态查询为同步接口）
+function readMarkerSync(markerPath: string): VoiceReadyMarker | null {
+  try {
+    const raw = fs.readFileSync(markerPath, 'utf8')
+    const parsed = JSON.parse(raw) as Partial<VoiceReadyMarker>
+    if (typeof parsed.modelId !== 'string') return null
+    return {
+      modelId: parsed.modelId,
+      downloadedAt: typeof parsed.downloadedAt === 'string' ? parsed.downloadedAt : '',
+      bytes: typeof parsed.bytes === 'number' ? parsed.bytes : 0,
+    }
+  } catch {
+    return null
+  }
+}
+
+// info 同步判断目录是否包含文件
+function hasAnyFileSync(dir: string): boolean {
+  let entries: fs.Dirent[]
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return false
+  }
+  for (const entry of entries) {
+    if (entry.name === READY_MARKER) continue
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      if (hasAnyFileSync(full)) return true
+    } else if (entry.isFile()) {
+      return true
+    }
+  }
+  return false
+}

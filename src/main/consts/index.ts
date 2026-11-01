@@ -4,6 +4,20 @@ export enum IpcMainKey {
   MaxMainWindow = 'max-main-window',
   RestoreWindow = 'restore-window',
   ExitMainWindow = 'exit-main-window',
+  // info 桌宠拖动位移（渲染层 -> 主进程；按屏幕坐标增量移动窗口）
+  PetMoveWindow = 'pet:move-window',
+  // info 桌宠拖动落定（渲染层 invoke -> 主进程贴边判定并返回宠物位置）
+  PetFinishDrag = 'pet:finish-drag',
+  // info 桌宠贴边唤出（渲染层 invoke -> 主进程回到贴边前位置）
+  PetWakeWindow = 'pet:wake-window',
+  // info 桌宠窗口尺寸同步（渲染层 invoke -> 主进程按宠物尺寸/看板模式重算边界）
+  PetSetWindowSize = 'pet:set-window-size',
+  // info 桌宠铺放布局推送（主进程 -> 渲染层；宠物/看板窗口内坐标）
+  PetBoardLayout = 'pet:board-layout',
+  // info 桌宠可交互矩形上报（渲染层 -> 主进程；光标轮询穿透判定数据源）
+  PetHitArea = 'pet:hit-area',
+  // info 桌宠设置补拉（渲染层订阅就绪后请求主进程补推快照，消除 ready-to-show 竞态丢推）
+  PetSettingsSync = 'pet:settings-sync',
   // info 后端服务就绪信号（主进程 -> 渲染进程推送）
   BackendReady = 'backend:ready',
   // info 查询后端服务是否就绪（渲染进程 invoke -> 主进程应答）
@@ -357,6 +371,8 @@ export enum StoreStorageKey {
   McpBuiltinSettingsStore = 'MCP_BUILTIN_SETTINGS_STORE',
   // info Feature 设置
   FeatureSettingsStore = 'FEATURE_SETTINGS_STORE',
+  // info 本地模型设置（下载源等）
+  LocalModelsSettingsStore = 'LOCAL_MODELS_SETTINGS_STORE',
 
   // info 业务项目数据库
   ProjectManageStore = 'PROJECTMANAGESTORE',

@@ -1,27 +1,25 @@
 // info 本地模型管理页面
-// info 展示本地 Embedding 和 OCR 模型的下载状态，支持下载/取消/删除/重试操作
-// info 后端下载完成后自动更新状态并广播 IPC 事件，前端只做展示
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+// info 展示 Embedding、OCR、语音识别与语音合成模型的下载状态与操作
+import React, { useMemo } from 'react';
 import styled from 'styled-components';
-import { Button, Tag, Progress, Card, message } from 'antd';
 import {
-  DownloadOutlined,
-  DeleteOutlined,
-  CloseCircleOutlined,
+  AudioOutlined,
   CloudDownloadOutlined,
   InboxOutlined,
-  WarningOutlined,
+  SoundOutlined,
 } from '@ant-design/icons';
 import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import {
-  useLocalModelStatus,
-  useLocalModelDownload,
-  useLocalModelCancel,
-  useLocalModelRemove,
-} from '../../../../apis/aiRuntime/localModel';
-import { IpcMainKey } from '../../../../consts/ipcRenderer';
+  LOCAL_STT_MODELS,
+  LOCAL_TTS_MODELS,
+} from '../../../../../../shared/ide/localVoiceModels';
+import { ModelCard } from './components/ModelCard';
+import { MirrorSource } from './components/MirrorSource';
+import { SttSelector, TtsSelector } from './components/VoiceSelectors';
+import { useLocalModelManager } from './hooks/useLocalModelManager';
+import type { LocalModelCardConfig, LocalModelKind, LocalModelStatusInfo } from './types';
 
 const Wrapper = styled.div`
   display: flex;
@@ -63,83 +61,13 @@ const ModelList = styled.div`
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 0 32px 24px;
+  padding: 16px 32px 24px;
   flex: 1;
   overflow-y: auto;
 `;
 
-const ModelCard = styled(Card)`
-  border-radius: 12px;
-  border: 1px solid ${Color.BorderColorTwo};
-`;
-
-const ModelHeader = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-`;
-
-const ModelName = styled.span`
-  font-size: ${FontSize.Large};
-  font-weight: ${FontWeight.Medium};
-  color: ${Color.TextColor};
-`;
-
-const ModelMeta = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: ${FontSize.Small};
-  color: ${Color.TextSecondary};
-`;
-
-const ActionRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-`;
-
-const ProgressInfo = styled.div`
-  font-size: ${FontSize.Small};
-  color: ${Color.TextSecondary};
-  margin-top: 4px;
-  word-break: break-all;
-`;
-
-const UnsupportedNotice = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-  padding: 8px 12px;
-  border-radius: 6px;
-  background: ${Color.Warning}22;
-  color: ${Color.Warning};
-  font-size: ${FontSize.Small};
-`;
-
-// 模型种类配置
-const MODEL_KINDS = [
-  {
-    kind: 'embedding' as const,
-    name: '本地 Embedding 模型',
-    description: 'Qwen3-Embedding-0.6B (ONNX)，用于知识库语义检索',
-    size: '~614 MB',
-    icon: <CloudDownloadOutlined />,
-  },
-  {
-    kind: 'ocr' as const,
-    name: '本地 OCR 模型',
-    description: 'PaddleOCR PP-OCRv6，用于图片文字识别',
-    size: '~132 MB',
-    icon: <InboxOutlined />,
-  },
-];
-
-// 状态标签映射
-const STATUS_MAP: Record<string, { color: string; text: string }> = {
+// info 状态标签映射
+const STATUS_MAP: Record<string, LocalModelStatusInfo> = {
   not_downloaded: { color: 'default', text: '未下载' },
   downloading: { color: 'processing', text: '下载中' },
   ready: { color: 'success', text: '已就绪' },
@@ -147,307 +75,108 @@ const STATUS_MAP: Record<string, { color: string; text: string }> = {
   unsupported: { color: 'warning', text: '不支持' },
 };
 
-// 格式化字节数为可读字符串
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+// info 基础模型卡片配置
+const BASE_MODELS: LocalModelCardConfig[] = [
+  {
+    kind: 'embedding',
+    name: '本地 Embedding 模型',
+    description: 'Qwen3-Embedding-0.6B (ONNX)，用于知识库语义检索',
+    size: '~614 MB',
+    icon: <CloudDownloadOutlined />,
+  },
+  {
+    kind: 'ocr',
+    name: '本地 OCR 模型',
+    description: 'PaddleOCR PP-OCRv6，用于图片文字识别',
+    size: '~132 MB',
+    icon: <InboxOutlined />,
+  },
+];
 
 export const LocalModelPage: React.FC = () => {
-  const [modelStatuses, setModelStatuses] = useState<Record<string, string>>(
-    {},
-  );
-  const [modelProgress, setModelProgress] = useState<Record<string, number>>(
-    {},
-  );
-  // 进度的增强信息（已下载字节数、总字节数、当前文件名）
-  const [modelProgressDetail, setModelProgressDetail] = useState<
-    Record<string, { loaded?: number; total?: number; file?: string }>
-  >({});
-  const [downloadingKinds, setDownloadingKinds] = useState<Set<string>>(
-    new Set(),
-  );
-  // 标记正在取消中的模型，防止 IPC 的 error 事件误报为用户可见的失败
-  const cancellingRef = useRef<Record<string, boolean>>({});
+  const manager = useLocalModelManager();
+  const sttSpec = LOCAL_STT_MODELS[manager.sttTier];
+  const ttsSpec = LOCAL_TTS_MODELS[manager.ttsModel];
 
-  // 查询状态
-  const [, queryStatus] = useLocalModelStatus();
-
-  // 下载
-  const [, downloadModel] = useLocalModelDownload();
-
-  // 取消下载
-  const [, cancelDownload] = useLocalModelCancel();
-
-  // 删除
-  const [, removeModel] = useLocalModelRemove();
-
-  // IPC 监听实时进度（后端推送，权威状态来源）
-  useEffect(() => {
-    const unsubscribe = window.electron?.ipcRenderer.on(
-      IpcMainKey.LocalModelDownloadProgress,
-      (payload: unknown) => {
-        const data = payload as {
-          model: string;
-          status: string;
-          percent: number;
-          loaded?: number;
-          total?: number;
-          file?: string;
-        };
-
-        // 更新进度百分比
-        setModelProgress((prev) => ({
-          ...prev,
-          [data.model]: data.percent,
-        }));
-
-        // 更新进度详情（字节数、文件名）
-        if (data.loaded != null || data.total != null || data.file != null) {
-          setModelProgressDetail((prev) => ({
-            ...prev,
-            [data.model]: {
-              loaded: data.loaded,
-              total: data.total,
-              file: data.file,
-            },
-          }));
-        }
-
-        // 如果状态不再是 downloading，更新状态并清理下载状态
-        if (data.status !== 'downloading') {
-          // 如果用户主动取消中，跳过 IPC 的 error 事件
-          if (cancellingRef.current[data.model] && data.status === 'error') {
-            return;
-          }
-          setModelStatuses((prev) => ({
-            ...prev,
-            [data.model]: data.status,
-          }));
-          setDownloadingKinds((prev) => {
-            const next = new Set(prev);
-            next.delete(data.model);
-            return next;
-          });
-        }
+  // info 语音卡片配置随选择变化
+  const voiceModels = useMemo<LocalModelCardConfig[]>(
+    () => [
+      {
+        kind: 'stt',
+        name: '语音识别（本地 Whisper）',
+        description: '本地麦克风语音转写，支持多语种识别',
+        size: `~${sttSpec.approxSizeMb} MB`,
+        icon: <AudioOutlined />,
       },
+      {
+        kind: 'tts',
+        name: '语音合成（本地模型）',
+        description: '本地文本转语音播放，无需联网',
+        size: `~${ttsSpec.approxSizeMb} MB`,
+        icon: <SoundOutlined />,
+      },
+    ],
+    [sttSpec.approxSizeMb, ttsSpec.approxSizeMb],
+  );
+
+  // info 渲染单张卡片
+  const renderCard = (config: LocalModelCardConfig, extra?: React.ReactNode) => {
+    const status = manager.statuses[config.kind] ?? 'not_downloaded';
+    const isDownloading = status === 'downloading' || manager.downloadingKinds.has(config.kind);
+    return (
+      <ModelCard
+        key={config.kind}
+        config={config}
+        status={status}
+        statusInfo={STATUS_MAP[status] ?? STATUS_MAP.not_downloaded}
+        progress={manager.progress[config.kind] ?? 0}
+        detail={manager.progressDetail[config.kind]}
+        isDownloading={isDownloading}
+        extra={extra}
+        onDownload={() => void manager.download(config.kind as LocalModelKind)}
+        onCancel={() => void manager.cancel(config.kind as LocalModelKind)}
+        onRemove={() => void manager.remove(config.kind as LocalModelKind)}
+        onReset={() => void manager.reset(config.kind as LocalModelKind)}
+      />
     );
-    return () => {
-      if (typeof unsubscribe === 'function') {
-        unsubscribe();
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // 初始化时自动查询状态（串行执行，避免 axios-hooks 取消前一个请求）
-  useEffect(() => {
-    const init = async () => {
-      for (const model of MODEL_KINDS) {
-        try {
-          await refreshStatus(model.kind);
-        } catch {
-          // 忽略初始化时的错误，后续操作会重新获取状态
-        }
-      }
-    };
-    init();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // 刷新状态（含进度）
-  const refreshStatus = useCallback(
-    async (kind: string) => {
-      try {
-        const result = await queryStatus({ data: { kind } });
-        const status = result.data?.status ?? '';
-        setModelStatuses((prev) => ({
-          ...prev,
-          [kind]: status,
-        }));
-        if (result.data?.progress != null) {
-          setModelProgress((prev) => ({
-            ...prev,
-            [kind]: result.data!.progress!,
-          }));
-        }
-        if (status === 'downloading') {
-          setDownloadingKinds((prev) => new Set(prev).add(kind));
-        }
-      } catch (error: unknown) {
-        // CanceledError 是 axios-hooks 取消前一个请求的正常行为，静默忽略
-        const err = error as { code?: string; name?: string };
-        if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') {
-          return;
-        }
-        // 其他错误正常抛出，由调用方处理
-        throw error;
-      }
-    },
-    [queryStatus],
-  );
-
-  // 下载（非阻塞，后台下载，进度通过 IPC 实时推送）
-  const handleDownload = useCallback(
-    async (kind: string) => {
-      setDownloadingKinds((prev) => new Set(prev).add(kind));
-      setModelStatuses((prev) => ({ ...prev, [kind]: 'downloading' }));
-      setModelProgress((prev) => ({ ...prev, [kind]: 0 }));
-      setModelProgressDetail((prev) => ({ ...prev, [kind]: {} }));
-      try {
-        await downloadModel({ data: { kind } });
-      } catch {
-        // 后台下载，HTTP 请求等非阻塞，忽略预期内的错误
-      }
-    },
-    [downloadModel],
-  );
-
-  // 取消
-  const handleCancel = useCallback(
-    async (kind: string) => {
-      // 标记为正在取消中，IPC 的 error 事件将被忽略
-      cancellingRef.current[kind] = true;
-      await cancelDownload({ data: { kind } });
-      // 调用一次状态查询以获取最新状态
-      await refreshStatus(kind);
-      // 取消完成后清除标记
-      cancellingRef.current[kind] = false;
-    },
-    [cancelDownload, refreshStatus],
-  );
-
-  // 删除（含引用保护检查）
-  const handleRemove = useCallback(
-    async (kind: string) => {
-      const result = await removeModel({ data: { kind } });
-      const removed = result.data?.removed ?? true;
-      if (!removed) {
-        message.warning('该模型正在被知识库引用，无法删除');
-        // 刷新状态以恢复显示
-        await refreshStatus(kind);
-        return;
-      }
-      await refreshStatus(kind);
-    },
-    [removeModel, refreshStatus],
-  );
+  };
 
   return (
     <Wrapper>
       <Header>
         <TitleSection>
           <Title>本地模型管理</Title>
-          <Subtitle>管理本地 Embedding 和 OCR 模型，首次使用需下载</Subtitle>
+          <Subtitle>管理本地 Embedding、OCR 与语音模型，首次使用需下载</Subtitle>
         </TitleSection>
       </Header>
 
+      <MirrorSource
+        value={manager.mirrorInput}
+        onChange={manager.setMirrorInput}
+        onSave={() => void manager.saveMirror()}
+        saving={manager.mirrorSaving}
+      />
+
       <ModelList>
-        {MODEL_KINDS.map((model) => {
-          const status = modelStatuses[model.kind] ?? 'not_downloaded';
-          const statusInfo = STATUS_MAP[status] ?? STATUS_MAP.not_downloaded;
-          const isDownloading =
-            status === 'downloading' || downloadingKinds.has(model.kind);
-          const progress = modelProgress[model.kind] ?? 0;
-          const detail = modelProgressDetail[model.kind];
-          const isUnsupported = status === 'unsupported';
+        {BASE_MODELS.map((config) => renderCard(config))}
 
-          // 构建进度详情文本
-          let detailText = '';
-          if (detail) {
-            const parts: string[] = [];
-            if (detail.loaded != null && detail.total != null) {
-              parts.push(
-                `${formatBytes(detail.loaded)} / ${formatBytes(detail.total)}`,
-              );
-            } else if (detail.loaded != null) {
-              parts.push(formatBytes(detail.loaded));
-            }
-            if (detail.file) {
-              parts.push(detail.file);
-            }
-            detailText = parts.join(' · ');
-          }
+        {renderCard(
+          voiceModels[0],
+          <SttSelector
+            value={manager.sttTier}
+            disabled={manager.downloadingKinds.has('stt')}
+            onChange={(tier) => void manager.changeSttTier(tier)}
+          />,
+        )}
 
-          return (
-            <ModelCard key={model.kind}>
-              <ModelHeader>
-                <ModelName>
-                  {model.icon} {model.name}
-                </ModelName>
-                <ModelMeta>
-                  <span>{model.size}</span>
-                  <Tag color={statusInfo.color}>{statusInfo.text}</Tag>
-                </ModelMeta>
-              </ModelHeader>
-              <p
-                style={{
-                  color: Color.TextSecondary,
-                  fontSize: FontSize.Small,
-                  margin: 0,
-                }}
-              >
-                {model.description}
-              </p>
-
-              {/* 进度条 */}
-              {isDownloading && (
-                <div style={{ marginTop: 12 }}>
-                  <Progress percent={progress} status="active" />
-                  {detailText && <ProgressInfo>{detailText}</ProgressInfo>}
-                </div>
-              )}
-
-              {/* unsupported 提示 */}
-              {isUnsupported && (
-                <UnsupportedNotice>
-                  <WarningOutlined />
-                  <span>当前平台（Intel Mac）不支持运行本地模型</span>
-                </UnsupportedNotice>
-              )}
-
-              {/* 操作按钮 */}
-              <ActionRow>
-                {status === 'not_downloaded' && !isUnsupported && (
-                  <Button
-                    type="primary"
-                    icon={<DownloadOutlined />}
-                    onClick={() => handleDownload(model.kind)}
-                  >
-                    下载
-                  </Button>
-                )}
-                {isDownloading && (
-                  <Button
-                    danger
-                    icon={<CloseCircleOutlined />}
-                    onClick={() => handleCancel(model.kind)}
-                  >
-                    取消
-                  </Button>
-                )}
-                {status === 'ready' && (
-                  <Button
-                    danger
-                    icon={<DeleteOutlined />}
-                    onClick={() => handleRemove(model.kind)}
-                  >
-                    删除
-                  </Button>
-                )}
-                {status === 'error' && (
-                  <Button
-                    icon={<DownloadOutlined />}
-                    onClick={() => handleDownload(model.kind)}
-                  >
-                    重试
-                  </Button>
-                )}
-              </ActionRow>
-            </ModelCard>
-          );
-        })}
+        {renderCard(
+          voiceModels[1],
+          <TtsSelector
+            value={manager.ttsModel}
+            disabled={manager.downloadingKinds.has('tts')}
+            onChange={(model) => void manager.changeTtsModel(model)}
+          />,
+        )}
       </ModelList>
     </Wrapper>
   );

@@ -8,7 +8,6 @@ import type { Channels } from '../main/preload';
 import type { VideoGetInitCoverInWorkerProps } from '../main/utils/node/workers/screenshot_worker';
 import type { StoreStorageKey } from '../main/consts';
 import type {
-  AIKKSafeEventChannel,
   EdgeWindowBounds,
   EdgeWindowApi,
   IdeWindowApi,
@@ -192,13 +191,29 @@ export function injectBrowserMock(): void {
         warn(`IPC off: ${String(_channel)}`);
       },
     },
-    aiKK: {
-      onEvent: (
-        _channel: AIKKSafeEventChannel,
-        _func: (payload: unknown) => void,
-      ) => {
-        warn(`aiKK.onEvent: ${String(_channel)}`);
-        return undefined;
+    pet: {
+      onEvent: (_func: (payload: unknown) => void) => {
+        warn('pet.onEvent');
+        return () => {};
+      },
+      moveWindow: (_delta: { dx: number; dy: number }) => {
+        warn('pet.moveWindow');
+      },
+      finishDrag: async () => {
+        warn('pet.finishDrag');
+        return { side: null, petX: null, petY: null };
+      },
+      wakeWindow: async () => {
+        warn('pet.wakeWindow');
+        return { petX: null, petY: null };
+      },
+      setWindowSize: async (_payload: { size?: number; board?: boolean }) => {
+        warn('pet.setWindowSize');
+        return false;
+      },
+      onBoardLayout: (_func: (payload: { board: { x: number; y: number } | null; pet: { x: number; y: number } }) => void) => {
+        warn('pet.onBoardLayout');
+        return () => {};
       },
     },
     edge: mockEdge,

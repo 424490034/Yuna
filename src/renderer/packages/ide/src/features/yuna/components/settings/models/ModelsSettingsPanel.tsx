@@ -16,9 +16,12 @@ import { ModelsPanelContent } from './ModelsPanelContent';
 const SettingsUsageStatsPanel = lazy(() =>
 	import('../SettingsUsageStatsPanel').then((m) => ({ default: m.SettingsUsageStatsPanel })),
 );
+const ModelPricingContent = lazy(() =>
+	import('./ModelPricingContent').then((m) => ({ default: m.ModelPricingContent })),
+);
 
 /** 模型聚合面板 tab id */
-export type ModelsSettingsTabId = 'models' | 'plan';
+export type ModelsSettingsTabId = 'models' | 'modelPricing' | 'plan';
 
 /** 面板入参（自 SettingsPage 透传） */
 export interface ModelsSettingsPanelProps {
@@ -64,6 +67,7 @@ export function ModelsSettingsPanel(props: ModelsSettingsPanelProps) {
 	/** Tab 文案定义 */
 	const tabs: SettingsTabDefinition<ModelsSettingsTabId>[] = [
 		{ id: 'models', label: t('settings.tab.models') },
+		{ id: 'modelPricing', label: t('settings.tab.modelPricing') },
 		{ id: 'plan', label: t('settings.tab.plan') },
 	];
 
@@ -88,7 +92,12 @@ export function ModelsSettingsPanel(props: ModelsSettingsPanelProps) {
 					showTransientToast={props.showTransientToast}
 				/>
 			</SettingsTabBody>
-			<SettingsTabBody hidden={tab !== 'plan'}>
+			<SettingsTabBody hidden={tab !== 'modelPricing'}>
+			<Suspense fallback={<SettingsPanelSkeleton />}>
+				<ModelPricingContent />
+			</Suspense>
+		</SettingsTabBody>
+		<SettingsTabBody hidden={tab !== 'plan'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
 					<SettingsUsageStatsPanel
 						shell={props.shell}

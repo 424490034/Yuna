@@ -51,15 +51,6 @@ export type ElectronStore = {
   has: (storeKey: StoreStorageKey | string) => boolean;
 };
 
-export type AIKKSafeEventChannel =
-  | 'aikk-message'
-  | 'aikk-status-change'
-  | 'aikk-mood-change'
-  | 'aikk-model-changed'
-  | 'aikk-diagnostic-updated'
-  | 'aikk-desktop-command'
-  | 'aikk-recording-session-change';
-
 export interface EdgeWindowBounds {
   x: number;
   y: number;
@@ -185,11 +176,27 @@ export type IdeWindowApi = {
   ) => () => void;
 };
 
-export type AIKKSafeEventApi = {
-  onEvent: (
-    channel: AIKKSafeEventChannel,
-    func: (payload: unknown) => void,
-  ) => (() => void) | undefined;
+/** 桌宠铺放布局负载（board 为 null 表示宠物模式） */
+export type PetBoardLayoutPayload = {
+  /** 看板左上角窗口内坐标（null=宠物模式） */
+  board: { x: number; y: number } | null;
+  /** 宠物左上角窗口内坐标 */
+  pet: { x: number; y: number };
+};
+
+/** 桌宠事件与窗口控制 API（主进程 petIdeEventBridge 推送 + 窗口控制 IPC） */
+export type PetSafeEventApi = {
+  onEvent: (func: (payload: unknown) => void) => () => void;
+  /** 拖动位移：按拖动会话累计位移移动窗口 */
+  moveWindow: (delta: { dx: number; dy: number }) => void;
+  /** 拖动落定：贴边判定并返回宠物屏幕坐标（null=贴边态） */
+  finishDrag: () => Promise<{ side: 'left' | 'right' | null; petX: number | null; petY: number | null }>;
+  /** 贴边唤出：窗口回到贴边前位置，返回宠物屏幕坐标 */
+  wakeWindow: () => Promise<{ petX: number | null; petY: number | null }>;
+  /** 窗口尺寸同步：宠物尺寸变化或看板模式切换 */
+  setWindowSize: (payload: { size?: number; board?: boolean }) => Promise<boolean>;
+  /** 订阅铺放布局推送（宠物/看板窗口内坐标） */
+  onBoardLayout: (func: (payload: PetBoardLayoutPayload) => void) => () => void;
 };
 
 declare global {
@@ -216,6 +223,7 @@ declare global {
         basename: (filePath: string) => string;
       };
       store: ElectronStore;
+      pet: PetSafeEventApi;
       // remote: RemoteMainInterface;
       ipcRenderer: {
         sendMessage<T = void>(channel: Channels, args?: unknown[]): T;
@@ -227,7 +235,6 @@ declare global {
         once(channel: Channels, func: (...args: unknown[]) => void): void;
         off(channel: Channels, func: (...args: unknown[]) => void): void;
       };
-      aiKK: AIKKSafeEventApi;
       edge: EdgeWindowApi;
       terminalIntegration: TerminalIntegrationWindowApi;
       ide: IdeWindowApi;

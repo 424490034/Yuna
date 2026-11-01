@@ -1,0 +1,254 @@
+/**
+ * 本地模型语音合成引擎
+ *
+ * 口径：
+ * - 未下载（无就绪标记或无权重）直接抛 LOCAL_TTS_NOT_READY，由调度层回退系统语音；
+ * - 就绪后复用本地模型 pipeline 生成 Float32 音频；
+ * - 自行编码 16-bit PCM WAV，播放复用 Edge 引擎的 WAV 播放器。
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import {
+  LOCAL_TTS_MODELS,
+  type LocalTtsModelId,
+} from '../../../../../../shared/ide/localVoiceModels';
+import { TTS_MODELS_DIR } from '../../../inference/localModelPaths';
+import { loadTtsPipeline, peekTtsPipeline } from '../../../inference/localVoicePipeline';
+import { playWavFile, stopWavPlayback } from './playAudio';
+import {
+  TtsEngineError,
+  createAbortError,
+  toErrorMessage,
+  type TtsEngine,
+  type TtsSpeakContext,
+} from './types';
+
+/** 就绪标记文件名 */
+const READY_MARKER = '.ready.json';
+
+/** 默认采样率（模型未返回时兜底） */
+const DEFAULT_SAMPLE_RATE = 24_000;
+
+/** 本地 TTS pipeline 可调用形状 */
+export type LocalTtsPipelineCallable = (
+  text: string,
+  options?: Record<string, unknown>,
+) => Promise<unknown>;
+
+/** 本地引擎可注入依赖（测试可覆盖） */
+export interface LocalTtsEngineDeps {
+  /** 就绪判定 */
+  isReady?: (model: LocalTtsModelId) => boolean | Promise<boolean>;
+  /** 加载 pipeline */
+  loadPipeline?: (model: LocalTtsModelId) => Promise<LocalTtsPipelineCallable>;
+  /** 播放 */
+  play?: (filePath: string) => Promise<void>;
+  /** 终止播放 */
+  stopPlayback?: () => void;
+  /** 临时目录 */
+  tempDir?: () => string;
+}
+
+/** 判断未知值是否为普通对象 */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** 读取模型就绪标记 */
+async function readReadyMarker(): Promise<string | null> {
+  try {
+    const raw = await fs.promises.readFile(path.join(TTS_MODELS_DIR, READY_MARKER), 'utf8');
+    const parsed = JSON.parse(raw) as { modelId?: unknown };
+    return typeof parsed.modelId === 'string' ? parsed.modelId : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 仓库权重目录是否存在文件 */
+async function hasRepoWeights(repo: string): Promise<boolean> {
+  const candidates = [
+    path.join(TTS_MODELS_DIR, ...repo.split('/')),
+    path.join(TTS_MODELS_DIR, `models--${repo.replace('/', '--')}`),
+  ];
+  for (const dir of candidates) {
+    try {
+      const entries = await fs.promises.readdir(dir);
+      if (entries.length > 0) {
+        return true;
+      }
+    } catch {
+      // info 目录不存在
+    }
+  }
+  return false;
+}
+
+/**
+ * 判断本地合成模型是否就绪
+ * @param model 模型标识
+ * @returns 是否可推理
+ */
+export async function isLocalTtsModelReady(model: LocalTtsModelId): Promise<boolean> {
+  if (peekTtsPipeline(model)) {
+    return true;
+  }
+  const markerModelId = await readReadyMarker();
+  if (markerModelId !== model) {
+    return false;
+  }
+  return hasRepoWeights(LOCAL_TTS_MODELS[model].repo);
+}
+
+/** 从 pipeline 结果提取音频样本与采样率 */
+export function extractRawAudio(result: unknown): {
+  samples: Float32Array;
+  sampleRate: number;
+} {
+  if (Array.isArray(result)) {
+    if (result.length === 0) {
+      throw new TtsEngineError('LOCAL_TTS_FAILED', '本地模型未返回音频');
+    }
+    return extractRawAudio(result[0]);
+  }
+  if (!isRecord(result)) {
+    throw new TtsEngineError('LOCAL_TTS_FAILED', '本地模型返回格式无法识别');
+  }
+  const sampleRate =
+    typeof result.sampling_rate === 'number' && result.sampling_rate > 0
+      ? result.sampling_rate
+      : DEFAULT_SAMPLE_RATE;
+  const audio = result.audio;
+  if (audio instanceof Float32Array) {
+    return { samples: audio, sampleRate };
+  }
+  if (isRecord(audio) && audio.data instanceof Float32Array) {
+    return { samples: audio.data, sampleRate };
+  }
+  throw new TtsEngineError('LOCAL_TTS_FAILED', '本地模型未返回音频样本');
+}
+
+/** 写入 WAV 的 44 字节 RIFF 头 */
+function writeWavHeader(buffer: Buffer, dataLength: number, sampleRate: number): void {
+  buffer.write('RIFF', 0, 'ascii');
+  buffer.writeUInt32LE(36 + dataLength, 4);
+  buffer.write('WAVE', 8, 'ascii');
+  buffer.write('fmt ', 12, 'ascii');
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate * 2, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write('data', 36, 'ascii');
+  buffer.writeUInt32LE(dataLength, 40);
+}
+
+/**
+ * 将 Float32 样本编码为 16-bit PCM WAV
+ * @param samples 归一化音频样本
+ * @param sampleRate 采样率
+ * @returns WAV 字节
+ */
+export function encodeWav(samples: Float32Array, sampleRate: number): Buffer {
+  const dataLength = samples.length * 2;
+  const buffer = Buffer.alloc(44 + dataLength);
+  writeWavHeader(buffer, dataLength, sampleRate);
+  for (let index = 0; index < samples.length; index += 1) {
+    const clamped = Math.max(-1, Math.min(1, samples[index]));
+    const value = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
+    buffer.writeInt16LE(Math.round(value), 44 + index * 2);
+  }
+  return buffer;
+}
+
+/** 默认 pipeline 加载 */
+async function loadLocalPipeline(model: LocalTtsModelId): Promise<LocalTtsPipelineCallable> {
+  const pipe = await loadTtsPipeline({
+    id: model,
+    cacheDir: TTS_MODELS_DIR,
+    progress: () => undefined,
+    signal: new AbortController().signal,
+  });
+  return pipe as unknown as LocalTtsPipelineCallable;
+}
+
+/**
+ * 创建本地模型语音引擎
+ * @param deps 可注入依赖
+ * @returns 引擎实例
+ */
+export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
+  const isReady = deps.isReady ?? isLocalTtsModelReady;
+  const loadPipeline = deps.loadPipeline ?? loadLocalPipeline;
+  const play = deps.play ?? playWavFile;
+  const stopPlayback = deps.stopPlayback ?? stopWavPlayback;
+  const tempDir = deps.tempDir ?? (() => os.tmpdir());
+  // info 生成序号：stop 后旧的推理结果不再播放
+  let generation = 0;
+
+  return {
+    /** 生成并播放一段文本 */
+    async speak(context: TtsSpeakContext): Promise<void> {
+      const text = context.text.trim();
+      if (!text) {
+        return;
+      }
+      const model = context.settings.localTtsModel;
+      const current = generation + 1;
+      generation = current;
+      if (!(await isReady(model))) {
+        throw new TtsEngineError(
+          'LOCAL_TTS_NOT_READY',
+          `本地语音模型 ${model} 未下载`,
+        );
+      }
+      const filePath = path.join(tempDir(), `local-tts-${randomUUID()}.wav`);
+      try {
+        let result: unknown;
+        try {
+          const pipeline = await loadPipeline(model);
+          const options: Record<string, unknown> = {};
+          // info 仅 kokoro 支持 voice 选择；留空时使用模型默认
+          if (model === 'kokoro' && context.settings.localTtsVoice) {
+            options.voice = context.settings.localTtsVoice;
+          }
+          result = await pipeline(text, options);
+        } catch (error) {
+          if (error instanceof TtsEngineError) {
+            throw error;
+          }
+          throw new TtsEngineError(
+            'LOCAL_TTS_FAILED',
+            `本地语音推理失败：${toErrorMessage(error)}`,
+            error,
+          );
+        }
+        if (current !== generation) {
+          throw createAbortError();
+        }
+        const { samples, sampleRate } = extractRawAudio(result);
+        await fs.promises.writeFile(filePath, encodeWav(samples, sampleRate));
+        await play(filePath);
+      } finally {
+        try {
+          await fs.promises.unlink(filePath);
+        } catch {
+          // info 文件未创建或已清理
+        }
+      }
+    },
+    /** 终止播放（推理本身不可中断，靠序号丢弃结果） */
+    stop(): void {
+      generation += 1;
+      stopPlayback();
+    },
+  };
+}
+
+/** 进程级本地模型引擎 */
+export const localTtsEngine = createLocalTtsEngine();

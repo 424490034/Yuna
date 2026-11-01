@@ -85,6 +85,10 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'chat:steer',
   'chat:pendingInteractions',
   'chat:editResend',
+  // info 用量统计通道：设置面板与桌宠费用 pill 同走 IdeChatRpc，未注册会落 mock 兜底拿不到真实数据
+  'usageStats:get',
+  'usageStats:range',
+  'usageStats:threadCost',
   // info 消息等待队列通道：与 chat:send 同走 IdeChatRpc，未注册会落到 default 分支返回 null 导致队列整体失效
   'queue:enqueue',
   'queue:list',

@@ -1,0 +1,264 @@
+/**
+ * petSettingsRpc — IDE 桌宠设置 RPC（/ide/pet-settings/rpc）
+ *
+ * 桌宠设置主进程权威（electron-store），ide 设置页经本通道读写：
+ * - action=get：读取最新设置快照；
+ * - action=update：校验补丁后写入存储，并把最新快照经 petIdeEventBridge 推送桌宠窗口。
+ */
+import type { LogicFuncProps } from '../../router';
+import type {
+  PeakHoursSpec,
+  PetModelPrice,
+  PetSettings,
+  PetSettingsSnapshot,
+} from '../../../petDesktop/petSettings';
+import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
+import { pushPetSettingsSnapshot } from '../../../petDesktop/petIdeEventBridge';
+
+/** 桌宠设置数值字段边界（与 petSettingsStore clamp 边界一致） */
+const PET_SETTING_NUMBER_BOUNDS = {
+  soundVolume: { min: 0, max: 100 },
+  pomodoroMinutes: { min: 1, max: 120 },
+  nightCareMinutes: { min: 5, max: 60 },
+  size: { min: 40, max: 400 },
+} as const;
+
+/** 桌宠设置布尔字段名集合（update 补丁白名单） */
+const PET_SETTING_BOOL_KEYS = [
+  'enabled',
+  'soundEnabled',
+  'workOutputBubble',
+  'subagentBubble',
+  'bubbleNotice',
+  'pomodoroEnabled',
+  'nightCareEnabled',
+  'theaterEnabled',
+  'clickToIde',
+  'costEnabled',
+] as const;
+
+/** 桌宠设置数值字段名集合（update 补丁白名单） */
+const PET_SETTING_NUMBER_KEYS = [
+  'soundVolume',
+  'pomodoroMinutes',
+  'nightCareMinutes',
+  'size',
+] as const;
+
+/** update 请求体形状（get / update 双 action） */
+export type IdePetSettingsRpcReq =
+  | { action?: 'get' }
+  | { action?: 'update'; patch?: Partial<PetSettings> };
+
+/** 桌宠设置 RPC 响应（ok + 最新快照；失败附 error） */
+export interface IdePetSettingsRpcResp {
+  ok: boolean;
+  settings?: PetSettingsSnapshot;
+  error?: string;
+}
+
+type Props = LogicFuncProps<IdePetSettingsRpcReq, IdePetSettingsRpcResp>;
+
+/** 从补丁中提取合法布尔字段（类型不符跳过） */
+function pickBooleans(patch: Record<string, unknown>): Partial<PetSettings> {
+  const out: Partial<PetSettings> = {};
+  for (const key of PET_SETTING_BOOL_KEYS) {
+    const value = patch[key];
+    if (typeof value === 'boolean') {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+/** 从补丁中提取合法数值字段（非法/越界跳过，交给存储层 clamp 兜底） */
+function pickNumbers(patch: Record<string, unknown>): Partial<PetSettings> {
+  const out: Partial<PetSettings> = {};
+  for (const key of PET_SETTING_NUMBER_KEYS) {
+    const value = patch[key];
+    const bounds = PET_SETTING_NUMBER_BOUNDS[key];
+    if (typeof value === 'number' && Number.isFinite(value) && value >= bounds.min && value <= bounds.max) {
+      out[key] = Math.round(value);
+    }
+  }
+  return out;
+}
+
+/** 从补丁中提取提示音自定义音频字段（仅接受 dataURL 字符串） */
+function pickSoundDataUrl(patch: Record<string, unknown>): Partial<PetSettings> {
+  const value = patch.soundDataUrl;
+  if (typeof value !== 'string') {
+    return {};
+  }
+  // info 仅允许 data: 音频 URI 与空串（空串=恢复内置默认音），拒绝任意文本写入
+  if (value !== '' && !value.startsWith('data:audio/')) {
+    return {};
+  }
+  return { soundDataUrl: value };
+}
+
+/** 非负数值提取（价目字段；非法为 0 交由存储层归一） */
+const pickPriceNumber = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
+
+/** 从补丁中提取价目表字段（逐条校验：modelId 非空字符串；含可选峰谷字段；存储层二次归一） */
+function pickPricing(patch: Record<string, unknown>): Partial<PetSettings> {
+  const value = patch.pricing;
+  if (!Array.isArray(value)) {
+    return {};
+  }
+  // info 每条仅收基础四桶 + 可选峰谷字段（peak 四桶/独立倍数/独立时段），未知字段剔除
+  const pricing: PetModelPrice[] = [];
+  for (const item of value) {
+    const rec = item as Record<string, unknown>;
+    const modelId = typeof rec?.modelId === 'string' ? rec.modelId.trim() : '';
+    if (!modelId) {
+      continue;
+    }
+    /** 条目（基础四桶） */
+    const entry: PetModelPrice = {
+      modelId,
+      input: pickPriceNumber(rec.input),
+      output: pickPriceNumber(rec.output),
+      cacheRead: pickPriceNumber(rec.cacheRead),
+      cacheWrite: pickPriceNumber(rec.cacheWrite),
+    };
+    /** 可选数值字段提取（存在才写入） */
+    const opt = (key: string): number | undefined => {
+      const v = (rec as Record<string, unknown>)[key];
+      return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
+    };
+    const peakInput = opt('peakInput');
+    if (peakInput !== undefined) {
+      entry.peakInput = peakInput;
+    }
+    const peakOutput = opt('peakOutput');
+    if (peakOutput !== undefined) {
+      entry.peakOutput = peakOutput;
+    }
+    const peakCacheRead = opt('peakCacheRead');
+    if (peakCacheRead !== undefined) {
+      entry.peakCacheRead = peakCacheRead;
+    }
+    const peakCacheWrite = opt('peakCacheWrite');
+    if (peakCacheWrite !== undefined) {
+      entry.peakCacheWrite = peakCacheWrite;
+    }
+    const peakMultiplier = opt('peakMultiplier');
+    if (peakMultiplier !== undefined && peakMultiplier > 0) {
+      entry.peakMultiplier = peakMultiplier;
+    }
+    // info 模型级峰谷模式（off/multiplier/explicit；设置后覆盖全局模式）
+    const recMode = rec.peakMode;
+    if (recMode === 'off' || recMode === 'multiplier' || recMode === 'explicit') {
+      entry.peakMode = recMode;
+    }
+    /** 独立时段（数组才收） */
+    if (Array.isArray(rec.peakHours)) {
+      const spec: PeakHoursSpec = [];
+      for (const seg of rec.peakHours) {
+        const s = seg as Record<string, unknown>;
+        const start = pickPriceNumber(s?.start);
+        const end = pickPriceNumber(s?.end);
+        if (end > start && end <= 24) {
+          spec.push({ start, end });
+        }
+      }
+      if (spec.length > 0) {
+        entry.peakHours = spec;
+      }
+    }
+    pricing.push(entry);
+  }
+  return { pricing };
+}
+
+/** 从补丁中提取宠物形态（whale/orb） */
+function pickSkin(patch: Record<string, unknown>): Partial<PetSettings> {
+  const value = patch.skin;
+  if (value === 'whale' || value === 'orb') {
+    return { skin: value };
+  }
+  return {};
+}
+
+/** 从补丁中提取峰谷全局字段（mode/multiplier/peakHours/holidays/workdays） */
+function pickPeakConfig(patch: Record<string, unknown>): Partial<PetSettings> {
+  const out: Partial<PetSettings> = {};
+  const mode = patch.peakMode;
+  if (mode === 'off' || mode === 'multiplier' || mode === 'explicit') {
+    out.peakMode = mode;
+  }
+  const multiplier = patch.peakMultiplier;
+  if (typeof multiplier === 'number' && Number.isFinite(multiplier) && multiplier >= 1) {
+    out.peakMultiplier = multiplier;
+  }
+  if (Array.isArray(patch.peakHours)) {
+    const spec: PeakHoursSpec = [];
+    for (const seg of patch.peakHours) {
+      const s = seg as Record<string, unknown>;
+      const start = pickPriceNumber(s?.start);
+      const end = pickPriceNumber(s?.end);
+      if (end > start && end <= 24) {
+        spec.push({ start, end });
+      }
+    }
+    if (spec.length > 0) {
+      out.peakHours = spec;
+    }
+  }
+  /** 日期表提取（YYYY-MM-DD 字符串数组） */
+  const dates = (raw: unknown): string[] | undefined => {
+    if (!Array.isArray(raw)) {
+      return undefined;
+    }
+    const list = raw.filter(
+      (d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d),
+    );
+    return list;
+  };
+  const holidays = dates(patch.holidays);
+  if (holidays !== undefined) {
+    out.holidays = holidays;
+  }
+  const workdays = dates(patch.workdays);
+  if (workdays !== undefined) {
+    out.workdays = workdays;
+  }
+  return out;
+}
+
+/** /ide/pet-settings/rpc 入口：桌宠设置读取/更新（更新后推送桌宠窗口） */
+export default async function idePetSettingsRpc(props: Props): Promise<IdePetSettingsRpcResp> {
+  const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
+  const action = typeof body.action === 'string' ? body.action : 'get';
+
+  if (action === 'get') {
+    return { ok: true, settings: getPetSettingsStore().buildSnapshot() };
+  }
+
+  if (action === 'update') {
+    const patchRaw = body.patch;
+    if (!patchRaw || typeof patchRaw !== 'object' || Array.isArray(patchRaw)) {
+      return { ok: false, error: 'invalid-patch' };
+    }
+    // info 白名单收窄补丁：形态/布尔/数值/音频/价目/峰谷六组各取合法字段，未知字段静默丢弃
+    const patch: Partial<PetSettings> = {
+      ...pickSkin(patchRaw as Record<string, unknown>),
+      ...pickBooleans(patchRaw as Record<string, unknown>),
+      ...pickNumbers(patchRaw as Record<string, unknown>),
+      ...pickSoundDataUrl(patchRaw as Record<string, unknown>),
+      ...pickPricing(patchRaw as Record<string, unknown>),
+      ...pickPeakConfig(patchRaw as Record<string, unknown>),
+    };
+    if (Object.keys(patch).length === 0) {
+      return { ok: false, error: 'no-valid-fields' };
+    }
+    getPetSettingsStore().updateSettings(patch);
+    // info 写入成功后把最新快照推送桌宠窗口（即时生效：音量/气泡/尺寸/行为等）
+    pushPetSettingsSnapshot();
+    return { ok: true, settings: getPetSettingsStore().buildSnapshot() };
+  }
+
+  return { ok: false, error: 'invalid-action' };
+}

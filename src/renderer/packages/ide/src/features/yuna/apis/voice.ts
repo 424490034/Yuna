@@ -38,6 +38,32 @@ export interface SttTranscribeResponse {
   text: string;
 }
 
+/** 本地语音合成模型状态查询体 */
+export interface LocalTtsStatusBody {
+  /** 模型种类固定为 tts */
+  kind: 'tts';
+  /** 模型标识 */
+  modelId: string;
+}
+
+/** 本地语音合成模型状态响应 */
+export interface LocalTtsStatusResponse {
+  /** 下载/就绪状态 */
+  status: string;
+  /** 下载进度 */
+  progress?: number;
+}
+
+/** 查询本地语音合成模型状态 */
+export const useLocalTtsStatus = () =>
+  useRequest<LocalTtsStatusResponse, LocalTtsStatusBody>(
+    {
+      url: NodeIPCServerUrl.LocalModelStatus,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
 export type { SttEndpointEvent, SttEndpointRequest, SttEndpointResponse };
 
 /** 朗读文本（手动触发，不等待播放完成） */
