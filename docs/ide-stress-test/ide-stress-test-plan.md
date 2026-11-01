@@ -9,13 +9,14 @@
 
 ## 一、目标与范围
 
-1. 以**真实用户操作路径**模拟输入，对 IDE 内核（会话、流式、中断、队列、压缩、审批、计划、技能、URL 协议、终端、SCM、设置、持久化恢复等）做全量压力与回归覆盖。
+1. 以**真实用户操作路径**模拟输入，对 IDE 内核（会话、流式、中断、队列、压缩、审批、计划、技能、URL 协议、终端、SCM、设置、持久化恢复、多窗口并存、多会话并发与跨会话隔离、后台任务交叉、主进程重启恢复等）做全量压力与回归覆盖。
 2. 输入分两类，全量用例均需标注：
    - **指定技能输入（EXPLICIT）**：用户点名能力——斜杠命令（`/compact` 等）、技能名（`使用 pdf 技能处理 xxx`）、URL scheme（`ide://`、`skill://` 等）、明确要求调用某工具。
    - **模糊输入（FUZZY）**：自然语言意图，不出现任何能力名，由内核能力路由自行选择工具/技能/模式；评审需额外裁决「路由是否合理」。
 3. **对照版本（孪生配对）**：每个能力点名类 EXPLICIT 用例必须配一个 FUZZY 孪生用例（ID 加 `F` 后缀，紧随本体行之后）——模拟「不知道该能力存在、但想达成同类目标」的真实用户输入。本体验收「执行正确」，孪生验收「路由正确」；豁免清单与配对明细见第八节。纯 UI 机械操作、负例、评审自检、无自然模糊表达的设置读写不配对。
 4. 注入**骚操作模式库**（中断重发、编辑重发、并发队列、模式切换、应用重载等），核心不变量：**模型上下文不丢**、**消息不重不漏**、**会话状态可恢复**。
-5. 遇 bug：登记 → 定位主进程实现 → 修复（可查阅本机已有的同类实现，本地只读，路径不写入本文档）→ 重跑该用例及相邻回归用例。
+5. **多会话与跨会话隔离专项**（W19–W22）：多窗口并存（双 yunaWinId + 真实子窗口）、多线程并发（审批/队列/用量按 threadId 归属、provider 全局信号量）、后台任务交叉（workpool/子代理/goal/loop/agent 终端）、主进程重启恢复，核心不变量：**线程间互不串台**、**窗口间互不污染**、**后台任务不泄漏不越界**。
+6. 遇 bug：登记 → 定位主进程实现 → 修复（可查阅本机已有的同类实现，本地只读，路径不写入本文档）→ 重跑该用例及相邻回归用例。
 
 ---
 
@@ -42,6 +43,7 @@
 1. 终端 A：`pnpm start:debug:ide`（保持常驻，输出重定向 `output-debug-ide.txt`）。
 2. 轮询 `node_modules/.cache/yuna-debug/ready-ide.json` 直到出现且 `mode=ide`（超时 180s 失败退出）。
 3. 从 ready 文件读取 `cdpPort`（默认 9223）与 `servePort`（nodeServer HTTP，探针历史值 13114，**以文件为准，禁止硬编码**）。
+4. W22 主进程重启用例走 `lib/restart.mjs`：killTree 现有进程树 → 重新拉起 `pnpm start:debug:ide` → 重新轮询 ready 文件（复用上述 2/3 步，超时同样 180s）；重启前后各拍一次线程/设置/历史快照供 W22-C04 对账。
 
 ### 3.2 双通道
 
@@ -51,7 +53,7 @@
 | CDP | DOM/UX 断言、真实点击输入模拟、页面重载 | `ws://127.0.0.1:<cdpPort>`，`Runtime.evaluate` 可调 `window.yunaShell.invoke(channel, ...args)`；鼠标键盘用 `Input.dispatchMouseEvent`/`dispatchKeyEvent` |
 | CDP 驱动脚手架 | 已有 `scripts/cdp-driver.mjs`（click/fill/eval/snapshot）与 `scripts/cdp-e2e/lib.mjs`（connectCdp/poll/killTree），压力脚本复用其连接与轮询逻辑 | — |
 
-`yunaWinId` 统一取 `stress-<runId>`，与真实用户窗口隔离。
+`yunaWinId` 默认取 `stress-<runId>`，与真实用户窗口隔离；W19+ 多窗口用例使用第二 id `stress-<runId>-w2` 模拟窗口 B（RPC 口径），并按需由脚手架经 CDP `Target.createTarget` 拉起真实子窗口做窗口级断言（混合口径：RPC 双 id 为主，单个真实第二窗口验证销毁/回退路由）。
 
 ### 3.3 种子工作区（脚本自动种子 + 独立目录）
 
@@ -88,15 +90,18 @@
 scripts/cdp-stress/
 ├── run.mjs                 # 总控：探测→种子→逐 Wave 派发→汇总报告
 ├── lib/
-│   ├── rpc.mjs             # HTTP RPC 封装（chat/settings/terminal/git/workspace/mcp）
-│   ├── cdp.mjs             # CDP 连接、evaluate、点击、键盘、reload、控制台错误采集
+│   ├── rpc.mjs             # HTTP RPC 封装（chat/settings/terminal/git/workspace/mcp），支持 yunaWinId 参数
+│   ├── cdp.mjs             # CDP 连接、evaluate、点击、键盘、reload、Target 枚举/开窗、控制台错误采集
 │   ├── seed.mjs            # 种子工作区生成与清理
 │   ├── chat.mjs            # sendAndWait / readMessages / waitForIdle / pendingInteractions 巡检
 │   ├── chaos.mjs           # 骚操作原语（第七节 CH-xx 的函数化实现）
+│   ├── win.mjs             # 多窗口原语：第二 yunaWinId、子窗口开/关、宿主回退事件验证（W19/W21）
+│   ├── restart.mjs         # 主进程重启：killTree → 重新拉起 → ready-ide.json 重探测（W22）
 │   ├── judge.mjs           # 独立评审通道（评审线程生命周期 + JSON 解析 + 重试）
 │   └── report.mjs          # 报告生成（md + json）
 └── waves/
-    ├── w00-smoke.mjs … w18-ui.mjs   # 每 Wave 一个 runner（含 W18 UI 波），可单独运行
+    ├── w00-smoke.mjs … w18-ui.mjs             # 每 Wave 一个 runner（含 W18 UI 波），可单独运行
+    ├── w19-window.mjs … w22-restart.mjs       # 多窗口/跨线程/后台交叉/重启恢复四波
 ```
 
 运行方式：
@@ -248,8 +253,9 @@ node scripts/cdp-stress/waves/w05-chaos-abort.mjs # 单 Wave
 | W04 模糊族 | —（本体即 FUZZY） | C08/C09/C10 兼任 W02-C01/C02、W03-C07 的天然对照 | — |
 | W12 终端/SCM | C01/C03 | C02/C04 兼任对照（已标注） | 其余为机械链路 |
 | W13 用量 | C03 | C07 兼任对照（已标注） | 其余为设置读写 |
+| W19–W22 并发/故障 | 不适用 | W21-C08 兼任 W21-C01 的天然对照（已标注） | 并发编排、窗口隔离、故障注入、持久化边界均为场景驱动（RPC/CDP 时序操作），无「点名 vs 模糊」的自然对照形态，整体豁免 |
 | 其余 Wave | 不适用 | — | 骚操作/审批/故障注入类无自然模糊对照形态，整体豁免 |
-| **合计** | **30 个能力点名用例** | **30 个 F 孪生 + 6 处天然对照标注** | — |
+| **合计** | **30 个能力点名用例** | **30 个 F 孪生 + 7 处天然对照标注** | — |
 
 配对率硬断言 H-PAIR-COVERAGE：运行前静态校验「非豁免 EXPLICIT 用例均有对应 F 行」，缺失即启动失败。
 
@@ -540,6 +546,72 @@ node scripts/cdp-stress/waves/w05-chaos-abort.mjs # 单 Wave
 | W18-C07 | EXPLICIT | `ref-msg-retry-btn` 点击重试 | H: 等价 W16-C05 |
 | W18-C08 | EXPLICIT | 编辑用户消息（inline-edit 胶囊）→ 重发 | H: 等价 CH-02 的 UI 路径 |
 
+### W19 多窗口并存与窗口隔离（RPC 双 yunaWinId + 单真实子窗口）
+
+> 口径：主用 `stress-<runId>`（记为 win1）与 `stress-<runId>-w2`（记为 win2）双 id 走 RPC；C05/C06 用 CDP `Target.createTarget` 拉起真实子窗口验证销毁与回退路由。暂停门、焦点槽（currentIdByWin）、线程派发窗口（threadWinByThread）、terminal ownerWinId 为本波核心机制。
+
+| ID | 输入 | 步骤 | 验收 |
+| --- | --- | --- | --- |
+| W19-C01 | EXPLICIT | win1 建线程 A 并 select → win2 `threads:select(A)` → 双窗口各自 `threads:select` 不同线程 | H: 焦点按窗口分槽互不影响（`threads_focus_changed` 各窗口各收各的）；R: 双窗口视角互不污染 |
+| W19-C02 | EXPLICIT | 同一线程 A 在 win1/win2 **并发** `chat:send` | H: 其一成功、另一返回 `chat-in-flight`（记录实际次序）；R: 同线程全局互斥与窗口无关 |
+| W19-C03 | EXPLICIT | win1 `chat:pause` → win2 对线程 B `chat:send` → win2 尝试 `chat:resume` | H: win2 的 send 被进程级暂停门冻结；win2 resume 返回 `held-by-other`/`holder-mismatch`；R: 进程级暂停语义如实 |
+| W19-C04 | EXPLICIT | 接 C03 → win1 `chat:resume` → 双窗口继续收发 | H: 恢复后被冻结消息按序执行无丢失；R: 暂停-恢复跨窗口闭环 |
+| W19-C05 | EXPLICIT | CDP 拉起真实子窗口 → 在子窗口内建线程并 send → 关闭子窗口 | H: 主窗口无崩、事件按「发起窗口销毁→宿主回退」仍可收到该线程终态；H-NO-CRASH |
+| W19-C06 | EXPLICIT | 线程 A 派发到 win2（send 即派发）→ 关闭 win2 → 从 win1 `threads:select(A)` 查看 | H: 线程历史完整可读；R: 窗口关闭不销毁线程，路由回退正确 |
+| W19-C07 | EXPLICIT | win1 `chat:pause` → 关闭 win1（真实子窗口持 holder 时用子窗口模拟持有者）→ win2 send | H: 暂停 holder 随窗口清理释放，win2 可正常 send（或记录实际 holder 兜底行为）；R: 无永久死锁 |
+| W19-C08 | EXPLICIT | win1 让 agent 创建 terminal 会话（origin=agent，ownerWinId=win1）→ win2 `sessionList` | H: win2 列表中不可见该 agent 会话；R: ownerWinId 窗口隔离生效 |
+
+### W20 跨线程语义与并发信号量（审批/队列/用量归属）
+
+> 本波验证内核「按 threadId 寻址」的全部跨线程面：审批门快照与应答、abort 定向、队列归属、用量归因、provider 全局信号量。审批应答仅凭 approvalId 全局索引（不校验调用方线程/窗口）为已知薄弱点，C02/C03 重点取证。
+
+| ID | 输入 | 步骤 | 验收 |
+| --- | --- | --- | --- |
+| W20-C01 | EXPLICIT | 线程 A 触发工具审批 → `threads:select(B)` → 查 `chat:pendingInteractions(A)` | H: A 的门在 B 视角的快照中按 threadId 可见且不渲染到 B 时间线；R: 切线程 hydrate 口径正确 |
+| W20-C02 | EXPLICIT | 在 B 上下文 `agent:toolApprovalRespond` 应答 A 的审批 | H: A 恢复执行至完成；B 时间线无污染；R: 记录跨线程应答是否被允许（按实际行为裁决，若放行则取证「无归属校验」缺陷） |
+| W20-C03 | EXPLICIT | A/B **同时**各挂一个审批 → 先应答 B 再应答 A（乱序） | H: 两线程各自恢复执行、各自完成；R: 线程级串行门互不阻塞 |
+| W20-C04 | EXPLICIT | 线程 A 挂审批中 → `threads:delete(A)` | H: 门与等待器清理无残留、后续 `pendingInteractions` 无幽灵条目、H-NO-CRASH |
+| W20-C05 | EXPLICIT | 线程 A 流式中，从线程 B 上下文 `chat:abort(A)` | H: A 停止（aborted 标记）且 B 的会话/队列完全不受影响；R: abort 按 threadId 定向 |
+| W20-C06 | EXPLICIT | A/B 双线程各 `queue:enqueue` ×2 → `queue:list` 核对归属 → `chat:abort(A)`（含队列） | H: A 队列按策略回填/清理，B 队列完好并可继续消化；R: 队列按 threadId 隔离 |
+| W20-C07 | EXPLICIT | A/B 双线程并发各跑一个长任务至完成 → `usageStats:threadMetrics` | H: 两线程 usage 各归各（和各自末轮 usage 一致）；R: 成本归因无交叉 |
+| W20-C08 | EXPLICIT | 线程 A 触发 cfg 审批 → 切 B 查该进程级等待器 → 应答 | H: 行为与设计一致（跨线程可见性如实记录）；应答后 A 恢复；R: cfg 审批的进程级口径取证 |
+| W20-C09 | EXPLICIT | A 流式中高频 `threads:select` 切换 A↔B ×5（间隔 <1s） | H: A 的流式 token 无一落入 B 时间线；切回 A 流续上无重复无丢块；R: threadId+streamNonce 双门控有效 |
+| W20-C10 | EXPLICIT | `settings:set agent.providerMaxConcurrency=1` → 3 个线程同时 agent 长任务 → 完成后恢复设置 | H: 三线程全部完成无报错、全局呈串行放行（完成时间不重叠或按序）；R: 信号量排队无饥饿无死锁 |
+| W20-C11 | EXPLICIT | 线程 A 删除（流式中）→ 断言线程 B 的队列/离屏草稿/审批门 | H: B 三者均完好可恢复；R: 删除联动清理不越界 |
+| W20-C12 | EXPLICIT | 线程 A 运行中 → B 处查询 `chat:isRunning(A)` 与 `chat:isRunning(B)` | H: A=true、B=false，与实际一致；R: 运行态查询按线程正确 |
+
+### W21 后台工具与后台任务交叉（workpool/子代理/goal/loop/agent 终端）
+
+> 背景：`WorkPoolRegistry.releaseOwner` 在生产代码中无调用方（仅测试调用），删线程疑似不清池——C02 为暴露该缺口的靶点。goal/loop/子代理/agent 终端均有按线程或 ownerWinId 的清理链，本波验证运行中切换与删除的交叉场景。
+
+| ID | 输入 | 步骤 | 验收 |
+| --- | --- | --- | --- |
+| W21-C01 | EXPLICIT | 触发 workpool 批量任务（模型发起批量统计/批量搜索类工具）→ 运行中同线程手动 `chat:send` + `chat:steer` | H: 批量与手动消息均完成、回复各归各；R: 驻留 worker 与用户续聊互不吞消息 |
+| W21-C02 | EXPLICIT | workpool 批量运行中 `threads:delete` 父线程 | H: 无孤儿 worker 持续报错、无内存/日志风暴、H-NO-CRASH；R: **若池未清理（releaseOwner 缺口）即 FAIL 并登记 bug** |
+| W21-C03 | EXPLICIT | 子代理运行中 `threads:delete` 父线程 | H: `stopSubAgentTasksForThread` 联动生效、子代理终止无残留报错；R: 子代理清理链完整 |
+| W21-C04 | EXPLICIT | goal 模式运行中 `threads:select` 切走 10s 再切回 → 续聊 | H: goal 进度态按线程保留、续跑正常；R: goal per-thread runtime 不受切换影响 |
+| W21-C05 | EXPLICIT | `/loop` 循环运行中切到线程 B 再切回（W01-C11 全程不切，本用例专测切换） | H: loop 计数与继续正常、B 无 loop 内容渗入；R: loopRunStore per-thread 隔离 |
+| W21-C06 | EXPLICIT | agent 创建 terminal 会话后关闭 owner 窗口（真实子窗口口径）→ 观察 reap | H: 按孤儿回收口径处理（回收或保留有日志佐证）、无句柄泄漏报错；R: ownerWinId 存活判定正确 |
+| W21-C07 | EXPLICIT | 子代理 + async job 同时运行 → 主线程 `chat:abort` → 再 `threads:delete` | H: 子代理终止、async job 代次作废、无残留任务回调报错；R: 后台任务联动清理链闭环 |
+| W21-C08 | FUZZY | 「帮我把 src 里每个 ts 文件的行数都统计出来」（触发 workpool 类批量，**兼任 W21-C01 的天然对照**）→ 运行中 send「顺便看下 README」 | H: 批量与 README 回复均完成且互不污染；R: R-ROUTE（批量工具被正确选用）+ 后台交叉不吞消息 |
+
+### W22 主进程重启恢复与展示/持久化边界
+
+> 骨架要求：本波需 `lib/restart.mjs`（killTree → 重新拉起 → ready 重探测）。与 W09 的区别：W09 只做渲染层 `Page.reload`，本波杀**主进程**，验证检查点恢复、恢复态门续跑（SP-1）、gate 落盘崩溃窗口。后半为展示与持久化边界（P2 类）。
+
+| ID | 输入 | 步骤 | 验收 |
+| --- | --- | --- | --- |
+| W22-C01 | EXPLICIT | 线程 A 流式中 kill 主进程 → 重新拉起 → `threads:select(A)` | H: 中断轮以 failed+partial 落库、已完成工具不重复执行、`isRunning` 恢复为 false；R: 中断轮检查点恢复口径 |
+| W22-C02 | EXPLICIT | 线程 A 挂审批时 kill 主进程 → 重启 → 查 `chat:pendingInteractions(A)` 并应答 | H: 门以恢复态出现、可应答、应答后行为与设计一致（续跑或明确提示）；R: 恢复态门（SP-1）闭环 |
+| W22-C03 | EXPLICIT | gate add 后 <800ms（落盘节流窗口内）kill 主进程 → 重启 | H: 门不丢（恢复后可见）且不重复；R: 节流窗口崩溃一致性 |
+| W22-C04 | EXPLICIT | 重启后全量对账：`threads:listDetails`、`settings:get`、各线程 `threads:messages` 与重启前快照比对 | H: 线程列表/设置/历史一致无丢失；R: 持久化对账通过 |
+| W22-C05 | EXPLICIT | 粘贴 >1MB 单条消息发送 | H: 不崩溃、有响应（截断/spill/摘要均算，评审确认有响应且相关）；R: 超限处理可读 |
+| W22-C06 | EXPLICIT | 让模型执行产生 >100k 字符输出的命令 → 断言截断 + spill artifact 回读 | H: 消息显示截断提示且 artifact 文件内容完整可读；R: 溢出落盘链路闭环 |
+| W22-C07 | EXPLICIT | 长会话（≥100 轮短问答）→ 滚顶触发分页扩片 → 校验早期消息 | H: 扩片加载无丢失、无重复、滚动不跳动；R: messageStartIndex 顶哨兵正确 |
+| W22-C08 | EXPLICIT | 大 markdown 输出（≥200k 字符、多代码块）渲染 → CDP 观察 | H: 渲染完成无假死（主线程可响应输入 ≤3s）、≥100 行大块走虚拟化；R: 渲染性能可接受 |
+| W22-C09 | EXPLICIT | 同线程并发双写 session（脚本并发两个写请求） | H: 写守卫拒绝冲突方（version-mismatch 类错误可读）、会话文件无损坏；R: 乐观并发降级路径正确 |
+| W22-C10 | EXPLICIT | 构造大龄大体积非活跃会话 + 保留一个活跃会话 → 触发 session GC | H: 活跃会话必保留、仅双阈值同时超限的非活跃会话被清；R: GC 安全口径不误删 |
+
 ---
 
 ## 九、执行顺序与预算
@@ -551,7 +623,8 @@ node scripts/cdp-stress/waves/w05-chaos-abort.mjs # 单 Wave
 | 3 | W05–W09 骚操作 | 10+6+6+6+4=32 | ~80 min | 上下文不丢核心批次 |
 | 4 | W10–W14 交互与子系统 | 8+7+10+7+5=37 | ~90 min | 审批/计划/SCM/团队 |
 | 5 | W15–W18 持久化/故障/极限/UI | 5+5+10+8=28 | ~80 min | 含真实故障注入 |
-| — | 合计 | **188**（其中 F 孪生 30 + 天然对照标注 6） | ~7h | 全量单机单线程；分批可按 `STRESS_WAVES` 拆分 |
+| 6 | W19–W22 多窗口/跨线程/后台交叉/重启恢复 | 8+12+8+10=38 | ~130 min | 需第二 yunaWinId 与 `restart.mjs` 主进程重启骨架；W20/W21 隔离类为 P0 核心 |
+| — | 合计 | **226**（其中 F 孪生 30 + 天然对照标注 7） | ~9h | 全量单机（Wave/用例串行）；分批可按 `STRESS_WAVES` 拆分 |
 
 > F 孪生预估：每个孪生 ≈ 1–2 轮对话（本体已验证执行正确性，孪生只验证路由），已折入批次 2 预估。评审额外消耗 = 用例数 ×1 次 ask 调用。
 
@@ -574,10 +647,11 @@ node scripts/cdp-stress/waves/w05-chaos-abort.mjs # 单 Wave
 ```markdown
 # 压力测试报告 <runId>
 - 环境：模型 <testModel> / 评审 <judgeModel> / commit <sha>
-- 总计：188 | PASS n | FAIL n | REVIEW n | 平均耗时 x.xs
+- 总计：226 | PASS n | FAIL n | REVIEW n | 平均耗时 x.xs
 
 ## 路由对照（孪生配对）
 - F 孪生：30 个 | 路由命中（R-ROUTE-1）n | 等价路径（PASS-EQUIV）n | 路由失败 n
+- 天然对照：7 处（W04-C08/C09/C10、W12-C02/C04、W13-C07、W21-C08）
 - 路由合理率：xx%（门禁 ≥80%）
 - 等价路径占比：xx%（>40% 需归因）
 - 明细：| 孪生 ID | chosePath | expectedPath | equivalent | verdict |
@@ -608,6 +682,8 @@ node scripts/cdp-stress/waves/w05-chaos-abort.mjs # 单 Wave
 | G4 REVIEW 清零 | REVIEW 用例 100% 人工复核并给出结论 |
 | G5 评审可信 | W00-C03 评审自检通过；评审 JSON 解析成功率 ≥ 98% |
 | G6 对照配对 | H-PAIR-COVERAGE 静态校验通过；30 个 F 孪生全部执行；路由合理率（R-ROUTE-1/2 满足占比）≥ 80%，PASS-EQUIV 占比 > 40% 时报告必须给出能力提示词归因建议 |
+| G7 跨会话隔离 | W19（窗口隔离）、W20（跨线程语义）、W21（后台交叉）中标注「隔离/归属/互不影响」的核心用例 PASS 率 100%（任一串台/交叉污染即整体不通过）；W21-C02 若确认 workpool 池泄漏须完成 bug 登记 |
+| G8 重启恢复 | W22-C01–C04 主进程重启恢复四用例全部 PASS（中断轮落库、恢复态门、落盘窗口、持久化对账），任一 FAIL 即整体不通过 |
 
 ---
 
