@@ -5,7 +5,8 @@
  *       resource 读（skill:// 加 provenance 前缀）或 file-backed locate 走原管道。
  *       读分流不设开关门（读协议 skill:// 等始终可路由；激活由调用方 urlSession 装配控制）。
  * write：writeTarget → peelWriteSelector → writeTier（policyKey 审批）→
- *        plan/ask 拒写（scope 门）→ router.write → xdevApproved 打标透传。
+ *        plan/ask/debug 拒写（scope 门；device 档放行但收窄到挂载集，
+ *        由设备档位门按 payload 送审）→ router.write → xdevApproved 打标透传。
  *        写分流保持开关门控（变更类操作随 agent.xdevTools 灰度）。
  *
  * 非 URL 输入返回 null，调用方走原文件管道（官方契约零影响）。
@@ -26,6 +27,7 @@ import type {
 	WriteContext,
 } from './ideUrlRouterTypes';
 import { parseInternalUrl } from './ideUrlParseCore';
+import { parseXdUrl } from './ideToolLoadModeCore';
 import { urlApprovalMatchFields } from '../../core/tools/approvalTargets';
 import {
 	hasMatchingAskRule,
@@ -68,7 +70,7 @@ export function resolveUrlWriteGateAction(input: {
 	return 'ask';
 }
 
-/** plan/ask 模式仍放行的写类别（sandbox scratch + 协调面；设备执行属写类，只读模式拒绝；reply 档不改工作区同放行） */
+/** plan/ask 模式仍放行的写类别（sandbox scratch + 协调面；reply 档不改工作区同放行；device 档另走设备档位门） */
 const PLAN_ALLOWED_SCOPES: ReadonlySet<SchemeWriteScope> = new Set(['sandbox', 'coordination', 'reply']);
 
 /** 图片扩展名集合（read 图片通道判定；yuna read 走文本管道，图片给协商提示） */
@@ -448,29 +450,45 @@ export async function executeInternalUrlWrite(
 			logUrlDispatchFailure({ rawPath: bare, operation: 'write', error: reason });
 			return `error: ${reason}`;
 		}
-		// info plan/ask 只读模式：workspace 类别拒写（sandbox/coordination/reply 放行；
-		// info device 执行属写类被拒）；cancels 目标（proc://<id>/kill 等）仅取消后台工作
-		// info 不改工作区，与 coordination 同门放行（审批仍按 tier 执行）
+		// info 设备目标判定（只读收窄与审批归属共用）：xd:// 名称 + 是否挂载
+		const xdTarget = writeTarget.spec.write?.scope === 'device' ? parseXdUrl(bare) : null;
+		const mountedNames = options.writeContext?.session?.xdevState?.mountedNames;
+		const deviceMounted =
+			xdTarget?.name != null && mountedNames instanceof Set && mountedNames.has(xdTarget.name);
+		// info plan/ask/debug 只读模式：workspace 类别拒写（sandbox/coordination/reply 放行；
+		// info device 档收窄到挂载集——xd:// 派发仅挂载设备可达，顶层激活的副作用工具
+		// info（写/命令族）不在挂载名单内，防止经设备面绕过只读剥离约束；
+		// info 挂载设备的写/exec 档仍按设备档位逐调用送审，read 档免审）；
+		// info cancels 目标（proc://<id>/kill 等）仅取消后台工作不改工作区，与 coordination 同门放行
 		if (options.readonlyMode) {
 			const spec = writeTarget.spec;
 			const scope = spec.write?.scope;
 			const cancelsWrite = spec.write?.cancels?.(writeTarget.url) === true;
-			if (scope && !PLAN_ALLOWED_SCOPES.has(scope) && !cancelsWrite) {
-				return `error: 当前会话为只读模式（${bare} 属 workspace 变更）。local:// scratch 仍可用；设备执行等写类操作被拒绝。`;
+			if (scope === 'device') {
+				// info 只读会话 device 档一律要求 xd:// 且已挂载：未知设备承载 scheme 无档位治理，
+				// info 按失败关闭拒绝（防未来新增 handler 在只读模式静默开口）
+				if (xdTarget === null || !deviceMounted) {
+					return `error: 当前会话为只读模式：仅挂载设备可经设备面派发（${bare} 已拒绝）。local:// scratch 仍可用；工作区写入被拒绝。`;
+				}
+			} else if (scope && !PLAN_ALLOWED_SCOPES.has(scope) && !cancelsWrite) {
+				return `error: 当前会话为只读模式（${bare} 属 workspace 变更）。local:// scratch 仍可用；工作区写入被拒绝。`;
 			}
 		}
+		// info 审批归属：挂载设备与非 xd scheme 由外层 URL 门审批；
+		// info 顶层激活工具（未挂载）保留自身 execute 内审批门（直调同源），外层不重复弹卡
+		const outerApprovalOwned = options.readonlyMode || xdTarget === null || deviceMounted;
 		// info 审批回调（tier=read 恒放行；上层未注入回调时 write/exec 请求视为未批准）
-		if (tier !== 'read') {
+		if (tier !== 'read' && outerApprovalOwned) {
 			const approved = options.requestApproval
 				? await options.requestApproval({ tier, reason }, policyKey, bare)
 				: false;
 			if (!approved) {
-				logUrlDispatchFailure({
-					rawPath: bare,
-					operation: 'write',
-					error: reason ?? '用户未批准此次写入',
-				});
-				return `error: 用户未批准此次写入（${bare}）。`;
+				// info 拒绝文案按是否具备审批通道区分（无通道 = fail-closed，不是用户否决）
+				const denial = options.requestApproval
+					? '用户未批准此次写入'
+					: '当前会话未注入审批通道，执行/写入类目标按失败关闭拒绝';
+				logUrlDispatchFailure({ rawPath: bare, operation: 'write', error: reason ?? denial });
+				return `error: ${denial}（${bare}）。`;
 			}
 		}
 		// info 审批通过打标 xdevApproved（内层工具据此短路二次审批）

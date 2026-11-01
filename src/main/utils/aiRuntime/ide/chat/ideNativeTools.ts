@@ -63,7 +63,7 @@ import { describeApprovalFolderTargetDetail } from './approvalSummaryCore';
 import type { ToolLoadMode } from './ideToolLoadModeCore';
 
 /** 分层灰度：显式声明 discoverable 档位的 IDE 原生工具（经 xd:// 设备承载） */
-const IDE_DISCOVERABLE_TOOLS: ReadonlySet<string> = new Set(['ast_grep']);
+const IDE_DISCOVERABLE_TOOLS: ReadonlySet<string> = new Set(['ast_grep', 'debug']);
 
 /** IDE 侧 IDE 工具交互面（从 IdeInteractionContext 提取的最小结构） */
 export interface IdeNativeToolInteraction {

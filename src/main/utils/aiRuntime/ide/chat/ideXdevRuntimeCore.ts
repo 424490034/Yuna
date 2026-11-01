@@ -4,6 +4,11 @@
  *
  * 每轮 buildIdeToolSet 调用一次；xdev 关闭时返回 null（灰度回退）。
  */
+import * as path from 'node:path';
+import * as fs from 'node:fs/promises';
+
+import { aiLogger } from '../../../logger';
+
 import { IdeUrlRouter } from './ideUrlRouterCore';
 import { IdeXdevProtocolHandler } from './ideXdevProtocol';
 import { IdeSkillUrlHandler, getProcessSkills, setProcessSkills, setSkillMcpReader } from './ideSkillUrlCore';
@@ -37,6 +42,7 @@ import {
 import type { SubAgentRegistry } from './subAgentCore';
 import type { IdeAsyncJobManagerCore } from './asyncJobManagerCore';
 import { readIdeXdevSettings } from './ideXdevSettingsCore';
+import { IDE_READONLY_MODE_STRIP_TOOLS } from './chatModeCore';
 import type { ToolLoadMode } from './ideToolLoadModeCore';
 import {
 	computeXdevMountPlan,
@@ -214,12 +220,36 @@ function extractJsonSchema(entry: IdeToolEntryLike): unknown {
 const VALID_TIERS: ReadonlySet<string> = new Set(['read', 'write', 'exec']);
 
 /**
+ * 命令/终端/桌面操控族设备名：设备派发按 exec 档（任意命令与脚本执行能力）。
+ * 这些工具在 agent/team 全量模式常驻顶层，同时并入 xd:// 派发并集，
+ * 缺省档位必须保守取 exec，不能因未自声明而回落 read。
+ */
+const DEVICE_EXEC_TOOL_NAMES: ReadonlySet<string> = new Set([
+	'bash',
+	'run_command',
+	'terminal',
+	'browser',
+	'browser_control',
+	'browserCapture',
+	'computer',
+	'playwright',
+]);
+
+/**
+ * 只读模式剥离的工具名单即副作用面真源：只读会话（plan/ask/debug 与只读子代理）
+ * 剥离它们是为阻断工作区/系统变更，经 xd:// 设备派发不得因缺省档位回落 read 而重新可达。
+ */
+const DEVICE_SIDE_EFFECT_TOOL_NAMES: ReadonlySet<string> = new Set(IDE_READONLY_MODE_STRIP_TOOLS);
+
+/**
  * 解析挂载设备的写审批档位函数（协议规范语义：由被包裹工具自身的
  * approval(args) 得档位，缺省按族兜底）。解析顺序：
  * 1. 工具自声明 approvalTier(args) —— 真实档位来源（同步决策）
  * 2. needsApproval 布尔：false → read（免审只读）、true → write（需审批写类）
  * 3. needsApproval 函数：无法同步求值，保守取 write（需审批，不升 exec）
- * 4. 缺省按族：mcp__ 前缀 → write（防只读误判）；内建 → read
+ * 4. 副作用内建兜底：命令/终端/桌面操控族 → exec；只读模式剥离名单 → write
+ *    （未自声明时绝不回落 read，防只读会话经设备面静默执行副作用）
+ * 5. 其余缺省按族：mcp__ 前缀 → write（防只读误判）；内建 → read
  * 任何非法返回值 fail-closed 到 exec（绝不静默放行）。
  * @param name 设备名
  * @param entry 工具条目
@@ -249,6 +279,10 @@ export function resolveDeviceApprovalTier(
 	if (typeof gate === 'function') {
 		return () => 'write';
 	}
+	// info 副作用内建（只读模式剥离名单）缺省档位：命令族 exec、写类 write，
+	// info 防止未自声明档位的顶层工具经 xd:// 派发在只读会话静默执行
+	if (DEVICE_EXEC_TOOL_NAMES.has(name)) return () => 'exec';
+	if (DEVICE_SIDE_EFFECT_TOOL_NAMES.has(name)) return () => 'write';
 	if (name.startsWith('mcp__')) return () => 'write';
 	return () => 'read';
 }
@@ -649,8 +683,11 @@ export function syncProcessRules(rules: ReadonlyArray<{ name: string; content: s
  * 只读子代理（explore profile）顶层无 write：设备不可达（write 是 xd:// 传输
  * 工具）。合成注入仅放行 URL 写（设备派发 + sandbox scratch）的 write 形态，
  * 本地文件写全拒——拒绝文案引导经设备执行或 local:// 落 scratch。
+ * 传输恒以只读会话语义调用分流层（readonlyMode=true）：xd:// 仅挂载设备可达、
+ * write/exec 档在无审批回调时按失败关闭拒绝。
  * @param session 写分流会话（workspaceRoot/threadId/设备状态）
  * @param urlDispatchEnabled 分流开关
+ * @param requestApproval 审批回调（debug 模式注入以放行执行类动作；缺省 fail-closed）
  * @returns aiTool 形态条目（name=write）
  */
 export function createDeviceOnlyWriteTransport(
@@ -660,6 +697,7 @@ export function createDeviceOnlyWriteTransport(
 		xdevSessionState?: { tools: Map<string, unknown>; mountedNames: Set<string>; builtInNames: Set<string>; isActive: (name: string) => boolean };
 	},
 	urlDispatchEnabled: boolean,
+	requestApproval?: (decision: { tier: UrlToolTier; reason?: string }, policyKey: string, url: string) => Promise<boolean>,
 ): { name: 'write'; description: string; execute: (input: unknown) => Promise<string> } {
 	return {
 		name: 'write',
@@ -669,11 +707,12 @@ export function createDeviceOnlyWriteTransport(
 		execute: async (input) => {
 			const params = input as { path?: string; content?: string };
 			const rawPath = typeof params.path === 'string' ? params.path : '';
+			const content = typeof params.content === 'string' ? params.content : '';
 			if (!rawPath.startsWith('xd://') && !rawPath.startsWith('local://')) {
 				return 'error: 此会话为只读形态：本地文件写入不可用。设备执行请用 write xd://<tool>；中间产物请落 local://<path>。';
 			}
-			const { executeInternalUrlWrite } = await import('./ideUrlDispatch');
-			const result = await executeInternalUrlWrite(rawPath, typeof params.content === 'string' ? params.content : '', {
+			const { executeInternalUrlWrite, parseIdeUrlFileWriteTarget } = await import('./ideUrlDispatch');
+			const result = await executeInternalUrlWrite(rawPath, content, {
 				enabled: urlDispatchEnabled,
 				context: {
 					cwd: session.workspaceRoot,
@@ -684,10 +723,79 @@ export function createDeviceOnlyWriteTransport(
 					session: { threadId: session.threadId, xdevState: session.xdevSessionState },
 					toolCall: { id: `device-only-${Date.now()}`, context: {} },
 				},
+				// info 只读会话语义：设备派发收窄到挂载集，写/exec 档按审批回调或失败关闭
+				readonlyMode: true,
+				...(requestApproval ? { requestApproval } : {}),
 			});
-			return result ?? 'error: 写入目标不可达。';
+			if (result === null) return 'error: 写入目标不可达。';
+			// info via=file 写标记：落盘路径由本传输消费（与原生 write 管道一致，防标记串泄漏给模型）
+			const fileTarget = parseIdeUrlFileWriteTarget(result);
+			if (fileTarget) {
+				try {
+					// info 落盘目录可能尚未创建（scratch 会话根）：先建父目录再写
+					await fs.mkdir(path.dirname(fileTarget), { recursive: true });
+					await fs.writeFile(fileTarget, content, 'utf8');
+				} catch (error) {
+					// info 落盘异常转为模型可读错误（与其余工具错误形态一致）
+					const message = error instanceof Error ? error.message : String(error);
+					return `error: 写入失败（${fileTarget}）：${message}`;
+				}
+				return `Successfully wrote ${Buffer.byteLength(content, 'utf-8')} bytes to ${fileTarget}`;
+			}
+			return result;
 		},
 	};
+}
+
+/**
+ * 已告警过的线程（设备传输位缺失留痕去重）：灰度关闭时每轮都会走补位，
+ * 按线程只留一条痕迹，防长会话日志刷屏。
+ */
+const deviceTransportWarnedThreads = new Set<string>();
+
+/**
+ * 顶层缺 write 时补 device-only write 传输合成（只读形态收口）。
+ *
+ * write 是 xd:// 唯一执行传输工具：只读会话模式剥离、智能体工具策略收敛后
+ * 顶层无 write 即设备不可达。本函数按线程运行时判定并就地注入合成条目，
+ * 已有 write、缺工作区根或本线程未装配运行时时零改动（返回 false）。
+ * @param tools 目标工具集（就地注入）
+ * @param input 线程身份与工作区根（工作区根缺失时不注入）+ 可选审批回调
+ * @returns 实际注入时 true
+ */
+export function ensureDeviceOnlyWriteTransport(
+	tools: Record<string, unknown>,
+	input: {
+		workspaceRoot?: string;
+		threadId: string;
+		requestApproval?: (decision: { tier: UrlToolTier; reason?: string }, policyKey: string, url: string) => Promise<boolean>;
+	},
+): boolean {
+	if (tools.write || !input.workspaceRoot) return false;
+	const runtime = getThreadXdevRuntime(input.threadId);
+	if (!runtime) {
+		// info 线程未装配 xdev 运行时：设备面不可达，按线程留一条痕迹便于排查（不阻断本轮）
+		if (!deviceTransportWarnedThreads.has(input.threadId)) {
+			// info 去重集合上限保护（线程数有限，超限重置避免无界增长）
+			if (deviceTransportWarnedThreads.size > 500) deviceTransportWarnedThreads.clear();
+			deviceTransportWarnedThreads.add(input.threadId);
+			aiLogger.warn(
+				`[ide-agent] device-only write 未注入：thread=${input.threadId} 未装配 xdev 运行时`,
+			);
+		}
+		return false;
+	}
+	const transport = createDeviceOnlyWriteTransport(
+		{
+			workspaceRoot: path.resolve(input.workspaceRoot),
+			threadId: input.threadId,
+			xdevSessionState: toSessionXdevState(runtime, input.threadId),
+		},
+		true,
+		input.requestApproval,
+	);
+	tools[transport.name] = transport;
+	return true;
 }
 
 /**

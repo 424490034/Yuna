@@ -6,6 +6,7 @@
  * 设备承载。adapter 边界省略 loadMode 时按名单兜底，防止重注册的内置工具
  * 被静默降级为 discoverable 后卸下顶层。
  */
+import type { UrlToolTier } from './ideUrlRouterTypes';
 
 /** canonical xd:// 前缀 */
 export const XD_URL_PREFIX = 'xd://';
@@ -79,8 +80,6 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	// info IDE 扩展命令面：bash 审批门顶层直调（藏进设备派发会绕过既有权限规则挂点）、think 推理面
 	bash: true,
 	think: true,
-	// DAP 调试（执行类 action 已挂审批门，顶层常驻保证模型直调可达）
-	debug: true,
 	read_file: true,
 	write_file: true,
 	edit_file: true,
@@ -89,8 +88,7 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	web_search: true,
 	web_fetch: true,
 	view_image: true,
-	// 记忆/知识库/目标
-	memory_read: true,
+	// 知识库/目标（记忆读取面已外移设备档）
 	goal: true,
 	kb__list: true,
 	kb__tree: true,
@@ -130,24 +128,28 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	computer: true,
 	terminal: true,
 	run_command: true,
-	lsp: true,
-	lsp_diagnostics: true,
 	// MCP 资源直读（顶层常驻的发现辅助）
 	list_mcp_resources: true,
 	read_mcp_resource: true,
 };
 
 /**
- * discoverable 内置工具档位表（分层灰度·保守子集先行）：显式登记以 xd://
+ * discoverable 内置工具档位表（分层灰度·已扩至全量四候选）：显式登记以 xd://
  * 设备承载的内置工具，登记即挂载口径真源（声明缺失时优先于 essential 兜底）。
- * 暂缓候选（debug/lsp/lsp_diagnostics/memory_read）：只读会话模式剥离 write
- * 传输后设备不可达（plan/ask/debug 模式无设备传输合成），且 lsp 族登记在
- * plan 提示词与只读子代理白名单、debug 执行类审批门未接入设备档位管线——
- * 待只读模式设备传输补齐后再行外移。
+ * 调试/lsp 族/记忆读取三面已随只读会话设备传输位补齐一并外移：
+ * 顶层 write 被只读模式剥离时由 device-only write 合成补位，xd:// 派发可达；
+ * debug/lsp 写类 action 经工具自声明 approvalTier 按档送审（执行类 fail-closed）。
  */
 export const DISCOVERABLE_TOOL_NAMES: Record<string, true> = {
 	// 结构化代码搜索：只读检索面，设备档位（read）与审批语义一致
 	ast_grep: true,
+	// DAP 调试面：只读 action 免审、执行类 action 走设备档位审批
+	debug: true,
+	// 内核 LSP 双工具：只读 action 免审、写类 action 走设备档位审批
+	lsp: true,
+	lsp_diagnostics: true,
+	// 记忆正文读取：纯只读，设备档位（read）与审批语义一致
+	memory_read: true,
 };
 
 /**
@@ -195,6 +197,29 @@ export function defaultLoadModeForToolName(name: string, declared?: ToolLoadMode
 export function isMountableUnderXdev(tool: { name: string; loadMode?: ToolLoadMode }): boolean {
 	if (tool.name in XDEV_TRANSPORT_TOOLS || tool.name in XDEV_KEEP_TOP_LEVEL) return false;
 	return defaultLoadModeForToolName(tool.name, tool.loadMode) === 'discoverable';
+}
+
+/** 装配侧附加在工具条目上的档位声明面（工具库类型之外的挂载消费字段） */
+export interface ToolTierDeclarations {
+	/** 显式分层档位（装配侧 declaredModes 收集源） */
+	loadMode?: ToolLoadMode;
+	/** 设备写审批档位（resolveDeviceApprovalTier 识别的参数化档位函数） */
+	approvalTier?: (args: Record<string, unknown>) => UrlToolTier;
+}
+
+/**
+ * 给工具条目就地附加档位声明并返回同一对象。
+ * 工具库的条目类型不含 loadMode/approvalTier，直接写进字面量会触发多余属性检查，
+ * 经本函数收口后装配侧统一以声明形态挂载（分层与设备审批档同源）。
+ * @param entry 工具条目（aiTool 产物）
+ * @param declarations 分层档位与设备审批档声明
+ * @returns 携带声明的同一对象
+ */
+export function declareToolTiers<T extends object>(
+	entry: T,
+	declarations: ToolTierDeclarations,
+): T & ToolTierDeclarations {
+	return Object.assign(entry, declarations);
 }
 
 /**

@@ -144,6 +144,7 @@ import {
   executeLspAction,
   isReadonlyLspAction,
   lspToolInputSchema,
+  resolveLspDeviceApprovalTier,
   runLspWriteThroughNotice,
   type LspToolInput,
 } from './lspToolMapping';
@@ -324,7 +325,7 @@ import {
   registerThreadXdevRuntime,
   getThreadXdevRuntime,
   buildXdevDocsSection,
-  createDeviceOnlyWriteTransport,
+  ensureDeviceOnlyWriteTransport,
   consumeXdevMountNotice,
   onThreadEnded,
   seedXdevAnnouncementsFromHistory,
@@ -778,6 +779,8 @@ import {
   buildSubagentGateRefusalText,
   extractSubagentGateUsage,
   sumStepCacheTokens,
+  sumStepGateUsage,
+  type SubagentStepUsageSource,
 } from './subAgentCostGateCore';
 import {
   appendTurnContextToLastUser,
@@ -795,11 +798,14 @@ import {
   temperatureForIdeComposerMode,
   type IdeComposerMode,
 } from './chatModeCore';
+// info 工具分层档位声明（外移条目的 declaredModes 收集源）
+import { declareToolTiers } from './ideToolLoadModeCore';
 import { computeLineDelta } from './usageStatsCore';
 import { recordAgentLineDelta } from './usageStatsService';
 // info 调试会话工具（DAP 适配器 stdio 生命周期）
 import {
   DEBUG_READONLY_ACTIONS,
+  resolveDebugDeviceApprovalTier,
   runDapToolAction,
 } from '../dap/dapToolSession';
 import type { DapProcessApprovalRequest } from '../dap/dapSessionManager';
@@ -3629,10 +3635,11 @@ export function readAgentSettingsSnapshot(): Record<string, unknown> {
 
 /**
  * 读取模型单价表（设置域 `agent.modelPrices`，单位：每百万 token 金额）
+ * 导出供团队编排器成本闸收口复用（同源计价链）
  *
  * @returns 模型 id → 单价；非法条目忽略
  */
-function resolveModelPrices(): Readonly<Record<string, ModelPrice>> {
+export function resolveModelPrices(): Readonly<Record<string, ModelPrice>> {
   const raw = readAgentSettingsSnapshot().modelPrices;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return {};
@@ -5689,7 +5696,8 @@ export async function buildIdeToolSet(
         serviceChannelEnabled: execCapabilities.serviceEnabled,
       }),
     );
-    set['memory_read'] = aiTool({
+    // info 记忆读取外移设备档：条目显式声明 discoverable（装配侧 declaredModes 收集源）
+    set['memory_read'] = declareToolTiers(aiTool({
       ...toolDefs.get('memory_read', () => ({
         description: catalogPromptText(
           'tool.memoryRead',
@@ -5714,7 +5722,7 @@ export async function buildIdeToolSet(
         // info 正文截断（120 行/12KB）：超大记忆单条直灌历史更早触发压缩
         return truncateMemoryBody(content);
       },
-    });
+    }), { loadMode: 'discoverable' });
     // info goal 工具条件注册（IDE #enterGoalMode 动态并集等价，PAR-56）：
     // info 线程挂 enabled goal 时注册单 goal 工具（五 op 模型通道；未挂载不注册即模型不可见）
     if (goalRuntimeEntry?.peekState()?.enabled) {
@@ -6338,7 +6346,8 @@ export async function buildIdeToolSet(
     // info 内核 LSP 工具注册（enabled=false 时不注册：agent 侧工具面整体下线，内核轨关闭）
     if (resolveYunaLspSettings().enabled) {
       // info 内核 LSP 诊断工具：agent 写码后自查语言服务器诊断（全语言；执行体在 Bun worker 内核）
-      set['lsp_diagnostics'] = aiTool({
+      // info LSP 族外移设备档：条目显式声明 discoverable（装配侧 declaredModes 收集源）
+      set['lsp_diagnostics'] = declareToolTiers(aiTool({
         ...toolDefs.get('lsp_diagnostics', () => ({
           description:
             'Get language-server diagnostics (syntax + semantic errors) for a file via the kernel LSP. ' +
@@ -6362,8 +6371,9 @@ export async function buildIdeToolSet(
             input: { action: 'diagnostics', file: input.relPath },
           });
         },
-      });
-      set['lsp'] = aiTool({
+      }), { loadMode: 'discoverable' });
+      // info lsp 外移设备档：discoverable 声明 + 参数化审批档（只读 action read、写类 exec）
+      set['lsp'] = declareToolTiers(aiTool({
       ...toolDefs.get('lsp', () => ({
         description:
           'Kernel LSP (language server protocol) operations across all languages. ' +
@@ -6375,8 +6385,14 @@ export async function buildIdeToolSet(
         inputSchema: lspToolInputSchema,
       })),
       execute: async (input: LspToolInput): Promise<string> => {
-        // info 审批分级：只读 action 直接放行；写 action（rename/code_actions 等）按写类审批闸判定
-        if (!isReadonlyLspAction(input.action) && interaction) {
+        // info 审批分级：只读 action 直接放行；写 action（rename/code_actions 等）按写类审批闸判定。
+        // info xdev 开启时 lsp 已挂载为设备，写类 action 由设备档位门外层审批（不重复弹卡）；
+        // info 仅关闸回退的顶层直调路径在此走内层门
+        if (
+          !isReadonlyLspAction(input.action) &&
+          interaction &&
+          !getThreadXdevRuntime(threadId ?? '')
+        ) {
           const gate = resolveToolGateDecision(interaction, 'lsp', {
             path: input.file ?? '',
             action: input.action,
@@ -6411,7 +6427,7 @@ export async function buildIdeToolSet(
           input,
         });
       },
-      });
+      }), { loadMode: 'discoverable', approvalTier: resolveLspDeviceApprovalTier });
     }
     // info 命令执行工具（Bash 等价）：副作用守卫 + 审批门常开 + 超时钳制 + 输出封顶
     set['run_command'] = aiTool({
@@ -9559,6 +9575,14 @@ export async function buildIdeToolSet(
             for (;;) {
               subRound += 1;
               const isContinuation = subRound > 1;
+              // info 子代理轮成本闸收口上下文（提升到 try 外：catch 路径补账需读取本轮门状态/模型/归集键）
+              let subGateArmedRound = false;
+              let subGateModelIdRound: string | undefined;
+              let subGateVendorIdRound: string | undefined;
+              // info 本轮是否已入账（防 try 成功收口与 catch 补账双计）
+              let subRoundAccounted = false;
+              // info 本轮步级用量实时累计源（onStepFinish 写入；stream 中途失败时 roundSteps 不可用的兜底数据源）
+              const subRoundStepUsageSources: SubagentStepUsageSource[] = [];
               try {
               // info 模型继承（options 透传）：子代理回退本轮主对话模型，
               // info 无参解析会静默落到全局默认模型，造成能力/成本语义漂移
@@ -9596,6 +9620,10 @@ export async function buildIdeToolSet(
               // info 两档均未配置时零开销直通（缺省 bit-identical）
               const subGateArmed =
                 subGateBudgets.sessionBudgetUsd > 0 || subGateBudgets.dailyBudgetUsd > 0;
+              // info 收口上下文回写：catch 补账据此读取本轮门状态与计价维度
+              subGateArmedRound = subGateArmed;
+              subGateModelIdRound = resolution.config.modelId;
+              subGateVendorIdRound = resolution.config.vendorId;
               // info 成本闸轮前判定（子代理轮共享父线程门）：预算耗尽即拒付本轮子代理轮
               if (subGateArmed) {
                 const subGateRefusal = costGateStore.judge(threadId, subGateBudgets, Date.now());
@@ -9718,6 +9746,9 @@ export async function buildIdeToolSet(
                     delete subToolSet[key];
                   }
                 }
+                // info 收敛后补 device-only write 传输（write 是 xd:// 唯一执行传输工具，
+                // info 白名单移除后设备不可达；合成仅放行设备派发与 local:// scratch）
+                ensureDeviceOnlyWriteTransport(subToolSet, { workspaceRoot, threadId });
               }
               // info 子代理 profile：定义 name 为 explore 或裸 subagentType=explore 别名（
               // info explore/explore_agent/codebase_explore 无需配置定义即只读）按只读白名单二次收敛
@@ -9744,18 +9775,7 @@ export async function buildIdeToolSet(
                 // info device-only write 传输合成（xd:// 挂载语义）：只读子代理顶层无 write
                 // 时设备不可达（write 是 xd:// 传输工具），合成仅放行 URL 写的形态
                 // （设备派发 + local:// scratch）；本地文件写全拒并引导
-                const threadRuntime = getThreadXdevRuntime(threadId);
-                if (threadRuntime && !subToolSet.write) {
-                  const deviceOnly = createDeviceOnlyWriteTransport(
-                    {
-                      workspaceRoot: path.resolve(workspaceRoot),
-                      threadId,
-                      xdevSessionState: toSessionXdevState(threadRuntime, threadId),
-                    },
-                    true,
-                  );
-                  subToolSet[deviceOnly.name] = deviceOnly;
-                }
+                ensureDeviceOnlyWriteTransport(subToolSet, { workspaceRoot, threadId });
               }
               // info 定义 tools 白名单（非空时）：与现有工具面取交集（白名单只能收窄不能放大；
               // info 未知名静默忽略）。explore profile 先收敛再交集，只读约束不被白名单绕过。
@@ -9976,6 +9996,13 @@ export async function buildIdeToolSet(
                         : {}),
                   };
                 })(),
+                // info 失败/中止轮入账兜底源：每步已入账用量即刻入数组（stream 中途失败时
+                // info roundSteps 不可用，catch 路径据此聚合补账，防已消耗 token 被静默吞掉）
+                onStepFinish: (step: { usage?: unknown }) => {
+                  if (step && step.usage) {
+                    subRoundStepUsageSources.push({ usage: step.usage });
+                  }
+                },
               });
               // info 子 agent 轨迹三通道：
               // info ①live 三字段（liveThinking/liveOutput/liveAssistantContent 含 legacy 工具标记）→ 抽屉实时渲染
@@ -10206,34 +10233,75 @@ export async function buildIdeToolSet(
                   content: resultText,
                 });
               }
-              // info token 用量回填：随快照持久化，用量面板含子代理消耗
+              // info token 用量回填 + 收口：totalUsage 不可用时回退步级累计总量（防已消耗 token 被静默吞掉）
+              let subTotalUsage:
+                | { inputTokens?: number; outputTokens?: number; totalTokens?: number }
+                | undefined;
               try {
-                const u = (await subResult.totalUsage) as
-                  | {
-                      inputTokens?: number;
-                      outputTokens?: number;
-                      totalTokens?: number;
-                    }
-                  | undefined;
-                if (u && (u.inputTokens || u.outputTokens)) {
+                subTotalUsage = (await subResult.totalUsage) as typeof subTotalUsage;
+              } catch {
+                /* totalUsage 不可用时静默（回退步级累计兜底入账） */
+              }
+              try {
+                if (subTotalUsage && (subTotalUsage.inputTokens || subTotalUsage.outputTokens)) {
                   task.usage = {
-                    inputTokens: u.inputTokens ?? 0,
-                    outputTokens: u.outputTokens ?? 0,
-                    ...(u.totalTokens !== undefined
-                      ? { totalTokens: u.totalTokens }
+                    inputTokens: subTotalUsage.inputTokens ?? 0,
+                    outputTokens: subTotalUsage.outputTokens ?? 0,
+                    ...(subTotalUsage.totalTokens !== undefined
+                      ? { totalTokens: subTotalUsage.totalTokens }
                       : {}),
                   };
                 }
-                // info 成本闸子代理轮末收口：本轮用量按父线程 id 归集并入父线程累计器（不新增线程键）
-                if (subGateArmed) {
-                  // info 缓存读/写腿按步级用量跨步汇总（与主轮轮末收口同口径）
-                  const subCacheLegs = sumStepCacheTokens(roundSteps);
-                  const subGateUsage = extractSubagentGateUsage({
-                    total: u,
-                    cacheReadTokens: subCacheLegs.cacheReadTokens,
-                    cacheWriteTokens: subCacheLegs.cacheWriteTokens,
+                // info 总量优先 totalUsage，缺失回退步级累计聚合（含总量与缓存腿）；缓存腿恒按步级汇总
+                const subStepFallback = subTotalUsage
+                  ? null
+                  : sumStepGateUsage(subRoundStepUsageSources);
+                const subCacheLegs = subStepFallback
+                  ? {
+                      cacheReadTokens: subStepFallback.cacheReadTokens ?? 0,
+                      cacheWriteTokens: subStepFallback.cacheWriteTokens ?? 0,
+                    }
+                  : sumStepCacheTokens(roundSteps);
+                const subGateUsage = extractSubagentGateUsage({
+                  total:
+                    subTotalUsage ??
+                    (subStepFallback
+                      ? {
+                          inputTokens: subStepFallback.inputTokens,
+                          outputTokens: subStepFallback.outputTokens,
+                        }
+                      : undefined),
+                  cacheReadTokens: subCacheLegs.cacheReadTokens,
+                  cacheWriteTokens: subCacheLegs.cacheWriteTokens,
+                });
+                if (subGateUsage) {
+                  // info 遥测：子代理轮用量入账（purpose=subagent，按父线程归集；与主轮同点）
+                  recordUsageEvent({
+                    at: Date.now(),
+                    modelId: resolution.config.modelId,
+                    threadId,
+                    purpose: 'subagent',
+                    input: subGateUsage.inputTokens,
+                    output: subGateUsage.outputTokens,
+                    cacheRead: subGateUsage.cacheReadTokens,
+                    cacheWrite: subGateUsage.cacheWriteTokens,
+                    mode: 'agent',
                   });
-                  if (subGateUsage) {
+                  // info 成本归因台账：子代理轮用量按父线程/模型/用途归集（与主轮 recordTurnUsage 同口径）
+                  recordTurnUsage({
+                    modelId: resolution.config.modelId,
+                    threadId,
+                    usage: {
+                      inputTokens: subGateUsage.inputTokens,
+                      outputTokens: subGateUsage.outputTokens,
+                      cacheReadTokens: subGateUsage.cacheReadTokens ?? 0,
+                      cacheWriteTokens: subGateUsage.cacheWriteTokens ?? 0,
+                    },
+                    purpose: 'subagent',
+                    prices: resolveModelPrices(),
+                  });
+                  // info 成本闸子代理轮末收口：本轮用量按父线程 id 归集并入父线程累计器（不新增线程键）
+                  if (subGateArmed) {
                     const subGateRecord = costGateStore.recordTurn({
                       threadId,
                       modelId: resolution.config.modelId,
@@ -10241,6 +10309,8 @@ export async function buildIdeToolSet(
                       prices: resolveModelPrices(),
                       nowMs: Date.now(),
                     });
+                    // info 已入账标记：防同轮后续 catch 路径补账双计
+                    subRoundAccounted = true;
                     // info 观测：子代理入账发射（error_classified 复用 + action 区分 subagent，快照透出两档累计）
                     emitObserve(
                       STRATEGY_OBSERVE_ERROR_CLASSIFIED,
@@ -10402,6 +10472,58 @@ export async function buildIdeToolSet(
             } catch (err) {
               // info 异常路径清理：停止超时计时器
               subTimeoutManager.stop();
+              // info 子代理失败/中止轮补账：以步级实时累计用量并入父线程成本闸（防已消耗 token 被静默吞掉）；
+              // info try 成功收口已入账（subRoundAccounted）或本轮从未进入运行（无门上下文）时跳过，不双计
+              if (subGateArmedRound && !subRoundAccounted && subGateModelIdRound) {
+                const subErrGateUsage = sumStepGateUsage(subRoundStepUsageSources);
+                if (subErrGateUsage) {
+                  const subErrGateRecord = costGateStore.recordTurn({
+                    threadId,
+                    modelId: subGateModelIdRound,
+                    usage: subErrGateUsage,
+                    prices: resolveModelPrices(),
+                    nowMs: Date.now(),
+                  });
+                  // info 遥测 + 归因：失败/中止轮已消耗用量照常入账（purpose=subagent，按父线程归集）
+                  recordUsageEvent({
+                    at: Date.now(),
+                    modelId: subGateModelIdRound,
+                    threadId,
+                    purpose: 'subagent',
+                    input: subErrGateUsage.inputTokens,
+                    output: subErrGateUsage.outputTokens,
+                    cacheRead: subErrGateUsage.cacheReadTokens,
+                    cacheWrite: subErrGateUsage.cacheWriteTokens,
+                    mode: 'agent',
+                  });
+                  recordTurnUsage({
+                    modelId: subGateModelIdRound,
+                    threadId,
+                    usage: {
+                      inputTokens: subErrGateUsage.inputTokens,
+                      outputTokens: subErrGateUsage.outputTokens,
+                      cacheReadTokens: subErrGateUsage.cacheReadTokens ?? 0,
+                      cacheWriteTokens: subErrGateUsage.cacheWriteTokens ?? 0,
+                    },
+                    purpose: 'subagent',
+                    prices: resolveModelPrices(),
+                  });
+                  // info 观测：子代理失败/中止轮入账发射（error_classified 复用 + action 区分）
+                  emitObserve(
+                    STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+                    {
+                      phase: 'cost-gate',
+                      action: 'subagent-record-error',
+                      retryable: false,
+                      truncated: false,
+                      transport: subGateVendorIdRound ?? 'unknown',
+                      cont: false,
+                      reason: `子代理失败/中止轮成本 ${formatUsd(subErrGateRecord.turnCostUsd)}，会话累计 ${formatUsd(subErrGateRecord.sessionSpentUsd)}，单日累计 ${formatUsd(subErrGateRecord.dailySpentUsd)}`,
+                    },
+                    { threadId },
+                  );
+                }
+              }
               // info 中断语义映射：AbortError/中止信号 → 「已由用户中断」，
               // 与普通失败（网络/参数错误）区分，避免用户中止被误报为任务失败
               const rawMessage =
@@ -11722,115 +11844,11 @@ export async function buildIdeToolSet(
       decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
     });
   }
-  // info 收集工具显式声明档位（entry.loadMode；缺省由 essential 名单兜底）
-  const declaredModes: Record<string, 'essential' | 'discoverable'> = {};
-  for (const [name, entry] of Object.entries(set)) {
-    const declared = (entry as { loadMode?: unknown } | null)?.loadMode;
-    if (declared === 'essential' || declared === 'discoverable') {
-      declaredModes[name] = declared;
-    }
-  }
-  // info 会话资源提供方透传：agent://（子代理注册表）/ proc://（异步任务管理器）/ history://（会话快照访问器）
-  // info historyAccessor 与 getSessionBranch 同源评估（chatRpc 只读快照）；不可用时不传（chatRpc 既有接线保留）
-  const historyAccessor = await buildHistorySnapshotAccessor();
-  // info 激活工具名解析缝（每轮 build 前注册）：按线程返回当前会话顶层工具名，
-  // info 装配后回填的会话工具经此实时并入 xd:// 派发并集（mounted ∪ active）
-  setActiveToolNameResolver(resolveSessionTopToolNames);
-  const xdevRuntime = buildIdeXdevRuntime(set, {
-    workspaceRoot: workspaceRoot ? path.resolve(workspaceRoot) : undefined,
-    threadId,
-    subAgentRegistry,
-    jobManager: getIdeAsyncJobManager() ?? undefined,
-    ...(historyAccessor ? { historyAccessor } : {}),
-    sessionFacts,
-    ...(Object.keys(declaredModes).length > 0 ? { declaredModes } : {}),
-  });
-  const xdevPlan = xdevRuntime?.plan;
-  if (threadId) {
-    // info 顶层工具名回填（plan.topTools 来源；xdev 关闭时清空为不含激活设备）
-    sessionTopToolNames.set(threadId, new Set(Object.keys(xdevPlan?.topTools ?? {})));
-  }
-  if (xdevPlan) {
-    set = xdevPlan.topTools as typeof set;
-  }
-  // info 设备执行权限门装配（时序收口）：必须在 toSessionXdevState 快照**之前**赋值——
-  // info 快照按值复制 decorateExecution，晚于快照赋值会让门只留在 runtime.state、
-  // info 进不了会话形状（派发面拿不到门，等于没装）。外层 write 门已批准时经
-  // info xdevApproved 打标短路，仅对未经外层门的动态设备执行弹审批，避免双重弹窗
-  const urlApprovalHost = nativeOptions;
-  if (xdevRuntime && interaction && urlApprovalHost) {
-    applyXdevPermissionGate(
-      xdevRuntime,
-      createXdevPermissionGate({
-        requestApproval: async (request) =>
-          (await urlApprovalHost.requestUrlApproval?.({ tier: 'exec' }, request.toolName, request.toolName)) === true
-            ? 'allow_once'
-            : 'reject_once',
-        getPersistedDecision: (key) => devicePermissionDecisions.get(key),
-        setPersistedDecision: (key, decision) => {
-          devicePermissionDecisions.set(key, decision);
-        },
-      }),
-    );
-  }
-  // info URL 分流回填（晚绑定）：execute 闭包持有 nativeOptions 引用，
-  // 设备状态/开关/会话身份在挂载计划计算完成后注入
-  if (nativeOptions) {
-    // info 协议路由进程级注册（读分流不依赖 xdev 开关：skill:// 等读协议始终可路由；幂等）
-    ensureRouterRegistered();
-    // info 写/edit 分流开关：仅 xdev 开启时激活（变更类 URL 分流保持灰度门控）
-    nativeOptions.urlDispatchEnabled = xdevRuntime !== null;
-    // info plan/ask 只读模式：workspace 类别 URL 写拒绝（设备执行属写类同拒；
-    // info sandbox/coordination/reply 与 cancels 目标放行）
-    nativeOptions.urlReadonlyMode =
-      mode === 'plan' || (mode !== undefined && isModeWithoutMcpTools(mode as Parameters<typeof isModeWithoutMcpTools>[0]));
-    // info 会话形状恒定注入（读分流数据源）：xdev 关闭时仅缺设备状态，
-    // 读协议 skill://（技能经进程级注册兜底）/memory:// 等照常路由
-    // info 只读聚焦会话源工件目录（仅聚焦会话注入，其余会话无此字段）
-    const seanceSourceDir = resolveSeanceSourceArtifactsDir(interaction?.agentId, threadId);
-    nativeOptions.urlSession = {
-      workspaceRoot: workspaceRoot ? path.resolve(workspaceRoot) : '',
-      threadId,
-      // info xdev 开启时注入设备状态（xd:// 设备读 + 写门会话绑定）
-      ...(xdevRuntime ? { xdevSessionState: toSessionXdevState(xdevRuntime, threadId) } : {}),
-      // info local:// 会话根映射（scratch 按线程派生；无 artifactsDir 时退临时短根）
-      localProtocolOptions: threadId ? { sessionId: threadId } : undefined,
-      // info cfg:// 写门字段（子代理深度 + 交互审批能力 + 执行策略）
-      settingsApproval,
-      alwaysAllow: alwaysAllowExecution,
-      taskDepth: sessionFacts.isSubagent ? 1 : 0,
-      // info 当前会话分支 entry 读取器（history://current/full 数据源；JSONL 写路径维护的进程缓存）
-      getSessionBranch: (id) => getCachedSessionEntries(id),
-      // info 实验性上下文管理开关（缺省开启；显式 false 或关闭时 current/full 报错）
-      experimentalContextManagement: readAgentSettingsSnapshot().experimentalContextManagement !== false,
-      // info 只读聚焦会话：被咨询源工件目录穿线到路由上下文（artifact:// agent:// history:// 受限作用域）
-      ...(seanceSourceDir ? { seanceSourceArtifactsDir: seanceSourceDir } : {}),
-    };
-  }
-  // info 轮次运行时登记（system 段 xd docs 段构建 + 渲染投影查询的数据源）
-  registerThreadXdevRuntime(threadId, xdevRuntime);
-  // info 工具并发调度收口（shared/exclusive 屏障 + shared 限流）：只读工具并行、写/交互工具独占，
-  // info 让模型同轮多工具调用真正并行执行，消除逐工具往返等待（屏障语义一致）
-  // info 调度器实例显式创建：同一状态同时服务初始包装与 tool_search 动态回填（屏障语义一致）
-  const scheduler = createIdeConcurrencyScheduler();
-  // info live steering 工具竞速包装（J3-B）：shared 只读工具执行与 steer 信号竞速，
-  // info steer 先到则以标记文本作结果让位（真实执行转后台吞尾），下一 step 注入 steering 消息；
-  // info 写工具（exclusive）不参与竞速——等自然完成保证结果完整性，steer 在 step 边界注入
-  const steeringWrap = createSteeringToolWrap(threadId);
-  // info 复合包装：调度屏障在内、steering 竞速在外（初始集与 tool_search 动态回填共用同一链）
-  const wrapWithSteering = (name: string, tool: unknown): unknown => {
-    const scheduled = scheduler.wrapTool(name, tool);
-    return steeringWrap ? steeringWrap(name, scheduled) : scheduled;
-  };
-  // info 推测执行接缝（实验性，默认关）：read 工具 execute 外包认领——流式预判候选在途/已决
-  // info 时复用其结果，未命中/关闭时零开销直通常规执行；工具集侧登记绑定与宿主供会话取用。
-  // info 仅主流会话参与推测（子代理工具集不建绑定不登记，避免空登记随任务数累积）
-  const speculativeKey = interaction?.agentId
-    ? ''
-    : speculativeReadCoordinatorKey(threadId);
-  // info 调试工具：完整 DAP 动作集（只读动作免审批，执行类动作走审批门）
+  // info 调试工具：完整 DAP 动作集（只读动作免审批，执行类动作走审批门）。
+  // info 注册必须先于 xd 挂载计划：native 条目参与挂载（代理条目在 buildIdeNativeToolEntries
+  // info 产出后由本条目覆盖），并显式声明 discoverable + 参数化设备审批档
   if (workspaceRoot) {
-    set['debug'] = aiTool({
+    set['debug'] = declareToolTiers(aiTool({
       description:
         'Debug a running process through a DAP adapter. ' +
         'Execution actions (launch/attach/continue/steps/pause/evaluate/breakpoint changes/memory writes) require approval; ' +
@@ -11939,12 +11957,50 @@ export async function buildIdeToolSet(
         start_module?: number;
         module_count?: number;
         timeout?: number;
-      }) =>
-        runDapToolAction({
+      }) => {
+        // info 关闸回退（xdev 关闭）时 debug 为顶层直调：执行类 action 必须在审批通道下送审
+        // info （xdev 开启时 debug 已挂载为设备，派发经设备档位门，运行时装配必然存在，不重复弹卡）
+        if (
+          !getThreadXdevRuntime(threadId ?? '') &&
+          resolveDebugDeviceApprovalTier({ action: input.action }) !== 'read'
+        ) {
+          // info 无交互上下文即无审批通道：执行类动作按失败关闭拒绝（不静默放行）
+          if (!interaction) {
+            return 'error: 当前会话无审批通道，调试执行类动作被拒绝（launch/attach/continue 等需交互确认）。';
+          }
+          const decision = resolveToolGateDecision(interaction, 'debug', { action: input.action });
+          const approved =
+            decision.action === 'reject'
+              ? false
+              : decision.action === 'pass'
+                ? true
+                : (consumeGateResumeApproval(interaction) ??
+                  (await waitToolApproval({
+                    threadId: interaction.threadId,
+                    signal: interaction.signal,
+                    emit: (req) =>
+                      pushIdeChatEvent(interaction.yunaWinId, {
+                        type: 'tool_approval_request',
+                        threadId: interaction.threadId,
+                        ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                        ...(req as Record<string, unknown>),
+                        toolName: 'debug',
+                      }),
+                    toolName: 'debug',
+                    command: `debug ${input.action}`,
+                    ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                    decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+                  })));
+          if (!approved) {
+            interaction.notifyUserRejection?.();
+            return `error: ${decision.reason ?? '用户未批准此次调试操作。'}`;
+          }
+        }
+        return runDapToolAction({
           threadId: threadId ?? '',
           workspaceRoot,
           action: input.action,
-          // info launch/attach 已由 ideNativeTools 的 debug 审批门禁确认
+          // info 设备派发路径已由设备档位门外层审批；直调路径由上分级门批准后放行
           processApproved: true,
           // info 反向请求（runInTerminal/startDebugging）在进程边界再次请求用户批准
           ...(interaction
@@ -12013,9 +12069,116 @@ export async function buildIdeToolSet(
           ...(input.start_module !== undefined ? { startModule: input.start_module } : {}),
           ...(input.module_count !== undefined ? { moduleCount: input.module_count } : {}),
           ...(input.timeout !== undefined ? { timeoutSec: input.timeout } : {}),
-        }),
-    });
+        });
+      },
+    }), { loadMode: 'discoverable', approvalTier: resolveDebugDeviceApprovalTier });
   }
+  // info 收集工具显式声明档位（entry.loadMode；缺省由 essential 名单兜底）
+  const declaredModes: Record<string, 'essential' | 'discoverable'> = {};
+  for (const [name, entry] of Object.entries(set)) {
+    const declared = (entry as { loadMode?: unknown } | null)?.loadMode;
+    if (declared === 'essential' || declared === 'discoverable') {
+      declaredModes[name] = declared;
+    }
+  }
+  // info 会话资源提供方透传：agent://（子代理注册表）/ proc://（异步任务管理器）/ history://（会话快照访问器）
+  // info historyAccessor 与 getSessionBranch 同源评估（chatRpc 只读快照）；不可用时不传（chatRpc 既有接线保留）
+  const historyAccessor = await buildHistorySnapshotAccessor();
+  // info 激活工具名解析缝（每轮 build 前注册）：按线程返回当前会话顶层工具名，
+  // info 装配后回填的会话工具经此实时并入 xd:// 派发并集（mounted ∪ active）
+  setActiveToolNameResolver(resolveSessionTopToolNames);
+  const xdevRuntime = buildIdeXdevRuntime(set, {
+    workspaceRoot: workspaceRoot ? path.resolve(workspaceRoot) : undefined,
+    threadId,
+    subAgentRegistry,
+    jobManager: getIdeAsyncJobManager() ?? undefined,
+    ...(historyAccessor ? { historyAccessor } : {}),
+    sessionFacts,
+    ...(Object.keys(declaredModes).length > 0 ? { declaredModes } : {}),
+  });
+  const xdevPlan = xdevRuntime?.plan;
+  if (threadId) {
+    // info 顶层工具名回填（plan.topTools 来源；xdev 关闭时清空为不含激活设备）
+    sessionTopToolNames.set(threadId, new Set(Object.keys(xdevPlan?.topTools ?? {})));
+  }
+  if (xdevPlan) {
+    set = xdevPlan.topTools as typeof set;
+  }
+  // info 设备执行权限门装配（时序收口）：必须在 toSessionXdevState 快照**之前**赋值——
+  // info 快照按值复制 decorateExecution，晚于快照赋值会让门只留在 runtime.state、
+  // info 进不了会话形状（派发面拿不到门，等于没装）。外层 write 门已批准时经
+  // info xdevApproved 打标短路，仅对未经外层门的动态设备执行弹审批，避免双重弹窗
+  const urlApprovalHost = nativeOptions;
+  if (xdevRuntime && interaction && urlApprovalHost) {
+    applyXdevPermissionGate(
+      xdevRuntime,
+      createXdevPermissionGate({
+        requestApproval: async (request) =>
+          (await urlApprovalHost.requestUrlApproval?.({ tier: 'exec' }, request.toolName, request.toolName)) === true
+            ? 'allow_once'
+            : 'reject_once',
+        getPersistedDecision: (key) => devicePermissionDecisions.get(key),
+        setPersistedDecision: (key, decision) => {
+          devicePermissionDecisions.set(key, decision);
+        },
+      }),
+    );
+  }
+  // info URL 分流回填（晚绑定）：execute 闭包持有 nativeOptions 引用，
+  // 设备状态/开关/会话身份在挂载计划计算完成后注入
+  if (nativeOptions) {
+    // info 协议路由进程级注册（读分流不依赖 xdev 开关：skill:// 等读协议始终可路由；幂等）
+    ensureRouterRegistered();
+    // info 写/edit 分流开关：仅 xdev 开启时激活（变更类 URL 分流保持灰度门控）
+    nativeOptions.urlDispatchEnabled = xdevRuntime !== null;
+    // info plan/ask 只读模式：workspace 类别 URL 写拒绝（设备执行属写类同拒；
+    // info sandbox/coordination/reply 与 cancels 目标放行）
+    nativeOptions.urlReadonlyMode =
+      mode === 'plan' || (mode !== undefined && isModeWithoutMcpTools(mode as Parameters<typeof isModeWithoutMcpTools>[0]));
+    // info 会话形状恒定注入（读分流数据源）：xdev 关闭时仅缺设备状态，
+    // 读协议 skill://（技能经进程级注册兜底）/memory:// 等照常路由
+    // info 只读聚焦会话源工件目录（仅聚焦会话注入，其余会话无此字段）
+    const seanceSourceDir = resolveSeanceSourceArtifactsDir(interaction?.agentId, threadId);
+    nativeOptions.urlSession = {
+      workspaceRoot: workspaceRoot ? path.resolve(workspaceRoot) : '',
+      threadId,
+      // info xdev 开启时注入设备状态（xd:// 设备读 + 写门会话绑定）
+      ...(xdevRuntime ? { xdevSessionState: toSessionXdevState(xdevRuntime, threadId) } : {}),
+      // info local:// 会话根映射（scratch 按线程派生；无 artifactsDir 时退临时短根）
+      localProtocolOptions: threadId ? { sessionId: threadId } : undefined,
+      // info cfg:// 写门字段（子代理深度 + 交互审批能力 + 执行策略）
+      settingsApproval,
+      alwaysAllow: alwaysAllowExecution,
+      taskDepth: sessionFacts.isSubagent ? 1 : 0,
+      // info 当前会话分支 entry 读取器（history://current/full 数据源；JSONL 写路径维护的进程缓存）
+      getSessionBranch: (id) => getCachedSessionEntries(id),
+      // info 实验性上下文管理开关（缺省开启；显式 false 或关闭时 current/full 报错）
+      experimentalContextManagement: readAgentSettingsSnapshot().experimentalContextManagement !== false,
+      // info 只读聚焦会话：被咨询源工件目录穿线到路由上下文（artifact:// agent:// history:// 受限作用域）
+      ...(seanceSourceDir ? { seanceSourceArtifactsDir: seanceSourceDir } : {}),
+    };
+  }
+  // info 轮次运行时登记（system 段 xd docs 段构建 + 渲染投影查询的数据源）
+  registerThreadXdevRuntime(threadId, xdevRuntime);
+  // info 工具并发调度收口（shared/exclusive 屏障 + shared 限流）：只读工具并行、写/交互工具独占，
+  // info 让模型同轮多工具调用真正并行执行，消除逐工具往返等待（屏障语义一致）
+  // info 调度器实例显式创建：同一状态同时服务初始包装与 tool_search 动态回填（屏障语义一致）
+  const scheduler = createIdeConcurrencyScheduler();
+  // info live steering 工具竞速包装（J3-B）：shared 只读工具执行与 steer 信号竞速，
+  // info steer 先到则以标记文本作结果让位（真实执行转后台吞尾），下一 step 注入 steering 消息；
+  // info 写工具（exclusive）不参与竞速——等自然完成保证结果完整性，steer 在 step 边界注入
+  const steeringWrap = createSteeringToolWrap(threadId);
+  // info 复合包装：调度屏障在内、steering 竞速在外（初始集与 tool_search 动态回填共用同一链）
+  const wrapWithSteering = (name: string, tool: unknown): unknown => {
+    const scheduled = scheduler.wrapTool(name, tool);
+    return steeringWrap ? steeringWrap(name, scheduled) : scheduled;
+  };
+  // info 推测执行接缝（实验性，默认关）：read 工具 execute 外包认领——流式预判候选在途/已决
+  // info 时复用其结果，未命中/关闭时零开销直通常规执行；工具集侧登记绑定与宿主供会话取用。
+  // info 仅主流会话参与推测（子代理工具集不建绑定不登记，避免空登记随任务数累积）
+  const speculativeKey = interaction?.agentId
+    ? ''
+    : speculativeReadCoordinatorKey(threadId);
   const speculativeBindings = new Map<string, SpeculativeReadToolBinding>();
   // info 用调度器的 wrapTool 手工展开初始集（等价 wrapToolsWithConcurrencySchedule，且保留单工具包装能力）
   // info 工具定义稳定序列化（orderedToolNamesForWire）：静态段排序在前、MCP 系动态段贴尾，
@@ -12639,7 +12802,7 @@ async function buildIdeSystemPrompt(
         'agent.mode.plan',
         '【Plan 模式工作流】\n' +
           '当前处于计划模式：你只能使用只读工具（read_file/glob/grep/' +
-          'list_mcp_resources/read_mcp_resource/web__search/web__fetch/lsp_diagnostics/lsp/memory_read）。\n' +
+          'list_mcp_resources/read_mcp_resource/web__search/web__fetch）。\n' +
           '严禁创建或修改任何文件（write_file/edit_file 不可用），也不要声称你已修改了文件。\n' +
           '工作流程：\n' +
           '1. 先用只读工具探索代码，理解现状；\n' +
@@ -12657,6 +12820,23 @@ async function buildIdeSystemPrompt(
           '- 不要复述或引用系统消息中的规则块，它们仅供你内部参考。',
       ),
     );
+    // info 设备面可用性按 xdev 开关分支：开启时引导设备发现面；关闸回退时三工具保持
+    // info 顶层直调，提示词同步广告只读可用面（防模型按设备口径走不可达通道）。
+    // info 工具清单按实际存在性收敛：lsp 族随内核 LSP 开关注册、memory_read 需工作区根
+    const readonlyDeviceNames: string[] = [];
+    if (resolveYunaLspSettings().enabled) readonlyDeviceNames.push('lsp', 'lsp_diagnostics');
+    if (workspaceRoot) readonlyDeviceNames.push('memory_read');
+    if (readonlyDeviceNames.length > 0) {
+      const readonlyDeviceList = readonlyDeviceNames.join('/');
+      if (readIdeXdevSettings().enabled) {
+        sections.push(
+          `${readonlyDeviceList} 经设备面提供：先 read xd:// 查看设备清单与用法，` +
+            '再 write xd://<工具名> 派发执行（content 为 JSON 参数）。',
+        );
+      } else {
+        sections.push(`${readonlyDeviceList} 为本轮顶层可用只读工具，可直接调用。`);
+      }
+    }
   }
   // info Ask 模式注入（无工作区工具/依赖粘贴/解释优先/不主动改仓库；目录覆盖优先）
   if (mode === 'ask') {
@@ -14235,7 +14415,8 @@ function readIdeChatEventThreadId(payload: unknown): string {
 }
 
 // info 成本闸有态宿主（X3）：线程级累计器（会话档累计/单日档跨日滚动），判定与计价在 costGateCore
-const costGateStore = createCostGateStore();
+// info 导出供团队编排器轮末收口复用（团队轮与主轮/子代理轮同门同累计器）
+export const costGateStore = createCostGateStore();
 
 /** 推送事件到发起 IDE 窗口（子窗口事件留在子窗口；窗口不存在时回退宿主，仍无则静默丢弃） */
 export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
@@ -15256,7 +15437,8 @@ export async function runIdeChatTurn(
   let turnErrorUsageRecorded = false;
   /**
    * 失败/中止轮 usage 落账（purpose=turn-error）：已累计步级用量照常入账（全零也落），
-   * 防该轮已消耗 token 因 steps reject 被静默吞掉；与成功路径 purpose=turn 互斥不双计
+   * 防该轮已消耗 token 因 steps reject 被静默吞掉；与成功路径 purpose=turn 互斥不双计。
+   * 同点补成本闸入账：有实效用量时按同链计价并入累计器（全零/非法不入账；被轮前闸拒付的轮不经此路径）
    */
   const recordTurnErrorUsage = (): void => {
     if (turnErrorUsageRecorded) {
@@ -15274,6 +15456,40 @@ export async function runIdeChatTurn(
       cacheWrite: turnErrorUsage.cachedWriteTokens,
       mode: options.mode ?? 'agent',
     });
+    // info 成本闸失败/中止轮补账：预算启用且本轮有实效用量时并入累计器（与成功收口同计价链）
+    if (costGateArmed) {
+      const errGateUsage = extractSubagentGateUsage({
+        total: {
+          inputTokens: turnErrorUsage.inputTokens,
+          outputTokens: turnErrorUsage.outputTokens,
+        },
+        cacheReadTokens: turnErrorUsage.cachedTokens,
+        cacheWriteTokens: turnErrorUsage.cachedWriteTokens,
+      });
+      if (errGateUsage) {
+        const errGateRecord = costGateStore.recordTurn({
+          threadId,
+          modelId: resolution.config.modelId,
+          usage: errGateUsage,
+          prices: resolveModelPrices(),
+          nowMs: Date.now(),
+        });
+        // info 观测：失败/中止轮入账发射（error_classified 复用 + action 区分，快照透出两档累计）
+        emitObserve(
+          STRATEGY_OBSERVE_ERROR_CLASSIFIED,
+          {
+            phase: 'cost-gate',
+            action: 'record-error',
+            retryable: false,
+            truncated: false,
+            transport: resolution.config.vendorId,
+            cont: false,
+            reason: `失败/中止轮成本 ${formatUsd(errGateRecord.turnCostUsd)}，会话累计 ${formatUsd(errGateRecord.sessionSpentUsd)}，单日累计 ${formatUsd(errGateRecord.dailySpentUsd)}`,
+          },
+          { threadId },
+        );
+      }
+    }
   };
 
   // info out:// 用户可见回复注入缝：reply 档写正文以 assistant 文本入转录（delta 事件 + 回合文本累积）
@@ -15552,6 +15768,8 @@ export async function runIdeChatTurn(
     // info plan/ask/debug 统一剥离写类工具（write_file/edit_file/命令/终端/子任务族/playwright），
     // info 同时剥离 MCP 动态工具与 tool_search（不挂载外部能力）；
     // info 修复：ask/debug 此前仅剥 MCP 保留内置写类工具，prompt 声明「没有工作区工具」与实际矛盾
+    // info 顶层 write 存量判定（write 是 xd:// 唯一执行传输工具，剥离/收敛后缺失即设备不可达）
+    const hadWriteTransport = 'write' in (tools as Record<string, unknown>);
     if (options.mode === 'plan' || isModeWithoutMcpTools(options.mode)) {
       const readonlyToolSet = tools as Record<string, unknown>;
       for (const writeTool of IDE_READONLY_MODE_STRIP_TOOLS) {
@@ -15566,6 +15784,20 @@ export async function runIdeChatTurn(
     // info 智能体工具策略：禁用名单精确剔除，MCP 白名单收敛外部工具并移除延迟发现入口
     if (agentProfile) {
       applyIdeAgentToolPolicy(tools as Record<string, unknown>, agentProfile);
+    }
+    // info 只读形态设备传输位补齐（置于策略收敛之后：收敛移除的 write 一并补回合成形态）。
+    // info 合成 write 仅放行 write xd:// 挂载设备派发与 local:// scratch，本地文件写全拒；
+    // info 本线程装配了 xdev 运行时才注入，xd:// 挂载设备在只读会话保持可达。
+    // info 审批通道按模式分级：debug 模式接入审批卡（launch/continue 等执行类动作可批准后执行），
+    // info plan/ask 不注入（执行/写入类设备目标按失败关闭恒拒，硬只读承诺不破）
+    if (hadWriteTransport && workspaceRoot) {
+      ensureDeviceOnlyWriteTransport(tools as Record<string, unknown>, {
+        workspaceRoot,
+        threadId,
+        ...(options.mode === 'debug' && interaction
+          ? { requestApproval: createUrlWriteApprovalFn(interaction) }
+          : {}),
+      });
     }
     // info 无头工具门：显式传入时在最终工具集外层包装（未传时返回原引用，行为完全不变）
     const turnTools = applyHeadlessToolGate(
@@ -18662,6 +18894,9 @@ export async function runIdeChatTurn(
         cacheWrite: usage.cacheWriteTokens,
         mode: options.mode ?? 'agent',
       });
+      // info 成功轮用量已按 purpose=turn 入账：立即置防双计标志，收尾段后续异常
+      // info （计价/成本闸/观测发射）进外层 catch 时不再按 turn-error 二次入账
+      turnErrorUsageRecorded = true;
       // info 线程级用量回调：chatRpc 累加落库侧栏徽标；
       // info 此前回调接线断裂导致 thread.tokenUsage 恒 0
       options.onUsage?.({

@@ -174,11 +174,12 @@ describe('权限门时序 / 并集派发 / 会话结束清理', () => {
 		expect(runtime.state.decorateExecution).toBeUndefined();
 	});
 
-	it('会话顶层激活工具全量并入派发并集（bash/edit），档位与直调审批同源', async () => {
+	it('会话顶层激活工具全量并入派发并集（bash/edit/run_command），档位与直调审批同源', async () => {
 		const tools: Record<string, unknown> = {
 			...makeTools(),
 			bash: { description: '执行 shell 命令', execute: async () => 'bash-ok', needsApproval: true },
 			edit: { description: '编辑文件', execute: async () => 'edit-ok' },
+			run_command: { description: '执行命令', execute: async () => 'run-ok' },
 		};
 		const runtime = buildIdeXdevRuntime(tools, { threadId: 't-gate' });
 		if (!runtime) throw new Error('runtime 缺失');
@@ -187,9 +188,11 @@ describe('权限门时序 / 并集派发 / 会话结束清理', () => {
 		expect(runtime.state.isActive('bash')).toBe(true);
 		expect(runtime.state.isActive('edit')).toBe(true);
 		expect(resolveXdevTool(runtime.state, 'bash')).toBeDefined();
-		// info 档位与直调审批同源：needsApproval=true → write、缺省 → read（不硬编码 read）
+		// info 档位与直调审批同源：needsApproval=true → write；副作用内建兜底
+		// info 命令族 → exec、只读模式剥离名单（edit/write）→ write，均不回落 read
 		expect(runtime.state.tools.get('bash')?.approvalTier?.({})).toBe('write');
-		expect(runtime.state.tools.get('edit')?.approvalTier?.({})).toBe('read');
+		expect(runtime.state.tools.get('edit')?.approvalTier?.({})).toBe('write');
+		expect(runtime.state.tools.get('run_command')?.approvalTier?.({})).toBe('exec');
 		const executed = await dispatchXdevTool(runtime.state, 'bash', '{}');
 		expect(executed.result.isError).toBeUndefined();
 		expect(executed.result.text).toBe('bash-ok');

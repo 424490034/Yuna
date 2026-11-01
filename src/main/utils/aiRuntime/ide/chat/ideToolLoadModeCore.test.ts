@@ -1,5 +1,6 @@
 import {
 	couldBecomeXdUrl,
+	declareToolTiers,
 	defaultLoadModeForToolName,
 	DISCOVERABLE_TOOL_NAMES,
 	ESSENTIAL_TOOL_NAMES,
@@ -20,9 +21,10 @@ describe('工具分层核心', () => {
 		expect(defaultLoadModeForToolName('some_extension_tool')).toBe('discoverable');
 	});
 
-	/** debug（DAP）常驻顶层：不在 essential 名单会被静默降级挂载，模型直调不可达 */
-	it('debug 为 essential 常驻顶层工具', () => {
-		expect(defaultLoadModeForToolName('debug')).toBe('essential');
+	/** debug（DAP）已外移设备档：不在 essential 名单，经 xd:// 挂载可达 */
+	it('debug 为 discoverable 外移工具', () => {
+		expect(defaultLoadModeForToolName('debug')).toBe('discoverable');
+		expect(isMountableUnderXdev({ name: 'debug' })).toBe(true);
 	});
 
 	/** IDE 扩展面（bash/think）常驻顶层：bash 审批门挂点在顶层直调路径，think 为推理面 */
@@ -47,10 +49,11 @@ describe('工具分层核心', () => {
 		expect(XDEV_KEEP_TOP_LEVEL.grep).toBe(true);
 	});
 
-	it('discoverable 且非豁免 → 可挂载', () => {
+	it('discoverable 且非豁免 → 可挂载；essential 且非豁免 → 不可挂载', () => {
 		expect(isMountableUnderXdev({ name: 'mcp__fs__read_file' })).toBe(true);
 		expect(isMountableUnderXdev({ name: 'todo_manager', loadMode: 'discoverable' })).toBe(true);
-		expect(isMountableUnderXdev({ name: 'memory_read' })).toBe(false);
+		expect(isMountableUnderXdev({ name: 'memory_read' })).toBe(true);
+		expect(isMountableUnderXdev({ name: 'bash' })).toBe(false);
 	});
 
 	it('stripXdUrlPrefix 归一', () => {
@@ -80,7 +83,7 @@ describe('工具分层核心', () => {
 	});
 });
 
-describe('工具档位表（分层灰度·保守子集）', () => {
+describe('工具档位表（分层灰度·四工具外移锁定）', () => {
 	/** 表驱动：档表逐条目判 discoverable 且可挂载为设备 */
 	it('档表条目判 discoverable 且可挂载', () => {
 		expect(Object.keys(DISCOVERABLE_TOOL_NAMES)).toContain('ast_grep');
@@ -96,12 +99,23 @@ describe('工具档位表（分层灰度·保守子集）', () => {
 		expect(defaultLoadModeForToolName('ast_grep', 'essential')).toBe('essential');
 	});
 
-	/** 暂缓外移名单保持 essential：只读会话白名单与审批档依赖收口前不挂载 */
-	it('暂缓候选保持 essential 顶层', () => {
+	/** 四工具外移锁定：档表登记 + essential 名单移除（漏登记即回落 essential 破坏挂载） */
+	it('四工具外移锁定为 discoverable', () => {
 		for (const name of ['debug', 'lsp', 'lsp_diagnostics', 'memory_read']) {
-			expect(defaultLoadModeForToolName(name)).toBe('essential');
-			expect(isMountableUnderXdev({ name })).toBe(false);
+			expect(name in DISCOVERABLE_TOOL_NAMES).toBe(true);
+			expect(name in ESSENTIAL_TOOL_NAMES).toBe(false);
+			expect(defaultLoadModeForToolName(name)).toBe('discoverable');
+			expect(isMountableUnderXdev({ name })).toBe(true);
 		}
+	});
+
+	/** 档位声明收口：装配侧经 declareToolTiers 挂 loadMode/approvalTier（绕开条目类型多余属性检查） */
+	it('declareToolTiers 就地附加档位声明并返回同一对象', () => {
+		const entry = { description: 'x', execute: async () => '' };
+		const declared = declareToolTiers(entry, { loadMode: 'discoverable' });
+		expect(declared).toBe(entry);
+		expect(declared.loadMode).toBe('discoverable');
+		expect(defaultLoadModeForToolName('custom', declared.loadMode)).toBe('discoverable');
 	});
 
 	/** 豁免名单（以本仓 XDEV_KEEP_TOP_LEVEL 为准）与传输工具恒留顶层 */

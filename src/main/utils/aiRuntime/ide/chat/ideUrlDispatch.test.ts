@@ -223,6 +223,95 @@ describe('read/write 协议路由分流', () => {
 			await fs.rm(env.root, { recursive: true, force: true });
 		}
 	});
+
+	it('write：只读模式仅 xd 挂载设备放行，非 xd 设备 scheme 与 workspace 档均拒', async () => {
+		const env = await makeEnv();
+		const router = IdeUrlRouter.instance();
+		// info 构造可写 scheme 工厂：scope 决定只读模式下放行/拒绝
+		const makeHandler = (scheme: string, scope: 'device' | 'workspace'): ProtocolHandler => ({
+			scheme,
+			spec: {
+				backing: 'device',
+				selectors: 'none',
+				immutable: true,
+				write: {
+					via: 'handler',
+					payload: 'verbatim',
+					scope,
+					// info tier=read：本用例只验证只读 scope 门，审批分档由设备档位用例覆盖
+					tier: () => 'read',
+				},
+			},
+			async resolve(url) {
+				return { url: url.href, content: '', contentType: 'text/plain' };
+			},
+			async write() {
+				return { content: [{ type: 'text', text: `${scope}-ok` }] };
+			},
+		});
+		router.register(makeHandler('demodev', 'device'));
+		router.register(makeHandler('demows', 'workspace'));
+		try {
+			// info 非 xd 的设备承载 scheme 无档位治理：只读模式按失败关闭拒绝
+			const deviceWrite = await executeInternalUrlWrite('demodev://x', 'go', {
+				enabled: true,
+				context: env.context,
+				readonlyMode: true,
+				writeContext: { session: env.session, toolCall: { id: 'dev-1' } },
+			});
+			expect(deviceWrite).toContain('error: 当前会话为只读模式');
+			// info 非只读会话：非 xd device scheme 保持既有放行语义
+			const deviceWriteFull = await executeInternalUrlWrite('demodev://x', 'go', {
+				enabled: true,
+				context: env.context,
+				writeContext: { session: env.session, toolCall: { id: 'dev-3' } },
+			});
+			expect(deviceWriteFull).toBe('device-ok');
+			// info workspace 档在只读模式仍拒（只有 device 档开口，其余 scope 语义不变）
+			const workspaceWrite = await executeInternalUrlWrite('demows://x', 'go', {
+				enabled: true,
+				context: env.context,
+				readonlyMode: true,
+				writeContext: { session: env.session, toolCall: { id: 'dev-2' } },
+			});
+			expect(workspaceWrite).toContain('error: 当前会话为只读模式');
+		} finally {
+			await fs.rm(env.root, { recursive: true, force: true });
+		}
+	});
+
+	it('write：只读模式 xd:// 仅挂载设备放行（激活未挂载工具拒绝）', async () => {
+		const env = await makeEnv();
+		try {
+			// info 已挂载的只读设备：只读模式放行
+			const mounted = await executeInternalUrlWrite('xd://memory_search', '{"filename":"a.md"}', {
+				enabled: true,
+				context: env.context,
+				readonlyMode: true,
+				writeContext: { session: env.session, toolCall: { id: 'ro-m' } },
+			});
+			expect(mounted).toContain('read memory: a.md');
+			// info 激活但未挂载的副作用工具：只读会话拒绝，防止经设备面绕过顶层只读剥离
+			const mutable = env.state as unknown as {
+				isActive: (name: string) => boolean;
+				tools: Map<string, unknown>;
+			};
+			mutable.isActive = (name) => name === 'run_command';
+			mutable.tools.set('run_command', {
+				...makeXdevTool({ name: 'run_command' }),
+				approvalTier: () => 'exec',
+			});
+			const blocked = await executeInternalUrlWrite('xd://run_command', '{"command":"x"}', {
+				enabled: true,
+				context: env.context,
+				readonlyMode: true,
+				writeContext: { session: env.session, toolCall: { id: 'ro-r' } },
+			});
+			expect(blocked).toContain('仅挂载设备');
+		} finally {
+			await fs.rm(env.root, { recursive: true, force: true });
+		}
+	});
 });
 
 /** 构造安全设置快照（fail-closed 门测试用；缺省无规则 + rules 档） */

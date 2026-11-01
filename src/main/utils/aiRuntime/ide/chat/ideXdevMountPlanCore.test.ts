@@ -129,7 +129,7 @@ describe('挂载计划核心', () => {
 	});
 });
 
-/** 构建分层灰度工具集（传输/豁免/essential/档表 discoverable/暂缓 essential 混合） */
+/** 构建分层灰度工具集（传输/豁免/essential/档表 discoverable 混合） */
 function makeTierTools(): Record<string, unknown> {
 	return {
 		read: makeEntry('读取文件内容'),
@@ -141,12 +141,33 @@ function makeTierTools(): Record<string, unknown> {
 	};
 }
 
-describe('分层灰度挂载（保守子集）', () => {
-	/** 档表 discoverable 工具挂载为设备；传输/豁免/essential/暂缓候选留顶层 */
-	it('ast_grep 挂载为设备；其余留顶层', () => {
+describe('分层灰度挂载（四工具外移）', () => {
+	/** 档表 discoverable 工具挂载为设备；传输/豁免/essential 留顶层 */
+	it('ast_grep 与 memory_read 挂载为设备；其余留顶层', () => {
 		const plan = computeXdevMountPlan({ tools: makeTierTools(), xdevEnabled: true });
-		expect(plan.mounted.map((entry) => entry.name)).toEqual(['ast_grep']);
-		expect(Object.keys(plan.topTools)).toEqual(['read', 'grep', 'web_search', 'memory_read', 'goal']);
+		expect(plan.mounted.map((entry) => entry.name)).toEqual(['ast_grep', 'memory_read']);
+		expect(Object.keys(plan.topTools)).toEqual(['read', 'grep', 'web_search', 'goal']);
+	});
+
+	/** 四工具外移：debug/lsp 族/memory_read 全部移出顶层 */
+	it('四工具外移后挂载为设备、不出现在顶层', () => {
+		const tools = {
+			...makeTierTools(),
+			debug: makeEntry('调试'),
+			lsp: makeEntry('语言服务'),
+			lsp_diagnostics: makeEntry('诊断'),
+		};
+		const plan = computeXdevMountPlan({ tools, xdevEnabled: true });
+		expect(plan.mounted.map((entry) => entry.name)).toEqual([
+			'ast_grep',
+			'memory_read',
+			'debug',
+			'lsp',
+			'lsp_diagnostics',
+		]);
+		for (const name of ['debug', 'lsp', 'lsp_diagnostics', 'memory_read']) {
+			expect(Object.keys(plan.topTools)).not.toContain(name);
+		}
 	});
 
 	/** 显式声明档位与档表兜底同效（装配侧 declaredModes 通路） */
@@ -156,7 +177,7 @@ describe('分层灰度挂载（保守子集）', () => {
 			xdevEnabled: true,
 			declaredModes: { ast_grep: 'discoverable' },
 		});
-		expect(plan.mounted.map((entry) => entry.name)).toEqual(['ast_grep']);
+		expect(plan.mounted.map((entry) => entry.name)).toEqual(['ast_grep', 'memory_read']);
 	});
 
 	/** 键序不重排：顶层键 = 原集键序过滤；挂载名按原集序（前缀缓存字节稳定前提） */
@@ -165,9 +186,9 @@ describe('分层灰度挂载（保守子集）', () => {
 		const plan = computeXdevMountPlan({ tools: makeTierTools(), xdevEnabled: true });
 		// info 外移前后请求体前缀字节不变的断言方式：剩余键序的 JSON 序列化逐字节一致
 		expect(JSON.stringify(Object.keys(plan.topTools))).toBe(
-			JSON.stringify(beforeKeys.filter((name) => name !== 'ast_grep')),
+			JSON.stringify(beforeKeys.filter((name) => name !== 'ast_grep' && name !== 'memory_read')),
 		);
-		expect(plan.removed).toEqual(['ast_grep']);
+		expect(plan.removed).toEqual(['ast_grep', 'memory_read']);
 	});
 
 	/** 关闸回退：xdev 关闭时原集同引用（wire 工具段与现状逐字节一致） */

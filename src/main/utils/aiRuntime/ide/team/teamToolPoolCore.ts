@@ -4,7 +4,12 @@
  * + 团队通信工具强制补回。纯函数无 IO。
  */
 
-/** 只读工具名单（专家任务强制只读子集；讨论型专家可读取图片证据） */
+/**
+ * 只读工具名单（专家任务强制只读子集；讨论型专家可读取图片证据）。
+ * 已外移设备档的工具（memory_read/lsp/lsp_diagnostics）不在顶层键名交集内：
+ * 只读面经设备发现面（read xd:// 清单 → write xd://<tool>）仅承接 read 档动作，
+ * 写/执行类动作在只读会话按设备档位失败关闭（无审批通道），副作用工具不可达。
+ */
 export const READ_ONLY_TOOL_NAMES = new Set([
   'read_file',
   'view_image',

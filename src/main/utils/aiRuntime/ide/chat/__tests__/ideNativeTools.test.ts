@@ -63,13 +63,14 @@ describe('ideNativeTools', () => {
     expect(String(entries.read.description)).toContain('Workspace root:');
   });
 
-  /** 分层灰度：ast_grep 条目显式声明 discoverable 档位（装配侧 declaredModes 数据源） */
-  it('ast_grep 条目声明 discoverable 档位；其余工具不声明', async () => {
+  /** 分层灰度：档表登记工具在条目上显式声明 discoverable（装配侧 declaredModes 数据源） */
+  it('ast_grep 与 debug 条目声明 discoverable 档位；其余工具不声明', async () => {
     const { options } = buildOptions();
     const entries = await buildIdeNativeToolEntries(options);
     expect(entries.ast_grep.loadMode).toBe('discoverable');
+    expect(entries.debug.loadMode).toBe('discoverable');
     expect(entries.read.loadMode).toBeUndefined();
-    expect(entries.debug.loadMode).toBeUndefined();
+    expect(entries.bash.loadMode).toBeUndefined();
   });
 
   it('isIdeNativeToolMode 依据模式开关返回布尔值', () => {

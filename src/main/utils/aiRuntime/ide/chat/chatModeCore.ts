@@ -42,6 +42,10 @@ export const IDE_READONLY_MODE_STRIP_TOOLS = [
   'playwright',
   // info 外置浏览器同样提供 run 与 call 链中的 evaluate（任意 JS 等同写能力），只读模式一并剥离
   'browser',
+  // info 内置浏览器引擎两工具：control 可导航/点击/输入（副作用），capture 可武装/停止抓包；
+  // info 只读模式（plan/ask/debug）一并剥离，防绕过只读承诺
+  'browser_control',
+  'browserCapture',
   // info 电脑操作会作用于真实桌面：只读模式（plan/ask/debug）同样剥离
   'computer',
   'begin_outcome',
