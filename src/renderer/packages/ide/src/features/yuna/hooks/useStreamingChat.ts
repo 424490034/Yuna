@@ -60,6 +60,7 @@ import {
   setAcpTurnActive,
 } from '../utils/acpStreamStore';
 import { clearLoopRunState, setLoopRunState } from './loopRunStore';
+import { applyIdeDapStateEvent } from '../utils/debugStateStore';
 // info ACP prompt 直连 nodeServer（绑定线程发送分流；不走 shell.invoke ide-chat RPC）
 import { axiosInstance } from '../../../config/setupAxios';
 import { NodeIPCServerUrl } from '../../../consts/request';
@@ -1156,6 +1157,11 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						maxRounds: payload.maxRounds ?? 0,
 					});
 				}
+				return;
+			}
+			if (payload.type === 'ide_dap_state') {
+				// info 调试会话状态事件：写入 debugStateStore（Dock 面板下一批消费；本期纯数据面无 UI）
+				applyIdeDapStateEvent(payload);
 				return;
 			}
 			if (payload.type === 'agent_ui_hint') {

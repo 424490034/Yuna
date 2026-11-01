@@ -1394,6 +1394,16 @@ export enum NodeIPCServerUrl {
   IdeVoiceSpeak = '/ide/voice/speak',
   // info IDE 语音朗读（停止并清空队列）
   IdeVoiceStop = '/ide/voice/stop',
+  // info IDE 调试会话查询（DAP 会话列表 + 活跃会话）
+  IdeDapSessionList = '/ide/dap/session-list',
+  // info IDE 调试栈查询（会话/线程 → stackTrace 结构化）
+  IdeDapStack = '/ide/dap/stack',
+  // info IDE 调试作用域查询（帧 → scopes 结构化）
+  IdeDapScopes = '/ide/dap/scopes',
+  // info IDE 调试变量查询（变量引用平铺 / 帧变量树）
+  IdeDapVariables = '/ide/dap/variables',
+  // info IDE 调试适配器清单（内置登记 + 本机可用性 + 安装提示）
+  IdeDapAdapters = '/ide/dap/adapters',
 }
 
 export enum RequestRequestEnum {

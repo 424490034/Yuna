@@ -19,6 +19,13 @@ import ideExtensionFile from '../../server/ideAsync/extensionsFile'
 import ideWorkspaceFile from '../../server/ideAsync/workspaceFile'
 import ideEcosystemRpc from '../../server/ideAsync/ecosystemRpc'
 import ideVoiceSpeak, { ideVoiceStop } from '../../server/ideAsync/voiceRpc'
+import {
+  handleDapSessionList,
+  handleDapStack,
+  handleDapScopes,
+  handleDapVariables,
+} from '../../server/ideAsync/dapQuery'
+import { handleDapAdapters } from '../../server/ideAsync/dapAdapterQuery'
 
 export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeTerminalRpc]: ideTerminalRpc,
@@ -42,4 +49,10 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeEcosystemRpc]: ideEcosystemRpc,
   [NodeIPCServerUrl.IdeVoiceSpeak]: ideVoiceSpeak,
   [NodeIPCServerUrl.IdeVoiceStop]: ideVoiceStop,
+  // info 调试只读查询（会话列表/栈/作用域/变量/适配器清单；执行类路由不在本期范围）
+  [NodeIPCServerUrl.IdeDapSessionList]: handleDapSessionList,
+  [NodeIPCServerUrl.IdeDapStack]: handleDapStack,
+  [NodeIPCServerUrl.IdeDapScopes]: handleDapScopes,
+  [NodeIPCServerUrl.IdeDapVariables]: handleDapVariables,
+  [NodeIPCServerUrl.IdeDapAdapters]: handleDapAdapters,
 }
