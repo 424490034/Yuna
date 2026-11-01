@@ -9,7 +9,7 @@ import {
 import type {
   SttEndpointRequest,
   SttEndpointResponse,
-} from '../../../../main/utils/nodeServer/server/ai/audio/sttEndpoint';
+} from '../../../../shared/ide/sttEndpoint';
 import { NodeIPCServerUrl } from '../../consts/request';
 import { useRequest } from '../../hooks/useRequest';
 

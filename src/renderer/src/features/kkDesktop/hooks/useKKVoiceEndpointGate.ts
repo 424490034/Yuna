@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import type { SttEndpointEvent } from '../../../../../main/utils/aiRuntime/ide/voice/sttRuntimeCore';
+import type { SttEndpointEvent } from '../../../../../shared/ide/sttEndpoint';
 import { useAIAudioSTTEndpoint } from '../../../apis/ai/audio';
 
 /** 端点检测配置（帧时长与静音/最短语音阈值） */

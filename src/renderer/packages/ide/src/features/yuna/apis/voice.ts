@@ -1,10 +1,10 @@
 /** 语音接口（nodeServer POST 通道）：朗读 + 语音输入（端点检测 / 转写） */
 
 import type {
+  SttEndpointEvent,
   SttEndpointRequest,
   SttEndpointResponse,
-} from '../../../../../../../main/utils/nodeServer/server/ai/audio/sttEndpoint';
-import type { SttEndpointEvent } from '../../../../../../../main/utils/aiRuntime/ide/voice/sttRuntimeCore';
+} from '../../../../../../../shared/ide/sttEndpoint';
 import { useRequest } from '../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../consts/request';
 

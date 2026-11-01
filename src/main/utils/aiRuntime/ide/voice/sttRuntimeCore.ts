@@ -8,26 +8,8 @@
  * - 输出端点事件，不做任何音频解码（解码由运行时负责）。
  */
 
-/** 端点检测配置 */
-export interface SttEndpointOptions {
-  /** 帧时长（毫秒，缺省 20） */
-  frameMs?: number;
-  /** 语音阈值（缺省 0.15） */
-  speechThreshold?: number;
-  /** 静音阈值（缺省 0.08） */
-  silenceThreshold?: number;
-  /** 判定一句话结束所需的连续静音时长（缺省 600ms） */
-  silenceMs?: number;
-  /** 最短语音时长（缺省 300ms） */
-  minSpeechMs?: number;
-  /** 是否启用自适应阈值（按环境噪声浮动，缺省 false） */
-  adaptiveThreshold?: boolean;
-}
-
-/** 端点事件 */
-export type SttEndpointEvent =
-  | { type: 'speech-start'; atMs: number }
-  | { type: 'speech-end'; atMs: number; durationMs: number };
+// info 跨进程契约类型下沉 shared（渲染层不得经类型引用触达主进程模块）
+import type { SttEndpointEvent, SttEndpointOptions } from '../../../../../shared/ide/sttEndpoint';
 
 /** 端点检测器 */
 export interface SttEndpointDetector {

@@ -301,17 +301,21 @@ describe('useAgentYunaChat', () => {
     });
   });
 
-  it('交互门可见降级并终止本轮', async () => {
+  it('四个交互门由面板真实承载，不再降级中止本轮', async () => {
     const { result } = renderHook(() =>
       useAgentYunaChat({ agentId: 'agent-a', t: (key: string) => key }),
     );
     await waitFor(() => expect(result.current.phase).toBe('ready'));
 
     emit({ type: 'cfg_approval_request', threadId: 't1', approvalId: 'c1' });
+    emit({ type: 'user_input_request', threadId: 't1', request: { requestId: 'u1' } });
+    emit({ type: 'agent_mistake_limit', threadId: 't1', recoveryId: 'm1' });
+    emit({ type: 'agent_first_chunk_gate', threadId: 't1', gateId: 'g1' });
 
-    expect(invoke).toHaveBeenCalledWith('chat:abort', 't1');
-    expect(result.current.native.persistedMessages.at(-1)?.content).toContain(
-      '智能体面板暂不支持',
-    );
+    expect(invoke).not.toHaveBeenCalledWith('chat:abort', expect.anything());
+    expect(result.current.native.cfgApprovalRequest?.approvalId).toBe('c1');
+    expect(result.current.native.userInputRequest?.requestId).toBe('u1');
+    expect(result.current.native.mistakeLimitRequest?.recoveryId).toBe('m1');
+    expect(result.current.native.firstChunkGateRequest?.gateId).toBe('g1');
   });
 });
