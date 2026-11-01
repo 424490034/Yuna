@@ -48,6 +48,18 @@ export type PetIdeEvent =
   | { type: 'work-output'; threadId: string; text: string }
   | { type: 'notice'; kind: 'pomodoro' | 'night-care' | 'theater'; text: string }
   | UsageReportPayload
+  | {
+      type: 'tool-event';
+      threadId: string;
+      phase: 'start' | 'done' | 'fail';
+      toolName: string;
+      toolLabel: string;
+      summary: string;
+      durationMs?: number;
+    }
+  | { type: 'milestone'; kind: 'git-commit' | 'tests-pass'; text: string; threadId: string | null }
+  | { type: 'interaction'; threadId: string; kind: 'input' | 'approval'; title: string }
+  | { type: 'turn-failed'; threadId: string; title: string; error: string }
   | { settings: PetSettings };
 
 /** 收工结果负载 */
@@ -122,6 +134,20 @@ export type IdeWorkEventCallbacks = {
   onUsageReport: (report: UsageReportPayload) => void;
   /** 设置快照推送 */
   onSettings: (settings: PetSettings) => void;
+  /** 工具级事件（深度联动；可选，缺省忽略） */
+  onToolEvent?: (payload: {
+    threadId: string;
+    phase: 'start' | 'done' | 'fail';
+    toolLabel: string;
+    summary: string;
+    durationMs?: number;
+  }) => void;
+  /** 里程碑事件（git 提交/测试通过；可选） */
+  onMilestone?: (payload: { kind: 'git-commit' | 'tests-pass'; text: string; threadId: string | null }) => void;
+  /** 等待人工交互（用户输入/审批门；可选） */
+  onInteraction?: (payload: { threadId: string; kind: 'input' | 'approval'; title: string }) => void;
+  /** 轮次失败（可选） */
+  onTurnFailed?: (payload: { threadId: string; title: string; error: string }) => void;
 };
 
 /** 毫秒转人类可读时长（X分X秒） */
@@ -208,6 +234,36 @@ export const useIdeWorkEvents = (callbacks: IdeWorkEventCallbacks): void => {
         break;
       case 'usage-report':
         callbacksRef.current.onUsageReport(event);
+        break;
+      case 'tool-event':
+        callbacksRef.current.onToolEvent?.({
+          threadId: event.threadId,
+          phase: event.phase,
+          toolLabel: event.toolLabel,
+          summary: event.summary,
+          durationMs: event.durationMs,
+        });
+        break;
+      case 'milestone':
+        callbacksRef.current.onMilestone?.({
+          kind: event.kind,
+          text: event.text,
+          threadId: event.threadId,
+        });
+        break;
+      case 'interaction':
+        callbacksRef.current.onInteraction?.({
+          threadId: event.threadId,
+          kind: event.kind,
+          title: event.title,
+        });
+        break;
+      case 'turn-failed':
+        callbacksRef.current.onTurnFailed?.({
+          threadId: event.threadId,
+          title: event.title,
+          error: event.error,
+        });
         break;
       default:
         break;

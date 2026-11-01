@@ -17,6 +17,7 @@ import {
   type DayBucket,
 } from './petUsageCost';
 import { getPetSettingsStore } from './petSettingsStore';
+import { initPetDeepBridge } from './petDeepBridge';
 import type { PetSettingsSnapshot } from './petSettings';
 
 /** 桌宠事件 IPC 频道名（preload 侧同名常量白名单校验） */
@@ -123,6 +124,53 @@ export type PetWorkOutputPayload = {
   text: string;
 };
 
+/** 工具级事件负载（工具开始/结束；驱动桌宠细节联动动画与气泡） */
+export type PetToolEventPayload = {
+  type: 'tool-event';
+  threadId: string;
+  /** 事件阶段（start=工具开始；done=成功结束；fail=失败） */
+  phase: 'start' | 'done' | 'fail';
+  /** 工具名（内核 toolName） */
+  toolName: string;
+  /** 工具展示名（内核归一化，如 写文件/跑命令/搜索） */
+  toolLabel: string;
+  /** 输入摘要（截断；如文件路径/命令首行） */
+  summary: string;
+  /** 耗时（毫秒；仅 done/fail 携带） */
+  durationMs?: number;
+};
+
+/** 里程碑事件负载（git 提交/测试通过；驱动庆祝动画与统计气泡） */
+export type PetMilestonePayload = {
+  type: 'milestone';
+  /** 里程碑类别（git-commit=提交成功；tests-pass=测试全过） */
+  kind: 'git-commit' | 'tests-pass';
+  /** 气泡文案（含统计，如「已提交 3 个文件」/「测试 42 通过」） */
+  text: string;
+  /** 关联线程（可空；空时点击不跳转） */
+  threadId: string | null;
+};
+
+/** 等待人工交互事件负载（用户输入请求/工具审批门；比轮询快且带类别） */
+export type PetInteractionPayload = {
+  type: 'interaction';
+  threadId: string;
+  /** 类别（input=请求用户输入；approval=工具审批门） */
+  kind: 'input' | 'approval';
+  /** 任务标题 */
+  title: string;
+};
+
+/** 轮次失败事件负载（驱动安慰表达） */
+export type PetTurnFailedPayload = {
+  type: 'turn-failed';
+  threadId: string;
+  /** 任务标题 */
+  title: string;
+  /** 错误摘要（截断） */
+  error: string;
+};
+
 /** 桌宠事件负载联合 */
 export type PetIdeEvent =
   | PetWorkStartPayload
@@ -133,7 +181,11 @@ export type PetIdeEvent =
   | PetWorkOutputPayload
   | PetNoticePayload
   | PetUsageReportPayload
-  | PetSettingsSnapshot;
+  | PetSettingsSnapshot
+  | PetToolEventPayload
+  | PetMilestonePayload
+  | PetInteractionPayload
+  | PetTurnFailedPayload;
 
 
 /** 按当前设置聚合指定线程的用量费用（ide 用量统计未启用或无数据时返回 null） */
@@ -490,7 +542,9 @@ export function initPetIdeEventBridge(): void {
   started = true;
   prevRunningIds = getIdeRunningTurnSummaries().map((t) => t.threadId);
   pollTimer = setInterval(pollOnce, POLL_INTERVAL_MS);
-  aiLogger.info('[petIdeEventBridge] 已启动（1s 轮询 ide 运行态）');
+  // info 挂载深度联动订阅（工具级/交互门/里程碑事件直推；共享 pushEvent 通道）
+  initPetDeepBridge(pushEvent);
+  aiLogger.info('[petIdeEventBridge] 已启动（1s 轮询 ide 运行态 + 深度联动订阅）');
 }
 
 /** 停止桥接器（供测试与优雅退出使用） */
