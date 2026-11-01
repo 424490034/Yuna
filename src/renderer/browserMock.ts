@@ -196,6 +196,21 @@ export function injectBrowserMock(): void {
         warn('pet.onEvent');
         return () => {};
       },
+      moveWindow: (_delta: { dx: number; dy: number }) => {
+        warn('pet.moveWindow');
+      },
+      finishDrag: async () => {
+        warn('pet.finishDrag');
+        return { side: null, petX: null, petY: null };
+      },
+      wakeWindow: async () => {
+        warn('pet.wakeWindow');
+        return { petX: null, petY: null };
+      },
+      setWindowSize: async (_payload: { size?: number; board?: boolean }) => {
+        warn('pet.setWindowSize');
+        return false;
+      },
     },
     edge: mockEdge,
     terminalIntegration: mockTerminalIntegration,

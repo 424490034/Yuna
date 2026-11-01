@@ -324,6 +324,19 @@ contextBridge.exposeInMainWorld('electron', {
         ipcRenderer.removeListener(PET_DESKTOP_EVENT_CHANNEL, subscription);
       };
     },
+    // info 拖动位移：按拖动会话累计位移移动窗口（主进程以首个 move 为基点）
+    moveWindow: (delta: { dx: number; dy: number }) => {
+      ipcRenderer.send(IpcMainKey.PetMoveWindow, delta);
+    },
+    // info 拖动落定：贴边判定并返回宠物屏幕坐标（null=贴边态）
+    finishDrag: (): Promise<{ side: 'left' | 'right' | null; petX: number | null; petY: number | null }> =>
+      ipcRenderer.invoke(IpcMainKey.PetFinishDrag),
+    // info 贴边唤出：窗口回到贴边前位置，返回宠物屏幕坐标
+    wakeWindow: (): Promise<{ petX: number | null; petY: number | null }> =>
+      ipcRenderer.invoke(IpcMainKey.PetWakeWindow),
+    // info 窗口尺寸同步：宠物尺寸变化或看板模式切换
+    setWindowSize: (payload: { size?: number; board?: boolean }): Promise<boolean> =>
+      ipcRenderer.invoke(IpcMainKey.PetSetWindowSize, payload),
   },
   // remote,
   store: {

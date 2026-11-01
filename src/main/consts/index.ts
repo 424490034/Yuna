@@ -4,8 +4,14 @@ export enum IpcMainKey {
   MaxMainWindow = 'max-main-window',
   RestoreWindow = 'restore-window',
   ExitMainWindow = 'exit-main-window',
-  // info 桌宠可交互矩形上报（渲染层 -> 主进程；光标轮询穿透判定数据源）
-  PetHitArea = 'pet:hit-area',
+  // info 桌宠拖动位移（渲染层 -> 主进程；按屏幕坐标增量移动窗口）
+  PetMoveWindow = 'pet:move-window',
+  // info 桌宠拖动落定（渲染层 invoke -> 主进程贴边判定并返回宠物位置）
+  PetFinishDrag = 'pet:finish-drag',
+  // info 桌宠贴边唤出（渲染层 invoke -> 主进程回到贴边前位置）
+  PetWakeWindow = 'pet:wake-window',
+  // info 桌宠窗口尺寸同步（渲染层 invoke -> 主进程按宠物尺寸/看板模式重算边界）
+  PetSetWindowSize = 'pet:set-window-size',
   // info 后端服务就绪信号（主进程 -> 渲染进程推送）
   BackendReady = 'backend:ready',
   // info 查询后端服务是否就绪（渲染进程 invoke -> 主进程应答）

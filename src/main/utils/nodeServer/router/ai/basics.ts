@@ -86,6 +86,8 @@ import AIMusicSunoFetchTasksFunc from '../../server/ai/music/suno/fetchTasks';
 import AISubagentRouter from './subagent';
 
 import PetDesktopStatusFunc from '../../server/ai/petDesktop/status';
+import PetDesktopCloseFunc from '../../server/ai/petDesktop/close';
+import PetDesktopOpenSettingsFunc from '../../server/ai/petDesktop/openSettings';
 import PetDesktopOpenFunc from '../../server/ai/petDesktop/open';
 import PetDesktopShowFunc from '../../server/ai/petDesktop/show';
 import PetDesktopHideFunc from '../../server/ai/petDesktop/hide';
@@ -250,8 +252,10 @@ export default {
   [NodeIPCServerUrl.PetDesktopOpen]: PetDesktopOpenFunc,
   [NodeIPCServerUrl.PetDesktopShow]: PetDesktopShowFunc,
   [NodeIPCServerUrl.PetDesktopHide]: PetDesktopHideFunc,
+  [NodeIPCServerUrl.PetDesktopClose]: PetDesktopCloseFunc,
   [NodeIPCServerUrl.PetDesktopBoundsSet]: PetDesktopBoundsSetFunc,
   [NodeIPCServerUrl.PetDesktopFocusThread]: PetDesktopFocusThreadFunc,
+  [NodeIPCServerUrl.PetDesktopOpenSettings]: PetDesktopOpenSettingsFunc,
   [NodeIPCServerUrl.PetDesktopVoiceStatus]: PetDesktopVoiceStatusFunc,
   [NodeIPCServerUrl.PetSettingsUpdate]: PetSettingsUpdateFunc,
 

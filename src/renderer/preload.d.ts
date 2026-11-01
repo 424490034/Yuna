@@ -176,9 +176,17 @@ export type IdeWindowApi = {
   ) => () => void;
 };
 
-/** 桌宠事件 API（主进程 petIdeEventBridge 推送） */
+/** 桌宠事件与窗口控制 API（主进程 petIdeEventBridge 推送 + 窗口控制 IPC） */
 export type PetSafeEventApi = {
   onEvent: (func: (payload: unknown) => void) => () => void;
+  /** 拖动位移：按拖动会话累计位移移动窗口 */
+  moveWindow: (delta: { dx: number; dy: number }) => void;
+  /** 拖动落定：贴边判定并返回宠物屏幕坐标（null=贴边态） */
+  finishDrag: () => Promise<{ side: 'left' | 'right' | null; petX: number | null; petY: number | null }>;
+  /** 贴边唤出：窗口回到贴边前位置，返回宠物屏幕坐标 */
+  wakeWindow: () => Promise<{ petX: number | null; petY: number | null }>;
+  /** 窗口尺寸同步：宠物尺寸变化或看板模式切换 */
+  setWindowSize: (payload: { size?: number; board?: boolean }) => Promise<boolean>;
 };
 
 declare global {

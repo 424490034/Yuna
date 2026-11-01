@@ -41,6 +41,8 @@ type PetStageProps = {
   onClick?: (event: React.MouseEvent<HTMLDivElement>) => void;
   /** 双击 */
   onDoubleClick?: (event: React.MouseEvent<HTMLDivElement>) => void;
+  /** 右键菜单 */
+  onContextMenu?: (event: React.MouseEvent<HTMLDivElement>) => void;
 };
 
 /** 缓冲状态（按宿主元素持有，兼容 StrictMode 双挂载） */
@@ -64,6 +66,7 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
       onPointerCancel,
       onClick,
       onDoubleClick,
+      onContextMenu,
     } = props;
     /** 宿主元素引用 */
     const hostRef = useRef<HTMLDivElement>(null);
@@ -176,6 +179,7 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         onPointerCancel={onPointerCancel ?? onPointerUp}
         onClick={onClick}
         onDoubleClick={onDoubleClick}
+        onContextMenu={onContextMenu}
       />
     );
   },

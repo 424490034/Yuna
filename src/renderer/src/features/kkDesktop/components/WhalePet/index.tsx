@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import styled from 'styled-components';
 import { PetStage } from './PetStage';
 import { PetBubble } from './PetBubble';
-import { PeekEdge, type PeekSide } from './PeekEdge';
-import { usePetRoam, type PetPosition } from './hooks/usePetRoam';
+import { PeekEdge } from './PeekEdge';
+import { usePetWindow, type PeekSide } from './hooks/usePetWindow';
 import { usePetSettings } from './hooks/usePetSettings';
 import { usePetAnimation } from './hooks/usePetAnimation';
 import { usePetInteractions } from './hooks/usePetInteractions';
@@ -18,12 +18,12 @@ import { useWorkOutputBubble } from './hooks/useWorkOutputBubble';
 import { useFocusThread } from './hooks/useFocusThread';
 import type { UsageReportPayload } from './hooks/useIdeWorkEvents';
 import { UsageBoard } from './UsageBoard';
+import { PetContextMenu, type PetMenuItemId } from './PetContextMenu';
 import { ANIMATION_GROUPS } from './consts/animations';
 import { PET_PHRASES, pickPhrase } from './consts/phrases';
 import { clamp } from './utils/schedule';
-import { usePetSettingsUpdate } from '../../../../apis/ai/petDesktop';
+import { usePetSettingsUpdate, usePetDesktopHide, usePetDesktopClose, usePetDesktopOpenSettings } from '../../../../apis/ai/petDesktop';
 import { usePetVoiceInput } from './hooks/usePetVoiceInput';
-import { usePetHitArea } from './hooks/usePetHitArea';
 
 /** 宠物显示尺寸夹取区间（px，与设置存储/RPC 白名单一致），实际值取设置快照 */
 const PET_SIZE_MIN = 40;
@@ -31,21 +31,23 @@ const PET_SIZE_MAX = 400;
 /** 设置缺失时的兜底尺寸（px） */
 const PET_SIZE_FALLBACK = 260;
 
-/** 根容器（全屏透明窗口内的定位父级） */
+/** 根容器（实体窗口内铺满；空白区作为原生拖动把手） */
 const PetRoot = styled.div`
   position: absolute;
   inset: 0;
   overflow: hidden;
+  -webkit-app-region: drag;
 `;
 
-/** 漫游容器（绝对定位到视口坐标，CSS 缓动移动；拖拽中或贴边时关闭缓动） */
-const RoamBox = styled.div<{ $x: number; $y: number; $frozen: boolean }>`
+/** 宠物区（锚定窗口底部、水平居中；原生接收指针事件） */
+const PetLayer = styled.div<{ $size: number }>`
   position: absolute;
-  left: ${({ $x }) => $x}px;
-  top: ${({ $y }) => $y}px;
-  transition: ${({ $frozen }) =>
-    $frozen ? 'none' : 'left 2.4s ease-in-out, top 2.4s ease-in-out'};
-  will-change: left, top;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: ${({ $size }) => $size}px;
+  height: ${({ $size }) => $size}px;
+  -webkit-app-region: no-drag;
 `;
 
 /** 📊 看板切换按钮（宠物右上角小徽标） */
@@ -86,9 +88,10 @@ const MicToggle = styled.button`
   }
 `;
 
-/** 舞台包装（气泡锚点 + 命中检测容器） */
+/** 舞台包装（气泡锚点；原生接收指针事件） */
 const StageBox = styled.div`
   position: relative;
+  -webkit-app-region: no-drag;
 `;
 
 /** DeepSeek 娘桌宠（全屏点击穿透 + 视口漫游 + 贴边偷看） */
@@ -141,21 +144,19 @@ export const WhalePet: React.FC = () => {
     [settings],
   );
 
-  /** 贴边偷看状态（本体隐藏、动画暂停；与漫游互斥） */
+  /** 贴边偷看状态（本体隐藏、动画暂停；与拖动互斥） */
   const [peekSide, setPeekSide] = useState<PeekSide | null>(null);
-  /** 拖拽中标记（主进程守卫拖拽期间强制可交互） */
-  const [dragging, setDragging] = useState(false);
-
-  /** 贴边前位置记忆（唤出时回到贴边前附近） */
-  const prePeekPositionRef = useRef<PetPosition | null>(null);
 
   /** 提醒调度设置切片引用（useLocalReminders 每 tick 读取） */
   const reminderSettingsRef = useRef<LocalReminderSettings | null>(null);
 
   /** 用量报表状态（📊 看板数据源；随收工推送刷新） */
   const [usageReport, setUsageReport] = useState<UsageReportPayload | null>(null);
-  /** 看板弹层开关 */
+  /** 📊 看板弹层开关 */
   const [boardOpen, setBoardOpen] = useState(false);
+
+  /** 右键菜单状态（null=关闭；坐标为窗口内视口坐标） */
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
 
   /** 工作输出打字机气泡（单实例：handlers 喂入，渲染层消费同一实例） */
   const workOutput = useWorkOutputBubble({
@@ -176,44 +177,44 @@ export const WhalePet: React.FC = () => {
     handleTheater,
   } = usePetEventHandlers({ animation, settings: { settings, settingsRef }, reminderSettingsRef, workOutput });
 
-  /** 位置记忆写入（拖拽松手持久化视口坐标，fire-and-forget） */
+  /** 位置记忆写入（拖动松手持久化宠物屏幕坐标，fire-and-forget） */
   const [, updatePetSettings] = usePetSettingsUpdate();
 
-  /** 拖动落定回调（非贴边时持久化位置；贴边时记录位置并暂停动画） */
+  /** 拖动落定回调（非贴边时持久化位置；贴边时记录方向并暂停动画） */
   const handleDragSettle = useCallback(
-    (position: PetPosition, side: PeekSide | null) => {
-      setDragging(false);
-      if (!side) {
-        // info 非贴边落定：持久化视口坐标（与 usePetRoam 读路径语义一致）
-        void updatePetSettings({ data: { posX: position.x, posY: position.y } }).catch(() => undefined);
+    (settle: { side: PeekSide | null; petX: number | null; petY: number | null }) => {
+      if (!settle.side) {
+        // info 非贴边落定：持久化宠物屏幕坐标（窗口位置由主进程管理）
+        if (settle.petX !== null && settle.petY !== null) {
+          void updatePetSettings({ data: { posX: settle.petX, posY: settle.petY } }).catch(
+            () => undefined,
+          );
+        }
         return;
       }
-      prePeekPositionRef.current = position;
-      setPeekSide(side);
+      setPeekSide(settle.side);
       stageRef.current?.stop();
     },
     [stageRef, updatePetSettings],
   );
 
-  /** 位置引擎（固定位置 + 用户拖动 + 贴边判定；无自动漫游） */
-  const roam = usePetRoam({
-    petSize,
-    posX: settings?.posX ?? null,
-    posY: settings?.posY ?? null,
-    onDragStartMove: useCallback(() => {
+  /** 窗口位置代理（拖动/贴边/尺寸经 IPC 由主进程执行） */
+  const petWindow = usePetWindow({
+    onDragStart: useCallback(() => {
       setPeekSide(null);
-      prePeekPositionRef.current = null;
-      setDragging(true);
     }, []),
     onDragSettle: handleDragSettle,
   });
 
-  /** 可交互矩形上报（主进程光标守卫数据源） */
-  usePetHitArea({
-    petRect: { x: roam.position.x, y: roam.position.y, size: petSize },
-    peekSide,
-    dragging,
-  });
+  /** 宠物尺寸变化 → 同步窗口边界（保持宠物底部中心） */
+  useEffect(() => {
+    petWindow.syncSize(petSize);
+  }, [petSize, petWindow]);
+
+  /** 看板开关 → 同步窗口边界（看板模式扩大窗口） */
+  useEffect(() => {
+    petWindow.syncBoard(boardOpen);
+  }, [boardOpen, petWindow]);
 
   /** 智能跳转控制器（clickToIde 开关与防重复点击在控制器内判定） */
   const { focusThread } = useFocusThread({ settingsRef });
@@ -250,25 +251,87 @@ export const WhalePet: React.FC = () => {
     setBoardOpen((prev) => !prev);
   }, []);
 
-  /** 指针/睡眠/拖动交互（拖动回调重定向到漫游引擎，不再移动窗口） */
+  /** 隐藏桌宠请求（走 nodeServer 隐藏窗口，控制中心磁贴可再唤出） */
+  const [, fetchPetHide] = usePetDesktopHide();
+  /** 退出桌宠请求（彻底销毁窗口） */
+  const [, fetchPetClose] = usePetDesktopClose();
+  /** 桌宠设置跳转请求（主进程聚焦 ide 并广播 openSettingsNav） */
+  const [, fetchOpenSettings] = usePetDesktopOpenSettings();
+
+  /** 菜单关闭 */
+  const handleMenuClose = useCallback(() => {
+    setContextMenu(null);
+  }, []);
+
+  /** 指针/睡眠/拖动交互（拖动经窗口代理转发主进程移动窗口） */
   const interaction = usePetInteractions({
     animation,
-    onWindowDragStart: roam.dragStart,
-    onWindowDragMove: roam.dragMove,
-    onWindowDragEnd: roam.dragEnd,
+    onWindowDragStart: petWindow.dragStart,
+    onWindowDragMove: petWindow.dragMove,
+    onWindowDragEnd: petWindow.dragEnd,
   });
 
-  /** 贴边偷看唤醒（回到贴边前位置并恢复待机动画） */
+  /** 菜单项动作分发（board/voice/feed 复用既有交互路径） */
+  const handleMenuSelect = useCallback(
+    (id: PetMenuItemId) => {
+      if (id === 'board') {
+        setBoardOpen((prev) => !prev);
+        return;
+      }
+      if (id === 'voice') {
+        if (voiceInput.sttAvailable) {
+          voiceInput.toggleRecording();
+        }
+        return;
+      }
+      if (id === 'feed') {
+        interaction.feed();
+        return;
+      }
+      if (id === 'settings') {
+        void fetchOpenSettings().catch(() => undefined);
+        return;
+      }
+      if (id === 'hide') {
+        void fetchPetHide().catch(() => undefined);
+        return;
+      }
+      if (id === 'quit') {
+        void fetchPetClose().catch(() => undefined);
+        return;
+      }
+      // info weather/balance 二期接入（依赖宿主 API），置灰不响应
+    },
+    [voiceInput, interaction, fetchOpenSettings, fetchPetHide, fetchPetClose],
+  );
+
+  /** 右键事件（宠物区原生 contextmenu；记录窗口内视口坐标） */
+  const handleStageContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setContextMenu({ x: event.clientX, y: event.clientY });
+  }, []);
+
+  /** 右键菜单项列表（置灰项：weather/balance 依赖二期宿主 API） */
+  const menuItems = useMemo(
+    () => [
+      { id: 'board' as const, label: boardOpen ? '收起用量看板' : '用量看板' },
+      { id: 'voice' as const, label: '语音输入', disabled: !voiceInput.sttAvailable },
+      { id: 'feed' as const, label: '喂食' },
+      { id: 'weather' as const, label: '明日天气（即将上线）', disabled: true },
+      { id: 'balance' as const, label: '余额查询（即将上线）', disabled: true },
+      { id: 'settings' as const, label: '桌宠设置', separatedBefore: true },
+      { id: 'hide' as const, label: '隐藏桌宠' },
+      { id: 'quit' as const, label: '退出桌宠' },
+    ],
+    [boardOpen, voiceInput.sttAvailable],
+  );
+
+  /** 贴边偷看唤醒（窗口回贴边前位置并恢复待机动画） */
   const handlePeekWake = useCallback(() => {
-    const remembered = prePeekPositionRef.current;
     setPeekSide(null);
-    if (remembered) {
-      roam.fixTo(remembered.x, remembered.y);
-    } else {
-      roam.wake();
-    }
+    petWindow.wake();
     playIdleCycle();
-  }, [roam, playIdleCycle]);
+  }, [petWindow, playIdleCycle]);
 
   /** 贴边期间持续冻结动画 */
   useEffect(() => {
@@ -373,7 +436,7 @@ export const WhalePet: React.FC = () => {
           onClose={() => setBoardOpen(false)}
         />
       )}
-      <RoamBox $x={roam.position.x} $y={roam.position.y} $frozen={peekSide !== null}>
+      <PetLayer $size={petSize}>
         <StageBox>
           <PetBubble message={bubbleText} onClick={handleBubbleCopy} />
           {voiceInput.sttAvailable && (
@@ -404,9 +467,19 @@ export const WhalePet: React.FC = () => {
             onPointerCancel={interaction.onPointerCancel}
             onClick={interaction.onClick}
             onDoubleClick={interaction.onDoubleClick}
+            onContextMenu={handleStageContextMenu}
           />
         </StageBox>
-      </RoamBox>
+      </PetLayer>
+      {contextMenu && (
+        <PetContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={menuItems}
+          onSelect={handleMenuSelect}
+          onClose={handleMenuClose}
+        />
+      )}
     </PetRoot>
   );
 };

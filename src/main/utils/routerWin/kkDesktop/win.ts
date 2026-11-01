@@ -1,15 +1,34 @@
-import { BrowserWindow, screen } from 'electron';
+import { BrowserWindow, ipcMain, screen } from 'electron';
+import { IpcMainKey } from '../../../consts';
 import { PreloadPath, KKDesktopPath } from '../../../main';
 import {
   initPetIdeEventBridge,
   registerPetWindow,
   pushPetSettingsSnapshot,
 } from '../../petDesktop/petIdeEventBridge';
-import { initPetMouseGuard } from '../../petDesktop/petMouseGuard';
+import { getPetSettingsStore } from '../../petDesktop/petSettingsStore';
+import {
+  buildPetWindowBounds,
+  clampWindowPoint,
+  detectWindowEdge,
+  resizePetWindowBounds,
+  windowPointToPetPoint,
+  PET_BOARD_WINDOW,
+} from './petWindowGeometry';
+import type { WindowRect } from './petWindowGeometry';
 import type { PetDesktopStatus } from './types';
 
 /** 桌宠窗口实例 */
 let kkDesktopWin: BrowserWindow | null = null;
+
+/** 贴边前窗口边界记忆（贴边唤出恢复） */
+let prePeekBounds: WindowRect | null = null;
+
+/** 拖动会话基点（拖动期间首个 move 记录；null=不在拖动会话） */
+let dragBaseBounds: WindowRect | null = null;
+
+/** 当前工作区矩形 */
+const currentWorkArea = () => screen.getPrimaryDisplay().workArea;
 
 /** 构建窗口状态快照 */
 function buildStatus(): PetDesktopStatus {
@@ -31,19 +50,117 @@ function closeKKDesktopWin(): void {
   kkDesktopWin = null;
 }
 
-/** 创建桌宠窗口（全屏点击穿透架构：窗口覆盖主屏工作区，宠物区域交互由渲染层命中检测控制） */
+/** 计算初始窗口边界（设置位置优先，缺失时默认右下角） */
+function buildInitialBounds(): WindowRect {
+  const workArea = currentWorkArea();
+  const { size, posX, posY } = getPetSettingsStore().getSettings();
+  if (posX !== null && posY !== null) {
+    return buildPetWindowBounds(posX, posY, size, workArea);
+  }
+  const petX = workArea.x + workArea.width - size - 24;
+  const petY = workArea.y + workArea.height - size - 8;
+  return buildPetWindowBounds(petX, petY, size, workArea);
+}
+
+/** 注册桌宠窗口控制 IPC（幂等：重复注册前先清理） */
+function registerPetWindowIpc(): void {
+  ipcMain.removeHandler(IpcMainKey.PetFinishDrag);
+  ipcMain.removeHandler(IpcMainKey.PetWakeWindow);
+  ipcMain.removeHandler(IpcMainKey.PetSetWindowSize);
+  ipcMain.removeAllListeners(IpcMainKey.PetMoveWindow);
+
+  // 拖动位移：以拖动会话起点为基准按累计位移移动窗口（clamp 工作区内）
+  ipcMain.on(IpcMainKey.PetMoveWindow, (_event, delta: { dx: number; dy: number }) => {
+    if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
+      return;
+    }
+    if (!dragBaseBounds) {
+      dragBaseBounds = kkDesktopWin.getBounds();
+    }
+    const base = dragBaseBounds;
+    const point = {
+      x: base.x + (Number(delta?.dx) || 0),
+      y: base.y + (Number(delta?.dy) || 0),
+    };
+    const clamped = clampWindowPoint(point.x, point.y, base.width, base.height, currentWorkArea());
+    kkDesktopWin.setBounds({ ...clamped, width: base.width, height: base.height });
+  });
+
+  // 拖动落定：贴边判定（吸附边缘并记忆贴边前位置），返回宠物屏幕坐标供持久化
+  ipcMain.handle(IpcMainKey.PetFinishDrag, () => {
+    dragBaseBounds = null;
+    if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
+      return { side: null, petX: null, petY: null };
+    }
+    const size = getPetSettingsStore().getSettings().size;
+    const bounds = kkDesktopWin.getBounds();
+    const workArea = currentWorkArea();
+    const side = detectWindowEdge(bounds.x, bounds.width, workArea);
+    const petPoint = windowPointToPetPoint(bounds.x, bounds.y, size);
+    if (side) {
+      prePeekBounds = { ...bounds };
+      const snappedX = side === 'left' ? workArea.x : workArea.x + workArea.width - bounds.width;
+      kkDesktopWin.setBounds({ ...bounds, x: snappedX });
+      return { side, petX: null, petY: null };
+    }
+    return { side: null, petX: petPoint.x, petY: petPoint.y };
+  });
+
+  // 贴边唤出：窗口回到贴边前位置，返回宠物屏幕坐标
+  ipcMain.handle(IpcMainKey.PetWakeWindow, () => {
+    if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
+      return { petX: null, petY: null };
+    }
+    const size = getPetSettingsStore().getSettings().size;
+    if (prePeekBounds) {
+      kkDesktopWin.setBounds({ ...prePeekBounds });
+      prePeekBounds = null;
+    }
+    const bounds = kkDesktopWin.getBounds();
+    const petPoint = windowPointToPetPoint(bounds.x, bounds.y, size);
+    return { petX: petPoint.x, petY: petPoint.y };
+  });
+
+  // 窗口尺寸同步：宠物尺寸变化 / 看板模式切换（宠物模式边界始终记忆）
+  ipcMain.handle(
+    IpcMainKey.PetSetWindowSize,
+    (_event, payload: { size?: number; board?: boolean }) => {
+      if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
+        return false;
+      }
+      if (payload?.board) {
+        const current = kkDesktopWin.getBounds();
+        const centerX = current.x + current.width / 2;
+        const bottomY = current.y + current.height;
+        const x = Math.round(centerX - PET_BOARD_WINDOW.width / 2);
+        const y = Math.round(bottomY - PET_BOARD_WINDOW.height);
+        kkDesktopWin.setBounds({ x, y, ...PET_BOARD_WINDOW });
+        return true;
+      }
+      const size = Math.max(40, Math.min(400, Math.round(Number(payload?.size) || 260)));
+      const next = resizePetWindowBounds(kkDesktopWin.getBounds(), size, currentWorkArea());
+      kkDesktopWin.setBounds(next);
+      return true;
+    },
+  );
+}
+
+/** 创建桌宠窗口（实体小窗：窗口原生响应鼠标，顶部预留气泡区，无穿透层） */
 function createKKDesktopWin(): BrowserWindow {
-  const workArea = screen.getPrimaryDisplay().workArea;
+  const initial = buildInitialBounds();
+  prePeekBounds = null;
+  dragBaseBounds = null;
   kkDesktopWin = new BrowserWindow({
     title: 'Yuna 桌面宠物',
     show: false,
     useContentSize: false,
     thickFrame: false,
     opacity: 0,
-    movable: false,
+    movable: true,
     frame: false,
-    // info 全屏穿透窗固定尺寸不可调整
+    // info 实体小窗固定尺寸不可调整（尺寸由宠物大小/看板模式驱动）
     resizable: false,
+    maximizable: false,
     hasShadow: false,
     transparent: true,
     fullscreenable: false,
@@ -53,10 +170,10 @@ function createKKDesktopWin(): BrowserWindow {
     skipTaskbar: true,
     focusable: true,
     backgroundColor: '#00000000',
-    x: workArea.x,
-    y: workArea.y,
-    width: workArea.width,
-    height: workArea.height,
+    x: initial.x,
+    y: initial.y,
+    width: initial.width,
+    height: initial.height,
     webPreferences: {
       webSecurity: true,
       devTools: true,
@@ -70,17 +187,15 @@ function createKKDesktopWin(): BrowserWindow {
   });
 
   kkDesktopWin.loadURL(KKDesktopPath);
-  // info 注册窗口引用并启动 ide 内核事件桥与鼠标穿透守卫（幂等）
+  // info 注册窗口引用、启动 ide 内核事件桥与窗口控制 IPC（幂等）
   registerPetWindow(kkDesktopWin);
   initPetIdeEventBridge();
-  initPetMouseGuard();
+  registerPetWindowIpc();
   kkDesktopWin.once('ready-to-show', () => {
     kkDesktopWin?.setOpacity(1);
     kkDesktopWin?.show();
     kkDesktopWin?.setAlwaysOnTop(true, 'screen-saver');
-    // info 初始全屏穿透（守卫轮询接管后按光标命中切换）
-    kkDesktopWin?.setIgnoreMouseEvents(true);
-    // info 首帧推送当前设置快照（桌宠挂载即生效，避免等待首次设置变更）
+    // info 实体窗口原生响应鼠标，不设置穿透
     pushPetSettingsSnapshot();
   });
   kkDesktopWin.on('blur', () => {
@@ -96,6 +211,8 @@ function createKKDesktopWin(): BrowserWindow {
   kkDesktopWin.on('closed', () => {
     registerPetWindow(null);
     kkDesktopWin = null;
+    prePeekBounds = null;
+    dragBaseBounds = null;
   });
 
   return kkDesktopWin;

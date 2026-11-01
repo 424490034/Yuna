@@ -40,6 +40,8 @@ export type PetInteractionBinder = {
   onPointerCancel: (event: React.PointerEvent<HTMLDivElement>) => void;
   onClick: (event: React.MouseEvent<HTMLDivElement>) => void;
   onDoubleClick: (event: React.MouseEvent<HTMLDivElement>) => void;
+  /** 主动喂食（右键菜单触发，与双击同路径含冷却） */
+  feed: () => void;
 };
 
 /** usePetInteractions 入参 */
@@ -165,12 +167,12 @@ export const usePetInteractions = ({
     }
   }, [animation, onWindowDragEnd]);
 
-  /** 指针交互处理器集合 */
-  return usePetInteraction({
+  /** 指针交互处理器集合（feed 显式暴露供右键菜单复用双击喂食路径） */
+  return { ...usePetInteraction({
     onSingleClick: handleSingleClick,
     onDoubleClick: handleDoubleClick,
     onDragStart: handleDragStart,
     onDragMove: handleDragMove,
     onDragEnd: handleDragEnd,
-  });
+  }), feed: handleDoubleClick };
 };

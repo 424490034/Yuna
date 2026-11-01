@@ -146,9 +146,13 @@ export enum NodeIPCServerUrl {
   PetDesktopOpen = '/ai/petDesktop/open',
   PetDesktopShow = '/ai/petDesktop/show',
   PetDesktopHide = '/ai/petDesktop/hide',
+  // info 桌宠右键「退出」：彻底销毁窗口（hide 仅隐藏可再唤出）
+  PetDesktopClose = '/ai/petDesktop/close',
   PetDesktopBoundsSet = '/ai/petDesktop/bounds/set',
   // info 桌宠点击气泡跳转 ide 会话
   PetDesktopFocusThread = '/ai/petDesktop/focus-thread',
+  // info 桌宠右键跳转 ide 设置页桌宠区块
+  PetDesktopOpenSettings = '/ai/petDesktop/open-settings',
   PetDesktopVoiceStatus = '/ai/petDesktop/voice-status',
   PetSettingsUpdate = '/ai/petDesktop/settings/update',
 

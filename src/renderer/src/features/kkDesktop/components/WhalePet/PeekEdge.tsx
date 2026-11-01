@@ -1,15 +1,15 @@
 import React, { useCallback } from 'react';
 import styled from 'styled-components';
 import peekEdgeSrc from '../../assets/peek/peek-edge.png';
-import type { PeekSide } from './hooks/usePetRoam';
+import type { PeekSide } from './hooks/usePetWindow';
 
-/** 贴边方向（与漫游引擎共用类型） */
+/** 贴边方向（与窗口代理共用类型） */
 export type { PeekSide };
 
-/** 贴边露出宽度（暴露在视口边缘的热区/可视宽度） */
+/** 贴边露出宽度（暴露在窗口左/右缘的可视宽度） */
 const PEEK_VISIBLE_PX = 40;
 
-/** 贴边容器（锚定视口左/右缘，宽度即露出热区） */
+/** 贴边容器（锚定窗口左/右缘，宽度即露出热区；原生接收指针事件） */
 const PeekBox = styled.div<{ $side: PeekSide }>`
   position: absolute;
   top: 0;
@@ -21,6 +21,7 @@ const PeekBox = styled.div<{ $side: PeekSide }>`
   justify-content: center;
   cursor: pointer;
   z-index: 30;
+  -webkit-app-region: no-drag;
 `;
 
 /** 贴边条图（高=宠物尺寸，裁切原图靠边缘一侧的 40px 竖条；右缘取镜像） */
@@ -42,14 +43,10 @@ export type PeekEdgeProps = {
   size: number;
   /** 点击唤出回调 */
   onWake: () => void;
-  /** 指针进入热区（可选；穿透已由主进程守卫接管） */
-  onEnter?: () => void;
-  /** 指针离开热区（可选） */
-  onLeave?: () => void;
 };
 
 /** 贴边偷看层（本体隐藏，仅贴边图半露约 40px，点击热区唤出） */
-export const PeekEdge: React.FC<PeekEdgeProps> = ({ side, size, onWake, onEnter, onLeave }) => {
+export const PeekEdge: React.FC<PeekEdgeProps> = ({ side, size, onWake }) => {
   /** 点击唤出 */
   const handleClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
@@ -60,7 +57,7 @@ export const PeekEdge: React.FC<PeekEdgeProps> = ({ side, size, onWake, onEnter,
   );
 
   return (
-    <PeekBox $side={side} data-pet-hit onClick={handleClick} onMouseEnter={onEnter} onMouseLeave={onLeave}>
+    <PeekBox $side={side} data-pet-hit onClick={handleClick}>
       <PeekImage src={peekEdgeSrc} $size={size} $side={side} alt="peek" />
     </PeekBox>
   );
