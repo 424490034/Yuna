@@ -60,7 +60,7 @@ import {
   setAcpTurnActive,
 } from '../utils/acpStreamStore';
 import { clearLoopRunState, setLoopRunState } from './loopRunStore';
-import { applyIdeDapStateEvent } from '../utils/debugStateStore';
+import { applyDebugResultEvent, applyIdeDapStateEvent } from '../utils/debugStateStore';
 // info ACP prompt 直连 nodeServer（绑定线程发送分流；不走 shell.invoke ide-chat RPC）
 import { axiosInstance } from '../../../config/setupAxios';
 import { NodeIPCServerUrl } from '../../../consts/request';
@@ -1160,8 +1160,13 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				return;
 			}
 			if (payload.type === 'ide_dap_state') {
-				// info 调试会话状态事件：写入 debugStateStore（Dock 面板下一批消费；本期纯数据面无 UI）
+				// info 调试会话状态事件：写入 debugStateStore，Dock 面板订阅消费
 				applyIdeDapStateEvent(payload);
+				return;
+			}
+			if (payload.type === 'ide_debug_result') {
+				// info 调试结果事件：收敛到 store，供 Dock「最近一次调试结果」区展示
+				applyDebugResultEvent(payload);
 				return;
 			}
 			if (payload.type === 'agent_ui_hint') {

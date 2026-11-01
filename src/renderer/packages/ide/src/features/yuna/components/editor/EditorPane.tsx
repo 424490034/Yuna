@@ -5,7 +5,7 @@
 
 import '../../utils/monacoSetup';
 import type { editor as MonacoEditorNS } from 'monaco-editor';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { EditorFileBreadcrumb } from './EditorFileBreadcrumb';
 import { EditorSelectionToolbar } from './EditorSelectionToolbar';
 import { ChatMarkdown } from '../panel/ChatMarkdown';
@@ -31,7 +31,9 @@ import {
 import { revealWithTimeout } from '../../utils/revealWithTimeout';
 import { HANDWRITTEN_LS_EDITOR_DIAGNOSTICS_ENABLED, attachCtrlClickJump, refreshDiagnostics, registerLspBridge } from './lspBridge';
 import { ensureLspProviders } from './lspProviders';
-import type { YunaFolder } from '../../utils/workspaceFolders';
+import { MAIN_ROOT_KEY, type YunaFolder } from '../../utils/workspaceFolders';
+import { getAcpVisibleThreadId, subscribeAcpStream } from '../../utils/acpStreamStore';
+import { useBreakpointGutter } from '../../hooks/useBreakpointGutter';
 import type { ModelPickerItem } from '../menus/ModelPickerDropdown';
 import type { TFunction } from '../../i18n';
 import type { BreadcrumbSymbol } from '../../utils/breadcrumbSymbols';
@@ -183,6 +185,28 @@ export const EditorPane = memo(function EditorPane({
 	const layoutHealTimersRef = useRef<number[]>([]);
 	// 待定位区间消费循环句柄（区间变化/卸载时停止旧循环）
 	const revealAttemptRef = useRef<{ cancel: () => void } | null>(null);
+	// 编辑器实例挂载序号（实例更换时驱动 gutter 断点点击订阅与装饰重建）
+	const [editorMountTick, setEditorMountTick] = useState(0);
+	// 当前查看线程 id（DAP 断点 RPC 作用域；线程切换经外部 store 通知）
+	const debugThreadId = useSyncExternalStore(subscribeAcpStream, getAcpVisibleThreadId, () => null);
+	// 主根绝对路径（多根工作区取主 folder，缺省回退当前 workspace）
+	const mainRootAbs = useMemo(
+		() => folders?.find((folder) => folder.rootKey === MAIN_ROOT_KEY)?.absPath ?? workspaceRoot ?? null,
+		[folders, workspaceRoot]
+	);
+	// 断点交互仅在可编辑的普通编辑器启用（只读 tab / diff / markdown 预览不参与）
+	const breakpointGutterEnabled = !editorReadOnly && activeEditorInlineDiff == null;
+	// 本实例 gutter 断点：点击切换 + 装饰绘制（每个分组实例各自独立）
+	useBreakpointGutter({
+		editorRef,
+		mountedTick: editorMountTick,
+		filePath,
+		tabRootKey,
+		folders,
+		mainRootAbs,
+		threadId: debugThreadId,
+		enabled: breakpointGutterEnabled,
+	});
 
 	/** 停止本面板当前的定位尝试循环（区间变化/卸载时调用） */
 	const cancelRevealAttempt = useCallback(() => {
@@ -289,6 +313,8 @@ export const EditorPane = memo(function EditorPane({
 		(ed: MonacoEditorNS.IStandaloneCodeEditor, monacoNs: typeof import('monaco-editor')) => {
 			editorRef.current = ed;
 			monacoNsRef.current = monacoNs;
+			// 实例（重）挂载：递增序号驱动 gutter 断点订阅与装饰重建
+			setEditorMountTick((tick) => tick + 1);
 			const shellApi = window.yunaShell;
 			if (shellApi) {
 				registerLspBridge({
@@ -706,6 +732,8 @@ export const EditorPane = memo(function EditorPane({
 										...editorSettingsToMonacoOptions(editorSettings, editorReadOnly || editorLocked),
 										// info 每组常驻面板各自挂载实例：挂载时容器布局可能未就绪，需持续观测重排
 										automaticLayout: true,
+										// info 显式开启 glyph 边距：用于绘制/点击调试断点
+										glyphMargin: true,
 										// info 定义 Peek 语义（与主流编辑器一致）：单定义直跳、多定义弹 peek 列表；
 										// info peek 内/跳转打开链路由 editorOpener 接管转工作区 tab 打开
 										definitionLinkOpensInPeek: true,

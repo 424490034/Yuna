@@ -34718,3 +34718,19 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 		opacity: 0.45;
 	}
 }
+
+/* info 编辑器 gutter 断点标记：实心为已确认断点，空心为待确认（pending） */
+.ref-editor-breakpoint-glyph {
+	width: 9px;
+	height: 9px;
+	margin-top: 3px;
+	margin-left: 3px;
+	border-radius: 50%;
+	background-color: var(--void-status-error);
+	cursor: pointer;
+}
+
+.ref-editor-breakpoint-glyph.is-pending {
+	border: 1px solid var(--void-fg-3);
+	background-color: transparent;
+}

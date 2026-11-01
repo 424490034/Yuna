@@ -106,6 +106,18 @@ export type IdeDapSessionSnapshot = {
 	childSessionIds?: string[];
 };
 
+/** ide_debug_result 事件载荷（与 debugCard/types.ts 的 IdeDebugResultEvent 同形；独立定义避免循环依赖） */
+export interface IdeDebugResultPayload {
+	/** 事件类型 */
+	type: 'ide_debug_result';
+	/** 聊天线程 id（缺省视为进程级结果） */
+	threadId?: string;
+	/** 调试 action 名 */
+	action?: string;
+	/** 结构化视图载荷（DebugStructuredView 形态，渲染层宽松校验） */
+	view?: unknown;
+}
+
 /** ide_dap_state 事件种类（与主进程 DapSessionChangeKind 一致） */
 export type IdeDapStateKind =
 	| 'stopped'
@@ -113,6 +125,9 @@ export type IdeDapStateKind =
 	| 'exited'
 	| 'terminated'
 	| 'sessionListChanged'
+	/** 断点快照变更：渲染层收到后重新拉取断点 */
+	| 'breakpointsChanged'
+	/** 主进程当前不产出该种类，保留以兼容既有消费方 */
 	| 'output';
 
 type ChatStreamPayloadCore =
@@ -340,6 +355,7 @@ type ChatStreamPayloadCore =
 			/** 全部会话快照（发送时刻全量） */
 			sessions: IdeDapSessionSnapshot[];
 	  }
+	| IdeDebugResultPayload
 	| {
 			threadId: string;
 			type: 'async_job_update';

@@ -14,6 +14,9 @@ const PANEL_DIR = 'src/renderer/packages/ide/src/features/yuna/components/panel'
 /** 主题样式目录 */
 const STYLES_DIR = 'src/renderer/packages/ide/src/features/yuna/styles';
 
+/** yuna 特性根目录（新增调试 UI 的扫描基准） */
+const YUNA_DIR = 'src/renderer/packages/ide/src/features/yuna';
+
 /** A 组主题合规文件（设备调用卡 / 审批卡 / 调试卡 / 只读徽标）：必须零 styles/Color 引用 */
 const A_GROUP_FILES = [
 	'XdevToolCallCard.tsx',
@@ -27,9 +30,28 @@ const A_GROUP_FILES = [
 	'debugCard/types.ts',
 ].map((name) => join(PANEL_DIR, name));
 
+/** yuna 新增调试 UI（Dock 面板 / 底栏 Debug 标签 / 设置页适配器引导）：同样必须主题合规 */
+const DEBUG_UI_FILES = [
+	'components/debugDock/debugDock.styles.ts',
+	'components/debugDock/DebugDockPanel.tsx',
+	'components/debugDock/DebugToolbar.tsx',
+	'components/debugDock/DebugLaunchModal.tsx',
+	'components/debugDock/DebugSessionSelector.tsx',
+	'components/debugDock/DebugThreadStackPanel.tsx',
+	'components/debugDock/DebugVariableTree.tsx',
+	'components/debugDock/DebugBreakpointList.tsx',
+	'components/debugDock/DebugAdapterGuide.tsx',
+	'components/debugDock/DebugOutputPanel.tsx',
+	'components/debugDock/DebugResultSection.tsx',
+	'components/editor/debugPanel/EditorBottomPanel.tsx',
+	'components/settings/tools/SettingsDebugAdaptersPanel.tsx',
+	'components/settings/tools/debugAdaptersPanel.styles.ts',
+].map((name) => join(YUNA_DIR, name));
+
 /** 对话区待扫描文件（相对仓库根） */
 const TARGET_FILES = [
 	...A_GROUP_FILES,
+	...DEBUG_UI_FILES,
 	...[
 		'AgentToolCard.tsx',
 		'AgentDiffCard.tsx',
@@ -70,6 +92,7 @@ const TARGET_FILES = [
 const INLINE_STYLE_WHITELIST: Record<string, string> = {
 	'AgentResultCard.tsx': '虚拟列表运行时计算的总高/位移动态值，无法由静态类承载',
 	'TurnTimeline.tsx': '悬浮提示气泡按鼠标位置计算的 top 动态值',
+	'EditorBottomPanel.tsx': '底栏高度为运行时可调值（flex/px），无法由静态类承载',
 };
 
 /** 硬编码颜色匹配（十六进制 / rgb / rgba） */
