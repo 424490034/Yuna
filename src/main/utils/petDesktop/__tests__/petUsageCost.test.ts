@@ -15,6 +15,7 @@ import type { PetSettings } from '../petSettings';
 
 /** 峰谷测试设置工厂（multiplier 模式 ×2、默认时段） */
 const peakSettings = (overrides?: Partial<PetSettings>): PetSettings => ({
+  skin: 'whale',
   enabled: true,
   soundEnabled: true,
   soundVolume: 60,

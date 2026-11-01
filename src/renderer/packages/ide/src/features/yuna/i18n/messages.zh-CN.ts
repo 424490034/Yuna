@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 简体中文文案（国内软件常用说法）
  */
 export const messagesZhCN: Record<string, string> = {
@@ -1481,6 +1481,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.nav.plugins': '插件',
   'settings.nav.rules': '规则、技能与子代理',
   'settings.nav.tools': '工具',
+  'settings.nav.pet': '桌宠',
   'settings.nav.team': 'Team 团队',
   'settings.nav.hooks': '钩子',
   'settings.nav.indexing': '项目记忆',
@@ -1497,6 +1498,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.tab.autoUpdate': '自动更新',
   'settings.tab.models': '模型与供应商',
   'settings.tab.plan': '计划与用量',
+  'settings.tab.modelPricing': '模型计价',
   'settings.tab.agents': '行为',
   'settings.tab.prompts': '提示词',
   'settings.tab.team': '团队',
@@ -1916,6 +1918,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.title.bots': '机器人',
   'settings.title.rules': '规则、技能与子代理',
   'settings.title.tools': '工具',
+  'settings.title.pet': '桌宠',
   'settings.title.mcp': 'MCP 服务器',
   'settings.plugins.lead':
   	'在这里可视化管理插件市场、浏览可安装插件，并将插件安装到用户级或当前项目级目录。已安装插件也可以直接启用、停用或卸载。',
@@ -2053,6 +2056,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.general.voiceInputModelHint': '未下载时自动回退云端；请到「本地模型」页下载对应档位。',
   'settings.general.petTitle': '桌宠',
   'settings.general.petLead': '桌宠陪伴与提醒偏好，更改即时生效并自动保存。',
+  'settings.models.pricingTitle': '模型计价',
+  'settings.models.pricingLead': '维护各模型的 token 单价与峰谷计价策略，费用计算与桌宠用量看板按此汇总。',
 
   'settings.general.pet.pricing.title': '模型价目（费用计算数据源）',
   'settings.general.pet.pricing.hint': '单价：元 / 百万 token；modelId 支持前缀匹配（如 deepseek/）。费用展示需在 ide 设置开启用量统计。',

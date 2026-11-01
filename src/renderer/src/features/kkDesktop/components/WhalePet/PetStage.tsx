@@ -114,60 +114,72 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
       bufferMap.set(host, state);
     }, []);
 
-    /** 暴露播放控制器 */
-    useImperativeHandle(
-      ref,
-      () => ({
-        play: (name: AnimationName, options?: PetPlayOptions) => {
-          const host = hostRef.current;
-          const state = host ? bufferMap.get(host) : undefined;
-          if (!state) {
-            return;
-          }
-          const url = getAnimationUrl(name);
-          if (!url) {
-            options?.onEnded?.();
-            return;
-          }
-          const next: 0 | 1 = state.active === 0 ? 1 : 0;
-          const incoming = state.videos[next];
-          const outgoing = state.videos[state.active];
-          const loop = options?.loop ?? false;
-          incoming.dataset.anim = name;
-          incoming.style.transform = shouldMirror(name, facingRightRef.current)
-            ? 'scaleX(-1)'
-            : '';
-          incoming.loop = loop;
-          incoming.onended = () => {
-            options?.onEnded?.();
-          };
-          incoming.src = url;
-          incoming.load();
-          void incoming.play().catch(() => {
-            options?.onEnded?.();
-          });
+  /** 暴露播放控制器 */
+  useImperativeHandle(
+    ref,
+    () => ({
+      play: (name: AnimationName, options?: PetPlayOptions) => {
+        const host = hostRef.current;
+        const state = host ? bufferMap.get(host) : undefined;
+        if (!state) {
+          return;
+        }
+        const url = getAnimationUrl(name);
+        if (!url) {
+          options?.onEnded?.();
+          return;
+        }
+        // info 同动画重入（连点喂食等）直接复用在播实例，避免双缓冲互切闪空
+        const current = state.videos[state.active];
+        if (current.dataset.anim === name && !current.paused) {
+          current.onended = () => options?.onEnded?.();
+          return;
+        }
+        const next: 0 | 1 = state.active === 0 ? 1 : 0;
+        const incoming = state.videos[next];
+        const outgoing = state.videos[state.active];
+        const loop = options?.loop ?? false;
+        incoming.dataset.anim = name;
+        incoming.style.transform = shouldMirror(name, facingRightRef.current)
+          ? 'scaleX(-1)'
+          : '';
+        incoming.loop = loop;
+        incoming.onended = () => {
+          options?.onEnded?.();
+        };
+        // info 先压暗再换源：旧动画保留至新视频 canplay（首帧就绪）才淡入，消除切换空窗
+        incoming.style.opacity = '0';
+        incoming.src = url;
+        incoming.load();
+        const reveal = () => {
+          incoming.removeEventListener('canplay', reveal);
           incoming.style.opacity = '1';
           outgoing.style.opacity = '0';
           outgoing.onended = null;
           window.setTimeout(() => {
             outgoing.pause();
           }, 400);
-          state.active = next;
-        },
-        stop: () => {
-          const host = hostRef.current;
-          const state = host ? bufferMap.get(host) : undefined;
-          if (!state) {
-            return;
-          }
-          for (const video of state.videos) {
-            video.pause();
-            video.style.opacity = '0';
-          }
-        },
-      }),
-      [],
-    );
+        };
+        incoming.addEventListener('canplay', reveal, { once: true });
+        void incoming.play().catch(() => {
+          options?.onEnded?.();
+        });
+        state.active = next;
+      },
+      stop: () => {
+        const host = hostRef.current;
+        const state = host ? bufferMap.get(host) : undefined;
+        if (!state) {
+          return;
+        }
+        for (const video of state.videos) {
+          video.pause();
+          video.style.opacity = '0';
+        }
+      },
+    }),
+    [],
+  );
 
     return (
       <div

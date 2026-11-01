@@ -89,8 +89,13 @@ export const CN_STATUTORY_WORKDAYS: string[] = [
   '2027-09-12', '2027-10-09',
 ];
 
+/** 宠物形态（whale=鲸鱼娘；orb=精灵球） */
+export type PetSkin = 'whale' | 'orb';
+
 /** 桌宠设置（主进程权威，electron-store 持久化；ide 设置页与桌宠共享读写） */
 export interface PetSettings {
+  /** 宠物形态（whale=鲸鱼娘；orb=精灵球） */
+  skin: PetSkin;
   /** 总开关（false=禁用全部行为，窗口仍可手动开） */
   enabled: boolean;
   /** 提示音开关 */

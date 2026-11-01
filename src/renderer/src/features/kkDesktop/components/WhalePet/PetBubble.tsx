@@ -82,7 +82,7 @@ export const PetBubble: React.FC<PetBubbleProps> = ({ message, onClick }) => {
   }
 
   return (
-    <BubbleShell $visible={visible} $clickable={clickable} onClick={handleClick}>
+    <BubbleShell $visible={visible} $clickable={clickable} onClick={handleClick} data-pet-hit>
       {message}
     </BubbleShell>
   );

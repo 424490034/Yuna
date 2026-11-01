@@ -7,13 +7,16 @@ import {
   pushPetSettingsSnapshot,
 } from '../../petDesktop/petIdeEventBridge';
 import { getPetSettingsStore } from '../../petDesktop/petSettingsStore';
+import { initPetMouseGuard } from '../../petDesktop/petMouseGuard';
 import {
   buildPetWindowBounds,
   clampWindowPoint,
   detectWindowEdge,
+  ORB_PET_SIZE,
+  petWindowSize,
   planBoardLayout,
-  resizePetWindowBounds,
   windowPointToPetPoint,
+  PET_BOARD_PANEL,
 } from './petWindowGeometry';
 import type { BoardLayoutPlan, WindowRect } from './petWindowGeometry';
 import type { PetDesktopStatus } from './types';
@@ -29,6 +32,9 @@ let dragBaseBounds: WindowRect | null = null;
 
 /** 当前宠物窗口内坐标（宠物模式下渲染层铺放宠物用；看板切换后刷新） */
 let currentPetInWindow = { x: 0, y: 0 };
+
+/** 当前看板窗口内坐标（null=宠物模式；跳过重规划时重推用） */
+let currentPetBoard: { x: number; y: number } | null = null;
 
 /** 当前工作区矩形 */
 const currentWorkArea = () => screen.getPrimaryDisplay().workArea;
@@ -124,7 +130,13 @@ function registerPetWindowIpc(): void {
     return { petX: petPoint.x, petY: petPoint.y };
   });
 
-  // 窗口尺寸同步：宠物尺寸变化 / 看板模式切换
+  // 桌宠设置补拉（渲染层订阅就绪后请求；消除 ready-to-show 竞态丢推）
+  ipcMain.removeAllListeners(IpcMainKey.PetSettingsSync);
+  ipcMain.on(IpcMainKey.PetSettingsSync, () => {
+    pushPetSettingsSnapshot();
+  });
+
+  // 窗口尺寸同步：宠物尺寸变化 / 看板模式切换（同状态重复请求直接跳过，防渲染层 effect 抖动引发振荡）
   ipcMain.handle(
     IpcMainKey.PetSetWindowSize,
     (_event, payload: { size?: number; board?: boolean }): boolean => {
@@ -132,25 +144,43 @@ function registerPetWindowIpc(): void {
         return false;
       }
       const workArea = currentWorkArea();
+      /** 当前形态宠物边长（精灵球固定规格，鲸鱼娘取设置尺寸） */
+      const isOrb = getPetSettingsStore().getSettings().skin === 'orb';
+      const petEdge = isOrb ? ORB_PET_SIZE : getPetSettingsStore().getSettings().size;
       if (payload?.board) {
-        // 看板模式：从当前窗口反解宠物屏幕坐标，规划"宠物+看板"并集窗口
+        // info 看板模式已生效（窗口宽大于宠物模式）时跳过重复规划，仅重推当前布局（渲染层可能刚挂载或状态已复位）
         const current = kkDesktopWin.getBounds();
-        const size = getPetSettingsStore().getSettings().size;
-        const petPoint = windowPointToPetPoint(current.x, current.y, size);
+        const petModeSize = petWindowSize(petEdge);
+        if (current.width >= Math.max(petModeSize.width, PET_BOARD_PANEL.width)) {
+          pushBoardLayout(currentPetBoard ?? { x: 40, y: 48 });
+          return true;
+        }
+        // 看板模式：从当前窗口反解宠物屏幕坐标，规划"宠物+看板"并集窗口
+        const petPoint = windowPointToPetPoint(current.x, current.y, petEdge);
         const plan = planBoardLayout(
-          { x: petPoint.x, y: petPoint.y, width: size, height: size },
+          { x: petPoint.x, y: petPoint.y, width: petEdge, height: petEdge },
           workArea,
         );
         applyBoardPlan(plan);
         return true;
       }
-      const size = Math.max(40, Math.min(400, Math.round(Number(payload?.size) || 260)));
-      const next = resizePetWindowBounds(kkDesktopWin.getBounds(), size, workArea);
+      // info 宠物模式已生效（窗口高等于宠物模式高度）时跳过重复重设，仅重推宠物铺放
+      const petModeSize = petWindowSize(petEdge);
+      const current = kkDesktopWin.getBounds();
+      if (current.height === petModeSize.height) {
+        pushBoardLayout(null);
+        return true;
+      }
+      // info 从看板模式收回到宠物模式：以记录的宠物窗口内坐标反解宠物屏幕位置重建窗口（宠物原地不动）
+      const petScreenX = current.x + currentPetInWindow.x;
+      const petScreenY = current.y + currentPetInWindow.y;
+      const next = buildPetWindowBounds(petScreenX, petScreenY, petEdge, workArea);
       kkDesktopWin.setBounds(next);
       currentPetInWindow = {
-        x: Math.round((next.width - size) / 2),
-        y: next.height - size,
+        x: Math.round((next.width - petEdge) / 2),
+        y: next.height - petEdge,
       };
+      currentPetBoard = null;
       pushBoardLayout(null);
       return true;
     },
@@ -164,6 +194,7 @@ function applyBoardPlan(plan: BoardLayoutPlan): void {
   }
   kkDesktopWin.setBounds(plan.window);
   currentPetInWindow = plan.pet;
+  currentPetBoard = plan.board;
   pushBoardLayout(plan.board);
 }
 
@@ -220,10 +251,13 @@ function createKKDesktopWin(): BrowserWindow {
   });
 
   kkDesktopWin.loadURL(KKDesktopPath);
-  // info 注册窗口引用、启动 ide 内核事件桥与窗口控制 IPC（幂等）
+  // info 注册窗口引用、启动 ide 内核事件桥、窗口控制 IPC 与穿透守卫（幂等）
   registerPetWindow(kkDesktopWin);
   initPetIdeEventBridge();
   registerPetWindowIpc();
+  // info 初始全穿透（守卫按渲染层上报的交互矩形动态切换；窗口空白区点击落到桌面）
+  kkDesktopWin.setIgnoreMouseEvents(true);
+  initPetMouseGuard();
   kkDesktopWin.once('ready-to-show', () => {
     kkDesktopWin?.setOpacity(1);
     kkDesktopWin?.show();

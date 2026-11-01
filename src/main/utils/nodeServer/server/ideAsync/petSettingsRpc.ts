@@ -173,6 +173,15 @@ function pickPricing(patch: Record<string, unknown>): Partial<PetSettings> {
   return { pricing };
 }
 
+/** 从补丁中提取宠物形态（whale/orb） */
+function pickSkin(patch: Record<string, unknown>): Partial<PetSettings> {
+  const value = patch.skin;
+  if (value === 'whale' || value === 'orb') {
+    return { skin: value };
+  }
+  return {};
+}
+
 /** 从补丁中提取峰谷全局字段（mode/multiplier/peakHours/holidays/workdays） */
 function pickPeakConfig(patch: Record<string, unknown>): Partial<PetSettings> {
   const out: Partial<PetSettings> = {};
@@ -233,8 +242,9 @@ export default async function idePetSettingsRpc(props: Props): Promise<IdePetSet
     if (!patchRaw || typeof patchRaw !== 'object' || Array.isArray(patchRaw)) {
       return { ok: false, error: 'invalid-patch' };
     }
-    // info 白名单收窄补丁：布尔/数值/音频/价目/峰谷五组各取合法字段，未知字段静默丢弃
+    // info 白名单收窄补丁：形态/布尔/数值/音频/价目/峰谷六组各取合法字段，未知字段静默丢弃
     const patch: Partial<PetSettings> = {
+      ...pickSkin(patchRaw as Record<string, unknown>),
       ...pickBooleans(patchRaw as Record<string, unknown>),
       ...pickNumbers(patchRaw as Record<string, unknown>),
       ...pickSoundDataUrl(patchRaw as Record<string, unknown>),

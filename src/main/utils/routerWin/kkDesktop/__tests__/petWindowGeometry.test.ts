@@ -9,7 +9,6 @@ import {
   windowPointToPetPoint,
   buildPetWindowBounds,
   detectWindowEdge,
-  resizePetWindowBounds,
   planBoardLayout,
 } from '../petWindowGeometry';
 
@@ -97,26 +96,6 @@ describe('petWindowGeometry', () => {
 
     it('非贴边返回 null', () => {
       expect(detectWindowEdge(500, 400, WORK_AREA)).toBeNull();
-    });
-  });
-
-  describe('resizePetWindowBounds', () => {
-    it('尺寸变化保持宠物底部中心不动', () => {
-      const current = { x: 500, y: 400, width: 340, height: 540 };
-      const next = resizePetWindowBounds(current, 360, WORK_AREA);
-      const expected = petWindowSize(360);
-      expect(next.width).toBe(expected.width);
-      expect(next.height).toBe(expected.height);
-      expect(next.x + next.width / 2).toBeCloseTo(current.x + current.width / 2);
-      expect(next.y + next.height).toBeCloseTo(current.y + current.height);
-    });
-
-    it('尺寸放大越界时 clamp 到工作区', () => {
-      const current = { x: 1920 - 340, y: 1080 - 540, width: 340, height: 540 };
-      const next = resizePetWindowBounds(current, 400, WORK_AREA);
-      const expected = petWindowSize(400);
-      expect(next.x).toBe(1920 - expected.width);
-      expect(next.y).toBe(1080 - expected.height);
     });
   });
 

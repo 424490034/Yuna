@@ -15,6 +15,7 @@ interface PetSettingsStoreSchema {
 
 /** 默认设置 */
 const DEFAULT_SETTINGS: PetSettings = {
+  skin: 'whale',
   enabled: true,
   soundEnabled: true,
   soundVolume: 60,
@@ -92,6 +93,11 @@ const normalizeDateList = (raw: unknown): string[] => {
 /** 归一化峰谷模式 */
 const normalizePeakMode = (raw: unknown): PeakMode => {
   return raw === 'off' || raw === 'explicit' ? raw : 'multiplier';
+};
+
+/** 归一化宠物形态 */
+const normalizeSkin = (raw: unknown): PetSettings['skin'] => {
+  return raw === 'orb' ? 'orb' : 'whale';
 };
 
 /** 归一化价目条目（非法字段剔除；非法条目跳过） */
@@ -176,6 +182,7 @@ class PetSettingsStore {
     const raw = this.store.get('settings');
     const d = DEFAULT_SETTINGS;
     return {
+      skin: normalizeSkin(raw?.skin),
       enabled: raw?.enabled !== false,
       soundEnabled: raw?.soundEnabled !== false,
       soundVolume: clampInt(raw?.soundVolume, 0, 100, d.soundVolume),
@@ -211,6 +218,7 @@ class PetSettingsStore {
   updateSettings(patch: Partial<PetSettings>): PetSettings {
     const current = this.getSettings();
     const merged: PetSettings = {
+      skin: patch.skin === 'whale' || patch.skin === 'orb' ? patch.skin : current.skin,
       enabled: patch.enabled ?? current.enabled,
       soundEnabled: patch.soundEnabled ?? current.soundEnabled,
       soundVolume: clampInt(patch.soundVolume ?? current.soundVolume, 0, 100, current.soundVolume),

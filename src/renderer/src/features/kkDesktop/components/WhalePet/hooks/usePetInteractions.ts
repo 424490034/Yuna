@@ -40,8 +40,8 @@ export type PetInteractionBinder = {
   onPointerCancel: (event: React.PointerEvent<HTMLDivElement>) => void;
   onClick: (event: React.MouseEvent<HTMLDivElement>) => void;
   onDoubleClick: (event: React.MouseEvent<HTMLDivElement>) => void;
-  /** 主动喂食（右键菜单触发，与双击同路径含冷却） */
-  feed: () => void;
+  /** 主动喂食（右键菜单触发；force 跳过冷却） */
+  feed: (options?: { force?: boolean }) => void;
 };
 
 /** usePetInteractions 入参 */
@@ -123,22 +123,30 @@ export const usePetInteractions = ({
     );
   }, [animation, handleInteraction]);
 
+  /** 喂食（双击与菜单共用；菜单显式喂食跳过冷却，双击保留 30s 冷却防连点） */
+  const feed = useCallback(
+    (options?: { force?: boolean }) => {
+      if (handleInteraction()) {
+        return;
+      }
+      const now = Date.now();
+      if (!options?.force && now - lastFeedRef.current < FEED_COOLDOWN_MS) {
+        handleSingleClick();
+        return;
+      }
+      lastFeedRef.current = now;
+      animation.playSpecial(
+        pickRandomAvoidRepeat(ANIMATION_GROUPS.feedPool, null),
+        pickPhrase(PET_PHRASES.feed),
+      );
+    },
+    [animation, handleInteraction, handleSingleClick],
+  );
+
   /** 双击喂食（冷却期内退化为单击回应） */
   const handleDoubleClick = useCallback(() => {
-    if (handleInteraction()) {
-      return;
-    }
-    const now = Date.now();
-    if (now - lastFeedRef.current < FEED_COOLDOWN_MS) {
-      handleSingleClick();
-      return;
-    }
-    lastFeedRef.current = now;
-    animation.playSpecial(
-      pickRandomAvoidRepeat(ANIMATION_GROUPS.feedPool, null),
-      pickPhrase(PET_PHRASES.feed),
-    );
-  }, [animation, handleInteraction, handleSingleClick]);
+    feed();
+  }, [feed]);
 
   /** 拖动开始 */
   const handleDragStart = useCallback(() => {
@@ -174,5 +182,5 @@ export const usePetInteractions = ({
     onDragStart: handleDragStart,
     onDragMove: handleDragMove,
     onDragEnd: handleDragEnd,
-  }), feed: handleDoubleClick };
+  }), feed };
 };

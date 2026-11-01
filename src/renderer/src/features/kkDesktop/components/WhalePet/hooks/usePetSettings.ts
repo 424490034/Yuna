@@ -11,6 +11,7 @@ export type PetSettingsState = {
 
 /** 主进程默认设置的渲染侧兜底（未收到推送前使用；与 petSettingsStore 默认一致） */
 const FALLBACK_SETTINGS: PetSettings = {
+  skin: 'whale',
   enabled: true,
   soundEnabled: true,
   soundVolume: 60,

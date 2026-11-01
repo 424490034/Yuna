@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 /** 贴边方向 */
 export type PeekSide = 'left' | 'right';
@@ -103,5 +103,9 @@ export const usePetWindow = (options: PetWindowOptions): PetWindowController => 
     };
   }, []);
 
-  return { dragStart, dragMove, dragEnd, wake, syncSize, syncBoard, layout };
+  /** 控制器引用稳定（syncBoard 等方法不变、layout 单独变化，避免调用方 effect 因对象新引用反复触发） */
+  return useMemo(
+    () => ({ dragStart, dragMove, dragEnd, wake, syncSize, syncBoard, layout }),
+    [dragStart, dragMove, dragEnd, wake, syncSize, syncBoard, layout],
+  );
 };

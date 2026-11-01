@@ -235,7 +235,7 @@ export const UsageBoard: React.FC<UsageBoardProps> = ({
   );
 
   return (
-    <BoardShell $x={$x} $y={$y} onClick={handleShellClick}>
+    <BoardShell $x={$x} $y={$y} onClick={handleShellClick} data-pet-hit>
       <BoardHeader>
         <BoardTitle>📊 分时段用量</BoardTitle>
         <CloseButton onClick={onClose}>关闭</CloseButton>

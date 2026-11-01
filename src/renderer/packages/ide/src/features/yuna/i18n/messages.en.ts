@@ -1,4 +1,4 @@
-﻿/** English UI copy */
+/** English UI copy */
 export const messagesEn: Record<string, string> = {
   'common.truncatedSuffix': '\n… (truncated)',
   'common.soon': 'Soon',
@@ -1513,6 +1513,7 @@ export const messagesEn: Record<string, string> = {
   'settings.nav.plugins': 'Plugins',
   'settings.nav.rules': 'Rules, Skills, Subagents',
   'settings.nav.tools': 'Tools',
+  'settings.nav.pet': 'Pet',
   'settings.nav.team': 'Team',
   'settings.nav.hooks': 'Hooks',
   'settings.nav.indexing': 'Project Memory',
@@ -1529,6 +1530,7 @@ export const messagesEn: Record<string, string> = {
   'settings.tab.autoUpdate': 'Auto Update',
   'settings.tab.models': 'Models & Providers',
   'settings.tab.plan': 'Plan & Usage',
+  'settings.tab.modelPricing': 'Model Pricing',
   'settings.tab.agents': 'Behavior',
   'settings.tab.prompts': 'Prompts',
   'settings.tab.team': 'Team',
@@ -1949,6 +1951,7 @@ export const messagesEn: Record<string, string> = {
   'settings.title.bots': 'Bots',
   'settings.title.rules': 'Rules, Skills, Subagents',
   'settings.title.tools': 'Tools',
+  'settings.title.pet': 'Pet',
   'settings.title.mcp': 'MCP Servers',
   'settings.plugins.lead':
   	'Manage plugin marketplaces visually, browse installable plugins, and install them into either the user-level or current project-level plugin directory. Installed plugins can also be enabled, disabled, or removed here.',
@@ -2086,6 +2089,9 @@ export const messagesEn: Record<string, string> = {
   'settings.general.voiceInputModelHint': 'Falls back to cloud when not downloaded; download the tier on the Local Models page.',
   'settings.general.petTitle': 'Desktop Pet',
   'settings.general.petLead': 'Companion and reminder preferences for the desktop pet. Changes apply instantly and save automatically.',
+
+  'settings.models.pricingTitle': 'Model Pricing',
+  'settings.models.pricingLead': 'Maintain per-model token unit prices and peak/valley pricing. Cost breakdowns and the pet usage board aggregate with these settings.',
 
   'settings.general.pet.pricing.title': 'Model pricing (cost source)',
   'settings.general.pet.pricing.hint': 'Unit: CNY / million tokens; modelId supports prefix match (e.g. deepseek/). Enable usage stats in IDE settings for cost display.',

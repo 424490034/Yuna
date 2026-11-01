@@ -19,11 +19,13 @@ import { useFocusThread } from './hooks/useFocusThread';
 import type { UsageReportPayload } from './hooks/useIdeWorkEvents';
 import { UsageBoard } from './UsageBoard';
 import { PetContextMenu, type PetMenuItemId } from './PetContextMenu';
+import { OrbPet } from '../OrbPet';
 import { ANIMATION_GROUPS } from './consts/animations';
 import { PET_PHRASES, pickPhrase } from './consts/phrases';
 import { clamp } from './utils/schedule';
 import { usePetSettingsUpdate, usePetDesktopHide, usePetDesktopClose, usePetDesktopOpenSettings, usePetDesktopUsageReport } from '../../../../apis/ai/petDesktop';
 import { usePetVoiceInput } from './hooks/usePetVoiceInput';
+import { usePetHitArea } from './hooks/usePetHitArea';
 
 /** 宠物显示尺寸夹取区间（px，与设置存储/RPC 白名单一致），实际值取设置快照 */
 const PET_SIZE_MIN = 40;
@@ -31,12 +33,12 @@ const PET_SIZE_MAX = 400;
 /** 设置缺失时的兜底尺寸（px） */
 const PET_SIZE_FALLBACK = 260;
 
-/** 根容器（实体窗口内铺满；空白区作为原生拖动把手） */
+/** 根容器（实体窗口内铺满；透明区不响应交互，窗口拖动仅经宠物本体） */
 const PetRoot = styled.div`
   position: absolute;
   inset: 0;
   overflow: hidden;
-  -webkit-app-region: drag;
+  -webkit-app-region: no-drag;
 `;
 
 /** 宠物区（主进程铺放坐标定位；原生接收指针事件） */
@@ -214,15 +216,24 @@ export const WhalePet: React.FC = () => {
     onDragSettle: handleDragSettle,
   });
 
-  /** 宠物尺寸变化 → 同步窗口边界（保持宠物底部中心） */
+  /** 当前形态（settings 未就绪时默认鲸鱼娘） */
+  const skin = settings?.skin ?? 'whale';
+  /** 是否精灵球形态 */
+  const isOrb = skin === 'orb';
+
+  /** 形态/尺寸变化 → 同步窗口边界（主进程按 skin 取对应 petEdge 重建宠物模式窗口） */
   useEffect(() => {
     petWindow.syncSize(petSize);
-  }, [petSize, petWindow]);
+    // info syncSize 引用稳定，按尺寸值与形态触发
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [petSize, skin]);
 
-  /** 看板开关 → 同步窗口边界（看板模式扩大窗口） */
+  /** 看板开关 → 同步窗口边界（看板模式扩大窗口；仅开关值触发） */
   useEffect(() => {
     petWindow.syncBoard(boardOpen);
-  }, [boardOpen, petWindow]);
+    // info syncBoard 引用稳定，仅按开关值触发
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boardOpen]);
 
   /** 智能跳转控制器（clickToIde 开关与防重复点击在控制器内判定） */
   const { focusThread } = useFocusThread({ settingsRef });
@@ -290,12 +301,25 @@ export const WhalePet: React.FC = () => {
     setBoardOpen(false);
   }, []);
 
+  /** 形态宠物边长（精灵球固定 112，鲸鱼娘取设置尺寸；铺放兜底与穿透上报共用） */
+  const petEdge = isOrb ? 112 : petSize;
+
   /** 铺放坐标：宠物默认底部居中（主进程布局推送前兜底），看板用主进程规划坐标 */
   const petLayout = useMemo(
-    () => petWindow.layout?.pet ?? { x: Math.round((window.innerWidth - petSize) / 2), y: window.innerHeight - petSize },
-    [petWindow.layout, petSize],
+    () => petWindow.layout?.pet ?? { x: Math.round((window.innerWidth - petEdge) / 2), y: window.innerHeight - petEdge },
+    [petWindow.layout, petEdge],
   );
   const boardLayout = boardOpen ? petWindow.layout?.board ?? null : null;
+
+  /** 可交互矩形上报（主进程光标守卫数据源；宠物/贴边/看板/菜单/气泡变化即刷新） */
+  usePetHitArea({
+    petRect: { x: petLayout.x, y: petLayout.y, size: petEdge },
+    peekSide,
+    boardOpen,
+    contextMenuOpen: contextMenu !== null,
+    // info 气泡文案非空即视为可见（bubbleText 在渲染尾部合成，此处用同源状态判断）
+    bubbleVisible: bubbleMessage.length > 0 || workOutput.displayText.length > 0,
+  });
 
   /** 指针/睡眠/拖动交互（拖动经窗口代理转发主进程移动窗口） */
   const interaction = usePetInteractions({
@@ -305,66 +329,11 @@ export const WhalePet: React.FC = () => {
     onWindowDragEnd: petWindow.dragEnd,
   });
 
-  /** 菜单项动作分发（board/voice/feed 复用既有交互路径） */
-  const handleMenuSelect = useCallback(
-    (id: PetMenuItemId) => {
-      if (id === 'board') {
-        setBoardOpen((prev) => {
-          // info 打开看板时触发报表即时刷新（数据经事件桥推送回填）
-          if (!prev) {
-            void fetchUsageReport().catch(() => undefined);
-          }
-          return !prev;
-        });
-        return;
-      }
-      if (id === 'voice') {
-        if (voiceInput.sttAvailable) {
-          voiceInput.toggleRecording();
-        }
-        return;
-      }
-      if (id === 'feed') {
-        interaction.feed();
-        return;
-      }
-      if (id === 'settings') {
-        void fetchOpenSettings().catch(() => undefined);
-        return;
-      }
-      if (id === 'hide') {
-        void fetchPetHide().catch(() => undefined);
-        return;
-      }
-      if (id === 'quit') {
-        void fetchPetClose().catch(() => undefined);
-        return;
-      }
-      // info weather/balance 二期接入（依赖宿主 API），置灰不响应
-    },
-    [voiceInput, interaction, fetchOpenSettings, fetchPetHide, fetchPetClose, fetchUsageReport],
-  );
-
   /** 右键事件（宠物区原生 contextmenu；记录窗口内视口坐标） */
   const handleStageContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     event.preventDefault();
     setContextMenu({ x: event.clientX, y: event.clientY });
   }, []);
-
-  /** 右键菜单项列表（置灰项：weather/balance 依赖二期宿主 API） */
-  const menuItems = useMemo(
-    () => [
-      { id: 'board' as const, label: boardOpen ? '收起用量看板' : '用量看板' },
-      { id: 'voice' as const, label: '语音输入', disabled: !voiceInput.sttAvailable },
-      { id: 'feed' as const, label: '喂食' },
-      { id: 'weather' as const, label: '明日天气（即将上线）', disabled: true },
-      { id: 'balance' as const, label: '余额查询（即将上线）', disabled: true },
-      { id: 'settings' as const, label: '桌宠设置', separatedBefore: true },
-      { id: 'hide' as const, label: '隐藏桌宠' },
-      { id: 'quit' as const, label: '退出桌宠' },
-    ],
-    [boardOpen, voiceInput.sttAvailable],
-  );
 
   /** 贴边偷看唤醒（窗口回贴边前位置并恢复待机动画） */
   const handlePeekWake = useCallback(() => {
@@ -447,6 +416,75 @@ export const WhalePet: React.FC = () => {
     playIdleCycle();
   }, [playIdleCycle]);
 
+  /** 切换形态（写入设置即推送全链路：窗口尺寸、渲染层 skin 分流） */
+  const handleSkinToggle = useCallback(() => {
+    void updatePetSettings({ data: { skin: isOrb ? 'whale' : 'orb' } }).catch(() => undefined);
+  }, [isOrb, updatePetSettings]);
+
+  /** 菜单项动作分发（形态无关部分；feed 在 orb 形态由 KKOrb 自身点击回应兜底） */
+  const handleMenuSelect = useCallback(
+    (id: PetMenuItemId) => {
+      if (id === 'board') {
+        setBoardOpen((prev) => {
+          if (!prev) {
+            void fetchUsageReport().catch(() => undefined);
+          }
+          return !prev;
+        });
+        return;
+      }
+      if (id === 'voice') {
+        if (voiceInput.sttAvailable) {
+          voiceInput.toggleRecording();
+        }
+        return;
+      }
+      if (id === 'feed') {
+        // info 菜单显式喂食跳过冷却（双击保留冷却防连点）
+        interaction.feed({ force: true });
+        return;
+      }
+      if (id === 'settings') {
+        void fetchOpenSettings().catch(() => undefined);
+        return;
+      }
+      if (id === 'skin') {
+        handleSkinToggle();
+        return;
+      }
+      if (id === 'hide') {
+        void fetchPetHide().catch(() => undefined);
+        return;
+      }
+      if (id === 'quit') {
+        void fetchPetClose().catch(() => undefined);
+        return;
+      }
+      // info weather/balance 二期接入（依赖宿主 API），置灰不响应
+    },
+    [voiceInput, interaction, fetchOpenSettings, fetchPetHide, fetchPetClose, fetchUsageReport, handleSkinToggle],
+  );
+
+  /** 右键菜单项列表（切换项按当前形态显示目标名） */
+  const menuItems = useMemo(
+    () => [
+      { id: 'board' as const, label: boardOpen ? '收起用量看板' : '用量看板' },
+      ...(isOrb
+        ? []
+        : [{ id: 'voice' as const, label: '语音输入', disabled: !voiceInput.sttAvailable }]),
+      ...(isOrb
+        ? []
+        : [{ id: 'feed' as const, label: '喂食' }]),
+      { id: 'weather' as const, label: '明日天气（即将上线）', disabled: true },
+      { id: 'balance' as const, label: '余额查询（即将上线）', disabled: true },
+      { id: 'settings' as const, label: '桌宠设置', separatedBefore: true },
+      { id: 'skin' as const, label: isOrb ? '切换为鲸鱼娘' : '切换为精灵球' },
+      { id: 'hide' as const, label: '隐藏桌宠' },
+      { id: 'quit' as const, label: '退出桌宠' },
+    ],
+    [boardOpen, voiceInput.sttAvailable, isOrb],
+  );
+
   /** 贴边态渲染：本体隐藏仅展示贴边图（热区命中由根 mousemove 判定） */
   if (peekSide) {
     return (
@@ -480,41 +518,57 @@ export const WhalePet: React.FC = () => {
           onClose={() => setBoardOpen(false)}
         />
       )}
-      <PetLayer $x={petLayout.x} $y={petLayout.y} $size={petSize}>
-        <StageBox>
-          <PetBubble message={bubbleText} onClick={handleBubbleCopy} />
-          {voiceInput.sttAvailable && (
-            <MicToggle
-              onClick={(e) => {
-                e.stopPropagation();
-                voiceInput.toggleRecording();
-              }}
-              title={voiceInput.recording ? '停止并识别' : '语音输入'}
-            >
-              {voiceInput.recording ? '⏹' : voiceInput.transcribing ? '…' : '🎤'}
-            </MicToggle>
-          )}
-          {settings?.costEnabled && usageReport && usageReport.recent24h.turns > 0 && (
-            <BoardToggle
-              onClick={handleBoardToggle}
-              title="用量看板"
-            >
-              📊
-            </BoardToggle>
-          )}
-          <PetStage
-            ref={stageRef}
-            size={petSize}
-            onPointerDown={interaction.onPointerDown}
-            onPointerMove={interaction.onPointerMove}
-            onPointerUp={interaction.onPointerUp}
-            onPointerCancel={interaction.onPointerCancel}
-            onClick={interaction.onClick}
-            onDoubleClick={interaction.onDoubleClick}
-            onContextMenu={handleStageContextMenu}
-          />
-        </StageBox>
-      </PetLayer>
+      {/* 🐳 鲸鱼娘本体（orb 形态不渲染） */}
+      {!isOrb && (
+        <PetLayer $x={petLayout.x} $y={petLayout.y} $size={petEdge}>
+          <StageBox>
+            <PetBubble message={bubbleText} onClick={handleBubbleCopy} />
+            {voiceInput.sttAvailable && (
+              <MicToggle
+                onClick={(e) => {
+                  e.stopPropagation();
+                  voiceInput.toggleRecording();
+                }}
+                title={voiceInput.recording ? '停止并识别' : '语音输入'}
+                data-pet-hit
+              >
+                {voiceInput.recording ? '⏹' : voiceInput.transcribing ? '…' : '🎤'}
+              </MicToggle>
+            )}
+            {settings?.costEnabled && usageReport && usageReport.recent24h.turns > 0 && (
+              <BoardToggle
+                onClick={handleBoardToggle}
+                title="用量看板"
+                data-pet-hit
+              >
+                📊
+              </BoardToggle>
+            )}
+            <PetStage
+              ref={stageRef}
+              size={petSize}
+              onPointerDown={interaction.onPointerDown}
+              onPointerMove={interaction.onPointerMove}
+              onPointerUp={interaction.onPointerUp}
+              onPointerCancel={interaction.onPointerCancel}
+              onClick={interaction.onClick}
+              onDoubleClick={interaction.onDoubleClick}
+              onContextMenu={handleStageContextMenu}
+            />
+          </StageBox>
+        </PetLayer>
+      )}
+      {/* ⚪ 精灵球形态（复用原版 KKOrb 本地交互；菜单与鲸鱼娘同源） */}
+      {isOrb && (
+        <OrbPet
+          layout={petLayout}
+          petWindow={petWindow}
+          boardOpen={boardOpen}
+          onBoardClose={handleBoardClose}
+          menuItems={menuItems}
+          onMenuSelect={handleMenuSelect}
+        />
+      )}
       {contextMenu && (
         <PetContextMenu
           x={contextMenu.x}

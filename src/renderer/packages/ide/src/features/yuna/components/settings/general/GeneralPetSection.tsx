@@ -12,8 +12,6 @@ import { useI18n } from '../../../i18n';
 import { Section, SectionTitle, CardDesc, ToggleRow, ToggleTextCol, ToggleLabel, FieldHint } from './generalPetSection.styles';
 import { GeneralPetSoundFields } from './GeneralPetSoundFields';
 import { GeneralPetBehaviorFields } from './GeneralPetBehaviorFields';
-import { GeneralPetPricingFields } from './GeneralPetPricingFields';
-import { GeneralPetPeakFields } from './GeneralPetPeakFields';
 
 /** 桌宠区块入参（与同目录区块一致的签名） */
 interface GeneralPetSectionProps {
@@ -135,10 +133,6 @@ export function GeneralPetSection(_props: GeneralPetSectionProps) {
 			<GeneralPetSoundFields {...soundProps} />
 
 			<GeneralPetBehaviorFields {...behaviorProps} />
-
-			<GeneralPetPricingFields settings={settings} saving={saving} persistField={persistField} />
-
-			<GeneralPetPeakFields settings={settings} saving={saving} persistField={persistField} />
 		</Section>
 	);
 }

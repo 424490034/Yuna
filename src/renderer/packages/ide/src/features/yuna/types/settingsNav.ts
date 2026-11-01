@@ -12,7 +12,7 @@ import type { AppAppearanceSettings } from '../utils/appearanceSettings';
 import type { CapabilitySettings } from '../../../../../../../shared/ide/capabilitySettings';
 import type { StartupWindowPreference } from '../utils/preferencesSettings';
 
-/** 设置页导航 id（多 tab 整合后的 7 个一级导航） */
+/** 设置页导航 id（多 tab 整合后的 8 个一级导航） */
 export type SettingsNavId =
   | 'general'
   | 'models'
@@ -20,6 +20,7 @@ export type SettingsNavId =
   | 'search'
   | 'ecosystem'
   | 'tools'
+  | 'pet'
   | 'diagnostics';
 
 /** 与 `app:requestOpenSettings` 白名单及侧栏顺序保持一致，供运行时校验导航 id */
@@ -30,6 +31,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'search',
   'ecosystem',
   'tools',
+  'pet',
   'diagnostics',
 ];
 
@@ -40,6 +42,7 @@ export type SettingsNavTabId =
   | 'editor'
   | 'autoUpdate'
   | 'models'
+  | 'modelPricing'
   | 'plan'
   | 'agents'
   | 'prompts'

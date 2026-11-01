@@ -319,6 +319,8 @@ contextBridge.exposeInMainWorld('electron', {
         func(payload);
       };
       ipcRenderer.on(PET_DESKTOP_EVENT_CHANNEL, subscription);
+      // info 订阅就绪即请求主进程补推设置快照（消除 ready-to-show 早于渲染层订阅的竞态丢推）
+      ipcRenderer.send(IpcMainKey.PetSettingsSync);
 
       return () => {
         ipcRenderer.removeListener(PET_DESKTOP_EVENT_CHANNEL, subscription);

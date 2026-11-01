@@ -7,6 +7,7 @@ export type PetMenuItemId =
   | 'voice'
   | 'feed'
   | 'settings'
+  | 'skin'
   | 'hide'
   | 'quit'
   | 'weather'
@@ -157,6 +158,7 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
         $x={x}
         $y={y}
         onPointerDown={(e) => e.stopPropagation()}
+        data-pet-hit
       >
         {items.map((item) => (
           <React.Fragment key={item.id}>

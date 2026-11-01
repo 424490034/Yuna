@@ -7,6 +7,9 @@ export const PET_WINDOW_H_PADDING_PX = 40;
 /** 宠物窗口最小宽度（px） */
 export const PET_WINDOW_MIN_WIDTH_PX = 320;
 
+/** 精灵球形态宠物边长（px，固定规格） */
+export const ORB_PET_SIZE = 112;
+
 /** 看板面板尺寸（shell 含内边距；预留渲染误差缓冲） */
 export const PET_BOARD_PANEL = { width: 592, height: 480 };
 
@@ -86,25 +89,6 @@ export const windowPointToPetPoint = (
     x: winX + (width - size) / 2,
     y: winY + PET_BUBBLE_RESERVED_PX,
   };
-};
-
-/** 尺寸变化后的窗口边界（保持宠物底部中心不动，clamp 到工作区） */
-export const resizePetWindowBounds = (
-  current: WindowRect,
-  nextSize: number,
-  workArea: WorkAreaRect,
-): WindowRect => {
-  const centerX = current.x + current.width / 2;
-  const bottomY = current.y + current.height;
-  const next = petWindowSize(nextSize);
-  const point = clampWindowPoint(
-    centerX - next.width / 2,
-    bottomY - next.height,
-    next.width,
-    next.height,
-    workArea,
-  );
-  return { ...point, ...next };
 };
 
 /** 由宠物位置构建完整窗口边界（clamp 到工作区） */

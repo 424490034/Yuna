@@ -255,17 +255,36 @@ const truncate = (text: string, max: number): string => {
 /** 桌宠窗口引用（由 routerWin/kkDesktop/win.ts 注册/注销） */
 let petWindow: BrowserWindow | null = null;
 
-/** 注册桌宠窗口引用（创建时调用；传 null 注销） */
+/** 注册桌宠窗口引用（创建时调用；传 null 注销；globalThis 跨 chunk 共享） */
 export function registerPetWindow(win: BrowserWindow | null): void {
   petWindow = win;
+  (globalThis as Record<string, unknown>)[PET_WINDOW_GLOBAL_KEY] = {
+    get: () => (petWindow && !petWindow.isDestroyed() ? petWindow : null),
+  };
 }
+
+/** 跨 chunk 共享键（打包器代码分割下 win.ts 与 nodeServer handler 可能各持模块副本，经 globalThis 统一） */
+const PET_WINDOW_GLOBAL_KEY = '__yunaPetWindow__';
+
+/** 读取当前桌宠窗口（globalThis 优先，回退模块内引用） */
+const readPetWindow = (): BrowserWindow | null => {
+  const shared = (globalThis as Record<string, unknown>)[PET_WINDOW_GLOBAL_KEY];
+  if (shared && typeof shared === 'object') {
+    const win = (shared as { get?: () => BrowserWindow | null }).get;
+    if (typeof win === 'function') {
+      return win();
+    }
+  }
+  return petWindow && !petWindow.isDestroyed() ? petWindow : null;
+};
 
 /** 推送事件到桌宠窗口 */
 const pushEvent = (event: PetIdeEvent): void => {
-  if (!petWindow || petWindow.isDestroyed()) {
+  const win = readPetWindow();
+  if (!win || win.isDestroyed()) {
     return;
   }
-  petWindow.webContents.send(PET_DESKTOP_EVENT_CHANNEL, event);
+  win.webContents.send(PET_DESKTOP_EVENT_CHANNEL, event);
 };
 
 /** 构建并推送用量报表（挂载首次拉取与看板打开刷新共用） */
