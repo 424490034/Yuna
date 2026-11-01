@@ -14418,12 +14418,32 @@ function readIdeChatEventThreadId(payload: unknown): string {
 // info 导出供团队编排器轮末收口复用（团队轮与主轮/子代理轮同门同累计器）
 export const costGateStore = createCostGateStore();
 
+/** 全局 chat 事件观察者（桌宠联动等旁路消费；观察者异常不影响窗口推送） */
+type IdeChatEventObserver = (payload: unknown) => void;
+const ideChatEventObservers = new Set<IdeChatEventObserver>();
+
+/** 注册全局 chat 事件观察者（返回取消函数；事件含 tool_call/tool_result/done/error/审批门等全量流） */
+export function addIdeChatEventObserver(observer: IdeChatEventObserver): () => void {
+  ideChatEventObservers.add(observer);
+  return () => {
+    ideChatEventObservers.delete(observer);
+  };
+}
+
 /** 推送事件到发起 IDE 窗口（子窗口事件留在子窗口；窗口不存在时回退宿主，仍无则静默丢弃） */
 export function pushIdeChatEvent(yunaWinId: string, payload: unknown): void {
   // info 先通知线程事件订阅者（无 UI 渠道按线程消费）；订阅者异常不影响窗口推送
   const eventThreadId = readIdeChatEventThreadId(payload);
   if (eventThreadId) {
     emitIdeChatThreadEvent(eventThreadId, payload);
+  }
+  // info 通知全局观察者（桌宠联动等旁路消费；异常隔离）
+  for (const observer of ideChatEventObservers) {
+    try {
+      observer(payload);
+    } catch {
+      // info 观察者异常静默（不阻断事件主链路）
+    }
   }
   // info 优先发给发起窗口自身：editor/终端等子窗口发起的会话，审批卡与流式事件必须回到发起窗口
   const direct = getYunaWindowById(yunaWinId);

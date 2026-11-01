@@ -62,6 +62,20 @@ export type PetEventHandlers = {
   handleNightCare: () => void;
   /** 随机小剧场到点 */
   handleTheater: () => void;
+  /** 工具级事件（深度联动） */
+  handleToolEvent: (payload: {
+    threadId: string;
+    phase: 'start' | 'done' | 'fail';
+    toolLabel: string;
+    summary: string;
+    durationMs?: number;
+  }) => void;
+  /** 里程碑事件（git 提交/测试通过庆祝） */
+  handleMilestone: (payload: { kind: 'git-commit' | 'tests-pass'; text: string; threadId: string | null }) => void;
+  /** 等待人工交互（输入/审批门） */
+  handleInteraction: (payload: { threadId: string; kind: 'input' | 'approval'; title: string }) => void;
+  /** 轮次失败安慰 */
+  handleTurnFailed: (payload: { threadId: string; title: string; error: string }) => void;
 };
 
 /** 提示音设置切片形状 */
@@ -260,6 +274,103 @@ export const usePetEventHandlers = ({
     [animation, workOutput],
   );
 
+  /** 工具节流表（同工具 start/done 气泡间隔 <1.2s 不重复播） */
+  const lastToolBubbleAtRef = useRef(0);
+
+  /** 工具级事件（工作中插播细节动画+简短气泡；节流防刷屏） */
+  const handleToolEvent = useCallback(
+    (payload: {
+      threadId: string;
+      phase: 'start' | 'done' | 'fail';
+      toolLabel: string;
+      summary: string;
+      durationMs?: number;
+    }) => {
+      if (!animation.isWorkingRef.current) {
+        return;
+      }
+      // info 节流：1.2s 内只播一次细节气泡（高频工具流防刷屏）
+      const now = Date.now();
+      if (now - lastToolBubbleAtRef.current < 1200) {
+        return;
+      }
+      lastToolBubbleAtRef.current = now;
+      if (payload.phase === 'start') {
+        animation.showMessage(`${payload.toolLabel}…${payload.summary}`);
+        if (payload.toolLabel === '跑命令') {
+          animation.playWorkSpecial(ANIMATION_GROUPS.workTimeoutShort);
+        }
+        return;
+      }
+      if (payload.phase === 'fail') {
+        animation.showMessage(`${payload.toolLabel} 出问题了…`);
+        animation.playWorkSpecial(ANIMATION_GROUPS.workDisturbed);
+        return;
+      }
+      // info done：不播气泡（成功是常态），仅节流重置
+    },
+    [animation],
+  );
+
+  /** 里程碑庆祝（git 提交/测试通过；打断待机播庆祝动画+统计气泡） */
+  const handleMilestone = useCallback(
+    (payload: { kind: 'git-commit' | 'tests-pass'; text: string; threadId: string | null }) => {
+      // info 总开关关闭时静默
+      if (settingsRef.current && !settingsRef.current.enabled) {
+        return;
+      }
+      /** 提示音设置切片 */
+      const soundOptions = resolveSoundOptions(settingsRef.current);
+      playSuccess(soundOptions);
+      const head = payload.kind === 'git-commit' ? '提交完成！🎉\n' : '测试全过！🎉\n';
+      const threadId = payload.threadId ?? undefined;
+      animation.showMessage(`${head}${payload.text}`, threadId);
+      speak(payload.kind === 'git-commit' ? '提交完成，干得漂亮' : '测试全部通过');
+      if (animation.isWorkingRef.current) {
+        animation.playWorkSpecial('女仆屈膝礼仪');
+      } else {
+        animation.playSpecial(ANIMATION_GROUPS.workEnd);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [animation, settingsRef],
+  );
+
+  /** 等待人工交互（输入/审批门；比轮询快，气泡可点击跳转） */
+  const handleInteraction = useCallback(
+    (payload: { threadId: string; kind: 'input' | 'approval'; title: string }) => {
+      if (!animation.isWorkingRef.current) {
+        return;
+      }
+      const text =
+        payload.kind === 'approval'
+          ? `${payload.title} 需要你确认工具执行～`
+          : `${payload.title} 在等你输入呢～`;
+      animation.showMessage(text, payload.threadId);
+      speak(payload.kind === 'approval' ? '需要你确认工具执行' : '在等你输入呢');
+    },
+    [animation, speak],
+  );
+
+  /** 轮次失败安慰（错误摘要气泡+安慰台词） */
+  const handleTurnFailed = useCallback(
+    (payload: { threadId: string; title: string; error: string }) => {
+      /** 提示音设置切片 */
+      const soundOptions = resolveSoundOptions(settingsRef.current);
+      playFail(soundOptions);
+      const head = payload.error ? `：${payload.error.slice(0, 40)}` : '';
+      animation.showMessage(`出错了…别灰心\n${payload.title}${head}`, payload.threadId);
+      speak('出错了，别灰心，我们一起看看');
+      if (animation.isWorkingRef.current) {
+        animation.playWorkSpecial(ANIMATION_GROUPS.workDisturbed);
+      } else {
+        animation.playSpecial(ANIMATION_GROUPS.workDisturbed);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [animation, settingsRef],
+  );
+
   /** 本地提醒事件（番茄钟/深夜关怀/小剧场统一入口） */
   const handleNotice = useCallback(
     (kind: 'pomodoro' | 'night-care' | 'theater', text: string) => {
@@ -324,5 +435,9 @@ export const usePetEventHandlers = ({
     handlePomodoro,
     handleNightCare,
     handleTheater,
+    handleToolEvent,
+    handleMilestone,
+    handleInteraction,
+    handleTurnFailed,
   };
 };

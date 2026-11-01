@@ -185,6 +185,10 @@ export const WhalePet: React.FC = () => {
     handlePomodoro,
     handleNightCare,
     handleTheater,
+    handleToolEvent,
+    handleMilestone,
+    handleInteraction,
+    handleTurnFailed,
   } = usePetEventHandlers({ animation, settings: { settings, settingsRef }, reminderSettingsRef, workOutput });
 
   /** 位置记忆写入（拖动松手持久化宠物屏幕坐标，fire-and-forget） */
@@ -401,6 +405,10 @@ export const WhalePet: React.FC = () => {
       setUsageReport(report);
     }, []),
     onSettings: () => undefined,
+    onToolEvent: handleToolEvent,
+    onMilestone: handleMilestone,
+    onInteraction: handleInteraction,
+    onTurnFailed: handleTurnFailed,
   });
 
   /** 本地提醒调度（interval + 时间戳判定） */

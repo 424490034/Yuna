@@ -792,6 +792,13 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
           ),
         };
       }
+      // info 提交成功埋点：通知桌宠里程碑（动态 import 防循环依赖；失败静默不阻塞返回）
+      try {
+        const { emitPetGitCommit } = await import('../../../petDesktop/petDeepBridge');
+        emitPetGitCommit(message || (amend ? '修补提交' : '提交'), probe.topLevel);
+      } catch {
+        // info 桌宠通知失败不影响提交结果
+      }
       return { ok: true };
     }
 
