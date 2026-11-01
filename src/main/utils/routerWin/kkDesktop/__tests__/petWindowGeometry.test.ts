@@ -2,7 +2,7 @@ import {
   PET_BUBBLE_RESERVED_PX,
   PET_WINDOW_MIN_WIDTH_PX,
   PET_WINDOW_H_PADDING_PX,
-  PET_BOARD_WINDOW,
+  PET_BOARD_PANEL,
   petWindowSize,
   clampWindowPoint,
   petPointToWindowPoint,
@@ -10,6 +10,7 @@ import {
   buildPetWindowBounds,
   detectWindowEdge,
   resizePetWindowBounds,
+  planBoardLayout,
 } from '../petWindowGeometry';
 
 /** 固定工作区（1920x1080 @ 0,0） */
@@ -119,10 +120,73 @@ describe('petWindowGeometry', () => {
     });
   });
 
-  describe('PET_BOARD_WINDOW', () => {
-    it('看板模式窗口容纳看板尺寸', () => {
-      expect(PET_BOARD_WINDOW.width).toBeGreaterThanOrEqual(560 + 32);
-      expect(PET_BOARD_WINDOW.height).toBeGreaterThanOrEqual(320 + 48);
+  describe('planBoardLayout', () => {
+    /** 屏幕中下方的宠物（头顶空间充足且远离左右缘） */
+    const petBottomCenter = { x: 830, y: 700, width: 260, height: 260 };
+    /** 靠上居中的宠物（头顶放不下，脚下/左右可用） */
+    const petTopCenter = { x: 830, y: 8, width: 260, height: 260 };
+
+    it('头顶空间充足时看板在宠物上方且不相交', () => {
+      const plan = planBoardLayout(petBottomCenter, WORK_AREA);
+      const boardRect = {
+        x: plan.window.x + plan.board.x,
+        y: plan.window.y + plan.board.y,
+        width: PET_BOARD_PANEL.width,
+        height: PET_BOARD_PANEL.height,
+      };
+      const petRect = {
+        x: plan.window.x + plan.pet.x,
+        y: plan.window.y + plan.pet.y,
+        width: 260,
+        height: 260,
+      };
+      expect(boardRect.y + boardRect.height).toBeLessThanOrEqual(petRect.y);
+      expect(rectsIntersect(boardRect, petRect)).toBe(false);
+    });
+
+    it('头顶放不下时回退左右或脚下且不相交', () => {
+      const plan = planBoardLayout(petTopCenter, WORK_AREA);
+      const boardRect = {
+        x: plan.window.x + plan.board.x,
+        y: plan.window.y + plan.board.y,
+        width: PET_BOARD_PANEL.width,
+        height: PET_BOARD_PANEL.height,
+      };
+      const petRect = {
+        x: plan.window.x + plan.pet.x,
+        y: plan.window.y + plan.pet.y,
+        width: 260,
+        height: 260,
+      };
+      expect(rectsIntersect(boardRect, petRect)).toBe(false);
+    });
+
+    it('窗口完整容纳宠物与看板（两者均不出窗口）', () => {
+      const plan = planBoardLayout(petBottomCenter, WORK_AREA);
+      expect(plan.pet.x).toBeGreaterThanOrEqual(0);
+      expect(plan.pet.y).toBeGreaterThanOrEqual(0);
+      expect(plan.pet.x + 260).toBeLessThanOrEqual(plan.window.width);
+      expect(plan.pet.y + 260).toBeLessThanOrEqual(plan.window.height);
+      expect(plan.board.x).toBeGreaterThanOrEqual(0);
+      expect(plan.board.y).toBeGreaterThanOrEqual(0);
+      expect(plan.board.x + PET_BOARD_PANEL.width).toBeLessThanOrEqual(plan.window.width);
+      expect(plan.board.y + PET_BOARD_PANEL.height).toBeLessThanOrEqual(plan.window.height);
+    });
+
+    it('窗口 clamp 到工作区内', () => {
+      const plan = planBoardLayout(petBottomCenter, WORK_AREA);
+      expect(plan.window.x).toBeGreaterThanOrEqual(WORK_AREA.x);
+      expect(plan.window.y).toBeGreaterThanOrEqual(WORK_AREA.y);
+      expect(plan.window.x + plan.window.width).toBeLessThanOrEqual(WORK_AREA.x + WORK_AREA.width);
+      expect(plan.window.y + plan.window.height).toBeLessThanOrEqual(WORK_AREA.y + WORK_AREA.height);
     });
   });
 });
+
+/** 判定两矩形相交（测试辅助） */
+function rectsIntersect(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}

@@ -176,6 +176,14 @@ export type IdeWindowApi = {
   ) => () => void;
 };
 
+/** 桌宠铺放布局负载（board 为 null 表示宠物模式） */
+export type PetBoardLayoutPayload = {
+  /** 看板左上角窗口内坐标（null=宠物模式） */
+  board: { x: number; y: number } | null;
+  /** 宠物左上角窗口内坐标 */
+  pet: { x: number; y: number };
+};
+
 /** 桌宠事件与窗口控制 API（主进程 petIdeEventBridge 推送 + 窗口控制 IPC） */
 export type PetSafeEventApi = {
   onEvent: (func: (payload: unknown) => void) => () => void;
@@ -187,6 +195,8 @@ export type PetSafeEventApi = {
   wakeWindow: () => Promise<{ petX: number | null; petY: number | null }>;
   /** 窗口尺寸同步：宠物尺寸变化或看板模式切换 */
   setWindowSize: (payload: { size?: number; board?: boolean }) => Promise<boolean>;
+  /** 订阅铺放布局推送（宠物/看板窗口内坐标） */
+  onBoardLayout: (func: (payload: PetBoardLayoutPayload) => void) => () => void;
 };
 
 declare global {

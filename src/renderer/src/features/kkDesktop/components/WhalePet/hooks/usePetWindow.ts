@@ -1,7 +1,15 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 /** 贴边方向 */
 export type PeekSide = 'left' | 'right';
+
+/** 铺放布局（主进程规划：board 为 null 表示宠物模式） */
+export type BoardLayout = {
+  /** 看板左上角窗口内坐标（null=宠物模式） */
+  board: { x: number; y: number } | null;
+  /** 宠物左上角窗口内坐标 */
+  pet: { x: number; y: number };
+};
 
 /** 拖动落定信息（side 非 null 表示贴边，petX/petY 为 null） */
 export type PetDragSettle = {
@@ -32,6 +40,8 @@ export type PetWindowController = {
   syncSize: (size: number) => void;
   /** 同步看板模式窗口边界 */
   syncBoard: (open: boolean) => void;
+  /** 主进程铺放布局（null=未收到推送；board 为 null 表示宠物模式） */
+  layout: BoardLayout | null;
 };
 
 /** 宠物窗口位置代理（实体小窗：拖动/贴边/尺寸经 IPC 由主进程执行） */
@@ -82,5 +92,16 @@ export const usePetWindow = (options: PetWindowOptions): PetWindowController => 
     window.electron?.pet.setWindowSize({ board: open }).catch(() => undefined);
   }, []);
 
-  return { dragStart, dragMove, dragEnd, wake, syncSize, syncBoard };
+  /** 主进程铺放布局订阅（模式切换/首帧时刷新宠物与看板坐标） */
+  const [layout, setLayout] = useState<BoardLayout | null>(null);
+  useEffect(() => {
+    const unsubscribe = window.electron?.pet.onBoardLayout?.((payload) => {
+      setLayout(payload);
+    });
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
+
+  return { dragStart, dragMove, dragEnd, wake, syncSize, syncBoard, layout };
 };

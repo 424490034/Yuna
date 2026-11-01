@@ -11,11 +11,11 @@ import {
   buildPetWindowBounds,
   clampWindowPoint,
   detectWindowEdge,
+  planBoardLayout,
   resizePetWindowBounds,
   windowPointToPetPoint,
-  PET_BOARD_WINDOW,
 } from './petWindowGeometry';
-import type { WindowRect } from './petWindowGeometry';
+import type { BoardLayoutPlan, WindowRect } from './petWindowGeometry';
 import type { PetDesktopStatus } from './types';
 
 /** 桌宠窗口实例 */
@@ -26,6 +26,9 @@ let prePeekBounds: WindowRect | null = null;
 
 /** 拖动会话基点（拖动期间首个 move 记录；null=不在拖动会话） */
 let dragBaseBounds: WindowRect | null = null;
+
+/** 当前宠物窗口内坐标（宠物模式下渲染层铺放宠物用；看板切换后刷新） */
+let currentPetInWindow = { x: 0, y: 0 };
 
 /** 当前工作区矩形 */
 const currentWorkArea = () => screen.getPrimaryDisplay().workArea;
@@ -121,28 +124,58 @@ function registerPetWindowIpc(): void {
     return { petX: petPoint.x, petY: petPoint.y };
   });
 
-  // 窗口尺寸同步：宠物尺寸变化 / 看板模式切换（宠物模式边界始终记忆）
+  // 窗口尺寸同步：宠物尺寸变化 / 看板模式切换
   ipcMain.handle(
     IpcMainKey.PetSetWindowSize,
-    (_event, payload: { size?: number; board?: boolean }) => {
+    (_event, payload: { size?: number; board?: boolean }): boolean => {
       if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
         return false;
       }
+      const workArea = currentWorkArea();
       if (payload?.board) {
+        // 看板模式：从当前窗口反解宠物屏幕坐标，规划"宠物+看板"并集窗口
         const current = kkDesktopWin.getBounds();
-        const centerX = current.x + current.width / 2;
-        const bottomY = current.y + current.height;
-        const x = Math.round(centerX - PET_BOARD_WINDOW.width / 2);
-        const y = Math.round(bottomY - PET_BOARD_WINDOW.height);
-        kkDesktopWin.setBounds({ x, y, ...PET_BOARD_WINDOW });
+        const size = getPetSettingsStore().getSettings().size;
+        const petPoint = windowPointToPetPoint(current.x, current.y, size);
+        const plan = planBoardLayout(
+          { x: petPoint.x, y: petPoint.y, width: size, height: size },
+          workArea,
+        );
+        applyBoardPlan(plan);
         return true;
       }
       const size = Math.max(40, Math.min(400, Math.round(Number(payload?.size) || 260)));
-      const next = resizePetWindowBounds(kkDesktopWin.getBounds(), size, currentWorkArea());
+      const next = resizePetWindowBounds(kkDesktopWin.getBounds(), size, workArea);
       kkDesktopWin.setBounds(next);
+      currentPetInWindow = {
+        x: Math.round((next.width - size) / 2),
+        y: next.height - size,
+      };
+      pushBoardLayout(null);
       return true;
     },
   );
+}
+
+/** 应用看板布局：窗口切到并集边界并记录宠物/看板窗口内坐标，推送渲染层铺放 */
+function applyBoardPlan(plan: BoardLayoutPlan): void {
+  if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
+    return;
+  }
+  kkDesktopWin.setBounds(plan.window);
+  currentPetInWindow = plan.pet;
+  pushBoardLayout(plan.board);
+}
+
+/** 推送看板布局（null=回到宠物模式，渲染层恢复铺放）；随 ready-to-show 与模式切换触发 */
+function pushBoardLayout(board: { x: number; y: number } | null): void {
+  if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
+    return;
+  }
+  void kkDesktopWin.webContents.send(IpcMainKey.PetBoardLayout, {
+    board,
+    pet: currentPetInWindow,
+  });
 }
 
 /** 创建桌宠窗口（实体小窗：窗口原生响应鼠标，顶部预留气泡区，无穿透层） */
@@ -196,7 +229,9 @@ function createKKDesktopWin(): BrowserWindow {
     kkDesktopWin?.show();
     kkDesktopWin?.setAlwaysOnTop(true, 'screen-saver');
     // info 实体窗口原生响应鼠标，不设置穿透
+    // info 首帧推送设置快照与宠物铺放坐标（渲染层按坐标摆放宠物）
     pushPetSettingsSnapshot();
+    pushBoardLayout(null);
   });
   kkDesktopWin.on('blur', () => {
     if (kkDesktopWin && !kkDesktopWin.isDestroyed()) {

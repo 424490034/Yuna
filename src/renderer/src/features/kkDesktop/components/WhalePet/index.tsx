@@ -39,12 +39,11 @@ const PetRoot = styled.div`
   -webkit-app-region: drag;
 `;
 
-/** 宠物区（锚定窗口底部、水平居中；原生接收指针事件） */
-const PetLayer = styled.div<{ $size: number }>`
+/** 宠物区（主进程铺放坐标定位；原生接收指针事件） */
+const PetLayer = styled.div<{ $x: number; $y: number; $size: number }>`
   position: absolute;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
+  left: ${({ $x }) => $x}px;
+  top: ${({ $y }) => $y}px;
   width: ${({ $size }) => $size}px;
   height: ${({ $size }) => $size}px;
   -webkit-app-region: no-drag;
@@ -291,6 +290,13 @@ export const WhalePet: React.FC = () => {
     setBoardOpen(false);
   }, []);
 
+  /** 铺放坐标：宠物默认底部居中（主进程布局推送前兜底），看板用主进程规划坐标 */
+  const petLayout = useMemo(
+    () => petWindow.layout?.pet ?? { x: Math.round((window.innerWidth - petSize) / 2), y: window.innerHeight - petSize },
+    [petWindow.layout, petSize],
+  );
+  const boardLayout = boardOpen ? petWindow.layout?.board ?? null : null;
+
   /** 指针/睡眠/拖动交互（拖动经窗口代理转发主进程移动窗口） */
   const interaction = usePetInteractions({
     animation,
@@ -461,18 +467,20 @@ export const WhalePet: React.FC = () => {
     <PetRoot>
       {/* 📊 看板打开时的外部点击遮罩（位于宠物层之下；点击看板与宠物以外的区域即关闭） */}
       {boardOpen && <BoardBackdrop onClick={handleBoardClose} />}
-      {/* 📊 用量看板弹层（costEnabled 开启且有数据时可在宠物上方触发） */}
-      {boardOpen && usageReport && (
+      {/* 📊 用量看板弹层（主进程规划铺放坐标：头顶→左右→脚下） */}
+      {boardOpen && usageReport && boardLayout && (
         <UsageBoard
           hours={usageReport.hours}
           days={usageReport.days}
           recent24h={usageReport.recent24h}
           today={usageReport.today}
           cacheHitRate={usageReport.cacheHitRate}
+          $x={boardLayout.x}
+          $y={boardLayout.y}
           onClose={() => setBoardOpen(false)}
         />
       )}
-      <PetLayer $size={petSize}>
+      <PetLayer $x={petLayout.x} $y={petLayout.y} $size={petSize}>
         <StageBox>
           <PetBubble message={bubbleText} onClick={handleBubbleCopy} />
           {voiceInput.sttAvailable && (

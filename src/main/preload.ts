@@ -337,6 +337,17 @@ contextBridge.exposeInMainWorld('electron', {
     // info 窗口尺寸同步：宠物尺寸变化或看板模式切换
     setWindowSize: (payload: { size?: number; board?: boolean }): Promise<boolean> =>
       ipcRenderer.invoke(IpcMainKey.PetSetWindowSize, payload),
+    // info 订阅铺放布局推送（宠物/看板窗口内坐标；board 为 null 表示宠物模式）
+    onBoardLayout: (func: (payload: { board: { x: number; y: number } | null; pet: { x: number; y: number } }) => void) => {
+      const subscription = (_event: IpcRendererEvent, payload: { board: { x: number; y: number } | null; pet: { x: number; y: number } }) => {
+        func(payload);
+      };
+      ipcRenderer.on(IpcMainKey.PetBoardLayout, subscription);
+
+      return () => {
+        ipcRenderer.removeListener(IpcMainKey.PetBoardLayout, subscription);
+      };
+    },
   },
   // remote,
   store: {

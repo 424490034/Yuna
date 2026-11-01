@@ -211,6 +211,10 @@ export function injectBrowserMock(): void {
         warn('pet.setWindowSize');
         return false;
       },
+      onBoardLayout: (_func: (payload: { board: { x: number; y: number } | null; pet: { x: number; y: number } }) => void) => {
+        warn('pet.onBoardLayout');
+        return () => {};
+      },
     },
     edge: mockEdge,
     terminalIntegration: mockTerminalIntegration,

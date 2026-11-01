@@ -12,6 +12,8 @@ export enum IpcMainKey {
   PetWakeWindow = 'pet:wake-window',
   // info 桌宠窗口尺寸同步（渲染层 invoke -> 主进程按宠物尺寸/看板模式重算边界）
   PetSetWindowSize = 'pet:set-window-size',
+  // info 桌宠铺放布局推送（主进程 -> 渲染层；宠物/看板窗口内坐标）
+  PetBoardLayout = 'pet:board-layout',
   // info 后端服务就绪信号（主进程 -> 渲染进程推送）
   BackendReady = 'backend:ready',
   // info 查询后端服务是否就绪（渲染进程 invoke -> 主进程应答）

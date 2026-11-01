@@ -16,12 +16,11 @@ const BUCKET_COLORS = {
   output: '#8b5cf6',
 } as const;
 
-/** 弹层容器（no-drag：挂载于 drag 根容器下，须显式覆盖继承） */
-const BoardShell = styled.div`
+/** 弹层容器（no-drag：挂载于 drag 根容器下，须显式覆盖继承；坐标由主进程铺放规划下发） */
+const BoardShell = styled.div<{ $x: number; $y: number }>`
   position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
+  left: ${({ $x }) => $x}px;
+  top: ${({ $y }) => $y}px;
   width: ${BOARD_WIDTH + 32}px;
   padding: 16px;
   border-radius: 14px;
@@ -145,6 +144,9 @@ export type UsageBoardProps = {
   today: { total: number; tokens: number; turns: number };
   /** 缓存命中率（null=无数据） */
   cacheHitRate: number | null;
+  /** 铺放坐标（主进程规划：窗口内左上角） */
+  $x: number;
+  $y: number;
   /** 关闭回调 */
   onClose: () => void;
 };
@@ -166,13 +168,15 @@ type BucketLike = {
   peak?: number;
 };
 
-/** 三桶堆叠柱状看板（小时/日切换 + 花费/token 指标） */
+/** 三桶堆叠柱状看板（小时/日切换 + 花费/token 指标；铺放坐标由主进程规划） */
 export const UsageBoard: React.FC<UsageBoardProps> = ({
   hours,
   days,
   recent24h,
   today,
   cacheHitRate,
+  $x,
+  $y,
   onClose,
 }) => {
   /** 视图：today-hour / 7d-day */
@@ -231,7 +235,7 @@ export const UsageBoard: React.FC<UsageBoardProps> = ({
   );
 
   return (
-    <BoardShell onClick={handleShellClick}>
+    <BoardShell $x={$x} $y={$y} onClick={handleShellClick}>
       <BoardHeader>
         <BoardTitle>📊 分时段用量</BoardTitle>
         <CloseButton onClick={onClose}>关闭</CloseButton>
