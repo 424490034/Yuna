@@ -91,7 +91,6 @@ import PetDesktopShowFunc from '../../server/ai/petDesktop/show';
 import PetDesktopHideFunc from '../../server/ai/petDesktop/hide';
 import PetDesktopBoundsSetFunc from '../../server/ai/petDesktop/boundsSet';
 import PetDesktopFocusThreadFunc from '../../server/ai/petDesktop/focusThread';
-import PetDesktopForwardHitFunc from '../../server/ai/petDesktop/forwardHit';
 import PetDesktopVoiceStatusFunc from '../../server/ai/petDesktop/voiceStatus';
 import PetSettingsUpdateFunc from '../../server/ai/petDesktop/settings';
 
@@ -253,7 +252,6 @@ export default {
   [NodeIPCServerUrl.PetDesktopHide]: PetDesktopHideFunc,
   [NodeIPCServerUrl.PetDesktopBoundsSet]: PetDesktopBoundsSetFunc,
   [NodeIPCServerUrl.PetDesktopFocusThread]: PetDesktopFocusThreadFunc,
-  [NodeIPCServerUrl.PetDesktopForwardHit]: PetDesktopForwardHitFunc,
   [NodeIPCServerUrl.PetDesktopVoiceStatus]: PetDesktopVoiceStatusFunc,
   [NodeIPCServerUrl.PetSettingsUpdate]: PetSettingsUpdateFunc,
 

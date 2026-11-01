@@ -5,6 +5,7 @@ import {
   registerPetWindow,
   pushPetSettingsSnapshot,
 } from '../../petDesktop/petIdeEventBridge';
+import { initPetMouseGuard } from '../../petDesktop/petMouseGuard';
 import type { PetDesktopStatus } from './types';
 
 /** 桌宠窗口实例 */
@@ -69,14 +70,16 @@ function createKKDesktopWin(): BrowserWindow {
   });
 
   kkDesktopWin.loadURL(KKDesktopPath);
-  // info 注册窗口引用并启动 ide 内核事件桥（幂等，供工作链路动画驱动）
+  // info 注册窗口引用并启动 ide 内核事件桥与鼠标穿透守卫（幂等）
   registerPetWindow(kkDesktopWin);
   initPetIdeEventBridge();
+  initPetMouseGuard();
   kkDesktopWin.once('ready-to-show', () => {
     kkDesktopWin?.setOpacity(1);
     kkDesktopWin?.show();
     kkDesktopWin?.setAlwaysOnTop(true, 'screen-saver');
-    kkDesktopWin?.setIgnoreMouseEvents(true, { forward: true });
+    // info 初始全屏穿透（守卫轮询接管后按光标命中切换）
+    kkDesktopWin?.setIgnoreMouseEvents(true);
     // info 首帧推送当前设置快照（桌宠挂载即生效，避免等待首次设置变更）
     pushPetSettingsSnapshot();
   });
@@ -125,14 +128,6 @@ function getKKDesktopStatus(): PetDesktopStatus {
   return buildStatus();
 }
 
-/** 设置桌宠窗口鼠标穿透（true=全屏穿透，false=宠物区域可交互） */
-function setKKDesktopWinMouseIgnore(forward: boolean): PetDesktopStatus {
-  if (kkDesktopWin && !kkDesktopWin.isDestroyed()) {
-    kkDesktopWin.setIgnoreMouseEvents(forward, { forward: true });
-  }
-  return buildStatus();
-}
-
 /** 获取桌宠窗口实例（未创建/已销毁返回 null） */
 function getKKDesktopWin(): BrowserWindow | null {
   if (kkDesktopWin?.isDestroyed()) {
@@ -147,6 +142,5 @@ export {
   getKKDesktopWin,
   hideKKDesktopWin,
   openKKDesktopWin,
-  setKKDesktopWinMouseIgnore,
   showKKDesktopWin,
 };

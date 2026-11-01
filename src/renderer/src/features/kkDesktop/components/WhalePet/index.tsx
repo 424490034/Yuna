@@ -23,18 +23,13 @@ import { PET_PHRASES, pickPhrase } from './consts/phrases';
 import { clamp } from './utils/schedule';
 import { usePetSettingsUpdate } from '../../../../apis/ai/petDesktop';
 import { usePetVoiceInput } from './hooks/usePetVoiceInput';
+import { usePetHitArea } from './hooks/usePetHitArea';
 
 /** 宠物显示尺寸夹取区间（px，与设置存储/RPC 白名单一致），实际值取设置快照 */
 const PET_SIZE_MIN = 40;
 const PET_SIZE_MAX = 400;
 /** 设置缺失时的兜底尺寸（px） */
 const PET_SIZE_FALLBACK = 260;
-
-/** 桌宠组件入参（全屏穿透架构：拖拽只改宠物坐标，窗口固定） */
-export type WhalePetProps = {
-  /** 穿透控制器（页面级单实例下传；true=穿透 false=可交互） */
-  forwardController: (forward: boolean) => void;
-};
 
 /** 根容器（全屏透明窗口内的定位父级） */
 const PetRoot = styled.div`
@@ -97,7 +92,7 @@ const StageBox = styled.div`
 `;
 
 /** DeepSeek 娘桌宠（全屏点击穿透 + 视口漫游 + 贴边偷看） */
-export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
+export const WhalePet: React.FC = () => {
   /** 动画编排（待机轮播/单次插播/工作轮播） */
   const animation = usePetAnimation();
   const {
@@ -115,6 +110,7 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
 
   /** 语音输入（挂载自检 TTS/STT；麦克风录音 → ide 转写） */
   const voiceInput = usePetVoiceInput();
+
   /** 语音能力提醒已展示标记（每次会话仅提醒一次） */
   const voiceNoticeShownRef = useRef(false);
   /** 最近一次转写文本引用（气泡点击复制源） */
@@ -147,6 +143,9 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
 
   /** 贴边偷看状态（本体隐藏、动画暂停；与漫游互斥） */
   const [peekSide, setPeekSide] = useState<PeekSide | null>(null);
+  /** 拖拽中标记（主进程守卫拖拽期间强制可交互） */
+  const [dragging, setDragging] = useState(false);
+
   /** 贴边前位置记忆（唤出时回到贴边前附近） */
   const prePeekPositionRef = useRef<PetPosition | null>(null);
 
@@ -183,6 +182,7 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
   /** 拖动落定回调（非贴边时持久化位置；贴边时记录位置并暂停动画） */
   const handleDragSettle = useCallback(
     (position: PetPosition, side: PeekSide | null) => {
+      setDragging(false);
       if (!side) {
         // info 非贴边落定：持久化视口坐标（与 usePetRoam 读路径语义一致）
         void updatePetSettings({ data: { posX: position.x, posY: position.y } }).catch(() => undefined);
@@ -203,8 +203,16 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
     onDragStartMove: useCallback(() => {
       setPeekSide(null);
       prePeekPositionRef.current = null;
+      setDragging(true);
     }, []),
     onDragSettle: handleDragSettle,
+  });
+
+  /** 可交互矩形上报（主进程光标守卫数据源） */
+  usePetHitArea({
+    petRect: { x: roam.position.x, y: roam.position.y, size: petSize },
+    peekSide,
+    dragging,
   });
 
   /** 智能跳转控制器（clickToIde 开关与防重复点击在控制器内判定） */
@@ -249,28 +257,6 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
     onWindowDragMove: roam.dragMove,
     onWindowDragEnd: roam.dragEnd,
   });
-
-  /** 宠物区域进入：暂停穿透恢复交互（forward 模式仅转发 mousemove，enter/leave 不可靠） */
-  const handlePetEnter = useCallback(() => {
-    forwardController(false);
-  }, [forwardController]);
-
-  /** 宠物区域离开：恢复穿透 */
-  const handlePetLeave = useCallback(() => {
-    forwardController(true);
-  }, [forwardController]);
-
-  /**
-   * 根容器 mousemove 穿透判定（穿透窗口唯一可靠的事件源）：
-   * 命中宠物 hit 区（本体/气泡/按钮/贴边热区）退出穿透，其余恢复穿透
-   */
-  const handleRootMouseMove = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      const hit = (event.target as HTMLElement | null)?.closest?.('[data-pet-hit]');
-      forwardController(!hit);
-    },
-    [forwardController],
-  );
 
   /** 贴边偷看唤醒（回到贴边前位置并恢复待机动画） */
   const handlePeekWake = useCallback(() => {
@@ -361,13 +347,11 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
   /** 贴边态渲染：本体隐藏仅展示贴边图（热区命中由根 mousemove 判定） */
   if (peekSide) {
     return (
-      <PetRoot onMouseMove={handleRootMouseMove}>
+      <PetRoot>
         <PeekEdge
           side={peekSide}
           size={petSize}
           onWake={handlePeekWake}
-          onEnter={handlePetEnter}
-          onLeave={handlePetLeave}
         />
       </PetRoot>
     );
@@ -377,7 +361,7 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
   const bubbleText = workOutput.displayText || bubbleMessage;
 
   return (
-    <PetRoot onMouseMove={handleRootMouseMove}>
+    <PetRoot>
       {/* 📊 用量看板弹层（costEnabled 开启且有数据时可在宠物上方触发） */}
       {boardOpen && usageReport && (
         <UsageBoard
@@ -390,7 +374,7 @@ export const WhalePet: React.FC<WhalePetProps> = ({ forwardController }) => {
         />
       )}
       <RoamBox $x={roam.position.x} $y={roam.position.y} $frozen={peekSide !== null}>
-        <StageBox data-pet-hit onMouseEnter={handlePetEnter} onMouseLeave={handlePetLeave}>
+        <StageBox>
           <PetBubble message={bubbleText} onClick={handleBubbleCopy} />
           {voiceInput.sttAvailable && (
             <MicToggle

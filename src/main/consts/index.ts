@@ -4,6 +4,8 @@ export enum IpcMainKey {
   MaxMainWindow = 'max-main-window',
   RestoreWindow = 'restore-window',
   ExitMainWindow = 'exit-main-window',
+  // info 桌宠可交互矩形上报（渲染层 -> 主进程；光标轮询穿透判定数据源）
+  PetHitArea = 'pet:hit-area',
   // info 后端服务就绪信号（主进程 -> 渲染进程推送）
   BackendReady = 'backend:ready',
   // info 查询后端服务是否就绪（渲染进程 invoke -> 主进程应答）

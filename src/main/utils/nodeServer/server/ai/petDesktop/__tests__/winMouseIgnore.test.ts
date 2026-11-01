@@ -1,8 +1,9 @@
 ﻿// info 桌宠窗口控制单测：全屏覆盖工作区创建、鼠标穿透切换、状态快照
-// info electron 窗口与屏幕全部 mock
+// info electron 窗口与屏幕全部 mock（含 ipcMain 供鼠标守卫注册通道）
 jest.mock('electron', () => ({
   BrowserWindow: jest.fn(),
-  screen: { getPrimaryDisplay: jest.fn() },
+  screen: { getPrimaryDisplay: jest.fn(), getCursorScreenPoint: jest.fn(() => ({ x: 0, y: 0 })) },
+  ipcMain: { on: jest.fn() },
 }));
 
 // info 避开主进程入口真实初始化
@@ -119,32 +120,7 @@ describe('createKKDesktopWin（经 openKKDesktopWin 触发）', () => {
     );
     expect(readyCall).toBeDefined();
     (readyCall as unknown as [string, () => void])[1]();
-    expect(fakeWin.setIgnoreMouseEvents).toHaveBeenCalledWith(true, {
-      forward: true,
-    });
-  });
-});
-
-describe('setKKDesktopWinMouseIgnore', () => {
-  it('true 时开启穿透，false 时恢复交互，均带 forward 选项', () => {
-    winModule.openKKDesktopWin();
-    fakeWin.setIgnoreMouseEvents.mockClear();
-
-    winModule.setKKDesktopWinMouseIgnore(true);
-    expect(fakeWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, {
-      forward: true,
-    });
-
-    winModule.setKKDesktopWinMouseIgnore(false);
-    expect(fakeWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false, {
-      forward: true,
-    });
-  });
-
-  it('窗口未创建时安全返回状态快照（exists=false）', () => {
-    const status = winModule.setKKDesktopWinMouseIgnore(true);
-    expect(status.exists).toBe(false);
-    expect(fakeWin.setIgnoreMouseEvents).not.toHaveBeenCalled();
+    expect(fakeWin.setIgnoreMouseEvents).toHaveBeenCalledWith(true);
   });
 });
 

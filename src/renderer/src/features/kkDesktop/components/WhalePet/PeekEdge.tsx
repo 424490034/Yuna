@@ -42,10 +42,10 @@ export type PeekEdgeProps = {
   size: number;
   /** 点击唤出回调 */
   onWake: () => void;
-  /** 指针进入热区（暂停穿透，热区可点击） */
-  onEnter: () => void;
-  /** 指针离开热区（恢复穿透） */
-  onLeave: () => void;
+  /** 指针进入热区（可选；穿透已由主进程守卫接管） */
+  onEnter?: () => void;
+  /** 指针离开热区（可选） */
+  onLeave?: () => void;
 };
 
 /** 贴边偷看层（本体隐藏，仅贴边图半露约 40px，点击热区唤出） */

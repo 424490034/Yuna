@@ -42,13 +42,6 @@ export const usePetDesktopBoundsSet = () =>
     method: 'post',
   });
 
-/** 设置桌宠窗口鼠标穿透（true=穿透桌面，false=宠物区域可交互） */
-export const usePetDesktopForwardHit = () =>
-  useRequest<PetDesktopStatus, { forward: boolean }>({
-    url: NodeIPCServerUrl.PetDesktopForwardHit,
-    method: 'post',
-  });
-
 /** 更新桌宠设置（Partial 合并；返回最新全量设置） */
 export const usePetSettingsUpdate = () =>
   useRequest<{ settings: PetSettings }, Partial<PetSettings>>({

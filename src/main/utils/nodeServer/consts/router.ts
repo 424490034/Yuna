@@ -149,7 +149,6 @@ export enum NodeIPCServerUrl {
   PetDesktopBoundsSet = '/ai/petDesktop/bounds/set',
   // info 桌宠点击气泡跳转 ide 会话
   PetDesktopFocusThread = '/ai/petDesktop/focus-thread',
-  PetDesktopForwardHit = '/ai/petDesktop/forward-hit',
   PetDesktopVoiceStatus = '/ai/petDesktop/voice-status',
   PetSettingsUpdate = '/ai/petDesktop/settings/update',
 
