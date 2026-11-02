@@ -3,6 +3,8 @@ import type { useI18n } from './i18n/I18nContext';
 /* 主应用唯一允许引用的 Yuna 面板入口：仅做导出收敛，不引入 CSS 或执行副作用代码 */
 export { AgentChatPanel } from './components/panel/AgentChatPanel';
 export type { AgentChatPanelProps } from './components/panel/AgentChatPanel';
+// 消息 Markdown 只读渲染（桌宠任务面板等只读场景复用）
+export { ChatMarkdown } from './components/panel/ChatMarkdown';
 // 嵌入宿主弹层作用域收敛与面板内 Composer 浮层能力（统一门面，避免深链）
 export { getYunaPopupContainer, YUNA_SCOPE_CLASS_NAME } from './utils/yunaPopupContainer';
 export { ComposerOverlays } from './components/panel/ComposerOverlays';

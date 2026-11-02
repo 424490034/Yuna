@@ -336,8 +336,8 @@ contextBridge.exposeInMainWorld('electron', {
     // info 贴边唤出：窗口回到贴边前位置，返回宠物屏幕坐标
     wakeWindow: (): Promise<{ petX: number | null; petY: number | null }> =>
       ipcRenderer.invoke(IpcMainKey.PetWakeWindow),
-    // info 窗口尺寸同步：宠物尺寸变化或看板模式切换
-    setWindowSize: (payload: { size?: number; board?: boolean }): Promise<boolean> =>
+    // info 窗口尺寸同步：宠物尺寸变化或看板/任务面板切换
+    setWindowSize: (payload: { size?: number; board?: boolean; tasks?: boolean }): Promise<boolean> =>
       ipcRenderer.invoke(IpcMainKey.PetSetWindowSize, payload),
     // info 订阅铺放布局推送（宠物/看板窗口内坐标；board 为 null 表示宠物模式）
     onBoardLayout: (func: (payload: { board: { x: number; y: number } | null; pet: { x: number; y: number } }) => void) => {

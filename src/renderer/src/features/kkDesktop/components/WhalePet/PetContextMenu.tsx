@@ -4,6 +4,7 @@ import styled from 'styled-components';
 /** 菜单项动作 id */
 export type PetMenuItemId =
   | 'board'
+  | 'tasks'
   | 'voice'
   | 'feed'
   | 'settings'

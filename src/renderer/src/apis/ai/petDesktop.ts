@@ -6,6 +6,11 @@ import type {
   PetVoiceStatus,
 } from '../../../../main/utils/routerWin/kkDesktop/types';
 import type { PetSettings } from '../../../../main/utils/petDesktop/petSettings';
+import type {
+  PetTaskThreadRow,
+  PetTaskWorkspaceGroup,
+} from '../../../../main/utils/petDesktop/petTaskGroups';
+import type { ChatMessage } from '../../../packages/ide/src/features/yuna/panelEntry';
 
 /** 桌宠窗口状态查询 */
 export const usePetDesktopStatus = (manual = true) =>
@@ -116,3 +121,57 @@ export const usePetSttTranscribe = () =>
   );
 
 export type { PetDesktopBounds, PetDesktopStatus, PetSettings, PetVoiceStatus };
+export type { PetTaskThreadRow, PetTaskWorkspaceGroup };
+
+/** ide 对话 RPC 请求体（任务面板复用同一 nodeServer 路由；桌宠窗口无窗口身份，yunaWinId 传空） */
+export interface IdeChatRpcBody {
+  /** RPC 动作名 */
+  action: string;
+  /** 动作参数 */
+  args: unknown[];
+  /** 窗口身份（桌宠场景为空串） */
+  yunaWinId: string;
+}
+
+/** 任务面板列表响应 */
+export interface PetTaskListResponse {
+  /** 是否成功 */
+  ok: boolean;
+  /** 工作区分组（失败时缺省） */
+  groups?: PetTaskWorkspaceGroup[];
+  /** 运行中会话总数 */
+  runningCount?: number;
+  /** 失败原因 */
+  error?: string;
+}
+
+/** 任务面板会话消息响应 */
+export interface PetTaskMessagesResponse {
+  /** 是否成功 */
+  ok: boolean;
+  /** 历史消息（失败时缺省） */
+  messages?: ChatMessage[];
+  /** 失败原因 */
+  error?: string;
+}
+
+/** 任务面板列表拉取（跨工作区全部会话 + 运行态标记） */
+export const usePetTasksList = () =>
+  useRequest<PetTaskListResponse, IdeChatRpcBody>(
+    { url: NodeIPCServerUrl.IdeChatRpc, method: 'post' },
+    { manual: true },
+  );
+
+/** 任务面板会话历史拉取（只读详情） */
+export const usePetTaskMessages = () =>
+  useRequest<PetTaskMessagesResponse, IdeChatRpcBody>(
+    { url: NodeIPCServerUrl.IdeChatRpc, method: 'post' },
+    { manual: true },
+  );
+
+/** 终止会话（复用 ide 对话中止语义：abort + 队列/续跑/团队/ACP 清理） */
+export const usePetTaskAbort = () =>
+  useRequest<{ ok: boolean; error?: string }, IdeChatRpcBody>(
+    { url: NodeIPCServerUrl.IdeChatRpc, method: 'post' },
+    { manual: true },
+  );
