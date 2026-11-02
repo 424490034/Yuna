@@ -101,6 +101,7 @@ import McpRouter from './ai/mcp';
 import FeatureRouter from './ai/feature';
 // info 编码 CLI 配置管理 - 子路由
 import CodeCliRouter from './ai/codeCli';
+import DoctorRouter from './ai/doctor';
 // info 二进制偏好存储 - 子路由
 import BinaryPreferenceRouter from './ai/binaryPreference';
 // info 渠道管理 - 子路由
@@ -573,6 +574,7 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...McpRouter,
   ...FeatureRouter,
   ...CodeCliRouter,
+  ...DoctorRouter,
   ...BinaryPreferenceRouter,
   ...ChannelsRouter,
   ...GatewayRouter,

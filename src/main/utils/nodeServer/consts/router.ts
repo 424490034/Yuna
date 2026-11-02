@@ -1191,6 +1191,12 @@ export enum NodeIPCServerUrl {
   CodeCliCheckClaudeLogin = '/ai/code-cli/check-claude-login',
   // info 编码 CLI 域诊断（托管工具健康 / Claude 登录态）
   CodeCliDiagnose = '/ai/code-cli/diagnose',
+
+  // info 诊断引擎（运行 / 状态轮询 / 取消 / 一键修复）
+  DoctorRun = '/ai/doctor/run',
+  DoctorState = '/ai/doctor/state',
+  DoctorCancel = '/ai/doctor/cancel',
+  DoctorFix = '/ai/doctor/fix',
   // info DeepSeek Harness（DSH）托管服务（Web UI 启动/停止/状态轮询）
   CodeCliDeepSeekHarnessStart = '/ai/code-cli/deepseek-harness/start',
   CodeCliDeepSeekHarnessStop = '/ai/code-cli/deepseek-harness/stop',

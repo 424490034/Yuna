@@ -8,6 +8,12 @@ import type {
   LaunchToolInput,
   TerminalInfo,
 } from '../../../../../../../shared/types/codeCli';
+import type {
+  DoctorFixResult,
+  DoctorRunResult,
+  DoctorState,
+  DoctorTier,
+} from '../../../../../../../shared/types/doctor';
 
 // info 配置写入入参（形状与后端 WriteConfigInput 一致）
 export interface WriteCliConfigInput {
@@ -205,6 +211,46 @@ export const useCodeCliDiagnose = () =>
   useRequest<{ data: CodeCliDoctorReport }, undefined>(
     {
       url: NodeIPCServerUrl.CodeCliDiagnose,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 启动一次诊断引擎运行（quick 快扫 / live 深扫） */
+export const useDoctorRun = () =>
+  useRequest<{ data: DoctorRunResult }, { tier?: DoctorTier }>(
+    {
+      url: NodeIPCServerUrl.DoctorRun,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 轮询诊断状态机（运行期间渲染层定时读取进度） */
+export const useDoctorState = () =>
+  useRequest<{ data: DoctorState }, undefined>(
+    {
+      url: NodeIPCServerUrl.DoctorState,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 执行诊断修复（服务层三重防护：runId 绑定 / TTL / 修复前后复探） */
+export const useDoctorFix = () =>
+  useRequest<{ data: DoctorFixResult }, { runId: string; checkId: string; fixId: string; target?: string }>(
+    {
+      url: NodeIPCServerUrl.DoctorFix,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 取消进行中的诊断 */
+export const useDoctorCancel = () =>
+  useRequest<{ data: { status: 'canceled' | 'not_running' } }, { runId: string }>(
+    {
+      url: NodeIPCServerUrl.DoctorCancel,
       method: 'post',
     },
     { manual: true },

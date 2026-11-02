@@ -118,6 +118,11 @@ export async function writeConfigFiles(
   }
 }
 
+/** 解析 target 的绝对路径（诊断修复的备份落盘等外部场景使用） */
+export async function getConfigTargetAbsPath(target: CliConfigTarget): Promise<string> {
+  return resolveTargetPath(target);
+}
+
 /** 读取单个配置文件内容（不存在返回 null） */
 export async function readConfigFile(target: CliConfigTarget): Promise<string | null> {
   return readOrNull(await resolveTargetPath(target));
