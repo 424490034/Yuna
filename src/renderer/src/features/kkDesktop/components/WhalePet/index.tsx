@@ -129,23 +129,15 @@ export const WhalePet: React.FC = () => {
   const voiceNoticeShownRef = useRef(false);
   /** 最近一次转写文本引用（气泡点击复制源） */
   const lastTranscriptRef = useRef('');
-  /** TTS/STT 自检结果变化：不可用时气泡提醒一次 */
+  /** STT 自检结果变化：不可用时气泡提醒一次（内置语音播报不依赖 TTS 引擎） */
   useEffect(() => {
     const status = voiceInput.voiceStatus;
     if (!status || voiceNoticeShownRef.current) {
       return;
     }
     voiceNoticeShownRef.current = true;
-    if (!status.tts.ok || !status.stt.ok) {
-      /** 缺失项文案（TTS/STT 分开列） */
-      const missing: string[] = [];
-      if (!status.tts.ok) {
-        missing.push('语音播报');
-      }
-      if (!status.stt.ok) {
-        missing.push('语音输入');
-      }
-      showMessage(`${missing.join('、')}未就绪，可在 ide 设置 → 语音中配置`);
+    if (!status.stt.ok) {
+      showMessage('语音输入未就绪，可在 ide 设置 → 语音中配置');
     }
   }, [voiceInput.voiceStatus, showMessage]);
 
@@ -474,6 +466,12 @@ export const WhalePet: React.FC = () => {
         }
         return;
       }
+      if (id === 'voiceAnnounce') {
+        void updatePetSettings({
+          data: { voiceAnnounceEnabled: !(settings?.voiceAnnounceEnabled ?? true) },
+        }).catch(() => undefined);
+        return;
+      }
       if (id === 'feed') {
         // info 菜单显式喂食跳过冷却（双击保留冷却防连点）
         interaction.feed({ force: true });
@@ -497,7 +495,7 @@ export const WhalePet: React.FC = () => {
       }
       // info weather/balance 二期接入（依赖宿主 API），置灰不响应
     },
-    [voiceInput, interaction, fetchOpenSettings, fetchPetHide, fetchPetClose, fetchUsageReport, handleSkinToggle],
+    [voiceInput, interaction, fetchOpenSettings, fetchPetHide, fetchPetClose, fetchUsageReport, handleSkinToggle, settings, updatePetSettings],
   );
 
   /** 右键菜单项列表（切换项按当前形态显示目标名） */
@@ -508,6 +506,10 @@ export const WhalePet: React.FC = () => {
       ...(isOrb
         ? []
         : [{ id: 'voice' as const, label: '语音输入', disabled: !voiceInput.sttAvailable }]),
+      {
+        id: 'voiceAnnounce' as const,
+        label: settings?.voiceAnnounceEnabled !== false ? '关闭语音播报' : '开启语音播报',
+      },
       ...(isOrb
         ? []
         : [{ id: 'feed' as const, label: '喂食' }]),
@@ -518,7 +520,7 @@ export const WhalePet: React.FC = () => {
       { id: 'hide' as const, label: '隐藏桌宠' },
       { id: 'quit' as const, label: '退出桌宠' },
     ],
-    [boardOpen, tasksOpen, voiceInput.sttAvailable, isOrb],
+    [boardOpen, tasksOpen, voiceInput.sttAvailable, isOrb, settings],
   );
 
   /** 打字机文本非空时替换常规气泡 */

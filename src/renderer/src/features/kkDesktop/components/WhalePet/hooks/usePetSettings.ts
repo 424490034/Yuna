@@ -16,6 +16,8 @@ const FALLBACK_SETTINGS: PetSettings = {
   soundEnabled: true,
   soundVolume: 60,
   soundDataUrl: '',
+  voiceAnnounceEnabled: true,
+  voiceAnnounceVolume: 80,
   workOutputBubble: true,
   subagentBubble: true,
   bubbleNotice: true,

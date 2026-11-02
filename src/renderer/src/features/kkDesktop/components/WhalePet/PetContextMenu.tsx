@@ -6,6 +6,7 @@ export type PetMenuItemId =
   | 'board'
   | 'tasks'
   | 'voice'
+  | 'voiceAnnounce'
   | 'feed'
   | 'settings'
   | 'skin'
