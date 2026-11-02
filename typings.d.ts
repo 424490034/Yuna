@@ -29,7 +29,6 @@ declare module '*.js';
 declare module 'swiper';
 declare module 'get-windows-shortcut-properties';
 declare module 'node-powershell';
-declare module 'electron-notifications-win';
 declare module 'rc-util/lib/Dom/*';
 declare module 'pdf-poppler';
 declare module '@motrix/nat-api';
