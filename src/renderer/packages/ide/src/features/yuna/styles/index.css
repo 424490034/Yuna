@@ -35022,3 +35022,207 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	font-weight: 600;
 }
 
+/* ===== IDE 窗口根挂载的 antd 弹层主题化 ===== */
+/* info IDE 侧栏/画布工具条的 Dropdown 统一挂载 #root（getYunaRootPopupContainer），
+   弹层脱离 yuna DOM 后 antd 默认暗色底（#1f1f1f）与 yuna 蓝调暗色割裂；
+   此处以 #root 前缀收敛主题化：仅命中挂到窗口根的弹层，不影响设置页等自有主题区域 */
+#root .ant-dropdown {
+	padding-top: 4px;
+	background: var(--void-bg-1);
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-lg, 8px);
+	box-shadow: var(--void-shadow-card);
+}
+
+#root .ant-dropdown-menu {
+	background: transparent;
+	padding: 4px;
+}
+
+#root .ant-dropdown-menu-item {
+	color: var(--void-fg-1);
+	border-radius: 5px;
+}
+
+#root .ant-dropdown-menu-item:hover:not(.ant-dropdown-menu-item-disabled) {
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+}
+
+#root .ant-dropdown-menu-item-selected:not(.ant-dropdown-menu-item-disabled) {
+	background: var(--void-accent-soft);
+	color: var(--void-accent);
+}
+
+#root .ant-dropdown-menu-item-danger:not(.ant-dropdown-menu-item-disabled) {
+	color: var(--void-status-error);
+}
+
+#root .ant-dropdown-menu-item-disabled {
+	color: var(--void-fg-3);
+}
+
+/* info 选中态 ✓ 前缀图标跟随主题强调色 */
+#root .ant-dropdown-menu-item-selected .ant-dropdown-menu-title-content {
+	color: var(--void-accent);
+}
+
+/* info 弹层箭头（无指向场景默认不渲染，有则同步主题描边） */
+#root .ant-dropdown-arrow {
+	background: var(--void-bg-1);
+	border-color: var(--void-border-soft);
+}
+
+/* ===== 问题面板（按文件分组折叠） ===== */
+/* info 顶部严重度计数摘要徽标行 */
+.ref-problems-summary {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 10px 8px;
+}
+
+/* info 严重度计数徽标（错误/警告/信息语义色） */
+.ref-problems-badge {
+	min-width: 16px;
+	padding: 0 5px;
+	border-radius: 8px;
+	text-align: center;
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 16px;
+}
+
+.ref-problems-badge--error {
+	background: var(--void-status-error-soft, color-mix(in srgb, var(--void-status-error) 14%, transparent));
+	color: var(--void-status-error);
+}
+
+.ref-problems-badge--warning {
+	background: var(--void-status-warning-soft, color-mix(in srgb, var(--void-status-warning) 14%, transparent));
+	color: var(--void-status-warning);
+}
+
+.ref-problems-badge--info {
+	background: var(--void-accent-soft);
+	color: var(--void-accent);
+}
+
+/* info 文件分组容器（组间分隔线） */
+.ref-problems-group {
+	border-top: 1px solid var(--void-border-soft);
+}
+
+/* info 文件分组头（chevron + 文件名 + 计数徽标；点击折叠/展开） */
+.ref-problems-file-head {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	width: 100%;
+	min-height: 26px;
+	padding: 2px 10px;
+	border: none;
+	background: transparent;
+	color: var(--void-fg-0);
+	font-size: 12px;
+	font-weight: 600;
+	text-align: left;
+	cursor: pointer;
+}
+
+.ref-problems-file-head:hover {
+	background: var(--void-bg-2);
+}
+
+/* info 分组折叠箭头（收起旋转 -90°，与资源管理器分组一致） */
+.ref-problems-chev {
+	flex-shrink: 0;
+	color: var(--void-fg-3);
+	font-size: 10px;
+	transition: transform 0.14s ease;
+}
+
+.ref-problems-chev.is-collapsed {
+	transform: rotate(-90deg);
+}
+
+/* info 文件名（单行省略，长路径经 title 悬停查看） */
+.ref-problems-file-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* info 组头计数徽标容器 */
+.ref-problems-file-counts {
+	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+/* info 问题行（严重度点标 + 消息 + 位置；行高紧凑，悬停高亮） */
+.ref-problems-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	min-height: 22px;
+	padding: 1px 10px 1px 24px;
+	border: none;
+	background: transparent;
+	color: var(--void-fg-1);
+	font-size: 11px;
+	text-align: left;
+	cursor: pointer;
+}
+
+.ref-problems-row:hover {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+/* info 严重度点标（行首 6px 圆点，语义色随行修饰类） */
+.ref-problems-dot {
+	flex-shrink: 0;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--void-fg-3);
+}
+
+.ref-problems-row.is-error .ref-problems-dot {
+	background: var(--void-status-error);
+}
+
+.ref-problems-row.is-warning .ref-problems-dot {
+	background: var(--void-status-warning);
+}
+
+.ref-problems-row.is-info .ref-problems-dot {
+	background: var(--void-accent);
+}
+
+/* info 消息主体（单行省略；完整内容经 title 悬停查看） */
+.ref-problems-message {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* info 位置与来源（次级文本，单行省略） */
+.ref-problems-meta {
+	flex-shrink: 0;
+	max-width: 40%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--void-fg-3);
+	font-size: 10px;
+	font-family: ui-monospace, monospace;
+}
+

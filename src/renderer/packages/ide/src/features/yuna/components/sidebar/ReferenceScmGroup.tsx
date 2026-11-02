@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dropdown } from 'antd';
+import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
 import { useI18n } from '../../i18n';
 import { notifyScmError } from '../../hooks/useScmErrorToast';
 import { useCommitMessageHistory, isCursorAtFirstLine, isCursorAtLastLine } from '../../hooks/useCommitMessageHistory';
@@ -572,8 +573,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 						trigger={['click']}
 						open={branchOpen}
 						onOpenChange={handleBranchOpenChange}
-						// info 挂载到父容器内，避免跨窗口遮挡（Modal getContainer 约定）
-						getPopupContainer={(node) => node.parentElement ?? document.body}
+						// info 挂载到窗口根容器：防跨窗口遮挡，且不被仓库行 overflow 裁剪（Modal getContainer 同约定）
+						getPopupContainer={getYunaRootPopupContainer}
 						menu={{
 							items:
 								branchLoading || branches.length === 0
@@ -645,8 +646,8 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 					{/* 「⋯更多」操作菜单（暂存全部/取消暂存全部/拉取/推送/抓取/储藏/储藏列表/撤销提交） */}
 				<Dropdown
 					trigger={['click']}
-					// info 挂载到父容器内，避免跨窗口遮挡（Modal getContainer 约定）
-					getPopupContainer={(node) => node.parentElement ?? document.body}
+					// info 挂载到窗口根容器：防跨窗口遮挡，且不被仓库行 overflow 裁剪（Modal getContainer 同约定）
+					getPopupContainer={getYunaRootPopupContainer}
 					menu={{
 						items: [
 							{ key: 'stageAll', label: t('scm.stageAll'), disabled: busy },

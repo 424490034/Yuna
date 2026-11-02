@@ -6,6 +6,7 @@ import { layoutGraph, EMPTY_GRAPH_STATE, type GraphLayoutState, type GraphRowMod
 import { EditorThemeModal } from '../common/editorThemeModal.styles';
 import { ScmContextMenu, type ScmMenuItem } from './ScmContextMenu';
 import { ScmCommitContentView, type CommitFileEntry } from './ScmCommitContentView';
+import { ScmGraphHover } from './ScmGraphHover';
 import { ScmGraphRow } from './ScmGraphRow';
 import type { ScmViewMode } from '../../hooks/useScmViewPrefs';
 import type { GitSyncSummary } from '../../hooks/useGitIntegration';
@@ -54,6 +55,8 @@ type Props = {
 const PAGE_SIZE = 20;
 /** 虚拟滚动视口外缓冲行数 */
 const OVERSCAN = 8;
+/** 悬停关闭延迟（ms）：给鼠标移入悬停面板留出桥接窗口 */
+const HOVER_CLOSE_DELAY = 160;
 
 /**
  * 提交图画布视图：泳道连线 + 提交列表（分页续算，滚动到底加载下一页）；
@@ -84,6 +87,10 @@ export const ScmGraphView = memo(function ScmGraphView({
 	const layoutStateRef = useRef<GraphLayoutState>(EMPTY_GRAPH_STATE);
 	// 已加载页数
 	const pageRef = useRef(0);
+	// 请求代际计数（重置视图即自增；迟到的旧代际响应整包丢弃，防重影/串页）
+	const loadGenRef = useRef(0);
+	// 重置期间待补拉标记（重置请求被防重入跳过时置位；迟到响应丢弃后据此补拉首页）
+	const pendingResetRef = useRef(false);
 	// 展开的提交 hash 与其变更文件列表
 	const [expandedHash, setExpandedHash] = useState<string | null>(null);
 	const [commitFiles, setCommitFiles] = useState<CommitFileEntry[]>([]);
@@ -104,7 +111,7 @@ export const ScmGraphView = memo(function ScmGraphView({
 	// info outgoing（本地领先提交）hash 集合：主列表命中行打 ↑ 待推送徽标
 	const [outgoingHashes, setOutgoingHashes] = useState<ReadonlySet<string>>(() => new Set());
 
-	/** 拉取一页提交并增量续算布局（首页同步并入上游差异：incoming 前置 + outgoing 打标） */
+	/** 拉取一页提交并增量续算布局（首页同步并入上游差异：incoming 前置 + outgoing 打标；代际失配的迟到响应整包丢弃） */
 	const loadPage = useCallback(
 		async (page: number) => {
 			if (!shell || loadingRef.current) {
@@ -112,6 +119,9 @@ export const ScmGraphView = memo(function ScmGraphView({
 			}
 			loadingRef.current = true;
 			setLoading(true);
+			// info 快照当前代际与补拉意图：await 期间若发生重置（换根/重拉首页），gen 不再相等
+			const gen = loadGenRef.current;
+			let needsReload = false;
 			try {
 				// info 引用过滤视图不并入上游差异（仅当前 HEAD 历史）
 				const isFirstPage = page === 0 && !refFilter;
@@ -128,6 +138,15 @@ export const ScmGraphView = memo(function ScmGraphView({
 							}>)
 						: Promise.resolve(null),
 				]);
+				// info 代际失配：期间已重置视图（旧布局状态作废），迟到响应直接丢弃
+				if (gen !== loadGenRef.current) {
+					// info 重置请求曾被防重入跳过（无在途新请求覆盖）：finally 中补拉首页
+					if (pendingResetRef.current) {
+						pendingResetRef.current = false;
+						needsReload = true;
+					}
+					return;
+				}
 				const list = Array.isArray(r?.commits) ? r.commits : [];
 				let headList = list;
 				if (isFirstPage) {
@@ -159,13 +178,22 @@ export const ScmGraphView = memo(function ScmGraphView({
 			} finally {
 				loadingRef.current = false;
 				setLoading(false);
+				// info 补拉在防重入标记释放后发起（try 内发起会被自身在途状态拦截）
+				if (needsReload) {
+					void loadPageRef.current(0);
+				}
 			}
 		},
 		[shell, rootKey, refFilter, showIncoming, showOutgoing],
 	);
 
+	// 最新 loadPage 引用（代际失配补拉首页时取最新回调，避免旧闭包的过期 props）
+	const loadPageRef = useRef(loadPage);
+
 	/** 挂载/换根/换引用过滤/切换上游并入开关：重置并加载首页 */
 	useEffect(() => {
+		loadGenRef.current += 1;
+		loadPageRef.current = loadPage;
 		layoutStateRef.current = EMPTY_GRAPH_STATE;
 		pageRef.current = 0;
 		setCommits([]);
@@ -175,6 +203,12 @@ export const ScmGraphView = memo(function ScmGraphView({
 		// info 引用过滤视图不并入上游差异：先清零徽标/前置计数再拉，防残留
 		setIncomingCount(0);
 		setOutgoingHashes(new Set());
+		// info 有在途请求时防重入会跳过本次拉取：置位待补拉标记，由迟到响应丢弃后补偿
+		if (loadingRef.current) {
+			pendingResetRef.current = true;
+			return;
+		}
+		pendingResetRef.current = false;
 		void loadPage(0);
 	}, [shell, rootKey, refFilter, loadPage]);
 
@@ -188,9 +222,16 @@ export const ScmGraphView = memo(function ScmGraphView({
 		if (prev === '' || prev === signal || !active || !shell || refFilter) {
 			return;
 		}
+		loadGenRef.current += 1;
+		loadPageRef.current = loadPage;
 		layoutStateRef.current = EMPTY_GRAPH_STATE;
 		pageRef.current = 0;
 		setHasMore(true);
+		if (loadingRef.current) {
+			pendingResetRef.current = true;
+			return;
+		}
+		pendingResetRef.current = false;
 		void loadPage(0);
 	}, [sync?.ahead, sync?.behind, active, shell, refFilter, loadPage]);
 
@@ -198,10 +239,17 @@ export const ScmGraphView = memo(function ScmGraphView({
 	const prevActiveRef = useRef(active);
 	useEffect(() => {
 		if (active && !prevActiveRef.current) {
+			loadGenRef.current += 1;
+			loadPageRef.current = loadPage;
 			layoutStateRef.current = EMPTY_GRAPH_STATE;
 			pageRef.current = 0;
 			setHasMore(true);
-			void loadPage(0);
+			if (loadingRef.current) {
+				pendingResetRef.current = true;
+			} else {
+				pendingResetRef.current = false;
+				void loadPage(0);
+			}
 		}
 		prevActiveRef.current = active;
 	}, [active, loadPage]);
@@ -371,6 +419,63 @@ export const ScmGraphView = memo(function ScmGraphView({
 		setCommitMenu({ x: rect.left, y: rect.bottom + 2, hash });
 	}, []);
 
+	// info 画布级悬停单实例：同一时刻仅一个面板（行只上报事件，面板统一在此渲染）
+	const [hover, setHover] = useState<{ hash: string; rect: DOMRect } | null>(null);
+	// 悬停关闭计时器（行 → 面板移动桥接）
+	const hoverCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+	/** 取消挂起的悬停关闭 */
+	const cancelHoverClose = useCallback(() => {
+		if (hoverCloseTimer.current) {
+			clearTimeout(hoverCloseTimer.current);
+			hoverCloseTimer.current = null;
+		}
+	}, []);
+
+	/** 延迟关闭悬停面板（鼠标离行后留桥接窗口；期间新 hover 会取消关闭） */
+	const scheduleHoverClose = useCallback(() => {
+		cancelHoverClose();
+		hoverCloseTimer.current = setTimeout(() => {
+			setHover(null);
+			hoverCloseTimer.current = null;
+		}, HOVER_CLOSE_DELAY);
+	}, [cancelHoverClose]);
+
+	/** 行悬停上报：清挂起关闭并切换/刷新面板（新矩形替换旧值，同 hash 即滚动补偿） */
+	const handleRowHover = useCallback(
+		(hash: string, rect: DOMRect) => {
+			cancelHoverClose();
+			setHover({ hash, rect });
+		},
+		[cancelHoverClose],
+	);
+
+	/** 鼠标移入悬停面板本体：保持面板存活 */
+	const cancelHoverOnPanel = useCallback(() => {
+		cancelHoverClose();
+	}, [cancelHoverClose]);
+
+	/** 滚动即关闭悬停面板（行位置已失真；鼠标不动无 mouseleave，必须显式关闭防残留叠加） */
+	const handleScrollCloseHover = useCallback(() => {
+		cancelHoverClose();
+		setHover(null);
+		handleScroll();
+	}, [cancelHoverClose, handleScroll]);
+
+	// 卸载时清理悬停关闭计时器
+	useEffect(
+		() => () => {
+			if (hoverCloseTimer.current) {
+				clearTimeout(hoverCloseTimer.current);
+			}
+		},
+		[],
+	);
+
+	/** 悬停面板数据源（hash 命中已加载提交才渲染；虚拟行回收后不残留） */
+	const hoverCommit = hover ? commits.find((c) => c.hash === hover.hash) : undefined;
+	const hoverRow = hover ? rows[commits.findIndex((c) => c.hash === hover?.hash)] : undefined;
+
 	// info 虚拟滚动：仅渲染视口窗口行（长历史列表不再整表铺 DOM）；展开详情随行渲染，measureElement 动态测高
 	const virtualizer = useVirtualizer({
 		count: rows.length,
@@ -381,7 +486,7 @@ export const ScmGraphView = memo(function ScmGraphView({
 
 	return (
 		<div className="ref-scm-graph">
-			<div className="ref-scm-graph-scroll" ref={scrollRef} onScroll={handleScroll}>
+			<div className="ref-scm-graph-scroll" ref={scrollRef} onScroll={handleScrollCloseHover}>
 				{/* info 上游差异已并入图行（incoming 前置 + outgoing 徽标），不再单独分块展示 */}
 				{rows.length === 0 && loading ? (
 					/* 首次加载：骨架屏占位（圆角卡 + 呼吸灰条） */
@@ -416,6 +521,8 @@ export const ScmGraphView = memo(function ScmGraphView({
 									expanded={expandedHash === commit.hash}
 									onToggle={(hash) => void toggleDetail(hash)}
 									onOpenMenu={openCommitMenu}
+									onHover={handleRowHover}
+									onHoverEnd={scheduleHoverClose}
 									// info 徽标：前置段为待拉取（↓）；命中 outgoing 集合为待推送（↑）
 									syncBadge={
 										vi.index < incomingCount
@@ -460,6 +567,16 @@ export const ScmGraphView = memo(function ScmGraphView({
 			</div>
 			{/* 提交行右键菜单 */}
 			{commitMenu ? <ScmContextMenu x={commitMenu.x} y={commitMenu.y} items={commitMenuItems} onClose={() => setCommitMenu(null)} /> : null}
+			{/* info 画布级悬停单实例面板：portal 到 body（fixed 定位），滚动/换行即切换或关闭，不再多层叠加 */}
+			{hover && hoverCommit && hoverRow ? (
+				<div
+					className="ref-scm-graph-hover-anchor"
+					onMouseEnter={cancelHoverOnPanel}
+					onMouseLeave={scheduleHoverClose}
+				>
+					<ScmGraphHover rect={hover.rect} commit={hoverCommit} colorSlot={hoverRow.colorSlot} />
+				</div>
+			) : null}
 			{/* 从提交创建分支弹窗（EditorThemeModal 挂载到窗口根容器 + 主题变量注入） */}
 			<EditorThemeModal
 				open={branchDraftFor !== null}
