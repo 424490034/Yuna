@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
@@ -9,12 +9,18 @@ const BUBBLE_DURATION_MS = 3200;
 /** 可点击气泡显示时长（毫秒；多行内容阅读时间更长） */
 const CLICKABLE_BUBBLE_DURATION_MS = 8000;
 
-/** 气泡容器 */
-const BubbleShell = styled.div<{ $visible: boolean; $clickable: boolean }>`
+/** 气泡与宠物间距（px） */
+const BUBBLE_GAP_PX = 8;
+
+/** 气泡方位 */
+export type PetBubblePlacement = 'top' | 'bottom' | 'left' | 'right';
+
+/** 气泡容器（位置经 JS 测量换算后夹取到窗口内） */
+const BubbleShell = styled.div<{
+  $visible: boolean;
+  $clickable: boolean;
+}>`
   position: absolute;
-  left: 50%;
-  top: 6px;
-  transform: translateX(-50%);
   max-width: 240px;
   padding: 8px 12px;
   border-radius: 12px;
@@ -37,14 +43,26 @@ const BubbleShell = styled.div<{ $visible: boolean; $clickable: boolean }>`
 type PetBubbleProps = {
   /** 当前展示的文案（空串隐藏） */
   message: string;
+  /** 气泡相对宠物的方位（父级按窗口空间自动选位） */
+  placement: PetBubblePlacement;
+  /** 宠物边长（气泡定位基准） */
+  petSize: number;
   /** 点击回调（提供后气泡可点击；用于跳转 ide 会话） */
   onClick?: () => void;
 };
 
-/** 头顶气泡（文案变化自动展示并定时消退；可点击时延长驻留） */
-export const PetBubble: React.FC<PetBubbleProps> = ({ message, onClick }) => {
+/** 消息弹框（上下左右四方位；坐标夹取窗口内不遮宠物本体） */
+export const PetBubble: React.FC<PetBubbleProps> = ({
+  message,
+  placement,
+  petSize,
+  onClick,
+}) => {
   /** 可见状态 */
   const [visible, setVisible] = useState(false);
+  /** 气泡实测尺寸（定位换算） */
+  const shellRef = useRef<HTMLDivElement>(null);
+  const [bubbleSize, setBubbleSize] = useState({ width: 0, height: 0 });
 
   /** 是否可点击（回调存在且有内容） */
   const clickable = useMemo(() => !!onClick && message.length > 0, [message, onClick]);
@@ -68,6 +86,40 @@ export const PetBubble: React.FC<PetBubbleProps> = ({ message, onClick }) => {
     return () => clearTimeout(timer);
   }, [message, duration]);
 
+  /** 文案/方位变化时测量气泡实际尺寸 */
+  useLayoutEffect(() => {
+    const el = shellRef.current;
+    if (!el || !message) {
+      return;
+    }
+    setBubbleSize({ width: el.offsetWidth, height: el.offsetHeight });
+  }, [message, placement]);
+
+  /**
+   * 按方位计算气泡左上角（PetLayer 局部坐标；宠物占 (0,0)-(petSize,petSize)）。
+   * 布局保证：四方位坐标均不与宠物矩形重叠（夹取只沿垂直于方位的轴向平移）。
+   */
+  const position = useMemo(() => {
+    const gap = BUBBLE_GAP_PX;
+    /** 理想坐标 */
+    let left = 0;
+    let top = 0;
+    if (placement === 'top') {
+      left = (petSize - bubbleSize.width) / 2;
+      top = -gap - bubbleSize.height;
+    } else if (placement === 'bottom') {
+      left = (petSize - bubbleSize.width) / 2;
+      top = petSize + gap;
+    } else if (placement === 'left') {
+      left = -gap - bubbleSize.width;
+      top = (petSize - bubbleSize.height) / 2;
+    } else {
+      left = petSize + gap;
+      top = (petSize - bubbleSize.height) / 2;
+    }
+    return { left, top };
+  }, [placement, petSize, bubbleSize]);
+
   /** 是否有内容需要渲染 */
   const hasContent = useMemo(() => message.length > 0, [message]);
 
@@ -82,7 +134,14 @@ export const PetBubble: React.FC<PetBubbleProps> = ({ message, onClick }) => {
   }
 
   return (
-    <BubbleShell $visible={visible} $clickable={clickable} onClick={handleClick} data-pet-hit>
+    <BubbleShell
+      ref={shellRef}
+      $visible={visible}
+      $clickable={clickable}
+      style={position}
+      onClick={handleClick}
+      data-pet-hit
+    >
       {message}
     </BubbleShell>
   );

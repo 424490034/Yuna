@@ -496,6 +496,29 @@ export const WhalePet: React.FC = () => {
     [boardOpen, voiceInput.sttAvailable, isOrb],
   );
 
+  /** 打字机文本非空时替换常规气泡 */
+  const bubbleText = workOutput.displayText || bubbleMessage;
+
+  /**
+   * 气泡自动选位：头顶空间够（≥ 90px 气泡高估值）→ top；
+   * 否则左右选空间更大一侧（≥ 160px）；兜底 bottom。
+   * 依据宠物窗口位置与窗口尺寸，永不遮挡宠物本体（四方位均不含宠物矩形）。
+   */
+  const bubblePlacement = useMemo<'top' | 'bottom' | 'left' | 'right'>(() => {
+    /** 气泡高度估值（多行文案约 90px）与侧向最小空间 */
+    const estBubbleH = 90;
+    const spaceTop = petLayout.y;
+    const spaceLeft = petLayout.x;
+    const spaceRight = window.innerWidth - (petLayout.x + petEdge);
+    if (spaceTop >= estBubbleH) {
+      return 'top';
+    }
+    if (Math.max(spaceLeft, spaceRight) >= 160) {
+      return spaceLeft >= spaceRight ? 'left' : 'right';
+    }
+    return 'bottom';
+  }, [petLayout, petEdge]);
+
   /** 贴边态渲染：本体隐藏仅展示贴边图（热区命中由根 mousemove 判定） */
   if (peekSide) {
     return (
@@ -508,9 +531,6 @@ export const WhalePet: React.FC = () => {
       </PetRoot>
     );
   }
-
-  /** 打字机文本非空时替换常规气泡 */
-  const bubbleText = workOutput.displayText || bubbleMessage;
 
   return (
     <PetRoot>
@@ -533,7 +553,12 @@ export const WhalePet: React.FC = () => {
       {!isOrb && (
         <PetLayer $x={petLayout.x} $y={petLayout.y} $size={petEdge}>
           <StageBox>
-            <PetBubble message={bubbleText} onClick={handleBubbleCopy} />
+            <PetBubble
+              message={bubbleText}
+              placement={bubblePlacement}
+              petSize={petEdge}
+              onClick={handleBubbleCopy}
+            />
             {voiceInput.sttAvailable && (
               <MicToggle
                 onClick={(e) => {
