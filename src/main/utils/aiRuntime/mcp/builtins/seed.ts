@@ -146,5 +146,23 @@ export const BUILTIN_SEED: BuiltinSeedRow[] = [
     autoStart: false,
     autoApproveTools: [],
   },
+  {
+    builtinId: 'builtin.video-vision',
+    serverId: buildServerId('video-vision'),
+    name: 'video-vision',
+    displayName: '视频理解',
+    // info 重计算能力（ffmpeg 解码/OCR）按需开启,默认不自动启动,由用户显式启用
+    autoStart: false,
+    autoApproveTools: ['video_probe', 'video_outline'],
+  },
+  {
+    builtinId: 'builtin.feed-scroll',
+    serverId: buildServerId('feed-scroll'),
+    name: 'feed-scroll',
+    displayName: '内容聚合',
+    // info 外部 HTTP 拉取能力按需开启,默认不自动启动,由用户显式启用
+    autoStart: false,
+    autoApproveTools: ['feed_history'],
+  },
 ];
 

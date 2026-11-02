@@ -1240,6 +1240,17 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				}
 				return;
 			}
+			if (payload.type === 'vision_fallback') {
+				// info 视觉兜底：含图轮临时切换多模态兜底模型（下轮自动回归主模型）。当前线程弹「已由 XX 代读」标注，
+				// info 不改 in-flight 路由（事件在轮次开始前发射，主轮 delta/done 走既有路由）
+				if (payload.threadId === rt.currentIdRef.current) {
+					rt.showTransientToast(
+						true,
+						rt.t('agent.visionFallback', { model: payload.modelName })
+					);
+				}
+				return;
+			}
 			if (payload.type === 'tool_approval_request') {
 				// info 审批前置区处理（旁路 inFlight 门控）：主轮审批天然处于 inFlight 期间行为不变；
 				// info 嵌套子任务审批（payload.agentId 存在）在主轮 done 后跨轮可达，不被门控丢弃

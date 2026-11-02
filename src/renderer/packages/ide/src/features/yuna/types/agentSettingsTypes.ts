@@ -145,6 +145,8 @@ export type RoleModelSettings = {
 	advisor?: string;
 	/** 续跑判定 judge（单轮 yes/no 判定「声称要做却停住」，命中即自动续跑） */
 	judge?: string;
+	/** 视觉兜底 vision（主模型不支持图片时，含图轮临时切换到该多模态模型，下轮自动回归） */
+	vision?: string;
 };
 
 /** Bash 执行权限三档（与 Composer 下拉、设置页一致） */
