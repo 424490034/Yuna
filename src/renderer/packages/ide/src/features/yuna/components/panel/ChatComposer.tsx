@@ -15,9 +15,9 @@ import { ComposerGitBranchRow, type ComposerContextMeterState } from './Composer
 import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { ComposerModeIcon, composerModeLabel, type ComposerMode } from '../menus/ComposerPlusMenu';
 import { ComposerRichInput } from './ComposerRichInput';
-import { type ComposerLineRange, type ComposerSegment, type PersistedComposerAttachment } from '../../utils/composerSegments';
-import { partsToSegments, segmentsToParts, type UserMessagePart } from '../../utils/messageParts';
-import { isCaretAtFirstLineOf, isCaretAtLastLineOf } from '../../hooks/useComposerInputHistory';
+import { type ComposerLineRange, type ComposerSegment, type PersistedComposerAttachment, segmentsToWireText } from '../../utils/composerSegments';
+import { partsToSegments } from '../../utils/messageParts';
+import { isCaretAtFirstLineOf, isCaretAtLastLineOf, type ComposerHistoryHit } from '../../hooks/useComposerInputHistory';
 import { placeCaretAtEndOfRichRoot, placeCaretAtStartOfRichRoot, readSegmentsFromRoot, writeSegmentsToRoot } from '../../utils/composerRichDom';
 import { useAcpVisibleBound } from '../../utils/acpStreamStore';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../../shared/data/presets/codeCliTools';
@@ -107,8 +107,10 @@ interface ChatComposerProps {
 	slashCommandKeyDown: (e: KeyboardEvent<HTMLDivElement>) => boolean;
 	atMentionKeyDown: (e: KeyboardEvent<HTMLDivElement>) => boolean;
 	urlCompletionKeyDown: (e: KeyboardEvent<HTMLDivElement>) => boolean;
-	/** 输入历史浏览（↑/↓ 切换最近输入；结构化 parts 模型，chip 随历史恢复；sharedComposerProps 注入） */
-	onComposerHistory?: (dir: 1 | -1, current: UserMessagePart[]) => UserMessagePart[] | null;
+	/** 输入历史浏览（↑/↓ 切换最近输入；浏览态内编辑即退出；返回条目 + 光标锚点） */
+	onComposerHistory?: (dir: 1 | -1) => ComposerHistoryHit | null;
+	/** 是否处于历史浏览态（空态门控：浏览态外有内容时 ↑↓ 纯光标移动） */
+	isBrowsingComposerHistory?: () => boolean;
 	/** 嵌入宿主开启面板内 Composer 浮层（+ / @ / 斜杠 / URL）；IDE 由 AppShellOverlays 承载，不传 */
 	composerOverlaysEnabled?: boolean;
 	/** 输入框左侧前缀（宿主定制，如终端模式选择器） */
@@ -171,6 +173,7 @@ export function ChatComposer({
 	atMentionKeyDown,
 	urlCompletionKeyDown,
 	onComposerHistory,
+	isBrowsingComposerHistory,
 	senderPrefix,
 	footer,
 }: ChatComposerProps) {
@@ -306,28 +309,38 @@ export function ChatComposer({
 			return;
 		}
 		// info 输入历史浏览（↑ 首行取更旧 / ↓ 末行回退）：菜单未消费且历史回调存在时接管；
+		// info 空态门控：输入框有内容且未处于浏览态时 ↑↓ 纯光标移动，绝不触发历史替换（防覆盖）；
+		// info 仅空输入或已处于浏览态（光标在首/末行）才进入历史切换；浏览中编辑即退出浏览态，
+		// info 退出后 ↑ 重新从最新条目开始（浏览为显式进入的模式，编辑即退出）；
 		// info 结构化 parts 模型：@文件/图片/skill/command chip 随历史完整恢复（partsToSegments 重建）；
 		// info DOM 直写替换整段内容（ComposerRichInput 聚焦态受控写回白名单不含历史替换语义，
 		// 走 setSegments 会被 useLayoutEffect 拦截），写回后经 onStructureChange 回读同步共享状态；
-		// info 光标规则：↑ 后定位内容开头（连续 ↑ 继续切换）、↓ 后定位末尾；
+		// info 锚点：单行条目恢复后光标在末尾（可直接续写），多行条目 ↑ 顶部 / ↓ 底部；
 		// info 空数组返回值表示回到末端空态（清空输入）
 		if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !awaitingReply) {
 			const historyFn = onComposerHistory ?? injected?.onComposerHistory;
+			const browsingFn = isBrowsingComposerHistory ?? injected?.isBrowsingComposerHistory;
 			const root = richRef.current;
 			if (historyFn && root) {
+				// 输入框是否为空（wire 文本无有效内容；chip 占位不计入有效文本）
+				const isEmptyInput = segmentsToWireText(segments).trim() === '';
+				// 浏览态外且有内容：↑↓ 一律放行为光标移动
+				if (!isEmptyInput && !(browsingFn?.() ?? false)) {
+					return;
+				}
 				const atBoundary =
 					e.key === 'ArrowUp' ? isCaretAtFirstLineOf(root) : isCaretAtLastLineOf(root);
 				if (atBoundary) {
-					const hit = historyFn(e.key === 'ArrowUp' ? 1 : -1, segmentsToParts(segments));
+					e.preventDefault();
+					const hit = historyFn(e.key === 'ArrowUp' ? 1 : -1);
 					if (hit !== null) {
-						e.preventDefault();
-						const hitSegments = partsToSegments(hit);
+						const hitSegments = partsToSegments(hit.parts);
 						writeSegmentsToRoot(root, hitSegments, {
 							onPreview: (rel, lineRange) => onExplorerOpenFileFn(rel, lineRange),
 							onStructureChange: () => setSegments(readSegmentsFromRoot(root)),
 						});
 						setSegments(readSegmentsFromRoot(root));
-						if (e.key === 'ArrowUp') {
+						if (hit.anchor === 'start') {
 							placeCaretAtStartOfRichRoot(root);
 						} else {
 							placeCaretAtEndOfRichRoot(root);

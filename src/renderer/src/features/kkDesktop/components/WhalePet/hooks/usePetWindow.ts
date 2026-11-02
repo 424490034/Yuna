@@ -3,9 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 /** 贴边方向 */
 export type PeekSide = 'left' | 'right';
 
-/** 铺放布局（主进程规划：board 为 null 表示宠物模式） */
+/** 铺放布局（主进程规划：board 为 null 表示宠物模式；看板/任务面板共用该坐标槽） */
 export type BoardLayout = {
-  /** 看板左上角窗口内坐标（null=宠物模式） */
+  /** 面板左上角窗口内坐标（null=宠物模式）；看板与任务面板互斥，同一时刻仅一个使用 */
   board: { x: number; y: number } | null;
   /** 宠物左上角窗口内坐标 */
   pet: { x: number; y: number };
@@ -40,6 +40,8 @@ export type PetWindowController = {
   syncSize: (size: number) => void;
   /** 同步看板模式窗口边界 */
   syncBoard: (open: boolean) => void;
+  /** 同步任务面板模式窗口边界 */
+  syncTasks: (open: boolean) => void;
   /** 主进程铺放布局（null=未收到推送；board 为 null 表示宠物模式） */
   layout: BoardLayout | null;
 };
@@ -92,6 +94,11 @@ export const usePetWindow = (options: PetWindowOptions): PetWindowController => 
     window.electron?.pet.setWindowSize({ board: open }).catch(() => undefined);
   }, []);
 
+  /** 同步任务面板模式窗口边界 */
+  const syncTasks = useCallback((open: boolean) => {
+    window.electron?.pet.setWindowSize({ tasks: open }).catch(() => undefined);
+  }, []);
+
   /** 主进程铺放布局订阅（模式切换/首帧时刷新宠物与看板坐标） */
   const [layout, setLayout] = useState<BoardLayout | null>(null);
   useEffect(() => {
@@ -105,7 +112,7 @@ export const usePetWindow = (options: PetWindowOptions): PetWindowController => 
 
   /** 控制器引用稳定（syncBoard 等方法不变、layout 单独变化，避免调用方 effect 因对象新引用反复触发） */
   return useMemo(
-    () => ({ dragStart, dragMove, dragEnd, wake, syncSize, syncBoard, layout }),
-    [dragStart, dragMove, dragEnd, wake, syncSize, syncBoard, layout],
+    () => ({ dragStart, dragMove, dragEnd, wake, syncSize, syncBoard, syncTasks, layout }),
+    [dragStart, dragMove, dragEnd, wake, syncSize, syncBoard, syncTasks, layout],
   );
 };

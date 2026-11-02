@@ -18,6 +18,7 @@ import { useWorkOutputBubble } from './hooks/useWorkOutputBubble';
 import { useFocusThread } from './hooks/useFocusThread';
 import type { UsageReportPayload } from './hooks/useIdeWorkEvents';
 import { UsageBoard } from './UsageBoard';
+import { TaskPanel } from './TaskPanel';
 import { PetContextMenu, type PetMenuItemId } from './PetContextMenu';
 import { OrbPet } from '../OrbPet';
 import { ANIMATION_GROUPS } from './consts/animations';
@@ -128,23 +129,15 @@ export const WhalePet: React.FC = () => {
   const voiceNoticeShownRef = useRef(false);
   /** 最近一次转写文本引用（气泡点击复制源） */
   const lastTranscriptRef = useRef('');
-  /** TTS/STT 自检结果变化：不可用时气泡提醒一次 */
+  /** STT 自检结果变化：不可用时气泡提醒一次（内置语音播报不依赖 TTS 引擎） */
   useEffect(() => {
     const status = voiceInput.voiceStatus;
     if (!status || voiceNoticeShownRef.current) {
       return;
     }
     voiceNoticeShownRef.current = true;
-    if (!status.tts.ok || !status.stt.ok) {
-      /** 缺失项文案（TTS/STT 分开列） */
-      const missing: string[] = [];
-      if (!status.tts.ok) {
-        missing.push('语音播报');
-      }
-      if (!status.stt.ok) {
-        missing.push('语音输入');
-      }
-      showMessage(`${missing.join('、')}未就绪，可在 ide 设置 → 语音中配置`);
+    if (!status.stt.ok) {
+      showMessage('语音输入未就绪，可在 ide 设置 → 语音中配置');
     }
   }, [voiceInput.voiceStatus, showMessage]);
 
@@ -164,6 +157,8 @@ export const WhalePet: React.FC = () => {
   const [usageReport, setUsageReport] = useState<UsageReportPayload | null>(null);
   /** 📊 看板弹层开关 */
   const [boardOpen, setBoardOpen] = useState(false);
+  /** 🗂 任务列表弹层开关（与看板互斥） */
+  const [tasksOpen, setTasksOpen] = useState(false);
 
   /** 右键菜单状态（null=关闭；坐标为窗口内视口坐标） */
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
@@ -232,12 +227,18 @@ export const WhalePet: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [petSize, skin]);
 
-  /** 看板开关 → 同步窗口边界（看板模式扩大窗口；仅开关值触发） */
+  /** 面板开关（看板/任务列表互斥）→ 同步窗口边界（仅开关值触发） */
   useEffect(() => {
-    petWindow.syncBoard(boardOpen);
-    // info syncBoard 引用稳定，仅按开关值触发
+    if (tasksOpen) {
+      petWindow.syncTasks(true);
+    } else if (boardOpen) {
+      petWindow.syncBoard(true);
+    } else {
+      petWindow.syncBoard(false);
+    }
+    // info syncBoard/syncTasks 引用稳定，仅按开关值触发
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardOpen]);
+  }, [boardOpen, tasksOpen]);
 
   /** 智能跳转控制器（clickToIde 开关与防重复点击在控制器内判定） */
   const { focusThread } = useFocusThread({ settingsRef });
@@ -278,8 +279,9 @@ export const WhalePet: React.FC = () => {
   /** 用量报表即时构建请求（主进程构建后经事件桥推送） */
   const [, fetchUsageReport] = usePetDesktopUsageReport();
 
-  /** 📊 看板开关切换（角标按钮；打开时触发报表即时刷新） */
+  /** 📊 看板开关切换（角标按钮；打开时触发报表即时刷新，关闭任务列表） */
   const handleBoardToggle = useCallback(() => {
+    setTasksOpen(false);
     setBoardOpen((prev) => {
       if (!prev) {
         void fetchUsageReport().catch(() => undefined);
@@ -300,9 +302,15 @@ export const WhalePet: React.FC = () => {
     setContextMenu(null);
   }, []);
 
-  /** 看板外部点击关闭 */
+  /** 看板/任务面板外部点击关闭 */
   const handleBoardClose = useCallback(() => {
     setBoardOpen(false);
+    setTasksOpen(false);
+  }, []);
+
+  /** 任务面板关闭 */
+  const handleTasksClose = useCallback(() => {
+    setTasksOpen(false);
   }, []);
 
   /** 形态宠物边长（精灵球固定 112，鲸鱼娘取设置尺寸；铺放兜底与穿透上报共用） */
@@ -316,13 +324,15 @@ export const WhalePet: React.FC = () => {
     }
     return { x: Math.round((window.innerWidth - petEdge) / 2), y: window.innerHeight - petEdge };
   }, [petWindow.layout, petEdge]);
-  const boardLayout = boardOpen ? petWindow.layout?.board ?? null : null;
+  /** 面板铺放坐标（看板与任务列表互斥，共用主进程推送槽） */
+  const panelLayout = boardOpen || tasksOpen ? petWindow.layout?.board ?? null : null;
 
-  /** 可交互矩形上报（主进程光标守卫数据源；宠物/贴边/看板/菜单/气泡变化即刷新） */
+  /** 可交互矩形上报（主进程光标守卫数据源；宠物/贴边/看板/任务面板/菜单/气泡变化即刷新） */
   usePetHitArea({
     petRect: { x: petLayout.x, y: petLayout.y, size: petEdge },
     peekSide,
     boardOpen,
+    tasksOpen,
     contextMenuOpen: contextMenu !== null,
     // info 气泡文案非空即视为可见（bubbleText 在渲染尾部合成，此处用同源状态判断）
     bubbleVisible: bubbleMessage.length > 0 || workOutput.displayText.length > 0,
@@ -436,6 +446,7 @@ export const WhalePet: React.FC = () => {
   const handleMenuSelect = useCallback(
     (id: PetMenuItemId) => {
       if (id === 'board') {
+        setTasksOpen(false);
         setBoardOpen((prev) => {
           if (!prev) {
             void fetchUsageReport().catch(() => undefined);
@@ -444,10 +455,21 @@ export const WhalePet: React.FC = () => {
         });
         return;
       }
+      if (id === 'tasks') {
+        setBoardOpen(false);
+        setTasksOpen((prev) => !prev);
+        return;
+      }
       if (id === 'voice') {
         if (voiceInput.sttAvailable) {
           voiceInput.toggleRecording();
         }
+        return;
+      }
+      if (id === 'voiceAnnounce') {
+        void updatePetSettings({
+          data: { voiceAnnounceEnabled: !(settings?.voiceAnnounceEnabled ?? true) },
+        }).catch(() => undefined);
         return;
       }
       if (id === 'feed') {
@@ -473,16 +495,21 @@ export const WhalePet: React.FC = () => {
       }
       // info weather/balance 二期接入（依赖宿主 API），置灰不响应
     },
-    [voiceInput, interaction, fetchOpenSettings, fetchPetHide, fetchPetClose, fetchUsageReport, handleSkinToggle],
+    [voiceInput, interaction, fetchOpenSettings, fetchPetHide, fetchPetClose, fetchUsageReport, handleSkinToggle, settings, updatePetSettings],
   );
 
   /** 右键菜单项列表（切换项按当前形态显示目标名） */
   const menuItems = useMemo(
     () => [
       { id: 'board' as const, label: boardOpen ? '收起用量看板' : '用量看板' },
+      { id: 'tasks' as const, label: tasksOpen ? '收起任务列表' : '任务列表' },
       ...(isOrb
         ? []
         : [{ id: 'voice' as const, label: '语音输入', disabled: !voiceInput.sttAvailable }]),
+      {
+        id: 'voiceAnnounce' as const,
+        label: settings?.voiceAnnounceEnabled !== false ? '关闭语音播报' : '开启语音播报',
+      },
       ...(isOrb
         ? []
         : [{ id: 'feed' as const, label: '喂食' }]),
@@ -493,7 +520,7 @@ export const WhalePet: React.FC = () => {
       { id: 'hide' as const, label: '隐藏桌宠' },
       { id: 'quit' as const, label: '退出桌宠' },
     ],
-    [boardOpen, voiceInput.sttAvailable, isOrb],
+    [boardOpen, tasksOpen, voiceInput.sttAvailable, isOrb, settings],
   );
 
   /** 打字机文本非空时替换常规气泡 */
@@ -534,20 +561,24 @@ export const WhalePet: React.FC = () => {
 
   return (
     <PetRoot>
-      {/* 📊 看板打开时的外部点击遮罩（位于宠物层之下；点击看板与宠物以外的区域即关闭） */}
-      {boardOpen && <BoardBackdrop onClick={handleBoardClose} />}
+      {/* 📊 看板/任务面板打开时的外部点击遮罩（data-pet-hit：模态化并集窗口，点击面板与宠物以外区域即关闭） */}
+      {(boardOpen || tasksOpen) && <BoardBackdrop onClick={handleBoardClose} data-pet-hit />}
       {/* 📊 用量看板弹层（主进程规划铺放坐标：头顶→左右→脚下） */}
-      {boardOpen && usageReport && boardLayout && (
+      {boardOpen && usageReport && panelLayout && (
         <UsageBoard
           hours={usageReport.hours}
           days={usageReport.days}
           recent24h={usageReport.recent24h}
           today={usageReport.today}
           cacheHitRate={usageReport.cacheHitRate}
-          $x={boardLayout.x}
-          $y={boardLayout.y}
+          $x={panelLayout.x}
+          $y={panelLayout.y}
           onClose={() => setBoardOpen(false)}
         />
+      )}
+      {/* 🗂 任务列表弹层（跨工作区会话 + 只读详情 + 打开 ide / 终止会话） */}
+      {tasksOpen && panelLayout && (
+        <TaskPanel x={panelLayout.x} y={panelLayout.y} onClose={handleTasksClose} />
       )}
       {/* 🐳 鲸鱼娘本体（orb 形态不渲染） */}
       {!isOrb && (
@@ -600,6 +631,7 @@ export const WhalePet: React.FC = () => {
           layout={petLayout}
           petWindow={petWindow}
           boardOpen={boardOpen}
+          tasksOpen={tasksOpen}
           onBoardClose={handleBoardClose}
           menuItems={menuItems}
           onMenuSelect={handleMenuSelect}

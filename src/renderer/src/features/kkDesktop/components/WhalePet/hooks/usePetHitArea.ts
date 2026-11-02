@@ -11,6 +11,8 @@ export type PetHitAreaOptions = {
   peekSide: 'left' | 'right' | null;
   /** 看板打开态（打开时看板矩形自动纳入） */
   boardOpen: boolean;
+  /** 任务面板打开态（打开时面板矩形自动纳入） */
+  tasksOpen: boolean;
   /** 右键菜单打开态（打开时菜单矩形自动纳入） */
   contextMenuOpen: boolean;
   /** 气泡可见态（有文案时气泡矩形纳入） */
@@ -45,6 +47,7 @@ export const usePetHitArea = (options: PetHitAreaOptions): void => {
     petRect,
     peekSide,
     boardOpen,
+    tasksOpen,
     contextMenuOpen,
     bubbleVisible,
   } = options;
@@ -67,7 +70,7 @@ export const usePetHitArea = (options: PetHitAreaOptions): void => {
     return () => {
       window.clearInterval(timer);
     };
-  }, [petRect, peekSide, boardOpen, contextMenuOpen, bubbleVisible]);
+  }, [petRect, peekSide, boardOpen, tasksOpen, contextMenuOpen, bubbleVisible]);
 };
 
 /** IPC 频道（与 main/consts IpcMainKey.PetHitArea 一致） */

@@ -193,8 +193,8 @@ export type PetSafeEventApi = {
   finishDrag: () => Promise<{ side: 'left' | 'right' | null; petX: number | null; petY: number | null }>;
   /** 贴边唤出：窗口回到贴边前位置，返回宠物屏幕坐标 */
   wakeWindow: () => Promise<{ petX: number | null; petY: number | null }>;
-  /** 窗口尺寸同步：宠物尺寸变化或看板模式切换 */
-  setWindowSize: (payload: { size?: number; board?: boolean }) => Promise<boolean>;
+  /** 窗口尺寸同步：宠物尺寸变化或看板/任务面板切换 */
+  setWindowSize: (payload: { size?: number; board?: boolean; tasks?: boolean }) => Promise<boolean>;
   /** 订阅铺放布局推送（宠物/看板窗口内坐标） */
   onBoardLayout: (func: (payload: PetBoardLayoutPayload) => void) => () => void;
 };

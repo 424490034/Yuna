@@ -104,6 +104,10 @@ export interface PetSettings {
   soundVolume: number;
   /** 提示音自定义音频（dataURL；空=内置合成音） */
   soundDataUrl: string;
+  /** 语音播报开关（审批/完成/失败等固定短句） */
+  voiceAnnounceEnabled: boolean;
+  /** 语音播报音量（0-100，独立于提示音） */
+  voiceAnnounceVolume: number;
   /** 工作输出气泡（打字机逐字打出当前动作） */
   workOutputBubble: boolean;
   /** 子代理/后台任务气泡 */

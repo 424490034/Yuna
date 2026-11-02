@@ -39,7 +39,9 @@ export type OrbPetProps = {
   petWindow: PetWindowController;
   /** 看板打开态 */
   boardOpen: boolean;
-  /** 看板关闭回调 */
+  /** 任务面板打开态 */
+  tasksOpen: boolean;
+  /** 看板/任务面板关闭回调 */
   onBoardClose: () => void;
   /** 右键菜单项（父级按形态统一构建） */
   menuItems: PetMenuItem[];
@@ -52,6 +54,7 @@ export const OrbPet: React.FC<OrbPetProps> = ({
   layout,
   petWindow,
   boardOpen,
+  tasksOpen,
   onBoardClose,
   menuItems,
   onMenuSelect,
@@ -69,6 +72,7 @@ export const OrbPet: React.FC<OrbPetProps> = ({
     petRect: { x: layout.x, y: layout.y, size: ORB_SIZE },
     peekSide: null,
     boardOpen,
+    tasksOpen,
     contextMenuOpen: contextMenu !== null,
     bubbleVisible: false,
   });
@@ -109,8 +113,8 @@ export const OrbPet: React.FC<OrbPetProps> = ({
 
   return (
     <>
-      {/* 📊 看板打开时的外部点击遮罩 */}
-      {boardOpen && <BoardBackdrop onClick={onBoardClose} />}
+      {/* 📊 看板/任务面板打开时的外部点击遮罩（data-pet-hit：模态化并集窗口，点击面板与宠物以外区域即关闭） */}
+      {(boardOpen || tasksOpen) && <BoardBackdrop onClick={onBoardClose} data-pet-hit />}
       <OrbLayer
         $x={layout.x}
         $y={layout.y}

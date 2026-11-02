@@ -1,0 +1,10 @@
+{
+  "approval": { "file": "approval.mp3", "text": "有任务需要您的审批" },
+  "input": { "file": "input.mp3", "text": "有任务在等您输入" },
+  "complete": { "file": "complete.mp3", "text": "任务完成啦" },
+  "failed": { "file": "failed.mp3", "text": "任务出错了，别灰心" },
+  "longWork": { "file": "long-work.mp3", "text": "已经工作很久了，注意休息哦" },
+  "commit": { "file": "commit.mp3", "text": "提交完成，干得漂亮" },
+  "tests": { "file": "tests.mp3", "text": "测试全部通过" },
+  "subtask": { "file": "subtask.mp3", "text": "子任务完成啦" }
+}
