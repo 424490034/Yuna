@@ -132,8 +132,23 @@ describe('mergeExcludePatterns', () => {
 		expect(mergeExcludePatterns(undefined, undefined)).toEqual([]);
 	});
 
-	it('默认排除集合符合预期（含搜索中间产物）', () => {
-		expect(DEFAULT_SEARCH_EXCLUDE).toEqual(['**/node_modules', '**/bower_components', '**/*.code-search']);
+	it('默认排除集合符合预期（依赖 + 构建产物，多语言兼容）', () => {
+		expect(DEFAULT_SEARCH_EXCLUDE).toEqual([
+			'**/node_modules',
+			'**/bower_components',
+			'**/*.code-search',
+			'**/.worktree',
+			'**/target',
+			'**/.gradle',
+			'**/.mvn',
+			'**/__pycache__',
+			'**/.venv',
+			'**/venv',
+			'**/.tox',
+			'**/.pytest_cache',
+			'**/.mypy_cache',
+			'**/*.egg-info',
+		]);
 	});
 
 	it('文件排除默认为版本库元数据与系统垃圾文件', () => {
@@ -178,9 +193,10 @@ describe('buildRgArgs', () => {
 		expect(args).not.toContain('--no-ignore-global');
 	});
 
-	it('默认跟随符号链接，关闭时不含 --follow', () => {
-		expect(buildRgArgs(base)).toContain('--follow');
-		expect(buildRgArgs({ ...base, followSymlinks: false })).not.toContain('--follow');
+	it('默认不跟随符号链接，显式开启时才含 --follow', () => {
+		// info 默认跟随会走进失效链接（退出码 2）与指向 node_modules 的 junction（重复扫描）
+		expect(buildRgArgs(base)).not.toContain('--follow');
+		expect(buildRgArgs({ ...base, followSymlinks: true })).toContain('--follow');
 	});
 
 	it('默认含 --crlf/--no-config/--json', () => {

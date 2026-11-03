@@ -79,7 +79,7 @@ export function buildIdePromptDescriptor(args: IdePromptDescriptorArgs): IdeProm
   ]);
   // info 文件类工具两模式均可用（legacy 与 native 能力等价，映射到同一规范名）
   if (args.hasWorkspace) {
-    ['read', 'write', 'edit', 'grep', 'glob'].forEach((name) => toolNames.add(name));
+    ['read', 'write', 'edit', 'grep', 'find', 'glob'].forEach((name) => toolNames.add(name));
   }
   // info native 模式额外提供 bash/ast_grep/debug（DAP 调试随原生工具模式暴露）
   if (args.nativeToolMode && args.hasWorkspace) {

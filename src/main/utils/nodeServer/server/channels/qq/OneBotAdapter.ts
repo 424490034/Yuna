@@ -15,12 +15,17 @@ import { ingestAdapterMessage } from '../ChannelIngressBridge';
 import { channelLogBuffer } from '../ChannelLogBuffer';
 import { aiLogger } from '../../../../logger';
 import { decideInbound, maskQqId } from './onebot/onebotSecurityCore';
-import { splitOutboundMessage } from './onebot/onebotMessageSplit';
+import { splitOutboundMessage as splitOutboundText } from './onebot/onebotMessageSplit';
 import { isEventFrame, type OneBotEventFrame } from './onebot/onebotProtocol';
 import { createOneBotWsServer, type OneBotWsServerInstance } from './onebot/OneBotWsServer';
 import { readRiskAcknowledged } from './onebot/onebotRiskGate';
 import type { OneBotConfig } from './onebot.types';
-import { parseInboundToMessage, parseOneBotConfig } from './onebot/onebotAdapterCore';
+import {
+  extractForwardIds,
+  parseInboundToMessage,
+  parseOneBotConfig,
+} from './onebot/onebotAdapterCore';
+import { fetchForwardText } from './onebot/onebotForwardFetch';
 
 // info 日志前缀
 const LOG_PREFIX = '[OneBotAdapter]';
@@ -45,20 +50,35 @@ export class OneBotAdapter extends ChannelAdapter {
     }
     this.onebotConfig = parseOneBotConfig(config);
     const options = this.onebotConfig;
-    this.wsServer = createOneBotWsServer({
-      port: options.port,
-      ...(options.accessToken ? { accessToken: options.accessToken } : {}),
-      onEvent: (frame) => {
-        this.handleEvent(frame).catch((error) => {
-          aiLogger.warn(`${LOG_PREFIX} 事件处理失败: ${String(error)}`);
-        });
-      },
-      logger: (level, message) => {
-        this.logToBuffer(level, message);
-      },
-    });
-    await this.wsServer.start();
-    aiLogger.info(`${LOG_PREFIX} OneBot 桥接已启动（端口 ${this.wsServer.boundPort}）`);
+    // info 启动失败时显式回收半启动实例，避免残留监听端口与后续状态错乱
+    let server: OneBotWsServerInstance | null = null;
+    try {
+      server = createOneBotWsServer({
+        port: options.port,
+        ...(options.accessToken ? { accessToken: options.accessToken } : {}),
+        onEvent: (frame) => {
+          this.handleEvent(frame).catch((error) => {
+            aiLogger.warn(`${LOG_PREFIX} 事件处理失败: ${String(error)}`);
+          });
+        },
+        logger: (level, message) => {
+          this.logToBuffer(level, message);
+        },
+      });
+      this.wsServer = server;
+      await server.start();
+    } catch (error) {
+      this.wsServer = null;
+      if (server) {
+        try {
+          await server.stop();
+        } catch {
+          // info 清理失败不覆盖原始启动错误
+        }
+      }
+      throw error;
+    }
+    aiLogger.info(`${LOG_PREFIX} OneBot 桥接已启动（端口 ${server.boundPort}）`);
   }
 
   // info 停止：关服务端
@@ -75,11 +95,17 @@ export class OneBotAdapter extends ChannelAdapter {
     return null;
   }
 
+  // info 出站切分委托入口：collectAndSend 优先调用，避免上游朴素预切分切断结构
+  splitOutboundMessage(text: string): string[] {
+    return splitOutboundText(text, this.capabilities.maxMessageLength);
+  }
+
   // info 出站：按 externalChatId 前缀路由群/私聊，超长分段串发
   async send(message: OutboundMessage): Promise<ChannelSendResult> {
     const server = this.requireServer();
     const text = 'text' in message.content ? message.content.text : '';
-    const chunks = splitOutboundMessage(text, this.capabilities.maxMessageLength);
+    // info 已由收集器切分的分段再走一次切分保持幂等（短文本原样返回）
+    const chunks = splitOutboundText(text, this.capabilities.maxMessageLength);
     if (chunks.length === 0) {
       // info 上游已挡空文本，此处兜底告警，不抛错
       aiLogger.warn(`${LOG_PREFIX} 出站文本为空，跳过发送（chatId=${message.externalChatId}）`);
@@ -131,6 +157,11 @@ export class OneBotAdapter extends ChannelAdapter {
     if (!this.onebotConfig || !this.config) {
       return;
     }
+    // info 缺少 message_id 无法去重与回执，丢弃并留痕（不再产出 'undefined' 外部消息 id）
+    if (typeof frame.message_id !== 'number' || !Number.isFinite(frame.message_id)) {
+      this.logToBuffer('warn', '消息缺少 message_id，已丢弃');
+      return;
+    }
     // info selfAccountId 取帧内 self_id（缺省空串由别名兜底），避免 at 段误判
     const decision = decideInbound(frame, {
       allowUsers: this.onebotConfig.allowUsers,
@@ -143,7 +174,24 @@ export class OneBotAdapter extends ChannelAdapter {
       this.logToBuffer('info', `消息已拦截: ${decision.reason}`);
       return;
     }
-    const inbound = parseInboundToMessage(frame);
+    // info 合并转发先远程取回并展开；失败降级为提示文本，绝不静默丢消息
+    const forwardIds = extractForwardIds(frame.message);
+    let forwardText: string | undefined;
+    if (forwardIds.length > 0) {
+      forwardText = await fetchForwardText(forwardIds, {
+        sendAction: (action, params) => this.requireServer().sendAction(action, params),
+        onError: (id, error) => {
+          this.logToBuffer('warn', `合并转发读取失败（id=${id}）: ${String(error)}`);
+        },
+      });
+    }
+    const inbound = parseInboundToMessage(frame, {
+      ...(forwardText !== undefined ? { forwardText } : {}),
+      stripLeadingMentions: {
+        selfId: typeof frame.self_id === 'number' ? String(frame.self_id) : '',
+        aliases: this.onebotConfig.mentionAliases,
+      },
+    });
     if (!inbound) {
       return;
     }

@@ -7,8 +7,33 @@
  * 搜索时两者叠加，用户可各自增删。
  */
 
-/** 搜索默认排除（依赖目录体量大且几乎不含业务代码） */
-export const DEFAULT_SEARCH_EXCLUDE: readonly string[] = ['**/node_modules', '**/bower_components', '**/*.code-search'];
+/**
+ * 搜索默认排除（依赖目录与构建产物：体量大且几乎不含手写业务代码）。
+ *
+ * 多语言兼容原则：只排除「由工具链生成、不会被检索价值」的目录，
+ * 不排除可能承载手写源码的目录（如 src / lib / app / build 脚本目录）。
+ * - JS/TS：node_modules、bower_components
+ * - Rust / Maven：target
+ * - Java / Gradle：.gradle、.mvn
+ * - Python：__pycache__、.venv、venv、.tox、.pytest_cache、.mypy_cache、*.egg-info
+ * - 仓库级：.worktree（同一仓库的多份检出，命中会重复）
+ */
+export const DEFAULT_SEARCH_EXCLUDE: readonly string[] = [
+	'**/node_modules',
+	'**/bower_components',
+	'**/*.code-search',
+	'**/.worktree',
+	'**/target',
+	'**/.gradle',
+	'**/.mvn',
+	'**/__pycache__',
+	'**/.venv',
+	'**/venv',
+	'**/.tox',
+	'**/.pytest_cache',
+	'**/.mypy_cache',
+	'**/*.egg-info',
+];
 
 /** 文件树默认排除（版本库元数据与系统垃圾文件） */
 export const DEFAULT_FILES_EXCLUDE: readonly string[] = [

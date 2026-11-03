@@ -6,6 +6,7 @@
 // info OneBot 适配器测试：配置解析、入站帧映射（WS 服务端以注入替身承载，类行为由冒烟脚本覆盖）
 
 import { parseInboundToMessage, parseOneBotConfig } from '../../OneBotAdapter';
+import { extractForwardIds } from '../onebotAdapterCore';
 import type { OneBotEventFrame } from '../onebotProtocol';
 
 // info 构造最小渠道配置
@@ -104,5 +105,99 @@ describe('入站帧 → InboundMessage 映射', () => {
       time: 1,
     };
     expect(parseInboundToMessage(frame)).toBeNull();
+  });
+
+  it('缺 message_id 返回 null（不再产出 undefined 外部消息 id）', () => {
+    const frame = {
+      post_type: 'message',
+      message_type: 'private',
+      user_id: 1,
+      message: [{ type: 'text', data: { text: 'hi' } }],
+      time: 1,
+    } as unknown as OneBotEventFrame;
+    expect(parseInboundToMessage(frame)).toBeNull();
+  });
+});
+
+describe('合并转发段识别与展开注入', () => {
+  it('提取 forward 段的字符串 id', () => {
+    expect(
+      extractForwardIds([
+        { type: 'text', data: { text: '前缀' } },
+        { type: 'forward', data: { id: 'fid-1' } },
+        { type: 'forward', data: {} },
+      ]),
+    ).toEqual(['fid-1']);
+  });
+
+  it('纯转发消息（仅 forward 段）不返回 null', () => {
+    const frame: OneBotEventFrame = {
+      post_type: 'message',
+      message_type: 'private',
+      message_id: 14,
+      user_id: 1,
+      message: [{ type: 'forward', data: { id: 'fid-1' } }],
+      time: 1,
+    };
+    expect(parseInboundToMessage(frame)).not.toBeNull();
+  });
+
+  it('注入 forwardText 时作为正文并入且置于常规内容之前', () => {
+    const frame: OneBotEventFrame = {
+      post_type: 'message',
+      message_type: 'private',
+      message_id: 15,
+      user_id: 1,
+      message: [
+        { type: 'text', data: { text: '请看转发' } },
+        { type: 'forward', data: { id: 'fid-1' } },
+      ],
+      time: 1,
+    };
+    const message = parseInboundToMessage(frame, { forwardText: 'Alice: 转发内容' });
+    expect(message?.parts).toEqual([
+      { type: 'text', text: 'Alice: 转发内容' },
+      { type: 'text', text: '请看转发' },
+    ]);
+  });
+});
+
+describe('群聊前导 mention 剥离', () => {
+  const groupFrame = (text: string): OneBotEventFrame => ({
+    post_type: 'message',
+    message_type: 'group',
+    message_id: 21,
+    user_id: 222,
+    group_id: 67890,
+    message: [{ type: 'text', data: { text } }],
+    time: 1,
+  });
+
+  it('@10000 /help → text 以 /help 开头', () => {
+    const message = parseInboundToMessage(groupFrame('@10000 /help'), {
+      stripLeadingMentions: { selfId: '10000', aliases: [] },
+    });
+    expect(message?.parts[0]).toEqual({ type: 'text', text: '/help' });
+  });
+
+  it('别名 小助手 /new → text 为 /new', () => {
+    const message = parseInboundToMessage(groupFrame('小助手 /new'), {
+      stripLeadingMentions: { selfId: '10000', aliases: ['小助手'] },
+    });
+    expect(message?.parts[0]).toEqual({ type: 'text', text: '/new' });
+  });
+
+  it('连续 mention 占位全部剥离', () => {
+    const message = parseInboundToMessage(groupFrame('@10000 @全体成员 /whoami'), {
+      stripLeadingMentions: { selfId: '10000', aliases: [] },
+    });
+    expect(message?.parts[0]).toEqual({ type: 'text', text: '/whoami' });
+  });
+
+  it('正文中间的 @ 不剥离', () => {
+    const message = parseInboundToMessage(groupFrame('请 @10000 看这条'), {
+      stripLeadingMentions: { selfId: '10000', aliases: [] },
+    });
+    expect(message?.parts[0]).toEqual({ type: 'text', text: '请 @10000 看这条' });
   });
 });

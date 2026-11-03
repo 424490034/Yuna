@@ -18,6 +18,9 @@ export const GREP_RG_MAX_FILE_BYTES = 4 * 1024 * 1024;
 /** 命中总量内部上限（护栏，防无界收集） */
 export const GREP_RG_INTERNAL_TOTAL_CAP = 2000;
 
+/** 参与搜索的文件数硬上限（护栏：即便忽略规则被关闭也不会无界扫描整个依赖树） */
+export const GREP_RG_MAX_FILES_SCANNED = 200_000;
+
 /** grep 工具纯映射入参 */
 export interface GrepRgInput {
   /** 搜索根绝对路径（主项目根或单个参考项目根） */
@@ -195,6 +198,7 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
     includeHidden: true,
     maxFileSize: GREP_RG_MAX_FILE_BYTES,
     maxResults: GREP_RG_INTERNAL_TOTAL_CAP,
+    maxFilesScanned: GREP_RG_MAX_FILES_SCANNED,
     ...(pathGlobs.length > 0 ? { pathGlobs } : {}),
     ...(include.length > 0 ? { include } : {}),
     exclude: mergeExcludePatterns(DEFAULT_SEARCH_EXCLUDE, DEFAULT_FILES_EXCLUDE),

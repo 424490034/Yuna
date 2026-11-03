@@ -9,6 +9,7 @@ import * as readline from 'readline';
 import path from 'node:path';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { getBinaryPath } from '../../../binary/binaryResolver';
+import { aiLogger } from '../../../logger';
 import { buildRgGlobArgs } from './searchRgGlob';
 
 /** 单文件大小上限（字节）；超限文件不参与搜索，避免大文件拖垮扫描 */
@@ -59,7 +60,7 @@ export interface RgSearchParams {
 	respectGlobalIgnore?: boolean;
 	/** 遵循父目录忽略文件（缺省不遵循） */
 	respectParentIgnore?: boolean;
-	/** 跟随符号链接目录（缺省跟随） */
+	/** 跟随符号链接目录（缺省不跟随；失效链接会导致 rg 以退出码 2 结束） */
 	followSymlinks?: boolean;
 	/** 匹配行上下文行数 */
 	contextLines?: number;
@@ -77,6 +78,8 @@ export interface RgSearchParams {
 	encoding?: string;
 	/** 最大命中条数（按行内命中区间计数；超过截断，缺省不限） */
 	maxResults?: number;
+	/** 参与搜索的文件数硬上限（超过即截断并结束进程；缺省不限） */
+	maxFilesScanned?: number;
 }
 
 /** rg 运行结果 */
@@ -85,6 +88,50 @@ export interface RgSearchResult {
 	truncated: boolean;
 	/** 进程级错误（退出码异常/rg 缺失；code 1 = 无匹配属正常） */
 	error?: string;
+}
+
+/** 单次 rg 调用的运行遥测（排查「搜索无返回/极慢」用；不含命中内容） */
+export interface RgSearchRunStats {
+	/** 实际使用的 rg 可执行文件路径 */
+	rgPath: string;
+	/** 实际 spawn 的参数（不含 query 明文之外的敏感信息） */
+	args: string[];
+	/** 进程退出码（未退出为 null） */
+	exitCode: number | null;
+	/** 终止信号（被 kill 时非空） */
+	signal: NodeJS.Signals | null;
+	/** spawn 到首个输出行的毫秒数（未收到输出为 -1） */
+	firstLineMs: number;
+	/** spawn 到进程结束的毫秒数（进程未结束为 -1） */
+	elapsedMs: number;
+	/** 已解析的 --json 事件行数 */
+	linesRead: number;
+	/** 已扫描文件数（rg --json 的 begin 事件计数） */
+	filesScanned: number;
+	/** 是否因文件数上限中止 */
+	filesCapped: boolean;
+	/** 已投递命中条数（含上下文行） */
+	emitted: number;
+	/** 命中区间总数（上下文行不计入） */
+	hitCount: number;
+	/** 是否因命中额度截断 */
+	truncated: boolean;
+	/** 是否被取消（含超时中止） */
+	aborted: boolean;
+	/** 进程级错误信息 */
+	error?: string;
+	/** 非致命告警（如跟随到失效链接/无权限路径）：不影响命中语义 */
+	warnings?: string;
+	/** stderr 尾部（仅错误时携带，最多 1000 字符） */
+	stderrTail?: string;
+}
+
+/** 流式搜索返回：进程级错误 + 运行遥测 */
+export interface RgStreamRunResult {
+	/** 进程级错误（无错误时缺省） */
+	error?: string;
+	/** 本次运行遥测 */
+	stats: RgSearchRunStats;
 }
 
 /** 流式搜索事件：一条命中（含上下文行） */
@@ -189,8 +236,10 @@ export function buildRgArgs(input: RgSearchParams): string[] {
 		args.push('--no-ignore-global');
 	}
 
-	// info 符号链接目录跟随（缺省开启）
-	if (input.followSymlinks !== false) {
+	// info 符号链接目录跟随（缺省不跟随）：
+	// info 跟随会走进失效链接（整次搜索退出码 2、误导上层把「无命中」当「搜索失败」），
+	// info 也会跟随指向 node_modules 的 junction 造成重复全量扫描；确需检索软链目录须显式开启
+	if (input.followSymlinks === true) {
 		args.push('--follow');
 	}
 
@@ -286,6 +335,14 @@ function safeJsonParse(line: string): unknown | null {
 	}
 }
 
+/** 判定 rg --json 事件是否为 begin（每开始检索一个文件产出一条，用于统计已扫描文件数） */
+function isBeginEvent(value: unknown): value is { type: 'begin' } {
+	if (!value || typeof value !== 'object') {
+		return false;
+	}
+	return (value as { type?: unknown }).type === 'begin';
+}
+
 /** 判定 rg --json 事件是否为 match/context（--context 模式下两者同形，仅 type 不同） */
 function isMatchEvent(
 	value: unknown,
@@ -323,11 +380,28 @@ function toAbsoluteFromDirectory(directory: string, p: string): string {
  * - rg 退出码 1 = 无匹配（正常），2+ 视为错误并以 error 事件收尾。
  *
  * abortSignal 触发时 kill rg 进程并以 done 事件收尾（不视为错误）。
- * 返回值 aggregated：进程级错误时为 error 结果，否则为聚合 matches。
+ * 返回值携带运行遥测（exitCode / 分阶段耗时 / 行数 / 命中数），供排查「无返回、极慢」。
  */
-export async function runRgSearchStreaming(input: RgSearchParams, onEvent: RgStreamOnEvent, abortSignal?: AbortSignal): Promise<{ error?: string }> {
+export async function runRgSearchStreaming(input: RgSearchParams, onEvent: RgStreamOnEvent, abortSignal?: AbortSignal): Promise<RgStreamRunResult> {
+	const startedAt = Date.now();
 	const rg = await resolveRgPath();
 	const args = buildRgArgs(input);
+	// 遥测累计器：失败路径同样回传，用于定位「搜索无返回/极慢」
+	const stats: RgSearchRunStats = {
+		rgPath: rg,
+		args,
+		exitCode: null,
+		signal: null,
+		firstLineMs: -1,
+		elapsedMs: -1,
+		linesRead: 0,
+		filesScanned: 0,
+		filesCapped: false,
+		emitted: 0,
+		hitCount: 0,
+		truncated: false,
+		aborted: false,
+	};
 	// info abort 后子进程脱离 spawn 生命周期，cwd 目录可能已被删除：错误静默为取消路径
 	let proc: ChildProcessWithoutNullStreams;
 	try {
@@ -336,10 +410,21 @@ export async function runRgSearchStreaming(input: RgSearchParams, onEvent: RgStr
 			windowsHide: true,
 			stdio: ['pipe', 'pipe', 'pipe'],
 		});
-	} catch {
-		return { error: `rg failed to spawn: ${rg}` };
+	} catch (err) {
+		const error = `rg failed to spawn: ${rg} (${describeSpawnFailure(err)})`;
+		stats.error = error;
+		logRgRunStats(stats);
+		return { error, stats };
 	}
-	proc.stdin.end();
+	// info 进程未起时写 stdin 会触发 EPIPE：吞掉流错误，避免主进程未捕获异常中断工具调用
+	proc.stdin.on('error', () => {
+		// info stdin 写失败不影响结果，仅表示子进程已提前退出
+	});
+	try {
+		proc.stdin.end();
+	} catch {
+		// info 子进程未就绪时 stdin 可能已销毁
+	}
 
 	let stderrText = '';
 	proc.stderr.setEncoding('utf-8');
@@ -351,30 +436,68 @@ export async function runRgSearchStreaming(input: RgSearchParams, onEvent: RgStr
 	});
 
 	// info 先挂退出监听再消费输出：stdout 读空时进程可能已 close，事后监听会永久挂起
-	const exitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
-		proc.on('close', (code, signal) => resolve({ code, signal }));
+	let spawnFailure: Error | null = null;
+	let exitSettled = false;
+	let settleExit: ((value: RgExitInfo) => void) | null = null;
+	const exitPromise = new Promise<RgExitInfo>((resolve) => {
+		settleExit = (value) => {
+			if (exitSettled) {
+				return;
+			}
+			exitSettled = true;
+			resolve(value);
+		};
+	});
+	proc.on('close', (code, signal) => settleExit?.({ code, signal }));
+	// info spawn 级失败（ENOENT/EACCES 等）不保证触发 close：显式收敛，防工具调用永久挂起
+	proc.on('error', (err) => {
+		spawnFailure = err;
+		settleExit?.({ code: null, signal: null });
 	});
 	// info abort 竞态：信号可能在监听挂上前后触发，退出后检查一次保证进程必然回收
 	let aborted = abortSignal?.aborted === true;
-	abortSignal?.addEventListener('abort', () => {
+	const onAbort = (): void => {
 		aborted = true;
 		proc.kill();
-	}, { once: true });
+	};
+	abortSignal?.addEventListener('abort', onAbort, { once: true });
 
 	// info maxResults 缺省不限（调用方按场景显式给上限）
 	const effectiveMax = input.maxResults && input.maxResults > 0 ? input.maxResults : Number.POSITIVE_INFINITY;
+	// info 文件扫描上限缺省不限（0 表示不限）
+	const effectiveMaxFiles = input.maxFilesScanned && input.maxFilesScanned > 0 ? input.maxFilesScanned : 0;
 	// 命中区间累计数（上下文行不计入）
 	let hitCount = 0;
 	let truncated = false;
 
 	const rl = readline.createInterface({ input: proc.stdout, crlfDelay: Infinity });
+	// 消费循环异常标记：抛错时同样需要 kill 子进程，否则残留 rg 会阻塞在写管道上
+	let loopFailed = false;
 	try {
 		for await (const line of rl) {
+			// info 首个输出行耗时：区分「rg 未产出」与「rg 在扫但慢」
+			if (stats.firstLineMs < 0) {
+				stats.firstLineMs = Date.now() - startedAt;
+			}
+			stats.linesRead += 1;
 			if (aborted) {
 				break;
 			}
 			const parsed = safeJsonParse(line);
-			if (!parsed || !isMatchEvent(parsed)) {
+			if (!parsed) {
+				continue;
+			}
+			// info rg --json 每检索一个文件产出一条 begin 事件：据此统计已扫描文件数并施加硬上限
+			if (isBeginEvent(parsed)) {
+				stats.filesScanned += 1;
+				if (effectiveMaxFiles > 0 && stats.filesScanned > effectiveMaxFiles) {
+					stats.filesCapped = true;
+					truncated = true;
+					break;
+				}
+				continue;
+			}
+			if (!isMatchEvent(parsed)) {
 				continue;
 			}
 			const isContext = parsed.type === 'context';
@@ -411,32 +534,135 @@ export async function runRgSearchStreaming(input: RgSearchParams, onEvent: RgStr
 					isContext: isContext || undefined,
 				},
 			});
+			stats.emitted += 1;
 			if (truncated) {
 				break;
 			}
 		}
+	} catch (err) {
+		loopFailed = true;
+		throw err;
 	} finally {
 		rl.close();
-		if (truncated || aborted) {
-			// info 超限/取消后不再需要剩余输出，直接结束进程释放句柄
+		if (truncated || aborted || loopFailed) {
+			// info 超限/取消/异常后不再需要剩余输出，直接结束进程释放句柄
 			proc.kill();
 		}
 	}
 
 	const exit = await exitPromise;
+	// info abort 监听及时摘除：controller 可能跨根复用，避免监听累积
+	abortSignal?.removeEventListener('abort', onAbort);
+	// info 遥测收口：退出码与总耗时是判断「rg 未启动 / 被 kill / 扫完」的关键证据
+	stats.exitCode = exit.code;
+	stats.signal = exit.signal;
+	stats.elapsedMs = Date.now() - startedAt;
+	stats.aborted = aborted;
+	stats.truncated = truncated;
+	stats.hitCount = hitCount;
 	// info 取消路径：进程被 kill 属预期，以正常完成收尾（不作为错误上报）
 	if (aborted) {
+		logRgRunStats(stats);
 		onEvent({ type: 'done', truncated, total: hitCount });
-		return {};
+		return { stats };
+	}
+	// info spawn 失败（rg 缺失/无执行权限）：显式回错，绝不静默空结果
+	if (spawnFailure || (exit.code === null && exit.signal === null)) {
+		const message = `rg failed to run: ${rg} (${spawnFailure ? describeSpawnFailure(spawnFailure) : 'process ended without exit code'})`;
+		stats.error = message;
+		stats.stderrTail = stderrText.trim().slice(-1000) || undefined;
+		logRgRunStats(stats);
+		onEvent({ type: 'error', message });
+		return { error: message, stats };
 	}
 	// info 被主动 kill（截断）时退出码非 0 属预期，不作为错误上报
 	if (!truncated && exit.code !== null && exit.code !== 0 && exit.code !== 1) {
 		const message = stderrText.trim() || `rg exited with code ${exit.code}`;
+		// info 路径级告警（失效链接/无权限）会让 rg 以 2 退出但不影响命中语义：
+		// info 若当作错误上报，零命中会被误报为「搜索失败」，诱发模型反复换模式重试
+		if (hasOnlyPathWarnings(stderrText)) {
+			stats.warnings = message.slice(-1000);
+			logRgRunStats(stats);
+			onEvent({ type: 'done', truncated, total: hitCount });
+			return { stats };
+		}
+		stats.error = message;
+		stats.stderrTail = stderrText.trim().slice(-1000) || undefined;
+		logRgRunStats(stats);
 		onEvent({ type: 'error', message });
-		return { error: message };
+		return { error: message, stats };
 	}
+	logRgRunStats(stats);
 	onEvent({ type: 'done', truncated, total: hitCount });
-	return {};
+	return { stats };
+}
+
+/** rg 进程退出信息 */
+interface RgExitInfo {
+	/** 退出码（未正常退出为 null） */
+	code: number | null;
+	/** 终止信号（被 kill 时非空） */
+	signal: NodeJS.Signals | null;
+}
+
+/** 归一 spawn 失败原因（含 errno 码，便于区分缺失与权限问题） */
+function describeSpawnFailure(err: unknown): string {
+	if (err instanceof Error) {
+		const code = (err as NodeJS.ErrnoException).code;
+		return code ? `${code}: ${err.message}` : err.message;
+	}
+	return String(err);
+}
+
+/**
+ * rg 路径级告警行判定（跟随失效链接 / 路径不可读 / 无权限）。
+ * 这类告警会让 rg 以退出码 2 结束，但命中结果本身有效，不能等同于搜索失败。
+ */
+const RG_PATH_WARNING_LINE_RE =
+	/os error (?:2|3|5|13|40)\b|no such file or directory|permission denied|access is denied|too many levels of symbolic links|系统找不到指定的文件|拒绝访问|符号链接/i;
+
+/**
+ * 判断 stderr 是否「只含路径级告警」：全部非空行都命中路径告警模式时返回 true。
+ * 空 stderr 返回 false（交由调用方按未知错误处理）。
+ */
+export function hasOnlyPathWarnings(stderrText: string): boolean {
+	const lines = stderrText
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter(Boolean);
+	if (lines.length === 0) {
+		return false;
+	}
+	return lines.every((line) => RG_PATH_WARNING_LINE_RE.test(line));
+}
+
+/** argv 遥测截断上限（防超长多目标命令污染日志） */
+const RG_STATS_ARGV_MAX = 2000;
+
+/** 打印一次 rg 运行遥测（单行，便于按 [rg-run] 检索） */
+function logRgRunStats(stats: RgSearchRunStats): void {
+	const argv = stats.args.join(' ');
+	const flags = [
+		`exit=${stats.exitCode === null ? '-' : stats.exitCode}`,
+		`signal=${stats.signal ?? '-'}`,
+		`firstLineMs=${stats.firstLineMs}`,
+		`elapsedMs=${stats.elapsedMs}`,
+		`lines=${stats.linesRead}`,
+		`files=${stats.filesScanned}`,
+		stats.filesCapped ? 'cappedByFiles' : '',
+		`emitted=${stats.emitted}`,
+		`hits=${stats.hitCount}`,
+		stats.truncated ? 'truncated' : '',
+		stats.aborted ? 'aborted' : '',
+		stats.error ? `error=${stats.error}` : '',
+		stats.warnings ? `warnings=${stats.warnings}` : '',
+		stats.stderrTail ? `stderr=${stats.stderrTail}` : '',
+	]
+		.filter(Boolean)
+		.join(' ');
+	aiLogger.info(
+		`[rg-run] bin=${stats.rgPath} ${flags} argv=${argv.length > RG_STATS_ARGV_MAX ? `${argv.slice(0, RG_STATS_ARGV_MAX)}…` : argv}`,
+	);
 }
 
 /**

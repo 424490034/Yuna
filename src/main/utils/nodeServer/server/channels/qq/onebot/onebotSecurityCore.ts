@@ -109,6 +109,7 @@ export function decideInbound(
 }
 
 // info 角色判定 fail-closed：不在名单一律 guest
+// info 当前批次尚未接线（面板不展示 ownerIds/adminIds），角色权限将在 C2 接入
 export function resolveRoles(params: {
   senderUserId: string;
   ownerIds: string[];

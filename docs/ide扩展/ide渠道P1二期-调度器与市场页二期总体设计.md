@@ -48,8 +48,8 @@ src/main/utils/nodeServer/server/channels/
 │   │   ├── onebotProtocol.ts     （v11 协议编解码：action 调用/事件/回包）
 │   │   ├── OneBotWsServer.ts     （反向 WS 服务端，127.0.0.1:6700 可配端口）
 │   │   ├── onebotMessageSplit.ts （超长分段：1700字默认，代码块/表格感知切分）
-│   │   ├── onebotForwardParser.ts（合并转发展开：默认上限 50 条/4000 字）
-│   │   ├── onebotMediaPipeline.ts（图片/文件落盘 qq-images/ qq-files/）
+│   │   ├── onebotForwardParser.ts（合并转发展开纯核心：兼容 content/message 段数组 + sender 字符串/对象；50 条/4000 字）
+│   │   ├── onebotForwardFetch.ts （按 forward 段 id 调 get_forward_msg 拉取；失败降级提示，不静默丢）
 │   │   └── onebotRiskGate.ts     （riskAcknowledged 标记持久化）
 │   └── onebot.types.ts
 ```
@@ -58,17 +58,18 @@ src/main/utils/nodeServer/server/channels/
 
 | 能力 | 设计要点 |
 |---|---|
-| 反向 WS 服务端 | 监听 `127.0.0.1:6700`（可配端口 + accessToken Bearer 校验）；同机单实例托管，端口占用时重试并自动接管 |
+| 反向 WS 服务端 | 监听 `127.0.0.1:6700`（面板端口限制 1024-65535 + accessToken Bearer 校验）；同机单实例托管，仅 `EADDRINUSE` 走指数退避重试，非法端口等错误立即失败 |
 | 白名单两道门 | `allowUsers` / `allowGroups` 空即全拒（fail-closed）；群聊默认仅 @ 触发（`replyOnlyWhenMentioned`，含纯文本 @ 别名 `mentionAliases`），私聊直答 |
 | 会话映射 | 每群/每私聊一条常驻线程（复用 `ChannelThreadService`），宿主重启续接同会话 |
-| 文本收发 | 超长回复分段（默认 1700 字，代码块/表格感知切分）；合并转发消息展开为正文（默认上限 50 条/4000 字）交给模型 |
-| 媒体收发 | 收：图片落盘交视觉工具（`qq-images/`）、文件落盘交模型（`qq-files/`，小文本附 4KB 预览，超限只回执）；发：`qq_send_image` / `qq_send_file`（路径白名单内，默认仅管理员） |
-| 命令集 | `/help /new /status /health /summary /撤回` 落 `ChannelCommandCore`；`/找 <关键词>` 检索归档（C2 归档上线前先返回友好提示） |
-| 去重与限流 | message_id 去重（对齐 Deduplicator）；出站限流 + 写动作全局闸门（20/分、500/天）+ 审计日志 |
+| 文本收发 | 出站由 `ChannelAdapter.splitOutboundMessage` 委托 OneBot 结构感知切分（1700 字上限，代码块/表格不切断）；合并转发先调 `get_forward_msg` 拉取并展开（兼容 `messages[].message` 段数组 + `sender` 对象，50 条/4000 字上限），失败降级为「[合并转发消息读取失败]」提示并记 warn；纯转发消息不再丢弃 |
+| 媒体收发 | 收：仅 image 段 URL 透传为 image part（不落盘）；file 段当前不解析。发：仅文本，不支持 `qq_send_image` / `qq_send_file` |
+| 命令集 | 当前真实命令仅 `/help /new /compact /whoami`（`ChannelCommandCore`）；群聊 @ 机器人或 `mentionAliases` 前缀后的斜杠命令会先剥离前导 mention/别名再识别 |
+| 去重与限流 | message_id 去重（对齐 Deduplicator）；`message_id` 缺失的消息丢弃并记 warn；出站限流 + 写动作全局闸门（20/分、500/天）+ 审计日志 |
 
 ### 3.3 安全与运维语义（贯穿三批，C1 先落基座）
 
 - 角色 fail-closed：`owner`/`admin`/`guest`，认不出一律按 guest，不静默提权；写文件与 shell 仅超管
+- 当前批次 `resolveRoles` 已实现但未接线，面板不展示 `ownerIds`/`adminIds`（旧配置解析保留），角色权限在 C2 接入
 - 全链路 trace（`qq-trace.jsonl` + 渠道日志面板可见）
 - 凭据/密钥只写本地配置，日志与诊断包脱敏（QQ 号掩码、正文脱敏）
 

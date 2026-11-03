@@ -136,37 +136,46 @@ function makeTierTools(): Record<string, unknown> {
 		grep: makeEntry('内容搜索'),
 		web_search: makeEntry('网页搜索'),
 		ast_grep: makeEntry('结构化代码搜索'),
+		lsp: makeEntry('语言服务'),
 		memory_read: makeEntry('记忆读取'),
 		goal: makeEntry('目标'),
 	};
 }
 
-describe('分层灰度挂载（四工具外移）', () => {
-	/** 档表 discoverable 工具挂载为设备；传输/豁免/essential 留顶层 */
-	it('ast_grep 与 memory_read 挂载为设备；其余留顶层', () => {
+describe('分层灰度挂载（检索面回迁顶层）', () => {
+	/** 档表 discoverable 工具挂载为设备；检索面（ast_grep/lsp）与其余留顶层 */
+	it('memory_read 挂载为设备；ast_grep/lsp 等留顶层', () => {
 		const plan = computeXdevMountPlan({ tools: makeTierTools(), xdevEnabled: true });
-		expect(plan.mounted.map((entry) => entry.name)).toEqual(['ast_grep', 'memory_read']);
-		expect(Object.keys(plan.topTools)).toEqual(['read', 'grep', 'web_search', 'goal']);
+		expect(plan.mounted.map((entry) => entry.name)).toEqual(['memory_read']);
+		expect(Object.keys(plan.topTools)).toEqual([
+			'read',
+			'grep',
+			'web_search',
+			'ast_grep',
+			'lsp',
+			'goal',
+		]);
 	});
 
-	/** 四工具外移：debug/lsp 族/memory_read 全部移出顶层 */
-	it('四工具外移后挂载为设备、不出现在顶层', () => {
+	/** 剩余外移面：debug/lsp_diagnostics/memory_read 移出顶层；检索面不得被外移 */
+	it('剩余低频面挂载为设备、检索面留在顶层', () => {
 		const tools = {
 			...makeTierTools(),
 			debug: makeEntry('调试'),
-			lsp: makeEntry('语言服务'),
 			lsp_diagnostics: makeEntry('诊断'),
 		};
 		const plan = computeXdevMountPlan({ tools, xdevEnabled: true });
 		expect(plan.mounted.map((entry) => entry.name)).toEqual([
-			'ast_grep',
 			'memory_read',
 			'debug',
-			'lsp',
 			'lsp_diagnostics',
 		]);
-		for (const name of ['debug', 'lsp', 'lsp_diagnostics', 'memory_read']) {
+		for (const name of ['debug', 'lsp_diagnostics', 'memory_read']) {
 			expect(Object.keys(plan.topTools)).not.toContain(name);
+		}
+		// info 检索是主循环动作：ast_grep/lsp 必须常驻顶层，藏进设备即退化为全树扫描
+		for (const name of ['ast_grep', 'lsp', 'grep']) {
+			expect(Object.keys(plan.topTools)).toContain(name);
 		}
 	});
 
@@ -186,9 +195,9 @@ describe('分层灰度挂载（四工具外移）', () => {
 		const plan = computeXdevMountPlan({ tools: makeTierTools(), xdevEnabled: true });
 		// info 外移前后请求体前缀字节不变的断言方式：剩余键序的 JSON 序列化逐字节一致
 		expect(JSON.stringify(Object.keys(plan.topTools))).toBe(
-			JSON.stringify(beforeKeys.filter((name) => name !== 'ast_grep' && name !== 'memory_read')),
+			JSON.stringify(beforeKeys.filter((name) => name !== 'memory_read')),
 		);
-		expect(plan.removed).toEqual(['ast_grep', 'memory_read']);
+		expect(plan.removed).toEqual(['memory_read']);
 	});
 
 	/** 关闸回退：xdev 关闭时原集同引用（wire 工具段与现状逐字节一致） */

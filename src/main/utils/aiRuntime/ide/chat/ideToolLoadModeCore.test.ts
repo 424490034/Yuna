@@ -83,10 +83,10 @@ describe('工具分层核心', () => {
 	});
 });
 
-describe('工具档位表（分层灰度·四工具外移锁定）', () => {
+describe('工具档位表（分层灰度·检索面回迁顶层）', () => {
 	/** 表驱动：档表逐条目判 discoverable 且可挂载为设备 */
 	it('档表条目判 discoverable 且可挂载', () => {
-		expect(Object.keys(DISCOVERABLE_TOOL_NAMES)).toContain('ast_grep');
+		expect(Object.keys(DISCOVERABLE_TOOL_NAMES)).toContain('debug');
 		for (const name of Object.keys(DISCOVERABLE_TOOL_NAMES)) {
 			expect(defaultLoadModeForToolName(name)).toBe('discoverable');
 			expect(isMountableUnderXdev({ name })).toBe(true);
@@ -95,13 +95,22 @@ describe('工具档位表（分层灰度·四工具外移锁定）', () => {
 
 	/** 档表登记即挂载口径真源：显式档表优先于 essential 名单兜底 */
 	it('档表优先于 essential 名单兜底', () => {
-		expect(defaultLoadModeForToolName('ast_grep')).toBe('discoverable');
-		expect(defaultLoadModeForToolName('ast_grep', 'essential')).toBe('essential');
+		expect(defaultLoadModeForToolName('debug')).toBe('discoverable');
+		expect(defaultLoadModeForToolName('debug', 'essential')).toBe('essential');
 	});
 
-	/** 四工具外移锁定：档表登记 + essential 名单移除（漏登记即回落 essential 破坏挂载） */
-	it('四工具外移锁定为 discoverable', () => {
-		for (const name of ['debug', 'lsp', 'lsp_diagnostics', 'memory_read']) {
+	/** 检索面回迁锁定：grep/find/glob/ast_grep/lsp 常驻顶层，藏进设备会让模型退化为全树扫描 */
+	it('检索面（find/ast_grep/lsp）锁定为 essential 顶层', () => {
+		for (const name of ['grep', 'find', 'glob', 'ast_grep', 'lsp']) {
+			expect(name in ESSENTIAL_TOOL_NAMES).toBe(true);
+			expect(name in DISCOVERABLE_TOOL_NAMES).toBe(false);
+			expect(defaultLoadModeForToolName(name)).toBe('essential');
+		}
+	});
+
+	/** 剩余外移锁定：档表登记 + essential 名单移除（漏登记即回落 essential 破坏挂载） */
+	it('剩余低频面锁定为 discoverable', () => {
+		for (const name of ['debug', 'lsp_diagnostics', 'memory_read']) {
 			expect(name in DISCOVERABLE_TOOL_NAMES).toBe(true);
 			expect(name in ESSENTIAL_TOOL_NAMES).toBe(false);
 			expect(defaultLoadModeForToolName(name)).toBe('discoverable');

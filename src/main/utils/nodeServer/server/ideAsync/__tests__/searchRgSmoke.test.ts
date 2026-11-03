@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import iconv from 'iconv-lite';
 import { runRgSearch } from '../searchRgCore';
-import { DEFAULT_MAX_SEARCH_RESULTS, DEFAULT_SEARCH_EXCLUDE, mergeExcludePatterns } from '../searchExcludeDefaults';
+import { DEFAULT_FILES_EXCLUDE, DEFAULT_MAX_SEARCH_RESULTS, DEFAULT_SEARCH_EXCLUDE, mergeExcludePatterns } from '../searchExcludeDefaults';
 
 /** 建临时工作区：真实路径下新建临时目录（避免 Windows 短路径/软链导致 rg 路径不一致） */
 function makeWorkspace(): string {
@@ -86,6 +86,28 @@ describe('runRgSearch 真实引擎冒烟', () => {
 			exclude: mergeExcludePatterns(undefined, DEFAULT_SEARCH_EXCLUDE),
 		});
 		expect(hitFiles(r.matches, root)).not.toContain('node_modules/pkg/index.js');
+	});
+
+	it('默认排除覆盖多语言构建产物与 worktree 副本', async () => {
+		write(root, '.worktree/wt/src/a.ts', 'dep-marker\n');
+		write(root, 'target/debug/b.rs', 'dep-marker\n');
+		write(root, '__pycache__/c.py', 'dep-marker\n');
+		write(root, '.venv/lib/d.py', 'dep-marker\n');
+		write(root, '.gradle/e.java', 'dep-marker\n');
+		// info 同名不同义：真实源码目录不得被默认排除误伤
+		write(root, 'src/targets/f.ts', 'dep-marker\n');
+		const r = await runRgSearch({
+			directory: root,
+			query: 'dep-marker',
+			exclude: mergeExcludePatterns(DEFAULT_SEARCH_EXCLUDE, DEFAULT_FILES_EXCLUDE),
+		});
+		const files = hitFiles(r.matches, root);
+		expect(files).not.toContain('.worktree/wt/src/a.ts');
+		expect(files).not.toContain('target/debug/b.rs');
+		expect(files).not.toContain('__pycache__/c.py');
+		expect(files).not.toContain('.venv/lib/d.py');
+		expect(files).not.toContain('.gradle/e.java');
+		expect(files).toContain('src/targets/f.ts');
 	});
 
 	it('以 - 开头的查询不再被当作参数', async () => {

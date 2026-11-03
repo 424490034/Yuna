@@ -4,6 +4,7 @@ import type { HourBucket, DayBucket } from '../../../../../../main/utils/petDesk
 import { Theme } from '../../../../consts/theme';
 import { YunaScope } from '../../../ai/yunaScope/YunaScope';
 import { formatCost, formatTokens, formatHourLabel, formatDayLabel } from './utils/usageFormat';
+import { buildTrendPoints, toPolylinePoints } from './utils/usageChart';
 
 /** 看板尺寸 */
 const BOARD_WIDTH = 560;
@@ -17,6 +18,9 @@ const BUCKET_COLORS = {
   input: 'var(--void-accent-warm)',
   output: 'var(--void-accent-assist)',
 } as const;
+
+/** 总量趋势线颜色（与三桶色区分） */
+const TREND_COLOR = 'var(--void-fg-0)';
 
 /** 弹层容器（no-drag：挂载于 drag 根容器下，须显式覆盖继承；坐标由主进程铺放规划下发） */
 const BoardShell = styled.div<{ $x: number; $y: number }>`
@@ -145,6 +149,14 @@ const LegendDot = styled.i<{ $color: string }>`
   background: ${({ $color }) => $color};
 `;
 
+/** 图例折线样条 */
+const LegendLine = styled.i`
+  width: 14px;
+  height: 2px;
+  border-radius: 999px;
+  background: ${TREND_COLOR};
+`;
+
 /** 看板入参 */
 export type UsageBoardProps = {
   /** 小时桶（近 24 小时） */
@@ -233,6 +245,23 @@ export const UsageBoard: React.FC<UsageBoardProps> = ({
   /** 柱高比例（堆叠总高） */
   const barTotal = (b: BucketLike): number =>
     metric === 'cost' ? b.total : b.inputTokens + b.outputTokens + b.cacheReadTokens + b.cacheWriteTokens;
+
+  /** 柱顶总量折线点（横坐标取柱中心；随指标切换） */
+  const trendPoints = useMemo(
+    () =>
+      buildTrendPoints(
+        buckets.map((bucket) =>
+          metric === 'cost'
+            ? bucket.total
+            : bucket.inputTokens +
+              bucket.outputTokens +
+              bucket.cacheReadTokens +
+              bucket.cacheWriteTokens,
+        ),
+        { left: MARGIN.left, top: MARGIN.top, width: plotW, height: plotH, max: yMax },
+      ),
+    [buckets, metric, plotW, plotH, yMax],
+  );
 
   /** 空白点击关闭（点在 shell 空隙/标题区时关闭；交互控件、汇总区与图表内部不触发） */
   const handleShellClick = useCallback(
@@ -359,11 +388,40 @@ export const UsageBoard: React.FC<UsageBoardProps> = ({
             </g>
           );
         })}
+        {/* 柱顶总量趋势折线（与三桶堆叠柱同轴叠加） */}
+        {trendPoints.length > 0 && (
+          <g aria-label="总量趋势">
+            <polyline
+              points={toPolylinePoints(trendPoints)}
+              fill="none"
+              stroke={TREND_COLOR}
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            {trendPoints.map((point, index) =>
+              point.value > 0 ? (
+                <circle
+                  key={`trend-${view}-${metric}-${index}`}
+                  cx={point.x}
+                  cy={point.y}
+                  r={3}
+                  fill="var(--void-bg-1)"
+                  stroke={TREND_COLOR}
+                  strokeWidth={1.5}
+                >
+                  <title>{`${buckets[index]?.label ?? ''} · 总量 ${fmt(point.value)}`}</title>
+                </circle>
+              ) : null,
+            )}
+          </g>
+        )}
       </svg>
       <LegendRow>
         <LegendItem><LegendDot $color={BUCKET_COLORS.cacheRead} />缓存命中</LegendItem>
         <LegendItem><LegendDot $color={BUCKET_COLORS.input} />缓存未命中</LegendItem>
         <LegendItem><LegendDot $color={BUCKET_COLORS.output} />输出</LegendItem>
+        <LegendItem><LegendLine />总量趋势</LegendItem>
       </LegendRow>
       </BoardShell>
     </YunaScope>
