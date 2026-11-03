@@ -73,6 +73,11 @@ const PLATFORM_META: Record<BotPlatform, { accent: string }> = {
 	onebot: { accent: 'var(--void-bot-brand-qq)' },
 };
 
+/** 可直接新建的平台清单（onebot 仅经 QQ 卡「进阶功能」入口创建，避免平台下拉/快速开始绕过风险门槛） */
+const CREATE_PLATFORM_KEYS = (Object.keys(PLATFORM_META) as BotPlatform[]).filter(
+	(platform) => platform !== 'onebot',
+);
+
 /** Telegram 平台矢量图标 */
 function IconTelegram({ className }: { className?: string }) {
 	return (
@@ -785,7 +790,7 @@ function BotEditorModal(props: BotEditorModalProps) {
 								<VoidSelect
 									value={draft.platform}
 									onChange={(next) => onChangeDraft(ensurePlatformShape(draft, next as BotPlatform))}
-									options={(Object.keys(PLATFORM_META) as BotPlatform[]).map((platform) => ({
+									options={CREATE_PLATFORM_KEYS.map((platform) => ({
 										value: platform,
 										label: platformLabel(platform, t),
 									}))}
@@ -1504,7 +1509,7 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 							<p className="ref-settings-bots-section-copy">{t('settings.bots.quickStart.copy')}</p>
 						</div>
 						<div className="ref-settings-bots-platform-grid">
-							{(Object.keys(PLATFORM_META) as BotPlatform[]).map((platform) => {
+							{CREATE_PLATFORM_KEYS.map((platform) => {
 								const meta = PLATFORM_META[platform];
 								return (
 									<button
