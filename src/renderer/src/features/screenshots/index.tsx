@@ -4,6 +4,7 @@ import { Bounds, WindowRect } from '../../components/Screenshots/types';
 import {
   useScreenshotSave,
   useScreenshotCancel,
+  useScreenshotCopy,
   useScreenshotWindows,
 } from './apis';
 import { IpcMainKey } from '../../consts/ipcRenderer';
@@ -16,6 +17,7 @@ export const ScreenshotsPage = () => {
 
   const [, save] = useScreenshotSave();
   const [, cancel] = useScreenshotCancel();
+  const [, copyImgReq] = useScreenshotCopy();
   const [, fetchWindows] = useScreenshotWindows();
 
   // 通过 IPC 接收主进程发送的截图数据
@@ -75,9 +77,18 @@ export const ScreenshotsPage = () => {
     [],
   );
 
-  const copyImg = useCallback(async (blob: Blob) => {
-    await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
-  }, []);
+  // info 复制走主进程原生剪贴板：截图窗口会话被媒体权限策略拒绝 navigator.clipboard.write
+  const copyImg = useCallback(
+    async (blob: Blob) => {
+      const fileData = await blobToBase64(blob);
+      await copyImgReq({
+        data: {
+          fileData,
+        },
+      });
+    },
+    [copyImgReq, blobToBase64],
+  );
 
   const onOk = useCallback(
     async (blob: Blob) => {

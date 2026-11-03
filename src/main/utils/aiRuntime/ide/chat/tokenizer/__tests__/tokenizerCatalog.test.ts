@@ -56,13 +56,17 @@ describe('计量路由', () => {
     expect(route.fallbackLevels).toEqual(['calibrated']);
   });
 
-  it('国产四族走本地精确并以近似层兜底', () => {
-    for (const modelId of ['qwen3-32b', 'deepseek-v4', 'kimi-k2', 'glm-5.3']) {
+  it('国产四族走本地精确并以近似层兜底（kimi 走字节域 BPE 后端）', () => {
+    for (const modelId of ['qwen3-32b', 'deepseek-v4', 'glm-5.3']) {
       const route = resolveTokenizerRoute(modelId);
-      expect(route.level).toBe('local-exact' === route.level ? 'local-exact' : 'local-hf-exact');
+      expect(route.level).toBe('local-hf-exact');
       expect(route.backendId).toBe('hf-tokenizers');
       expect(route.fallbackLevels).toEqual(['local-approx', 'calibrated']);
     }
+    const kimiRoute = resolveTokenizerRoute('kimi-k2');
+    expect(kimiRoute.level).toBe('local-hf-exact');
+    expect(kimiRoute.backendId).toBe('kimi-byte-bpe');
+    expect(kimiRoute.fallbackLevels).toEqual(['local-approx', 'calibrated']);
   });
 
   it('Claude 族走官方端点并以近似层兜底', () => {

@@ -15,11 +15,12 @@ import {
   type AnthropicFetchImpl,
 } from './anthropicCountTokensCore';import { gptTokenizerCounter } from './gptTokenizerCounter';
 import { hfTokenizerCounter } from './hfTokenizerCounter';
+import { kimiBpeCounter } from './kimiBpeCounter';
 import { localApproximationCore } from './localApproximationCore';
 import { resolveTokenizerRoute, type TokenizerRoute } from './tokenizerCatalog';
 import { warnTokenizerDegradeOnce } from './tokenizerDegradeLog';
 import { invalidateEstimateCache, readEstimateCache, writeEstimateCache } from './tokenizerEstimateCache';
-import { isTokenizerTableProvidedForTableId } from './tokenizerTableCore';
+import { isTokenizerTableProvidedForTableId, resolveTokenizerFamily } from './tokenizerTableCore';
 import {
   TokenDegradeReason,
   TOKEN_METER_LEVEL_PRECEDENCE,
@@ -129,12 +130,15 @@ export function getOfficialEndpointBackend(): AnthropicCountTokensBackend | null
   return officialBackend;
 }
 
-/** 按层级取同步后端 */
-function resolveSyncBackend(level: TokenMeterLevel): TokenCounterBackend | null {
+/** 按层级取同步后端（`local-hf-exact` 层内 kimi 族由字节域 BPE 后端承接） */
+function resolveSyncBackend(level: TokenMeterLevel, modelId?: string, vendorId?: string): TokenCounterBackend | null {
   if (level === 'local-exact') {
     return gptTokenizerCounter;
   }
   if (level === 'local-hf-exact') {
+    if (modelId !== undefined && resolveTokenizerFamily(modelId, vendorId) === 'kimi') {
+      return kimiBpeCounter;
+    }
     return hfTokenizerCounter;
   }
   if (level === 'local-approx') {
@@ -279,7 +283,7 @@ export function countTokensSync(input: TokenCountInput): TokenCountOutcome {
         minLevel,
       );
     }
-    const backend = resolveSyncBackend(level);
+    const backend = resolveSyncBackend(level, input.modelId, input.vendorId);
     if (!backend) {
       continue;
     }

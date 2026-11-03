@@ -80,6 +80,36 @@ it('slash 命令 chip 复制为 /命令 wire', () => {
 	expect(text).toContain('干点活');
 });
 
+it('模型提及 chip 复制为 @model:<selector> wire（名称不混入）', () => {
+	const { root } = renderComposer([
+		{ id: 'm1', kind: 'model_mention', selector: 'gpt-4o', name: 'GPT-4o' },
+		{ id: 't1', kind: 'text', text: ' 评审' },
+	]);
+	const text = dispatchCopy(root);
+	expect(text).toContain('@model:gpt-4o');
+	expect(text).toContain('评审');
+	expect(text).not.toContain('GPT-4o');
+});
+
+it('静态提及 tag 复制不含 tag 文本（仅紧随 wire token）', () => {
+	const { root } = renderComposer([
+		{ id: 't1', kind: 'text', text: '@Branch ' },
+		{ id: 't2', kind: 'text', text: '用分支上下文' },
+	]);
+	// info 静态 tag 是纯展示元素：wire 侧只承载文本 token，回读/复制不产出 tag 文本
+	const text = dispatchCopy(root);
+	expect(text).toContain('@Branch');
+	expect(text).toContain('用分支上下文');
+});
+
+it('model_mention wire 回读（writeSegmentsToRoot 后 DOM 只读回显不丢 chip）', () => {
+	const { root } = renderComposer([
+		{ id: 'm1', kind: 'model_mention', selector: 'claude-x', name: 'Claude' },
+	]);
+	expect(root.querySelectorAll('.ref-inline-model-chip')).toHaveLength(1);
+	expect(root.querySelector('.ref-inline-model-chip-label')?.textContent).toBe('Claude');
+});
+
 it('空选区（collapsed）不覆盖剪贴板', () => {
 	const { root } = renderComposer([{ id: 'f1', kind: 'file', path: 'src/a.ts' }]);
 	expect(dispatchCopy(root, true)).toBe('');

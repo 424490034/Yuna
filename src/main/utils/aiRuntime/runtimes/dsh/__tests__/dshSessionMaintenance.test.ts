@@ -65,6 +65,20 @@ describe('isContextOverflowErrorText', () => {
     expect(isContextOverflowErrorText('connection refused')).toBe(false);
     expect(isContextOverflowErrorText('')).toBe(false);
   });
+
+  // info 测试用例: 家族兜底——未收录签名但携带「上下文主语 + 超限谓语」组合信号应命中
+  it('家族兜底：未收录的上下文超限组合信号应命中', () => {
+    expect(isContextOverflowErrorText('conversation exceeds the token limit for this endpoint')).toBe(true);
+    expect(isContextOverflowErrorText('your request is too long for the selected model')).toBe(true);
+    expect(isContextOverflowErrorText('input overflow: payload beyond model capacity')).toBe(true);
+  });
+
+  // info 测试用例: 家族兜底排除——限流/额度类文案不得因 token 字样误判溢出
+  it('家族兜底排除：限流/额度类文案不误判', () => {
+    expect(isContextOverflowErrorText('token rate limit exceeded, retry after 30s')).toBe(false);
+    expect(isContextOverflowErrorText('TPM quota exhausted for this project')).toBe(false);
+    expect(isContextOverflowErrorText('usage limit reached for tokens this month')).toBe(false);
+  });
 });
 
 // info cause 链溢出归类

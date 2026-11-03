@@ -104,6 +104,35 @@ export function UserMessageRich({ segments, onFileClick }: Props) {
 						</span>
 					);
 				}
+				if (s.kind === 'model_mention') {
+					const modelName = s.name?.trim() || s.selector;
+					return (
+						<span
+							key={s.id}
+							className="ref-inline-model-chip ref-inline-model-chip--readonly"
+							title={`${modelName} · @model:${s.selector}`}
+							aria-hidden
+						>
+							<span className="ref-inline-model-chip-ico" aria-hidden>
+								<svg
+									className="ref-inline-model-chip-svg"
+									width="16"
+									height="16"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									strokeWidth="1.8"
+									strokeLinecap="round"
+									strokeLinejoin="round"
+								>
+									<rect x="6" y="6" width="12" height="12" rx="2" />
+									<path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" />
+								</svg>
+							</span>
+							<span className="ref-inline-model-chip-label">{modelName}</span>
+						</span>
+					);
+				}
 				if (s.kind !== 'file') {
 					return null;
 				}

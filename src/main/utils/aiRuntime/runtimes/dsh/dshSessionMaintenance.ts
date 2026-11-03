@@ -40,11 +40,24 @@ const CONTEXT_OVERFLOW_EVIDENCE_PATTERNS: readonly RegExp[] = [
 // info 无响应体溢出签名（裸 400/413 HTTP 状态且无 body 的错误描述）
 const OVERFLOW_NO_BODY_PATTERN = /\b4(00|13)\s*(status code)?\s*\(no body\)/i;
 
+// info 家族兜底：未收录签名但携带「上下文主语 + 超限谓语」组合信号时默认归溢出——
+// info 漏判溢出的代价（不压缩直接终态）远高于误判（多一轮有界压缩恢复）
+const CONTEXT_OVERFLOW_GENERIC_PATTERN =
+  /\b(?:context|prompt|input|conversation|requests?|messages?|tokens?)\b[^\n]{0,80}\b(?:too long|too large|exceed(?:s|ed|ing)?|overflow(?:ed|s)?|over the limit|maximum)\b/i;
+
+// info 家族兜底排除信号：限流/额度类文案常携带 token 字样，不得误判为溢出
+const CONTEXT_OVERFLOW_NEGATIVE_PATTERN =
+  /\brate.?limit|too many requests|quota|usage.?limit|per (?:minute|hour|day)\b/i;
+
 // info 判断错误文本是否携带上下文溢出证据
 export function isContextOverflowErrorText(text: string): boolean {
   if (!text) return false;
   if (OVERFLOW_NO_BODY_PATTERN.test(text)) return true;
-  return CONTEXT_OVERFLOW_EVIDENCE_PATTERNS.some((pattern) => pattern.test(text));
+  if (CONTEXT_OVERFLOW_EVIDENCE_PATTERNS.some((pattern) => pattern.test(text))) return true;
+  // info 家族兜底：排除限流/额度信号后按组合信号默认归溢出
+  return (
+    !CONTEXT_OVERFLOW_NEGATIVE_PATTERN.test(text) && CONTEXT_OVERFLOW_GENERIC_PATTERN.test(text)
+  );
 }
 
 // info 沿 cause 链逐层检查溢出证据（检查每层 message 字段与裸字符串，Set 防环）

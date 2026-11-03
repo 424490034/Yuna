@@ -42,7 +42,8 @@ import {
 } from './authRotationFetch';
 import {
   fetchWithHeadersTimeout,
-  isRetryableTransportError,
+  isAbortLikeError,
+  isReplayableRequestBody,
   parseTransportMaxAttempts,
 } from './llmTransportCore';
 import { applyRetryTemperatureJitter } from './retryTemperatureJitter';
@@ -170,8 +171,11 @@ function isRetryableBackoffStatus(status: number): boolean {
 
 /**
  * 建连阶段传输重试（SDK/原生请求不自带可重试语义时由本层兜底）
- * 网络异常与 429/408/5xx 指数退避重试（400ms*2^n + jitter，Retry-After 优先），尝试次数走
- * YUNA_LLM_TRANSPORT_MAX_ATTEMPTS（缺省 3）；拿到 ok 响应（流已开始）后不再重试
+ * 网络异常反转默认：fetch reject = 响应未受理，字节级重放不重复任何产出 → 一律有界重试
+ * （不再枚举错误形态——报错形态五花八门，枚举永远漏网；确定性失败仅多付出有界退避，换全部未知瞬态自愈），
+ * 仅豁免中止（用户取消/看门狗终止）；429/408/5xx 响应仍按状态退避重试（Retry-After 优先），尝试次数走
+ * YUNA_LLM_TRANSPORT_MAX_ATTEMPTS（缺省 3）；拿到 ok 响应（流已开始）后不再重试；
+ * 流式 body（ReadableStream）仅能消费一次 → 降级单次尝试
  * nativeLanguageModel 与 nativeResponsesLanguageModel 共享
  */
 export async function fetchWithTransportRetry(
@@ -181,6 +185,8 @@ export async function fetchWithTransportRetry(
   fetchFn: FetchFunction,
 ): Promise<Response> {
   const maxAttempts = parseTransportMaxAttempts();
+  // info 请求体可重放预判：流式 body 重放必然二次失败并掩盖原始错误 → 单次尝试
+  const effectiveMaxAttempts = isReplayableRequestBody(init.body) ? maxAttempts : 1;
   const signal = init.signal ?? undefined;
   // info wire 层字节证明（Phase 2 缓存诊断）：真实 HTTP body hash + 全文落盘，
   // 关闭 AI SDK 序列化层的最后不确定性（与前缀快照同开关，未启用零开销）
@@ -190,8 +196,8 @@ export async function fetchWithTransportRetry(
     attempt: 1,
     body: typeof init.body === 'string' ? init.body : init.body instanceof Uint8Array ? init.body : undefined,
   }).catch(() => undefined);
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const isLast = attempt >= maxAttempts;
+  for (let attempt = 1; attempt <= effectiveMaxAttempts; attempt++) {
+    const isLast = attempt >= effectiveMaxAttempts;
     if (attempt > 1) {
       // info 重试轮次温度抖动（借鉴 IDE Harmony 重试 temperature+0.05 思路）：打破同请求确定性复现；
       // init 每次调用新建且重试发生在建连阶段，就地改写 body 安全
@@ -208,17 +214,19 @@ export async function fetchWithTransportRetry(
       const backoff =
         retryAfter ?? Math.min(8000, 400 * 2 ** (attempt - 1)) + Math.random() * 250;
       aiLogger.warn(
-        `[${label}] 传输重试 ${attempt}/${maxAttempts}: status=${response.status}, backoff=${Math.round(backoff)}ms`,
+        `[${label}] 传输重试 ${attempt}/${effectiveMaxAttempts}: status=${response.status}, backoff=${Math.round(backoff)}ms`,
       );
       await response.text().catch(() => '');
       await sleepBackoff(backoff, signal);
     } catch (err) {
-      if (isLast || signal?.aborted || !isRetryableTransportError(err)) {
+      // info 反转默认：建连阶段 reject 一律有界重试（响应未受理，重放安全），
+      // 仅豁免中止（用户取消/看门狗终止，重试违背中止语义）
+      if (isLast || signal?.aborted || isAbortLikeError(err)) {
         throw err;
       }
       const backoff = Math.min(8000, 400 * 2 ** (attempt - 1)) + Math.random() * 250;
       aiLogger.warn(
-        `[${label}] 传输重试 ${attempt}/${maxAttempts}: ${err instanceof Error ? err.message : String(err)}, backoff=${Math.round(backoff)}ms`,
+        `[${label}] 传输重试 ${attempt}/${effectiveMaxAttempts}: ${err instanceof Error ? err.message : String(err)}, backoff=${Math.round(backoff)}ms`,
       );
       await sleepBackoff(backoff, signal);
     }

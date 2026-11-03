@@ -62,6 +62,13 @@ export type KnowledgeItemRefPart = {
 	name: string;
 };
 
+/** 模型/辅助角色提及引用：wire 仍为 `@model:<selector>`（主进程归一化为授权标签） */
+export type ModelMentionRefPart = {
+	kind: 'model_mention_ref';
+	selector: string;
+	name: string;
+};
+
 export type UserMessagePart =
 	| TextPart
 	| FileRefPart
@@ -69,7 +76,8 @@ export type UserMessagePart =
 	| CommandPart
 	| SkillInvokePart
 	| KnowledgeBaseRefPart
-	| KnowledgeItemRefPart;
+	| KnowledgeItemRefPart
+	| ModelMentionRefPart;
 
 const IMAGE_EXT_TO_MIME: Record<string, string> = {
 	png: 'image/png',
@@ -140,6 +148,10 @@ export function segmentsToParts(segments: ComposerSegment[]): UserMessagePart[] 
 		}
 		if (s.kind === 'knowledge_item') {
 			out.push({ kind: 'knowledge_item_ref', itemId: s.itemId, baseId: s.baseId, name: s.name });
+			continue;
+		}
+		if (s.kind === 'model_mention') {
+			out.push({ kind: 'model_mention_ref', selector: s.selector, name: s.name?.trim() || s.selector });
 			continue;
 		}
 		if (s.imageMeta) {
@@ -222,6 +234,10 @@ export function partsToSegments(parts: UserMessagePart[]): ComposerSegment[] {
 		}
 		if (p.kind === 'knowledge_item_ref') {
 			out.push({ id: newSegmentId(), kind: 'knowledge_item', itemId: p.itemId, baseId: p.baseId, name: p.name });
+			continue;
+		}
+		if (p.kind === 'model_mention_ref') {
+			out.push({ id: newSegmentId(), kind: 'model_mention', selector: p.selector, name: p.name });
 			continue;
 		}
 		if (p.kind === 'image_ref') {
@@ -317,6 +333,15 @@ export function deriveContentFromParts(parts: UserMessagePart[]): string {
 		}
 		if (p.kind === 'knowledge_item_ref') {
 			out += `@kbi:${p.itemId}`;
+			const next = normalized[i + 1];
+			if (next && next.kind === 'text' && next.text.length > 0 && !/^\s/.test(next.text)) {
+				out += ' ';
+			}
+			continue;
+		}
+		if (p.kind === 'model_mention_ref') {
+			// info 模型提及 wire：空白分隔 token，与主进程 MODEL_MENTION_TOKEN_RE 口径一致
+			out += `@model:${p.selector}`;
 			const next = normalized[i + 1];
 			if (next && next.kind === 'text' && next.text.length > 0 && !/^\s/.test(next.text)) {
 				out += ' ';

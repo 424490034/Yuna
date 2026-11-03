@@ -17,6 +17,11 @@ import {
 } from '../../../../../main/utils/nodeServer/server/screenshot/cancel';
 
 import {
+  ScreenshotCopyRequest,
+  ScreenshotCopyResponse,
+} from '../../../../../main/utils/nodeServer/server/screenshot/copy';
+
+import {
   ScreenshotDisplaysRequest,
   ScreenshotDisplaysResponse,
 } from '../../../../../main/utils/nodeServer/server/screenshot/displays';
@@ -42,6 +47,18 @@ export const useScreenshotSave = () =>
   useRequest<ScreenshotSaveResponse, ScreenshotSaveRequest>(
     {
       url: NodeIPCServerUrl.ScreenshotSave,
+      method: 'post',
+    },
+    {
+      manual: true,
+    },
+  );
+
+// 截图：复制到剪贴板（主进程原生写入，绕开渲染层 clipboard 权限限制）
+export const useScreenshotCopy = () =>
+  useRequest<ScreenshotCopyResponse, ScreenshotCopyRequest>(
+    {
+      url: NodeIPCServerUrl.ScreenshotCopy,
       method: 'post',
     },
     {

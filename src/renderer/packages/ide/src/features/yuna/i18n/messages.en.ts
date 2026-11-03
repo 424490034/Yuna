@@ -1429,6 +1429,8 @@ export const messagesEn: Record<string, string> = {
   'composer.atMenu.knowledgeBaseBack': '← Back to knowledge bases',
   'composer.atMenu.knowledgeBaseTitle': 'Knowledge bases',
   'composer.atMenu.knowledgeBaseDoc': '{{name}} · Docs',
+  'composer.atMenu.modelBack': '← Back to main menu',
+  'composer.atMenu.modelTitle': 'Models',
   'agent.acp.status.connecting': 'Connecting to {{name}}…',
   'agent.acp.status.dormant': '{{name}} session is dormant. Start it to continue.',
   'agent.acp.status.error': 'Connection to {{name}} failed',

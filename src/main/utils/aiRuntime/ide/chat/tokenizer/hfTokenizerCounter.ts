@@ -1,5 +1,5 @@
 /**
- * 国产四族本地精确计数后端
+ * 国产三族本地精确计数后端（qwen / deepseek / glm；kimi 由 kimiBpeCounter 承接）
  *
  * 依赖 `@huggingface/tokenizers` 的 `Tokenizer`。该版本为纯 JS 实现，不含原生模块；
  * 其 API **不提供** `Tokenizer.fromFile`：词表需由调用方读盘并 JSON.parse，
@@ -188,13 +188,13 @@ function isTableVerified(family: TokenizerFamily): boolean {
 }
 
 /**
- * 国产四族本地精确计数后端
+ * 国产三族本地精确计数后端
  */
 export const hfTokenizerCounter: TokenCounterBackend = {
   /** 后端标识 */
   id: 'hf-tokenizers',
-  /** 可服务的编码族 */
-  families: ['qwen', 'deepseek', 'kimi', 'glm'],
+  /** 可服务的编码族（kimi 走字节域 BPE 后端，官方不提供 tokenizer.json） */
+  families: ['qwen', 'deepseek', 'glm'],
   /** 计量层级 */
   level: 'local-hf-exact',
   /**
