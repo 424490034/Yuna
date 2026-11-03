@@ -668,7 +668,7 @@ import { buildGrepRgSearchParams, collectExplicitFileTargets, GREP_RG_MAX_FILE_B
 import { runFind } from './tools/findToolCore';
 import { defaultGrepPathProbe, defaultPathInputContext, resolveGrepPathInput } from './tools/grepPathResolve';
 import { filterPathsByExcludePatterns } from './tools/searchPathFilterCore';
-import { resolveAiRetrievalScope } from './tools/aiRetrievalScopeCore';
+import { filterNativeToolEntries, resolveAiRetrievalScope } from './tools/aiRetrievalScopeCore';
 import { selectGrepMatches } from './tools/grepRgSelectCore';
 import { renderGrepSelection } from './tools/grepRgRenderCore';
 import { isLineInRanges, splitPathSelector, type LineRange } from './tools/grepSelectorCore';
@@ -11889,8 +11889,13 @@ export async function buildIdeToolSet(
     delete set.read_file;
     delete set.write_file;
     delete set.edit_file;
-    delete set.glob;
-    delete set.grep;
+    // info 检索开关：关闭时用 omp 原生 grep/glob；开启时保留项目内实现以继承 IDE 搜索设置
+    const useIdeSearchSettings =
+      readSearchSettingsFromPreferences().aiUseIdeSearchSettings === true;
+    if (!useIdeSearchSettings) {
+      delete set.glob;
+      delete set.grep;
+    }
     nativeOptions = {
       workspaceRoot: path.resolve(workspaceRoot),
       threadId,
@@ -11919,7 +11924,9 @@ export async function buildIdeToolSet(
       // info （与 run_command 命令通道 URL 文件系统共用同一 fail-closed 工厂）
       requestUrlApproval: createUrlWriteApprovalFn(interaction),
     };
-    Object.assign(set, await buildIdeNativeToolEntries(nativeOptions));
+    const nativeEntries = await buildIdeNativeToolEntries(nativeOptions);
+    // info 开启 IDE 搜索设置时，不让原生 grep/glob 覆盖项目内实现
+    Object.assign(set, filterNativeToolEntries(nativeEntries, useIdeSearchSettings));
   }
   // info 智能体策略必须在 xd 挂载计划前应用：设备清单/mountedNames/isActive/mcpGuidance
   // info 全部从过滤后的工具集派生，避免禁用工具经 xd:// 设备池重新暴露

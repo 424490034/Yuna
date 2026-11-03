@@ -4,7 +4,9 @@
 import { DEFAULT_SEARCH_SETTINGS } from '../../../../../../../shared/ide/searchSettings';
 import {
 	OHP_DEFAULT_RETRIEVAL_EXCLUDES,
+	filterNativeToolEntries,
 	resolveAiRetrievalScope,
+	shouldPreferNativeSearchTools,
 } from '../aiRetrievalScopeCore';
 
 describe('resolveAiRetrievalScope', () => {
@@ -32,6 +34,21 @@ describe('resolveAiRetrievalScope', () => {
 		expect(scope.maxFileSizeMb).toBe(0);
 		expect(scope.maxResults).toBeNull();
 		expect(scope.includeHidden).toBe(true);
+	});
+
+	it('开关决定是否优先 omp 原生 grep/glob', () => {
+		expect(
+			shouldPreferNativeSearchTools({ ...DEFAULT_SEARCH_SETTINGS, aiUseIdeSearchSettings: false }),
+		).toBe(true);
+		expect(
+			shouldPreferNativeSearchTools({ ...DEFAULT_SEARCH_SETTINGS, aiUseIdeSearchSettings: true }),
+		).toBe(false);
+	});
+
+	it('开启 IDE 设置时从原生工具集移除 grep/glob', () => {
+		const entries = { read: 1, grep: 2, glob: 3, write: 4 };
+		expect(filterNativeToolEntries(entries, true)).toEqual({ read: 1, write: 4 });
+		expect(filterNativeToolEntries(entries, false)).toBe(entries);
 	});
 
 	it('开启开关：叠加 IDE 排除项并遵循忽略文件快捷开关', () => {
