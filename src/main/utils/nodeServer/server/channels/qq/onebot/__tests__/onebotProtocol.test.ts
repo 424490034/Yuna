@@ -10,6 +10,7 @@ import {
   isEventFrame,
   parseWsFrame,
   type OneBotEventFrame,
+  type OneBotMessageSegment,
 } from '../onebotProtocol';
 
 // info 构造群文本消息事件帧
@@ -86,6 +87,16 @@ describe('extractPlainText', () => {
 
   it('空消息返回空串', () => {
     expect(extractPlainText(makeGroupTextFrame('', { message: [] }))).toBe('');
+  });
+
+  it('畸形 at 段（缺 data 或 data 为 null）不抛异常', () => {
+    // info 模拟协议端返回的畸形帧：at 段缺失 data 字段或 data 为 null
+    const malformedSegments: OneBotMessageSegment[] = [
+      { type: 'at' } as OneBotMessageSegment,
+      { type: 'at', data: null } as OneBotMessageSegment,
+    ];
+    const frame = makeGroupTextFrame('', { message: malformedSegments });
+    expect(() => extractPlainText(frame)).not.toThrow();
   });
 });
 

@@ -76,8 +76,11 @@ export function isActionResponse(frame: OneBotWsFrame | null): frame is OneBotAc
   );
 }
 
-// info 从消息段数组提取 @ 占位文本
-function atSegmentText(data: Record<string, unknown>): string {
+// info 从消息段数组提取 @ 占位文本（data 缺失/null 时降级为空占位，不抛异常）
+function atSegmentText(data: Record<string, unknown> | null | undefined): string {
+  if (!data) {
+    return '';
+  }
   const qq = data.qq;
   return qq === 'all' ? ' @全体成员 ' : ` @${String(qq ?? '')} `;
 }
@@ -96,6 +99,7 @@ export function extractPlainText(frame: OneBotEventFrame): string {
     if (segment?.type === 'text' && typeof segment.data?.text === 'string') {
       parts.push(segment.data.text);
     } else if (segment?.type === 'at') {
+      // info 畸形 at 段（data 缺失/null）降级为空占位，保持与 text 分支同等防御
       parts.push(atSegmentText(segment.data));
     }
   }
