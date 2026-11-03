@@ -246,13 +246,14 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 		});
 	}, [entries, filter, query, isInstalled]);
 
-	// info 空态文案：已安装筛选 / 搜索无结果 / 无市场 三态区分
-	const emptyText = useMemo(() => {
-		if (filter === 'installed') {
-			return t('settings.plugins.installedEmpty');
-		}
-		return query ? t('market.empty.noResults') : t('settings.plugins.marketplacesEmpty');
-	}, [filter, query, t]);
+	// info 空态文案：已安装筛选使用专属文案，其余维持市场空态
+	const emptyText = useMemo(
+		() =>
+			filter === 'installed'
+				? t('settings.plugins.installedEmpty')
+				: t('settings.plugins.marketplacesEmpty'),
+		[filter, t],
+	);
 
 	/** 安装插件（plugins:install，per-item loading + 失败横幅） */
 	const handleInstall = useCallback(
