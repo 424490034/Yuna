@@ -14,6 +14,7 @@ import { aiLogger } from '../../../../logger';
 import { assertLatin1Headers } from '../../../../httpHeaderSafety';
 import { ingestAdapterMessage } from '../ChannelIngressBridge';
 import { splitQqMessage } from './qqMessageSplit';
+import { maskQqId } from './onebot/onebotSecurityCore';
 
 // info QQ Bot WebSocket 操作码
 const OP_DISPATCH = 0;
@@ -87,11 +88,11 @@ export function normalizeQqAccessMode(value: unknown): QqAccessMode {
     : 'allowlist';
 }
 
-// info 从 custom.qq_access 解析访问策略（缺省 allowlist/allowlist）
+// info 从 custom.qq_access 解析访问策略（缺省沿用历史语义 open/open，仅显式写入时启用三档）
 export function parseQqAccessPolicy(custom?: Record<string, string>): QqAccessPolicy {
   const raw = custom?.qq_access;
   if (typeof raw !== 'string' || raw.trim() === '') {
-    return { c2c: 'allowlist', group: 'allowlist' };
+    return { c2c: 'open', group: 'open' };
   }
   let parsed: Record<string, unknown>;
   try {
@@ -510,7 +511,12 @@ export class QqAdapter extends ChannelAdapter {
   private async handleC2CMessage(msg: QqMessage): Promise<void> {
     const chatId = `c2c:${msg.author.user_openid}`;
     // info c2c 消息按 c2c 档位判定（open 放行 / allowlist 白名单 / disabled 全拒）
-    if (!this.isAccessAllowed('c2c', chatId, msg.author.user_openid, msg.author.user_openid)) return;
+    if (!this.isAccessAllowed('c2c', chatId, msg.author.user_openid, msg.author.user_openid)) {
+      aiLogger.info(
+        `${LOG_PREFIX} c2c 访问被拒绝（chatId=${maskQqId(chatId)} userId=${maskQqId(msg.author.user_openid ?? '')}）`,
+      );
+      return;
+    }
     const parsed = await this.parseInbound(msg);
     if (parsed) await ingestAdapterMessage(this, parsed, this.config?.accountId ?? '');
   }
@@ -526,6 +532,10 @@ export class QqAdapter extends ChannelAdapter {
         msg.author.member_openid ?? msg.author.id
       )
     ) {
+      const userId = msg.author.member_openid ?? msg.author.id;
+      aiLogger.info(
+        `${LOG_PREFIX} group 访问被拒绝（chatId=${maskQqId(chatId)} userId=${maskQqId(userId)}）`,
+      );
       return;
     }
     const parsed = await this.parseInbound(msg);

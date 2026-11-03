@@ -101,6 +101,18 @@ describe('isQuietHours', () => {
     expect(isQuietHours(at(2026, 0, 3, 12, 0), range)).toBe(false);
   });
 
+  it('跨天 + 仅工作日按区间起点判定星期', () => {
+    const range = { start: '23:00', end: '08:00', weekdaysOnly: true };
+    // info 周一 01:00 归属周日 23:00 开始的区间 → 周末不生效
+    expect(isQuietHours(at(2026, 0, 5, 1, 0), range)).toBe(false);
+    // info 周二 02:30 归属周一 23:00 开始的区间 → 生效
+    expect(isQuietHours(at(2026, 0, 6, 2, 30), range)).toBe(true);
+    // info 周六 23:30 起点为周六 → 不生效
+    expect(isQuietHours(at(2026, 0, 3, 23, 30), range)).toBe(false);
+    // info 周日 23:30 起点为周日 → 不生效
+    expect(isQuietHours(at(2026, 0, 4, 23, 30), range)).toBe(false);
+  });
+
   it('非法或空区间不生效', () => {
     expect(isQuietHours(at(2026, 0, 5, 12, 0), { start: '25:00', end: '08:00', weekdaysOnly: false })).toBe(false);
     expect(isQuietHours(at(2026, 0, 5, 12, 0), { start: '09:00', end: '09:00', weekdaysOnly: false })).toBe(false);

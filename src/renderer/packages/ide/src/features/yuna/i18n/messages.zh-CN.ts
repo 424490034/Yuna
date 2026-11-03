@@ -2496,6 +2496,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.bots.onebot.field.quietHoursEnd': '结束时间',
   'settings.bots.onebot.field.quietHoursWeekdaysOnly': '仅工作日生效',
   'settings.bots.onebot.field.approvalRelayEnabled': '启用审批/提问转发',
+  'settings.bots.onebot.field.approvalRolesRequired':
+    '已开启审批/提问转发，但未配置超管或管理员，转发后无人可处理审批。仍要保存吗？',
   'settings.bots.onebot.guide.title': '接入向导',
   'settings.bots.onebot.guide.step1': '下载并安装 NapCat（OneBot 协议端）。',
   'settings.bots.onebot.guide.step2': '在协议端中扫码登录机器人 QQ 号。',

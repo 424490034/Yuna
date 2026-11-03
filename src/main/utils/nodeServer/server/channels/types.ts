@@ -69,6 +69,10 @@ export interface OutboundMessage {
   isStreaming: boolean;
   // info 内部 messageId
   internalMessageId?: string;
+  // info 内部标记：绕过安静时段（控制类消息）
+  bypassQuietHours?: boolean;
+  // info 内部标记：跳过语音合成（控制类与错误提示）
+  suppressVoice?: boolean;
 }
 
 // info 渠道发送结果

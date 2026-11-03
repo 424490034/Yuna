@@ -134,11 +134,21 @@ export abstract class LocalVoiceDownloadService extends LocalModelDownloadServic
     return false
   }
 
+  // info 指定目标是否就绪：标记模型匹配且该目标权重目录非空
+  protected isTargetReady(target: VoiceDownloadTarget): boolean {
+    const marker = readMarkerSync(this.markerPath())
+    if (!marker || marker.modelId !== target.modelId) return false
+    const repos = [target.repo, target.companionRepo].filter(
+      (repo): repo is string => Boolean(repo),
+    )
+    return repos.some((repo) =>
+      repoDirCandidates(this.modelsDir, repo).some((dir) => hasAnyFileSync(dir)),
+    )
+  }
+
   // info 标记存在、模型匹配且权重目录非空时视为就绪
   protected isReady(): boolean {
-    const marker = readMarkerSync(this.markerPath())
-    if (!marker || marker.modelId !== this.resolveTarget().modelId) return false
-    return hasAnyFileSync(this.modelsDir)
+    return this.isTargetReady(this.resolveTarget())
   }
 
   protected async performDownload(signal: AbortSignal): Promise<void> {

@@ -104,6 +104,8 @@ export function createChannelTurnRunnerDeps(): ChannelTurnRunnerDeps {
           externalChatId: chatId,
           content: { type: 'text', text },
           isStreaming: false,
+          // info 兜底错误提示不合成语音
+          suppressVoice: true,
         });
       } catch {
         // info 兜底发送失败静默

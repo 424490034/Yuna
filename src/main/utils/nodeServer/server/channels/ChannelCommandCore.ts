@@ -149,6 +149,9 @@ async function defaultSendText(
     externalChatId: chatId,
     content: { type: 'text', text },
     isStreaming: false,
+    // info 命令回复属控制类：旁路安静时段且不合成语音
+    bypassQuietHours: true,
+    suppressVoice: true,
   });
 }
 

@@ -14,6 +14,10 @@ jest.mock('../../../ChannelIngressBridge', () => ({
   ingestAdapterMessage: jest.fn().mockResolvedValue(undefined),
 }));
 
+jest.mock('../onebotVoiceReply', () => ({
+  sendVoiceReply: jest.fn().mockResolvedValue(false),
+}));
+
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,6 +34,7 @@ import type {
 } from '../../../types';
 import type { OneBotEventFrame } from '../onebotProtocol';
 import { ingestAdapterMessage } from '../../../ChannelIngressBridge';
+import { sendVoiceReply } from '../onebotVoiceReply';
 
 // info 适配器内部字段访问接口（测试注入）
 interface AdapterInternals {
@@ -45,6 +50,8 @@ interface AdapterInternals {
   handleEvent(frame: OneBotEventFrame): Promise<void>;
   // info 出站入口
   send(message: OutboundMessage): Promise<ChannelSendResult>;
+  // info 控制类文本回复入口
+  replyText(externalChatId: string, text: string): Promise<void>;
 }
 
 // info 每个用例独立的临时目录
@@ -116,11 +123,15 @@ function makeRecallFrame(messageId = 99): OneBotEventFrame {
 }
 
 // info 写入一条群归档
-async function seedArchive(messageId = '99', text = '原文内容'): Promise<void> {
+async function seedArchive(
+  messageId = '99',
+  text = '原文内容',
+  ts = Date.now(),
+): Promise<void> {
   await appendHistoryEntry({
     accountId: 'acc-1',
     entry: {
-      ts: Date.now(),
+      ts,
       chatId: 'group:67890',
       userId: '12345',
       senderName: 'Alice',
@@ -155,6 +166,19 @@ describe('OneBotAdapter 防撤回', () => {
     const { internals, sendAction } = makeAdapter();
     await expect(internals.handleEvent(makeRecallFrame(404))).resolves.toBeUndefined();
     expect(sendAction).not.toHaveBeenCalled();
+  });
+
+  it('回显按 30 天保留期查找归档', async () => {
+    const { internals, sendAction } = makeAdapter();
+    await seedArchive('98', '二十天前的消息', Date.now() - 20 * 24 * 60 * 60 * 1000);
+    await internals.handleEvent(makeRecallFrame(98));
+    expect(sendAction).toHaveBeenCalledWith(
+      'send_group_msg',
+      expect.objectContaining({
+        group_id: 67890,
+        message: [{ type: 'text', data: { text: '[撤回] Alice: 二十天前的消息' } }],
+      }),
+    );
   });
 });
 
@@ -252,5 +276,76 @@ describe('OneBotAdapter 安静时段', () => {
         message: [{ type: 'text', data: { text: '原文内容' } }],
       }),
     );
+  });
+
+  it('控制类消息旁路安静时段（审批卡片等不被吞掉）', async () => {
+    const { internals, sendAction } = makeAdapter({
+      quietHoursEnabled: true,
+      quietHoursMode: 'silent',
+      quietHoursRange: { start: '09:00', end: '18:00', weekdaysOnly: false },
+    });
+    internals.clock = () => new Date(2026, 0, 5, 10, 0).getTime();
+    await internals.send({
+      channelType: 'onebot',
+      externalChatId: 'private:12345',
+      content: { type: 'text', text: '[审批] 工具 bash 请求执行' },
+      isStreaming: false,
+      bypassQuietHours: true,
+      suppressVoice: true,
+    });
+    expect(sendAction).toHaveBeenCalledWith(
+      'send_private_msg',
+      expect.objectContaining({
+        message: [{ type: 'text', data: { text: '[审批] 工具 bash 请求执行' } }],
+      }),
+    );
+  });
+
+  it('replyText 统一按控制类消息发送（旁路安静时段且不合成语音）', async () => {
+    const { internals } = makeAdapter();
+    const sendSpy = jest.spyOn(internals, 'send').mockResolvedValue({
+      externalMessageId: '1',
+      internalMessageId: '1',
+      sentAt: Date.now(),
+    });
+    await internals.replyText('private:12345', '当前无待处理审批');
+    expect(sendSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        externalChatId: 'private:12345',
+        bypassQuietHours: true,
+        suppressVoice: true,
+      }),
+    );
+  });
+});
+
+describe('OneBotAdapter 语音合成触发范围', () => {
+  const sendVoiceMock = sendVoiceReply as unknown as jest.Mock;
+
+  beforeEach(() => {
+    sendVoiceMock.mockClear();
+  });
+
+  it('模型最终回复触发语音合成', async () => {
+    const { internals } = makeAdapter();
+    await internals.send({
+      channelType: 'onebot',
+      externalChatId: 'private:12345',
+      content: { type: 'text', text: '模型最终回复' },
+      isStreaming: false,
+    });
+    expect(sendVoiceMock).toHaveBeenCalled();
+  });
+
+  it('控制类回复不触发语音合成', async () => {
+    const { internals } = makeAdapter();
+    await internals.send({
+      channelType: 'onebot',
+      externalChatId: 'private:12345',
+      content: { type: 'text', text: '命令回复' },
+      isStreaming: false,
+      suppressVoice: true,
+    });
+    expect(sendVoiceMock).not.toHaveBeenCalled();
   });
 });

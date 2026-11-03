@@ -27,6 +27,7 @@ import { OneBotConfigSection } from './bots/OneBotConfigSection';
 import { OneBotRiskGateModal } from './bots/OneBotRiskGateModal';
 import { useRequest } from '../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../consts/request';
+import { checkApprovalRelayRoles } from '../../../../../../../../shared/ide/onebotApprovalRoles';
 
 type Props = {
 	value: BotIntegrationConfig[];
@@ -1532,6 +1533,17 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 			return;
 		}
 		const next = cloneIntegration(draft);
+		// info 审批转发开启但无角色时保存前提示，避免转发后无人可处理
+		if (next.platform === 'onebot' && next.onebot?.approvalRelayEnabled === true) {
+			const roleCheck = checkApprovalRelayRoles({
+				enabled: true,
+				ownerIds: next.onebot.ownerIds,
+				adminIds: next.onebot.adminIds,
+			});
+			if (!roleCheck.ok && !window.confirm(t('settings.bots.onebot.field.approvalRolesRequired'))) {
+				return;
+			}
+		}
 		// info 微信账号级互斥提示：同一微信号在两端同时登录会互相挤下线，保存前明确告知
 		if (next.platform === 'wechat' && next.enabled !== false && shell) {
 			const confirmed = window.confirm(t('settings.bots.wechat.mutexConfirm'));

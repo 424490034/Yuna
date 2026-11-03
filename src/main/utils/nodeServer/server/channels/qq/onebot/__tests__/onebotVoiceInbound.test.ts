@@ -5,8 +5,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import axios from 'axios';
+
 import {
+  downloadAudioToTemp,
   extractVoiceSegments,
+  isAllowedAudioUrl,
   resolveVoiceText,
   transcribeVoiceSegments,
   VOICE_DISABLED_HINT,
@@ -14,6 +18,8 @@ import {
   VOICE_TEXT_PREFIX,
 } from '../onebotVoiceInbound';
 import type { OneBotEventFrame } from '../onebotProtocol';
+
+jest.mock('axios');
 
 // info 构造最小事件帧
 function makeFrame(message: OneBotEventFrame['message']): OneBotEventFrame {
@@ -143,5 +149,56 @@ describe('resolveVoiceText', () => {
         removeAudio: async () => undefined,
       }),
     ).resolves.toBe(`${VOICE_TEXT_PREFIX}你好`);
+  });
+});
+
+describe('downloadAudioToTemp SSRF 防护', () => {
+  const axiosGet = axios.get as unknown as jest.Mock;
+
+  beforeEach(() => {
+    axiosGet.mockReset();
+  });
+
+  it('允许公网 http/https 地址', () => {
+    expect(isAllowedAudioUrl('https://example.com/a.amr')).toBe(true);
+    expect(isAllowedAudioUrl('http://8.8.8.8/a.amr')).toBe(true);
+  });
+
+  it('拒绝非 http(s)、环回、私有与链路本地地址', () => {
+    expect(isAllowedAudioUrl('file:///etc/passwd')).toBe(false);
+    expect(isAllowedAudioUrl('ftp://example.com/a.amr')).toBe(false);
+    expect(isAllowedAudioUrl('http://127.0.0.1/a.amr')).toBe(false);
+    expect(isAllowedAudioUrl('http://10.0.0.5/a.amr')).toBe(false);
+    expect(isAllowedAudioUrl('http://172.16.1.1/a.amr')).toBe(false);
+    expect(isAllowedAudioUrl('http://192.168.1.1/a.amr')).toBe(false);
+    expect(isAllowedAudioUrl('http://169.254.1.1/a.amr')).toBe(false);
+    expect(isAllowedAudioUrl('http://[::1]/a.amr')).toBe(false);
+    expect(isAllowedAudioUrl('http://[fc00::1]/a.amr')).toBe(false);
+    expect(isAllowedAudioUrl('http://localhost/a.amr')).toBe(false);
+  });
+
+  it('私有地址在发起请求前即拒绝', async () => {
+    await expect(
+      downloadAudioToTemp('http://192.168.1.10/a.amr', os.tmpdir()),
+    ).rejects.toThrow('不安全');
+    expect(axiosGet).not.toHaveBeenCalled();
+  });
+
+  it('下载时限制体积、超时且不跟随重定向', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onebot-voice-dl-'));
+    axiosGet.mockResolvedValue({ data: new ArrayBuffer(4) });
+
+    const filePath = await downloadAudioToTemp('https://example.com/a.amr', dir);
+
+    expect(fs.existsSync(filePath)).toBe(true);
+    expect(axiosGet).toHaveBeenCalledWith(
+      'https://example.com/a.amr',
+      expect.objectContaining({
+        timeout: 20_000,
+        maxContentLength: 20 * 1024 * 1024,
+        maxRedirects: 0,
+      }),
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });

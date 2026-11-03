@@ -40,6 +40,8 @@ export interface OneBotConfig {
   voiceInputEnabled: boolean;
   // info 本地 STT 档位（默认 base）
   voiceSttTier: LocalSttTier;
+  // info 是否显式配置了 voiceSttTier（false 时跟随全局当前档位）
+  voiceSttTierExplicit: boolean;
   // info 是否开启语音回复（默认关闭）
   voiceOutputEnabled?: boolean;
   // info 本地 TTS 模型（默认 kokoro）

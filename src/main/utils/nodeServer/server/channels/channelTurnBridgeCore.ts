@@ -87,6 +87,7 @@ export interface ChannelTurnBridgeDeps {
     chunks: StreamChunk[],
     adapter: ChannelAdapter,
     chatId: string,
+    options?: { suppressVoice?: boolean },
   ) => Promise<void>;
   /** 无窗口聊天 RPC 分发 */
   runChatRpcAction: (

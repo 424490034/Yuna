@@ -187,6 +187,8 @@ export class ChannelTurnEventBridge {
         buildOutboundChunks(this.chunks, outboundText),
         this.options.adapter,
         this.options.externalChatId,
+        // info 错误/超时/空回复兜底提示不合成语音
+        { suppressVoice: kind !== 'done' || this.error !== '' || this.chunks.length === 0 },
       );
     } catch {
       // info 出站失败不阻塞结算

@@ -2542,6 +2542,8 @@ export const messagesEn: Record<string, string> = {
   'settings.bots.onebot.field.quietHoursEnd': 'End time',
   'settings.bots.onebot.field.quietHoursWeekdaysOnly': 'Weekdays only',
   'settings.bots.onebot.field.approvalRelayEnabled': 'Enable approval/question relay',
+  'settings.bots.onebot.field.approvalRolesRequired':
+    'Approval/question relay is enabled but no owner or admin is configured, so nobody can handle approvals. Save anyway?',
   'settings.bots.onebot.guide.title': 'Setup guide',
   'settings.bots.onebot.guide.step1': 'Download and install NapCat (a OneBot implementation).',
   'settings.bots.onebot.guide.step2': 'Scan to sign in the bot QQ account in the client.',

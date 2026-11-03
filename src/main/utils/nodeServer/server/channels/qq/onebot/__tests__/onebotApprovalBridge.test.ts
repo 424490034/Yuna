@@ -88,6 +88,45 @@ describe('onebotApprovalBridge 注册与卡片', () => {
     ]);
     expect(sendCard.mock.calls.at(-1)?.[1]).toContain('已有待处理');
   });
+
+  it('同一 approvalId 重复注册幂等：不自动拒绝且重发卡片', async () => {
+    const { bridge, sendCard, respond } = makeBridge();
+    const request = {
+      type: 'tool_approval' as const,
+      chatId: 'group:1',
+      approvalId: 'ap-1',
+      toolName: 'bash',
+    };
+
+    expect(await bridge.register(request)).toBe('pending');
+    expect(await bridge.register(request)).toBe('pending');
+
+    expect(respond).not.toHaveBeenCalled();
+    expect(sendCard).toHaveBeenCalledTimes(2);
+    expect(bridge.hasPending('group:1')).toBe(true);
+  });
+
+  it('不同 approvalId 才按重叠拒绝', async () => {
+    const { bridge, respond } = makeBridge();
+    await bridge.register({
+      type: 'tool_approval',
+      chatId: 'group:1',
+      approvalId: 'ap-1',
+      toolName: 'bash',
+    });
+
+    const status = await bridge.register({
+      type: 'tool_approval',
+      chatId: 'group:1',
+      approvalId: 'ap-2',
+      toolName: 'bash',
+    });
+
+    expect(status).toBe('rejected_overlap');
+    expect(respond).toHaveBeenCalledWith('agent:toolApprovalRespond', [
+      { approvalId: 'ap-2', approved: false },
+    ]);
+  });
 });
 
 describe('onebotApprovalBridge 待处理查询', () => {
@@ -213,13 +252,34 @@ describe('onebotApprovalBridge 回复回填', () => {
     expect(sendCard).toHaveBeenCalled();
   });
 
-  it('无 pending 时指令不接管', async () => {
+  it('无 pending 时指令接管并提示当前无待处理审批', async () => {
     const { bridge, respond } = makeBridge();
 
     const result = await bridge.resolveReply('group:9', 'u-owner', '/approve', 'owner');
 
-    expect(result).toEqual({ handled: false });
+    expect(result.handled).toBe(true);
+    expect(result.reply).toContain('当前无待处理审批');
     expect(respond).not.toHaveBeenCalled();
+  });
+
+  it('回填返回 ok:false 时提示未生效且清理 pending', async () => {
+    const respond = jest.fn(async () => ({ ok: false }));
+    const { bridge } = makeBridge({ respond });
+    await bridge.register({
+      type: 'tool_approval',
+      chatId: 'group:1',
+      approvalId: 'ap-fail',
+      toolName: 'bash',
+    });
+
+    const result = await bridge.resolveReply('group:1', 'u-owner', '/approve', 'owner');
+
+    expect(result.handled).toBe(true);
+    expect(result.reply).toContain('操作未生效或已过期');
+    expect(bridge.hasPending('group:1')).toBe(false);
+    expect(respond).toHaveBeenCalledWith('agent:toolApprovalRespond', [
+      { approvalId: 'ap-fail', approved: true },
+    ]);
   });
 
   it('指令与 pending 类型不匹配时提示正确指令', async () => {
@@ -258,6 +318,36 @@ describe('onebotApprovalBridge 超时', () => {
     expect(sendCard.mock.calls.at(-1)?.[1]).toContain('超时');
 
     const result = await bridge.resolveReply('group:1', 'u-owner', '/approve', 'owner');
-    expect(result.handled).toBe(false);
+    expect(result.handled).toBe(true);
+    expect(result.reply).toContain('当前无待处理审批');
+  });
+});
+
+describe('onebotApprovalBridge 销毁', () => {
+  it('dispose 时对全部 pending 回填拒绝', async () => {
+    const { bridge, respond } = makeBridge();
+    await bridge.register({
+      type: 'tool_approval',
+      chatId: 'group:1',
+      approvalId: 'ap-dispose',
+      toolName: 'bash',
+    });
+    await bridge.register({
+      type: 'user_input',
+      chatId: 'private:2',
+      requestId: 'ui-dispose',
+      question: '继续吗',
+    });
+
+    await bridge.dispose();
+
+    expect(respond).toHaveBeenCalledWith('agent:toolApprovalRespond', [
+      { approvalId: 'ap-dispose', approved: false },
+    ]);
+    expect(respond).toHaveBeenCalledWith('agent:userInputRespond', [
+      { requestId: 'ui-dispose', answers: {} },
+    ]);
+    expect(bridge.hasPending('group:1')).toBe(false);
+    expect(bridge.hasPending('private:2')).toBe(false);
   });
 });

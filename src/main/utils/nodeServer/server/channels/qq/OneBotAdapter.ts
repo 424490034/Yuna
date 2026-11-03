@@ -51,6 +51,7 @@ import {
   extractForwardIds,
   parseInboundToMessage,
   parseOneBotConfig,
+  resolveOneBotSttTier,
 } from './onebot/onebotAdapterCore';
 import { fetchForwardText } from './onebot/onebotForwardFetch';
 import {
@@ -63,6 +64,7 @@ import { sendVoiceReply } from './onebot/onebotVoiceReply';
 import {
   appendHistoryEntry,
   findByMessageId,
+  ONEBOT_HISTORY_RETENTION_DAYS,
   pruneExpired,
   type OneBotHistoryEntry,
 } from './onebot/onebotHistoryStore';
@@ -73,6 +75,8 @@ import {
   searchHistory,
 } from './onebot/onebotHistorySearch';
 import { transcribeWithLocalStt } from '../../../../aiRuntime/ide/voice/localSttRuntime';
+import { localSttDownloadService } from '../../../../aiRuntime/inference/LocalSttDownloadService';
+import { checkApprovalRelayRoles } from '../../../../../../shared/ide/onebotApprovalRoles';
 import { CACHE_PATH } from '../../../../../config/folderAssets';
 
 // info 日志前缀
@@ -112,7 +116,16 @@ export class OneBotAdapter extends ChannelAdapter {
     }
     this.onebotConfig = parseOneBotConfig(config);
     this.spamGuard = null;
-    this.disposeApprovalBridge();
+    await this.disposeApprovalBridge();
+    // info 审批转发开启但无角色：启动即告警，避免转发后无人可处理
+    const roleCheck = checkApprovalRelayRoles({
+      enabled: this.onebotConfig.approvalRelayEnabled,
+      ownerIds: this.onebotConfig.ownerIds,
+      adminIds: this.onebotConfig.adminIds,
+    });
+    if (!roleCheck.ok) {
+      this.logToBuffer('warn', roleCheck.warning ?? '审批转发缺少可操作角色');
+    }
     this.channelWindowId = buildChannelThreadWindowId(this.channelType, config.accountId);
     this.approvalBridge = this.createApprovalBridgeForConfig();
     await this.pruneHistoryOnStart(config.accountId);
@@ -136,7 +149,7 @@ export class OneBotAdapter extends ChannelAdapter {
       await server.start();
     } catch (error) {
       this.wsServer = null;
-      this.disposeApprovalBridge();
+      await this.disposeApprovalBridge();
       if (server) {
         try {
           await server.stop();
@@ -155,7 +168,7 @@ export class OneBotAdapter extends ChannelAdapter {
       await this.wsServer.stop();
       this.wsServer = null;
     }
-    this.disposeApprovalBridge();
+    await this.disposeApprovalBridge();
     aiLogger.info(`${LOG_PREFIX} OneBot 桥接已停止`);
   }
 
@@ -172,8 +185,11 @@ export class OneBotAdapter extends ChannelAdapter {
   // info 出站：按 externalChatId 前缀路由群/私聊，超长分段串发
   async send(message: OutboundMessage): Promise<ChannelSendResult> {
     const server = this.requireServer();
-    // info 安静时段策略：silent 直接丢弃，notice 改为单条提示
-    const quiet = this.resolveQuietHoursOutbound();
+    // info 安静时段策略：控制类消息（审批/命令/撤回）内部旁路；silent 直接丢弃，notice 改为单条提示
+    const quiet =
+      message.bypassQuietHours === true
+        ? { active: false, text: '' }
+        : this.resolveQuietHoursOutbound();
     if (quiet.active && !quiet.text) {
       this.logToBuffer('info', `安静时段已静默出站（chatId=${message.externalChatId}）`);
       return { externalMessageId: '', internalMessageId: '', sentAt: Date.now() };
@@ -203,8 +219,8 @@ export class OneBotAdapter extends ChannelAdapter {
         sentAt: Date.now(),
       };
     }
-    // info 文本全部发送成功后再补语音回：安静时段替换提示时不补语音
-    if (!quiet.active) {
+    // info 文本全部发送成功后再补语音回：安静时段替换提示或控制类消息不补语音
+    if (!quiet.active && message.suppressVoice !== true) {
       await this.maybeSendVoiceReply(originalText, message.externalChatId);
     }
     return lastResult;
@@ -350,6 +366,8 @@ export class OneBotAdapter extends ChannelAdapter {
         accountId: this.config.accountId,
         messageId: String(frame.message_id),
         chatId,
+        // info 与归档保留期一致，避免撤回回显只看 7 天
+        days: ONEBOT_HISTORY_RETENTION_DAYS,
       });
     } catch (error) {
       this.logToBuffer('warn', `撤回原文查询失败: ${String(error)}`);
@@ -460,10 +478,13 @@ export class OneBotAdapter extends ChannelAdapter {
     });
   }
 
-  // info 清理审批桥计时器
-  private disposeApprovalBridge(): void {
-    this.approvalBridge?.dispose();
+  // info 清理审批桥计时器并对待处理项回填拒绝
+  private async disposeApprovalBridge(): Promise<void> {
+    const bridge = this.approvalBridge;
     this.approvalBridge = null;
+    if (bridge) {
+      await bridge.dispose();
+    }
   }
 
   // info 判断是否豁免群聊 @ 门禁：仅审批回复指令且该会话存在待处理交互时成立
@@ -568,13 +589,15 @@ export class OneBotAdapter extends ChannelAdapter {
     }
   }
 
-  // info 发送文本回复
+  // info 发送控制类文本回复（旁路安静时段且不合成语音）
   private async replyText(externalChatId: string, text: string): Promise<void> {
     await this.send({
       channelType: this.channelType,
       externalChatId,
       content: { type: 'text', text },
       isStreaming: false,
+      bypassQuietHours: true,
+      suppressVoice: true,
     });
   }
 
@@ -587,7 +610,11 @@ export class OneBotAdapter extends ChannelAdapter {
     if (this.onebotConfig?.voiceInputEnabled !== true) {
       return VOICE_DISABLED_HINT;
     }
-    const tier = this.onebotConfig.voiceSttTier;
+    // info 未显式配置档位时跟随全局当前档位，避免用户选择 tiny/small 后恒未就绪
+    const tier = resolveOneBotSttTier(
+      this.onebotConfig,
+      localSttDownloadService.currentTier(),
+    );
     return transcribeVoiceSegments(segments, {
       resolveAudio: (segment) =>
         resolveVoiceAudio(segment, {

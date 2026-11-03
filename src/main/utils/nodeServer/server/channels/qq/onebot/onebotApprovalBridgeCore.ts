@@ -19,6 +19,12 @@ export const APPROVAL_TIMEOUT_TEXT = '[超时] 待处理的审批或提问已自
 /** 无权限提示文案 */
 export const APPROVAL_UNAUTHORIZED_TEXT = '无权限，仅超管或管理员可操作。';
 
+/** 回填未生效提示文案 */
+export const APPROVAL_RESPOND_FAILED_TEXT = '操作未生效或已过期，请重试。';
+
+/** 无待处理交互时的回复文案 */
+export const APPROVAL_NO_PENDING_TEXT = '当前无待处理审批。';
+
 /** 角色（由调用方解析后传入） */
 export type ApprovalBridgeRole = 'owner' | 'admin' | 'guest';
 

@@ -52,6 +52,85 @@ export function isHttpUrl(value: string): boolean {
   return /^https?:\/\//i.test(value);
 }
 
+// info 语音下载体积上限（20MB）
+const VOICE_DOWNLOAD_MAX_BYTES = 20 * 1024 * 1024;
+
+// info 判断 IPv4 是否属于私有/环回/链路本地网段
+function isPrivateIpv4(host: string): boolean {
+  const parts = host.split('.');
+  if (parts.length !== 4) {
+    return false;
+  }
+  const octets = parts.map((part) => Number(part));
+  if (octets.some((value) => !Number.isInteger(value) || value < 0 || value > 255)) {
+    return false;
+  }
+  const [a, b] = octets;
+  if (a === 127 || a === 10 || a === 0) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
+// info 判断 IPv6 是否属于环回/链路本地/ULA
+function isPrivateIpv6(host: string): boolean {
+  const normalized = host.toLowerCase();
+  if (normalized === '::1' || normalized === '::') return true;
+  if (normalized.startsWith('fe8') || normalized.startsWith('fe9')) return true;
+  if (normalized.startsWith('fea') || normalized.startsWith('feb')) return true;
+  if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true;
+  // info IPv4 映射地址按内嵌 IPv4 判定
+  if (normalized.startsWith('::ffff:')) {
+    const rest = normalized.slice('::ffff:'.length);
+    if (rest.includes('.')) {
+      return isPrivateIpv4(rest);
+    }
+    const groups = rest.split(':');
+    if (groups.length !== 2) {
+      return true;
+    }
+    const high = Number.parseInt(groups[0], 16);
+    const low = Number.parseInt(groups[1], 16);
+    if (!Number.isInteger(high) || !Number.isInteger(low)) {
+      return true;
+    }
+    const embedded = [
+      (high >> 8) & 0xff,
+      high & 0xff,
+      (low >> 8) & 0xff,
+      low & 0xff,
+    ].join('.');
+    return isPrivateIpv4(embedded);
+  }
+  return false;
+}
+
+// info 校验音频地址：仅 http(s) 且禁止私有/环回/链路本地目标
+export function isAllowedAudioUrl(raw: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return false;
+  }
+  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!host) {
+    return false;
+  }
+  if (host === 'localhost' || host.endsWith('.localhost')) {
+    return false;
+  }
+  if (isPrivateIpv4(host) || isPrivateIpv6(host)) {
+    return false;
+  }
+  return true;
+}
+
 // info 解析音频扩展名：白名单外统一按 wav 落盘
 function resolveAudioExtension(source: string): string {
   const allowed = new Set(['.wav', '.amr', '.mp3', '.ogg', '.flac', '.m4a', '.silk']);
@@ -66,12 +145,20 @@ function resolveAudioExtension(source: string): string {
 
 // info 下载网络音频到临时目录；失败时清理半成品并抛出
 export async function downloadAudioToTemp(url: string, tempDir: string): Promise<string> {
+  if (!isAllowedAudioUrl(url)) {
+    throw new Error('语音音频地址不安全，已拒绝下载');
+  }
   const filePath = path.join(tempDir, `onebot-voice-${randomUUID()}${resolveAudioExtension(url)}`);
   await fs.promises.mkdir(tempDir, { recursive: true });
   try {
     const response = await axios.get<ArrayBuffer>(url, {
       responseType: 'arraybuffer',
       timeout: 20_000,
+      maxContentLength: VOICE_DOWNLOAD_MAX_BYTES,
+      maxBodyLength: VOICE_DOWNLOAD_MAX_BYTES,
+      // info 不跟随重定向，避免跳转到内网/跨主机
+      maxRedirects: 0,
+      validateStatus: (status) => status >= 200 && status < 300,
     });
     await fs.promises.writeFile(filePath, Buffer.from(response.data));
     return filePath;

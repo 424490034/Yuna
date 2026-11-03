@@ -100,13 +100,23 @@ export function isQuietHours(now: number, range: OneBotQuietHoursRange): boolean
     return false;
   }
   const date = new Date(now);
-  if (range.weekdaysOnly && (date.getDay() === 0 || date.getDay() === 6)) {
+  const minute = date.getHours() * 60 + date.getMinutes();
+  // info 跨天区间以起点所在星期判定工作日（零点后归属前一天开始的区间）
+  const crossesMidnight = start > end;
+  const startDay =
+    crossesMidnight && minute < end
+      ? new Date(now - 24 * 60 * 60 * 1000).getDay()
+      : date.getDay();
+  const inRange = crossesMidnight
+    ? minute >= start || minute < end
+    : minute >= start && minute < end;
+  if (!inRange) {
     return false;
   }
-  const minute = date.getHours() * 60 + date.getMinutes();
-  return start < end
-    ? minute >= start && minute < end
-    : minute >= start || minute < end;
+  if (range.weekdaysOnly && (startDay === 0 || startDay === 6)) {
+    return false;
+  }
+  return true;
 }
 
 // info 构造撤回回显文案

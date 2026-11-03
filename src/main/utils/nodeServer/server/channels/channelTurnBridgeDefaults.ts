@@ -15,8 +15,8 @@ import {
 export function createChannelTurnBridgeDeps(): ChannelTurnBridgeDeps {
   return {
     subscribe: subscribeIdeChatThreadEvents,
-    collectAndSend: (chunks, adapter, chatId) =>
-      outboundChunkCollector.collectAndSend(chunks, adapter, chatId),
+    collectAndSend: (chunks, adapter, chatId, options) =>
+      outboundChunkCollector.collectAndSend(chunks, adapter, chatId, options),
     runChatRpcAction: async (action, args, yunaWinId) => {
       const { runChatRpcAction } = await import('../ideAsync/chatRpc');
       return runChatRpcAction(action, args, yunaWinId);

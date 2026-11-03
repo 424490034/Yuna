@@ -18,9 +18,31 @@ jest.mock('electron', () => ({
 import { isQqAccessAllowed, parseQqAccessPolicy } from '../QqAdapter';
 
 describe('parseQqAccessPolicy', () => {
-  it('缺省 qq_access 时回落 allowlist/allowlist（兼容既有空=全拒语义）', () => {
-    expect(parseQqAccessPolicy(undefined)).toEqual({ c2c: 'allowlist', group: 'allowlist' });
-    expect(parseQqAccessPolicy({})).toEqual({ c2c: 'allowlist', group: 'allowlist' });
+  it('缺省 qq_access 时沿用历史语义 open/open（存量 bot 升级不失效）', () => {
+    expect(parseQqAccessPolicy(undefined)).toEqual({ c2c: 'open', group: 'open' });
+    expect(parseQqAccessPolicy({})).toEqual({ c2c: 'open', group: 'open' });
+  });
+
+  it('缺失 qq_access 时空白名单也放行', () => {
+    const policy = parseQqAccessPolicy({});
+    expect(
+      isQqAccessAllowed({ mode: policy.c2c, allowedIds: [], chatId: 'c2c:openid-1' }),
+    ).toBe(true);
+    expect(
+      isQqAccessAllowed({ mode: policy.group, allowedIds: [], chatId: 'group:gid-1' }),
+    ).toBe(true);
+  });
+
+  it('显式 allowlist 空名单时拒绝（三档仅在显式写入后启用）', () => {
+    const policy = parseQqAccessPolicy({
+      qq_access: JSON.stringify({ c2c: 'allowlist', group: 'allowlist' }),
+    });
+    expect(
+      isQqAccessAllowed({ mode: policy.c2c, allowedIds: [], chatId: 'c2c:openid-1' }),
+    ).toBe(false);
+    expect(
+      isQqAccessAllowed({ mode: policy.group, allowedIds: [], chatId: 'group:gid-1' }),
+    ).toBe(false);
   });
 
   it('读取 qq_access JSON 中的 c2c / group 档位', () => {

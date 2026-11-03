@@ -20,7 +20,10 @@ import {
   ONEBOT_DEFAULT_VOICE_MAX_CHARS,
   type OneBotConfig,
 } from '../onebot.types';
-import { normalizeLocalSttTier } from '../../../../../../../shared/ide/voiceSttSettings';
+import {
+  normalizeLocalSttTier,
+  type LocalSttTier,
+} from '../../../../../../../shared/ide/voiceSttSettings';
 import { extractVoiceSegments, VOICE_DISABLED_HINT } from './onebotVoiceInbound';
 
 // info 读取正整数，非法回落默认值
@@ -85,6 +88,11 @@ export function parseOneBotConfig(config: {
     approvalRelayEnabled: source.approvalRelayEnabled === true,
     voiceInputEnabled: source.voiceInputEnabled === true,
     voiceSttTier: normalizeLocalSttTier(source.voiceSttTier),
+    // info 仅合法显式值视为显式配置，非法/缺失跟随全局当前档位
+    voiceSttTierExplicit:
+      source.voiceSttTier === 'tiny' ||
+      source.voiceSttTier === 'base' ||
+      source.voiceSttTier === 'small',
     voiceOutputEnabled: source.voiceOutputEnabled === true,
     voiceModel: source.voiceModel === 'speecht5' ? 'speecht5' : 'kokoro',
     ...(typeof source.voiceName === 'string' && source.voiceName.trim()
@@ -109,6 +117,14 @@ export function parseOneBotConfig(config: {
     },
     quietHoursMode: source.quietHoursMode === 'silent' ? 'silent' : 'notice',
   };
+}
+
+// info 解析语音转写实际档位：未显式配置时跟随全局当前档位
+export function resolveOneBotSttTier(
+  config: Pick<OneBotConfig, 'voiceSttTier' | 'voiceSttTierExplicit'>,
+  currentTier: LocalSttTier,
+): LocalSttTier {
+  return config.voiceSttTierExplicit ? config.voiceSttTier : currentTier;
 }
 
 // info 纯转发消息在未注入展开结果时的占位正文

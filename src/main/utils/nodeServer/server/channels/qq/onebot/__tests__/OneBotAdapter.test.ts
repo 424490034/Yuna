@@ -6,7 +6,7 @@
 // info OneBot 适配器测试：配置解析、入站帧映射（WS 服务端以注入替身承载，类行为由冒烟脚本覆盖）
 
 import { parseInboundToMessage, parseOneBotConfig } from '../../OneBotAdapter';
-import { extractForwardIds } from '../onebotAdapterCore';
+import { extractForwardIds, resolveOneBotSttTier } from '../onebotAdapterCore';
 import { sendVoiceReply } from '../onebotVoiceReply';
 import type { OneBotEventFrame } from '../onebotProtocol';
 import type { SynthesizeToWavResult } from '../onebotTtsSynth';
@@ -56,10 +56,11 @@ describe('parseOneBotConfig', () => {
     expect(() => parseOneBotConfig(makeConfig())).toThrow('onebot_config');
   });
 
-  it('语音入站默认关闭且档位默认 base', () => {
+  it('语音入站默认关闭且档位默认 base（未显式配置）', () => {
     const config = parseOneBotConfig(makeConfig({ onebot_config: JSON.stringify({}) }));
     expect(config.voiceInputEnabled).toBe(false);
     expect(config.voiceSttTier).toBe('base');
+    expect(config.voiceSttTierExplicit).toBe(false);
   });
 
   it('语音入站开关与档位可显式配置', () => {
@@ -68,6 +69,22 @@ describe('parseOneBotConfig', () => {
     }));
     expect(config.voiceInputEnabled).toBe(true);
     expect(config.voiceSttTier).toBe('small');
+    expect(config.voiceSttTierExplicit).toBe(true);
+  });
+
+  it('未显式配置档位时跟随全局当前档位', () => {
+    const config = parseOneBotConfig(makeConfig({
+      onebot_config: JSON.stringify({ voiceInputEnabled: true }),
+    }));
+    expect(resolveOneBotSttTier(config, 'tiny')).toBe('tiny');
+    expect(resolveOneBotSttTier(config, 'small')).toBe('small');
+  });
+
+  it('显式配置档位时优先于全局当前档位', () => {
+    const config = parseOneBotConfig(makeConfig({
+      onebot_config: JSON.stringify({ voiceInputEnabled: true, voiceSttTier: 'small' }),
+    }));
+    expect(resolveOneBotSttTier(config, 'tiny')).toBe('small');
   });
 
   it('历史归档默认开启、检索默认关闭', () => {

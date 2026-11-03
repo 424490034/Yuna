@@ -111,6 +111,8 @@ export class ChannelMessageHandler {
           externalChatId: message.externalChatId,
           content: { type: 'text', text: '⚠️ 处理消息时发生错误，请稍后重试。' },
           isStreaming: false,
+          // info 错误提示不合成语音
+          suppressVoice: true,
         });
       } catch {
         // info 通知失败不阻塞队列
