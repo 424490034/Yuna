@@ -1,4 +1,4 @@
-/**
+﻿/**
  * SchedulerSettingsPanel — 设置页「自主任务」区块
  *
  * 任务列表/新建/编辑/启停/立即执行/删除与最近结果展示；
@@ -6,10 +6,11 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Modal } from 'antd';
+import { Modal } from 'antd';
 import { NodeIPCServerUrl } from '../../../../../consts/request';
 import { useI18n } from '../../../i18n';
 import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
+import { SchedulerPanelHeader } from './SchedulerPanelHeader';
 import { SchedulerTaskCard } from './SchedulerTaskCard';
 import { SchedulerTaskEditorModal } from './SchedulerTaskEditorModal';
 import {
@@ -47,7 +48,6 @@ export function SchedulerSettingsPanel() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<SchedulerTaskView | null>(null);
   const hasRunning = useMemo(() => tasks.some((task) => task.running), [tasks]);
-
   /** 拉取列表并处理失败 */
   const reload = useCallback(async () => {
     setErrorMessage('');
@@ -66,22 +66,19 @@ export function SchedulerSettingsPanel() {
       );
     }
   }, [refresh, t]);
-
   useEffect(() => {
     void reload();
-    void refreshTargets();
+    void refreshTargets().catch(() => undefined);
   }, [reload, refreshTargets]);
-
   useEffect(() => {
     if (!hasRunning) {
       return undefined;
     }
     const timer = setInterval(() => {
-      void refresh();
+      void refresh().catch(() => undefined);
     }, 5000);
     return () => clearInterval(timer);
   }, [hasRunning, refresh]);
-
   /** 启停任务 */
   const handleToggle = useCallback(
     async (task: SchedulerTaskView, enabled: boolean) => {
@@ -144,12 +141,20 @@ export function SchedulerSettingsPanel() {
         cancelButtonProps: { autoInsertSpace: false },
         getContainer: getYunaRootPopupContainer,
         onOk: async () => {
-          const response = await runDelete({ id: task.id });
-          await reload();
-          if (response.success === false) {
+          try {
+            const response = await runDelete({ id: task.id });
+            await reload();
+            if (response.success === false) {
+              setErrorMessage(
+                t('settings.scheduler.actionFailed', {
+                  message: response.error ?? '',
+                }),
+              );
+            }
+          } catch (error) {
             setErrorMessage(
               t('settings.scheduler.actionFailed', {
-                message: response.error ?? '',
+                message: errorText(error),
               }),
             );
           }
@@ -188,40 +193,25 @@ export function SchedulerSettingsPanel() {
   const openCreate = useCallback(() => {
     setEditingTask(null);
     setEditorOpen(true);
-  }, []);
+    void refreshTargets().catch(() => undefined);
+  }, [refreshTargets]);
 
   /** 打开编辑弹窗 */
-  const openEdit = useCallback((task: SchedulerTaskView) => {
-    setEditingTask(task);
-    setEditorOpen(true);
-  }, []);
-
+  const openEdit = useCallback(
+    (task: SchedulerTaskView) => {
+      setEditingTask(task);
+      setEditorOpen(true);
+      void refreshTargets().catch(() => undefined);
+    },
+    [refreshTargets],
+  );
   return (
     <div className="ref-scheduler-panel">
-      <div className="ref-settings-agent-card">
-        <div className="ref-settings-agent-card-row">
-          <div>
-            <div className="ref-settings-agent-card-title">
-              {t('settings.title.scheduler')}
-            </div>
-            <p className="ref-settings-agent-card-desc">
-              {t('settings.scheduler.desc')}
-            </p>
-          </div>
-          <div className="ref-scheduler-actions">
-            <Button
-              autoInsertSpace={false}
-              onClick={() => void reload()}
-              loading={loading}
-            >
-              {t('settings.scheduler.refresh')}
-            </Button>
-            <Button type="primary" autoInsertSpace={false} onClick={openCreate}>
-              {t('settings.scheduler.create')}
-            </Button>
-          </div>
-        </div>
-      </div>
+      <SchedulerPanelHeader
+        loading={loading}
+        onRefresh={() => void reload()}
+        onCreate={openCreate}
+      />
 
       {errorMessage ? (
         <div className="ref-scheduler-error" role="alert">
@@ -247,7 +237,6 @@ export function SchedulerSettingsPanel() {
           ))}
         </div>
       )}
-
       <SchedulerTaskEditorModal
         open={editorOpen}
         task={editingTask}

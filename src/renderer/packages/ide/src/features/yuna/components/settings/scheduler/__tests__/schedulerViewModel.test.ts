@@ -14,6 +14,7 @@ import {
   formatSites,
   formatTimes,
   pushStatusLabelKey,
+  resolvePushTargetSelection,
   statusLabelKey,
   statusTone,
 } from '../schedulerViewModel';
@@ -114,5 +115,17 @@ describe('target key', () => {
   it('未知 key 返回 null', () => {
     expect(findTargetByKey(undefined, targets)).toBeNull();
     expect(findTargetByKey('missing', targets)).toBeNull();
+  });
+
+  it('选项缺失时保留原推送目标', () => {
+    const current = {
+      channelType: 'onebot',
+      accountId: 'acc',
+      externalChatId: 'group:1',
+    };
+    expect(
+      resolvePushTargetSelection(buildTargetKey(current), current, []),
+    ).toEqual(current);
+    expect(resolvePushTargetSelection(undefined, current, [])).toBeNull();
   });
 });

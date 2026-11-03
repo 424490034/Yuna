@@ -155,6 +155,18 @@ describe('applyRunRecord', () => {
     expect(next.threadId).toBe('thread-new');
     expect(next.recentRuns).toHaveLength(1);
   });
+
+  it('补跑按触发点日期记账', () => {
+    const task = makeTask({ lastDayKey: '2026-11-01', lastDayCount: 1 });
+    const next = applyRunRecord({
+      task,
+      record: makeRecord(),
+      now: new Date(2026, 10, 3, 8, 0).getTime(),
+      dayKey: '2026-11-02',
+    });
+    expect(next.lastDayKey).toBe('2026-11-02');
+    expect(next.lastDayCount).toBe(1);
+  });
 });
 
 describe('buildTaskView', () => {

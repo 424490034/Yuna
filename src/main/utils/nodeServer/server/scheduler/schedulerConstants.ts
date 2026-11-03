@@ -13,6 +13,3 @@ export const SCHEDULER_TICK_INTERVAL_MS = 30_000;
 
 /** 日报线程标题 */
 export const REPORT_THREAD_TITLE = '自主任务日报';
-
-/** 补跑窗口上限（超过则仅标记错过，不再执行） */
-export const CATCH_UP_MAX_AGE_MS = 24 * 60 * 60 * 1000;

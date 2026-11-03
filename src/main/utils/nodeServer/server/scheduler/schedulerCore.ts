@@ -165,14 +165,21 @@ export function evaluateTaskDue(
   return { run: true, occurrence: due, reason: 'ok' };
 }
 
+/** 按指定日期键滚动计数（补跑计入触发点所属日期，不占用当日额度） */
+export function rollDayCountFor(
+  task: SchedulerTask,
+  dayKey: string,
+): { lastDayKey: string; lastDayCount: number } {
+  const base = task.lastDayKey === dayKey ? Math.max(0, task.lastDayCount) : 0;
+  return { lastDayKey: dayKey, lastDayCount: base + 1 };
+}
+
 /** 运行结束后滚动当日计数 */
 export function rollDayCount(
   task: SchedulerTask,
   now: number,
 ): { lastDayKey: string; lastDayCount: number } {
-  const today = dayKeyOf(now);
-  const base = task.lastDayKey === today ? Math.max(0, task.lastDayCount) : 0;
-  return { lastDayKey: today, lastDayCount: base + 1 };
+  return rollDayCountFor(task, dayKeyOf(now));
 }
 
 /** 收敛单次运行结果（状态/错误/正文摘要） */

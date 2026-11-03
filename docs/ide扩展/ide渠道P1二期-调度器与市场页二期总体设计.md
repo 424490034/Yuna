@@ -199,7 +199,8 @@ channels/qq/onebot/
 **实现取舍**：
 
 - 不新增 cron 依赖：30 秒心跳 + 每日时刻计算（`schedulerCore`），应用需保持运行。
-- 站点数据由主进程直接拉取后注入提示词，无头轮不调用 feedScroll 工具；无头门固定 strict 档，交互门一律自动拒绝。
+- 站点数据由主进程直接拉取后注入提示词，无头轮不调用 feedScroll 工具；无头门拒绝全部工具调用（比 strict 更严格），交互门一律自动拒绝。
+- 跨天补跑按触发点所属日期记账，不占用当日额度；超时先中止底层轮次再清理策略。
 - 推送走运行中 `ChannelAdapter.send`，固定 `bypassQuietHours` + `suppressVoice`，推送失败独立记录。
 - 新建任务以创建时间为 `lastRunAt`，避免创建当天立即补跑历史时刻；启动补跑每任务最多一次。
 

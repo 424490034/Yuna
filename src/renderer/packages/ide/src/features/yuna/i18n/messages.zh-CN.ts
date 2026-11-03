@@ -4578,7 +4578,6 @@ export const messagesZhCN: Record<string, string> = {
   'settings.scheduler.pushTarget': '渠道推送',
   'settings.scheduler.pushNone': '仅写线程（不推送）',
   'settings.scheduler.pushHint': '仅列出运行中的渠道会话；推送失败不影响线程日报。',
-  'settings.scheduler.enabled': '启用',
   'settings.scheduler.runNow': '立即执行',
   'settings.scheduler.edit': '编辑',
   'settings.scheduler.delete': '删除',
@@ -4596,6 +4595,7 @@ export const messagesZhCN: Record<string, string> = {
   'settings.scheduler.status.failed': '失败',
   'settings.scheduler.status.missed': '已错过',
   'settings.scheduler.status.idle': '待运行',
+  'settings.scheduler.pushStatus': '推送状态',
   'settings.scheduler.push.sent': '已推送',
   'settings.scheduler.push.failed': '推送失败',
   'settings.scheduler.push.skipped': '未推送',
@@ -4603,6 +4603,4 @@ export const messagesZhCN: Record<string, string> = {
   'settings.scheduler.actionFailed': '操作失败：{{message}}',
   'settings.scheduler.loadFailed': '加载任务失败：{{message}}',
   'settings.scheduler.saveFailed': '保存失败：{{message}}',
-  'settings.scheduler.threadHint': '日报写入「自主任务日报」线程',
-  'settings.scheduler.lastResult': '最近摘要',
 };

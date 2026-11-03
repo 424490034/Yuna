@@ -95,6 +95,7 @@ export function SchedulerTaskCard({
             size="small"
             autoInsertSpace={false}
             danger
+            disabled={task.running}
             onClick={() => onDelete(task)}
           >
             {t('settings.scheduler.delete')}
@@ -124,7 +125,7 @@ export function SchedulerTaskCard({
 
       {task.recentRuns[0] ? (
         <div className="ref-scheduler-result">
-          <span>{t('settings.scheduler.lastStatus')}：</span>
+          <span>{t('settings.scheduler.pushStatus')}：</span>
           <span>{t(pushStatusLabelKey(task.recentRuns[0].pushStatus))}</span>
           {task.lastResultText ? (
             <p className="ref-scheduler-result-text">{task.lastResultText}</p>

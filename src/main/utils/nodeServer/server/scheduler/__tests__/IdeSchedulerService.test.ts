@@ -140,6 +140,32 @@ describe('IdeSchedulerService.tick', () => {
     expect(runTurn).toHaveBeenCalledTimes(1);
   });
 
+  it('跨天补跑计入触发日，不占用当日额度', async () => {
+    const early = new Date(2026, 10, 3, 8, 0).getTime();
+    let clock = early;
+    const runTurn = jest.fn(async () => ({ ok: true, text: '补跑' }));
+    const { deps, map } = makeDeps(
+      [
+        makeTask({
+          lastRunAt: new Date(2026, 10, 1, 10, 0).getTime(),
+          lastDayKey: '2026-11-01',
+          lastDayCount: 1,
+        }),
+      ],
+      { runTurn, now: () => clock },
+    );
+    const service = new IdeSchedulerService(deps);
+    await service.tick(early);
+    await flush();
+    expect(runTurn).toHaveBeenCalledTimes(1);
+    expect(map.get('sch.demo')?.lastDayKey).toBe('2026-11-02');
+    // info 当日 10:00 仍应正常触发
+    clock = NOW;
+    await service.tick(NOW);
+    await flush();
+    expect(runTurn).toHaveBeenCalledTimes(2);
+  });
+
   it('未到点不触发', async () => {
     const runTurn = jest.fn(async () => ({ ok: true, text: 'x' }));
     const { deps } = makeDeps(
@@ -166,6 +192,30 @@ describe('IdeSchedulerService.runNow', () => {
       ok: false,
       error: '任务不存在',
     });
+  });
+
+  it('停用任务拒绝手动执行', async () => {
+    const { deps } = makeDeps([makeTask({ enabled: false })]);
+    const service = new IdeSchedulerService(deps);
+    expect(await service.runNow('sch.demo')).toEqual({
+      ok: false,
+      error: '任务已停用',
+    });
+  });
+
+  it('运行中拒绝删除', async () => {
+    let release: () => void = () => undefined;
+    const pending = new Promise<{ ok: boolean; text: string }>((resolve) => {
+      release = () => resolve({ ok: true, text: '完成' });
+    });
+    const { deps } = makeDeps([makeTask()], { runTurn: async () => pending });
+    const service = new IdeSchedulerService(deps);
+    await service.runNow('sch.demo');
+    await expect(service.deleteTask('sch.demo')).rejects.toThrow(
+      '任务正在运行',
+    );
+    release();
+    await flush();
   });
 
   it('运行中拒绝重复执行', async () => {
@@ -229,6 +279,18 @@ describe('IdeSchedulerService 执行编排', () => {
     expect(map.get('sch.demo')?.lastStatus).toBe('failed');
     expect(map.get('sch.demo')?.lastError).toBe('所有站点均未获取到数据');
     expect(notify).toHaveBeenCalled();
+  });
+
+  it('无头轮失败时记录失败并通知', async () => {
+    const { deps, map, notify } = makeDeps([makeTask()], {
+      runTurn: async () => ({ ok: false, text: '', error: '模型错误' }),
+    });
+    const service = new IdeSchedulerService(deps);
+    await service.tick(NOW);
+    await flush();
+    expect(map.get('sch.demo')?.lastStatus).toBe('failed');
+    expect(map.get('sch.demo')?.lastError).toBe('模型错误');
+    expect(notify).toHaveBeenCalledTimes(1);
   });
 
   it('推送失败不影响日报完成状态', async () => {

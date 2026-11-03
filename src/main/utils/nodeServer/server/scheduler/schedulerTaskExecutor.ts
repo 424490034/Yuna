@@ -7,7 +7,7 @@
 
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { resolveRunOutcome } from './schedulerCore';
+import { dayKeyOf, resolveRunOutcome } from './schedulerCore';
 import { applyRunRecord } from './schedulerServiceCore';
 import {
   buildNotificationBody,
@@ -15,7 +15,6 @@ import {
   buildSchedulerPrompt,
 } from './reportComposer';
 import {
-  CATCH_UP_MAX_AGE_MS,
   REPORT_THREAD_TITLE,
   SCHEDULER_SANDBOX_DIR,
   SCHEDULER_WIN_ID,
@@ -42,13 +41,9 @@ export interface ExecuteSchedulerTaskInput {
 export async function executeSchedulerTask(
   input: ExecuteSchedulerTaskInput,
 ): Promise<void> {
-  const { deps, task, now, occurrence } = input;
+  const { deps, task, occurrence } = input;
   const startedAt = deps.now();
   let threadId = task.threadId;
-  if (occurrence !== null && now - occurrence > CATCH_UP_MAX_AGE_MS) {
-    await markMissed(deps, task);
-    return;
-  }
   try {
     const results = await deps.fetchSites(task.sites);
     const hasData = results.some((item) => item.ok && item.items.length > 0);
@@ -66,7 +61,7 @@ export async function executeSchedulerTask(
     let pushStatus: SchedulerRunRecord['pushStatus'] = 'none';
     let pushError: string | null = null;
     if (outcome.status === 'completed' && task.pushTarget) {
-      const push = await deps.pushReport({
+      const push = await pushWithTimeout(deps, {
         target: task.pushTarget,
         text: buildPushText({ taskName: task.name, text: turn.text }),
       });
@@ -81,6 +76,7 @@ export async function executeSchedulerTask(
       pushStatus,
       pushError,
       threadId,
+      occurrence,
     });
     notifyResult(deps, task, threadId, outcome.status, turn.text, outcome.error);
   } catch (error) {
@@ -93,6 +89,7 @@ export async function executeSchedulerTask(
       pushStatus: 'none',
       pushError: null,
       threadId,
+      occurrence,
     });
     notifyResult(deps, task, threadId, 'failed', '', message);
   }
@@ -119,21 +116,32 @@ function notifyResult(
   });
 }
 
-/** 标记任务错过执行窗口 */
-async function markMissed(
+/** 推送超时上限 */
+const PUSH_TIMEOUT_MS = 20_000;
+
+/** 推送日报（超时视为失败，避免任务永久占用运行态） */
+async function pushWithTimeout(
   deps: SchedulerServiceDeps,
-  task: SchedulerTask,
-): Promise<void> {
-  const current = (await deps.store.getById(task.id)) ?? task;
-  await deps.store.upsert({
-    ...current,
-    lastStatus: 'missed',
-    lastError: '错过执行窗口',
-    updatedAt: deps.now(),
-  });
+  params: { target: NonNullable<SchedulerTask['pushTarget']>; text: string },
+): Promise<{ status: 'sent' | 'failed' | 'skipped'; error?: string }> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      deps.pushReport(params),
+      new Promise<{ status: 'failed'; error: string }>((resolve) => {
+        timer = setTimeout(() => {
+          resolve({ status: 'failed', error: '推送超时' });
+        }, PUSH_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
 }
 
-/** 写入运行记账（重新读取任务避免覆盖用户编辑） */
+/** 写入运行记账（任务已删除时跳过，避免复活） */
 async function recordRun(
   deps: SchedulerServiceDeps,
   task: SchedulerTask,
@@ -145,9 +153,13 @@ async function recordRun(
     pushStatus: SchedulerRunRecord['pushStatus'];
     pushError: string | null;
     threadId: string | null;
+    occurrence: number | null;
   },
 ): Promise<void> {
-  const current = (await deps.store.getById(task.id)) ?? task;
+  const current = await deps.store.getById(task.id);
+  if (!current) {
+    return;
+  }
   const now = deps.now();
   const record: SchedulerRunRecord = {
     startedAt: params.startedAt,
@@ -164,6 +176,7 @@ async function recordRun(
       record,
       now,
       threadId: params.threadId,
+      dayKey: dayKeyOf(params.occurrence ?? now),
     }),
   );
 }
@@ -199,7 +212,9 @@ async function ensureReportThread(
       SCHEDULER_WIN_ID,
     )
     .catch(() => undefined);
-  const latest = (await deps.store.getById(task.id)) ?? task;
-  await deps.store.upsert({ ...latest, threadId, updatedAt: deps.now() });
+  const latest = await deps.store.getById(task.id);
+  if (latest) {
+    await deps.store.upsert({ ...latest, threadId, updatedAt: deps.now() });
+  }
   return threadId;
 }

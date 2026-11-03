@@ -25,7 +25,6 @@ import type {
 } from './schedulerTypes';
 
 export {
-  CATCH_UP_MAX_AGE_MS,
   REPORT_THREAD_TITLE,
   SCHEDULER_SANDBOX_DIR,
   SCHEDULER_TICK_INTERVAL_MS,
@@ -56,7 +55,7 @@ export class IdeSchedulerService {
     }
     this.started = true;
     this.timerHandle = this.deps.setInterval(() => {
-      void this.tick();
+      void this.tick().catch(() => undefined);
     }, SCHEDULER_TICK_INTERVAL_MS);
     await this.tick();
   }
@@ -113,6 +112,9 @@ export class IdeSchedulerService {
     if (!task) {
       return { ok: false, error: '任务不存在' };
     }
+    if (!task.enabled) {
+      return { ok: false, error: '任务已停用' };
+    }
     if (this.running.has(id)) {
       return { ok: false, error: '任务正在运行' };
     }
@@ -154,8 +156,11 @@ export class IdeSchedulerService {
     return task;
   }
 
-  /** 删除任务 */
+  /** 删除任务（运行中拒绝，避免记账复活已删除任务） */
   async deleteTask(id: string): Promise<void> {
+    if (this.running.has(id)) {
+      throw new Error('任务正在运行，请稍后再删除');
+    }
     await this.deps.store.remove(id);
   }
 

@@ -110,13 +110,14 @@ describe('buildPushText', () => {
     expect(buildPushText({ taskName: '日报', text: ' 正文 ' })).toBe('正文');
   });
 
-  it('超长时截断并追加提示', () => {
+  it('超长时截断并追加线程提示', () => {
     const text = buildPushText({
       taskName: '日报',
       text: 'x'.repeat(3000),
       maxChars: 200,
     });
-    expect(text.endsWith('（完整日报见 Yuna 线程）')).toBe(true);
+    expect(text).toContain('完整日报见 Yuna 线程');
+    expect(text).toContain('日报');
     expect(text.length).toBeLessThanOrEqual(200);
   });
 });

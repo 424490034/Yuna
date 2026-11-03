@@ -15,7 +15,10 @@ import type {
   SchedulerTaskSaveInput,
   SchedulerTaskView,
 } from './schedulerClient';
-import { buildTargetKey, findTargetByKey } from './schedulerViewModel';
+import {
+  buildTargetKey,
+  resolvePushTargetSelection,
+} from './schedulerViewModel';
 
 /** 表单值 */
 interface EditorFormValues {
@@ -87,14 +90,21 @@ export function SchedulerTaskEditorModal({
   const { t } = useI18n();
   const [form] = Form.useForm<EditorFormValues>();
   const siteOptions = useMemo(() => buildSiteOptions(t), [t]);
-  const targetOptions = useMemo(
-    () =>
-      targets.map((target) => ({
-        value: buildTargetKey(target),
-        label: target.label,
-      })),
-    [targets],
-  );
+  const targetOptions = useMemo(() => {
+    const options = targets.map((target) => ({
+      value: buildTargetKey(target),
+      label: target.label,
+    }));
+    // info 渠道停止时目标不在可选列表，仍保留原目标选项避免编辑时被清空
+    const current = task?.pushTarget;
+    if (current) {
+      const key = buildTargetKey(current);
+      if (!options.some((option) => option.value === key)) {
+        options.unshift({ value: key, label: current.externalChatId });
+      }
+    }
+    return options;
+  }, [targets, task]);
 
   useEffect(() => {
     if (!open) {
@@ -106,12 +116,18 @@ export function SchedulerTaskEditorModal({
   /** 提交表单 */
   const handleFinish = useCallback(
     (values: EditorFormValues) => {
+      // info 目标不在当前可选列表（渠道已停止）时保留原目标，避免静默清空
+      const pushTarget = resolvePushTargetSelection(
+        values.pushTargetKey,
+        task?.pushTarget ?? null,
+        targets,
+      );
       onSubmit({
         ...(task ? { id: task.id } : {}),
         name: values.name.trim(),
         times: values.times.map((value) => value.format('HH:mm')),
         sites: values.sites,
-        pushTarget: findTargetByKey(values.pushTargetKey, targets),
+        pushTarget,
       });
     },
     [onSubmit, task, targets],

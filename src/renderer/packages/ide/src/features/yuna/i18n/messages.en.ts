@@ -4655,7 +4655,6 @@ export const messagesEn: Record<string, string> = {
   'settings.scheduler.pushTarget': 'Channel push',
   'settings.scheduler.pushNone': 'Thread only (no push)',
   'settings.scheduler.pushHint': 'Only running channel sessions are listed. Push failures do not affect the thread report.',
-  'settings.scheduler.enabled': 'Enabled',
   'settings.scheduler.runNow': 'Run now',
   'settings.scheduler.edit': 'Edit',
   'settings.scheduler.delete': 'Delete',
@@ -4673,6 +4672,7 @@ export const messagesEn: Record<string, string> = {
   'settings.scheduler.status.failed': 'Failed',
   'settings.scheduler.status.missed': 'Missed',
   'settings.scheduler.status.idle': 'Pending',
+  'settings.scheduler.pushStatus': 'Push status',
   'settings.scheduler.push.sent': 'Pushed',
   'settings.scheduler.push.failed': 'Push failed',
   'settings.scheduler.push.skipped': 'Not pushed',
@@ -4680,6 +4680,4 @@ export const messagesEn: Record<string, string> = {
   'settings.scheduler.actionFailed': 'Action failed: {{message}}',
   'settings.scheduler.loadFailed': 'Failed to load tasks: {{message}}',
   'settings.scheduler.saveFailed': 'Failed to save: {{message}}',
-  'settings.scheduler.threadHint': 'Reports are written to the "Autonomous task report" thread',
-  'settings.scheduler.lastResult': 'Last summary',
 };

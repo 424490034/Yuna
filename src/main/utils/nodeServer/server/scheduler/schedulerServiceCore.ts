@@ -8,9 +8,10 @@
 import { v4 as uuidV4 } from 'uuid';
 import {
   appendRecentRun,
+  dayKeyOf,
   nextOccurrence,
   normalizeTimes,
-  rollDayCount,
+  rollDayCountFor,
 } from './schedulerCore';
 import { parsePushTarget, parseSites } from './schedulerStore';
 import type {
@@ -104,9 +105,11 @@ export function applyRunRecord(params: {
   record: SchedulerRunRecord;
   now: number;
   threadId?: string | null;
+  /** 触发点所属日期键（补跑按触发日计数；缺省按 now） */
+  dayKey?: string;
 }): SchedulerTask {
   const { task, record, now } = params;
-  const day = rollDayCount(task, now);
+  const day = rollDayCountFor(task, params.dayKey ?? dayKeyOf(now));
   return {
     ...task,
     threadId: params.threadId ?? task.threadId,
@@ -130,6 +133,6 @@ export function buildTaskView(
   return {
     ...task,
     running,
-    nextRunAt: nextOccurrence(task.times, now),
+    nextRunAt: task.enabled ? nextOccurrence(task.times, now) : null,
   };
 }

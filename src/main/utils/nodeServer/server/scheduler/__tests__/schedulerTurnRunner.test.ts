@@ -3,6 +3,7 @@
  */
 
 import { runSchedulerTurn, type SchedulerTurnDeps } from '../schedulerTurnRunner';
+import { createSchedulerHeadlessGate } from '../schedulerGate';
 import type { IdeChatRpcResp } from '../../ideAsync/chatRpc';
 
 /** 事件注入句柄 */
@@ -71,6 +72,14 @@ function makeHarness(rpc: () => Promise<IdeChatRpcResp>): Harness {
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
+
+describe('createSchedulerHeadlessGate', () => {
+  it('拒绝所有工具调用', async () => {
+    const gate = createSchedulerHeadlessGate();
+    const decision = await gate('read_file', { path: 'x' });
+    expect(decision.proceed).toBe(false);
+  });
+});
 
 describe('runSchedulerTurn', () => {
   it('累计正文并在 done 后返回成功', async () => {

@@ -8,7 +8,7 @@
 import type { HeadlessToolGate } from '../../../aiRuntime/core/types';
 import type { HeadlessTurnPolicy } from '../ideAsync/headlessTurnPolicy';
 import type { IdeChatRpcResp } from '../ideAsync/chatRpc';
-import { subscribeIdeChatThreadEvents } from '../../../aiRuntime/ide/chat/ideChatThreadEventBus';
+import { mergeSchedulerTurnDeps } from './schedulerTurnDeps';
 import {
   asRecord,
   isSubagentEvent,
@@ -81,49 +81,9 @@ const INTERACTION_TYPES: ReadonlySet<string> = new Set([
   'plan_question_request',
 ]);
 
-/** 构造默认依赖 */
-function createDefaultDeps(): SchedulerTurnDeps {
-  return {
-    subscribe: (threadId, sink) => subscribeIdeChatThreadEvents(threadId, sink),
-    runChatRpcAction: async (action, args, yunaWinId) => {
-      const { runChatRpcAction } = await import('../ideAsync/chatRpc');
-      return runChatRpcAction(action, args, yunaWinId);
-    },
-    setHeadlessTurnPolicy: async (threadId, policy) => {
-      const { setHeadlessTurnPolicy } = await import(
-        '../ideAsync/headlessTurnPolicy'
-      );
-      setHeadlessTurnPolicy(threadId, policy);
-    },
-    clearHeadlessTurnPolicy: async (threadId) => {
-      const { clearHeadlessTurnPolicy } = await import(
-        '../ideAsync/headlessTurnPolicy'
-      );
-      clearHeadlessTurnPolicy(threadId);
-    },
-    createGate: async () => {
-      const { createChannelHeadlessGate } = await import(
-        '../../../aiRuntime/ide/chat/channelHeadlessGateCore'
-      );
-      const { readIdeInteractionSettings } = await import(
-        '../../../aiRuntime/ide/chat/ideChatService'
-      );
-      // info 调度器一期纯只读：固定 strict 档，交互门一律自动拒绝
-      return createChannelHeadlessGate(readIdeInteractionSettings(), 'strict');
-    },
-    scheduleTick: (fn) => {
-      setTimeout(fn, 0);
-    },
-    scheduleTimeout: (fn, ms) => setTimeout(fn, ms),
-    clearTimer: (handle) => {
-      clearTimeout(handle as ReturnType<typeof setTimeout>);
-    },
-  };
-}
-
 /** 合并依赖 */
 function mergeDeps(partial?: Partial<SchedulerTurnDeps>): SchedulerTurnDeps {
-  return { ...createDefaultDeps(), ...(partial ?? {}) };
+  return mergeSchedulerTurnDeps(partial);
 }
 
 /** 执行一次调度无头轮 */
@@ -216,6 +176,10 @@ export async function runSchedulerTurn(
     });
     unsubscribe = deps.subscribe(input.threadId, handlePayload);
     timeoutHandle = deps.scheduleTimeout(() => {
+      // info 超时先中止底层轮次，避免策略清理后仍有无人监管的模型轮继续执行
+      void deps
+        .runChatRpcAction('chat:abort', [input.threadId], input.yunaWinId)
+        .catch(() => undefined);
       finalize({ ok: false, text, error: '运行超时', timedOut: true });
     }, timeoutMs);
 

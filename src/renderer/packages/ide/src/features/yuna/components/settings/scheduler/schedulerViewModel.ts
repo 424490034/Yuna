@@ -130,3 +130,16 @@ export function findTargetByKey(
     externalChatId: target.externalChatId,
   };
 }
+
+/** 解析表单推送目标：选项缺失时保留原目标，避免编辑静默清空 */
+export function resolvePushTargetSelection(
+  key: string | undefined,
+  current: SchedulerPushTargetView | null,
+  targets: readonly SchedulerPushTargetOption[],
+): SchedulerPushTargetView | null {
+  const resolved = findTargetByKey(key, targets);
+  if (resolved) {
+    return resolved;
+  }
+  return key && current ? current : null;
+}
