@@ -8,7 +8,7 @@ import {
   resolveRoles,
   type OneBotSecurityOptions,
 } from '../onebotSecurityCore';
-import type { OneBotEventFrame } from '../onebotProtocol';
+import type { OneBotEventFrame, OneBotMessageSegment } from '../onebotProtocol';
 
 // info 安全选项基座（群/私聊白名单各一）
 const BASE_OPTIONS: OneBotSecurityOptions = {
@@ -20,7 +20,7 @@ const BASE_OPTIONS: OneBotSecurityOptions = {
 };
 
 // info 构造群消息帧
-function groupFrame(message: unknown, userId = 111): OneBotEventFrame {
+function groupFrame(message: OneBotMessageSegment[] | string, userId = 111): OneBotEventFrame {
   return {
     post_type: 'message',
     message_type: 'group',
@@ -45,9 +45,9 @@ function privateFrame(userId = 111): OneBotEventFrame {
   };
 }
 
-// info 构造畸形 at 段（data 缺失）
-function malformedAtSegment(): unknown {
-  return { type: 'at' };
+// info 构造畸形 at 段（data 缺失，双段断言构造类型外形态）
+function malformedAtSegment(): OneBotMessageSegment {
+  return { type: 'at' } as unknown as OneBotMessageSegment;
 }
 
 describe('decideInbound 白名单', () => {
