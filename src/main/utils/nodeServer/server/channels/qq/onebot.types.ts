@@ -25,7 +25,18 @@ export interface OneBotConfig {
   voiceInputEnabled: boolean;
   // info 本地 STT 档位（默认 base）
   voiceSttTier: LocalSttTier;
+  // info 是否开启语音回复（默认关闭）
+  voiceOutputEnabled?: boolean;
+  // info 本地 TTS 模型（默认 kokoro）
+  voiceModel?: 'kokoro' | 'speecht5';
+  // info 音色（仅 kokoro 生效）
+  voiceName?: string;
+  // info 参与语音合成的文本长度上限（默认 200，超长只发文本）
+  voiceMaxChars?: number;
 }
 
 // info 默认端口
 export const ONEBOT_DEFAULT_PORT = 6700;
+
+// info 语音回复默认文本长度上限
+export const ONEBOT_DEFAULT_VOICE_MAX_CHARS = 200;

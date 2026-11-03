@@ -7,7 +7,9 @@
 
 import { parseInboundToMessage, parseOneBotConfig } from '../../OneBotAdapter';
 import { extractForwardIds } from '../onebotAdapterCore';
+import { sendVoiceReply } from '../onebotVoiceReply';
 import type { OneBotEventFrame } from '../onebotProtocol';
+import type { SynthesizeToWavResult } from '../onebotTtsSynth';
 
 // info 构造最小渠道配置
 function makeConfig(custom: Record<string, string> = {}) {
@@ -66,6 +68,33 @@ describe('parseOneBotConfig', () => {
     }));
     expect(config.voiceInputEnabled).toBe(true);
     expect(config.voiceSttTier).toBe('small');
+  });
+
+  it('语音回复默认关闭、kokoro、上限 200', () => {
+    const config = parseOneBotConfig(makeConfig({ onebot_config: JSON.stringify({}) }));
+    expect(config.voiceOutputEnabled).toBe(false);
+    expect(config.voiceModel).toBe('kokoro');
+    expect(config.voiceMaxChars).toBe(200);
+  });
+
+  it('语音回复字段可显式配置并归一非法值', () => {
+    const config = parseOneBotConfig(makeConfig({
+      onebot_config: JSON.stringify({
+        voiceOutputEnabled: true,
+        voiceModel: 'speecht5',
+        voiceName: ' zf_xiaobei ',
+        voiceMaxChars: 80.9,
+      }),
+    }));
+    expect(config.voiceOutputEnabled).toBe(true);
+    expect(config.voiceModel).toBe('speecht5');
+    expect(config.voiceName).toBe('zf_xiaobei');
+    expect(config.voiceMaxChars).toBe(80);
+    const invalid = parseOneBotConfig(makeConfig({
+      onebot_config: JSON.stringify({ voiceModel: 'other', voiceMaxChars: -1 }),
+    }));
+    expect(invalid.voiceModel).toBe('kokoro');
+    expect(invalid.voiceMaxChars).toBe(200);
   });
 });
 
@@ -248,5 +277,142 @@ describe('群聊前导 mention 剥离', () => {
       stripLeadingMentions: { selfId: '10000', aliases: [] },
     });
     expect(message?.parts[0]).toEqual({ type: 'text', text: '请 @10000 看这条' });
+  });
+});
+
+// info 语音回复依赖构造（sendAction / 合成 / 删除均可注入）
+function makeVoiceReplyDeps(overrides: {
+  result?: SynthesizeToWavResult;
+  sendAction?: jest.Mock;
+  synthesize?: jest.Mock;
+} = {}) {
+  const sendAction = overrides.sendAction ?? jest.fn().mockResolvedValue({});
+  const synthesize =
+    overrides.synthesize ??
+    jest.fn().mockResolvedValue(overrides.result ?? { ok: true, filePath: 'C:/tmp/onebot-tts-a.wav' });
+  const removeFile = jest.fn().mockResolvedValue(undefined);
+  const onWarn = jest.fn();
+  return {
+    sendAction,
+    synthesize,
+    removeFile,
+    onWarn,
+    deps: {
+      sendAction,
+      synthesize,
+      removeFile,
+      onWarn,
+      outDir: 'C:/tmp/onebot-tts',
+    },
+  };
+}
+
+describe('语音回复 send_record 动作帧', () => {
+  it('群聊：合成后发送 send_record(group_id) 并删除临时文件', async () => {
+    const ctx = makeVoiceReplyDeps();
+    await sendVoiceReply(
+      { externalChatId: 'group:67890', text: '你好' },
+      { voiceOutputEnabled: true },
+      ctx.deps,
+    );
+    expect(ctx.synthesize).toHaveBeenCalledWith(
+      expect.objectContaining({ text: '你好', model: 'kokoro', outDir: 'C:/tmp/onebot-tts' }),
+    );
+    expect(ctx.sendAction).toHaveBeenCalledWith('send_record', {
+      group_id: 67890,
+      record: 'file:///C:/tmp/onebot-tts-a.wav',
+    });
+    expect(ctx.removeFile).toHaveBeenCalledWith('C:/tmp/onebot-tts-a.wav');
+  });
+
+  it('私聊：发送 send_record(user_id) 且透传音色与模型', async () => {
+    const ctx = makeVoiceReplyDeps();
+    await sendVoiceReply(
+      { externalChatId: 'private:12345', text: '晚安' },
+      { voiceOutputEnabled: true, voiceModel: 'kokoro', voiceName: 'zf_xiaobei' },
+      ctx.deps,
+    );
+    expect(ctx.synthesize).toHaveBeenCalledWith(
+      expect.objectContaining({ model: 'kokoro', voice: 'zf_xiaobei' }),
+    );
+    expect(ctx.sendAction).toHaveBeenCalledWith('send_record', {
+      user_id: 12345,
+      record: 'file:///C:/tmp/onebot-tts-a.wav',
+    });
+  });
+});
+
+describe('语音回复降级与阈值', () => {
+  it('开关关闭时不合成也不发送', async () => {
+    const ctx = makeVoiceReplyDeps();
+    await sendVoiceReply(
+      { externalChatId: 'group:1', text: '你好' },
+      { voiceOutputEnabled: false },
+      ctx.deps,
+    );
+    expect(ctx.synthesize).not.toHaveBeenCalled();
+    expect(ctx.sendAction).not.toHaveBeenCalled();
+  });
+
+  it('文本超过上限时跳过合成', async () => {
+    const ctx = makeVoiceReplyDeps();
+    await sendVoiceReply(
+      { externalChatId: 'group:1', text: '字'.repeat(201) },
+      { voiceOutputEnabled: true },
+      ctx.deps,
+    );
+    expect(ctx.synthesize).not.toHaveBeenCalled();
+    expect(ctx.sendAction).not.toHaveBeenCalled();
+  });
+
+  it('文本恰好等于上限时仍合成', async () => {
+    const ctx = makeVoiceReplyDeps();
+    await sendVoiceReply(
+      { externalChatId: 'group:1', text: '字'.repeat(200) },
+      { voiceOutputEnabled: true },
+      ctx.deps,
+    );
+    expect(ctx.synthesize).toHaveBeenCalled();
+  });
+
+  it('自定义 voiceMaxChars 生效', async () => {
+    const ctx = makeVoiceReplyDeps();
+    await sendVoiceReply(
+      { externalChatId: 'group:1', text: '字'.repeat(5) },
+      { voiceOutputEnabled: true, voiceMaxChars: 4 },
+      ctx.deps,
+    );
+    expect(ctx.synthesize).not.toHaveBeenCalled();
+  });
+
+  it('合成失败只告警，不发送也不抛出', async () => {
+    const ctx = makeVoiceReplyDeps({
+      synthesize: jest.fn().mockResolvedValue({ ok: false, reason: '本地语音模型未下载' }),
+    });
+    await expect(
+      sendVoiceReply(
+        { externalChatId: 'group:1', text: '你好' },
+        { voiceOutputEnabled: true },
+        ctx.deps,
+      ),
+    ).resolves.toBe(false);
+    expect(ctx.sendAction).not.toHaveBeenCalled();
+    expect(ctx.onWarn).toHaveBeenCalled();
+    expect(ctx.removeFile).not.toHaveBeenCalled();
+  });
+
+  it('send_record 失败仍删除临时文件且不抛出', async () => {
+    const ctx = makeVoiceReplyDeps({
+      sendAction: jest.fn().mockRejectedValue(new Error('boom')),
+    });
+    await expect(
+      sendVoiceReply(
+        { externalChatId: 'group:1', text: '你好' },
+        { voiceOutputEnabled: true },
+        ctx.deps,
+      ),
+    ).resolves.toBe(false);
+    expect(ctx.removeFile).toHaveBeenCalledWith('C:/tmp/onebot-tts-a.wav');
+    expect(ctx.onWarn).toHaveBeenCalled();
   });
 });

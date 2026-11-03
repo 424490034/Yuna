@@ -7,7 +7,11 @@ import type {
 } from '../../types';
 import type { OneBotEventFrame } from './onebotProtocol';
 import { extractImageSegments, extractPlainText } from './onebotProtocol';
-import { ONEBOT_DEFAULT_PORT, type OneBotConfig } from '../onebot.types';
+import {
+  ONEBOT_DEFAULT_PORT,
+  ONEBOT_DEFAULT_VOICE_MAX_CHARS,
+  type OneBotConfig,
+} from '../onebot.types';
 import { normalizeLocalSttTier } from '../../../../../../../shared/ide/voiceSttSettings';
 import { extractVoiceSegments, VOICE_DISABLED_HINT } from './onebotVoiceInbound';
 
@@ -33,6 +37,13 @@ export function parseOneBotConfig(config: {
           .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
           .map((item) => item.trim())
       : [];
+  // info 语音回复文本上限：仅接受正数，向下取整，非法回落默认值
+  const voiceMaxChars =
+    typeof source.voiceMaxChars === 'number' &&
+    Number.isFinite(source.voiceMaxChars) &&
+    source.voiceMaxChars > 0
+      ? Math.floor(source.voiceMaxChars)
+      : ONEBOT_DEFAULT_VOICE_MAX_CHARS;
   return {
     port: typeof source.port === 'number' && source.port > 0 ? source.port : ONEBOT_DEFAULT_PORT,
     ...(typeof source.accessToken === 'string' && source.accessToken ? { accessToken: source.accessToken } : {}),
@@ -44,6 +55,12 @@ export function parseOneBotConfig(config: {
     adminIds: strList(source.adminIds),
     voiceInputEnabled: source.voiceInputEnabled === true,
     voiceSttTier: normalizeLocalSttTier(source.voiceSttTier),
+    voiceOutputEnabled: source.voiceOutputEnabled === true,
+    voiceModel: source.voiceModel === 'speecht5' ? 'speecht5' : 'kokoro',
+    ...(typeof source.voiceName === 'string' && source.voiceName.trim()
+      ? { voiceName: source.voiceName.trim() }
+      : {}),
+    voiceMaxChars,
   };
 }
 

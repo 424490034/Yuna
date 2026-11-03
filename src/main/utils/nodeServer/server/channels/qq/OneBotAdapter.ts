@@ -1,6 +1,10 @@
 // src/main/utils/nodeServer/server/channels/qq/OneBotAdapter.ts
 // info OneBot 桥接适配器：反向 WS 接入协议端，复用统一入站桥与线程轮次底座
 
+import path from 'node:path';
+
+import { app } from 'electron';
+
 import {
   ChannelAdapter,
   ONEBOT_CAPABILITY,
@@ -32,6 +36,7 @@ import {
   transcribeVoiceSegments,
   VOICE_DISABLED_HINT,
 } from './onebot/onebotVoiceInbound';
+import { sendVoiceReply } from './onebot/onebotVoiceReply';
 import { transcribeWithLocalStt } from '../../../../aiRuntime/ide/voice/localSttRuntime';
 import { CACHE_PATH } from '../../../../../config/folderAssets';
 
@@ -135,7 +140,25 @@ export class OneBotAdapter extends ChannelAdapter {
         sentAt: Date.now(),
       };
     }
+    // info 文本全部发送成功后再补语音回：整段只合成一次，失败仅告警不回滚文本
+    await this.maybeSendVoiceReply(text, message.externalChatId);
     return lastResult;
+  }
+
+  // info 语音回复：开关关闭或超长时由核心直接跳过，异常不外抛
+  private async maybeSendVoiceReply(text: string, externalChatId: string): Promise<void> {
+    if (!this.onebotConfig) {
+      return;
+    }
+    await sendVoiceReply(
+      { externalChatId, text },
+      this.onebotConfig,
+      {
+        sendAction: (action, params) => this.requireServer().sendAction(action, params),
+        outDir: path.join(app.getPath('userData'), 'channels', 'onebot-tts'),
+        onWarn: (message) => this.logToBuffer('warn', `语音回复失败: ${message}`),
+      },
+    );
   }
 
   // info 不支持编辑已发消息
@@ -254,3 +277,4 @@ export class OneBotAdapter extends ChannelAdapter {
 }
 
 export { parseInboundToMessage, parseOneBotConfig };
+
