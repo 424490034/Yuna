@@ -176,6 +176,39 @@ channels/qq/onebot/
 - TDD：`schedulerCore` 触发计算 / `reportComposer` 组装 / 站点适配器（HTTP mock：正常/超时/反爬 403 降级）
 - E2E：CDP 驱动设置页手动执行 → 断言线程收到日报 + mock 渠道 peer 收到推送
 
+### 5.5 实施记录（2026-11-03）
+
+**已拍板细节**：
+
+- 触发形态：每任务每日 1-3 个时刻（多时刻列表），每日上限即时刻数量。
+- 日报线程：每任务首次执行时自动新建专用线程（标题「自主任务日报」），threadId 持久化复用。
+- 桌面通知：纳入完成/失败通知，点击聚焦日报线程。
+
+**落地文件**：
+
+- 主进程：`src/main/utils/nodeServer/server/scheduler/`
+  - `schedulerTypes.ts` / `schedulerCore.ts`（纯核）
+  - `schedulerStore.ts`（SQLite 任务表，`StoreStorageKey.SchedulerTaskStore`）
+  - `siteHandlers/{hotListFetch,zhihuHot,bilibiliHot,index}.ts`
+  - `reportComposer.ts` / `schedulerTurnRunner.ts` / `schedulerChannelPush.ts`
+  - `schedulerServiceCore.ts` / `schedulerServiceDeps.ts` / `schedulerTaskExecutor.ts` / `schedulerConstants.ts` / `IdeSchedulerService.ts`
+  - `schedulerRpc.ts` + `router/ai/scheduler.ts`（6 个 POST 接口）
+- 启动接线：`backgroundInit.initScheduler` 并入 `nodeServer/index.ts` 并行初始化。
+- 渲染侧：`features/yuna/components/settings/scheduler/`（列表卡片/编辑弹窗/请求 Hook/展示派生）+ 导航 id `scheduler` + 中英 i18n + `index.css` 的 `ref-scheduler-*` 类。
+
+**实现取舍**：
+
+- 不新增 cron 依赖：30 秒心跳 + 每日时刻计算（`schedulerCore`），应用需保持运行。
+- 站点数据由主进程直接拉取后注入提示词，无头轮不调用 feedScroll 工具；无头门固定 strict 档，交互门一律自动拒绝。
+- 推送走运行中 `ChannelAdapter.send`，固定 `bypassQuietHours` + `suppressVoice`，推送失败独立记录。
+- 新建任务以创建时间为 `lastRunAt`，避免创建当天立即补跑历史时刻；启动补跑每任务最多一次。
+
+**遗留**：
+
+- 站点接口为免登录公开端点，反爬策略变化时仅降级该源（已测 403/超时降级）。
+- 调度器运行依赖应用在线；应用关闭期间的多次错过只补最近一次。
+- 日报内容质量依赖默认模型与提示词，后续可增加任务级模型选择。
+
 ## 六、C4：渠道P1-3（批次3 + 平台裁剪收尾）
 
 ### 6.1 批次 3 能力域（全部默认关）

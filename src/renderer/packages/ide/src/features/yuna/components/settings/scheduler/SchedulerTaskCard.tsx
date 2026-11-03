@@ -81,16 +81,22 @@ export function SchedulerTaskCard({
           />
           <Button
             size="small"
+            autoInsertSpace={false}
             loading={task.running || actionId === task.id}
             disabled={task.running}
             onClick={() => onRunNow(task)}
           >
             {t('settings.scheduler.runNow')}
           </Button>
-          <Button size="small" onClick={() => onEdit(task)}>
+          <Button size="small" autoInsertSpace={false} onClick={() => onEdit(task)}>
             {t('settings.scheduler.edit')}
           </Button>
-          <Button size="small" danger onClick={() => onDelete(task)}>
+          <Button
+            size="small"
+            autoInsertSpace={false}
+            danger
+            onClick={() => onDelete(task)}
+          >
             {t('settings.scheduler.delete')}
           </Button>
         </div>

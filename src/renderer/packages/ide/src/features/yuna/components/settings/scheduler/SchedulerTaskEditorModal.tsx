@@ -125,6 +125,8 @@ export function SchedulerTaskEditorModal({
       onOk={() => form.submit()}
       okText={t('settings.scheduler.save')}
       cancelText={t('common.cancel')}
+      okButtonProps={{ autoInsertSpace: false }}
+      cancelButtonProps={{ autoInsertSpace: false }}
       confirmLoading={saving}
       width={640}
       getContainer={getYunaRootPopupContainer}
@@ -173,6 +175,7 @@ export function SchedulerTaskEditorModal({
                     <Button
                       type="text"
                       danger
+                      autoInsertSpace={false}
                       disabled={fields.length <= 1}
                       onClick={() => remove(field.name)}
                     >
@@ -182,6 +185,7 @@ export function SchedulerTaskEditorModal({
                 ))}
                 <Button
                   type="dashed"
+                  autoInsertSpace={false}
                   disabled={fields.length >= 3}
                   onClick={() => add(dayjs().hour(10).minute(0).second(0))}
                 >

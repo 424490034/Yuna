@@ -140,7 +140,8 @@ export function SchedulerSettingsPanel() {
         content: t('settings.scheduler.deleteBody'),
         okText: t('common.delete'),
         cancelText: t('common.cancel'),
-        okButtonProps: { danger: true },
+        okButtonProps: { danger: true, autoInsertSpace: false },
+        cancelButtonProps: { autoInsertSpace: false },
         getContainer: getYunaRootPopupContainer,
         onOk: async () => {
           const response = await runDelete({ id: task.id });
@@ -208,10 +209,14 @@ export function SchedulerSettingsPanel() {
             </p>
           </div>
           <div className="ref-scheduler-actions">
-            <Button onClick={() => void reload()} loading={loading}>
+            <Button
+              autoInsertSpace={false}
+              onClick={() => void reload()}
+              loading={loading}
+            >
               {t('settings.scheduler.refresh')}
             </Button>
-            <Button type="primary" onClick={openCreate}>
+            <Button type="primary" autoInsertSpace={false} onClick={openCreate}>
               {t('settings.scheduler.create')}
             </Button>
           </div>
