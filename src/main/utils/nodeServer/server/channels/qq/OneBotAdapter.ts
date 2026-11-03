@@ -1,0 +1,167 @@
+// src/main/utils/nodeServer/server/channels/qq/OneBotAdapter.ts
+// info OneBot 桥接适配器：反向 WS 接入协议端，复用统一入站桥与线程轮次底座
+
+import {
+  ChannelAdapter,
+  ONEBOT_CAPABILITY,
+  type ChannelConfig,
+  type ChannelHealth,
+  type ChannelSendResult,
+  type InboundMessage,
+  type OutboundContent,
+  type OutboundMessage,
+} from '../types';
+import { ingestAdapterMessage } from '../ChannelIngressBridge';
+import { channelLogBuffer } from '../ChannelLogBuffer';
+import { aiLogger } from '../../../../logger';
+import { decideInbound, maskQqId } from './onebot/onebotSecurityCore';
+import { splitOutboundMessage } from './onebot/onebotMessageSplit';
+import { isEventFrame, type OneBotEventFrame } from './onebot/onebotProtocol';
+import { createOneBotWsServer, type OneBotWsServerInstance } from './onebot/OneBotWsServer';
+import { readRiskAcknowledged } from './onebot/onebotRiskGate';
+import type { OneBotConfig } from './onebot.types';
+import { parseInboundToMessage, parseOneBotConfig } from './onebot/onebotAdapterCore';
+
+// info 日志前缀
+const LOG_PREFIX = '[OneBotAdapter]';
+
+// info OneBot 桥接适配器
+export class OneBotAdapter extends ChannelAdapter {
+  public readonly channelType = 'onebot';
+  public readonly capabilities = ONEBOT_CAPABILITY;
+
+  // info 渠道配置
+  private config: ChannelConfig | null = null;
+  // info 归一后的桥接配置
+  private onebotConfig: OneBotConfig | null = null;
+  // info 反向 WS 服务端
+  private wsServer: OneBotWsServerInstance | null = null;
+
+  // info 启动：校验风险标记 → 起服务端 → 接线事件
+  async start(config: ChannelConfig): Promise<void> {
+    this.config = config;
+    if (!readRiskAcknowledged()) {
+      throw new Error('OneBot 属进阶功能，需先在面板确认风险（riskAcknowledged）');
+    }
+    this.onebotConfig = parseOneBotConfig(config);
+    const options = this.onebotConfig;
+    this.wsServer = createOneBotWsServer({
+      port: options.port,
+      ...(options.accessToken ? { accessToken: options.accessToken } : {}),
+      onEvent: (frame) => {
+        this.handleEvent(frame).catch((error) => {
+          aiLogger.warn(`${LOG_PREFIX} 事件处理失败: ${String(error)}`);
+        });
+      },
+      logger: (level, message) => {
+        this.logToBuffer(level, message);
+      },
+    });
+    await this.wsServer.start();
+    aiLogger.info(`${LOG_PREFIX} OneBot 桥接已启动（端口 ${this.wsServer.boundPort}）`);
+  }
+
+  // info 停止：关服务端
+  async stop(): Promise<void> {
+    if (this.wsServer) {
+      await this.wsServer.stop();
+      this.wsServer = null;
+    }
+    aiLogger.info(`${LOG_PREFIX} OneBot 桥接已停止`);
+  }
+
+  // info 入站已在 start 内桥接，此处固定返回 null
+  async parseInbound(_raw: unknown): Promise<InboundMessage | null> {
+    return null;
+  }
+
+  // info 出站：按 externalChatId 前缀路由群/私聊，超长分段串发
+  async send(message: OutboundMessage): Promise<ChannelSendResult> {
+    const server = this.requireServer();
+    const text = 'text' in message.content ? message.content.text : '';
+    const chunks = splitOutboundMessage(text, this.capabilities.maxMessageLength);
+    // info 末次发送结果（分段串发时仅回传最后一段的回执）
+    let lastResult: ChannelSendResult = { externalMessageId: '', internalMessageId: '', sentAt: Date.now() };
+    for (const chunk of chunks) {
+      const chatId = message.externalChatId;
+      const isGroup = chatId.startsWith('group:');
+      const action = isGroup ? 'send_group_msg' : 'send_private_msg';
+      const params = isGroup
+        ? { group_id: Number(chatId.slice('group:'.length)), message: [{ type: 'text', data: { text: chunk } }] }
+        : { user_id: Number(chatId.slice('private:'.length)), message: [{ type: 'text', data: { text: chunk } }] };
+      const data = (await server.sendAction(action, params)) as { message_id?: number } | null;
+      lastResult = {
+        externalMessageId: String(data?.message_id ?? ''),
+        internalMessageId: String(data?.message_id ?? ''),
+        sentAt: Date.now(),
+      };
+    }
+    return lastResult;
+  }
+
+  // info 不支持编辑已发消息
+  async update(_internalMessageId: string, _content: OutboundContent): Promise<void> {
+    aiLogger.warn(`${LOG_PREFIX} OneBot 桥接不支持消息编辑`);
+  }
+
+  // info 健康检查：协议端在线即健康
+  async healthCheck(): Promise<ChannelHealth> {
+    const connected = this.wsServer?.isClientConnected() ?? false;
+    return {
+      healthy: connected,
+      detail: connected ? undefined : '协议端未连接',
+      lastHeartbeatAt: Date.now(),
+    };
+  }
+
+  // info 事件处理：决策链 → 桥接统一入站
+  private async handleEvent(frame: OneBotEventFrame): Promise<void> {
+    if (!isEventFrame(frame)) {
+      return;
+    }
+    if (!this.onebotConfig || !this.config) {
+      return;
+    }
+    // info selfAccountId 取帧内 self_id（缺省空串由别名兜底），避免 at 段误判
+    const decision = decideInbound(frame, {
+      allowUsers: this.onebotConfig.allowUsers,
+      allowGroups: this.onebotConfig.allowGroups,
+      replyOnlyWhenMentioned: this.onebotConfig.replyOnlyWhenMentioned,
+      mentionAliases: this.onebotConfig.mentionAliases,
+      selfAccountId: typeof frame.self_id === 'number' ? String(frame.self_id) : '',
+    });
+    if (!decision.allowed) {
+      this.logToBuffer('info', `消息已拦截: ${decision.reason}`);
+      return;
+    }
+    const inbound = parseInboundToMessage(frame);
+    if (!inbound) {
+      return;
+    }
+    await ingestAdapterMessage(this, inbound, this.config.accountId);
+  }
+
+  // info 写渠道日志缓冲（面板日志弹窗可见），QQ 号脱敏
+  private logToBuffer(level: 'info' | 'warn' | 'error', message: string): void {
+    aiLogger[level](`${LOG_PREFIX} ${message}`);
+    if (!this.config) {
+      return;
+    }
+    channelLogBuffer.append(`${this.config.channelType}:${this.config.accountId}`, {
+      timestamp: Date.now(),
+      level,
+      message: message.replace(/\d{5,}/g, (match) => maskQqId(match)),
+      channelId: `${this.config.channelType}:${this.config.accountId}`,
+    });
+  }
+
+  // info 获取运行中的服务端（未启动抛错）
+  private requireServer(): OneBotWsServerInstance {
+    if (!this.wsServer) {
+      throw new Error('OneBot 桥接未启动');
+    }
+    return this.wsServer;
+  }
+}
+
+export { parseInboundToMessage, parseOneBotConfig };

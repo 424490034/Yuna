@@ -13,6 +13,7 @@ import { TelegramAdapter } from './telegram/TelegramAdapter';
 import { FeishuAdapter } from './feishu/FeishuAdapter';
 import { WechatBotAdapter } from './wechat/WechatBotAdapter';
 import { QqAdapter } from './qq/QqAdapter';
+import { OneBotAdapter } from './qq/OneBotAdapter';
 import { SlackAdapter } from './slack/SlackAdapter';
 import { store } from '../../store/basicsModel';
 import { StoreStorageKey } from '../../../../consts';
@@ -247,6 +248,7 @@ class ChannelAdapterRegistry {
     this.registerAdapterFactory('wechat', () => new WechatBotAdapter());
     this.registerAdapterFactory('qq', () => new QqAdapter());
     this.registerAdapterFactory('slack', () => new SlackAdapter());
+    this.registerAdapterFactory('onebot', () => new OneBotAdapter());
 
     // info 设置入站处理器 — 将渠道消息路由到线程单轮执行器
     this.setInboundHandler(async (message) => {

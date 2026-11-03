@@ -4,7 +4,7 @@
  */
 
 /** 支持的平台白名单 */
-const SUPPORTED = new Set(['feishu', 'telegram', 'discord', 'slack', 'qq', 'wechat']);
+const SUPPORTED = new Set(['feishu', 'telegram', 'discord', 'slack', 'qq', 'wechat', 'onebot']);
 
 /** 平台必填凭据字段（缺失即转换失败） */
 const REQUIRED_FIELDS: Record<string, string[]> = {
@@ -14,6 +14,7 @@ const REQUIRED_FIELDS: Record<string, string[]> = {
   feishu: ['app_id', 'app_secret'],
   qq: ['app_id', 'client_secret'],
   wechat: ['bot_token', 'base_url'],
+  onebot: [],
 };
 
 /** 平台白名单目标字段（bot 级 allowedReplyChatIds 合并到该字段） */
@@ -130,7 +131,6 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
     default:
       break;
   }
-
   // info 必填凭据校验（缺失/空白即失败）
   for (const field of REQUIRED_FIELDS[platform] ?? []) {
     if (!str(cfg[field])) {
@@ -167,7 +167,13 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
       userAuthorizedName: str(platformCfg.userAuthorizedName),
     };
   }
-  cfg.custom = { bot_meta: JSON.stringify(meta) };
+  // info custom 载体：bot_meta 必落，OneBot 桥接参数再追加 onebot_config
+  const custom: Record<string, string> = { bot_meta: JSON.stringify(meta) };
+  if (platform === 'onebot') {
+    // info OneBot 桥接参数（端口/token/白名单/别名/角色）整体序列化，与运行时 parseOneBotConfig 读取字段一致
+    custom.onebot_config = JSON.stringify(platformCfg);
+  }
+  cfg.custom = custom;
 
   return cfg;
 }

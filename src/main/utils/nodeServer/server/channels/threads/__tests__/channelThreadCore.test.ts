@@ -76,6 +76,11 @@ describe('channelThreadCore chatKind', () => {
       'unknown',
     );
   });
+
+  it('onebot 渠道 group: 前缀判定为群聊，否则私聊', () => {
+    expect(resolveChannelThreadChatKind('onebot', 'group:67890')).toBe('group');
+    expect(resolveChannelThreadChatKind('onebot', 'private:12345')).toBe('direct');
+  });
 });
 
 describe('channelThreadCore workspace', () => {

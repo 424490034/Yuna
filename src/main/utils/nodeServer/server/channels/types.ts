@@ -336,6 +336,19 @@ export const SLACK_CAPABILITY: ChannelCapability = {
   streamThrottleMs: 1000,
 };
 
+// info OneBot 桥接能力声明（update 不支持编辑，无流式）
+export const ONEBOT_CAPABILITY: ChannelCapability = {
+  supportsImage: true,
+  supportsImageOutput: true,
+  supportsStreaming: false,
+  maxMessageLength: 1700,
+  supportsMarkdown: true,
+  supportsToolApproval: false,
+  supportsFile: true,
+  rateLimitPerSecond: 20,
+  streamThrottleMs: 1000,
+};
+
 // info 渠道名称映射
 export const CHANNEL_NAMES: Record<string, string> = {
   discord: 'Discord',
@@ -344,6 +357,7 @@ export const CHANNEL_NAMES: Record<string, string> = {
   wechat: '微信',
   qq: 'QQ',
   slack: 'Slack',
+  onebot: 'QQ (OneBot)',
 };
 
 // info 渠道元数据
@@ -377,6 +391,11 @@ export const CHANNEL_META: Record<
     description: '通过 Slack Bot 接入 AI 对话',
     icon: '💬',
   },
+  onebot: {
+    name: 'QQ (OneBot)',
+    description: '通过 OneBot 协议端反向 WS 接入 QQ 对话',
+    icon: '🔗',
+  },
 };
 
 // info 渠道列表
@@ -387,6 +406,7 @@ export const CHANNEL_TYPES = [
   'wechat',
   'qq',
   'slack',
+  'onebot',
 ] as const;
 export type ChannelType = (typeof CHANNEL_TYPES)[number];
 
@@ -521,6 +541,16 @@ const SlackChannelConfigSchema = z.object({
   custom: z.record(z.string(), z.string()).optional(),
 });
 
+// info OneBot 渠道配置 schema（无必填凭据，桥接参数存 custom.onebot_config）
+const OnebotChannelConfigSchema = z.object({
+  channelType: z.literal('onebot'),
+  accountId: z.string().min(1, '账号 ID 不能为空'),
+  name: z.string().optional(),
+  agentId: z.string().optional(),
+  enabled: z.boolean().default(true),
+  custom: z.record(z.string(), z.string()).optional(),
+});
+
 // info 渠道配置 discriminated union 校验
 export const ChannelConfigSchema = z.discriminatedUnion('channelType', [
   DiscordChannelConfigSchema,
@@ -529,6 +559,7 @@ export const ChannelConfigSchema = z.discriminatedUnion('channelType', [
   WechatChannelConfigSchema,
   QqChannelConfigSchema,
   SlackChannelConfigSchema,
+  OnebotChannelConfigSchema,
 ]);
 
 // info 校验渠道配置
