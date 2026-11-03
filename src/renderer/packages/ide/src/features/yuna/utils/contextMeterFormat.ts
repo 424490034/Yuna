@@ -164,6 +164,9 @@ export function estimateComposerSegmentsCharLength(segments: ReadonlyArray<Compo
 			n += s.slug.length + 3;
 		} else if (s.kind === 'command') {
 			n += slashCommandWire(s.command).length;
+		} else if (s.kind === 'model_mention') {
+			// info 模型提及：按 wire token（@model:selector）长度计入
+			n += s.selector.length + 7;
 		} else {
 			// info 知识库引用（整库/文档）：按名称长度近似计入
 			n += s.name.length + 4;
@@ -322,6 +325,10 @@ function estimateComposerSegmentsTextStats(segments: ReadonlyArray<ComposerSegme
 			const wire = slashCommandWire(s.command).length;
 			chars += wire;
 			cjk += 0;
+		} else if (s.kind === 'model_mention') {
+			// info 模型提及：按 wire token（@model:selector）长度计入
+			chars += s.selector.length + 7;
+			cjk += countCjkChars(s.selector);
 		} else {
 			// info 知识库引用（整库/文档）：按名称长度近似计入
 			chars += s.name.length + 4;

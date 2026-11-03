@@ -1400,6 +1400,8 @@ export const messagesZhCN: Record<string, string> = {
   'composer.atMenu.knowledgeBaseBack': '← 返回知识库列表',
   'composer.atMenu.knowledgeBaseTitle': '知识库',
   'composer.atMenu.knowledgeBaseDoc': '{{name}} · 文档',
+  'composer.atMenu.modelBack': '← 返回主菜单',
+  'composer.atMenu.modelTitle': '模型',
   'agent.acp.status.connecting': '正在连接 {{name}}…',
   'agent.acp.status.dormant': '{{name}} 会话已休眠，启动后可继续对话',
   'agent.acp.status.error': '{{name}} 连接失败',

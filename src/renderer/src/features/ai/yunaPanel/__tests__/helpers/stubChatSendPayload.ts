@@ -42,7 +42,11 @@ function segmentsToParts(segments: YunaPanelSendSegments): Array<Record<string, 
       });
       continue;
     }
-    if (segment.imageMeta) {
+    if (segment.kind === 'model_mention') {
+      parts.push({ kind: 'model_mention_ref', selector: segment.selector, name: segment.name });
+      continue;
+    }
+    if (segment.kind === 'file' && segment.imageMeta) {
       parts.push({
         kind: 'image_ref',
         relPath: segment.path,
@@ -52,6 +56,9 @@ function segmentsToParts(segments: YunaPanelSendSegments): Array<Record<string, 
         height: segment.imageMeta.height,
         sha256: segment.imageMeta.sha256,
       });
+      continue;
+    }
+    if (segment.kind !== 'file') {
       continue;
     }
     parts.push({

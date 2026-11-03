@@ -1,7 +1,7 @@
 /**
  * composerAtMention.test — @ 提及项构建契约测试
  *
- * 覆盖：静态提及项 / 电脑操作开关门控 / 浏览器引擎副标题切换 / 提及文案与图标
+ * 覆盖：静态提及项 / 电脑操作开关门控 / 浏览器引擎副标题切换 / 模型入口行门控 / 提及文案与图标
  */
 import {
 	buildStaticAtMenuItems,
@@ -9,6 +9,7 @@ import {
 	getAtMentionRange,
 	resolveAtMenuArrowNav,
 	type AtMenuItem,
+	type ModelAtMenuSource,
 } from '../composerAtMention';
 
 /** 知识库库行夹具（id 前缀 kb:，带下钻箭头） */
@@ -89,6 +90,43 @@ describe('buildStaticAtMenuItems', () => {
 		const item = items.find((candidate) => candidate.id === 'current-thread');
 		expect(item?.insertText).toBe('@Chat:本轮会话');
 	});
+
+	/** 模型数据源夹具（一个模型 + 一个角色） */
+	const modelSource: ModelAtMenuSource = {
+		models: [{ id: 'gpt-4o', displayName: 'GPT-4o' }],
+		roleModels: { judge: 'judge-model' },
+	};
+
+	it('有模型数据源时顶层出现模型入口行（带下钻箭头）', () => {
+		const items = buildStaticAtMenuItems({
+			currentThreadTitle: '',
+			workspaceOpen: true,
+			computerEnabled: false,
+			browserExternal: false,
+			modelMenuSource: modelSource,
+		});
+		const item = items.find((candidate) => candidate.id === 'models');
+		expect(item?.submenu).toBe(true);
+		expect(item?.icon).toBe('model');
+	});
+
+	it('无模型数据源或空候选时顶层不出现模型入口行', () => {
+		const noSource = buildStaticAtMenuItems({
+			currentThreadTitle: '',
+			workspaceOpen: true,
+			computerEnabled: false,
+			browserExternal: false,
+		});
+		expect(noSource.find((candidate) => candidate.id === 'models')).toBeUndefined();
+		const emptySource = buildStaticAtMenuItems({
+			currentThreadTitle: '',
+			workspaceOpen: true,
+			computerEnabled: false,
+			browserExternal: false,
+			modelMenuSource: { models: [], roleModels: {} },
+		});
+		expect(emptySource.find((candidate) => candidate.id === 'models')).toBeUndefined();
+	});
 });
 
 describe('getAtMentionRange', () => {
@@ -127,6 +165,34 @@ describe('resolveAtMenuArrowNav', () => {
 		expect(
 			resolveAtMenuArrowNav({ key: 'ArrowRight', view: 'static', item: knowledgeRoot }),
 		).toEqual({ kind: 'enter-knowledge' });
+	});
+
+	/** 模型入口行夹具（id models，带下钻箭头） */
+	const modelsRoot: AtMenuItem = {
+		id: 'models',
+		label: '模型',
+		insertText: '@model',
+		icon: 'model',
+		submenu: true,
+	};
+
+	it('顶层右键命中模型根项 → 进入模型子视图', () => {
+		expect(
+			resolveAtMenuArrowNav({ key: 'ArrowRight', view: 'static', item: modelsRoot }),
+		).toEqual({ kind: 'enter-models' });
+	});
+
+	it('模型子视图左键 → 返回顶层列表', () => {
+		expect(resolveAtMenuArrowNav({ key: 'ArrowLeft', view: 'models' })).toEqual({
+			kind: 'back',
+			to: 'static',
+		});
+	});
+
+	it('模型子视图右键无下一级 → 不吞键', () => {
+		expect(resolveAtMenuArrowNav({ key: 'ArrowRight', view: 'models', item: modelsRoot })).toEqual({
+			kind: 'none',
+		});
 	});
 
 	it('库列表右键命中库行 → 下钻文档列表', () => {

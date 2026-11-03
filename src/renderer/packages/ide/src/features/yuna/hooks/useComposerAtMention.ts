@@ -23,6 +23,8 @@ import {
 	applyFileChipFromAtMention,
 	applyKnowledgeBaseChipFromAtMention,
 	applyKnowledgeItemChipFromAtMention,
+	applyModelMentionChipFromAtMention,
+	applyStaticTagInsert,
 	insertKnowledgeBaseChipAtEnd,
 	removeKnowledgeBaseChip,
 	applyStaticMentionInsert,
@@ -101,6 +103,8 @@ export function useComposerAtMention(
 	const [atKnowledgeView, setAtKnowledgeView] = useState<AtKnowledgeView | null>(null);
 	const [kbItems, setKbItems] = useState<AtMenuItem[]>([]);
 	const [kbLoading, setKbLoading] = useState(false);
+	// ── 模型子视图（入口行下钻 → 模型/角色列表）──────────────
+	const [atModelView, setAtModelView] = useState(false);
 	const [, fetchKbBases] = useKnowledgeBaseList();
 	const [, fetchKbSearch] = useKnowledgeItemSearch();
 	/** 拉取函数经 ref 旁路：useRequest 返回的 fetch 引用不稳定，直接入依赖会重复请求 */
@@ -179,8 +183,9 @@ export function useComposerAtMention(
 				workspaceOpen: opts.workspaceOpen,
 				computerEnabled: opts.computerEnabled === true,
 				browserExternal: opts.browserExternal === true,
+				modelMenuSource: opts.modelMenuSource,
 			}),
-		[opts.currentThreadTitle, opts.workspaceOpen, opts.computerEnabled, opts.browserExternal]
+		[opts.currentThreadTitle, opts.workspaceOpen, opts.computerEnabled, opts.browserExternal, opts.modelMenuSource]
 	);
 
 	// info 模型与角色菜单项（AH4）：两路数据源合并；数据源缺省时不产生项
@@ -296,6 +301,13 @@ export function useComposerAtMention(
 				...kbItems,
 			];
 		}
+		// info 模型子视图：返回行 + 模型/角色分组行（走前端关键词过滤）
+		if (atModelView) {
+			return [
+				{ id: 'model-back', label: t('composer.atMenu.modelBack'), insertText: '@model', icon: 'model' as const },
+				...filteredModel,
+			];
+		}
 		if (!atQuery) {
 			const normPath = (p: string) => p.replace(/\\/g, '/');
 			let pinned: AtMenuItem[] = [];
@@ -316,10 +328,10 @@ export function useComposerAtMention(
 			const pinnedIds = new Set(pinned.map((i) => i.id));
 			const rest = fileItems.filter((i) => !pinnedIds.has(i.id));
 			const files = [...pinned, ...rest].slice(0, 3);
-			return [...files, ...filteredModel, ...filteredStatic];
+			return [...files, ...filteredStatic];
 		}
-		return [...fileItems, ...filteredModel, ...filteredStatic];
-	}, [atKnowledgeView, kbItems, atQuery, fileItems, filteredStatic, filteredModel, opts.layoutMode, opts.editorPreviewFile, opts.gitChangedPaths, t]);
+		return [...fileItems, ...filteredStatic];
+	}, [atKnowledgeView, atModelView, kbItems, atQuery, fileItems, filteredStatic, filteredModel, opts.layoutMode, opts.editorPreviewFile, opts.gitChangedPaths, t]);
 
 	const filteredRef = useRef(filtered);
 	const highlightRef = useRef(atHighlight);
@@ -328,8 +340,8 @@ export function useComposerAtMention(
 	useEffect(() => {
 		filteredRef.current = filtered;
 		highlightRef.current = atHighlight;
-		knowledgeViewRef.current = atKnowledgeView ? atKnowledgeView.kind : 'static';
-	}, [filtered, atHighlight, atKnowledgeView]);
+		knowledgeViewRef.current = atModelView ? 'models' : atKnowledgeView ? atKnowledgeView.kind : 'static';
+	}, [filtered, atHighlight, atKnowledgeView, atModelView]);
 
 	const closeAtMenu = useCallback(() => {
 		lastSyncedAtQueryRef.current = null;
@@ -337,6 +349,7 @@ export function useComposerAtMention(
 		setAtCaretRect(null);
 		setAtKnowledgeView(null);
 		setKbItems([]);
+		setAtModelView(false);
 	}, []);
 
 	const getRich = useCallback(() => {
@@ -492,6 +505,17 @@ export function useComposerAtMention(
 				setAtHighlight(0);
 				return;
 			}
+			// info 模型子视图导航：入口行进入 / 返回行回到顶层
+			if (item.id === 'models') {
+				setAtModelView(true);
+				setAtHighlight(0);
+				return;
+			}
+			if (item.id === 'model-back') {
+				setAtModelView(false);
+				setAtHighlight(0);
+				return;
+			}
 			if (item.id.startsWith('kb:')) {
 				const baseId = Number(item.id.slice(3));
 				if (Number.isInteger(baseId)) {
@@ -520,9 +544,16 @@ export function useComposerAtMention(
 				closeAtMenu();
 				return;
 			}
-			// info 模型与角色提及（AH4）：插入 @model:<selector> 标记文本（主进程发送链归一化为授权标签）
+			// info 模型与角色提及（AH4）：插入模型提及 chip（发送 wire 仍为 @model:<selector>，主进程归一化为授权标签）
 			if (item.id.startsWith('model:') || item.id.startsWith('role:')) {
-				applyStaticMentionInsert(root, `${item.insertText} `, h);
+				const selector = item.insertText.replace(/^@model:/, '');
+				applyModelMentionChipFromAtMention(root, selector, item.label, newSegmentId(), h);
+				closeAtMenu();
+				return;
+			}
+			// info 静态提及视觉 tag（Branch/Files/电脑操作）：展示 tag 化，wire 仍为原文本 token
+			if (item.id === 'branch' || item.id === 'files' || item.id === 'computer') {
+				applyStaticTagInsert(root, item.label, item.insertText, h);
 				closeAtMenu();
 				return;
 			}
@@ -589,8 +620,13 @@ export function useComposerAtMention(
 	const applyAtSelectionRef = useRef(applyAtSelection);
 	applyAtSelectionRef.current = applyAtSelection;
 
-	/** 展开知识库行的文档子视图（行尾箭头点击） */
+	/** 展开子视图（行尾箭头点击 / 右方向键）：知识库库行 → 文档列表；模型入口行 → 模型列表 */
 	const openAtSubmenu = useCallback((item: AtMenuItem) => {
+		if (item.id === 'models') {
+			setAtModelView(true);
+			setAtHighlight(0);
+			return;
+		}
 		if (item.id.startsWith('kb:')) {
 			const baseId = Number(item.id.slice(3));
 			if (Number.isInteger(baseId)) {
@@ -621,7 +657,7 @@ export function useComposerAtMention(
 			if (!atOpen) {
 				return false;
 			}
-			// info 左右方向键：右键下钻（知识库根项 / 库行），左键返回上一级；
+			// info 左右方向键：右键下钻（知识库根项 / 模型根项 / 库行），左键返回上一级；
 			// info 无层级可动时不吞键，放行给输入框光标移动；回车选择语义不变
 			if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
 				const list = filteredRef.current;
@@ -636,10 +672,14 @@ export function useComposerAtMention(
 					if (nav.kind === 'enter-knowledge') {
 						setAtKnowledgeView({ kind: 'bases' });
 						setAtHighlight(0);
+					} else if (nav.kind === 'enter-models') {
+						setAtModelView(true);
+						setAtHighlight(0);
 					} else if (nav.kind === 'enter-submenu') {
 						openAtSubmenu(nav.item);
 					} else {
 						setAtKnowledgeView(nav.to === 'bases' ? { kind: 'bases' } : null);
+						setAtModelView(false);
 						setAtHighlight(0);
 					}
 					return true;
@@ -694,11 +734,13 @@ export function useComposerAtMention(
 		atMenuItems: filtered,
 		atMenuHighlight: atHighlight,
 		atMenuFileSearchLoading: atFileSearchLoading || kbLoading,
-		atMenuBreadcrumb: atKnowledgeView
-			? atKnowledgeView.kind === 'bases'
-				? t('composer.atMenu.knowledgeBaseTitle')
-				: t('composer.atMenu.knowledgeBaseDoc', { name: atKnowledgeView.baseName })
-			: null,
+		atMenuBreadcrumb: atModelView
+			? t('composer.atMenu.modelTitle')
+			: atKnowledgeView
+				? atKnowledgeView.kind === 'bases'
+					? t('composer.atMenu.knowledgeBaseTitle')
+					: t('composer.atMenu.knowledgeBaseDoc', { name: atKnowledgeView.baseName })
+				: null,
 		atCaretRect,
 		syncAtFromRich,
 		setAtMenuHighlight: setAtHighlight,

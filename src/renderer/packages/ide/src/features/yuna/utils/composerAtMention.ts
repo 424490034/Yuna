@@ -38,16 +38,18 @@ function norm(s: string): string {
 	return s.toLowerCase().trim();
 }
 
-/** @ 菜单所处层级：static=顶层静态列表 / bases=知识库列表 / items=某库文档列表 */
-export type AtMenuViewLevel = 'static' | 'bases' | 'items';
+/** @ 菜单所处层级：static=顶层静态列表 / bases=知识库列表 / items=某库文档列表 / models=模型子视图 */
+export type AtMenuViewLevel = 'static' | 'bases' | 'items' | 'models';
 
 /** @ 菜单左右方向键导航决策 */
 export type AtMenuArrowNav =
 	/** 右键：知识库根项 → 进入知识库列表 */
 	| { kind: 'enter-knowledge' }
+	/** 右键：模型根项 → 进入模型子视图 */
+	| { kind: 'enter-models' }
 	/** 右键：知识库行 → 进入该库文档列表 */
 	| { kind: 'enter-submenu'; item: AtMenuItem }
-	/** 左键：返回上一级（items → bases / bases → static） */
+	/** 左键：返回上一级（items → bases / bases → static / models → static） */
 	| { kind: 'back'; to: 'bases' | 'static' }
 	/** 无层级可动：不吞键（放行给输入框光标移动） */
 	| { kind: 'none' };
@@ -66,6 +68,9 @@ export function resolveAtMenuArrowNav(opts: {
 		if (opts.view === 'static' && opts.item?.id === 'knowledge') {
 			return { kind: 'enter-knowledge' };
 		}
+		if (opts.view === 'static' && opts.item?.id === 'models') {
+			return { kind: 'enter-models' };
+		}
 		if (opts.view === 'bases' && opts.item?.id.startsWith('kb:')) {
 			return { kind: 'enter-submenu', item: opts.item };
 		}
@@ -75,7 +80,7 @@ export function resolveAtMenuArrowNav(opts: {
 		if (opts.view === 'items') {
 			return { kind: 'back', to: 'bases' };
 		}
-		if (opts.view === 'bases') {
+		if (opts.view === 'models' || opts.view === 'bases') {
 			return { kind: 'back', to: 'static' };
 		}
 		return { kind: 'none' };
@@ -94,7 +99,7 @@ export function filterAtMenuItems(items: AtMenuItem[], query: string): AtMenuIte
 	});
 }
 
-/** 非文件类 @ 项（Branch、Browser 等） */
+/** 非文件类 @ 项（Branch、Browser 等）；modelMenuSource 存在时提供「模型」下钻入口行 */
 export function buildStaticAtMenuItems(opts: {
 	currentThreadTitle: string;
 	workspaceOpen: boolean;
@@ -102,6 +107,8 @@ export function buildStaticAtMenuItems(opts: {
 	computerEnabled: boolean;
 	/** 外置浏览器引擎开关（开启时 Browser 项副标题切为外置语义） */
 	browserExternal: boolean;
+	/** 模型与角色补全数据源（存在时顶层展示「模型」入口行） */
+	modelMenuSource?: ModelAtMenuSource;
 }): AtMenuItem[] {
 	const items: AtMenuItem[] = [
 		{
@@ -134,15 +141,29 @@ export function buildStaticAtMenuItems(opts: {
 			subtitle: '引用知识库（整库检索或指定文档）',
 			insertText: '@知识库',
 			icon: 'book',
-		},
-		{
-			id: 'past-chats',
-			label: 'Past Chats',
-			subtitle: '引用最近会话标题作为上下文',
-			insertText: '@PastChats',
-			icon: 'chat',
+			submenu: true,
 		},
 	];
+
+	// info 模型入口行（下钻子视图）：存在数据源且至少有一个候选时展示
+	if (opts.modelMenuSource && hasModelMentionCandidates(opts.modelMenuSource)) {
+		items.push({
+			id: 'models',
+			label: '模型',
+			subtitle: '选择模型或辅助角色加入对话',
+			insertText: '@model',
+			icon: 'model',
+			submenu: true,
+		});
+	}
+
+	items.push({
+		id: 'past-chats',
+		label: 'Past Chats',
+		subtitle: '引用最近会话标题作为上下文',
+		insertText: '@PastChats',
+		icon: 'chat',
+	});
 
 	if (opts.computerEnabled) {
 		items.push({
@@ -349,6 +370,11 @@ export type ModelAtMenuSource = {
 /** 判定插入文本是否为模型提及标记（@model: 前缀；供选中分流与非模型 @ 不误判） */
 export function isModelMentionInsertText(text: string): boolean {
 	return text.startsWith('@model:');
+}
+
+/** 数据源是否至少含一个模型或角色候选（决定顶层是否展示「模型」入口行） */
+export function hasModelMentionCandidates(source: ModelAtMenuSource): boolean {
+	return source.models.some((m) => m.id.trim()) || Object.values(source.roleModels).some((s) => (s ?? '').trim());
 }
 
 /**
