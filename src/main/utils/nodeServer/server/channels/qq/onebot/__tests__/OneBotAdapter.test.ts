@@ -84,6 +84,41 @@ describe('parseOneBotConfig', () => {
     expect(config.historySearchEnabled).toBe(true);
   });
 
+  it('治理开关默认值：防撤回开、刷屏关、敏感词空、安静时段关', () => {
+    const config = parseOneBotConfig(makeConfig({ onebot_config: JSON.stringify({}) }));
+    expect(config.antiRecallEnabled).toBe(true);
+    expect(config.spamGuardEnabled).toBe(false);
+    expect(config.spamGuardMaxMessages).toBe(5);
+    expect(config.spamGuardWindowMs).toBe(10_000);
+    expect(config.sensitiveWords).toEqual([]);
+    expect(config.quietHoursEnabled).toBe(false);
+    expect(config.quietHoursRange).toEqual({ start: '23:00', end: '08:00', weekdaysOnly: false });
+    expect(config.quietHoursMode).toBe('notice');
+  });
+
+  it('治理配置可显式配置并归一非法值', () => {
+    const config = parseOneBotConfig(makeConfig({
+      onebot_config: JSON.stringify({
+        antiRecallEnabled: false,
+        spamGuardEnabled: true,
+        spamGuardMaxMessages: 3.9,
+        spamGuardWindowMs: -1,
+        sensitiveWords: [' 坏词 ', '', 1],
+        quietHoursEnabled: true,
+        quietHoursRange: { start: '22:00', end: '25:00', weekdaysOnly: true },
+        quietHoursMode: 'silent',
+      }),
+    }));
+    expect(config.antiRecallEnabled).toBe(false);
+    expect(config.spamGuardEnabled).toBe(true);
+    expect(config.spamGuardMaxMessages).toBe(3);
+    expect(config.spamGuardWindowMs).toBe(10_000);
+    expect(config.sensitiveWords).toEqual(['坏词']);
+    expect(config.quietHoursEnabled).toBe(true);
+    expect(config.quietHoursRange).toEqual({ start: '22:00', end: '08:00', weekdaysOnly: true });
+    expect(config.quietHoursMode).toBe('silent');
+  });
+
   it('语音回复默认关闭、kokoro、上限 200', () => {
     const config = parseOneBotConfig(makeConfig({ onebot_config: JSON.stringify({}) }));
     expect(config.voiceOutputEnabled).toBe(false);

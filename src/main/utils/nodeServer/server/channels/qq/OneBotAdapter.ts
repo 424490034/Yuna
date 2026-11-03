@@ -23,7 +23,19 @@ import { splitOutboundMessage as splitOutboundText } from './onebot/onebotMessag
 import { isEventFrame, type OneBotEventFrame } from './onebot/onebotProtocol';
 import { createOneBotWsServer, type OneBotWsServerInstance } from './onebot/OneBotWsServer';
 import { readRiskAcknowledged } from './onebot/onebotRiskGate';
-import type { OneBotConfig } from './onebot.types';
+import {
+  ONEBOT_DEFAULT_SPAM_MAX_MESSAGES,
+  ONEBOT_DEFAULT_SPAM_WINDOW_MS,
+  ONEBOT_QUIET_NOTICE_TEXT,
+  type OneBotConfig,
+} from './onebot.types';
+import {
+  createSpamGuard,
+  formatRecallEcho,
+  isQuietHours,
+  maskSensitiveWords,
+  type SpamGuard,
+} from './onebot/onebotGovernanceCore';
 import {
   extractForwardIds,
   parseInboundToMessage,
@@ -37,7 +49,12 @@ import {
   VOICE_DISABLED_HINT,
 } from './onebot/onebotVoiceInbound';
 import { sendVoiceReply } from './onebot/onebotVoiceReply';
-import { appendHistoryEntry, pruneExpired } from './onebot/onebotHistoryStore';
+import {
+  appendHistoryEntry,
+  findByMessageId,
+  pruneExpired,
+  type OneBotHistoryEntry,
+} from './onebot/onebotHistoryStore';
 import {
   formatHistorySearchReply,
   HISTORY_SEARCH_DISABLED_TEXT,
@@ -67,6 +84,10 @@ export class OneBotAdapter extends ChannelAdapter {
   private onebotConfig: OneBotConfig | null = null;
   // info 反向 WS 服务端
   private wsServer: OneBotWsServerInstance | null = null;
+  // info 刷屏守卫（按需惰性创建）
+  private spamGuard: SpamGuard | null = null;
+  // info 时间源（测试可注入）
+  private clock: () => number = () => Date.now();
 
   // info 启动：校验风险标记 → 起服务端 → 接线事件
   async start(config: ChannelConfig): Promise<void> {
@@ -75,6 +96,7 @@ export class OneBotAdapter extends ChannelAdapter {
       throw new Error('OneBot 属进阶功能，需先在面板确认风险（riskAcknowledged）');
     }
     this.onebotConfig = parseOneBotConfig(config);
+    this.spamGuard = null;
     await this.pruneHistoryOnStart(config.accountId);
     const options = this.onebotConfig;
     // info 启动失败时显式回收半启动实例，避免残留监听端口与后续状态错乱
@@ -130,7 +152,14 @@ export class OneBotAdapter extends ChannelAdapter {
   // info 出站：按 externalChatId 前缀路由群/私聊，超长分段串发
   async send(message: OutboundMessage): Promise<ChannelSendResult> {
     const server = this.requireServer();
-    const text = 'text' in message.content ? message.content.text : '';
+    // info 安静时段策略：silent 直接丢弃，notice 改为单条提示
+    const quiet = this.resolveQuietHoursOutbound();
+    if (quiet.active && !quiet.text) {
+      this.logToBuffer('info', `安静时段已静默出站（chatId=${message.externalChatId}）`);
+      return { externalMessageId: '', internalMessageId: '', sentAt: Date.now() };
+    }
+    const originalText = 'text' in message.content ? message.content.text : '';
+    const text = quiet.active ? quiet.text : originalText;
     // info 已由收集器切分的分段再走一次切分保持幂等（短文本原样返回）
     const chunks = splitOutboundText(text, this.capabilities.maxMessageLength);
     if (chunks.length === 0) {
@@ -154,8 +183,10 @@ export class OneBotAdapter extends ChannelAdapter {
         sentAt: Date.now(),
       };
     }
-    // info 文本全部发送成功后再补语音回：整段只合成一次，失败仅告警不回滚文本
-    await this.maybeSendVoiceReply(text, message.externalChatId);
+    // info 文本全部发送成功后再补语音回：安静时段替换提示时不补语音
+    if (!quiet.active) {
+      await this.maybeSendVoiceReply(originalText, message.externalChatId);
+    }
     return lastResult;
   }
 
@@ -192,8 +223,11 @@ export class OneBotAdapter extends ChannelAdapter {
 
   // info 事件处理：决策链 → 桥接统一入站
   private async handleEvent(frame: OneBotEventFrame): Promise<void> {
-    // info 非消息事件（notice/request/lifecycle 等元事件）静默跳过，不产生拦截日志噪声
+    // info 通知事件交给防撤回处理；其余非消息事件静默跳过
     if (frame.post_type !== 'message') {
+      if (frame.post_type === 'notice') {
+        await this.handleNotice(frame);
+      }
       return;
     }
     if (!isEventFrame(frame)) {
@@ -218,6 +252,18 @@ export class OneBotAdapter extends ChannelAdapter {
     if (!decision.allowed) {
       this.logToBuffer('info', `消息已拦截: ${decision.reason}`);
       return;
+    }
+    // info 刷屏拦截：同用户同会话窗口内超限直接丢弃
+    const inboundChatId =
+      frame.message_type === 'group' && typeof frame.group_id === 'number'
+        ? `group:${frame.group_id}`
+        : `private:${frame.user_id}`;
+    if (this.onebotConfig.spamGuardEnabled) {
+      const verdict = this.ensureSpamGuard().check(String(frame.user_id), inboundChatId);
+      if (verdict.blocked) {
+        this.logToBuffer('warn', `刷屏拦截：${verdict.reason ?? '发送过于频繁'}`);
+        return;
+      }
     }
     // info 合并转发先远程取回并展开；失败降级为提示文本，绝不静默丢消息
     const forwardIds = extractForwardIds(frame.message);
@@ -247,9 +293,96 @@ export class OneBotAdapter extends ChannelAdapter {
     if (await this.maybeHandleHistoryFind(inbound)) {
       return;
     }
-    await ingestAdapterMessage(this, inbound, this.config.accountId);
+    // info 敏感词命中先替换为 ***，再进入统一入站与模型轮次
+    const governedInbound = this.applySensitiveWords(inbound);
+    await ingestAdapterMessage(this, governedInbound, this.config.accountId);
     // info 投递成功后写归档，失败仅告警不阻断消息处理
-    await this.archiveInbound(inbound);
+    await this.archiveInbound(governedInbound);
+  }
+
+  // info 处理通知事件：群撤回按归档原文回显
+  private async handleNotice(frame: OneBotEventFrame): Promise<void> {
+    if (frame.notice_type !== 'group_recall' || !this.onebotConfig || !this.config) {
+      return;
+    }
+    if (!this.onebotConfig.antiRecallEnabled) {
+      return;
+    }
+    if (this.onebotConfig.historyArchiveEnabled !== true) {
+      this.logToBuffer('info', '群撤回事件：历史归档未开启，无法回显原文');
+      return;
+    }
+    if (typeof frame.group_id !== 'number' || typeof frame.message_id !== 'number') {
+      return;
+    }
+    const chatId = `group:${frame.group_id}`;
+    let entry: OneBotHistoryEntry | null = null;
+    try {
+      entry = await findByMessageId({
+        accountId: this.config.accountId,
+        messageId: String(frame.message_id),
+        chatId,
+      });
+    } catch (error) {
+      this.logToBuffer('warn', `撤回原文查询失败: ${String(error)}`);
+      return;
+    }
+    if (!entry) {
+      this.logToBuffer('info', `群 ${frame.group_id} 撤回事件无归档原文（message_id=${frame.message_id}）`);
+      return;
+    }
+    try {
+      await this.replyText(chatId, formatRecallEcho(entry));
+    } catch (error) {
+      this.logToBuffer('warn', `撤回回显发送失败: ${String(error)}`);
+    }
+  }
+
+  // info 按需创建刷屏守卫
+  private ensureSpamGuard(): SpamGuard {
+    if (!this.spamGuard) {
+      this.spamGuard = createSpamGuard({
+        maxMessages: this.onebotConfig?.spamGuardMaxMessages ?? ONEBOT_DEFAULT_SPAM_MAX_MESSAGES,
+        windowMs: this.onebotConfig?.spamGuardWindowMs ?? ONEBOT_DEFAULT_SPAM_WINDOW_MS,
+        now: this.clock,
+      });
+    }
+    return this.spamGuard;
+  }
+
+  // info 入站敏感词替换（仅文本段）
+  private applySensitiveWords(inbound: InboundMessage): InboundMessage {
+    const words = this.onebotConfig?.sensitiveWords ?? [];
+    if (words.length === 0) {
+      return inbound;
+    }
+    let hit = false;
+    const parts = inbound.parts.map((part) => {
+      if (part.type !== 'text') {
+        return part;
+      }
+      const masked = maskSensitiveWords(part.text, words);
+      hit = hit || masked.hit;
+      return { type: 'text' as const, text: masked.text };
+    });
+    if (hit) {
+      this.logToBuffer('info', '入站消息命中敏感词，已脱敏');
+    }
+    return { ...inbound, parts };
+  }
+
+  // info 当前是否处于安静时段及对应出站策略（silent 时 text 为空）
+  private resolveQuietHoursOutbound(): { active: boolean; text: string } {
+    if (!this.onebotConfig?.quietHoursEnabled) {
+      return { active: false, text: '' };
+    }
+    if (!isQuietHours(this.clock(), this.onebotConfig.quietHoursRange)) {
+      return { active: false, text: '' };
+    }
+    return {
+      active: true,
+      text: this.onebotConfig.quietHoursMode === 'silent' ? '' : ONEBOT_QUIET_NOTICE_TEXT,
+    };
   }
 
   // info 启动清理过期归档（仅归档开启时执行，失败不阻断启动）

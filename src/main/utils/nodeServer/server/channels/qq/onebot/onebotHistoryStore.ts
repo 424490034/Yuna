@@ -146,6 +146,92 @@ export async function appendHistoryEntry(params: AppendHistoryEntryParams): Prom
   });
 }
 
+// info 按消息 ID 查找归档参数
+export interface FindHistoryByMessageIdParams {
+  // info 渠道账号
+  accountId: string;
+  // info 平台消息 ID
+  messageId: string;
+  // info 会话过滤（缺省不限）
+  chatId?: string;
+  // info 回溯天数（缺省 7）
+  days?: number;
+  // info 当前时间（缺省 Date.now）
+  now?: number;
+  // info 归档根目录（缺省取 userData，测试可注入）
+  rootDir?: string;
+}
+// info 列出某天全部归档文件（滚动文件序号降序）
+async function listDayArchiveFiles(dir: string, day: string): Promise<string[]> {
+  try {
+    const entries = await fs.readdir(dir);
+    return entries
+      .map((name) => ({ name, match: name.match(/^(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.jsonl$/) }))
+      .filter(
+        (item): item is { name: string; match: RegExpExecArray } =>
+          item.match !== null && item.match[1] === day,
+      )
+      .map((item) => ({ name: item.name, index: item.match[2] ? Number(item.match[2]) : 0 }))
+      .sort((left, right) => right.index - left.index)
+      .map((item) => path.join(dir, item.name));
+  } catch {
+    return [];
+  }
+}
+
+// info 按消息 ID 倒序查找归档，返回首条命中
+export async function findByMessageId(
+  params: FindHistoryByMessageIdParams,
+): Promise<OneBotHistoryEntry | null> {
+  const messageId = params.messageId.trim();
+  if (!messageId) {
+    return null;
+  }
+  const dir = historyDirOf(params.accountId, params.rootDir);
+  const days = Math.max(1, Math.floor(params.days ?? 7));
+  const now = params.now ?? Date.now();
+  for (let offset = 0; offset < days; offset += 1) {
+    const dayDate = new Date(now);
+    dayDate.setDate(dayDate.getDate() - offset);
+    const files = await listDayArchiveFiles(dir, formatHistoryDay(dayDate.getTime()));
+    for (const file of files) {
+      let content: string;
+      try {
+        content = await fs.readFile(file, 'utf-8');
+      } catch {
+        continue;
+      }
+      const lines = content.split('\n');
+      for (let index = lines.length - 1; index >= 0; index -= 1) {
+        const line = lines[index].trim();
+        if (!line) {
+          continue;
+        }
+        let parsed: OneBotHistoryEntry;
+        try {
+          parsed = JSON.parse(line) as OneBotHistoryEntry;
+        } catch {
+          continue;
+        }
+        const valid =
+          typeof parsed.ts === 'number' &&
+          typeof parsed.chatId === 'string' &&
+          typeof parsed.userId === 'string' &&
+          typeof parsed.senderName === 'string' &&
+          typeof parsed.text === 'string';
+        if (!valid || parsed.messageId !== messageId) {
+          continue;
+        }
+        if (params.chatId !== undefined && parsed.chatId !== params.chatId) {
+          continue;
+        }
+        return parsed;
+      }
+    }
+  }
+  return null;
+}
+
 // info 删除保留期外的日归档文件，返回删除数量
 export async function pruneExpired(
   accountId: string,

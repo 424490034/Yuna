@@ -3,6 +3,19 @@
 
 import type { LocalSttTier } from '../../../../../../shared/ide/voiceSttSettings';
 
+// info 安静时段区间（HH:mm，支持跨天）
+export interface OneBotQuietHoursRange {
+  // info 开始时刻
+  start: string;
+  // info 结束时刻
+  end: string;
+  // info 仅工作日生效
+  weekdaysOnly: boolean;
+}
+
+// info 安静时段出站策略：提示或静默
+export type OneBotQuietHoursMode = 'notice' | 'silent';
+
 // info OneBot 桥接配置（落 ChannelConfig.custom.onebot_config JSON）
 export interface OneBotConfig {
   // info 反向 WS 监听端口
@@ -37,6 +50,22 @@ export interface OneBotConfig {
   historyArchiveEnabled: boolean;
   // info 是否开启 /找 历史检索（默认关闭）
   historySearchEnabled: boolean;
+  // info 是否开启防撤回回显（默认开启，仅归档可用时生效）
+  antiRecallEnabled: boolean;
+  // info 是否开启刷屏拦截（默认关闭）
+  spamGuardEnabled: boolean;
+  // info 刷屏窗口内允许的消息条数（默认 5）
+  spamGuardMaxMessages: number;
+  // info 刷屏滑动窗口毫秒数（默认 10000）
+  spamGuardWindowMs: number;
+  // info 敏感词列表（命中替换为 ***）
+  sensitiveWords: string[];
+  // info 是否开启安静时段（默认关闭）
+  quietHoursEnabled: boolean;
+  // info 安静时段区间
+  quietHoursRange: OneBotQuietHoursRange;
+  // info 安静时段出站策略（默认提示）
+  quietHoursMode: OneBotQuietHoursMode;
 }
 
 // info 默认端口
@@ -44,3 +73,18 @@ export const ONEBOT_DEFAULT_PORT = 6700;
 
 // info 语音回复默认文本长度上限
 export const ONEBOT_DEFAULT_VOICE_MAX_CHARS = 200;
+
+// info 刷屏窗口内默认允许条数
+export const ONEBOT_DEFAULT_SPAM_MAX_MESSAGES = 5;
+
+// info 刷屏默认窗口毫秒数（10 秒）
+export const ONEBOT_DEFAULT_SPAM_WINDOW_MS = 10_000;
+
+// info 安静时段默认开始时刻
+export const ONEBOT_DEFAULT_QUIET_START = '23:00';
+
+// info 安静时段默认结束时刻
+export const ONEBOT_DEFAULT_QUIET_END = '08:00';
+
+// info 安静时段默认出站提示
+export const ONEBOT_QUIET_NOTICE_TEXT = '当前为安静时段，消息已静默';

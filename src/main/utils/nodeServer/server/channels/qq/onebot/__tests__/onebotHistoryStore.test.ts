@@ -13,6 +13,7 @@ import path from 'node:path';
 
 import {
   appendHistoryEntry,
+  findByMessageId,
   formatHistoryDay,
   historyDirOf,
   pruneExpired,
@@ -101,6 +102,62 @@ describe('appendHistoryEntry', () => {
     const dir = historyDirOf('acc-1', rootDir);
     expect(fs.existsSync(path.join(dir, `${formatHistoryDay(ts)}.jsonl`))).toBe(true);
     expect(fs.existsSync(path.join(dir, `${formatHistoryDay(ts)}-1.jsonl`))).toBe(true);
+  });
+});
+
+describe('findByMessageId', () => {
+  it('按消息 ID 返回归档原文', async () => {
+    const ts = Date.now() - 1000;
+    await appendHistoryEntry({
+      accountId: 'acc-1',
+      rootDir,
+      entry: {
+        ts,
+        chatId: 'group:1',
+        userId: '1',
+        senderName: 'Alice',
+        messageId: 'm-99',
+        text: '原文内容',
+      },
+    });
+    await expect(
+      findByMessageId({ accountId: 'acc-1', messageId: 'm-99', rootDir }),
+    ).resolves.toEqual({
+      ts,
+      chatId: 'group:1',
+      userId: '1',
+      senderName: 'Alice',
+      messageId: 'm-99',
+      text: '原文内容',
+    });
+  });
+
+  it('会话不匹配时返回 null', async () => {
+    const ts = Date.now() - 1000;
+    await appendHistoryEntry({
+      accountId: 'acc-1',
+      rootDir,
+      entry: {
+        ts,
+        chatId: 'group:1',
+        userId: '1',
+        senderName: 'Alice',
+        messageId: 'm-100',
+        text: '原文内容',
+      },
+    });
+    await expect(
+      findByMessageId({ accountId: 'acc-1', messageId: 'm-100', chatId: 'group:2', rootDir }),
+    ).resolves.toBeNull();
+  });
+
+  it('不存在或空消息 ID 返回 null', async () => {
+    await expect(
+      findByMessageId({ accountId: 'acc-1', messageId: 'missing', rootDir }),
+    ).resolves.toBeNull();
+    await expect(
+      findByMessageId({ accountId: 'acc-1', messageId: '   ', rootDir }),
+    ).resolves.toBeNull();
   });
 });
 

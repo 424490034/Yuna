@@ -13,11 +13,29 @@ import {
 } from './onebotMention';
 import {
   ONEBOT_DEFAULT_PORT,
+  ONEBOT_DEFAULT_QUIET_END,
+  ONEBOT_DEFAULT_QUIET_START,
+  ONEBOT_DEFAULT_SPAM_MAX_MESSAGES,
+  ONEBOT_DEFAULT_SPAM_WINDOW_MS,
   ONEBOT_DEFAULT_VOICE_MAX_CHARS,
   type OneBotConfig,
 } from '../onebot.types';
 import { normalizeLocalSttTier } from '../../../../../../../shared/ide/voiceSttSettings';
 import { extractVoiceSegments, VOICE_DISABLED_HINT } from './onebotVoiceInbound';
+
+// info 读取正整数，非法回落默认值
+function readPositiveInt(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.floor(value)
+    : fallback;
+}
+
+// info 读取 HH:mm 时刻，非法回落默认值
+function readHourMinute(value: unknown, fallback: string): string {
+  return typeof value === 'string' && /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(value.trim())
+    ? value.trim()
+    : fallback;
+}
 
 // info 从 ChannelConfig 解析 OneBot 桥接配置（缺失/非法抛可读错误）
 export function parseOneBotConfig(config: {
@@ -48,6 +66,13 @@ export function parseOneBotConfig(config: {
     source.voiceMaxChars > 0
       ? Math.floor(source.voiceMaxChars)
       : ONEBOT_DEFAULT_VOICE_MAX_CHARS;
+  // info 安静时段区间原始对象（缺失/非法按空对象处理）
+  const quietRange =
+    source.quietHoursRange &&
+    typeof source.quietHoursRange === 'object' &&
+    !Array.isArray(source.quietHoursRange)
+      ? (source.quietHoursRange as Record<string, unknown>)
+      : {};
   return {
     port: typeof source.port === 'number' && source.port > 0 ? source.port : ONEBOT_DEFAULT_PORT,
     ...(typeof source.accessToken === 'string' && source.accessToken ? { accessToken: source.accessToken } : {}),
@@ -67,6 +92,21 @@ export function parseOneBotConfig(config: {
     voiceMaxChars,
     historyArchiveEnabled: source.historyArchiveEnabled !== false,
     historySearchEnabled: source.historySearchEnabled === true,
+    antiRecallEnabled: source.antiRecallEnabled !== false,
+    spamGuardEnabled: source.spamGuardEnabled === true,
+    spamGuardMaxMessages: readPositiveInt(
+      source.spamGuardMaxMessages,
+      ONEBOT_DEFAULT_SPAM_MAX_MESSAGES,
+    ),
+    spamGuardWindowMs: readPositiveInt(source.spamGuardWindowMs, ONEBOT_DEFAULT_SPAM_WINDOW_MS),
+    sensitiveWords: strList(source.sensitiveWords),
+    quietHoursEnabled: source.quietHoursEnabled === true,
+    quietHoursRange: {
+      start: readHourMinute(quietRange.start, ONEBOT_DEFAULT_QUIET_START),
+      end: readHourMinute(quietRange.end, ONEBOT_DEFAULT_QUIET_END),
+      weekdaysOnly: quietRange.weekdaysOnly === true,
+    },
+    quietHoursMode: source.quietHoursMode === 'silent' ? 'silent' : 'notice',
   };
 }
 
