@@ -56,6 +56,8 @@ export interface ApprovalBridge {
     text: string,
     role: ApprovalBridgeRole,
   ) => Promise<ApprovalReplyResult>;
+  /** 该会话是否存在待处理的审批/提问（用于绕过群聊 @ 门禁） */
+  hasPending: (chatId: string) => boolean;
   /** 清理全部计时器 */
   dispose: () => void;
 }
@@ -194,5 +196,8 @@ export function createApprovalBridge(deps: ApprovalBridgeDeps): ApprovalBridge {
     pending.clear();
   };
 
-  return { register, resolveReply, dispose };
+  /** 该会话是否存在待处理的审批/提问 */
+  const hasPending = (chatId: string): boolean => pending.has(chatId);
+
+  return { register, resolveReply, hasPending, dispose };
 }

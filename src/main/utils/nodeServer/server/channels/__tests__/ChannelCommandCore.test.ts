@@ -423,6 +423,45 @@ describe('QQ / OneBot 扩展命令执行', () => {
     expect(output).toContain('/bot-help');
   });
 
+  it('/help 在检索开启时包含 /找，关闭时不包含', async () => {
+    const runHelp = async (onebot: Record<string, unknown>): Promise<string> => {
+      const sent: string[] = [];
+      const executor = createChannelCommandExecutor({
+        threadService: makeThreads(),
+        runChatRpcAction: jest.fn(),
+        sendText: makeSendText(sent),
+        loadChannelConfig: jest.fn(async () => makeOneBotConfig(onebot)),
+        saveBotModel: jest.fn(async () => ({ ok: true })),
+      });
+      await executor(makeContext('help', { channelType: 'onebot' }));
+      return sent.join('\n');
+    };
+
+    expect(await runHelp({ historySearchEnabled: true })).toContain('/找');
+    expect(await runHelp({})).not.toContain('/找');
+  });
+
+  it('/bot-help 在检索与审批开启时包含 /找 与审批指令', async () => {
+    const sent: string[] = [];
+    const executor = createChannelCommandExecutor({
+      threadService: makeThreads(),
+      runChatRpcAction: jest.fn(),
+      sendText: makeSendText(sent),
+      loadChannelConfig: jest.fn(async () =>
+        makeOneBotConfig({ historySearchEnabled: true, approvalRelayEnabled: true }),
+      ),
+      saveBotModel: jest.fn(async () => ({ ok: true })),
+    });
+
+    await executor(makeContext('bot-help', { channelType: 'onebot' }));
+
+    const output = sent.join('\n');
+    expect(output).toContain('/找');
+    expect(output).toContain('/approve');
+    expect(output).toContain('/deny');
+    expect(output).toContain('/answer');
+  });
+
   it('非 QQ / OneBot 渠道不处理扩展命令', async () => {
     const sent: string[] = [];
     const executor = createChannelCommandExecutor({

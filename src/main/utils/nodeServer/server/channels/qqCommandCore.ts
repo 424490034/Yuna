@@ -11,6 +11,8 @@ import { stripLeadingMentionPlaceholders } from './qq/onebot/onebotMention';
 import {
   buildBotStatusText,
   buildPingText,
+  readCustom,
+  readJsonObject,
   resolveCommandRole,
 } from './qqCommandView';
 
@@ -33,6 +35,48 @@ export const QQ_COMMANDS: ReadonlyArray<QqCommandDefinition> = [
   { name: 'bot-ping', description: '查看消息处理往返延迟' },
   { name: 'bot-help', description: '显示 QQ / OneBot 命令清单' },
 ];
+
+// info 条件命令：仅在对应开关开启时展示
+export interface QqExtraCommandOptions {
+  // info 历史检索开关
+  historySearchEnabled?: boolean;
+  // info 审批/提问转发开关
+  approvalRelayEnabled?: boolean;
+}
+
+// info 构造条件命令清单（/找 与审批回复指令）
+export function buildQqExtraCommands(
+  options: QqExtraCommandOptions = {},
+): ReadonlyArray<{ name: string; description: string }> {
+  // info 条件命中才追加的命令
+  const extras: Array<{ name: string; description: string }> = [];
+  if (options.historySearchEnabled === true) {
+    extras.push({ name: '找', description: '检索本会话最近 7 天归档消息' });
+  }
+  if (options.approvalRelayEnabled === true) {
+    extras.push(
+      { name: 'approve', description: '批准当前待处理的工具审批（超管/管理员）' },
+      { name: 'deny', description: '拒绝当前待处理的工具审批（超管/管理员）' },
+      { name: 'answer', description: '回答当前待处理的提问（超管/管理员）' },
+    );
+  }
+  return extras;
+}
+
+// info 从渠道配置解析条件命令开关（OneBot 读取 onebot_config，QQ 无此能力即全关）
+export function resolveQqExtraCommandOptions(
+  channelType: string,
+  config: ChannelConfig | null,
+): QqExtraCommandOptions {
+  if (channelType !== 'onebot') {
+    return {};
+  }
+  const onebot = readJsonObject(readCustom(config).onebot_config);
+  return {
+    historySearchEnabled: onebot.historySearchEnabled === true,
+    approvalRelayEnabled: onebot.approvalRelayEnabled === true,
+  };
+}
 
 // info 判别渠道是否属于 QQ 家族
 export function isQqFamilyChannel(channelType: string): boolean {
@@ -59,10 +103,11 @@ export function normalizeCommandText(text: string, aliases: string[] = []): stri
 }
 
 // info 构造扩展命令清单文案
-export function buildBotHelpText(): string {
+export function buildBotHelpText(options: QqExtraCommandOptions = {}): string {
   return [
     '可用命令：',
     ...QQ_COMMANDS.map((item) => `/${item.name} - ${item.description}`),
+    ...buildQqExtraCommands(options).map((item) => `/${item.name} - ${item.description}`),
   ].join('\n');
 }
 
@@ -222,7 +267,13 @@ export async function executeQqCommand(params: {
   }
 
   if (context.command === 'bot-help') {
-    await deps.sendText(context.adapter, context.chatId, buildBotHelpText());
+    // info 条件命令（/找 与审批指令）依赖当前配置开关
+    const config = await loadConfig(context, deps);
+    await deps.sendText(
+      context.adapter,
+      context.chatId,
+      buildBotHelpText(resolveQqExtraCommandOptions(context.channelType, config)),
+    );
     return true;
   }
 

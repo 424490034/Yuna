@@ -23,10 +23,15 @@ import {
   createApprovalBridge,
   type ApprovalBridge,
 } from './onebot/onebotApprovalBridge';
+import { parseCommand } from './onebot/onebotApprovalBridgeCore';
 import type { ChannelInteractionRelayRequest } from '../channelTurnBridgeCore';
 import { buildChannelThreadWindowId } from '../threads/channelThreadCore';
 import { splitOutboundMessage as splitOutboundText } from './onebot/onebotMessageSplit';
-import { isEventFrame, type OneBotEventFrame } from './onebot/onebotProtocol';
+import {
+  extractPlainText,
+  isEventFrame,
+  type OneBotEventFrame,
+} from './onebot/onebotProtocol';
 import { createOneBotWsServer, type OneBotWsServerInstance } from './onebot/OneBotWsServer';
 import { readRiskAcknowledged } from './onebot/onebotRiskGate';
 import {
@@ -256,6 +261,13 @@ export class OneBotAdapter extends ChannelAdapter {
       this.logToBuffer('warn', '消息缺少 message_id，已丢弃');
       return;
     }
+    // info 入站会话 id（群聊带 group: 前缀，私聊带 private: 前缀）
+    const inboundChatId =
+      frame.message_type === 'group' && typeof frame.group_id === 'number'
+        ? `group:${frame.group_id}`
+        : `private:${frame.user_id}`;
+    // info 审批回复豁免：该会话存在待处理审批/提问时，未 @ 的 /approve 等指令放行
+    const bypassMentionGate = this.shouldBypassMentionGate(frame, inboundChatId);
     // info selfAccountId 取帧内 self_id（缺省空串由别名兜底），避免 at 段误判
     const decision = decideInbound(frame, {
       allowUsers: this.onebotConfig.allowUsers,
@@ -263,16 +275,13 @@ export class OneBotAdapter extends ChannelAdapter {
       replyOnlyWhenMentioned: this.onebotConfig.replyOnlyWhenMentioned,
       mentionAliases: this.onebotConfig.mentionAliases,
       selfAccountId: typeof frame.self_id === 'number' ? String(frame.self_id) : '',
+      bypassMentionGate,
     });
     if (!decision.allowed) {
       this.logToBuffer('info', `消息已拦截: ${decision.reason}`);
       return;
     }
     // info 刷屏拦截：同用户同会话窗口内超限直接丢弃
-    const inboundChatId =
-      frame.message_type === 'group' && typeof frame.group_id === 'number'
-        ? `group:${frame.group_id}`
-        : `private:${frame.user_id}`;
     if (this.onebotConfig.spamGuardEnabled) {
       const verdict = this.ensureSpamGuard().check(String(frame.user_id), inboundChatId);
       if (verdict.blocked) {
@@ -455,6 +464,23 @@ export class OneBotAdapter extends ChannelAdapter {
   private disposeApprovalBridge(): void {
     this.approvalBridge?.dispose();
     this.approvalBridge = null;
+  }
+
+  // info 判断是否豁免群聊 @ 门禁：仅审批回复指令且该会话存在待处理交互时成立
+  private shouldBypassMentionGate(frame: OneBotEventFrame, chatId: string): boolean {
+    if (frame.message_type !== 'group') {
+      return false;
+    }
+    if (this.onebotConfig?.replyOnlyWhenMentioned === false) {
+      return false;
+    }
+    if (this.onebotConfig?.approvalRelayEnabled !== true || !this.approvalBridge) {
+      return false;
+    }
+    if (parseCommand(extractPlainText(frame)) === null) {
+      return false;
+    }
+    return this.approvalBridge.hasPending(chatId);
   }
 
   // info 入站先解析审批/提问回复，命中则回复确认并停止分发

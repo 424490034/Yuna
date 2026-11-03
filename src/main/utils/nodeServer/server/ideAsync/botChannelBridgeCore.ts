@@ -179,6 +179,11 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
       userAuthorizedName: str(platformCfg.userAuthorizedName),
     };
   }
+  if (platform === 'qq') {
+    // info 角色权限（模式 A）：与既有 meta 合并，运行时按 bot_meta.ownerIds/adminIds 判定
+    meta.ownerIds = strList(platformCfg.ownerIds);
+    meta.adminIds = strList(platformCfg.adminIds);
+  }
   // info custom 载体：bot_meta 必落，OneBot 桥接参数再追加 onebot_config
   const custom: Record<string, string> = { bot_meta: JSON.stringify(meta) };
   if (platform === 'qq') {

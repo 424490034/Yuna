@@ -407,6 +407,77 @@ describe('syncPlan 差异计划', () => {
   });
 });
 
+describe('批次2 配置映射', () => {
+  it('onebot 语音/归档/治理/审批字段原样写入 onebot_config', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-ob-batch2',
+      platform: 'onebot',
+      onebot: {
+        enabled: true,
+        voiceInputEnabled: true,
+        voiceOutputEnabled: true,
+        voiceModel: 'speecht5',
+        voiceName: 'af_heart',
+        voiceMaxChars: 120,
+        historyArchiveEnabled: false,
+        historySearchEnabled: true,
+        antiRecallEnabled: false,
+        spamGuardEnabled: true,
+        sensitiveWords: ['坏词'],
+        quietHoursEnabled: true,
+        quietHoursRange: { start: '22:30', end: '07:30', weekdaysOnly: true },
+        quietHoursMode: 'silent',
+        approvalRelayEnabled: true,
+        ownerIds: ['1'],
+        adminIds: ['2'],
+      },
+    });
+    expect(cfg).not.toBeNull();
+    const custom = cfg?.custom as Record<string, string>;
+    const onebot = JSON.parse(custom.onebot_config) as Record<string, unknown>;
+    expect(onebot.voiceInputEnabled).toBe(true);
+    expect(onebot.voiceOutputEnabled).toBe(true);
+    expect(onebot.voiceModel).toBe('speecht5');
+    expect(onebot.voiceName).toBe('af_heart');
+    expect(onebot.voiceMaxChars).toBe(120);
+    expect(onebot.historyArchiveEnabled).toBe(false);
+    expect(onebot.historySearchEnabled).toBe(true);
+    expect(onebot.antiRecallEnabled).toBe(false);
+    expect(onebot.spamGuardEnabled).toBe(true);
+    expect(onebot.sensitiveWords).toEqual(['坏词']);
+    expect(onebot.quietHoursEnabled).toBe(true);
+    expect(onebot.quietHoursRange).toEqual({ start: '22:30', end: '07:30', weekdaysOnly: true });
+    expect(onebot.quietHoursMode).toBe('silent');
+    expect(onebot.approvalRelayEnabled).toBe(true);
+    expect(onebot.ownerIds).toEqual(['1']);
+    expect(onebot.adminIds).toEqual(['2']);
+  });
+
+  it('qq ownerIds/adminIds 写入 bot_meta 且保留既有元数据', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-qq-roles',
+      platform: 'qq',
+      defaultModelId: 'model-a',
+      allowedReplyUserIds: ['u-1'],
+      qq: {
+        appId: 'app',
+        clientSecret: 'secret',
+        ownerIds: ['10001', '10002'],
+        adminIds: ['20001'],
+      },
+    });
+    expect(cfg).not.toBeNull();
+    const custom = cfg?.custom as Record<string, string>;
+    const meta = JSON.parse(custom.bot_meta) as Record<string, unknown>;
+    expect(meta.ownerIds).toEqual(['10001', '10002']);
+    expect(meta.adminIds).toEqual(['20001']);
+    // info 既有元数据不被覆盖
+    expect(meta.model).toBe('model-a');
+    expect(meta.allowed_user_ids).toEqual(['u-1']);
+    expect(JSON.parse(custom.qq_access)).toEqual({ c2c: 'allowlist', group: 'allowlist' });
+  });
+});
+
 describe('keyOf', () => {
   it('关联键格式', () => {
     expect(keyOf('telegram', 'bot-1')).toBe('telegram:bot-1');

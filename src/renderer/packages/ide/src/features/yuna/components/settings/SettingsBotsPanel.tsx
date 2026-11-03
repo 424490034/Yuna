@@ -173,6 +173,19 @@ function textFromLines(lines: string[] | undefined): string {
 	return (lines ?? []).join('\n');
 }
 
+/** 逗号分隔文本 → 字符串数组（兼容中英文逗号，去除空白项） */
+function commaListFromText(raw: string): string[] {
+	return raw
+		.split(/[,，]/)
+		.map((item) => item.trim())
+		.filter(Boolean);
+}
+
+/** 字符串数组 → 逗号分隔文本 */
+function commaTextFromList(list: string[] | undefined): string {
+	return (list ?? []).join(',');
+}
+
 function newBotSkill(): AgentSkill {
 	return {
 		id:
@@ -301,6 +314,8 @@ function ensurePlatformShape(item: BotIntegrationConfig, platform: BotPlatform):
 			? {
 					...item.qq,
 					allowedChatIds: item.qq.allowedChatIds ?? [],
+					ownerIds: item.qq.ownerIds ?? [],
+					adminIds: item.qq.adminIds ?? [],
 					access: {
 						c2c: item.qq.access?.c2c ?? 'allowlist',
 						group: item.qq.access?.group ?? 'allowlist',
@@ -348,6 +363,8 @@ function cloneIntegration(item: BotIntegrationConfig): BotIntegrationConfig {
 				? {
 						...item.qq,
 						allowedChatIds: [...(item.qq.allowedChatIds ?? [])],
+						ownerIds: [...(item.qq.ownerIds ?? [])],
+						adminIds: [...(item.qq.adminIds ?? [])],
 						access: item.qq.access ? { ...item.qq.access } : undefined,
 				  }
 				: undefined,
@@ -1151,6 +1168,46 @@ function BotEditorModal(props: BotEditorModalProps) {
 											{t('settings.bots.qq.access.group.hint')}
 										</p>
 									</label>
+								</div>
+								{/* info 角色权限（仅模式 A）：写入 bot_meta.ownerIds/adminIds */}
+								<div className="ref-settings-bot-grid">
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.field.ownerIds')}</span>
+										<input
+											type="text"
+											value={commaTextFromList(draft.qq?.ownerIds)}
+											onChange={(event) =>
+												onChangeDraft({
+													...draft,
+													qq: {
+														...(draft.qq ?? {}),
+														ownerIds: commaListFromText(event.target.value),
+													},
+												})
+											}
+											placeholder={t('settings.bots.placeholder.ownerIds')}
+										/>
+									</label>
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.field.adminIds')}</span>
+										<input
+											type="text"
+											value={commaTextFromList(draft.qq?.adminIds)}
+											onChange={(event) =>
+												onChangeDraft({
+													...draft,
+													qq: {
+														...(draft.qq ?? {}),
+														adminIds: commaListFromText(event.target.value),
+													},
+												})
+											}
+											placeholder={t('settings.bots.placeholder.adminIds')}
+										/>
+									</label>
+									<p className="ref-settings-field-hint">
+										{t('settings.bots.hint.qqCommandRoles')}
+									</p>
 								</div>
 							</div>
 						) : null}

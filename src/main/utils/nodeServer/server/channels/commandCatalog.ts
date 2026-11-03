@@ -6,7 +6,11 @@
  */
 
 import type { ChannelBaseCommandName, ChannelCommandName } from './ChannelCommandCore';
-import { QQ_COMMANDS } from './qqCommandCore';
+import {
+  buildQqExtraCommands,
+  QQ_COMMANDS,
+  type QqExtraCommandOptions,
+} from './qqCommandCore';
 
 // info 通用命令清单
 export const BASE_COMMANDS: ReadonlyArray<{
@@ -27,13 +31,16 @@ export function isKnownCommandName(name: string): boolean {
   );
 }
 
-// info 构造完整命令清单（QQ / OneBot 追加扩展命令）
-export function buildCommandCatalog(channelType: string): ReadonlyArray<{
-  name: ChannelCommandName;
+// info 构造完整命令清单（QQ / OneBot 追加扩展命令与条件命令）
+export function buildCommandCatalog(
+  channelType: string,
+  options: QqExtraCommandOptions = {},
+): ReadonlyArray<{
+  name: ChannelCommandName | string;
   description: string;
 }> {
   if (channelType !== 'qq' && channelType !== 'onebot') {
     return BASE_COMMANDS;
   }
-  return [...BASE_COMMANDS, ...QQ_COMMANDS];
+  return [...BASE_COMMANDS, ...QQ_COMMANDS, ...buildQqExtraCommands(options)];
 }

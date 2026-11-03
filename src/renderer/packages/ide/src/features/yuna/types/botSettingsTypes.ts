@@ -50,6 +50,16 @@ export type FeishuBotConfig = {
 };
 
 // info OneBot 桥接配置（QQ 平台进阶模式 B；落 ChannelConfig.custom.onebot_config JSON）
+/** OneBot 安静时段区间（HH:mm，支持跨天） */
+export type OneBotQuietHoursRange = {
+	/** 开始时刻 */
+	start: string;
+	/** 结束时刻 */
+	end: string;
+	/** 仅工作日生效 */
+	weekdaysOnly: boolean;
+};
+
 export type OneBotBridgeConfig = {
 	/** 是否启用桥接（true 即面板模式 B：平台值为 'onebot'，模式 A 凭据不再必填） */
 	enabled: boolean;
@@ -71,6 +81,32 @@ export type OneBotBridgeConfig = {
 	adminIds?: string[];
 	/** 是否开启审批/提问卡片转发（缺省 false） */
 	approvalRelayEnabled?: boolean;
+	/** 是否开启语音转文字入站（缺省 false） */
+	voiceInputEnabled?: boolean;
+	/** 是否开启语音回复（本地 TTS，缺省 false） */
+	voiceOutputEnabled?: boolean;
+	/** 本地 TTS 模型（缺省 kokoro） */
+	voiceModel?: 'kokoro' | 'speecht5';
+	/** TTS 音色名称（仅 kokoro 生效） */
+	voiceName?: string;
+	/** 参与语音合成的文本长度上限（缺省 200） */
+	voiceMaxChars?: number;
+	/** 是否开启历史归档（缺省 true） */
+	historyArchiveEnabled?: boolean;
+	/** 是否开启 /找 历史检索（缺省 false） */
+	historySearchEnabled?: boolean;
+	/** 是否开启防撤回回显（缺省 true，仅归档可用时生效） */
+	antiRecallEnabled?: boolean;
+	/** 是否开启刷屏拦截（缺省 false） */
+	spamGuardEnabled?: boolean;
+	/** 敏感词列表（命中替换为 ***） */
+	sensitiveWords?: string[];
+	/** 是否开启安静时段（缺省 false） */
+	quietHoursEnabled?: boolean;
+	/** 安静时段区间 */
+	quietHoursRange?: OneBotQuietHoursRange;
+	/** 安静时段出站策略（缺省 notice） */
+	quietHoursMode?: 'notice' | 'silent';
 };
 
 export type QqAccessMode = 'open' | 'allowlist' | 'disabled';
@@ -91,6 +127,10 @@ export type QqBotConfig = {
 	allowedChatIds?: string[];
 	/** 私聊/群聊三档访问策略（缺省 allowlist，空白名单=全拒） */
 	access?: QqAccessConfig;
+	/** 超管 ID 列表（模式 A 生效，写入 bot_meta.ownerIds） */
+	ownerIds?: string[];
+	/** 管理员 ID 列表（模式 A 生效，写入 bot_meta.adminIds） */
+	adminIds?: string[];
 };
 
 export type WechatBotConfig = {

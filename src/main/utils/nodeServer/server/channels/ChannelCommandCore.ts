@@ -12,6 +12,7 @@ import {
   executeQqCommand,
   isQqCommandName,
   normalizeCommandText,
+  resolveQqExtraCommandOptions,
   type QqCommandName,
 } from './qqCommandCore';
 import { defaultLoadChannelConfig, defaultSaveBotModel } from './qqCommandDefaults';
@@ -219,11 +220,14 @@ export function createChannelCommandExecutor(
       );
 
       if (context.command === 'help') {
+        // info 条件命令（/找 与审批指令）按当前渠道配置开关展示
+        const helpConfig = (await deps.loadChannelConfig?.(context.channelType, context.accountId)) ?? null;
         const lines = [
           '可用命令：',
-          ...buildCommandCatalog(context.channelType).map(
-            (cmd) => `/${cmd.name} - ${cmd.description}`,
-          ),
+          ...buildCommandCatalog(
+            context.channelType,
+            resolveQqExtraCommandOptions(context.channelType, helpConfig),
+          ).map((cmd) => `/${cmd.name} - ${cmd.description}`),
           '',
           ...buildIdentityLines(context, binding?.threadId),
         ];

@@ -90,6 +90,26 @@ describe('onebotApprovalBridge 注册与卡片', () => {
   });
 });
 
+describe('onebotApprovalBridge 待处理查询', () => {
+  it('hasPending 随注册与回复状态变化', async () => {
+    const { bridge } = makeBridge();
+
+    expect(bridge.hasPending('group:1')).toBe(false);
+
+    await bridge.register({
+      type: 'tool_approval',
+      chatId: 'group:1',
+      approvalId: 'ap-1',
+      toolName: 'bash',
+    });
+    expect(bridge.hasPending('group:1')).toBe(true);
+    expect(bridge.hasPending('group:2')).toBe(false);
+
+    await bridge.resolveReply('group:1', '1', '/approve', 'owner');
+    expect(bridge.hasPending('group:1')).toBe(false);
+  });
+});
+
 describe('onebotApprovalBridge 回复回填', () => {
   it('/approve 回填审批通过', async () => {
     const { bridge, respond } = makeBridge();
