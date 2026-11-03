@@ -149,6 +149,14 @@ export function McpMarketView({ shell, installedNames, onInstalled, keyword }: P
 		return results.filter((pkg) => pkg.scope === filter || pkg.fullName.startsWith(filter));
 	}, [results, filter, installedSet]);
 
+	// info 空态文案：已安装筛选 / 搜索无结果 / 初始提示 三态区分
+	const emptyText = useMemo(() => {
+		if (filter === 'installed') {
+			return t('market.empty.installed');
+		}
+		return keyword.trim() ? t('mcp.market.noResults') : t('market.empty.hint');
+	}, [filter, keyword, t]);
+
 	// info 页内不再渲染搜索框（市场页页头搜索框为唯一入口，经 keyword 受控同步）
 	return (
 		<div className="ref-settings-agent-import-box">
@@ -156,41 +164,44 @@ export function McpMarketView({ shell, installedNames, onInstalled, keyword }: P
 			{error ? <p className="ref-settings-agent-import-error">{error}</p> : null}
 			{searching ? (
 				<MarketGridSkeleton />
-			) : filtered.length > 0 ? (
-				<>
-					<MarketChips options={chipOptions} value={filter || 'all'} onChange={(v) => setFilter(v === 'all' ? '' : v)} />
-					<MarketGrid>
-						{filtered.map((pkg) => {
-							const installed = installedSet.has(pkg.name.toLowerCase());
-							const installing = installingId === pkg.fullName;
-							return (
-								<MarketGridCard
-									key={pkg.fullName}
-									name={pkg.name}
-									description={pkg.description}
-									avatarText={pkg.name}
-									badges={pkg.version ? [pkg.fullName, `v${pkg.version}`] : [pkg.fullName]}
-									action={
-										<button
-											type="button"
-											className={`ref-market-install-btn ${installed ? 'is-installed' : ''}`}
-											disabled={installed || installing}
-											onClick={() => void installPackage(pkg)}
-										>
-											{installed
-												? t('mcp.market.installed')
-												: installing
-													? t('mcp.market.installing')
-													: t('mcp.market.install')}
-										</button>
-									}
-								/>
-							);
-						})}
-					</MarketGrid>
-				</>
 			) : (
-				<MarketEmpty text={t('mcp.market.noResults')} />
+				<>
+					{/* info chips 常驻：筛选结果为空时仅替换网格区域，避免无法切回 */}
+					<MarketChips options={chipOptions} value={filter || 'all'} onChange={(v) => setFilter(v === 'all' ? '' : v)} />
+					{filtered.length > 0 ? (
+						<MarketGrid>
+							{filtered.map((pkg) => {
+								const installed = installedSet.has(pkg.name.toLowerCase());
+								const installing = installingId === pkg.fullName;
+								return (
+									<MarketGridCard
+										key={pkg.fullName}
+										name={pkg.name}
+										description={pkg.description}
+										avatarText={pkg.name}
+										badges={pkg.version ? [pkg.fullName, `v${pkg.version}`] : [pkg.fullName]}
+										action={
+											<button
+												type="button"
+												className={`ref-market-install-btn ${installed ? 'is-installed' : ''}`}
+												disabled={installed || installing}
+												onClick={() => void installPackage(pkg)}
+											>
+												{installed
+													? t('mcp.market.installed')
+													: installing
+														? t('mcp.market.installing')
+														: t('mcp.market.install')}
+											</button>
+										}
+									/>
+								);
+							})}
+						</MarketGrid>
+					) : (
+						<MarketEmpty text={emptyText} />
+					)}
+				</>
 			)}
 		</div>
 	);

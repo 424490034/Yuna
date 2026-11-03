@@ -4494,6 +4494,7 @@ export const messagesEn: Record<string, string> = {
   'market.skeletonAria': 'Loading marketplace',
   'market.empty.hint': 'Type a keyword to search',
   'market.empty.noResults': 'No matching results',
+  'market.empty.installed': 'No installed items yet',
   'market.drop.overlay': 'Release to install',
   'market.drop.hint': 'Skills: .zip / folder · Plugins: folder · MCP: .json',
   'market.drop.typeMismatch': 'File type does not match the current tab, install canceled',

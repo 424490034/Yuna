@@ -35652,6 +35652,17 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   background: var(--void-bg-1);
 }
 
+/* 市场骨架卡内 antd Skeleton 内边距（明暗主题共用） */
+.ref-market-skeleton-card .ant-skeleton {
+  padding: 16px;
+}
+
+/* 市场骨架卡随 antd Skeleton 内容自适应高度，避免内容溢出圆角边框 */
+.ref-market-grid .ref-market-skeleton-card {
+  height: auto;
+  min-height: 108px;
+}
+
 /* 空态文案容器 */
 .ref-market-empty {
   padding: 32px 0;

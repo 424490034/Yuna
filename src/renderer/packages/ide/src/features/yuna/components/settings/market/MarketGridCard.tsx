@@ -3,6 +3,7 @@
  * 三列响应式网格容器与筛选 chips 也在此定义，供三个 tab 复用。
  */
 import type { ReactNode } from 'react';
+import { Skeleton } from 'antd';
 
 /** 通用卡入参 */
 export interface MarketGridCardProps {
@@ -76,7 +77,9 @@ export function MarketGridSkeleton() {
 	return (
 		<div className="ref-market-grid" role="status" aria-label="market-skeleton">
 			{Array.from({ length: 6 }, (_, index) => (
-				<div key={`sk-${index}`} className="ref-market-skeleton-card" aria-hidden />
+				<div key={`sk-${index}`} className="ref-market-skeleton-card">
+					<Skeleton active avatar paragraph={{ rows: 2 }} />
+				</div>
 			))}
 		</div>
 	);

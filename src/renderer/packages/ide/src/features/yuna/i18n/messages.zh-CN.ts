@@ -4394,6 +4394,7 @@ export const messagesZhCN: Record<string, string> = {
   'market.skeletonAria': '市场加载中',
   'market.empty.hint': '输入关键词开始搜索',
   'market.empty.noResults': '未找到匹配结果',
+  'market.empty.installed': '当前还没有已安装的项目',
   'market.drop.overlay': '释放以安装',
   'market.drop.hint': '技能：.zip / 文件夹 · 插件：文件夹 · MCP：.json',
   'market.drop.typeMismatch': '文件类型与当前 tab 不符，已取消安装',

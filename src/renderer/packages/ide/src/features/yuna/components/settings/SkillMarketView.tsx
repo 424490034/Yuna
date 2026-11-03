@@ -197,6 +197,14 @@ export function SkillMarketView({ shell, installedSlugs, onInstalled, keyword }:
 		return results.filter((item) => item.source === filter);
 	}, [results, filter, installedSet]);
 
+	// info 空态文案：已安装筛选 / 搜索无结果 / 初始空态 三态区分
+	const emptyText = useMemo(() => {
+		if (filter === 'installed') {
+			return t('market.empty.installed');
+		}
+		return keyword.trim() ? t('agentSettings.skillsMarketNoResults') : t('agentSettings.skillsMarketEmpty');
+	}, [filter, keyword, t]);
+
 	// info 页内不再渲染搜索框（市场页页头搜索框为唯一入口，经 keyword 受控同步）
 	return (
 		<div className="ref-settings-agent-import-box">
@@ -204,47 +212,44 @@ export function SkillMarketView({ shell, installedSlugs, onInstalled, keyword }:
 			{error ? <p className="ref-settings-agent-import-error">{error}</p> : null}
 			{searching ? (
 				<MarketGridSkeleton />
-			) : filtered.length > 0 ? (
-				<>
-					<MarketChips options={chipOptions} value={filter} onChange={setFilter} />
-					<MarketGrid>
-						{filtered.map((item) => {
-							const installed = isInstalled(item);
-							const installing = installingId === item.installIdentifier;
-							return (
-								<MarketGridCard
-									key={`${item.source}:${item.installIdentifier}`}
-									name={item.name}
-									description={item.description}
-									avatarText={item.name}
-									badges={item.author ? [item.source, item.author] : [item.source]}
-									action={
-										<button
-											type="button"
-											className={`ref-market-install-btn ${installed ? 'is-installed' : ''}`}
-											disabled={installed || installing}
-											onClick={() => void installSkill(item)}
-										>
-											{installed
-												? t('agentSettings.skillsMarketInstalled')
-												: installing
-													? t('agentSettings.skillsMarketInstalling')
-													: t('agentSettings.skillsMarketInstall')}
-										</button>
-									}
-								/>
-							);
-						})}
-					</MarketGrid>
-				</>
 			) : (
-				<MarketEmpty
-					text={
-						keyword.trim()
-							? t('agentSettings.skillsMarketNoResults')
-							: t('agentSettings.skillsMarketEmpty')
-					}
-				/>
+				<>
+					{/* info chips 常驻：筛选结果为空时仅替换网格区域，避免无法切回 */}
+					<MarketChips options={chipOptions} value={filter} onChange={setFilter} />
+					{filtered.length > 0 ? (
+						<MarketGrid>
+							{filtered.map((item) => {
+								const installed = isInstalled(item);
+								const installing = installingId === item.installIdentifier;
+								return (
+									<MarketGridCard
+										key={`${item.source}:${item.installIdentifier}`}
+										name={item.name}
+										description={item.description}
+										avatarText={item.name}
+										badges={item.author ? [item.source, item.author] : [item.source]}
+										action={
+											<button
+												type="button"
+												className={`ref-market-install-btn ${installed ? 'is-installed' : ''}`}
+												disabled={installed || installing}
+												onClick={() => void installSkill(item)}
+											>
+												{installed
+													? t('agentSettings.skillsMarketInstalled')
+													: installing
+														? t('agentSettings.skillsMarketInstalling')
+														: t('agentSettings.skillsMarketInstall')}
+											</button>
+										}
+									/>
+								);
+							})}
+						</MarketGrid>
+					) : (
+						<MarketEmpty text={emptyText} />
+					)}
+				</>
 			)}
 		</div>
 	);
