@@ -34,8 +34,19 @@ describe('resolveSettingsNavRequest 旧导航重定向', () => {
 		}
 	});
 
-	it('6 项沿用导航 id 原样透传（不带 tab）', () => {
-		for (const id of ['general', 'models', 'agents', 'search', 'ecosystem', 'diagnostics']) {
+	it('一级导航 id 原样透传（不带 tab）', () => {
+		for (const id of [
+			'general',
+			'models',
+			'agents',
+			'scheduler',
+			'search',
+			'marketplace',
+			'ecosystem',
+			'tools',
+			'pet',
+			'diagnostics',
+		]) {
 			const target = resolveSettingsNavRequest(id);
 			expect(target.nav).toBe(id);
 			expect(target.tab).toBeUndefined();
@@ -50,7 +61,7 @@ describe('resolveSettingsNavRequest 旧导航重定向', () => {
 
 describe('isKnownSettingsNavRequest 白名单校验', () => {
 	it('接受全部新导航 id', () => {
-		expect(ALL_SETTINGS_NAV_IDS).toHaveLength(8);
+		expect(ALL_SETTINGS_NAV_IDS).toHaveLength(10);
 		for (const id of ALL_SETTINGS_NAV_IDS) {
 			expect(isKnownSettingsNavRequest(id)).toBe(true);
 		}

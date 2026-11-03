@@ -1,0 +1,218 @@
+/**
+ * SchedulerTaskEditorModal — 自主任务新建/编辑弹窗
+ *
+ * 表单包含名称、每日时刻（1-3 个）、站点多选与可选渠道推送目标。
+ */
+
+import { useCallback, useEffect, useMemo } from 'react';
+import { Button, Form, Input, Select, TimePicker } from 'antd';
+import dayjs, { type Dayjs } from 'dayjs';
+import { useI18n } from '../../../i18n';
+import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
+import { ThemeModal } from '../codeCli/dialogs/configEdit.styles';
+import type {
+  SchedulerPushTargetOption,
+  SchedulerTaskSaveInput,
+  SchedulerTaskView,
+} from './schedulerClient';
+import { buildTargetKey, findTargetByKey } from './schedulerViewModel';
+
+/** 表单值 */
+interface EditorFormValues {
+  /** 任务名称 */
+  name: string;
+  /** 每日时刻 */
+  times: Dayjs[];
+  /** 站点 */
+  sites: string[];
+  /** 推送目标 key */
+  pushTargetKey?: string;
+}
+
+/** 弹窗属性 */
+export interface SchedulerTaskEditorModalProps {
+  /** 是否打开 */
+  open: boolean;
+  /** 编辑中的任务（空表示新建） */
+  task: SchedulerTaskView | null;
+  /** 可选推送目标 */
+  targets: SchedulerPushTargetOption[];
+  /** 保存中 */
+  saving: boolean;
+  /** 取消 */
+  onCancel: () => void;
+  /** 提交 */
+  onSubmit: (input: SchedulerTaskSaveInput) => void;
+}
+
+/** 站点选项 */
+function buildSiteOptions(t: (key: string) => string): Array<{ value: string; label: string }> {
+  return [
+    { value: 'zhihu-hot', label: t('settings.scheduler.siteZhihu') },
+    { value: 'bilibili-hot', label: t('settings.scheduler.siteBilibili') },
+  ];
+}
+
+/** 默认表单值 */
+function buildDefaultValues(): EditorFormValues {
+  return {
+    name: '',
+    times: [dayjs().hour(10).minute(0).second(0)],
+    sites: ['zhihu-hot'],
+  };
+}
+
+/** 任务转表单值 */
+function buildValuesFromTask(task: SchedulerTaskView): EditorFormValues {
+  const times = task.times
+    .map((value) => dayjs(`2000-01-01T${value}:00`))
+    .filter((value) => value.isValid());
+  return {
+    name: task.name,
+    times: times.length > 0 ? times : buildDefaultValues().times,
+    sites: task.sites,
+    ...(task.pushTarget ? { pushTargetKey: buildTargetKey(task.pushTarget) } : {}),
+  };
+}
+
+/** 自主任务编辑弹窗 */
+export function SchedulerTaskEditorModal({
+  open,
+  task,
+  targets,
+  saving,
+  onCancel,
+  onSubmit,
+}: SchedulerTaskEditorModalProps) {
+  const { t } = useI18n();
+  const [form] = Form.useForm<EditorFormValues>();
+  const siteOptions = useMemo(() => buildSiteOptions(t), [t]);
+  const targetOptions = useMemo(
+    () =>
+      targets.map((target) => ({
+        value: buildTargetKey(target),
+        label: target.label,
+      })),
+    [targets],
+  );
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    form.setFieldsValue(task ? buildValuesFromTask(task) : buildDefaultValues());
+  }, [open, task, form]);
+
+  /** 提交表单 */
+  const handleFinish = useCallback(
+    (values: EditorFormValues) => {
+      onSubmit({
+        ...(task ? { id: task.id } : {}),
+        name: values.name.trim(),
+        times: values.times.map((value) => value.format('HH:mm')),
+        sites: values.sites,
+        pushTarget: findTargetByKey(values.pushTargetKey, targets),
+      });
+    },
+    [onSubmit, task, targets],
+  );
+
+  return (
+    <ThemeModal
+      open={open}
+      title={task ? t('settings.scheduler.editTitle') : t('settings.scheduler.createTitle')}
+      onCancel={onCancel}
+      onOk={() => form.submit()}
+      okText={t('settings.scheduler.save')}
+      cancelText={t('common.cancel')}
+      confirmLoading={saving}
+      width={640}
+      getContainer={getYunaRootPopupContainer}
+    >
+      <Form form={form} layout="vertical" onFinish={handleFinish} preserve={false}>
+        <Form.Item
+          name="name"
+          label={t('settings.scheduler.name')}
+          rules={[{ required: true, whitespace: true, message: t('settings.scheduler.name') }]}
+        >
+          <Input
+            maxLength={60}
+            placeholder={t('settings.scheduler.namePlaceholder')}
+          />
+        </Form.Item>
+
+        <Form.Item label={t('settings.scheduler.times')}>
+          <Form.List
+            name="times"
+            rules={[
+              {
+                validator: async (_rule, value: Dayjs[]) => {
+                  if (!Array.isArray(value) || value.length === 0) {
+                    throw new Error(t('settings.scheduler.timesRequired'));
+                  }
+                },
+              },
+            ]}
+          >
+            {(fields, { add, remove }, { errors }) => (
+              <div className="ref-scheduler-time-list">
+                {fields.map((field) => (
+                  <div className="ref-scheduler-time-row" key={field.key}>
+                    <Form.Item
+                      name={field.name}
+                      rules={[{ required: true, message: t('settings.scheduler.timesRequired') }]}
+                      className="ref-scheduler-time-item"
+                    >
+                      <TimePicker
+                        format="HH:mm"
+                        minuteStep={5}
+                        needConfirm={false}
+                        className="ref-scheduler-time-input"
+                      />
+                    </Form.Item>
+                    <Button
+                      type="text"
+                      danger
+                      disabled={fields.length <= 1}
+                      onClick={() => remove(field.name)}
+                    >
+                      {t('settings.scheduler.removeTime')}
+                    </Button>
+                  </div>
+                ))}
+                <Button
+                  type="dashed"
+                  disabled={fields.length >= 3}
+                  onClick={() => add(dayjs().hour(10).minute(0).second(0))}
+                >
+                  {t('settings.scheduler.addTime')}
+                </Button>
+                <Form.ErrorList errors={errors} />
+              </div>
+            )}
+          </Form.List>
+          <div className="ref-settings-field-hint">{t('settings.scheduler.timesHint')}</div>
+        </Form.Item>
+
+        <Form.Item
+          name="sites"
+          label={t('settings.scheduler.sites')}
+          rules={[{ required: true, message: t('settings.scheduler.sitesRequired') }]}
+        >
+          <Select mode="multiple" options={siteOptions} className="ref-scheduler-select" />
+        </Form.Item>
+        <div className="ref-settings-field-hint">{t('settings.scheduler.sitesHint')}</div>
+
+        <Form.Item name="pushTargetKey" label={t('settings.scheduler.pushTarget')}>
+          <Select
+            allowClear
+            options={targetOptions}
+            placeholder={t('settings.scheduler.pushNone')}
+            className="ref-scheduler-select"
+          />
+        </Form.Item>
+        <div className="ref-settings-field-hint">{t('settings.scheduler.pushHint')}</div>
+      </Form>
+    </ThemeModal>
+  );
+}

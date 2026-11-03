@@ -35886,3 +35886,130 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   font-size: 12px;
   color: var(--void-status-danger-text);
 }
+
+/* 自主任务：面板与列表 */
+.ref-scheduler-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ref-scheduler-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ref-scheduler-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ref-scheduler-card {
+  margin-bottom: 0;
+}
+
+.ref-scheduler-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--void-fg-2);
+  line-height: 1.6;
+}
+
+.ref-scheduler-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--void-border);
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--void-fg-2);
+}
+
+.ref-scheduler-chip.is-running {
+  color: var(--void-accent);
+  border-color: var(--void-accent);
+}
+
+.ref-scheduler-chip.is-ok {
+  color: var(--void-status-success);
+  border-color: var(--void-status-success);
+}
+
+.ref-scheduler-chip.is-error {
+  color: var(--void-status-danger);
+  border-color: var(--void-status-danger);
+}
+
+.ref-scheduler-chip.is-warn {
+  color: var(--void-status-warning);
+  border-color: var(--void-status-warning);
+}
+
+.ref-scheduler-error {
+  padding: 8px 12px;
+  border: 1px solid var(--void-status-danger);
+  border-radius: var(--void-radius-lg);
+  font-size: 12px;
+  color: var(--void-status-danger-text);
+}
+
+.ref-scheduler-error-text {
+  color: var(--void-status-danger-text);
+}
+
+.ref-scheduler-empty {
+  padding: 20px 16px;
+  border: 1px dashed var(--void-border);
+  border-radius: var(--void-radius-lg);
+  font-size: 12px;
+  color: var(--void-fg-3);
+  text-align: center;
+  line-height: 1.6;
+}
+
+.ref-scheduler-result {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--void-border-soft);
+  font-size: 12px;
+  color: var(--void-fg-2);
+  line-height: 1.6;
+}
+
+.ref-scheduler-result-text {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--void-fg-3);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 自主任务：编辑弹窗字段 */
+.ref-scheduler-time-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-scheduler-time-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ref-scheduler-time-item {
+  margin-bottom: 0;
+}
+
+.ref-scheduler-time-input,
+.ref-scheduler-select {
+  min-width: 220px;
+}

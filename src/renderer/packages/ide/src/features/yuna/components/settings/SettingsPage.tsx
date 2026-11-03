@@ -28,6 +28,9 @@ const SettingsAgentPanel = lazy(() =>
 const SettingsDiagnosticsPanel = lazy(() =>
 	import('./SettingsDiagnosticsPanel').then((m) => ({ default: m.SettingsDiagnosticsPanel })),
 );
+const SchedulerSettingsPanel = lazy(() =>
+	import('./scheduler/SchedulerSettingsPanel').then((m) => ({ default: m.SchedulerSettingsPanel })),
+);
 
 type NavItem = { id: SettingsNavId; label: string };
 
@@ -36,6 +39,7 @@ const NAV_TITLE_KEY: Record<SettingsNavId, string> = {
 	general: 'settings.title.general',
 	models: 'settings.title.models',
 	agents: 'settings.title.agents',
+	scheduler: 'settings.title.scheduler',
 	search: 'settings.title.search',
 	marketplace: 'settings.title.marketplace',
 	ecosystem: 'settings.title.ecosystem',
@@ -99,6 +103,16 @@ function IconShieldNav({ className }: { className?: string }) {
 		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
 			<path d="M12 3 5 6v5c0 4.5 2.7 8.6 7 10 4.3-1.4 7-5.5 7-10V6l-7-3Z" strokeLinecap="round" strokeLinejoin="round" />
 			<path d="m9.5 12 2 2 3.5-4" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
+/** 自主任务图标（时钟） */
+function IconClockNav({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<circle cx="12" cy="12" r="8.5" />
+			<path d="M12 7.5V12l3 2" strokeLinecap="round" strokeLinejoin="round" />
 		</svg>
 	);
 }
@@ -183,6 +197,8 @@ function navIcon(id: SettingsNavId) {
 			return <IconChip />;
 		case 'agents':
 			return <IconShieldNav />;
+		case 'scheduler':
+			return <IconClockNav />;
 		case 'search':
 			return <IconSearchNav />;
 		case 'marketplace':
@@ -469,6 +485,12 @@ export function SettingsPage({
 									modelEntries={modelEntries}
 									modelProviders={modelProviders}
 								/>
+							) : null}
+
+							{nav === 'scheduler' ? (
+								<Suspense fallback={<SettingsPanelSkeleton />}>
+									<SchedulerSettingsPanel />
+								</Suspense>
 							) : null}
 
 							{nav === 'search' ? (
