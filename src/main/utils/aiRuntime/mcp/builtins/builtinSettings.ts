@@ -30,26 +30,6 @@ export interface MemoryBuiltinSettings {
   graphFilePath: string;
 }
 
-// info Brave Search 设置
-export interface BraveSearchBuiltinSettings {
-  // info Brave Search API Key
-  apiKey: string;
-}
-
-// info Dify Knowledge 设置
-export interface DifyKnowledgeBuiltinSettings {
-  // info Dify API Key
-  apiKey: string;
-  // info Dify API 地址
-  apiHost: string;
-}
-
-// info DiDi MCP 设置
-export interface DiDiMcpBuiltinSettings {
-  // info 滴滴出行 API Key
-  apiKey: string;
-}
-
 // info 内置 server 全局设置
 export interface BuiltinMcpSettings {
   // info 文件系统设置
@@ -58,12 +38,6 @@ export interface BuiltinMcpSettings {
   fetch: FetchBuiltinSettings;
   // info 记忆设置
   memory: MemoryBuiltinSettings;
-  // info Brave 搜索设置
-  braveSearch: BraveSearchBuiltinSettings;
-  // info Dify 知识库设置
-  difyKnowledge: DifyKnowledgeBuiltinSettings;
-  // info 滴滴出行设置
-  didiMcp: DiDiMcpBuiltinSettings;
   // info 按需启用的内置 server builtinId 列表（autoStart=false 的 server 由用户显式启用）
   onDemandEnabled: string[];
 }
@@ -120,16 +94,6 @@ export function defaultBuiltinMcpSettings(): BuiltinMcpSettings {
     memory: {
       graphFilePath: '',
     },
-    braveSearch: {
-      apiKey: '',
-    },
-    difyKnowledge: {
-      apiKey: '',
-      apiHost: '',
-    },
-    didiMcp: {
-      apiKey: '',
-    },
     onDemandEnabled: [],
   };
 }
@@ -147,9 +111,6 @@ const builtinSettingsPatchSchema = z
       })
       .optional(),
     memory: z.object({ graphFilePath: z.string() }).optional(),
-    braveSearch: z.object({ apiKey: z.string() }).optional(),
-    difyKnowledge: z.object({ apiKey: z.string(), apiHost: z.string() }).optional(),
-    didiMcp: z.object({ apiKey: z.string() }).optional(),
     // info 按需启用列表：仅接受字符串数组，非数组时整份 patch 校验失败
     onDemandEnabled: z.array(z.string()).optional(),
   })
@@ -169,15 +130,6 @@ function mergeSettings(
   }
   if (patch.memory) {
     Object.assign(merged.memory, patch.memory);
-  }
-  if (patch.braveSearch) {
-    Object.assign(merged.braveSearch, patch.braveSearch);
-  }
-  if (patch.difyKnowledge) {
-    Object.assign(merged.difyKnowledge, patch.difyKnowledge);
-  }
-  if (patch.didiMcp) {
-    Object.assign(merged.didiMcp, patch.didiMcp);
   }
   if (patch.onDemandEnabled) {
     // info 数组整体替换并去重，保持启用顺序稳定

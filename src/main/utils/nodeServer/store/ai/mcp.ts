@@ -395,15 +395,23 @@ class McpServerStoreClass extends ListModel {
   // info 修复:builtinId 已存在但 name/serverId 与 seed 不一致时更新(修复旧版内置 server 存量残留)
   async ensureBuiltinServers(defs: BuiltinSeedRow[]): Promise<string[]> {
     const existing = await this.getAll();
+    const seedServerIds = new Set<string>(defs.map((def) => def.serverId));
+    const seedBuiltinIds = new Set<string>(defs.map((def) => def.builtinId));
+    // info 存量内置行索引：builtinId 为主键，serverId 为兜底键（覆盖 yuna-tools 等历史 builtinId 漂移行）
+    const builtinRows = existing.filter((s) => s.isBuiltin);
     const existingByBuiltinId = new Map(
-      existing.filter((s) => s.isBuiltin).map((s) => [s.builtinId, s] as const),
+      builtinRows.map((s) => [s.builtinId, s] as const),
+    );
+    const existingByServerId = new Map(
+      builtinRows.map((s) => [s.id, s] as const),
     );
     const added: string[] = [];
     const updated: string[] = [];
     const now = +new Date();
 
     for (const def of defs) {
-      const current = existingByBuiltinId.get(def.builtinId);
+      // info 优先按 builtinId 匹配，未命中再按确定性 serverId 兜底（历史行 builtinId 可能为旧值）
+      const current = existingByBuiltinId.get(def.builtinId) ?? existingByServerId.get(def.serverId);
       if (!current) {
         // info builtinId 不存在:插入新行
         const data = {
@@ -479,28 +487,37 @@ class McpServerStoreClass extends ListModel {
       }
     }
 
-    // info 遗留内置行物理删除：builtinId 已不在当前 seed 的行没有工厂与连接路径，
+    // info 废弃内置行物理删除：builtinId 与 serverId 均已不在当前 seed 的行没有工厂与连接路径，
     // info 内置保护又禁止手动连接/删除，只会以「未创建且不可连接」永久占据活跃名单逐轮告警
-    // info（如已被替代的旧内置 server）。seed 加载失败（defs 为空）时跳过，防误删全部内置行
+    // info（如 brave-search/dify-knowledge/didi-mcp 等已下线内置 server）。
+    // info 保留规则（确定性清单推导，基于 seed 参数）：builtinId 命中 seed 即保留，
+    // info 覆盖 yuna-tools 等历史 builtinId 与现值不一致的行；serverId 命中 seed 确定性 id 也保留，
+    // info 覆盖 builtinId 丢失/漂移的存量行；非 builtin. 前缀确定性 id 的内置行视为废弃候选。
+    // info seed 加载失败（defs 为空）时跳过，防误删全部内置行
     if (defs.length > 0) {
-      const seedBuiltinIds = new Set<string>(defs.map((def) => def.builtinId));
       for (const row of existing) {
+        // info 非内置行（用户自建/导入）不参与清理
         if (!row.isBuiltin) {
           continue;
         }
+        // info builtinId 命中当前 seed：正常行保留
         if (row.builtinId && seedBuiltinIds.has(row.builtinId)) {
+          continue;
+        }
+        // info serverId 命中 seed 确定性 id：历史 builtinId 漂移行保留
+        if (seedServerIds.has(row.id)) {
           continue;
         }
         try {
           await this.deleteSql({ name: this.modelKey, where: ['serverId', row.id] });
           // eslint-disable-next-line no-console
           console.info(
-            `[McpServerStore] 已删除遗留内置 server: ${row.name} (${row.builtinId ?? '<无 builtinId>'})`,
+            `[McpServerStore] 已删除废弃内置 server: ${row.name} (${row.builtinId ?? '<无 builtinId>'})`,
           );
         } catch (err) {
           // eslint-disable-next-line no-console
           console.error(
-            `[McpServerStore] 遗留内置 server 删除失败 ${row.name}: ${err instanceof Error ? err.message : String(err)}`,
+            `[McpServerStore] 废弃内置 server 删除失败 ${row.name}: ${err instanceof Error ? err.message : String(err)}`,
           );
         }
       }

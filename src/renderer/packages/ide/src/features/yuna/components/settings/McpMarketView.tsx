@@ -1,10 +1,13 @@
 /**
- * McpMarketView — 设置页 MCP 市场内联面板（透传宿主 npm 搜索市场）
+ * McpMarketView — 市场页 MCP 市场视图（透传宿主 npm 搜索市场）
  * 数据链：shell.invoke(mcp:marketSearch) → 宿主 /mcp/npm-search（npm registry MCP 包搜索）
  * 安装链：shell.invoke(mcp:marketInstall) → 宿主 /mcp/add-server（stdio npx 直装，落宿主全局库）
+ * 展示层：通用网格卡（MarketGridCard + 三列响应式网格 + chips 筛选沿用 scope 快捷标签）
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
+import { MarketChips, MarketEmpty, MarketGrid, MarketGridCard, MarketGridSkeleton } from './market/MarketGridCard';
+import type { MarketChipOption } from './market/MarketGridCard';
 
 /** npm MCP 包搜索结果条目（与宿主 McpNpmSearch 返回形状一致） */
 interface NpmPackageItem {
@@ -29,6 +32,8 @@ type Props = {
 	installedNames: string[];
 	/** 安装成功回调（父级刷新 MCP 列表） */
 	onInstalled: () => void;
+	/** 受控搜索关键词（市场页页头搜索框唯一入口） */
+	keyword: string;
 };
 
 /** scope 快捷标签（与宿主市场面板一致） */
@@ -39,17 +44,17 @@ const SCOPE_OPTIONS: ReadonlyArray<{ label: string; value: string }> = [
 	{ label: '*', value: '' },
 ];
 
-/** MCP 市场面板组件 */
-export function McpMarketView({ shell, installedNames, onInstalled }: Props) {
+/** MCP 市场视图组件 */
+export function McpMarketView({ shell, installedNames, onInstalled, keyword }: Props) {
 	const { t } = useI18n();
-	// info 搜索关键词（默认 @modelcontextprotocol，与宿主市场一致）
-	const [keyword, setKeyword] = useState('@modelcontextprotocol');
 	// info 搜索结果列表
 	const [results, setResults] = useState<NpmPackageItem[]>([]);
 	// info 搜索中状态
 	const [searching, setSearching] = useState(false);
 	// info 搜索/安装错误
 	const [error, setError] = useState<string | null>(null);
+	// info 当前筛选值（'' 表示全部）
+	const [filter, setFilter] = useState('');
 	// info 安装中的包 fullName（per-item loading）
 	const [installingId, setInstallingId] = useState<string | null>(null);
 	// info 已安装 name 集合（小写比较）
@@ -118,70 +123,74 @@ export function McpMarketView({ shell, installedNames, onInstalled }: Props) {
 		}
 	};
 
+	// info chips 选项：全部 / 已安装 + npm scope 快捷标签
+	const chipOptions = useMemo<MarketChipOption[]>(
+		() => [
+			{ value: 'all', label: t('market.chip.all') },
+			{ value: 'installed', label: t('market.chip.installed') },
+			...SCOPE_OPTIONS
+				.filter((opt) => opt.value !== '')
+				.map((opt) => ({ value: opt.value, label: opt.label })),
+		],
+		[t],
+	);
+
+	// info 筛选后的结果（chip 单选即时过滤）
+	const filtered = useMemo(() => {
+		if (!filter) {
+			return results;
+		}
+		if (filter === 'all') {
+			return results;
+		}
+		if (filter === 'installed') {
+			return results.filter((pkg) => installedSet.has(pkg.name.toLowerCase()));
+		}
+		return results.filter((pkg) => pkg.scope === filter || pkg.fullName.startsWith(filter));
+	}, [results, filter, installedSet]);
+
+	// info 页内不再渲染搜索框（市场页页头搜索框为唯一入口，经 keyword 受控同步）
 	return (
 		<div className="ref-settings-agent-import-box">
-			<label className="ref-settings-field">
-				<span>{t('mcp.market.searchPh')}</span>
-				<input
-					type="text"
-					value={keyword}
-					onChange={(e) => setKeyword(e.target.value)}
-					placeholder={t('mcp.market.searchPh')}
-				/>
-			</label>
-			<div className="ref-settings-plugins-badge-row">
-				{SCOPE_OPTIONS.map((opt) => (
-					<button
-						key={opt.label}
-						type="button"
-						className="ref-settings-agent-market-source"
-						onClick={() => setKeyword(opt.value)}
-					>
-						{opt.label}
-					</button>
-				))}
-			</div>
 			<p className="ref-settings-agent-section-desc">{t('mcp.market.hint')}</p>
 			{error ? <p className="ref-settings-agent-import-error">{error}</p> : null}
 			{searching ? (
-				<p className="ref-settings-agent-empty">{t('mcp.market.searching')}</p>
-			) : results.length > 0 ? (
-				<ul className="ref-settings-agent-skill-disk-list">
-					{results.map((pkg) => {
-						const installed = installedSet.has(pkg.name.toLowerCase());
-						const installing = installingId === pkg.fullName;
-						return (
-							<li key={pkg.fullName} className="ref-settings-agent-skill-disk-card">
-								<div className="ref-settings-agent-skill-disk-main">
-									<div className="ref-settings-plugins-badge-row">
-										<span className="ref-settings-agent-market-source">{pkg.fullName}</span>
-										{pkg.version ? (
-											<span className="ref-settings-agent-market-source">v{pkg.version}</span>
-										) : null}
-									</div>
-									<div className="ref-settings-agent-skill-disk-title">{pkg.name}</div>
-									<div className="ref-settings-agent-skill-disk-desc">{pkg.description}</div>
-								</div>
-								<div className="ref-settings-agent-skill-disk-actions">
-									<button
-										type="button"
-										className="ref-settings-agent-new-btn ref-settings-agent-new-btn--secondary"
-										disabled={installed || installing}
-										onClick={() => void installPackage(pkg)}
-									>
-										{installed
-											? t('mcp.market.installed')
-											: installing
-												? t('mcp.market.installing')
-												: t('mcp.market.install')}
-									</button>
-								</div>
-							</li>
-						);
-					})}
-				</ul>
+				<MarketGridSkeleton />
+			) : filtered.length > 0 ? (
+				<>
+					<MarketChips options={chipOptions} value={filter || 'all'} onChange={(v) => setFilter(v === 'all' ? '' : v)} />
+					<MarketGrid>
+						{filtered.map((pkg) => {
+							const installed = installedSet.has(pkg.name.toLowerCase());
+							const installing = installingId === pkg.fullName;
+							return (
+								<MarketGridCard
+									key={pkg.fullName}
+									name={pkg.name}
+									description={pkg.description}
+									avatarText={pkg.name}
+									badges={pkg.version ? [pkg.fullName, `v${pkg.version}`] : [pkg.fullName]}
+									action={
+										<button
+											type="button"
+											className={`ref-market-install-btn ${installed ? 'is-installed' : ''}`}
+											disabled={installed || installing}
+											onClick={() => void installPackage(pkg)}
+										>
+											{installed
+												? t('mcp.market.installed')
+												: installing
+													? t('mcp.market.installing')
+													: t('mcp.market.install')}
+										</button>
+									}
+								/>
+							);
+						})}
+					</MarketGrid>
+				</>
 			) : (
-				<p className="ref-settings-agent-empty">{t('mcp.market.noResults')}</p>
+				<MarketEmpty text={t('mcp.market.noResults')} />
 			)}
 		</div>
 	);

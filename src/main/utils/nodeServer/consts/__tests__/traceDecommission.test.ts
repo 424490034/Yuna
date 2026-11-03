@@ -79,26 +79,26 @@ describe('旧 Trace 下线', () => {
     }
   });
 
-  // info 渲染侧不得再引用旧 Trace hook，设置页也不得保留 Trace Tab
-  it('不应保留旧 Trace 引用', () => {
-    const sessionsApiSource = read('src/renderer/src/apis/ai/sessions.ts');
-    const settingsPageSource = read(
-      'src/renderer/src/features/ai/pages/TraceSettings/index.tsx',
-    );
-
-    expect(sessionsApiSource).not.toContain('useGetSessionTraceId');
-    expect(settingsPageSource).not.toContain('链路追踪');
-    expect(settingsPageSource).not.toContain('TraceDebugCard');
+  // info 设置页已随九页面下线整目录删除，只断言目录不存在
+  it('TraceSettings 页面目录不应存在', () => {
+    expect(
+      exists('src/renderer/src/features/ai/pages/TraceSettings'),
+    ).toBe(false);
   });
 
-  // info observability 共享底座与保留页签不随旧 Trace 下线
-  it('应保留 observability 底座与其余设置页签', () => {
+  // info 渲染侧不得再引用旧 Trace hook
+  it('不应保留旧 Trace 引用', () => {
+    const sessionsApiSource = read('src/renderer/src/apis/ai/sessions.ts');
+
+    expect(sessionsApiSource).not.toContain('useGetSessionTraceId');
+  });
+
+  // info observability 共享底座不随旧 Trace 下线
+  it('应保留 observability 底座', () => {
     const retainedFiles = [
       'src/main/utils/aiRuntime/observability/index.ts',
       'src/main/utils/aiRuntime/observability/runtime/NodeTraceService.ts',
       'src/main/utils/aiRuntime/observability/storage/TraceStorageService.ts',
-      'src/renderer/src/features/ai/pages/TraceSettings/components/WebSearchSettings.tsx',
-      'src/renderer/src/features/ai/pages/TraceSettings/components/FileProcessingTabContent.tsx',
     ];
 
     for (const file of retainedFiles) {

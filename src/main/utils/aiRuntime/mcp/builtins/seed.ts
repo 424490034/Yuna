@@ -68,31 +68,6 @@ export const BUILTIN_SEED: BuiltinSeedRow[] = [
     autoApproveTools: [],
   },
   {
-    builtinId: 'builtin.brave-search',
-    serverId: buildServerId('brave-search'),
-    name: 'brave-search',
-    displayName: 'Brave 搜索',
-    autoApproveTools: ['brave_web_search', 'brave_local_search'],
-  },
-  {
-    builtinId: 'builtin.dify-knowledge',
-    serverId: buildServerId('dify-knowledge'),
-    name: 'dify-knowledge',
-    displayName: 'Dify 知识库',
-    // info 需配置 DIFY_KEY 等密钥,默认不注册,由用户显式启用
-    autoStart: false,
-    autoApproveTools: [],
-  },
-  {
-    builtinId: 'builtin.didi-mcp',
-    serverId: buildServerId('didi-mcp'),
-    name: 'didi-mcp',
-    displayName: '滴滴出行',
-    // info 需配置 DIDI_API_KEY 密钥,默认不注册,由用户显式启用
-    autoStart: false,
-    autoApproveTools: [],
-  },
-  {
     builtinId: 'builtin.browser',
     serverId: buildServerId('browser'),
     name: 'browser',

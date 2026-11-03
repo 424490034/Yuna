@@ -1,0 +1,132 @@
+/**
+ * MarketGridCard — 市场页通用卡片（图标徽章 + 名称 + 描述 + 来源徽标 + 操作按钮插槽）。
+ * 三列响应式网格容器与筛选 chips 也在此定义，供三个 tab 复用。
+ */
+import type { ReactNode } from 'react';
+
+/** 通用卡入参 */
+export interface MarketGridCardProps {
+	/** 名称 */
+	name: string;
+	/** 描述（两行截断） */
+	description?: string;
+	/** 徽章图标字符（类型首字符兜底） */
+	avatarText?: string;
+	/** 来源徽标文本列表 */
+	badges?: string[];
+	/** 是否使用警示徽标色调（冲突提示） */
+	badgeWarn?: boolean;
+	/** 操作按钮插槽（右侧纵向居中） */
+	action?: ReactNode;
+	/** 附加类名（如安装中态） */
+	className?: string;
+}
+
+/** 市场通用卡片 */
+export function MarketGridCard({
+	name,
+	description,
+	avatarText,
+	badges,
+	badgeWarn = false,
+	action,
+	className,
+}: MarketGridCardProps) {
+	return (
+		<div className={`ref-market-card ${className ?? ''}`}>
+			<div className="ref-market-card-head">
+				<span className="ref-market-card-avatar" aria-hidden>
+					{(avatarText || name).charAt(0).toUpperCase()}
+				</span>
+				<span className="ref-market-card-name" title={name}>
+					{name}
+				</span>
+				{action ? <span className="ref-market-card-action">{action}</span> : null}
+			</div>
+			{description ? <p className="ref-market-card-desc">{description}</p> : null}
+			{badges && badges.length > 0 ? (
+				<div className="ref-market-card-badges">
+					{badges.map((badge) => (
+						<span
+							key={badge}
+							className={`ref-market-badge ${badgeWarn ? 'ref-market-badge--warn' : ''}`}
+						>
+							{badge}
+						</span>
+					))}
+				</div>
+			) : null}
+		</div>
+	);
+}
+
+/** 卡片网格容器入参 */
+export interface MarketGridProps {
+	/** 卡片列表（已是筛选/搜索后的最终列表） */
+	children: ReactNode;
+}
+
+/** 三列响应式网格容器（≥1200 三列 / 800-1200 两列 / <800 单列） */
+export function MarketGrid({ children }: MarketGridProps) {
+	return <div className="ref-market-grid">{children}</div>;
+}
+
+/** 三列骨架卡（加载态占位，6 张） */
+export function MarketGridSkeleton() {
+	return (
+		<div className="ref-market-grid" role="status" aria-label="market-skeleton">
+			{Array.from({ length: 6 }, (_, index) => (
+				<div key={`sk-${index}`} className="ref-market-skeleton-card" aria-hidden />
+			))}
+		</div>
+	);
+}
+
+/** 筛选 chip 定义 */
+export interface MarketChipOption {
+	/** chip 值 */
+	value: string;
+	/** 展示文本 */
+	label: string;
+}
+
+/** chips 行入参 */
+export interface MarketChipsProps {
+	/** chip 选项列表 */
+	options: MarketChipOption[];
+	/** 当前选中值 */
+	value: string;
+	/** 选中变更回调 */
+	onChange: (next: string) => void;
+}
+
+/** 筛选 chips 行（单选即时过滤） */
+export function MarketChips({ options, value, onChange }: MarketChipsProps) {
+	return (
+		<div className="ref-market-chips" role="tablist">
+			{options.map((option) => (
+				<button
+					key={option.value}
+					type="button"
+					role="tab"
+					aria-selected={value === option.value}
+					className={`ref-market-chip ${value === option.value ? 'is-active' : ''}`}
+					onClick={() => onChange(option.value)}
+				>
+					{option.label}
+				</button>
+			))}
+		</div>
+	);
+}
+
+/** 空态文案入参 */
+export interface MarketEmptyProps {
+	/** 空态主文案 */
+	text: string;
+}
+
+/** 空态容器 */
+export function MarketEmpty({ text }: MarketEmptyProps) {
+	return <div className="ref-market-empty">{text}</div>;
+}

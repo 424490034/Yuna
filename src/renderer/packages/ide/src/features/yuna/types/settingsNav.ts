@@ -12,12 +12,13 @@ import type { AppAppearanceSettings } from '../utils/appearanceSettings';
 import type { CapabilitySettings } from '../../../../../../../shared/ide/capabilitySettings';
 import type { StartupWindowPreference } from '../utils/preferencesSettings';
 
-/** 设置页导航 id（多 tab 整合后的 8 个一级导航） */
+/** 设置页导航 id（多 tab 整合后的 9 个一级导航） */
 export type SettingsNavId =
   | 'general'
   | 'models'
   | 'agents'
   | 'search'
+  | 'marketplace'
   | 'ecosystem'
   | 'tools'
   | 'pet'
@@ -29,6 +30,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'models',
   'agents',
   'search',
+  'marketplace',
   'ecosystem',
   'tools',
   'pet',

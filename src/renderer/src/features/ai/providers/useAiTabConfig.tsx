@@ -15,7 +15,7 @@ type AiTabConfig = {
 };
 
 const InitialAiTabConfig: AiTabConfig = {
-  activeTabKey: AiKeys.Media,
+  activeTabKey: AiKeys.CodeCli,
   onUpdateTabKey: () => {},
   wnapp: {} as DefIcon,
 };
@@ -25,8 +25,9 @@ const AiTabConfigContext = React.createContext(InitialAiTabConfig);
 export const AiTabConfigProvider = ({ children }: AiTabConfigProviderProps) => {
   const wnapp = useSelector((state: AllReducers) => state.apps.aiAgent);
 
+  // info 默认打开编码 CLI 页签
   const [activeTabKey, setActiveTabKey] = useState<AiKeys>(
-    AiKeys.Media,
+    AiKeys.CodeCli,
   );
 
   const handleUpdateTabKey = useCallback((tabKey: AiKeys) => {

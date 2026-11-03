@@ -22,93 +22,14 @@ export enum NodeIPCServerUrl {
   AIAudioTTS = '/ai/audio/tts',
   AIAudioSTT = '/ai/audio/stt',
   AIAudioSTTEndpoint = '/ai/audio/sttEndpoint',
-  AIAudioEnhancePrompt = '/ai/audio/enhancePrompt',
 
-  // info AI图片生成接口
-  AIImageEnhancePrompt = '/ai/image/enhancePrompt',
-  AIImageOpenAIGenerate = '/ai/image/openai/generate',
-  AIImageMidjourneyImagine = '/ai/image/midjourney/imagine',
-  AIImageMidjourneyAction = '/ai/image/midjourney/action',
-  AIImageMidjourneyBlend = '/ai/image/midjourney/blend',
-  AIImageMidjourneyDescribe = '/ai/image/midjourney/describe',
-  AIImageMidjourneyGetTask = '/ai/image/midjourney/getTask',
-  AIImageFluxGenerate = '/ai/image/flux/generate',
-  AIImageFluxGetTask = '/ai/image/flux/getTask',
-  AIImageSeedreamGenerate = '/ai/image/seedream/generate',
-  AIImageSeedreamGetTask = '/ai/image/seedream/getTask',
-
-  // info AI视频生成接口
-  AIVideoEnhancePrompt = '/ai/video/enhancePrompt',
-  AIVideoSoraGenerate = '/ai/video/sora/generate',
-  AIVideoKlingText2Video = '/ai/video/kling/text2video',
-  AIVideoKlingImage2Video = '/ai/video/kling/image2video',
-  AIVideoKlingGetTask = '/ai/video/kling/getTask',
-  AIVideoVeoGenerate = '/ai/video/veo/generate',
-  AIVideoVeoGetTask = '/ai/video/veo/getTask',
-  AIVideoSeedanceGenerate = '/ai/video/seedance/generate',
-  AIVideoSeedanceGetTask = '/ai/video/seedance/getTask',
-
-  // info AI音乐生成接口
-  AIMusicSunoGenerateMusic = '/ai/music/suno/generateMusic',
-  AIMusicSunoGenerateLyrics = '/ai/music/suno/generateLyrics',
-  AIMusicSunoUploadAudio = '/ai/music/suno/uploadAudio',
-  AIMusicSunoConcatMusic = '/ai/music/suno/concatMusic',
-  AIMusicSunoGetTask = '/ai/music/suno/getTask',
-  AIMusicSunoGetFeed = '/ai/music/suno/getFeed',
-  AIMusicSunoFetchTasks = '/ai/music/suno/fetchTasks',
-
-  // info AI 通用会话管理（featureType 区分 Edge/Terminal/Desktop/Wallpaper）
+  // info AI会话管理（featureType 区分 Edge/Terminal/Desktop/Wallpaper）
   AISessionsList = '/ai/sessions/list',
   AISessionsGet = '/ai/sessions/get',
   AISessionsCreate = '/ai/sessions/create',
   AISessionsRename = '/ai/sessions/rename',
   AISessionsClear = '/ai/sessions/clear',
   AISessionsClearAll = '/ai/sessions/clearAll',
-
-  // info AI媒体模块 - 图片（会话/消息/任务/激活会话）
-  AIMediaImageActiveKeyGet = '/ai/media/image/activeKey/get',
-  AIMediaImageActiveKeySet = '/ai/media/image/activeKey/set',
-  AIMediaImageConversationCreate = '/ai/media/image/conversation/create',
-  AIMediaImageConversationList = '/ai/media/image/conversation/list',
-  AIMediaImageConversationDetail = '/ai/media/image/conversation/detail',
-  AIMediaImageConversationEdit = '/ai/media/image/conversation/edit',
-  AIMediaImageConversationDel = '/ai/media/image/conversation/del',
-  AIMediaImageMessageCreate = '/ai/media/image/message/create',
-  AIMediaImageMessageList = '/ai/media/image/message/list',
-  AIMediaImageMessageDel = '/ai/media/image/message/del',
-  AIMediaImageTaskCreate = '/ai/media/image/task/create',
-  AIMediaImageTaskList = '/ai/media/image/task/list',
-  AIMediaImageTaskDel = '/ai/media/image/task/del',
-
-  // info AI媒体模块 - 视频（会话/消息/任务/激活会话）
-  AIMediaVideoActiveKeyGet = '/ai/media/video/activeKey/get',
-  AIMediaVideoActiveKeySet = '/ai/media/video/activeKey/set',
-  AIMediaVideoConversationCreate = '/ai/media/video/conversation/create',
-  AIMediaVideoConversationList = '/ai/media/video/conversation/list',
-  AIMediaVideoConversationDetail = '/ai/media/video/conversation/detail',
-  AIMediaVideoConversationEdit = '/ai/media/video/conversation/edit',
-  AIMediaVideoConversationDel = '/ai/media/video/conversation/del',
-  AIMediaVideoMessageCreate = '/ai/media/video/message/create',
-  AIMediaVideoMessageList = '/ai/media/video/message/list',
-  AIMediaVideoMessageDel = '/ai/media/video/message/del',
-  AIMediaVideoTaskCreate = '/ai/media/video/task/create',
-  AIMediaVideoTaskList = '/ai/media/video/task/list',
-  AIMediaVideoTaskDel = '/ai/media/video/task/del',
-
-  // info AI媒体模块 - 音乐（会话/消息/任务/激活会话）
-  AIMediaMusicActiveKeyGet = '/ai/media/music/activeKey/get',
-  AIMediaMusicActiveKeySet = '/ai/media/music/activeKey/set',
-  AIMediaMusicConversationCreate = '/ai/media/music/conversation/create',
-  AIMediaMusicConversationList = '/ai/media/music/conversation/list',
-  AIMediaMusicConversationDetail = '/ai/media/music/conversation/detail',
-  AIMediaMusicConversationEdit = '/ai/media/music/conversation/edit',
-  AIMediaMusicConversationDel = '/ai/media/music/conversation/del',
-  AIMediaMusicMessageCreate = '/ai/media/music/message/create',
-  AIMediaMusicMessageList = '/ai/media/music/message/list',
-  AIMediaMusicMessageDel = '/ai/media/music/message/del',
-  AIMediaMusicTaskCreate = '/ai/media/music/task/create',
-  AIMediaMusicTaskList = '/ai/media/music/task/list',
-  AIMediaMusicTaskDel = '/ai/media/music/task/del',
 
   // info AI知识库相关接口
   AIKnowledgeCreate = '/ai/knowledge/create',
@@ -937,13 +858,6 @@ export enum NodeIPCServerUrl {
   SkillManagerDiscoverSystem = '/skill-manager/discover-system',
   SkillManagerImportSystem = '/skill-manager/import-system',
 
-  // info Prompt 管理
-  PromptList = '/prompt/list',
-  PromptDetail = '/prompt/detail',
-  PromptCreate = '/prompt/create',
-  PromptUpdate = '/prompt/update',
-  PromptDelete = '/prompt/delete',
-
   // info MCP 管理器
   McpListServers = '/mcp/list-servers',
   McpAddServer = '/mcp/add-server',
@@ -980,18 +894,6 @@ export enum NodeIPCServerUrl {
   FeatureResetSettings = '/ai/feature/reset-settings',
 
   // info 渠道管理
-  ChannelsList = '/ai/channels/list',
-  ChannelsAccounts = '/ai/channels/accounts',
-  ChannelsConfig = '/ai/channels/config',
-  ChannelsDelete = '/ai/channels/delete',
-  ChannelsForm = '/ai/channels/form',
-  ChannelsBinding = '/ai/channels/binding',
-  ChannelsClearBinding = '/ai/channels/clear-binding',
-  ChannelsTypes = '/ai/channels/types',
-  // info 渠道连接（启动适配器）
-  ChannelsConnect = '/ai/channels/connect',
-  // info 渠道断开（停止适配器）
-  ChannelsDisconnect = '/ai/channels/disconnect',
   // info 渠道日志
   ChannelsLogs = '/ai/channels/logs',
 
@@ -1003,21 +905,6 @@ export enum NodeIPCServerUrl {
   GatewayModelAliasUpsert = '/ai/gateway/model-alias/upsert',
   GatewayModelAliasDelete = '/ai/gateway/model-alias/delete',
   GatewayUsageQuery = '/ai/gateway/usage/query',
-
-  // info F38 子智能体管理
-  SubagentList = '/ai/subagent/list',
-  SubagentCreate = '/ai/subagent/create',
-  SubagentUpdate = '/ai/subagent/update',
-  SubagentDelete = '/ai/subagent/delete',
-  SubagentToggleBuiltin = '/ai/subagent/toggleBuiltin',
-  // info 智能生成子智能体配置（AI 根据描述生成表单字段）
-  SubagentGenerate = '/ai/subagent/generate',
-  // info 获取可用工具列表（供 AgentFormModal 工具白名单选择）
-  SubagentAvailableTools = '/ai/subagent/available-tools',
-  // info SSE 流式事件端点（实时推送子 Agent streamEvent）
-  SubagentStreamEvents = '/ai/subagent/stream-events',
-  // info 更新预置子智能体配置（builtinOverride 覆盖层）
-  SubagentUpdateBuiltin = '/ai/subagent/updateBuiltin',
 
   // info Notepad 编辑器 - 文件读写
   NotepadReadFile = '/notepad/read-file',

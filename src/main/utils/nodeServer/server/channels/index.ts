@@ -422,16 +422,16 @@ export const channelDisconnect = async (params: {
   }
 };
 
-// info 渠道日志查询
+// info 渠道日志查询（HTTP 分发形状：requestBody.body 携带业务参数）
 export const channelLogs = async (params: {
-  data: { channelType: string; accountId: string };
+  requestBody: { body: { channelType: string; accountId: string } };
 }): Promise<{
   success: boolean;
   logs?: Array<{ timestamp: number; level: string; message: string }>;
   error?: string;
 }> => {
   try {
-    const { channelType, accountId } = params.data;
+    const { channelType, accountId } = params.requestBody.body;
     const channelId = `${channelType}:${accountId}`;
     const entries = channelLogBuffer.get(channelId);
     return {

@@ -104,62 +104,6 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     factory: async () => (await import('./python/index')).createPythonServer(),
   },
   {
-    builtinId: 'builtin.brave-search',
-    name: 'brave-search',
-    displayName: 'Brave 搜索',
-    description:
-      '通过 Brave Search API 进行网页搜索和本地搜索，需要 BRAVE_API_KEY',
-    transport: 'inMemory',
-    autoStart: true,
-    defaultAutoApproveTools: ['brave_web_search', 'brave_local_search'],
-    defaultEnv: { BRAVE_API_KEY: '' },
-    factory: async () => {
-      const settings = getBuiltinMcpSettings();
-      // info 优先级：UI 配置 > 环境变量 BRAVE_API_KEY > 空字符串
-      const key =
-        settings.braveSearch?.apiKey || process.env.BRAVE_API_KEY || '';
-      const { createBraveSearchServer } = await import('./braveSearch/index');
-      return createBraveSearchServer({ BRAVE_API_KEY: key });
-    },
-  },
-  {
-    builtinId: 'builtin.dify-knowledge',
-    name: 'dify-knowledge',
-    displayName: 'Dify 知识库',
-    description:
-      '连接 Dify 知识库进行知识检索和搜索，需要 DIFY_KEY 和 DIFY_API_HOST',
-    transport: 'inMemory',
-    autoStart: false,
-    defaultAutoApproveTools: [],
-    defaultEnv: { DIFY_KEY: '', DIFY_API_HOST: '' },
-    factory: async () => {
-      const settings = getBuiltinMcpSettings();
-      const config = settings.difyKnowledge;
-      const { createDifyKnowledgeServer } = await import('./difyKnowledge/index');
-      return createDifyKnowledgeServer({
-        DIFY_KEY: config?.apiKey ?? '',
-        DIFY_API_HOST: config?.apiHost ?? '',
-      });
-    },
-  },
-  {
-    builtinId: 'builtin.didi-mcp',
-    name: 'didi-mcp',
-    displayName: '滴滴出行',
-    description:
-      '地图搜索、价格预估、订单管理、司机跟踪等出行服务（仅中国大陆）',
-    transport: 'inMemory',
-    autoStart: false,
-    defaultAutoApproveTools: [],
-    defaultEnv: { DIDI_API_KEY: '' },
-    factory: async () => {
-      const settings = getBuiltinMcpSettings();
-      const key = settings.didiMcp?.apiKey ?? '';
-      const { createDiDiMcpServer } = await import('./didiMcp/index');
-      return createDiDiMcpServer({ DIDI_API_KEY: key });
-    },
-  },
-  {
     builtinId: 'builtin.browser',
     name: 'browser',
     displayName: '浏览器',

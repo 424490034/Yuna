@@ -1,10 +1,11 @@
 /**
- * 技能设置区：技能模板/导入/市场、来源分组与编辑入口。
+ * 技能设置区：技能模板、来源分组与编辑入口。
  *
  * 与「规则」「子代理」「命令」区解耦，供智能体设置页与生态页技能 Tab 共用。
+ * 市场与本地导入入口已收拢至设置 → 市场页（本组件仅保留管理职责）。
  */
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import type { AgentCustomization, AgentItemOrigin, AgentSkill } from '../../types/agentSettingsTypes';
 import {
@@ -15,9 +16,6 @@ import {
 	isWorkspaceDiskImportedSkill,
 } from '../../types/agentSettingsTypes';
 import { VoidSelect } from '../common/VoidSelect';
-import { SkillMarketView } from './SkillMarketView';
-import { SkillImportDialog } from './SkillImportDialog';
-import { extractSkillPackageDropPath } from '../../utils/skillImportDrop';
 import {
 	BadgeLike,
 	IconChevDown,
@@ -148,8 +146,6 @@ export interface SettingsSkillsSectionProps {
 	onRefreshDiskSkills?: () => void;
 	/** 市场安装后刷新继承技能 */
 	onRefreshGlobalSkills?: () => void;
-	/** 平台 shell */
-	shell: NonNullable<Window['yunaShell']> | null;
 }
 
 /**
@@ -167,20 +163,13 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 		onOpenWorkspaceSkillFile,
 		onDeleteWorkspaceSkillDisk,
 		onRefreshDiskSkills,
-		onRefreshGlobalSkills,
-		shell,
+		onRefreshGlobalSkills: _onRefreshGlobalSkills,
 	} = props;
 	const { t } = useI18n();
 	const v = useMemo(() => value, [value]);
 	const skills = useMemo(() => v.skills ?? [], [v]);
 	const [collapsedSkills, setCollapsedSkills] = useState<Set<string>>(new Set());
 	const [diskSkillDeletingId, setDiskSkillDeletingId] = useState<string | null>(null);
-	const [importDialogOpen, setImportDialogOpen] = useState(false);
-	const [importDropActive, setImportDropActive] = useState(false);
-	/** 拖拽预填来源（路径 + 是否 zip），弹窗打开时自动选中 */
-	const [importDropSource, setImportDropSource] = useState<{ path: string; isZip: boolean } | null>(null);
-	const importDropTimerRef = useRef<number | null>(null);
-	const [marketOpen, setMarketOpen] = useState(false);
 	const reorderEnabled = libraryFilter === 'all';
 
 	/** 写回配置（保持未涉及字段不变） */
@@ -196,10 +185,6 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 	const inheritedSkillsAll = skills.filter((s) => isPlatformInheritedSkill(s));
 	const editableSkills = skills.filter(
 		(s) => !isAnyDiskImportedSkill(s) && !isPluginImportedSkill(s) && !isPlatformInheritedSkill(s),
-	);
-	const inheritedSlugs = useMemo(
-		() => skills.filter((s) => isPlatformInheritedSkill(s)).map((s) => s.slug).filter((slug) => slug.length > 0),
-		[skills],
 	);
 	const skillsDrag = useDragReorder(editableSkills, (nextEditable) =>
 		patch({ skills: [...inheritedSkillsAll, ...pluginSkills, ...diskSkillsAll, ...nextEditable] }),
@@ -300,47 +285,8 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 	const editableFiltered = editableSkills.filter((s) => itemMatchesLibraryFilter(s, libraryFilter));
 	const visibleSkillCount = inheritedFiltered.length + pluginFiltered.length + diskFiltered.length + editableFiltered.length;
 
-	const onDragOver = useCallback((e: React.DragEvent) => {
-		e.preventDefault();
-		e.stopPropagation();
-		setImportDropActive(true);
-		if (importDropTimerRef.current) {
-			window.clearTimeout(importDropTimerRef.current);
-		}
-	}, []);
-	const onDragLeave = useCallback((e: React.DragEvent) => {
-		e.preventDefault();
-		e.stopPropagation();
-		if (importDropTimerRef.current) window.clearTimeout(importDropTimerRef.current);
-		importDropTimerRef.current = window.setTimeout(() => setImportDropActive(false), 80);
-	}, []);
-	const onDrop = useCallback(async (e: React.DragEvent) => {
-		e.preventDefault();
-		e.stopPropagation();
-		setImportDropActive(false);
-		if (importDropTimerRef.current) {
-			window.clearTimeout(importDropTimerRef.current);
-			importDropTimerRef.current = null;
-		}
-		try {
-			const { path, isZip } = await extractSkillPackageDropPath(e.dataTransfer);
-			if (!path) return;
-			setMarketOpen(false);
-			setImportDropSource({ path, isZip });
-			setImportDialogOpen(true);
-		} catch {
-			// ignore drop errors
-		}
-	}, []);
-
 	return (
-		<section
-			className={`ref-settings-agent-section ${importDropActive ? 'ref-settings-agent-section--drop' : ''}`}
-			aria-labelledby="agent-skills-h"
-			onDragOver={onDragOver}
-			onDragLeave={onDragLeave}
-			onDrop={onDrop}
-		>
+		<section className="ref-settings-agent-section" aria-labelledby="agent-skills-h">
 			<div className="ref-settings-agent-section-head ref-settings-agent-section-head--wrap">
 				<h2 id="agent-skills-h" className="ref-settings-agent-section-title">
 					{t('agentSettings.skillsTitle')}
@@ -367,26 +313,6 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 							))}
 						</div>
 					</div>
-					<button
-						type="button"
-						className="ref-settings-agent-new-btn ref-settings-agent-new-btn--secondary"
-						onClick={() => {
-							setMarketOpen((mv) => !mv);
-							setImportDialogOpen(false);
-						}}
-					>
-						{t('agentSettings.skillsMarket')}
-					</button>
-					<button
-						type="button"
-						className="ref-settings-agent-new-btn ref-settings-agent-new-btn--secondary"
-						onClick={() => {
-							setImportDialogOpen(true);
-							setMarketOpen(false);
-						}}
-					>
-						{t('agentSettings.skillsImport')}
-					</button>
 					{onRefreshDiskSkills ? (
 						<button
 							type="button"
@@ -406,22 +332,6 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 				</div>
 			</div>
 			<p className="ref-settings-agent-section-desc">{t('agentSettings.skillsDesc')}</p>
-			{marketOpen && (
-				<SkillMarketView shell={shell} installedSlugs={inheritedSlugs} onInstalled={() => onRefreshGlobalSkills?.()} />
-			)}
-			<SkillImportDialog
-				open={importDialogOpen}
-				shell={shell}
-				initialSource={importDropSource}
-				onClose={() => {
-					setImportDialogOpen(false);
-					setImportDropSource(null);
-				}}
-				onImported={() => {
-					onRefreshDiskSkills?.();
-					onRefreshGlobalSkills?.();
-				}}
-			/>
 			{inheritedFiltered.length > 0 ? (
 				<details className="ref-settings-provider-details ref-settings-b1a-details-gap">
 					<summary className="ref-settings-provider-summary">

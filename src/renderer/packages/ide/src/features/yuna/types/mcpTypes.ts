@@ -173,15 +173,6 @@ export const MCP_SERVER_TEMPLATES: McpServerTemplate[] = [
 		args: ['mcp-server-fetch'],
 	},
 	{
-		id: 'brave-search',
-		name: 'Brave Search',
-		description: 'Brave search engine integration',
-		transport: 'stdio',
-		command: 'npx',
-		args: ['-y', '@modelcontextprotocol/server-brave-search'],
-		env: { BRAVE_API_KEY: '' },
-	},
-	{
 		id: 'puppeteer',
 		name: 'Puppeteer',
 		description: 'Browser automation and web scraping',

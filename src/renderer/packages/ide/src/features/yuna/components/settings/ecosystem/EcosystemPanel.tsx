@@ -23,6 +23,8 @@ export interface EcosystemPanelProps {
 	value: AgentCustomization;
 	/** 配置变更 */
 	onChange: (next: AgentCustomization) => void;
+	/** 初始 tab（市场页「管理」跳转落点；缺省走 discovery） */
+	initialTab?: EcosystemTabId;
 	/** 技能 Tab 内容 */
 	renderSkills: () => ReactNode;
 	/** 插件 Tab 内容 */
@@ -40,13 +42,14 @@ export function EcosystemPanel(props: EcosystemPanelProps) {
 	const {
 		value,
 		onChange,
+		initialTab,
 		renderSkills,
 		renderPlugins,
 		renderMcp,
 		renderRules,
 	} = props;
 	const { t } = useI18n();
-	const [tab, setTab] = useState<EcosystemTabId>('discovery');
+	const [tab, setTab] = useState<EcosystemTabId>(initialTab ?? 'discovery');
 	const { data, loading, call } = useEcosystemRpc();
 	const [actionError, setActionError] = useState<string | null>(null);
 	const callRef = useRef(call);
