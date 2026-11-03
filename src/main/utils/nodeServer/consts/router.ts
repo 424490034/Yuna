@@ -250,6 +250,7 @@ export enum NodeIPCServerUrl {
   // info 截图相关接口
   ScreenshotCapture = '/screenshot/capture',
   ScreenshotSave = '/screenshot/save',
+  ScreenshotCopy = '/screenshot/copy',
   ScreenshotCancel = '/screenshot/cancel',
   ScreenshotGetDisplays = '/screenshot/displays',
   ScreenshotWindows = '/screenshot/windows',
