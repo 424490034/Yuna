@@ -149,6 +149,55 @@ describe('botToChannelConfig 字段映射', () => {
     ).toBeNull();
   });
 
+  it('QQ 三档访问策略映射到 custom.qq_access，且不覆盖 bot_meta', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-qq-access',
+      platform: 'qq',
+      defaultModelId: 'model-a',
+      allowedReplyUserIds: ['u-1'],
+      qq: {
+        appId: '102089000',
+        clientSecret: 'sec-1',
+        allowedChatIds: ['c2c:u1'],
+        access: { c2c: 'open', group: 'disabled' },
+      },
+    });
+    const custom = cfg?.custom as Record<string, string>;
+    // info qq_access 与 bot_meta 共存，后者不被覆盖
+    expect(Object.keys(custom).sort()).toEqual(['bot_meta', 'qq_access']);
+    const meta = JSON.parse(custom.bot_meta) as Record<string, unknown>;
+    expect(meta.model).toBe('model-a');
+    expect(meta.allowed_user_ids).toEqual(['u-1']);
+    const access = JSON.parse(custom.qq_access) as Record<string, string>;
+    expect(access).toEqual({ c2c: 'open', group: 'disabled' });
+    // info 会话白名单语义不变，仍由 allowed_chat_ids 承载
+    expect(cfg?.allowed_chat_ids).toEqual(['c2c:u1']);
+  });
+
+  it('QQ 缺省 access 时映射为 allowlist/allowlist（失败关闭）', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-qq-default',
+      platform: 'qq',
+      qq: { appId: 'a', clientSecret: 's' },
+    });
+    const custom = cfg?.custom as Record<string, string>;
+    expect(JSON.parse(custom.qq_access)).toEqual({ c2c: 'allowlist', group: 'allowlist' });
+  });
+
+  it('QQ 非法 access 档位归一为 allowlist', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-qq-invalid',
+      platform: 'qq',
+      qq: {
+        appId: 'a',
+        clientSecret: 's',
+        access: { c2c: 'everyone', group: 'open' },
+      },
+    });
+    const custom = cfg?.custom as Record<string, string>;
+    expect(JSON.parse(custom.qq_access)).toEqual({ c2c: 'allowlist', group: 'open' });
+  });
+
   it('微信凭据映射（扫码换取的 token 与服务地址）', () => {
     const cfg = botToChannelConfig({
       id: 'bot-wx',

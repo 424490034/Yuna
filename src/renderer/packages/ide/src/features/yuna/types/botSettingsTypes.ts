@@ -71,6 +71,15 @@ export type OneBotBridgeConfig = {
 	adminIds?: string[];
 };
 
+export type QqAccessMode = 'open' | 'allowlist' | 'disabled';
+
+export type QqAccessConfig = {
+	/** 私聊（c2c）访问档位 */
+	c2c: QqAccessMode;
+	/** 群聊（group）访问档位 */
+	group: QqAccessMode;
+};
+
 export type QqBotConfig = {
 	/** QQ 开放平台 App ID */
 	appId?: string;
@@ -78,6 +87,8 @@ export type QqBotConfig = {
 	clientSecret?: string;
 	proxyUrl?: string;
 	allowedChatIds?: string[];
+	/** 私聊/群聊三档访问策略（缺省 allowlist，空白名单=全拒） */
+	access?: QqAccessConfig;
 };
 
 export type WechatBotConfig = {
@@ -150,6 +161,7 @@ export function createEmptyBotIntegration(): BotIntegrationConfig {
 		},
 		qq: {
 			allowedChatIds: [],
+			access: { c2c: 'allowlist', group: 'allowlist' },
 		},
 		wechat: {
 			allowedChatIds: [],

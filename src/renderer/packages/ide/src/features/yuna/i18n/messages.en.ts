@@ -2423,6 +2423,13 @@ export const messagesEn: Record<string, string> = {
   'settings.bots.platform.qq.description': 'Works well for QQ groups and direct messages.',
   'settings.bots.platform.qq.addHint': 'Good for communities and interest groups.',
   'settings.bots.platform.qq.tip': 'Requires the open-platform App ID and Client Secret.',
+  'settings.bots.qq.access.c2c.label': 'Direct message access',
+  'settings.bots.qq.access.c2c.hint': 'open allows everyone; allowlist only allows listed ids (empty denies all); disabled denies all.',
+  'settings.bots.qq.access.group.label': 'Group access',
+  'settings.bots.qq.access.group.hint': 'open allows everyone; allowlist only allows listed ids (empty denies all); disabled denies all.',
+  'settings.bots.qq.access.option.open': 'Allow all',
+  'settings.bots.qq.access.option.allowlist': 'Allowlist only',
+  'settings.bots.qq.access.option.disabled': 'Deny all',
   'settings.bots.platform.onebot.label': 'QQ (OneBot)',
   'settings.bots.platform.onebot.description':
     'Connect QQ conversations through a OneBot implementation over reverse WebSocket (advanced).',

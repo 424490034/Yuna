@@ -13,6 +13,7 @@ import {
 	createEmptyBotIntegration,
 	type BotIntegrationConfig,
 	type BotPlatform,
+	type QqAccessMode,
 } from '../../types/botSettingsTypes';
 import type { AgentSkill } from '../../types/agentSettingsTypes';
 import type { UserModelEntry } from '../../utils/modelCatalog';
@@ -253,6 +254,32 @@ function runtimeStateKeySuffix(state: BotChannelState): string {
 }
 
 
+/** QQ 三档访问选项（open / allowlist / disabled） */
+function qqAccessOptions(t: TFunction): Array<{ value: QqAccessMode; label: string }> {
+	return (['open', 'allowlist', 'disabled'] as const).map((mode) => ({
+		value: mode,
+		label: t(`settings.bots.qq.access.option.${mode}`),
+	}));
+}
+
+/** 更新 QQ 访问档位，保持另一档不变 */
+function patchQqAccess(
+	item: BotIntegrationConfig,
+	kind: 'c2c' | 'group',
+	mode: QqAccessMode
+): BotIntegrationConfig {
+	return {
+		...item,
+		qq: {
+			...(item.qq ?? {}),
+			access: {
+				c2c: kind === 'c2c' ? mode : (item.qq?.access?.c2c ?? 'allowlist'),
+				group: kind === 'group' ? mode : (item.qq?.access?.group ?? 'allowlist'),
+			},
+		},
+	};
+}
+
 function ensurePlatformShape(item: BotIntegrationConfig, platform: BotPlatform): BotIntegrationConfig {
 	const next: BotIntegrationConfig = {
 		...item,
@@ -270,7 +297,16 @@ function ensurePlatformShape(item: BotIntegrationConfig, platform: BotPlatform):
 					streamingCard: item.feishu.streamingCard ?? true,
 			  }
 			: { allowedChatIds: [], streamingCard: true },
-		qq: item.qq ? { ...item.qq, allowedChatIds: item.qq.allowedChatIds ?? [] } : { allowedChatIds: [] },
+		qq: item.qq
+			? {
+					...item.qq,
+					allowedChatIds: item.qq.allowedChatIds ?? [],
+					access: {
+						c2c: item.qq.access?.c2c ?? 'allowlist',
+						group: item.qq.access?.group ?? 'allowlist',
+					},
+			  }
+			: { allowedChatIds: [], access: { c2c: 'allowlist', group: 'allowlist' } },
 		wechat: item.wechat
 			? { ...item.wechat, allowedChatIds: item.wechat.allowedChatIds ?? [] }
 			: { allowedChatIds: [] },
@@ -308,7 +344,13 @@ function cloneIntegration(item: BotIntegrationConfig): BotIntegrationConfig {
 						streamingCard: item.feishu.streamingCard ?? true,
 				  }
 				: undefined,
-			qq: item.qq ? { ...item.qq, allowedChatIds: [...(item.qq.allowedChatIds ?? [])] } : undefined,
+			qq: item.qq
+				? {
+						...item.qq,
+						allowedChatIds: [...(item.qq.allowedChatIds ?? [])],
+						access: item.qq.access ? { ...item.qq.access } : undefined,
+				  }
+				: undefined,
 			wechat: item.wechat
 				? { ...item.wechat, allowedChatIds: [...(item.wechat.allowedChatIds ?? [])] }
 				: undefined,
@@ -1050,34 +1092,66 @@ function BotEditorModal(props: BotEditorModalProps) {
 						) : null}
 
 						{draft.platform === 'qq' ? (
-							<div className="ref-settings-bot-grid">
-								<label className="ref-settings-field">
-									<span>{t('settings.bots.field.appId')}</span>
-									<input
-										type="text"
-										value={draft.qq?.appId ?? ''}
-										onChange={(event) =>
-											onChangeDraft({
-												...draft,
-												qq: { ...(draft.qq ?? {}), appId: event.target.value },
-											})
-										}
-										placeholder="102089000"
-									/>
-								</label>
-								<label className="ref-settings-field">
-									<span>{t('settings.bots.field.clientSecret')}</span>
-									<input
-										type="password"
-										value={draft.qq?.clientSecret ?? ''}
-										onChange={(event) =>
-											onChangeDraft({
-												...draft,
-												qq: { ...(draft.qq ?? {}), clientSecret: event.target.value },
-											})
-										}
-									/>
-								</label>
+							<div className="ref-settings-bot-platform-stack">
+								<div className="ref-settings-bot-grid">
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.field.appId')}</span>
+										<input
+											type="text"
+											value={draft.qq?.appId ?? ''}
+											onChange={(event) =>
+												onChangeDraft({
+													...draft,
+													qq: { ...(draft.qq ?? {}), appId: event.target.value },
+												})
+											}
+											placeholder="102089000"
+										/>
+									</label>
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.field.clientSecret')}</span>
+										<input
+											type="password"
+											value={draft.qq?.clientSecret ?? ''}
+											onChange={(event) =>
+												onChangeDraft({
+													...draft,
+													qq: { ...(draft.qq ?? {}), clientSecret: event.target.value },
+												})
+											}
+										/>
+									</label>
+								</div>
+								<div className="ref-settings-bot-grid">
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.qq.access.c2c.label')}</span>
+										<VoidSelect
+											value={draft.qq?.access?.c2c ?? 'allowlist'}
+											onChange={(next) =>
+												onChangeDraft(patchQqAccess(draft, 'c2c', next as QqAccessMode))
+											}
+											options={qqAccessOptions(t)}
+											ariaLabel={t('settings.bots.qq.access.c2c.label')}
+										/>
+										<p className="ref-settings-field-hint">
+											{t('settings.bots.qq.access.c2c.hint')}
+										</p>
+									</label>
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.qq.access.group.label')}</span>
+										<VoidSelect
+											value={draft.qq?.access?.group ?? 'allowlist'}
+											onChange={(next) =>
+												onChangeDraft(patchQqAccess(draft, 'group', next as QqAccessMode))
+											}
+											options={qqAccessOptions(t)}
+											ariaLabel={t('settings.bots.qq.access.group.label')}
+										/>
+										<p className="ref-settings-field-hint">
+											{t('settings.bots.qq.access.group.hint')}
+										</p>
+									</label>
+								</div>
 							</div>
 						) : null}
 
