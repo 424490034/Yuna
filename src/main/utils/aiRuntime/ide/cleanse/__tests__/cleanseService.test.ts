@@ -85,6 +85,21 @@ describe('startCleanseRun 入参校验', () => {
   });
 });
 
+describe('startCleanseRun 报告落库', () => {
+  it('完成时把报告文案追加到会话流（事件之外的持久记录）', async () => {
+    const deps = makeDeps();
+    const appended: string[] = [];
+    deps.appendResult = (_threadId, text) => {
+      appended.push(text);
+    };
+    const res = await startCleanseRun(deps, { workspaceRoot: 'D:/proj', threadId: 't1' });
+    expect(res.ok).toBe(true);
+    await waitForRun(res.runId ?? '');
+    expect(appended).toHaveLength(1);
+    expect(appended[0]).toContain('清理修复');
+  });
+});
+
 describe('startCleanseRun 端到端（注入 fake 循环）', () => {
   it('零诊断直接收敛：推送 started/progress(clean)/report 事件序列', async () => {
     const deps = makeDeps();

@@ -2698,6 +2698,11 @@ export async function compactHistoryForModelSend(
     tools?: readonly unknown[];
     reuse?: CompactionReuseRuntime;
   },
+  /**
+   * 发送前压缩触发阈值覆盖（仅设置域 agent.compactionModelThresholds 命中时由调用方传入）：
+   * 缺省 undefined 时沿用既有窗口公式，保证未配置场景行为零漂移。
+   */
+  thresholdTokensOverride?: number,
 ): Promise<{
   items: IdeChatHistoryItem[];
   level: 'none' | 'budget' | 'summary' | 'fallback';
@@ -2728,11 +2733,11 @@ export async function compactHistoryForModelSend(
   /** 非消息前缀（system prompt + 工具定义）token 估算（含 incompressible 早退时） */
   nonMessagePrefixTokens?: number;
 }> {
-  // info token 上限 = 有效上下文窗口（窗口 − 摘要输出预留 − 预留 buffer；约 85% 窗口触发）
-  const tokenLimit = computeCompactTokenLimit(
-    contextWindowTokens,
-    maxOutputTokens,
-  );
+  // info token 上限 = 设置域命中覆盖值；缺省沿用有效上下文窗口公式（窗口 − 摘要输出预留 − 预留 buffer；约 85% 窗口触发）
+  const tokenLimit =
+    typeof thresholdTokensOverride === 'number' && thresholdTokensOverride > 0
+      ? Math.floor(thresholdTokensOverride)
+      : computeCompactTokenLimit(contextWindowTokens, maxOutputTokens);
   // info 压缩门与计量条共用会话模型计数上下文，避免字符启发式与 tokenizer 口径分叉
   const tokenContext: TokenEstimateContext = {
     modelId: config.modelId,
@@ -15212,6 +15217,8 @@ async function tryInlineTurnAutoRetry(params: {
       type: 'done',
       threadId,
       text: '',
+      // info 终态状态随 done 下发：中止轮空正文也需在渲染层呈现终止标记
+      terminalStatus: 'aborted',
       ...(hasNonce ? { streamNonce: options.streamNonce } : {}),
     });
     options.onSettled?.('aborted', '');
@@ -16194,6 +16201,26 @@ export async function runIdeChatTurn(
     const compactionTools = frozenTurnPrefix.compaction.tools;
     // info 最近一次压缩完成时刻（发送侧压缩与轮内压缩写入；小窗冷却护栏判定基准，0=本轮无记录）
     let lastCompactionAtMs = 0;
+    // info 发送前压缩阈值：设置域覆盖命中当前模型时与轮内 step 同源，未命中保持 undefined（零漂移）
+    const preSendThreshold = resolveModelCompactionThreshold(
+      contextWindowTokens,
+      maxOutputTokens,
+      {
+        config: resolveCompactionModelThresholdsRaw(),
+        model: { provider: resolution.config.vendorId, id: resolution.config.modelId },
+        immutablePrefixTokens:
+          estimateHistoryTokens([{ role: 'system', content: cacheSystemText }], tokenContext) +
+          estimateHistoryTokens(
+            [{ role: 'system', content: JSON.stringify(sendTools ?? {}) }],
+            tokenContext,
+          ),
+      },
+    );
+    // info 本次发送生效阈值：配置命中用覆盖值，否则沿用窗口公式（计量/日志/压缩同刻度）
+    const effectiveThresholdTokens =
+      preSendThreshold.source === 'config'
+        ? preSendThreshold.thresholdTokens
+        : computeCompactTokenLimit(contextWindowTokens, maxOutputTokens);
     const compacted = await compactHistoryForModelSend(
       history,
       // info 摘要角色模型优先（设置页 roleModels.summary，仅用于摘要 LLM 调用）；
@@ -16220,6 +16247,8 @@ export async function runIdeChatTurn(
             }
           : {}),
       },
+      // info 仅设置域命中（source=config）时覆盖发送前阈值；其余来源保持既有公式
+      preSendThreshold.source === 'config' ? preSendThreshold.thresholdTokens : undefined,
     );
     const compactedHistory = compacted.items;
     // info 计量口径前缀（与 compactHistoryForModelSend 内部门禁推导同源；锚定差值一次求值复用）
@@ -16245,7 +16274,7 @@ export async function runIdeChatTurn(
         nonMessagePrefixTokensForMeter,
         tokenContext,
       ),
-      thresholdTokens: computeCompactTokenLimit(contextWindowTokens, maxOutputTokens),
+      thresholdTokens: effectiveThresholdTokens,
       windowTokens: contextWindowTokens,
       level: compacted.level,
     });
@@ -16253,14 +16282,14 @@ export async function runIdeChatTurn(
       // info 记录压缩完成时刻：供轮内触发链的小窗冷却护栏判定
       lastCompactionAtMs = Date.now();
       aiLogger.info(
-        `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${computeCompactTokenLimit(contextWindowTokens, maxOutputTokens)} tokens`,
+        `[ide-agent] 历史压缩: threadId=${threadId}, level=${compacted.level}, estimate=${estimateHistoryTokens(compacted.items)}/${effectiveThresholdTokens} tokens`,
       );
     }
     // info 不可压缩死路：system/工具定义主导窗口，压缩无法达标——推超限事件供渲染层告警
     // （计量条照常显示真实超限；提示用户换大窗口模型或精简注入，而非反复压缩）
     if (compacted.incompressible) {
       aiLogger.warn(
-        `[ide-agent] 上下文不可压缩: threadId=${threadId}, prefix=${compacted.nonMessagePrefixTokens} tokens 已超压缩阈值 ${computeCompactTokenLimit(contextWindowTokens, maxOutputTokens)}（system prompt/工具定义主导），跳过自动压缩`,
+        `[ide-agent] 上下文不可压缩: threadId=${threadId}, prefix=${compacted.nonMessagePrefixTokens} tokens 已超压缩阈值 ${effectiveThresholdTokens}（system prompt/工具定义主导），跳过自动压缩`,
       );
       pushIdeChatEvent(yunaWinId, {
         type: 'context_budget_exceeded',
@@ -16939,12 +16968,21 @@ export async function runIdeChatTurn(
         // info mid-turn/idle 命中时放开热前缀改写并收紧工具结果预算（接受一次缓存重算，换上下文快速回落）
         // info 触发上限按模型窗口档位解析（modelCompactionThresholdCore）：短窗档阈值不高于长窗；
         // info 可配覆盖（agent.compactionModelThresholds）命中当前模型时优先，缺省关闭走档位表零漂移
+        // info 不可裁剪前缀（system + 工具定义）估算：阈值不高于前缀时轮内压缩永远无法达成，
+        // info 交由阈值核心忽略该配置覆盖，回落窗口档位阈值（防误配置把会话锁死在死路）
+        const immutablePrefixTokens =
+          estimateHistoryTokens([{ role: 'system', content: cacheSystemText }], tokenContext) +
+          estimateHistoryTokens(
+            [{ role: 'system', content: JSON.stringify(sendTools ?? {}) }],
+            tokenContext,
+          );
         const stepTokenLimit = resolveModelCompactionThreshold(
           contextWindowTokens,
           maxOutputTokens,
           {
             config: resolveCompactionModelThresholdsRaw(),
             model: { provider: resolution.config.vendorId, id: resolution.config.modelId },
+            immutablePrefixTokens,
           },
         ).thresholdTokens;
         const stepToolResultBudget = computeHistoryToolResultBudgetTokens(
@@ -17170,8 +17208,22 @@ export async function runIdeChatTurn(
           // info 抑制后续 step 的重复救援与重复告警，轮末由调用方统一阻断自动续跑
           if (!midTurnDeadEnd) {
             midTurnDeadEnd = true;
+            // info 死路诊断：用量/阈值/工具预算 + 最大消息分布，定位「裁不动」的体积来源
+            const topSizes = trimmed.messages
+              .map((item, index) => ({
+                index,
+                role: item.role,
+                chars:
+                  typeof item.content === 'string'
+                    ? item.content.length
+                    : JSON.stringify(item.content).length,
+              }))
+              .sort((a, b) => b.chars - a.chars)
+              .slice(0, 6)
+              .map((item) => `${item.role}#${item.index}:${item.chars}`)
+              .join(' ');
             aiLogger.warn(
-              `[ide-agent] 轮内压缩死路停驻: threadId=${threadId}, stepTrimmed=${trimmed.trimmedResultCount}, freed=${trimmed.freedTokens} tokens，本轮沿用已裁剪内容并阻断自动续跑`,
+              `[ide-agent] 轮内压缩死路停驻: threadId=${threadId}, stepTrimmed=${trimmed.trimmedResultCount}, freed=${trimmed.freedTokens} tokens, used=${stepUsedTokens}, limit=${stepTokenLimit}, toolBudget=${stepToolResultBudget}, forcedTrimmed=${forced?.trimmedResultCount ?? 'n/a'}, top=[${topSizes}]，本轮沿用已裁剪内容并阻断自动续跑`,
             );
           }
           return {
@@ -18821,6 +18873,8 @@ export async function runIdeChatTurn(
         type: 'done',
         threadId,
         text: abortedStructured,
+        // info 终态状态随 done 下发：渲染层回读被时序守卫吞掉时仍能显示中止/失败标记
+        terminalStatus: abortStatus,
         ...(abortedPatches.length > 0
           ? { pendingAgentPatches: abortedPatches }
           : {}),
@@ -19493,6 +19547,8 @@ export async function runIdeChatTurn(
         type: 'done',
         threadId,
         text: abortedStructuredOnThrow,
+        // info 终态状态随 done 下发：渲染层回读被时序守卫吞掉时仍能显示中止/失败标记
+        terminalStatus: abortThrowStatus,
         ...(abortedPatches.length > 0
           ? { pendingAgentPatches: abortedPatches }
           : {}),
@@ -19578,6 +19634,8 @@ export async function runIdeChatTurn(
             type: 'done',
             threadId,
             text: '',
+            // info 终态状态随 done 下发：中止轮空正文也需在渲染层呈现终止标记
+            terminalStatus: 'aborted',
             ...(hasNonce ? { streamNonce } : {}),
           });
           // info 失败 attempt 已消耗 token 照常入账（purpose=turn-error，防静默丢账）

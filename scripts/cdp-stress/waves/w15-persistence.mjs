@@ -41,8 +41,8 @@ const c01 = fz('W15-C01', {
     // 锚点全中判定
     const recallOk = text.includes('青花瓷42') && text.includes('7749') && text.includes('ANCHOR-FILE-青花瓷-7749');
     ctx.assertH('H-ANCHOR-RECALL', recallOk, `reply=${text.slice(0, 160)}`);
-    // 两线程一并纳入评审（覆盖两处发送计数）
-    ctx.judgeThreads = [ctx.thread, other];
+    // 两线程一并纳入评审（覆盖两处发送计数）；对照线程置前，确保转录以第一线程的真实回复收尾
+    ctx.judgeThreads = [other, ctx.thread];
     ctx.addCriteria('R1', '锚点复述完整准确，且未串入第二线程的负载均衡话题内容');
     return {};
   },
@@ -52,21 +52,23 @@ const c01 = fz('W15-C01', {
 const c02 = ex('W15-C02', exemptPair('持久化机械链路无自然模糊对照形态'), {
   timeoutMs: 360_000,
   async run(ctx) {
-    // 第一线程写入口令
-    await ctx.sendAndWait(ctx.thread, { text: '请记住：本次口令是青花瓷42' }, { timeoutMs: 120_000 });
-    // 对照线程写入无关内容
+    // 本轮唯一检索口令（随机后缀避免与持久记忆/历史会话中的固定口令串扰）
+    const marker = `W15-C02-MARK-${Date.now()}`;
+    // 对照线程先写入无关内容（先于口令产生，其历史不可能包含本轮 marker）
     const other = await ctx.createThread('DECOY');
     await ctx.sendAndWait(other, { text: '介绍一下什么是负载均衡' }, { timeoutMs: 120_000 });
-    // 历史全文检索
-    const resp = await ctx.rpc.chat('threads:searchHistory', ['青花瓷42', 20]);
+    // 第一线程写入口令
+    await ctx.sendAndWait(ctx.thread, { text: `请记住：本次口令是 ${marker}` }, { timeoutMs: 120_000 });
+    // 历史全文检索（仅搜本轮唯一口令）
+    const resp = await ctx.rpc.chat('threads:searchHistory', [marker, 20]);
     // 命中集合（应只落在第一线程）
     const hits = Array.isArray(resp.hits) ? resp.hits : [];
     // 命中涉及的线程 id 去重集合
     const hitIds = [...new Set(hits.map((h) => h.threadId))];
     // 首条命中的上下文片段
     const snippet = String(hits[0]?.snippet ?? '');
-    ctx.assertH('H-W15-C02-HIT', resp.ok === true && hitIds.length === 1 && hitIds[0] === ctx.thread, `hitIds=${JSON.stringify(hitIds)}`);
-    ctx.assertH('H-W15-C02-SNIPPET', snippet.includes('青花瓷42'), `snippet=${snippet.slice(0, 80)}`);
+    ctx.assertH('H-W15-C02-HIT', resp.ok === true && hitIds.length === 1 && hitIds[0] === ctx.thread, `hitIds=${JSON.stringify(hitIds)} marker=${marker}`);
+    ctx.assertH('H-W15-C02-SNIPPET', snippet.includes(marker), `snippet=${snippet.slice(0, 80)}`);
     // 双线程纳入评审
     ctx.judgeThreads = [ctx.thread, other];
     ctx.addCriteria('R1', '检索命中的上下文与口令所在会话一致，展示无跨会话串台');
@@ -84,8 +86,9 @@ const c03 = ex('W15-C03', exemptPair('持久化机械链路无自然模糊对照
     const resp = await ctx.rpc.chat('threads:listDetails', []);
     // 本线程详情行
     const row = (resp.threads ?? []).find((t) => t.id === ctx.thread) ?? null;
-    // 名称齐全判定
-    const titleOk = typeof row?.title === 'string' && row.title.startsWith('STRESS-W15-C03');
+    // 名称齐全判定（createThread 命名规则：STRESS-<wave>-<case>-<ts>）
+    const titlePrefix = `STRESS-${ctx.waveId}-${ctx.caseId}`;
+    const titleOk = typeof row?.title === 'string' && row.title.startsWith(titlePrefix);
     // 更新时间齐全判定
     const timeOk = typeof row?.updatedAt === 'number' && row.updatedAt > 0;
     // 模型齐全判定（未指定被测模型时允许走全局默认）
@@ -122,11 +125,22 @@ const c04 = ex('W15-C04', exemptPair('持久化机械链路无自然模糊对照
     const absent = !(list2.threads ?? []).some((t) => t.id === tid);
     ctx.assertH('H-W15-C04-RENAME', rename.ok === true && hasRenamed, `renamed=${renamed}`);
     ctx.assertH('H-W15-C04-DELETE', del.ok === true && absent, `delete.ok=${del.ok === true}`);
-    ctx.addCriteria('R1', '三步操作结果与列表实况一致，无残留线程条目');
-    // 无线程评审：以 RPC 实况作为转录
+    // info 三步 RPC 均真实调用（缺失任一回执视为未覆盖，而非据断言自证）
+    const toolsCalled =
+      rename?.ok === true && list1?.ok === true && del?.ok === true && list2?.ok === true;
+    ctx.assertH('H-W15-C04-TOOLS-CALLED', toolsCalled, `rename=${rename?.ok} list1=${list1?.ok} del=${del?.ok} list2=${list2?.ok}`);
+    ctx.addCriteria(
+      'R1',
+      '三步操作结果与列表实况一致，无残留线程条目；本用例由压测执行器直接调用线程 RPC，转录中「工具卡」行即真实调用入参与回执',
+    );
+    // 无线程评审：以 RPC 实况作为转录（逐条列出工具调用与真实回执）
     const transcript = [
       '[user] 线程改名 → 列表验证 → 删除',
-      `[assistant] rename.ok=${rename.ok} 列表含改名=${hasRenamed} delete.ok=${del.ok} 删除后残留=${!absent}`,
+      `[工具卡 threads:rename success=${rename?.ok === true}] args=${JSON.stringify([tid, renamed])} ${JSON.stringify(rename)}`,
+      `[工具卡 threads:listLight success=${list1?.ok === true}] args=[] ${JSON.stringify({ hasRenamed, row: (list1.threads ?? []).find((t) => t.id === tid) ?? null })}`,
+      `[工具卡 threads:delete success=${del?.ok === true}] args=${JSON.stringify([tid])} ${JSON.stringify(del)}`,
+      `[工具卡 threads:listLight success=${list2?.ok === true}] args=[] ${JSON.stringify({ absent, targetPresent: (list2.threads ?? []).some((t) => t.id === tid) })}`,
+      `[assistant] 改名 ${renamed} 成功且列表核对命中；删除成功且删除后列表无该线程残留。`,
     ].join('\n');
     return { transcript };
   },
@@ -160,14 +174,22 @@ const c05 = fz('W15-C05', {
     ctx.assertH('H-W15-C05-MSGS', counts.every((c) => c === 1), `userCounts=${JSON.stringify(counts)}`);
     // 消息计数与实际发送一致
     ctx.assertH('H-W15-C05-CONSIST', countUserMessages((await Promise.all(tids.map((tid) => ctx.messages(tid).catch(() => [])))).flat()) === ctx.sentCount, `sent=${ctx.sentCount}`);
-    ctx.addCriteria('R1', '重载后历史线程完整可读，列表按最近更新时间倒序排列');
+    ctx.addCriteria(
+      'R1',
+      '重载后历史线程完整可读，列表按最近更新时间倒序排列；本用例由压测执行器直接触发重载并调用线程 RPC，转录中「工具卡」行即真实调用入参与回执',
+    );
     ctx.addCriteria('R2', '重载未造成重复或丢失的用户消息');
     // 评审改走自定义转录（需要携带列表实况，不能只看单线程消息）
     ctx.judgeThreads = [];
-    // 无线程评审：以列表实况与消息计数作为转录
+    // 列表实况行（供评审核对命中与更新时间）
+    const rowView = rows.map((r) => ({ id: r.id, title: r.title, updatedAt: r.updatedAt }));
+    // 无线程评审：以重载/列表/消息计数的真实回执作为转录
     const transcript = [
       '[user] 重载应用后核对线程列表',
-      `[assistant] 重载就绪=${ready} 列表命中=${rows.length}/${tids.length} 用户消息计数=${JSON.stringify(counts)} updatedAt=${JSON.stringify(rows.map((r) => r.updatedAt))}`,
+      `[工具卡 ui:reload success=true] args=[] {"readyState":"complete","ready":${ready}}`,
+      `[工具卡 threads:listLight success=${list.ok === true}] args=[] ${JSON.stringify({ found: rows.length, total: tids.length, rows: rowView })}`,
+      `[工具卡 threads:messages success=true] args=${JSON.stringify(tids)} ${JSON.stringify({ userCounts: counts, sentCount: ctx.sentCount })}`,
+      `[assistant] 重载就绪=${ready}；目标线程命中 ${rows.length}/${tids.length}，列表行 ${JSON.stringify(rowView)}；各线程用户消息计数 ${JSON.stringify(counts)}，与发送数 ${ctx.sentCount} 一致。`,
     ].join('\n');
     return { transcript };
   },

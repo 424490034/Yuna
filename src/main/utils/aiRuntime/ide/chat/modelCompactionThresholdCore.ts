@@ -81,6 +81,12 @@ export interface ModelCompactionThresholdOverrides {
   config?: unknown;
   /** 命中目标模型（缺省不参与匹配） */
   model?: ModelCompactionThresholdModel;
+  /**
+   * 不可裁剪前缀（system + 工具定义）估算 token：
+   * 配置阈值不高于前缀时压缩永远无法达成（每 step 必进死路并中止轮次），
+   * 此时视为无效配置、忽略覆盖回落档位表阈值。
+   */
+  immutablePrefixTokens?: number;
 }
 
 /** 按窗口取档位：声明顺序首条 maxWindowTokens ≥ 窗口 的条目（末档为 Infinity，理论恒命中） */
@@ -107,7 +113,12 @@ export function resolveModelCompactionThreshold(
   // info 可配覆盖命中：配置条目优先于档位表（未开启/无模型/无命中均回落既有链，零漂移）
   const configEntry = resolveConfigEntry(overrides);
   if (configEntry) {
-    return resolveConfigThreshold(configEntry, maxOutputTokens);
+    const configThreshold = resolveConfigThreshold(configEntry, maxOutputTokens);
+    // info 有效性校验：阈值不高于不可裁剪前缀时压缩永远无法达成（轮内必进死路并中止），
+    // info 视为无效配置忽略覆盖，回落窗口档位阈值，避免一次误配置把会话锁死
+    if (configThreshold.thresholdTokens > (overrides?.immutablePrefixTokens ?? 0)) {
+      return configThreshold;
+    }
   }
   // info 窗口未知：回退统一公式，与渲染层计量条保持同刻度
   if (!(contextWindowTokens > 0)) {

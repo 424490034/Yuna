@@ -112,13 +112,35 @@ describe('useStreamingChatSubscription 团队终态刷新', () => {
     expect(ctx.refreshThreads).not.toHaveBeenCalled();
   });
 
-  it('inFlight 门控不匹配时不刷新（事件被丢弃防串线程）', () => {
+  it('非团队事件在 inFlight 门控不匹配时被丢弃（防串线程）', () => {
     const ctx = buildRuntime({ inFlight: 'thread-live' });
     renderHook(() => useStreamingChatSubscription(ctx.runtime));
 
-    ctx.push({ type: 'team_phase', phase: 'delivering', threadId: 'thread-elsewhere' });
+    ctx.push({ type: 'delta', text: 'x', threadId: 'thread-elsewhere' });
 
     expect(ctx.loadMessages).not.toHaveBeenCalled();
     expect(ctx.refreshThreads).not.toHaveBeenCalled();
+    expect(ctx.runtime.setStreaming as jest.Mock).not.toHaveBeenCalled();
+  });
+
+  it('外部起轮的 team_plan_proposed 事件补登记路由后应用到团队会话', () => {
+    const ctx = buildRuntime();
+    renderHook(() => useStreamingChatSubscription(ctx.runtime));
+
+    ctx.push({
+      type: 'team_plan_proposed',
+      threadId: 'thread-external',
+      streamNonce: 9,
+      proposalId: 'prop-1',
+      summary: '计划摘要',
+      tasks: [],
+    });
+
+    expect(ctx.runtime.ipcInFlightChatThreadIdRef.current.has('thread-external')).toBe(true);
+    expect(ctx.runtime.ipcStreamNonceRef.current.get('thread-external')).toBe(9);
+    expect(ctx.loadMessages).toHaveBeenCalledWith('thread-external');
+    expect(ctx.runtime.applyTeamPayload as jest.Mock).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'team_plan_proposed', threadId: 'thread-external' }),
+    );
   });
 });

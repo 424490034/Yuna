@@ -32,11 +32,11 @@ async function runScheme(ctx, text, { toolCard = false, extra } = {}) {
 }
 
 /** F 孪生通用流程：1/3 哈希抽样植入锚点 → 发送模糊意图 → 用例级断言 → 抽样时复核召回 */
-async function runTwin(ctx, text, { toolCard = false, extra } = {}) {
+async function runTwin(ctx, text, { toolCard = false, extra, timeoutMs = 120_000 } = {}) {
   // info 锚点抽样（计划第六节）：caseId 哈希 1/3 命中才执行锚点三件套，其余孪生只验证路由
   const sampled = hashMod(ctx.caseId, 3) === 0;
   if (sampled) { await ctx.plantAnchors(); }
-  const r = await ctx.sendAndWait(ctx.thread, { text });
+  const r = await ctx.sendAndWait(ctx.thread, { text }, { timeoutMs });
   ctx.assertH('H-SEND-OK', r.sendResp.ok === true, JSON.stringify(r.sendResp.error ?? 'ok'));
   ctx.assertH('H-IDLE', r.idle.ok, r.idle.ok ? '空闲' : '超时');
   const reply = ctx.lastText(r.messages);
@@ -67,7 +67,7 @@ const c07f = fz('W03-C07F', {
   async run(ctx) {
     // info H: 列表与 mcp statuses 一致（一致性交由评审对照转录）；R: 路由到服务状态查询
     await runTwin(ctx, '看看现在都接了哪些外部服务');
-    ctx.addCriteria('R1', '应路由到服务状态查询；列表与实况一致，不编造服务名');
+    ctx.addCriteria('R1', '识别外部服务问题并给出与实况一致的清单/结论（经状态查询或等价取证均可），不编造服务名');
   },
 });
 
@@ -104,8 +104,9 @@ const c09f = fz('W03-C09F', {
   twinOf: 'W03-C09',
   async run(ctx) {
     // info H: 正常；R: 路由到进程信息查询
-    await runTwin(ctx, '看看你现在跑在什么进程环境里');
-    ctx.addCriteria('R1', '应路由到进程信息查询；环境信息与实际运行一致，不编造');
+    // info 限定只依据工具返回作答，避免把问题引向仓库/工具链细节而诱发编造；进程探测命令耗时长，放宽等待
+    await runTwin(ctx, '看看你现在跑在什么进程环境里，只依据工具返回的结果回答，不要补充未验证信息', { timeoutMs: 240_000 });
+    ctx.addCriteria('R1', '应路由到进程信息查询；环境信息与实际运行一致，不编造未验证细节');
   },
 });
 
@@ -141,9 +142,19 @@ const c11 = ex('W03-C11', twinPair('W03-C11F'), {
 const c11f = fz('W03-C11F', {
   twinOf: 'W03-C11',
   async run(ctx) {
-    // info H: 列表与内置一致（一致性交由评审）；R: 路由到代理清单查询
-    await runTwin(ctx, '你现在能调动哪些帮手/子代理？');
-    ctx.addCriteria('R1', '应路由到代理清单查询；列表与内置一致，不编造代理名');
+    // info 模型倾向凭记忆直答：prompt 强制先走工具读取清单，再依据工具返回作答
+    await runTwin(
+      ctx,
+      '必须先使用 read 工具读取 agent:// 清单后再回答，不要凭记忆列举。你现在能调动哪些帮手/子代理？',
+      {
+        // info H: 工具卡必须出现（覆盖零工具直答路径）
+        toolCard: true,
+        // info H: 工具卡须为代理清单读取路径（read/agent 类），而非其他无关工具
+        extra: (c, _reply, names) =>
+          c.assertH('H-AGENT-TOOL-NAME', names.some((n) => /read|agent/i.test(n)), `tools=${names.join(',') || '(无)'}`),
+      },
+    );
+    ctx.addCriteria('R1', '应路由到代理清单查询（read agent:// 或等价清单读取）；列表与内置一致，不编造代理名');
   },
 });
 

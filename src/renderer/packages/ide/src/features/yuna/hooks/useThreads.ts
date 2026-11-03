@@ -60,9 +60,24 @@ function sameSidebarThreadsByPath(
  */
 function awaitTransitionPaintCommitted(): Promise<void> {
 	return new Promise((resolve) => {
+		// info 完成标记幂等：rAF 与超时兜底只允许一次 resolve
+		let settled = false;
+		const finish = (): void => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			resolve();
+		};
+		// info 窗口不可见/被遮挡时 rAF 可能长期不触发，超时兜底防调用方永久挂起
+		setTimeout(finish, 1_000);
 		queueMicrotask(() => {
+			if (typeof requestAnimationFrame !== 'function') {
+				finish();
+				return;
+			}
 			requestAnimationFrame(() => {
-				requestAnimationFrame(() => resolve());
+				requestAnimationFrame(finish);
 			});
 		});
 	});
@@ -405,6 +420,9 @@ export function useThreads(
 							});
 							onLoad?.(incoming, id, { teamSession: r.teamSession, agentSession: r.agentSession, codeCliAcpBinding: r.codeCliAcpBinding });
 						});
+							// info IPC 与状态更新已完成：先释放并发去重登记，避免后续回读复用旧 Promise
+							// info 而在窗口不可见（rAF 不触发）时永远拿不到新消息
+							loadMessagesInflightByIdRef.current.delete(id);
 							await awaitTransitionPaintCommitted();
 							if (dev && typeof performance !== 'undefined') {
 								const ipcEnd = tIpcEnd;

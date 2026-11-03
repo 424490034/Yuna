@@ -58,7 +58,10 @@ jest.mock('../../../../../data/services/AgentChannelService', () => ({
   },
 }));
 
-// info registry mock：账号在线状态
+// info 适配器条目（onebot 在线态探测用；默认空表示无运行实例）
+let registryEntries: Record<string, { adapter: { healthCheck: () => Promise<{ healthy: boolean; detail?: string; lastHeartbeatAt: number }> } }> = {};
+
+// info registry mock：账号在线状态 + 适配器条目
 jest.mock('../../channels/ChannelAdapterRegistry', () => ({
   channelAdapterRegistry: {
     getChannelAccounts: async () => ({
@@ -74,6 +77,7 @@ jest.mock('../../channels/ChannelAdapterRegistry', () => ({
         },
       ],
     }),
+    getAdapterEntry: (key: string) => registryEntries[key],
   },
 }));
 
@@ -93,6 +97,7 @@ beforeEach(() => {
   calls.disconnect = [];
   calls.del = [];
   calls.failConnectKey = '';
+  registryEntries = {};
 });
 
 describe('settings:syncBotChannels', () => {
@@ -136,6 +141,51 @@ describe('settings:syncBotChannels', () => {
     expect(results.find((r) => r.id === 'bot-bad')?.ok).toBe(false);
     expect(results.find((r) => r.id === 'bot-ok')?.ok).toBe(true);
     expect(resp.ok).toBe(true);
+  });
+
+  it('面板 UUID bot（custom.bot_meta）在移除后生成 delete', async () => {
+    const uuid = '8f2a6c1e-1d2b-4c3a-9e4f-000000000001';
+    stored = [
+      {
+        type: 'onebot',
+        config: {
+          channelType: 'onebot',
+          accountId: uuid,
+          custom: { bot_meta: JSON.stringify({ model: 'm1' }) },
+        },
+        isActive: true,
+      },
+    ];
+    const resp = await settingsActionsRpc(
+      makeProps('settings:syncBotChannels', { integrations: [] }),
+    );
+    expect(resp.ok).toBe(true);
+    expect(calls.del).toEqual([{ channelType: 'onebot', accountId: uuid }]);
+  });
+
+  it('同一 accountId 从 onebot 切到 qq：旧 onebot delete + 新 qq upsert', async () => {
+    const uuid = '8f2a6c1e-1d2b-4c3a-9e4f-000000000002';
+    stored = [
+      {
+        type: 'onebot',
+        config: {
+          channelType: 'onebot',
+          accountId: uuid,
+          custom: { bot_meta: JSON.stringify({}) },
+        },
+        isActive: true,
+      },
+    ];
+    await settingsActionsRpc(
+      makeProps('settings:syncBotChannels', {
+        integrations: [
+          { id: uuid, platform: 'qq', qq: { appId: '102089000', clientSecret: 'sec-1' } },
+        ],
+      }),
+    );
+    expect(calls.config).toHaveLength(1);
+    expect(calls.config[0]).toMatchObject({ channelType: 'qq', accountId: uuid });
+    expect(calls.del).toEqual([{ channelType: 'onebot', accountId: uuid }]);
   });
 
   it('非法项 skip 计数', async () => {
@@ -189,5 +239,36 @@ describe('settings:botChannelStatus', () => {
     );
     const statuses = resp.statuses as Array<{ id: string; state: string }>;
     expect(statuses[0]?.state).toBe('stopped');
+  });
+
+  it('onebot 协议端未连接时状态非 running 且 detail 含原因', async () => {
+    registryEntries['onebot:bot-ob'] = {
+      adapter: {
+        healthCheck: async () => ({ healthy: false, detail: '协议端未连接', lastHeartbeatAt: 1 }),
+      },
+    };
+    const resp = await settingsActionsRpc(
+      makeProps('settings:botChannelStatus', {
+        items: [{ id: 'bot-ob', platform: 'onebot' }],
+      }),
+    );
+    const statuses = resp.statuses as Array<{ id: string; state: string; detail?: string }>;
+    expect(statuses[0]?.state).not.toBe('running');
+    expect(statuses[0]?.detail).toContain('协议端未连接');
+  });
+
+  it('onebot 协议端在线时判定 running', async () => {
+    registryEntries['onebot:bot-ob'] = {
+      adapter: {
+        healthCheck: async () => ({ healthy: true, lastHeartbeatAt: 1 }),
+      },
+    };
+    const resp = await settingsActionsRpc(
+      makeProps('settings:botChannelStatus', {
+        items: [{ id: 'bot-ob', platform: 'onebot' }],
+      }),
+    );
+    const statuses = resp.statuses as Array<{ id: string; state: string }>;
+    expect(statuses[0]?.state).toBe('running');
   });
 });

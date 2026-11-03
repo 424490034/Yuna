@@ -22,6 +22,46 @@ import {
 } from './dialect/historyEncoder';
 import { isValidToolName } from './dialect/encoder';
 import type { DialectId, DialectToolCall } from './dialect/types';
+import { aiLogger } from '../../logger';
+
+/** user 消息内容块（V3 契约为数组；异常形态由 normalizeMessageContent 归一化） */
+type UserContentPart = Extract<LanguageModelV3Prompt[number], { role: 'user' }>['content'][number];
+
+/** assistant 消息内容块（同上归一化口径） */
+type AssistantContentPart = Extract<LanguageModelV3Prompt[number], { role: 'assistant' }>['content'][number];
+
+/**
+ * 归一化消息内容为 part 数组：
+ * 规范路径 content 本就为数组（零开销直返）；上游中间件/历史回放偶发写入字符串
+ * 或未知对象时兜底转文本 part，避免 `.filter` 直接抛 TypeError 打崩整轮请求。
+ * @param content 原始内容
+ * @param role 消息角色（诊断定位）
+ * @param messageIndex 消息序号（诊断定位）
+ * @returns part 数组
+ */
+function normalizeMessageContent<T>(
+  content: unknown,
+  role: 'user' | 'assistant',
+  messageIndex: number,
+): T[] {
+  if (Array.isArray(content)) {
+    return content as T[];
+  }
+  const text =
+    typeof content === 'string'
+      ? content
+      : (() => {
+          try {
+            return JSON.stringify(content ?? '');
+          } catch {
+            return String(content ?? '');
+          }
+        })();
+  aiLogger.warn(
+    `[nativeRequestBody] ${role} 消息 content 非数组已归一化: index=${messageIndex} type=${typeof content} preview=${text.slice(0, 160)}`,
+  );
+  return text ? ([{ type: 'text', text }] as T[]) : [];
+}
 
 // info 将 assistant/tool 消息中的输出统一转为字符串
 function stringifyToolOutput(output: unknown): string {
@@ -215,14 +255,15 @@ export function toOpenAiMessages(
     if (message.role === 'user') {
       // info 仅视觉模型才内联 image_url；纯文本模型（如 glm-5.1）发送 image_url 会触发 HTTP 400
       const supportsVision = capabilities?.supportsVision === true;
-      const imageCount = message.content.filter(
+      const userParts = normalizeMessageContent<UserContentPart>(message.content, 'user', messageIndex);
+      const imageCount = userParts.filter(
         (part) => part.type === 'file' && part.mediaType.startsWith('image/'),
       ).length;
       const hasImage = supportsVision && imageCount > 0;
 
       if (!hasImage) {
         // info 纯文本（或非视觉模型）：保持字符串 content（图片 part 被丢弃，由文本中的附件路径供工具读取）
-        const text = message.content
+        const text = userParts
           .filter((part) => part.type === 'text')
           .map((part) => part.text)
           .join('\n');
@@ -241,7 +282,7 @@ export function toOpenAiMessages(
 
       // info 视觉模型：构造 OpenAI 多模态 content 数组（text + image_url）
       const content: Record<string, unknown>[] = [];
-      for (const part of message.content) {
+      for (const part of userParts) {
         if (part.type === 'text') {
           content.push({ type: 'text', text: part.text });
         } else if (
@@ -264,17 +305,22 @@ export function toOpenAiMessages(
     }
 
     if (message.role === 'assistant') {
-      const textContent = message.content
+      const assistantParts = normalizeMessageContent<AssistantContentPart>(
+        message.content,
+        'assistant',
+        messageIndex,
+      );
+      const textContent = assistantParts
         .filter((part) => part.type === 'text')
         .map((part) => part.text)
         .join('\n');
 
-      const reasoningContent = message.content
+      const reasoningContent = assistantParts
         .filter((part) => part.type === 'reasoning')
         .map((part) => part.text)
         .join('\n');
 
-      const toolCalls = message.content
+      const toolCalls = assistantParts
         .filter((part) => part.type === 'tool-call')
         .map((part) => ({
           id: part.toolCallId,

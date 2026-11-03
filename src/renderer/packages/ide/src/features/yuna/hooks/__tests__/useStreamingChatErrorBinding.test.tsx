@@ -135,4 +135,29 @@ describe('useStreamingChatSubscription 错误收尾线程绑定', () => {
 
     expect(ctx.setMessagesThreadId).not.toHaveBeenCalled();
   });
+
+  it('done 携带 terminalStatus 时终答写入中止状态（回读被时序守卫吞掉也能显示标记）', () => {
+    const ctx = buildRuntime({ threadId: 'thread-1', nonce: 0 });
+    renderHook(() => useStreamingChatSubscription(ctx.runtime));
+
+    ctx.push({
+      type: 'done',
+      threadId: 'thread-1',
+      text: '本回合已中止（未产生正文）',
+      terminalStatus: 'aborted',
+      streamNonce: 0,
+    });
+
+    // info 按序应用 setMessages 更新器，还原最终消息列表
+    let messages: Array<{ role: string; content: string; status?: string }> = [];
+    for (const call of ctx.setMessages.mock.calls) {
+      const updater = call[0] as (prev: typeof messages) => typeof messages;
+      messages = updater(messages);
+    }
+    expect(messages.at(-1)).toMatchObject({
+      role: 'assistant',
+      content: '本回合已中止（未产生正文）',
+      status: 'aborted',
+    });
+  });
 });

@@ -10,6 +10,7 @@ import {
   windowPointToPetPoint,
   buildPetWindowBounds,
   detectWindowEdge,
+  detectOuterWindowEdge,
   planBoardLayout,
   planTasksLayout,
 } from '../petWindowGeometry';
@@ -98,6 +99,54 @@ describe('petWindowGeometry', () => {
 
     it('非贴边返回 null', () => {
       expect(detectWindowEdge(500, 400, WORK_AREA)).toBeNull();
+    });
+  });
+
+  describe('detectOuterWindowEdge', () => {
+    /** 主屏（1920x1040 @ 0,0） */
+    const primary = { x: 0, y: 0, width: 1920, height: 1040 };
+    /** 右侧副屏（1920x1040 @ 1920,0） */
+    const right = { x: 1920, y: 0, width: 1920, height: 1040 };
+
+    it('单屏左右外缘判定吸附', () => {
+      expect(detectOuterWindowEdge({ x: 0, y: 200, width: 340, height: 540 }, primary, [])).toBe(
+        'left',
+      );
+      expect(
+        detectOuterWindowEdge({ x: 1920 - 340, y: 200, width: 340, height: 540 }, primary, []),
+      ).toBe('right');
+    });
+
+    it('相邻显示器接缝不吸附（主屏右缘 / 副屏左缘）', () => {
+      expect(
+        detectOuterWindowEdge({ x: 1920 - 340, y: 200, width: 340, height: 540 }, primary, [right]),
+      ).toBeNull();
+      expect(
+        detectOuterWindowEdge({ x: 1920, y: 200, width: 340, height: 540 }, right, [primary]),
+      ).toBeNull();
+    });
+
+    it('虚拟桌面最外侧外缘仍吸附', () => {
+      expect(
+        detectOuterWindowEdge({ x: 0, y: 200, width: 340, height: 540 }, primary, [right]),
+      ).toBe('left');
+      expect(
+        detectOuterWindowEdge({ x: 3840 - 340, y: 200, width: 340, height: 540 }, right, [primary]),
+      ).toBe('right');
+    });
+
+    it('接缝侧垂直不重叠时按外缘吸附', () => {
+      /** 主屏下方的副屏（接缝垂直错开） */
+      const lower = { x: 1920, y: 1200, width: 1920, height: 1040 };
+      expect(
+        detectOuterWindowEdge({ x: 1920, y: 1300, width: 340, height: 540 }, lower, [primary]),
+      ).toBe('left');
+    });
+
+    it('非贴边位置不吸附', () => {
+      expect(
+        detectOuterWindowEdge({ x: 600, y: 200, width: 340, height: 540 }, primary, [right]),
+      ).toBeNull();
     });
   });
 

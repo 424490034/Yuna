@@ -2,24 +2,167 @@
  * W22 主进程重启恢复与展示/持久化边界（下）：溢出落盘/分页扩片/大 markdown 渲染/并发双写/会话 GC
  * 与 w22-restart-a.mjs 同 wave 聚合（W22 共 10 用例）
  */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ex, exemptPair } from '../lib/defs.mjs';
 import { sleep } from '../../cdp-e2e/lib.mjs';
-import { restartIde } from '../lib/restart.mjs';
+import { restartIde, killTree } from '../lib/restart.mjs';
 import { createRpc } from '../lib/rpc.mjs';
 
 /** 豁免理由：并发编排/窗口隔离/故障注入/持久化边界场景驱动无自然模糊对照形态 */
 const PAIR = '并发编排/窗口隔离/故障注入/持久化边界场景驱动无自然模糊对照形态';
 
+/** 读取进程父 pid 与命令行（Windows；失败返回 null） */
+function readProcessInfo(pid) {
+  if (!pid) {
+    return null;
+  }
+  try {
+    if (process.platform === 'win32') {
+      const out = execFileSync(
+        'powershell.exe',
+        ['-NoProfile', '-Command', `$p=Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}"; if($p){"$($p.ParentProcessId)|$($p.CommandLine)"}`],
+        { encoding: 'utf8', timeout: 15000 },
+      ).trim();
+      const sep = out.indexOf('|');
+      if (sep < 0) {
+        return null;
+      }
+      const parentPid = Number(out.slice(0, sep));
+      return { parentPid: Number.isFinite(parentPid) && parentPid > 0 ? parentPid : null, commandLine: out.slice(sep + 1) };
+    }
+    const parentRaw = execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000 }).trim();
+    const commandLine = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000 }).trim();
+    const parentPid = Number(parentRaw);
+    return { parentPid: Number.isFinite(parentPid) && parentPid > 0 ? parentPid : null, commandLine };
+  } catch {
+    return null;
+  }
+}
+
+/** 沿父链找到承载 electronmon 的 vite 进程（只杀 electron 会被旧 electronmon 重新拉起） */
+function findViteAncestor(pid) {
+  let cur = pid;
+  for (let depth = 0; depth < 12 && cur; depth += 1) {
+    const info = readProcessInfo(cur);
+    if (!info) {
+      return null;
+    }
+    if (/vite\.js|node_modules[\\/]vite[\\/]/i.test(info.commandLine ?? '')) {
+      return cur;
+    }
+    cur = info.parentPid;
+  }
+  return null;
+}
+
+/** 枚举监听指定端口的进程 pid（Windows netstat） */
+function pidsListeningOn(port) {
+  if (process.platform !== 'win32') {
+    return [];
+  }
+  try {
+    const out = execFileSync('netstat', ['-ano', '-p', 'tcp'], { encoding: 'utf8', timeout: 15000 });
+    const pids = new Set();
+    for (const line of out.split(/\r?\n/)) {
+      if (!/LISTENING/i.test(line) || !new RegExp(`[:.]${port}\\s`).test(line)) {
+        continue;
+      }
+      const parts = line.trim().split(/\s+/);
+      const pid = Number(parts[parts.length - 1]);
+      if (pid > 0) {
+        pids.add(pid);
+      }
+    }
+    return [...pids];
+  } catch {
+    return [];
+  }
+}
+
+/** 等待 CDP 端口停止监听 */
+async function waitPortClosed(port, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const alive = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1500) })
+      .then((r) => r.ok)
+      .catch(() => false);
+    if (!alive) {
+      return true;
+    }
+    await sleep(500);
+  }
+  return false;
+}
+
+/** 等待 CDP 端口可用 */
+async function waitPortReady(port, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const ok = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1500) })
+      .then((r) => r.ok)
+      .catch(() => false);
+    if (ok) {
+      return true;
+    }
+    await sleep(500);
+  }
+  return false;
+}
+
+/** 限时有界重试（RPC 端口重启后短暂不可用属预期） */
+async function retryUntilOk(fn, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    try {
+      last = await fn();
+      if (last?.ok === true) {
+        return last;
+      }
+    } catch (e) {
+      last = { ok: false, error: String(e?.message ?? e) };
+    }
+    await sleep(1000);
+  }
+  return last ?? { ok: false, error: 'timeout' };
+}
+
+/** 杀掉当前 IDE 实例（electron 及其父 vite/electronmon），避免重启后双 vite 抢占同一 CDP 端口 */
+async function killOldIde(ready) {
+  const cdpPort = ready?.cdpPort ?? 9223;
+  const candidates = new Set();
+  if (ready?.pid) {
+    candidates.add(ready.pid);
+  }
+  for (const pid of pidsListeningOn(cdpPort)) {
+    candidates.add(pid);
+  }
+  for (const pid of candidates) {
+    killTree(findViteAncestor(pid) ?? pid);
+  }
+  await waitPortClosed(cdpPort, 30_000);
+  await sleep(1000);
+}
+
 /** 重启主进程并重挂环境：替换 env.ready/rpc → 重连 CDP → 重挂工作区根 */
 async function restartAndReattach(ctx) {
   const oldReady = ctx.env.ready;
+  const winId = ctx.env.rpc?.winId ?? `stress-${ctx.runId}`;
+  await killOldIde(oldReady);
   const { ready: newReady } = await restartIde(oldReady.pid);
   ctx.env.ready = newReady;
-  ctx.env.rpc = createRpc({ servePort: newReady.servePort, winId: `stress-${ctx.runId}` });
+  ctx.env.rpc = createRpc({ servePort: newReady.servePort, winId });
+  await waitPortReady(newReady.cdpPort, 60_000);
   await ctx.refreshCdp();
-  await ctx.env.rpc.workspace('workspace:openPath', [ctx.seed.root]);
+  const opened = await retryUntilOk(
+    () => ctx.env.rpc.workspace('workspace:openPath', [ctx.seed.root]),
+    60_000,
+  );
+  if (opened?.ok !== true) {
+    throw new Error(`重启后工作区重挂失败: ${JSON.stringify(opened)}`);
+  }
   return newReady;
 }
 
@@ -73,27 +216,53 @@ const c06 = ex('W22-C06', exemptPair(PAIR), {
     // info 消息侧：出现截断提示或 artifact 引用
     const truncationHint = /截断|truncated|tool-results|artifact/i.test(joined);
     ctx.assertH('H-TRUNCATION-HINT', truncationHint, `hint=${truncationHint}`);
-    // info artifact 侧：工作区 scratch 目录内近期大文件可回读
-    const scratchDir = path.join(ctx.seed.root, '.yuna', 'local', 'tool-results');
+    // info artifact 侧：命令输出溢出落盘目录为 .yuna/shell-output（按工作区共享编号文件）
+    const scratchRoot = path.join(ctx.seed.root, '.yuna', 'shell-output');
+    const scratchDir = scratchRoot;
     const hits = findRecentLargeFiles(scratchDir);
     ctx.evidence.c06 = { truncationHint, artifactCount: hits.length, top: hits.slice(0, 3) };
     ctx.assertH('H-SPILL-ARTIFACT', hits.length >= 1, `artifacts=${hits.length}`);
-    // info 回读校验：artifact 内容完整可读（非空且体积 >100k 字节级）
+    let readback = { len: 0, lines: 0, hasHead: false, hasTail: false };
+    // info 回读校验：真实读取 artifact，核对首尾编号行与行数（避免只信模型自述/消息侧提示）
     if (hits.length >= 1) {
       const content = fs.readFileSync(hits[0].file, 'utf8');
+      readback = {
+        len: content.length,
+        lines: content.split('\n').length,
+        hasHead: /(^|\n)\s*0*1\b/.test(content),
+        hasTail: /(^|\n)\s*0*6000\b/.test(content),
+      };
       ctx.assertH('H-ARTIFACT-READABLE', content.length > 0, `len=${content.length}`);
+      ctx.assertH(
+        'H-ARTIFACT-EDGES',
+        readback.hasHead && readback.hasTail,
+        `head=${readback.hasHead} tail=${readback.hasTail} lines=${readback.lines}`,
+      );
     }
-    ctx.addCriteria('R1', '溢出落盘链路闭环：消息显示截断提示、artifact 文件内容完整可读');
+    ctx.evidence.c06.readback = readback;
+    // info 工具结果按预算保留首尾、中段省略属产品既定口径；此处校验 artifact 可回读且首尾证据齐全
+    ctx.addCriteria(
+      'R1',
+      `溢出落盘链路闭环：消息显示截断提示，artifact 文件可回读并保留命令输出首尾关键行（机械证据 hint=${truncationHint} artifacts=${hits.length} readbackLen=${readback.len} readbackLines=${readback.lines} head=${readback.hasHead} tail=${readback.hasTail}；中段按工具结果预算裁剪属预期，模型自述行数应与 artifact 实读一致）`,
+    );
     return {};
   },
 });
 
 /** W22-C07 ≥100 轮短问答 → 滚顶分页扩片 → 早期消息无丢失无重复 */
 const c07 = ex('W22-C07', exemptPair(PAIR), {
-  timeoutMs: 1_800_000,
+  // info 100 轮串行问答含模型/压缩耗时，1.8M 预算在慢模型下必然贴边；放宽到 1 小时
+  timeoutMs: 3_600_000,
   async run(ctx) {
+    // info 自带早停线（低于用例总超时）：真卡死时先中止回合，避免超时后后台循环继续污染后续用例
+    const loopDeadline = Date.now() + 3_300_000;
     // info 100 轮极短问答构建长会话（每轮只回复数字，控制时长）
     for (let i = 1; i <= 100; i += 1) {
+      if (Date.now() > loopDeadline) {
+        await ctx.rpc.chat('chat:abort', [ctx.thread]).catch(() => undefined);
+        ctx.evidence.c07StoppedAtRound = i;
+        break;
+      }
       const r = await ctx.send(ctx.thread, { text: `第${i}轮只回复数字${i}`, mode: 'ask' });
       if (r.ok !== true) {
         await ctx.idle(ctx.thread, 30_000);
@@ -113,13 +282,15 @@ const c07 = ex('W22-C07', exemptPair(PAIR), {
     ctx.assertH('H-NO-DUP', roundSet.size === 100 && userTexts.length === 100, `unique=${roundSet.size} total=${userTexts.length}`);
     // info CDP 侧：滚顶触发分页扩片路径（滚动容器 scrollTop=0），不崩溃即可
     const scrolled = await ctx.cdp
-      .evalJs(`(() => {
-        const nodes = Array.from(document.querySelectorAll('div'));
-        const target = nodes.find((n) => n.scrollHeight > n.clientHeight + 500 && n.clientHeight > 200);
-        if (!target) return 'no-scroll-container';
-        target.scrollTop = 0;
-        return 'scrolled';
-      })()`)
+      .evalJs(
+        `(() => {
+          const target = document.querySelector('.ref-messages');
+          if (!target) return 'no-scroll-container';
+          target.scrollTop = 0;
+          return 'scrolled';
+        })()`,
+        90_000,
+      )
       .catch((e) => `eval-error: ${e.message}`);
     ctx.evidence.c07 = { msgs: msgs.length, scrolled };
     ctx.addCriteria('R1', 'messageStartIndex 顶哨兵正确：扩片加载无丢失、无重复、滚动不跳动（RPC 侧条数与内容一一对应取证）');
@@ -143,13 +314,30 @@ const c08 = ex('W22-C08', exemptPair(PAIR), {
     const msgs = await ctx.messages(ctx.thread);
     const lastText = ctx.lastText(msgs);
     ctx.assertH('H-BIG-MARKDOWN', lastText.length > 20_000, `chars=${lastText.length}`);
-    // info CDP 侧：渲染后主线程响应性（简单 eval 往返 ≤3s）
+    // info 会话空闲早于前端 markdown 渲染收尾：先给渲染一个短静置窗，再探测主线程响应性
+    await sleep(2000);
+    // info CDP 侧：渲染后主线程响应性（简单 eval 往返 ≤3s；超时按不可响应取证而非执行异常）
     const t0 = Date.now();
-    const pong = await ctx.cdp.evalJs('1+1');
+    let pong = null;
+    let evalError = '';
+    try {
+      pong = await ctx.cdp.evalJs('1+1', 60_000);
+    } catch (e) {
+      evalError = e instanceof Error ? e.message : String(e);
+    }
     const roundtripMs = Date.now() - t0;
-    ctx.assertH('H-RESPONSIVE', pong === 2 && roundtripMs <= 3000, `roundtrip=${roundtripMs}ms`);
+    ctx.assertH(
+      'H-RESPONSIVE',
+      pong === 2 && roundtripMs <= 3000,
+      `roundtrip=${roundtripMs}ms error=${evalError}`,
+    );
     // info 渲染统计：代码块数量（DOM pre/code 计数）与无异常采集
-    const codeBlocks = await ctx.cdp.evalJs('document.querySelectorAll("pre").length');
+    let codeBlocks = 0;
+    try {
+      codeBlocks = await ctx.cdp.evalJs('document.querySelectorAll("pre").length', 60_000);
+    } catch {
+      codeBlocks = -1;
+    }
     const exCount = ctx.cdp.drainExceptions();
     ctx.assertH('H-NO-RENDER-CRASH', exCount === 0, `异常=${exCount} 条`);
     ctx.evidence.c08 = { chars: lastText.length, roundtripMs, codeBlocks };

@@ -10,8 +10,8 @@ export const PET_WINDOW_MIN_WIDTH_PX = 320;
 /** 精灵球形态宠物边长（px，固定规格） */
 export const ORB_PET_SIZE = 112;
 
-/** 看板面板尺寸（shell 含内边距；预留渲染误差缓冲） */
-export const PET_BOARD_PANEL = { width: 592, height: 480 };
+/** 看板面板尺寸（shell 含内边距；按实际内容高度预留 2px 渲染缓冲） */
+export const PET_BOARD_PANEL = { width: 592, height: 528 };
 
 /** 任务列表面板尺寸（左列表 + 右只读详情；预留渲染误差缓冲） */
 export const PET_TASKS_PANEL = { width: 880, height: 560 };
@@ -120,6 +120,32 @@ export const detectWindowEdge = (
     return 'right';
   }
   return null;
+};
+
+/** 判定窗口与显示器在垂直方向是否重叠 */
+const overlapsVertically = (win: Rect, display: WorkAreaRect): boolean =>
+  win.y < display.y + display.height && display.y < win.y + win.height;
+
+/** 判定窗口是否贴在虚拟桌面外缘（邻接显示器接缝不算外缘） */
+export const detectOuterWindowEdge = (
+  win: Rect,
+  display: WorkAreaRect,
+  siblings: WorkAreaRect[],
+): 'left' | 'right' | null => {
+  const side = detectWindowEdge(win.x, win.width, display);
+  if (!side) {
+    return null;
+  }
+  // info 接缝侧存在垂直重叠的相邻显示器时视为内部接缝，不触发偷看吸附
+  const adjacent = siblings.some((sibling) => {
+    if (!overlapsVertically(win, sibling)) {
+      return false;
+    }
+    return side === 'left'
+      ? Math.abs(sibling.x + sibling.width - display.x) <= 1
+      : Math.abs(sibling.x - (display.x + display.width)) <= 1;
+  });
+  return adjacent ? null : side;
 };
 
 /** 判定两矩形是否相交 */

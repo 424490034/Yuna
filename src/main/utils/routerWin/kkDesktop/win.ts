@@ -11,7 +11,7 @@ import { initPetMouseGuard } from '../../petDesktop/petMouseGuard';
 import {
   buildPetWindowBounds,
   clampWindowPoint,
-  detectWindowEdge,
+  detectOuterWindowEdge,
   ORB_PET_SIZE,
   petWindowSize,
   planBoardLayout,
@@ -20,7 +20,7 @@ import {
   PET_BOARD_PANEL,
   PET_TASKS_PANEL,
 } from './petWindowGeometry';
-import type { BoardLayoutPlan, WindowRect } from './petWindowGeometry';
+import type { BoardLayoutPlan, WindowRect, WorkAreaRect } from './petWindowGeometry';
 import type { PetDesktopStatus } from './types';
 
 /** 桌宠窗口实例 */
@@ -41,8 +41,25 @@ let currentPetBoard: { x: number; y: number } | null = null;
 /** 当前面板种类（board=用量看板 / tasks=任务列表；null=宠物模式） */
 let currentPetPanelKind: 'board' | 'tasks' | null = null;
 
-/** 当前工作区矩形 */
-const currentWorkArea = () => screen.getPrimaryDisplay().workArea;
+/** 取屏幕坐标点所在显示器的工作区 */
+const workAreaForPoint = (point: { x: number; y: number }): WorkAreaRect =>
+  screen.getDisplayNearestPoint(point).workArea;
+
+/** 取光标所在显示器的工作区 */
+const cursorWorkArea = (): WorkAreaRect => workAreaForPoint(screen.getCursorScreenPoint());
+
+/** 取除当前显示器外的其他显示器工作区（用于接缝判定） */
+const siblingWorkAreas = (current: WorkAreaRect): WorkAreaRect[] =>
+  screen
+    .getAllDisplays()
+    .map((display) => display.workArea)
+    .filter(
+      (area) =>
+        area.x !== current.x ||
+        area.y !== current.y ||
+        area.width !== current.width ||
+        area.height !== current.height,
+    );
 
 /** 构建窗口状态快照 */
 function buildStatus(): PetDesktopStatus {
@@ -66,11 +83,13 @@ function closeKKDesktopWin(): void {
 
 /** 计算初始窗口边界（设置位置优先，缺失时默认右下角） */
 function buildInitialBounds(): WindowRect {
-  const workArea = currentWorkArea();
   const { size, posX, posY } = getPetSettingsStore().getSettings();
   if (posX !== null && posY !== null) {
-    return buildPetWindowBounds(posX, posY, size, workArea);
+    // info 记忆位置可能位于副屏；按该点所在显示器夹取，显示器缺失时由最近显示器兜底
+    const savedWorkArea = workAreaForPoint({ x: posX, y: posY });
+    return buildPetWindowBounds(posX, posY, size, savedWorkArea);
   }
+  const workArea = screen.getPrimaryDisplay().workArea;
   const petX = workArea.x + workArea.width - size - 24;
   const petY = workArea.y + workArea.height - size - 8;
   return buildPetWindowBounds(petX, petY, size, workArea);
@@ -104,7 +123,8 @@ function registerPetWindowIpc(): void {
       x: base.x + (Number(delta?.dx) || 0),
       y: base.y + (Number(delta?.dy) || 0),
     };
-    const clamped = clampWindowPoint(point.x, point.y, base.width, base.height, currentWorkArea());
+    // info 按光标所在显示器夹取：拖动跨屏时由目标显示器接管，窗口不跨屏拼接
+    const clamped = clampWindowPoint(point.x, point.y, base.width, base.height, cursorWorkArea());
     kkDesktopWin.setBounds({ ...clamped, width: base.width, height: base.height });
   });
 
@@ -116,11 +136,12 @@ function registerPetWindowIpc(): void {
     }
     const size = getPetSettingsStore().getSettings().size;
     const bounds = kkDesktopWin.getBounds();
-    const workArea = currentWorkArea();
+    // info 落定按光标所在显示器判定，且只在虚拟桌面最外侧边缘吸附
+    const workArea = cursorWorkArea();
     // info 面板模式下窗口为并集大窗，不做贴边判定（否则会把面板窗当成宠物窗误触贴边）
     const side = currentPetPanelKind
       ? null
-      : detectWindowEdge(bounds.x, bounds.width, workArea);
+      : detectOuterWindowEdge(bounds, workArea, siblingWorkAreas(workArea));
     const petPoint = currentPetScreenPoint(bounds, size);
     if (side) {
       prePeekBounds = { ...bounds };
@@ -159,10 +180,12 @@ function registerPetWindowIpc(): void {
       if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
         return false;
       }
-      const workArea = currentWorkArea();
       /** 当前形态宠物边长（精灵球固定规格，鲸鱼娘取设置尺寸） */
       const isOrb = getPetSettingsStore().getSettings().skin === 'orb';
       const petEdge = isOrb ? ORB_PET_SIZE : getPetSettingsStore().getSettings().size;
+      /** 当前窗口边界；工作区按宠物所在显示器选择，避免面板/尺寸变化固定回主屏 */
+      const currentBounds = kkDesktopWin.getBounds();
+      const workArea = workAreaForPoint(currentPetScreenPoint(currentBounds, petEdge));
       /** 目标面板种类（task 优先；两者互斥） */
       const panelKind: 'board' | 'tasks' | null = payload?.tasks
         ? 'tasks'
@@ -171,12 +194,11 @@ function registerPetWindowIpc(): void {
           : null;
       if (panelKind) {
         const panelSize = panelKind === 'tasks' ? PET_TASKS_PANEL : PET_BOARD_PANEL;
-        const current = kkDesktopWin.getBounds();
         const petModeSize = petWindowSize(petEdge);
         // info 同面板模式已生效时跳过重复规划，仅重推当前布局（渲染层可能刚挂载或状态已复位）
         if (
           currentPetPanelKind === panelKind &&
-          current.width >= Math.max(petModeSize.width, panelSize.width)
+          currentBounds.width >= Math.max(petModeSize.width, panelSize.width)
         ) {
           pushBoardLayout(currentPetBoard ?? { x: 40, y: 48 });
           return true;
@@ -184,8 +206,8 @@ function registerPetWindowIpc(): void {
         // info 从当前窗口反解宠物屏幕坐标（currentPetInWindow 在宠物/面板模式下均记录宠物位置）；
         // info 面板间直接切换时不得用宠物模式换算，否则会把当前面板窗口当成宠物窗口导致错位
         const petRect = {
-          x: current.x + currentPetInWindow.x,
-          y: current.y + currentPetInWindow.y,
+          x: currentBounds.x + currentPetInWindow.x,
+          y: currentBounds.y + currentPetInWindow.y,
           width: petEdge,
           height: petEdge,
         };
@@ -199,10 +221,9 @@ function registerPetWindowIpc(): void {
       // info 面板模式下的宠物尺寸/形态变化：保持面板打开并按新尺寸重新规划（避免窗口收回导致面板被裁）
       if (payload?.size !== undefined && currentPetPanelKind) {
         const kind = currentPetPanelKind;
-        const current = kkDesktopWin.getBounds();
         const petRect = {
-          x: current.x + currentPetInWindow.x,
-          y: current.y + currentPetInWindow.y,
+          x: currentBounds.x + currentPetInWindow.x,
+          y: currentBounds.y + currentPetInWindow.y,
           width: petEdge,
           height: petEdge,
         };
@@ -213,14 +234,13 @@ function registerPetWindowIpc(): void {
       }
       // info 宠物模式已生效（窗口高等于宠物模式高度）时跳过重复重设，仅重推宠物铺放
       const petModeSize = petWindowSize(petEdge);
-      const current = kkDesktopWin.getBounds();
-      if (current.height === petModeSize.height && currentPetPanelKind === null) {
+      if (currentBounds.height === petModeSize.height && currentPetPanelKind === null) {
         pushBoardLayout(null);
         return true;
       }
       // info 从面板模式收回到宠物模式：以记录的宠物窗口内坐标反解宠物屏幕位置重建窗口（宠物原地不动）
-      const petScreenX = current.x + currentPetInWindow.x;
-      const petScreenY = current.y + currentPetInWindow.y;
+      const petScreenX = currentBounds.x + currentPetInWindow.x;
+      const petScreenY = currentBounds.y + currentPetInWindow.y;
       const next = buildPetWindowBounds(petScreenX, petScreenY, petEdge, workArea);
       kkDesktopWin.setBounds(next);
       currentPetInWindow = {

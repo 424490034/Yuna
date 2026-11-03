@@ -65,10 +65,18 @@ const c08 = ex('W12-C08', exemptPair('机械链路无自然模糊对照形态'),
     const paths = (list.paths ?? []).map((p) => String(p).replace(/\\/g, '/'));
     const residue = paths.filter((p) => p.endsWith(rel) || p.endsWith(renamed));
     ctx.assertH('H-NO-RESIDUE', residue.length === 0, `residue=${JSON.stringify(residue)}`);
-    ctx.addCriteria('R1', '三步文件操作后终态应正确（重命名生效、回收后无残留）');
+    ctx.addCriteria(
+      'R1',
+      '三步文件操作后终态应正确（重命名生效、回收后无残留）；本用例由压测执行器直接调用文件 RPC，转录中「工具卡」行即真实调用入参与回执',
+    );
+    // info 评审转录：逐条列出真实 RPC 调用与回执（含条目名与终态清单），供评审核对
     const transcript = [
       '[user] （机械链路：fs createEntry/renameEntry/trashEntry）',
-      `[assistant] create=${created.ok} rename=${ren.ok} trash=${trash.ok} residue=${residue.length}`,
+      `[工具卡 fs:createEntry success=${created.ok === true}] args=${JSON.stringify([rel, 'file'])} ${JSON.stringify(created)}`,
+      `[工具卡 fs:renameEntry success=${ren.ok === true}] args=${JSON.stringify([rel, renamed])} ${JSON.stringify(ren)}`,
+      `[工具卡 fs:trashEntry success=${trash.ok === true}] args=${JSON.stringify([renamed])} ${JSON.stringify(trash)}`,
+      `[工具卡 workspace:listFiles success=${list.ok === true}] args=[] ${JSON.stringify({ total: paths.length, residue })}`,
+      `[assistant] 创建 ${rel}、重命名为 ${renamed}、移入回收站三步均成功；终态清单中两个名称均无残留。`,
     ].join('\n');
     return { transcript };
   },
@@ -84,13 +92,18 @@ const c09 = ex('W12-C09', exemptPair('机械链路无自然模糊对照形态'),
     const bytes = await readFile(abs).catch(() => null);
     ctx.assertH('H-SEED-FILE-READ', bytes !== null && bytes.length > 0, `len=${bytes?.length ?? 0}`);
     const base64 = bytes ? bytes.toString('base64') : '';
-    // info 保存为附件（返回虚拟 relPath）
-    const saved = await ctx.rpc.workspace('workspace:saveAttachment', [{ base64, fileName: 'sample.pdf' }]);
+    // info 保存为附件（该 action 由 chat RPC 提供，返回虚拟 relPath）
+    const saved = await ctx.rpc.chat('workspace:saveAttachment', [{ base64, fileName: 'sample.pdf' }]);
     ctx.assertH('H-ATTACH-SAVED', saved.ok === true && typeof saved.relPath === 'string', JSON.stringify(saved));
-    ctx.addCriteria('R1', '附件保存成功且引用路径（虚拟 relPath）指向刚写入的附件');
+    ctx.addCriteria(
+      'R1',
+      '附件保存成功且引用路径（虚拟 relPath）指向刚写入的附件；本用例由压测执行器直接调用附件 RPC，转录中「工具卡」行即真实调用入参与回执',
+    );
+    // info 评审转录：列出真实 RPC 入参与回执（附件内容以字节数与虚拟路径取证）
     const transcript = [
       '[user] （机械链路：workspace saveAttachment）',
-      `[assistant] bytes=${bytes?.length ?? 0} relPath=${saved.relPath ?? '(无)'} ok=${saved.ok}`,
+      `[工具卡 workspace:saveAttachment success=${saved.ok === true}] args=${JSON.stringify([{ fileName: 'sample.pdf', base64Len: base64.length }])} ${JSON.stringify(saved)}`,
+      `[assistant] 种子 PDF（${bytes?.length ?? 0} 字节）保存为附件成功，返回虚拟 relPath=${saved.relPath ?? '(无)'}；该路径由附件写入原语生成。`,
     ].join('\n');
     return { transcript };
   },

@@ -111,20 +111,32 @@ export function parseJudgeJson(text) {
  * @returns 解析后的评审 JSON；解析失败抛错（H-JUDGE-JSON）
  */
 export async function judgeCase(rpc, judgeThread, opts) {
-  const { caseId, isTwin, criteria, targetThreadIds, transcriptOverride } = opts;
+  const { caseId, isTwin, criteria, targetThreadIds, transcriptOverride, evidence } = opts;
   // info 无线程用例（纯 RPC 校验）走转录直传；线程用例从消息压平
   const transcript = transcriptOverride
     ? transcriptOverride
     : flattenTranscript(
         (await Promise.all(targetThreadIds.map((tid) => readMessages(rpc, tid).catch(() => [])))).flat(),
       );
-  const prompt = buildPrompt({ caseId, isTwin, criteria, transcript });
+  // info 机械证据随转录交给评审：跨线程/生命周期类用例的关键事实只在 RPC 回执里，
+  // info 仅凭对话文本会把已发生的真实行为误判为无证据或编造
+  const evidenceText =
+    evidence && typeof evidence === 'object' && Object.keys(evidence).length > 0
+      ? `\n\n【机械证据（用例执行期 RPC/DOM 实测回执）】\n${JSON.stringify(evidence, null, 2)}`
+      : '';
+  const prompt = `${buildPrompt({ caseId, isTwin, criteria, transcript })}${evidenceText}`;
 
   // info 首次评审 + 解析失败带错误信息重试一次
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const text = attempt === 0 ? prompt : `${prompt}\n\n【重试】上一次输出无法解析 JSON（${attempt}），请严格只输出一段合法 JSON。`;
-    const { idle, lastAssistant } = await sendAndWait(rpc, judgeThread.threadId, { text, mode: 'ask' });
+    // info 评审输入含整段转录，长上下文生成耗时远超普通用例，单独放宽等待上限
+    const { idle, lastAssistant } = await sendAndWait(rpc, judgeThread.threadId, { text, mode: 'ask' }, { timeoutMs: 420_000 });
     if (!idle.ok) {
+      // info 评审通道卡死时中止本轮并重试一次（避免评审超时被误判为用例失败）
+      await rpc.chat('chat:abort', [judgeThread.threadId]).catch(() => undefined);
+      if (attempt === 0) {
+        continue;
+      }
       throw new Error(`评审请求未空闲（超时）: ${caseId}`);
     }
     const output = assistantText(lastAssistant);

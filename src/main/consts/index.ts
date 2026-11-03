@@ -524,4 +524,7 @@ export enum StoreStorageKey {
 
   // info 外部终端连接访问配置存储
   RemoteTerminalAccessStore = 'REMOTE_TERMINAL_ACCESS_STORE',
+
+  // info OneBot 进阶功能风险确认标记
+  OnebotRiskAck = 'ONEBOT_RISK_ACK',
 }

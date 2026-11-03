@@ -138,8 +138,3 @@ export function buildActionPayload(
 ): string {
   return JSON.stringify({ action, params, echo });
 }
-
-// info 构造 @ 指定用户的消息段
-export function buildMentionUserIdSegment(userId: string): OneBotMessageSegment {
-  return { type: 'at', data: { qq: userId } };
-}

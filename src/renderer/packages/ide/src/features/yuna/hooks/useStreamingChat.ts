@@ -1321,8 +1321,42 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				return;
 			}
 			const inFlight = rt.ipcInFlightChatThreadIdRef.current;
+			// info 外部直连（RPC/自动化）发起的团队轮不在渲染层 in-flight 路由表内，team_* 事件
+			// info 会被下方门控整体丢弃（计划卡/任务卡/阶段永不呈现）；团队会话由主进程单例编排、
+			// info 事件来源可信，按线程补登记路由与 nonce，让后续事件走常规门控与终态收尾。
+			if (!inFlight.has(payload.threadId) && String(payload.type).startsWith('team_')) {
+				inFlight.add(payload.threadId);
+				if (payload.streamNonce !== undefined) {
+					rt.ipcStreamNonceRef.current.set(payload.threadId, payload.streamNonce);
+				}
+				if (payload.threadId === rt.currentIdRef.current) {
+					rt.setAwaitingReply(true);
+					rt.setStreamingThreadId(payload.threadId);
+				}
+				// info 外部起轮无本地发送路径：补拉持久化消息，否则 hasConversation 恒 false，
+				// info 团队时间线/计划卡不渲染（用户消息已由主进程落库，此处只做回读）
+				void rt.loadMessages(payload.threadId);
+				refreshThreadsThrottled();
+			}
 			if (!inFlight || !inFlight.has(payload.threadId)) {
-				return;
+				// info 外部直连（RPC/自动化/队列）发起的轮次不在渲染层 in-flight 路由表内，
+				// info 终态事件会被门控整体丢弃，导致中止标记/失败气泡与重试入口不呈现。
+				// info 无 streamNonce 的终态事件在此补登记，交给下方常规 done/error 收尾，
+				// info 与本地发送路径共用同一落位/刷新语义。
+				if ((payload.type === 'done' || payload.type === 'error') && payload.streamNonce === undefined) {
+					inFlight?.add(payload.threadId);
+				} else {
+					// info 带 nonce 或非终态：无法安全接管，仅回读持久化消息并收敛等待位
+					if (payload.type === 'done' || payload.type === 'error') {
+						rt.setStreamingThreadId((prev) => (prev === null || prev === payload.threadId ? null : prev));
+						rt.setAwaitingReply(false);
+						if (payload.threadId === rt.currentIdRef.current) {
+							void rt.loadMessages(payload.threadId);
+						}
+						void rt.refreshThreads();
+					}
+					return;
+				}
 			}
 			// info nonce 按线程核对：无 nonce 的轮级事件（steer/续跑）直接放行
 			const expectedNonce = rt.ipcStreamNonceRef.current.get(payload.threadId);
@@ -1671,10 +1705,18 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 				if (visible) {
 					rt.setMessages((messages) => {
 						const last = messages[messages.length - 1];
+						// info 终态状态随 done 下发：同内容尾消息需补写状态，否则中止标记要等回读才出现
+						const terminalStatus = payload.terminalStatus;
 						if (last?.role === 'assistant' && last.content === fullText) {
+							if (terminalStatus && last.status !== terminalStatus) {
+								return [...messages.slice(0, -1), { ...last, status: terminalStatus }];
+							}
 							return messages;
 						}
-						return [...messages, { role: 'assistant', content: fullText }];
+						return [
+							...messages,
+							{ role: 'assistant', content: fullText, ...(terminalStatus ? { status: terminalStatus } : {}) },
+						];
 					});
 					// info 终答已落位当前视图：同步绑定线程，保持 currentId 与 messagesThreadId 一致
 					rt.setMessagesThreadId(payload.threadId);

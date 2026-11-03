@@ -10,7 +10,10 @@
  */
 export async function connectCdp(port) {
   const list = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(5000) })).json();
-  const page = list.find((t) => t.type === 'page' && t.title !== 'DevTools');
+  // info 优先绑定 IDE 主页面 target（同端口还挂着主窗口与 DevTools，顺序不稳定）
+  const page =
+    list.find((t) => t.type === 'page' && t.url.includes('/packages/ide/ide.html')) ??
+    list.find((t) => t.type === 'page' && t.title !== 'DevTools');
   if (!page) {
     throw new Error(`CDP 端口 ${port} 上未发现 IDE 页面 target`);
   }
@@ -73,9 +76,9 @@ export async function connectCdp(port) {
   // info 打开 Runtime 域以接收 exceptionThrown 事件
   await call('Runtime.enable').catch(() => undefined);
 
-  /** 页面内执行表达式（返回值序列化） */
-  const evalJs = async (expression) => {
-    const r = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  /** 页面内执行表达式（返回值序列化；重负载页面可传更长超时） */
+  const evalJs = async (expression, timeoutMs = 20_000) => {
+    const r = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, timeoutMs);
     if (r.exceptionDetails) {
       throw new Error(`页面执行异常: ${r.exceptionDetails.text ?? ''} ${r.exceptionDetails.exception?.description ?? ''}`);
     }
@@ -150,5 +153,5 @@ export async function connectCdp(port) {
     }
   };
 
-  return { evalJs, click, insertText, key, listTargets, createTarget, closeTarget, reload, screenshot, drainExceptions, close, pageId: page.id };
+  return { evalJs, click, clickAt: clickXY, insertText, key, listTargets, createTarget, closeTarget, reload, screenshot, drainExceptions, close, pageId: page.id, pageUrl: page.url };
 }

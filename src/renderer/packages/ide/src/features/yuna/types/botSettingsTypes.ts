@@ -2,7 +2,7 @@ import type { AgentSkill } from '../types/agentSettingsTypes';
 
 export type BotComposerMode = 'agent' | 'ask' | 'plan' | 'team';
 
-export type BotPlatform = 'feishu' | 'telegram' | 'discord' | 'slack' | 'qq' | 'wechat';
+export type BotPlatform = 'feishu' | 'telegram' | 'discord' | 'slack' | 'qq' | 'wechat' | 'onebot';
 
 export type TelegramBotConfig = {
 	botToken?: string;
@@ -49,6 +49,28 @@ export type FeishuBotConfig = {
 	userAuthorizedName?: string;
 };
 
+// info OneBot 桥接配置（QQ 平台进阶模式 B；落 ChannelConfig.custom.onebot_config JSON）
+export type OneBotBridgeConfig = {
+	/** 是否启用桥接（true 即面板模式 B：平台值为 'onebot'，模式 A 凭据不再必填） */
+	enabled: boolean;
+	/** 反向 WS 监听端口（缺省 6700，由协议端反向接入） */
+	port?: number;
+	/** accessToken（可选，与协议端一致用于 WS 鉴权） */
+	accessToken?: string;
+	/** 私聊白名单（QQ 号列表，空即全拒） */
+	allowUsers?: string[];
+	/** 群聊白名单（群号列表，空即全拒） */
+	allowGroups?: string[];
+	/** 群聊仅 @ 触发（缺省 true） */
+	replyOnlyWhenMentioned?: boolean;
+	/** 纯文本 @ 别名（无需 @ 段也可命中） */
+	mentionAliases?: string[];
+	/** 超管 QQ 号列表 */
+	ownerIds?: string[];
+	/** 管理员 QQ 号列表 */
+	adminIds?: string[];
+};
+
 export type QqBotConfig = {
 	/** QQ 开放平台 App ID */
 	appId?: string;
@@ -93,6 +115,8 @@ export type BotIntegrationConfig = {
 	feishu?: FeishuBotConfig;
 	qq?: QqBotConfig;
 	wechat?: WechatBotConfig;
+	/** OneBot 桥接配置（platform='onebot' 时的平台字段，与 telegram/slack 等同构） */
+	onebot?: OneBotBridgeConfig;
 };
 
 export function createEmptyBotIntegration(): BotIntegrationConfig {
@@ -129,6 +153,11 @@ export function createEmptyBotIntegration(): BotIntegrationConfig {
 		},
 		wechat: {
 			allowedChatIds: [],
+		},
+		onebot: {
+			enabled: false,
+			allowUsers: [],
+			allowGroups: [],
 		},
 	};
 }

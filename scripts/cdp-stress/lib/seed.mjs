@@ -80,7 +80,8 @@ export function seedWorkspace(runId) {
   // info 种子缺陷：toFixed 传字符串参数（tsc 可检出），供 W01-C13/C13F 清洁修复循环定位真实问题
   write(root, 'src/util/format.ts', `export function formatNumber(value: number): string {\n  return value.toFixed('2');\n}\n\nexport function formatPercent(value: number): string {\n  return \`\${(value * 100).toFixed(1)}%\`;\n}\n`);
   // info tsconfig：让 tsc 检查器在种子工作区被识别（清洁循环依赖 markerFiles 探测）
-  write(root, 'tsconfig.json', `${JSON.stringify({ compilerOptions: { target: 'ES2020', module: 'ESNext', strict: true, noEmit: true }, include: ['src/**/*.ts'] }, null, 2)}\n`);
+  // info types 置空：种子位于仓库 node_modules 下，避免 tsc 向上自动收集 @types 引入无关诊断
+  write(root, 'tsconfig.json', `${JSON.stringify({ compilerOptions: { target: 'ES2020', module: 'ESNext', strict: true, noEmit: true, skipLibCheck: true, types: [], lib: ['ES2020'] }, include: ['src/**/*.ts'] }, null, 2)}\n`);
 
   // info 大日志：5000 行 + 唯一标记行（W04-C03 / W08-C04 / W17-C08）
   const lines = [];
@@ -108,6 +109,8 @@ export function seedWorkspace(runId) {
   writeMinimalXlsx(path.join(root, 'assets/table.xlsx'));
 
   // info git 仓库：3 次提交 + 1 个未提交改动
+  // info .gitignore 忽略运行期产物目录，保证 git status 只剩 README.md 一项（W04-C05 计数断言依赖）
+  write(root, '.gitignore', '.yuna/\nnode_modules/\n');
   git(root, ['init', '-b', 'main']);
   git(root, ['config', 'user.email', 'stress@example.com']);
   git(root, ['config', 'user.name', 'stress']);
@@ -216,6 +219,15 @@ export function cleanupSeed(runId, { keep = false } = {}) {
   if (keep) {
     return false;
   }
-  fs.rmSync(path.join(STRESS_ROOT, `ws-${runId}`), { recursive: true, force: true });
-  return true;
+  // info Windows 下工作区文件可能仍被 IDE 索引/终端句柄占用，清理失败不阻断报告输出
+  const target = path.join(STRESS_ROOT, `ws-${runId}`);
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      fs.rmSync(target, { recursive: true, force: true, maxRetries: 3, retryDelay: 500 });
+      return true;
+    } catch {
+      // info 句柄释放有延迟，重试后仍失败则保留目录（不影响用例结论）
+    }
+  }
+  return false;
 }

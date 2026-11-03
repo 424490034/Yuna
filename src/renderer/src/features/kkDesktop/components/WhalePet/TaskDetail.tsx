@@ -2,9 +2,6 @@ import React, { useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { ChatMarkdown, type ChatMessage } from '../../../../../packages/ide/src/features/yuna/panelEntry';
 import type { PetTaskSelectedThread } from './hooks/usePetTasks';
-import { useUserThemeContext } from '../../../../providers/userThemeConfig';
-import { YunaScope } from '../../../ai/yunaScope/YunaScope';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { Radius } from '../../../../styles/Radius';
@@ -23,7 +20,7 @@ const DetailShell = styled.div`
 const DetailHeader = styled.div`
   flex: 0 0 auto;
   padding: 10px 14px 8px;
-  border-bottom: 1px solid ${Color.BorderPrimary};
+  border-bottom: 1px solid var(--void-border-soft);
 `;
 
 /** 标题行 */
@@ -39,7 +36,7 @@ const DetailTitle = styled.span`
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: ${Color.TextColor};
+  color: var(--void-fg-0);
   font-size: ${FontSize.Medium};
   font-weight: ${FontWeight.SemiBold};
 `;
@@ -48,9 +45,10 @@ const DetailTitle = styled.span`
 const RunningBadge = styled.span`
   flex: 0 0 auto;
   padding: 2px 8px;
+  border: 1px solid var(--void-border-soft);
   border-radius: ${Radius.Full};
-  background: ${Color.PrimaryLight};
-  color: ${Color.Primary};
+  background: var(--void-accent-soft);
+  color: var(--void-accent-cool);
   font-size: ${FontSize.XSmall};
   font-weight: ${FontWeight.Medium};
 `;
@@ -61,7 +59,7 @@ const MetaRow = styled.div`
   align-items: center;
   gap: 10px;
   margin-top: 4px;
-  color: ${Color.TextSecondary};
+  color: var(--void-fg-3);
   font-size: ${FontSize.XSmall};
 `;
 
@@ -85,16 +83,24 @@ const ActionButton = styled.button<{ $danger?: boolean; $primary?: boolean }>`
   padding: 5px 12px;
   border: 1px solid
     ${({ $danger, $primary }) =>
-      $danger ? Color.TextRed : $primary ? Color.Primary : Color.BorderPrimary};
+      $danger
+        ? 'var(--void-status-danger)'
+        : $primary
+          ? 'var(--void-accent-cool)'
+          : 'var(--void-border-soft)'};
   border-radius: ${Radius.Small};
-  background: transparent;
+  background: ${({ $primary }) => ($primary ? 'var(--void-accent-soft)' : 'transparent')};
   color: ${({ $danger, $primary }) =>
-    $danger ? Color.TextRed : $primary ? Color.Primary : Color.TextColor};
+    $danger
+      ? 'var(--void-status-danger)'
+      : $primary
+        ? 'var(--void-accent-cool)'
+        : 'var(--void-fg-1)'};
   font-size: ${FontSize.Small};
   cursor: pointer;
 
   &:hover:not(:disabled) {
-    background: ${Color.BackgroundSecondary};
+    background: var(--surface-control-bg-hover);
   }
 
   &:disabled {
@@ -111,20 +117,20 @@ const ConfirmBar = styled.div`
   margin-top: 8px;
   padding: 6px 10px;
   border-radius: ${Radius.Small};
-  background: ${Color.BackgroundRed};
+  background: color-mix(in srgb, var(--void-status-danger) 14%, transparent);
 `;
 
 /** 确认文案 */
 const ConfirmText = styled.span`
   flex: 1 1 auto;
-  color: ${Color.TextRed};
+  color: var(--void-status-danger);
   font-size: ${FontSize.Small};
 `;
 
 /** 错误提示 */
 const ErrorText = styled.div`
   margin-top: 6px;
-  color: ${Color.TextRed};
+  color: var(--void-status-danger);
   font-size: ${FontSize.XSmall};
 `;
 
@@ -134,12 +140,28 @@ const DetailBody = styled.div`
   min-height: 0;
   overflow-y: auto;
   padding: 10px 14px 16px;
+  color: var(--void-fg-1);
+  scrollbar-width: thin;
+  scrollbar-color: var(--void-scrollbar-thumb) transparent;
+
+  &::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: var(--void-scrollbar-thumb);
+    border-radius: ${Radius.Full};
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background: var(--void-scrollbar-thumb-hover);
+  }
 `;
 
 /** 状态提示（加载/空） */
 const Hint = styled.div`
   padding: 24px 10px;
-  color: ${Color.TextSecondary};
+  color: var(--void-fg-3);
   font-size: ${FontSize.Small};
   text-align: center;
 `;
@@ -155,9 +177,10 @@ const UserRow = styled.div`
 const UserBubble = styled.div`
   max-width: 78%;
   padding: 8px 12px;
+  border: 1px solid var(--void-border-soft);
   border-radius: ${Radius.Large};
-  background: ${Color.BackgroundSecondary};
-  color: ${Color.TextColor};
+  background: var(--surface-bubble-user);
+  color: var(--void-fg-0);
   font-size: ${FontSize.Small};
   line-height: 20px;
   white-space: pre-wrap;
@@ -167,7 +190,7 @@ const UserBubble = styled.div`
 /** 助手消息块 */
 const AssistantBlock = styled.div`
   margin: 8px 0;
-  color: ${Color.TextColor};
+  color: var(--void-fg-1);
   font-size: ${FontSize.Small};
   line-height: 20px;
 `;
@@ -226,8 +249,6 @@ export const TaskDetail: React.FC<TaskDetailProps> = ({
   onAbort,
   onClearAbortError,
 }) => {
-  /** 当前应用主题（yuna Markdown 配色跟随） */
-  const { theme } = useUserThemeContext();
   /** 终止二次确认态 */
   const [confirming, setConfirming] = useState(false);
 
@@ -337,22 +358,20 @@ export const TaskDetail: React.FC<TaskDetailProps> = ({
         {error && <ErrorText>{error}</ErrorText>}
       </DetailHeader>
       <DetailBody>
-        <YunaScope theme={theme}>
-          {loading && <Hint>加载中…</Hint>}
-          {!loading && visibleMessages.length === 0 && <Hint>暂无消息</Hint>}
-          {!loading &&
-            visibleMessages.map((message, index) =>
-              message.role === 'user' ? (
-                <UserRow key={message.id ?? `user-${index}`}>
-                  <UserBubble>{message.text}</UserBubble>
-                </UserRow>
-              ) : (
-                <AssistantBlock key={message.id ?? `assistant-${index}`}>
-                  <ChatMarkdown content={message.text} />
-                </AssistantBlock>
-              ),
-            )}
-        </YunaScope>
+        {loading && <Hint>加载中…</Hint>}
+        {!loading && visibleMessages.length === 0 && <Hint>暂无消息</Hint>}
+        {!loading &&
+          visibleMessages.map((message, index) =>
+            message.role === 'user' ? (
+              <UserRow key={message.id ?? `user-${index}`}>
+                <UserBubble>{message.text}</UserBubble>
+              </UserRow>
+            ) : (
+              <AssistantBlock key={message.id ?? `assistant-${index}`}>
+                <ChatMarkdown content={message.text} />
+              </AssistantBlock>
+            ),
+          )}
       </DetailBody>
     </DetailShell>
   );

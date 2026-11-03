@@ -168,24 +168,18 @@ class OutboundChunkCollector {
       ? { type: 'markdown', text: sanitizedText }
       : { type: 'text', text: sanitizedText };
 
-    // info 按长度切分
+    // info 切分优先委托适配器（结构感知），缺省退回按长度朴素切分
     const maxLength = adapter.capabilities.maxMessageLength;
     const textContent = content.text;
-    if (textContent.length > maxLength) {
-      const parts = this.splitText(textContent, maxLength);
-      for (const part of parts) {
-        await adapter.send({
-          channelType: adapter.channelType,
-          externalChatId: targetChatId,
-          content: { ...content, text: part },
-          isStreaming: false,
-        });
-      }
-    } else {
+    const customParts = adapter.splitOutboundMessage?.(textContent);
+    const parts =
+      customParts ??
+      (textContent.length > maxLength ? this.splitText(textContent, maxLength) : [textContent]);
+    for (const part of parts) {
       await adapter.send({
         channelType: adapter.channelType,
         externalChatId: targetChatId,
-        content,
+        content: { ...content, text: part },
         isStreaming: false,
       });
     }

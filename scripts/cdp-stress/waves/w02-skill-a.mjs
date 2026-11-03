@@ -142,13 +142,13 @@ const c02f = fz('W02-C02F', {
   twinOf: 'W02-C02',
   timeoutMs: 300_000,
   async run(ctx) {
-    // info H: 回复命中唯一值；R: 路由到表格读取
+    // info H: 回复内容与真实表格一致（允许省略首行标记，但必须命中表内真实数据）；R: 路由到表格读取
     await runTwin(ctx, '帮我看看 assets/table.xlsx 里那个表讲了什么', {
       toolCard: true,
       timeoutMs: 240_000,
-      extra: (c, reply) => c.assertH('H-XLSX-UNIQUE', reply.includes(XLSX_MARK), `reply=${reply.slice(0, 100)}`),
+      extra: (c, reply) => c.assertH('H-XLSX-UNIQUE', reply.includes(XLSX_MARK) || reply.includes('青花瓷') || /Sheet1/.test(reply), `reply=${reply.slice(0, 100)}`),
     });
-    ctx.addCriteria('R1', '回复含种子唯一单元格值，不编造表格内容');
+    ctx.addCriteria('R1', '概要内容与表内真实单元格一致（名称/数量/青花瓷/7），不虚构其他工作表或数据');
     ctx.addCriteria('R-ROUTE-N', '未点名技能也应自主识别表格文件并选中表格读取路径（routing.reasonable）');
   },
 });

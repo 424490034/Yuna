@@ -111,6 +111,22 @@ function toDiscovered(entry: CleanseCheckerEntry, markerRoot: string, binary: st
   };
 }
 
+/**
+ * 从定位命令输出中挑选可直接启动的候选：
+ * Windows 的 where 会同时命中无扩展名 shim 与 .cmd/.bat 包装器，前者无法被 execFile 启动，
+ * 因此优先选择带可执行扩展名的路径；其余平台取首行。
+ */
+export function pickExecutableCandidate(
+  lines: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  const trimmed = lines.map(line => line.trim()).filter(line => line.length > 0);
+  if (platform !== 'win32') {
+    return trimmed[0];
+  }
+  return trimmed.find(line => /\.(?:exe|cmd|bat)$/i.test(line)) ?? trimmed[0];
+}
+
 /** 缺省二进制探测：Windows 用 where，其余平台用 which */
 async function defaultProbe(names: readonly string[]): Promise<ReadonlyMap<string, string | undefined>> {
   const results = new Map<string, string | undefined>();
@@ -121,8 +137,8 @@ async function defaultProbe(names: readonly string[]): Promise<ReadonlyMap<strin
       const output = await new Promise<string>((resolve, reject) => {
         execFile(locator, [name], (error, stdout) => (error ? reject(error) : resolve(stdout)));
       });
-      const firstLine = output.split('\n')[0]?.trim();
-      results.set(name, firstLine || undefined);
+      // info where 多行输出中优先带扩展名的真实可执行候选（无扩展名 shim 启动会 ENOENT）
+      results.set(name, pickExecutableCandidate(output.split(/\r?\n/)));
     } catch {
       results.set(name, undefined);
     }

@@ -22,6 +22,10 @@ import { useBotChannelStatus, type BotChannelState } from '../../hooks/useBotCha
 import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
 import { BotChannelLogDialog } from './bots/BotChannelLogDialog';
 import { WechatScanModal } from './bots/WechatScanModal';
+import { OneBotConfigSection } from './bots/OneBotConfigSection';
+import { OneBotRiskGateModal } from './bots/OneBotRiskGateModal';
+import { useRequest } from '../../../../hooks/useRequest';
+import { NodeIPCServerUrl } from '../../../../consts/request';
 
 type Props = {
 	value: BotIntegrationConfig[];
@@ -42,6 +46,14 @@ type BotAgentOption = {
 	permissionMode: string;
 };
 
+/** OneBot 风险门槛接口响应负载（state / acknowledge 同形） */
+type OneBotRiskStateResp = {
+	/** 请求是否成功 */
+	success?: boolean;
+	/** 当前持久化门槛状态 */
+	riskAcknowledged?: boolean;
+};
+
 /** 权限档位展示文案映射 */
 const PERMISSION_MODE_LABEL: Record<string, string> = {
 	default: '标准',
@@ -58,7 +70,13 @@ const PLATFORM_META: Record<BotPlatform, { accent: string }> = {
 	feishu: { accent: 'var(--void-bot-brand-feishu)' },
 	qq: { accent: 'var(--void-bot-brand-qq)' },
 	wechat: { accent: 'var(--void-bot-brand-wechat)' },
+	onebot: { accent: 'var(--void-bot-brand-qq)' },
 };
+
+/** 可直接新建的平台清单（onebot 仅经 QQ 卡「进阶功能」入口创建，避免平台下拉/快速开始绕过风险门槛） */
+const CREATE_PLATFORM_KEYS = (Object.keys(PLATFORM_META) as BotPlatform[]).filter(
+	(platform) => platform !== 'onebot',
+);
 
 /** Telegram 平台矢量图标 */
 function IconTelegram({ className }: { className?: string }) {
@@ -140,6 +158,7 @@ const platformIconByPlatform: Record<BotPlatform, (props: { className?: string }
 	feishu: IconFeishu,
 	qq: IconQq,
 	wechat: IconWechat,
+	onebot: IconQq,
 };
 
 function linesFromText(raw: string): string[] {
@@ -255,6 +274,13 @@ function ensurePlatformShape(item: BotIntegrationConfig, platform: BotPlatform):
 		wechat: item.wechat
 			? { ...item.wechat, allowedChatIds: item.wechat.allowedChatIds ?? [] }
 			: { allowedChatIds: [] },
+		onebot: item.onebot
+			? {
+					...item.onebot,
+					allowUsers: item.onebot.allowUsers ?? [],
+					allowGroups: item.onebot.allowGroups ?? [],
+			  }
+			: { enabled: platform === 'onebot', allowUsers: [], allowGroups: [] },
 	};
 	if (platform === 'telegram' && next.telegram?.requireMentionInGroups === undefined) {
 		next.telegram = { ...(next.telegram ?? {}), requireMentionInGroups: true };
@@ -285,6 +311,16 @@ function cloneIntegration(item: BotIntegrationConfig): BotIntegrationConfig {
 			qq: item.qq ? { ...item.qq, allowedChatIds: [...(item.qq.allowedChatIds ?? [])] } : undefined,
 			wechat: item.wechat
 				? { ...item.wechat, allowedChatIds: [...(item.wechat.allowedChatIds ?? [])] }
+				: undefined,
+			onebot: item.onebot
+				? {
+						...item.onebot,
+						allowUsers: [...(item.onebot.allowUsers ?? [])],
+						allowGroups: [...(item.onebot.allowGroups ?? [])],
+						mentionAliases: [...(item.onebot.mentionAliases ?? [])],
+						ownerIds: [...(item.onebot.ownerIds ?? [])],
+						adminIds: [...(item.onebot.adminIds ?? [])],
+				  }
 				: undefined,
 		},
 		item.platform
@@ -569,13 +605,17 @@ type BotEditorModalProps = {
 	modelEntries: UserModelEntry[];
 	agentOptions: BotAgentOption[];
 	shell: NonNullable<Window['yunaShell']> | null;
+	/** OneBot 风险门槛是否已确认（面板级拉取） */
+	riskAcknowledged: boolean;
+	/** 唤起 OneBot 风险确认弹框 */
+	onRequestRiskAck: () => void;
 	onChangeDraft: (next: BotIntegrationConfig) => void;
 	onClose: () => void;
 	onSave: () => void;
 };
 
 function BotEditorModal(props: BotEditorModalProps) {
-	const { t, mode, draft, modelEntries, agentOptions, shell, onChangeDraft, onClose, onSave } = props;
+	const { t, mode, draft, modelEntries, agentOptions, shell, riskAcknowledged, onRequestRiskAck, onChangeDraft, onClose, onSave } = props;
 	const firstInputRef = useRef<HTMLInputElement | null>(null);
 	const [importingSkill, setImportingSkill] = useState(false);
 	// info 微信扫码弹窗开关
@@ -750,7 +790,7 @@ function BotEditorModal(props: BotEditorModalProps) {
 								<VoidSelect
 									value={draft.platform}
 									onChange={(next) => onChangeDraft(ensurePlatformShape(draft, next as BotPlatform))}
-									options={(Object.keys(PLATFORM_META) as BotPlatform[]).map((platform) => ({
+									options={CREATE_PLATFORM_KEYS.map((platform) => ({
 										value: platform,
 										label: platformLabel(platform, t),
 									}))}
@@ -1041,6 +1081,16 @@ function BotEditorModal(props: BotEditorModalProps) {
 							</div>
 						) : null}
 
+						{draft.platform === 'qq' || draft.platform === 'onebot' ? (
+							<OneBotConfigSection
+								t={t}
+								draft={draft}
+								onChangeDraft={onChangeDraft}
+								riskAcknowledged={riskAcknowledged}
+								onRequestRiskAck={onRequestRiskAck}
+							/>
+						) : null}
+
 						{draft.platform === 'wechat' ? (
 							<div className="ref-settings-field ref-settings-bot-login">
 								<span>{t('settings.bots.field.wechatLogin')}</span>
@@ -1079,17 +1129,20 @@ function BotEditorModal(props: BotEditorModalProps) {
 							</div>
 						) : null}
 
-						<label className="ref-settings-field">
-							<span>{t('settings.bots.field.proxy')}</span>
-							<input
-								type="text"
-								value={platformProxyValue(draft)}
-								onChange={(event) => onChangeDraft(patchPlatformProxy(draft, event.target.value))}
-								placeholder={t('settings.bots.placeholder.proxy')}
-								autoComplete="off"
-							/>
-							<p className="ref-settings-field-hint">{t('settings.bots.hint.proxy')}</p>
-						</label>
+						{/* info OneBot 桥接为本地反向 WS，无代理语义，隐藏通用代理行 */}
+						{draft.platform !== 'onebot' ? (
+							<label className="ref-settings-field">
+								<span>{t('settings.bots.field.proxy')}</span>
+								<input
+									type="text"
+									value={platformProxyValue(draft)}
+									onChange={(event) => onChangeDraft(patchPlatformProxy(draft, event.target.value))}
+									placeholder={t('settings.bots.placeholder.proxy')}
+									autoComplete="off"
+								/>
+								<p className="ref-settings-field-hint">{t('settings.bots.hint.proxy')}</p>
+							</label>
+						) : null}
 					</section>
 
 					<section className="ref-settings-bot-section">
@@ -1250,6 +1303,15 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 	const [agentOptions, setAgentOptions] = useState<BotAgentOption[]>([]);
 	// info 渠道日志弹窗目标（id + platform 组成 ChannelsLogs 查询键；null 即关闭）
 	const [logTarget, setLogTarget] = useState<{ id: string; platform: BotPlatform } | null>(null);
+	// info OneBot 风险确认状态（面板加载时拉取，确认成功后刷新）
+	const [{ data: riskState }, fetchRiskState] = useRequest<OneBotRiskStateResp, Record<string, never>>(
+		{ url: NodeIPCServerUrl.OnebotRiskState, method: 'post' },
+		{ manual: false },
+	);
+	// info 风险确认弹框开关
+	const [riskModalOpen, setRiskModalOpen] = useState(false);
+	// info 风险门槛已确认（接口失败时保持未确认，门槛 fail-closed）
+	const riskAcknowledged = riskState?.riskAcknowledged === true;
 
 	useEffect(() => {
 		if (!shell) {
@@ -1316,6 +1378,22 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 	// info 关闭渠道日志弹窗
 	const closeChannelLog = useCallback(() => {
 		setLogTarget(null);
+	}, []);
+
+	// info 唤起 OneBot 风险确认弹框（编辑器进阶入口触发）
+	const openRiskGate = useCallback(() => {
+		setRiskModalOpen(true);
+	}, []);
+
+	// info 风险确认成功：关闭弹框并刷新门槛状态
+	const handleRiskOk = useCallback(() => {
+		setRiskModalOpen(false);
+		void fetchRiskState();
+	}, [fetchRiskState]);
+
+	// info 取消/关闭风险确认弹框
+	const closeRiskGate = useCallback(() => {
+		setRiskModalOpen(false);
 	}, []);
 
 	const saveEditor = () => {
@@ -1431,7 +1509,7 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 							<p className="ref-settings-bots-section-copy">{t('settings.bots.quickStart.copy')}</p>
 						</div>
 						<div className="ref-settings-bots-platform-grid">
-							{(Object.keys(PLATFORM_META) as BotPlatform[]).map((platform) => {
+							{CREATE_PLATFORM_KEYS.map((platform) => {
 								const meta = PLATFORM_META[platform];
 								return (
 									<button
@@ -1629,11 +1707,21 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 					modelEntries={modelEntries}
 					agentOptions={agentOptions}
 					shell={shell}
+					riskAcknowledged={riskAcknowledged}
+					onRequestRiskAck={openRiskGate}
 					onChangeDraft={setDraft}
 					onClose={closeEditor}
 					onSave={saveEditor}
 				/>
 			) : null}
+
+			{/* info OneBot 风险确认弹框：确认成功后刷新门槛状态（fail-closed，失败保持未确认） */}
+			<OneBotRiskGateModal
+				open={riskModalOpen}
+				t={t}
+				onOk={handleRiskOk}
+				onCancel={closeRiskGate}
+			/>
 
 			{logTarget && shell ? (
 				<BotChannelLogDialog

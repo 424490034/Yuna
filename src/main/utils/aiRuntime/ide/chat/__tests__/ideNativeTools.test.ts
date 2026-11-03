@@ -16,6 +16,7 @@ import { IdeConflictUrlHandler } from '../ideConflictUrlCore';
 import { readConflictsSelector } from '../ideConflictUriCore';
 import { IdeUrlRouter } from '../ideUrlRouterCore';
 import { IdeLocalUrlHandler } from '../ideLocalUrlCore';
+import { IdeHistoryUrlHandler } from '../ideHistoryUrlCore';
 import {
   buildIdeNativeToolEntries,
   clearIdeNativeDescribeCache,
@@ -568,6 +569,28 @@ describe('ideNativeTools read 图片 ?q= 分流接线', () => {
       const entries = await buildIdeNativeToolEntries(options);
       await entries.read.execute({ path: 'local://img/shot.png?q=what' });
       expect(mock.calls[0].params).toEqual({ path: 'local://img/shot.png' });
+    } finally {
+      IdeUrlRouter.resetForTests();
+    }
+  });
+});
+
+describe('ideNativeTools read history://current 上下文穿线', () => {
+  it('urlSession 的实验开关与分支读取器透传到读上下文（不再误报门禁错误）', async () => {
+    IdeUrlRouter.resetForTests();
+    IdeUrlRouter.instance().register(new IdeHistoryUrlHandler());
+    try {
+      const { options } = buildOptions({
+        urlSession: {
+          workspaceRoot: os.tmpdir(),
+          threadId: 'thread-hist',
+          experimentalContextManagement: true,
+          getSessionBranch: () => [],
+        },
+      });
+      const entries = await buildIdeNativeToolEntries(options);
+      const output = String(await entries.read.execute({ path: 'history://current/full' }));
+      expect(output).not.toContain('需开启实验性上下文管理');
     } finally {
       IdeUrlRouter.resetForTests();
     }

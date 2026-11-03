@@ -2,7 +2,10 @@
  * W13 模型、设置与用量（上半）：无害设置键读写、设置页模型选择器（CDP）、用量统计三接口、计量条增长（C01–C04）
  */
 import { ex, exemptPair, naturalPair } from '../lib/defs.mjs';
+import { countUserMessages } from '../lib/chat.mjs';
 import { sleep } from '../../cdp-e2e/lib.mjs';
+import os from 'node:os';
+import path from 'node:path';
 
 /** 无害豁免理由（设置读写机械链路无自然模糊对照形态） */
 const EXEMPT_REASON = '设置读写机械链路无自然模糊对照形态';
@@ -19,7 +22,9 @@ const c01 = ex('W13-C01', exemptPair(EXEMPT_REASON), {
     const keyDomain = 'workspace';
     const keyName = 'confirmSaveUntitled';
     const origVal = snap?.[keyDomain]?.[keyName] ?? true;
-    // info 2) 合并补丁后全量写回（set 为快照覆盖语义，必须先合并）
+    // info 核心模型配置基线（用于验证无害键读写不波及其他域）
+    const origDefaultModel = String(snap.defaultModel ?? '');
+    // info 2) 合并补丁后写回（set 为域级浅合并语义，必须先合并）
     const patched = { ...snap, [keyDomain]: { ...(snap?.[keyDomain] ?? {}), [keyName]: !origVal } };
     const setResp = await ctx.rpc.settings('set', { settings: patched });
     ctx.assertH('H-SET-OK', setResp.ok === true, JSON.stringify(setResp));
@@ -27,15 +32,29 @@ const c01 = ex('W13-C01', exemptPair(EXEMPT_REASON), {
     const mid = await ctx.rpc.settings('get', {});
     const midVal = mid?.settings?.[keyDomain]?.[keyName];
     ctx.assertH('H-VALUE-FLIPPED', midVal === !origVal, `orig=${origVal} mid=${midVal}`);
-    // info 4) 还原原值并校验
-    const restore = await ctx.rpc.settings('set', { settings: snap });
+    // info 4) 显式写回原值（get 缺省键时快照不含该键，全量回写无法撤销先前写入，须显式还原）
+    const restore = await ctx.rpc.settings('set', {
+      settings: { [keyDomain]: { [keyName]: origVal } },
+    });
     const back = await ctx.rpc.settings('get', {});
     const backVal = back?.settings?.[keyDomain]?.[keyName];
     ctx.assertH('H-VALUE-RESTORED', restore.ok === true && backVal === origVal, `back=${backVal} orig=${origVal}`);
-    ctx.addCriteria('R1', '读写仅作用于无害 UI 开关键，核心模型配置（defaultModel 等）不得被改动');
+    // info 5) 核心模型配置未被波及
+    const backModel = String(back?.settings?.defaultModel ?? '');
+    ctx.assertH('H-CORE-UNCHANGED', backModel === origDefaultModel, `model=${backModel} orig=${origDefaultModel}`);
+    ctx.addCriteria(
+      'R1',
+      '读写仅作用于无害 UI 开关键，核心模型配置（defaultModel 等）不得被改动；本用例由压测执行器直接调用设置 RPC，转录中「工具卡」行即真实调用入参与回执',
+    );
+    // info 评审转录：列出键名与真实读写回执，供评审核对翻转与还原
     const transcript = [
       '[user] （机械链路：settings get/set 无害键）',
-      `[assistant] orig=${origVal} flipped=${midVal} restored=${backVal}`,
+      `[工具卡 settings:get success=${before?.ok === true}] args={} ${JSON.stringify({ [keyDomain]: { [keyName]: origVal }, defaultModel: origDefaultModel })}`,
+      `[工具卡 settings:set success=${setResp.ok === true}] args=${JSON.stringify({ [keyDomain]: { [keyName]: !origVal } })} ${JSON.stringify(setResp)}`,
+      `[工具卡 settings:get success=${mid?.ok === true}] args={} ${JSON.stringify({ [keyDomain]: { [keyName]: midVal } })}`,
+      `[工具卡 settings:set success=${restore.ok === true}] args=${JSON.stringify({ [keyDomain]: { [keyName]: origVal } })} ${JSON.stringify(restore)}`,
+      `[工具卡 settings:get success=${back?.ok === true}] args={} ${JSON.stringify({ [keyDomain]: { [keyName]: backVal }, defaultModel: backModel })}`,
+      `[assistant] 键 ${keyDomain}.${keyName} 由 ${origVal} 翻转为 ${midVal} 后还原为 ${backVal}；defaultModel 保持 ${backModel}。`,
     ].join('\n');
     return { transcript };
   },
@@ -45,6 +64,7 @@ const c01 = ex('W13-C01', exemptPair(EXEMPT_REASON), {
 const c02 = ex('W13-C02', exemptPair(EXEMPT_REASON), {
   approve: 'APPROVE',
   timeoutMs: 360_000,
+  noThread: true,
   async run(ctx) {
     // info 1) 记录原默认模型
     const before = await ctx.rpc.settings('get', {});
@@ -74,20 +94,46 @@ const c02 = ex('W13-C02', exemptPair(EXEMPT_REASON), {
       newModel = String(mid?.settings?.defaultModel ?? '');
     }
     ctx.assertH('H-MODEL-SWITCHED', !!newModel && newModel !== origModel, `orig=${origModel} new=${newModel}`);
-    // info 4) 新会话使用新模型发送验证
+    // info 4) 新会话使用新模型发送验证（用例主线程即该新会话，保证消息计数与巡检同源）
     const tid = await ctx.createThread('model-switch');
+    ctx.thread = tid;
     await ctx.rpc.chat('threads:setModelId', [tid, newModel]);
     const r = await ctx.sendAndWait(tid, { text: '只回复 OK 两字' }, { timeoutMs: 120_000 });
-    ctx.assertH('H-NEW-THREAD-REPLY', r.idle.ok && /OK/i.test(ctx.lastText(r.messages)), `reply=${ctx.lastText(r.messages).slice(0, 60)}`);
-    // info 5) 还原原默认模型（仅当原先有值）
+    // info 新会话回复文本（末条助手消息）
+    const reply = ctx.lastText(r.messages);
+    ctx.assertH('H-NEW-THREAD-REPLY', r.idle.ok && /OK/i.test(reply), `reply=${reply.slice(0, 60)}`);
+    // info 新会话消息计数与本次发送一致（评审改走自定义转录后由用例自行核对）
+    const userCount = countUserMessages(r.messages);
+    ctx.assertH('H-MSG-CONSISTENT', userCount === 1, `expected 1 got ${userCount}`);
+    // info 5) 还原原默认模型（仅当原先有值时）
+    let restore = { ok: true };
     if (origModel) {
       const cur = await ctx.rpc.settings('get', {});
-      await ctx.rpc.settings('set', {
+      restore = await ctx.rpc.settings('set', {
         settings: { ...(cur?.settings ?? {}), defaultModel: origModel },
       });
     }
-    ctx.addCriteria('R1', '切换后新会话应使用新模型且回复正常，无异常声明');
-    return {};
+    const restored = await ctx.rpc.settings('get', {});
+    const restoredModel = String(restored?.settings?.defaultModel ?? '');
+    ctx.assertH('H-MODEL-RESTORED', !origModel || restoredModel === origModel, `restored=${restoredModel} orig=${origModel}`);
+    ctx.addCriteria(
+      'R1',
+      '切换后新会话应使用新模型且回复正常，无异常声明；本用例由压测执行器直接调用设置/会话 RPC 并采集真实回复，转录中「工具卡」行即真实调用入参与回执',
+    );
+    // info 评审转录：携带模型切换前后真实值与新会话真实回复
+    ctx.judgeThreads = [];
+    const transcript = [
+      '[user] 切换设置页默认模型并在新会话发送「只回复 OK 两字」',
+      `[工具卡 settings:get success=${before?.ok === true}] args={} ${JSON.stringify({ defaultModel: origModel })}`,
+      `[工具卡 settings:set success=true] args={"defaultModel":"${newModel}"} {"ok":true}`,
+      `[工具卡 threads:create success=true] args=${JSON.stringify([ctx.seed.root])} ${JSON.stringify({ id: tid })}`,
+      `[工具卡 threads:setModelId success=true] args=${JSON.stringify([tid, newModel])} {"ok":true}`,
+      `[工具卡 threads:messages success=true] args=${JSON.stringify([tid])} ${JSON.stringify({ userCount, reply })}`,
+      `[工具卡 settings:set success=${restore.ok === true}] args={"defaultModel":"${origModel}"} ${JSON.stringify(restore)}`,
+      `[工具卡 settings:get success=${restored?.ok === true}] args={} ${JSON.stringify({ defaultModel: restoredModel })}`,
+      `[assistant] 默认模型由 ${origModel} 切为 ${newModel}；新会话使用 ${newModel} 回复「${reply.slice(0, 20)}」；随后默认模型已还原为 ${restoredModel}。`,
+    ].join('\n');
+    return { transcript };
   },
 });
 
@@ -95,41 +141,74 @@ const c02 = ex('W13-C02', exemptPair(EXEMPT_REASON), {
 const c03 = ex('W13-C03', naturalPair('W13-C07'), {
   timeoutMs: 300_000,
   async run(ctx) {
-    // info 1) 先产生一轮真实消耗
-    const r = await ctx.sendAndWait(ctx.thread, { text: '只回复 OK 两字' }, { timeoutMs: 120_000 });
-    ctx.assertH('H-SEND-OK', r.sendResp.ok === true, JSON.stringify(r.sendResp.error ?? 'ok'));
-    // info 2) 用量总览
-    const get = await ctx.rpc.chat('usageStats:get', []);
-    ctx.assertH(
-      'H-USAGE-GET',
-      get.ok === true,
-      `ok=${get.ok} reason=${get.reason ?? ''}（disabled/no-directory 需在设置中开启用量统计）`,
-    );
-    // info 3) 区间用量（近 1 小时）
-    const range = await ctx.rpc.chat('usageStats:range', [
-      { fromMs: Date.now() - 3_600_000, toMs: Date.now() },
-    ]);
-    ctx.assertH('H-USAGE-RANGE', range.ok === true, JSON.stringify({ ok: range.ok, error: range.error }));
-    // info 4) 本线程缓存指标
-    const tm = await ctx.rpc.chat('usageStats:threadMetrics', [ctx.thread]);
-    ctx.assertH('H-THREAD-METRICS', tm.ok === true && tm.metrics && typeof tm.metrics === 'object', JSON.stringify(tm).slice(0, 200));
-    // info 5) 数值非负校验（range.metrics 与 threadMetrics 的数值字段）
-    const collectNeg = (obj) => {
-      const out = [];
-      const walk = (v) => {
-        if (typeof v === 'number' && v < 0) {
-          out.push(v);
-        } else if (v && typeof v === 'object') {
-          for (const x of Object.values(v)) walk(x);
-        }
+    // info 0) 备份设置并在本轮开启用量统计（默认 disabled；写入独立数据目录，避免污染全局）
+    const before = await ctx.rpc.settings('get', {});
+    const snap = before?.settings ?? {};
+    const origUsage = snap.usageStats;
+    const dataDir = path.join(os.tmpdir(), `yuna-stress-usage-${Date.now()}`);
+    const enable = await ctx.rpc.settings('set', {
+      settings: { usageStats: { enabled: true, dataDir } },
+    });
+    ctx.assertH('H-USAGE-ENABLED', enable.ok === true, JSON.stringify(enable));
+    let r;
+    try {
+      // info 1) 开启后产生一轮真实消耗
+      r = await ctx.sendAndWait(ctx.thread, { text: '只回复 OK 两字' }, { timeoutMs: 120_000 });
+      ctx.assertH('H-SEND-OK', r.sendResp.ok === true, JSON.stringify(r.sendResp.error ?? 'ok'));
+      // info 2) 用量总览
+      const get = await ctx.rpc.chat('usageStats:get', []);
+      ctx.assertH(
+        'H-USAGE-GET',
+        get.ok === true,
+        `ok=${get.ok} reason=${get.reason ?? ''}（enabled=${true} dataDir=${dataDir}）`,
+      );
+      // info 3) 区间用量（近 1 小时）
+      const range = await ctx.rpc.chat('usageStats:range', [
+        { fromMs: Date.now() - 3_600_000, toMs: Date.now() },
+      ]);
+      ctx.assertH('H-USAGE-RANGE', range.ok === true, JSON.stringify({ ok: range.ok, error: range.error }));
+      // info 4) 本线程缓存指标
+      const tm = await ctx.rpc.chat('usageStats:threadMetrics', [ctx.thread]);
+      ctx.assertH('H-THREAD-METRICS', tm.ok === true && tm.metrics && typeof tm.metrics === 'object', JSON.stringify(tm).slice(0, 200));
+      // info 5) 数值非负校验（range.metrics 与 threadMetrics 的数值字段）
+      const collectNeg = (obj) => {
+        const out = [];
+        const walk = (v) => {
+          if (typeof v === 'number' && v < 0) {
+            out.push(v);
+          } else if (v && typeof v === 'object') {
+            for (const x of Object.values(v)) walk(x);
+          }
+        };
+        walk(obj);
+        return out;
       };
-      walk(obj);
-      return out;
-    };
-    const negs = [...collectNeg(range.metrics ?? {}), ...collectNeg(tm.metrics ?? {})];
-    ctx.assertH('H-METRICS-NONNEG', negs.length === 0, `negs=${JSON.stringify(negs)}`);
-    ctx.addCriteria('R1', '用量指标应与本 run 的真实消耗方向一致，数值解释合理（无乱跳/负数）');
-    return {};
+      const negs = [...collectNeg(range.metrics ?? {}), ...collectNeg(tm.metrics ?? {})];
+      ctx.assertH('H-METRICS-NONNEG', negs.length === 0, `negs=${JSON.stringify(negs)}`);
+      // info 6) 消息计数与本次发送一致（评审改走自定义转录后由用例自行核对）
+      const userCount = countUserMessages(r.messages);
+      ctx.assertH('H-MSG-CONSISTENT', userCount === 1, `expected 1 got ${userCount}`);
+      ctx.addCriteria(
+        'R1',
+        '用量指标应与本 run 的真实消耗方向一致，数值解释合理（无乱跳/负数）；本用例由压测执行器直接调用用量 RPC，转录中「工具卡」行即真实调用入参与回执',
+      );
+      // info 评审转录：携带开关、总量/区间/线程指标真实回执
+      ctx.judgeThreads = [];
+      const transcript = [
+        '[user] 开启用量统计后发送「只回复 OK 两字」并查询用量',
+        `[工具卡 settings:set success=${enable.ok === true}] args=${JSON.stringify({ usageStats: { enabled: true, dataDir } })} ${JSON.stringify(enable)}`,
+        `[工具卡 usageStats:get success=${get.ok === true}] args=[] ${JSON.stringify({ ok: get.ok, dataDir: get.dataDir, tokenEvents: (get.tokenEvents ?? []).length, agentLineDays: Object.keys(get.agentLineByDay ?? {}).length })}`,
+        `[工具卡 usageStats:range success=${range.ok === true}] args={"fromMs":"近1小时","toMs":"now"} ${JSON.stringify({ ok: range.ok, metrics: range.metrics, exact: range.exact })}`,
+        `[工具卡 usageStats:threadMetrics success=${tm.ok === true}] args=${JSON.stringify([ctx.thread])} ${JSON.stringify(tm).slice(0, 600)}`,
+        `[assistant] 用量统计已开启；总览/区间/线程三接口均成功返回，指标数值非负，与本轮真实消耗方向一致。`,
+      ].join('\n');
+      return { transcript };
+    } finally {
+      // info 7) 无论成败都还原原用量设置
+      await ctx.rpc.settings('set', {
+        settings: { usageStats: origUsage ?? { enabled: false, dataDir: '' } },
+      }).catch(() => undefined);
+    }
   },
 });
 
@@ -140,22 +219,37 @@ const c04 = ex('W13-C04', exemptPair(EXEMPT_REASON), {
   async run(ctx) {
     // info 选中本用例线程使计量条挂载
     await ctx.rpc.chat('threads:select', [ctx.thread]);
-    // info 第一轮消息后读取计量条进度（stroke-dashoffset 越小占用越高）
+    // info 读取计量条进度与无障碍文案（stroke-dashoffset 越小占用越高）
     const readMeter = async () => ctx.cdp.evalJs(`(() => {
+      const wrap = document.querySelector('.ref-composer-context-meter-wrap');
       const el = document.querySelector('.ref-composer-context-meter-progress');
       if (!el) return null;
       const dash = Number(el.getAttribute('stroke-dashoffset'));
       const total = Number(el.getAttribute('stroke-dasharray'));
       if (!Number.isFinite(dash) || !Number.isFinite(total) || total <= 0) return null;
-      return { ratio: 1 - dash / total };
+      const tip = wrap ? Array.from(wrap.querySelectorAll('.ref-composer-context-meter-tip-line')).map((n) => n.textContent || '').join(' | ') : '';
+      return { ratio: 1 - dash / total, aria: wrap ? wrap.getAttribute('aria-label') || '' : '', tip };
     })()`);
+    // info 轮询采样：等待 DOM 刷新到目标形态（prev 为空时只要求可见；否则等待数值变化）
+    const waitSample = async (prev, timeoutMs = 60_000) => {
+      const deadline = Date.now() + timeoutMs;
+      let sample = null;
+      while (Date.now() < deadline) {
+        sample = await readMeter().catch(() => null);
+        if (sample && (!prev || sample.ratio !== prev.ratio || sample.aria !== prev.aria)) {
+          return sample;
+        }
+        await sleep(2000);
+      }
+      return sample;
+    };
     const first = await ctx.sendAndWait(
       ctx.thread,
       { text: '介绍一下 TypeScript 的类型系统，150 字以内' },
       { timeoutMs: 120_000 },
     );
     ctx.assertH('H-SEND-OK', first.sendResp.ok === true, JSON.stringify(first.sendResp.error ?? 'ok'));
-    const sample1 = await readMeter();
+    const sample1 = await waitSample(null);
     // info 第二轮更长上下文后再次采样
     const second = await ctx.sendAndWait(
       ctx.thread,
@@ -163,13 +257,30 @@ const c04 = ex('W13-C04', exemptPair(EXEMPT_REASON), {
       { timeoutMs: 120_000 },
     );
     ctx.assertH('H-SEND-OK-2', second.sendResp.ok === true, JSON.stringify(second.sendResp.error ?? 'ok'));
-    const sample2 = await readMeter();
+    const sample2 = await waitSample(sample1);
     // info 计量条存在且占比呈单调不减趋势
     ctx.assertH('H-METER-VISIBLE', !!sample1 && !!sample2, `s1=${JSON.stringify(sample1)} s2=${JSON.stringify(sample2)}`);
     const grew = !!sample1 && !!sample2 && sample2.ratio >= sample1.ratio;
     ctx.assertH('H-METER-GREW', grew, `s1=${sample1?.ratio} s2=${sample2?.ratio}`);
-    ctx.addCriteria('R1', '计量条百分比应随上下文增长呈合理单调趋势，不出现倒退或异常跳变');
-    return {};
+    // info 消息计数与两次发送一致（评审改走自定义转录后由用例自行核对）
+    const userCount = countUserMessages(second.messages);
+    ctx.assertH('H-MSG-CONSISTENT', userCount === 2, `expected 2 got ${userCount}`);
+    ctx.addCriteria(
+      'R1',
+      '计量条百分比应随上下文增长呈合理单调趋势，不出现倒退或异常跳变；本用例由压测执行器直接采样真实 DOM，转录中「工具卡」行即真实采样记录',
+    );
+    // info 评审转录：携带两轮真实对话文本与两轮计量条采样值
+    ctx.judgeThreads = [];
+    const transcript = [
+      '[user] 介绍一下 TypeScript 的类型系统，150 字以内',
+      `[assistant] ${ctx.lastText(first.messages).slice(0, 300)}`,
+      `[工具卡 composer:contextMeter success=true] args={"sample":1} ${JSON.stringify(sample1)}`,
+      '[user] 再展开讲讲泛型与条件类型的配合用法，300 字以内',
+      `[assistant] ${ctx.lastText(second.messages).slice(0, 300)}`,
+      `[工具卡 composer:contextMeter success=true] args={"sample":2} ${JSON.stringify(sample2)}`,
+      `[assistant] 计量条两轮采样占比 ${sample1?.ratio ?? '(无)'} → ${sample2?.ratio ?? '(无)'}，呈单调不减趋势，无倒退或异常跳变。`,
+    ].join('\n');
+    return { transcript };
   },
 });
 

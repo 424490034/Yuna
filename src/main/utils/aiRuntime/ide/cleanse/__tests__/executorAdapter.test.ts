@@ -4,7 +4,7 @@
  */
 
 import { createCleanseRepairExecutor } from '../executorAdapter';
-import { createCommandVerifyRunner } from '../executorAdapter';
+import { createCommandVerifyRunner, requiresShellExecution } from '../executorAdapter';
 import path from 'node:path';
 import type { CleanseRepairBatch } from '../types';
 
@@ -198,5 +198,21 @@ describe('createCommandVerifyRunner（检查器命令验证执行器）', () => 
     });
     await runner.run({ checker: 'tsc', language: 'typescript' });
     expect(capturedTimeoutMs).toBe(600_000);
+  });
+});
+
+/** Windows 命令脚本经 shell 启动判定 */
+describe('requiresShellExecution', () => {
+  it('win32 .cmd/.bat 需要 shell 启动', () => {
+    expect(requiresShellExecution('D:\\nodejs\\tsc.cmd', 'win32')).toBe(true);
+    expect(requiresShellExecution('C:\\bin\\run.bat', 'win32')).toBe(true);
+  });
+
+  it('win32 原生 exe 不需要 shell', () => {
+    expect(requiresShellExecution('C:\\bin\\cargo.exe', 'win32')).toBe(false);
+  });
+
+  it('非 win32 始终不需要 shell', () => {
+    expect(requiresShellExecution('/usr/bin/tsc', 'linux')).toBe(false);
   });
 });

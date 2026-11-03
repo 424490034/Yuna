@@ -246,6 +246,15 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 		});
 	}, [entries, filter, query, isInstalled]);
 
+	// info 空态文案：已安装筛选使用专属文案，其余维持市场空态
+	const emptyText = useMemo(
+		() =>
+			filter === 'installed'
+				? t('settings.plugins.installedEmpty')
+				: t('settings.plugins.marketplacesEmpty'),
+		[filter, t],
+	);
+
 	/** 安装插件（plugins:install，per-item loading + 失败横幅） */
 	const handleInstall = useCallback(
 		async (marketplaceName: string, pluginName: string) => {
@@ -344,46 +353,49 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 			{banner ? <div className="ref-market-error-banner">{banner.text}</div> : null}
 			{loading && !state ? (
 				<MarketGridSkeleton />
-			) : filtered.length > 0 ? (
-				<>
-					<MarketChips options={chipOptions} value={filter} onChange={setFilter} />
-					<MarketGrid>
-						{filtered.map((entry) => {
-							const installed = isInstalled(entry.plugin.installs);
-							const installing = busyKey === `install:${entry.marketplace.name}:${entry.plugin.name}`;
-							return (
-								<MarketGridCard
-									key={`${entry.marketplace.name}:${entry.plugin.name}`}
-									name={entry.plugin.name}
-									description={entry.plugin.description ?? t('settings.plugins.noDescription')}
-									avatarText={entry.plugin.name}
-									badges={[
-										t('market.plugins.marketplaceBadge'),
-										entry.marketplace.name,
-										...(entry.plugin.version ? [`v${entry.plugin.version}`] : []),
-										...entry.plugin.tags.slice(0, 2),
-									]}
-									action={
-										<button
-											type="button"
-											className={`ref-market-install-btn ${installed ? 'is-installed' : ''}`}
-											disabled={installed || installing || busyKey !== null}
-											onClick={() => void handleInstall(entry.marketplace.name, entry.plugin.name)}
-										>
-											{installed
-												? t('market.plugins.installedInScope')
-												: installing
-													? t('market.card.installing')
-													: t('market.card.install')}
-										</button>
-									}
-								/>
-							);
-						})}
-					</MarketGrid>
-				</>
 			) : (
-				<MarketEmpty text={t('settings.plugins.marketplacesEmpty')} />
+				<>
+					{/* info chips 常驻：筛选结果为空时仅替换网格区域，避免无法切回 */}
+					<MarketChips options={chipOptions} value={filter} onChange={setFilter} />
+					{filtered.length > 0 ? (
+						<MarketGrid>
+							{filtered.map((entry) => {
+								const installed = isInstalled(entry.plugin.installs);
+								const installing = busyKey === `install:${entry.marketplace.name}:${entry.plugin.name}`;
+								return (
+									<MarketGridCard
+										key={`${entry.marketplace.name}:${entry.plugin.name}`}
+										name={entry.plugin.name}
+										description={entry.plugin.description ?? t('settings.plugins.noDescription')}
+										avatarText={entry.plugin.name}
+										badges={[
+											t('market.plugins.marketplaceBadge'),
+											entry.marketplace.name,
+											...(entry.plugin.version ? [`v${entry.plugin.version}`] : []),
+											...entry.plugin.tags.slice(0, 2),
+										]}
+										action={
+											<button
+												type="button"
+												className={`ref-market-install-btn ${installed ? 'is-installed' : ''}`}
+												disabled={installed || installing || busyKey !== null}
+												onClick={() => void handleInstall(entry.marketplace.name, entry.plugin.name)}
+											>
+												{installed
+													? t('market.plugins.installedInScope')
+													: installing
+														? t('market.card.installing')
+														: t('market.card.install')}
+											</button>
+										}
+									/>
+								);
+							})}
+						</MarketGrid>
+					) : (
+						<MarketEmpty text={emptyText} />
+					)}
+				</>
 			)}
 		</div>
 	);

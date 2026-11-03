@@ -3,7 +3,6 @@
 
 import {
   buildActionPayload,
-  buildMentionUserIdSegment,
   extractImageSegments,
   extractPlainText,
   isActionResponse,
@@ -116,15 +115,11 @@ describe('extractImageSegments', () => {
   });
 });
 
-describe('buildActionPayload / buildMentionUserIdSegment', () => {
+describe('buildActionPayload', () => {
   it('动作帧含 action/params/echo 三字段', () => {
     const payload = JSON.parse(buildActionPayload('send_group_msg', { group_id: 1, message: [] }, 'echo-1'));
     expect(payload.action).toBe('send_group_msg');
     expect(payload.params).toEqual({ group_id: 1, message: [] });
     expect(payload.echo).toBe('echo-1');
-  });
-
-  it('@ 段类型为 at 且携带 qq 参数', () => {
-    expect(buildMentionUserIdSegment('12345')).toEqual({ type: 'at', data: { qq: '12345' } });
   });
 });

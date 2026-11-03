@@ -2086,7 +2086,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 									className="ref-msg-retry-btn"
 									title={t('app.msgRetryBtn')}
 									aria-label={t('app.msgRetryBtn')}
-									disabled={awaitingReply}
+									// info 失败轮重试入口不随窗口等待态禁用：点击后由重试守卫按线程裁决，
+									// info 否则其他线程的残留等待态会让本线程失败轮永远无法重试
+									disabled={false}
 									onClick={() => onRetryFailedAssistant(i)}
 								>
 									<IconRefresh />

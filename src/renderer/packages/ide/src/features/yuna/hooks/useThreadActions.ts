@@ -355,6 +355,9 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 				debugLog(`[perf] onSelectThread: setting states for ${id}`);
 			}
 			setCurrentId(id);
+			// info 同步写入焦点 ref：loadMessages 的 stale 守卫在 React 提交前即按新线程判定，
+			// info 避免 IPC 先返回时把目标线程消息当旧线程丢弃（第三次切换偶发不刷新）
+			currentIdRef.current = id;
 
 			if (skipReloadSameThread) {
 				// 消息已在内存：流式/plan/预览等非紧急状态用 transition，避免与已有 Markdown 长任务叠成单帧巨型 commit

@@ -6,6 +6,7 @@ import {
   computeRetainStart,
   planBudgetTrimPersist,
   applySupersededReadPruning,
+  applyTurnToolResultBudget,
   buildSummaryContextMessage,
   CONVERSATION_BOUNDARY_TAG,
   escapeSummaryBoundaryTags,
@@ -1534,5 +1535,16 @@ describe('deferredMcpTools 延迟装配', () => {
     expect(result.tools['tool_search']).toBeDefined();
     // info 内置工具不参与剥离
     expect(result.tools['builtin_tool']).toEqual({ desc: 'builtin' });
+  });
+});
+
+describe('applyTurnToolResultBudget 超长结果截断', () => {
+  it('保留首尾并标注中段省略（命令结论不被丢弃）', () => {
+    const body = 'HEAD-MARK-' + 'x'.repeat(40_000) + '-TAIL-MARK';
+    const out = applyTurnToolResultBudget(toolMsg(body).content);
+    expect(out).toContain('HEAD-MARK-');
+    expect(out).toContain('-TAIL-MARK');
+    expect(out).toContain('中间省略');
+    expect(out.length).toBeLessThan(body.length);
   });
 });

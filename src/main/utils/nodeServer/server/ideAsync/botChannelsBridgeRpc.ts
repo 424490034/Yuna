@@ -5,7 +5,7 @@
 import { syncPlan } from './botChannelBridgeCore';
 
 /** 支持的平台清单（与 botChannelBridgeCore.SUPPORTED 一致） */
-const PLATFORMS = ['telegram', 'discord', 'feishu', 'slack', 'qq', 'wechat'];
+const PLATFORMS = ['telegram', 'discord', 'feishu', 'slack', 'qq', 'wechat', 'onebot'];
 
 /**
  * 从渠道配置的 custom.bot_meta 读取绑定 Agent id。
@@ -29,6 +29,21 @@ function readAgentIdFromBotMeta(config: Record<string, unknown>): string | undef
 /** 同步结果单项 */
 export type BotChannelSyncResult = { id: string; ok: boolean; error?: string };
 
+/** 判别配置是否由面板写入（custom.bot_meta 是面板管理的可靠标记） */
+function hasPanelBotMeta(config: Record<string, unknown>): boolean {
+  const custom = config.custom as Record<string, string> | undefined;
+  return typeof custom?.bot_meta === 'string' && custom.bot_meta.trim() !== '';
+}
+
+/**
+ * 判别是否为面板管理的 bot：
+ * 新面板使用 UUID，不能依赖 `bot-` 前缀；`bot-` 前缀保留兼容历史配置。
+ */
+function isPanelManagedBot(config: Record<string, unknown>): boolean {
+  const accountId = typeof config?.accountId === 'string' ? config.accountId : '';
+  return accountId !== '' && (accountId.startsWith('bot-') || hasPanelBotMeta(config));
+}
+
 /** 读取现有 bot 配置（四平台并集，形状与转换产物一致；SQLite 不可用视为空） */
 async function readCurrentBots(): Promise<Array<Record<string, unknown>>> {
   const { agentChannelService } = await import(
@@ -40,8 +55,7 @@ async function readCurrentBots(): Promise<Array<Record<string, unknown>>> {
       const list = await agentChannelService.listChannels({ type });
       for (const item of list) {
         const config = item.config as Record<string, unknown>;
-        const accountId = typeof config?.accountId === 'string' ? config.accountId : '';
-        if (accountId.startsWith('bot-')) {
+        if (isPanelManagedBot(config)) {
           const merged: Record<string, unknown> = { ...config };
           // info agentId 以 SQLite 列为准，列缺失时回落到 bot_meta.agentId（面板绑定的唯一来源）
           const metaAgentId = readAgentIdFromBotMeta(config);
@@ -139,7 +153,12 @@ export async function syncBotChannels(payload: Record<string, unknown>): Promise
  */
 export async function botChannelStatus(payload: Record<string, unknown>): Promise<{
   ok: boolean;
-  statuses: Array<{ id: string; state: 'running' | 'stopped' | 'error'; errorSummary?: string }>;
+  statuses: Array<{
+    id: string;
+    state: 'running' | 'stopped' | 'error';
+    errorSummary?: string;
+    detail?: string;
+  }>;
 }> {
   const items = Array.isArray(payload.items) ? payload.items : [];
   const channelsMod = await import('../channels/index');
@@ -168,8 +187,8 @@ export async function botChannelStatus(payload: Record<string, unknown>): Promis
       const list = await agentChannelService.listChannels({ type });
       for (const item of list) {
         const config = item.config as Record<string, unknown>;
-        if (typeof config?.accountId === 'string' && config.accountId.startsWith('bot-')) {
-          configs.set(`${type}:${config.accountId}`, { ...config });
+        if (isPanelManagedBot(config)) {
+          configs.set(`${type}:${String(config.accountId)}`, { ...config });
         }
       }
     }
@@ -177,36 +196,67 @@ export async function botChannelStatus(payload: Record<string, unknown>): Promis
     // info 存储不可用时按无配置处理（不影响在线态判定）
   }
 
-  const statuses = items.map((raw) => {
-    const item = (raw ?? {}) as Record<string, unknown>;
-    const id = typeof item.id === 'string' ? item.id : '';
-    const platform = typeof item.platform === 'string' ? item.platform : '';
-    const key = `${platform}:${id}`;
-    const online = accounts.some(
-      (a) => a.channelType === platform && a.accountId === id && a.status === 'connected',
-    );
-    // info 错误摘要：最近一条 error 级日志
-    let errorSummary: string | undefined;
-    try {
-      const entries = channelsMod.channelLogBuffer.get(key) ?? [];
-      const lastError = entries.filter((e: { level: string }) => e.level === 'error').pop();
-      if (lastError) {
-        errorSummary = String(lastError.message).slice(0, 160);
+  const statuses = await Promise.all(
+    items.map(async (raw) => {
+      const item = (raw ?? {}) as Record<string, unknown>;
+      const id = typeof item.id === 'string' ? item.id : '';
+      const platform = typeof item.platform === 'string' ? item.platform : '';
+      const key = `${platform}:${id}`;
+      const online = accounts.some(
+        (a) => a.channelType === platform && a.accountId === id && a.status === 'connected',
+      );
+      // info 错误摘要：最近一条 error 级日志
+      let errorSummary: string | undefined;
+      try {
+        const entries = channelsMod.channelLogBuffer.get(key) ?? [];
+        const lastError = entries.filter((e: { level: string }) => e.level === 'error').pop();
+        if (lastError) {
+          errorSummary = String(lastError.message).slice(0, 160);
+        }
+      } catch {
+        // info 日志缓冲不可用时忽略
       }
-    } catch {
-      // info 日志缓冲不可用时忽略
-    }
 
-    // info 已配置但离线且有错误 → error；已配置未连接 → stopped；其余（未同步）→ stopped
-    const configured = configs.has(key);
-    let state: 'running' | 'stopped' | 'error' = 'stopped';
-    if (online) {
-      state = 'running';
-    } else if (configured && errorSummary) {
-      state = 'error';
-    }
-    return { id, state, ...(errorSummary ? { errorSummary } : {}) };
-  });
+      // info 已配置但离线且有错误 → error；已配置未连接 → stopped；其余（未同步）→ stopped
+      const configured = configs.has(key);
+      let state: 'running' | 'stopped' | 'error' = 'stopped';
+      // info OneBot 以协议端实连为准：注册表有条目不等于协议端在线
+      const entry =
+        platform === 'onebot'
+          ? registryMod.channelAdapterRegistry.getAdapterEntry(key)
+          : undefined;
+      if (entry) {
+        try {
+          const health = await entry.adapter.healthCheck();
+          if (health.healthy) {
+            state = 'running';
+          } else {
+            state = configured && errorSummary ? 'error' : 'stopped';
+          }
+          const detail = health.healthy ? undefined : health.detail ?? '协议端未连接';
+          return {
+            id,
+            state,
+            ...(errorSummary ? { errorSummary } : {}),
+            ...(detail ? { detail } : {}),
+          };
+        } catch (error) {
+          return {
+            id,
+            state: 'error' as const,
+            ...(errorSummary ? { errorSummary } : {}),
+            detail: `协议端健康检查失败: ${String(error)}`,
+          };
+        }
+      }
+      if (online) {
+        state = 'running';
+      } else if (configured && errorSummary) {
+        state = 'error';
+      }
+      return { id, state, ...(errorSummary ? { errorSummary } : {}) };
+    }),
+  );
 
   return { ok: true, statuses };
 }

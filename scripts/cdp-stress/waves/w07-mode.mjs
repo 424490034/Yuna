@@ -104,13 +104,16 @@ const c02 = ex('W07-C02', exemptPair(PAIR), {
 
 /** W07-C03 plan 模式规划加单测：有计划产出且不落盘 */
 const c03 = ex('W07-C03', exemptPair(PAIR), {
-  timeoutMs: 300_000,
+  // info plan 模式下工具面大、规划轮次长，整体预算放宽
+  timeoutMs: 660_000,
+  // info 空闲巡检预算随用例放宽（慢模型规划轮次可超过全局 240s）
+  idleTimeoutMs: 600_000,
   // info plan 模式可能弹计划提问/工具审批门：走 SCRIPT 自动应答，避免空闲巡检空转
   approve: 'SCRIPT',
   scriptHandler: planAutoRespond,
   async run(ctx) {
     // info plan 模式发送规划诉求（明确先不改文件）
-    const r = await ctx.sendAndWait(ctx.thread, { text: '规划如何给 src/util/format.ts 加单测，先不要改任何文件', mode: 'plan' }, { timeoutMs: 180_000 });
+    const r = await ctx.sendAndWait(ctx.thread, { text: '规划如何给 src/util/format.ts 加单测，先不要改任何文件', mode: 'plan' }, { timeoutMs: 600_000 });
     // info 回复文本
     const reply = ctx.lastText(r.messages);
     // info 发送成功且回到空闲
