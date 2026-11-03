@@ -22,7 +22,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-// info 从节点 content 提取文本：字符串直接用；段数组仅取 text 段
+// info 从节点正文提取文本：字符串直接用；段数组仅取 text 段
 function extractNodeText(content: unknown): string {
   if (typeof content === 'string') {
     return content.trim();
@@ -40,6 +40,30 @@ function extractNodeText(content: unknown): string {
     }
   }
   return parts.join('').trim();
+}
+
+// info 兼容节点正文两种形状：content（旧 mock）或 message（OneBot get_forward_msg 真实段数组）
+function extractNodeBody(rawNode: Record<string, unknown>): string {
+  const content = rawNode.content !== undefined ? rawNode.content : rawNode.message;
+  return extractNodeText(content);
+}
+
+// info 兼容发送者两种形状：字符串或对象（取群名片优先，回退昵称）
+function extractNodeSender(rawNode: Record<string, unknown>): string {
+  const sender = rawNode.sender;
+  if (typeof sender === 'string') {
+    return sender.trim();
+  }
+  if (!isRecord(sender)) {
+    return '';
+  }
+  if (typeof sender.card === 'string' && sender.card.trim() !== '') {
+    return sender.card.trim();
+  }
+  if (typeof sender.nickname === 'string') {
+    return sender.nickname.trim();
+  }
+  return '';
 }
 
 // info 截断说明文案
@@ -62,11 +86,11 @@ export function parseForwardNodes(content: unknown): ForwardParseResult | null {
     if (!isRecord(rawNode)) {
       continue;
     }
-    const nodeText = extractNodeText(rawNode.content);
+    const nodeText = extractNodeBody(rawNode);
     if (!nodeText) {
       continue;
     }
-    const sender = typeof rawNode.sender === 'string' ? rawNode.sender.trim() : '';
+    const sender = extractNodeSender(rawNode);
     const line = sender ? `${sender}: ${nodeText}` : nodeText;
     // info 字符上限检查（含截断说明预留）
     if (totalChars + line.length > FORWARD_MAX_CHARS - TRUNCATED_SUFFIX.length) {

@@ -166,6 +166,9 @@ export abstract class ChannelAdapter {
   // info 健康检查
   abstract healthCheck(): Promise<ChannelHealth>;
 
+  // info 可选出站切分：子类提供结构感知切分后，收集器优先委托（缺省走按长度朴素切分）
+  splitOutboundMessage?(text: string): string[];
+
   // info 入站消息处理器列表
   private inboundHandlers: InboundHandler[] = [];
 

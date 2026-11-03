@@ -1,4 +1,4 @@
-// info OneBot 桥接配置表单主体：8 个受控字段 + 四步接入向导 + 测试清单复制按钮（由区块组件挂载）
+// info OneBot 桥接配置表单主体：6 个受控字段 + 四步接入向导 + 测试清单复制按钮（由区块组件挂载）
 import { useCallback, useMemo } from 'react';
 import type { OneBotBridgeConfig } from '../../../types/botSettingsTypes';
 import type { TFunction } from '../../../i18n';
@@ -37,11 +37,14 @@ export function OneBotConfigFields({ t, onebot, onPatch }: OneBotConfigFieldsPro
 	// info 上下文化 message 句柄（复制提示）
 	const { message } = useAntdStatic();
 
-	// info 端口输入：正整数否则回落 undefined（运行时按 6700 兜底）
+	// info 端口输入：仅接受 1024-65535，否则回落 undefined（运行时按 6700 兜底）
 	const handlePortChange = useCallback(
 		(raw: string) => {
 			const parsed = Number.parseInt(raw, 10);
-			onPatch({ port: Number.isFinite(parsed) && parsed > 0 ? parsed : undefined });
+			onPatch({
+				port:
+					Number.isFinite(parsed) && parsed >= 1024 && parsed <= 65535 ? parsed : undefined,
+			});
 		},
 		[onPatch],
 	);
@@ -72,7 +75,8 @@ export function OneBotConfigFields({ t, onebot, onPatch }: OneBotConfigFieldsPro
 					<span>{t('settings.bots.onebot.field.port')}</span>
 					<input
 						type="number"
-						min={1}
+						min={1024}
+						max={65535}
 						value={onebot.port ?? ''}
 						onChange={(event) => handlePortChange(event.target.value)}
 						placeholder={String(DEFAULT_ONEBOT_PORT)}
@@ -124,24 +128,7 @@ export function OneBotConfigFields({ t, onebot, onPatch }: OneBotConfigFieldsPro
 						placeholder={t('settings.bots.onebot.field.listPlaceholder')}
 					/>
 				</label>
-				<label className="ref-settings-field">
-					<span>{t('settings.bots.onebot.field.ownerIds')}</span>
-					<input
-						type="text"
-						value={(onebot.ownerIds ?? []).join(',')}
-						onChange={(event) => onPatch({ ownerIds: listFromText(event.target.value) })}
-						placeholder={t('settings.bots.onebot.field.listPlaceholder')}
-					/>
-				</label>
-				<label className="ref-settings-field">
-					<span>{t('settings.bots.onebot.field.adminIds')}</span>
-					<input
-						type="text"
-						value={(onebot.adminIds ?? []).join(',')}
-						onChange={(event) => onPatch({ adminIds: listFromText(event.target.value) })}
-						placeholder={t('settings.bots.onebot.field.listPlaceholder')}
-					/>
-				</label>
+				{/* info 角色权限（ownerIds/adminIds）在 C2 接入，当前面板不展示，保存时保留旧值 */}
 			</div>
 			<div className="ref-settings-bot-tip">
 				<strong>{t('settings.bots.onebot.guide.title')}</strong>

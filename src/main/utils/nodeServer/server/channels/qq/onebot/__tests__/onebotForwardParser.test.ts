@@ -50,4 +50,30 @@ describe('parseForwardNodes', () => {
     ]);
     expect(result?.text).toContain('段内文本');
   });
+
+  it('兼容 OneBot 真实节点形状（message 段数组 + sender 对象）', () => {
+    const result = parseForwardNodes([
+      {
+        sender: { card: '群名片', nickname: '昵称' },
+        message: [
+          { type: 'text', data: { text: '真实节点一' } },
+          { type: 'image', data: { url: 'http://x/a.png' } },
+        ],
+      },
+      {
+        sender: { nickname: '昵称二' },
+        message: [{ type: 'text', data: { text: '真实节点二' } }],
+      },
+    ]);
+    expect(result?.text).toContain('群名片: 真实节点一');
+    expect(result?.text).toContain('昵称二: 真实节点二');
+    expect(result?.nodeCount).toBe(2);
+  });
+
+  it('sender 对象缺 card 时回退 nickname', () => {
+    const result = parseForwardNodes([
+      { sender: { nickname: '只昵称' }, message: [{ type: 'text', data: { text: '内容' } }] },
+    ]);
+    expect(result?.text).toBe('只昵称: 内容');
+  });
 });

@@ -2493,8 +2493,6 @@ export const messagesEn: Record<string, string> = {
   'settings.bots.onebot.field.allowGroups': 'Group whitelist (group IDs, comma separated)',
   'settings.bots.onebot.field.replyOnlyWhenMentioned': 'Reply in groups only when mentioned',
   'settings.bots.onebot.field.mentionAliases': 'Mention aliases (comma separated)',
-  'settings.bots.onebot.field.ownerIds': 'Owner QQ IDs (comma separated)',
-  'settings.bots.onebot.field.adminIds': 'Admin QQ IDs (comma separated)',
   'settings.bots.onebot.field.listPlaceholder': 'Separate multiple entries with commas',
   'settings.bots.onebot.field.allowListHint': 'Empty means reject all conversations (fail-closed).',
   'settings.bots.onebot.guide.title': 'Setup guide',

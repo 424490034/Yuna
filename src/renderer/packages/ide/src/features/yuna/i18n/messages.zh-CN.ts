@@ -2452,8 +2452,6 @@ export const messagesZhCN: Record<string, string> = {
   'settings.bots.onebot.field.allowGroups': '群聊白名单（群号，逗号分隔）',
   'settings.bots.onebot.field.replyOnlyWhenMentioned': '群聊仅被 @ 时回复',
   'settings.bots.onebot.field.mentionAliases': '@ 别名（逗号分隔）',
-  'settings.bots.onebot.field.ownerIds': '超管 QQ 号（逗号分隔）',
-  'settings.bots.onebot.field.adminIds': '管理员 QQ 号（逗号分隔）',
   'settings.bots.onebot.field.listPlaceholder': '多个用英文逗号分隔',
   'settings.bots.onebot.field.allowListHint': '留空表示拒绝所有会话（fail-closed）。',
   'settings.bots.onebot.guide.title': '接入向导',

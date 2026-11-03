@@ -134,8 +134,16 @@ describe('OneBotWsServer', () => {
     server = createOneBotWsServer({ port: 0, onEvent: () => undefined });
     await server.start();
     expect(server.isClientConnected()).toBe(false);
-    expect(server.listening).toBe(true);
+    expect(server.boundPort).toBeGreaterThan(0);
     await server.stop();
+  });
+
+  it('非 EADDRINUSE 错误立即失败，不进入端口占用退避重试', async () => {
+    const logger = jest.fn();
+    server = createOneBotWsServer({ port: 70000, onEvent: () => undefined, logger });
+    await expect(server.start()).rejects.toThrow();
+    // info 非法端口不属于端口占用，不应出现「端口占用」重试日志
+    expect(logger.mock.calls.filter((call) => call[0] === 'warn')).toHaveLength(0);
   });
 
   it('已监听时重复 start 抛出可读错误', async () => {

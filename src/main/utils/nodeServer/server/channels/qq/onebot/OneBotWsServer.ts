@@ -43,8 +43,6 @@ export interface OneBotWsServerInstance {
   sendAction(action: string, params: Record<string, unknown>): Promise<unknown>;
   // info 是否有协议端在线
   isClientConnected(): boolean;
-  // info 是否正在监听
-  readonly listening: boolean;
   // info 实际绑定端口（start 后有效）
   readonly boundPort: number;
 }
@@ -136,6 +134,11 @@ export function createOneBotWsServer(options: OneBotWsServerOptions): OneBotWsSe
     try {
       await listenOnce();
     } catch (error) {
+      // info 仅端口占用才退避重试；非法端口等错误立即失败，避免长时间阻塞
+      const code = (error as { code?: string } | undefined)?.code;
+      if (code !== 'EADDRINUSE') {
+        throw error;
+      }
       if (attempt >= PORT_RETRY_MAX) {
         throw new Error(`端口 ${options.port} 监听失败（已重试 ${PORT_RETRY_MAX} 次）: ${String(error)}`);
       }
@@ -263,10 +266,6 @@ export function createOneBotWsServer(options: OneBotWsServerOptions): OneBotWsSe
     // info 是否有协议端在线
     isClientConnected(): boolean {
       return client !== null && client.readyState === WebSocketCtor.OPEN;
-    },
-    // info 是否正在监听
-    get listening(): boolean {
-      return listening;
     },
     // info 实际绑定端口（start 后有效）
     get boundPort(): number {
