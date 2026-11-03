@@ -262,7 +262,7 @@ export const usePetEventHandlers = ({
         playSuccess(soundOptions);
         announce('subtask', '子任务完成啦');
         if (animation.isWorkingRef.current) {
-          animation.playWorkSpecial('女仆屈膝礼仪');
+          animation.playWorkSpecial(ANIMATION_GROUPS.workEnd);
         } else {
           animation.playSpecial('女仆屈膝礼仪');
         }
@@ -351,7 +351,7 @@ export const usePetEventHandlers = ({
         payload.kind === 'git-commit' ? '提交完成，干得漂亮' : '测试全部通过',
       );
       if (animation.isWorkingRef.current) {
-        animation.playWorkSpecial('女仆屈膝礼仪');
+        animation.playWorkSpecial(ANIMATION_GROUPS.workEnd);
       } else {
         animation.playSpecial(ANIMATION_GROUPS.workEnd);
       }

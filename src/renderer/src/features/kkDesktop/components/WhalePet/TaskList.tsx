@@ -1,7 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import styled from 'styled-components';
 import type { PetTaskWorkspaceGroup } from '../../../../apis/ai/petDesktop';
-import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { Radius } from '../../../../styles/Radius';
@@ -16,15 +15,30 @@ const ListShell = styled.div`
   flex: 0 0 260px;
   height: 100%;
   overflow-y: auto;
-  border-right: 1px solid ${Color.BorderPrimary};
+  border-right: 1px solid var(--void-border-soft);
   padding: 4px 6px 8px;
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--void-scrollbar-thumb) transparent;
+
+  &::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: var(--void-scrollbar-thumb);
+    border-radius: ${Radius.Full};
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background: var(--void-scrollbar-thumb-hover);
+  }
 `;
 
 /** 状态提示（加载/错误/空） */
 const Hint = styled.div`
   padding: 16px 10px;
-  color: ${Color.TextSecondary};
+  color: var(--void-fg-3);
   font-size: ${FontSize.Small};
   text-align: center;
 `;
@@ -41,7 +55,7 @@ const GroupHeader = styled.div`
   justify-content: space-between;
   gap: 8px;
   padding: 6px 8px 4px;
-  color: ${Color.TextSecondary};
+  color: var(--void-fg-3);
   font-size: ${FontSize.XSmall};
   font-weight: ${FontWeight.SemiBold};
 `;
@@ -68,14 +82,17 @@ const ThreadRow = styled.button<{ $active: boolean }>`
   padding: 7px 8px;
   border: none;
   border-radius: ${Radius.Medium};
-  background: ${({ $active }) => ($active ? Color.BackgroundSecondary : 'transparent')};
-  color: ${Color.TextColor};
+  background: ${({ $active }) => ($active ? 'var(--void-accent-soft)' : 'transparent')};
+  box-shadow: ${({ $active }) =>
+    $active ? 'inset 2px 0 0 0 var(--void-ring)' : 'none'};
+  color: ${({ $active }) => ($active ? 'var(--void-fg-0)' : 'var(--void-fg-1)')};
   font-size: ${FontSize.Small};
   text-align: left;
   cursor: pointer;
 
   &:hover {
-    background: ${Color.BackgroundSecondary};
+    background: var(--surface-control-bg-hover);
+    color: var(--void-fg-0);
   }
 `;
 
@@ -85,8 +102,8 @@ const RunningDot = styled.span`
   width: 7px;
   height: 7px;
   border-radius: ${Radius.Full};
-  background: ${Color.Primary};
-  box-shadow: 0 0 0 2px ${Color.PrimaryLight};
+  background: var(--void-status-success);
+  box-shadow: 0 0 0 3px var(--void-status-success-soft);
 `;
 
 /** 非运行态占位（占住圆点位置） */
@@ -107,7 +124,7 @@ const ThreadTitle = styled.span`
 /** 会话时间 */
 const ThreadTime = styled.span`
   flex: 0 0 auto;
-  color: ${Color.TextSecondary};
+  color: var(--void-fg-3);
   font-size: ${FontSize.XSmall};
 `;
 
@@ -119,13 +136,14 @@ const MoreButton = styled.button`
   border: none;
   border-radius: ${Radius.Small};
   background: transparent;
-  color: ${Color.TextSecondary};
+  color: var(--void-fg-3);
   font-size: ${FontSize.XSmall};
   text-align: left;
   cursor: pointer;
 
   &:hover {
-    background: ${Color.BackgroundSecondary};
+    background: var(--surface-control-bg-hover);
+    color: var(--void-fg-1);
   }
 `;
 

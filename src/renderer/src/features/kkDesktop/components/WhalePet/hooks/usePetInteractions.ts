@@ -129,6 +129,11 @@ export const usePetInteractions = ({
       if (handleInteraction()) {
         return;
       }
+      // info 工作中只触发工作相关动画：喂食转为被打扰回应，不播放喂食动画
+      if (animation.isWorkingRef.current) {
+        handleSingleClick();
+        return;
+      }
       const now = Date.now();
       if (!options?.force && now - lastFeedRef.current < FEED_COOLDOWN_MS) {
         handleSingleClick();

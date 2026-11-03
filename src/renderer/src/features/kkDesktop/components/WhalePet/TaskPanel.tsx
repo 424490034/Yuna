@@ -2,10 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { I18nProvider } from '../../../../../packages/ide/src/features/yuna/panelEntry';
 import { usePetDesktopFocusThread } from '../../../../apis/ai/petDesktop';
-import { Color } from '../../../../styles/Color';
+import { Theme } from '../../../../consts/theme';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { Radius } from '../../../../styles/Radius';
+import { YunaScope } from '../../../ai/yunaScope/YunaScope';
 import { usePetTasks } from './hooks/usePetTasks';
 import { TaskList } from './TaskList';
 import { TaskDetail } from './TaskDetail';
@@ -25,9 +26,11 @@ const PanelShell = styled.div<{ $x: number; $y: number }>`
   flex-direction: column;
   box-sizing: border-box;
   padding: 14px 16px 16px;
-  border: 1px solid ${Color.BorderPrimary};
-  border-radius: ${Radius.Large};
-  background: ${Color.BackgroundPrimary};
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: color-mix(in srgb, var(--void-bg-1) 96%, transparent);
+  box-shadow: var(--shadow-floating);
+  backdrop-filter: blur(18px) saturate(140%);
   z-index: 100;
   -webkit-app-region: no-drag;
 `;
@@ -39,11 +42,13 @@ const PanelHeader = styled.div`
   align-items: center;
   gap: 10px;
   padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--void-border-soft);
 `;
 
 /** 面板标题 */
 const PanelTitle = styled.span`
-  color: ${Color.TextColor};
+  color: var(--void-fg-0);
   font-size: ${FontSize.Medium};
   font-weight: ${FontWeight.SemiBold};
 `;
@@ -51,9 +56,10 @@ const PanelTitle = styled.span`
 /** 运行中统计徽标 */
 const RunningBadge = styled.span`
   padding: 2px 8px;
+  border: 1px solid var(--void-border-soft);
   border-radius: ${Radius.Full};
-  background: ${Color.PrimaryLight};
-  color: ${Color.Primary};
+  background: var(--void-accent-soft);
+  color: var(--void-accent-cool);
   font-size: ${FontSize.XSmall};
   font-weight: ${FontWeight.Medium};
 `;
@@ -66,15 +72,16 @@ const HeaderSpacer = styled.span`
 /** 头部操作按钮 */
 const HeaderButton = styled.button`
   padding: 4px 10px;
-  border: 1px solid ${Color.BorderPrimary};
+  border: 1px solid var(--void-border-soft);
   border-radius: ${Radius.Small};
-  background: transparent;
-  color: ${Color.TextColor};
+  background: var(--surface-control-bg);
+  color: var(--void-fg-1);
   font-size: ${FontSize.Small};
   cursor: pointer;
 
   &:hover:not(:disabled) {
-    background: ${Color.BackgroundSecondary};
+    background: var(--surface-control-bg-hover);
+    color: var(--void-fg-0);
   }
 
   &:disabled {
@@ -85,7 +92,7 @@ const HeaderButton = styled.button`
 
 /** 头部错误提示 */
 const HeaderError = styled.span`
-  color: ${Color.TextRed};
+  color: var(--void-status-danger);
   font-size: ${FontSize.XSmall};
 `;
 
@@ -95,8 +102,9 @@ const PanelBody = styled.div`
   min-height: 0;
   display: flex;
   overflow: hidden;
-  border: 1px solid ${Color.BorderPrimary};
+  border: 1px solid var(--void-border-soft);
   border-radius: ${Radius.Medium};
+  background: color-mix(in srgb, var(--void-bg-0) 42%, transparent);
 `;
 
 /** 任务面板入参 */
@@ -160,8 +168,9 @@ export const TaskPanel: React.FC<TaskPanelProps> = ({ x, y, onClose }) => {
   }, [tasks.selectedThreadId]);
 
   return (
-    <I18nProvider>
-      <PanelShell $x={x} $y={y} data-pet-hit>
+    <YunaScope theme={Theme.Dark}>
+      <I18nProvider>
+        <PanelShell $x={x} $y={y} data-pet-hit>
         <PanelHeader>
           <PanelTitle>任务列表</PanelTitle>
           {tasks.runningCount > 0 && (
@@ -198,7 +207,8 @@ export const TaskPanel: React.FC<TaskPanelProps> = ({ x, y, onClose }) => {
             onClearAbortError={tasks.clearAbortError}
           />
         </PanelBody>
-      </PanelShell>
-    </I18nProvider>
+        </PanelShell>
+      </I18nProvider>
+    </YunaScope>
   );
 };

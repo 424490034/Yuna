@@ -42,15 +42,33 @@ const PetRoot = styled.div`
   -webkit-app-region: no-drag;
 `;
 
-/** 宠物区（主进程铺放坐标定位；原生接收指针事件） */
-const PetLayer = styled.div<{ $x: number; $y: number; $size: number }>`
+/** 贴边偷看露出宽度（px） */
+const PEEK_VISIBLE_PX = 40;
+
+/** 宠物区（主进程铺放坐标定位；贴边时裁切为屏幕外缘 40px 动画窗口） */
+const PetLayer = styled.div<{
+  $x: number;
+  $y: number;
+  $size: number;
+  $peekSide: PeekSide | null;
+}>`
   position: absolute;
-  left: ${({ $x }) => $x}px;
   top: ${({ $y }) => $y}px;
-  width: ${({ $size }) => $size}px;
   height: ${({ $size }) => $size}px;
   -webkit-app-region: no-drag;
   z-index: 10;
+  ${({ $peekSide, $x, $size }) =>
+    $peekSide
+      ? `
+        ${$peekSide === 'left' ? 'left: 0;' : 'right: 0;'}
+        width: ${PEEK_VISIBLE_PX}px;
+        overflow: hidden;
+      `
+      : `
+        left: ${$x}px;
+        width: ${$size}px;
+        overflow: visible;
+      `}
 `;
 
 /** 看板外部点击遮罩（铺满窗口透明层；z-index 低于看板与宠物区、高于其余内容） */
@@ -61,23 +79,16 @@ const BoardBackdrop = styled.div`
   -webkit-app-region: no-drag;
 `;
 
-/** 📊 看板切换按钮（宠物右上角小徽标） */
-const BoardToggle = styled.button`
+/** 贴边偷看热区（覆盖动画裁切层，点击唤出；也用于穿透守卫命中上报） */
+const PeekHit = styled.div<{ $side: PeekSide; $y: number; $size: number }>`
   position: absolute;
-  top: -6px;
-  right: -6px;
-  border: none;
-  border-radius: 999px;
-  width: 26px;
-  height: 26px;
-  font-size: 13px;
+  top: ${({ $y }) => $y}px;
+  ${({ $side }) => ($side === 'left' ? 'left: 0;' : 'right: 0;')}
+  width: ${PEEK_VISIBLE_PX}px;
+  height: ${({ $size }) => $size}px;
   cursor: pointer;
-  background: rgba(20, 22, 28, 0.85);
-  z-index: 15;
-
-  &:hover {
-    background: rgba(40, 44, 54, 0.95);
-  }
+  z-index: 30;
+  -webkit-app-region: no-drag;
 `;
 
 /** 🎤 语音输入按钮（宠物左上角小徽标；STT 不可用时不渲染） */
@@ -99,10 +110,19 @@ const MicToggle = styled.button`
   }
 `;
 
-/** 舞台包装（气泡锚点；原生接收指针事件） */
-const StageBox = styled.div`
-  position: relative;
+/** 舞台包装（气泡锚点；贴边时按方向贴住裁切层，保留朝向正确的一侧） */
+const StageBox = styled.div<{ $peekSide: PeekSide | null; $size: number }>`
   -webkit-app-region: no-drag;
+  ${({ $peekSide, $size }) =>
+    $peekSide
+      ? `
+        position: absolute;
+        top: 0;
+        width: ${$size}px;
+        height: ${$size}px;
+        ${$peekSide === 'left' ? 'left: 0;' : 'right: 0;'}
+      `
+      : 'position: relative;'}
 `;
 
 /** DeepSeek 娘桌宠（全屏点击穿透 + 视口漫游 + 贴边偷看） */
@@ -201,10 +221,10 @@ export const WhalePet: React.FC = () => {
         }
         return;
       }
+      // info 贴边由裁切动画层承接，不停止舞台；拖动结束后待机/工作轮播继续播放
       setPeekSide(settle.side);
-      stageRef.current?.stop();
     },
-    [stageRef, updatePetSettings],
+    [updatePetSettings],
   );
 
   /** 窗口位置代理（拖动/贴边/尺寸经 IPC 由主进程执行） */
@@ -279,17 +299,6 @@ export const WhalePet: React.FC = () => {
   /** 用量报表即时构建请求（主进程构建后经事件桥推送） */
   const [, fetchUsageReport] = usePetDesktopUsageReport();
 
-  /** 📊 看板开关切换（角标按钮；打开时触发报表即时刷新，关闭任务列表） */
-  const handleBoardToggle = useCallback(() => {
-    setTasksOpen(false);
-    setBoardOpen((prev) => {
-      if (!prev) {
-        void fetchUsageReport().catch(() => undefined);
-      }
-      return !prev;
-    });
-  }, [fetchUsageReport]);
-
   /** 挂载即拉取一次用量报表（窗口重建后看板前置数据兜底） */
   const mountReportRef = useRef(fetchUsageReport);
   mountReportRef.current = fetchUsageReport;
@@ -352,25 +361,18 @@ export const WhalePet: React.FC = () => {
     setContextMenu({ x: event.clientX, y: event.clientY });
   }, []);
 
-  /** 贴边偷看唤醒（窗口回贴边前位置并恢复待机动画） */
+  /** 贴边偷看唤醒（窗口回贴边前位置；舞台动画保持连续） */
   const handlePeekWake = useCallback(() => {
     setPeekSide(null);
     petWindow.wake();
-    playIdleCycle();
-  }, [petWindow, playIdleCycle]);
-
-  /** 贴边期间持续冻结动画 */
-  useEffect(() => {
-    if (peekSide) {
-      stageRef.current?.stop();
-    }
-  }, [peekSide, stageRef]);
+  }, [petWindow]);
 
   /** 时间感知（仅空闲阶段消费；贴边期间或总开关关闭时不触发） */
   useTimeAwareness({
     onTrigger: useCallback(
       (scene: TimeScene) => {
-        if (phaseRef.current !== 'idle' || peekSide) {
+        // info 工作中只允许工作链路动画；时间感知等普通插播不触发
+        if (phaseRef.current !== 'idle' || peekSide || isWorkingRef.current) {
           return;
         }
         // info 总开关关闭时静默（禁用全部自动行为）
@@ -385,7 +387,7 @@ export const WhalePet: React.FC = () => {
           playSpecial(ANIMATION_GROUPS.timeNight, pickPhrase(PET_PHRASES.night));
         }
       },
-      [phaseRef, peekSide, playSpecial, settings],
+      [phaseRef, peekSide, isWorkingRef, playSpecial, settings],
     ),
   });
 
@@ -546,13 +548,13 @@ export const WhalePet: React.FC = () => {
     return 'bottom';
   }, [petLayout, petEdge]);
 
-  /** 贴边态渲染：本体隐藏仅展示贴边图（热区命中由根 mousemove 判定） */
-  if (peekSide) {
+  /** 精灵球贴边态：保持现有静态偷看图（鲸鱼娘走下方动画裁切） */
+  if (isOrb && peekSide) {
     return (
       <PetRoot>
         <PeekEdge
           side={peekSide}
-          size={petSize}
+          size={petEdge}
           onWake={handlePeekWake}
         />
       </PetRoot>
@@ -582,16 +584,25 @@ export const WhalePet: React.FC = () => {
       )}
       {/* 🐳 鲸鱼娘本体（orb 形态不渲染） */}
       {!isOrb && (
-        <PetLayer $x={petLayout.x} $y={petLayout.y} $size={petEdge}>
-          <StageBox>
-            <PetBubble
-              message={bubbleText}
-              placement={bubblePlacement}
-              petSize={petEdge}
-              onClick={handleBubbleCopy}
-            />
-            {voiceInput.sttAvailable && (
+        <PetLayer
+          $x={petLayout.x}
+          $y={petLayout.y}
+          $size={petEdge}
+          $peekSide={peekSide}
+        >
+          <StageBox $peekSide={peekSide} $size={petEdge}>
+            {!peekSide && (
+              <PetBubble
+                key="pet-bubble"
+                message={bubbleText}
+                placement={bubblePlacement}
+                petSize={petEdge}
+                onClick={handleBubbleCopy}
+              />
+            )}
+            {!peekSide && voiceInput.sttAvailable && (
               <MicToggle
+                key="pet-mic"
                 onClick={(e) => {
                   e.stopPropagation();
                   voiceInput.toggleRecording();
@@ -602,16 +613,8 @@ export const WhalePet: React.FC = () => {
                 {voiceInput.recording ? '⏹' : voiceInput.transcribing ? '…' : '🎤'}
               </MicToggle>
             )}
-            {settings?.costEnabled && usageReport && usageReport.recent24h.turns > 0 && (
-              <BoardToggle
-                onClick={handleBoardToggle}
-                title="用量看板"
-                data-pet-hit
-              >
-                📊
-              </BoardToggle>
-            )}
             <PetStage
+              key="pet-stage"
               ref={stageRef}
               size={petSize}
               onPointerDown={interaction.onPointerDown}
@@ -625,6 +628,16 @@ export const WhalePet: React.FC = () => {
           </StageBox>
         </PetLayer>
       )}
+      {!isOrb && peekSide && (
+        <PeekHit
+          $side={peekSide}
+          $y={petLayout.y}
+          $size={petEdge}
+          title="唤出桌宠"
+          data-pet-hit
+          onClick={handlePeekWake}
+        />
+      )}
       {/* ⚪ 精灵球形态（复用同一套本地交互；菜单与鲸鱼娘同源） */}
       {isOrb && (
         <OrbPet
@@ -637,7 +650,7 @@ export const WhalePet: React.FC = () => {
           onMenuSelect={handleMenuSelect}
         />
       )}
-      {contextMenu && (
+      {!peekSide && contextMenu && (
         <PetContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
