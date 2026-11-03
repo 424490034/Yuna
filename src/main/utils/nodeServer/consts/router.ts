@@ -897,6 +897,12 @@ export enum NodeIPCServerUrl {
   // info 渠道日志
   ChannelsLogs = '/ai/channels/logs',
 
+  // info OneBot 进阶功能风险确认
+  OnebotRiskState = '/ai/channels/onebot/risk/state',
+
+  // info OneBot 风险确认写入
+  OnebotRiskAcknowledge = '/ai/channels/onebot/risk/acknowledge',
+
   // info API 网关管理
   GatewayApiKeyList = '/ai/gateway/api-key/list',
   GatewayApiKeyCreate = '/ai/gateway/api-key/create',

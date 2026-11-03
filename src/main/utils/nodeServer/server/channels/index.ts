@@ -23,6 +23,11 @@ export {
   sanitizeInvisibleChars,
   detectSuspiciousPatterns,
 } from './security';
+// info OneBot 风险确认门槛 handler 透出
+export {
+  onebotRiskAcknowledge,
+  onebotRiskState,
+} from './qq/onebot/onebotRiskGate';
 
 // info 渠道列表查询（优先从 SQLite 读取，合并运行时状态）
 export const channelList = async (_params: {
