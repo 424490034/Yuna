@@ -90,10 +90,10 @@ describe('extractPlainText', () => {
   });
 
   it('畸形 at 段（缺 data 或 data 为 null）不抛异常', () => {
-    // info 模拟协议端返回的畸形帧：at 段缺失 data 字段或 data 为 null
+    // info 模拟协议端返回的畸形帧：at 段缺失 data 字段或 data 为 null（双段断言绕过非空类型声明）
     const malformedSegments: OneBotMessageSegment[] = [
-      { type: 'at' } as OneBotMessageSegment,
-      { type: 'at', data: null } as OneBotMessageSegment,
+      { type: 'at' } as unknown as OneBotMessageSegment,
+      { type: 'at', data: null } as unknown as OneBotMessageSegment,
     ];
     const frame = makeGroupTextFrame('', { message: malformedSegments });
     expect(() => extractPlainText(frame)).not.toThrow();
