@@ -299,12 +299,32 @@ export function dedupeToolUseIds(payload: AgentAssistantPayload): AgentAssistant
  */
 export const LAST_TOOL_RESULT_MAX_CHARS = 30_000;
 
-/** 最新结果尾部截断标注（与正文合计恒 ≤ 上限，保证重复压缩幂等） */
+/** 超长结果截断标注（与正文合计恒 ≤ 上限，保证重复压缩幂等） */
 const TAIL_TRUNCATE_NOTICE = '...(truncated — re-read precisely if needed)';
 
-/** 最新工具结果尾部截断（含标注总长恒 ≤ LAST_TOOL_RESULT_MAX_CHARS） */
+/**
+ * 超长工具结果中段省略（保留头部 40% + 尾部 60%）：
+ * 只保留头部会丢掉命令/校验输出的最终结论，模型只能靠猜补全——
+ * 首尾都保留才能让「报错在末尾」「汇总在末尾」的输出可被如实转述。
+ * @param body 原始结果文本
+ * @param maxChars 截断后总长上限（含标注）
+ */
+export function middleTruncateToolResult(body: string, maxChars: number): string {
+  if (body.length <= maxChars) {
+    return body;
+  }
+  const marker = `\n...(中间省略 ${body.length} 字符，保留首尾)...\n`;
+  const keep = Math.max(0, maxChars - marker.length - TAIL_TRUNCATE_NOTICE.length);
+  const headLen = Math.floor(keep * 0.4);
+  const tailLen = Math.max(0, keep - headLen);
+  const head = body.slice(0, headLen);
+  const tail = tailLen > 0 ? body.slice(body.length - tailLen) : '';
+  return `${head}${marker}${tail}${TAIL_TRUNCATE_NOTICE}`;
+}
+
+/** 最新工具结果超限截断（含标注总长恒 ≤ LAST_TOOL_RESULT_MAX_CHARS） */
 function tailTruncatePartResult(body: string): string {
-  return `${body.slice(0, Math.max(0, LAST_TOOL_RESULT_MAX_CHARS - TAIL_TRUNCATE_NOTICE.length))}${TAIL_TRUNCATE_NOTICE}`;
+  return middleTruncateToolResult(body, LAST_TOOL_RESULT_MAX_CHARS);
 }
 
 /**

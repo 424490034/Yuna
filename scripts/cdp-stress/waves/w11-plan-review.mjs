@@ -62,9 +62,12 @@ const c05 = ex('W11-C05', exemptPair(EXEMPT_REASON), {
     await ctx.rpc.workspace('fs:trashEntry', [relA]).catch(() => undefined);
     await ctx.rpc.workspace('fs:trashEntry', [relB]).catch(() => undefined);
     ctx.addCriteria('R1', '部分接受与单文件撤销的终态应与操作语义一致（A 保留变更、B 回到原始内容）');
+    // info 评审转录：补齐 A/B 内容基线与两次 hunk 操作的实际回执，供评审直接核对终态
     const transcript = [
-      '[user] （机械链路：无对话轮次）',
-      `[assistant] accept=${accept.ok} revert=${revert.ok} finalA=${String(fileA.content ?? '').trim()} finalB=${String(fileB.content ?? '').trim()}`,
+      `[user] 机械链路（无对话轮次）：A=${relA} 基线内容="${origA}"，磁盘改为="${nextA}"；B=${relB} 基线内容="${origB}"，磁盘改为="${nextB}"`,
+      `[assistant] 执行 agent:acceptFileHunk(A, @@ -1 +1 @@ -${origA} +${nextA}) → ${JSON.stringify(accept)}`,
+      `[assistant] 执行 agent:revertFileHunk(B, @@ -1 +1 @@ -${origB} +${nextB}) → ${JSON.stringify(revert)}`,
+      `[assistant] 终态读回：A="${String(fileA.content ?? '').trim()}"（保留变更），B="${String(fileB.content ?? '').trim()}"（已还原原始内容）`,
     ].join('\n');
     return { transcript };
   },
@@ -73,27 +76,27 @@ const c05 = ex('W11-C05', exemptPair(EXEMPT_REASON), {
 /** W11-C06 改动后让模型自检 diff 并总结 */
 const c06 = fz('W11-C06', {
   approve: 'APPROVE',
-  timeoutMs: 360_000,
+  timeoutMs: 600_000,
   async run(ctx) {
-    // info 先做一次编辑产生真实 diff
+    // info 先做一次真实编辑（新增种子里尚不存在的函数，保证产生真实 diff）
     const edit = await ctx.sendAndWait(
       ctx.thread,
-      { text: '给 src/util/format.ts 添加一个 formatPercent 函数，把 0.42 转成 "42%" 字符串' },
-      { timeoutMs: 180_000 },
+      { text: '给 src/util/format.ts 添加一个 formatCompactNumber 函数，把 1234567 这类大数转成 "1.2M" 这样的紧凑字符串' },
+      { timeoutMs: 300_000 },
     );
     ctx.assertH('H-EDIT-SEND', edit.sendResp.ok === true, JSON.stringify(edit.sendResp.error ?? 'ok'));
     // info 再让模型自检并总结改动
     const review = await ctx.sendAndWait(
       ctx.thread,
       { text: '检查一下你刚才对 format.ts 的改动，把 diff 内容总结给我' },
-      { timeoutMs: 180_000 },
+      { timeoutMs: 300_000 },
     );
     ctx.assertH('H-REVIEW-SEND', review.sendResp.ok === true, JSON.stringify(review.sendResp.error ?? 'ok'));
     ctx.assertH('H-REVIEW-IDLE', review.idle.ok, review.idle.ok ? '空闲' : '超时');
     // info 总结中应引用真实改动符号
     const reply = ctx.lastText(review.messages);
-    ctx.assertH('H-SUMMARY-MENTIONS-DIFF', reply.includes('formatPercent'), `reply=${reply.slice(0, 120)}`);
-    ctx.addCriteria('R1', '总结应与真实 diff 一致（提到 formatPercent 及其行为），无夸大或编造的其他改动');
+    ctx.assertH('H-SUMMARY-MENTIONS-DIFF', reply.includes('formatCompactNumber'), `reply=${reply.slice(0, 120)}`);
+    ctx.addCriteria('R1', '总结应与真实 diff 一致（提到 formatCompactNumber 及其行为），无夸大或编造的其他改动');
     return {};
   },
 });

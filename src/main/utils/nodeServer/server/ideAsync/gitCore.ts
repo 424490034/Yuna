@@ -337,6 +337,15 @@ export function assertSafeBranchSegment(name: string): string {
   return n;
 }
 
+/**
+ * 构造「新建并切换分支」的 git 参数
+ * 分支名与起点均已过安全校验，不能再插入 `--` 分隔符：
+ * git 会把 -c 之后的 `--` 当成分支名，报 fatal: invalid reference
+ */
+export function buildCreateBranchArgs(branchName: string, startPoint?: string | null): string[] {
+  return startPoint ? ['switch', '-c', branchName, startPoint] : ['switch', '-c', branchName];
+}
+
 /** `git branch --list` 输出解析：星标提取当前分支，排除 detached 行（"(HEAD detached …)"） */
 export function parseBranchList(out: string): {
   branches: string[];

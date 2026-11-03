@@ -13,6 +13,7 @@ import {
 import { MAIN_ROOT_KEY, type YunaFolder } from '../../types/ide/workspaceFolders';
 import {
 	assertSafeBranchSegment,
+	buildCreateBranchArgs,
 	countDiffLineStats,
 	gitErrorCodes,
 	isBinaryDiffChunk,
@@ -991,13 +992,8 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       }
       const r = await retryGitWrite(
         () =>
-          runGit(
-            probe.topLevel,
-            startPoint
-              ? ['switch', '-c', '--', safeName, startPoint]
-              : ['switch', '-c', '--', safeName],
-            { rootKey },
-          ),
+          // info 分支名已过 assertSafeBranchSegment 校验，由 buildCreateBranchArgs 统一构造参数
+          runGit(probe.topLevel, buildCreateBranchArgs(safeName, startPoint), { rootKey }),
         (x) => x.errorCode,
       );
       return r.ok ? { ok: true } : gitFailureResp(r);

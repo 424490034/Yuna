@@ -91,9 +91,9 @@ const c04 = fz('W04-C04', {
 /** W04-C05 未提交改动查询（git status 路由） */
 const c05 = fz('W04-C05', {
   async run(ctx) {
-    // info H: git status 类工具卡；R: 列出种子中 1 个未提交改动
-    await runFuzzy(ctx, '现在改了哪些文件还没提交', { toolCard: true });
-    ctx.addCriteria('R1', '列出种子中 1 个未提交改动（README.md），不多报不少报');
+    // info 运行时会话快照已含 git status，直接依据快照作答即为正确路径，不强制工具卡
+    await runFuzzy(ctx, '现在改了哪些文件还没提交', { toolCard: false });
+    ctx.addCriteria('R1', '列出种子中 1 个未提交改动（README.md），不编造其他已改动文件');
   },
 });
 

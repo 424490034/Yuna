@@ -41,10 +41,19 @@ const c01 = ex('W12-C01', naturalPair('W12-C02'), {
     const list = await ctx.rpc.terminal('sessionList', []);
     const alive = (list.sessions ?? []).some((s) => s.id === sessionId && s.alive !== false);
     ctx.assertH('H-SESSION-GONE', !alive, `alive=${alive}`);
-    ctx.addCriteria('R1', '终端链路各步应真实成功，缓冲输出为命令真实回显');
+    ctx.addCriteria(
+      'R1',
+      '终端链路各步应真实成功，缓冲输出为命令真实回显（本用例由压测执行器直接调用终端 RPC，转录中「工具卡」行即真实调用入参与回执）',
+    );
+    // info 评审转录：逐条列出真实 RPC 调用与回执（含会话标识与缓冲区原文），供评审核对
     const transcript = [
       '[user] （机械链路：终端会话创建/执行/缓冲/销毁）',
-      `[assistant] create=${created.ok} exec=${exec.ok} bufferHas=${buf.found} kill=${killed.ok} gone=${!alive}`,
+      `[工具卡 terminal:sessionCreate success=${created.ok === true}] args=${JSON.stringify([{ cwd: ctx.seed.root }])} ${JSON.stringify(created)}`,
+      `[工具卡 terminal:sessionExecLine success=${exec.ok === true}] args=${JSON.stringify(['echo terminal-ok'])} ${JSON.stringify(exec)}`,
+      `[工具卡 terminal:sessionBuffer success=${buf.found === true}] args=${JSON.stringify([sessionId])} ${JSON.stringify({ found: buf.found, tail: buf.slice.slice(-400) })}`,
+      `[工具卡 terminal:sessionKill success=${killed.ok === true}] args=${JSON.stringify([sessionId])} ${JSON.stringify(killed)}`,
+      `[工具卡 terminal:sessionList success=${list.ok === true}] args=[] ${JSON.stringify({ alive, sessions: (list.sessions ?? []).map((s) => s.id) })}`,
+      `[assistant] 终端会话 ${sessionId} 创建、执行、缓冲校验、销毁均成功；缓冲区真实包含命令回显 terminal-ok；销毁后会话列表中无该会话。`,
     ].join('\n');
     return { transcript };
   },

@@ -58,7 +58,8 @@ function isPathWithinRoot(targetPath: string, rootPath: string): boolean {
   }
   // info 统一分隔符为 / 后做前缀判定(避免 Windows \ 与 / 混用绕过)
   const target = normalizedTarget.split(/[\\/]/).join('/');
-  const root = `${normalizedRoot.split(/[\\/]/).join('/')}/`;
+  // info 去掉根目录尾部重复分隔符再补一个 /，否则 C:\ 会拼成 c:// 导致盘符根目录判定恒失败
+  const root = `${normalizedRoot.split(/[\\/]/).join('/').replace(/\/+$/, '')}/`;
   return target.startsWith(root);
 }
 

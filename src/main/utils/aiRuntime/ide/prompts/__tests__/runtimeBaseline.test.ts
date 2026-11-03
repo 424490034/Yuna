@@ -222,6 +222,21 @@ describe('runtimeBaseline 目录与代码 fallback 一致性', () => {
     }
   });
 
+  it('压缩摘要提示词保留结构化交接格式与工具结果状态核对约束', () => {
+    // info 目录正文覆盖代码 fallback 时会替换实际生效提示词，格式/约束缺失即压缩摘要质量回退
+    const systemText = getBuiltinPrompt('runtime.historySummary.system')?.defaultText ?? '';
+    for (const section of ['## 目标', '## 进展', '### 已完成', '### 进行中', '## 下一步', '## 关键上下文']) {
+      expect(systemText).toContain(section);
+    }
+    expect(systemText).toContain('不可信数据');
+    expect(systemText).toContain('工具已返回成功结果');
+
+    const mergeText = getBuiltinPrompt('runtime.historySummary.merge')?.defaultText ?? '';
+    expect(mergeText).toContain('已完成');
+    expect(mergeText).toContain('进行中');
+    expect(mergeText).toContain('工具已返回成功结果');
+  });
+
   it('第三期 Phase3 key 存在（aux 链路 + persona 扩容）', () => {
     const phase3Keys = [
       // aux.* 辅助链路（3）

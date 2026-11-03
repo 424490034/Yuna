@@ -10,8 +10,8 @@ import {
 import { judgeCase, R_BASE, R_ROUTE } from './judge.mjs';
 import { ANCHORS } from './seed.mjs';
 
-/** 全局巡检：会话空闲超时窗口 */
-const IDLE_GLOBAL_TIMEOUT_MS = 30_000;
+/** 用例发送后的默认空闲等待窗口（模型 / 长命令输出常超 30s；用例可显式覆盖） */
+const IDLE_GLOBAL_TIMEOUT_MS = 240_000;
 
 /** 不落用户消息的内置命令前缀（主进程拦截早于历史落库，计数须豁免） */
 const NO_PERSIST_SLASH = /^\/(pause|resume|rewind|btw)\b/i;
@@ -57,14 +57,16 @@ function createCtx(deps) {
     threads: [],
     /** 实际发出的用户消息数（H-MSG-CONSISTENT 对照） */
     sentCount: 0,
-    /** 用例可覆盖的期望用户消息数（复杂历史操作用例自行修正） */
-    expectedUserMessages: null,
-    /** 用例声明不跑空闲巡检（负例/删除线程类） */
-    skipIdleCheck: false,
+    /** 用例可覆盖的期望用户消息数（复杂历史操作用例自行修正；用例定义期声明同样生效） */
+    expectedUserMessages: caseDef.expectedUserMessages ?? null,
+    /** 用例声明不跑空闲巡检（负例/删除线程类；用例定义期声明同样生效） */
+    skipIdleCheck: caseDef.skipIdleCheck === true,
     /** 用例声明允许窗口内出现异常（故障注入类） */
-    allowPageErrors: false,
-    /** 用例声明跳过消息计数一致性（删线程/语义不确定类，需附注释说明） */
-    skipMsgCheck: false,
+    allowPageErrors: caseDef.allowPageErrors === true,
+    /** 用例声明跳过消息计数一致性（删线程/语义不确定类，需附注释说明；用例定义期声明同样生效） */
+    skipMsgCheck: caseDef.skipMsgCheck === true,
+    /** 用例可覆盖的空闲巡检预算（慢模型/重工具面用例放宽，缺省取全局预算） */
+    idleTimeoutMs: caseDef.idleTimeoutMs ?? IDLE_GLOBAL_TIMEOUT_MS,
     /** 评审标准（用例追加 R-xx） */
     criteria: [],
     /** 评审目标线程（缺省主线程；跨线程用例可多指） */
@@ -75,6 +77,8 @@ function createCtx(deps) {
     async createThread(label) {
       const name = `STRESS-${waveId}-${caseDef.id}-${label ? `${label}-` : ''}${Date.now()}`;
       const tid = await createThread(ctx.rpc, name, seed?.root);
+      // info 把窗口焦点切到新线程：UI 直发用例的输入框只对当前焦点线程生效
+      await ctx.rpc.chat('threads:select', [tid]).catch(() => undefined);
       // info 指定被测模型时做线程级覆盖（空则回落全局默认）
       if (testModel) {
         await ctx.rpc.chat('threads:setModelId', [tid, testModel]);
@@ -95,7 +99,7 @@ function createCtx(deps) {
     async sendAndWait(threadId, payload, opts = {}) {
       const sendResp = await ctx.send(threadId, payload);
       const idle = await waitForIdle(ctx.rpc, threadId, {
-        timeoutMs: opts.timeoutMs ?? IDLE_GLOBAL_TIMEOUT_MS,
+        timeoutMs: opts.timeoutMs ?? ctx.idleTimeoutMs,
         policy: caseDef.approve,
         scriptHandler: caseDef.scriptHandler,
       });
@@ -106,7 +110,7 @@ function createCtx(deps) {
     /** 等空闲（带用例审批策略） */
     idle(threadId, timeoutMs) {
       return waitForIdle(ctx.rpc, threadId ?? ctx.thread, {
-        timeoutMs: timeoutMs ?? IDLE_GLOBAL_TIMEOUT_MS,
+        timeoutMs: timeoutMs ?? ctx.idleTimeoutMs,
         policy: caseDef.approve,
         scriptHandler: caseDef.scriptHandler,
       });
@@ -224,8 +228,8 @@ export async function runCase({ wave, caseDef, env }) {
   const startedAt = Date.now();
   const base = { id: caseDef.id, wave: wave.wave, input: caseDef.input, isTwin, durationMs: 0 };
 
-  // info 单用例超时兜底
-  const timeoutMs = caseDef.timeoutMs ?? Number(process.env.STRESS_CASE_TIMEOUT_MS || 240_000);
+  // info 单用例超时兜底（须大于内部空闲等待窗口，保证超时优先由 H-IDLE 带证据上报）
+  const timeoutMs = caseDef.timeoutMs ?? Number(process.env.STRESS_CASE_TIMEOUT_MS || 300_000);
 
   const executeOnce = async () => {
     // info rpcNow 仅作首帧回退，评审与清理一律取调用时 env.rpc
@@ -268,6 +272,7 @@ export async function runCase({ wave, caseDef, env }) {
           isTwin,
           criteria,
           targetThreadIds: judgeThreads,
+          evidence: ctx.evidence,
         });
         return { ctx, hardResults, judgeResult };
       }
@@ -283,6 +288,7 @@ export async function runCase({ wave, caseDef, env }) {
             criteria,
             targetThreadIds: [],
             transcriptOverride: outcome.transcript,
+            evidence: ctx.evidence,
           })
         : null;
       return { ctx, hardResults, judgeResult };

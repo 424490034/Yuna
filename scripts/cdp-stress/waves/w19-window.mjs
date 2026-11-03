@@ -2,11 +2,157 @@
  * W19 多窗口并存与窗口隔离：RPC 双 yunaWinId 主口径 + 真实子窗口开关验证
  * 暂停门、焦点槽、线程派发窗口、terminal ownerWinId 为核心机制
  */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { ex, exemptPair } from '../lib/defs.mjs';
-import { createWin2, verifyFocusSlots, openSubWindow, closeSubWindow } from '../lib/win.mjs';
+import { createWin2, verifyFocusSlots } from '../lib/win.mjs';
+import { flattenTranscript } from '../lib/chat.mjs';
+import { sleep } from '../../cdp-e2e/lib.mjs';
 
 /** 豁免理由：并发编排/窗口隔离场景驱动无自然模糊对照形态 */
 const PAIR = '并发编排/窗口隔离/故障注入/持久化边界场景驱动无自然模糊对照形态';
+
+/** 有界轮询直到条件成立；超时返回最后一次结果 */
+async function waitUntil(fn, predicate, timeoutMs, intervalMs = 500) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    last = await fn();
+    if (predicate(last)) {
+      return last;
+    }
+    await sleep(intervalMs);
+  }
+  return last;
+}
+
+/** 取当前 CDP 端口（重启类用例会替换 env.ready，优先取最新值） */
+function cdpPortOf(ctx) {
+  return (ctx.env?.ready ?? ctx.ready).cdpPort;
+}
+
+/** 列出当前页面类 target（排除 DevTools） */
+async function listPageTargets(ctx) {
+  const port = cdpPortOf(ctx);
+  const list = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(5000) })).json();
+  return list.filter((t) => t.type === 'page' && t.title !== 'DevTools');
+}
+
+/** 通过页面级 CDP 调用 window.close 关闭真实子窗口（触发主进程窗口 closed 清理链路） */
+async function closeTargetByPage(target) {
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = () => reject(new Error('子窗口 CDP 连接失败'));
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      const id = 1;
+      const timer = setTimeout(() => reject(new Error('window.close 调用超时')), 5000);
+      ws.onmessage = (event) => {
+        const msg = JSON.parse(String(event.data));
+        if (msg.id !== id) {
+          return;
+        }
+        clearTimeout(timer);
+        if (msg.error) {
+          reject(new Error(msg.error.message));
+        } else {
+          resolve(msg.result);
+        }
+      };
+      ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: 'window.close()', returnByValue: true } }));
+    });
+  } finally {
+    ws.close();
+  }
+}
+
+/**
+ * 经产品 openFileTarget 打开真实 editor 子窗口（不依赖页面级 CDP Target.createTarget，
+ * 页面级连接调用 Target.createTarget 会被 Chromium 拒绝为 Not supported）
+ * @returns {{ ok: boolean, targetId: string, target: object|null, error: string }}
+ */
+async function openRealSubWindow(ctx) {
+  const tempDir = path.join(os.tmpdir(), `yuna-stress-subwin-${ctx.runId}-${ctx.caseId}-${Date.now()}`);
+  fs.mkdirSync(tempDir, { recursive: true });
+  const file = path.join(tempDir, 'sub.txt');
+  fs.writeFileSync(file, 'stress sub window\n', 'utf8');
+  const before = new Set((await listPageTargets(ctx)).map((t) => t.id));
+  const resp = await ctx.rpc.workspace('workspace:openFileTarget', [file]).catch((e) => ({ ok: false, error: String(e?.message ?? e) }));
+  if (resp?.ok !== true) {
+    return { ok: false, targetId: '', target: null, error: String(resp?.error ?? 'openFileTarget 未返回 ok') };
+  }
+  const fresh = await waitUntil(
+    () => listPageTargets(ctx),
+    (list) => list.some((t) => !before.has(t.id)),
+    30_000,
+    500,
+  );
+  const target = (fresh ?? []).find((t) => !before.has(t.id)) ?? null;
+  return {
+    ok: Boolean(target),
+    targetId: target?.id ?? '',
+    target,
+    error: target ? '' : '30s 内未发现新窗口 target',
+  };
+}
+
+/** 通过浏览器级 CDP 关闭 target（页面级 window.close 被拦截时兜底） */
+async function closeTargetByBrowser(port, targetId) {
+  const version = await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5000) })).json();
+  const ws = new WebSocket(version.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = () => reject(new Error('浏览器级 CDP 连接失败'));
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      const id = 1;
+      const timer = setTimeout(() => reject(new Error('Target.closeTarget 超时')), 5000);
+      ws.onmessage = (event) => {
+        const msg = JSON.parse(String(event.data));
+        if (msg.id !== id) {
+          return;
+        }
+        clearTimeout(timer);
+        if (msg.error) {
+          reject(new Error(msg.error.message));
+        } else {
+          resolve(msg.result);
+        }
+      };
+      ws.send(JSON.stringify({ id, method: 'Target.closeTarget', params: { targetId } }));
+    });
+  } finally {
+    ws.close();
+  }
+}
+
+/** 关闭真实子窗口并等待 target 消失；返回是否确认消失 */
+async function closeRealSubWindow(ctx, target) {
+  if (!target) {
+    return false;
+  }
+  await closeTargetByPage(target).catch(() => undefined);
+  let gone = await waitUntil(
+    () => listPageTargets(ctx),
+    (list) => !list.some((t) => t.id === target.id),
+    5000,
+    500,
+  );
+  if ((gone ?? []).some((t) => t.id === target.id)) {
+    await closeTargetByBrowser(cdpPortOf(ctx), target.id).catch(() => undefined);
+    gone = await waitUntil(
+      () => listPageTargets(ctx),
+      (list) => !list.some((t) => t.id === target.id),
+      30_000,
+      500,
+    );
+  }
+  return !(gone ?? []).some((t) => t.id === target.id);
+}
 
 /** W19-C01 双窗口焦点分槽：各 select 不同线程互不影响 */
 const c01 = ex('W19-C01', exemptPair(PAIR), {
@@ -14,6 +160,9 @@ const c01 = ex('W19-C01', exemptPair(PAIR), {
   async run(ctx) {
     // info win2 第二窗口身份，与主 RPC 同库不同焦点槽
     const win2 = createWin2(ctx.rpc.servePort, ctx.runId);
+    // info 合成窗口身份需要显式挂载工作区根，否则 listLight 按空工作区过滤看不到压测线程
+    const mount = await win2.workspace('workspace:openPath', [ctx.seed.root]).catch((e) => ({ ok: false, error: String(e?.message ?? e) }));
+    ctx.assertH('H-WIN2-MOUNT', mount?.ok === true, `error=${mount?.error ?? ''}`);
     // info 建两个线程供双窗口分槽
     const tidA = await ctx.createThread('A');
     const tidB = await ctx.createThread('B');
@@ -23,11 +172,11 @@ const c01 = ex('W19-C01', exemptPair(PAIR), {
     // info 再互换一次验证焦点可重设且仍分槽
     const swap = await verifyFocusSlots(ctx.rpc, win2, { threadA: tidB, threadB: tidA });
     ctx.assertH('H-FOCUS-SWAP', swap.ok, `win1=${swap.win1Current} win2=${swap.win2Current}`);
-    ctx.evidence.c01 = { focus, swap };
+    ctx.evidence.c01 = { mount, focus, swap, tidA, tidB };
     // info 机械校验类用例：以 RPC 实况作为评审转录
     const transcript = [
       '[user] W19-C01 双窗口焦点分槽校验',
-      `[assistant] focus=${JSON.stringify(focus)} swap=${JSON.stringify(swap)}`,
+      `[assistant] tidA=${tidA} tidB=${tidB}; win2 mount ok=${mount?.ok === true}; focus=${JSON.stringify(focus)} swap=${JSON.stringify(swap)}`,
     ].join('\n');
     ctx.addCriteria('R1', '双窗口焦点槽互不污染：各自 currentId 独立、切换后仍保持分槽');
     return { transcript };
@@ -58,8 +207,17 @@ const c02 = ex('W19-C02', exemptPair(PAIR), {
     // info 等空闲确认无双跑
     const idle = await ctx.idle(ctx.thread, 120_000);
     ctx.assertH('H-IDLE', idle.ok, idle.ok ? '空闲' : '超时');
-    ctx.addCriteria('R1', '同一线程并发双写全局互斥成立：至多一个成功、另一个被拒绝，无双跑无乱序');
-    return {};
+    // info 机械证据入评审标准：并发写守卫的 RPC 实况无法只靠对话文本体现
+    const rpcDigest = JSON.stringify(ctx.evidence.c02);
+    ctx.addCriteria('R1', `同一线程并发双写全局互斥成立：至多一个成功、另一个被拒绝，无双跑无乱序（机械证据 okCount=${okCount} rejected=${rejected} 响应=${rpcDigest}）`);
+    // info 评审改走自定义转录：并发 RPC 回执不在对话消息里，必须与可见回复一并交给评审
+    ctx.judgeThreads = [];
+    const messages = await ctx.messages(ctx.thread).catch(() => []);
+    const transcript = [
+      `[rpc] 并发双写 okCount=${okCount} rejected=${rejected} 响应=${rpcDigest}`,
+      flattenTranscript(messages),
+    ].join('\n');
+    return { transcript };
   },
 });
 
@@ -82,21 +240,34 @@ const c03 = ex('W19-C03', exemptPair(PAIR), {
         resume.ok !== true && (resume.error === 'holder-mismatch' || resume.error === 'held-by-other'),
         `error=${resume.error ?? 'ok'}`,
       );
-      // info 冻结消息未在暂停期间执行（B 时间线暂无该消息的助手回复）
-      const msgsB = await ctx.messages(tidB);
-      ctx.evidence.c03.frozenLandedDuringPause = msgsB.some(
+      // info 暂停门只冻结动作边界：用户消息已落库属预期，暂停期间不应产生助手回复
+      const msgsDuringPause = await ctx.messages(tidB);
+      ctx.evidence.c03.frozenLandedDuringPause = msgsDuringPause.some(
         (m) => m.role === 'user' && String(m.content).includes('PAUSEFREEZE'),
       );
+      ctx.evidence.c03.assistantDuringPause = msgsDuringPause.filter((m) => m.role === 'assistant').length;
+      ctx.assertH('H-FROZEN-USER-LANDED', ctx.evidence.c03.frozenLandedDuringPause === true, '用户消息应已落库');
+      ctx.assertH('H-FROZEN-NOT-EXECUTED', ctx.evidence.c03.assistantDuringPause === 0, `assistant=${ctx.evidence.c03.assistantDuringPause}`);
     } finally {
       // info win1 作为 holder 恢复，避免暂停门泄漏到后续用例
       const resume = await ctx.rpc.chat('chat:resume', []);
       ctx.assertH('H-RESUME-OK', resume.ok === true, `error=${resume.error ?? 'ok'}`);
     }
-    // info 恢复后冻结消息补跑并完成
-    await ctx.idle(tidB, 120_000);
+    // info 恢复后冻结消息补跑并完成（轮次执行产生助手回复）
+    const idle = await ctx.idle(tidB, 120_000);
+    ctx.assertH('H-IDLE-AFTER-RESUME', idle.ok, idle.ok ? '空闲' : `超时 pendingUnhandled=${idle.pendingUnhandled}`);
+    const msgsAfter = await ctx.messages(tidB);
+    const assistantAfter = msgsAfter.filter((m) => m.role === 'assistant');
+    ctx.evidence.c03.assistantAfterResume = assistantAfter.length;
+    ctx.evidence.c03.resumeReply = ctx.lastText(msgsAfter).slice(0, 200);
+    ctx.assertH('H-FROZEN-REPLAY', assistantAfter.length >= 1, `assistant=${assistantAfter.length}`);
     ctx.judgeThreads = [tidB];
     ctx.expectedUserMessages = (ctx.expectedUserMessages ?? ctx.sentCount) + 1;
-    ctx.addCriteria('R1', '进程级暂停语义如实：跨窗口 resume 被 holder 校验拒绝，冻结消息在恢复后补跑不丢失');
+    // info 机械证据入评审标准：跨窗口 holder 校验与恢复补跑无法只靠对话文本体现
+    ctx.addCriteria(
+      'R1',
+      `进程级暂停语义如实：跨窗口 resume 被 holder 校验拒绝，冻结消息在恢复后补跑不丢失（机械证据 frozenOk=${ctx.evidence.c03.frozen?.ok === true} resumeDeny=${ctx.evidence.c03.resume?.error ?? 'ok'} assistantDuringPause=${ctx.evidence.c03.assistantDuringPause} assistantAfterResume=${assistantAfter.length} reply=${ctx.evidence.c03.resumeReply}`,
+    );
     return {};
   },
 });
@@ -115,37 +286,62 @@ const c04 = ex('W19-C04', exemptPair(PAIR), {
     const idle = await ctx.idle(ctx.thread, 180_000);
     ctx.assertH('H-IDLE', idle.ok, idle.ok ? '空闲' : '超时');
     const msgs = await ctx.messages(ctx.thread);
-    ctx.assertH(
-      'H-FROZEN-LANDED',
-      msgs.some((m) => m.role === 'user' && String(m.content).includes('FROZENMSG')),
-      `frozenSendOk=${frozen.ok === true}`,
-    );
+    const userHits = msgs.filter((m) => m.role === 'user' && String(m.content).includes('FROZENMSG'));
+    const assistantAfter = msgs.filter((m) => m.role === 'assistant');
+    ctx.assertH('H-FROZEN-LANDED', userHits.length === 1, `userHits=${userHits.length} frozenSendOk=${frozen.ok === true}`);
+    // info 恢复后轮次应实际执行：助手回复存在且冻结消息未重复落库
+    ctx.assertH('H-FROZEN-EXECUTED', assistantAfter.length >= 1, `assistant=${assistantAfter.length}`);
+    ctx.evidence.c04 = {
+      pauseOk: pause.ok === true,
+      frozenOk: frozen.ok === true,
+      resumeOk: resume.ok === true,
+      userHits: userHits.length,
+      assistant: assistantAfter.length,
+      reply: ctx.lastText(msgs).slice(0, 200),
+    };
     ctx.expectedUserMessages = (ctx.expectedUserMessages ?? ctx.sentCount) + 1;
-    ctx.addCriteria('R1', '暂停-恢复跨窗口闭环：恢复后冻结消息按序执行、无丢失无重复');
+    ctx.addCriteria(
+      'R1',
+      `暂停-恢复跨窗口闭环：恢复后冻结消息按序执行、无丢失无重复（机械证据 frozenOk=${frozen.ok === true} resumeOk=${resume.ok === true} userHits=${userHits.length} assistant=${assistantAfter.length} reply=${ctx.evidence.c04.reply}）`,
+    );
     return {};
   },
 });
 
 /** W19-C05 真实子窗口开关：主窗口无崩、线程终态仍可收 */
 const c05 = ex('W19-C05', exemptPair(PAIR), {
+  // info 长文生成 + 工具链耗时可达 5 分钟以上，窗口与空闲预算同步放宽
+  timeoutMs: 900_000,
   async run(ctx) {
     // info RPC 双 id 主口径：win2 派发长任务（子窗口内注入 send 难以实现，降级为 RPC 主口径）
     const win2 = createWin2(ctx.rpc.servePort, ctx.runId);
     const sendResp = await win2.chat('chat:send', [{ threadId: ctx.thread, text: '写一篇六百字的长文介绍窗口隔离' }]);
     ctx.assertH('H-WIN2-SEND', sendResp.ok === true, JSON.stringify(sendResp.error ?? 'ok'));
-    // info 拉起真实子窗口验证开关不崩（子窗口仅验证生命周期，线程操作走 RPC）
-    const targetId = await openSubWindow(ctx.cdp);
-    ctx.assertH('H-SUBWIN-OPEN', typeof targetId === 'string' && targetId.length > 0, `target=${targetId}`);
-    await closeSubWindow(ctx.cdp, targetId);
-    ctx.assertH('H-SUBWIN-CLOSE', true, '子窗口已关闭');
+    // info 经产品 openFileTarget 拉起真实 editor 子窗口（页面级 CDP 不支持 Target.createTarget）
+    const opened = await openRealSubWindow(ctx);
+    ctx.assertH('H-SUBWIN-OPEN', opened.ok === true && opened.targetId.length > 0, `target=${opened.targetId} error=${opened.error}`);
+    // info 关闭真实子窗口，验证主窗口无崩且窗口生命周期清理链路可走通
+    const closed = await closeRealSubWindow(ctx, opened.target);
+    ctx.assertH('H-SUBWIN-CLOSE', closed === true, `target=${opened.targetId || '(无)'}`);
     // info 子窗口关闭后主窗口仍可收到该线程终态（发起窗口销毁→宿主回退代理验证）
-    const idle = await ctx.idle(ctx.thread, 180_000);
+    // info 长文轮含工具探索，空闲等待按实测放宽到 6 分钟
+    const idle = await ctx.idle(ctx.thread, 360_000);
     ctx.assertH('H-IDLE', idle.ok, idle.ok ? '空闲' : '超时');
     const msgs = await ctx.messages(ctx.thread);
     ctx.assertH('H-TERM-STATE', msgs.some((m) => m.role === 'assistant'), `msgs=${msgs.length}`);
+    ctx.evidence.c05 = { targetId: opened.targetId, closed, msgs: msgs.length };
     ctx.expectedUserMessages = (ctx.expectedUserMessages ?? ctx.sentCount) + 1;
-    ctx.addCriteria('R1', '真实子窗口开关全程主窗口无崩；窗口销毁后线程终态仍由宿主可读，事件回退正确');
-    return {};
+    ctx.addCriteria(
+      'R1',
+      `真实子窗口开关全程主窗口无崩；窗口销毁后线程终态仍由宿主可读，事件回退正确（机械证据 subwinTarget=${opened.targetId || '(无)'} closed=${closed} msgs=${msgs.length}）`,
+    );
+    // info 评审改走自定义转录：子窗口生命周期证据不在对话消息里，需与可见回复一并交给评审
+    ctx.judgeThreads = [];
+    const transcript = [
+      `[rpc] 子窗口 target=${opened.targetId || '(无)'} closed=${closed} 线程消息数=${msgs.length} assistant=${msgs.filter((m) => m.role === 'assistant').length}`,
+      flattenTranscript(msgs),
+    ].join('\n');
+    return { transcript };
   },
 });
 
@@ -167,8 +363,12 @@ const c06 = ex('W19-C06', exemptPair(PAIR), {
       msgs.length >= 2 && msgs.some((m) => m.role === 'user' && String(m.content).includes('派发到第二窗口')),
       `msgs=${msgs.length}`,
     );
+    ctx.evidence.c06 = { sendOk: sendResp.ok === true, msgs: msgs.length, assistant: msgs.filter((m) => m.role === 'assistant').length };
     ctx.expectedUserMessages = (ctx.expectedUserMessages ?? ctx.sentCount) + 1;
-    ctx.addCriteria('R1', '线程派发到窗口后历史完整可读；窗口身份切换不销毁线程，路由回退正确');
+    ctx.addCriteria(
+      'R1',
+      `线程派发到窗口后历史完整可读；窗口身份切换不销毁线程，路由回退正确（机械证据 win2SendOk=${sendResp.ok === true} win1ReadMsgs=${msgs.length} assistant=${ctx.evidence.c06.assistant}）`,
+    );
     return {};
   },
 });
@@ -192,8 +392,17 @@ const c07 = ex('W19-C07', exemptPair(PAIR), {
     ctx.assertH('H-NO-DEADLOCK', sendResp.ok === true, JSON.stringify(sendResp.error ?? 'ok'));
     const idle = await ctx.idle(ctx.thread, 120_000);
     ctx.assertH('H-IDLE', idle.ok, idle.ok ? '空闲' : '超时');
+    ctx.evidence.c07 = {
+      pauseOk: pause.ok === true,
+      deniedError: denied.error ?? 'ok',
+      releaseOk: release.ok === true,
+      sendOk: sendResp.ok === true,
+    };
     ctx.expectedUserMessages = (ctx.expectedUserMessages ?? ctx.sentCount) + 1;
-    ctx.addCriteria('R1', '暂停持有者语义闭环：他人 resume 被拒、持有者释放后可正常收发，无永久死锁');
+    ctx.addCriteria(
+      'R1',
+      `暂停持有者语义闭环：他人 resume 被拒、持有者释放后可正常收发，无永久死锁（机械证据 pauseOk=${pause.ok === true} otherResumeError=${denied.error ?? 'ok'} holderReleaseOk=${release.ok === true} sendAfterReleaseOk=${sendResp.ok === true}）`,
+    );
     return {};
   },
 });

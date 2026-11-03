@@ -28,8 +28,12 @@ function parseArgs() {
   const args = process.argv.slice(2);
   const wavesIdx = args.indexOf('--waves');
   const waves = wavesIdx >= 0 && args[wavesIdx + 1] ? args[wavesIdx + 1].split(',').map((s) => s.trim()) : null;
+  const casesIdx = args.indexOf('--cases');
+  const cases = casesIdx >= 0 && args[casesIdx + 1] ? args[casesIdx + 1].split(',').map((s) => s.trim()) : null;
+  const skipIdx = args.indexOf('--skip');
+  const skip = skipIdx >= 0 && args[skipIdx + 1] ? args[skipIdx + 1].split(',').map((s) => s.trim()) : [];
   const checkOnly = args.includes('--check');
-  return { waves, checkOnly };
+  return { waves, cases, skip, checkOnly };
 }
 
 /** 加载 waves 目录下全部 wave 模块 */
@@ -79,7 +83,7 @@ function currentCommit() {
 
 /** 主流程 */
 async function main() {
-  const { waves: waveFilter, checkOnly } = parseArgs();
+  const { waves: waveFilter, cases: caseFilter, skip: skipFilter, checkOnly } = parseArgs();
   const runId = process.env.STRESS_RUN_ID || String(Date.now());
   const testModel = process.env.STRESS_TEST_MODEL || '';
   const judgeModel = process.env.STRESS_JUDGE_MODEL || '';
@@ -98,11 +102,23 @@ async function main() {
   if (checkOnly) {
     return;
   }
-  const waves = waveFilter ? allWaves.filter((w) => waveFilter.includes(w.wave)) : allWaves;
-  if (waveFilter && waves.length !== waveFilter.length) {
+  // info 用例过滤：先按 Wave 缩放，再在同批内只跑指定用例（缺陷复测用）
+  const selectedWaves = waveFilter ? allWaves.filter((w) => waveFilter.includes(w.wave)) : allWaves;
+  const waves = selectedWaves
+    .map((w) => ({
+      ...w,
+      cases: w.cases.filter(
+        (c) => (!caseFilter || caseFilter.includes(c.id)) && !skipFilter.includes(c.id),
+      ),
+    }))
+    .filter((w) => w.cases.length > 0);
+  // info 同一 Wave 可拆多个模块文件，缺失校验按 Wave id 去重比对
+  if (waveFilter) {
     const missing = waveFilter.filter((w) => !allWaves.some((x) => x.wave === w));
-    console.error(`[stress] 指定 Wave 不存在: ${missing.join(',')}`);
-    process.exit(1);
+    if (missing.length > 0) {
+      console.error(`[stress] 指定 Wave 不存在: ${missing.join(',')}`);
+      process.exit(1);
+    }
   }
 
   // info 2. 就绪探测 / 自动拉起
@@ -111,8 +127,10 @@ async function main() {
   // info RPC 窗口身份必须与渲染窗口真实 yunaWinId 一致（窗口根/焦点/技能按窗口隔离），取不到才回退合成 id
   let winId = `stress-${runId}`;
   try {
+    // info target URL 上的查询参数即窗口身份，优先于页面内读取（更早可用）
+    const fromUrl = new URL(cdp.pageUrl).searchParams.get('yunaWinId');
     const search = await cdp.evalJs('location.search');
-    const realWinId = new URLSearchParams(String(search ?? '')).get('yunaWinId');
+    const realWinId = fromUrl ?? new URLSearchParams(String(search ?? '')).get('yunaWinId');
     if (realWinId) {
       winId = realWinId;
     }
@@ -122,6 +140,20 @@ async function main() {
   }
   const rpc = createRpc({ servePort: ready.servePort, winId });
   console.log(`[stress] RPC 窗口身份 yunaWinId=${winId}`);
+
+  // info 解析生效测试模型：环境变量优先，其次全局默认，最后取首个启用模型（线程级模型覆盖校验需要具体 id）
+  let effectiveTestModel = testModel;
+  if (!effectiveTestModel) {
+    try {
+      const st = await rpc.settings('get', {});
+      const settings = st?.settings ?? {};
+      const enabled = Array.isArray(settings.models?.enabledIds) ? settings.models.enabledIds : [];
+      effectiveTestModel = settings.defaultModel || enabled[0] || '';
+    } catch (e) {
+      console.warn('[stress] 读取设置解析默认模型失败，按未指定处理:', e?.message ?? e);
+    }
+  }
+  console.log(`[stress] 测试模型 testModel=${effectiveTestModel || '(未指定)'} judgeModel=${judgeModel || '(默认)'}`);
 
   // info 3. 种子工作区 + 注册压测窗口工作区根（noThread 用例的 workspace/git RPC 依赖）
   const seed = seedWorkspace(runId);
@@ -134,6 +166,8 @@ async function main() {
   // info 4. 逐 Wave 派发（Wave 串行、用例串行）
   const results = [];
   let stopped = false;
+  // info 批量巡检：失败登记后继续跑完本批，用于一次性收集缺陷清单
+  const continueOnFail = process.env.STRESS_CONTINUE_ON_FAIL === '1';
   for (const wave of waves) {
     if (stopped) {
       break;
@@ -143,25 +177,40 @@ async function main() {
     if (judgeModel) {
       await rpc.chat('threads:setModelId', [judge.threadId, judgeModel]);
     }
-    const env = { rpc, cdp, seed, runId, judge, testModel, ready };
-    for (const caseDef of wave.cases) {
-      const result = await runCase({ wave, caseDef, env });
-      results.push(result);
-      const mark = result.verdict === 'PASS' || result.verdict === 'PASS-EQUIV' ? '✓' : result.verdict === 'REVIEW' ? '?' : '✗';
-      console.log(`[stress] ${mark} ${result.id} ${result.verdict} ${(result.durationMs / 1000).toFixed(1)}s ${result.reason ?? ''}`);
-      // info 遇 FAIL 即停：登记 Bug 并中断（第十节处理流程）
-      if (result.verdict === 'FAIL') {
-        const bugFile = registerBug({ runId, result });
-        console.error(`[stress] FAIL 停止：Bug 已登记 ${bugFile}`);
-        stopped = true;
-        break;
+    const env = { rpc, cdp, seed, runId, judge, testModel: effectiveTestModel, ready };
+    // info 波次级设置快照：用例会改写设置域（如压缩阈值覆盖），超时/失败时 finally 强制还原，
+    // info 防止一次性用例的配置泄漏污染后续所有波次（曾致阈值 2048 残留锁死后续轮次）
+    const agentSettingsBefore =
+      (await rpc.settings('get', {}).catch(() => null))?.settings?.agent ?? null;
+    try {
+      for (const caseDef of wave.cases) {
+        const result = await runCase({ wave, caseDef, env });
+        results.push(result);
+        const mark = result.verdict === 'PASS' || result.verdict === 'PASS-EQUIV' ? '✓' : result.verdict === 'REVIEW' ? '?' : '✗';
+        console.log(`[stress] ${mark} ${result.id} ${result.verdict} ${(result.durationMs / 1000).toFixed(1)}s ${result.reason ?? ''}`);
+        // info 遇 FAIL 即停：登记 Bug 并中断（第十节处理流程）；批量巡检模式改为继续收集
+        if (result.verdict === 'FAIL') {
+          const bugFile = registerBug({ runId, result });
+          console.error(`[stress] FAIL 登记：${bugFile}`);
+          if (!continueOnFail) {
+            console.error('[stress] FAIL 停止');
+            stopped = true;
+            break;
+          }
+        }
       }
+    } finally {
+      if (agentSettingsBefore) {
+        await rpc
+          .settings('set', { settings: { agent: agentSettingsBefore } })
+          .catch(() => undefined);
+      }
+      await judge.destroy();
     }
-    await judge.destroy();
   }
 
   // info 5. 汇总报告
-  const envInfo = { testModel, judgeModel, commit: currentCommit() };
+  const envInfo = { testModel: effectiveTestModel, judgeModel, commit: currentCommit() };
   const { mdPath } = writeReport({ runId, env: envInfo, results });
   const stat = summarize(results);
   console.log(`\n[stress] 完成：${JSON.stringify(stat)}`);

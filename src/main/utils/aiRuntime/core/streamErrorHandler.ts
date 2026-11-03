@@ -535,10 +535,16 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
     );
   }
 
-  // info 确定性残差：有壳透出壳原文（如 ModelProtocolUnsupported），否则通用失败文案
+  // info 确定性残差：有壳透出壳原文（如 ModelProtocolUnsupported）；
+  // info 无壳时附带截断的原始错误摘要——通用文案不掩盖真实原因，避免「只看到请重试却无从排查」
+  const rawReason = errorMsg.replace(/\s+/g, ' ').trim().slice(0, 200);
   return new AiRuntimeError(
     'AIRUNTIME_TOOL_CALL_FAILED',
-    shellText ? `AI 调用失败（${shellText}）` : 'AI 调用失败，请重试',
+    shellText
+      ? `AI 调用失败（${shellText}）`
+      : rawReason
+        ? `AI 调用失败，请重试（${rawReason}）`
+        : 'AI 调用失败，请重试',
     detailWithShell,
     false,
     undefined,

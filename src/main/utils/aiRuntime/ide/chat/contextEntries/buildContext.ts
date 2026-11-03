@@ -143,7 +143,23 @@ function applyTrimRecords(items: ContextViewItem[], trims: readonly TrimRecord[]
       if (index === undefined) continue;
       const current = items[index];
       if (current.summary) continue;
-      items[index] = { ...current, content: trim.placeholder, trimmed: true, blocks: undefined };
+      // info 工具条目裁剪只替换结果正文、必须保留配对结构：
+      // info 清空/缺失块会让投影退化为字符串 content，provider 组装阶段直接抛 TypeError
+      // info 视图块可能是纯文本投影（无 tool-result），此时回退解析旧数据正文取配对 id
+      const toolBlocksForTrim =
+        current.role === 'tool'
+          ? current.blocks && current.blocks.some((block) => block.type === 'tool-result')
+            ? current.blocks
+            : legacyToolResultBlocks(current.content)
+          : null;
+      items[index] = toolBlocksForTrim
+        ? {
+            ...current,
+            content: trim.placeholder,
+            trimmed: true,
+            blocks: trimToolResultBlocks(toolBlocksForTrim, trim.placeholder),
+          }
+        : { ...current, content: trim.placeholder, trimmed: true, blocks: undefined };
       trimmed.add(targetId);
       changed = true;
     }
@@ -152,6 +168,50 @@ function applyTrimRecords(items: ContextViewItem[], trims: readonly TrimRecord[]
     }
   }
   return { trimmed, applied };
+}
+
+/** 裁剪工具块：只把结果正文替换为占位，保留 toolCallId/toolName 配对信息 */
+function trimToolResultBlocks(
+  blocks: readonly MessageContentBlock[],
+  placeholder: string,
+): MessageContentBlock[] {
+  return blocks.map((block) =>
+    block.type === 'tool-result'
+      ? { ...block, output: { type: 'text', value: placeholder } }
+      : block,
+  );
+}
+
+/** 旧数据工具正文（{"type":"tool-result",...} 形态）还原为块；非该形态返回 null */
+function legacyToolResultBlocks(content: string): MessageContentBlock[] | null {
+  const trimmed = content.trim();
+  if (!trimmed.startsWith('{')) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      type?: unknown;
+      toolCallId?: unknown;
+      toolName?: unknown;
+      result?: unknown;
+    };
+    if (parsed.type !== 'tool-result' || typeof parsed.toolCallId !== 'string') {
+      return null;
+    }
+    return [
+      {
+        type: 'tool-result',
+        toolCallId: parsed.toolCallId,
+        toolName: typeof parsed.toolName === 'string' ? parsed.toolName : '',
+        output: {
+          type: 'text',
+          value: typeof parsed.result === 'string' ? parsed.result : '',
+        },
+      },
+    ];
+  } catch {
+    return null;
+  }
 }
 
 /** 视图项 → 模型消息 */
@@ -169,11 +229,13 @@ function toModelMessage(item: ContextViewItem): ModelMessage {
     };
   }
   if (item.role === 'tool') {
-    if (structured && item.blocks) {
-      return { role: 'tool', content: toToolContent(item.blocks) };
-    }
-    // info 纯文本工具条目保持旧投影，结构化条目才展开为 tool-result 块
-    return { role: 'tool', content: item.content } as unknown as ModelMessage;
+    // info 工具消息必须是 tool-result 数组：字符串 content 会在 provider 组装阶段
+    // info 被 AI SDK 的 case "tool" 直接 .filter 打崩（TypeError → 整轮失败）
+    const toolBlocks =
+      item.blocks && item.blocks.some((block) => block.type === 'tool-result')
+        ? item.blocks
+        : legacyToolResultBlocks(item.content) ?? resolveMessageBlocks(item);
+    return { role: 'tool', content: toToolContent(toolBlocks) };
   }
   return {
     role: 'user',
@@ -274,14 +336,64 @@ export function deriveContextView(entries: readonly ContextEntry[], options: Bui
 }
 
 /**
+ * 补齐空 toolCallId 的工具结果配对：
+ * 旧数据工具条目无结构化块时只能合成空 id 结果，AI SDK 按 id 做配对校验会判孤儿；
+ * 此处按出现顺序把前文 assistant 尚未配对的 tool-call id 补给空 id 结果。
+ * @param messages 发送视图消息序列（就地修复）
+ */
+function repairToolResultIds(messages: ModelMessage[]): void {
+  /** 尚未配对的调用（按出现顺序） */
+  const pendingCalls: Array<{ id: string; name: string }> = [];
+  /** 已配对 id */
+  const matchedIds = new Set<string>();
+  for (const message of messages) {
+    if (message.role === 'assistant' && Array.isArray(message.content)) {
+      for (const part of message.content) {
+        if (part.type === 'tool-call') {
+          pendingCalls.push({ id: part.toolCallId, name: part.toolName });
+        }
+      }
+      continue;
+    }
+    if (message.role !== 'tool' || !Array.isArray(message.content)) {
+      continue;
+    }
+    const needsRepair = message.content.some(
+      (part) => part.type === 'tool-result' && !part.toolCallId,
+    );
+    if (needsRepair) {
+      message.content = message.content.map((part) => {
+        if (part.type !== 'tool-result' || part.toolCallId) {
+          return part;
+        }
+        const call = pendingCalls.find((item) => !matchedIds.has(item.id));
+        if (!call) {
+          return part;
+        }
+        matchedIds.add(call.id);
+        return { ...part, toolCallId: call.id, toolName: part.toolName || call.name };
+      });
+    }
+    for (const part of message.content) {
+      if (part.type === 'tool-result' && part.toolCallId) {
+        matchedIds.add(part.toolCallId);
+      }
+    }
+  }
+}
+
+/**
  * 构建发送视图（条目序列 → 模型消息）
  * @param entries 落库条目序列
  * @param options 构建选项
  * @returns 发送视图消息序列与派生元数据 */
 export function buildContext(entries: readonly ContextEntry[], options: BuildContextOptions = {}): BuildContextResult {
   const view = deriveContextView(entries, options);
+  const messages = view.items.map(toModelMessage);
+  // info 空 id 结果补配对（旧数据/裁剪退化路径），避免 AI SDK 孤儿校验抛错
+  repairToolResultIds(messages);
   return {
-    messages: view.items.map(toModelMessage),
+    messages,
     appliedEntryIds: view.appliedEntryIds,
     shadowedEntryIds: view.shadowedEntryIds,
     trimmedEntryIds: view.trimmedEntryIds,

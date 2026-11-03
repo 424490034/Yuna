@@ -5,7 +5,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { discoverCleanseCheckers } from '../checkersCore';
+import { discoverCleanseCheckers, pickExecutableCandidate } from '../checkersCore';
 import type { CleanseProbe } from '../cleanseTypes';
 
 /** 临时项目目录集合，测试后统一清理 */
@@ -137,5 +137,21 @@ describe('discoverCleanseCheckers', () => {
     const dir = makeProject(['node_modules/pkg/Cargo.toml', 'README.md']);
     const found = await discoverCleanseCheckers(dir, { probeBinaries: allBinaries });
     expect(found).toEqual([]);
+  });
+});
+
+/** Windows where 输出挑选可直接启动候选（跳过无扩展名 shim） */
+describe('pickExecutableCandidate', () => {
+  it('win32 优先选择带扩展名的命令脚本', () => {
+    const picked = pickExecutableCandidate(['D:\\nodejs\\tsc', 'D:\\nodejs\\tsc.cmd'], 'win32');
+    expect(picked).toBe('D:\\nodejs\\tsc.cmd');
+  });
+
+  it('win32 仅有 exe 时选择 exe', () => {
+    expect(pickExecutableCandidate(['C:\\bin\\cargo.exe'], 'win32')).toBe('C:\\bin\\cargo.exe');
+  });
+
+  it('非 win32 取首行', () => {
+    expect(pickExecutableCandidate(['/usr/bin/tsc', '/opt/tsc'], 'linux')).toBe('/usr/bin/tsc');
   });
 });

@@ -315,3 +315,35 @@ describe('buildChatCompletionsBody in-band 历史编码', () => {
     expect(messages[2]!.role).toBe('tool');
   });
 });
+
+describe('异常 content 归一化（防 provider 组装崩溃）', () => {
+  it('user 消息 content 为字符串时按文本处理且不抛', () => {
+    const body = buildChatCompletionsBody('m', {
+      prompt: [{ role: 'user', content: '裸字符串正文' }],
+    } as unknown as LanguageModelV3CallOptions, true);
+    const messages = body.messages as Array<{ role: string; content: unknown }>;
+    expect(messages).toHaveLength(1);
+    expect(messages[0]!.content).toBe('裸字符串正文');
+  });
+
+  it('assistant 消息 content 为字符串时按文本处理且不抛', () => {
+    const body = buildChatCompletionsBody('m', {
+      prompt: [
+        { role: 'user', content: [{ type: 'text', text: '继续' }] },
+        { role: 'assistant', content: '半截正文' },
+      ],
+    } as unknown as LanguageModelV3CallOptions, true);
+    const messages = body.messages as Array<{ role: string; content: unknown }>;
+    expect(messages).toHaveLength(2);
+    expect(messages[1]!.role).toBe('assistant');
+    expect(messages[1]!.content).toBe('半截正文');
+  });
+
+  it('user 消息 content 为未知对象时序列化为文本且不抛', () => {
+    const body = buildChatCompletionsBody('m', {
+      prompt: [{ role: 'user', content: { nested: 1 } }],
+    } as unknown as LanguageModelV3CallOptions, true);
+    const messages = body.messages as Array<{ role: string; content: unknown }>;
+    expect(messages[0]!.content).toBe('{"nested":1}');
+  });
+});

@@ -195,3 +195,38 @@ describe('可配覆盖接入（resolveModelCompactionThreshold 第三参）', ()
     }
   });
 });
+
+describe('配置阈值与不可裁剪前缀的有效性校验', () => {
+  /** 构造已启用的阈值覆盖设置域 */
+  const config = (entries: unknown): unknown => ({ enabled: true, entries });
+
+  it('配置阈值不高于前缀时忽略覆盖，回落窗口档位阈值', () => {
+    const baseline = resolveModelCompactionThreshold(200_000, 16_384);
+    const result = resolveModelCompactionThreshold(200_000, 16_384, {
+      config: config([{ match: '*', fixedTokens: 2_048 }]),
+      model: { id: 'glm-5.3-flash' },
+      immutablePrefixTokens: 18_000,
+    });
+    expect(result.source).toBe(baseline.source);
+    expect(result.thresholdTokens).toBe(baseline.thresholdTokens);
+  });
+
+  it('配置阈值高于前缀时照常生效', () => {
+    const result = resolveModelCompactionThreshold(200_000, 16_384, {
+      config: config([{ match: '*', fixedTokens: 60_000 }]),
+      model: { id: 'glm-5.3-flash' },
+      immutablePrefixTokens: 18_000,
+    });
+    expect(result.source).toBe('config');
+    expect(result.thresholdTokens).toBe(60_000);
+  });
+
+  it('未提供前缀时保持既有配置语义（零漂移）', () => {
+    const result = resolveModelCompactionThreshold(200_000, 16_384, {
+      config: config([{ match: '*', fixedTokens: 2_048 }]),
+      model: { id: 'glm-5.3-flash' },
+    });
+    expect(result.source).toBe('config');
+    expect(result.thresholdTokens).toBe(MIN_MODEL_COMPACT_THRESHOLD_TOKENS);
+  });
+});
