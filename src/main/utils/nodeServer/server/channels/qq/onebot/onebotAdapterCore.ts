@@ -8,6 +8,10 @@ import type {
 import type { OneBotEventFrame } from './onebotProtocol';
 import { extractImageSegments, extractPlainText } from './onebotProtocol';
 import {
+  stripLeadingMentionPlaceholders,
+  type LeadingMentionStripOptions,
+} from './onebotMention';
+import {
   ONEBOT_DEFAULT_PORT,
   ONEBOT_DEFAULT_VOICE_MAX_CHARS,
   type OneBotConfig,
@@ -67,13 +71,8 @@ export function parseOneBotConfig(config: {
 // info 纯转发消息在未注入展开结果时的占位正文
 const FORWARD_PLACEHOLDER = '[合并转发消息]';
 
-// info 前导 mention 剥离选项
-export interface LeadingMentionStripOptions {
-  // info 机器人自身账号（保留字段，供后续精确匹配扩展）
-  selfId?: string;
-  // info 纯文本 @ 别名（仅在别名后紧跟斜杠命令时剥离一次）
-  aliases?: string[];
-}
+export type { LeadingMentionStripOptions };
+export { stripLeadingMentionPlaceholders };
 
 // info 入站映射可注入选项
 export interface ParseInboundOptions {
@@ -95,35 +94,6 @@ export function extractForwardIds(message: OneBotEventFrame['message']): string[
     .map((segment) => segment.data?.id)
     .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
     .map((id) => id.trim());
-}
-
-// info 剥离开头连续的 mention 占位（@数字 / @全体成员），以及后接斜杠命令的别名前缀
-export function stripLeadingMentionPlaceholders(
-  text: string,
-  options: LeadingMentionStripOptions = {},
-): string {
-  let result = text.trimStart();
-  // info 连续 mention 占位全部剥离
-  for (;;) {
-    const match = result.match(/^@(?:\d+|全体成员)\s*/);
-    if (!match) {
-      break;
-    }
-    result = result.slice(match[0].length).trimStart();
-  }
-  // info 别名仅在后接斜杠命令时剥离一次，避免误伤普通正文
-  for (const alias of options.aliases ?? []) {
-    const normalized = alias.trim();
-    if (!normalized || !result.startsWith(normalized)) {
-      continue;
-    }
-    const rest = result.slice(normalized.length).trimStart();
-    if (rest.startsWith('/')) {
-      result = rest;
-      break;
-    }
-  }
-  return result;
 }
 
 // info 事件帧 → 统一入站消息（纯函数；无有效内容或缺少 message_id 返回 null）
