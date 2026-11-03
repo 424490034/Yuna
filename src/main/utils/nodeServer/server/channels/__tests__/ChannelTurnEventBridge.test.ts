@@ -21,11 +21,15 @@ import {
   ChannelTurnEventBridge,
   type ChannelTurnBridgeDeps,
 } from '../ChannelTurnEventBridge';
+import {
+  buildInteractionRelayRequest,
+  createChannelInteractionRelay,
+} from '../channelTurnBridgeCore';
 
 /** 测试适配器 */
 class FakeAdapter extends ChannelAdapter {
   /** 渠道类型 */
-  readonly channelType = 'telegram';
+  readonly channelType: string = 'telegram';
   /** 渠道能力 */
   readonly capabilities = TELEGRAM_CAPABILITY;
 
@@ -67,6 +71,14 @@ class FakeAdapter extends ChannelAdapter {
   }
 }
 
+/** OneBot 测试适配器（覆盖渠道类型与转发入口） */
+class OneBotFakeAdapter extends FakeAdapter {
+  /** 渠道类型 */
+  readonly channelType = 'onebot';
+  /** 交互转发替身 */
+  readonly relayApprovalInteraction = jest.fn(async (_request: unknown) => true);
+}
+
 /** 测试环境 */
 interface TestEnv {
   /** 事件桥 */
@@ -81,8 +93,11 @@ interface TestEnv {
   unsubscribe: jest.Mock;
 }
 
-/** 构造测试环境 */
-function makeEnv(timeoutMs = 1000): TestEnv {
+/** 构造测试环境（可覆盖指定依赖） */
+function makeEnv(
+  timeoutMs = 1000,
+  overrides: Partial<ChannelTurnBridgeDeps> = {},
+): TestEnv {
   const adapter = new FakeAdapter();
   const collectAndSend = jest.fn(
     async (
@@ -112,6 +127,7 @@ function makeEnv(timeoutMs = 1000): TestEnv {
     clearTimer: (handle) => {
       clearTimeout(handle as ReturnType<typeof setTimeout>);
     },
+    ...overrides,
   };
   const bridge = new ChannelTurnEventBridge({
     threadId: 'thread-1',
@@ -284,5 +300,101 @@ describe('ChannelTurnEventBridge 自动拒绝交互门', () => {
       [{ requestId: 'pq-1', answerText: '', skipped: true }],
       'channel-win:telegram:acc-1',
     );
+  });
+
+  it('relay 接管时不自动拒绝并携带提取载荷', async () => {
+    const relayInteraction = jest.fn(async () => true);
+    const env = makeEnv(1000, { relayInteraction });
+    env.emit({
+      type: 'tool_approval_request',
+      threadId: 'thread-1',
+      approvalId: 'ap-1',
+      toolName: 'bash',
+      detail: 'rm -rf build',
+    });
+
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(relayInteraction).toHaveBeenCalledWith(
+      {
+        type: 'tool_approval',
+        chatId: 'chat-1',
+        approvalId: 'ap-1',
+        toolName: 'bash',
+        summary: 'rm -rf build',
+      },
+      expect.anything(),
+    );
+    expect(env.runChatRpcAction).not.toHaveBeenCalled();
+  });
+
+  it('relay 未接管时仍自动拒绝', async () => {
+    const relayInteraction = jest.fn(async () => false);
+    const env = makeEnv(1000, { relayInteraction });
+    env.emit({
+      type: 'plan_question_request',
+      threadId: 'thread-1',
+      requestId: 'pq-1',
+    });
+
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(env.runChatRpcAction).toHaveBeenCalledWith(
+      'plan:toolQuestionRespond',
+      [{ requestId: 'pq-1', answerText: '', skipped: true }],
+      'channel-win:telegram:acc-1',
+    );
+  });
+});
+
+describe('交互载荷提取与默认 relay', () => {
+  it('审批与嵌套提问字段提取', () => {
+    expect(
+      buildInteractionRelayRequest({
+        record: {
+          approvalId: 'ap-1',
+          toolName: 'bash',
+          detail: 'rm -rf build',
+        },
+        type: 'tool_approval_request',
+        chatId: 'chat-1',
+      }),
+    ).toEqual({
+      type: 'tool_approval',
+      chatId: 'chat-1',
+      approvalId: 'ap-1',
+      toolName: 'bash',
+      summary: 'rm -rf build',
+    });
+
+    expect(
+      buildInteractionRelayRequest({
+        record: {
+          request: {
+            requestId: 'ui-1',
+            questions: [{ id: 'q1', question: '选择环境' }],
+          },
+        },
+        type: 'user_input_request',
+        chatId: 'chat-1',
+      }),
+    ).toEqual({
+      type: 'user_input',
+      chatId: 'chat-1',
+      requestId: 'ui-1',
+      question: '选择环境',
+      questionId: 'q1',
+    });
+  });
+
+  it('默认 relay 仅转发 onebot 渠道', async () => {
+    const relay = createChannelInteractionRelay();
+    const request = { type: 'tool_approval' as const, chatId: 'chat-1' };
+    const telegram = new FakeAdapter();
+    await expect(relay(request, telegram)).resolves.toBe(false);
+
+    const onebot = new OneBotFakeAdapter();
+    await expect(relay(request, onebot)).resolves.toBe(true);
+    expect(onebot.relayApprovalInteraction).toHaveBeenCalledWith(request);
   });
 });

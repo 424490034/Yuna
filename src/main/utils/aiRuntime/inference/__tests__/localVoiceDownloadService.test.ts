@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { localSttDownloadService } from '../LocalSttDownloadService';
+import { isSttModelReady, localSttDownloadService } from '../LocalSttDownloadService';
 import { localTtsDownloadService } from '../LocalTtsDownloadService';
 import { STT_MODELS_DIR, TTS_MODELS_DIR } from '../localModelPaths';
 import { updateLocalModelsSettings } from '../localModelSettings';
@@ -92,6 +92,13 @@ describe('本地语音模型下载服务', () => {
       expect.objectContaining({ dtype: 'q8', cache_dir: STT_MODELS_DIR }),
     );
     expect(localSttDownloadService.getStatus()).toBe('ready');
+    expect(isSttModelReady('base')).toBe(true);
+    expect(isSttModelReady('tiny')).toBe(false);
+
+    // info 切换全局档位后，已下载的其他档位仍按自身标记判定就绪
+    localSttDownloadService.selectTier('small');
+    expect(isSttModelReady('base')).toBe(true);
+    expect(isSttModelReady('small')).toBe(false);
 
     const marker = JSON.parse(
       await fs.promises.readFile(path.join(STT_MODELS_DIR, '.ready.json'), 'utf8'),
@@ -99,6 +106,7 @@ describe('本地语音模型下载服务', () => {
     expect(marker.modelId).toBe('base');
     expect(marker.bytes).toBeGreaterThan(0);
 
+    localSttDownloadService.selectTier('base');
     const result = await localSttDownloadService.remove();
     expect(result.removed).toBe(true);
     expect(localSttDownloadService.getStatus()).toBe('not_downloaded');

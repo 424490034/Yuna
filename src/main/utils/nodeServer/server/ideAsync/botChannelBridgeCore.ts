@@ -63,6 +63,14 @@ function mergeUnique(a: string[], b: string[]): string[] {
   return Array.from(new Set([...a, ...b]));
 }
 
+/** QQ 访问档位合法值集合 */
+const QQ_ACCESS_MODES = new Set(['open', 'allowlist', 'disabled']);
+
+/** 归一 QQ 访问档位：非法或缺失回落 allowlist（与适配器失败关闭语义一致） */
+function qqAccessMode(v: unknown): string {
+  return typeof v === 'string' && QQ_ACCESS_MODES.has(v) ? v : 'allowlist';
+}
+
 /**
  * 单个 Bot 集成配置 → Channel 配置形状
  * 非法平台或必填凭据缺失返回 null（调用方计入 skipped）
@@ -171,8 +179,21 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
       userAuthorizedName: str(platformCfg.userAuthorizedName),
     };
   }
+  if (platform === 'qq') {
+    // info 角色权限（模式 A）：与既有 meta 合并，运行时按 bot_meta.ownerIds/adminIds 判定
+    meta.ownerIds = strList(platformCfg.ownerIds);
+    meta.adminIds = strList(platformCfg.adminIds);
+  }
   // info custom 载体：bot_meta 必落，OneBot 桥接参数再追加 onebot_config
   const custom: Record<string, string> = { bot_meta: JSON.stringify(meta) };
+  if (platform === 'qq') {
+    // info QQ 三档访问策略（c2c / group）：独立键存放，不与 bot_meta 合并，避免覆盖运行时元数据
+    const access = obj(platformCfg.access);
+    custom.qq_access = JSON.stringify({
+      c2c: qqAccessMode(access.c2c),
+      group: qqAccessMode(access.group),
+    });
+  }
   if (platform === 'onebot') {
     // info OneBot 桥接参数（端口/token/白名单/别名/角色）整体序列化，与运行时 parseOneBotConfig 读取字段一致
     custom.onebot_config = JSON.stringify(platformCfg);

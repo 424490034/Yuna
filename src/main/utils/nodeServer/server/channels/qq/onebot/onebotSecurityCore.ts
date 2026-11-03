@@ -15,6 +15,8 @@ export interface OneBotSecurityOptions {
   mentionAliases: string[];
   // info 机器人自身账号（at 段匹配用）
   selfAccountId: string;
+  // info 是否绕过 @ 门禁（仅审批回复指令由适配器按待处理状态置位）
+  bypassMentionGate?: boolean;
 }
 
 // info 入站决策结果
@@ -96,7 +98,12 @@ export function decideInbound(
     if (!options.allowGroups.includes(groupId)) {
       return { allowed: false, reason: `群 ${groupId} 不在群白名单` };
     }
-    if (options.replyOnlyWhenMentioned && hasMessageContent(frame) && !isMentionedInText(frame, options)) {
+    if (
+      options.replyOnlyWhenMentioned &&
+      options.bypassMentionGate !== true &&
+      hasMessageContent(frame) &&
+      !isMentionedInText(frame, options)
+    ) {
       return { allowed: false, reason: '群聊未 @ 机器人，不触发' };
     }
     return { allowed: true, isGroup: true };
@@ -109,7 +116,7 @@ export function decideInbound(
 }
 
 // info 角色判定 fail-closed：不在名单一律 guest
-// info 当前批次尚未接线（面板不展示 ownerIds/adminIds），角色权限将在 C2 接入
+// info 角色名单由面板写入 onebot_config（模式 B）或 bot_meta（模式 A）
 export function resolveRoles(params: {
   senderUserId: string;
   ownerIds: string[];

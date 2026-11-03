@@ -13,6 +13,7 @@ import {
 	createEmptyBotIntegration,
 	type BotIntegrationConfig,
 	type BotPlatform,
+	type QqAccessMode,
 } from '../../types/botSettingsTypes';
 import type { AgentSkill } from '../../types/agentSettingsTypes';
 import type { UserModelEntry } from '../../utils/modelCatalog';
@@ -26,6 +27,7 @@ import { OneBotConfigSection } from './bots/OneBotConfigSection';
 import { OneBotRiskGateModal } from './bots/OneBotRiskGateModal';
 import { useRequest } from '../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../consts/request';
+import { checkApprovalRelayRoles } from '../../../../../../../../shared/ide/onebotApprovalRoles';
 
 type Props = {
 	value: BotIntegrationConfig[];
@@ -172,6 +174,19 @@ function textFromLines(lines: string[] | undefined): string {
 	return (lines ?? []).join('\n');
 }
 
+/** 逗号分隔文本 → 字符串数组（兼容中英文逗号，去除空白项） */
+function commaListFromText(raw: string): string[] {
+	return raw
+		.split(/[,，]/)
+		.map((item) => item.trim())
+		.filter(Boolean);
+}
+
+/** 字符串数组 → 逗号分隔文本 */
+function commaTextFromList(list: string[] | undefined): string {
+	return (list ?? []).join(',');
+}
+
 function newBotSkill(): AgentSkill {
 	return {
 		id:
@@ -253,6 +268,32 @@ function runtimeStateKeySuffix(state: BotChannelState): string {
 }
 
 
+/** QQ 三档访问选项（open / allowlist / disabled） */
+function qqAccessOptions(t: TFunction): Array<{ value: QqAccessMode; label: string }> {
+	return (['open', 'allowlist', 'disabled'] as const).map((mode) => ({
+		value: mode,
+		label: t(`settings.bots.qq.access.option.${mode}`),
+	}));
+}
+
+/** 更新 QQ 访问档位，保持另一档不变 */
+function patchQqAccess(
+	item: BotIntegrationConfig,
+	kind: 'c2c' | 'group',
+	mode: QqAccessMode
+): BotIntegrationConfig {
+	return {
+		...item,
+		qq: {
+			...(item.qq ?? {}),
+			access: {
+				c2c: kind === 'c2c' ? mode : (item.qq?.access?.c2c ?? 'allowlist'),
+				group: kind === 'group' ? mode : (item.qq?.access?.group ?? 'allowlist'),
+			},
+		},
+	};
+}
+
 function ensurePlatformShape(item: BotIntegrationConfig, platform: BotPlatform): BotIntegrationConfig {
 	const next: BotIntegrationConfig = {
 		...item,
@@ -270,7 +311,18 @@ function ensurePlatformShape(item: BotIntegrationConfig, platform: BotPlatform):
 					streamingCard: item.feishu.streamingCard ?? true,
 			  }
 			: { allowedChatIds: [], streamingCard: true },
-		qq: item.qq ? { ...item.qq, allowedChatIds: item.qq.allowedChatIds ?? [] } : { allowedChatIds: [] },
+		qq: item.qq
+			? {
+					...item.qq,
+					allowedChatIds: item.qq.allowedChatIds ?? [],
+					ownerIds: item.qq.ownerIds ?? [],
+					adminIds: item.qq.adminIds ?? [],
+					access: {
+						c2c: item.qq.access?.c2c ?? 'allowlist',
+						group: item.qq.access?.group ?? 'allowlist',
+					},
+			  }
+			: { allowedChatIds: [], access: { c2c: 'allowlist', group: 'allowlist' } },
 		wechat: item.wechat
 			? { ...item.wechat, allowedChatIds: item.wechat.allowedChatIds ?? [] }
 			: { allowedChatIds: [] },
@@ -308,7 +360,15 @@ function cloneIntegration(item: BotIntegrationConfig): BotIntegrationConfig {
 						streamingCard: item.feishu.streamingCard ?? true,
 				  }
 				: undefined,
-			qq: item.qq ? { ...item.qq, allowedChatIds: [...(item.qq.allowedChatIds ?? [])] } : undefined,
+			qq: item.qq
+				? {
+						...item.qq,
+						allowedChatIds: [...(item.qq.allowedChatIds ?? [])],
+						ownerIds: [...(item.qq.ownerIds ?? [])],
+						adminIds: [...(item.qq.adminIds ?? [])],
+						access: item.qq.access ? { ...item.qq.access } : undefined,
+				  }
+				: undefined,
 			wechat: item.wechat
 				? { ...item.wechat, allowedChatIds: [...(item.wechat.allowedChatIds ?? [])] }
 				: undefined,
@@ -1050,34 +1110,106 @@ function BotEditorModal(props: BotEditorModalProps) {
 						) : null}
 
 						{draft.platform === 'qq' ? (
-							<div className="ref-settings-bot-grid">
-								<label className="ref-settings-field">
-									<span>{t('settings.bots.field.appId')}</span>
-									<input
-										type="text"
-										value={draft.qq?.appId ?? ''}
-										onChange={(event) =>
-											onChangeDraft({
-												...draft,
-												qq: { ...(draft.qq ?? {}), appId: event.target.value },
-											})
-										}
-										placeholder="102089000"
-									/>
-								</label>
-								<label className="ref-settings-field">
-									<span>{t('settings.bots.field.clientSecret')}</span>
-									<input
-										type="password"
-										value={draft.qq?.clientSecret ?? ''}
-										onChange={(event) =>
-											onChangeDraft({
-												...draft,
-												qq: { ...(draft.qq ?? {}), clientSecret: event.target.value },
-											})
-										}
-									/>
-								</label>
+							<div className="ref-settings-bot-platform-stack">
+								<div className="ref-settings-bot-grid">
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.field.appId')}</span>
+										<input
+											type="text"
+											value={draft.qq?.appId ?? ''}
+											onChange={(event) =>
+												onChangeDraft({
+													...draft,
+													qq: { ...(draft.qq ?? {}), appId: event.target.value },
+												})
+											}
+											placeholder="102089000"
+										/>
+									</label>
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.field.clientSecret')}</span>
+										<input
+											type="password"
+											value={draft.qq?.clientSecret ?? ''}
+											onChange={(event) =>
+												onChangeDraft({
+													...draft,
+													qq: { ...(draft.qq ?? {}), clientSecret: event.target.value },
+												})
+											}
+										/>
+									</label>
+								</div>
+								<div className="ref-settings-bot-grid">
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.qq.access.c2c.label')}</span>
+										<VoidSelect
+											value={draft.qq?.access?.c2c ?? 'allowlist'}
+											onChange={(next) =>
+												onChangeDraft(patchQqAccess(draft, 'c2c', next as QqAccessMode))
+											}
+											options={qqAccessOptions(t)}
+											ariaLabel={t('settings.bots.qq.access.c2c.label')}
+										/>
+										<p className="ref-settings-field-hint">
+											{t('settings.bots.qq.access.c2c.hint')}
+										</p>
+									</label>
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.qq.access.group.label')}</span>
+										<VoidSelect
+											value={draft.qq?.access?.group ?? 'allowlist'}
+											onChange={(next) =>
+												onChangeDraft(patchQqAccess(draft, 'group', next as QqAccessMode))
+											}
+											options={qqAccessOptions(t)}
+											ariaLabel={t('settings.bots.qq.access.group.label')}
+										/>
+										<p className="ref-settings-field-hint">
+											{t('settings.bots.qq.access.group.hint')}
+										</p>
+									</label>
+								</div>
+								{/* info 角色权限（仅模式 A）：写入 bot_meta.ownerIds/adminIds */}
+								<div className="ref-settings-bot-grid">
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.field.ownerIds')}</span>
+										<input
+											type="text"
+											value={commaTextFromList(draft.qq?.ownerIds)}
+											onChange={(event) =>
+												onChangeDraft({
+													...draft,
+													qq: {
+														...(draft.qq ?? {}),
+														ownerIds: commaListFromText(event.target.value),
+													},
+												})
+											}
+											placeholder={t('settings.bots.placeholder.ownerIds')}
+										/>
+									</label>
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.field.adminIds')}</span>
+										<input
+											type="text"
+											value={commaTextFromList(draft.qq?.adminIds)}
+											onChange={(event) =>
+												onChangeDraft({
+													...draft,
+													qq: {
+														...(draft.qq ?? {}),
+														adminIds: commaListFromText(event.target.value),
+													},
+												})
+											}
+											placeholder={t('settings.bots.placeholder.adminIds')}
+										/>
+									</label>
+									<p className="ref-settings-field-hint">
+										{t('settings.bots.hint.qqCommandRoles')}
+									</p>
+								</div>
 							</div>
 						) : null}
 
@@ -1401,6 +1533,17 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 			return;
 		}
 		const next = cloneIntegration(draft);
+		// info 审批转发开启但无角色时保存前提示，避免转发后无人可处理
+		if (next.platform === 'onebot' && next.onebot?.approvalRelayEnabled === true) {
+			const roleCheck = checkApprovalRelayRoles({
+				enabled: true,
+				ownerIds: next.onebot.ownerIds,
+				adminIds: next.onebot.adminIds,
+			});
+			if (!roleCheck.ok && !window.confirm(t('settings.bots.onebot.field.approvalRolesRequired'))) {
+				return;
+			}
+		}
 		// info 微信账号级互斥提示：同一微信号在两端同时登录会互相挤下线，保存前明确告知
 		if (next.platform === 'wechat' && next.enabled !== false && shell) {
 			const confirmed = window.confirm(t('settings.bots.wechat.mutexConfirm'));

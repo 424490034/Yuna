@@ -30,6 +30,10 @@ export interface OneBotEventFrame {
   self_id?: number;
   // info 元事件子类型
   meta_event_type?: string;
+  // info 通知事件子类型（如 group_recall）
+  notice_type?: string;
+  // info 通知操作者 QQ 号（如撤回执行人）
+  operator_id?: number;
   // info 协议端状态快照
   status?: unknown;
 }

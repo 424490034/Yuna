@@ -6,14 +6,17 @@
 
 import { subscribeIdeChatThreadEvents } from '../../../aiRuntime/ide/chat/ideChatThreadEventBus';
 import { outboundChunkCollector } from './OutboundChunkCollector';
-import type { ChannelTurnBridgeDeps } from './channelTurnBridgeCore';
+import {
+  createChannelInteractionRelay,
+  type ChannelTurnBridgeDeps,
+} from './channelTurnBridgeCore';
 
 /** 构造事件桥默认依赖 */
 export function createChannelTurnBridgeDeps(): ChannelTurnBridgeDeps {
   return {
     subscribe: subscribeIdeChatThreadEvents,
-    collectAndSend: (chunks, adapter, chatId) =>
-      outboundChunkCollector.collectAndSend(chunks, adapter, chatId),
+    collectAndSend: (chunks, adapter, chatId, options) =>
+      outboundChunkCollector.collectAndSend(chunks, adapter, chatId, options),
     runChatRpcAction: async (action, args, yunaWinId) => {
       const { runChatRpcAction } = await import('../ideAsync/chatRpc');
       return runChatRpcAction(action, args, yunaWinId);
@@ -25,5 +28,6 @@ export function createChannelTurnBridgeDeps(): ChannelTurnBridgeDeps {
     clearTimer: (handle) => {
       clearTimeout(handle as ReturnType<typeof setTimeout>);
     },
+    relayInteraction: createChannelInteractionRelay(),
   };
 }

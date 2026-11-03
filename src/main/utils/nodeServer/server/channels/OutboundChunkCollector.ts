@@ -155,6 +155,7 @@ class OutboundChunkCollector {
     chunks: StreamChunk[],
     adapter: ChannelAdapter,
     targetChatId: string,
+    options: { suppressVoice?: boolean } = {},
   ): Promise<void> {
     const text = chunks
       .filter((c) => c.type === 'text-delta' && c.textDelta)
@@ -181,6 +182,7 @@ class OutboundChunkCollector {
         externalChatId: targetChatId,
         content: { ...content, text: part },
         isStreaming: false,
+        ...(options.suppressVoice === true ? { suppressVoice: true } : {}),
       });
     }
   }
