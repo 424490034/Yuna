@@ -13,6 +13,7 @@ import {
 import { aiLogger } from '../../../../logger';
 import { assertLatin1Headers } from '../../../../httpHeaderSafety';
 import { ingestAdapterMessage } from '../ChannelIngressBridge';
+import { splitQqMessage } from './qqMessageSplit';
 
 // info QQ Bot WebSocket 操作码
 const OP_DISPATCH = 0;
@@ -183,7 +184,13 @@ export class QqAdapter extends ChannelAdapter {
   // info 发送消息到 QQ chat
   async send(message: OutboundMessage): Promise<ChannelSendResult> {
     const text = 'text' in message.content ? message.content.text : '';
-    const chunks = this.splitMessage(text, this.capabilities.maxMessageLength);
+    // info 结构感知切分：代码块整块不切断，表格按行切，硬切兜底
+    const chunks = splitQqMessage(text, this.capabilities.maxMessageLength);
+    if (chunks.length === 0) {
+      // info 上游已挡空文本，此处兜底告警，不抛错
+      aiLogger.warn(`${LOG_PREFIX} 出站文本为空，跳过发送（chatId=${message.externalChatId}）`);
+      return { externalMessageId: '', internalMessageId: '', sentAt: Date.now() };
+    }
     const replyToMsgId = message.replyToMessageId;
 
     let lastResult: ChannelSendResult = {
@@ -458,21 +465,6 @@ export class QqAdapter extends ChannelAdapter {
     return content.replace(/<@!\d+>/g, '').trim();
   }
 
-  private splitMessage(text: string, maxLength: number): string[] {
-    if (text.length <= maxLength) return [text];
-    const chunks: string[] = [];
-    let start = 0;
-    while (start < text.length) {
-      let end = Math.min(start + maxLength, text.length);
-      if (end < text.length) {
-        while (end > start && (text.charCodeAt(end - 1) & 0xFC00) === 0xDC00) end--;
-      }
-      chunks.push(text.slice(start, end));
-      start = end;
-    }
-    return chunks;
-  }
-
   private async sendToChat(chatId: string, text: string, replyToMsgId?: string): Promise<ChannelSendResult> {
     const [type, id] = chatId.split(':');
     let endpoint: string;
@@ -499,19 +491,24 @@ export class QqAdapter extends ChannelAdapter {
     return { externalMessageId: result.id ?? '', internalMessageId: result.id ?? '', sentAt: Date.now() };
   }
 
+  // info 按 msg_id 精确查找被动回复窗口并分配 seq；窗口失效时降级为普通发送
   private nextPassiveSeq(chatId: string, type: string, msgId: string): number | undefined {
     const key = `${chatId}:${msgId}`;
     const entry = this.passiveReplies.get(key);
-    if (!entry) return undefined;
+    if (!entry) {
+      // info 无入站记录（窗口未建立或已被清理）：不带 msg_id/msg_seq 普通发送
+      aiLogger.warn('QQ 未找到被动回复窗口记录，降级为普通发送', { chatId, msgId });
+      return undefined;
+    }
     const ttl = QQ_PASSIVE_REPLY_TTL[type] ?? QQ_PASSIVE_REPLY_TTL_DEFAULT;
     if (Date.now() - entry.receivedAt > ttl) {
       this.passiveReplies.delete(key);
-      aiLogger.warn('QQ 被动回复窗口已过期，降级为主动推送', { chatId, ttl });
+      aiLogger.warn('QQ 被动回复窗口已过期，降级为普通发送', { chatId, msgId, ttl });
       return undefined;
     }
     if (entry.seq >= QQ_MAX_PASSIVE_REPLIES) {
       this.passiveReplies.delete(key);
-      aiLogger.warn('QQ 被动回复次数已达上限（5次），降级为主动推送', { chatId });
+      aiLogger.warn('QQ 被动回复次数已达上限（5次），降级为普通发送', { chatId, msgId });
       return undefined;
     }
     entry.seq += 1;
