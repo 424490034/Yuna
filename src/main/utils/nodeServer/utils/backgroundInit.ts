@@ -45,6 +45,15 @@ export async function initChannelAdapter(): Promise<void> {
   console.log('[ChannelInit] 渠道管理初始化完成');
 }
 
+// info 自主任务调度器初始化
+export async function initScheduler(): Promise<void> {
+  const { ideSchedulerService } = await import(
+    '../server/scheduler/IdeSchedulerService'
+  );
+  await ideSchedulerService.start();
+  console.log('[SchedulerInit] 自主任务调度器初始化完成');
+}
+
 // info API 网关初始化
 export async function initApiGateway(): Promise<void> {
   const { apiKeyManager } = await import('../server/gateway/ApiKeyManager');

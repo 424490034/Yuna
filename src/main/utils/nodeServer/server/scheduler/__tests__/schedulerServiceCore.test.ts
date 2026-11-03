@@ -8,7 +8,11 @@ import {
   buildTaskView,
   validateTaskInput,
 } from '../schedulerServiceCore';
-import type { SchedulerRunRecord, SchedulerTask } from '../schedulerTypes';
+import type {
+  SchedulerRunRecord,
+  SchedulerSiteId,
+  SchedulerTask,
+} from '../schedulerTypes';
 
 /** 构造任务 */
 function makeTask(patch: Partial<SchedulerTask> = {}): SchedulerTask {
@@ -86,7 +90,7 @@ describe('validateTaskInput', () => {
     const result = validateTaskInput({
       name: '  日报  ',
       times: ['15:00', '10:00', '10:00'],
-      sites: ['zhihu-hot', 'unknown', 'bilibili-hot'],
+      sites: ['zhihu-hot', 'unknown', 'bilibili-hot'] as unknown as SchedulerSiteId[],
       pushTarget: { channelType: 'onebot', accountId: 'acc', externalChatId: 'group:1' },
     });
     expect(result.ok).toBe(true);
