@@ -1,8 +1,11 @@
 /**
  * 词表资源核心
  *
- * 国产四族（qwen / deepseek / kimi / glm）的本地精确计数依赖各官方仓库的 `tokenizer.json`。
- * 该文件体积较大（数 MB 至十余 MB），不入版本库，由 `scripts/build-tokenizer-tables.mjs`
+ * 国产族本地精确计数依赖各官方词表文件：
+ * - qwen / deepseek / glm：官方仓库 `tokenizer.json`（HF tokenizers 格式）；
+ * - kimi：官方 `tiktoken.model`（字节 rank 表，官方不提供 tokenizer.json）。
+ *
+ * 词表体积较大（数 MB 至十余 MB），不入版本库，由 `scripts/build-tokenizer-tables.mjs`
  * 下载并做 SHA-256 校验后落到本地缓存目录；缺表时后端判定为不可用，由计量门面统一降级。
  *
  * 缓存目录解析顺序：环境变量 `YUAN_TOKENIZER_TABLE_DIR` 优先，缺省落在仓库内
@@ -41,7 +44,9 @@ export interface TokenizerTableVerifyResult {
   reason?: string;
 }
 
-/** 表清单：国产四族各一份官方 tokenizer.json，摘要为空表示尚未登记 */
+/** 表清单：国产族各一份官方词表，摘要为空表示尚未登记
+ * （qwen / deepseek / glm 为 HF tokenizer.json；kimi 为官方 tiktoken.model，
+ * 官方不发布 kimi 的 tokenizer.json，kimi 走 kimiBpeCore 字节域 BPE 计数） */
 const TOKENIZER_TABLE_ENTRIES: readonly TokenizerTableEntry[] = [
   {
     family: 'qwen',
@@ -57,9 +62,9 @@ const TOKENIZER_TABLE_ENTRIES: readonly TokenizerTableEntry[] = [
   },
   {
     family: 'kimi',
-    fileName: 'kimi-tokenizer.json',
-    url: 'https://huggingface.co/moonshotai/Kimi-K2-Instruct/resolve/main/tokenizer.json',
-    sha256: '',
+    fileName: 'kimi-tokenizer.model',
+    url: 'https://huggingface.co/moonshotai/Kimi-K2-Instruct/resolve/main/tiktoken.model',
+    sha256: 'b6c497a7469b33ced9c38afb1ad6e47f03f5e5dc05f15930799210ec050c5103',
   },
   {
     family: 'glm',

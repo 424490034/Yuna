@@ -23,7 +23,6 @@ import {
   verifyTokenizerTable,
   writeCachedTokenizerTable,
 } from '../tokenizerTableCore';
-import type { TokenizerFamily } from '../tokenizerTypes';
 
 /** 词表目录环境变量名 */
 const TABLE_DIR_ENV = 'YUAN_TOKENIZER_TABLE_DIR';
@@ -86,12 +85,17 @@ describe('listTokenizerTableEntries · 表清单', () => {
     ]);
   });
 
-  it('每条表项都带下载地址与文件名', () => {
+  it('每条表项都带下载地址与文件名（kimi 为 tiktoken.model，其余为 tokenizer.json）', () => {
     for (const entry of listTokenizerTableEntries()) {
       expect(entry.url.startsWith('https://huggingface.co/')).toBe(true);
-      expect(entry.url.endsWith('/tokenizer.json')).toBe(true);
-      expect(entry.fileName.endsWith('-tokenizer.json')).toBe(true);
       expect(entry.fileName).toContain(entry.family);
+      if (entry.family === 'kimi') {
+        expect(entry.url.endsWith('/tiktoken.model')).toBe(true);
+        expect(entry.fileName).toBe('kimi-tokenizer.model');
+      } else {
+        expect(entry.url.endsWith('/tokenizer.json')).toBe(true);
+        expect(entry.fileName.endsWith('-tokenizer.json')).toBe(true);
+      }
     }
   });
 
@@ -105,10 +109,10 @@ describe('listTokenizerTableEntries · 表清单', () => {
 describe('resolveTokenizerTablePath · 表路径解析', () => {
   it('已登记族返回缓存目录内的绝对路径', () => {
     process.env[TABLE_DIR_ENV] = workDir;
-    for (const family of ['qwen', 'deepseek', 'kimi', 'glm'] as TokenizerFamily[]) {
-      const filePath = resolveTokenizerTablePath(family);
-      expect(filePath).toBe(path.join(path.resolve(workDir), `${family}-tokenizer.json`));
-    }
+    expect(resolveTokenizerTablePath('qwen')).toBe(path.join(path.resolve(workDir), 'qwen-tokenizer.json'));
+    expect(resolveTokenizerTablePath('deepseek')).toBe(path.join(path.resolve(workDir), 'deepseek-tokenizer.json'));
+    expect(resolveTokenizerTablePath('kimi')).toBe(path.join(path.resolve(workDir), 'kimi-tokenizer.model'));
+    expect(resolveTokenizerTablePath('glm')).toBe(path.join(path.resolve(workDir), 'glm-tokenizer.json'));
   });
 
   it('未登记族返回 null', () => {

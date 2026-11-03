@@ -66,6 +66,7 @@
     "uv:download": "node scripts/download-binaries.js",
     "agent-browser:download": "node scripts/download-bundled-agent-browser.mjs",
     "binaries:download": "node scripts/download-binaries.js",
+    "tokenizer:tables": "node scripts/build-tokenizer-tables.mjs",
     "download:binaries": "node scripts/download-binaries.js && pnpm run install:exe",
     "prepackage": "node scripts/patch-electron-builder.cjs && node scripts/patch-nsis-win.mjs",
     "package": "node scripts/package-timer.mjs",

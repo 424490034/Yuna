@@ -3,7 +3,8 @@
  *
  * 五级路由口径：
  * - OpenAI 族 → 本地精确（`gpt-tokenizer`，词表随包分发，零网络）
- * - 国产四族（qwen / deepseek / kimi / glm）→ 本地精确（HF 官方 `tokenizer.json`）
+ * - 国产族 → 本地精确：qwen / deepseek / glm 走 HF `tokenizer.json`；
+ *   kimi 走字节域 BPE（`kimi-byte-bpe`，官方仅发布 tiktoken.model）
  * - Claude 族 → 官方 `count_tokens` 端点（按需联网），本地近似兜底
  * - 未知族 → 校准层（保守估算，不做乐观假设）
  *
@@ -100,7 +101,7 @@ const ROUTE_TABLE: Record<
   },
   kimi: {
     level: 'local-hf-exact',
-    backendId: 'hf-tokenizers',
+    backendId: 'kimi-byte-bpe',
     tableId: 'kimi',
     requiresNetwork: false,
     fallbackLevels: ['local-approx', 'calibrated'],
