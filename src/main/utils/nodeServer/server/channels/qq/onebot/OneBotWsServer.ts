@@ -157,8 +157,18 @@ export function createOneBotWsServer(options: OneBotWsServerOptions): OneBotWsSe
         reject(error);
       };
       server.once('error', onError);
+      // info 持久错误日志监听（listening 后 onError 移除，防止 error 事件变 uncaught）
+      server.on('error', (error) => {
+        log('error', `WS 服务端运行期错误: ${String(error)}`);
+      });
       server.once('listening', () => {
         server.off('error', onError);
+        // info stop 已介入时立即放弃监听，不赋运行态、不产生孤儿端口
+        if (stopped) {
+          server.close();
+          reject(new Error('服务端已停止'));
+          return;
+        }
         wss = server;
         boundPort = (server.address() as { port: number }).port;
         listening = true;
@@ -170,13 +180,18 @@ export function createOneBotWsServer(options: OneBotWsServerOptions): OneBotWsSe
         if (options.accessToken) {
           const header = request.headers.authorization ?? '';
           if (header !== `Bearer ${options.accessToken}`) {
+            // info 4001 拒绝 socket 挂 error 监听，防关闭握手期协议违规帧 uncaught
+            socket.on('error', () => {
+              log('warn', '被拒绝连接的 socket 发生错误');
+            });
             socket.close(CLOSE_CODE_UNAUTHORIZED, 'accessToken 校验失败');
             return;
           }
         }
-        // info 单连接托管：新连接顶替旧连接
+        // info 单连接托管：新连接顶替旧连接，旧挂起动作立即以顶替原因失败
         if (client && client.readyState === WebSocketCtor.OPEN) {
           log('warn', '新协议端接入，顶替旧连接');
+          rejectAllPending('协议端被新连接顶替');
           client.close(4000, '被新连接顶替');
         }
         client = socket;
@@ -197,8 +212,11 @@ export function createOneBotWsServer(options: OneBotWsServerOptions): OneBotWsSe
   }
 
   return {
-    // info 启动监听（含端口占用退避重试）
+    // info 启动监听（含端口占用退避重试，重复 start 直接拒绝）
     async start(): Promise<void> {
+      if (listening) {
+        throw new Error('服务端已在监听中，不可重复启动');
+      }
       stopped = false;
       await bindWithRetry(0);
     },

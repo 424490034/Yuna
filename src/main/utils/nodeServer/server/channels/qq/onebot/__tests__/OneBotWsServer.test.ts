@@ -121,4 +121,45 @@ describe('OneBotWsServer', () => {
     expect(server.isClientConnected()).toBe(false);
     await server.stop();
   });
+
+  it('listening 前调用 stop，监听完成后不产生孤儿端口且可重新 start', async () => {
+    const logger = jest.fn();
+    server = createOneBotWsServer({ port: 0, onEvent: () => undefined, logger });
+    // info 不等待 start 完成，制造 stop 与 in-flight start 竞态
+    const starting = server.start();
+    await server.stop();
+    // info 被中止的 start 以「已停止」拒绝，且未赋任何运行态
+    await expect(starting).rejects.toThrow('已停止');
+    // info 停止后重新 start 应正常可用（无孤儿端口占用）
+    server = createOneBotWsServer({ port: 0, onEvent: () => undefined });
+    await server.start();
+    expect(server.isClientConnected()).toBe(false);
+    expect(server.listening).toBe(true);
+    await server.stop();
+  });
+
+  it('已监听时重复 start 抛出可读错误', async () => {
+    server = createOneBotWsServer({ port: 0, onEvent: () => undefined });
+    await server.start();
+    await expect(server.start()).rejects.toThrow('已在监听中');
+  });
+
+  it('新连接顶替旧连接时旧挂起动作立即 reject 且错误含顶替原因', async () => {
+    server = createOneBotWsServer({ port: 0, onEvent: () => undefined });
+    await server.start();
+    port = (server as unknown as { boundPort: number }).boundPort;
+    // info 客户端 A 接入并挂起动作
+    const clientA = new WebSocket(`ws://127.0.0.1:${port}`);
+    await new Promise((resolve) => clientA.once('open', resolve));
+    // info 顶替发生后 A 的挂起动作应立即 reject 而非等满超时
+    const pending = server.sendAction('send_private_msg', { user_id: 1, message: [] });
+    // info 先挂断言再触发顶替，避免 unhandled rejection 时序
+    const assertion = expect(pending).rejects.toThrow('顶替');
+    // info 客户端 B 接入顶替 A
+    const clientB = new WebSocket(`ws://127.0.0.1:${port}`);
+    await new Promise((resolve) => clientB.once('open', resolve));
+    await assertion;
+    clientA.close();
+    clientB.close();
+  });
 });
