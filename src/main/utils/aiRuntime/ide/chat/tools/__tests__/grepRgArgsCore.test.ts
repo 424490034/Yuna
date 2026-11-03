@@ -10,6 +10,7 @@ import {
   resolveGrepPathForRoot,
   splitGrepPathList,
 } from '../grepRgArgsCore';
+import { DEFAULT_SEARCH_SETTINGS } from '../../../../../../../shared/ide/searchSettings';
 
 describe('collectExplicitFileTargets', () => {
   it('仅返回显式文件目标（剥离选择器/排除目录与 glob）', () => {
@@ -177,5 +178,79 @@ describe('resolveGrepPathForRoot 与 buildGrepRgSearchParams 组合（多根寻�
     const { rg, selectors } = buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: rel ?? '' });
     expect(rg.pathGlobs).toEqual(['src/a.ts']);
     expect(selectors).toEqual([{ path: 'src/a.ts', ranges: [{ startLine: 50, endLine: 100 }] }]);
+  });
+});
+
+describe('buildGrepRgSearchParams 用户搜索设置', () => {
+  it('过滤/忽略/符号链接/编码/文件大小上限取用户设置', () => {
+    const { rg } = buildGrepRgSearchParams({
+      root: '/w',
+      pattern: 'x',
+      gitignore: true,
+      searchSettings: {
+        ...DEFAULT_SEARCH_SETTINGS,
+        searchExclude: ['**/dist'],
+        filesExclude: ['**/out'],
+        useIgnoreFiles: false,
+        respectGitIgnore: true,
+        useGlobalIgnoreFiles: true,
+        useParentIgnoreFiles: true,
+        followSymlinks: true,
+        encoding: 'gbk',
+        maxFileSizeMb: 1,
+        smartCase: false,
+        aiUseIdeSearchSettings: true,
+      },
+    });
+    expect(rg.exclude).toEqual(expect.arrayContaining(['**/dist', '**/out', '**/node_modules']));
+    expect(rg.respectGitIgnore).toBe(false);
+    expect(rg.respectGlobalIgnore).toBe(true);
+    expect(rg.respectParentIgnore).toBe(true);
+    expect(rg.followSymlinks).toBe(true);
+    expect(rg.encoding).toBe('gbk');
+    expect(rg.maxFileSize).toBe(1024 * 1024);
+    expect(rg.smartCase).toBe(false);
+  });
+
+  it('关闭使用排除设置时仅保留兜底排除', () => {
+    const { rg } = buildGrepRgSearchParams({
+      root: '/w',
+      pattern: 'x',
+      searchSettings: {
+        ...DEFAULT_SEARCH_SETTINGS,
+        respectExcludeSettings: false,
+        searchExclude: ['**/dist'],
+        filesExclude: ['**/out'],
+        aiUseIdeSearchSettings: true,
+      },
+    });
+    expect(rg.exclude).not.toContain('**/dist');
+    expect(rg.exclude).not.toContain('**/out');
+    expect(rg.exclude).toEqual(expect.arrayContaining(['**/node_modules', '**/.git']));
+  });
+
+  it('关闭继承开关时使用 oh-my-pi 宽口径默认范围', () => {
+    const { rg } = buildGrepRgSearchParams({
+      root: '/w',
+      pattern: 'x',
+      gitignore: false,
+      searchSettings: {
+        ...DEFAULT_SEARCH_SETTINGS,
+        aiUseIdeSearchSettings: false,
+        searchExclude: ['**/dist'],
+        filesExclude: ['**/out'],
+        useIgnoreFiles: false,
+        respectGitIgnore: false,
+        useGlobalIgnoreFiles: false,
+        useParentIgnoreFiles: false,
+        followSymlinks: true,
+      },
+    });
+    expect(rg.exclude).toEqual(['**/.git', '**/node_modules']);
+    expect(rg.respectGitIgnore).toBe(true);
+    expect(rg.respectGlobalIgnore).toBe(true);
+    expect(rg.respectParentIgnore).toBe(true);
+    expect(rg.followSymlinks).toBe(false);
+    expect(rg.smartCase).toBe(false);
   });
 });

@@ -13,6 +13,7 @@ import {
 	writeSegmentsToRoot,
 } from '../../utils/composerRichDom';
 import { segmentsToWireText } from '../../utils/composerSegments';
+import { readLocal, resetLocalStoreForTests } from '../../utils/localStore';
 
 // info fileTypeIcon 模块依赖 react-dom/server（当前测试环境缺 MessageChannel），与键派生保真契约无关，替换为占位
 jest.mock('../../components/common/fileTypeIcons', () => ({
@@ -39,7 +40,7 @@ function keyOf(parts: UserMessagePart[]): string {
 
 describe('useComposerInputHistory 浏览状态机', () => {
 	beforeEach(() => {
-		window.localStorage.clear();
+		resetLocalStoreForTests();
 	});
 
 	it('历史为空时 browse 返回 null（无可切换）', () => {
@@ -180,9 +181,9 @@ describe('useComposerInputHistory 浏览状态机', () => {
 			result.current.clear();
 		});
 		expect(result.current.browse(1)).toBeNull();
-		// 持久化存储已清空（store 库序列化为 JSON，空数组为 "[]"）
-		const stored = window.localStorage.getItem('yuna.composerInputHistoryV2');
-		expect(stored === null || stored === '[]').toBe(true);
+		// 持久化存储已清空（空数组或未写入）
+		const stored = readLocal<unknown[]>('yuna.composerInputHistoryV2');
+		expect(stored === undefined || stored.length === 0).toBe(true);
 	});
 
 	it('跨实例清除：另一 hook 实例浏览前重建栈（模块级 epoch）', () => {
@@ -221,16 +222,16 @@ describe('useComposerInputHistory 浏览状态机', () => {
 
 describe('useComposerInputHistory 草稿暂存（rememberDraft）', () => {
 	beforeEach(() => {
-		window.localStorage.clear();
+		resetLocalStoreForTests();
 	});
 
-	it('草稿可被 ↑ 召回，且不写入 localStorage', () => {
+	it('草稿可被 ↑ 召回，且不写入偏好存储', () => {
 		const { result } = renderHook(() => useComposerInputHistory());
 		act(() => {
 			result.current.rememberDraft(textParts('未发送草稿'));
 		});
 		expect(textOf(result.current.browse(1)?.parts)).toBe('未发送草稿');
-		expect(window.localStorage.getItem('yuna.composerInputHistoryV2')).toBeNull();
+		expect(readLocal('yuna.composerInputHistoryV2')).toBeUndefined();
 	});
 
 	it('连续重复草稿不入栈', () => {
@@ -311,7 +312,7 @@ describe('useComposerInputHistory 草稿暂存（rememberDraft）', () => {
 
 describe('useComposerInputHistory 键派生保真（DOM 往返）', () => {
 	beforeEach(() => {
-		window.localStorage.clear();
+		resetLocalStoreForTests();
 	});
 
 	it('浏览写回经 DOM 往返后 wire 键与命中键严格一致（含 chip 相邻组合）', () => {

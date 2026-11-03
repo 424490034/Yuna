@@ -5,6 +5,7 @@ import { normalizeWorkspaceRelPathForMatch } from '../../utils/agentFileChangesF
 import type { AgentTurnFileChanges } from '../../utils/agentTurnFileChanges';
 import { AgentAiChangesDiffSection, type AgentAiChangesDiffSettings } from './AgentAiChangesDiffSection';
 import { AgentAiChangesFileTree } from './AgentAiChangesFileTree';
+import { readLocal, writeLocal } from '../../utils/localStore';
 
 /** diff 视图设置持久化键 */
 const DIFF_SETTINGS_STORAGE_KEY = 'yuna.aiChanges.diffSettings';
@@ -12,9 +13,9 @@ const DIFF_SETTINGS_STORAGE_KEY = 'yuna.aiChanges.diffSettings';
 /** 读取持久化的 diff 视图设置（缺省：双栏 + 不忽略空白 + 不换行） */
 function loadDiffSettings(): AgentAiChangesDiffSettings {
 	try {
-		const raw = window.localStorage.getItem(DIFF_SETTINGS_STORAGE_KEY);
-		if (raw) {
-			const parsed = JSON.parse(raw) as Partial<AgentAiChangesDiffSettings>;
+		const raw = readLocal<unknown>(DIFF_SETTINGS_STORAGE_KEY);
+		if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+			const parsed = raw as Partial<AgentAiChangesDiffSettings>;
 			return {
 				renderSideBySide: parsed.renderSideBySide !== false,
 				ignoreTrimWhitespace: parsed.ignoreTrimWhitespace === true,
@@ -86,11 +87,7 @@ export function AgentAiChangesPanel({
 	const patchDiffSettings = useCallback((patch: Partial<AgentAiChangesDiffSettings>) => {
 		setDiffSettings((prev) => {
 			const next = { ...prev, ...patch };
-			try {
-				window.localStorage.setItem(DIFF_SETTINGS_STORAGE_KEY, JSON.stringify(next));
-			} catch {
-				/* 持久化失败不影响会话内使用 */
-			}
+			writeLocal(DIFF_SETTINGS_STORAGE_KEY, next);
 			return next;
 		});
 	}, []);

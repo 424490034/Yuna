@@ -31,6 +31,7 @@ import locale from 'antd/lib/locale/zh_CN';
 import store from './src/reducers';
 import { Provider } from 'react-redux';
 import './setupAxios';
+import { hydrateLocalStore } from './packages/ide/src/features/yuna/utils/localStore';
 import { UserLayoutConfigProvider } from './src/providers/Layout/userLayoutConfig';
 import 'animate.css';
 import 'dayjs/locale/zh-cn';
@@ -64,6 +65,8 @@ function renderApp(App: React.ComponentType): void {
 // info 异步引导：主应用界面固定简体中文，先加载 Monaco 官方中文语言包（编辑器右键菜单等内置 UI 汉化），
 // 再动态导入 App 渲染，保证语言包先于 monaco 模块求值
 void (async () => {
+  // info 嵌入 Yuna 面板与 IDE 窗口共用主进程偏好；非阻塞水合，App 加载期间完成
+  void hydrateLocalStore();
   await import('monaco-editor/esm/nls.messages.zh-cn.js');
   const { default: App } = await import('./App');
   renderApp(App);

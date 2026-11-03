@@ -157,21 +157,11 @@ const getPlatformElectron = (): PlatformElectronApi | null => {
   );
 };
 
-/** 浏览器配置 localStorage 兜底键 */
-const BROWSER_CONFIG_LOCAL_KEY = 'yuna-browser-config';
+/** 浏览器配置内存兜底（浏览器 mock 模式无后端持久化） */
+let browserConfigMemory: Partial<BrowserSidebarSettingsConfig> = {};
 
-/** 读取浏览器配置（Electron 走 electron-store 持久化，浏览器模式回落 localStorage） */
+/** 读取浏览器配置（Electron 走 electron-store 持久化，浏览器模式回落内存） */
 const readBrowserConfig = (): Partial<BrowserSidebarSettingsConfig> => {
-  const readLocal = (): Partial<BrowserSidebarSettingsConfig> => {
-    try {
-      const raw = window.localStorage.getItem(BROWSER_CONFIG_LOCAL_KEY);
-      return raw
-        ? (JSON.parse(raw) as Partial<BrowserSidebarSettingsConfig>)
-        : {};
-    } catch {
-      return {};
-    }
-  };
   const electron = getPlatformElectron();
   if (electron?.store?.get) {
     try {
@@ -183,13 +173,13 @@ const readBrowserConfig = (): Partial<BrowserSidebarSettingsConfig> => {
       }
       return {};
     } catch {
-      return readLocal();
+      return { ...browserConfigMemory };
     }
   }
-  return readLocal();
+  return { ...browserConfigMemory };
 };
 
-/** 写入浏览器配置（Electron 走 electron-store，浏览器模式回落 localStorage） */
+/** 写入浏览器配置（Electron 走 electron-store，浏览器模式回落内存） */
 const writeBrowserConfig = (
   config: Partial<BrowserSidebarSettingsConfig>,
 ): void => {
@@ -199,17 +189,10 @@ const writeBrowserConfig = (
       electron.store.set(StoreStorageKey.YunaBrowserConfigStore, config);
       return;
     } catch {
-      /* fallthrough 到 localStorage */
+      /* fallthrough 到内存 */
     }
   }
-  try {
-    window.localStorage.setItem(
-      BROWSER_CONFIG_LOCAL_KEY,
-      JSON.stringify(config),
-    );
-  } catch {
-    /* ignore */
-  }
+  browserConfigMemory = { ...config };
 };
 
 /** 读取本窗口身份（主进程创建窗口时写入 URL query 的 yunaWinId） */

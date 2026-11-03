@@ -11,11 +11,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { runRgSearchStreaming } from '../../../../nodeServer/server/ideAsync/searchRgCore';
-import {
-  DEFAULT_FILES_EXCLUDE,
-  DEFAULT_SEARCH_EXCLUDE,
-  mergeExcludePatterns,
-} from '../../../../nodeServer/server/ideAsync/searchExcludeDefaults';
+import { DEFAULT_SEARCH_SETTINGS, toMaxFileSizeBytes, type SearchSettings } from '../../../../../../shared/ide/searchSettings';
+import { resolveAiRetrievalScope } from './aiRetrievalScopeCore';
 import { GREP_RG_MAX_FILES_SCANNED } from './grepRgArgsCore';
 import {
   countOccurrences,
@@ -72,6 +69,8 @@ export interface FindSearchInput {
   extraKeywords?: readonly string[];
   /** 检索范围：单个目录或文件（缺省为工作区根） */
   scopePath?: string;
+  /** 用户搜索设置（排除项/忽略文件/符号链接/编码/文件大小上限） */
+  searchSettings?: SearchSettings;
   /** 取消信号 */
   signal?: AbortSignal;
 }
@@ -220,6 +219,8 @@ async function scanKeywordCounts(args: {
   pathGlobs?: string[];
   /** 关键词列表 */
   keywords: readonly string[];
+  /** 用户搜索设置 */
+  settings: SearchSettings;
   /** 取消信号 */
   signal: AbortSignal;
 }): Promise<{
@@ -235,6 +236,12 @@ async function scanKeywordCounts(args: {
   let truncated = false;
   const pattern = args.keywords.map(escapeRegexLiteral).join('|');
 
+  const scope = resolveAiRetrievalScope(args.settings);
+  const userMaxFileBytes = toMaxFileSizeBytes(scope.maxFileSizeMb);
+  const maxFileSize =
+    userMaxFileBytes === undefined
+      ? FIND_FILE_MAX_BYTES
+      : Math.min(userMaxFileBytes, FIND_FILE_MAX_BYTES);
   const result = await runRgSearchStreaming(
     {
       directory: args.directory,
@@ -242,11 +249,15 @@ async function scanKeywordCounts(args: {
       isRegex: true,
       matchCase: false,
       smartCase: false,
-      includeHidden: false,
-      respectGitIgnore: true,
+      includeHidden: scope.includeHidden,
+      respectGitIgnore: scope.respectGitIgnore,
+      respectGlobalIgnore: scope.respectGlobalIgnore,
+      respectParentIgnore: scope.respectParentIgnore,
+      followSymlinks: scope.followSymlinks,
+      encoding: scope.encoding,
       ...(args.pathGlobs ? { pathGlobs: args.pathGlobs } : {}),
-      exclude: mergeExcludePatterns(DEFAULT_SEARCH_EXCLUDE, DEFAULT_FILES_EXCLUDE),
-      maxFileSize: FIND_FILE_MAX_BYTES,
+      exclude: scope.exclude,
+      maxFileSize,
       maxResults: FIND_SCAN_LINE_CAP,
       maxFilesScanned: GREP_RG_MAX_FILES_SCANNED,
     },
@@ -291,6 +302,7 @@ function normalizeByMax(values: readonly number[]): number {
  */
 export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
   const startedAt = Date.now();
+  const settings = input.searchSettings ?? DEFAULT_SEARCH_SETTINGS;
   const keywords = findKeywords(input.query, input.extraKeywords ?? []);
   const baseStats: FindStats = {
     filesScanned: 0,
@@ -331,6 +343,7 @@ export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
       directory: scope.directory,
       ...(scope.pathGlobs ? { pathGlobs: scope.pathGlobs } : {}),
       keywords,
+      settings,
       signal: controller.signal,
     });
 

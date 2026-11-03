@@ -1,7 +1,7 @@
 /**
  * 开机动画运行器
  *
- * 职责：读取启动偏好（localStorage 快照，先于 settings:get）→ 按注册表装配动画 →
+ * 职责：读取启动偏好（主进程偏好快照，先于 settings:get）→ 按注册表装配动画 →
  * App 挂载后两段式淡出（内容先淡、背景后淡）→ 移除宿主。
  * 看门狗保证任何异常下动画都不会锁死界面；Esc/点击可跳过。
  */
@@ -14,6 +14,7 @@ import {
 	type BootVideoAnimationDefinition,
 } from '../bootAnims/types';
 import { findBootAnimation } from '../bootAnims/registry';
+import { readLocal, writeLocal } from './localStore';
 
 /** 启动偏好存储键（与设置持久化 ui.bootAnimation 同源） */
 export const BOOT_ANIM_STORAGE_KEY = 'yuna:boot-anim-v1';
@@ -65,13 +66,13 @@ export const DEFAULT_BOOT_ANIM_PREFERENCE: BootAnimPreference = {
 };
 
 /**
- * 读取启动偏好（localStorage；缺省/损坏回落默认值）
+ * 读取启动偏好（主进程偏好存储；缺省/损坏回落默认值）
  */
 export function readBootAnimPreference(): BootAnimPreference {
 	try {
-		const raw = window.localStorage.getItem(BOOT_ANIM_STORAGE_KEY);
-		if (!raw) return DEFAULT_BOOT_ANIM_PREFERENCE;
-		const parsed = JSON.parse(raw) as Partial<BootAnimPreference>;
+		const raw = readLocal<unknown>(BOOT_ANIM_STORAGE_KEY);
+		if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return DEFAULT_BOOT_ANIM_PREFERENCE;
+		const parsed = raw as Partial<BootAnimPreference>;
 		const mode: BootAnimationMode = parsed.mode === 'full' ? 'full' : 'simple';
 		return {
 			disabled: parsed.disabled === true,
@@ -89,11 +90,7 @@ export function readBootAnimPreference(): BootAnimPreference {
  * 写入启动偏好（设置面板调用；幂等键校验在注册表完成）
  */
 export function writeBootAnimPreference(pref: BootAnimPreference): void {
-	try {
-		window.localStorage.setItem(BOOT_ANIM_STORAGE_KEY, JSON.stringify(pref));
-	} catch {
-		/* 隐私模式：选择不持久化 */
-	}
+	writeLocal(BOOT_ANIM_STORAGE_KEY, pref);
 }
 
 /** 运行中的动画记录 */
@@ -127,7 +124,7 @@ function finish(liveAnim: LiveBootAnim): void {
 }
 /**
  * 挂载并播放开机动画
- * @param preference 启动偏好（缺省读取 localStorage）
+ * @param preference 启动偏好（缺省读取主进程偏好存储）
  * @returns disposer（立即移除动画，不等淡出；测试/热重载用）
  */
 export function mountBootAnimation(preference?: BootAnimPreference): (() => void) | null {

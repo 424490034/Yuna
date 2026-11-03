@@ -18,11 +18,15 @@ import { readIdeRootForWindow, readWindowRootEntry, buildFoldersForWindowEntry }
 import {
 	ALWAYS_ON_EXCLUDES,
 	DEFAULT_FILES_EXCLUDE,
-	DEFAULT_MAX_SEARCH_RESULTS,
 	DEFAULT_SEARCH_EXCLUDE,
 	mergeExcludePatterns,
 } from './searchExcludeDefaults';
 import { MAIN_ROOT_KEY } from '../../types/ide/workspaceFolders';
+import {
+	readSearchSettingsFromPreferences,
+	resolveMaxFileSizeBytes,
+	resolveRespectGitIgnore,
+} from './searchSettingsCore';
 
 /** RPC 请求/响应形状 */
 export type IdeContentSearchReq = { action?: string; args?: unknown[] };
@@ -260,6 +264,10 @@ function asRecord(value: unknown): Record<string, unknown> {
 /** 组装搜索选项（payload → RgSearchParams 兼容形状） */
 function buildOptions(payload: Record<string, unknown>): ContentSearchOptions {
 	const raw = payload as unknown as ContentSearchOptions;
+	// info 缺省字段回落主进程用户搜索设置（渲染层面板入参优先，主进程兜底同源）
+	const settings = readSearchSettingsFromPreferences();
+	const pickBoolean = (value: unknown, fallback: boolean): boolean =>
+		typeof value === 'boolean' ? value : fallback;
 	return {
 		query: String(raw.query ?? ''),
 		matchCase: raw.matchCase === true,
@@ -268,18 +276,30 @@ function buildOptions(payload: Record<string, unknown>): ContentSearchOptions {
 		preserveCase: raw.preserveCase === true,
 		include: Array.isArray(raw.include) ? raw.include.map(String) : [],
 		exclude: Array.isArray(raw.exclude) ? raw.exclude.map(String) : [],
-		searchExclude: Array.isArray(raw.searchExclude) ? raw.searchExclude.map(String) : [],
-		filesExclude: Array.isArray(raw.filesExclude) ? raw.filesExclude.map(String) : [],
-		respectGitIgnore: raw.respectGitIgnore !== false,
-		respectExcludeSettings: raw.respectExcludeSettings !== false,
-		respectGlobalIgnore: raw.respectGlobalIgnore === true,
-		respectParentIgnore: raw.respectParentIgnore === true,
-		followSymlinks: raw.followSymlinks !== false,
-		smartCase: raw.smartCase !== false,
-		encoding: typeof raw.encoding === 'string' && raw.encoding.trim() ? raw.encoding.trim() : 'utf8',
+		searchExclude: Array.isArray(raw.searchExclude) ? raw.searchExclude.map(String) : settings.searchExclude,
+		filesExclude: Array.isArray(raw.filesExclude) ? raw.filesExclude.map(String) : settings.filesExclude,
+		respectGitIgnore: pickBoolean(raw.respectGitIgnore, resolveRespectGitIgnore(settings)),
+		respectExcludeSettings: pickBoolean(raw.respectExcludeSettings, settings.respectExcludeSettings),
+		respectGlobalIgnore: pickBoolean(raw.respectGlobalIgnore, settings.useGlobalIgnoreFiles),
+		respectParentIgnore: pickBoolean(raw.respectParentIgnore, settings.useParentIgnoreFiles),
+		followSymlinks: pickBoolean(raw.followSymlinks, settings.followSymlinks),
+		smartCase: pickBoolean(raw.smartCase, settings.smartCase),
+		encoding:
+			typeof raw.encoding === 'string' && raw.encoding.trim()
+				? raw.encoding.trim()
+				: settings.encoding,
 		contextLines: typeof raw.contextLines === 'number' ? raw.contextLines : 0,
-		maxFileSize: typeof raw.maxFileSize === 'number' ? raw.maxFileSize : DEFAULT_MAX_FILE_SIZE,
-		maxResults: typeof raw.maxResults === 'number' && raw.maxResults > 0 ? raw.maxResults : DEFAULT_MAX_SEARCH_RESULTS,
+		maxFileSize:
+			typeof raw.maxFileSize === 'number'
+				? raw.maxFileSize
+				: resolveMaxFileSizeBytes(settings, DEFAULT_MAX_FILE_SIZE),
+		// info 用户选择不限量（null）时保持 undefined，交给 rg 不设上限
+		maxResults:
+			typeof raw.maxResults === 'number' && raw.maxResults > 0
+				? raw.maxResults
+				: settings.maxResults === null
+					? undefined
+					: settings.maxResults,
 		rootKeys: Array.isArray(raw.rootKeys) ? raw.rootKeys.map(String) : undefined,
 		dirScope: raw.dirScope && typeof raw.dirScope === 'object' ? (raw.dirScope as ContentSearchOptions['dirScope']) : undefined,
 	};

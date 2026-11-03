@@ -114,6 +114,15 @@ export function SettingsSearchPanel() {
 			<div className="ref-settings-agent-card-title">{t('settings.search.title')}</div>
 			<p className="ref-settings-agent-card-desc">{t('settings.search.desc')}</p>
 
+			{/* AI 检索继承开关：关闭时使用内置默认检索范围 */}
+			<ToggleRow
+				id="search-ai-use-ide-settings"
+				label={t('settings.search.aiUseIdeSearchSettings')}
+				checked={settings.aiUseIdeSearchSettings}
+				onChange={(v) => patch({ aiUseIdeSearchSettings: v })}
+			/>
+			<p className="ref-settings-agent-card-desc">{t('settings.search.aiUseIdeSearchSettingsHint')}</p>
+
 			{/* 排除规则：两套 glob 独立编辑 */}
 			<div className="ref-settings-search-field">
 				<label className="ref-settings-git-label" htmlFor="search-exclude">

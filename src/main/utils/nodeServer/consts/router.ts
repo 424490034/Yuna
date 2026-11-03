@@ -1225,6 +1225,8 @@ export enum NodeIPCServerUrl {
   IdeBrowserRpc = '/ide/browser/rpc',
   // info IDE 应用设置读写（语言/配色/编辑器等，独立窗口共享）
   IdeSettingsRpc = '/ide/settings/rpc',
+  // info IDE 通用偏好键值（原渲染层 localStorage 迁移目标）
+  IdePreferencesRpc = '/ide/preferences/rpc',
   // info IDE 内置 agent 对话 RPC（线程管理 + 流式对话派发）
   IdeChatRpc = '/ide/chat/rpc',
   // info internal-URL 补全 RPC（scheme 列表 + 单 scheme 候选）

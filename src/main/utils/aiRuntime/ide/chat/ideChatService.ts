@@ -659,6 +659,7 @@ import {
 } from './tools/fuzzyEditCore';
 import { createBoundedCollector, suggestPathsForLiteralPattern } from './tools/searchIntegration';
 import { runRgSearchStreaming, type RgSearchMatch, type RgSearchRunStats } from '../../../nodeServer/server/ideAsync/searchRgCore';
+import { readSearchSettingsFromPreferences } from '../../../nodeServer/server/ideAsync/searchSettingsCore';
 // info 特性上下文轮次注入块（信封解析结果落地到本轮上下文）
 import { buildFeatureTurnContextBlock } from '../../../nodeServer/server/ideAsync/featureRouting';
 import type { FeatureContext, FeatureType } from '../../../nodeServer/server/ideAsync/featureEnvelope';
@@ -666,6 +667,8 @@ import { buildGrepRgSearchParams, collectExplicitFileTargets, GREP_RG_MAX_FILE_B
 // info 语义检索（find）：描述行为 → 候选文件 + 行区间，实时扫描不建索引
 import { runFind } from './tools/findToolCore';
 import { defaultGrepPathProbe, defaultPathInputContext, resolveGrepPathInput } from './tools/grepPathResolve';
+import { filterPathsByExcludePatterns } from './tools/searchPathFilterCore';
+import { resolveAiRetrievalScope } from './tools/aiRetrievalScopeCore';
 import { selectGrepMatches } from './tools/grepRgSelectCore';
 import { renderGrepSelection } from './tools/grepRgRenderCore';
 import { isLineInRanges, splitPathSelector, type LineRange } from './tools/grepSelectorCore';
@@ -6085,11 +6088,19 @@ export async function buildIdeToolSet(
         const effectivePattern = scopeDir
           ? `${scopeDir}/${input.pattern}`
           : input.pattern;
+        // info 用户排除设置生效：glob 候选同样剔除 search.exclude / files.exclude
+        const globExcludePatterns = resolveAiRetrievalScope(
+          readSearchSettingsFromPreferences(),
+        ).exclude;
         // info 每根独立过滤（根内字典序）：窗口按根生效，参考根不因主根命中过多被挤出
         const perRootMatches = candidateGroups.map((group) =>
-          filterGlobMatchesAll(group, effectivePattern, {
-            caseInsensitive: process.platform === 'win32',
-          }),
+          filterPathsByExcludePatterns(
+            filterGlobMatchesAll(group, effectivePattern, {
+              caseInsensitive: process.platform === 'win32',
+            }),
+            globExcludePatterns,
+            process.platform === 'win32',
+          ),
         );
         // info 截断先行：仅对每根窗口内条目 stat 与 mtime 降序重排——
         // info stat 数封顶（不随全量命中增长）；窗口内保持热度优先（K4），窗口外条目不参与排序
@@ -6136,7 +6147,7 @@ export async function buildIdeToolSet(
       ...toolDefs.get('grep', () => ({
         description:
           'Search file contents across the workspace with a regular expression (ripgrep engine). ' +
-          'Default case-sensitive and respects .gitignore. Results are grouped by file: "*line|text" for hits, " line|text" for context. ' +
+          'Case-sensitive by default; ignore-file and exclude filtering always follows the IDE search settings. Results are grouped by file: "*line|text" for hits, " line|text" for context. ' +
           'Use `path` (`;`-separated file/dir/glob targets, each optionally suffixed with `:N-M` line range), `case`, `gitignore`, `skip` (file pagination), and `type`/`glob` filters. ' +
           'Narrow `path` to the owning directory whenever you know it: an unscoped call scans the whole workspace and is the slowest, least precise option. ' +
           'When you cannot name the string yet and only know the behavior, use `find` first. ' +
@@ -6150,7 +6161,7 @@ export async function buildIdeToolSet(
             .optional()
             .describe('`;`-separated file/dir/glob targets (default "."); each may carry a `:N-M` line-range selector'),
           case: z.boolean().optional().describe('Case-sensitive match (default true)'),
-          gitignore: z.boolean().optional().describe('Respect .gitignore/.ignore (default true)'),
+          gitignore: z.boolean().optional().describe('Advisory; IDE search settings decide whether ignore files are respected'),
           skip: z.number().optional().describe('Skip the first N matched files (pagination)'),
           type: z
             .string()
@@ -6205,6 +6216,8 @@ export async function buildIdeToolSet(
           return abs;
         };
         const collected: RgSearchMatch[] = [];
+        // info 用户搜索设置：排除项/忽略文件/符号链接/编码/文件大小上限（每次调用读取，设置即时生效）
+        const searchSettings = readSearchSettingsFromPreferences();
         // info 命中经有界批式流回传（批 1024 / 在途队列 8）：慢消费者背压生产者，输出顺序不变
         const hitCollector = createBoundedCollector<RgSearchMatch>(collected);
         const hitPushes: Array<Promise<void>> = [];
@@ -6263,6 +6276,7 @@ export async function buildIdeToolSet(
               type: input.type,
               glob: input.glob,
               literalPaths,
+              searchSettings,
             });
             isMultiScope = isMultiScope || mapped.isMultiScope;
             for (const sel of mapped.selectors) {
@@ -6429,6 +6443,7 @@ export async function buildIdeToolSet(
           root: workspaceRoot,
           query: input.query,
           extraKeywords: input.grep_keywords ?? [],
+          searchSettings: readSearchSettingsFromPreferences(),
           ...(input.path ? { scopePath: input.path } : {}),
           ...(interaction?.signal ? { signal: interaction.signal } : {}),
         });

@@ -8,6 +8,7 @@ import {
   toolBodyDomId,
   writePinnedTools,
 } from '../pinnedTools';
+import { readLocal, resetLocalStoreForTests } from '../../../../utils/localStore';
 
 // info 重建 window.location（只覆盖用例关心的字段）
 function setLocation(search: string, hash: string): void {
@@ -20,12 +21,12 @@ function setLocation(search: string, hash: string): void {
 
 describe('设置面板快捷固定', () => {
   beforeEach(() => {
-    window.localStorage.clear();
+    resetLocalStoreForTests();
   });
 
   it('写入遵循共享存储键并去重', () => {
     writePinnedTools(['pi', 'pi', 'hermes']);
-    expect(window.localStorage.getItem(PINNED_TOOLS_STORAGE_KEY)).toBe(JSON.stringify(['pi', 'hermes']));
+    expect(readLocal(PINNED_TOOLS_STORAGE_KEY)).toEqual(['pi', 'hermes']);
     expect(readPinnedTools()).toEqual(['pi', 'hermes']);
   });
 

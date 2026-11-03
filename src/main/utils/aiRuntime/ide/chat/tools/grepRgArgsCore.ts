@@ -8,9 +8,18 @@
 
 import path from 'node:path';
 import type { RgSearchParams } from '../../../../nodeServer/server/ideAsync/searchRgCore';
-import { DEFAULT_FILES_EXCLUDE, DEFAULT_SEARCH_EXCLUDE, mergeExcludePatterns } from '../../../../nodeServer/server/ideAsync/searchExcludeDefaults';
+import {
+	DEFAULT_FILES_EXCLUDE,
+	DEFAULT_SEARCH_EXCLUDE,
+	mergeExcludePatterns,
+} from '../../../../nodeServer/server/ideAsync/searchExcludeDefaults';
+import {
+	toMaxFileSizeBytes,
+	type SearchSettings,
+} from '../../../../../../shared/ide/searchSettings';
 import { GREP_TYPE_EXTENSIONS, isPathInsideRoot } from '../workspaceToolsCore';
 import { splitPathSelector, type LineRange } from './grepSelectorCore';
+import { resolveAiRetrievalScope } from './aiRetrievalScopeCore';
 
 /** 单文件检索窗口上限（超过仅检索前 4MiB，与主流 grep 工具一致） */
 export const GREP_RG_MAX_FILE_BYTES = 4 * 1024 * 1024;
@@ -39,6 +48,8 @@ export interface GrepRgInput {
   glob?: string;
   /** 应作为字面路径处理的条目（判定为真实存在的字面路径时不解析 `:N-M` 选择器） */
   literalPaths?: string[];
+  /** 用户搜索设置（排除项/忽略文件/符号链接/编码/文件大小上限） */
+  searchSettings?: SearchSettings;
 }
 
 /** 路径选择器（`path:N-M` 解析所得） */
@@ -189,19 +200,46 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
     }
   }
 
+  // info 生效范围：开关开启继承 IDE 设置；关闭使用 oh-my-pi 宽口径默认范围
+  const scope = input.searchSettings ? resolveAiRetrievalScope(input.searchSettings) : null;
+  const exclude = scope
+    ? scope.exclude
+    : mergeExcludePatterns(DEFAULT_SEARCH_EXCLUDE, DEFAULT_FILES_EXCLUDE);
+  const respectGitIgnore = scope ? scope.respectGitIgnore : (input.gitignore ?? true);
+  const userMaxFileBytes = toMaxFileSizeBytes(scope?.maxFileSizeMb ?? 0);
+  const maxFileSize =
+    userMaxFileBytes === undefined
+      ? GREP_RG_MAX_FILE_BYTES
+      : Math.min(userMaxFileBytes, GREP_RG_MAX_FILE_BYTES);
+  // info 用户结果上限仅收紧工具安全上限，不放宽
+  const userMaxResults = scope?.maxResults;
+  const maxResults =
+    userMaxResults === null || userMaxResults === undefined
+      ? GREP_RG_INTERNAL_TOTAL_CAP
+      : Math.min(userMaxResults, GREP_RG_INTERNAL_TOTAL_CAP);
+
   const rg: RgSearchParams = {
     directory: input.root,
     query: input.pattern,
     isRegex: true,
     matchCase: input.case ?? true,
-    respectGitIgnore: input.gitignore ?? true,
+    respectGitIgnore,
     includeHidden: true,
-    maxFileSize: GREP_RG_MAX_FILE_BYTES,
-    maxResults: GREP_RG_INTERNAL_TOTAL_CAP,
+    maxFileSize,
+    maxResults,
     maxFilesScanned: GREP_RG_MAX_FILES_SCANNED,
+    ...(scope
+      ? {
+          respectGlobalIgnore: scope.respectGlobalIgnore,
+          respectParentIgnore: scope.respectParentIgnore,
+          followSymlinks: scope.followSymlinks,
+          smartCase: scope.smartCase,
+          encoding: scope.encoding,
+        }
+      : {}),
     ...(pathGlobs.length > 0 ? { pathGlobs } : {}),
     ...(include.length > 0 ? { include } : {}),
-    exclude: mergeExcludePatterns(DEFAULT_SEARCH_EXCLUDE, DEFAULT_FILES_EXCLUDE),
+    exclude,
   };
 
   // info 单文件 scope 判定：路径恰为一个文件目标且无 type/glob 过滤 → 单文件口径（per-file 上限 200）
