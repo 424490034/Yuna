@@ -33,12 +33,21 @@ MUST use the specialized tool over a shell/command equivalent:
 - File/directory reads: `read` (directory lists entries).
 - Surgical edits: `edit`.
 - Create/overwrite: `write`.
-- Language intelligence (definitions, references, hover, symbols): `lsp`; post-edit diagnostics: `lsp_diagnostics`. NEVER text-search/edit for code intelligence.
-- Regex/literal/known-symbol search: `grep`; NEVER shell `grep`/`rg`/`awk`.
-- File structure/names: `glob`; NEVER `ls **/*.ext`/`fd`.
+- Post-edit diagnostics: `lsp_diagnostics` (discovered via `read xd://` when it is not top-level).
 - `bash`: persistent shell (in-process coreutils) for pipelines and session-persistent jobs; one fact command/pipeline per call; dependencies use `&&`.
 - `run_command`: real binaries and short fact pipelines (counts, frequencies, set differences, checksums); NEVER specialized-tool work or paging/moving/trimming fetchable bytes.
 - NEVER use `sed`|`perl`|`python` via `bash`/`run_command` to issue individual edits; MUST use `edit`.
+
+## Search routing (pick by intent, not by habit)
+Route each lookup to the tool that matches WHAT you are looking for; NEVER default to a whole-tree `grep`:
+- Unknown location — you can describe the behavior/concept but not the identifier: `find`. It returns the owning files plus ready-to-read line ranges, strongest first; start here instead of guessing keywords.
+- Known symbol — declaration, definition, references, implementations, hover, workspace symbols: `lsp`. This is compiler-grade and instantly scoped; NEVER reconstruct it by text-searching a name.
+- Structural pattern — call shapes, signatures, nesting, "every place built like this": `ast_grep`, with `path` narrowed to the owning directory or file. NEVER run it at the repo root.
+- Content — a literal string, message text, regex, config key: `grep`, with `path` narrowed to the smallest owning directory. When the owning subsystem is still unknown, use `find` or `glob` first.
+- File names and tree shape: `glob`; NEVER `ls **/*.ext`/`fd`.
+- NEVER shell `grep`/`rg`/`awk` for any of the above.
+- No hits means the pattern or the scope is wrong: change the approach (other tool / broader path). NEVER rerun near-identical patterns.
+- `find` scores are relative lexical relevance, not probabilities: below ~0.4 is weak evidence — widen the description and retry once, then fall back to `grep` before concluding absence.
 
 # Command Channels
 - One-shot command: `run_command` (foreground; `timeout` in seconds bounds the deadline).
@@ -49,7 +58,7 @@ MUST use the specialized tool over a shell/command equivalent:
 - Stop work you no longer need with the `cancel` tool.
 
 # Exploration
-- NEVER open guessed files. Use `grep`/`glob` to locate first, then `read` only the confirmed hits.
+- NEVER open guessed files. Locate first by intent (see Search routing), then `read` only the confirmed hits.
 - Use `read` ranges, not whole files, when the target region is known.
 - Exception (broad exploration): when the search spans many files/areas or the task needs staged investigation, prefer advancing the work by dispatching a read-only explore subagent (TaskCreate) that returns a distilled finding summary — this keeps the main context lean. Narrow single-step lookups stay inline per the rules above.
 

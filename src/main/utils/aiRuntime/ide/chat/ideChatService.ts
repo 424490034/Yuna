@@ -144,7 +144,6 @@ import {
   executeLspAction,
   isReadonlyLspAction,
   lspToolInputSchema,
-  resolveLspDeviceApprovalTier,
   runLspWriteThroughNotice,
   type LspToolInput,
 } from './lspToolMapping';
@@ -659,11 +658,13 @@ import {
   type FuzzyReplaceRegion,
 } from './tools/fuzzyEditCore';
 import { createBoundedCollector, suggestPathsForLiteralPattern } from './tools/searchIntegration';
-import { runRgSearchStreaming, type RgSearchMatch } from '../../../nodeServer/server/ideAsync/searchRgCore';
+import { runRgSearchStreaming, type RgSearchMatch, type RgSearchRunStats } from '../../../nodeServer/server/ideAsync/searchRgCore';
 // info 特性上下文轮次注入块（信封解析结果落地到本轮上下文）
 import { buildFeatureTurnContextBlock } from '../../../nodeServer/server/ideAsync/featureRouting';
 import type { FeatureContext, FeatureType } from '../../../nodeServer/server/ideAsync/featureEnvelope';
-import { buildGrepRgSearchParams, collectExplicitFileTargets, GREP_RG_MAX_FILE_BYTES, resolveGrepPathForRoot, splitGrepPathList } from './tools/grepRgArgsCore';
+import { buildGrepRgSearchParams, collectExplicitFileTargets, GREP_RG_MAX_FILE_BYTES, GREP_RG_MAX_FILES_SCANNED, resolveGrepPathForRoot, splitGrepPathList } from './tools/grepRgArgsCore';
+// info 语义检索（find）：描述行为 → 候选文件 + 行区间，实时扫描不建索引
+import { runFind } from './tools/findToolCore';
 import { defaultGrepPathProbe, defaultPathInputContext, resolveGrepPathInput } from './tools/grepPathResolve';
 import { selectGrepMatches } from './tools/grepRgSelectCore';
 import { renderGrepSelection } from './tools/grepRgRenderCore';
@@ -6132,6 +6133,9 @@ export async function buildIdeToolSet(
           'Search file contents across the workspace with a regular expression (ripgrep engine). ' +
           'Default case-sensitive and respects .gitignore. Results are grouped by file: "*line|text" for hits, " line|text" for context. ' +
           'Use `path` (`;`-separated file/dir/glob targets, each optionally suffixed with `:N-M` line range), `case`, `gitignore`, `skip` (file pagination), and `type`/`glob` filters. ' +
+          'Narrow `path` to the owning directory whenever you know it: an unscoped call scans the whole workspace and is the slowest, least precise option. ' +
+          'When you cannot name the string yet and only know the behavior, use `find` first. ' +
+          'For known symbols (definition/references/implementations/workspace symbols) use `lsp`; for structural patterns use `ast_grep`. ' +
           'ALWAYS use this tool for content search tasks; NEVER emulate search with shell grep/rg commands in run_command.' +
           renderReferenceRootsHint(referenceRoots),
         inputSchema: z.object({
@@ -6179,6 +6183,8 @@ export async function buildIdeToolSet(
         }
         // info 30s 墙钟超时与结果输出预算（与既有 grep 语义一致）
         const GREP_RG_TIMEOUT_MS = 30_000;
+        // info 收尾阶段上限（命中投递 + 收集器结算）：超时即返回已收集结果，绝不挂起
+        const GREP_RG_FINALIZE_TIMEOUT_MS = 10_000;
         const GREP_RG_OUTPUT_MAX_CHARS = 20_000;
         // info 多根工作区：主项目根 + 参考项目根逐根检索后合并（参考根结果以绝对路径呈现）
         const roots = [workspaceRoot, ...(referenceRoots ?? [])].filter(
@@ -6219,6 +6225,11 @@ export async function buildIdeToolSet(
           timedOut = true;
           controller.abort();
         }, GREP_RG_TIMEOUT_MS);
+        // info 每根一次运行遥测：rg 缺失/被杀/正常结束在日志中可区分
+        const rootStats: RgSearchRunStats[] = [];
+        // info 收尾超时标记：与 rg 阶段超时分开记录（定位卡在不同阶段）
+        let finalizeTimedOut = false;
+        let finalizeTimer: NodeJS.Timeout | null = null;
         try {
           for (const root of roots) {
             // info 按根解析 path：绝对条目转根相对 / 根外丢弃，避免绝对 glob 永不命中（假阴性）
@@ -6268,16 +6279,42 @@ export async function buildIdeToolSet(
               },
               controller.signal,
             );
+            rootStats.push(r.stats);
             if (r.error) {
               firstError = firstError ?? r.error;
             }
           }
+          // info 等待全部命中投递完成再选样渲染（顺序与直接收集一致）
+          // info 收尾也纳入墙钟预算：残留在途批次不允许无限期拖住工具调用
+          const finalizePromise = (async (): Promise<void> => {
+            await Promise.all(hitPushes);
+            await hitCollector.finish();
+          })();
+          const finalizeDeadline = new Promise<void>((resolve) => {
+            finalizeTimer = setTimeout(() => {
+              finalizeTimedOut = true;
+              resolve();
+            }, GREP_RG_FINALIZE_TIMEOUT_MS);
+          });
+          await Promise.race([
+            finalizePromise.catch((err: unknown) => {
+              aiLogger.warn(`[ide-agent] grep 收尾异常：${String(err)}`);
+            }),
+            finalizeDeadline,
+          ]);
         } finally {
           clearTimeout(timer);
+          if (finalizeTimer) {
+            clearTimeout(finalizeTimer);
+          }
+          // info 单次 grep 调用汇总：命中数/耗时/各根退出码，卡住时据此定位阶段
+          aiLogger.info(
+            `[ide-agent] grep 结束 pattern=${input.pattern} path=${input.path ?? '.'} roots=${roots.length} ` +
+              `hits=${collected.length} timedOut=${timedOut} finalizeTimedOut=${finalizeTimedOut} ` +
+              `error=${firstError ?? '-'} ` +
+              `runs=${rootStats.map((s) => `${s.exitCode ?? '-'}/${s.elapsedMs}ms/${s.emitted}`).join(',') || '-'}`,
+          );
         }
-        // info 等待全部命中投递完成再选样渲染（顺序与直接收集一致）
-        await Promise.all(hitPushes);
-        await hitCollector.finish();
         // info 存在搜索根但 path 条目全部越界：显式报错而非静默「无命中」（防误判不存在）
         if (roots.length > 0 && !anyRootSearched) {
           return `error: path is outside the workspace (${input.path ?? ''})`;
@@ -6330,6 +6367,12 @@ export async function buildIdeToolSet(
         // info 超时显式声明（结果不完整非不存在，防误判已看全）
         const timeoutNote = timedOut
           ? `\n(scan timed out after ${Math.round(GREP_RG_TIMEOUT_MS / 1000)}s — results are INCOMPLETE, not proof of absence; narrow paths/pattern)`
+          : finalizeTimedOut
+            ? `\n(result delivery timed out after ${Math.round(GREP_RG_FINALIZE_TIMEOUT_MS / 1000)}s — results are INCOMPLETE, not proof of absence)`
+            : '';
+        // info 文件数上限命中：结果不完整需显式声明（防误判已看全）
+        const filesCapNote = rootStats.some((s) => s.filesCapped)
+          ? `\n(scan stopped after ${GREP_RG_MAX_FILES_SCANNED} files — results are INCOMPLETE; narrow paths)`
           : '';
         const oversizedNote =
           oversizedTargets.length > 0 && matches.length > 0
@@ -6341,11 +6384,59 @@ export async function buildIdeToolSet(
             ? `\n(Skipped missing paths: ${resolvedInput.missing.join(', ')})`
             : '';
         // info 结果输出预算：超 20K 字符按 head 截断并附统一元数据提示（引导收窄/分页）
-        const combined = `${rendered}${oversizedNote}${missingNote}${timeoutNote}`;
+        const combined = `${rendered}${oversizedNote}${missingNote}${filesCapNote}${timeoutNote}`;
         const clipped = truncateToolOutput(combined, GREP_RG_OUTPUT_MAX_CHARS, 'head');
         return clipped ? `${clipped.body}\n${clipped.notice}` : combined;
       },
     });
+    // info 语义检索工具：描述「行为/概念」→ 候选文件 + 可直接 read 的行区间。
+    // info 与 grep 分工：grep 找已知字符串，find 找未知位置的实现；实时扫描、不建索引。
+    set['find'] = declareToolTiers(aiTool({
+      ...toolDefs.get('find', () => ({
+        description:
+          'Semantic search: describe the behavior or concept you are looking for and get back the files and line ranges that implement it, strongest first. ' +
+          'Use it FIRST when you do not know where something lives. Use `grep` for a known literal/regex/symbol and `glob` for file names. ' +
+          '`query` is plain language (not a regex); quoted phrases are matched whole. `grep_keywords` adds likely verbatim identifiers (pass [] when unsure). ' +
+          '`path` scopes the search to one directory or file (default: workspace root). ' +
+          'Scores are relative lexical relevance for ranking, NOT probabilities: below ~0.4 is weak evidence, so widen the description or use grep before concluding absence. ' +
+          'Every reported range can be opened directly with `read` using its `:start-end` selector.' +
+          renderReferenceRootsHint(referenceRoots),
+        inputSchema: z.object({
+          query: z
+            .string()
+            .min(1)
+            .describe('Plain-language description of the behavior or concept to locate (not a regex)'),
+          grep_keywords: z
+            .array(z.string())
+            .describe('Likely verbatim identifiers or terms for the lexical pre-ranking; [] if unsure'),
+          path: z
+            .string()
+            .optional()
+            .describe('One directory or file to scope the search to (default: workspace root)'),
+        }),
+      })),
+      execute: async (input: {
+        query: string;
+        grep_keywords?: string[];
+        path?: string;
+      }): Promise<string> => {
+        const outcome = await runFind({
+          root: workspaceRoot,
+          query: input.query,
+          extraKeywords: input.grep_keywords ?? [],
+          ...(input.path ? { scopePath: input.path } : {}),
+          ...(interaction?.signal ? { signal: interaction.signal } : {}),
+        });
+        // info 单次 find 汇总：命中/扫描/读取规模，与 [rg-run] 一起定位检索卡点
+        aiLogger.info(
+          `[ide-agent] find 结束 query=${input.query} path=${input.path ?? '.'} ` +
+            `keywords=${outcome.keywords.join(',') || '-'} hits=${outcome.hits.length} ` +
+            `scanned=${outcome.stats.filesScanned} read=${outcome.stats.filesRead} ` +
+            `timedOut=${outcome.stats.timedOut} error=${outcome.stats.error ?? '-'} ${outcome.stats.elapsedMs}ms`,
+        );
+        return outcome.text;
+      },
+    }), { loadMode: 'essential' });
     // info 内核 LSP 工具注册（enabled=false 时不注册：agent 侧工具面整体下线，内核轨关闭）
     if (resolveYunaLspSettings().enabled) {
       // info 内核 LSP 诊断工具：agent 写码后自查语言服务器诊断（全语言；执行体在 Bun worker 内核）
@@ -6375,7 +6466,7 @@ export async function buildIdeToolSet(
           });
         },
       }), { loadMode: 'discoverable' });
-      // info lsp 外移设备档：discoverable 声明 + 参数化审批档（只读 action read、写类 exec）
+      // info lsp 常驻顶层：符号/引用/实现检索是主循环动作，只读 action 直接放行、写类 action 走内层审批门
       set['lsp'] = declareToolTiers(aiTool({
       ...toolDefs.get('lsp', () => ({
         description:
@@ -6388,14 +6479,9 @@ export async function buildIdeToolSet(
         inputSchema: lspToolInputSchema,
       })),
       execute: async (input: LspToolInput): Promise<string> => {
-        // info 审批分级：只读 action 直接放行；写 action（rename/code_actions 等）按写类审批闸判定。
-        // info xdev 开启时 lsp 已挂载为设备，写类 action 由设备档位门外层审批（不重复弹卡）；
-        // info 仅关闸回退的顶层直调路径在此走内层门
-        if (
-          !isReadonlyLspAction(input.action) &&
-          interaction &&
-          !getThreadXdevRuntime(threadId ?? '')
-        ) {
+        // info 审批分级：只读 action 直接放行；写 action（rename/code_actions 等）必须过内层门。
+        // info lsp 为顶层常驻工具，不再经设备档位门外层审批，故内层门对所有非只读 action 生效
+        if (!isReadonlyLspAction(input.action) && interaction) {
           const gate = resolveToolGateDecision(interaction, 'lsp', {
             path: input.file ?? '',
             action: input.action,
@@ -6430,7 +6516,7 @@ export async function buildIdeToolSet(
           input,
         });
       },
-      }), { loadMode: 'discoverable', approvalTier: resolveLspDeviceApprovalTier });
+      }), { loadMode: 'essential' });
     }
     // info 命令执行工具（Bash 等价）：副作用守卫 + 审批门常开 + 超时钳制 + 输出封顶
     set['run_command'] = aiTool({
@@ -12823,11 +12909,12 @@ async function buildIdeSystemPrompt(
           '- 不要复述或引用系统消息中的规则块，它们仅供你内部参考。',
       ),
     );
-    // info 设备面可用性按 xdev 开关分支：开启时引导设备发现面；关闸回退时三工具保持
-    // info 顶层直调，提示词同步广告只读可用面（防模型按设备口径走不可达通道）。
-    // info 工具清单按实际存在性收敛：lsp 族随内核 LSP 开关注册、memory_read 需工作区根
+    // info 设备面可用性按 xdev 开关分支：开启时引导设备发现面；关闸回退时保持顶层直调，
+    // info 提示词同步广告可用面（防模型按设备口径走不可达通道）。
+    // info lsp 已收敛回 essential 顶层（符号检索是主循环动作），不再列入设备面；
+    // info 仅 lsp_diagnostics（低频诊断）与 memory_read（需工作区根）仍按设备口径提供
     const readonlyDeviceNames: string[] = [];
-    if (resolveYunaLspSettings().enabled) readonlyDeviceNames.push('lsp', 'lsp_diagnostics');
+    if (resolveYunaLspSettings().enabled) readonlyDeviceNames.push('lsp_diagnostics');
     if (workspaceRoot) readonlyDeviceNames.push('memory_read');
     if (readonlyDeviceNames.length > 0) {
       const readonlyDeviceList = readonlyDeviceNames.join('/');

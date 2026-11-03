@@ -64,11 +64,12 @@ describe('ideNativeTools', () => {
   });
 
   /** 分层灰度：档表登记工具在条目上显式声明 discoverable（装配侧 declaredModes 数据源） */
-  it('ast_grep 与 debug 条目声明 discoverable 档位；其余工具不声明', async () => {
+  it('仅 debug 条目声明 discoverable 档位；检索面与其余工具不声明', async () => {
     const { options } = buildOptions();
     const entries = await buildIdeNativeToolEntries(options);
-    expect(entries.ast_grep.loadMode).toBe('discoverable');
     expect(entries.debug.loadMode).toBe('discoverable');
+    // info ast_grep 已回迁 essential 顶层：不再声明 discoverable
+    expect(entries.ast_grep.loadMode).toBeUndefined();
     expect(entries.read.loadMode).toBeUndefined();
     expect(entries.bash.loadMode).toBeUndefined();
   });
