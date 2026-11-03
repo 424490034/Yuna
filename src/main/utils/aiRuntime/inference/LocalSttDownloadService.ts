@@ -8,7 +8,7 @@ import {
 } from '../../../../shared/ide/localVoiceModels'
 import { STT_MODELS_DIR } from './localModelPaths'
 import { LocalVoiceDownloadService, type VoiceDownloadTarget } from './LocalVoiceDownloadService'
-import { loadSttPipeline, type VoiceProgressHandler } from './localVoicePipeline'
+import { loadSttPipeline, peekSttPipeline, type VoiceProgressHandler } from './localVoicePipeline'
 
 /**
  * 本地 Whisper 语音识别下载服务
@@ -58,3 +58,13 @@ class LocalSttDownloadService extends LocalVoiceDownloadService {
 
 // info 单例
 export const localSttDownloadService = new LocalSttDownloadService()
+
+// info 指定档位模型是否就绪（仅当前选择档位参与就绪判定）
+export function isSttModelReady(tier: LocalSttTier): boolean {
+  return localSttDownloadService.currentTier() === tier && localSttDownloadService.getStatus() === 'ready'
+}
+
+// info 读取已缓存的 STT pipeline（未加载返回 null）
+export function getCachedSttPipeline(tier: LocalSttTier): ReturnType<typeof peekSttPipeline> | null {
+  return peekSttPipeline(tier) ?? null
+}
