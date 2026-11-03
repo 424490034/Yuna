@@ -120,6 +120,9 @@ export function resolveChannelThreadChatKind(
     case 'discord':
     case 'qq':
       return 'channel';
+    case 'onebot':
+      // info OneBot 桥接：group: 前缀为群聊，其余为私聊
+      return chatId.startsWith('group:') ? 'group' : 'direct';
     default:
       return 'unknown';
   }

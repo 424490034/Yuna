@@ -1,10 +1,12 @@
 /**
  * @ 补全「模型与角色」菜单项测试（AH4）：
  * 模型条目 + 辅助角色两路数据源合并；插入文本为 @model:<selector> 标记；
- * 非模型来源不产生模型标记；空数据源不产生任何模型项。
+ * 非模型来源不产生模型标记；空数据源不产生任何模型项；
+ * 数据源候选判定 hasModelMentionCandidates 决定顶层「模型」入口行展示。
  */
 import {
 	buildModelAtMenuItems,
+	hasModelMentionCandidates,
 	isModelMentionInsertText,
 	type ModelAtMenuSource,
 } from '../composerAtMention';
@@ -71,4 +73,16 @@ it('插入文本识别 @model 前缀', () => {
 	expect(isModelMentionInsertText('@gpt-4o')).toBe(false);
 	expect(isModelMentionInsertText('@Branch')).toBe(false);
 	expect(isModelMentionInsertText('@知识库')).toBe(false);
+});
+
+/** 有模型或角色候选时判定为真（顶层展示入口行） */
+it('hasModelMentionCandidates 有候选时为真', () => {
+	expect(hasModelMentionCandidates(makeSource())).toBe(true);
+	expect(hasModelMentionCandidates(makeSource({ models: [], roleModels: { judge: 'judge-model' } }))).toBe(true);
+});
+
+/** 空数据源与空白候选判定为假（顶层不展示入口行） */
+it('hasModelMentionCandidates 无候选时为假', () => {
+	expect(hasModelMentionCandidates(makeSource({ models: [], roleModels: {} }))).toBe(false);
+	expect(hasModelMentionCandidates(makeSource({ models: [{ id: '  ' }], roleModels: { judge: '' } }))).toBe(false);
 });

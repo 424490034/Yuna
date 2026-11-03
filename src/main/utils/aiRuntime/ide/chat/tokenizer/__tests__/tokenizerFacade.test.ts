@@ -22,6 +22,7 @@ import {
   recordMeasuredUsage,
 } from '../tokenizerFacade';
 import { clearTokenizerVerificationCache } from '../hfTokenizerCounter';
+import { clearKimiBpeCache } from '../kimiBpeCore';
 import { invalidateEstimateCache } from '../tokenizerEstimateCache';
 import { resetTokenizerDegradeWarnState } from '../tokenizerDegradeLog';
 import { resetCalibrationBuckets } from '../calibrationCore';
@@ -34,6 +35,7 @@ beforeEach(() => {
   configureOfficialEndpoint(null);
   clearTokenizerTableCache();
   clearTokenizerVerificationCache();
+  clearKimiBpeCache();
 });
 
 /** 临时词表目录内写入夹具并定向词表目录（返回恢复函数） */
@@ -168,13 +170,13 @@ describe('计量门面 · SHA 严格校验与可观测', () => {
     expect(outcome.source).toBe('byte-upperbound');
   });
 
-  it('词表未登记摘要时降级近似并标注 table-unverified', () => {
-    // info kimi 表项登记摘要为空串：即便表文件就位也视为未验证
-    const restore = useTempTableDir('kimi-tokenizer.json', '{"model":{}}');
+  it('kimi 词表内容与登记摘要不符时降级近似并标注 sha-mismatch', () => {
+    // info kimi 走字节域 BPE 后端；夹具内容非合法 tiktoken.model 且 SHA 不符
+    const restore = useTempTableDir('kimi-tokenizer.model', 'not-a-rank-table');
     try {
       const outcome = countTokensSync({ modelId: 'kimi-k2', texts: ['hello world'] });
       expect(outcome.level).toBe('local-approx');
-      expect(outcome.degradeReason).toBe('table-unverified');
+      expect(outcome.degradeReason).toBe('sha-mismatch');
       expect(outcome.exact).toBe(false);
       expect(outcome.source).toBe('bpe-lite');
     } finally {
@@ -207,7 +209,7 @@ describe('计量门面 · SHA 严格校验与可观测', () => {
   });
 
   it('同表同原因仅首次输出降级告警', () => {
-    const restore = useTempTableDir('kimi-tokenizer.json', '{"model":{}}');
+    const restore = useTempTableDir('kimi-tokenizer.model', 'not-a-rank-table');
     resetTokenizerDegradeWarnState();
     const warnSpy = jest.spyOn(aiLogger, 'warn').mockImplementation(() => undefined);
     try {
@@ -215,7 +217,7 @@ describe('计量门面 · SHA 严格校验与可观测', () => {
       expect(warnSpy).toHaveBeenCalledTimes(1);
       countTokensSync({ modelId: 'kimi-k2', texts: ['second probe'] });
       expect(warnSpy).toHaveBeenCalledTimes(1);
-      expect(String(warnSpy.mock.calls[0]?.[0])).toContain('table-unverified');
+      expect(String(warnSpy.mock.calls[0]?.[0])).toContain('sha-mismatch');
     } finally {
       warnSpy.mockRestore();
       restore();

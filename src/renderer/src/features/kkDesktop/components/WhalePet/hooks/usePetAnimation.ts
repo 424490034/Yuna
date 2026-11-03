@@ -100,8 +100,11 @@ export const usePetAnimation = (): PetAnimationController => {
     setBubbleMessage(text);
   }, []);
 
-  /** 回到待机轮播 */
+  /** 回到待机轮播（工作中不触发，防止旧定时器覆盖工作动画） */
   const playIdleCycle = useCallback(() => {
+    if (isWorkingRef.current) {
+      return;
+    }
     phaseRef.current = 'idle';
     clearIdleTimer();
     const next = pickRandomAvoidRepeat(idleWeightedPool, lastIdleRef.current);
@@ -119,6 +122,10 @@ export const usePetAnimation = (): PetAnimationController => {
   /** 播放一段单次动画后回待机 */
   const playSpecial = useCallback(
     (name: string, bubble?: string) => {
+      // info 工作中只允许工作链路动画；普通插播/待机类动画直接忽略
+      if (isWorkingRef.current) {
+        return;
+      }
       phaseRef.current = 'special';
       clearIdleTimer();
       if (bubble) {
@@ -141,6 +148,8 @@ export const usePetAnimation = (): PetAnimationController => {
 
   /** 启动工作轮播（每 10.5s 随机切换；约 25% 概率插播生活化动画） */
   const startWorkLoop = useCallback(() => {
+    // info 先清待机定时器，避免开工后旧定时器把画面切回待机
+    clearIdleTimer();
     stopWorkLoop();
     phaseRef.current = 'work-loop';
     const playNext = () => {
@@ -153,7 +162,7 @@ export const usePetAnimation = (): PetAnimationController => {
     };
     playNext();
     workTimerRef.current = setInterval(playNext, WORK_LOOP_INTERVAL_MS);
-  }, [stopWorkLoop]);
+  }, [clearIdleTimer, stopWorkLoop]);
 
   /** 工作中插播一段单次动画后回到轮播 */
   const playWorkSpecial = useCallback(

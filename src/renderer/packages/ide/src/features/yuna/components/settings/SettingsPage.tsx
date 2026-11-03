@@ -21,6 +21,7 @@ const EcosystemSkillsTab = lazy(() =>
 );
 const SettingsMcpPanel = lazy(() => import('./SettingsMcpPanel').then((m) => ({ default: m.SettingsMcpPanel })));
 const SettingsPluginsPanel = lazy(() => import('./SettingsPluginsPanel').then((m) => ({ default: m.SettingsPluginsPanel })));
+const MarketPanel = lazy(() => import('./market/MarketPanel').then((m) => ({ default: m.MarketPanel })));
 const SettingsAgentPanel = lazy(() =>
 	import('./SettingsAgentPanel').then((m) => ({ default: m.SettingsAgentPanel })),
 );
@@ -36,6 +37,7 @@ const NAV_TITLE_KEY: Record<SettingsNavId, string> = {
 	models: 'settings.title.models',
 	agents: 'settings.title.agents',
 	search: 'settings.title.search',
+	marketplace: 'settings.title.marketplace',
 	ecosystem: 'settings.title.ecosystem',
 	tools: 'settings.title.tools',
 	pet: 'settings.title.pet',
@@ -141,6 +143,16 @@ function IconPuzzle({ className }: { className?: string }) {
 	);
 }
 
+/** 市场图标（购物袋线稿） */
+function IconMarketNav({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M6 8h12l1.2 12.2a1 1 0 0 1-1 1.1H5.8a1 1 0 0 1-1-1.1L6 8Z" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="M9 10V6a3 3 0 0 1 6 0v4" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
 /** 桌宠导航图标（爪印） */
 function IconPawNav({ className }: { className?: string }) {
 	return (
@@ -173,6 +185,8 @@ function navIcon(id: SettingsNavId) {
 			return <IconShieldNav />;
 		case 'search':
 			return <IconSearchNav />;
+		case 'marketplace':
+			return <IconMarketNav />;
 		case 'ecosystem':
 			return <IconPuzzle />;
 		case 'tools':
@@ -249,6 +263,8 @@ export function SettingsPage({
 	const resolvedInitial = useMemo(() => resolveSettingsNavRequest(initialNav), [initialNav]);
 	const [nav, setNav] = useState<SettingsNavId>(resolvedInitial.nav);
 	const [initialTab, setInitialTab] = useState(resolvedInitial.tab);
+	// info 市场页「管理」跳转生态页时携带的目标 tab（普通导航时置空走面板默认）
+	const [ecosystemTab, setEcosystemTab] = useState<'skills' | 'plugins' | 'mcp' | null>(null);
 	const [sidebarWidth, setSidebarWidth] = useState(() => readSettingsSidebarWidth());
 	const [navPending, startNavTransition] = useTransition();
 
@@ -348,6 +364,7 @@ export function SettingsPage({
 								onClick={() => {
 									startNavTransition(() => {
 										setNav(item.id);
+										setEcosystemTab(null);
 									});
 								}}
 							>
@@ -373,7 +390,10 @@ export function SettingsPage({
 						{/* info key 含初始 tab：同导航不同 tab 的深链请求触发重挂载，落地到目标 tab */}
 						<div key={`${nav}:${initialTab ?? ''}`} className="ref-settings-nav-swap">
 							<div className="ref-settings-main-head">
-								<h1 className="ref-settings-title">{t(NAV_TITLE_KEY[nav])}</h1>
+								{/* info 市场页自带页头大标题，壳层不再渲染避免重复 */}
+								{nav === 'marketplace' ? null : (
+									<h1 className="ref-settings-title">{t(NAV_TITLE_KEY[nav])}</h1>
+								)}
 								{navPending ? (
 									<div className="ref-settings-nav-loading" role="status" aria-live="polite">
 										<span className="ref-settings-nav-loading-spinner" aria-hidden />
@@ -461,11 +481,39 @@ export function SettingsPage({
 								/>
 							) : null}
 
+						{nav === 'marketplace' ? (
+							<Suspense fallback={<SettingsPanelSkeleton />}>
+								<MarketPanel
+									shell={shell}
+									workspaceOpen={workspaceOpen}
+									mcpServers={mcpServers}
+									inheritedMcpServers={inheritedMcpServers}
+									onChangeMcpServers={onChangeMcpServers}
+									onRefreshMcpStatuses={onRefreshMcpStatuses}
+									onRefreshInheritedMcpStatuses={onRefreshInheritedMcpStatuses}
+									onRefreshInheritedMcpServers={onRefreshInheritedMcpServers}
+									inheritedSkillSlugs={(agentCustomization.skills ?? [])
+										.filter((s) => s.id.startsWith('global-skill-') || s.id.startsWith('plugin-skill-'))
+										.map((s) => s.slug)
+										.filter((slug) => slug.length > 0)}
+									onRefreshDiskSkills={onRefreshDiskSkills}
+									onRefreshGlobalSkills={onRefreshGlobalSkills}
+									onManage={(tab) => {
+										startNavTransition(() => {
+											setEcosystemTab(tab);
+											setNav('ecosystem');
+										});
+									}}
+								/>
+							</Suspense>
+						) : null}
+
 							{nav === 'ecosystem' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
 									<EcosystemPanel
 										value={agentCustomization}
 										onChange={onChangeAgentCustomization}
+										initialTab={ecosystemTab ?? undefined}
 										renderSkills={() => (
 											<EcosystemSkillsTab
 												value={agentCustomization}
@@ -476,7 +524,6 @@ export function SettingsPage({
 												{...(onDeleteWorkspaceSkillDisk ? { onDeleteWorkspaceSkillDisk } : {})}
 												{...(onRefreshDiskSkills ? { onRefreshDiskSkills } : {})}
 												{...(onRefreshGlobalSkills ? { onRefreshGlobalSkills } : {})}
-												shell={shell}
 											/>
 										)}
 										renderPlugins={() => <SettingsPluginsPanel shell={shell} workspaceOpen={workspaceOpen} />}

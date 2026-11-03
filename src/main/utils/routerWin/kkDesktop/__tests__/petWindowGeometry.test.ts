@@ -3,13 +3,16 @@ import {
   PET_WINDOW_MIN_WIDTH_PX,
   PET_WINDOW_H_PADDING_PX,
   PET_BOARD_PANEL,
+  PET_TASKS_PANEL,
   petWindowSize,
   clampWindowPoint,
   petPointToWindowPoint,
   windowPointToPetPoint,
   buildPetWindowBounds,
   detectWindowEdge,
+  detectOuterWindowEdge,
   planBoardLayout,
+  planTasksLayout,
 } from '../petWindowGeometry';
 
 /** 固定工作区（1920x1080 @ 0,0） */
@@ -99,6 +102,54 @@ describe('petWindowGeometry', () => {
     });
   });
 
+  describe('detectOuterWindowEdge', () => {
+    /** 主屏（1920x1040 @ 0,0） */
+    const primary = { x: 0, y: 0, width: 1920, height: 1040 };
+    /** 右侧副屏（1920x1040 @ 1920,0） */
+    const right = { x: 1920, y: 0, width: 1920, height: 1040 };
+
+    it('单屏左右外缘判定吸附', () => {
+      expect(detectOuterWindowEdge({ x: 0, y: 200, width: 340, height: 540 }, primary, [])).toBe(
+        'left',
+      );
+      expect(
+        detectOuterWindowEdge({ x: 1920 - 340, y: 200, width: 340, height: 540 }, primary, []),
+      ).toBe('right');
+    });
+
+    it('相邻显示器接缝不吸附（主屏右缘 / 副屏左缘）', () => {
+      expect(
+        detectOuterWindowEdge({ x: 1920 - 340, y: 200, width: 340, height: 540 }, primary, [right]),
+      ).toBeNull();
+      expect(
+        detectOuterWindowEdge({ x: 1920, y: 200, width: 340, height: 540 }, right, [primary]),
+      ).toBeNull();
+    });
+
+    it('虚拟桌面最外侧外缘仍吸附', () => {
+      expect(
+        detectOuterWindowEdge({ x: 0, y: 200, width: 340, height: 540 }, primary, [right]),
+      ).toBe('left');
+      expect(
+        detectOuterWindowEdge({ x: 3840 - 340, y: 200, width: 340, height: 540 }, right, [primary]),
+      ).toBe('right');
+    });
+
+    it('接缝侧垂直不重叠时按外缘吸附', () => {
+      /** 主屏下方的副屏（接缝垂直错开） */
+      const lower = { x: 1920, y: 1200, width: 1920, height: 1040 };
+      expect(
+        detectOuterWindowEdge({ x: 1920, y: 1300, width: 340, height: 540 }, lower, [primary]),
+      ).toBe('left');
+    });
+
+    it('非贴边位置不吸附', () => {
+      expect(
+        detectOuterWindowEdge({ x: 600, y: 200, width: 340, height: 540 }, primary, [right]),
+      ).toBeNull();
+    });
+  });
+
   describe('planBoardLayout', () => {
     /** 屏幕中下方的宠物（头顶空间充足且远离左右缘） */
     const petBottomCenter = { x: 830, y: 700, width: 260, height: 260 };
@@ -158,6 +209,115 @@ describe('petWindowGeometry', () => {
       expect(plan.window.y).toBeGreaterThanOrEqual(WORK_AREA.y);
       expect(plan.window.x + plan.window.width).toBeLessThanOrEqual(WORK_AREA.x + WORK_AREA.width);
       expect(plan.window.y + plan.window.height).toBeLessThanOrEqual(WORK_AREA.y + WORK_AREA.height);
+    });
+  });
+
+  describe('planTasksLayout', () => {
+    /** 屏幕中下方的宠物（头顶空间充足） */
+    const petBottomCenter = { x: 830, y: 700, width: 260, height: 260 };
+    /** 靠上居中的宠物（头顶放不下） */
+    const petTopCenter = { x: 830, y: 8, width: 260, height: 260 };
+
+    it('任务面板在宠物上方且不相交，窗口完整容纳', () => {
+      const plan = planTasksLayout(petBottomCenter, WORK_AREA);
+      expect(plan.pet.x).toBeGreaterThanOrEqual(0);
+      expect(plan.pet.y).toBeGreaterThanOrEqual(0);
+      expect(plan.pet.x + 260).toBeLessThanOrEqual(plan.window.width);
+      expect(plan.pet.y + 260).toBeLessThanOrEqual(plan.window.height);
+      expect(plan.board.x).toBeGreaterThanOrEqual(0);
+      expect(plan.board.y).toBeGreaterThanOrEqual(0);
+      expect(plan.board.x + PET_TASKS_PANEL.width).toBeLessThanOrEqual(plan.window.width);
+      expect(plan.board.y + PET_TASKS_PANEL.height).toBeLessThanOrEqual(plan.window.height);
+      const panelRect = {
+        x: plan.window.x + plan.board.x,
+        y: plan.window.y + plan.board.y,
+        width: PET_TASKS_PANEL.width,
+        height: PET_TASKS_PANEL.height,
+      };
+      const petRect = {
+        x: plan.window.x + plan.pet.x,
+        y: plan.window.y + plan.pet.y,
+        width: 260,
+        height: 260,
+      };
+      expect(rectsIntersect(panelRect, petRect)).toBe(false);
+    });
+
+    it('头顶放不下时回退左右或脚下且不相交', () => {
+      const plan = planTasksLayout(petTopCenter, WORK_AREA);
+      const panelRect = {
+        x: plan.window.x + plan.board.x,
+        y: plan.window.y + plan.board.y,
+        width: PET_TASKS_PANEL.width,
+        height: PET_TASKS_PANEL.height,
+      };
+      const petRect = {
+        x: plan.window.x + plan.pet.x,
+        y: plan.window.y + plan.pet.y,
+        width: 260,
+        height: 260,
+      };
+      expect(rectsIntersect(panelRect, petRect)).toBe(false);
+    });
+
+    it('窗口 clamp 到工作区内', () => {
+      const plan = planTasksLayout(petBottomCenter, WORK_AREA);
+      expect(plan.window.x).toBeGreaterThanOrEqual(WORK_AREA.x);
+      expect(plan.window.y).toBeGreaterThanOrEqual(WORK_AREA.y);
+      expect(plan.window.x + plan.window.width).toBeLessThanOrEqual(WORK_AREA.x + WORK_AREA.width);
+      expect(plan.window.y + plan.window.height).toBeLessThanOrEqual(WORK_AREA.y + WORK_AREA.height);
+    });
+
+    it.each([
+      {
+        name: '1920x1080 默认右下角',
+        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+        pet: { x: 1620, y: 772, width: 260, height: 260 },
+      },
+      {
+        name: '1366x728 默认右下角（小屏）',
+        workArea: { x: 0, y: 0, width: 1366, height: 728 },
+        pet: { x: 1066, y: 460, width: 260, height: 260 },
+      },
+      {
+        name: '左上角宠物',
+        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+        pet: { x: 8, y: 8, width: 260, height: 260 },
+      },
+      {
+        name: '左下角宠物',
+        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+        pet: { x: 8, y: 772, width: 260, height: 260 },
+      },
+    ])('$name：面板与宠物均完整落在窗口内且不相交', ({ workArea, pet }) => {
+      const plan = planTasksLayout(pet, workArea);
+      const panelRect = {
+        x: plan.window.x + plan.board.x,
+        y: plan.window.y + plan.board.y,
+        width: PET_TASKS_PANEL.width,
+        height: PET_TASKS_PANEL.height,
+      };
+      const petRect = {
+        x: plan.window.x + plan.pet.x,
+        y: plan.window.y + plan.pet.y,
+        width: pet.width,
+        height: pet.height,
+      };
+      expect(plan.pet.x).toBeGreaterThanOrEqual(0);
+      expect(plan.pet.y).toBeGreaterThanOrEqual(0);
+      expect(plan.board.x).toBeGreaterThanOrEqual(0);
+      expect(plan.board.y).toBeGreaterThanOrEqual(0);
+      expect(plan.board.x + PET_TASKS_PANEL.width).toBeLessThanOrEqual(plan.window.width);
+      expect(plan.board.y + PET_TASKS_PANEL.height).toBeLessThanOrEqual(plan.window.height);
+      expect(plan.window.x).toBeGreaterThanOrEqual(workArea.x);
+      expect(plan.window.y).toBeGreaterThanOrEqual(workArea.y);
+      expect(plan.window.x + plan.window.width).toBeLessThanOrEqual(workArea.x + workArea.width);
+      expect(plan.window.y + plan.window.height).toBeLessThanOrEqual(workArea.y + workArea.height);
+      expect(panelRect.x).toBeGreaterThanOrEqual(workArea.x);
+      expect(panelRect.y).toBeGreaterThanOrEqual(workArea.y);
+      expect(panelRect.x + panelRect.width).toBeLessThanOrEqual(workArea.x + workArea.width);
+      expect(panelRect.y + panelRect.height).toBeLessThanOrEqual(workArea.y + workArea.height);
+      expect(rectsIntersect(panelRect, petRect)).toBe(false);
     });
   });
 });

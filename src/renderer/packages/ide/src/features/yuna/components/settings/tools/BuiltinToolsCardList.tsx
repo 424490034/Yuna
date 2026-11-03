@@ -1,7 +1,7 @@
 // info 内置工具设置卡片列表（网页搜索源卡片 + 内置工具卡片，点卡片展开配置）
 import { Button, Switch } from 'antd';
 import type { WebSearchStoreConfig } from '../../../apis/builtinTools';
-import { BUILTIN_TOOL_CARDS, GITHUB_BUILTIN_ID, WEB_SEARCH_CARD_ID, pickSettingsValue } from '../../../hooks/builtinToolCards';
+import { BUILTIN_TOOL_CARDS, WEB_SEARCH_CARD_ID, pickSettingsValue } from '../../../hooks/builtinToolCards';
 import type { BuiltinConfigField } from './builtinTools.types';
 import { formatDisplayValue } from './builtinToolsFormat';
 
@@ -27,14 +27,14 @@ export interface BuiltinToolsCardListProps {
   onEditWebSearch: () => void;
   // info 打开指定内置工具编辑抽屉
   onEditBuiltin: (builtinId: string) => void;
-  // info GitHub CLI 真实运行态（已连接）
-  githubEnabled: boolean;
-  // info GitHub CLI 启停请求进行中
-  githubToggling: boolean;
-  // info GitHub CLI 最近一次启停失败的后端引导文案
-  githubError: string | null;
-  // info 切换 GitHub CLI 启用状态
-  onToggleGithub: (enabled: boolean) => void;
+  // info 各按需 builtinId 真实运行态（connected 视为已启用）
+  enabledMap: Record<string, boolean>;
+  // info 各按需 builtinId 启停请求进行中标记
+  togglingMap: Record<string, boolean>;
+  // info 各按需 builtinId 最近一次启停失败的内联文案
+  errorMap: Record<string, string | null>;
+  // info 切换指定 builtinId 启用状态
+  onToggleBuiltin: (builtinId: string, enabled: boolean) => void;
 }
 
 /**
@@ -114,8 +114,12 @@ export function BuiltinToolsCardList(props: BuiltinToolsCardListProps) {
       {/* info 内置工具卡片列表 */}
       {BUILTIN_TOOL_CARDS.map((card) => {
         // info 按需内置 server 使用真实运行态，其余沿用默认自动连接状态
-        const isOnDemand = card.builtinId === GITHUB_BUILTIN_ID;
-        const enabled = isOnDemand ? props.githubEnabled : card.autoStart;
+        const isOnDemand = card.enableSwitch === true;
+        const enabled = isOnDemand ? (props.enabledMap[card.builtinId] ?? false) : card.autoStart;
+        // info 当前卡启停请求进行中标记
+        const toggling = props.togglingMap[card.builtinId] ?? false;
+        // info 当前卡内联错误文案（仅展开卡读取，避免全列表开销）
+        const cardError = expandedId === card.builtinId ? (props.errorMap[card.builtinId] ?? null) : null;
         return (
           <li key={card.builtinId} className="ref-mcp-server-row">
             <button
@@ -158,18 +162,18 @@ export function BuiltinToolsCardList(props: BuiltinToolsCardListProps) {
                 {card.enableSwitch && (
                   <>
                     {/* info 启停失败的内联引导（后端文案） */}
-                    {props.githubError && (
-                      <p role="alert" className="ref-builtin-tool-inline-error">{props.githubError}</p>
+                    {cardError && (
+                      <p role="alert" className="ref-builtin-tool-inline-error">{cardError}</p>
                     )}
                     <div className="ref-settings-git-field">
                       <span className="ref-settings-git-label">{t('settings.builtinTools.enableOnDemand')}</span>
                       <Switch
                         size="small"
-                        checked={props.githubEnabled}
-                        loading={props.githubToggling}
-                        disabled={props.githubToggling}
-                        aria-label="toggle-github-enabled"
-                        onChange={props.onToggleGithub}
+                        checked={enabled}
+                        loading={toggling}
+                        disabled={toggling}
+                        aria-label={`toggle-builtin-enabled-${card.builtinId}`}
+                        onChange={(checked) => props.onToggleBuiltin(card.builtinId, checked)}
                       />
                     </div>
                   </>

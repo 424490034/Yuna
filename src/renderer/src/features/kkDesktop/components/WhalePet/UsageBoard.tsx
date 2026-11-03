@@ -1,6 +1,8 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import type { HourBucket, DayBucket } from '../../../../../../main/utils/petDesktop/petUsageCost';
+import { Theme } from '../../../../consts/theme';
+import { YunaScope } from '../../../ai/yunaScope/YunaScope';
 import { formatCost, formatTokens, formatHourLabel, formatDayLabel } from './utils/usageFormat';
 
 /** 看板尺寸 */
@@ -11,9 +13,9 @@ const MARGIN = { top: 24, right: 16, bottom: 28, left: 44 };
 
 /** 三桶颜色（缓存命中/未命中/输出） */
 const BUCKET_COLORS = {
-  cacheRead: '#4f8cff',
-  input: '#f59e42',
-  output: '#8b5cf6',
+  cacheRead: 'var(--void-accent-cool)',
+  input: 'var(--void-accent-warm)',
+  output: 'var(--void-accent-assist)',
 } as const;
 
 /** 弹层容器（no-drag：挂载于 drag 根容器下，须显式覆盖继承；坐标由主进程铺放规划下发） */
@@ -22,12 +24,13 @@ const BoardShell = styled.div<{ $x: number; $y: number }>`
   left: ${({ $x }) => $x}px;
   top: ${({ $y }) => $y}px;
   width: ${BOARD_WIDTH + 32}px;
-  padding: 16px;
-  border-radius: 14px;
-  background: rgba(20, 22, 28, 0.92);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
+  padding: 14px 16px 16px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: color-mix(in srgb, var(--void-bg-1) 96%, transparent);
+  box-shadow: var(--shadow-floating);
   z-index: 100;
-  backdrop-filter: blur(12px);
+  backdrop-filter: blur(18px) saturate(140%);
   -webkit-app-region: no-drag;
 `;
 
@@ -36,28 +39,31 @@ const BoardHeader = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
+  padding-bottom: 10px;
   margin-bottom: 10px;
+  border-bottom: 1px solid var(--void-border-soft);
 `;
 
 /** 标题 */
 const BoardTitle = styled.span`
-  color: #f0f2f5;
+  color: var(--void-fg-0);
   font-size: 14px;
   font-weight: 600;
 `;
 
 /** 关闭按钮 */
 const CloseButton = styled.button`
-  border: none;
-  background: rgba(255, 255, 255, 0.1);
-  color: #f0f2f5;
+  border: 1px solid var(--void-border-soft);
+  background: var(--surface-control-bg);
+  color: var(--void-fg-1);
   border-radius: 8px;
   padding: 4px 10px;
   font-size: 12px;
   cursor: pointer;
 
   &:hover {
-    background: rgba(255, 255, 255, 0.18);
+    background: var(--surface-control-bg-hover);
+    color: var(--void-fg-0);
   }
 `;
 
@@ -70,13 +76,20 @@ const ViewTabs = styled.div`
 
 /** 视图切换按钮 */
 const ViewTab = styled.button<{ $active: boolean }>`
-  border: none;
+  border: 1px solid
+    ${({ $active }) => ($active ? 'color-mix(in srgb, var(--void-accent-cool) 28%, transparent)' : 'var(--void-border-soft)')};
   border-radius: 8px;
   padding: 4px 12px;
   font-size: 12px;
   cursor: pointer;
-  background: ${({ $active }) => ($active ? 'rgba(79, 140, 255, 0.25)' : 'rgba(255, 255, 255, 0.08)')};
-  color: ${({ $active }) => ($active ? '#9cc0ff' : '#c8cdd4')};
+  background: ${({ $active }) => ($active ? 'var(--void-accent-soft)' : 'var(--surface-control-bg)')};
+  color: ${({ $active }) => ($active ? 'var(--void-accent-cool)' : 'var(--void-fg-2)')};
+
+  &:hover {
+    background: ${({ $active }) =>
+      $active ? 'var(--void-accent-soft)' : 'var(--surface-control-bg-hover)'};
+    color: ${({ $active }) => ($active ? 'var(--void-accent-cool)' : 'var(--void-fg-1)')};
+  }
 `;
 
 /** 汇总条 */
@@ -96,13 +109,13 @@ const SummaryCell = styled.div`
 
 /** 汇总标签 */
 const SummaryLabel = styled.span`
-  color: #8a9099;
+  color: var(--void-fg-3);
   font-size: 11px;
 `;
 
 /** 汇总值 */
 const SummaryValue = styled.span`
-  color: #f0f2f5;
+  color: var(--void-fg-0);
   font-size: 13px;
   font-weight: 600;
 `;
@@ -120,7 +133,7 @@ const LegendItem = styled.span`
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: #c8cdd4;
+  color: var(--void-fg-2);
   font-size: 11px;
 `;
 
@@ -235,7 +248,8 @@ export const UsageBoard: React.FC<UsageBoardProps> = ({
   );
 
   return (
-    <BoardShell $x={$x} $y={$y} onClick={handleShellClick} data-pet-hit>
+    <YunaScope theme={Theme.Dark}>
+      <BoardShell $x={$x} $y={$y} onClick={handleShellClick} data-pet-hit>
       <BoardHeader>
         <BoardTitle>📊 分时段用量</BoardTitle>
         <CloseButton onClick={onClose}>关闭</CloseButton>
@@ -281,9 +295,9 @@ export const UsageBoard: React.FC<UsageBoardProps> = ({
                 x2={BOARD_WIDTH - MARGIN.right}
                 y1={y}
                 y2={y}
-                stroke="rgba(255,255,255,0.08)"
+                stroke="var(--void-border-soft)"
               />
-              <text x={4} y={y + 4} fill="#8a9099" fontSize={10}>
+              <text x={4} y={y + 4} fill="var(--void-fg-3)" fontSize={10}>
                 {fmt(t.value)}
               </text>
             </g>
@@ -316,7 +330,13 @@ export const UsageBoard: React.FC<UsageBoardProps> = ({
             <g key={`${view}-${b.label}`}>
               {/* 高峰底纹（仅小时视图） */}
               {view === 'hours' && b.peak === 1 && (
-                <rect x={x - 3} y={MARGIN.top} width={barW + 6} height={plotH} fill="rgba(245,158,66,0.06)" />
+                <rect
+                  x={x - 3}
+                  y={MARGIN.top}
+                  width={barW + 6}
+                  height={plotH}
+                  fill="color-mix(in srgb, var(--void-accent-warm) 9%, transparent)"
+                />
               )}
               {segs.map((s) => {
                 const y = baseY - acc - s.v;
@@ -333,7 +353,7 @@ export const UsageBoard: React.FC<UsageBoardProps> = ({
                 );
               })}
               {/* X 轴标签 */}
-              <text x={x + barW / 2} y={BOARD_HEIGHT - 8} fill="#8a9099" fontSize={10} textAnchor="middle">
+              <text x={x + barW / 2} y={BOARD_HEIGHT - 8} fill="var(--void-fg-3)" fontSize={10} textAnchor="middle">
                 {b.label}
               </text>
             </g>
@@ -345,6 +365,7 @@ export const UsageBoard: React.FC<UsageBoardProps> = ({
         <LegendItem><LegendDot $color={BUCKET_COLORS.input} />缓存未命中</LegendItem>
         <LegendItem><LegendDot $color={BUCKET_COLORS.output} />输出</LegendItem>
       </LegendRow>
-    </BoardShell>
+      </BoardShell>
+    </YunaScope>
   );
 };

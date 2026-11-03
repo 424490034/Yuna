@@ -19,6 +19,7 @@ const ROLE_ROWS: Array<{ key: keyof RoleModelSettings; labelKey: string; descKey
 	{ key: 'commit', labelKey: 'settings.roleModels.commit.label', descKey: 'settings.roleModels.commit.desc' },
 	{ key: 'advisor', labelKey: 'settings.roleModels.advisor.label', descKey: 'settings.roleModels.advisor.desc' },
 	{ key: 'judge', labelKey: 'settings.roleModels.judge.label', descKey: 'settings.roleModels.judge.desc' },
+	{ key: 'vision', labelKey: 'settings.roleModels.vision.label', descKey: 'settings.roleModels.vision.desc' },
 ];
 
 /** 通用设置内联的「辅助角色模型」区块（与「模型提供商标识」卡片同构：section + agent-card + field） */

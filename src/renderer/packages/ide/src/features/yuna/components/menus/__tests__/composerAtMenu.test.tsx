@@ -176,4 +176,14 @@ describe('ComposerAtMenu（分类分组渲染 H1）', () => {
 		expect(baseElement.querySelector('.ref-slash-menu-section-head')).toBeNull();
 		expect(baseElement.querySelectorAll('.ref-at-menu-row')).toHaveLength(2);
 	});
+
+	it('带 submenu 标记的入口行渲染行尾展开箭头', () => {
+		const items: AtMenuItem[] = [
+			{ id: 'models', label: '模型', subtitle: '选择模型', insertText: '@model', icon: 'model', submenu: true },
+			{ id: 'branch', label: 'Branch', subtitle: '分支上下文', insertText: '@Branch', icon: 'branch' },
+		];
+		const { baseElement } = renderMenu(items);
+		const chevs = baseElement.querySelectorAll('.ref-at-menu-chev');
+		expect(chevs).toHaveLength(1);
+	});
 });

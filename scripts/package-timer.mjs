@@ -163,6 +163,10 @@ async function runParallel(tasks) {
         if (code === 0) {
           console.log(`✅ ${task.name} 完成，耗时 ${formatDuration(cost)}`);
           resolve({ name: task.name, cost });
+        } else if (task.optional) {
+          // 可选任务失败不阻断打包（如词表源站不可达），运行期自动降级
+          console.warn(`⚠️  ${task.name} 失败（退出码 ${code}），跳过且不阻断打包，耗时 ${formatDuration(cost)}`);
+          resolve({ name: task.name, cost });
         } else {
           console.error(`❌ ${task.name} 失败（退出码 ${code}），耗时 ${formatDuration(cost)}`);
           reject(new Error(`${task.name} 失败（退出码 ${code}）`));
@@ -214,6 +218,14 @@ try {
 
   // 阶段 2：构建任务并行执行
   const parallelTasks = [{ name: 'Vite 构建', cmd: 'pnpm run build' }];
+
+  // 国产四族 tokenizer 词表检查与安装（下载 + SHA-256 校验，已就位时仅校验秒级完成）
+  // afterPack 阶段从本地缓存复制词表进产物；缺失仅出警告且运行期降级近似计数，故失败不阻断打包
+  parallelTasks.push({
+    name: 'Tokenizer 词表',
+    cmd: 'node scripts/build-tokenizer-tables.mjs',
+    optional: true,
+  });
 
   // 扩展宿主（Node 进程）bundle：由 VS Code 上游源码编译产出 extHostNodeMain.mjs，
   // 与 Vite 产出的子进程入口同目录（dist-electron/ext-host-node）。

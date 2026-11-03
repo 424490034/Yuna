@@ -132,6 +132,7 @@ import {
   segmentsTrimmedEmpty,
   userMessageToSegments,
   type ComposerLineRange,
+  type ComposerSegment,
 } from '../utils/composerSegments';
 import { isImagePath, partsToSegments, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
 import {
@@ -2677,8 +2678,51 @@ function AppMainWorkspaceInner() {
     plusMenuOpen,
   });
 
-  // info 对话输入历史（↑/↓ 切换最近输入；发送成功时 push，keydown 时 browse）
+  // info 对话输入历史（↑/↓ 切换最近输入；发送成功时 push；keydown 时空态门控 + 浏览态切换）
   const composerInputHistory = useComposerInputHistory();
+
+  // info 输入内容变更检测（底部/hero 槽 + 内联重发槽）：浏览历史期间用户编辑（打字/粘贴/chip 增删）
+  // info 即退出浏览态，此后 ↑↓ 回到光标移动 / 重新从最新条目开始；与最近浏览写回键相同视为
+  // info 浏览替换自身，不退出（否则连续 ↑/↓ 翻页会在首条后被误杀）
+  const composerHistoryNotifyRef = useRef(composerInputHistory.notifyContentChanged);
+  composerHistoryNotifyRef.current = composerInputHistory.notifyContentChanged;
+  // info 草稿暂存动作镜像（捕获分发 effect 依赖为 []，经 ref 读取最新回调）
+  const composerHistoryRememberDraftRef = useRef(composerInputHistory.rememberDraft);
+  composerHistoryRememberDraftRef.current = composerInputHistory.rememberDraft;
+  // info 底部/hero 槽输入内容键（wire 文本）；渲染期比对探测编辑，兼作捕获分发的草稿快照源
+  const composerContentKeyRef = useRef('');
+  const composerHistoryHadContentRef = useRef(false);
+  // info 底部/hero 槽输入结构化镜像（捕获分发 rememberDraft 用，保留 chip 结构）
+  const composerSegmentsMirrorRef = useRef<ComposerSegment[]>(composerSegments);
+  composerSegmentsMirrorRef.current = composerSegments;
+  // info 内联重发槽内容键镜像（检测器用）
+  const composerHistoryInlineKeyRef = useRef('');
+  const composerHistoryInlineHadRef = useRef(false);
+  // info 内联重发槽结构化镜像（捕获分发 rememberDraft 用）
+  const inlineResendSegmentsMirrorRef = useRef<ComposerSegment[]>(inlineResendSegments);
+  inlineResendSegmentsMirrorRef.current = inlineResendSegments;
+  const composerContentKey = segmentsToWireText(composerSegments);
+  if (composerContentKeyRef.current !== composerContentKey) {
+    composerContentKeyRef.current = composerContentKey;
+    // info 跳过首帧与空态重写（''→'' 不触发）；''→内容 / 内容→'' 均为真实编辑
+    if (composerContentKey !== '' || composerHistoryHadContentRef.current) {
+      composerHistoryHadContentRef.current = composerContentKey !== '';
+      composerHistoryNotifyRef.current(composerContentKey);
+    }
+  } else {
+    composerHistoryHadContentRef.current = composerContentKey !== '';
+  }
+  // info 内联重发槽输入内容键（与底部槽共用浏览态：同一输入域语义，编辑即全局退出浏览态）
+  const inlineResendContentKey = segmentsToWireText(inlineResendSegments);
+  if (composerHistoryInlineKeyRef.current !== inlineResendContentKey) {
+    composerHistoryInlineKeyRef.current = inlineResendContentKey;
+    if (inlineResendContentKey !== '' || composerHistoryInlineHadRef.current) {
+      composerHistoryInlineHadRef.current = inlineResendContentKey !== '';
+      composerHistoryNotifyRef.current(inlineResendContentKey);
+    }
+  } else {
+    composerHistoryInlineHadRef.current = inlineResendContentKey !== '';
+  }
 
   /** 图片上传可用性：生效模型（线程覆盖优先，回落全局默认）启用多模态（视觉）时可用 */
   const imageUploadSupported = isModelVisionEnabled(
@@ -4183,6 +4227,10 @@ function AppMainWorkspaceInner() {
               .invoke('threads:rename', created.id, title)
               .catch(() => {});
             setComposerModePersist('agent');
+            // info 捕获分发替换输入框内容前显式暂存草稿（结构化 parts 保留 chip；仅内存栈；↑ 可召回）
+            composerHistoryRememberDraftRef.current(segmentsToParts(composerSegmentsMirrorRef.current));
+            // info 内联编辑中的内容同样暂存后丢弃（inline 重发槽不归底部输入框管）
+            composerHistoryRememberDraftRef.current(segmentsToParts(inlineResendSegmentsMirrorRef.current));
             setComposerSegments([]);
             setInlineResendSegments([]);
             setResendFromUserIndex(null);
@@ -7106,6 +7154,7 @@ function AppMainWorkspaceInner() {
       atMentionKeyDown: atMention.handleAtKeyDown,
       urlCompletionKeyDown: urlCompletion.handleUrlKeyDown,
       onComposerHistory: composerInputHistory.browse,
+      isBrowsingComposerHistory: composerInputHistory.isBrowsing,
       onPickImages: onPickComposerImages,
       imageUploadSupported,
       pickingImages: pickingComposerImages,
@@ -9208,6 +9257,7 @@ function AppMainWorkspaceInner() {
       onNewThread: composerInvokeNewThread,
       onExplorerOpenFile: composerExplorerOpenRel,
       onComposerHistory: composerInputHistory.browse,
+      isBrowsingComposerHistory: composerInputHistory.isBrowsing,
       insertTerminalSnapshot,
     }),
     [

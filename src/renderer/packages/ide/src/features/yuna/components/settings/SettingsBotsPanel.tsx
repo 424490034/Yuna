@@ -19,6 +19,13 @@ import type { UserModelEntry } from '../../utils/modelCatalog';
 import { useI18n, type TFunction } from '../../i18n';
 import { VoidSelect } from '../common/VoidSelect';
 import { useBotChannelStatus, type BotChannelState } from '../../hooks/useBotChannelStatus';
+import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
+import { BotChannelLogDialog } from './bots/BotChannelLogDialog';
+import { WechatScanModal } from './bots/WechatScanModal';
+import { OneBotConfigSection } from './bots/OneBotConfigSection';
+import { OneBotRiskGateModal } from './bots/OneBotRiskGateModal';
+import { useRequest } from '../../../../hooks/useRequest';
+import { NodeIPCServerUrl } from '../../../../consts/request';
 
 type Props = {
 	value: BotIntegrationConfig[];
@@ -39,6 +46,14 @@ type BotAgentOption = {
 	permissionMode: string;
 };
 
+/** OneBot 风险门槛接口响应负载（state / acknowledge 同形） */
+type OneBotRiskStateResp = {
+	/** 请求是否成功 */
+	success?: boolean;
+	/** 当前持久化门槛状态 */
+	riskAcknowledged?: boolean;
+};
+
 /** 权限档位展示文案映射 */
 const PERMISSION_MODE_LABEL: Record<string, string> = {
 	default: '标准',
@@ -55,7 +70,13 @@ const PLATFORM_META: Record<BotPlatform, { accent: string }> = {
 	feishu: { accent: 'var(--void-bot-brand-feishu)' },
 	qq: { accent: 'var(--void-bot-brand-qq)' },
 	wechat: { accent: 'var(--void-bot-brand-wechat)' },
+	onebot: { accent: 'var(--void-bot-brand-qq)' },
 };
+
+/** 可直接新建的平台清单（onebot 仅经 QQ 卡「进阶功能」入口创建，避免平台下拉/快速开始绕过风险门槛） */
+const CREATE_PLATFORM_KEYS = (Object.keys(PLATFORM_META) as BotPlatform[]).filter(
+	(platform) => platform !== 'onebot',
+);
 
 /** Telegram 平台矢量图标 */
 function IconTelegram({ className }: { className?: string }) {
@@ -137,6 +158,7 @@ const platformIconByPlatform: Record<BotPlatform, (props: { className?: string }
 	feishu: IconFeishu,
 	qq: IconQq,
 	wechat: IconWechat,
+	onebot: IconQq,
 };
 
 function linesFromText(raw: string): string[] {
@@ -252,6 +274,13 @@ function ensurePlatformShape(item: BotIntegrationConfig, platform: BotPlatform):
 		wechat: item.wechat
 			? { ...item.wechat, allowedChatIds: item.wechat.allowedChatIds ?? [] }
 			: { allowedChatIds: [] },
+		onebot: item.onebot
+			? {
+					...item.onebot,
+					allowUsers: item.onebot.allowUsers ?? [],
+					allowGroups: item.onebot.allowGroups ?? [],
+			  }
+			: { enabled: platform === 'onebot', allowUsers: [], allowGroups: [] },
 	};
 	if (platform === 'telegram' && next.telegram?.requireMentionInGroups === undefined) {
 		next.telegram = { ...(next.telegram ?? {}), requireMentionInGroups: true };
@@ -282,6 +311,16 @@ function cloneIntegration(item: BotIntegrationConfig): BotIntegrationConfig {
 			qq: item.qq ? { ...item.qq, allowedChatIds: [...(item.qq.allowedChatIds ?? [])] } : undefined,
 			wechat: item.wechat
 				? { ...item.wechat, allowedChatIds: [...(item.wechat.allowedChatIds ?? [])] }
+				: undefined,
+			onebot: item.onebot
+				? {
+						...item.onebot,
+						allowUsers: [...(item.onebot.allowUsers ?? [])],
+						allowGroups: [...(item.onebot.allowGroups ?? [])],
+						mentionAliases: [...(item.onebot.mentionAliases ?? [])],
+						ownerIds: [...(item.onebot.ownerIds ?? [])],
+						adminIds: [...(item.onebot.adminIds ?? [])],
+				  }
 				: undefined,
 		},
 		item.platform
@@ -559,291 +598,6 @@ function FeishuAuthSection({ t, draft, onChangeDraft, shell }: FeishuAuthSection
 	);
 }
 
-type WechatScanModalProps = {
-	t: TFunction;
-	draft: BotIntegrationConfig;
-	shell: NonNullable<Window['yunaShell']>;
-	onClose: () => void;
-	onScanned: (next: BotIntegrationConfig) => void;
-};
-
-/** 扫码会话阶段（与主进程 wechatBotRpc 返回值对应） */
-type WechatScanStage =
-	| 'waiting'
-	| 'scanned'
-	| 'confirmed'
-	| 'expired'
-	| 'cancelled'
-	| 'need_verifycode'
-	| 'verify_code_blocked'
-	| 'redirecting'
-	| 'already_connected'
-	| 'idle';
-
-function WechatScanModal({ t, draft, shell, onClose, onScanned }: WechatScanModalProps) {
-	const [sessionKey, setSessionKey] = useState('');
-	const [qrDataUrl, setQrDataUrl] = useState('');
-	const [stage, setStage] = useState<WechatScanStage>('waiting');
-	const [error, setError] = useState('');
-	const [verifyCode, setVerifyCode] = useState('');
-	const [verifyError, setVerifyError] = useState('');
-
-	// info 提交手机端显示的配对数字（服务端要求时出现输入框）
-	const handleSubmitVerifyCode = useCallback(() => {
-		if (!sessionKey) {
-			return;
-		}
-		void (async () => {
-			try {
-				const r = (await shell.invoke('settings:wechatBotSubmitVerifyCode', {
-					sessionKey,
-					verifyCode,
-				})) as { ok?: boolean; message?: string };
-				if (r?.ok) {
-					setVerifyError('');
-					setStage('waiting');
-				} else {
-					setVerifyError(r?.message ?? t('settings.bots.wechat.verifyInvalid'));
-				}
-			} catch {
-				setVerifyError(t('settings.bots.wechat.verifyFailed'));
-			}
-		})();
-	}, [sessionKey, verifyCode, shell, t]);
-
-	// info 启动扫码会话
-	useEffect(() => {
-		let cancelled = false;
-		void (async () => {
-			try {
-				const r = (await shell.invoke('settings:wechatBotStartScan', {
-					integrationId: draft.id,
-				})) as { ok?: boolean; sessionKey?: string; qrDataUrl?: string; message?: string };
-				if (cancelled) return;
-				if (r?.ok && r.sessionKey && r.qrDataUrl) {
-					setSessionKey(r.sessionKey);
-					setQrDataUrl(r.qrDataUrl);
-				} else {
-					setError(r?.message ?? t('settings.bots.wechat.scanFailed'));
-					setStage('idle');
-				}
-			} catch (e) {
-				if (!cancelled) {
-					setError(e instanceof Error ? e.message : t('settings.bots.wechat.scanFailed'));
-					setStage('idle');
-				}
-			}
-		})();
-		return () => {
-			cancelled = true;
-		};
-	}, [draft.id, shell, t]);
-
-	// info 轮询扫码状态
-	useEffect(() => {
-		if (!sessionKey) {
-			return;
-		}
-		const timer = window.setInterval(() => {
-			void (async () => {
-				try {
-					const r = (await shell.invoke('settings:wechatBotPollStatus', { sessionKey })) as {
-						ok?: boolean;
-						stage?: WechatScanStage;
-						qrDataUrl?: string;
-						credentials?: { botId: string; botToken: string; baseUrl: string; userId: string };
-					};
-					if (r?.stage === 'confirmed' && r.credentials) {
-						window.clearInterval(timer);
-						setStage('confirmed');
-						onScanned({
-							...draft,
-							wechat: {
-								...(draft.wechat ?? {}),
-								botToken: r.credentials.botToken,
-								baseUrl: r.credentials.baseUrl,
-								userId: r.credentials.userId,
-								botId: r.credentials.botId,
-							},
-						});
-						return;
-					}
-					if (r?.qrDataUrl && r.qrDataUrl !== qrDataUrl) {
-						setQrDataUrl(r.qrDataUrl);
-					}
-					// info 已绑定本实例：无需重新扫码，直接按已登录处理
-					if (r?.stage === 'already_connected') {
-						window.clearInterval(timer);
-						setStage('already_connected');
-						return;
-					}
-					if (r?.stage && r.stage !== 'confirmed') {
-						setStage(r.stage);
-					}
-					if (r?.stage === 'cancelled' || r?.stage === 'idle' || r?.stage === 'expired') {
-						window.clearInterval(timer);
-						setStage(r.stage === 'expired' ? 'expired' : 'cancelled');
-					}
-				} catch {
-					/* 单次轮询失败静默重试 */
-				}
-			})();
-		}, 1_200);
-		return () => window.clearInterval(timer);
-	}, [sessionKey, shell, draft, onScanned, qrDataUrl, t]);
-
-	// info 关闭时取消会话，避免后台空转
-	const handleClose = useCallback(() => {
-		if (sessionKey) {
-			void shell.invoke('settings:wechatBotCancelScan', { sessionKey }).catch(() => undefined);
-		}
-		onClose();
-	}, [sessionKey, shell, onClose]);
-
-	useEffect(() => {
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === 'Escape') {
-				event.preventDefault();
-				handleClose();
-			}
-		};
-		window.addEventListener('keydown', onKeyDown);
-		return () => window.removeEventListener('keydown', onKeyDown);
-	}, [handleClose]);
-
-	const modal = (
-		<div className="ref-settings-bot-modal-backdrop" role="presentation" onClick={handleClose}>
-			<div
-				className="ref-settings-bot-modal"
-				role="dialog"
-				aria-modal="true"
-				aria-label={t('settings.bots.wechat.scanTitle')}
-				onClick={(event) => event.stopPropagation()}
-				style={{ '--bot-accent': PLATFORM_META.wechat.accent } as CSSProperties}
-			>
-				<div className="ref-settings-bot-modal-head">
-					<div className="ref-settings-bot-modal-head-main">
-						<div className="ref-settings-bot-modal-mark">{platformIcon('wechat')}</div>
-						<div>
-							<div className="ref-settings-bot-modal-kicker">{t('settings.nav.bots')}</div>
-							<h3 className="ref-settings-bot-modal-title">{t('settings.bots.wechat.scanTitle')}</h3>
-							<p className="ref-settings-bot-modal-subtitle">
-								{t('settings.bots.wechat.scanSubtitle')}
-							</p>
-						</div>
-					</div>
-					<button type="button" className="ref-settings-bot-modal-close" onClick={handleClose}>
-						{t('settings.bots.modal.close')}
-					</button>
-				</div>
-
-				<div className="ref-settings-bot-modal-body">
-					<section className="ref-settings-bot-section">
-						<div className="ref-settings-bots-section-head">
-							<div>
-								<div className="ref-settings-bots-section-kicker">
-									{t('settings.bots.wechat.scanKicker')}
-								</div>
-								<h5 className="ref-settings-bots-section-title">
-									{t('settings.bots.wechat.scanStatusTitle')}
-								</h5>
-							</div>
-						</div>
-						<div className="ref-settings-bot-grid">
-							<div className="ref-settings-field ref-settings-bot-scan">
-								<span className="ref-settings-bot-scan-title">
-									{stage === 'confirmed'
-										? t('settings.bots.wechat.stageConfirmed')
-										: stage === 'already_connected'
-											? t('settings.bots.wechat.stageAlreadyConnected')
-											: stage === 'cancelled'
-												? t('settings.bots.wechat.stageCancelled')
-												: stage === 'expired'
-													? t('settings.bots.wechat.stageExpired')
-													: stage === 'need_verifycode'
-														? t('settings.bots.wechat.stageNeedVerifyCode')
-														: stage === 'verify_code_blocked'
-															? t('settings.bots.wechat.stageVerifyBlocked')
-															: stage === 'redirecting'
-																? t('settings.bots.wechat.stageRedirecting')
-																: stage === 'scanned'
-																	? t('settings.bots.wechat.stageScanned')
-																	: t('settings.bots.wechat.stageWaiting')}
-								</span>
-								{qrDataUrl ? (
-									<img
-										className="ref-settings-bot-scan-qr"
-										src={qrDataUrl}
-										alt={t('settings.bots.wechat.qrAlt')}
-										width={208}
-										height={208}
-									/>
-								) : null}
-								{/* info 服务端要求配对数字时展示输入框，否则登录无法继续 */}
-								{stage === 'need_verifycode' ? (
-									<div className="ref-settings-bot-scan-verify">
-										<p className="ref-settings-field-hint">
-											{t('settings.bots.wechat.verifyHint')}
-										</p>
-										<div className="ref-settings-bot-scan-verify-row">
-											<input
-												type="text"
-												inputMode="numeric"
-												value={verifyCode}
-												onChange={(event) => setVerifyCode(event.target.value)}
-												placeholder={t('settings.bots.wechat.verifyPlaceholder')}
-												aria-label={t('settings.bots.wechat.verifyLabel')}
-												className="ref-settings-bot-scan-code"
-											/>
-											<button
-												type="button"
-												className="ref-settings-bot-modal-btn is-primary"
-												onClick={handleSubmitVerifyCode}
-											>
-												{t('settings.bots.wechat.verifySubmit')}
-											</button>
-										</div>
-										{verifyError ? (
-											<p className="ref-settings-field-hint is-error">
-												{verifyError}
-											</p>
-										) : null}
-									</div>
-								) : null}
-								{error ? (
-									<p className="ref-settings-field-hint is-error">
-										{error}
-									</p>
-								) : null}
-								<p className="ref-settings-field-hint">{t('settings.bots.wechat.scanHint')}</p>
-								<p className="ref-settings-field-hint">
-									{t('settings.bots.wechat.mutexHint')}
-								</p>
-							</div>
-						</div>
-					</section>
-				</div>
-
-				<div className="ref-settings-bot-modal-foot">
-					<button type="button" className="ref-settings-bot-modal-btn is-ghost" onClick={handleClose}>
-						{t('common.cancel')}
-					</button>
-					<button
-						type="button"
-						className="ref-settings-bot-modal-btn is-primary"
-						onClick={handleClose}
-						disabled={stage !== 'confirmed' && stage !== 'already_connected'}
-					>
-						{t('settings.bots.wechat.scanDone')}
-					</button>
-				</div>
-			</div>
-		</div>
-	);
-
-	return typeof document !== 'undefined' ? createPortal(modal, document.body) : null;
-}
-
 type BotEditorModalProps = {
 	t: TFunction;
 	mode: EditorMode;
@@ -851,13 +605,17 @@ type BotEditorModalProps = {
 	modelEntries: UserModelEntry[];
 	agentOptions: BotAgentOption[];
 	shell: NonNullable<Window['yunaShell']> | null;
+	/** OneBot 风险门槛是否已确认（面板级拉取） */
+	riskAcknowledged: boolean;
+	/** 唤起 OneBot 风险确认弹框 */
+	onRequestRiskAck: () => void;
 	onChangeDraft: (next: BotIntegrationConfig) => void;
 	onClose: () => void;
 	onSave: () => void;
 };
 
 function BotEditorModal(props: BotEditorModalProps) {
-	const { t, mode, draft, modelEntries, agentOptions, shell, onChangeDraft, onClose, onSave } = props;
+	const { t, mode, draft, modelEntries, agentOptions, shell, riskAcknowledged, onRequestRiskAck, onChangeDraft, onClose, onSave } = props;
 	const firstInputRef = useRef<HTMLInputElement | null>(null);
 	const [importingSkill, setImportingSkill] = useState(false);
 	// info 微信扫码弹窗开关
@@ -1032,7 +790,7 @@ function BotEditorModal(props: BotEditorModalProps) {
 								<VoidSelect
 									value={draft.platform}
 									onChange={(next) => onChangeDraft(ensurePlatformShape(draft, next as BotPlatform))}
-									options={(Object.keys(PLATFORM_META) as BotPlatform[]).map((platform) => ({
+									options={CREATE_PLATFORM_KEYS.map((platform) => ({
 										value: platform,
 										label: platformLabel(platform, t),
 									}))}
@@ -1323,6 +1081,16 @@ function BotEditorModal(props: BotEditorModalProps) {
 							</div>
 						) : null}
 
+						{draft.platform === 'qq' || draft.platform === 'onebot' ? (
+							<OneBotConfigSection
+								t={t}
+								draft={draft}
+								onChangeDraft={onChangeDraft}
+								riskAcknowledged={riskAcknowledged}
+								onRequestRiskAck={onRequestRiskAck}
+							/>
+						) : null}
+
 						{draft.platform === 'wechat' ? (
 							<div className="ref-settings-field ref-settings-bot-login">
 								<span>{t('settings.bots.field.wechatLogin')}</span>
@@ -1361,17 +1129,20 @@ function BotEditorModal(props: BotEditorModalProps) {
 							</div>
 						) : null}
 
-						<label className="ref-settings-field">
-							<span>{t('settings.bots.field.proxy')}</span>
-							<input
-								type="text"
-								value={platformProxyValue(draft)}
-								onChange={(event) => onChangeDraft(patchPlatformProxy(draft, event.target.value))}
-								placeholder={t('settings.bots.placeholder.proxy')}
-								autoComplete="off"
-							/>
-							<p className="ref-settings-field-hint">{t('settings.bots.hint.proxy')}</p>
-						</label>
+						{/* info OneBot 桥接为本地反向 WS，无代理语义，隐藏通用代理行 */}
+						{draft.platform !== 'onebot' ? (
+							<label className="ref-settings-field">
+								<span>{t('settings.bots.field.proxy')}</span>
+								<input
+									type="text"
+									value={platformProxyValue(draft)}
+									onChange={(event) => onChangeDraft(patchPlatformProxy(draft, event.target.value))}
+									placeholder={t('settings.bots.placeholder.proxy')}
+									autoComplete="off"
+								/>
+								<p className="ref-settings-field-hint">{t('settings.bots.hint.proxy')}</p>
+							</label>
+						) : null}
 					</section>
 
 					<section className="ref-settings-bot-section">
@@ -1503,10 +1274,10 @@ function BotEditorModal(props: BotEditorModalProps) {
 	if (typeof document === 'undefined') {
 		return null;
 	}
-	// info 微信扫码弹窗与编辑弹窗同级挂载（各自 createPortal 到 body）
+	// info 编辑弹窗与微信扫码弹窗同级挂载：编辑弹窗 portal 到窗口根容器，扫码弹窗内部自挂 #root
 	return (
 		<>
-			{createPortal(modal, document.body)}
+			{createPortal(modal, getYunaRootPopupContainer())}
 			{wechatScanOpen && shell ? (
 				<WechatScanModal
 					t={t}
@@ -1530,6 +1301,17 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 	const [connectionStateById, setConnectionStateById] = useState<Record<string, BotConnectionUiState>>({});
 	// info 可绑定 Agent 清单（面板打开时拉一次；失败退化为空，下拉仅剩「不绑定」）
 	const [agentOptions, setAgentOptions] = useState<BotAgentOption[]>([]);
+	// info 渠道日志弹窗目标（id + platform 组成 ChannelsLogs 查询键；null 即关闭）
+	const [logTarget, setLogTarget] = useState<{ id: string; platform: BotPlatform } | null>(null);
+	// info OneBot 风险确认状态（面板加载时拉取，确认成功后刷新）
+	const [{ data: riskState }, fetchRiskState] = useRequest<OneBotRiskStateResp, Record<string, never>>(
+		{ url: NodeIPCServerUrl.OnebotRiskState, method: 'post' },
+		{ manual: false },
+	);
+	// info 风险确认弹框开关
+	const [riskModalOpen, setRiskModalOpen] = useState(false);
+	// info 风险门槛已确认（接口失败时保持未确认，门槛 fail-closed）
+	const riskAcknowledged = riskState?.riskAcknowledged === true;
 
 	useEffect(() => {
 		if (!shell) {
@@ -1588,6 +1370,32 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 		setDraft(null);
 	};
 
+	// info 打开渠道日志弹窗（channelType=平台、accountId=集成 id，与 ChannelsLogs 后端键一致）
+	const openChannelLog = useCallback((item: BotIntegrationConfig) => {
+		setLogTarget({ id: item.id, platform: item.platform });
+	}, []);
+
+	// info 关闭渠道日志弹窗
+	const closeChannelLog = useCallback(() => {
+		setLogTarget(null);
+	}, []);
+
+	// info 唤起 OneBot 风险确认弹框（编辑器进阶入口触发）
+	const openRiskGate = useCallback(() => {
+		setRiskModalOpen(true);
+	}, []);
+
+	// info 风险确认成功：关闭弹框并刷新门槛状态
+	const handleRiskOk = useCallback(() => {
+		setRiskModalOpen(false);
+		void fetchRiskState();
+	}, [fetchRiskState]);
+
+	// info 取消/关闭风险确认弹框
+	const closeRiskGate = useCallback(() => {
+		setRiskModalOpen(false);
+	}, []);
+
 	const saveEditor = () => {
 		if (!draft || !editorMode) {
 			return;
@@ -1617,6 +1425,8 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 		if (draft?.id === id) {
 			closeEditor();
 		}
+		// info 日志弹窗正指向被删 bot 时一并关闭，避免悬挂在已删除渠道上
+		setLogTarget((prev) => (prev?.id === id ? null : prev));
 		setConnectionStateById((prev) => {
 			const next = { ...prev };
 			delete next[id];
@@ -1699,7 +1509,7 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 							<p className="ref-settings-bots-section-copy">{t('settings.bots.quickStart.copy')}</p>
 						</div>
 						<div className="ref-settings-bots-platform-grid">
-							{(Object.keys(PLATFORM_META) as BotPlatform[]).map((platform) => {
+							{CREATE_PLATFORM_KEYS.map((platform) => {
 								const meta = PLATFORM_META[platform];
 								return (
 									<button
@@ -1789,20 +1599,27 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 												>
 													{connectionState?.status === 'loading' ? t('settings.bots.action.testing') : t('settings.bots.action.test')}
 												</button>
-												<button
-													type="button"
-													className="ref-settings-bot-chip-btn"
-													onClick={() => openEdit(current)}
-												>
-													{t('settings.bots.action.edit')}
-												</button>
-												<button
-													type="button"
-													className="ref-settings-bot-chip-btn is-danger"
-													onClick={() => removeOne(current.id)}
-												>
-													{t('settings.bots.action.remove')}
-												</button>
+											<button
+												type="button"
+												className="ref-settings-bot-chip-btn"
+												onClick={() => openEdit(current)}
+											>
+												{t('settings.bots.action.edit')}
+											</button>
+											<button
+												type="button"
+												className="ref-settings-bot-chip-btn"
+												onClick={() => openChannelLog(current)}
+											>
+												{t('bots.log.open')}
+											</button>
+											<button
+												type="button"
+												className="ref-settings-bot-chip-btn is-danger"
+												onClick={() => removeOne(current.id)}
+											>
+												{t('settings.bots.action.remove')}
+											</button>
 											</div>
 										</div>
 									</div>
@@ -1890,9 +1707,29 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 					modelEntries={modelEntries}
 					agentOptions={agentOptions}
 					shell={shell}
+					riskAcknowledged={riskAcknowledged}
+					onRequestRiskAck={openRiskGate}
 					onChangeDraft={setDraft}
 					onClose={closeEditor}
 					onSave={saveEditor}
+				/>
+			) : null}
+
+			{/* info OneBot 风险确认弹框：确认成功后刷新门槛状态（fail-closed，失败保持未确认） */}
+			<OneBotRiskGateModal
+				open={riskModalOpen}
+				t={t}
+				onOk={handleRiskOk}
+				onCancel={closeRiskGate}
+			/>
+
+			{logTarget && shell ? (
+				<BotChannelLogDialog
+					open
+					channelType={logTarget.platform}
+					accountId={logTarget.id}
+					t={t}
+					onClose={closeChannelLog}
 				/>
 			) : null}
 		</>

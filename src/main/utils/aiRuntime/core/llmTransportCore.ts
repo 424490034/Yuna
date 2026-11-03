@@ -23,13 +23,42 @@ export function parseTransportMaxAttempts(): number {
 }
 
 /**
+ * 判定是否中止类错误（鸭子类型：Node 下 DOMException 不保证是 Error 子类）
+ * 中止 = 用户主动取消或本地看门狗终止，重试无意义且违背中止语义
+ */
+export function isAbortLikeError(e: unknown): boolean {
+  return (e as { name?: unknown } | null | undefined)?.name === 'AbortError';
+}
+
+/**
+ * 判定请求体是否可重放（失败重试时以同一形态重发）：
+ * 字符串/缓冲/表单等静态形态 fetch 不消费原值，可原样重发；
+ * ReadableStream 仅能消费一次，重放必然二次失败并掩盖原始错误 → 不可重放。
+ */
+export function isReplayableRequestBody(body: RequestInit['body']): boolean {
+  if (body === undefined || body === null) {
+    return true;
+  }
+  if (typeof body === 'string') {
+    return true;
+  }
+  if (body instanceof URLSearchParams || body instanceof FormData || body instanceof Blob) {
+    return true;
+  }
+  if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * 判定是否传输层可重试错误（连接/超时/5xx/429）
  * 用户主动中止（AbortError）不可重试
  * 兼容两类状态字段：SDK APICallError 的 status 与本项目 AiRuntimeError 的 statusCode；
  * 并匹配 OpenAI 兼容网关常见的连接类错误文案（llmTransportRetry 分类）
  */
 export function isRetryableTransportError(e: unknown): boolean {
-  if (e instanceof Error && e.name === 'AbortError') {
+  if (isAbortLikeError(e)) {
     return false;
   }
   const msg = e instanceof Error ? e.message : String(e);

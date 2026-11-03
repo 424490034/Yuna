@@ -19,6 +19,16 @@ export const SLASH_CMD_CLASS = 'ref-inline-slash-chip';
 export const SKILL_INVOKE_CLASS = 'ref-inline-skill-chip';
 export const KB_BASE_CHIP_CLASS = 'ref-inline-kb-base-chip';
 export const KB_ITEM_CHIP_CLASS = 'ref-inline-kb-item-chip';
+export const MODEL_CHIP_CLASS = 'ref-inline-model-chip';
+/** 静态提及视觉 tag（Branch/Browser/电脑操作；wire 仍为普通文本，仅展示形态 tag 化） */
+export const STATIC_TAG_CLASS = 'ref-inline-static-tag';
+
+/** 芯片图标（模型提及 chip 用，stroke=currentColor 继承 chip 色） */
+const MODEL_CHIP_ICON_HTML =
+	'<svg class="ref-inline-model-chip-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+	'<rect x="6" y="6" width="12" height="12" rx="2" />' +
+	'<path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" />' +
+	'</svg>';
 
 /** 技能 chip 图标（sparkles 线稿，stroke=currentColor 继承 chip 紫色） */
 const SKILL_CHIP_ICON_HTML =
@@ -50,7 +60,9 @@ export function domPlainPrefixForAt(root: HTMLElement): string {
 			e.classList.contains(SLASH_CMD_CLASS) ||
 			e.classList.contains(SKILL_INVOKE_CLASS) ||
 			e.classList.contains(KB_BASE_CHIP_CLASS) ||
-			e.classList.contains(KB_ITEM_CHIP_CLASS)
+			e.classList.contains(KB_ITEM_CHIP_CLASS) ||
+			e.classList.contains(MODEL_CHIP_CLASS) ||
+			e.classList.contains(STATIC_TAG_CLASS)
 		) {
 			return;
 		}
@@ -164,7 +176,9 @@ function findDomRangeForOffsets(root: HTMLElement, startOff: number, endOff: num
 			e.classList.contains(SLASH_CMD_CLASS) ||
 			e.classList.contains(SKILL_INVOKE_CLASS) ||
 			e.classList.contains(KB_BASE_CHIP_CLASS) ||
-			e.classList.contains(KB_ITEM_CHIP_CLASS)
+			e.classList.contains(KB_ITEM_CHIP_CLASS) ||
+			e.classList.contains(MODEL_CHIP_CLASS) ||
+			e.classList.contains(STATIC_TAG_CLASS)
 		) {
 			return false;
 		}
@@ -577,6 +591,101 @@ export function applyKnowledgeBaseChipFromAtMention(
 	insertKnowledgeChipFromAtMention(root, createKnowledgeBaseChipElement(segId, baseId, name, h), h);
 }
 
+/** 模型/辅助角色提及 chip：芯片图标 + 模型名 + 删除按钮（Backspace 整块删除兜底；name 缺省展示 selector） */
+export function createModelMentionChipElement(
+	segId: string,
+	selector: string,
+	name: string,
+	h: FileChipDomHandlers
+): HTMLElement {
+	const displayName = name.trim() || selector;
+	const span = document.createElement('span');
+	span.contentEditable = 'false';
+	span.dataset.segId = segId;
+	span.dataset.voidModelSelector = selector;
+	span.dataset.voidModelName = displayName;
+	span.className = MODEL_CHIP_CLASS;
+	span.setAttribute('role', 'button');
+	span.setAttribute('tabindex', '0');
+	span.title = `${displayName} · @model:${selector}`;
+
+	const ico = document.createElement('span');
+	ico.className = 'ref-inline-model-chip-ico';
+	ico.setAttribute('aria-hidden', 'true');
+	ico.innerHTML = MODEL_CHIP_ICON_HTML;
+
+	const label = document.createElement('span');
+	label.className = 'ref-inline-model-chip-label';
+	label.textContent = displayName;
+
+	const btn = document.createElement('button');
+	btn.type = 'button';
+	btn.className = 'ref-inline-model-chip-x';
+	btn.setAttribute('aria-label', '移除模型提及');
+	btn.textContent = '×';
+	btn.addEventListener('mousedown', (e) => e.preventDefault());
+	btn.addEventListener('click', (e) => {
+		e.preventDefault();
+		e.stopPropagation();
+		span.remove();
+		h.onStructureChange();
+	});
+
+	span.addEventListener('mousedown', (e) => {
+		if ((e.target as HTMLElement).closest('.ref-inline-model-chip-x')) {
+			return;
+		}
+		e.preventDefault();
+	});
+
+	span.appendChild(ico);
+	span.appendChild(label);
+	span.appendChild(btn);
+	return span;
+}
+
+/** @ 选中模型/辅助角色后插入模型提及 chip（替换 @查询词 范围） */
+export function applyModelMentionChipFromAtMention(
+	root: HTMLElement,
+	selector: string,
+	name: string,
+	segId: string,
+	h: FileChipDomHandlers
+): void {
+	insertKnowledgeChipFromAtMention(root, createModelMentionChipElement(segId, selector, name, h), h);
+}
+
+/**
+ * 静态提及视觉 tag（Branch/Browser/电脑操作）：展示形态 tag 化，wire 语义不变——
+ * 发送文本仍是普通 `@Branch` 等 token，主进程无结构化消费；重发编辑经 wire 解析降级为纯文本。
+ */
+export function applyStaticTagInsert(root: HTMLElement, label: string, insertText: string, h: FileChipDomHandlers): void {
+	const span = document.createElement('span');
+	span.contentEditable = 'false';
+	span.className = STATIC_TAG_CLASS;
+	span.setAttribute('role', 'presentation');
+	span.title = insertText.trim();
+	span.textContent = label;
+
+	// info 有 @ 查询范围时替换查询词；无范围（程序化插入）退化为末尾追加
+	const r = findAtMentionDomRange(root);
+	if (r) {
+		r.deleteContents();
+		r.insertNode(span);
+	} else {
+		root.appendChild(span);
+	}
+	const pad = document.createTextNode(insertText.endsWith(' ') ? insertText : `${insertText} `);
+	span.after(pad);
+	const sel = window.getSelection();
+	const nr = document.createRange();
+	nr.setStartAfter(pad);
+	nr.collapse(true);
+	sel?.removeAllRanges();
+	sel?.addRange(nr);
+	h.onStructureChange();
+}
+
 /** @ 选中知识库文档后插入内联 chip */
 export function applyKnowledgeItemChipFromAtMention(
 	root: HTMLElement,
@@ -899,6 +1008,20 @@ export function readSegmentsFromRoot(root: HTMLElement): ComposerSegment[] {
 			});
 			return;
 		}
+		if (e.classList.contains(MODEL_CHIP_CLASS) && e.dataset.voidModelSelector) {
+			flush();
+			out.push({
+				id: e.dataset.segId || newSegmentId(),
+				kind: 'model_mention',
+				selector: e.dataset.voidModelSelector,
+				name: e.dataset.voidModelName || e.dataset.voidModelSelector,
+			});
+			return;
+		}
+		if (e.classList.contains(STATIC_TAG_CLASS)) {
+			// info 静态提及视觉 tag：非结构化元素，tag 内文本不进段（wire 语义由紧随文本节点承载）
+			return;
+		}
 		if (e.classList.contains(CHIP_CLASS) && e.dataset.voidRel) {
 			flush();
 			let imageMeta: ComposerImageMeta | undefined;
@@ -1060,6 +1183,8 @@ export function writeSegmentsToRoot(
 			root.appendChild(createKnowledgeBaseChipElement(s.id, s.baseId, s.name, h));
 		} else if (s.kind === 'knowledge_item') {
 			root.appendChild(createKnowledgeItemChipElement(s.id, s.itemId, s.baseId, s.name, h));
+		} else if (s.kind === 'model_mention') {
+			root.appendChild(createModelMentionChipElement(s.id, s.selector, s.name ?? '', h));
 		} else if (s.kind === 'file') {
 			root.appendChild(createFileChipElement(s.path, s.id, h, s.imageMeta, s.isDirectory === true, s.rootKey, s.startLine != null ? { startLine: s.startLine, endLine: s.endLine ?? s.startLine } : undefined, s.label));
 		}

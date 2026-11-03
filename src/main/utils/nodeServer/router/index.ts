@@ -93,17 +93,16 @@ import AppAIRouter from './app/ai';
 import ComposerRouter from './ai/composer';
 // info Skills 管理器 - 子路由
 import SkillManagerRouter from './ai/skillManager';
-// info Prompt 管理器 - 子路由
-import PromptRouter from './ai/prompt';
 // info MCP 管理器 - 子路由
 import McpRouter from './ai/mcp';
 // info Feature 设置 - 子路由
 import FeatureRouter from './ai/feature';
 // info 编码 CLI 配置管理 - 子路由
 import CodeCliRouter from './ai/codeCli';
+import DoctorRouter from './ai/doctor';
 // info 二进制偏好存储 - 子路由
 import BinaryPreferenceRouter from './ai/binaryPreference';
-// info 渠道管理 - 子路由
+// info 渠道日志 - 子路由
 import ChannelsRouter from './ai/channels';
 
 // info API 网关管理 - 子路由
@@ -473,16 +472,6 @@ export const NeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
     RequestRequestEnum.Post,
   ],
 
-  // info 渠道管理 GET 查询接口（前端 useRequest 以 method: 'get' 调用）
-  [NodeIPCServerUrl.ChannelsList]: [
-    RequestRequestEnum.Get,
-    RequestRequestEnum.Post,
-  ],
-  [NodeIPCServerUrl.ChannelsTypes]: [
-    RequestRequestEnum.Get,
-    RequestRequestEnum.Post,
-  ],
-
   // info API 网关 GET 查询接口（前端 useRequest 以 method: 'get' 调用）
   [NodeIPCServerUrl.GatewayApiKeyList]: [
     RequestRequestEnum.Get,
@@ -569,10 +558,10 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...ideAsyncRouter,
   ...ComposerRouter,
   ...SkillManagerRouter,
-  ...PromptRouter,
   ...McpRouter,
   ...FeatureRouter,
   ...CodeCliRouter,
+  ...DoctorRouter,
   ...BinaryPreferenceRouter,
   ...ChannelsRouter,
   ...GatewayRouter,

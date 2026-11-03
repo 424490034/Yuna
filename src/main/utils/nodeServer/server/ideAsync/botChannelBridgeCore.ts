@@ -1,10 +1,10 @@
 /**
  * botChannelBridgeCore — Bot 集成配置 → Channels 渠道配置转换核心（洋葱圈纯函数，无 IO）
- * 基准：Design Doc §四 字段映射表；支持 feishu/telegram/discord/slack/qq/wechat 六平台
+ * 基准：Design Doc §四 字段映射表；支持 feishu/telegram/discord/slack/qq/wechat/onebot 七平台
  */
 
 /** 支持的平台白名单 */
-const SUPPORTED = new Set(['feishu', 'telegram', 'discord', 'slack', 'qq', 'wechat']);
+const SUPPORTED = new Set(['feishu', 'telegram', 'discord', 'slack', 'qq', 'wechat', 'onebot']);
 
 /** 平台必填凭据字段（缺失即转换失败） */
 const REQUIRED_FIELDS: Record<string, string[]> = {
@@ -14,6 +14,7 @@ const REQUIRED_FIELDS: Record<string, string[]> = {
   feishu: ['app_id', 'app_secret'],
   qq: ['app_id', 'client_secret'],
   wechat: ['bot_token', 'base_url'],
+  onebot: [],
 };
 
 /** 平台白名单目标字段（bot 级 allowedReplyChatIds 合并到该字段） */
@@ -130,7 +131,6 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
     default:
       break;
   }
-
   // info 必填凭据校验（缺失/空白即失败）
   for (const field of REQUIRED_FIELDS[platform] ?? []) {
     if (!str(cfg[field])) {
@@ -139,9 +139,13 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
   }
 
   // info 白名单：bot 级 allowedReplyChatIds 与平台级配置合并去重
-  const botLevel = strList(src.allowedReplyChatIds);
-  const platformLevel = strList(platformCfg.allowedChatIds ?? platformCfg.allowedChannelIds);
-  cfg[CHAT_WHITELIST_FIELD[platform]] = mergeUnique(botLevel, platformLevel);
+  // info 无 CHAT_WHITELIST_FIELD 映射的平台（如 onebot，白名单语义由 onebot_config 承载）跳过写入
+  const whitelistField = CHAT_WHITELIST_FIELD[platform];
+  if (whitelistField) {
+    const botLevel = strList(src.allowedReplyChatIds);
+    const platformLevel = strList(platformCfg.allowedChatIds ?? platformCfg.allowedChannelIds);
+    cfg[whitelistField] = mergeUnique(botLevel, platformLevel);
+  }
 
   // info 用户白名单与人设/技能/工作目录/模型/Agent/OAuth 进 custom.bot_meta
   // info 该字段由 botRuntimeCore 在渠道入站处理时消费（面板配置真正生效的唯一来源）
@@ -167,7 +171,13 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
       userAuthorizedName: str(platformCfg.userAuthorizedName),
     };
   }
-  cfg.custom = { bot_meta: JSON.stringify(meta) };
+  // info custom 载体：bot_meta 必落，OneBot 桥接参数再追加 onebot_config
+  const custom: Record<string, string> = { bot_meta: JSON.stringify(meta) };
+  if (platform === 'onebot') {
+    // info OneBot 桥接参数（端口/token/白名单/别名/角色）整体序列化，与运行时 parseOneBotConfig 读取字段一致
+    custom.onebot_config = JSON.stringify(platformCfg);
+  }
+  cfg.custom = custom;
 
   return cfg;
 }

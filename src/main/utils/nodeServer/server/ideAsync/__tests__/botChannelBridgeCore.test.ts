@@ -191,6 +191,59 @@ describe('botToChannelConfig 字段映射', () => {
     ).toBeNull();
   });
 
+  it('onebot 桥接映射（custom 双键 + 无 undefined 垃圾键）', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-ob',
+      name: 'OneBot 助手',
+      platform: 'onebot',
+      enabled: true,
+      defaultModelId: 'model-a',
+      onebot: {
+        enabled: true,
+        port: 6701,
+        accessToken: 't',
+        allowUsers: ['111'],
+        allowGroups: ['67890'],
+        replyOnlyWhenMentioned: false,
+        mentionAliases: ['助手'],
+        ownerIds: ['1'],
+        adminIds: ['2'],
+      },
+    });
+    expect(cfg).not.toBeNull();
+    expect(cfg?.channelType).toBe('onebot');
+    expect(cfg?.accountId).toBe('bot-ob');
+    // info 断言①：custom 同时含 bot_meta 与 onebot_config 两键（bot_meta 不被覆盖）
+    const custom = cfg?.custom as Record<string, string>;
+    expect(Object.keys(custom).sort()).toEqual(['bot_meta', 'onebot_config']);
+    const meta = JSON.parse(custom.bot_meta) as Record<string, unknown>;
+    expect(meta.model).toBe('model-a');
+    // info 断言②：onebot_config JSON 可解析且回读字段一致
+    const obConfig = JSON.parse(custom.onebot_config) as Record<string, unknown>;
+    expect(obConfig.port).toBe(6701);
+    expect(obConfig.accessToken).toBe('t');
+    expect(obConfig.allowUsers).toEqual(['111']);
+    expect(obConfig.allowGroups).toEqual(['67890']);
+    expect(obConfig.replyOnlyWhenMentioned).toBe(false);
+    expect(obConfig.mentionAliases).toEqual(['助手']);
+    expect(obConfig.ownerIds).toEqual(['1']);
+    expect(obConfig.adminIds).toEqual(['2']);
+    // info 断言③：无 "undefined" 垃圾键（白名单无映射平台跳过写入）
+    expect(cfg).not.toHaveProperty('undefined');
+    // info 无必填凭据：无 allowed_chat_ids / allowed_channel_ids 等白名单字段
+    expect(cfg).not.toHaveProperty('allowed_chat_ids');
+    expect(cfg).not.toHaveProperty('allowed_channel_ids');
+  });
+
+  it('onebot 空配置对象也可转换（无必填凭据）', () => {
+    const cfg = botToChannelConfig({ id: 'bot-ob2', platform: 'onebot', onebot: {} });
+    expect(cfg).not.toBeNull();
+    const custom = cfg?.custom as Record<string, string>;
+    expect(custom.onebot_config).toBe('{}');
+    const meta = JSON.parse(custom.bot_meta) as Record<string, unknown>;
+    expect('model' in meta).toBe(false);
+  });
+
   it('缺必填 token 返回 null', () => {
     expect(botToChannelConfig({ id: 'b', platform: 'telegram', telegram: {} })).toBeNull();
     expect(

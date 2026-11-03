@@ -29,6 +29,7 @@ import { ExplorerIconFonts } from '../../explorer/fileIcons';
 import type { ExplorerRevealTarget } from '../../explorer/explorerRevealTarget';
 import type { ExplorerSortOrder } from '../../explorer/explorerSort';
 import { useExplorerSortPrefs } from '../../explorer/explorerSortPrefs';
+import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
 import '../../explorer/styles/vscodeExplorerChrome.css';
 import type {
 	WorkspaceExplorerActions,
@@ -123,8 +124,8 @@ const EditorExplorerSortMenu = memo(function EditorExplorerSortMenu() {
 	return (
 		<Dropdown
 			trigger={['click']}
-			// info 挂载到父容器内，避免跨窗口遮挡（Modal getContainer 约定）
-			getPopupContainer={(node) => node.parentElement ?? document.body}
+			// info 挂载到窗口根容器：防跨窗口遮挡，且不被侧栏分节条 overflow 裁剪（Modal getContainer 同约定）
+			getPopupContainer={getYunaRootPopupContainer}
 			menu={{ items, onClick: handleClick }}
 		>
 			<button
@@ -504,8 +505,8 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 						{/* info 列表模式排序键子菜单（path/name/status；树模式固定目录优先 + 名称） */}
 						<Dropdown
 							trigger={['click']}
-							// info 挂载到父容器内，避免跨窗口遮挡（Modal getContainer 约定）
-							getPopupContainer={(node) => node.parentElement ?? document.body}
+							// info 挂载到窗口根容器：防跨窗口遮挡，且不被工具条 overflow 裁剪（Modal getContainer 同约定）
+							getPopupContainer={getYunaRootPopupContainer}
 							menu={{
 								items: [
 									{ key: 'path', label: t('scm.viewSort.sortByPath') },
@@ -680,8 +681,8 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 						{graphRepoPickerVisible ? (
 							<Dropdown
 								trigger={['click']}
-								// info 挂载到父容器内，避免跨窗口遮挡（Modal getContainer 约定）
-								getPopupContainer={(node) => node.parentElement ?? document.body}
+								// info 挂载到窗口根容器：防跨窗口遮挡，且不被 dock 工具条裁剪（Modal getContainer 同约定）
+								getPopupContainer={getYunaRootPopupContainer}
 								menu={{
 									items: graphRepos.map((r) => ({
 										key: r.rootKey,
@@ -698,8 +699,8 @@ export const EditorLeftSidebarGitPane = memo(function EditorLeftSidebarGitPane({
 						{/* info 引用过滤选择器（按分支 / 远端 / 标签过滤画布历史） */}
 						<Dropdown
 							trigger={['click']}
-							// info 挂载到父容器内，避免跨窗口遮挡（Modal getContainer 约定）
-							getPopupContainer={(node) => node.parentElement ?? document.body}
+							// info 挂载到窗口根容器：防跨窗口遮挡，且不被 dock 工具条裁剪（Modal getContainer 同约定）
+							getPopupContainer={getYunaRootPopupContainer}
 							menu={{
 								items: [
 									{

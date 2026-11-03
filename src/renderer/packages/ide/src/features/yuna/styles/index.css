@@ -9127,6 +9127,102 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   border-color: rgba(56, 139, 253, 0.32);
 }
 
+/* 模型/辅助角色提及 chip：琥珀色系，与文件（浅蓝）/slash（蓝）/skill（紫）/kb（青）区分；带删除按钮 */
+.ref-inline-model-chip {
+  display: inline-flex;
+  vertical-align: middle;
+  align-items: center;
+  gap: 4px;
+  margin: 0 2px 0 0;
+  padding: 2px 4px 2px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  user-select: none;
+  background: rgba(217, 119, 6, 0.22);
+  color: #fdba74;
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  flex-shrink: 0;
+  max-width: min(240px, 60vw);
+  cursor: pointer;
+}
+
+.ref-inline-model-chip-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ref-inline-model-chip-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.ref-inline-model-chip-svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.ref-inline-model-chip-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.ref-inline-model-chip-x:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.ref-inline-model-chip.ref-inline-model-chip--readonly {
+  padding-right: 8px;
+  cursor: default;
+}
+
+:root[data-color-scheme='light'] .ref-inline-model-chip {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.35);
+}
+
+/* 静态提及视觉 tag（Branch/Files/电脑操作）：中性灰 tag，仅展示形态（wire 仍为文本 token） */
+.ref-inline-static-tag {
+  display: inline-flex;
+  vertical-align: middle;
+  align-items: center;
+  gap: 4px;
+  margin: 0 2px 0 0;
+  padding: 2px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  user-select: none;
+  background: var(--void-bg-3);
+  color: var(--void-fg-1);
+  border: 1px solid var(--void-border-soft);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 /* @ 菜单子视图面包屑（知识库 / 某库文档） */
 .ref-at-menu-breadcrumb {
   padding: 6px 10px;
@@ -33074,6 +33170,39 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   font-family: inherit;
 }
 
+/* info OneBot 桥接接入向导步骤列表：数字步进 + 说明行（间距/描边均取既有 --void-* 令牌） */
+.ref-settings-onebot-guide {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ref-settings-onebot-guide li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--void-fg-2);
+}
+
+.ref-settings-onebot-guide-step {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  color: var(--void-fg-2);
+  font-size: 11px;
+  line-height: 1;
+}
+
 .ref-settings-bot-chip-btn:disabled {
   cursor: wait;
   opacity: 0.72;
@@ -35022,3 +35151,738 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	font-weight: 600;
 }
 
+/* ===== IDE 窗口根挂载的 antd 弹层主题化 ===== */
+/* info IDE 侧栏/画布工具条的 Dropdown 统一挂载 #root（getYunaRootPopupContainer），
+   弹层脱离 yuna DOM 后 antd 默认暗色底（#1f1f1f）与 yuna 蓝调暗色割裂；
+   此处以 #root 前缀收敛主题化：仅命中挂到窗口根的弹层，不影响设置页等自有主题区域 */
+#root .ant-dropdown {
+	padding-top: 4px;
+	background: var(--void-bg-1);
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-lg, 8px);
+	box-shadow: var(--void-shadow-card);
+}
+
+#root .ant-dropdown-menu {
+	background: transparent;
+	padding: 4px;
+}
+
+#root .ant-dropdown-menu-item {
+	color: var(--void-fg-1);
+	border-radius: 5px;
+}
+
+#root .ant-dropdown-menu-item:hover:not(.ant-dropdown-menu-item-disabled) {
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+}
+
+#root .ant-dropdown-menu-item-selected:not(.ant-dropdown-menu-item-disabled) {
+	background: var(--void-accent-soft);
+	color: var(--void-accent);
+}
+
+#root .ant-dropdown-menu-item-danger:not(.ant-dropdown-menu-item-disabled) {
+	color: var(--void-status-error);
+}
+
+#root .ant-dropdown-menu-item-disabled {
+	color: var(--void-fg-3);
+}
+
+/* info 选中态 ✓ 前缀图标跟随主题强调色 */
+#root .ant-dropdown-menu-item-selected .ant-dropdown-menu-title-content {
+	color: var(--void-accent);
+}
+
+/* info 弹层箭头（无指向场景默认不渲染，有则同步主题描边） */
+#root .ant-dropdown-arrow {
+	background: var(--void-bg-1);
+	border-color: var(--void-border-soft);
+}
+
+/* ===== 问题面板（按文件分组折叠） ===== */
+/* info 顶部严重度计数摘要徽标行 */
+.ref-problems-summary {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 10px 8px;
+}
+
+/* info 严重度计数徽标（错误/警告/信息语义色） */
+.ref-problems-badge {
+	min-width: 16px;
+	padding: 0 5px;
+	border-radius: 8px;
+	text-align: center;
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 16px;
+}
+
+.ref-problems-badge--error {
+	background: var(--void-status-error-soft, color-mix(in srgb, var(--void-status-error) 14%, transparent));
+	color: var(--void-status-error);
+}
+
+.ref-problems-badge--warning {
+	background: var(--void-status-warning-soft, color-mix(in srgb, var(--void-status-warning) 14%, transparent));
+	color: var(--void-status-warning);
+}
+
+.ref-problems-badge--info {
+	background: var(--void-accent-soft);
+	color: var(--void-accent);
+}
+
+/* info 文件分组容器（组间分隔线） */
+.ref-problems-group {
+	border-top: 1px solid var(--void-border-soft);
+}
+
+/* info 文件分组头（chevron + 文件名 + 计数徽标；点击折叠/展开） */
+.ref-problems-file-head {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	width: 100%;
+	min-height: 26px;
+	padding: 2px 10px;
+	border: none;
+	background: transparent;
+	color: var(--void-fg-0);
+	font-size: 12px;
+	font-weight: 600;
+	text-align: left;
+	cursor: pointer;
+}
+
+.ref-problems-file-head:hover {
+	background: var(--void-bg-2);
+}
+
+/* info 分组折叠箭头（收起旋转 -90°，与资源管理器分组一致） */
+.ref-problems-chev {
+	flex-shrink: 0;
+	color: var(--void-fg-3);
+	font-size: 10px;
+	transition: transform 0.14s ease;
+}
+
+.ref-problems-chev.is-collapsed {
+	transform: rotate(-90deg);
+}
+
+/* info 文件名（单行省略，长路径经 title 悬停查看） */
+.ref-problems-file-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* info 组头计数徽标容器 */
+.ref-problems-file-counts {
+	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+/* info 问题行（严重度点标 + 消息 + 位置；行高紧凑，悬停高亮） */
+.ref-problems-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	min-height: 22px;
+	padding: 1px 10px 1px 24px;
+	border: none;
+	background: transparent;
+	color: var(--void-fg-1);
+	font-size: 11px;
+	text-align: left;
+	cursor: pointer;
+}
+
+.ref-problems-row:hover {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+}
+
+/* info 严重度点标（行首 6px 圆点，语义色随行修饰类） */
+.ref-problems-dot {
+	flex-shrink: 0;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--void-fg-3);
+}
+
+.ref-problems-row.is-error .ref-problems-dot {
+	background: var(--void-status-error);
+}
+
+.ref-problems-row.is-warning .ref-problems-dot {
+	background: var(--void-status-warning);
+}
+
+.ref-problems-row.is-info .ref-problems-dot {
+	background: var(--void-accent);
+}
+
+/* info 消息主体（单行省略；完整内容经 title 悬停查看） */
+.ref-problems-message {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* info 位置与来源（次级文本，单行省略） */
+.ref-problems-meta {
+	flex-shrink: 0;
+	max-width: 40%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--void-fg-3);
+	font-size: 10px;
+	font-family: ui-monospace, monospace;
+}
+
+/* ===== bots 渠道日志弹窗（ref-bots-log-*，仅用 --void-* 令牌） ===== */
+
+/* info 日志弹窗内容区：工具栏 + 日志列表纵向排布 */
+.ref-bots-log-dialog {
+  display: grid;
+  gap: 12px;
+}
+
+/* info 工具栏：右侧放刷新按钮 */
+.ref-bots-log-toolbar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* info 日志列表：等宽字体滚动区，滚动上限 400px */
+.ref-bots-log-list {
+  max-height: 400px;
+  overflow-y: auto;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-1);
+  padding: 12px;
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  font-family: var(--void-font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* info 空态/加载中提示行 */
+.ref-bots-log-empty {
+  padding: 24px 0;
+  text-align: center;
+  color: var(--void-fg-3);
+}
+
+/* info 错误态空行：提升为 danger 语义色 */
+.ref-bots-log-empty--error {
+  color: var(--void-status-danger);
+}
+
+/* info 单条日志行：时间 + 级别 + 消息横向排布 */
+.ref-bots-log-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 2px 0;
+  border-bottom: 1px solid var(--void-border-soft);
+  word-break: break-word;
+}
+
+/* info 末行去掉分隔线 */
+.ref-bots-log-row:last-child {
+  border-bottom: none;
+}
+
+/* info 时间戳列：弱化展示 */
+.ref-bots-log-time {
+  flex: 0 0 auto;
+  color: var(--void-fg-3);
+}
+
+/* info 级别列：按语义色区分 */
+.ref-bots-log-level {
+  flex: 0 0 auto;
+  font-weight: 600;
+  color: var(--void-fg-2);
+}
+
+.ref-bots-log-row.is-error .ref-bots-log-level {
+  color: var(--void-status-danger);
+}
+
+.ref-bots-log-row.is-warn .ref-bots-log-level {
+  color: var(--void-status-warning);
+}
+
+.ref-bots-log-row.is-info .ref-bots-log-level {
+  color: var(--void-fg-2);
+}
+
+.ref-bots-log-row.is-debug .ref-bots-log-level {
+  color: var(--void-fg-3);
+}
+
+/* info 消息列：占满剩余宽度 */
+.ref-bots-log-message {
+  min-width: 0;
+  color: var(--void-fg-1);
+}
+
+/* ===== market 市场页（ref-market-*；只用 --void-* 令牌） ===== */
+
+/* 页头容器（标题+副标题 左置，操作按钮右置） */
+.ref-market-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+/* 页头左侧文案块 */
+.ref-market-header-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* 页头大标题（20px/600） */
+.ref-market-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--void-fg-0);
+}
+
+/* 页头副标题（12px/弱化色） */
+.ref-market-subtitle {
+  margin: 0;
+  font-size: 12px;
+  color: var(--void-fg-3);
+}
+
+/* 页头操作区（本地安装 + 管理） */
+.ref-market-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* 页头操作按钮（与既有设置按钮同范式） */
+.ref-market-header-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--void-radius-lg);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  color: var(--void-fg-1);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ref-market-header-btn:hover {
+  border-color: var(--void-border);
+  color: var(--void-fg-0);
+}
+
+.ref-market-header-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* tab 行容器（tab 与搜索同行） */
+.ref-market-tabbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--void-border-soft);
+  margin-bottom: 12px;
+}
+
+/* tab 按钮组 */
+.ref-market-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 单个 tab 按钮 */
+.ref-market-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: var(--void-radius-lg);
+  background: transparent;
+  color: var(--void-fg-2);
+  font-size: 13px;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+
+.ref-market-tab:hover {
+  color: var(--void-fg-0);
+}
+
+/* tab 激活态 */
+.ref-market-tab.is-active {
+  border-color: var(--void-border-soft);
+  background: var(--void-bg-1);
+  color: var(--void-fg-0);
+}
+
+/* 行内搜索框（tab 右侧） */
+.ref-market-search {
+  width: 220px;
+  padding: 5px 10px;
+  border-radius: var(--void-radius-lg);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  color: var(--void-fg-0);
+  font-size: 12px;
+}
+
+.ref-market-search::placeholder {
+  color: var(--void-fg-3);
+}
+
+.ref-market-search:focus {
+  outline: none;
+  border-color: var(--void-border);
+}
+
+/* 筛选 chips 行 */
+.ref-market-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+/* 单个筛选 chip */
+.ref-market-chip {
+  appearance: none;
+  padding: 3px 10px;
+  border-radius: var(--void-pill);
+  border: 1px solid var(--void-border-soft);
+  background: transparent;
+  color: var(--void-fg-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ref-market-chip:hover {
+  color: var(--void-fg-0);
+}
+
+/* chip 激活态（bg-2 反白） */
+.ref-market-chip.is-active {
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+  border-color: var(--void-border);
+}
+
+/* 卡片网格容器（响应式三列） */
+.ref-market-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 1200px) {
+  .ref-market-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 800px) {
+  .ref-market-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 通用市场卡片 */
+.ref-market-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--void-radius-lg);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  min-width: 0;
+}
+
+.ref-market-card:hover {
+  border-color: var(--void-border);
+}
+
+/* 卡片头部（徽章图标 + 名称 + 操作按钮） */
+.ref-market-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 类型首字符圆形徽章 */
+.ref-market-card-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--void-pill);
+  background: var(--void-bg-2);
+  color: var(--void-fg-1);
+  font-size: 13px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+/* 卡片名称（13px/600） */
+.ref-market-card-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--void-fg-0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 卡片操作按钮插槽容器 */
+.ref-market-card-action {
+  flex-shrink: 0;
+}
+
+/* 描边安装按钮（idle 态） */
+.ref-market-install-btn {
+  appearance: none;
+  padding: 4px 12px;
+  border-radius: var(--void-pill);
+  border: 1px solid var(--void-border-soft);
+  background: transparent;
+  color: var(--void-fg-1);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ref-market-install-btn:hover {
+  border-color: var(--void-border);
+  color: var(--void-fg-0);
+}
+
+/* 安装按钮 installed 态（禁用） */
+.ref-market-install-btn.is-installed {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 来源徽标行 */
+.ref-market-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* 来源/分类徽标胶囊 */
+.ref-market-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--void-pill);
+  background: var(--void-bg-2);
+  color: var(--void-fg-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 冲突/警示徽标（危险色文字） */
+.ref-market-badge--warn {
+  color: var(--void-status-danger-text);
+}
+
+/* 卡片描述（12px/弱化色，两行截断） */
+.ref-market-card-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--void-fg-3);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 骨架卡（加载态占位） */
+.ref-market-skeleton-card {
+  height: 108px;
+  border-radius: var(--void-radius-lg);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+}
+
+/* 市场骨架卡内 antd Skeleton 内边距（明暗主题共用） */
+.ref-market-skeleton-card .ant-skeleton {
+  padding: 16px;
+}
+
+/* 市场骨架卡随 antd Skeleton 内容自适应高度，避免内容溢出圆角边框 */
+.ref-market-grid .ref-market-skeleton-card {
+  height: auto;
+  min-height: 108px;
+}
+
+/* 空态文案容器 */
+.ref-market-empty {
+  padding: 32px 0;
+  text-align: center;
+  color: var(--void-fg-3);
+  font-size: 12px;
+}
+
+/* 错误横幅（安装失败可重试） */
+.ref-market-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--void-radius-lg);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  color: var(--void-status-danger-text);
+  font-size: 12px;
+}
+
+/* 错误横幅重试按钮 */
+.ref-market-error-retry {
+  appearance: none;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-pill);
+  background: transparent;
+  color: var(--void-fg-1);
+  font-size: 12px;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+
+.ref-market-error-retry:hover {
+  border-color: var(--void-border);
+  color: var(--void-fg-0);
+}
+
+/* 全页投放遮罩容器 */
+.ref-market-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: color-mix(in srgb, var(--void-bg-0) 82%, transparent);
+  border-radius: var(--void-radius-lg);
+}
+
+/* 投放遮罩虚线内框 */
+.ref-market-drop-frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: calc(100% - 48px);
+  height: calc(100% - 48px);
+  border: 2px dashed var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  pointer-events: none;
+}
+
+/* 投放遮罩主文案（14px/600） */
+.ref-market-drop-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--void-fg-0);
+}
+
+/* 投放遮罩副提示 */
+.ref-market-drop-hint {
+  font-size: 12px;
+  color: var(--void-fg-2);
+}
+
+/* MCP 导入弹窗解析结果列表 */
+.ref-market-mcp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow: auto;
+}
+
+/* 解析结果单行（勾选 + 名称 + transport + 冲突徽标） */
+.ref-market-mcp-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 解析结果文本块 */
+.ref-market-mcp-item-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* 解析结果名称行 */
+.ref-market-mcp-item-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--void-fg-0);
+  overflow-wrap: anywhere;
+}
+
+/* 解析结果详情行（transport + command/url 摘要） */
+.ref-market-mcp-item-desc {
+  font-size: 12px;
+  color: var(--void-fg-3);
+  overflow-wrap: anywhere;
+}
+
+/* 解析警告列表 */
+.ref-market-mcp-warnings {
+  margin: 8px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+  color: var(--void-status-danger-text);
+}

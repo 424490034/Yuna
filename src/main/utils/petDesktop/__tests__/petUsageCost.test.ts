@@ -20,6 +20,8 @@ const peakSettings = (overrides?: Partial<PetSettings>): PetSettings => ({
   soundEnabled: true,
   soundVolume: 60,
   soundDataUrl: '',
+  voiceAnnounceEnabled: false,
+  voiceAnnounceVolume: 60,
   workOutputBubble: true,
   subagentBubble: true,
   bubbleNotice: true,

@@ -308,6 +308,8 @@ import { toReadonlySnapshot } from '../../../aiRuntime/ide/registry/sessionAncho
 // info 桌宠费用内核（会话费用聚合；价目取桌宠设置）
 import { aggregateThreadUsage, buildPeakContext } from '../../../petDesktop/petUsageCost';
 import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
+// info 桌宠任务面板聚合（跨工作区分组 + 运行态标记纯函数）
+import { buildPetTaskGroups } from '../../../petDesktop/petTaskGroups';
 // info cfg:// 写审批回执（三态：once/session/deny）+ 待审批查询（E2E/外部回执）
 import { listPendingCfgApprovals, resolveCfgApproval } from '../../../aiRuntime/ide/chat/ideCfgApprovalHostCore';
 import type { CfgApproval } from '../../../aiRuntime/ide/chat/ideCfgApprovalCore';
@@ -6620,6 +6622,28 @@ async function dispatchChatRpcAction(
       // info 摘要缓存按全量线程清理（防止过滤后误剪其他工作区条目引发重复重算）
       pruneSummaryCache(new Set(snapshot.threads.map((t) => t.id)));
       return { ok: true, workspaces };
+    }
+    // info 桌宠任务面板：跨工作区聚合全部会话 + 运行态标记（不依赖窗口身份）
+    case 'threads:listAllGrouped': {
+      const snapshot = readSnapshot();
+      const groups = buildPetTaskGroups(
+        snapshot.threads.map((t) => ({
+          id: t.id,
+          title: t.title,
+          workspaceRoot: t.workspaceRoot ?? null,
+          updatedAt: t.updatedAt,
+        })),
+        getIdeRunningTurnSummaries(),
+      );
+      let runningCount = 0;
+      for (const group of groups) {
+        for (const row of group.threads) {
+          if (row.running) {
+            runningCount += 1;
+          }
+        }
+      }
+      return { ok: true, groups, runningCount, generatedAt: Date.now() };
     }
     // info 新建线程
     case 'threads:create': {

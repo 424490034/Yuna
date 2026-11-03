@@ -5,7 +5,7 @@
  * 虚拟滚动桩：jsdom 无布局尺寸，沿用 ExplorerTree 测试的 useVirtualizer 全量产出桩。
  */
 
-import { render, waitFor } from '@testing-library/react';
+import { fireEvent, render, waitFor } from '@testing-library/react';
 import { I18nProvider } from '../../../i18n/I18nContext';
 import { ScmGraphView } from '../ScmGraphView';
 
@@ -106,5 +106,65 @@ describe('ScmGraphView active 重拉', () => {
 		);
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(logGraphCalls(invoke)).toHaveLength(1);
+	});
+
+	it('续页进行中触发重拉首页：迟到的续页响应被丢弃（防重影）', async () => {
+		// 首页立即返回满页 20 条（hasMore=true 是滚动续页前提）；续页（skip=20）挂起直到手动放行
+		let releaseSecondPage: () => void = () => {};
+		const secondPageGate = new Promise<void>((resolve) => {
+			releaseSecondPage = resolve;
+		});
+		const invoke = jest.fn(async (channel: string, _count: number, skip: number) => {
+			if (channel === 'git:logGraph') {
+				if (skip === 0) {
+					return { ok: true, commits: Array.from({ length: 20 }, (_, i) => makeCommit(`hash-1-${i}`)) };
+				}
+				await secondPageGate;
+				return { ok: true, commits: [makeCommit('hash-late')] };
+			}
+			return { ok: true, incoming: [], outgoing: [] };
+		});
+		const shell = { invoke } as unknown as Shell;
+
+		const { container, rerender } = render(
+			<I18nProvider>
+				<ScmGraphView shell={shell} rootKey="main" active={true} />
+			</I18nProvider>,
+		);
+		await waitFor(() => expect(logGraphCalls(invoke)).toHaveLength(1));
+
+		// 模拟滚动触底：滚动容器满足「scrollTop + clientHeight >= scrollHeight - 40」
+		const scrollEl = container.querySelector('.ref-scm-graph-scroll') as HTMLElement;
+		expect(scrollEl).not.toBeNull();
+		scrollEl.scrollTop = 1000;
+		Object.defineProperty(scrollEl, 'clientHeight', { value: 2000, configurable: true });
+		Object.defineProperty(scrollEl, 'scrollHeight', { value: 2024, configurable: true });
+		fireEvent.scroll(scrollEl);
+
+		// 续页请求已挂起（skip=20）
+		await waitFor(() => expect(logGraphCalls(invoke)).toHaveLength(2));
+		expect(logGraphCalls(invoke)[1]?.[2]).toBe(20);
+
+		// 续页挂起期间重置视图（active false→true，代际自增 + 重拉请求被防重入跳过 → 置位待补拉）
+		rerender(
+			<I18nProvider>
+				<ScmGraphView shell={shell} rootKey="main" active={false} />
+			</I18nProvider>,
+		);
+		rerender(
+			<I18nProvider>
+				<ScmGraphView shell={shell} rootKey="main" active={true} />
+			</I18nProvider>,
+		);
+		// 此刻补拉尚未发生（仍只有 2 次调用）
+		expect(logGraphCalls(invoke)).toHaveLength(2);
+
+		// 放行迟到的续页响应（代际已失配，整包丢弃并触发补拉首页）
+		releaseSecondPage();
+		await waitFor(() => expect(logGraphCalls(invoke)).toHaveLength(3));
+		// 补拉为首页 offset 0
+		expect(logGraphCalls(invoke)[2]).toEqual(['git:logGraph', 20, 0, '', 'main']);
+		// 无额外请求，说明迟到响应仅触发了一次补拉
+		expect(logGraphCalls(invoke)).toHaveLength(3);
 	});
 });

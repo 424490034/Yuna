@@ -68,31 +68,6 @@ export const BUILTIN_SEED: BuiltinSeedRow[] = [
     autoApproveTools: [],
   },
   {
-    builtinId: 'builtin.brave-search',
-    serverId: buildServerId('brave-search'),
-    name: 'brave-search',
-    displayName: 'Brave 搜索',
-    autoApproveTools: ['brave_web_search', 'brave_local_search'],
-  },
-  {
-    builtinId: 'builtin.dify-knowledge',
-    serverId: buildServerId('dify-knowledge'),
-    name: 'dify-knowledge',
-    displayName: 'Dify 知识库',
-    // info 需配置 DIFY_KEY 等密钥,默认不注册,由用户显式启用
-    autoStart: false,
-    autoApproveTools: [],
-  },
-  {
-    builtinId: 'builtin.didi-mcp',
-    serverId: buildServerId('didi-mcp'),
-    name: 'didi-mcp',
-    displayName: '滴滴出行',
-    // info 需配置 DIDI_API_KEY 密钥,默认不注册,由用户显式启用
-    autoStart: false,
-    autoApproveTools: [],
-  },
-  {
     builtinId: 'builtin.browser',
     serverId: buildServerId('browser'),
     name: 'browser',
@@ -145,6 +120,24 @@ export const BUILTIN_SEED: BuiltinSeedRow[] = [
     // info 依赖本机 gh CLI,未安装时工厂抛错,默认不注册,由用户显式启用
     autoStart: false,
     autoApproveTools: [],
+  },
+  {
+    builtinId: 'builtin.video-vision',
+    serverId: buildServerId('video-vision'),
+    name: 'video-vision',
+    displayName: '视频理解',
+    // info 重计算能力（ffmpeg 解码/OCR）按需开启,默认不自动启动,由用户显式启用
+    autoStart: false,
+    autoApproveTools: ['video_probe', 'video_outline'],
+  },
+  {
+    builtinId: 'builtin.feed-scroll',
+    serverId: buildServerId('feed-scroll'),
+    name: 'feed-scroll',
+    displayName: '内容聚合',
+    // info 外部 HTTP 拉取能力按需开启,默认不自动启动,由用户显式启用
+    autoStart: false,
+    autoApproveTools: ['feed_history'],
   },
 ];
 

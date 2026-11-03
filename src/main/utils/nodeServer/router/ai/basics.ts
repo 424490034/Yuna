@@ -13,10 +13,6 @@ import {
   clearAllSessions as AISessionsClearAllFunc,
 } from '../../server/ai/sessions';
 
-import * as AIMediaImageFunc from '../../server/ai/media/image';
-import * as AIMediaVideoFunc from '../../server/ai/media/video';
-import * as AIMediaMusicFunc from '../../server/ai/media/music';
-
 import AIKnowledgeCreateFunc from '../../server/ai/knowledge/create';
 import AIKnowledgeListFunc from '../../server/ai/knowledge/list';
 import AIKnowledgeDetailFunc from '../../server/ai/knowledge/detail';
@@ -51,39 +47,6 @@ import AIKnowledgeVectorModelTestFunc from '../../server/ai/knowledge/vectorMode
 import AIAudioTTSFunc from '../../server/ai/audio/tts';
 import AIAudioSTTFunc from '../../server/ai/audio/stt';
 import AIAudioSTTEndpointFunc from '../../server/ai/audio/sttEndpoint';
-import AIAudioEnhancePromptFunc from '../../server/ai/audio/enhancePrompt';
-
-import AIImageEnhancePromptFunc from '../../server/ai/image/enhancePrompt';
-import AIImageOpenAIGenerateFunc from '../../server/ai/image/openai/generate';
-import AIImageMidjourneyImagineFunc from '../../server/ai/image/midjourney/imagine';
-import AIImageMidjourneyActionFunc from '../../server/ai/image/midjourney/action';
-import AIImageMidjourneyBlendFunc from '../../server/ai/image/midjourney/blend';
-import AIImageMidjourneyDescribeFunc from '../../server/ai/image/midjourney/describe';
-import AIImageMidjourneyGetTaskFunc from '../../server/ai/image/midjourney/getTask';
-import AIImageFluxGenerateFunc from '../../server/ai/image/flux/generate';
-import AIImageFluxGetTaskFunc from '../../server/ai/image/flux/getTask';
-import AIImageSeedreamGenerateFunc from '../../server/ai/image/seedream/generate';
-import AIImageSeedreamGetTaskFunc from '../../server/ai/image/seedream/getTask';
-
-import AIVideoEnhancePromptFunc from '../../server/ai/video/enhancePrompt';
-import AIVideoSoraGenerateFunc from '../../server/ai/video/sora/generate';
-import AIVideoKlingText2VideoFunc from '../../server/ai/video/kling/text2video';
-import AIVideoKlingImage2VideoFunc from '../../server/ai/video/kling/image2video';
-import AIVideoKlingGetTaskFunc from '../../server/ai/video/kling/getTask';
-import AIVideoVeoGenerateFunc from '../../server/ai/video/veo/generate';
-import AIVideoVeoGetTaskFunc from '../../server/ai/video/veo/getTask';
-import AIVideoSeedanceGenerateFunc from '../../server/ai/video/seedance/generate';
-import AIVideoSeedanceGetTaskFunc from '../../server/ai/video/seedance/getTask';
-
-import AIMusicSunoGenerateMusicFunc from '../../server/ai/music/suno/generateMusic';
-import AIMusicSunoGenerateLyricsFunc from '../../server/ai/music/suno/generateLyrics';
-import AIMusicSunoUploadAudioFunc from '../../server/ai/music/suno/uploadAudio';
-import AIMusicSunoConcatMusicFunc from '../../server/ai/music/suno/concatMusic';
-import AIMusicSunoGetTaskFunc from '../../server/ai/music/suno/getTask';
-import AIMusicSunoGetFeedFunc from '../../server/ai/music/suno/getFeed';
-import AIMusicSunoFetchTasksFunc from '../../server/ai/music/suno/fetchTasks';
-
-import AISubagentRouter from './subagent';
 
 import PetDesktopStatusFunc from '../../server/ai/petDesktop/status';
 import PetDesktopCloseFunc from '../../server/ai/petDesktop/close';
@@ -108,37 +71,6 @@ export default {
   [NodeIPCServerUrl.AIAudioTTS]: AIAudioTTSFunc,
   [NodeIPCServerUrl.AIAudioSTT]: AIAudioSTTFunc,
   [NodeIPCServerUrl.AIAudioSTTEndpoint]: AIAudioSTTEndpointFunc,
-  [NodeIPCServerUrl.AIAudioEnhancePrompt]: AIAudioEnhancePromptFunc,
-
-  [NodeIPCServerUrl.AIImageEnhancePrompt]: AIImageEnhancePromptFunc,
-  [NodeIPCServerUrl.AIImageOpenAIGenerate]: AIImageOpenAIGenerateFunc,
-  [NodeIPCServerUrl.AIImageMidjourneyImagine]: AIImageMidjourneyImagineFunc,
-  [NodeIPCServerUrl.AIImageMidjourneyAction]: AIImageMidjourneyActionFunc,
-  [NodeIPCServerUrl.AIImageMidjourneyBlend]: AIImageMidjourneyBlendFunc,
-  [NodeIPCServerUrl.AIImageMidjourneyDescribe]: AIImageMidjourneyDescribeFunc,
-  [NodeIPCServerUrl.AIImageMidjourneyGetTask]: AIImageMidjourneyGetTaskFunc,
-  [NodeIPCServerUrl.AIImageFluxGenerate]: AIImageFluxGenerateFunc,
-  [NodeIPCServerUrl.AIImageFluxGetTask]: AIImageFluxGetTaskFunc,
-  [NodeIPCServerUrl.AIImageSeedreamGenerate]: AIImageSeedreamGenerateFunc,
-  [NodeIPCServerUrl.AIImageSeedreamGetTask]: AIImageSeedreamGetTaskFunc,
-
-  [NodeIPCServerUrl.AIVideoEnhancePrompt]: AIVideoEnhancePromptFunc,
-  [NodeIPCServerUrl.AIVideoSoraGenerate]: AIVideoSoraGenerateFunc,
-  [NodeIPCServerUrl.AIVideoKlingText2Video]: AIVideoKlingText2VideoFunc,
-  [NodeIPCServerUrl.AIVideoKlingImage2Video]: AIVideoKlingImage2VideoFunc,
-  [NodeIPCServerUrl.AIVideoKlingGetTask]: AIVideoKlingGetTaskFunc,
-  [NodeIPCServerUrl.AIVideoVeoGenerate]: AIVideoVeoGenerateFunc,
-  [NodeIPCServerUrl.AIVideoVeoGetTask]: AIVideoVeoGetTaskFunc,
-  [NodeIPCServerUrl.AIVideoSeedanceGenerate]: AIVideoSeedanceGenerateFunc,
-  [NodeIPCServerUrl.AIVideoSeedanceGetTask]: AIVideoSeedanceGetTaskFunc,
-
-  [NodeIPCServerUrl.AIMusicSunoGenerateMusic]: AIMusicSunoGenerateMusicFunc,
-  [NodeIPCServerUrl.AIMusicSunoGenerateLyrics]: AIMusicSunoGenerateLyricsFunc,
-  [NodeIPCServerUrl.AIMusicSunoUploadAudio]: AIMusicSunoUploadAudioFunc,
-  [NodeIPCServerUrl.AIMusicSunoConcatMusic]: AIMusicSunoConcatMusicFunc,
-  [NodeIPCServerUrl.AIMusicSunoGetTask]: AIMusicSunoGetTaskFunc,
-  [NodeIPCServerUrl.AIMusicSunoGetFeed]: AIMusicSunoGetFeedFunc,
-  [NodeIPCServerUrl.AIMusicSunoFetchTasks]: AIMusicSunoFetchTasksFunc,
 
   [NodeIPCServerUrl.AIControlQuery]: AIControlQueryFunc,
   [NodeIPCServerUrl.AIControlEdit]: AIControlEditFunc,
@@ -152,63 +84,6 @@ export default {
   [NodeIPCServerUrl.AISessionsRename]: AISessionsRenameFunc,
   [NodeIPCServerUrl.AISessionsClear]: AISessionsClearFunc,
   [NodeIPCServerUrl.AISessionsClearAll]: AISessionsClearAllFunc,
-
-  [NodeIPCServerUrl.AIMediaImageActiveKeyGet]: AIMediaImageFunc.activeKeyGet,
-  [NodeIPCServerUrl.AIMediaImageActiveKeySet]: AIMediaImageFunc.activeKeySet,
-  [NodeIPCServerUrl.AIMediaImageConversationCreate]:
-    AIMediaImageFunc.conversationCreate,
-  [NodeIPCServerUrl.AIMediaImageConversationList]:
-    AIMediaImageFunc.conversationList,
-  [NodeIPCServerUrl.AIMediaImageConversationDetail]:
-    AIMediaImageFunc.conversationDetail,
-  [NodeIPCServerUrl.AIMediaImageConversationEdit]:
-    AIMediaImageFunc.conversationEdit,
-  [NodeIPCServerUrl.AIMediaImageConversationDel]:
-    AIMediaImageFunc.conversationDel,
-  [NodeIPCServerUrl.AIMediaImageMessageCreate]: AIMediaImageFunc.messageCreate,
-  [NodeIPCServerUrl.AIMediaImageMessageList]: AIMediaImageFunc.messageList,
-  [NodeIPCServerUrl.AIMediaImageMessageDel]: AIMediaImageFunc.messageDel,
-  [NodeIPCServerUrl.AIMediaImageTaskCreate]: AIMediaImageFunc.taskCreate,
-  [NodeIPCServerUrl.AIMediaImageTaskList]: AIMediaImageFunc.taskList,
-  [NodeIPCServerUrl.AIMediaImageTaskDel]: AIMediaImageFunc.taskDel,
-
-  [NodeIPCServerUrl.AIMediaVideoActiveKeyGet]: AIMediaVideoFunc.activeKeyGet,
-  [NodeIPCServerUrl.AIMediaVideoActiveKeySet]: AIMediaVideoFunc.activeKeySet,
-  [NodeIPCServerUrl.AIMediaVideoConversationCreate]:
-    AIMediaVideoFunc.conversationCreate,
-  [NodeIPCServerUrl.AIMediaVideoConversationList]:
-    AIMediaVideoFunc.conversationList,
-  [NodeIPCServerUrl.AIMediaVideoConversationDetail]:
-    AIMediaVideoFunc.conversationDetail,
-  [NodeIPCServerUrl.AIMediaVideoConversationEdit]:
-    AIMediaVideoFunc.conversationEdit,
-  [NodeIPCServerUrl.AIMediaVideoConversationDel]:
-    AIMediaVideoFunc.conversationDel,
-  [NodeIPCServerUrl.AIMediaVideoMessageCreate]: AIMediaVideoFunc.messageCreate,
-  [NodeIPCServerUrl.AIMediaVideoMessageList]: AIMediaVideoFunc.messageList,
-  [NodeIPCServerUrl.AIMediaVideoMessageDel]: AIMediaVideoFunc.messageDel,
-  [NodeIPCServerUrl.AIMediaVideoTaskCreate]: AIMediaVideoFunc.taskCreate,
-  [NodeIPCServerUrl.AIMediaVideoTaskList]: AIMediaVideoFunc.taskList,
-  [NodeIPCServerUrl.AIMediaVideoTaskDel]: AIMediaVideoFunc.taskDel,
-
-  [NodeIPCServerUrl.AIMediaMusicActiveKeyGet]: AIMediaMusicFunc.activeKeyGet,
-  [NodeIPCServerUrl.AIMediaMusicActiveKeySet]: AIMediaMusicFunc.activeKeySet,
-  [NodeIPCServerUrl.AIMediaMusicConversationCreate]:
-    AIMediaMusicFunc.conversationCreate,
-  [NodeIPCServerUrl.AIMediaMusicConversationList]:
-    AIMediaMusicFunc.conversationList,
-  [NodeIPCServerUrl.AIMediaMusicConversationDetail]:
-    AIMediaMusicFunc.conversationDetail,
-  [NodeIPCServerUrl.AIMediaMusicConversationEdit]:
-    AIMediaMusicFunc.conversationEdit,
-  [NodeIPCServerUrl.AIMediaMusicConversationDel]:
-    AIMediaMusicFunc.conversationDel,
-  [NodeIPCServerUrl.AIMediaMusicMessageCreate]: AIMediaMusicFunc.messageCreate,
-  [NodeIPCServerUrl.AIMediaMusicMessageList]: AIMediaMusicFunc.messageList,
-  [NodeIPCServerUrl.AIMediaMusicMessageDel]: AIMediaMusicFunc.messageDel,
-  [NodeIPCServerUrl.AIMediaMusicTaskCreate]: AIMediaMusicFunc.taskCreate,
-  [NodeIPCServerUrl.AIMediaMusicTaskList]: AIMediaMusicFunc.taskList,
-  [NodeIPCServerUrl.AIMediaMusicTaskDel]: AIMediaMusicFunc.taskDel,
 
   [NodeIPCServerUrl.AIKnowledgeCreate]: AIKnowledgeCreateFunc,
   [NodeIPCServerUrl.AIKnowledgeList]: AIKnowledgeListFunc,
@@ -244,9 +119,6 @@ export default {
   [NodeIPCServerUrl.AIKnowledgeVectorModelEdit]: AIKnowledgeVectorModelEditFunc,
   [NodeIPCServerUrl.AIKnowledgeVectorModelDel]: AIKnowledgeVectorModelDelFunc,
   [NodeIPCServerUrl.AIKnowledgeVectorModelTest]: AIKnowledgeVectorModelTestFunc,
-
-  // F38 子智能体管理
-  ...AISubagentRouter,
 
   // 桌宠窗口管理
   [NodeIPCServerUrl.PetDesktopStatus]: PetDesktopStatusFunc,

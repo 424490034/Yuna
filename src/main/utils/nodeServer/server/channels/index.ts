@@ -23,6 +23,11 @@ export {
   sanitizeInvisibleChars,
   detectSuspiciousPatterns,
 } from './security';
+// info OneBot 风险确认门槛 handler 透出
+export {
+  onebotRiskAcknowledge,
+  onebotRiskState,
+} from './qq/onebot/onebotRiskGate';
 
 // info 渠道列表查询（优先从 SQLite 读取，合并运行时状态）
 export const channelList = async (_params: {
@@ -422,16 +427,16 @@ export const channelDisconnect = async (params: {
   }
 };
 
-// info 渠道日志查询
+// info 渠道日志查询（HTTP 分发形状：requestBody.body 携带业务参数）
 export const channelLogs = async (params: {
-  data: { channelType: string; accountId: string };
+  requestBody: { body: { channelType: string; accountId: string } };
 }): Promise<{
   success: boolean;
   logs?: Array<{ timestamp: number; level: string; message: string }>;
   error?: string;
 }> => {
   try {
-    const { channelType, accountId } = params.data;
+    const { channelType, accountId } = params.requestBody.body;
     const channelId = `${channelType}:${accountId}`;
     const entries = channelLogBuffer.get(channelId);
     return {

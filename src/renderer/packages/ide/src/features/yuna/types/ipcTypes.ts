@@ -327,6 +327,14 @@ type ChatStreamPayloadCore =
 	  }
 	| {
 			threadId: string;
+			type: 'vision_fallback';
+			/** 兜底模型条目 id */
+			modelId: string;
+			/** 兜底模型展示名（气泡角标文案数据源） */
+			modelName: string;
+	  }
+	| {
+			threadId: string;
 			type: 'thread_title_updated';
 			title: string;
 	  }

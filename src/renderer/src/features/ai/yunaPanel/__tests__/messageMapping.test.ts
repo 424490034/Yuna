@@ -181,13 +181,12 @@ describe('尾部空 assistant 过滤', () => {
 });
 
 describe('旧内核适配器共用 helper', () => {
-  it('壁纸 / 终端 / Edge / AgentManager 入口均已切 yuna 原生消息', () => {
+  it('壁纸 / 终端 / Edge 入口均已切 yuna 原生消息', () => {
     // info 已切 yuna 原生消息的入口文件
     const files = [
       'src/renderer/src/features/videoDesktop/components/WallpaperAiDrawer/index.tsx',
       'src/renderer/src/features/terminal/shared/components/TerminalAiDrawer/index.tsx',
       'src/renderer/src/features/edge/components/AiSidebar/EdgeChatPanel.tsx',
-      'src/renderer/src/features/ai/pages/AgentManager/components/AgentChatContent.tsx',
     ];
 
     for (const file of files) {

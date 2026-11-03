@@ -24,6 +24,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { copyFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createConnection } from 'node:net';
+import { EnvHttpProxyAgent, setGlobalDispatcher } from 'undici';
 import {
   applyTokenizerTableSha256,
   parseTokenizerTableEntriesFromSource,
@@ -59,6 +61,68 @@ const DOWNLOAD_MAX_ATTEMPTS = 3;
 
 /** 重试间隔（毫秒） */
 const RETRY_DELAY_MS = 1_000;
+
+/** 本地代理默认地址（与 install-all.mjs 一致，缺省端口 10808） */
+const PROXY_HOST = '127.0.0.1';
+const DEFAULT_PROXY_PORT = 10808;
+
+/**
+ * 检测本地代理端口是否可用（TCP 连接探测，2 秒超时）
+ * @param {number} port - 代理端口
+ * @returns {Promise<boolean>}
+ */
+function checkProxyAvailable(port) {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host: PROXY_HOST, port });
+    let done = false;
+    const timer = setTimeout(() => {
+      if (!done) {
+        done = true;
+        socket.destroy();
+        resolve(false);
+      }
+    }, 2000);
+    socket.on('connect', () => {
+      if (!done) {
+        done = true;
+        clearTimeout(timer);
+        socket.destroy();
+        resolve(true);
+      }
+    });
+    socket.on('error', () => {
+      if (!done) {
+        done = true;
+        clearTimeout(timer);
+        resolve(false);
+      }
+    });
+  });
+}
+
+/**
+ * 配置下载代理：Node 原生 fetch 不遵循 HTTP(S)_PROXY 环境变量，
+ * 检测到本地代理时经 undici EnvHttpProxyAgent 注入，保证与 install:all 的代理注入联动生效。
+ */
+async function setupProxy() {
+  if (process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy) {
+    setGlobalDispatcher(new EnvHttpProxyAgent());
+    console.log('[词表构建] 已按代理环境变量启用代理下载');
+    return;
+  }
+  const port = await checkProxyAvailable(DEFAULT_PROXY_PORT);
+  if (port) {
+    const proxyUrl = `http://${PROXY_HOST}:${DEFAULT_PROXY_PORT}`;
+    process.env.HTTP_PROXY = proxyUrl;
+    process.env.HTTPS_PROXY = proxyUrl;
+    process.env.http_proxy = proxyUrl;
+    process.env.https_proxy = proxyUrl;
+    setGlobalDispatcher(new EnvHttpProxyAgent());
+    console.log(`[词表构建] 检测到本地代理 ${proxyUrl}，启用代理下载`);
+  } else {
+    console.log('[词表构建] 未检测到代理，直连下载');
+  }
+}
 
 /** 解析命令行参数 */
 function parseArgs(argv) {
@@ -228,6 +292,10 @@ async function main() {
   if (options.family && !knownFamilies.includes(options.family)) {
     console.error(`[词表构建] 未知族：${options.family}（可选：${knownFamilies.join(' / ')}）`);
     process.exit(1);
+  }
+  // verify-only 不联网，无需代理；其余模式先配置代理再下载
+  if (!options.verifyOnly) {
+    await setupProxy();
   }
   const context = {
     tableDir: resolveTableDir(),

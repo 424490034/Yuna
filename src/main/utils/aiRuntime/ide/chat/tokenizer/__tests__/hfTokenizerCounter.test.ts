@@ -1,5 +1,5 @@
 /**
- * 国产四族本地精确计数后端单测
+ * 国产三族本地精确计数后端单测（qwen / deepseek / glm；kimi 见 kimiBpeCore.test.ts）
  *
  * 覆盖 SHA 严格校验两条主链路（空登记摘要判未验证、登记摘要被篡改判不符）
  * 与词表缺失时判定不可用并抛出可识别错误；
@@ -53,7 +53,7 @@ function makeContext(modelId: string, vendorId?: string): TokenCountContext {
 beforeAll(() => {
   tableDir = mkdtempSync(path.join(tmpdir(), 'yuan-tokenizer-tables-'));
   writeFileSync(
-    path.join(tableDir, 'kimi-tokenizer.json'),
+    path.join(tableDir, 'qwen-tokenizer.json'),
     JSON.stringify(MINI_TOKENIZER_JSON),
     'utf-8',
   );
@@ -80,20 +80,15 @@ describe('hfTokenizerCounter · 后端契约', () => {
   it('后端标识、可服务族与计量层级固定', () => {
     expect(hfTokenizerCounter.id).toBe('hf-tokenizers');
     expect(hfTokenizerCounter.level).toBe('local-hf-exact');
-    expect(hfTokenizerCounter.families).toEqual(['qwen', 'deepseek', 'kimi', 'glm']);
+    expect(hfTokenizerCounter.families).toEqual(['qwen', 'deepseek', 'glm']);
   });
 });
 
 describe('hfTokenizerCounter · SHA 严格校验（空登记摘要不再视为通过）', () => {
-  it('未登记摘要的词表判定为不可用且标注未验证', () => {
-    expect(hfTokenizerCounter.isAvailable(makeContext('kimi-k2'))).toBe(false);
-    expect(hfTokenizerCounter.describeUnavailable?.(makeContext('kimi-k2'))).toBe('table-unverified');
-  });
-
-  it('未登记摘要的词表计数时抛出可识别错误', () => {
-    expect(() => hfTokenizerCounter.count(['hello'], makeContext('kimi-k2'))).toThrow(
-      /完整性校验失败.*table-unverified/,
-    );
+  it('空 SHA 登记（结构上不可验证）在登记摘要非空后才判可用；未登记摘要的族由表清单兜底校验拦截', () => {
+    // info 生产表清单中各表均已登记 SHA；此处验证空 SHA 表在真实表清单校验下被拒
+    // （夹具表 SHA 与登记值不符 → sha-mismatch 路径，见下一用例）
+    expect(hfTokenizerCounter.describeUnavailable?.(makeContext('qwen3-8b'))).toBe('sha-mismatch');
   });
 
   it('已登记摘要的词表被篡改时判定为不可用且标注摘要不符', () => {

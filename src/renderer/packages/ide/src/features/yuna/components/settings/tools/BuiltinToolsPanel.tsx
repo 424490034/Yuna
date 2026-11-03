@@ -51,25 +51,25 @@ export function BuiltinToolsPanel() {
   } = useWebSearchPanelConfig();
   // info 网页搜索源连接测试
   const [, runTestProvider] = useWebSearchTestProvider();
-  // info GitHub CLI 真实运行态与启停
+  // info 按需内置工具真实运行态与启停（GitHub CLI / 视频理解 / 内容聚合）
   const {
-    githubEnabled,
-    githubToggling,
-    githubError,
-    toggleGithub,
-    clearGithubError,
+    enabledMap,
+    togglingMap,
+    errorMap,
+    toggle,
+    clearError,
   } = useBuiltinToolEnable(t);
 
   // info 内置设置数据
   const settings = settingsRes.data?.data;
 
-  // info 卡片头点击展开/收起（切换卡片时清除内联错误）
+  // info 卡片头点击展开/收起（切换卡片时清除当前卡内联错误）
   const handleToggle = useCallback(
     (cardId: string) => {
-      clearGithubError();
+      clearError(cardId);
       setExpandedId((prev) => (prev === cardId ? null : cardId));
     },
-    [clearGithubError],
+    [clearError],
   );
 
   // info 根容器回调 ref：抽屉上溯到设置浮层根，避免内容区祖先 transform 限制 fixed 层级
@@ -195,10 +195,10 @@ export function BuiltinToolsPanel() {
           buildWebSearchValues={buildWebSearchValues}
           onEditWebSearch={openWebSearchEdit}
           onEditBuiltin={openBuiltinEdit}
-          githubEnabled={githubEnabled}
-          githubToggling={githubToggling}
-          githubError={githubError}
-          onToggleGithub={toggleGithub}
+          enabledMap={enabledMap}
+          togglingMap={togglingMap}
+          errorMap={errorMap}
+          onToggleBuiltin={toggle}
         />
       )}
       {/* info 网页搜索源富配置抽屉（挂载当前窗口浮层根） */}

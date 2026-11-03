@@ -207,6 +207,9 @@ import {
   type IdeAuxiliaryRole,
   type IdeAuxiliaryRoleModels,
 } from './ideRoleModels';
+// info 视觉兜底判定纯核（图片轮临时切换多模态兜底模型）
+import { decideVisionFallback } from './visionFallbackCore';
+import type { VisionFallbackHistoryItemLike } from './visionFallbackCore';
 // info 能力工具（外置浏览器 / 电脑操作）：注册计划、审批分档与结果转译
 import {
   describeCapabilityAction,
@@ -15178,7 +15181,10 @@ export async function runIdeChatTurn(
 
   // info 模型解析失败直接回错误事件（渲染层展示错误行；轮次未开始，不触发会话快照）
   // info 身份预设请求头已由 resolveIdeModelRuntimeConfig 内联注入（opencode 按 threadId 派生稳定会话 id）
-  const resolution = resolveIdeModelRuntimeConfig(modelId, threadId);
+  // info let 声明：视觉兜底命中时本轮整体替换为兜底模型解析（下文 108 处消费点零改动）
+  let resolution = resolveIdeModelRuntimeConfig(modelId, threadId);
+  // info 主模型解析基线（视觉兜底日志对比与成本归因用；后续 resolution 可能被兜底替换）
+  const primaryResolution = resolution;
   // info provider 并发上限：设置域值在环境变量缺省时生效（每次轮次读取，设置改动即时生效）
   const concurrencySetting = readAgentSettingsSnapshot().providerMaxConcurrency;
   if (typeof concurrencySetting === 'number' && Number.isFinite(concurrencySetting)) {
@@ -15196,6 +15202,51 @@ export async function runIdeChatTurn(
     onPersistPartial?.(buildFailedTurnStructuredContent(errorText), errorText, 'failed');
     onSettled?.('failed', '');
     return;
+  }
+
+  // info 视觉兜底判定（visionFallbackCore）：当轮带图 + 主模型无视觉 + 已配置兜底 → 本轮整体切换兜底模型。
+  // info 下轮无图自然回归主模型（零状态）；兜底解析失败（凭据缺失等）回退主模型照常发送（图片照旧被剥离为占位）
+  let visionFallbackLabel: string | null = null;
+  try {
+    const fallbackSnapshot = ideSettingsStore.get(
+      StoreStorageKey.IdeYunaSettingsStore,
+    ) as IdeModelSettingsSnapshot | undefined;
+    const fallbackDecision = decideVisionFallback(
+      // info 判定核为纯防御实现，HistoryItem 结构宽松匹配（双层 unknown 断言越过 index signature 不相容）
+      history as unknown as readonly VisionFallbackHistoryItemLike[],
+      resolution.config,
+      resolveIdeRoleModelId(fallbackSnapshot, 'vision'),
+      fallbackSnapshot?.models?.entries ?? [],
+    );
+    if (fallbackDecision.useFallback && fallbackDecision.fallbackModelId) {
+      const fallbackResolution = resolveIdeModelRuntimeConfig(
+        fallbackDecision.fallbackModelId,
+        threadId,
+      );
+      if (fallbackResolution.ok) {
+        // info 主模型成功解析已由上方 !ok 早退保证；日志用兜底值展示
+        aiLogger.info(
+          `[ide-agent] 视觉兜底切换: thread=${threadId} 主模型=${primaryResolution.ok ? primaryResolution.config.modelId : '?'} → 兜底=${fallbackResolution.config.modelId}`,
+        );
+        resolution = fallbackResolution;
+        visionFallbackLabel = fallbackDecision.fallbackModelName ?? fallbackDecision.fallbackModelId;
+        // info 角标事件透传（渲染层气泡标注「已由 XX 代读」；无渲染层消费时无害）
+        pushIdeChatEvent(yunaWinId, {
+          type: 'vision_fallback',
+          threadId,
+          modelId: fallbackDecision.fallbackModelId,
+          modelName: visionFallbackLabel,
+          ...(hasNonceOf(options) ? { streamNonce: options.streamNonce } : {}),
+        });
+      } else {
+        aiLogger.warn(
+          `[ide-agent] 视觉兜底模型解析失败，回退主模型: ${fallbackResolution.error}`,
+        );
+      }
+    }
+  } catch (fallbackError) {
+    // info 兜底判定异常不阻断轮次：回退主模型照常发送
+    aiLogger.warn(`[ide-agent] 视觉兜底判定异常: ${String(fallbackError)}`);
   }
 
   // info 计量上下文（文本计数走统一计量门面：按编码族路由到精确/近似/校准层）

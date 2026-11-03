@@ -34,6 +34,10 @@ describe('ideRoleModels', () => {
     it('advisor 角色可解析', () => {
       expect(resolveIdeRoleModelId({ roleModels: { advisor: 'm-adv' } }, 'advisor')).toBe('m-adv');
     });
+
+    it('vision 角色可解析', () => {
+      expect(resolveIdeRoleModelId({ roleModels: { vision: 'm-vision' } }, 'vision')).toBe('m-vision');
+    });
   });
 
   describe('normalizeRoleModels', () => {
@@ -60,6 +64,10 @@ describe('ideRoleModels', () => {
 
     it('保留 advisor 合法键（剥空白）', () => {
       expect(normalizeRoleModels({ advisor: '  m-adv  ' })).toEqual({ advisor: 'm-adv' });
+    });
+
+    it('保留 vision 合法键（剥空白）', () => {
+      expect(normalizeRoleModels({ vision: '  m-vision  ' })).toEqual({ vision: 'm-vision' });
     });
   });
 });

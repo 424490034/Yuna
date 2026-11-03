@@ -57,7 +57,9 @@ export type ComposerSegment =
 	| { id: string; kind: 'command'; command: SlashCommandToken }
 	| { id: string; kind: 'skill'; slug: string; name: string }
 	| { id: string; kind: 'knowledge_base'; baseId: number; name: string }
-	| { id: string; kind: 'knowledge_item'; itemId: string; baseId: number; name: string };
+	| { id: string; kind: 'knowledge_item'; itemId: string; baseId: number; name: string }
+	/** 模型/辅助角色提及 chip：wire 仍为 `@model:<selector>`（主进程归一化为授权标签）；name 缺省（wire 解析回读）展示 selector */
+	| { id: string; kind: 'model_mention'; selector: string; name?: string };
 
 /** 编辑器选区行范围（1-based 闭区间）：chip 行号展示与点击跳转预览用 */
 export type ComposerLineRange = { startLine: number; endLine: number };
@@ -163,6 +165,9 @@ export function segmentsContentKey(segments: ComposerSegment[]): string {
 			}
 			if (s.kind === 'knowledge_item') {
 				return `kbi:${s.itemId}`;
+			}
+			if (s.kind === 'model_mention') {
+				return `mm:${s.selector}`;
 			}
 			return `c:${s.command}`;
 		})
@@ -363,6 +368,13 @@ export function segmentsToWireText(segments: ComposerSegment[]): string {
 			if (next?.kind === 'text' && next.text.length > 0 && !/^\s/u.test(next.text)) {
 				out += FILE_REF_GLUE_SPACE;
 			}
+		} else if (s.kind === 'model_mention') {
+			// info 模型提及 wire：空白分隔 token，与主进程 MODEL_MENTION_TOKEN_RE 口径一致
+			out += `@model:${s.selector}`;
+			const next = segments[k + 1];
+			if (next?.kind === 'text' && next.text.length > 0 && !/^\s/u.test(next.text)) {
+				out += FILE_REF_GLUE_SPACE;
+			}
 		} else if (s.kind === 'file') {
 			out += `@${s.path}`;
 			const next = segments[k + 1];
@@ -428,6 +440,7 @@ export function isFileRefBoundary(char: string | undefined): boolean {
 /**
  * 按启发式解析内联 `@相对路径`（不依赖全量 knownPaths）。
  * 发送端已写入合法 wire；渲染端只做展示级切分，避免 O(N) 路径验证。
+ * `@model:<selector>` token 先于路径启发式识别（模型提及 chip，selector 不含空白）。
  */
 export function wirePlainToSegments(text: string, _knownPaths?: readonly string[]): ComposerSegment[] {
 	const out: ComposerSegment[] = [];
@@ -441,6 +454,25 @@ export function wirePlainToSegments(text: string, _knownPaths?: readonly string[
 	};
 	while (i < text.length) {
 		if (text[i] === '@' || text[i] === '\uFF03') {
+			// info 模型提及 token（`@model:` 前缀，边界字符终结；发送端保证空白分隔）
+			const norm = text.slice(i, i + 7).toLowerCase();
+			if (norm === '@model:' || norm === '\uFF03model:') {
+				let k = i + 7;
+				let selector = '';
+				while (k < text.length && !isAtPathScanTerminator(text[k]!)) {
+					selector += text[k]!;
+					k += 1;
+				}
+				if (selector.length > 0) {
+					flush();
+					out.push({ id: newSegmentId(), kind: 'model_mention', selector });
+					i = k;
+					while (text[i] === '\u200c' || text[i] === '\u200b') {
+						i += 1;
+					}
+					continue;
+				}
+			}
 			const hit = heuristicMatchAtPath(text, i);
 			if (hit) {
 				flush();

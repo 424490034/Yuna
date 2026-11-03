@@ -1,29 +1,13 @@
 // info 渠道管理路由映射
 import { NodeIPCServerUrl } from '../../consts/router';
+import { channelLogs } from '../../server/channels';
 import {
-  channelList,
-  channelAccounts,
-  channelConfig,
-  channelDelete,
-  channelForm,
-  channelBinding,
-  channelClearBinding,
-  channelTypes,
-  channelConnect,
-  channelDisconnect,
-  channelLogs,
-} from '../../server/channels';
+  onebotRiskAcknowledge,
+  onebotRiskState,
+} from '../../server/channels/qq/onebot/onebotRiskGate';
 
 export default {
-  [NodeIPCServerUrl.ChannelsList]: channelList,
-  [NodeIPCServerUrl.ChannelsAccounts]: channelAccounts,
-  [NodeIPCServerUrl.ChannelsConfig]: channelConfig,
-  [NodeIPCServerUrl.ChannelsDelete]: channelDelete,
-  [NodeIPCServerUrl.ChannelsForm]: channelForm,
-  [NodeIPCServerUrl.ChannelsBinding]: channelBinding,
-  [NodeIPCServerUrl.ChannelsClearBinding]: channelClearBinding,
-  [NodeIPCServerUrl.ChannelsTypes]: channelTypes,
-  [NodeIPCServerUrl.ChannelsConnect]: channelConnect,
-  [NodeIPCServerUrl.ChannelsDisconnect]: channelDisconnect,
   [NodeIPCServerUrl.ChannelsLogs]: channelLogs,
+  [NodeIPCServerUrl.OnebotRiskState]: onebotRiskState,
+  [NodeIPCServerUrl.OnebotRiskAcknowledge]: onebotRiskAcknowledge,
 };

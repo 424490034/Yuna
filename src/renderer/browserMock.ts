@@ -207,7 +207,7 @@ export function injectBrowserMock(): void {
         warn('pet.wakeWindow');
         return { petX: null, petY: null };
       },
-      setWindowSize: async (_payload: { size?: number; board?: boolean }) => {
+      setWindowSize: async (_payload: { size?: number; board?: boolean; tasks?: boolean }) => {
         warn('pet.setWindowSize');
         return false;
       },

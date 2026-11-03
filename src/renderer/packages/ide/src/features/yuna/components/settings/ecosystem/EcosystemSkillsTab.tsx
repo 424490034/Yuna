@@ -26,8 +26,6 @@ export interface EcosystemSkillsTabProps {
 	onRefreshDiskSkills?: () => void;
 	/** 市场安装后刷新继承技能 */
 	onRefreshGlobalSkills?: () => void;
-	/** 平台 shell */
-	shell: NonNullable<Window['yunaShell']> | null;
 }
 
 /**
@@ -43,7 +41,6 @@ export function EcosystemSkillsTab(props: EcosystemSkillsTabProps) {
 		onDeleteWorkspaceSkillDisk,
 		onRefreshDiskSkills,
 		onRefreshGlobalSkills,
-		shell,
 	} = props;
 	const { t } = useI18n();
 	const [libraryFilter, setLibraryFilter] = useState<AgentLibraryFilter>('all');
@@ -87,7 +84,6 @@ export function EcosystemSkillsTab(props: EcosystemSkillsTabProps) {
 				{...(onDeleteWorkspaceSkillDisk ? { onDeleteWorkspaceSkillDisk } : {})}
 				{...(onRefreshDiskSkills ? { onRefreshDiskSkills } : {})}
 				{...(onRefreshGlobalSkills ? { onRefreshGlobalSkills } : {})}
-				shell={shell}
 			/>
 		</div>
 	);

@@ -12,7 +12,8 @@
  *   7. pnpm run install:exe（Windows: ffmpeg/ffprobe/ncmdump-go → assets/，产物齐全时跳过）
  *   8. pnpm run agent-browser:download（当前平台 agent-browser，已存在时跳过）
  *   9. pnpm run skills:update（预热预装技能缓存，打包步骤只读该缓存）
- *   10. node scripts/bundle-ide-tool.mjs（OMP staging 依赖经捆绑 Bun 安装 + natives 缺失自修复 + 产物握手自检）
+ *   10. pnpm run tokenizer:tables（国产四族 tokenizer 词表下载 + SHA-256 校验，已就位时自动跳过）
+ *   11. node scripts/bundle-ide-tool.mjs（OMP staging 依赖经捆绑 Bun 安装 + natives 缺失自修复 + 产物握手自检）
  *
  * 用法：
  *   pnpm run install:all               # 默认代理端口 10808
@@ -269,6 +270,14 @@ if (process.platform === 'win32') {
 if (!run('pnpm', ['run', 'skills:update'])) {
   console.error('\x1b[31m❌ 预装技能缓存更新失败\x1b[0m');
   process.exit(1);
+}
+
+/* 国产四族 tokenizer 词表（下载 + SHA-256 校验，已就位时自动跳过）
+ * 词表不入版本库，打包 afterPack 只从本地缓存复制；缺失时打包出警告且运行期降级近似计数。
+ * 失败不中断安装（部分网络环境下词表源站不可达），仅提示按需手动补装。 */
+if (!run('pnpm', ['run', 'tokenizer:tables'])) {
+  console.warn('\x1b[33m⚠️ tokenizer 词表下载失败（部分网络环境源站不可达属预期）\x1b[0m');
+  console.warn('\x1b[33m   缺表时国产四族 token 计数将降级为近似计数；可联网后执行 pnpm run tokenizer:tables 补装。\x1b[0m');
 }
 
 /* OMP Worker staging 依赖（捆绑 Bun 安装，natives 缺失自动修复并完成产物握手自检） */

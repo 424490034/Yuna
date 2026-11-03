@@ -26,6 +26,29 @@
 - ⚠️ 风险提示: 该二进制由原作者源码编译，原仓库未附带 License。严格意义上，无 License 的代码默认保留全部版权。使用与再分发前，建议联系原作者 (Hami-Lemon) 确认许可，或改为从其 GitHub Releases 按需下载。
 - 本地文档: `src/main/utils/ltc/readme.md`（原项目 README 副本）
 
+### ffmpeg / ffprobe (video.exe / ffprobe.exe)
+- 来源: BtbN/FFmpeg-Builds GitHub Releases（win64 gpl 构建，由 scripts/download-bundled-ffmpeg.mjs 下载）
+- 用途: 音视频转码/探针（内置「视频理解」MCP server 的核心依赖）
+- 协议: GPL（ffmpeg 本体）——以独立进程调用，不经本应用分发其代码
+
+---
+
+## 2.1 第三方源码 vendor（内置 MCP server）
+
+### dsh-video-vision（视频理解）
+- 来源: https://github.com/SAOS-3624 生态的 dsh-video-vision（v1.4.3 快照）
+- 位置: `src/main/utils/aiRuntime/mcp/builtins/videoVision/vendor/`
+- 用途: 视频理解工具核心——接触表网格、文字地图、讲座 OCR、B站链接直读
+- 协议: MIT
+- 修改: 仅少量 CJS 宿主兼容补丁（文件内标注 `YUNA-PATCH(cjs-compat)`：import.meta → __dirname、顶层 await → async IIFE），不改变逻辑语义
+
+### dsh-feed-scroll（内容聚合）
+- 来源: https://github.com/ChencLi819/dsh-feed-scroll（v0.1.0 快照）
+- 位置: `src/main/utils/aiRuntime/mcp/builtins/feedScroll/vendor/`
+- 用途: 内容聚合工具核心——11 源拉取、正文/热评/字幕读取、图片转码落盘、浏览账本
+- 协议: MIT
+- 裁剪: 仅搬运 `lib/` 数据与抓取层；宿主耦合的 feed_share（QQ 发送白名单）与 feed_watch（计划任务/会话保活）未搬运，由本仓库薄包装层重新实现 4 个工具的 MCP 面
+
 ---
 
 ## 3. 商标资源声明

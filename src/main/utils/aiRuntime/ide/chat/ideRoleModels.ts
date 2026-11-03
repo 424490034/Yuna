@@ -18,6 +18,8 @@ export interface IdeAuxiliaryRoleModels {
   advisor?: string;
   /** 续跑判定 judge（单轮 yes/no 分类「声称要做却停住」的意外停，决定是否自动续跑） */
   judge?: string;
+  /** 视觉兜底（纯文本主模型遇图片轮时，本轮临时切换到该多模态模型；下轮无图自动回归主模型） */
+  vision?: string;
 }
 
 /** 辅助角色枚举（keyof 收敛，防拼写漂移） */
@@ -31,6 +33,7 @@ const AUXILIARY_ROLES: readonly IdeAuxiliaryRole[] = [
   'commit',
   'advisor',
   'judge',
+  'vision',
 ];
 
 /**

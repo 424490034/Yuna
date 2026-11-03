@@ -9,15 +9,14 @@ export type BuiltinId =
   | 'builtin.memory'
   | 'builtin.skills'
   | 'builtin.python'
-  | 'builtin.brave-search'
-  | 'builtin.dify-knowledge'
-  | 'builtin.didi-mcp'
   | 'builtin.browser'
   | 'builtin.workspace-memory'
   | 'builtin.builtin-tools'
   | 'builtin.autonomy-tools'
   | 'builtin.cli-tools'
-  | 'builtin.github';
+  | 'builtin.github'
+  | 'builtin.video-vision'
+  | 'builtin.feed-scroll';
 
 // info 内置 server 工厂契约:从全局设置读取参数并构造 McpServer 实例
 export interface BuiltinServerDef {

@@ -1,64 +1,199 @@
-import notifier from 'electron-notifications-win';
-import { winNotification } from '../ElectronNotification';
+import { winNotification, __resetNotificationWindowsForTest } from '../ElectronNotification';
+import { screen } from 'electron';
+import { readFileSync } from 'node:fs';
 
-jest.mock('electron-notifications-win', () => ({
-  __esModule: true,
-  default: { config: jest.fn(), notify: jest.fn() },
+// info 可控的 BrowserWindow 假类：记录实例与事件监听，模拟 close/closed 语义
+const instances: FakeWindowInstance[] = [];
+
+interface FakeWindowInstance {
+  id: number;
+  loadURL: jest.Mock;
+  showInactive: jest.Mock;
+  destroy: jest.Mock;
+  isDestroyed: jest.Mock;
+  setPosition: jest.Mock;
+  handlers: Map<string, Array<(...args: unknown[]) => void>>;
+  on: jest.Mock;
+}
+
+/** 构造假窗口实例（模拟 closed 事件在 destroy 时触发） */
+function createFakeWindow(): FakeWindowInstance {
+  const win: FakeWindowInstance = {
+    id: instances.length + 1,
+    loadURL: jest.fn(),
+    showInactive: jest.fn(),
+    isDestroyed: jest.fn(() => false),
+    setPosition: jest.fn(),
+    handlers: new Map(),
+    on: jest.fn((event: string, listener: (...args: unknown[]) => void) => {
+      const list = win.handlers.get(event) ?? [];
+      list.push(listener);
+      win.handlers.set(event, list);
+    }),
+    destroy: jest.fn(() => {
+      win.isDestroyed.mockReturnValue(true);
+      (win.handlers.get('closed') ?? []).forEach((fn) => fn());
+    }),
+  };
+  instances.push(win);
+  return win;
+}
+
+jest.mock('electron', () => ({
+  Notification: jest.fn(),
+  // info BrowserWindow 以 jest.fn 构造器形式暴露，每次调用产出假窗口实例
+  BrowserWindow: jest.fn().mockImplementation(() => createFakeWindow()),
+  screen: {
+    getCursorScreenPoint: jest.fn(() => ({ x: 0, y: 0 })),
+    getDisplayNearestPoint: jest.fn(() => ({
+      workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+    })),
+    getPrimaryDisplay: jest.fn(() => ({
+      workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+    })),
+  },
+}));
+
+jest.mock('../logger', () => ({
+  dynamicLogCreate: () => ({ warn: jest.fn() }),
 }));
 
 jest.mock('../../config/config', () => ({ RESOURCES_PATH_ICON: 'icon.png' }));
 
-/** 构造模拟事件发射器（记录订阅并在 emit 时分发） */
-function createEmitterMock(): { on: jest.Mock; emit: (event: string, id: number) => void } {
-  const listeners = new Map<string, (id: number) => void>();
-  const on = jest.fn((event: string, listener: (id: number) => void) => {
-    listeners.set(event, listener);
-  });
-  const emit = (event: string, id: number) => {
-    const listener = listeners.get(event);
-    if (listener) { listener(id); }
-  };
-  return { on, emit };
+jest.mock('node:fs', () => ({
+  readFileSync: jest.fn(() => Buffer.from('fake-icon-bytes')),
+}));
+
+/** 触发指定窗口的事件监听（模拟 Electron 事件派发） */
+function emitWindowEvent(
+  win: FakeWindowInstance,
+  event: 'close' | 'closed',
+  ...args: unknown[]
+): void {
+  (win.handlers.get(event) ?? []).forEach((fn) => fn(...args));
 }
 
-/** winNotification：系统通知发送与点击回调订阅 */
-describe('winNotification', () => {
-  beforeEach(() => {
-    (notifier.notify as jest.Mock).mockReset();
-  });
+beforeEach(() => {
+  __resetNotificationWindowsForTest();
+  instances.length = 0;
+  jest.useFakeTimers();
+});
 
-  it('未传 onClick 时正常发送且不订阅 click 事件', () => {
-    const emitter = createEmitterMock();
-    (notifier.notify as jest.Mock).mockReturnValue(emitter);
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+/** 通知窗创建行为：内联页面加载、静默展示、自动关闭、堆叠上限 */
+describe('winNotification 通知窗行为', () => {
+  it('创建通知窗口并以 showInactive 展示（不抢焦点）', () => {
     winNotification({ title: '标题', body: '内容' });
-    expect(notifier.notify).toHaveBeenCalledTimes(1);
-    expect(notifier.notify).toHaveBeenCalledWith({
-      title: '标题',
-      body: '内容',
-      autoClose: true,
-      icon: 'icon.png',
+    expect(instances).toHaveLength(1);
+    expect(instances[0].loadURL).toHaveBeenCalledTimes(1);
+    expect(instances[0].showInactive).toHaveBeenCalledTimes(1);
+  });
+
+  it('加载的 data: 页面包含转义后的标题与正文', () => {
+    winNotification({ title: '标题<x>', body: '内容&"b"' });
+    const url = instances[0].loadURL.mock.calls[0][0] as string;
+    const html = decodeURIComponent(
+      url.replace('data:text/html;charset=utf-8,', ''),
+    );
+    expect(html).toContain('标题&lt;x&gt;');
+    expect(html).toContain('内容&amp;&quot;b&quot;');
+  });
+
+  it('图标以 base64 data URL 内联（不引用本地文件路径）', () => {
+    winNotification({ title: 'a', body: 'b' });
+    const url = instances[0].loadURL.mock.calls[0][0] as string;
+    const html = decodeURIComponent(
+      url.replace('data:text/html;charset=utf-8,', ''),
+    );
+    // info 图标读取成功：img src 为 base64 data URL（fake-icon-bytes 的 base64）
+    expect(html).toContain('src="data:image/png;base64,ZmFrZS1pY29uLWJ5dGVz"');
+    expect(html).not.toContain('src="icon.png"');
+    expect(readFileSync).toHaveBeenCalledWith('icon.png');
+  });
+
+  it('图标读取失败时页面降级为无图标布局', () => {
+    (readFileSync as jest.Mock).mockImplementationOnce(() => {
+      throw new Error('file missing');
     });
-    expect(emitter.on).not.toHaveBeenCalled();
+    winNotification({ title: 'a', body: 'b' });
+    const url = instances[0].loadURL.mock.calls[0][0] as string;
+    const html = decodeURIComponent(
+      url.replace('data:text/html;charset=utf-8,', ''),
+    );
+    expect(html).toContain('class="card noIcon"');
+    expect(html).not.toContain('<img');
   });
 
-  it('传 onClick 时订阅 click 并转发通知 id', () => {
-    const emitter = createEmitterMock();
-    (notifier.notify as jest.Mock).mockReturnValue(emitter);
+  it('autoClose 默认开启：到时销毁窗口', () => {
+    winNotification({ title: 'a', body: 'b' });
+    jest.advanceTimersByTime(5000);
+    expect(instances[0].destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('autoClose=false 时不自动销毁', () => {
+    winNotification({ title: 'a', body: 'b', autoClose: false });
+    jest.advanceTimersByTime(60_000);
+    expect(instances[0].destroy).not.toHaveBeenCalled();
+  });
+
+  it('screen 异常时安全降级仍可发送', () => {
+    (screen.getCursorScreenPoint as jest.Mock).mockImplementation(() => {
+      throw new Error('no screen');
+    });
+    expect(() => winNotification({ title: 'a', body: 'b' })).not.toThrow();
+    expect(instances[0].showInactive).toHaveBeenCalledTimes(1);
+  });
+
+  it('超过同时展示上限时销毁最早一条', () => {
+    for (let i = 0; i < 5; i += 1) {
+      winNotification({ title: `t${i}`, body: 'b' });
+    }
+    // info 第 5 条入队时淘汰第 1 条（队尾最旧），淘汰走 destroy 不触发 close
+    expect(instances[0].destroy).toHaveBeenCalledTimes(1);
+    expect(instances).toHaveLength(5);
+  });
+
+  it('窗口销毁后从激活列表移除并重排剩余通知', () => {
+    winNotification({ title: 't0', body: 'b' });
+    winNotification({ title: 't1', body: 'b' });
+    // info 手动触发 t0 的 closed（模拟窗口销毁完成）
+    emitWindowEvent(instances[0], 'closed');
+    expect(instances[1].setPosition).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** 点击链路：页面 window.close 触发主进程 close 拦截并回调 */
+describe('winNotification 点击链路', () => {
+  it('传 onClick 时订阅 close 事件并触发回调（携带窗口 id）', () => {
     const onClick = jest.fn();
-    winNotification({ title: '标题', body: '内容', onClick });
-    expect(emitter.on).toHaveBeenCalledWith('click', expect.any(Function));
-    emitter.emit('click', 7);
-    expect(onClick).toHaveBeenCalledTimes(1);
-    expect(onClick).toHaveBeenCalledWith(7);
+    winNotification({ title: 'a', body: 'b', onClick });
+    const win = instances[0];
+    expect(win.on).toHaveBeenCalledWith('close', expect.any(Function));
+    emitWindowEvent(win, 'close', { preventDefault: jest.fn() });
+    expect(onClick).toHaveBeenCalledWith(win.id);
   });
 
-  it('notify 返回 undefined 时不崩溃', () => {
-    (notifier.notify as jest.Mock).mockReturnValue(undefined);
-    expect(() => winNotification({ title: 'a', body: 'b', onClick: jest.fn() })).not.toThrow();
+  it('点击回调抛错时不向外传播', () => {
+    winNotification({
+      title: 'a',
+      body: 'b',
+      onClick: () => {
+        throw new Error('boom');
+      },
+    });
+    expect(() =>
+      emitWindowEvent(instances[0], 'close', { preventDefault: jest.fn() }),
+    ).not.toThrow();
   });
 
-  it('notify 返回缺少 on 方法的对象时不崩溃', () => {
-    (notifier.notify as jest.Mock).mockReturnValue({});
-    expect(() => winNotification({ title: 'a', body: 'b', onClick: jest.fn() })).not.toThrow();
+  it('未传 onClick 时不订阅 close 事件（仅自动关闭）', () => {
+    winNotification({ title: 'a', body: 'b' });
+    const closeSubscribed = instances[0].on.mock.calls.some(
+      ([event]) => event === 'close',
+    );
+    expect(closeSubscribed).toBe(false);
   });
 });

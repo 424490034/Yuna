@@ -159,3 +159,102 @@ describe('useComposerAtMention 知识库文案（en 通道）', () => {
 		expect(result.current.atMenuItems[0]?.label).toBe('← Back to knowledge bases');
 	});
 });
+
+/** 模型子视图：入口行进入 / 返回行回顶层 / 面包屑键驱动 */
+describe('useComposerAtMention 模型子视图', () => {
+	beforeEach(() => {
+		(useKnowledgeBaseList as jest.Mock).mockReturnValue([{}, fetchKbBases]);
+		(useKnowledgeItemSearch as jest.Mock).mockReturnValue([{}, fetchKbSearch]);
+	});
+
+	/** 模型入口行夹具（id models，带下钻箭头） */
+	const modelsEntry = {
+		id: 'models',
+		label: '模型',
+		insertText: '@model',
+		icon: 'model' as const,
+		submenu: true,
+	};
+
+	it('入口行进入模型子视图后面包屑为「模型」', async () => {
+		const { result } = renderAtMention();
+		await act(async () => {
+			result.current.openAtSubmenu(modelsEntry);
+		});
+		expect(result.current.atMenuBreadcrumb).toBe('模型');
+	});
+
+	it('模型子视图首项为「返回主菜单」键驱动', async () => {
+		const { result } = renderAtMention();
+		await act(async () => {
+			result.current.applyAtSelection(modelsEntry);
+		});
+		expect(result.current.atMenuItems[0]?.id).toBe('model-back');
+		expect(result.current.atMenuItems[0]?.label).toBe('← 返回主菜单');
+	});
+
+	it('返回行回到顶层后面包屑清空', async () => {
+		const { result } = renderAtMention();
+		await act(async () => {
+			result.current.applyAtSelection(modelsEntry);
+		});
+		await act(async () => {
+			result.current.applyAtSelection({
+				id: 'model-back',
+				label: '← 返回主菜单',
+				insertText: '@model',
+				icon: 'model',
+			});
+		});
+		expect(result.current.atMenuBreadcrumb).toBeNull();
+	});
+
+	it('en 通道下模型子视图文案为英文', async () => {
+		const { result } = renderAtMention(LocaleWrapper);
+		await act(async () => {
+			fireEvent.click(document.querySelector('button')!);
+		});
+		await act(async () => {
+			result.current.applyAtSelection(modelsEntry);
+		});
+		expect(result.current.atMenuBreadcrumb).toBe('Models');
+		expect(result.current.atMenuItems[0]?.label).toBe('← Back to main menu');
+	});
+
+	/** 传入模型数据源时顶层仅出现入口行，不再平铺模型/角色行 */
+	it('有数据源时顶层含模型入口行且不含平铺模型行', async () => {
+		const richRoot = document.createElement('div');
+		const richRefs = {
+			hero: { current: null },
+			bottom: { current: richRoot },
+			inline: { current: null },
+		};
+		const opts = {
+			gitChangedPaths: [] as string[],
+			currentThreadTitle: '',
+			workspaceOpen: true,
+			searchFiles: jest.fn(async (): Promise<WorkspaceFileSearchItem[]> => []),
+			onFileChipPreview: jest.fn(),
+			modelMenuSource: {
+				models: [{ id: 'gpt-4o', displayName: 'GPT-4o' }],
+				roleModels: { judge: 'judge-model' },
+			},
+		};
+		const setSegments = jest.fn();
+		const getSegmentsSetter = jest.fn((_slot: AtComposerSlot) => setSegments);
+		const { result } = renderHook(() => useComposerAtMention(getSegmentsSetter, richRefs, opts));
+		// info 顶层静态项（无文件置顶、无 query）：模型入口行在列，模型/角色平铺行不在列
+		const ids = result.current.atMenuItems.map((it) => it.id);
+		expect(ids).toContain('models');
+		expect(ids).not.toContain('model:gpt-4o');
+		expect(ids).not.toContain('role:judge');
+		// info 进入子视图后平铺行出现
+		await act(async () => {
+			result.current.openAtSubmenu(modelsEntry);
+		});
+		const subIds = result.current.atMenuItems.map((it) => it.id);
+		expect(subIds).toContain('model-back');
+		expect(subIds).toContain('model:gpt-4o');
+		expect(subIds).toContain('role:judge');
+	});
+});

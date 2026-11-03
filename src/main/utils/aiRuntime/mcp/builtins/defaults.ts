@@ -104,62 +104,6 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     factory: async () => (await import('./python/index')).createPythonServer(),
   },
   {
-    builtinId: 'builtin.brave-search',
-    name: 'brave-search',
-    displayName: 'Brave 搜索',
-    description:
-      '通过 Brave Search API 进行网页搜索和本地搜索，需要 BRAVE_API_KEY',
-    transport: 'inMemory',
-    autoStart: true,
-    defaultAutoApproveTools: ['brave_web_search', 'brave_local_search'],
-    defaultEnv: { BRAVE_API_KEY: '' },
-    factory: async () => {
-      const settings = getBuiltinMcpSettings();
-      // info 优先级：UI 配置 > 环境变量 BRAVE_API_KEY > 空字符串
-      const key =
-        settings.braveSearch?.apiKey || process.env.BRAVE_API_KEY || '';
-      const { createBraveSearchServer } = await import('./braveSearch/index');
-      return createBraveSearchServer({ BRAVE_API_KEY: key });
-    },
-  },
-  {
-    builtinId: 'builtin.dify-knowledge',
-    name: 'dify-knowledge',
-    displayName: 'Dify 知识库',
-    description:
-      '连接 Dify 知识库进行知识检索和搜索，需要 DIFY_KEY 和 DIFY_API_HOST',
-    transport: 'inMemory',
-    autoStart: false,
-    defaultAutoApproveTools: [],
-    defaultEnv: { DIFY_KEY: '', DIFY_API_HOST: '' },
-    factory: async () => {
-      const settings = getBuiltinMcpSettings();
-      const config = settings.difyKnowledge;
-      const { createDifyKnowledgeServer } = await import('./difyKnowledge/index');
-      return createDifyKnowledgeServer({
-        DIFY_KEY: config?.apiKey ?? '',
-        DIFY_API_HOST: config?.apiHost ?? '',
-      });
-    },
-  },
-  {
-    builtinId: 'builtin.didi-mcp',
-    name: 'didi-mcp',
-    displayName: '滴滴出行',
-    description:
-      '地图搜索、价格预估、订单管理、司机跟踪等出行服务（仅中国大陆）',
-    transport: 'inMemory',
-    autoStart: false,
-    defaultAutoApproveTools: [],
-    defaultEnv: { DIDI_API_KEY: '' },
-    factory: async () => {
-      const settings = getBuiltinMcpSettings();
-      const key = settings.didiMcp?.apiKey ?? '';
-      const { createDiDiMcpServer } = await import('./didiMcp/index');
-      return createDiDiMcpServer({ DIDI_API_KEY: key });
-    },
-  },
-  {
     builtinId: 'builtin.browser',
     name: 'browser',
     displayName: '浏览器',
@@ -245,6 +189,32 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     autoStart: false,
     defaultAutoApproveTools: [],
     factory: async () => (await import('./github/index')).createGithubServer(),
+  },
+  {
+    builtinId: 'builtin.video-vision',
+    name: 'video-vision',
+    displayName: '视频理解',
+    description:
+      '视频理解工具族（核心 vendor 自 dsh-video-vision,MIT）：video_probe 容器元数据、video_outline 全文件文字地图（零图片 token）、' +
+      'video_storyboard 接触表+时间码索引、video_zoom 短窗口细看、video_read 讲座/录屏 OCR 转文字;B站链接直读',
+    transport: 'inMemory',
+    // info 重计算能力（ffmpeg 解码/OCR）按需开启：probe/outline 纯读自动批准,storyboard/zoom/read 产生图片内容需审批
+    autoStart: false,
+    defaultAutoApproveTools: ['video_probe', 'video_outline'],
+    factory: async () => (await import('./videoVision/index')).createVideoVisionServer(),
+  },
+  {
+    builtinId: 'builtin.feed-scroll',
+    name: 'feed-scroll',
+    displayName: '内容聚合',
+    description:
+      '内容聚合工具族（核心 vendor 自 dsh-feed-scroll，MIT；裁剪版）：feed_scroll 多源内容拉取（B站/知乎/掘金/HN 等 11 源，兴趣加权去重）、' +
+      'feed_read 正文/热评/字幕/关键帧读取、grab_image 图片直链落盘（Referer+转码）、feed_history 浏览历史与兴趣画像',
+    transport: 'inMemory',
+    // info 外部 HTTP 拉取能力按需开启：feed_history 本地读自动批准，其余外网请求需审批
+    autoStart: false,
+    defaultAutoApproveTools: ['feed_history'],
+    factory: async () => (await import('./feedScroll/index')).createFeedScrollServer(),
   },
 ];
 

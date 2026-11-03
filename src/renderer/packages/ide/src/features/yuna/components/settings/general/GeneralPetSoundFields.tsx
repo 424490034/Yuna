@@ -57,6 +57,23 @@ export function GeneralPetSoundFields({ settings, saving, savingKey, persistFiel
 		[persistField],
 	);
 
+	/** 语音播报开关切换 */
+	const handleVoiceAnnounceToggle = useCallback(() => {
+		persistField(
+			{ voiceAnnounceEnabled: !settings.voiceAnnounceEnabled },
+			'voiceAnnounceEnabled',
+		);
+	}, [settings.voiceAnnounceEnabled, persistField]);
+
+	/** 语音播报音量变更（独立于提示音） */
+	const handleVoiceAnnounceVolumeChange = useCallback(
+		(event: ChangeEvent<HTMLInputElement>) => {
+			const volume = Math.min(100, Math.max(0, Math.round(Number(event.target.value))));
+			persistField({ voiceAnnounceVolume: volume }, 'voiceAnnounceVolume');
+		},
+		[persistField],
+	);
+
 	/** 触发音频文件选择 */
 	const handlePickSound = useCallback(() => {
 		setSoundError('');
@@ -165,6 +182,41 @@ export function GeneralPetSoundFields({ settings, saving, savingKey, persistFiel
 					<FieldHint>{t('settings.general.petSoundUploadHint')}</FieldHint>
 					{soundError ? <FieldHint>{soundError}</FieldHint> : null}
 				</>
+			) : null}
+
+			<GroupTitle>{t('settings.general.petVoiceAnnounceGroup')}</GroupTitle>
+			<ToggleRow>
+				<ToggleTextCol>
+					<ToggleLabel>{t('settings.general.petVoiceAnnounceToggle')}</ToggleLabel>
+					<FieldHint>{t('settings.general.petVoiceAnnounceToggleHint')}</FieldHint>
+				</ToggleTextCol>
+				<button
+					type="button"
+					className={`ref-settings-toggle ${settings.voiceAnnounceEnabled ? 'is-on' : ''}`}
+					role="switch"
+					aria-checked={settings.voiceAnnounceEnabled}
+					aria-label={t('settings.general.petVoiceAnnounceToggle')}
+					disabled={saving}
+					onClick={handleVoiceAnnounceToggle}
+				>
+					<span className="ref-settings-toggle-knob" />
+				</button>
+			</ToggleRow>
+			{settings.voiceAnnounceEnabled ? (
+				<SliderRow>
+					<ToggleLabel>{t('settings.general.petVoiceAnnounceVolume')}</ToggleLabel>
+					<VolumeSlider
+						type="range"
+						min={0}
+						max={100}
+						step={1}
+						value={settings.voiceAnnounceVolume}
+						aria-label={t('settings.general.petVoiceAnnounceVolume')}
+						disabled={saving}
+						onChange={handleVoiceAnnounceVolumeChange}
+					/>
+					<SliderValue>{settings.voiceAnnounceVolume}</SliderValue>
+				</SliderRow>
 			) : null}
 		</>
 	);
