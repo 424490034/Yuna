@@ -70,6 +70,20 @@ describe('parseOneBotConfig', () => {
     expect(config.voiceSttTier).toBe('small');
   });
 
+  it('历史归档默认开启、检索默认关闭', () => {
+    const config = parseOneBotConfig(makeConfig({ onebot_config: JSON.stringify({}) }));
+    expect(config.historyArchiveEnabled).toBe(true);
+    expect(config.historySearchEnabled).toBe(false);
+  });
+
+  it('历史归档与检索开关可显式配置', () => {
+    const config = parseOneBotConfig(makeConfig({
+      onebot_config: JSON.stringify({ historyArchiveEnabled: false, historySearchEnabled: true }),
+    }));
+    expect(config.historyArchiveEnabled).toBe(false);
+    expect(config.historySearchEnabled).toBe(true);
+  });
+
   it('语音回复默认关闭、kokoro、上限 200', () => {
     const config = parseOneBotConfig(makeConfig({ onebot_config: JSON.stringify({}) }));
     expect(config.voiceOutputEnabled).toBe(false);

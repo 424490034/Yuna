@@ -33,6 +33,10 @@ export interface OneBotConfig {
   voiceName?: string;
   // info 参与语音合成的文本长度上限（默认 200，超长只发文本）
   voiceMaxChars?: number;
+  // info 是否开启历史归档（默认开启）
+  historyArchiveEnabled: boolean;
+  // info 是否开启 /找 历史检索（默认关闭）
+  historySearchEnabled: boolean;
 }
 
 // info 默认端口

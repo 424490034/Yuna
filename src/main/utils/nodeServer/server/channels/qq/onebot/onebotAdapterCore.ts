@@ -65,6 +65,8 @@ export function parseOneBotConfig(config: {
       ? { voiceName: source.voiceName.trim() }
       : {}),
     voiceMaxChars,
+    historyArchiveEnabled: source.historyArchiveEnabled !== false,
+    historySearchEnabled: source.historySearchEnabled === true,
   };
 }
 

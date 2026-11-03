@@ -37,11 +37,24 @@ import {
   VOICE_DISABLED_HINT,
 } from './onebot/onebotVoiceInbound';
 import { sendVoiceReply } from './onebot/onebotVoiceReply';
+import { appendHistoryEntry, pruneExpired } from './onebot/onebotHistoryStore';
+import {
+  formatHistorySearchReply,
+  HISTORY_SEARCH_DISABLED_TEXT,
+  parseHistoryFindKeyword,
+  searchHistory,
+} from './onebot/onebotHistorySearch';
 import { transcribeWithLocalStt } from '../../../../aiRuntime/ide/voice/localSttRuntime';
 import { CACHE_PATH } from '../../../../../config/folderAssets';
 
 // info 日志前缀
 const LOG_PREFIX = '[OneBotAdapter]';
+
+// info /找 检索回溯天数
+const HISTORY_SEARCH_DAYS = 7;
+
+// info /找 回复条数上限
+const HISTORY_SEARCH_REPLY_LIMIT = 5;
 
 // info OneBot 桥接适配器
 export class OneBotAdapter extends ChannelAdapter {
@@ -62,6 +75,7 @@ export class OneBotAdapter extends ChannelAdapter {
       throw new Error('OneBot 属进阶功能，需先在面板确认风险（riskAcknowledged）');
     }
     this.onebotConfig = parseOneBotConfig(config);
+    await this.pruneHistoryOnStart(config.accountId);
     const options = this.onebotConfig;
     // info 启动失败时显式回收半启动实例，避免残留监听端口与后续状态错乱
     let server: OneBotWsServerInstance | null = null;
@@ -229,7 +243,99 @@ export class OneBotAdapter extends ChannelAdapter {
     if (!inbound) {
       return;
     }
+    // info /找 命令优先拦截，命中后不再进入统一入站与模型轮次
+    if (await this.maybeHandleHistoryFind(inbound)) {
+      return;
+    }
     await ingestAdapterMessage(this, inbound, this.config.accountId);
+    // info 投递成功后写归档，失败仅告警不阻断消息处理
+    await this.archiveInbound(inbound);
+  }
+
+  // info 启动清理过期归档（仅归档开启时执行，失败不阻断启动）
+  private async pruneHistoryOnStart(accountId: string): Promise<void> {
+    if (this.onebotConfig?.historyArchiveEnabled !== true) {
+      return;
+    }
+    try {
+      await pruneExpired(accountId, Date.now());
+    } catch (error) {
+      this.logToBuffer('warn', `历史归档清理失败: ${String(error)}`);
+    }
+  }
+
+  // info 拼接入站消息文本
+  private inboundText(inbound: InboundMessage): string {
+    return inbound.parts
+      .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+      .map((part) => part.text)
+      .join('\n');
+  }
+
+  // info 处理 /找 命令：返回 true 表示已拦截并回复
+  private async maybeHandleHistoryFind(inbound: InboundMessage): Promise<boolean> {
+    const keyword = parseHistoryFindKeyword(this.inboundText(inbound));
+    if (!keyword) {
+      return false;
+    }
+    const enabled = this.onebotConfig?.historySearchEnabled === true;
+    try {
+      if (!enabled) {
+        await this.replyText(inbound.externalChatId, HISTORY_SEARCH_DISABLED_TEXT);
+        return true;
+      }
+      const hits = await searchHistory({
+        accountId: this.config?.accountId ?? '',
+        chatId: inbound.externalChatId,
+        keyword,
+        days: HISTORY_SEARCH_DAYS,
+        limit: HISTORY_SEARCH_REPLY_LIMIT,
+      });
+      await this.replyText(
+        inbound.externalChatId,
+        formatHistorySearchReply({ enabled, hits }),
+      );
+      return true;
+    } catch (error) {
+      this.logToBuffer('warn', `历史检索失败: ${String(error)}`);
+      return false;
+    }
+  }
+
+  // info 写入入站归档（消息文本中的 QQ 号脱敏）
+  private async archiveInbound(inbound: InboundMessage): Promise<void> {
+    if (this.onebotConfig?.historyArchiveEnabled !== true || !this.config) {
+      return;
+    }
+    const text = this.inboundText(inbound);
+    if (!text.trim()) {
+      return;
+    }
+    try {
+      await appendHistoryEntry({
+        accountId: this.config.accountId,
+        entry: {
+          ts: inbound.receivedAt,
+          chatId: inbound.externalChatId,
+          userId: inbound.externalUserId,
+          senderName: inbound.senderName ?? '',
+          messageId: inbound.externalMessageId,
+          text: text.replace(/\d{5,}/g, (match) => maskQqId(match)),
+        },
+      });
+    } catch (error) {
+      this.logToBuffer('warn', `历史归档写入失败: ${String(error)}`);
+    }
+  }
+
+  // info 发送文本回复
+  private async replyText(externalChatId: string, text: string): Promise<void> {
+    await this.send({
+      channelType: this.channelType,
+      externalChatId,
+      content: { type: 'text', text },
+      isStreaming: false,
+    });
   }
 
   // info 语音入站文本：无 record 段返回 undefined，关闭返回提示，开启逐条转写
