@@ -96,6 +96,14 @@ export function listPushTargets(
   return options;
 }
 
+/** 列出默认来源的可选推送目标（运行中渠道） */
+export async function listAvailablePushTargets(): Promise<
+  SchedulerPushTargetOption[]
+> {
+  const deps = await createDefaultDeps();
+  return listPushTargets(deps);
+}
+
 /** 推送日报文本到目标会话 */
 export async function pushSchedulerReport(params: {
   target: SchedulerPushTarget | null;
