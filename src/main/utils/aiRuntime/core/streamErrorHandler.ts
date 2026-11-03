@@ -9,7 +9,13 @@ import {
   isGatewayFlaky400Text,
   isTlsFailureText,
 } from './streamErrorFlags';
-import { buildNetworkFailureMessage, isChromiumTransientNetError } from './networkErrorCopy';
+import {
+  buildNetworkFailureMessage,
+  CHROMIUM_NET_ERROR_CODE_PATTERN,
+  CHROMIUM_NET_ERROR_NON_TRANSIENT_PATTERN,
+  isChromiumTransientNetError,
+} from './networkErrorCopy';
+import { isAbortLikeError } from './llmTransportCore';
 
 /** AI SDK 错误可能携带的 HTTP 结构化字段（类型安全替代 as any） */
 interface HttpErrorFields {
@@ -42,12 +48,64 @@ function extractHttpFields(error: unknown): HttpErrorFields {
   };
 }
 
-// info 从 Error 对象中提取 HTTP 状态码
-function extractStatusCode(error: unknown): number | undefined {
-  const fields = extractHttpFields(error);
-  if (typeof fields.statusCode === 'number') return fields.statusCode;
-  if (typeof fields.status === 'number') return fields.status;
+// info 消息文本中的 HTTP 状态码模式（SDK 包装丢失结构化状态字段时的回退提取）
+const STATUS_MESSAGE_PATTERNS: readonly RegExp[] = [
+  /\berror\s*[:=]\s*(\d{3})\b/i,
+  /error\s*\((\d{3})\)/i,
+  /\bstatus\s*[:=]?\s*(\d{3})/i,
+  /\bhttp\s*(\d{3})\b/i,
+  /\b(\d{3})\s*(?:status|error)\b/i,
+];
+
+// info 从消息文本中提取 HTTP 状态码（非状态数字不误提取：词边界 + 100-599 值域校验）
+function extractStatusFromMessage(message: string): number | undefined {
+  for (const pattern of STATUS_MESSAGE_PATTERNS) {
+    const match = pattern.exec(message);
+    if (!match) continue;
+    const value = Number(match[1]);
+    if (Number.isFinite(value) && value >= 100 && value <= 599) return value;
+  }
   return undefined;
+}
+
+/** 单链节的结构化状态字段（status / statusCode / errorStatus / response.status） */
+function extractStructuredStatus(record: Record<string, unknown> | undefined): number | undefined {
+  if (!record) return undefined;
+  for (const key of ['status', 'statusCode', 'errorStatus'] as const) {
+    const value = record[key];
+    if (typeof value === 'number' && value >= 100 && value <= 599) return value;
+  }
+  const response = record.response;
+  if (response && typeof response === 'object' && !Array.isArray(response)) {
+    const respStatus = (response as Record<string, unknown>).status;
+    if (typeof respStatus === 'number' && respStatus >= 100 && respStatus <= 599) return respStatus;
+  }
+  return undefined;
+}
+
+// info 从 Error 对象中提取 HTTP 状态码
+// info 口径：结构化字段 → cause 链走查（深度 ≤2）→ 消息模式回退（兜底反转依赖确定性 4xx 证据，不可只看结构化字段）
+function extractStatusCode(error: unknown, depth = 0): number | undefined {
+  if (depth > 2 || error === undefined || error === null) {
+    return undefined;
+  }
+  const record =
+    error instanceof Error || (error && typeof error === 'object')
+      ? (error as unknown as Record<string, unknown>)
+      : undefined;
+  const structured = extractStructuredStatus(record);
+  if (structured !== undefined) return structured;
+  if (record && record.cause !== undefined && record.cause !== null) {
+    const fromCause = extractStatusCode(record.cause, depth + 1);
+    if (fromCause !== undefined) return fromCause;
+  }
+  const message =
+    typeof record?.message === 'string'
+      ? record.message
+      : typeof error === 'string'
+        ? error
+        : undefined;
+  return message ? extractStatusFromMessage(message) : undefined;
 }
 
 // info 提取可参与配额解析的响应体文本（body / responseBody / message）
@@ -458,7 +516,26 @@ function buildClassifiedError(error: unknown): AiRuntimeError {
     );
   }
 
-  // info 无状态码且无关键词命中：有壳时透出壳原文（如 ModelProtocolUnsupported），否则通用失败文案
+  // info 兜底反转（负面清单式）：建连/断流失败形态五花八门，正向枚举永远漏网（历史误拦截根因）；
+  // info 无状态码残差错误默认按瞬态网络错误可重试（重放安全由上层按产出把关），仅保留确定性排除：
+  // info 上游结构化错误壳（provider 明确拒绝语义）与 Chromium 确定性错误码（证书/无效 URL/中止）
+  const residualCodes = errorMsg.match(new RegExp(CHROMIUM_NET_ERROR_CODE_PATTERN.source, 'g')) ?? [];
+  const chromiumDeterministic =
+    residualCodes.length > 0 &&
+    residualCodes.every((code) => CHROMIUM_NET_ERROR_NON_TRANSIENT_PATTERN.test(code));
+  if (!shellText && !chromiumDeterministic && !isAbortLikeError(error)) {
+    return new AiRuntimeError(
+      'AIRUNTIME_NETWORK_ERROR',
+      'AI 连接中断，请重试',
+      detailWithShell,
+      true,
+      undefined,
+      undefined,
+      error,
+    );
+  }
+
+  // info 确定性残差：有壳透出壳原文（如 ModelProtocolUnsupported），否则通用失败文案
   return new AiRuntimeError(
     'AIRUNTIME_TOOL_CALL_FAILED',
     shellText ? `AI 调用失败（${shellText}）` : 'AI 调用失败，请重试',

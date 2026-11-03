@@ -183,10 +183,93 @@ describe('describeStreamError 空流产出瞬态分类', () => {
     expect(describeStreamError(new Error('no response data received')).retryable).toBe(true);
   });
 
-  it('无状态码无关键词的未知错误 → 保持通用兜底不可重试（回归）', () => {
+  it('无状态码无关键词的未知错误 → 兜底反转归网络瞬态可重试', () => {
+    // info 传输重试耗尽后到达兜底的是五花八门的残差错误（Failed to fetch 类），
+    // info 正向枚举永远漏网 → 默认按瞬态网络错误可重试（确定性排除见后续用例）
     const desc = describeStreamError(new Error('some provider weirdness'));
+    expect(desc.retryable).toBe(true);
+    expect(desc.code).toBe('AIRUNTIME_NETWORK_ERROR');
+    expect(desc.message).toBe('AI 连接中断，请重试');
+  });
+
+  it('Failed to fetch（Electron net.fetch 断流形态）→ 归网络瞬态可重试', () => {
+    const desc = describeStreamError(new TypeError('Failed to fetch'));
+    expect(desc.retryable).toBe(true);
+    expect(desc.code).toBe('AIRUNTIME_NETWORK_ERROR');
+  });
+
+  it('确定性 Chromium 码（无效 URL/主动中止）→ 保持终态兜底不反转', () => {
+    // info 家族兜底判瞬态的排除码到达兜底时仍为终态：重放同结果，重试无益
+    for (const msg of ['net::ERR_INVALID_URL', 'net::ERR_ABORTED']) {
+      const desc = describeStreamError(new Error(msg));
+      expect(desc.retryable).toBe(false);
+      expect(desc.code).toBe('AIRUNTIME_TOOL_CALL_FAILED');
+    }
+  });
+
+  it('上游结构化错误壳（无状态码）→ 保持终态兜底不反转', () => {
+    // info provider 明确拒绝语义（如 ModelProtocolUnsupported）重放必然复现，壳即确定性证据
+    const raw =
+      '{"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model does not support this protocol."}}';
+    const desc = describeStreamError(raw);
+    expect(desc.retryable).toBe(false);
+  });
+
+  it('用户主动中止（AbortError 形态）→ 保持终态兜底不反转', () => {
+    const desc = describeStreamError(new DOMException('The user aborted a request.', 'AbortError'));
     expect(desc.retryable).toBe(false);
     expect(desc.code).toBe('AIRUNTIME_TOOL_CALL_FAILED');
+  });
+
+  it('无状态码无壳的认证残差（不含 unauthorized 字样）→ 反转为可重试（固定取舍）', () => {
+    // info 负面清单设计的既定取舍：此类罕见残差先付有界重试代价（重试/回退链耗尽后仍终态），
+    // info 换取未知瞬态形态全部自愈——本用例固定该行为，防止后续无声回退为正向枚举
+    const desc = describeStreamError(new Error('invalid api key'));
+    expect(desc.retryable).toBe(true);
+    expect(desc.code).toBe('AIRUNTIME_NETWORK_ERROR');
+  });
+});
+
+describe('HTTP 状态码提取：消息模式与 cause 链走查（对齐 omp status 提取口径）', () => {
+  it('消息携带 HTTP 状态码（无结构化字段）→ 按状态分类为 4xx 终态', () => {
+    // info SDK 包装丢失状态字段时，消息中的状态码是确定性证据：反转兜底不得吞掉 4xx 终态
+    const desc = describeStreamError(new Error('request failed with HTTP 400: bad payload'));
+    expect(desc.statusCode).toBe(400);
+    expect(desc.retryable).toBe(false);
+  });
+
+  it('消息携带 5xx 状态码 → 服务端错误可重试', () => {
+    const desc = describeStreamError(new Error('gateway returned HTTP 503'));
+    expect(desc.statusCode).toBe(503);
+    expect(desc.retryable).toBe(true);
+    expect(desc.code).toBe('AIRUNTIME_SERVER_ERROR');
+  });
+
+  it('error (429) 形态 → 限流分类', () => {
+    const desc = describeStreamError(new Error('request failed, error (429)'));
+    expect(desc.statusCode).toBe(429);
+    expect(desc.message).toContain('过于频繁');
+  });
+
+  it('cause 链携带结构化状态码 → 走查透传', () => {
+    const cause = errWithStatus(503, 'upstream down');
+    const e = new Error('fetch failed', { cause });
+    const desc = describeStreamError(e);
+    expect(desc.statusCode).toBe(503);
+    expect(desc.retryable).toBe(true);
+  });
+
+  it('response.status 结构化字段 → 透传', () => {
+    const e = new Error('bad gateway');
+    (e as unknown as { response: { status: number } }).response = { status: 502 };
+    const desc = describeStreamError(e);
+    expect(desc.statusCode).toBe(502);
+    expect(desc.retryable).toBe(true);
+  });
+
+  it('消息中的普通大数字不误提取为状态码', () => {
+    const desc = describeStreamError(new Error('maximum prompt length is 200000 tokens'));
+    expect(desc.statusCode).toBeUndefined();
   });
 });
 
