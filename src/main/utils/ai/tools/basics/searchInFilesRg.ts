@@ -1,12 +1,10 @@
 import * as z from 'zod';
 // info 引擎层抽至 nodeServer searchRgCore（agent 工具与渲染层搜索 RPC 共用同一 rg 封装）
-import { runRgSearch } from '../../../nodeServer/server/ideAsync/searchRgCore';
-// info 默认排除规则与搜索视图共用，避免依赖目录挤占结果上限
-import {
-  DEFAULT_FILES_EXCLUDE,
-  DEFAULT_SEARCH_EXCLUDE,
-  mergeExcludePatterns,
-} from '../../../nodeServer/server/ideAsync/searchExcludeDefaults';
+import { DEFAULT_MAX_FILE_SIZE, runRgSearch } from '../../../nodeServer/server/ideAsync/searchRgCore';
+// info 用户搜索设置：排除项/忽略文件/符号链接/编码/文件大小上限与设置面板同源
+import { readSearchSettingsFromPreferences } from '../../../nodeServer/server/ideAsync/searchSettingsCore';
+import { resolveAiRetrievalScope } from '../../../aiRuntime/ide/chat/tools/aiRetrievalScopeCore';
+import { toMaxFileSizeBytes } from '../../../../../shared/ide/searchSettings';
 // info 搜索结果可能含文件内容片段，toModelOutput 控制模型视图
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import { assertToolFilePathAllowed } from '../_shared/policyBridge';
@@ -52,7 +50,7 @@ const parameters = z.object({
   include: z.array(z.string()).describe('包含规则（glob），例如 ["src/**/*.ts","*.md"]').optional(),
   exclude: z.array(z.string()).describe('排除规则（glob），例如 ["**/node_modules/**","dist/**"]').optional(),
   includeHidden: z.boolean().describe('是否包含隐藏文件（默认包含，glob 无需写 **/ 前缀）').optional(),
-  respectGitIgnore: z.boolean().describe('是否遵循工作区 .gitignore/.ignore（默认遵循）').optional(),
+  respectGitIgnore: z.boolean().describe('仅作提示；实际是否遵循忽略文件由 IDE 搜索设置决定').optional(),
   contextLines: z.number().min(0).describe('匹配行上下文行数').optional(),
   maxResults: z.number().min(1).max(2000).describe('最多返回的匹配条数（超过会截断）').optional(),
 });
@@ -111,7 +109,7 @@ function searchInFilesRgModelOutput(output: unknown): ToolModelOutput {
 export const searchInFilesRg: AnyAgentTool<SearchInFilesRgParams> = {
   name: 'searchInFilesRg',
   description:
-    '使用 ripgrep（VSCode 同款引擎）在目录中搜索文件内容，支持正则、大小写、全词、glob include/exclude、上下文，并返回结构化结果。',
+    '使用 ripgrep 在目录中搜索文件内容，支持正则、大小写、全词、glob include/exclude、上下文，并返回结构化结果。排除项与忽略文件遵循 IDE 搜索设置。',
   parameters,
   // info D5: 输出 schema 约束 — 宽松描述，给 provider 提供结构提示
   outputSchema: searchInFilesRgOutputSchema,
@@ -132,11 +130,28 @@ export const searchInFilesRg: AnyAgentTool<SearchInFilesRgParams> = {
         });
       }
 
+      // info 生效范围：开关开启继承 IDE 设置；关闭使用 oh-my-pi 宽口径默认范围
+      const scope = resolveAiRetrievalScope(readSearchSettingsFromPreferences());
+      const userMaxFileBytes = toMaxFileSizeBytes(scope.maxFileSizeMb);
+      const maxFileSize =
+        userMaxFileBytes === undefined
+          ? DEFAULT_MAX_FILE_SIZE
+          : Math.min(userMaxFileBytes, DEFAULT_MAX_FILE_SIZE);
       const r = await runRgSearch({
         ...input,
-        // info 排除依赖目录与版本库元数据：体量大且几乎不含项目代码，避免挤占结果上限
-        exclude: mergeExcludePatterns(input.exclude, DEFAULT_SEARCH_EXCLUDE, DEFAULT_FILES_EXCLUDE),
-        maxResults: input.maxResults ?? 200,
+        respectGitIgnore: scope.respectGitIgnore,
+        respectGlobalIgnore: scope.respectGlobalIgnore,
+        respectParentIgnore: scope.respectParentIgnore,
+        followSymlinks: scope.followSymlinks,
+        smartCase: scope.smartCase,
+        encoding: scope.encoding,
+        maxFileSize,
+        exclude: [...scope.exclude, ...(input.exclude ?? [])],
+        // info 用户结果上限仅收紧工具默认上限，不放宽
+        maxResults:
+          scope.maxResults === null
+            ? (input.maxResults ?? 200)
+            : Math.min(input.maxResults ?? 200, scope.maxResults),
       });
       if (r.error) {
         return toolError({

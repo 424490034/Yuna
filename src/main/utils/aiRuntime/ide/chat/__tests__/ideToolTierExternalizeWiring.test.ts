@@ -91,7 +91,7 @@ describe('A：只读形态设备传输位补合成', () => {
 	});
 });
 
-describe('B：debug/lsp 参数化设备档位接线', () => {
+describe('B：debug 参数化设备档位接线', () => {
 	it('native debug 注册先于 xd 挂载计划（代理条目被覆盖后参与挂载）', () => {
 		const debugIdx = indexOfOrThrow(chatServiceSource, "set['debug'] = declareToolTiers(aiTool({");
 		const mountIdx = indexOfOrThrow(chatServiceSource, 'buildIdeXdevRuntime(set, {');
@@ -102,11 +102,12 @@ describe('B：debug/lsp 参数化设备档位接线', () => {
 		expect(chatServiceSource.indexOf("set['debug'] = aiTool({")).toBe(-1);
 	});
 
-	it('debug/lsp 条目携带 loadMode 与 approvalTier 声明', () => {
+	it('debug 条目携带 loadMode 与 approvalTier 声明，lsp 常驻顶层', () => {
 		expect(chatServiceSource).toContain(
 			"}), { loadMode: 'discoverable', approvalTier: resolveDebugDeviceApprovalTier });",
 		);
-		expect(chatServiceSource).toContain(
+		// info lsp 已回迁 essential：不再声明设备档位与参数化审批档
+		expect(chatServiceSource).not.toContain(
 			"}), { loadMode: 'discoverable', approvalTier: resolveLspDeviceApprovalTier });",
 		);
 		// info memory_read 与 lsp_diagnostics 纯只读：仅声明分层档位
@@ -116,9 +117,25 @@ describe('B：debug/lsp 参数化设备档位接线', () => {
 		expect(chatServiceSource.indexOf("}), { loadMode: 'discoverable' });", diagIdx)).toBeGreaterThan(diagIdx);
 	});
 
+	it('find 注册为 essential 顶层检索工具（不进设备面）', () => {
+		const findIdx = indexOfOrThrow(chatServiceSource, "set['find'] = declareToolTiers(aiTool({");
+		const findBlock = chatServiceSource.slice(findIdx, findIdx + 3000);
+		expect(findBlock).toContain("loadMode: 'essential'");
+		expect(findBlock).toContain('runFind(');
+		// info 检索是主循环动作：常驻顶层，绝不列进设备发现清单
+		expect(chatServiceSource).not.toContain("readonlyDeviceNames.push('find'");
+		// info 提示词必须给出意图路由（未知位置 → find），否则工具存在也不会被选中
+		const corePromptSource = readFileSync(
+			join(__dirname, '..', '..', '..', '..', '..', '..', '..', 'resources', 'builtin-prompts', 'agent', 'ide-core.md'),
+			'utf8',
+		);
+		expect(corePromptSource).toContain('## Search routing');
+		expect(corePromptSource).toContain('Unknown location');
+		expect(corePromptSource).toContain('`find`');
+	});
+
 	it('参数化档位函数从只读白名单同源模块取用', () => {
 		expect(chatServiceSource).toContain('resolveDebugDeviceApprovalTier,');
-		expect(chatServiceSource).toContain('resolveLspDeviceApprovalTier,');
 		expect(chatServiceSource).toContain('DEBUG_READONLY_ACTIONS,');
 	});
 
@@ -131,12 +148,14 @@ describe('B：debug/lsp 参数化设备档位接线', () => {
 		expect(chatServiceSource).toContain("resolveToolGateDecision(interaction, 'debug', { action: input.action })");
 	});
 
-	it('lsp 写类内层门仅在关闸直调路径生效（设备派发由设备档位门审批）', () => {
-		expect(chatServiceSource).toContain("!getThreadXdevRuntime(threadId ?? '')");
+	it('lsp 写类走内层门（lsp 已常驻顶层，不再经设备档位门）', () => {
 		const lspIdx = indexOfOrThrow(chatServiceSource, "set['lsp'] = declareToolTiers(aiTool({");
 		const lspBlock = chatServiceSource.slice(lspIdx, lspIdx + 4000);
+		// info 非只读 action（rename/code_actions）必须过内层审批门
 		expect(lspBlock).toContain('!isReadonlyLspAction(input.action)');
-		expect(lspBlock).toContain('!getThreadXdevRuntime(threadId ?? \'\')');
+		// info 顶层常驻后不再依赖「关闸直调」前提：内层门对所有非只读 action 生效
+		expect(lspBlock).not.toContain("!getThreadXdevRuntime(threadId ?? '')");
+		expect(lspBlock).toContain("loadMode: 'essential'");
 	});
 
 	it('内置浏览器两工具纳入只读剥离名单与命令族设备档位', () => {
@@ -177,7 +196,9 @@ describe('D：plan 提示词设备发现口径（按 xdev 开关分支）', () =
 	it('设备面引导仅在 xdev 启用时追加，关闸回退广告顶层只读工具', () => {
 		// info 代码侧：设备面引导以 readIdeXdevSettings().enabled 分支追加，清单按实际存在性收敛
 		expect(chatServiceSource).toContain('if (readIdeXdevSettings().enabled) {');
-		expect(chatServiceSource).toContain("resolveYunaLspSettings().enabled) readonlyDeviceNames.push('lsp', 'lsp_diagnostics')");
+		expect(chatServiceSource).toContain("resolveYunaLspSettings().enabled) readonlyDeviceNames.push('lsp_diagnostics')");
+		// info lsp 已回迁 essential 顶层：不得再出现在设备发现清单
+		expect(chatServiceSource).not.toContain("readonlyDeviceNames.push('lsp', 'lsp_diagnostics')");
 		expect(chatServiceSource).toContain("if (workspaceRoot) readonlyDeviceNames.push('memory_read')");
 		expect(chatServiceSource).toContain('经设备面提供');
 		expect(chatServiceSource).toContain('write xd://<工具名> 派发执行');

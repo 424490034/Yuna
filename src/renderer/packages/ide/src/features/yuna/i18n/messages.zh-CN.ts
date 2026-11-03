@@ -3954,6 +3954,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.title.search': '搜索',
   'settings.search.title': '搜索设置',
   'settings.search.desc': '控制全文搜索的排除规则、结果规模与匹配行为。设置变更对下一次搜索生效。',
+  'settings.search.aiUseIdeSearchSettings': 'AI 检索使用 IDE 搜索配置',
+  'settings.search.aiUseIdeSearchSettingsHint': '关闭时 AI 检索使用内置宽口径范围（仅忽略 .git 与 node_modules，不额外排除 target/dist 等后端构建目录）；开启后继承下方的排除项与忽略文件设置。',
   'settings.search.excludeLabel': '搜索排除（search.exclude）',
   'settings.search.excludePlaceholder': '**/node_modules\n**/dist',
   'settings.search.excludeHint': '每行一条 glob；以 # 开头为注释。默认值：**/node_modules、**/bower_components、**/*.code-search。',

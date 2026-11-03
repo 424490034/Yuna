@@ -81,7 +81,7 @@ export async function sendViaComposer(ctx, text) {
 }
 
 /** 轮询等待页面表达式为真 */
-export async function waitForJs(ctx, expr, timeoutMs, stepMs = 700) {
+export async function waitForJs(ctx, expr, timeoutMs, stepMs = process.env.STRESS_FAST === '1' ? 300 : 700) {
   // 轮询截止时间
   const deadline = Date.now() + timeoutMs;
   // 未满足则按步长重试

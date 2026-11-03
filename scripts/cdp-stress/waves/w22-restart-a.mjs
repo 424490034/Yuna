@@ -182,7 +182,7 @@ async function restartAndReattach(ctx) {
   const oldReady = ctx.env.ready;
   // info 先杀掉 electron 的 vite/electronmon 祖先，防止旧实例在重建时重新拉起 electron 抢占 CDP 端口
   const winId = ctx.env.rpc?.winId ?? `stress-${ctx.runId}`;
-  await killOldIde(oldReady);
+  // info 重启原语内置“软重启优先 + 全量回退”，不再提前杀 vite 祖先（否则退化为冷启动）
   // info killTree → 重新拉起 start:debug:ide 等价实例 → ready-ide.json 重探测
   const { ready: newReady } = await restartIde(oldReady.pid);
   ctx.env.ready = newReady;
@@ -206,7 +206,7 @@ const c01 = ex('W22-C01', exemptPair(PAIR), {
   timeoutMs: 600_000,
   async run(ctx) {
     // info 发起长任务：先确认进入运行态再留出产出窗口，确保 kill 命中真实流式轮而非派发前
-    await ctx.send(ctx.thread, { text: '写一篇一千字的长文介绍检查点恢复机制', mode: 'agent' });
+    await ctx.send(ctx.thread, { text: '用约三百字介绍检查点恢复机制', mode: 'agent' });
     const running = await waitAgentRunning(ctx.rpc, ctx.thread, 30_000);
     await sleep(running ? 6000 : 3000);
     await restartAndReattach(ctx);

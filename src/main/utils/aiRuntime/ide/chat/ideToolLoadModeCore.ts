@@ -71,12 +71,17 @@ export type ToolLoadMode = 'essential' | 'discoverable';
  * MCP（mcp__*）与未来新增扩展工具默认 discoverable 走 xd:// 挂载。
  */
 export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
-	// IDE 五件套 + 内置文件工具（ide 模式接管后同名覆盖）
+	// IDE 文件面（ide 模式接管后同名覆盖）：读写编辑 + 检索三件套
 	read: true,
 	write: true,
 	edit: true,
+	// info 检索面常驻顶层：grep（内容）/ find（行为描述）/ ast_grep（结构）/ lsp（符号与语言智能）
+	// info 检索工具藏进 xd:// 设备后模型基本不会主动发现，退化为「全树 grep + 反复换词」
 	grep: true,
+	find: true,
 	glob: true,
+	ast_grep: true,
+	lsp: true,
 	// info IDE 扩展命令面：bash 审批门顶层直调（藏进设备派发会绕过既有权限规则挂点）、think 推理面
 	bash: true,
 	think: true,
@@ -134,19 +139,17 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 };
 
 /**
- * discoverable 内置工具档位表（分层灰度·已扩至全量四候选）：显式登记以 xd://
- * 设备承载的内置工具，登记即挂载口径真源（声明缺失时优先于 essential 兜底）。
- * 调试/lsp 族/记忆读取三面已随只读会话设备传输位补齐一并外移：
- * 顶层 write 被只读模式剥离时由 device-only write 合成补位，xd:// 派发可达；
- * debug/lsp 写类 action 经工具自声明 approvalTier 按档送审（执行类 fail-closed）。
+ * discoverable 内置工具档位表：显式登记以 xd:// 设备承载的内置工具，登记即挂载
+ * 口径真源（声明缺失时优先于 essential 兜底）。
+ * 剩余条目为「低频/带副作用的非检索面」：调试（DAP）、诊断、记忆正文读取。
+ * 检索面（grep / glob / ast_grep / lsp）已收敛回 essential 顶层：检索是主循环动作，
+ * 藏进设备会让模型退化为全树内容扫描。
+ * debug/lsp_diagnostics 写类 action 经工具自声明 approvalTier 按档送审（执行类 fail-closed）。
  */
 export const DISCOVERABLE_TOOL_NAMES: Record<string, true> = {
-	// 结构化代码搜索：只读检索面，设备档位（read）与审批语义一致
-	ast_grep: true,
 	// DAP 调试面：只读 action 免审、执行类 action 走设备档位审批
 	debug: true,
-	// 内核 LSP 双工具：只读 action 免审、写类 action 走设备档位审批
-	lsp: true,
+	// 内核 LSP 诊断：写码后自查用途，低频且非检索主路径
 	lsp_diagnostics: true,
 	// 记忆正文读取：纯只读，设备档位（read）与审批语义一致
 	memory_read: true,

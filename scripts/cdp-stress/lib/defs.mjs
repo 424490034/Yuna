@@ -7,10 +7,11 @@ export const EXPECTED_WAVE_COUNTS = {
   W00: 4, W01: 29, W02: 14, W03: 28, W04: 16, W05: 10, W06: 6, W07: 6, W08: 6,
   W09: 4, W10: 8, W11: 7, W12: 10, W13: 7, W14: 5, W15: 5, W16: 5, W17: 10,
   W18: 8, W19: 8, W20: 12, W21: 8, W22: 10,
+  W23: 3,
 };
 
 /** 计划总用例数 */
-export const EXPECTED_TOTAL = 226;
+export const EXPECTED_TOTAL = 229;
 
 /** 计划 F 孪生数（第八节合计） */
 export const EXPECTED_TWIN_COUNT = 30;

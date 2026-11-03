@@ -159,10 +159,14 @@ export async function respondPending(rpc, threadId, policy, scriptHandler) {
  * 等待线程空闲：running=false 且 pending 清空，30s 内完成
  * @returns { ok: boolean, timedOut: boolean, pendingUnhandled: number }
  */
-export async function waitForIdle(rpc, threadId, { timeoutMs = 30_000, policy, scriptHandler, settleMs = TURN_SETTLE_MS } = {}) {
+export async function waitForIdle(rpc, threadId, { timeoutMs = 30_000, policy, scriptHandler, settleMs } = {}) {
+  // info 快速模式（STRESS_FAST=1）：缩短 settle 与轮询，仅用于内核回归提速
+  const fast = process.env.STRESS_FAST === '1';
+  const effectiveSettle = settleMs ?? (fast ? 500 : TURN_SETTLE_MS);
+  const pollMs = fast ? 500 : IDLE_POLL_MS;
   // info 先等运行态登记落地，避免发送后首轮巡检抢跑判定空闲
-  if (settleMs > 0) {
-    await sleep(settleMs);
+  if (effectiveSettle > 0) {
+    await sleep(effectiveSettle);
   }
   const deadline = Date.now() + timeoutMs;
   let pendingUnhandled = 0;
@@ -174,7 +178,7 @@ export async function waitForIdle(rpc, threadId, { timeoutMs = 30_000, policy, s
       // info 仅在有策略或脚本处理器时自动应答；否则交由调用方（如审批门用例）自行驱动
       const handled = await respondPending(rpc, threadId, policy, scriptHandler);
       pendingUnhandled = handled > 0 ? items.length - handled : items.length;
-      await sleep(IDLE_POLL_MS);
+      await sleep(pollMs);
       continue;
     }
     pendingUnhandled = 0;
@@ -182,7 +186,7 @@ export async function waitForIdle(rpc, threadId, { timeoutMs = 30_000, policy, s
     if (!busy) {
       return { ok: true, timedOut: false, pendingUnhandled: 0 };
     }
-    await sleep(IDLE_POLL_MS);
+    await sleep(pollMs);
   }
   return { ok: false, timedOut: true, pendingUnhandled };
 }

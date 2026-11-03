@@ -4056,6 +4056,8 @@ export const messagesEn: Record<string, string> = {
   'settings.title.search': 'Search',
   'settings.search.title': 'Search Settings',
   'settings.search.desc': 'Control full-text search exclusions, result size and matching behavior. Changes apply to the next search.',
+  'settings.search.aiUseIdeSearchSettings': 'AI retrieval uses IDE search settings',
+  'settings.search.aiUseIdeSearchSettingsHint': 'When off, AI retrieval uses the built-in broad scope (skips only .git and node_modules; backend build dirs such as target/dist stay searchable). When on, it inherits the exclusions and ignore-file settings below.',
   'settings.search.excludeLabel': 'Search exclude (search.exclude)',
   'settings.search.excludePlaceholder': '**/node_modules\n**/dist',
   'settings.search.excludeHint': 'One glob per line; lines starting with # are comments. Defaults: **/node_modules, **/bower_components, **/*.code-search.',
