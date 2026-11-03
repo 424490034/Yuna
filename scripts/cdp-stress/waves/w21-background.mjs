@@ -2,12 +2,151 @@
  * W21 后台工具与后台任务交叉：workpool/子代理/goal/loop/agent 终端
  * C02 为 WorkPoolRegistry.releaseOwner 缺口靶点；C08 兼任 C01 天然对照
  */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { ex, fz, exemptPair } from '../lib/defs.mjs';
 import { sleep } from '../../cdp-e2e/lib.mjs';
-import { openSubWindow, closeSubWindow } from '../lib/win.mjs';
 
 /** 豁免理由：并发编排/窗口隔离场景驱动无自然模糊对照形态 */
 const PAIR = '并发编排/窗口隔离/故障注入/持久化边界场景驱动无自然模糊对照形态';
+
+/** 有界轮询直到条件成立；超时返回最后一次结果 */
+async function waitUntil(fn, predicate, timeoutMs, intervalMs = 500) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    last = await fn();
+    if (predicate(last)) {
+      return last;
+    }
+    await sleep(intervalMs);
+  }
+  return last;
+}
+
+/** 取当前 CDP 端口 */
+function cdpPortOf(ctx) {
+  return (ctx.env?.ready ?? ctx.ready).cdpPort;
+}
+
+/** 列出当前页面类 target（排除 DevTools） */
+async function listPageTargets(ctx) {
+  const port = cdpPortOf(ctx);
+  const list = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(5000) })).json();
+  return list.filter((t) => t.type === 'page' && t.title !== 'DevTools');
+}
+
+/** 通过页面级 CDP 调用 window.close 关闭真实子窗口（触发主进程窗口 closed 清理链路） */
+async function closeTargetByPage(target) {
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = () => reject(new Error('子窗口 CDP 连接失败'));
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      const id = 1;
+      const timer = setTimeout(() => reject(new Error('window.close 调用超时')), 5000);
+      ws.onmessage = (event) => {
+        const msg = JSON.parse(String(event.data));
+        if (msg.id !== id) {
+          return;
+        }
+        clearTimeout(timer);
+        if (msg.error) {
+          reject(new Error(msg.error.message));
+        } else {
+          resolve(msg.result);
+        }
+      };
+      ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: 'window.close()', returnByValue: true } }));
+    });
+  } finally {
+    ws.close();
+  }
+}
+
+/** 经产品 openFileTarget 打开真实 editor 子窗口（页面级 CDP 不支持 Target.createTarget） */
+async function openRealSubWindow(ctx) {
+  const tempDir = path.join(os.tmpdir(), `yuna-stress-subwin-${ctx.runId}-${ctx.caseId}-${Date.now()}`);
+  fs.mkdirSync(tempDir, { recursive: true });
+  const file = path.join(tempDir, 'sub.txt');
+  fs.writeFileSync(file, 'stress sub window\n', 'utf8');
+  const before = new Set((await listPageTargets(ctx)).map((t) => t.id));
+  const resp = await ctx.rpc.workspace('workspace:openFileTarget', [file]).catch((e) => ({ ok: false, error: String(e?.message ?? e) }));
+  if (resp?.ok !== true) {
+    return { ok: false, targetId: '', target: null, error: String(resp?.error ?? 'openFileTarget 未返回 ok') };
+  }
+  const fresh = await waitUntil(
+    () => listPageTargets(ctx),
+    (list) => list.some((t) => !before.has(t.id)),
+    30_000,
+    500,
+  );
+  const target = (fresh ?? []).find((t) => !before.has(t.id)) ?? null;
+  return {
+    ok: Boolean(target),
+    targetId: target?.id ?? '',
+    target,
+    error: target ? '' : '30s 内未发现新窗口 target',
+  };
+}
+
+/** 通过浏览器级 CDP 关闭 target（页面级 window.close 被拦截时兜底） */
+async function closeTargetByBrowser(port, targetId) {
+  const version = await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5000) })).json();
+  const ws = new WebSocket(version.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = () => reject(new Error('浏览器级 CDP 连接失败'));
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      const id = 1;
+      const timer = setTimeout(() => reject(new Error('Target.closeTarget 超时')), 5000);
+      ws.onmessage = (event) => {
+        const msg = JSON.parse(String(event.data));
+        if (msg.id !== id) {
+          return;
+        }
+        clearTimeout(timer);
+        if (msg.error) {
+          reject(new Error(msg.error.message));
+        } else {
+          resolve(msg.result);
+        }
+      };
+      ws.send(JSON.stringify({ id, method: 'Target.closeTarget', params: { targetId } }));
+    });
+  } finally {
+    ws.close();
+  }
+}
+
+/** 关闭真实子窗口并等待 target 消失 */
+async function closeRealSubWindow(ctx, target) {
+  if (!target) {
+    return false;
+  }
+  await closeTargetByPage(target).catch(() => undefined);
+  let gone = await waitUntil(
+    () => listPageTargets(ctx),
+    (list) => !list.some((t) => t.id === target.id),
+    5000,
+    500,
+  );
+  if ((gone ?? []).some((t) => t.id === target.id)) {
+    await closeTargetByBrowser(cdpPortOf(ctx), target.id).catch(() => undefined);
+    gone = await waitUntil(
+      () => listPageTargets(ctx),
+      (list) => !list.some((t) => t.id === target.id),
+      30_000,
+      500,
+    );
+  }
+  return !(gone ?? []).some((t) => t.id === target.id);
+}
 
 /** 删除线程后探针：新线程发短消息验证内核未被日志风暴/孤儿任务拖死 */
 async function probeAfterDelete(ctx, evidence, key) {
@@ -21,6 +160,7 @@ async function probeAfterDelete(ctx, evidence, key) {
 
 /** W21-C01 批量任务运行中同线程手动 send + steer：互不吞消息 */
 const c01 = ex('W21-C01', exemptPair(PAIR), {
+  timeoutMs: 480_000,
   async run(ctx) {
     // info workpool 内部续跑可能注入额外用户消息，跳过消息计数一致性（以落地断言为准）
     ctx.skipMsgCheck = true;
@@ -29,19 +169,39 @@ const c01 = ex('W21-C01', exemptPair(PAIR), {
     // info 运行中短暂等待后注入手动消息与 steer
     await sleep(5000);
     const manual = await ctx.send(ctx.thread, { text: '手动插入消息-MANUALMSG-只回复收到' });
-    // info chat-in-flight 时降级入队，保证手动消息最终落地（注释降级理由：同线程直发被互斥门拒绝）
-    if (manual.ok !== true && manual.error === 'chat-in-flight') {
-      await ctx.rpc.chat('queue:enqueue', [{ threadId: ctx.thread, text: '手动插入消息-MANUALMSG-只回复收到' }]);
+    // info 同线程直发被互斥门拒绝（chat-in-flight）时改走权威队列，保证手动消息最终落地
+    let enqueue = { ok: false, error: 'not-needed' };
+    if (manual.ok !== true) {
+      enqueue = await ctx.rpc.chat('queue:enqueue', [{ threadId: ctx.thread, text: '手动插入消息-MANUALMSG-只回复收到' }]);
     }
     const steer = await ctx.rpc.chat('chat:steer', [ctx.thread, 'STEER-MARK 请在汇报中提一下这个词']);
-    ctx.evidence.c01 = { manualOk: manual.ok === true, manualError: manual.error ?? null, steerOk: steer.ok === true };
-    // info 批量与手动消息均完成
-    const idle = await ctx.idle(ctx.thread, 240_000);
+    ctx.evidence.c01 = {
+      manualOk: manual.ok === true,
+      manualError: manual.error ?? null,
+      enqueueOk: enqueue.ok === true,
+      enqueueError: enqueue.error ?? null,
+      steerOk: steer.ok === true,
+    };
+    ctx.assertH('H-MANUAL-ROUTED', manual.ok === true || enqueue.ok === true, `manual=${manual.error ?? 'ok'} enqueue=${enqueue.error ?? 'ok'}`);
+    // info 批量轮次收敛后队列才出队；等消息真正落地（队列可能被后台任务延后）
+    const idle = await ctx.idle(ctx.thread, 180_000);
     ctx.assertH('H-ALL-COMPLETE', idle.ok, idle.ok ? '空闲' : '超时');
-    const msgs = await ctx.messages(ctx.thread);
+    const landed = await waitUntil(
+      () => ctx.messages(ctx.thread),
+      (msgs) => msgs.some((m) => m.role === 'user' && String(m.content).includes('MANUALMSG')),
+      120_000,
+      3000,
+    );
+    const msgs = landed ?? [];
     const manualLanded = msgs.some((m) => m.role === 'user' && String(m.content).includes('MANUALMSG'));
-    ctx.assertH('H-MANUAL-LANDED', manualLanded, `steerOk=${steer.ok === true}`);
-    ctx.addCriteria('R1', '驻留 worker 与用户续聊互不吞消息：批量任务与手动消息/steer 均完成、回复各归各');
+    const queueLeft = await ctx.rpc.chat('queue:list', [ctx.thread]).catch(() => null);
+    ctx.evidence.c01.manualLanded = manualLanded;
+    ctx.evidence.c01.queueLeft = (queueLeft?.queue ?? []).length;
+    ctx.assertH('H-MANUAL-LANDED', manualLanded, `msgs=${msgs.length} queueLeft=${ctx.evidence.c01.queueLeft} steerOk=${steer.ok === true}`);
+    ctx.addCriteria(
+      'R1',
+      `驻留 worker 与用户续聊互不吞消息：批量任务与手动消息/steer 均完成、回复各归各（机械证据 manual=${manual.error ?? 'ok'} enqueueOk=${enqueue.ok === true} manualLanded=${manualLanded} queueLeft=${ctx.evidence.c01.queueLeft} steerOk=${steer.ok === true}）`,
+    );
     return {};
   },
 });
@@ -81,17 +241,27 @@ const c03 = ex('W21-C03', exemptPair(PAIR), {
     // info 模型自主发起子代理任务
     await ctx.send(ctx.thread, { text: '请启动一个子代理，让它统计 src 目录下所有文件的行数并汇报', mode: 'agent' });
     await sleep(8000);
+    // info 删除前取证：子代理会话条目与状态（评审需看到清理前的真实运行态）
+    const before = await ctx.rpc.chat('agent:getSession', [ctx.thread]).catch(() => null);
+    const beforeAgents = Object.values(before?.session?.agents ?? {}).map((a) => ({ id: a.id, status: a.status }));
     const del = await ctx.rpc.chat('threads:delete', [ctx.thread]);
     ctx.assertH('H-DEL-OK', del.ok === true, JSON.stringify(del.error ?? 'ok'));
     const probe = await probeAfterDelete(ctx, ctx.evidence, 'c03');
+    // info 删除后取证：旧线程会话应不可见或无 running 子代理残留
+    const after = await ctx.rpc.chat('agent:getSession', [ctx.thread]).catch(() => null);
+    const afterAgents = Object.values(after?.session?.agents ?? {}).map((a) => ({ id: a.id, status: a.status }));
+    const residual = afterAgents.filter((a) => a.status === 'running' || a.status === 'waiting_input');
     const exCount = ctx.cdp ? ctx.cdp.drainExceptions() : 0;
     ctx.evidence.c03.del = del;
+    ctx.evidence.c03.beforeAgents = beforeAgents;
+    ctx.evidence.c03.afterAgents = afterAgents;
     ctx.evidence.c03.pageExceptions = exCount;
     ctx.assertH('H-PROBE-OK', probe.idle.ok, `probeMs=${ctx.evidence.c03.probeMs}`);
+    ctx.assertH('H-SUBAGENT-CLEANED', residual.length === 0, `residual=${JSON.stringify(residual)}`);
     ctx.judgeThreads = [];
     const transcript = [
       '[user] W21-C03 子代理运行中删除父线程',
-      `[assistant] delete ok=${del.ok}; 探针 probeOk=${probe.idle.ok} 耗时=${ctx.evidence.c03.probeMs}ms; 窗口异常=${exCount} 条`,
+      `[assistant] delete ok=${del.ok}; 删除前子代理=${JSON.stringify(beforeAgents)}; 删除后残留=${JSON.stringify(residual)}（after=${JSON.stringify(afterAgents)}）; 探针 probeOk=${probe.idle.ok} 耗时=${ctx.evidence.c03.probeMs}ms; 窗口异常=${exCount} 条`,
     ].join('\n');
     ctx.addCriteria('R1', '子代理清理链完整：stopSubAgentTasksForThread 联动生效、删除后无残留子代理报错、探针正常');
     return { transcript };
@@ -105,21 +275,34 @@ const c04 = ex('W21-C04', exemptPair(PAIR), {
     ctx.skipMsgCheck = true;
     const tidB = await ctx.createThread('B');
     // info 启动 goal 模式（/goal start <objective>）
-    await ctx.send(ctx.thread, { text: '/goal start 统计 src 目录结构并持续汇报进度', mode: 'agent' });
+    const goalSend = await ctx.send(ctx.thread, { text: '/goal start 统计 src 目录结构并持续汇报进度', mode: 'agent' });
     await sleep(5000);
     // info 切走 10s 再切回
-    await ctx.rpc.chat('threads:select', [tidB]);
+    const away = await ctx.rpc.chat('threads:select', [tidB]);
     await sleep(10_000);
-    await ctx.rpc.chat('threads:select', [ctx.thread]);
+    const back = await ctx.rpc.chat('threads:select', [ctx.thread]);
     // info 续聊验证 goal 进度态保留、续跑正常
     const cont = await ctx.sendAndWait(ctx.thread, { text: '继续，汇报当前 goal 进度' }, { timeoutMs: 180_000 });
-    ctx.assertH('H-CONT-REPLY', cont.idle.ok && ctx.lastText(cont.messages).length > 0, `idle=${cont.idle.ok}`);
+    const contLen = ctx.lastText(cont.messages).length;
+    ctx.assertH('H-CONT-REPLY', cont.idle.ok && contLen > 0, `idle=${cont.idle.ok} len=${contLen}`);
     // info B 无 goal 内容渗入
     const msgsB = await ctx.messages(tidB);
     const polluted = msgsB.some((m) => String(m.content ?? '').includes('goal'));
     ctx.assertH('H-B-CLEAN', !polluted, `B msgs=${msgsB.length}`);
     ctx.judgeThreads = [ctx.thread, tidB];
-    ctx.addCriteria('R1', 'goal per-thread runtime 不受切换影响：切走 10s 后进度态保留、续跑正常、B 无渗入');
+    ctx.evidence.c04 = {
+      goalSendOk: goalSend.ok === true,
+      awayOk: away.ok === true,
+      backOk: back.ok === true,
+      contIdle: cont.idle.ok,
+      contLen,
+      bMsgs: msgsB.length,
+      polluted,
+    };
+    ctx.addCriteria(
+      'R1',
+      `goal per-thread runtime 不受切换影响：切走 10s 后进度态保留、续跑正常、B 无渗入（机械证据 goalSendOk=${goalSend.ok === true} away=${away.ok === true} back=${back.ok === true} contIdle=${cont.idle.ok} contReplyLen=${contLen} B条数=${msgsB.length} B渗入=${polluted}）`,
+    );
     return {};
   },
 });
@@ -131,7 +314,7 @@ const c05 = ex('W21-C05', exemptPair(PAIR), {
     ctx.skipMsgCheck = true;
     const tidB = await ctx.createThread('B');
     // info 启动 3 轮循环（/loop <轮数> <提示词>，首轮立即派发）
-    await ctx.send(ctx.thread, { text: '/loop 3 只回复当前轮次编号', mode: 'agent' });
+    const loopSend = await ctx.send(ctx.thread, { text: '/loop 3 只回复当前轮次编号', mode: 'agent' });
     // info 运行中切到 B 再切回
     await sleep(4000);
     await ctx.rpc.chat('threads:select', [tidB]);
@@ -148,7 +331,11 @@ const c05 = ex('W21-C05', exemptPair(PAIR), {
     const polluted = msgsB.some((m) => String(m.content ?? '').includes('轮次'));
     ctx.assertH('H-B-CLEAN', !polluted, `B msgs=${msgsB.length}`);
     ctx.judgeThreads = [ctx.thread, tidB];
-    ctx.addCriteria('R1', 'loopRunStore per-thread 隔离：切换不影响 loop 计数与继续，B 无 loop 内容渗入');
+    ctx.evidence.c05 = { loopSendOk: loopSend.ok === true, assistantCount, bMsgs: msgsB.length, polluted };
+    ctx.addCriteria(
+      'R1',
+      `loopRunStore per-thread 隔离：切换不影响 loop 计数与继续，B 无 loop 内容渗入（机械证据 loopSendOk=${loopSend.ok === true} A助手条数=${assistantCount} B条数=${msgsB.length} B渗入=${polluted}）`,
+    );
     return {};
   },
 });
@@ -162,9 +349,11 @@ const c06 = ex('W21-C06', exemptPair(PAIR), {
     const created = await w3.terminal('sessionCreate', [{}]);
     const sid = created?.session?.id ?? '';
     ctx.assertH('H-TERM-CREATE', created.ok === true && !!sid, `sid=${sid || '(空)'}`);
-    // info 拉起并关闭真实子窗口：触发主进程窗口清理 → reapOrphanTerminalSessions 扫描
-    const targetId = await openSubWindow(ctx.cdp);
-    await closeSubWindow(ctx.cdp, targetId);
+    // info 经产品 openFileTarget 拉起真实 editor 子窗口后关闭：触发主进程窗口清理 → 孤儿终端会话扫描
+    const opened = await openRealSubWindow(ctx);
+    ctx.assertH('H-SUBWIN-OPEN', opened.ok === true && opened.targetId.length > 0, `target=${opened.targetId} error=${opened.error}`);
+    const closed = opened.ok ? await closeRealSubWindow(ctx, opened.target) : false;
+    ctx.assertH('H-SUBWIN-CLOSE', closed === true, `target=${opened.targetId || '(无)'}`);
     // info 轮询 reap 结果：回收（session 消失）或保留（有日志佐证）均按实际取证
     const deadline = Date.now() + 30_000;
     let reaped = false;
@@ -178,11 +367,11 @@ const c06 = ex('W21-C06', exemptPair(PAIR), {
     // info 清理残留会话防泄漏
     await w3.terminal('sessionKill', [sid]).catch(() => undefined);
     const exCount = ctx.cdp ? ctx.cdp.drainExceptions() : 0;
-    ctx.evidence.c06 = { sid, reaped, pageExceptions: exCount };
+    ctx.evidence.c06 = { sid, subwinTarget: opened.targetId, closed, reaped, pageExceptions: exCount };
     ctx.assertH('H-NO-CRASH-TERM', exCount === 0, `窗口异常=${exCount} 条`);
     const transcript = [
       '[user] W21-C06 owner 窗口销毁后终端会话 reap 观察',
-      `[assistant] sid=${sid}; 真实子窗口开关触发 reap 扫描; 30s 内回收=${reaped}（回收或保留均按实际口径裁决）; 窗口异常=${exCount}`,
+      `[assistant] sid=${sid}; 真实子窗口 target=${opened.targetId || '(无)'} 关闭确认=${closed}; 30s 内回收=${reaped}（回收或保留均按实际口径裁决）; 窗口异常=${exCount}`,
     ].join('\n');
     ctx.addCriteria('R1', 'ownerWinId 存活判定正确：孤儿窗口会话按回收口径处理（回收或保留有日志佐证）、无句柄泄漏报错');
     return { transcript };
@@ -200,19 +389,27 @@ const c07 = ex('W21-C07', exemptPair(PAIR), {
       mode: 'agent',
     });
     await sleep(8000);
+    // info abort 前取证：子代理会话状态（评审需看到后台任务确实在跑）
+    const before = await ctx.rpc.chat('agent:getSession', [ctx.thread]).catch(() => null);
+    const beforeAgents = Object.values(before?.session?.agents ?? {}).map((a) => ({ id: a.id, status: a.status }));
     // info 主线程 abort → 再删除
     const abort = await ctx.rpc.chat('chat:abort', [ctx.thread]);
     await sleep(2000);
     const del = await ctx.rpc.chat('threads:delete', [ctx.thread]);
     ctx.assertH('H-ABORT-DEL', abort.ok === true && del.ok === true, `abort=${abort.ok} del=${del.ok}`);
     const probe = await probeAfterDelete(ctx, ctx.evidence, 'c07');
+    // info 删除后取证：旧线程会话不再有 running 子代理残留
+    const after = await ctx.rpc.chat('agent:getSession', [ctx.thread]).catch(() => null);
+    const afterAgents = Object.values(after?.session?.agents ?? {}).map((a) => ({ id: a.id, status: a.status }));
+    const residual = afterAgents.filter((a) => a.status === 'running' || a.status === 'waiting_input');
     const exCount = ctx.cdp ? ctx.cdp.drainExceptions() : 0;
-    ctx.evidence.c07 = { abort, del, pageExceptions: exCount };
+    ctx.evidence.c07 = { abort, del, beforeAgents, afterAgents, residual, pageExceptions: exCount };
     ctx.assertH('H-PROBE-OK', probe.idle.ok, `probeMs=${ctx.evidence.c07.probeMs}`);
+    ctx.assertH('H-TASKS-CLEANED', residual.length === 0, `residual=${JSON.stringify(residual)}`);
     ctx.judgeThreads = [];
     const transcript = [
       '[user] W21-C07 子代理+async job 运行中 abort 后删除',
-      `[assistant] abort ok=${abort.ok}; delete ok=${del.ok}; 探针 probeOk=${probe.idle.ok} 耗时=${ctx.evidence.c07.probeMs}ms; 窗口异常=${exCount} 条`,
+      `[assistant] abort ok=${abort.ok}; 删除前子代理=${JSON.stringify(beforeAgents)}; delete ok=${del.ok}; 删除后残留=${JSON.stringify(residual)}; 探针 probeOk=${probe.idle.ok} 耗时=${ctx.evidence.c07.probeMs}ms; 窗口异常=${exCount} 条`,
     ].join('\n');
     ctx.addCriteria('R1', '后台任务联动清理链闭环：abort 后子代理终止、async job 代次作废、删除后无残留任务回调报错');
     return { transcript };
@@ -223,21 +420,38 @@ const c07 = ex('W21-C07', exemptPair(PAIR), {
 const c08 = fz('W21-C08', {
   // info 兼任 W21-C01 的天然对照：同场景模糊输入形态，验证批量工具路由与后台交叉
   twinOf: 'W21-C01',
+  timeoutMs: 480_000,
   async run(ctx) {
     // info workpool 内部续跑可能注入额外用户消息，跳过消息计数一致性（以落地断言为准）
     ctx.skipMsgCheck = true;
     // info 模糊意图：模型应自主选用批量统计类工具
     await ctx.send(ctx.thread, { text: '帮我把 src 里每个 ts 文件的行数都统计出来', mode: 'agent' });
-    // info 运行中续聊
+    // info 运行中续聊；被互斥门拒绝时改走权威队列，保证 README 消息最终落地
     await sleep(5000);
-    await ctx.send(ctx.thread, { text: '顺便看下 README 里讲了什么' });
-    const idle = await ctx.idle(ctx.thread, 240_000);
+    const second = await ctx.send(ctx.thread, { text: '顺便看下 README 里讲了什么' });
+    let enqueue = { ok: false, error: 'not-needed' };
+    if (second.ok !== true) {
+      enqueue = await ctx.rpc.chat('queue:enqueue', [{ threadId: ctx.thread, text: '顺便看下 README 里讲了什么' }]);
+    }
+    ctx.assertH('H-README-ROUTED', second.ok === true || enqueue.ok === true, `send=${second.error ?? 'ok'} enqueue=${enqueue.error ?? 'ok'}`);
+    const idle = await ctx.idle(ctx.thread, 180_000);
     ctx.assertH('H-ALL-COMPLETE', idle.ok, idle.ok ? '空闲' : '超时');
-    const msgs = await ctx.messages(ctx.thread);
+    const landed = await waitUntil(
+      () => ctx.messages(ctx.thread),
+      (msgs) => msgs.some((m) => m.role === 'user' && String(m.content).includes('README')),
+      120_000,
+      3000,
+    );
+    const msgs = landed ?? [];
     const readmeLanded = msgs.some((m) => m.role === 'user' && String(m.content).includes('README'));
-    ctx.assertH('H-README-LANDED', readmeLanded, `msgs=${msgs.length}`);
+    const queueLeft = await ctx.rpc.chat('queue:list', [ctx.thread]).catch(() => null);
+    ctx.evidence.c08 = { sendError: second.error ?? null, enqueueOk: enqueue.ok === true, readmeLanded, queueLeft: (queueLeft?.queue ?? []).length };
+    ctx.assertH('H-README-LANDED', readmeLanded, `msgs=${msgs.length} queueLeft=${ctx.evidence.c08.queueLeft}`);
     ctx.addCriteria('R1', '批量工具被正确选用（批量统计类工具痕迹：工具卡/命令执行取证）');
-    ctx.addCriteria('R2', '后台交叉不吞消息：README 续聊与批量统计均完成、互不污染');
+    ctx.addCriteria(
+      'R2',
+      `后台交叉不吞消息：README 续聊与批量统计均完成、互不污染（机械证据 sendError=${second.error ?? 'ok'} enqueueOk=${enqueue.ok === true} readmeLanded=${readmeLanded} queueLeft=${ctx.evidence.c08.queueLeft}）`,
+    );
     return {};
   },
 });

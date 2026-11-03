@@ -13,7 +13,7 @@
 import { randomUUID } from 'node:crypto';
 import { discoverCleanseCheckers } from './checkersCore';
 import { runRepairLoop } from './loopCore';
-import { summarizeReport } from './reportCore';
+import { summarizeReport, type CleanseReport } from './reportCore';
 import { createCleanseRepairExecutor, createCommandVerifyRunner, runCheckerCommand } from './executorAdapter';
 import type { DiscoveredChecker } from './cleanseTypes';
 import type {
@@ -47,6 +47,8 @@ export interface CleanseServiceDeps {
   threadExists: (threadId: string) => boolean;
   /** 结构化事件推送（cleanse_started/cleanse_progress/cleanse_report/cleanse_failed） */
   pushEvent: (payload: Record<string, unknown>) => void;
+  /** 终态报告追加到会话流（事件不持久化，重载后仍可回看结论） */
+  appendResult?: (threadId: string, text: string) => void;
   /** 检查器发现（缺省用 checkersCore 真实探测） */
   discoverCheckers?: (projectCwd: string) => Promise<DiscoveredChecker[]>;
   /** 修复执行器构造（缺省用 executorAdapter 子代理接线） */
@@ -84,6 +86,21 @@ const runningByThread = new Map<string, string>();
 export function getCleanseRunSnapshot(runId: string): CleanseRunSnapshot | null {
   const snapshot = runs.get(runId);
   return snapshot ? { ...snapshot } : null;
+}
+
+/** 构建会话流报告文案（结论汇总 + 残留明细前 10 条） */
+function buildCleanseReportText(runId: string, report: CleanseReport): string {
+  const lines = [
+    `清理修复已完成（运行 ${runId}）`,
+    `状态：${report.status === 'clean' ? '全部通过' : '仍有残留'}；轮次 ${report.rounds}；初始诊断 ${report.totalInitial} 项；已修复 ${report.totalRepaired} 项；残留 ${report.totalRemaining} 项`,
+  ];
+  for (const diagnostic of report.remainingDiagnostics.slice(0, 10)) {
+    const location = diagnostic.file
+      ? `${diagnostic.file}${diagnostic.line ? `:${diagnostic.line}` : ''}`
+      : '<project>';
+    lines.push(`- ${location} ${diagnostic.rule ?? diagnostic.checker}: ${diagnostic.message}`);
+  }
+  return lines.join('\n');
 }
 
 /** 落盘快照（写入后浅拷贝返回） */
@@ -182,6 +199,8 @@ export async function startCleanseRun(
       const report = summarizeReport({ initialDiagnostics: initial, rounds: summary.rounds });
       putRun({ runId, threadId: params.threadId, workspaceRoot, status: 'done', summary, startedAt: runs.get(runId)?.startedAt ?? Date.now(), finishedAt: Date.now() });
       deps.pushEvent({ type: 'cleanse_report', threadId: params.threadId, runId, report });
+      // info 报告落会话流：事件只服务实时卡片，重载后仍需可回看的持久结论
+      deps.appendResult?.(params.threadId, buildCleanseReportText(runId, report));
     } catch (error) {
       putRun({
         runId,
@@ -192,12 +211,15 @@ export async function startCleanseRun(
         startedAt: runs.get(runId)?.startedAt ?? Date.now(),
         finishedAt: Date.now(),
       });
+      const failureText = error instanceof Error ? error.message : String(error);
       deps.pushEvent({
         type: 'cleanse_failed',
         threadId: params.threadId,
         runId,
-        error: error instanceof Error ? error.message : String(error),
+        error: failureText,
       });
+      // info 失败同样落会话流，避免只有瞬时事件而无历史记录
+      deps.appendResult?.(params.threadId, `清理修复失败（运行 ${runId}）：${failureText}`);
     } finally {
       runningByThread.delete(params.threadId);
     }

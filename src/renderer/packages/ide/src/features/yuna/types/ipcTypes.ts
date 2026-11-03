@@ -140,6 +140,8 @@ type ChatStreamPayloadCore =
 			usage?: TurnTokenUsage;
 			/** 仍有运行中后台任务/待投递结果：渲染层保持等待态，不呈现「已完成」 */
 			awaitingAsyncWork?: boolean;
+			/** 终态轮次的持久化状态：中止/失败轮随 done 下发，渲染层在回读前即可呈现终止标记 */
+			terminalStatus?: 'aborted' | 'failed';
 			teamRoleScope?: TeamRoleScope;
 	  }
 	| {

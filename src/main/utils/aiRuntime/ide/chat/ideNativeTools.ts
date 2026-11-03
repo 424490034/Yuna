@@ -474,6 +474,13 @@ function buildIdeNativeTool(
               settingsApproval: session.settingsApproval,
               alwaysAllow: session.alwaysAllow,
               taskDepth: session.taskDepth,
+              // info history://current/* 数据源与实验门禁：装配侧注入，缺失会把已开启能力误判为关闭
+              getSessionBranch: session.getSessionBranch,
+              experimentalContextManagement: session.experimentalContextManagement,
+              // info 只读聚焦会话：源工件目录穿线（受限作用域）
+              ...(session.seanceSourceArtifactsDir
+                ? { seanceSourceArtifactsDir: session.seanceSourceArtifactsDir }
+                : {}),
               // info 会话绑定（xd:// 设备状态等会话资源读路径必需）
               session: { threadId: session.threadId, xdevState: session.xdevSessionState },
             },

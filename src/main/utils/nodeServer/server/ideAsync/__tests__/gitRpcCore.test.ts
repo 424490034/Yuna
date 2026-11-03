@@ -1,5 +1,6 @@
 import {
   assertSafeBranchSegment,
+  buildCreateBranchArgs,
   classifyGitFailure,
   countDiffLineStats,
   isBinaryDiffChunk,
@@ -186,5 +187,20 @@ describe('parseBranchList', () => {
 
   it('falls back to empty current when no star line', () => {
     expect(parseBranchList(['  main'].join('\n'))).toEqual({ branches: ['main'], current: '' });
+  });
+});
+
+/** buildCreateBranchArgs：新建分支参数不含 -- 分隔符（git 会把 -c 之后的 -- 当成分支名） */
+describe('buildCreateBranchArgs', () => {
+  it('builds switch -c args without the separator', () => {
+    expect(buildCreateBranchArgs('feat/x')).toEqual(['switch', '-c', 'feat/x']);
+  });
+
+  it('appends start point after the branch name', () => {
+    expect(buildCreateBranchArgs('feat/x', 'abc1234')).toEqual(['switch', '-c', 'feat/x', 'abc1234']);
+  });
+
+  it('omits start point when null', () => {
+    expect(buildCreateBranchArgs('feat/x', null)).toEqual(['switch', '-c', 'feat/x']);
   });
 });

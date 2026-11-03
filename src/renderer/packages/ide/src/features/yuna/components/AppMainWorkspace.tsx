@@ -4107,6 +4107,9 @@ function AppMainWorkspaceInner() {
       void (async () => {
         try {
           await refreshThreads();
+          // info 同步写入焦点 ref：loadMessages 的 stale 守卫按本次目标线程判定，
+          // info 避免 refreshThreads 已知焦点、React 提交滞后时把目标线程消息丢弃
+          currentIdRef.current = threadId;
           setCurrentId(threadId);
           await loadMessages(threadId);
         } catch (err) {
@@ -4118,7 +4121,7 @@ function AppMainWorkspaceInner() {
     return () => {
       window.removeEventListener('yuna-shell:focusThread', handler);
     };
-  }, [refreshThreads, setCurrentId, loadMessages]);
+  }, [refreshThreads, setCurrentId, loadMessages, currentIdRef]);
 
   /** 订阅桌宠跳转会话事件（主进程 petFocusThread 广播；转派同款 CustomEvent 复用既有聚焦逻辑） */
   useEffect(() => {
@@ -7193,9 +7196,22 @@ function AppMainWorkspaceInner() {
   /** 重试失败轮：定位失败 assistant 消息前最近的用户消息并原样重发（复用内联重发覆盖语义） */
   const onRetryFailedAssistant = useCallback(
     (assistantMessageIndex: number) => {
-      // info 任一线程仍有进行中流时禁止重试重发（与 chat:send 单飞语义一致）
-      if (awaitingReply || ipcInFlightChatThreadIdRef.current.size > 0) {
-        return;
+      // info 重试线程：以消息列表归属优先，缺失时回落当前会话
+      const retryThreadId = messagesThreadId ?? currentId;
+      // info 仅本线程在途/等待才需要拦截；其他线程并行轮不得阻塞本线程重试
+      const inFlightThisThread = retryThreadId
+        ? ipcInFlightChatThreadIdRef.current.has(retryThreadId)
+        : false;
+      // info 本线程残留等待态（失败终态事件先于运行态快照收敛）：失败轮可清残留后继续重试
+      const failedTail = messages[assistantMessageIndex]?.status === 'failed';
+      if (awaitingReply || inFlightThisThread) {
+        if (!failedTail || !retryThreadId) {
+          return;
+        }
+        clearInFlightIpcRouting(retryThreadId);
+        resetStreamingSession({ clearThread: false });
+        setAwaitingReply(false);
+        setStreamingThreadId(null);
       }
       let userIdx = -1;
       for (let i = assistantMessageIndex - 1; i >= 0; i--) {
@@ -7216,7 +7232,18 @@ function AppMainWorkspaceInner() {
         void onSendRef.current();
       }, 0);
     },
-    [awaitingReply, ipcInFlightChatThreadIdRef, messages, onStartInlineResend],
+    [
+      awaitingReply,
+      clearInFlightIpcRouting,
+      currentId,
+      ipcInFlightChatThreadIdRef,
+      messages,
+      messagesThreadId,
+      onStartInlineResend,
+      resetStreamingSession,
+      setAwaitingReply,
+      setStreamingThreadId,
+    ],
   );
 
   /** Plus 菜单锚点 ref（按槽位选择） */

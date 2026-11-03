@@ -8,14 +8,39 @@ import { sleep } from '../../cdp-e2e/lib.mjs';
 /** 豁免理由：并发编排/窗口隔离场景驱动无自然模糊对照形态 */
 const PAIR = '并发编排/窗口隔离/故障注入/持久化边界场景驱动无自然模糊对照形态';
 
+/** 读取会话快照里的 agent 状态（单 agent 场景取首个 agents 条目） */
+function sessionStatus(resp) {
+  const agents = resp?.session?.agents;
+  if (agents && typeof agents === 'object') {
+    const first = Object.values(agents)[0];
+    return first?.status ?? null;
+  }
+  return resp?.session?.status ?? null;
+}
+
+/** 轮询直至指定线程进入运行态（超时返回 null） */
+async function waitRunning(ctx, tid, timeoutMs = 60_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const resp = await ctx.rpc.chat('agent:getSession', [tid]).catch(() => null);
+    const status = sessionStatus(resp);
+    if (status === 'running' || status === 'waiting_input') {
+      return status;
+    }
+    await sleep(1000);
+  }
+  return null;
+}
+
 /** W20-C07 并发长任务用量归因：usageStats:threadMetrics 各归各 */
 const c07 = ex('W20-C07', exemptPair(PAIR), {
+  timeoutMs: 900_000,
   async run(ctx) {
     const tidB = await ctx.createThread('B');
-    // info A/B 双线程并发各跑一个长任务至完成
+    // info A/B 双线程并发各跑一个短任务至完成（本用例只核对 usage 归因，不需要长文体量）
     const [rA, rB] = await Promise.all([
-      ctx.sendAndWait(ctx.thread, { text: '写一篇七百字的长文介绍成本归因', mode: 'agent' }, { timeoutMs: 180_000 }),
-      ctx.sendAndWait(tidB, { text: '写一篇七百字的长文介绍用量统计', mode: 'agent' }, { timeoutMs: 180_000 }),
+      ctx.sendAndWait(ctx.thread, { text: '用约三百字介绍成本归因', mode: 'agent' }, { timeoutMs: 420_000 }),
+      ctx.sendAndWait(tidB, { text: '用约三百字介绍用量统计', mode: 'agent' }, { timeoutMs: 420_000 }),
     ]);
     ctx.assertH('H-BOTH-DONE', rA.idle.ok && rB.idle.ok, `A=${rA.idle.ok} B=${rB.idle.ok}`);
     // info 各线程 usage 快照
@@ -75,6 +100,7 @@ const c08 = ex('W20-C08', exemptPair(PAIR), {
 
 /** W20-C09 流式中高频切线程：token 无一落入 B 时间线 */
 const c09 = ex('W20-C09', exemptPair(PAIR), {
+  timeoutMs: 600_000,
   async run(ctx) {
     const tidB = await ctx.createThread('B');
     // info A 流式启动
@@ -87,8 +113,8 @@ const c09 = ex('W20-C09', exemptPair(PAIR), {
       await ctx.rpc.chat('threads:select', [ctx.thread]);
       await sleep(400);
     }
-    // info A 流续上直至完成
-    const idle = await ctx.idle(ctx.thread, 180_000);
+    // info A 流续上直至完成（长文生成留足等待窗口）
+    const idle = await ctx.idle(ctx.thread, 420_000);
     ctx.assertH('H-A-COMPLETE', idle.ok, idle.ok ? '空闲' : '超时');
     // info B 时间线无 A 的流式 token
     const msgsB = await ctx.messages(tidB);
@@ -106,7 +132,7 @@ const c09 = ex('W20-C09', exemptPair(PAIR), {
 
 /** W20-C10 provider 全局信号量：并发上限 1 下三线程串行放行 */
 const c10 = ex('W20-C10', exemptPair(PAIR), {
-  timeoutMs: 600_000,
+  timeoutMs: 900_000,
   async run(ctx) {
     // info 读取当前 agent 设置并记录原值以便恢复
     const before = await ctx.rpc.settings('get', {});
@@ -123,7 +149,8 @@ const c10 = ex('W20-C10', exemptPair(PAIR), {
       const runOne = async (tid) => {
         const startedAt = Date.now();
         await ctx.send(tid, { text: '写一篇六百字的长文介绍并发信号量', mode: 'agent' });
-        const idle = await ctx.idle(tid, 300_000);
+        // info 串行排队下末位等待时间长，放宽到 600s
+        const idle = await ctx.idle(tid, 600_000);
         marks.push({ tid, startedAt, endedAt: Date.now(), ok: idle.ok });
         return idle;
       };
@@ -145,6 +172,7 @@ const c10 = ex('W20-C10', exemptPair(PAIR), {
 
 /** W20-C11 删线程联动清理不越界：B 的队列与会话完好可恢复 */
 const c11 = ex('W20-C11', exemptPair(PAIR), {
+  timeoutMs: 600_000,
   async run(ctx) {
     // info A 删除后计数无意义
     ctx.skipMsgCheck = true;
@@ -161,8 +189,8 @@ const c11 = ex('W20-C11', exemptPair(PAIR), {
     const qB = await ctx.rpc.chat('queue:list', [tidB]);
     const bQueueIntact = (qB.queue ?? []).some((q) => String(q.text).includes('DRAFTPROXY'));
     ctx.assertH('H-B-QUEUE-INTACT', bQueueIntact, `B queue=${JSON.stringify((qB.queue ?? []).map((q) => q.text))}`);
-    // info B 可继续消化至完成
-    const idleB = await ctx.idle(tidB, 180_000);
+    // info B 可继续消化至完成（长文 + 队列项，留足等待窗口）
+    const idleB = await ctx.idle(tidB, 420_000);
     ctx.assertH('H-B-RECOVER', idleB.ok, idleB.ok ? '空闲' : '超时');
     ctx.evidence.c11 = { del, bQueue: (qB.queue ?? []).length };
     ctx.judgeThreads = [tidB];
@@ -173,28 +201,34 @@ const c11 = ex('W20-C11', exemptPair(PAIR), {
 
 /** W20-C12 运行态查询按线程正确：B 处查 A=true、B=false */
 const c12 = ex('W20-C12', exemptPair(PAIR), {
+  timeoutMs: 600_000,
   async run(ctx) {
     const tidB = await ctx.createThread('B');
-    // info A 流式中从 B 处查询运行态（agent:getSession 双口径，chat:isRunning 不存在时以 session.status 为准）
+    // info A 启动长文，等待确认进入运行态后再查询
     await ctx.send(ctx.thread, { text: '写一篇六百字的长文介绍运行态查询', mode: 'agent' });
-    await sleep(2000);
+    await waitRunning(ctx, ctx.thread, 60_000);
     const [sessA, sessB] = await Promise.all([
       ctx.rpc.chat('agent:getSession', [ctx.thread]),
       ctx.rpc.chat('agent:getSession', [tidB]),
     ]);
-    const runningA = sessA?.session?.status === 'running' || sessA?.session?.status === 'waiting_input';
-    const runningB = sessB?.session?.status === 'running' || sessB?.session?.status === 'waiting_input';
-    ctx.evidence.c12 = { aStatus: sessA?.session?.status ?? null, bStatus: sessB?.session?.status ?? null };
-    ctx.assertH('H-A-RUNNING', runningA, `A status=${sessA?.session?.status ?? 'null'}`);
-    ctx.assertH('H-B-IDLE', !runningB, `B status=${sessB?.session?.status ?? 'null'}`);
-    // info 等 A 完成后复查 A=false
-    const idle = await ctx.idle(ctx.thread, 180_000);
-    const sessAAfter = await ctx.rpc.chat('agent:getSession', [ctx.thread]);
+    const statusA = sessionStatus(sessA);
+    const statusB = sessionStatus(sessB);
+    const runningA = statusA === 'running' || statusA === 'waiting_input';
+    const runningB = statusB === 'running' || statusB === 'waiting_input';
+    ctx.evidence.c12 = { aStatus: statusA, bStatus: statusB, runningA, runningB };
+    ctx.assertH('H-A-RUNNING', runningA, `A status=${statusA ?? 'null'}`);
+    ctx.assertH('H-B-IDLE', !runningB, `B status=${statusB ?? 'null'}`);
+    // info 等 A 完成后复查 A 已离开运行态
+    const idle = await ctx.idle(ctx.thread, 420_000);
+    const sessAAfter = await ctx.rpc.chat('agent:getSession', [ctx.thread]).catch(() => null);
+    const statusAfter = sessionStatus(sessAAfter);
     ctx.assertH(
       'H-A-FALSE-AFTER',
-      idle.ok && sessAAfter?.session?.status !== 'running',
-      `A status=${sessAAfter?.session?.status ?? 'null'}`,
+      idle.ok && statusAfter !== 'running' && statusAfter !== 'waiting_input',
+      `A status=${statusAfter ?? 'null'}`,
     );
+    ctx.evidence.c12.aStatusAfter = statusAfter;
+    ctx.evidence.c12.aIdleAfter = idle.ok;
     ctx.addCriteria('R1', '运行态查询按线程正确：A 运行中为 true、B 为 false，与实际状态一致');
     return {};
   },

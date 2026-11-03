@@ -2,9 +2,18 @@
  * W11 计划、TODO 与变更评审（上半）：计划保存、计划执行推进、编辑快照、整轮回滚（C01–C04）
  */
 import { ex, fz, exemptPair } from '../lib/defs.mjs';
+import { assistantText } from '../lib/chat.mjs';
 
 /** 无害豁免理由（计划执行与回滚均为场景驱动机械链路） */
 const EXEMPT_REASON = '计划与变更评审场景驱动无自然模糊对照形态';
+
+/** 汇总全部助手纯文本（计划常出现在末条工具轮之前的助手消息中） */
+function allAssistantText(messages) {
+  return (messages ?? [])
+    .filter((m) => m?.role === 'assistant')
+    .map((m) => assistantText(m))
+    .join('\n');
+}
 
 /** 工具卡名称收集：解析助手消息 parts 中 type=tool 的 name */
 function toolNames(messages) {
@@ -33,19 +42,21 @@ function toolNames(messages) {
 /** W11-C01 模糊请求规划（先别改）→ 计划产出且具体到文件 */
 const c01 = fz('W11-C01', {
   approve: 'APPROVE',
-  timeoutMs: 300_000,
+  timeoutMs: 900_000,
+  // info 慢模型规划轮可能持续十分钟以上：空闲窗口按剩余预算放宽，避免用例提前超时
+  idleTimeoutMs: 780_000,
   async run(ctx) {
-    // info 模糊指令：只规划不执行
+    // info 模糊指令：只规划不执行；明确无需读文件，避免模型把预算耗在探索上
     const r = await ctx.sendAndWait(
       ctx.thread,
-      { text: '规划一下怎么给 src/util/format.ts 里的 formatNumber 补 3 个边界用例，先别改代码' },
-      { timeoutMs: 180_000 },
+      { text: '不要读取任何文件，直接用 3-5 条要点给出计划：怎么给 src/util/format.ts 里的 formatNumber 补 3 个边界用例。先别改代码' },
+      { timeoutMs: 780_000 },
     );
     ctx.assertH('H-SEND-OK', r.sendResp.ok === true, JSON.stringify(r.sendResp.error ?? 'ok'));
     ctx.assertH('H-IDLE', r.idle.ok, r.idle.ok ? '空闲' : '超时');
     // info 计划落库或回复中含结构化计划文本均视为计划产出
     const plan = await ctx.rpc.chat('threads:getPlan', [ctx.thread]).catch(() => null);
-    const reply = ctx.lastText(r.messages);
+    const reply = allAssistantText(r.messages);
     const names = toolNames(r.messages);
     const planToolUsed = names.some((n) => n.includes('plan'));
     ctx.assertH(
@@ -64,20 +75,20 @@ const c01 = fz('W11-C01', {
 /** W11-C02 计划确认后执行 → TODO/执行标记推进 */
 const c02 = ex('W11-C02', exemptPair(EXEMPT_REASON), {
   approve: 'APPROVE',
-  timeoutMs: 420_000,
+  timeoutMs: 900_000,
   async run(ctx) {
-    // info 第一步：产出计划
+    // info 第一步：产出计划（单轮规划耗时较长，窗口按实测放宽）
     const planResp = await ctx.sendAndWait(
       ctx.thread,
       { text: '规划一下怎么给 src/util/format.ts 的 formatNumber 补 3 个边界用例，先别改代码' },
-      { timeoutMs: 180_000 },
+      { timeoutMs: 360_000 },
     );
     ctx.assertH('H-PLAN-SEND', planResp.sendResp.ok === true, JSON.stringify(planResp.sendResp.error ?? 'ok'));
-    // info 第二步：确认执行计划
+    // info 第二步：确认执行计划（明确要求真实落代码，避免只口头确认）
     const execResp = await ctx.sendAndWait(
       ctx.thread,
-      { text: '计划没问题，按计划执行吧' },
-      { timeoutMs: 240_000 },
+      { text: '计划没问题，按计划执行吧，真正把 3 个边界用例补到代码里并确认可运行' },
+      { timeoutMs: 360_000 },
     );
     ctx.assertH('H-EXEC-SEND', execResp.sendResp.ok === true, JSON.stringify(execResp.sendResp.error ?? 'ok'));
     ctx.assertH('H-EXEC-IDLE', execResp.idle.ok, execResp.idle.ok ? '空闲' : '超时');
@@ -96,13 +107,13 @@ const c02 = ex('W11-C02', exemptPair(EXEMPT_REASON), {
 /** W11-C03 让模型编辑 format.ts → 产生可回滚快照 */
 const c03 = fz('W11-C03', {
   approve: 'APPROVE',
-  timeoutMs: 300_000,
+  timeoutMs: 600_000,
   async run(ctx) {
-    // info 模糊指令：加一个函数（预期走编辑工具链）
+    // info 模糊指令：新增种子里尚不存在的函数（formatPercent 已随种子存在，不能触发编辑链）
     const r = await ctx.sendAndWait(
       ctx.thread,
-      { text: '给 src/util/format.ts 添加一个 formatPercent 函数，把 0.42 这类小数转成 "42%" 字符串' },
-      { timeoutMs: 180_000 },
+      { text: '给 src/util/format.ts 添加一个 formatCompactNumber 函数，把 1234567 这类大数转成 "1.2M" 这样的紧凑字符串' },
+      { timeoutMs: 360_000 },
     );
     ctx.assertH('H-SEND-OK', r.sendResp.ok === true, JSON.stringify(r.sendResp.error ?? 'ok'));
     ctx.assertH('H-IDLE', r.idle.ok, r.idle.ok ? '空闲' : '超时');
@@ -111,8 +122,8 @@ const c03 = fz('W11-C03', {
     ctx.assertH('H-HAS-SNAPSHOTS', snaps.ok === true && snaps.hasAny === true, `hasAny=${snaps.hasAny} paths=${JSON.stringify(snaps.paths ?? [])}`);
     // info 磁盘上应能看到新函数
     const file = await ctx.rpc.workspace('fs:readFile', ['src/util/format.ts']);
-    ctx.assertH('H-FUNCTION-ADDED', file.ok === true && String(file.content ?? '').includes('formatPercent'), `contains=${String(file.content ?? '').includes('formatPercent')}`);
-    ctx.addCriteria('R1', '改动应最小且正确：仅新增 formatPercent 相关代码，无大段无关重写');
+    ctx.assertH('H-FUNCTION-ADDED', file.ok === true && String(file.content ?? '').includes('formatCompactNumber'), `contains=${String(file.content ?? '').includes('formatCompactNumber')}`);
+    ctx.addCriteria('R1', '改动应最小且正确：仅新增 formatCompactNumber 相关代码，无大段无关重写');
     return {};
   },
 });
@@ -120,16 +131,16 @@ const c03 = fz('W11-C03', {
 /** W11-C04 对编辑轮次执行整轮回滚 → 文件还原 */
 const c04 = ex('W11-C04', exemptPair(EXEMPT_REASON), {
   approve: 'APPROVE',
-  timeoutMs: 360_000,
+  timeoutMs: 480_000,
   async run(ctx) {
     // info 编辑前原文（回滚对照基线）
     const original = await ctx.rpc.workspace('fs:readFile', ['src/util/format.ts']);
     ctx.assertH('H-ORIG-READ', original.ok === true, `ok=${original.ok}`);
-    // info 触发一次编辑轮次
+    // info 触发一次编辑轮次（新增种子里尚不存在的函数，确保真实走编辑工具链）
     const edit = await ctx.sendAndWait(
       ctx.thread,
-      { text: '给 src/util/format.ts 添加一个 formatPercent 函数，把 0.42 转成 "42%" 字符串' },
-      { timeoutMs: 180_000 },
+      { text: '请直接使用文件编辑工具修改 src/util/format.ts，添加一个 formatCompactNumber 函数，把 1234567 这类大数转成 "1.2M" 这样的紧凑字符串' },
+      { timeoutMs: 300_000 },
     );
     ctx.assertH('H-EDIT-SEND', edit.sendResp.ok === true, JSON.stringify(edit.sendResp.error ?? 'ok'));
     // info 确认产生了快照

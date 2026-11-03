@@ -26,6 +26,17 @@ import type {
 
 const execFileAsync = promisify(execFile);
 
+/**
+ * Windows 下 .cmd/.bat 包装器不能被 execFile 直接启动（EINVAL），需要经 shell 执行；
+ * 原生可执行文件与其他平台保持直接启动，避免参数被 shell 二次解析。
+ */
+export function requiresShellExecution(
+  binary: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return platform === 'win32' && /\.(?:cmd|bat)$/i.test(binary);
+}
+
 /** 验证命令缺省超时（毫秒；长任务验证的保守上限） */
 const VERIFY_COMMAND_TIMEOUT_MS = 600_000;
 
@@ -189,6 +200,8 @@ export async function runCheckerCommand(
       timeout: timeoutMs,
       maxBuffer: VERIFY_COMMAND_MAX_BUFFER,
       windowsHide: true,
+      // info npm 安装的检查器多为 .cmd 包装器，Windows 下经 shell 启动才能命中
+      ...(requiresShellExecution(binary) ? { shell: true } : {}),
     });
     return { stdout, stderr, exitCode: 0 };
   } catch (error) {

@@ -5168,6 +5168,8 @@ function interceptCleanseCommand(
   const deps: CleanseServiceDeps = {
     threadExists: (id) => readSnapshot().threads.some((t) => t.id === id),
     pushEvent: (event) => pushIdeChatEvent(yunaWinId, event),
+    // info 终态报告落会话流（与 RPC 入口同口径，重载后可回看结论）
+    appendResult: (id, text) => appendCompactCommandResult(yunaWinId, id, text),
   };
   void startCleanseRun(deps, { workspaceRoot, threadId }).then((result) => {
     appendCompactCommandResult(
@@ -7378,6 +7380,8 @@ async function dispatchChatRpcAction(
       const deps: CleanseServiceDeps = {
         threadExists: (id) => readSnapshot().threads.some((t) => t.id === id),
         pushEvent: (event) => pushIdeChatEvent(yunaWinId, event),
+        // info 终态报告落会话流（与 /compact /goal 结果同款形态，重载后可回看）
+        appendResult: (threadId, text) => appendCompactCommandResult(yunaWinId, threadId, text),
       };
       return await startCleanseRun(deps, { workspaceRoot: resolvedRoot, threadId, ...(checkers ? { checkers } : {}), ...(maxRounds !== undefined ? { maxRounds } : {}) });
     }

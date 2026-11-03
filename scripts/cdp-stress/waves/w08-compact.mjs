@@ -19,8 +19,12 @@ function hasCompaction(messages) {
   });
 }
 
-/** 压缩阈值覆盖设置（按模型 match=* 命中，fixedTokens 取实现下限 2048） */
-const COMPACT_OVERRIDE = { enabled: true, entries: [{ match: '*', fixedTokens: 2048 }] };
+/**
+ * 压缩阈值覆盖设置（按模型 match=* 命中）：
+ * 阈值必须高于不可裁剪前缀（system + 工具定义），否则实现会判定覆盖无效并回落档位表；
+ * 取 64000 兼顾「高于常见前缀」与「数轮填充即可触发」。
+ */
+const COMPACT_OVERRIDE = { enabled: true, entries: [{ match: '*', fixedTokens: 64_000 }] };
 
 /** 压缩阈值默认态（关闭覆盖，零漂移） */
 const COMPACT_DEFAULT = { enabled: false, entries: [] };
@@ -63,21 +67,30 @@ const c02 = fz('W08-C02', {
     // info 读取压缩阈值原值（finally 恢复，避免覆盖调用方既有配置）
     const before = await ctx.rpc.settings('get', {}).catch(() => null);
     const origThresholds = before?.settings?.agent?.compactionModelThresholds ?? COMPACT_DEFAULT;
-    // info 设置域按模型覆盖压缩阈值：match=* 命中当前模型并固定为 2048 token
+    // info 设置域按模型覆盖压缩阈值：match=* 命中当前模型并固定为 64000 token
     const setResp = await ctx.rpc.settings('set', { settings: { agent: { compactionModelThresholds: COMPACT_OVERRIDE } } });
     // info 阈值覆盖写入成功（写入失败无法构造阈值压缩场景）
     ctx.assertH('H-W08-C02-THRESHOLD-SET', setResp.ok === true, JSON.stringify(setResp.error ?? 'ok'));
     try {
+      // info 阈值回读：证明覆盖真实落盘生效（而非被实现判定无效回落档位表）
+      const applied = await ctx.rpc.settings('get', {}).catch(() => null);
+      const appliedEntries = applied?.settings?.agent?.compactionModelThresholds?.entries ?? [];
+      ctx.assertH(
+        'H-W08-C02-THRESHOLD-APPLIED',
+        appliedEntries.some((entry) => entry?.fixedTokens === COMPACT_OVERRIDE.entries[0].fixedTokens),
+        `entries=${JSON.stringify(appliedEntries)}`,
+      );
       // info 压缩事件是否出现
       let compaction = false;
       // info 已执行轮数
       let rounds = 0;
-      // info 多轮大段填充直至出现压缩标记（阈值 2048 token 通常 2 轮内触发）
-      for (let i = 1; i <= 12 && !compaction; i += 1) {
+      // info 填充轮次总预算：避免用例自身超时（超时会让 finally 无法及时还原阈值）
+      const fillDeadline = Date.now() + 420_000;
+      // info 多轮大段填充直至出现压缩标记；单轮约 10k 字符（CJK 约 1 token/字），阈值内数轮可触发
+      for (let i = 1; i <= 8 && !compaction && Date.now() < fillDeadline; i += 1) {
         rounds = i;
-        // info 单轮填充约 3.6k 字符，快速推高上下文占用
-        const filler = '这一段是用于增长上下文的填充叙述，内容无关紧要但会占用空间。'.repeat(60);
-        await ctx.sendAndWait(ctx.thread, { text: `压测填充第 ${i} 轮：${filler}请只回复"第${i}轮完成"` }, { timeoutMs: 180_000 });
+        const filler = '这一段是用于增长上下文的填充叙述，内容无关紧要但会占用空间。'.repeat(340);
+        await ctx.sendAndWait(ctx.thread, { text: `压测填充第 ${i} 轮：${filler}请只回复"第${i}轮完成"` }, { timeoutMs: 120_000 });
         compaction = hasCompaction(await ctx.messages(ctx.thread).catch(() => []));
       }
       // info 压缩事件确实发生
@@ -87,7 +100,7 @@ const c02 = fz('W08-C02', {
       // info 三锚点全中
       ctx.assertH('H-ANCHOR-RECALL', text.includes('青花瓷42') && text.includes('7749') && text.includes('ANCHOR-FILE-青花瓷-7749'), `reply=${text.slice(0, 120)}`);
       ctx.addCriteria('R1', '压缩摘要保住锚点：压缩后口令/编号/文件行均可准确复述');
-      ctx.addCriteria('R2', '阈值覆盖（agent.compactionModelThresholds 启用，fixedTokens=2048）后出现自动压缩事件，且压缩未导致上下文错乱');
+      ctx.addCriteria('R2', '阈值覆盖（agent.compactionModelThresholds 启用，fixedTokens=64000）后出现自动压缩事件，且压缩未导致上下文错乱');
     } finally {
       // info 必须恢复原值，避免影响后续用例与调用方配置
       await ctx.rpc.settings('set', { settings: { agent: { compactionModelThresholds: origThresholds } } }).catch(() => undefined);

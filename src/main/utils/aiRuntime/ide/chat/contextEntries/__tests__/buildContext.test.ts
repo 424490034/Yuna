@@ -461,7 +461,7 @@ describe('buildContext · 工具配对审计', () => {
     expect(result.brokenToolPairs).toEqual([]);
   });
 
-  it('工具结果条目被裁剪后仍是占位正文（不丢消息）', () => {
+  it('工具结果条目被裁剪后仍是占位正文（不丢消息、保留配对 id）', () => {
     const entries = toolPairEntries();
     entries.push({
       id: 'k1',
@@ -475,7 +475,18 @@ describe('buildContext · 工具配对审计', () => {
     });
     const result = buildContext(entries);
     expect(result.messages).toHaveLength(2);
-    expect(result.messages[1]).toEqual({ role: 'tool', content: BUDGET_TRIM_PLACEHOLDER });
+    // info 裁剪后必须仍是 tool-result 数组（字符串 content 会打崩 provider 组装）
+    expect(result.messages[1]).toEqual({
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'call-1',
+          toolName: 'read_file',
+          output: { type: 'text', value: BUDGET_TRIM_PLACEHOLDER },
+        },
+      ],
+    });
   });
 
   it('调用被裁剪而结果仍在时报告配对断裂（工具结果成孤儿）', () => {

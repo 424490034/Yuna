@@ -46,16 +46,13 @@ const DEFAULT_TURN_TOOL_RESULT_BUDGET_CHARS = 40_000;
  * 最新工具结果单条硬上限（字符）：定义在 structuredAssistantCore（底层），此处 re-export
  */
 export { LAST_TOOL_RESULT_MAX_CHARS } from './structuredAssistantCore';
-import { LAST_TOOL_RESULT_MAX_CHARS } from './structuredAssistantCore';
+import { LAST_TOOL_RESULT_MAX_CHARS, middleTruncateToolResult } from './structuredAssistantCore';
 // info 统一计量门面（按编码族路由到精确/近似/校准层；缺省上下文时回退字符级启发式）
 import { countTextTokens, countTokensSync } from './tokenizer/tokenizerFacade';
 
-/** 最新结果截断标注（附原长度，指引模型精确重读） */
-const TAIL_TRUNCATE_NOTICE = '\n[output truncated — use a narrower query/offset to re-read precisely if needed]';
-
-/** 最新结果尾部截断（含标注总长恒 ≤ maxChars，保证重复压缩幂等与 prompt cache 前缀稳定） */
+/** 最新结果截断（保留首尾，含标注总长恒 ≤ maxChars，保证重复压缩幂等与 prompt cache 前缀稳定） */
 function tailTruncateResult(_tool: string, body: string, maxChars: number): string {
-  return `${body.slice(0, Math.max(0, maxChars - TAIL_TRUNCATE_NOTICE.length))}${TAIL_TRUNCATE_NOTICE}`;
+  return middleTruncateToolResult(body, maxChars);
 }
 
 /**

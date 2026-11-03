@@ -404,5 +404,38 @@ describe('预算裁剪落库接线（compactHistoryForModelSend）', () => {
     expect(compacted.incompressible).toBeUndefined();
     expect(compacted.level).not.toBe('none');
   });
+
+  it('thresholdTokensOverride 覆盖发送前阈值：未传保持 none，传入低阈值后触发压缩', async () => {
+    // info 纯文本长历史（无工具结果）：默认阈值下不超限，低阈值覆盖后才压缩
+    const longHistory: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+    for (let i = 0; i < 6; i += 1) {
+      longHistory.push({ role: 'user', content: `${'填充'.repeat(2_800)}问题${i}` });
+      longHistory.push({ role: 'assistant', content: `${'填充'.repeat(2_800)}回答${i}` });
+    }
+    const baseline = await compactHistoryForModelSend(
+      longHistory,
+      summaryConfig,
+      CONTEXT_WINDOW,
+      undefined,
+      undefined,
+      MAX_OUTPUT,
+    );
+    expect(baseline.level).toBe('none');
+    const overridden = await compactHistoryForModelSend(
+      longHistory,
+      summaryConfig,
+      CONTEXT_WINDOW,
+      undefined,
+      undefined,
+      MAX_OUTPUT,
+      undefined,
+      undefined,
+      undefined,
+      64_000,
+    );
+    expect(overridden.level).not.toBe('none');
+    // info 覆盖阈值确实改写了发送副本（与输入非同引用；持久化字段由集成用例覆盖）
+    expect(overridden.items).not.toBe(longHistory);
+  });
 });
 
