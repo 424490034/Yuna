@@ -53,6 +53,20 @@ describe('parseOneBotConfig', () => {
   it('缺失 onebot_config 抛可读错误', () => {
     expect(() => parseOneBotConfig(makeConfig())).toThrow('onebot_config');
   });
+
+  it('语音入站默认关闭且档位默认 base', () => {
+    const config = parseOneBotConfig(makeConfig({ onebot_config: JSON.stringify({}) }));
+    expect(config.voiceInputEnabled).toBe(false);
+    expect(config.voiceSttTier).toBe('base');
+  });
+
+  it('语音入站开关与档位可显式配置', () => {
+    const config = parseOneBotConfig(makeConfig({
+      onebot_config: JSON.stringify({ voiceInputEnabled: true, voiceSttTier: 'small' }),
+    }));
+    expect(config.voiceInputEnabled).toBe(true);
+    expect(config.voiceSttTier).toBe('small');
+  });
 });
 
 describe('入站帧 → InboundMessage 映射', () => {
@@ -158,6 +172,41 @@ describe('合并转发段识别与展开注入', () => {
     expect(message?.parts).toEqual([
       { type: 'text', text: 'Alice: 转发内容' },
       { type: 'text', text: '请看转发' },
+    ]);
+  });
+});
+
+describe('语音段入站映射', () => {
+  it('仅 record 段的消息不返回 null，并注入语音提示文本', () => {
+    const frame: OneBotEventFrame = {
+      post_type: 'message',
+      message_type: 'private',
+      message_id: 31,
+      user_id: 1,
+      message: [{ type: 'record', data: { url: 'https://x/a.amr' } }],
+      time: 1,
+    };
+    const message = parseInboundToMessage(frame, { voiceText: '[语音] 你好' });
+    expect(message).not.toBeNull();
+    expect(message?.parts).toEqual([{ type: 'text', text: '[语音] 你好' }]);
+  });
+
+  it('文本与语音共存时按文本在前、语音在后的顺序组装', () => {
+    const frame: OneBotEventFrame = {
+      post_type: 'message',
+      message_type: 'private',
+      message_id: 32,
+      user_id: 1,
+      message: [
+        { type: 'record', data: { url: 'https://x/a.amr' } },
+        { type: 'text', data: { text: '看这个' } },
+      ],
+      time: 1,
+    };
+    const message = parseInboundToMessage(frame, { voiceText: '[语音] 转写内容' });
+    expect(message?.parts).toEqual([
+      { type: 'text', text: '看这个' },
+      { type: 'text', text: '[语音] 转写内容' },
     ]);
   });
 });

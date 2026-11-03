@@ -1,6 +1,8 @@
 // src/main/utils/nodeServer/server/channels/qq/onebot.types.ts
 // info OneBot 桥接配置类型与默认值常量
 
+import type { LocalSttTier } from '../../../../../../shared/ide/voiceSttSettings';
+
 // info OneBot 桥接配置（落 ChannelConfig.custom.onebot_config JSON）
 export interface OneBotConfig {
   // info 反向 WS 监听端口
@@ -19,6 +21,10 @@ export interface OneBotConfig {
   ownerIds: string[];
   // info 管理员 QQ 号列表
   adminIds: string[];
+  // info 是否开启语音转文字入站（默认关闭）
+  voiceInputEnabled: boolean;
+  // info 本地 STT 档位（默认 base）
+  voiceSttTier: LocalSttTier;
 }
 
 // info 默认端口

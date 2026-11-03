@@ -26,6 +26,14 @@ import {
   parseOneBotConfig,
 } from './onebot/onebotAdapterCore';
 import { fetchForwardText } from './onebot/onebotForwardFetch';
+import {
+  extractVoiceSegments,
+  resolveVoiceAudio,
+  transcribeVoiceSegments,
+  VOICE_DISABLED_HINT,
+} from './onebot/onebotVoiceInbound';
+import { transcribeWithLocalStt } from '../../../../aiRuntime/ide/voice/localSttRuntime';
+import { CACHE_PATH } from '../../../../../config/folderAssets';
 
 // info 日志前缀
 const LOG_PREFIX = '[OneBotAdapter]';
@@ -185,8 +193,11 @@ export class OneBotAdapter extends ChannelAdapter {
         },
       });
     }
+    // info 语音段：开关关闭给提示，开启则下载并本地转写；失败降级不阻塞消息
+    const voiceText = await this.resolveInboundVoiceText(frame);
     const inbound = parseInboundToMessage(frame, {
       ...(forwardText !== undefined ? { forwardText } : {}),
+      ...(voiceText !== undefined ? { voiceText } : {}),
       stripLeadingMentions: {
         selfId: typeof frame.self_id === 'number' ? String(frame.self_id) : '',
         aliases: this.onebotConfig.mentionAliases,
@@ -196,6 +207,27 @@ export class OneBotAdapter extends ChannelAdapter {
       return;
     }
     await ingestAdapterMessage(this, inbound, this.config.accountId);
+  }
+
+  // info 语音入站文本：无 record 段返回 undefined，关闭返回提示，开启逐条转写
+  private async resolveInboundVoiceText(frame: OneBotEventFrame): Promise<string | undefined> {
+    const segments = extractVoiceSegments(frame);
+    if (segments.length === 0) {
+      return undefined;
+    }
+    if (this.onebotConfig?.voiceInputEnabled !== true) {
+      return VOICE_DISABLED_HINT;
+    }
+    const tier = this.onebotConfig.voiceSttTier;
+    return transcribeVoiceSegments(segments, {
+      resolveAudio: (segment) =>
+        resolveVoiceAudio(segment, {
+          sendAction: (action, params) => this.requireServer().sendAction(action, params),
+          tempDir: CACHE_PATH,
+        }),
+      transcribe: (audioPath) => transcribeWithLocalStt(audioPath, { tier }),
+      onError: (error) => this.logToBuffer('warn', `语音转写失败: ${String(error)}`),
+    });
   }
 
   // info 写渠道日志缓冲（面板日志弹窗可见），QQ 号脱敏

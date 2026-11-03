@@ -8,6 +8,8 @@ import type {
 import type { OneBotEventFrame } from './onebotProtocol';
 import { extractImageSegments, extractPlainText } from './onebotProtocol';
 import { ONEBOT_DEFAULT_PORT, type OneBotConfig } from '../onebot.types';
+import { normalizeLocalSttTier } from '../../../../../../../shared/ide/voiceSttSettings';
+import { extractVoiceSegments, VOICE_DISABLED_HINT } from './onebotVoiceInbound';
 
 // info 从 ChannelConfig 解析 OneBot 桥接配置（缺失/非法抛可读错误）
 export function parseOneBotConfig(config: {
@@ -40,6 +42,8 @@ export function parseOneBotConfig(config: {
     mentionAliases: strList(source.mentionAliases),
     ownerIds: strList(source.ownerIds),
     adminIds: strList(source.adminIds),
+    voiceInputEnabled: source.voiceInputEnabled === true,
+    voiceSttTier: normalizeLocalSttTier(source.voiceSttTier),
   };
 }
 
@@ -58,6 +62,8 @@ export interface LeadingMentionStripOptions {
 export interface ParseInboundOptions {
   // info 适配器拉取到的合并转发展开正文
   forwardText?: string;
+  // info 适配器产出的语音文本（转写结果或未开启提示）
+  voiceText?: string;
   // info 群聊前导 mention / 别名剥离规则
   stripLeadingMentions?: LeadingMentionStripOptions;
 }
@@ -118,10 +124,13 @@ export function parseInboundToMessage(
     : rawText;
   const images = extractImageSegments(frame);
   const hasForward = extractForwardIds(frame.message).length > 0;
-  // info 「无文本且无图片」早退移到转发识别之后：存在 forward 段即视为有内容
-  if (!text && images.length === 0 && !hasForward) {
+  const hasVoice = extractVoiceSegments(frame).length > 0;
+  // info 「无文本且无图片」早退移到转发/语音识别之后：存在 forward 或 record 段即视为有内容
+  if (!text && images.length === 0 && !hasForward && !hasVoice) {
     return null;
   }
+  // info 未显式注入语音文本时（如仅做纯映射），record 存在也给出未开启提示，避免空 parts
+  const voiceText = options.voiceText ?? (hasVoice ? VOICE_DISABLED_HINT : undefined);
   const isGroup = frame.message_type === 'group' && typeof frame.group_id === 'number';
   const parts: InboundPart[] = [];
   if (hasForward) {
@@ -130,6 +139,9 @@ export function parseInboundToMessage(
   }
   if (text) {
     parts.push({ type: 'text', text });
+  }
+  if (voiceText) {
+    parts.push({ type: 'text', text: voiceText });
   }
   for (const image of images) {
     parts.push({ type: 'image', url: image.url });
