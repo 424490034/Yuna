@@ -1,6 +1,6 @@
 /**
  * botChannelBridgeCore — Bot 集成配置 → Channels 渠道配置转换核心（洋葱圈纯函数，无 IO）
- * 基准：Design Doc §四 字段映射表；支持 feishu/telegram/discord/slack/qq/wechat 六平台
+ * 基准：Design Doc §四 字段映射表；支持 feishu/telegram/discord/slack/qq/wechat/onebot 七平台
  */
 
 /** 支持的平台白名单 */
@@ -139,9 +139,13 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
   }
 
   // info 白名单：bot 级 allowedReplyChatIds 与平台级配置合并去重
-  const botLevel = strList(src.allowedReplyChatIds);
-  const platformLevel = strList(platformCfg.allowedChatIds ?? platformCfg.allowedChannelIds);
-  cfg[CHAT_WHITELIST_FIELD[platform]] = mergeUnique(botLevel, platformLevel);
+  // info 无 CHAT_WHITELIST_FIELD 映射的平台（如 onebot，白名单语义由 onebot_config 承载）跳过写入
+  const whitelistField = CHAT_WHITELIST_FIELD[platform];
+  if (whitelistField) {
+    const botLevel = strList(src.allowedReplyChatIds);
+    const platformLevel = strList(platformCfg.allowedChatIds ?? platformCfg.allowedChannelIds);
+    cfg[whitelistField] = mergeUnique(botLevel, platformLevel);
+  }
 
   // info 用户白名单与人设/技能/工作目录/模型/Agent/OAuth 进 custom.bot_meta
   // info 该字段由 botRuntimeCore 在渠道入站处理时消费（面板配置真正生效的唯一来源）

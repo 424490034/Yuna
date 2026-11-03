@@ -80,6 +80,11 @@ export class OneBotAdapter extends ChannelAdapter {
     const server = this.requireServer();
     const text = 'text' in message.content ? message.content.text : '';
     const chunks = splitOutboundMessage(text, this.capabilities.maxMessageLength);
+    if (chunks.length === 0) {
+      // info 上游已挡空文本，此处兜底告警，不抛错
+      aiLogger.warn(`${LOG_PREFIX} 出站文本为空，跳过发送（chatId=${message.externalChatId}）`);
+      return { externalMessageId: '', internalMessageId: '', sentAt: Date.now() };
+    }
     // info 末次发送结果（分段串发时仅回传最后一段的回执）
     let lastResult: ChannelSendResult = { externalMessageId: '', internalMessageId: '', sentAt: Date.now() };
     for (const chunk of chunks) {
@@ -116,6 +121,10 @@ export class OneBotAdapter extends ChannelAdapter {
 
   // info 事件处理：决策链 → 桥接统一入站
   private async handleEvent(frame: OneBotEventFrame): Promise<void> {
+    // info 非消息事件（notice/request/lifecycle 等元事件）静默跳过，不产生拦截日志噪声
+    if (frame.post_type !== 'message') {
+      return;
+    }
     if (!isEventFrame(frame)) {
       return;
     }

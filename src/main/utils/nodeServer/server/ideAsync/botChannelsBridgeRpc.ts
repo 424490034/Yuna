@@ -5,7 +5,7 @@
 import { syncPlan } from './botChannelBridgeCore';
 
 /** 支持的平台清单（与 botChannelBridgeCore.SUPPORTED 一致） */
-const PLATFORMS = ['telegram', 'discord', 'feishu', 'slack', 'qq', 'wechat'];
+const PLATFORMS = ['telegram', 'discord', 'feishu', 'slack', 'qq', 'wechat', 'onebot'];
 
 /**
  * 从渠道配置的 custom.bot_meta 读取绑定 Agent id。
