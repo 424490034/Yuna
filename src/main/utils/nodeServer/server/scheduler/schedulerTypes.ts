@@ -7,6 +7,30 @@
 /** 支持的站点 id */
 export type SchedulerSiteId = 'zhihu-hot' | 'bilibili-hot';
 
+/** 热榜条目（日报输入） */
+export interface HotListItem {
+  /** 标题 */
+  title: string;
+  /** 原始链接 */
+  url: string;
+  /** 摘要 */
+  excerpt: string;
+  /** 热度描述 */
+  heat: string;
+}
+
+/** 单站拉取结果 */
+export interface SiteFetchResult {
+  /** 站点 id */
+  site: SchedulerSiteId;
+  /** 是否成功 */
+  ok: boolean;
+  /** 条目列表 */
+  items: HotListItem[];
+  /** 失败原因 */
+  error?: string;
+}
+
 /** 渠道推送目标 */
 export interface SchedulerPushTarget {
   /** 渠道类型 */
