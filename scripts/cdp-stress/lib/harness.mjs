@@ -256,17 +256,34 @@ export async function runCase({ wave, caseDef, env }) {
         globalCrashCheck(ctx),
       ];
       const judgeThreads = ctx.judgeThreads ?? (ctx.thread ? [ctx.thread] : []);
+      // info 先完成消息一致性巡检（机械用例也要覆盖该硬断言）
       if (judgeThreads.length > 0) {
         const messages = [];
         for (const tid of judgeThreads) {
           messages.push(...(await ctx.messages(tid).catch(() => [])));
         }
         hardResults.push(globalMsgConsistent(ctx, messages));
-        // info 用例可自带评审结果（评审通道自检类）；否则标准评审
-        if (outcome?.judge) {
-          return { ctx, hardResults, judgeResult: outcome.judge };
-        }
-        const criteria = [...(outcome?.criteria ?? []), ...ctx.criteria];
+      }
+      // info 用例可自带评审结果（评审通道自检类）；否则按机械/标准评审分流
+      if (outcome?.judge) {
+        return { ctx, hardResults, judgeResult: outcome.judge };
+      }
+      // info 机械型用例：硬断言已覆盖验收标准，跳过 LLM 评审（显著降低评审耗时）
+      if (caseDef.mechanical === true) {
+        return {
+          ctx,
+          hardResults,
+          judgeResult: {
+            caseId: caseDef.id,
+            verdict: 'PASS',
+            score: 100,
+            criteria: [],
+            summary: '机械断言判定（跳过 LLM 评审）',
+          },
+        };
+      }
+      const criteria = [...(outcome?.criteria ?? []), ...ctx.criteria];
+      if (judgeThreads.length > 0) {
         const judgeResult = await judgeCase(env.rpc, judge, {
           caseId: caseDef.id,
           isTwin,
@@ -277,10 +294,6 @@ export async function runCase({ wave, caseDef, env }) {
         return { ctx, hardResults, judgeResult };
       }
       // info 无线程用例（纯 RPC 校验）：评审基于用例提供的转录文本
-      if (outcome?.judge) {
-        return { ctx, hardResults, judgeResult: outcome.judge };
-      }
-      const criteria = [...(outcome?.criteria ?? []), ...ctx.criteria];
       const judgeResult = outcome?.transcript
         ? await judgeCase(env.rpc, judge, {
             caseId: caseDef.id,
