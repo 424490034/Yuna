@@ -43,6 +43,27 @@ export interface AiRetrievalScope {
 	includeHidden: boolean;
 }
 
+/** 是否关闭 IDE 搜索继承（关闭时优先 omp 原生 grep/glob） */
+export function shouldPreferNativeSearchTools(settings: SearchSettings): boolean {
+	return settings.aiUseIdeSearchSettings !== true;
+}
+
+/**
+ * 过滤原生工具条目：开启 IDE 搜索继承时移除原生 grep/glob，
+ * 保留项目内实现（其执行时会读取用户搜索设置）。
+ */
+export function filterNativeToolEntries<T>(
+	entries: Record<string, T>,
+	useIdeSearchSettings: boolean,
+): Record<string, T> {
+	if (!useIdeSearchSettings) {
+		return entries;
+	}
+	return Object.fromEntries(
+		Object.entries(entries).filter(([name]) => name !== 'grep' && name !== 'glob'),
+	);
+}
+
 /** 求 AI 检索生效范围 */
 export function resolveAiRetrievalScope(settings: SearchSettings): AiRetrievalScope {
 	if (settings.aiUseIdeSearchSettings !== true) {
