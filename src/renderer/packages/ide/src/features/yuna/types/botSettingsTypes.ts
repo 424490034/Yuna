@@ -69,6 +69,8 @@ export type OneBotBridgeConfig = {
 	ownerIds?: string[];
 	/** 管理员 QQ 号列表 */
 	adminIds?: string[];
+	/** 是否开启审批/提问卡片转发（缺省 false） */
+	approvalRelayEnabled?: boolean;
 };
 
 export type QqAccessMode = 'open' | 'allowlist' | 'disabled';

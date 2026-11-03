@@ -119,6 +119,16 @@ describe('parseOneBotConfig', () => {
     expect(config.quietHoursMode).toBe('silent');
   });
 
+  it('审批/提问卡片转发默认关闭且可显式开启', () => {
+    const disabled = parseOneBotConfig(makeConfig({ onebot_config: JSON.stringify({}) }));
+    expect(disabled.approvalRelayEnabled).toBe(false);
+
+    const enabled = parseOneBotConfig(makeConfig({
+      onebot_config: JSON.stringify({ approvalRelayEnabled: true }),
+    }));
+    expect(enabled.approvalRelayEnabled).toBe(true);
+  });
+
   it('语音回复默认关闭、kokoro、上限 200', () => {
     const config = parseOneBotConfig(makeConfig({ onebot_config: JSON.stringify({}) }));
     expect(config.voiceOutputEnabled).toBe(false);

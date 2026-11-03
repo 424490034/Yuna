@@ -18,7 +18,13 @@ import {
 import { ingestAdapterMessage } from '../ChannelIngressBridge';
 import { channelLogBuffer } from '../ChannelLogBuffer';
 import { aiLogger } from '../../../../logger';
-import { decideInbound, maskQqId } from './onebot/onebotSecurityCore';
+import { decideInbound, maskQqId, resolveRoles } from './onebot/onebotSecurityCore';
+import {
+  createApprovalBridge,
+  type ApprovalBridge,
+} from './onebot/onebotApprovalBridge';
+import type { ChannelInteractionRelayRequest } from '../channelTurnBridgeCore';
+import { buildChannelThreadWindowId } from '../threads/channelThreadCore';
 import { splitOutboundMessage as splitOutboundText } from './onebot/onebotMessageSplit';
 import { isEventFrame, type OneBotEventFrame } from './onebot/onebotProtocol';
 import { createOneBotWsServer, type OneBotWsServerInstance } from './onebot/OneBotWsServer';
@@ -86,6 +92,10 @@ export class OneBotAdapter extends ChannelAdapter {
   private wsServer: OneBotWsServerInstance | null = null;
   // info 刷屏守卫（按需惰性创建）
   private spamGuard: SpamGuard | null = null;
+  // info 审批/提问卡片转发桥（开关开启时创建）
+  private approvalBridge: ApprovalBridge | null = null;
+  // info 渠道专用窗口 id（回填 RPC 用）
+  private channelWindowId = '';
   // info 时间源（测试可注入）
   private clock: () => number = () => Date.now();
 
@@ -97,6 +107,9 @@ export class OneBotAdapter extends ChannelAdapter {
     }
     this.onebotConfig = parseOneBotConfig(config);
     this.spamGuard = null;
+    this.disposeApprovalBridge();
+    this.channelWindowId = buildChannelThreadWindowId(this.channelType, config.accountId);
+    this.approvalBridge = this.createApprovalBridgeForConfig();
     await this.pruneHistoryOnStart(config.accountId);
     const options = this.onebotConfig;
     // info 启动失败时显式回收半启动实例，避免残留监听端口与后续状态错乱
@@ -118,6 +131,7 @@ export class OneBotAdapter extends ChannelAdapter {
       await server.start();
     } catch (error) {
       this.wsServer = null;
+      this.disposeApprovalBridge();
       if (server) {
         try {
           await server.stop();
@@ -136,6 +150,7 @@ export class OneBotAdapter extends ChannelAdapter {
       await this.wsServer.stop();
       this.wsServer = null;
     }
+    this.disposeApprovalBridge();
     aiLogger.info(`${LOG_PREFIX} OneBot 桥接已停止`);
   }
 
@@ -289,6 +304,10 @@ export class OneBotAdapter extends ChannelAdapter {
     if (!inbound) {
       return;
     }
+    // info 审批/提问回复优先拦截，命中后不再进入统一入站与模型轮次
+    if (await this.maybeHandleApprovalReply(inbound)) {
+      return;
+    }
     // info /找 命令优先拦截，命中后不再进入统一入站与模型轮次
     if (await this.maybeHandleHistoryFind(inbound)) {
       return;
@@ -403,6 +422,68 @@ export class OneBotAdapter extends ChannelAdapter {
       .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
       .map((part) => part.text)
       .join('\n');
+  }
+
+  // info 审批/提问卡片转发入口：未启用返回 false 交回上游自动拒绝
+  async relayApprovalInteraction(request: ChannelInteractionRelayRequest): Promise<boolean> {
+    if (this.onebotConfig?.approvalRelayEnabled !== true || !this.approvalBridge) {
+      return false;
+    }
+    await this.approvalBridge.register(request);
+    return true;
+  }
+
+  // info 按配置创建审批桥（默认关闭）
+  private createApprovalBridgeForConfig(): ApprovalBridge | null {
+    if (this.onebotConfig?.approvalRelayEnabled !== true) {
+      return null;
+    }
+    const yunaWinId = this.channelWindowId;
+    return createApprovalBridge({
+      sendCard: async (chatId, text) => {
+        await this.replyText(chatId, text);
+      },
+      respond: async (action, args) => {
+        const { runChatRpcAction } = await import('../../ideAsync/chatRpc');
+        return runChatRpcAction(action, args, yunaWinId);
+      },
+      now: this.clock,
+    });
+  }
+
+  // info 清理审批桥计时器
+  private disposeApprovalBridge(): void {
+    this.approvalBridge?.dispose();
+    this.approvalBridge = null;
+  }
+
+  // info 入站先解析审批/提问回复，命中则回复确认并停止分发
+  private async maybeHandleApprovalReply(inbound: InboundMessage): Promise<boolean> {
+    if (this.onebotConfig?.approvalRelayEnabled !== true || !this.approvalBridge) {
+      return false;
+    }
+    const role = resolveRoles({
+      senderUserId: inbound.externalUserId,
+      ownerIds: this.onebotConfig.ownerIds,
+      adminIds: this.onebotConfig.adminIds,
+    });
+    const result = await this.approvalBridge.resolveReply(
+      inbound.externalChatId,
+      inbound.externalUserId,
+      this.inboundText(inbound),
+      role,
+    );
+    if (!result.handled) {
+      return false;
+    }
+    if (result.reply) {
+      try {
+        await this.replyText(inbound.externalChatId, result.reply);
+      } catch (error) {
+        this.logToBuffer('warn', `审批回复确认发送失败: ${String(error)}`);
+      }
+    }
+    return true;
   }
 
   // info 处理 /找 命令：返回 true 表示已拦截并回复

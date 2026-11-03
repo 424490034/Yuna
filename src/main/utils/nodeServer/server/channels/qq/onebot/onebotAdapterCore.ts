@@ -82,6 +82,7 @@ export function parseOneBotConfig(config: {
     mentionAliases: strList(source.mentionAliases),
     ownerIds: strList(source.ownerIds),
     adminIds: strList(source.adminIds),
+    approvalRelayEnabled: source.approvalRelayEnabled === true,
     voiceInputEnabled: source.voiceInputEnabled === true,
     voiceSttTier: normalizeLocalSttTier(source.voiceSttTier),
     voiceOutputEnabled: source.voiceOutputEnabled === true,

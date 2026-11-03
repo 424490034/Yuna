@@ -29,6 +29,40 @@ export type ChannelInteractionEventType =
   | 'user_input_request'
   | 'plan_question_request';
 
+/** 交互门转发请求（渠道侧注册卡片用） */
+export interface ChannelInteractionRelayRequest {
+  /** 交互类型（去除 request 后缀） */
+  type: 'tool_approval' | 'user_input' | 'plan_question';
+  /** 外部会话 id */
+  chatId: string;
+  /** 审批 id（tool_approval 必填） */
+  approvalId?: string;
+  /** 请求 id（user_input / plan_question 必填） */
+  requestId?: string;
+  /** 工具名（tool_approval） */
+  toolName?: string;
+  /** 参数摘要（tool_approval） */
+  summary?: string;
+  /** 问题文本（user_input / plan_question） */
+  question?: string;
+  /** 首个问题 id（user_input 回填 answers 用） */
+  questionId?: string;
+}
+
+/** 交互门转发函数：返回 true 表示已接管，不再自动拒绝 */
+export type ChannelInteractionRelay = (
+  request: ChannelInteractionRelayRequest,
+  adapter: ChannelAdapter,
+) => Promise<boolean>;
+
+/** 支持交互门转发的适配器最小接口 */
+export interface ChannelInteractionRelayAdapter {
+  /** 转发审批/提问并由渠道侧等待用户回复 */
+  relayApprovalInteraction?: (
+    request: ChannelInteractionRelayRequest,
+  ) => Promise<boolean>;
+}
+
 /** 桥接结果 */
 export interface ChannelTurnBridgeResult {
   /** 是否正常完成 */
@@ -60,6 +94,8 @@ export interface ChannelTurnBridgeDeps {
     args: unknown[],
     yunaWinId: string,
   ) => Promise<IdeChatRpcResp>;
+  /** 交互门转发（可选；存在且接管时不自动拒绝） */
+  relayInteraction?: ChannelInteractionRelay;
   /** 延迟一 tick 执行（规避等待器注册竞态） */
   scheduleTick: (fn: () => void) => void;
   /** 装载超时计时器 */
@@ -152,6 +188,74 @@ export function buildOutboundChunks(
   return chunks.length > 0
     ? [...chunks]
     : [{ type: 'text-delta', textDelta: text }];
+}
+
+/** 提取交互门转发请求（审批取工具名/摘要，提问取首个问题） */
+export function buildInteractionRelayRequest(params: {
+  record: Record<string, unknown>;
+  type: ChannelInteractionEventType;
+  chatId: string;
+}): ChannelInteractionRelayRequest {
+  const { record, type, chatId } = params;
+  if (type === 'tool_approval_request') {
+    const approvalId = readText(record, 'approvalId');
+    const toolName = readText(record, 'toolName');
+    const summary =
+      readText(record, 'detail') ||
+      readText(record, 'command') ||
+      readText(record, 'path');
+    return {
+      type: 'tool_approval',
+      chatId,
+      ...(approvalId ? { approvalId } : {}),
+      ...(toolName ? { toolName } : {}),
+      ...(summary ? { summary } : {}),
+    };
+  }
+  if (type === 'user_input_request') {
+    const requestId = readInteractionRequestId(record);
+    const request = asRecord(record.request);
+    const rawQuestions = request ? request.questions : undefined;
+    const first = Array.isArray(rawQuestions) ? asRecord(rawQuestions[0]) : null;
+    const question = first ? readText(first, 'question') : readText(record, 'question');
+    const questionId = first ? readText(first, 'id') : '';
+    return {
+      type: 'user_input',
+      chatId,
+      ...(requestId ? { requestId } : {}),
+      ...(question ? { question } : {}),
+      ...(questionId ? { questionId } : {}),
+    };
+  }
+  const requestId = readText(record, 'requestId');
+  const questionRecord = asRecord(record.question);
+  const question = questionRecord
+    ? readText(questionRecord, 'text')
+    : readText(record, 'question');
+  return {
+    type: 'plan_question',
+    chatId,
+    ...(requestId ? { requestId } : {}),
+    ...(question ? { question } : {}),
+  };
+}
+
+/** 构造默认交互门转发：仅 OneBot 渠道且适配器声明转发能力时生效 */
+export function createChannelInteractionRelay(): ChannelInteractionRelay {
+  return async (request, adapter) => {
+    if (adapter.channelType !== 'onebot') {
+      return false;
+    }
+    const capable = adapter as ChannelAdapter & ChannelInteractionRelayAdapter;
+    if (typeof capable.relayApprovalInteraction !== 'function') {
+      return false;
+    }
+    try {
+      return await capable.relayApprovalInteraction(request);
+    } catch {
+      return false;
+    }
+  };
 }
 
 /** 自动拒绝交互门（延迟一 tick 由调用方负责） */

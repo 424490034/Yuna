@@ -34,6 +34,8 @@ export interface OneBotConfig {
   ownerIds: string[];
   // info 管理员 QQ 号列表
   adminIds: string[];
+  // info 是否开启审批/提问卡片转发（默认关闭）
+  approvalRelayEnabled: boolean;
   // info 是否开启语音转文字入站（默认关闭）
   voiceInputEnabled: boolean;
   // info 本地 STT 档位（默认 base）
