@@ -2421,6 +2421,11 @@ export const messagesEn: Record<string, string> = {
   'settings.bots.platform.qq.description': 'Works well for QQ groups and direct messages.',
   'settings.bots.platform.qq.addHint': 'Good for communities and interest groups.',
   'settings.bots.platform.qq.tip': 'Requires the open-platform App ID and Client Secret.',
+  'settings.bots.platform.onebot.label': 'QQ (OneBot)',
+  'settings.bots.platform.onebot.description':
+    'Connect QQ conversations through a OneBot implementation over reverse WebSocket (advanced).',
+  'settings.bots.platform.onebot.addHint': 'Advanced: NapCat-style client, no official credentials needed.',
+  'settings.bots.platform.onebot.tip': 'No required credentials; confirm the third-party protocol risk first.',
   'settings.bots.platform.wechat.label': 'WeChat',
   'settings.bots.platform.wechat.description': 'Connect a personal WeChat account by scanning a QR code.',
   'settings.bots.platform.wechat.addHint': 'Great for a personal assistant on the go.',
@@ -2466,6 +2471,40 @@ export const messagesEn: Record<string, string> = {
   'settings.bots.telegram.policy.directHint': 'More proactive, but noisier',
   'settings.bots.discord.requireMention': 'Require mentions in guild channels',
   'settings.bots.feishu.streamingCard': 'Use streaming cards (CardKit) for real-time typewriter effect',
+  // ===== bots OneBot advanced bridge =====
+  'settings.bots.onebot.advancedEntry': 'Advanced (OneBot bridge)',
+  'settings.bots.onebot.entryHint':
+    'Connect a personal QQ account via a OneBot implementation such as NapCat — no open-platform credentials required. Review the third-party protocol risks first.',
+  'settings.bots.onebot.configTitle': 'OneBot bridge settings',
+  'settings.bots.onebot.modeLabel': 'Connection mode',
+  'settings.bots.onebot.modeOfficial': 'Mode A (official platform)',
+  'settings.bots.onebot.modeBridge': 'Mode B (OneBot bridge)',
+  'settings.bots.onebot.configHint':
+    'Mode B bridges through a local reverse WS; the official App ID / Client Secret is no longer required.',
+  'settings.bots.onebot.riskTitle': 'OneBot bridge risk notice',
+  'settings.bots.onebot.riskBody':
+    'The OneBot bridge relies on third-party protocol implementations such as NapCat to access the QQ message channel in an unofficial way. This is not an official Tencent open capability: it may violate the QQ user agreement and lead to account restriction, freezing or banning; client updates or platform policy changes may also break the bridge at any time. Avoid important accounts and keep the accessToken and whitelist settings safe. Do not enable this feature if you cannot accept these risks.',
+  'settings.bots.onebot.riskAccept': 'I understand and accept',
+  'settings.bots.onebot.field.port': 'Reverse WS port',
+  'settings.bots.onebot.field.accessToken': 'accessToken (optional)',
+  'settings.bots.onebot.field.allowUsers': 'DM whitelist (QQ IDs, comma separated)',
+  'settings.bots.onebot.field.allowGroups': 'Group whitelist (group IDs, comma separated)',
+  'settings.bots.onebot.field.replyOnlyWhenMentioned': 'Reply in groups only when mentioned',
+  'settings.bots.onebot.field.mentionAliases': 'Mention aliases (comma separated)',
+  'settings.bots.onebot.field.ownerIds': 'Owner QQ IDs (comma separated)',
+  'settings.bots.onebot.field.adminIds': 'Admin QQ IDs (comma separated)',
+  'settings.bots.onebot.field.listPlaceholder': 'Separate multiple entries with commas',
+  'settings.bots.onebot.field.allowListHint': 'Empty means reject all conversations (fail-closed).',
+  'settings.bots.onebot.guide.title': 'Setup guide',
+  'settings.bots.onebot.guide.step1': 'Download and install NapCat (a OneBot implementation).',
+  'settings.bots.onebot.guide.step2': 'Scan to sign in the bot QQ account in the client.',
+  'settings.bots.onebot.guide.step3':
+    'Point the reverse WebSocket to ws://127.0.0.1:{{port}} (matching the port above).',
+  'settings.bots.onebot.guide.step4':
+    'Come back to this panel, save and enable the bot; the runtime badge turns running once connected.',
+  'settings.bots.onebot.guide.openTestChecklist': 'View test checklist (copy path)',
+  'settings.bots.onebot.clipboard.copied': 'Test checklist path copied',
+  'settings.bots.onebot.clipboard.failed': 'Copy failed',
   // ===== bots 渠道日志与扫码 =====
   'bots.log.open': 'Logs',
   'bots.log.title': 'Channel logs',

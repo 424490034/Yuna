@@ -33074,6 +33074,39 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   font-family: inherit;
 }
 
+/* info OneBot 桥接接入向导步骤列表：数字步进 + 说明行（间距/描边均取既有 --void-* 令牌） */
+.ref-settings-onebot-guide {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ref-settings-onebot-guide li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--void-fg-2);
+}
+
+.ref-settings-onebot-guide-step {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  color: var(--void-fg-2);
+  font-size: 11px;
+  line-height: 1;
+}
+
 .ref-settings-bot-chip-btn:disabled {
   cursor: wait;
   opacity: 0.72;
