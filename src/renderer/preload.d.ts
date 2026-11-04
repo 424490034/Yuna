@@ -59,7 +59,8 @@ export interface EdgeWindowBounds {
 }
 
 export type EdgeWindowApi = {
-  openWindow: () => Promise<void>;
+  // info 可选 url：未开窗时作为首个标签页，已开窗时新建标签页打开
+  openWindow: (params?: { url?: string }) => Promise<void>;
   minimizeCurrentWindow: () => Promise<void>;
   toggleMaximizeCurrentWindow: () => Promise<boolean>;
   closeCurrentWindow: () => Promise<void>;

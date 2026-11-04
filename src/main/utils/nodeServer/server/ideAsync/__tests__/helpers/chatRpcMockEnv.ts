@@ -5,9 +5,14 @@
  * 保证 mock 注册早于被测模块求值（jest 模块表按解析路径生效）。
  */
 
+// info 窗口登记种类替身表（chatRpc 建会时按调用方窗口种类登记线程来源表面）
+const mockWindowKindById = new Map<string, string>();
+
 jest.mock('../../../../../aiRuntime/ide/chat/ideChatService', () => ({
   ATTACHMENT_RELPATH_PREFIX: '.yuna/attachments/',
   getAttachmentDir: jest.fn(() => '/tmp/feature-envelope-bypass-attachments'),
+  // info 线程来源表面登记（Edge 浏览器会话跨轮保持来源）：默认桩
+  setThreadSurfaceOrigin: jest.fn(),
   abortIdeChat: jest.fn(),
   compactHistoryForModelSend: jest.fn(),
   createIdeChatMessageId: jest.fn(() => 'msg-test'),
@@ -100,11 +105,30 @@ jest.mock('../../../../../aiRuntime/ide/chat/diskSkillsCompatCore', () => ({
 
 jest.mock('../../../../../routerWin/ide/yunaAppWindow', () => ({
   getYunaWindowById: jest.fn(() => null),
+  getYunaWindowKindById: jest.fn((id: string) => mockWindowKindById.get(id) ?? null),
   getYunaWindowSurfaceById: jest.fn(() => null),
   focusYunaWindowById: jest.fn(async () => false),
   createAsyncEditorWindow: jest.fn(() => 'created'),
   resolveYunaWindowHostId: jest.fn(() => null),
   broadcastToYunaWindows: jest.fn(),
 }));
+
+/** 清空窗口种类登记（测试用） */
+export function clearMockWindowKinds(): void {
+  mockWindowKindById.clear();
+}
+
+/**
+ * 设置窗口登记种类（测试用：chatRpc 建会按调用方窗口种类登记线程来源表面）
+ * @param winId 窗口 id
+ * @param kind 登记种类；null 表示清除
+ */
+export function setMockWindowKind(winId: string, kind: string | null): void {
+  if (kind) {
+    mockWindowKindById.set(winId, kind);
+    return;
+  }
+  mockWindowKindById.delete(winId);
+}
 
 export {};

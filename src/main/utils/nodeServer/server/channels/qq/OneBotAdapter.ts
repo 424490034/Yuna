@@ -24,6 +24,9 @@ import {
   type ApprovalBridge,
 } from './onebot/onebotApprovalBridge';
 import { parseCommand } from './onebot/onebotApprovalBridgeCore';
+import { maybeHandleGroupAdminCommand } from './onebot/onebotGroupAdminCommands';
+import { parseGroupAdminCommand } from './onebot/onebotGroupAdminCore';
+import { resolveOneBotRole } from './onebot/onebotFeatureGateCore';
 import type { ChannelInteractionRelayRequest } from '../channelTurnBridgeCore';
 import { buildChannelThreadWindowId } from '../threads/channelThreadCore';
 import { splitOutboundMessage as splitOutboundText } from './onebot/onebotMessageSplit';
@@ -333,6 +336,10 @@ export class OneBotAdapter extends ChannelAdapter {
     if (await this.maybeHandleApprovalReply(inbound)) {
       return;
     }
+    // info 群管命令优先拦截，命中后不再进入统一入站与模型轮次
+    if (await this.maybeHandleGroupAdminCommand(inbound)) {
+      return;
+    }
     // info /找 命令优先拦截，命中后不再进入统一入站与模型轮次
     if (await this.maybeHandleHistoryFind(inbound)) {
       return;
@@ -495,13 +502,49 @@ export class OneBotAdapter extends ChannelAdapter {
     if (this.onebotConfig?.replyOnlyWhenMentioned === false) {
       return false;
     }
+    const text = extractPlainText(frame);
+    // info 群管命令属于显式指令，未 @ 也应放行
+    if (
+      this.onebotConfig?.groupAdminEnabled === true &&
+      parseGroupAdminCommand(text) !== null
+    ) {
+      return true;
+    }
     if (this.onebotConfig?.approvalRelayEnabled !== true || !this.approvalBridge) {
       return false;
     }
-    if (parseCommand(extractPlainText(frame)) === null) {
+    if (parseCommand(text) === null) {
       return false;
     }
     return this.approvalBridge.hasPending(chatId);
+  }
+
+  // info 群管命令：命中后执行 OneBot action 并回复结果
+  private async maybeHandleGroupAdminCommand(inbound: InboundMessage): Promise<boolean> {
+    if (!this.onebotConfig || !this.config) {
+      return false;
+    }
+    const chatId = inbound.externalChatId;
+    if (!chatId.startsWith('group:')) {
+      return false;
+    }
+    const groupId = Number.parseInt(chatId.slice('group:'.length), 10);
+    if (!Number.isFinite(groupId)) {
+      return false;
+    }
+    return maybeHandleGroupAdminCommand({
+      text: this.inboundText(inbound),
+      chatId,
+      groupId,
+      userId: inbound.externalUserId,
+      role: resolveOneBotRole(this.onebotConfig, inbound.externalUserId),
+      config: this.onebotConfig,
+      deps: {
+        sendAction: (action, params) => this.requireServer().sendAction(action, params),
+        reply: (id, text) => this.replyText(id, text),
+        now: () => this.clock(),
+      },
+    });
   }
 
   // info 入站先解析审批/提问回复，命中则回复确认并停止分发

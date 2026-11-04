@@ -30,6 +30,7 @@ import {
   toggleMaximizeCurrentEdgeBrowserWin,
   type EdgeWindowBounds,
 } from '../utils/routerWin/edge/win';
+import { getYunaWindowIdByWebContentsId } from '../utils/routerWin/ide/yunaAppWindow';
 import {
   closeCurrentTerminalIntegrationWin,
   getCurrentTerminalIntegrationWinBounds,
@@ -336,10 +337,18 @@ export function registerIpcRendererEvent(mainWindow: BrowserWindow) {
     app.exit();
   });
 
-  /** 打开新的 Edge 浏览器窗口 */
-  ipcMainHandle(IpcMainKey.EdgeWindowOpen, async () => {
-    openEdgeBrowserWin();
-  });
+  /** 打开新的 Edge 浏览器窗口（可携带初始 URL；调用方窗口作为宿主归属） */
+  ipcMainHandle(
+    IpcMainKey.EdgeWindowOpen,
+    async (event, params?: { url?: string }) => {
+      // info 调用方窗口身份：登记后 AI 侧栏可按宿主反查；未登记时不传（Edge 窗口自成一档）
+      const hostYunaWinId = getYunaWindowIdByWebContentsId(event.sender.id);
+      openEdgeBrowserWin({
+        ...(params?.url ? { url: params.url } : {}),
+        ...(hostYunaWinId ? { hostYunaWinId } : {}),
+      });
+    },
+  );
 
   /** 最小化当前 Edge 浏览器窗口 */
   ipcMainHandle(IpcMainKey.EdgeWindowMinimize, async (event) => {

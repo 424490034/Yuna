@@ -16,6 +16,63 @@ export interface OneBotQuietHoursRange {
 // info 安静时段出站策略：提示或静默
 export type OneBotQuietHoursMode = 'notice' | 'silent';
 
+// info 群管子项开关
+export interface OneBotGroupAdminItems {
+  // info 禁言
+  mute: boolean;
+  // info 解除禁言
+  unmute: boolean;
+  // info 踢人
+  kick: boolean;
+  // info 清屏
+  clear: boolean;
+  // info 群公告
+  notice: boolean;
+  // info 设置精华
+  essence: boolean;
+  // info 设置群名片
+  card: boolean;
+  // info 设置头衔
+  title: boolean;
+  // info 设置管理员
+  setAdmin: boolean;
+  // info 撤销管理员
+  unsetAdmin: boolean;
+}
+
+// info 运营玩法子项开关
+export interface OneBotOperationItems {
+  // info 签到
+  checkin: boolean;
+  // info 积分
+  points: boolean;
+  // info 运势抽签
+  fortune: boolean;
+  // info 骰子
+  dice: boolean;
+  // info 成语接龙
+  idiom: boolean;
+  // info 投票
+  poll: boolean;
+  // info 群待办
+  todo: boolean;
+  // info 活跃榜
+  leaderboard: boolean;
+  // info 定时提醒
+  reminder: boolean;
+  // info 定时播报
+  broadcast: boolean;
+  // info 入站 webhook
+  webhook: boolean;
+  // info 入群审批
+  joinApproval: boolean;
+  // info 群日报
+  dailyReport: boolean;
+}
+
+// info agent 工具最低角色
+export type OneBotAgentToolRole = 'guest' | 'member' | 'admin' | 'owner';
+
 // info OneBot 桥接配置（落 ChannelConfig.custom.onebot_config JSON）
 export interface OneBotConfig {
   // info 反向 WS 监听端口
@@ -70,6 +127,22 @@ export interface OneBotConfig {
   quietHoursRange: OneBotQuietHoursRange;
   // info 安静时段出站策略（默认提示）
   quietHoursMode: OneBotQuietHoursMode;
+  // info 群管总开关（默认关闭）
+  groupAdminEnabled?: boolean;
+  // info 群管子项（缺省全部关闭）
+  groupAdminItems?: Partial<OneBotGroupAdminItems>;
+  // info 运营玩法总开关（默认关闭）
+  operationsEnabled?: boolean;
+  // info 玩法子项（缺省全部关闭）
+  operationItems?: Partial<OneBotOperationItems>;
+  // info 省 token 唤醒（默认关闭）
+  tokenSavingEnabled?: boolean;
+  // info 省 token 评分阈值（默认 40）
+  tokenSavingThreshold?: number;
+  // info agent 工具集开关（默认关闭）
+  agentToolsEnabled?: boolean;
+  // info agent 工具最低角色（默认 guest 只读）
+  agentToolsRoleAccess?: OneBotAgentToolRole;
 }
 
 // info 默认端口

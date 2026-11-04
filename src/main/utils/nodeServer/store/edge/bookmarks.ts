@@ -5,7 +5,7 @@ import type {
   BookmarkLinkNode,
   BookmarkNode,
   BookmarkStore,
-} from '../../../../../renderer/src/features/edge/types';
+} from '../../../../../renderer/src/features/edgeElectron/types';
 import type {
   EdgeBookmarkImportNode,
   EdgeBookmarkImportResult,

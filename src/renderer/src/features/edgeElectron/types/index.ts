@@ -322,3 +322,9 @@ export interface EdgeHistoryGroup<TItem = unknown> {
   /** 分组记录 */
   items: TItem[];
 }
+
+/** Edge Electron 页面键 */
+export enum EdgeElectronPageKey {
+  Browser = 'browser',
+  Settings = 'settings',
+}

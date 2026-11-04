@@ -186,7 +186,7 @@ describe('旧内核适配器共用 helper', () => {
     const files = [
       'src/renderer/src/features/videoDesktop/components/WallpaperAiDrawer/index.tsx',
       'src/renderer/src/features/terminal/shared/components/TerminalAiDrawer/index.tsx',
-      'src/renderer/src/features/edge/components/AiSidebar/EdgeChatPanel.tsx',
+      'src/renderer/src/features/edgeElectron/components/AiSidebar/EdgeChatPanel.tsx',
     ];
 
     for (const file of files) {

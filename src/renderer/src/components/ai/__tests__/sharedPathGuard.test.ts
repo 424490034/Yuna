@@ -19,7 +19,7 @@ const BASE_DIR = path.join(RENDERER_SRC, 'components', 'ai', 'base');
 const LONG_TERM_ROOTS = [
   'src/renderer/src/features/ai/pages',
   'src/renderer/src/features/ai/yunaPanel',
-  'src/renderer/src/features/edge/components/AiSidebar',
+  'src/renderer/src/features/edgeElectron/components/AiSidebar',
   'src/renderer/src/features/terminal/shared/components/TerminalAiDrawer',
   'src/renderer/src/features/videoDesktop/components/WallpaperAiDrawer',
 ] as const;

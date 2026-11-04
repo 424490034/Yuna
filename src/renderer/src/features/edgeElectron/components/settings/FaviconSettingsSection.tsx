@@ -14,10 +14,10 @@ import type {
   EdgeFaviconBatchProgressEvent,
   EdgeFaviconStatsResponse,
 } from '../../../../../../main/utils/nodeServer/types/edge/faviconCache';
-import { FaviconEventName } from '../../../../features/edge/consts/favicon';
+import { FaviconEventName } from '../../consts/favicon';
 import { useSocketContext } from '../../../../providers/socket';
-import type { FaviconBatchProgress } from '../../../../features/edge/types/faviconBatch';
-import { collectBookmarkUrls } from '../../../../features/edge/utils/faviconSync';
+import type { FaviconBatchProgress } from '../../types/faviconBatch';
+import { collectBookmarkUrls } from '../../utils/faviconSync';
 import { FaviconStatsCard } from './components/FaviconStatsCard';
 import { FaviconCleanupCard } from './components/FaviconCleanupCard';
 import { FaviconBatchCard } from './components/FaviconBatchCard';

@@ -3,7 +3,7 @@ import type { ChangeEvent } from 'react';
 import styled from 'styled-components';
 import { Color } from '../../../../styles/Color';
 import { FontSize } from '../../../../styles/FontSize';
-import { processUrl } from '../../../edge/utils/urlUtils';
+import { processUrl } from '../../utils/urlUtils';
 import { SettingsCard } from './SettingsCard';
 import { SettingsRow } from './SettingsRow';
 import type { SettingsSectionProps } from './types';

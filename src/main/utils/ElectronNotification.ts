@@ -9,8 +9,12 @@ import { extname } from 'node:path';
 import { RESOURCES_PATH_ICON } from '../config/config';
 import { dynamicLogCreate } from './logger';
 
-/** 通知模块日志器（通知失败必须留痕，禁止静默吞错） */
-const logger = dynamicLogCreate('ElectronNotification');
+/** 通知模块日志器（惰性创建：模块加载期不强制消费方提供 logger 完整实现） */
+let logger: ReturnType<typeof dynamicLogCreate> | null = null;
+
+/** 获取通知日志器（首次使用时创建，通知失败必须留痕，禁止静默吞错） */
+const getLogger = (): ReturnType<typeof dynamicLogCreate> =>
+  (logger ??= dynamicLogCreate('ElectronNotification'));
 
 export function sendNotification({
   title,
@@ -80,7 +84,7 @@ export function winNotification({
     });
   } catch (error) {
     // info 通知失败仅记录日志，不影响业务主链路（窗口/屏幕 API 异常场景）
-    logger.warn('[winNotification] 通知窗展示失败', error as Error);
+getLogger().warn('[winNotification] 通知窗展示失败', error as Error);
   }
 }
 
@@ -252,7 +256,7 @@ function resolveIconDataUrl(iconPath: string): string {
     dataUrl = `data:${mime};base64,${readFileSync(iconPath).toString('base64')}`;
   } catch (error) {
     // info 图标缺失不阻断通知：返回空串由页面隐藏图标列
-    logger.warn('[winNotification] 图标读取失败，通知降级为无图标', error as Error);
+getLogger().warn('[winNotification] 图标读取失败，通知降级为无图标', error as Error);
   }
   iconDataUrlCache.set(iconPath, dataUrl);
   return dataUrl;

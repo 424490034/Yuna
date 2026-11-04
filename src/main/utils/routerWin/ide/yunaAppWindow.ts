@@ -51,8 +51,13 @@ import {
 /** async 独立窗口 surface 类型（URL 参数取值） */
 export type YunaWindowSurface = 'agent' | 'editor' | 'browser';
 
-/** async 独立窗口种类 */
-export type YunaWindowKind = 'host' | 'layout' | 'browser' | 'terminal';
+/** async 独立窗口种类（edgeBrowser：Edge 独立浏览器窗口，自身为页面宿主） */
+export type YunaWindowKind =
+  | 'host'
+  | 'layout'
+  | 'browser'
+  | 'terminal'
+  | 'edgeBrowser';
 
 /** async 窗口注册表条目 */
 interface YunaWindowEntry {
@@ -398,6 +403,55 @@ export const registerYunaPlatformWindow = (
   return { yunaWinId, url: withYunaWinIdParam(baseUrl, yunaWinId) };
 };
 
+/**
+ * 登记 Edge 独立浏览器窗口为 yuna 窗口
+ * 与平台窗口的差异：宿主归属跟随调用方窗口（hostYunaWinId），使 AI 侧栏能反查到"谁打开了它"；
+ * 同时进入 childIdsByHost 索引，可按 (调用方, 'edgeBrowser') 定位该窗口
+ * @param win Edge 浏览器窗口
+ * @param hostYunaWinId 调用方窗口 id（缺失/未知时退化为自身）
+ * @param baseUrl 页面基础地址
+ */
+export const registerYunaEdgeBrowserWindow = (
+  win: BrowserWindow,
+  hostYunaWinId: string | undefined,
+  baseUrl: string,
+): YunaPlatformWindowBinding => {
+  // info 幂等：同一窗口已登记时复用身份与地址
+  const existing = platformWindowIds.get(win);
+  if (existing) {
+    return { yunaWinId: existing, url: withYunaWinIdParam(baseUrl, existing) };
+  }
+  const yunaWinId = randomUUID();
+  // info 宿主归属：调用方窗口存活时挂在它名下，否则自成一档避免悬空引用
+  const hostEntry =
+    hostYunaWinId && entriesByYunaId.has(hostYunaWinId)
+      ? entriesByYunaId.get(hostYunaWinId)
+      : undefined;
+  const resolvedHost =
+    hostEntry && !hostEntry.win.isDestroyed() ? hostEntry.yunaWinId : yunaWinId;
+  entriesByYunaId.set(yunaWinId, {
+    win,
+    yunaWinId,
+    kind: 'edgeBrowser',
+    surface: null,
+    hostYunaWinId: resolvedHost,
+  });
+  platformWindowIds.set(win, yunaWinId);
+  if (resolvedHost !== yunaWinId) {
+    bindChildToHost(resolvedHost, 'edgeBrowser', yunaWinId);
+  }
+  ensureMediaPermissionPolicy(win);
+  win.once('closed', () => {
+    platformWindowIds.delete(win);
+    entriesByYunaId.delete(yunaWinId);
+    childIdsByHost.delete(yunaWinId);
+    if (resolvedHost !== yunaWinId) {
+      childIdsByHost.get(resolvedHost)?.delete('edgeBrowser');
+    }
+  });
+  return { yunaWinId, url: withYunaWinIdParam(baseUrl, yunaWinId) };
+};
+
 /** 在加载地址上追加 yunaWinId（保留既有 query，例如终端窗口的 hashRouter） */
 const withYunaWinIdParam = (baseUrl: string, yunaWinId: string): string => {
   const url = new URL(baseUrl);
@@ -736,6 +790,10 @@ export const getYunaWindowById = (yunaWinId: string): BrowserWindow | null => {
 export const getYunaWindowSurfaceById = (yunaWinId: string): YunaWindowSurface | null =>
   entriesByYunaId.get(yunaWinId)?.surface ?? null;
 
+/** 按 yunaWinId 查询窗口种类（未登记/已关闭返回 null，供调用方判定会话来源） */
+export const getYunaWindowKindById = (yunaWinId: string): YunaWindowKind | null =>
+  entriesByYunaId.get(yunaWinId)?.kind ?? null;
+
 /** IDE 打开参数推送通道（Dock 拖放与跨窗口打开文件共用；渲染层 subscribeIdeOpenParams 消费） */
 export const YUNA_IDE_OPEN_PARAMS_CHANNEL = IpcMainKey.IdeWindowOpenParams;
 
@@ -758,6 +816,21 @@ export const focusYunaWindowById = async (
     });
   }
   return true;
+};
+
+/** 按 webContents id 反查已登记窗口的 yunaWinId（调用方身份解析；未登记返回 null） */
+export const getYunaWindowIdByWebContentsId = (
+  webContentsId: number,
+): string | null => {
+  for (const entry of entriesByYunaId.values()) {
+    if (entry.win.isDestroyed()) {
+      continue;
+    }
+    if (entry.win.webContents.id === webContentsId) {
+      return entry.yunaWinId;
+    }
+  }
+  return null;
 };
 
 /** 按 yunaWinId 解析其宿主窗口 id（host 窗口返回自身 id，未知返回 null） */

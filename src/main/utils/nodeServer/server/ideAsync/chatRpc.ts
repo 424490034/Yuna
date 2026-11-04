@@ -63,6 +63,7 @@ import {
   readAgentSettingsSnapshot,
   resumeSubagentFromInit,
   runBtwQuestion,
+  setThreadSurfaceOrigin,
 } from '../../../aiRuntime/ide/chat/ideChatService';
 // info 线程删除联动清理该线程调试会话（含 pending 断点）
 import { disposeDapSession } from '../../../aiRuntime/ide/dap/dapToolSession';
@@ -466,7 +467,10 @@ import {
   diffThreadMessageChanges,
 } from '../../../aiRuntime/ide/chat/chatPersistCore';
 // info 跨窗口广播（标题升级后通知全部 async 窗口刷新）
-import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
+import {
+  broadcastToYunaWindows,
+  getYunaWindowKindById,
+} from '../../../routerWin/ide/yunaAppWindow';
 // info 侧栏线程摘要（签名指纹 + LRU 缓存 + diff 统计 + 副标题提取）
 import {
   isTimestampToday,
@@ -606,6 +610,8 @@ interface IdeChatThread {
   modelId?: string;
   /** 线程归属工作区根（按工作区 scope 存取线程；null=无工作区时段创建） */
   workspaceRoot?: string | null;
+  /** 线程来源表面（edgeBrowser=Edge 独立浏览器窗口会话；窗口关闭后仍按该来源分流动作） */
+  originKind?: 'edgeBrowser';
 }
 
 /** 消息记录（形状与渲染层 ChatMessage 契约一致；parts 承载图片/文件引用元数据，blocks 承载落库引用块） */
@@ -4403,6 +4409,12 @@ function dispatchTurn(
   }
   const snapshot = readSnapshot();
   const history = snapshot.messages[threadId] ?? [];
+  // info 线程来源回填：持久化来源为 Edge 浏览器时同步运行时登记，
+  // info 保证 Edge 窗口关闭后的新一轮仍按 Edge 分流（不回落内置浏览器）
+  const threadRecord = snapshot.threads.find((thread) => thread.id === threadId);
+  if (threadRecord?.originKind === 'edgeBrowser') {
+    setThreadSurfaceOrigin(threadId, 'edgeBrowser');
+  }
   // info 智能体身份仅 app 域生效：非 app 域剥离 agent 字段，避免 terminal/browser 激活 Agent 配置
   const agentFeatureActive = featureTurn?.featureType === 'app';
   const featureContext = featureTurn?.featureContext ? { ...featureTurn.featureContext } : undefined;
@@ -6707,6 +6719,9 @@ async function dispatchChatRpcAction(
       }
       const snapshot = readSnapshot();
       const now = Date.now();
+      // info 来源表面取调用方窗口种类：Edge 独立浏览器窗口发起的线程固定登记来源，窗口事后关闭仍按 Edge 分流
+      const originKind =
+        getYunaWindowKindById(yunaWinId) === 'edgeBrowser' ? ('edgeBrowser' as const) : undefined;
       const thread: IdeChatThread = {
         id: `thread-${now}-${randomUUID().slice(0, 6)}`,
         title: DEFAULT_THREAD_TITLE,
@@ -6715,9 +6730,12 @@ async function dispatchChatRpcAction(
         previewCount: 0,
         hasUserMessages: false,
         workspaceRoot: identityKeyForExplicitRoot(scopeRoot),
+        ...(originKind ? { originKind } : {}),
       };
       snapshot.threads.unshift(thread);
       writeSnapshot(snapshot);
+      // info 运行时同步登记（同一进程内后续轮次直接可用；持久化字段供重启后回填）
+      setThreadSurfaceOrigin(thread.id, originKind ?? null);
       return { ok: true, id: thread.id, title: thread.title };
     }
     // info 重命名线程（手动命名锁定自动命名）
@@ -6838,6 +6856,8 @@ async function dispatchChatRpcAction(
       // info 联动移除子代理任务注册表条目：残留任务会被 persistSubAgentTasks 重新写回快照，
       // 重启后被 restoreSubAgentRegistry 复活（僵尸任务）
       removeSubAgentTasksForThread(threadId);
+      // info 清除线程来源登记：线程已删除，避免同名 id 复用时串用旧来源
+      setThreadSurfaceOrigin(threadId, null);
       // info 联动清理后台任务与待投递 follow-up：abortIdeChat 已取消 job，此处补投递队列（防已删线程复活轮次）
       dropFollowUpsForThread(threadId);
       // info 清理各窗口指向被删线程的焦点（回退到同工作区列表首个）

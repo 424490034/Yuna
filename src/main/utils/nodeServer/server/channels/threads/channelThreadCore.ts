@@ -103,12 +103,6 @@ export function resolveChannelThreadChatKind(
     case 'telegram':
       // info Telegram 群组 chatId 为负数，私聊为正数
       return chatId.startsWith('-') ? 'group' : 'direct';
-    case 'slack':
-      // info Slack D 前缀为私聊频道，C/G 前缀为群组或公开频道
-      if (chatId.startsWith('D')) {
-        return 'direct';
-      }
-      return chatId.startsWith('C') || chatId.startsWith('G') ? 'group' : 'channel';
     case 'wechat':
       return 'direct';
     case 'feishu':
@@ -117,7 +111,6 @@ export function resolveChannelThreadChatKind(
         return 'direct';
       }
       return chatId.startsWith('oc_') ? 'group' : 'channel';
-    case 'discord':
     case 'qq':
       return 'channel';
     case 'onebot':

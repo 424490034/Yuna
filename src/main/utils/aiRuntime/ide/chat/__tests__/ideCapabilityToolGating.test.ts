@@ -45,8 +45,11 @@ jest.mock('../usageStatsService', () => ({
   recordAgentLineDelta: jest.fn(),
 }));
 // info 切断 yunaAppWindow → main.ts → bootstrapUserData 启动链（app.setPath 副作用）
+const mockWindowKindById = new Map<string, string>();
 jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
   getYunaWindowById: () => null,
+  // info 会话来源判定（Edge 独立浏览器宿主）：默认非 Edge 窗口
+  getYunaWindowKindById: (id: string) => mockWindowKindById.get(id) ?? null,
   resolveYunaWindowHostId: () => 'host-test',
 }));
 
@@ -85,7 +88,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { buildIdeToolSet } from '../ideChatService';
+import { buildIdeToolSet, setThreadSurfaceOrigin } from '../ideChatService';
 import { IDE_READONLY_MODE_STRIP_TOOLS } from '../chatModeCore';
 import { IdeToolRpcError } from '../../../../ai/tools/ide/clientTypes';
 
@@ -305,6 +308,46 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
     mockWorkerCalls.length = 0;
     mockWorkerCallImpl = async () => ({ content: [{ type: 'text', text: 'worker-ok' }] });
     mockNotifyRejection.mockClear();
+    mockWindowKindById.clear();
+    // info 线程来源登记跨用例清零（避免来源判定串用）
+    setThreadSurfaceOrigin('thread-capability', null);
+  });
+
+  it('Edge 独立浏览器宿主：移除 playwright 工具且保留内置 browser_control', async () => {
+    mockWindowKindById.set('win-test', 'edgeBrowser');
+    const set = (await buildIdeToolSet(
+      workspaceRoot,
+      'thread-capability',
+      makeInteraction('none'),
+    )) as Record<string, unknown>;
+    expect(set['playwright']).toBeUndefined();
+    expect(set['browser_control']).toBeDefined();
+  });
+
+  it('Edge 窗口已关闭：线程来源登记仍走 Edge 分流并诚实报错（不回落内置浏览器）', async () => {
+    // info 模拟会话由 Edge 窗口建立（窗口登记在），随后窗口关闭（登记移除）
+    mockWindowKindById.set('win-test', 'edgeBrowser');
+    const before = (await buildIdeToolSet(
+      workspaceRoot,
+      'thread-capability',
+      makeInteraction('none'),
+    )) as Record<string, unknown>;
+    expect(before['playwright']).toBeUndefined();
+    setThreadSurfaceOrigin('thread-capability', 'edgeBrowser');
+    mockWindowKindById.clear();
+    const after = (await buildIdeToolSet(
+      workspaceRoot,
+      'thread-capability',
+      makeInteraction('none'),
+    )) as Record<string, unknown>;
+    // info playwright 依旧按 Edge 宿主移除
+    expect(after['playwright']).toBeUndefined();
+    // info browser_control 动作诚实失败，且不触发内置浏览器链路
+    const tool = after['browser_control'] as {
+      execute: (input: unknown) => Promise<string>;
+    };
+    const result = await tool.execute({ action: 'getState' });
+    expect(result).toContain('edge-browser-window-closed');
   });
 
   it('执行类动作被权限规则拒绝：返回可读错误且不落到 worker', async () => {
