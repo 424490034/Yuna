@@ -20,6 +20,14 @@ export type AtMenuItem = {
 	category?: 'model' | 'role';
 };
 
+/** 静态提及定义（视觉 tag 与 wire token 的唯一来源：Branch/Browser/Files/电脑操作） */
+export const STATIC_MENTION_DEFS = {
+	branch: { token: '@Branch', label: 'Branch' },
+	browser: { token: '@Browser', label: 'Browser' },
+	files: { token: '@Files', label: 'Files & Folders' },
+	computer: { token: '@电脑操作', label: '电脑操作' },
+} as const;
+
 /** 光标是否在 `@查询词` 片段内（从光标向前找最近的 @，中间无空白） */
 export function getAtMentionRange(value: string, caret: number): { start: number; query: string } | null {
 	if (caret <= 0) {
@@ -113,26 +121,26 @@ export function buildStaticAtMenuItems(opts: {
 	const items: AtMenuItem[] = [
 		{
 			id: 'branch',
-			label: 'Branch',
+			label: STATIC_MENTION_DEFS.branch.label,
 			subtitle: '使用当前分支 diff 作为上下文',
-			insertText: '@Branch',
+			insertText: STATIC_MENTION_DEFS.branch.token,
 			icon: 'branch',
 		},
 		{
 			id: 'browser',
-			label: 'Browser',
+			label: STATIC_MENTION_DEFS.browser.label,
 			// info 外置引擎下不再引用内置浏览器页面，副标题改为外置操作语义
 			subtitle: opts.browserExternal
 				? '使用外置浏览器执行网页操作'
 				: '引用内置浏览器当前页面',
-			insertText: '@Browser',
+			insertText: STATIC_MENTION_DEFS.browser.token,
 			icon: 'browser',
 		},
 		{
 			id: 'files',
-			label: 'Files & Folders',
+			label: STATIC_MENTION_DEFS.files.label,
 			subtitle: opts.workspaceOpen ? '引用工作区路径' : '请先打开工作区',
-			insertText: '@Files',
+			insertText: STATIC_MENTION_DEFS.files.token,
 			icon: 'folder',
 		},
 		{
@@ -168,9 +176,9 @@ export function buildStaticAtMenuItems(opts: {
 	if (opts.computerEnabled) {
 		items.push({
 			id: 'computer',
-			label: '电脑操作',
+			label: STATIC_MENTION_DEFS.computer.label,
 			subtitle: '控制本机桌面（截屏 / 鼠标 / 键盘）',
-			insertText: '@电脑操作',
+			insertText: STATIC_MENTION_DEFS.computer.token,
 			icon: 'computer',
 		});
 	}

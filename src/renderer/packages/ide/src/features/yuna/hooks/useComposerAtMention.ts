@@ -557,12 +557,17 @@ export function useComposerAtMention(
 				closeAtMenu();
 				return;
 			}
-			if (item.id === 'browser' && !browserExternal) {
-				// info @Browser（内置引擎）：查询独立浏览器窗活动标签页，注入页面 url/title 上下文
-				// info 外置引擎跳过该分支：不发内置浏览器 IPC，落入下方默认插入裸 @Browser
+			if (item.id === 'browser') {
+				// info 外置引擎：仅插入 Browser tag，不查询内置浏览器
+				if (browserExternal) {
+					applyStaticTagInsert(root, item.label, item.insertText, h);
+					closeAtMenu();
+					return;
+				}
+				// info 内置引擎：Browser tag + 页面 url/title 上下文（tag 承载 @Browser wire）
 				closeAtMenu();
 				void (async () => {
-					let insert: string;
+					let context: string;
 					try {
 						const resp = (await window.yunaShell?.invoke('browser:getActiveTabInfo')) as
 							| { ok: true; tab?: { url?: string; title?: string } }
@@ -571,13 +576,13 @@ export function useComposerAtMention(
 						const tab = resp?.ok ? resp.tab : undefined;
 						const url = (tab?.url ?? '').trim();
 						const title = (tab?.title ?? '').trim();
-						insert = url
-							? `@Browser ${title ? `「${title}」` : ''}${url} `
-							: '@Browser（内置浏览器未打开页面，请先在浏览器布局中打开一个网页） ';
+						context = url
+							? `${title ? `「${title}」` : ''}${url} `
+							: '（内置浏览器未打开页面，请先在浏览器布局中打开一个网页） ';
 					} catch {
-						insert = '@Browser（无法获取浏览器状态） ';
+						context = '（无法获取浏览器状态） ';
 					}
-					applyStaticMentionInsert(root, insert, h);
+					applyStaticTagInsert(root, item.label, item.insertText, h, context);
 				})();
 				return;
 			}

@@ -12,6 +12,7 @@ import {
 	type ComposerSegment,
 	type SlashCommandToken,
 } from '../utils/composerSegments';
+import { STATIC_MENTION_DEFS } from './composerAtMention';
 import { URL_TOKEN_RE } from './composerUrlToken';
 
 const CHIP_CLASS = 'ref-inline-file-chip';
@@ -20,7 +21,7 @@ export const SKILL_INVOKE_CLASS = 'ref-inline-skill-chip';
 export const KB_BASE_CHIP_CLASS = 'ref-inline-kb-base-chip';
 export const KB_ITEM_CHIP_CLASS = 'ref-inline-kb-item-chip';
 export const MODEL_CHIP_CLASS = 'ref-inline-model-chip';
-/** 静态提及视觉 tag（Branch/Browser/电脑操作；wire 仍为普通文本，仅展示形态 tag 化） */
+/** 静态提及视觉 tag（Branch/Browser/Files/电脑操作；wire 仍为普通文本，仅展示形态 tag 化） */
 export const STATIC_TAG_CLASS = 'ref-inline-static-tag';
 
 /** 芯片图标（模型提及 chip 用，stroke=currentColor 继承 chip 色） */
@@ -655,17 +656,51 @@ export function applyModelMentionChipFromAtMention(
 	insertKnowledgeChipFromAtMention(root, createModelMentionChipElement(segId, selector, name, h), h);
 }
 
-/**
- * 静态提及视觉 tag（Branch/Browser/电脑操作）：展示形态 tag 化，wire 语义不变——
- * 发送文本仍是普通 `@Branch` 等 token，主进程无结构化消费；重发编辑经 wire 解析降级为纯文本。
- */
-export function applyStaticTagInsert(root: HTMLElement, label: string, insertText: string, h: FileChipDomHandlers): void {
+/** 静态提及 tag 元素：展示 label，wire token 存于 dataset（不额外渲染裸 token） */
+function createStaticTagElement(token: string, label: string): HTMLSpanElement {
 	const span = document.createElement('span');
 	span.contentEditable = 'false';
 	span.className = STATIC_TAG_CLASS;
 	span.setAttribute('role', 'presentation');
-	span.title = insertText.trim();
+	span.dataset.voidStaticToken = token;
+	span.title = token;
 	span.textContent = label;
+	return span;
+}
+
+/** 静态提及 token → 展示 label（粘贴还原用；与菜单定义同源） */
+const STATIC_TAG_LABELS: Record<string, string> = Object.fromEntries(
+	Object.values(STATIC_MENTION_DEFS).map((item) => [item.token, item.label])
+);
+
+/**
+ * 静态提及 token 的右边界（避免把 @Branchx / @Files.md / @Branch/feature 误判为 tag）。
+ * 不把 `.` 与 `/` 计入边界，防止邮箱域名、文件路径被拆成 tag。
+ */
+const STATIC_TAG_PASTE_BOUNDARY = '\\s,，。;；:：!?！？、()（）\\[\\]【】"\'“”';
+
+/** 静态提及 token 匹配：左侧必须是行首或非单词/非 @ 字符，右侧必须是边界 */
+function buildStaticTagRegex(): RegExp {
+	const tokenPattern = Object.values(STATIC_MENTION_DEFS)
+		.map((item) => escapeRegExp(item.token))
+		.join('|');
+	return new RegExp(`(^|[^\\w@])(${tokenPattern})(?=$|[${STATIC_TAG_PASTE_BOUNDARY}])`, 'g');
+}
+
+/**
+ * 静态提及视觉 tag（Branch/Browser/Files/电脑操作）：展示形态 tag 化，wire 语义不变——
+ * 发送文本仍是普通 `@Branch` 等 token，主进程无结构化消费；受控写回/粘贴按 token 重建 tag。
+ * @param trailingText 可选上下文文本（如 @Browser 的页面标题/URL），紧跟 tag 后渲染并计入 wire
+ */
+export function applyStaticTagInsert(
+	root: HTMLElement,
+	label: string,
+	insertText: string,
+	h: FileChipDomHandlers,
+	trailingText = ''
+): void {
+	const token = insertText.trim();
+	const span = createStaticTagElement(token, label);
 
 	// info 有 @ 查询范围时替换查询词；无范围（程序化插入）退化为末尾追加
 	const r = findAtMentionDomRange(root);
@@ -675,11 +710,17 @@ export function applyStaticTagInsert(root: HTMLElement, label: string, insertTex
 	} else {
 		root.appendChild(span);
 	}
-	const pad = document.createTextNode(insertText.endsWith(' ') ? insertText : `${insertText} `);
+	const pad = document.createTextNode(' ');
 	span.after(pad);
+	let caretNode: Node = pad;
+	if (trailingText) {
+		const ctx = document.createTextNode(trailingText);
+		pad.after(ctx);
+		caretNode = ctx;
+	}
 	const sel = window.getSelection();
 	const nr = document.createRange();
-	nr.setStartAfter(pad);
+	nr.setStartAfter(caretNode);
 	nr.collapse(true);
 	sel?.removeAllRanges();
 	sel?.addRange(nr);
@@ -929,6 +970,85 @@ export function applyStaticMentionInsert(root: HTMLElement, insertText: string, 
 	h.onStructureChange();
 }
 
+/** 转义正则元字符（静态 token 拼接匹配用） */
+function escapeRegExp(text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * 把纯文本写入父节点：换行转 `<br>`，静态提及 token 还原为视觉 tag。
+ * 返回最后写入的节点（用于光标定位）。
+ */
+function appendTextWithStaticTags(parent: Node, text: string): Node | null {
+	const re = buildStaticTagRegex();
+	let last: Node | null = null;
+	const appendText = (raw: string) => {
+		const lines = raw.replace(/\r\n?/g, '\n').split('\n');
+		for (let i = 0; i < lines.length; i++) {
+			if (i > 0) {
+				last = parent.appendChild(document.createElement('br'));
+			}
+			const line = lines[i]!;
+			if (line.length > 0) {
+				last = parent.appendChild(document.createTextNode(line));
+			}
+		}
+	};
+	let cursor = 0;
+	let match: RegExpExecArray | null;
+	while ((match = re.exec(text))) {
+		const prefix = match[1] ?? '';
+		const token = match[2]!;
+		const tokenIndex = match.index + prefix.length;
+		appendText(text.slice(cursor, tokenIndex));
+		last = parent.appendChild(createStaticTagElement(token, STATIC_TAG_LABELS[token] ?? token));
+		cursor = tokenIndex + token.length;
+	}
+	appendText(text.slice(cursor));
+	return last;
+}
+
+/**
+ * 在光标处插入纯文本，并把可识别的静态提及 token 还原为视觉 tag。
+ * 剪贴板 wire 里只有 `@Branch` / `@Browser` / `@Files` / `@电脑操作` 普通文本，
+ * 粘贴时按边界识别后重建 tag；其余内容保持纯文本。
+ */
+export function insertPlainTextWithStaticTagsAtCaret(root: HTMLElement, text: string): void {
+	const sel = window.getSelection();
+	let target: Range | null = null;
+	if (sel && sel.rangeCount > 0) {
+		const cur = sel.getRangeAt(0);
+		if (root.contains(cur.startContainer)) {
+			target = cur;
+		}
+	}
+	if (!target) {
+		target = document.createRange();
+		target.selectNodeContents(root);
+		target.collapse(false);
+	}
+	target.deleteContents();
+	target.collapse(true);
+
+	const frag = document.createDocumentFragment();
+	const last = appendTextWithStaticTags(frag, text);
+	target.insertNode(frag);
+	root.focus();
+	if (!sel) {
+		return;
+	}
+	const caret = document.createRange();
+	if (last) {
+		caret.setStartAfter(last);
+	} else {
+		caret.selectNodeContents(root);
+		caret.collapse(false);
+	}
+	caret.collapse(true);
+	sel.removeAllRanges();
+	sel.addRange(caret);
+}
+
 function mergeAdjacentTextSeg(segments: ComposerSegment[]): ComposerSegment[] {
 	const m: ComposerSegment[] = [];
 	for (const s of segments) {
@@ -1019,7 +1139,12 @@ export function readSegmentsFromRoot(root: HTMLElement): ComposerSegment[] {
 			return;
 		}
 		if (e.classList.contains(STATIC_TAG_CLASS)) {
-			// info 静态提及视觉 tag：非结构化元素，tag 内文本不进段（wire 语义由紧随文本节点承载）
+			// info 静态提及视觉 tag：展示文本不进段，wire token 由 dataset 承载
+			flush();
+			const token = (e.dataset.voidStaticToken ?? '').trim();
+			if (token) {
+				out.push({ id: newSegmentId(), kind: 'text', text: token });
+			}
 			return;
 		}
 		if (e.classList.contains(CHIP_CLASS) && e.dataset.voidRel) {
@@ -1168,13 +1293,8 @@ export function writeSegmentsToRoot(
 	root.innerHTML = '';
 	for (const s of segments) {
 		if (s.kind === 'text') {
-			const parts = s.text.split('\n');
-			for (let i = 0; i < parts.length; i++) {
-				if (i > 0) {
-					root.appendChild(document.createElement('br'));
-				}
-				root.appendChild(document.createTextNode(parts[i]!));
-			}
+			// info 受控写回时同步还原静态提及 tag，避免草稿/编辑重发退化为裸 token
+			appendTextWithStaticTags(root, s.text);
 		} else if (s.kind === 'command') {
 			root.appendChild(createSlashCommandChipElement(s.id, s.command));
 		} else if (s.kind === 'skill') {

@@ -155,6 +155,8 @@ beforeEach(() => {
 			],
 		},
 		promptTemplates: [],
+		// info 嵌入抽屉沿用全局能力开关；内置浏览器不可用，@Browser 一律按外置语义
+		capabilitySettings: { computerEnabled: true, browserEngine: 'builtin' },
 	} as unknown as ReturnType<typeof useAppShellSettings>);
 	mockedUseWorkspace.mockReturnValue({
 		workspace: null,
@@ -214,6 +216,17 @@ describe('useComposerOverlaysController MCP 接入', () => {
 
 		plusMenu.onToggleKnowledgeBase?.(7);
 		expect(controlled.toggle).toHaveBeenCalledWith(7);
+	});
+
+	// info 嵌入抽屉 @ 菜单：电脑操作跟随全局开关，浏览器一律外置语义（不查询内置浏览器）
+	it('@ 菜单接入电脑操作与外置浏览器', () => {
+		const wrapper = ({ children }: { children: ReactNode }) => <I18nProvider>{children}</I18nProvider>;
+		renderHook(() => useComposerOverlaysController(buildParams()), { wrapper });
+		const lastCall = mockedUseAtMention.mock.calls[mockedUseAtMention.mock.calls.length - 1];
+		const opts = lastCall?.[2];
+
+		expect(opts?.computerEnabled).toBe(true);
+		expect(opts?.browserExternal).toBe(true);
 	});
 
 	// info 未配置可用搜索源时不向菜单下发联网搜索入口

@@ -13,6 +13,7 @@ import {
 	type FileChipDomHandlers,
 	installRichFocusTracking,
 	insertFileChipAtCaret,
+	insertPlainTextWithStaticTagsAtCaret,
 	markRichRootFocused,
 	placeCaretAfterFirstSlashChipElseEnd,
 	readSegmentsFromRoot,
@@ -41,54 +42,6 @@ function plainTextFromClipboardHtml(html: string): string {
 		}
 	});
 	return (doc.body.textContent ?? '').replace(/\u00a0/g, ' ').replace(/\n+$/, '');
-}
-
-/**
- * 在光标处插入纯文本：按行拆成文本节点 + <br>，不携带剪贴板来源样式（外部富文本粘贴清洗）。
- * 选区不在输入框内时退化为追加到内容末尾。
- */
-function insertPlainTextAtCaret(root: HTMLDivElement, text: string): void {
-	const sel = window.getSelection();
-	let target: Range | null = null;
-	if (sel && sel.rangeCount > 0) {
-		const cur = sel.getRangeAt(0);
-		if (root.contains(cur.startContainer)) {
-			target = cur;
-		}
-	}
-	if (!target) {
-		target = document.createRange();
-		target.selectNodeContents(root);
-		target.collapse(false);
-	}
-	target.deleteContents();
-	target.collapse(true);
-	const lines = text.replace(/\r\n?/g, '\n').split('\n');
-	const frag = document.createDocumentFragment();
-	let last: Node | null = null;
-	for (let i = 0; i < lines.length; i++) {
-		if (i > 0) {
-			last = frag.appendChild(document.createElement('br'));
-		}
-		const line = lines[i]!;
-		if (line.length > 0) {
-			last = frag.appendChild(document.createTextNode(line));
-		}
-	}
-	target.insertNode(frag);
-	const caret = document.createRange();
-	if (last) {
-		caret.setStartAfter(last);
-	} else {
-		caret.selectNodeContents(root);
-		caret.collapse(false);
-	}
-	caret.collapse(true);
-	root.focus();
-	if (sel) {
-		sel.removeAllRanges();
-		sel.addRange(caret);
-	}
 }
 
 type Props = {
@@ -293,7 +246,7 @@ export function ComposerRichInput({
 			return;
 		}
 		e.preventDefault();
-		insertPlainTextAtCaret(el, text);
+		insertPlainTextWithStaticTagsAtCaret(el, text);
 		emitFromDom();
 		onRichInput(el);
 		if (onInputHeight) {

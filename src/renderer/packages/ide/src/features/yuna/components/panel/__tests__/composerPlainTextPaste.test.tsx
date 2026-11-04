@@ -92,6 +92,17 @@ it('多行粘贴按换行还原', () => {
 	expect(lastPlainText(onSegmentsChange)).toBe('第一行\n第二行');
 });
 
+/** 静态提及 token 粘贴：还原为视觉 tag，回读 wire 仍为 @token */
+it('粘贴静态提及 token 还原为 tag', () => {
+	const { root, onSegmentsChange } = renderComposer();
+	fireEvent.paste(root, {
+		clipboardData: makeClipboard({ 'text/plain': '@Branch 看下' }),
+	});
+	expect(root.querySelectorAll('.ref-inline-static-tag')).toHaveLength(1);
+	expect(root.textContent).toBe('Branch 看下');
+	expect(lastPlainText(onSegmentsChange)).toBe('@Branch 看下');
+});
+
 /** 仅有 HTML 的剪贴板：剥离标签并保留块级换行，不带尾部空行 */
 it('仅 HTML 剪贴板时剥离标签保留块级换行', () => {
 	const { root, onSegmentsChange } = renderComposer();

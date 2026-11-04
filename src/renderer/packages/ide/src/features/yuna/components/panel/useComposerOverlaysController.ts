@@ -32,7 +32,7 @@ export function useComposerOverlaysController(
 	const { t } = useI18n();
 	// info 片段写回器提升为局部变量，回调依赖精确到 setter
 	const { setComposerSegments, setInlineResendSegments } = params;
-	const { mergedAgentCustomization, promptTemplates } = useAppShellSettings();
+	const { mergedAgentCustomization, promptTemplates, capabilitySettings } = useAppShellSettings();
 	const { workspace, searchFiles } = useAppShellWorkspace();
 	// info 知识库列表与整库选中态（+ 菜单勾选，chip 与发送片段同源）
 	// info 宿主传入受控对象时优先使用；内部 hook 同时停止刷新，避免重复列表请求
@@ -110,6 +110,9 @@ export function useComposerOverlaysController(
 		},
 		onKnowledgeBaseChipAdd: (id) => knowledgeBases.add(id),
 		layoutMode: 'agent',
+		// info 嵌入抽屉沿用全局电脑操作开关；无内置浏览器，@Browser 一律按外置语义
+		computerEnabled: capabilitySettings?.computerEnabled === true,
+		browserExternal: true,
 	});
 	// info 斜杠菜单：内置命令 + 设置中的用户命令/提示词模板 + 技能
 	const sectionLabels = useMemo(
