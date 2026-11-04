@@ -265,6 +265,28 @@ my-rule/
 - 精选索引渲染与图标回退组件测试
 - CDP 实机：大卡区渲染、本地类型列表、图标显示与回退、明暗主题
 
+### 7.4 实施记录（2026-11-03）
+
+**已拍板细节**：
+
+- 精选大卡：各 tab 内、chips 上方渲染；数据为渲染侧静态 JSON（`market/featuredIndex.json`）随包发布，点击「查看」经系统浏览器打开详情链接。
+- 本地类型：市场页新增「本地」tab，与技能/MCP/插件并列；数据来自现有规则/命令存储（扁平 `.yuna/rules`、`.yuna/commands`），仅本地筛选，不参与远程源搜索。
+- 源图标：市场卡片支持 `iconUrl`，加载失败回退名称首字符圆形徽章。
+
+**落地文件**：
+
+- `market/featuredIndex.json` + `marketFeaturedCore.ts` + `MarketFeaturedSection.tsx`
+- `marketLocalCore.ts` + `MarketLocalTab.tsx`
+- `MarketGridCard.tsx`（`iconUrl` + 失败回退）
+- `MarketPanel.tsx`（第四 tab、本地数据入参、页头按钮在本地 tab 隐藏）
+- `SettingsPage.tsx` 透传 `agentCustomization.rules/commands`
+
+**实现取舍与遗留**：
+
+- manifest.json 打包格式已在 7.2 定义；本期按用户决策优先兼容扁平文件，含 manifest 的子目录扫描列为后续增强（不引入孤儿解析器）。
+- 精选索引为人工维护的静态内容，新增条目需发版；后续可改为远程索引 + 本地缓存。
+- 插件市场当前无稳定图标字段，插件卡片继续使用首字符徽章兜底。
+
 ## 八、全量校验与验收基线（贯穿）
 
 - 子代理只做增量检查（改动文件 eslint + 自有 jest）；统筹方最后统一执行全量 typecheck / lint / jest / rules:check

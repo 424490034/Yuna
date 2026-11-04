@@ -526,6 +526,8 @@ export function SettingsPage({
 											setNav('ecosystem');
 										});
 									}}
+									localRules={agentCustomization.rules ?? []}
+									localCommands={agentCustomization.commands ?? []}
 								/>
 							</Suspense>
 						) : null}

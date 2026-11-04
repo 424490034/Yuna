@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { MarketChips, MarketEmpty, MarketGrid, MarketGridCard, MarketGridSkeleton } from './market/MarketGridCard';
 import type { MarketChipOption } from './market/MarketGridCard';
+import { MarketFeaturedSection } from './market/MarketFeaturedSection';
 
 /** npm MCP 包搜索结果条目（与宿主 McpNpmSearch 返回形状一致） */
 interface NpmPackageItem {
@@ -23,6 +24,10 @@ interface NpmPackageItem {
 	fullName: string;
 	/** 命中的 scope */
 	scope: string;
+	/** 来源图标 URL（可选） */
+	iconUrl?: string;
+	/** 兼容后端 icon 字段 */
+	icon?: string;
 }
 
 type Props = {
@@ -162,6 +167,7 @@ export function McpMarketView({ shell, installedNames, onInstalled, keyword }: P
 		<div className="ref-settings-agent-import-box">
 			<p className="ref-settings-agent-section-desc">{t('mcp.market.hint')}</p>
 			{error ? <p className="ref-settings-agent-import-error">{error}</p> : null}
+			<MarketFeaturedSection tab="mcp" shell={shell} />
 			{searching ? (
 				<MarketGridSkeleton />
 			) : (
@@ -179,6 +185,7 @@ export function McpMarketView({ shell, installedNames, onInstalled, keyword }: P
 										name={pkg.name}
 										description={pkg.description}
 										avatarText={pkg.name}
+										iconUrl={pkg.iconUrl || pkg.icon}
 										badges={pkg.version ? [pkg.fullName, `v${pkg.version}`] : [pkg.fullName]}
 										action={
 											<button
