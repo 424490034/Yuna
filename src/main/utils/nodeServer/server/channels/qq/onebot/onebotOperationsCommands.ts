@@ -9,15 +9,24 @@ import type { InboundMessage } from '../../types';
 import type { OneBotConfig } from '../onebot.types';
 import { resolveFeatureAccess } from './onebotFeatureGateCore';
 import {
+  addTodo,
   applyChainStep,
   applyCheckin,
+  buildLeaderboard,
   buildOperationsKey,
+  completeTodo,
+  createPoll,
   formatOperationsDay,
   formatOperationsYesterday,
   parseOperationsCommand,
+  parsePollArgs,
+  parseTodoArgs,
   readPoints,
+  removeTodo,
   rollDice,
   rollFortune,
+  summarizePoll,
+  votePoll,
 } from './onebotOperationsCore';
 import {
   loadOperationsState,
@@ -152,6 +161,130 @@ export async function maybeHandleOperationsCommand(
       await deps.reply(
         message.externalChatId,
         `接龙成功：${result.lastWord}，下一位请以「${tailOf(result.lastWord)}」开头。`,
+      );
+      return true;
+    }
+    case 'poll': {
+      const optionIndex = Number.parseInt(command.args, 10);
+      const current = state.polls[message.externalChatId];
+      if (current && String(optionIndex) === command.args.trim()) {
+        const voted = votePoll(state, {
+          chatId: message.externalChatId,
+          userId: message.externalUserId,
+          optionIndex,
+        });
+        if (!voted.ok) {
+          await deps.reply(
+            message.externalChatId,
+            voted.reason === 'no-poll'
+              ? '当前没有进行中的投票。'
+              : `无效选项，请选择 1 到 ${current.options.length}。`,
+          );
+          return true;
+        }
+        await saveOperationsState(deps.accountId, state, deps.rootDir);
+        const lines = summarizePoll(voted.poll).map(
+          (row) => `${row.index}. ${row.text}（${row.count} 票）`,
+        );
+        await deps.reply(
+          message.externalChatId,
+          `已投给「${voted.poll.options[voted.option - 1]}」。\n${lines.join('\n')}`,
+        );
+        return true;
+      }
+      const parsed = parsePollArgs(command.args);
+      if (!parsed) {
+        await deps.reply(
+          message.externalChatId,
+          '用法：/投票 主题 | 选项1 | 选项2，投票时发送 /投票 序号。',
+        );
+        return true;
+      }
+      const poll = createPoll(state, {
+        chatId: message.externalChatId,
+        title: parsed.title,
+        options: parsed.options,
+        userId: message.externalUserId,
+        now: now(),
+        id: `${message.externalChatId}:${now()}`,
+      });
+      await saveOperationsState(deps.accountId, state, deps.rootDir);
+      const optionLines = poll.options.map(
+        (option, index) => `${index + 1}. ${option}`,
+      );
+      await deps.reply(
+        message.externalChatId,
+        `投票已创建：${poll.title}\n${optionLines.join('\n')}\n发送 /投票 序号 参与。`,
+      );
+      return true;
+    }
+    case 'todo': {
+      const action = parseTodoArgs(command.args);
+      if (!action) {
+        await deps.reply(
+          message.externalChatId,
+          '用法：/待办 添加 内容、/待办 完成 序号、/待办 删除 序号。',
+        );
+        return true;
+      }
+      if (action.action === 'add') {
+        const item = addTodo(state, {
+          chatId: message.externalChatId,
+          text: action.text,
+          userId: message.externalUserId,
+          now: now(),
+          id: `${message.externalChatId}:${now()}`,
+        });
+        await saveOperationsState(deps.accountId, state, deps.rootDir);
+        await deps.reply(message.externalChatId, `已添加待办：${item.text}`);
+        return true;
+      }
+      if (action.action === 'done') {
+        const item = completeTodo(state, message.externalChatId, action.index);
+        if (!item) {
+          await deps.reply(message.externalChatId, '待办序号不存在。');
+          return true;
+        }
+        await saveOperationsState(deps.accountId, state, deps.rootDir);
+        await deps.reply(message.externalChatId, `已完成待办：${item.text}`);
+        return true;
+      }
+      if (action.action === 'remove') {
+        const item = removeTodo(state, message.externalChatId, action.index);
+        if (!item) {
+          await deps.reply(message.externalChatId, '待办序号不存在。');
+          return true;
+        }
+        await saveOperationsState(deps.accountId, state, deps.rootDir);
+        await deps.reply(message.externalChatId, `已删除待办：${item.text}`);
+        return true;
+      }
+      const list = state.todos[message.externalChatId] ?? [];
+      if (list.length === 0) {
+        await deps.reply(message.externalChatId, '当前没有待办。');
+        return true;
+      }
+      const lines = list.map(
+        (item, index) => `${index + 1}. [${item.done ? '已完成' : '未完成'}] ${item.text}`,
+      );
+      await deps.reply(
+        message.externalChatId,
+        `待办列表：\n${lines.join('\n')}`,
+      );
+      return true;
+    }
+    case 'leaderboard': {
+      const entries = buildLeaderboard(state, message.externalChatId, 10);
+      if (entries.length === 0) {
+        await deps.reply(message.externalChatId, '当前还没有活跃积分记录。');
+        return true;
+      }
+      const lines = entries.map(
+        (entry, index) => `${index + 1}. ${entry.userId}：${entry.points} 分`,
+      );
+      await deps.reply(
+        message.externalChatId,
+        `活跃榜：\n${lines.join('\n')}`,
       );
       return true;
     }

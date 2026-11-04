@@ -3,12 +3,21 @@
  */
 
 import {
+  addTodo,
   applyChainStep,
   applyCheckin,
+  buildLeaderboard,
+  completeTodo,
   createEmptyOperationsState,
+  createPoll,
   parseOperationsCommand,
+  parsePollArgs,
+  parseTodoArgs,
+  removeTodo,
   rollDice,
   rollFortune,
+  summarizePoll,
+  votePoll,
 } from '../onebotOperationsCore';
 
 describe('parseOperationsCommand', () => {
@@ -135,5 +144,78 @@ describe('applyChainStep', () => {
       now: 1000 + 11 * 60 * 1000,
     });
     expect(restarted).toEqual({ ok: true, started: true, lastWord: '新开始' });
+  });
+});
+
+describe('投票与待办', () => {
+  it('解析投票主题与选项', () => {
+    expect(parsePollArgs('周末去哪 | 爬山 | 看电影')).toEqual({
+      title: '周末去哪',
+      options: ['爬山', '看电影'],
+    });
+    expect(parsePollArgs('只有主题')).toBeNull();
+  });
+
+  it('创建投票并统计票数', () => {
+    const state = createEmptyOperationsState();
+    const poll = createPoll(state, {
+      chatId: 'group:1',
+      title: '周末去哪',
+      options: ['爬山', '看电影'],
+      userId: 'u1',
+      now: 1000,
+      id: 'p1',
+    });
+    expect(votePoll(state, { chatId: 'group:1', userId: 'u1', optionIndex: 1 })).toMatchObject({
+      ok: true,
+      option: 1,
+    });
+    expect(votePoll(state, { chatId: 'group:1', userId: 'u2', optionIndex: 2 })).toMatchObject({
+      ok: true,
+      option: 2,
+    });
+    expect(votePoll(state, { chatId: 'group:1', userId: 'u3', optionIndex: 3 })).toEqual({
+      ok: false,
+      reason: 'invalid-option',
+    });
+    expect(summarizePoll(poll)).toEqual([
+      { index: 1, text: '爬山', count: 1 },
+      { index: 2, text: '看电影', count: 1 },
+    ]);
+  });
+
+  it('待办添加、完成与删除', () => {
+    const state = createEmptyOperationsState();
+    const item = addTodo(state, {
+      chatId: 'group:1',
+      text: '写周报',
+      userId: 'u1',
+      now: 1000,
+      id: 't1',
+    });
+    expect(item.done).toBe(false);
+    expect(completeTodo(state, 'group:1', 1)?.done).toBe(true);
+    expect(completeTodo(state, 'group:1', 9)).toBeNull();
+    expect(removeTodo(state, 'group:1', 1)?.id).toBe('t1');
+    expect(state.todos['group:1']).toHaveLength(0);
+  });
+
+  it('活跃榜按积分排序且仅统计当前会话', () => {
+    const state = createEmptyOperationsState();
+    state.points['group:1:u1'] = 10;
+    state.points['group:1:u2'] = 30;
+    state.points['group:2:u3'] = 99;
+    expect(buildLeaderboard(state, 'group:1')).toEqual([
+      { userId: 'u2', points: 30 },
+      { userId: 'u1', points: 10 },
+    ]);
+  });
+
+  it('解析待办子命令', () => {
+    expect(parseTodoArgs('')).toEqual({ action: 'list' });
+    expect(parseTodoArgs('添加 写周报')).toEqual({ action: 'add', text: '写周报' });
+    expect(parseTodoArgs('完成 2')).toEqual({ action: 'done', index: 2 });
+    expect(parseTodoArgs('删除 1')).toEqual({ action: 'remove', index: 1 });
+    expect(parseTodoArgs('未知 1')).toBeNull();
   });
 });

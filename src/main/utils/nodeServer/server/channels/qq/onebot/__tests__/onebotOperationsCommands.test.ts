@@ -36,7 +36,15 @@ function makeConfig(patch: Partial<OneBotConfig> = {}): OneBotConfig {
     quietHoursRange: { start: '23:00', end: '08:00', weekdaysOnly: false },
     quietHoursMode: 'notice',
     operationsEnabled: true,
-    operationItems: { checkin: true, points: true, dice: true, idiom: true },
+    operationItems: {
+      checkin: true,
+      points: true,
+      dice: true,
+      idiom: true,
+      poll: true,
+      todo: true,
+      leaderboard: true,
+    },
     ...patch,
   });
 }
@@ -147,6 +155,77 @@ describe('maybeHandleOperationsCommand', () => {
     expect(reply).toHaveBeenLastCalledWith(
       'group:20001',
       '接龙成功：意气风发，下一位请以「发」开头。',
+    );
+  });
+
+  it('创建投票并投票', async () => {
+    const reply = jest.fn(async () => undefined);
+    const deps = {
+      accountId: 'acc-1',
+      reply,
+      rootDir,
+      now: () => 1000,
+      random: () => 0,
+    };
+    await maybeHandleOperationsCommand(
+      makeMessage('/投票 周末去哪 | 爬山 | 看电影'),
+      makeConfig(),
+      deps,
+    );
+    expect(reply).toHaveBeenLastCalledWith(
+      'group:20001',
+      '投票已创建：周末去哪\n1. 爬山\n2. 看电影\n发送 /投票 序号 参与。',
+    );
+    await maybeHandleOperationsCommand(makeMessage('/投票 2'), makeConfig(), deps);
+    expect(reply).toHaveBeenLastCalledWith(
+      'group:20001',
+      '已投给「看电影」。\n1. 爬山（0 票）\n2. 看电影（1 票）',
+    );
+  });
+
+  it('待办添加、列表与完成', async () => {
+    const reply = jest.fn(async () => undefined);
+    const deps = {
+      accountId: 'acc-1',
+      reply,
+      rootDir,
+      now: () => 1000,
+      random: () => 0,
+    };
+    await maybeHandleOperationsCommand(
+      makeMessage('/待办 添加 写周报'),
+      makeConfig(),
+      deps,
+    );
+    expect(reply).toHaveBeenLastCalledWith('group:20001', '已添加待办：写周报');
+    await maybeHandleOperationsCommand(makeMessage('/待办'), makeConfig(), deps);
+    expect(reply).toHaveBeenLastCalledWith(
+      'group:20001',
+      '待办列表：\n1. [未完成] 写周报',
+    );
+    await maybeHandleOperationsCommand(
+      makeMessage('/待办 完成 1'),
+      makeConfig(),
+      deps,
+    );
+    expect(reply).toHaveBeenLastCalledWith('group:20001', '已完成待办：写周报');
+  });
+
+  it('活跃榜按积分排序', async () => {
+    const reply = jest.fn(async () => undefined);
+    const deps = {
+      accountId: 'acc-1',
+      reply,
+      rootDir,
+      now: () => new Date('2026-11-04T10:00:00').getTime(),
+      random: () => 0,
+    };
+    await maybeHandleOperationsCommand(makeMessage('/签到'), makeConfig(), deps);
+    reply.mockClear();
+    await maybeHandleOperationsCommand(makeMessage('/活跃榜'), makeConfig(), deps);
+    expect(reply).toHaveBeenLastCalledWith(
+      'group:20001',
+      '活跃榜：\n1. 30001：6 分',
     );
   });
 });

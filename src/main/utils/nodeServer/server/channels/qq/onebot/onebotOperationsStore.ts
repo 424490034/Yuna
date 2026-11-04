@@ -81,6 +81,82 @@ function normalizeState(raw: unknown): OneBotOperationsState {
       }
     }
   }
+  if (source.polls && typeof source.polls === 'object') {
+    for (const [key, value] of Object.entries(source.polls)) {
+      if (!value || typeof value !== 'object') {
+        continue;
+      }
+      const record = value as {
+        id?: unknown;
+        title?: unknown;
+        options?: unknown;
+        votes?: unknown;
+        createdBy?: unknown;
+        createdAt?: unknown;
+      };
+      if (
+        typeof record.id === 'string' &&
+        typeof record.title === 'string' &&
+        Array.isArray(record.options) &&
+        record.options.every((option) => typeof option === 'string') &&
+        typeof record.createdBy === 'string' &&
+        typeof record.createdAt === 'number'
+      ) {
+        const votes: Record<string, number> = {};
+        if (record.votes && typeof record.votes === 'object') {
+          for (const [userId, choice] of Object.entries(record.votes)) {
+            if (typeof choice === 'number' && Number.isFinite(choice)) {
+              votes[userId] = choice;
+            }
+          }
+        }
+        state.polls[key] = {
+          id: record.id,
+          title: record.title,
+          options: record.options,
+          votes,
+          createdBy: record.createdBy,
+          createdAt: record.createdAt,
+        };
+      }
+    }
+  }
+  if (source.todos && typeof source.todos === 'object') {
+    for (const [key, value] of Object.entries(source.todos)) {
+      if (!Array.isArray(value)) {
+        continue;
+      }
+      const items: OneBotOperationsState['todos'][string] = [];
+      for (const raw of value) {
+        if (!raw || typeof raw !== 'object') {
+          continue;
+        }
+        const record = raw as {
+          id?: unknown;
+          text?: unknown;
+          done?: unknown;
+          createdBy?: unknown;
+          createdAt?: unknown;
+        };
+        if (
+          typeof record.id === 'string' &&
+          typeof record.text === 'string' &&
+          typeof record.done === 'boolean' &&
+          typeof record.createdBy === 'string' &&
+          typeof record.createdAt === 'number'
+        ) {
+          items.push({
+            id: record.id,
+            text: record.text,
+            done: record.done,
+            createdBy: record.createdBy,
+            createdAt: record.createdAt,
+          });
+        }
+      }
+      state.todos[key] = items;
+    }
+  }
   return state;
 }
 
