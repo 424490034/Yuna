@@ -840,7 +840,9 @@ class McpClientRuntimeClass {
       let usedOAuthClient = false;
       try {
         await Promise.race([
-          client.connect(transport),
+          // info 初始化请求显式携带超时：SDK 默认 60s 会在 npx 首次下载包时提前失败，
+          // info 外层 race 的 120s 窗口对 SDK 内部请求不生效
+          client.connect(transport, { timeout: timeoutMs }),
           new Promise<never>((_, reject) =>
             connectTimeout = setTimeout(() => reject(new Error(`连接超时 ${timeoutMs}ms`)), timeoutMs),
           ),
