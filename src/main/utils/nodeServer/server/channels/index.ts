@@ -9,6 +9,12 @@ import { agentChannelService } from '../../../../data/services/AgentChannelServi
 import { agentChannelWorkflowService } from '../../../../data/services/AgentChannelWorkflowService';
 import { broadcastToAllWindows } from '../../utils/ipcBroadcast';
 import { channelLogBuffer } from './ChannelLogBuffer';
+import {
+  buildOneBotWebhookMessage,
+  verifyOneBotWebhook,
+} from './qq/onebot/onebotWebhook';
+import { parseOneBotConfig } from './qq/onebot/onebotAdapterCore';
+import { resolveFeatureAccess } from './qq/onebot/onebotFeatureGateCore';
 
 // info 重新导出供外部使用
 export { channelAdapterRegistry } from './ChannelAdapterRegistry';
@@ -260,7 +266,43 @@ export const channelForm = async (params: {
     );
     return { success: true, values: values || {} };
   } catch (e) {
-    aiLogger.error('渠道表单配置查询失败', e);
+    aiLogger.error('������־��ѯʧ��', e);
+    return { success: false, error: String(e) };
+  }
+};
+
+// info OneBot webhook 推送入口：令牌鉴权后向指定会话发送文本
+export const onebotWebhook = async (params: {
+  requestBody: { body: Record<string, unknown> };
+}): Promise<{ success: boolean; error?: string }> => {
+  try {
+    const body = params.requestBody.body;
+    const accountId = typeof body.accountId === 'string' ? body.accountId : '';
+    const entry = channelAdapterRegistry.getAdapterEntry(`onebot:${accountId}`);
+    if (!entry) {
+      return { success: false, error: 'OneBot 账号未连接' };
+    }
+    const config = parseOneBotConfig(entry.config);
+    const access = resolveFeatureAccess(config, 'member', 'operations.webhook');
+    if (!access.allowed) {
+      return { success: false, error: access.reason ?? 'webhook 未开启' };
+    }
+    const decision = verifyOneBotWebhook(
+      {
+        accountId,
+        chatId: typeof body.chatId === 'string' ? body.chatId : undefined,
+        text: typeof body.text === 'string' ? body.text : undefined,
+        token: typeof body.token === 'string' ? body.token : undefined,
+      },
+      config,
+    );
+    if (!decision.ok) {
+      return { success: false, error: decision.reason };
+    }
+    await entry.adapter.send(buildOneBotWebhookMessage(decision));
+    return { success: true };
+  } catch (e) {
+    aiLogger.error('OneBot webhook 推送失败', e);
     return { success: false, error: String(e) };
   }
 };

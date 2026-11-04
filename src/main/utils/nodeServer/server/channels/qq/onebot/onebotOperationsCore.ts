@@ -109,6 +109,8 @@ const COMMAND_ALIASES: ReadonlyArray<{
   { item: 'poll', aliases: ['/投票'] },
   { item: 'todo', aliases: ['/待办'] },
   { item: 'leaderboard', aliases: ['/活跃榜', '/积分榜'] },
+  { item: 'broadcast', aliases: ['/广播'] },
+  { item: 'dailyReport', aliases: ['/日报'] },
 ];
 
 /** 运势等级池 */

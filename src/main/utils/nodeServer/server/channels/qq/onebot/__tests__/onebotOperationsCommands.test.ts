@@ -211,6 +211,52 @@ describe('maybeHandleOperationsCommand', () => {
     expect(reply).toHaveBeenLastCalledWith('group:20001', '已完成待办：写周报');
   });
 
+  it('广播仅管理员可用', async () => {
+    const reply = jest.fn(async () => undefined);
+    const broadcast = jest.fn(async () => undefined);
+    const baseDeps = {
+      accountId: 'acc-1',
+      reply,
+      rootDir,
+      now: () => 1000,
+      random: () => 0,
+      broadcast,
+    };
+    const config = makeConfig({ operationItems: { broadcast: true } });
+    await maybeHandleOperationsCommand(makeMessage('/广播 维护通知'), config, {
+      ...baseDeps,
+      isAdmin: false,
+    });
+    expect(reply).toHaveBeenLastCalledWith('group:20001', '仅管理员可以发送广播。');
+    await maybeHandleOperationsCommand(makeMessage('/广播 维护通知'), config, {
+      ...baseDeps,
+      isAdmin: true,
+    });
+    expect(broadcast).toHaveBeenCalledWith('维护通知');
+    expect(reply).toHaveBeenLastCalledWith('group:20001', '广播已发送。');
+  });
+
+  it('日报汇总签到与活跃榜', async () => {
+    const reply = jest.fn(async () => undefined);
+    const deps = {
+      accountId: 'acc-1',
+      reply,
+      rootDir,
+      now: () => new Date('2026-11-04T10:00:00').getTime(),
+      random: () => 0,
+    };
+    const config = makeConfig({
+      operationItems: { checkin: true, dailyReport: true },
+    });
+    await maybeHandleOperationsCommand(makeMessage('/签到'), config, deps);
+    reply.mockClear();
+    await maybeHandleOperationsCommand(makeMessage('/日报'), config, deps);
+    expect(reply).toHaveBeenLastCalledWith(
+      'group:20001',
+      '今日日报\n签到人数：1\n活跃前三：\n1. 30001：6 分',
+    );
+  });
+
   it('活跃榜按积分排序', async () => {
     const reply = jest.fn(async () => undefined);
     const deps = {

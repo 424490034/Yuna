@@ -18,8 +18,15 @@ import {
   ONEBOT_DEFAULT_SPAM_MAX_MESSAGES,
   ONEBOT_DEFAULT_SPAM_WINDOW_MS,
   ONEBOT_DEFAULT_VOICE_MAX_CHARS,
+  type OneBotAgentToolRole,
   type OneBotConfig,
 } from '../onebot.types';
+import {
+  DEFAULT_AGENT_TOOLS_ROLE,
+  DEFAULT_GROUP_ADMIN_ITEMS,
+  DEFAULT_OPERATION_ITEMS,
+  DEFAULT_TOKEN_SAVING_THRESHOLD,
+} from './onebotFeatureGateCore';
 import {
   normalizeLocalSttTier,
   type LocalSttTier,
@@ -41,6 +48,29 @@ function readHourMinute(value: unknown, fallback: string): string {
 }
 
 // info 从 ChannelConfig 解析 OneBot 桥接配置（缺失/非法抛可读错误）
+/** 读取布尔子项映射，缺省沿用默认全关 */
+function readBoolItems<T extends string>(
+  value: unknown,
+  defaults: Record<T, boolean>,
+): Partial<Record<T, boolean>> {
+  const result: Partial<Record<T, boolean>> = {};
+  if (!value || typeof value !== 'object') {
+    return result;
+  }
+  const source = value as Record<string, unknown>;
+  for (const key of Object.keys(defaults) as T[]) {
+    result[key] = source[key] === true;
+  }
+  return result;
+}
+
+/** 归一化 agent 工具角色 */
+function readAgentToolRole(value: unknown): OneBotAgentToolRole {
+  return value === 'member' || value === 'admin' || value === 'owner'
+    ? value
+    : DEFAULT_AGENT_TOOLS_ROLE;
+}
+
 export function parseOneBotConfig(config: {
   custom?: Record<string, string>;
 }): OneBotConfig {
@@ -116,6 +146,20 @@ export function parseOneBotConfig(config: {
       weekdaysOnly: quietRange.weekdaysOnly === true,
     },
     quietHoursMode: source.quietHoursMode === 'silent' ? 'silent' : 'notice',
+    groupAdminEnabled: source.groupAdminEnabled === true,
+    groupAdminItems: readBoolItems(source.groupAdminItems, DEFAULT_GROUP_ADMIN_ITEMS),
+    operationsEnabled: source.operationsEnabled === true,
+    operationItems: readBoolItems(source.operationItems, DEFAULT_OPERATION_ITEMS),
+    tokenSavingEnabled: source.tokenSavingEnabled === true,
+    tokenSavingThreshold: readPositiveInt(
+      source.tokenSavingThreshold,
+      DEFAULT_TOKEN_SAVING_THRESHOLD,
+    ),
+    agentToolsEnabled: source.agentToolsEnabled === true,
+    agentToolsRoleAccess: readAgentToolRole(source.agentToolsRoleAccess),
+    ...(typeof source.webhookToken === 'string' && source.webhookToken.trim()
+      ? { webhookToken: source.webhookToken.trim() }
+      : {}),
   };
 }
 

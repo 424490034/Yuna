@@ -30,6 +30,36 @@ describe('parseOneBotConfig', () => {
     expect(config.allowGroups).toEqual([]);
   });
 
+  it('渠道3 功能字段默认全关且可显式开启', () => {
+    const defaults = parseOneBotConfig(makeConfig({ onebot_config: JSON.stringify({}) }));
+    expect(defaults.groupAdminEnabled).toBe(false);
+    expect(defaults.operationsEnabled).toBe(false);
+    expect(defaults.tokenSavingEnabled).toBe(false);
+    expect(defaults.agentToolsEnabled).toBe(false);
+    expect(defaults.agentToolsRoleAccess).toBe('guest');
+    expect(defaults.tokenSavingThreshold).toBe(40);
+
+    const enabled = parseOneBotConfig(makeConfig({
+      onebot_config: JSON.stringify({
+        groupAdminEnabled: true,
+        groupAdminItems: { mute: true, kick: false },
+        operationsEnabled: true,
+        operationItems: { checkin: true },
+        tokenSavingEnabled: true,
+        tokenSavingThreshold: 60,
+        agentToolsEnabled: true,
+        agentToolsRoleAccess: 'admin',
+        webhookToken: 'secret',
+      }),
+    }));
+    expect(enabled.groupAdminItems?.mute).toBe(true);
+    expect(enabled.groupAdminItems?.kick).toBe(false);
+    expect(enabled.operationItems?.checkin).toBe(true);
+    expect(enabled.tokenSavingThreshold).toBe(60);
+    expect(enabled.agentToolsRoleAccess).toBe('admin');
+    expect(enabled.webhookToken).toBe('secret');
+  });
+
   it('字段完整解析', () => {
     const config = parseOneBotConfig(makeConfig({
       onebot_config: JSON.stringify({

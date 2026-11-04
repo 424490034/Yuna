@@ -143,6 +143,8 @@ export interface OneBotConfig {
   agentToolsEnabled?: boolean;
   // info agent 工具最低角色（默认 guest 只读）
   agentToolsRoleAccess?: OneBotAgentToolRole;
+  /** webhook 推送令牌，留空时拒绝外部推送 */
+  webhookToken?: string;
 }
 
 // info 默认端口

@@ -45,6 +45,10 @@ export interface OneBotOperationsCommandDeps {
   random?: () => number;
   /** 存储根目录，测试可注入 */
   rootDir?: string;
+  /** 是否管理员，广播命令需要 */
+  isAdmin?: boolean;
+  /** 广播发送器 */
+  broadcast?: (text: string) => Promise<void>;
 }
 
 /** 提取消息文本 */
@@ -285,6 +289,40 @@ export async function maybeHandleOperationsCommand(
       await deps.reply(
         message.externalChatId,
         `活跃榜：\n${lines.join('\n')}`,
+      );
+      return true;
+    }
+    case 'broadcast': {
+      if (deps.isAdmin !== true) {
+        await deps.reply(message.externalChatId, '仅管理员可以发送广播。');
+        return true;
+      }
+      if (!deps.broadcast) {
+        await deps.reply(message.externalChatId, '广播通道未就绪。');
+        return true;
+      }
+      if (!command.args.trim()) {
+        await deps.reply(message.externalChatId, '用法：/广播 内容。');
+        return true;
+      }
+      await deps.broadcast(command.args.trim());
+      await deps.reply(message.externalChatId, '广播已发送。');
+      return true;
+    }
+    case 'dailyReport': {
+      const today = formatOperationsDay(now());
+      const checked = Object.values(state.checkins).filter(
+        (record) => record.date === today,
+      ).length;
+      const entries = buildLeaderboard(state, message.externalChatId, 3);
+      const top = entries.length
+        ? entries
+            .map((entry, index) => `${index + 1}. ${entry.userId}：${entry.points} 分`)
+            .join('\n')
+        : '暂无积分记录';
+      await deps.reply(
+        message.externalChatId,
+        `今日日报\n签到人数：${checked}\n活跃前三：\n${top}`,
       );
       return true;
     }

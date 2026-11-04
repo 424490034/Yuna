@@ -32,6 +32,8 @@ import {
 import { parseCommand } from './onebot/onebotApprovalBridgeCore';
 import { maybeHandleGroupAdminCommand } from './onebot/onebotGroupAdminCommands';
 import { maybeHandleOperationsCommand } from './onebot/onebotOperationsCommands';
+import { maybeHandleReminderCommand } from './onebot/onebotReminderBridge';
+import { decideJoinApproval } from './onebot/onebotJoinApproval';
 import { parseGroupAdminCommand } from './onebot/onebotGroupAdminCore';
 import {
   DEFAULT_TOKEN_SAVING_THRESHOLD,
@@ -303,6 +305,9 @@ export class OneBotAdapter extends ChannelAdapter {
       if (frame.post_type === 'notice') {
         await this.handleNotice(frame);
       }
+      if (frame.post_type === 'request') {
+        await this.handleJoinRequest(frame);
+      }
       return;
     }
     if (!isEventFrame(frame)) {
@@ -380,11 +385,38 @@ export class OneBotAdapter extends ChannelAdapter {
     if (await this.maybeHandleHistoryFind(inbound)) {
       return;
     }
-    // info 运营玩法命令快速拦截，命中后不再进入统一站点模型执行
+    // info 提醒命令快速拦截，命中后不再进入统一站点模型执行
     if (
-      await maybeHandleOperationsCommand(inbound, this.onebotConfig, {
+      await maybeHandleReminderCommand(inbound, this.onebotConfig, {
+        reply: (chatId, text) => this.replyText(chatId, text),
+      })
+    ) {
+      return;
+    }
+    // info 运营玩法命令快速拦截，命中后不再进入统一站点模型执行
+    const role = resolveOneBotRole(this.onebotConfig, String(frame.user_id));
+    const activeConfig = this.onebotConfig;
+    if (
+      await maybeHandleOperationsCommand(inbound, activeConfig, {
         accountId: this.config.accountId,
         reply: (chatId, text) => this.replyText(chatId, text),
+        isAdmin: role === 'owner' || role === 'admin',
+        broadcast: async (text) => {
+          const targets = new Set([
+            ...activeConfig.allowGroups.map((id) => `group:${id}`),
+            ...activeConfig.allowUsers.map((id) => `private:${id}`),
+          ]);
+          for (const chatId of targets) {
+            await this.send({
+              channelType: 'onebot',
+              externalChatId: chatId,
+              content: { type: 'text', text },
+              isStreaming: false,
+              bypassQuietHours: true,
+              suppressVoice: true,
+            });
+          }
+        },
       })
     ) {
       return;
@@ -449,6 +481,36 @@ export class OneBotAdapter extends ChannelAdapter {
   }
 
   // info 处理通知事件：群撤回按归档原文回显
+  // info 入群/加好友请求自动审批
+  private async handleJoinRequest(frame: OneBotEventFrame): Promise<void> {
+    if (!this.onebotConfig) {
+      return;
+    }
+    const decision = decideJoinApproval(frame, this.onebotConfig);
+    if (decision.action === 'ignore') {
+      return;
+    }
+    try {
+      if (decision.action === 'approve-group') {
+        await this.requireServer().sendAction('set_group_add_request', {
+          flag: decision.flag,
+          sub_type: decision.subType,
+          approve: true,
+        });
+      } else {
+        await this.requireServer().sendAction('set_friend_add_request', {
+          flag: decision.flag,
+          approve: true,
+        });
+      }
+    } catch (error) {
+      this.logToBuffer(
+        'warn',
+        `自动审批失败: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
   private async handleNotice(frame: OneBotEventFrame): Promise<void> {
     if (frame.notice_type !== 'group_recall' || !this.onebotConfig || !this.config) {
       return;
