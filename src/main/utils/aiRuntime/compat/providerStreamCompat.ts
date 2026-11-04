@@ -189,12 +189,15 @@ export function wrapZaiRequestBody(
     return next;
   }
 
-  // info GLM-5.2/5.3 在 Z.AI 方言下接受 reasoning_effort：保留档位用于约束思考长度，
-  // info 其余模型/未知档位仍删除，避免向不支持该字段的端点误发
+  // info GLM-5.2/5.3 在 Z.AI 方言下接受 reasoning_effort：开启思考时同时发送
+  // info `thinking.enabled` 与档位，按档位约束思考长度
   const keepEffort = effort.length > 0 && supportsZaiReasoningEffort(ctx.compatContext.modelId);
   if (keepEffort) {
     if (next.reasoning_effort === undefined) {
       next.reasoning_effort = effort;
+    }
+    if (!preserve) {
+      next.thinking = { type: 'enabled' };
     }
   } else {
     delete next.reasoning_effort;

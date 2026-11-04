@@ -110,17 +110,18 @@ function makeWrapContext(
 }
 
 describe('wrapZaiRequestBody · GLM-5.2/5.3 reasoning_effort 保留', () => {
-  it('GLM-5.3-flash 保留 reasoning_effort 档位（约束思考长度）', () => {
+  it('GLM-5.3-flash 开启思考时发送 thinking.enabled + reasoning_effort', () => {
     const wrapped = wrapZaiRequestBody(
       makeWrapContext('glm-5.3-flash', 'low', { reasoning_effort: 'low' }),
     );
     expect(wrapped.reasoning_effort).toBe('low');
-    expect(wrapped.thinking).toBeUndefined();
+    expect(wrapped.thinking).toEqual({ type: 'enabled' });
   });
 
-  it('GLM-5.3 在请求体缺失时补写 reasoning_effort', () => {
+  it('GLM-5.3 在请求体缺失时补写 reasoning_effort 并开启 thinking', () => {
     const wrapped = wrapZaiRequestBody(makeWrapContext('glm-5.3', 'high', {}));
     expect(wrapped.reasoning_effort).toBe('high');
+    expect(wrapped.thinking).toEqual({ type: 'enabled' });
   });
 
   it('thinking 显式关闭时删除 reasoning_effort 并发送 disabled', () => {
