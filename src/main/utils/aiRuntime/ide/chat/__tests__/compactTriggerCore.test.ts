@@ -3,6 +3,7 @@
  */
 import {
   DEFAULT_IDLE_COMPACT_MS,
+  isMidTurnCompactionViable,
   resolveCompactTrigger,
 } from '../compactTriggerCore';
 
@@ -87,5 +88,20 @@ describe('compactTriggerCore 压缩触发判定', () => {
 
   it('空闲时长缺省时使用默认空闲阈值', () => {
     expect(DEFAULT_IDLE_COMPACT_MS).toBe(300_000);
+  });
+});
+
+describe('isMidTurnCompactionViable 轮内压缩可行性', () => {
+  it('阈值大于不可裁前缀加保留尾部时可行', () => {
+    expect(isMidTurnCompactionViable(200_000, 120_000)).toBe(true);
+  });
+
+  it('不可裁前缀加保留尾部吃满阈值时不可行', () => {
+    expect(isMidTurnCompactionViable(120_000, 110_000)).toBe(false);
+  });
+
+  it('阈值非法时不可行', () => {
+    expect(isMidTurnCompactionViable(Number.NaN, 0)).toBe(false);
+    expect(isMidTurnCompactionViable(0, 0)).toBe(false);
   });
 });

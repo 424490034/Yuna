@@ -67,6 +67,26 @@ export interface ModelCapabilities {
    * info 仅官方直连端点声明，且需命中 provider 自身端点；缺省不声明即零网络行为。
    */
   supportsConnectionPrewarm?: boolean;
+  // info 字段兼容轴：输出上限 wire 字段名（声明后优先于推理模型启发式；缺省回退启发式）
+  maxTokensField?: 'max_tokens' | 'max_completion_tokens';
+  // info 字段兼容轴：system 提示可否改写为 developer 角色（仅推理模型生效；缺省保持 system）
+  supportsDeveloperRole?: boolean;
+  // info 字段兼容轴：流式响应是否回传 usage（false 时省略 stream_options；缺省保留）
+  supportsUsageInStreaming?: boolean;
+  // info 字段兼容轴：端点是否接受工具 schema 的 strict 字段（缺省不干预）
+  supportsStrictMode?: boolean;
+  // info 字段兼容轴：工具 strict 注入策略（all_strict 恒注入｜none 剥离｜mixed 保留原声明）
+  toolStrictMode?: 'all_strict' | 'none' | 'mixed';
+  // info 字段兼容轴：端点是否接受 tool_choice 字段（false 时整体省略，tools 保留）
+  supportsToolChoice?: boolean;
+  // info 字段兼容轴：端点是否接受强制工具选择（false 时强制形态降级 auto）
+  supportsForcedToolChoice?: boolean;
+  // info 字段兼容轴：端点是否接受多条 system 消息（false 时合并到首条 system）
+  supportsMultipleSystemMessages?: boolean;
+  // info 字段兼容轴：端点是否接受 reasoning 参数（false 时省略 reasoning_effort）
+  supportsReasoningParams?: boolean;
+  // info 字段兼容轴：声明后整体省略 reasoning_effort
+  omitReasoningEffort?: boolean;
 }
 
 // info AI 运行时配置（从 OpenClaw Provider 配置层解析）

@@ -15,6 +15,7 @@ import {
   initEntryLedger,
   recordTrimIntoLedger,
   resolveEntryIdsByToolCallIds,
+  syncLegacyTailIntoLedger,
 } from '../sendPathWiring';
 import { deriveContextView } from '../buildContext';
 import type { ContextEntry } from '../types';
@@ -114,5 +115,55 @@ describe('轮内裁剪记账按 toolCallId 精确定位', () => {
     const report = checkEntryConsistency(entries, nextMessages);
     expect(report.issues.filter((issue) => issue.code === 'content-mismatch')).toHaveLength(0);
     expect(deriveContextView(entries).trimmedEntryIds.length).toBeGreaterThan(0);
+  });
+});
+
+describe('legacy 尾部未入账 → 缺失条目与重复裁剪', () => {
+  it('未同步入账时被裁工具结果在账本中定位为空（死路停驻而非记空目标）', () => {
+    // info 复现线上形态：账本只覆盖早前轮次，本轮合并进来的 legacy 历史尚未入账。
+    // info 此时裁剪仍会发生，但被裁 toolCallId 在账本里查不到条目 → 记账只能写空目标，
+    // info 派生视图随之无法回放占位，下一步重复裁同一批结果（stepTrimmed 每步非零）
+    const history = buildHistory();
+    const entries = initEntryLedger(history.slice(0, 1), 1_000);
+    const sendMessages = deriveStepMessages({ mode: 'legacy', entries, legacyMessages: history });
+    const trimmed = compactModelMessagesForStep(sendMessages, {
+      tokenLimit: 2_000,
+      toolResultBudgetTokens: 1_000,
+      cacheWarmSuffixTokens: 0,
+      cacheCold: true,
+    });
+    expect(trimmed).not.toBeNull();
+    expect(trimmed!.trimmedToolCallIds.length).toBeGreaterThan(0);
+    expect(resolveEntryIdsByToolCallIds(entries, trimmed!.trimmedToolCallIds)).toHaveLength(0);
+  });
+
+  it('同步入账后缺失条目消失，且被裁工具结果可在账本中定位', () => {
+    const history = buildHistory();
+    let entries: ContextEntry[] = initEntryLedger(history.slice(0, 1), 1_000);
+    entries = syncLegacyTailIntoLedger(entries, history, 2_000);
+    const sendMessages = deriveStepMessages({ mode: 'entry', entries, legacyMessages: [] });
+    const report = checkEntryConsistency(entries, sendMessages);
+    expect(report.issues.filter((issue) => issue.code === 'missing-entry')).toHaveLength(0);
+
+    const options = {
+      tokenLimit: 2_000,
+      toolResultBudgetTokens: 1_000,
+      cacheWarmSuffixTokens: 0,
+      cacheCold: true,
+    };
+    const trimmed = compactModelMessagesForStep(sendMessages, options);
+    expect(trimmed).not.toBeNull();
+    const ids = resolveEntryIdsByToolCallIds(entries, trimmed!.trimmedToolCallIds);
+    // info 每条被裁工具结果都能落到账本条目上（否则记账为空目标、每步重复裁同一批）
+    expect(ids).toHaveLength(trimmed!.trimmedToolCallIds.length);
+    entries = recordTrimIntoLedger(entries, {
+      targetTokens: options.tokenLimit,
+      freedTokens: trimmed!.freedTokens,
+      trimmedEntryIds: ids,
+      placeholder: MID_TURN_TRIM_LEDGER_PLACEHOLDER,
+    });
+    const next = deriveStepMessages({ mode: 'entry', entries, legacyMessages: [] });
+    // info 记账后二次裁剪收敛（不再释放同样的体积）
+    expect(compactModelMessagesForStep(next, options)).toBeNull();
   });
 });

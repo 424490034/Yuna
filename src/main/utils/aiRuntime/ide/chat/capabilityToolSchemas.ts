@@ -29,7 +29,7 @@ const browserViewportSchema = z.object({
 /** 外置浏览器入参 schema */
 export const browserCapabilityInputSchema = z.object({
   action: z
-    .enum(['open', 'close', 'run', 'call', 'tabs', 'console', 'errors'])
+    .enum(['open', 'close', 'run', 'call', 'tabs', 'targets', 'console', 'errors'])
     .describe('Browser action to perform.'),
   name: z.string().optional().describe('Tab name to operate on (defaults to "main").'),
   url: z.string().optional().describe('URL to open (action=open).'),

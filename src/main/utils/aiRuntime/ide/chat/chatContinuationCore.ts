@@ -18,6 +18,38 @@ export const IDE_CHAT_CONTINUATION_MAX = 3;
 export const CONTINUATION_INSTRUCTION =
   '你上一次的输出因长度限制被截断。请从中断处直接继续输出剩余内容，不要重复任何已输出内容，不要重新开始，也不要附加解释。';
 
+/** 续写增量结算结果（已投喂字符游标与本次需要追加的增量文本） */
+export interface ContinuationDelta {
+  /** 本次需要投喂给模型的增量文本 */
+  text: string;
+  /** 投喂后的游标（累计已投喂字符数，供下一轮续写切分） */
+  sentChars: number;
+}
+
+/**
+ * 结算续写增量：从累计产出中切出尚未投喂的部分
+ *
+ * 续写轮的历史里已经带着上一轮投喂过的 assistant 产出，若再次整段投喂累计正文，
+ * 同一段内容会在请求里出现两次（模型据此复读、上下文 token 翻倍）。
+ * 因此按游标切分：只投喂自上次续写以来新增的部分。
+ *
+ * @param fullText 本轮累计产出正文（textAcc.text）
+ * @param alreadySentChars 已投喂字符数（首轮续写为 0）
+ * @returns 增量文本与推进后的游标
+ */
+export function resolveContinuationDelta(
+  fullText: string,
+  alreadySentChars: number,
+): ContinuationDelta {
+  // info 游标越界（正文被改写/回退到更短）按从头投喂处理：宁可多投一次也不能停驻不动
+  const sent =
+    Number.isFinite(alreadySentChars) && alreadySentChars > 0
+      ? Math.floor(alreadySentChars)
+      : 0;
+  const start = sent > fullText.length ? 0 : sent;
+  return { text: fullText.slice(start), sentChars: fullText.length };
+}
+
 /**
  * 构造续写轮消息：发往模型的历史 + 已有产出（assistant）+ 继续指令（user）
  * @param messages 首轮发往模型的完整消息数组
@@ -29,10 +61,12 @@ export function buildContinuationMessages(
   continuationText: string,
   instruction: string = CONTINUATION_INSTRUCTION,
 ): ModelMessage[] {
+  // info 增量为空白时不追加空 assistant 消息（部分 provider 拒绝空内容消息）
+  const hasDelta = continuationText.trim().length > 0;
   return [
     ...messages,
     // info 已有产出作为 assistant 消息（截断正文，模型据此衔接）
-    { role: 'assistant', content: continuationText },
+    ...(hasDelta ? [{ role: 'assistant' as const, content: continuationText }] : []),
     // info 继续指令作为 user 消息（触发模型从截断处续写）
     { role: 'user', content: instruction },
   ];

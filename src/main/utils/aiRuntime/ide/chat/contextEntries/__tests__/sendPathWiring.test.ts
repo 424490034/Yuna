@@ -12,6 +12,7 @@ import {
   initEntryLedger,
   recordCompactionIntoLedger,
   recordTrimIntoLedger,
+  resolveKeptEntryIdByViewIndex,
   resolveSendPathMode,
   SEND_PATH_ENV,
 } from '../sendPathWiring';
@@ -145,5 +146,40 @@ describe('发送路径 · legacy 尾部合并', () => {
   it('尾部消息已在账本中时不重复追加', () => {
     const messages: ModelMessage[] = [{ role: 'user', content: '仅一条' }];
     expect(mergeLegacyTail(messages, messages)).toEqual([]);
+  });
+});
+
+describe('首个保留条目 · 按派生视图下标定位', () => {
+  it('账本混排非消息条目时按视图下标取到真实消息条目', () => {
+    // info 账本追加了一条 compaction（非消息条目）：账本下标与消息视图下标从此错位
+    const messages = makeMessages(4);
+    let entries = initEntryLedger(messages);
+    entries = recordCompactionIntoLedger(entries, {
+      summary: '前情摘要',
+      firstKeptEntryId: entries[0]?.id ?? '',
+      tokensBefore: 1000,
+    });
+    // info 视图第 0 项是摘要卡，账本第 0 项仍是首条消息
+    expect(entries[0]?.id).toBe(resolveKeptEntryIdByViewIndex(entries, 1));
+    expect(resolveKeptEntryIdByViewIndex(entries, 0)).toBe(entries[entries.length - 1]?.id);
+  });
+
+  it('越界或非法下标返回空串（调用方据此走逐条定位兜底）', () => {
+    const entries = initEntryLedger(makeMessages(2));
+    expect(resolveKeptEntryIdByViewIndex(entries, 99)).toBe('');
+    expect(resolveKeptEntryIdByViewIndex(entries, -1)).toBe('');
+  });
+
+  it('视图下标指向的 id 恒存在于账本（锚点不会失配）', () => {
+    const entries = recordCompactionIntoLedger(initEntryLedger(makeMessages(3)), {
+      summary: '摘要',
+      firstKeptEntryId: '',
+      tokensBefore: 500,
+    });
+    const ids = new Set(entries.map((entry) => entry.id));
+    for (let index = 0; index < 4; index += 1) {
+      const id = resolveKeptEntryIdByViewIndex(entries, index);
+      if (id) expect(ids.has(id)).toBe(true);
+    }
   });
 });

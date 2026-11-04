@@ -77,6 +77,57 @@ describe('isReadOnlyComputerAction', () => {
     ).toBe(true);
   });
 
+  it('display 句柄：截取/放大放行，输入类需审批', () => {
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'display', args: [0] }, { method: 'screenshot', args: [] }],
+      }),
+    ).toBe(true);
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'display', args: [0] }, { method: 'zoom', args: [] }],
+      }),
+    ).toBe(true);
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'display', args: [0] }, { method: 'click', args: [10, 20] }],
+      }),
+    ).toBe(false);
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'display', args: [0] }, { method: 'type', args: ['hi'] }],
+      }),
+    ).toBe(false);
+  });
+
+  it('window 句柄：observe/zoom 放行', () => {
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'window', args: [3] }, { method: 'observe', args: [] }],
+      }),
+    ).toBe(true);
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'window', args: [3] }, { method: 'zoom', args: [] }],
+      }),
+    ).toBe(true);
+  });
+
+  it('display 未知方法按执行类兜底', () => {
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'display', args: [0] }, { method: 'mystery', args: [] }],
+      }),
+    ).toBe(false);
+  });
+
   it('run 一律按执行类处理（模型自述 read_only 不构成豁免）', () => {
     expect(isReadOnlyComputerAction({ action: 'run', read_only: true })).toBe(false);
     expect(isReadOnlyComputerAction({ action: 'run' })).toBe(false);

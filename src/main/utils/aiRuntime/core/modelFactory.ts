@@ -346,6 +346,11 @@ export function createLanguageModel(
       }
 
       const resolvedBaseUrl = resolveBaseUrlWithFallback(baseUrl, vendorId);
+      // info opencode Go 网关强制 x-opencode-session：completions 与 responses 同源注入，
+      // info 缺少时上游返回 400 MissingSessionID；用户显式 headers 覆盖自动注入
+      const opencodeSessionHeaders = isOpencodeGatewayVendor(vendorId, resolvedBaseUrl)
+        ? buildOpencodeSessionHeaders(undefined, true)
+        : {};
 
       aiLogger.info(
         `[AiRuntimeCore] 使用原生 chat/completions provider: vendor=${vendorId || 'openai'}, model=${modelId}, baseUrl=${resolvedBaseUrl}`,
@@ -364,7 +369,7 @@ export function createLanguageModel(
             ? { rotationReclaimPrimaryKey: true }
             : {}),
           baseUrl: resolvedBaseUrl,
-          headers,
+          headers: { ...opencodeSessionHeaders, ...(headers ?? {}) },
           provider: vendorId || 'openai-compatible',
           compatContext,
           capabilities: config.capabilities,

@@ -81,7 +81,10 @@ import { resolveIdeMultimodalVisionOverride } from './modelMultimodalCore';
 import { stripInlineImageRefTokens } from './attachmentRefTextCore';
 import { resolveIdeSendMaxOutputTokens } from './ideOutputBudgetCore';
 import { resolveMidTurnDeadEndAction } from './midTurnDeadEndCore';
-import { resolveCompactTrigger } from './compactTriggerCore';
+import {
+  isMidTurnCompactionViable,
+  resolveCompactTrigger,
+} from './compactTriggerCore';
 // info 按模型窗口档位解析压缩触发阈值（短窗档更早压缩）
 import { resolveModelCompactionThreshold } from './modelCompactionThresholdCore';
 // info 投机压缩预生成起点 lead 派生（阈值 − lead，替代固定比例起点）
@@ -128,8 +131,11 @@ import {
 import { preprocessImageForSend } from './imagePreprocessCore';
 import {
   clampMessagesToImageBodyBudget,
+  clampMessagesToImagePayloadLimits,
   type ProviderImageBudgetIdentity,
 } from '../../core/providerImageBudgetCore';
+// info 端点单图限额兼容轴（协议/厂商声明的单图字节上限；未登记返回空对象）
+import { resolveImageLimitAxes } from '../../compat/providerRequestLimitAxesCore';
 import { persistLargeToolResultIfNeeded } from './toolResultPersistenceCore';
 // info blob 内容寻址存储（AB6 发送装配）：发送路径还原 blob:// 引用为真实内容块
 import {
@@ -415,14 +421,15 @@ import {
 // info 上下文条目化发送路径（条目账本 + 旧路径开关）：压缩/裁剪动作追加记录，step 消息可由账本派生
 import {
   buildStepRequestMessages,
-  entryIdAt,
   entryIdByContent,
   projectMessageContent,
   initEntryLedger,
   recordCompactionIntoLedger,
   recordTrimIntoLedger,
   resolveEntryIdsByToolCallIds,
+  resolveKeptEntryIdByViewIndex,
   resolveSendPathMode,
+  syncLegacyTailIntoLedger,
 } from './contextEntries/sendPathWiring';
 // info 每 step 账本追加：本步产出与 steer 增量写入，条目路径只读账本派生请求
 import {
@@ -448,6 +455,7 @@ import { computeStablePrefix } from './contextEntries/stablePrefix';
 import { createStablePrefixTurnReuser } from './contextEntries/stablePrefixTurnReuse';
 // info 发送前双向核验（条目账本 vs 派生视图；不一致只告警）
 import { checkEntryConsistency } from './contextEntries/entryConsistency';
+// info 派生视图：按消息下标取真实 entryId（账本下标与消息下标会因轮内注入错位）
 // info 附件引用读取：blocks 优先、parts 回退（发送路径两条读法同清单同文案）
 import {
   attachmentRefsFromBlocks,
@@ -676,6 +684,9 @@ import { filterNativeToolEntries, resolveAiRetrievalScope } from './tools/aiRetr
 import { selectGrepMatches } from './tools/grepRgSelectCore';
 import { renderGrepSelection } from './tools/grepRgRenderCore';
 import { isLineInRanges, splitPathSelector, type LineRange } from './tools/grepSelectorCore';
+// info read_file 的 JSON 查询分流（path?q=<filter> 走本地 jq 子集求值，不依赖外部 jq 二进制）
+import { isJsonQueryCandidate } from './tools/jsonQueryCore';
+import { renderJsonQueryRead, resolveJsonReadRequest } from './tools/jsonReadIntegration';
 import {
   isBinaryFileExtension,
   isPathAllowedRead,
@@ -1092,6 +1103,7 @@ import {
 // info 畸形工具调用纠正续跑：识别 + 纠正指令（畸形调用纠正语义）
 import {
   buildContinuationMessages,
+  resolveContinuationDelta,
   buildMalformedFunctionCallInstruction,
   buildStreamDropContinueInstruction,
   buildStreamDropContinueMessages,
@@ -5876,14 +5888,21 @@ export async function buildIdeToolSet(
           'Read a workspace file with line numbers (paged). Use it to inspect source code, ' +
           'configs, and docs before making changes. Use workspace-relative paths. ' +
           'Defaults to 2000 lines per page; use offset to page through longer files. ' +
-          'ALWAYS read a file before editing it. Do not emulate reading with shell cat/head/tail in run_command.' +
+          'ALWAYS read a file before editing it. Do not emulate reading with shell cat/head/tail in run_command. ' +
+          // info JSON 查询能力：大 JSON 不必整文件读入，按过滤器定向取值（避免超大文档撑爆上下文）
+          'For .json/.jsonl/.ndjson files append ?q=<filter> to query instead of reading raw text, e.g. "data.json?q=.items[].id", ' +
+          '"data.json?q=.items[] | select(.status == "ok") | .id". Supported subset: ., .field, .a.b, .a[], .[], .[N], | pipes, ' +
+          'select(<path> ==/!=/</>/<=/>= <literal>). Add &raw=true for unquoted strings, &compact=true for one-line values, ' +
+          'and &limit=N&offset=M to page results; a trailing :N-M line selector still applies to the query output. ' +
           // info 多根工作区：参考项目文件可用绝对路径读取（与 glob/grep 描述提示一致）
           renderReferenceRootsHint(referenceRoots),
         inputSchema: z.object({
           relPath: z
             .string()
             .min(1)
-            .describe('Workspace-relative file path, e.g. "src/index.ts"'),
+            .describe(
+              'Workspace-relative file path, e.g. "src/index.ts". For JSON files append ?q=<filter> to query (see tool description); an optional trailing :N-M limits the query output to those lines.',
+            ),
           offset: z
             .number()
             .optional()
@@ -5918,7 +5937,10 @@ export async function buildIdeToolSet(
         end_line?: number;
         outline?: boolean;
       }) => {
-        const normalized = input.relPath.replace(/\\/g, '/');
+        // info JSON 查询分流：'path?q=<filter>' 里的查询串不参与路径解析；
+        // info 剥离后仍走同一套只读白名单/二进制/大小检查，命中查询形态才额外走查询渲染
+        const jsonRequest = resolveJsonReadRequest(input.relPath);
+        const normalized = (jsonRequest ? jsonRequest.jsonPath : input.relPath).replace(/\\/g, '/');
         const abs = path.resolve(workspaceRoot, normalized);
         // info 只读白名单：工作区根内或本轮激活的 skill/command 资源根内均放行（readableRoots 语义）
         if (!isPathAllowedRead(abs, workspaceRoot, extraReadableRoots)) {
@@ -5940,6 +5962,19 @@ export async function buildIdeToolSet(
           // info 编码检测解码（BOM/UTF-16/传统编码嗅探；二进制内容直接拒绝）
           // info 指纹缓存（异步读，在途去重）：edit 前重读同文件时 mtime/size 未变直接复用，省重复 IO
           const meta = await readFileTextWithFingerprintCache(abs, stat);
+          // info JSON 查询：查询串存在即优先于大纲/行分页（行选择器的 :N-M 由渲染层继续生效）
+          if (jsonRequest) {
+            // info 非 JSON 内容不静默返回空：查询串只对 .json/.jsonl/.ndjson 或 JSON 形态内容生效
+            if (!isJsonQueryCandidate(normalized, meta.text)) {
+              return `error: ${normalized} does not look like JSON; ?q= queries require .json/.jsonl/.ndjson or JSON-looking content`;
+            }
+            const jsonRendered = renderJsonQueryRead({
+              text: meta.text,
+              filePath: normalized,
+              request: jsonRequest,
+            });
+            return jsonRendered.error ?? jsonRendered.text;
+          }
           // info 结构折叠大纲（可选）：大文件按语法块折叠返回，模型据行区间定向读取正文，省上下文；
           // info 语言不可解析/文件过小时回落常规分页读取（buildReadOutline 返回 null）
           if (input.outline === true) {
@@ -17176,11 +17211,14 @@ export async function runIdeChatTurn(
     const imageBudgetIdentity: ProviderImageBudgetIdentity = {
       vendorId: resolution.config.vendorId,
       apiProtocol: resolution.config.apiProtocol,
+      modelId: resolution.config.modelId,
       baseUrl: resolution.config.baseUrl,
       ...(resolution.config.oauthAuth
         ? { oauthProvider: resolution.config.oauthAuth.provider }
         : {}),
     };
+    // info 端点单图字节上限（协议/厂商口径；未登记为 undefined 表示不施加限制）
+    const imagePayloadLimitBytes = resolveImageLimitAxes(imageBudgetIdentity).maxImagePayloadBytes;
     // info blob 引用还原装配（AB6）：功能开关关闭时直通零开销（bit-identical）；
     // info 开启时按 blob://<sha256> 从 registry 取回真实内容块，还原先于图片预算钳制，
     // info blob 还原后的真实载荷一并纳入请求体预算计量；取回失败降级占位文本（不中断发送）
@@ -17231,21 +17269,29 @@ export async function runIdeChatTurn(
         // info 旧路径保持原行为（注入文本 + 收尾引导追加后套断点）；
         // info blob 引用先还原为真实内容块（无引用原样直通），再按 provider 请求体字节上限截断历史图片（保最新、剔最旧；未超限零开销直通）
         const finalizeStepMessages = (legacyMessages: ModelMessage[]): ModelMessage[] =>
+          // info 先按端点单图限额剔除超限图片块（协议未登记时逐位直通），再走请求体字节预算
           clampMessagesToImageBodyBudget(
-            finalizeBlobRefs(
-              withRollingCacheBreakpoints(
-                buildStepRequestMessages({
-                  mode: sendPathMode,
-                  entries: contextEntries,
-                  // info 断点信封先剥离再派生：账本基线无断点，带信封消息会令尾部合并
-                  // info 误判「已入账的当前轮 user 消息」为轮内新增而重复追加（token 翻倍）
-                  legacyMessages: stripCacheBreakpointEnvelope(legacyMessages),
-                  ...(budgetNotice ? { trailingNotices: [budgetNotice] } : {}),
-                }),
+            clampMessagesToImagePayloadLimits(
+              finalizeBlobRefs(
+                withRollingCacheBreakpoints(
+                  buildStepRequestMessages({
+                    mode: sendPathMode,
+                    entries: contextEntries,
+                    // info 断点信封先剥离再派生：账本基线无断点，带信封消息会令尾部合并
+                    // info 误判「已入账的当前轮 user 消息」为轮内新增而重复追加（token 翻倍）
+                    legacyMessages: stripCacheBreakpointEnvelope(legacyMessages),
+                    ...(budgetNotice ? { trailingNotices: [budgetNotice] } : {}),
+                  }),
+                ),
               ),
+              imagePayloadLimitBytes,
             ),
             imageBudgetIdentity,
           );
+        // info 死路停驻后不再重复裁剪：直接发送未裁剪视图，避免账本/视图不一致继续放大
+        if (midTurnDeadEnd) {
+          return { messages: finalizeStepMessages(stepMessages) };
+        }
         // info 发送前双向核验：用真实本步出站消息（含尾部合并/滚动断点）对照账本，避免同源自证
         if (sendPathMode === 'entry') {
           const consistency = checkEntryConsistency(
@@ -17259,6 +17305,10 @@ export async function runIdeChatTurn(
                 .map((issue) => issue.code)
                 .join(',')}`,
             );
+            // info 失败关闭：账本与出站视图已不一致时，继续裁剪只会放大缺口并形成压缩死循环；
+            // info 停驻本轮压缩并发送未裁剪视图（仍在模型窗口内），由轮末/下一轮统一收敛
+            midTurnDeadEnd = true;
+            return { messages: finalizeStepMessages(stepMessages) };
           }
         }
         // info live steering 注入：每 step 开头原子取出 steer 条目（可能由工具竞速提前触发），
@@ -17362,6 +17412,9 @@ export async function runIdeChatTurn(
                 ),
               ]
             : stepMessages;
+        // info legacy 尾部同步入账：withSteer 含合并进来的历史消息时，未入账会让后续
+        // info 压缩/裁剪的条目定位整体错位（压缩锚点落在账本之外，裁剪无处落账 → 每步重复裁）
+        contextEntries = syncLegacyTailIntoLedger(contextEntries, withSteer);
         // info 轮内裁剪（每 step 请求前）：先判定触发档位，
         // info mid-turn/idle 命中时放开热前缀改写并收紧工具结果预算（接受一次缓存重算，换上下文快速回落）
         // info 触发上限按模型窗口档位解析（modelCompactionThresholdCore）：短窗档阈值不高于长窗；
@@ -17395,7 +17448,7 @@ export async function runIdeChatTurn(
         // info 记录本步请求估算，供 onStepFinish 与 provider usage 回流校准
         lastStepPromptEstimate = stepUsedTokens;
         // info 轮内真压缩（摘要档）：把最旧可安全转写的纯文本段摘要成一条消息，替换本轮基线
-        // info 每轮只做一次（避免反复摘要同一段）；选段遇工具消息即停，保证工具配对不破
+        // info 每轮只做一次（避免反复摘要同一段）；选段只在 user/assistant 边界切分，工具组随前缀整段摘要
         const midTurnCompactionSystem = renderCompactionSystemText(cacheSystem);
         // info 分档判定带锚（最近请求回执优先于本地估算；无锚传 undefined 保持既有纯估算路径 bit-identical）
         if (
@@ -17417,16 +17470,41 @@ export async function runIdeChatTurn(
           if (selection) {
             const segment = withSteer
               .slice(selection.startIndex, selection.endIndex + 1)
-              .map((m) => ({
-                role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
-                content:
+              .map((m) => {
+                // info 摘要前缀可能含工具调用/结果：序列化为文本交给摘要模型，
+                // info 否则工具密集型历史会只剩空正文，摘要无信息可压缩
+                const content =
                   typeof m.content === 'string'
                     ? m.content
                     : m.content
-                        .filter((part) => (part as { type?: string }).type === 'text')
-                        .map((part) => (part as { text?: string }).text ?? '')
-                        .join('\n'),
-              }));
+                        .map((part) => {
+                          if (part.type === 'text') {
+                            return part.text;
+                          }
+                          if (part.type === 'tool-call') {
+                            return `[工具调用 ${part.toolName}] ${JSON.stringify(part.input ?? {})}`;
+                          }
+                          if (part.type === 'tool-result') {
+                            const output = part.output;
+                            // info execution-denied 等分支没有 value 字段，按整体 JSON 兜底
+                            const value = !('value' in output)
+                              ? JSON.stringify(output)
+                              : output.type === 'text'
+                                ? output.value
+                                : JSON.stringify(output.value ?? '');
+                            return `[工具结果 ${part.toolName}] ${value}`;
+                          }
+                          return '';
+                        })
+                        .filter((text) => text.length > 0)
+                        .join('\n');
+                return {
+                  role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+                  content,
+                };
+              })
+              // info 空正文条目（纯 reasoning/图片）不进入摘要输入，避免无意义占位
+              .filter((item) => item.content.length > 0);
             // info 轮内压缩是独立 LLM 请求：期间挂起主流 idle 看门狗（每请求独立预算，
             // info 不与主流共享上沿防连坐中止）；工具看门狗 30min 挂钟照常兜底；
             // info 完成/异常即恢复，防压缩后主流看门狗永久挂起
@@ -17473,12 +17551,16 @@ export async function runIdeChatTurn(
               // info 条目账本：追加压缩记录（原消息保留，摘要只是发送视图投影）
               // info 首个保留条目按正文锚点定位（轮内注入会让消息数组与账本下标错位）
               const firstKeptMessage = withSteer[selection.endIndex + 1];
+              // info 首个保留条目必须取账本派生视图里的真实 entryId：消息数组下标含
+              // info 轮内注入（steer/后台结果/收尾引导）与压缩投影，与账本下标并不一一对应，
+              // info 按数组下标猜 id 会指向错误条目，令折叠边界错位（缺失条目告警的直接成因）
               contextEntries = recordCompactionIntoLedger(contextEntries, {
                 summary: segmentSummary,
                 firstKeptEntryId:
                   (firstKeptMessage
                     ? entryIdByContent(contextEntries, projectMessageContent(firstKeptMessage))
-                    : '') || entryIdAt(contextEntries, selection.endIndex + 1),
+                    : '') ||
+                  resolveKeptEntryIdByViewIndex(contextEntries, selection.endIndex + 1),
                 tokensBefore: stepUsedTokens,
                 method: 'summary',
               });
@@ -17493,13 +17575,20 @@ export async function runIdeChatTurn(
             }
           }
         }
-        const stepTrigger = resolveCompactTrigger({
-          usedTokens: stepUsedTokens,
-          thresholdTokens: stepTokenLimit,
-          midTurnEnabled: true,
-          now: Date.now(),
-          lastActiveAt: turnStartedAt,
-        });
+        // info 轮内压缩可行性：不可裁前缀 + 保留尾部吃满阈值时，裁剪只会反复触发且无法收敛
+        const midTurnCompactionViable = isMidTurnCompactionViable(
+          stepTokenLimit,
+          immutablePrefixTokens,
+        );
+        const stepTrigger = midTurnCompactionViable
+          ? resolveCompactTrigger({
+              usedTokens: stepUsedTokens,
+              thresholdTokens: stepTokenLimit,
+              midTurnEnabled: true,
+              now: Date.now(),
+              lastActiveAt: turnStartedAt,
+            })
+          : 'none';
         // info 策略钩子 A5 + compaction_evaluated 观测：阈值判定产出后派发，
         // info 订阅者可否决/强制压缩裁剪；无订阅者与机制层判定逐位一致
         // info 接线 W1/W2 结论：窗口档位快照 + 小窗冷却护栏（压缩刚完成的冷却期内抑制重复触发）
@@ -17552,9 +17641,12 @@ export async function runIdeChatTurn(
           trimmed.trimmedToolCallIds,
         );
         if (trimmedEntryIds.length === 0 && trimmed.trimmedResultCount > 0) {
+          // info 死路停驻：定位不到条目时写空 target 会让裁剪无法回放，下一步重复裁同一批
           aiLogger.warn(
-            `[ide-agent] 轮内裁剪条目定位失败: threadId=${threadId}, toolCalls=${trimmed.trimmedToolCallIds.slice(0, 5).join(',')}`,
+            `[ide-agent] 轮内裁剪条目定位失败（死路停驻）: threadId=${threadId}, toolCalls=${trimmed.trimmedToolCallIds.slice(0, 5).join(',')}`,
           );
+          midTurnDeadEnd = true;
+          return { messages: finalizeStepMessages(trimmed.messages) };
         }
         contextEntries = recordTrimIntoLedger(contextEntries, {
           targetTokens: stepTokenLimit,
@@ -18859,6 +18951,9 @@ export async function runIdeChatTurn(
     // info 工具循环中途截断续写属罕见组合（续写轮丢弃 tool-input/tool-call 事件，重建审批门/错误上限门），
     // info 该取舍记录于 task-4-report.md；usage/summary 仅收末轮（collectStreamResult 语义不变）
     let continuationCount = 0;
+    // info 续写已投喂游标：只把「上一轮续写之后新增的产出」追加进请求，
+    // info 否则每轮都把累计正文整段重投，模型复读同一内容（与已落库轮次拼接时重复）
+    let continuationSentChars = 0;
     // info 不完整输出恢复预算：连续无产出恢复上限 3，出现可执行产出即清零
     const incompleteRecovery = createIncompleteRecoveryState();
     while (
@@ -18902,9 +18997,12 @@ export async function runIdeChatTurn(
         `[ide-agent] max_tokens 截断续写: threadId=${threadId}, round=${continuationCount}, kind=${stallKind}`,
       );
       // info 续写消息：turnMessages 提升为当前轮消息数组（含此前轮追加的产出与指令）
+      // info 增量切分：只投喂上次续写之后新增的产出，避免累计正文整段重投导致重复输出
+      const continuationDelta = resolveContinuationDelta(textAcc.text, continuationSentChars);
+      continuationSentChars = continuationDelta.sentChars;
       turnMessages = buildContinuationMessages(
         turnMessages,
-        textAcc.text,
+        continuationDelta.text,
         // info 截断续写指令走目录（覆盖优先）
         catalogPromptText('runtime.continuation', CONTINUATION_INSTRUCTION),
       );

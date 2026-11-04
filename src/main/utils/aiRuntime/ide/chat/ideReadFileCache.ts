@@ -146,6 +146,18 @@ export function markFileSeen(
 }
 
 /**
+ * 校验模型是否读过该文件（不比较版本指纹）
+ *
+ * 用于 edit：hashline 快照头由 IDE 侧校验内容新鲜度，外层只需要求「读过」，
+ * 避免 IDE 打开/格式化只改 mtime 但内容未变时被误判为过期。
+ * @param abs 文件绝对路径
+ * @returns true 已读过该文件
+ */
+export function hasSeenFile(abs: string): boolean {
+  return seenFingerprintByAbs.has(abs);
+}
+
+/**
  * 校验模型是否读过文件的当前版本（edit_file 防过期编辑门，与 IDE enforceSeenLines 一致）
  * @param abs 文件绝对路径
  * @param stat 当前 stat 指纹

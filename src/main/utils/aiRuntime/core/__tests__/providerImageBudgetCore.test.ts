@@ -10,6 +10,7 @@ import {
   IMAGE_OMISSION_TEXT,
   REQUEST_ENVELOPE_BYTES,
   clampMessagesToImageBodyBudget,
+  clampMessagesToImagePayloadLimits,
   reachesBudgetedHost,
   resolveInlineImageByteBudget,
   resolveProviderImageBudget,
@@ -303,5 +304,52 @@ describe('resolveRequestBodyByteLimit（请求体上限解析）', () => {
       GLOBAL_REQUEST_BODY_BYTE_LIMIT,
     );
     expect(resolveRequestBodyByteLimit({ vendorId: 'moonshot' })).toBe(GLOBAL_REQUEST_BODY_BYTE_LIMIT);
+  });
+});
+
+describe('clampMessagesToImagePayloadLimits（端点单图字节上限）', () => {
+  it('未声明上限时逐位返回原数组（零开销直通）', () => {
+    const messages: ImageBudgetMessageLike[] = [
+      { role: 'user', content: [imagePart(10_000_000)] },
+    ];
+    expect(clampMessagesToImagePayloadLimits(messages, undefined)).toBe(messages);
+  });
+
+  it('全部图片在限额内时返回原数组引用（copy-on-write）', () => {
+    const messages: ImageBudgetMessageLike[] = [
+      { role: 'user', content: [imagePart(1_000), textPart('描述')] },
+    ];
+    expect(clampMessagesToImagePayloadLimits(messages, 5_000_000)).toBe(messages);
+  });
+
+  it('超限图片块替换为占位文本且保留同消息其余内容', () => {
+    const messages: ImageBudgetMessageLike[] = [
+      { role: 'user', content: [textPart('前文'), imagePart(6_000_000)] },
+      { role: 'assistant', content: [textPart('回复')] },
+    ];
+    const clamped = clampMessagesToImagePayloadLimits(messages, 5_000_000);
+    const first = clamped[0]?.content as ReadonlyArray<Record<string, unknown>>;
+    expect(first).toHaveLength(1);
+    expect(first[0]).toEqual({ type: 'text', text: '前文' });
+    // info 未超限的后续消息逐位保留
+    expect(clamped[1]).toBe(messages[1]);
+  });
+
+  it('图片全被剔除的消息补占位文本（防空 content 被序列化层丢弃）', () => {
+    const messages: ImageBudgetMessageLike[] = [
+      { role: 'user', content: [imagePart(6_000_000)] },
+    ];
+    const clamped = clampMessagesToImagePayloadLimits(messages, 5_000_000);
+    expect(clamped[0]?.content).toEqual([{ type: 'text', text: IMAGE_OMISSION_TEXT }]);
+  });
+
+  it('工具结果内超限图片剔除后保留 tool-result 配对结构', () => {
+    const messages: ImageBudgetMessageLike[] = [
+      { role: 'tool', content: [toolResultPart(6_000_000)] },
+    ];
+    const clamped = clampMessagesToImagePayloadLimits(messages, 5_000_000);
+    const first = clamped[0]?.content as ReadonlyArray<Record<string, unknown>>;
+    expect(first[0]?.type).toBe('tool-result');
+    expect((first[0] as { toolCallId: string }).toolCallId).toBe('call-1');
   });
 });

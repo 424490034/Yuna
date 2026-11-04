@@ -161,7 +161,9 @@ export function checkEntryConsistency(
     /** 派生侧剩余指纹计数（消耗式匹配） */
     const remaining = new Map(actualCounts);
     for (const item of view.items) {
-      if (item.summary || reported.has(item.entryId)) {
+      // info 已裁剪条目在视图里是占位符、在裁剪前出站序列里是原文：
+      // info 正文指纹必然不同，但条目并未缺失，不能按 missing-entry 告警
+      if (item.summary || item.trimmed || reported.has(item.entryId)) {
         continue;
       }
       const key = messageFingerprint(item.role, item.content);
