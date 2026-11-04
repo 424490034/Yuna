@@ -12,21 +12,21 @@ import {
   useEdgeElectronSettingsQuery,
   useEdgeElectronSettingsUpdate,
 } from '../../apis/edge/settings';
-import { Content } from '../edge/layout';
-import { useTabManager } from '../edge/hooks/useTabManager';
+import { Content } from './layout';
+import { useTabManager } from './hooks/useTabManager';
 import { ElectronResizeHandles } from './components/ElectronResizeHandles';
 import { ElectronSettingsPage } from './components/ElectronSettingsPage';
 import { ElectronTitleBar } from './components/ElectronTitleBar';
 import { EdgeElectronPageKey } from './types';
-import { AiSidebar } from '../edge/components/AiSidebar';
-import { AiToggleButton } from '../edge/components/AiSidebar/components/AiToggleButton';
-import { readEdgeYunaProbe } from '../edge/components/AiSidebar/utils/edgeYunaProbe';
+import { AiSidebar } from './components/AiSidebar';
+import { AiToggleButton } from './components/AiSidebar/components/AiToggleButton';
+import { readEdgeYunaProbe } from './components/AiSidebar/utils/edgeYunaProbe';
 import {
   hasUnifiedStreamSender,
   sendViaUnifiedStream,
 } from '../../components/ai/base/transport/unifiedStreamSender';
 import { buildEdgeE2EDiagnostics } from './utils/e2eDiagnostics';
-import type { EdgeWebViewRef } from '../edge/components/EdgeWebView';
+import type { EdgeWebViewRef } from './components/EdgeWebView';
 
 // ─── E2E UI 自检引导（模块级，仅检测到 <body data-yuna-e2e-probe> 标记时启用；生产零影响）───
 // info 与 React 生命周期解耦：Edge 窗口路由 import 本文件即开始轮询，避免 effect 挂载时序/
@@ -223,6 +223,17 @@ export const EdgeElectronPage = () => {
   // info 关闭 AI 面板
   const closePanel = useCallback(() => setIsPanelOpen(false), []);
 
+  // info AI 工具 closeSidebar 通道：主进程派发后关闭本窗口侧栏
+  useEffect(() => {
+    const cleanup = window.electron?.ipcRenderer.on(
+      'edge:ai-close-sidebar',
+      () => closePanel(),
+    );
+    return () => {
+      cleanup?.();
+    };
+  }, [closePanel]);
+
   // info 截图入口读取当前 WebView 引用（稳定引用，供侧栏截图落盘使用）
   const getWebViewRef = useCallback(() => getWebViewRefRef.current(), []);
 
@@ -309,6 +320,17 @@ export const EdgeElectronPage = () => {
   /** 初始化默认标签页 */
   const defaultTabInitializedRef = React.useRef(false);
 
+  // info 外部入口携带的初始地址（开始菜单搜索/其他应用经 import 传 URL 时由主进程写入 query）
+  const initialUrl = useMemo(() => {
+    try {
+      return (
+        new URLSearchParams(window.location.search).get('edgeInitialUrl') ?? ''
+      ).trim();
+    } catch {
+      return '';
+    }
+  }, []);
+
   /** 初始化Edge Electron设置 */
   useEffect(() => {
     void querySettingsRef
@@ -344,14 +366,14 @@ export const EdgeElectronPage = () => {
 
     if (tabs.length === 0 && !defaultTabInitializedRef.current) {
       defaultTabInitializedRef.current = true;
-      createTabRef.current({ url: settings.homeUrl });
+      createTabRef.current({ url: initialUrl || settings.homeUrl });
       return;
     }
 
     if (tabs.length > 0) {
       defaultTabInitializedRef.current = true;
     }
-  }, [settings.homeUrl, settingsReady, tabs.length]);
+  }, [initialUrl, settings.homeUrl, settingsReady, tabs.length]);
 
   // info 主进程原生视图内核：AI agent 建视图后通知渲染层 Redux 新增占位 tab
   // info 注意：agent 建视图走主进程 createTab（含 tabId），渲染层直接采用该 tabId 建 Redux 条目

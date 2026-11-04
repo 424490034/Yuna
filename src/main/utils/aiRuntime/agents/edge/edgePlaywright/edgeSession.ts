@@ -8,6 +8,29 @@ import {
   resolveUserAgentBrands,
   serializeSecChUa,
 } from '../../../../../../shared/browser/chromeUserAgent';
+import {
+  isTrackerHost,
+  parseExtraHeaders,
+} from '../../../../nodeServer/server/asyncBrowser/session';
+
+// info Edge 会话运行时可调配置（AI 配置动作 setConfig 的落地目标）
+// info 语义：字段全部可选，缺省沿用权威 Chrome UA + 系统代理 + 不拦截追踪
+export interface EdgeSessionRuntimeConfig {
+  // info 自定义 User-Agent（空串表示还原权威 Chrome UA）
+  userAgent?: string;
+  // info Accept-Language 请求头值
+  acceptLanguage?: string;
+  // info 附加请求头原文（每行 "Name: Value"）
+  extraHeadersText?: string;
+  // info 是否拦截已知追踪域名
+  blockTrackers?: boolean;
+  // info 代理模式：system 跟随系统 / direct 直连 / custom 自定义规则
+  proxyMode?: 'system' | 'direct' | 'custom';
+  // info 自定义代理规则（proxyMode=custom 时必填）
+  proxyRules?: string;
+  // info 代理绕过规则
+  proxyBypassRules?: string;
+}
 
 // info 安全权限分类：仅在显式允许时放行，其余一律拒绝
 type EdgePermissionState = 'allow' | 'deny';
@@ -45,6 +68,13 @@ export class EdgeSessionConfig {
   private readonly certErrors = new Map<string, { certificate: Electron.Certificate; error: string }>();
   private readonly trustRoots = new Set<string>();
   private configured = false;
+
+  // info 运行时可调配置（AI setConfig 写入；监听器内实时读取，避免重复注册覆盖单监听器）
+  private runtimeConfig: EdgeSessionRuntimeConfig = {};
+  // info 已解析的附加请求头（非法行时为空数组，非法状态由 applyRuntimeConfig 回执）
+  private parsedExtraHeaders: Array<[string, string]> = [];
+  // info 权威 Chrome UA（清空自定义 UA 时还原的目标值）
+  private readonly chromeUserAgent = resolveChromeLikeUserAgent();
 
   // info 未决权限请求委托 hook（UI 层接管时设置；未设置时按 permissionStates 查表决策）
   permissionRequestHook: EdgePermissionRequestHook | undefined;
@@ -106,10 +136,15 @@ export class EdgeSessionConfig {
       return this.permissionStates.get(permission) === 'allow';
     });
 
-    // info ④ file:// 信任根拦截：仅放行位于信任根内的本地文件
+    // info ④ file:// 信任根拦截 + 追踪拦截：仅放行位于信任根内的本地文件
+    // info 单监听器语义：追踪拦截必须合并在本回调内，禁止另行注册覆盖
     session.webRequest.onBeforeRequest((details, callback) => {
       const url = this.normalizeUrl(details.url);
       if (url?.protocol === 'file:' && !this.isTrustedFileUrl(url)) {
+        callback({ cancel: true });
+        return;
+      }
+      if (this.runtimeConfig.blockTrackers === true && isTrackerHost(details.url)) {
         callback({ cancel: true });
         return;
       }
@@ -117,20 +152,94 @@ export class EdgeSessionConfig {
     });
 
     // info ⑤ UA 伪装：纯 Chrome UA + Sec-CH-UA 客户端提示（去除 Electron 指纹，规避站点风控识别）
-    // info 出站 UA 与权威 UA 不一致时跳过注入（设备仿真等自定义 UA 场景由 CDP 元数据接管）
-    const chromeUserAgent = resolveChromeLikeUserAgent();
+    // info 出站 UA 与权威 UA 不一致时（自定义 UA/设备仿真）跳过注入，避免元数据自相矛盾
+    const chromeUserAgent = this.chromeUserAgent;
     const secChUaValue = serializeSecChUa(resolveUserAgentBrands());
     const secChUaPlatformValue = `"${resolveSecChUaPlatform()}"`;
     session.setUserAgent(chromeUserAgent);
     session.webRequest.onBeforeSendHeaders((details, callback) => {
       const requestHeaders = { ...details.requestHeaders };
-      if (requestHeaders['User-Agent'] === chromeUserAgent && details.url.startsWith('http')) {
+      const customUa = (this.runtimeConfig.userAgent ?? '').trim();
+      if (
+        !customUa &&
+        requestHeaders['User-Agent'] === chromeUserAgent &&
+        details.url.startsWith('http')
+      ) {
         requestHeaders['Sec-CH-UA'] = secChUaValue;
         requestHeaders['Sec-CH-UA-Mobile'] = '?0';
         requestHeaders['Sec-CH-UA-Platform'] = secChUaPlatformValue;
       }
+      // info Accept-Language 与附加请求头（AI 配置动作注入）
+      const acceptLanguage = (this.runtimeConfig.acceptLanguage ?? '').trim();
+      if (acceptLanguage) {
+        requestHeaders['Accept-Language'] = acceptLanguage;
+      }
+      for (const [key, value] of this.parsedExtraHeaders) {
+        requestHeaders[key] = value;
+      }
       callback({ requestHeaders });
     });
+  }
+
+  /**
+   * 应用运行时可调配置（UA/语言/附加请求头/代理/追踪拦截）
+   * 单监听器约束：只改字段不重注册，证书与信任根 handler 保持原状
+   * @returns 校验失败时返回错误码（invalid-header-line / proxy-rules-required）
+   */
+  async applyRuntimeConfig(
+    patch: EdgeSessionRuntimeConfig,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    const next: EdgeSessionRuntimeConfig = { ...this.runtimeConfig, ...patch };
+    const parsed = parseExtraHeaders(next.extraHeadersText ?? '');
+    if (parsed === null) {
+      return { ok: false, error: 'invalid-header-line' };
+    }
+    if (
+      next.proxyMode === 'custom' &&
+      !(typeof next.proxyRules === 'string' && next.proxyRules.trim())
+    ) {
+      return { ok: false, error: 'proxy-rules-required' };
+    }
+
+    // info 先落 Electron 侧（代理 → UA），全部成功后才提交内存配置：
+    // info 任一步失败时运行态与回执保持一致，不会出现「回执成功但实际未生效」
+    const ses = this.sessionRef;
+    if (ses) {
+      const mode = next.proxyMode ?? 'system';
+      try {
+        if (mode === 'direct') {
+          await ses.setProxy({ mode: 'direct' });
+        } else if (mode === 'custom' && next.proxyRules?.trim()) {
+          await ses.setProxy({
+            mode: 'fixed_servers',
+            proxyRules: next.proxyRules.trim(),
+            ...(next.proxyBypassRules?.trim()
+              ? { proxyBypassRules: next.proxyBypassRules.trim() }
+              : {}),
+          });
+        } else {
+          await ses.setProxy({ mode: 'system' });
+        }
+      } catch (error) {
+        return {
+          ok: false,
+          error: `proxy-apply-failed: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        };
+      }
+      const ua = (next.userAgent ?? '').trim() || this.chromeUserAgent;
+      ses.setUserAgent(ua, (next.acceptLanguage ?? '').trim() || undefined);
+    }
+
+    this.runtimeConfig = next;
+    this.parsedExtraHeaders = parsed;
+    return { ok: true };
+  }
+
+  /** 读取当前运行时配置快照（含生效 UA 与默认 UA） */
+  getRuntimeConfig(): EdgeSessionRuntimeConfig & { defaultUserAgent: string } {
+    return { ...this.runtimeConfig, defaultUserAgent: this.chromeUserAgent };
   }
 
   // info 显式信任某主机+指纹的证书（过期一周）

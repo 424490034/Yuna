@@ -14,4 +14,3 @@ export * from '../features/ltc';
 export * from '../features/DLNAScreen';
 export * from '../features/ai';
 export * from '../features/openclaw';
-export * from '../features/edge';

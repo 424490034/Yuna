@@ -80,21 +80,21 @@ const appReducer = (state = defState, action: any) => {
     window.electron?.desktopApp.openMyComputer();
     return tmpState;
   } else if (action.type == 'EDGELINK') {
-    const obj = { ...tmpState['edge'] };
-    if (action.payload && action.payload.startsWith('http')) {
-      obj.url = action.payload;
-    } else if (action.payload && action.payload.length != 0) {
-      obj.url = 'https://www.bing.com/search?q=' + action.payload;
+    // info 浏览器链接入口：统一交给 Edge 独立窗口（未开则开窗并载入目标，已开则新建标签页）
+    const rawPayload =
+      typeof action.payload === 'string' ? action.payload.trim() : '';
+    if (!rawPayload) {
+      void window.electron?.edge.openWindow();
     } else {
-      obj.url = null;
+      const targetUrl = rawPayload.startsWith('http')
+        ? rawPayload
+        : 'https://www.bing.com/search?q=' + encodeURIComponent(rawPayload);
+      void window.electron?.edge.openWindow({ url: targetUrl });
     }
-
-    obj.size = 'full';
-    obj.hide = false;
-    obj.max = true;
-    tmpState.hz += 1;
-    obj.z = tmpState.hz;
-    tmpState['edge'] = obj;
+    return tmpState;
+  } else if (action.type == 'MSEDGE') {
+    // info 浏览器应用入口：打开 Edge 独立窗口（内嵌假窗口已下线，不再改动 apps.edge 显示态）
+    void window.electron?.edge.openWindow();
     return tmpState;
   } else if (action.type == 'EDGE_UPDATE_TABS') {
     const obj = { ...tmpState['edge'] };
@@ -184,11 +184,6 @@ const appReducer = (state = defState, action: any) => {
           obj3.max = null;
           obj3.z = -1;
           obj3.params = undefined;
-          // 关闭 Edge 浏览器时清空标签页数据，避免重新打开时显示旧数据
-          if (action.type === 'MSEDGE') {
-            delete obj3.tabs;
-            delete obj3.activeTabId;
-          }
           tmpState.hz -= 1;
         } else if (action.payload == 'mxmz') {
           obj3.size = ['mini', 'full'][obj3.size != 'full' ? 1 : 0];

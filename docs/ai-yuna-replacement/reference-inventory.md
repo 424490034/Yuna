@@ -5,6 +5,8 @@
 > 扫描时间：2026-10-27 10:57:44 +08:00（fix round 2 重新冻结）
 > 基线数量：**36 个文件**。`git grep -l "components/ai/shared" -- src/renderer/src` 返回 **36 个 tracked**；加 `--untracked` 同为 36（无未跟踪差异）。
 > re-review 时快照为「35 tracked + 1 untracked」（`TerminalAiDrawer.test.tsx`）；该文件已随 `12c7cb42`（终端抽屉接入 yuna 面板）入库，当前 HEAD=`22fe648` 下为 tracked，故本轮统一按 **36 tracked** 冻结并逐条列出。
+> **路径说明（2026-11-04）**：Edge 相关源码已由 eatures/edge/** 整体并入 eatures/edgeElectron/**；文中旧路径仅用于标识当时的审计/迁移对象，现行实现请按新目录核对。
+
 
 本轮变化（相对 fix round 1）：
 

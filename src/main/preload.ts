@@ -186,7 +186,8 @@ contextBridge.exposeInMainWorld('electron', {
     },
   },
   edge: {
-    openWindow: () => ipcRenderer.invoke(IpcMainKey.EdgeWindowOpen),
+    openWindow: (params?: { url?: string }) =>
+      ipcRenderer.invoke(IpcMainKey.EdgeWindowOpen, params),
     minimizeCurrentWindow: () => ipcRenderer.invoke(IpcMainKey.EdgeWindowMinimize),
     toggleMaximizeCurrentWindow: () => ipcRenderer.invoke(IpcMainKey.EdgeWindowToggleMaximize),
     closeCurrentWindow: () => ipcRenderer.invoke(IpcMainKey.EdgeWindowClose),

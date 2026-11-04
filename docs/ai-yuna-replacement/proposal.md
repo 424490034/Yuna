@@ -25,7 +25,7 @@
 ## What Changes（变更范围）
 
 - **替换 4 个入口**：
-  - `src/renderer/src/features/edge/components/AiSidebar`（Edge AI 侧栏）
+  - `src/renderer/src/features/edgeElectron/components/AiSidebar`（Edge AI 侧栏）
   - `src/renderer/src/features/terminal/shared/components/TerminalAiDrawer`（终端 AI 抽屉）
   - `src/renderer/src/features/videoDesktop/components/WallpaperAiDrawer`（壁纸 AI 抽屉）
   - `src/renderer/src/features/ai/pages/OperatingFloor`（操作台，改用「项目 + 对话框」设计）

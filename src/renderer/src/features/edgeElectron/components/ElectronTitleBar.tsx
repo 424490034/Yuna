@@ -3,8 +3,8 @@ import { SettingOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { Icon } from '../../../components/General';
 import { Color } from '../../../styles/Color';
-import { TabBar } from '../../edge/components/BrowserTab/TabBar';
-import type { BrowserTab } from '../../edge/types';
+import { TabBar } from '../components/BrowserTab/TabBar';
+import type { BrowserTab } from '../types';
 import { EdgeElectronPageKey } from '../types';
 
 /** Edge Electron 标题栏属性 */

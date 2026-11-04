@@ -46,6 +46,8 @@ jest.mock('../usageStatsService', () => ({
 // info 切断 yunaAppWindow → main.ts → bootstrapUserData 启动链（app.setPath 副作用）
 jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
   getYunaWindowById: () => null,
+  // info 会话来源判定（Edge 独立浏览器宿主）：默认非 Edge 窗口
+  getYunaWindowKindById: () => null,
   resolveYunaWindowHostId: () => 'host-test',
 }));
 

@@ -1,7 +1,7 @@
 import { memo, useMemo } from 'react';
 import { Button, Progress } from 'antd';
 import { SyncOutlined } from '@ant-design/icons';
-import type { FaviconBatchProgress } from '../../../../../features/edge/types/faviconBatch';
+import type { FaviconBatchProgress } from '../../../types/faviconBatch';
 import { SettingsCard } from '../SettingsCard';
 import { SettingsRow } from '../SettingsRow';
 

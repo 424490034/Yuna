@@ -4,6 +4,8 @@ import './helpers/messagePortPolyfill';
 import './helpers/chatRpcMockEnv';
 
 import chatRpc, { clearIdeChatStore, readSnapshot } from '../chatRpc';
+import { clearMockWindowKinds, setMockWindowKind } from './helpers/chatRpcMockEnv';
+import { setThreadSurfaceOrigin } from '../../../../aiRuntime/ide/chat/ideChatService';
 import {
   clearWindowRootsForTest,
   readIdeIdentityForWindow,
@@ -21,7 +23,9 @@ function makeChatProps(action: string, args: unknown[], winId: string): ChatProp
 }
 
 // info 读取新建线程
-function findThread(threadId: string): { workspaceRoot?: string | null } | undefined {
+function findThread(
+  threadId: string,
+): { workspaceRoot?: string | null; originKind?: string } | undefined {
   return readSnapshot().threads.find((thread) => thread.id === threadId);
 }
 
@@ -29,6 +33,7 @@ describe('threads:create 工作区根', () => {
   beforeEach(() => {
     clearIdeChatStore();
     clearWindowRootsForTest();
+    clearMockWindowKinds();
   });
 
   it('携带 cwd 时登记窗口根并写入线程 workspaceRoot', async () => {
@@ -83,5 +88,33 @@ describe('threads:create 工作区根', () => {
       makeChatProps('threads:listLight', [], 'win-main'),
     )) as unknown as { threads: Array<{ id: string }> };
     expect(windowList.threads).toHaveLength(0);
+  });
+
+  it('Edge 浏览器窗口建会时登记线程来源表面并持久化 originKind', async () => {
+    setMockWindowKind('win-edge', 'edgeBrowser');
+    const edge = (await chatRpc(
+      makeChatProps('threads:createScoped', ['D:/yuna-ai/edge'], 'win-edge'),
+    )) as unknown as { id: string };
+    const normal = (await chatRpc(
+      makeChatProps('threads:createScoped', ['D:/yuna-ai/edge'], 'win-main'),
+    )) as unknown as { id: string };
+
+    // info 来源表面按调用方窗口种类落库：Edge 窗口为 edgeBrowser，普通窗口无来源字段
+    expect(findThread(edge.id)?.originKind).toBe('edgeBrowser');
+    expect(findThread(normal.id)?.originKind).toBeUndefined();
+  });
+
+  it('来源持久化后，新一轮发送回填运行时登记（窗口已关闭仍按 Edge 分流）', async () => {
+    setMockWindowKind('win-edge', 'edgeBrowser');
+    const created = (await chatRpc(
+      makeChatProps('threads:createScoped', ['D:/yuna-ai/edge'], 'win-edge'),
+    )) as unknown as { id: string };
+    // info 模拟 Edge 窗口关闭：窗口登记移除，仅剩线程持久化来源
+    setMockWindowKind('win-edge', null);
+    (setThreadSurfaceOrigin as jest.Mock).mockClear();
+
+    await chatRpc(makeChatProps('chat:send', [{ threadId: created.id, text: '再读一次' }], 'win-edge'));
+
+    expect(setThreadSurfaceOrigin).toHaveBeenCalledWith(created.id, 'edgeBrowser');
   });
 });
