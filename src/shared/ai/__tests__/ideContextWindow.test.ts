@@ -19,8 +19,11 @@ describe('heuristicContextWindowTokens 模型家族上下文窗口启发式', ()
     expect(heuristicContextWindowTokens('deepseek-chat')).toBe(128_000);
   });
 
-  it('glm 系列为 128k', () => {
-    expect(heuristicContextWindowTokens('glm-5.3-flash')).toBe(128_000);
+  it('glm 5.2+ 为 1M，其余 glm 为 128k', () => {
+    expect(heuristicContextWindowTokens('glm-5.3-flash')).toBe(1_000_000);
+    expect(heuristicContextWindowTokens('glm-5.3')).toBe(1_000_000);
+    expect(heuristicContextWindowTokens('glm-5.2')).toBe(1_000_000);
+    expect(heuristicContextWindowTokens('glm-5')).toBe(128_000);
     expect(heuristicContextWindowTokens('glm-4-plus')).toBe(128_000);
     expect(heuristicContextWindowTokens('glm-4.5-flash')).toBe(128_000);
   });
@@ -77,7 +80,7 @@ describe('heuristicContextWindowTokens 模型家族上下文窗口启发式', ()
   it('带 provider 前缀的请求名取尾段匹配（本地 provider 路径口径一致）', () => {
     expect(heuristicContextWindowTokens('custom-abc/deepseek-v4.1-flash')).toBe(200_000);
     expect(heuristicContextWindowTokens('ocp-account-1/deepseek-v3.2-flash')).toBe(128_000);
-    expect(heuristicContextWindowTokens('custom-abc/glm-5.3-flash')).toBe(128_000);
+    expect(heuristicContextWindowTokens('custom-abc/glm-5.3-flash')).toBe(1_000_000);
     expect(heuristicContextWindowTokens('custom-abc/gemini-2.5-pro')).toBe(1_000_000);
     // info 尾段本身未知仍回退 undefined（不误命中）
     expect(heuristicContextWindowTokens('custom-abc/unknown-xyz')).toBeUndefined();

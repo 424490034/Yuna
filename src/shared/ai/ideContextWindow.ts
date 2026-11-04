@@ -151,6 +151,8 @@ const CONTEXT_WINDOW_RULES: IdeContextWindowRule[] = [
   // ── Kimi（月之暗面）──
   { patterns: ['kimi-k2*', 'kimi*'], contextWindow: 128_000 },
   // ── GLM（智谱）──
+  // info GLM-5.2/5.3 起提供 1M 上下文，须先于通用 glm-5 规则命中
+  { patterns: ['glm-5.2*', 'glm-5.3*'], contextWindow: 1_000_000 },
   { patterns: ['glm-5*'], contextWindow: 128_000 },
   { patterns: ['glm-4*'], contextWindow: 128_000 },
   { patterns: ['glm-*', 'glm*'], contextWindow: 128_000 },

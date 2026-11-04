@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { MarketChips, MarketEmpty, MarketGrid, MarketGridCard, MarketGridSkeleton } from './market/MarketGridCard';
 import type { MarketChipOption } from './market/MarketGridCard';
+import { MarketFeaturedSection } from './market/MarketFeaturedSection';
 
 /** 市场技能条目（与宿主 MarketSkill 归一形状一致） */
 interface MarketSkillItem {
@@ -25,6 +26,8 @@ interface MarketSkillItem {
 	source: 'clawhub' | 'claude-plugins' | 'skills.sh';
 	/** 安装标识（clawhub: slug；其余: owner/repo[/path]） */
 	installIdentifier: string;
+	/** 来源图标 URL（可选） */
+	iconUrl?: string;
 }
 
 /** clawhub 原始结果项（宽松形状） */
@@ -36,6 +39,9 @@ interface ClawhubRaw {
 	summary?: string;
 	version?: string;
 	author?: string;
+	iconUrl?: string;
+	icon?: string;
+	avatarUrl?: string;
 }
 
 type Props = {
@@ -59,6 +65,9 @@ const normalizeClawhub = (items: ClawhubRaw[]): MarketSkillItem[] =>
 		author: item.author,
 		source: 'clawhub' as const,
 		installIdentifier: item.slug || item.name || '',
+		...(item.iconUrl || item.icon || item.avatarUrl
+			? { iconUrl: item.iconUrl || item.icon || item.avatarUrl }
+			: {}),
 	}));
 
 /** 校验安装标识有效性（claude-plugins/skills.sh 需 owner/repo[/path] 两段以上，clawhub 需非空 slug） */
@@ -210,6 +219,7 @@ export function SkillMarketView({ shell, installedSlugs, onInstalled, keyword }:
 		<div className="ref-settings-agent-import-box">
 			<p className="ref-settings-agent-section-desc">{t('agentSettings.skillsMarketHint')}</p>
 			{error ? <p className="ref-settings-agent-import-error">{error}</p> : null}
+			<MarketFeaturedSection tab="skills" shell={shell} />
 			{searching ? (
 				<MarketGridSkeleton />
 			) : (
@@ -227,6 +237,7 @@ export function SkillMarketView({ shell, installedSlugs, onInstalled, keyword }:
 										name={item.name}
 										description={item.description}
 										avatarText={item.name}
+										iconUrl={item.iconUrl}
 										badges={item.author ? [item.source, item.author] : [item.source]}
 										action={
 											<button

@@ -53,7 +53,7 @@
   },
   "grep": {
     "name": "grep",
-    "description": "Regex: Rust, then PCRE2. `path`: `;`-separated file/dir/glob/URL; default `.`. Default case-sensitive, gitignore respected; `skip` paginates files.\nFile-only selector: `src/foo.ts:50-100`. Literal `\\n`/`\\\\n` enables cross-line.\nBare glob `*.ts` matches any depth; `dir/*.ts` only `dir`'s direct children (`dir/**/*.ts` recurses).\n\nMulti-round search MUST use Task + scout, not chained calls.",
+    "description": "Regex: Rust, then PCRE2. `path`: `;`-separated file/dir/glob/URL; default `.`. Default case-sensitive, gitignore respected; `skip` paginates files. `context` adds lines before and after each match (default 1 before / 3 after; 0 disables); `before`/`after` override each side (0-20).\nFile-only selector: `src/foo.ts:50-100`. Literal `\\n`/`\\\\n` enables cross-line.\nBare glob `*.ts` matches any depth; `dir/*.ts` only `dir`'s direct children (`dir/**/*.ts` recurses).\n\nMulti-round search MUST use Task + scout, not chained calls.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -74,6 +74,15 @@
             "number",
             "null"
           ]
+        },
+        "context": {
+          "type": "number"
+        },
+        "before": {
+          "type": "number"
+        },
+        "after": {
+          "type": "number"
         }
       },
       "required": [

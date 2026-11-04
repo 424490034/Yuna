@@ -9,6 +9,7 @@ import { useI18n } from '../../../i18n';
 import { VoidSelect } from '../../common/VoidSelect';
 import { MarketChips, MarketEmpty, MarketGrid, MarketGridCard, MarketGridSkeleton } from './MarketGridCard';
 import type { MarketChipOption } from './MarketGridCard';
+import { MarketFeaturedSection } from './MarketFeaturedSection';
 import type { MarketPanelTabBaseProps } from './marketTabTypes';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
@@ -351,6 +352,7 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 				/>
 			</label>
 			{banner ? <div className="ref-market-error-banner">{banner.text}</div> : null}
+			<MarketFeaturedSection tab="plugins" shell={shell} />
 			{loading && !state ? (
 				<MarketGridSkeleton />
 			) : (

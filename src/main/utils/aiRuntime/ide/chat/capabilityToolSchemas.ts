@@ -28,7 +28,9 @@ const browserViewportSchema = z.object({
 
 /** 外置浏览器入参 schema */
 export const browserCapabilityInputSchema = z.object({
-  action: z.enum(['open', 'close', 'run', 'call', 'tabs']).describe('Browser action to perform.'),
+  action: z
+    .enum(['open', 'close', 'run', 'call', 'tabs', 'console', 'errors'])
+    .describe('Browser action to perform.'),
   name: z.string().optional().describe('Tab name to operate on (defaults to "main").'),
   url: z.string().optional().describe('URL to open (action=open).'),
   app: browserAppSchema.optional().describe('Application mode for the opened tab.'),
@@ -55,6 +57,22 @@ export const browserCapabilityInputSchema = z.object({
     .array(browserChainStepSchema)
     .optional()
     .describe('Method call chain (action=call).'),
+  level: z
+    .enum(['log', 'info', 'warn', 'error', 'debug'])
+    .optional()
+    .describe('Only return console entries at this level (action=console).'),
+  since: z
+    .number()
+    .optional()
+    .describe('Return entries captured after this sequence cursor (action=console/errors).'),
+  limit: z
+    .number()
+    .optional()
+    .describe('Maximum number of entries to return (action=console/errors).'),
+  clear: z
+    .boolean()
+    .optional()
+    .describe('Clear the capture buffer after reading (action=console/errors).'),
   code: z.string().optional().describe('Script source to run in the page (action=run).'),
   fn: z.string().optional().describe('Function body to run in the page (action=run).'),
   args: z.array(z.unknown()).optional().describe('Arguments for fn (action=run).'),

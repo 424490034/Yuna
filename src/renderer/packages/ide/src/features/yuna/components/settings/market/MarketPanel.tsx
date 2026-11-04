@@ -5,10 +5,11 @@
  */
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type { McpServerConfig } from '../../../types/mcpTypes';
+import type { AgentCommand, AgentRule } from '../../../types/agentSettingsTypes';
 import { useI18n } from '../../../i18n';
 
 /** 市场 tab id */
-export type MarketTabId = 'skills' | 'mcp' | 'plugins';
+export type MarketTabId = 'skills' | 'mcp' | 'plugins' | 'local';
 
 /** 三个 tab 懒加载 */
 const MarketSkillsTab = lazy(() =>
@@ -17,6 +18,9 @@ const MarketSkillsTab = lazy(() =>
 const MarketMcpTab = lazy(() => import('./MarketMcpTab').then((m) => ({ default: m.MarketMcpTab })));
 const MarketPluginsTab = lazy(() =>
 	import('./MarketPluginsTab').then((m) => ({ default: m.MarketPluginsTab })),
+);
+const MarketLocalTab = lazy(() =>
+	import('./MarketLocalTab').then((m) => ({ default: m.MarketLocalTab })),
 );
 
 /** 组件入参 */
@@ -45,6 +49,10 @@ export interface MarketPanelProps {
 	onRefreshGlobalSkills?: () => void;
 	/** 「管理」跳生态页对应 tab */
 	onManage: (tab: 'skills' | 'plugins' | 'mcp') => void;
+	/** 本地规则（本地 tab） */
+	localRules: AgentRule[];
+	/** 本地命令（本地 tab） */
+	localCommands: AgentCommand[];
 }
 
 /** dragleave 收敛延迟（规避子元素间抖动） */
@@ -68,6 +76,8 @@ export function MarketPanel(props: MarketPanelProps) {
 		onRefreshDiskSkills,
 		onRefreshGlobalSkills,
 		onManage,
+		localRules,
+		localCommands,
 	} = props;
 	const { t } = useI18n();
 	// info 当前激活 tab（默认技能）
@@ -85,9 +95,10 @@ export function MarketPanel(props: MarketPanelProps) {
 	// info 本地安装按钮触发信号（递增计数，子 tab 监听打开对应弹窗）
 	const [localInstallSignal, setLocalInstallSignal] = useState(0);
 	// info 页头搜索关键词（按 tab 隔离：技能/MCP 各自维护）
-	const [keywords, setKeywords] = useState<Record<'skills' | 'mcp', string>>({
+	const [keywords, setKeywords] = useState<Record<'skills' | 'mcp' | 'local', string>>({
 		skills: 'popular',
 		mcp: '@modelcontextprotocol',
+		local: '',
 	});
 	// info dragleave 收敛定时器
 	const dropTimerRef = useRef<number | null>(null);
@@ -119,6 +130,9 @@ export function MarketPanel(props: MarketPanelProps) {
 
 	/** 「管理」按钮跳生态页对应 tab */
 	const handleManage = useCallback(() => {
+		if (tab === 'local') {
+			return;
+		}
 		onManage(tab);
 	}, [onManage, tab]);
 
@@ -126,7 +140,10 @@ export function MarketPanel(props: MarketPanelProps) {
 	const handleKeywordChange = useCallback(
 		(e: React.ChangeEvent<HTMLInputElement>) => {
 			const value = e.target.value;
-			setKeywords((prev) => ({ ...prev, [tab === 'plugins' ? 'skills' : tab]: value }));
+			if (tab === 'plugins') {
+				return;
+			}
+			setKeywords((prev) => ({ ...prev, [tab]: value }));
 		},
 		[tab],
 	);
@@ -240,19 +257,21 @@ export function MarketPanel(props: MarketPanelProps) {
 					<h1 className="ref-market-title">{t('settings.title.marketplace')}</h1>
 					<p className="ref-market-subtitle">{t('market.lead')}</p>
 				</div>
-				<div className="ref-market-header-actions">
-					<button type="button" className="ref-market-header-btn" onClick={handleLocalInstall}>
-						{t('market.localInstall')}
-					</button>
-					<button type="button" className="ref-market-header-btn" onClick={handleManage}>
-						{t('market.manage')}
-					</button>
-				</div>
+				{tab === 'local' ? null : (
+					<div className="ref-market-header-actions">
+						<button type="button" className="ref-market-header-btn" onClick={handleLocalInstall}>
+							{t('market.localInstall')}
+						</button>
+						<button type="button" className="ref-market-header-btn" onClick={handleManage}>
+							{t('market.manage')}
+						</button>
+					</div>
+				)}
 			</div>
 
 			<div className="ref-market-tabbar">
 				<div className="ref-market-tabs" role="tablist">
-					{(['skills', 'mcp', 'plugins'] as const).map((id) => (
+					{(['skills', 'mcp', 'plugins', 'local'] as const).map((id) => (
 						<button
 							key={id}
 							type="button"
@@ -316,6 +335,13 @@ export function MarketPanel(props: MarketPanelProps) {
 						dropDir={pluginDropDir}
 						onClearDropDir={clearPluginDrop}
 						localInstallSignal={localInstallSignal}
+					/>
+				) : null}
+				{tab === 'local' ? (
+					<MarketLocalTab
+						rules={localRules}
+						commands={localCommands}
+						keyword={keywords.local}
 					/>
 				) : null}
 			</Suspense>

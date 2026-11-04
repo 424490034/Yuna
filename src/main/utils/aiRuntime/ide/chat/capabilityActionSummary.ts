@@ -29,6 +29,8 @@ export interface CapabilityActionParams {
   read_only?: unknown;
   /** 方法链（每步为 { method, args }） */
   chain?: unknown;
+  /** console/errors 捕获条数上限 */
+  limit?: unknown;
   /** 浏览器应用模式子参数 */
   app?: unknown;
   /** 允许读取本地文件 */
@@ -145,7 +147,20 @@ function describeBrowserAction(view: CapabilityActionParams, action: string): st
   if (action === 'close') {
     return '关闭浏览器标签页';
   }
+  if (action === 'console') {
+    return joinSummary(['读取页面控制台消息', captureLimitNote(view)]);
+  }
+  if (action === 'errors') {
+    return joinSummary(['读取页面错误与失败请求', captureLimitNote(view)]);
+  }
   return '列举浏览器标签页';
+}
+
+/** 生成捕获条数上限提示（仅显式传入时展示） */
+function captureLimitNote(view: CapabilityActionParams): string {
+  return typeof view.limit === 'number' && Number.isFinite(view.limit) && view.limit > 0
+    ? `上限 ${view.limit} 条`
+    : '';
 }
 
 /**

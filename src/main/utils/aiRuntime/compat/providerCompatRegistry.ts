@@ -17,11 +17,26 @@ function hasTools(body: Record<string, unknown>): boolean {
   return Array.isArray(body.tools) && body.tools.length > 0;
 }
 
-// info ZAI/智谱在 tools + stream 场景下默认要求开启 tool_stream
+// info 仅 GLM-5.2/5.3 推理档需要 tool_stream；flash/air 等非推理档不发，避免网关缓冲工具调用
+function isZaiToolStreamModel(modelId: string): boolean {
+  const id = normalizeLowercase(modelId);
+  if (!id.includes('glm')) {
+    return false;
+  }
+  if (id.includes('flash') || id.includes('air') || id.includes('turbo')) {
+    return false;
+  }
+  return id.includes('glm-5.2') || id.includes('glm-5.3');
+}
+
+// info ZAI/智谱推理档在 tools + stream 场景下需要开启 tool_stream
 function prepareZaiExtraParams(
   ctx: ProviderPrepareExtraParamsContext,
 ): Record<string, unknown> | undefined {
   if (!ctx.stream || !hasTools(ctx.body) || ctx.body.tool_stream !== undefined) {
+    return undefined;
+  }
+  if (!isZaiToolStreamModel(ctx.compatContext.modelId)) {
     return undefined;
   }
 

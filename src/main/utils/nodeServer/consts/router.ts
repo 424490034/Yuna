@@ -904,6 +904,14 @@ export enum NodeIPCServerUrl {
   // info OneBot 风险确认写入
   OnebotRiskAcknowledge = '/ai/channels/onebot/risk/acknowledge',
 
+  // info 自主任务调度器
+  SchedulerTasksList = '/ai/scheduler/tasks/list',
+  SchedulerTaskSave = '/ai/scheduler/tasks/save',
+  SchedulerTaskDelete = '/ai/scheduler/tasks/delete',
+  SchedulerTaskToggle = '/ai/scheduler/tasks/toggle',
+  SchedulerTaskRunNow = '/ai/scheduler/tasks/run-now',
+  SchedulerTargetsList = '/ai/scheduler/targets/list',
+
   // info API 网关管理
   GatewayApiKeyList = '/ai/gateway/api-key/list',
   GatewayApiKeyCreate = '/ai/gateway/api-key/create',

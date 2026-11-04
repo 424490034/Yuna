@@ -35,6 +35,10 @@ describe('describeCapabilityAction', () => {
       }),
     ).toBe('读取无障碍树');
     expect(describeCapabilityAction('browser', { action: 'close' })).toBe('关闭浏览器标签页');
+    expect(describeCapabilityAction('browser', { action: 'console', limit: 20 })).toBe(
+      '读取页面控制台消息；上限 20 条',
+    );
+    expect(describeCapabilityAction('browser', { action: 'errors' })).toBe('读取页面错误与失败请求');
   });
 
   it('未知方法退化为可读文案而非空串', () => {

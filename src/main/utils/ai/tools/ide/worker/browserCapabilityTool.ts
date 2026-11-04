@@ -31,6 +31,58 @@ const defaultBrowserPreludeFactory: BrowserPreludeFactory = async (session) => {
 /** 标签回收超时（毫秒）：会话释放路径的有界收口，避免标签 worker 卡住时挂起 */
 const TAB_RELEASE_TIMEOUT_MS = 5_000;
 
+/** 一等捕获动作：console/errors 直接读页面的环形捕获缓冲 */
+type BrowserCaptureAction = 'console' | 'errors';
+
+/** 判定是否为一等捕获动作 */
+function isCaptureAction(action: unknown): action is BrowserCaptureAction {
+  return action === 'console' || action === 'errors';
+}
+
+/**
+ * 构建捕获选项：仅保留显式传入的字段，避免把 undefined 透传给上游。
+ * level 只对 console 有效，errors 调用方不会携带该字段。
+ */
+function buildCaptureOptions(params: Record<string, unknown>): Record<string, unknown> | null {
+  const options: Record<string, unknown> = {};
+  if (typeof params.level === 'string') {
+    options.level = params.level;
+  }
+  if (typeof params.since === 'number') {
+    options.since = params.since;
+  }
+  if (typeof params.limit === 'number') {
+    options.limit = params.limit;
+  }
+  if (typeof params.clear === 'boolean') {
+    options.clear = params.clear;
+  }
+  return Object.keys(options).length > 0 ? options : null;
+}
+
+/**
+ * 把 console/errors 一等动作翻译为上游 call 链（上游动作集合不直接暴露二者）。
+ * 捕获选项作为 method 的唯一参数；其余顶层参数（name/timeout）原样保留。
+ */
+function toCaptureCallParams(
+  params: Record<string, unknown>,
+  action: BrowserCaptureAction,
+): Record<string, unknown> {
+  const rest: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (key === 'level' || key === 'since' || key === 'limit' || key === 'clear' || key === 'action') {
+      continue;
+    }
+    rest[key] = value;
+  }
+  const options = buildCaptureOptions(params);
+  return {
+    ...rest,
+    action: 'call',
+    chain: [{ method: action, args: options ? [options] : [] }],
+  };
+}
+
 /** 给 Promise 加超时收口（超时以空结果结算） */
 async function settleWithin<T>(promise: Promise<T>, timeoutMs: number): Promise<T | undefined> {
   return Promise.race([
@@ -68,13 +120,18 @@ export function createBrowserCapabilityTool(
     parameters: BROWSER_CAPABILITY_PARAMETERS,
     invoke: async (params: unknown, signal?: AbortSignal) => {
       const prelude = await ensurePrelude();
-      const result = await prelude.invoke(params, {
+      const action = (params as { action?: unknown } | null)?.action;
+      // info console/errors 是扩展动作：上游能力只暴露 call，需要先翻译为方法链再执行
+      const upstreamParams =
+        params && typeof params === 'object' && !Array.isArray(params) && isCaptureAction(action)
+          ? toCaptureCallParams(params as Record<string, unknown>, action)
+          : params;
+      const result = await prelude.invoke(upstreamParams, {
         session,
         toolCallId: 'browser',
         signal,
       });
       // info 记录本次打开的标签名（默认标签名为 main）
-      const action = (params as { action?: unknown } | null)?.action;
       if (action === 'open') {
         const name = (params as { name?: unknown } | null)?.name;
         openedTabs.add(typeof name === 'string' && name.length > 0 ? name : 'main');

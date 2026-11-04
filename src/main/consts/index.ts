@@ -508,6 +508,9 @@ export enum StoreStorageKey {
   // info 定时任务配置存储（定时 Agent 任务已下线，存储键保留，数据不迁移）
   ScheduledTaskStore = 'SCHEDULED_TASK_STORE',
 
+  // info 自主任务调度器任务表存储
+  SchedulerTaskStore = 'SCHEDULER_TASK_STORE',
+
   // info 编码 CLI 配置存储
   CodeCliStore = 'CODE_CLI_STORE',
 

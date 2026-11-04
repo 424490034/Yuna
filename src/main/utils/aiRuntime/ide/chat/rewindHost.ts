@@ -9,8 +9,12 @@
 export interface RewindRequest {
   /** 线程 id */
   threadId: string;
-  /** 目标消息 entry id */
+  /** 目标消息 entry id（检查点模式可为空，由存储层反查 checkpoint 锚点） */
   targetMessageId: string;
+  /** 检查点模式：回退到最近一次 checkpoint，并以其报告替换探索记录 */
+  fromCheckpoint?: boolean;
+  /** 检查点模式的报告正文（落库为分支摘要） */
+  report?: string;
 }
 
 /** 回退结果 */
@@ -79,11 +83,23 @@ export function registerInTurnRewindExecutor(
  * 同线程重复受理按 last-wins 覆盖（Map.set 后登记者生效），仅最后一次登记目标被执行。
  *
  * @param threadId 线程 id
- * @param targetMessageId 目标消息 entry id
+ * @param targetMessageId 目标消息 entry id（检查点模式传空串）
  * @param yunaWinId 发起窗口 id
+ * @param options 检查点模式选项（fromCheckpoint/report）
  */
-export function pendInTurnRewind(threadId: string, targetMessageId: string, yunaWinId: string): void {
-  pendingInTurnRewinds.set(threadId, { threadId, targetMessageId, yunaWinId });
+export function pendInTurnRewind(
+  threadId: string,
+  targetMessageId: string,
+  yunaWinId: string,
+  options?: { fromCheckpoint?: boolean; report?: string },
+): void {
+  pendingInTurnRewinds.set(threadId, {
+    threadId,
+    targetMessageId,
+    yunaWinId,
+    ...(options?.fromCheckpoint ? { fromCheckpoint: true } : {}),
+    ...(options?.report !== undefined ? { report: options.report } : {}),
+  });
 }
 
 /**

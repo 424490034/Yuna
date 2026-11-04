@@ -17,6 +17,7 @@ import {
   EditProtocolError,
   parseHashlineHeader,
   parseLineRef,
+  parseRangePutOp,
   validateLineRef,
   verifyHashlineSection,
 } from './hashlineCore';
@@ -112,8 +113,28 @@ function stripLineAnchors(body: string): string {
     .join('\n');
 }
 
-/** 行锚解析结果：ok=true 时 oldString 为用于匹配的正文 */
-export type AnchorResolution = { ok: true; oldString: string } | { ok: false; message: string };
+/** 范围编辑计划（`PUT N.=M:` 闭区间替换：regionText 为区间原文，bodyLines 为替换体） */
+export interface RangeEditPlan {
+  /** 闭区间起始行（1 基，含） */
+  start: number;
+  /** 闭区间结束行（1 基，含） */
+  end: number;
+  /** 替换体行（已剥除 `+` 前缀） */
+  bodyLines: string[];
+  /** 区间原文（用于 no-op 与审计） */
+  regionText: string;
+}
+
+/** 行锚解析结果：ok=true 时 oldString 为用于匹配的正文，或 rangeEdit 为范围替换计划 */
+export type AnchorResolution =
+  | { ok: true; oldString: string }
+  | { ok: true; rangeEdit: RangeEditPlan }
+  | { ok: false; message: string };
+
+/** 范围编辑错误统一话术（携带 errorKind，便于模型编程识别） */
+function rangeErrorMessage(kind: string, message: string): { ok: false; message: string } {
+  return { ok: false, message: `error: [errorKind=${kind}] ${message}` };
+}
 
 /**
  * hashline 段头与行锚校验：
@@ -130,8 +151,16 @@ export function resolveEditAnchor(input: {
 }): AnchorResolution {
   const fileLines = input.fileText.split('\n');
   const rawLines = input.oldString.split('\n');
-  const header = parseHashlineHeader(rawLines[0] ?? '');
+  const headerLine = rawLines[0] ?? '';
+  const header = parseHashlineHeader(headerLine);
   let body = input.oldString;
+  // info 范围操作必须带段头：无段头的 PUT 载荷直接判 missing_tag
+  if (!header && headerLine.trim().startsWith('PUT ')) {
+    return rangeErrorMessage(
+      'missing_tag',
+      `PUT range edit requires a [path#TAG] section header for ${input.path}`,
+    );
+  }
   if (header) {
     const sessionTags = new Set(input.store.versions(input.path).map((version) => version.hash));
     const tagOriginPaths = new Map<string, string[]>();
@@ -146,7 +175,54 @@ export function resolveEditAnchor(input: {
       fileLines,
     });
     if (!verdict.ok) {
-      return { ok: false, message: `error: ${verdict.message}` };
+      return rangeErrorMessage('stale_tag', verdict.message);
+    }
+    // info 段头后紧跟 `PUT N.=M:` → 范围替换计划（闭区间；空体表示删除该区间）
+    const rangeHeader = rawLines[1] ?? '';
+    if (rangeHeader.trim().startsWith('PUT ')) {
+      let op: ReturnType<typeof parseRangePutOp>;
+      try {
+        op = parseRangePutOp(rangeHeader, rawLines.slice(2));
+      } catch (err) {
+        const kind = err instanceof EditProtocolError ? err.errorKind : 'unknown';
+        return rangeErrorMessage(kind, err instanceof Error ? err.message : String(err));
+      }
+      if (!op) {
+        return rangeErrorMessage(
+          'missing_tag',
+          `PUT range header is not valid for ${input.path}`,
+        );
+      }
+      if (op.end > fileLines.length) {
+        return rangeErrorMessage(
+          'out_of_range',
+          `Range end ${op.end} is outside ${input.path} (${fileLines.length} lines)`,
+        );
+      }
+      const seen = input.store.head(input.path)?.seenLines ?? new Set<number>();
+      for (let line = op.start; line <= op.end; line += 1) {
+        if (!anchorWithinFile(line, fileLines.length)) {
+          return rangeErrorMessage(
+            'out_of_range',
+            `anchor line ${line} is outside ${input.path} (${fileLines.length} lines)`,
+          );
+        }
+        if (seen.size > 0 && !isAnchorSeen(seen, line)) {
+          return rangeErrorMessage(
+            'no_match',
+            `anchor line ${line} was never shown to you for ${input.path}; read_file it again before anchoring an edit to that line`,
+          );
+        }
+      }
+      return {
+        ok: true,
+        rangeEdit: {
+          start: op.start,
+          end: op.end,
+          bodyLines: op.bodyLines,
+          regionText: fileLines.slice(op.start - 1, op.end).join('\n'),
+        },
+      };
     }
     body = stripLineAnchors(rawLines.slice(1).join('\n'));
     if (body.trim() === '') {
