@@ -238,6 +238,33 @@ channels/qq/onebot/
 - CDP 实机：四平台面板、批次 3 开关矩阵交互、明暗主题
 - 裁剪后全量校验（typecheck/lint/jest/rules:check）
 
+### 6.5 实施记录（2026-11-04）
+
+**落地范围**：
+
+- 群管命令：`/mute /unmute /kick /clear /公告 /精华 /名片 /头衔 /设管理 /撤管理`，kick 60 秒二次确认，群管命令豁免 @ 门禁；默认全部关闭。
+- 运营玩法：签到/积分/运势/骰子/接龙/投票/待办/活跃榜/提醒/广播/webhook/入群审批/日报；状态按账号写入 `userData/channels/onebot-operations/<account>.json`。
+- 省 token：低价值群消息进入缓冲，命中 @、回复、私聊、命令、提问或价值阈值时才唤醒模型，并携带近期缓冲上下文。
+- agent 工具集：`qq_recall / qq_member_info / qq_recent_history / qq_search_history / qq_react / qq_face_list / qq_face_send`，默认 guest 只读，member 及以上开放写工具。
+- 平台裁剪：删除 Slack/Discord 适配器、能力、schema、工厂、面板与 webhook 路由；面板平台收敛为 QQ/微信/飞书/Telegram。
+
+**关键文件**：
+
+- 后端：`channels/qq/onebot/onebotGroupAdminCore.ts`、`onebotGroupAdminCommands.ts`、`onebotFeatureGateCore.ts`、`onebotAgentTools.ts`、`onebotWakeCore.ts`、`onebotOperationsCore.ts`、`onebotOperationsStore.ts`、`onebotOperationsCommands.ts`、`onebotReminderBridge.ts`、`onebotJoinApproval.ts`、`onebotWebhook.ts`
+- 路由：`consts/router.ts` 新增 `OnebotWebhook`，`router/ai/channels.ts` 注册 `onebotWebhook`
+- 面板：`bots/OneBotFeatureFields.tsx` 接入 `OneBotConfigFields.tsx`，中英 i18n 与 `botSettingsTypes.ts` 同步扩展
+
+**实现取舍**：
+
+- 功能门默认全关，面板逐项开启；`parseOneBotConfig` 负责缺省值与非法值归一。
+- 广播仅超管/管理员可用，目标为 allowGroups 与 allowUsers；webhook 必须配置令牌且会话格式为 group:/private:。
+- 提醒复用 `schedulerCore.nextOccurrence` 计算下一次触发时间，应用关闭期间不补发。
+
+**验证**：
+
+- 新增/更新单测覆盖群管、玩法、省 token、agent 工具、提醒、审批、webhook、面板映射；typecheck/lint/rules 通过。
+- CDP 实机核对本轮受调试端口未监听影响未完成，需后续补做四平台面板与开关矩阵交互。
+
 ## 七、C5：市场页二期（并行线）
 
 ### 7.1 三候选落地
