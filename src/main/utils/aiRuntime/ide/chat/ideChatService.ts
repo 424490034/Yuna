@@ -131,8 +131,11 @@ import {
 import { preprocessImageForSend } from './imagePreprocessCore';
 import {
   clampMessagesToImageBodyBudget,
+  clampMessagesToImagePayloadLimits,
   type ProviderImageBudgetIdentity,
 } from '../../core/providerImageBudgetCore';
+// info 端点单图限额兼容轴（协议/厂商声明的单图字节上限；未登记返回空对象）
+import { resolveImageLimitAxes } from '../../compat/providerRequestLimitAxesCore';
 import { persistLargeToolResultIfNeeded } from './toolResultPersistenceCore';
 // info blob 内容寻址存储（AB6 发送装配）：发送路径还原 blob:// 引用为真实内容块
 import {
@@ -418,13 +421,13 @@ import {
 // info 上下文条目化发送路径（条目账本 + 旧路径开关）：压缩/裁剪动作追加记录，step 消息可由账本派生
 import {
   buildStepRequestMessages,
-  entryIdAt,
   entryIdByContent,
   projectMessageContent,
   initEntryLedger,
   recordCompactionIntoLedger,
   recordTrimIntoLedger,
   resolveEntryIdsByToolCallIds,
+  resolveKeptEntryIdByViewIndex,
   resolveSendPathMode,
   syncLegacyTailIntoLedger,
 } from './contextEntries/sendPathWiring';
@@ -453,7 +456,6 @@ import { createStablePrefixTurnReuser } from './contextEntries/stablePrefixTurnR
 // info 发送前双向核验（条目账本 vs 派生视图；不一致只告警）
 import { checkEntryConsistency } from './contextEntries/entryConsistency';
 // info 派生视图：按消息下标取真实 entryId（账本下标与消息下标会因轮内注入错位）
-import { deriveContextView } from './contextEntries/buildContext';
 // info 附件引用读取：blocks 优先、parts 回退（发送路径两条读法同清单同文案）
 import {
   attachmentRefsFromBlocks,
@@ -1098,6 +1100,7 @@ import {
 // info 畸形工具调用纠正续跑：识别 + 纠正指令（畸形调用纠正语义）
 import {
   buildContinuationMessages,
+  resolveContinuationDelta,
   buildMalformedFunctionCallInstruction,
   buildStreamDropContinueInstruction,
   buildStreamDropContinueMessages,
@@ -17156,11 +17159,14 @@ export async function runIdeChatTurn(
     const imageBudgetIdentity: ProviderImageBudgetIdentity = {
       vendorId: resolution.config.vendorId,
       apiProtocol: resolution.config.apiProtocol,
+      modelId: resolution.config.modelId,
       baseUrl: resolution.config.baseUrl,
       ...(resolution.config.oauthAuth
         ? { oauthProvider: resolution.config.oauthAuth.provider }
         : {}),
     };
+    // info 端点单图字节上限（协议/厂商口径；未登记为 undefined 表示不施加限制）
+    const imagePayloadLimitBytes = resolveImageLimitAxes(imageBudgetIdentity).maxImagePayloadBytes;
     // info blob 引用还原装配（AB6）：功能开关关闭时直通零开销（bit-identical）；
     // info 开启时按 blob://<sha256> 从 registry 取回真实内容块，还原先于图片预算钳制，
     // info blob 还原后的真实载荷一并纳入请求体预算计量；取回失败降级占位文本（不中断发送）
@@ -17211,18 +17217,22 @@ export async function runIdeChatTurn(
         // info 旧路径保持原行为（注入文本 + 收尾引导追加后套断点）；
         // info blob 引用先还原为真实内容块（无引用原样直通），再按 provider 请求体字节上限截断历史图片（保最新、剔最旧；未超限零开销直通）
         const finalizeStepMessages = (legacyMessages: ModelMessage[]): ModelMessage[] =>
+          // info 先按端点单图限额剔除超限图片块（协议未登记时逐位直通），再走请求体字节预算
           clampMessagesToImageBodyBudget(
-            finalizeBlobRefs(
-              withRollingCacheBreakpoints(
-                buildStepRequestMessages({
-                  mode: sendPathMode,
-                  entries: contextEntries,
-                  // info 断点信封先剥离再派生：账本基线无断点，带信封消息会令尾部合并
-                  // info 误判「已入账的当前轮 user 消息」为轮内新增而重复追加（token 翻倍）
-                  legacyMessages: stripCacheBreakpointEnvelope(legacyMessages),
-                  ...(budgetNotice ? { trailingNotices: [budgetNotice] } : {}),
-                }),
+            clampMessagesToImagePayloadLimits(
+              finalizeBlobRefs(
+                withRollingCacheBreakpoints(
+                  buildStepRequestMessages({
+                    mode: sendPathMode,
+                    entries: contextEntries,
+                    // info 断点信封先剥离再派生：账本基线无断点，带信封消息会令尾部合并
+                    // info 误判「已入账的当前轮 user 消息」为轮内新增而重复追加（token 翻倍）
+                    legacyMessages: stripCacheBreakpointEnvelope(legacyMessages),
+                    ...(budgetNotice ? { trailingNotices: [budgetNotice] } : {}),
+                  }),
+                ),
               ),
+              imagePayloadLimitBytes,
             ),
             imageBudgetIdentity,
           );
@@ -17350,6 +17360,9 @@ export async function runIdeChatTurn(
                 ),
               ]
             : stepMessages;
+        // info legacy 尾部同步入账：withSteer 含合并进来的历史消息时，未入账会让后续
+        // info 压缩/裁剪的条目定位整体错位（压缩锚点落在账本之外，裁剪无处落账 → 每步重复裁）
+        contextEntries = syncLegacyTailIntoLedger(contextEntries, withSteer);
         // info 轮内裁剪（每 step 请求前）：先判定触发档位，
         // info mid-turn/idle 命中时放开热前缀改写并收紧工具结果预算（接受一次缓存重算，换上下文快速回落）
         // info 触发上限按模型窗口档位解析（modelCompactionThresholdCore）：短窗档阈值不高于长窗；
@@ -17461,14 +17474,16 @@ export async function runIdeChatTurn(
               // info 条目账本：追加压缩记录（原消息保留，摘要只是发送视图投影）
               // info 首个保留条目按正文锚点定位（轮内注入会让消息数组与账本下标错位）
               const firstKeptMessage = withSteer[selection.endIndex + 1];
+              // info 首个保留条目必须取账本派生视图里的真实 entryId：消息数组下标含
+              // info 轮内注入（steer/后台结果/收尾引导）与压缩投影，与账本下标并不一一对应，
+              // info 按数组下标猜 id 会指向错误条目，令折叠边界错位（缺失条目告警的直接成因）
               contextEntries = recordCompactionIntoLedger(contextEntries, {
                 summary: segmentSummary,
                 firstKeptEntryId:
                   (firstKeptMessage
                     ? entryIdByContent(contextEntries, projectMessageContent(firstKeptMessage))
                     : '') ||
-                  deriveContextView(contextEntries).items[selection.endIndex + 1]?.entryId ||
-                  entryIdAt(contextEntries, selection.endIndex + 1),
+                  resolveKeptEntryIdByViewIndex(contextEntries, selection.endIndex + 1),
                 tokensBefore: stepUsedTokens,
                 method: 'summary',
               });
@@ -17514,8 +17529,6 @@ export async function runIdeChatTurn(
             `[ide-agent] 轮内压缩触发: threadId=${threadId}, trigger=${compactEvaluated.trigger}，放开热前缀改写并收紧工具结果预算`,
           );
         }
-        // info legacy 尾部同步入账：withSteer 含合并进来的历史消息时，未入账会导致裁剪无法持久化
-        contextEntries = syncLegacyTailIntoLedger(contextEntries, withSteer);
         const trimmed = compactModelMessagesForStep(withSteer, {
           tokenLimit: stepTokenLimit,
           toolResultBudgetTokens: aggressiveTrim
@@ -18860,6 +18873,9 @@ export async function runIdeChatTurn(
     // info 工具循环中途截断续写属罕见组合（续写轮丢弃 tool-input/tool-call 事件，重建审批门/错误上限门），
     // info 该取舍记录于 task-4-report.md；usage/summary 仅收末轮（collectStreamResult 语义不变）
     let continuationCount = 0;
+    // info 续写已投喂游标：只把「上一轮续写之后新增的产出」追加进请求，
+    // info 否则每轮都把累计正文整段重投，模型复读同一内容（与已落库轮次拼接时重复）
+    let continuationSentChars = 0;
     // info 不完整输出恢复预算：连续无产出恢复上限 3，出现可执行产出即清零
     const incompleteRecovery = createIncompleteRecoveryState();
     while (
@@ -18903,9 +18919,12 @@ export async function runIdeChatTurn(
         `[ide-agent] max_tokens 截断续写: threadId=${threadId}, round=${continuationCount}, kind=${stallKind}`,
       );
       // info 续写消息：turnMessages 提升为当前轮消息数组（含此前轮追加的产出与指令）
+      // info 增量切分：只投喂上次续写之后新增的产出，避免累计正文整段重投导致重复输出
+      const continuationDelta = resolveContinuationDelta(textAcc.text, continuationSentChars);
+      continuationSentChars = continuationDelta.sentChars;
       turnMessages = buildContinuationMessages(
         turnMessages,
-        textAcc.text,
+        continuationDelta.text,
         // info 截断续写指令走目录（覆盖优先）
         catalogPromptText('runtime.continuation', CONTINUATION_INSTRUCTION),
       );

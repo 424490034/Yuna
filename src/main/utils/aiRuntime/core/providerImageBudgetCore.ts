@@ -164,3 +164,29 @@ export function clampMessagesToImageBodyBudget<T extends ImageBudgetMessageLike>
   if (droppedKeys.size === 0) return messages;
   return messages.map((message, index) => rebuildMessageWithDrops(message, index, droppedKeys) ?? message);
 }
+
+/**
+ * 发送前按端点单图限额剔除超限图片块
+ *
+ * 端点声明的单图字节上限（anthropic-messages 5MB / google-gemini 20MB）按编码后载荷独立判定：
+ * 超限块替换为占位文本（保留消息骨架，避免空 content 被序列化层丢弃），
+ * 未声明上限或未超限时原数组逐位返回（copy-on-write，零开销直通）。
+ *
+ * @param messages 待发送消息
+ * @param maxImagePayloadBytes 单图字节上限（undefined 表示不限制）
+ * @returns 剔除超限图片后的消息数组（无剔除时返回原引用）
+ */
+export function clampMessagesToImagePayloadLimits<T extends ImageBudgetMessageLike>(
+  messages: T[],
+  maxImagePayloadBytes: number | undefined,
+): T[] {
+  if (maxImagePayloadBytes === undefined) return messages;
+  const { blocks } = listAllImageBlocks(messages);
+  if (blocks.length === 0) return messages;
+  const droppedKeys = new Set<string>();
+  for (const block of blocks) {
+    if (block.bytes > maxImagePayloadBytes) droppedKeys.add(block.key);
+  }
+  if (droppedKeys.size === 0) return messages;
+  return messages.map((message, index) => rebuildMessageWithDrops(message, index, droppedKeys) ?? message);
+}

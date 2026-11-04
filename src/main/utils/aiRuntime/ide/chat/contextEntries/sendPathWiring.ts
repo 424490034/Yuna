@@ -100,6 +100,28 @@ export function entryIdAt(entries: readonly ContextEntry[], index: number): stri
 }
 
 /**
+ * 按「派生视图下标」取真实条目 id
+ *
+ * 派生视图是消息数组的权威来源（压缩折叠、分支投影、裁剪替换都在这一层生效），
+ * 视图项自带 entryId，因此视图下标 → id 的映射恒成立；而账本数组下标混排了
+ * compaction/budget_trim 等非消息条目与轮内注入消息，按它取 id 会指向错误条目。
+ *
+ * @param entries 条目账本
+ * @param viewIndex 派生视图下标（与发送消息数组同序）
+ * @returns 真实条目 id；越界或视图项无 id 返回空串
+ */
+export function resolveKeptEntryIdByViewIndex(
+  entries: readonly ContextEntry[],
+  viewIndex: number,
+): string {
+  if (!Number.isInteger(viewIndex) || viewIndex < 0) {
+    return '';
+  }
+  const item = deriveContextView(entries).items[viewIndex];
+  return item?.entryId ?? '';
+}
+
+/**
  * 按正文匹配账本中的消息条目 id
  *
  * 用于「消息数组下标与账本下标不一致」的场景（轮内注入会让两者错位）：
