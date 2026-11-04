@@ -15,6 +15,7 @@ import type { ProviderOptions } from '@ai-sdk/provider-utils';
 import {
   isClaude46SeriesModel,
   isClaude47SeriesModel,
+  isGemini3Model,
 } from '../../core/modelPredicates';
 import { getThinkingBudget } from '../../core/reasoningBudget';
 import { EFFORT_RATIO } from '../../core/reasoningConstants';
@@ -50,6 +51,17 @@ const LEVEL_TO_EFFORT: Record<Exclude<IdeThinkingLevel, 'off' | 'auto'>, string>
 const LEVEL_TO_OPENAI_EFFORT: Record<
   Exclude<IdeThinkingLevel, 'off' | 'auto'>,
   string
+> = {
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
+  max: 'high',
+};
+
+/** 档位 → Gemini 3 thinkingLevel 词表（SDK 仅接受 minimal/low/medium/high，max 收口 high） */
+const LEVEL_TO_GEMINI_LEVEL: Record<
+  Exclude<IdeThinkingLevel, 'off' | 'auto'>,
+  'low' | 'medium' | 'high'
 > = {
   low: 'low',
   medium: 'medium',
@@ -156,6 +168,17 @@ export function buildIdeThinkingProviderOptions(
     };
   }
   if (apiProtocol === 'google-gemini') {
+    // info Gemini 3 系按 thinkingLevel 档位控制（旧模型仍走 thinkingBudget 预算）
+    if (isGemini3Model(modelId)) {
+      return {
+        google: {
+          thinkingConfig: {
+            thinkingLevel: LEVEL_TO_GEMINI_LEVEL[level],
+            includeThoughts: true,
+          },
+        },
+      };
+    }
     const budget = getThinkingBudget(
       maxOutputTokens,
       LEVEL_TO_EFFORT[level],

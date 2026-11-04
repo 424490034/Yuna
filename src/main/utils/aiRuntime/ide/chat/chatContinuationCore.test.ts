@@ -11,6 +11,7 @@ import {
   isMalformedFunctionCallError,
   MALFORMED_FUNCTION_CALL_INSTRUCTION,
   MALFORMED_FUNCTION_CALL_MAX_RETRIES,
+  resolveContinuationDelta,
   STREAM_DROP_CONTINUE_INSTRUCTION,
 } from './chatContinuationCore';
 
@@ -25,6 +26,12 @@ describe('chatContinuationCore', () => {
     expect(result).toHaveLength(4);
     expect(result[2]).toEqual({ role: 'assistant', content: '前半段内容' });
     expect(result[3]).toEqual({ role: 'user', content: CONTINUATION_INSTRUCTION });
+  });
+
+  it('buildContinuationMessages：增量为空白时不追加空 assistant 消息', () => {
+    const result = buildContinuationMessages([...history], '   ');
+    expect(result).toHaveLength(3);
+    expect(result[2].role).toBe('user');
   });
 
   it('buildStreamDropContinueInstruction：含尝试次数与不重复约束', () => {
@@ -77,5 +84,30 @@ describe('畸形工具调用纠正续跑（畸形调用纠正语义）', () => {
     expect(instruction).toContain(MALFORMED_FUNCTION_CALL_INSTRUCTION);
     expect(instruction).toContain('2/3');
     expect(instruction).toContain('function-calling');
+  });
+});
+
+describe('续写增量切分（防重复投喂）', () => {
+  it('首轮续写投喂全部累计正文', () => {
+    expect(resolveContinuationDelta('前半段', 0)).toEqual({ text: '前半段', sentChars: 3 });
+  });
+
+  it('后续续写只投喂新增部分：已投喂前段不重复进入请求', () => {
+    const delta = resolveContinuationDelta('前半段后半段', 3);
+    expect(delta).toEqual({ text: '后半段', sentChars: 6 });
+  });
+
+  it('无新增产出时投喂空串（不重投已有正文）', () => {
+    expect(resolveContinuationDelta('前半段', 3)).toEqual({ text: '', sentChars: 3 });
+  });
+
+  it('游标越界（历史回退）按从头投喂兜底，保证不漏内容', () => {
+    expect(resolveContinuationDelta('短文本', 99)).toEqual({ text: '短文本', sentChars: 3 });
+  });
+
+  it('连续两轮续写累计投喂等于完整正文（拼接无重复、无丢失）', () => {
+    const first = resolveContinuationDelta('AAAA', 0);
+    const second = resolveContinuationDelta('AAAABBBB', first.sentChars);
+    expect(first.text + second.text).toBe('AAAABBBB');
   });
 });

@@ -170,6 +170,26 @@ describe('ideNativeTools', () => {
     }
   });
 
+  it('edit 读取后文件仅 mtime 变化时仍允许（内容新鲜度由 hashline 校验）', async () => {
+    const target = path.join(os.tmpdir(), `edit-seen-${Date.now()}.txt`);
+    await fs.writeFile(target, 'a\nb\n');
+    const mock = createMockClient({ content: [{ type: 'text', text: 'ok' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    try {
+      await entries.read.execute({ path: target });
+      const now = new Date();
+      await fs.utimes(target, now, new Date(now.getTime() + 5000));
+      const output = await entries.edit.execute({
+        input: `[${target}#AAAA]\nPUT 1.=1:\n+a`,
+      });
+      expect(output).toBe('ok');
+      expect(mock.calls.map((call) => call.tool)).toEqual(['read', 'edit']);
+    } finally {
+      await fs.rm(target, { force: true });
+    }
+  });
+
   it('write 新文件不受 read-before-write 限制', async () => {
     const target = path.join(os.tmpdir(), `write-new-${Date.now()}.txt`);
     const mock = createMockClient({ content: [{ type: 'text', text: 'ok: created' }] });
@@ -890,5 +910,37 @@ describe('ideNativeTools write/edit 审批键与审批提示数据接线', () =>
     };
     expect(waitArg.args).toBeUndefined();
     expect(waitArg.detail).toBeUndefined();
+  });
+});
+
+describe('ideNativeTools read JSON 查询', () => {
+  it('本地求值 path?q=，不把查询串传给 worker', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ide-read-json-'));
+    try {
+      await fs.writeFile(
+        path.join(root, 'data.json'),
+        JSON.stringify({ name: 'demo', items: [{ id: 1 }, { id: 2 }] }),
+        'utf8',
+      );
+      const mock = createMockClient({ content: [{ type: 'text', text: 'worker' }] });
+      const { options } = buildOptions({ client: mock, workspaceRoot: root });
+      const entries = await buildIdeNativeToolEntries(options);
+      const output = String(await entries.read.execute({ path: 'data.json?q=.items[].id' }));
+      expect(output).toContain('[data.json?q=.items[].id]');
+      expect(output).toContain('1');
+      expect(output).toContain('2');
+      expect(mock.calls).toHaveLength(0);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('非 JSON 路径的 ?q= 仍按原管道剥离查询串', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: '原文' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.read.execute({ path: 'notes.txt?q=whatever' });
+    expect(output).toBe('原文');
+    expect(mock.calls[0]?.params).toEqual({ path: 'notes.txt' });
   });
 });

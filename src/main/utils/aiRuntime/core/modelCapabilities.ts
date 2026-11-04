@@ -1,6 +1,7 @@
 import type { ModelCapabilities } from './types';
 import { aiLogger } from '../../logger';
 import { PROTOCOL_CAPABILITY_MATRIX, resolveProtocolCapabilities } from './protocolCapabilityMatrix';
+import { applyWireCompatAxesToCapabilities } from '../compat/requestCompatPolicyCore';
 
 // info 思考占位回传能力扩展：部分严格 Anthropic 兼容端点（如 DeepSeek 官方 Anthropic 端点）在思考模式下
 // info 要求当前轮窗口内每条 assistant 消息都携带 thinking 块，缺块整体 400；
@@ -441,18 +442,26 @@ export function resolveModelCapabilities(
   // info 思考回传能力（协议级要求）始终独立解析：代理路由缓存的尺寸能力不得把它覆盖掉
   const reasoningCaps = inferReasoningCapabilities(modelId, vendorId);
 
+  // info 第 3 层：vendor 默认值（缓存分支与合并分支共用，提前求值）
+  const vendorCaps = VENDOR_DEFAULT_CAPABILITIES[vendorId] ?? {};
+
   // info 第 1 层：OpenRouter 缓存（最准，但需要先 fetch 过）
   if (isOpenRouter(vendorId) && !isCacheStale()) {
     const openRouterCaps = getOpenRouterCachedCaps(modelId);
     if (openRouterCaps) {
-      const vendorCaps = VENDOR_DEFAULT_CAPABILITIES[vendorId] ?? {};
-      return applyProtocolCapabilities(
-        {
-          ...DEFAULT_CAPABILITIES,
-          ...vendorCaps,
-          ...openRouterCaps,
-          ...reasoningCaps,
-        },
+      // info 字段兼容轴：协议能力定稿后注入端点级字段口径（未命中矩阵时原样返回）
+      return applyWireCompatAxesToCapabilities(
+        applyProtocolCapabilities(
+          {
+            ...DEFAULT_CAPABILITIES,
+            ...vendorCaps,
+            ...openRouterCaps,
+            ...reasoningCaps,
+          },
+          apiProtocol,
+        ),
+        modelId,
+        vendorId,
         apiProtocol,
       );
     }
@@ -461,17 +470,19 @@ export function resolveModelCapabilities(
   // info 第 2 层：命名约定启发式推断
   const patternCaps = inferFromPattern(modelId, vendorId);
 
-  // info 第 3 层：vendor 默认值
-  const vendorCaps = VENDOR_DEFAULT_CAPABILITIES[vendorId] ?? {};
-
-  // info 第 4 层：合并返回（越靠前优先级越高）
-  return applyProtocolCapabilities(
-    {
-      ...DEFAULT_CAPABILITIES,
-      ...vendorCaps,
-      ...patternCaps,
-      ...reasoningCaps,
-    },
+  // info 第 4 层：合并返回（越靠前优先级越高），末位注入端点级字段口径
+  return applyWireCompatAxesToCapabilities(
+    applyProtocolCapabilities(
+      {
+        ...DEFAULT_CAPABILITIES,
+        ...vendorCaps,
+        ...patternCaps,
+        ...reasoningCaps,
+      },
+      apiProtocol,
+    ),
+    modelId,
+    vendorId,
     apiProtocol,
   );
 }

@@ -24,7 +24,7 @@ import { IDE_PROMPT_SYNC_TOOLS } from '../prompts/idePromptSyncCore';
 import type { IdeInteractionContext } from './ideChatService';
 import { isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
 // info 防过期编辑门 seen 登记（read 读取 / write/edit 写成功后登记，edit 前校验）
-import { hasSeenCurrentVersion, markFileSeen } from './ideReadFileCache';
+import { hasSeenCurrentVersion, hasSeenFile, markFileSeen } from './ideReadFileCache';
 import { isSpeculativeReadScopeActive } from './speculativeReadScope';
 // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等协议路由；读分流装配 urlSession 后恒可用，写/edit 随开关激活）
 import {
@@ -47,6 +47,13 @@ import {
 } from './ideConflictUriCore';
 // info 图片路径 ?q= 视觉问答剥离 + 不可内联时的视觉问法指引
 import { formatImageQuestionGuidance, splitImageQuestionTarget } from './ideLocalUrlCore';
+// info read 的 JSON 查询形态在本地求值（原生 read 代理会剥掉 ?q= 查询串）
+import { isJsonLikeName, opensLikeJson } from './tools/jsonQueryCore';
+import {
+	isJsonQueryPath,
+	renderJsonQueryRead,
+	resolveJsonReadRequest,
+} from './tools/jsonReadIntegration';
 // info 可内联图片扩展名判定（read 图片目标识别）
 import { isViewableImageExtension } from './viewImageCore';
 // info bash 写操作 forge 缓存失效（gh 写命令执行前 + git push 执行后按 argv 精确解析）
@@ -331,6 +338,40 @@ function buildIdeNativeTool(
       // info params/rawPath 可重绑定：edit 的 file-backed URL 目标解析为真实路径后重写走原管道
       let params = rawParams;
       let rawPath = extractPathCandidate(params);
+      // info read 的 JSON 查询形态：必须在剥离视觉问法参数前本地求值，
+      // info 否则 `?q=` 会被当成图片问法剥掉后读回整份文件
+      if (
+        proxyTool.name === 'read' &&
+        rawPath &&
+        !rawPath.includes('://') &&
+        isJsonQueryPath(rawPath)
+      ) {
+        const request = resolveJsonReadRequest(rawPath);
+        if (request) {
+          const jsonAbs = path.isAbsolute(request.jsonPath)
+            ? request.jsonPath
+            : path.resolve(options.workspaceRoot, request.jsonPath);
+          if (!isPathAllowedRead(jsonAbs, options.workspaceRoot, options.extraReadableRoots)) {
+            return `error: path is outside the workspace (${toRelativePath(request.jsonPath, options.workspaceRoot)})`;
+          }
+          try {
+            const stat = await fs.stat(jsonAbs);
+            if (stat.isFile() && stat.size <= 2 * 1024 * 1024) {
+              const text = await fs.readFile(jsonAbs, 'utf8');
+              if (isJsonLikeName(jsonAbs) || opensLikeJson(text)) {
+                const rendered = renderJsonQueryRead({
+                  text,
+                  filePath: request.jsonPath,
+                  request,
+                });
+                return rendered.error ?? rendered.text;
+              }
+            }
+          } catch {
+            // info 读取失败/非 JSON 目标：保持原管道（worker 给出自己的诊断）
+          }
+        }
+      }
       // info read 图片路径分流：声明 imageQuestion 的 scheme（local://、attachment://）与
       // info 普通文件路径剥离 `?q=` 视觉问答参数（剥离后路径接管后续分流）
       if (proxyTool.name === 'read' && rawPath) {
@@ -585,12 +626,17 @@ function buildIdeNativeTool(
           return `error: 调试操作（${debugApprovalSummary(params)}）未获用户批准。`;
         }
       }
-      // info 防过期编辑门（与 IDE enforceSeenLines 一致）：edit/write 校验模型读过当前版本，
-      // info 未读过或读到的是旧版（文件被命令/外部修改）时拒绝并指引重读
+      // info 防过期编辑门：write 校验读过当前版本；edit 只校验读过该文件——
+      // info edit 的 hashline 快照头由 IDE 侧校验内容新鲜度，外层再比 mtime 会把
+      // info 「IDE 打开/格式化只改 mtime、内容未变」误判为过期并反复要求重读
       if ((proxyTool.name === 'edit' || proxyTool.name === 'write') && abs) {
         try {
           const currentStat = await fs.stat(abs);
-          if (currentStat.isFile() && !hasSeenCurrentVersion(abs, currentStat)) {
+          const seen =
+            proxyTool.name === 'edit'
+              ? hasSeenFile(abs)
+              : hasSeenCurrentVersion(abs, currentStat);
+          if (currentStat.isFile() && !seen) {
             return (
               `error: ${relPath} has changed since your last read (or was never read). ` +
               `Read it first, then retry the ${proxyTool.name} matching the current content.`

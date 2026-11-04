@@ -7,8 +7,18 @@ import type {
 import type { ModelCapabilities } from './types';
 // info 非视觉模型丢弃图片时统一追加省略占位，避免模型误以为用户没有发图
 import { joinTextWithImagePlaceholder } from './visionGuardCore';
-// info 请求组装兼容层（输出上限钳制）
-import { clampProviderOutputTokens } from './requestCompatCore';
+// info 字段兼容轴：端点级采样参数门控 + 输出上限预算 + 工具 strict / system 合并 / tool_choice 门控
+import {
+  applyToolStrictMode,
+  mergeSystemMessages,
+  resolveOutputTokenBudget,
+  resolveToolChoiceDecision,
+  resolveToolSchemaFlavor,
+  resolveToolStrictMode,
+  shouldMergeSystemMessages,
+  shouldOmitSamplingParams,
+  type ToolSchemaFlavor,
+} from '../compat/requestCompatPolicyCore';
 // info 历史工具调用规范化（跨供应商重放 400 防护）
 import { sanitizeToolCallHistory } from './toolCallHistoryCore';
 // info 出站凭证脱敏（config 开关，copy-on-write）
@@ -240,13 +250,28 @@ export function toOpenAiMessages(
   } = {},
 ): Array<Record<string, unknown>> {
   const { capabilities, hasTools = false, modelId, historyDialect } = options;
+  // info 字段兼容轴视角：supportsDeveloperRole 声明端点接受 developer 角色发送 system 提示
+  const axesCaps = capabilities as
+    | (ModelCapabilities & {
+        maxTokensField?: 'max_tokens' | 'max_completion_tokens';
+        supportsDeveloperRole?: boolean;
+        supportsUsageInStreaming?: boolean;
+      })
+    | undefined;
+  // info 仅推理模型 + 端点声明支持时才改写角色（developer 角色为推理模型协议特性）
+  const systemRole =
+    axesCaps?.supportsDeveloperRole === true &&
+    typeof modelId === 'string' &&
+    isReasoningModelFixedTemperature(modelId)
+      ? 'developer'
+      : 'system';
   const result: Array<Record<string, unknown>> = [];
 
   for (let messageIndex = 0; messageIndex < prompt.length; messageIndex += 1) {
     const message = prompt[messageIndex]!;
     if (message.role === 'system') {
       result.push({
-        role: 'system',
+        role: systemRole,
         content: message.content,
       });
       continue;
@@ -526,9 +551,278 @@ function sanitizeJsonSchema(
   return cleaned;
 }
 
+/** MFJS 子集不接受的校验/装饰关键字（default 作为元数据保留） */
+const MOONSHOT_UNSUPPORTED_KEYS = new Set([
+  'format',
+  'pattern',
+  'minLength',
+  'maxLength',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'multipleOf',
+  'minItems',
+  'maxItems',
+  'uniqueItems',
+  'examples',
+  'title',
+  '$comment',
+  'if',
+  'then',
+  'else',
+  'not',
+  'unevaluatedProperties',
+  'unevaluatedItems',
+  'patternProperties',
+  'propertyNames',
+  'contains',
+  'minContains',
+  'maxContains',
+  'additionalItems',
+  'dependentRequired',
+  'dependentSchemas',
+  'contentEncoding',
+  'contentMediaType',
+  'contentSchema',
+  'deprecated',
+  'readOnly',
+  'writeOnly',
+  'minProperties',
+  'maxProperties',
+  'nullable',
+  '$dynamicRef',
+  '$dynamicAnchor',
+  '$schema',
+  '$id',
+  '$anchor',
+  '$ref',
+  '$defs',
+  'prefixItems',
+  'additionalProperties',
+]);
+
+/** 枚举值是否为标量（MFJS 只接受标量枚举） */
+function isScalarValue(value: unknown): boolean {
+  return (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  );
+}
+
+/** 由标量值推断 JSON Schema 类型 */
+function inferScalarType(value: unknown): string | undefined {
+  if (typeof value === 'string') return 'string';
+  if (typeof value === 'number') return 'number';
+  if (typeof value === 'boolean') return 'boolean';
+  if (value === null) return 'null';
+  return undefined;
+}
+
+/** 递归归一化 MFJS schema 节点（const→enum、oneOf→anyOf、标量类型、去校验关键字） */
+function normalizeMoonshotNode(value: unknown): unknown {
+  // info 裸布尔子 schema 统一收敛为开放对象
+  if (value === true || value === false) {
+    return {};
+  }
+  if (Array.isArray(value)) {
+    return value.map(normalizeMoonshotNode);
+  }
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+  const source = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+
+  // info const → 单值 enum（MFJS 不认 const），缺类型时按值推断
+  if ('const' in source) {
+    const constValue = source.const;
+    if (isScalarValue(constValue)) {
+      out.enum = [constValue];
+      const inferred = inferScalarType(constValue);
+      if (inferred && source.type === undefined) {
+        out.type = inferred;
+      }
+    }
+  }
+
+  // info oneOf 折叠进 anyOf（MFJS 只认 anyOf）
+  const oneOf = source.oneOf;
+  const anyOf = source.anyOf;
+  const mergedAnyOf =
+    Array.isArray(oneOf) && Array.isArray(anyOf)
+      ? [...anyOf, ...oneOf]
+      : Array.isArray(oneOf)
+        ? oneOf
+        : Array.isArray(anyOf)
+          ? anyOf
+          : undefined;
+
+  for (const [key, child] of Object.entries(source)) {
+    if (key === 'const' || key === 'oneOf' || key === 'anyOf') {
+      continue;
+    }
+    if (MOONSHOT_UNSUPPORTED_KEYS.has(key)) {
+      continue;
+    }
+    if (
+      key === 'properties' &&
+      child &&
+      typeof child === 'object' &&
+      !Array.isArray(child)
+    ) {
+      const properties: Record<string, unknown> = {};
+      for (const [name, schema] of Object.entries(
+        child as Record<string, unknown>,
+      )) {
+        properties[name] = normalizeMoonshotNode(schema);
+      }
+      out.properties = properties;
+      continue;
+    }
+    if ((key === 'items' || key === 'allOf') && Array.isArray(child)) {
+      out[key] = child.map(normalizeMoonshotNode);
+      continue;
+    }
+    if (
+      (key === 'items' || key === 'allOf') &&
+      child &&
+      typeof child === 'object'
+    ) {
+      out[key] = normalizeMoonshotNode(child);
+      continue;
+    }
+    if (key === 'type' && Array.isArray(child)) {
+      const types = child.filter(
+        (item): item is string => typeof item === 'string',
+      );
+      const nonNull = [...new Set(types.filter((item) => item !== 'null'))];
+      if (nonNull.length <= 1) {
+        if (nonNull[0] !== undefined) {
+          out.type = nonNull[0];
+        }
+      } else {
+        out.anyOf = nonNull.map((type) => ({ type }));
+      }
+      continue;
+    }
+    if (key === 'enum' && Array.isArray(child)) {
+      const scalars = child.filter(isScalarValue);
+      // info 含非标量的枚举 MFJS 无法表达，整体丢弃
+      if (scalars.length === child.length && scalars.length > 0) {
+        out.enum = scalars;
+        const inferred = inferScalarType(scalars[0]);
+        if (inferred && source.type === undefined) {
+          out.type = inferred;
+        }
+      }
+      continue;
+    }
+    out[key] = normalizeMoonshotNode(child);
+  }
+
+  if (mergedAnyOf) {
+    const existing = Array.isArray(out.anyOf) ? out.anyOf : [];
+    out.anyOf = [...existing, ...mergedAnyOf.map(normalizeMoonshotNode)];
+  }
+  return out;
+}
+
+/** 语法约束后端可展开的开放子 schema（裸布尔无法编译为语法） */
+const OPEN_SUBSCHEMA_WIDENING = Object.freeze({
+  anyOf: [
+    { type: 'string' },
+    { type: 'number' },
+    { type: 'boolean' },
+    { type: 'object' },
+    { type: 'array' },
+    { type: 'null' },
+  ],
+});
+
+/** 语法约束后端的 schema 值槽位（additionalProperties 布尔语义需保留） */
+const GRAMMAR_SCHEMA_VALUE_KEYS = new Set([
+  'items',
+  'additionalItems',
+  'contains',
+  'contentSchema',
+  'propertyNames',
+  'if',
+  'then',
+  'else',
+  'not',
+  'unevaluatedItems',
+]);
+
+/** 递归展开语法约束后端无法编译的裸布尔子 schema */
+function sanitizeGrammarNode(value: unknown, isSubschema: boolean): unknown {
+  if (value === true) {
+    return isSubschema ? OPEN_SUBSCHEMA_WIDENING : value;
+  }
+  if (value === false) {
+    return isSubschema ? { not: OPEN_SUBSCHEMA_WIDENING } : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeGrammarNode(item, isSubschema));
+  }
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+  const source = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(source)) {
+    if (
+      key === 'properties' &&
+      child &&
+      typeof child === 'object' &&
+      !Array.isArray(child)
+    ) {
+      const properties: Record<string, unknown> = {};
+      for (const [name, schema] of Object.entries(
+        child as Record<string, unknown>,
+      )) {
+        properties[name] = sanitizeGrammarNode(schema, true);
+      }
+      out.properties = properties;
+      continue;
+    }
+    if (GRAMMAR_SCHEMA_VALUE_KEYS.has(key)) {
+      out[key] = sanitizeGrammarNode(child, true);
+      continue;
+    }
+    if (
+      (key === 'anyOf' || key === 'allOf' || key === 'oneOf') &&
+      Array.isArray(child)
+    ) {
+      out[key] = child.map((item) => sanitizeGrammarNode(item, true));
+      continue;
+    }
+    out[key] = child;
+  }
+  return out;
+}
+
+/** 按方言改写工具 schema（未声明方言时原样返回） */
+function applyToolSchemaFlavor(
+  schema: Record<string, unknown>,
+  flavor: ToolSchemaFlavor | undefined,
+): Record<string, unknown> {
+  if (flavor === 'moonshot-mfjs') {
+    return normalizeMoonshotNode(schema) as Record<string, unknown>;
+  }
+  if (flavor === 'grammar') {
+    return sanitizeGrammarNode(schema, false) as Record<string, unknown>;
+  }
+  return schema;
+}
+
 // info 将 V3 function tools 转为干净的 OpenAI tools 格式
+// info schemaFlavor 声明工具 schema 方言：MFJS 严格子集或语法约束后端的裸布尔展开
 export function toOpenAiTools(
   tools: LanguageModelV3CallOptions['tools'],
+  schemaFlavor?: ToolSchemaFlavor,
 ): Array<Record<string, unknown>> {
   if (!tools || tools.length === 0) {
     return [];
@@ -543,11 +837,14 @@ export function toOpenAiTools(
       function: {
         name: tool.name,
         description: tool.description ?? '',
-        parameters: sanitizeJsonSchema(
-          JSON.parse(JSON.stringify(tool.inputSchema)) as Record<
-            string,
-            unknown
-          >,
+        parameters: applyToolSchemaFlavor(
+          sanitizeJsonSchema(
+            JSON.parse(JSON.stringify(tool.inputSchema)) as Record<
+              string,
+              unknown
+            >,
+          ),
+          schemaFlavor,
         ),
       },
     }));
@@ -619,28 +916,41 @@ export function buildChatCompletionsBody(
   historyEncoding?: { dialectId: DialectId },
 ): Record<string, unknown> {
   // info 先解析工具定义：消息投影需据此判定是否强制回传历史思考（DeepSeek 带 tools 时强校验）
-  const tools = toOpenAiTools(options.tools);
+  // info 字段兼容轴 strict 门控：all_strict 注入｜none 剥离｜mixed 保留原声明；未声明轴时逐位不变
+  const tools = applyToolStrictMode(
+    toOpenAiTools(options.tools, resolveToolSchemaFlavor(capabilities)),
+    resolveToolStrictMode(capabilities),
+  );
   // info in-band 历史编码仅在无原生工具能力时启用（能力位单一判定源，supportsTools=true 原生路径零变化）
   const inlineDialect =
     historyEncoding && shouldStripNativeTools(capabilities) ? historyEncoding.dialectId : undefined;
+  // info 消息投影：历史工具调用规范化 + 出站凭证脱敏后转为 OpenAI 消息
+  const projectedMessages = toOpenAiMessages(
+    // info 历史工具调用规范化（跨供应商重放 400 防护）+ 出站凭证脱敏（config 开关）
+    redactTextPartsInPrompt(sanitizeToolCallHistory(options.prompt), credentialRedaction),
+    {
+      capabilities,
+      hasTools: tools.length > 0,
+      modelId,
+      ...(inlineDialect ? { historyDialect: inlineDialect } : {}),
+    },
+  );
   const body: Record<string, unknown> = {
     model: modelId,
-    messages: toOpenAiMessages(
-      // info 历史工具调用规范化（跨供应商重放 400 防护）+ 出站凭证脱敏（config 开关）
-      redactTextPartsInPrompt(sanitizeToolCallHistory(options.prompt), credentialRedaction),
-      {
-        capabilities,
-        hasTools: tools.length > 0,
-        modelId,
-        ...(inlineDialect ? { historyDialect: inlineDialect } : {}),
-      },
-    ),
+    // info 字段兼容轴 system 合并：端点只接受单条 system 时归并到首条，未声明轴时数组逐位不变
+    messages: shouldMergeSystemMessages(capabilities)
+      ? mergeSystemMessages(projectedMessages)
+      : projectedMessages,
     stream,
   };
 
   // info 流式请求显式声明回传 usage：缺省时官方 API 流式 usage 恒为空，用量统计静默失明
   // info 身份预设 opencode 可关闭（Zen PAYG 端点等场景），关闭时整个 stream_options 不发送
-  if (stream && streamIncludeUsage) {
+  // info 字段兼容轴 supportsUsageInStreaming=false（网关对 stream_options 整体 400）时同样省略
+  const streamUsageAxes = capabilities as
+    | (ModelCapabilities & { supportsUsageInStreaming?: boolean })
+    | undefined;
+  if (stream && streamIncludeUsage && streamUsageAxes?.supportsUsageInStreaming !== false) {
     body.stream_options = { include_usage: true };
   }
 
@@ -670,28 +980,45 @@ export function buildChatCompletionsBody(
       }
     }
     // info 此前默认 required 会强制模型每轮必须调用工具，导致无需工具的场景也被迫选工具
-    if (!body.tool_choice) {
-      body.tool_choice = 'auto';
+    const requestedChoice: unknown = body.tool_choice === undefined ? 'auto' : body.tool_choice;
+    // info 字段兼容轴门控：端点拒绝 tool_choice 时整体省略（tools 保留）；拒绝强制形态时降级 auto
+    const toolChoiceDecision = resolveToolChoiceDecision(requestedChoice, capabilities);
+    if (toolChoiceDecision.kind === 'set' && toolChoiceDecision.value !== undefined) {
+      body.tool_choice = toolChoiceDecision.value;
+    } else {
+      delete body.tool_choice;
     }
   }
 
   // info 采样参数整组门控：推理模型（o 系/GPT-5/GPT-6）对显式采样参数出现即 400（与值无关，
   // info 显式 1 亦被严格网关拒绝），temperature/top_p 同组省略；常规模型照常透传。
   // info 输出上限不受该门控影响：官方 API 对推理模型要求 max_completion_tokens 字段名（下方独立分支）
-  const supportsSamplingParams = !isReasoningModelFixedTemperature(modelId);
-  if (supportsSamplingParams && options.temperature !== undefined) {
+  // info 端点级采样门控：能力位显式声明不支持采样参数时整组省略（与推理模型启发式取交集）
+  const samplingParamsAllowed =
+    !isReasoningModelFixedTemperature(modelId) && !shouldOmitSamplingParams(capabilities);
+  if (samplingParamsAllowed && options.temperature !== undefined) {
     body.temperature = options.temperature;
   }
 
-  if (supportsSamplingParams && options.topP !== undefined) {
+  if (samplingParamsAllowed && options.topP !== undefined) {
     body.top_p = options.topP;
   }
 
-  if (options.maxOutputTokens !== undefined) {
-    // info provider 级输出天花板钳制（目录 maxTokens 常为上下文窗口口径，超真实上限被上游 400）
-    const clamped = clampProviderOutputTokens(options.maxOutputTokens);
-    // info o 系/GPT-5 推理模型官方 API 仅接受 max_completion_tokens，max_tokens 会被 400 拒绝
-    if (isReasoningModelFixedTemperature(modelId)) {
+  const outputBudget = resolveOutputTokenBudget(options.maxOutputTokens, capabilities);
+  if (outputBudget !== undefined) {
+    // info 字段兼容轴：clampOutputToModelMax / alwaysSendMaxTokens / 历史 64k 钳制统一走预算解析
+    const clamped = outputBudget;
+    // info 字段兼容轴 maxTokensField 显式声明时优先（网关侧字段口径与模型代际启发式解耦）
+    const maxTokensFieldAxes = capabilities as
+      | (ModelCapabilities & { maxTokensField?: 'max_tokens' | 'max_completion_tokens' })
+      | undefined;
+    const maxTokensField = maxTokensFieldAxes?.maxTokensField;
+    if (maxTokensField === 'max_tokens') {
+      body.max_tokens = clamped;
+    } else if (maxTokensField === 'max_completion_tokens') {
+      body.max_completion_tokens = clamped;
+    } else if (isReasoningModelFixedTemperature(modelId)) {
+      // info o 系/GPT-5 推理模型官方 API 仅接受 max_completion_tokens，max_tokens 会被 400 拒绝
       body.max_completion_tokens = clamped;
     } else {
       body.max_tokens = clamped;

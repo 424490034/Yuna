@@ -15,7 +15,8 @@ Actions (action):
 - close: release one managed tab, all managed tabs (all), or the browser processes this session spawned (kill).
 - run: execute a script in the page (code or fn, optional args).
 - call: invoke a method chain on the tab (chain).
-- tabs: list the managed tabs. This is the only read-only action; every other action asks the user first.
+- tabs: list the managed tabs. Read-only actions are tabs and targets; every other action asks the user first.
+- targets: list attachable pages (Tern browser blocks or relay Chrome pages) without navigating; read-only.
 - console: read captured page console messages (level, since, limit, clear).
 - errors: read captured uncaught exceptions and failed requests (since, limit, clear).
 

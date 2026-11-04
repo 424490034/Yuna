@@ -12,7 +12,7 @@
  * 切到 `entry` 需实机验证后再启用（见执行报告「待人工决策」）。
  */
 import type { ModelMessage } from 'ai';
-import { buildContext } from './buildContext';
+import { buildContext, deriveContextView } from './buildContext';
 import { createBudgetTrimEntry } from './applyBudgetTrim';
 import { applyCompaction } from './applyCompaction';
 import { blocksFromModelMessage } from './messageBlocks';
@@ -100,6 +100,28 @@ export function entryIdAt(entries: readonly ContextEntry[], index: number): stri
 }
 
 /**
+ * 按「派生视图下标」取真实条目 id
+ *
+ * 派生视图是消息数组的权威来源（压缩折叠、分支投影、裁剪替换都在这一层生效），
+ * 视图项自带 entryId，因此视图下标 → id 的映射恒成立；而账本数组下标混排了
+ * compaction/budget_trim 等非消息条目与轮内注入消息，按它取 id 会指向错误条目。
+ *
+ * @param entries 条目账本
+ * @param viewIndex 派生视图下标（与发送消息数组同序）
+ * @returns 真实条目 id；越界或视图项无 id 返回空串
+ */
+export function resolveKeptEntryIdByViewIndex(
+  entries: readonly ContextEntry[],
+  viewIndex: number,
+): string {
+  if (!Number.isInteger(viewIndex) || viewIndex < 0) {
+    return '';
+  }
+  const item = deriveContextView(entries).items[viewIndex];
+  return item?.entryId ?? '';
+}
+
+/**
  * 按正文匹配账本中的消息条目 id
  *
  * 用于「消息数组下标与账本下标不一致」的场景（轮内注入会让两者错位）：
@@ -115,6 +137,12 @@ export function entryIdByContent(
   content: string,
   fromIndex = 0,
 ): string {
+  // info 优先按派生视图取真实 entryId：账本下标与消息下标会因轮内注入错位，索引猜测必然失配
+  const viewItem = deriveContextView(entries).items.find((item) => item.content === content);
+  if (viewItem) {
+    return viewItem.entryId;
+  }
+  // info 视图未命中时按账本正文回退扫描
   for (let index = Math.max(0, fromIndex); index < entries.length; index += 1) {
     const entry = entries[index];
     if (entry.kind === 'message' || entry.kind === 'custom_message') {
@@ -325,4 +353,68 @@ export function resolveEntryIdsByToolCallIds(
     }
   }
   return ids;
+}
+
+/**
+ * 把 legacy 尾部消息同步进条目账本
+ *
+ * 口径：
+ * - withSteer 可能含合并进来的历史消息，它们不在账本内，对其裁剪无法持久化，
+ *   会导致派生视图缺条目（missing-entry）与每步重复裁剪；
+ * - 按正文与既有条目比对（已存在即跳过），只补 message 条目，不动 steer / compaction；
+ * - 幂等：同一批 legacy 消息重复同步不产生新条目。
+ *
+ * @param entries 当前账本
+ * @param legacyMessages 待同步的 legacy 消息序列
+ * @param now 时间戳（可注入，便于测试确定性）
+ * @returns 更新后的账本（无新增时返回原引用）
+ */
+export function syncLegacyTailIntoLedger(
+  entries: readonly ContextEntry[],
+  legacyMessages: readonly ModelMessage[],
+  now: number = Date.now(),
+): ContextEntry[] {
+  if (legacyMessages.length === 0) {
+    return entries as ContextEntry[];
+  }
+  /** 账本已有正文的多重计数（同一正文可能合法出现多次） */
+  const remaining = new Map<string, number>();
+  entries.forEach((entry) => {
+    if (isMessageEntry(entry)) {
+      remaining.set(entry.content, (remaining.get(entry.content) ?? 0) + 1);
+    }
+  });
+  /** 待追加的 legacy 消息（账本未覆盖的部分） */
+  const pending: ModelMessage[] = [];
+  legacyMessages.forEach((message) => {
+    const content = projectMessageContent(message);
+    const left = remaining.get(content) ?? 0;
+    if (left > 0) {
+      remaining.set(content, left - 1);
+      return;
+    }
+    pending.push(message);
+  });
+  if (pending.length === 0) {
+    return entries as ContextEntry[];
+  }
+  const result = [...entries];
+  let parentId = result.length > 0 ? result[result.length - 1].id : null;
+  pending.forEach((message, index) => {
+    // info 结构与正文同源投影，与 initEntryLedger 口径一致
+    const projected = blocksFromModelMessage(message);
+    const id = `l_${now.toString(36)}_${result.length}_${index}`;
+    result.push({
+      id,
+      parentId,
+      timestamp: now + index,
+      version: CONTEXT_ENTRY_VERSION,
+      kind: 'message',
+      role: projectMessageRole(message),
+      content: projected.content,
+      blocks: projected.blocks,
+    });
+    parentId = id;
+  });
+  return result;
 }

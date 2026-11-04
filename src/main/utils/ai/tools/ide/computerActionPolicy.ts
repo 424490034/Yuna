@@ -24,14 +24,16 @@ export const CAPABILITY_ACTION_MAX_TIMEOUT_SEC = 300;
 /** 能力调用 RPC 超时余量（毫秒）：主进程收口晚于上游动作预算，防合法长动作被判超时 */
 export const CAPABILITY_RPC_TIMEOUT_MARGIN_MS = 10_000;
 
-/** 桌面根方法分档（截屏 / 枚举 / 无障碍读取 / 剪贴板读为观察类） */
+/** 桌面根方法分档（枚举 / display 解析 / 截屏与 zoom / 无障碍读取 / 剪贴板读为观察类） */
 const DESKTOP_METHOD_TIERS: Record<string, ComputerActionTier> = {
   capabilities: 'read',
   displays: 'read',
+  display: 'read',
   windows: 'read',
   window: 'read',
   focusedWindow: 'read',
   screenshot: 'read',
+  zoom: 'read',
   elementAt: 'read',
   focusedElement: 'read',
   ref: 'read',
@@ -46,9 +48,26 @@ const DESKTOP_METHOD_TIERS: Record<string, ComputerActionTier> = {
   'clipboard.write': 'exec',
 };
 
+/** 显示器句柄方法分档（仅截取与输入，无窗口级无障碍与激活） */
+const DISPLAY_METHOD_TIERS: Record<string, ComputerActionTier> = {
+  screenshot: 'read',
+  zoom: 'read',
+  click: 'exec',
+  doubleClick: 'exec',
+  move: 'exec',
+  drag: 'exec',
+  scroll: 'exec',
+  type: 'exec',
+  press: 'exec',
+  holdKeys: 'exec',
+  holdMouse: 'exec',
+};
+
 /** 窗口句柄方法分档 */
 const WINDOW_METHOD_TIERS: Record<string, ComputerActionTier> = {
+  observe: 'read',
   screenshot: 'read',
+  zoom: 'read',
   ax: 'read',
   find: 'read',
   ref: 'read',
@@ -80,6 +99,7 @@ const ELEMENT_METHOD_TIERS: Record<string, ComputerActionTier> = {
 /** 可承接一次句柄跳转的根方法（跳转到对应句柄的方法表） */
 const HANDLE_ROOTS: Record<string, Record<string, ComputerActionTier>> = {
   window: WINDOW_METHOD_TIERS,
+  display: DISPLAY_METHOD_TIERS,
   ref: ELEMENT_METHOD_TIERS,
 };
 
@@ -95,7 +115,7 @@ function readChainMethod(step: unknown): string {
 /**
  * 判定方法链是否只读
  * - 单步链：按桌面根方法分档判定
- * - 两步链：按句柄方法分档判定（句柄跳转仅允许 window / ref）
+ * - 两步链：按句柄方法分档判定（句柄跳转仅允许 window / display / ref）
  * - 链长越界、未知方法、非法跳转一律按执行类处理
  */
 export function isReadOnlyComputerChain(chain: unknown): boolean {

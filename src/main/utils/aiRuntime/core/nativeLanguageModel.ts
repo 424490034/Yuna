@@ -23,6 +23,11 @@ import {
   wrapRuntimeRequestBody,
   wrapRuntimeStream,
 } from '../compat/providerCompatRuntime';
+// info 字段兼容轴：端点不支持 reasoning 参数时省略 reasoning_effort
+import {
+  resolveThinkingRequestPatch,
+  shouldOmitReasoningEffort,
+} from '../compat/requestCompatPolicyCore';
 import {
   createHttpTraceFetch,
   customFetch,
@@ -540,6 +545,24 @@ function resolveReasoningEffort(
   });
 }
 
+/** 方言 thinking 请求体补丁：按能力位声明的方言写入开关载荷（未声明方言时原样返回） */
+function applyThinkingRequestPatch(
+  body: Record<string, unknown>,
+  capabilities: ModelCapabilities | undefined,
+  reasoningEffort: string | undefined,
+): Record<string, unknown> {
+  const patch = resolveThinkingRequestPatch({ capabilities, reasoningEffort });
+  if (!patch) {
+    return body;
+  }
+  const next = { ...body };
+  if (patch.removeReasoningEffort) {
+    delete next.reasoning_effort;
+  }
+  Object.assign(next, patch.fields);
+  return next;
+}
+
 // info in-band 历史编码方言解析：仅无原生工具能力的模型启用（能力位声明驱动，其余路径零变化）
 function resolveInlineHistoryDialect(config: NativeLanguageModelConfig): DialectId | undefined {
   if (config.capabilities?.supportsTools !== false) {
@@ -626,7 +649,12 @@ export function createNativeLanguageModel(
         })(),
       );
       const reasoningEffort = resolveReasoningEffort(options, config);
-      if (reasoningEffort && config.capabilities?.supportsReasoning !== false) {
+      // info 字段兼容轴：端点声明不接受 reasoning 参数时整体省略（历史行为不变）
+      if (
+        reasoningEffort &&
+        config.capabilities?.supportsReasoning !== false &&
+        !shouldOmitReasoningEffort(config.capabilities)
+      ) {
         body.reasoning_effort = reasoningEffort;
       }
 
@@ -641,7 +669,7 @@ export function createNativeLanguageModel(
         : {};
       Object.assign(body, extraParams);
 
-      const finalBody = config.compatContext
+      const wrappedBody = config.compatContext
         ? wrapRuntimeRequestBody({
             compatContext: config.compatContext,
             body,
@@ -650,6 +678,12 @@ export function createNativeLanguageModel(
             reasoningEffort,
           })
         : body;
+      // info 方言 thinking：kimi/qwen/chat-template/openrouter 按各自开关形态写入，zai 保持包装链
+      const finalBody = applyThinkingRequestPatch(
+        wrappedBody,
+        config.capabilities,
+        reasoningEffort,
+      );
 
       // info 模型特定 body 清洗（DeepSeek/Grok: 移除 tool_choice）
       sanitizeBodyForModel(finalBody, config.modelId);
@@ -716,7 +750,12 @@ export function createNativeLanguageModel(
         })(),
       );
       const reasoningEffort = resolveReasoningEffort(options, config);
-      if (reasoningEffort && config.capabilities?.supportsReasoning !== false) {
+      // info 字段兼容轴：端点声明不接受 reasoning 参数时整体省略（历史行为不变）
+      if (
+        reasoningEffort &&
+        config.capabilities?.supportsReasoning !== false &&
+        !shouldOmitReasoningEffort(config.capabilities)
+      ) {
         body.reasoning_effort = reasoningEffort;
       }
 
@@ -731,7 +770,7 @@ export function createNativeLanguageModel(
         : {};
       Object.assign(body, extraParams);
 
-      const finalBody = config.compatContext
+      const wrappedBody = config.compatContext
         ? wrapRuntimeRequestBody({
             compatContext: config.compatContext,
             body,
@@ -740,6 +779,12 @@ export function createNativeLanguageModel(
             reasoningEffort,
           })
         : body;
+      // info 方言 thinking：kimi/qwen/chat-template/openrouter 按各自开关形态写入，zai 保持包装链
+      const finalBody = applyThinkingRequestPatch(
+        wrappedBody,
+        config.capabilities,
+        reasoningEffort,
+      );
 
       // info 模型特定 body 清洗（DeepSeek: 移除 tool_choice；Grok: 移除 tool_choice）
       sanitizeBodyForModel(finalBody, config.modelId);
