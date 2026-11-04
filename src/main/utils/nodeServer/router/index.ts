@@ -104,6 +104,7 @@ import DoctorRouter from './ai/doctor';
 import BinaryPreferenceRouter from './ai/binaryPreference';
 // info 渠道日志 - 子路由
 import ChannelsRouter from './ai/channels';
+import SchedulerRouter from './ai/scheduler';
 
 // info API 网关管理 - 子路由
 import GatewayRouter from './ai/gateway';
@@ -564,6 +565,7 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...DoctorRouter,
   ...BinaryPreferenceRouter,
   ...ChannelsRouter,
+  ...SchedulerRouter,
   ...GatewayRouter,
   ...OpenClawRouter,
   // info 群聊房间管理 - 子路由

@@ -2,7 +2,7 @@
  * MarketGridCard — 市场页通用卡片（图标徽章 + 名称 + 描述 + 来源徽标 + 操作按钮插槽）。
  * 三列响应式网格容器与筛选 chips 也在此定义，供三个 tab 复用。
  */
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Skeleton } from 'antd';
 
 /** 通用卡入参 */
@@ -13,6 +13,8 @@ export interface MarketGridCardProps {
 	description?: string;
 	/** 徽章图标字符（类型首字符兜底） */
 	avatarText?: string;
+	/** 来源图标 URL（可选；加载失败回退首字符徽章） */
+	iconUrl?: string;
 	/** 来源徽标文本列表 */
 	badges?: string[];
 	/** 是否使用警示徽标色调（冲突提示） */
@@ -23,11 +25,33 @@ export interface MarketGridCardProps {
 	className?: string;
 }
 
+/** 卡片图标：优先渲染 URL 图片，缺失或加载失败回退首字符徽章 */
+function MarketCardAvatar({ iconUrl, label }: { iconUrl?: string; label: string }) {
+	const [failed, setFailed] = useState(false);
+	if (iconUrl && !failed) {
+		return (
+			<img
+				className="ref-market-card-icon"
+				src={iconUrl}
+				alt=""
+				loading="lazy"
+				onError={() => setFailed(true)}
+			/>
+		);
+	}
+	return (
+		<span className="ref-market-card-avatar" aria-hidden>
+			{label.charAt(0).toUpperCase()}
+		</span>
+	);
+}
+
 /** 市场通用卡片 */
 export function MarketGridCard({
 	name,
 	description,
 	avatarText,
+	iconUrl,
 	badges,
 	badgeWarn = false,
 	action,
@@ -36,9 +60,7 @@ export function MarketGridCard({
 	return (
 		<div className={`ref-market-card ${className ?? ''}`}>
 			<div className="ref-market-card-head">
-				<span className="ref-market-card-avatar" aria-hidden>
-					{(avatarText || name).charAt(0).toUpperCase()}
-				</span>
+				<MarketCardAvatar iconUrl={iconUrl} label={avatarText || name} />
 				<span className="ref-market-card-name" title={name}>
 					{name}
 				</span>
