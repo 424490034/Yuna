@@ -1,5 +1,5 @@
 /**
- * midTurnCompactionCore 测试 — 轮内压缩选段（只摘要可安全转写的纯文本段）。
+ * midTurnCompactionCore 测试 — 轮内压缩选段（user 优先、assistant 回落，绝不切 tool）。
  */
 import {
   MID_TURN_COMPACT_KEEP_RECENT,
@@ -8,7 +8,7 @@ import {
 } from '../midTurnCompactionCore';
 
 describe('midTurnCompactionCore 轮内压缩选段', () => {
-  it('选取最旧的连续纯文本段（遇工具消息截断）', () => {
+  it('以保留区前 user 边界切分，可跨工具消息整段摘要', () => {
     const messages = [
       { role: 'user' as const, textLength: 1200 },
       { role: 'assistant' as const, textLength: 800 },
@@ -18,23 +18,65 @@ describe('midTurnCompactionCore 轮内压缩选段', () => {
     const selection = selectMidTurnCompactionRange(messages);
     expect(selection).not.toBeNull();
     expect(selection?.startIndex).toBe(0);
-    expect(selection?.endIndex).toBe(1);
+    // info 切在保留区前最后一个 user（index 3）之前，工具消息随前缀一起摘要
+    expect(selection?.endIndex).toBe(2);
+    expect(selection?.boundary).toBe('user');
   });
 
-  it('遇到工具消息即截断选段', () => {
+  it('工具消息开头且无可用 user 切分点时返回 null', () => {
     const messages = [
       { role: 'tool' as const, textLength: 100 },
       { role: 'user' as const, textLength: 1200 },
     ];
-    const selection = selectMidTurnCompactionRange(messages);
-    expect(selection).toBeNull();
+    expect(selectMidTurnCompactionRange(messages)).toBeNull();
   });
 
-  it('最旧消息含工具调用时不选段（不可跨越工具配对边界）', () => {
+  it('首个 user 之后前缀不足最小字符时不选段', () => {
     const messages = [
       { role: 'assistant' as const, textLength: 1500, hasToolCall: true },
       { role: 'user' as const, textLength: 1500 },
       ...Array.from({ length: 9 }, () => ({ role: 'user' as const, textLength: 100 })),
+    ];
+    expect(selectMidTurnCompactionRange(messages)).toBeNull();
+  });
+
+  it('工具密集历史：切分点之前的调用与结果整组进入摘要', () => {
+    const messages = [
+      { role: 'user' as const, textLength: 900 },
+      { role: 'assistant' as const, textLength: 900, hasToolCall: true },
+      { role: 'tool' as const, textLength: 900 },
+      { role: 'assistant' as const, textLength: 900, hasToolCall: true },
+      { role: 'tool' as const, textLength: 900 },
+      { role: 'user' as const, textLength: 900 },
+      ...Array.from({ length: 8 }, () => ({ role: 'assistant' as const, textLength: 100 })),
+    ];
+    const selection = selectMidTurnCompactionRange(messages, { keepRecent: 4 });
+    expect(selection).not.toBeNull();
+    expect(selection?.endIndex).toBe(4);
+    expect(selection?.boundary).toBe('user');
+  });
+
+  it('没有可用 user 切点时回落 assistant 边界（工具结果仍整组保留）', () => {
+    const messages = [
+      { role: 'user' as const, textLength: 900 },
+      { role: 'assistant' as const, textLength: 900, hasToolCall: true },
+      { role: 'tool' as const, textLength: 900 },
+      { role: 'assistant' as const, textLength: 900, hasToolCall: true },
+      { role: 'tool' as const, textLength: 900 },
+      { role: 'assistant' as const, textLength: 900, hasToolCall: true },
+      { role: 'tool' as const, textLength: 900 },
+      ...Array.from({ length: 4 }, () => ({ role: 'assistant' as const, textLength: 100 })),
+    ];
+    const selection = selectMidTurnCompactionRange(messages, { keepRecent: 3 });
+    expect(selection).not.toBeNull();
+    expect(selection?.boundary).toBe('assistant');
+    expect(selection?.endIndex).toBe(6);
+  });
+
+  it('全为助手/工具消息（无 user 段起点）返回 null', () => {
+    const messages = [
+      { role: 'assistant' as const, textLength: 1500 },
+      ...Array.from({ length: 9 }, () => ({ role: 'tool' as const, textLength: 500 })),
     ];
     expect(selectMidTurnCompactionRange(messages)).toBeNull();
   });
@@ -45,8 +87,7 @@ describe('midTurnCompactionCore 轮内压缩选段', () => {
       { role: 'user' as const, textLength: 1200 },
       { role: 'user' as const, textLength: 1200 },
     ];
-    const selection = selectMidTurnCompactionRange(messages, { keepRecent: 2 });
-    expect(selection).toBeNull();
+    expect(selectMidTurnCompactionRange(messages, { keepRecent: 2 })).toBeNull();
   });
 
   it('收益不足（字符数过小）不压缩', () => {

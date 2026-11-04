@@ -684,6 +684,9 @@ import { filterNativeToolEntries, resolveAiRetrievalScope } from './tools/aiRetr
 import { selectGrepMatches } from './tools/grepRgSelectCore';
 import { renderGrepSelection } from './tools/grepRgRenderCore';
 import { isLineInRanges, splitPathSelector, type LineRange } from './tools/grepSelectorCore';
+// info read_file 的 JSON 查询分流（path?q=<filter> 走本地 jq 子集求值，不依赖外部 jq 二进制）
+import { isJsonQueryCandidate } from './tools/jsonQueryCore';
+import { renderJsonQueryRead, resolveJsonReadRequest } from './tools/jsonReadIntegration';
 import {
   isBinaryFileExtension,
   isPathAllowedRead,
@@ -5883,14 +5886,21 @@ export async function buildIdeToolSet(
           'Read a workspace file with line numbers (paged). Use it to inspect source code, ' +
           'configs, and docs before making changes. Use workspace-relative paths. ' +
           'Defaults to 2000 lines per page; use offset to page through longer files. ' +
-          'ALWAYS read a file before editing it. Do not emulate reading with shell cat/head/tail in run_command.' +
+          'ALWAYS read a file before editing it. Do not emulate reading with shell cat/head/tail in run_command. ' +
+          // info JSON 查询能力：大 JSON 不必整文件读入，按过滤器定向取值（避免超大文档撑爆上下文）
+          'For .json/.jsonl/.ndjson files append ?q=<filter> to query instead of reading raw text, e.g. "data.json?q=.items[].id", ' +
+          '"data.json?q=.items[] | select(.status == "ok") | .id". Supported subset: ., .field, .a.b, .a[], .[], .[N], | pipes, ' +
+          'select(<path> ==/!=/</>/<=/>= <literal>). Add &raw=true for unquoted strings, &compact=true for one-line values, ' +
+          'and &limit=N&offset=M to page results; a trailing :N-M line selector still applies to the query output. ' +
           // info 多根工作区：参考项目文件可用绝对路径读取（与 glob/grep 描述提示一致）
           renderReferenceRootsHint(referenceRoots),
         inputSchema: z.object({
           relPath: z
             .string()
             .min(1)
-            .describe('Workspace-relative file path, e.g. "src/index.ts"'),
+            .describe(
+              'Workspace-relative file path, e.g. "src/index.ts". For JSON files append ?q=<filter> to query (see tool description); an optional trailing :N-M limits the query output to those lines.',
+            ),
           offset: z
             .number()
             .optional()
@@ -5925,7 +5935,10 @@ export async function buildIdeToolSet(
         end_line?: number;
         outline?: boolean;
       }) => {
-        const normalized = input.relPath.replace(/\\/g, '/');
+        // info JSON 查询分流：'path?q=<filter>' 里的查询串不参与路径解析；
+        // info 剥离后仍走同一套只读白名单/二进制/大小检查，命中查询形态才额外走查询渲染
+        const jsonRequest = resolveJsonReadRequest(input.relPath);
+        const normalized = (jsonRequest ? jsonRequest.jsonPath : input.relPath).replace(/\\/g, '/');
         const abs = path.resolve(workspaceRoot, normalized);
         // info 只读白名单：工作区根内或本轮激活的 skill/command 资源根内均放行（readableRoots 语义）
         if (!isPathAllowedRead(abs, workspaceRoot, extraReadableRoots)) {
@@ -5947,6 +5960,19 @@ export async function buildIdeToolSet(
           // info 编码检测解码（BOM/UTF-16/传统编码嗅探；二进制内容直接拒绝）
           // info 指纹缓存（异步读，在途去重）：edit 前重读同文件时 mtime/size 未变直接复用，省重复 IO
           const meta = await readFileTextWithFingerprintCache(abs, stat);
+          // info JSON 查询：查询串存在即优先于大纲/行分页（行选择器的 :N-M 由渲染层继续生效）
+          if (jsonRequest) {
+            // info 非 JSON 内容不静默返回空：查询串只对 .json/.jsonl/.ndjson 或 JSON 形态内容生效
+            if (!isJsonQueryCandidate(normalized, meta.text)) {
+              return `error: ${normalized} does not look like JSON; ?q= queries require .json/.jsonl/.ndjson or JSON-looking content`;
+            }
+            const jsonRendered = renderJsonQueryRead({
+              text: meta.text,
+              filePath: normalized,
+              request: jsonRequest,
+            });
+            return jsonRendered.error ?? jsonRendered.text;
+          }
           // info 结构折叠大纲（可选）：大文件按语法块折叠返回，模型据行区间定向读取正文，省上下文；
           // info 语言不可解析/文件过小时回落常规分页读取（buildReadOutline 返回 null）
           if (input.outline === true) {
@@ -17396,7 +17422,7 @@ export async function runIdeChatTurn(
         // info 记录本步请求估算，供 onStepFinish 与 provider usage 回流校准
         lastStepPromptEstimate = stepUsedTokens;
         // info 轮内真压缩（摘要档）：把最旧可安全转写的纯文本段摘要成一条消息，替换本轮基线
-        // info 每轮只做一次（避免反复摘要同一段）；选段遇工具消息即停，保证工具配对不破
+        // info 每轮只做一次（避免反复摘要同一段）；选段只在 user/assistant 边界切分，工具组随前缀整段摘要
         const midTurnCompactionSystem = renderCompactionSystemText(cacheSystem);
         // info 分档判定带锚（最近请求回执优先于本地估算；无锚传 undefined 保持既有纯估算路径 bit-identical）
         if (
@@ -17418,16 +17444,41 @@ export async function runIdeChatTurn(
           if (selection) {
             const segment = withSteer
               .slice(selection.startIndex, selection.endIndex + 1)
-              .map((m) => ({
-                role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
-                content:
+              .map((m) => {
+                // info 摘要前缀可能含工具调用/结果：序列化为文本交给摘要模型，
+                // info 否则工具密集型历史会只剩空正文，摘要无信息可压缩
+                const content =
                   typeof m.content === 'string'
                     ? m.content
                     : m.content
-                        .filter((part) => (part as { type?: string }).type === 'text')
-                        .map((part) => (part as { text?: string }).text ?? '')
-                        .join('\n'),
-              }));
+                        .map((part) => {
+                          if (part.type === 'text') {
+                            return part.text;
+                          }
+                          if (part.type === 'tool-call') {
+                            return `[工具调用 ${part.toolName}] ${JSON.stringify(part.input ?? {})}`;
+                          }
+                          if (part.type === 'tool-result') {
+                            const output = part.output;
+                            // info execution-denied 等分支没有 value 字段，按整体 JSON 兜底
+                            const value = !('value' in output)
+                              ? JSON.stringify(output)
+                              : output.type === 'text'
+                                ? output.value
+                                : JSON.stringify(output.value ?? '');
+                            return `[工具结果 ${part.toolName}] ${value}`;
+                          }
+                          return '';
+                        })
+                        .filter((text) => text.length > 0)
+                        .join('\n');
+                return {
+                  role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+                  content,
+                };
+              })
+              // info 空正文条目（纯 reasoning/图片）不进入摘要输入，避免无意义占位
+              .filter((item) => item.content.length > 0);
             // info 轮内压缩是独立 LLM 请求：期间挂起主流 idle 看门狗（每请求独立预算，
             // info 不与主流共享上沿防连坐中止）；工具看门狗 30min 挂钟照常兜底；
             // info 完成/异常即恢复，防压缩后主流看门狗永久挂起
