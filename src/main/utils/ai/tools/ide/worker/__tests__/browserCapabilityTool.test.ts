@@ -33,14 +33,21 @@ describe('browserCapabilityTool', () => {
     const actions = (
       BROWSER_CAPABILITY_PARAMETERS.properties as Record<string, { enum?: string[] }>
     ).action;
-    expect(actions.enum).toEqual(['open', 'close', 'run', 'call', 'tabs', 'console', 'errors']);
+    expect(actions.enum).toEqual(['open', 'close', 'run', 'call', 'tabs', 'targets', 'console', 'errors']);
   });
 
-  it('参数 schema 不含上游未支持的动作', () => {
-    const actions = (
-      BROWSER_CAPABILITY_PARAMETERS.properties as Record<string, { enum?: string[] }>
-    ).action;
-    expect(actions.enum).not.toContain('targets');
+  it('targets 动作保持原样透传上游', async () => {
+    const calls: unknown[] = [];
+    const factory: BrowserPreludeFactory = () => ({
+      name: 'browser',
+      invoke: async (params) => {
+        calls.push(params);
+        return { content: [] };
+      },
+    });
+    const tool = createBrowserCapabilityTool(makeSession(), factory);
+    await tool.invoke({ action: 'targets' });
+    expect(calls[0]).toEqual({ action: 'targets' });
   });
 
   it('参数 schema 必填动作', () => {

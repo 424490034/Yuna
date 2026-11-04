@@ -9,7 +9,7 @@
 export const BROWSER_CAPABILITY_DESCRIPTION = [
   'Control an external browser instance (a separate browser window, independent from the IDE built-in browser).',
   'Actions: open (open a URL in a named tab), close (close one tab or all), call (invoke a tab method chain),',
-  'run (execute a script in the page), tabs (list open tabs), console (read captured page console messages),',
+  'run (execute a script in the page), tabs (list open tabs), targets (list attachable pages of an attached browser), console (read captured page console messages),',
   'errors (read uncaught exceptions and failed requests).',
   'The browser window is visible on the user desktop; the user may watch and take over at any time.',
   'Prefer reading page content over guessing: use call with the text/html/ariaSnapshot methods to inspect a page',
@@ -17,7 +17,7 @@ export const BROWSER_CAPABILITY_DESCRIPTION = [
 ].join(' ');
 
 /** 外置浏览器动作枚举（与能力执行面动作集合严格一致） */
-export const BROWSER_CAPABILITY_ACTIONS = ['open', 'close', 'run', 'call', 'tabs', 'console', 'errors'] as const;
+export const BROWSER_CAPABILITY_ACTIONS = ['open', 'close', 'run', 'call', 'tabs', 'targets', 'console', 'errors'] as const;
 
 /** 外置浏览器参数 wire schema */
 export const BROWSER_CAPABILITY_PARAMETERS: Record<string, unknown> = {
