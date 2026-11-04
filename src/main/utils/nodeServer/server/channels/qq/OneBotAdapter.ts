@@ -19,7 +19,12 @@ import {
 import { ingestAdapterMessage } from '../ChannelIngressBridge';
 import { channelLogBuffer } from '../ChannelLogBuffer';
 import { aiLogger } from '../../../../logger';
-import { decideInbound, maskQqId, resolveRoles } from './onebot/onebotSecurityCore';
+import {
+  decideInbound,
+  isMentionedInText,
+  maskQqId,
+  resolveRoles,
+} from './onebot/onebotSecurityCore';
 import {
   createApprovalBridge,
   type ApprovalBridge,
@@ -27,8 +32,16 @@ import {
 import { parseCommand } from './onebot/onebotApprovalBridgeCore';
 import { maybeHandleGroupAdminCommand } from './onebot/onebotGroupAdminCommands';
 import { parseGroupAdminCommand } from './onebot/onebotGroupAdminCore';
-import { resolveOneBotRole } from './onebot/onebotFeatureGateCore';
+import {
+  DEFAULT_TOKEN_SAVING_THRESHOLD,
+  resolveOneBotRole,
+} from './onebot/onebotFeatureGateCore';
 import { createOneBotAgentToolSet } from './onebot/onebotAgentTools';
+import {
+  decideOneBotWake,
+  OneBotWakeBuffer,
+  withBufferedContext,
+} from './onebot/onebotWakeCore';
 import type { ChannelInteractionRelayRequest } from '../channelTurnBridgeCore';
 import { buildChannelThreadWindowId } from '../threads/channelThreadCore';
 import { splitOutboundMessage as splitOutboundText } from './onebot/onebotMessageSplit';
@@ -106,6 +119,8 @@ export class OneBotAdapter extends ChannelAdapter {
   private wsServer: OneBotWsServerInstance | null = null;
   // info 刷屏守卫（按需惰性创建）
   private spamGuard: SpamGuard | null = null;
+  // info 省 token 唤醒缓冲
+  private readonly wakeBuffer = new OneBotWakeBuffer();
   // info 审批/提问卡片转发桥（开关开启时创建）
   private approvalBridge: ApprovalBridge | null = null;
   // info 渠道专用窗口 id（回填 RPC 用）
@@ -365,7 +380,59 @@ export class OneBotAdapter extends ChannelAdapter {
       return;
     }
     // info 敏感词命中先替换为 ***，再进入统一入站与模型轮次
-    const governedInbound = this.applySensitiveWords(inbound);
+    let governedInbound = this.applySensitiveWords(inbound);
+    // info 省 token：低价值群消息只入缓冲，命中唤醒条件时带上下文触发本轮
+    if (this.onebotConfig.tokenSavingEnabled) {
+      const messageSegments = Array.isArray(frame.message) ? frame.message : [];
+      const mentioned = isMentionedInText(frame, {
+        allowUsers: this.onebotConfig.allowUsers,
+        allowGroups: this.onebotConfig.allowGroups,
+        replyOnlyWhenMentioned: this.onebotConfig.replyOnlyWhenMentioned,
+        mentionAliases: this.onebotConfig.mentionAliases,
+        selfAccountId:
+          typeof frame.self_id === 'number' ? String(frame.self_id) : '',
+      });
+      const isReply = messageSegments.some((segment) => segment?.type === 'reply');
+      const decision = decideOneBotWake({
+        text: this.inboundText(governedInbound),
+        isGroup: frame.message_type === 'group',
+        mentioned,
+        isReply,
+        threshold:
+          this.onebotConfig.tokenSavingThreshold ??
+          DEFAULT_TOKEN_SAVING_THRESHOLD,
+      });
+      if (!decision.wake) {
+        this.wakeBuffer.push(inboundChatId, {
+          userId: String(frame.user_id),
+          senderName: inbound.senderName ?? String(frame.user_id),
+          text: this.inboundText(governedInbound),
+          receivedAt: Date.now(),
+        });
+        this.logToBuffer(
+          'info',
+          `省 token 缓冲消息：chatId=${inboundChatId}，score=${decision.score}`,
+        );
+        await this.archiveInbound(governedInbound);
+        return;
+      }
+      const buffered = this.wakeBuffer.take(inboundChatId);
+      if (buffered.length > 0) {
+        governedInbound = {
+          ...governedInbound,
+          parts: [
+            {
+              type: 'text',
+              text: withBufferedContext(
+                this.inboundText(governedInbound),
+                buffered,
+              ),
+            },
+            ...governedInbound.parts.filter((part) => part.type !== 'text'),
+          ],
+        };
+      }
+    }
     await ingestAdapterMessage(this, governedInbound, this.config.accountId);
     // info 投递成功后写归档，失败仅告警不阻断消息处理
     await this.archiveInbound(governedInbound);
