@@ -81,7 +81,10 @@ import { resolveIdeMultimodalVisionOverride } from './modelMultimodalCore';
 import { stripInlineImageRefTokens } from './attachmentRefTextCore';
 import { resolveIdeSendMaxOutputTokens } from './ideOutputBudgetCore';
 import { resolveMidTurnDeadEndAction } from './midTurnDeadEndCore';
-import { resolveCompactTrigger } from './compactTriggerCore';
+import {
+  isMidTurnCompactionViable,
+  resolveCompactTrigger,
+} from './compactTriggerCore';
 // info 按模型窗口档位解析压缩触发阈值（短窗档更早压缩）
 import { resolveModelCompactionThreshold } from './modelCompactionThresholdCore';
 // info 投机压缩预生成起点 lead 派生（阈值 − lead，替代固定比例起点）
@@ -17472,13 +17475,20 @@ export async function runIdeChatTurn(
             }
           }
         }
-        const stepTrigger = resolveCompactTrigger({
-          usedTokens: stepUsedTokens,
-          thresholdTokens: stepTokenLimit,
-          midTurnEnabled: true,
-          now: Date.now(),
-          lastActiveAt: turnStartedAt,
-        });
+        // info 轮内压缩可行性：不可裁前缀 + 保留尾部吃满阈值时，裁剪只会反复触发且无法收敛
+        const midTurnCompactionViable = isMidTurnCompactionViable(
+          stepTokenLimit,
+          immutablePrefixTokens,
+        );
+        const stepTrigger = midTurnCompactionViable
+          ? resolveCompactTrigger({
+              usedTokens: stepUsedTokens,
+              thresholdTokens: stepTokenLimit,
+              midTurnEnabled: true,
+              now: Date.now(),
+              lastActiveAt: turnStartedAt,
+            })
+          : 'none';
         // info 策略钩子 A5 + compaction_evaluated 观测：阈值判定产出后派发，
         // info 订阅者可否决/强制压缩裁剪；无订阅者与机制层判定逐位一致
         // info 接线 W1/W2 结论：窗口档位快照 + 小窗冷却护栏（压缩刚完成的冷却期内抑制重复触发）

@@ -30,6 +30,22 @@ export interface CompactTriggerInput {
   idleMs?: number;
 }
 
+/** 轮内压缩保留尾部预算（与 chatContextCore 的 COMPACT_RECENT_KEEP_TOKENS 同值） */
+export const MID_TURN_COMPACT_KEEP_TOKENS = 20_000;
+
+/**
+ * 轮内压缩是否还有可裁空间：
+ * 不可裁前缀（system + tools）加保留尾部已经吃满阈值时，裁剪必然反复触发且无法收敛，
+ * 此时直接视为不可行，交由轮末/轮首压缩处理。
+ */
+export function isMidTurnCompactionViable(
+  tokenLimit: number,
+  immutablePrefixTokens: number,
+  keepTokens: number = MID_TURN_COMPACT_KEEP_TOKENS,
+): boolean {
+  return Number.isFinite(tokenLimit) && tokenLimit > immutablePrefixTokens + keepTokens;
+}
+
 /**
  * 触发判定：
  * 未达预算档（85% 阈值）→ none；
