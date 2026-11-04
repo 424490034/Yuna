@@ -12241,7 +12241,7 @@ export async function buildIdeToolSet(
   // info IDE 工具以原名注入（read/write/edit/grep/glob），描述/参数与 IDE 官方契约一致；执行经 Bun worker RPC
   // info nativeOptions 提升到块外：xd 挂载计划在五件套注入后计算，届时回填 urlSession（execute 闭包按引用晚绑定）
   let nativeOptions: IdeNativeToolOptions | null = null;
-  if (workspaceRoot && getAiToolsMode() === 'ide') {
+  if (workspaceRoot && isIdeNativeToolMode()) {
     delete set.read_file;
     delete set.write_file;
     delete set.edit_file;
@@ -12280,9 +12280,17 @@ export async function buildIdeToolSet(
       // info （与 run_command 命令通道 URL 文件系统共用同一 fail-closed 工厂）
       requestUrlApproval: createUrlWriteApprovalFn(interaction),
     };
-    const nativeEntries = await buildIdeNativeToolEntries(nativeOptions);
-    // info 开启 IDE 搜索设置时，不让原生 grep/glob 覆盖项目内实现
-    Object.assign(set, filterNativeToolEntries(nativeEntries, useIdeSearchSettings));
+    try {
+      const nativeEntries = await buildIdeNativeToolEntries(nativeOptions);
+      // info 开启 IDE 搜索设置时，不让原生 grep/glob 覆盖项目内实现
+      Object.assign(set, filterNativeToolEntries(nativeEntries, useIdeSearchSettings));
+    } catch (err) {
+      // info 原生套件不可用（worker 启动失败等）：保留 legacy 工具，xdev 设备面随之下线
+      nativeOptions = null;
+      aiLogger.warn(
+        `[ide-agent] IDE 原生工具注入失败，回退 legacy: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
   // info 智能体策略必须在 xd 挂载计划前应用：设备清单/mountedNames/isActive/mcpGuidance
   // info 全部从过滤后的工具集派生，避免禁用工具经 xd:// 设备池重新暴露

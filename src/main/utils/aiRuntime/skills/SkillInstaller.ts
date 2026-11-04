@@ -4,12 +4,16 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
-import { execSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { aiLogger } from '../../logger';
 import { computeDirectorySri, type SkillDirectoryEntry } from './skillIntegrityCore';
 // info 安装前清单校验（名称/版本/入口合法性）
 import { validateSkillManifest } from '../ide/skills/skillPackageCore';
 import { parseSkillMdFile } from './SkillMetadataParser';
+
+// info git 命令异步执行器：安装期间不阻塞主进程事件循环（阻塞会导致 IDE/CDP 假死）
+const execFileAsync = promisify(execFile);
 
 // info Skills 存储根目录
 export const SKILLS_STORAGE_DIR = path.join(
@@ -185,30 +189,30 @@ export class SkillInstaller {
   // info git clone（浅克隆）
   async gitClone(repoUrl: string, destDir: string): Promise<void> {
     const gitCmd = this.findGit() ?? 'git';
+    const cloneArgs = (branch?: string): string[] => [
+      'clone',
+      '--depth',
+      '1',
+      ...(branch ? ['--branch', branch] : []),
+      '--',
+      repoUrl,
+      destDir,
+    ];
     try {
       // info 解析默认分支
       const branch = await this.resolveDefaultBranch(gitCmd, repoUrl);
       if (branch) {
-        execSync(
-          `${gitCmd} clone --depth 1 --branch ${branch} -- "${repoUrl}" "${destDir}"`,
-          { stdio: 'pipe', timeout: 120_000 },
-        );
+        await execFileAsync(gitCmd, cloneArgs(branch), { timeout: 120_000, windowsHide: true });
         return;
       }
     } catch {
       // info 回退：无分支指定
     }
     try {
-      execSync(`${gitCmd} clone --depth 1 -- "${repoUrl}" "${destDir}"`, {
-        stdio: 'pipe',
-        timeout: 120_000,
-      });
+      await execFileAsync(gitCmd, cloneArgs(), { timeout: 120_000, windowsHide: true });
     } catch {
       // info 回退到 master 分支
-      execSync(
-        `${gitCmd} clone --depth 1 --branch master -- "${repoUrl}" "${destDir}"`,
-        { stdio: 'pipe', timeout: 120_000 },
-      );
+      await execFileAsync(gitCmd, cloneArgs('master'), { timeout: 120_000, windowsHide: true });
     }
   }
 
@@ -305,11 +309,12 @@ export class SkillInstaller {
     repoUrl: string,
   ): Promise<string | null> {
     try {
-      const output = execSync(
-        `${git} ls-remote --symref -- "${repoUrl}" HEAD`,
-        { stdio: 'pipe', timeout: 30_000, encoding: 'utf-8' },
+      const { stdout } = await execFileAsync(
+        git,
+        ['ls-remote', '--symref', '--', repoUrl, 'HEAD'],
+        { timeout: 30_000, encoding: 'utf-8', windowsHide: true },
       );
-      const match = output.match(/ref: refs\/heads\/([^\s]+)/);
+      const match = stdout.match(/ref: refs\/heads\/([^\s]+)/);
       return match?.[1] ?? null;
     } catch {
       return null;

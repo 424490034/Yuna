@@ -604,7 +604,7 @@ class SkillServiceClass {
       await this.installer.gitClone(repoUrl, destPath);
     }
 
-    return this.registerSkillFromDir(destPath, 'clawhub', slug);
+    return this.registerSkillFromDir(destPath, 'clawhub', slug, folderName);
   }
 
   // info 从 claude-plugins.dev 安装
@@ -629,7 +629,7 @@ class SkillServiceClass {
 
     // info 若指定子路径,定位到子目录(克隆下来的目录内可能含多 skill)
     const skillDir = subPath ? path.join(destPath, subPath) : destPath;
-    return this.registerSkillFromDir(skillDir, 'claude-plugins', `${owner}/${repo}`);
+    return this.registerSkillFromDir(skillDir, 'claude-plugins', `${owner}/${repo}`, folderName);
   }
 
   // info 从 skills.sh 安装
@@ -654,7 +654,7 @@ class SkillServiceClass {
 
     // info skills.sh 仓库结构:仓库根或 skills/<name>/ 下含 SKILL.md
     const skillDir = skillName ? path.join(destPath, 'skills', skillName) : destPath;
-    return this.registerSkillFromDir(skillDir, 'skills.sh', `${owner}/${repo}`);
+    return this.registerSkillFromDir(skillDir, 'skills.sh', `${owner}/${repo}`, folderName);
   }
 
   // info 从 ZIP 安装
@@ -711,6 +711,7 @@ class SkillServiceClass {
     dirPath: string,
     source: string,
     sourceUrl?: string,
+    storageFolderName?: string,
   ): Promise<InstalledSkill> {
     const skillMdPath = this.installer.findSkillMd(dirPath);
     if (!skillMdPath) throw new Error('SKILL.md not found');
@@ -719,7 +720,9 @@ class SkillServiceClass {
     if (!metadata) throw new Error('Failed to parse SKILL.md');
 
     const contentHash = await this.installer.computeContentHash(dirPath);
-    const folderName = path.basename(dirPath);
+    // info 远端多级路径安装：SKILL.md 在克隆仓库的子目录内，托管库/镜像目录名必须是
+    // info 顶层克隆目录，不能取子目录 basename（否则 linkMirror 找不到源目录）
+    const folderName = storageFolderName ?? path.basename(dirPath);
     const skillId = folderName;
 
     const skill: InstalledSkill = {

@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { getAiToolsMode } from '../../../ai/tools/ide/ideToolsConfig';
+import { readIdeXdevSettings } from './ideXdevSettingsCore';
 import {
   createIdeToolProxies,
   isDebugReadonlyAction,
@@ -676,7 +677,9 @@ function buildIdeNativeTool(
 
 /** 判定 IDE 是否处于 IDE 文件工具模式（未启用时 IDE 自建五件保持原样） */
 export function isIdeNativeToolMode(): boolean {
-  return getAiToolsMode() === 'ide';
+  // info xd:// 设备派发依赖原生 read/write 的 URL 分流：xdev 开启时必须走原生套件，
+  // info 否则 legacy 工具会把 xd:// 当普通路径，MCP/插件技能全部不可达
+  return getAiToolsMode() === 'ide' || readIdeXdevSettings().enabled;
 }
 
 /** describe 分档结果缓存（键=模型裸名 + 工具名；同模型跨轮直用免 worker IPC） */
