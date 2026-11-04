@@ -423,6 +423,7 @@ import {
   recordTrimIntoLedger,
   resolveEntryIdsByToolCallIds,
   resolveSendPathMode,
+  syncLegacyTailIntoLedger,
 } from './contextEntries/sendPathWiring';
 // info 每 step 账本追加：本步产出与 steer 增量写入，条目路径只读账本派生请求
 import {
@@ -448,6 +449,8 @@ import { computeStablePrefix } from './contextEntries/stablePrefix';
 import { createStablePrefixTurnReuser } from './contextEntries/stablePrefixTurnReuse';
 // info 发送前双向核验（条目账本 vs 派生视图；不一致只告警）
 import { checkEntryConsistency } from './contextEntries/entryConsistency';
+// info 派生视图：按消息下标取真实 entryId（账本下标与消息下标会因轮内注入错位）
+import { deriveContextView } from './contextEntries/buildContext';
 // info 附件引用读取：blocks 优先、parts 回退（发送路径两条读法同清单同文案）
 import {
   attachmentRefsFromBlocks,
@@ -17452,7 +17455,9 @@ export async function runIdeChatTurn(
                 firstKeptEntryId:
                   (firstKeptMessage
                     ? entryIdByContent(contextEntries, projectMessageContent(firstKeptMessage))
-                    : '') || entryIdAt(contextEntries, selection.endIndex + 1),
+                    : '') ||
+                  deriveContextView(contextEntries).items[selection.endIndex + 1]?.entryId ||
+                  entryIdAt(contextEntries, selection.endIndex + 1),
                 tokensBefore: stepUsedTokens,
                 method: 'summary',
               });
@@ -17491,6 +17496,8 @@ export async function runIdeChatTurn(
             `[ide-agent] 轮内压缩触发: threadId=${threadId}, trigger=${compactEvaluated.trigger}，放开热前缀改写并收紧工具结果预算`,
           );
         }
+        // info legacy 尾部同步入账：withSteer 含合并进来的历史消息时，未入账会导致裁剪无法持久化
+        contextEntries = syncLegacyTailIntoLedger(contextEntries, withSteer);
         const trimmed = compactModelMessagesForStep(withSteer, {
           tokenLimit: stepTokenLimit,
           toolResultBudgetTokens: aggressiveTrim
@@ -17526,9 +17533,12 @@ export async function runIdeChatTurn(
           trimmed.trimmedToolCallIds,
         );
         if (trimmedEntryIds.length === 0 && trimmed.trimmedResultCount > 0) {
+          // info 死路停驻：定位不到条目时写空 target 会让裁剪无法回放，下一步重复裁同一批
           aiLogger.warn(
-            `[ide-agent] 轮内裁剪条目定位失败: threadId=${threadId}, toolCalls=${trimmed.trimmedToolCallIds.slice(0, 5).join(',')}`,
+            `[ide-agent] 轮内裁剪条目定位失败（死路停驻）: threadId=${threadId}, toolCalls=${trimmed.trimmedToolCallIds.slice(0, 5).join(',')}`,
           );
+          midTurnDeadEnd = true;
+          return { messages: finalizeStepMessages(trimmed.messages) };
         }
         contextEntries = recordTrimIntoLedger(contextEntries, {
           targetTokens: stepTokenLimit,
