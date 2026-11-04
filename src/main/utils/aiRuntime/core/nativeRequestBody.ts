@@ -240,13 +240,28 @@ export function toOpenAiMessages(
   } = {},
 ): Array<Record<string, unknown>> {
   const { capabilities, hasTools = false, modelId, historyDialect } = options;
+  // info 字段兼容轴视角：supportsDeveloperRole 声明端点接受 developer 角色发送 system 提示
+  const axesCaps = capabilities as
+    | (ModelCapabilities & {
+        maxTokensField?: 'max_tokens' | 'max_completion_tokens';
+        supportsDeveloperRole?: boolean;
+        supportsUsageInStreaming?: boolean;
+      })
+    | undefined;
+  // info 仅推理模型 + 端点声明支持时才改写角色（developer 角色为推理模型协议特性）
+  const systemRole =
+    axesCaps?.supportsDeveloperRole === true &&
+    typeof modelId === 'string' &&
+    isReasoningModelFixedTemperature(modelId)
+      ? 'developer'
+      : 'system';
   const result: Array<Record<string, unknown>> = [];
 
   for (let messageIndex = 0; messageIndex < prompt.length; messageIndex += 1) {
     const message = prompt[messageIndex]!;
     if (message.role === 'system') {
       result.push({
-        role: 'system',
+        role: systemRole,
         content: message.content,
       });
       continue;
@@ -640,7 +655,11 @@ export function buildChatCompletionsBody(
 
   // info 流式请求显式声明回传 usage：缺省时官方 API 流式 usage 恒为空，用量统计静默失明
   // info 身份预设 opencode 可关闭（Zen PAYG 端点等场景），关闭时整个 stream_options 不发送
-  if (stream && streamIncludeUsage) {
+  // info 字段兼容轴 supportsUsageInStreaming=false（网关对 stream_options 整体 400）时同样省略
+  const streamUsageAxes = capabilities as
+    | (ModelCapabilities & { supportsUsageInStreaming?: boolean })
+    | undefined;
+  if (stream && streamIncludeUsage && streamUsageAxes?.supportsUsageInStreaming !== false) {
     body.stream_options = { include_usage: true };
   }
 
@@ -690,8 +709,17 @@ export function buildChatCompletionsBody(
   if (options.maxOutputTokens !== undefined) {
     // info provider 级输出天花板钳制（目录 maxTokens 常为上下文窗口口径，超真实上限被上游 400）
     const clamped = clampProviderOutputTokens(options.maxOutputTokens);
-    // info o 系/GPT-5 推理模型官方 API 仅接受 max_completion_tokens，max_tokens 会被 400 拒绝
-    if (isReasoningModelFixedTemperature(modelId)) {
+    // info 字段兼容轴 maxTokensField 显式声明时优先（网关侧字段口径与模型代际启发式解耦）
+    const maxTokensFieldAxes = capabilities as
+      | (ModelCapabilities & { maxTokensField?: 'max_tokens' | 'max_completion_tokens' })
+      | undefined;
+    const maxTokensField = maxTokensFieldAxes?.maxTokensField;
+    if (maxTokensField === 'max_tokens') {
+      body.max_tokens = clamped;
+    } else if (maxTokensField === 'max_completion_tokens') {
+      body.max_completion_tokens = clamped;
+    } else if (isReasoningModelFixedTemperature(modelId)) {
+      // info o 系/GPT-5 推理模型官方 API 仅接受 max_completion_tokens，max_tokens 会被 400 拒绝
       body.max_completion_tokens = clamped;
     } else {
       body.max_tokens = clamped;
