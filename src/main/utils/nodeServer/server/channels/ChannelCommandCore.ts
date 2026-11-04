@@ -5,12 +5,24 @@
  * /new 走渠道线程重建；/compact 走真实 chat:send 压缩路径，不做假回复。
  */
 
-import type { ChannelAdapter } from './types';
+import type { ChannelAdapter, ChannelConfig } from './types';
 import { channelThreadService } from './threads/ChannelThreadService';
 import type { ResolveChannelThreadInput } from './threads/ChannelThreadService';
+import {
+  executeQqCommand,
+  isQqCommandName,
+  normalizeCommandText,
+  resolveQqExtraCommandOptions,
+  type QqCommandName,
+} from './qqCommandCore';
+import { defaultLoadChannelConfig, defaultSaveBotModel } from './qqCommandDefaults';
+import { buildCommandCatalog, isKnownCommandName } from './commandCatalog';
 
-// info 斜杠命令名称
-export type ChannelCommandName = 'new' | 'compact' | 'help' | 'whoami';
+// info 通用斜杠命令名称
+export type ChannelBaseCommandName = 'new' | 'compact' | 'help' | 'whoami';
+
+// info 斜杠命令名称（通用 + QQ / OneBot 扩展）
+export type ChannelCommandName = ChannelBaseCommandName | QqCommandName;
 
 // info 斜杠命令匹配结果
 export interface ChannelSlashCommand {
@@ -38,6 +50,8 @@ export interface ChannelCommandContext {
   command: ChannelCommandName;
   // info 命令参数
   args?: string;
+  // info 入站消息接收时间戳（用于延迟计算）
+  receivedAt?: number;
 }
 
 // info 线程服务最小接口（便于单测注入）
@@ -47,7 +61,11 @@ export interface ChannelThreadGateway {
   // info 解析或创建线程
   resolveOrCreate(input: ResolveChannelThreadInput): Promise<{ threadId: string; yunaWinId: string }>;
   // info 读取已有绑定
-  getBinding(channelType: string, accountId: string, externalChatId: string): { threadId: string } | null;
+  getBinding(
+    channelType: string,
+    accountId: string,
+    externalChatId: string,
+  ): { threadId: string; yunaWinId?: string } | null;
 }
 
 // info 命令执行依赖
@@ -62,25 +80,27 @@ export interface ChannelCommandDeps {
   ) => Promise<{ ok: boolean; error?: string }>;
   // info 文本回复
   sendText: (adapter: ChannelAdapter, chatId: string, text: string) => Promise<void>;
+  // info 渠道配置加载（QQ / OneBot 命令权限与状态使用）
+  loadChannelConfig?: (channelType: string, accountId: string) => Promise<ChannelConfig | null>;
+  // info 写入 bot_meta.model（QQ / OneBot 模型切换使用）
+  saveBotModel?: (params: {
+    channelType: string;
+    accountId: string;
+    model: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  // info 当前时钟（延迟计算可注入）
+  now?: () => number;
 }
-
-// info 可用命令清单
-const SLASH_COMMANDS: ReadonlyArray<{ name: ChannelCommandName; description: string }> = [
-  { name: 'new', description: '创建新会话' },
-  { name: 'compact', description: '压缩当前会话上下文' },
-  { name: 'help', description: '显示可用命令' },
-  { name: 'whoami', description: '显示当前账号 / 聊天 / 线程信息' },
-];
 
 // info 检测文本是否为受支持的斜杠命令
 export function detectSlashCommand(text: string): ChannelSlashCommand | null {
-  const trimmed = text.trim();
-  if (!trimmed.startsWith('/')) return null;
-  const match = trimmed.match(/^\/(\w+)/);
+  const normalized = normalizeCommandText(text);
+  if (!normalized.startsWith('/')) return null;
+  const match = normalized.match(/^\/([\w-]+)/);
   if (!match) return null;
   const command = match[1].toLowerCase();
-  if (!SLASH_COMMANDS.some((item) => item.name === command)) return null;
-  const args = trimmed.replace(/^\/\w+\s*/, '').trim() || undefined;
+  if (!isKnownCommandName(command)) return null;
+  const args = normalized.replace(/^\/[\w-]+\s*/, '').trim() || undefined;
   return { command: command as ChannelCommandName, args };
 }
 
@@ -129,6 +149,9 @@ async function defaultSendText(
     externalChatId: chatId,
     content: { type: 'text', text },
     isStreaming: false,
+    // info 命令回复属控制类：旁路安静时段且不合成语音
+    bypassQuietHours: true,
+    suppressVoice: true,
   });
 }
 
@@ -137,6 +160,9 @@ const DEFAULT_DEPS: ChannelCommandDeps = {
   threadService: channelThreadService,
   runChatRpcAction: defaultRunChatRpcAction,
   sendText: defaultSendText,
+  loadChannelConfig: defaultLoadChannelConfig,
+  saveBotModel: defaultSaveBotModel,
+  now: () => Date.now(),
 };
 
 // info 创建命令执行器（依赖可注入）
@@ -148,6 +174,20 @@ export function createChannelCommandExecutor(
   return async (context: ChannelCommandContext): Promise<boolean> => {
     const { adapter, chatId } = context;
     try {
+      if (isQqCommandName(context.command)) {
+        return await executeQqCommand({
+          context,
+          deps: {
+            threadService: deps.threadService,
+            runChatRpcAction: deps.runChatRpcAction,
+            sendText: deps.sendText,
+            loadChannelConfig: deps.loadChannelConfig ?? defaultLoadChannelConfig,
+            saveBotModel: deps.saveBotModel ?? defaultSaveBotModel,
+            now: deps.now ?? (() => Date.now()),
+          },
+        });
+      }
+
       if (context.command === 'new' || context.command === 'compact') {
         if (!context.accountId.trim()) {
           await deps.sendText(adapter, chatId, '⚠️ 缺少账号信息，无法执行该命令。');
@@ -183,9 +223,14 @@ export function createChannelCommandExecutor(
       );
 
       if (context.command === 'help') {
+        // info 条件命令（/找 与审批指令）按当前渠道配置开关展示
+        const helpConfig = (await deps.loadChannelConfig?.(context.channelType, context.accountId)) ?? null;
         const lines = [
           '可用命令：',
-          ...SLASH_COMMANDS.map((cmd) => `/${cmd.name} - ${cmd.description}`),
+          ...buildCommandCatalog(
+            context.channelType,
+            resolveQqExtraCommandOptions(context.channelType, helpConfig),
+          ).map((cmd) => `/${cmd.name} - ${cmd.description}`),
           '',
           ...buildIdentityLines(context, binding?.threadId),
         ];

@@ -13,6 +13,8 @@ import {
 import { aiLogger } from '../../../../logger';
 import { assertLatin1Headers } from '../../../../httpHeaderSafety';
 import { ingestAdapterMessage } from '../ChannelIngressBridge';
+import { splitQqMessage } from './qqMessageSplit';
+import { maskQqId } from './onebot/onebotSecurityCore';
 
 // info QQ Bot WebSocket 操作码
 const OP_DISPATCH = 0;
@@ -70,6 +72,89 @@ type PassiveReplyEntry = { chatId: string; receivedAt: number; seq: number };
 // info 日志前缀
 const LOG_PREFIX = '[QqAdapter]';
 
+// info QQ 访问档位：open 全放行 / allowlist 走白名单（空=全拒）/ disabled 全拒
+export type QqAccessMode = 'open' | 'allowlist' | 'disabled';
+
+// info QQ 会话类型对应的访问策略（c2c 私聊 / group 群聊）
+export type QqAccessPolicy = { c2c: QqAccessMode; group: QqAccessMode };
+
+// info 合法档位集合
+const QQ_ACCESS_MODES = new Set<string>(['open', 'allowlist', 'disabled']);
+
+// info 归一档位：非法或缺失回落 allowlist（失败关闭，兼容既有空=全拒语义）
+export function normalizeQqAccessMode(value: unknown): QqAccessMode {
+  return typeof value === 'string' && QQ_ACCESS_MODES.has(value)
+    ? (value as QqAccessMode)
+    : 'allowlist';
+}
+
+// info 从 custom.qq_access 解析访问策略（缺省沿用历史语义 open/open，仅显式写入时启用三档）
+export function parseQqAccessPolicy(custom?: Record<string, string>): QqAccessPolicy {
+  const raw = custom?.qq_access;
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    return { c2c: 'open', group: 'open' };
+  }
+  let parsed: Record<string, unknown>;
+  try {
+    const value = JSON.parse(raw) as unknown;
+    parsed = value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  } catch {
+    // info JSON 损坏时回落 allowlist，避免误放行
+    return { c2c: 'allowlist', group: 'allowlist' };
+  }
+  return {
+    c2c: normalizeQqAccessMode(parsed.c2c),
+    group: normalizeQqAccessMode(parsed.group),
+  };
+}
+
+// info 从 custom.bot_meta 解析用户白名单（面板「允许用户」）
+export function parseBotMetaUserIds(custom?: Record<string, string>): string[] {
+  const raw = custom?.bot_meta;
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    return [];
+  }
+  try {
+    const meta = JSON.parse(raw) as Record<string, unknown>;
+    const ids = meta.allowed_user_ids;
+    return Array.isArray(ids)
+      ? ids.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+// info 单条消息放行判定：open 放行、disabled 拒绝、allowlist 命中会话/裸 id/用户白名单才放行
+export function isQqAccessAllowed(input: {
+  /** 当前会话类型档位 */
+  mode: QqAccessMode;
+  /** 合并后的白名单（会话 id + 用户 id） */
+  allowedIds: string[];
+  /** 带前缀会话 id（c2c:xxx / group:xxx） */
+  chatId: string;
+  /** 平台原始 id（user_openid / group_openid） */
+  rawId?: string;
+  /** 外部用户 id（白名单用户维度） */
+  userId?: string;
+}): boolean {
+  if (input.mode === 'open') {
+    return true;
+  }
+  if (input.mode === 'disabled') {
+    return false;
+  }
+  const ids = input.allowedIds.filter((id) => id !== '');
+  if (ids.length === 0) {
+    return false;
+  }
+  const candidates = [input.chatId, input.rawId, input.userId];
+  return candidates.some((id) => id !== undefined && id !== '' && ids.includes(id));
+}
+
+
 // info QQ Bot 适配器，继承 ChannelAdapter 抽象基类
 export class QqAdapter extends ChannelAdapter {
   public readonly channelType = 'qq';
@@ -80,6 +165,8 @@ export class QqAdapter extends ChannelAdapter {
   private appId = '';
   private clientSecret = '';
   private allowedChatIds: string[] = [];
+  private allowedUserIds: string[] = [];
+  private accessPolicy: QqAccessPolicy = { c2c: 'allowlist', group: 'allowlist' };
 
   private tokenCache: QqTokenCache | null = null;
   private sessionId: string | null = null;
@@ -111,6 +198,9 @@ export class QqAdapter extends ChannelAdapter {
     this.appId = config.app_id;
     this.clientSecret = config.client_secret;
     this.allowedChatIds = config.allowed_chat_ids ?? [];
+    // info 三档访问策略与用户白名单由面板写入 custom（qq_access / bot_meta）
+    this.accessPolicy = parseQqAccessPolicy(config.custom);
+    this.allowedUserIds = parseBotMetaUserIds(config.custom);
 
     this.shouldStop = false;
     await this.startGateway();
@@ -183,7 +273,13 @@ export class QqAdapter extends ChannelAdapter {
   // info 发送消息到 QQ chat
   async send(message: OutboundMessage): Promise<ChannelSendResult> {
     const text = 'text' in message.content ? message.content.text : '';
-    const chunks = this.splitMessage(text, this.capabilities.maxMessageLength);
+    // info 结构感知切分：代码块整块不切断，表格按行切，硬切兜底
+    const chunks = splitQqMessage(text, this.capabilities.maxMessageLength);
+    if (chunks.length === 0) {
+      // info 上游已挡空文本，此处兜底告警，不抛错
+      aiLogger.warn(`${LOG_PREFIX} 出站文本为空，跳过发送（chatId=${message.externalChatId}）`);
+      return { externalMessageId: '', internalMessageId: '', sentAt: Date.now() };
+    }
     const replyToMsgId = message.replyToMessageId;
 
     let lastResult: ChannelSendResult = {
@@ -414,14 +510,34 @@ export class QqAdapter extends ChannelAdapter {
 
   private async handleC2CMessage(msg: QqMessage): Promise<void> {
     const chatId = `c2c:${msg.author.user_openid}`;
-    if (!this.isAllowed(chatId, msg.author.user_openid)) return;
+    // info c2c 消息按 c2c 档位判定（open 放行 / allowlist 白名单 / disabled 全拒）
+    if (!this.isAccessAllowed('c2c', chatId, msg.author.user_openid, msg.author.user_openid)) {
+      aiLogger.info(
+        `${LOG_PREFIX} c2c 访问被拒绝（chatId=${maskQqId(chatId)} userId=${maskQqId(msg.author.user_openid ?? '')}）`,
+      );
+      return;
+    }
     const parsed = await this.parseInbound(msg);
     if (parsed) await ingestAdapterMessage(this, parsed, this.config?.accountId ?? '');
   }
 
   private async handleGroupMessage(msg: QqMessage): Promise<void> {
     const chatId = `group:${msg.group_openid}`;
-    if (!this.isAllowed(chatId, msg.group_openid)) return;
+    // info group 消息按 group 档位判定，用户维度取群成员 openid
+    if (
+      !this.isAccessAllowed(
+        'group',
+        chatId,
+        msg.group_openid,
+        msg.author.member_openid ?? msg.author.id
+      )
+    ) {
+      const userId = msg.author.member_openid ?? msg.author.id;
+      aiLogger.info(
+        `${LOG_PREFIX} group 访问被拒绝（chatId=${maskQqId(chatId)} userId=${maskQqId(userId)}）`,
+      );
+      return;
+    }
     const parsed = await this.parseInbound(msg);
     if (parsed) await ingestAdapterMessage(this, parsed, this.config?.accountId ?? '');
   }
@@ -449,6 +565,22 @@ export class QqAdapter extends ChannelAdapter {
     }
   }
 
+  // info 三档访问判定：会话 id 与用户白名单合并去重后交给纯函数
+  private isAccessAllowed(
+    kind: 'c2c' | 'group',
+    chatId: string,
+    rawId?: string,
+    userId?: string
+  ): boolean {
+    return isQqAccessAllowed({
+      mode: this.accessPolicy[kind],
+      allowedIds: [...this.allowedChatIds, ...this.allowedUserIds],
+      chatId,
+      rawId,
+      userId,
+    });
+  }
+
   private isAllowed(chatId: string, rawId?: string): boolean {
     if (this.allowedChatIds.length === 0) return true;
     return this.allowedChatIds.includes(chatId) || (rawId !== undefined && this.allowedChatIds.includes(rawId));
@@ -456,21 +588,6 @@ export class QqAdapter extends ChannelAdapter {
 
   private parseContent(content: string): string {
     return content.replace(/<@!\d+>/g, '').trim();
-  }
-
-  private splitMessage(text: string, maxLength: number): string[] {
-    if (text.length <= maxLength) return [text];
-    const chunks: string[] = [];
-    let start = 0;
-    while (start < text.length) {
-      let end = Math.min(start + maxLength, text.length);
-      if (end < text.length) {
-        while (end > start && (text.charCodeAt(end - 1) & 0xFC00) === 0xDC00) end--;
-      }
-      chunks.push(text.slice(start, end));
-      start = end;
-    }
-    return chunks;
   }
 
   private async sendToChat(chatId: string, text: string, replyToMsgId?: string): Promise<ChannelSendResult> {
@@ -499,19 +616,24 @@ export class QqAdapter extends ChannelAdapter {
     return { externalMessageId: result.id ?? '', internalMessageId: result.id ?? '', sentAt: Date.now() };
   }
 
+  // info 按 msg_id 精确查找被动回复窗口并分配 seq；窗口失效时降级为普通发送
   private nextPassiveSeq(chatId: string, type: string, msgId: string): number | undefined {
     const key = `${chatId}:${msgId}`;
     const entry = this.passiveReplies.get(key);
-    if (!entry) return undefined;
+    if (!entry) {
+      // info 无入站记录（窗口未建立或已被清理）：不带 msg_id/msg_seq 普通发送
+      aiLogger.warn('QQ 未找到被动回复窗口记录，降级为普通发送', { chatId, msgId });
+      return undefined;
+    }
     const ttl = QQ_PASSIVE_REPLY_TTL[type] ?? QQ_PASSIVE_REPLY_TTL_DEFAULT;
     if (Date.now() - entry.receivedAt > ttl) {
       this.passiveReplies.delete(key);
-      aiLogger.warn('QQ 被动回复窗口已过期，降级为主动推送', { chatId, ttl });
+      aiLogger.warn('QQ 被动回复窗口已过期，降级为普通发送', { chatId, msgId, ttl });
       return undefined;
     }
     if (entry.seq >= QQ_MAX_PASSIVE_REPLIES) {
       this.passiveReplies.delete(key);
-      aiLogger.warn('QQ 被动回复次数已达上限（5次），降级为主动推送', { chatId });
+      aiLogger.warn('QQ 被动回复次数已达上限（5次），降级为普通发送', { chatId, msgId });
       return undefined;
     }
     entry.seq += 1;

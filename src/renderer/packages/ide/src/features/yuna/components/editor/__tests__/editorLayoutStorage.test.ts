@@ -6,13 +6,14 @@ import {
 	saveEditorLayout,
 	type SavedEditorLayout,
 } from '../editorLayoutStorage';
+import { resetLocalStoreForTests, writeLocal } from '../../../utils/localStore';
 
 /** 测试用布局键（等价于某个工作区根派生键） */
 const KEY = editorLayoutStorageKeyFor('D:/code/app') as string;
 
 describe('editorLayoutStorage', () => {
 	beforeEach(() => {
-		window.localStorage.clear();
+		resetLocalStoreForTests();
 	});
 
 	it('save 后 load 返回同构数据', () => {
@@ -55,7 +56,7 @@ describe('editorLayoutStorage', () => {
 	});
 
 	it('损坏 JSON 返回 null（不抛异常）', () => {
-		window.localStorage.setItem(KEY, '{broken json');
+		writeLocal(KEY, '{broken json');
 		expect(loadEditorLayout(KEY)).toBeNull();
 	});
 

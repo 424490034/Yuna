@@ -100,6 +100,9 @@ import { handleLoopCommand, settleLoopTurn } from '../../../aiRuntime/ide/chat/l
 import { startCleanseRun, getCleanseRunSnapshot, type CleanseServiceDeps } from '../../../aiRuntime/ide/cleanse/cleanseService';
 // info 会话回退（rewind）：核心计划 + 宿主桥接注册
 import { buildRewindSummary, planResumeFromSummary, planRewind } from '../../../aiRuntime/ide/chat/rewindCore';
+// info 检查点回退：锚点反查 + 活动检查点清理
+import { findCheckpointAnchorMessageId } from '../../../aiRuntime/ide/chat/checkpointAnchorCore';
+import { clearCheckpoint } from '../../../aiRuntime/ide/chat/checkpointStateStore';
 // info 交互门通知点击回调注册（聚焦后定位会话，解耦通知核心与 chatRpc 循环依赖）
 import { registerIdeChatNotifyClickHandler } from '../../../aiRuntime/ide/chat/ideChatNotifyCore';
 import {
@@ -1684,6 +1687,7 @@ async function hydrateSnapshotFromJsonl(): Promise<void> {
 async function rewindThreadToMessage(
   threadId: string,
   targetMessageId: string,
+  options?: { summary?: string },
 ): Promise<RewindResult> {
   if (isThreadBusyIncludingAcp(threadId)) {
     return { ok: false, error: 'chat-in-flight' };
@@ -1711,7 +1715,7 @@ async function rewindThreadToMessage(
     meta: ctx.meta,
     threadId,
     fromEntryId: plan.anchorEntryId,
-    summary: buildRewindSummary(plan),
+    summary: options?.summary?.trim() || buildRewindSummary(plan),
   });
   if (!branch.ok) {
     return { ok: false, error: 'branch-failed' };
@@ -1730,7 +1734,26 @@ async function rewindThreadToMessage(
   const next = readSnapshot();
   next.messages[threadId] = view.messages as unknown as IdeChatMessage[];
   writeSnapshot(next);
+  // info 任一回退成功后清理活动检查点，避免后续 rewind 命中过期锚点
+  clearCheckpoint(threadId);
   return { ok: true, ...(plan.report ? { report: plan.report } : {}) };
+}
+
+/**
+ * 检查点回退：反查最近一次 checkpoint 工具调用所在消息，以其为锚点回退并用报告替换探索记录。
+ *
+ * @param threadId 线程 id
+ * @param report 探索结论（落库为分支摘要，回退后保留）
+ * @returns 回退结果
+ */
+async function rewindThreadToCheckpoint(threadId: string, report: string): Promise<RewindResult> {
+  const messages = readSnapshot().messages[threadId] ?? [];
+  const anchorId = findCheckpointAnchorMessageId(messages);
+  if (!anchorId) {
+    return { ok: false, error: 'checkpoint-not-found' };
+  }
+  const result = await rewindThreadToMessage(threadId, anchorId, { summary: report });
+  return result;
 }
 
 /**
@@ -1892,13 +1915,17 @@ function ensureHistoryProviderWired(): void {
   ensureIrcWired();
   ensureMemoryWired();
   registerRewindHandler((request) =>
-    rewindThreadToMessage(request.threadId, request.targetMessageId),
+    request.fromCheckpoint
+      ? rewindThreadToCheckpoint(request.threadId, request.report ?? '')
+      : rewindThreadToMessage(request.threadId, request.targetMessageId),
   );
   // info 轮内回退执行器：中止收敛后执行，先等该线程 JSONL 写链排空（中止轮部分落盘先于分支追加），
   // info 结果经紧凑命令结果通道落库并推 done（渲染层随即回读回退后的视图）
   registerInTurnRewindExecutor(async (request) => {
     await jsonlWriteChains.get(request.threadId);
-    const result = await rewindThreadToMessage(request.threadId, request.targetMessageId);
+    const result = request.fromCheckpoint
+      ? await rewindThreadToCheckpoint(request.threadId, request.report ?? '')
+      : await rewindThreadToMessage(request.threadId, request.targetMessageId);
     appendCompactCommandResult(
       request.yunaWinId,
       request.threadId,

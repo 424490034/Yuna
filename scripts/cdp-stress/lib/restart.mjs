@@ -170,10 +170,65 @@ export async function launchIdeInstanceAutoPort() {
  * @param {number|null} pid 现有实例 pid（ready 文件中的 pid）
  * @returns 新的 ready 描述 { pid, cdpPort, servePort }
  */
+/** CDP 端口是否可用（用于软重启的 down/up 判定） */
+async function cdpAlive(port) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/json/list`, {
+      signal: AbortSignal.timeout(1000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** 等待 CDP 端口先断开再恢复（软重启成功判据） */
+async function waitCdpDownUp(port, downTimeoutMs, upTimeoutMs) {
+  const downDeadline = Date.now() + downTimeoutMs;
+  let down = false;
+  while (Date.now() < downDeadline) {
+    if (!(await cdpAlive(port))) {
+      down = true;
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  if (!down) {
+    return false;
+  }
+  const upDeadline = Date.now() + upTimeoutMs;
+  while (Date.now() < upDeadline) {
+    if (await cdpAlive(port)) {
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return false;
+}
+
 export async function restartIde(pid) {
   // info 读取旧 ready（清文件前取端口，用于清理残留监听进程）
   const readyFile = path.join(CACHE_DIR, 'ready-ide.json');
   const oldReady = readReady();
+  // info 软重启（仅 STRESS_SOFT_RESTART=1 开启）：只杀 electron 保留 vite 热进程；
+  // info 当前 vite 开发服务器未配置 electron 自动拉起，默认走全量重启兜底
+  if (process.env.STRESS_SOFT_RESTART === '1' && oldReady?.cdpPort) {
+    const electronPids = pidsListeningOn(oldReady.cdpPort).filter((item) => item !== process.pid);
+    if (electronPids.length > 0) {
+      for (const electronPid of electronPids) {
+        killTree(electronPid);
+      }
+      if (await waitCdpDownUp(oldReady.cdpPort, 5_000, 20_000)) {
+        const fresh = readReady();
+        return {
+          ready: fresh?.cdpPort ? fresh : { ...oldReady, startedAt: new Date().toISOString() },
+          child: null,
+          soft: true,
+        };
+      }
+      console.warn('[stress] 软重启未在窗口内恢复，回退全量重启');
+    }
+  }
   fs.rmSync(readyFile, { force: true });
   killTree(pid);
   // info 多次重启后旧实例可能仍持有 CDP/serve 端口：一并清理并等待释放

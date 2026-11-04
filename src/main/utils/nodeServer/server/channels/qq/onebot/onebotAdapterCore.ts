@@ -7,7 +7,38 @@ import type {
 } from '../../types';
 import type { OneBotEventFrame } from './onebotProtocol';
 import { extractImageSegments, extractPlainText } from './onebotProtocol';
-import { ONEBOT_DEFAULT_PORT, type OneBotConfig } from '../onebot.types';
+import {
+  stripLeadingMentionPlaceholders,
+  type LeadingMentionStripOptions,
+} from './onebotMention';
+import {
+  ONEBOT_DEFAULT_PORT,
+  ONEBOT_DEFAULT_QUIET_END,
+  ONEBOT_DEFAULT_QUIET_START,
+  ONEBOT_DEFAULT_SPAM_MAX_MESSAGES,
+  ONEBOT_DEFAULT_SPAM_WINDOW_MS,
+  ONEBOT_DEFAULT_VOICE_MAX_CHARS,
+  type OneBotConfig,
+} from '../onebot.types';
+import {
+  normalizeLocalSttTier,
+  type LocalSttTier,
+} from '../../../../../../../shared/ide/voiceSttSettings';
+import { extractVoiceSegments, VOICE_DISABLED_HINT } from './onebotVoiceInbound';
+
+// info 读取正整数，非法回落默认值
+function readPositiveInt(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.floor(value)
+    : fallback;
+}
+
+// info 读取 HH:mm 时刻，非法回落默认值
+function readHourMinute(value: unknown, fallback: string): string {
+  return typeof value === 'string' && /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(value.trim())
+    ? value.trim()
+    : fallback;
+}
 
 // info 从 ChannelConfig 解析 OneBot 桥接配置（缺失/非法抛可读错误）
 export function parseOneBotConfig(config: {
@@ -31,6 +62,20 @@ export function parseOneBotConfig(config: {
           .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
           .map((item) => item.trim())
       : [];
+  // info 语音回复文本上限：仅接受正数，向下取整，非法回落默认值
+  const voiceMaxChars =
+    typeof source.voiceMaxChars === 'number' &&
+    Number.isFinite(source.voiceMaxChars) &&
+    source.voiceMaxChars > 0
+      ? Math.floor(source.voiceMaxChars)
+      : ONEBOT_DEFAULT_VOICE_MAX_CHARS;
+  // info 安静时段区间原始对象（缺失/非法按空对象处理）
+  const quietRange =
+    source.quietHoursRange &&
+    typeof source.quietHoursRange === 'object' &&
+    !Array.isArray(source.quietHoursRange)
+      ? (source.quietHoursRange as Record<string, unknown>)
+      : {};
   return {
     port: typeof source.port === 'number' && source.port > 0 ? source.port : ONEBOT_DEFAULT_PORT,
     ...(typeof source.accessToken === 'string' && source.accessToken ? { accessToken: source.accessToken } : {}),
@@ -40,24 +85,60 @@ export function parseOneBotConfig(config: {
     mentionAliases: strList(source.mentionAliases),
     ownerIds: strList(source.ownerIds),
     adminIds: strList(source.adminIds),
+    approvalRelayEnabled: source.approvalRelayEnabled === true,
+    voiceInputEnabled: source.voiceInputEnabled === true,
+    voiceSttTier: normalizeLocalSttTier(source.voiceSttTier),
+    // info 仅合法显式值视为显式配置，非法/缺失跟随全局当前档位
+    voiceSttTierExplicit:
+      source.voiceSttTier === 'tiny' ||
+      source.voiceSttTier === 'base' ||
+      source.voiceSttTier === 'small',
+    voiceOutputEnabled: source.voiceOutputEnabled === true,
+    voiceModel: source.voiceModel === 'speecht5' ? 'speecht5' : 'kokoro',
+    ...(typeof source.voiceName === 'string' && source.voiceName.trim()
+      ? { voiceName: source.voiceName.trim() }
+      : {}),
+    voiceMaxChars,
+    historyArchiveEnabled: source.historyArchiveEnabled !== false,
+    historySearchEnabled: source.historySearchEnabled === true,
+    antiRecallEnabled: source.antiRecallEnabled !== false,
+    spamGuardEnabled: source.spamGuardEnabled === true,
+    spamGuardMaxMessages: readPositiveInt(
+      source.spamGuardMaxMessages,
+      ONEBOT_DEFAULT_SPAM_MAX_MESSAGES,
+    ),
+    spamGuardWindowMs: readPositiveInt(source.spamGuardWindowMs, ONEBOT_DEFAULT_SPAM_WINDOW_MS),
+    sensitiveWords: strList(source.sensitiveWords),
+    quietHoursEnabled: source.quietHoursEnabled === true,
+    quietHoursRange: {
+      start: readHourMinute(quietRange.start, ONEBOT_DEFAULT_QUIET_START),
+      end: readHourMinute(quietRange.end, ONEBOT_DEFAULT_QUIET_END),
+      weekdaysOnly: quietRange.weekdaysOnly === true,
+    },
+    quietHoursMode: source.quietHoursMode === 'silent' ? 'silent' : 'notice',
   };
+}
+
+// info 解析语音转写实际档位：未显式配置时跟随全局当前档位
+export function resolveOneBotSttTier(
+  config: Pick<OneBotConfig, 'voiceSttTier' | 'voiceSttTierExplicit'>,
+  currentTier: LocalSttTier,
+): LocalSttTier {
+  return config.voiceSttTierExplicit ? config.voiceSttTier : currentTier;
 }
 
 // info 纯转发消息在未注入展开结果时的占位正文
 const FORWARD_PLACEHOLDER = '[合并转发消息]';
 
-// info 前导 mention 剥离选项
-export interface LeadingMentionStripOptions {
-  // info 机器人自身账号（保留字段，供后续精确匹配扩展）
-  selfId?: string;
-  // info 纯文本 @ 别名（仅在别名后紧跟斜杠命令时剥离一次）
-  aliases?: string[];
-}
+export type { LeadingMentionStripOptions };
+export { stripLeadingMentionPlaceholders };
 
 // info 入站映射可注入选项
 export interface ParseInboundOptions {
   // info 适配器拉取到的合并转发展开正文
   forwardText?: string;
+  // info 适配器产出的语音文本（转写结果或未开启提示）
+  voiceText?: string;
   // info 群聊前导 mention / 别名剥离规则
   stripLeadingMentions?: LeadingMentionStripOptions;
 }
@@ -72,35 +153,6 @@ export function extractForwardIds(message: OneBotEventFrame['message']): string[
     .map((segment) => segment.data?.id)
     .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
     .map((id) => id.trim());
-}
-
-// info 剥离开头连续的 mention 占位（@数字 / @全体成员），以及后接斜杠命令的别名前缀
-export function stripLeadingMentionPlaceholders(
-  text: string,
-  options: LeadingMentionStripOptions = {},
-): string {
-  let result = text.trimStart();
-  // info 连续 mention 占位全部剥离
-  for (;;) {
-    const match = result.match(/^@(?:\d+|全体成员)\s*/);
-    if (!match) {
-      break;
-    }
-    result = result.slice(match[0].length).trimStart();
-  }
-  // info 别名仅在后接斜杠命令时剥离一次，避免误伤普通正文
-  for (const alias of options.aliases ?? []) {
-    const normalized = alias.trim();
-    if (!normalized || !result.startsWith(normalized)) {
-      continue;
-    }
-    const rest = result.slice(normalized.length).trimStart();
-    if (rest.startsWith('/')) {
-      result = rest;
-      break;
-    }
-  }
-  return result;
 }
 
 // info 事件帧 → 统一入站消息（纯函数；无有效内容或缺少 message_id 返回 null）
@@ -118,10 +170,13 @@ export function parseInboundToMessage(
     : rawText;
   const images = extractImageSegments(frame);
   const hasForward = extractForwardIds(frame.message).length > 0;
-  // info 「无文本且无图片」早退移到转发识别之后：存在 forward 段即视为有内容
-  if (!text && images.length === 0 && !hasForward) {
+  const hasVoice = extractVoiceSegments(frame).length > 0;
+  // info 「无文本且无图片」早退移到转发/语音识别之后：存在 forward 或 record 段即视为有内容
+  if (!text && images.length === 0 && !hasForward && !hasVoice) {
     return null;
   }
+  // info 未显式注入语音文本时（如仅做纯映射），record 存在也给出未开启提示，避免空 parts
+  const voiceText = options.voiceText ?? (hasVoice ? VOICE_DISABLED_HINT : undefined);
   const isGroup = frame.message_type === 'group' && typeof frame.group_id === 'number';
   const parts: InboundPart[] = [];
   if (hasForward) {
@@ -130,6 +185,9 @@ export function parseInboundToMessage(
   }
   if (text) {
     parts.push({ type: 'text', text });
+  }
+  if (voiceText) {
+    parts.push({ type: 'text', text: voiceText });
   }
   for (const image of images) {
     parts.push({ type: 'image', url: image.url });

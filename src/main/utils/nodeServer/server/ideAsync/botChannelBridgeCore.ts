@@ -1,16 +1,14 @@
 /**
  * botChannelBridgeCore — Bot 集成配置 → Channels 渠道配置转换核心（洋葱圈纯函数，无 IO）
- * 基准：Design Doc §四 字段映射表；支持 feishu/telegram/discord/slack/qq/wechat/onebot 七平台
+ * 基准：Design Doc §四 字段映射表；支持 feishu/telegram/qq/wechat/onebot 五平台
  */
 
 /** 支持的平台白名单 */
-const SUPPORTED = new Set(['feishu', 'telegram', 'discord', 'slack', 'qq', 'wechat', 'onebot']);
+const SUPPORTED = new Set(['feishu', 'telegram', 'qq', 'wechat', 'onebot']);
 
 /** 平台必填凭据字段（缺失即转换失败） */
 const REQUIRED_FIELDS: Record<string, string[]> = {
   telegram: ['bot_token'],
-  slack: ['bot_token', 'app_token'],
-  discord: ['bot_token'],
   feishu: ['app_id', 'app_secret'],
   qq: ['app_id', 'client_secret'],
   wechat: ['bot_token', 'base_url'],
@@ -21,8 +19,6 @@ const REQUIRED_FIELDS: Record<string, string[]> = {
 const CHAT_WHITELIST_FIELD: Record<string, string> = {
   telegram: 'allowed_chat_ids',
   feishu: 'allowed_chat_ids',
-  discord: 'allowed_channel_ids',
-  slack: 'allowed_channel_ids',
   qq: 'allowed_chat_ids',
   wechat: 'allowed_chat_ids',
 };
@@ -63,6 +59,14 @@ function mergeUnique(a: string[], b: string[]): string[] {
   return Array.from(new Set([...a, ...b]));
 }
 
+/** QQ 访问档位合法值集合 */
+const QQ_ACCESS_MODES = new Set(['open', 'allowlist', 'disabled']);
+
+/** 归一 QQ 访问档位：非法或缺失回落 allowlist（与适配器失败关闭语义一致） */
+function qqAccessMode(v: unknown): string {
+  return typeof v === 'string' && QQ_ACCESS_MODES.has(v) ? v : 'allowlist';
+}
+
 /**
  * 单个 Bot 集成配置 → Channel 配置形状
  * 非法平台或必填凭据缺失返回 null（调用方计入 skipped）
@@ -80,7 +84,6 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
 
   const platformCfg = obj(src[platform]);
   const botToken = str(platformCfg.botToken);
-  const appToken = str(platformCfg.appToken);
   const appId = str(platformCfg.appId);
   const appSecret = str(platformCfg.appSecret);
 
@@ -101,14 +104,6 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
     case 'telegram':
       cfg.bot_token = botToken;
       cfg.require_mention_in_groups = platformCfg.requireMentionInGroups === true;
-      break;
-    case 'slack':
-      cfg.bot_token = botToken;
-      cfg.app_token = appToken;
-      break;
-    case 'discord':
-      cfg.bot_token = botToken;
-      cfg.require_mention_in_guilds = platformCfg.requireMentionInGuilds === true;
       break;
     case 'feishu':
       cfg.app_id = appId;
@@ -171,8 +166,21 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
       userAuthorizedName: str(platformCfg.userAuthorizedName),
     };
   }
+  if (platform === 'qq') {
+    // info 角色权限（模式 A）：与既有 meta 合并，运行时按 bot_meta.ownerIds/adminIds 判定
+    meta.ownerIds = strList(platformCfg.ownerIds);
+    meta.adminIds = strList(platformCfg.adminIds);
+  }
   // info custom 载体：bot_meta 必落，OneBot 桥接参数再追加 onebot_config
   const custom: Record<string, string> = { bot_meta: JSON.stringify(meta) };
+  if (platform === 'qq') {
+    // info QQ 三档访问策略（c2c / group）：独立键存放，不与 bot_meta 合并，避免覆盖运行时元数据
+    const access = obj(platformCfg.access);
+    custom.qq_access = JSON.stringify({
+      c2c: qqAccessMode(access.c2c),
+      group: qqAccessMode(access.group),
+    });
+  }
   if (platform === 'onebot') {
     // info OneBot 桥接参数（端口/token/白名单/别名/角色）整体序列化，与运行时 parseOneBotConfig 读取字段一致
     custom.onebot_config = JSON.stringify(platformCfg);

@@ -11,11 +11,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { runRgSearchStreaming } from '../../../../nodeServer/server/ideAsync/searchRgCore';
-import {
-  DEFAULT_FILES_EXCLUDE,
-  DEFAULT_SEARCH_EXCLUDE,
-  mergeExcludePatterns,
-} from '../../../../nodeServer/server/ideAsync/searchExcludeDefaults';
+import { DEFAULT_SEARCH_SETTINGS, toMaxFileSizeBytes, type SearchSettings } from '../../../../../../shared/ide/searchSettings';
+import { resolveAiRetrievalScope } from './aiRetrievalScopeCore';
 import { GREP_RG_MAX_FILES_SCANNED } from './grepRgArgsCore';
 import {
   countOccurrences,
@@ -59,6 +56,20 @@ export const FIND_WEAK_SCORE = 0.4;
 /** 展示的命中文件数上限（收敛输出，避免退化成内容倾倒） */
 export const FIND_HITS_SHOWN = 12;
 
+/** 默认返回命中文件数（工具入参未指定时，保持既有展示上限） */
+export const FIND_MAX_RESULTS_DEFAULT = FIND_HITS_SHOWN;
+
+/** 返回命中文件数硬上限 */
+export const FIND_MAX_RESULTS_CAP = 50;
+
+/** 归一返回命中数：非有限/非正数回退默认值，超过硬上限截断 */
+function normalizeFindMaxResults(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return FIND_MAX_RESULTS_DEFAULT;
+  }
+  return Math.min(FIND_MAX_RESULTS_CAP, Math.floor(value));
+}
+
 /** 摘要最大字符数 */
 export const FIND_SNIPPET_CHARS = 160;
 
@@ -72,6 +83,12 @@ export interface FindSearchInput {
   extraKeywords?: readonly string[];
   /** 检索范围：单个目录或文件（缺省为工作区根） */
   scopePath?: string;
+  /** 返回命中文件数上限（默认 20，最大 50） */
+  maxResults?: number;
+  /** 用户搜索设置（排除项/忽略文件/符号链接/编码/文件大小上限） */
+  searchSettings?: SearchSettings;
+  /** 超时覆盖（毫秒；缺省 FIND_TIMEOUT_MS，供定向超时测试） */
+  timeoutMs?: number;
   /** 取消信号 */
   signal?: AbortSignal;
 }
@@ -220,6 +237,8 @@ async function scanKeywordCounts(args: {
   pathGlobs?: string[];
   /** 关键词列表 */
   keywords: readonly string[];
+  /** 用户搜索设置 */
+  settings: SearchSettings;
   /** 取消信号 */
   signal: AbortSignal;
 }): Promise<{
@@ -235,6 +254,12 @@ async function scanKeywordCounts(args: {
   let truncated = false;
   const pattern = args.keywords.map(escapeRegexLiteral).join('|');
 
+  const scope = resolveAiRetrievalScope(args.settings);
+  const userMaxFileBytes = toMaxFileSizeBytes(scope.maxFileSizeMb);
+  const maxFileSize =
+    userMaxFileBytes === undefined
+      ? FIND_FILE_MAX_BYTES
+      : Math.min(userMaxFileBytes, FIND_FILE_MAX_BYTES);
   const result = await runRgSearchStreaming(
     {
       directory: args.directory,
@@ -242,11 +267,15 @@ async function scanKeywordCounts(args: {
       isRegex: true,
       matchCase: false,
       smartCase: false,
-      includeHidden: false,
-      respectGitIgnore: true,
+      includeHidden: scope.includeHidden,
+      respectGitIgnore: scope.respectGitIgnore,
+      respectGlobalIgnore: scope.respectGlobalIgnore,
+      respectParentIgnore: scope.respectParentIgnore,
+      followSymlinks: scope.followSymlinks,
+      encoding: scope.encoding,
       ...(args.pathGlobs ? { pathGlobs: args.pathGlobs } : {}),
-      exclude: mergeExcludePatterns(DEFAULT_SEARCH_EXCLUDE, DEFAULT_FILES_EXCLUDE),
-      maxFileSize: FIND_FILE_MAX_BYTES,
+      exclude: scope.exclude,
+      maxFileSize,
       maxResults: FIND_SCAN_LINE_CAP,
       maxFilesScanned: GREP_RG_MAX_FILES_SCANNED,
     },
@@ -291,6 +320,7 @@ function normalizeByMax(values: readonly number[]): number {
  */
 export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
   const startedAt = Date.now();
+  const settings = input.searchSettings ?? DEFAULT_SEARCH_SETTINGS;
   const keywords = findKeywords(input.query, input.extraKeywords ?? []);
   const baseStats: FindStats = {
     filesScanned: 0,
@@ -315,10 +345,13 @@ export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
 
   const controller = new AbortController();
   let timedOut = false;
+  // info 超时覆盖仅供定向测试与内部调用，缺省保持既有时长
+  const timeoutMs =
+    typeof input.timeoutMs === 'number' && input.timeoutMs > 0 ? input.timeoutMs : FIND_TIMEOUT_MS;
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, FIND_TIMEOUT_MS);
+  }, timeoutMs);
   const onAbort = (): void => controller.abort();
   input.signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -331,6 +364,7 @@ export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
       directory: scope.directory,
       ...(scope.pathGlobs ? { pathGlobs: scope.pathGlobs } : {}),
       keywords,
+      settings,
       signal: controller.signal,
     });
 
@@ -423,7 +457,8 @@ export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
       });
     }
     hits.sort((a, b) => b.score - a.score || a.rel.localeCompare(b.rel));
-    const shown = hits.slice(0, FIND_HITS_SHOWN);
+    const maxResults = normalizeFindMaxResults(input.maxResults);
+    const shown = hits.slice(0, maxResults);
 
     const stats: FindStats = {
       filesScanned: scan.filesScanned,
@@ -440,7 +475,14 @@ export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
       threshold: FIND_THRESHOLD,
       hits: shown,
       stats,
-      text: formatFindReport({ query: input.query, keywords, hits: shown, stats }),
+      text: (() => {
+        const report = formatFindReport({ query: input.query, keywords, hits: shown, stats });
+        if (hits.length <= maxResults) {
+          return report;
+        }
+        // info 命中数被显式上限截断：附提示，避免模型误判已看全部
+        return `${report}\n(showing first ${maxResults} hits of ${hits.length}; narrow the query or raise max_results)`;
+      })(),
     };
   } finally {
     clearTimeout(timer);

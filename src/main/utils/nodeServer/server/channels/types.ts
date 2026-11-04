@@ -69,6 +69,10 @@ export interface OutboundMessage {
   isStreaming: boolean;
   // info 内部 messageId
   internalMessageId?: string;
+  // info 内部标记：绕过安静时段（控制类消息）
+  bypassQuietHours?: boolean;
+  // info 内部标记：跳过语音合成（控制类与错误提示）
+  suppressVoice?: boolean;
 }
 
 // info 渠道发送结果
@@ -99,10 +103,8 @@ export interface ChannelConfig {
   accountId: string;
   // info 渠道名称
   name?: string;
-  // info Discord Bot Token
+  // info Telegram/微信 Bot Token
   bot_token?: string;
-  // info Discord 允许的频道 ID 列表
-  allowed_channel_ids?: string[];
   // info Telegram 允许的聊天 ID 列表
   allowed_chat_ids?: string[];
   // info 飞书 App ID
@@ -121,8 +123,6 @@ export interface ChannelConfig {
   ilink_user_id?: string;
   // info QQ Client Secret
   client_secret?: string;
-  // info Slack Bot Token
-  app_token?: string;
   // info 绑定的 Agent ID
   agentId?: string;
   // info 是否启用
@@ -257,19 +257,6 @@ export interface ChannelListResponse {
   error?: string;
 }
 
-// info Discord 能力声明
-export const DISCORD_CAPABILITY: ChannelCapability = {
-  supportsImage: true,
-  supportsImageOutput: true,
-  supportsStreaming: true,
-  maxMessageLength: 2000,
-  supportsMarkdown: true,
-  supportsToolApproval: false,
-  supportsFile: true,
-  rateLimitPerSecond: 5,
-  streamThrottleMs: 1000,
-};
-
 // info Telegram 能力声明
 export const TELEGRAM_CAPABILITY: ChannelCapability = {
   supportsImage: true,
@@ -326,19 +313,6 @@ export const QQ_CAPABILITY: ChannelCapability = {
   streamThrottleMs: 1000,
 };
 
-// info Slack 能力声明
-export const SLACK_CAPABILITY: ChannelCapability = {
-  supportsImage: true,
-  supportsImageOutput: true,
-  supportsStreaming: true,
-  maxMessageLength: 4000,
-  supportsMarkdown: true,
-  supportsToolApproval: false,
-  supportsFile: true,
-  rateLimitPerSecond: 5,
-  streamThrottleMs: 1000,
-};
-
 // info OneBot 桥接能力声明（update 不支持编辑，无流式）
 export const ONEBOT_CAPABILITY: ChannelCapability = {
   supportsImage: true,
@@ -354,12 +328,10 @@ export const ONEBOT_CAPABILITY: ChannelCapability = {
 
 // info 渠道名称映射
 export const CHANNEL_NAMES: Record<string, string> = {
-  discord: 'Discord',
   telegram: 'Telegram',
   feishu: '飞书',
   wechat: '微信',
   qq: 'QQ',
-  slack: 'Slack',
   onebot: 'QQ (OneBot)',
 };
 
@@ -368,11 +340,6 @@ export const CHANNEL_META: Record<
   string,
   { name: string; description: string; icon: string }
 > = {
-  discord: {
-    name: 'Discord',
-    description: '通过 Discord Bot 接入 AI 对话',
-    icon: '💬',
-  },
   telegram: {
     name: 'Telegram',
     description: '通过 Telegram Bot 接入 AI 对话',
@@ -389,11 +356,6 @@ export const CHANNEL_META: Record<
     icon: '💚',
   },
   qq: { name: 'QQ', description: '通过 QQ 机器人接入 AI 对话', icon: '💬' },
-  slack: {
-    name: 'Slack',
-    description: '通过 Slack Bot 接入 AI 对话',
-    icon: '💬',
-  },
   onebot: {
     name: 'QQ (OneBot)',
     description: '通过 OneBot 协议端反向 WS 接入 QQ 对话',
@@ -403,12 +365,10 @@ export const CHANNEL_META: Record<
 
 // info 渠道列表
 export const CHANNEL_TYPES = [
-  'discord',
   'telegram',
   'feishu',
   'wechat',
   'qq',
-  'slack',
   'onebot',
 ] as const;
 export type ChannelType = (typeof CHANNEL_TYPES)[number];
@@ -463,18 +423,6 @@ function credential(label: string) {
       message: `${label} 只能包含 ASCII 或 Latin-1 字符（中文等字符会导致请求失败）`,
     });
 }
-
-// info Discord 渠道配置 schema
-const DiscordChannelConfigSchema = z.object({
-  channelType: z.literal('discord'),
-  accountId: z.string().min(1, '账号 ID 不能为空'),
-  name: z.string().optional(),
-  bot_token: credential('Bot Token'),
-  allowed_channel_ids: z.array(z.string()).default([]),
-  agentId: z.string().optional(),
-  enabled: z.boolean().default(true),
-  custom: z.record(z.string(), z.string()).optional(),
-});
 
 // info Telegram 渠道配置 schema
 const TelegramChannelConfigSchema = z.object({
@@ -531,19 +479,6 @@ const QqChannelConfigSchema = z.object({
   custom: z.record(z.string(), z.string()).optional(),
 });
 
-// info Slack 渠道配置 schema
-const SlackChannelConfigSchema = z.object({
-  channelType: z.literal('slack'),
-  accountId: z.string().min(1, '账号 ID 不能为空'),
-  name: z.string().optional(),
-  bot_token: credential('Bot Token'),
-  app_token: credential('App Token'),
-  allowed_channel_ids: z.array(z.string()).default([]),
-  agentId: z.string().optional(),
-  enabled: z.boolean().default(true),
-  custom: z.record(z.string(), z.string()).optional(),
-});
-
 // info OneBot 渠道配置 schema（无必填凭据，桥接参数存 custom.onebot_config）
 const OnebotChannelConfigSchema = z.object({
   channelType: z.literal('onebot'),
@@ -556,12 +491,10 @@ const OnebotChannelConfigSchema = z.object({
 
 // info 渠道配置 discriminated union 校验
 export const ChannelConfigSchema = z.discriminatedUnion('channelType', [
-  DiscordChannelConfigSchema,
   TelegramChannelConfigSchema,
   FeishuChannelConfigSchema,
   WechatChannelConfigSchema,
   QqChannelConfigSchema,
-  SlackChannelConfigSchema,
   OnebotChannelConfigSchema,
 ]);
 

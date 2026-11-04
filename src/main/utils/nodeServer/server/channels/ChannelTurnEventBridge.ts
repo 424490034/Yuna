@@ -13,11 +13,13 @@ import {
   isStructuredPayload,
   resolveBridgeOutboundText,
   buildOutboundChunks,
+  buildInteractionRelayRequest,
   rejectChannelInteraction,
   type ChannelTurnBridgeDeps,
   type ChannelTurnBridgeKind,
   type ChannelTurnBridgeResult,
   type ChannelTurnEventBridgeOptions,
+  type ChannelInteractionEventType,
 } from './channelTurnBridgeCore';
 import { createChannelTurnBridgeDeps } from './channelTurnBridgeDefaults';
 
@@ -93,14 +95,43 @@ export class ChannelTurnEventBridge {
         if (this.settled) {
           return;
         }
-        void rejectChannelInteraction({
-          record,
-          type,
-          yunaWinId: this.options.yunaWinId,
-          runChatRpcAction: this.deps.runChatRpcAction,
-        });
+        void this.relayOrReject(record, type);
       });
     }
+  }
+
+  /** 优先转发交互门；未接管时回退自动拒绝 */
+  private async relayOrReject(
+    record: Record<string, unknown>,
+    type: ChannelInteractionEventType,
+  ): Promise<void> {
+    const relay = this.deps.relayInteraction;
+    if (relay) {
+      try {
+        const handled = await relay(
+          buildInteractionRelayRequest({
+            record,
+            type,
+            chatId: this.options.externalChatId,
+          }),
+          this.options.adapter,
+        );
+        if (handled) {
+          return;
+        }
+      } catch {
+        // info 转发失败回退自动拒绝，避免轮次挂起
+      }
+    }
+    if (this.settled) {
+      return;
+    }
+    await rejectChannelInteraction({
+      record,
+      type,
+      yunaWinId: this.options.yunaWinId,
+      runChatRpcAction: this.deps.runChatRpcAction,
+    });
   }
 
   /** 累计主代理正文增量（忽略子代理） */
@@ -156,6 +187,8 @@ export class ChannelTurnEventBridge {
         buildOutboundChunks(this.chunks, outboundText),
         this.options.adapter,
         this.options.externalChatId,
+        // info 错误/超时/空回复兜底提示不合成语音
+        { suppressVoice: kind !== 'done' || this.error !== '' || this.chunks.length === 0 },
       );
     } catch {
       // info 出站失败不阻塞结算

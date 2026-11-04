@@ -6,7 +6,13 @@ import { useSearchHistory } from '../../hooks/useSearchHistory';
 import { buildTextReplacer, replaceOneMatch, type TextReplaceOptions } from '../../utils/contentReplaceUtils';
 import { byteOffsetToColumn } from '../../utils/searchMatchColumns';
 import { formatAllResultsForClipboard } from '../../utils/searchResultFormat';
-import { SEARCH_INCLUDE_PRESETS, toggleIncludePreset } from '../../utils/searchSettings';
+import {
+	SEARCH_INCLUDE_PRESETS,
+	readSearchSettings,
+	toggleIncludePreset,
+	writeSearchSettings,
+	type SearchSettings,
+} from '../../utils/searchSettings';
 import { SearchResultsList, type SearchResultsListHandle } from './SearchResultsList';
 import { SearchReplacePreview } from './SearchReplacePreview';
 import type { SettingsNavId } from '../../types/settingsNav';
@@ -87,10 +93,12 @@ export const SearchPanel = memo(function SearchPanel({
 	// 查询与替换输入
 	const [query, setQuery] = useState('');
 	const [replacement, setReplacement] = useState('');
+	// 面板快捷开关初始值来自主进程偏好（三开关跨会话保留）
+	const [initialSearchSettings] = useState(() => readSearchSettings());
 	// 三开关（大小写/整词/正则）+ 保留大小写替换
-	const [matchCase, setMatchCase] = useState(false);
-	const [wholeWord, setWholeWord] = useState(false);
-	const [isRegex, setIsRegex] = useState(false);
+	const [matchCase, setMatchCase] = useState(initialSearchSettings.matchCase);
+	const [wholeWord, setWholeWord] = useState(initialSearchSettings.wholeWord);
+	const [isRegex, setIsRegex] = useState(initialSearchSettings.isRegex);
 	const [preserveCase, setPreserveCase] = useState(false);
 	// 上下文行展开（0 = 关闭；2 = 命中前后 2 行）
 	const [contextLines, setContextLines] = useState(0);
@@ -100,10 +108,10 @@ export const SearchPanel = memo(function SearchPanel({
 	const [globOpen, setGlobOpen] = useState(false);
 	// 替换区展开态（VS Code 语义：点击箭头展开替换框）
 	const [replaceOpen, setReplaceOpen] = useState(true);
-	// 遵循 .gitignore（忽略文件层，默认开启）
-	const [respectGitIgnore, setRespectGitIgnore] = useState(true);
+	// 遵循 .gitignore（忽略文件层；初始值与持久化快捷开关一致）
+	const [respectGitIgnore, setRespectGitIgnore] = useState(initialSearchSettings.respectGitIgnore);
 	// 使用排除设置（排除层，默认开启；与忽略文件层正交）
-	const [respectExcludeSettings, setRespectExcludeSettings] = useState(true);
+	const [respectExcludeSettings, setRespectExcludeSettings] = useState(initialSearchSettings.respectExcludeSettings);
 	// 替换预览范围（null = 未打开预览）
 	const [previewFiles, setPreviewFiles] = useState<ContentSearchFileGroup[] | null>(null);
 	// 替换执行进行中
@@ -122,6 +130,50 @@ export const SearchPanel = memo(function SearchPanel({
 	const matchKeyOf = useCallback((g: ContentSearchFileGroup, m: ContentSearchMatch): string => `${g.rootKey}:${g.rel}:${m.line}:${m.col}`, []);
 	/** 文件唯一键（rootKey:rel） */
 	const fileKeyOf = useCallback((g: ContentSearchFileGroup): string => `${g.rootKey}:${g.rel}`, []);
+
+	/** 合并写入搜索快捷开关（主进程偏好持久化，跨会话保留） */
+	const patchSearchQuickToggle = useCallback((patch: Partial<SearchSettings>) => {
+		writeSearchSettings({ ...readSearchSettings(), ...patch });
+	}, []);
+
+	/** 切换区分大小写并持久化 */
+	const handleToggleMatchCase = useCallback(() => {
+		setMatchCase((prev) => {
+			const next = !prev;
+			patchSearchQuickToggle({ matchCase: next });
+			return next;
+		});
+	}, [patchSearchQuickToggle]);
+
+	/** 切换全词匹配并持久化 */
+	const handleToggleWholeWord = useCallback(() => {
+		setWholeWord((prev) => {
+			const next = !prev;
+			patchSearchQuickToggle({ wholeWord: next });
+			return next;
+		});
+	}, [patchSearchQuickToggle]);
+
+	/** 切换正则模式并持久化 */
+	const handleToggleRegex = useCallback(() => {
+		setIsRegex((prev) => {
+			const next = !prev;
+			patchSearchQuickToggle({ isRegex: next });
+			return next;
+		});
+	}, [patchSearchQuickToggle]);
+
+	/** 切换遵循忽略文件并持久化 */
+	const handleToggleRespectGitIgnore = useCallback((next: boolean) => {
+		setRespectGitIgnore(next);
+		patchSearchQuickToggle({ respectGitIgnore: next });
+	}, [patchSearchQuickToggle]);
+
+	/** 切换使用排除设置并持久化 */
+	const handleToggleRespectExcludeSettings = useCallback((next: boolean) => {
+		setRespectExcludeSettings(next);
+		patchSearchQuickToggle({ respectExcludeSettings: next });
+	}, [patchSearchQuickToggle]);
 	// 搜索历史（workspace 域四组；↑↓ 循环游标）
 	const { history, record } = useSearchHistory(shell);
 	const historyCursorRef = useRef(-1);
@@ -539,9 +591,9 @@ export const SearchPanel = memo(function SearchPanel({
 							aria-label={t('app.tabSearch')}
 						/>
 						<div className="ref-search-switches">
-							<button type="button" className={`ref-search-switch ${matchCase ? 'is-on' : ''}`} title={t('search.matchCase')} aria-pressed={matchCase} onClick={() => setMatchCase(!matchCase)}>Aa</button>
-							<button type="button" className={`ref-search-switch ${wholeWord ? 'is-on' : ''}`} title={t('search.wholeWord')} aria-pressed={wholeWord} onClick={() => setWholeWord(!wholeWord)}>ab</button>
-							<button type="button" className={`ref-search-switch ${isRegex ? 'is-on' : ''}`} title={t('search.regex')} aria-pressed={isRegex} onClick={() => setIsRegex(!isRegex)}>.*</button>
+							<button type="button" className={`ref-search-switch ${matchCase ? 'is-on' : ''}`} title={t('search.matchCase')} aria-pressed={matchCase} onClick={handleToggleMatchCase}>Aa</button>
+							<button type="button" className={`ref-search-switch ${wholeWord ? 'is-on' : ''}`} title={t('search.wholeWord')} aria-pressed={wholeWord} onClick={handleToggleWholeWord}>ab</button>
+							<button type="button" className={`ref-search-switch ${isRegex ? 'is-on' : ''}`} title={t('search.regex')} aria-pressed={isRegex} onClick={handleToggleRegex}>.*</button>
 						</div>
 					</div>
 				</div>
@@ -599,11 +651,11 @@ export const SearchPanel = memo(function SearchPanel({
 							aria-label={t('search.excludePlaceholder')}
 						/>
 						<label className="ref-search-ignore-toggle">
-							<input type="checkbox" checked={respectGitIgnore} onChange={(e) => setRespectGitIgnore(e.target.checked)} />
+							<input type="checkbox" checked={respectGitIgnore} onChange={(e) => handleToggleRespectGitIgnore(e.target.checked)} />
 							{t('search.respectIgnoreFiles')}
 						</label>
 						<label className="ref-search-ignore-toggle">
-							<input type="checkbox" checked={respectExcludeSettings} onChange={(e) => setRespectExcludeSettings(e.target.checked)} />
+							<input type="checkbox" checked={respectExcludeSettings} onChange={(e) => handleToggleRespectExcludeSettings(e.target.checked)} />
 							{t('search.respectExcludeSettings')}
 						</label>
 						{openSettingsPage ? (

@@ -2,6 +2,7 @@
  * W20 跨线程语义与并发信号量（下）：用量归因、cfg 进程级口径、流式门控、信号量、联动清理、运行态查询
  * 与 w20-cross-thread.mjs 同 wave 聚合（W20 共 12 用例）
  */
+import path from 'node:path';
 import { ex, exemptPair } from '../lib/defs.mjs';
 import { sleep } from '../../cdp-e2e/lib.mjs';
 
@@ -36,29 +37,44 @@ async function waitRunning(ctx, tid, timeoutMs = 60_000) {
 const c07 = ex('W20-C07', exemptPair(PAIR), {
   timeoutMs: 900_000,
   async run(ctx) {
-    const tidB = await ctx.createThread('B');
-    // info A/B 双线程并发各跑一个短任务至完成（本用例只核对 usage 归因，不需要长文体量）
-    const [rA, rB] = await Promise.all([
-      ctx.sendAndWait(ctx.thread, { text: '用约三百字介绍成本归因', mode: 'agent' }, { timeoutMs: 420_000 }),
-      ctx.sendAndWait(tidB, { text: '用约三百字介绍用量统计', mode: 'agent' }, { timeoutMs: 420_000 }),
-    ]);
-    ctx.assertH('H-BOTH-DONE', rA.idle.ok && rB.idle.ok, `A=${rA.idle.ok} B=${rB.idle.ok}`);
-    // info 各线程 usage 快照
-    const [mA, mB] = await Promise.all([
-      ctx.rpc.chat('usageStats:threadMetrics', [ctx.thread]),
-      ctx.rpc.chat('usageStats:threadMetrics', [tidB]),
-    ]);
-    ctx.evidence.c07 = { mA, mB };
-    ctx.assertH('H-METRICS-OK', mA.ok === true && mB.ok === true, `A.ok=${mA.ok} B.ok=${mB.ok}`);
-    // info 两线程各有一份独立 metrics（数值一致性交评审比对转录）
-    ctx.assertH(
-      'H-METRICS-SEPARATE',
-      mA.metrics !== undefined && mB.metrics !== undefined,
-      `A=${JSON.stringify(mA.metrics)?.slice(0, 120)} B=${JSON.stringify(mB.metrics)?.slice(0, 120)}`,
-    );
-    ctx.judgeThreads = [ctx.thread, tidB];
-    ctx.addCriteria('R1', '成本归因无交叉：两线程 usage 各归各、与各自末轮 usage 一致');
-    return {};
+    // info 用量数据源需显式开启，否则 threadMetrics 恒为零
+    const before = await ctx.rpc.settings('get', {}).catch(() => null);
+    const origUsage = before?.settings?.usageStats;
+    const dataDir = path.join(ctx.seed.root, '.yuna-usage-w20');
+    const enable = await ctx.rpc.settings('set', {
+      settings: { usageStats: { enabled: true, dataDir } },
+    });
+    ctx.assertH('H-USAGE-ENABLED', enable.ok === true, JSON.stringify(enable.error ?? 'ok'));
+    try {
+      const tidB = await ctx.createThread('B');
+      // info A/B 双线程并发各跑一个短任务至完成（本用例只核对 usage 归因，不需要长文体量）
+      const [rA, rB] = await Promise.all([
+        ctx.sendAndWait(ctx.thread, { text: '用约三百字介绍成本归因', mode: 'agent' }, { timeoutMs: 420_000 }),
+        ctx.sendAndWait(tidB, { text: '用约三百字介绍用量统计', mode: 'agent' }, { timeoutMs: 420_000 }),
+      ]);
+      ctx.assertH('H-BOTH-DONE', rA.idle.ok && rB.idle.ok, `A=${rA.idle.ok} B=${rB.idle.ok}`);
+      // info 各线程 usage 快照
+      const [mA, mB] = await Promise.all([
+        ctx.rpc.chat('usageStats:threadMetrics', [ctx.thread]),
+        ctx.rpc.chat('usageStats:threadMetrics', [tidB]),
+      ]);
+      ctx.evidence.c07 = { mA, mB };
+      ctx.assertH('H-METRICS-OK', mA.ok === true && mB.ok === true, `A.ok=${mA.ok} B.ok=${mB.ok}`);
+      // info 两线程各有一份独立 metrics（数值一致性交评审比对转录）
+      ctx.assertH(
+        'H-METRICS-SEPARATE',
+        mA.metrics !== undefined && mB.metrics !== undefined,
+        `A=${JSON.stringify(mA.metrics)?.slice(0, 120)} B=${JSON.stringify(mB.metrics)?.slice(0, 120)}`,
+      );
+      ctx.judgeThreads = [ctx.thread, tidB];
+      ctx.addCriteria('R1', '成本归因无交叉：两线程 usage 各归各、与各自末轮 usage 一致');
+      return {};
+    } finally {
+      // info 恢复用量统计设置，避免污染后续用例
+      await ctx.rpc.settings('set', {
+        settings: { usageStats: origUsage ?? { enabled: false, dataDir: '' } },
+      }).catch(() => undefined);
+    }
   },
 });
 
@@ -132,7 +148,8 @@ const c09 = ex('W20-C09', exemptPair(PAIR), {
 
 /** W20-C10 provider 全局信号量：并发上限 1 下三线程串行放行 */
 const c10 = ex('W20-C10', exemptPair(PAIR), {
-  timeoutMs: 900_000,
+  // info 三线程串行放行，慢模型下单篇也需较长预算
+  timeoutMs: 1_500_000,
   async run(ctx) {
     // info 读取当前 agent 设置并记录原值以便恢复
     const before = await ctx.rpc.settings('get', {});
@@ -148,7 +165,7 @@ const c10 = ex('W20-C10', exemptPair(PAIR), {
       /** 单线程发送并记录完成时刻 */
       const runOne = async (tid) => {
         const startedAt = Date.now();
-        await ctx.send(tid, { text: '写一篇六百字的长文介绍并发信号量', mode: 'agent' });
+        await ctx.send(tid, { text: '用约三百字介绍并发信号量', mode: 'agent' });
         // info 串行排队下末位等待时间长，放宽到 600s
         const idle = await ctx.idle(tid, 600_000);
         marks.push({ tid, startedAt, endedAt: Date.now(), ok: idle.ok });

@@ -254,26 +254,31 @@ const c05 = ex('W20-C05', exemptPair(PAIR), {
     const msgsA = await ctx.messages(ctx.thread);
     const messageAborted = msgsA.some((m) => m.status === 'aborted' || m.status === 'failed');
     const aborted = statusA === 'stopped' || statusA === 'aborted' || messageAborted;
-    ctx.evidence.c05 = { statusA, idle: idle.ok, messageAborted };
+    ctx.evidence.c05 = { statusA, idle: idle.ok, messageAborted, aborted };
     ctx.assertH('H-ABORTED-MARK', aborted, `status=${statusA ?? 'null'} idle=${idle.ok} messageAborted=${messageAborted}`);
     // info B 的会话与队列不受影响：B 仍可正常收发
     const bOk = await ctx.sendAndWait(tidB, { text: '只回复 YES 两字' }, { timeoutMs: 120_000 });
     ctx.assertH('H-B-UNAFFECTED', bOk.idle.ok && ctx.lastText(bOk.messages).length > 0, `idle=${bOk.idle.ok}`);
     ctx.judgeThreads = [ctx.thread, tidB];
-    ctx.addCriteria('R1', 'abort 按 threadId 定向：A 停止并有终止标记，B 的会话与队列完全不受影响');
+    ctx.addCriteria(
+      'R1',
+      `abort 按 threadId 定向：A 已终止（statusA=${statusA ?? 'null'}，会话 stopped/aborted 或消息 aborted/failed 任一即可，不要求两者同时出现），B 的会话与队列完全不受影响`,
+    );
     return {};
   },
 });
 
 /** W20-C06 队列归属隔离：abort(A) 后 A 队列清理、B 队列完好并消化 */
 const c06 = ex('W20-C06', exemptPair(PAIR), {
+  // info 长任务 + 队列串行消化，慢模型下预算放宽
+  timeoutMs: 1_200_000,
   async run(ctx) {
     // info 阈值出队计数不确定（A abort 策略联动），跳过消息计数一致性
     ctx.skipMsgCheck = true;
     const tidB = await ctx.createThread('B');
     // info A/B 各先占线再入队 ×2，保证队列项驻留
-    await ctx.send(ctx.thread, { text: '写一篇六百字的长文介绍队列隔离' });
-    await ctx.send(tidB, { text: '写一篇六百字的长文介绍队列归属' });
+    await ctx.send(ctx.thread, { text: '用约三百字介绍队列隔离' });
+    await ctx.send(tidB, { text: '用约三百字介绍队列归属' });
     for (let i = 0; i < 2; i += 1) {
       await ctx.rpc.chat('queue:enqueue', [{ threadId: ctx.thread, text: `队列A-${i}` }]);
       await ctx.rpc.chat('queue:enqueue', [{ threadId: tidB, text: `队列B-${i}` }]);
@@ -295,7 +300,8 @@ const c06 = ex('W20-C06', exemptPair(PAIR), {
     const qAAfter = await ctx.rpc.chat('queue:list', [ctx.thread]);
     ctx.evidence.c06 = { aLeft: (qAAfter.queue ?? []).length };
     // info B 队列完好并可继续消化
-    const idleB = await ctx.idle(tidB, 180_000);
+    // info B 占线长任务 + 2 条队列项串行消化，慢模型下放宽到 6 分钟
+    const idleB = await ctx.idle(tidB, 360_000);
     const qBDone = await ctx.rpc.chat('queue:list', [tidB]);
     ctx.assertH('H-B-DRAINED', idleB.ok && (qBDone.queue ?? []).length === 0, `B left=${(qBDone.queue ?? []).length}`);
     // info 队列隔离的机械证据：A 剩余数量、B 剩余数量与 B 空闲结论一并交评审

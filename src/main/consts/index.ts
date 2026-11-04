@@ -306,6 +306,8 @@ export enum StoreStorageKey {
   YunaBrowserConfigStore = 'YUNA_BROWSER_CONFIG_STORE',
   // info IDE Yuna 应用设置（语言/配色/编辑器等，独立窗口共享）
   IdeYunaSettingsStore = 'IDE_YUNA_SETTINGS_STORE',
+  // info IDE Yuna 通用偏好键值（原渲染层 localStorage 全量迁移目标）
+  IdeYunaPreferencesStore = 'IDE_YUNA_PREFERENCES_STORE',
   // info IDE Yuna 内置 agent 会话（线程/消息持久化）
   IdeYunaChatStore = 'IDE_YUNA_CHAT_STORE',
   // info IDE Yuna 工作区状态（当前目录/最近列表持久化）
@@ -505,6 +507,9 @@ export enum StoreStorageKey {
 
   // info 定时任务配置存储（定时 Agent 任务已下线，存储键保留，数据不迁移）
   ScheduledTaskStore = 'SCHEDULED_TASK_STORE',
+
+  // info 自主任务调度器任务表存储
+  SchedulerTaskStore = 'SCHEDULER_TASK_STORE',
 
   // info 编码 CLI 配置存储
   CodeCliStore = 'CODE_CLI_STORE',

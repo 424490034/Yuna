@@ -15,6 +15,7 @@ import {
   formatFindReport,
   runFind,
 } from '../findToolCore';
+import { DEFAULT_SEARCH_SETTINGS } from '../../../../../../../shared/ide/searchSettings';
 
 /** 建临时工作区（真实路径下新建，避免 Windows 短路名软链导致 rg 路径不一致） */
 function makeWorkspace(): string {
@@ -83,6 +84,17 @@ describe('runFind 级联检索（真实 rg）', () => {
     expect(outcome.hits[0]?.ranges.some((item) => item.snippet.includes('computeRetryBackoff'))).toBe(
       true,
     );
+  });
+
+  it('maxResults 限制返回命中数并附截断提示', async () => {
+    const outcome = await runFind({
+      root,
+      query: 'compute retry backoff',
+      extraKeywords: [],
+      maxResults: 1,
+    });
+    expect(outcome.hits.length).toBeLessThanOrEqual(1);
+    expect(outcome.text).toContain('showing first 1 hits');
   });
 
   it('默认排除目录不参与检索（node_modules）', async () => {
@@ -254,5 +266,30 @@ describe('formatFindReport', () => {
     });
     expect(text).toContain('NOT a probability');
     expect(text).toContain('strength within its own file');
+  });
+});
+
+describe('runFind 用户搜索设置', () => {
+  it('search.exclude 生效（dist 命中被排除）', async () => {
+    const customRoot = makeWorkspace();
+    try {
+      write(customRoot, 'src/retry.ts', 'export function computeRetryBackoff() { return 1; }\n');
+      write(customRoot, 'dist/retry.ts', 'export function computeRetryBackoff() { return 1; }\n');
+      const outcome = await runFind({
+        root: customRoot,
+        query: 'compute retry backoff',
+        extraKeywords: ['computeRetryBackoff'],
+        searchSettings: {
+          ...DEFAULT_SEARCH_SETTINGS,
+          searchExclude: ['**/dist'],
+          aiUseIdeSearchSettings: true,
+        },
+      });
+      const rels = outcome.hits.map((hit) => hit.rel);
+      expect(rels).toContain('src/retry.ts');
+      expect(rels).not.toContain('dist/retry.ts');
+    } finally {
+      fs.rmSync(customRoot, { recursive: true, force: true });
+    }
   });
 });

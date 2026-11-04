@@ -463,6 +463,8 @@ import {
   requestRewind,
   settleInTurnRewind,
 } from './rewindHost';
+// info 上下文检查点状态（checkpoint 开启 / rewind 清理）
+import { beginCheckpoint, getActiveCheckpoint } from './checkpointStateStore';
 // info 原生压缩：能力门控 + 前缀同源 + 失败回退本地摘要
 import {
   buildAnthropicCompactionRequest,
@@ -659,6 +661,7 @@ import {
 } from './tools/fuzzyEditCore';
 import { createBoundedCollector, suggestPathsForLiteralPattern } from './tools/searchIntegration';
 import { runRgSearchStreaming, type RgSearchMatch, type RgSearchRunStats } from '../../../nodeServer/server/ideAsync/searchRgCore';
+import { readSearchSettingsFromPreferences } from '../../../nodeServer/server/ideAsync/searchSettingsCore';
 // info 特性上下文轮次注入块（信封解析结果落地到本轮上下文）
 import { buildFeatureTurnContextBlock } from '../../../nodeServer/server/ideAsync/featureRouting';
 import type { FeatureContext, FeatureType } from '../../../nodeServer/server/ideAsync/featureEnvelope';
@@ -666,6 +669,8 @@ import { buildGrepRgSearchParams, collectExplicitFileTargets, GREP_RG_MAX_FILE_B
 // info 语义检索（find）：描述行为 → 候选文件 + 行区间，实时扫描不建索引
 import { runFind } from './tools/findToolCore';
 import { defaultGrepPathProbe, defaultPathInputContext, resolveGrepPathInput } from './tools/grepPathResolve';
+import { filterPathsByExcludePatterns } from './tools/searchPathFilterCore';
+import { filterNativeToolEntries, resolveAiRetrievalScope } from './tools/aiRetrievalScopeCore';
 import { selectGrepMatches } from './tools/grepRgSelectCore';
 import { renderGrepSelection } from './tools/grepRgRenderCore';
 import { isLineInRanges, splitPathSelector, type LineRange } from './tools/grepSelectorCore';
@@ -6143,11 +6148,19 @@ export async function buildIdeToolSet(
         const effectivePattern = scopeDir
           ? `${scopeDir}/${input.pattern}`
           : input.pattern;
+        // info 用户排除设置生效：glob 候选同样剔除 search.exclude / files.exclude
+        const globExcludePatterns = resolveAiRetrievalScope(
+          readSearchSettingsFromPreferences(),
+        ).exclude;
         // info 每根独立过滤（根内字典序）：窗口按根生效，参考根不因主根命中过多被挤出
         const perRootMatches = candidateGroups.map((group) =>
-          filterGlobMatchesAll(group, effectivePattern, {
-            caseInsensitive: process.platform === 'win32',
-          }),
+          filterPathsByExcludePatterns(
+            filterGlobMatchesAll(group, effectivePattern, {
+              caseInsensitive: process.platform === 'win32',
+            }),
+            globExcludePatterns,
+            process.platform === 'win32',
+          ),
         );
         // info 截断先行：仅对每根窗口内条目 stat 与 mtime 降序重排——
         // info stat 数封顶（不随全量命中增长）；窗口内保持热度优先（K4），窗口外条目不参与排序
@@ -6194,7 +6207,8 @@ export async function buildIdeToolSet(
       ...toolDefs.get('grep', () => ({
         description:
           'Search file contents across the workspace with a regular expression (ripgrep engine). ' +
-          'Default case-sensitive and respects .gitignore. Results are grouped by file: "*line|text" for hits, " line|text" for context. ' +
+          'Case-sensitive by default; ignore-file and exclude filtering always follows the IDE search settings. Results are grouped by file: "*line|text" for hits, " line|text" for context. ' +
+          'Context defaults to 1 line before and 3 after each hit; pass `context` or `before`/`after` to override, and 0 to disable. ' +
           'Use `path` (`;`-separated file/dir/glob targets, each optionally suffixed with `:N-M` line range), `case`, `gitignore`, `skip` (file pagination), and `type`/`glob` filters. ' +
           'Narrow `path` to the owning directory whenever you know it: an unscoped call scans the whole workspace and is the slowest, least precise option. ' +
           'When you cannot name the string yet and only know the behavior, use `find` first. ' +
@@ -6208,7 +6222,7 @@ export async function buildIdeToolSet(
             .optional()
             .describe('`;`-separated file/dir/glob targets (default "."); each may carry a `:N-M` line-range selector'),
           case: z.boolean().optional().describe('Case-sensitive match (default true)'),
-          gitignore: z.boolean().optional().describe('Respect .gitignore/.ignore (default true)'),
+          gitignore: z.boolean().optional().describe('Advisory; IDE search settings decide whether ignore files are respected'),
           skip: z.number().optional().describe('Skip the first N matched files (pagination)'),
           type: z
             .string()
@@ -6220,6 +6234,27 @@ export async function buildIdeToolSet(
             .string()
             .optional()
             .describe('Additional glob filter (space or comma separated patterns)'),
+          context: z
+            .number()
+            .int()
+            .min(0)
+            .max(20)
+            .optional()
+            .describe('Context lines before and after each match (overrides the 1-before/3-after defaults)'),
+          before: z
+            .number()
+            .int()
+            .min(0)
+            .max(20)
+            .optional()
+            .describe('Context lines before each match (default 1; overrides context)'),
+          after: z
+            .number()
+            .int()
+            .min(0)
+            .max(20)
+            .optional()
+            .describe('Context lines after each match (default 3; overrides context)'),
         }),
       })),
       execute: async (input: {
@@ -6230,6 +6265,9 @@ export async function buildIdeToolSet(
         skip?: number;
         type?: string;
         glob?: string;
+        context?: number;
+        before?: number;
+        after?: number;
       }): Promise<string> => {
         // info URL 作用域先行：path 为内部 URL（ide:// 等）时经 enumerate 展开内容正则检索
         if (input.path && isIdeUrlTarget(input.path.trim())) {
@@ -6263,6 +6301,8 @@ export async function buildIdeToolSet(
           return abs;
         };
         const collected: RgSearchMatch[] = [];
+        // info 用户搜索设置：排除项/忽略文件/符号链接/编码/文件大小上限（每次调用读取，设置即时生效）
+        const searchSettings = readSearchSettingsFromPreferences();
         // info 命中经有界批式流回传（批 1024 / 在途队列 8）：慢消费者背压生产者，输出顺序不变
         const hitCollector = createBoundedCollector<RgSearchMatch>(collected);
         const hitPushes: Array<Promise<void>> = [];
@@ -6320,7 +6360,11 @@ export async function buildIdeToolSet(
               gitignore: input.gitignore,
               type: input.type,
               glob: input.glob,
+              context: input.context,
+              before: input.before,
+              after: input.after,
               literalPaths,
+              searchSettings,
             });
             isMultiScope = isMultiScope || mapped.isMultiScope;
             for (const sel of mapped.selectors) {
@@ -6461,7 +6505,7 @@ export async function buildIdeToolSet(
           'Use it FIRST when you do not know where something lives. Use `grep` for a known literal/regex/symbol and `glob` for file names. ' +
           '`query` is plain language (not a regex); quoted phrases are matched whole. `grep_keywords` adds likely verbatim identifiers (pass [] when unsure). ' +
           '`path` scopes the search to one directory or file (default: workspace root). ' +
-          'Scores are relative lexical relevance for ranking, NOT probabilities: below ~0.4 is weak evidence, so widen the description or use grep before concluding absence. ' +
+          '`max_results` caps returned hit files (default 20, max 50). Scores are relative lexical relevance for ranking, NOT probabilities: below ~0.4 is weak evidence, so widen the description or use grep before concluding absence. ' +
           'Every reported range can be opened directly with `read` using its `:start-end` selector.' +
           renderReferenceRootsHint(referenceRoots),
         inputSchema: z.object({
@@ -6476,17 +6520,27 @@ export async function buildIdeToolSet(
             .string()
             .optional()
             .describe('One directory or file to scope the search to (default: workspace root)'),
+          max_results: z
+            .number()
+            .int()
+            .min(1)
+            .max(50)
+            .optional()
+            .describe('Max returned hit files (default 20, max 50)'),
         }),
       })),
       execute: async (input: {
         query: string;
         grep_keywords?: string[];
         path?: string;
+        max_results?: number;
       }): Promise<string> => {
         const outcome = await runFind({
           root: workspaceRoot,
           query: input.query,
           extraKeywords: input.grep_keywords ?? [],
+          searchSettings: readSearchSettingsFromPreferences(),
+          ...(input.max_results ? { maxResults: input.max_results } : {}),
           ...(input.path ? { scopePath: input.path } : {}),
           ...(interaction?.signal ? { signal: interaction.signal } : {}),
         });
@@ -9566,32 +9620,92 @@ export async function buildIdeToolSet(
           return `ok: todo list updated\n${formatTodoDiff(oldTodos, newTodos)}${truncatedNote}`;
         },
       });
-      // info 会话回退工具：模型按 checkpoint 消息 id 回退，落盘执行由存储层桥接
+      // info 上下文检查点工具：探索前开启，探索后由 rewind 提交结论并替换中间记录
+      set['checkpoint'] = aiTool({
+        ...toolDefs.get('checkpoint', () => ({
+          description:
+            'Start a context checkpoint before exploratory work. Use it when an investigation may take many ' +
+            'intermediate tool calls; finish with rewind(report) before yielding so the exploration is replaced ' +
+            'by a concise report. Only one checkpoint may be active per thread.',
+          inputSchema: z.object({
+            goal: z.string().min(1).describe('Investigation goal'),
+          }),
+        })),
+        execute: async (input: { goal: string }): Promise<string> => {
+          const state = beginCheckpoint(interaction.threadId, input.goal);
+          if (!state) {
+            return 'error: checkpoint already active';
+          }
+          return [
+            `Checkpoint: ${input.goal}`,
+            'Finish exploration and formulate findings, then call rewind with the report.',
+          ].join('\n');
+        },
+      });
+      // info 会话回退工具：检查点模式（report）为主，兼容按消息 id 回退的旧入口
       set['rewind'] = aiTool({
         ...toolDefs.get('rewind', () => ({
           description:
-            'Rewind the conversation to an earlier message (checkpoint), dropping everything after it. ' +
-            'Use when the current direction is a dead end and earlier context should be restored; ' +
+            'Rewind to the active checkpoint: pass the investigation report, dropping the intermediate ' +
+            'exploration while keeping the report as context. Call checkpoint before exploring and rewind ' +
+            'before yielding. targetMessageId remains supported for explicit message-level rewinds; ' +
             'sibling tool calls in the same assistant batch are preserved.',
           inputSchema: z.object({
+            report: z
+              .string()
+              .min(1)
+              .optional()
+              .describe('Investigation findings; required in checkpoint mode'),
             targetMessageId: z
               .string()
               .min(1)
-              .describe('Id of the message/entry to keep as the new conversation leaf'),
+              .optional()
+              .describe('Explicit message/entry id to keep as the new conversation leaf'),
           }),
         })),
-        execute: async (input: { targetMessageId: string }): Promise<string> => {
-          // info 轮内回退：主轮运行中改为「受理 + 中止当前轮」，
-          // info 落库与视图重写延后到轮次收敛（rewindThreadToMessage 的运行门禁在轮内恒命中，
-          // info 直调必失败；中止复用现有 abort 管线，收敛后由轮次收尾统一执行回退）
+        execute: async (input: {
+          report?: string;
+          targetMessageId?: string;
+        }): Promise<string> => {
+          const report = typeof input.report === 'string' ? input.report.trim() : '';
+          const targetMessageId =
+            typeof input.targetMessageId === 'string' ? input.targetMessageId.trim() : '';
+          if (report) {
+            if (!getActiveCheckpoint(interaction.threadId)) {
+              return 'error: no active checkpoint; call checkpoint before rewind';
+            }
+            // info 轮内回退：主轮运行中改为「受理 + 中止当前轮」，
+            // info 落库与视图重写延后到轮次收敛（运行门禁在轮内恒命中，直调必失败）
+            if (!interaction.subagent && isIdeChatRunning(interaction.threadId)) {
+              pendInTurnRewind(interaction.threadId, '', interaction.yunaWinId, {
+                fromCheckpoint: true,
+                report,
+              });
+              abortIdeChat(interaction.threadId);
+              return 'ok: rewind accepted — current turn aborting, rewind applies once it settles';
+            }
+            const result = await requestRewind({
+              threadId: interaction.threadId,
+              targetMessageId: '',
+              fromCheckpoint: true,
+              report,
+            });
+            if (!result.ok) {
+              return `error: ${result.error ?? 'rewind-failed'}`;
+            }
+            return `ok: rewound\n${result.report ?? ''}`;
+          }
+          if (!targetMessageId) {
+            return 'error: provide report (checkpoint mode) or targetMessageId (message mode)';
+          }
           if (!interaction.subagent && isIdeChatRunning(interaction.threadId)) {
-            pendInTurnRewind(interaction.threadId, input.targetMessageId, interaction.yunaWinId);
+            pendInTurnRewind(interaction.threadId, targetMessageId, interaction.yunaWinId);
             abortIdeChat(interaction.threadId);
             return 'ok: rewind accepted — current turn aborting, rewind applies once it settles';
           }
           const result = await requestRewind({
             threadId: interaction.threadId,
-            targetMessageId: input.targetMessageId,
+            targetMessageId,
           });
           if (!result.ok) {
             return `error: ${result.error ?? 'rewind-failed'}`;
@@ -12082,8 +12196,13 @@ export async function buildIdeToolSet(
     delete set.read_file;
     delete set.write_file;
     delete set.edit_file;
-    delete set.glob;
-    delete set.grep;
+    // info 检索开关：关闭时用 omp 原生 grep/glob；开启时保留项目内实现以继承 IDE 搜索设置
+    const useIdeSearchSettings =
+      readSearchSettingsFromPreferences().aiUseIdeSearchSettings === true;
+    if (!useIdeSearchSettings) {
+      delete set.glob;
+      delete set.grep;
+    }
     nativeOptions = {
       workspaceRoot: path.resolve(workspaceRoot),
       threadId,
@@ -12112,7 +12231,9 @@ export async function buildIdeToolSet(
       // info （与 run_command 命令通道 URL 文件系统共用同一 fail-closed 工厂）
       requestUrlApproval: createUrlWriteApprovalFn(interaction),
     };
-    Object.assign(set, await buildIdeNativeToolEntries(nativeOptions));
+    const nativeEntries = await buildIdeNativeToolEntries(nativeOptions);
+    // info 开启 IDE 搜索设置时，不让原生 grep/glob 覆盖项目内实现
+    Object.assign(set, filterNativeToolEntries(nativeEntries, useIdeSearchSettings));
   }
   // info 智能体策略必须在 xd 挂载计划前应用：设备清单/mountedNames/isActive/mcpGuidance
   // info 全部从过滤后的工具集派生，避免禁用工具经 xd:// 设备池重新暴露

@@ -61,6 +61,25 @@ describe('轮内回退登记与收口', () => {
     expect(await settleInTurnRewind('thread-a')).toBeNull();
   });
 
+  it('检查点模式登记携带报告与标记', async () => {
+    const seen: InTurnRewindRequest[] = [];
+    registerInTurnRewindExecutor(async (request) => {
+      seen.push(request);
+      return { ok: true };
+    });
+    pendInTurnRewind('thread-b', '', 'win-1', { fromCheckpoint: true, report: 'findings' });
+    expect(await settleInTurnRewind('thread-b')).toMatchObject({ ok: true });
+    expect(seen).toEqual([
+      {
+        threadId: 'thread-b',
+        targetMessageId: '',
+        yunaWinId: 'win-1',
+        fromCheckpoint: true,
+        report: 'findings',
+      },
+    ]);
+  });
+
   it('执行器未注册时收口消费登记并返回不可用', async () => {
     pendInTurnRewind('thread-b', 'msg-2', 'win-2');
     expect(await settleInTurnRewind('thread-b')).toMatchObject({ ok: false, error: 'rewind-unavailable' });

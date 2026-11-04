@@ -62,14 +62,6 @@ describe('channelThreadCore chatKind', () => {
     expect(resolveChannelThreadChatKind('telegram', '12345')).toBe('direct');
   });
 
-  it('slack 频道前缀与显式类型优先', () => {
-    expect(resolveChannelThreadChatKind('slack', 'D01ABC')).toBe('direct');
-    expect(resolveChannelThreadChatKind('slack', 'C01ABC')).toBe('group');
-    expect(resolveChannelThreadChatKind('slack', 'X01ABC', 'channel')).toBe(
-      'channel',
-    );
-  });
-
   it('微信默认私聊，未知渠道返回 unknown', () => {
     expect(resolveChannelThreadChatKind('wechat', 'user-1')).toBe('direct');
     expect(resolveChannelThreadChatKind('unknown-channel', 'chat-1')).toBe(

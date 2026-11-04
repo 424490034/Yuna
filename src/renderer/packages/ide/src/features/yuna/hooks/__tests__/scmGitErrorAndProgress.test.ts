@@ -4,6 +4,7 @@ import { resolveActions, resolveErrorText, errorTextKeyFor, notifyScmError, regi
 import { buildGitErrorDocContent, isGitErrorDocId, gitErrorDocKeyOf } from '../useGitErrorDocs';
 import { gitErrorDocIdFor } from '../../utils/workspaceFolders';
 import { readAutofetchConfig, resolveAutofetchRoots, DEFAULT_AUTOFETCH } from '../useGitAutofetch';
+import { removeLocal, writeLocal } from '../../utils/localStore';
 
 /** 伪 i18n：直接回显 key，便于断言文案来源键 */
 const t = ((key: string, params?: Record<string, unknown>) =>
@@ -238,19 +239,19 @@ describe('readAutofetchConfig', () => {
   });
 
   it('never returns an interval below the floor', () => {
-    window.localStorage.setItem('yuna.git.autofetch', JSON.stringify({ mode: 'all', intervalSec: 5 }));
+    writeLocal('yuna.git.autofetch', { mode: 'all', intervalSec: 5 });
     const cfg = readAutofetchConfig();
     expect(cfg.mode).toBe('all');
     expect(cfg.intervalSec).toBe(DEFAULT_AUTOFETCH.intervalSec);
-    window.localStorage.removeItem('yuna.git.autofetch');
+    removeLocal('yuna.git.autofetch');
   });
 
   it('falls back to off for an unknown mode', () => {
-    window.localStorage.setItem('yuna.git.autofetch', JSON.stringify({ mode: 'bogus', intervalSec: 300 }));
+    writeLocal('yuna.git.autofetch', { mode: 'bogus', intervalSec: 300 });
     const cfg = readAutofetchConfig();
     expect(cfg.mode).toBe('off');
     expect(cfg.intervalSec).toBe(300);
-    window.localStorage.removeItem('yuna.git.autofetch');
+    removeLocal('yuna.git.autofetch');
   });
 });
 

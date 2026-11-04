@@ -16,6 +16,7 @@ import {
 } from '../utils/planParser';
 import { classifyUnifiedDiffLines } from './unifiedDiffLines';
 import { DYNAMIC_UI_FENCE_LANGUAGE } from '../components/panel/widgetBlockUtils';
+import { summarizeTerminalArgs } from './terminalToolSummary';
 
 /**
  * 将助手消息拆成 Markdown / 活动行 / 内联文件编辑卡片（Cursor 风格）。
@@ -1319,6 +1320,47 @@ function summarizeToolActivity(mk: ParsedMarker, t: TFunction): ActivitySegment 
 					type: 'activity',
 					text: inProgress ? t('agent.toolPending', { name: label }) : label,
 					status: inProgress ? 'pending' : failed ? 'error' : 'info',
+					detail,
+				},
+				mk
+			);
+		}
+		case 'terminal': {
+			// info 终端命令正文可能位于 command（run/exec）或 data（write）；摘要必须带出正文，避免只剩工具名
+			const action = String(mk.args.action ?? '').trim();
+			const commandText = String(mk.args.command ?? mk.args.data ?? '')
+				.replace(/\s+/g, ' ')
+				.trim()
+				.slice(0, 60);
+			const commandAction = action === 'write' || action === 'run' || action === 'exec';
+			if (commandAction && commandText) {
+				const resultLines =
+					!inProgress && !failed && mk.result ? parseCommandResultLines(mk.result) : undefined;
+				return withNestActivity(
+					{
+						type: 'activity',
+						text: failed
+							? t('agent.activity.cmdFailed', { cmd: commandText })
+							: inProgress
+								? t('agent.activity.running', { cmd: commandText })
+								: t('agent.activity.ran', { cmd: commandText }),
+						status: failed ? 'error' : inProgress ? 'pending' : 'success',
+						detail,
+						summary,
+						resultLines: resultLines?.length ? resultLines : undefined,
+						resultKind: resultLines?.length ? 'plain' : undefined,
+					},
+					mk
+				);
+			}
+			const terminalSummary = summarizeTerminalArgs(mk.args) || 'terminal';
+			return withNestActivity(
+				{
+					type: 'activity',
+					text: inProgress
+						? t('agent.toolPending', { name: terminalSummary })
+						: terminalSummary,
+					status: inProgress ? 'pending' : failed ? 'error' : 'success',
 					detail,
 				},
 				mk

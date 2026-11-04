@@ -8,15 +8,41 @@
 
 import path from 'node:path';
 import type { RgSearchParams } from '../../../../nodeServer/server/ideAsync/searchRgCore';
-import { DEFAULT_FILES_EXCLUDE, DEFAULT_SEARCH_EXCLUDE, mergeExcludePatterns } from '../../../../nodeServer/server/ideAsync/searchExcludeDefaults';
+import {
+	DEFAULT_FILES_EXCLUDE,
+	DEFAULT_SEARCH_EXCLUDE,
+	mergeExcludePatterns,
+} from '../../../../nodeServer/server/ideAsync/searchExcludeDefaults';
+import {
+	toMaxFileSizeBytes,
+	type SearchSettings,
+} from '../../../../../../shared/ide/searchSettings';
 import { GREP_TYPE_EXTENSIONS, isPathInsideRoot } from '../workspaceToolsCore';
 import { splitPathSelector, type LineRange } from './grepSelectorCore';
+import { resolveAiRetrievalScope } from './aiRetrievalScopeCore';
 
 /** 单文件检索窗口上限（超过仅检索前 4MiB，与主流 grep 工具一致） */
 export const GREP_RG_MAX_FILE_BYTES = 4 * 1024 * 1024;
 
 /** 命中总量内部上限（护栏，防无界收集） */
 export const GREP_RG_INTERNAL_TOTAL_CAP = 2000;
+
+/** 上下文行数上限（前后各自，防止单次输出膨胀） */
+export const GREP_CONTEXT_MAX = 20;
+
+/** 默认命中前上下文行数（未显式传参时生效） */
+export const GREP_DEFAULT_CONTEXT_BEFORE = 1;
+
+/** 默认命中后上下文行数（未显式传参时生效） */
+export const GREP_DEFAULT_CONTEXT_AFTER = 3;
+
+/** 归一上下文行数：非有限值/负数按 0，超过上限截断 */
+function normalizeContextLines(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.min(GREP_CONTEXT_MAX, Math.max(0, Math.floor(value)));
+}
 
 /** 参与搜索的文件数硬上限（护栏：即便忽略规则被关闭也不会无界扫描整个依赖树） */
 export const GREP_RG_MAX_FILES_SCANNED = 200_000;
@@ -37,8 +63,16 @@ export interface GrepRgInput {
   type?: string;
   /** 附加 glob 过滤器（空格/逗号分隔多模式） */
   glob?: string;
+  /** 命中上下文行数（前后同值；before/after 可覆盖） */
+  context?: number;
+  /** 命中前上下文行数 */
+  before?: number;
+  /** 命中后上下文行数 */
+  after?: number;
   /** 应作为字面路径处理的条目（判定为真实存在的字面路径时不解析 `:N-M` 选择器） */
   literalPaths?: string[];
+  /** 用户搜索设置（排除项/忽略文件/符号链接/编码/文件大小上限） */
+  searchSettings?: SearchSettings;
 }
 
 /** 路径选择器（`path:N-M` 解析所得） */
@@ -189,19 +223,60 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
     }
   }
 
+  // info 生效范围：开关开启继承 IDE 设置；关闭使用 oh-my-pi 宽口径默认范围
+  const scope = input.searchSettings ? resolveAiRetrievalScope(input.searchSettings) : null;
+  const exclude = scope
+    ? scope.exclude
+    : mergeExcludePatterns(DEFAULT_SEARCH_EXCLUDE, DEFAULT_FILES_EXCLUDE);
+  const respectGitIgnore = scope ? scope.respectGitIgnore : (input.gitignore ?? true);
+  const userMaxFileBytes = toMaxFileSizeBytes(scope?.maxFileSizeMb ?? 0);
+  const maxFileSize =
+    userMaxFileBytes === undefined
+      ? GREP_RG_MAX_FILE_BYTES
+      : Math.min(userMaxFileBytes, GREP_RG_MAX_FILE_BYTES);
+  // info 用户结果上限仅收紧工具安全上限，不放宽
+  const userMaxResults = scope?.maxResults;
+  const maxResults =
+    userMaxResults === null || userMaxResults === undefined
+      ? GREP_RG_INTERNAL_TOTAL_CAP
+      : Math.min(userMaxResults, GREP_RG_INTERNAL_TOTAL_CAP);
+  // info 上下文行：context 同时作用于前后，before/after 显式值优先；
+  // info 未显式传参时采用默认口径（前 1 行、后 3 行），显式 0 可关闭
+  const explicitContext =
+    input.context !== undefined ? normalizeContextLines(input.context) : undefined;
+  const contextBefore =
+    input.before !== undefined
+      ? normalizeContextLines(input.before)
+      : (explicitContext ?? GREP_DEFAULT_CONTEXT_BEFORE);
+  const contextAfter =
+    input.after !== undefined
+      ? normalizeContextLines(input.after)
+      : (explicitContext ?? GREP_DEFAULT_CONTEXT_AFTER);
+
   const rg: RgSearchParams = {
     directory: input.root,
     query: input.pattern,
     isRegex: true,
     matchCase: input.case ?? true,
-    respectGitIgnore: input.gitignore ?? true,
+    respectGitIgnore,
     includeHidden: true,
-    maxFileSize: GREP_RG_MAX_FILE_BYTES,
-    maxResults: GREP_RG_INTERNAL_TOTAL_CAP,
+    maxFileSize,
+    maxResults,
     maxFilesScanned: GREP_RG_MAX_FILES_SCANNED,
+    ...(scope
+      ? {
+          respectGlobalIgnore: scope.respectGlobalIgnore,
+          respectParentIgnore: scope.respectParentIgnore,
+          followSymlinks: scope.followSymlinks,
+          smartCase: scope.smartCase,
+          encoding: scope.encoding,
+        }
+      : {}),
+    ...(contextBefore > 0 ? { contextBefore } : {}),
+    ...(contextAfter > 0 ? { contextAfter } : {}),
     ...(pathGlobs.length > 0 ? { pathGlobs } : {}),
     ...(include.length > 0 ? { include } : {}),
-    exclude: mergeExcludePatterns(DEFAULT_SEARCH_EXCLUDE, DEFAULT_FILES_EXCLUDE),
+    exclude,
   };
 
   // info 单文件 scope 判定：路径恰为一个文件目标且无 type/glob 过滤 → 单文件口径（per-file 上限 200）

@@ -14,10 +14,11 @@ import {
 	writeSearchSettings,
 	type SearchSettings,
 } from '../searchSettings';
+import { resetLocalStoreForTests, writeLocal } from '../localStore';
 
-/** 清理持久化存储，保证用例间隔离 */
+/** 清理持久化缓存，保证用例间隔离 */
 beforeEach(() => {
-	window.localStorage.clear();
+	resetLocalStoreForTests();
 });
 
 describe('parseGlobList', () => {
@@ -62,6 +63,8 @@ describe('readSearchSettings 默认值', () => {
 		expect(s.useGlobalIgnoreFiles).toBe(false);
 		expect(s.useParentIgnoreFiles).toBe(false);
 		expect(s.encoding).toBe('utf8');
+		// info AI 检索默认使用 oh-my-pi 宽口径范围，需用户显式开启后才继承 IDE 配置
+		expect(s.aiUseIdeSearchSettings).toBe(false);
 	});
 });
 
@@ -83,23 +86,17 @@ describe('writeSearchSettings 归一校验', () => {
 	});
 
 	it('maxResults 显式 null 保持不限量', () => {
-		window.localStorage.setItem(
-			'yuna.search.settings',
-			JSON.stringify({ ...DEFAULT_SEARCH_SETTINGS, maxResults: null }),
-		);
+		writeLocal('yuna.search.settings', { ...DEFAULT_SEARCH_SETTINGS, maxResults: null });
 		expect(readSearchSettings().maxResults).toBeNull();
 	});
 
 	it('maxResults 字段缺失时回落默认 20000（而非误判为不限量）', () => {
-		window.localStorage.setItem('yuna.search.settings', JSON.stringify({ encoding: 'gbk' }));
+		writeLocal('yuna.search.settings', { encoding: 'gbk' });
 		expect(readSearchSettings().maxResults).toBe(20000);
 	});
 
 	it('maxResults 非数字类型时回落默认 20000', () => {
-		window.localStorage.setItem(
-			'yuna.search.settings',
-			JSON.stringify({ ...DEFAULT_SEARCH_SETTINGS, maxResults: 'abc' }),
-		);
+		writeLocal('yuna.search.settings', { ...DEFAULT_SEARCH_SETTINGS, maxResults: 'abc' });
 		expect(readSearchSettings().maxResults).toBe(20000);
 	});
 
@@ -129,10 +126,7 @@ describe('writeSearchSettings 归一校验', () => {
 	});
 
 	it('列表字段非字符串元素被过滤', () => {
-		window.localStorage.setItem(
-			'yuna.search.settings',
-			JSON.stringify({ ...DEFAULT_SEARCH_SETTINGS, searchExclude: ['**/ok', 42, null] }),
-		);
+		writeLocal('yuna.search.settings', { ...DEFAULT_SEARCH_SETTINGS, searchExclude: ['**/ok', 42, null] });
 		expect(readSearchSettings().searchExclude).toEqual(['**/ok']);
 	});
 
@@ -169,9 +163,9 @@ describe('writeSearchSettings 归一校验', () => {
 	});
 
 	it('respectExcludeSettings 字段缺失或非法时回落默认 true', () => {
-		window.localStorage.setItem('yuna.search.settings', JSON.stringify({ respectExcludeSettings: 'yes' }));
+		writeLocal('yuna.search.settings', { respectExcludeSettings: 'yes' });
 		expect(readSearchSettings().respectExcludeSettings).toBe(true);
-		window.localStorage.setItem('yuna.search.settings', JSON.stringify({ encoding: 'gbk' }));
+		writeLocal('yuna.search.settings', { encoding: 'gbk' });
 		expect(readSearchSettings().respectExcludeSettings).toBe(true);
 	});
 });

@@ -59,7 +59,7 @@ export function isReadOnlyCapabilityCall(toolName: string, params: unknown): boo
 
 /**
  * 判定外置浏览器动作是否只读
- * - tabs：仅列举受管标签页，无副作用，观察类
+ * - tabs / console / errors：仅读取受管标签页或捕获缓冲，无副作用，观察类
  * - open / close / run / call：会启动或释放浏览器、执行页面脚本、触发页面交互，执行类
  */
 export function isReadOnlyBrowserAction(params: unknown): boolean {
@@ -67,7 +67,7 @@ export function isReadOnlyBrowserAction(params: unknown): boolean {
     return false;
   }
   const action = (params as { action?: unknown }).action;
-  return action === 'tabs';
+  return action === 'tabs' || action === 'console' || action === 'errors';
 }
 
 /** 能力结果转模型可见内容（文本 + 图片） */

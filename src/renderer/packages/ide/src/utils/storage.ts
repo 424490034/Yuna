@@ -1,31 +1,21 @@
-/** ide 独立页面 — 本地存储封装，写入/删除时广播事件 */
-import store from 'store';
-import { CustomEventName } from '../consts/event';
+/** ide 独立页面 — 偏好存储封装（主进程持久化 + 内存缓存） */
+import { readLocal, removeLocal, writeLocal } from '../features/yuna/utils/localStore';
 import { StorageKey } from '../consts/storage';
-import { dispatchEvent } from './event';
 
 /** 合法存储值类型 */
 export type ValidValue = string | number | null | undefined | object;
 
-/** 本地存储操作封装 */
+/** 偏好存储操作封装（变更事件由 localStore 统一派发） */
 export const Storage = {
   set<T = ValidValue>(key: StorageKey | string, value: T) {
-    store.set(key, value);
-    dispatchEvent(CustomEventName.Storage, {
-      key,
-      newValue: value,
-    });
+    writeLocal(key, value);
   },
 
   get<T = ValidValue>(key: StorageKey | string, defaultValue?: T): T {
-    return store.get(key, defaultValue);
+    return readLocal(key, defaultValue) as T;
   },
 
   remove(key: StorageKey | string) {
-    store.remove(key);
-    dispatchEvent(CustomEventName.Storage, {
-      key,
-      newValue: undefined,
-    });
+    removeLocal(key);
   },
 };

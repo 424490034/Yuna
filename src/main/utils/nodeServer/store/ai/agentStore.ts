@@ -37,7 +37,7 @@ interface AgentDbRow {
 interface AgentChannelDbRow {
   // info 主键
   id: string;
-  // info 渠道类型（telegram/feishu/qq/wechat/discord/slack）
+  // info 渠道类型（telegram/feishu/qq/wechat/onebot）
   type: string;
   // info 渠道名称
   name: string;

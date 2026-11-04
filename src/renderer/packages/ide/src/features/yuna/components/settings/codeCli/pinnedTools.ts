@@ -1,5 +1,6 @@
 // info 编码 CLI 快捷固定与深链工具（设置面板侧：固定项持久化 + URL 参数读取）
-// info 与独立页面共用同一 localStorage 键，跨入口保持一致
+// info 与独立页面共用同一偏好键，跨入口保持一致
+import { readLocal, writeLocal } from '../../../utils/localStore';
 
 // info 固定项存储键
 export const PINNED_TOOLS_STORAGE_KEY = 'yuanx:code-cli:pinned-tools';
@@ -10,9 +11,7 @@ export const TOOL_QUERY_KEY = 'tool';
 /** 读取固定项列表（去重、仅字符串、忽略非法 JSON） */
 export function readPinnedTools(): string[] {
   try {
-    const raw = window.localStorage.getItem(PINNED_TOOLS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
+    const parsed = readLocal<unknown>(PINNED_TOOLS_STORAGE_KEY);
     if (!Array.isArray(parsed)) return [];
     const unique: string[] = [];
     for (const item of parsed) {
@@ -32,9 +31,9 @@ export function writePinnedTools(tools: readonly string[]): void {
     for (const item of tools) {
       if (typeof item === 'string' && item && !unique.includes(item)) unique.push(item);
     }
-    window.localStorage.setItem(PINNED_TOOLS_STORAGE_KEY, JSON.stringify(unique));
+    writeLocal(PINNED_TOOLS_STORAGE_KEY, unique);
   } catch {
-    // info 存储不可用（隐私模式/配额）时保持内存态
+    // info 存储不可用时保持内存态
   }
 }
 

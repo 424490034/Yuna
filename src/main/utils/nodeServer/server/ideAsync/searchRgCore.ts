@@ -64,7 +64,11 @@ export interface RgSearchParams {
 	followSymlinks?: boolean;
 	/** 匹配行上下文行数 */
 	contextLines?: number;
-	/** 单文件大小上限（字节；缺省 20MB） */
+	/** 命中前上下文行数（优先于 contextLines） */
+	contextBefore?: number;
+	/** 命中后上下文行数（优先于 contextLines） */
+	contextAfter?: number;
+	/** 单文件大小上限（字节，缺省 20MB） */
 	maxFileSize?: number;
 	/** 智能大小写：查询含大写字母时自动区分大小写（缺省开启） */
 	smartCase?: boolean;
@@ -253,10 +257,14 @@ export function buildRgArgs(input: RgSearchParams): string[] {
 	// info 允许 $ 匹配 CRLF 行尾
 	args.push('--crlf');
 
-	// info 上下文行
-	if ((input.contextLines ?? 0) > 0) {
-		args.push('--before-context', String(input.contextLines));
-		args.push('--after-context', String(input.contextLines));
+	// info 上下文行：前后可分别指定，未指定时回退到 contextLines
+	const contextBefore = input.contextBefore ?? input.contextLines ?? 0;
+	const contextAfter = input.contextAfter ?? input.contextLines ?? 0;
+	if (contextBefore > 0) {
+		args.push('--before-context', String(contextBefore));
+	}
+	if (contextAfter > 0) {
+		args.push('--after-context', String(contextAfter));
 	}
 
 	// info 查询为 `--` 时 rg 会当作参数分隔符，转义为正则

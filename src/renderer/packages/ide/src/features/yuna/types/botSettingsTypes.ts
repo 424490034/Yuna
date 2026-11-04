@@ -2,27 +2,13 @@ import type { AgentSkill } from '../types/agentSettingsTypes';
 
 export type BotComposerMode = 'agent' | 'ask' | 'plan' | 'team';
 
-export type BotPlatform = 'feishu' | 'telegram' | 'discord' | 'slack' | 'qq' | 'wechat' | 'onebot';
+export type BotPlatform = 'feishu' | 'telegram' | 'qq' | 'wechat' | 'onebot';
 
 export type TelegramBotConfig = {
 	botToken?: string;
 	proxyUrl?: string;
 	allowedChatIds?: string[];
 	requireMentionInGroups?: boolean;
-};
-
-export type SlackBotConfig = {
-	botToken?: string;
-	appToken?: string;
-	proxyUrl?: string;
-	allowedChannelIds?: string[];
-};
-
-export type DiscordBotConfig = {
-	botToken?: string;
-	proxyUrl?: string;
-	allowedChannelIds?: string[];
-	requireMentionInGuilds?: boolean;
 };
 
 export type FeishuBotConfig = {
@@ -50,6 +36,16 @@ export type FeishuBotConfig = {
 };
 
 // info OneBot 桥接配置（QQ 平台进阶模式 B；落 ChannelConfig.custom.onebot_config JSON）
+/** OneBot 安静时段区间（HH:mm，支持跨天） */
+export type OneBotQuietHoursRange = {
+	/** 开始时刻 */
+	start: string;
+	/** 结束时刻 */
+	end: string;
+	/** 仅工作日生效 */
+	weekdaysOnly: boolean;
+};
+
 export type OneBotBridgeConfig = {
 	/** 是否启用桥接（true 即面板模式 B：平台值为 'onebot'，模式 A 凭据不再必填） */
 	enabled: boolean;
@@ -69,6 +65,43 @@ export type OneBotBridgeConfig = {
 	ownerIds?: string[];
 	/** 管理员 QQ 号列表 */
 	adminIds?: string[];
+	/** 是否开启审批/提问卡片转发（缺省 false） */
+	approvalRelayEnabled?: boolean;
+	/** 是否开启语音转文字入站（缺省 false） */
+	voiceInputEnabled?: boolean;
+	/** 是否开启语音回复（本地 TTS，缺省 false） */
+	voiceOutputEnabled?: boolean;
+	/** 本地 TTS 模型（缺省 kokoro） */
+	voiceModel?: 'kokoro' | 'speecht5';
+	/** TTS 音色名称（仅 kokoro 生效） */
+	voiceName?: string;
+	/** 参与语音合成的文本长度上限（缺省 200） */
+	voiceMaxChars?: number;
+	/** 是否开启历史归档（缺省 true） */
+	historyArchiveEnabled?: boolean;
+	/** 是否开启 /找 历史检索（缺省 false） */
+	historySearchEnabled?: boolean;
+	/** 是否开启防撤回回显（缺省 true，仅归档可用时生效） */
+	antiRecallEnabled?: boolean;
+	/** 是否开启刷屏拦截（缺省 false） */
+	spamGuardEnabled?: boolean;
+	/** 敏感词列表（命中替换为 ***） */
+	sensitiveWords?: string[];
+	/** 是否开启安静时段（缺省 false） */
+	quietHoursEnabled?: boolean;
+	/** 安静时段区间 */
+	quietHoursRange?: OneBotQuietHoursRange;
+	/** 安静时段出站策略（缺省 notice） */
+	quietHoursMode?: 'notice' | 'silent';
+};
+
+export type QqAccessMode = 'open' | 'allowlist' | 'disabled';
+
+export type QqAccessConfig = {
+	/** 私聊（c2c）访问档位 */
+	c2c: QqAccessMode;
+	/** 群聊（group）访问档位 */
+	group: QqAccessMode;
 };
 
 export type QqBotConfig = {
@@ -78,6 +111,12 @@ export type QqBotConfig = {
 	clientSecret?: string;
 	proxyUrl?: string;
 	allowedChatIds?: string[];
+	/** 私聊/群聊三档访问策略（缺省 allowlist，空白名单=全拒） */
+	access?: QqAccessConfig;
+	/** 超管 ID 列表（模式 A 生效，写入 bot_meta.ownerIds） */
+	ownerIds?: string[];
+	/** 管理员 ID 列表（模式 A 生效，写入 bot_meta.adminIds） */
+	adminIds?: string[];
 };
 
 export type WechatBotConfig = {
@@ -110,12 +149,10 @@ export type BotIntegrationConfig = {
 	systemPrompt?: string;
 	skills?: AgentSkill[];
 	telegram?: TelegramBotConfig;
-	slack?: SlackBotConfig;
-	discord?: DiscordBotConfig;
 	feishu?: FeishuBotConfig;
 	qq?: QqBotConfig;
 	wechat?: WechatBotConfig;
-	/** OneBot 桥接配置（platform='onebot' 时的平台字段，与 telegram/slack 等同构） */
+	/** OneBot 桥接配置（platform='onebot' 时的平台字段，与 telegram/feishu 等同构） */
 	onebot?: OneBotBridgeConfig;
 };
 
@@ -137,19 +174,13 @@ export function createEmptyBotIntegration(): BotIntegrationConfig {
 			requireMentionInGroups: true,
 			allowedChatIds: [],
 		},
-		slack: {
-			allowedChannelIds: [],
-		},
-		discord: {
-			allowedChannelIds: [],
-			requireMentionInGuilds: true,
-		},
 		feishu: {
 			allowedChatIds: [],
 			streamingCard: true,
 		},
 		qq: {
 			allowedChatIds: [],
+			access: { c2c: 'allowlist', group: 'allowlist' },
 		},
 		wechat: {
 			allowedChatIds: [],

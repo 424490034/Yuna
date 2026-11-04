@@ -13,6 +13,7 @@ import {
 	createEmptyBotIntegration,
 	type BotIntegrationConfig,
 	type BotPlatform,
+	type QqAccessMode,
 } from '../../types/botSettingsTypes';
 import type { AgentSkill } from '../../types/agentSettingsTypes';
 import type { UserModelEntry } from '../../utils/modelCatalog';
@@ -26,6 +27,7 @@ import { OneBotConfigSection } from './bots/OneBotConfigSection';
 import { OneBotRiskGateModal } from './bots/OneBotRiskGateModal';
 import { useRequest } from '../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../consts/request';
+import { checkApprovalRelayRoles } from '../../../../../../../../shared/ide/onebotApprovalRoles';
 
 type Props = {
 	value: BotIntegrationConfig[];
@@ -65,8 +67,6 @@ const PERMISSION_MODE_LABEL: Record<string, string> = {
 
 const PLATFORM_META: Record<BotPlatform, { accent: string }> = {
 	telegram: { accent: 'var(--void-bot-brand-telegram)' },
-	slack: { accent: 'var(--void-bot-brand-slack)' },
-	discord: { accent: 'var(--void-bot-brand-discord)' },
 	feishu: { accent: 'var(--void-bot-brand-feishu)' },
 	qq: { accent: 'var(--void-bot-brand-qq)' },
 	wechat: { accent: 'var(--void-bot-brand-wechat)' },
@@ -84,30 +84,6 @@ function IconTelegram({ className }: { className?: string }) {
 		<svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
 			<path
 				d="M21.9 4.6 18.9 19c-.2 1-.8 1.2-1.7.8l-4.6-3.4-2.2 2.1c-.3.3-.5.5-.9.5l.3-4.6L18.3 6c.4-.3-.1-.5-.6-.2L7.3 12.4l-4.5-1.4c-1-.3-1-1 .2-1.4L20.6 3.4c.8-.3 1.5.2 1.3 1.2Z"
-				fill="currentColor"
-			/>
-		</svg>
-	);
-}
-
-/** Slack 平台矢量图标 */
-function IconSlack({ className }: { className?: string }) {
-	return (
-		<svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
-			<path
-				d="M9.1 2.5a1.9 1.9 0 0 0 0 3.8h1.9V4.4a1.9 1.9 0 0 0-1.9-1.9Zm0 5H4.4a1.9 1.9 0 1 0 0 3.8h4.7a1.9 1.9 0 1 0 0-3.8ZM21.5 9.4a1.9 1.9 0 0 0-3.8 0v1.9h1.9a1.9 1.9 0 0 0 1.9-1.9Zm-5 0V4.7a1.9 1.9 0 1 0-3.8 0v4.7a1.9 1.9 0 1 0 3.8 0ZM14.9 21.5a1.9 1.9 0 0 0 0-3.8H13v1.9a1.9 1.9 0 0 0 1.9 1.9Zm0-5h4.7a1.9 1.9 0 1 0 0-3.8h-4.7a1.9 1.9 0 1 0 0 3.8ZM2.5 14.6a1.9 1.9 0 0 0 3.8 0v-1.9H4.4a1.9 1.9 0 0 0-1.9 1.9Zm5 0v4.7a1.9 1.9 0 1 0 3.8 0v-4.7a1.9 1.9 0 1 0-3.8 0Z"
-				fill="currentColor"
-			/>
-		</svg>
-	);
-}
-
-/** Discord 平台矢量图标 */
-function IconDiscord({ className }: { className?: string }) {
-	return (
-		<svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
-			<path
-				d="M19.3 5.3A16.9 16.9 0 0 0 15.1 4l-.2.4c1.5.4 2.9 1 4.1 1.9a13.7 13.7 0 0 0-11.9 0c1.2-.9 2.6-1.5 4.1-1.9L11 4a16.9 16.9 0 0 0-4.2 1.3C4.1 9.2 3.4 13 3.7 16.7A17 17 0 0 0 8.9 20l1.1-1.8c-.9-.3-1.8-.8-2.5-1.4l.6-.4a12.2 12.2 0 0 0 10.5 0l.6.4c-.8.6-1.6 1-2.5 1.4L18 20a17 17 0 0 0 5.2-3.3c.4-4.3-.7-8-3.9-11.4ZM9.7 14.6c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Zm6.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Z"
 				fill="currentColor"
 			/>
 		</svg>
@@ -153,8 +129,6 @@ function IconWechat({ className }: { className?: string }) {
 /** 各平台对应的矢量图标组件 */
 const platformIconByPlatform: Record<BotPlatform, (props: { className?: string }) => ReactElement> = {
 	telegram: IconTelegram,
-	slack: IconSlack,
-	discord: IconDiscord,
 	feishu: IconFeishu,
 	qq: IconQq,
 	wechat: IconWechat,
@@ -170,6 +144,19 @@ function linesFromText(raw: string): string[] {
 
 function textFromLines(lines: string[] | undefined): string {
 	return (lines ?? []).join('\n');
+}
+
+/** 逗号分隔文本 → 字符串数组（兼容中英文逗号，去除空白项） */
+function commaListFromText(raw: string): string[] {
+	return raw
+		.split(/[,，]/)
+		.map((item) => item.trim())
+		.filter(Boolean);
+}
+
+/** 字符串数组 → 逗号分隔文本 */
+function commaTextFromList(list: string[] | undefined): string {
+	return (list ?? []).join(',');
 }
 
 function newBotSkill(): AgentSkill {
@@ -190,10 +177,6 @@ function platformProxyValue(item: BotIntegrationConfig): string {
 	switch (item.platform) {
 		case 'telegram':
 			return item.telegram?.proxyUrl ?? '';
-		case 'slack':
-			return item.slack?.proxyUrl ?? '';
-		case 'discord':
-			return item.discord?.proxyUrl ?? '';
 		case 'feishu':
 			return item.feishu?.proxyUrl ?? '';
 		case 'qq':
@@ -209,10 +192,6 @@ function patchPlatformProxy(item: BotIntegrationConfig, proxyUrl: string): BotIn
 	switch (item.platform) {
 		case 'telegram':
 			return { ...item, telegram: { ...(item.telegram ?? {}), proxyUrl } };
-		case 'slack':
-			return { ...item, slack: { ...(item.slack ?? {}), proxyUrl } };
-		case 'discord':
-			return { ...item, discord: { ...(item.discord ?? {}), proxyUrl } };
 		case 'feishu':
 			return { ...item, feishu: { ...(item.feishu ?? {}), proxyUrl } };
 		case 'qq':
@@ -253,6 +232,32 @@ function runtimeStateKeySuffix(state: BotChannelState): string {
 }
 
 
+/** QQ 三档访问选项（open / allowlist / disabled） */
+function qqAccessOptions(t: TFunction): Array<{ value: QqAccessMode; label: string }> {
+	return (['open', 'allowlist', 'disabled'] as const).map((mode) => ({
+		value: mode,
+		label: t(`settings.bots.qq.access.option.${mode}`),
+	}));
+}
+
+/** 更新 QQ 访问档位，保持另一档不变 */
+function patchQqAccess(
+	item: BotIntegrationConfig,
+	kind: 'c2c' | 'group',
+	mode: QqAccessMode
+): BotIntegrationConfig {
+	return {
+		...item,
+		qq: {
+			...(item.qq ?? {}),
+			access: {
+				c2c: kind === 'c2c' ? mode : (item.qq?.access?.c2c ?? 'allowlist'),
+				group: kind === 'group' ? mode : (item.qq?.access?.group ?? 'allowlist'),
+			},
+		},
+	};
+}
+
 function ensurePlatformShape(item: BotIntegrationConfig, platform: BotPlatform): BotIntegrationConfig {
 	const next: BotIntegrationConfig = {
 		...item,
@@ -261,8 +266,6 @@ function ensurePlatformShape(item: BotIntegrationConfig, platform: BotPlatform):
 		allowedReplyUserIds: item.allowedReplyUserIds ?? [],
 		skills: (item.skills ?? []).map((skill) => ({ ...skill })),
 		telegram: item.telegram ?? { requireMentionInGroups: true, allowedChatIds: [] },
-		slack: item.slack ?? { allowedChannelIds: [] },
-		discord: item.discord ?? { allowedChannelIds: [], requireMentionInGuilds: true },
 		feishu: item.feishu
 			? {
 					...item.feishu,
@@ -270,7 +273,18 @@ function ensurePlatformShape(item: BotIntegrationConfig, platform: BotPlatform):
 					streamingCard: item.feishu.streamingCard ?? true,
 			  }
 			: { allowedChatIds: [], streamingCard: true },
-		qq: item.qq ? { ...item.qq, allowedChatIds: item.qq.allowedChatIds ?? [] } : { allowedChatIds: [] },
+		qq: item.qq
+			? {
+					...item.qq,
+					allowedChatIds: item.qq.allowedChatIds ?? [],
+					ownerIds: item.qq.ownerIds ?? [],
+					adminIds: item.qq.adminIds ?? [],
+					access: {
+						c2c: item.qq.access?.c2c ?? 'allowlist',
+						group: item.qq.access?.group ?? 'allowlist',
+					},
+			  }
+			: { allowedChatIds: [], access: { c2c: 'allowlist', group: 'allowlist' } },
 		wechat: item.wechat
 			? { ...item.wechat, allowedChatIds: item.wechat.allowedChatIds ?? [] }
 			: { allowedChatIds: [] },
@@ -285,9 +299,6 @@ function ensurePlatformShape(item: BotIntegrationConfig, platform: BotPlatform):
 	if (platform === 'telegram' && next.telegram?.requireMentionInGroups === undefined) {
 		next.telegram = { ...(next.telegram ?? {}), requireMentionInGroups: true };
 	}
-	if (platform === 'discord' && next.discord?.requireMentionInGuilds === undefined) {
-		next.discord = { ...(next.discord ?? {}), requireMentionInGuilds: true };
-	}
 	return next;
 }
 
@@ -299,8 +310,6 @@ function cloneIntegration(item: BotIntegrationConfig): BotIntegrationConfig {
 			allowedReplyUserIds: [...(item.allowedReplyUserIds ?? [])],
 			skills: (item.skills ?? []).map((skill) => ({ ...skill })),
 			telegram: item.telegram ? { ...item.telegram, allowedChatIds: [...(item.telegram.allowedChatIds ?? [])] } : undefined,
-			slack: item.slack ? { ...item.slack, allowedChannelIds: [...(item.slack.allowedChannelIds ?? [])] } : undefined,
-			discord: item.discord ? { ...item.discord, allowedChannelIds: [...(item.discord.allowedChannelIds ?? [])] } : undefined,
 			feishu: item.feishu
 				? {
 						...item.feishu,
@@ -308,7 +317,15 @@ function cloneIntegration(item: BotIntegrationConfig): BotIntegrationConfig {
 						streamingCard: item.feishu.streamingCard ?? true,
 				  }
 				: undefined,
-			qq: item.qq ? { ...item.qq, allowedChatIds: [...(item.qq.allowedChatIds ?? [])] } : undefined,
+			qq: item.qq
+				? {
+						...item.qq,
+						allowedChatIds: [...(item.qq.allowedChatIds ?? [])],
+						ownerIds: [...(item.qq.ownerIds ?? [])],
+						adminIds: [...(item.qq.adminIds ?? [])],
+						access: item.qq.access ? { ...item.qq.access } : undefined,
+				  }
+				: undefined,
 			wechat: item.wechat
 				? { ...item.wechat, allowedChatIds: [...(item.wechat.allowedChatIds ?? [])] }
 				: undefined,
@@ -833,16 +850,10 @@ function BotEditorModal(props: BotEditorModalProps) {
 								<textarea
 									value={textFromLines(draft.allowedReplyChatIds)}
 									onChange={(event) => patchDraft({ allowedReplyChatIds: linesFromText(event.target.value) })}
-									placeholder={
-										draft.platform === 'discord' || draft.platform === 'slack'
-											? t('settings.bots.placeholder.allowedChatChannel')
-											: t('settings.bots.placeholder.allowedChatGroup')
-									}
+									placeholder={t('settings.bots.placeholder.allowedChatGroup')}
 								/>
 								<p className="ref-settings-field-hint">
-									{draft.platform === 'discord' || draft.platform === 'slack'
-										? t('settings.bots.hint.allowedChatChannel')
-										: t('settings.bots.hint.allowedChatGroup')}
+									{t('settings.bots.hint.allowedChatGroup')}
 								</p>
 							</label>
 							<label className="ref-settings-field">
@@ -919,71 +930,6 @@ function BotEditorModal(props: BotEditorModalProps) {
 							</div>
 						) : null}
 
-						{draft.platform === 'slack' ? (
-							<div className="ref-settings-bot-grid">
-								<label className="ref-settings-field">
-									<span>{t('settings.bots.field.botToken')}</span>
-									<input
-										type="password"
-										value={draft.slack?.botToken ?? ''}
-										onChange={(event) =>
-											onChangeDraft({
-												...draft,
-												slack: { ...(draft.slack ?? {}), botToken: event.target.value },
-											})
-										}
-										placeholder="xoxb-..."
-									/>
-								</label>
-								<label className="ref-settings-field">
-									<span>{t('settings.bots.field.appToken')}</span>
-									<input
-										type="password"
-										value={draft.slack?.appToken ?? ''}
-										onChange={(event) =>
-											onChangeDraft({
-												...draft,
-												slack: { ...(draft.slack ?? {}), appToken: event.target.value },
-											})
-										}
-										placeholder="xapp-..."
-									/>
-								</label>
-							</div>
-						) : null}
-
-						{draft.platform === 'discord' ? (
-							<div className="ref-settings-bot-grid">
-								<label className="ref-settings-field">
-									<span>{t('settings.bots.field.botToken')}</span>
-									<input
-										type="password"
-										value={draft.discord?.botToken ?? ''}
-										onChange={(event) =>
-											onChangeDraft({
-												...draft,
-												discord: { ...(draft.discord ?? {}), botToken: event.target.value },
-											})
-										}
-										placeholder="Bot token"
-									/>
-								</label>
-								<label className="ref-settings-bot-inline-check">
-									<input
-										type="checkbox"
-										checked={draft.discord?.requireMentionInGuilds !== false}
-										onChange={(event) =>
-											onChangeDraft({
-												...draft,
-												discord: { ...(draft.discord ?? {}), requireMentionInGuilds: event.target.checked },
-											})
-										}
-									/>
-									<span>{t('settings.bots.discord.requireMention')}</span>
-								</label>
-							</div>
-						) : null}
-
 						{draft.platform === 'feishu' ? (
 							<div className="ref-settings-bot-grid">
 								<label className="ref-settings-field">
@@ -1050,34 +996,106 @@ function BotEditorModal(props: BotEditorModalProps) {
 						) : null}
 
 						{draft.platform === 'qq' ? (
-							<div className="ref-settings-bot-grid">
-								<label className="ref-settings-field">
-									<span>{t('settings.bots.field.appId')}</span>
-									<input
-										type="text"
-										value={draft.qq?.appId ?? ''}
-										onChange={(event) =>
-											onChangeDraft({
-												...draft,
-												qq: { ...(draft.qq ?? {}), appId: event.target.value },
-											})
-										}
-										placeholder="102089000"
-									/>
-								</label>
-								<label className="ref-settings-field">
-									<span>{t('settings.bots.field.clientSecret')}</span>
-									<input
-										type="password"
-										value={draft.qq?.clientSecret ?? ''}
-										onChange={(event) =>
-											onChangeDraft({
-												...draft,
-												qq: { ...(draft.qq ?? {}), clientSecret: event.target.value },
-											})
-										}
-									/>
-								</label>
+							<div className="ref-settings-bot-platform-stack">
+								<div className="ref-settings-bot-grid">
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.field.appId')}</span>
+										<input
+											type="text"
+											value={draft.qq?.appId ?? ''}
+											onChange={(event) =>
+												onChangeDraft({
+													...draft,
+													qq: { ...(draft.qq ?? {}), appId: event.target.value },
+												})
+											}
+											placeholder="102089000"
+										/>
+									</label>
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.field.clientSecret')}</span>
+										<input
+											type="password"
+											value={draft.qq?.clientSecret ?? ''}
+											onChange={(event) =>
+												onChangeDraft({
+													...draft,
+													qq: { ...(draft.qq ?? {}), clientSecret: event.target.value },
+												})
+											}
+										/>
+									</label>
+								</div>
+								<div className="ref-settings-bot-grid">
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.qq.access.c2c.label')}</span>
+										<VoidSelect
+											value={draft.qq?.access?.c2c ?? 'allowlist'}
+											onChange={(next) =>
+												onChangeDraft(patchQqAccess(draft, 'c2c', next as QqAccessMode))
+											}
+											options={qqAccessOptions(t)}
+											ariaLabel={t('settings.bots.qq.access.c2c.label')}
+										/>
+										<p className="ref-settings-field-hint">
+											{t('settings.bots.qq.access.c2c.hint')}
+										</p>
+									</label>
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.qq.access.group.label')}</span>
+										<VoidSelect
+											value={draft.qq?.access?.group ?? 'allowlist'}
+											onChange={(next) =>
+												onChangeDraft(patchQqAccess(draft, 'group', next as QqAccessMode))
+											}
+											options={qqAccessOptions(t)}
+											ariaLabel={t('settings.bots.qq.access.group.label')}
+										/>
+										<p className="ref-settings-field-hint">
+											{t('settings.bots.qq.access.group.hint')}
+										</p>
+									</label>
+								</div>
+								{/* info 角色权限（仅模式 A）：写入 bot_meta.ownerIds/adminIds */}
+								<div className="ref-settings-bot-grid">
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.field.ownerIds')}</span>
+										<input
+											type="text"
+											value={commaTextFromList(draft.qq?.ownerIds)}
+											onChange={(event) =>
+												onChangeDraft({
+													...draft,
+													qq: {
+														...(draft.qq ?? {}),
+														ownerIds: commaListFromText(event.target.value),
+													},
+												})
+											}
+											placeholder={t('settings.bots.placeholder.ownerIds')}
+										/>
+									</label>
+									<label className="ref-settings-field">
+										<span>{t('settings.bots.field.adminIds')}</span>
+										<input
+											type="text"
+											value={commaTextFromList(draft.qq?.adminIds)}
+											onChange={(event) =>
+												onChangeDraft({
+													...draft,
+													qq: {
+														...(draft.qq ?? {}),
+														adminIds: commaListFromText(event.target.value),
+													},
+												})
+											}
+											placeholder={t('settings.bots.placeholder.adminIds')}
+										/>
+									</label>
+									<p className="ref-settings-field-hint">
+										{t('settings.bots.hint.qqCommandRoles')}
+									</p>
+								</div>
 							</div>
 						) : null}
 
@@ -1401,6 +1419,17 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 			return;
 		}
 		const next = cloneIntegration(draft);
+		// info 审批转发开启但无角色时保存前提示，避免转发后无人可处理
+		if (next.platform === 'onebot' && next.onebot?.approvalRelayEnabled === true) {
+			const roleCheck = checkApprovalRelayRoles({
+				enabled: true,
+				ownerIds: next.onebot.ownerIds,
+				adminIds: next.onebot.adminIds,
+			});
+			if (!roleCheck.ok && !window.confirm(t('settings.bots.onebot.field.approvalRolesRequired'))) {
+				return;
+			}
+		}
 		// info 微信账号级互斥提示：同一微信号在两端同时登录会互相挤下线，保存前明确告知
 		if (next.platform === 'wechat' && next.enabled !== false && shell) {
 			const confirmed = window.confirm(t('settings.bots.wechat.mutexConfirm'));

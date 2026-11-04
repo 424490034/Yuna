@@ -23,6 +23,7 @@ import {
   DEFAULT_SHELL_LAYOUT_MODE_KEY,
   readStoredShellLayoutModeFromKey,
 } from './src/features/yuna/components/shell/shellLayoutStorage';
+import { hydrateLocalStore } from './src/features/yuna/utils/localStore';
 
 /**
  * 判定本窗口是否需要在入口引导扩展宿主（只有编辑器窗口需要扩展）。
@@ -61,26 +62,6 @@ import './src/features/yuna/styles/appended.css';
 
 // info 初始化 axios 全局配置（nodeServer /api 基址 + 拦截器）
 setupIdeAxios();
-
-// info 渲染前同步应用初始主题，避免首帧无 data-ui-style/data-color-scheme 导致欢迎页闪暗色：
-// 快照（URL 参数或本地缓存）优先，回落本地配色模式 + 系统深浅色
-const initialThemeSnapshot = readInitialWindowThemeSnapshot(readWindowThemeSearchString(), {
-  prefersDark: readPrefersDark(),
-});
-const initialScheme =
-  initialThemeSnapshot?.effectiveScheme ??
-  resolveEffectiveScheme(readStoredColorMode(), readPrefersDark());
-document.documentElement.setAttribute('data-ui-style', APP_UI_STYLE);
-document.documentElement.setAttribute('data-color-scheme', initialScheme);
-if (initialThemeSnapshot) {
-  applyAppearanceSettingsToDom(initialThemeSnapshot.appearanceSettings, initialThemeSnapshot.effectiveScheme);
-}
-
-// info 开机动画：App 动态导入期间同步挂载（在 monaco 语言包加载前覆盖白屏），App 渲染后两段式淡出
-// info 仅主进程放行的首个 IDE 窗口播放（agent/editor/全能终端/内置浏览器后开的窗口不再重复播放）
-if (shouldPlayBootAnimationOnLaunch()) {
-  mountBootAnimation();
-}
 
 // info 平台标识（win32/darwin/linux），CSS 按平台区分标题栏等样式
 const userAgentData = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData;
@@ -141,6 +122,29 @@ function raceBootStep<T>(step: Promise<T>, label: string, budgetMs = BOOT_STEP_B
 // 使编辑器右键菜单等内置 UI 与全局语言设置一致；注入完成后渲染应用。
 // info 失败显式落盘：void 吞掉的 rejection 会造成零日志静默白屏，catch 后标记并输出到 DOM 便于取证
 void (async () => {
+  // info 偏好水合先行：主进程 electron-store 为唯一真源，主题/布局/搜索等首帧读取依赖该缓存
+  await raceBootStep(hydrateLocalStore(), '偏好存储水合', 8_000);
+
+  // info 渲染前应用初始主题，避免首帧无 data-ui-style/data-color-scheme 导致欢迎页闪暗色：
+  // 快照（URL 参数或主进程偏好缓存）优先，回落配色模式 + 系统深浅色
+  const initialThemeSnapshot = readInitialWindowThemeSnapshot(readWindowThemeSearchString(), {
+    prefersDark: readPrefersDark(),
+  });
+  const initialScheme =
+    initialThemeSnapshot?.effectiveScheme ??
+    resolveEffectiveScheme(readStoredColorMode(), readPrefersDark());
+  document.documentElement.setAttribute('data-ui-style', APP_UI_STYLE);
+  document.documentElement.setAttribute('data-color-scheme', initialScheme);
+  if (initialThemeSnapshot) {
+    applyAppearanceSettingsToDom(initialThemeSnapshot.appearanceSettings, initialThemeSnapshot.effectiveScheme);
+  }
+
+  // info 开机动画：App 动态导入期间挂载（在 monaco 语言包加载前覆盖白屏），App 渲染后两段式淡出
+  // info 仅主进程放行的首个 IDE 窗口播放（agent/editor/全能终端/内置浏览器后开的窗口不再重复播放）
+  if (shouldPlayBootAnimationOnLaunch()) {
+    mountBootAnimation();
+  }
+
   await raceBootStep(initMonacoNls(), 'Monaco 语言包注入');
   // info 扩展宿主引导：只有编辑器窗口需要扩展（agent 主窗口默认 agent 布局，不涉及编辑器）；
   // info initialize 必须早于首个 editor 创建，故「本次启动即为编辑器布局」时在入口 await 引导：

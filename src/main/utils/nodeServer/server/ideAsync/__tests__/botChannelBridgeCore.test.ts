@@ -56,14 +56,21 @@ describe('botToChannelConfig 字段映射', () => {
     expect(meta.model).toBe('model-a');
   });
 
-  it('slack 双 token 映射', () => {
-    const cfg = botToChannelConfig({
-      id: 'bot-2',
-      platform: 'slack',
-      slack: { botToken: 'xoxb-1', appToken: 'xapp-1' },
-    });
-    expect(cfg?.bot_token).toBe('xoxb-1');
-    expect(cfg?.app_token).toBe('xapp-1');
+  it('裁剪后 slack/discord 平台返回 null', () => {
+    expect(
+      botToChannelConfig({
+        id: 'bot-2',
+        platform: 'slack',
+        slack: { botToken: 'xoxb-1', appToken: 'xapp-1' },
+      }),
+    ).toBeNull();
+    expect(
+      botToChannelConfig({
+        id: 'bot-4',
+        platform: 'discord',
+        discord: { botToken: 'dt-1' },
+      }),
+    ).toBeNull();
   });
 
   it('feishu 四字段映射', () => {
@@ -106,16 +113,6 @@ describe('botToChannelConfig 字段映射', () => {
     expect(meta.allowed_user_ids).toEqual(['u-1', 'u-2']);
   });
 
-  it('discord 映射', () => {
-    const cfg = botToChannelConfig({
-      id: 'bot-4',
-      platform: 'discord',
-      discord: { botToken: 'dt-1', allowedChannelIds: ['c1'] },
-    });
-    expect(cfg?.bot_token).toBe('dt-1');
-    expect(cfg?.allowed_channel_ids).toEqual(['c1']);
-  });
-
   it('非法 platform 返回 null', () => {
     expect(botToChannelConfig({ id: 'b', platform: 'dingtalk' })).toBeNull();
     expect(botToChannelConfig({ id: 'b' })).toBeNull();
@@ -147,6 +144,55 @@ describe('botToChannelConfig 字段映射', () => {
     expect(
       botToChannelConfig({ id: 'b', platform: 'qq', qq: { appId: '  ', clientSecret: 's' } }),
     ).toBeNull();
+  });
+
+  it('QQ 三档访问策略映射到 custom.qq_access，且不覆盖 bot_meta', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-qq-access',
+      platform: 'qq',
+      defaultModelId: 'model-a',
+      allowedReplyUserIds: ['u-1'],
+      qq: {
+        appId: '102089000',
+        clientSecret: 'sec-1',
+        allowedChatIds: ['c2c:u1'],
+        access: { c2c: 'open', group: 'disabled' },
+      },
+    });
+    const custom = cfg?.custom as Record<string, string>;
+    // info qq_access 与 bot_meta 共存，后者不被覆盖
+    expect(Object.keys(custom).sort()).toEqual(['bot_meta', 'qq_access']);
+    const meta = JSON.parse(custom.bot_meta) as Record<string, unknown>;
+    expect(meta.model).toBe('model-a');
+    expect(meta.allowed_user_ids).toEqual(['u-1']);
+    const access = JSON.parse(custom.qq_access) as Record<string, string>;
+    expect(access).toEqual({ c2c: 'open', group: 'disabled' });
+    // info 会话白名单语义不变，仍由 allowed_chat_ids 承载
+    expect(cfg?.allowed_chat_ids).toEqual(['c2c:u1']);
+  });
+
+  it('QQ 缺省 access 时映射为 allowlist/allowlist（失败关闭）', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-qq-default',
+      platform: 'qq',
+      qq: { appId: 'a', clientSecret: 's' },
+    });
+    const custom = cfg?.custom as Record<string, string>;
+    expect(JSON.parse(custom.qq_access)).toEqual({ c2c: 'allowlist', group: 'allowlist' });
+  });
+
+  it('QQ 非法 access 档位归一为 allowlist', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-qq-invalid',
+      platform: 'qq',
+      qq: {
+        appId: 'a',
+        clientSecret: 's',
+        access: { c2c: 'everyone', group: 'open' },
+      },
+    });
+    const custom = cfg?.custom as Record<string, string>;
+    expect(JSON.parse(custom.qq_access)).toEqual({ c2c: 'allowlist', group: 'open' });
   });
 
   it('微信凭据映射（扫码换取的 token 与服务地址）', () => {
@@ -329,21 +375,25 @@ describe('syncPlan 差异计划', () => {
   it('混合场景：一新二旧一删一禁', () => {
     const existing = [
       botToChannelConfig(tgBot),
-      botToChannelConfig({ id: 'bot-2', platform: 'discord', discord: { botToken: 'd1' } }),
+      botToChannelConfig({ id: 'bot-2', platform: 'qq', qq: { appId: 'a', clientSecret: 's' } }),
       botToChannelConfig({ id: 'bot-3', platform: 'feishu', feishu: { appId: 'a', appSecret: 's' } }),
     ].filter(Boolean) as Array<Record<string, unknown>>;
     const plan = syncPlan(existing, [
       // bot-1 变更 token → upsert + connect
       { ...tgBot, telegram: { botToken: 'tk-new' } },
       // bot-2 禁用 → upsert + disconnect
-      { id: 'bot-2', platform: 'discord', enabled: false, discord: { botToken: 'd1' } },
+      { id: 'bot-2', platform: 'qq', enabled: false, qq: { appId: 'a', clientSecret: 's' } },
       // bot-4 新增
-      { id: 'bot-4', platform: 'slack', slack: { botToken: 'b', appToken: 'a' } },
+      {
+        id: 'bot-4',
+        platform: 'wechat',
+        wechat: { botToken: 'b', baseUrl: 'https://example.test' },
+      },
       // bot-3 不在 next → delete
     ]);
     expect(plan.upserts).toHaveLength(3); // bot-1 变更 + bot-2 禁用 + bot-4 新增
-    expect(plan.connects).toEqual([keyOf('telegram', 'bot-1'), keyOf('slack', 'bot-4')]);
-    expect(plan.disconnects).toEqual([keyOf('discord', 'bot-2')]);
+    expect(plan.connects).toEqual([keyOf('telegram', 'bot-1'), keyOf('wechat', 'bot-4')]);
+    expect(plan.disconnects).toEqual([keyOf('qq', 'bot-2')]);
     expect(plan.deletes).toEqual([{ channelType: 'feishu', accountId: 'bot-3' }]);
   });
 
@@ -355,6 +405,77 @@ describe('syncPlan 差异计划', () => {
     ]);
     expect(plan.skipped).toBe(2);
     expect(plan.upserts).toHaveLength(1);
+  });
+});
+
+describe('批次2 配置映射', () => {
+  it('onebot 语音/归档/治理/审批字段原样写入 onebot_config', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-ob-batch2',
+      platform: 'onebot',
+      onebot: {
+        enabled: true,
+        voiceInputEnabled: true,
+        voiceOutputEnabled: true,
+        voiceModel: 'speecht5',
+        voiceName: 'af_heart',
+        voiceMaxChars: 120,
+        historyArchiveEnabled: false,
+        historySearchEnabled: true,
+        antiRecallEnabled: false,
+        spamGuardEnabled: true,
+        sensitiveWords: ['坏词'],
+        quietHoursEnabled: true,
+        quietHoursRange: { start: '22:30', end: '07:30', weekdaysOnly: true },
+        quietHoursMode: 'silent',
+        approvalRelayEnabled: true,
+        ownerIds: ['1'],
+        adminIds: ['2'],
+      },
+    });
+    expect(cfg).not.toBeNull();
+    const custom = cfg?.custom as Record<string, string>;
+    const onebot = JSON.parse(custom.onebot_config) as Record<string, unknown>;
+    expect(onebot.voiceInputEnabled).toBe(true);
+    expect(onebot.voiceOutputEnabled).toBe(true);
+    expect(onebot.voiceModel).toBe('speecht5');
+    expect(onebot.voiceName).toBe('af_heart');
+    expect(onebot.voiceMaxChars).toBe(120);
+    expect(onebot.historyArchiveEnabled).toBe(false);
+    expect(onebot.historySearchEnabled).toBe(true);
+    expect(onebot.antiRecallEnabled).toBe(false);
+    expect(onebot.spamGuardEnabled).toBe(true);
+    expect(onebot.sensitiveWords).toEqual(['坏词']);
+    expect(onebot.quietHoursEnabled).toBe(true);
+    expect(onebot.quietHoursRange).toEqual({ start: '22:30', end: '07:30', weekdaysOnly: true });
+    expect(onebot.quietHoursMode).toBe('silent');
+    expect(onebot.approvalRelayEnabled).toBe(true);
+    expect(onebot.ownerIds).toEqual(['1']);
+    expect(onebot.adminIds).toEqual(['2']);
+  });
+
+  it('qq ownerIds/adminIds 写入 bot_meta 且保留既有元数据', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-qq-roles',
+      platform: 'qq',
+      defaultModelId: 'model-a',
+      allowedReplyUserIds: ['u-1'],
+      qq: {
+        appId: 'app',
+        clientSecret: 'secret',
+        ownerIds: ['10001', '10002'],
+        adminIds: ['20001'],
+      },
+    });
+    expect(cfg).not.toBeNull();
+    const custom = cfg?.custom as Record<string, string>;
+    const meta = JSON.parse(custom.bot_meta) as Record<string, unknown>;
+    expect(meta.ownerIds).toEqual(['10001', '10002']);
+    expect(meta.adminIds).toEqual(['20001']);
+    // info 既有元数据不被覆盖
+    expect(meta.model).toBe('model-a');
+    expect(meta.allowed_user_ids).toEqual(['u-1']);
+    expect(JSON.parse(custom.qq_access)).toEqual({ c2c: 'allowlist', group: 'allowlist' });
   });
 });
 

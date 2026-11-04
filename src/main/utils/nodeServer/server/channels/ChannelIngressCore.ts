@@ -76,7 +76,8 @@ function mergeMessages(messages: InboundMessage[]): InboundMessage {
     externalUserId: first.externalUserId,
     senderName: first.senderName,
     parts: messages.flatMap((message) => message.parts),
-    receivedAt: Date.now(),
+    // info 保留批次首条消息的接收时间，延迟统计不因批处理合并而失真
+    receivedAt: first.receivedAt,
     rawMetadata: first.rawMetadata,
   };
 }
@@ -212,6 +213,7 @@ export class ChannelIngressCore {
         userName: message.senderName ?? 'Unknown',
         command: command.command,
         args: command.args,
+        receivedAt: message.receivedAt,
       });
       if (handled) return;
     }

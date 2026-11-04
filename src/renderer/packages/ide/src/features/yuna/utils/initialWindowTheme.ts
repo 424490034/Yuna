@@ -9,6 +9,7 @@ import {
 	type AppColorMode,
 	type EffectiveColorScheme,
 } from '../utils/colorMode';
+import { readLocal, writeLocal } from './localStore';
 
 export const INITIAL_WINDOW_THEME_QUERY_PARAM = 'initialWindowTheme';
 export const INITIAL_WINDOW_THEME_STORAGE_KEY = 'yuna:initial-window-theme-v1';
@@ -46,6 +47,21 @@ export type InitialWindowThemeSnapshot = {
 };
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
+
+/** 主进程偏好存储适配为 StorageLike（保留原 JSON 文本契约） */
+const preferenceStorage: StorageLike = {
+	getItem(key: string): string | null {
+		const value = readLocal<unknown>(key);
+		return value === undefined ? null : JSON.stringify(value);
+	},
+	setItem(key: string, value: string): void {
+		try {
+			writeLocal(key, JSON.parse(value) as unknown);
+		} catch {
+			writeLocal(key, value);
+		}
+	},
+};
 
 export function serializeInitialWindowThemePayload(payload: InitialWindowThemePayload): string {
 	return JSON.stringify({
@@ -87,7 +103,7 @@ export function readInitialWindowThemeSnapshot(
 		const payload =
 			parseInitialWindowThemePayload(params.get(INITIAL_WINDOW_THEME_QUERY_PARAM)) ??
 			readInitialWindowThemePayloadFromStorage(
-				options?.storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined)
+				options?.storage ?? (typeof window !== 'undefined' ? preferenceStorage : undefined)
 			);
 		if (!payload) {
 			return null;
@@ -110,7 +126,7 @@ export function readInitialWindowThemeSnapshot(
 
 export function persistInitialWindowThemeSnapshot(
 	snapshot: InitialWindowThemeSnapshot,
-	storage: StorageLike | undefined = typeof window !== 'undefined' ? window.localStorage : undefined
+	storage: StorageLike | undefined = typeof window !== 'undefined' ? preferenceStorage : undefined
 ): void {
 	if (!storage) {
 		return;

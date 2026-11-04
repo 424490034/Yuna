@@ -7,7 +7,7 @@
 import { planChannelRestore } from '../channelRestoreCore';
 
 /** 已注册适配器工厂的类型集合 */
-const SUPPORTED = new Set(['telegram', 'feishu', 'qq', 'wechat', 'slack', 'discord']);
+const SUPPORTED = new Set(['telegram', 'feishu', 'qq', 'wechat', 'onebot']);
 
 /** 构造一条 SQLite 行 */
 function dbRow(

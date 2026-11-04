@@ -66,20 +66,34 @@ const c02 = ex('W13-C02', exemptPair(EXEMPT_REASON), {
   timeoutMs: 360_000,
   noThread: true,
   async run(ctx) {
-    // info 1) 记录原默认模型
+    // info 1) 记录原默认模型；目标模型固定为被测模型，避免点到配额耗尽的其它模型
     const before = await ctx.rpc.settings('get', {});
     const origModel = String(before?.settings?.defaultModel ?? '');
+    const settingsModels = before?.settings?.models ?? {};
+    const targetModel = String(ctx.testModel || origModel);
+    const targetEntry = (settingsModels.entries ?? []).find((entry) => entry.id === targetModel);
+    const targetName = String(targetEntry?.displayName || targetEntry?.requestName || '');
+    ctx.assertH('H-TARGET-MODEL', !!targetModel && !!targetName, `target=${targetModel} name=${targetName}`);
+    // info 先把默认模型切到另一个 id，保证 UI 切换是真变化（不会实际调用该模型）
+    const preModel = (settingsModels.enabledIds ?? []).find((id) => id !== targetModel) ?? '';
+    if (preModel) {
+      await ctx.rpc.settings('set', { settings: { defaultModel: preModel } });
+    }
     // info 2) 通过窗口事件打开设置页模型分区
     await ctx.cdp.evalJs(
       `window.dispatchEvent(new CustomEvent('yuna-shell:openSettings', { detail: { nav: 'models' } }))`,
     );
-    // info 3) 轮询「设为默认」按钮出现（最多 4 次点击尝试直至默认模型变化）
-    let newModel = origModel;
-    for (let attempt = 0; attempt < 4 && newModel === origModel; attempt += 1) {
-      await sleep(2000);
+    // info 3) 精确点击目标模型卡片的「设为默认」按钮（按 displayName 定位，避免误点耗尽模型）
+    let newModel = preModel;
+    for (let attempt = 0; attempt < 8 && newModel !== targetModel; attempt += 1) {
+      await sleep(1500);
       const clicked = await ctx.cdp.evalJs(`(() => {
-        const btns = document.querySelectorAll('.ref-settings-set-default');
-        const btn = btns[${attempt}] || btns[0];
+        const cards = [...document.querySelectorAll('.ref-settings-user-model-card')];
+        const card = cards.find((item) => {
+          const input = item.querySelector('input');
+          return String(input?.value ?? '').trim() === ${JSON.stringify(targetName)};
+        });
+        const btn = card?.querySelector('.ref-settings-set-default');
         if (!btn) return false;
         btn.scrollIntoView({ block: 'center' });
         btn.click();
@@ -89,11 +103,15 @@ const c02 = ex('W13-C02', exemptPair(EXEMPT_REASON), {
         continue;
       }
       // info 等待设置落盘后读回
-      await sleep(2000);
+      await sleep(1500);
       const mid = await ctx.rpc.settings('get', {});
       newModel = String(mid?.settings?.defaultModel ?? '');
     }
-    ctx.assertH('H-MODEL-SWITCHED', !!newModel && newModel !== origModel, `orig=${origModel} new=${newModel}`);
+    ctx.assertH(
+      'H-MODEL-SWITCHED',
+      !!newModel && newModel === targetModel && newModel !== preModel,
+      `orig=${origModel} pre=${preModel} new=${newModel} target=${targetModel}`,
+    );
     // info 4) 新会话使用新模型发送验证（用例主线程即该新会话，保证消息计数与巡检同源）
     const tid = await ctx.createThread('model-switch');
     ctx.thread = tid;
