@@ -584,19 +584,19 @@ function buildIdeNativeTool(
           return `error: 调试操作（${debugApprovalSummary(params)}）未获用户批准。`;
         }
       }
-      // info 防过期编辑门（与 IDE enforceSeenLines 一致）：edit 校验模型读过当前版本，
+      // info 防过期编辑门（与 IDE enforceSeenLines 一致）：edit/write 校验模型读过当前版本，
       // info 未读过或读到的是旧版（文件被命令/外部修改）时拒绝并指引重读
-      if (proxyTool.name === 'edit' && abs) {
+      if ((proxyTool.name === 'edit' || proxyTool.name === 'write') && abs) {
         try {
           const currentStat = await fs.stat(abs);
           if (currentStat.isFile() && !hasSeenCurrentVersion(abs, currentStat)) {
             return (
               `error: ${relPath} has changed since your last read (or was never read). ` +
-              `Read it first, then retry the edit matching the current content.`
+              `Read it first, then retry the ${proxyTool.name} matching the current content.`
             );
           }
         } catch {
-          // info stat 失败（文件不存在等）交由 worker 原路径给出精确错误
+          // info stat 失败（新文件/归档成员/SQLite 目标等）交由 worker 原路径处理
         }
       }
       // info 写前快照登记（首写为准；失败不阻塞写入，与 IDE 自建 write_file 管线一致）

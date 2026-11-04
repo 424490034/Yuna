@@ -1,5 +1,6 @@
 import { memo, useState } from 'react';
 import type { ToolCallSegment } from '../../utils/agentChatSegments';
+import { summarizeTerminalArgs } from '../../utils/terminalToolSummary';
 import { useI18n } from '../../i18n/I18nContext';
 
 /** 工具名 → 展示图标映射（未命中回退通用扳手图标） */
@@ -64,7 +65,7 @@ function summarizeArgs(name: string, args: Record<string, unknown>): string {
 		case 'run_command':
 			return String(args.command ?? '');
 		case 'terminal':
-			return String(args.label ?? args.command ?? '');
+			return summarizeTerminalArgs(args);
 		case 'ListMcpResourcesTool':
 			return String(args.server ?? '') || '(all servers)';
 		case 'ReadMcpResourceTool':

@@ -6148,6 +6148,7 @@ export async function buildIdeToolSet(
         description:
           'Search file contents across the workspace with a regular expression (ripgrep engine). ' +
           'Case-sensitive by default; ignore-file and exclude filtering always follows the IDE search settings. Results are grouped by file: "*line|text" for hits, " line|text" for context. ' +
+          'Context defaults to 1 line before and 3 after each hit; pass `context` or `before`/`after` to override, and 0 to disable. ' +
           'Use `path` (`;`-separated file/dir/glob targets, each optionally suffixed with `:N-M` line range), `case`, `gitignore`, `skip` (file pagination), and `type`/`glob` filters. ' +
           'Narrow `path` to the owning directory whenever you know it: an unscoped call scans the whole workspace and is the slowest, least precise option. ' +
           'When you cannot name the string yet and only know the behavior, use `find` first. ' +
@@ -6173,6 +6174,27 @@ export async function buildIdeToolSet(
             .string()
             .optional()
             .describe('Additional glob filter (space or comma separated patterns)'),
+          context: z
+            .number()
+            .int()
+            .min(0)
+            .max(20)
+            .optional()
+            .describe('Context lines before and after each match (overrides the 1-before/3-after defaults)'),
+          before: z
+            .number()
+            .int()
+            .min(0)
+            .max(20)
+            .optional()
+            .describe('Context lines before each match (default 1; overrides context)'),
+          after: z
+            .number()
+            .int()
+            .min(0)
+            .max(20)
+            .optional()
+            .describe('Context lines after each match (default 3; overrides context)'),
         }),
       })),
       execute: async (input: {
@@ -6183,6 +6205,9 @@ export async function buildIdeToolSet(
         skip?: number;
         type?: string;
         glob?: string;
+        context?: number;
+        before?: number;
+        after?: number;
       }): Promise<string> => {
         // info URL 作用域先行：path 为内部 URL（ide:// 等）时经 enumerate 展开内容正则检索
         if (input.path && isIdeUrlTarget(input.path.trim())) {
@@ -6275,6 +6300,9 @@ export async function buildIdeToolSet(
               gitignore: input.gitignore,
               type: input.type,
               glob: input.glob,
+              context: input.context,
+              before: input.before,
+              after: input.after,
               literalPaths,
               searchSettings,
             });
@@ -6417,7 +6445,7 @@ export async function buildIdeToolSet(
           'Use it FIRST when you do not know where something lives. Use `grep` for a known literal/regex/symbol and `glob` for file names. ' +
           '`query` is plain language (not a regex); quoted phrases are matched whole. `grep_keywords` adds likely verbatim identifiers (pass [] when unsure). ' +
           '`path` scopes the search to one directory or file (default: workspace root). ' +
-          'Scores are relative lexical relevance for ranking, NOT probabilities: below ~0.4 is weak evidence, so widen the description or use grep before concluding absence. ' +
+          '`max_results` caps returned hit files (default 20, max 50). Scores are relative lexical relevance for ranking, NOT probabilities: below ~0.4 is weak evidence, so widen the description or use grep before concluding absence. ' +
           'Every reported range can be opened directly with `read` using its `:start-end` selector.' +
           renderReferenceRootsHint(referenceRoots),
         inputSchema: z.object({
@@ -6432,18 +6460,27 @@ export async function buildIdeToolSet(
             .string()
             .optional()
             .describe('One directory or file to scope the search to (default: workspace root)'),
+          max_results: z
+            .number()
+            .int()
+            .min(1)
+            .max(50)
+            .optional()
+            .describe('Max returned hit files (default 20, max 50)'),
         }),
       })),
       execute: async (input: {
         query: string;
         grep_keywords?: string[];
         path?: string;
+        max_results?: number;
       }): Promise<string> => {
         const outcome = await runFind({
           root: workspaceRoot,
           query: input.query,
           extraKeywords: input.grep_keywords ?? [],
           searchSettings: readSearchSettingsFromPreferences(),
+          ...(input.max_results ? { maxResults: input.max_results } : {}),
           ...(input.path ? { scopePath: input.path } : {}),
           ...(interaction?.signal ? { signal: interaction.signal } : {}),
         });

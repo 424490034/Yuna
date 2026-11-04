@@ -18,6 +18,7 @@ jest.mock('../subAgentCore', () => ({
 // info 重依赖链切断：logger / 模型工厂 / token 刷新 / 技能 / MCP / LSP / 快照服务
 jest.mock('../../../../logger', () => ({
   aiLogger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+  dynamicLogCreate: jest.fn(() => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() })),
 }));
 jest.mock('../../../core/modelFactory', () => ({
   createLanguageModel: jest.fn(),
@@ -69,6 +70,7 @@ function makeWorkspace(): string {
   mkdirSync(path.join(root, 'src'));
   writeFileSync(path.join(root, 'src', 'application.ts'), 'const needle = 1;\nexport const value = 2;\n');
   writeFileSync(path.join(root, 'src', 'other.ts'), 'export const other = 3;\n');
+  writeFileSync(path.join(root, 'src', 'context.ts'), 'before line\nconst needle = 1;\nafter line\n');
   return root;
 }
 
@@ -109,6 +111,17 @@ describe('buildIdeToolSet — grep/glob 检索接线', () => {
     const out = await getExecute(set, 'grep').execute({ pattern: 'needle', path: 'src/application.ts' });
     expect(out).toContain('*1|const needle = 1;');
     expect(pushSpy).toHaveBeenCalled();
+  });
+
+  it('grep 上下文参数返回命中前后行', async () => {
+    const out = await getExecute(set, 'grep').execute({
+      pattern: 'needle',
+      path: 'src/context.ts',
+      before: 1,
+      after: 1,
+    });
+    expect(out).toContain('before line');
+    expect(out).toContain('after line');
   });
 
   it('grep 无命中文案保持既有口径', async () => {

@@ -30,7 +30,7 @@ describe('能力工具提示词资源', () => {
 
 	it('浏览器条目含动作枚举与顶层参数', () => {
 		const text = readPromptText('tool.browser');
-		for (const action of ['open', 'close', 'run', 'call', 'tabs']) {
+		for (const action of ['open', 'close', 'run', 'call', 'tabs', 'console', 'errors']) {
 			expect(text).toContain(action);
 		}
 		for (const param of [
