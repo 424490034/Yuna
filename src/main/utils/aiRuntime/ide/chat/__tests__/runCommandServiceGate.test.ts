@@ -22,6 +22,7 @@ jest.mock('../subAgentCore', () => ({
 // info 切断重依赖链
 jest.mock('../../../../logger', () => ({
 	aiLogger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+	dynamicLogCreate: jest.fn(() => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() })),
 }));
 jest.mock('../../../core/modelFactory', () => ({
 	createLanguageModel: jest.fn(),

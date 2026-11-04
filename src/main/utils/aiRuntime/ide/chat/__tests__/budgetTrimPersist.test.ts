@@ -9,6 +9,7 @@
 // info ideChatService 顶层引入 LSP/MCP/技能/快照等模块，含 ESM 的 p-queue，jest 无法直接加载
 jest.mock('../../../../logger', () => ({
   aiLogger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+  dynamicLogCreate: jest.fn(() => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() })),
 }));
 jest.mock('../../../core/modelFactory', () => ({
   createLanguageModel: jest.fn(),
