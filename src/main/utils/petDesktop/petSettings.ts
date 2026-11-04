@@ -1,3 +1,5 @@
+import type { PriceMarkupMode } from '../../../shared/ide/petPricing';
+
 /** 峰谷计价模式 */
 export type PeakMode = 'off' | 'multiplier' | 'explicit';
 
@@ -6,8 +8,20 @@ export type PeakHoursSpec = Array<{ start: number; end: number }>;
 
 /** 模型价目（元/百万 token；缓存读与写单价分离） */
 export interface PetModelPrice {
-  /** 模型 id（与 usage 事件 modelId 匹配；前缀匹配支持 provider/ 前缀） */
+  /** 提供商运行时 key（平台目录去掉 ocp- 前缀；与 usage 事件 providerId 同源） */
+  providerId: string;
+  /** 提供商展示名（目录移除后回显用） */
+  providerLabel?: string;
+  /** 归一化模型 id（复合 id 的最后一段；与其他 provider 同名模型可匹配） */
   modelId: string;
+  /** 模型展示名（目录移除后回显用） */
+  modelLabel?: string;
+  /** 是否允许同模型 id 跨 provider 共用该计价 */
+  crossProvider: boolean;
+  /** 加价模式（none=不加价） */
+  markupMode: PriceMarkupMode;
+  /** 加价数值（percent=百分比；multiplier=倍率；fixed=元/百万 token） */
+  markupValue: number;
   /** 输入（缓存未命中）单价 */
   input: number;
   /** 输出单价 */

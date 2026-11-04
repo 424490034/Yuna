@@ -1,32 +1,41 @@
 /**
- * 模型设置页「模型计价」tab：桌宠价目表与峰谷计价配置。
- *
- * 计价数据服务于桌宠用量看板与费用气泡；配置归属模型域（与具体模型对应），
+ * 模型设置页「模型计价」tab：按模型配置单价、加价与单模型峰谷。
  * 读写链：本组件 → /ide/pet-settings/rpc → petSettingsStore。
  */
 
-import { useCallback, useEffect, useState } from 'react';
-import type { PetSettings } from '../../../../../../../../../main/utils/petDesktop/petSettings';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { PetModelPrice, PetSettings } from '../../../../../../../../../main/utils/petDesktop/petSettings';
+import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
 import { useGetPetSettings, useUpdatePetSettings } from '../../../apis/petSettings';
 import { useI18n } from '../../../i18n';
 import { Section, SectionTitle, CardDesc, FieldHint } from '../general/generalPetSection.styles';
-import { GeneralPetPricingFields } from '../general/GeneralPetPricingFields';
-import { GeneralPetPeakFields } from '../general/GeneralPetPeakFields';
+import { ModelPricingGrid } from './ModelPricingGrid';
+import { ModelPricingDrawer } from './ModelPricingDrawer';
 
-/**
- * 模型计价 tab 内容
- */
-export function ModelPricingContent() {
+type Props = {
+	/** 提供商目录（抽屉选择数据源） */
+	modelProviders: UserLlmProvider[];
+	/** 模型条目目录（抽屉选择数据源） */
+	modelEntries: UserModelEntry[];
+};
+
+/** 模型计价 tab 内容 */
+export function ModelPricingContent({ modelProviders, modelEntries }: Props) {
 	const { t } = useI18n();
 	const [settings, setSettings] = useState<PetSettings | null>(null);
 	const [loadFailed, setLoadFailed] = useState(false);
+	const [drawerOpen, setDrawerOpen] = useState(false);
+	const [editingIndex, setEditingIndex] = useState<number | null>(null);
 	const [, getPetSettings] = useGetPetSettings();
 	const [updateResult, updatePetSettings] = useUpdatePetSettings();
 
 	// info 任一 update 请求在途（全局 loading/防重复提交）
 	const saving = updateResult.loading;
+	// info 稳定价目数组引用，避免整页重渲染时回调依赖抖动
+	const pricing = useMemo(() => settings?.pricing ?? [], [settings?.pricing]);
+	const editing = editingIndex != null ? pricing[editingIndex] ?? null : null;
 
-	// info 挂载时读取设置快照回显
+	// info 挂载时读取设置快照回填
 	useEffect(() => {
 		let cancelled = false;
 		getPetSettings()
@@ -51,23 +60,71 @@ export function ModelPricingContent() {
 		};
 	}, [getPetSettings]);
 
-	/** 更新字段补丁（即改即存；请求期间防重复提交；fieldKey 供子组件 loading 粒度，本面板用全局 saving） */
-	const persistField = useCallback(
-		(patch: Partial<PetSettings>, _fieldKey: string) => {
+	/** 保存整张价目表（请求期间防重复提交；成功后回填快照并关闭抽屉） */
+	const savePricing = useCallback(
+		async (next: PetModelPrice[]) => {
 			if (saving) {
 				return;
 			}
-			updatePetSettings({ data: { action: 'update', patch } })
-				.then((response) => {
-					if (response.data?.ok && response.data.settings?.settings) {
-						setSettings(response.data.settings.settings);
-					}
-				})
-				.catch(() => undefined)
-				.finally(() => undefined);
+			try {
+				const response = await updatePetSettings({ data: { action: 'update', patch: { pricing: next } } });
+				if (response.data?.ok && response.data.settings?.settings) {
+					setSettings(response.data.settings.settings);
+					setDrawerOpen(false);
+					setEditingIndex(null);
+				}
+			} catch {
+				/* 失败保留抽屉，用户可重试 */
+			}
 		},
-		[saving, updatePetSettings],
+		[saving, updatePetSettings]
 	);
+
+	/** 新建入口 */
+	const handleAdd = useCallback(() => {
+		setEditingIndex(null);
+		setDrawerOpen(true);
+	}, []);
+
+	/** 编辑入口 */
+	const handleEdit = useCallback((index: number) => {
+		setEditingIndex(index);
+		setDrawerOpen(true);
+	}, []);
+
+	/** 提交抽屉：同 provider+模型已存在时覆盖，否则追加 */
+	const handleSubmit = useCallback(
+		(price: PetModelPrice) => {
+			const next = [...pricing];
+			const duplicateIndex = next.findIndex(
+				(item) => item.providerId === price.providerId && item.modelId === price.modelId
+			);
+			if (editingIndex != null) {
+				next.splice(editingIndex, 1);
+				const after = next.findIndex(
+					(item) => item.providerId === price.providerId && item.modelId === price.modelId
+				);
+				if (after >= 0) {
+					next.splice(after, 1);
+				}
+				next.splice(editingIndex, 0, price);
+			} else if (duplicateIndex >= 0) {
+				next.splice(duplicateIndex, 1, price);
+			} else {
+				next.push(price);
+			}
+			void savePricing(next);
+		},
+		[pricing, editingIndex, savePricing]
+	);
+
+	/** 删除当前编辑项 */
+	const handleDelete = useCallback(() => {
+		if (editingIndex == null) {
+			return;
+		}
+		void savePricing(pricing.filter((_, index) => index !== editingIndex));
+	}, [editingIndex, pricing, savePricing]);
 
 	// info 设置未加载完成前仅渲染骨架区块，避免空值抖动
 	if (!settings) {
@@ -83,10 +140,17 @@ export function ModelPricingContent() {
 		<Section className="ref-model-pricing-section">
 			<SectionTitle>{t('settings.models.pricingTitle')}</SectionTitle>
 			<CardDesc>{t('settings.models.pricingLead')}</CardDesc>
-
-			<GeneralPetPricingFields settings={settings} saving={saving} persistField={persistField} />
-
-			<GeneralPetPeakFields settings={settings} saving={saving} persistField={persistField} />
+			<ModelPricingGrid pricing={pricing} onAdd={handleAdd} onEdit={handleEdit} />
+			<ModelPricingDrawer
+				open={drawerOpen}
+				initial={editing}
+				providers={modelProviders}
+				entries={modelEntries}
+				saving={saving}
+				onCancel={() => setDrawerOpen(false)}
+				onSubmit={handleSubmit}
+				onDelete={editingIndex != null ? handleDelete : undefined}
+			/>
 		</Section>
 	);
 }

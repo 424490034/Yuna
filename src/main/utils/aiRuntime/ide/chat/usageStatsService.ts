@@ -35,6 +35,8 @@ import {
 export interface IdeUsageEvent {
   at: number;
   modelId: string;
+  /** 运行时 provider key（与模型计价配置的 providerId 同源；旧事件可缺省） */
+  providerId?: string;
   /** 会话线程 id（逐会话缓存效果聚合键；warm 事件为 cache-warm 目的标记） */
   threadId?: string;
   input?: number;

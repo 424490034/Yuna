@@ -23,6 +23,7 @@ const SETTINGS_NAV_WHITELIST = new Set([
   'tools',
   'diagnostics',
   'scheduler',
+  'persona',
 ]);
 
 /** 旧导航 id → 新一级导航（重定向期兼容历史调用方，映射口径与渲染层重定向表一致） */

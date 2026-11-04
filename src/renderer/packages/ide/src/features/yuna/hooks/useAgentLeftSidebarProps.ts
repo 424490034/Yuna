@@ -51,7 +51,7 @@ export function useAgentLeftSidebarProps(p: UseAgentLeftSidebarPropsParams): Age
 	}, [p]);
 
 	const openPluginSettings = useCallback(() => {
-		p.openSettingsPage('ecosystem');
+		p.openSettingsPage('marketplace');
 	}, [p]);
 
 	const openGeneralSettings = useCallback(() => {
@@ -59,7 +59,7 @@ export function useAgentLeftSidebarProps(p: UseAgentLeftSidebarPropsParams): Age
 	}, [p]);
 
 	const openSkillsSettings = useCallback(() => {
-		p.openSettingsPage('ecosystem');
+		p.openSettingsPage('marketplace');
 	}, [p]);
 
 	const openUniversalTerminal = useCallback(() => {

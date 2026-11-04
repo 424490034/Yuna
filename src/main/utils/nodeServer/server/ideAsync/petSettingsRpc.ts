@@ -14,6 +14,11 @@ import type {
 } from '../../../petDesktop/petSettings';
 import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
 import { pushPetSettingsSnapshot } from '../../../petDesktop/petIdeEventBridge';
+import {
+  isPriceMarkupMode,
+  normalizeModelKey,
+  normalizeProviderKey,
+} from '../../../../../shared/ide/petPricing';
 
 /** 桌宠设置数值字段边界（与 petSettingsStore clamp 边界一致） */
 const PET_SETTING_NUMBER_BOUNDS = {
@@ -107,22 +112,35 @@ function pickPricing(patch: Record<string, unknown>): Partial<PetSettings> {
   if (!Array.isArray(value)) {
     return {};
   }
-  // info 每条仅收基础四桶 + 可选峰谷字段（peak 四桶/独立倍数/独立时段），未知字段剔除
+  // info 每条收 provider/模型/跨 provider/加价 + 基础四桶 + 可选峰谷字段，未知字段剔除
   const pricing: PetModelPrice[] = [];
   for (const item of value) {
     const rec = item as Record<string, unknown>;
-    const modelId = typeof rec?.modelId === 'string' ? rec.modelId.trim() : '';
-    if (!modelId) {
+    const providerId =
+      typeof rec?.providerId === 'string' ? normalizeProviderKey(rec.providerId) : '';
+    const modelId = typeof rec?.modelId === 'string' ? normalizeModelKey(rec.modelId) : '';
+    if (!providerId || !modelId) {
       continue;
     }
-    /** 条目（基础四桶） */
+    /** 条目（基础四桶 + 新计价口径） */
     const entry: PetModelPrice = {
+      providerId,
       modelId,
+      crossProvider: rec.crossProvider !== false,
+      markupMode: isPriceMarkupMode(rec.markupMode) ? rec.markupMode : 'none',
+      markupValue: pickPriceNumber(rec.markupValue),
       input: pickPriceNumber(rec.input),
       output: pickPriceNumber(rec.output),
       cacheRead: pickPriceNumber(rec.cacheRead),
       cacheWrite: pickPriceNumber(rec.cacheWrite),
     };
+    // info 展示名可选字段（目录移除后仍可回显）
+    if (typeof rec.providerLabel === 'string' && rec.providerLabel.trim()) {
+      entry.providerLabel = rec.providerLabel.trim();
+    }
+    if (typeof rec.modelLabel === 'string' && rec.modelLabel.trim()) {
+      entry.modelLabel = rec.modelLabel.trim();
+    }
     /** 可选数值字段提取（存在才写入） */
     const opt = (key: string): number | undefined => {
       const v = (rec as Record<string, unknown>)[key];

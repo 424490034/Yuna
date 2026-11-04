@@ -7,6 +7,11 @@ import type {
   PetSettingsSnapshot,
 } from './petSettings';
 import { DEFAULT_PEAK_HOURS } from './petSettings';
+import {
+  isPriceMarkupMode,
+  normalizeModelKey,
+  normalizeProviderKey,
+} from '../../../shared/ide/petPricing';
 
 /** 桌宠设置存储 schema */
 interface PetSettingsStoreSchema {
@@ -111,18 +116,31 @@ const normalizePricing = (raw: unknown): PetModelPrice[] => {
   const result: PetModelPrice[] = [];
   for (const item of raw) {
     const rec = item as Record<string, unknown>;
-    const modelId = typeof rec?.modelId === 'string' ? rec.modelId.trim() : '';
-    if (!modelId) {
+    // info 新口径必须带 providerId：旧版仅 modelId 的存量条目在读取时自然清空
+    const providerId = typeof rec?.providerId === 'string' ? normalizeProviderKey(rec.providerId) : '';
+    const modelId = typeof rec?.modelId === 'string' ? normalizeModelKey(rec.modelId) : '';
+    if (!providerId || !modelId) {
       continue;
     }
-    /** 条目（基础四桶） */
+    /** 条目（基础四桶 + provider/跨 provider/加价） */
     const entry: PetModelPrice = {
+      providerId,
       modelId,
+      crossProvider: rec.crossProvider !== false,
+      markupMode: isPriceMarkupMode(rec.markupMode) ? rec.markupMode : 'none',
+      markupValue: num(rec.markupValue),
       input: num(rec.input),
       output: num(rec.output),
       cacheRead: num(rec.cacheRead),
       cacheWrite: num(rec.cacheWrite),
     };
+    // info 展示名可选字段（目录移除后仍可回显）
+    if (typeof rec.providerLabel === 'string' && rec.providerLabel.trim()) {
+      entry.providerLabel = rec.providerLabel.trim();
+    }
+    if (typeof rec.modelLabel === 'string' && rec.modelLabel.trim()) {
+      entry.modelLabel = rec.modelLabel.trim();
+    }
     // info 可选字段：双套价/独立倍数/独立时段（存在即写入）
     const peakInput = numOpt(rec.peakInput);
     if (peakInput !== undefined) {

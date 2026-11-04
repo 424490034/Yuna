@@ -9,6 +9,7 @@ import { AgentsSettingsPanel } from './agents/AgentsSettingsPanel';
 import { SearchSettingsPanel } from './search/SearchSettingsPanel';
 import { ToolsSettingsPanel } from './tools/ToolsSettingsPanel';
 import { PetSettingsPanel } from './pet/PetSettingsPanel';
+import { PersonaSettingsPanel } from './persona/PersonaSettingsPanel';
 import { SettingsPanelSkeleton } from './SettingsPanelSkeleton';
 
 // info 兼容导出：历史调用方从本文件导入 SettingsNavId / ALL_SETTINGS_NAV_IDS / SettingsPageProps
@@ -45,6 +46,7 @@ const NAV_TITLE_KEY: Record<SettingsNavId, string> = {
 	ecosystem: 'settings.title.ecosystem',
 	tools: 'settings.title.tools',
 	pet: 'settings.title.pet',
+	persona: 'settings.title.persona',
 	diagnostics: 'settings.title.diagnostics',
 };
 
@@ -179,6 +181,16 @@ function IconPawNav({ className }: { className?: string }) {
 	);
 }
 
+/** 人设导航图标（人物轮廓） */
+function IconPersonaNav({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<circle cx="12" cy="8" r="3.4" />
+			<path d="M5 20c0-3.4 3.1-6 7-6s7 2.6 7 6" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
 /** 返回图标 */
 function IconBack({ className }: { className?: string }) {
 	return (
@@ -209,6 +221,8 @@ function navIcon(id: SettingsNavId) {
 			return <IconTerminalNav />;
 		case 'pet':
 			return <IconPawNav />;
+		case 'persona':
+			return <IconPersonaNav />;
 		default:
 			return <IconSlidersNav />;
 	}
@@ -589,6 +603,8 @@ export function SettingsPage({
 							) : null}
 
 							{nav === 'pet' ? <PetSettingsPanel /> : null}
+
+							{nav === 'persona' ? <PersonaSettingsPanel shell={shell} /> : null}
 
 							{nav === 'diagnostics' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>

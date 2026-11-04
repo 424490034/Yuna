@@ -10040,6 +10040,7 @@ export async function buildIdeToolSet(
               let subGateArmedRound = false;
               let subGateModelIdRound: string | undefined;
               let subGateVendorIdRound: string | undefined;
+              let subGateProviderKeyRound: string | undefined;
               // info 本轮是否已入账（防 try 成功收口与 catch 补账双计）
               let subRoundAccounted = false;
               // info 本轮步级用量实时累计源（onStepFinish 写入；stream 中途失败时 roundSteps 不可用的兜底数据源）
@@ -10085,6 +10086,7 @@ export async function buildIdeToolSet(
               subGateArmedRound = subGateArmed;
               subGateModelIdRound = resolution.config.modelId;
               subGateVendorIdRound = resolution.config.vendorId;
+              subGateProviderKeyRound = resolution.config.providerKey;
               // info 成本闸轮前判定（子代理轮共享父线程门）：预算耗尽即拒付本轮子代理轮
               if (subGateArmed) {
                 const subGateRefusal = costGateStore.judge(threadId, subGateBudgets, Date.now());
@@ -10740,6 +10742,7 @@ export async function buildIdeToolSet(
                   recordUsageEvent({
                     at: Date.now(),
                     modelId: resolution.config.modelId,
+                    providerId: resolution.config.providerKey,
                     threadId,
                     purpose: 'subagent',
                     input: subGateUsage.inputTokens,
@@ -10949,6 +10952,7 @@ export async function buildIdeToolSet(
                   recordUsageEvent({
                     at: Date.now(),
                     modelId: subGateModelIdRound,
+                    providerId: subGateProviderKeyRound,
                     threadId,
                     purpose: 'subagent',
                     input: subErrGateUsage.inputTokens,
@@ -15997,6 +16001,7 @@ export async function runIdeChatTurn(
     recordUsageEvent({
       at: Date.now(),
       modelId: resolution.config.modelId,
+      providerId: resolution.config.providerKey,
       threadId,
       purpose: 'turn-error',
       input: turnErrorUsage.inputTokens,
@@ -17799,6 +17804,7 @@ export async function runIdeChatTurn(
             recordUsageEvent({
               at: Date.now(),
               modelId: resolution.config.modelId,
+              providerId: resolution.config.providerKey,
               threadId,
               purpose: 'cache-warm',
               input: replayUsage.inputTokens,
@@ -19492,6 +19498,7 @@ export async function runIdeChatTurn(
       recordUsageEvent({
         at: Date.now(),
         modelId: resolution.config.modelId,
+        providerId: resolution.config.providerKey,
         // info 线程 id（逐会话缓存效果聚合键）；purpose=turn 轮次请求
         threadId,
         purpose: 'turn',

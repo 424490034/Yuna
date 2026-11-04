@@ -5,7 +5,12 @@ import type {
   PetModelPrice,
   PetSettings,
 } from './petSettings';
-import { CN_STATUTORY_HOLIDAYS, CN_STATUTORY_WORKDAYS } from './petSettings';
+import { DEFAULT_PEAK_HOURS, CN_STATUTORY_HOLIDAYS, CN_STATUTORY_WORKDAYS } from './petSettings';
+import {
+  applyPriceMarkup,
+  normalizeModelKey,
+  normalizeProviderKey,
+} from '../../../shared/ide/petPricing';
 
 /** 峰谷判定上下文（从 PetSettings 提取的峰谷配置切片） */
 export interface PeakPricingContext {
@@ -139,41 +144,69 @@ export const isBeijingPeakWith = (atMs: number, ctx: PeakPricingContext): boolea
 /** 求和工具（null/undefined 视为 0） */
 const sum = (value: number | undefined): number => (value ?? 0);
 
-/** 按模型 id 查价目（精确优先，其次 provider/ 前缀匹配） */
+/**
+ * 按模型 id 查价目：
+ * 1. 归一化模型 id 精确匹配；跨 provider 开关关闭时还要求 provider 相同；
+ * 2. 兼容历史命名空间前缀（价目 id 以 `/` 结尾，如 `deepseek/`）。
+ */
 export function findModelPrice(
   modelId: string,
   pricing: PetModelPrice[],
+  providerId?: string,
 ): PetModelPrice | null {
-  const exact = pricing.find((p) => p.modelId === modelId);
+  const modelKey = normalizeModelKey(modelId);
+  const providerKey = providerId ? normalizeProviderKey(providerId) : '';
+  /** 跨 provider 关闭时要求 provider 一致；事件缺 provider 时不做硬性拦截 */
+  const providerMatches = (price: PetModelPrice): boolean =>
+    price.crossProvider !== false ||
+    !providerKey ||
+    normalizeProviderKey(price.providerId) === providerKey;
+  const exact = pricing.find(
+    (price) => normalizeModelKey(price.modelId) === modelKey && providerMatches(price),
+  );
   if (exact) {
     return exact;
   }
-  return pricing.find((p) => modelId.startsWith(`${p.modelId}`)) ?? null;
+  return (
+    pricing.find(
+      (price) =>
+        price.modelId.endsWith('/') &&
+        modelId.startsWith(price.modelId) &&
+        providerMatches(price),
+    ) ?? null
+  );
 }
 
 /** 单事件高峰单价解析：模型 peakMode 覆盖全局模式；双套价 > 独立倍数 > 全局倍数；非高峰/关闭返回 null（按空闲价） */
+/** 判定某价目在给定时刻是否处于高峰（只读单模型峰谷配置，不再使用全局峰谷） */
+const isPeakForPrice = (
+  price: PetModelPrice,
+  atMs: number,
+  ctx: PeakPricingContext,
+): boolean => {
+  const mode: PeakMode = price.peakMode ?? 'off';
+  if (mode === 'off') {
+    return false;
+  }
+  const hoursSpec: PeakHoursSpec = price.peakHours ?? DEFAULT_PEAK_HOURS;
+  const { h, day, dayKey } = beijingFields(atMs);
+  const isWeekend = day === 0 || day === 6;
+  const onHoliday = ctx.holidays.includes(dayKey);
+  const onMakeupWorkday = isWeekend && ctx.workdays.includes(dayKey);
+  return !onHoliday && (!isWeekend || onMakeupWorkday) && hourInSpec(h, hoursSpec);
+};
+
+/** 单事件高峰单价解析：仅使用模型自身峰谷配置；非高峰/关闭返回 null（按基础价） */
 const resolvePeakPrice = (
   price: PetModelPrice,
   atMs: number,
   ctx: PeakPricingContext,
 ): { input: number; output: number; cacheRead: number; cacheWrite: number } | null => {
-  // info 模型级 peakMode 优先级最高：设置后完全覆盖全局模式
-  const mode: PeakMode = price.peakMode ?? ctx.mode;
-  if (mode === 'off') {
+  if (!isPeakForPrice(price, atMs, ctx)) {
     return null;
   }
-  // info 独立时段：模型配置了 peakHours 时按其判定高峰（判定仍走节假日/周末规则）
-  const hoursSpec: PeakHoursSpec = price.peakHours ?? ctx.globalHours;
-  const { h, day, dayKey } = beijingFields(atMs);
-  const isWeekend = day === 0 || day === 6;
-  const onHoliday = ctx.holidays.includes(dayKey);
-  const onMakeupWorkday = isWeekend && ctx.workdays.includes(dayKey);
-  const inPeak =
-    !onHoliday && (!isWeekend || onMakeupWorkday) && hourInSpec(h, hoursSpec);
-  if (!inPeak) {
-    return null;
-  }
-  // info 双套价模式：模型录了任一 peak 桶价即按双套价（未录桶回退空闲价）
+  const mode: PeakMode = price.peakMode ?? 'off';
+  // info 双套价模式：模型录了任一 peak 桶价即按双套价（未录桶回退基础价）
   const hasExplicit =
     mode === 'explicit' ||
     (price.peakInput ?? 0) > 0 ||
@@ -188,11 +221,9 @@ const resolvePeakPrice = (
       cacheWrite: price.peakCacheWrite ?? price.cacheWrite,
     };
   }
-  // info 倍率模式：模型独立倍数 > 全局倍数
+  // info 倍率模式：只使用模型独立倍数（缺省 1 不改变基础价）
   const multiplier =
-    price.peakMultiplier && price.peakMultiplier > 0
-      ? price.peakMultiplier
-      : ctx.globalMultiplier;
+    price.peakMultiplier && price.peakMultiplier > 0 ? price.peakMultiplier : 1;
   return {
     input: price.input * multiplier,
     output: price.output * multiplier,
@@ -207,17 +238,24 @@ export function computeEventCostCny(
   pricing: PetModelPrice[],
   ctx?: PeakPricingContext,
 ): EventCostCny {
-  const price = findModelPrice(event.modelId, pricing);
+  const price = findModelPrice(event.modelId, pricing, event.providerId);
   if (!price) {
     return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
   }
   // info 峰谷上下文缺省时按全空闲价（兼容旧调用）
   const active = ctx ? resolvePeakPrice(price, event.at, ctx) : null;
-  const unit = active ?? {
+  const baseUnit = active ?? {
     input: price.input,
     output: price.output,
     cacheRead: price.cacheRead,
     cacheWrite: price.cacheWrite,
+  };
+  // info 先算峰谷价，再按模型加价配置统一加价
+  const unit = {
+    input: applyPriceMarkup(baseUnit.input, price.markupMode, price.markupValue),
+    output: applyPriceMarkup(baseUnit.output, price.markupMode, price.markupValue),
+    cacheRead: applyPriceMarkup(baseUnit.cacheRead, price.markupMode, price.markupValue),
+    cacheWrite: applyPriceMarkup(baseUnit.cacheWrite, price.markupMode, price.markupValue),
   };
   // info 单价口径：元/百万 token
   const M = 1_000_000;
@@ -305,9 +343,16 @@ export function aggregateUsageByHour(
         cacheRead: 0,
         cacheWrite: 0,
         total: 0,
-        peak: ctx ? (isBeijingPeakWith(e.at, ctx) ? 1 : 0) : 0,
+        peak: 0,
       };
       map.set(h, bucket);
+    }
+    // info 高峰标记按事件所属模型的单模型峰谷配置判定
+    if (ctx) {
+      const price = findModelPrice(e.modelId, pricing, e.providerId);
+      if (price && isPeakForPrice(price, e.at, ctx)) {
+        bucket.peak = 1;
+      }
     }
     bucket.inputTokens += sum(e.input);
     bucket.outputTokens += sum(e.output);

@@ -94,7 +94,10 @@ export function ModelsSettingsPanel(props: ModelsSettingsPanelProps) {
 			</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'modelPricing'}>
 			<Suspense fallback={<SettingsPanelSkeleton />}>
-				<ModelPricingContent />
+				<ModelPricingContent
+					modelProviders={props.modelProviders}
+					modelEntries={props.modelEntries}
+				/>
 			</Suspense>
 		</SettingsTabBody>
 		<SettingsTabBody hidden={tab !== 'plan'}>

@@ -77,7 +77,6 @@ export function AgentsSettingsPanel(props: AgentsSettingsPanelProps) {
 					<SettingsAgentBehaviorPanel
 						value={props.agentCustomization}
 						onChange={props.onChangeAgentCustomization}
-						shell={props.shell}
 						workspaceOpen={props.workspaceOpen}
 						modelEntries={props.modelEntries}
 						modelProviders={props.modelProviders}

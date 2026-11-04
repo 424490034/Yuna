@@ -10,9 +10,6 @@ import { I18nProvider } from '../../../i18n';
 import { SettingsAgentBehaviorPanel } from '../SettingsAgentBehaviorPanel';
 import { defaultAgentCustomization, type AgentCustomization } from '../../../types/agentSettingsTypes';
 
-/** 无 shell（行为档位卡不渲染，不影响执行卡断言） */
-const NO_SHELL: NonNullable<Window['yunaShell']> | null = null;
-
 /** 受控宿主：托管 AgentCustomization state，模拟设置页受控写入 */
 function ControlledHost({ initial }: { initial: AgentCustomization }) {
 	const [value, setValue] = React.useState<AgentCustomization>(initial);
@@ -20,7 +17,6 @@ function ControlledHost({ initial }: { initial: AgentCustomization }) {
 		<SettingsAgentBehaviorPanel
 			value={value}
 			onChange={setValue}
-			shell={NO_SHELL}
 			workspaceOpen={false}
 		/>
 	);
@@ -97,6 +93,13 @@ describe('AB7 blob 外置设置卡', () => {
 		const ttl = screen.getByLabelText(new RegExp('引用保留窗口（小时）')) as HTMLInputElement;
 		fireEvent.change(ttl, { target: { value: '-1' } });
 		expect(ttl.value).toBe('168');
+	});
+});
+
+describe('行为档位迁移', () => {
+	it('执行与安全页不再渲染行为档位卡', () => {
+		renderHost();
+		expect(screen.queryByText('行为档位')).not.toBeInTheDocument();
 	});
 });
 
