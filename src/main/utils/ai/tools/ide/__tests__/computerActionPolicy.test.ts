@@ -47,6 +47,21 @@ describe('isReadOnlyComputerAction', () => {
     ).toBe(true);
   });
 
+  it('桌面根 display 解析与 zoom 放行', () => {
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'display', args: ['active'] }],
+      }),
+    ).toBe(true);
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'zoom', args: [{ x: 0, y: 0, width: 10, height: 10 }] }],
+      }),
+    ).toBe(true);
+  });
+
   it('输入类方法链需审批', () => {
     expect(
       isReadOnlyComputerAction({
@@ -100,6 +115,18 @@ describe('isReadOnlyComputerAction', () => {
       isReadOnlyComputerAction({
         action: 'call',
         chain: [{ method: 'display', args: [0] }, { method: 'type', args: ['hi'] }],
+      }),
+    ).toBe(false);
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'display', args: [0] }, { method: 'holdKeys', args: [['shift'], { duration: 10 }] }],
+      }),
+    ).toBe(false);
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'display', args: [0] }, { method: 'holdMouse', args: [10, 20, { duration: 10 }] }],
       }),
     ).toBe(false);
   });
