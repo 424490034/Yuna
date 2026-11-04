@@ -23,6 +23,8 @@ import {
   wrapRuntimeRequestBody,
   wrapRuntimeStream,
 } from '../compat/providerCompatRuntime';
+// info 字段兼容轴：端点不支持 reasoning 参数时省略 reasoning_effort
+import { shouldOmitReasoningEffort } from '../compat/requestCompatPolicyCore';
 import {
   createHttpTraceFetch,
   customFetch,
@@ -626,7 +628,12 @@ export function createNativeLanguageModel(
         })(),
       );
       const reasoningEffort = resolveReasoningEffort(options, config);
-      if (reasoningEffort && config.capabilities?.supportsReasoning !== false) {
+      // info 字段兼容轴：端点声明不接受 reasoning 参数时整体省略（历史行为不变）
+      if (
+        reasoningEffort &&
+        config.capabilities?.supportsReasoning !== false &&
+        !shouldOmitReasoningEffort(config.capabilities)
+      ) {
         body.reasoning_effort = reasoningEffort;
       }
 
@@ -716,7 +723,12 @@ export function createNativeLanguageModel(
         })(),
       );
       const reasoningEffort = resolveReasoningEffort(options, config);
-      if (reasoningEffort && config.capabilities?.supportsReasoning !== false) {
+      // info 字段兼容轴：端点声明不接受 reasoning 参数时整体省略（历史行为不变）
+      if (
+        reasoningEffort &&
+        config.capabilities?.supportsReasoning !== false &&
+        !shouldOmitReasoningEffort(config.capabilities)
+      ) {
         body.reasoning_effort = reasoningEffort;
       }
 

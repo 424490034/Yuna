@@ -7,9 +7,14 @@ import type {
 import type { ModelCapabilities } from './types';
 // info 非视觉模型丢弃图片时统一追加省略占位，避免模型误以为用户没有发图
 import { joinTextWithImagePlaceholder } from './visionGuardCore';
-// info 字段兼容轴：端点级采样参数门控 + 输出上限预算
+// info 字段兼容轴：端点级采样参数门控 + 输出上限预算 + 工具 strict / system 合并 / tool_choice 门控
 import {
+  applyToolStrictMode,
+  mergeSystemMessages,
   resolveOutputTokenBudget,
+  resolveToolChoiceDecision,
+  resolveToolStrictMode,
+  shouldMergeSystemMessages,
   shouldOmitSamplingParams,
 } from '../compat/requestCompatPolicyCore';
 // info 历史工具调用规范化（跨供应商重放 400 防护）
@@ -637,22 +642,31 @@ export function buildChatCompletionsBody(
   historyEncoding?: { dialectId: DialectId },
 ): Record<string, unknown> {
   // info 先解析工具定义：消息投影需据此判定是否强制回传历史思考（DeepSeek 带 tools 时强校验）
-  const tools = toOpenAiTools(options.tools);
+  // info 字段兼容轴 strict 门控：all_strict 注入｜none 剥离｜mixed 保留原声明；未声明轴时逐位不变
+  const tools = applyToolStrictMode(
+    toOpenAiTools(options.tools),
+    resolveToolStrictMode(capabilities),
+  );
   // info in-band 历史编码仅在无原生工具能力时启用（能力位单一判定源，supportsTools=true 原生路径零变化）
   const inlineDialect =
     historyEncoding && shouldStripNativeTools(capabilities) ? historyEncoding.dialectId : undefined;
+  // info 消息投影：历史工具调用规范化 + 出站凭证脱敏后转为 OpenAI 消息
+  const projectedMessages = toOpenAiMessages(
+    // info 历史工具调用规范化（跨供应商重放 400 防护）+ 出站凭证脱敏（config 开关）
+    redactTextPartsInPrompt(sanitizeToolCallHistory(options.prompt), credentialRedaction),
+    {
+      capabilities,
+      hasTools: tools.length > 0,
+      modelId,
+      ...(inlineDialect ? { historyDialect: inlineDialect } : {}),
+    },
+  );
   const body: Record<string, unknown> = {
     model: modelId,
-    messages: toOpenAiMessages(
-      // info 历史工具调用规范化（跨供应商重放 400 防护）+ 出站凭证脱敏（config 开关）
-      redactTextPartsInPrompt(sanitizeToolCallHistory(options.prompt), credentialRedaction),
-      {
-        capabilities,
-        hasTools: tools.length > 0,
-        modelId,
-        ...(inlineDialect ? { historyDialect: inlineDialect } : {}),
-      },
-    ),
+    // info 字段兼容轴 system 合并：端点只接受单条 system 时归并到首条，未声明轴时数组逐位不变
+    messages: shouldMergeSystemMessages(capabilities)
+      ? mergeSystemMessages(projectedMessages)
+      : projectedMessages,
     stream,
   };
 
@@ -692,8 +706,13 @@ export function buildChatCompletionsBody(
       }
     }
     // info 此前默认 required 会强制模型每轮必须调用工具，导致无需工具的场景也被迫选工具
-    if (!body.tool_choice) {
-      body.tool_choice = 'auto';
+    const requestedChoice: unknown = body.tool_choice === undefined ? 'auto' : body.tool_choice;
+    // info 字段兼容轴门控：端点拒绝 tool_choice 时整体省略（tools 保留）；拒绝强制形态时降级 auto
+    const toolChoiceDecision = resolveToolChoiceDecision(requestedChoice, capabilities);
+    if (toolChoiceDecision.kind === 'set' && toolChoiceDecision.value !== undefined) {
+      body.tool_choice = toolChoiceDecision.value;
+    } else {
+      delete body.tool_choice;
     }
   }
 
