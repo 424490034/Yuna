@@ -2,16 +2,6 @@
 import { PublicNodeIPCServerUrl } from '../../consts/publicRouter';
 import { channelWebhookHandler } from '../../server/channels';
 
-// info Discord webhook 处理
-const discordWebhook = async (params: {
-  requestBody: { body: unknown };
-}): Promise<{ success: boolean; error?: string }> => {
-  return channelWebhookHandler({
-    channelType: 'discord',
-    rawBody: params.requestBody.body,
-  });
-};
-
 // info Telegram webhook 处理
 const telegramWebhook = async (params: {
   requestBody: { body: unknown };
@@ -33,7 +23,6 @@ const feishuWebhook = async (params: {
 };
 
 export default {
-  [PublicNodeIPCServerUrl.ChannelDiscordWebhook]: discordWebhook,
   [PublicNodeIPCServerUrl.ChannelTelegramWebhook]: telegramWebhook,
   [PublicNodeIPCServerUrl.ChannelFeishuWebhook]: feishuWebhook,
 };

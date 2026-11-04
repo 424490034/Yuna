@@ -56,14 +56,21 @@ describe('botToChannelConfig 字段映射', () => {
     expect(meta.model).toBe('model-a');
   });
 
-  it('slack 双 token 映射', () => {
-    const cfg = botToChannelConfig({
-      id: 'bot-2',
-      platform: 'slack',
-      slack: { botToken: 'xoxb-1', appToken: 'xapp-1' },
-    });
-    expect(cfg?.bot_token).toBe('xoxb-1');
-    expect(cfg?.app_token).toBe('xapp-1');
+  it('裁剪后 slack/discord 平台返回 null', () => {
+    expect(
+      botToChannelConfig({
+        id: 'bot-2',
+        platform: 'slack',
+        slack: { botToken: 'xoxb-1', appToken: 'xapp-1' },
+      }),
+    ).toBeNull();
+    expect(
+      botToChannelConfig({
+        id: 'bot-4',
+        platform: 'discord',
+        discord: { botToken: 'dt-1' },
+      }),
+    ).toBeNull();
   });
 
   it('feishu 四字段映射', () => {
@@ -104,16 +111,6 @@ describe('botToChannelConfig 字段映射', () => {
     expect(meta.defaultWorkspaceRoot).toBe('D:/work/main');
     expect(meta.workspaceRoots).toEqual(['D:/work/main', 'D:/work/api']);
     expect(meta.allowed_user_ids).toEqual(['u-1', 'u-2']);
-  });
-
-  it('discord 映射', () => {
-    const cfg = botToChannelConfig({
-      id: 'bot-4',
-      platform: 'discord',
-      discord: { botToken: 'dt-1', allowedChannelIds: ['c1'] },
-    });
-    expect(cfg?.bot_token).toBe('dt-1');
-    expect(cfg?.allowed_channel_ids).toEqual(['c1']);
   });
 
   it('非法 platform 返回 null', () => {
@@ -378,21 +375,25 @@ describe('syncPlan 差异计划', () => {
   it('混合场景：一新二旧一删一禁', () => {
     const existing = [
       botToChannelConfig(tgBot),
-      botToChannelConfig({ id: 'bot-2', platform: 'discord', discord: { botToken: 'd1' } }),
+      botToChannelConfig({ id: 'bot-2', platform: 'qq', qq: { appId: 'a', clientSecret: 's' } }),
       botToChannelConfig({ id: 'bot-3', platform: 'feishu', feishu: { appId: 'a', appSecret: 's' } }),
     ].filter(Boolean) as Array<Record<string, unknown>>;
     const plan = syncPlan(existing, [
       // bot-1 变更 token → upsert + connect
       { ...tgBot, telegram: { botToken: 'tk-new' } },
       // bot-2 禁用 → upsert + disconnect
-      { id: 'bot-2', platform: 'discord', enabled: false, discord: { botToken: 'd1' } },
+      { id: 'bot-2', platform: 'qq', enabled: false, qq: { appId: 'a', clientSecret: 's' } },
       // bot-4 新增
-      { id: 'bot-4', platform: 'slack', slack: { botToken: 'b', appToken: 'a' } },
+      {
+        id: 'bot-4',
+        platform: 'wechat',
+        wechat: { botToken: 'b', baseUrl: 'https://example.test' },
+      },
       // bot-3 不在 next → delete
     ]);
     expect(plan.upserts).toHaveLength(3); // bot-1 变更 + bot-2 禁用 + bot-4 新增
-    expect(plan.connects).toEqual([keyOf('telegram', 'bot-1'), keyOf('slack', 'bot-4')]);
-    expect(plan.disconnects).toEqual([keyOf('discord', 'bot-2')]);
+    expect(plan.connects).toEqual([keyOf('telegram', 'bot-1'), keyOf('wechat', 'bot-4')]);
+    expect(plan.disconnects).toEqual([keyOf('qq', 'bot-2')]);
     expect(plan.deletes).toEqual([{ channelType: 'feishu', accountId: 'bot-3' }]);
   });
 

@@ -62,16 +62,13 @@ describe('ChannelConfigSchema Latin-1 credential guard', () => {
     expect(accepts(wechat)).toBe(true);
   });
 
-  it('拒绝 Slack app_token 含中文', () => {
-    const slack = { channelType: 'slack', accountId: 'acc-5', bot_token: 'b', app_token: 'a' };
-    expect(accepts({ ...slack, app_token: '未设置' })).toBe(false);
-    expect(accepts(slack)).toBe(true);
-  });
-
-  it('拒绝 Discord bot_token 含中文', () => {
-    const discord = { channelType: 'discord', accountId: 'acc-6', bot_token: 'tok' };
-    expect(accepts({ ...discord, bot_token: '未填写' })).toBe(false);
-    expect(accepts(discord)).toBe(true);
+  it('裁剪后不再接受 Slack/Discord 渠道配置', () => {
+    expect(
+      accepts({ channelType: 'slack', accountId: 'acc-5', bot_token: 'b' }),
+    ).toBe(false);
+    expect(
+      accepts({ channelType: 'discord', accountId: 'acc-6', bot_token: 'tok' }),
+    ).toBe(false);
   });
 
   it('仍然允许 name 等展示字段含中文（名称不进请求头）', () => {

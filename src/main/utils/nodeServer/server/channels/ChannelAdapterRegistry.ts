@@ -8,13 +8,11 @@ import type {
   InboundMessage,
 } from './types';
 // info 渠道适配器实现
-import { DiscordAdapter } from './discord/DiscordAdapter';
 import { TelegramAdapter } from './telegram/TelegramAdapter';
 import { FeishuAdapter } from './feishu/FeishuAdapter';
 import { WechatBotAdapter } from './wechat/WechatBotAdapter';
 import { QqAdapter } from './qq/QqAdapter';
 import { OneBotAdapter } from './qq/OneBotAdapter';
-import { SlackAdapter } from './slack/SlackAdapter';
 import { store } from '../../store/basicsModel';
 import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
@@ -228,7 +226,6 @@ class ChannelAdapterRegistry {
       app_secret: config.app_secret || '',
       verification_token: config.verification_token || '',
       encrypt_key: config.encrypt_key || '',
-      app_token: config.app_token || '',
       client_secret: config.client_secret || '',
       base_url: config.base_url || '',
     };
@@ -242,12 +239,10 @@ class ChannelAdapterRegistry {
   // info 初始化：加载持久化配置
   async init(): Promise<void> {
     // info 注册四个渠道适配器工厂
-    this.registerAdapterFactory('discord', () => new DiscordAdapter());
     this.registerAdapterFactory('telegram', () => new TelegramAdapter());
     this.registerAdapterFactory('feishu', () => new FeishuAdapter());
     this.registerAdapterFactory('wechat', () => new WechatBotAdapter());
     this.registerAdapterFactory('qq', () => new QqAdapter());
-    this.registerAdapterFactory('slack', () => new SlackAdapter());
     this.registerAdapterFactory('onebot', () => new OneBotAdapter());
 
     // info 设置入站处理器 — 将渠道消息路由到线程单轮执行器

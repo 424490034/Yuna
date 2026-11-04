@@ -1,16 +1,14 @@
 /**
  * botChannelBridgeCore — Bot 集成配置 → Channels 渠道配置转换核心（洋葱圈纯函数，无 IO）
- * 基准：Design Doc §四 字段映射表；支持 feishu/telegram/discord/slack/qq/wechat/onebot 七平台
+ * 基准：Design Doc §四 字段映射表；支持 feishu/telegram/qq/wechat/onebot 五平台
  */
 
 /** 支持的平台白名单 */
-const SUPPORTED = new Set(['feishu', 'telegram', 'discord', 'slack', 'qq', 'wechat', 'onebot']);
+const SUPPORTED = new Set(['feishu', 'telegram', 'qq', 'wechat', 'onebot']);
 
 /** 平台必填凭据字段（缺失即转换失败） */
 const REQUIRED_FIELDS: Record<string, string[]> = {
   telegram: ['bot_token'],
-  slack: ['bot_token', 'app_token'],
-  discord: ['bot_token'],
   feishu: ['app_id', 'app_secret'],
   qq: ['app_id', 'client_secret'],
   wechat: ['bot_token', 'base_url'],
@@ -21,8 +19,6 @@ const REQUIRED_FIELDS: Record<string, string[]> = {
 const CHAT_WHITELIST_FIELD: Record<string, string> = {
   telegram: 'allowed_chat_ids',
   feishu: 'allowed_chat_ids',
-  discord: 'allowed_channel_ids',
-  slack: 'allowed_channel_ids',
   qq: 'allowed_chat_ids',
   wechat: 'allowed_chat_ids',
 };
@@ -88,7 +84,6 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
 
   const platformCfg = obj(src[platform]);
   const botToken = str(platformCfg.botToken);
-  const appToken = str(platformCfg.appToken);
   const appId = str(platformCfg.appId);
   const appSecret = str(platformCfg.appSecret);
 
@@ -109,14 +104,6 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
     case 'telegram':
       cfg.bot_token = botToken;
       cfg.require_mention_in_groups = platformCfg.requireMentionInGroups === true;
-      break;
-    case 'slack':
-      cfg.bot_token = botToken;
-      cfg.app_token = appToken;
-      break;
-    case 'discord':
-      cfg.bot_token = botToken;
-      cfg.require_mention_in_guilds = platformCfg.requireMentionInGuilds === true;
       break;
     case 'feishu':
       cfg.app_id = appId;

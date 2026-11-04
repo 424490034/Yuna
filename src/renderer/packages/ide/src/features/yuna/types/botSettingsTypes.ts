@@ -2,27 +2,13 @@ import type { AgentSkill } from '../types/agentSettingsTypes';
 
 export type BotComposerMode = 'agent' | 'ask' | 'plan' | 'team';
 
-export type BotPlatform = 'feishu' | 'telegram' | 'discord' | 'slack' | 'qq' | 'wechat' | 'onebot';
+export type BotPlatform = 'feishu' | 'telegram' | 'qq' | 'wechat' | 'onebot';
 
 export type TelegramBotConfig = {
 	botToken?: string;
 	proxyUrl?: string;
 	allowedChatIds?: string[];
 	requireMentionInGroups?: boolean;
-};
-
-export type SlackBotConfig = {
-	botToken?: string;
-	appToken?: string;
-	proxyUrl?: string;
-	allowedChannelIds?: string[];
-};
-
-export type DiscordBotConfig = {
-	botToken?: string;
-	proxyUrl?: string;
-	allowedChannelIds?: string[];
-	requireMentionInGuilds?: boolean;
 };
 
 export type FeishuBotConfig = {
@@ -163,12 +149,10 @@ export type BotIntegrationConfig = {
 	systemPrompt?: string;
 	skills?: AgentSkill[];
 	telegram?: TelegramBotConfig;
-	slack?: SlackBotConfig;
-	discord?: DiscordBotConfig;
 	feishu?: FeishuBotConfig;
 	qq?: QqBotConfig;
 	wechat?: WechatBotConfig;
-	/** OneBot 桥接配置（platform='onebot' 时的平台字段，与 telegram/slack 等同构） */
+	/** OneBot 桥接配置（platform='onebot' 时的平台字段，与 telegram/feishu 等同构） */
 	onebot?: OneBotBridgeConfig;
 };
 
@@ -189,13 +173,6 @@ export function createEmptyBotIntegration(): BotIntegrationConfig {
 		telegram: {
 			requireMentionInGroups: true,
 			allowedChatIds: [],
-		},
-		slack: {
-			allowedChannelIds: [],
-		},
-		discord: {
-			allowedChannelIds: [],
-			requireMentionInGuilds: true,
 		},
 		feishu: {
 			allowedChatIds: [],

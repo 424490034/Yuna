@@ -67,8 +67,6 @@ const PERMISSION_MODE_LABEL: Record<string, string> = {
 
 const PLATFORM_META: Record<BotPlatform, { accent: string }> = {
 	telegram: { accent: 'var(--void-bot-brand-telegram)' },
-	slack: { accent: 'var(--void-bot-brand-slack)' },
-	discord: { accent: 'var(--void-bot-brand-discord)' },
 	feishu: { accent: 'var(--void-bot-brand-feishu)' },
 	qq: { accent: 'var(--void-bot-brand-qq)' },
 	wechat: { accent: 'var(--void-bot-brand-wechat)' },
@@ -86,30 +84,6 @@ function IconTelegram({ className }: { className?: string }) {
 		<svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
 			<path
 				d="M21.9 4.6 18.9 19c-.2 1-.8 1.2-1.7.8l-4.6-3.4-2.2 2.1c-.3.3-.5.5-.9.5l.3-4.6L18.3 6c.4-.3-.1-.5-.6-.2L7.3 12.4l-4.5-1.4c-1-.3-1-1 .2-1.4L20.6 3.4c.8-.3 1.5.2 1.3 1.2Z"
-				fill="currentColor"
-			/>
-		</svg>
-	);
-}
-
-/** Slack 平台矢量图标 */
-function IconSlack({ className }: { className?: string }) {
-	return (
-		<svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
-			<path
-				d="M9.1 2.5a1.9 1.9 0 0 0 0 3.8h1.9V4.4a1.9 1.9 0 0 0-1.9-1.9Zm0 5H4.4a1.9 1.9 0 1 0 0 3.8h4.7a1.9 1.9 0 1 0 0-3.8ZM21.5 9.4a1.9 1.9 0 0 0-3.8 0v1.9h1.9a1.9 1.9 0 0 0 1.9-1.9Zm-5 0V4.7a1.9 1.9 0 1 0-3.8 0v4.7a1.9 1.9 0 1 0 3.8 0ZM14.9 21.5a1.9 1.9 0 0 0 0-3.8H13v1.9a1.9 1.9 0 0 0 1.9 1.9Zm0-5h4.7a1.9 1.9 0 1 0 0-3.8h-4.7a1.9 1.9 0 1 0 0 3.8ZM2.5 14.6a1.9 1.9 0 0 0 3.8 0v-1.9H4.4a1.9 1.9 0 0 0-1.9 1.9Zm5 0v4.7a1.9 1.9 0 1 0 3.8 0v-4.7a1.9 1.9 0 1 0-3.8 0Z"
-				fill="currentColor"
-			/>
-		</svg>
-	);
-}
-
-/** Discord 平台矢量图标 */
-function IconDiscord({ className }: { className?: string }) {
-	return (
-		<svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
-			<path
-				d="M19.3 5.3A16.9 16.9 0 0 0 15.1 4l-.2.4c1.5.4 2.9 1 4.1 1.9a13.7 13.7 0 0 0-11.9 0c1.2-.9 2.6-1.5 4.1-1.9L11 4a16.9 16.9 0 0 0-4.2 1.3C4.1 9.2 3.4 13 3.7 16.7A17 17 0 0 0 8.9 20l1.1-1.8c-.9-.3-1.8-.8-2.5-1.4l.6-.4a12.2 12.2 0 0 0 10.5 0l.6.4c-.8.6-1.6 1-2.5 1.4L18 20a17 17 0 0 0 5.2-3.3c.4-4.3-.7-8-3.9-11.4ZM9.7 14.6c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Zm6.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Z"
 				fill="currentColor"
 			/>
 		</svg>
@@ -155,8 +129,6 @@ function IconWechat({ className }: { className?: string }) {
 /** 各平台对应的矢量图标组件 */
 const platformIconByPlatform: Record<BotPlatform, (props: { className?: string }) => ReactElement> = {
 	telegram: IconTelegram,
-	slack: IconSlack,
-	discord: IconDiscord,
 	feishu: IconFeishu,
 	qq: IconQq,
 	wechat: IconWechat,
@@ -205,10 +177,6 @@ function platformProxyValue(item: BotIntegrationConfig): string {
 	switch (item.platform) {
 		case 'telegram':
 			return item.telegram?.proxyUrl ?? '';
-		case 'slack':
-			return item.slack?.proxyUrl ?? '';
-		case 'discord':
-			return item.discord?.proxyUrl ?? '';
 		case 'feishu':
 			return item.feishu?.proxyUrl ?? '';
 		case 'qq':
@@ -224,10 +192,6 @@ function patchPlatformProxy(item: BotIntegrationConfig, proxyUrl: string): BotIn
 	switch (item.platform) {
 		case 'telegram':
 			return { ...item, telegram: { ...(item.telegram ?? {}), proxyUrl } };
-		case 'slack':
-			return { ...item, slack: { ...(item.slack ?? {}), proxyUrl } };
-		case 'discord':
-			return { ...item, discord: { ...(item.discord ?? {}), proxyUrl } };
 		case 'feishu':
 			return { ...item, feishu: { ...(item.feishu ?? {}), proxyUrl } };
 		case 'qq':
@@ -302,8 +266,6 @@ function ensurePlatformShape(item: BotIntegrationConfig, platform: BotPlatform):
 		allowedReplyUserIds: item.allowedReplyUserIds ?? [],
 		skills: (item.skills ?? []).map((skill) => ({ ...skill })),
 		telegram: item.telegram ?? { requireMentionInGroups: true, allowedChatIds: [] },
-		slack: item.slack ?? { allowedChannelIds: [] },
-		discord: item.discord ?? { allowedChannelIds: [], requireMentionInGuilds: true },
 		feishu: item.feishu
 			? {
 					...item.feishu,
@@ -337,9 +299,6 @@ function ensurePlatformShape(item: BotIntegrationConfig, platform: BotPlatform):
 	if (platform === 'telegram' && next.telegram?.requireMentionInGroups === undefined) {
 		next.telegram = { ...(next.telegram ?? {}), requireMentionInGroups: true };
 	}
-	if (platform === 'discord' && next.discord?.requireMentionInGuilds === undefined) {
-		next.discord = { ...(next.discord ?? {}), requireMentionInGuilds: true };
-	}
 	return next;
 }
 
@@ -351,8 +310,6 @@ function cloneIntegration(item: BotIntegrationConfig): BotIntegrationConfig {
 			allowedReplyUserIds: [...(item.allowedReplyUserIds ?? [])],
 			skills: (item.skills ?? []).map((skill) => ({ ...skill })),
 			telegram: item.telegram ? { ...item.telegram, allowedChatIds: [...(item.telegram.allowedChatIds ?? [])] } : undefined,
-			slack: item.slack ? { ...item.slack, allowedChannelIds: [...(item.slack.allowedChannelIds ?? [])] } : undefined,
-			discord: item.discord ? { ...item.discord, allowedChannelIds: [...(item.discord.allowedChannelIds ?? [])] } : undefined,
 			feishu: item.feishu
 				? {
 						...item.feishu,
@@ -893,16 +850,10 @@ function BotEditorModal(props: BotEditorModalProps) {
 								<textarea
 									value={textFromLines(draft.allowedReplyChatIds)}
 									onChange={(event) => patchDraft({ allowedReplyChatIds: linesFromText(event.target.value) })}
-									placeholder={
-										draft.platform === 'discord' || draft.platform === 'slack'
-											? t('settings.bots.placeholder.allowedChatChannel')
-											: t('settings.bots.placeholder.allowedChatGroup')
-									}
+									placeholder={t('settings.bots.placeholder.allowedChatGroup')}
 								/>
 								<p className="ref-settings-field-hint">
-									{draft.platform === 'discord' || draft.platform === 'slack'
-										? t('settings.bots.hint.allowedChatChannel')
-										: t('settings.bots.hint.allowedChatGroup')}
+									{t('settings.bots.hint.allowedChatGroup')}
 								</p>
 							</label>
 							<label className="ref-settings-field">
@@ -976,71 +927,6 @@ function BotEditorModal(props: BotEditorModalProps) {
 										</button>
 									</div>
 								</div>
-							</div>
-						) : null}
-
-						{draft.platform === 'slack' ? (
-							<div className="ref-settings-bot-grid">
-								<label className="ref-settings-field">
-									<span>{t('settings.bots.field.botToken')}</span>
-									<input
-										type="password"
-										value={draft.slack?.botToken ?? ''}
-										onChange={(event) =>
-											onChangeDraft({
-												...draft,
-												slack: { ...(draft.slack ?? {}), botToken: event.target.value },
-											})
-										}
-										placeholder="xoxb-..."
-									/>
-								</label>
-								<label className="ref-settings-field">
-									<span>{t('settings.bots.field.appToken')}</span>
-									<input
-										type="password"
-										value={draft.slack?.appToken ?? ''}
-										onChange={(event) =>
-											onChangeDraft({
-												...draft,
-												slack: { ...(draft.slack ?? {}), appToken: event.target.value },
-											})
-										}
-										placeholder="xapp-..."
-									/>
-								</label>
-							</div>
-						) : null}
-
-						{draft.platform === 'discord' ? (
-							<div className="ref-settings-bot-grid">
-								<label className="ref-settings-field">
-									<span>{t('settings.bots.field.botToken')}</span>
-									<input
-										type="password"
-										value={draft.discord?.botToken ?? ''}
-										onChange={(event) =>
-											onChangeDraft({
-												...draft,
-												discord: { ...(draft.discord ?? {}), botToken: event.target.value },
-											})
-										}
-										placeholder="Bot token"
-									/>
-								</label>
-								<label className="ref-settings-bot-inline-check">
-									<input
-										type="checkbox"
-										checked={draft.discord?.requireMentionInGuilds !== false}
-										onChange={(event) =>
-											onChangeDraft({
-												...draft,
-												discord: { ...(draft.discord ?? {}), requireMentionInGuilds: event.target.checked },
-											})
-										}
-									/>
-									<span>{t('settings.bots.discord.requireMention')}</span>
-								</label>
 							</div>
 						) : null}
 
