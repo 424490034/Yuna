@@ -84,7 +84,7 @@ jest.mock('../../../../ai/tools/ide/IdeToolWorkerClient', () => ({
   }),
 }));
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -167,6 +167,41 @@ describe('buildIdeToolSet — 能力工具门控', () => {
     const output = await tool.execute({ action: 'capabilities' });
     expect(output.value).toEqual([{ type: 'text', text: 'worker-ok' }]);
     expect((mockWorkerCalls[0] as { tool: string }).tool).toBe('computer');
+  });
+
+  it('电脑截图临时路径复制进工作区并改写为可读路径', async () => {
+    mockCapabilitySettings.computerEnabled = true;
+    const shotDir = mkdtempSync(path.join(tmpdir(), 'yuna-shot-outside-'));
+    const shotPath = path.join(shotDir, 'omp-computer-1.png');
+    writeFileSync(shotPath, Buffer.from([1, 2, 3]));
+    mockWorkerCallImpl = async () => ({
+      content: [{ type: 'text', text: `screenshot desktop 1×1 → ${shotPath}` }],
+      details: {
+        screenshots: [{ path: shotPath, width: 1, height: 1, target: 'desktop' }],
+      },
+    });
+    try {
+      const set = await buildSet(workspaceRoot);
+      const tool = set['computer'] as {
+        execute: (input: unknown) => Promise<{ type: string; value: Array<{ type: string; text?: string }> }>;
+      };
+      const output = await tool.execute({ action: 'capabilities' });
+      const dest = path.join(
+        workspaceRoot,
+        '.yuna',
+        'computer-captures',
+        'thread-capability',
+        'omp-computer-1.png'
+      );
+      const text = output.value
+        .filter((block) => block.type === 'text')
+        .map((block) => block.text ?? '')
+        .join('\n');
+      expect(text).toContain(dest);
+      expect(existsSync(dest)).toBe(true);
+    } finally {
+      rmSync(shotDir, { recursive: true, force: true });
+    }
   });
 
   it('无工作区会话同样注册能力工具', async () => {
@@ -322,6 +357,20 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
     )) as Record<string, unknown>;
     expect(set['playwright']).toBeUndefined();
     expect(set['browser_control']).toBeDefined();
+  });
+
+  it('Edge 窗口 + 全局外置引擎：仍强制内置 browser_control，不注册外置 browser', async () => {
+    mockCapabilitySettings.browserEngine = 'external';
+    mockWindowKindById.set('win-test', 'edgeBrowser');
+    const set = (await buildIdeToolSet(
+      workspaceRoot,
+      'thread-capability',
+      makeInteraction('none'),
+    )) as Record<string, unknown>;
+    expect(set['browser_control']).toBeDefined();
+    expect(set['browserCapture']).toBeDefined();
+    expect(set['playwright']).toBeUndefined();
+    expect(set['browser']).toBeUndefined();
   });
 
   it('Edge 窗口已关闭：线程来源登记仍走 Edge 分流并诚实报错（不回落内置浏览器）', async () => {

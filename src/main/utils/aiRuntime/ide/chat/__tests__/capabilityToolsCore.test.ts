@@ -25,6 +25,15 @@ describe('capabilityToolsCore', () => {
     expect(plan.computerTool).toBe(false);
   });
 
+  it('Edge 窗口强制内置引擎，即使全局为外置', () => {
+    const plan = resolveCapabilityToolPlan(
+      { browserEngine: 'external', computerEnabled: true },
+      { forceBuiltinBrowser: true }
+    );
+    expect(plan.browserTool).toBe(false);
+    expect(plan.computerTool).toBe(true);
+  });
+
   it('电脑操作开关独立生效', () => {
     const plan = resolveCapabilityToolPlan({
       browserEngine: 'builtin',
