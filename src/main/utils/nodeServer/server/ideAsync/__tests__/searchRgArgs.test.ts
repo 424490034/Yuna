@@ -267,6 +267,12 @@ describe('buildRgArgs', () => {
 		expect(args[args.indexOf('--after-context') + 1]).toBe('3');
 	});
 
+	it('上下文前后可分别指定，优先于 contextLines', () => {
+		const args = buildRgArgs({ ...base, contextLines: 9, contextBefore: 1, contextAfter: 2 });
+		expect(args[args.indexOf('--before-context') + 1]).toBe('1');
+		expect(args[args.indexOf('--after-context') + 1]).toBe('2');
+	});
+
 	it('多行查询含换行时开启 --multiline 并转义为正则', () => {
 		const args = buildRgArgs({ ...base, query: 'a\nb' });
 		expect(args).toContain('--multiline');

@@ -33,7 +33,7 @@ describe('browserCapabilityTool', () => {
     const actions = (
       BROWSER_CAPABILITY_PARAMETERS.properties as Record<string, { enum?: string[] }>
     ).action;
-    expect(actions.enum).toEqual(['open', 'close', 'run', 'call', 'tabs']);
+    expect(actions.enum).toEqual(['open', 'close', 'run', 'call', 'tabs', 'console', 'errors']);
   });
 
   it('参数 schema 不含上游未支持的动作', () => {
@@ -45,6 +45,69 @@ describe('browserCapabilityTool', () => {
 
   it('参数 schema 必填动作', () => {
     expect(BROWSER_CAPABILITY_PARAMETERS.required).toEqual(['action']);
+  });
+
+  it('console 动作翻译为上游 call 链并携带捕获选项', async () => {
+    const calls: unknown[] = [];
+    const factory: BrowserPreludeFactory = () => ({
+      name: 'browser',
+      invoke: async (params) => {
+        calls.push(params);
+        return { content: [] };
+      },
+    });
+    const tool = createBrowserCapabilityTool(makeSession(), factory);
+    await tool.invoke({
+      action: 'console',
+      name: 'docs',
+      level: 'warn',
+      since: 12,
+      limit: 5,
+      clear: false,
+      timeout: 9,
+    });
+    expect(calls[0]).toEqual({
+      name: 'docs',
+      timeout: 9,
+      action: 'call',
+      chain: [
+        {
+          method: 'console',
+          args: [{ level: 'warn', since: 12, limit: 5, clear: false }],
+        },
+      ],
+    });
+  });
+
+  it('errors 动作无捕获选项时以空参数调用上游方法', async () => {
+    const calls: unknown[] = [];
+    const factory: BrowserPreludeFactory = () => ({
+      name: 'browser',
+      invoke: async (params) => {
+        calls.push(params);
+        return { content: [] };
+      },
+    });
+    const tool = createBrowserCapabilityTool(makeSession(), factory);
+    await tool.invoke({ action: 'errors' });
+    expect(calls[0]).toEqual({
+      action: 'call',
+      chain: [{ method: 'errors', args: [] }],
+    });
+  });
+
+  it('open 动作保持原样透传上游', async () => {
+    const calls: unknown[] = [];
+    const factory: BrowserPreludeFactory = () => ({
+      name: 'browser',
+      invoke: async (params) => {
+        calls.push(params);
+        return { content: [] };
+      },
+    });
+    const tool = createBrowserCapabilityTool(makeSession(), factory);
+    await tool.invoke({ action: 'open', url: 'https://example.com' });
+    expect(calls[0]).toEqual({ action: 'open', url: 'https://example.com' });
   });
 
   it('宿主动作结果经转译后产出内容块', async () => {

@@ -88,6 +88,20 @@ describe('agentChatSegments 工具名规范化', () => {
 		expect(text).toContain('git status');
 	});
 
+	it('terminal write 完成后渲染「已运行」并带 data 中的命令正文', () => {
+		const segs = segmentsFromClosedToolRound(
+			'terminal',
+			JSON.stringify({ action: 'write', session_id: 'abcdef123456', data: 'echo hi\r' }),
+			'hi',
+			true,
+			t
+		);
+		const activity = segs.find((s) => s.type === 'activity');
+		const text = activity && 'text' in activity ? activity.text : '';
+		expect(text).toContain('已运行');
+		expect(text).toContain('echo hi');
+	});
+
 	it('整段生产形态 content：小写工具不再产出裸名活动行', () => {
 		const content = [
 			closedRound('read_file', { relPath: 'a.ts' }, '   1|x'),

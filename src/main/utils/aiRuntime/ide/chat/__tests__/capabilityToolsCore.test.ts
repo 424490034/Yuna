@@ -64,6 +64,11 @@ describe('capabilityToolsCore', () => {
     expect(isReadOnlyCapabilityCall('browser', { action: 'tabs' })).toBe(true);
   });
 
+  it('外置浏览器控制台与错误读取为只读', () => {
+    expect(isReadOnlyCapabilityCall('browser', { action: 'console' })).toBe(true);
+    expect(isReadOnlyCapabilityCall('browser', { action: 'errors' })).toBe(true);
+  });
+
   it('外置浏览器其余动作均为执行类', () => {
     for (const action of ['open', 'close', 'run', 'call']) {
       expect(isReadOnlyCapabilityCall('browser', { action })).toBe(false);

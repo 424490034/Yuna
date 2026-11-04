@@ -9,14 +9,15 @@
 export const BROWSER_CAPABILITY_DESCRIPTION = [
   'Control an external browser instance (a separate browser window, independent from the IDE built-in browser).',
   'Actions: open (open a URL in a named tab), close (close one tab or all), call (invoke a tab method chain),',
-  'run (execute a script in the page), tabs (list open tabs).',
+  'run (execute a script in the page), tabs (list open tabs), console (read captured page console messages),',
+  'errors (read uncaught exceptions and failed requests).',
   'The browser window is visible on the user desktop; the user may watch and take over at any time.',
   'Prefer reading page content over guessing: use call with the text/html/ariaSnapshot methods to inspect a page',
   'before interacting with it.',
 ].join(' ');
 
 /** 外置浏览器动作枚举（与能力执行面动作集合严格一致） */
-export const BROWSER_CAPABILITY_ACTIONS = ['open', 'close', 'run', 'call', 'tabs'] as const;
+export const BROWSER_CAPABILITY_ACTIONS = ['open', 'close', 'run', 'call', 'tabs', 'console', 'errors'] as const;
 
 /** 外置浏览器参数 wire schema */
 export const BROWSER_CAPABILITY_PARAMETERS: Record<string, unknown> = {
@@ -109,6 +110,23 @@ export const BROWSER_CAPABILITY_PARAMETERS: Record<string, unknown> = {
         },
         required: ['method', 'args'],
       },
+    },
+    level: {
+      type: 'string',
+      enum: ['log', 'info', 'warn', 'error', 'debug'],
+      description: 'Only return console entries at this level (action=console).',
+    },
+    since: {
+      type: 'number',
+      description: 'Return entries captured after this sequence cursor (action=console/errors).',
+    },
+    limit: {
+      type: 'number',
+      description: 'Maximum number of entries to return (action=console/errors).',
+    },
+    clear: {
+      type: 'boolean',
+      description: 'Clear the capture buffer after reading (action=console/errors).',
     },
     code: { type: 'string', description: 'Script source to run in the page (action=run).' },
     fn: { type: 'string', description: 'Function body to run in the page (action=run).' },

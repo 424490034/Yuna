@@ -16,6 +16,8 @@ Actions (action):
 - run: execute a script in the page (code or fn, optional args).
 - call: invoke a method chain on the tab (chain).
 - tabs: list the managed tabs. This is the only read-only action; every other action asks the user first.
+- console: read captured page console messages (level, since, limit, clear).
+- errors: read captured uncaught exceptions and failed requests (since, limit, clear).
 
 Top level parameters:
 - name: tab name, defaults to "main".
@@ -36,6 +38,8 @@ Top level parameters:
 - persist: keep the tab alive across turns instead of releasing it when idle.
 - code, fn, args: script source, function body and arguments for run.
 - chain: method chain for call. Each step is { method, args } and at most two steps (one handle hop).
+- level, since, limit, clear: console/errors capture filters. level is one of log, info, warn, error, debug;
+  since is a sequence cursor; limit caps returned entries; clear empties the capture buffer after reading.
 - timeout: action timeout in seconds.
 - all, kill: close-all-tabs and kill-spawned-processes switches for close.
 - headed: override the configured display mode for this open.

@@ -139,6 +139,51 @@ describe('ideNativeTools', () => {
     expect(touches).toEqual(['a.txt']);
   });
 
+  it('write 既有文件未读时拒绝，且不进入 worker', async () => {
+    const target = path.join(os.tmpdir(), `write-unread-${Date.now()}.txt`);
+    await fs.writeFile(target, 'old');
+    const mock = createMockClient({ content: [{ type: 'text', text: 'ok: overwritten' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    try {
+      const output = await entries.write.execute({ path: target, content: 'new' });
+      expect(String(output)).toContain('was never read');
+      expect(mock.calls).toHaveLength(0);
+    } finally {
+      await fs.rm(target, { force: true });
+    }
+  });
+
+  it('write 既有文件 read 后允许覆盖', async () => {
+    const target = path.join(os.tmpdir(), `write-seen-${Date.now()}.txt`);
+    await fs.writeFile(target, 'old');
+    const mock = createMockClient({ content: [{ type: 'text', text: 'ok' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    try {
+      await entries.read.execute({ path: target });
+      const output = await entries.write.execute({ path: target, content: 'new' });
+      expect(output).toBe('ok');
+      expect(mock.calls.map((call) => call.tool)).toEqual(['read', 'write']);
+    } finally {
+      await fs.rm(target, { force: true });
+    }
+  });
+
+  it('write 新文件不受 read-before-write 限制', async () => {
+    const target = path.join(os.tmpdir(), `write-new-${Date.now()}.txt`);
+    const mock = createMockClient({ content: [{ type: 'text', text: 'ok: created' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    try {
+      const output = await entries.write.execute({ path: target, content: 'new' });
+      expect(output).toBe('ok: created');
+      expect(mock.calls).toHaveLength(1);
+    } finally {
+      await fs.rm(target, { force: true });
+    }
+  });
+
   it('edit 参数原样透传（input patch 文本）', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
     const { options } = buildOptions({ client: mock });
