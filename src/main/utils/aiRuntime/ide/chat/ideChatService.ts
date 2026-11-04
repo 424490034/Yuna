@@ -463,6 +463,8 @@ import {
   requestRewind,
   settleInTurnRewind,
 } from './rewindHost';
+// info 上下文检查点状态（checkpoint 开启 / rewind 清理）
+import { beginCheckpoint, getActiveCheckpoint } from './checkpointStateStore';
 // info 原生压缩：能力门控 + 前缀同源 + 失败回退本地摘要
 import {
   buildAnthropicCompactionRequest,
@@ -9410,32 +9412,92 @@ export async function buildIdeToolSet(
           return `ok: todo list updated\n${formatTodoDiff(oldTodos, newTodos)}${truncatedNote}`;
         },
       });
-      // info 会话回退工具：模型按 checkpoint 消息 id 回退，落盘执行由存储层桥接
+      // info 上下文检查点工具：探索前开启，探索后由 rewind 提交结论并替换中间记录
+      set['checkpoint'] = aiTool({
+        ...toolDefs.get('checkpoint', () => ({
+          description:
+            'Start a context checkpoint before exploratory work. Use it when an investigation may take many ' +
+            'intermediate tool calls; finish with rewind(report) before yielding so the exploration is replaced ' +
+            'by a concise report. Only one checkpoint may be active per thread.',
+          inputSchema: z.object({
+            goal: z.string().min(1).describe('Investigation goal'),
+          }),
+        })),
+        execute: async (input: { goal: string }): Promise<string> => {
+          const state = beginCheckpoint(interaction.threadId, input.goal);
+          if (!state) {
+            return 'error: checkpoint already active';
+          }
+          return [
+            `Checkpoint: ${input.goal}`,
+            'Finish exploration and formulate findings, then call rewind with the report.',
+          ].join('\n');
+        },
+      });
+      // info 会话回退工具：检查点模式（report）为主，兼容按消息 id 回退的旧入口
       set['rewind'] = aiTool({
         ...toolDefs.get('rewind', () => ({
           description:
-            'Rewind the conversation to an earlier message (checkpoint), dropping everything after it. ' +
-            'Use when the current direction is a dead end and earlier context should be restored; ' +
+            'Rewind to the active checkpoint: pass the investigation report, dropping the intermediate ' +
+            'exploration while keeping the report as context. Call checkpoint before exploring and rewind ' +
+            'before yielding. targetMessageId remains supported for explicit message-level rewinds; ' +
             'sibling tool calls in the same assistant batch are preserved.',
           inputSchema: z.object({
+            report: z
+              .string()
+              .min(1)
+              .optional()
+              .describe('Investigation findings; required in checkpoint mode'),
             targetMessageId: z
               .string()
               .min(1)
-              .describe('Id of the message/entry to keep as the new conversation leaf'),
+              .optional()
+              .describe('Explicit message/entry id to keep as the new conversation leaf'),
           }),
         })),
-        execute: async (input: { targetMessageId: string }): Promise<string> => {
-          // info 轮内回退：主轮运行中改为「受理 + 中止当前轮」，
-          // info 落库与视图重写延后到轮次收敛（rewindThreadToMessage 的运行门禁在轮内恒命中，
-          // info 直调必失败；中止复用现有 abort 管线，收敛后由轮次收尾统一执行回退）
+        execute: async (input: {
+          report?: string;
+          targetMessageId?: string;
+        }): Promise<string> => {
+          const report = typeof input.report === 'string' ? input.report.trim() : '';
+          const targetMessageId =
+            typeof input.targetMessageId === 'string' ? input.targetMessageId.trim() : '';
+          if (report) {
+            if (!getActiveCheckpoint(interaction.threadId)) {
+              return 'error: no active checkpoint; call checkpoint before rewind';
+            }
+            // info 轮内回退：主轮运行中改为「受理 + 中止当前轮」，
+            // info 落库与视图重写延后到轮次收敛（运行门禁在轮内恒命中，直调必失败）
+            if (!interaction.subagent && isIdeChatRunning(interaction.threadId)) {
+              pendInTurnRewind(interaction.threadId, '', interaction.yunaWinId, {
+                fromCheckpoint: true,
+                report,
+              });
+              abortIdeChat(interaction.threadId);
+              return 'ok: rewind accepted — current turn aborting, rewind applies once it settles';
+            }
+            const result = await requestRewind({
+              threadId: interaction.threadId,
+              targetMessageId: '',
+              fromCheckpoint: true,
+              report,
+            });
+            if (!result.ok) {
+              return `error: ${result.error ?? 'rewind-failed'}`;
+            }
+            return `ok: rewound\n${result.report ?? ''}`;
+          }
+          if (!targetMessageId) {
+            return 'error: provide report (checkpoint mode) or targetMessageId (message mode)';
+          }
           if (!interaction.subagent && isIdeChatRunning(interaction.threadId)) {
-            pendInTurnRewind(interaction.threadId, input.targetMessageId, interaction.yunaWinId);
+            pendInTurnRewind(interaction.threadId, targetMessageId, interaction.yunaWinId);
             abortIdeChat(interaction.threadId);
             return 'ok: rewind accepted — current turn aborting, rewind applies once it settles';
           }
           const result = await requestRewind({
             threadId: interaction.threadId,
-            targetMessageId: input.targetMessageId,
+            targetMessageId,
           });
           if (!result.ok) {
             return `error: ${result.error ?? 'rewind-failed'}`;

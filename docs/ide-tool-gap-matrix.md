@@ -28,7 +28,7 @@
 | browser·安全 | 文档未承诺域白名单 | `allowed_domains` 请求域白名单；拒绝本机 shell 路径/私网 CDP；只读模式整体剥离 | 已覆盖且更强 | `capabilityInputGuard.ts:94-98`；`chatModeCore.ts:43-44` |
 | computer·隔离 | 单进程/无头说明 | 独立 Bun worker + 监督器（启动/能力/关闭超时、崩溃重启）；`capabilities/call/run/close` | 已覆盖且更强 | `computerDesktopSession.ts:8,24,118-120,160-171` |
 | computer·只读 | read_only 提示语义 | 固定只读白名单 + 根/窗口/元素三层方法分档；未知方法按执行类 | 已覆盖且更强 | `computerActionPolicy.ts:19-21`；`__tests__/capabilityToolsCore.test.ts:37-76` |
-| 压缩恢复 | 有恢复通道 | 依赖 write 提示与会话转录（`history://`），无工具化恢复动作 | **P2** 可发现性弱 | `ideChatService.ts` 压缩恢复提示段 |
+| 压缩恢复 | `checkpoint` + `rewind(report)` 上下文回收 | 已补 `checkpoint(goal)` 开启检查点；`rewind(report)` 反查锚点、回退并用报告替换探索记录，`targetMessageId` 旧入口保留 | 已补齐 | `checkpointStateStore.ts`；`checkpointAnchorCore.ts`；`ideChatService.ts` rewind 工具段；`chatRpc.ts:rewindThreadToCheckpoint` |
 | 双能力审批 | 文档未承诺逐次审批 | 执行类默认逐次询问，规则引擎可 deny/allow，无交互上下文 fail-closed | 已覆盖且更强 | `ideChatService.ts:4961-4968,11285-11402` |
 
 ## 三、首批 5 个改进点（收益/风险排序）
@@ -71,3 +71,4 @@
 2. 报告核对过程中 IDE 线程出现长首包/压缩抖动；已中止并改用低 thinking + 受限工具 profile 继续。
 3. 本报告为当前 worktree 的任务产物；报告外已落地 provider 兼容修复、write 读前置、grep 上下文、find 结果数、browser console/errors 五类改动及对应测试。
 4. 命令摘要回显修复：`terminal.write` 的命令正文位于 `data` 字段，卡片与实时活动行此前只读 `label/command`，导致摘要为空；已补 `summarizeTerminalArgs` 并接入工具卡与活动行，新增定向测试。
+5. 上下文回收补齐：新增 `checkpoint(goal)` 与检查点模式 `rewind(report)`；回退锚点由消息快照反查，报告落为分支摘要，旧 `targetMessageId` 模式保留。
