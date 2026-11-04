@@ -1,17 +1,26 @@
 import type { ModelCapabilities } from '../core/types';
+// info 输出上限全局天花板：未声明放开时沿用历史 64k 钳制
+import { OPENAI_PROVIDER_MAX_OUTPUT_TOKENS } from '../core/requestCompatCore';
 
 /**
- * requestCompatPolicyCore — 请求字段兼容轴解析（纯函数，无 IO）
+ * requestCompatPolicyCore — 请求字段兼容轴解析与应用（纯函数，无 IO）
  *
- * 以「协议 + 厂商 + 模型家族」为键的最小请求字段兼容矩阵，收编端点级字段口径：
- * - maxTokensField：输出上限字段名（网关侧口径与模型代际启发式解耦）；
- * - supportsDeveloperRole：system 消息是否可改写为 developer 角色（推理模型生效）；
- * - supportsUsageInStreaming：流式响应是否回传 usage（false 时省略 stream_options）。
- *
- * 未命中矩阵返回空对象/原样透传能力位，请求组装行为与历史逐位一致。
+ * 口径：
+ * - 轴解析结果以能力位形式注入，请求组装层按能力位分派；
+ * - 未命中矩阵（未知 vendor/模型/协议）返回空对象，线上行为与历史逐位一致；
+ * - 已有显式能力位不覆盖（调用方声明优先于家族推断）。
  */
 
-/** 字段兼容轴（本批落地三轴；后续批次按矩阵扩展） */
+/** 工具 strict 注入策略（all_strict 恒注入｜none 不注入｜mixed 只保留原本声明的） */
+export type ToolStrictMode = 'all_strict' | 'none' | 'mixed';
+
+/** 关闭思考的线上编码模式（omit 整体省略｜none-effort 最低档｜openrouter-enabled-false 开关位） */
+export type ReasoningDisableMode =
+  | 'omit'
+  | 'none-effort'
+  | 'openrouter-enabled-false';
+
+/** 字段兼容轴（本批扩展；未声明即零行为变化） */
 export interface WireCompatAxes {
   /** 输出上限 wire 字段名（声明后优先于推理模型启发式） */
   maxTokensField?: 'max_tokens' | 'max_completion_tokens';
@@ -19,13 +28,43 @@ export interface WireCompatAxes {
   supportsDeveloperRole?: boolean;
   /** 流式响应是否回传 usage（缺省 true；false 时省略 stream_options） */
   supportsUsageInStreaming?: boolean;
+  /** 输出上限按模型真实上限放开全局 64k 钳制 */
+  clampOutputToModelMax?: boolean;
+  /** 端点必须始终携带输出上限（缺省不带上限时补齐） */
+  alwaysSendMaxTokens?: boolean;
+  /** 端点是否接受工具 schema 的 strict 字段 */
+  supportsStrictMode?: boolean;
+  /** 工具 strict 注入策略 */
+  toolStrictMode?: ToolStrictMode;
+  /** 端点是否接受 tool_choice 字段（false 时整体移除） */
+  supportsToolChoice?: boolean;
+  /** 端点是否接受强制工具选择（false 时降级 auto） */
+  supportsForcedToolChoice?: boolean;
+  /** 端点是否接受多条 system 消息（false 时合并为一条） */
+  supportsMultipleSystemMessages?: boolean;
+  /** 关闭思考的线上编码模式 */
+  reasoningDisableMode?: ReasoningDisableMode;
+  /** 端点是否接受 reasoning 参数（reasoning_effort 等） */
+  supportsReasoningParams?: boolean;
+  /** 端点声明后整体省略 reasoning_effort */
+  omitReasoningEffort?: boolean;
+  /** 端点是否接受采样参数（false 时移除 temperature/top_p） */
+  supportsSamplingParams?: boolean;
 }
+
+/** 能力位 + 兼容轴的合成视图（兼容轴以可选位挂在能力对象上） */
+export type CompatCapabilities = ModelCapabilities & WireCompatAxes;
 
 /** 轴解析输入（运行时配置的最小切片） */
 export interface WireCompatAxesInput {
   modelId: string;
   vendorId: string;
   apiProtocol: string;
+}
+
+/** 归一化视图：调用方传入的 ModelCapabilities 可能带兼容轴位 */
+function asCompat(capabilities?: ModelCapabilities): CompatCapabilities | undefined {
+  return capabilities as CompatCapabilities | undefined;
 }
 
 /** 归一化为小写去空白 */
@@ -35,10 +74,11 @@ function normalize(value: string): string {
 
 /** 取纯模型名（代理路由 id 形如 'deepseek/deepseek-chat'，按纯名匹配家族） */
 function pureModelName(modelId: string): string {
-  return normalize(modelId).split('/').pop() ?? normalize(modelId);
+  const normalized = normalize(modelId);
+  return normalized.split('/').pop() ?? normalized;
 }
 
-/** 厂商前缀家族规则：命中任一前缀即视为该家族 */
+/** 家族前缀匹配 */
 function matchesFamilyPrefix(modelName: string, prefixes: readonly string[]): boolean {
   return prefixes.some((prefix) => modelName.startsWith(prefix));
 }
@@ -59,14 +99,54 @@ const DEVELOPER_ROLE_UNSUPPORTED_PREFIXES = [
 /** 输出上限字段固定走 max_tokens 的模型家族前缀（网关按旧字段校验） */
 const MAX_TOKENS_FIELD_FAMILIES = ['deepseek', 'glm', 'kimi', 'minimax', 'qwen', 'mimo'] as const;
 
+/** 按模型真实上限放开 64k 钳制的家族（网关按模型目录上限校验） */
+const CLAMP_TO_MODEL_MAX_FAMILIES = ['glm', 'kimi', 'moonshot', 'zai', 'minimax'] as const;
+
+/** 必须始终携带输出上限的家族（缺省不带上限会被网关按 0 处理） */
+const ALWAYS_SEND_MAX_TOKENS_FAMILIES = ['kimi', 'moonshot'] as const;
+
+/** 不接受工具 schema strict 字段的家族（严格网关对未知键整体 400） */
+const STRICT_UNSUPPORTED_FAMILIES = [
+  'deepseek',
+  'glm',
+  'kimi',
+  'moonshot',
+  'minimax',
+  'qwen',
+  'mimo',
+  'grok',
+] as const;
+
+/** 不接受 tool_choice 的家族（思考模式校验整体拒绝） */
+const TOOL_CHOICE_UNSUPPORTED_FAMILIES = ['deepseek', 'grok'] as const;
+
+/** 不接受强制工具选择的家族（只认 auto/none） */
+const FORCED_TOOL_CHOICE_UNSUPPORTED_FAMILIES = ['qwen', 'glm'] as const;
+
+/** 只接受单条 system 消息的家族（多条 system 被合并且后续 400） */
+const SINGLE_SYSTEM_MESSAGE_FAMILIES = [
+  'deepseek',
+  'glm',
+  'kimi',
+  'moonshot',
+  'minimax',
+  'qwen',
+  'mimo',
+] as const;
+
+/** 关闭思考走最低档 effort 的家族（不接受显式关闭开关） */
+const NONE_EFFORT_DISABLE_FAMILIES = ['glm', 'zai'] as const;
+
 /**
- * 解析请求字段兼容轴（仅 chat/completions 协议声明；其余协议返回空对象）：
+ * 解析请求字段兼容轴（仅 openai-completions 协议声明家族轴；其余协议返回空对象）：
  * - deepseek/glm/kimi/minimax/qwen/mimo 家族：system 保持角色、输出上限走 max_tokens；
  * - cerebras：流式不回传 usage（stream_options 会整体 400）；
- * - openai 官方：推理模型支持 developer 角色。
+ * - openai 官方：支持 developer 角色；
+ * - kimi/moonshot：输出上限按模型真实上限放开且必须始终携带。
  */
 export function resolveWireCompatAxes(input: WireCompatAxesInput): WireCompatAxes {
-  if (normalize(input.apiProtocol) !== 'openai-completions') {
+  const protocol = normalize(input.apiProtocol);
+  if (protocol !== 'openai-completions') {
     return {};
   }
 
@@ -91,6 +171,40 @@ export function resolveWireCompatAxes(input: WireCompatAxesInput): WireCompatAxe
     axes.supportsUsageInStreaming = false;
   }
 
+  if (
+    matchesFamilyPrefix(modelName, CLAMP_TO_MODEL_MAX_FAMILIES) ||
+    vendor === 'moonshot'
+  ) {
+    axes.clampOutputToModelMax = true;
+  }
+
+  if (
+    matchesFamilyPrefix(modelName, ALWAYS_SEND_MAX_TOKENS_FAMILIES) ||
+    vendor === 'moonshot'
+  ) {
+    axes.alwaysSendMaxTokens = true;
+  }
+
+  if (matchesFamilyPrefix(modelName, STRICT_UNSUPPORTED_FAMILIES)) {
+    axes.supportsStrictMode = false;
+    axes.toolStrictMode = 'none';
+  }
+
+  if (matchesFamilyPrefix(modelName, TOOL_CHOICE_UNSUPPORTED_FAMILIES)) {
+    axes.supportsToolChoice = false;
+    axes.supportsForcedToolChoice = false;
+  } else if (matchesFamilyPrefix(modelName, FORCED_TOOL_CHOICE_UNSUPPORTED_FAMILIES)) {
+    axes.supportsForcedToolChoice = false;
+  }
+
+  if (matchesFamilyPrefix(modelName, SINGLE_SYSTEM_MESSAGE_FAMILIES)) {
+    axes.supportsMultipleSystemMessages = false;
+  }
+
+  if (matchesFamilyPrefix(modelName, NONE_EFFORT_DISABLE_FAMILIES)) {
+    axes.reasoningDisableMode = 'none-effort';
+  }
+
   return axes;
 }
 
@@ -113,11 +227,199 @@ export function applyWireCompatAxesToCapabilities(
     return caps;
   }
   const next: ModelCapabilities = { ...caps };
+  const writable = next as unknown as Record<string, unknown>;
   for (const key of keys) {
-    if (next[key] === undefined) {
-      // info 仅在能力位未声明时注入，避免覆盖调用方显式值
-      (next as unknown as Record<string, unknown>)[key] = axes[key];
+    if (writable[key] === undefined) {
+      writable[key] = axes[key];
     }
   }
   return next;
+}
+
+/**
+ * 输出上限预算解析：
+ * - alwaysSendMaxTokens 且调用方未指定时按模型上限补齐（端点缺峰会按 0 处理）；
+ * - clampOutputToModelMax 时按模型真实上限收口，放开全局 64k；
+ * - 其余保持历史 64k 钳制（含非法/非正数入参）。
+ */
+export function resolveOutputTokenBudget(
+  requested: number | undefined,
+  capabilities?: ModelCapabilities,
+): number | undefined {
+  const caps = asCompat(capabilities);
+  const modelMax = caps?.maxOutputTokens;
+  const hasModelMax = typeof modelMax === 'number' && Number.isFinite(modelMax) && modelMax > 0;
+  const clampEnabled = caps?.clampOutputToModelMax === true && hasModelMax;
+  // info alwaysSendMaxTokens 端点缺省也要带输出上限：已知模型真实上限时优先用它
+  const preferModelMax = clampEnabled || (caps?.alwaysSendMaxTokens === true && hasModelMax);
+  const fallbackCeiling = (): number =>
+    preferModelMax ? Math.floor(modelMax as number) : OPENAI_PROVIDER_MAX_OUTPUT_TOKENS;
+
+  if (requested === undefined) {
+    return caps?.alwaysSendMaxTokens === true ? fallbackCeiling() : undefined;
+  }
+  if (!Number.isFinite(requested) || requested <= 0) {
+    return fallbackCeiling();
+  }
+  const floorRequested = Math.floor(requested);
+  return clampEnabled
+    ? Math.min(floorRequested, Math.floor(modelMax as number))
+    : Math.min(floorRequested, OPENAI_PROVIDER_MAX_OUTPUT_TOKENS);
+}
+
+/**
+ * 工具 strict 策略解析：undefined 表示不干预（未声明轴时请求体与历史逐位一致）。
+ * - supportsStrictMode=false → none（剥离 strict）；
+ * - toolStrictMode 显式声明优先；
+ * - supportsStrictMode=true 且未声明策略 → all_strict。
+ */
+export function resolveToolStrictMode(
+  capabilities?: ModelCapabilities,
+): ToolStrictMode | undefined {
+  const caps = asCompat(capabilities);
+  if (caps?.supportsStrictMode === false) {
+    return 'none';
+  }
+  if (caps?.toolStrictMode) {
+    return caps.toolStrictMode;
+  }
+  return caps?.supportsStrictMode === true ? 'all_strict' : undefined;
+}
+
+/** 按策略改写工具定义数组的 strict 字段（保持不可变：返回新数组） */
+export function applyToolStrictMode(
+  tools: ReadonlyArray<Record<string, unknown>>,
+  mode: ToolStrictMode | undefined,
+): Array<Record<string, unknown>> {
+  if (!mode) {
+    return tools as Array<Record<string, unknown>>;
+  }
+  return tools.map((tool) => {
+    const fnRaw = tool.function;
+    if (!fnRaw || typeof fnRaw !== 'object') {
+      return tool;
+    }
+    const fn = { ...(fnRaw as Record<string, unknown>) };
+    if (mode === 'none') {
+      delete fn.strict;
+    } else if (mode === 'all_strict') {
+      fn.strict = true;
+    }
+    // info mixed：保留工具原本声明的 strict，不做改写
+    return { ...tool, function: fn };
+  });
+}
+
+/** tool_choice 兼容决策：omit 整体移除｜set 写入给定值（undefined 由调用方补 auto） */
+export type ToolChoiceDecision =
+  | { kind: 'omit' }
+  | { kind: 'set'; value: unknown };
+
+/** 判定请求值是否为强制工具选择（非 auto/none 视为强制） */
+function isForcedToolChoice(requested: unknown): boolean {
+  if (requested === undefined || requested === null) {
+    return false;
+  }
+  if (typeof requested === 'string') {
+    return requested !== 'auto' && requested !== 'none';
+  }
+  return true;
+}
+
+/**
+ * tool_choice 兼容决策：
+ * - supportsToolChoice=false：整体移除（思考模式端点对任何取值都 400）；
+ * - supportsForcedToolChoice=false 且请求为强制选择：降级 auto；
+ * - 未声明：原样返回（缺省由调用方补 auto，历史行为不变）。
+ */
+export function resolveToolChoiceDecision(
+  requested: unknown,
+  capabilities?: ModelCapabilities,
+): ToolChoiceDecision {
+  const caps = asCompat(capabilities);
+  if (caps?.supportsToolChoice === false) {
+    return { kind: 'omit' };
+  }
+  if (isForcedToolChoice(requested) && caps?.supportsForcedToolChoice === false) {
+    return { kind: 'set', value: 'auto' };
+  }
+  return { kind: 'set', value: requested };
+}
+
+/** 是否合并多条 system 消息（端点声明 false 时合并到首条 system） */
+export function shouldMergeSystemMessages(capabilities?: ModelCapabilities): boolean {
+  return asCompat(capabilities)?.supportsMultipleSystemMessages === false;
+}
+
+/**
+ * 合并多条 system 消息，返回新数组（不可变）：
+ * - 首条 system 保留位置，其余 system 文本以空行拼接进首条；
+ * - 非 system 消息顺序不变。
+ */
+export function mergeSystemMessages(
+  messages: ReadonlyArray<Record<string, unknown>>,
+): Array<Record<string, unknown>> {
+  const texts: string[] = [];
+  const rest: Array<Record<string, unknown>> = [];
+  let firstIndex = -1;
+  messages.forEach((message, _index) => {
+    if (message.role !== 'system') {
+      rest.push(message);
+      return;
+    }
+    if (firstIndex < 0) {
+      firstIndex = rest.length;
+    }
+    const content = message.content;
+    texts.push(
+      typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+          ? content
+              .map((part) =>
+                part && typeof part === 'object' && 'text' in part
+                  ? String((part as { text?: unknown }).text ?? '')
+                  : '',
+              )
+              .join('')
+          : '',
+    );
+  });
+
+  if (firstIndex < 0) {
+    return messages as Array<Record<string, unknown>>;
+  }
+  const merged: Array<Record<string, unknown>> = [...rest];
+  merged.splice(firstIndex, 0, { role: 'system', content: texts.join('\n\n') });
+  return merged;
+}
+
+/** 是否省略采样参数（端点显式声明 false 时移除 temperature/top_p） */
+export function shouldOmitSamplingParams(capabilities?: ModelCapabilities): boolean {
+  return asCompat(capabilities)?.supportsSamplingParams === false;
+}
+
+/** 是否省略 reasoning_effort（supportsReasoningParams=false 与 omitReasoningEffort 同义） */
+export function shouldOmitReasoningEffort(capabilities?: ModelCapabilities): boolean {
+  const caps = asCompat(capabilities);
+  return caps?.supportsReasoningParams === false || caps?.omitReasoningEffort === true;
+}
+
+/**
+ * 关闭思考模式的请求体补丁：
+ * - none-effort：写最低档 reasoning_effort（端点不接受显式关闭开关）；
+ * - openrouter-enabled-false：写 reasoning.enabled=false 开关位；
+ * - omit / 未声明：不产生补丁（省略由调用方逻辑承担）。
+ */
+export function resolveReasoningDisablePayload(
+  capabilities?: ModelCapabilities,
+): Record<string, unknown> {
+  const mode = asCompat(capabilities)?.reasoningDisableMode;
+  if (mode === 'none-effort') {
+    return { reasoning_effort: 'low' };
+  }
+  if (mode === 'openrouter-enabled-false') {
+    return { reasoning: { enabled: false } };
+  }
+  return {};
 }

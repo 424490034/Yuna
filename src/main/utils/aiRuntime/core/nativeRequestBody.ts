@@ -7,8 +7,11 @@ import type {
 import type { ModelCapabilities } from './types';
 // info 非视觉模型丢弃图片时统一追加省略占位，避免模型误以为用户没有发图
 import { joinTextWithImagePlaceholder } from './visionGuardCore';
-// info 请求组装兼容层（输出上限钳制）
-import { clampProviderOutputTokens } from './requestCompatCore';
+// info 字段兼容轴：端点级采样参数门控 + 输出上限预算
+import {
+  resolveOutputTokenBudget,
+  shouldOmitSamplingParams,
+} from '../compat/requestCompatPolicyCore';
 // info 历史工具调用规范化（跨供应商重放 400 防护）
 import { sanitizeToolCallHistory } from './toolCallHistoryCore';
 // info 出站凭证脱敏（config 开关，copy-on-write）
@@ -697,18 +700,21 @@ export function buildChatCompletionsBody(
   // info 采样参数整组门控：推理模型（o 系/GPT-5/GPT-6）对显式采样参数出现即 400（与值无关，
   // info 显式 1 亦被严格网关拒绝），temperature/top_p 同组省略；常规模型照常透传。
   // info 输出上限不受该门控影响：官方 API 对推理模型要求 max_completion_tokens 字段名（下方独立分支）
-  const supportsSamplingParams = !isReasoningModelFixedTemperature(modelId);
-  if (supportsSamplingParams && options.temperature !== undefined) {
+  // info 端点级采样门控：能力位显式声明不支持采样参数时整组省略（与推理模型启发式取交集）
+  const samplingParamsAllowed =
+    !isReasoningModelFixedTemperature(modelId) && !shouldOmitSamplingParams(capabilities);
+  if (samplingParamsAllowed && options.temperature !== undefined) {
     body.temperature = options.temperature;
   }
 
-  if (supportsSamplingParams && options.topP !== undefined) {
+  if (samplingParamsAllowed && options.topP !== undefined) {
     body.top_p = options.topP;
   }
 
-  if (options.maxOutputTokens !== undefined) {
-    // info provider 级输出天花板钳制（目录 maxTokens 常为上下文窗口口径，超真实上限被上游 400）
-    const clamped = clampProviderOutputTokens(options.maxOutputTokens);
+  const outputBudget = resolveOutputTokenBudget(options.maxOutputTokens, capabilities);
+  if (outputBudget !== undefined) {
+    // info 字段兼容轴：clampOutputToModelMax / alwaysSendMaxTokens / 历史 64k 钳制统一走预算解析
+    const clamped = outputBudget;
     // info 字段兼容轴 maxTokensField 显式声明时优先（网关侧字段口径与模型代际启发式解耦）
     const maxTokensFieldAxes = capabilities as
       | (ModelCapabilities & { maxTokensField?: 'max_tokens' | 'max_completion_tokens' })
