@@ -39,9 +39,13 @@ export type ModelToolContent = {
 };
 
 /** 依据能力设置解析工具注册计划（引擎互斥 + 电脑操作开关） */
-export function resolveCapabilityToolPlan(settings: CapabilitySettings): CapabilityToolPlan {
+export function resolveCapabilityToolPlan(
+  settings: CapabilitySettings,
+  options?: { forceBuiltinBrowser?: boolean }
+): CapabilityToolPlan {
   return {
-    browserTool: settings.browserEngine === 'external',
+    // info Edge 内嵌浏览器窗口始终使用内置 webview，不受全局外置引擎设置影响
+    browserTool: options?.forceBuiltinBrowser ? false : settings.browserEngine === 'external',
     computerTool: settings.computerEnabled === true,
   };
 }

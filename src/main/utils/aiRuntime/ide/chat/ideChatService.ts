@@ -137,6 +137,7 @@ import {
 // info 端点单图限额兼容轴（协议/厂商声明的单图字节上限；未登记返回空对象）
 import { resolveImageLimitAxes } from '../../compat/providerRequestLimitAxesCore';
 import { persistLargeToolResultIfNeeded } from './toolResultPersistenceCore';
+import { cleanupComputerCaptures, relocateComputerCaptures } from './computerCaptureLocalizer';
 // info blob 内容寻址存储（AB6 发送装配）：发送路径还原 blob:// 引用为真实内容块
 import {
   BlobRegistry,
@@ -5756,7 +5757,10 @@ export async function buildIdeToolSet(
   Object.assign(set, getIdeKnowledgeBaseToolSet());
   // info 能力工具门控：引擎互斥（内置 / 外置二选一）+ 电脑操作开关
   // info 工具集在会话构建期快照：设置变更后新会话生效
-  const capabilityPlan = resolveCapabilityToolPlan(readCapabilitySettings());
+  // info Edge 内嵌浏览器窗口强制内置 webview，避免全局外置引擎把浏览器动作发给系统 Chrome
+  const capabilityPlan = resolveCapabilityToolPlan(readCapabilitySettings(), {
+    forceBuiltinBrowser: edgeBrowserOrigin,
+  });
   // info 工作区记忆读取工具：模型按索引文件名读取记忆正文（无工作区时不注册）
   if (workspaceRoot) {
     // info goal 工具条件注册判定（IDE #enterGoalMode 动态并集等价，PAR-56）：定义层缓存需先解析启用态
@@ -11791,7 +11795,12 @@ export async function buildIdeToolSet(
             // info 显式超时：主进程收口晚于能力包动作预算（缺省 120s / 上限 300s），防合法长动作被提前判超时
             timeoutMs: resolveCapabilityRpcTimeoutMs(input),
           });
-          return toModelToolContent(output);
+          // info 截图从系统临时目录复制进工作区，避免后续读取被工作区守卫拒绝
+          const localized = await relocateComputerCaptures(output, {
+            workspaceRoot,
+            threadId: threadId ?? '',
+          });
+          return toModelToolContent(localized);
         } catch (error) {
           // info 工具级失败转可读结果（对模型即真实结果），其余错误码保持上抛
           const errorPayload = toCapabilityToolErrorPayload(error);
@@ -19445,7 +19454,11 @@ export async function runIdeChatTurn(
       );
     }
     // info 回合结束冻结外部浏览器标签页（停止动画页的 CPU/GPU 占用；尽力而为不阻断收尾）
-    if (resolveCapabilityToolPlan(readCapabilitySettings()).browserTool) {
+    // info Edge 内嵌窗口走内置 webview，不冻结外置浏览器会话
+    const turnEndEdgeBrowser =
+      isEdgeBrowserSessionWindow(interaction?.yunaWinId) ||
+      getThreadSurfaceOrigin(threadId) === 'edgeBrowser';
+    if (!turnEndEdgeBrowser && resolveCapabilityToolPlan(readCapabilitySettings()).browserTool) {
       void getIdeToolWorkerClient()
         .freezeSession(resolveCapabilitySessionKey(threadId, interaction))
         .catch(() => undefined);
@@ -20432,6 +20445,8 @@ export async function runIdeChatTurn(
     void clearTurnCheckpoint(threadId);
     // info 轮内回退收口：中止收敛后执行待执行回退（落库与视图重写由存储层执行器完成）
     await settleInTurnRewind(threadId);
+    // info 轮终态清理本轮电脑操作截图，避免工作区目录膨胀；失败不影响收尾
+    await cleanupComputerCaptures(workspaceRoot, threadId).catch(() => undefined);
   }
 }
 

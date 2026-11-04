@@ -237,12 +237,52 @@ export async function buildStdioTransport(
     args,
   });
 
-  return new StdioClientTransport({
-    command: effectiveCommand,
-    args,
-    env,
-    stderr: 'pipe',
-  });
+  return makeStdioTransportTolerant(
+    new StdioClientTransport({
+      command: effectiveCommand,
+      args,
+      env,
+      stderr: 'pipe',
+    }),
+  );
+}
+
+// info 容忍非 JSON stdout 行：部分 server 启动时打印 banner/日志到 stdout，
+// info SDK 默认 ReadBuffer 解析失败会触发 transport error；此处丢弃坏行继续读后续 JSON-RPC
+type TolerantStdioTransport = {
+  /** SDK 内部行缓冲（版本固定 1.29.x，字段运行时可用） */
+  _readBuffer: { readMessage(): unknown };
+  /** SDK 内部消息泵（stdout data handler 动态调用实例属性） */
+  processReadBuffer: () => void;
+  /** 消息回调 */
+  onmessage?: (message: unknown) => void;
+  /** 错误回调（非 JSON 行之外的真实协议错误仍上报） */
+  onerror?: (error: Error) => void;
+};
+
+/**
+ * 给 stdio transport 安装容错消息泵。
+ * @param transport SDK stdio transport 实例
+ * @returns 同一实例（已替换 processReadBuffer）
+ */
+function makeStdioTransportTolerant(transport: StdioClientTransport): StdioClientTransport {
+  const internal = transport as unknown as TolerantStdioTransport;
+  internal.processReadBuffer = () => {
+    for (;;) {
+      try {
+        const message = internal._readBuffer.readMessage();
+        if (message === null) return;
+        internal.onmessage?.(message);
+      } catch (error) {
+        // info 非 JSON 行（启动 banner/日志）已被 ReadBuffer 消费，忽略并继续读取下一行；
+        // info 其余协议错误（JSON 合法但 schema 不符）仍上报，避免静默吞掉真实故障
+        if (error instanceof SyntaxError) continue;
+        internal.onerror?.(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
+    }
+  };
+  return transport;
 }
 
 // info 构建 SSE Transport(可选 OAuth authProvider)
