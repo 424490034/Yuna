@@ -93,7 +93,57 @@ export type OneBotBridgeConfig = {
 	quietHoursRange?: OneBotQuietHoursRange;
 	/** 安静时段出站策略（缺省 notice） */
 	quietHoursMode?: 'notice' | 'silent';
+	/** 群管总开关，缺省关闭 */
+	groupAdminEnabled?: boolean;
+	/** 群管子项，缺省全关 */
+	groupAdminItems?: Partial<Record<OneBotGroupAdminItem, boolean>>;
+	/** 运营玩法总开关，缺省关闭 */
+	operationsEnabled?: boolean;
+	/** 运营玩法子项，缺省全关 */
+	operationItems?: Partial<Record<OneBotOperationItem, boolean>>;
+	/** 省 token 唤醒，缺省关闭 */
+	tokenSavingEnabled?: boolean;
+	/** 省 token 唤醒价值阈值，缺省 40 */
+	tokenSavingThreshold?: number;
+	/** agent 工具集开关，缺省关闭 */
+	agentToolsEnabled?: boolean;
+	/** agent 工具最低角色，缺省 guest 只读 */
+	agentToolsRoleAccess?: OneBotAgentToolRole;
+	/** webhook 推送令牌 */
+	webhookToken?: string;
 };
+
+/** 群管子项键 */
+export type OneBotGroupAdminItem =
+	| 'mute'
+	| 'unmute'
+	| 'kick'
+	| 'clear'
+	| 'notice'
+	| 'essence'
+	| 'card'
+	| 'title'
+	| 'setAdmin'
+	| 'unsetAdmin';
+
+/** 运营玩法子项键 */
+export type OneBotOperationItem =
+	| 'checkin'
+	| 'points'
+	| 'fortune'
+	| 'dice'
+	| 'idiom'
+	| 'poll'
+	| 'todo'
+	| 'leaderboard'
+	| 'reminder'
+	| 'broadcast'
+	| 'webhook'
+	| 'joinApproval'
+	| 'dailyReport';
+
+/** agent 工具角色 */
+export type OneBotAgentToolRole = 'guest' | 'member' | 'admin' | 'owner';
 
 export type QqAccessMode = 'open' | 'allowlist' | 'disabled';
 

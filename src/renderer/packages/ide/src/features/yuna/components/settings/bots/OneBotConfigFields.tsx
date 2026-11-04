@@ -3,6 +3,7 @@ import { useCallback, useMemo } from 'react';
 import type { OneBotBridgeConfig } from '../../../types/botSettingsTypes';
 import type { TFunction } from '../../../i18n';
 import { useAntdStatic } from '../codeCli/useAntdStatic';
+import { OneBotFeatureFields } from './OneBotFeatureFields';
 
 /** 测试清单文档相对路径（复制后可在仓库 docs 下打开） */
 const TEST_CHECKLIST_PATH = 'docs/渠道测试/渠道真实闭环测试清单.md';
@@ -387,6 +388,8 @@ export function OneBotConfigFields({ t, onebot, onPatch }: OneBotConfigFieldsPro
 					</div>
 				</div>
 			</div>
+
+			<OneBotFeatureFields t={t} onebot={onebot} onPatch={onPatch} />
 
 			<div className="ref-settings-bot-tip">
 				<strong>{t('settings.bots.onebot.guide.title')}</strong>

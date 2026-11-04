@@ -454,6 +454,37 @@ describe('批次2 配置映射', () => {
     expect(onebot.adminIds).toEqual(['2']);
   });
 
+  it('onebot 渠道3 开关与子项原样写入 onebot_config', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-ob-batch3',
+      platform: 'onebot',
+      onebot: {
+        enabled: true,
+        groupAdminEnabled: true,
+        groupAdminItems: { mute: true, kick: true },
+        operationsEnabled: true,
+        operationItems: { checkin: true, dailyReport: true },
+        tokenSavingEnabled: true,
+        tokenSavingThreshold: 60,
+        agentToolsEnabled: true,
+        agentToolsRoleAccess: 'admin',
+        webhookToken: 'secret',
+      },
+    });
+    expect(cfg).not.toBeNull();
+    const custom = cfg?.custom as Record<string, string>;
+    const onebot = JSON.parse(custom.onebot_config) as Record<string, unknown>;
+    expect(onebot.groupAdminEnabled).toBe(true);
+    expect(onebot.groupAdminItems).toEqual({ mute: true, kick: true });
+    expect(onebot.operationsEnabled).toBe(true);
+    expect(onebot.operationItems).toEqual({ checkin: true, dailyReport: true });
+    expect(onebot.tokenSavingEnabled).toBe(true);
+    expect(onebot.tokenSavingThreshold).toBe(60);
+    expect(onebot.agentToolsEnabled).toBe(true);
+    expect(onebot.agentToolsRoleAccess).toBe('admin');
+    expect(onebot.webhookToken).toBe('secret');
+  });
+
   it('qq ownerIds/adminIds 写入 bot_meta 且保留既有元数据', () => {
     const cfg = botToChannelConfig({
       id: 'bot-qq-roles',
