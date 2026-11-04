@@ -31,6 +31,7 @@ import {
 } from './onebot/onebotApprovalBridge';
 import { parseCommand } from './onebot/onebotApprovalBridgeCore';
 import { maybeHandleGroupAdminCommand } from './onebot/onebotGroupAdminCommands';
+import { maybeHandleOperationsCommand } from './onebot/onebotOperationsCommands';
 import { parseGroupAdminCommand } from './onebot/onebotGroupAdminCore';
 import {
   DEFAULT_TOKEN_SAVING_THRESHOLD,
@@ -377,6 +378,15 @@ export class OneBotAdapter extends ChannelAdapter {
     }
     // info /找 命令优先拦截，命中后不再进入统一入站与模型轮次
     if (await this.maybeHandleHistoryFind(inbound)) {
+      return;
+    }
+    // info 运营玩法命令快速拦截，命中后不再进入统一站点模型执行
+    if (
+      await maybeHandleOperationsCommand(inbound, this.onebotConfig, {
+        accountId: this.config.accountId,
+        reply: (chatId, text) => this.replyText(chatId, text),
+      })
+    ) {
       return;
     }
     // info 敏感词命中先替换为 ***，再进入统一入站与模型轮次
