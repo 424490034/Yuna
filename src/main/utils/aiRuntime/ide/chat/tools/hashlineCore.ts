@@ -17,11 +17,26 @@ const LINE_REF_RE = /^\s*[>+*]*\s*(\d+)(?::.*)?\s*$/;
 
 /** 编辑协议错误（解析/校验失败） */
 export class EditProtocolError extends Error {
-  constructor(message: string) {
+  /** 错误分类（模型可编程识别的最小集） */
+  errorKind: EditErrorKind;
+
+  constructor(message: string, errorKind: EditErrorKind = 'unknown') {
     super(message);
     this.name = 'EditProtocolError';
+    this.errorKind = errorKind;
   }
 }
+
+/** edit 错误分类最小集（结构化标识；话术保持模型可读） */
+export type EditErrorKind =
+  | 'missing_tag'
+  | 'stale_tag'
+  | 'out_of_range'
+  | 'no_match'
+  | 'out_of_order'
+  | 'non_prefixed_body'
+  | 'empty_range'
+  | 'unknown';
 
 /** 1 基行锚 */
 export interface Anchor {
@@ -86,6 +101,52 @@ export function validateLineRef(line: number, totalLines: number): void {
       `Line ${line} does not exist (file has ${totalLines} lines)`,
     );
   }
+}
+
+/** 范围操作头正则：`PUT N.=M:`（可选缩进；结束行必须为数字） */
+export const RANGE_PUT_OP_RE = /^\s*PUT (\d+)\.=(\d+):?\s*$/;
+
+/** 解析出的范围操作 */
+export interface RangePutOp {
+  /** 闭区间起始行（1 基，含） */
+  start: number;
+  /** 闭区间结束行（1 基，含） */
+  end: number;
+  /** 替换体行（剥除 `+` 前缀后） */
+  bodyLines: string[];
+}
+
+/** 解析 `PUT N.=M:` 范围操作头；非范围操作返回 null（交给既有单行锚链路） */
+export function parseRangePutOp(header: string, bodyLines?: string[]): RangePutOp | null {
+  const captures = RANGE_PUT_OP_RE.exec(header);
+  if (!captures) {
+    return null;
+  }
+  const start = Number.parseInt(captures[1], 10);
+  const end = Number.parseInt(captures[2], 10);
+  if (start < 1) {
+    throw new EditProtocolError(`Invalid range start ${start} (must be >= 1)`, 'out_of_range');
+  }
+  if (end < start) {
+    throw new EditProtocolError(
+      `Inverted range ${start}.=${end}: The value after .= must be greater than or equal to the value before it. Use PUT ${end}.=${start}: instead.`,
+      'out_of_order',
+    );
+  }
+  const stripped: string[] = [];
+  for (const line of bodyLines ?? []) {
+    if (line.startsWith('+')) {
+      stripped.push(line.slice(1));
+    } else if (line === '') {
+      stripped.push('');
+    } else {
+      throw new EditProtocolError(
+        `Range PUT body lines must start with "+" (got ${JSON.stringify(line)}). Prefix each payload line with a single "+"`,
+        'non_prefixed_body',
+      );
+    }
+  }
+  return { start, end, bodyLines: stripped };
 }
 
 /** 段头校验所需的上下文 */
