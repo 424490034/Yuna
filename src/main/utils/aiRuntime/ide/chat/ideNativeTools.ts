@@ -23,7 +23,7 @@ import { IDE_PROMPT_SYNC_TOOLS } from '../prompts/idePromptSyncCore';
 import type { IdeInteractionContext } from './ideChatService';
 import { isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
 // info 防过期编辑门 seen 登记（read 读取 / write/edit 写成功后登记，edit 前校验）
-import { hasSeenCurrentVersion, markFileSeen } from './ideReadFileCache';
+import { hasSeenCurrentVersion, hasSeenFile, markFileSeen } from './ideReadFileCache';
 import { isSpeculativeReadScopeActive } from './speculativeReadScope';
 // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等协议路由；读分流装配 urlSession 后恒可用，写/edit 随开关激活）
 import {
@@ -625,12 +625,17 @@ function buildIdeNativeTool(
           return `error: 调试操作（${debugApprovalSummary(params)}）未获用户批准。`;
         }
       }
-      // info 防过期编辑门（与 IDE enforceSeenLines 一致）：edit/write 校验模型读过当前版本，
-      // info 未读过或读到的是旧版（文件被命令/外部修改）时拒绝并指引重读
+      // info 防过期编辑门：write 校验读过当前版本；edit 只校验读过该文件——
+      // info edit 的 hashline 快照头由 IDE 侧校验内容新鲜度，外层再比 mtime 会把
+      // info 「IDE 打开/格式化只改 mtime、内容未变」误判为过期并反复要求重读
       if ((proxyTool.name === 'edit' || proxyTool.name === 'write') && abs) {
         try {
           const currentStat = await fs.stat(abs);
-          if (currentStat.isFile() && !hasSeenCurrentVersion(abs, currentStat)) {
+          const seen =
+            proxyTool.name === 'edit'
+              ? hasSeenFile(abs)
+              : hasSeenCurrentVersion(abs, currentStat);
+          if (currentStat.isFile() && !seen) {
             return (
               `error: ${relPath} has changed since your last read (or was never read). ` +
               `Read it first, then retry the ${proxyTool.name} matching the current content.`

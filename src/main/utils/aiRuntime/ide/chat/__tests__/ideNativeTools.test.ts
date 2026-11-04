@@ -170,6 +170,26 @@ describe('ideNativeTools', () => {
     }
   });
 
+  it('edit 读取后文件仅 mtime 变化时仍允许（内容新鲜度由 hashline 校验）', async () => {
+    const target = path.join(os.tmpdir(), `edit-seen-${Date.now()}.txt`);
+    await fs.writeFile(target, 'a\nb\n');
+    const mock = createMockClient({ content: [{ type: 'text', text: 'ok' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    try {
+      await entries.read.execute({ path: target });
+      const now = new Date();
+      await fs.utimes(target, now, new Date(now.getTime() + 5000));
+      const output = await entries.edit.execute({
+        input: `[${target}#AAAA]\nPUT 1.=1:\n+a`,
+      });
+      expect(output).toBe('ok');
+      expect(mock.calls.map((call) => call.tool)).toEqual(['read', 'edit']);
+    } finally {
+      await fs.rm(target, { force: true });
+    }
+  });
+
   it('write 新文件不受 read-before-write 限制', async () => {
     const target = path.join(os.tmpdir(), `write-new-${Date.now()}.txt`);
     const mock = createMockClient({ content: [{ type: 'text', text: 'ok: created' }] });
