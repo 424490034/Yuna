@@ -178,7 +178,12 @@ export function wrapZaiRequestBody(
 ): Record<string, unknown> {
   const next = { ...ctx.body };
 
-  if (isDisabledThinkingProfile(ctx.reasoningEffort)) {
+  // info 显式关闭或未提供档位：Z.AI 端点默认开启思考，必须显式 disabled 才能真关；
+  // info 否则会出现「用户选 off 但模型仍思考到 max_tokens」的数分钟卡顿
+  const effort = typeof ctx.reasoningEffort === 'string' ? ctx.reasoningEffort.trim() : '';
+  const isGlm = /glm/i.test(ctx.compatContext.modelId);
+  const preserve = shouldPreserveZaiThinking(next);
+  if (isDisabledThinkingProfile(ctx.reasoningEffort) || (!effort && isGlm && !preserve)) {
     delete next.reasoning_effort;
     next.thinking = { type: 'disabled' };
     return next;
@@ -186,7 +191,6 @@ export function wrapZaiRequestBody(
 
   // info GLM-5.2/5.3 在 Z.AI 方言下接受 reasoning_effort：保留档位用于约束思考长度，
   // info 其余模型/未知档位仍删除，避免向不支持该字段的端点误发
-  const effort = typeof ctx.reasoningEffort === 'string' ? ctx.reasoningEffort.trim() : '';
   const keepEffort = effort.length > 0 && supportsZaiReasoningEffort(ctx.compatContext.modelId);
   if (keepEffort) {
     if (next.reasoning_effort === undefined) {
@@ -196,7 +200,7 @@ export function wrapZaiRequestBody(
     delete next.reasoning_effort;
   }
 
-  if (shouldPreserveZaiThinking(next)) {
+  if (preserve) {
     next.thinking = { type: 'enabled', clear_thinking: false };
   }
 

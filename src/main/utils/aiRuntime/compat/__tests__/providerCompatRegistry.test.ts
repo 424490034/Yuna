@@ -144,4 +144,15 @@ describe('wrapZaiRequestBody · GLM-5.2/5.3 reasoning_effort 保留', () => {
     );
     expect(wrapped.thinking).toEqual({ type: 'enabled', clear_thinking: false });
   });
+
+  it('thinking 档位缺省（off）时 GLM 显式 disabled，避免端点默认思考', () => {
+    const wrapped = wrapZaiRequestBody(makeWrapContext('glm-5.3-flash', undefined, {}));
+    expect(wrapped.thinking).toEqual({ type: 'disabled' });
+    expect(wrapped.reasoning_effort).toBeUndefined();
+  });
+
+  it('非 GLM 档位缺省时不注入 thinking disabled', () => {
+    const wrapped = wrapZaiRequestBody(makeWrapContext('deepseek-v4.1-flash', undefined, {}));
+    expect(wrapped.thinking).toBeUndefined();
+  });
 });
