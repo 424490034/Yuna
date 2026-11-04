@@ -4559,6 +4559,10 @@ function dispatchTurn(
     ...(headlessPolicy?.systemPromptOverride
       ? { systemPromptOverride: headlessPolicy.systemPromptOverride }
       : {}),
+    // info 渠道专属工具集透传，仅本轮无头执行注入
+    ...(headlessPolicy?.channelTools
+      ? { channelTools: headlessPolicy.channelTools }
+      : {}),
     // info goal 续跑轮标记透传（调度器派发：注入段追加 continuation；快照不落用户气泡）
     goalContinuation: payload.goalContinuation === true,
     // info 通用续跑轮标记透传（调度器派发：注入段追加续跑 nudge；快照不落用户气泡）

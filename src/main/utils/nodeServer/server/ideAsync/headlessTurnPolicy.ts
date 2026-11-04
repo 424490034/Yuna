@@ -4,6 +4,7 @@
  * 仅无 UI 渠道显式设置；IDE/终端/壁纸/Edge 未设置时轮次行为完全不变。
  */
 
+import type { ToolSet } from 'ai';
 import type { HeadlessToolGate } from '../../../aiRuntime/core/types';
 
 /** 无头轮次策略 */
@@ -12,6 +13,8 @@ export interface HeadlessTurnPolicy {
   headlessToolGate?: HeadlessToolGate;
   /** 系统提示词覆盖（非空时替换 IDE 基座提示） */
   systemPromptOverride?: string;
+  /** 渠道专属工具集，仅本轮无头执行时注入 */
+  channelTools?: ToolSet;
   /** 跳过 goal / 通用自动续跑 */
   suppressAutoContinuation?: boolean;
 }

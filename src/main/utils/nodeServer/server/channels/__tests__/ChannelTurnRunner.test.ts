@@ -3,6 +3,7 @@
  * chat:send 载荷、附件降级、派发失败与策略清理。
  */
 
+import type { ToolSet } from 'ai';
 import { ChannelAdapter } from '../types';
 import type {
   ChannelConfig,
@@ -356,6 +357,43 @@ describe('ChannelTurnRunner 线程轮次', () => {
     expect(result.ok).toBe(false);
     expect(env.bridgeFail).toHaveBeenCalledTimes(1);
     expect(env.clearPolicy).toHaveBeenCalledWith('thread-1');
+  });
+});
+
+describe('ChannelTurnRunner 渠道工具集', () => {
+  it('适配器提供工具集时写入本轮无头策略', async () => {
+    const env = makeEnv();
+    const channelTools = {
+      qq_face_list: { description: '表情清单' },
+    } as unknown as ToolSet;
+    env.adapter.buildAgentTools = () => channelTools;
+
+    await env.runner.run({
+      message: makeMessage(),
+      config: makeConfig(),
+      adapter: env.adapter,
+    });
+
+    const policy = env.setPolicy.mock.calls[0][1] as {
+      channelTools?: ToolSet;
+    };
+    expect(policy.channelTools).toBe(channelTools);
+  });
+
+  it('适配器返回空工具集时不写入渠道工具', async () => {
+    const env = makeEnv();
+    env.adapter.buildAgentTools = () => ({} as ToolSet);
+
+    await env.runner.run({
+      message: makeMessage(),
+      config: makeConfig(),
+      adapter: env.adapter,
+    });
+
+    const policy = env.setPolicy.mock.calls[0][1] as {
+      channelTools?: ToolSet;
+    };
+    expect(policy.channelTools).toBeUndefined();
   });
 });
 

@@ -5663,6 +5663,8 @@ export async function buildIdeToolSet(
     | null,
   /** 本轮联网开关（缺省维持既有工具面；显式 false 移除 web 工具） */
   webSearch?: boolean,
+  /** 渠道专属工具集，仅本轮无头执行注入 */
+  channelTools?: ToolSet,
 ): Promise<ToolSet> {
   // info 智能体注入的执行环境变量（已过滤危险键；空对象表示零注入）
   const agentEnv = resolveIdeAgentEnvVars(agentToolPolicy);
@@ -12398,6 +12400,14 @@ export async function buildIdeToolSet(
   // info 用调度器的 wrapTool 手工展开初始集（等价 wrapToolsWithConcurrencySchedule，且保留单工具包装能力）
   // info 工具定义稳定序列化（orderedToolNamesForWire）：静态段排序在前、MCP 系动态段贴尾，
   // info 静态前缀不因 MCP 连接/发现名单抖动而挪动（护 provider 前缀缓存；与按需暴露语义不冲突）
+  // info 渠道专属工具并入本轮工具集，同名时保留服务端内置工具
+  if (channelTools) {
+    for (const [name, tool] of Object.entries(channelTools)) {
+      if (!(name in set)) {
+        set[name] = tool;
+      }
+    }
+  }
   const wrappedFinal: Record<string, unknown> = {};
   for (const name of orderedToolNamesForWire(Object.keys(set))) {
     const binding = speculativeKey
@@ -14042,6 +14052,8 @@ export interface IdeChatTurnOptions {
   agentType?: string;
   /** 无头工具门（渠道无 UI 场景；缺省不包装，工具行为完全不变） */
   headlessToolGate?: HeadlessToolGate;
+  /** 渠道专属工具集，仅本轮无头执行注入 */
+  channelTools?: ToolSet;
   /** 系统提示词覆盖（渠道无 UI 场景；非空时替换 IDE 基座提示） */
   systemPromptOverride?: string;
   /** 渲染层流序号（事件透传，迟到事件由渲染层丢弃） */
@@ -16005,6 +16017,7 @@ export async function runIdeChatTurn(
       agentProfile,
       // info 本轮联网开关：显式 false 时移除 web 工具
       options.webSearch,
+      options.channelTools,
     );
     // info 终端域工具注册：门控与终端提示词同源（只读模式已在决策层排除）
     if (terminalDomain) {

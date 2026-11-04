@@ -3,6 +3,7 @@
 
 import path from 'node:path';
 
+import type { ToolSet } from 'ai';
 import { app } from 'electron';
 
 import {
@@ -27,6 +28,7 @@ import { parseCommand } from './onebot/onebotApprovalBridgeCore';
 import { maybeHandleGroupAdminCommand } from './onebot/onebotGroupAdminCommands';
 import { parseGroupAdminCommand } from './onebot/onebotGroupAdminCore';
 import { resolveOneBotRole } from './onebot/onebotFeatureGateCore';
+import { createOneBotAgentToolSet } from './onebot/onebotAgentTools';
 import type { ChannelInteractionRelayRequest } from '../channelTurnBridgeCore';
 import { buildChannelThreadWindowId } from '../threads/channelThreadCore';
 import { splitOutboundMessage as splitOutboundText } from './onebot/onebotMessageSplit';
@@ -183,6 +185,24 @@ export class OneBotAdapter extends ChannelAdapter {
   // info 出站切分委托入口：collectAndSend 优先调用，避免上游朴素预切分切断结构
   splitOutboundMessage(text: string): string[] {
     return splitOutboundText(text, this.capabilities.maxMessageLength);
+  }
+
+  // info 构建当前会话 agent 工具集，按配置开关与用户角色过滤
+  buildAgentTools(config: ChannelConfig, message: InboundMessage): ToolSet | null {
+    const onebotConfig = this.onebotConfig ?? parseOneBotConfig(config);
+    const role = resolveOneBotRole(onebotConfig, message.externalUserId);
+    const tools = createOneBotAgentToolSet(
+      {
+        config: onebotConfig,
+        accountId: config.accountId,
+        chatId: message.externalChatId,
+        userId: message.externalUserId,
+        sendAction: (action, params) =>
+          this.requireServer().sendAction(action, params),
+      },
+      role,
+    );
+    return Object.keys(tools).length > 0 ? tools : null;
   }
 
   // info 出站：按 externalChatId 前缀路由群/私聊，超长分段串发

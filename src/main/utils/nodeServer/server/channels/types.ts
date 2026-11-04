@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ToolSet } from 'ai';
 import { isLatin1HeaderValue } from '../../../httpHeaderSafety';
 
 // info 渠道能力声明（每个适配器静态声明）
@@ -168,6 +169,9 @@ export abstract class ChannelAdapter {
 
   // info 可选出站切分：子类提供结构感知切分后，收集器优先委托（缺省走按长度朴素切分）
   splitOutboundMessage?(text: string): string[];
+
+  // info 可选：构建当前渠道专属 agent 工具集，未启用或角色不足时返回空集
+  buildAgentTools?(config: ChannelConfig, message: InboundMessage): ToolSet | null;
 
   // info 入站消息处理器列表
   private inboundHandlers: InboundHandler[] = [];

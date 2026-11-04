@@ -138,10 +138,15 @@ export class ChannelTurnRunner {
         profile.policy,
         resolveBotWorkspaceRoots(profile),
       );
+      // info 渠道专属工具集按当前配置与用户角色即时构建
+      const builtTools = adapter.buildAgentTools?.(config, message);
+      const channelTools =
+        builtTools && Object.keys(builtTools).length > 0 ? builtTools : undefined;
       await this.deps.setHeadlessTurnPolicy(threadId, {
         headlessToolGate: gate,
         systemPromptOverride: systemPrompt,
         suppressAutoContinuation: true,
+        ...(channelTools ? { channelTools } : {}),
       });
 
       const bridge = this.deps.createBridge({
