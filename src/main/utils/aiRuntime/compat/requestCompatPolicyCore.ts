@@ -14,6 +14,9 @@ import { OPENAI_PROVIDER_MAX_OUTPUT_TOKENS } from '../core/requestCompatCore';
 /** 工具 strict 注入策略（all_strict 恒注入｜none 不注入｜mixed 只保留原本声明的） */
 export type ToolStrictMode = 'all_strict' | 'none' | 'mixed';
 
+/** 工具 schema 方言（moonshot-mfjs 严格子集｜grammar 语法约束后端去除裸布尔子 schema） */
+export type ToolSchemaFlavor = 'moonshot-mfjs' | 'grammar';
+
 /** 思考编码方言（openai 顶层 effort｜openrouter reasoning 对象｜kimi thinking 对象｜qwen 顶层开关｜chat-template kwargs 开关） */
 export type ThinkingFormat =
   | 'openai'
@@ -53,6 +56,8 @@ export interface WireCompatAxes {
   supportsStrictMode?: boolean;
   /** 工具 strict 注入策略 */
   toolStrictMode?: ToolStrictMode;
+  /** 工具 schema 方言（声明后按方言改写 schema 形态） */
+  toolSchemaFlavor?: ToolSchemaFlavor;
   /** 端点是否接受 tool_choice 字段（false 时整体移除） */
   supportsToolChoice?: boolean;
   /** 端点是否接受强制工具选择（false 时降级 auto） */
@@ -261,6 +266,8 @@ export function resolveWireCompatAxes(input: WireCompatAxesInput): WireCompatAxe
   ) {
     axes.thinkingFormat = 'kimi';
     axes.reasoningDisableMode = 'zai-thinking-disabled';
+    // info kimi/moonshot 端点按更严格的 schema 子集校验，需要专用清洗
+    axes.toolSchemaFlavor = 'moonshot-mfjs';
   } else if (
     (QWEN_THINKING_VENDORS as readonly string[]).includes(vendor) ||
     matchesFamilyPrefix(modelName, QWEN_THINKING_PREFIXES)
@@ -270,6 +277,8 @@ export function resolveWireCompatAxes(input: WireCompatAxesInput): WireCompatAxe
   } else if ((CHAT_TEMPLATE_VENDORS as readonly string[]).includes(vendor)) {
     axes.thinkingFormat = 'chat-template';
     axes.reasoningDisableMode = 'chat-template-thinking-false';
+    // info 语法约束后端无法编译裸布尔子 schema，需要专用清洗
+    axes.toolSchemaFlavor = 'grammar';
   }
 
   return axes;
@@ -332,6 +341,13 @@ export function resolveOutputTokenBudget(
   return clampEnabled
     ? Math.min(floorRequested, Math.floor(modelMax as number))
     : Math.min(floorRequested, OPENAI_PROVIDER_MAX_OUTPUT_TOKENS);
+}
+
+/** 工具 schema 方言解析（未声明返回 undefined，保持历史 schema 形态） */
+export function resolveToolSchemaFlavor(
+  capabilities?: ModelCapabilities,
+): ToolSchemaFlavor | undefined {
+  return asCompat(capabilities)?.toolSchemaFlavor;
 }
 
 /**

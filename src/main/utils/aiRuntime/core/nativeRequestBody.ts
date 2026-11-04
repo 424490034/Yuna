@@ -13,9 +13,11 @@ import {
   mergeSystemMessages,
   resolveOutputTokenBudget,
   resolveToolChoiceDecision,
+  resolveToolSchemaFlavor,
   resolveToolStrictMode,
   shouldMergeSystemMessages,
   shouldOmitSamplingParams,
+  type ToolSchemaFlavor,
 } from '../compat/requestCompatPolicyCore';
 // info 历史工具调用规范化（跨供应商重放 400 防护）
 import { sanitizeToolCallHistory } from './toolCallHistoryCore';
@@ -549,9 +551,278 @@ function sanitizeJsonSchema(
   return cleaned;
 }
 
+/** MFJS 子集不接受的校验/装饰关键字（default 作为元数据保留） */
+const MOONSHOT_UNSUPPORTED_KEYS = new Set([
+  'format',
+  'pattern',
+  'minLength',
+  'maxLength',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'multipleOf',
+  'minItems',
+  'maxItems',
+  'uniqueItems',
+  'examples',
+  'title',
+  '$comment',
+  'if',
+  'then',
+  'else',
+  'not',
+  'unevaluatedProperties',
+  'unevaluatedItems',
+  'patternProperties',
+  'propertyNames',
+  'contains',
+  'minContains',
+  'maxContains',
+  'additionalItems',
+  'dependentRequired',
+  'dependentSchemas',
+  'contentEncoding',
+  'contentMediaType',
+  'contentSchema',
+  'deprecated',
+  'readOnly',
+  'writeOnly',
+  'minProperties',
+  'maxProperties',
+  'nullable',
+  '$dynamicRef',
+  '$dynamicAnchor',
+  '$schema',
+  '$id',
+  '$anchor',
+  '$ref',
+  '$defs',
+  'prefixItems',
+  'additionalProperties',
+]);
+
+/** 枚举值是否为标量（MFJS 只接受标量枚举） */
+function isScalarValue(value: unknown): boolean {
+  return (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  );
+}
+
+/** 由标量值推断 JSON Schema 类型 */
+function inferScalarType(value: unknown): string | undefined {
+  if (typeof value === 'string') return 'string';
+  if (typeof value === 'number') return 'number';
+  if (typeof value === 'boolean') return 'boolean';
+  if (value === null) return 'null';
+  return undefined;
+}
+
+/** 递归归一化 MFJS schema 节点（const→enum、oneOf→anyOf、标量类型、去校验关键字） */
+function normalizeMoonshotNode(value: unknown): unknown {
+  // info 裸布尔子 schema 统一收敛为开放对象
+  if (value === true || value === false) {
+    return {};
+  }
+  if (Array.isArray(value)) {
+    return value.map(normalizeMoonshotNode);
+  }
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+  const source = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+
+  // info const → 单值 enum（MFJS 不认 const），缺类型时按值推断
+  if ('const' in source) {
+    const constValue = source.const;
+    if (isScalarValue(constValue)) {
+      out.enum = [constValue];
+      const inferred = inferScalarType(constValue);
+      if (inferred && source.type === undefined) {
+        out.type = inferred;
+      }
+    }
+  }
+
+  // info oneOf 折叠进 anyOf（MFJS 只认 anyOf）
+  const oneOf = source.oneOf;
+  const anyOf = source.anyOf;
+  const mergedAnyOf =
+    Array.isArray(oneOf) && Array.isArray(anyOf)
+      ? [...anyOf, ...oneOf]
+      : Array.isArray(oneOf)
+        ? oneOf
+        : Array.isArray(anyOf)
+          ? anyOf
+          : undefined;
+
+  for (const [key, child] of Object.entries(source)) {
+    if (key === 'const' || key === 'oneOf' || key === 'anyOf') {
+      continue;
+    }
+    if (MOONSHOT_UNSUPPORTED_KEYS.has(key)) {
+      continue;
+    }
+    if (
+      key === 'properties' &&
+      child &&
+      typeof child === 'object' &&
+      !Array.isArray(child)
+    ) {
+      const properties: Record<string, unknown> = {};
+      for (const [name, schema] of Object.entries(
+        child as Record<string, unknown>,
+      )) {
+        properties[name] = normalizeMoonshotNode(schema);
+      }
+      out.properties = properties;
+      continue;
+    }
+    if ((key === 'items' || key === 'allOf') && Array.isArray(child)) {
+      out[key] = child.map(normalizeMoonshotNode);
+      continue;
+    }
+    if (
+      (key === 'items' || key === 'allOf') &&
+      child &&
+      typeof child === 'object'
+    ) {
+      out[key] = normalizeMoonshotNode(child);
+      continue;
+    }
+    if (key === 'type' && Array.isArray(child)) {
+      const types = child.filter(
+        (item): item is string => typeof item === 'string',
+      );
+      const nonNull = [...new Set(types.filter((item) => item !== 'null'))];
+      if (nonNull.length <= 1) {
+        if (nonNull[0] !== undefined) {
+          out.type = nonNull[0];
+        }
+      } else {
+        out.anyOf = nonNull.map((type) => ({ type }));
+      }
+      continue;
+    }
+    if (key === 'enum' && Array.isArray(child)) {
+      const scalars = child.filter(isScalarValue);
+      // info 含非标量的枚举 MFJS 无法表达，整体丢弃
+      if (scalars.length === child.length && scalars.length > 0) {
+        out.enum = scalars;
+        const inferred = inferScalarType(scalars[0]);
+        if (inferred && source.type === undefined) {
+          out.type = inferred;
+        }
+      }
+      continue;
+    }
+    out[key] = normalizeMoonshotNode(child);
+  }
+
+  if (mergedAnyOf) {
+    const existing = Array.isArray(out.anyOf) ? out.anyOf : [];
+    out.anyOf = [...existing, ...mergedAnyOf.map(normalizeMoonshotNode)];
+  }
+  return out;
+}
+
+/** 语法约束后端可展开的开放子 schema（裸布尔无法编译为语法） */
+const OPEN_SUBSCHEMA_WIDENING = Object.freeze({
+  anyOf: [
+    { type: 'string' },
+    { type: 'number' },
+    { type: 'boolean' },
+    { type: 'object' },
+    { type: 'array' },
+    { type: 'null' },
+  ],
+});
+
+/** 语法约束后端的 schema 值槽位（additionalProperties 布尔语义需保留） */
+const GRAMMAR_SCHEMA_VALUE_KEYS = new Set([
+  'items',
+  'additionalItems',
+  'contains',
+  'contentSchema',
+  'propertyNames',
+  'if',
+  'then',
+  'else',
+  'not',
+  'unevaluatedItems',
+]);
+
+/** 递归展开语法约束后端无法编译的裸布尔子 schema */
+function sanitizeGrammarNode(value: unknown, isSubschema: boolean): unknown {
+  if (value === true) {
+    return isSubschema ? OPEN_SUBSCHEMA_WIDENING : value;
+  }
+  if (value === false) {
+    return isSubschema ? { not: OPEN_SUBSCHEMA_WIDENING } : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeGrammarNode(item, isSubschema));
+  }
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+  const source = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(source)) {
+    if (
+      key === 'properties' &&
+      child &&
+      typeof child === 'object' &&
+      !Array.isArray(child)
+    ) {
+      const properties: Record<string, unknown> = {};
+      for (const [name, schema] of Object.entries(
+        child as Record<string, unknown>,
+      )) {
+        properties[name] = sanitizeGrammarNode(schema, true);
+      }
+      out.properties = properties;
+      continue;
+    }
+    if (GRAMMAR_SCHEMA_VALUE_KEYS.has(key)) {
+      out[key] = sanitizeGrammarNode(child, true);
+      continue;
+    }
+    if (
+      (key === 'anyOf' || key === 'allOf' || key === 'oneOf') &&
+      Array.isArray(child)
+    ) {
+      out[key] = child.map((item) => sanitizeGrammarNode(item, true));
+      continue;
+    }
+    out[key] = child;
+  }
+  return out;
+}
+
+/** 按方言改写工具 schema（未声明方言时原样返回） */
+function applyToolSchemaFlavor(
+  schema: Record<string, unknown>,
+  flavor: ToolSchemaFlavor | undefined,
+): Record<string, unknown> {
+  if (flavor === 'moonshot-mfjs') {
+    return normalizeMoonshotNode(schema) as Record<string, unknown>;
+  }
+  if (flavor === 'grammar') {
+    return sanitizeGrammarNode(schema, false) as Record<string, unknown>;
+  }
+  return schema;
+}
+
 // info 将 V3 function tools 转为干净的 OpenAI tools 格式
+// info schemaFlavor 声明工具 schema 方言：MFJS 严格子集或语法约束后端的裸布尔展开
 export function toOpenAiTools(
   tools: LanguageModelV3CallOptions['tools'],
+  schemaFlavor?: ToolSchemaFlavor,
 ): Array<Record<string, unknown>> {
   if (!tools || tools.length === 0) {
     return [];
@@ -566,11 +837,14 @@ export function toOpenAiTools(
       function: {
         name: tool.name,
         description: tool.description ?? '',
-        parameters: sanitizeJsonSchema(
-          JSON.parse(JSON.stringify(tool.inputSchema)) as Record<
-            string,
-            unknown
-          >,
+        parameters: applyToolSchemaFlavor(
+          sanitizeJsonSchema(
+            JSON.parse(JSON.stringify(tool.inputSchema)) as Record<
+              string,
+              unknown
+            >,
+          ),
+          schemaFlavor,
         ),
       },
     }));
@@ -644,7 +918,7 @@ export function buildChatCompletionsBody(
   // info 先解析工具定义：消息投影需据此判定是否强制回传历史思考（DeepSeek 带 tools 时强校验）
   // info 字段兼容轴 strict 门控：all_strict 注入｜none 剥离｜mixed 保留原声明；未声明轴时逐位不变
   const tools = applyToolStrictMode(
-    toOpenAiTools(options.tools),
+    toOpenAiTools(options.tools, resolveToolSchemaFlavor(capabilities)),
     resolveToolStrictMode(capabilities),
   );
   // info in-band 历史编码仅在无原生工具能力时启用（能力位单一判定源，supportsTools=true 原生路径零变化）

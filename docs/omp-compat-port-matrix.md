@@ -11,6 +11,7 @@
 | `thinking-format` | openai-completions | `openai` / `openrouter` / `zai` / `kimi` / `qwen` / `qwen-chat-template` / `chat-template` | ⚙️ 五方言接线：openrouter 写 `reasoning` 对象、kimi 写 `thinking` 对象、qwen 写顶层 `enable_thinking`、两套模板写 `chat_template_kwargs` | `compat/requestCompatPolicyCore.ts`（`resolveThinkingRequestPatch`）+ `core/nativeLanguageModel.ts`（doGenerate/doStream 统一应用） |
 | `reasoning-disable-mode` | openai-completions | `omit` / `lowest-effort` / `none-effort` / `openrouter-enabled-false` / `cline-enabled-false` / `venice-disable-thinking` / `zai-thinking-disabled` / `qwen-enable-thinking-false` / `qwen-template-false` / `chat-template-thinking-false` | ⚙️ 全谱关闭编码；能力位显式模式优先于方言推导 | 同上（`resolveReasoningDisableFields`） |
 | `google-thinking`（Gemini 3 档位） | google-gemini | `thinkingLevel` = `low` / `medium` / `high` | ⚙️ Gemini 3 系改注入 `thinkingLevel`；2.x 保持 `thinkingBudget` | `ide/chat/thinkingProviderOptionsCore.ts` |
+| `tool-schema-flavor` | openai-completions | `moonshot-mfjs` / `grammar` | ⚙️ kimi/moonshot 走 MFJS 清洗（const→enum、oneOf→anyOf、去校验关键字、类型数组收窄）；本地推理后端把裸布尔子 schema 展开为标量联合 | `compat/requestCompatPolicyCore.ts`（方言解析）+ `core/nativeRequestBody.ts`（`normalizeMoonshotNode` / `sanitizeGrammarNode`） |
 
 ## 二、已覆盖（✅，保持现状）
 
@@ -39,7 +40,6 @@
 
 | 轴 | 协议 | 参考语义 | 备注 |
 |---|---|---|---|
-| `tool-schema-flavor` | openai-completions / openai-responses | `moonshot-mfjs`（const→enum、类型化枚举、无校验器）与 `grammar`（裸布尔子 schema 展开） | 现 sanitize 恒剥 strict 并做基础清洗，无 flavor 分派 |
 | `empty-length-finish-is-context-error` / `reasoning-deltas-may-be-cumulative` / `stream-markup-healing-pattern` | openai-completions | 流出口修复语义 | 未实现 |
 | `responses-verbosity` / `responses-service-tier` / `store-responses` / `stateful-responses` | openai-responses | Responses 专属请求项 | 未实现 |
 | `include-encrypted-reasoning`（请求侧 include 枚举） | openai-responses | 请求侧 include 枚举 | 部分由能力位门控 |
@@ -58,4 +58,4 @@
 
 - 未命中兼容矩阵（未知 vendor/模型）：不声明任何轴，`buildChatCompletionsBody` 输出与历史逐位一致（system 角色、输出上限字段名、stream_options、thinking 载荷均不变）。
 - 命中矩阵：`resolveModelCapabilities` 注入能力位，请求组装层按能力位分派；`resolveThinkingRequestPatch` 未声明方言或方言为 `openai`/`zai` 时返回 undefined，避免覆盖专属包装链。
-- TDD 用例：`compat/__tests__/requestCompatPolicyCore.test.ts`、`requestCompatOutputAxes.test.ts`、`requestCompatToolAxes.test.ts`、`requestCompatThinkingAxes.test.ts`、`providerRequestLimitAxes.test.ts`、`ide/__tests__/thinkingProviderOptionsCore.test.ts`。
+- TDD 用例：`compat/__tests__/requestCompatPolicyCore.test.ts`、`requestCompatOutputAxes.test.ts`、`requestCompatToolAxes.test.ts`、`requestCompatThinkingAxes.test.ts`、`requestCompatToolSchemaFlavor.test.ts`、`providerRequestLimitAxes.test.ts`、`ide/__tests__/thinkingProviderOptionsCore.test.ts`。
