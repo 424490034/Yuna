@@ -72,3 +72,39 @@
 3. 本报告为当前 worktree 的任务产物；报告外已落地 provider 兼容修复、write 读前置、grep 上下文、find 结果数、browser console/errors 五类改动及对应测试。
 4. 命令摘要回显修复：`terminal.write` 的命令正文位于 `data` 字段，卡片与实时活动行此前只读 `label/command`，导致摘要为空；已补 `summarizeTerminalArgs` 并接入工具卡与活动行，新增定向测试。
 5. 上下文回收补齐：新增 `checkpoint(goal)` 与检查点模式 `rewind(report)`；回退锚点由消息快照反查，报告落为分支摘要，旧 `targetMessageId` 模式保留。
+
+## 六、第二轮落地（2026-11-04）
+
+### 6.1 已落地
+
+| 项 | 行为 | 证据 | 提交 |
+|---|---|---|---|
+| PUT 范围编辑 | `PUT N.=M:` 闭区间替换，支持空体删除、乱序/越界/体行前缀校验 | `hashlineCore.ts`、`editIntegration.ts`、`ideChatService.ts` | `b098ccae` |
+| edit errorKind | 错误话术携带 `missing_tag/stale_tag/out_of_range/out_of_order/no_match` 等结构化标识 | `hashlineCore.ts`、`editIntegration.ts` | `b098ccae` |
+| GLM-5.2/5.3 窗口 | 上下文窗口按 1M 解析，避免误触发轮内压缩 | `shared/ai/ideContextWindow.ts` | `a41a5645` |
+| 轮内裁剪记账 | 裁剪返回真实 `toolCallId`，账本按标识定位条目，占位带幂等标记 | `chatContextCore.ts`、`sendPathWiring.ts`、`ideChatService.ts` | `a41a5645` |
+| 条目一致性校验 | 结构化正文按账本同源文本投影比对，消除误报 | `entryConsistency.ts` | `a41a5645` |
+| ZAI 思考语义 | 开启思考时发送 `thinking.enabled` + `reasoning_effort`；仅显式 off 才 disabled | `compat/providerStreamCompat.ts` | `413b0304`、`1eabc5db` |
+
+### 6.2 运行问题与根因
+
+1. **线程工作区根错误**：线程以主仓库为根，`read/glob/list_dir` 对 worktree 全部报 `outside the workspace`，内核改用 `bash` 绕过。修复：将窗口根切到 worktree；随后相对/绝对读取、grep 基准全部正常。
+2. **GLM-5.3 被按 128k 解析**：系统前缀约 192KB，历史稍增即触发 mid-turn 压缩；压缩改写热前缀导致 provider 缓存从命中变 0，出现分钟级卡顿。已按 1M 解析。
+3. **轮内裁剪记账错位**：`compactModelMessagesForStep` 只返回条数，调用方按“前 N 条消息”记账，与实际被裁的大工具结果不对应 → 每步重复裁剪、缓存反复失效。已改为按 `toolCallId` 精确记账。
+4. **ZAI 思考默认开启**：模型档位 off 时运行时不发 thinking 字段，端点仍按默认思考直到 `max_tokens`（16k），单步可达 5 分钟。已按 ZAI 方言对齐：开启发 `thinking.enabled + reasoning_effort`，off 才发 disabled。
+5. **原生 edit 误报（未修）**：新鲜完整 read 后立即 edit 仍报 `file changed since your last read`，但改动实际落盘；内核因此重复读取/重试并写下临时脚本。当前规避：`write` 整文件重写或 `bash + node -e` 机械替换。
+6. **max_tokens 文本续写循环（未修）**：glm-5.3-flash 在分析阶段连续 `max_tokens 截断续写 kind=text`，重复输出同一段分析且不产出工具调用；本轮任务因此中止。
+
+### 6.3 第二轮验证
+
+- `pnpm exec jest`：hashlineCore、editIntegrationRange、providerCompatRegistry 共 31 项通过。
+- `pnpm run typecheck:changed`：main 单元 0 错误。
+- `pnpm exec eslint <改动文件>`：0 错误。
+- `pnpm run rules:check`：通过。
+
+### 6.4 剩余项
+
+- read：JSON 读取 + `q` 过滤、二进制拒绝话术、行选择器边界（引擎与接线均未落）。
+- grep：命中总量上限触发的 INCOMPLETE 尾注（已定位 `stats.truncated && !filesCapped` 缺口）。
+- browser/computer：frames/aria、下载/上传、监督器、平台差异仍待第三批深度核对。
+- 原生 edit 的读后写版本门禁与 max_tokens 续写循环需单独修复。
