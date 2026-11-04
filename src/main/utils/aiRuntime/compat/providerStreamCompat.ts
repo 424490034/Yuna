@@ -167,19 +167,43 @@ export async function* wrapToolCallRepairStream(
   }
 }
 
-// info ZAI thinking 采用 thinking payload 表达，避免误发 OpenAI reasoning_effort
+/** GLM-5.2/5.3 的 Z.AI 方言是否支持 reasoning_effort 档位（决定是否保留该字段） */
+function supportsZaiReasoningEffort(modelId: string): boolean {
+  return /glm-5\.[23]/i.test(modelId.trim());
+}
+
+// info ZAI thinking 采用 thinking payload 表达；GLM-5.2/5.3 支持 reasoning_effort 档位
 export function wrapZaiRequestBody(
   ctx: ProviderWrapRequestBodyContext,
 ): Record<string, unknown> {
   const next = { ...ctx.body };
-  delete next.reasoning_effort;
 
-  if (isDisabledThinkingProfile(ctx.reasoningEffort)) {
+  // info 显式关闭或未提供档位：Z.AI 端点默认开启思考，必须显式 disabled 才能真关；
+  // info 否则会出现「用户选 off 但模型仍思考到 max_tokens」的数分钟卡顿
+  const effort = typeof ctx.reasoningEffort === 'string' ? ctx.reasoningEffort.trim() : '';
+  const isGlm = /glm/i.test(ctx.compatContext.modelId);
+  const preserve = shouldPreserveZaiThinking(next);
+  if (isDisabledThinkingProfile(ctx.reasoningEffort) || (!effort && isGlm && !preserve)) {
+    delete next.reasoning_effort;
     next.thinking = { type: 'disabled' };
     return next;
   }
 
-  if (shouldPreserveZaiThinking(next)) {
+  // info GLM-5.2/5.3 在 Z.AI 方言下接受 reasoning_effort：开启思考时同时发送
+  // info `thinking.enabled` 与档位，按档位约束思考长度
+  const keepEffort = effort.length > 0 && supportsZaiReasoningEffort(ctx.compatContext.modelId);
+  if (keepEffort) {
+    if (next.reasoning_effort === undefined) {
+      next.reasoning_effort = effort;
+    }
+    if (!preserve) {
+      next.thinking = { type: 'enabled' };
+    }
+  } else {
+    delete next.reasoning_effort;
+  }
+
+  if (preserve) {
     next.thinking = { type: 'enabled', clear_thinking: false };
   }
 

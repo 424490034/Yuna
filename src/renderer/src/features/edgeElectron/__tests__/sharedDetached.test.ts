@@ -7,10 +7,7 @@ import * as ts from 'typescript';
 const REPO_ROOT = process.cwd();
 
 // info 需要扫描的 Edge 源码目录
-const EDGE_ROOTS = [
-  'src/renderer/src/features/edge',
-  'src/renderer/src/features/edgeElectron',
-] as const;
+const EDGE_ROOTS = ['src/renderer/src/features/edgeElectron'] as const;
 
 // info 跳过的目录名（测试可 mock 旧路径，不参与长期代码约束）
 const SKIP_DIR_NAMES = new Set(['__tests__', '__mocks__', 'node_modules']);

@@ -17,7 +17,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execSync } from 'node:child_process';
-import { waitReady } from '../cdp-e2e/lib.mjs';
+import { waitReady, READY_FILE } from '../cdp-e2e/lib.mjs';
 import { createRpc } from './lib/rpc.mjs';
 import { connectCdp } from './lib/cdp.mjs';
 import { seedWorkspace, cleanupSeed } from './lib/seed.mjs';
@@ -116,6 +116,10 @@ const MECHANICAL_CASE_IDS = new Set([
   'W23-C01',
   'W23-C02',
   'W23-C03',
+  'W24-C01',
+  'W24-C02',
+  'W24-C03',
+  'W24-C04',
 ]);
 
 /** 可并行执行的纯 RPC 用例（不修改全局设置/窗口焦点） */
@@ -204,6 +208,8 @@ async function ensureReady() {
     }
     console.log('[stress] ready 文件存在但端口无监听，重新拉起实例');
   }
+  // info 拉新实例前删除陈旧 ready 文件，否则 waitReady 会立刻读到旧端口并误判就绪
+  fs.rmSync(READY_FILE, { force: true });
   console.log('[stress] 拉起 IDE 调试实例（start:debug:ide 等价环境，自动选空闲端口）...');
   // info 自动选空闲端口，规避 Windows 幽灵端口；ready 后继续等 IDE 页面 target 出现
   const { child } = await launchIdeInstanceAutoPort();

@@ -7,6 +7,7 @@
  */
 jest.mock('../../../../../logger', () => ({
   aiLogger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
+  dynamicLogCreate: jest.fn(() => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() })),
 }));
 jest.mock('../../../../core/modelFactory', () => ({
   createLanguageModel: jest.fn(),

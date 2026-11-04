@@ -1064,7 +1064,14 @@ export function deriveNonMessagePrefixTokens(
 export const SPECULATIVE_COMPACTION_TRIGGER_RATIO = 0.8;
 
 /** 轮内裁剪占位前缀（幂等判定标记；重复裁剪稳定收敛） */
-const MID_TURN_TRIM_MARKER = '[tool result trimmed]';
+export const MID_TURN_TRIM_MARKER = '[tool result trimmed]';
+
+/**
+ * 记账用统一裁剪占位：必须带幂等标记，
+ * 使账本回放后的派生视图与轮内裁剪的「已裁」判定同源，避免下一步重复裁剪。
+ */
+export const MID_TURN_TRIM_LEDGER_PLACEHOLDER =
+  `${MID_TURN_TRIM_MARKER} 早期工具结果已按上下文预算裁剪，如需重新获取请重跑对应工具。`;
 
 /** 生成轮内裁剪占位文本（附原长度与重跑指引，指引模型精确重取） */
 function buildMidTurnTrimPlaceholder(toolName: string, originalChars: number): string {
@@ -1129,6 +1136,11 @@ export interface MidTurnTrimResult {
   messages: Array<Extract<ModelMessage, { role: 'tool' }> | ModelMessage>;
   /** 被裁剪的工具结果条数 */
   trimmedResultCount: number;
+  /**
+   * 实际被裁剪工具结果的 toolCallId 列表（稳定标识）：
+   * 调用方据此把裁剪事实精确记入条目账本，禁止再按「前 N 条消息」近似定位。
+   */
+  trimmedToolCallIds: string[];
   /** 释放 token 估算（原值与占位文本的估算差合计） */
   freedTokens: number;
   /**
@@ -1163,6 +1175,8 @@ export function compactModelMessagesForStep(
     msgIdx: number;
     partIdx: number;
     toolName: string;
+    /** 工具调用 id（裁剪记账的稳定标识） */
+    toolCallId: string;
     tokens: number;
     chars: number;
     /** 配对 tool-call 的调用参数（计划读保护按参数判定；缺省形态无参数） */
@@ -1198,6 +1212,7 @@ export function compactModelMessagesForStep(
         msgIdx: i,
         partIdx: j,
         toolName: part.toolName,
+        toolCallId: part.toolCallId,
         tokens: estimateTextTokens(part.output.value),
         chars: part.output.value.length,
         ...(rawInput !== undefined && typeof rawInput === 'object' && rawInput !== null
@@ -1218,6 +1233,8 @@ export function compactModelMessagesForStep(
   // info 裁剪循环：从最旧开始替换直至「工具结果总量回到预算内 且 整体估算回到上限内」
   let freed = 0;
   let trimmedCount = 0;
+  // info 被裁剪结果的稳定标识（供调用方精确记账）
+  const trimmedToolCallIds: string[] = [];
   const nextMessages: ModelMessage[] = messages.slice();
   // info 按需拷贝缓存：同一条 tool 消息的多个结果被裁时只拷贝一次
   const clonedByIndex = new Map<number, Extract<ModelMessage, { role: 'tool' }>>();
@@ -1300,11 +1317,13 @@ export function compactModelMessagesForStep(
     }
     freed += cand.tokens - placeholderTokens;
     trimmedCount += 1;
+    trimmedToolCallIds.push(cand.toolCallId);
   }
   if (trimmedCount === 0) return null;
   return {
     messages: nextMessages,
     trimmedResultCount: trimmedCount,
+    trimmedToolCallIds,
     freedTokens: Math.max(0, freed),
     // info 死路结论：候选耗尽后残余估算仍超上限（仅预算达标、整体仍超限同样算死路）
     deadEnd: estimateBefore - freed > options.tokenLimit,

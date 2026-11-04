@@ -37,6 +37,13 @@ function tryParseHost(rawUrl: string): string {
   }
 }
 
+// info 可执行页面脚本的协议白名单（file:// 由会话信任根放行，与内置浏览器读本地页语义一致）
+const isScriptablePageUrl = (url: string): boolean =>
+  !url ||
+  url.startsWith('http://') ||
+  url.startsWith('https://') ||
+  url.startsWith('file://');
+
 // info 判定是否为宿主级按键：带修饰键，或功能键（key 长度 >1 如 F5/Esc/Tab）
 function isHostKey(input: {
   control: boolean;
@@ -51,7 +58,7 @@ function isHostKey(input: {
 }
 
 // info 页面加载/进程崩溃的lastError快照（随 loading 事件与导航事件携带，驱动渲染层错误页）
-interface ViewLastError {
+export interface ViewLastError {
   url: string;
   errorCode: number;
   errorDescription: string;
@@ -203,6 +210,8 @@ const PERMISSION_REQUEST_TIMEOUT_MS = 30_000;
 
 // info tabId → 宿主条目
 const hostEntries = new Map<string, WebViewHostEntry>();
+// info 窗口 → 最近呈现在前的 tabId（activity 判定：AI 未显式指定 tab 时的默认目标）
+const activeTabIdByWindow = new WeakMap<BrowserWindow, string>();
 // info tabId → 待决策的设备选择请求（selectDevice op 消费；视图销毁时自动取消）
 const pendingDeviceRequests = new Map<string, PendingDeviceRequest>();
 // info tabId → 待决策的权限请求（setPermissionDecision op 消费；新请求覆盖旧请求=旧请求拒绝）
@@ -1673,6 +1682,10 @@ async function applyBounds(
   // info 可见态：仅已 layout 才允许显示；隐藏时归还焦点
   entry.wantsVisible = visible;
   if (visible) {
+    // info 可见即视为该窗口当前活动标签页（AI 未指定 tabId 时的默认目标）
+    if (entry.currentWindow && !entry.currentWindow.isDestroyed()) {
+      activeTabIdByWindow.set(entry.currentWindow, tabId);
+    }
     if (!entry.view.getVisible()) {
       entry.view.setVisible(true);
     }
@@ -2063,11 +2076,11 @@ export function ensureWebViewHostHandler(): void {
           });
         case 'enableElementSelection':
           // info 元素选择脚本复用渲染层同源模块（跨层引用同 bundle，无运行时依赖）
-          return import('../../../../../../renderer/src/features/edge/components/AiSidebar/utils/elementSelectionScript').then(
+          return import('../../../../../../renderer/src/features/edgeElectron/components/AiSidebar/utils/elementSelectionScript').then(
             (m) => wc.executeJavaScript(m.createElementSelectionScript()),
           );
         case 'disableElementSelection':
-          return import('../../../../../../renderer/src/features/edge/components/AiSidebar/utils/elementSelectionScript').then(
+          return import('../../../../../../renderer/src/features/edgeElectron/components/AiSidebar/utils/elementSelectionScript').then(
             (m) =>
               wc.executeJavaScript(m.createDisableElementSelectionScript()),
           );
@@ -2077,11 +2090,7 @@ export function ensureWebViewHostHandler(): void {
           }
           {
             const currentUrl = wc.getURL();
-            if (
-              currentUrl &&
-              !currentUrl.startsWith('http://') &&
-              !currentUrl.startsWith('https://')
-            ) {
+            if (!isScriptablePageUrl(currentUrl)) {
               throw new Error('CSP_BLOCKED: 当前页面协议不支持页面操作');
             }
             return wc.executeJavaScript(arg);
@@ -2111,4 +2120,187 @@ export function ensureWebViewHostHandler(): void {
 // info 诊断：当前托管视图清单（E2E/日志排查用）
 export function getWebViewHostStats(): { tabIds: string[] } {
   return { tabIds: Array.from(hostEntries.keys()) };
+}
+
+// ===== 主进程直连原语（AI 浏览器控制适配器使用，不经渲染层 IPC 往返） =====
+
+/** 判定视图条目是否可用（存活且 webContents 未销毁） */
+function isLiveEntry(entry: WebViewHostEntry | undefined): entry is WebViewHostEntry {
+  return !!entry && !entry.view.webContents.isDestroyed();
+}
+
+/** 列出指定窗口挂载的 Edge 视图 tabId（win 缺省时返回全部） */
+export function listEdgeViewTabIds(win?: BrowserWindow): string[] {
+  const ids: string[] = [];
+  for (const [tabId, entry] of hostEntries) {
+    if (!isLiveEntry(entry)) {
+      continue;
+    }
+    if (win && entry.currentWindow !== win) {
+      continue;
+    }
+    ids.push(tabId);
+  }
+  return ids;
+}
+
+/** 取窗口当前活动 tabId（可见优先，其次最近创建；无视图时为空） */
+export function getActiveEdgeViewTabId(win?: BrowserWindow): string | undefined {
+  if (win) {
+    const recorded = activeTabIdByWindow.get(win);
+    if (recorded && isLiveEntry(hostEntries.get(recorded))) {
+      return recorded;
+    }
+  }
+  const ids = listEdgeViewTabIds(win);
+  return ids.length > 0 ? ids[ids.length - 1] : undefined;
+}
+
+/** 解析目标 tabId：显式指定优先，缺失回退活动标签页 */
+export function resolveEdgeViewTabId(
+  win: BrowserWindow | undefined,
+  tabId?: string,
+): string | undefined {
+  if (tabId) {
+    return isLiveEntry(hostEntries.get(tabId)) ? tabId : undefined;
+  }
+  return getActiveEdgeViewTabId(win);
+}
+
+/** 取视图宿主窗口（供控制层判断页面归属） */
+export function getEdgeViewHostWindow(tabId: string): BrowserWindow | undefined {
+  const entry = hostEntries.get(tabId);
+  return entry && !entry.view.webContents.isDestroyed()
+    ? entry.currentWindow
+    : undefined;
+}
+
+/** 读取视图运行态快照（url/标题/加载态/导航能力/错误/最近截图） */
+export function getEdgeViewSnapshot(tabId: string): {
+  tabId: string;
+  url: string;
+  title: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  lastError?: ViewLastError;
+  lastScreenshot?: string;
+  consoleLogCount: number;
+} | null {
+  const entry = hostEntries.get(tabId);
+  if (!isLiveEntry(entry)) {
+    return null;
+  }
+  const wc = entry.view.webContents;
+  return {
+    tabId,
+    url: wc.getURL(),
+    title: wc.getTitle(),
+    loading: wc.isLoading(),
+    canGoBack: wc.navigationHistory.canGoBack(),
+    canGoForward: wc.navigationHistory.canGoForward(),
+    ...(entry.lastError ? { lastError: entry.lastError } : {}),
+    ...(entry.lastScreenshot ? { lastScreenshot: entry.lastScreenshot } : {}),
+    consoleLogCount: entry.consoleLogs.length,
+  };
+}
+
+/** 在视图内执行脚本（仅白名单协议页面；非页面协议诚实失败） */
+export async function executeEdgeViewJavaScript<T = unknown>(
+  tabId: string,
+  script: string,
+): Promise<T> {
+  const entry = hostEntries.get(tabId);
+  if (!isLiveEntry(entry)) {
+    throw new Error(`edge-view-not-found: ${tabId}`);
+  }
+  const wc = entry.view.webContents;
+  const currentUrl = wc.getURL();
+  if (!isScriptablePageUrl(currentUrl)) {
+    throw new Error('CSP_BLOCKED: 当前页面协议不支持页面操作');
+  }
+  return (await wc.executeJavaScript(script)) as T;
+}
+
+/** 视图跳转（供 AI navigate 使用，等价用户主动导航语义） */
+export async function navigateEdgeView(
+  tabId: string,
+  url: string,
+): Promise<void> {
+  const entry = hostEntries.get(tabId);
+  if (!isLiveEntry(entry)) {
+    throw new Error(`edge-view-not-found: ${tabId}`);
+  }
+  lastUrlByTabId.set(tabId, url);
+  markExplicitNavigation(tabId);
+  await entry.view.webContents.loadURL(url);
+}
+
+/** 等待视图加载稳定（did-stop-loading 或超时；已空闲时立即返回） */
+export async function waitEdgeViewLoadSettled(
+  tabId: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  const entry = hostEntries.get(tabId);
+  if (!isLiveEntry(entry)) {
+    return false;
+  }
+  const wc = entry.view.webContents;
+  if (!wc.isLoading()) {
+    return true;
+  }
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      wc.removeListener('did-stop-loading', onStop);
+      wc.removeListener('did-fail-load', onFail);
+      resolve(ok);
+    };
+    const onStop = (): void => finish(true);
+    const onFail = (): void => finish(true);
+    const timer = setTimeout(() => finish(false), Math.max(500, timeoutMs));
+    wc.once('did-stop-loading', onStop);
+    wc.once('did-fail-load', onFail);
+  });
+}
+
+/** 截取视图画面（PNG dataUrl + 尺寸；未 layout 或合成器未就绪时返回 null） */
+export async function captureEdgeViewScreenshot(
+  tabId: string,
+): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  const entry = hostEntries.get(tabId);
+  if (!isLiveEntry(entry)) {
+    return null;
+  }
+  try {
+    const image = await entry.view.webContents.capturePage();
+    if (image.isEmpty()) {
+      return null;
+    }
+    const size = image.getSize();
+    return {
+      dataUrl: `data:image/png;base64,${image.toPNG().toString('base64')}`,
+      width: size.width,
+      height: size.height,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    aiLogger.warn(
+      `[EdgeWebViewHost] 截图失败: tabId=${tabId}, error=${message}`,
+    );
+    return null;
+  }
+}
+
+/** 读取视图 webContents（CDP attach 用；调用方需自行判空并 detach） */
+export function getEdgeViewWebContents(
+  tabId: string,
+): Electron.WebContents | undefined {
+  const entry = hostEntries.get(tabId);
+  return isLiveEntry(entry) ? entry.view.webContents : undefined;
 }

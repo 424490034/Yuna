@@ -18,6 +18,7 @@ import { applyCompaction } from './applyCompaction';
 import { blocksFromModelMessage } from './messageBlocks';
 import {
   CONTEXT_ENTRY_VERSION,
+  isMessageEntry,
   type ContextEntry,
   type MessageContextEntry,
 } from './types';
@@ -275,4 +276,53 @@ export function recordTrimIntoLedger(
     ...(input.placeholder ? { placeholder: input.placeholder } : {}),
   });
   return [...entries, trimEntry];
+}
+
+/**
+ * 按 toolCallId 反查工具结果消息条目 id（裁剪记账精确定位）
+ *
+ * 优先用结构化 blocks 匹配 tool-result.toolCallId；旧会话无 blocks 时
+ * 回退正文包含匹配，保证文本投影历史同样可定位。
+ *
+ * @param entries 当前账本
+ * @param toolCallIds 实际被裁剪工具结果的稳定标识
+ * @returns 命中的消息条目 id（去重保序）
+ */
+export function resolveEntryIdsByToolCallIds(
+  entries: readonly ContextEntry[],
+  toolCallIds: readonly string[],
+): string[] {
+  if (toolCallIds.length === 0) {
+    return [];
+  }
+  const wanted = new Set(toolCallIds);
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    if (!isMessageEntry(entry) || entry.kind !== 'message' || seen.has(entry.id)) {
+      continue;
+    }
+    let matched = false;
+    if (entry.blocks) {
+      for (const block of entry.blocks) {
+        if (block.type === 'tool-result' && wanted.has(block.toolCallId)) {
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (!matched && entry.content) {
+      for (const toolCallId of wanted) {
+        if (entry.content.includes(toolCallId)) {
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (matched) {
+      seen.add(entry.id);
+      ids.push(entry.id);
+    }
+  }
+  return ids;
 }

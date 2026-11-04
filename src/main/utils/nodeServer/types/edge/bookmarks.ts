@@ -1,4 +1,4 @@
-import type { BookmarkNode, BookmarkStore } from '../../../../../renderer/src/features/edge/types';
+import type { BookmarkNode, BookmarkStore } from '../../../../../renderer/src/features/edgeElectron/types';
 
 // info Edge书签节点类型
 export type EdgeBookmarkNodeType = 'bookmark' | 'folder';

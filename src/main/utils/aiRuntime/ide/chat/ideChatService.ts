@@ -421,6 +421,7 @@ import {
   initEntryLedger,
   recordCompactionIntoLedger,
   recordTrimIntoLedger,
+  resolveEntryIdsByToolCallIds,
   resolveSendPathMode,
 } from './contextEntries/sendPathWiring';
 // info 每 step 账本追加：本步产出与 steer 增量写入，条目路径只读账本派生请求
@@ -608,6 +609,7 @@ import {
   expandRuleImports,
   MID_TURN_TRIM_CACHE_WARM_SUFFIX_TOKENS,
   MID_TURN_TRIM_IDLE_FLUSH_MS,
+  MID_TURN_TRIM_LEDGER_PLACEHOLDER,
   type HistoryUsageAnchor,
   formatMessageForSummary,
   escapeSummaryBoundaryTags,
@@ -1132,6 +1134,12 @@ import {
 } from '../../ide/browser/browserConfigCore';
 // info 浏览器窗口按需自启：工具调用前确保独立浏览器窗口已打开（无需用户手动开窗）
 import { ensureYunaBrowserWindowReady } from '../../ide/browser/browserEnsure';
+// info Edge 独立浏览器接管：请求方窗口就是 Edge 窗口时，动作直接落到其原生视图（不驱动内置浏览器）
+import {
+  isEdgeBrowserSessionWindow,
+  resolveEdgeBrowserSurface,
+} from '../../ide/browser/edgeBrowserSurface';
+import { runEdgeBrowserTool } from '../../ide/browser/edgeBrowserToolBridge';
 // info 结构化轮次构建器与历史回放置核
 import {
   buildFailedTurnStructuredContent,
@@ -1210,6 +1218,19 @@ import { lookupSetting } from '../settings/settingsRegistryCore';
  * 单一解析入口：四类交互门共用，超时按各门中止默认结算，防整轮挂死
  */
 const GATE_DECISION_TIMEOUT_MS = resolveGateDecisionTimeoutMs();
+
+/**
+ * Edge 独立浏览器专属扩展动作
+ * 内置浏览器渲染层无对应命令契约，非 Edge 宿主调用时必须给出明确能力边界而非泛化报错
+ */
+const EDGE_ONLY_BROWSER_ACTIONS = new Set<string>([
+  'hover',
+  'scroll',
+  'selectOption',
+  'pressKey',
+  'dragAndDrop',
+  'uploadFile',
+]);
 
 /** 会话内执行队列（按会话 id 复用，保证同会话串行） */
 const inSessionQueues = new Map<string, InSessionQueue>();
@@ -5617,6 +5638,39 @@ function resolveSeanceSourceArtifactsDir(
 /** 会话顶层工具名表（threadId → 本轮 plan.topTools 名单；xd:// 派发并集的实时来源） */
 const sessionTopToolNames = new Map<string, Set<string>>();
 
+/** 线程来源表面登记表（threadId → 来源表面；窗口关闭后新一轮仍按该来源分流） */
+const threadSurfaceOrigins = new Map<string, 'edgeBrowser'>();
+
+/**
+ * 登记线程来源表面（窗口关闭后仍可判定来源，避免回落内置浏览器）
+ * @param threadId 会话线程 id
+ * @param kind 来源表面类型；传 null 清除登记
+ */
+export function setThreadSurfaceOrigin(
+  threadId: string,
+  kind: 'edgeBrowser' | null,
+): void {
+  if (!threadId) {
+    return;
+  }
+  if (kind) {
+    threadSurfaceOrigins.set(threadId, kind);
+    return;
+  }
+  threadSurfaceOrigins.delete(threadId);
+}
+
+/**
+ * 读取线程来源表面登记
+ * @param threadId 会话线程 id
+ * @returns 已登记的表面类型；未登记返回 undefined
+ */
+export function getThreadSurfaceOrigin(
+  threadId?: string,
+): 'edgeBrowser' | undefined {
+  return threadId ? threadSurfaceOrigins.get(threadId) : undefined;
+}
+
 /**
  * 解析会话顶层工具名（setActiveToolNameResolver 注入的进程级实现）。
  * @param threadId 会话线程 id
@@ -5669,6 +5723,12 @@ export async function buildIdeToolSet(
   // info 智能体注入的执行环境变量（已过滤危险键；空对象表示零注入）
   const agentEnv = resolveIdeAgentEnvVars(agentToolPolicy);
   const agentEnvActive = Object.keys(agentEnv).length > 0;
+  // info 会话来源快照（构建期一次判定）：browser_control 分流与 playwright 门控共用同一结果，
+  // info 避免两处各自实时判定导致「工具面已移除但动作仍走内置链路」的时机错配
+  // info 窗口判定优先；窗口已关闭的回访会话按线程级来源登记兜底，保证「关窗后仍诚实报错」不回落内置浏览器
+  const edgeBrowserOrigin =
+    isEdgeBrowserSessionWindow(interaction?.yunaWinId) ||
+    getThreadSurfaceOrigin(threadId) === 'edgeBrowser';
   // info Web 工具条目单次构建复用（name 与 tool 同源产物，避免重复构建）
   const webSearchEntry = createWebSearchToolEntry();
   const webFetchEntry = createWebFetchToolEntry();
@@ -7977,7 +8037,9 @@ export async function buildIdeToolSet(
           'take a screenshot, click an element by CSS selector, type text into an input, wait for a selector, ' +
           'inspect or change browser config (UA/accept-language/extra headers/proxy/fingerprint via setConfig), ' +
           'read the active tab state, or close the active tab / the browser window. ' +
-          'The built-in browser window is opened automatically when it is not open; no manual step is required.',
+          'The built-in browser window is opened automatically when it is not open; no manual step is required. ' +
+          'When this tool is called from the Edge browser window sidebar, every action targets that same window and its tabs instead. ' +
+          'Extra actions available there: hover, scroll, selectOption, pressKey, dragAndDrop, uploadFile.',
         inputSchema: z.object({
           action: z
             .enum([
@@ -7991,6 +8053,12 @@ export async function buildIdeToolSet(
               'clickElement',
               'inputText',
               'waitForSelector',
+              'hover',
+              'scroll',
+              'selectOption',
+              'pressKey',
+              'dragAndDrop',
+              'uploadFile',
               'getConfig',
               'getState',
               'setConfig',
@@ -8050,7 +8118,7 @@ export async function buildIdeToolSet(
             .string()
             .optional()
             .describe(
-              'For screenshotPage: workspace-relative save path (.png). Defaults to .yuna/browser-captures/<ts>.png',
+              'For screenshotPage: workspace-relative save path (.png). For uploadFile: absolute path of the file to attach to the file input. Defaults to .yuna/browser-captures/<ts>.png',
             ),
           timeoutMs: z
             .number()
@@ -8101,11 +8169,53 @@ export async function buildIdeToolSet(
                 'webglRenderer, canvasNoiseSeed, audioNoiseSeed, webrtcPolicy, maskWebdriver). ' +
                 'Pass {} to clear all overrides; fields merge with the current config.',
             ),
+          key: z
+            .string()
+            .optional()
+            .describe('For pressKey: key name, e.g. Enter / Escape / Tab / ArrowDown'),
+          modifiers: z
+            .array(z.string())
+            .optional()
+            .describe(
+              'For pressKey: modifier keys held, e.g. ["Control"] / ["Shift","Alt"]',
+            ),
+          delta_y: z
+            .number()
+            .optional()
+            .describe('For scroll: vertical scroll distance (positive scrolls down)'),
+          delta_x: z
+            .number()
+            .optional()
+            .describe('For scroll: horizontal scroll distance (positive scrolls right)'),
+          value: z
+            .string()
+            .optional()
+            .describe(
+              'For selectOption: option value/label/text to select. For scroll: element selector to align into view',
+            ),
+          target_selector: z
+            .string()
+            .optional()
+            .describe('For dragAndDrop: CSS selector of the drop target'),
+          to_x: z
+            .number()
+            .optional()
+            .describe('For dragAndDrop: absolute viewport x of the drop point'),
+          to_y: z
+            .number()
+            .optional()
+            .describe('For dragAndDrop: absolute viewport y of the drop point'),
         }),
       })),
       execute: async (input: {
         action:
           | YunaBrowserControlCommand['type']
+          | 'hover'
+          | 'scroll'
+          | 'selectOption'
+          | 'pressKey'
+          | 'dragAndDrop'
+          | 'uploadFile'
           | 'getConfig'
           | 'getState'
           | 'setConfig'
@@ -8130,10 +8240,105 @@ export async function buildIdeToolSet(
         proxyRules?: string;
         proxyBypassRules?: string;
         fingerprint?: Record<string, unknown>;
+        key?: string;
+        modifiers?: string[];
+        delta_y?: number;
+        delta_x?: number;
+        value?: string;
+        target_selector?: string;
+        to_x?: number;
+        to_y?: number;
       }): Promise<string> => {
         // info 宿主窗口即浏览器窗口的宿主（yunaWinId 经 hostId 解析；无交互上下文时无事件通道，诚实失败）
         if (!interaction) {
           return 'error: browser control requires an interactive session';
+        }
+        // info Edge 表面优先：会话来源为 Edge 独立浏览器窗口时，动作直接落到其原生视图，
+        // info 不解析 hostKey、不自动打开内置浏览器窗口（避免驱动另一个浏览器）
+        // info 来源在工具集构建期已固定：窗口中途关闭时诚实失败，绝不回落到内置浏览器
+        if (edgeBrowserOrigin) {
+          const edgeSurface = resolveEdgeBrowserSurface(interaction.yunaWinId);
+          if (!edgeSurface) {
+            return 'error: edge-browser-window-closed. The Edge browser window that started this session is closed; reopen it to continue in this session.';
+          }
+          try {
+            return await runEdgeBrowserTool(
+              edgeSurface,
+              {
+                action: input.action,
+                ...(input.url !== undefined ? { url: input.url } : {}),
+                ...(input.new_tab !== undefined ? { newTab: input.new_tab } : {}),
+                ...(input.tab_id !== undefined ? { tabId: input.tab_id } : {}),
+                ...(input.selector !== undefined
+                  ? { selector: input.selector }
+                  : {}),
+                ...(input.text !== undefined ? { text: input.text } : {}),
+                ...(input.press_enter !== undefined
+                  ? { pressEnter: input.press_enter }
+                  : {}),
+                ...(input.include_html !== undefined
+                  ? { includeHtml: input.include_html }
+                  : {}),
+                ...(input.max_chars !== undefined
+                  ? { maxChars: input.max_chars }
+                  : {}),
+                ...(input.wait_for_load !== undefined
+                  ? { waitForLoad: input.wait_for_load }
+                  : {}),
+                ...(input.visible !== undefined ? { visible: input.visible } : {}),
+                ...(input.timeoutMs !== undefined
+                  ? { timeoutMs: input.timeoutMs }
+                  : {}),
+                ...(input.key !== undefined ? { key: input.key } : {}),
+                ...(input.modifiers !== undefined
+                  ? { modifiers: input.modifiers }
+                  : {}),
+                ...(input.delta_y !== undefined ? { deltaY: input.delta_y } : {}),
+                ...(input.delta_x !== undefined ? { deltaX: input.delta_x } : {}),
+                ...(input.value !== undefined ? { value: input.value } : {}),
+                ...(input.target_selector !== undefined
+                  ? { targetSelector: input.target_selector }
+                  : {}),
+                ...(input.to_x !== undefined ? { toX: input.to_x } : {}),
+                ...(input.to_y !== undefined ? { toY: input.to_y } : {}),
+                ...(input.file_path !== undefined
+                  ? { filePath: input.file_path }
+                  : {}),
+                ...(input.userAgent !== undefined
+                  ? { userAgent: input.userAgent }
+                  : {}),
+                ...(input.acceptLanguage !== undefined
+                  ? { acceptLanguage: input.acceptLanguage }
+                  : {}),
+                ...(input.extraHeadersText !== undefined
+                  ? { extraHeadersText: input.extraHeadersText }
+                  : {}),
+                ...(input.blockTrackers !== undefined
+                  ? { blockTrackers: input.blockTrackers }
+                  : {}),
+                ...(input.proxyMode !== undefined
+                  ? { proxyMode: input.proxyMode }
+                  : {}),
+                ...(input.proxyRules !== undefined
+                  ? { proxyRules: input.proxyRules }
+                  : {}),
+                ...(input.proxyBypassRules !== undefined
+                  ? { proxyBypassRules: input.proxyBypassRules }
+                  : {}),
+                ...(input.fingerprint !== undefined
+                  ? { fingerprint: input.fingerprint }
+                  : {}),
+              },
+              workspaceRoot,
+            );
+          } catch (err) {
+            // info Edge 早退分支位于既有 try 之外，异常同样按工具契约转成 error: 文本
+            return `error: ${err instanceof Error ? err.message : String(err)}`;
+          }
+        }
+        // info 内置浏览器链路的能力边界：Edge 专属动作无对应命令契约，直接给出明确文案
+        if (EDGE_ONLY_BROWSER_ACTIONS.has(input.action)) {
+          return `error: ${input.action} is only supported when this tool is called from the Edge browser window sidebar. The built-in browser window does not implement it.`;
         }
         const hostKey =
           resolveYunaWindowHostId(interaction.yunaWinId) ??
@@ -8885,7 +9090,40 @@ export async function buildIdeToolSet(
           if (!anchorResult.ok) {
             return anchorResult.message;
           }
-          const effectiveOld = anchorResult.oldString;
+          // info 范围编辑（`PUT N.=M:`）：按行偏移替换闭区间，跳过文本匹配链路
+          const rangeEdit = 'rangeEdit' in anchorResult ? anchorResult.rangeEdit : null;
+          const effectiveOld =
+            'rangeEdit' in anchorResult ? anchorResult.rangeEdit.regionText : anchorResult.oldString;
+          const newPayload = rangeEdit ? rangeEdit.bodyLines.join('\n') : input.new_string;
+          let plan: {
+            matchedOld: string;
+            matchedNew: string;
+            strategy: string;
+            regions: readonly FuzzyReplaceRegion[] | null;
+          } | null = null;
+          let occurrences = 1;
+          let nextContent: string | undefined;
+          if (rangeEdit) {
+            const eol = current.includes('\r\n') ? '\r\n' : '\n';
+            const lines = current.split('\n');
+            const startOffset = lines
+              .slice(0, rangeEdit.start - 1)
+              .reduce((sum, line) => sum + line.length + 1, 0);
+            const regionLength = lines
+              .slice(rangeEdit.start - 1, rangeEdit.end)
+              .join('\n').length;
+            nextContent =
+              current.slice(0, startOffset) +
+              rangeEdit.bodyLines.join(eol) +
+              current.slice(startOffset + regionLength);
+            plan = {
+              matchedOld: rangeEdit.regionText,
+              matchedNew: newPayload,
+              strategy: 'range',
+              regions: null,
+            };
+          }
+          if (!rangeEdit) {
           // info old==new 校验（无意义编辑显式报错；replace_all 时放行——
           // 统一行尾风格等场景 old/new 相同但有替换价值）
           if (effectiveOld === input.new_string && !input.replace_all) {
@@ -8937,7 +9175,7 @@ export async function buildIdeToolSet(
                   }
                 : { matchedOld: '', matchedNew: '', strategy: fuzzy.strategy, regions: fuzzy.regions };
           }
-          const occurrences =
+          occurrences =
             plan.regions !== null
               ? plan.regions.length
               : current.split(plan.matchedOld).length - 1;
@@ -8953,16 +9191,20 @@ export async function buildIdeToolSet(
               occurrences,
             });
           }
-          const nextContent =
+          nextContent =
             plan.regions !== null
               ? applyFuzzyReplaceRegions(current, plan.regions)
               : input.replace_all
                 ? current.split(plan.matchedOld).join(plan.matchedNew)
                 : current.replace(plan.matchedOld, plan.matchedNew);
+          }
+          if (nextContent === undefined) {
+            return `error: range edit produced no content for ${normalized}`;
+          }
           // info 无变更 no-op 守卫：替换结果与当前全文一致时不落盘；
           // info 同 payload 连续第 3 次升级为错误，阻断无效编辑循环
           if (nextContent === current) {
-            const noop = checkEditNoop(editStore, normalized, effectiveOld, input.new_string);
+            const noop = checkEditNoop(editStore, normalized, effectiveOld, newPayload);
             if (noop.escalate) {
               return `error: no-op edit repeated ${noop.count} times for ${normalized}; the file content did not change. Read the file and make a different change, or stop.`;
             }
@@ -9061,6 +9303,9 @@ export async function buildIdeToolSet(
               });
             }
           }
+          if (!plan) {
+            return `error: edit plan missing for ${normalized}`;
+          }
           // info 编辑成功信息附命中策略（容差命中的可观测性）
           const strategySuffix =
             plan.strategy !== 'exact' ? ` [${plan.strategy} match]` : '';
@@ -9071,8 +9316,9 @@ export async function buildIdeToolSet(
           // info 模糊区间全替时取首区间起始偏移（字符串路径取子串首个出现位置）
           const firstHitIndex =
             plan.regions !== null ? plan.regions[0].start : current.indexOf(plan.matchedOld);
-          const firstLine =
-            firstHitIndex >= 0
+          const firstLine = rangeEdit
+            ? rangeEdit.start
+            : firstHitIndex >= 0
               ? current.slice(0, firstHitIndex).split('\n').length
               : 0;
           // info 线程文件触碰登记（侧栏文件数徽标数据源）
@@ -9179,6 +9425,11 @@ export async function buildIdeToolSet(
           }
         },
       });
+    }
+    // info Edge 独立浏览器宿主下移除：其页面在内置浏览器之外，Playwright 桥接必然失败
+    // info 与 browser_control 分流共用构建期来源快照，保证工具面与执行路径判定一致
+    if (edgeBrowserOrigin) {
+      delete set['playwright'];
     }
     // info 计划模式工具组：提问门（3+1 选项协议）与结构化草稿提交（渲染层 PlanReviewPanel 消费）
     // info 提问门仅 plan/team 模式注册：渲染层提问卡仅覆盖这两模式，chat/agent 模式注册即死等
@@ -17281,13 +17532,23 @@ export async function runIdeChatTurn(
           return notTrimmed !== stepMessages ? { messages: notTrimmed } : undefined;
         }
         // info 条目账本：追加裁剪记录（记录目标 / 释放量 / 被改动的条目）
+        // info 必须按真实被裁 toolCallId 反查条目 id；按「前 N 条消息」近似会导致
+        // info 账本记错目标 → 真实超长结果未入账 → 每步重复裁剪形成死循环
+        const trimmedEntryIds = resolveEntryIdsByToolCallIds(
+          contextEntries,
+          trimmed.trimmedToolCallIds,
+        );
+        if (trimmedEntryIds.length === 0 && trimmed.trimmedResultCount > 0) {
+          aiLogger.warn(
+            `[ide-agent] 轮内裁剪条目定位失败: threadId=${threadId}, toolCalls=${trimmed.trimmedToolCallIds.slice(0, 5).join(',')}`,
+          );
+        }
         contextEntries = recordTrimIntoLedger(contextEntries, {
           targetTokens: stepTokenLimit,
           freedTokens: trimmed.freedTokens,
-          trimmedEntryIds: contextEntries
-            .filter((entry) => entry.kind === 'message')
-            .slice(0, trimmed.trimmedResultCount)
-            .map((entry) => entry.id),
+          trimmedEntryIds,
+          // info 占位必须带轮内裁剪幂等标记，保证账本回放后不会再次被裁剪
+          placeholder: MID_TURN_TRIM_LEDGER_PLACEHOLDER,
         });
         // info 派生后预算重算：以裁剪前基线快照校正占位替换差值（forced 降级路径复用同一起点，差值不叠加）
         const preTrimTokens = stepUsedTokens;

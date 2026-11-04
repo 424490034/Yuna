@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import styled from 'styled-components';
 import { useSelector } from 'react-redux';
 import { AllReducers } from '../../reducers';
-import { ToolBar } from '../edge/layout/ToolBar';
+import { ToolBar } from '../edgeElectron/layout/ToolBar';
 import { DLNAWorkspace } from './components/DLNAWorkspace';
 
 // 乐享投屏页面

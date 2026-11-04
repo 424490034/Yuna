@@ -56,7 +56,7 @@ export interface YunaBrowserSessionConfig {
 }
 
 /** 解析多行文本形式的附加请求头（每行 Key: Value；返回 null 表示存在非法行） */
-const parseExtraHeaders = (text: unknown): Array<[string, string]> | null => {
+export const parseExtraHeaders = (text: unknown): Array<[string, string]> | null => {
   if (typeof text !== 'string' || !text.trim()) {
     return [];
   }
@@ -80,7 +80,7 @@ const parseExtraHeaders = (text: unknown): Array<[string, string]> | null => {
 };
 
 /** 命中追踪器域名判定 */
-const isTrackerHost = (url: string): boolean => {
+export const isTrackerHost = (url: string): boolean => {
   try {
     const host = new URL(url).hostname.toLowerCase();
     return TRACKER_HOSTS.some((item) => host === item || host.endsWith(`.${item}`));

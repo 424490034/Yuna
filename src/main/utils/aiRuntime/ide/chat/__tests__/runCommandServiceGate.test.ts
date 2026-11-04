@@ -22,6 +22,7 @@ jest.mock('../subAgentCore', () => ({
 // info 切断重依赖链
 jest.mock('../../../../logger', () => ({
 	aiLogger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+	dynamicLogCreate: jest.fn(() => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() })),
 }));
 jest.mock('../../../core/modelFactory', () => ({
 	createLanguageModel: jest.fn(),
@@ -49,6 +50,8 @@ jest.mock('../usageStatsService', () => ({
 }));
 jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
 	getYunaWindowById: () => null,
+	// info 会话来源判定（Edge 独立浏览器宿主）：默认非 Edge 窗口
+	getYunaWindowKindById: () => null,
 	resolveYunaWindowHostId: () => 'host-test',
 }));
 

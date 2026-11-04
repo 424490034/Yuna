@@ -1,44 +1,104 @@
 /**
- * find 墙钟超时直测：超时后必须标记 INCOMPLETE，且不得把无命中当成不存在。
- * 通过内部 timeoutMs 覆盖触发，不依赖真实 20s 等待。
+ * find 语义检索超时测试：扫描墙钟预算触发后必须中止并返回不完整声明。
  */
 
-import fs from 'node:fs';
-import os from 'node:os';
+jest.mock('../../../../../nodeServer/server/ideAsync/searchRgCore', () => {
+  const actual = jest.requireActual('../../../../../nodeServer/server/ideAsync/searchRgCore');
+  return { ...actual, runRgSearchStreaming: jest.fn() };
+});
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { runFind } from '../findToolCore';
+import {
+  runRgSearchStreaming,
+  type RgSearchRunStats,
+} from '../../../../../nodeServer/server/ideAsync/searchRgCore';
 
-/** 建临时工作区 */
-function makeWorkspace(): string {
-	return fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'find-timeout-'));
+/** 构造 rg 运行遥测 */
+function makeStats(overrides: Partial<RgSearchRunStats> = {}): RgSearchRunStats {
+  return {
+    rgPath: 'rg',
+    args: [],
+    exitCode: 0,
+    signal: null,
+    firstLineMs: 0,
+    elapsedMs: 1,
+    linesRead: 0,
+    filesScanned: 0,
+    filesCapped: false,
+    emitted: 0,
+    hitCount: 0,
+    truncated: false,
+    aborted: false,
+    ...overrides,
+  };
 }
 
-/** 写文件（自动建父目录） */
-function write(root: string, rel: string, content: string): void {
-	const abs = path.join(root, rel);
-	fs.mkdirSync(path.dirname(abs), { recursive: true });
-	fs.writeFileSync(abs, content, 'utf-8');
+/** 等待一个事件循环轮次，让作用域解析推进 */
+function tick(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
 }
 
-describe('find 超时守卫', () => {
-	let root = '';
+describe('runFind · 扫描超时', () => {
+  let root: string;
 
-	beforeAll(() => {
-		root = makeWorkspace();
-		for (let i = 0; i < 20; i += 1) {
-			write(root, `src/file-${i}.ts`, `export function needle${i}() {\n  return ${i};\n}\n`);
-		}
-	});
+  beforeAll(() => {
+    root = path.resolve(mkdtempSync(path.join(tmpdir(), 'yuna-find-timeout-')));
+  });
 
-	afterAll(() => {
-		fs.rmSync(root, { recursive: true, force: true });
-	});
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
 
-	it('超时后返回 timedOut 与 INCOMPLETE 提示', async () => {
-		const result = await runFind({ root, query: 'needle function', timeoutMs: 1 });
-		expect(result.stats.timedOut).toBe(true);
-		expect(result.text).toContain('timed out');
-		expect(result.text).toContain('INCOMPLETE');
-	});
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.clearAllMocks();
+  });
+
+  it('20s 预算触发时中止扫描并显式声明结果不完整', async () => {
+    const realSetTimeout = global.setTimeout;
+    const captured: Array<() => void> = [];
+    let aborted = false;
+    jest.spyOn(global, 'setTimeout').mockImplementation(((
+      callback: (...args: unknown[]) => void,
+      delay?: number,
+      ...args: unknown[]
+    ) => {
+      if (delay === 20_000) {
+        captured.push(() => callback(...args));
+        return 0 as unknown as NodeJS.Timeout;
+      }
+      return realSetTimeout(callback, delay, ...args);
+    }) as unknown as typeof setTimeout);
+    jest.mocked(runRgSearchStreaming).mockImplementation((_input, _onEvent, signal) =>
+      new Promise((resolve) => {
+        const finish = (): void => {
+          aborted = true;
+          resolve({ stats: makeStats({ aborted: true, exitCode: null, signal: 'SIGTERM' }) });
+        };
+        if (!signal || signal.aborted) {
+          finish();
+          return;
+        }
+        signal.addEventListener('abort', finish, { once: true });
+      }),
+    );
+
+    const pending = runFind({ root, query: 'orbit resonance calibration' });
+    for (let i = 0; i < 200 && captured.length === 0; i += 1) {
+      await tick();
+    }
+    const fireTimeout = captured[0];
+    expect(fireTimeout).toBeDefined();
+    fireTimeout?.();
+
+    const outcome = await pending;
+    expect(aborted).toBe(true);
+    expect(outcome.stats.timedOut).toBe(true);
+    expect(outcome.text).toContain('timed out');
+    expect(outcome.text).toContain('not proof of absence');
+  });
 });
