@@ -421,6 +421,7 @@ import {
   initEntryLedger,
   recordCompactionIntoLedger,
   recordTrimIntoLedger,
+  resolveEntryIdsByToolCallIds,
   resolveSendPathMode,
 } from './contextEntries/sendPathWiring';
 // info 每 step 账本追加：本步产出与 steer 增量写入，条目路径只读账本派生请求
@@ -608,6 +609,7 @@ import {
   expandRuleImports,
   MID_TURN_TRIM_CACHE_WARM_SUFFIX_TOKENS,
   MID_TURN_TRIM_IDLE_FLUSH_MS,
+  MID_TURN_TRIM_LEDGER_PLACEHOLDER,
   type HistoryUsageAnchor,
   formatMessageForSummary,
   escapeSummaryBoundaryTags,
@@ -17268,13 +17270,23 @@ export async function runIdeChatTurn(
           return notTrimmed !== stepMessages ? { messages: notTrimmed } : undefined;
         }
         // info 条目账本：追加裁剪记录（记录目标 / 释放量 / 被改动的条目）
+        // info 必须按真实被裁 toolCallId 反查条目 id；按「前 N 条消息」近似会导致
+        // info 账本记错目标 → 真实超长结果未入账 → 每步重复裁剪形成死循环
+        const trimmedEntryIds = resolveEntryIdsByToolCallIds(
+          contextEntries,
+          trimmed.trimmedToolCallIds,
+        );
+        if (trimmedEntryIds.length === 0 && trimmed.trimmedResultCount > 0) {
+          aiLogger.warn(
+            `[ide-agent] 轮内裁剪条目定位失败: threadId=${threadId}, toolCalls=${trimmed.trimmedToolCallIds.slice(0, 5).join(',')}`,
+          );
+        }
         contextEntries = recordTrimIntoLedger(contextEntries, {
           targetTokens: stepTokenLimit,
           freedTokens: trimmed.freedTokens,
-          trimmedEntryIds: contextEntries
-            .filter((entry) => entry.kind === 'message')
-            .slice(0, trimmed.trimmedResultCount)
-            .map((entry) => entry.id),
+          trimmedEntryIds,
+          // info 占位必须带轮内裁剪幂等标记，保证账本回放后不会再次被裁剪
+          placeholder: MID_TURN_TRIM_LEDGER_PLACEHOLDER,
         });
         // info 派生后预算重算：以裁剪前基线快照校正占位替换差值（forced 降级路径复用同一起点，差值不叠加）
         const preTrimTokens = stepUsedTokens;

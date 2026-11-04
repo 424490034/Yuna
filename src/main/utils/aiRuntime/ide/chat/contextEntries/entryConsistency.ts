@@ -13,6 +13,7 @@
  */
 import type { ModelMessage } from 'ai';
 import { deriveContextView } from './buildContext';
+import { blocksFromModelMessage } from './messageBlocks';
 import { isMessageEntry, type ContextEntry } from './types';
 
 /** 一致性问题码 */
@@ -52,12 +53,17 @@ function messageFingerprint(role: string, content: string): string {
   return `${role}\u0000${content}`;
 }
 
-/** 消息正文文本（字符串正文直取；结构化正文按序列化取稳定文本） */
+/**
+ * 消息正文文本（与账本条目同一投影口径）
+ *
+ * 结构化正文必须投影为文本再比对；直接 JSON 序列化会把
+ * tool-result/blocks 的结构差异误判为 content-mismatch。
+ */
 function readMessageText(message: ModelMessage): string {
   if (typeof message.content === 'string') {
     return message.content;
   }
-  return JSON.stringify(message.content ?? '');
+  return blocksFromModelMessage(message).content;
 }
 
 /** 统计指纹出现次数 */
