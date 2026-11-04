@@ -73,6 +73,45 @@ describe('buildIdeThinkingProviderOptions 窗口感知降级', () => {
     expect(opts).toBeUndefined();
   });
 
+  it('Gemini 3：按 thinkingLevel 档位注入（不再写 thinkingBudget）', () => {
+    for (const [level, expected] of [
+      ['low', 'low'],
+      ['medium', 'medium'],
+      ['high', 'high'],
+      ['max', 'high'],
+    ] as const) {
+      const opts = buildIdeThinkingProviderOptions(
+        level,
+        'google-gemini',
+        'gemini-3-pro',
+        8192,
+      );
+      const thinkingConfig = (
+        opts?.google as {
+          thinkingConfig?: { thinkingLevel?: string; thinkingBudget?: number };
+        }
+      ).thinkingConfig;
+      expect(thinkingConfig?.thinkingLevel).toBe(expected);
+      expect(thinkingConfig?.thinkingBudget).toBeUndefined();
+    }
+  });
+
+  it('Gemini 2.x：继续按 thinkingBudget 预算注入', () => {
+    const opts = buildIdeThinkingProviderOptions(
+      'high',
+      'google-gemini',
+      'gemini-2.5-pro',
+      8192,
+    );
+    const thinkingConfig = (
+      opts?.google as {
+        thinkingConfig?: { thinkingLevel?: string; thinkingBudget?: number };
+      }
+    ).thinkingConfig;
+    expect(thinkingConfig?.thinkingLevel).toBeUndefined();
+    expect(thinkingConfig?.thinkingBudget).toBeDefined();
+  });
+
   it('windowInfo 缺省：行为与引入前一致（budget 不受空间压档）', () => {
     const opts = buildIdeThinkingProviderOptions(
       'high',

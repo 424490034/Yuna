@@ -14,11 +14,28 @@ import { OPENAI_PROVIDER_MAX_OUTPUT_TOKENS } from '../core/requestCompatCore';
 /** 工具 strict 注入策略（all_strict 恒注入｜none 不注入｜mixed 只保留原本声明的） */
 export type ToolStrictMode = 'all_strict' | 'none' | 'mixed';
 
-/** 关闭思考的线上编码模式（omit 整体省略｜none-effort 最低档｜openrouter-enabled-false 开关位） */
+/** 思考编码方言（openai 顶层 effort｜openrouter reasoning 对象｜kimi thinking 对象｜qwen 顶层开关｜chat-template kwargs 开关） */
+export type ThinkingFormat =
+  | 'openai'
+  | 'openrouter'
+  | 'zai'
+  | 'kimi'
+  | 'qwen'
+  | 'qwen-chat-template'
+  | 'chat-template';
+
+/** 关闭思考的线上编码模式（按方言选择端点真正接受的关闭形态） */
 export type ReasoningDisableMode =
   | 'omit'
+  | 'lowest-effort'
   | 'none-effort'
-  | 'openrouter-enabled-false';
+  | 'openrouter-enabled-false'
+  | 'cline-enabled-false'
+  | 'venice-disable-thinking'
+  | 'zai-thinking-disabled'
+  | 'qwen-enable-thinking-false'
+  | 'qwen-template-false'
+  | 'chat-template-thinking-false';
 
 /** 字段兼容轴（本批扩展；未声明即零行为变化） */
 export interface WireCompatAxes {
@@ -42,6 +59,8 @@ export interface WireCompatAxes {
   supportsForcedToolChoice?: boolean;
   /** 端点是否接受多条 system 消息（false 时合并为一条） */
   supportsMultipleSystemMessages?: boolean;
+  /** 思考编码方言（声明后请求组装层按方言写入开关载荷） */
+  thinkingFormat?: ThinkingFormat;
   /** 关闭思考的线上编码模式 */
   reasoningDisableMode?: ReasoningDisableMode;
   /** 端点是否接受 reasoning 参数（reasoning_effort 等） */
@@ -137,6 +156,27 @@ const SINGLE_SYSTEM_MESSAGE_FAMILIES = [
 /** 关闭思考走最低档 effort 的家族（不接受显式关闭开关） */
 const NONE_EFFORT_DISABLE_FAMILIES = ['glm', 'zai'] as const;
 
+/** 走 openrouter reasoning 对象的厂商（网关统一改写上游方言） */
+const OPENROUTER_THINKING_VENDORS = ['openrouter'] as const;
+
+/** 走 kimi thinking 对象的厂商 */
+const KIMI_THINKING_VENDORS = ['kimi', 'moonshot'] as const;
+
+/** 走 kimi thinking 对象的模型家族前缀 */
+const KIMI_THINKING_PREFIXES = ['kimi', 'moonshot'] as const;
+
+/** 走 qwen 顶层 enable_thinking 开关的厂商 */
+const QWEN_THINKING_VENDORS = ['qwen', 'alibaba', 'dashscope'] as const;
+
+/** 走 qwen 顶层 enable_thinking 开关的模型家族前缀 */
+const QWEN_THINKING_PREFIXES = ['qwen'] as const;
+
+/** 托管 qwen 时走 chat_template_kwargs.enable_thinking 的厂商（严格请求 schema 拒绝顶层开关） */
+const QWEN_TEMPLATE_VENDORS = ['nvidia', 'nim'] as const;
+
+/** 走 chat_template_kwargs.thinking 开关的本地推理后端 */
+const CHAT_TEMPLATE_VENDORS = ['vllm', 'sglang', 'ollama', 'lmstudio', 'llamacpp'] as const;
+
 /**
  * 解析请求字段兼容轴（仅 openai-completions 协议声明家族轴；其余协议返回空对象）：
  * - deepseek/glm/kimi/minimax/qwen/mimo 家族：system 保持角色、输出上限走 max_tokens；
@@ -203,6 +243,33 @@ export function resolveWireCompatAxes(input: WireCompatAxesInput): WireCompatAxe
 
   if (matchesFamilyPrefix(modelName, NONE_EFFORT_DISABLE_FAMILIES)) {
     axes.reasoningDisableMode = 'none-effort';
+  }
+
+  // info 思考方言：网关级方言优先于模型家族（openrouter 托管任何模型统一走 reasoning 对象）
+  if ((OPENROUTER_THINKING_VENDORS as readonly string[]).includes(vendor)) {
+    axes.thinkingFormat = 'openrouter';
+    axes.reasoningDisableMode = 'openrouter-enabled-false';
+  } else if (
+    (QWEN_TEMPLATE_VENDORS as readonly string[]).includes(vendor) &&
+    matchesFamilyPrefix(modelName, QWEN_THINKING_PREFIXES)
+  ) {
+    axes.thinkingFormat = 'qwen-chat-template';
+    axes.reasoningDisableMode = 'qwen-template-false';
+  } else if (
+    (KIMI_THINKING_VENDORS as readonly string[]).includes(vendor) ||
+    matchesFamilyPrefix(modelName, KIMI_THINKING_PREFIXES)
+  ) {
+    axes.thinkingFormat = 'kimi';
+    axes.reasoningDisableMode = 'zai-thinking-disabled';
+  } else if (
+    (QWEN_THINKING_VENDORS as readonly string[]).includes(vendor) ||
+    matchesFamilyPrefix(modelName, QWEN_THINKING_PREFIXES)
+  ) {
+    axes.thinkingFormat = 'qwen';
+    axes.reasoningDisableMode = 'qwen-enable-thinking-false';
+  } else if ((CHAT_TEMPLATE_VENDORS as readonly string[]).includes(vendor)) {
+    axes.thinkingFormat = 'chat-template';
+    axes.reasoningDisableMode = 'chat-template-thinking-false';
   }
 
   return axes;
@@ -406,20 +473,126 @@ export function shouldOmitReasoningEffort(capabilities?: ModelCapabilities): boo
 }
 
 /**
- * 关闭思考模式的请求体补丁：
+ * 关闭思考模式对应的线上字段（未识别的模式不产生字段）：
  * - none-effort：写最低档 reasoning_effort（端点不接受显式关闭开关）；
- * - openrouter-enabled-false：写 reasoning.enabled=false 开关位；
- * - omit / 未声明：不产生补丁（省略由调用方逻辑承担）。
+ * - openrouter/cline：写 reasoning.enabled=false 开关位；
+ * - zai：写 thinking.type=disabled；
+ * - qwen/qwen-chat-template/chat-template：分别写顶层开关与两套模板 kwargs；
+ * - venice：写 venice_parameters.disable_thinking；
+ * - omit/lowest-effort/未声明：不产生字段（由调用方决定省略或由力度档承担）。
  */
-export function resolveReasoningDisablePayload(
-  capabilities?: ModelCapabilities,
+export function resolveReasoningDisableFields(
+  mode: ReasoningDisableMode | undefined,
 ): Record<string, unknown> {
-  const mode = asCompat(capabilities)?.reasoningDisableMode;
-  if (mode === 'none-effort') {
-    return { reasoning_effort: 'low' };
+  switch (mode) {
+    case 'none-effort':
+      return { reasoning_effort: 'none' };
+    case 'openrouter-enabled-false':
+    case 'cline-enabled-false':
+      return { reasoning: { enabled: false } };
+    case 'zai-thinking-disabled':
+      return { thinking: { type: 'disabled' } };
+    case 'qwen-enable-thinking-false':
+      return { enable_thinking: false };
+    case 'qwen-template-false':
+      return { chat_template_kwargs: { enable_thinking: false } };
+    case 'chat-template-thinking-false':
+      return { chat_template_kwargs: { thinking: false } };
+    case 'venice-disable-thinking':
+      return { venice_parameters: { disable_thinking: true } };
+    default:
+      return {};
   }
-  if (mode === 'openrouter-enabled-false') {
-    return { reasoning: { enabled: false } };
+}
+
+/** 由方言推导缺省关闭模式（能力位未显式声明时兜底） */
+function deriveDisableMode(
+  format: ThinkingFormat,
+): ReasoningDisableMode | undefined {
+  switch (format) {
+    case 'openrouter':
+      return 'openrouter-enabled-false';
+    case 'kimi':
+    case 'zai':
+      return 'zai-thinking-disabled';
+    case 'qwen':
+      return 'qwen-enable-thinking-false';
+    case 'qwen-chat-template':
+      return 'qwen-template-false';
+    case 'chat-template':
+      return 'chat-template-thinking-false';
+    default:
+      return undefined;
   }
-  return {};
+}
+
+/** 判定力度入参是否为开启思考（空串/空白视为关闭） */
+function isEnabledEffort(effort: string | undefined): effort is string {
+  return typeof effort === 'string' && effort.trim().length > 0;
+}
+
+/** 方言 thinking 请求体补丁 */
+export interface ThinkingRequestPatch {
+  /** 是否删除顶层 reasoning_effort（方言把力度并入自己的载荷） */
+  removeReasoningEffort: boolean;
+  /** 需要合并进请求体的字段 */
+  fields: Record<string, unknown>;
+}
+
+/**
+ * 解析方言 thinking 请求体补丁：
+ * - openai/zai/未声明方言：返回 undefined（zai 由 provider 专属包装链处理，避免重复写入）；
+ * - 有力度：按方言写开启载荷（openrouter.reasoning.effort｜kimi.thinking｜qwen 顶层开关｜模板 kwargs）；
+ * - 无力度：按能力位声明的关闭模式（缺省由方言推导）写关闭载荷。
+ */
+export function resolveThinkingRequestPatch(input: {
+  capabilities?: ModelCapabilities;
+  reasoningEffort?: string;
+}): ThinkingRequestPatch | undefined {
+  const caps = asCompat(input.capabilities);
+  const format = caps?.thinkingFormat;
+  if (!format || format === 'openai' || format === 'zai') {
+    return undefined;
+  }
+  // info 非推理模型不写思考开关：严格端点会把未知字段整体 400
+  if (caps?.supportsReasoning === false) {
+    return undefined;
+  }
+  const effort = isEnabledEffort(input.reasoningEffort)
+    ? input.reasoningEffort.trim()
+    : '';
+  if (effort.length === 0) {
+    const mode = caps?.reasoningDisableMode ?? deriveDisableMode(format);
+    return {
+      removeReasoningEffort: true,
+      fields: resolveReasoningDisableFields(mode),
+    };
+  }
+  switch (format) {
+    case 'openrouter':
+      return { removeReasoningEffort: true, fields: { reasoning: { effort } } };
+    case 'kimi':
+      return {
+        removeReasoningEffort: true,
+        fields: { thinking: { type: 'enabled', effort } },
+      };
+    case 'qwen':
+      return { removeReasoningEffort: true, fields: { enable_thinking: true } };
+    case 'qwen-chat-template':
+      return {
+        removeReasoningEffort: true,
+        fields: {
+          chat_template_kwargs: { enable_thinking: true, reasoning_effort: effort },
+        },
+      };
+    case 'chat-template':
+      return {
+        removeReasoningEffort: true,
+        fields: {
+          chat_template_kwargs: { thinking: true, reasoning_effort: effort },
+        },
+      };
+    default:
+      return undefined;
+  }
 }
