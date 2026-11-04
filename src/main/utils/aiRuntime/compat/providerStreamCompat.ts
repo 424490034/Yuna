@@ -167,16 +167,33 @@ export async function* wrapToolCallRepairStream(
   }
 }
 
-// info ZAI thinking 采用 thinking payload 表达，避免误发 OpenAI reasoning_effort
+/** GLM-5.2/5.3 的 Z.AI 方言是否支持 reasoning_effort 档位（决定是否保留该字段） */
+function supportsZaiReasoningEffort(modelId: string): boolean {
+  return /glm-5\.[23]/i.test(modelId.trim());
+}
+
+// info ZAI thinking 采用 thinking payload 表达；GLM-5.2/5.3 支持 reasoning_effort 档位
 export function wrapZaiRequestBody(
   ctx: ProviderWrapRequestBodyContext,
 ): Record<string, unknown> {
   const next = { ...ctx.body };
-  delete next.reasoning_effort;
 
   if (isDisabledThinkingProfile(ctx.reasoningEffort)) {
+    delete next.reasoning_effort;
     next.thinking = { type: 'disabled' };
     return next;
+  }
+
+  // info GLM-5.2/5.3 在 Z.AI 方言下接受 reasoning_effort：保留档位用于约束思考长度，
+  // info 其余模型/未知档位仍删除，避免向不支持该字段的端点误发
+  const effort = typeof ctx.reasoningEffort === 'string' ? ctx.reasoningEffort.trim() : '';
+  const keepEffort = effort.length > 0 && supportsZaiReasoningEffort(ctx.compatContext.modelId);
+  if (keepEffort) {
+    if (next.reasoning_effort === undefined) {
+      next.reasoning_effort = effort;
+    }
+  } else {
+    delete next.reasoning_effort;
   }
 
   if (shouldPreserveZaiThinking(next)) {

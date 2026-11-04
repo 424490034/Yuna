@@ -9,9 +9,11 @@ jest.mock('../../../logger', () => ({
 
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider';
 import { prepareRuntimeExtraParams } from '../providerCompatRuntime';
+import { wrapZaiRequestBody } from '../providerStreamCompat';
 import type {
   AiRuntimeProviderCompatContext,
   ProviderPrepareExtraParamsContext,
+  ProviderWrapRequestBodyContext,
 } from '../providerCompatTypes';
 
 /** 构造 compat 上下文 */
@@ -82,5 +84,64 @@ describe('prepareRuntimeExtraParams · tool_stream 门控', () => {
     expect(
       prepareRuntimeExtraParams(makeContext({ modelId: 'glm-5.3', toolStream: false })),
     ).toEqual({});
+  });
+});
+
+/** 构造请求体兼容包装上下文 */
+function makeWrapContext(
+  modelId: string,
+  reasoningEffort: string | undefined,
+  body: Record<string, unknown>,
+): ProviderWrapRequestBodyContext {
+  return {
+    compatContext: {
+      providerKey: 'test-provider',
+      vendorId: 'custom',
+      modelId,
+      apiProtocol: 'openai-completions',
+      baseUrl: 'https://example.invalid/v1',
+      family: 'zai',
+    },
+    body,
+    stream: true,
+    options: {} as LanguageModelV3CallOptions,
+    reasoningEffort,
+  };
+}
+
+describe('wrapZaiRequestBody · GLM-5.2/5.3 reasoning_effort 保留', () => {
+  it('GLM-5.3-flash 保留 reasoning_effort 档位（约束思考长度）', () => {
+    const wrapped = wrapZaiRequestBody(
+      makeWrapContext('glm-5.3-flash', 'low', { reasoning_effort: 'low' }),
+    );
+    expect(wrapped.reasoning_effort).toBe('low');
+    expect(wrapped.thinking).toBeUndefined();
+  });
+
+  it('GLM-5.3 在请求体缺失时补写 reasoning_effort', () => {
+    const wrapped = wrapZaiRequestBody(makeWrapContext('glm-5.3', 'high', {}));
+    expect(wrapped.reasoning_effort).toBe('high');
+  });
+
+  it('thinking 显式关闭时删除 reasoning_effort 并发送 disabled', () => {
+    const wrapped = wrapZaiRequestBody(
+      makeWrapContext('glm-5.3-flash', 'off', { reasoning_effort: 'low' }),
+    );
+    expect(wrapped.reasoning_effort).toBeUndefined();
+    expect(wrapped.thinking).toEqual({ type: 'disabled' });
+  });
+
+  it('非 GLM 模型仍删除 reasoning_effort（避免误发）', () => {
+    const wrapped = wrapZaiRequestBody(
+      makeWrapContext('deepseek-v4.1-flash', 'low', { reasoning_effort: 'low' }),
+    );
+    expect(wrapped.reasoning_effort).toBeUndefined();
+  });
+
+  it('preserveThinking 请求保留历史思考并发送 enabled', () => {
+    const wrapped = wrapZaiRequestBody(
+      makeWrapContext('glm-5.3-flash', 'low', { preserveThinking: true }),
+    );
+    expect(wrapped.thinking).toEqual({ type: 'enabled', clear_thinking: false });
   });
 });
