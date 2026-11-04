@@ -17226,6 +17226,10 @@ export async function runIdeChatTurn(
             ),
             imageBudgetIdentity,
           );
+        // info 死路停驻后不再重复裁剪：直接发送未裁剪视图，避免账本/视图不一致继续放大
+        if (midTurnDeadEnd) {
+          return { messages: finalizeStepMessages(stepMessages) };
+        }
         // info 发送前双向核验：用真实本步出站消息（含尾部合并/滚动断点）对照账本，避免同源自证
         if (sendPathMode === 'entry') {
           const consistency = checkEntryConsistency(
@@ -17239,6 +17243,10 @@ export async function runIdeChatTurn(
                 .map((issue) => issue.code)
                 .join(',')}`,
             );
+            // info 失败关闭：账本与出站视图已不一致时，继续裁剪只会放大缺口并形成压缩死循环；
+            // info 停驻本轮压缩并发送未裁剪视图（仍在模型窗口内），由轮末/下一轮统一收敛
+            midTurnDeadEnd = true;
+            return { messages: finalizeStepMessages(stepMessages) };
           }
         }
         // info live steering 注入：每 step 开头原子取出 steer 条目（可能由工具竞速提前触发），
