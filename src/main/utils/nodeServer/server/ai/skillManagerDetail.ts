@@ -39,17 +39,31 @@ const CLAWHUB_MARKETPLACE_API_BASE_URL = 'https://clawhub.ai';
 // info 详情请求超时（毫秒）
 const DETAIL_FETCH_TIMEOUT_MS = 15_000;
 
-// info 带超时的 JSON 拉取
+// info 带超时与内容协商校验的 JSON 拉取
 async function fetchJson(url: string, timeoutMs = DETAIL_FETCH_TIMEOUT_MS): Promise<unknown> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { signal: ctrl.signal });
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: ctrl.signal,
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    // info 非 JSON 响应按失败处理，避免把 HTML 错误页当详情解析
+    const contentType = res.headers.get('content-type')?.toLowerCase() || '';
+    if (!contentType.includes('application/json')) {
+      throw new Error(`非 JSON content-type: ${contentType || 'unknown'}`);
+    }
     return await res.json();
   } finally {
     clearTimeout(timer);
   }
+}
+
+// info 宽松读取字符串入参，非字符串按空值处理
+function safeText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
 }
 
 // info 从远程响应中取首个非空字符串字段（兼容扁平与嵌套 skill 结构）
@@ -79,23 +93,32 @@ export async function skillManagerDetailHandler({
 }: {
   requestBody: { body: DetailRequestBody };
 }): Promise<{ data: { ok: true; detail: MarketSkillDetail } }> {
-  const body = requestBody.body;
-  // info slug 缺省时回落到安装标识
-  const slug = body.slug?.trim() || body.installIdentifier.trim();
+  // info 请求体缺失或不合法时按空对象处理，保证任何输入都不抛错
+  const body: Partial<DetailRequestBody> | undefined = requestBody?.body;
+  // info 安装标识缺失或非字符串时按空串处理，供后续远程请求门禁判断
+  const installIdentifier = safeText(body?.installIdentifier);
+  // info slug 缺省时回落到安装标识，两者皆空时回退 unknown
+  const slug = safeText(body?.slug) || installIdentifier || 'unknown';
+  // info 来源非法或缺失时按 clawhub 归类，但仍受安装标识门禁约束
+  const source: SkillMarketSource =
+    body?.source === 'clawhub' || body?.source === 'claude-plugins' || body?.source === 'skills.sh'
+      ? body.source
+      : 'clawhub';
   // info 基础字段优先回显入参，前端已持有市场卡片数据
   const detail: MarketSkillDetail = {
     slug,
-    name: body.name?.trim() || slug,
-    description: body.description?.trim() || '',
-    version: body.version?.trim() || '',
-    author: body.author?.trim() || undefined,
-    source: body.source,
+    name: safeText(body?.name) || slug,
+    description: safeText(body?.description),
+    version: safeText(body?.version),
+    author: safeText(body?.author) || undefined,
+    source,
     readmeSource: 'none',
   };
 
   // info 仅 clawhub 提供公开详情端点；claude-plugins/skills.sh 无长文端点，
-  // info 且不臆造第三方 raw 拉取，避免额外网络依赖与不确定结果，直接降级
-  if (body.source !== 'clawhub' || !slug) {
+  // info 且不臆造第三方 raw 拉取，避免额外网络依赖与不确定结果，直接降级；
+  // info 安装标识缺失时同样直接降级，杜绝无效远程请求
+  if (source !== 'clawhub' || !installIdentifier) {
     return { data: { ok: true, detail } };
   }
 
@@ -118,8 +141,9 @@ export async function skillManagerDetailHandler({
     }
     return { data: { ok: true, detail } };
   } catch (error) {
-    // info 远程异常统一降级，保证抽屉正常打开
-    aiLogger.warn(`[SkillDetail] clawhub 详情拉取失败，降级基础字段: ${String(error)}`);
+    // info 远程异常统一降级，保证抽屉正常打开；错误信息已区分 HTTP/非 JSON/网络
+    const reason = error instanceof Error ? error.message : String(error);
+    aiLogger.warn(`[SkillDetail] clawhub 详情拉取失败，降级基础字段: ${reason}`);
     return { data: { ok: true, detail } };
   }
 }
