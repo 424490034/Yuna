@@ -36200,36 +36200,15 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   color: var(--void-fg-2);
 }
 
-/* README 分段容器（长文按段翻译后拼接展示） */
-.ref-market-detail-readme-segment {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-/* README 分段分隔线 */
-.ref-market-detail-readme-divider {
-  height: 1px;
-  margin: 10px 0;
-  border: 0;
-  background: var(--void-border-soft);
-}
-
-/* README 段翻译中省略号 */
-.ref-market-detail-readme-pending {
-  align-self: flex-start;
-  font-size: 12px;
-  color: var(--void-fg-3);
-}
-
-/* 未翻译段提示（仅失败时显式标注） */
-.ref-market-detail-readme-untranslated {
-  align-self: flex-start;
-  padding: 1px 8px;
+/* README 整体翻译状态提示（在途/部分失败，位于 README 上方） */
+.ref-market-detail-readme-status {
+  margin: 0 0 8px;
+  padding: 2px 8px;
   border-radius: var(--void-pill);
   background: var(--void-bg-2);
   color: var(--void-fg-3);
   font-size: 12px;
+  width: fit-content;
 }
 
 /* 无 README 提示 */

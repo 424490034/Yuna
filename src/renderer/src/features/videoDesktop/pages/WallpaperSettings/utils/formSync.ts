@@ -29,15 +29,3 @@ export const buildSavePayload = (
 
   return { ...rest, ...forced };
 };
-
-// info 计算远端配置回灌到表单的 payload：保存动作后的首次回流跳过
-export const resolveFormSyncPayload = (
-  skip: boolean,
-  config: WallpaperAttachConfigType,
-): Partial<WallpaperAttachConfigType> | null => {
-  if (skip) {
-    return null;
-  }
-
-  return omitShortcutScope(config);
-};

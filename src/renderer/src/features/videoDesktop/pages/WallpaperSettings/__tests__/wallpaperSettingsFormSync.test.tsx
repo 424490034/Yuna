@@ -6,7 +6,7 @@ import {
   useWallpaperShortcutDraft,
 } from '../components/WallpaperShortcutDraftContext';
 import { WallpaperSettingsPage } from '../index';
-import { resolveFormSyncPayload, buildSavePayload } from '../utils/formSync';
+import { buildSavePayload } from '../utils/formSync';
 import {
   DefaultWallpaperAttachConfig,
   WallpaperAttachConfigType,
@@ -179,32 +179,6 @@ describe('buildSavePayload', () => {
   });
 });
 
-describe('resolveFormSyncPayload', () => {
-  it('跳过回灌,当保存动作后的跳过标记为真时', () => {
-    expect(
-      resolveFormSyncPayload(
-        true,
-        buildConfig({ shortcutScopeAll: false, aboveIcons: false }),
-      ),
-    ).toBeNull();
-  });
-
-  it('正常回灌且剔除生效窗口字段,当跳过标记为假时', () => {
-    const payload = resolveFormSyncPayload(
-      false,
-      buildConfig({
-        shortcutScopeAll: false,
-        shortcutScopeWindows: ['w1'],
-        aboveIcons: false,
-      }),
-    );
-
-    expect(payload).not.toHaveProperty('shortcutScopeAll');
-    expect(payload).not.toHaveProperty('shortcutScopeWindows');
-    expect(payload?.aboveIcons).toBe(false);
-  });
-});
-
 describe('WallpaperShortcutDraftProvider', () => {
   it('统一提交已注册草稿收集器一次,当调用 submitAll 时', async () => {
     const collector = jest.fn().mockResolvedValue(undefined);
@@ -266,6 +240,43 @@ describe('WallpaperSettingsPage 保存流程', () => {
 
     await waitFor(() => {
       expect(input.value).toBe('55');
+    });
+  });
+
+  it('保存请求进行中保存与应用按钮均禁用且保存按钮展示 loading', async () => {
+    const deferred: { resolve: (() => void) | null } = { resolve: null };
+    mockContextState.handleSaveConfig.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          deferred.resolve = resolve;
+        }),
+    );
+
+    render(<WallpaperSettingsPage />);
+
+    const saveButton = screen.getByText('保存配置').closest('button');
+    const applyButton = screen.getByText('应用配置（重建窗口）').closest('button');
+    expect(saveButton).not.toBeNull();
+    expect(applyButton).not.toBeNull();
+
+    await act(async () => {
+      fireEvent.click(saveButton as HTMLButtonElement);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockContextState.handleSaveConfig).toHaveBeenCalledTimes(1);
+    expect(saveButton).toBeDisabled();
+    expect(applyButton).toBeDisabled();
+    expect(saveButton?.className).toContain('ant-btn-loading');
+
+    await act(async () => {
+      deferred.resolve?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(saveButton).not.toBeDisabled();
+      expect(applyButton).not.toBeDisabled();
     });
   });
 

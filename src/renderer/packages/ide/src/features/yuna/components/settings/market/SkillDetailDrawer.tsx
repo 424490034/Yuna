@@ -216,7 +216,7 @@ export function SkillDetailDrawer(props: SkillDetailDrawerProps) {
 	// info 译文展示文本（miss 自动回落原文）
 	const displayName = translateText('detail:name', rawName);
 	const displayDescription = translateText('detail:description', rawDescription);
-	// info README 按上限分段翻译后逐段展示（超长单段由后端截断风险降至最低）
+	// info README 按上限分段翻译（请求仍按段进行，超长单段由后端截断风险降至最低）
 	const readmeSegments = useMemo(() => splitReadmeSegments(rawReadme), [rawReadme]);
 	// info 分段译文与状态（状态用于区分在途/失败/完成，避免文本相等误报）
 	const displayReadmeSegments = useMemo(
@@ -231,6 +231,21 @@ export function SkillDetailDrawer(props: SkillDetailDrawerProps) {
 			}),
 		[readmeSegments, translateText, getTranslationState],
 	);
+	// info 各段最终文本一次性拼接后交给单个 Markdown 渲染，避免拆坏代码块/表格
+	const displayReadme = useMemo(
+		() => displayReadmeSegments.map((segment) => segment.text).join(''),
+		[displayReadmeSegments],
+	);
+	// info README 整体翻译状态：在途优先于失败，完成后不展示提示
+	const readmeStatus = useMemo<'pending' | 'failed' | null>(() => {
+		if (displayReadmeSegments.some((segment) => segment.state === 'pending')) {
+			return 'pending';
+		}
+		if (displayReadmeSegments.some((segment) => segment.state === 'failed')) {
+			return 'failed';
+		}
+		return null;
+	}, [displayReadmeSegments]);
 
 	// info README 链接统一外开：有 shell 时走系统浏览器，避免当前 Electron 窗口被导航
 	const markdownComponents = useMemo<Components>(
@@ -359,37 +374,24 @@ export function SkillDetailDrawer(props: SkillDetailDrawerProps) {
 					) : detail?.readmeSource === 'remote' && rawReadme ? (
 						<section className="ref-market-detail-section">
 							<h3 className="ref-market-detail-section-title">README</h3>
+							{/* info 整体状态提示位于 README 上方，不在分段之间插入提示或分隔线 */}
+							{readmeStatus === 'pending' ? (
+								<p className="ref-market-detail-readme-status">
+									{t('market.detail.translating')}
+								</p>
+							) : null}
+							{readmeStatus === 'failed' ? (
+								<p className="ref-market-detail-readme-status">
+									{t('market.detail.untranslated')}
+								</p>
+							) : null}
 							<div className="ref-md-root ref-market-detail-readme">
-								{displayReadmeSegments.map((segment, index) => (
-									<div
-										key={`readme-segment-${index}`}
-										className="ref-market-detail-readme-segment"
-									>
-										{/* info 仅失败段提示未翻译；在途段显示省略号，完成段即使译文同原文也不提示 */}
-										{segment.state === 'failed' ? (
-											<span className="ref-market-detail-readme-untranslated">
-												{t('market.detail.untranslated')}
-											</span>
-										) : null}
-										<ReactMarkdown
-											remarkPlugins={[remarkGfm]}
-											components={markdownComponents}
-										>
-											{segment.text}
-										</ReactMarkdown>
-										{segment.state === 'pending' ? (
-											<span
-												className="ref-market-detail-readme-pending"
-												aria-label={t('market.translate.action')}
-											>
-												…
-											</span>
-										) : null}
-										{index < displayReadmeSegments.length - 1 ? (
-											<hr className="ref-market-detail-readme-divider" />
-										) : null}
-									</div>
-								))}
+								<ReactMarkdown
+									remarkPlugins={[remarkGfm]}
+									components={markdownComponents}
+								>
+									{displayReadme}
+								</ReactMarkdown>
 							</div>
 						</section>
 					) : (

@@ -19,6 +19,9 @@ const TRANSLATE_MAX_ITEMS = 60;
 /** 翻译单条文本长度上限（字符） */
 const TRANSLATE_TEXT_MAX_CHARS = 4000;
 
+/** 单次请求的待翻译文本总字符预算，超出则拆分为多个批次串行调用 */
+const TRANSLATE_MAX_TOTAL_CHARS = 12_000;
+
 /** 模型输出预算（批量译文 JSON 富余） */
 const TRANSLATE_MAX_OUTPUT_TOKENS = 8000;
 
@@ -44,9 +47,21 @@ export interface IdeTranslateReq {
   targetLocale: 'zh-CN' | 'en';
 }
 
-/** 翻译响应体（ok=false 时 translations 为原文映射） */
+/**
+ * 翻译响应体。
+ * - ok=true：translations 仅包含模型实际返回且非空的 key，缺失 key 由渲染层回落原文并标记失败；
+ * - ok=false（解析失败/无可用模型/调用异常）：translations 为完整原文映射，整批按失败处理。
+ */
 export interface IdeTranslateResp {
   ok: boolean;
+  translations: Record<string, string>;
+}
+
+/** 模型输出解析结果 */
+interface ParsedTranslations {
+  /** ok 是否表示至少有一个 key 成功 */
+  ok: boolean;
+  /** 成功解析的 key→译文（失败时回落完整原文映射） */
   translations: Record<string, string>;
 }
 
@@ -89,24 +104,53 @@ function tryParseJson(raw: string): unknown {
   }
 }
 
-/** 解析模型输出并逐 key 回填；缺失或非法值回落原文 */
+/**
+ * 解析模型输出：只收集模型实际返回且非空的 key。
+ * 非 JSON、空对象或零个可用译文均视为解析失败，回落完整原文映射并置 ok=false；
+ * 部分 key 缺失时仅返回成功 key，ok 取「是否至少有一个 key 成功」。
+ */
 function parseTranslations(
   raw: string,
   sourceMap: Record<string, string>,
-): Record<string, string> {
+): ParsedTranslations {
   const parsed = tryParseJson(raw);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return sourceMap;
+    return { ok: false, translations: { ...sourceMap } };
   }
   const record = parsed as Record<string, unknown>;
-  const translations: Record<string, string> = { ...sourceMap };
+  const translations: Record<string, string> = {};
   for (const key of Object.keys(sourceMap)) {
     const value = record[key];
     if (typeof value === 'string' && value.trim().length > 0) {
       translations[key] = value;
     }
   }
-  return translations;
+  if (Object.keys(translations).length === 0) {
+    return { ok: false, translations: { ...sourceMap } };
+  }
+  return { ok: true, translations };
+}
+
+/** 按总字符预算拆分待翻译条目，保证单次请求文本量可控 */
+function splitItemsByCharBudget(items: IdeTranslateItem[]): IdeTranslateItem[][] {
+  const batches: IdeTranslateItem[][] = [];
+  let current: IdeTranslateItem[] = [];
+  let currentChars = 0;
+  for (const item of items) {
+    const cost = item.text.length;
+    // info 达到预算上限时先冲刷当前批次，再开启新批次
+    if (current.length > 0 && currentChars + cost > TRANSLATE_MAX_TOTAL_CHARS) {
+      batches.push(current);
+      current = [];
+      currentChars = 0;
+    }
+    current.push(item);
+    currentChars += cost;
+  }
+  if (current.length > 0) {
+    batches.push(current);
+  }
+  return batches;
 }
 
 /** 解析翻译模型配置：翻译角色显式配置优先，否则走默认模型链 */
@@ -151,34 +195,56 @@ export async function ideTranslateHandler({
     return { data: { ok: true, translations: {} } };
   }
 
+  let config: AIAssistantRuntimeConfig | null;
   try {
-    const config = resolveTranslateModelConfig();
-    if (!config) {
-      aiLogger.warn('[ide-translate] 无可用模型配置，回落原文');
-      return { data: { ok: false, translations: sourceMap } };
-    }
-    const promptItems = items.map((item) => ({
-      key: item.key,
-      text: item.text.slice(0, TRANSLATE_TEXT_MAX_CHARS),
-    }));
+    config = resolveTranslateModelConfig();
+  } catch (err) {
+    aiLogger.warn(
+      `[ide-translate] 模型配置解析失败，回落原文: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return { data: { ok: false, translations: sourceMap } };
+  }
+  if (!config) {
+    aiLogger.warn('[ide-translate] 无可用模型配置，回落原文');
+    return { data: { ok: false, translations: sourceMap } };
+  }
+
+  const promptItems = items.map((item) => ({
+    key: item.key,
+    text: item.text.slice(0, TRANSLATE_TEXT_MAX_CHARS),
+  }));
+  // info 按总字符预算分批串行翻译，避免单次请求文本量过大被截断
+  const batches = splitItemsByCharBudget(promptItems);
+  const translations: Record<string, string> = {};
+  let anySuccess = false;
+  for (const batch of batches) {
     const timeout = createTimeoutSignal();
     try {
       const res = await generateText({
         model: createLanguageModel(config),
         system: TRANSLATE_SYSTEM_PROMPT,
-        prompt: JSON.stringify({ targetLocale, items: promptItems }),
+        prompt: JSON.stringify({ targetLocale, items: batch }),
         maxOutputTokens: TRANSLATE_MAX_OUTPUT_TOKENS,
         temperature: 0,
         abortSignal: timeout.signal,
       });
-      return { data: { ok: true, translations: parseTranslations(res.text, sourceMap) } };
+      const parsed = parseTranslations(res.text, buildSourceMap(batch));
+      if (parsed.ok) {
+        anySuccess = true;
+        Object.assign(translations, parsed.translations);
+      }
+    } catch (err) {
+      // info 单批失败不影响其他批次，缺失 key 由渲染层回落原文并标记失败
+      aiLogger.warn(
+        `[ide-translate] 单批翻译失败，回落原文: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       timeout.dispose();
     }
-  } catch (err) {
-    aiLogger.warn(
-      `[ide-translate] 翻译失败，回落原文: ${err instanceof Error ? err.message : String(err)}`,
-    );
+  }
+
+  if (!anySuccess) {
     return { data: { ok: false, translations: sourceMap } };
   }
+  return { data: { ok: true, translations } };
 }

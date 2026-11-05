@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Spin } from 'antd';
 import { Form } from '../../../../components/Form';
 import { useWallpaperAttachConfigContext } from '../../providers/useWallpaperAttachConfig';
@@ -34,6 +40,9 @@ export const WallpaperSettingsPage = () => {
   } = useWallpaperAttachConfigContext();
 
   const { success, error } = useMessage();
+
+  // info 保存/应用请求进行中（期间底部按钮展示 loading 并禁用）
+  const [saving, setSaving] = useState(false);
 
   // info 壁纸设置表单实例
   const [form] = Form.useForm<WallpaperAttachConfigType>();
@@ -131,9 +140,11 @@ export const WallpaperSettingsPage = () => {
 
   // info 保存配置
   const onSave = useCallback(async () => {
-    await submitShortcutDrafts();
+    setSaving(true);
 
     try {
+      await submitShortcutDrafts();
+
       const config = getForcedFormConfig();
       // info 请求前同步置位：远端快照可能在请求过程中回流并触发回灌
       markSkip();
@@ -145,6 +156,8 @@ export const WallpaperSettingsPage = () => {
       // info 保存失败保留回灌机会
       resetSkip();
       error('保存失败');
+    } finally {
+      setSaving(false);
     }
   }, [
     getForcedFormConfig,
@@ -159,9 +172,11 @@ export const WallpaperSettingsPage = () => {
 
   // info 应用配置
   const onApply = useCallback(async () => {
-    await submitShortcutDrafts();
+    setSaving(true);
 
     try {
+      await submitShortcutDrafts();
+
       const config = getForcedFormConfig();
       // info 请求前同步置位：重建窗口的等待期间远端快照可能回流并触发回灌
       markSkip();
@@ -173,6 +188,8 @@ export const WallpaperSettingsPage = () => {
       // info 应用失败保留回灌机会
       resetSkip();
       error('应用失败');
+    } finally {
+      setSaving(false);
     }
   }, [
     getForcedFormConfig,
@@ -234,6 +251,7 @@ export const WallpaperSettingsPage = () => {
         />
         <SettingsActionFooter
           rebuilding={rebuilding}
+          saving={saving}
           onSave={onSave}
           onApply={onApply}
         />

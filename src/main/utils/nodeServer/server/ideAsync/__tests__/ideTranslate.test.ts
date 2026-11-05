@@ -117,7 +117,7 @@ describe('ideTranslate · 成功路径', () => {
     expect(resp.data).toEqual({ ok: true, translations: { k1: fencedValue } });
   });
 
-  it('非 JSON 垃圾输出回落原文', async () => {
+  it('非 JSON 垃圾输出视为整批失败并回落原文映射', async () => {
     mockModelText('抱歉，我无法完成该翻译。');
 
     const resp = await ideTranslateHandler(
@@ -127,10 +127,10 @@ describe('ideTranslate · 成功路径', () => {
       }),
     );
 
-    expect(resp.data).toEqual({ ok: true, translations: { k1: 'Source one' } });
+    expect(resp.data).toEqual({ ok: false, translations: { k1: 'Source one' } });
   });
 
-  it('缺失 key 时回落原文，译文为空字符串也回落原文', async () => {
+  it('缺失 key 不进入 translations，仅返回成功 key', async () => {
     mockModelText('{"k1":"译文一","k2":"   "}');
 
     const resp = await ideTranslateHandler(
@@ -144,13 +144,25 @@ describe('ideTranslate · 成功路径', () => {
       }),
     );
 
+    expect(resp.data).toEqual({ ok: true, translations: { k1: '译文一' } });
+  });
+
+  it('空对象输出视为解析失败并回落原文映射', async () => {
+    mockModelText('{}');
+
+    const resp = await ideTranslateHandler(
+      buildProps({
+        texts: [
+          { key: 'k1', text: 'Source one' },
+          { key: 'k2', text: 'Source two' },
+        ],
+        targetLocale: 'zh-CN',
+      }),
+    );
+
     expect(resp.data).toEqual({
-      ok: true,
-      translations: {
-        k1: '译文一',
-        k2: 'Source two',
-        k3: 'Source three',
-      },
+      ok: false,
+      translations: { k1: 'Source one', k2: 'Source two' },
     });
   });
 
@@ -219,9 +231,10 @@ describe('ideTranslate · 批量上限与截断', () => {
     expect(payload.items[59]).toEqual({ key: 'k59', text: 'Source 59' });
     expect(Object.keys(resp.data.translations)).toHaveLength(60);
     expect(resp.data.translations.k60).toBeUndefined();
+    expect(resp.data.ok).toBe(false);
   });
 
-  it('单条文本超过 4000 字符时截断，失败回落仍用完整原文', async () => {
+  it('单条文本超过 4000 字符时截断，解析失败回落仍用完整原文', async () => {
     mockDefaultModelAvailable();
     mockModelText('{}');
     const longText = 'x'.repeat(4500);
@@ -235,6 +248,85 @@ describe('ideTranslate · 批量上限与截断', () => {
 
     const payload = readPromptPayload();
     expect(payload.items[0].text).toHaveLength(4000);
-    expect(resp.data).toEqual({ ok: true, translations: { k1: longText } });
+    expect(resp.data).toEqual({ ok: false, translations: { k1: longText } });
+  });
+
+  it('总字符超过预算时拆分为多批串行翻译并合并结果', async () => {
+    mockDefaultModelAvailable();
+    // info 每条 4000 字符，4 条共 16000 字符，需拆成 2 次请求（12000 预算）
+    const texts = Array.from({ length: 4 }, (_, index) => ({
+      key: `k${index}`,
+      text: String(index).repeat(4000),
+    }));
+    generateTextMock.mockImplementation(async (options) => {
+      const payload = JSON.parse((options as { prompt: string }).prompt) as {
+        items: Array<{ key: string; text: string }>;
+      };
+      const translations: Record<string, string> = {};
+      for (const item of payload.items) {
+        translations[item.key] = `译文-${item.key}`;
+      }
+      return { text: JSON.stringify(translations) } as never;
+    });
+
+    const resp = await ideTranslateHandler(
+      buildProps({ texts, targetLocale: 'zh-CN' }),
+    );
+
+    expect(generateTextMock).toHaveBeenCalledTimes(2);
+    const batchSizes = generateTextMock.mock.calls.map(([options]) => {
+      const payload = JSON.parse((options as { prompt: string }).prompt) as {
+        items: Array<{ key: string; text: string }>;
+      };
+      expect(payload.items.length).toBeGreaterThan(0);
+      expect(payload.items.reduce((sum, item) => sum + item.text.length, 0)).toBeLessThanOrEqual(
+        12_000,
+      );
+      return payload.items.length;
+    });
+    expect(batchSizes[0] + batchSizes[1]).toBe(4);
+    expect(resp.data).toEqual({
+      ok: true,
+      translations: {
+        k0: '译文-k0',
+        k1: '译文-k1',
+        k2: '译文-k2',
+        k3: '译文-k3',
+      },
+    });
+  });
+
+  it('部分批次失败时仅返回成功批次的 key 且 ok 为真', async () => {
+    mockDefaultModelAvailable();
+    const texts = [
+      { key: 'k0', text: 'a'.repeat(4000) },
+      { key: 'k1', text: 'b'.repeat(4000) },
+      { key: 'k2', text: 'c'.repeat(4000) },
+      { key: 'k3', text: 'd'.repeat(4000) },
+    ];
+    generateTextMock.mockImplementation(async (options) => {
+      const payload = JSON.parse((options as { prompt: string }).prompt) as {
+        items: Array<{ key: string; text: string }>;
+      };
+      if (payload.items.some((item) => item.key === 'k3')) {
+        throw new Error('second batch down');
+      }
+      const translations: Record<string, string> = {};
+      for (const item of payload.items) {
+        translations[item.key] = `译文-${item.key}`;
+      }
+      return { text: JSON.stringify(translations) } as never;
+    });
+
+    const resp = await ideTranslateHandler(
+      buildProps({ texts, targetLocale: 'zh-CN' }),
+    );
+
+    expect(resp.data.ok).toBe(true);
+    expect(resp.data.translations).toEqual({
+      k0: '译文-k0',
+      k1: '译文-k1',
+      k2: '译文-k2',
+    });
   });
 });

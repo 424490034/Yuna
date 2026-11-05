@@ -221,9 +221,9 @@ describe('SkillDetailDrawer', () => {
 		await screen.findByText('# Hello README');
 		fireEvent.click(screen.getByRole('button', { name: '中文' }));
 		await waitFor(() => {
-			expect(document.querySelector('.ref-market-detail-readme-pending')).not.toBeNull();
+			expect(screen.getByText('翻译中…')).toBeInTheDocument();
 		});
-		expect(screen.queryByText('未获取到译文，展示原文')).toBeNull();
+		expect(screen.queryByText('部分内容未获取译文，已展示原文')).toBeNull();
 		await act(async () => {
 			resolveTranslate?.();
 			await Promise.resolve();
@@ -252,7 +252,7 @@ describe('SkillDetailDrawer', () => {
 		await screen.findByText('# Hello README');
 		fireEvent.click(screen.getByRole('button', { name: '中文' }));
 		await waitFor(() => {
-			expect(screen.getByText('未获取到译文，展示原文')).toBeInTheDocument();
+			expect(screen.getByText('部分内容未获取译文，已展示原文')).toBeInTheDocument();
 		});
 	});
 
@@ -289,8 +289,8 @@ describe('SkillDetailDrawer', () => {
 			await Promise.resolve();
 			await Promise.resolve();
 		});
-		expect(screen.queryByText('未获取到译文，展示原文')).toBeNull();
-		expect(document.querySelector('.ref-market-detail-readme-pending')).toBeNull();
+		expect(screen.queryByText('部分内容未获取译文，已展示原文')).toBeNull();
+		expect(screen.queryByText('翻译中…')).toBeNull();
 	});
 
 	it('README 链接走 openExternalUrl 且阻止窗口内导航', async () => {
@@ -343,9 +343,16 @@ describe('SkillDetailDrawer', () => {
 		await screen.findByText(/line 0 /);
 		fireEvent.click(screen.getByRole('button', { name: '中文' }));
 		await waitFor(() => {
-			const text = document.querySelector('.ref-market-detail-readme')?.textContent ?? '';
-			expect((text.match(/译:/g) ?? []).length).toBe(segments.length);
+			// info markdown mock 会在容器末尾追加一个链接节点，比较正文时剔除
+			const text = (
+				document.querySelector('.ref-market-detail-readme')?.textContent ?? ''
+			).replace(/链接$/, '');
+			expect(text).toBe(segments.map((segment) => `译:${segment}`).join(''));
 		});
+		// info 各段拼接后只交给单个 Markdown 容器渲染，不再插入段间分隔线
+		expect(document.querySelectorAll('.ref-market-detail-readme')).toHaveLength(1);
+		expect(document.querySelector('.ref-market-detail-readme-divider')).toBeNull();
+		expect(document.querySelectorAll('.ref-market-detail-readme > div')).toHaveLength(1);
 		// info 每次请求的单条文本均不超过后端上限，且全部段落都已提交翻译
 		const translateCalls = mockFetch.mock.calls.filter(([url]) => url !== '/skill-manager/detail');
 		const requestedTexts = translateCalls.flatMap(([, config]) =>
