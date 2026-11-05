@@ -28,7 +28,10 @@ import {
 	writeStoredShellLayoutMode,
 	type ShellLayoutMode,
 } from './shellLayoutStorage';
-import { normalizeStartupWindowPreference } from '../../utils/preferencesSettings';
+import {
+	normalizeStartupWindowPreference,
+	readStartupWindowPreference,
+} from '../../utils/preferencesSettings';
 
 type SettingsGetPayload = LoadedSettingsSnapshot & {
 	language?: string;
@@ -59,8 +62,6 @@ export type DesktopShellInitContext = {
 	shell: NonNullable<Window['yunaShell']>;
 	t: TFunction;
 	layoutPinnedBySurface: boolean;
-	/** 首帧布局决策结果（system 表示首帧未固定，交由二次决策按存储键解析） */
-	currentLayoutMode: ShellLayoutMode | 'system';
 	shellLayoutStorageKey: string;
 	sidebarLayoutStorageKey: string;
 	refreshThreads: () => Promise<string | null>;
@@ -170,18 +171,17 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 		syncDesktopSidebarLayout(shell, clampSidebarLayout(s0.left, s0.right));
 	}
 	if (!layoutPinnedBySurface) {
-		// info 默认启动窗口偏好：首帧已按本地缓存定死 agent/editor 时不再二次决策，
-		// info 防止 settings 存储副本缺失回落 system→上次布局 覆盖首帧（双 store 分叉自愈）
-		const firstFrameFixed = ctx.currentLayoutMode === 'agent' || ctx.currentLayoutMode === 'editor';
-		if (!firstFrameFixed) {
-			// info system 跟随上次关闭（读本地布局记录，无记录回落 agent）
-			const startupPref = normalizeStartupWindowPreference(st.preferences?.startupWindow);
-			const nextMode: ShellLayoutMode =
-				startupPref === 'system' ? readStoredShellLayoutModeFromKey(shellLayoutStorageKey) : startupPref;
-			setLayoutMode(nextMode);
-			writeStoredShellLayoutMode(nextMode, shellLayoutStorageKey);
-			syncDesktopShellLayoutMode(shell, nextMode);
-		}
+		// info 默认启动窗口偏好：首帧同源（localStore）显式偏好优先；
+		// info 首帧未定（system/缓存缺失）且设置存储有显式偏好时采用服务端值，避免缓存缺失丢偏好；
+		// info 均未定则跟随上次布局（读本地布局记录，无记录回落 agent）
+		const lsPref = normalizeStartupWindowPreference(readStartupWindowPreference());
+		const serverPref = normalizeStartupWindowPreference(st.preferences?.startupWindow);
+		const effectivePref = lsPref !== 'system' ? lsPref : serverPref;
+		const nextMode: ShellLayoutMode =
+			effectivePref === 'system' ? readStoredShellLayoutModeFromKey(shellLayoutStorageKey) : effectivePref;
+		setLayoutMode(nextMode);
+		writeStoredShellLayoutMode(nextMode, shellLayoutStorageKey);
+		syncDesktopShellLayoutMode(shell, nextMode);
 	}
 	applyLoadedSettings(st);
 	const cmRaw = st.ui?.colorMode;

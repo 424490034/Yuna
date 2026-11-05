@@ -366,10 +366,10 @@ export function useSettings(
 				clearTimeout(timer);
 			}
 			timers.clear();
-			// info 立即补写剩余 payload（fire-and-forget；shell 已不可用则静默放弃）
+			// info 立即补写剩余 payload（fire-and-forget；shell 已不可用或调用失败则静默放弃）
 			for (const payload of pending.values()) {
 				try {
-					void shellRef?.invoke('settings:set', payload);
+					void shellRef?.invoke('settings:set', payload).catch(() => undefined);
 				} catch {
 					/* ignore */
 				}

@@ -1,8 +1,9 @@
 /**
- * desktopShellInitStartupPref.test.ts — 二次布局决策不覆盖首帧已定偏好
+ * desktopShellInitStartupPref.test.ts — 二次布局决策同源优先并自愈缓存缺失
  */
 import { runDesktopShellInit } from '../desktopShellInit';
 import * as shellLayoutStorage from '../shellLayoutStorage';
+import * as preferencesSettings from '../../../utils/preferencesSettings';
 
 jest.mock('../../../utils/localStore', () => ({
 	writeLocal: jest.fn(),
@@ -37,6 +38,11 @@ jest.mock('../../../utils/colorMode', () => ({
 jest.mock('../../../i18n', () => ({
 	normalizeLocale: jest.fn(() => 'en'),
 }));
+// info 保留归一化真实实现，仅替换首帧本地读取（per-test 指定 LS 偏好）
+jest.mock('../../../utils/preferencesSettings', () => {
+	const actual = jest.requireActual('../../../utils/preferencesSettings');
+	return { ...actual, readStartupWindowPreference: jest.fn(() => 'system') };
+});
 jest.mock('../shellLayoutStorage', () => ({
 	clampSidebarLayout: (left: number, right: number) => ({ left, right }),
 	readSidebarLayout: () => ({ left: 300, right: 300 }),
@@ -82,7 +88,6 @@ function createShell(settings: SettingsGetResult): NonNullable<Window['yunaShell
 /** 构造完整的首启上下文（测试驱动） */
 function createContext(options: {
 	settings: SettingsGetResult;
-	currentLayoutMode: DesktopShellInitContext['currentLayoutMode'];
 	layoutPinnedBySurface?: boolean;
 }): { ctx: DesktopShellInitContext; setLayoutMode: jest.Mock } {
 	const setLayoutMode = jest.fn();
@@ -105,40 +110,43 @@ function createContext(options: {
 		setAppearanceSettings: jest.fn(),
 		setMcpServers: jest.fn(),
 		setMcpStatuses: jest.fn(),
-		currentLayoutMode: options.currentLayoutMode,
 	};
 	return { ctx, setLayoutMode };
 }
 
-describe('桌面壳首启二次布局决策守卫', () => {
+/** 指定首帧本地读取的偏好值 */
+function stubLocalStartupPref(value: preferencesSettings.StartupWindowPreference): void {
+	jest.mocked(preferencesSettings.readStartupWindowPreference).mockReturnValue(value);
+}
+
+describe('桌面壳首启二次布局决策同源优先', () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
 		jest.mocked(shellLayoutStorage.readStoredShellLayoutModeFromKey).mockReturnValue('editor');
+		stubLocalStartupPref('system');
 	});
 
-	it('首帧已定 agent 时二次决策不覆盖', async () => {
-		// info settings 副本为分叉旧值 editor：首帧 agent 已按本地缓存定死，二次决策必须整体跳过
+	it('本地显式偏好 agent 时不被设置副本 editor 覆盖', async () => {
+		// info LS 显式偏好优先：服务端 stale 副本不得覆盖首帧已定布局
+		stubLocalStartupPref('agent');
 		const { ctx, setLayoutMode } = createContext({
 			settings: { preferences: { startupWindow: 'editor' } },
-			currentLayoutMode: 'agent',
 		});
 		await runDesktopShellInit(ctx);
+		expect(setLayoutMode).toHaveBeenCalledWith('agent');
 		expect(setLayoutMode).not.toHaveBeenCalledWith('editor');
-		expect(setLayoutMode).not.toHaveBeenCalled();
-		expect(jest.mocked(shellLayoutStorage.writeStoredShellLayoutMode)).not.toHaveBeenCalled();
-		expect(jest.mocked(shellLayoutStorage.syncDesktopShellLayoutMode)).not.toHaveBeenCalled();
-	});
-
-	it('首帧未固定且偏好 system 时按存储键决策', async () => {
-		// info 首帧未固定（system）：二次决策读本地布局记录并回写同步
-		const { ctx, setLayoutMode } = createContext({
-			settings: { preferences: { startupWindow: 'system' } },
-			currentLayoutMode: 'system',
-		});
-		await runDesktopShellInit(ctx);
-		expect(jest.mocked(shellLayoutStorage.readStoredShellLayoutModeFromKey)).toHaveBeenCalledWith(
+		expect(jest.mocked(shellLayoutStorage.writeStoredShellLayoutMode)).toHaveBeenCalledWith(
+			'agent',
 			'test:layout-mode'
 		);
+	});
+
+	it('本地缓存缺失（system）时采用设置存储的显式偏好', async () => {
+		// info 缓存缺失自愈：LS 未定时采用服务端显式偏好
+		const { ctx, setLayoutMode } = createContext({
+			settings: { preferences: { startupWindow: 'editor' } },
+		});
+		await runDesktopShellInit(ctx);
 		expect(setLayoutMode).toHaveBeenCalledWith('editor');
 		expect(jest.mocked(shellLayoutStorage.writeStoredShellLayoutMode)).toHaveBeenCalledWith(
 			'editor',
@@ -150,10 +158,22 @@ describe('桌面壳首启二次布局决策守卫', () => {
 		);
 	});
 
+	it('本地与服务端均未定（system）时跟随上次布局记录', async () => {
+		// info 均未定：读本地布局记录（mock 返回 editor）并回写同步
+		const { ctx, setLayoutMode } = createContext({
+			settings: { preferences: { startupWindow: 'system' } },
+		});
+		await runDesktopShellInit(ctx);
+		expect(jest.mocked(shellLayoutStorage.readStoredShellLayoutModeFromKey)).toHaveBeenCalledWith(
+			'test:layout-mode'
+		);
+		expect(setLayoutMode).toHaveBeenCalledWith('editor');
+	});
+
 	it('surface 固定布局时不决策', async () => {
+		stubLocalStartupPref('agent');
 		const { ctx, setLayoutMode } = createContext({
 			settings: { preferences: { startupWindow: 'editor' } },
-			currentLayoutMode: 'agent',
 			layoutPinnedBySurface: true,
 		});
 		await runDesktopShellInit(ctx);
