@@ -2187,6 +2187,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.general.petBehaviorGroup': '行为',
   'settings.general.petClickToIde': '点击通知跳转会话',
   'settings.general.petClickToIdeHint': '点击桌宠通知自动聚焦 ide 窗口并跳到对应会话。',
+  'settings.general.petLaunchWithIde': '联动启动',
+  'settings.general.petLaunchWithIdeHint': 'IDE 启动完成后自动唤起桌宠窗口（默认关闭）',
   'settings.general.petLoadFailed': '读取桌宠设置失败，当前展示为默认值；重新打开设置页后重试。',
   'settings.general.petSaveFailed': '保存失败，请重试。',
   'settings.general.identityTitle': '模型提供商标识',

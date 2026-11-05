@@ -146,6 +146,8 @@ export interface PetSettings {
   posY: number | null;
   /** 点击通知后自动聚焦 ide 窗口并跳会话 */
   clickToIde: boolean;
+  /** 联动启动（IDE 后端就绪后自动拉起桌宠窗口；存储层归一化后恒为布尔值） */
+  launchWithIde?: boolean;
   /** 费用展示开关（完成气泡花费/看板） */
   costEnabled: boolean;
   /** 模型价目表（modelId → 三桶单价；费用计算唯一数据源） */

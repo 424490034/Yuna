@@ -2221,6 +2221,8 @@ export const messagesEn: Record<string, string> = {
   'settings.general.petBehaviorGroup': 'Behavior',
   'settings.general.petClickToIde': 'Click notice to open thread',
   'settings.general.petClickToIdeHint': 'Clicking a pet notice focuses the IDE window and jumps to the thread.',
+  'settings.general.petLaunchWithIde': 'Launch with IDE',
+  'settings.general.petLaunchWithIdeHint': 'Automatically show the pet window once the IDE finishes starting (off by default).',
   'settings.general.petLoadFailed': 'Failed to load pet settings; showing defaults. Reopen settings to retry.',
   'settings.general.petSaveFailed': 'Save failed; please retry.',
   'settings.general.identityTitle': 'Provider Identity',

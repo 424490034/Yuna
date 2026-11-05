@@ -110,6 +110,8 @@ import { processErrorListen } from './utils/logger';
 import { isByteStringHeaderError } from './utils/httpHeaderSafety';
 import { Aria2Application } from './utils/aria2/Aria2Application';
 import { initShotScreen } from './utils/routerWin/screenshot/win';
+import { openKKDesktopWin } from './utils/routerWin/kkDesktop/win';
+import { getPetSettingsStore } from './utils/petDesktop/petSettingsStore';
 import {
   openIdeWin,
   openIdeWinForWorkspaceFileArgv,
@@ -720,6 +722,16 @@ const createWindow = async () => {
   // info 进行注册快捷键
   mainGlobalShortcut(mainWindow);
 
+  // info 桌宠联动启动：后端就绪后按配置自动拉起桌宠窗口（配置默认关闭，不改变既有行为）
+  try {
+    const petSettings = getPetSettingsStore().getSettings();
+    if (petSettings.launchWithIde) {
+      openKKDesktopWin();
+    }
+  } catch (err) {
+    log.warn('[PetLaunch] 联动启动失败:', err instanceof Error ? err.message : String(err));
+  }
+
   if (!isDevelopment) Aria2Application.init();
   ClipboardManager.getInstance();
 
@@ -838,6 +850,16 @@ const createIdeDebugSession = async () => {
   isBackendReady = true;
   if (!ideWin.isDestroyed()) {
     ideWin.webContents.send(IpcMainKey.BackendReady);
+  }
+
+  // info 桌宠联动启动：IDE 调试会话后端就绪后按配置自动拉起桌宠窗口（配置默认关闭）
+  try {
+    const petSettings = getPetSettingsStore().getSettings();
+    if (petSettings.launchWithIde) {
+      openKKDesktopWin();
+    }
+  } catch (err) {
+    log.warn('[PetLaunch] 联动启动失败:', err instanceof Error ? err.message : String(err));
   }
 
   Store.initRenderer();
