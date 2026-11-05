@@ -103,6 +103,33 @@ describe('ideTranslate · 成功路径', () => {
     expect(resp.data).toEqual({ ok: true, translations: { k1: '译文一' } });
   });
 
+  it('译文值内含 Markdown 代码块时仍按合法 JSON 解析', async () => {
+    const fencedValue = 'use ```bash\nnpm i\n``` ok';
+    mockModelText(JSON.stringify({ k1: fencedValue }));
+
+    const resp = await ideTranslateHandler(
+      buildProps({
+        texts: [{ key: 'k1', text: 'Source one' }],
+        targetLocale: 'zh-CN',
+      }),
+    );
+
+    expect(resp.data).toEqual({ ok: true, translations: { k1: fencedValue } });
+  });
+
+  it('非 JSON 垃圾输出回落原文', async () => {
+    mockModelText('抱歉，我无法完成该翻译。');
+
+    const resp = await ideTranslateHandler(
+      buildProps({
+        texts: [{ key: 'k1', text: 'Source one' }],
+        targetLocale: 'zh-CN',
+      }),
+    );
+
+    expect(resp.data).toEqual({ ok: true, translations: { k1: 'Source one' } });
+  });
+
   it('缺失 key 时回落原文，译文为空字符串也回落原文', async () => {
     mockModelText('{"k1":"译文一","k2":"   "}');
 

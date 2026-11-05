@@ -70,10 +70,23 @@ function buildSourceMap(items: IdeTranslateItem[]): Record<string, string> {
   return sourceMap;
 }
 
-/** 剥除 Markdown 代码围栏（模型偶发包裹 JSON） */
-function stripMarkdownFence(raw: string): string {
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(raw);
-  return (fenced ? fenced[1] : raw).trim();
+/** 尝试解析模型输出：优先直解，仅整体被围栏包裹时才剥除 */
+function tryParseJson(raw: string): unknown {
+  const text = raw.trim();
+  try {
+    return JSON.parse(text);
+  } catch {
+    // info 直解失败再判断是否整体被围栏包裹（避免截断译文内含的代码块）
+  }
+  const fenced = /^```(?:json)?\s*([\s\S]*)```\s*$/i.exec(text);
+  if (!fenced) {
+    return undefined;
+  }
+  try {
+    return JSON.parse(fenced[1].trim());
+  } catch {
+    return undefined;
+  }
 }
 
 /** 解析模型输出并逐 key 回填；缺失或非法值回落原文 */
@@ -81,12 +94,7 @@ function parseTranslations(
   raw: string,
   sourceMap: Record<string, string>,
 ): Record<string, string> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stripMarkdownFence(raw));
-  } catch {
-    return sourceMap;
-  }
+  const parsed = tryParseJson(raw);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return sourceMap;
   }
