@@ -33,6 +33,7 @@ import {
 	isPluginImportedCommand,
 	isPluginImportedSkill,
 	mergeSkillsBySlug,
+	normalizeRoleModelSettings,
 	type TeamSettings,
 	type RoleModelSettings,
 	type AgentCommand,
@@ -871,14 +872,8 @@ export function useSettings(
 		// info 加载即执行一次性迁移：closeEmptyGroups 死开关时代持久化的 false 纠正为默认 true（修订号标记后用户手改受尊重）
 		setEditorSettings(migrateEditorSettingsOnLoad(st?.editor));
 		setTeamSettings(normalizeTeamSettings(st?.team));
-		setRoleModelSettings({
-			title: String(st?.roleModels?.title ?? '').trim() || undefined,
-			memory: String(st?.roleModels?.memory ?? '').trim() || undefined,
-			summary: String(st?.roleModels?.summary ?? '').trim() || undefined,
-			commit: String(st?.roleModels?.commit ?? '').trim() || undefined,
-			advisor: String(st?.roleModels?.advisor ?? '').trim() || undefined,
-			judge: String(st?.roleModels?.judge ?? '').trim() || undefined,
-		});
+		// info 角色模型回填走白名单归一（含 vision/translate，防重启后角色配置丢失）
+		setRoleModelSettings(normalizeRoleModelSettings(st?.roleModels));
 		setBotIntegrations(Array.isArray(st?.bots?.integrations) ? st!.bots!.integrations : []);
 		// info 能力设置回填（缺失或非法时回落默认：内置引擎 + 电脑操作关闭）
 		setCapabilitySettingsState(normalizeCapabilitySettings(st?.capabilities));

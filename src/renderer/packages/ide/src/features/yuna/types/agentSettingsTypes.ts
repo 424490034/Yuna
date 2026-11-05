@@ -151,6 +151,37 @@ export type RoleModelSettings = {
 	translate?: string;
 };
 
+/** 辅助角色模型键白名单（settings:get 回显逐键归一的数据源；新增角色必须同步此处） */
+export const ROLE_MODEL_SETTING_KEYS: readonly (keyof RoleModelSettings)[] = [
+	'title',
+	'memory',
+	'summary',
+	'commit',
+	'advisor',
+	'judge',
+	'vision',
+	'translate',
+];
+
+/**
+ * 归一化 settings:get 回显的 roleModels 域：只保留合法角色键，
+ * 字符串剥空白，空值与非字符串丢弃（=继承会话模型）。
+ */
+export function normalizeRoleModelSettings(raw: unknown): RoleModelSettings {
+	if (!raw || typeof raw !== 'object') {
+		return {};
+	}
+	const input = raw as Record<string, unknown>;
+	const out: RoleModelSettings = {};
+	for (const key of ROLE_MODEL_SETTING_KEYS) {
+		const value = input[key];
+		if (typeof value === 'string' && value.trim()) {
+			out[key] = value.trim();
+		}
+	}
+	return out;
+}
+
 /** Bash 执行权限三档（与 Composer 下拉、设置页一致） */
 export type ShellPermissionMode = 'always' | 'rules' | 'ask_every_time';
 
