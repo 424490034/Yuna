@@ -4523,6 +4523,7 @@ export const messagesZhCN: Record<string, string> = {
   'market.detail.author': '作者',
   'market.detail.version': '版本',
   'market.detail.openExternal': '打开外链',
+  'market.detail.untranslated': '未获取到译文，展示原文',
   'market.searchPh.local': '搜索本地规则/命令…',
   'market.local.hint': '本地规则与命令来自当前工作区与用户目录，仅在本机生效。',
   'market.local.chip.all': '全部',

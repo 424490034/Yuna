@@ -36200,6 +36200,31 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   color: var(--void-fg-2);
 }
 
+/* README 分段容器（长文按段翻译后拼接展示） */
+.ref-market-detail-readme-segment {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* README 分段分隔线 */
+.ref-market-detail-readme-divider {
+  height: 1px;
+  margin: 10px 0;
+  border: 0;
+  background: var(--void-border-soft);
+}
+
+/* 未翻译段提示（保留原文时显式标注） */
+.ref-market-detail-readme-untranslated {
+  align-self: flex-start;
+  padding: 1px 8px;
+  border-radius: var(--void-pill);
+  background: var(--void-bg-2);
+  color: var(--void-fg-3);
+  font-size: 12px;
+}
+
 /* 无 README 提示 */
 .ref-market-detail-readme-empty {
   margin: 0;

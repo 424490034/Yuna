@@ -121,6 +121,7 @@ export function MarketFeaturedSection({ tab, shell }: MarketFeaturedSectionProps
       <SkillDetailDrawer
         open={detail !== null}
         item={detail?.item ?? null}
+        shell={shell}
         installable={false}
         skipDetail
         onOpenExternal={openExternal}

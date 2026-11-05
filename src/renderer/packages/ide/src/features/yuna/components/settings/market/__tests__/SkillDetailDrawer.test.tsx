@@ -1,19 +1,46 @@
 ﻿/**
  * SkillDetailDrawer.test — 技能详情抽屉契约测试
- * 覆盖：详情与 README 渲染 / 翻译按钮生效 / 基础字段兜底
+ * 覆盖：详情与 README 渲染 / 翻译按钮生效 / 外链外开 / 长文分段 / 基础字段兜底
  */
 import type { ReactNode } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { I18nProvider } from '../../../../i18n';
-import { SkillDetailDrawer } from '../SkillDetailDrawer';
+import { SkillDetailDrawer, splitReadmeSegments } from '../SkillDetailDrawer';
 import type { MarketSkillItem } from '../../SkillMarketView';
 
-// info markdown 渲染器在 Jest（CJS）下为 ESM 包，替换为纯文本容器保留文案断言
+/** markdown mock 的组件映射形状 */
+type MarkdownMockComponents = {
+	a?: (props: { href?: string; children?: ReactNode }) => ReactNode;
+};
+
+// info markdown 渲染器在 Jest（CJS）下为 ESM 包，替换为轻量容器并保留链接组件
 jest.mock('react-markdown', () => ({
 	__esModule: true,
-	default: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+	default: ({
+		children,
+		components,
+	}: {
+		children?: ReactNode;
+		components?: MarkdownMockComponents;
+	}) => {
+		const Anchor = components?.a;
+		return (
+			<div>
+				{children}
+				{Anchor ? <Anchor href="https://example.com/docs">链接</Anchor> : null}
+			</div>
+		);
+	},
 }));
 jest.mock('remark-gfm', () => ({ __esModule: true, default: () => undefined }));
+
+/** 翻译请求配置 */
+interface TranslateCallConfig {
+	data: {
+		texts: Array<{ key: string; text: string }>;
+		targetLocale: string;
+	};
+}
 
 // info 接口层 mock：详情接口返回 README，翻译接口返回译文映射
 const mockFetch = jest.fn();
@@ -55,7 +82,7 @@ const ITEM: MarketSkillItem = {
 };
 
 /** 详情响应 */
-function detailResponse() {
+function detailResponse(readme = '# Hello README') {
 	return Promise.resolve({
 		data: {
 			ok: true,
@@ -66,25 +93,32 @@ function detailResponse() {
 				version: '1.0.0',
 				author: 'tester',
 				source: 'clawhub',
-				readme: '# Hello README',
+				readme,
 				readmeSource: 'remote',
 			},
 		},
 	});
 }
 
-/** 翻译响应 */
-function translateResponse() {
-	return Promise.resolve({
-		data: {
-			ok: true,
-			translations: {
-				'detail:name': '译名',
-				'detail:description': '译描述',
-				'detail:readme': '译 README',
-			},
-		},
-	});
+/** 翻译响应：名称/描述固定译文，README 分段加前缀便于校验拼接 */
+function makeTranslateResponse(config: unknown) {
+	const texts = (config as TranslateCallConfig | undefined)?.data?.texts ?? [];
+	const translations: Record<string, string> = {};
+	for (const item of texts) {
+		if (item.key === 'detail:name') {
+			translations[item.key] = '译名';
+		} else if (item.key === 'detail:description') {
+			translations[item.key] = '译描述';
+		} else {
+			translations[item.key] = `译:${item.text}`;
+		}
+	}
+	return Promise.resolve({ data: { ok: true, translations } });
+}
+
+/** 构造 shell mock */
+function makeShell(invoke: jest.Mock): NonNullable<Window['yunaShell']> {
+	return { invoke } as unknown as NonNullable<Window['yunaShell']>;
 }
 
 describe('SkillDetailDrawer', () => {
@@ -101,8 +135,8 @@ describe('SkillDetailDrawer', () => {
 
 	beforeEach(() => {
 		mockFetch.mockReset();
-		mockFetch.mockImplementation((url: string) =>
-			url === '/skill-manager/detail' ? detailResponse() : translateResponse(),
+		mockFetch.mockImplementation((url: string, config: unknown) =>
+			url === '/skill-manager/detail' ? detailResponse() : makeTranslateResponse(config),
 		);
 	});
 
@@ -143,7 +177,69 @@ describe('SkillDetailDrawer', () => {
 			expect(screen.getByText('译名')).toBeInTheDocument();
 		});
 		expect(screen.getByText('译描述')).toBeInTheDocument();
-		expect(screen.getByText('译 README')).toBeInTheDocument();
+		expect(screen.getByText('译:# Hello README')).toBeInTheDocument();
+	});
+
+	it('README 链接走 openExternalUrl 且阻止窗口内导航', async () => {
+		const invoke = jest.fn().mockResolvedValue({ ok: true });
+		render(
+			<I18nProvider>
+				<SkillDetailDrawer
+					open
+					item={ITEM}
+					shell={makeShell(invoke)}
+					installed={false}
+					installing={false}
+					onInstall={jest.fn()}
+					onClose={jest.fn()}
+				/>
+			</I18nProvider>,
+		);
+		await screen.findByText('# Hello README');
+		const link = screen.getByRole('link', { name: '链接' });
+		const event = createEvent.click(link);
+		fireEvent(link, event);
+		expect(event.defaultPrevented).toBe(true);
+		expect(invoke).toHaveBeenCalledWith('shell:openExternalUrl', 'https://example.com/docs');
+	});
+
+	it('超长 README 分段翻译后完整拼接', async () => {
+		const longReadme = Array.from(
+			{ length: 120 },
+			(_, index) => `line ${index} ${'x'.repeat(40)}`,
+		).join('\n');
+		const segments = splitReadmeSegments(longReadme);
+		expect(segments.length).toBeGreaterThan(1);
+		expect(segments.join('')).toBe(longReadme);
+		expect(segments.every((segment) => segment.length <= 4000)).toBe(true);
+		mockFetch.mockImplementation((url: string, config: unknown) =>
+			url === '/skill-manager/detail' ? detailResponse(longReadme) : makeTranslateResponse(config),
+		);
+		render(
+			<I18nProvider>
+				<SkillDetailDrawer
+					open
+					item={ITEM}
+					installed={false}
+					installing={false}
+					onInstall={jest.fn()}
+					onClose={jest.fn()}
+				/>
+			</I18nProvider>,
+		);
+		await screen.findByText(/line 0 /);
+		fireEvent.click(screen.getByRole('button', { name: '中文' }));
+		await waitFor(() => {
+			const text = document.querySelector('.ref-market-detail-readme')?.textContent ?? '';
+			expect((text.match(/译:/g) ?? []).length).toBe(segments.length);
+		});
+		// info 每次请求的单条文本均不超过后端上限，且全部段落都已提交翻译
+		const translateCalls = mockFetch.mock.calls.filter(([url]) => url !== '/skill-manager/detail');
+		const requestedTexts = translateCalls.flatMap(([, config]) =>
+			(config as TranslateCallConfig).data.texts.map((item) => item.text),
+		);
+		expect(requestedTexts.every((text) => text.length <= 4000)).toBe(true);
+		expect(requestedTexts).toEqual(expect.arrayContaining(segments));
 	});
 
 	it('详情接口失败时静默展示基础字段', async () => {

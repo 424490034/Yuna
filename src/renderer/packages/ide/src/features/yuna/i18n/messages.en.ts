@@ -4632,6 +4632,7 @@ export const messagesEn: Record<string, string> = {
   'market.detail.author': 'Author',
   'market.detail.version': 'Version',
   'market.detail.openExternal': 'Open link',
+  'market.detail.untranslated': 'Translation unavailable, showing original',
   'market.searchPh.local': 'Search local rules/commands…',
   'market.local.hint': 'Local rules and commands come from the current workspace and user directory; they apply only on this machine.',
   'market.local.chip.all': 'All',

@@ -62,6 +62,9 @@ interface PendingTranslateEntry {
 /** 单次批量上限（条） */
 const TRANSLATE_BATCH_SIZE = 40;
 
+/** 失败重试冷却（毫秒）：避免失败后立即重渲染造成请求风暴 */
+const TRANSLATE_RETRY_COOLDOWN_MS = 10_000;
+
 /** 原文映射（无 context 时的兜底实现） */
 function identityTranslateItems(items: MarketTranslateItem[]): Record<string, string> {
 	const output: Record<string, string> = {};
@@ -104,27 +107,33 @@ export function useMarketTranslate(): MarketTranslateApi {
 	const inflightRef = useRef<Set<string>>(new Set());
 	// info 是否已排入微任务刷新
 	const flushScheduledRef = useRef(false);
-	// info 正在执行的刷新批次计数
-	const activeFlushRef = useRef(0);
+	// info 是否有 flush 正在执行（串行守卫，避免并发取消请求）
+	const runningRef = useRef(false);
+	// info 执行期间收到的新刷新请求
+	const rerunRef = useRef(false);
+	// info 失败条目（缓存键 → 失败时间），冷却期内不再自动重试
+	const failedRef = useRef<Map<string, number>>(new Map());
 	// info 挂载状态，卸载后禁止 setState
 	const mountedRef = useRef(true);
 	// info 最新刷新函数（供微任务回调读取，避免循环依赖）
 	const flushRef = useRef<() => void>(() => undefined);
 
-	// info 翻译接口（手动触发）
+	// info 翻译接口（手动触发；关闭 autoCancel，避免并发 flush 取消在途请求）
 	const [, fetchTranslate] = useRequest<TranslateResponse, TranslateRequest>(
 		{ url: NodeIPCServerUrl.IdeTranslate, method: 'post' },
-		{ manual: true },
+		{ manual: true, autoCancel: false },
 	);
 
-	// info 卸载时标记并清空待发送队列
-	useEffect(
-		() => () => {
+	// info 卸载时标记并清空待发送队列（setup 重置以兼容 StrictMode 重挂载）
+	useEffect(() => {
+		mountedRef.current = true;
+		// info 固定本次挂载对应的待发送队列引用，供清理函数使用
+		const pending = pendingRef.current;
+		return () => {
 			mountedRef.current = false;
-			pendingRef.current.clear();
-		},
-		[],
-	);
+			pending.clear();
+		};
+	}, []);
 
 	/** 排入微任务执行刷新（同一轮渲染内多次 miss 只触发一次） */
 	const scheduleFlush = useCallback(() => {
@@ -135,7 +144,7 @@ export function useMarketTranslate(): MarketTranslateApi {
 		void Promise.resolve().then(() => flushRef.current());
 	}, []);
 
-	/** 按语种分组批量请求译文，失败或缺失 key 一律回落原文 */
+	/** 按语种分组批量请求译文；失败、取消或缺失 key 一律视为 miss（不落缓存，可重试） */
 	const runFlush = useCallback(async () => {
 		flushScheduledRef.current = false;
 		// info 卸载后到达的回调直接丢弃
@@ -143,64 +152,85 @@ export function useMarketTranslate(): MarketTranslateApi {
 			pendingRef.current.clear();
 			return;
 		}
-		const entries = Array.from(pendingRef.current.values());
-		pendingRef.current.clear();
-		if (entries.length === 0) {
+		// info 串行守卫：同一时刻只允许一个 flush，后续请求排队等待
+		if (runningRef.current) {
+			rerunRef.current = true;
 			return;
 		}
-		for (const entry of entries) {
-			inflightRef.current.add(entry.fullKey);
-		}
-		// info 本轮解析结果（批量结束后一次性合并进缓存）
-		const resolved = new Map<string, string>();
-		activeFlushRef.current += 1;
+		runningRef.current = true;
 		if (mountedRef.current) {
 			setTranslating(true);
 		}
+		// info 本轮解析结果（仅成功译文，批量结束后一次性合并进缓存）
+		const resolved = new Map<string, string>();
+		// info 本轮失败条目（不落缓存，冷却期内不自动重试）
+		const failed = new Set<string>();
 		try {
-			// info 按目标语种分组，组内再按批量上限切分
-			const groups = new Map<'zh-CN' | 'en', PendingTranslateEntry[]>();
-			for (const entry of entries) {
-				const list = groups.get(entry.locale) ?? [];
-				list.push(entry);
-				groups.set(entry.locale, list);
+			const entries = Array.from(pendingRef.current.values());
+			pendingRef.current.clear();
+			if (entries.length === 0) {
+				return;
 			}
-			for (const [targetLocale, list] of groups) {
-				for (let index = 0; index < list.length; index += TRANSLATE_BATCH_SIZE) {
-					const batch = list.slice(index, index + TRANSLATE_BATCH_SIZE);
-					let translations: Record<string, string> = {};
-					try {
-						const response = await fetchTranslate({
-							data: {
-								texts: batch.map((entry) => ({ key: entry.key, text: entry.text })),
-								targetLocale,
-							},
-						});
-						translations = response.data?.translations ?? {};
-					} catch {
-						// info 网络或服务异常：按原文回落，写缓存避免重复请求
-						translations = {};
+			for (const entry of entries) {
+				inflightRef.current.add(entry.fullKey);
+			}
+			try {
+				// info 按目标语种分组，组内再按批量上限切分
+				const groups = new Map<'zh-CN' | 'en', PendingTranslateEntry[]>();
+				for (const entry of entries) {
+					const list = groups.get(entry.locale) ?? [];
+					list.push(entry);
+					groups.set(entry.locale, list);
+				}
+				for (const [targetLocale, list] of groups) {
+					for (let index = 0; index < list.length; index += TRANSLATE_BATCH_SIZE) {
+						const batch = list.slice(index, index + TRANSLATE_BATCH_SIZE);
+						let response: TranslateResponse | null = null;
+						try {
+							const result = await fetchTranslate({
+								data: {
+									texts: batch.map((entry) => ({ key: entry.key, text: entry.text })),
+									targetLocale,
+								},
+							});
+							response = result?.data ?? null;
+						} catch {
+							// info 网络或服务异常：整批 miss，不写缓存，保留原文待下次重试
+							response = null;
+						}
+						// info 接口失败或响应缺失（含请求被取消）一律不落缓存
+						if (!response || response.ok !== true) {
+							for (const entry of batch) {
+								failed.add(entry.fullKey);
+							}
+							continue;
+						}
+						const translations = response.translations ?? {};
+						for (const entry of batch) {
+							const translated = translations[entry.key];
+							// info 缺失或空译文视为 miss，保留原文并允许冷却后重试
+							if (typeof translated === 'string' && translated.trim()) {
+								resolved.set(entry.fullKey, translated);
+								failedRef.current.delete(entry.fullKey);
+							} else {
+								failed.add(entry.fullKey);
+							}
+						}
 					}
-					for (const entry of batch) {
-						const translated = translations[entry.key];
-						resolved.set(
-							entry.fullKey,
-							typeof translated === 'string' && translated.trim() ? translated : entry.text,
-						);
-					}
+				}
+			} finally {
+				for (const entry of entries) {
+					inflightRef.current.delete(entry.fullKey);
+				}
+				// info 记录失败时间，冷却期内 translateText 不再入队
+				const failedAt = Date.now();
+				for (const key of failed) {
+					failedRef.current.set(key, failedAt);
 				}
 			}
 		} finally {
-			for (const entry of entries) {
-				inflightRef.current.delete(entry.fullKey);
-			}
-			activeFlushRef.current -= 1;
+			runningRef.current = false;
 			if (mountedRef.current) {
-				if (activeFlushRef.current <= 0) {
-					activeFlushRef.current = 0;
-					setTranslating(false);
-				}
-				// info 合并译文触发重新渲染（引用变化使缓存查询重建）
 				if (resolved.size > 0) {
 					setCache((previous) => {
 						const next = new Map(previous);
@@ -210,11 +240,13 @@ export function useMarketTranslate(): MarketTranslateApi {
 						return next;
 					});
 				}
+				setTranslating(false);
+				// info 等待期间新增的条目继续补拉
+				if (rerunRef.current || pendingRef.current.size > 0) {
+					rerunRef.current = false;
+					scheduleFlush();
+				}
 			}
-		}
-		// info 等待期间新增的条目继续补拉
-		if (pendingRef.current.size > 0 && mountedRef.current) {
-			scheduleFlush();
 		}
 	}, [fetchTranslate, scheduleFlush]);
 
@@ -225,9 +257,10 @@ export function useMarketTranslate(): MarketTranslateApi {
 		};
 	}, [runFlush]);
 
-	/** 切换语种（切回原文立即清除翻译中状态） */
+	/** 切换语种（清理失败冷却，允许换语种后重试） */
 	const setLocale = useCallback((next: MarketTranslateLocale) => {
 		setLocaleState(next);
+		failedRef.current.clear();
 		if (next === 'origin') {
 			setTranslating(false);
 		}
@@ -243,6 +276,14 @@ export function useMarketTranslate(): MarketTranslateApi {
 			const cached = cache.get(fullKey);
 			if (cached !== undefined) {
 				return cached;
+			}
+			// info 失败冷却期内直接回落原文，避免失败后重渲染触发请求风暴
+			const failedAt = failedRef.current.get(fullKey);
+			if (failedAt !== undefined) {
+				if (Date.now() - failedAt < TRANSLATE_RETRY_COOLDOWN_MS) {
+					return text;
+				}
+				failedRef.current.delete(fullKey);
 			}
 			if (!inflightRef.current.has(fullKey)) {
 				pendingRef.current.set(fullKey, { key, text, locale, fullKey });

@@ -289,6 +289,7 @@ export function SkillMarketView({ shell, installedSlugs, onInstalled, keyword }:
 			<SkillDetailDrawer
 				open={detailItem !== null}
 				item={detailItem}
+				shell={shell}
 				installed={detailItem ? isInstalled(detailItem) : false}
 				installing={detailItem ? installingId === detailItem.installIdentifier : false}
 				onInstall={() => {

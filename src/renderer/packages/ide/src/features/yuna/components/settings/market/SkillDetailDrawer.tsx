@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Drawer, Skeleton } from 'antd';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useI18n } from '../../../i18n';
 import { useRequest } from '../../../../../hooks/useRequest';
@@ -79,10 +79,55 @@ export interface SkillDetailDrawerProps {
 	skipDetail?: boolean;
 	/** 打开外链回调（精选条目保留外链） */
 	onOpenExternal?: () => void;
+	/** 平台 shell（README 外链走系统浏览器打开） */
+	shell?: NonNullable<Window['yunaShell']> | null;
 }
 
 /** 语种切换顺序 */
 const LOCALE_OPTIONS: MarketTranslateLocale[] = ['origin', 'zh-CN', 'en'];
+
+/** README 单段翻译上限（与后端单条 4000 字符上限一致） */
+const README_TRANSLATE_MAX_CHARS = 4000;
+
+/**
+ * 按行边界切分 README 为不超过上限的文本段。
+ * 超长单行无法保留行边界时按上限硬切；分段拼接后可还原原文。
+ */
+export function splitReadmeSegments(
+	text: string,
+	maxChars: number = README_TRANSLATE_MAX_CHARS,
+): string[] {
+	if (!text) {
+		return [];
+	}
+	const segments: string[] = [];
+	const lines = text.split('\n');
+	let current = '';
+	for (let index = 0; index < lines.length; index += 1) {
+		const line = lines[index] + (index < lines.length - 1 ? '\n' : '');
+		// info 超长单行：先冲刷当前段，再按上限硬切
+		if (line.length > maxChars) {
+			if (current) {
+				segments.push(current);
+				current = '';
+			}
+			for (let offset = 0; offset < line.length; offset += maxChars) {
+				segments.push(line.slice(offset, offset + maxChars));
+			}
+			continue;
+		}
+		// info 优先在行边界处断开，保持 Markdown 结构尽量完整
+		if (current && current.length + line.length > maxChars) {
+			segments.push(current);
+			current = '';
+		}
+		current += line;
+	}
+	if (current) {
+		segments.push(current);
+	}
+	return segments;
+}
 
 /** 技能详情抽屉 */
 export function SkillDetailDrawer(props: SkillDetailDrawerProps) {
@@ -96,6 +141,7 @@ export function SkillDetailDrawer(props: SkillDetailDrawerProps) {
 		installable = true,
 		skipDetail = false,
 		onOpenExternal,
+		shell,
 	} = props;
 	const { t } = useI18n();
 	// info 远程详情（失败保持 null，展示入参基础字段）
@@ -169,7 +215,51 @@ export function SkillDetailDrawer(props: SkillDetailDrawerProps) {
 	// info 译文展示文本（miss 自动回落原文）
 	const displayName = translateText('detail:name', rawName);
 	const displayDescription = translateText('detail:description', rawDescription);
-	const displayReadme = translateText('detail:readme', rawReadme);
+	// info README 按上限分段翻译后逐段展示（超长单段由后端截断风险降至最低）
+	const readmeSegments = useMemo(() => splitReadmeSegments(rawReadme), [rawReadme]);
+	// info 分段译文（未命中回落原文，并保留原文以便提示未翻译）
+	const displayReadmeSegments = useMemo(
+		() =>
+			readmeSegments.map((segment, index) => ({
+				original: segment,
+				text: translateText(`detail:readme:${index}`, segment),
+			})),
+		[readmeSegments, translateText],
+	);
+
+	// info README 链接统一外开：有 shell 时走系统浏览器，避免当前 Electron 窗口被导航
+	const markdownComponents = useMemo<Components>(
+		() => ({
+			a: ({ href, children }) => {
+				const url = typeof href === 'string' ? href : '';
+				const isExternal = /^(https?:\/\/|mailto:)/i.test(url);
+				// info 非外链（相对路径/锚点）仅展示文本，阻止窗口内导航
+				if (!isExternal) {
+					return <span>{children}</span>;
+				}
+				if (shell) {
+					return (
+						<a
+							href={url}
+							onClick={(event) => {
+								event.preventDefault();
+								void shell.invoke('shell:openExternalUrl', url).catch(() => undefined);
+							}}
+						>
+							{children}
+						</a>
+					);
+				}
+				// info 无 shell 时回退新窗口打开，杜绝当前窗口跳转
+				return (
+					<a href={url} target="_blank" rel="noreferrer">
+						{children}
+					</a>
+				);
+			},
+		}),
+		[shell],
+	);
 
 	/** 语种按钮文案 */
 	const localeLabel = useCallback(
@@ -265,7 +355,30 @@ export function SkillDetailDrawer(props: SkillDetailDrawerProps) {
 						<section className="ref-market-detail-section">
 							<h3 className="ref-market-detail-section-title">README</h3>
 							<div className="ref-md-root ref-market-detail-readme">
-								<ReactMarkdown remarkPlugins={[remarkGfm]}>{displayReadme}</ReactMarkdown>
+								{displayReadmeSegments.map((segment, index) => (
+									<div
+										key={`readme-segment-${index}`}
+										className="ref-market-detail-readme-segment"
+									>
+										{/* info 未翻译段保留原文并显式提示，避免误以为是译文 */}
+										{locale !== 'origin' &&
+										segment.text === segment.original &&
+										segment.original.trim() ? (
+											<span className="ref-market-detail-readme-untranslated">
+												{t('market.detail.untranslated')}
+											</span>
+										) : null}
+										<ReactMarkdown
+											remarkPlugins={[remarkGfm]}
+											components={markdownComponents}
+										>
+											{segment.text}
+										</ReactMarkdown>
+										{index < displayReadmeSegments.length - 1 ? (
+											<hr className="ref-market-detail-readme-divider" />
+										) : null}
+									</div>
+								))}
 							</div>
 						</section>
 					) : (
