@@ -6,7 +6,7 @@ import { z } from 'zod';
 /** 外置浏览器方法链单步（方法名 + 参数列表） */
 const browserChainStepSchema = z.object({
   method: z.string(),
-  args: z.array(z.unknown()),
+  args: z.array(z.unknown()).default([]),
 });
 
 /** 外置浏览器应用模式子参数（启动指定浏览器 / 接入既有 CDP 端点 / 经 relay 驱动用户浏览器） */
@@ -85,7 +85,7 @@ export const browserCapabilityInputSchema = z.object({
 /** 电脑操作方法链单步（方法名 + 参数列表） */
 const computerChainStepSchema = z.object({
   method: z.string(),
-  args: z.array(z.unknown()),
+  args: z.array(z.unknown()).default([]),
 });
 
 /** 电脑操作入参 schema */

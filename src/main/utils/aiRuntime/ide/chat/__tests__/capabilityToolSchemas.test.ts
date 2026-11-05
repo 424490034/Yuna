@@ -106,11 +106,21 @@ describe('能力工具 schema 一致性', () => {
     expect(COMPUTER_CAPABILITY_PARAMETERS.required).toEqual(['action']);
   });
 
-  it('方法链单步必含 args（能力包按必填校验）', () => {
+  it('方法链单步 args 可省略，解析时默认补空数组', () => {
     const browserStep = readWire(BROWSER_CAPABILITY_PARAMETERS).chain?.items?.required;
     const computerStep = readWire(COMPUTER_CAPABILITY_PARAMETERS).chain?.items?.required;
-    expect(browserStep).toContain('args');
-    expect(computerStep).toContain('args');
+    expect(browserStep).not.toContain('args');
+    expect(computerStep).not.toContain('args');
+    const browser = browserCapabilityInputSchema.parse({
+      action: 'call',
+      chain: [{ method: 'text' }],
+    }) as unknown as { chain: Array<{ args: unknown[] }> };
+    const computer = computerCapabilityInputSchema.parse({
+      action: 'call',
+      chain: [{ method: 'windows' }],
+    }) as unknown as { chain: Array<{ args: unknown[] }> };
+    expect(browser.chain[0]?.args).toEqual([]);
+    expect(computer.chain[0]?.args).toEqual([]);
   });
 
   it('浏览器关键入参齐备（复用系统 Chrome 所需的 CDP / relay 通道）', () => {
