@@ -145,12 +145,41 @@ describe('可配覆盖接入（resolveModelCompactionThreshold 第三参）', ()
 
   it('threshold 按窗口折算（基础窗口走档位表口径）', () => {
     const result = resolveModelCompactionThreshold(200_000, 16_384, {
-      config: config([{ match: 'glm-4.7', threshold: 400_000 }]),
+      config: config([{ match: 'glm-4.7', threshold: 100_000 }]),
       model: { id: 'glm-4.7' },
     });
-    const expected = resolveModelCompactionThreshold(400_000, 16_384);
+    const expected = resolveModelCompactionThreshold(100_000, 16_384);
     expect(result.source).toBe('config');
     expect(result.thresholdTokens).toBe(expected.thresholdTokens);
+  });
+
+  it('fixedTokens 超过模型窗口时钳制到模型安全上限（防止永不压缩）', () => {
+    const result = resolveModelCompactionThreshold(200_000, 16_384, {
+      config: config([{ match: '*', fixedTokens: 1_000_000 }]),
+      model: { id: 'deepseek-v4.1-flash' },
+    });
+    const safeLimit = computeCompactTokenLimit(200_000, 16_384);
+    expect(result.source).toBe('config');
+    expect(result.thresholdTokens).toBe(safeLimit);
+    expect(result.thresholdTokens).toBeLessThan(1_000_000);
+  });
+
+  it('fixedTokens 未超过模型窗口时保持原值', () => {
+    const result = resolveModelCompactionThreshold(200_000, 16_384, {
+      config: config([{ match: '*', fixedTokens: 120_000 }]),
+      model: { id: 'deepseek-v4.1-flash' },
+    });
+    expect(result.thresholdTokens).toBe(120_000);
+  });
+
+  it('threshold 基础窗口超过模型窗口时按模型窗口钳制', () => {
+    const result = resolveModelCompactionThreshold(200_000, 16_384, {
+      config: config([{ match: '*', threshold: 400_000 }]),
+      model: { id: 'deepseek-v4.1-flash' },
+    });
+    const baseline = resolveModelCompactionThreshold(200_000, 16_384);
+    expect(result.source).toBe('config');
+    expect(result.thresholdTokens).toBe(baseline.thresholdTokens);
   });
 
   it('fixedTokens 与 threshold 同条目并存时 fixedTokens 优先', () => {

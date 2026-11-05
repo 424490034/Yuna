@@ -16,6 +16,43 @@
  */
 export type MidTurnDeadEndAction = 'use-trimmed' | 'use-forced' | 'dead-end-parked';
 
+/** 轮内压缩死路错误码：prepareStep 抛出后由流错误分支识别，停止发送超限请求 */
+export const MID_TURN_DEAD_END_CODE = 'MID_TURN_DEAD_END';
+
+/** 轮内压缩死路错误：不再把未裁剪视图发往 provider，直接中止本轮 */
+export class MidTurnDeadEndError extends Error {
+  /** 固定错误码，供流式错误分支识别 */
+  readonly code = MID_TURN_DEAD_END_CODE;
+
+  constructor(message = `${MID_TURN_DEAD_END_CODE}: 轮内压缩未能腾出空间`) {
+    super(message);
+    this.name = 'MidTurnDeadEndError';
+  }
+}
+
+/** 判定任意错误是否为轮内压缩死路错误 */
+export function isMidTurnDeadEndError(error: unknown): boolean {
+  return (
+    error instanceof MidTurnDeadEndError ||
+    (typeof error === 'object' &&
+      error !== null &&
+      (error as { code?: unknown }).code === MID_TURN_DEAD_END_CODE)
+  );
+}
+
+/** 判定流错误事件是否由轮内压缩死路触发（兼容 SDK 包装错误码/消息） */
+export function isMidTurnDeadEndStreamError(input: {
+  code?: string;
+  message?: string;
+  error?: unknown;
+}): boolean {
+  return (
+    isMidTurnDeadEndError(input.error) ||
+    input.code === MID_TURN_DEAD_END_CODE ||
+    String(input.message ?? '').includes(MID_TURN_DEAD_END_CODE)
+  );
+}
+
 /** 处置判定入参 */
 export interface MidTurnDeadEndInput {
   /** 轮内裁剪是否死路（候选耗尽仍超限） */

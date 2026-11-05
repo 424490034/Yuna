@@ -82,7 +82,11 @@ import { resolveIdeContextWindowTokens } from './modelContextWindowCore';
 import { resolveIdeMultimodalVisionOverride } from './modelMultimodalCore';
 import { stripInlineImageRefTokens } from './attachmentRefTextCore';
 import { resolveIdeSendMaxOutputTokens } from './ideOutputBudgetCore';
-import { resolveMidTurnDeadEndAction } from './midTurnDeadEndCore';
+import {
+  MidTurnDeadEndError,
+  isMidTurnDeadEndStreamError,
+  resolveMidTurnDeadEndAction,
+} from './midTurnDeadEndCore';
 import {
   isMidTurnCompactionViable,
   resolveCompactTrigger,
@@ -17331,9 +17335,9 @@ export async function runIdeChatTurn(
             ),
             imageBudgetIdentity,
           );
-        // info 死路停驻后不再重复裁剪：直接发送未裁剪视图，避免账本/视图不一致继续放大
+        // info 死路停驻后不再发送：未裁剪视图必然超窗，继续请求只会反复 400 并浪费 token
         if (midTurnDeadEnd) {
-          return { messages: finalizeStepMessages(stepMessages) };
+          throw new MidTurnDeadEndError();
         }
         // info 发送前双向核验：用真实本步出站消息（含尾部合并/滚动断点）对照账本，避免同源自证
         if (sendPathMode === 'entry') {
@@ -17349,9 +17353,9 @@ export async function runIdeChatTurn(
                 .join(',')}`,
             );
             // info 失败关闭：账本与出站视图已不一致时，继续裁剪只会放大缺口并形成压缩死循环；
-            // info 停驻本轮压缩并发送未裁剪视图（仍在模型窗口内），由轮末/下一轮统一收敛
+            // info 直接中止本轮，禁止把未裁剪视图发往 provider 触发超窗 400
             midTurnDeadEnd = true;
-            return { messages: finalizeStepMessages(stepMessages) };
+            throw new MidTurnDeadEndError();
           }
         }
         // info live steering 注入：每 step 开头原子取出 steer 条目（可能由工具竞速提前触发），
@@ -17769,9 +17773,7 @@ export async function runIdeChatTurn(
               `[ide-agent] 轮内压缩死路停驻: threadId=${threadId}, stepTrimmed=${trimmed.trimmedResultCount}, freed=${trimmed.freedTokens} tokens, used=${stepUsedTokens}, limit=${stepTokenLimit}, toolBudget=${stepToolResultBudget}, forcedTrimmed=${forced?.trimmedResultCount ?? 'n/a'}, top=[${topSizes}]，本轮沿用已裁剪内容并阻断自动续跑`,
             );
           }
-          return {
-            messages: finalizeStepMessages(trimmed.messages),
-          };
+          throw new MidTurnDeadEndError();
         }
         aiLogger.info(
           `[ide-agent] 轮内压缩: threadId=${threadId}, stepTrimmed=${trimmed.trimmedResultCount}, freed=${trimmed.freedTokens} tokens`,
@@ -18331,6 +18333,11 @@ export async function runIdeChatTurn(
           if (evt.code === 'ABORTED') {
             break;
           }
+          // info 轮内压缩死路：直接中止，禁止恢复轮继续发送超限请求
+          if (isMidTurnDeadEndStreamError(evt)) {
+            midTurnDeadEnd = true;
+            break;
+          }
           // info transient 流错误就地恢复（与 IDE recoverTransientErrorToolTurn salvage 思想一致）：
           // info 传输/流读取类可恢复故障且存在未回结果的工具调用时，记录断流原因走恢复路径——
           // info 保留断流前已完成的探索产出（已读文件/已产出文本），模型从断点续跑而非整轮重来
@@ -18792,6 +18799,11 @@ export async function runIdeChatTurn(
           if (evt.code === 'ABORTED') {
             break;
           }
+          // info 轮内压缩死路：直接中止，禁止恢复轮继续发送超限请求
+          if (isMidTurnDeadEndStreamError(evt)) {
+            midTurnDeadEnd = true;
+            break;
+          }
           // info 恢复轮再断流：轮数内且存在未回结果调用时递归恢复，否则失败收尾
           const reSalvageText = `${evt.code ?? ''} ${evt.message}`;
           // info 恢复轮内畸形工具调用：同主循环纠正续跑语义（预算共用 malformed 计数）
@@ -18995,6 +19007,11 @@ export async function runIdeChatTurn(
         }
         if (evt.type === 'error') {
           if (evt.code === 'ABORTED') {
+            break;
+          }
+          // info 轮内压缩死路：直接中止，禁止续写轮继续发送超限请求
+          if (isMidTurnDeadEndStreamError(evt)) {
+            midTurnDeadEnd = true;
             break;
           }
           const dropReText = `${evt.code ?? ''} ${evt.message}`;
@@ -19218,6 +19235,11 @@ export async function runIdeChatTurn(
           if (evt.code === 'ABORTED') {
             break;
           }
+          // info 轮内压缩死路：直接中止，禁止续写轮继续发送超限请求
+          if (isMidTurnDeadEndStreamError(evt)) {
+            midTurnDeadEnd = true;
+            break;
+          }
           const contErrMessage = formatIdeStreamErrorMessage(evt);
           // info 先落库（partial + 错误原因行）再推 error：渲染层收到后立即回读恢复 partial
           persistFailedTurn(contErrMessage, evt.detail);
@@ -19365,6 +19387,11 @@ export async function runIdeChatTurn(
         if (evt.type === 'error') {
           // info 用户主动中止：与主循环同语义静默跳过
           if (evt.code === 'ABORTED') {
+            break;
+          }
+          // info 轮内压缩死路：prepareStep 主动中止，不再把超限请求发往 provider
+          if (isMidTurnDeadEndStreamError(evt)) {
+            midTurnDeadEnd = true;
             break;
           }
           const salvageErrMessage = formatIdeStreamErrorMessage(evt);

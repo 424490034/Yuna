@@ -3,7 +3,13 @@
  *
  * 覆盖：未死路直接用、强制降级成功改用降级结果、降级仍死路则终止本轮。
  */
-import { resolveMidTurnDeadEndAction } from '../midTurnDeadEndCore';
+import {
+  MID_TURN_DEAD_END_CODE,
+  MidTurnDeadEndError,
+  isMidTurnDeadEndError,
+  isMidTurnDeadEndStreamError,
+  resolveMidTurnDeadEndAction,
+} from '../midTurnDeadEndCore';
 
 describe('midTurnDeadEndCore 轮内死路处置', () => {
   it('未死路时直接采用轮内裁剪结果', () => {
@@ -40,5 +46,31 @@ describe('midTurnDeadEndCore 轮内死路处置', () => {
     expect(
       resolveMidTurnDeadEndAction({ deadEnd: false, forcedAvailable: true, forcedDeadEnd: true }),
     ).toBe('use-trimmed');
+  });
+});
+
+describe('midTurnDeadEndCore 死路错误', () => {
+  it('错误实例携带固定错误码且可被识别', () => {
+    const error = new MidTurnDeadEndError();
+    expect(error.code).toBe(MID_TURN_DEAD_END_CODE);
+    expect(error.message).toContain('轮内压缩');
+    expect(isMidTurnDeadEndError(error)).toBe(true);
+  });
+
+  it('错误码相同的外部错误也可被识别', () => {
+    expect(isMidTurnDeadEndError({ code: MID_TURN_DEAD_END_CODE })).toBe(true);
+  });
+
+  it('普通错误与空值不被误判', () => {
+    expect(isMidTurnDeadEndError(new Error('other'))).toBe(false);
+    expect(isMidTurnDeadEndError(null)).toBe(false);
+    expect(isMidTurnDeadEndError(undefined)).toBe(false);
+  });
+
+  it('流错误事件按原始错误/错误码/消息三种形态识别', () => {
+    expect(isMidTurnDeadEndStreamError({ error: new MidTurnDeadEndError() })).toBe(true);
+    expect(isMidTurnDeadEndStreamError({ code: MID_TURN_DEAD_END_CODE })).toBe(true);
+    expect(isMidTurnDeadEndStreamError({ message: `wrapped ${MID_TURN_DEAD_END_CODE}` })).toBe(true);
+    expect(isMidTurnDeadEndStreamError({ message: 'other' })).toBe(false);
   });
 });
