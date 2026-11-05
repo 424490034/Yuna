@@ -21,6 +21,7 @@ import type {
 } from '../utils/modelCatalog';
 import type { ProviderIdentitySettings } from '../utils/providerIdentitySettings';
 import type { ThinkingLevel } from '../types/ipcTypes';
+import type { StartupWindowPreference } from '../utils/preferencesSettings';
 
 export type LayoutWindowAvailability = Record<ShellLayoutMode, boolean>;
 
@@ -63,6 +64,8 @@ export type UseSettingsPersistenceParams = {
 	appearanceSettings: AppAppearanceSettings;
 	layoutMode: ShellLayoutMode;
 	layoutPinnedBySurface: boolean;
+	/** 默认启动窗口偏好（并入全量保存，修复 preferences 副本漂移） */
+	startupWindowPreference: StartupWindowPreference;
 };
 
 export type UseSettingsPersistenceResult = {
@@ -114,6 +117,7 @@ export function useSettingsPersistence(
 		appearanceSettings,
 		layoutMode,
 		layoutPinnedBySurface,
+		startupWindowPreference,
 	} = params;
 
 	const onPersistLanguage = useCallback(
@@ -272,6 +276,8 @@ export function useSettingsPersistence(
 				codeFontSize: appearanceSettings.codeFontSize,
 				...(layoutPinnedBySurface ? {} : { layoutMode }),
 			},
+			// info 偏好域并入全量保存：修复双 store 分叉（preferences 副本只在域级 debounce 写入，全量保存缺域导致副本漂移）
+			preferences: { startupWindow: startupWindowPreference },
 		});
 	}, [
 		shell,
@@ -295,6 +301,7 @@ export function useSettingsPersistence(
 		appearanceSettings,
 		layoutMode,
 		layoutPinnedBySurface,
+		startupWindowPreference,
 	]);
 
 	const onChangeBotIntegrations = useCallback(

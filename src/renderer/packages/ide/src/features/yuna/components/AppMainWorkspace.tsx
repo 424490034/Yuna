@@ -1638,6 +1638,8 @@ function AppMainWorkspaceInner() {
   );
   /** 生效布局（surface 窗口恒为 surface 值，兜底防御渲染路径旁路） */
   const layoutMode: LayoutMode = layoutPinnedBySurface && appSurface ? appSurface : layoutModeState;
+  /** 首帧布局模式快照：首启二次决策守卫读取，避免运行时切换布局重跑初始化 effect */
+  const firstFrameLayoutModeRef = useRef<LayoutMode>(layoutMode);
   /** editor 布局分流：打开文件夹/最近文件夹新开独立 editor 窗口（按当前生效布局判定，替代原 surface 判定） */
   const isEditorLayout = isEditorOpenEntryLayout(layoutMode);
   /** 双窗口布局可用性（agent/editor 布局窗口是否存在） */
@@ -2793,6 +2795,7 @@ function AppMainWorkspaceInner() {
       shell,
       t,
       layoutPinnedBySurface,
+      currentLayoutMode: firstFrameLayoutModeRef.current,
       shellLayoutStorageKey,
       sidebarLayoutStorageKey,
       refreshThreads,
@@ -4325,6 +4328,7 @@ function AppMainWorkspaceInner() {
     appearanceSettings,
     layoutMode,
     layoutPinnedBySurface,
+    startupWindowPreference,
   });
 
   const {
@@ -4646,7 +4650,8 @@ function AppMainWorkspaceInner() {
       const parsed = parseFileId(restoreActive, folders);
       if (parsed) {
         // info 显式落恢复活动组：restoreGroups 后同批读到的 activeGroupId 仍是旧值（stale closure）
-        void openFileInTab(parsed.rel, 0, undefined, { rootKey: parsed.rootKey, targetGroupId: saved.activeGroupId });
+        // info 启动恢复激活活动 tab：不翻转布局（agent 偏好下保持 agent 布局，tab 仅后台补建）
+        void openFileInTab(parsed.rel, 0, undefined, { rootKey: parsed.rootKey, targetGroupId: saved.activeGroupId, skipLayoutFlip: true });
       }
     }
     pendingLayoutRestoreRef.current = null;

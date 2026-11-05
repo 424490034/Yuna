@@ -355,16 +355,28 @@ export function useSettings(
 		[shell]
 	);
 
-	// info 卸载时清掉未落盘的 debounce 计时器（避免泄漏）
+	// info 卸载时 flush 未落盘的 debounce payload（页面卸载后 timer 不再执行，直接补写防丢）：
+	// info 语义：页面卸载时同步补写，修复偏好域 500ms 窗口内关窗丢失
 	useEffect(() => {
 		const timers = domainPersistTimersRef.current;
+		const pending = domainPersistPendingRef.current;
+		const shellRef = shell;
 		return () => {
 			for (const timer of timers.values()) {
 				clearTimeout(timer);
 			}
 			timers.clear();
+			// info 立即补写剩余 payload（fire-and-forget；shell 已不可用则静默放弃）
+			for (const payload of pending.values()) {
+				try {
+					void shellRef?.invoke('settings:set', payload);
+				} catch {
+					/* ignore */
+				}
+			}
+			pending.clear();
 		};
-	}, []);
+	}, [shell]);
 
 	const onChangeMergedAgentCustomization = useCallback(
 		(next: AgentCustomization) => {
