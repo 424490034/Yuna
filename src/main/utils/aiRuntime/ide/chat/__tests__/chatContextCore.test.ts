@@ -21,6 +21,9 @@ import {
   DEFAULT_RESERVE_TOKENS,
   deferredMcpTools,
   estimatePrunedSavings,
+  estimateHistoryTokens,
+  LAST_TOOL_RESULT_MAX_CHARS,
+  MID_TURN_TRIM_MARKER,
   evaluateCompactionProgress,
   MIN_PRUNE_TOKENS,
   RESERVE_WINDOW_RATIO,
@@ -1499,6 +1502,66 @@ describe('compactModelMessagesForStep', () => {
         planProtection,
       }),
     ).toBeNull();
+  });
+
+  // info 估算投影项（ModelMessage content 摊平为字符串；与裁剪核心估算同口径）
+  const projectForEstimate = (
+    list: readonly ModelMessage[],
+  ): Array<{ role: string; content: string }> =>
+    list.map((m) => ({
+      role: m.role,
+      content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+    }));
+
+  // info 取最后一条 tool 消息的文本结果（断言硬上限截断形态用）
+  const lastToolText = (list: readonly ModelMessage[]): string => {
+    const last = list[list.length - 1] as Extract<ModelMessage, { role: 'tool' }> | undefined;
+    const part = last?.content[0];
+    return part?.type === 'tool-result' && part.output.type === 'text' ? part.output.value : '';
+  };
+
+  // info 硬超窗消息：49 条早期已裁剪占位（标记开头 → 候选跳过）+ 末条 40 万字符超大结果
+  const hardOverflowMessages = (): ModelMessage[] => [
+    ...Array.from({ length: 49 }, (_, i) =>
+      toolMessage(`old-${i}`, `${MID_TURN_TRIM_MARKER} 占位 ${i}`),
+    ),
+    toolMessage('latest', 'x'.repeat(400_000)),
+  ];
+
+  it('硬超窗：最新单条超大结果按硬上限裁剪（不误判死路）', () => {
+    const messages = hardOverflowMessages();
+    const result = compactModelMessagesForStep(messages, {
+      tokenLimit: 80_000,
+      toolResultBudgetTokens: 16_000,
+      cacheWarmSuffixTokens: 0,
+      cacheCold: true,
+    });
+    expect(result).not.toBeNull();
+    expect(result!.trimmedResultCount).toBeGreaterThan(0);
+    // info 末条硬上限截断后空间已腾出，不得误判为死路
+    expect(result!.deadEnd).toBe(false);
+    // info 超大结果被首尾硬上限截断到首档位内
+    expect(lastToolText(result!.messages).length).toBeLessThanOrEqual(LAST_TOOL_RESULT_MAX_CHARS);
+    // info 裁剪后整段估算回到上限内
+    expect(estimateHistoryTokens(projectForEstimate(result!.messages))).toBeLessThanOrEqual(80_000);
+  });
+
+  it('幂等：硬上限裁剪后重复调用返回 null，文本长度不再变化', () => {
+    const messages = hardOverflowMessages();
+    const options = {
+      tokenLimit: 80_000,
+      toolResultBudgetTokens: 16_000,
+      cacheWarmSuffixTokens: 0,
+      cacheCold: true,
+    };
+    const first = compactModelMessagesForStep(messages, options);
+    expect(first).not.toBeNull();
+    const firstText = lastToolText(first!.messages);
+    // info 首轮已达标：二次调用走零拷贝快路径（不新增裁剪条数）
+    const second = compactModelMessagesForStep(first!.messages, options);
+    expect(second).toBeNull();
+    // info 已裁剪文本保持原样（长度不变）
+    expect(lastToolText(first!.messages).length).toBe(firstText.length);
   });
 });
 

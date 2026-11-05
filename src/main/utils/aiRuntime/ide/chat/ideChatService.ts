@@ -35,6 +35,8 @@ import { aiLogger } from '../../../logger';
 import { createLanguageModel } from '../../core/modelFactory';
 import { resolveProxyFetch } from '../../core/proxyFetch';
 import { createBtwTurnRunner, type BtwModelResolution, type BtwTurnRunner } from './btwTurnService';
+import type { ChatStageHandle, TurnLatencyCollector } from './chatLatencyTraceCore';
+import { installChatLatencyCacheStatsWiring } from './chatLatencyCacheStatsWiring';
 import { resolveAutoReset } from '../session/autoResetCore';
 import { buildDialectSystemSection } from '../../core/dialect/encoder';
 import { wrapModelWithInlineTools } from '../../core/dialect/streamTransformCore';
@@ -14345,6 +14347,8 @@ export interface IdeChatTurnOptions {
   yunaWinId: string;
   /** 会话线程 id */
   threadId: string;
+  /** 轮次耗时采集器（chatRpc 创建并跨层透传；缺省时不打点） */
+  latencyCollector?: TurnLatencyCollector;
   /** 渲染层选择的模型条目 id（可选，缺省回退默认模型） */
   modelId?: string;
   /** 对话模式（plan=计划模式：只读工具 + 澄清/草稿工作流；ask=问答模式；debug=调试模式；缺省 agent） */
@@ -15690,6 +15694,12 @@ export async function runIdeChatTurn(
     onPersistPartial,
     onSettled,
   } = options;
+  // info 轮次耗时采集器（chatRpc 创建并透传；缺省不打点）
+  const latency = options.latencyCollector;
+  // info 安装四类缓存计数读取器（幂等）
+  installChatLatencyCacheStatsWiring();
+  // info 缓存统计基线：必须早于上下文构建与首次 tokenizer/读文件
+  latency?.markCacheBaseline();
   const workspaceRoot = options.workspaceRoot;
   // info 智能体配置：仅 app 域且显式携带 agentId 时加载（读取失败回退 IDE 默认行为）
   const agentProfile =
@@ -16288,6 +16298,9 @@ export async function runIdeChatTurn(
       options.planExecute && workspaceRoot
         ? buildPlanGuardRoots(workspaceRoot, options.planExecute)
         : undefined;
+    const assembleStage = latency?.stage('turn.assemble', {
+      mode: options.mode ?? 'agent',
+    });
     const tools = await buildIdeToolSet(
       workspaceRoot,
       threadId,
@@ -16641,9 +16654,19 @@ export async function runIdeChatTurn(
     // info 压缩前缀（本轮实际线上形状）：经冻结复用供给（指纹一致时零重建），压缩请求不再自行拼装
     const compactionSystem = frozenTurnPrefix.compaction.system;
     const compactionTools = frozenTurnPrefix.compaction.tools;
+    assembleStage?.end({
+      tools: Object.keys(sendTools).length,
+      systemChars: cacheSystemText.length,
+      prefixReused: frozenTurnPrefix.reused,
+      prefixReason: frozenTurnPrefix.reason,
+    });
     // info 最近一次压缩完成时刻（发送侧压缩与轮内压缩写入；小窗冷却护栏判定基准，0=本轮无记录）
     let lastCompactionAtMs = 0;
     // info 发送前压缩阈值：设置域覆盖命中当前模型时与轮内 step 同源，未命中保持 undefined（零漂移）
+    const contextBuildStage = latency?.stage('turn.contextBuild', {
+      historyBefore: history.length,
+    });
+    const tokenizePrefixStage = latency?.stage('turn.tokenize', { where: 'prefix' });
     const preSendThreshold = resolveModelCompactionThreshold(
       contextWindowTokens,
       maxOutputTokens,
@@ -16658,6 +16681,7 @@ export async function runIdeChatTurn(
           ),
       },
     );
+    tokenizePrefixStage?.end();
     // info 本次发送生效阈值：配置命中用覆盖值，否则沿用窗口公式（计量/日志/压缩同刻度）
     const effectiveThresholdTokens =
       preSendThreshold.source === 'config'
@@ -16694,6 +16718,7 @@ export async function runIdeChatTurn(
     );
     const compactedHistory = compacted.items;
     // info 计量口径前缀（与 compactHistoryForModelSend 内部门禁推导同源；锚定差值一次求值复用）
+    const tokenizeHistoryStage = latency?.stage('turn.tokenize', { where: 'history' });
     const nonMessagePrefixTokensForMeter = deriveNonMessagePrefixTokens(history, tokenContext);
     // info 计量条 usedTokens：压缩清锚后用「本地历史 + 非消息前缀」真实残余口径，归因快照同源复用
     const meterUsedTokens = estimateHistoryTokensAnchored(
@@ -16701,6 +16726,7 @@ export async function runIdeChatTurn(
       compacted.nonMessagePrefixTokens,
       tokenContext,
     );
+    tokenizeHistoryStage?.end({ historyMessages: compacted.items.length });
     // info 权威上下文用量下发：used/threshold/window 三值与本次压缩判定同源同刻度，
     // info 渲染层计量条优先消费该事件，避免 UI 侧二次估算与主进程压缩口径分叉
     pushIdeChatEvent(yunaWinId, {
@@ -16740,6 +16766,14 @@ export async function runIdeChatTurn(
         kind: 'incompressible-prefix',
       });
     }
+    contextBuildStage?.end({
+      level: compacted.level,
+      historyAfter: compacted.items.length,
+      thresholdTokens: effectiveThresholdTokens,
+      windowTokens: contextWindowTokens,
+      meterUsedTokens,
+      incompressible: compacted.incompressible === true,
+    });
     // info 持久化压缩优先：summary/fallback 需 retainedFrom + 摘要文本；budget 走原位裁剪计划
     const compactLevel = compacted.level;
     if (compactLevel === 'budget' && compacted.budgetTrimPlan && options.onCompactedHistory) {
@@ -17868,6 +17902,21 @@ export async function runIdeChatTurn(
       },
       { threadId },
     );
+    const requestStage = latency?.stage('turn.request', {
+      model: resolution.config.modelId,
+      messageCount: turnMessages.length,
+      toolCount: Object.keys(sendTools).length,
+    });
+    // info 请求发出时刻（TTFT 基准）
+    const requestStartedAt = Date.now();
+    // info 首个可见 token 是否已记录（think 不计入 TTFT）
+    let firstVisibleTokenSeen = false;
+    // info 请求阶段是否已收口（tool-call/error 首事件先收口，但 TTFT 仍等待首个 text-delta）
+    let requestEnded = false;
+    // info 流式阶段句柄（首个可见 token 时开启）
+    let streamStage: ChatStageHandle | undefined;
+    // info 工具轮 span（按 toolCallId 配对，结果/错误时闭合）
+    const latencyToolStages = new Map<string, ChatStageHandle>();
     let streamResult: StreamTextResult<ToolSet, never> = streamText({
       ...streamBaseParams,
       messages: turnMessages,
@@ -18026,6 +18075,27 @@ export async function runIdeChatTurn(
     currentStreamStartTextLen = textAcc.text.length;
     for await (const evt of events) {
       timeoutManager.onChunk();
+      // info 首事件/TTFT 与流式阶段（think 不计 TTFT）：
+      // info tool-call/error 先收口 request，但不抢先占 TTFT；后续首个 text-delta 仍记录真实 TTFT
+      if (!firstVisibleTokenSeen && evt.type === 'text-delta') {
+        firstVisibleTokenSeen = true;
+        latency?.markFirstToken('text-delta');
+        if (!requestEnded) {
+          requestEnded = true;
+          requestStage?.end({
+            firstEventKind: 'text-delta',
+            ttftMs: Date.now() - requestStartedAt,
+          });
+        }
+        streamStage ??= latency?.stage('turn.stream', {});
+      } else if (!requestEnded && (evt.type === 'tool-call' || evt.type === 'error')) {
+        requestEnded = true;
+        requestStage?.end({ firstEventKind: evt.type, ttftMs: -1 });
+        streamStage ??= latency?.stage('turn.stream', {});
+      }
+      if (streamStage && evt.type === 'text-delta') {
+        latency?.countDelta();
+      }
       switch (evt.type) {
         case 'step-start':
           // info 助手响应边界：标记构建器响应分组（回放还原同响应多工具/跨响应独立，护前缀缓存）
@@ -18094,6 +18164,16 @@ export async function runIdeChatTurn(
           break;
         }
         case 'tool-call': {
+          // info 工具轮 span：按 toolCallId 登记，结果/错误到达时闭合
+          if (evt.toolCallId) {
+            const toolRoundStage = latency?.stage('turn.toolRound', {
+              toolName: evt.toolName,
+              toolCallId: evt.toolCallId,
+            });
+            if (toolRoundStage) {
+              latencyToolStages.set(evt.toolCallId, toolRoundStage);
+            }
+          }
           // info 推测执行：最终参数对账（与入队指纹漂移即丢弃；认领侧有第二道校验）
           speculativeSession?.onToolCallFinal(evt.toolCallId, evt.toolName, evt.args);
           // info 工具执行窗口暂停 idle watchdog（工具/审批挂起不受 idle 计时约束，
@@ -18171,6 +18251,14 @@ export async function runIdeChatTurn(
             // info 持久化发生时清空结构化结果（structuredContent 清空，防预算旁路）
             persisted.persisted ? undefined : extracted.resultStructured,
           );
+          if (evt.toolCallId) {
+            latencyToolStages.get(evt.toolCallId)?.end({
+              ok: true,
+              resultChars: persisted.resultText.length,
+              persisted: persisted.persisted,
+            });
+            latencyToolStages.delete(evt.toolCallId);
+          }
           // info error: 前缀结果计入连续失败（result.isError 计数口径——
           // info 工具层以 'error: ' 字符串报告校验失败/未命中/非零退出等，此前不计数）
           if (extracted.resultText.startsWith('error:') || hintText) {
@@ -18199,6 +18287,11 @@ export async function runIdeChatTurn(
           break;
         }
         case 'tool-error': {
+          // info 工具轮 span 失败闭合（按 toolCallId 配对）
+          if (evt.toolCallId) {
+            latencyToolStages.get(evt.toolCallId)?.fail(new Error('tool-error'));
+            latencyToolStages.delete(evt.toolCallId);
+          }
           // info 工具执行结束恢复 idle watchdog
           timeoutManager.resume();
           // info 失败结果已回填：从未回结果清单移除（流错误恢复判定数据源）
@@ -19419,6 +19512,8 @@ export async function runIdeChatTurn(
           recordGatewayZeroByteTimeout(resolution.config.baseUrl);
         }
       }
+      // info 中止/失败轮耗时汇总（与成功路径同一采集器，finish 幂等）
+      latency?.finish({ outcome: abortStatus, outputTokens: 0 });
       // info 中止/失败轮已消耗 token 照常入账（purpose=turn-error，防静默丢账）
       recordTurnErrorUsage();
       try {
@@ -19428,6 +19523,9 @@ export async function runIdeChatTurn(
       }
       return;
     }
+    // info 收口请求/流式阶段：无事件时 request 记为 none；已闭合时 end 幂等
+    requestStage?.end({ firstEventKind: 'none', ttftMs: -1 });
+    streamStage?.end();
     // info 汇总工具调用记录（日志观测，工具标记已随流式正文渲染）
     // info 截断续写场景跨轮合并：逐轮收集 toolCalls，text 取末轮（textAcc 已含全部增量正文）
     const allSummaries = await Promise.all(
@@ -19521,6 +19619,21 @@ export async function runIdeChatTurn(
       inputTokens > 0 || outputTokens > 0
         ? { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }
         : undefined;
+    // info 轮次耗时汇总：成功路径收口（finish 幂等，失败/中止分支各自补一次）
+    latency?.finish({
+      outcome: 'completed',
+      ...(usage
+        ? {
+            usage: {
+              inputTokens: usage.inputTokens,
+              outputTokens: usage.outputTokens,
+              cacheReadTokens: usage.cacheReadTokens,
+              cacheWriteTokens: usage.cacheWriteTokens,
+            },
+          }
+        : {}),
+      outputTokens,
+    });
     // info cache 骤降意味着前缀缓存失效（system/消息结构变化），成本与延迟会静默暴涨
     observePromptCacheUsage(resolution.config.modelId, cacheReadTokens);
     // info 观测：前缀未命中（轮装配期稳定前缀未复用；cacheReadTokens 为本轮实测值，0=全量重写）

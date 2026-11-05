@@ -28,6 +28,39 @@ export const ESTIMATE_CACHE_MAX_TEXT_LENGTH = 16 * 1024;
 /** 全局版本号（配置变更时自增，整表失效） */
 let cacheVersion = 1;
 
+/** 估算缓存计数快照 */
+export interface EstimateCacheStats {
+  /** 命中次数 */
+  hit: number;
+  /** 未命中次数（缺失或版本不符） */
+  miss: number;
+  /** 容量淘汰次数 */
+  evict: number;
+  /** 整表失效次数 */
+  invalidate: number;
+  /** 不可缓存跳过次数 */
+  skip: number;
+}
+
+/** 模块级计数（零额外 IO，仅自增） */
+let estimateCacheStats: EstimateCacheStats = {
+  hit: 0,
+  miss: 0,
+  evict: 0,
+  invalidate: 0,
+  skip: 0,
+};
+
+/** 读取计数快照（副本，防外部修改） */
+export function readEstimateCacheStats(): EstimateCacheStats {
+  return { ...estimateCacheStats };
+}
+
+/** 重置计数（仅测试使用） */
+export function resetEstimateCacheStats(): void {
+  estimateCacheStats = { hit: 0, miss: 0, evict: 0, invalidate: 0, skip: 0 };
+}
+
 /** 判定文本片段是否适合入缓存 */
 function isCacheableTexts(texts: readonly string[]): boolean {
   for (const text of texts) {
@@ -70,13 +103,16 @@ export function readEstimateCache(
   texts: readonly string[],
 ): number | undefined {
   if (!isCacheableTexts(texts)) {
+    estimateCacheStats.skip += 1;
     return undefined;
   }
   const key = buildCacheKey(modelId, level, texts);
   const entry = cache.get(key);
   if (!entry || entry.version !== cacheVersion) {
+    estimateCacheStats.miss += 1;
     return undefined;
   }
+  estimateCacheStats.hit += 1;
   return entry.tokens;
 }
 
@@ -95,12 +131,14 @@ export function writeEstimateCache(
   tokens: number,
 ): void {
   if (!isCacheableTexts(texts)) {
+    estimateCacheStats.skip += 1;
     return;
   }
   if (cache.size >= MAX_CACHE_ENTRIES) {
     const oldest = cache.keys().next();
     if (!oldest.done) {
       cache.delete(oldest.value);
+      estimateCacheStats.evict += 1;
     }
   }
   cache.set(buildCacheKey(modelId, level, texts), { version: cacheVersion, tokens });
@@ -110,6 +148,7 @@ export function writeEstimateCache(
 export function invalidateEstimateCache(): void {
   cacheVersion += 1;
   cache.clear();
+  estimateCacheStats.invalidate += 1;
 }
 
 /** 当前缓存版本号 */

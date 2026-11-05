@@ -1151,6 +1151,38 @@ export interface MidTurnTrimResult {
   deadEnd: boolean;
 }
 
+/** 硬上限逐档收缩下限（字符）：再小就只剩截断标注，模型无法据此继续工作 */
+const LATEST_HARD_CAP_FLOOR_CHARS = 2_000;
+
+/**
+ * 最新超大工具结果的硬上限截断（纯函数；仅在整体估算硬超 token 上限时使用）：
+ * 先按 LAST_TOOL_RESULT_MAX_CHARS 保留首尾（该长度本身即幂等形态），
+ * 若整体估算仍超上限（requiredSavingsTokens > 0），逐档减半继续收缩，
+ * 直至估算回到上限内或触及下限 LATEST_HARD_CAP_FLOOR_CHARS。
+ * 结果恒为「首尾保留 + 中间省略标注」，长度不超过首个档位，重复调用不再变化。
+ * @param value 结果正文
+ * @param originalTokens 裁剪前的正文 token 估算
+ * @param requiredSavingsTokens 仍需释放的 token 数（估算 - 上限；<= 0 表示按首个档位截断即可）
+ */
+function hardCapLatestToolResult(
+  value: string,
+  originalTokens: number,
+  requiredSavingsTokens: number,
+): string {
+  let cap = LAST_TOOL_RESULT_MAX_CHARS;
+  let capped = middleTruncateToolResult(value, cap);
+  // info 首个档位仍不够时逐档减半：单条超大结果必须收敛，否则整步请求必然超窗
+  while (
+    requiredSavingsTokens > 0 &&
+    originalTokens - estimateTextTokens(capped) < requiredSavingsTokens &&
+    cap > LATEST_HARD_CAP_FLOOR_CHARS
+  ) {
+    cap = Math.max(LATEST_HARD_CAP_FLOOR_CHARS, Math.floor(cap / 2));
+    capped = middleTruncateToolResult(value, cap);
+  }
+  return capped;
+}
+
 /**
  * 轮内 step 边界轻量裁剪（纯函数；每步 provider 请求前的轻量治理位）：
  * 整体估算超 token 上限、或工具结果总量超跨轮预算时，
@@ -1179,6 +1211,13 @@ export function compactModelMessagesForStep(
     toolCallId: string;
     tokens: number;
     chars: number;
+    /** 结果正文（硬上限截断需原文；字符串为引用，不复制） */
+    value: string;
+    /**
+     * 是否为最新轮结果（最后一条 tool 消息内的结果）：
+     * 常规路径恒保留；仅「整体估算硬超窗 + 单条超硬上限」时纳入硬上限截断。
+     */
+    isLatest: boolean;
     /** 配对 tool-call 的调用参数（计划读保护按参数判定；缺省形态无参数） */
     args?: Record<string, unknown>;
   }
@@ -1215,14 +1254,27 @@ export function compactModelMessagesForStep(
         toolCallId: part.toolCallId,
         tokens: estimateTextTokens(part.output.value),
         chars: part.output.value.length,
+        value: part.output.value,
+        // info 最新轮标记在收集后统一赋值（扫描期 lastToolMessageIdx 仍在推进）
+        isLatest: false,
         ...(rawInput !== undefined && typeof rawInput === 'object' && rawInput !== null
           ? { args: rawInput as Record<string, unknown> }
           : {}),
       });
     });
   }
-  // info 排除最新轮结果（最后一条 tool 消息的全部文本结果）
-  const trimmable = candidates.filter((c) => c.msgIdx !== lastToolMessageIdx);
+  // info 硬超窗判定：整体估算超 token 上限（必须裁剪以免 provider 400）
+  const hardOver = estimateBefore > options.tokenLimit;
+  // info 标记最新轮结果（最后一条 tool 消息内的全部结果）：
+  // info 常规路径恒保留，仅在硬超窗 + 单条超硬上限时开硬上限口子
+  for (const c of candidates) {
+    c.isLatest = c.msgIdx === lastToolMessageIdx;
+  }
+  // info 排除最新轮结果；例外：硬超窗下超 LAST_TOOL_RESULT_MAX_CHARS 的最新结果纳入硬上限裁剪
+  // info （单条超大结果 + 其余已裁尽时无候选可裁，会误判死路并阻断本轮续跑）
+  const trimmable = candidates.filter(
+    (c) => !c.isLatest || (hardOver && c.chars > LAST_TOOL_RESULT_MAX_CHARS),
+  );
   // info 快路径：双条件均达标无需裁剪；无候选（仅剩最新结果）时保持原样
   if (
     (toolResultTokens <= options.toolResultBudgetTokens && estimateBefore <= options.tokenLimit) ||
@@ -1242,8 +1294,6 @@ export function compactModelMessagesForStep(
   // info 超阈值即属已被 provider 缓存的已发前缀，改写会迫使其后整段后缀重写（cacheWrite 溢价）；
   // info 此类候选仅「整体估算硬超 tokenLimit」时才允许改写，软预算超出不触碰，保住前缀缓存
   const warmThreshold = options.cacheWarmSuffixTokens;
-  // info 硬超窗判定：整体估算超 token 上限（必须裁剪以免 provider 400），此时允许改写热前缀
-  const hardOver = estimateBefore > options.tokenLimit;
   // info 允许改写热前缀：硬超窗（必须腾空间）或缓存已冷（空闲超 TTL，改写免费）
   const allowWarm = hardOver || options.cacheCold === true;
   // info lookback 下限：仅允许改写最近 cacheLookbackPositions 条之内的候选（保下一请求缓存查找可达）
@@ -1270,52 +1320,69 @@ export function compactModelMessagesForStep(
     ) {
       break;
     }
-    // info 无用结果置空判定（纯函数，elide 决策点）：
-    // info 计划读保护（protectedResult）+ 热前缀守卫 + lookback 约束统一收敛；
-    // info 守卫口径经 warmSuffixTokens/lookbackMargin 显式透传，非计划内容决策与既有实现逐字节一致
-    const elide = shouldElideUselessResult({
-      // 候选之后剩余位置数（provider 位置计数口径的消息数近似）
-      suffixPositions: messages.length - 1 - cand.msgIdx,
-      ...(options.cacheLookbackPositions !== undefined
-        ? { lookback: options.cacheLookbackPositions }
-        : {}),
-      idledPastCacheLifetime: options.cacheCold === true,
-      ...(suffixTokens !== null ? { suffixTokens: suffixTokens[cand.msgIdx] } : {}),
-      // 计划保护：计划族工具/计划路径读取/计划路径命令产物永不置空（缺省无保护上下文即 false）
-      protectedResult: isPlanProtectedToolResult({
-        tool: cand.toolName,
-        ...(cand.args ? { args: cand.args } : {}),
-        ...(options.planProtection?.workspaceRoot !== undefined
-          ? { workspaceRoot: options.planProtection.workspaceRoot }
+    // info 最新轮超大结果（仅硬超窗纳入）不做无用结果判定：
+    // info 它不是 useless，只是单条体量顶爆请求，直接走首尾硬上限截断（下方替换分支）
+    if (!cand.isLatest) {
+      // info 无用结果置空判定（纯函数，elide 决策点）：
+      // info 计划读保护（protectedResult）+ 热前缀守卫 + lookback 约束统一收敛；
+      // info 守卫口径经 warmSuffixTokens/lookbackMargin 显式透传，非计划内容决策与既有实现逐字节一致
+      const elide = shouldElideUselessResult({
+        // 候选之后剩余位置数（provider 位置计数口径的消息数近似）
+        suffixPositions: messages.length - 1 - cand.msgIdx,
+        ...(options.cacheLookbackPositions !== undefined
+          ? { lookback: options.cacheLookbackPositions }
           : {}),
-        ...(options.planProtection ? { planRoots: options.planProtection.planRoots } : {}),
-      }),
-      // 轮内守卫口径：阈值显式透传（null=无守卫），余量 1 与既有 lookbackMinIdx 判定同源
-      warmSuffixTokens: warmThreshold === undefined ? null : warmThreshold,
-      ...(allowWarm ? { allowWarmRewrite: true } : {}),
-      lookbackMargin: MID_TURN_TRIM_LOOKBACK_MARGIN,
-    });
-    if (!elide) {
-      // info 受保护结果 / 热前缀候选 / lookback 之外：跳过（仅裁冷尾部，避免改写已发缓存前缀）
+        idledPastCacheLifetime: options.cacheCold === true,
+        ...(suffixTokens !== null ? { suffixTokens: suffixTokens[cand.msgIdx] } : {}),
+        // 计划保护：计划族工具/计划路径读取/计划路径命令产物永不置空（缺省无保护上下文即 false）
+        protectedResult: isPlanProtectedToolResult({
+          tool: cand.toolName,
+          ...(cand.args ? { args: cand.args } : {}),
+          ...(options.planProtection?.workspaceRoot !== undefined
+            ? { workspaceRoot: options.planProtection.workspaceRoot }
+            : {}),
+          ...(options.planProtection ? { planRoots: options.planProtection.planRoots } : {}),
+        }),
+        // 轮内守卫口径：阈值显式透传（null=无守卫），余量 1 与既有 lookbackMinIdx 判定同源
+        warmSuffixTokens: warmThreshold === undefined ? null : warmThreshold,
+        ...(allowWarm ? { allowWarmRewrite: true } : {}),
+        lookbackMargin: MID_TURN_TRIM_LOOKBACK_MARGIN,
+      });
+      if (!elide) {
+        // info 受保护结果 / 热前缀候选 / lookback 之外：跳过（仅裁冷尾部，避免改写已发缓存前缀）
+        continue;
+      }
+    }
+    // info 当前结果正文（同一条消息的多个结果可已被克隆改写，一律取最新引用）
+    const source = nextMessages[cand.msgIdx] as Extract<ModelMessage, { role: 'tool' }>;
+    const sourcePart = source.content[cand.partIdx];
+    if (sourcePart.type !== 'tool-result' || sourcePart.output.type !== 'text') {
       continue;
     }
-    const placeholder = buildMidTurnTrimPlaceholder(cand.toolName, cand.chars);
-    const placeholderTokens = estimateTextTokens(placeholder);
+    const originalValue = sourcePart.output.value;
+    // info 替换文本：最新超大结果按硬上限首尾截断（30k 起步，仍超则逐档收缩）；其余走占位摘要
+    const replacement = cand.isLatest
+      ? hardCapLatestToolResult(
+          originalValue,
+          cand.tokens,
+          estimateBefore - freed - options.tokenLimit,
+        )
+      : buildMidTurnTrimPlaceholder(cand.toolName, cand.chars);
+    // info 幂等：最新结果已是硬上限形态（长度未超档位）或无净缩减时跳过，不记账也不克隆
+    if (cand.isLatest && replacement === originalValue) {
+      continue;
+    }
     let target = clonedByIndex.get(cand.msgIdx);
     if (!target) {
-      const source = nextMessages[cand.msgIdx] as Extract<ModelMessage, { role: 'tool' }>;
       target = { role: 'tool', content: [...source.content] };
       clonedByIndex.set(cand.msgIdx, target);
       nextMessages[cand.msgIdx] = target;
     }
-    const part = target.content[cand.partIdx];
-    if (part.type === 'tool-result' && part.output.type === 'text') {
-      target.content[cand.partIdx] = {
-        ...part,
-        output: { type: 'text', value: placeholder },
-      };
-    }
-    freed += cand.tokens - placeholderTokens;
+    target.content[cand.partIdx] = {
+      ...sourcePart,
+      output: { type: 'text', value: replacement },
+    };
+    freed += cand.tokens - estimateTextTokens(replacement);
     trimmedCount += 1;
     trimmedToolCallIds.push(cand.toolCallId);
   }
