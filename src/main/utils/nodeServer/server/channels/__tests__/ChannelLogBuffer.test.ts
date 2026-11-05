@@ -10,13 +10,11 @@ import type { ChannelLogEntry } from '../types';
 /** 构造日志条目 */
 function entry(id: string): ChannelLogEntry {
   return {
-    id,
-    ts: Date.now(),
+    timestamp: Date.now(),
     level: 'info',
-    channelType: 'qq',
-    accountId: 'a1',
     message: `msg-${id}`,
-  } as ChannelLogEntry;
+    channelId: 'ch1',
+  };
 }
 
 describe('ChannelLogBuffer', () => {
@@ -25,7 +23,7 @@ describe('ChannelLogBuffer', () => {
     buffer.append('ch1', entry('1'));
     const list = buffer.get('ch1');
     expect(list).toHaveLength(1);
-    expect(list[0].id).toBe('1');
+    expect(list[0].message).toBe('msg-1');
     // info 返回拷贝，外部修改不影响内部
     list.push(entry('9'));
     expect(buffer.get('ch1')).toHaveLength(1);
@@ -36,7 +34,7 @@ describe('ChannelLogBuffer', () => {
     buffer.append('ch1', entry('1'));
     buffer.append('ch1', entry('2'));
     buffer.append('ch1', entry('3'));
-    expect(buffer.get('ch1').map((item) => item.id)).toEqual(['2', '3']);
+    expect(buffer.get('ch1').map((item) => item.message)).toEqual(['msg-2', 'msg-3']);
   });
 
   it('渠道间互不影响，remove 清空对应渠道', () => {
