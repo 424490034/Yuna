@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { Button, Space, Switch, Tooltip } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
@@ -13,6 +13,7 @@ import { ShortcutSourceType } from '../../../../../../../main/utils/nodeServer/t
 import { Color } from '../../../../../styles/Color';
 import { FontSize } from '../../../../../styles/FontSize';
 import { VideoDesktopColor } from '../../../styles/videoDesktopColor';
+import { useWallpaperShortcutDraft } from './WallpaperShortcutDraftContext';
 import {
   ConfigItem,
   ShortcutControl,
@@ -37,6 +38,9 @@ export const ShortcutConfigRow: React.FC<ShortcutConfigRowProps> = ({
   desc,
 }) => {
   const { success, info: infoMessage } = useMessage();
+
+  // info 快捷键草稿收集上下文
+  const { register } = useWallpaperShortcutDraft();
 
   // info 查询快捷键配置
   const [{ data: info }, freshInfo] = useSystemShortcutAppDetail(shortcutKey);
@@ -69,52 +73,73 @@ export const ShortcutConfigRow: React.FC<ShortcutConfigRowProps> = ({
     await freshInfo({ data: { name: shortcutKey } });
   }, [freshInfo, shortcutKey]);
 
-  // info 保存快捷键
-  const handleSubmit = useCallback(async () => {
-    const value = shortcutValue;
+  // info 保存快捷键；silent 为 true 时不弹成功提示（草稿批量提交场景）
+  const handleSubmit = useCallback(
+    async (silent?: boolean) => {
+      const value = shortcutValue;
 
-    // info 快捷键未变更时无需提交
-    if (info?.shortcut === value) {
+      // info 快捷键未变更时无需提交
+      if (info?.shortcut === value) {
+        setDraftShortcut(undefined);
+        return;
+      }
+
+      if (info?.id) {
+        await editFetch({
+          data: {
+            id: info.id,
+            open: value ? 1 : 0,
+            shortcut: value,
+          },
+        });
+      } else if (value) {
+        await addShortcutFetch({
+          data: {
+            name: shortcutKey,
+            type: ShortcutSourceType.YuanPlatform,
+            shortcut: value,
+            global: 1,
+            open: 1,
+            registerStatus: 2,
+            autoStart: 0,
+            autoStartCount: 1,
+          },
+        });
+      }
+
       setDraftShortcut(undefined);
-      return;
+      await refreshShortcut();
+
+      // info 批量提交时跳过成功提示，避免多行提示噪声
+      if (!silent) {
+        success('保存成功');
+      }
+    },
+    [
+      addShortcutFetch,
+      editFetch,
+      info?.id,
+      info?.shortcut,
+      refreshShortcut,
+      shortcutKey,
+      shortcutValue,
+      success,
+    ],
+  );
+
+  // info 手动保存快捷键
+  const handleSaveClick = useCallback(() => {
+    void handleSubmit();
+  }, [handleSubmit]);
+
+  // info 存在草稿时注册到统一提交器，底部保存/应用时顺带提交
+  useEffect(() => {
+    if (draftShortcut === undefined) {
+      return undefined;
     }
 
-    if (info?.id) {
-      await editFetch({
-        data: {
-          id: info.id,
-          open: value ? 1 : 0,
-          shortcut: value,
-        },
-      });
-    } else if (value) {
-      await addShortcutFetch({
-        data: {
-          name: shortcutKey,
-          type: ShortcutSourceType.YuanPlatform,
-          shortcut: value,
-          global: 1,
-          open: 1,
-          registerStatus: 2,
-          autoStart: 0,
-          autoStartCount: 1,
-        },
-      });
-    }
-
-    setDraftShortcut(undefined);
-    await refreshShortcut();
-    success('保存成功');
-  }, [
-    addShortcutFetch,
-    editFetch,
-    info?.id,
-    info?.shortcut,
-    refreshShortcut,
-    shortcutKey,
-    shortcutValue,
-    success,
-  ]);
+    return register(() => handleSubmit(true));
+  }, [draftShortcut, handleSubmit, register]);
 
   // info 切换功能启用状态
   const handleSwitchChange = useCallback(
@@ -183,7 +208,7 @@ export const ShortcutConfigRow: React.FC<ShortcutConfigRowProps> = ({
             <Button
               type="primary"
               loading={editLoading}
-              onClick={handleSubmit}
+              onClick={handleSaveClick}
             >
               保存
             </Button>

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Spin } from 'antd';
 import { Form } from '../../../../components/Form';
 import { useWallpaperAttachConfigContext } from '../../providers/useWallpaperAttachConfig';
@@ -6,6 +6,7 @@ import {
   WallpaperAttachConfigType,
   DefaultWallpaperAttachConfig,
 } from '../../../../../../main/utils/nodeServer/types/desktopWallpaper/wallpaperAttachConfig';
+import type { WindowsVersionInfo } from '../../../../../../main/types/native';
 import {
   computeVisibility,
   computeDisabledState,
@@ -39,6 +40,37 @@ const omitShortcutScope = (
   return rest;
 };
 
+// info 构建底部保存 payload：剔除生效窗口字段并补齐强制配置值
+// info 生效窗口由独立下拉即时保存维护，表单中的旧快照混入 payload 会覆盖刚保存的新值
+export const buildSavePayload = (
+  formConfig: WallpaperAttachConfigType,
+  winVersion: WindowsVersionInfo | null,
+): Partial<WallpaperAttachConfigType> => {
+  const {
+    shortcutScopeAll: _shortcutScopeAll,
+    shortcutScopeWindows: _shortcutScopeWindows,
+    ...rest
+  } = formConfig;
+  const forced = computeForcedValues(
+    rest as WallpaperAttachConfigType,
+    winVersion,
+  );
+
+  return { ...rest, ...forced };
+};
+
+// info 计算远端配置回灌到表单的 payload：保存动作后的首次回流跳过
+export const resolveFormSyncPayload = (
+  skip: boolean,
+  config: WallpaperAttachConfigType,
+): Partial<WallpaperAttachConfigType> | null => {
+  if (skip) {
+    return null;
+  }
+
+  return omitShortcutScope(config);
+};
+
 export const WallpaperSettingsPage = () => {
   const {
     attachConfig,
@@ -54,6 +86,20 @@ export const WallpaperSettingsPage = () => {
 
   // info 壁纸设置表单实例
   const [form] = Form.useForm<WallpaperAttachConfigType>();
+
+  // info 保存动作后的回灌跳过标记：保存返回的远端快照不覆盖表单未提交修改
+  const skipFormSyncRef = useRef(false);
+
+  // info 快捷键草稿统一提交函数引用
+  const draftSubmitAllRef = useRef<(() => Promise<void>) | null>(null);
+
+  // info 接收快捷键组件注册的草稿统一提交函数
+  const handleDraftSubmitReady = useCallback(
+    (submitAll: () => Promise<void>) => {
+      draftSubmitAllRef.current = submitAll;
+    },
+    [],
+  );
 
   // info 当前性能模式监听值
   const performanceMode = Form.useWatch('performanceMode', {
@@ -82,8 +128,17 @@ export const WallpaperSettingsPage = () => {
   const currentPerformanceMode = performanceMode ?? editConfig.performanceMode;
 
   // info 同步远端配置到表单
+  // info 保存动作触发的快照回流被跳过；仅首次挂载与外部真变更同步
   useEffect(() => {
-    form.setFieldsValue(omitShortcutScope(normalizedAttachConfig));
+    const payload = resolveFormSyncPayload(
+      skipFormSyncRef.current,
+      normalizedAttachConfig,
+    );
+    skipFormSyncRef.current = false;
+
+    if (payload) {
+      form.setFieldsValue(payload);
+    }
   }, [form, normalizedAttachConfig]);
 
   // info 同步表单强制配置值
@@ -111,36 +166,54 @@ export const WallpaperSettingsPage = () => {
     [editConfig, winVersion],
   );
 
-  // info 获取应用强制值后的表单配置
+  // info 获取应用强制值后的表单配置（已剔除生效窗口字段）
   const getForcedFormConfig = useCallback(() => {
     const formConfig = form.getFieldsValue(true) as WallpaperAttachConfigType;
-    const forced = computeForcedValues(formConfig, winVersion);
-    return { ...formConfig, ...forced };
+    return buildSavePayload(formConfig, winVersion);
   }, [form, winVersion]);
+
+  // info 顺带提交未保存的快捷键草稿，失败不阻断主流程
+  const submitShortcutDrafts = useCallback(async () => {
+    try {
+      await draftSubmitAllRef.current?.();
+    } catch {
+      error('快捷键草稿保存失败');
+    }
+  }, [error]);
 
   // info 保存配置
   const onSave = useCallback(async () => {
+    await submitShortcutDrafts();
+
     try {
       const config = getForcedFormConfig();
       await handleSaveConfig(config);
-      form.setFieldsValue(config);
+      // info 成功后的远端快照回流跳过，保留表单未提交修改
+      skipFormSyncRef.current = true;
       success('配置已保存');
     } catch {
+      // info 保存失败保留回灌机会
+      skipFormSyncRef.current = false;
       error('保存失败');
     }
-  }, [form, getForcedFormConfig, handleSaveConfig, success, error]);
+  }, [getForcedFormConfig, handleSaveConfig, success, error, submitShortcutDrafts]);
 
   // info 应用配置
   const onApply = useCallback(async () => {
+    await submitShortcutDrafts();
+
     try {
       const config = getForcedFormConfig();
       await handleApplyConfig(config);
-      form.setFieldsValue(config);
+      // info 成功后的远端快照回流跳过，保留表单未提交修改
+      skipFormSyncRef.current = true;
       success('配置已应用，窗口正在重建...');
     } catch {
+      // info 应用失败保留回灌机会
+      skipFormSyncRef.current = false;
       error('应用失败');
     }
-  }, [form, getForcedFormConfig, handleApplyConfig, success, error]);
+  }, [getForcedFormConfig, handleApplyConfig, success, error, submitShortcutDrafts]);
 
   // info 恢复默认配置
   const onReset = useCallback(async () => {
@@ -210,7 +283,7 @@ export const WallpaperSettingsPage = () => {
           visibility={visibility}
           disabledState={disabledState}
         />
-        <WallpaperShortcutConfig />
+        <WallpaperShortcutConfig onDraftSubmitReady={handleDraftSubmitReady} />
         <DiagnosticPanel
           onDiagnostic={handleDiagnostic}
           onReset={onReset}
