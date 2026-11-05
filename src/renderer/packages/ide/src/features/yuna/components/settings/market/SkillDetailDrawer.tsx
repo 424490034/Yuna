@@ -149,7 +149,8 @@ export function SkillDetailDrawer(props: SkillDetailDrawerProps) {
 	// info 详情加载中
 	const [loading, setLoading] = useState(false);
 	// info 抽屉内独立翻译状态（仅影响展示，不修改原始数据）
-	const { locale, setLocale, translating, translateText } = useMarketTranslate();
+	const { locale, setLocale, translating, translateText, getTranslationState } =
+		useMarketTranslate();
 
 	// info 详情请求体
 	const requestBody = useMemo<SkillDetailRequest | null>(
@@ -217,14 +218,18 @@ export function SkillDetailDrawer(props: SkillDetailDrawerProps) {
 	const displayDescription = translateText('detail:description', rawDescription);
 	// info README 按上限分段翻译后逐段展示（超长单段由后端截断风险降至最低）
 	const readmeSegments = useMemo(() => splitReadmeSegments(rawReadme), [rawReadme]);
-	// info 分段译文（未命中回落原文，并保留原文以便提示未翻译）
+	// info 分段译文与状态（状态用于区分在途/失败/完成，避免文本相等误报）
 	const displayReadmeSegments = useMemo(
 		() =>
-			readmeSegments.map((segment, index) => ({
-				original: segment,
-				text: translateText(`detail:readme:${index}`, segment),
-			})),
-		[readmeSegments, translateText],
+			readmeSegments.map((segment, index) => {
+				const key = `detail:readme:${index}`;
+				return {
+					original: segment,
+					text: translateText(key, segment),
+					state: getTranslationState(key, segment),
+				};
+			}),
+		[readmeSegments, translateText, getTranslationState],
 	);
 
 	// info README 链接统一外开：有 shell 时走系统浏览器，避免当前 Electron 窗口被导航
@@ -360,10 +365,8 @@ export function SkillDetailDrawer(props: SkillDetailDrawerProps) {
 										key={`readme-segment-${index}`}
 										className="ref-market-detail-readme-segment"
 									>
-										{/* info 未翻译段保留原文并显式提示，避免误以为是译文 */}
-										{locale !== 'origin' &&
-										segment.text === segment.original &&
-										segment.original.trim() ? (
+										{/* info 仅失败段提示未翻译；在途段显示省略号，完成段即使译文同原文也不提示 */}
+										{segment.state === 'failed' ? (
 											<span className="ref-market-detail-readme-untranslated">
 												{t('market.detail.untranslated')}
 											</span>
@@ -374,6 +377,14 @@ export function SkillDetailDrawer(props: SkillDetailDrawerProps) {
 										>
 											{segment.text}
 										</ReactMarkdown>
+										{segment.state === 'pending' ? (
+											<span
+												className="ref-market-detail-readme-pending"
+												aria-label={t('market.translate.action')}
+											>
+												…
+											</span>
+										) : null}
 										{index < displayReadmeSegments.length - 1 ? (
 											<hr className="ref-market-detail-readme-divider" />
 										) : null}

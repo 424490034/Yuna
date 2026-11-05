@@ -9,6 +9,9 @@ import { NodeIPCServerUrl } from '../../../../../consts/request';
 /** 翻译语种（origin=原文） */
 export type MarketTranslateLocale = 'origin' | 'zh-CN' | 'en';
 
+/** 单条文本的翻译状态 */
+export type MarketTranslationState = 'origin' | 'pending' | 'done' | 'failed';
+
 /** 单条待翻译文本 */
 export interface MarketTranslateItem {
 	/** 翻译结果映射键 */
@@ -29,6 +32,8 @@ export interface MarketTranslateApi {
 	translateText: (key: string, text: string) => string;
 	/** 批量查询译文映射（miss 回落原文并异步补拉） */
 	translateItems: (items: MarketTranslateItem[]) => Record<string, string>;
+	/** 查询单条翻译状态（用于区分在途/失败/已完成） */
+	getTranslationState: (key: string, text: string) => MarketTranslationState;
 }
 
 /** 翻译接口响应 */
@@ -81,6 +86,7 @@ const DEFAULT_MARKET_TRANSLATE_API: MarketTranslateApi = {
 	setLocale: () => undefined,
 	translateText: (_key, text) => text,
 	translateItems: identityTranslateItems,
+	getTranslationState: () => 'origin',
 };
 
 /** 市场翻译 context（面板持有 hook，列表消费译文映射） */
@@ -113,6 +119,8 @@ export function useMarketTranslate(): MarketTranslateApi {
 	const rerunRef = useRef(false);
 	// info 失败条目（缓存键 → 失败时间），冷却期内不再自动重试
 	const failedRef = useRef<Map<string, number>>(new Map());
+	// info 失败状态快照（驱动渲染与状态查询，引用变化触发重算）
+	const [failedState, setFailedState] = useState<Map<string, number>>(() => new Map());
 	// info 挂载状态，卸载后禁止 setState
 	const mountedRef = useRef(true);
 	// info 最新刷新函数（供微任务回调读取，避免循环依赖）
@@ -227,6 +235,16 @@ export function useMarketTranslate(): MarketTranslateApi {
 				for (const key of failed) {
 					failedRef.current.set(key, failedAt);
 				}
+				// info 失败快照驱动渲染，确保未译提示及时出现
+				if (mountedRef.current && failed.size > 0) {
+					setFailedState((previous) => {
+						const next = new Map(previous);
+						for (const key of failed) {
+							next.set(key, failedAt);
+						}
+						return next;
+					});
+				}
 			}
 		} finally {
 			runningRef.current = false;
@@ -261,6 +279,7 @@ export function useMarketTranslate(): MarketTranslateApi {
 	const setLocale = useCallback((next: MarketTranslateLocale) => {
 		setLocaleState(next);
 		failedRef.current.clear();
+		setFailedState(new Map());
 		if (next === 'origin') {
 			setTranslating(false);
 		}
@@ -306,8 +325,47 @@ export function useMarketTranslate(): MarketTranslateApi {
 		[translateText],
 	);
 
+	/**
+	 * 单条翻译状态查询：
+	 * - origin：未选择目标语种
+	 * - done：已取得译文（即使译文与原文相同，也视为完成）
+	 * - failed：请求失败/被取消且在冷却期内
+	 * - pending：已入队或在途，或当前有 flush 正在执行
+	 */
+	const getTranslationState = useCallback(
+		(key: string, text: string): MarketTranslationState => {
+			if (locale === 'origin' || !text) {
+				return 'origin';
+			}
+			const fullKey = `${locale}:${text}`;
+			if (cache.has(fullKey)) {
+				return 'done';
+			}
+			const failedAt = failedState.get(fullKey);
+			if (failedAt !== undefined && Date.now() - failedAt < TRANSLATE_RETRY_COOLDOWN_MS) {
+				return 'failed';
+			}
+			if (
+				translating ||
+				pendingRef.current.has(fullKey) ||
+				inflightRef.current.has(fullKey)
+			) {
+				return 'pending';
+			}
+			return 'origin';
+		},
+		[locale, cache, translating, failedState],
+	);
+
 	return useMemo(
-		() => ({ locale, translating, setLocale, translateText, translateItems }),
-		[locale, translating, setLocale, translateText, translateItems],
+		() => ({
+			locale,
+			translating,
+			setLocale,
+			translateText,
+			translateItems,
+			getTranslationState,
+		}),
+		[locale, translating, setLocale, translateText, translateItems, getTranslationState],
 	);
 }

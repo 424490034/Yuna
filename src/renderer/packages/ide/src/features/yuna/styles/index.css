@@ -36215,7 +36215,14 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   background: var(--void-border-soft);
 }
 
-/* 未翻译段提示（保留原文时显式标注） */
+/* README 段翻译中省略号 */
+.ref-market-detail-readme-pending {
+  align-self: flex-start;
+  font-size: 12px;
+  color: var(--void-fg-3);
+}
+
+/* 未翻译段提示（仅失败时显式标注） */
 .ref-market-detail-readme-untranslated {
   align-self: flex-start;
   padding: 1px 8px;

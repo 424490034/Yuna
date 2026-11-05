@@ -3,7 +3,7 @@
  * 覆盖：详情与 README 渲染 / 翻译按钮生效 / 外链外开 / 长文分段 / 基础字段兜底
  */
 import type { ReactNode } from 'react';
-import { createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { I18nProvider } from '../../../../i18n';
 import { SkillDetailDrawer, splitReadmeSegments } from '../SkillDetailDrawer';
 import type { MarketSkillItem } from '../../SkillMarketView';
@@ -100,8 +100,8 @@ function detailResponse(readme = '# Hello README') {
 	});
 }
 
-/** 翻译响应：名称/描述固定译文，README 分段加前缀便于校验拼接 */
-function makeTranslateResponse(config: unknown) {
+/** 构造翻译映射：名称/描述固定译文，README 分段加前缀便于校验拼接 */
+function buildTranslations(config: unknown) {
 	const texts = (config as TranslateCallConfig | undefined)?.data?.texts ?? [];
 	const translations: Record<string, string> = {};
 	for (const item of texts) {
@@ -113,7 +113,22 @@ function makeTranslateResponse(config: unknown) {
 			translations[item.key] = `译:${item.text}`;
 		}
 	}
-	return Promise.resolve({ data: { ok: true, translations } });
+	return translations;
+}
+
+/** 构造保留原文的翻译映射（模拟模型按提示不翻译代码/URL） */
+function buildIdentityTranslations(config: unknown) {
+	const texts = (config as TranslateCallConfig | undefined)?.data?.texts ?? [];
+	const translations: Record<string, string> = {};
+	for (const item of texts) {
+		translations[item.key] = item.text;
+	}
+	return translations;
+}
+
+/** 翻译响应：名称/描述固定译文，README 分段加前缀便于校验拼接 */
+function makeTranslateResponse(config: unknown) {
+	return Promise.resolve({ data: { ok: true, translations: buildTranslations(config) } });
 }
 
 /** 构造 shell mock */
@@ -178,6 +193,104 @@ describe('SkillDetailDrawer', () => {
 		});
 		expect(screen.getByText('译描述')).toBeInTheDocument();
 		expect(screen.getByText('译:# Hello README')).toBeInTheDocument();
+	});
+
+	it('翻译在途显示省略号但不显示未译提示', async () => {
+		let resolveTranslate: (() => void) | undefined;
+		mockFetch.mockImplementation((url: string, config: unknown) => {
+			if (url === '/skill-manager/detail') {
+				return detailResponse();
+			}
+			return new Promise((resolve) => {
+				resolveTranslate = () =>
+					resolve({ data: { ok: true, translations: buildTranslations(config) } });
+			});
+		});
+		render(
+			<I18nProvider>
+				<SkillDetailDrawer
+					open
+					item={ITEM}
+					installed={false}
+					installing={false}
+					onInstall={jest.fn()}
+					onClose={jest.fn()}
+				/>
+			</I18nProvider>,
+		);
+		await screen.findByText('# Hello README');
+		fireEvent.click(screen.getByRole('button', { name: '中文' }));
+		await waitFor(() => {
+			expect(document.querySelector('.ref-market-detail-readme-pending')).not.toBeNull();
+		});
+		expect(screen.queryByText('未获取到译文，展示原文')).toBeNull();
+		await act(async () => {
+			resolveTranslate?.();
+			await Promise.resolve();
+		});
+	});
+
+	it('翻译失败显示未译提示', async () => {
+		mockFetch.mockImplementation((url: string) => {
+			if (url === '/skill-manager/detail') {
+				return detailResponse();
+			}
+			return Promise.resolve({ data: { ok: false, translations: {} } });
+		});
+		render(
+			<I18nProvider>
+				<SkillDetailDrawer
+					open
+					item={ITEM}
+					installed={false}
+					installing={false}
+					onInstall={jest.fn()}
+					onClose={jest.fn()}
+				/>
+			</I18nProvider>,
+		);
+		await screen.findByText('# Hello README');
+		fireEvent.click(screen.getByRole('button', { name: '中文' }));
+		await waitFor(() => {
+			expect(screen.getByText('未获取到译文，展示原文')).toBeInTheDocument();
+		});
+	});
+
+	it('译文与原文相同（保留段）时不显示未译提示', async () => {
+		mockFetch.mockImplementation((url: string, config: unknown) => {
+			if (url === '/skill-manager/detail') {
+				return detailResponse();
+			}
+			return Promise.resolve({
+				data: { ok: true, translations: buildIdentityTranslations(config) },
+			});
+		});
+		render(
+			<I18nProvider>
+				<SkillDetailDrawer
+					open
+					item={ITEM}
+					installed={false}
+					installing={false}
+					onInstall={jest.fn()}
+					onClose={jest.fn()}
+				/>
+			</I18nProvider>,
+		);
+		await screen.findByText('# Hello README');
+		fireEvent.click(screen.getByRole('button', { name: '中文' }));
+		await waitFor(() => {
+			const translateCalls = mockFetch.mock.calls.filter(
+				([url]) => url !== '/skill-manager/detail',
+			);
+			expect(translateCalls).toHaveLength(1);
+		});
+		await act(async () => {
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+		expect(screen.queryByText('未获取到译文，展示原文')).toBeNull();
+		expect(document.querySelector('.ref-market-detail-readme-pending')).toBeNull();
 	});
 
 	it('README 链接走 openExternalUrl 且阻止窗口内导航', async () => {
