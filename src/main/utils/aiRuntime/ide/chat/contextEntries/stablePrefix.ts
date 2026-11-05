@@ -7,6 +7,11 @@
  */
 import { Buffer } from 'buffer';
 import { createHash } from 'crypto';
+import {
+  recordStablePrefixHit,
+  recordStablePrefixInvalidate,
+  recordStablePrefixMiss,
+} from './stablePrefixStats';
 
 /** 稳定前缀入参 */
 export interface StablePrefixInput {
@@ -249,8 +254,10 @@ export class StablePrefixCache {
   build(source: StablePrefixSource): boolean {
     const next = computeStablePrefix(source);
     if (this.#snapshot && isSameStablePrefix(this.#snapshot, next)) {
+      recordStablePrefixHit();
       return false;
     }
+    recordStablePrefixMiss(this.#snapshot ? 'rebuild' : 'first-build');
     this.#snapshot = next;
     return true;
   }
@@ -264,5 +271,6 @@ export class StablePrefixCache {
   invalidate(): void {
     this.#snapshot = null;
     this.#version += 1;
+    recordStablePrefixInvalidate();
   }
 }

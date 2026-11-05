@@ -9319,6 +9319,7 @@ function AppMainWorkspaceInner() {
   const shellSettingsPageProps = useMemo(
     (): SettingsPageProps => ({
       initialNav: settingsInitialNav,
+      threadId: currentId,
       onClose: () => void closeSettingsPage(),
       defaultModel,
       modelProviders,
@@ -9379,6 +9380,7 @@ function AppMainWorkspaceInner() {
     }),
     [
       settingsInitialNav,
+      currentId,
       closeSettingsPage,
       defaultModel,
       modelProviders,

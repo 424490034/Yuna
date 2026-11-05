@@ -294,6 +294,13 @@ export function dedupeToolUseIds(payload: AgentAssistantPayload): AgentAssistant
 }
 
 /**
+ * 单条工具结果硬上限（字符）：发送路径统一闸门——
+ * 任何单条结果超过该值一律首尾截断，避免单个超大结果（超长单行读取/全量目录树）
+ * 直接撑爆下一步请求体（既有硬上限只覆盖结构化载荷路径的最新条，ModelMessage 路径无闸门）
+ */
+export const TOOL_RESULT_HARD_CAP_CHARS = 200_000;
+
+/**
  * 最新工具结果单条硬上限（字符；XML 路径 chatContextCore 同值引用）：
  * 超限尾部截断——单个超大结果（超长单行文件读取/全量目录树）会直接撑爆下一步请求体
  */
@@ -302,24 +309,49 @@ export const LAST_TOOL_RESULT_MAX_CHARS = 30_000;
 /** 超长结果截断标注（与正文合计恒 ≤ 上限，保证重复压缩幂等） */
 const TAIL_TRUNCATE_NOTICE = '...(truncated — re-read precisely if needed)';
 
+/** 单条结果超硬上限时的截断标注（提示模型按需重新读取所需片段） */
+const HARD_CAP_TRUNCATE_NOTICE = '...(结果过大已截断，保留首尾；可重新读取所需片段)...';
+
 /**
- * 超长工具结果中段省略（保留头部 40% + 尾部 60%）：
+ * 超长文本中段省略（保留头部 40% + 尾部 60%）：
  * 只保留头部会丢掉命令/校验输出的最终结论，模型只能靠猜补全——
  * 首尾都保留才能让「报错在末尾」「汇总在末尾」的输出可被如实转述。
- * @param body 原始结果文本
+ * @param body 原始文本
  * @param maxChars 截断后总长上限（含标注）
+ * @param tailNotice 尾部标注（缺省为通用截断提示）
  */
-export function middleTruncateToolResult(body: string, maxChars: number): string {
+export function middleTruncateToolResult(
+  body: string,
+  maxChars: number,
+  tailNotice: string = TAIL_TRUNCATE_NOTICE,
+): string {
   if (body.length <= maxChars) {
     return body;
   }
   const marker = `\n...(中间省略 ${body.length} 字符，保留首尾)...\n`;
-  const keep = Math.max(0, maxChars - marker.length - TAIL_TRUNCATE_NOTICE.length);
+  const keep = Math.max(0, maxChars - marker.length - tailNotice.length);
   const headLen = Math.floor(keep * 0.4);
   const tailLen = Math.max(0, keep - headLen);
   const head = body.slice(0, headLen);
   const tail = tailLen > 0 ? body.slice(body.length - tailLen) : '';
-  return `${head}${marker}${tail}${TAIL_TRUNCATE_NOTICE}`;
+  return `${head}${marker}${tail}${tailNotice}`;
+}
+
+/**
+ * 单条工具结果硬上限截断（发送入口闸门）：
+ * 未超上限原样返回（零拷贝），超限保留首尾并插入「结果过大已截断」提示；
+ * 截断结果自身长度恒 ≤ maxChars，重复调用幂等。
+ * @param text 工具结果文本
+ * @param maxChars 字符上限（缺省 {@link TOOL_RESULT_HARD_CAP_CHARS}）
+ */
+export function capToolResultText(
+  text: string,
+  maxChars: number = TOOL_RESULT_HARD_CAP_CHARS,
+): string {
+  if (text.length <= maxChars) {
+    return text;
+  }
+  return middleTruncateToolResult(text, maxChars, HARD_CAP_TRUNCATE_NOTICE);
 }
 
 /** 最新工具结果超限截断（含标注总长恒 ≤ LAST_TOOL_RESULT_MAX_CHARS） */
