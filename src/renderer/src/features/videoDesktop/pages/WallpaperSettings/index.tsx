@@ -14,16 +14,13 @@ import {
 import {
   buildSavePayload,
   omitShortcutScope,
-  resolveFormSyncPayload,
 } from './utils/formSync';
+import { useFormSyncGuard } from './hooks/useFormSyncGuard';
 import { useMessage } from '../../../../hooks/useMessage';
 import { Wrapper, LoadingWrapper } from './components/Styles';
 import { WallpaperSettingsFields } from './components/WallpaperSettingsFields';
 import { DiagnosticPanel } from './components/DiagnosticPanel';
 import { SettingsActionFooter } from './components/SettingsActionFooter';
-
-// info 回灌跳过标记的兜底复位时长(ms)
-const SKIP_SYNC_FALLBACK_MS = 3000;
 
 export const WallpaperSettingsPage = () => {
   const {
@@ -41,11 +38,9 @@ export const WallpaperSettingsPage = () => {
   // info 壁纸设置表单实例
   const [form] = Form.useForm<WallpaperAttachConfigType>();
 
-  // info 保存动作后的回灌跳过标记：保存返回的远端快照不覆盖表单未提交修改
-  const skipFormSyncRef = useRef(false);
-
-  // info 回灌跳过标记的兜底复位定时器
-  const skipResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // info 表单回灌守卫：保存动作后的首次远端快照不覆盖表单未提交修改
+  const { markSkip, resetSkip, consumeSkip, startFallback } =
+    useFormSyncGuard();
 
   // info 快捷键草稿统一提交函数引用
   const draftSubmitAllRef = useRef<(() => Promise<void>) | null>(null);
@@ -57,35 +52,6 @@ export const WallpaperSettingsPage = () => {
     },
     [],
   );
-
-  // info 标记下一次远端回灌跳过，并设置兜底复位避免标记遗留
-  const markSkipNextFormSync = useCallback(() => {
-    skipFormSyncRef.current = true;
-    if (skipResetTimerRef.current) {
-      clearTimeout(skipResetTimerRef.current);
-    }
-    skipResetTimerRef.current = setTimeout(() => {
-      skipFormSyncRef.current = false;
-    }, SKIP_SYNC_FALLBACK_MS);
-  }, []);
-
-  // info 复位回灌跳过标记
-  const resetSkipFormSync = useCallback(() => {
-    skipFormSyncRef.current = false;
-    if (skipResetTimerRef.current) {
-      clearTimeout(skipResetTimerRef.current);
-      skipResetTimerRef.current = null;
-    }
-  }, []);
-
-  // info 组件卸载时清理兜底定时器
-  useEffect(() => {
-    return () => {
-      if (skipResetTimerRef.current) {
-        clearTimeout(skipResetTimerRef.current);
-      }
-    };
-  }, []);
 
   // info 当前性能模式监听值
   const performanceMode = Form.useWatch('performanceMode', {
@@ -116,16 +82,12 @@ export const WallpaperSettingsPage = () => {
   // info 同步远端配置到表单
   // info 保存动作触发的快照回流被跳过；仅首次挂载与外部真变更同步
   useEffect(() => {
-    const payload = resolveFormSyncPayload(
-      skipFormSyncRef.current,
-      normalizedAttachConfig,
-    );
-    skipFormSyncRef.current = false;
-
-    if (payload) {
-      form.setFieldsValue(payload);
+    if (consumeSkip()) {
+      return;
     }
-  }, [form, normalizedAttachConfig]);
+
+    form.setFieldsValue(omitShortcutScope(normalizedAttachConfig));
+  }, [consumeSkip, form, normalizedAttachConfig]);
 
   // info 同步表单强制配置值
   useEffect(() => {
@@ -174,12 +136,14 @@ export const WallpaperSettingsPage = () => {
     try {
       const config = getForcedFormConfig();
       // info 请求前同步置位：远端快照可能在请求过程中回流并触发回灌
-      markSkipNextFormSync();
+      markSkip();
       await handleSaveConfig(config);
+      // info 请求结算后才启动兜底，避免长请求期间提前解除守卫
+      startFallback();
       success('配置已保存');
     } catch {
       // info 保存失败保留回灌机会
-      resetSkipFormSync();
+      resetSkip();
       error('保存失败');
     }
   }, [
@@ -188,8 +152,9 @@ export const WallpaperSettingsPage = () => {
     success,
     error,
     submitShortcutDrafts,
-    markSkipNextFormSync,
-    resetSkipFormSync,
+    markSkip,
+    resetSkip,
+    startFallback,
   ]);
 
   // info 应用配置
@@ -199,12 +164,14 @@ export const WallpaperSettingsPage = () => {
     try {
       const config = getForcedFormConfig();
       // info 请求前同步置位：重建窗口的等待期间远端快照可能回流并触发回灌
-      markSkipNextFormSync();
+      markSkip();
       await handleApplyConfig(config);
+      // info 请求结算后才启动兜底，避免重建等待期间提前解除守卫
+      startFallback();
       success('配置已应用，窗口正在重建...');
     } catch {
       // info 应用失败保留回灌机会
-      resetSkipFormSync();
+      resetSkip();
       error('应用失败');
     }
   }, [
@@ -213,8 +180,9 @@ export const WallpaperSettingsPage = () => {
     success,
     error,
     submitShortcutDrafts,
-    markSkipNextFormSync,
-    resetSkipFormSync,
+    markSkip,
+    resetSkip,
+    startFallback,
   ]);
 
   // info 恢复默认配置

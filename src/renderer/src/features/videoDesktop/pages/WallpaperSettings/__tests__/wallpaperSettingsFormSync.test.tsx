@@ -268,4 +268,57 @@ describe('WallpaperSettingsPage 保存流程', () => {
       expect(input.value).toBe('55');
     });
   });
+
+  it('请求超过兜底时长未回落时仍保留用户修改,请求结算后外部变更正常回灌', async () => {
+    jest.useFakeTimers();
+    const deferred: { resolve: (() => void) | null } = { resolve: null };
+    // info 手动控制保存请求的完成时机
+    mockContextState.handleSaveConfig.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          deferred.resolve = resolve;
+        }),
+    );
+
+    const { rerender, unmount } = render(<WallpaperSettingsPage />);
+
+    try {
+      const input = screen.getByTestId(
+        'transparency-input',
+      ) as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '123' } });
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(mockContextState.handleSaveConfig).toHaveBeenCalledTimes(1);
+
+      // info 请求仍 pending 时推进超过兜底时长
+      await act(async () => {
+        jest.advanceTimersByTime(4000);
+      });
+
+      // info 请求期间远端快照回流,守卫仍生效
+      mockContextState.attachConfig = buildConfig({ windowTransparency: 10 });
+      rerender(<WallpaperSettingsPage />);
+      expect(input.value).toBe('123');
+
+      // info 请求结算,兜底定时器此时才启动
+      await act(async () => {
+        deferred.resolve?.();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // info 守卫已被消费,后续真实变更正常回灌
+      mockContextState.attachConfig = buildConfig({ windowTransparency: 55 });
+      rerender(<WallpaperSettingsPage />);
+      expect(input.value).toBe('55');
+    } finally {
+      unmount();
+      jest.useRealTimers();
+    }
+  });
 });
