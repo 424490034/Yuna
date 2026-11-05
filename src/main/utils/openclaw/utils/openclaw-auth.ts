@@ -419,6 +419,9 @@ const YUNA_COMPACTION_IDENTIFIER_INSTRUCTIONS =
   'Preserve only identifiers referenced by unresolved asks, active constraints, modified files, or pending next steps.';
 const YUNA_COMPACTION_KEEP_RECENT_TOKENS = 0;
 const YUNA_COMPACTION_RECENT_TURNS_PRESERVE = 0;
+// info provider 默认空闲超时（秒）：覆盖 OpenClaw 云端 120s 空闲看门狗，
+// info 长上下文首字节较慢时避免被误判为无响应并触发降级
+const DEFAULT_PROVIDER_REQUEST_TIMEOUT_SECONDS = 600;
 // info OpenClaw 2026.7.1-2 仅内置以下渠道扩展；discord/whatsapp/qqbot
 // 及其余目录渠道均为外部插件，其显式 allowlist 注册必须保留
 const BUILTIN_CHANNEL_IDS = new Set(['telegram', 'imessage']);
@@ -1402,6 +1405,36 @@ export async function setOpenClawDefaultModel(
   );
 }
 
+/**
+ * 为已存在的 models.providers 补齐空闲超时（幂等，启动时调用）。
+ * 覆盖历史安装：这些 provider 条目在升级前没有 timeoutSeconds。
+ * @returns 发生变更的运行时 provider key 列表（用于日志）
+ */
+export async function ensureOpenClawProviderTimeoutDefaults(): Promise<
+  string[]
+> {
+  const updated: string[] = [];
+
+  await mutateOpenClawConfig((config) => {
+    const models = isPlainRecord(config.models) ? config.models : null;
+    const providers =
+      models && isPlainRecord(models.providers) ? models.providers : null;
+    if (!models || !providers) return;
+
+    for (const [provider, entry] of Object.entries(providers)) {
+      if (!isPlainRecord(entry)) continue;
+      if (entry.timeoutSeconds !== undefined) continue;
+      entry.timeoutSeconds = DEFAULT_PROVIDER_REQUEST_TIMEOUT_SECONDS;
+      updated.push(provider);
+    }
+
+    models.providers = providers;
+    config.models = models;
+  });
+
+  return updated;
+}
+
 interface RuntimeProviderConfigOverride {
   baseUrl?: string;
   api?: string;
@@ -1579,6 +1612,10 @@ function upsertOpenClawProviderEntry(
     models: mergeProviderModels(registryModels, existingModels, runtimeModels),
   };
   if (options.apiKeyEnv) nextProvider.apiKey = options.apiKeyEnv;
+  // info 补 600s 空闲超时；已显式配置的值优先
+  if (nextProvider.timeoutSeconds === undefined) {
+    nextProvider.timeoutSeconds = DEFAULT_PROVIDER_REQUEST_TIMEOUT_SECONDS;
+  }
   if (options.headers !== undefined) {
     if (Object.keys(options.headers).length > 0) {
       nextProvider.headers = options.headers;

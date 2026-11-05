@@ -1164,3 +1164,46 @@ index e7e2a95a50dc2a27881cc0e76afc8f31db5683b5..a87dc281b977859157b0cd99896870ad
 diff --git a/scripts/README.md b/scripts/README.md
 deleted file mode 100644
 index 501508a73987f02c8efe8b37cd6e527bc14d7196..0000000000000000000000000000000000000000
+
+diff --git a/dist/agent-runner.runtime-DtdxZiBX.js b/dist/agent-runner.runtime-DtdxZiBX.js
+index 50f85ff..a2575d5 100644
+--- a/dist/agent-runner.runtime-DtdxZiBX.js
++++ b/dist/agent-runner.runtime-DtdxZiBX.js
+@@ -1328,6 +1328,20 @@ const CLI_BACKEND_OVERALL_TIMEOUT_RE = /\bCLI exceeded timeout\s*\(\s*(\d+)\s*s\
+ const CLI_BACKEND_ROUTING_REF_BEFORE_ERROR_RE = /\b([\w.-]+\/[A-Za-z][\w.-]*)\s*:\s*CLI\b/iu;
+ const CODEX_APP_SERVER_CLIENT_CLOSED_BEFORE_REPLY_RE = /\bcodex app-server client closed before turn completed\b/iu;
+ const CODEX_APP_SERVER_TURN_COMPLETION_IDLE_TIMEOUT_RE = /\bcodex app-server turn idle timed out waiting for turn\/completed\b/iu;
++const PROVIDER_ROUTING_FAILURE_RE = /missing x-opencode-session|cannot be routed efficiently|no available channel for model/iu;
++const MODEL_IDLE_TIMEOUT_RE = /\bLLM idle timeout \(\d+s\): no response from model\b/iu;
++/** Formats the reply shown when a provider rejects routing for a model. */
++function buildProviderRoutingFailureText(message) {
++	const normalizedMessage = collapseRepeatedFailureDetail(message);
++	if (!PROVIDER_ROUTING_FAILURE_RE.test(normalizedMessage)) return null;
++	return "⚠️ Model routing failed: the provider rejected a model because required routing headers are missing or no channel is available. Check provider identity settings or remove the unusable fallback model.";
++}
++/** Formats the reply shown when the model stream stays silent past the idle watchdog. */
++function buildModelIdleTimeoutFailureText(message) {
++	const normalizedMessage = collapseRepeatedFailureDetail(message);
++	if (!MODEL_IDLE_TIMEOUT_RE.test(normalizedMessage)) return null;
++	return "⚠️ The model stopped responding before producing output (idle timeout). Please try again, use a faster model, or raise models.providers.<id>.timeoutSeconds.";
++}
+ function buildCodexAppServerFailureText(message) {
+ 	const normalizedMessage = collapseRepeatedFailureDetail(message);
+ 	if (CODEX_APP_SERVER_CLIENT_CLOSED_BEFORE_REPLY_RE.test(normalizedMessage)) return "⚠️ Codex app-server connection closed before this turn finished. OpenClaw retried once when the stdio turn was still replay-safe; please try again if this keeps happening.";
+@@ -1431,6 +1445,16 @@ function buildExternalRunFailureReply(input, options) {
+ 		text: codexAppServerFailure,
+ 		isGenericRunnerFailure: false
+ 	};
++	const providerRoutingFailure = buildProviderRoutingFailureText(normalizedMessage);
++	if (providerRoutingFailure) return {
++		text: providerRoutingFailure,
++		isGenericRunnerFailure: false
++	};
++	const modelIdleTimeoutFailure = buildModelIdleTimeoutFailureText(normalizedMessage);
++	if (modelIdleTimeoutFailure) return {
++		text: modelIdleTimeoutFailure,
++		isGenericRunnerFailure: false
++	};
+ 	return {
+ 		text: options?.includeDetails ? formatForwardedExternalRunFailureText(normalizedMessage) : GENERIC_EXTERNAL_RUN_FAILURE_TEXT,
+ 		isGenericRunnerFailure: true
