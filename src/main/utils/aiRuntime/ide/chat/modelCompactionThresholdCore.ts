@@ -113,7 +113,7 @@ export function resolveModelCompactionThreshold(
   // info 可配覆盖命中：配置条目优先于档位表（未开启/无模型/无命中均回落既有链，零漂移）
   const configEntry = resolveConfigEntry(overrides);
   if (configEntry) {
-    const configThreshold = resolveConfigThreshold(configEntry, maxOutputTokens);
+    const configThreshold = resolveConfigThreshold(configEntry, contextWindowTokens, maxOutputTokens);
     // info 有效性校验：阈值不高于不可裁剪前缀时压缩永远无法达成（轮内必进死路并中止），
     // info 视为无效配置忽略覆盖，回落窗口档位阈值，避免一次误配置把会话锁死
     if (configThreshold.thresholdTokens > (overrides?.immutablePrefixTokens ?? 0)) {
@@ -231,9 +231,10 @@ function resolveConfigEntry(
   return matchModelCompactionThresholdConfigEntry(config.entries, model);
 }
 
-/** 按命中条目解析阈值：fixedTokens 直用（钳最小下限）；threshold 作为基础窗口按档位表折算 */
+/** 按命中条目解析阈值：fixedTokens 直用（钳最小下限与模型安全上限）；threshold 作为基础窗口按档位表折算 */
 function resolveConfigThreshold(
   entry: ModelCompactionThresholdConfigEntry,
+  contextWindowTokens: number,
   maxOutputTokens?: number,
 ): ModelCompactionThreshold {
   const base: ModelCompactionThreshold = {
@@ -242,11 +243,27 @@ function resolveConfigThreshold(
     tierKey: null,
     configKey: entry.match,
   };
+  // info 模型安全上限：配置阈值不得高于模型自身压缩上限，否则压缩永不触发，超窗请求会反复失败
+  const safeLimit =
+    contextWindowTokens > 0
+      ? computeCompactTokenLimit(contextWindowTokens, maxOutputTokens)
+      : Number.POSITIVE_INFINITY;
   if (entry.fixedTokens !== undefined) {
-    return { ...base, thresholdTokens: Math.max(MIN_MODEL_COMPACT_THRESHOLD_TOKENS, Math.floor(entry.fixedTokens)) };
+    return {
+      ...base,
+      thresholdTokens: Math.min(
+        Math.max(MIN_MODEL_COMPACT_THRESHOLD_TOKENS, Math.floor(entry.fixedTokens)),
+        safeLimit,
+      ),
+    };
   }
-  // info threshold 为基础窗口语义：同窗口档位表口径折算（短窗档低比例随之生效）
-  const baseWindow = entry.threshold ?? 0;
+  // info threshold 为基础窗口语义：同窗口档位表口径折算（短窗档低比例随之生效）；
+  // info 基础窗口也不得超过模型窗口，否则档位比例会把阈值放大到模型装不下的区间
+  const rawBaseWindow = entry.threshold ?? 0;
+  const baseWindow =
+    contextWindowTokens > 0
+      ? Math.min(rawBaseWindow, contextWindowTokens)
+      : rawBaseWindow;
   if (!(baseWindow > 0)) {
     return { ...base, thresholdTokens: computeCompactTokenLimit(baseWindow, maxOutputTokens) };
   }
@@ -254,6 +271,9 @@ function resolveConfigThreshold(
   const effectiveWindow = computeEffectiveWindowTokens(baseWindow, maxOutputTokens);
   return {
     ...base,
-    thresholdTokens: Math.max(MIN_MODEL_COMPACT_THRESHOLD_TOKENS, Math.floor(effectiveWindow * tier.ratio)),
+    thresholdTokens: Math.min(
+      Math.max(MIN_MODEL_COMPACT_THRESHOLD_TOKENS, Math.floor(effectiveWindow * tier.ratio)),
+      safeLimit,
+    ),
   };
 }

@@ -29,6 +29,46 @@ interface CachedFileText {
 /** 模块级缓存（跨对话轮共享；Map 插入序 = LRU，命中即重插尾部） */
 const cacheByAbsPath = new Map<string, CachedFileText>();
 
+/** read_file 缓存计数快照 */
+export interface ReadFileCacheStats {
+  /** 指纹命中次数 */
+  hit: number;
+  /** 未命中/指纹变化回源次数 */
+  miss: number;
+  /** 字节预算淘汰次数 */
+  evict: number;
+  /** 写后主动失效次数 */
+  invalidate: number;
+  /** 跳过次数（推测读作用域跳过 seen 登记等） */
+  skip: number;
+}
+
+/** 模块级计数（零额外 IO） */
+let readFileCacheStats: ReadFileCacheStats = {
+  hit: 0,
+  miss: 0,
+  evict: 0,
+  invalidate: 0,
+  skip: 0,
+};
+
+/** 读取计数快照（含当前条目数与字节数） */
+export function readIdeReadFileCacheStats(): ReadFileCacheStats & {
+  entries: number;
+  bytes: number;
+} {
+  let bytes = 0;
+  for (const entry of cacheByAbsPath.values()) {
+    bytes += entry.bytes;
+  }
+  return { ...readFileCacheStats, entries: cacheByAbsPath.size, bytes };
+}
+
+/** 重置计数（仅测试使用） */
+export function resetIdeReadFileCacheStats(): void {
+  readFileCacheStats = { hit: 0, miss: 0, evict: 0, invalidate: 0, skip: 0 };
+}
+
 /**
  * 按字节预算选出需淘汰的键（LRU 序输入：旧 → 新）：
  * 累计字节超出预算即从头（最旧）淘汰，直到预算内
@@ -62,7 +102,9 @@ function evictToBudget(): void {
     CACHE_MAX_BYTES,
   );
   for (const key of evictions) {
-    cacheByAbsPath.delete(key);
+    if (cacheByAbsPath.delete(key)) {
+      readFileCacheStats.evict += 1;
+    }
   }
 }
 
@@ -78,6 +120,7 @@ export function readFileTextWithFingerprintCache(
 ): Promise<{ text: string }> {
   const cached = cacheByAbsPath.get(abs);
   if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    readFileCacheStats.hit += 1;
     // info LRU 触碰：重插到 Map 尾部保持近期活跃
     cacheByAbsPath.delete(abs);
     cacheByAbsPath.set(abs, cached);
@@ -88,6 +131,7 @@ export function readFileTextWithFingerprintCache(
     }
     return cached.promise;
   }
+  readFileCacheStats.miss += 1;
   // info 回源读取（含编码嗅探）：Promise 先行入表——同指纹并发读取共享同一底层读（在途去重）
   const promise = readTextFileWithMetadata(abs).then((meta) => ({ text: meta.text }));
   const entry: CachedFileText = {
@@ -180,5 +224,7 @@ export function hasSeenCurrentVersion(
  * @param abs 文件绝对路径
  */
 export function invalidateCachedFileText(abs: string): void {
-  cacheByAbsPath.delete(abs);
+  if (cacheByAbsPath.delete(abs)) {
+    readFileCacheStats.invalidate += 1;
+  }
 }

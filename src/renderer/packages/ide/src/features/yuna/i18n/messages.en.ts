@@ -4318,6 +4318,13 @@ export const messagesEn: Record<string, string> = {
   'settings.usage.needDirectory': 'Statistics are on, but no folder is set. Choose a folder to save data.',
   'settings.usage.selectDirBeforeEnable': 'Choose a data folder first, then enable statistics.',
   'settings.usage.reload': 'Refresh',
+  'settings.usage.cacheTitle': 'Session cache hits',
+  'settings.usage.cacheSubtitle':
+  	'Provider cache reads and hit rate for the current session (same basis as usage stats).',
+  'settings.usage.cacheHitRate': 'Cache hit rate',
+  'settings.usage.cacheReadTokens': 'Cache read tokens',
+  'settings.usage.cacheInputTokens': 'Input tokens',
+  'settings.usage.cacheTurns': 'Turns',
   'settings.usage.agentLinesTitle': 'Agent line edits',
   'settings.usage.agentLinesSubtitle':
   	'Counts added + removed lines from Agent tool writes and manually applied patches (unified-diff style).',

@@ -14,6 +14,12 @@ import {
 import { randomUUID } from 'node:crypto';
 import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
+import {
+  createTurnLatencyCollector,
+  readLastTurnLatency,
+  readRecentTurnLatency,
+  type TurnLatencyCollector,
+} from '../../../aiRuntime/ide/chat/chatLatencyTraceCore';
 // info 特性信封提取（chat:send / editResend / queue 载荷 → 轮次特性归属与上下文）
 import {
   composeTeamPlanningText,
@@ -4435,6 +4441,7 @@ function dispatchTurn(
   text: string,
   payload: Record<string, unknown>,
   featureTurn?: FeatureTurnInput,
+  latencyCollector?: TurnLatencyCollector,
 ): IdeChatRpcResp {
   rememberThreadWin(threadId, yunaWinId);
   // info 无头轮次策略快照（渠道注册；未设置时全部缺省，行为完全不变）
@@ -4588,6 +4595,7 @@ function dispatchTurn(
   void runIdeChatTurn({
     yunaWinId,
     threadId,
+    ...(latencyCollector ? { latencyCollector } : {}),
     modelId: asString(payload.modelId) || undefined,
     // info 模式透传（plan/ask/debug 生效；team 已在入口分流到团队编排器；非法值回退 agent）
     mode: parseIdeComposerMode(payload.mode),
@@ -4721,9 +4729,18 @@ function dispatchTurn(
             toolCallsSince: countToolCallMarkers(assistantMessages),
           };
         }
-        writeSnapshot(next);
-        // info 统一 append 入口：助手消息镜像到磁盘 JSONL
-        appendSessionEntry(threadId);
+        const persistStage = latencyCollector?.stage('turn.persist', {
+          messages: assistantMessages.length,
+        });
+        try {
+          writeSnapshot(next);
+          // info 统一 append 入口：助手消息镜像到磁盘 JSONL
+          appendSessionEntry(threadId);
+          persistStage?.end();
+        } catch (error) {
+          persistStage?.fail(error);
+          throw error;
+        }
       }
     },
     // info 记忆抽取结算（失败重抽语义）：failed 不推进基线，
@@ -6014,6 +6031,28 @@ function startChatSend(
 ): IdeChatRpcResp {
   const threadId = asString(payload.threadId);
   const text = asString(payload.text);
+  const collector = createTurnLatencyCollector({
+    threadId: threadId || 'unknown',
+    modelId: asString(payload.modelId) || '',
+  });
+  const entry = collector.stage('send.entry', { textChars: text.length });
+  try {
+    const result = startChatSendCore(yunaWinId, payload, collector);
+    entry.end({ outcome: result.ok ? 'ok' : 'rejected' });
+    return result;
+  } catch (error) {
+    entry.fail(error);
+    throw error;
+  }
+}
+
+function startChatSendCore(
+  yunaWinId: string,
+  payload: Record<string, unknown>,
+  latency: TurnLatencyCollector,
+): IdeChatRpcResp {
+  const threadId = asString(payload.threadId);
+  const text = asString(payload.text);
   // info creator 向导轮：text 允许为空，userNote 为模型真实轮次输入；
   // info 气泡文案经 bubbleText 透传供落库（渲染层乐观气泡同源，不进入模型用户轮）
   const creatorRole = resolveCreatorBuiltinRole(payload);
@@ -6200,17 +6239,38 @@ function startChatSend(
     userVisible,
     asString(payload.modelId) || undefined,
   );
-  writeSnapshot(snapshot);
-  // info 统一 append 入口：用户消息镜像到磁盘 JSONL
-  appendSessionEntry(threadId);
+  const persistUserStage = latency.stage('send.persistUser', {
+    historyMessages: history.length,
+    userChars: userVisible.length,
+  });
+  try {
+    writeSnapshot(snapshot);
+    // info 统一 append 入口：用户消息镜像到磁盘 JSONL
+    appendSessionEntry(threadId);
+    persistUserStage.end();
+  } catch (error) {
+    persistUserStage.fail(error);
+    throw error;
+  }
 
-  return dispatchTurn(
-    yunaWinId,
-    threadId,
-    creatorRole && !text.trim() ? creatorUserNote : text,
-    payload,
-    featureEnvelope.value,
-  );
+  const dispatchStage = latency.stage('send.dispatch', {
+    mode: asString(payload.mode) || 'agent',
+  });
+  try {
+    const result = dispatchTurn(
+      yunaWinId,
+      threadId,
+      creatorRole && !text.trim() ? creatorUserNote : text,
+      payload,
+      featureEnvelope.value,
+      latency,
+    );
+    dispatchStage.end();
+    return result;
+  } catch (error) {
+    dispatchStage.fail(error);
+    throw error;
+  }
 }
 
 /** plan markdown 文件存储目录（userData/async-plans） */
@@ -8226,6 +8286,26 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'invalid-thread-id' };
       }
       return { ok: true, metrics: computeThreadCacheMetrics(threadId) };
+    }
+    // info 轮次耗时只读查询：last/recent（默认关闭时返回 null/空数组，不报错）
+    case 'chat:latencyMetrics': {
+      const raw = argAt(args, 0);
+      const payload =
+        typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+      const threadId = typeof raw === 'string' ? raw.trim() : asString(payload.threadId);
+      if (!threadId) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
+      const limitRaw = Number(payload.limit);
+      const limit =
+        Number.isFinite(limitRaw) && limitRaw > 0
+          ? Math.min(20, Math.floor(limitRaw))
+          : 20;
+      return {
+        ok: true,
+        last: readLastTurnLatency(threadId),
+        recent: readRecentTurnLatency(threadId, limit),
+      };
     }
     // info 从摘要续聊（WS-AC4）：定位压缩分隔线重锚压缩边界前，恢复被压缩上下文（POST 入参 {threadId, dividerEntryId?}）
     case 'thread:resumeFromSummary': {

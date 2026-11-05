@@ -302,6 +302,7 @@ export function SettingsPage({
 	appearanceSettings,
 	onChangeAppearanceSettings,
 	showTransientToast,
+	threadId,
 }: SettingsPageProps) {
 	const { t, locale, setLocale } = useI18n();
 	const navItems = useMemo(() => navItemsForT(t), [t]);
@@ -491,6 +492,7 @@ export function SettingsPage({
 											: undefined
 									}
 									shell={shell}
+									threadId={threadId}
 									locale={locale}
 									defaultModel={defaultModel}
 									modelProviders={modelProviders}
