@@ -53,17 +53,21 @@
 
 | 指标 | 值 |
 |---|---|
-| 端到端 | 14256 ms |
-| TTFT | 未记录（首事件为 tool-call，修复前口径缺陷） |
-| stream span | 4230 ms（9 个增量） |
-| provider usage | input 142716 / output 173 / cacheRead 140288 / hitRate 98.3% |
-| stablePrefix | hit 1 |
-| readFile | hit 0 / miss 0 |
+| 端到端 | 13869 ms |
+| TTFT | 13864 ms（首事件 tool-call，修复后仍记录真实首个 text-delta） |
+| request span | 4534 ms（首事件 tool-call，`firstEventKind=tool-call`） |
+| stream span | 3765 ms（2 个增量） |
+| toolRound | 15 ms（read，结果 225 chars） |
+| provider usage | input 142716 / output 173 / cacheRead 140288 / hitRate 98.3%（上一轮） |
+| stablePrefix | hit 0 / miss 1（本轮冷启动） |
+| readFile | hit 0 / miss 0（原生 read 不经 ideReadFileCache） |
+| tokenizer | hit 4 / miss 17 / invalidate 3 / skip 20 |
+| message | hit 0 / miss 6 / skip 10 |
 
 结论：
 - 第二次读取同一文件时模型走的是 IDE 原生 `read`，不是自建 `read_file`；`ideReadFileCache` 只接在自建 `read_file` 路径，原生 `read` 不经该缓存，因此 readFile 计数为 0。
 - 工具显示同一快照 tag（288F），说明原生 `read` 结果本身在 IDE 侧被复用；但本地统计未覆盖该路径，属于后续接线项。
-- 首事件为 tool-call 时 TTFT 记录缺陷已在本轮修复：request 先以 `firstEventKind=tool-call` 收口，后续首个 text-delta 仍通过 `markFirstToken('text-delta')` 记录真实 TTFT。
+- 首事件为 tool-call 时 TTFT 记录缺陷已修复并复测：request 先以 `firstEventKind=tool-call` 收口（4534ms），后续首个 text-delta 仍通过 `markFirstToken('text-delta')` 记录真实 TTFT（13864ms），stream 3765ms。
 
 ## 4. 当前判断
 

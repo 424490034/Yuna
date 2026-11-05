@@ -29,6 +29,8 @@ export interface ModelsSettingsPanelProps {
 	initialTab?: ModelsSettingsTabId;
 	/** 渲染进程 shell */
 	shell: NonNullable<Window['yunaShell']> | null;
+	/** 当前会话 id（用量面板会话级缓存指标） */
+	threadId?: string | null;
 	/** 当前语言 */
 	locale: 'en' | 'zh-CN';
 	/** 当前默认模型 id */
@@ -104,6 +106,7 @@ export function ModelsSettingsPanel(props: ModelsSettingsPanelProps) {
 				<Suspense fallback={<SettingsPanelSkeleton />}>
 					<SettingsUsageStatsPanel
 						shell={props.shell}
+						threadId={props.threadId}
 						modelEntries={props.modelEntries}
 						modelProviders={props.modelProviders}
 					/>

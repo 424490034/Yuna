@@ -18,11 +18,14 @@ import type {
 } from '../../types/ipcTypes';
 import type { UserLlmProvider, UserModelEntry } from '../../utils/modelCatalog';
 import { providerDisplayLabel } from '../../utils/modelCatalog';
+import { useThreadCacheMetrics } from '../../hooks/useThreadCacheMetrics';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
 type Props = {
 	shell: ShellApi | null;
+	/** 当前会话 id（会话级缓存指标；缺省不查询） */
+	threadId?: string | null;
 	modelEntries: UserModelEntry[];
 	modelProviders: UserLlmProvider[];
 };
@@ -199,8 +202,10 @@ function modeLabel(t: (k: string) => string, mode?: string): string {
 	}
 }
 
-export function SettingsUsageStatsPanel({ shell, modelEntries, modelProviders }: Props) {
+export function SettingsUsageStatsPanel({ shell, threadId, modelEntries, modelProviders }: Props) {
 	const { t, locale } = useI18n();
+	// info 会话级缓存命中指标（当前会话；无会话/统计关闭时为 null）
+	const cacheMetrics = useThreadCacheMetrics(threadId ?? '');
 	const statsModelDisplayById = useMemo(() => {
 		const m = new Map<string, string>();
 		for (const e of modelEntries) {
@@ -620,6 +625,39 @@ export function SettingsUsageStatsPanel({ shell, modelEntries, modelProviders }:
 					{t('settings.usage.reload')}
 				</button>
 			</div>
+
+			{cacheMetrics ? (
+				<section className="ref-settings-usage-section" aria-label={t('settings.usage.cacheTitle')}>
+					<h2 className="ref-settings-usage-h2">{t('settings.usage.cacheTitle')}</h2>
+					<p className="ref-settings-usage-muted">{t('settings.usage.cacheSubtitle')}</p>
+					<table className="ref-settings-usage-table">
+						<tbody>
+							<tr>
+								<th>{t('settings.usage.cacheHitRate')}</th>
+								<td className="ref-settings-usage-mono">
+									{cacheMetrics.hitRate == null ? '—' : `${cacheMetrics.hitRate.toFixed(1)}%`}
+								</td>
+							</tr>
+							<tr>
+								<th>{t('settings.usage.cacheReadTokens')}</th>
+								<td className="ref-settings-usage-mono" title={cacheMetrics.cacheReadTokens.toLocaleString()}>
+									{formatTokensAbbrev(cacheMetrics.cacheReadTokens)}
+								</td>
+							</tr>
+							<tr>
+								<th>{t('settings.usage.cacheInputTokens')}</th>
+								<td className="ref-settings-usage-mono" title={cacheMetrics.inputTokens.toLocaleString()}>
+									{formatTokensAbbrev(cacheMetrics.inputTokens)}
+								</td>
+							</tr>
+							<tr>
+								<th>{t('settings.usage.cacheTurns')}</th>
+								<td className="ref-settings-usage-mono">{cacheMetrics.turns.toLocaleString()}</td>
+							</tr>
+						</tbody>
+					</table>
+				</section>
+			) : null}
 
 			{showDashboard ? (
 				<>
