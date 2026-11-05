@@ -304,7 +304,7 @@ export const TOOL_RESULT_HARD_CAP_CHARS = 200_000;
  * 最新工具结果单条硬上限（字符；XML 路径 chatContextCore 同值引用）：
  * 超限尾部截断——单个超大结果（超长单行文件读取/全量目录树）会直接撑爆下一步请求体
  */
-export const LAST_TOOL_RESULT_MAX_CHARS = 30_000;
+export const LAST_TOOL_RESULT_MAX_CHARS = 80_000;
 
 /** 超长结果截断标注（与正文合计恒 ≤ 上限，保证重复压缩幂等） */
 const TAIL_TRUNCATE_NOTICE = '...(truncated — re-read precisely if needed)';

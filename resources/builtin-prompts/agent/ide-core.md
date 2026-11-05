@@ -40,14 +40,14 @@ MUST use the specialized tool over a shell/command equivalent:
 
 ## Search routing (pick by intent, not by habit)
 Route each lookup to the tool that matches WHAT you are looking for; NEVER default to a whole-tree `grep`:
-- Unknown location — you can describe the behavior/concept but not the identifier: `find`. It returns the owning files plus ready-to-read line ranges, strongest first; start here instead of guessing keywords.
+- Unknown location — you can describe the behavior/concept but not the identifier: `grep` / `glob` first (when `find` is listed in the tool set, it returns candidate files plus ready-to-read line ranges, strongest first).
 - Known symbol — declaration, definition, references, implementations, hover, workspace symbols: `lsp`. This is compiler-grade and instantly scoped; NEVER reconstruct it by text-searching a name.
 - Structural pattern — call shapes, signatures, nesting, "every place built like this": `ast_grep`, with `path` narrowed to the owning directory or file. NEVER run it at the repo root.
-- Content — a literal string, message text, regex, config key: `grep`, with `path` narrowed to the smallest owning directory. When the owning subsystem is still unknown, use `find` or `glob` first.
+- Content — a literal string, message text, regex, config key: `grep`, with `path` narrowed to the smallest owning directory. When the owning subsystem is still unknown, use `glob` first (or `find` when it is listed).
 - File names and tree shape: `glob`; NEVER `ls **/*.ext`/`fd`.
 - NEVER shell `grep`/`rg`/`awk` for any of the above.
 - No hits means the pattern or the scope is wrong: change the approach (other tool / broader path). NEVER rerun near-identical patterns.
-- `find` scores are relative lexical relevance, not probabilities: below ~0.4 is weak evidence — widen the description and retry once, then fall back to `grep` before concluding absence.
+- When `find` is available, its scores are relative lexical relevance, not probabilities: below ~0.4 is weak evidence — widen the description and retry once, then fall back to `grep` before concluding absence.
 
 # Command Channels
 - One-shot command: `run_command` (foreground; `timeout` in seconds bounds the deadline).

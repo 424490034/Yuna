@@ -29,6 +29,20 @@ import {
 /** 单次 find 的墙钟预算（超时返回已得结果而非挂起） */
 export const FIND_TIMEOUT_MS = 20_000;
 
+/**
+ * find 工具启用判定：与 omp `find.enabled=auto` 同口径——
+ * 没有 judge 语义层时默认不暴露（yuan 当前无 judge），仅允许 env 显式逃生。
+ * @param raw env 原始值
+ * @returns 是否启用
+ */
+export function shouldEnableFindTool(raw: string | undefined = process.env.YUNA_FIND_ENABLED): boolean {
+  if (!raw) {
+    return false;
+  }
+  const normalized = raw.trim().toLowerCase();
+  return normalized === '1' || normalized === 'true' || normalized === 'on';
+}
+
 /** 词法扫描命中的最大行数（护栏，防无界计数） */
 export const FIND_SCAN_LINE_CAP = 200_000;
 
@@ -390,29 +404,35 @@ export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
     });
 
     // info 只读前 N 个候选：find 的收益来自收敛，读全仓会退化成更慢的 grep
+    // info 读取改为并行（与 omp cascade 的并行读取同口径），避免 20 个大文件串行拖慢单次 find
     const toRead = candidates.slice(0, FIND_FILES_READ);
-    const pending: Array<{ rel: string; lines: number; windows: FindWindow[] }> = [];
-    let bytesRead = 0;
-    for (const candidate of toRead) {
-      const absPath = path.resolve(input.root, candidate.rel);
-      const read = await readTextPrefix({ absPath, maxBytes: FIND_FILE_MAX_BYTES });
-      if (!read) {
-        continue;
-      }
-      bytesRead += read.bytes;
-      const windows = findWindows({
-        text: read.text,
-        windowBytes: FIND_WINDOW_BYTES,
-        keywords,
-        weights,
-      });
-      const selected = selectFindWindows({ windows, limit: FIND_WINDOWS_PER_FILE });
-      pending.push({
-        rel: candidate.rel,
-        lines: splitFindLines(read.text).length,
-        windows: selected,
-      });
-    }
+    const readOutcomes = await Promise.all(
+      toRead.map(async (candidate) => {
+        const absPath = path.resolve(input.root, candidate.rel);
+        const read = await readTextPrefix({ absPath, maxBytes: FIND_FILE_MAX_BYTES });
+        if (!read) {
+          return null;
+        }
+        const windows = findWindows({
+          text: read.text,
+          windowBytes: FIND_WINDOW_BYTES,
+          keywords,
+          weights,
+        });
+        const selected = selectFindWindows({ windows, limit: FIND_WINDOWS_PER_FILE });
+        return {
+          rel: candidate.rel,
+          lines: splitFindLines(read.text).length,
+          windows: selected,
+          bytes: read.bytes,
+        };
+      }),
+    );
+    const pending = readOutcomes.filter(
+      (entry): entry is { rel: string; lines: number; windows: FindWindow[]; bytes: number } =>
+        entry !== null,
+    );
+    const bytesRead = pending.reduce((acc, entry) => acc + entry.bytes, 0);
 
     // info 文件得分按「本次最强候选」归一：分数是相对词法相关度，不是概率。
     // info 分母取全部候选而非仅已读取的，否则榜首文件本身不完整时会把所有分数虚高到 1.00

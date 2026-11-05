@@ -20,7 +20,6 @@ import { IdeHistoryUrlHandler } from '../ideHistoryUrlCore';
 import {
   buildIdeNativeToolEntries,
   clearIdeNativeDescribeCache,
-  isIdeNativeToolMode,
   resolveOmpTierModelName,
   unwrapHashlineDisplayPath,
 } from '../ideNativeTools';
@@ -73,10 +72,6 @@ describe('ideNativeTools', () => {
     expect(entries.ast_grep.loadMode).toBeUndefined();
     expect(entries.read.loadMode).toBeUndefined();
     expect(entries.bash.loadMode).toBeUndefined();
-  });
-
-  it('isIdeNativeToolMode 依据模式开关返回布尔值', () => {
-    expect(typeof isIdeNativeToolMode()).toBe('boolean');
   });
 
   it('unwrapHashlineDisplayPath：剥 read 展示前缀还原内层 URL（防绕过分流）', () => {

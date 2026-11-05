@@ -6,8 +6,6 @@ import { tool as aiTool } from 'ai';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { getAiToolsMode } from '../../../ai/tools/ide/ideToolsConfig';
-import { readIdeXdevSettings } from './ideXdevSettingsCore';
 import {
   createIdeToolProxies,
   isDebugReadonlyAction,
@@ -24,7 +22,18 @@ import { IDE_PROMPT_SYNC_TOOLS } from '../prompts/idePromptSyncCore';
 import type { IdeInteractionContext } from './ideChatService';
 import { isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
 // info 防过期编辑门 seen 登记（read 读取 / write/edit 写成功后登记，edit 前校验）
-import { hasSeenCurrentVersion, hasSeenFile, markFileSeen } from './ideReadFileCache';
+import {
+	clearThreadNativeReadResults,
+	getCachedNativeReadResult,
+	hasSeenCurrentVersion,
+	hasSeenFile,
+	invalidateCachedFileText,
+	markFileSeen,
+	nativeReadResultKey,
+	recordNativeReadInFlightHit,
+	setCachedNativeReadResult,
+} from './ideReadFileCache';
+import { ReadLoopTracker } from './readLoopGuardCore';
 import { isSpeculativeReadScopeActive } from './speculativeReadScope';
 // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等协议路由；读分流装配 urlSession 后恒可用，写/edit 随开关激活）
 import {
@@ -72,6 +81,22 @@ import type { ToolLoadMode } from './ideToolLoadModeCore';
 
 /** 分层灰度：显式声明 discoverable 档位的 IDE 原生工具（经 xd:// 设备承载） */
 const IDE_DISCOVERABLE_TOOLS: ReadonlySet<string> = new Set(['debug']);
+
+/** 线程级 read 重读环路 tracker（跨轮存活，防同文件连环重读） */
+const readLoopTrackersByThread = new Map<string, ReadLoopTracker>();
+
+/** 原生 read 在途去重表（同键并发读取共享同一次 worker 执行，omp 缓存语义） */
+const nativeReadInFlight = new Map<string, Promise<string>>();
+
+/** 取线程的 read 环路 tracker（懒创建） */
+function getReadLoopTracker(threadId: string): ReadLoopTracker {
+	let tracker = readLoopTrackersByThread.get(threadId);
+	if (!tracker) {
+		tracker = new ReadLoopTracker();
+		readLoopTrackersByThread.set(threadId, tracker);
+	}
+	return tracker;
+}
 
 /** IDE 侧 IDE 工具交互面（从 IdeInteractionContext 提取的最小结构） */
 export interface IdeNativeToolInteraction {
@@ -655,6 +680,78 @@ function buildIdeNativeTool(
       if (proxyTool.name === 'bash') {
         invalidateForgeCacheForBashCommand(String(params.command ?? ''));
       }
+      // info 原生 read 结果缓存（按线程 + 路径 + 选择器 + 版本）：同轮重复读取直接复用，
+      // info 避免再次进入 worker 与二次冲突扫描；写/编辑成功后主动失效。
+      // info 仅缓存普通本地文件读取（URL/JSON 查询/conflicts 已在前面分流），图片读取保持原管道。
+      let readStat: { mtimeMs: number; size: number } | undefined;
+      let readCacheKey: string | undefined;
+      if (
+        proxyTool.name === 'read' &&
+        abs &&
+        !isNonLocalPath(abs) &&
+        guardPath &&
+        !isViewableImageExtension(guardPath)
+      ) {
+        try {
+          const stat = await fs.stat(abs);
+          if (stat.isFile()) {
+            readStat = { mtimeMs: stat.mtimeMs, size: stat.size };
+            readCacheKey = nativeReadResultKey(
+              options.threadId ?? '',
+              abs,
+              guardPath,
+              readStat,
+            );
+            // info 在途去重：同键并发读取（模型一步内重复发 read）共享同一次 worker 执行
+            const inFlight = nativeReadInFlight.get(readCacheKey);
+            if (inFlight !== undefined) {
+              const text = await inFlight;
+              recordNativeReadInFlightHit();
+              if (!isSpeculativeReadScopeActive()) {
+                markFileSeen(abs, readStat);
+              }
+              const loopNotice = getReadLoopTracker(options.threadId ?? '').record(
+                options.threadId ?? '',
+                relPath,
+                text,
+              );
+              return withConflictPrefixNote(
+                loopNotice ? `${text}\n\n${loopNotice}` : text,
+              );
+            }
+            const cached = getCachedNativeReadResult(readCacheKey);
+            if (cached !== undefined) {
+              if (!isSpeculativeReadScopeActive()) {
+                markFileSeen(abs, readStat);
+              }
+              const loopNotice = getReadLoopTracker(options.threadId ?? '').record(
+                options.threadId ?? '',
+                relPath,
+                cached,
+              );
+              return withConflictPrefixNote(
+                loopNotice ? `${cached}\n\n${loopNotice}` : cached,
+              );
+            }
+          }
+        } catch {
+          // info stat/缓存失败：走原 worker 管道（缓存为纯加速，正确性不依赖它）
+        }
+      }
+      // info 在途去重登记：必须在 worker 执行前建 Promise，后到的同键读取直接 await 本 Promise
+      const readInFlightHandle: {
+        resolve?: (text: string) => void;
+        reject?: (error: unknown) => void;
+      } = {};
+      if (readCacheKey) {
+        nativeReadInFlight.set(
+          readCacheKey,
+          new Promise<string>((resolve, reject) => {
+            readInFlightHandle.resolve = resolve;
+            readInFlightHandle.reject = reject;
+          }),
+        );
+      }
       // info 经 IDE 代理执行（会话键=threadId，cwd=工作区根，超时/中止由代理工具统一处理）
       const context: ToolExecutionContext = {
         toolCallId: `ide-IDE-${proxyTool.name}`,
@@ -665,10 +762,19 @@ function buildIdeNativeTool(
         timestamp: Date.now(),
       };
       // info 执行态分档挂点：IDE call 帧经 requestContext.modelId 读活跃模型（IDE 无全局轮次上下文，就地注入）
-      const result = await runWithRequestContext<unknown>(
-        { modelId: options.model, conversationId: options.threadId },
-        async () => await proxyTool.executeWithContext?.(params, context),
-      );
+      let result: unknown;
+      try {
+        result = await runWithRequestContext<unknown>(
+          { modelId: options.model, conversationId: options.threadId },
+          async () => await proxyTool.executeWithContext?.(params, context),
+        );
+      } catch (error) {
+        if (readCacheKey && readInFlightHandle.reject) {
+          readInFlightHandle.reject(error);
+          nativeReadInFlight.delete(readCacheKey);
+        }
+        throw error;
+      }
       // info 写类成功后触碰登记（侧栏文件数徽标；采用 IDE 自建 write_file/edit_file）
       if (isMutating && relPath) {
         options.onFileTouch?.(relPath);
@@ -687,10 +793,14 @@ function buildIdeNativeTool(
         }
       }
       let text = ideToolResultToText(result);
-      // info read 结果尾部冲突 footer：扫描本地文件冲突并登记（模型据此经 conflict:// 解析）
       const resultShaped = result as { isError?: boolean } | null;
+      // info 错误标志在代理层被转成纯文本：补 error: 前缀，供失败判定与 supersede 保护识别
+      if (resultShaped?.isError && !/^\s*error[:：]/i.test(text)) {
+        text = `error: ${text}`;
+      }
+      // info read 结果尾部冲突 footer：扫描本地文件冲突并登记（模型据此经 conflict:// 解析）
       if (!resultShaped?.isError && proxyTool.name === 'read' && abs && !isNonLocalPath(abs)) {
-        const footer = await buildConflictReadFooter(options.threadId ?? '', abs);
+        const footer = await buildConflictReadFooter(options.threadId ?? '', abs, readStat);
         if (footer) {
           text += `\n${footer}`;
         }
@@ -704,28 +814,62 @@ function buildIdeNativeTool(
       ) {
         text += `\n${formatImageQuestionGuidance(guardPath)}`;
       }
+      // info 写/编辑成功：正文缓存与原生 read 结果缓存同步失效（双保险）
+      if (!resultShaped?.isError && isMutating && abs) {
+        invalidateCachedFileText(abs);
+      }
       // info bash 成功后精确失效 forge 缓存：按 argv 逐段解析 git push 目标仓库
       // info （含 -C/远端名/pushurl 解析），命中即失效其 PR 行——写后的 pr:// 读取
-      // info 立即反映新基线；解析失败按不过度失效处理（一次陈旧优于误清他仓），
+      // info 立即反映新基线；解析失败按不过度失效处理（一次陈旧优于误清他仓）
       // info 与执行前失效链路（invalidateForgeCacheForBashCommand）互不替代
       if (!resultShaped?.isError && proxyTool.name === 'bash') {
+        // info bash 可能修改任意文件：清空本线程原生 read 结果缓存
+        clearThreadNativeReadResults(options.threadId ?? '');
         void invalidateForgeCacheForBashResult(
           String(params.command ?? ''),
           options.workspaceRoot,
           { exitCode: 0 },
         ).catch(() => undefined);
       }
+      // info read 成功：写入原生 read 结果缓存，并按输出指纹注入重读环路提示
+      if (
+        !resultShaped?.isError &&
+        proxyTool.name === 'read' &&
+        readCacheKey &&
+        readStat &&
+        abs &&
+        guardPath
+      ) {
+        setCachedNativeReadResult(
+          readCacheKey,
+          options.threadId ?? '',
+          abs,
+          guardPath,
+          readStat,
+          text,
+        );
+        // info 先以基础文本结算在途 Promise（并发等待者各自追加环路提示，避免提示重复叠加）
+        if (readInFlightHandle.resolve) {
+          readInFlightHandle.resolve(text);
+          nativeReadInFlight.delete(readCacheKey);
+        }
+        const loopNotice = getReadLoopTracker(options.threadId ?? '').record(
+          options.threadId ?? '',
+          relPath,
+          text,
+        );
+        if (loopNotice) {
+          text += `\n\n${loopNotice}`;
+        }
+      } else if (readCacheKey && readInFlightHandle.resolve) {
+        // info 失败读同样结算在途等待者（共享同一错误文本），避免 Promise 悬挂
+        readInFlightHandle.resolve(text);
+        nativeReadInFlight.delete(readCacheKey);
+      }
       return withConflictPrefixNote(text);
     },
     // info aiTool 产物类型面过宽（execute 双参签名），使用面收敛为 IdeNativeToolEntry
   }) as unknown as IdeNativeToolEntry;
-}
-
-/** 判定 IDE 是否处于 IDE 文件工具模式（未启用时 IDE 自建五件保持原样） */
-export function isIdeNativeToolMode(): boolean {
-  // info xd:// 设备派发依赖原生 read/write 的 URL 分流：xdev 开启时必须走原生套件，
-  // info 否则 legacy 工具会把 xd:// 当普通路径，MCP/插件技能全部不可达
-  return getAiToolsMode() === 'ide' || readIdeXdevSettings().enabled;
 }
 
 /** describe 分档结果缓存（键=模型裸名 + 工具名；同模型跨轮直用免 worker IPC） */

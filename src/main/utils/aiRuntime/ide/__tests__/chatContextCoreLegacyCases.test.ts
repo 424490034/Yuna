@@ -791,16 +791,20 @@ describe('chatContextCore 压缩集成 superseded read', () => {
     ];
   }
 
-  it('压缩未触发：不执行裁剪（原样返回，防破坏未压缩请求前缀缓存）', () => {
+  it('压缩未触发：尾部 superseded read 仍按缓存感知窗口回收', () => {
     const history = readHistory();
     const result = compactHistoryForSend(history, { tokenLimit: 2000, recentKeep: 4 });
-    expect(result.level).toBe('none');
-    expect(result.items).toBe(history);
-    // info 旧读原文保留（未被占位）
+    expect(result.level).toBe('budget');
+    expect(result.items).not.toBe(history);
+    // info 尾部小后缀的旧读被占位，最新读保留
     expect(
       (parseAgentAssistantPayload(result.items[0].content)!.parts[0] as { result: string })
         .result,
-    ).toBe('a'.repeat(2000));
+    ).toBe(SUPERSEDED_READ_PLACEHOLDER);
+    expect(
+      (parseAgentAssistantPayload(result.items[2].content)!.parts[0] as { result: string })
+        .result,
+    ).toBe('b'.repeat(2000));
   });
 
   it('压缩触发：补充裁剪生效，旧读占位后达标返回 budget，最新读保留', () => {

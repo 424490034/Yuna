@@ -167,7 +167,6 @@ import {
   takeKernelDeferredDiagnostics,
 } from './kernelDeferredDiagnostics';
 import { resolveYunaLspSettings } from '../settings/lspSettings';
-import { ReadLoopTracker } from './readLoopGuardCore';
 import {
   clampEditResultText,
   guardReadSelectorWrite,
@@ -306,9 +305,8 @@ import {
   registerSnapshotBeforeWrite,
 } from './agentSnapshotService';
 // info IDE 文件工具灰度接入（IDE 模式替换 read_file/write_file/edit_file/glob/grep 五件）
-import { getAiToolsMode, getSpeculativeExecutionSettings } from '../../../ai/tools/ide/ideToolsConfig';
+import { getSpeculativeExecutionSettings } from '../../../ai/tools/ide/ideToolsConfig';
 import { createSpeculativeReadHost } from './speculativeReadHost';
-import { isSpeculativeReadScopeActive } from './speculativeReadScope';
 import {
   createSpeculativeReadToolBinding,
   type SpeculativeReadToolBinding,
@@ -319,7 +317,7 @@ import {
   registerSpeculativeReadSetup,
   speculativeReadCoordinatorKey,
 } from './speculativeReadSession';
-import { buildIdeNativeToolEntries, clearIdeNativeDescribeCache, isIdeNativeToolMode, resolveOmpTierModelName } from './ideNativeTools';
+import { buildIdeNativeToolEntries, clearIdeNativeDescribeCache, resolveOmpTierModelName } from './ideNativeTools';
 import type { IdeNativeToolOptions } from './ideNativeTools';
 import {
   applyIdeAgentPermissionOverlay,
@@ -518,12 +516,12 @@ import {
   renderCompactionSystemText,
   toAnthropicCompactionTools,
 } from './nativeCompaction/compactionPrefixContextCore';
-// info read_file 指纹缓存（LRU + mtime/size 校验）：edit 前强制重读命中缓存，省重复 IO
+// info 文件读取版本登记：edit 前校验模型已见当前版本
 import {
+  clearThreadNativeReadResults,
   hasSeenCurrentVersion,
   invalidateCachedFileText,
   markFileSeen,
-  readFileTextWithFingerprintCache,
 } from './ideReadFileCache';
 // info transient 流错误就地恢复纯核：断流时未回结果工具调用以合成结果配对后重建流续跑
 // info（只读调用恢复期直执行取真实结果；写类保持合成中断结果防重复副作用）
@@ -660,13 +658,11 @@ import {
 } from './workspaceContextCore';
 import { getWorkspaceFileIndex, invalidateWorkspaceFileIndex } from './workspaceFileIndexSingleton';
 import type { WalkRunOptions } from './workspaceWalkCore';
-import { buildReadOutline } from './tools/readIntegration';
 import {
   checkEditNoop,
   editStoreBucket,
   editStoreFor,
   registerEditSnapshot,
-  registerReadSeen,
   resetEditNoop,
   resolveEditAnchor,
 } from './tools/editIntegration';
@@ -684,29 +680,22 @@ import { buildFeatureTurnContextBlock } from '../../../nodeServer/server/ideAsyn
 import type { FeatureContext, FeatureType } from '../../../nodeServer/server/ideAsync/featureEnvelope';
 import { buildGrepRgSearchParams, collectExplicitFileTargets, GREP_RG_MAX_FILE_BYTES, GREP_RG_MAX_FILES_SCANNED, resolveGrepPathForRoot, splitGrepPathList } from './tools/grepRgArgsCore';
 // info 语义检索（find）：描述行为 → 候选文件 + 行区间，实时扫描不建索引
-import { runFind } from './tools/findToolCore';
+import { runFind, shouldEnableFindTool } from './tools/findToolCore';
 import { defaultGrepPathProbe, defaultPathInputContext, resolveGrepPathInput } from './tools/grepPathResolve';
 import { filterPathsByExcludePatterns } from './tools/searchPathFilterCore';
 import { filterNativeToolEntries, resolveAiRetrievalScope } from './tools/aiRetrievalScopeCore';
 import { selectGrepMatches } from './tools/grepRgSelectCore';
 import { renderGrepSelection } from './tools/grepRgRenderCore';
 import { isLineInRanges, splitPathSelector, type LineRange } from './tools/grepSelectorCore';
-// info read_file 的 JSON 查询分流（path?q=<filter> 走本地 jq 子集求值，不依赖外部 jq 二进制）
-import { isJsonQueryCandidate } from './tools/jsonQueryCore';
-import { renderJsonQueryRead, resolveJsonReadRequest } from './tools/jsonReadIntegration';
 import {
-  isBinaryFileExtension,
   isPathAllowedRead,
   isPathInsideRoot,
-  renderReadFileWithLineNumbers,
   resolveEditMatch,
   filterGlobMatchesAll,
   windowGlobMatchesPerRoot,
   globWindowNotice,
   sortPathsByMtimeDesc,
   GREP_TYPE_EXTENSIONS,
-  READ_DEFAULT_LIMIT,
-  READ_MAX_BYTES,
   GLOB_MAX_RESULTS,
   GLOB_STAT_WINDOW,
 } from './workspaceToolsCore';
@@ -1078,6 +1067,8 @@ import {
   isToolResultFailure,
   MidRunTodoNudgeTracker,
 } from './midRunTodoNudgeCore';
+// info 只读探索收敛提醒：连续多轮 grep/read 无写操作时在 step 边界注入一次
+import { ExplorationConvergenceTracker } from './explorationConvergenceCore';
 // info workpool：keep-alive 子代理工作池（池纯核 + 结果块解析）
 import {
   WorkPoolRegistry,
@@ -1826,19 +1817,6 @@ const THREAD_RECENT_MESSAGES_MAX = 50;
 
 /** 线程最近一轮消息注册表（子代理 TaskCreate fork_context 上下文复制数据源） */
 const threadRecentMessages = new Map<string, ModelMessage[]>();
-
-/** 每线程 read 重读环路 tracker（K2：会话级跨轮存活，防同文件连环重读烧 token；条目体积小不挂清理） */
-const readLoopTrackers = new Map<string, ReadLoopTracker>();
-
-/** 取线程的 read 环路 tracker（懒创建） */
-function getReadLoopTracker(threadId: string): ReadLoopTracker {
-  let tracker = readLoopTrackers.get(threadId);
-  if (!tracker) {
-    tracker = new ReadLoopTracker();
-    readLoopTrackers.set(threadId, tracker);
-  }
-  return tracker;
-}
 
 /**
  * 登记线程最近一轮消息（LRU 简化：超上限删最早线程）
@@ -4040,13 +4018,13 @@ const SUBAGENT_BASE_SYSTEM_PROMPT = [
   '回复、工具参数文本与代码注释跟随任务描述的语言；技术名词与代码 token 保持原文不翻译。',
   '## Rules',
   '- 并行独立调用：任务内无依赖关系的多个工具调用（多文件读取、多路 glob/grep）MUST 在同一轮并行发起，禁止逐个串行往返。',
-  '- edit（edit_file）前必须先用 read（read_file）读取目标文件，确认确切内容。',
-  '- edit（edit_file）的 old_string 必须精确匹配（含空白与换行）；仅在确实要改每一处时才用 replace_all。',
-  '- edit（edit_file）失败时：读取更大范围，用更唯一的片段重试；必要时对整个文件用 write（write_file）重写。',
-  '- 已有文件的局部修改优先 edit（edit_file）而非 write（write_file）整文件覆盖。',
-  '- 检查代码库优先用 read（read_file）/glob/grep。',
+  '- edit 前必须先用 read 读取目标文件，确认确切内容。',
+  '- edit 的 old_string 必须精确匹配（含空白与换行）；仅在确实要改每一处时才用 replace_all。',
+  '- edit 失败时：读取更大范围，用更唯一的片段重试；必要时对整个文件用 write 重写。',
+  '- 已有文件的局部修改优先 edit 而非 write 整文件覆盖。',
+  '- 检查代码库优先用 read/glob/grep。',
   '- 多根工作区：除主项目外可能存在参考项目（reference roots）。' +
-    'read_file/list_dir/view_image/glob/grep 均支持用参考项目内文件的绝对路径访问；' +
+    'read/list_dir/view_image/glob/grep 均支持用参考项目内文件的绝对路径访问；' +
     '工具描述会列出当前可用的参考根绝对路径。参考项目相对路径不可用（相对主项目根解析）。',
   '- 工具调用失败时：读错误信息、调整参数后重试，不要原样重复。',
   '- 无法确定的信息明确说明，禁止编造。',
@@ -5359,8 +5337,6 @@ interface IdeToolDefFingerprintInput {
   mode?: string;
   /** 线程是否挂载启用态 goal（goal 工具条件注册） */
   goalEnabled: boolean;
-  /** 适配器工具模式（ide 档替换五件套） */
-  toolsMode: string;
   /** 多根工作区参考根（描述呈现与候选扩展） */
   referenceRoots?: string[];
   /** 可写额外根（写类白名单扩展） */
@@ -5389,7 +5365,6 @@ function buildIdeToolDefFingerprint(input: IdeToolDefFingerprintInput): string {
     input.hasInteraction ? 1 : 0,
     input.mode ?? '',
     input.goalEnabled ? 1 : 0,
-    input.toolsMode,
     (input.referenceRoots ?? []).join('\u0001'),
     (input.writableExtraRoots ?? []).join('\u0001'),
     (input.extraReadableRoots ?? []).join('\u0001'),
@@ -5784,7 +5759,6 @@ export async function buildIdeToolSet(
         hasInteraction: interaction !== undefined,
         mode,
         goalEnabled: goalRuntimeEntry?.peekState()?.enabled === true,
-        toolsMode: getAiToolsMode(),
         referenceRoots,
         writableExtraRoots,
         extraReadableRoots,
@@ -5889,180 +5863,6 @@ export async function buildIdeToolSet(
           e.isDirectory() ? `[dir]  ${e.name}/` : `[file] ${e.name}`,
         );
         return lines.join('\n');
-      },
-    });
-    // info 工作区文件读取工具：带行号分页读取（模型自行读代码用；仅工作区内路径）
-    set['read_file'] = aiTool({
-      ...toolDefs.get('read_file', () => ({
-        description:
-          'Read a workspace file with line numbers (paged). Use it to inspect source code, ' +
-          'configs, and docs before making changes. Use workspace-relative paths. ' +
-          'Defaults to 2000 lines per page; use offset to page through longer files. ' +
-          'ALWAYS read a file before editing it. Do not emulate reading with shell cat/head/tail in run_command. ' +
-          // info JSON 查询能力：大 JSON 不必整文件读入，按过滤器定向取值（避免超大文档撑爆上下文）
-          'For .json/.jsonl/.ndjson files append ?q=<filter> to query instead of reading raw text, e.g. "data.json?q=.items[].id", ' +
-          '"data.json?q=.items[] | select(.status == "ok") | .id". Supported subset: ., .field, .a.b, .a[], .[], .[N], | pipes, ' +
-          'select(<path> ==/!=/</>/<=/>= <literal>). Add &raw=true for unquoted strings, &compact=true for one-line values, ' +
-          'and &limit=N&offset=M to page results; a trailing :N-M line selector still applies to the query output. ' +
-          // info 多根工作区：参考项目文件可用绝对路径读取（与 glob/grep 描述提示一致）
-          renderReferenceRootsHint(referenceRoots),
-        inputSchema: z.object({
-          relPath: z
-            .string()
-            .min(1)
-            .describe(
-              'Workspace-relative file path, e.g. "src/index.ts". For JSON files append ?q=<filter> to query (see tool description); an optional trailing :N-M limits the query output to those lines.',
-            ),
-          offset: z
-            .number()
-            .optional()
-            .describe('1-based start line (default 1)'),
-          limit: z
-            .number()
-            .optional()
-            .describe(`Max lines to return (default ${READ_DEFAULT_LIMIT})`),
-          // info 兼容参数（部分模型习惯使用）：起止行号，换算为 offset/limit 生效
-          start_line: z
-            .number()
-            .optional()
-            .describe('Alias of offset (1-based start line)'),
-          end_line: z
-            .number()
-            .optional()
-            .describe('Inclusive end line (converted to limit)'),
-          // info 结构折叠大纲：大文件先看骨架（函数/类体折叠为行区间），再按行区间定向读取正文
-          outline: z
-            .boolean()
-            .optional()
-            .describe(
-              'Return a folded structural outline (function/class bodies elided as line ranges) instead of the file content. Use it to survey large source files, then read specific ranges by offset/limit. Falls back to normal content when the language is unsupported.',
-            ),
-        }),
-      })),
-      execute: async (input: {
-        relPath: string;
-        offset?: number;
-        limit?: number;
-        start_line?: number;
-        end_line?: number;
-        outline?: boolean;
-      }) => {
-        // info JSON 查询分流：'path?q=<filter>' 里的查询串不参与路径解析；
-        // info 剥离后仍走同一套只读白名单/二进制/大小检查，命中查询形态才额外走查询渲染
-        const jsonRequest = resolveJsonReadRequest(input.relPath);
-        const normalized = (jsonRequest ? jsonRequest.jsonPath : input.relPath).replace(/\\/g, '/');
-        const abs = path.resolve(workspaceRoot, normalized);
-        // info 只读白名单：工作区根内或本轮激活的 skill/command 资源根内均放行（readableRoots 语义）
-        if (!isPathAllowedRead(abs, workspaceRoot, extraReadableRoots)) {
-          return `error: path is outside the workspace (${normalized})`;
-        }
-        if (isBinaryFileExtension(normalized)) {
-          return `error: ${normalized} looks like a binary file (not readable as text)`;
-        }
-        try {
-          // info 大小上限检查（2MB ；超出即拒读）
-          const stat = await fs.stat(abs);
-          // info 目录显式拒绝（Not a file 文案，底层 EISDIR 报错无指引性）
-          if (!stat.isFile()) {
-            return `error: Not a file: ${normalized}`;
-          }
-          if (stat.size > READ_MAX_BYTES) {
-            return `error: file too large (${stat.size} bytes > ${READ_MAX_BYTES}); oversized files are not readable as text`;
-          }
-          // info 编码检测解码（BOM/UTF-16/传统编码嗅探；二进制内容直接拒绝）
-          // info 指纹缓存（异步读，在途去重）：edit 前重读同文件时 mtime/size 未变直接复用，省重复 IO
-          const meta = await readFileTextWithFingerprintCache(abs, stat);
-          // info JSON 查询：查询串存在即优先于大纲/行分页（行选择器的 :N-M 由渲染层继续生效）
-          if (jsonRequest) {
-            // info 非 JSON 内容不静默返回空：查询串只对 .json/.jsonl/.ndjson 或 JSON 形态内容生效
-            if (!isJsonQueryCandidate(normalized, meta.text)) {
-              return `error: ${normalized} does not look like JSON; ?q= queries require .json/.jsonl/.ndjson or JSON-looking content`;
-            }
-            const jsonRendered = renderJsonQueryRead({
-              text: meta.text,
-              filePath: normalized,
-              request: jsonRequest,
-            });
-            return jsonRendered.error ?? jsonRendered.text;
-          }
-          // info 结构折叠大纲（可选）：大文件按语法块折叠返回，模型据行区间定向读取正文，省上下文；
-          // info 语言不可解析/文件过小时回落常规分页读取（buildReadOutline 返回 null）
-          if (input.outline === true) {
-            const outline = buildReadOutline(meta.text, normalized);
-            if (outline !== null) {
-              return outline;
-            }
-          }
-          // info 兼容参数换算（offset 缺省时才采用 start_line 别名）
-          const offset = Math.max(
-            1,
-            Math.floor(input.offset ?? input.start_line ?? 1),
-          );
-          let limit = input.limit;
-          if (
-            input.offset === undefined &&
-            input.start_line !== undefined &&
-            input.end_line !== undefined
-          ) {
-            limit = Math.max(1, Math.floor(input.end_line) - offset + 1);
-          }
-          // info 单次读取行数硬上限（Read limit 硬上限 2000）：
-          // 防超大 limit 一次性回注整文件，大文件按 offset 分页读取
-          const pagedLimit = Math.min(
-            Math.max(1, Math.floor(limit ?? READ_DEFAULT_LIMIT)),
-            READ_DEFAULT_LIMIT,
-          );
-          const rendered = renderReadFileWithLineNumbers(
-            meta.text,
-            offset,
-            pagedLimit,
-          );
-          if (rendered.pastEnd) {
-            return `error: offset ${offset} is past end of file (${rendered.totalLines} lines total)`;
-          }
-          const shownEnd = offset - 1 + rendered.text.split('\n').length;
-          const effectiveLimit = limit ?? READ_DEFAULT_LIMIT;
-          // info 满页 header（First N of M lines：仅首页 + 默认/满页 limit 时前置提示；
-          // info 显式小 limit 的定向读取加 header 会误导模型「需要分页」）
-          const header =
-            offset === 1 &&
-            rendered.truncated &&
-            effectiveLimit >= READ_DEFAULT_LIMIT &&
-            rendered.totalLines > effectiveLimit
-              ? `(First ${shownEnd} of ${rendered.totalLines} lines; use offset and limit to paginate.)\n`
-              : '';
-          // info 截断 footer 附分页指引（提示用 offset 继续读取）；字符闸截断时提示改用 grep 定位
-          const footer = rendered.charsTruncated
-            ? `\n\n[output truncated at ${rendered.text.length} chars (minified/overlong line); use grep to locate content instead of re-reading the whole file]`
-            : rendered.truncated
-              ? `\n\n[showing lines ${offset}-${shownEnd} of ${rendered.totalLines}; use offset=${shownEnd + 1} to continue]`
-              : '';
-          // info 重读环路提示（K2）：同路径连续相同输出达阈值注入指引（防连环重读烧 token；
-          // info tracker 会话级跨轮存活，内容变化即重置）；
-          // info 推测读作用域内跳过（认领提交时由绑定回调补记，丢弃则不记）
-          // info hashline：登记全文版本与本次展示行，签发段头内容标签（read → edit 溯源链路）
-          // info 字符闸截断的半截行不计入已见（模型未完整看到该行，禁止据此锚定编辑）
-          const editStore = editStoreFor(editStoreBucket(threadId, workspaceRoot));
-          const seenCompleteEnd = rendered.charsTruncated
-            ? rendered.lastCompleteLine
-            : shownEnd;
-          const shownLines: number[] = [];
-          for (let line = offset; line <= seenCompleteEnd; line += 1) {
-            shownLines.push(line);
-          }
-          const contentTag = registerReadSeen(editStore, normalized, meta.text, shownLines);
-          const readOutput = `${header}[${normalized}#${contentTag}]\n${rendered.text}${footer}`;
-          const loopNotice = isSpeculativeReadScopeActive()
-            ? null
-            : getReadLoopTracker(threadId ?? '').record(
-                threadId ?? '',
-                normalized,
-                readOutput,
-              );
-          return loopNotice ? `${readOutput}\n\n${loopNotice}` : readOutput;
-        } catch (err) {
-          return `error: ${err instanceof Error ? err.message : String(err)}`;
-        }
       },
     });
     // info 图片查看工具：工作区图片读为 file-data 多模态回注（只读工具）
@@ -6546,17 +6346,19 @@ export async function buildIdeToolSet(
       },
     });
     // info 语义检索工具：描述「行为/概念」→ 候选文件 + 可直接 read 的行区间。
-    // info 与 grep 分工：grep 找已知字符串，find 找未知位置的实现；实时扫描、不建索引。
-    set['find'] = declareToolTiers(aiTool({
-      ...toolDefs.get('find', () => ({
-        description:
-          'Semantic search: describe the behavior or concept you are looking for and get back the files and line ranges that implement it, strongest first. ' +
-          'Use it FIRST when you do not know where something lives. Use `grep` for a known literal/regex/symbol and `glob` for file names. ' +
-          '`query` is plain language (not a regex); quoted phrases are matched whole. `grep_keywords` adds likely verbatim identifiers (pass [] when unsure). ' +
-          '`path` scopes the search to one directory or file (default: workspace root). ' +
-          '`max_results` caps returned hit files (default 20, max 50). Scores are relative lexical relevance for ranking, NOT probabilities: below ~0.4 is weak evidence, so widen the description or use grep before concluding absence. ' +
-          'Every reported range can be opened directly with `read` using its `:start-end` selector.' +
-          renderReferenceRootsHint(referenceRoots),
+    // info 与 omp `find.enabled=auto` 同口径：没有 judge 语义层时默认不暴露，
+    // info 避免弱词法结果诱发全树反复扫描；需要时经 YUNA_FIND_ENABLED 显式开启。
+    if (shouldEnableFindTool()) {
+      set['find'] = declareToolTiers(aiTool({
+        ...toolDefs.get('find', () => ({
+          description:
+            'Lexical behavior search: describe the behavior or concept and get candidate files plus ready-to-read line ranges, strongest first. ' +
+            'Prefer `grep` for a known literal/regex/symbol and `glob` for file names; use `find` only when the identifier is unknown. ' +
+            '`query` is plain language (not a regex); quoted phrases are matched whole. `grep_keywords` adds likely verbatim identifiers (pass [] when unsure). ' +
+            '`path` scopes the search to one directory or file (default: workspace root). ' +
+            '`max_results` caps returned hit files (default 20, max 50). Scores are relative lexical relevance for ranking, NOT probabilities: below ~0.4 is weak evidence, so widen the description or use grep before concluding absence. ' +
+            'Every reported range can be opened directly with `read` using its `:start-end` selector.' +
+            renderReferenceRootsHint(referenceRoots),
         inputSchema: z.object({
           query: z
             .string()
@@ -6602,7 +6404,8 @@ export async function buildIdeToolSet(
         );
         return outcome.text;
       },
-    }), { loadMode: 'essential' });
+      }), { loadMode: 'essential' });
+    }
     // info 内核 LSP 工具注册（enabled=false 时不注册：agent 侧工具面整体下线，内核轨关闭）
     if (resolveYunaLspSettings().enabled) {
       // info 内核 LSP 诊断工具：agent 写码后自查语言服务器诊断（全语言；执行体在 Bun worker 内核）
@@ -9103,7 +8906,7 @@ export async function buildIdeToolSet(
             if (currentStat.isFile() && !hasSeenCurrentVersion(abs, currentStat)) {
               return (
                 `error: ${normalized} has changed since your last read (or was never read). ` +
-                `Read it with read_file first, then retry the edit with old_string matching the current content.`
+                `Read it with read first, then retry the edit with old_string matching the current content.`
               );
             }
           } catch {
@@ -12180,8 +11983,9 @@ export async function buildIdeToolSet(
     // info xd:// 挂载语义（agent.xdevTools 开启）：MCP 恒 discoverable 恒挂载为设备，
     // read xd:// 同轮发现替代关键词检索——跳过延迟装配与 tool_search 注入（无「下一轮」语义）
     const discovered = discoveredTools ?? [];
-    const xdevEnabledForMcp = readIdeXdevSettings().enabled;
-    const mcpDeferred = xdevEnabledForMcp ? { tools: set, deferred: false } : deferredMcpTools(set, { threshold: 10, discovered });
+    // info MCP 工具统一按阈值延迟装配：不再因 xdev 开启而全量注入，
+    // info 避免 50+ 工具 schema 常驻固定前缀；xdev 设备仍可挂载非 MCP 工具。
+    const mcpDeferred = deferredMcpTools(set, { threshold: 10, discovered });
     if (mcpDeferred.deferred) {
       set = mcpDeferred.tools as typeof set;
       set['tool_search'] = aiTool({
@@ -12291,17 +12095,10 @@ export async function buildIdeToolSet(
   // info IDE 工具以原名注入（read/write/edit/grep/glob），描述/参数与 IDE 官方契约一致；执行经 Bun worker RPC
   // info nativeOptions 提升到块外：xd 挂载计划在五件套注入后计算，届时回填 urlSession（execute 闭包按引用晚绑定）
   let nativeOptions: IdeNativeToolOptions | null = null;
-  if (workspaceRoot && isIdeNativeToolMode()) {
-    delete set.read_file;
-    delete set.write_file;
-    delete set.edit_file;
-    // info 检索开关：关闭时用 omp 原生 grep/glob；开启时保留项目内实现以继承 IDE 搜索设置
+  if (workspaceRoot) {
+    // info 搜索设置：关闭时以 omp 原生 grep/glob 为准；开启时保留项目实现以继承 IDE 搜索设置
     const useIdeSearchSettings =
       readSearchSettingsFromPreferences().aiUseIdeSearchSettings === true;
-    if (!useIdeSearchSettings) {
-      delete set.glob;
-      delete set.grep;
-    }
     nativeOptions = {
       workspaceRoot: path.resolve(workspaceRoot),
       threadId,
@@ -12332,13 +12129,21 @@ export async function buildIdeToolSet(
     };
     try {
       const nativeEntries = await buildIdeNativeToolEntries(nativeOptions);
-      // info 开启 IDE 搜索设置时，不让原生 grep/glob 覆盖项目内实现
+      // info 原生注册成功后再移除旧文件工具，注册失败时保留其余可用工具
+      delete set.read_file;
+      delete set.write_file;
+      delete set.edit_file;
+      if (!useIdeSearchSettings) {
+        delete set.glob;
+        delete set.grep;
+      }
+      // info 原生 IDE 代理注册成功时替换项目侧 grep/glob 与旧文件工具
       Object.assign(set, filterNativeToolEntries(nativeEntries, useIdeSearchSettings));
     } catch (err) {
-      // info 原生套件不可用（worker 启动失败等）：保留 legacy 工具，xdev 设备面随之下线
+      // info 原生注册失败（worker 初始化失败等）：不删除现有工具，记录告警后继续
       nativeOptions = null;
       aiLogger.warn(
-        `[ide-agent] IDE 原生工具注入失败，回退 legacy: ${err instanceof Error ? err.message : String(err)}`,
+        `[ide-agent] IDE 原生工具注册失败: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
@@ -12730,21 +12535,6 @@ export async function buildIdeToolSet(
           workspaceRoot,
           extraReadableRoots,
           lookupCoordinator: () => getActiveSpeculativeCoordinator(speculativeKey),
-          // info 认领提交补记重读环路 tracker（暂存期已跳过；丢弃时真实执行自然记录，语义不丢）
-          onCommitted:
-            name === 'read_file'
-              ? (args, result) => {
-                  const rel =
-                    typeof args.relPath === 'string' ? args.relPath.replace(/\\/g, '/') : '';
-                  if (rel) {
-                    getReadLoopTracker(threadId ?? '').record(
-                      threadId ?? '',
-                      rel,
-                      String(result),
-                    );
-                  }
-                }
-              : undefined,
         })
       : undefined;
     if (binding) {
@@ -12933,20 +12723,20 @@ const IDE_AGENT_SYSTEM_PROMPT = [
   '纯一问一答、没有任何工具调用的回复无需调用该工具。',
   '',
   '## Workflow',
-  '1. 先理解任务；需要时用 read（或 read_file）/glob/grep/list_dir 探索代码库。',
+  '1. 先理解任务；需要时用 read/glob/grep/list_dir 探索代码库。',
   '2. 探索完成准备交付时，恰好调用一次 begin_outcome 标记边界。',
-  '3. 用 edit（或 edit_file，局部修改）或 write（或 write_file，新文件/整文件重写）实施变更。',
+  '3. 用 edit（局部修改）或 write（新文件/整文件重写）实施变更。',
   '4. 变更后按需验证（跑测试/lint/构建），并把结果如实汇报。',
   '',
   '## Rules',
   '- SHOULD 并行独立调用：无依赖关系的多个工具调用 MUST 放在同一轮同时发起——多文件读取、多路 glob/grep、互不依赖的探查，禁止逐个往返串行等待；先并行解决全部前置信息，再进入下一步。',
-  '- 有数据依赖（后一步需要前一步结果）或写操作（edit/edit_file、write/write_file、run_command/terminal 等）时按顺序逐步执行；写类工具天然独占，天然串行，无需刻意避免。',
-  '- edit（edit_file）前必须先用 read（read_file）读取目标文件，确认确切内容。',
-  '- edit（edit_file）的 old_string 必须精确匹配（含空白与换行）；仅在确实要改每一处时才用 replace_all。',
-  '- edit（edit_file）失败（未命中/多处命中）时：读取更大范围 → 用更唯一的片段重试；必要时对整个文件用 write（write_file）重写。',
-  '- 已有文件的局部修改优先 edit（edit_file）而非 write（write_file）整文件覆盖；增量修改，不要无必要地重写整个文件。',
-  '- 调用 write（write_file）/edit（edit_file）时，路径参数放在工具参数最前面（界面先渲染文件名卡片再流出代码）。',
-  '- 检查代码库优先用 read（read_file）/glob/grep；除确有必要，不要用 run_command 读文件或做文件发现。',
+  '- 有数据依赖（后一步需要前一步结果）或写操作（edit、write、bash 等）时按顺序逐步执行；写类工具天然独占，天然串行，无需刻意避免。',
+  '- edit 前必须先用 read 读取目标文件，确认确切内容。',
+  '- edit 的 old_string 必须精确匹配（含空白与换行）；仅在确实要改每一处时才用 replace_all。',
+  '- edit 失败（未命中/多处命中）时：读取更大范围 → 用更唯一的片段重试；必要时对整个文件用 write 重写。',
+  '- 已有文件的局部修改优先 edit 而非 write 整文件覆盖；增量修改，不要无必要地重写整个文件。',
+  '- 调用 write/edit 时，路径参数放在工具参数最前面（界面先渲染文件名卡片再流出代码）。',
+  '- 检查代码库优先用 read/glob/grep；除确有必要，不要用 bash 读文件或做文件发现。',
   '- 工具调用失败时：读错误信息、调整参数后重试，不要原样重复。',
   '- 遇到无法从仓库或当前对话推断的用户决策时，用 request_user_input 向用户提问而不是猜测（单问也可，结构化选项更清晰）；不要自行假设关键设计决策。',
   '- 回答保持简短：专注把事做完，不要长篇解释你将要做什么。',
@@ -13312,7 +13102,7 @@ async function buildIdeSystemPrompt(
   }
   // info IDE 工具模式：追加执行纪律系统提示词；仅在「原生工具模式 + 有工作区」时注入，
   // info 与原生代理工具注册条件一致（无工作区不注册工具也不注入其纪律，避免教模型用不存在的工具）
-  if (isIdeNativeToolMode() && workspaceRoot) {
+  if (workspaceRoot) {
     const ideCore = catalogPromptText('agent.ide.core', '');
     // info 能力门控装配：按当前可用能力裁剪段落，并对 base 段级去重（装配器内含两步）
     const descriptor = buildIdePromptDescriptor({
@@ -13339,9 +13129,9 @@ async function buildIdeSystemPrompt(
       catalogPromptText(
         'agent.mode.plan',
         '【Plan 模式工作流】\n' +
-          '当前处于计划模式：你只能使用只读工具（read_file/glob/grep/' +
+          '当前处于计划模式：你只能使用只读工具（read/glob/grep/' +
           'list_mcp_resources/read_mcp_resource/web__search/web__fetch）。\n' +
-          '严禁创建或修改任何文件（write_file/edit_file 不可用），也不要声称你已修改了文件。\n' +
+          '严禁创建或修改任何文件（write/edit 不可用），也不要声称你已修改了文件。\n' +
           '工作流程：\n' +
           '1. 先用只读工具探索代码，理解现状；\n' +
           '2. 有关键设计决策不确定时，用 ask_plan_question 向用户提问（每个决策只问一次，' +
@@ -13428,7 +13218,7 @@ async function buildIdeSystemPrompt(
       planMarkdown =
         planMarkdown.slice(0, PLAN_EXECUTE_INJECT_MAX_CHARS) +
         (planRelPath
-          ? `\n\n...(plan exceeds ${PLAN_EXECUTE_INJECT_MAX_CHARS} characters; truncated. Use read_file on ${planRelPath} to get the full content)`
+          ? `\n\n...(plan exceeds ${PLAN_EXECUTE_INJECT_MAX_CHARS} characters; truncated. Use read on ${planRelPath} to get the full content)`
           : `\n\n...(plan exceeds ${PLAN_EXECUTE_INJECT_MAX_CHARS} characters; truncated)`);
     }
     sections.push(
@@ -13451,7 +13241,7 @@ async function buildIdeSystemPrompt(
           if (files.length > 0) {
             treeBlock =
               '【工作区结构摘要】\n' +
-              '（格式：目录/ 文件名…；仅列源码与文本，资产已过滤。可用 glob/grep/read_file 按需检索细节）\n' +
+              '（格式：目录/ 文件名…；仅列源码与文本，资产已过滤。可用 glob/grep/read 按需检索细节）\n' +
               buildWorkspaceTreeSummary(files);
           }
         } catch {
@@ -17170,6 +16960,8 @@ export async function runIdeChatTurn(
     const consumedLoopRedirectTexts: string[] = [];
     // info 中途待办校准提醒累积（写操作堆积触发一次；同 steer 须逐 step 重注入避免单步丢失）
     const consumedMidRunNudgeTexts: string[] = [];
+    // info 只读探索收敛提醒（连续只读工具调用达到阈值时注入一次）
+    const consumedExplorationNoticeTexts: string[] = [];
     // info 每 step 最终消息规范化：
     // info 1) tool-result 归一到调用序（AI SDK 并行工具按完成序回填，与回放调用序不一致会分叉前缀缓存）；
     // info 2) 滚动缓存断点（每请求重算）：断点选择在轮启动只算一次会让尾断点随工具结果追加沦为中段断点，
@@ -17232,11 +17024,16 @@ export async function runIdeChatTurn(
     const ideCacheCold =
       prevTurnAt > 0 && turnStartedAt - prevTurnAt > MID_TURN_TRIM_IDLE_FLUSH_MS;
     threadLastTurnAt.set(threadId, turnStartedAt);
+    // info 每轮开始清空本线程原生 read 结果缓存：同轮重复读取直接命中，
+    // info 跨轮不复用，避免 worker 会话被 LRU 淘汰后缓存命中导致 edit 侧快照缺失
+    clearThreadNativeReadResults(threadId);
     // info 主对话步数软预算（80%/95% 两档收尾引导；不限制/过短上限时为 null 不注入）
     const mainTurnBudget = resolveMainTurnStepBudget(turnMaxSteps);
     // info 主轮中途待办校准提醒：突变计数 + step 消费游标（每轮声明一次，周期语义）
     const midRunNudgeTracker = new MidRunTodoNudgeTracker();
     let midRunNudgeProcessedSteps = 0;
+    // info 连续只读探索收敛跟踪（与待办校准独立，覆盖无 todo 的探索型任务）
+    const explorationTracker = new ExplorationConvergenceTracker();
     // info 进程级暂停门：工具启动前驻留（包装位于并发调度器外层，驻留不占用 shared 槽位）
     const pauseAwareTools = wrapToolSetWithPauseBoundary(sendTools, {
       threadId,
@@ -17423,10 +17220,10 @@ export async function runIdeChatTurn(
                 }
               | undefined;
             for (const toolResult of step?.toolResults ?? []) {
-              midRunNudgeTracker.onToolResult(
-                toolResult.toolName ?? '',
-                isToolResultFailure(toolResult.output),
-              );
+              const failed = isToolResultFailure(toolResult.output);
+              const toolName = toolResult.toolName ?? '';
+              midRunNudgeTracker.onToolResult(toolName, failed);
+              explorationTracker.onToolResult(toolName, failed);
             }
           }
           midRunNudgeProcessedSteps = stepList.length;
@@ -17441,6 +17238,14 @@ export async function runIdeChatTurn(
               `[ide-agent] 中途待办校准提醒注入: threadId=${threadId}, incomplete=${incompleteTodos}`,
             );
           }
+          const explorationNotice = explorationTracker.takeNotice();
+          if (explorationNotice) {
+            consumedExplorationNoticeTexts.push(explorationNotice);
+            contextEntries = appendPendingSteer(contextEntries, explorationNotice);
+            aiLogger.info(
+              `[ide-agent] 探索收敛提醒注入: threadId=${threadId}`,
+            );
+          }
         }
         // info 已消费的 steer / 后台结果 / advisor 旁注 / 循环重定向 / 中途提醒逐 step 重注入（追加在消息尾部为最新 user 消息）
         const injectedTexts = [
@@ -17449,6 +17254,7 @@ export async function runIdeChatTurn(
           ...consumedAdvisorNoteTexts,
           ...consumedLoopRedirectTexts,
           ...consumedMidRunNudgeTexts,
+          ...consumedExplorationNoticeTexts,
         ];
         const withSteer: ModelMessage[] =
           injectedTexts.length > 0

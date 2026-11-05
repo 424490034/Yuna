@@ -17,7 +17,6 @@ import {
   scanFileForConflicts,
 } from './ideConflictDetectCore';
 import { editStoreBucket, editStoreFor, registerEditSnapshot } from './tools/editIntegration';
-import { invalidateCachedFileText } from './ideReadFileCache';
 
 // info 可选侧
 export type ConflictScope = 'ours' | 'theirs' | 'base';
@@ -239,15 +238,62 @@ export async function readConflictsSelector(
   return formatConflictSummary(entries, { displayPath, scanTruncated });
 }
 
+/** 冲突 footer 缓存上限（按路径+版本缓存，避免同版本重复全文件扫描） */
+const CONFLICT_FOOTER_CACHE_MAX = 128;
+
+/** 冲突 footer 缓存（键：路径 + mtime + size） */
+const conflictFooterCache = new Map<string, string>();
+
+/**
+ * 冲突 footer 缓存键（未提供版本指纹时返回 null，表示不缓存）
+ * @param absolutePath 绝对路径
+ * @param version 文件版本指纹
+ */
+function conflictFooterCacheKey(
+  threadId: string,
+  absolutePath: string,
+  version?: { mtimeMs: number; size: number },
+): string | null {
+  return version
+    ? `${threadId}\u0000${absolutePath}\u0000${version.mtimeMs}\u0000${version.size}`
+    : null;
+}
+
 // info read 结果后处理：扫描文件冲突 → 登记 → 返回尾部 footer（无冲突空串）
-export async function buildConflictReadFooter(threadId: string, absolutePath: string): Promise<string> {
+export async function buildConflictReadFooter(
+  threadId: string,
+  absolutePath: string,
+  version?: { mtimeMs: number; size: number },
+): Promise<string> {
+  const cacheKey = conflictFooterCacheKey(threadId, absolutePath, version);
+  if (cacheKey !== null) {
+    const cached = conflictFooterCache.get(cacheKey);
+    if (cached !== undefined) {
+      conflictFooterCache.delete(cacheKey);
+      conflictFooterCache.set(cacheKey, cached);
+      return cached;
+    }
+  }
   try {
     const { blocks, scanTruncated } = await scanFileForConflicts(absolutePath);
-    if (blocks.length === 0) {
-      return '';
+    const footer =
+      blocks.length === 0
+        ? ''
+        : formatConflictWarning(getConflictHistory(threadId).register(absolutePath, blocks), {
+            totalInFile: blocks.length,
+            scanTruncated,
+          });
+    if (cacheKey !== null) {
+      conflictFooterCache.set(cacheKey, footer);
+      while (conflictFooterCache.size > CONFLICT_FOOTER_CACHE_MAX) {
+        const oldest = conflictFooterCache.keys().next().value;
+        if (oldest === undefined) {
+          break;
+        }
+        conflictFooterCache.delete(oldest);
+      }
     }
-    const entries = getConflictHistory(threadId).register(absolutePath, blocks);
-    return formatConflictWarning(entries, { totalInFile: blocks.length, scanTruncated });
+    return footer;
   } catch {
     // info 扫描失败（不可读/二进制）静默：read 主结果不受影响
     return '';
@@ -626,7 +672,6 @@ function afterConflictWrite(params: {
   // info 编辑会话存储按「线程 + 工作区」分桶，与写/编辑工具同一取桶口径
   const store = editStoreFor(editStoreBucket(threadId, cwd ?? ''));
   store.invalidate(absolutePath);
-  invalidateCachedFileText(absolutePath);
   getConflictHistory(threadId).reconcilePath(absolutePath, {
     blocks: scanConflictLines(newContent.split('\n'), 1),
     scanTruncated: false,
