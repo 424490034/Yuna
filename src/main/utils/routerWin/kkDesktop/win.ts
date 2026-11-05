@@ -342,6 +342,8 @@ function createKKDesktopWin(): BrowserWindow {
     kkDesktopWin?.setOpacity(1);
     kkDesktopWin?.show();
     kkDesktopWin?.setAlwaysOnTop(true, 'screen-saver');
+    // info Windows 下窗口显示后可能重新登记任务栏按钮，显示后再次强制隐藏（与壁纸窗口一致）
+    kkDesktopWin?.setSkipTaskbar(true);
     // info 实体窗口原生响应鼠标，不设置穿透
     // info 首帧推送设置快照与宠物铺放坐标（渲染层按坐标摆放宠物）
     pushPetSettingsSnapshot();
@@ -361,6 +363,12 @@ function createKKDesktopWin(): BrowserWindow {
   kkDesktopWin.on('focus', () => {
     if (kkDesktopWin && !kkDesktopWin.isDestroyed()) {
       kkDesktopWin.setAlwaysOnTop(true, 'screen-saver');
+    }
+  });
+  // info 任务栏隐藏兜底：每次显示后重申 skipTaskbar，避免 hide→show 后重新出现任务栏条目
+  kkDesktopWin.on('show', () => {
+    if (kkDesktopWin && !kkDesktopWin.isDestroyed()) {
+      kkDesktopWin.setSkipTaskbar(true);
     }
   });
   kkDesktopWin.on('closed', () => {
