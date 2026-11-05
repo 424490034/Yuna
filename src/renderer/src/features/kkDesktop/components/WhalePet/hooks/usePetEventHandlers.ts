@@ -318,9 +318,6 @@ export const usePetEventHandlers = ({
       lastToolBubbleAtRef.current = now;
       if (payload.phase === 'start') {
         animation.showMessage(`${payload.toolLabel}…${payload.summary}`);
-        if (payload.toolLabel === '跑命令') {
-          animation.playWorkSpecial(ANIMATION_GROUPS.workTimeoutShort);
-        }
         return;
       }
       if (payload.phase === 'fail') {
