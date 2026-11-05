@@ -174,7 +174,7 @@ export const ShortcutConfigRow: React.FC<ShortcutConfigRowProps> = ({
         <span className="desc">{desc}</span>
       </ShortcutName>
       <ShortcutControl>
-        <Space.Compact>
+        <ShortcutCompact>
           <ThemedShortcutInput
             value={shortcutValue}
             onChange={(newValue: string) => setDraftShortcut(newValue)}
@@ -195,7 +195,7 @@ export const ShortcutConfigRow: React.FC<ShortcutConfigRowProps> = ({
               </Tooltip>
             </ShortcutErrorWrapper>
           )}
-        </Space.Compact>
+        </ShortcutCompact>
         <Tooltip title="功能启用后软件启动时会自动注册该快捷键">
           <Switch
             size="small"
@@ -221,8 +221,17 @@ export const ShortcutConfigRow: React.FC<ShortcutConfigRowProps> = ({
   );
 };
 
+// info 快捷键输入框与保存按钮的紧凑容器
+const ShortcutCompact = styled(Space.Compact)`
+  align-items: center;
+`;
+
 // info 壁纸主题下的快捷键录入输入框
 const ThemedShortcutInput = styled(ShortcutInput)`
+  margin: 0 !important;
+  height: 32px !important;
+  width: 200px;
+  padding: 0 10px !important;
   background: rgba(255, 255, 255, 0.06) !important;
   color: ${VideoDesktopColor.TitleColor} !important;
   border-bottom: 1px solid ${VideoDesktopColor.LocalBorder} !important;
