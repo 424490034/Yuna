@@ -3,6 +3,7 @@ import { IpcMainKey } from '../../../consts';
 import { PreloadPath, KKDesktopPath } from '../../../main';
 import {
   initPetIdeEventBridge,
+  pushCurrentWorkState,
   registerPetWindow,
   pushPetSettingsSnapshot,
 } from '../../petDesktop/petIdeEventBridge';
@@ -345,6 +346,12 @@ function createKKDesktopWin(): BrowserWindow {
     // info 首帧推送设置快照与宠物铺放坐标（渲染层按坐标摆放宠物）
     pushPetSettingsSnapshot();
     pushBoardLayout(null);
+    // info 延迟补发当前工作态：ready-to-show 时渲染层事件订阅可能尚未建立，
+    // 立即推送会丢首事件；延迟 1s 等订阅挂载后再补发。回调内窗口可能已销毁，
+    // pushCurrentWorkState 内部对空窗口静默，天然安全且幂等。
+    setTimeout(() => {
+      pushCurrentWorkState();
+    }, 1000);
   });
   kkDesktopWin.on('blur', () => {
     if (kkDesktopWin && !kkDesktopWin.isDestroyed()) {

@@ -344,6 +344,33 @@ export function pushUsageReport(): void {
   pushEvent(buildUsageReport());
 }
 
+/**
+ * 补发当前工作态给新打开的桌宠窗口：
+ * 宠物启动晚于 IDE 会话时，轮询基线已吞掉首个 work-start 迁移，
+ * 此处读取当前运行态直接补发，保证宠物启动即感知进行中任务。
+ */
+export function pushCurrentWorkState(): void {
+  try {
+    const win = readPetWindow();
+    if (!win || win.isDestroyed()) {
+      return;
+    }
+    const runningIds = getIdeRunningTurnSummaries().map((t) => t.threadId);
+    if (runningIds.length === 0) {
+      return;
+    }
+    pushEvent({
+      type: 'work-start',
+      threadId: runningIds[0],
+      title: readThreadTitle(runningIds[0]),
+    });
+  } catch (err) {
+    aiLogger.warn(
+      `[petIdeEventBridge] 当前工作态补发失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
 /** 读取线程标题（快照 threads 中查 title；查不到回退 threadId） */
 const readThreadTitle = (threadId: string): string => {
   try {
