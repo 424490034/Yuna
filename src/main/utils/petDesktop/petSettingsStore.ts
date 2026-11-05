@@ -39,6 +39,7 @@ const DEFAULT_SETTINGS: PetSettings = {
   posX: null,
   posY: null,
   clickToIde: true,
+  launchWithIde: false,
   costEnabled: true,
   pricing: [],
   peakMode: 'multiplier',
@@ -221,6 +222,7 @@ class PetSettingsStore {
       posX: typeof raw?.posX === 'number' && Number.isFinite(raw.posX) ? raw.posX : null,
       posY: typeof raw?.posY === 'number' && Number.isFinite(raw.posY) ? raw.posY : null,
       clickToIde: raw?.clickToIde !== false,
+      launchWithIde: typeof raw?.launchWithIde === 'boolean' ? raw.launchWithIde : d.launchWithIde,
       costEnabled: raw?.costEnabled !== false,
       pricing: normalizePricing(raw?.pricing),
       peakMode: normalizePeakMode(raw?.peakMode),
@@ -270,6 +272,7 @@ class PetSettingsStore {
           ? patch.posY
           : current.posY,
       clickToIde: patch.clickToIde ?? current.clickToIde,
+      launchWithIde: patch.launchWithIde ?? current.launchWithIde,
       costEnabled: patch.costEnabled ?? current.costEnabled,
       pricing: Array.isArray(patch.pricing) ? normalizePricing(patch.pricing) : current.pricing,
       peakMode: patch.peakMode !== undefined ? normalizePeakMode(patch.peakMode) : current.peakMode,

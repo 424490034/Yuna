@@ -20,6 +20,8 @@ export interface IdeAuxiliaryRoleModels {
   judge?: string;
   /** 视觉兜底（纯文本主模型遇图片轮时，本轮临时切换到该多模态模型；下轮无图自动回归主模型） */
   vision?: string;
+  /** 市场技能内容翻译 */
+  translate?: string;
 }
 
 /** 辅助角色枚举（keyof 收敛，防拼写漂移） */
@@ -34,6 +36,7 @@ const AUXILIARY_ROLES: readonly IdeAuxiliaryRole[] = [
   'advisor',
   'judge',
   'vision',
+  'translate',
 ];
 
 /**

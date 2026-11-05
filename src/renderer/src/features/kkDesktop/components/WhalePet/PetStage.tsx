@@ -104,12 +104,10 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         return;
       }
       let state = bufferMap.get(host);
-      if (state) {
-        return;
-      }
-      const shadow = host.attachShadow({ mode: 'closed' });
-      const style = document.createElement('style');
-      style.textContent = `
+      if (!state) {
+        const shadow = host.attachShadow({ mode: 'closed' });
+        const style = document.createElement('style');
+        style.textContent = `
         :host { display: block; width: 100%; height: 100%; }
         video {
           position: absolute;
@@ -124,21 +122,23 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
           background: transparent;
         }
       `;
-      shadow.appendChild(style);
-      const videoA = document.createElement('video');
-      const videoB = document.createElement('video');
-      for (const video of [videoA, videoB]) {
-        video.muted = true;
-        video.playsInline = true;
-        video.preload = 'auto';
-        shadow.appendChild(video);
+        shadow.appendChild(style);
+        const videoA = document.createElement('video');
+        const videoB = document.createElement('video');
+        for (const video of [videoA, videoB]) {
+          video.muted = true;
+          video.playsInline = true;
+          video.preload = 'auto';
+          shadow.appendChild(video);
+        }
+        state = { videos: [videoA, videoB], active: 0, watchdog: null, revealFallback: null };
+        bufferMap.set(host, state);
       }
-      state = { videos: [videoA, videoB], active: 0, watchdog: null, revealFallback: null };
-      bufferMap.set(host, state);
-      // info 宿主卸载时清理看门狗定时器，防止闭包引用已脱离文档的 video 继续触发
+      // info 复用既有缓冲：cleanup 只清看门狗定时器、不删 WeakMap 条目，
+      // info 否则 StrictMode setup→cleanup→setup 会二次 attachShadow 抛 NotSupportedError
+      const bound = state;
       return () => {
-        clearBufferWatchdogs(state);
-        bufferMap.delete(host);
+        clearBufferWatchdogs(bound);
       };
     }, []);
 

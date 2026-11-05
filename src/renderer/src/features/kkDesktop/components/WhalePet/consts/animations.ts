@@ -69,7 +69,6 @@ export const ANIMATION_GROUPS = {
   workEnd: '工作结束',
   workDisturbed: '工作被打扰',
   workTimeout: '长时间工作看表',
-  workTimeoutShort: '看表叹气',
 } as const;
 
 /** 需要水平镜像的动画（仅朝右走时的走路动画，举牌类带字动画不镜像） */

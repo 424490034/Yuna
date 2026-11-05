@@ -855,6 +855,7 @@ export enum NodeIPCServerUrl {
   SkillManagerToggle = '/skill-manager/toggle',
   SkillManagerRefreshHash = '/skill-manager/refresh-hash',
   SkillManagerSearch = '/skill-manager/search',
+  SkillManagerDetail = '/skill-manager/detail',
   // info 系统技能发现与导入
   SkillManagerDiscoverSystem = '/skill-manager/discover-system',
   SkillManagerImportSystem = '/skill-manager/import-system',
@@ -1270,6 +1271,8 @@ export enum NodeIPCServerUrl {
   IdeEcosystemRpc = '/ide/ecosystem/rpc',
   // info IDE 桌宠设置 RPC（读取/更新桌宠设置快照，更新后推送桌宠窗口）
   IdePetSettingsRpc = '/ide/pet-settings/rpc',
+  // info IDE 辅助模型批量翻译（键值文本 → 目标语言译文映射）
+  IdeTranslate = '/ide/translate',
   // info IDE 语音朗读（文本入队）
   IdeVoiceSpeak = '/ide/voice/speak',
   // info IDE 语音朗读（停止并清空队列）

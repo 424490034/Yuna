@@ -33,6 +33,7 @@ import {
 	isPluginImportedCommand,
 	isPluginImportedSkill,
 	mergeSkillsBySlug,
+	normalizeRoleModelSettings,
 	type TeamSettings,
 	type RoleModelSettings,
 	type AgentCommand,
@@ -355,16 +356,28 @@ export function useSettings(
 		[shell]
 	);
 
-	// info 卸载时清掉未落盘的 debounce 计时器（避免泄漏）
+	// info 卸载时 flush 未落盘的 debounce payload（页面卸载后 timer 不再执行，直接补写防丢）：
+	// info 语义：页面卸载时同步补写，修复偏好域 500ms 窗口内关窗丢失
 	useEffect(() => {
 		const timers = domainPersistTimersRef.current;
+		const pending = domainPersistPendingRef.current;
+		const shellRef = shell;
 		return () => {
 			for (const timer of timers.values()) {
 				clearTimeout(timer);
 			}
 			timers.clear();
+			// info 立即补写剩余 payload（fire-and-forget；shell 已不可用或调用失败则静默放弃）
+			for (const payload of pending.values()) {
+				try {
+					void shellRef?.invoke('settings:set', payload).catch(() => undefined);
+				} catch {
+					/* ignore */
+				}
+			}
+			pending.clear();
 		};
-	}, []);
+	}, [shell]);
 
 	const onChangeMergedAgentCustomization = useCallback(
 		(next: AgentCustomization) => {
@@ -859,14 +872,8 @@ export function useSettings(
 		// info 加载即执行一次性迁移：closeEmptyGroups 死开关时代持久化的 false 纠正为默认 true（修订号标记后用户手改受尊重）
 		setEditorSettings(migrateEditorSettingsOnLoad(st?.editor));
 		setTeamSettings(normalizeTeamSettings(st?.team));
-		setRoleModelSettings({
-			title: String(st?.roleModels?.title ?? '').trim() || undefined,
-			memory: String(st?.roleModels?.memory ?? '').trim() || undefined,
-			summary: String(st?.roleModels?.summary ?? '').trim() || undefined,
-			commit: String(st?.roleModels?.commit ?? '').trim() || undefined,
-			advisor: String(st?.roleModels?.advisor ?? '').trim() || undefined,
-			judge: String(st?.roleModels?.judge ?? '').trim() || undefined,
-		});
+		// info 角色模型回填走白名单归一（含 vision/translate，防重启后角色配置丢失）
+		setRoleModelSettings(normalizeRoleModelSettings(st?.roleModels));
 		setBotIntegrations(Array.isArray(st?.bots?.integrations) ? st!.bots!.integrations : []);
 		// info 能力设置回填（缺失或非法时回落默认：内置引擎 + 电脑操作关闭）
 		setCapabilitySettingsState(normalizeCapabilitySettings(st?.capabilities));

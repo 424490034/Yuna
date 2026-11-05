@@ -183,6 +183,7 @@ export function GeneralPetBehaviorFields({ settings, saving, makeToggleHandler, 
 
 			<GroupTitle>{t('settings.general.petBehaviorGroup')}</GroupTitle>
 			{renderToggle('clickToIde', 'settings.general.petClickToIde', 'settings.general.petClickToIdeHint')}
+			{renderToggle('launchWithIde', 'settings.general.petLaunchWithIde', 'settings.general.petLaunchWithIdeHint')}
 		</>
 	);
 }

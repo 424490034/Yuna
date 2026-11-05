@@ -545,6 +545,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				revealColumn?: number;
 				/** 定位结束列（1-based，UTF-16） */
 				revealEndColumn?: number;
+				/** 启动恢复场景：不因打开文件而翻转布局（保持首帧偏好） */
+				skipLayoutFlip?: boolean;
 			} & AgentConversationFileOpenOptions
 		) => {
 			if (!shell) return;
@@ -631,7 +633,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			}
 			setActiveTabId(tid);
 			setFilePath(rel);
-			if (layoutMode === 'agent') {
+			// info agent 布局下打开文件切到编辑器是用户显式交互语义；启动恢复场景（skipLayoutFlip）不翻转
+			if (layoutMode === 'agent' && !opts?.skipLayoutFlip) {
 				setLayoutMode('editor');
 			}
 			const s =

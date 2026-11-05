@@ -1,0 +1,44 @@
+// info 辅助角色模型回填归一化单测：settings:get 回显逐键剥空白，translate/vision 不丢失
+import { normalizeRoleModelSettings } from '../agentSettingsTypes';
+
+describe('normalizeRoleModelSettings', () => {
+	it('回填保留 translate 与 vision（剥空白）', () => {
+		expect(
+			normalizeRoleModelSettings({ translate: ' m-translate ', vision: 'm-vision' }),
+		).toEqual({ translate: 'm-translate', vision: 'm-vision' });
+	});
+
+	it('回填保留全部合法角色', () => {
+		expect(
+			normalizeRoleModelSettings({
+				title: 'a',
+				memory: 'b',
+				summary: 'c',
+				commit: 'd',
+				advisor: 'e',
+				judge: 'f',
+				vision: 'g',
+				translate: 'h',
+			}),
+		).toEqual({
+			title: 'a',
+			memory: 'b',
+			summary: 'c',
+			commit: 'd',
+			advisor: 'e',
+			judge: 'f',
+			vision: 'g',
+			translate: 'h',
+		});
+	});
+
+	it('空值 / 非字符串 / 非法键丢弃', () => {
+		expect(normalizeRoleModelSettings({ translate: '  ', vision: 123, unknown: 'x' })).toEqual({});
+	});
+
+	it('非对象输入返回空对象', () => {
+		expect(normalizeRoleModelSettings(undefined)).toEqual({});
+		expect(normalizeRoleModelSettings(null)).toEqual({});
+		expect(normalizeRoleModelSettings('x')).toEqual({});
+	});
+});

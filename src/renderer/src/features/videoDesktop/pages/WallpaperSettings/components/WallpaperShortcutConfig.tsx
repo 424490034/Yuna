@@ -9,6 +9,7 @@ import {
   resolveShortcutScopeChange,
 } from '../utils/shortcutScope';
 import { ShortcutConfigRow } from './ShortcutConfigRow';
+import { WallpaperShortcutDraftProvider } from './WallpaperShortcutDraftContext';
 import {
   ConfigControl,
   ConfigGroup,
@@ -22,8 +23,16 @@ import {
 // info 生效窗口下拉最大宽度
 const SCOPE_SELECT_WIDTH = 240;
 
+// info 壁纸全局快捷键配置组件 Props
+type WallpaperShortcutConfigProps = {
+  // info 向上暴露草稿统一提交函数
+  onDraftSubmitReady?: (submitAll: () => Promise<void>) => void;
+};
+
 // info 壁纸全局快捷键配置组件
-export const WallpaperShortcutConfig = () => {
+export const WallpaperShortcutConfig = ({
+  onDraftSubmitReady,
+}: WallpaperShortcutConfigProps) => {
   const { attachConfig, handleSaveConfig } = useWallpaperAttachConfigContext();
 
   // info 查询壁纸窗口列表
@@ -98,46 +107,48 @@ export const WallpaperShortcutConfig = () => {
   }, [fetchWindows]);
 
   return (
-    <ConfigGroup>
-      <GroupTitle>全局快捷键</GroupTitle>
-      <GroupDivider />
-      {WallpaperShortcutList.map((item) => (
-        <ShortcutConfigRow
-          key={item.shortcutKey}
-          shortcutKey={item.shortcutKey}
-          name={item.name}
-          desc={item.desc}
-        />
-      ))}
-      <GroupDivider />
-      <ConfigItem>
-        <ConfigLabel>生效窗口</ConfigLabel>
-        <ConfigControl>
-          <Select
-            mode="multiple"
-            value={scopeValue}
-            options={scopeOptions}
-            loading={windowsLoading || scopeSaving}
-            maxTagCount="responsive"
-            placeholder="选择生效的壁纸窗口"
-            popupMatchSelectWidth={false}
-            onChange={handleScopeChange}
-            onOpenChange={(open: boolean) => {
-              if (open) {
-                handleScopeOpen();
-              }
-            }}
-            style={{
-              width: SCOPE_SELECT_WIDTH,
-              maxWidth: SCOPE_SELECT_WIDTH,
-            }}
+    <WallpaperShortcutDraftProvider onReady={onDraftSubmitReady}>
+      <ConfigGroup>
+        <GroupTitle>全局快捷键</GroupTitle>
+        <GroupDivider />
+        {WallpaperShortcutList.map((item) => (
+          <ShortcutConfigRow
+            key={item.shortcutKey}
+            shortcutKey={item.shortcutKey}
+            name={item.name}
+            desc={item.desc}
           />
-        </ConfigControl>
-      </ConfigItem>
-      <ConfigHint>
-        生效窗口仅作用于播放控制类快捷键(播放/暂停、上一个、下一个、快进、后退)；
-        选择「全部生效」将自动选中所有窗口，取消「全部生效」会清空已选窗口
-      </ConfigHint>
-    </ConfigGroup>
+        ))}
+        <GroupDivider />
+        <ConfigItem>
+          <ConfigLabel>生效窗口</ConfigLabel>
+          <ConfigControl>
+            <Select
+              mode="multiple"
+              value={scopeValue}
+              options={scopeOptions}
+              loading={windowsLoading || scopeSaving}
+              maxTagCount="responsive"
+              placeholder="选择生效的壁纸窗口"
+              popupMatchSelectWidth={false}
+              onChange={handleScopeChange}
+              onOpenChange={(open: boolean) => {
+                if (open) {
+                  handleScopeOpen();
+                }
+              }}
+              style={{
+                width: SCOPE_SELECT_WIDTH,
+                maxWidth: SCOPE_SELECT_WIDTH,
+              }}
+            />
+          </ConfigControl>
+        </ConfigItem>
+        <ConfigHint>
+          生效窗口仅作用于播放控制类快捷键(播放/暂停、上一个、下一个、快进、后退)；
+          选择「全部生效」将自动选中所有窗口，取消「全部生效」会清空已选窗口
+        </ConfigHint>
+      </ConfigGroup>
+    </WallpaperShortcutDraftProvider>
   );
 };

@@ -9,6 +9,7 @@ import { getGatewayManager } from '../../nodeServer/server/openclaw/instance';
 import { ensurePreinstalledSkillsInstalled, trimBundledOpenClawSkillsAndConfigs } from './skill-config';
 import { OpenClawControlModel } from '../../nodeServer/store/ai/openclawControl';
 import { syncAllProviderAuthToRuntime } from '../services/providers/provider-runtime-sync';
+import { ensureOpenClawProviderTimeoutDefaults } from './openclaw-auth';
 import {
   autoInstallCliIfNeeded,
   generateCompletionCache,
@@ -26,6 +27,21 @@ export async function deploySkillsAndStartGateway(
 ): Promise<void> {
   // info 初始化 OpenClaw logger，确保 Gateway 诊断日志落盘（未初始化时日志会静默丢弃）
   logger.init();
+
+  // info 历史安装迁移：补齐 provider 600s 空闲超时（幂等）
+  try {
+    const updatedProviders = await ensureOpenClawProviderTimeoutDefaults();
+    if (updatedProviders.length > 0) {
+      logger.info(
+        `[openclaw-startup] Provider timeout defaults updated: ${updatedProviders.join(', ')}`,
+      );
+    }
+  } catch (error) {
+    logger.warn(
+      '[openclaw-startup] Provider timeout defaults migration failed:',
+      error,
+    );
+  }
 
   // info 预装技能部署（非阻塞，不延迟 Gateway 启动）
   void ensurePreinstalledSkillsInstalled()

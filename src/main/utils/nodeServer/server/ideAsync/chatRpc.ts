@@ -30,6 +30,8 @@ import {
   type FeatureTurnInput,
 } from './featureRouting';
 import { getHeadlessTurnPolicy } from './headlessTurnPolicy';
+// info 首条消息落库即播种会话标题（纯判定逻辑，便于单测）
+import { seedThreadTitle } from './threadTitleSeed';
 // info 终端域 claude/opencode 分流到 yuna ACP（resident/非终端保持 ide 轮次）
 import {
   closeTerminalAcpSession,
@@ -3009,6 +3011,39 @@ async function upgradeThreadTitleByModel(
   }
 }
 
+/**
+ * 首条用户消息落库即播种标题：截断占位（titleSource=auto）+ fire-and-forget 模型升级。
+ * 中断轮（onPersistPartial）不再丢标题；onFinish 既有命名分支因 title 已非默认值自然跳过。
+ * @param snapshot 当前会话快照
+ * @param yunaWinId 宿主窗口（标题变更后推送 threads 刷新事件）
+ * @param threadId 线程 id
+ * @param userText 首条用户消息可见文本
+ * @param modelId 渲染层选择的模型条目 id
+ */
+function maybeSeedThreadTitle(
+  snapshot: IdeChatSnapshot,
+  yunaWinId: string,
+  threadId: string,
+  userText: string,
+  modelId?: string,
+): void {
+  seedThreadTitle(
+    {
+      target: snapshot.threads.find((t) => t.id === threadId),
+      userText,
+      modelId,
+    },
+    {
+      defaultTitle: DEFAULT_THREAD_TITLE,
+      deriveAutoTitle,
+      persist: () => writeSnapshot(snapshot),
+      upgrade: (text, id) => {
+        void upgradeThreadTitleByModel(yunaWinId, threadId, text, '', id);
+      },
+    },
+  );
+}
+
 /** IDE 设置快照中团队字段形状（渲染层 TeamSettings 的宽松读取） */
 type IdeTeamSettingsSnapshot = Record<string, unknown>;
 
@@ -3384,6 +3419,8 @@ function startChatSendForTeam(
   // info 用户消息落库即置位（实时扫描语义）：团队中止/空产出时 onFinish 不落库，
   // info 收尾置位缺口会让侧栏过滤丢掉活动线程行
   thread.hasUserMessages = true;
+  // info 首条消息落库即播种标题（中断轮不再丢标题；onFinish 命名分支自然跳过）
+  maybeSeedThreadTitle(snapshot, yunaWinId, threadId, text, asString(payload.modelId) || undefined);
   writeSnapshot(snapshot);
   // info 统一 append 入口：团队用户消息镜像到磁盘 JSONL
   appendSessionEntry(threadId);
@@ -6194,6 +6231,14 @@ function startChatSendCore(
   // info 用户消息落库即置位（列表构建实时扫描语义）：收尾置位存在中止/空产出缺口，
   // info 导致侧栏 hasUserMessages 过滤把活动线程整行丢掉
   thread.hasUserMessages = true;
+  // info 首条消息落库即播种标题（中断轮不再丢标题；onFinish 命名分支自然跳过）
+  maybeSeedThreadTitle(
+    snapshot,
+    yunaWinId,
+    threadId,
+    userVisible,
+    asString(payload.modelId) || undefined,
+  );
   const persistUserStage = latency.stage('send.persistUser', {
     historyMessages: history.length,
     userChars: userVisible.length,

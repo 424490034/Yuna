@@ -3,10 +3,18 @@
  * 页头（标题+副标题+本地安装+管理）/ TabBar 与搜索同行 / 全页投放遮罩 / 懒加载三 tab。
  * 投放遮罩：dragenter 出现 / dragleave 收敛 / drop 按文件类型路由到对应 tab 导入通道。
  */
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Dropdown } from 'antd';
+import type { MenuProps } from 'antd';
 import type { McpServerConfig } from '../../../types/mcpTypes';
 import type { AgentCommand, AgentRule } from '../../../types/agentSettingsTypes';
 import { useI18n } from '../../../i18n';
+import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
+import {
+	MarketTranslateContext,
+	useMarketTranslate,
+	type MarketTranslateLocale,
+} from './marketTranslate';
 
 /** 市场 tab id */
 export type MarketTabId = 'skills' | 'mcp' | 'plugins' | 'local';
@@ -80,6 +88,8 @@ export function MarketPanel(props: MarketPanelProps) {
 		localCommands,
 	} = props;
 	const { t } = useI18n();
+	// info 市场翻译状态（tab 级持有，切换 tab 不丢缓存）
+	const marketTranslate = useMarketTranslate();
 	// info 当前激活 tab（默认技能）
 	const [tab, setTab] = useState<MarketTabId>('skills');
 	// info 投放遮罩显隐
@@ -234,6 +244,24 @@ export function MarketPanel(props: MarketPanelProps) {
 		[tab, showDropHint],
 	);
 
+	/** 翻译语种菜单项 */
+	const translateMenuItems = useMemo<MenuProps['items']>(
+		() => [
+			{ key: 'zh-CN', label: t('market.translate.zh') },
+			{ key: 'en', label: t('market.translate.en') },
+			{ key: 'origin', label: t('market.translate.origin') },
+		],
+		[t],
+	);
+
+	/** 选择翻译语种 */
+	const handleTranslateMenuClick = useCallback(
+		({ key }: { key: string }) => {
+			marketTranslate.setLocale(key as MarketTranslateLocale);
+		},
+		[marketTranslate],
+	);
+
 	/** 关闭技能导入预填 */
 	const clearSkillDrop = useCallback(() => setSkillDropSource(null), []);
 
@@ -265,6 +293,22 @@ export function MarketPanel(props: MarketPanelProps) {
 						<button type="button" className="ref-market-header-btn" onClick={handleManage}>
 							{t('market.manage')}
 						</button>
+						{tab === 'skills' ? (
+							<Dropdown
+								menu={{
+									items: translateMenuItems,
+									selectable: true,
+									selectedKeys: [marketTranslate.locale],
+									onClick: handleTranslateMenuClick,
+								}}
+								getPopupContainer={getYunaRootPopupContainer}
+							>
+								<button type="button" className="ref-market-header-btn">
+									{t('market.translate.action')}
+									{marketTranslate.translating ? '…' : ''}
+								</button>
+							</Dropdown>
+						) : null}
 					</div>
 				)}
 			</div>
@@ -302,16 +346,18 @@ export function MarketPanel(props: MarketPanelProps) {
 
 			<Suspense fallback={<div className="ref-market-empty">{t('common.loading')}</div>}>
 			{tab === 'skills' ? (
-				<MarketSkillsTab
-					shell={shell}
-					installedSlugs={inheritedSkillSlugs}
-					onRefreshDiskSkills={onRefreshDiskSkills}
-					onRefreshGlobalSkills={onRefreshGlobalSkills}
-					keyword={keywords.skills}
-					dropSource={skillDropSource}
-					onClearDropSource={clearSkillDrop}
-					localInstallSignal={localInstallSignal}
-				/>
+				<MarketTranslateContext.Provider value={marketTranslate}>
+					<MarketSkillsTab
+						shell={shell}
+						installedSlugs={inheritedSkillSlugs}
+						onRefreshDiskSkills={onRefreshDiskSkills}
+						onRefreshGlobalSkills={onRefreshGlobalSkills}
+						keyword={keywords.skills}
+						dropSource={skillDropSource}
+						onClearDropSource={clearSkillDrop}
+						localInstallSignal={localInstallSignal}
+					/>
+				</MarketTranslateContext.Provider>
 			) : null}
 			{tab === 'mcp' ? (
 				<MarketMcpTab

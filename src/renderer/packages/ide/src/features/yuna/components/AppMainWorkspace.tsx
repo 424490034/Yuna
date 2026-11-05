@@ -4325,6 +4325,7 @@ function AppMainWorkspaceInner() {
     appearanceSettings,
     layoutMode,
     layoutPinnedBySurface,
+    startupWindowPreference,
   });
 
   const {
@@ -4646,7 +4647,8 @@ function AppMainWorkspaceInner() {
       const parsed = parseFileId(restoreActive, folders);
       if (parsed) {
         // info 显式落恢复活动组：restoreGroups 后同批读到的 activeGroupId 仍是旧值（stale closure）
-        void openFileInTab(parsed.rel, 0, undefined, { rootKey: parsed.rootKey, targetGroupId: saved.activeGroupId });
+        // info 启动恢复激活活动 tab：不翻转布局（agent 偏好下保持 agent 布局，tab 仅后台补建）
+        void openFileInTab(parsed.rel, 0, undefined, { rootKey: parsed.rootKey, targetGroupId: saved.activeGroupId, skipLayoutFlip: true });
       }
     }
     pendingLayoutRestoreRef.current = null;
