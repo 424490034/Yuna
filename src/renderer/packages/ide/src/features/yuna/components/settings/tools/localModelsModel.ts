@@ -4,7 +4,12 @@ import type {
   LocalSttTier,
   LocalTtsModelId,
 } from '../../../../../../../../../shared/ide/localVoiceModels';
-import type { LocalModelKind, LocalModelQuery, LocalModelStatus } from './localModels.types';
+import type {
+  LocalModelKind,
+  LocalModelQuery,
+  LocalModelStatus,
+  LocalModelStatusPayload,
+} from './localModels.types';
 
 /** 状态轮询间隔（毫秒） */
 export const STATUS_POLL_INTERVAL = 800;
@@ -23,6 +28,14 @@ export const INITIAL_PROGRESS: Record<LocalModelKind, number> = {
   ocr: 0,
   stt: 0,
   tts: 0,
+};
+
+/** 初始进度详情集合 */
+export const INITIAL_PROGRESS_INFO: Record<LocalModelKind, LocalModelStatusPayload | null> = {
+  embedding: null,
+  ocr: null,
+  stt: null,
+  tts: null,
 };
 
 /** 构造状态查询参数 */

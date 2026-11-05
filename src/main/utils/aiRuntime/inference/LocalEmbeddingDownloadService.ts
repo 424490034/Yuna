@@ -6,6 +6,8 @@ import { LocalModelDownloadService } from './LocalModelDownloadService'
 import { onnxRuntimeBinaryService } from './OnnxRuntimeBinaryService'
 import { EMBEDDING_MODELS_DIR } from './localModelPaths'
 import { aiLogger } from '../../logger'
+import { clearResumeParts } from './resilientDownload'
+import { modelSourceCandidates } from './modelSource'
 
 // 日志上下文
 const log = (msg: string, ...args: unknown[]) => aiLogger.info(`[LocalEmbeddingDownloadService] ${msg}`, ...args)
@@ -109,17 +111,32 @@ class LocalEmbeddingDownloadService extends LocalModelDownloadService {
       this.onProgress({ status: 'downloading', percent: Math.round(fraction * ONNXRUNTIME_PERCENT) })
     })
 
-    // 第二阶段：加载 embedding 模型权重（通过 Worker）
+    // 第二阶段：加载 embedding 模型权重（通过 Worker），失败按镜像候选回退
     const { embeddingInferenceService } = await import('./EmbeddingInferenceService')
-    const { currentModelSource } = await import('./localEmbeddingProvider')
-    const source = currentModelSource()
-    await embeddingInferenceService.loadEmbedding(
-      source,
-      MODEL_REPO,
-      MODEL_DTYPE,
-      (p) => this.broadcastProgress(p),
-      signal,
-    )
+    const candidates = modelSourceCandidates()
+    let lastError: unknown
+    for (const source of candidates) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        await embeddingInferenceService.loadEmbedding(
+          source,
+          MODEL_REPO,
+          MODEL_DTYPE,
+          (p) => this.broadcastProgress(p),
+          signal,
+        )
+        lastError = undefined
+        break
+      } catch (error) {
+        if (signal.aborted) throw error
+        lastError = error
+        aiLogger.warn('embedding model source failed, trying next', {
+          remoteHost: source.remoteHost,
+          error: String(error),
+        })
+      }
+    }
+    if (lastError) throw lastError
 
     // 注册到模型表
     const { registerLocalEmbeddingModel } = await import('./localEmbeddingRegistration')
@@ -128,9 +145,10 @@ class LocalEmbeddingDownloadService extends LocalModelDownloadService {
 
   protected override async cleanupAfterError(): Promise<void> {
     const { embeddingInferenceService } = await import('./EmbeddingInferenceService')
-    await embeddingInferenceService.terminateThen(() =>
-      fs.promises.rm(this.modelsRootDir(), { recursive: true, force: true }),
-    )
+    await embeddingInferenceService.terminateThen(async () => {
+      await clearResumeParts(path.join(this.modelsRootDir(), '.resume'))
+      await fs.promises.rm(this.modelsRootDir(), { recursive: true, force: true })
+    })
   }
 
   override cancel(): void {
@@ -149,9 +167,10 @@ class LocalEmbeddingDownloadService extends LocalModelDownloadService {
     }
     try {
       const { embeddingInferenceService } = await import('./EmbeddingInferenceService')
-      await embeddingInferenceService.terminateThen(() =>
-        fs.promises.rm(this.modelsRootDir(), { recursive: true, force: true }),
-      )
+      await embeddingInferenceService.terminateThen(async () => {
+        await clearResumeParts(path.join(this.modelsRootDir(), '.resume'))
+        await fs.promises.rm(this.modelsRootDir(), { recursive: true, force: true })
+      })
     } catch (error) {
       log('failed to unload worker or delete embedding weights on removal', error)
       const { registerLocalEmbeddingModel } = await import('./localEmbeddingRegistration')

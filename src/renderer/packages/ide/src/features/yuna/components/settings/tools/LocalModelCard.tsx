@@ -11,10 +11,12 @@ import {
   WarningOutlined,
 } from '@ant-design/icons';
 import type { TFunction } from '../../../i18n/types';
+import { formatBytes, formatEta, formatSpeed } from './localModelsFormat';
 import type {
   LocalModelKind,
   LocalModelStatus,
   LocalModelStatusDisplay,
+  LocalModelStatusPayload,
 } from './localModels.types';
 
 /** 状态徽标样式映射 */
@@ -73,6 +75,8 @@ interface LocalModelCardProps {
   status: LocalModelStatus;
   /** 下载进度 */
   progress: number;
+  /** 进度详情（速度/总量/剩余时间） */
+  progressInfo: LocalModelStatusPayload | null;
   /** 是否下载中 */
   downloading: boolean;
   /** 内嵌选择控件 */
@@ -99,6 +103,7 @@ export function LocalModelCard(props: LocalModelCardProps) {
     icon,
     status,
     progress,
+    progressInfo,
     downloading,
     extra,
     t,
@@ -110,6 +115,12 @@ export function LocalModelCard(props: LocalModelCardProps) {
   const statusDisplay = resolveStatusDisplay(status, progress, t);
   const isUnsupported = status === 'unsupported';
   const isDownloading = status === 'downloading' || downloading;
+  /** 下载中明细：已下载/总量 · 速度 · 剩余时间 */
+  const metrics = isDownloading && progressInfo ? (
+    <span className="ref-local-model-metrics">
+      {`${formatBytes(progressInfo.loaded)} / ${formatBytes(progressInfo.total)} · ${formatSpeed(progressInfo.bytesPerSecond)} · ${t('settings.localModels.etaPrefix')} ${formatEta(progressInfo.etaSeconds, t)}`}
+    </span>
+  ) : null;
 
   return (
     <div className="ref-local-model-card" data-model-kind={kind}>
@@ -131,6 +142,7 @@ export function LocalModelCard(props: LocalModelCardProps) {
       {isDownloading ? (
         <div className="ref-local-model-progress">
           <Progress percent={Math.round(progress)} status="active" size="small" />
+          {metrics}
         </div>
       ) : null}
 

@@ -12,6 +12,7 @@ import {
 import { useLocalModelSettingsGet, useLocalModelStatus } from './localModelsApi';
 import {
   INITIAL_PROGRESS,
+  INITIAL_PROGRESS_INFO,
   INITIAL_STATUSES,
   STATUS_POLL_INTERVAL,
   buildQuery,
@@ -28,6 +29,9 @@ import type {
 export function useLocalModels(t: TFunction): LocalModelsController {
   const [statuses, setStatuses] = useState(INITIAL_STATUSES);
   const [progress, setProgress] = useState(INITIAL_PROGRESS);
+  const [progressInfo, setProgressInfo] = useState<Record<LocalModelKind, LocalModelStatusPayload | null>>(
+    INITIAL_PROGRESS_INFO,
+  );
   const [downloadingKinds, setDownloadingKinds] = useState<Set<LocalModelKind>>(new Set());
   const [sttTier, setSttTier] = useState<LocalSttTier>(DEFAULT_LOCAL_STT_TIER);
   const [ttsModel, setTtsModel] = useState<LocalTtsModelId>(DEFAULT_LOCAL_TTS_MODEL);
@@ -45,6 +49,7 @@ export function useLocalModels(t: TFunction): LocalModelsController {
       if (payload.progress != null) {
         setProgress((prev) => ({ ...prev, [kind]: payload.progress ?? 0 }));
       }
+      setProgressInfo((prev) => ({ ...prev, [kind]: payload }));
       setDownloadingKinds((prev) => {
         const shouldDownload = nextStatus === 'downloading';
         if (prev.has(kind) === shouldDownload) return prev;
@@ -140,6 +145,7 @@ export function useLocalModels(t: TFunction): LocalModelsController {
   return {
     statuses,
     progress,
+    progressInfo,
     downloadingKinds,
     sttTier,
     ttsModel,

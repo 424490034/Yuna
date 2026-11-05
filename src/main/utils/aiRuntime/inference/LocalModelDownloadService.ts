@@ -9,6 +9,14 @@ export interface LocalModelDownloadProgress {
   loaded?: number
   total?: number
   file?: string
+  /** 实时速率（字节/秒） */
+  bytesPerSecond?: number
+  /** 预计剩余秒数 */
+  etaSeconds?: number
+  /** 当前镜像 URL */
+  mirror?: string
+  /** 当前镜像内的重试次数 */
+  attempt?: number
 }
 
 // 广播到所有 BrowserWindow 的 IPC 事件负载
@@ -19,6 +27,14 @@ export interface LocalModelDownloadIpcPayload {
   loaded?: number
   total?: number
   file?: string
+  /** 实时速率（字节/秒） */
+  bytesPerSecond?: number
+  /** 预计剩余秒数 */
+  etaSeconds?: number
+  /** 当前镜像 URL */
+  mirror?: string
+  /** 当前镜像内的重试次数 */
+  attempt?: number
 }
 
 // 本地模型下载/可用性状态
@@ -49,6 +65,9 @@ export abstract class LocalModelDownloadService {
 
   // 当前下载进度百分比（0-100），用于前端轮询
   private currentProgress = 0
+
+  // 最近一次进度负载（含速度/剩余时间等），供状态快照返回
+  private lastProgressPayload: LocalModelDownloadProgress | null = null
 
   // 标记进度广播和错误日志；选择对应的渲染端下载卡片
   protected abstract readonly kind: LocalModelKind
@@ -91,6 +110,11 @@ export abstract class LocalModelDownloadService {
     return this.currentProgress
   }
 
+  /** 获取最近一次进度负载（含速度/剩余时间/镜像/重试次数） */
+  getProgressInfo(): LocalModelDownloadProgress | null {
+    return this.lastProgressPayload
+  }
+
   async download(): Promise<void> {
     if (process.platform === 'darwin' && process.arch === 'x64') {
       throw new Error(`Local ${this.kind} model download is not supported on Intel Mac (darwin x64).`)
@@ -99,6 +123,7 @@ export abstract class LocalModelDownloadService {
     if (this.inFlight) return this.inFlight
     this.downloading = true
     this.currentProgress = 0
+    this.lastProgressPayload = null
     this.abortController = new AbortController()
     const { signal } = this.abortController
     this.inFlight = (async () => {
@@ -150,6 +175,7 @@ export abstract class LocalModelDownloadService {
     // info 复位内部状态与进度，广播未下载态供前端刷新
     this.downloading = false
     this.currentProgress = 0
+    this.lastProgressPayload = null
     this.abortController = null
     this.inFlight = null
     this.onProgress({ status: 'not_downloaded', percent: 0 })
@@ -159,6 +185,7 @@ export abstract class LocalModelDownloadService {
   // 进度回调，存储当前进度并广播到所有窗口
   protected onProgress(payload: LocalModelDownloadProgress): void {
     this.currentProgress = payload.percent
+    this.lastProgressPayload = payload
     // 通过 IPC 广播实时进度到所有窗口
     const ipcPayload: LocalModelDownloadIpcPayload = {
       model: this.kind,
@@ -167,6 +194,10 @@ export abstract class LocalModelDownloadService {
       loaded: payload.loaded,
       total: payload.total,
       file: payload.file,
+      bytesPerSecond: payload.bytesPerSecond,
+      etaSeconds: payload.etaSeconds,
+      mirror: payload.mirror,
+      attempt: payload.attempt,
     }
     for (const win of BrowserWindow.getAllWindows()) {
       win.webContents.send(IpcMainKey.LocalModelDownloadProgress, ipcPayload)

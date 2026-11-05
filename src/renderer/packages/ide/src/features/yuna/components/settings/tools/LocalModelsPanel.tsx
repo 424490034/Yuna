@@ -169,6 +169,7 @@ export function LocalModelsPanel() {
               icon={card.icon}
               status={status}
               progress={controller.progress[card.kind]}
+              progressInfo={controller.progressInfo[card.kind]}
               downloading={downloading}
               extra={extra}
               t={t}

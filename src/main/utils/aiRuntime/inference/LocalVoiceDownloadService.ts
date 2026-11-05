@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { LocalModelDownloadService } from './LocalModelDownloadService'
+import { clearResumeParts } from './resilientDownload'
 import { disposeVoicePipelines, type VoiceProgressHandler } from './localVoicePipeline'
 
 // info 下载目标
@@ -204,6 +205,8 @@ export abstract class LocalVoiceDownloadService extends LocalModelDownloadServic
         }
       }
     }
+    // info 顺带清理续传边车目录
+    await clearResumeParts(path.join(this.modelsDir, '.resume'))
     return removed
   }
 }
