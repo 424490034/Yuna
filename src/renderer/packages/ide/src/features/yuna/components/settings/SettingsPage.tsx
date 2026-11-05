@@ -16,6 +16,9 @@ import { SettingsPanelSkeleton } from './SettingsPanelSkeleton';
 export type { SettingsNavId, SettingsNavRequest, SettingsPageProps } from '../../types/settingsNav';
 export { ALL_SETTINGS_NAV_IDS } from '../../types/settingsNav';
 
+const KnowledgeSettingsPanel = lazy(() =>
+	import('./knowledge/KnowledgeSettingsPanel').then((m) => ({ default: m.KnowledgeSettingsPanel })),
+);
 const EcosystemPanel = lazy(() => import('./ecosystem/EcosystemPanel').then((m) => ({ default: m.EcosystemPanel })));
 const EcosystemSkillsTab = lazy(() =>
 	import('./ecosystem/EcosystemSkillsTab').then((m) => ({ default: m.EcosystemSkillsTab })),
@@ -38,6 +41,7 @@ type NavItem = { id: SettingsNavId; label: string };
 /** 各导航的标题 i18n key */
 const NAV_TITLE_KEY: Record<SettingsNavId, string> = {
 	general: 'settings.title.general',
+	knowledge: 'settings.title.knowledge',
 	models: 'settings.title.models',
 	agents: 'settings.title.agents',
 	scheduler: 'settings.title.scheduler',
@@ -129,6 +133,16 @@ function IconChip({ className }: { className?: string }) {
 	);
 }
 
+/** 知识库图标（书本） */
+function IconBookNav({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5V5.5Z" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
 /** 编码 CLI 图标（终端） */
 function IconTerminalNav({ className }: { className?: string }) {
 	return (
@@ -205,6 +219,8 @@ function navIcon(id: SettingsNavId) {
 	switch (id) {
 		case 'general':
 			return <IconSlidersNav />;
+		case 'knowledge':
+			return <IconBookNav />;
 		case 'models':
 			return <IconChip />;
 		case 'agents':
@@ -459,6 +475,12 @@ export function SettingsPage({
 									editorSettings={editorSettings}
 									onChangeEditorSettings={onChangeEditorSettings}
 								/>
+							) : null}
+
+							{nav === 'knowledge' ? (
+								<Suspense fallback={<SettingsPanelSkeleton />}>
+									<KnowledgeSettingsPanel />
+								</Suspense>
 							) : null}
 
 							{nav === 'models' ? (
