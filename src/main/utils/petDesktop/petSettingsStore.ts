@@ -222,7 +222,7 @@ class PetSettingsStore {
       posX: typeof raw?.posX === 'number' && Number.isFinite(raw.posX) ? raw.posX : null,
       posY: typeof raw?.posY === 'number' && Number.isFinite(raw.posY) ? raw.posY : null,
       clickToIde: raw?.clickToIde !== false,
-      launchWithIde: typeof raw?.launchWithIde === 'boolean' ? raw.launchWithIde : false,
+      launchWithIde: typeof raw?.launchWithIde === 'boolean' ? raw.launchWithIde : d.launchWithIde,
       costEnabled: raw?.costEnabled !== false,
       pricing: normalizePricing(raw?.pricing),
       peakMode: normalizePeakMode(raw?.peakMode),

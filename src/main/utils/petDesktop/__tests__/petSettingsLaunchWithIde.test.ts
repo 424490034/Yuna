@@ -40,10 +40,17 @@ describe('petSettingsStore 联动启动字段', () => {
     expect(store.getSettings().launchWithIde).toBe(true);
   });
 
-  test('归一化非法值为关闭', async () => {
+  test('归一化非法值 yes 为关闭', async () => {
     const store = await loadStore();
     // info 绕过类型约束写入非法值，验证读取归一化
     store.updateSettings({ launchWithIde: 'yes' as unknown as boolean });
+    expect(store.getSettings().launchWithIde).toBe(false);
+  });
+
+  test('归一化非法值 1 为关闭', async () => {
+    const store = await loadStore();
+    // info 绕过类型约束写入非法值，验证读取归一化
+    store.updateSettings({ launchWithIde: '1' as unknown as boolean });
     expect(store.getSettings().launchWithIde).toBe(false);
   });
 });
