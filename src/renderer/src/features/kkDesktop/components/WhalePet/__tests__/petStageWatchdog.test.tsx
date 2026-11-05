@@ -4,7 +4,7 @@
  * canplay 超时强制淡入兜底，stop/卸载后定时器清理不残留。
  */
 import { act, render } from '@testing-library/react';
-import { createRef } from 'react';
+import { StrictMode, createRef } from 'react';
 import type { PetStageController } from '../PetStage';
 import { PetStage } from '../PetStage';
 
@@ -216,4 +216,29 @@ it('组件卸载后看门狗定时器被清理', () => {
     jest.advanceTimersByTime(6000);
   });
   expect(onEnded).not.toHaveBeenCalled();
+});
+
+it('StrictMode 双挂载复用缓冲且看门狗可正常触发', () => {
+  const onEnded = jest.fn();
+  const ref = createRef<PetStageController>();
+  // info StrictMode 会执行 setup→cleanup→setup，宿主缓冲必须复用不可重建 shadow
+  render(
+    <StrictMode>
+      <PetStage size={64} ref={ref} />
+    </StrictMode>,
+  );
+  const incoming = getVideoB();
+  // info currentTime 恒定不动（模拟卡死）
+  Object.defineProperty(incoming, 'currentTime', {
+    configurable: true,
+    get: () => 4,
+  });
+  act(() => {
+    ref.current?.play('idle', { onEnded });
+  });
+  act(() => {
+    jest.advanceTimersByTime(3500);
+  });
+  // info 缓冲复用成功、看门狗工作，卡死兜底触发一次
+  expect(onEnded).toHaveBeenCalledTimes(1);
 });
