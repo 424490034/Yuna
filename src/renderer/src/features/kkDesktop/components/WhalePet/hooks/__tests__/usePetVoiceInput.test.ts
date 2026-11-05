@@ -2,12 +2,29 @@
  * usePetVoiceInput.test.ts — 语音按钮显隐状态机测试
  * 规则：空闲隐藏；录音中/转写中恒显示；转写结束后保留 5s 再隐藏；权限失败保持隐藏。
  */
+/** 是否延迟转写（true 时由测试手动 resolve，用于验证并发会话守卫） */
+let mockDeferredTranscribe = false;
+
+/** 延迟转写的 resolver（hook 调用 transcribe 时装配） */
+let mockResolveTranscribe: ((value: { data: { text: string } }) => void) | null = null;
+
 jest.mock('../../../../../../apis/ai/petDesktop', () => ({
   usePetVoiceStatus: () => [
     { data: { stt: { ok: true } } },
     jest.fn().mockResolvedValue(undefined),
   ],
-  usePetSttTranscribe: () => [{}, jest.fn().mockResolvedValue({ data: { text: 'hello' } })],
+  usePetSttTranscribe: () => [
+    {},
+    jest.fn(() => {
+      // info 需要控制转写完成时机时返回挂起 Promise
+      if (mockDeferredTranscribe) {
+        return new Promise<{ data: { text: string } }>((resolve) => {
+          mockResolveTranscribe = resolve;
+        });
+      }
+      return Promise.resolve({ data: { text: 'hello' } });
+    }),
+  ],
 }));
 
 import { act, renderHook } from '@testing-library/react';
@@ -96,6 +113,8 @@ const flushTranscribe = async (): Promise<void> => {
 beforeEach(() => {
   jest.useFakeTimers();
   MediaRecorderStub.emitData = true;
+  mockDeferredTranscribe = false;
+  mockResolveTranscribe = null;
   (globalThis as unknown as Record<string, unknown>).FileReader = FileReaderStub;
   (globalThis as unknown as Record<string, unknown>).MediaRecorder = MediaRecorderStub;
   (window as unknown as Record<string, unknown>).MediaRecorder = MediaRecorderStub;
@@ -157,6 +176,56 @@ it('麦克风权限失败时保持隐藏', async () => {
   });
   expect(result.current.recording).toBe(false);
   expect(result.current.micVisible).toBe(false);
+});
+
+it('保留期内重新开始录音则不会被隐藏', async () => {
+  installMicrophone(true);
+  const { result } = renderHook(() => usePetVoiceInput());
+  await act(async () => {
+    await result.current.startRecording();
+  });
+  act(() => {
+    result.current.stopAndTranscribe();
+  });
+  await flushTranscribe();
+  expect(result.current.micVisible).toBe(true);
+  // info 保留期内再次开始录音：应取消待执行的隐藏
+  await act(async () => {
+    await result.current.startRecording();
+  });
+  expect(result.current.recording).toBe(true);
+  act(() => {
+    jest.advanceTimersByTime(MIC_VISIBLE_DELAY_MS);
+  });
+  expect(result.current.micVisible).toBe(true);
+});
+
+it('旧转写结束时不会隐藏新录音的按钮', async () => {
+  installMicrophone(true);
+  mockDeferredTranscribe = true;
+  const { result } = renderHook(() => usePetVoiceInput());
+  await act(async () => {
+    await result.current.startRecording();
+  });
+  act(() => {
+    result.current.stopAndTranscribe();
+  });
+  expect(result.current.transcribing).toBe(true);
+  // info 转写未完成时开始新录音
+  await act(async () => {
+    await result.current.startRecording();
+  });
+  expect(result.current.recording).toBe(true);
+  // info 旧转写此刻才完成
+  await act(async () => {
+    mockResolveTranscribe?.({ data: { text: 'hello' } });
+    await Promise.resolve();
+  });
+  await flushTranscribe();
+  act(() => {
+    jest.advanceTimersByTime(MIC_VISIBLE_DELAY_MS);
+  });
+  expect(result.current.micVisible).toBe(true);
 });
 
 it('无音频数据时停止录音仍启动 5s 隐藏', async () => {
