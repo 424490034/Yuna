@@ -855,6 +855,7 @@ export enum NodeIPCServerUrl {
   SkillManagerToggle = '/skill-manager/toggle',
   SkillManagerRefreshHash = '/skill-manager/refresh-hash',
   SkillManagerSearch = '/skill-manager/search',
+  SkillManagerDetail = '/skill-manager/detail',
   // info 系统技能发现与导入
   SkillManagerDiscoverSystem = '/skill-manager/discover-system',
   SkillManagerImportSystem = '/skill-manager/import-system',
