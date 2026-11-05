@@ -1,5 +1,8 @@
-// info 本地语音模型 pipeline 加载与缓存
+﻿// info 本地语音模型 pipeline 加载与缓存
 // info 下载即加载：首次初始化触发权重下载，成功后实例驻留内存供推理线复用
+// info 下载走可续传 fetch：自动重试、断点续传，边车文件存于缓存目录 .resume
+
+import path from 'node:path'
 
 import type { AutomaticSpeechRecognitionPipeline, TextToAudioPipeline } from '@huggingface/transformers'
 
@@ -9,7 +12,8 @@ import {
   type LocalSttTier,
   type LocalTtsModelId,
 } from '../../../../shared/ide/localVoiceModels'
-import { resolveHfRemoteHost } from './localModelSettings'
+import { currentModelSource, mirrorUrlCandidates } from './modelSource'
+import { clearResumeParts, createResumableFetch } from './resilientDownload'
 
 // info transformers 进度事件结构
 interface TransformersProgress {
@@ -67,7 +71,12 @@ function createProgressReporter(onProgress: VoiceProgressHandler): (info: Transf
   }
 }
 
-// info 配置 transformers 运行环境（缓存目录与下载源）
+// info 语音模型续传边车目录
+function resumePartDir(cacheDir: string): string {
+  return path.join(cacheDir, '.resume')
+}
+
+// info 配置 transformers 运行环境（缓存目录、下载源与可续传 fetch）
 async function prepareEnv(cacheDir: string, mirror: string): Promise<{
   pipeline: typeof import('@huggingface/transformers').pipeline
   AutoModel: typeof import('@huggingface/transformers').AutoModel
@@ -76,7 +85,9 @@ async function prepareEnv(cacheDir: string, mirror: string): Promise<{
   const { env } = transformers
   env.allowRemoteModels = true
   env.cacheDir = cacheDir
-  env.remoteHost = mirror || resolveHfRemoteHost()
+  env.remoteHost = mirror
+  // info 可续传 fetch：自动重试 + Range 断点续传 + 镜像候选切换（HF/ModelScope/自定义镜像互备）
+  env.fetch = createResumableFetch({ partDir: resumePartDir(cacheDir), mirrorUrls: mirrorUrlCandidates })
   return { pipeline: transformers.pipeline, AutoModel: transformers.AutoModel }
 }
 
@@ -88,14 +99,15 @@ export async function loadSttPipeline(params: {
   signal: AbortSignal
 }): Promise<AutomaticSpeechRecognitionPipeline> {
   const spec = LOCAL_STT_MODELS[params.tier]
-  const key = pipelineKey('stt', params.tier, resolveHfRemoteHost())
+  const host = currentModelSource().remoteHost
+  const key = pipelineKey('stt', params.tier, host)
   const cached = pipelines.get(key)
   if (cached) return cached as AutomaticSpeechRecognitionPipeline
   const pending = inflight.get(key)
   if (pending) return (await pending) as AutomaticSpeechRecognitionPipeline
 
   const task = (async () => {
-    const { pipeline } = await prepareEnv(params.cacheDir, resolveHfRemoteHost())
+    const { pipeline } = await prepareEnv(params.cacheDir, host)
     const report = createProgressReporter(params.progress)
     const pipe = await pipeline('automatic-speech-recognition', spec.repo, {
       dtype: spec.dtype,
@@ -127,14 +139,15 @@ export async function loadTtsPipeline(params: {
   signal: AbortSignal
 }): Promise<TextToAudioPipeline> {
   const spec = LOCAL_TTS_MODELS[params.id]
-  const key = pipelineKey('tts', params.id, resolveHfRemoteHost())
+  const host = currentModelSource().remoteHost
+  const key = pipelineKey('tts', params.id, host)
   const cached = pipelines.get(key)
   if (cached) return cached as TextToAudioPipeline
   const pending = inflight.get(key)
   if (pending) return (await pending) as TextToAudioPipeline
 
   const task = (async () => {
-    const { pipeline, AutoModel } = await prepareEnv(params.cacheDir, resolveHfRemoteHost())
+    const { pipeline, AutoModel } = await prepareEnv(params.cacheDir, host)
     const report = createProgressReporter(params.progress)
     const progressCallback = (info: TransformersProgress): void => {
       if (params.signal.aborted) throw new Error('download cancelled')
@@ -169,14 +182,14 @@ export async function loadTtsPipeline(params: {
 
 // info 读取已缓存的 STT pipeline
 export function peekSttPipeline(tier: LocalSttTier): AutomaticSpeechRecognitionPipeline | undefined {
-  return pipelines.get(pipelineKey('stt', tier, resolveHfRemoteHost())) as
+  return pipelines.get(pipelineKey('stt', tier, currentModelSource().remoteHost)) as
     | AutomaticSpeechRecognitionPipeline
     | undefined
 }
 
 // info 读取已缓存的 TTS pipeline
 export function peekTtsPipeline(id: LocalTtsModelId): TextToAudioPipeline | undefined {
-  return pipelines.get(pipelineKey('tts', id, resolveHfRemoteHost())) as TextToAudioPipeline | undefined
+  return pipelines.get(pipelineKey('tts', id, currentModelSource().remoteHost)) as TextToAudioPipeline | undefined
 }
 
 // info 卸载并清理 pipeline 缓存
@@ -191,4 +204,9 @@ export async function disposeVoicePipelines(kind?: 'stt' | 'tts'): Promise<void>
       // info 释放失败不阻断删除流程
     }
   }
+}
+
+// info 清理语音模型续传边车目录
+export async function clearVoiceResumeParts(modelsDir: string): Promise<void> {
+  await clearResumeParts(path.join(modelsDir, '.resume'))
 }

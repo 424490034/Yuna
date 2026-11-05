@@ -1,15 +1,12 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web'
-
 
 import { extract } from 'tar'
 import { ONNXRUNTIME_LEAVES, ONNXRUNTIME_NODE_VERSION, ONNXRUNTIME_TARBALL_SHA256 } from './localModelCatalog'
 import { aiLogger } from '../../logger'
-import { downloadFetch } from './downloadFetch'
+import { downloadToFile } from './resilientDownload'
 import { ONNXRUNTIME_DIR } from './localModelPaths'
 
 // 日志上下文
@@ -119,56 +116,33 @@ class OnnxRuntimeBinaryService {
       await this.verifyTarball(tarballPath)
       await this.extractLeaf(tarballPath, extractDir, lf)
       await this.installLeaf(extractDir, lf)
+    } catch (error) {
+      // info sha 校验失败或解压异常时删除损坏 tarball，避免下次复用坏数据
+      await fs.promises.rm(tarballPath, { force: true })
+      throw error
     } finally {
       await fs.promises.rm(tmpDir, { recursive: true, force: true })
     }
   }
 
-  // 下载 tarball，按镜像顺序重试
+  // 下载 tarball，按镜像顺序重试并支持断点续传
   private async downloadTarball(
     dest: string,
     signal: AbortSignal,
     onProgress?: (fraction: number) => void,
   ): Promise<void> {
     const urls = await tarballUrlOrder()
-    let lastError: unknown
-    for (const url of urls) {
-      try {
-        await this.downloadTarballFrom(url, dest, signal, onProgress)
-        return
-      } catch (error) {
-        if (signal.aborted) throw error
-        lastError = error
-        log('onnxruntime-node tarball mirror failed, trying next', { url, error: String(error) })
-      }
-    }
-    throw lastError instanceof Error ? lastError : new Error('failed to download onnxruntime-node tarball')
-  }
-
-  // 从单个镜像源流式下载 tarball
-  private async downloadTarballFrom(
-    url: string,
-    dest: string,
-    signal: AbortSignal,
-    onProgress?: (fraction: number) => void,
-  ): Promise<void> {
-    // 使用 electron 的 net.fetch 或 fallback 到 node fetch
-    const response = await downloadFetch(url, { signal })
-    if (!response.ok || !response.body) throw new Error(`HTTP ${response.status} for ${url}`)
-
-    const total = Number(response.headers.get('content-length')) || 0
-    let received = 0
-    const counter = new Transform({
-      transform(chunk: Buffer, _encoding, callback) {
-        received += chunk.length
-        if (total > 0) onProgress?.(received / total)
-        callback(null, chunk)
+    await downloadToFile({
+      urls,
+      dest,
+      signal,
+      onProgress: (progress) => onProgress?.(progress.total ? progress.loaded / progress.total : 0),
+      onAttempt: ({ url, attempt, error }) => {
+        if (error) {
+          log('onnxruntime-node tarball attempt failed', { url, attempt, error: String(error) })
+        }
       },
     })
-
-    const webStream = response.body as unknown as NodeWebReadableStream<Uint8Array>
-    await pipeline(Readable.fromWeb(webStream), counter, fs.createWriteStream(dest), { signal })
-    onProgress?.(1)
   }
 
   // 校验 tarball sha256

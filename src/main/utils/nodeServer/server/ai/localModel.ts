@@ -13,6 +13,7 @@ import {
 import {
   isLocalModelKind,
   type LocalModelDownloadService,
+  type LocalModelDownloadProgress,
   type LocalModelKind,
   type LocalModelStatus as LocalModelState,
 } from '../../../aiRuntime/inference/LocalModelDownloadService'
@@ -36,10 +37,16 @@ interface LocalModelSettingsRequest {
   requestBody: { body: { hfMirror?: unknown } }
 }
 
-// info 状态响应
+// info 状态响应（含最近一次进度详情）
 interface LocalModelSnapshot {
   status: LocalModelState
   progress: number
+  loaded?: number
+  total?: number
+  bytesPerSecond?: number
+  etaSeconds?: number
+  mirror?: string
+  attempt?: number
 }
 
 // info 校验并解析 kind，未知 kind 依旧拒绝
@@ -72,9 +79,19 @@ function resolveService(body: LocalModelBody): LocalModelDownloadService {
   }
 }
 
-// info 生成当前服务快照
+// info 生成当前服务快照（进度详情取最近一次负载）
 function snapshot(service: LocalModelDownloadService): LocalModelSnapshot {
-  return { status: service.getStatus(), progress: service.getProgress() }
+  const info: LocalModelDownloadProgress | null = service.getProgressInfo()
+  return {
+    status: service.getStatus(),
+    progress: service.getProgress(),
+    loaded: info?.loaded,
+    total: info?.total,
+    bytesPerSecond: info?.bytesPerSecond,
+    etaSeconds: info?.etaSeconds,
+    mirror: info?.mirror,
+    attempt: info?.attempt,
+  }
 }
 
 // info 仅 embedding / ocr 依赖共享 onnxruntime

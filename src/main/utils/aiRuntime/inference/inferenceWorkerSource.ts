@@ -1,4 +1,5 @@
 import { l2normalize } from './pooling'
+import { workerResumableFetchFactory } from './resilientDownload'
 import { inferenceWorkerProxySource } from './inferenceWorkerProxy'
 
 // 推理 Worker 源码
@@ -7,12 +8,20 @@ import { inferenceWorkerProxySource } from './inferenceWorkerProxy'
 export const inferenceWorkerSource = `
 const { parentPort } = require('node:worker_threads')
 
+// info esbuild keepNames 辅助垫片：工厂 toString 产物含 __name 调用，eval 环境需先定义
+if (typeof globalThis.__name !== 'function') {
+  globalThis.__name = (fn) => fn
+}
+
 let cacheDir = null
 let appPath = null
 let transformers = null
 let ppu = null
+let resumableFetch = null
 const pipelines = new Map()
 const paddleServices = new Map()
+
+const createWorkerResumableFetch = ${workerResumableFetchFactory.toString()}
 
 ${inferenceWorkerProxySource}
 
@@ -49,7 +58,12 @@ function getPipeline(id, repo, dtype, source, withProgress) {
     promise = (async () => {
       const { pipeline, env } = getTransformers()
       env.allowRemoteModels = true
-      if (cacheDir) env.cacheDir = cacheDir
+      if (cacheDir) {
+        env.cacheDir = cacheDir
+        // info 可续传 fetch：自动重试 + Range 断点续传，边车存于缓存目录 .resume
+        if (!resumableFetch) resumableFetch = createWorkerResumableFetch()
+        env.fetch = resumableFetch(require('node:path').join(cacheDir, '.resume'))
+      }
       env.remoteHost = source.remoteHost
       env.remotePathTemplate = source.remotePathTemplate
       const options = { dtype, device: 'cpu', revision: source.revision }

@@ -1,17 +1,13 @@
 import fs from 'node:fs'
-import { Readable, Transform } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
-import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web'
 
 import { LOCAL_MODELS, type RemoteModelFile } from './localModelCatalog'
-import { modelSourceOrder, resolveModelFileUrl } from './modelSource'
+import { modelFileUrls } from './modelSource'
 import { isLocalPaddleocrModelDownloaded, ocrModelDir, ocrModelPaths } from './ocrModelPaths'
 import { LocalModelDownloadService } from './LocalModelDownloadService'
 import { onnxRuntimeBinaryService } from './OnnxRuntimeBinaryService'
-import { downloadFetch } from './downloadFetch'
+import { downloadToFile } from './resilientDownload'
 import { aiLogger } from '../../logger'
 import { parse } from 'yaml'
-import { isInChina } from './regionUtils'
 
 // 解析 inference.yml 提取字符字典
 function dictTextFromInferenceYml(yml: string): string {
@@ -66,7 +62,6 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
 
     // 第三阶段：下载并解析字典文件
     await this.downloadDictionary(paths.charactersDictionary, signal)
-
     // 下载完成后提升为默认处理器
     await this.promoteToDefault()
   }
@@ -86,92 +81,52 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
     return { removed: true }
   }
 
-  // 下载单个权重文件，支持镜像回退
+  // 下载单个权重文件（镜像回退 + 自动重试 + 断点续传）
   private async downloadFile(
     file: RemoteModelFile,
     dest: string,
     signal: AbortSignal,
     onProgress: (fraction: number) => void,
   ): Promise<void> {
-    const inChina = isInChina()
-    const urls = modelSourceOrder(inChina).map((id) => resolveModelFileUrl(id, file.repo, file.remoteFile))
-    let lastError: unknown
-    for (const url of urls) {
-      try {
-        await this.fetchToFile(url, dest, file.minBytes, signal, onProgress)
-        return
-      } catch (error) {
-        if (signal.aborted) throw error
-        lastError = error
-        aiLogger.warn(`mirror failed for ${file.fileName}, trying next`, { url, error: String(error) })
-      }
-    }
-    throw lastError instanceof Error ? lastError : new Error(`failed to download ${file.fileName}`)
-  }
-
-  // 下载 inference.yml 并解析字典
-  private async downloadDictionary(dest: string, signal: AbortSignal): Promise<void> {
-    const { repo, sourceFile, minBytes } = LOCAL_MODELS.ocr.dictionary
-    const inChina = Intl.DateTimeFormat().resolvedOptions().timeZone === 'Asia/Shanghai'
-    const urls = modelSourceOrder(inChina).map((id) => resolveModelFileUrl(id, repo, sourceFile))
-    let lastError: unknown
-    for (const url of urls) {
-      try {
-        const response = await downloadFetch(url, { signal })
-        if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`)
-        const yml = await response.text()
-        const bytes = Buffer.byteLength(yml, 'utf8')
-        if (bytes < minBytes) throw new Error(`dictionary source from ${url} too small (${bytes} bytes)`)
-        const dictText = dictTextFromInferenceYml(yml)
-        const tmp = `${dest}.tmp`
-        await fs.promises.writeFile(tmp, dictText)
-        await fs.promises.rename(tmp, dest)
-        return
-      } catch (error) {
-        if (signal.aborted) throw error
-        lastError = error
-        aiLogger.warn('dictionary mirror failed, trying next', { url, error: String(error) })
-      }
-    }
-    throw lastError instanceof Error ? lastError : new Error('failed to download OCR dictionary')
-  }
-
-  // 流式下载文件到磁盘
-  private async fetchToFile(
-    url: string,
-    dest: string,
-    minBytes: number,
-    signal: AbortSignal,
-    onProgress: (fraction: number) => void,
-  ): Promise<void> {
-    const response = await downloadFetch(url, { signal })
-    if (!response.ok || !response.body) throw new Error(`HTTP ${response.status} for ${url}`)
-
-    const total = Number(response.headers.get('content-length')) || 0
-    const tmp = `${dest}.tmp`
-    let received = 0
-    const counter = new Transform({
-      transform(chunk: Buffer, _encoding, callback) {
-        received += chunk.length
-        if (total > 0) onProgress(received / total)
-        callback(null, chunk)
+    const urls = modelFileUrls(file.repo, file.remoteFile)
+    await downloadToFile({
+      urls,
+      dest,
+      signal,
+      minBytes: file.minBytes,
+      onProgress: (progress) => onProgress(progress.total ? progress.loaded / progress.total : 0),
+      onAttempt: ({ url, attempt, error }) => {
+        if (error) {
+          aiLogger.warn(`ocr weight attempt failed, retrying`, { file: file.fileName, url, attempt, error: String(error) })
+        }
       },
     })
+  }
 
+  // 下载 inference.yml 并解析字典（镜像回退 + 自动重试）
+  private async downloadDictionary(dest: string, signal: AbortSignal): Promise<void> {
+    const { repo, sourceFile, minBytes } = LOCAL_MODELS.ocr.dictionary
+    const tmp = `${dest}.download`
+    const urls = modelFileUrls(repo, sourceFile)
     try {
-      const webStream = response.body as unknown as NodeWebReadableStream<Uint8Array>
-      await pipeline(Readable.fromWeb(webStream), counter, fs.createWriteStream(tmp), { signal })
-    } catch (error) {
+      await downloadToFile({
+        urls,
+        dest: tmp,
+        signal,
+        minBytes,
+        onAttempt: ({ url, attempt, error }) => {
+          if (error) {
+            aiLogger.warn('ocr dictionary attempt failed, retrying', { url, attempt, error: String(error) })
+          }
+        },
+      })
+      const yml = await fs.promises.readFile(tmp, 'utf8')
+      const dictText = dictTextFromInferenceYml(yml)
+      await fs.promises.writeFile(`${dest}.tmp`, dictText)
+      await fs.promises.rename(`${dest}.tmp`, dest)
+    } finally {
       await fs.promises.rm(tmp, { force: true })
-      throw error
     }
-
-    if (received < minBytes) {
-      await fs.promises.rm(tmp, { force: true })
-      throw new Error(`download from ${url} too small (${received} bytes)`)
-    }
-    await fs.promises.rename(tmp, dest)
-    onProgress(1)
   }
 
   // 提升为默认图片处理器
