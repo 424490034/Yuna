@@ -9,9 +9,11 @@ import { useI18n } from '../../i18n';
 import { MarketChips, MarketEmpty, MarketGrid, MarketGridCard, MarketGridSkeleton } from './market/MarketGridCard';
 import type { MarketChipOption } from './market/MarketGridCard';
 import { MarketFeaturedSection } from './market/MarketFeaturedSection';
+import { SkillDetailDrawer } from './market/SkillDetailDrawer';
+import { useMarketTranslateContext } from './market/marketTranslate';
 
 /** 市场技能条目（与宿主 MarketSkill 归一形状一致） */
-interface MarketSkillItem {
+export interface MarketSkillItem {
 	/** 唯一 slug（clawhub: slug；claude-plugins: id；skills.sh: owner/repo/skill） */
 	slug: string;
 	/** 展示名 */
@@ -80,6 +82,8 @@ const isValidIdentifier = (item: MarketSkillItem): boolean => {
 /** 市场视图组件 */
 export function SkillMarketView({ shell, installedSlugs, onInstalled, keyword }: Props) {
 	const { t } = useI18n();
+	// info 面板级翻译状态（列表译文映射）
+	const { translateItems } = useMarketTranslateContext();
 	// info 合并去重后的结果
 	const [results, setResults] = useState<MarketSkillItem[]>([]);
 	// info 搜索中状态
@@ -90,6 +94,8 @@ export function SkillMarketView({ shell, installedSlugs, onInstalled, keyword }:
 	const [installingId, setInstallingId] = useState<string | null>(null);
 	// info 筛选 chip 值（all / installed / 来源 id）
 	const [filter, setFilter] = useState('all');
+	// info 详情抽屉当前条目
+	const [detailItem, setDetailItem] = useState<MarketSkillItem | null>(null);
 	// info 已安装 slug 集合（小写比较）
 	const installedSet = useMemo(
 		() => new Set(installedSlugs.map((s) => s.toLowerCase())),
@@ -206,6 +212,15 @@ export function SkillMarketView({ shell, installedSlugs, onInstalled, keyword }:
 		return results.filter((item) => item.source === filter);
 	}, [results, filter, installedSet]);
 
+	// info 列表译文映射（名称/描述；miss 回原文）
+	const translatedTexts = useMemo(() => {
+		const items = filtered.flatMap((item) => [
+			{ key: `${item.source}:${item.installIdentifier}:name`, text: item.name },
+			{ key: `${item.source}:${item.installIdentifier}:desc`, text: item.description },
+		]);
+		return translateItems(items);
+	}, [filtered, translateItems]);
+
 	// info 空态文案：已安装筛选 / 搜索无结果 / 初始空态 三态区分
 	const emptyText = useMemo(() => {
 		if (filter === 'installed') {
@@ -231,20 +246,29 @@ export function SkillMarketView({ shell, installedSlugs, onInstalled, keyword }:
 							{filtered.map((item) => {
 								const installed = isInstalled(item);
 								const installing = installingId === item.installIdentifier;
+								const nameKey = `${item.source}:${item.installIdentifier}:name`;
+								const descKey = `${item.source}:${item.installIdentifier}:desc`;
+								const displayName = translatedTexts[nameKey] ?? item.name;
+								const displayDescription = translatedTexts[descKey] ?? item.description;
 								return (
 									<MarketGridCard
 										key={`${item.source}:${item.installIdentifier}`}
-										name={item.name}
-										description={item.description}
+										name={displayName}
+										description={displayDescription}
 										avatarText={item.name}
 										iconUrl={item.iconUrl}
 										badges={item.author ? [item.source, item.author] : [item.source]}
+										onClick={() => setDetailItem(item)}
 										action={
 											<button
 												type="button"
 												className={`ref-market-install-btn ${installed ? 'is-installed' : ''}`}
 												disabled={installed || installing}
-												onClick={() => void installSkill(item)}
+												onClick={(event) => {
+													// info 阻止卡片点击穿透，安装按钮独立生效
+													event.stopPropagation();
+													void installSkill(item);
+												}}
 											>
 												{installed
 													? t('agentSettings.skillsMarketInstalled')
@@ -262,6 +286,18 @@ export function SkillMarketView({ shell, installedSlugs, onInstalled, keyword }:
 					)}
 				</>
 			)}
+			<SkillDetailDrawer
+				open={detailItem !== null}
+				item={detailItem}
+				installed={detailItem ? isInstalled(detailItem) : false}
+				installing={detailItem ? installingId === detailItem.installIdentifier : false}
+				onInstall={() => {
+					if (detailItem) {
+						void installSkill(detailItem);
+					}
+				}}
+				onClose={() => setDetailItem(null)}
+			/>
 		</div>
 	);
 }
