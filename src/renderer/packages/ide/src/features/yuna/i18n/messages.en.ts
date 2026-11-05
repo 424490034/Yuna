@@ -4123,6 +4123,8 @@ export const messagesEn: Record<string, string> = {
   'settings.roleModels.judge.desc': 'A small model classifies whether the turn said it would act but stopped; a hit auto-continues. When unset, no text-based continuation judgment runs (idle / step-budget / unfinished to-dos still continue)',
   'settings.roleModels.vision.label': 'Vision fallback',
   'settings.roleModels.vision.desc': 'When the main model cannot read images, image turns temporarily switch to this multimodal model and auto-restore next turn; pick a vision-capable model',
+  'settings.roleModels.translate.label': 'Translation',
+  'settings.roleModels.translate.desc': 'Model used to translate marketplace skill details and list content',
   'scm.aiGenerate': 'AI generate commit message',
   'scm.aiGenerateMenu': 'Commit message generation options',
   'scm.aiGenerateAuto': 'Auto-generate commit content',

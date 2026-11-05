@@ -147,6 +147,8 @@ export type RoleModelSettings = {
 	judge?: string;
 	/** 视觉兜底 vision（主模型不支持图片时，含图轮临时切换到该多模态模型，下轮自动回归） */
 	vision?: string;
+	/** 市场技能内容翻译 */
+	translate?: string;
 };
 
 /** Bash 执行权限三档（与 Composer 下拉、设置页一致） */

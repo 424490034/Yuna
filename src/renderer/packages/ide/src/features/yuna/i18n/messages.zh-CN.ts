@@ -4017,6 +4017,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.roleModels.judge.desc': '小模型单轮判定模型是否「声称要做却停住」，命中即自动续跑；未配置则不进行文本续跑判定（空停/步数耗尽/未完成待办仍会续跑）',
   'settings.roleModels.vision.label': '视觉兜底',
   'settings.roleModels.vision.desc': '主模型不支持图片时，含图消息临时切换到该多模态模型处理，下轮自动回归；需选择支持图片的模型',
+  'settings.roleModels.translate.label': '翻译',
+  'settings.roleModels.translate.desc': '市场技能详情与列表内容翻译使用的模型',
   'scm.aiGenerate': 'AI 生成提交信息',
   'scm.aiGenerateMenu': '提交信息生成选项',
   'scm.aiGenerateAuto': '自动生成提交内容',
