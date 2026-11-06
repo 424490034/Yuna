@@ -15,6 +15,7 @@ import {
 	xdevDocsFor,
 	xdevEntries,
 	xdevListing,
+	xdevPromptListing,
 	XDEV_DOCS_TOTAL_BUDGET,
 	XdevState,
 } from './ideXdevCore';
@@ -44,6 +45,24 @@ describe('xd 设备核心', () => {
 		const extLine = listing.split('\n').find((line) => line.includes('ext_tool'));
 		expect(extLine).toBeDefined();
 		expect((extLine ?? '').length).toBeLessThan(260);
+	});
+
+	it('system 段清单：非 MCP 保留短摘要，MCP 按 server 分组', () => {
+		const mcpTools = new Map([
+			['read', makeXdevTool({ name: 'read' })],
+			['mcp__fs__read_file', makeXdevTool({ name: 'mcp__fs__read_file' })],
+			['mcp__fs__write_file', makeXdevTool({ name: 'mcp__fs__write_file' })],
+		]);
+		const state = makeState({
+			tools: mcpTools,
+			mountedNames: new Set(['read', 'mcp__fs__read_file', 'mcp__fs__write_file']),
+			builtInNames: new Set(['read']),
+		});
+		const listing = xdevPromptListing(state);
+		expect(listing).toContain('3 mounted tool devices');
+		expect(listing).toContain('- xd://read');
+		expect(listing).toContain('- mcp__fs__* — 2 tools');
+		expect(listing).not.toContain('xd://mcp__fs__read_file');
 	});
 
 	it('文档格式：标题 + Schema 代码块 + 执行指引', () => {

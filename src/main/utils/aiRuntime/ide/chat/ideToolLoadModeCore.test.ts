@@ -16,7 +16,8 @@ describe('工具分层核心', () => {
 	it('默认档位：名单内 essential，名单外 discoverable', () => {
 		expect(defaultLoadModeForToolName('read')).toBe('essential');
 		expect(defaultLoadModeForToolName('grep')).toBe('essential');
-		expect(defaultLoadModeForToolName('send_input')).toBe('essential');
+		expect(defaultLoadModeForToolName('TaskCreate')).toBe('essential');
+		expect(defaultLoadModeForToolName('send_input')).toBe('discoverable');
 		expect(defaultLoadModeForToolName('mcp__fs__read_file')).toBe('discoverable');
 		expect(defaultLoadModeForToolName('some_extension_tool')).toBe('discoverable');
 	});
@@ -27,12 +28,12 @@ describe('工具分层核心', () => {
 		expect(isMountableUnderXdev({ name: 'debug' })).toBe(true);
 	});
 
-	/** IDE 扩展面（bash/think）常驻顶层：bash 审批门挂点在顶层直调路径，think 为推理面 */
-	it('bash 与 think 为 essential 常驻顶层工具', () => {
+	/** IDE 扩展面（bash）常驻顶层：bash 审批门挂点在顶层直调路径 */
+	it('bash 常驻顶层，think 外移设备档', () => {
 		expect(defaultLoadModeForToolName('bash')).toBe('essential');
-		expect(defaultLoadModeForToolName('think')).toBe('essential');
+		expect(defaultLoadModeForToolName('think')).toBe('discoverable');
 		expect(isMountableUnderXdev({ name: 'bash' })).toBe(false);
-		expect(isMountableUnderXdev({ name: 'think' })).toBe(false);
+		expect(isMountableUnderXdev({ name: 'think' })).toBe(true);
 	});
 
 	it('显式声明 loadMode 覆盖名单兜底', () => {
@@ -99,18 +100,35 @@ describe('工具档位表（分层灰度·检索面回迁顶层）', () => {
 		expect(defaultLoadModeForToolName('debug', 'essential')).toBe('essential');
 	});
 
-	/** 检索面回迁锁定：grep/find/glob/ast_grep/lsp 常驻顶层，藏进设备会让模型退化为全树扫描 */
-	it('检索面（find/ast_grep/lsp）锁定为 essential 顶层', () => {
-		for (const name of ['grep', 'find', 'glob', 'ast_grep', 'lsp']) {
+	/** 核心检索面常驻：glob/find/grep 保留顶层；代码智能按需发现 */
+	it('核心检索面锁定为 essential，代码智能外移', () => {
+		for (const name of ['grep', 'find', 'glob']) {
 			expect(name in ESSENTIAL_TOOL_NAMES).toBe(true);
 			expect(name in DISCOVERABLE_TOOL_NAMES).toBe(false);
 			expect(defaultLoadModeForToolName(name)).toBe('essential');
 		}
+		for (const name of ['ast_grep', 'lsp']) {
+			expect(name in DISCOVERABLE_TOOL_NAMES).toBe(true);
+			expect(name in ESSENTIAL_TOOL_NAMES).toBe(false);
+			expect(defaultLoadModeForToolName(name)).toBe('discoverable');
+			expect(isMountableUnderXdev({ name })).toBe(true);
+		}
 	});
 
 	/** 剩余外移锁定：档表登记 + essential 名单移除（漏登记即回落 essential 破坏挂载） */
-	it('剩余低频面锁定为 discoverable', () => {
-		for (const name of ['debug', 'lsp_diagnostics', 'memory_read']) {
+	it('低频控制面锁定为 discoverable', () => {
+		for (const name of [
+			'debug',
+			'lsp_diagnostics',
+			'memory_read',
+			'TaskGet',
+			'send_input',
+			'resume_agent',
+			'close_agent',
+			'service',
+			'terminal',
+			'think',
+		]) {
 			expect(name in DISCOVERABLE_TOOL_NAMES).toBe(true);
 			expect(name in ESSENTIAL_TOOL_NAMES).toBe(false);
 			expect(defaultLoadModeForToolName(name)).toBe('discoverable');

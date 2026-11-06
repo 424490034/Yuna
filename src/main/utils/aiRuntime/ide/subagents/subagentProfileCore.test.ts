@@ -6,7 +6,7 @@ import {
   normalizeSubagent,
   mergeDefinitionSources,
   filterEnabledDefinitions,
-  buildSubagentsSystemAppend,
+  buildSubagentsToolCatalog,
   matchSubagentByType,
   type RuntimeSubagentDefinition,
 } from './subagentProfileCore';
@@ -156,62 +156,30 @@ describe('filterEnabledDefinitions', () => {
   });
 });
 
-describe('buildSubagentsSystemAppend', () => {
+describe('buildSubagentsToolCatalog', () => {
   it('空池返回空串', () => {
-    expect(buildSubagentsSystemAppend([])).toBe('');
+    expect(buildSubagentsToolCatalog([])).toBe('');
   });
 
-  it('仅渲染 enabled 项且包含 memoryScope 行', () => {
+  it('omp 同款目录只保留名称与单行描述，不注入 origin/memoryScope', () => {
     const pool = [
-      makeDef({ name: 'explorer', description: '只读探索', memoryScope: 'project' }),
+      makeDef({ name: 'explorer', description: '只读探索', memoryScope: 'project', origin: 'disk' }),
       makeDef({ name: 'disabled-one', enabled: false }),
     ];
-    const block = buildSubagentsSystemAppend(pool);
-    expect(block).toContain('#### Subagents');
-    expect(block).toContain('explorer');
-    expect(block).toContain('只读探索');
-    expect(block).toContain('project');
-    expect(block).toContain('TaskCreate');
-    expect(block).not.toContain('disabled-one');
+    const catalog = buildSubagentsToolCatalog(pool);
+    expect(catalog).toContain('# Available Agents');
+    expect(catalog).toContain('- `explorer`: 只读探索');
+    expect(catalog).not.toContain('memoryScope');
+    expect(catalog).not.toContain('磁盘');
+    expect(catalog).not.toContain('disabled-one');
   });
 
-  it('工作指令渲染正文（限额内完整保留多行）', () => {
-    const pool = [
-      makeDef({ name: 'writer', instructions: '第一行指令\n第二行指令\n第三行指令' }),
-    ];
-    const block = buildSubagentsSystemAppend(pool);
-    expect(block).toContain('工作指令：');
-    expect(block).toContain('第一行指令\n第二行指令\n第三行指令');
-  });
-
-  it('超长 instructions 截断并附 read_file 引导（防前缀膨胀）', () => {
-    const pool = [
-      makeDef({ name: 'huge', instructions: '长'.repeat(5_000) }),
-    ];
-    const block = buildSubagentsSystemAppend(pool);
-    expect(block).toContain('instructions truncated');
-    expect(block.length).toBeLessThan(3_000);
-  });
-
-  it('块总字节预算兜底：超预算条目仅渲染条目头', () => {
-    const pool = Array.from({ length: 30 }, (_, i) =>
-      makeDef({
-        name: `agent-${i}`,
-        instructions: '指令'.repeat(1_200),
-        origin: 'disk',
-      }),
-    );
-    const block = buildSubagentsSystemAppend(pool);
-    expect(Buffer.byteLength(block, 'utf8')).toBeLessThan(40_000);
-    // info 全部条目头可见（委派能力不丢失）
-    expect(block).toContain('agent-0');
-    expect(block).toContain('agent-29');
-  });
-
-  it('指令缺省时仅渲染条目头', () => {
-    const block = buildSubagentsSystemAppend([makeDef({ name: 'bare', instructions: '' })]);
-    expect(block).toContain('bare');
-    expect(block).not.toContain('工作指令：');
+  it('长描述按工具目录上限截断', () => {
+    const catalog = buildSubagentsToolCatalog([
+      makeDef({ name: 'long-desc', description: '长'.repeat(300) }),
+    ]);
+    expect(catalog).toContain('long-desc');
+    expect(catalog.length).toBeLessThan(300);
   });
 });
 

@@ -140,56 +140,54 @@ export function filterEnabledDefinitions(
   return pool.filter((d) => d.enabled);
 }
 
-/** 注入块内单个子代理 instructions 字符上限（超限截断 + read_file 引导；防大规模子代理池注入撑爆首问） */
-const SUBAGENT_INSTRUCTIONS_MAX_CHARS = 2_000;
+/** Subagents 注入块总字节预算（超预算后不再追加条目，防大规模子代理池撑爆首问前缀） */
+const SUBAGENTS_BLOCK_MAX_BYTES = 8_000;
 
-/** Subagents 注入块总字节预算（超出后剩余条目仅渲染条目头不渲染正文） */
-const SUBAGENTS_BLOCK_MAX_BYTES = 24_000;
+/** Subagents 注入条目上限（目录级护栏，超出按名称截断） */
+const SUBAGENTS_INDEX_MAX_ITEMS = 80;
 
-/** 截断单个子代理 instructions 并附按需读取引导 */
-function truncateInstructions(instructions: string): string {
-  if (instructions.length <= SUBAGENT_INSTRUCTIONS_MAX_CHARS) {
-    return instructions;
-  }
-  return (
-    instructions.slice(0, SUBAGENT_INSTRUCTIONS_MAX_CHARS) +
-    '\n… (instructions truncated; read the agent definition file for the full text if needed)'
-  );
+/** 工具描述中的子代理描述上限（与 omp Available Agents 同口径：名称 + 单行描述） */
+const SUBAGENTS_TOOL_DESCRIPTION_CAP = 120;
+
+/** 单行折叠文本（frontmatter description 可能含换行/制表符） */
+function singleLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 /**
- * 渲染 `#### Subagents` 系统提示区块（仅 enabled 项；空池返回空串不注入）
- * 每项条目头（name/description/memoryScope）+ 截断后的工作指令正文；
- * 块总字节预算兜底：超预算后剩余条目仅渲染条目头（防大规模子代理池撑爆首问前缀）
+ * 渲染 TaskCreate 工具描述中的 Available Agents 段（omp 同款：清单随工具 schema，不占 system 静态主体）。
+ * 仅保留 name + 单行描述；origin/memoryScope 不进入选择面，避免固定前缀膨胀。
+ * @param pool 子代理定义池
+ * @returns 工具描述追加段；空池返回空串
  */
-export function buildSubagentsSystemAppend(pool: RuntimeSubagentDefinition[]): string {
+export function buildSubagentsToolCatalog(pool: RuntimeSubagentDefinition[]): string {
   const enabled = filterEnabledDefinitions(pool);
   if (enabled.length === 0) {
     return '';
   }
-  const header =
-    '#### Subagents\n\n' +
-    '以下为已配置的子代理。需要委派独立任务时，调用 TaskCreate 并传入 subagentType=<name> 与 prompt（任务目标与必要上下文）；\n' +
-    '子代理在后台执行，完成后结果会自动回填，可用 TaskList / TaskOutput 查询。';
-  let used = Buffer.byteLength(header, 'utf8');
-  const items: string[] = [];
+  let used = 0;
+  const lines: string[] = [];
+  let omitted = 0;
   for (const d of enabled) {
-    // info 条目头：来源 + 描述 + 记忆作用域
-    const head =
-      `- **${d.name}**（${d.origin === 'disk' ? '磁盘' : d.origin === 'user' ? '用户级' : '项目级'}）：${d.description || '（无描述）'}｜记忆作用域: ${d.memoryScope}`;
-    // info 工作指令截断渲染（超限附 read_file 引导）；块超预算后仅条目头
-    const body = d.instructions.trim() ? `\n工作指令：\n${truncateInstructions(d.instructions)}` : '';
-    const cost = Buffer.byteLength(head + body, 'utf8');
-    if (used + cost > SUBAGENTS_BLOCK_MAX_BYTES && items.length > 0 && body) {
-      items.push(head);
-      used += Buffer.byteLength(head, 'utf8');
+    if (lines.length >= SUBAGENTS_INDEX_MAX_ITEMS) {
+      omitted += 1;
       continue;
     }
-    items.push(`${head}${body}`);
+    const description = singleLine(d.description ?? '').slice(0, SUBAGENTS_TOOL_DESCRIPTION_CAP);
+    const line = `- \`${d.name}\`${description ? `: ${description}` : ''}`;
+    const cost = Buffer.byteLength(line, 'utf8') + 1;
+    if (used + cost > SUBAGENTS_BLOCK_MAX_BYTES) {
+      omitted += 1;
+      continue;
+    }
+    lines.push(line);
     used += cost;
   }
-  // info 条目独立成段（空行分隔），防多行指令与相邻条目粘连
-  return [header, ...items].join('\n\n');
+  if (lines.length === 0) {
+    return '';
+  }
+  const tail = omitted > 0 ? `\n…（其余 ${omitted} 个子代理省略，可按名称直接传入 subagentType）` : '';
+  return `# Available Agents\n\n${lines.join('\n')}${tail}`;
 }
 
 /**

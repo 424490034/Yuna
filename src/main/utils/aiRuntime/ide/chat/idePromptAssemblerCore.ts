@@ -24,8 +24,17 @@ export interface IdePromptCapabilityDescriptor {
 
 /** 顶层节门控：节标题 → 是否包含（未列出的节恒保留） */
 const SECTION_GATE: Record<string, (d: IdePromptCapabilityDescriptor) => boolean> = {
-  Exploration: (d) => ['grep', 'glob', 'read'].every((name) => d.toolNames.has(name)),
+  Exploration: (d) => d.toolNames.has('read') && (d.toolNames.has('grep') || d.toolNames.has('glob')),
   Delegation: (d) => d.toolNames.has('TaskCreate'),
+  'Command Channels': (d) =>
+    ['run_command', 'bash', 'terminal', 'service'].some((name) => d.toolNames.has(name)),
+  AST: (d) => ['ast_grep', 'ast_edit'].some((name) => d.toolNames.has(name)),
+};
+
+/** Tool Policy 子节门控：子节标题 → 是否包含 */
+const SUBSECTION_GATE: Record<string, (d: IdePromptCapabilityDescriptor) => boolean> = {
+  'Search routing': (d) =>
+    ['grep', 'glob', 'find', 'lsp', 'ast_grep'].some((name) => d.toolNames.has(name)),
 };
 
 /** Specialized Tools 子节内可门控的已知工具（bullet 中以反引号引用） */
@@ -35,11 +44,32 @@ const GATED_TOOL_TOKENS = [
   'edit',
   'grep',
   'glob',
+  'find',
   'lsp',
   'lsp_diagnostics',
+  'ast_grep',
   'bash',
   'run_command',
   'debug',
+  'terminal',
+  'service',
+  'cancel',
+  'wait',
+  'TaskCreate',
+  'TaskList',
+  'TaskGet',
+  'TaskOutput',
+  'TaskStop',
+  'send_input',
+  'resume_agent',
+  'close_agent',
+  'TodoWrite',
+  'list_dir',
+  'browser',
+  'computer',
+  'playwright',
+  'read_mcp_resource',
+  'tool_search',
 ] as const;
 
 /** 描述符构建入参 */
@@ -52,6 +82,27 @@ export interface IdePromptDescriptorArgs {
   mode: string;
   /** 模型族（可选，本期不启用） */
   modelFamily?: string;
+  /** 本轮实际可用工具名（提供时按真实工具集门控，替代静态超集） */
+  toolNames?: readonly string[];
+}
+
+/** 工具名别名归一：legacy 与 native 名映射到同一能力名 */
+const TOOL_NAME_ALIASES: Record<string, string> = {
+  read_file: 'read',
+  write_file: 'write',
+  edit_file: 'edit',
+  web__search: 'web_search',
+  web__fetch: 'web_fetch',
+};
+
+/**
+ * 归一工具名
+ * @param name 原始工具名
+ * @returns 能力名
+ */
+function canonicalToolName(name: string): string {
+  const normalized = name.trim();
+  return TOOL_NAME_ALIASES[normalized] ?? normalized;
 }
 
 /** 提示词装配选项（全部可选；缺省不追加任何段落，行为零变化） */
@@ -65,25 +116,30 @@ export interface IdePromptAssemblyOptions {
  * @param args 运行时可得的模式/工作区事实
  */
 export function buildIdePromptDescriptor(args: IdePromptDescriptorArgs): IdePromptCapabilityDescriptor {
-  const toolNames = new Set<string>([
-    'TaskCreate',
-    'TodoWrite',
-    'request_user_input',
-    'lsp',
-    'lsp_diagnostics',
-    'run_command',
-    'web__search',
-    'web__fetch',
-    'list_dir',
-    'memory_read',
-  ]);
-  // info 文件类工具两模式均可用（legacy 与 native 能力等价，映射到同一规范名）
-  if (args.hasWorkspace) {
-    ['read', 'write', 'edit', 'grep', 'find', 'glob'].forEach((name) => toolNames.add(name));
-  }
-  // info native 模式额外提供 bash/ast_grep/debug（DAP 调试随原生工具模式暴露）
-  if (args.nativeToolMode && args.hasWorkspace) {
-    ['bash', 'ast_grep', 'debug'].forEach((name) => toolNames.add(name));
+  // info 提供真实工具集时按实际能力门控；缺省保留静态超集以兼容未接线的调用方
+  const toolNames = args.toolNames
+    ? new Set(args.toolNames.map(canonicalToolName).filter((name) => name.length > 0))
+    : new Set<string>([
+        'TaskCreate',
+        'TodoWrite',
+        'request_user_input',
+        'lsp',
+        'lsp_diagnostics',
+        'run_command',
+        'web__search',
+        'web__fetch',
+        'list_dir',
+        'memory_read',
+      ]);
+  if (!args.toolNames) {
+    // info 文件类工具两模式均可用（legacy 与 native 能力等价，映射到同一规范名）
+    if (args.hasWorkspace) {
+      ['read', 'write', 'edit', 'grep', 'find', 'glob'].forEach((name) => toolNames.add(name));
+    }
+    // info native 模式额外提供 bash/ast_grep/debug（DAP 调试随原生工具模式暴露）
+    if (args.nativeToolMode && args.hasWorkspace) {
+      ['bash', 'ast_grep', 'debug'].forEach((name) => toolNames.add(name));
+    }
   }
   return {
     hasWorkspace: args.hasWorkspace,
@@ -118,28 +174,28 @@ function splitTopLevelSections(text: string): Array<{ title: string; body: strin
   return sections.filter((section) => section.body.trim().length > 0);
 }
 
-/** Specialized Tools 子节 bullet 逐项门控：引用到的已知工具均需可用才保留；未引用已知工具者保留 */
-function filterSpecializedToolBullets(body: string, descriptor: IdePromptCapabilityDescriptor): string {
+/**
+ * Tool Policy 子节门控：按 `## ` 拆分，过滤不可用能力对应的子节；
+ * Specialized Tools 子节继续逐项过滤工具 bullet。
+ * @param body Tool Policy 节正文
+ * @param descriptor 能力描述符
+ * @returns 门控后的节正文
+ */
+function filterToolPolicySubsections(body: string, descriptor: IdePromptCapabilityDescriptor): string {
   const lines = body.replace(/\r\n/g, '\n').split('\n');
   const out: string[] = [];
-  let inSpecialized = false;
+  let keepSubsection = true;
   for (const line of lines) {
     if (/^## /.test(line)) {
-      inSpecialized = /^##\s+Specialized Tools/i.test(line);
-      out.push(line);
-      continue;
-    }
-    if (/^# /.test(line)) {
-      inSpecialized = false;
-      out.push(line);
-      continue;
-    }
-    if (inSpecialized && /^-\s/.test(line)) {
-      const referenced = GATED_TOOL_TOKENS.filter((token) => new RegExp('`' + token + '`').test(line));
-      // info 未引用已知工具（通用规则）恒保留；引用了则需其全部可用
-      if (referenced.length === 0 || referenced.every((token) => descriptor.toolNames.has(token))) {
+      const title = line.slice(3).trim();
+      const gate = SUBSECTION_GATE[title];
+      keepSubsection = !gate || gate(descriptor);
+      if (keepSubsection) {
         out.push(line);
       }
+      continue;
+    }
+    if (!keepSubsection) {
       continue;
     }
     out.push(line);
@@ -148,7 +204,29 @@ function filterSpecializedToolBullets(body: string, descriptor: IdePromptCapabil
 }
 
 /**
- * 能力门控装配 ide-core：按节门控包含/裁剪，Tool Policy 的 Specialized Tools 子节逐项门控。
+ * 过滤引用不可用工具的 bullet：一行引用的工具全部不可用时移除。
+ * 多工具行只要还有任一工具可用就保留，避免误删通用检索指引。
+ * @param body 节正文
+ * @param descriptor 能力描述符
+ * @returns 过滤后的节正文
+ */
+function filterUnavailableToolBullets(body: string, descriptor: IdePromptCapabilityDescriptor): string {
+  const lines = body.replace(/\r\n/g, '\n').split('\n');
+  const kept: string[] = [];
+  for (const line of lines) {
+    if (/^\s*-\s/.test(line)) {
+      const referenced = GATED_TOOL_TOKENS.filter((token) => new RegExp('`' + token + '`').test(line));
+      if (referenced.length > 0 && referenced.every((token) => !descriptor.toolNames.has(token))) {
+        continue;
+      }
+    }
+    kept.push(line);
+  }
+  return kept.join('\n');
+}
+
+/**
+ * 能力门控装配 ide-core：按节门控包含/裁剪，Tool Policy 子节继续按能力裁剪。
  * @param descriptor 能力描述符
  * @param ideCoreText ide-core 源文本
  * @returns 门控后的 ide-core 文本（全部门控滤除时为空串）
@@ -163,10 +241,10 @@ export function assembleAdaptiveIdeCore(
     if (gate && !gate(descriptor)) {
       continue;
     }
-    const body = /^Tool Policy$/i.test(section.title)
-      ? filterSpecializedToolBullets(section.body, descriptor)
+    const gatedBody = /^Tool Policy$/i.test(section.title)
+      ? filterToolPolicySubsections(section.body, descriptor)
       : section.body;
-    kept.push(body);
+    kept.push(filterUnavailableToolBullets(gatedBody, descriptor));
   }
   return kept.join('\n\n');
 }

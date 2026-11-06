@@ -48,8 +48,8 @@ export type AgentPrepRule = {
   /** 正文（frontmatter 剥离） */
   content: string;
   /**
-   * frontmatter alwaysApply：true=恒注入；false=非恒注入；
-   * 缺省=未标注 frontmatter（纯 md 规则兼容，视作恒注入）
+   * frontmatter alwaysApply：仅显式 true 恒注入；
+   * false/缺省均按需读取（缺省不再视作恒注入）
    */
   alwaysApply?: boolean;
   /** frontmatter globs（非恒注入时按 @ 引用路径匹配，命中任一模式即注入） */
@@ -545,10 +545,31 @@ export function renderRulesSystemBlock(rules: AgentPrepRule[]): string | null {
     : null;
 }
 
+/** 根级上下文文件：始终全文注入（与工具目录内规则区分） */
+const ROOT_FULL_CONTEXT_FILES = new Set([
+  'AGENTS.md',
+  'CLAUDE.md',
+  '.claude/CLAUDE.md',
+  '.cursorrules',
+  '.clinerules',
+  '.github/copilot-instructions.md',
+  '.gemini/GEMINI.md',
+  '.codex/AGENTS.md',
+  '.yuna/APPEND_SYSTEM.md',
+]);
+
+/**
+ * 判定是否根级上下文文件（始终全文注入）
+ * @param relPath 规则相对路径
+ */
+function isRootFullContextRule(relPath: string): boolean {
+  return ROOT_FULL_CONTEXT_FILES.has(relPath.replace(/\\/g, '/'));
+}
+
 /**
  * 磁盘规则分桶：按 frontmatter 元数据拆为恒注入 / glob 匹配 / 清单可见三桶。
- * 未标注 frontmatter（纯 md，如 AGENTS.md、.yuna/rules/*.md）与 alwaysApply: true 恒注入；
- * 显式 alwaysApply: false 时有 globs 走路径匹配，无 globs 仅进清单（按需读取）。
+ * 仅 alwaysApply: true 或根级上下文文件恒注入；未声明或 false 时有 globs 走路径匹配，
+ * 无 globs 仅进清单（按需读取），避免规则目录内未声明文件静默占满系统前缀。
  */
 export function bucketDiskRules(rules: AgentPrepRule[]): {
   alwaysRules: AgentPrepRule[];
@@ -559,7 +580,7 @@ export function bucketDiskRules(rules: AgentPrepRule[]): {
   const globRules: AgentPrepRule[] = [];
   const rulebookRules: AgentPrepRule[] = [];
   for (const rule of rules) {
-    if (rule.alwaysApply !== false) {
+    if (rule.alwaysApply === true || isRootFullContextRule(rule.relPath)) {
       alwaysRules.push(rule);
     } else if (rule.globPatterns && rule.globPatterns.length > 0) {
       globRules.push(rule);
@@ -892,7 +913,13 @@ export function prepareAgentUserTurn(args: {
     skillSystemBlock,
     slashSystemBlock,
     // info 技能索引：未显式触发轮渲染索引块（显式触发轮互斥不注入）
-    skillsIndexBlock: skillHit ? null : renderSkillsIndexBlock(skills),
+    skillsIndexBlock: skillHit
+      ? null
+      : renderSkillsIndexBlock(skills, {
+          descriptionCap: 80,
+          budgetBytes: 3 * 1024,
+          maxItems: 80,
+        }),
     // info 技能索引根：非显式触发轮收集全部技能目录（供模型按需读取 SKILL.md 全文）
     skillIndexRoots: skillHit ? [] : collectPrepReadableRoots(skills.map((s) => s.skillDir)),
     rulesSystemBlock,

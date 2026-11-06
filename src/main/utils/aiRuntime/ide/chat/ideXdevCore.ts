@@ -611,6 +611,47 @@ export function xdevListing(state: XdevState): string {
 	].join('\n');
 }
 
+/** system 段设备摘要上限（第三方摘要可能很长，只保留识别所需前缀） */
+const XDEV_PROMPT_SUMMARY_CAP = 80;
+
+/** 单行折叠文本（摘要可能含换行/制表符） */
+function singleLine(text: string): string {
+	return text.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * system 段紧凑设备清单（omp catalog 同款：只广告发现入口，完整清单走 read xd://）。
+ * 非 MCP 设备逐条保留短摘要；MCP 设备按 server 分组只给数量，避免固定前缀被逐工具摘要撑大。
+ * @param state 设备状态
+ * @returns 紧凑清单文本
+ */
+export function xdevPromptListing(state: XdevState): string {
+	const entries = xdevEntries(state);
+	const plainRows: string[] = [];
+	const mcpGroups = new Map<string, number>();
+	for (const entry of entries) {
+		if (entry.name.startsWith('mcp__')) {
+			const server = entry.name.split('__')[1] || 'mcp';
+			const key = `mcp__${server}`;
+			mcpGroups.set(key, (mcpGroups.get(key) ?? 0) + 1);
+			continue;
+		}
+		const summary = singleLine(entry.summary).slice(0, XDEV_PROMPT_SUMMARY_CAP);
+		plainRows.push(`- ${XD_URL_PREFIX}${entry.name}${summary ? ` — ${summary}` : ''}`);
+	}
+	const mcpRows = [...mcpGroups.entries()]
+		.sort(([a], [b]) => a.localeCompare(b))
+		.map(([server, count]) => `- ${server}__* — ${count} tools`);
+	return [
+		`${XD_URL_PREFIX} ${state.mountedNames.size} mounted tool devices. Read ${XD_URL_PREFIX} for the full catalog with per-device summaries.`,
+		...plainRows,
+		...mcpRows,
+		'',
+		`Read ${XD_URL_PREFIX}<tool> for docs + JSON schema; write the JSON args object to ${XD_URL_PREFIX}<tool> to execute.`,
+		`If a familiar tool is absent from this turn's top-level tools, it is likely mounted here: read ${XD_URL_PREFIX} to rediscover it.`,
+	].join('\n');
+}
+
 /**
  * 任意激活工具的文档 + schema。设备未激活时抛错（附挂载清单）。
  * @param state 设备状态

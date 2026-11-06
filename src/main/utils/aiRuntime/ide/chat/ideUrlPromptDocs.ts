@@ -287,6 +287,18 @@ export function collectPromptDocs(host: SchemeHost): string[] {
 }
 
 /**
+ * 压缩 scheme 文档面：每个 scheme 只保留首行用法。
+ * 完整文档按需经 ide:// 读取，避免固定前缀被多行长文档占满。
+ * @param docs 原始文档面行
+ * @returns 压缩后的文档面行
+ */
+export function compactPromptDocs(docs: readonly string[]): string[] {
+	return docs
+		.map((doc) => doc.split('\n').map((line) => line.trim()).find((line) => line.length > 0) ?? '')
+		.filter((line) => line.length > 0);
+}
+
+/**
  * 构建恒注入的 scheme 文档段（xdev 关闭时 system 段仍广告全部已注册 scheme）。
  * 仅依赖路由器实例与会话事实，不依赖 xd 装配运行时；
  * 调用方需先保证协议路由已注册（ensureRouterRegistered）。
@@ -301,5 +313,5 @@ export function buildAlwaysOnSchemeDocsSection(
 	const host = buildSchemeHost(facts, context);
 	const docs = IdeUrlRouter.instance().describe(host);
 	if (docs.length === 0) return '';
-	return ['### 内部 URL 资源', '', ...docs].join('\n');
+	return ['### 内部 URL 资源', '', ...compactPromptDocs(docs)].join('\n');
 }

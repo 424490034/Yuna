@@ -305,7 +305,7 @@ describe('compactHistoryForSend 三级压缩', () => {
     expect(retainedTokens).toBeGreaterThan(6_000);
   });
 
-  it('budget 级别不设置 retainedFrom（仅发送期裁剪），但回传 budgetTrimStart 供落库门限判定', () => {
+  it('未超 tokenLimit 时不执行跨轮 budget 裁剪（level none）', () => {
     const history = [
       msg('user', 'a'.repeat(100_000)),
       toolMsg('r'.repeat(30_000)),
@@ -319,15 +319,10 @@ describe('compactHistoryForSend 三级压缩', () => {
       toolResultBudgetTokens: 10_000,
       summaryText: null,
     });
-    // 跨轮预算裁剪后达标：budget 级终点，retainedFrom 应缺省
-    expect(result.level).toBe('budget');
+    // info 未超限时保持原历史，不因工具结果预算改写前缀
+    expect(result.level).toBe('none');
     expect(result.retainedFrom).toBeUndefined();
-    // info budgetTrimStart 必回传压缩区间首条索引：调用方据此在重度超限时决定落库
-    expect(result.budgetTrimStart).toBeDefined();
-    expect(result.budgetTrimStart!).toBeGreaterThan(0);
-    expect(result.budgetTrimStart!).toBeLessThan(history.length);
-    // info 压缩区间首条必须落在 user 边界（与 summary/fallback 同一切点语义）
-    expect(history[result.budgetTrimStart!].role).toBe('user');
+    expect(result.budgetTrimStart).toBeUndefined();
   });
 
   it('未发生裁剪时（level none）不携带 budgetTrimStart', () => {
@@ -1207,6 +1202,8 @@ describe('compactModelMessagesForStep', () => {
     const result = compactModelMessagesForStep(messages, {
       tokenLimit: 1_000_000,
       toolResultBudgetTokens: 20_000,
+      protectTokens: 0,
+      minSavingsTokens: 0,
     });
     expect(result).not.toBeNull();
     // info 仅裁最旧的 a 即回到预算内（b 与最新轮 c 保留）
@@ -1235,7 +1232,12 @@ describe('compactModelMessagesForStep', () => {
       toolMessage('a', 'a'.repeat(40_000)),
       toolMessage('b', 'b'.repeat(50_000)),
     ];
-    const opts = { tokenLimit: 1_000_000, toolResultBudgetTokens: 20_000 };
+    const opts = {
+      tokenLimit: 1_000_000,
+      toolResultBudgetTokens: 20_000,
+      protectTokens: 0,
+      minSavingsTokens: 0,
+    };
     const first = compactModelMessagesForStep(messages, opts);
     expect(first).not.toBeNull();
     expect(first!.trimmedResultCount).toBe(1);
@@ -1335,6 +1337,8 @@ describe('compactModelMessagesForStep', () => {
     const result = compactModelMessagesForStep(messages, {
       tokenLimit: 1_000_000,
       toolResultBudgetTokens: 20_000,
+      protectTokens: 0,
+      minSavingsTokens: 0,
       cacheWarmSuffixTokens: 100,
     });
     expect(result).not.toBeNull();
@@ -1380,6 +1384,8 @@ describe('compactModelMessagesForStep', () => {
     const result = compactModelMessagesForStep(messages, {
       tokenLimit: 1_000_000,
       toolResultBudgetTokens: 20_000,
+      protectTokens: 0,
+      minSavingsTokens: 0,
       cacheWarmSuffixTokens: 0,
       cacheCold: true,
     });
@@ -1449,6 +1455,8 @@ describe('compactModelMessagesForStep', () => {
       compactModelMessagesForStep(messages, {
         tokenLimit: 1_000_000,
         toolResultBudgetTokens: 5_000,
+        protectTokens: 0,
+        minSavingsTokens: 0,
       }),
     ).not.toBeNull();
     // info 有保护时计划读取结果保留 → 无候选可裁 → 返回 null
@@ -1456,6 +1464,8 @@ describe('compactModelMessagesForStep', () => {
       compactModelMessagesForStep(messages, {
         tokenLimit: 1_000_000,
         toolResultBudgetTokens: 5_000,
+        protectTokens: 0,
+        minSavingsTokens: 0,
         planProtection,
       }),
     ).toBeNull();
@@ -1485,6 +1495,8 @@ describe('compactModelMessagesForStep', () => {
     const result = compactModelMessagesForStep(messages, {
       tokenLimit: 1_000_000,
       toolResultBudgetTokens: 12_000,
+      protectTokens: 0,
+      minSavingsTokens: 0,
       planProtection,
     });
     expect(result).not.toBeNull();
@@ -1622,8 +1634,8 @@ describe('deferredMcpTools 延迟装配', () => {
 
 describe('applyTurnToolResultBudget 超长结果截断', () => {
   it('保留首尾并标注中段省略（命令结论不被丢弃）', () => {
-    const body = 'HEAD-MARK-' + 'x'.repeat(40_000) + '-TAIL-MARK';
-    const out = applyTurnToolResultBudget(toolMsg(body).content);
+    const body = 'HEAD-MARK-' + 'x'.repeat(100_000) + '-TAIL-MARK';
+    const out = applyTurnToolResultBudget(toolMsg(body).content, 40_000);
     expect(out).toContain('HEAD-MARK-');
     expect(out).toContain('-TAIL-MARK');
     expect(out).toContain('中间省略');

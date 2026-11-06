@@ -1,4 +1,4 @@
-import { computeXdevMountPlan, projectMcpXdevGuidance, toXdevToolInstance } from './ideXdevMountPlanCore';
+import { computeXdevMountPlan, toXdevToolInstance } from './ideXdevMountPlanCore';
 import type { IdeToolEntryLike } from './ideXdevMountPlanCore';
 
 /** 构建最小 aiTool 条目 */
@@ -110,23 +110,6 @@ describe('挂载计划核心', () => {
 		expect(failResult.text).toBe('boom');
 	});
 
-	it('MCP 路由投影：mcp__ 设备映射行；无 MCP 设备空串', () => {
-		const guidance = projectMcpXdevGuidance(['mcp__fs__read_file', 'mcp__fs__write_file', 'ext_scanner']);
-		expect(guidance).toContain('- mcp__fs__read_file → xd://mcp__fs__read_file');
-		expect(guidance).toContain('write xd://<工具名>');
-		expect(projectMcpXdevGuidance(['ext_scanner'])).toBe('');
-	});
-
-	it('MCP 路由投影：64 条 / 4000 字符上限截断并注明总数', () => {
-		const many = Array.from({ length: 80 }, (_, index) => `mcp__srv${index}__tool`);
-		const guidance = projectMcpXdevGuidance(many);
-		expect(guidance).toContain('80 个');
-		expect(guidance).toContain('其余 16 个见 read xd:// 清单');
-		// info 单行超长场景：4000 字符截断
-		const hugeName = `mcp__${'x'.repeat(300)}__tool`;
-		const charCapped = projectMcpXdevGuidance(Array.from({ length: 20 }, () => hugeName));
-		expect(charCapped.length).toBeLessThan(6000);
-	});
 });
 
 /** 构建分层灰度工具集（传输/豁免/essential/档表 discoverable 混合） */
@@ -142,23 +125,21 @@ function makeTierTools(): Record<string, unknown> {
 	};
 }
 
-describe('分层灰度挂载（检索面回迁顶层）', () => {
-	/** 档表 discoverable 工具挂载为设备；检索面（ast_grep/lsp）与其余留顶层 */
-	it('memory_read 挂载为设备；ast_grep/lsp 等留顶层', () => {
+describe('分层灰度挂载（核心检索面留顶层）', () => {
+	/** 代码智能/低频面挂载为设备；核心检索面留顶层 */
+	it('ast_grep/lsp/memory_read/goal 挂载为设备；read/grep/web_search 留顶层', () => {
 		const plan = computeXdevMountPlan({ tools: makeTierTools(), xdevEnabled: true });
-		expect(plan.mounted.map((entry) => entry.name)).toEqual(['memory_read']);
-		expect(Object.keys(plan.topTools)).toEqual([
-			'read',
-			'grep',
-			'web_search',
+		expect(plan.mounted.map((entry) => entry.name)).toEqual([
 			'ast_grep',
 			'lsp',
+			'memory_read',
 			'goal',
 		]);
+		expect(Object.keys(plan.topTools)).toEqual(['read', 'grep', 'web_search']);
 	});
 
-	/** 剩余外移面：debug/lsp_diagnostics/memory_read 移出顶层；检索面不得被外移 */
-	it('剩余低频面挂载为设备、检索面留在顶层', () => {
+	/** 剩余外移面：debug/lsp_diagnostics/memory_read 移出顶层 */
+	it('剩余低频面挂载为设备、核心检索面留在顶层', () => {
 		const tools = {
 			...makeTierTools(),
 			debug: makeEntry('调试'),
@@ -166,17 +147,18 @@ describe('分层灰度挂载（检索面回迁顶层）', () => {
 		};
 		const plan = computeXdevMountPlan({ tools, xdevEnabled: true });
 		expect(plan.mounted.map((entry) => entry.name)).toEqual([
+			'ast_grep',
+			'lsp',
 			'memory_read',
+			'goal',
 			'debug',
 			'lsp_diagnostics',
 		]);
-		for (const name of ['debug', 'lsp_diagnostics', 'memory_read']) {
+		for (const name of ['ast_grep', 'lsp', 'debug', 'lsp_diagnostics', 'memory_read', 'goal']) {
 			expect(Object.keys(plan.topTools)).not.toContain(name);
 		}
-		// info 检索是主循环动作：ast_grep/lsp 必须常驻顶层，藏进设备即退化为全树扫描
-		for (const name of ['ast_grep', 'lsp', 'grep']) {
-			expect(Object.keys(plan.topTools)).toContain(name);
-		}
+		// info 核心检索是主循环动作：grep 必须常驻顶层
+		expect(Object.keys(plan.topTools)).toContain('grep');
 	});
 
 	/** 显式声明档位与档表兜底同效（装配侧 declaredModes 通路） */
@@ -186,18 +168,24 @@ describe('分层灰度挂载（检索面回迁顶层）', () => {
 			xdevEnabled: true,
 			declaredModes: { ast_grep: 'discoverable' },
 		});
-		expect(plan.mounted.map((entry) => entry.name)).toEqual(['ast_grep', 'memory_read']);
+		expect(plan.mounted.map((entry) => entry.name)).toEqual([
+			'ast_grep',
+			'lsp',
+			'memory_read',
+			'goal',
+		]);
 	});
 
 	/** 键序不重排：顶层键 = 原集键序过滤；挂载名按原集序（前缀缓存字节稳定前提） */
 	it('外移后剩余顶层键序保持不重排', () => {
 		const beforeKeys = Object.keys(makeTierTools());
 		const plan = computeXdevMountPlan({ tools: makeTierTools(), xdevEnabled: true });
+		const removed = ['ast_grep', 'lsp', 'memory_read', 'goal'];
 		// info 外移前后请求体前缀字节不变的断言方式：剩余键序的 JSON 序列化逐字节一致
 		expect(JSON.stringify(Object.keys(plan.topTools))).toBe(
-			JSON.stringify(beforeKeys.filter((name) => name !== 'memory_read')),
+			JSON.stringify(beforeKeys.filter((name) => !removed.includes(name))),
 		);
-		expect(plan.removed).toEqual(['memory_read']);
+		expect(plan.removed).toEqual(removed);
 	});
 
 	/** 关闸回退：xdev 关闭时原集同引用（wire 工具段与现状逐字节一致） */

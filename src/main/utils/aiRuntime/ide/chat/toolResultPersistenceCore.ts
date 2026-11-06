@@ -36,7 +36,7 @@ const GENERIC_THRESHOLD_CHARS = 50_000;
  */
 export function thresholdCharsForTool(toolName: string): number | null {
   // info read 结果由 IDE 原生 read 自行做摘要/分页/硬上限，落盘预览只会诱导模型再 read 一次；
-  // info 与 omp 的 read 输出预算语义一致：读结果不再二次落盘
+  // info 与读输出预算语义一致：读结果不再二次落盘
   if (toolName === 'read' || toolName === 'read_file') {
     return null;
   }
@@ -181,3 +181,4 @@ export async function persistLargeToolResultIfNeeded(args: {
     return { resultText: truncatedFallback(resultText), persisted: false };
   }
 }
+
