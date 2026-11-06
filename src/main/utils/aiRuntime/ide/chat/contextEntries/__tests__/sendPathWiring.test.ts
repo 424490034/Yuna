@@ -147,6 +147,28 @@ describe('发送路径 · legacy 尾部合并', () => {
     const messages: ModelMessage[] = [{ role: 'user', content: '仅一条' }];
     expect(mergeLegacyTail(messages, messages)).toEqual([]);
   });
+
+  it('SDK 私有 providerOptions 差异不触发尾部重复追加', () => {
+    const entryMessages: ModelMessage[] = [
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'text',
+            text: '已完成',
+            providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' } } },
+          },
+        ],
+      },
+    ];
+    const legacy: ModelMessage[] = [
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: '已完成' }],
+      },
+    ];
+    expect(mergeLegacyTail(entryMessages, legacy)).toEqual([]);
+  });
 });
 
 describe('首个保留条目 · 按派生视图下标定位', () => {

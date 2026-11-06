@@ -197,11 +197,15 @@ export function mergeLegacyTail(
   entryMessages: readonly ModelMessage[],
   legacyMessages: readonly ModelMessage[],
 ): ModelMessage[] {
-  const known = new Set(entryMessages.map((message) => JSON.stringify(message)));
+  // info 语义指纹只比角色 + 文本投影，忽略 providerOptions/cache 等 SDK 私有字段差异
+  const known = new Set(
+    entryMessages.map((message) => `${message.role}\u0000${projectMessageContent(message)}`),
+  );
   const tail: ModelMessage[] = [];
   for (let index = legacyMessages.length - 1; index >= 0; index -= 1) {
     const message = legacyMessages[index];
-    if (known.has(JSON.stringify(message))) {
+    const fingerprint = `${message.role}\u0000${projectMessageContent(message)}`;
+    if (known.has(fingerprint)) {
       break;
     }
     tail.push(message);

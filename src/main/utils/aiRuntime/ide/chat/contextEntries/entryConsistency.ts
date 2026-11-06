@@ -14,7 +14,7 @@
 import type { ModelMessage } from 'ai';
 import { deriveContextView } from './buildContext';
 import { blocksFromModelMessage } from './messageBlocks';
-import { isMessageEntry, type ContextEntry } from './types';
+import { isMessageEntry, type ContextEntry, type MessageContentBlock } from './types';
 
 /** 一致性问题码 */
 export type ConsistencyIssueCode =
@@ -64,6 +64,64 @@ function readMessageText(message: ModelMessage): string {
     return message.content;
   }
   return blocksFromModelMessage(message).content;
+}
+
+/** 稳定序列化：对象键排序后再比较，忽略 JSON 键顺序差异。 */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableJson(item)).join(',')}]`;
+  }
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+/** 规整工具结果 output：字符串与 {type:'text',value} 视为同一投影。 */
+function normalizeToolOutput(value: unknown): unknown {
+  if (typeof value === 'string') {
+    return { type: 'text', value };
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
+    if (record.type === 'text' || record.type === 'error-text') {
+      return { type: record.type, value: typeof record.value === 'string' ? record.value : '' };
+    }
+    if (record.type === 'json') {
+      return { type: 'json', value: record.value };
+    }
+    if (record.type === 'execution-denied') {
+      return value;
+    }
+  }
+  // info 其余对象/数组按 SDK 工具结果默认投影为 json，避免账本裸对象与出站 json 包装误判
+  return { type: 'json', value };
+}
+
+/** 生成用于语义比较的块投影。 */
+function comparableBlocks(blocks: readonly MessageContentBlock[]): unknown[] {
+  return blocks.map((block) =>
+    block.type === 'tool-result'
+      ? {
+          type: block.type,
+          toolCallId: block.toolCallId,
+          toolName: block.toolName,
+          output: normalizeToolOutput(block.output),
+        }
+      : block,
+  );
+}
+
+/** 结构化块语义相等：忽略对象键顺序、SDK 私有字段与 output 字符串/对象差异。 */
+function sameMessageBlocks(
+  expected: readonly MessageContentBlock[],
+  actual: readonly MessageContentBlock[],
+): boolean {
+  return stableJson(comparableBlocks(expected)) === stableJson(comparableBlocks(actual));
 }
 
 /** 统计指纹出现次数 */
@@ -138,7 +196,13 @@ export function checkEntryConsistency(
         continue;
       }
       const actualText = readMessageText(message);
-      if (expected.content === actualText || expected.trimmed) {
+      const actualBlocks = typeof message.content === 'string' ? null : blocksFromModelMessage(message).blocks;
+      // info 文本投影受对象键顺序影响；结构化块语义相等时不算正文漂移
+      if (
+        expected.content === actualText ||
+        expected.trimmed ||
+        (expected.blocks !== undefined && actualBlocks !== null && sameMessageBlocks(expected.blocks, actualBlocks))
+      ) {
         continue;
       }
       issues.push({

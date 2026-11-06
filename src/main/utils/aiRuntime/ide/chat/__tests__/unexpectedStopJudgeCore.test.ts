@@ -2,14 +2,25 @@
 import {
   buildUnexpectedStopJudgePrompt,
   parseUnexpectedStopAnswer,
+  UNEXPECTED_STOP_REQUEST_MAX_CHARS,
 } from '../unexpectedStopJudgeCore';
 
 describe('buildUnexpectedStopJudgePrompt', () => {
-  it('携带原文与正负例，且要求单 token 回答', () => {
+  it('携带原文并说明只需要 token 回答', () => {
     const prompt = buildUnexpectedStopJudgePrompt({ message: 'Let me run the tests next.' });
     expect(prompt).toContain('Let me run the tests next.');
     expect(prompt).toContain('UNEXPECTED STOP');
     expect(prompt).toContain('YES or NO');
+  });
+
+  it('携带用户原始请求并截断超长内容', () => {
+    const prompt = buildUnexpectedStopJudgePrompt({
+      message: '已读取前两个文件，继续读取剩余文件。',
+      request: `完成长任务：${'x'.repeat(5_000)}`,
+    });
+    expect(prompt).toContain('<user_request>');
+    expect(prompt).toContain('完成长任务');
+    expect(prompt).not.toContain('x'.repeat(UNEXPECTED_STOP_REQUEST_MAX_CHARS + 1));
   });
 });
 

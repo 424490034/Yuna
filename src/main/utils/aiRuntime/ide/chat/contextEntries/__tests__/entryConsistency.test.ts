@@ -66,6 +66,78 @@ describe('checkEntryConsistency · 一致场景', () => {
     expect(report.ok).toBe(true);
     expect(report.checkedCount).toBe(0);
   });
+
+  it('结构化工具结果仅键顺序不同时不误报正文漂移', () => {
+    const entries: ContextEntry[] = [
+      {
+        id: 'm1',
+        parentId: null,
+        timestamp: 1,
+        version: 1,
+        kind: 'message',
+        role: 'tool',
+        content: '{"value":"ok","type":"text"}',
+        blocks: [
+          {
+            type: 'tool-result',
+            toolCallId: 'c1',
+            toolName: 'read',
+            output: { value: 'ok', type: 'text' },
+          },
+        ],
+      },
+    ];
+    const report = checkEntryConsistency(entries, buildContext(entries).messages);
+    expect(report.issues.filter((issue) => issue.code === 'content-mismatch')).toHaveLength(0);
+  });
+
+  it('工具结果 output 字符串与结构化文本块不误报正文漂移', () => {
+    const entries: ContextEntry[] = [
+      {
+        id: 'm2',
+        parentId: null,
+        timestamp: 1,
+        version: 1,
+        kind: 'message',
+        role: 'tool',
+        content: 'ok',
+        blocks: [
+          {
+            type: 'tool-result',
+            toolCallId: 'c2',
+            toolName: 'read',
+            output: 'ok',
+          },
+        ],
+      },
+    ];
+    const report = checkEntryConsistency(entries, buildContext(entries).messages);
+    expect(report.issues.filter((issue) => issue.code === 'content-mismatch')).toHaveLength(0);
+  });
+
+  it('工具结果裸对象与出站 json 包装不误报正文漂移', () => {
+    const entries: ContextEntry[] = [
+      {
+        id: 'm3',
+        parentId: null,
+        timestamp: 1,
+        version: 1,
+        kind: 'message',
+        role: 'tool',
+        content: '{"path":"a"}',
+        blocks: [
+          {
+            type: 'tool-result',
+            toolCallId: 'c3',
+            toolName: 'read',
+            output: { path: 'a' },
+          },
+        ],
+      },
+    ];
+    const report = checkEntryConsistency(entries, buildContext(entries).messages);
+    expect(report.issues.filter((issue) => issue.code === 'content-mismatch')).toHaveLength(0);
+  });
 });
 
 describe('checkEntryConsistency · 缺失条目', () => {

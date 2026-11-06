@@ -27,8 +27,12 @@ export interface TurnCompletionSignal {
   outcome: 'completed' | 'failed' | 'aborted';
   /** 末步 finishReason（'tool-calls' = 步数耗尽） */
   finishReason?: string;
-  /** 本轮是否发生过工具调用 */
+  /** 本轮是否发生过工具调用（按工具调用数量判定，不按 finishReason） */
   hadToolCalls: boolean;
+  /** 本轮工具调用数量（长任务进度观测） */
+  toolCallCount?: number;
+  /** 本轮工具调用签名（名称 + 参数，长任务重复调用观测） */
+  toolCallSignature?: string;
   /** 末轮 assistant 扁平正文（unexpected-stop judge 输入） */
   assistantText: string;
   /** 本轮流 stall 次数（chunk 间隔超阈值的次数；轮末循环护栏输入） */

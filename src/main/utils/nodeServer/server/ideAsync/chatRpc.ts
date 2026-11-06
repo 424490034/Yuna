@@ -62,6 +62,7 @@ import {
   resolveIdeAuxiliaryModelConfig,
   resolveIdeModelRuntimeConfig,
   readAutoContinuationSettings,
+  readIdeRetryFallbackSettings,
   resetThreadLoopGuard,
   type IdeChatAsyncJobMeta,
   type IdePlanExecutePayload,
@@ -368,6 +369,18 @@ import {
   type TurnCompletionSignal,
 } from '../../../aiRuntime/ide/chat/continuationCore';
 import { runUnexpectedStopJudge } from '../../../aiRuntime/ide/chat/continuationJudgeRunner';
+import {
+  createLongTaskProgressState,
+  observeLongTaskRound,
+  resetLongTaskProgressState,
+  type LongTaskProgressState,
+} from '../../../aiRuntime/ide/chat/longTaskGovernorCore';
+import {
+  orderFallbackCandidates,
+  pickFallbackModel,
+  resolveFallbackChain,
+  retryFallbackAdmits,
+} from '../../../aiRuntime/ide/chat/fallbackChainCore';
 // info 末轮「向用户提问」判定（等待用户答复时不自动续跑，避免自问自答空转）
 import { isAwaitingUserAnswer } from '../../../aiRuntime/ide/chat/awaitingUserAnswerCore';
 // info 运行期产物 TTL 清理（工具产物/临时目录按保留期淘汰，记忆目录豁免）
@@ -4148,11 +4161,71 @@ export const requestGoalContinuation = (threadId: string): void =>
  * 续跑轮不计入用户可见轮，仅用于「每用户轮最多自动续跑 N 次」限流。
  */
 const continuationRoundByThread = new Map<string, number>();
-/** 通用续跑待派发原因 + 待办清单（调度器 dispatch 时读取；避免二次异步 judge） */
+/** 通用续跑待派发原因 + 待办清单，供 dispatch 时读取（不阻塞异步 judge） */
 const pendingContinuationByThread = new Map<
   string,
-  { reason: ContinuationReason; todoItems: string[] }
+  { reason: ContinuationReason; todoItems: string[]; modelId?: string }
 >();
+/** 长任务跨续跑轮进度状态（用户新消息/中止/线程清理时重置）。 */
+const longTaskProgressByThread = new Map<string, LongTaskProgressState>();
+
+/** 读取线程最近一次用户请求，供意外停 judge 对照任务目标。 */
+function readLatestUserRequest(threadId: string): string | undefined {
+  const messages = readSnapshot().messages[threadId] ?? [];
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role !== 'user') {
+      continue;
+    }
+    const text = message.content.trim();
+    if (text) {
+      return text;
+    }
+  }
+  return undefined;
+}
+
+/** 读取线程长任务进度状态，不存在时创建。 */
+function readLongTaskProgressState(threadId: string): LongTaskProgressState {
+  let state = longTaskProgressByThread.get(threadId);
+  if (!state) {
+    state = createLongTaskProgressState();
+    longTaskProgressByThread.set(threadId, state);
+  }
+  return state;
+}
+
+/** 重置线程长任务进度状态。 */
+function resetLongTaskProgress(threadId: string): void {
+  const state = longTaskProgressByThread.get(threadId);
+  if (state) {
+    resetLongTaskProgressState(state);
+  }
+  longTaskProgressByThread.delete(threadId);
+}
+
+/**
+ * 解析长任务熔断时可用的备用模型。
+ * 仅当配置了全局回退链且 fallbackOn 允许非 usage-limit 失败时返回候选。
+ */
+function resolveLongTaskFallbackModelId(threadId: string, state: LongTaskProgressState): string | undefined {
+  const fallbackSettings = readIdeRetryFallbackSettings();
+  if (!retryFallbackAdmits(fallbackSettings.fallbackOn, false)) {
+    return undefined;
+  }
+  const chain = resolveFallbackChain({
+    chains: {},
+    globalChain: fallbackSettings.globalChain,
+  });
+  if (chain.length === 0) {
+    return undefined;
+  }
+  const currentModelId = readIdeThreadModelOverride(threadId) || undefined;
+  return pickFallbackModel(
+    orderFallbackCandidates(chain, currentModelId),
+    state.attemptedModelIds,
+  );
+}
 
 /** 读取线程当前未完成 todo 内容（pending/in_progress；无则空数组） */
 function readUnfinishedTodoItems(threadId: string): string[] {
@@ -4255,6 +4328,7 @@ function dispatchGenericContinuation(threadId: string): void {
     continuationRound: round,
     continuationMaxRounds: settings.maxRounds,
     ...(pending.todoItems.length > 0 ? { continuationTodoItems: pending.todoItems } : {}),
+    ...(pending.modelId ? { modelId: pending.modelId } : {}),
   });
 }
 
@@ -4317,18 +4391,27 @@ async function scheduleGenericContinuationTurn(
   // info 轮内压缩死路停驻：本轮已无法腾出空间，继续续跑只会重发超限上下文——直接阻断
   if (signal.midTurnDeadEnd) {
     continuationRoundByThread.delete(threadId);
+    resetLongTaskProgress(threadId);
     aiLogger.warn(
       `[ide-agent] 通用续跑阻断（轮内压缩死路）: threadId=${threadId}，本轮已沿用裁剪内容推进，不再自动续跑`,
     );
     return;
   }
-  // info 轮末循环护栏：流多次假死（原地空转）时阻断自动续跑——继续续跑只增 token 不增进展
+  // info 轮末循环护栏：思考重复直接阻断；流 stall 交给长任务治理，以便先尝试切模型
   const loopGuard = evaluateLoopGuard({
-    stallCount: signal.stallCount ?? 0,
+    stallCount: 0,
     thinkingLoopDetected: signal.thinkingLoopDetected ?? false,
   });
   if (loopGuard.terminateContinuation) {
     continuationRoundByThread.delete(threadId);
+    resetLongTaskProgress(threadId);
+    pushIdeChatEvent(readThreadWin(threadId), {
+      type: 'error',
+      threadId,
+      message: '本轮检测到思考内容重复，已停止自动续跑，避免原地空转。',
+      errorCode: 'LONG_TASK_STOPPED',
+      attribution: 'long-task',
+    });
     aiLogger.warn(
       `[ide-agent] 通用续跑阻断（循环护栏）: threadId=${threadId}, notice=${loopGuard.noticeKey ?? 'unknown'}, stalls=${signal.stallCount ?? 0}`,
     );
@@ -4342,6 +4425,7 @@ async function scheduleGenericContinuationTurn(
   // info （否则模型自问自答形成空转：上轮问「需要我继续吗」、下轮自答「好的」再问下一句）
   if (isAwaitingUserAnswer(signal.assistantText)) {
     continuationRoundByThread.delete(threadId);
+    resetLongTaskProgress(threadId);
     aiLogger.info(
       `[ide-agent] 通用续跑跳过（等待用户答复）: threadId=${threadId}, completion=${completion}`,
     );
@@ -4371,10 +4455,12 @@ async function scheduleGenericContinuationTurn(
     signal.assistantText.trim()
   ) {
     const judgeConfig = resolveIdeAuxiliaryModelConfig('judge', threadId);
+    const userRequest = readLatestUserRequest(threadId);
     const verdict = judgeConfig
       ? await runUnexpectedStopJudge({
           modelConfig: judgeConfig,
           message: signal.assistantText,
+          ...(userRequest ? { request: userRequest } : {}),
         })
       : undefined;
     if (verdict === true) {
@@ -4384,9 +4470,65 @@ async function scheduleGenericContinuationTurn(
   if (!reason) {
     // info 连续语义：本轮非「疑似未完」正常收尾即清零续跑计数（仅计连续的空停/意外停/预算/待办）
     continuationRoundByThread.delete(threadId);
+    resetLongTaskProgress(threadId);
     aiLogger.info(
       `[ide-agent] 通用续跑未命中: threadId=${threadId}, completion=${completion}, stepExhausted=${stepExhausted}, hasUnfinishedTodo=${hasUnfinishedTodo}`,
     );
+    return;
+  }
+  // info 长任务治理：连续无进展/空停/流 stall 时先切备用模型，仍失败则停止自动续跑
+  const progressState = readLongTaskProgressState(threadId);
+  const currentModelId = readIdeThreadModelOverride(threadId) || undefined;
+  const fallbackModelId = resolveLongTaskFallbackModelId(threadId, progressState);
+  const longTaskDecision = observeLongTaskRound(
+    progressState,
+    {
+      completion,
+      hadToolCalls: signal.hadToolCalls,
+      toolCallCount: signal.toolCallCount ?? 0,
+      ...(signal.toolCallSignature ? { toolCallSignature: signal.toolCallSignature } : {}),
+      assistantText: signal.assistantText,
+      ...(signal.finishReason ? { finishReason: signal.finishReason } : {}),
+      stallCount: signal.stallCount ?? 0,
+    },
+    {
+      ...(currentModelId ? { currentModelId } : {}),
+      ...(fallbackModelId ? { fallbackModelId } : {}),
+    },
+  );
+  if (longTaskDecision.action === 'stop') {
+    continuationRoundByThread.delete(threadId);
+    resetLongTaskProgress(threadId);
+    pushIdeChatEvent(readThreadWin(threadId), {
+      type: 'error',
+      threadId,
+      message: longTaskDecision.message,
+      errorCode: 'LONG_TASK_STOPPED',
+      attribution: 'long-task',
+    });
+    aiLogger.warn(
+      `[ide-agent] 长任务熔断: threadId=${threadId}, reason=${longTaskDecision.reason}, round=${round}`,
+    );
+    return;
+  }
+  if (longTaskDecision.action === 'fallback') {
+    aiLogger.warn(
+      `[ide-agent] 长任务切换备用模型: threadId=${threadId}, reason=${longTaskDecision.reason}, to=${longTaskDecision.modelId}, round=${round}`,
+    );
+    pushIdeChatEvent(readThreadWin(threadId), {
+      type: 'model_fallback',
+      threadId,
+      ...(currentModelId ? { fromModelId: currentModelId } : {}),
+      toModelId: longTaskDecision.modelId,
+      attempt: progressState.attemptedModelIds.length,
+      reason: longTaskDecision.reason,
+    });
+    pendingContinuationByThread.set(threadId, {
+      reason,
+      todoItems,
+      modelId: longTaskDecision.modelId,
+    });
+    scheduleContinuationDispatch(threadId);
     return;
   }
   aiLogger.info(
@@ -4400,6 +4542,7 @@ async function scheduleGenericContinuationTurn(
 function resetGenericContinuation(threadId: string): void {
   continuationRoundByThread.delete(threadId);
   pendingContinuationByThread.delete(threadId);
+  resetLongTaskProgress(threadId);
   const timer = continuationRetryTimers.get(threadId);
   if (timer !== undefined) {
     clearTimeout(timer);

@@ -4264,7 +4264,7 @@ function readIdeMentionableModels(): ModelMentionCandidate[] {
 }
 
 /** 读取模型回退链设置（agent 域单链配置；归一化清洗，坏数据不进入判定链） */
-function readIdeRetryFallbackSettings(): {
+export function readIdeRetryFallbackSettings(): {
   globalChain: string[];
   fallbackOn: ReturnType<typeof normalizeRetryFallbackOn>;
 } {
@@ -17346,7 +17346,19 @@ export async function runIdeChatTurn(
             aiLogger.warn(
               `[ide-agent] 条目/发送视图核验告警: ${consistency.issues
                 .slice(0, 5)
-                .map((issue) => issue.code)
+                .map((issue) => {
+                  const expectedText = issue.expected ?? '';
+                  const actualText = issue.actual ?? '';
+                  let diffIndex = -1;
+                  const max = Math.min(expectedText.length, actualText.length);
+                  for (let index = 0; index < max; index += 1) {
+                    if (expectedText[index] !== actualText[index]) {
+                      diffIndex = index;
+                      break;
+                    }
+                  }
+                  return `${issue.code}:${issue.entryId ?? '-'}:${expectedText.length}/${actualText.length}:d${diffIndex}`;
+                })
                 .join(',')}`,
             );
             if (fatalIssue) {
@@ -19921,9 +19933,13 @@ export async function runIdeChatTurn(
     const completionSignal: TurnCompletionSignal = {
       outcome: 'completed',
       ...(summary.finishReason ? { finishReason: summary.finishReason } : {}),
-      hadToolCalls: summary.finishReason === 'tool-calls',
+      hadToolCalls: summary.toolCalls.length > 0,
+      toolCallCount: summary.toolCalls.length,
+      toolCallSignature: summary.toolCalls
+        .map((call) => JSON.stringify([call.toolName, call.args]))
+        .join('|'),
       assistantText: turnBuilder.flattenText(),
-      // info 轮末循环护栏输入：流 stall 次数（多次假死视为原地空转，不应继续自动续跑）
+      // info 轮末循环护栏输入：流 stall 次数、思考重复检测；空白轮由调用方丢弃
       stallCount: streamStats.stallCount,
       // info 轮内死路停驻标记：死路状态下不再自动续跑（由调用方阻断）
       midTurnDeadEnd,
