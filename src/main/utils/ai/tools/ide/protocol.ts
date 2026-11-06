@@ -10,6 +10,7 @@ export const IDE_TOOL_NAMES = [
   'grep',
   'glob',
   'ast_grep',
+  'ast_edit',
   'bash',
   'lsp',
   'think',
@@ -70,6 +71,19 @@ export type IdeToolCancelFrame = { op: 'cancel'; targetId: number };
 
 // info 主进程 → worker：存活探测
 export type IdeToolPingFrame = { op: 'ping'; id: number };
+
+/** 预览决议动作：apply=应用暂存修改 / discard=丢弃暂存修改 */
+export type IdeToolResolveAction = 'apply' | 'discard';
+
+/** 主进程 → worker：应用/丢弃 ast_edit 等工具暂存的预览 */
+export type IdeToolResolvePendingFrame = {
+  op: 'resolve-pending';
+  id: number;
+  sessionKey: string;
+  cwd: string;
+  action: IdeToolResolveAction;
+  reason: string;
+};
 
 /** LSP 管理操作类型（内核 LSP 生命周期管理） */
 export type IdeLspManageOp = 'warmup' | 'status' | 'reload' | 'shutdown';
@@ -140,6 +154,7 @@ export type IdeToolMainToWorkerFrame =
   | IdeToolFreezeFrame
   | IdeToolCancelFrame
   | IdeToolPingFrame
+  | IdeToolResolvePendingFrame
   | IdeLspManageFrame
   | IdeLspSyncFrame
   | IdeLspSaveFrame;
@@ -279,6 +294,14 @@ export function isMainToWorkerFrame(
       return typeof frame.targetId === 'number';
     case 'ping':
       return typeof frame.id === 'number';
+    case 'resolve-pending':
+      return (
+        typeof frame.id === 'number' &&
+        typeof frame.sessionKey === 'string' &&
+        typeof frame.cwd === 'string' &&
+        (frame.action === 'apply' || frame.action === 'discard') &&
+        typeof frame.reason === 'string'
+      );
     case 'lsp-manage':
       return typeof frame.id === 'number' && isLspManageOp(frame.manageOp);
     case 'lsp-sync':

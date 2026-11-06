@@ -1113,6 +1113,7 @@ import {
 // info 畸形工具调用纠正续跑：识别 + 纠正指令（畸形调用纠正语义）
 import {
   buildContinuationMessages,
+  canStartIdeTurnWithHistory,
   resolveContinuationDelta,
   buildMalformedFunctionCallInstruction,
   buildStreamDropContinueInstruction,
@@ -6077,7 +6078,10 @@ export async function buildIdeToolSet(
         const notice = windowApplied
           ? `\n\n${globWindowNotice(GLOB_STAT_WINDOW, totalMatches)}`
           : '';
-        return header + hits.join('\n') + notice;
+        // info 末尾固定附总数/截断标记，模型无需从列表长度推断是否完整
+        const truncated = windowApplied || hits.length < totalMatches;
+        const countLine = `[glob: ${totalMatches} files${truncated ? ', truncated' : ''}]`;
+        return `${header}${hits.join('\n')}${notice}\n\n${countLine}`;
       },
     });
     // info 工作区内容搜索工具：ripgrep 引擎（共享 searchRgCore）
@@ -7951,6 +7955,7 @@ export async function buildIdeToolSet(
               'uploadFile',
               'getConfig',
               'getState',
+              'tabs',
               'setConfig',
               'resetConfig',
               'closeSidebar',
@@ -8108,6 +8113,7 @@ export async function buildIdeToolSet(
           | 'uploadFile'
           | 'getConfig'
           | 'getState'
+          | 'tabs'
           | 'setConfig'
           | 'resetConfig';
         url?: string;
@@ -8238,6 +8244,7 @@ export async function buildIdeToolSet(
           // info 取代此前「报错要求用户手动开窗」的语义；配置类与关闭类不触发开窗
           const windowActions = [
             'getState',
+            'tabs',
             'navigate',
             'reload',
             'stop',
@@ -8257,14 +8264,22 @@ export async function buildIdeToolSet(
           if (windowReady && !windowReady.ok) {
             return `error: ${windowReady.error ?? 'browser-window-not-ready'}. Tried to open the built-in browser window automatically; please retry shortly.`;
           }
+          // info 窗口存活但页面未挂载：只读状态返回空清单，页面动作给出先导航的明确指引
+          if (windowReady?.ok && !windowReady.hasWebview && input.action !== 'navigate') {
+            if (input.action === 'getState' || input.action === 'tabs') {
+              return JSON.stringify({ activeTab: null, tabs: [] }, null, 2);
+            }
+            return 'error: browser window is open but no page is loaded yet; call browser_control with action "navigate" first.';
+          }
           switch (input.action) {
             // info 读取当前浏览器配置（分区/UA/代理/指纹等全量视图）
             case 'getConfig': {
               const payload = await readYunaBrowserConfigPayload(hostKey);
               return JSON.stringify(payload, null, 2);
             }
-            // info 读取浏览器运行态（活动标签页 + 标签页列表摘要；渲染层经回执通道返回）
-            case 'getState': {
+            // info 读取浏览器运行态（活动标签页 + 标签页列表摘要；tabs 为同义动作）
+            case 'getState':
+            case 'tabs': {
               const state = await awaitBrowserCommandResult(
                 hostKey,
                 { type: 'getActiveTab' },
@@ -14287,6 +14302,8 @@ export interface IdeChatTurnOptions {
    * 缺省维持既有工具面；显式 false 时本轮移除 web__search / web__fetch
    */
   webSearch?: boolean;
+  /** 发起轮次时线程是否仍存在（chatRpc 快照判定；缺省按存在处理） */
+  threadExists?: boolean;
   /** 历史消息（含本轮用户消息与可选结构化 parts，由存储层提供） */
   history: IdeChatHistoryItem[];
   /** 跨轮摘要缓存（存储层从 compactState 快照读取传入；复用命中时跳过 LLM 摘要） */
@@ -15578,6 +15595,21 @@ export async function runIdeChatTurn(
     onPersistPartial,
     onSettled,
   } = options;
+  // info 续跑守卫：线程已删除或历史为空时不得以空 messages 调 provider
+  const continuationTurn = options.continuation === true || options.goalContinuation === true;
+  if (
+    continuationTurn &&
+    !canStartIdeTurnWithHistory({
+      threadExists: options.threadExists !== false,
+      historyLength: history.length,
+    })
+  ) {
+    aiLogger.warn(
+      `[ide-agent] 跳过空历史续跑: threadId=${threadId} threadExists=${options.threadExists !== false} history=${history.length}`,
+    );
+    onSettled?.('aborted', '');
+    return;
+  }
   // info 轮次耗时采集器（chatRpc 创建并透传；缺省不打点）
   const latency = options.latencyCollector;
   // info 安装四类缓存计数读取器（幂等）
@@ -17392,7 +17424,10 @@ export async function runIdeChatTurn(
               const failed = isToolResultFailure(toolResult.output);
               const toolName = toolResult.toolName ?? '';
               midRunNudgeTracker.onToolResult(toolName, failed);
-              explorationTracker.onToolResult(toolName, failed);
+              // info 执行开始后清除已消费的收敛提醒，避免旧提醒逐 step 重注入
+              if (explorationTracker.onToolResult(toolName, failed) === 'execution-started') {
+                consumedExplorationNoticeTexts.length = 0;
+              }
             }
           }
           midRunNudgeProcessedSteps = stepList.length;

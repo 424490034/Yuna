@@ -26,6 +26,15 @@ export const EXPLORATION_CONVERGENCE_EXECUTION_TOOLS: readonly string[] = [
   'TodoWrite',
 ];
 
+/**
+ * 判定工具是否为「已进入执行」的执行类工具
+ * @param toolName 工具名
+ * @returns 命中写文件、编辑、命令、委派或待办清单工具时为 true
+ */
+export function isExplorationExecutionTool(toolName: string): boolean {
+  return EXPLORATION_CONVERGENCE_EXECUTION_TOOLS.includes(toolName);
+}
+
 /** 构造探索收敛提醒文本 */
 export function buildExplorationConvergenceNotice(readonlyCount: number): string {
   return (
@@ -58,15 +67,17 @@ export class ExplorationConvergenceTracker {
    * 记录一次工具结果
    * @param toolName 工具名
    * @param isError 工具是否失败（失败不重置执行计数）
+   * @returns 执行类工具返回 execution-started，其余返回 null
    */
-  onToolResult(toolName: string, isError: boolean): void {
-    if (EXPLORATION_CONVERGENCE_EXECUTION_TOOLS.includes(toolName)) {
+  onToolResult(toolName: string, isError: boolean): 'execution-started' | null {
+    if (isExplorationExecutionTool(toolName)) {
       this.readonlyStreak = 0;
-      return;
+      return 'execution-started';
     }
     if (!isError) {
       this.readonlyStreak += 1;
     }
+    return null;
   }
 
   /**

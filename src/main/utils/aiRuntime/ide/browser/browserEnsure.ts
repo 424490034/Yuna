@@ -93,11 +93,13 @@ const waitUntil = async (predicate: () => boolean, timeoutMs: number): Promise<b
 
 /** 按需自启结果 */
 export type EnsureBrowserWindowResult = {
-  /** 窗口与渲染层是否已就绪 */
+  /** 浏览器渲染层是否已就绪 */
   ok: boolean;
   /** 本次调用是否新建了窗口 */
   opened: boolean;
-  /** 就绪失败原因（ok 为 false 时给出） */
+  /** 是否已加载可用的 webview（窗口存活但空白页时为 false） */
+  hasWebview: boolean;
+  /** 失败原因（ok 为 false 时存在） */
   error?: string;
 };
 
@@ -132,7 +134,12 @@ export const ensureYunaBrowserWindowReady = async (
     opts?.timeoutMs ?? DEFAULT_READY_TIMEOUT_MS,
   );
   if (!ready) {
-    return { ok: false, opened, error: 'browser-window-not-ready' };
+    // info 窗口已创建但 webview 尚未挂载：视为窗口就绪、页面未就绪，由调用方决定空状态或导航
+    const liveWindow = getYunaChildWindow(hostKey, 'browser');
+    if (liveWindow && !liveWindow.isDestroyed()) {
+      return { ok: true, opened, hasWebview: false };
+    }
+    return { ok: false, opened, hasWebview: false, error: 'browser-window-not-ready' };
   }
   // info 窗口早已打开且停在空白页时补一次导航，让自动化工具能立即接管页面
   if (!opened && seedUrl) {
@@ -142,5 +149,5 @@ export const ensureYunaBrowserWindowReady = async (
       dispatchBrowserControl(hostKey, { type: 'navigate', target: rawTarget });
     }
   }
-  return { ok: true, opened };
+  return { ok: true, opened, hasWebview: true };
 };

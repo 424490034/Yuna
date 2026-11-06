@@ -103,6 +103,8 @@ let mainRestartInProgress = false;
 // 此时 rollup 产物已完整落盘，彻底规避构建中途重启加载半成品 chunk 的竞态；
 // 若应用此前已崩溃退出，restart 内部的 init 也会重新拉起进程，兼具自愈能力
 function restartElectronMon() {
+  // info 调试开关：主进程源码变更只重建产物、不重启应用，供需要保持会话的调试场景手动重启
+  if (process.env.YUNA_DEV_NO_MAIN_RESTART === '1') return;
   if (!electronMon || mainRestartInProgress) return;
   mainRestartInProgress = true;
   electronMon

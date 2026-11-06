@@ -4652,6 +4652,8 @@ function dispatchTurn(
     knowledgeBaseIds: parseKnowledgeBaseIds(payload.knowledgeBaseIds),
     // info 按轮联网开关（缺失维持既有工具面；显式 false 本轮移除 web 工具）
     webSearch: parseWebSearch(payload.webSearch),
+    // info 线程存在性透传：删除竞态下续跑入口据此跳过空历史请求
+    threadExists: !!threadRecord,
     history: historyItems,
     // info 跨轮摘要缓存读取透传（复用命中时服务层跳过 LLM 摘要；旧数据无 lastSummary 自动走生成分支）
     compactState: snapshot.compactState[threadId],
