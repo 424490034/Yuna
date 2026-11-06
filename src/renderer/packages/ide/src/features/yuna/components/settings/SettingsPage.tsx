@@ -1,5 +1,5 @@
 import { readLocal, writeLocal } from '../../utils/localStore';
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState, useTransition } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import type { SettingsNavId, SettingsPageProps } from '../../types/settingsNav';
 import { ALL_SETTINGS_NAV_IDS, resolveSettingsNavRequest } from '../../types/settingsNav';
 import { useI18n } from '../../i18n';
@@ -315,6 +315,11 @@ export function SettingsPage({
 	const [sidebarWidth, setSidebarWidth] = useState(() => readSettingsSidebarWidth());
 	const [navPending, startNavTransition] = useTransition();
 
+	// info useTransition 返回的 start 每次渲染都会重建，不能作为 effect 依赖：
+	// info 否则 effect 每次渲染都会重放「外部导航请求」并把用户点击切回的页面覆盖回去（死循环 + 导航失效）
+	const startNavTransitionRef = useRef(startNavTransition);
+	startNavTransitionRef.current = startNavTransition;
+
 	/** 侧栏拖拽起始（记录起点并挂全局移动监听） */
 	const beginResizeSidebar = useCallback(
 		(e: React.MouseEvent) => {
@@ -359,13 +364,14 @@ export function SettingsPage({
 		}
 	}, []);
 
-	// info 外部导航请求变更时（含旧 id 重定向）切换一级导航并重置初始 tab
+	// info 外部导航请求变更时（含旧 id 重定向）切换一级导航并重置初始 tab；
+	// info 切换函数经 ref 读取，避免因 start 引用每次渲染变化而让本 effect 反复重放
 	useEffect(() => {
-		startNavTransition(() => {
+		startNavTransitionRef.current(() => {
 			setNav(resolvedInitial.nav);
 			setInitialTab(resolvedInitial.tab);
 		});
-	}, [resolvedInitial, startNavTransition]);
+	}, [resolvedInitial]);
 
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {

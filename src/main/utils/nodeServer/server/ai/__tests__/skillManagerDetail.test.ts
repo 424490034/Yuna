@@ -86,10 +86,10 @@ describe('skillManagerDetail handler', () => {
         headers: { Accept: 'application/json' },
       }),
     );
-    expect(result.data.ok).toBe(true);
-    expect(result.data.detail.name).toBe('卡片名称');
-    expect(result.data.detail.readmeSource).toBe('remote');
-    expect(result.data.detail.readme).toBe('# 使用说明');
+    expect(result.ok).toBe(true);
+    expect(result.detail.name).toBe('卡片名称');
+    expect(result.detail.readmeSource).toBe('remote');
+    expect(result.detail.readme).toBe('# 使用说明');
     // info 请求结束后超时定时器必须被清理
     expect(jest.getTimerCount()).toBe(0);
   });
@@ -111,11 +111,11 @@ describe('skillManagerDetail handler', () => {
       }),
     );
 
-    expect(result.data.ok).toBe(true);
-    expect(result.data.detail.readmeSource).toBe('none');
-    expect(result.data.detail.readme).toBeUndefined();
-    expect(result.data.detail.name).toBe('兜底名称');
-    expect(result.data.detail.description).toBe('兜底描述');
+    expect(result.ok).toBe(true);
+    expect(result.detail.readmeSource).toBe('none');
+    expect(result.detail.readme).toBeUndefined();
+    expect(result.detail.name).toBe('兜底名称');
+    expect(result.detail.description).toBe('兜底描述');
   });
 
   it('clawhub 请求抛错时降级基础字段', async () => {
@@ -130,9 +130,9 @@ describe('skillManagerDetail handler', () => {
       }),
     );
 
-    expect(result.data.ok).toBe(true);
-    expect(result.data.detail.readmeSource).toBe('none');
-    expect(result.data.detail.name).toBe('兜底名称');
+    expect(result.ok).toBe(true);
+    expect(result.detail.readmeSource).toBe('none');
+    expect(result.detail.name).toBe('兜底名称');
   });
 
   it('clawhub 返回非 JSON 时降级基础字段', async () => {
@@ -154,8 +154,8 @@ describe('skillManagerDetail handler', () => {
       }),
     );
 
-    expect(result.data.ok).toBe(true);
-    expect(result.data.detail.readmeSource).toBe('none');
+    expect(result.ok).toBe(true);
+    expect(result.detail.readmeSource).toBe('none');
   });
 
   it('clawhub 返回非 JSON content-type 时降级并记录 warn', async () => {
@@ -175,10 +175,10 @@ describe('skillManagerDetail handler', () => {
       }),
     );
 
-    expect(result.data.ok).toBe(true);
-    expect(result.data.detail.readmeSource).toBe('none');
-    expect(result.data.detail.readme).toBeUndefined();
-    expect(result.data.detail.name).toBe('兜底名称');
+    expect(result.ok).toBe(true);
+    expect(result.detail.readmeSource).toBe('none');
+    expect(result.detail.readme).toBeUndefined();
+    expect(result.detail.name).toBe('兜底名称');
     // info 失败原因需记录到 warn 日志
     const warnMock = aiLogger.warn as unknown as jest.Mock;
     expect(warnMock).toHaveBeenCalledTimes(1);
@@ -191,9 +191,9 @@ describe('skillManagerDetail handler', () => {
     );
 
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(result.data.ok).toBe(true);
-    expect(result.data.detail.slug).toBe('unknown');
-    expect(result.data.detail.readmeSource).toBe('none');
+    expect(result.ok).toBe(true);
+    expect(result.detail.slug).toBe('unknown');
+    expect(result.detail.readmeSource).toBe('none');
   });
 
   it('installIdentifier 非字符串时宽松降级不抛错', async () => {
@@ -205,9 +205,9 @@ describe('skillManagerDetail handler', () => {
     );
 
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(result.data.ok).toBe(true);
-    expect(result.data.detail.slug).toBe('unknown');
-    expect(result.data.detail.readmeSource).toBe('none');
+    expect(result.ok).toBe(true);
+    expect(result.detail.slug).toBe('unknown');
+    expect(result.detail.readmeSource).toBe('none');
   });
 
   it('claude-plugins 源不发请求直接降级', async () => {
@@ -223,11 +223,11 @@ describe('skillManagerDetail handler', () => {
     );
 
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(result.data.ok).toBe(true);
-    expect(result.data.detail.readmeSource).toBe('none');
-    expect(result.data.detail.slug).toBe('owner/repo/demo');
-    expect(result.data.detail.version).toBe('1.0.0');
-    expect(result.data.detail.author).toBe('owner');
+    expect(result.ok).toBe(true);
+    expect(result.detail.readmeSource).toBe('none');
+    expect(result.detail.slug).toBe('owner/repo/demo');
+    expect(result.detail.version).toBe('1.0.0');
+    expect(result.detail.author).toBe('owner');
   });
 
   it('skills.sh 源不发请求直接降级', async () => {
@@ -241,8 +241,8 @@ describe('skillManagerDetail handler', () => {
     );
 
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(result.data.ok).toBe(true);
-    expect(result.data.detail.readmeSource).toBe('none');
-    expect(result.data.detail.source).toBe('skills.sh');
+    expect(result.ok).toBe(true);
+    expect(result.detail.readmeSource).toBe('none');
+    expect(result.detail.source).toBe('skills.sh');
   });
 });

@@ -24108,14 +24108,25 @@ button.ref-scm-section-head--toggle:hover {
 .ref-settings-provider-creds {
   padding-top: 14px;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* info 窄窗口下允许两列收缩到可用宽度，避免表单横向溢出内容区 */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 16px;
+}
+
+.ref-settings-provider-creds > *,
+.ref-settings-provider-identity-custom > * {
+  min-width: 0;
+}
+
+.ref-settings-provider-creds input,
+.ref-settings-provider-identity-custom input {
+  min-width: 0;
 }
 
 .ref-settings-provider-identity-custom {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 16px;
   padding: 10px 12px 2px;
   margin-top: 2px;

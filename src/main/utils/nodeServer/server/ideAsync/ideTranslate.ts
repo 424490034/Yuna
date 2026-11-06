@@ -19,14 +19,17 @@ const TRANSLATE_MAX_ITEMS = 60;
 /** 翻译单条文本长度上限（字符） */
 const TRANSLATE_TEXT_MAX_CHARS = 4000;
 
-/** 单次请求的待翻译文本总字符预算，超出则拆分为多个批次串行调用 */
-const TRANSLATE_MAX_TOTAL_CHARS = 12_000;
+/** 单次请求的待翻译文本总字符预算，超出则拆分为多个批次 */
+const TRANSLATE_MAX_TOTAL_CHARS = 2_000;
+
+/** 批次并发上限：多批并发压缩总耗时，避免长 README 触发前端请求超时 */
+const TRANSLATE_BATCH_CONCURRENCY = 3;
 
 /** 模型输出预算（批量译文 JSON 富余） */
 const TRANSLATE_MAX_OUTPUT_TOKENS = 8000;
 
 /** 模型调用超时（毫秒） */
-const TRANSLATE_TIMEOUT_MS = 30_000;
+const TRANSLATE_TIMEOUT_MS = 90_000;
 
 /** 翻译规则提示词（只输出 JSON 对象，保留技术标识符与 Markdown 结构） */
 const TRANSLATE_SYSTEM_PROMPT = [
@@ -131,6 +134,28 @@ function parseTranslations(
   return { ok: true, translations };
 }
 
+/** 按并发上限执行任务，保持结果与输入顺序一致（有界并发，避免模型请求风暴） */
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(Math.max(limit, 1), items.length) }, async () => {
+    for (;;) {
+      const index = cursor;
+      cursor += 1;
+      if (index >= items.length) {
+        return;
+      }
+      results[index] = await worker(items[index]);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
 /** 按总字符预算拆分待翻译条目，保证单次请求文本量可控 */
 function splitItemsByCharBudget(items: IdeTranslateItem[]): IdeTranslateItem[][] {
   const batches: IdeTranslateItem[][] = [];
@@ -185,14 +210,14 @@ export async function ideTranslateHandler({
   requestBody,
 }: {
   requestBody: { body: IdeTranslateReq };
-}): Promise<{ data: IdeTranslateResp }> {
+}): Promise<IdeTranslateResp> {
   const body = requestBody?.body;
   const texts = Array.isArray(body?.texts) ? body.texts : [];
   const targetLocale = normalizeTargetLocale(body?.targetLocale);
   const items = normalizeItems(texts);
   const sourceMap = buildSourceMap(items);
   if (items.length === 0) {
-    return { data: { ok: true, translations: {} } };
+    return { ok: true, translations: {} };
   }
 
   let config: AIAssistantRuntimeConfig | null;
@@ -202,49 +227,56 @@ export async function ideTranslateHandler({
     aiLogger.warn(
       `[ide-translate] 模型配置解析失败，回落原文: ${err instanceof Error ? err.message : String(err)}`,
     );
-    return { data: { ok: false, translations: sourceMap } };
+    return { ok: false, translations: sourceMap };
   }
   if (!config) {
     aiLogger.warn('[ide-translate] 无可用模型配置，回落原文');
-    return { data: { ok: false, translations: sourceMap } };
+    return { ok: false, translations: sourceMap };
   }
 
   const promptItems = items.map((item) => ({
     key: item.key,
     text: item.text.slice(0, TRANSLATE_TEXT_MAX_CHARS),
   }));
-  // info 按总字符预算分批串行翻译，避免单次请求文本量过大被截断
+  // info 按总字符预算分批 + 有界并发翻译：单批文本量可控，长 README 也不会累计超过前端请求超时
   const batches = splitItemsByCharBudget(promptItems);
   const translations: Record<string, string> = {};
   let anySuccess = false;
-  for (const batch of batches) {
-    const timeout = createTimeoutSignal();
-    try {
-      const res = await generateText({
-        model: createLanguageModel(config),
-        system: TRANSLATE_SYSTEM_PROMPT,
-        prompt: JSON.stringify({ targetLocale, items: batch }),
-        maxOutputTokens: TRANSLATE_MAX_OUTPUT_TOKENS,
-        temperature: 0,
-        abortSignal: timeout.signal,
-      });
-      const parsed = parseTranslations(res.text, buildSourceMap(batch));
-      if (parsed.ok) {
-        anySuccess = true;
-        Object.assign(translations, parsed.translations);
+  const parsedBatches = await mapWithConcurrency(
+    batches,
+    TRANSLATE_BATCH_CONCURRENCY,
+    async (batch): Promise<ParsedTranslations | null> => {
+      const timeout = createTimeoutSignal();
+      try {
+        const res = await generateText({
+          model: createLanguageModel(config),
+          system: TRANSLATE_SYSTEM_PROMPT,
+          prompt: JSON.stringify({ targetLocale, items: batch }),
+          maxOutputTokens: TRANSLATE_MAX_OUTPUT_TOKENS,
+          temperature: 0,
+          abortSignal: timeout.signal,
+        });
+        return parseTranslations(res.text, buildSourceMap(batch));
+      } catch (err) {
+        // info 单批失败不影响其他批次，缺失 key 由渲染层回落原文并标记失败
+        aiLogger.warn(
+          `[ide-translate] 单批翻译失败，回落原文: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return null;
+      } finally {
+        timeout.dispose();
       }
-    } catch (err) {
-      // info 单批失败不影响其他批次，缺失 key 由渲染层回落原文并标记失败
-      aiLogger.warn(
-        `[ide-translate] 单批翻译失败，回落原文: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    } finally {
-      timeout.dispose();
+    },
+  );
+  for (const parsed of parsedBatches) {
+    if (parsed?.ok) {
+      anySuccess = true;
+      Object.assign(translations, parsed.translations);
     }
   }
 
   if (!anySuccess) {
-    return { data: { ok: false, translations: sourceMap } };
+    return { ok: false, translations: sourceMap };
   }
-  return { data: { ok: true, translations } };
+  return { ok: true, translations };
 }

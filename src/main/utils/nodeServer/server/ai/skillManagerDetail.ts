@@ -92,7 +92,7 @@ export async function skillManagerDetailHandler({
   requestBody,
 }: {
   requestBody: { body: DetailRequestBody };
-}): Promise<{ data: { ok: true; detail: MarketSkillDetail } }> {
+}): Promise<{ ok: true; detail: MarketSkillDetail }> {
   // info 请求体缺失或不合法时按空对象处理，保证任何输入都不抛错
   const body: Partial<DetailRequestBody> | undefined = requestBody?.body;
   // info 安装标识缺失或非字符串时按空串处理，供后续远程请求门禁判断
@@ -119,7 +119,7 @@ export async function skillManagerDetailHandler({
   // info 且不臆造第三方 raw 拉取，避免额外网络依赖与不确定结果，直接降级；
   // info 安装标识缺失时同样直接降级，杜绝无效远程请求
   if (source !== 'clawhub' || !installIdentifier) {
-    return { data: { ok: true, detail } };
+    return { ok: true, detail };
   }
 
   try {
@@ -139,11 +139,11 @@ export async function skillManagerDetailHandler({
       detail.readme = remoteReadme;
       detail.readmeSource = 'remote';
     }
-    return { data: { ok: true, detail } };
+    return { ok: true, detail };
   } catch (error) {
     // info 远程异常统一降级，保证抽屉正常打开；错误信息已区分 HTTP/非 JSON/网络
     const reason = error instanceof Error ? error.message : String(error);
     aiLogger.warn(`[SkillDetail] clawhub 详情拉取失败，降级基础字段: ${reason}`);
-    return { data: { ok: true, detail } };
+    return { ok: true, detail };
   }
 }
