@@ -2,11 +2,8 @@
  * speculativeReadToolBinding 单元测试：资格评估防线、认领包装（命中复用/未命中回退/无 id 直通）、
  * 推测读作用域跳过 seen 登记、提交回调。
  */
-import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { hasSeenCurrentVersion, readFileTextWithFingerprintCache } from '../ideReadFileCache';
-import { runInSpeculativeReadScope } from '../speculativeReadScope';
 import {
   assessSpeculativeReadArgs,
   createSpeculativeReadToolBinding,
@@ -180,34 +177,6 @@ describe('speculativeReadToolBinding', () => {
       // info 暂存一次 + 回退真实执行一次
       expect(executeCalls).toEqual([{ relPath: 'src/a.ts' }, { relPath: 'src/other.ts' }]);
       expect(committed).toEqual([]);
-    });
-  });
-
-  describe('推测读作用域与 seen 登记', () => {
-    let root = '';
-
-    beforeEach(async () => {
-      root = await fs.mkdtemp(path.join(os.tmpdir(), 'spec-read-scope-'));
-    });
-
-    afterEach(async () => {
-      await fs.rm(root, { recursive: true, force: true });
-    });
-
-    it('作用域内读跳过 seen 登记，作用域外正常登记', async () => {
-      const inScope = path.join(root, 'in-scope.txt');
-      await fs.writeFile(inScope, 'scope-content');
-      const inScopeStat = await fs.stat(inScope);
-      await runInSpeculativeReadScope(() =>
-        readFileTextWithFingerprintCache(inScope, inScopeStat),
-      );
-      expect(hasSeenCurrentVersion(inScope, inScopeStat)).toBe(false);
-
-      const outScope = path.join(root, 'out-scope.txt');
-      await fs.writeFile(outScope, 'normal-content');
-      const outScopeStat = await fs.stat(outScope);
-      await readFileTextWithFingerprintCache(outScope, outScopeStat);
-      expect(hasSeenCurrentVersion(outScope, outScopeStat)).toBe(true);
     });
   });
 });

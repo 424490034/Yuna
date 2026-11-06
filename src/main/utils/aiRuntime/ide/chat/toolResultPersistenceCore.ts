@@ -35,6 +35,11 @@ const GENERIC_THRESHOLD_CHARS = 50_000;
  * null = 永不持久化（结果必须完整，如 view_image 已压缩的多模态）
  */
 export function thresholdCharsForTool(toolName: string): number | null {
+  // info read 结果由 IDE 原生 read 自行做摘要/分页/硬上限，落盘预览只会诱导模型再 read 一次；
+  // info 与 omp 的 read 输出预算语义一致：读结果不再二次落盘
+  if (toolName === 'read' || toolName === 'read_file') {
+    return null;
+  }
   if (toolName === 'run_command' || toolName === 'terminal' || toolName === 'view_image') {
     return COMMAND_THRESHOLD_CHARS;
   }
@@ -117,8 +122,8 @@ export function buildPersistedPreviewMessage(
     ...(localRef ? [formatLocalRefNotice(localRef, originalSize)] : []),
     'Preview:',
     preview,
-    // info 回读指引：完整原文在工作区内，read_file 直接取回（不再重跑命令/搜索）
-    '(Full output saved to the path above — use read_file to retrieve it instead of re-running the tool.)',
+    // info 回读指引：完整原文在工作区内，read 直接取回（不再重跑命令/搜索）
+    '(Full output saved to the path above — use read to retrieve it instead of re-running the tool.)',
   ].join('\n');
 }
 

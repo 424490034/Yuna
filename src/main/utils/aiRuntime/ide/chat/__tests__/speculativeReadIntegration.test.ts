@@ -58,11 +58,6 @@ jest.mock('../../../core/tools/mcp/resolveAssistantMcpTools', () => ({
     tools: [],
   })),
 }));
-// info IDE 原生工具模式锁定为 ide 档：native 五件套替换内置文件工具
-jest.mock('../../../../ai/tools/ide/ideToolsConfig', () => ({
-  ...jest.requireActual('../../../../ai/tools/ide/ideToolsConfig'),
-  getAiToolsMode: () => 'ide',
-}));
 // info native 五件套替换：read 以真实文件读取为主（其余空执行），供端到端认领校验
 jest.mock('../ideNativeTools', () => {
   const fsSync = jest.requireActual('node:fs') as typeof import('node:fs');

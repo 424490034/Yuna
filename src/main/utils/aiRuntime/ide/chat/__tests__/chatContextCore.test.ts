@@ -6,6 +6,7 @@ import {
   computeRetainStart,
   planBudgetTrimPersist,
   applySupersededReadPruning,
+  applySupersededReadPruningCacheAware,
   applyTurnToolResultBudget,
   buildSummaryContextMessage,
   CONVERSATION_BOUNDARY_TAG,
@@ -861,6 +862,24 @@ describe('applySupersededReadPruning read 选择器剥离与父子键', () => {
       { role: 'user', content: '继续' },
     ];
     expect(keptCount(applySupersededReadPruning(history))).toBe(2);
+  });
+
+  it('缓存感知裁剪：尾部小后缀及时回收旧读取', () => {
+    const history: CompactHistoryItem[] = [
+      readMsg(1, 'd:/a.ts', 5000),
+      readMsg(2, 'd:/a.ts', 5000),
+      { role: 'user', content: '继续' },
+    ];
+    expect(keptCount(applySupersededReadPruningCacheAware(history))).toBe(1);
+  });
+
+  it('缓存感知裁剪：深层热前缀不在每轮重写', () => {
+    const history: CompactHistoryItem[] = [
+      readMsg(1, 'd:/a.ts', 5000),
+      readMsg(2, 'd:/a.ts', 5000),
+      { role: 'user', content: 'x'.repeat(40_000) },
+    ];
+    expect(keptCount(applySupersededReadPruningCacheAware(history))).toBe(2);
   });
 });
 describe('escapeSummaryBoundaryTags 摘要边界标签转义', () => {

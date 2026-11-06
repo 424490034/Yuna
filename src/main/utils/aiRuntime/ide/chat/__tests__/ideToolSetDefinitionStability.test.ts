@@ -82,11 +82,6 @@ jest.mock('../../../mcp/mcpSourcePolicy', () => ({
   ...jest.requireActual('../../../mcp/mcpSourcePolicy'),
   resolveIdeMcpToolExposure: () => ({ inject: true, requiresApproval: false }),
 }));
-// info IDE 原生工具模式锁定为 ide 档：native 五件套替换内置文件工具
-jest.mock('../../../../ai/tools/ide/ideToolsConfig', () => ({
-  ...jest.requireActual('../../../../ai/tools/ide/ideToolsConfig'),
-  getAiToolsMode: () => 'ide',
-}));
 // info native 五件套用固定替身（避免真实 worker 交互；本用例只验证定义稳定性与装配顺序）
 jest.mock('../ideNativeTools', () => ({
   ...jest.requireActual('../ideNativeTools'),

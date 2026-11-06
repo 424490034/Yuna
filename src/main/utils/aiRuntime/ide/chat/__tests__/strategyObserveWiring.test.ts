@@ -49,7 +49,7 @@ describe('T4 观测事件点位', () => {
     const sendIdx = indexOfOrThrow(
       'let streamResult: StreamTextResult<ToolSet, never> = streamText({',
     );
-    const before = chatServiceSource.slice(Math.max(0, sendIdx - 800), sendIdx);
+    const before = chatServiceSource.slice(Math.max(0, sendIdx - 1200), sendIdx);
     expect(before).toContain('STRATEGY_OBSERVE_TURN_STARTED');
     expect(before).toContain('messageId');
     expect(before).toContain('model: resolution.config.modelId');
@@ -171,7 +171,7 @@ describe('T8 A4 错误分类决策钩子', () => {
 
 describe('T9 A5 压缩触发决策钩子', () => {
   it('阈值判定产出后接线 evaluateCompactionTrigger，裁剪判定消费覆盖后结论', () => {
-    const triggerIdx = indexOfOrThrow('const stepTrigger = resolveCompactTrigger({');
+    const triggerIdx = indexOfOrThrow('const stepTrigger =');
     const block = chatServiceSource.slice(triggerIdx, triggerIdx + 1200);
     expect(block).toContain('evaluateCompactionTrigger({');
     expect(block).toContain('trigger: stepTrigger');

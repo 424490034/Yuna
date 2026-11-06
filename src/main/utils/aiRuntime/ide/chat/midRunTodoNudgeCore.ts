@@ -32,11 +32,19 @@ export function isToolResultFailure(output: unknown): boolean {
   if (!output || typeof output !== 'object') {
     return false;
   }
-  const record = output as { type?: unknown; isError?: unknown };
+  const record = output as { type?: unknown; isError?: unknown; value?: unknown };
   if (record.isError === true) {
     return true;
   }
-  return record.type === 'error-text' || record.type === 'error-json';
+  if (record.type === 'error-text' || record.type === 'error-json') {
+    return true;
+  }
+  // info 代理层把 isError 结果转成纯文本时，保留 error: 前缀供失败判定识别
+  return (
+    record.type === 'text' &&
+    typeof record.value === 'string' &&
+    /^\s*error[:：]/i.test(record.value)
+  );
 }
 
 /** 构造中途待办提醒文案（含未完成项数） */

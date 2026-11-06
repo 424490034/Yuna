@@ -106,12 +106,10 @@ describe('buildIdeToolSet — 能力工具门控', () => {
   let workspaceRoot: string;
 
   beforeAll(() => {
-    process.env.YUAN_AI_TOOLS_MODE = 'legacy';
     workspaceRoot = makeWorkspace();
   }, 30_000);
 
   afterAll(() => {
-    delete process.env.YUAN_AI_TOOLS_MODE;
     rmSync(workspaceRoot, { recursive: true, force: true });
   });
 
@@ -226,14 +224,12 @@ describe('buildIdeToolSet — 能力调用超时与错误转译', () => {
   let workspaceRoot: string;
 
   beforeAll(() => {
-    process.env.YUAN_AI_TOOLS_MODE = 'legacy';
     workspaceRoot = makeWorkspace();
     mockCapabilitySettings.browserEngine = 'external';
     mockCapabilitySettings.computerEnabled = true;
   }, 30_000);
 
   afterAll(() => {
-    delete process.env.YUAN_AI_TOOLS_MODE;
     rmSync(workspaceRoot, { recursive: true, force: true });
   });
 
@@ -328,14 +324,12 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
   }
 
   beforeAll(() => {
-    process.env.YUAN_AI_TOOLS_MODE = 'legacy';
     workspaceRoot = makeWorkspace();
     mockCapabilitySettings.browserEngine = 'builtin';
     mockCapabilitySettings.computerEnabled = true;
   }, 30_000);
 
   afterAll(() => {
-    delete process.env.YUAN_AI_TOOLS_MODE;
     rmSync(workspaceRoot, { recursive: true, force: true });
   });
 
