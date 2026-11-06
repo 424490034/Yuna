@@ -65,7 +65,7 @@ import {
 	seedAnnouncedFromHistory,
 	type XdevMountDelta,
 } from './ideXdevMountNoticeCore';
-import { buildSchemeHost } from './ideUrlPromptDocs';
+import { buildSchemeHost, compactPromptDocs } from './ideUrlPromptDocs';
 import { setLspSettingsChangeListener } from '../settings/sessionOverridesCore';
 import { resolveYunaLspSettings } from '../settings/lspSettings';
 import { writeKernelLspConfigFile } from './kernelLspConfigBridge';
@@ -827,7 +827,7 @@ export function buildXdevDocsSection(runtime: IdeXdevRuntime): string {
 	// info 空挂载：设备清单/目录/MCP 投影不产段；有 scheme 文档面时仅出文档面
 	if (state.mountedNames.size === 0) {
 		if (schemeDocs.length === 0) return '';
-		return ['### 内部 URL 资源', '', ...schemeDocs].join('\n');
+		return ['### 内部 URL 资源', '', ...compactPromptDocs(schemeDocs)].join('\n');
 	}
 	// info 设备清单（发现主入口）
 	const listing = xdevListing(state);
@@ -835,14 +835,21 @@ export function buildXdevDocsSection(runtime: IdeXdevRuntime): string {
 	const docsPlan = planXdevPromptDocs(state, settings.docsMode, settings.inlineDevices);
 	// info MCP 路由清单已成段列出的设备去重：目录行不再重复列同一设备
 	const routedCatalogNames = new Set([...state.mountedNames].filter((name) => name.startsWith('mcp__')));
-	const docsRendered = renderXdevPromptDocs(docsPlan, routedCatalogNames);
+	// info 设备清单已逐项列出挂载设备：目录条目不再重复；仅保留按策略内联的文档段
+	const docsRendered = renderXdevPromptDocs(
+		docsPlan,
+		routedCatalogNames,
+		new Set(state.mountedNames),
+	);
 	const sections = [
 		'## xd:// 工具设备（同轮发现即调用）',
 		'',
 		listing,
 		'',
 		docsRendered,
-		schemeDocs.length > 0 ? ['### 内部 URL 资源', '', ...schemeDocs].join('\n') : '',
+		schemeDocs.length > 0
+			? ['### 内部 URL 资源', '', ...compactPromptDocs(schemeDocs)].join('\n')
+			: '',
 		mcpGuidance ? ['### MCP 路由', '', mcpGuidance].join('\n') : '',
 	].filter((section) => section !== '');
 	return sections.join('\n\n');

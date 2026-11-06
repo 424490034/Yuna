@@ -25,6 +25,12 @@ const IDE_CORE = [
   '# Delegation',
   '- fan out via TaskCreate',
   '',
+  '# Command Channels',
+  '- one-shot: `run_command`',
+  '',
+  '# AST',
+  '- structural: `ast_grep`',
+  '',
   '# Delivery',
   '- contract',
 ].join('\n');
@@ -53,6 +59,21 @@ describe('buildIdePromptDescriptor', () => {
     const d = buildIdePromptDescriptor({ nativeToolMode: true, hasWorkspace: false, mode: 'default' });
     expect(d.toolNames.has('read')).toBe(false);
     expect(d.toolNames.has('bash')).toBe(false);
+  });
+
+  it('提供真实工具名时按实际集合门控并归一别名', () => {
+    const d = buildIdePromptDescriptor({
+      nativeToolMode: true,
+      hasWorkspace: true,
+      mode: 'default',
+      toolNames: ['read_file', 'edit_file', 'grep', 'run_command'],
+    });
+    expect(d.toolNames.has('read')).toBe(true);
+    expect(d.toolNames.has('edit')).toBe(true);
+    expect(d.toolNames.has('run_command')).toBe(true);
+    expect(d.toolNames.has('write')).toBe(false);
+    expect(d.toolNames.has('bash')).toBe(false);
+    expect(d.toolNames.has('ast_grep')).toBe(false);
   });
 });
 
@@ -93,6 +114,22 @@ describe('assembleAdaptiveIdeCore 节门控', () => {
     expect(out).toContain('RFC preamble line.');
     expect(out).toContain('# Engineering');
     expect(out).toContain('# Delivery');
+  });
+
+  it('无命令执行工具：裁剪 Command Channels 节', () => {
+    const out = assembleAdaptiveIdeCore(descriptorWith(['read', 'grep', 'glob']), IDE_CORE);
+    expect(out).not.toContain('# Command Channels');
+  });
+
+  it('有命令执行工具：保留 Command Channels 节', () => {
+    const out = assembleAdaptiveIdeCore(descriptorWith(['read', 'grep', 'run_command']), IDE_CORE);
+    expect(out).toContain('# Command Channels');
+  });
+
+  it('无 AST 工具：裁剪 AST 节', () => {
+    const out = assembleAdaptiveIdeCore(descriptorWith(['read', 'grep', 'glob']), IDE_CORE);
+    expect(out).not.toContain('# AST');
+    expect(out).not.toContain('ast_grep');
   });
 });
 

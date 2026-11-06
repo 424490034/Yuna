@@ -69,6 +69,12 @@ jest.mock('../../settings/capabilitySettingsCore', () => ({
   readCapabilitySettings: () => ({ ...mockCapabilitySettings }),
 }));
 
+// info 本套用例只验证能力工具注册面：关闭 xd 挂载，保持完整工具集在顶层可断言
+jest.mock('../ideXdevSettingsCore', () => ({
+  readIdeXdevSettings: () => ({ enabled: false, docsMode: 'catalog', inlineDevices: [] }),
+  writeIdeXdevEnabled: jest.fn(),
+}));
+
 // info worker 客户端替身（能力工具实际执行在 worker 内完成，主进程只转发）
 const mockWorkerCalls: unknown[] = [];
 /** worker 调用替身行为（默认成功返回 worker-ok；用例可替换为抛错） */

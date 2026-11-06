@@ -140,27 +140,21 @@ export function filterEnabledDefinitions(
   return pool.filter((d) => d.enabled);
 }
 
-/** 注入块内单个子代理 instructions 字符上限（超限截断 + read_file 引导；防大规模子代理池注入撑爆首问） */
-const SUBAGENT_INSTRUCTIONS_MAX_CHARS = 2_000;
+/** Subagents 注入块总字节预算（超预算后不再追加条目，防大规模子代理池撑爆首问前缀） */
+const SUBAGENTS_BLOCK_MAX_BYTES = 8_000;
 
-/** Subagents 注入块总字节预算（超出后剩余条目仅渲染条目头不渲染正文） */
-const SUBAGENTS_BLOCK_MAX_BYTES = 24_000;
+/** Subagents 注入条目上限（目录级护栏，超出按名称截断） */
+const SUBAGENTS_INDEX_MAX_ITEMS = 80;
 
-/** 截断单个子代理 instructions 并附按需读取引导 */
-function truncateInstructions(instructions: string): string {
-  if (instructions.length <= SUBAGENT_INSTRUCTIONS_MAX_CHARS) {
-    return instructions;
-  }
-  return (
-    instructions.slice(0, SUBAGENT_INSTRUCTIONS_MAX_CHARS) +
-    '\n… (instructions truncated; read the agent definition file for the full text if needed)'
-  );
+/** 单行折叠文本（frontmatter description 可能含换行/制表符） */
+function singleLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 /**
  * 渲染 `#### Subagents` 系统提示区块（仅 enabled 项；空池返回空串不注入）
- * 每项条目头（name/description/memoryScope）+ 截断后的工作指令正文；
- * 块总字节预算兜底：超预算后剩余条目仅渲染条目头（防大规模子代理池撑爆首问前缀）
+ * 主提示只列出 name/description/memoryScope，工作指令在派发时进入子代理自己的系统提示；
+ * 块总字节与条目数双预算兜底，防大规模子代理池撑爆首问前缀。
  */
 export function buildSubagentsSystemAppend(pool: RuntimeSubagentDefinition[]): string {
   const enabled = filterEnabledDefinitions(pool);
@@ -173,23 +167,24 @@ export function buildSubagentsSystemAppend(pool: RuntimeSubagentDefinition[]): s
     '子代理在后台执行，完成后结果会自动回填，可用 TaskList / TaskOutput 查询。';
   let used = Buffer.byteLength(header, 'utf8');
   const items: string[] = [];
+  let omitted = 0;
   for (const d of enabled) {
-    // info 条目头：来源 + 描述 + 记忆作用域
-    const head =
-      `- **${d.name}**（${d.origin === 'disk' ? '磁盘' : d.origin === 'user' ? '用户级' : '项目级'}）：${d.description || '（无描述）'}｜记忆作用域: ${d.memoryScope}`;
-    // info 工作指令截断渲染（超限附 read_file 引导）；块超预算后仅条目头
-    const body = d.instructions.trim() ? `\n工作指令：\n${truncateInstructions(d.instructions)}` : '';
-    const cost = Buffer.byteLength(head + body, 'utf8');
-    if (used + cost > SUBAGENTS_BLOCK_MAX_BYTES && items.length > 0 && body) {
-      items.push(head);
-      used += Buffer.byteLength(head, 'utf8');
+    if (items.length >= SUBAGENTS_INDEX_MAX_ITEMS) {
+      omitted += 1;
       continue;
     }
-    items.push(`${head}${body}`);
+    const head =
+      `- **${d.name}**（${d.origin === 'disk' ? '磁盘' : d.origin === 'user' ? '用户级' : '项目级'}）：${singleLine(d.description ?? '') || '（无描述）'}｜记忆作用域: ${d.memoryScope}`;
+    const cost = Buffer.byteLength(head, 'utf8') + 2;
+    if (used + cost > SUBAGENTS_BLOCK_MAX_BYTES) {
+      omitted += 1;
+      continue;
+    }
+    items.push(head);
     used += cost;
   }
-  // info 条目独立成段（空行分隔），防多行指令与相邻条目粘连
-  return [header, ...items].join('\n\n');
+  const tail = omitted > 0 ? `\n\n…（其余 ${omitted} 个子代理省略，可按名称直接传入 subagentType）` : '';
+  return `${header}\n\n${items.join('\n')}${tail}`;
 }
 
 /**

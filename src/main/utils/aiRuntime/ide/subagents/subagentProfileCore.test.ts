@@ -175,40 +175,46 @@ describe('buildSubagentsSystemAppend', () => {
     expect(block).not.toContain('disabled-one');
   });
 
-  it('工作指令渲染正文（限额内完整保留多行）', () => {
+  it('主提示只渲染索引，不注入工作指令正文', () => {
     const pool = [
-      makeDef({ name: 'writer', instructions: '第一行指令\n第二行指令\n第三行指令' }),
+      makeDef({
+        name: 'writer',
+        description: '写作代理',
+        instructions: '第一行指令\n第二行指令\n第三行指令',
+      }),
     ];
     const block = buildSubagentsSystemAppend(pool);
-    expect(block).toContain('工作指令：');
-    expect(block).toContain('第一行指令\n第二行指令\n第三行指令');
+    expect(block).toContain('writer');
+    expect(block).toContain('写作代理');
+    expect(block).not.toContain('工作指令：');
+    expect(block).not.toContain('第一行指令');
   });
 
-  it('超长 instructions 截断并附 read_file 引导（防前缀膨胀）', () => {
+  it('超长 instructions 不进入主提示（保持前缀稳定）', () => {
     const pool = [
       makeDef({ name: 'huge', instructions: '长'.repeat(5_000) }),
     ];
     const block = buildSubagentsSystemAppend(pool);
-    expect(block).toContain('instructions truncated');
+    expect(block).not.toContain('长长长');
     expect(block.length).toBeLessThan(3_000);
   });
 
-  it('块总字节预算兜底：超预算条目仅渲染条目头', () => {
-    const pool = Array.from({ length: 30 }, (_, i) =>
+  it('块总字节预算兜底：超预算条目省略并标注', () => {
+    const pool = Array.from({ length: 200 }, (_, i) =>
       makeDef({
         name: `agent-${i}`,
+        description: `代理-${i}`,
         instructions: '指令'.repeat(1_200),
         origin: 'disk',
       }),
     );
     const block = buildSubagentsSystemAppend(pool);
-    expect(Buffer.byteLength(block, 'utf8')).toBeLessThan(40_000);
-    // info 全部条目头可见（委派能力不丢失）
+    expect(Buffer.byteLength(block, 'utf8')).toBeLessThan(10_000);
     expect(block).toContain('agent-0');
-    expect(block).toContain('agent-29');
+    expect(block).toContain('省略');
   });
 
-  it('指令缺省时仅渲染条目头', () => {
+  it('指令缺省时索引条目不出现工作指令段', () => {
     const block = buildSubagentsSystemAppend([makeDef({ name: 'bare', instructions: '' })]);
     expect(block).toContain('bare');
     expect(block).not.toContain('工作指令：');

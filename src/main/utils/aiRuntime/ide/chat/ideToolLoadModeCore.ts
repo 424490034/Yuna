@@ -71,71 +71,37 @@ export type ToolLoadMode = 'essential' | 'discoverable';
  * MCP（mcp__*）与未来新增扩展工具默认 discoverable 走 xd:// 挂载。
  */
 export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
-	// IDE 文件面（ide 模式接管后同名覆盖）：读写编辑 + 检索三件套
+	// IDE 文件面（ide 模式接管后同名覆盖）：读写编辑
 	read: true,
 	write: true,
 	edit: true,
-	// info 检索面常驻顶层：grep（内容）/ find（行为描述）/ ast_grep（结构）/ lsp（符号与语言智能）
-	// info 检索工具藏进 xd:// 设备后模型基本不会主动发现，退化为「全树 grep + 反复换词」
-	grep: true,
-	find: true,
-	glob: true,
-	ast_grep: true,
-	lsp: true,
-	// info IDE 扩展命令面：bash 审批门顶层直调（藏进设备派发会绕过既有权限规则挂点）、think 推理面
-	bash: true,
-	think: true,
 	read_file: true,
 	write_file: true,
 	edit_file: true,
-	list_dir: true,
-	// web 面
-	web_search: true,
-	web_fetch: true,
-	view_image: true,
-	// 知识库/目标（记忆读取面已外移设备档）
-	goal: true,
-	kb__list: true,
-	kb__tree: true,
-	kb__search: true,
-	kb__grep: true,
-	kb__read: true,
-	// 子代理与后台任务面（用户交互/任务管理高频直调，藏进派发即不可用）
-	task: true,
-	wait: true,
-	manage_skill: true,
-	plan_submit_draft: true,
-	send_input: true,
-	resume_agent: true,
-	close_agent: true,
-	wait_agent: true,
+	// info 检索核心：glob/find/grep 常驻顶层；grep 保留为内容检索主路径
+	glob: true,
+	grep: true,
+	find: true,
+	// info 命令核心：bash 审批门与 run_command 执行主路径
+	bash: true,
+	run_command: true,
+	// info 任务核心：派发、列表、结果、停止、等待
 	TaskCreate: true,
-	TaskGet: true,
 	TaskList: true,
 	TaskOutput: true,
 	TaskStop: true,
+	wait_agent: true,
+	// info 交互与流程面
 	TodoWrite: true,
-	job_status: true,
-	workpool: true,
-	// info 常驻服务与任务控制面（模型直调高频：藏进派发即不可用）
-	service: true,
-	cancel: true,
-	// 交互与问答面
-	request_user_input: true,
-	ask_plan_question: true,
 	begin_outcome: true,
-	// 浏览器/终端/自动化面（IDE 高频直调）
-	browser_control: true,
-	browserCapture: true,
-	playwright: true,
-	// 能力工具面（外置浏览器 / 电脑操作：按设置条件注册，顶层常驻保证模型直调可达）
-	browser: true,
-	computer: true,
-	terminal: true,
-	run_command: true,
-	// MCP 资源直读（顶层常驻的发现辅助）
-	list_mcp_resources: true,
-	read_mcp_resource: true,
+	request_user_input: true,
+	plan_submit_draft: true,
+	ask_plan_question: true,
+	list_dir: true,
+	// info 技能与 MCP 发现入口（藏进设备后无发现通道）
+	manage_skill: true,
+	tool_search: true,
+	web_search: true,
 };
 
 /**
@@ -147,12 +113,45 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
  * debug/lsp_diagnostics 写类 action 经工具自声明 approvalTier 按档送审（执行类 fail-closed）。
  */
 export const DISCOVERABLE_TOOL_NAMES: Record<string, true> = {
-	// DAP 调试面：只读 action 免审、执行类 action 走设备档位审批
-	debug: true,
-	// 内核 LSP 诊断：写码后自查用途，低频且非检索主路径
+	// info 代码智能：按需经 xd:// 发现，避免固定工具面常驻
+	lsp: true,
 	lsp_diagnostics: true,
-	// 记忆正文读取：纯只读，设备档位（read）与审批语义一致
+	ast_grep: true,
+	debug: true,
+	// info 任务扩展操作：单任务查询/续做/投递/关闭经设备提供
+	TaskGet: true,
+	send_input: true,
+	resume_agent: true,
+	close_agent: true,
+	cancel: true,
+	wait: true,
+	// info 后台服务/终端/任务状态：低频控制面
+	service: true,
+	terminal: true,
+	job_status: true,
+	workpool: true,
+	// info 浏览器/电脑操作：能力域工具，按需发现
+	browser: true,
+	browser_control: true,
+	browserCapture: true,
+	playwright: true,
+	computer: true,
+	// info 知识库只读面：选中知识库后再按需发现
+	kb__list: true,
+	kb__tree: true,
+	kb__search: true,
+	kb__grep: true,
+	kb__read: true,
+	// info 记忆/资源/其他低频面
 	memory_read: true,
+	view_image: true,
+	list_mcp_resources: true,
+	read_mcp_resource: true,
+	web_fetch: true,
+	goal: true,
+	checkpoint: true,
+	rewind: true,
+	think: true,
 };
 
 /**

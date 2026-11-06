@@ -33,7 +33,9 @@ describe('prepareAgentUserTurn 规则 @ 引用内联展开', () => {
   });
 
   it('引用相对规则文件自身目录解析', () => {
-    const rules: AgentPrepRule[] = [{ relPath: '.yuna/rules/x.md', content: '@shared.md' }];
+    const rules: AgentPrepRule[] = [
+      { relPath: '.yuna/rules/x.md', content: '@shared.md', alwaysApply: true },
+    ];
     const prep = prepareAgentUserTurn({
       userText: '普通消息',
       commands: [],
