@@ -26,7 +26,6 @@ import {
 	clearThreadNativeReadResults,
 	getCachedNativeReadResult,
 	hasSeenCurrentVersion,
-	hasSeenFile,
 	invalidateCachedFileText,
 	markFileSeen,
 	nativeReadResultKey,
@@ -651,20 +650,16 @@ function buildIdeNativeTool(
           return `error: 调试操作（${debugApprovalSummary(params)}）未获用户批准。`;
         }
       }
-      // info 防过期编辑门：write 校验读过当前版本；edit 只校验读过该文件——
-      // info edit 的 hashline 快照头由 IDE 侧校验内容新鲜度，外层再比 mtime 会把
-      // info 「IDE 打开/格式化只改 mtime、内容未变」误判为过期并反复要求重读
-      if ((proxyTool.name === 'edit' || proxyTool.name === 'write') && abs) {
+      // info 防过期整文件写门：write 校验读过当前版本；
+      // info edit 由 IDE hashline 快照头在 worker 内校验内容新鲜度，外层不再用 seen 拦截，
+      // info 避免推测读/外部格式化导致的外层误判引发“读→edit 失败→再读”循环
+      if (proxyTool.name === 'write' && abs) {
         try {
           const currentStat = await fs.stat(abs);
-          const seen =
-            proxyTool.name === 'edit'
-              ? hasSeenFile(abs)
-              : hasSeenCurrentVersion(abs, currentStat);
-          if (currentStat.isFile() && !seen) {
+          if (currentStat.isFile() && !hasSeenCurrentVersion(abs, currentStat)) {
             return (
               `error: ${relPath} has changed since your last read (or was never read). ` +
-              `Read it first, then retry the ${proxyTool.name} matching the current content.`
+              `Read it first, then retry the write matching the current content.`
             );
           }
         } catch {
@@ -964,4 +959,5 @@ export async function buildIdeNativeToolEntries(
   }
   return entries;
 }
+
 

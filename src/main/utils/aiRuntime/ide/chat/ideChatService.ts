@@ -17160,16 +17160,22 @@ export async function runIdeChatTurn(
             finalizeStepMessages(stepMessages),
           );
           if (!consistency.ok) {
+            // info 仅结构性损坏（工具配对断裂 / 压缩遮蔽泄漏）失败关闭；
+            // info 并行工具结果的顺序/分组差异只告警放行，避免误杀正常多工具轮次
+            const fatalIssue = consistency.issues.find(
+              (issue) => issue.code === 'broken-tool-pair' || issue.code === 'shadow-mismatch',
+            );
             aiLogger.warn(
               `[ide-agent] 条目/发送视图核验告警: ${consistency.issues
                 .slice(0, 5)
                 .map((issue) => issue.code)
                 .join(',')}`,
             );
-            // info 失败关闭：账本与出站视图已不一致时，继续裁剪只会放大缺口并形成压缩死循环；
-            // info 直接中止本轮，禁止把未裁剪视图发往 provider 触发超窗 400
-            midTurnDeadEnd = true;
-            throw new MidTurnDeadEndError();
+            if (fatalIssue) {
+              // info 结构性损坏：继续发送会放大缺口并形成压缩死循环，直接中止本轮
+              midTurnDeadEnd = true;
+              throw new MidTurnDeadEndError();
+            }
           }
         }
         // info live steering 注入：每 step 开头原子取出 steer 条目（可能由工具竞速提前触发），
