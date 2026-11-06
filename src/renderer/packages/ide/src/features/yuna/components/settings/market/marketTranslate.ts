@@ -70,6 +70,9 @@ const TRANSLATE_BATCH_SIZE = 40;
 /** 失败重试冷却（毫秒）：避免失败后立即重渲染造成请求风暴 */
 const TRANSLATE_RETRY_COOLDOWN_MS = 10_000;
 
+/** 翻译请求超时（毫秒）：长 README 需多批模型调用，默认 30s 会被 axios 中止 */
+const TRANSLATE_REQUEST_TIMEOUT_MS = 180_000;
+
 /** 原文映射（无 context 时的兜底实现） */
 function identityTranslateItems(items: MarketTranslateItem[]): Record<string, string> {
 	const output: Record<string, string> = {};
@@ -200,6 +203,7 @@ export function useMarketTranslate(): MarketTranslateApi {
 									texts: batch.map((entry) => ({ key: entry.key, text: entry.text })),
 									targetLocale,
 								},
+								timeout: TRANSLATE_REQUEST_TIMEOUT_MS,
 							});
 							response = result?.data ?? null;
 						} catch {

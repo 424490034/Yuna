@@ -87,7 +87,7 @@ export interface SkillDetailDrawerProps {
 const LOCALE_OPTIONS: MarketTranslateLocale[] = ['origin', 'zh-CN', 'en'];
 
 /** README 单段翻译上限（与后端单条 4000 字符上限一致） */
-const README_TRANSLATE_MAX_CHARS = 4000;
+const README_TRANSLATE_MAX_CHARS = 1500;
 
 /**
  * 按行边界切分 README 为不超过上限的文本段。
@@ -215,7 +215,21 @@ export function SkillDetailDrawer(props: SkillDetailDrawerProps) {
 	const rawReadme = detail?.readme ?? '';
 	// info 译文展示文本（miss 自动回落原文）
 	const displayName = translateText('detail:name', rawName);
-	const displayDescription = translateText('detail:description', rawDescription);
+	// info 远程描述与 README 重复时（部分来源把 README 塞进 description）：隐藏描述块，避免重复展示与重复翻译
+	const descriptionDuplicatesReadme = useMemo(() => {
+		if (!rawDescription || !rawReadme) {
+			return false;
+		}
+		const normalize = (value: string) => value.replace(/\s+/g, ' ').trim();
+		const description = normalize(rawDescription);
+		if (description.length < 80) {
+			return false;
+		}
+		return normalize(rawReadme).includes(description.slice(0, Math.min(description.length, 200)));
+	}, [rawDescription, rawReadme]);
+	const displayDescription = descriptionDuplicatesReadme
+		? rawDescription
+		: translateText('detail:description', rawDescription);
 	// info README 按上限分段翻译（请求仍按段进行，超长单段由后端截断风险降至最低）
 	const readmeSegments = useMemo(() => splitReadmeSegments(rawReadme), [rawReadme]);
 	// info 分段译文与状态（状态用于区分在途/失败/完成，避免文本相等误报）
@@ -368,7 +382,9 @@ export function SkillDetailDrawer(props: SkillDetailDrawerProps) {
 							) : null}
 						</div>
 					</header>
-					<p className="ref-market-detail-desc">{displayDescription}</p>
+					{descriptionDuplicatesReadme ? null : (
+						<p className="ref-market-detail-desc">{displayDescription}</p>
+					)}
 					{loading ? (
 						<Skeleton active paragraph={{ rows: 3 }} />
 					) : detail?.readmeSource === 'remote' && rawReadme ? (
