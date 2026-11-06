@@ -21,7 +21,14 @@ import type { EditorInlineDiffState } from '../../hooks/useEditorTabs';
 import { IconRefresh } from '../common/icons';
 import { VoidSelect } from '../common/VoidSelect';
 import type { MarkdownTabView } from './EditorTabBar';
+import { MediaPreviewPane } from './MediaPreviewPane';
+import {
+	isMediaPreviewActive,
+	isSvgPreviewPath,
+	mediaPreviewKindFromPath,
+} from '../../utils/mediaPreview';
 import { takeEditorViewState, saveEditorViewState } from '../../utils/monacoModelRegistry';
+import { registerMonacoLiveModel } from '../../utils/monacoLiveModelRegistry';
 import { registerDiffEditorInstance, unregisterDiffEditorInstance } from './diffEditorRegistry';
 import { bindEditorLayoutHealOnVisible, scheduleEditorLayoutHeal } from '../../utils/editorLayoutHeal';
 import {
@@ -102,6 +109,12 @@ export type EditorPaneProps = {
 	pendingReveal?: PendingReveal;
 	/** 定位消费完成回调（成功或超时后父层清除该 tab 的 pendingReveal 字段） */
 	onConsumeReveal?: (tabId: string) => void;
+	/** SVG 媒体 tab 以文本方式打开（缺省图片预览） */
+	mediaAsText?: boolean;
+	/** SVG 图片/文本互切 */
+	onToggleMediaAsText?: () => void;
+	/** 媒体外部变更版本（递增触发重新签发 token） */
+	mediaReloadVersion?: number;
 };
 
 /** 编辑器内容面板（活动组 portal 挂载） */
@@ -145,9 +158,18 @@ export const EditorPane = memo(function EditorPane({
 	onDiffHasChanges,
 	pendingReveal,
 	onConsumeReveal,
+	mediaAsText = false,
+	onToggleMediaAsText,
+	mediaReloadVersion = 0,
 }: EditorPaneProps) {
 	// 当前文件是否为 markdown（markdownPaneMode 仅对 .md/.mdx 文件非空）
 	const isMarkdownFile = isMarkdownEditorPath(filePath);
+	// 媒体预览判定：SVG 切到文本后走普通 Monaco 链路
+	const mediaKind = mediaPreviewKindFromPath(filePath);
+	const mediaPreviewActive = isMediaPreviewActive({ filePath, mediaAsText });
+	const canToggleMediaAsText = mediaKind === 'image' && isSvgPreviewPath(filePath) && onToggleMediaAsText != null;
+	// 媒体工具栏刷新：递增后重新签发 token 并绕过缓存
+	const [mediaReloadTick, setMediaReloadTick] = useState(0);
 	// info 预览窗格与只读 tab（Git 错误虚拟文档）保持只读；源码模式与普通文件可编辑
 	const editorReadOnly = tabReadonly || (isMarkdownFile && markdownPaneMode === 'preview');
 	// Monaco 编辑器实例引用（LSP 桥与视图态存取共用）
@@ -156,6 +178,8 @@ export const EditorPane = memo(function EditorPane({
 	const diffEditorRef = useRef<MonacoEditorNS.IStandaloneDiffEditor | null>(null);
 	// diff 订阅句柄（实例替换/卸载时释放）
 	const diffSubRef = useRef<{ dispose: () => void } | null>(null);
+	// 模型切换订阅句柄（活动模型登记表跟随编辑器实例）
+	const modelSubRef = useRef<{ dispose: () => void } | null>(null);
 	/** folders 实时引用：LSP 桥注册闭包经此读取最新多根列表（挂载早于 folders 异步到达） */
 	const foldersRef = useRef<YunaFolder[]>(folders);
 	foldersRef.current = folders;
@@ -313,6 +337,13 @@ export const EditorPane = memo(function EditorPane({
 		(ed: MonacoEditorNS.IStandaloneCodeEditor, monacoNs: typeof import('monaco-editor')) => {
 			editorRef.current = ed;
 			monacoNsRef.current = monacoNs;
+			// info 活动模型登记：壳体按 path 查询/释放共享模型（不依赖 Monaco 静态导入）
+			const modelPath = monacoDocumentPath || filePath;
+			modelSubRef.current?.dispose();
+			registerMonacoLiveModel(modelPath, ed.getModel());
+			modelSubRef.current = ed.onDidChangeModel(() => {
+				registerMonacoLiveModel(modelPath, ed.getModel());
+			});
 			// 实例（重）挂载：递增序号驱动 gutter 断点订阅与装饰重建
 			setEditorMountTick((tick) => tick + 1);
 			const shellApi = window.yunaShell;
@@ -353,7 +384,7 @@ export const EditorPane = memo(function EditorPane({
 			// info 创建期容器不可见（display:none/隐藏窗口）会把尺寸钳制为 5×5，多时点显式重排兜底
 			scheduleLayoutHeal();
 		},
-		[onMonacoMount, groupId, activeTabId, lspGetEditor, syncSelectionToolbar, scheduleLayoutHeal]
+		[onMonacoMount, groupId, activeTabId, lspGetEditor, syncSelectionToolbar, scheduleLayoutHeal, monacoDocumentPath, filePath]
 	);
 
 	// info 卸载仅清理本面板实例引用：LSP 桥为模块级会话单例（provider 全局路由焦点编辑器），
@@ -484,6 +515,8 @@ export const EditorPane = memo(function EditorPane({
 			diffSubRef.current?.dispose();
 			diffSubRef.current = null;
 			diffEditorRef.current = diffEditor;
+			// info diff 右侧（modified）即 tab 共享模型：登记后壳体可按 path 读取/保存
+			registerMonacoLiveModel(monacoDocumentPath || filePath, diffEditor.getModifiedEditor().getModel());
 			if (groupId) {
 				registerDiffEditorInstance(groupId, diffEditor);
 			}
@@ -496,7 +529,7 @@ export const EditorPane = memo(function EditorPane({
 			// info diff 面板同样存在创建期容器不可见问题，挂载后多时点显式重排兜底
 			scheduleLayoutHeal();
 		},
-		[onMonacoDiffMount, groupId, reportDiffHasChanges, syncDiffHasChanges, scheduleLayoutHeal]
+		[onMonacoDiffMount, groupId, reportDiffHasChanges, syncDiffHasChanges, scheduleLayoutHeal, monacoDocumentPath, filePath]
 	);
 
 	// diff 关闭（切换到普通编辑器）：注销实例并复位变更态
@@ -524,6 +557,8 @@ export const EditorPane = memo(function EditorPane({
 			diffSubRef.current?.dispose();
 			diffSubRef.current = null;
 			diffEditorRef.current = null;
+			modelSubRef.current?.dispose();
+			modelSubRef.current = null;
 		},
 		[groupId]
 	);
@@ -637,13 +672,23 @@ export const EditorPane = memo(function EditorPane({
 								</button>
 							</div>
 						) : null}
+						{canToggleMediaAsText ? (
+							<button
+								type="button"
+								className="ref-editor-md-mode-btn"
+								disabled={editorLocked}
+								onClick={onToggleMediaAsText}
+							>
+								{mediaAsText ? t('media.openAsPreview') : t('media.openAsText')}
+							</button>
+						) : null}
 						{/* 刷新按钮：非焦点组锁定（onLoadFile 走全局单值链路，避免刷新到焦点组文件） */}
 						<button
 							type="button"
 							className="ref-icon-tile"
 							aria-label={t('app.reloadFileAria')}
 							disabled={editorLocked}
-							onClick={onLoadFile}
+							onClick={mediaPreviewActive ? () => setMediaReloadTick((value) => value + 1) : onLoadFile}
 						>
 							<IconRefresh />
 						</button>
@@ -681,6 +726,16 @@ export const EditorPane = memo(function EditorPane({
 			</div>
 			) : null}
 			<div className="ref-editor-canvas">
+				{mediaPreviewActive && mediaKind ? (
+					<MediaPreviewPane
+						t={t}
+						kind={mediaKind}
+						rel={filePath}
+						rootKey={tabRootKey || undefined}
+						reloadVersion={mediaReloadVersion + mediaReloadTick}
+						onReopenAsText={canToggleMediaAsText ? onToggleMediaAsText : undefined}
+					/>
+				) : (
 				<div className={`ref-editor-pane${markdownPaneMode === 'preview' ? ' ref-editor-pane--md-preview' : ''}`}>
 					{markdownPaneMode === 'preview' ? (
 						<div className="ref-editor-md-preview-scroll" role="document" aria-label={t('app.editorMarkdownPreview')}>
@@ -760,6 +815,7 @@ export const EditorPane = memo(function EditorPane({
 						</div>
 					)}
 				</div>
+				)}
 			</div>
 		</>
 	);

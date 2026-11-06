@@ -1247,6 +1247,7 @@ export enum NodeIPCServerUrl {
   IdeWorkspaceRpc = '/ide/workspace/rpc',
   /** 工作区文件原始字节 / 元信息（GET，file:// 方案按需读取） */
   IdeWorkspaceFile = '/ide/workspace/file',
+  IdeMediaFile = '/ide/media/file',
   // info IDE Git RPC（状态/diff/分支/提交/推送）
   IdeGitRpc = '/ide/git/rpc',
   // info IDE 常驻服务 RPC（列举/状态/日志/停止/重启）

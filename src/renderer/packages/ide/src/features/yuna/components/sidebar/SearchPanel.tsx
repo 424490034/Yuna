@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import type { EditorTab } from '../editor/EditorTabBar';
 import { useContentSearch, type ContentSearchFileGroup, type ContentSearchMatch, type FindScope } from '../../hooks/useContentSearch';
@@ -14,7 +14,14 @@ import {
 	type SearchSettings,
 } from '../../utils/searchSettings';
 import { SearchResultsList, type SearchResultsListHandle } from './SearchResultsList';
-import { SearchReplacePreview } from './SearchReplacePreview';
+import { startExtHostBootstrap } from '../../extensions/extHostBoot';
+
+// info 替换预览含 Monaco DiffEditor：懒加载，且先等扩展服务编排完成再求值 Monaco
+const SearchReplacePreview = lazy(async () => {
+	await startExtHostBootstrap();
+	const m = await import('./SearchReplacePreview');
+	return { default: m.SearchReplacePreview };
+});
 import type { SettingsNavId } from '../../types/settingsNav';
 
 type Shell = NonNullable<Window['yunaShell']>;
@@ -813,13 +820,15 @@ export const SearchPanel = memo(function SearchPanel({
 				</div>
 			</div>
 			{previewFiles ? (
-				<SearchReplacePreview
-					shell={shell}
-					files={previewFiles}
-					replaceOptions={replaceOptions}
-					onConfirm={() => handlePreviewConfirm()}
-					onCancel={() => setPreviewFiles(null)}
-				/>
+				<Suspense fallback={null}>
+					<SearchReplacePreview
+						shell={shell}
+						files={previewFiles}
+						replaceOptions={replaceOptions}
+						onConfirm={() => handlePreviewConfirm()}
+						onCancel={() => setPreviewFiles(null)}
+					/>
+				</Suspense>
 			) : null}
 		</>
 	);

@@ -24,6 +24,8 @@ import {
   readStoredShellLayoutModeFromKey,
 } from './src/features/yuna/components/shell/shellLayoutStorage';
 import { hydrateLocalStore } from './src/features/yuna/utils/localStore';
+import { startExtHostBootstrap } from './src/features/yuna/extensions/extHostBoot';
+import { hideBootSplash } from './src/features/yuna/utils/bootSplash';
 
 /**
  * 判定本窗口是否需要在入口引导扩展宿主（只有编辑器窗口需要扩展）。
@@ -146,30 +148,13 @@ void (async () => {
   }
 
   await raceBootStep(initMonacoNls(), 'Monaco 语言包注入');
-  // info 扩展宿主引导：只有编辑器窗口需要扩展（agent 主窗口默认 agent 布局，不涉及编辑器）；
-  // info initialize 必须早于首个 editor 创建，故「本次启动即为编辑器布局」时在入口 await 引导：
-  // info 独立编辑器窗口（surface=editor），或无 surface 的主窗口但上次停留在编辑器布局；
-  // info 主窗口运行时切到编辑器布局由 handleEnterEditorLayout 先完成编排再切（见 useLayoutWindows）；
-  // info 走 startExtHostSession 会话：编辑器面板内的停靠组件随后调用会直接短路（幂等）；
-  // info 引导失败仅降级扩展能力，不阻断 IDE 启动
+  // info 扩展宿主服务编排改为非阻塞：入口只触发，不等待；编辑器区在服务就绪前显示占位。
+  // info 非 agent surface（editor/终端/浏览器）启动即触发；无 surface 主窗口仅在上次停留 editor 时触发，
+  // info agent 主窗口运行时切到编辑器布局由 useLayoutWindows 触发（幂等）。
   const surfaceParam = new URLSearchParams(window.location.search).get('surface');
-  // info 服务编排与扩展注册分开：只要窗口可能用到 Monaco（除独立 agent 窗口外的所有 IDE 窗口，
-  // info 含无 surface 的主窗口），就必须在 App 依赖图求值前完成服务编排（initialize 只允许一次且须早于首个 editor）。
-  // info 否则 App 内的 monacoSetup 会在模块顶层以空 override 抢先初始化服务，后续编辑器拿不到
-  // info MarkdownRendererService 等 override 而抛错，React 无 error boundary 会整树卸载成白屏。
-  // info 扩展「注册」仍只在编辑器窗口：agent 主窗口只备服务、不加载任何已安装扩展。
-  if (surfaceParam !== 'agent') {
-    try {
-      const { ensureExtHostInitializedFromRpc, startExtHostSession } = await import(
-        './src/features/yuna/extensions/extHostRuntime'
-      );
-      await raceBootStep(ensureExtHostInitializedFromRpc(), '扩展宿主服务编排');
-      if (shouldBootstrapExtHost(surfaceParam)) {
-        await raceBootStep(startExtHostSession(), '扩展宿主会话启动');
-      }
-    } catch (err) {
-      console.error('[ide-entry] 扩展宿主引导失败，降级启动:', err);
-    }
+  const needsExtBootstrap = surfaceParam !== null ? surfaceParam !== 'agent' : shouldBootstrapExtHost(null);
+  if (needsExtBootstrap) {
+    void startExtHostBootstrap();
   }
   const appChunk = await raceBootStep(import('./src/App'), 'App 模块加载');
   if (!appChunk) {
@@ -179,12 +164,15 @@ void (async () => {
   }
   const { default: IdeApp } = appChunk;
   root.render(<IdeApp />);
+  // info 壳体已挂载：两帧后淡出静态启动画面（编辑器区仍可由自身占位继续加载）
+  requestAnimationFrame(() => requestAnimationFrame(hideBootSplash));
   bootSettled = true;
   window.clearTimeout(bootWatchdog);
   sessionStorage.removeItem(BOOT_RELOADED_KEY);
 })().catch((err: unknown) => {
   bootSettled = true;
   window.clearTimeout(bootWatchdog);
+  hideBootSplash();
   console.error('[ide-entry] 应用引导失败:', err);
   document.title = 'Yuna IDE（启动失败）';
   const marker = document.createElement('pre');

@@ -26,6 +26,7 @@ import {
 } from '../components/editor/pty/shellIntegrationNonceRegistry';
 import { loadTerminalSettings } from '../components/editor/terminalShared/terminalSettings';
 import { normalizePendingReveal } from '../utils/pendingReveal';
+import { isMediaPreviewActive, isMediaPreviewPath } from '../utils/mediaPreview';
 
 export type AgentConversationFileOpenOptions = {
 	diff?: string | null;
@@ -217,6 +218,11 @@ export function useFileOperations(p: UseFileOperationsParams) {
 	/** 最近关闭编辑器栈（reopenClosedEditor 用；记录 filePath + rootKey，容量 20） */
 	const recentlyClosedRef = useRef<{ filePath: string; rootKey?: string }[]>([]);
 
+	/** 清空最近关闭编辑器栈（工作区切换时避免重开旧工作区文件） */
+	const clearRecentlyClosedEditors = useCallback(() => {
+		recentlyClosedRef.current = [];
+	}, []);
+
 	const resolveEditorInlineDiff = useCallback(
 		async (
 			relPath: string,
@@ -303,6 +309,12 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		[openTabs, activeTabId]
 	);
 
+	// info 活动 tab 是否处于媒体预览：预览无文本缓冲，保存/另存/还原必须拦截（避免写空内容覆盖源文件）
+	const activeTabMediaPreview = useMemo(() => {
+		const tab = openTabs.find((item) => item.id === activeTabId);
+		return tab != null && isMediaPreviewActive(tab);
+	}, [openTabs, activeTabId]);
+
 	const loadFileIntoEditor = useCallback(
 		async (
 			relPath: string,
@@ -313,6 +325,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				preserveInlineDiff?: boolean;
 				/** 提交 diff 视图的右侧版本内容（旁路时同步进编辑器缓冲，保证 tab 内容与 diff 一致） */
 				modifiedContent?: string;
+				/** SVG 等媒体以文本方式打开（缺省走媒体预览，不读文本） */
+				asText?: boolean;
 			}
 		) => {
 			if (!shell) {
@@ -321,6 +335,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			const requestId = ++editorLoadRequestRef.current;
 			const normalizedRel = normalizeWorkspaceRelPath(relPath);
 			const rootKey = options?.rootKey ?? MAIN_ROOT_KEY;
+			// info 媒体预览 tab 不读取文本（二进制会被主进程拒绝并写占位）；SVG 文本模式例外
+			if (isMediaPreviewPath(normalizedRel) && options?.asText !== true) {
+				return;
+			}
 			// info inline diff 键：主项目保持纯 rel（agent diff 链路兼容），参考项目按 fileId 隔离，
 			// info 外部文件按 ext 标识隔离（与 tab id 同一键空间，便于清态一致）
 			const diffKey =
@@ -406,6 +424,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (!shell || !filePath.trim()) {
 			return;
 		}
+		// info 媒体预览由预览面板自行刷新 token；文本模式 SVG 仍走普通读盘
+		if (activeTabMediaPreview) {
+			return;
+		}
 		const rootKey = activeRootKey;
 		// info inline diff 键与 loadFileIntoEditor 保持一致（主项目纯 rel / 参考项目 fileId / 外部文件 ext 标识）
 		const diffKey =
@@ -448,10 +470,14 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			setEditorValue(t('app.readFileFailed', { detail: String(e) }));
 			setEditorInlineDiffState(diffKey, null);
 		}
-	}, [shell, filePath, activeRootKey, resolveEditorInlineDiff, setEditorInlineDiffState, setEditorValue, t, markTabLoadError]);
+	}, [shell, filePath, activeRootKey, activeTabMediaPreview, resolveEditorInlineDiff, setEditorInlineDiffState, setEditorValue, t, markTabLoadError]);
 
 	const onSaveFile = useCallback(async () => {
 		if (!shell || !filePath.trim()) {
+			return;
+		}
+		// info 媒体预览无文本缓冲：禁止保存以免空串覆盖源文件
+		if (activeTabMediaPreview) {
 			return;
 		}
 		// info 只读 tab（Git 错误虚拟文档等）永不落盘
@@ -519,6 +545,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		activeRootKey,
 		activeTabReadonly,
 		activeTabLoadError,
+		activeTabMediaPreview,
 		resolveGroupModel,
 		onTabSaved,
 		setOpenTabs,
@@ -555,6 +582,9 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			const rootKey = opts?.rootKey;
 			const isExternalFile = rootKey === EXTERNAL_ROOT_KEY;
 			const tid = isExternalFile ? externalFileIdFor(rel) : fileIdFor(rootKey ?? MAIN_ROOT_KEY, rel);
+			// info 已存在的 SVG tab 可能处于文本模式：重开时沿用并读取文本，否则保持媒体预览
+			const existingTab = openTabs.find((item) => item.id === tid);
+			const mediaAsText = existingTab?.mediaAsText === true;
 			const background = opts?.background === true;
 			// info 预览态判定：enablePreview 开启时以预览打开（组内旧预览被替换）；显式 diff 旁路/定位跳转直接转正；
 			// info 强制固定（资源管理器双击转正）与外部文件拖入恒以固定标签打开
@@ -661,7 +691,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			// info 读到空 ref 自然空转，全局路径保留给不经 openFileInTab 的写入方
 			pendingEditorHighlightRangeRef.current = null;
 			try {
-				await loadFileIntoEditor(rel, revealLine, revealEndLine, { ...opts, rootKey });
+				await loadFileIntoEditor(rel, revealLine, revealEndLine, { ...opts, rootKey, asText: mediaAsText });
 				// info 内容已写入（state/共享模型）后再触发定位：避免在旧内容/空模型上提前定位并清空待定位区间
 				if (s != null) {
 					bumpReveal?.();
@@ -1018,7 +1048,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					// info inline diff 基于磁盘原文与打开时内容派生，draft 属编辑态内容，恢复时保持 diff 现状不重算
 					return;
 				}
-				void loadFileIntoEditor(tab.filePath, undefined, undefined, { rootKey: tab.rootKey });
+				void loadFileIntoEditor(tab.filePath, undefined, undefined, {
+					rootKey: tab.rootKey,
+					asText: tab.mediaAsText === true,
+				});
 			}
 		},
 		[openTabs, loadFileIntoEditor, setActiveTabId, setFilePath, pendingEditorHighlightRangeRef, setEditorValue, resolveGroupModel]
@@ -1095,14 +1128,8 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		await shell.invoke('workspace:closeFolder');
 		clearWorkspaceConversationState();
 		closeEditorTerminalPanel();
+		// info 编辑器标签/模型/分组由 AppMainWorkspace 的工作区切换清理统一处理（保留旧 tab 供模型释放）
 		setWorkspace(null);
-		setOpenTabs([]);
-		setActiveTabId(null);
-		setFilePath('');
-		setEditorValue('');
-		// info 关闭工作区时重置加载失败标记，避免影响后续会话
-		editorLoadErrorRef.current = false;
-		pendingEditorHighlightRangeRef.current = null;
 		await refreshThreads();
 		await refreshGit();
 	}, [
@@ -1113,11 +1140,6 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		refreshGit,
 		setWorkspace,
 		setWorkspacePickerOpen,
-		setOpenTabs,
-		setActiveTabId,
-		setFilePath,
-		setEditorValue,
-		pendingEditorHighlightRangeRef,
 	]);
 
 	const fileMenuNewFile = useCallback(async () => {
@@ -1229,6 +1251,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		if (activeTabReadonly) {
 			return;
 		}
+		// info 媒体预览无文本缓冲：另存为会写空内容，直接拦截
+		if (activeTabMediaPreview) {
+			return;
+		}
 		const defaultName = filePath.trim()
 			? (filePath.trim().split(/[/\\]/).pop() ?? 'Untitled.txt')
 			: 'Untitled.txt';
@@ -1282,6 +1308,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		editorValue,
 		activeTabId,
 		activeTabReadonly,
+		activeTabMediaPreview,
 		t,
 		refreshGit,
 		setOpenTabs,
@@ -1297,6 +1324,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		}
 		// info 只读 tab 无磁盘来源：还原语义不存在（也不得触发 fs:readFile）
 		if (activeTabReadonly) {
+			return;
+		}
+		// info 媒体预览无文本缓冲：还原语义由预览面板刷新承担
+		if (activeTabMediaPreview) {
 			return;
 		}
 		try {
@@ -1318,7 +1349,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		} catch {
 			/* ignore */
 		}
-	}, [shell, filePath, activeRootKey, activeTabReadonly, setEditorValue, setOpenTabs, writeGroupModel]);
+	}, [shell, filePath, activeRootKey, activeTabReadonly, activeTabMediaPreview, setEditorValue, setOpenTabs, writeGroupModel]);
 
 	const fileMenuCloseEditor = useCallback(() => {
 		if (activeTabId) {
@@ -1381,6 +1412,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		activeTabReadonly,
 		onCloseTab,
 		reopenClosedEditor,
+		clearRecentlyClosedEditors,
 		onSelectTab,
 		closeDirtyConfirmOpen: closeDirtyConfirm.pendingCloseTabId !== null,
 		closeDirtyFileName: closeDirtyConfirm.closeDirtyFileName,

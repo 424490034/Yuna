@@ -36567,3 +36567,29 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-kb-preview-text { margin: 0; padding: 10px; border-radius: 8px; background: var(--void-bg-1); color: var(--void-fg-1); font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
 @media (max-width: 900px) { .ref-kb-layout { grid-template-columns: 1fr; } .ref-kb-group-nav { flex-direction: row; flex-wrap: wrap; } .ref-kb-lead-row { flex-direction: column; } }
 .ref-kb-full { width: 100%; }
+
+/* 编辑器面板懒加载占位：Monaco 分包加载期间保持编辑器区布局 */
+.ref-editor-pane-boot { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-height: 120px; background: var(--void-bg-0); }
+
+/* 媒体预览：图片缩放/复制、音视频原生控件、状态条 */
+.ref-media-preview { position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; background: var(--void-bg-0); }
+.ref-media-preview-scroll { position: relative; display: flex; flex: 1; align-items: center; justify-content: center; min-width: 0; min-height: 0; overflow: auto; background: var(--void-bg-0); }
+.ref-media-preview--image .ref-media-preview-scroll { cursor: zoom-in; }
+.ref-media-preview-image { display: block; max-width: 100%; max-height: 100%; user-select: none; transform-origin: top left; }
+.ref-media-preview-image.is-fit { width: auto; height: auto; }
+.ref-media-preview-image:not(.is-fit) { max-width: none; max-height: none; cursor: zoom-in; }
+.ref-media-preview-video { max-width: 100%; max-height: 100%; border-radius: var(--void-radius-md); background: var(--void-bg-0); }
+.ref-media-preview-audio { width: min(560px, 80%); }
+.ref-media-preview-loading, .ref-media-preview-error { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; color: var(--void-fg-2); font-size: 12px; text-align: center; }
+.ref-media-preview-error { color: var(--void-status-danger); }
+.ref-media-preview-error-actions { display: flex; align-items: center; gap: 8px; }
+.ref-media-preview-action { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--void-border-soft); border-radius: var(--void-radius-sm); background: var(--void-bg-1); color: var(--void-fg-1); font-size: 12px; cursor: pointer; }
+.ref-media-preview-action:hover { background: var(--void-bg-2); color: var(--void-fg-0); }
+.ref-media-preview-spinner { width: 18px; height: 18px; border: 2px solid var(--void-border-soft); border-top-color: var(--void-accent); border-radius: 50%; animation: ref-media-preview-spin 0.8s linear infinite; }
+.ref-media-preview-status { display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-height: 28px; padding: 0 10px; border-top: 1px solid var(--void-border-soft); background: var(--void-bg-1); color: var(--void-fg-3); font-size: 11px; }
+.ref-media-preview-size { font-variant-numeric: tabular-nums; }
+.ref-media-preview-zoom { width: 104px; }
+.ref-media-preview-copy { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border: 1px solid transparent; border-radius: var(--void-radius-sm); background: transparent; color: var(--void-fg-2); font-size: 11px; cursor: pointer; }
+.ref-media-preview-copy:hover:not(:disabled) { border-color: var(--void-border-soft); background: var(--void-bg-2); color: var(--void-fg-0); }
+.ref-media-preview-copy:disabled { opacity: 0.45; cursor: default; }
+@keyframes ref-media-preview-spin { to { transform: rotate(360deg); } }

@@ -32,6 +32,8 @@ export type EditorTab = {
 	virtualContent?: { uri: string; language: string };
 	/** 待定位区间（1-based 行，可选列）：随打开请求走，由承载该 tab 的编辑器实例在模型就绪后消费一次并清除 */
 	pendingReveal?: PendingReveal;
+	/** SVG 媒体 tab 以文本方式打开（缺省图片预览；仅 SVG 支持互切） */
+	mediaAsText?: boolean;
 };
 
 /** porcelain XY → tab 文件名 git 着色类（与文件树徽标同色板） */

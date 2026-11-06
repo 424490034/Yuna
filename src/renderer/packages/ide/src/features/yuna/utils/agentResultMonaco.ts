@@ -12,12 +12,15 @@ import {
 	readInitialWindowThemeSnapshot,
 	readWindowThemeSearchString,
 } from '../utils/initialWindowTheme';
-import { ensureEditorThemeForAppearance } from './monacoSetup';
+import { resolveEditorThemeForAppearance } from './editorThemeData';
+import { startExtHostBootstrap } from '../extensions/extHostBoot';
 
 let _monacoModule: typeof import('monaco-editor') | null = null;
 
 async function getMonaco(): Promise<typeof import('monaco-editor')> {
 	if (_monacoModule) return _monacoModule;
+	// info Monaco 初始化必须晚于扩展服务编排：先等引导完成（失败放行降级）
+	await startExtHostBootstrap();
 	// 动态加载时先确保主题已注册（monacoSetup 是幂等的，多次 import 安全）
 	const [monacoMod] = await Promise.all([
 		import('monaco-editor'),
@@ -36,7 +39,10 @@ function resolveCurrentEditorThemeName(): string {
 	if (!snapshot) {
 		return readDomColorScheme() === 'light' ? 'void-light' : 'void-dark';
 	}
-	return ensureEditorThemeForAppearance(snapshot.appearanceSettings, snapshot.effectiveScheme);
+	return (
+		resolveEditorThemeForAppearance(snapshot.appearanceSettings, snapshot.effectiveScheme)?.name ??
+		(snapshot.effectiveScheme === 'light' ? 'void-light' : 'void-dark')
+	);
 }
 
 const COLORIZE_MAX_PARALLEL = 2;

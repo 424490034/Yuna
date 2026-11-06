@@ -383,6 +383,9 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'workspaceFileIndex:status',
   'workspace:pickComposerImages',
   'workspace:listDiskSkills',
+  // info 媒体预览：token 签发 + 文件元信息（外部变更对账）
+  'workspace:mediaToken',
+  'fs:stat',
   'workspace:listPromptTemplates',
   'workspace:deleteSkillFromDisk',
   'workspace:openInExternalTool',

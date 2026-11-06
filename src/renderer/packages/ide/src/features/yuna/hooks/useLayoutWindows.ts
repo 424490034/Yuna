@@ -4,6 +4,7 @@ import {
 	writeStoredShellLayoutMode,
 	type ShellLayoutMode,
 } from '../components/shell/shellLayoutStorage';
+import { startExtHostBootstrap } from '../extensions/extHostBoot';
 
 export type UseLayoutWindowsParams = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
@@ -57,8 +58,7 @@ export function useLayoutWindows(params: UseLayoutWindowsParams): UseLayoutWindo
 		// info 扩展注册不在此等待（编辑器布局内的停靠组件随后后台推进，界面先可用）
 		void (async () => {
 			try {
-				const { ensureExtHostInitializedFromRpc } = await import('../extensions/extHostRuntime');
-				await ensureExtHostInitializedFromRpc();
+				await startExtHostBootstrap();
 			} catch (error) {
 				console.warn('[ext-host] 扩展宿主初始化失败，降级:', error);
 			}

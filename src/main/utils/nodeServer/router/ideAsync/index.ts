@@ -18,6 +18,7 @@ import ideProviderOauthRpc from '../../server/ideAsync/providerOauthRpc'
 import ideExtensionsRpc from '../../server/ideAsync/extensionsRpc'
 import ideExtensionFile from '../../server/ideAsync/extensionsFile'
 import ideWorkspaceFile from '../../server/ideAsync/workspaceFile'
+import ideMediaFile from '../../server/ideAsync/mediaFile'
 import ideEcosystemRpc from '../../server/ideAsync/ecosystemRpc'
 import idePetSettingsRpc from '../../server/ideAsync/petSettingsRpc'
 import { ideTranslateHandler } from '../../server/ideAsync/ideTranslate'
@@ -52,6 +53,7 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeExtensionsRpc]: ideExtensionsRpc,
   [NodeIPCServerUrl.IdeExtensionFile]: ideExtensionFile,
   [NodeIPCServerUrl.IdeWorkspaceFile]: ideWorkspaceFile,
+  [NodeIPCServerUrl.IdeMediaFile]: ideMediaFile,
   [NodeIPCServerUrl.IdeEcosystemRpc]: ideEcosystemRpc,
   [NodeIPCServerUrl.IdePetSettingsRpc]: idePetSettingsRpc,
   [NodeIPCServerUrl.IdeTranslate]: ideTranslateHandler,
