@@ -97,6 +97,46 @@ export function blocksFromModelMessage(message: ModelMessage): {
   return { content: textOfBlocksLocal(blocks), blocks };
 }
 
+/** JSON 序列化（循环引用等异常返回空字符串） */
+function safeJsonText(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/** 工具结果输出转可比较文本：text/json 包装归一为底层文本 */
+function toolResultOutputText(output: unknown): string {
+  if (typeof output === 'string') {
+    return output;
+  }
+  if (output && typeof output === 'object' && !Array.isArray(output)) {
+    const record = output as Record<string, unknown>;
+    if ((record.type === 'text' || record.type === 'error-text') && typeof record.value === 'string') {
+      return record.value;
+    }
+    if (record.type === 'json') {
+      return typeof record.value === 'string' ? record.value : safeJsonText(record.value);
+    }
+  }
+  return safeJsonText(output);
+}
+
+/** 可比较文本投影：工具结果按底层文本归一，其余按标准块文本投影 */
+export function comparableTextOfBlocks(blocks: readonly MessageContentBlock[]): string {
+  return blocks
+    .map((block) =>
+      block.type === 'tool-result' ? toolResultOutputText(block.output) : textOfBlocksLocal([block]),
+    )
+    .join('\n');
+}
+
+/** 消息可比较文本投影（账本一致性核验与 legacy 尾部去重共用） */
+export function comparableMessageContent(message: ModelMessage): string {
+  return comparableTextOfBlocks(blocksFromModelMessage(message).blocks);
+}
+
 /** 由 AI SDK 内容分片投影块 */
 function blockFromPart(part: unknown): MessageContentBlock | null {
   if (!part || typeof part !== 'object') {

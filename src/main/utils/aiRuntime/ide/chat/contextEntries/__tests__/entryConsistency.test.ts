@@ -4,6 +4,7 @@
  * 锁定核验口径：一致时无告警；缺失 / 乱序 / 正文漂移 / 配对断裂 / 遮蔽范围不一致
  * 五类问题均可检出；核验只告警不阻断（不抛异常）。
  */
+import type { ModelMessage } from 'ai';
 import { buildContext } from '../buildContext';
 import { checkEntryConsistency, type ConsistencyIssue } from '../entryConsistency';
 import type { ContextEntry } from '../types';
@@ -65,6 +66,43 @@ describe('checkEntryConsistency · 一致场景', () => {
     const report = checkEntryConsistency([], []);
     expect(report.ok).toBe(true);
     expect(report.checkedCount).toBe(0);
+  });
+
+  it('工具结果 text/json 包装不同但底层文本一致时不误报正文漂移', () => {
+    const entries: ContextEntry[] = [
+      {
+        id: 'm1',
+        parentId: null,
+        timestamp: 1,
+        version: 1,
+        kind: 'message',
+        role: 'tool',
+        content: '{"type":"json","value":{"a":1}}',
+        blocks: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-a',
+            toolName: 'read',
+            output: { type: 'json', value: { a: 1 } },
+          },
+        ],
+      },
+    ];
+    const derived: ModelMessage[] = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-a',
+            toolName: 'read',
+            output: { type: 'text', value: '{"a":1}' },
+          },
+        ],
+      },
+    ];
+    const report = checkEntryConsistency(entries, derived);
+    expect(report.issues.filter((issue) => issue.code === 'content-mismatch')).toHaveLength(0);
   });
 
   it('结构化工具结果仅键顺序不同时不误报正文漂移', () => {

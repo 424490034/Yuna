@@ -1,12 +1,27 @@
-// info ideToolCallLoopGuard 单测：跨轮集合规范化 / 连续轮计数 / 达阈值检测 / 豁免 / 重定向渲染
-import { IdeToolCallLoopGuard, renderLoopRedirect } from '../ideToolCallLoopGuard';
+// info ideToolCallLoopGuard 单测：跨轮集合规范化 / 连续轮计数 / 达阈值检测 / 豁免 / 结果摘要 / 重定向渲染
+import {
+  IdeToolCallLoopGuard,
+  renderLoopRedirect,
+  summarizeToolResult,
+} from '../ideToolCallLoopGuard';
 
-const calls = (...items: Array<{ name: string; args: unknown }>) => items;
+const calls = (...items: Array<{ name: string; args: unknown; toolCallId?: string; result?: unknown }>) =>
+  items;
 
 describe('IdeToolCallLoopGuard（跨轮）', () => {
   it('首轮记录不触发（allow）', () => {
     const guard = new IdeToolCallLoopGuard({ threshold: 3 });
     expect(guard.recordTurn(calls({ name: 'read', args: { path: 'a.ts' } }))).toBeNull();
+  });
+
+  it('默认阈值 5：连续 4 轮不触发，第 5 轮触发', () => {
+    const guard = new IdeToolCallLoopGuard({ threshold: 5 });
+    for (let i = 0; i < 4; i += 1) {
+      expect(guard.recordTurn(calls({ name: 'grep', args: { pattern: 'foo' } }))).toBeNull();
+    }
+    const detection = guard.recordTurn(calls({ name: 'grep', args: { pattern: 'foo' } }));
+    expect(detection).not.toBeNull();
+    expect(detection?.count).toBe(5);
   });
 
   it('连续 3 轮相同集合达阈值触发检测', () => {
@@ -57,14 +72,96 @@ describe('IdeToolCallLoopGuard（跨轮）', () => {
     const guard = new IdeToolCallLoopGuard({ threshold: 0 });
     expect(guard.recordTurn(calls({ name: 'grep', args: { pattern: 'foo' } }))).not.toBeNull();
   });
+
+  it('触发检测时按 toolCallId 取重复调用自身的结果摘要', () => {
+    const guard = new IdeToolCallLoopGuard({ threshold: 2 });
+    const first = calls({
+      name: 'grep',
+      args: { pattern: 'foo' },
+      toolCallId: 'call-1',
+      result: { output: 'first result' },
+    });
+    const second = calls({
+      name: 'grep',
+      args: { pattern: 'foo' },
+      toolCallId: 'call-2',
+      result: 'second   result',
+    });
+    guard.recordTurn(first);
+    const detection = guard.recordTurn(second);
+    expect(detection?.resultSummary).toBe('second result');
+  });
+
+  it('结果缺失或 toolCallId 不匹配时结果摘要为空字符串', () => {
+    const guard = new IdeToolCallLoopGuard({ threshold: 2 });
+    guard.recordTurn(calls({ name: 'grep', args: { pattern: 'foo' }, toolCallId: 'a' }));
+    const detection = guard.recordTurn(calls({ name: 'grep', args: { pattern: 'foo' }, toolCallId: 'b' }));
+    expect(detection?.resultSummary).toBe('');
+  });
+});
+
+describe('summarizeToolResult', () => {
+  it('字符串直接取用并压缩空白', () => {
+    expect(summarizeToolResult('  hello   world\n\t!  ')).toBe('hello world !');
+  });
+
+  it('优先取 { output: string }', () => {
+    expect(summarizeToolResult({ output: '  from   output ', other: 'ignored' })).toBe(
+      'from output',
+    );
+  });
+
+  it('{ output: object } 序列化为 JSON', () => {
+    expect(summarizeToolResult({ output: { a: 1, b: 'x' } })).toBe('{"a":1,"b":"x"}');
+  });
+
+  it('数组 / 普通对象序列化为 JSON', () => {
+    expect(summarizeToolResult([1, { a: 2 }])).toBe('[1,{"a":2}]');
+    expect(summarizeToolResult({ a: 1, b: [2] })).toBe('{"a":1,"b":[2]}');
+  });
+
+  it('超长文本截断到 200 字符并追加省略号', () => {
+    const summary = summarizeToolResult('a'.repeat(300));
+    expect(summary).toBe(`${'a'.repeat(200)}…`);
+  });
+
+  it('无法提取时返回空字符串', () => {
+    expect(summarizeToolResult(undefined)).toBe('');
+    expect(summarizeToolResult(null)).toBe('');
+    expect(summarizeToolResult(123)).toBe('');
+    expect(summarizeToolResult({ output: 123 })).toBe('{"output":123}');
+  });
 });
 
 describe('renderLoopRedirect', () => {
   it('输出 system-interrupt 重定向且含工具名与次数', () => {
-    const text = renderLoopRedirect({ toolName: 'grep', count: 3, argumentsSummary: '{"pattern":"foo"}' });
+    const text = renderLoopRedirect({
+      toolName: 'grep',
+      count: 3,
+      argumentsSummary: '{"pattern":"foo"}',
+      resultSummary: 'matched 0 files',
+    });
     expect(text).toContain('<system-interrupt reason="tool_call_loop_detected">');
     expect(text).toContain('grep');
     expect(text).toContain('3');
     expect(text).toContain('NEVER call');
+  });
+
+  it('包含结果摘要行；无摘要时回退占位文案', () => {
+    const withResult = renderLoopRedirect({
+      toolName: 'grep',
+      count: 2,
+      argumentsSummary: '{"pattern":"foo"}',
+      resultSummary: 'matched 0 files',
+    });
+    expect(withResult).toContain('Last result (truncated): `matched 0 files`');
+
+    const withoutResult = renderLoopRedirect({
+      toolName: 'grep',
+      count: 2,
+      argumentsSummary: '{"pattern":"foo"}',
+      resultSummary: '',
+    });
+    expect(withoutResult).toContain('Last result (truncated): `(no text result)`');
   });
 });

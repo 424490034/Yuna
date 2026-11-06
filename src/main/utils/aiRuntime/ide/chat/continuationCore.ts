@@ -7,7 +7,8 @@
  *    无活跃子代理 / 无挂起交互门）；
  * 3. 未达自动续跑上限 N（用户消息之间重置）；
  * 4. 本轮「疑似未完成」——机器可判定信号优先：
- *    empty-stop（无工具调用且无正文）> 步数耗尽（预算）> unexpected-stop judge 判定 > 未完成 todo。
+ *    pause_turn（provider 非终止停止）> empty-stop（无工具调用且无正文）> 步数耗尽（预算）
+ *    > unexpected-stop judge 判定 > 未完成 todo。
  *
  * 零运行时依赖，供 chatRpc 与单测共享。
  */
@@ -43,6 +44,8 @@ export interface TurnCompletionSignal {
   midTurnDeadEnd?: boolean;
   /** 本轮因传输类瞬态错误截断（已有可见产出按正常完成收尾，自愈续跑最高优先） */
   transportTruncated?: boolean;
+  /** provider 原始 finish reason（如 pause_turn：非终止停止，需续跑接续） */
+  rawFinishReason?: string;
 }
 
 /**
@@ -67,6 +70,7 @@ export function isEmptyStopTurn(signal: TurnCompletionSignal): boolean {
 /** 续跑原因（用于日志/事件展示与命中优先级） */
 export type ContinuationReason =
   | 'transport-truncated'
+  | 'paused-turn'
   | 'empty-stop'
   | 'budget'
   | 'inline-edit'
@@ -107,6 +111,8 @@ export interface ContinuationGuardContext {
   unexpectedStop: boolean | undefined;
   /** 本轮因传输类瞬态错误截断（已有可见产出按正常完成收尾，自愈续跑从中断处继续） */
   transportTruncated?: boolean;
+  /** provider 原始 finish reason（pause_turn 表示非终止停止，需续跑接续） */
+  rawFinishReason?: string;
 }
 
 /** 续跑判定结果 */
@@ -121,9 +127,12 @@ export interface ContinuationDecision {
 export function resolveContinuationReason(
   ctx: ContinuationGuardContext,
 ): ContinuationReason | undefined {
-  // info 机器可判定信号优先：传输截断（自愈最高）> 空停 > 步数耗尽（预算）> 正文内联 edit 载荷 > judge 判定的意外停 > 未完成 todo
+  // info 机器可判定信号优先：传输截断（自愈最高）> 暂停轮（pause_turn）> 空停 > 步数耗尽（预算）> 正文内联 edit 载荷 > judge 判定的意外停 > 未完成 todo
   if (ctx.transportTruncated === true) {
     return 'transport-truncated';
+  }
+  if (ctx.rawFinishReason === 'pause_turn') {
+    return 'paused-turn';
   }
   if (ctx.completion === 'empty-stop') {
     return 'empty-stop';

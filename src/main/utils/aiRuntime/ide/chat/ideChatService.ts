@@ -12670,7 +12670,7 @@ function createSteeringToolWrap(
 
 /**
  * 工具循环防护配置解析：env 阈值覆盖（YUAN_TOOL_LOOP_GUARD_THRESHOLD），
- * '0'/'off' 显式关闭返回 null（不检测）；默认阈值 3（连续 3 轮相同调用集合触发重定向）。
+ * '0'/'off' 显式关闭返回 null（不检测）；默认阈值 5（连续 5 轮相同调用集合触发重定向）。
  */
 function resolveToolLoopGuardOptions(): IdeToolCallLoopGuardOptions | null {
   const raw = process.env.YUAN_TOOL_LOOP_GUARD_THRESHOLD;
@@ -12679,7 +12679,7 @@ function resolveToolLoopGuardOptions(): IdeToolCallLoopGuardOptions | null {
   }
   const parsed = raw ? Number(raw) : NaN;
   const threshold =
-    Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 3;
+    Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 5;
   return { threshold };
 }
 
@@ -12996,6 +12996,7 @@ function buildContinuationNudgeSection(options: {
   continuationReason?: ContinuationReason;
   continuationRound?: number;
   continuationMaxRounds?: number;
+  continuationExtraNudge?: string;
   continuationTodoItems?: string[];
 }): string {
   if (!options.continuation) {
@@ -13005,6 +13006,10 @@ function buildContinuationNudgeSection(options: {
     transportTruncated: catalogPromptText(
       'runtime.continuation.transportTruncated',
       '你上一条回复因网络中断被截断，已有内容已保留。请从中断处继续输出，与已有内容自然衔接；不要重复已有内容，不要重述任务背景。',
+    ),
+    pausedTurn: catalogPromptText(
+      'runtime.continuation.pausedTurn',
+      '上一步被 provider 的非终止停止（pause_turn）中断，任务尚未结束。请从断点继续推进：直接调用下一步工具，或给出最终结论。',
     ),
     emptyStop: catalogPromptText(
       'runtime.continuation.emptyStop',
@@ -13032,6 +13037,9 @@ function buildContinuationNudgeSection(options: {
     round: options.continuationRound ?? 1,
     maxRounds: options.continuationMaxRounds ?? 3,
     texts,
+    ...(options.continuationExtraNudge
+      ? { extraText: options.continuationExtraNudge }
+      : {}),
     ...(options.continuationTodoItems ? { unfinishedTodos: options.continuationTodoItems } : {}),
   });
 }
@@ -14435,6 +14443,8 @@ export interface IdeChatTurnOptions {
   continuationRound?: number;
   /** 通用续跑上限（nudge 阶梯标注） */
   continuationMaxRounds?: number;
+  /** 通用续跑附加纠正文本（如 provider 标记泄漏的具体说明） */
+  continuationExtraNudge?: string;
   /** 未完成 todo 内容（unfinished-todo 原因附带清单） */
   continuationTodoItems?: string[];
 }
@@ -19583,6 +19593,7 @@ export async function runIdeChatTurn(
     const summary = {
       text: allSummaries[allSummaries.length - 1].text,
       finishReason: allSummaries[allSummaries.length - 1].finishReason,
+      rawFinishReason: allSummaries[allSummaries.length - 1].rawFinishReason,
       toolCalls: allSummaries.flatMap((s) => s.toolCalls),
     };
     aiLogger.info(
@@ -19613,7 +19624,12 @@ export async function runIdeChatTurn(
     // info 跨轮循环防护：记录本轮工具调用集合，达阈值缓存重定向供下一轮注入（只重定向、不中止）
     recordTurnToolLoop(
       threadId,
-      summary.toolCalls.map((call) => ({ name: call.toolName, args: call.args })),
+      summary.toolCalls.map((call) => ({
+        name: call.toolName,
+        args: call.args,
+        toolCallId: call.toolCallId,
+        result: call.result,
+      })),
     );
     // info 网关健康：正常完成（含有产出的中止轮）清零该网关连续零字节计数，自动解除冷却
     recordGatewayHealthy(resolution.config.baseUrl);
@@ -19933,6 +19949,7 @@ export async function runIdeChatTurn(
     const completionSignal: TurnCompletionSignal = {
       outcome: 'completed',
       ...(summary.finishReason ? { finishReason: summary.finishReason } : {}),
+      ...(summary.rawFinishReason ? { rawFinishReason: summary.rawFinishReason } : {}),
       hadToolCalls: summary.toolCalls.length > 0,
       toolCallCount: summary.toolCalls.length,
       toolCallSignature: summary.toolCalls

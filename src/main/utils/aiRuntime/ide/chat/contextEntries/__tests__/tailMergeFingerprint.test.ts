@@ -81,6 +81,44 @@ describe('mergeLegacyTail · 结构化历史不重复追加', () => {
     expect(report.issues.filter((issue) => issue.code === 'order-mismatch')).toHaveLength(0);
   });
 
+  it('工具结果 text/json 包装不同但底层文本一致时不重复追加', () => {
+    const entries: ContextEntry[] = [
+      {
+        id: 'm1',
+        parentId: null,
+        timestamp: 1,
+        version: 1,
+        kind: 'message',
+        role: 'tool',
+        content: '{"type":"json","value":{"a":1}}',
+        blocks: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-a',
+            toolName: 'read',
+            output: { type: 'json', value: { a: 1 } },
+          },
+        ],
+      },
+    ];
+    const legacy: ModelMessage[] = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-a',
+            toolName: 'read',
+            output: { type: 'text', value: '{"a":1}' },
+          },
+        ],
+      },
+    ];
+    expect(mergeLegacyTail(buildStepRequestMessages({ mode: 'entry', entries, legacyMessages: [] }), legacy)).toEqual(
+      [],
+    );
+  });
+
   it('真正的新尾部消息仍被追加（不因去重丢内容）', () => {
     const history = buildStructuredHistory();
     const entries = ledgerOf(history);

@@ -13,7 +13,11 @@
  */
 import type { ModelMessage } from 'ai';
 import { deriveContextView } from './buildContext';
-import { blocksFromModelMessage } from './messageBlocks';
+import {
+  blocksFromModelMessage,
+  comparableMessageContent,
+  comparableTextOfBlocks,
+} from './messageBlocks';
 import { isMessageEntry, type ContextEntry, type MessageContentBlock } from './types';
 
 /** 一致性问题码 */
@@ -63,7 +67,13 @@ function readMessageText(message: ModelMessage): string {
   if (typeof message.content === 'string') {
     return message.content;
   }
-  return blocksFromModelMessage(message).content;
+  // info 工具结果 text/json 包装差异按底层文本归一，避免同源输出被误判为不一致
+  return comparableMessageContent(message);
+}
+
+/** 读取账本条目的可比较文本：有结构化块时按块归一，否则用存量正文投影。 */
+function readEntryText(item: { content: string; blocks?: readonly MessageContentBlock[] }): string {
+  return item.blocks !== undefined ? comparableTextOfBlocks(item.blocks) : item.content;
 }
 
 /** 稳定序列化：对象键排序后再比较，忽略 JSON 键顺序差异。 */
@@ -171,7 +181,7 @@ export function checkEntryConsistency(
     );
     /** 视图侧指纹列表 */
     const expectedKeys = view.items.map((item) =>
-      messageFingerprint(item.role, item.content),
+      messageFingerprint(item.role, readEntryText(item)),
     );
     /** 派生侧指纹计数 */
     const actualCounts = countFingerprints(actualKeys);
@@ -196,10 +206,11 @@ export function checkEntryConsistency(
         continue;
       }
       const actualText = readMessageText(message);
+      const expectedText = readEntryText(expected);
       const actualBlocks = typeof message.content === 'string' ? null : blocksFromModelMessage(message).blocks;
       // info 文本投影受对象键顺序影响；结构化块语义相等时不算正文漂移
       if (
-        expected.content === actualText ||
+        expectedText === actualText ||
         expected.trimmed ||
         (expected.blocks !== undefined && actualBlocks !== null && sameMessageBlocks(expected.blocks, actualBlocks))
       ) {
@@ -208,7 +219,7 @@ export function checkEntryConsistency(
       issues.push({
         code: sameContent ? 'order-mismatch' : 'content-mismatch',
         entryId: expected.entryId,
-        expected: expected.content,
+        expected: expectedText,
         actual: actualText,
         message: `第 ${index} 位消息正文与落库正文不一致`,
       });
@@ -230,7 +241,8 @@ export function checkEntryConsistency(
       if (item.summary || item.trimmed || reported.has(item.entryId)) {
         continue;
       }
-      const key = messageFingerprint(item.role, item.content);
+      const expectedText = readEntryText(item);
+      const key = messageFingerprint(item.role, expectedText);
       const count = remaining.get(key) ?? 0;
       if (count > 0) {
         remaining.set(key, count - 1);
@@ -240,7 +252,7 @@ export function checkEntryConsistency(
       issues.push({
         code: 'missing-entry',
         entryId: item.entryId,
-        expected: item.content,
+        expected: expectedText,
         message: '落库消息条目在发送派生序列中缺失',
       });
     }
@@ -270,13 +282,14 @@ export function checkEntryConsistency(
       if (!isMessageEntry(entry) || !shadowed.has(entry.id)) {
         continue;
       }
-      const key = messageFingerprint(entry.role, entry.content);
+      const entryText = readEntryText(entry);
+      const key = messageFingerprint(entry.role, entryText);
       if ((actualCounts.get(key) ?? 0) > 0) {
         issues.push({
           code: 'shadow-mismatch',
           entryId: entry.id,
           expected: '不在发送视图',
-          actual: entry.content,
+          actual: entryText,
           message: '被压缩遮蔽的条目内容仍出现在发送派生序列中',
         });
       }

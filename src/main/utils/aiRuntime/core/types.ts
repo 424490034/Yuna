@@ -257,6 +257,8 @@ export interface AiRuntimeStreamResult {
   toolCalls: AiRuntimeToolCallRecord[];
   // info 完成原因
   finishReason: 'stop' | 'length' | 'tool-calls' | 'error' | 'unknown';
+  // info provider 原始完成原因（如 pause_turn；统一原因会被映射为 stop）
+  rawFinishReason?: string;
 }
 
 // info 工具调用记录

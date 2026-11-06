@@ -27,6 +27,9 @@ export const LONG_TASK_TEXT_GROWTH_MIN_CHARS = 16;
 /** 单次长任务允许切换模型的次数上限。 */
 export const LONG_TASK_FALLBACK_MAX_ATTEMPTS = 1;
 
+/** 自适应续跑硬上限：有真实进展时最多允许的自动续跑轮数。 */
+export const LONG_TASK_ADAPTIVE_HARD_LIMIT = 12;
+
 /** 熔断原因。 */
 export type LongTaskStopReason = 'empty-stop-limit' | 'no-progress' | 'stall-limit';
 
@@ -46,6 +49,8 @@ export interface LongTaskRoundObservation {
   finishReason?: string;
   /** 本轮流 stall 次数。 */
   stallCount: number;
+  /** 本轮是否为 provider pause_turn 非终止停止（不计入空停/无进展）。 */
+  isPausedTurn?: boolean;
 }
 
 /** 跨续跑轮进度状态。 */
@@ -56,6 +61,8 @@ export interface LongTaskProgressState {
   noProgressRounds: number;
   /** 连续空停轮数。 */
   emptyStopRounds: number;
+  /** 有真实进展的累计轮数（用于自适应续跑预算）。 */
+  progressRounds: number;
   /** 上一轮工具调用签名。 */
   lastToolSignature: string;
   /** 上一轮正文长度。 */
@@ -76,6 +83,7 @@ export function createLongTaskProgressState(): LongTaskProgressState {
     rounds: 0,
     noProgressRounds: 0,
     emptyStopRounds: 0,
+    progressRounds: 0,
     lastToolSignature: '',
     lastTextLength: 0,
     attemptedModelIds: [],
@@ -87,9 +95,36 @@ export function resetLongTaskProgressState(state: LongTaskProgressState): void {
   state.rounds = 0;
   state.noProgressRounds = 0;
   state.emptyStopRounds = 0;
+  state.progressRounds = 0;
   state.lastToolSignature = '';
   state.lastTextLength = 0;
   state.attemptedModelIds.length = 0;
+}
+
+/** 自适应续跑预算入参。 */
+export interface AdaptiveContinuationBudgetInput {
+  /** 用户设置的基础续跑上限。 */
+  baseMaxRounds: number;
+  /** 已累计的有进展轮数。 */
+  progressRounds: number;
+  /** 硬上限（缺省 LONG_TASK_ADAPTIVE_HARD_LIMIT）。 */
+  hardLimit?: number;
+}
+
+/**
+ * 计算自适应续跑上限：基础额度 + 每个有真实进展的轮次奖励 1 轮，最高不超过硬上限。
+ * 连续无进展仍由 observeLongTaskRound 的熔断负责，不依赖固定轮数提前截断。
+ */
+export function resolveAdaptiveContinuationMaxRounds(
+  input: AdaptiveContinuationBudgetInput,
+): number {
+  const base = Math.max(1, Math.trunc(input.baseMaxRounds));
+  const hard = Math.max(
+    base,
+    Math.trunc(input.hardLimit ?? LONG_TASK_ADAPTIVE_HARD_LIMIT),
+  );
+  const earned = Math.max(0, Math.trunc(input.progressRounds));
+  return Math.min(hard, base + earned);
 }
 
 /** 熔断候选配置。 */
@@ -167,14 +202,20 @@ export function observeLongTaskRound(
   const hasUnsignedToolProgress = observation.toolCallCount > 0 && signature === '';
   const hasProgress = hasNewToolSignature || hasUnsignedToolProgress || textGrowth >= LONG_TASK_TEXT_GROWTH_MIN_CHARS;
   const isEmptyStop = observation.completion === 'empty-stop';
-  // info 空停单独走空停预算，避免被“无进展”提前截断成更短的上限
-  if (isEmptyStop) {
+  if (observation.isPausedTurn === true) {
+    // info pause_turn 是 provider 非终止停止，不是空转；计数由 provider 级上限负责
+    state.emptyStopRounds = 0;
+    state.noProgressRounds = 0;
+  } else if (isEmptyStop) {
+    // info 空停单独走空停预算，避免被“无进展”提前截断成更短的上限
     state.emptyStopRounds += 1;
     state.noProgressRounds = 0;
   } else {
     state.emptyStopRounds = 0;
     if (hasProgress) {
       state.noProgressRounds = 0;
+      // info 有真实进展的轮次为自适应续跑预算累积奖励轮次
+      state.progressRounds += 1;
     } else {
       state.noProgressRounds += 1;
     }
