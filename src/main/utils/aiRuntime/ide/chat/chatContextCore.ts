@@ -41,11 +41,11 @@ export {
 
 /**
  * 单轮工具结果预算（字符；0/负数 = 不限制）
- * info 160k 字符 ≈ 40k token：与 omp protectTokens 同口径，避免把正常 read 结果过早截断
+ * info 160k 字符 ≈ 40k token：与工具输出保护窗口同口径，避免把正常 read 结果过早截断
  */
 const DEFAULT_TURN_TOOL_RESULT_BUDGET_CHARS = 160_000;
 
-/** 最近工具输出保护窗口（token）：与 omp protectTokens 同口径，窗口内不裁 */
+/** 最近工具输出保护窗口（token）：与工具输出保护窗口同口径，窗口内不裁 */
 export const PROTECT_RECENT_TOOL_TOKENS = 40_000;
 
 /** 单次裁剪的最小净收益（token）：收益不足时保持原样，避免无意义改写前缀 */
@@ -106,7 +106,7 @@ export function applyTurnToolResultBudget(
     return assistantContent;
   }
   // info 未超预算时原样返回（单条最新结果的硬上限只在整体超预算时触发，
-  // info 与 omp「先看总量再决定是否截断」语义一致）
+  // info 与「先看总量再决定是否截断」语义一致）
   if (totalResultChars <= budgetChars) {
     return assistantContent;
   }
@@ -494,7 +494,7 @@ function applyHistoryToolResultBudget(
     }
   }
   const total = refs.reduce((acc, r) => acc + r.tokens, 0);
-  // info 最小收益门禁：与 omp minimumSavings 同口径，收益不足时保持原样，
+  // info 最小收益门禁：与 最小裁剪收益同口径，收益不足时保持原样，
   // info 避免为了少量 token 改写历史前缀（会连带打掉 provider prompt cache）
   if (trimAll !== true && minSavingsTokens > 0) {
     const potentialSavings = refs.reduce((acc, ref) => {
@@ -706,7 +706,7 @@ function isFailedReadResultText(text: string): boolean {
 }
 
 /**
- * 判定 read 结果文本是否为完整读取（omp isCompleteReadResult 的文本近似）：
+ * 判定 read 结果文本是否为完整读取（完整读取判定的文本近似）：
  * 摘要/截断/分页提示存在时不视为完整，避免用不完整的新读覆盖旧的全量读。
  */
 function isCompleteReadResultText(text: string): boolean {
@@ -748,7 +748,7 @@ export function applySupersededReadPruning(
 ): CompactHistoryItem[] {
   // info 倒序扫描：已见完整读键集合用于判定「是否被更新的完整读取代」
   // info 取代判定含父子规则：裸路径读可取代带选择器的旧读，不同区间的读互不取代
-  // info 只有完整读才进入集合：摘要/截断/失败读不覆盖旧的全量读（omp supersedeComplete 语义）
+  // info 只有完整读才进入集合：摘要/截断/失败读不覆盖旧的全量读（完整读取代语义）
   const seenCompleteKeys = new Set<string>();
   const refs: SupersededReadRef[] = [];
   for (let i = history.length - 1; i >= 0; i -= 1) {
@@ -1218,6 +1218,10 @@ export interface MidTurnTrimOptions {
   tokenLimit: number;
   /** 跨轮工具结果 token 总预算（有效窗口 × 15%） */
   toolResultBudgetTokens: number;
+  /** 最近工具输出保护窗口（token；缺省统一保护窗口，测试可显式调小） */
+  protectTokens?: number;
+  /** 单次裁剪最小净收益（token；缺省统一最小收益，测试可显式调小） */
+  minSavingsTokens?: number;
   /**
    * 热前缀后缀阈值：某工具结果其后全部消息 token 合计超此值，
    * 即属已被 provider 缓存的已发前缀，改写会迫使整段后缀重写（cacheWrite 溢价）。
@@ -1328,7 +1332,7 @@ export function compactModelMessagesForStep(
      * 常规路径恒保留；仅「整体估算硬超窗 + 单条超硬上限」时纳入硬上限截断。
      */
     isLatest: boolean;
-    /** 是否落在最近工具输出保护窗口内（omp protectTokens 同口径） */
+    /** 是否落在最近工具输出保护窗口内（统一保护窗口口径） */
     isProtected: boolean;
     /** 配对 tool-call 的调用参数（计划读保护按参数判定；缺省形态无参数） */
     args?: Record<string, unknown>;
@@ -1383,22 +1387,24 @@ export function compactModelMessagesForStep(
   for (const c of candidates) {
     c.isLatest = c.msgIdx === lastToolMessageIdx;
   }
-  // info 最近工具输出保护窗口：与 omp protectTokens 同口径，从最新结果向前累计，
+  // info 最近工具输出保护窗口：与工具输出保护窗口同口径，从最新结果向前累计，
   // info 窗口内结果常规路径不裁；硬超窗时仍放开以保住请求不 400
+  const protectTokens = Math.max(0, options.protectTokens ?? PROTECT_RECENT_TOOL_TOKENS);
+  const minSavingsTokens = Math.max(0, options.minSavingsTokens ?? MIN_PRUNE_SAVINGS_TOKENS);
   let protectedTokens = 0;
   for (let i = candidates.length - 1; i >= 0; i -= 1) {
     const candidate = candidates[i];
     if (!candidate) {
       continue;
     }
-    if (candidate.isLatest || protectedTokens < PROTECT_RECENT_TOOL_TOKENS) {
+    if (candidate.isLatest || protectedTokens < protectTokens) {
       candidate.isProtected = true;
       protectedTokens += candidate.tokens;
     }
   }
   const effectiveToolBudget = Math.max(
     options.toolResultBudgetTokens,
-    PROTECT_RECENT_TOOL_TOKENS,
+    protectTokens,
   );
   // info 常规路径只裁保护窗口之外的旧结果；硬超窗时全部非最新结果都可裁
   // info （单条超大最新结果仍走下方硬上限分支，避免无候选可裁误判死路）
@@ -1414,10 +1420,10 @@ export function compactModelMessagesForStep(
   if (trimmable.length === 0) {
     return null;
   }
-  // info 最小收益门禁：常规路径下收益不足 20k 不裁（与 omp minimumSavings 同口径）
+  // info 最小收益门禁：常规路径下收益不足 20k 不裁（与 最小裁剪收益同口径）
   if (!hardOver) {
     const potentialSavings = trimmable.reduce((acc, c) => acc + c.tokens, 0);
-    if (potentialSavings < MIN_PRUNE_SAVINGS_TOKENS) {
+    if (potentialSavings < minSavingsTokens) {
       return null;
     }
   }
@@ -1703,14 +1709,14 @@ export function resolveModelContextWindow(
 }
 
 /**
- * 保留区 token 预算（omp keepRecentTokens 同值）：
+ * 保留区 token 预算（统一保留尾部预算）：
  * 压缩后保留尾部最多该数量的 token——保留区足够大时，
  * 「新增内容 < 触发超限量」的下一轮未超限早退，不再重复压缩（保护前缀缓存）
  */
 export const COMPACT_RECENT_KEEP_TOKENS = 20_000;
 
 /**
- * 计算保留尾部的起始索引（token 预算制，omp keepRecentTokens 语义）：
+ * 计算保留尾部的起始索引（token 预算制，统一保留尾部语义）：
  * 从尾部往前累计消息 token，贴近保留预算即停；条数上限 recentKeep 仅作次级约束
  * （防单条巨消息占满预算）。保留预算取 min(COMPACT_RECENT_KEEP_TOKENS, tokenLimit × 40%)，
  * 小窗口随阈值收缩；至少保留 1 条。随后前移到 user 消息边界（保留尾部以用户消息开头，
@@ -1811,7 +1817,7 @@ export function compactHistoryForSend(
   base = applySupersededReadPruningCacheAware(base);
   const supersededPruned = base !== beforeSupersededPrune;
   // info 跨轮工具结果总预算：仅在本轮确实超限（或强制压缩）时执行；
-  // info 与 omp 轮末/超限剪枝语义一致，避免未超限时为少量 body 改写前缀缓存
+  // info 与轮末/超限剪枝语义一致，避免未超限时为少量 body 改写前缀缓存
   const anchoredBeforeBudget = estimateHistoryTokensAnchored(history, prefixTokens);
   const overLimit = anchoredBeforeBudget > tokenLimit;
   const globalBudget =
@@ -2161,3 +2167,4 @@ export function shouldRegenerateSummary(
   const newTokens = estimateHistoryTokens(history.slice(cache.summarizedUpTo));
   return summaryTokens + newTokens > tokenLimit;
 }
+

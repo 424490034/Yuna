@@ -85,7 +85,7 @@ const IDE_DISCOVERABLE_TOOLS: ReadonlySet<string> = new Set(['debug']);
 /** 线程级 read 重读环路 tracker（跨轮存活，防同文件连环重读） */
 const readLoopTrackersByThread = new Map<string, ReadLoopTracker>();
 
-/** 原生 read 在途去重表（同键并发读取共享同一次 worker 执行，omp 缓存语义） */
+/** 原生 read 在途去重表（同键并发读取共享同一次 worker 执行，缓存语义） */
 const nativeReadInFlight = new Map<string, Promise<string>>();
 
 /** 取线程的 read 环路 tracker（懒创建） */
@@ -964,3 +964,4 @@ export async function buildIdeNativeToolEntries(
   }
   return entries;
 }
+

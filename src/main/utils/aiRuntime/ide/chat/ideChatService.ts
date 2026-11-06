@@ -680,7 +680,13 @@ import { buildFeatureTurnContextBlock } from '../../../nodeServer/server/ideAsyn
 import type { FeatureContext, FeatureType } from '../../../nodeServer/server/ideAsync/featureEnvelope';
 import { buildGrepRgSearchParams, collectExplicitFileTargets, GREP_RG_MAX_FILE_BYTES, GREP_RG_MAX_FILES_SCANNED, resolveGrepPathForRoot, splitGrepPathList } from './tools/grepRgArgsCore';
 // info 语义检索（find）：描述行为 → 候选文件 + 行区间，实时扫描不建索引
-import { runFind, shouldEnableFindTool } from './tools/findToolCore';
+import { runFind } from './tools/findToolCore';
+import { createTextFindJudge } from './find/findJudgeRunner';
+import {
+  readFindJudgeModelId,
+  readFindSettings,
+  shouldEnableFindTool,
+} from './find/findSettingsCore';
 import { defaultGrepPathProbe, defaultPathInputContext, resolveGrepPathInput } from './tools/grepPathResolve';
 import { filterPathsByExcludePatterns } from './tools/searchPathFilterCore';
 import { filterNativeToolEntries, resolveAiRetrievalScope } from './tools/aiRetrievalScopeCore';
@@ -6346,17 +6352,27 @@ export async function buildIdeToolSet(
       },
     });
     // info 语义检索工具：描述「行为/概念」→ 候选文件 + 可直接 read 的行区间。
-    // info 与 omp `find.enabled=auto` 同口径：没有 judge 语义层时默认不暴露，
-    // info 避免弱词法结果诱发全树反复扫描；需要时经 YUNA_FIND_ENABLED 显式开启。
-    if (shouldEnableFindTool()) {
+    // info 与 find.enabled 统一口径：auto 仅 native judge 可用（yuan 恒 false），
+    // info on 才启用；判官模型复用 roleModels.judge / find.judgeModel / 会话模型。
+    const findSettings = readFindSettings();
+    const findJudgeModelId = readFindJudgeModelId(threadModelId);
+    const findJudgeResolution = findJudgeModelId
+      ? resolveIdeModelRuntimeConfig(findJudgeModelId, threadId)
+      : null;
+    const findJudge =
+      findJudgeResolution?.ok && findJudgeResolution.config
+        ? createTextFindJudge(findJudgeResolution.config)
+        : null;
+    if (shouldEnableFindTool(findSettings, false)) {
       set['find'] = declareToolTiers(aiTool({
         ...toolDefs.get('find', () => ({
           description:
-            'Lexical behavior search: describe the behavior or concept and get candidate files plus ready-to-read line ranges, strongest first. ' +
-            'Prefer `grep` for a known literal/regex/symbol and `glob` for file names; use `find` only when the identifier is unknown. ' +
+            'Semantic search: describe the behavior or concept and get candidate files plus ready-to-read line ranges, strongest first. ' +
+            'A judge model scores file names and passages; if the judge is unavailable the tool falls back to lexical ranking. ' +
+            'Prefer `grep` for a known literal/regex/symbol and `glob` for file names; use `find` when the identifier is unknown. ' +
             '`query` is plain language (not a regex); quoted phrases are matched whole. `grep_keywords` adds likely verbatim identifiers (pass [] when unsure). ' +
             '`path` scopes the search to one directory or file (default: workspace root). ' +
-            '`max_results` caps returned hit files (default 20, max 50). Scores are relative lexical relevance for ranking, NOT probabilities: below ~0.4 is weak evidence, so widen the description or use grep before concluding absence. ' +
+            '`max_results` caps returned hit files (default 20, max 50). Scores are 0-1 judge probabilities (lexical relevance on fallback): below ~0.4 is weak evidence, so widen the description or use grep before concluding absence. ' +
             'Every reported range can be opened directly with `read` using its `:start-end` selector.' +
             renderReferenceRootsHint(referenceRoots),
         inputSchema: z.object({
@@ -6394,6 +6410,7 @@ export async function buildIdeToolSet(
           ...(input.max_results ? { maxResults: input.max_results } : {}),
           ...(input.path ? { scopePath: input.path } : {}),
           ...(interaction?.signal ? { signal: interaction.signal } : {}),
+          ...(findJudge ? { judge: findJudge } : {}),
         });
         // info 单次 find 汇总：命中/扫描/读取规模，与 [rg-run] 一起定位检索卡点
         aiLogger.info(
@@ -12096,7 +12113,7 @@ export async function buildIdeToolSet(
   // info nativeOptions 提升到块外：xd 挂载计划在五件套注入后计算，届时回填 urlSession（execute 闭包按引用晚绑定）
   let nativeOptions: IdeNativeToolOptions | null = null;
   if (workspaceRoot) {
-    // info 搜索设置：关闭时以 omp 原生 grep/glob 为准；开启时保留项目实现以继承 IDE 搜索设置
+    // info 搜索设置：关闭时以原生 grep/glob 为准；开启时保留项目实现以继承 IDE 搜索设置
     const useIdeSearchSettings =
       readSearchSettingsFromPreferences().aiUseIdeSearchSettings === true;
     nativeOptions = {
@@ -20506,3 +20523,4 @@ export async function runBtwQuestion(
 export function clearBtwHistory(threadId: string): void {
   btwRunner.clear(threadId);
 }
+

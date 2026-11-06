@@ -12,6 +12,9 @@ import path from 'node:path';
 
 import { runRgSearchStreaming } from '../../../../nodeServer/server/ideAsync/searchRgCore';
 import { DEFAULT_SEARCH_SETTINGS, toMaxFileSizeBytes, type SearchSettings } from '../../../../../../shared/ide/searchSettings';
+import type { FindCascadeResult } from '../find/findCascadeCore';
+import { runFindCascade } from '../find/findCascadeCore';
+import type { FindJudge } from '../find/findJudgeRunner';
 import { resolveAiRetrievalScope } from './aiRetrievalScopeCore';
 import { GREP_RG_MAX_FILES_SCANNED } from './grepRgArgsCore';
 import {
@@ -28,20 +31,6 @@ import {
 
 /** 单次 find 的墙钟预算（超时返回已得结果而非挂起） */
 export const FIND_TIMEOUT_MS = 20_000;
-
-/**
- * find 工具启用判定：与 omp `find.enabled=auto` 同口径——
- * 没有 judge 语义层时默认不暴露（yuan 当前无 judge），仅允许 env 显式逃生。
- * @param raw env 原始值
- * @returns 是否启用
- */
-export function shouldEnableFindTool(raw: string | undefined = process.env.YUNA_FIND_ENABLED): boolean {
-  if (!raw) {
-    return false;
-  }
-  const normalized = raw.trim().toLowerCase();
-  return normalized === '1' || normalized === 'true' || normalized === 'on';
-}
 
 /** 词法扫描命中的最大行数（护栏，防无界计数） */
 export const FIND_SCAN_LINE_CAP = 200_000;
@@ -105,6 +94,8 @@ export interface FindSearchInput {
   timeoutMs?: number;
   /** 取消信号 */
   signal?: AbortSignal;
+  /** 判官（存在时走四阶段级联；缺省保持纯词法） */
+  judge?: FindJudge;
 }
 
 /** 单个命中行区间 */
@@ -332,7 +323,79 @@ function normalizeByMax(values: readonly number[]): number {
  * 语义检索主流程：关键词词法先验 → 候选排序 → 分窗打分 → 行区间报告。
  * 全程实时扫描，不读也不写任何索引。
  */
+/** 把级联结果映射回既有 find 工具结果形状（文本/统计/命中） */
+function cascadeToOutcome(input: FindSearchInput, cascade: FindCascadeResult): FindOutcome {
+  const hits: FindHit[] = cascade.hits.map((hit) => ({
+    rel: hit.rel,
+    score: hit.contentScore,
+    lines: hit.linesSeen,
+    keywordHits: 0,
+    keywordTotal: cascade.keywords.length,
+    ranges: hit.ranges.map((range) => ({
+      start: range.start,
+      end: range.end,
+      score: range.p,
+      snippet: range.snippet,
+    })),
+  }));
+  const stats: FindStats = {
+    filesScanned: cascade.stats.listed,
+    filesRead: cascade.stats.filesRead,
+    bytesRead: cascade.stats.fileBytes,
+    truncated: false,
+    timedOut: false,
+    elapsedMs: cascade.stats.elapsedMs,
+    ...(cascade.stats.failures.length > 0 ? { error: cascade.stats.failures[0] } : {}),
+  };
+  return {
+    query: input.query,
+    keywords: cascade.keywords,
+    threshold: cascade.threshold,
+    hits,
+    stats,
+    text: cascade.text,
+  };
+}
+
+/**
+ * find 入口：带 judge 时走四阶段级联；judge 不可用/失败/超时回退纯词法结果。
+ * @param input 检索入参
+ * @returns 既有 find 工具结果形状
+ */
 export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
+  if (!input.judge) {
+    return runLexicalFind(input);
+  }
+  try {
+    const cascade = await runFindCascade({
+      root: input.root,
+      query: input.query,
+      extraKeywords: input.extraKeywords ?? [],
+      searchSettings: input.searchSettings ?? DEFAULT_SEARCH_SETTINGS,
+      ...(input.scopePath ? { scopePath: input.scopePath } : {}),
+      ...(input.signal ? { signal: input.signal } : {}),
+      judge: input.judge,
+    });
+    if (cascade.coverage !== 'unavailable') {
+      return cascadeToOutcome(input, cascade);
+    }
+    const lexical = await runLexicalFind(input);
+    return {
+      ...lexical,
+      text: `judge unavailable — lexical fallback\n\n${lexical.text}`,
+    };
+  } catch (error) {
+    const lexical = await runLexicalFind(input);
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      ...lexical,
+      text: `judge failed (${reason}) — lexical fallback\n\n${lexical.text}`,
+    };
+  }
+}
+
+/** 纯词法 find 实现（judge 不可用或未配置时的回退路径） */
+export async function runLexicalFind(input: FindSearchInput): Promise<FindOutcome> {
   const startedAt = Date.now();
   const settings = input.searchSettings ?? DEFAULT_SEARCH_SETTINGS;
   const keywords = findKeywords(input.query, input.extraKeywords ?? []);
@@ -404,7 +467,7 @@ export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
     });
 
     // info 只读前 N 个候选：find 的收益来自收敛，读全仓会退化成更慢的 grep
-    // info 读取改为并行（与 omp cascade 的并行读取同口径），避免 20 个大文件串行拖慢单次 find
+    // info 读取改为并行（与级联并行读取同口径），避免 20 个大文件串行拖慢单次 find
     const toRead = candidates.slice(0, FIND_FILES_READ);
     const readOutcomes = await Promise.all(
       toRead.map(async (candidate) => {
@@ -579,3 +642,4 @@ export function formatFindBytes(bytes: number): string {
   }
   return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
 }
+
