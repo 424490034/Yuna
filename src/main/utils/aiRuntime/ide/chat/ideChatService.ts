@@ -984,6 +984,11 @@ import {
   buildIdePromptDescriptor,
 } from './idePromptAssemblerCore';
 import {
+  composeIdeSystemPromptBlocks,
+  describePromptBlockSizes,
+  type IdePromptBlock,
+} from './ideSystemPromptBlocksCore';
+import {
   acquireSessionStableKnowledgeBlock,
   installStableKnowledgeConsolidationBridge,
 } from './stableKnowledgeBlockCore';
@@ -1004,7 +1009,7 @@ import {
 } from './skillSelfImproveCore';
 import { listDiskSkillsCompat } from './diskSkillsCompatCore';
 import {
-  buildSubagentsSystemAppend,
+  buildSubagentsToolCatalog,
   matchSubagentByType,
   mergeDefinitionSources,
   normalizeSubagent,
@@ -4367,8 +4372,10 @@ async function buildTurnSystemAppend(
   opts?: { degradeRulesToIndex?: boolean },
 ): Promise<{
   systemAppend: string | null;
-  /** 稳定索引块（技能/规则/子代理清单；输入不变时字节恒定）→ 并入缓存头跨轮命中 */
+  /** 稳定索引块（技能/规则；输入不变时字节恒定）→ 并入缓存头跨轮命中 */
   systemAppendStable: string | null;
+  /** 子代理目录（omp 同款：注入 TaskCreate 工具描述，不占 system 静态主体） */
+  subagentsCatalog: string;
   turnContextBlocks: string[];
   preparedUserText: string;
   usedSkillSlug?: string;
@@ -4595,13 +4602,10 @@ async function buildTurnSystemAppend(
     if (magicNotice) {
       turnContextBlocks.push(magicNotice);
     }
-    // info 子代理清单区块（enabled 项；空池不注入）——模型据此可用 TaskCreate(subagentType) 委派
-    const subagentsBlock = buildSubagentsSystemAppend(subagentPool);
-    if (subagentsBlock) {
-      stableBlocks.push(subagentsBlock);
-    }
+    // info 子代理目录（omp 同款：随 TaskCreate 工具描述下发，不进入 system 固定前缀）
+    const subagentsCatalog = buildSubagentsToolCatalog(subagentPool);
     aiLogger.debug(
-      `[ide-agent] prep aux: subagents=${subagentsBlock.length} pool=${subagentPool.length}`,
+      `[ide-agent] prep aux: subagentsTool=${subagentsCatalog.length} pool=${subagentPool.length}`,
     );
     // info 相关性记忆精选注入（线程内召回一次，跨轮复用同一块字节）→ 归入轮次易变块
     const relevantBlock = await recallBlockPromise;
@@ -4610,7 +4614,7 @@ async function buildTurnSystemAppend(
     }
     return {
       // info 易变尾（显式触发正文 / glob 命中）挂动态尾；稳定索引块并入缓存头（systemAppendStable）
-      // info 端到端总断路器约束（规则/技能/子代理清单块聚合防线）
+      // info 端到端总断路器约束（规则/技能索引块聚合防线）
       systemAppend:
         volatileBlocks.length > 0
           ? enforceSystemPromptBudget(volatileBlocks).join('\n\n')
@@ -4619,6 +4623,7 @@ async function buildTurnSystemAppend(
         stableBlocks.length > 0
           ? enforceSystemPromptBudget(stableBlocks).join('\n\n')
           : null,
+      subagentsCatalog,
       turnContextBlocks,
       preparedUserText: prep.userText,
       // info 显式 ./slug 触发的技能 slug（轮次完成回写成功率数据源）
@@ -4637,6 +4642,7 @@ async function buildTurnSystemAppend(
     return {
       systemAppend: null,
       systemAppendStable: null,
+      subagentsCatalog: '',
       turnContextBlocks: [],
       preparedUserText: userText,
       readableRoots: [],
@@ -5369,6 +5375,8 @@ interface IdeToolDefFingerprintInput {
   backgroundCommandEnabled: boolean;
   /** 常驻服务能力开关（关闭时 run_command 不暴露 name / ready / mode 参数） */
   serviceChannelEnabled: boolean;
+  /** 子代理目录（TaskCreate 描述内容；变化即重建工具定义） */
+  subagentsCatalog?: string;
 }
 
 /**
@@ -5390,6 +5398,7 @@ function buildIdeToolDefFingerprint(input: IdeToolDefFingerprintInput): string {
     input.ptyChannelEnabled ? 1 : 0,
     input.backgroundCommandEnabled ? 1 : 0,
     input.serviceChannelEnabled ? 1 : 0,
+    input.subagentsCatalog ?? '',
   ]);
 }
 
@@ -5731,6 +5740,8 @@ export async function buildIdeToolSet(
   webSearch?: boolean,
   /** 渠道专属工具集，仅本轮无头执行注入 */
   channelTools?: ToolSet,
+  /** 子代理目录（omp 同款：进入 TaskCreate 工具描述，不占 system 静态主体） */
+  subagentsCatalog?: string,
 ): Promise<ToolSet> {
   // info 智能体注入的执行环境变量（已过滤危险键；空对象表示零注入）
   const agentEnv = resolveIdeAgentEnvVars(agentToolPolicy);
@@ -5784,6 +5795,7 @@ export async function buildIdeToolSet(
         ptyChannelEnabled: execCapabilities.ptyEnabled,
         backgroundCommandEnabled: execCapabilities.backgroundEnabled,
         serviceChannelEnabled: execCapabilities.serviceEnabled,
+        subagentsCatalog,
       }),
     );
     // info 记忆读取外移设备档：条目显式声明 discoverable（装配侧 declaredModes 收集源）
@@ -9666,7 +9678,8 @@ export async function buildIdeToolSet(
             'Dispatch a sub-agent to complete an independent sub-task in the background and return its taskId ' +
             'immediately. The sub-agent runs with workspace tools (no nested dispatch) and its result ' +
             'can be read later via TaskOutput/TaskGet. Use it for parallelizable independent work. ' +
-            'When a configured subagent matches (see Subagents section), pass subagentType with its name.',
+            'When a configured subagent matches (see Available Agents), pass subagentType with its name.' +
+            (subagentsCatalog ? `\n\n${subagentsCatalog}` : ''),
           inputSchema: z.object({
             prompt: z
               .string()
@@ -9680,7 +9693,7 @@ export async function buildIdeToolSet(
               .string()
               .optional()
               .describe(
-                'Name of a configured subagent (from the Subagents section); "explore" runs a read-only exploration agent without configuration; ' +
+                'Name of a configured subagent (from Available Agents); "explore" runs a read-only exploration agent without configuration; ' +
                   '"seance" runs a focused read-only session (read/search tools only)',
               ),
             // info 上下文继承委派：复制父对话可见历史进子代理 prompt
@@ -12901,6 +12914,7 @@ const threadWorkspaceContextCache = createThreadScopedSnapshotCache<{
 const threadBaseSystemCache = createThreadScopedSnapshotCache<{
   staticText: string;
   projectText: string;
+  blocks: IdePromptBlock[];
 }>();
 
 /** 线程级记忆召回块快照（线程内只召回一次，跨轮复用同一块字节，消除每轮辅助模型调用） */
@@ -13106,37 +13120,82 @@ async function buildIdeSystemPrompt(
   maxOutputTokens?: number,
   /** 本轮实际可用工具名（提示词按真实工具集门控；缺省保留静态超集） */
   toolNames?: readonly string[],
-): Promise<{ staticText: string; projectText: string }> {
-  // info 静态段：跨工作区/跨线程可复用的提示词主体
-  const staticSections: string[] = [];
-  // info 项目段：工作区、规则、记忆、知识库等随项目变化的内容
-  const projectSections: string[] = [];
+): Promise<{ staticText: string; projectText: string; blocks: IdePromptBlock[] }> {
+  // info 显式分块：static 跨线程稳定，project 随工作区/会话变化，各自独立缓存断点
+  const blocks: IdePromptBlock[] = [];
+  const pushStatic = (id: string, text: string): void => {
+    if (text.trim()) {
+      blocks.push({ bucket: 'static', id, text });
+    }
+  };
+  const pushProject = (id: string, text: string): void => {
+    if (text.trim()) {
+      blocks.push({ bucket: 'project', id, text });
+    }
+  };
   const baseSection = catalogPromptText('agent.system.base', IDE_AGENT_SYSTEM_PROMPT);
-  staticSections.push(baseSection);
+  pushStatic('base', baseSection);
   // info 网络研究规范段：静态文本紧随基础段注入（不随请求变化，保护 provider 前缀缓存）
   const webResearchSection = catalogPromptText('agent.webResearch', '');
-  if (webResearchSection.trim()) {
-    staticSections.push(webResearchSection);
-  }
+  pushStatic('webResearch', webResearchSection);
   // info 智能体专属身份提示：紧随通用基座注入，明确本轮以该智能体身份执行
   const agentPromptSection = agentProfile ? buildIdeAgentPromptSection(agentProfile) : null;
   if (agentPromptSection) {
-    staticSections.push(agentPromptSection);
+    pushStatic('agentProfile', agentPromptSection);
   }
+  // info 异步准备段并行启动（omp 同款：互不依赖的准备步骤不串行阻塞首轮）
+  const memoryInstructionsPromise: Promise<string> = workspaceRoot
+    ? (async () => {
+        try {
+          const memoryAgentDir = path.join(app.getPath('userData'), 'memory');
+          return (
+            (await buildMemoryPromptSection({
+              agentDir: memoryAgentDir,
+              cwd: workspaceRoot,
+              settings: readIdeSettingsRootSnapshot(),
+            })) ?? ''
+          );
+        } catch {
+          // info 记忆后端异常静默：不阻断系统提示构建
+          return '';
+        }
+      })()
+    : Promise.resolve('');
+  const stableKnowledgePromise: Promise<string | undefined> = workspaceRoot
+    ? acquireSessionStableKnowledgeBlock({
+        root: workspaceRoot,
+        sessionKey: threadId,
+        enabled: resolveStableKnowledgeSetting(),
+      }).catch(() => undefined)
+    : Promise.resolve(undefined);
+  const knowledgeBasePromise = buildKnowledgeBaseSection(knowledgeBaseIds);
+  const knowledgeDocumentPromise = buildKnowledgeDocumentSection(knowledgeItemIds);
+  const workspaceSnapshotPromise = workspaceRoot
+    ? threadWorkspaceContextCache
+        .get(`${workspaceRoot}::${threadId}`, async () => {
+          // info 树摘要构建（全量枚举防深层大目录挤掉浅层结构；失败按空块降级）
+          let treeBlock = '';
+          try {
+            const files = await listWorkspaceFilesCached(workspaceRoot);
+            if (files.length > 0) {
+              treeBlock =
+                '【工作区结构摘要】\n' +
+                '（格式：目录/ 文件名…；仅列源码与文本，资产已过滤。可用 glob/grep/read 按需检索细节）\n' +
+                buildWorkspaceTreeSummary(files, 40);
+            }
+          } catch {
+            // info 树摘要失败不影响轮次
+          }
+          const memoryBlock = await buildMemoryIndexBlock(workspaceRoot);
+          return { treeBlock, memoryBlock };
+        })
+        .catch(() => null)
+    : Promise.resolve(null);
   // info 记忆后端系统提示追加段（memory.backend 解析；local 注入 memdir 入口，off 无追加）
   if (workspaceRoot) {
-    try {
-      const memoryAgentDir = path.join(app.getPath('userData'), 'memory');
-      const memoryInstructions = await buildMemoryPromptSection({
-        agentDir: memoryAgentDir,
-        cwd: workspaceRoot,
-        settings: readIdeSettingsRootSnapshot(),
-      });
-      if (memoryInstructions && memoryInstructions.trim()) {
-        projectSections.push(memoryInstructions);
-      }
-    } catch {
-      // info 记忆后端异常静默：不阻断系统提示构建
+    const memoryInstructions = await memoryInstructionsPromise;
+    if (memoryInstructions.trim()) {
+      pushProject('memoryInstructions', memoryInstructions);
     }
   }
   // info IDE 工具模式：追加执行纪律系统提示词；仅在「原生工具模式 + 有工作区」时注入，
@@ -13150,24 +13209,20 @@ async function buildIdeSystemPrompt(
       mode: mode ?? 'default',
       ...(toolNames ? { toolNames } : {}),
     });
-    // info 稳定知识冻结块（AF5）：会话首取冻结、会话内字节恒定；开关关闭时取值恒 undefined（零注入）
-    const stableKnowledgeBlock = await acquireSessionStableKnowledgeBlock({
-      root: workspaceRoot,
-      sessionKey: threadId,
-      enabled: resolveStableKnowledgeSetting(),
-    });
     const assembled = assembleAdaptivePromptSections(descriptor, baseSection, ideCore);
-    for (const extra of assembled.slice(1)) {
-      staticSections.push(extra);
-    }
+    const gatedIdeCore = assembled.slice(1).join('\n\n');
+    pushStatic('ideCore', gatedIdeCore);
+    // info 稳定知识冻结块（AF5）：会话首取冻结、会话内字节恒定；开关关闭时取值恒 undefined（零注入）
+    const stableKnowledgeBlock = await stableKnowledgePromise;
     // info 稳定知识冻结块归项目段：项目变化只影响项目段缓存，不重写静态前缀
     if (stableKnowledgeBlock !== undefined) {
-      projectSections.push(stableKnowledgeBlock);
+      pushProject('stableKnowledge', stableKnowledgeBlock);
     }
   }
   // info Plan 模式工作流注入（规划提问与草稿提交的规格化提示；目录覆盖优先）
   if (mode === 'plan') {
-    projectSections.push(
+    pushProject(
+      'planMode',
       catalogPromptText(
         'agent.mode.plan',
         '【Plan 模式工作流】\n' +
@@ -13200,22 +13255,26 @@ async function buildIdeSystemPrompt(
     if (readonlyDeviceNames.length > 0) {
       const readonlyDeviceList = readonlyDeviceNames.join('/');
       if (readIdeXdevSettings().enabled) {
-        projectSections.push(
+        pushProject(
+          'planReadonlyDevices',
           `${readonlyDeviceList} 经设备面提供：先 read xd:// 查看设备清单与用法，` +
             '再 write xd://<工具名> 派发执行（content 为 JSON 参数）。',
         );
       } else {
-        projectSections.push(`${readonlyDeviceList} 为本轮顶层可用只读工具，可直接调用。`);
+        pushProject(
+          'planReadonlyDevices',
+          `${readonlyDeviceList} 为本轮顶层可用只读工具，可直接调用。`,
+        );
       }
     }
   }
   // info Ask 模式注入（无工作区工具/依赖粘贴/解释优先/不主动改仓库；目录覆盖优先）
   if (mode === 'ask') {
-    staticSections.push(catalogPromptText('agent.mode.ask', IDE_ASK_MODE_PROMPT));
+    pushStatic('modeAsk', catalogPromptText('agent.mode.ask', IDE_ASK_MODE_PROMPT));
   }
   // info Debug 模式注入（根因/最小复现/最小修复/验证；目录覆盖优先）
   if (mode === 'debug') {
-    staticSections.push(catalogPromptText('agent.mode.debug', IDE_DEBUG_MODE_PROMPT));
+    pushStatic('modeDebug', catalogPromptText('agent.mode.debug', IDE_DEBUG_MODE_PROMPT));
   }
   // info creator 向导模式：注入对应内置角色指令（技能/规则/子代理创建）
   const roleDefinition = loadIdeCreatorRoleDefinition(
@@ -13224,7 +13283,7 @@ async function buildIdeSystemPrompt(
     creatorDetail,
   );
   if (roleDefinition) {
-    staticSections.push(roleDefinition);
+    pushStatic('roleDefinition', roleDefinition);
   }
   // info 计划执行模式：优先按 fromAbsPath 读盘上最新计划（register fromAbsPath 优先语义；
   // info 渲染端 inlineMarkdown 是提交时快照，计划保存后可能已再编辑），读盘失败回退快照
@@ -13263,7 +13322,8 @@ async function buildIdeSystemPrompt(
           ? `\n\n...(plan exceeds ${PLAN_EXECUTE_INJECT_MAX_CHARS} characters; truncated. Use read on ${planRelPath} to get the full content)`
           : `\n\n...(plan exceeds ${PLAN_EXECUTE_INJECT_MAX_CHARS} characters; truncated)`);
     }
-    projectSections.push(
+    pushProject(
+      'planExecute',
       catalogPromptText('agent.plan.executeHeader', `【当前执行计划：${title}】\n` +
         '请严格按以下计划逐步执行，每完成一步汇报进度；计划与实际情况冲突时先说明再调整：\n', {
         title,
@@ -13273,53 +13333,34 @@ async function buildIdeSystemPrompt(
   if (workspaceRoot) {
     // info 线程级快照：树摘要 + 记忆索引按线程首次计算后跨轮复用（原每轮重算导致 system 逐轮漂移、
     // info provider 前缀缓存失效）；同一会话内字节稳定，新线程/新进程自动重建
-    const snapshot = await threadWorkspaceContextCache.get(
-      `${workspaceRoot}::${threadId}`,
-      async () => {
-        // info 树摘要构建（全量枚举防深层大目录挤掉浅层结构；失败按空块降级）
-        let treeBlock = '';
-        try {
-          const files = await listWorkspaceFilesCached(workspaceRoot);
-          if (files.length > 0) {
-            treeBlock =
-              '【工作区结构摘要】\n' +
-              '（格式：目录/ 文件名…；仅列源码与文本，资产已过滤。可用 glob/grep/read 按需检索细节）\n' +
-              buildWorkspaceTreeSummary(files, 80);
-          }
-        } catch {
-          // info 树摘要失败不影响轮次
-        }
-        const memoryBlock = await buildMemoryIndexBlock(workspaceRoot);
-        return { treeBlock, memoryBlock };
-      },
-    );
-    if (snapshot.treeBlock) {
-      projectSections.push(snapshot.treeBlock);
+    const snapshot = await workspaceSnapshotPromise;
+    if (snapshot?.treeBlock) {
+      pushProject('workspaceTree', snapshot.treeBlock);
     }
     // info 多根工作区感知段：主项目/参考项目角色分工与绝对路径寻址规则（无参考项目时零注入）
     const multiRootSection = buildMultiRootWorkspaceSection(workspaceRoot, referenceRoots);
     if (multiRootSection) {
-      projectSections.push(multiRootSection);
+      pushProject('multiRoot', multiRootSection);
     }
-    if (snapshot.memoryBlock) {
-      projectSections.push(snapshot.memoryBlock);
+    if (snapshot?.memoryBlock) {
+      pushProject('memoryIndex', snapshot.memoryBlock);
     }
   }
   // info 已选知识库段：用户在本轮显式选中的知识库及其 ID（未选中时零注入）
-  const knowledgeBaseSection = await buildKnowledgeBaseSection(knowledgeBaseIds);
+  const knowledgeBaseSection = await knowledgeBasePromise;
   if (knowledgeBaseSection) {
-    projectSections.push(knowledgeBaseSection);
+    pushProject('knowledgeBase', knowledgeBaseSection);
   }
   // info 已选知识库文档段：用户本轮显式选中的具体文档（未选中时零注入）
-  const knowledgeDocumentSection = await buildKnowledgeDocumentSection(knowledgeItemIds);
+  const knowledgeDocumentSection = await knowledgeDocumentPromise;
   if (knowledgeDocumentSection) {
-    projectSections.push(knowledgeDocumentSection);
+    pushProject('knowledgeDocument', knowledgeDocumentSection);
   }
   // info 行为档位注入（persona 语气 / delegationBias 委派策略）：仅非默认档注入段，
   // info default/gated = 零注入零漂移；设置变更经 notifyPromptCatalogChanged 失效本缓存后新轮生效
   const behaviorSection = buildAgentBehaviorSection();
   if (behaviorSection) {
-    staticSections.push(behaviorSection);
+    pushStatic('behavior', behaviorSection);
   }
   // info 端到端总断路器（各段独立护栏之外的最终防线）：超预算裁剪尾部段并附提示，
   // info 防任何未来新增注入块无声膨胀（本次 2MB 事故根源即缺这道闸）
@@ -13328,21 +13369,18 @@ async function buildIdeSystemPrompt(
     contextWindowTokens,
     maxOutputTokens,
   );
-  aiLogger.debug(
-    `[ide-agent] prompt 段: static=[${staticSections.map((s) => s.length).join(',')}] ` +
-      `project=[${projectSections.map((s) => s.length).join(',')}]`,
-  );
+  aiLogger.debug(`[ide-agent] prompt 段: ${describePromptBlockSizes(blocks)}`);
   // info 统一预算后按静态/项目分段返回：两段各自挂缓存断点，项目段漂移不重写静态前缀
-  const kept = enforceSystemPromptBudget(
-    [...staticSections, ...projectSections],
+  const layout = composeIdeSystemPromptBlocks(
+    blocks,
     windowSystemBudgetBytes !== undefined
       ? systemTokenBudgetToBytes(windowSystemBudgetBytes)
       : undefined,
   );
-  const staticCount = Math.min(staticSections.length, kept.length);
   return {
-    staticText: kept.slice(0, staticCount).join('\n\n'),
-    projectText: kept.slice(staticCount).join('\n\n'),
+    staticText: layout.staticText,
+    projectText: layout.projectText,
+    blocks: layout.blocks,
   };
 }
 
@@ -16004,6 +16042,7 @@ export async function runIdeChatTurn(
     const prep: {
       systemAppend: string | null;
       systemAppendStable: string | null;
+      subagentsCatalog: string;
       turnContextBlocks: string[];
       preparedUserText: string;
       usedSkillSlug?: string;
@@ -16020,6 +16059,7 @@ export async function runIdeChatTurn(
       : {
           systemAppend: null,
           systemAppendStable: null,
+          subagentsCatalog: '',
           turnContextBlocks: [],
           preparedUserText: lastUserText,
           readableRoots: [],
@@ -16138,6 +16178,7 @@ export async function runIdeChatTurn(
       // info 本轮联网开关：显式 false 时移除 web 工具
       options.webSearch,
       options.channelTools,
+      prep.subagentsCatalog,
     );
     // info 终端域工具注册：门控与终端提示词同源（只读模式已在决策层排除）
     if (terminalDomain) {
@@ -16315,7 +16356,11 @@ export async function runIdeChatTurn(
       // info 无头轮次显式覆盖：非空覆盖替换 IDE 基座提示，空值沿用原构建结果
       const overrideSystem = resolveHeadlessSystemPrompt('', options.systemPromptOverride);
       const builtBlocks = overrideSystem
-        ? { staticText: overrideSystem, projectText: '' }
+        ? {
+            staticText: overrideSystem,
+            projectText: '',
+            blocks: [{ bucket: 'static' as const, id: 'override', text: overrideSystem }],
+          }
         : await buildIdeSystemPrompt(
             threadId,
             workspaceRoot,
@@ -16331,12 +16376,20 @@ export async function runIdeChatTurn(
             maxOutputTokens,
             turnToolNames,
           );
+      const identityPrefix = resolveProviderIdentitySettings(
+        resolution.providerIdentity,
+      ).systemPromptPrefix.trim();
+      const identityBlocks: IdePromptBlock[] =
+        identityPrefix && !builtBlocks.staticText.startsWith(identityPrefix)
+          ? [{ bucket: 'static', id: 'providerIdentity', text: identityPrefix }]
+          : [];
       return {
         staticText: prependProviderIdentitySystemPrompt(
           resolution.providerIdentity,
           builtBlocks.staticText,
         ),
         projectText: builtBlocks.projectText,
+        blocks: [...identityBlocks, ...builtBlocks.blocks],
       };
     });
     const baseSystem = [baseSystemBlocks.staticText, baseSystemBlocks.projectText]
@@ -16429,12 +16482,29 @@ export async function runIdeChatTurn(
     const anthropicEndpointKey = resolution.config.modelId;
     const anthropicCacheEnabled =
       isAnthropicProtocol && isAnthropicPromptCachingEnabled() && !isCacheControlRejected(anthropicEndpointKey);
-    // info 缓存段拆分：静态段（核心纪律）与项目段（规则/技能/子代理/工作区）各自挂断点，
-    // info 项目段漂移时静态段仍可命中，避免整块前缀失效
-    const staticHead = baseSystemBlocks.staticText;
-    const projectHead = [baseSystemBlocks.projectText, stableAppendForHead]
-      .filter(Boolean)
-      .join('\n\n');
+    // info 统一分块装配：base 静态段 + 规则/技能/xd 稳定段 + 工作区项目段一次预算裁剪，
+    // info 规则/技能优先于工作区树/记忆保留；再按 static/project 各自挂缓存断点
+    const headBudgetTokens = resolveSystemPromptTokenBudget(
+      contextWindowTokens,
+      maxOutputTokens,
+    );
+    const headLayout = composeIdeSystemPromptBlocks(
+      [
+        ...baseSystemBlocks.blocks.filter((block) => block.bucket === 'static'),
+        ...(stableAppendForHead
+          ? [{ bucket: 'project' as const, id: 'stableAppend', text: stableAppendForHead }]
+          : []),
+        ...baseSystemBlocks.blocks.filter((block) => block.bucket === 'project'),
+      ],
+      headBudgetTokens !== undefined
+        ? systemTokenBudgetToBytes(headBudgetTokens)
+        : undefined,
+    );
+    const staticHead = headLayout.staticText;
+    const projectHead = headLayout.projectText;
+    aiLogger.debug(
+      `[ide-agent] system blocks: ${describePromptBlockSizes(headLayout.blocks)}`,
+    );
     // info 头部断点预算：静态段 1 + 项目段 1 + 工具头部 1（有工具时），消息断点取剩余额度（合计 ≤4）
     const anthropicHeadBreakpoints = anthropicCacheEnabled
       ? (staticHead ? 1 : 0) +

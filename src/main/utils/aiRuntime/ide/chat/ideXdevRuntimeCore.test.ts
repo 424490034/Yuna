@@ -44,7 +44,6 @@ describe('xd 装配运行时与 docs 段', () => {
 			'mcp__fs__write_file',
 		]);
 		expect(Object.keys(runtime?.plan.topTools ?? {})).toEqual(['read', 'write', 'grep']);
-		expect(runtime?.mcpGuidance).toContain('mcp__fs__read_file → xd://mcp__fs__read_file');
 		expect(runtime?.state.mountedNames.size).toBe(3);
 		expect(runtime?.settings.enabled).toBe(true);
 	});
@@ -60,7 +59,7 @@ describe('xd 装配运行时与 docs 段', () => {
 		expect(readIdeXdevSettings().enabled).toBe(true);
 	});
 
-	it('docs 段：清单 + 目录 + promptDoc 面 + MCP 投影四段齐备', () => {
+	it('docs 段：清单 + 目录 + promptDoc 面齐备', () => {
 		const runtime = buildIdeXdevRuntime(makeTools(), { threadId: 't-docs' });
 		if (!runtime) throw new Error('runtime 缺失');
 		const section = buildXdevDocsSection(runtime);
@@ -68,16 +67,14 @@ describe('xd 装配运行时与 docs 段', () => {
 		expect(section).toContain('## xd:// 工具设备（同轮发现即调用）');
 		expect(section).toContain('3 mounted tool devices.');
 		expect(section).toContain('Read xd://<tool> for docs');
-		// info catalog 默认：单行目录段被 MCP 路由清单去重收口（设备只在清单段与 MCP 路由段出现）
+		// info catalog 默认：MCP 设备按 server 分组，逐工具名走 read xd:// 按需发现
 		expect(section).not.toContain('## Additional devices (docs on demand)');
 		expect(section).not.toContain('- xd://mcp__fs__read_file');
 		expect(section).not.toContain('- xd://mcp__fs__write_file');
+		expect(section).toContain('- mcp__fs__* — 2 tools');
 		// info promptDoc 文档面（门禁默认：skill/rule 无技能规则不广告；mcp/local 恒在）
 		expect(section).toContain('### 内部 URL 资源');
 		expect(section).toContain('local://');
-		// info MCP 路由投影
-		expect(section).toContain('### MCP 路由');
-		expect(section).toContain('→ xd://mcp__fs__write_file');
 	});
 
 	it('docs 段：空挂载仅出 scheme 文档面（skill:// 等不依赖设备）；无设备清单', () => {
@@ -234,17 +231,16 @@ describe('权限门时序 / 并集派发 / 会话结束清理', () => {
 		expect(runtime.state.isActive('backfill_tool')).toBe(false);
 	});
 
-	it('docs 段：MCP 设备不在目录段重复出现（清单段 + MCP 路由段各一次）', () => {
+	it('docs 段：MCP 设备按 server 分组，逐工具清单走 read xd://', () => {
 		const runtime = buildIdeXdevRuntime(makeTools(), { threadId: 't-gate' });
 		if (!runtime) throw new Error('runtime 缺失');
 		const section = buildXdevDocsSection(runtime);
-		// info 目录行（- xd://<名> — 摘要）不再列 MCP 设备
+		// info MCP 设备不再逐条展开，只保留 server 分组计数
 		expect(section).not.toContain('- xd://mcp__fs__read_file');
 		expect(section).not.toContain('- xd://mcp__fs__write_file');
-		// info MCP 路由段仍列映射
-		expect(section).toContain('- mcp__fs__read_file → xd://mcp__fs__read_file');
-		// info 清单段仍列设备（发现主入口）
-		expect(section).toContain('xd://mcp__fs__read_file MCP 文件读取');
+		expect(section).toContain('- mcp__fs__* — 2 tools');
+		// info 完整工具名与映射按需经 read xd:// 获取
+		expect(section).toContain('Read xd:// for the full catalog');
 	});
 
 	it('onThreadEnded：一并回收线程运行时与 notice 状态', () => {

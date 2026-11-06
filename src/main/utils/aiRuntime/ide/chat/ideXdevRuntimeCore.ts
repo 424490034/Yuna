@@ -47,14 +47,13 @@ import type { ToolLoadMode } from './ideToolLoadModeCore';
 import {
 	computeXdevMountPlan,
 	toXdevToolInstance,
-	projectMcpXdevGuidance,
 	type IdeXdevMountedEntry,
 } from './ideXdevMountPlanCore';
 import {
 	planXdevPromptDocs,
 	renderXdevPromptDocs,
 	xdevDocsFor,
-	xdevListing,
+	xdevPromptListing,
 	type XdevState,
 	type XdevToolInstance,
 } from './ideXdevCore';
@@ -99,8 +98,6 @@ export interface IdeXdevRuntime {
 	plan: ReturnType<typeof computeXdevMountPlan>;
 	/** 设备状态（xd handler 派发消费；session.xdevState 注入源） */
 	state: XdevState;
-	/** MCP 路由投影文本（空串 = 无 MCP 设备） */
-	mcpGuidance: string;
 	/** 挂载设置快照 */
 	settings: ReturnType<typeof readIdeXdevSettings>;
 	/** 会话交互事实（docs 段 buildSchemeHost 门禁数据源） */
@@ -370,16 +367,13 @@ export function buildIdeXdevRuntime(
 		isActive: (name: string) => activeNames.has(name) || isInjectedActive(name, input.threadId),
 	};
 
-	// info MCP 路由投影（挂载的 mcp__ 名单 → xd:// 指引；进 prompt 签名）
-	const mcpGuidance = projectMcpXdevGuidance(plan.mounted.map((entry) => entry.name));
-
 	// info 挂载变化追踪（notice 数据源；docs 段列出的设备视为 base 目录已认领）
 	const docsPlanForClaim = planXdevPromptDocs(state, settings.docsMode, settings.inlineDevices);
 	trackXdevMountDelta(input.threadId, state.mountedNames, new Set(docsPlanForClaim.catalog.keys()));
 
 	// info 会话交互事实随运行时持有（docs 段与 URL 分流共用同一真源）
 	const sessionFacts: SchemeHostFacts = input.sessionFacts ?? {};
-	const runtime: IdeXdevRuntime = { plan, state, mcpGuidance, settings, sessionFacts };
+	const runtime: IdeXdevRuntime = { plan, state, settings, sessionFacts };
 	// info 进程级最近运行时（补全等非轮次场景兜底数据源）
 	lastXdevRuntime = runtime;
 	return runtime;
@@ -815,7 +809,7 @@ export function ensureDeviceOnlyWriteTransport(
  * @returns system 段文本；空挂载且无文档面时空串
  */
 export function buildXdevDocsSection(runtime: IdeXdevRuntime): string {
-	const { state, settings, mcpGuidance } = runtime;
+	const { state, settings } = runtime;
 	// info promptDoc 文档面：经路由器 describe 汇总（handler.promptDoc；门禁按真实会话事实过滤）。
 	// info 会话事实取进程级注册（技能/规则装配侧同步），修「传 undefined 致 skill/rule 恒不广告」缺陷。
 	// info 独立于设备挂载先算：空挂载时文档面仍可产段（skill:// 不依赖设备）
@@ -830,7 +824,7 @@ export function buildXdevDocsSection(runtime: IdeXdevRuntime): string {
 		return ['### 内部 URL 资源', '', ...compactPromptDocs(schemeDocs)].join('\n');
 	}
 	// info 设备清单（发现主入口）
-	const listing = xdevListing(state);
+	const listing = xdevPromptListing(state);
 	// info 文档策略：catalog 默认单行目录；inline/builtins 按预算内联（外部描述 200 字节截断）
 	const docsPlan = planXdevPromptDocs(state, settings.docsMode, settings.inlineDevices);
 	// info MCP 路由清单已成段列出的设备去重：目录行不再重复列同一设备
@@ -850,7 +844,6 @@ export function buildXdevDocsSection(runtime: IdeXdevRuntime): string {
 		schemeDocs.length > 0
 			? ['### 内部 URL 资源', '', ...compactPromptDocs(schemeDocs)].join('\n')
 			: '',
-		mcpGuidance ? ['### MCP 路由', '', mcpGuidance].join('\n') : '',
 	].filter((section) => section !== '');
 	return sections.join('\n\n');
 }

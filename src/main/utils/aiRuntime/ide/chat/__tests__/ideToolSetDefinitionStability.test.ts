@@ -122,6 +122,8 @@ describe('buildIdeToolSet 定义稳定性', () => {
   beforeEach(() => {
     mockMcpTools.current = [];
     mockMcpServers.current = [{ id: 's1', name: 'demo' }];
+    // info 固定挂载语义：避免用户设置/前序用例影响顶层工具面
+    writeIdeXdevEnabled(true);
   });
 
   afterEach(() => {
@@ -134,7 +136,7 @@ describe('buildIdeToolSet 定义稳定性', () => {
     const second = (await buildIdeToolSet(workspaceRoot)) as Record<string, unknown>;
     const keys = Object.keys(first);
     expect(Object.keys(second)).toEqual(keys);
-    expect(keys.length).toBeGreaterThan(10);
+    expect(keys.length).toBeGreaterThan(5);
     for (const name of keys) {
       expect(defSignature(second[name])).toBe(defSignature(first[name]));
     }
@@ -266,8 +268,6 @@ describe('buildIdeToolSet 定义稳定性', () => {
     expect(runtime?.state.tools.has(jiraToolName)).toBe(false);
     expect(runtime?.state.mountedNames.has(jiraToolName)).toBe(false);
     // info 提示词只广告白名单 MCP
-    expect(runtime?.mcpGuidance).toContain(gitToolName);
-    expect(runtime?.mcpGuidance).not.toContain('jira');
     const docsSection = runtime ? buildXdevDocsSection(runtime) : '';
     expect(docsSection).toContain(gitToolName);
     expect(docsSection).not.toContain('jira');
@@ -282,7 +282,7 @@ describe('buildIdeToolSet 定义稳定性', () => {
     expect(allowedGit.result.text).toContain('ok');
   });
 
-  it('MCP 工具超阈值：挂载语义下顶层同样无 mcp__ 且无 tool_search（同轮发现替代延迟装配）', async () => {
+  it('MCP 工具超阈值：顶层无 mcp__，tool_search 保留延迟发现入口', async () => {
     mockMcpTools.current = Array.from({ length: 12 }, (_, i) => ({
       serverId: 's1',
       name: `tool${String(i).padStart(2, '0')}`,
@@ -291,8 +291,8 @@ describe('buildIdeToolSet 定义稳定性', () => {
     }));
     const set = (await buildIdeToolSet(os.tmpdir())) as Record<string, unknown>;
     const keys = Object.keys(set);
-    // info 挂载语义：全部 mcp__ 移出顶层为设备；tool_search 关键词检索被 read xd:// 替代
+    // info MCP 超阈值统一延迟装配：顶层无 mcp__，tool_search 作为关键词发现入口保留
     expect(keys.some((k) => k.startsWith('mcp__'))).toBe(false);
-    expect(keys).not.toContain('tool_search');
+    expect(keys).toContain('tool_search');
   });
 });

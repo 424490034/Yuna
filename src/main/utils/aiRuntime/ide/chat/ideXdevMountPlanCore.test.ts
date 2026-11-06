@@ -1,4 +1,4 @@
-import { computeXdevMountPlan, projectMcpXdevGuidance, toXdevToolInstance } from './ideXdevMountPlanCore';
+import { computeXdevMountPlan, toXdevToolInstance } from './ideXdevMountPlanCore';
 import type { IdeToolEntryLike } from './ideXdevMountPlanCore';
 
 /** 构建最小 aiTool 条目 */
@@ -110,23 +110,6 @@ describe('挂载计划核心', () => {
 		expect(failResult.text).toBe('boom');
 	});
 
-	it('MCP 路由投影：mcp__ 设备映射行；无 MCP 设备空串', () => {
-		const guidance = projectMcpXdevGuidance(['mcp__fs__read_file', 'mcp__fs__write_file', 'ext_scanner']);
-		expect(guidance).toContain('- mcp__fs__read_file → xd://mcp__fs__read_file');
-		expect(guidance).toContain('write xd://<工具名>');
-		expect(projectMcpXdevGuidance(['ext_scanner'])).toBe('');
-	});
-
-	it('MCP 路由投影：64 条 / 4000 字符上限截断并注明总数', () => {
-		const many = Array.from({ length: 80 }, (_, index) => `mcp__srv${index}__tool`);
-		const guidance = projectMcpXdevGuidance(many);
-		expect(guidance).toContain('80 个');
-		expect(guidance).toContain('其余 16 个见 read xd:// 清单');
-		// info 单行超长场景：4000 字符截断
-		const hugeName = `mcp__${'x'.repeat(300)}__tool`;
-		const charCapped = projectMcpXdevGuidance(Array.from({ length: 20 }, () => hugeName));
-		expect(charCapped.length).toBeLessThan(6000);
-	});
 });
 
 /** 构建分层灰度工具集（传输/豁免/essential/档表 discoverable 混合） */

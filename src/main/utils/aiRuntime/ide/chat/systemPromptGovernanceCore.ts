@@ -13,36 +13,57 @@ export const SKILLS_INDEX_BUDGET_BYTES = 4 * 1024;
 /** 技能索引条目上限（技能目录数量不受控的目录级护栏） */
 export const SKILLS_INDEX_MAX_ITEMS = 100;
 
+/** 技能索引渲染选项（缺省保持既有预算与完整描述） */
+export interface SkillsIndexOptions {
+  /** 单条描述字符上限（缺省不截断） */
+  descriptionCap?: number;
+  /** 索引字节预算（缺省 4KB） */
+  budgetBytes?: number;
+  /** 条目上限（缺省 100） */
+  maxItems?: number;
+}
+
 /**
  * 技能索引块渲染：slug + description 逐条索引，头行指令模型按需读取全文。
  * 读取入口统一为 read skill://<name>（与显式触发轮指引一致，单一读取通道）；
  * hide 条目不进索引（仍可经 skill:// 寻址）。超条目上限或字节预算时截断并附省略提示；
  * 空列表返回 null 不注入。
  * @param skills 技能清单（磁盘/插件/设置域合并结果）
+ * @param options 索引预算/条数/描述上限（缺省保持既有行为）
  * @returns 索引块文本；无技能或全部条目被护栏截除时为 null
  */
-export function renderSkillsIndexBlock(skills: AgentPrepSkill[]): string | null {
+export function renderSkillsIndexBlock(
+  skills: AgentPrepSkill[],
+  options: SkillsIndexOptions = {},
+): string | null {
   // info hide 技能不进模型清单：清单是模型可自主调用的技能面；
   // 隐藏技能经显式调用仍可 skill:// 寻址，由 handler 侧清单保留
   const visible = skills.filter((skill) => skill.hide !== true);
   if (visible.length === 0) {
     return null;
   }
+  const maxItems = options.maxItems ?? SKILLS_INDEX_MAX_ITEMS;
+  const budgetBytes = options.budgetBytes ?? SKILLS_INDEX_BUDGET_BYTES;
+  const descriptionCap = options.descriptionCap;
   const lines: string[] = [];
   let used = 0;
   let omitted = 0;
   for (const skill of visible) {
-    if (lines.length >= SKILLS_INDEX_MAX_ITEMS) {
+    if (lines.length >= maxItems) {
       omitted += 1;
       continue;
     }
     // info description 折叠为单行（frontmatter 值可能含换行/制表符）
     const desc = (skill.description ?? '').replace(/\s+/g, ' ').trim();
+    const cappedDesc =
+      descriptionCap !== undefined && desc.length > descriptionCap
+        ? `${desc.slice(0, descriptionCap)}…`
+        : desc;
     // info 读取入口统一 skill://（插件/工作区外技能模型无法 glob 定位，
     // skill:// 由协议 handler 按装配清单寻址，覆盖全部来源）
-    const line = `- ${skill.slug}${desc ? `: ${desc}` : ''}`;
+    const line = `- ${skill.slug}${cappedDesc ? `: ${cappedDesc}` : ''}`;
     const cost = Buffer.byteLength(line, 'utf8') + 1;
-    if (used + cost > SKILLS_INDEX_BUDGET_BYTES) {
+    if (used + cost > budgetBytes) {
       omitted += 1;
       continue;
     }

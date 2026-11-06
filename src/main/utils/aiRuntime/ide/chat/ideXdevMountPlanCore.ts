@@ -5,11 +5,7 @@
  * （MCP 恒 discoverable 恒挂载）、essential/顶层豁免/传输工具留顶层。
  * 顶层键序 = 原集键序过滤（不重排），保证工具数组逐字节稳定（前缀缓存）。
  */
-import {
-	isMountableUnderXdev,
-	XD_URL_PREFIX,
-	type ToolLoadMode,
-} from './ideToolLoadModeCore';
+import { isMountableUnderXdev, type ToolLoadMode } from './ideToolLoadModeCore';
 import type { XdevToolInstance } from './ideXdevCore';
 
 /** aiTool 工具条目最小面（description + execute；与 IdeNativeToolEntry 形状一致） */
@@ -140,31 +136,4 @@ export function toXdevToolInstance(
 			}
 		},
 	};
-}
-
-/**
- * 构建 MCP 路由投影（挂载的 mcp__ 工具名 → xd:// 设备指引行）。
- * 上限 64 条 / 4000 字符（超出截断并注明总数）——进 prompt 签名（MCP 路由
- * 指引是静态段的一部分；非 MCP 挂载 churn 刻意不进签名）。
- * @param mountedNames 挂载设备名列表
- * @returns 投影文本；无 MCP 设备时空串
- */
-export function projectMcpXdevGuidance(mountedNames: readonly string[]): string {
-	const mcpNames = mountedNames.filter((name) => name.startsWith('mcp__'));
-	if (mcpNames.length === 0) return '';
-	const MAX_ENTRIES = 64;
-	const MAX_CHARS = 4000;
-	// info 有序截断：前 64 条 + 总数注明
-	const lines: string[] = [];
-	let used = 0;
-	for (const name of mcpNames.slice(0, MAX_ENTRIES)) {
-		const line = `- ${name} → ${XD_URL_PREFIX}${name}`;
-		if (used + line.length > MAX_CHARS) break;
-		used += line.length;
-		lines.push(line);
-	}
-	const truncated = mcpNames.length - lines.length;
-	const header = `MCP 工具已按需挂载为设备（${mcpNames.length} 个）：`;
-	const footer = truncated > 0 ? `\n（其余 ${truncated} 个见 read xd:// 清单）` : '';
-	return `${header}\n${lines.join('\n')}${footer}\n执行：write ${XD_URL_PREFIX}<工具名>，content 为 JSON 参数。`;
 }
