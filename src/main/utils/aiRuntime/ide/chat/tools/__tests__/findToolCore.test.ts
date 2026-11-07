@@ -9,10 +9,12 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  FIND_HITS_SHOWN,
+  FIND_MAX_RESULTS_CAP,
+  FIND_MAX_RESULTS_DEFAULT,
   FIND_THRESHOLD,
   FIND_WEAK_SCORE,
   formatFindReport,
+  normalizeFindMaxResults,
   runFind,
 } from '../findToolCore';
 import type { FindJudge } from '../../find/findJudgeRunner';
@@ -220,7 +222,7 @@ describe('runFind 级联检索（真实 rg）', () => {
       const outcome = await runFind({ root: manyRoot, query: 'marker', extraKeywords: [] });
       expect(outcome.stats.error).toBeUndefined();
       expect(outcome.hits.length).toBeGreaterThan(0);
-      expect(outcome.hits.length).toBeLessThanOrEqual(FIND_HITS_SHOWN);
+      expect(outcome.hits.length).toBeLessThanOrEqual(FIND_MAX_RESULTS_DEFAULT);
     } finally {
       fs.rmSync(manyRoot, { recursive: true, force: true });
     }
@@ -367,5 +369,24 @@ describe('runFind 用户搜索设置', () => {
     } finally {
       fs.rmSync(customRoot, { recursive: true, force: true });
     }
+  });
+});
+describe('normalizeFindMaxResults 默认与钳制', () => {
+  it('未传参时默认 20（与工具描述 default 20 一致）', () => {
+    expect(normalizeFindMaxResults(undefined)).toBe(20);
+  });
+
+  it('超过硬上限 50 时钳制到 50', () => {
+    expect(normalizeFindMaxResults(100)).toBe(FIND_MAX_RESULTS_CAP);
+  });
+
+  it('显式传 12 时保留 12', () => {
+    expect(normalizeFindMaxResults(12)).toBe(12);
+  });
+
+  it('非法值回退默认 20（0/负数/NaN）', () => {
+    expect(normalizeFindMaxResults(0)).toBe(20);
+    expect(normalizeFindMaxResults(-3)).toBe(20);
+    expect(normalizeFindMaxResults(Number.NaN)).toBe(20);
   });
 });

@@ -722,6 +722,10 @@ import {
   GREP_TYPE_EXTENSIONS,
   GLOB_MAX_RESULTS,
   GLOB_STAT_WINDOW,
+  GlobEnumerationTimeoutError,
+  GLOB_TIMEOUT_MS,
+  globTimeoutNotice,
+  raceGlobEnumeration,
 } from './workspaceToolsCore';
 import {
   readTextFileSyncWithMetadata,
@@ -6066,7 +6070,24 @@ export async function buildIdeToolSet(
         // info 无上限全量枚举：候选不截断，命中数按全量统计——
         // info 枚举阶段截断会让大仓库后字母序目录（含根级 package.json）整树漏出候选集误报不存在
         // info 多根工作区：参考项目根以「根绝对路径 + / + 相对」形态并入候选集，按根分组
-        const candidateGroups = await collectMultiRootCandidateGroups(workspaceRoot, referenceRoots);
+        // info 枚举墙钟预算起点（超时提示展示实际耗时）
+        const globStartMs = Date.now();
+        // info 枚举带 5s 墙钟超时：超时降级为 INCOMPLETE 提示，绝不输出确定性"不存在"
+        let globEnumerationTimedOut = false;
+        let candidateGroups: Awaited<ReturnType<typeof collectMultiRootCandidateGroups>>;
+        try {
+          candidateGroups = await raceGlobEnumeration(
+            () => collectMultiRootCandidateGroups(workspaceRoot, referenceRoots),
+            { timeoutMs: GLOB_TIMEOUT_MS },
+          );
+        } catch (error) {
+          if (!(error instanceof GlobEnumerationTimeoutError)) {
+            throw error;
+          }
+          // info 非超时错误原样抛出；超时记录标记，无命中分支改给 INCOMPLETE 提示
+          globEnumerationTimedOut = true;
+          candidateGroups = [];
+        }
         // info 可选子目录限定：模式拼接子目录前缀（与 语义一致，相对搜索根匹配）
         // info 规范化：去 './' 前缀；绝对路径且位于工作区内时转为相对（越界拒绝）
         let scopeDir = (input.path ?? '').trim().replace(/\\/g, '/');
@@ -6122,6 +6143,10 @@ export async function buildIdeToolSet(
         const sortedHits = sortPathsByMtimeDesc(hitsWithMtime);
         const hits = sortedHits.slice(0, GLOB_MAX_RESULTS);
         if (hits.length === 0) {
+          // info 枚举超时：无命中可能只是没枚举完，输出 INCOMPLETE 提示而非确定性结论
+          if (globEnumerationTimedOut) {
+            return globTimeoutNotice(GLOB_TIMEOUT_MS, Date.now() - globStartMs);
+          }
           // info 字面路径无命中：按模糊路径打分给出最接近的候选（通配模式不产建议）
           const suggestions = suggestPathsForLiteralPattern(
             candidateGroups.flat(),

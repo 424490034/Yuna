@@ -606,3 +606,56 @@ export function resolveEditMatch(
   }
   return null;
 }
+
+/** glob 枚举墙钟预算（毫秒；超时明确提示不完整而非挂起整个回合） */
+export const GLOB_TIMEOUT_MS = 5000;
+
+/** glob 枚举超时错误（携带预算与实际耗时，供提示文案使用） */
+export class GlobEnumerationTimeoutError extends Error {
+  /** 预算毫秒数 */
+  readonly timeoutMs: number;
+  /** 实际耗时毫秒数 */
+  readonly elapsedMs: number;
+
+  /** 构造超时错误（message 说明预算与耗时） */
+  constructor(timeoutMs: number, elapsedMs: number) {
+    super(`glob enumeration timed out after ${timeoutMs}ms (elapsed ${elapsedMs}ms)`);
+    this.name = 'GlobEnumerationTimeoutError';
+    this.timeoutMs = timeoutMs;
+    this.elapsedMs = elapsedMs;
+  }
+}
+
+/** 构造 glob 超时提示：明示结果不完整，绝不暗示"文件不存在" */
+export function globTimeoutNotice(timeoutMs: number, elapsedMs: number): string {
+  return (
+    `Glob enumeration timed out after ${timeoutMs}ms (elapsed ${elapsedMs}ms); ` +
+    'results are INCOMPLETE, NOT proof that files do not exist. ' +
+    'Narrow the pattern/path and retry, or use list_dir on the expected directory.'
+  );
+}
+
+/** 竞速 glob 枚举：预算内完成返回结果；超时抛 GlobEnumerationTimeoutError（预算可注入便于测试） */
+export async function raceGlobEnumeration(
+  enumerate: () => Promise<string[][]>,
+  options: { timeoutMs?: number } = {},
+): Promise<string[][]> {
+  const timeoutMs = options.timeoutMs ?? GLOB_TIMEOUT_MS;
+  const startedAt = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new GlobEnumerationTimeoutError(timeoutMs, Date.now() - startedAt));
+    }, timeoutMs);
+  });
+  try {
+    const enumeration = enumerate();
+    // info 超时弃用后抑制落选枚举的迟到拒绝，避免未处理 rejection
+    enumeration.catch(() => undefined);
+    return await Promise.race([enumeration, timeout]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
