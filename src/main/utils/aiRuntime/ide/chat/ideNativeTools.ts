@@ -32,6 +32,8 @@ import {
 	recordNativeReadInFlightHit,
 	setCachedNativeReadResult,
 } from './ideReadFileCache';
+// info 文件生命周期纯核心：原生 write 的读前置判定与结构化错误文本
+import { evaluateWriteGuard, formatFileToolError } from './fileLifecycleCore';
 import { ReadLoopTracker } from './readLoopGuardCore';
 import { isSpeculativeReadScopeActive } from './speculativeReadScope';
 // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等协议路由；读分流装配 urlSession 后恒可用，写/edit 随开关激活）
@@ -55,6 +57,8 @@ import {
 } from './ideConflictUriCore';
 // info 图片路径 ?q= 视觉问答剥离 + 不可内联时的视觉问法指引
 import { formatImageQuestionGuidance, splitImageQuestionTarget } from './ideLocalUrlCore';
+// info 原生检索截断说明：grep 总量上限 / glob 结果数上限的文本补注核心
+import { appendNativeGlobLimitNote, appendNativeGrepTruncationNote } from './tools/nativeSearchNotesCore';
 // info read 的 JSON 查询形态在本地求值（原生 read 代理会剥掉 ?q= 查询串）
 import { isJsonLikeName, opensLikeJson } from './tools/jsonQueryCore';
 import {
@@ -656,11 +660,16 @@ function buildIdeNativeTool(
       if (proxyTool.name === 'write' && abs) {
         try {
           const currentStat = await fs.stat(abs);
-          if (currentStat.isFile() && !hasSeenCurrentVersion(abs, currentStat)) {
-            return (
-              `error: ${relPath} has changed since your last read (or was never read). ` +
-              `Read it first, then retry the write matching the current content.`
-            );
+          // info 既有文件未读当前版本时返回结构化 read_required（与 write_file 同口径）
+          const writeGuard = evaluateWriteGuard({
+            targetExists: currentStat.isFile(),
+            seenCurrentVersion: currentStat.isFile()
+              ? hasSeenCurrentVersion(abs, currentStat)
+              : false,
+            isNewFile: !currentStat.isFile(),
+          });
+          if (!writeGuard.ok) {
+            return formatFileToolError(writeGuard);
           }
         } catch {
           // info stat 失败（新文件/归档成员/SQLite 目标等）交由 worker 原路径处理
@@ -792,6 +801,17 @@ function buildIdeNativeTool(
       // info 错误标志在代理层被转成纯文本：补 error: 前缀，供失败判定与 supersede 保护识别
       if (resultShaped?.isError && !/^\s*error[:：]/i.test(text)) {
         text = `error: ${text}`;
+      }
+      // info 原生检索截断说明：grep 总量上限与 glob 结果数上限在原生文本中可能无提示
+      if (!resultShaped?.isError && proxyTool.name === 'grep') {
+        text = appendNativeGrepTruncationNote(text);
+      }
+      if (!resultShaped?.isError && proxyTool.name === 'glob') {
+        text = appendNativeGlobLimitNote(
+          text,
+          (result as { details?: { resultLimitReached?: unknown; fileCount?: unknown } } | null)
+            ?.details,
+        );
       }
       // info read 结果尾部冲突 footer：扫描本地文件冲突并登记（模型据此经 conflict:// 解析）
       if (!resultShaped?.isError && proxyTool.name === 'read' && abs && !isNonLocalPath(abs)) {

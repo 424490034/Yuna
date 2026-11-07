@@ -134,7 +134,7 @@ export interface FindStats {
   filesRead: number;
   /** 读取的字节总数 */
   bytesRead: number;
-  /** 是否因行数上限截断 */
+  /** 是否发生截断（行数上限、覆盖度不完整或结果数上限） */
   truncated: boolean;
   /** 是否命中墙钟预算 */
   timedOut: boolean;
@@ -342,7 +342,8 @@ function cascadeToOutcome(input: FindSearchInput, cascade: FindCascadeResult): F
     filesScanned: cascade.stats.listed,
     filesRead: cascade.stats.filesRead,
     bytesRead: cascade.stats.fileBytes,
-    truncated: false,
+    // 级联覆盖度不完整或结果数被 max_results 截断时标记截断
+    truncated: cascade.coverage === 'partial' || cascade.totalHits > cascade.hits.length,
     timedOut: false,
     elapsedMs: cascade.stats.elapsedMs,
     ...(cascade.stats.failures.length > 0 ? { error: cascade.stats.failures[0] } : {}),
@@ -372,6 +373,7 @@ export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
       query: input.query,
       extraKeywords: input.extraKeywords ?? [],
       searchSettings: input.searchSettings ?? DEFAULT_SEARCH_SETTINGS,
+      maxResults: normalizeFindMaxResults(input.maxResults),
       ...(input.scopePath ? { scopePath: input.scopePath } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
       judge: input.judge,
@@ -560,11 +562,17 @@ export async function runLexicalFind(input: FindSearchInput): Promise<FindOutcom
       stats,
       text: (() => {
         const report = formatFindReport({ query: input.query, keywords, hits: shown, stats });
-        if (hits.length <= maxResults) {
-          return report;
-        }
         // info 命中数被显式上限截断：附提示，避免模型误判已看全部
-        return `${report}\n(showing first ${maxResults} hits of ${hits.length}; narrow the query or raise max_results)`;
+        const truncatedNote =
+          hits.length <= maxResults
+            ? ''
+            : `\n(showing first ${maxResults} hits of ${hits.length}; narrow the query or raise max_results)`;
+        // info 只读取前 N 个词法候选：显式声明阅读覆盖面，避免误判全仓已看全
+        const coverageNote =
+          candidates.length > toRead.length
+            ? `\n(read top ${toRead.length} of ${candidates.length} keyword candidates; other files may still match)`
+            : '';
+        return `${report}${truncatedNote}${coverageNote}`;
       })(),
     };
   } finally {

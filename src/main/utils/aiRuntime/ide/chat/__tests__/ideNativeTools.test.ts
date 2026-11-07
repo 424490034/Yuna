@@ -142,7 +142,7 @@ describe('ideNativeTools', () => {
     const entries = await buildIdeNativeToolEntries(options);
     try {
       const output = await entries.write.execute({ path: target, content: 'new' });
-      expect(String(output)).toContain('was never read');
+      expect(String(output)).toContain('read_required');
       expect(mock.calls).toHaveLength(0);
     } finally {
       await fs.rm(target, { force: true });
@@ -937,5 +937,43 @@ describe('ideNativeTools read JSON 查询', () => {
     const output = await entries.read.execute({ path: 'notes.txt?q=whatever' });
     expect(output).toBe('原文');
     expect(mock.calls[0]?.params).toEqual({ path: 'notes.txt' });
+  });
+});
+
+describe('ideNativeTools 原生检索截断提示接线', () => {
+  it('grep 总量上限（N+）追加 INCOMPLETE 提示', async () => {
+    const mock = createMockClient({
+      content: [
+        {
+          type: 'text',
+          text: 'Showing files 1-20 of 482+. Use skip=20 for the next page, or narrow paths/pattern.',
+        },
+      ],
+    });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.grep.execute({ pattern: 'import', path: 'src' });
+    expect(String(output)).toContain('match limit reached');
+    expect(String(output)).toContain('results are INCOMPLETE');
+  });
+
+  it('glob 结果数上限追加结果数提示', async () => {
+    const mock = createMockClient({
+      content: [{ type: 'text', text: '# src/\na.ts' }],
+      details: { fileCount: 200, resultLimitReached: 200, truncated: true },
+    });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.glob.execute({ pattern: '**/*.ts' });
+    expect(String(output)).toContain('result limit reached');
+    expect(String(output)).toContain('only the first 200 paths');
+  });
+
+  it('无截断标记时不追加提示', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: '# src/\na.ts' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.grep.execute({ pattern: 'import', path: 'src' });
+    expect(String(output)).not.toContain('match limit reached');
   });
 });

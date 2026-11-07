@@ -27,6 +27,8 @@ export interface GrepRenderOptions {
    * 无命中 headline 从"不存在"降格为"检索过的内容中没有"，防止模型误判。
    */
   partialCoverageNote?: string;
+  /** 是否省略正文末尾的分页提示（由调用方统一放入尾注，避免被截断切断） */
+  omitPagination?: boolean;
 }
 
 /** 路径树节点（目录子表 + 叶子分组） */
@@ -125,7 +127,7 @@ export function renderGrepSelection(selection: GrepSelection, opts: GrepRenderOp
       renderGroupMatches(group, out);
     }
   }
-  if (selection.truncated) {
+  if (selection.nextSkip < selection.totalFiles && opts.omitPagination !== true) {
     out.push(
       '',
       `Showing files 1-${selection.files.length} of ${selection.totalFiles}. Use skip=${selection.nextSkip} for the next page, or narrow paths/pattern.`,

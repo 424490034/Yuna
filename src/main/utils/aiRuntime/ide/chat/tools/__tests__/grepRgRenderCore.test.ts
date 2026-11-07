@@ -71,6 +71,33 @@ describe('renderGrepSelection', () => {
     expect(text).toContain('Use skip=20 for the next page');
   });
 
+  it('omitPagination 时截断输出不附分页提示', () => {
+    const text = renderGrepSelection(
+      sel({
+        files: [{ path: 'a.ts', count: 1, matches: [{ filePath: 'a.ts', line: 1, endLine: 1, preview: 'x', ranges: [] }] }],
+        totalFiles: 25,
+        truncated: true,
+        nextSkip: 20,
+      }),
+      { isMultiScope: true, omitPagination: true },
+    );
+    expect(text).not.toContain('Use skip=');
+    expect(text).not.toContain('Showing files');
+  });
+
+  it('仅每文件上限截断（无下一页）时不附分页提示', () => {
+    const text = renderGrepSelection(
+      sel({
+        files: [{ path: 'a.ts', count: 30, matches: [{ filePath: 'a.ts', line: 1, endLine: 1, preview: 'x', ranges: [] }] }],
+        totalFiles: 1,
+        truncated: true,
+        nextSkip: 1,
+      }),
+      { isMultiScope: true },
+    );
+    expect(text).not.toContain('Showing files');
+  });
+
   it('单文件 scope 不渲染分组头', () => {
     const text = renderGrepSelection(
       sel({

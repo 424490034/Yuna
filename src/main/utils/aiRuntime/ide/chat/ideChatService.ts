@@ -524,6 +524,21 @@ import {
   invalidateCachedFileText,
   markFileSeen,
 } from './ideReadFileCache';
+// info 文件生命周期纯核心：写守卫（read-before-write）、统一错误文本、目录分页过滤
+import {
+  evaluateWriteGuard,
+  formatFileToolError,
+  paginateDirEntries,
+  type ListDirEntry,
+} from './fileLifecycleCore';
+// info 文件生命周期可执行工具层：删除/移动/复制/建目录（审批/快照/触碰经 deps 注入）
+import {
+  executeCopyPath,
+  executeCreateDirectory,
+  executeDeletePath,
+  executeMovePath,
+  type FileLifecycleToolDeps,
+} from './fileLifecycleTools';
 // info transient 流错误就地恢复纯核：断流时未回结果工具调用以合成结果配对后重建流续跑
 // info（只读调用恢复期直执行取真实结果；写类保持合成中断结果防重复副作用）
 import {
@@ -693,6 +708,7 @@ import { filterPathsByExcludePatterns } from './tools/searchPathFilterCore';
 import { filterNativeToolEntries, resolveAiRetrievalScope } from './tools/aiRetrievalScopeCore';
 import { selectGrepMatches } from './tools/grepRgSelectCore';
 import { renderGrepSelection } from './tools/grepRgRenderCore';
+import { buildGrepNotes } from './tools/grepToolNotesCore';
 import { isLineInRanges, splitPathSelector, type LineRange } from './tools/grepSelectorCore';
 import {
   isPathAllowedRead,
@@ -743,7 +759,6 @@ import {
 // info 非压缩重试纯核：流停续跑预算（文本保留半截续跑 / 仅思考安全丢弃重试）
 import {
   canContinueStreamStall,
-  classifyStreamStallKind,
   createStreamStallBudget,
   recordStreamStallContinue,
   TEXT_STREAM_STALL_MAX,
@@ -1122,6 +1137,12 @@ import {
   isMalformedFunctionCallError,
   MALFORMED_FUNCTION_CALL_MAX_RETRIES,
 } from './chatContinuationCore';
+// info max_tokens 截断续写单轮判据（无可见文本/工具调用时停止，防思考空转烧 token）
+import {
+  classifyMaxTokensRoundKind,
+  hasActionableMaxTokensBasis,
+  resolveMaxTokensStopReason,
+} from './maxTokensContinuationCore';
 // info 平台（OpenClaw）账户解析：账户缓存 + 纯函数解析（桥接/已迁移/无本地凭证条目）
 import {
   ensureOpenClawAccountCacheFresh,
@@ -4935,6 +4956,9 @@ export function resolveToolGateDecision(
     arguments: {
       ...(typeof args.command === 'string' ? { command: args.command } : {}),
       ...(typeof rawPath === 'string' ? { path: rawPath } : {}),
+      // info move/copy 携带源/目标，权限规则可按字段级匹配生命周期工具
+      ...(typeof args.from === 'string' ? { from: args.from } : {}),
+      ...(typeof args.to === 'string' ? { to: args.to } : {}),
     },
   };
   // info 生效规则：优先实时读取器（审批卡「始终允许」写入后当轮即生效），失败回落轮次快照
@@ -4990,10 +5014,27 @@ export function resolveToolGateDecision(
     }
     return { action: 'ask', reason: '用户未批准此次终端会话操作。' };
   }
-  if (toolName === 'write_file' || toolName === 'edit_file') {
+  if (
+    toolName === 'write_file' ||
+    toolName === 'edit_file' ||
+    toolName === 'delete_path' ||
+    toolName === 'move_path' ||
+    toolName === 'copy_path' ||
+    toolName === 'create_directory'
+  ) {
+    // info 写类目标路径抽取：单路径工具取 path；move/copy 优先取目标 to，回落源 from
+    const targetPath =
+      typeof args.path === 'string'
+        ? args.path
+        : typeof args.to === 'string'
+          ? args.to
+          : typeof args.from === 'string'
+            ? args.from
+            : undefined;
     // info 写类闸门纳入三档（与 run_command 一致）：always 不审阅 / ask_every_time 恒审 / rules 按开关
-    return shouldGateWriteTool(interaction.safety)
-      ? { action: 'ask', reason: '用户未批准此次文件写入。' }
+    // info 携带目标路径供受限目录守卫按写目标升级判定
+    return shouldGateWriteTool(interaction.safety, targetPath)
+      ? { action: 'ask', reason: '用户未批准此次文件变更。' }
       : { action: 'pass' };
   }
   if (isWallpaperWriteToolName(toolName)) {
@@ -5854,9 +5895,19 @@ export async function buildIdeToolSet(
             .string()
             .optional()
             .describe('Workspace-relative directory path, e.g. "src/components"; defaults to the workspace root'),
+          limit: z.number().int().positive().max(1000).optional(),
+          offset: z.number().int().nonnegative().optional(),
+          ignore: z.array(z.string()).optional(),
+          includeHidden: z.boolean().optional(),
         }),
       })),
-      execute: async (input: { relPath?: string }): Promise<string> => {
+      execute: async (input: {
+        relPath?: string;
+        limit?: number;
+        offset?: number;
+        ignore?: string[];
+        includeHidden?: boolean;
+      }): Promise<string> => {
         const normalized = (input.relPath ?? '').replace(/\\/g, '/').replace(/^\/+/, '');
         const abs = path.resolve(workspaceRoot, normalized);
         // info 只读白名单：与 read_file 同源判定（工作区根内或本轮激活的 skill/command 资源根内）
@@ -5877,22 +5928,33 @@ export async function buildIdeToolSet(
           }
           return `error: failed to list directory (${normalized || '.'}): ${err instanceof Error ? err.message : String(err)}`;
         }
-        // info 目录优先 + 大小写不敏感字典序（executeListDir 排序语义）
-        const sorted = entries
-          .filter((e) => e.name !== '.' && e.name !== '..')
-          .sort((a, b) => {
-            if (a.isDirectory() !== b.isDirectory()) {
-              return a.isDirectory() ? -1 : 1;
-            }
-            return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
-          });
-        if (sorted.length === 0) {
+        // info 映射为纯核心条目类型（不传 size，避免逐条 stat 的额外 IO）
+        const mapped: ListDirEntry[] = entries.map((e) => ({
+          name: e.name,
+          kind: e.isDirectory() ? ('directory' as const) : ('file' as const),
+        }));
+        // info 排序/隐藏过滤/ignore 通配/分页统一由纯核心 paginateDirEntries 处理
+        const page = paginateDirEntries(mapped, {
+          limit: input.limit,
+          offset: input.offset,
+          ignore: input.ignore,
+          includeHidden: input.includeHidden,
+        });
+        if (page.total === 0) {
           return '(empty directory)';
         }
-        const lines = sorted.map((e) =>
-          e.isDirectory() ? `[dir]  ${e.name}/` : `[file] ${e.name}`,
+        // info 首行分页元信息；truncated 时附 nextOffset 供模型续拉
+        const header =
+          `total=${page.total} returned=${page.returned} offset=${input.offset ?? 0}` +
+          (page.truncated ? ` nextOffset=${page.nextOffset}` : '');
+        const lines = page.entries.map((e) =>
+          e.kind === 'directory' ? `[dir]  ${e.name}/` : `[file] ${e.name}`,
         );
-        return lines.join('\n');
+        // info truncated 时末尾追加续拉提示
+        const tail = page.truncated
+          ? `\n(truncated; call list_dir with offset=${page.nextOffset} to continue)`
+          : '';
+        return [header, ...lines].join('\n') + tail;
       },
     });
     // info 图片查看工具：工作区图片读为 file-data 多模态回注（只读工具）
@@ -6346,33 +6408,30 @@ export async function buildIdeToolSet(
         const oversizedCoverageNote =
           oversizedTargets.length > 0 ? oversizedTargets.join(', ') : undefined;
         const selection = selectGrepMatches({ matches, isMultiScope, skip: input.skip });
+        // info 分页提示统一进入尾注，避免被正文字节截断切断
         const rendered = renderGrepSelection(selection, {
           isMultiScope,
           ...(oversizedCoverageNote ? { partialCoverageNote: oversizedCoverageNote } : {}),
+          omitPagination: true,
         });
-        // info 超时显式声明（结果不完整非不存在，防误判已看全）
-        const timeoutNote = timedOut
-          ? `\n(scan timed out after ${Math.round(GREP_RG_TIMEOUT_MS / 1000)}s — results are INCOMPLETE, not proof of absence; narrow paths/pattern)`
-          : finalizeTimedOut
-            ? `\n(result delivery timed out after ${Math.round(GREP_RG_FINALIZE_TIMEOUT_MS / 1000)}s — results are INCOMPLETE, not proof of absence)`
-            : '';
-        // info 文件数上限命中：结果不完整需显式声明（防误判已看全）
-        const filesCapNote = rootStats.some((s) => s.filesCapped)
-          ? `\n(scan stopped after ${GREP_RG_MAX_FILES_SCANNED} files — results are INCOMPLETE; narrow paths)`
-          : '';
-        const oversizedNote =
-          oversizedTargets.length > 0 && matches.length > 0
-            ? `\n(Searched only the first ${Math.floor(GREP_RG_MAX_FILE_BYTES / (1024 * 1024))}MB of large files: ${oversizedTargets.join(', ')})`
-            : '';
-        // info 部分位置条目不存在：附「已跳过」提示（部分缺失不报错，仅提示不中断）
-        const missingNote =
-          resolvedInput.missing.length > 0
-            ? `\n(Skipped missing paths: ${resolvedInput.missing.join(', ')})`
-            : '';
-        // info 结果输出预算：超 20K 字符按 head 截断并附统一元数据提示（引导收窄/分页）
-        const combined = `${rendered}${oversizedNote}${missingNote}${filesCapNote}${timeoutNote}`;
-        const clipped = truncateToolOutput(combined, GREP_RG_OUTPUT_MAX_CHARS, 'head');
-        return clipped ? `${clipped.body}\n${clipped.notice}` : combined;
+        // info 尾注统一组装：超大文件/缺失路径/文件数上限/命中额度/每文件上限/超时/分页
+        const notes = buildGrepNotes({
+          rootStats,
+          timedOut,
+          finalizeTimedOut,
+          timeoutMs: GREP_RG_TIMEOUT_MS,
+          finalizeTimeoutMs: GREP_RG_FINALIZE_TIMEOUT_MS,
+          maxFilesScanned: GREP_RG_MAX_FILES_SCANNED,
+          isMultiScope,
+          selection,
+          hasMatches: matches.length > 0,
+          ...(oversizedTargets.length > 0 ? { oversizedTargets } : {}),
+          ...(resolvedInput.missing.length > 0 ? { missingPaths: resolvedInput.missing } : {}),
+        });
+        // info 正文按尾注长度预留预算，尾注本身始终保留（不被截断吞掉）
+        const bodyBudget = Math.max(0, GREP_RG_OUTPUT_MAX_CHARS - notes.length);
+        const clipped = truncateToolOutput(rendered, bodyBudget, 'head');
+        return clipped ? `${clipped.body}\n${clipped.notice}${notes}` : `${rendered}${notes}`;
       },
     });
     // info 语义检索工具：描述「行为/概念」→ 候选文件 + 可直接 read 的行区间。
@@ -8748,6 +8807,19 @@ export async function buildIdeToolSet(
           if (!inMainRoot && !isInsideAnyRoot(abs, writableExtraRoots)) {
             return `error: path is outside the workspace (${normalized})`;
           }
+          // info read-before-write 守卫：新建文件放行；既有文件必须已读当前版本（在审批门前先拦截）
+          const preWriteStat = await fs.stat(abs).catch(() => null);
+          const guard = evaluateWriteGuard({
+            targetExists: preWriteStat !== null && preWriteStat.isFile(),
+            seenCurrentVersion:
+              preWriteStat !== null && preWriteStat.isFile()
+                ? hasSeenCurrentVersion(abs, preWriteStat)
+                : false,
+            isNewFile: preWriteStat === null,
+          });
+          if (!guard.ok) {
+            return formatFileToolError(guard);
+          }
           // info 写入审批门：权限规则（deny/ask/allow）→ confirmWrites 开关两级判定
           if (interaction) {
             const gate = resolveToolGateDecision(interaction, 'write_file', {
@@ -8787,8 +8859,8 @@ export async function buildIdeToolSet(
           }
           // info 目标为目录显式拒绝（Not a file）：EISDIR 会被下方 readFile 吞成
           // info 「新建文件」分支，若延后检查会先产生垃圾快照且报错为底层 rename 失败无指引性
-          const targetStat = await fs.stat(abs).catch(() => null);
-          if (targetStat && !targetStat.isFile()) {
+          // info（复用守卫阶段已取得的 preWriteStat，避免重复 stat）
+          if (preWriteStat && !preWriteStat.isFile()) {
             return `error: Not a file: ${normalized}`;
           }
           // info 写入前快照登记（首写为准；失败不阻塞写入但记录告警）；参考根写入不走审阅快照
@@ -9222,6 +9294,109 @@ export async function buildIdeToolSet(
             `ok: edited ${normalized} at line ${firstLine} (${occurrences} occurrence${occurrences > 1 ? 's' : ''} replaced)${strategySuffix}\n[${normalized}#${nextTag}]${editNotices ? `\n${editNotices}` : ''}`,
           );
         },
+      });
+      // info 文件生命周期审批回调：按动作映射工具名，走规则引擎 + 审批卡两级判定（write_file 同款结构）
+      const approveLifecycleAction = async (
+        action: 'delete' | 'move' | 'copy' | 'mkdir',
+        absPath: string,
+        _detail?: string,
+      ): Promise<boolean> => {
+        if (!interaction) return true;
+        const toolName =
+          action === 'delete' ? 'delete_path'
+          : action === 'move' ? 'move_path'
+          : action === 'copy' ? 'copy_path'
+          : 'create_directory';
+        const gate = resolveToolGateDecision(interaction, toolName, { path: absPath });
+        if (gate.action !== 'ask') return gate.action === 'pass';
+        const approved =
+          consumeGateResumeApproval(interaction) ??
+          (await waitToolApproval({
+            threadId: interaction.threadId,
+            signal: interaction.signal,
+            emit: (req) =>
+              pushIdeChatEvent(interaction.yunaWinId, {
+                type: 'tool_approval_request',
+                threadId: interaction.threadId,
+                ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                ...req,
+              }),
+            toolName,
+            path: absPath,
+            ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+            decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+          }));
+        if (!approved) interaction.notifyUserRejection?.();
+        return approved;
+      };
+      // info 生命周期工具依赖集：工作区根/额外可写根/计划保护根 + 审批/快照/触碰回调
+      const lifecycleDeps: FileLifecycleToolDeps = {
+        workspaceRoot,
+        ...(writableExtraRoots ? { writableExtraRoots } : {}),
+        ...(planGuardRoots ? { planGuardRoots } : {}),
+        approve: approveLifecycleAction,
+        registerSnapshot: async (relPath) => {
+          const reg = await registerSnapshotBeforeWrite(threadId, relPath, workspaceRoot);
+          if (!reg.ok) aiLogger.warn(`[ide-agent] 快照登记失败: ${relPath}, ${reg.error}`);
+        },
+        onFileTouch: (relPath) => onFileTouch?.(relPath),
+      };
+      // info 删除工具：删除文件/目录（非空目录需 recursive:true），走写类审批门
+      set['delete_path'] = aiTool({
+        ...toolDefs.get('delete_path', () => ({
+          description:
+            'Delete a file or directory in the workspace. Non-empty directories require recursive:true. ' +
+            'Use workspace-relative paths; destructive actions require approval.',
+          inputSchema: z.object({
+            path: z.string().min(1).describe('File or directory path'),
+            recursive: z.boolean().optional().describe('Required for non-empty directories'),
+          }),
+        })),
+        execute: async (input: { path: string; recursive?: boolean }): Promise<string> =>
+          executeDeletePath(input, lifecycleDeps),
+      });
+      // info 移动工具：工作区内移动/重命名（目标冲突需 overwrite:true），走写类审批门
+      set['move_path'] = aiTool({
+        ...toolDefs.get('move_path', () => ({
+          description:
+            'Move or rename a file/directory inside the workspace. Refuses existing target unless overwrite:true.',
+          inputSchema: z.object({
+            from: z.string().min(1).describe('Source path'),
+            to: z.string().min(1).describe('Destination path'),
+            overwrite: z.boolean().optional().describe('Allow replacing an existing destination'),
+          }),
+        })),
+        execute: async (input: { from: string; to: string; overwrite?: boolean }): Promise<string> =>
+          executeMovePath(input, lifecycleDeps),
+      });
+      // info 复制工具：工作区内复制（目录默认递归），走写类审批门
+      set['copy_path'] = aiTool({
+        ...toolDefs.get('copy_path', () => ({
+          description:
+            'Copy a file/directory inside the workspace. Directory copies are recursive by default.',
+          inputSchema: z.object({
+            from: z.string().min(1).describe('Source path'),
+            to: z.string().min(1).describe('Destination path'),
+            overwrite: z.boolean().optional().describe('Allow replacing an existing destination'),
+            recursive: z.boolean().optional().describe('Recursive directory copy (default true)'),
+          }),
+        })),
+        execute: async (
+          input: { from: string; to: string; overwrite?: boolean; recursive?: boolean },
+        ): Promise<string> => executeCopyPath(input, lifecycleDeps),
+      });
+      // info 建目录工具：递归创建（幂等），走写类审批门
+      set['create_directory'] = aiTool({
+        ...toolDefs.get('create_directory', () => ({
+          description:
+            'Create a directory (recursive by default). Existing directories are idempotent.',
+          inputSchema: z.object({
+            path: z.string().min(1).describe('Directory path'),
+            recursive: z.boolean().optional().describe('Create missing parents (default true)'),
+          }),
+        })),
+        execute: async (input: { path: string; recursive?: boolean }): Promise<string> =>
+          executeCreateDirectory(input, lifecycleDeps),
       });
     }
     // info 用户输入门：模型可主动向用户发起结构化提问（挂起等待渲染层 respond）
@@ -18034,6 +18209,8 @@ export async function runIdeChatTurn(
     let malformedContinueRound = 0;
     // info 当前流起始时刻的已产出文本长度（断流时据此切出「本步半截文本」，避免与历史重复）
     let currentStreamStartTextLen = 0;
+    // info 上一轮是否发生工具调用（max_tokens 续写判据：无可见文本且无工具调用时停止续写）
+    let lastRoundHadToolCalls = false;
     timeoutManager.start();
     let events = adaptChatStream(
       streamResult,
@@ -18141,6 +18318,8 @@ export async function runIdeChatTurn(
           break;
         }
         case 'tool-call': {
+          // info 本轮已发生工具调用：max_tokens 截断后仍有推进依据
+          lastRoundHadToolCalls = true;
           // info 工具轮 span：按 toolCallId 登记，结果/错误到达时闭合
           if (evt.toolCallId) {
             const toolRoundStage = latency?.stage('turn.toolRound', {
@@ -19048,6 +19227,8 @@ export async function runIdeChatTurn(
     // info 续写已投喂游标：只把「上一轮续写之后新增的产出」追加进请求，
     // info 否则每轮都把累计正文整段重投，模型复读同一内容（与已落库轮次拼接时重复）
     let continuationSentChars = 0;
+    // info 上一轮是否产出可见文本（max_tokens 续写判据：无可见文本且无工具调用时停止续写）
+    let lastRoundHadVisibleText = textAcc.text.length > currentStreamStartTextLen;
     // info 不完整输出恢复预算：连续无产出恢复上限 3，出现可执行产出即清零
     const incompleteRecovery = createIncompleteRecoveryState();
     while (
@@ -19056,6 +19237,17 @@ export async function runIdeChatTurn(
       !controller.signal.aborted &&
       (await streamResult.finishReason) === 'length'
     ) {
+      // info 截断续写前提：上一轮必须有可见文本或工具调用；否则继续只会重复烧 token
+      const maxTokensStopReason = resolveMaxTokensStopReason({
+        visibleText: lastRoundHadVisibleText,
+        toolCalls: lastRoundHadToolCalls,
+      });
+      if (maxTokensStopReason !== undefined) {
+        aiLogger.warn(
+          `[ide-agent] max_tokens 续写停止（上一轮无可见产出/工具调用）: threadId=${threadId}, round=${continuationCount}, reason=${maxTokensStopReason}`,
+        );
+        break;
+      }
       // info 策略钩子 A3（continuation_decision）：续跑预算检查处派发，
       // info 合规订阅者可否决自动续跑；本仓续跑预算为轮数制，remainingMs 无时间语义记 0
       const continuationDecision = await dispatchDecision(
@@ -19075,8 +19267,11 @@ export async function runIdeChatTurn(
         { reasons: ['budget'], round: continuationCount + 1, remainingMs: 0 },
         { threadId },
       );
-      // info 流停类型：已渲染非空白文本判为 text（保留半截续跑）；仅思考/空白判为 thinking（安全丢弃）
-      const stallKind = classifyStreamStallKind(textAcc.text.trim().length > 0, false);
+      // info 流停类型按「上一轮」产出判定：有可见文本/工具调用才保留续写，避免累计文本误判
+      const stallKind = classifyMaxTokensRoundKind({
+        visibleText: lastRoundHadVisibleText,
+        toolCalls: lastRoundHadToolCalls,
+      });
       if (!canContinueStreamStall(streamStallBudget, stallKind)) {
         aiLogger.warn(
           `[ide-agent] 流停续跑预算耗尽: threadId=${threadId}, kind=${stallKind}`,
@@ -19139,6 +19334,8 @@ export async function runIdeChatTurn(
       );
       // info 流重建点重装首包看门狗（截断续写轮同样是新的「等待首事件」窗口）
       timeoutManager.rearmFirstChunk();
+      // info 本轮续写是否发生工具调用（下一轮 max_tokens 续写判据）
+      let roundHadToolCalls = false;
       for await (const evt of contEvents) {
         timeoutManager.onChunk();
         // info 续写轮事件处理：文本/思考透传（结构与主循环一致，但不涉审批门）；
@@ -19151,6 +19348,7 @@ export async function runIdeChatTurn(
           continue;
         }
         if (evt.type === 'tool-call') {
+          roundHadToolCalls = true;
           timeoutManager.pause();
           turnBuilder.pushTool(
             evt.toolCallId ?? randomUUID(),
@@ -19230,11 +19428,15 @@ export async function runIdeChatTurn(
           return;
         }
       }
-      // info 本轮续写产出新文本即视为可执行产出：清零连续无产出恢复计数；
-      // info 连续无产出达上限时由循环条件阻断（防 Provider 空转续写烧钱）
+      // info 记录本轮续写产出，供下一轮 max_tokens 续写判据与无产出恢复预算使用
+      lastRoundHadVisibleText = textAcc.text.length > textLengthBeforeRound;
+      lastRoundHadToolCalls = roundHadToolCalls;
       recordIncompleteRecovery(
         incompleteRecovery,
-        textAcc.text.length > textLengthBeforeRound,
+        hasActionableMaxTokensBasis({
+          visibleText: lastRoundHadVisibleText,
+          toolCalls: lastRoundHadToolCalls,
+        }),
       );
     }
 
