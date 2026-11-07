@@ -99,6 +99,17 @@ export function readWindowRootEntry(yunaWinId: string): WindowRootEntry | undefi
   return windowRootsByYunaWinId.get(yunaWinId);
 }
 
+/** 列出所有已登记窗口根（仅含非空 root；用于已登记工作区枚举） */
+export function listRegisteredWindowRoots(): Array<{ yunaWinId: string; root: string }> {
+  const result: Array<{ yunaWinId: string; root: string }> = [];
+  for (const [yunaWinId, entry] of windowRootsByYunaWinId) {
+    if (entry.root) {
+      result.push({ yunaWinId, root: entry.root });
+    }
+  }
+  return result;
+}
+
 /**
  * 读取调用方窗口条目：
  * 有窗口身份但未登记按显式空条目返回（空工作区，不回落全局快照）；

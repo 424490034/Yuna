@@ -60,6 +60,13 @@ export class FeishuAdapter extends ChannelAdapter {
 
     if (parts.length === 0) return null;
 
+    const chatKind =
+      message.chat_type === 'p2p'
+        ? 'direct'
+        : message.chat_type === 'group' || message.chat_type === 'topic'
+          ? 'group'
+          : 'unknown';
+
     return {
       channelType: 'feishu',
       externalChatId: (message.chat_id as string) || '',
@@ -69,6 +76,7 @@ export class FeishuAdapter extends ChannelAdapter {
       parts,
       receivedAt: Date.now(),
       rawMetadata: event,
+      chatKind,
     };
   }
 

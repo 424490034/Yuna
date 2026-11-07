@@ -493,6 +493,8 @@ export enum StoreStorageKey {
   ChannelConfigsStore = 'CHANNEL_CONFIGS_STORE',
   // info 渠道线程绑定存储
   ChannelThreadBindingStore = 'CHANNEL_THREAD_BINDING_STORE',
+  // info 渠道工作区编排任务存储
+  ChannelOrchestrationTaskStore = 'CHANNEL_ORCHESTRATION_TASK_STORE',
   // info API 网关 Key 存储
   GatewayApiKeysStore = 'GATEWAY_API_KEYS_STORE',
   // info 网关自动生成 API Key 存储（明文，供中间件与 CLI env 同源校验）

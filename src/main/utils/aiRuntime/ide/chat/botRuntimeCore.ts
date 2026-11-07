@@ -41,6 +41,16 @@ export type BotRuntimeProfile = {
   agentId: string;
   /** 由 Agent 权限档位映射出的渠道无头门策略（无 Agent 绑定时为 null） */
   policy: BotChannelPolicy | null;
+  /** 是否允许私聊工作区编排（群聊始终不生效） */
+  orchestrationEnabled: boolean;
+  /** 控制室工作区根（空串表示使用 userData 沙箱） */
+  supervisorWorkspaceRoot: string;
+  /** 单次派发默认等待秒数（0 表示立即返回） */
+  orchestrationWaitSeconds: number;
+  /** 编排任务最长执行毫秒数 */
+  orchestrationTaskTimeoutMs: number;
+  /** 渠道 owner 用户 id 列表（编排白名单） */
+  ownerIds: string[];
 };
 
 /** 默认档案（无 bot_meta 时的安全缺省） */
@@ -55,7 +65,31 @@ export function createEmptyBotRuntimeProfile(): BotRuntimeProfile {
     model: '',
     agentId: '',
     policy: null,
+    orchestrationEnabled: true,
+    supervisorWorkspaceRoot: '',
+    orchestrationWaitSeconds: 30,
+    orchestrationTaskTimeoutMs: 30 * 60 * 1000,
+    ownerIds: [],
   };
+}
+
+/** 读取有限数字并裁剪到区间；非法值返回 fallback */
+function readClampedNumber(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const num =
+    typeof value === 'number' && Number.isFinite(value)
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+        ? Number(value)
+        : Number.NaN;
+  if (!Number.isFinite(num)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, Math.floor(num)));
 }
 
 /** 宽松对象读取 */
@@ -183,6 +217,21 @@ export function resolveBotRuntimeProfile(
     agentPermissionMode === undefined
       ? null
       : mapAgentPermissionToChannelPolicy(agentPermissionMode);
+  profile.orchestrationEnabled = meta.orchestrationEnabled !== false;
+  profile.supervisorWorkspaceRoot = str(meta.supervisorWorkspaceRoot) ?? '';
+  profile.orchestrationWaitSeconds = readClampedNumber(
+    meta.orchestrationWaitSeconds,
+    30,
+    0,
+    300,
+  );
+  profile.orchestrationTaskTimeoutMs = readClampedNumber(
+    meta.orchestrationTaskTimeoutMs,
+    30 * 60 * 1000,
+    60 * 1000,
+    24 * 60 * 60 * 1000,
+  );
+  profile.ownerIds = strList(meta.ownerIds);
 
   return profile;
 }
@@ -251,4 +300,37 @@ export function buildBotWorkspacePromptFragment(
   }
   const lines = roots.map((root) => `- ${root}`).join('\n');
   return ['## 工作目录', '', '你只能在以下目录范围内读写文件：', '', lines].join('\n');
+}
+
+/**
+ * 判断当前用户是否可使用私聊工作区编排。
+ * 编排要求显式 owner 或用户白名单；两者都为空时关闭，避免开放私聊直接操作工作区。
+ */
+export function isOrchestrationUserAllowed(
+  profile: BotRuntimeProfile,
+  externalUserId: string | undefined,
+): boolean {
+  if (!profile.orchestrationEnabled) {
+    return false;
+  }
+  const userId = (externalUserId ?? '').trim();
+  if (!userId) {
+    return false;
+  }
+  if (profile.ownerIds.includes(userId)) {
+    return true;
+  }
+  return profile.allowedUserIds.length > 0 && profile.allowedUserIds.includes(userId);
+}
+
+/** 生成私聊工作区编排提示词片段 */
+export function buildBotOrchestrationPromptFragment(): string {
+  return [
+    '## 私聊工作区编排',
+    '',
+    '你可以在当前私聊中使用工作区编排工具：workspace_list、thread_list、thread_read、thread_create、thread_send、task_status、task_cancel。',
+    '你自己只在自己的控制室工作区读写文件；目标工作区通过目标会话推进，不直接跨工作区读写文件。',
+    '多个候选线程时先列出候选让用户选择；没有候选时才新建线程。',
+    '群聊与频道不可使用这些工具。',
+  ].join('\n');
 }

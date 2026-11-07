@@ -871,6 +871,65 @@ function BotEditorModal(props: BotEditorModalProps) {
 					<section className="ref-settings-bot-section">
 						<div className="ref-settings-bots-section-head">
 							<div>
+								<div className="ref-settings-bots-section-kicker">{t('settings.bots.section.orchestration.kicker')}</div>
+								<h5 className="ref-settings-bots-section-title">{t('settings.bots.section.orchestration.title')}</h5>
+							</div>
+							<p className="ref-settings-bots-section-copy">{t('settings.bots.section.orchestration.copy')}</p>
+						</div>
+						<div className="ref-settings-bot-grid">
+							<label className="ref-settings-field">
+								<span>{t('settings.bots.field.orchestrationEnabled')}</span>
+								<div className="ref-settings-bot-segment">
+									<button
+										type="button"
+										className={`ref-settings-bot-segment-btn ${draft.orchestrationEnabled !== false ? 'is-active' : ''}`}
+										onClick={() => patchDraft({ orchestrationEnabled: true })}
+									>
+										{t('settings.bots.switch.on')}
+									</button>
+									<button
+										type="button"
+										className={`ref-settings-bot-segment-btn ${draft.orchestrationEnabled === false ? 'is-active' : ''}`}
+										onClick={() => patchDraft({ orchestrationEnabled: false })}
+									>
+										{t('settings.bots.switch.off')}
+									</button>
+								</div>
+								<p className="ref-settings-field-hint">{t('settings.bots.hint.orchestrationEnabled')}</p>
+							</label>
+							<label className="ref-settings-field">
+								<span>{t('settings.bots.field.supervisorWorkspace')}</span>
+								<input
+									value={draft.supervisorWorkspaceRoot ?? ''}
+									onChange={(event) => patchDraft({ supervisorWorkspaceRoot: event.target.value })}
+									placeholder={t('settings.bots.placeholder.supervisorWorkspace')}
+								/>
+								<p className="ref-settings-field-hint">{t('settings.bots.hint.supervisorWorkspace')}</p>
+							</label>
+							<label className="ref-settings-field">
+								<span>{t('settings.bots.field.orchestrationWait')}</span>
+								<input
+									type="number"
+									min={0}
+									max={300}
+									value={draft.orchestrationWaitSeconds ?? 30}
+									onChange={(event) =>
+										patchDraft({
+											orchestrationWaitSeconds: Math.max(
+												0,
+												Math.min(300, Number(event.target.value) || 0),
+											),
+										})
+									}
+								/>
+								<p className="ref-settings-field-hint">{t('settings.bots.hint.orchestrationWait')}</p>
+							</label>
+						</div>
+					</section>
+
+					<section className="ref-settings-bot-section">
+						<div className="ref-settings-bots-section-head">
+							<div>
 								<div className="ref-settings-bots-section-kicker">{platformLabel(draft.platform, t)}</div>
 								<h5 className="ref-settings-bots-section-title">{t('settings.bots.section.connection.title')}</h5>
 							</div>

@@ -244,5 +244,6 @@ export function parseInboundToMessage(
     senderName: frame.sender?.card || frame.sender?.nickname || undefined,
     parts,
     receivedAt: Date.now(),
+    chatKind: isGroup ? 'group' : 'direct',
   };
 }

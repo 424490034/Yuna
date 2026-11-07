@@ -118,6 +118,14 @@ export class TelegramAdapter extends ChannelAdapter {
 
     if (parts.length === 0) return null;
 
+    const chatType = String(chat.type);
+    const chatKind =
+      chatType === 'private'
+        ? 'direct'
+        : chatType === 'channel'
+          ? 'channel'
+          : 'group';
+
     return {
       channelType: 'telegram',
       externalChatId: String(chat.id),
@@ -126,6 +134,8 @@ export class TelegramAdapter extends ChannelAdapter {
       senderName: 'from' in message ? message.from.first_name : undefined,
       parts,
       receivedAt: Date.now(),
+      chatKind,
+      rawMetadata: { chat },
     };
   }
 

@@ -73,6 +73,13 @@ describe('channelThreadCore chatKind', () => {
     expect(resolveChannelThreadChatKind('onebot', 'group:67890')).toBe('group');
     expect(resolveChannelThreadChatKind('onebot', 'private:12345')).toBe('direct');
   });
+
+  it('QQ 前缀区分 c2c/group/channel/dm', () => {
+    expect(resolveChannelThreadChatKind('qq', 'c2c:user-1')).toBe('direct');
+    expect(resolveChannelThreadChatKind('qq', 'dm:guild-1')).toBe('direct');
+    expect(resolveChannelThreadChatKind('qq', 'group:group-1')).toBe('group');
+    expect(resolveChannelThreadChatKind('qq', 'channel:channel-1')).toBe('channel');
+  });
 });
 
 describe('channelThreadCore workspace', () => {
@@ -109,6 +116,39 @@ describe('channelThreadCore workspace', () => {
   it('工作区身份键与 folder 前缀同源', () => {
     expect(channelWorkspaceIdentityOf('D:/Work/Demo/')).toBe(
       'folder:d:/work/demo',
+    );
+  });
+
+  it('私聊未配置工作区时使用账号级控制室', () => {
+    const root = resolveChannelWorkspaceRoot({
+      userDataDir: 'C:/userData',
+      bindingKey: 'qq:bot-1:c2c:user-1',
+      channelType: 'qq',
+      accountId: 'bot-1',
+      chatKind: 'direct',
+    });
+    expect(root).toBe(
+      path.join('C:/userData', 'yuna-channel-workspaces', 'qq_bot-1', 'supervisor'),
+    );
+  });
+
+  it('群聊使用独立群沙箱且忽略默认工作区', () => {
+    const root = resolveChannelWorkspaceRoot({
+      defaultWorkspaceRoot: 'D:/work/main',
+      userDataDir: 'C:/userData',
+      bindingKey: 'qq:bot-1:group:g-1',
+      channelType: 'qq',
+      accountId: 'bot-1',
+      chatKind: 'group',
+    });
+    expect(root).toBe(
+      path.join(
+        'C:/userData',
+        'yuna-channel-workspaces',
+        'qq_bot-1',
+        'group',
+        'qq_bot-1_group_g-1',
+      ),
     );
   });
 });

@@ -152,6 +152,16 @@ export function botToChannelConfig(raw: unknown): Record<string, unknown> | null
     workspaceRoots: Array.isArray(src.workspaceRoots) ? src.workspaceRoots : [],
     model: str(src.defaultModelId),
     agentId: str(src.agentId),
+    orchestrationEnabled: src.orchestrationEnabled !== false,
+    supervisorWorkspaceRoot: str(src.supervisorWorkspaceRoot),
+    orchestrationWaitSeconds:
+      typeof src.orchestrationWaitSeconds === 'number'
+        ? src.orchestrationWaitSeconds
+        : undefined,
+    orchestrationTaskTimeoutMs:
+      typeof src.orchestrationTaskTimeoutMs === 'number'
+        ? src.orchestrationTaskTimeoutMs
+        : undefined,
   };
   if (platform === 'feishu') {
     // info 飞书 OAuth 字段透传（user_access_token 续签链路依赖）

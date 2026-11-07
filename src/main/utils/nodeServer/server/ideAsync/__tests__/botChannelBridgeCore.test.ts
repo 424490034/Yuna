@@ -113,6 +113,25 @@ describe('botToChannelConfig 字段映射', () => {
     expect(meta.allowed_user_ids).toEqual(['u-1', 'u-2']);
   });
 
+  it('工作区编排配置写入 bot_meta', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-orch',
+      platform: 'qq',
+      qq: { appId: 'a', clientSecret: 's' },
+      orchestrationEnabled: false,
+      supervisorWorkspaceRoot: 'D:/control',
+      orchestrationWaitSeconds: 15,
+      orchestrationTaskTimeoutMs: 60000,
+    });
+    const meta = JSON.parse(
+      String((cfg?.custom as Record<string, string>)?.bot_meta ?? '{}'),
+    );
+    expect(meta.orchestrationEnabled).toBe(false);
+    expect(meta.supervisorWorkspaceRoot).toBe('D:/control');
+    expect(meta.orchestrationWaitSeconds).toBe(15);
+    expect(meta.orchestrationTaskTimeoutMs).toBe(60000);
+  });
+
   it('非法 platform 返回 null', () => {
     expect(botToChannelConfig({ id: 'b', platform: 'dingtalk' })).toBeNull();
     expect(botToChannelConfig({ id: 'b' })).toBeNull();
