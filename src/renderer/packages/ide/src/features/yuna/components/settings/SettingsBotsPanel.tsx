@@ -251,8 +251,8 @@ function patchQqAccess(
 		qq: {
 			...(item.qq ?? {}),
 			access: {
-				c2c: kind === 'c2c' ? mode : (item.qq?.access?.c2c ?? 'allowlist'),
-				group: kind === 'group' ? mode : (item.qq?.access?.group ?? 'allowlist'),
+				c2c: kind === 'c2c' ? mode : (item.qq?.access?.c2c ?? 'open'),
+				group: kind === 'group' ? mode : (item.qq?.access?.group ?? 'open'),
 			},
 		},
 	};
@@ -280,11 +280,11 @@ function ensurePlatformShape(item: BotIntegrationConfig, platform: BotPlatform):
 					ownerIds: item.qq.ownerIds ?? [],
 					adminIds: item.qq.adminIds ?? [],
 					access: {
-						c2c: item.qq.access?.c2c ?? 'allowlist',
-						group: item.qq.access?.group ?? 'allowlist',
+						c2c: item.qq.access?.c2c ?? 'open',
+						group: item.qq.access?.group ?? 'open',
 					},
 			  }
-			: { allowedChatIds: [], access: { c2c: 'allowlist', group: 'allowlist' } },
+			: { allowedChatIds: [], access: { c2c: 'open', group: 'open' } },
 		wechat: item.wechat
 			? { ...item.wechat, allowedChatIds: item.wechat.allowedChatIds ?? [] }
 			: { allowedChatIds: [] },
@@ -1030,7 +1030,7 @@ function BotEditorModal(props: BotEditorModalProps) {
 									<label className="ref-settings-field">
 										<span>{t('settings.bots.qq.access.c2c.label')}</span>
 										<VoidSelect
-											value={draft.qq?.access?.c2c ?? 'allowlist'}
+											value={draft.qq?.access?.c2c ?? 'open'}
 											onChange={(next) =>
 												onChangeDraft(patchQqAccess(draft, 'c2c', next as QqAccessMode))
 											}
@@ -1044,7 +1044,7 @@ function BotEditorModal(props: BotEditorModalProps) {
 									<label className="ref-settings-field">
 										<span>{t('settings.bots.qq.access.group.label')}</span>
 										<VoidSelect
-											value={draft.qq?.access?.group ?? 'allowlist'}
+											value={draft.qq?.access?.group ?? 'open'}
 											onChange={(next) =>
 												onChangeDraft(patchQqAccess(draft, 'group', next as QqAccessMode))
 											}

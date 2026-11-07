@@ -40,6 +40,30 @@ function buildHeat(row: Record<string, unknown>, target: Record<string, unknown>
   return parts.join(' · ');
 }
 
+/** 读取问题 id（card_id/url 精确保留，兼容 target.id 数字形态） */
+function resolveQuestionId(
+  row: Record<string, unknown>,
+  target: Record<string, unknown>,
+): string {
+  const cardId = readStr(row.card_id);
+  if (/^Q_\d+$/.test(cardId)) {
+    return cardId.slice(2);
+  }
+  const targetUrl = readStr(target.url);
+  const urlMatched = targetUrl.match(/\/questions\/(\d+)/);
+  if (urlMatched) {
+    return urlMatched[1];
+  }
+  const rawId = target.id;
+  if (typeof rawId === 'string') {
+    return rawId.trim();
+  }
+  if (typeof rawId === 'number' && Number.isFinite(rawId)) {
+    return String(rawId);
+  }
+  return '';
+}
+
 /** 映射单条热榜数据 */
 function mapItem(raw: unknown): HotListItem | null {
   const row = asRecord(raw);
@@ -48,7 +72,7 @@ function mapItem(raw: unknown): HotListItem | null {
     return null;
   }
   const title = stripHtmlTags(readStr(target.title));
-  const id = readStr(target.id);
+  const id = resolveQuestionId(row, target);
   if (!title || !id) {
     return null;
   }

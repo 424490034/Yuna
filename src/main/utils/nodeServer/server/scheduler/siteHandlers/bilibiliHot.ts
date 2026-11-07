@@ -2,9 +2,10 @@
  * bilibiliHot — B 站排行榜速览适配器
  *
  * 仅消费免登录排行榜字段（标题/UP/播放量/简介）；
- * 排行榜接口对 Referer 敏感，先裸请求头、失败再带站点头重试。
+ * 排行榜接口对 Referer 与设备态敏感：裸头 → 站点头 → buvid3 兜底逐级重试。
  */
 
+import { randomUUID } from 'node:crypto';
 import type { HotListItem, SiteFetchResult } from '../schedulerTypes';
 import {
   HOT_LIST_USER_AGENT,
@@ -27,6 +28,12 @@ const BILI_RANK_URL =
 const BILI_HEADERS: Record<string, string> = {
   referer: 'https://www.bilibili.com/',
   origin: 'https://www.bilibili.com',
+};
+
+/** B 站风控兜底请求头（无 cookie 时接口可能返回 -352） */
+const BILI_COOKIE_HEADERS: Record<string, string> = {
+  ...BILI_HEADERS,
+  cookie: `buvid3=${randomUUID().toUpperCase()}infoc`,
 };
 
 /** 播放量人类可读格式 */
@@ -77,7 +84,7 @@ async function fetchRanking(
   fetchImpl: FetchLike | undefined,
   timeoutMs: number | undefined,
 ): Promise<unknown> {
-  const attempts = [{}, BILI_HEADERS];
+  const attempts = [{}, BILI_HEADERS, BILI_COOKIE_HEADERS];
   let lastError: unknown = new Error('B站接口无可用响应');
   for (const extra of attempts) {
     try {

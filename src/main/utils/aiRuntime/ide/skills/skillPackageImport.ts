@@ -153,8 +153,9 @@ export async function inspectSkillPackage(
     const skillDirs = findAllSkillDirs(extractedRoot);
     const skills: SkillPackageEntry[] = [];
     for (const skillDir of skillDirs) {
-      const relPath = path.relative(extractedRoot, skillDir).replace(/\\/g, '/');
-      const entry = parseSkillEntry(skillDir, relPath || path.basename(skillDir));
+      // info 根目录即单技能时相对路径为空，统一归一为 '.'，保证检查与安装寻址一致
+      const relPath = path.relative(extractedRoot, skillDir).replace(/\\/g, '/') || '.';
+      const entry = parseSkillEntry(skillDir, relPath);
       if (entry) skills.push(entry);
     }
     // dedupe by slug keeping first
@@ -226,7 +227,8 @@ export async function installSkillPackage(req: InstallRequest): Promise<InstallR
       const skillDirs = findAllSkillDirs(extractedRoot);
       let sourceDir: string | null = null;
       for (const sd of skillDirs) {
-        const rel = path.relative(extractedRoot, sd).replace(/\\/g, '/');
+        // info 根目录单技能同样归一为 '.'，保证安装时能找到源目录
+        const rel = path.relative(extractedRoot, sd).replace(/\\/g, '/') || '.';
         if (rel === sel.relPath || path.basename(sd) === sel.slug) {
           sourceDir = sd;
           break;

@@ -202,9 +202,13 @@ export async function botChannelStatus(payload: Record<string, unknown>): Promis
       const id = typeof item.id === 'string' ? item.id : '';
       const platform = typeof item.platform === 'string' ? item.platform : '';
       const key = `${platform}:${id}`;
-      const online = accounts.some(
-        (a) => a.channelType === platform && a.accountId === id && a.status === 'connected',
-      );
+      // info 适配器条目是运行态的直接来源；账号快照仅作兼容兜底，避免新面板渠道未进旧内存配置时误判离线
+      const entry = registryMod.channelAdapterRegistry.getAdapterEntry(key);
+      const online =
+        Boolean(entry) ||
+        accounts.some(
+          (a) => a.channelType === platform && a.accountId === id && a.status === 'connected',
+        );
       // info 错误摘要：最近一条 error 级日志
       let errorSummary: string | undefined;
       try {
@@ -221,11 +225,7 @@ export async function botChannelStatus(payload: Record<string, unknown>): Promis
       const configured = configs.has(key);
       let state: 'running' | 'stopped' | 'error' = 'stopped';
       // info OneBot 以协议端实连为准：注册表有条目不等于协议端在线
-      const entry =
-        platform === 'onebot'
-          ? registryMod.channelAdapterRegistry.getAdapterEntry(key)
-          : undefined;
-      if (entry) {
+      if (platform === 'onebot' && entry) {
         try {
           const health = await entry.adapter.healthCheck();
           if (health.healthy) {
