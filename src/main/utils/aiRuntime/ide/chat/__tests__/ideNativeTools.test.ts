@@ -317,6 +317,59 @@ describe('ideNativeTools', () => {
     expect(mock.calls[0].cwd).toBe(options.workspaceRoot);
   });
 
+  it('bash 能力开关：pty/后台/服务关闭时显式拒绝且不进入 worker', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'out' }] });
+    const { options } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      ptyEnabled: false,
+      backgroundEnabled: false,
+      // info serviceEnabled 缺省视为关闭（与设置默认 false 一致）
+    });
+    const entries = await buildIdeNativeToolEntries(options);
+    // PTY 关闭
+    const ptyOut = await entries.bash.execute({ command: 'ls', pty: true });
+    expect(String(ptyOut)).toContain('agent.ptyChannelEnabled');
+    // 后台命令关闭
+    const asyncOut = await entries.bash.execute({ command: 'ls', async: true });
+    expect(String(asyncOut)).toContain('agent.backgroundCommandEnabled');
+    // 持久服务关闭
+    const serviceOut = await entries.bash.execute({ command: 'serve', name: 'api' });
+    expect(String(serviceOut)).toContain('agent.serviceChannelEnabled');
+    expect(mock.calls).toHaveLength(0);
+  });
+
+  it('bash 服务开关开启时 service 参数透传', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'out' }] });
+    const { options } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      serviceEnabled: true,
+    });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.bash.execute({ command: 'serve', name: 'api' });
+    expect(output).toBe('out');
+    expect(mock.calls[0].params).toEqual({ command: 'serve', name: 'api' });
+  });
+
+  it('bash CRITICAL 危险命令：规则放行也降级审批，拒绝时不进入 worker', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'out' }] });
+    const resolveGate = jest.fn(() => ({ action: 'pass' as const }));
+    const waitApproval = jest.fn(async () => false);
+    const { options } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      resolveGate,
+      waitApproval,
+    });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.bash.execute({ command: 'rm -rf /' });
+    // info 规则 pass 被降级为 ask，进入审批等待
+    expect(waitApproval).toHaveBeenCalledTimes(1);
+    expect(String(output)).toContain('危险命令');
+    expect(mock.calls).toHaveLength(0);
+  });
+
   /** debug 执行类 action：两级判定（规则 ask → 等待审批；拒绝不进 worker），载荷含调试摘要 */
   it('debug 执行类 action 审批门：拒绝时不进入 worker，载荷含调试摘要', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'launched' }] });

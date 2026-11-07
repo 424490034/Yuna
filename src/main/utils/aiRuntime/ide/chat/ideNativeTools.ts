@@ -36,6 +36,7 @@ import {
 import { evaluateWriteGuard, formatFileToolError } from './fileLifecycleCore';
 import { ReadLoopTracker } from './readLoopGuardCore';
 import { isSpeculativeReadScopeActive } from './speculativeReadScope';
+import { detectCriticalShellCommand } from './commandCriticalGuard';
 // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等协议路由；读分流装配 urlSession 后恒可用，写/edit 随开关激活）
 import {
 	executeInternalUrlRead,
@@ -159,6 +160,12 @@ export interface IdeNativeToolOptions {
   client?: IdeToolWorkerClient;
   /** 本轮活跃模型名（IDE describe 分档：edit hashline/replace 变体按模型产出） */
   model?: string;
+  /** PTY 通道开关（native bash pty；显式 false 时拒绝） */
+  ptyEnabled?: boolean;
+  /** 后台命令开关（native bash async；显式 false 时拒绝） */
+  backgroundEnabled?: boolean;
+  /** 持久服务开关（native bash name/ready；未显式开启时拒绝） */
+  serviceEnabled?: boolean;
   /** 可写额外根（多根工作区参考项目根，referencesEditable 放行语义） */
   writableExtraRoots?: string[];
   /** 只读额外根（skill/command 资源根） */
@@ -366,6 +373,27 @@ function buildIdeNativeTool(
       // info params/rawPath 可重绑定：edit 的 file-backed URL 目标解析为真实路径后重写走原管道
       let params = rawParams;
       let rawPath = extractPathCandidate(params);
+      // info native bash 能力开关：与 run_command 同源设置，关闭时显式拒绝（不静默忽略）
+      if (proxyTool.name === 'bash') {
+        const bashParams = params as {
+          pty?: unknown;
+          async?: unknown;
+          name?: unknown;
+          ready?: unknown;
+        };
+        if (bashParams.pty === true && options.ptyEnabled === false) {
+          return 'error: pty 通道能力未启用（设置项 agent.ptyChannelEnabled 已关闭）。';
+        }
+        if (bashParams.async === true && options.backgroundEnabled === false) {
+          return 'error: 后台化命令能力未启用（设置项 agent.backgroundCommandEnabled 已关闭）。';
+        }
+        if (
+          (bashParams.name !== undefined || bashParams.ready !== undefined) &&
+          options.serviceEnabled !== true
+        ) {
+          return 'error: 持久服务通道能力未启用（设置项 agent.serviceChannelEnabled 已关闭）。';
+        }
+      }
       // info read 的 JSON 查询形态：必须在剥离视觉问法参数前本地求值，
       // info 否则 `?q=` 会被当成图片问法剥掉后读回整份文件
       if (
@@ -623,14 +651,20 @@ function buildIdeNativeTool(
           path: relPath,
           ...(command !== undefined ? { command } : {}),
         });
+        // info CRITICAL 危险命令命中强制提权审批：权限规则放行也降级 ask，由用户在审批卡兜底
+        const criticalReason = command !== undefined ? detectCriticalShellCommand(command) : null;
+        const effectiveGate =
+          criticalReason && gate.action === 'pass'
+            ? { action: 'ask' as const, reason: `危险命令（${criticalReason}）需要用户确认` }
+            : gate;
         // info 文件目标审批详情分流：目录目标附一层清单（目录授权将放行什么），文件目标不附（路径展示已足够）
         const approvalFolderDetail =
           command === undefined && abs !== undefined
             ? await describeApprovalFolderTargetDetail(abs)
             : undefined;
         const approved =
-          gate.action !== 'ask'
-            ? gate.action === 'pass'
+          effectiveGate.action !== 'ask'
+            ? effectiveGate.action === 'pass'
             : (options.consumeResume?.(options.interaction as IdeInteractionContext) ??
               (await options.waitApproval({
                 threadId: options.interaction.threadId ?? options.threadId ?? '',
@@ -647,7 +681,7 @@ function buildIdeNativeTool(
                   : {}),
               })));
         if (!approved) {
-          return `error: ${gate.reason ?? '用户未批准此次文件写入。'}`;
+          return `error: ${effectiveGate.reason ?? '用户未批准此次文件写入。'}`;
         }
       }
       // info debug（DAP）按 action 分级审批门（与写类门同款两级判定）：

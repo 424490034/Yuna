@@ -12332,9 +12332,10 @@ export async function buildIdeToolSet(
   // info nativeOptions 提升到块外：xd 挂载计划在五件套注入后计算，届时回填 urlSession（execute 闭包按引用晚绑定）
   let nativeOptions: IdeNativeToolOptions | null = null;
   if (workspaceRoot) {
-    // info 搜索设置：关闭时以原生 grep/glob 为准；开启时保留项目实现以继承 IDE 搜索设置
+    // info 搜索方案设置：未启用 IDE 检索时回退内置 grep/glob；执行能力开关与 run_command 同源
     const useIdeSearchSettings =
       readSearchSettingsFromPreferences().aiUseIdeSearchSettings === true;
+    const nativeExecCapabilities = readExecChannelCapabilities();
     nativeOptions = {
       workspaceRoot: path.resolve(workspaceRoot),
       threadId,
@@ -12359,6 +12360,10 @@ export async function buildIdeToolSet(
       // info 本轮活跃模型：IDE describe 据此产出 edit 分档描述/参数 schema（DeepSeek 等族自动回落 replace）
       // info 渲染层 modelId 为条目 id，须换裸请求模型名（IDE classifyModel 仅识别裸名）
       model: resolveOmpTierModelName(threadModelId, resolveIdeModelRuntimeConfig),
+      // info native bash 与 run_command 同源执行能力开关（后台/PTY/持久服务）
+      ptyEnabled: nativeExecCapabilities.ptyEnabled,
+      backgroundEnabled: nativeExecCapabilities.backgroundEnabled,
+      serviceEnabled: nativeExecCapabilities.serviceEnabled,
       // info URL 写审批回调：设备写门按 policyKey（xd://<device>）走既有审批卡链
       // info （与 run_command 命令通道 URL 文件系统共用同一 fail-closed 工厂）
       requestUrlApproval: createUrlWriteApprovalFn(interaction),
