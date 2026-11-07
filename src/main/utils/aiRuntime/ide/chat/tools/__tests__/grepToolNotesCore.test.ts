@@ -32,6 +32,7 @@ function mkSelection(files: GrepFileGroup[], partial: Partial<GrepSelection> = {
     truncated: false,
     nextSkip: files.length,
     interleavedMatches: files.flatMap((f) => f.matches),
+    skipOverflow: false,
     ...partial,
   };
 }

@@ -4,7 +4,7 @@
 // info 安全边界：任一边界校验不通过时既不终止进程也不删除目录，避免误杀用户浏览器与误删用户数据目录
 // info 尽力而为：探测失败静默降级返回 0，不阻断业务流程
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -16,8 +16,15 @@ const execFileAsync = promisify(execFile);
 /** 受管 Chromium 的临时 profile 目录名前缀 */
 const MANAGED_PROFILE_MARKER = 'omp-chrome-profile-';
 
-/** 受管 Chromium 可执行文件名（去掉 .exe 后比较，大小写不敏感） */
-const MANAGED_BROWSER_EXECUTABLE_NAMES = new Set(['chrome', 'msedge']);
+/** 受管 Chromium 可执行文件名（去扩展名后比较，大小写不敏感；覆盖 macOS 全名与开源构建命名） */
+const MANAGED_BROWSER_EXECUTABLE_NAMES = new Set([
+  'chrome',
+  'chromium',
+  'chromium-browser',
+  'google chrome',
+  'msedge',
+  'microsoft edge',
+]);
 
 /** 浏览器进程信息 */
 export interface BrowserProcessInfo {
@@ -43,6 +50,10 @@ export interface OrphanReaperDependencies {
   removeDir: (dirPath: string) => void;
   /** 系统临时目录（边界校验基准） */
   tmpRoot: string;
+  /** 目标平台（注入替身便于单测 POSIX 分支；缺省取当前进程平台） */
+  platform: NodeJS.Platform;
+  /** 执行 ps 命令并返回 stdout（仅 POSIX 枚举使用） */
+  runPs: (args: string[]) => Promise<string>;
 }
 
 /** 判定进程是否存活 */
@@ -76,11 +87,16 @@ async function killProcessTree(pid: number): Promise<void> {
   }
 }
 
-/** 列出浏览器进程（Windows 走 CIM 查询，其他平台返回空表） */
-async function listBrowserProcesses(): Promise<BrowserProcessInfo[]> {
-  if (process.platform !== 'win32') {
-    return [];
+/** 按平台分发进程枚举：Windows 走 CIM 查询，POSIX 走 ps 宽输出加 comm 补齐 */
+async function listBrowserProcesses(deps: OrphanReaperDependencies): Promise<BrowserProcessInfo[]> {
+  if (deps.platform === 'win32') {
+    return listWindowsBrowserProcesses();
   }
+  return listPosixBrowserProcesses(deps);
+}
+
+/** 列出 Windows 浏览器进程（CIM 查询） */
+async function listWindowsBrowserProcesses(): Promise<BrowserProcessInfo[]> {
   try {
     const { stdout } = await execFileAsync(
       'powershell.exe',
@@ -108,6 +124,89 @@ async function listBrowserProcesses(): Promise<BrowserProcessInfo[]> {
     // info 探测失败不阻断启动（回收为尽力而为）
     return [];
   }
+}
+
+/** 执行 ps 命令并返回 stdout（默认实现：忽略 stderr，非零退出按失败处理） */
+function runDefaultPs(args: string[]): Promise<string> {
+  return new Promise<string>((resolvePromise, rejectPromise) => {
+    const child: ChildProcess = spawn('ps', args, { stdio: ['ignore', 'pipe', 'ignore'] });
+    /** stdout 分块累积 */
+    let stdout = '';
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8');
+    });
+    child.on('error', rejectPromise);
+    child.on('close', (code) => {
+      if (code === 0) {
+        resolvePromise(stdout);
+      } else {
+        rejectPromise(new Error(`ps 退出码 ${code ?? '未知'}`));
+      }
+    });
+  });
+}
+
+/** 列出 POSIX 浏览器进程（ps 宽输出提供 pid/ppid 与完整命令行，comm 查询补齐含空格镜像路径） */
+async function listPosixBrowserProcesses(deps: OrphanReaperDependencies): Promise<BrowserProcessInfo[]> {
+  try {
+    const [wideText, commText] = await Promise.all([
+      deps.runPs(['-eo', 'pid=,ppid=,comm=,args=']),
+      deps.runPs(['-eo', 'pid=,ppid=,comm=']),
+    ]);
+    /** pid → 含空格完整镜像路径（comm 查询提供） */
+    const commByPid = parsePosixCommList(commText);
+    return parsePosixProcessList(wideText)
+      .map((item) => ({ ...item, executablePath: commByPid.get(item.pid) ?? item.executablePath }))
+      .filter((item) => isManagedBrowserExecutable(item.executablePath));
+  } catch {
+    // info 探测失败不阻断业务流程（回收为尽力而为）
+    return [];
+  }
+}
+
+/**
+ * 解析 ps 宽输出（pid=,ppid=,comm=,args=）为进程信息列表。
+ * info 列间以空白分隔，镜像列取首个空白前 token，其后整体作为完整命令行（与 Windows 命令行含 argv0 的形状一致）；
+ * 表头行、空行与缺列的僵尸行直接忽略。
+ */
+export function parsePosixProcessList(text: string): BrowserProcessInfo[] {
+  const result: BrowserProcessInfo[] = [];
+  for (const line of text.split('\n')) {
+    /** 去除行首缩进后的剩余文本 */
+    const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+    if (!match) {
+      continue;
+    }
+    /** 镜像列与其后命令行的分隔点（首个空白） */
+    const rest = match[3];
+    const splitAt = rest.search(/\s/);
+    if (splitAt < 0) {
+      continue;
+    }
+    result.push({
+      pid: Number(match[1]),
+      parentPid: Number(match[2]),
+      executablePath: rest.slice(0, splitAt),
+      commandLine: rest.trim(),
+    });
+  }
+  return result;
+}
+
+/**
+ * 解析 ps comm 查询输出（pid=,ppid=,comm=）为 pid → 镜像路径映射。
+ * info comm 为末列，取词直至行尾，从而保留含空格的完整镜像路径。
+ */
+export function parsePosixCommList(text: string): Map<number, string> {
+  const result = new Map<number, string>();
+  for (const line of text.split('\n')) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+    if (!match) {
+      continue;
+    }
+    result.set(Number(match[1]), match[3]);
+  }
+  return result;
 }
 
 /** 从命令行提取 --user-data-dir 参数值（兼容引号包裹与含空格路径） */
@@ -161,9 +260,10 @@ function isManagedBrowserExecutable(executablePath: string): boolean {
 }
 
 /** 创建默认依赖（基于系统探测的实现） */
-function createDefaultDependencies(): OrphanReaperDependencies {
+function createDefaultDependencyBase(): Omit<OrphanReaperDependencies, 'listProcesses'> {
   return {
-    listProcesses: listBrowserProcesses,
+    platform: process.platform,
+    runPs: runDefaultPs,
     isProcessAlive,
     killProcessTree,
     removeDir: (dirPath: string) => {
@@ -182,10 +282,17 @@ export async function reapOrphanBrowsers(
   overrides?: Partial<OrphanReaperDependencies>,
 ): Promise<number> {
   const deps: OrphanReaperDependencies = {
-    ...createDefaultDependencies(),
+    ...createDefaultDependencyBase(),
+    listProcesses: async () => [],
     ...overrides,
+    platform: overrides?.platform ?? process.platform,
+    runPs: overrides?.runPs ?? runDefaultPs,
     tmpRoot: overrides?.tmpRoot ?? resolve(tmpdir()),
   };
+  // info 默认枚举按平台分发且需读取最终依赖集合，装配完成后回填绑定
+  if (!overrides?.listProcesses) {
+    deps.listProcesses = () => listBrowserProcesses(deps);
+  }
   /** 系统上枚举到的浏览器进程 */
   let processes: BrowserProcessInfo[] = [];
   try {

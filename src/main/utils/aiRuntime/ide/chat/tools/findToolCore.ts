@@ -59,14 +59,14 @@ export const FIND_WEAK_SCORE = 0.4;
 /** 展示的命中文件数上限（收敛输出，避免退化成内容倾倒） */
 export const FIND_HITS_SHOWN = 12;
 
-/** 默认返回命中文件数（工具入参未指定时，保持既有展示上限） */
-export const FIND_MAX_RESULTS_DEFAULT = FIND_HITS_SHOWN;
+/** 默认返回命中文件数（与工具描述一致：default 20，最大 50） */
+export const FIND_MAX_RESULTS_DEFAULT = 20;
 
 /** 返回命中文件数硬上限 */
 export const FIND_MAX_RESULTS_CAP = 50;
 
 /** 归一返回命中数：非有限/非正数回退默认值，超过硬上限截断 */
-function normalizeFindMaxResults(value: number | undefined): number {
+export function normalizeFindMaxResults(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
     return FIND_MAX_RESULTS_DEFAULT;
   }

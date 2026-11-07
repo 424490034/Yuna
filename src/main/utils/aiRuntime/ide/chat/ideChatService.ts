@@ -645,6 +645,9 @@ import {
   escapeSummaryBoundaryTags,
   planBudgetTrimPersist,
   resolveModelContextWindow,
+  SHAKE_MIN_SAVINGS_TOKENS,
+  SHAKE_PROTECT_RECENT_TOKENS,
+  shakeHistoryForModelSend,
   SUMMARY_HANDOFF_FORMAT_GUIDE,
   SUMMARY_HANDOFF_UPDATE_GUIDE,
   wrapConversationForSummary,
@@ -722,6 +725,10 @@ import {
   GREP_TYPE_EXTENSIONS,
   GLOB_MAX_RESULTS,
   GLOB_STAT_WINDOW,
+  GlobEnumerationTimeoutError,
+  GLOB_TIMEOUT_MS,
+  globTimeoutNotice,
+  raceGlobEnumeration,
 } from './workspaceToolsCore';
 import {
   readTextFileSyncWithMetadata,
@@ -2924,6 +2931,26 @@ export async function compactHistoryForModelSend(
       items: afterBudget.items,
       level: 'budget',
       budgetTrimPlan,
+    };
+  }
+  // info 本地优先：预算裁剪仍超限时先做机械丢弃（可恢复工具结果文本 -> 占位），
+  // info 达标则跳过原生/本地摘要 LLM；避免每次压缩都等待摘要模型，且保留消息结构
+  const shaken = shakeHistoryForModelSend(history, {
+    protectTokens: SHAKE_PROTECT_RECENT_TOKENS,
+    minSavingsTokens: SHAKE_MIN_SAVINGS_TOKENS,
+  });
+  if (
+    !force &&
+    shaken.changed &&
+    estimateHistoryTokensAnchored(shaken.items, nonMessagePrefixTokens, tokenContext) <= tokenLimit
+  ) {
+    aiLogger.info(
+      `[ide-agent] 本地机械压缩达标: trimmed=${shaken.trimmedResultCount}, freed=${shaken.freedTokens} tokens`,
+    );
+    return {
+      items: shaken.items,
+      level: 'budget',
+      nonMessagePrefixTokens,
     };
   }
   // info 原生压缩优先：能力门控通过且具备凭据时先试原生；失败记录后回退本地摘要
@@ -6066,7 +6093,24 @@ export async function buildIdeToolSet(
         // info 无上限全量枚举：候选不截断，命中数按全量统计——
         // info 枚举阶段截断会让大仓库后字母序目录（含根级 package.json）整树漏出候选集误报不存在
         // info 多根工作区：参考项目根以「根绝对路径 + / + 相对」形态并入候选集，按根分组
-        const candidateGroups = await collectMultiRootCandidateGroups(workspaceRoot, referenceRoots);
+        // info 枚举墙钟预算起点（超时提示展示实际耗时）
+        const globStartMs = Date.now();
+        // info 枚举带 5s 墙钟超时：超时降级为 INCOMPLETE 提示，绝不输出确定性"不存在"
+        let globEnumerationTimedOut = false;
+        let candidateGroups: Awaited<ReturnType<typeof collectMultiRootCandidateGroups>>;
+        try {
+          candidateGroups = await raceGlobEnumeration(
+            () => collectMultiRootCandidateGroups(workspaceRoot, referenceRoots),
+            { timeoutMs: GLOB_TIMEOUT_MS },
+          );
+        } catch (error) {
+          if (!(error instanceof GlobEnumerationTimeoutError)) {
+            throw error;
+          }
+          // info 非超时错误原样抛出；超时记录标记，无命中分支改给 INCOMPLETE 提示
+          globEnumerationTimedOut = true;
+          candidateGroups = [];
+        }
         // info 可选子目录限定：模式拼接子目录前缀（与 语义一致，相对搜索根匹配）
         // info 规范化：去 './' 前缀；绝对路径且位于工作区内时转为相对（越界拒绝）
         let scopeDir = (input.path ?? '').trim().replace(/\\/g, '/');
@@ -6122,6 +6166,10 @@ export async function buildIdeToolSet(
         const sortedHits = sortPathsByMtimeDesc(hitsWithMtime);
         const hits = sortedHits.slice(0, GLOB_MAX_RESULTS);
         if (hits.length === 0) {
+          // info 枚举超时：无命中可能只是没枚举完，输出 INCOMPLETE 提示而非确定性结论
+          if (globEnumerationTimedOut) {
+            return globTimeoutNotice(GLOB_TIMEOUT_MS, Date.now() - globStartMs);
+          }
           // info 字面路径无命中：按模糊路径打分给出最接近的候选（通配模式不产建议）
           const suggestions = suggestPathsForLiteralPattern(
             candidateGroups.flat(),
@@ -17349,6 +17397,8 @@ export async function runIdeChatTurn(
     let midTurnDeadEnd = false;
     // info 轮内真压缩是否已执行（每轮只摘要一次，避免反复摘要同一段）
     let midTurnSummarized = false;
+    // info 轮内压缩无进展熔断：压缩收益不足时阻止本轮后续 step 重复调用摘要模型
+    let midTurnSummaryNoProgress = false;
     // info 本步请求 token 估算（prepareStep 写入，onStepFinish 读取做 usage 校准）
     let lastStepPromptEstimate = 0;
     // info 最近完成的 usage 回执（onStepFinish 写入、下一 prepareStep 读；step 1 前无锚回退纯估算）
@@ -17731,6 +17781,7 @@ export async function runIdeChatTurn(
         // info 分档判定带锚（最近请求回执优先于本地估算；无锚传 undefined 保持既有纯估算路径 bit-identical）
         if (
           !midTurnSummarized &&
+          !midTurnSummaryNoProgress &&
           resolveCompactBand(stepUsedTokens, stepTokenLimit, lastStepUsageReceipt?.inputTokens) ===
             'summary'
         ) {
@@ -17811,7 +17862,6 @@ export async function runIdeChatTurn(
               compactedSegment.lastSummary ||
               compactedSegment.items.map((item) => item.content).join('\n\n');
             if (segmentSummary) {
-              midTurnSummarized = true;
               // info 记录轮内压缩完成时刻：供触发链小窗冷却护栏判定
               lastCompactionAtMs = Date.now();
               aiLogger.info(
@@ -17821,6 +17871,7 @@ export async function runIdeChatTurn(
               const removedSegment = withSteer
                 .slice(selection.startIndex, selection.endIndex + 1)
                 .map(projectStepEstimateItem);
+              const tokensBeforeCompaction = stepUsedTokens;
               withSteer.splice(
                 selection.startIndex,
                 selection.endIndex - selection.startIndex + 1,
@@ -17850,6 +17901,21 @@ export async function runIdeChatTurn(
                 context: tokenContext,
               });
               lastStepPromptEstimate = stepUsedTokens;
+              // info 收益门槛：压缩后至少释放 5%（且不少于 1 token）才算有效，
+              // info 否则本轮不再重复摘要，避免同一份历史反复触发 LLM 压缩
+              const gainedTokens = tokensBeforeCompaction - stepUsedTokens;
+              const minGainTokens = Math.max(1, Math.floor(tokensBeforeCompaction * 0.05));
+              if (gainedTokens >= minGainTokens) {
+                midTurnSummarized = true;
+              } else {
+                midTurnSummaryNoProgress = true;
+                aiLogger.warn(
+                  `[ide-agent] 轮内压缩收益不足，跳过本轮后续压缩: threadId=${threadId}, before=${tokensBeforeCompaction}, after=${stepUsedTokens}`,
+                );
+              }
+            } else {
+              // info 无摘要产物时同样熔断，避免每步重复请求注定失败的摘要
+              midTurnSummaryNoProgress = true;
             }
           }
         }

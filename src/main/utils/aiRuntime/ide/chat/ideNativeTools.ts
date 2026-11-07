@@ -70,8 +70,14 @@ import {
 	renderJsonQueryRead,
 	resolveJsonReadRequest,
 } from './tools/jsonReadIntegration';
-// info 可内联图片扩展名判定（read 图片目标识别）
-import { isViewableImageExtension } from './viewImageCore';
+// info 可内联图片扩展名判定 + 共享图片结果整形（read 图片目标识别与 file-data 产出复用）
+import {
+	buildImageOversizeTextFallback,
+	buildImageToolResultContent,
+	IMAGE_OVERSIZE_TEXT_MARKER,
+	isViewableImageExtension,
+	VIEW_IMAGE_MAX_BYTES,
+} from './viewImageCore';
 // info bash 写操作 forge 缓存失效（gh 写命令执行前 + git push 执行后按 argv 精确解析）
 import {
 	invalidateForgeCacheForBashCommand,
@@ -244,6 +250,12 @@ function ideToolResultToText(result: unknown): string {
     .map((block) => block.text ?? '')
     .filter((part) => part !== '')
     .join('\n');
+}
+
+/** 图片文件入参剥查询串（`a.png?q=x` → `a.png`；read 图片目标统一按真实路径判定） */
+function stripImagePathQuery(value: string): string {
+  const cut = value.search(/[?#]/);
+  return cut >= 0 ? value.slice(0, cut) : value;
 }
 
 /** hashline 快照头（read 输出首行 `[path#hash]`；path 被模型带成该形态时剥内层） */
@@ -632,8 +644,11 @@ function buildIdeNativeTool(
             },
           });
           if (urlResult !== null) {
-            // info URL 读命中图片目标（文本管道不可内联）：附视觉问法指引（?q= 通道说明）
+            // info URL 图片目标：超限回退文本原样透出；上限内回注 ?q= 问法指引（内容经文本管道，不内联原图）
             if (proxyTool.name === 'read' && isViewableImageExtension(rawPath)) {
+              if (urlResult.includes(IMAGE_OVERSIZE_TEXT_MARKER)) {
+                return withConflictPrefixNote(urlResult);
+              }
               return withConflictPrefixNote(`${urlResult}\n${formatImageQuestionGuidance(rawPath)}`);
             }
             return withConflictPrefixNote(urlResult);
@@ -664,6 +679,37 @@ function buildIdeNativeTool(
           !isPathAllowedRead(abs, options.workspaceRoot, options.extraReadableRoots)
         ) {
           return `error: path is outside the workspace (${toRelativePath(guardPath, options.workspaceRoot)})`;
+        }
+      }
+      // info 本地图片目标（read 命中白名单后）：探大小后走共享图片整形（file-data 回注），超限回退文本说明
+      if (proxyTool.name === 'read' && guardPath) {
+        // info 剥查询串（?q= 视觉问法形态）得到真实目标；仅本地文件路径内联（attachment/local 等文本管道走兜底指引）
+        const imageTarget = stripImagePathQuery(guardPath);
+        if (isViewableImageExtension(imageTarget) && !isNonLocalPath(imageTarget)) {
+          const imageAbs = path.isAbsolute(imageTarget)
+            ? imageTarget
+            : path.resolve(options.workspaceRoot, imageTarget);
+          try {
+            const imageStat = await fs.stat(imageAbs);
+            // info 超限回退文本（沿用图片查看工具的大小约定）：不内联、不抛错
+            if (imageStat.isFile() && imageStat.size > VIEW_IMAGE_MAX_BYTES) {
+              return withConflictPrefixNote(
+                buildImageOversizeTextFallback(
+                  toRelativePath(imageTarget, options.workspaceRoot),
+                  imageStat.size,
+                ),
+              );
+            }
+            // info 上限内读文件并共用图片查看工具的结果整形（text + file-data 单一形状）
+            const buf = await fs.readFile(imageAbs);
+            // info 结构化图片结果原样返回（文本前缀管道仅收 string，不适用于多模态 content）
+            return buildImageToolResultContent(
+              toRelativePath(imageTarget, options.workspaceRoot),
+              buf.toString('base64'),
+            );
+          } catch {
+            // info stat/read 失败走原 worker 管道（错误语义由原管道统一给出）
+          }
         }
       }
       const relPath = guardPath ? toRelativePath(guardPath, options.workspaceRoot) : '';
@@ -902,12 +948,12 @@ function buildIdeNativeTool(
           text += `\n${footer}`;
         }
       }
-      // info read 图片目标（本地路径；文本管道不可内联）：附视觉问法指引（?q= 通道说明）
+      // info 兜底：非本地图片目标（attachment://、local:// 等文本管道）仍附视觉问法指引；本地目标已在白名单后内联短路
       if (
         !resultShaped?.isError &&
         proxyTool.name === 'read' &&
         guardPath &&
-        isViewableImageExtension(guardPath)
+        isNonLocalPath(stripImagePathQuery(guardPath))
       ) {
         text += `\n${formatImageQuestionGuidance(guardPath)}`;
       }
