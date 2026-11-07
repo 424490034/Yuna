@@ -161,7 +161,7 @@ export type QqBotConfig = {
 	clientSecret?: string;
 	proxyUrl?: string;
 	allowedChatIds?: string[];
-	/** 私聊/群聊三档访问策略（缺省 allowlist，空白名单=全拒） */
+	/** 私聊/群聊三档访问策略（缺省 open，开箱即可对话；可切换白名单收紧） */
 	access?: QqAccessConfig;
 	/** 超管 ID 列表（模式 A 生效，写入 bot_meta.ownerIds） */
 	ownerIds?: string[];
@@ -230,7 +230,7 @@ export function createEmptyBotIntegration(): BotIntegrationConfig {
 		},
 		qq: {
 			allowedChatIds: [],
-			access: { c2c: 'allowlist', group: 'allowlist' },
+			access: { c2c: 'open', group: 'open' },
 		},
 		wechat: {
 			allowedChatIds: [],
