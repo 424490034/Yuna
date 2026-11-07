@@ -25,6 +25,7 @@ import type { TurnCompletionSignal } from '../../../../aiRuntime/ide/chat/contin
 interface TurnOptionsProbe {
   headlessToolGate?: (toolName: string, input: unknown) => unknown;
   systemPromptOverride?: string;
+  modelId?: string;
   history?: Array<{ role: string; content: string; modelContent?: string }>;
   onFinish?: (structuredContent: string, flattenedText: string) => void;
   onSettled?: (
@@ -134,6 +135,40 @@ describe('chat:send 无头策略', () => {
     await Promise.resolve();
 
     expect((runIdeChatTurn as jest.Mock).mock.calls.length).toBeGreaterThan(callsBefore);
+  });
+});
+
+describe('chat:send 模型继承', () => {
+  it('未显式传模型时继承线程级模型覆盖', async () => {
+    const threadId = await createThread();
+    await runChatRpcAction('threads:setModelId', [threadId, 'thread-model-a'], 'win-headless');
+    await runChatRpcAction('chat:send', [{ threadId, text: '你好' }], 'win-headless');
+    expect(lastTurnOptions().modelId).toBe('thread-model-a');
+  });
+
+  it('显式入参模型优先于线程级覆盖', async () => {
+    const threadId = await createThread();
+    await runChatRpcAction('threads:setModelId', [threadId, 'thread-model-a'], 'win-headless');
+    await runChatRpcAction(
+      'chat:send',
+      [{ threadId, text: '你好', modelId: 'explicit-model' }],
+      'win-headless',
+    );
+    expect(lastTurnOptions().modelId).toBe('explicit-model');
+  });
+
+  it('自动续跑轮继承线程级模型覆盖，不回落全局默认', async () => {
+    const threadId = await createThread();
+    await runChatRpcAction('threads:setModelId', [threadId, 'thread-model-a'], 'win-headless');
+    await runChatRpcAction('chat:send', [{ threadId, text: '你好' }], 'win-headless');
+    const options = lastTurnOptions();
+    (readAutoContinuationSettings as jest.Mock).mockReturnValue({
+      enabled: true,
+      maxRounds: 3,
+    });
+    settleCompletedTurn(options);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(lastTurnOptions().modelId).toBe('thread-model-a');
   });
 });
 

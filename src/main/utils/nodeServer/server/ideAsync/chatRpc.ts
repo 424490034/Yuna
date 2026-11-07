@@ -4805,6 +4805,9 @@ function dispatchTurn(
   if (threadRecord?.originKind === 'edgeBrowser') {
     setThreadSurfaceOrigin(threadId, 'edgeBrowser');
   }
+  // info 回合生效模型：显式入参优先，其次会话级模型覆盖；内部派发（续跑/恢复/后台结果）不带入参时不得回落全局默认
+  const effectiveTurnModelId =
+    asString(payload.modelId).trim() || threadRecord?.modelId?.trim() || undefined;
   // info 智能体身份仅 app 域生效：非 app 域剥离 agent 字段，避免 terminal/browser 激活 Agent 配置
   const agentFeatureActive = featureTurn?.featureType === 'app';
   const featureContext = featureTurn?.featureContext ? { ...featureTurn.featureContext } : undefined;
@@ -4942,7 +4945,7 @@ function dispatchTurn(
     yunaWinId,
     threadId,
     ...(latencyCollector ? { latencyCollector } : {}),
-    modelId: asString(payload.modelId) || undefined,
+    modelId: effectiveTurnModelId,
     // info 模式透传（plan/ask/debug 生效；team 已在入口分流到团队编排器；非法值回退 agent）
     mode: parseIdeComposerMode(payload.mode),
     // info 特性归属与上下文透传（信封解析结果；缺省 app 且无上下文时不注入）
@@ -5069,7 +5072,7 @@ function dispatchTurn(
           target.title = deriveAutoTitle(text);
           target.titleSource = 'auto';
           writeSnapshot(next);
-          void upgradeThreadTitleByModel(yunaWinId, threadId, text, flattenedText, asString(payload.modelId) || undefined);
+          void upgradeThreadTitleByModel(yunaWinId, threadId, text, flattenedText, effectiveTurnModelId);
         }
         // info 记录抽取基线候选（仅当抽取成功/空产出结算时推进，失败保留下轮重抽）
         if (shouldExtract) {

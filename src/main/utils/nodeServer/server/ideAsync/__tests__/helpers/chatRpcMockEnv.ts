@@ -41,6 +41,7 @@ jest.mock('../../../../../aiRuntime/ide/chat/ideChatService', () => ({
   setPendingGateSink: jest.fn(),
   resolveIdeAuxiliaryModelConfig: jest.fn(() => null),
   resolveIdeModelRuntimeConfig: jest.fn(() => null),
+  readIdeRetryFallbackSettings: jest.fn(() => ({ globalChain: [], fallbackOn: 'any' })),
   readAutoContinuationSettings: jest.fn(() => ({})),
   resetThreadLoopGuard: jest.fn(),
   deliverIrcToSubAgent: jest.fn(),
