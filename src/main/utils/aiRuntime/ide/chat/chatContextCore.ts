@@ -1758,6 +1758,155 @@ export function computeRetainStart(
   return Math.max(0, Math.min(start, history.length - 1));
 }
 
+/** 自动 shake：保护最近上下文的 token 窗口（与机械丢弃配套，避免丢掉正在工作的结果） */
+export const SHAKE_PROTECT_RECENT_TOKENS = 16_000;
+
+/** 自动 shake 的最小收益门槛（低于该值不值得改写前缀缓存） */
+export const SHAKE_MIN_SAVINGS_TOKENS = 4_000;
+
+/** 救援 shake 不保护任何最近内容：死路时允许丢弃最新超大结果 */
+export const RESCUE_SHAKE_PROTECT_TOKENS = 0;
+
+/** shake 占位文本前缀（结构化/兼容 XML 两条路径共用，便于再次识别跳过） */
+export const SHAKE_PLACEHOLDER_PREFIX = '[Stale result elided - ';
+
+/** 构造 shake 占位文本（保留原结果 token 规模，便于模型理解被丢弃的体量） */
+export function buildShakePlaceholder(tokens: number): string {
+  return `${SHAKE_PLACEHOLDER_PREFIX}~${tokens} tokens]`;
+}
+
+/** shake 结果（changed=false 时 items 保持原引用） */
+export interface ShakeHistoryResult {
+  items: CompactHistoryItem[];
+  changed: boolean;
+  trimmedResultCount: number;
+  freedTokens: number;
+}
+
+/** shake 候选工具结果是否受保护（skill/artifact 读取、计划产物不可丢弃） */
+function isShakeProtectedTool(tool: string, args?: Record<string, unknown>): boolean {
+  if (tool === 'plan_submit_draft' || tool === 'ask_plan_question') {
+    return true;
+  }
+  if (tool === 'read') {
+    const rawPath = typeof args?.path === 'string' ? args.path : '';
+    if (rawPath.startsWith('skill://') || rawPath.startsWith('artifact://')) {
+      return true;
+    }
+    if (rawPath.includes('.yuna/plans') || rawPath.includes('.yuna\\plans')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 机械丢弃工具结果文本（shake）：
+ * - 只替换正文为短占位，保留消息、工具调用 id/参数与结构化图片块；
+ * - 按 protectTokens 保护最近窗口；救援模式传 0 可丢弃最新超大结果；
+ * - 收益低于 minSavingsTokens 时原样返回，避免小收益改写前缀缓存。
+ */
+export function shakeHistoryForModelSend(
+  history: CompactHistoryItem[],
+  options: {
+    /** 保护最近 token 窗口；0 表示不保护（救援模式） */
+    protectTokens?: number;
+    /** 最小收益（token）；0 表示只要有正收益即执行 */
+    minSavingsTokens?: number;
+  } = {},
+): ShakeHistoryResult {
+  const protectTokens = Math.max(0, options.protectTokens ?? SHAKE_PROTECT_RECENT_TOKENS);
+  const minSavingsTokens = Math.max(0, options.minSavingsTokens ?? SHAKE_MIN_SAVINGS_TOKENS);
+  // info 从尾部累计保护窗口，起点之前的消息才允许丢弃；保护 0 时全部消息均可裁剪
+  let protectStart = history.length;
+  if (protectTokens > 0) {
+    let acc = 0;
+    protectStart = history.length;
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      acc += estimateHistoryTokens([history[i]]);
+      protectStart = i;
+      if (acc >= protectTokens) {
+        break;
+      }
+    }
+  }
+  let freedTokens = 0;
+  let trimmedResultCount = 0;
+  let next: CompactHistoryItem[] | null = null;
+  for (let i = 0; i < protectStart; i += 1) {
+    const item = history[i];
+    if (item.role !== 'assistant') {
+      continue;
+    }
+    const structured = parseAgentAssistantPayload(item.content);
+    let replacedContent: string | null = null;
+    if (structured) {
+      let changed = false;
+      const parts = structured.parts.map((part) => {
+        if (part.type !== 'tool' || part.resultStructured !== undefined) {
+          return part;
+        }
+        if (typeof part.result !== 'string' || part.result.length === 0) {
+          return part;
+        }
+        if (isShakeProtectedTool(part.name, part.args)) {
+          return part;
+        }
+        const tokens = estimateTextTokens(part.result);
+        const placeholder = buildShakePlaceholder(tokens);
+        const saved = tokens - estimateTextTokens(placeholder);
+        if (saved <= 0) {
+          return part;
+        }
+        changed = true;
+        freedTokens += saved;
+        trimmedResultCount += 1;
+        return { ...part, result: placeholder };
+      });
+      if (changed) {
+        replacedContent = stringifyAgentAssistantPayload({ ...structured, parts });
+      }
+    } else {
+      // info 兼容旧版 XML 工具结果：整段保留标签，只替换正文
+      const replaced = item.content.replace(
+        /<tool_result tool="([^"]*)" success="([^"]*)">([\s\S]*?)<\/tool_result>\n?/g,
+        (full, tool: string, success: string, body: string) => {
+          if (isShakeProtectedTool(tool)) {
+            return full;
+          }
+          const tokens = estimateTextTokens(body);
+          const placeholder = buildShakePlaceholder(tokens);
+          const saved = tokens - estimateTextTokens(placeholder);
+          if (saved <= 0) {
+            return full;
+          }
+          freedTokens += saved;
+          trimmedResultCount += 1;
+          return `<tool_result tool="${tool}" success="${success}">${placeholder}</tool_result>\n`;
+        },
+      );
+      if (replaced !== item.content) {
+        replacedContent = replaced;
+      }
+    }
+    if (replacedContent !== null) {
+      if (!next) {
+        next = [...history];
+      }
+      next[i] = { ...item, content: replacedContent };
+    }
+  }
+  if (freedTokens < minSavingsTokens || !next) {
+    return {
+      items: history,
+      changed: false,
+      trimmedResultCount: 0,
+      freedTokens: 0,
+    };
+  }
+  return { items: next, changed: true, trimmedResultCount, freedTokens };
+}
+
 /**
  * 三级上下文压缩（纯函数；不修改输入数组，落库原文由调用方保证不变）：
  * 0. 常规单轮工具结果预算（P1 行为保留：未压缩也裁剪超长结果正文，无变化时保持原引用）
@@ -1927,6 +2076,42 @@ export function compactHistoryForSend(
   }
   // info L2 summary：摘要文本非空时压缩区间替换为单条 user 摘要消息（保留区间原文不动）
   const summary = typeof summaryText === 'string' ? summaryText.trim() : '';
+  // info 摘要缺失（生成失败/未生成）时先做机械丢弃：普通 shake 保护最近窗口，
+  // info 仍不足则救援 shake（不保护最近窗口），避免直接走丢条 fallback 或重复调用摘要模型
+  if (!summary) {
+    const autoShake = shakeHistoryForModelSend(tightened, {
+      protectTokens: SHAKE_PROTECT_RECENT_TOKENS,
+      minSavingsTokens: SHAKE_MIN_SAVINGS_TOKENS,
+    });
+    if (autoShake.changed) {
+      tightened = autoShake.items;
+      if (!force && estimateHistoryTokensAnchored(tightened, prefixTokens) <= tokenLimit) {
+        return {
+          items: tightened,
+          level: 'budget',
+          nonMessagePrefixTokens: prefixTokens,
+          ...(keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
+          progress: evaluateCompactionProgress(tightened, tokenLimit, prefixTokens),
+        };
+      }
+    }
+    const rescueShake = shakeHistoryForModelSend(tightened, {
+      protectTokens: RESCUE_SHAKE_PROTECT_TOKENS,
+      minSavingsTokens: 0,
+    });
+    if (rescueShake.changed) {
+      tightened = rescueShake.items;
+      if (!force && estimateHistoryTokensAnchored(tightened, prefixTokens) <= tokenLimit) {
+        return {
+          items: tightened,
+          level: 'budget',
+          nonMessagePrefixTokens: prefixTokens,
+          ...(keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
+          progress: evaluateCompactionProgress(tightened, tokenLimit, prefixTokens),
+        };
+      }
+    }
+  }
   if (summary) {
     // info 回注模板附带「必须基于已有工作继续、禁止重复已有工作」两条硬约束，
     // info 否则压缩后的 agent 容易把摘要当参考资料，把已完成的工作重做一遍
