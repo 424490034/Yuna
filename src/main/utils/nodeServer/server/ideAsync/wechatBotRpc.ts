@@ -30,12 +30,18 @@ import {
 } from '../channels/wechat/wechatBotCore';
 import { renderQrPngDataUrl } from '../channels/wechat/wechatBotQr';
 import { deleteWechatAccount, listWechatAccounts, saveWechatAccount } from '../channels/wechat/wechatBotStore';
+import { resolveLocalFakeEndpoint } from '../channels/testChannelEndpoints';
 
 /** 进行中的扫码会话（按 sessionKey 索引，支持多窗口并行扫码） */
 const scanSessions = new Map<string, WechatScanSession>();
 
 /** 已完成扫码的凭据（按 sessionKey 索引，供面板取回） */
 const scanResults = new Map<string, WechatBotCredentials>();
+
+/** 解析扫码服务基址（本地模拟时指向本机 fake，生产默认官方地址） */
+function resolveWechatScanBaseUrl(): string {
+  return resolveLocalFakeEndpoint('YUNA_TEST_WECHAT_BASE_URL') ?? WECHAT_BOT_BASE_URL;
+}
 
 /** 请求二维码（POST；需上报本机已登录令牌，供服务端判定是否已绑定） */
 async function fetchQrCode(
@@ -141,13 +147,13 @@ async function runScanLoop(sessionKey: string): Promise<void> {
 
     if (transition.needRefresh) {
       // info 二维码过期或配对码失效：自动取新码并重置有效期
-      const qr = await fetchQrCode(WECHAT_BOT_BASE_URL, await localTokens());
+      const qr = await fetchQrCode(resolveWechatScanBaseUrl(), await localTokens());
       const qrDataUrl = renderQrPngDataUrl(qr.qrcode_img_content);
       session.qrcode = qr.qrcode;
       session.qrDataUrl = qrDataUrl;
       session.startedAt = Date.now();
       session.refreshCount += 1;
-      session.currentBaseUrl = WECHAT_BOT_BASE_URL;
+      session.currentBaseUrl = resolveWechatScanBaseUrl();
     }
 
     // info 等待用户输入配对数字时不空转，退避到下一轮
@@ -184,7 +190,7 @@ export async function startScan(payload: Record<string, unknown>): Promise<{
     }
 
     const sessionKey = `${integrationId || 'bot'}:${randomUUID()}`;
-    const qr = await fetchQrCode(WECHAT_BOT_BASE_URL, await localTokens());
+    const qr = await fetchQrCode(resolveWechatScanBaseUrl(), await localTokens());
     const qrDataUrl = renderQrPngDataUrl(qr.qrcode_img_content);
     if (!qrDataUrl) {
       return { ok: false, error: 'qr-render-failed', message: '二维码内容超长，无法生成' };
@@ -193,7 +199,7 @@ export async function startScan(payload: Record<string, unknown>): Promise<{
       sessionKey,
       qr,
       qrDataUrl,
-      baseUrl: WECHAT_BOT_BASE_URL,
+      baseUrl: resolveWechatScanBaseUrl(),
       now: Date.now(),
     });
     scanSessions.set(sessionKey, session);

@@ -2,6 +2,7 @@ import { Telegraf, Context } from 'telegraf';
 import { ChannelAdapter, type ChannelConfig, type ChannelHealth, type ChannelSendResult, type InboundMessage, type OutboundContent, type OutboundMessage } from '../types';
 import { TELEGRAM_CAPABILITY } from '../types';
 import { ingestAdapterMessage } from '../ChannelIngressBridge';
+import { resolveLocalFakeEndpoint } from '../testChannelEndpoints';
 
 // info Telegram Bot 适配器，继承 ChannelAdapter 抽象基类
 export class TelegramAdapter extends ChannelAdapter {
@@ -23,7 +24,12 @@ export class TelegramAdapter extends ChannelAdapter {
     if (!config.bot_token) {
       throw new Error('Telegram Bot Token is required');
     }
-    this.bot = new Telegraf(config.bot_token);
+    // info 本地模拟：仅本机 http 端点可覆盖 Bot API Root，生产默认仍为官方地址
+    const testApiRoot = resolveLocalFakeEndpoint('YUNA_TEST_TELEGRAM_API_ROOT');
+    this.bot = new Telegraf(
+      config.bot_token,
+      testApiRoot ? { telegram: { apiRoot: testApiRoot } } : undefined,
+    );
     this.pollingStopped = false;
 
     // info 注册文本消息处理器，解析后通过 emitInbound 触发基类处理器

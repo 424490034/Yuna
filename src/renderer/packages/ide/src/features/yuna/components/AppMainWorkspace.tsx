@@ -304,6 +304,7 @@ import {
   startExtHostBootstrap,
   subscribeExtHostBootStatus,
 } from '../extensions/extHostBoot';
+import { dockExtWorkbench, undockExtWorkbench } from '../extensions/extWorkbenchDockRuntime';
 import { useWizardSends } from '../hooks/useWizardSends';
 import { useMessagesScroll } from '../hooks/useMessagesScroll';
 import { useAgentPatchActions } from '../hooks/useAgentPatchActions';
@@ -1674,6 +1675,17 @@ function AppMainWorkspaceInner() {
       void startExtHostBootstrap();
     }
   }, [isEditorLayout]);
+  // 设置页打开或过渡中隐藏扩展底部状态栏，避免遮挡设置内容
+  useEffect(() => {
+    if (!isEditorLayout) {
+      return;
+    }
+    if (settingsPageOpen || settingsOpenPending) {
+      undockExtWorkbench();
+      return;
+    }
+    dockExtWorkbench();
+  }, [isEditorLayout, settingsPageOpen, settingsOpenPending]);
   // 服务就绪或失败降级后允许挂载编辑器；加载中显示占位，避免 Monaco 抢先初始化服务
   const editorInfrastructureReady =
     !isEditorLayout || extHostBootStatus === 'ready' || extHostBootStatus === 'failed';

@@ -3,6 +3,7 @@ import { aiLogger } from '../logger';
 import {
   getIdeRunningTurnSummaries,
   listSubAgentSnapshotViews,
+  type SubAgentSnapshotView,
 } from '../aiRuntime/ide/chat/ideChatService';
 import { readSnapshot } from '../nodeServer/server/ideAsync/chatRpc';
 import { readIdeUsageEvents } from '../aiRuntime/ide/chat/usageStatsService';
@@ -381,6 +382,29 @@ const readThreadTitle = (threadId: string): string => {
   }
 };
 
+/** 判断子任务是否已进入终态 */
+const isSettledSubTask = (status: SubAgentSnapshotView['status']): boolean => {
+  return status === 'completed' || status === 'failed' || status === 'stopped';
+};
+
+/** 把当前已终态子任务写入基线，避免桥接器启动时补发历史完成气泡 */
+const seedSettledSubTasks = (): void => {
+  try {
+    const agentSessions = readSnapshot().agentSessions;
+    for (const threadId of Object.keys(agentSessions)) {
+      for (const view of listSubAgentSnapshotViews(threadId)) {
+        if (isSettledSubTask(view.status)) {
+          settledSubTasks.add(view.id);
+        }
+      }
+    }
+  } catch (err) {
+    aiLogger.warn(
+      `[petIdeEventBridge] 子任务基线初始化失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+};
+
 /** 轮询一次运行态并计算事件 */
 const pollOnce = (): void => {
   try {
@@ -400,7 +424,6 @@ const pollOnce = (): void => {
     if (prevRunningIds.length === 0 && runningIds.length > 0) {
       longNotifiedThreads.clear();
       waitingNotifiedThreads.clear();
-      settledSubTasks.clear();
       workStartAt = now;
       pushEvent({
         type: 'work-start',
@@ -516,11 +539,7 @@ const pollOnce = (): void => {
       for (const threadId of Object.keys(agentSessions)) {
         const views = listSubAgentSnapshotViews(threadId);
         for (const view of views) {
-          const settled =
-            view.status === 'completed' ||
-            view.status === 'failed' ||
-            view.status === 'stopped';
-          if (!settled || settledSubTasks.has(view.id)) {
+          if (!isSettledSubTask(view.status) || settledSubTasks.has(view.id)) {
             continue;
           }
           settledSubTasks.add(view.id);
@@ -543,10 +562,7 @@ const pollOnce = (): void => {
           });
         }
       }
-      // info 终态集合防膨胀：超阈值全量重建（遗漏概率极低且代价可接受）
-      if (settledSubTasks.size > 500) {
-        settledSubTasks.clear();
-      }
+      // info 终态 id 仅占极小内存，长期保留以阻止历史任务重放；清空会导致旧气泡再次弹出
     } catch (subErr) {
       aiLogger.warn(
         `[petIdeEventBridge] 子任务轮询失败: ${subErr instanceof Error ? subErr.message : String(subErr)}`,
@@ -568,6 +584,8 @@ export function initPetIdeEventBridge(): void {
   }
   started = true;
   prevRunningIds = getIdeRunningTurnSummaries().map((t) => t.threadId);
+  // info 先把历史终态子任务写入基线，避免 IDE 刚启动就补发旧完成气泡
+  seedSettledSubTasks();
   pollTimer = setInterval(pollOnce, POLL_INTERVAL_MS);
   // info 挂载深度联动订阅（工具级/交互门/里程碑事件直推；共享 pushEvent 通道）
   initPetDeepBridge(pushEvent);

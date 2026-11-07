@@ -41,6 +41,32 @@ describe('skillPackageImport', () => {
     expect(res.skills.length).toBe(2);
   });
 
+  test('install root-level single skill using inspect relPath', async () => {
+    const pkg = path.join(tmpRoot, 'pkg-root');
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.writeFileSync(
+      path.join(pkg, 'SKILL.md'),
+      `---\nname: root-skill\ndescription: root\n---\nbody`,
+      'utf-8',
+    );
+    process.env.HOME = path.join(tmpRoot, 'user-yuna-root');
+    process.env.USERPROFILE = path.join(tmpRoot, 'user-yuna-root');
+
+    const inspected = await inspectSkillPackage('directory', pkg);
+    expect(inspected.ok).toBe(true);
+    expect(inspected.skills[0]?.relPath).toBe('.');
+
+    const installed = await installSkillPackage({
+      source: 'directory',
+      path: pkg,
+      scope: 'global',
+      skills: [{ slug: inspected.skills[0].slug, relPath: inspected.skills[0].relPath }],
+      overwrite: false,
+    });
+    expect(installed.ok).toBe(true);
+    expect(installed.installed).toContain('root-skill');
+  });
+
   test('install to global user yuna skills with conflict and overwrite', async () => {
     const pkg = path.join(tmpRoot, 'pkg3');
     makeSkillDir(pkg, 'gamma', `---\nname: Gamma\ndescription: g\n---\n`);

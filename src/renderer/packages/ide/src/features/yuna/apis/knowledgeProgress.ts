@@ -4,6 +4,9 @@ import { useRequest } from '../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../consts/request';
 import type { KnowledgeJobProgress } from './knowledgeTypes';
 
+/** 兼容旧式 `{ code, data }` 响应信封 */
+type ProgressEnvelope<T> = { code: number; data: T };
+
 /** 任务是否仍在进行中 */
 function isActiveJob(job: KnowledgeJobProgress): boolean {
   return (
@@ -11,10 +14,36 @@ function isActiveJob(job: KnowledgeJobProgress): boolean {
   );
 }
 
+/** 解包进度响应：同时兼容直接返回数据与旧式响应信封 */
+function unwrapProgressPayload<T>(payload: unknown): T | undefined {
+  if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+    const record = payload as { code?: unknown; data?: unknown };
+    if (typeof record.code === 'number' && Object.prototype.hasOwnProperty.call(record, 'data')) {
+      return record.data as T;
+    }
+  }
+  return payload as T | undefined;
+}
+
+/** 归一化知识库进度列表，异常结构回退空数组 */
+export function normalizeProgressList(payload: unknown): KnowledgeJobProgress[] {
+  const unwrapped = unwrapProgressPayload<KnowledgeJobProgress[]>(payload);
+  return Array.isArray(unwrapped) ? unwrapped : [];
+}
+
+/** 归一化单个知识项进度，异常结构回退 null */
+export function normalizeProgressItem(payload: unknown): KnowledgeJobProgress | null {
+  const unwrapped = unwrapProgressPayload<KnowledgeJobProgress | null>(payload);
+  return unwrapped && typeof unwrapped === 'object' && !Array.isArray(unwrapped) ? unwrapped : null;
+}
+
 /** 知识库级任务进度轮询 */
 export function useKnowledgeProgress(baseId: number, enabled: boolean) {
   const [progressList, setProgressList] = useState<KnowledgeJobProgress[]>([]);
-  const [, query] = useRequest<KnowledgeJobProgress[], { baseId: number }>(
+  const [, query] = useRequest<
+    KnowledgeJobProgress[] | ProgressEnvelope<KnowledgeJobProgress[]>,
+    { baseId: number }
+  >(
     { url: NodeIPCServerUrl.AIKnowledgeProgress, method: 'post' },
     { manual: true },
   );
@@ -38,7 +67,7 @@ export function useKnowledgeProgress(baseId: number, enabled: boolean) {
       try {
         const result = await queryRef.current({ data: { baseId } });
         if (disposed) return;
-        const list = result?.data ?? [];
+        const list = normalizeProgressList(result?.data);
         setProgressList(list);
         if (!list.some(isActiveJob) && timer !== null) {
           window.clearInterval(timer);
@@ -69,7 +98,7 @@ export function useKnowledgeItemProgress(
 ) {
   const [progress, setProgress] = useState<KnowledgeJobProgress | null>(null);
   const [, query] = useRequest<
-    KnowledgeJobProgress | null,
+    KnowledgeJobProgress | null | ProgressEnvelope<KnowledgeJobProgress | null>,
     { baseId: number; itemId: string }
   >(
     { url: NodeIPCServerUrl.AIKnowledgeItemProgress, method: 'post' },
@@ -87,7 +116,7 @@ export function useKnowledgeItemProgress(
     const poll = async (): Promise<void> => {
       try {
         const result = await queryRef.current({ data: { baseId, itemId } });
-        if (!disposed) setProgress(result?.data ?? null);
+        if (!disposed) setProgress(normalizeProgressItem(result?.data));
       } catch {
         // info 静默失败，等待下一轮
       }

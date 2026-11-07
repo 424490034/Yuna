@@ -81,4 +81,25 @@ describe('fetchZhihuHot', () => {
     expect(result.items).toHaveLength(1);
     expect(result.items[0].title).toBe('有效');
   });
+
+  it('真实数据使用 card_id 且 target.id 为数字时仍能映射', async () => {
+    const fetchImpl: FetchLike = async () =>
+      jsonResponse({
+        data: [
+          {
+            card_id: 'Q_2101831171671904273',
+            target: {
+              id: 2101831171671904300,
+              title: '数字 id 问题',
+              url: 'https://api.zhihu.com/questions/2101831171671904273',
+            },
+          },
+        ],
+      });
+    const result = await fetchZhihuHot({ fetchImpl });
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].url).toBe(
+      'https://www.zhihu.com/question/2101831171671904273',
+    );
+  });
 });
