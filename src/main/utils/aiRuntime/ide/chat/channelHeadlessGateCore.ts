@@ -67,6 +67,11 @@ const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
   'createDirectories',
   'downloadFile',
   'installCli',
+  // info 文件生命周期工具：删除/移动/复制/建目录（snake_case 注册名）
+  'delete_path',
+  'move_path',
+  'copy_path',
+  'create_directory',
 ]);
 
 /** 只读白名单（收录明确观察类工具；仅 strict 档产生差异） */

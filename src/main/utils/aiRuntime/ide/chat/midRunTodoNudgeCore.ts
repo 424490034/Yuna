@@ -19,6 +19,11 @@ export const MID_RUN_NUDGE_MUTATING_TOOLS: readonly string[] = [
   'write_file',
   'run_command',
   'terminal',
+  // info 文件生命周期工具：删除/移动/复制/建目录（写类突变）
+  'delete_path',
+  'move_path',
+  'copy_path',
+  'create_directory',
 ];
 
 /** todo 写入工具名（出现即清零突变计数：视为已重新校准计划） */

@@ -56,6 +56,11 @@ const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
   'copyPath',
   'deletePath',
   'installCli',
+  // info 文件生命周期工具：删除/移动/复制/建目录（snake_case 注册名）
+  'delete_path',
+  'move_path',
+  'copy_path',
+  'create_directory',
 ]);
 
 /** 编辑类工具（目标路径主体） */
@@ -86,6 +91,9 @@ const FILE_PATH_ARG_KEYS: readonly string[] = [
   'rel_path',
   'source',
   'destination',
+  // info move_path/copy_path 的源与目标字段
+  'from',
+  'to',
 ];
 
 /** 搜索根类参数字段 */

@@ -15,7 +15,30 @@ import {
   formatFindReport,
   runFind,
 } from '../findToolCore';
+import type { FindJudge } from '../../find/findJudgeRunner';
 import { DEFAULT_SEARCH_SETTINGS } from '../../../../../../../shared/ide/searchSettings';
+
+// info jest 环境的 AbortSignal 缺少部分静态方法：缺失时补最小实现
+if (typeof AbortSignal.timeout !== 'function') {
+  AbortSignal.timeout = (ms: number): AbortSignal => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), ms);
+    return controller.signal;
+  };
+}
+if (typeof AbortSignal.any !== 'function') {
+  AbortSignal.any = (signals: readonly AbortSignal[]): AbortSignal => {
+    const controller = new AbortController();
+    for (const signal of signals) {
+      if (signal.aborted) {
+        controller.abort();
+        break;
+      }
+      signal.addEventListener('abort', () => controller.abort(), { once: true });
+    }
+    return controller.signal;
+  };
+}
 
 /** 建临时工作区（真实路径下新建，避免 Windows 短路名软链导致 rg 路径不一致） */
 function makeWorkspace(): string {
@@ -200,6 +223,59 @@ describe('runFind 级联检索（真实 rg）', () => {
       expect(outcome.hits.length).toBeLessThanOrEqual(FIND_HITS_SHOWN);
     } finally {
       fs.rmSync(manyRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('词法路径只读取部分候选时附读取覆盖面提示', async () => {
+    const covRoot = makeWorkspace();
+    try {
+      // 25 个文件都含同一词，超过词法候选读取上限，必须附覆盖面提示
+      for (let index = 0; index < 25; index += 1) {
+        write(covRoot, `src/cov${index}.ts`, `export const value_${index} = 'coverage-marker';\n`);
+      }
+      const outcome = await runFind({
+        root: covRoot,
+        query: 'coverage marker',
+        extraKeywords: ['coverage-marker'],
+      });
+      expect(outcome.stats.error).toBeUndefined();
+      expect(outcome.text).toMatch(/read top 20 of \d+ keyword candidates; other files may still match/);
+    } finally {
+      fs.rmSync(covRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('judge 级联路径遵守 max_results 并标记截断', async () => {
+    const cascadeRoot = makeWorkspace();
+    try {
+      // 三个文件都包含 cascade-widget，假判官全部判命中
+      for (let index = 0; index < 3; index += 1) {
+        write(cascadeRoot, `src/j${index}.ts`, `export const item${index} = 'cascade-widget';\n`);
+      }
+      // 全部判为命中的假判官
+      const judge: FindJudge = {
+        kind: 'native',
+        label: 'test',
+        async judge(request) {
+          const answers: Record<string, number> = {};
+          for (const key of Object.keys(request.questions)) {
+            answers[key] = 1;
+          }
+          return answers;
+        },
+      };
+      const outcome = await runFind({
+        root: cascadeRoot,
+        query: 'cascade widget',
+        extraKeywords: ['cascade-widget'],
+        judge,
+        maxResults: 1,
+      });
+      expect(outcome.hits).toHaveLength(1);
+      expect(outcome.stats.truncated).toBe(true);
+      expect(outcome.text).toContain('(showing first 1 hits of');
+    } finally {
+      fs.rmSync(cascadeRoot, { recursive: true, force: true });
     }
   });
 });

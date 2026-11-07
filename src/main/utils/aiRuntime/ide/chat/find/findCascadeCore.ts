@@ -110,6 +110,8 @@ export type FindCoverage = 'complete' | 'partial' | 'unavailable';
 /** 级联结果 */
 export interface FindCascadeResult {
 	hits: FindCascadeHit[];
+	/** 命中总数（截断前） */
+	totalHits: number;
 	coverage: FindCoverage;
 	threshold: number;
 	keywords: string[];
@@ -123,6 +125,8 @@ export interface FindCascadeOptions {
 	query: string;
 	extraKeywords: readonly string[];
 	searchSettings: SearchSettings;
+	/** 返回命中文件数上限（缺省不截断） */
+	maxResults?: number;
 	scopePath?: string;
 	signal?: AbortSignal;
 	judge: FindJudge;
@@ -244,6 +248,7 @@ function renderCascadeText(args: {
 	hits: readonly FindCascadeHit[];
 	coverage: FindCoverage;
 	stats: FindCascadeStats;
+	totalHits?: number;
 }): string {
 	const out: string[] = [];
 	const where = '';
@@ -274,6 +279,10 @@ function renderCascadeText(args: {
 			const span = range.start === range.end ? String(range.start) : `${range.start}-${range.end}`;
 			out.push(`  ${hit.rel}:${span}  ${range.p.toFixed(2)}  ${range.snippet}`);
 		}
+	}
+	// 命中被截断时在页脚统计前给出结果数提示
+	if (args.totalHits !== undefined && args.totalHits > args.hits.length) {
+		out.push('', `(showing first ${args.hits.length} hits of ${args.totalHits}; narrow the query or raise max_results)`);
 	}
 	out.push(
 		'',
@@ -570,10 +579,17 @@ export async function runFindCascade(options: FindCascadeOptions): Promise<FindC
 	stats.filesRead += plans.length - results.size;
 	stats.elapsedMs = Date.now() - startedAt;
 	hits.sort((a, b) => b.contentScore - a.contentScore);
+	// 截断前命中总数（供调用方判断结果数截断）
+	const totalHits = hits.length;
+	// 按 max_results 截断展示命中（缺省不截断）
+	const shownHits =
+		options.maxResults === undefined
+			? hits
+			: hits.slice(0, Math.max(0, Math.floor(options.maxResults)));
 	const coverage: FindCoverage =
 		stats.failed === 0 ? 'complete' : stats.failed === stats.requests ? 'unavailable' : 'partial';
-	const text = renderCascadeText({ query: options.query, hits, coverage, stats });
-	return { hits, coverage, threshold: THRESHOLD, keywords, stats, text };
+	const text = renderCascadeText({ query: options.query, hits: shownHits, coverage, stats, totalHits });
+	return { hits: shownHits, totalHits, coverage, threshold: THRESHOLD, keywords, stats, text };
 }
 
 /** 导出常量供测试/设置展示 */
