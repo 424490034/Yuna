@@ -1775,11 +1775,143 @@ export function buildShakePlaceholder(tokens: number): string {
   return `${SHAKE_PLACEHOLDER_PREFIX}~${tokens} tokens]`;
 }
 
+/** 文本块级 shake 占位前缀（仅替换代码块/XML 块，保留块外正文） */
+export const SHAKE_BLOCK_PLACEHOLDER_PREFIX = '[Stale block elided - ';
+
+/** 构造块级 shake 占位文本 */
+export function buildShakeBlockPlaceholder(tokens: number): string {
+  return `${SHAKE_BLOCK_PLACEHOLDER_PREFIX}~${tokens} tokens]`;
+}
+
+/** 块级 shake 的最小块 token 门槛：小块保留，避免碎片化改写前缀 */
+export const SHAKE_FENCE_MIN_TOKENS = 400;
+
+/** 可丢弃文本块的字符区间（含围栏/标签本身，不含行尾换行） */
+export interface ShakableTextBlockRange {
+  start: number;
+  end: number;
+}
+
+/** 顶层 XML 开标签（仅小写标签名，行首无缩进时生效） */
+const SHAKE_BLOCK_OPENING_TAG_RE = /^<([a-z_-]+)(?:\s+[^>]*)?>$/;
+
+/** 顶层 XML 闭标签（仅小写标签名，行首无缩进时生效） */
+const SHAKE_BLOCK_CLOSING_TAG_RE = /^<\/([a-z_-]+)>$/;
+
+/** 合并重叠区间：保留起点更早的外层区间，避免重复替换 */
+function mergeShakableRanges(ranges: ShakableTextBlockRange[]): ShakableTextBlockRange[] {
+  if (ranges.length <= 1) {
+    return ranges;
+  }
+  const sorted = [...ranges].sort((a, b) => a.start - b.start);
+  const kept: ShakableTextBlockRange[] = [];
+  let lastEnd = -1;
+  for (const range of sorted) {
+    if (range.start < lastEnd) {
+      continue;
+    }
+    kept.push(range);
+    lastEnd = range.end;
+  }
+  return kept;
+}
+
+/**
+ * 定位文本中的可丢弃块：完整围栏代码块与顶层 XML 元素。
+ * - 未闭合的围栏/标签不产生区间；
+ * - 围栏内的 XML 不识别，避免嵌套误判；
+ * - 返回区间按起点升序，调用方应从后往前替换以保持偏移有效。
+ */
+export function scanShakableTextBlocks(
+  text: string,
+  minTokens: number = SHAKE_FENCE_MIN_TOKENS,
+): ShakableTextBlockRange[] {
+  const ranges: ShakableTextBlockRange[] = [];
+  let inFence = false;
+  let fenceStart = -1;
+  const tagStack: string[] = [];
+  let xmlStart = -1;
+  let lineStart = 0;
+  for (let i = 0; i <= text.length; i += 1) {
+    if (i !== text.length && text[i] !== '\n') {
+      continue;
+    }
+    const line = text.slice(lineStart, i);
+    const lineEnd = i;
+    const trimmedStart = line.trimStart();
+    const isFenceLine = trimmedStart.startsWith('```') || trimmedStart.startsWith('~~~');
+    if (isFenceLine) {
+      if (!inFence) {
+        inFence = true;
+        fenceStart = lineStart;
+      } else {
+        inFence = false;
+        ranges.push({ start: fenceStart, end: lineEnd });
+        fenceStart = -1;
+      }
+      lineStart = i + 1;
+      continue;
+    }
+    if (!inFence) {
+      const isTopLevelLine = line.length === trimmedStart.length;
+      if (isTopLevelLine) {
+        const opening = SHAKE_BLOCK_OPENING_TAG_RE.exec(trimmedStart);
+        if (opening) {
+          if (tagStack.length === 0) {
+            xmlStart = lineStart;
+          }
+          tagStack.push(opening[1]);
+        } else {
+          const closing = SHAKE_BLOCK_CLOSING_TAG_RE.exec(trimmedStart);
+          if (closing && tagStack.length > 0 && tagStack[tagStack.length - 1] === closing[1]) {
+            tagStack.pop();
+            if (tagStack.length === 0 && xmlStart >= 0) {
+              ranges.push({ start: xmlStart, end: lineEnd });
+              xmlStart = -1;
+            }
+          }
+        }
+      }
+    }
+    lineStart = i + 1;
+  }
+  return mergeShakableRanges(ranges).filter((range) => {
+    return estimateTextTokens(text.slice(range.start, range.end)) >= minTokens;
+  });
+}
+
+/** 块级丢弃结果：替换后的文本、释放 token 数与替换块数 */
+interface ShakeTextBlocksResult {
+  text: string;
+  freedTokens: number;
+  elidedBlocks: number;
+}
+
+/** 替换文本中的可丢弃块：从后往前写入，保留块外正文 */
+function shakeTextBlocks(text: string, minTokens: number): ShakeTextBlocksResult {
+  const ranges = scanShakableTextBlocks(text, minTokens);
+  if (ranges.length === 0) {
+    return { text, freedTokens: 0, elidedBlocks: 0 };
+  }
+  let output = text;
+  let freedTokens = 0;
+  for (let i = ranges.length - 1; i >= 0; i -= 1) {
+    const range = ranges[i];
+    const tokens = estimateTextTokens(text.slice(range.start, range.end));
+    const placeholder = buildShakeBlockPlaceholder(tokens);
+    output = output.slice(0, range.start) + placeholder + output.slice(range.end);
+    freedTokens += tokens - estimateTextTokens(placeholder);
+  }
+  return { text: output, freedTokens, elidedBlocks: ranges.length };
+}
+
 /** shake 结果（changed=false 时 items 保持原引用） */
 export interface ShakeHistoryResult {
   items: CompactHistoryItem[];
   changed: boolean;
   trimmedResultCount: number;
+  /** 被块级丢弃的代码块/XML 块数量 */
+  elidedBlockCount: number;
   freedTokens: number;
 }
 
@@ -1832,9 +1964,23 @@ export function shakeHistoryForModelSend(
   }
   let freedTokens = 0;
   let trimmedResultCount = 0;
+  let elidedBlockCount = 0;
   let next: CompactHistoryItem[] | null = null;
   for (let i = 0; i < protectStart; i += 1) {
     const item = history[i];
+    // info 用户消息只做块级丢弃：保留需求正文，丢弃旧的大代码块/XML 块
+    if (item.role === 'user') {
+      const shaken = shakeTextBlocks(item.content, SHAKE_FENCE_MIN_TOKENS);
+      if (shaken.elidedBlocks > 0) {
+        freedTokens += shaken.freedTokens;
+        elidedBlockCount += shaken.elidedBlocks;
+        if (!next) {
+          next = [...history];
+        }
+        next[i] = { ...item, content: shaken.text };
+      }
+      continue;
+    }
     if (item.role !== 'assistant') {
       continue;
     }
@@ -1843,6 +1989,17 @@ export function shakeHistoryForModelSend(
     if (structured) {
       let changed = false;
       const parts = structured.parts.map((part) => {
+        // info assistant 正文按块丢弃：只丢旧的大代码块/XML 块，保留叙述正文
+        if (part.type === 'text') {
+          const shaken = shakeTextBlocks(part.text, SHAKE_FENCE_MIN_TOKENS);
+          if (shaken.elidedBlocks === 0) {
+            return part;
+          }
+          changed = true;
+          freedTokens += shaken.freedTokens;
+          elidedBlockCount += shaken.elidedBlocks;
+          return { ...part, text: shaken.text };
+        }
         if (part.type !== 'tool' || part.resultStructured !== undefined) {
           return part;
         }
@@ -1901,10 +2058,11 @@ export function shakeHistoryForModelSend(
       items: history,
       changed: false,
       trimmedResultCount: 0,
+      elidedBlockCount: 0,
       freedTokens: 0,
     };
   }
-  return { items: next, changed: true, trimmedResultCount, freedTokens };
+  return { items: next, changed: true, trimmedResultCount, elidedBlockCount, freedTokens };
 }
 
 /**

@@ -5284,7 +5284,8 @@ function dispatchTurn(
         ...keptTail,
       ]);
       // info 压缩提示元数据（渲染层系统卡片数据源）：压缩条数 / 保留条数 / 估算释放 token
-      const noticeMeta: CompactionNoticeMeta = withCompactionTaskAnchors(
+    // info 压缩线路落库口径：snapcompact 归入 local-summary，避免扩展持久化枚举
+    const noticeMeta: CompactionNoticeMeta = withCompactionTaskAnchors(
         {
           level: payload.level,
           compressedCount: payload.retainedFrom,
@@ -6194,6 +6195,9 @@ async function runCompactionForThread(
       opts?.notice === true,
       // info 压缩复用快照接线：重启后 /compact、轮末调度、溢出恢复经此恢复 preserve/中止锚点并回写
       { reuse: buildCompactionReuseRuntime(threadId) },
+      undefined,
+      threadId,
+      snapshot.threads.find((t) => t.id === threadId)?.modelId,
     );
     // info 压缩 LLM 调用期间可能已有轮次启动：改写前二次确认空闲，防与在跑轮次落库交错
     if (isThreadBusyIncludingAcp(threadId)) {
@@ -6221,6 +6225,9 @@ async function runCompactionForThread(
     const next = readSnapshot();
     const prevPersisted = next.messages[threadId] ?? [];
     const keptTail = prevPersisted.slice(retainedFrom);
+    // info 压缩线路落库口径：snapcompact 归入 local-summary，避免扩展持久化枚举
+    const persistedLine =
+      compacted.line === 'snapcompact' ? 'local-summary' : compacted.line;
     // info 压缩后历史体量（进压缩标记：磁盘侧可还原压缩后口径）
     const tokensAfter = estimateHistoryTokens([
       { role: 'user', content: summaryText },
@@ -6234,7 +6241,7 @@ async function runCompactionForThread(
         keptCount: keptTail.length,
         freedTokens: Math.max(0, beforeTokens - tokensAfter),
         at: Date.now(),
-        ...(compacted.line ? { line: compacted.line } : {}),
+        ...(persistedLine ? { line: persistedLine } : {}),
         ...(compacted.signature ? { signature: compacted.signature } : {}),
       },
       prevPersisted,
@@ -6299,7 +6306,7 @@ async function runCompactionForThread(
       tokensBefore: beforeTokens,
       tokensAfter,
       method: compacted.level === 'summary' ? 'summary' : 'fallback',
-      ...(compacted.line ? { line: compacted.line } : {}),
+      ...(persistedLine ? { line: persistedLine } : {}),
       ...(compacted.signature ? { signature: compacted.signature } : {}),
       ...(compacted.usage ? { usage: compacted.usage } : {}),
     });

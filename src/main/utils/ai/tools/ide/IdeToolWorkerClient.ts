@@ -23,6 +23,8 @@ import {
   IdeToolJsonlParser,
   type IdeLspEventFrame,
   type IdeLspManageOp,
+  type IdeSnapcompactFrame,
+  type IdeSnapcompactResult,
   type IdeToolMainToWorkerFrame,
   type IdeToolName,
   type IdeToolResolveAction,
@@ -141,6 +143,18 @@ export class IdeToolWorkerClient {
   }
 
   /** 释放 worker 端会话（EditStore/快照清理） */
+  /** 运行一次本地位图帧归档压缩（无 LLM、无网络，仅原生渲染） */
+  async snapcompact(
+    input: Omit<IdeSnapcompactFrame, 'op' | 'id'>,
+  ): Promise<IdeSnapcompactResult> {
+    await this.ensureReady();
+    const result = await this.sendRequest(
+      (id) => ({ op: 'snapcompact', id, ...input }),
+      this.options.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
+    );
+    return result as IdeSnapcompactResult;
+  }
+
   async disposeSession(sessionKey: string): Promise<void> {
     await this.ensureReady();
     await this.sendRequest(

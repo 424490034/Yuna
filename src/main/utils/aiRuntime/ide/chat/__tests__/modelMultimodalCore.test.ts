@@ -31,6 +31,18 @@ describe('isIdeModelMultimodalEnabled 多模态开关纯核心', () => {
   it('空条目 id 不命中任何开关', () => {
     expect(isIdeModelMultimodalEnabled('', makeSnapshot({ '': true }))).toBe(false);
   });
+
+  it('GLM 5.3 系列默认按多模态开启', () => {
+    expect(isIdeModelMultimodalEnabled('glm-5.3-flash', makeSnapshot())).toBe(true);
+    expect(isIdeModelMultimodalEnabled('ocm-custom-custom8a-glm-5.3', undefined)).toBe(true);
+    expect(isIdeModelMultimodalEnabled('glm-5.2', makeSnapshot())).toBe(false);
+  });
+
+  it('用户显式配置优先于 GLM 默认值', () => {
+    expect(
+      isIdeModelMultimodalEnabled('glm-5.3-flash', makeSnapshot({ 'glm-5.3-flash': false })),
+    ).toBe(false);
+  });
 });
 
 describe('resolveIdeMultimodalVisionOverride 视觉能力覆盖', () => {

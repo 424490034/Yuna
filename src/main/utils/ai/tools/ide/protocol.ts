@@ -53,6 +53,63 @@ export type IdeToolCallFrame = {
 };
 
 // info 主进程 → worker：取工具动态描述（edit 按模型分档）
+/** snapcompact 归档输入消息（仅需角色与文本，结构化历史由调用方扁平化） */
+export interface IdeSnapcompactMessage {
+  /** 消息角色 */
+  role: 'user' | 'assistant';
+  /** 消息文本 */
+  content: string;
+}
+
+/** snapcompact 文件操作集合（用于摘要 FILES 段） */
+export interface IdeSnapcompactFileOps {
+  /** 读取过的文件 */
+  read: string[];
+  /** 写入过的文件 */
+  written: string[];
+  /** 编辑过的文件 */
+  edited: string[];
+}
+
+/** snapcompact 文本或图片内容块 */
+export type IdeSnapcompactBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string; detail?: string };
+
+/** 主进程 → worker：运行一次本地位图帧归档压缩 */
+export type IdeSnapcompactFrame = {
+  op: 'snapcompact';
+  id: number;
+  /** 待归档历史消息 */
+  messages: IdeSnapcompactMessage[];
+  /** 保留区首条消息 id（协议占位） */
+  firstKeptEntryId: string;
+  /** 压缩前 token 估算 */
+  tokensBefore: number;
+  /** 上一次文本摘要（无历史归档时提供连续性） */
+  previousSummary?: string;
+  /** 上一次归档保留载荷（帧累积） */
+  previousPreserveData?: Record<string, unknown>;
+  /** 文件操作集合 */
+  fileOps: IdeSnapcompactFileOps;
+  /** 读取模型形状选择信息 */
+  model?: { id?: string; api?: string };
+  /** 归档帧上限 */
+  maxFrames?: number;
+};
+
+/** worker → 主进程：snapcompact 归档结果 */
+export interface IdeSnapcompactResult {
+  /** 摘要文本（含续跑引导与 FILES 段） */
+  summary: string;
+  /** 归档保留载荷（下次压缩继续累积） */
+  preserveData: Record<string, unknown>;
+  /** 重建后的有序内容块（旧文本 + 图片中段 + 新文本） */
+  blocks: IdeSnapcompactBlock[];
+  /** 估算图片 token 总量（用于上下文预算） */
+  estimatedImageTokens: number;
+}
+
 export type IdeToolDescribeFrame = {
   op: 'describe';
   id: number;
@@ -157,7 +214,8 @@ export type IdeToolMainToWorkerFrame =
   | IdeToolResolvePendingFrame
   | IdeLspManageFrame
   | IdeLspSyncFrame
-  | IdeLspSaveFrame;
+  | IdeLspSaveFrame
+  | IdeSnapcompactFrame;
 
 // info worker → 主进程：启动握手（版本 + 工具清单）
 export type IdeToolReadyFrame = {
@@ -281,6 +339,15 @@ export function isMainToWorkerFrame(
       return (
         typeof frame.id === 'number' &&
         (isIdeToolName(frame.tool) || isIdeCapabilityToolName(frame.tool))
+      );
+    case 'snapcompact':
+      return (
+        typeof frame.id === 'number' &&
+        Array.isArray(frame.messages) &&
+        typeof frame.firstKeptEntryId === 'string' &&
+        typeof frame.tokensBefore === 'number' &&
+        typeof frame.fileOps === 'object' &&
+        frame.fileOps !== null
       );
     case 'dispose':
       return (
