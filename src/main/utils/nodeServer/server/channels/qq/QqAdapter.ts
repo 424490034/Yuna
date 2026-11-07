@@ -240,19 +240,24 @@ export class QqAdapter extends ChannelAdapter {
 
     let chatId = '';
     let userId = '';
+    let chatKind: InboundMessage['chatKind'] = 'unknown';
 
-    if (msg.author.user_openid) {
-      chatId = `c2c:${msg.author.user_openid}`;
-      userId = msg.author.user_openid;
-    } else if (msg.group_openid) {
+    if (msg.group_openid) {
       chatId = `group:${msg.group_openid}`;
       userId = msg.author.member_openid ?? msg.author.id;
+      chatKind = 'group';
+    } else if (msg.author.user_openid) {
+      chatId = `c2c:${msg.author.user_openid}`;
+      userId = msg.author.user_openid;
+      chatKind = 'direct';
     } else if (msg.channel_id) {
       chatId = `channel:${msg.channel_id}`;
       userId = msg.author.id;
+      chatKind = 'channel';
     } else if (msg.guild_id) {
       chatId = `dm:${msg.guild_id}`;
       userId = msg.author.id;
+      chatKind = 'direct';
     } else {
       return null;
     }
@@ -267,6 +272,7 @@ export class QqAdapter extends ChannelAdapter {
       senderName: msg.author.username ?? undefined,
       parts,
       receivedAt: Date.now(),
+      chatKind,
     };
   }
 

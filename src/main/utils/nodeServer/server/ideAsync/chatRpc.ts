@@ -2864,6 +2864,9 @@ export type IdeChatRpcReq = {
   args?: unknown[];
 };
 
+/** 渠道编排复用的线程运行态查询出口 */
+export { isIdeChatRunning };
+
 /** RPC 响应（各 action 自有形状，统一 ok 标记） */
 export type IdeChatRpcResp = {
   ok: boolean;

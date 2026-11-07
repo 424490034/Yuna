@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ToolSet } from 'ai';
 import { isLatin1HeaderValue } from '../../../httpHeaderSafety';
+import type { ChannelChatKind } from './threads/channelThreadCore';
 
 // info 渠道能力声明（每个适配器静态声明）
 export interface ChannelCapability {
@@ -48,6 +49,8 @@ export interface InboundMessage {
   receivedAt: number;
   // info 渠道原始元数据
   rawMetadata?: Record<string, unknown>;
+  // info 会话类型（适配器优先提供；缺失时由分类纯核心兼容推断）
+  chatKind?: ChannelChatKind;
 }
 
 // info 出站消息内容

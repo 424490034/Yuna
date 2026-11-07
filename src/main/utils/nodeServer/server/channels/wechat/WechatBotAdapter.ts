@@ -150,6 +150,7 @@ export class WechatBotAdapter extends ChannelAdapter {
       externalUserId: normalized.userId,
       parts: [{ type: 'text', text: normalized.text }],
       receivedAt: Date.now(),
+      chatKind: 'direct',
     };
   }
 

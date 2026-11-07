@@ -122,6 +122,9 @@ export class ChannelThreadService {
       workspaceRoots: input.workspaceRoots,
       userDataDir: this.deps.resolveUserDataDir(),
       bindingKey: key,
+      channelType: input.channelType,
+      accountId: input.accountId,
+      chatKind: input.chatKind,
     });
     const yunaWinId = buildChannelThreadWindowId(
       input.channelType,

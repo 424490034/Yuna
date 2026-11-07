@@ -6,6 +6,7 @@ import {
   buildBotSkillsPromptFragment,
   buildBotWorkspacePromptFragment,
   createEmptyBotRuntimeProfile,
+  isOrchestrationUserAllowed,
   isUserAllowedByBotProfile,
   mapAgentPermissionToChannelPolicy,
   resolveBotRuntimeProfile,
@@ -135,6 +136,55 @@ describe('buildBotWorkspacePromptFragment', () => {
     expect(fragment).toContain('D:/a');
     expect(fragment).toContain('D:/b');
     expect(fragment).not.toContain('D:/work');
+  });
+});
+
+describe('渠道工作区编排配置', () => {
+  it('解析编排开关、控制室、等待与 owner', () => {
+    const profile = resolveBotRuntimeProfile(
+      withMeta({
+        orchestrationEnabled: true,
+        supervisorWorkspaceRoot: 'D:/control',
+        orchestrationWaitSeconds: 45,
+        orchestrationTaskTimeoutMs: 120000,
+        ownerIds: ['owner-1'],
+      }),
+    );
+    expect(profile.orchestrationEnabled).toBe(true);
+    expect(profile.supervisorWorkspaceRoot).toBe('D:/control');
+    expect(profile.orchestrationWaitSeconds).toBe(45);
+    expect(profile.orchestrationTaskTimeoutMs).toBe(120000);
+    expect(profile.ownerIds).toEqual(['owner-1']);
+  });
+
+  it('缺省开启，等待与超时使用安全默认', () => {
+    const profile = createEmptyBotRuntimeProfile();
+    expect(profile.orchestrationEnabled).toBe(true);
+    expect(profile.orchestrationWaitSeconds).toBe(30);
+    expect(profile.orchestrationTaskTimeoutMs).toBe(30 * 60 * 1000);
+  });
+
+  it('owner 或用户白名单命中才允许编排', () => {
+    const owner = resolveBotRuntimeProfile(withMeta({ ownerIds: ['u-1'] }));
+    expect(isOrchestrationUserAllowed(owner, 'u-1')).toBe(true);
+    expect(isOrchestrationUserAllowed(owner, 'u-2')).toBe(false);
+
+    const allowed = resolveBotRuntimeProfile(
+      withMeta({ allowed_user_ids: ['u-2'] }),
+    );
+    expect(isOrchestrationUserAllowed(allowed, 'u-2')).toBe(true);
+    expect(isOrchestrationUserAllowed(allowed, 'u-3')).toBe(false);
+
+    expect(isOrchestrationUserAllowed(createEmptyBotRuntimeProfile(), 'u-1')).toBe(
+      false,
+    );
+  });
+
+  it('关闭编排后 owner 也不放行', () => {
+    const profile = resolveBotRuntimeProfile(
+      withMeta({ orchestrationEnabled: false, ownerIds: ['u-1'] }),
+    );
+    expect(isOrchestrationUserAllowed(profile, 'u-1')).toBe(false);
   });
 });
 

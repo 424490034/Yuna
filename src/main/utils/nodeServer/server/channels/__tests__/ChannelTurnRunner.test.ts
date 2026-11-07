@@ -83,6 +83,11 @@ function baseProfile(
     model: '',
     agentId: '',
     policy: null,
+    orchestrationEnabled: true,
+    supervisorWorkspaceRoot: '',
+    orchestrationWaitSeconds: 30,
+    orchestrationTaskTimeoutMs: 30 * 60 * 1000,
+    ownerIds: [],
     ...overrides,
   };
 }
@@ -386,6 +391,39 @@ describe('ChannelTurnRunner 渠道工具集', () => {
 
     await env.runner.run({
       message: makeMessage(),
+      config: makeConfig(),
+      adapter: env.adapter,
+    });
+
+    const policy = env.setPolicy.mock.calls[0][1] as {
+      channelTools?: ToolSet;
+    };
+    expect(policy.channelTools).toBeUndefined();
+  });
+
+  it('私聊 owner 注入工作区编排工具', async () => {
+    const env = makeEnv({ profile: { ownerIds: ['u-1'] } });
+    env.adapter.buildAgentTools = () => null;
+
+    await env.runner.run({
+      message: { ...makeMessage(), chatKind: 'direct' },
+      config: makeConfig(),
+      adapter: env.adapter,
+    });
+
+    const policy = env.setPolicy.mock.calls[0][1] as {
+      channelTools?: ToolSet;
+    };
+    expect(policy.channelTools?.workspace_list).toBeDefined();
+    expect(policy.channelTools?.thread_send).toBeDefined();
+  });
+
+  it('群聊不注入工作区编排工具', async () => {
+    const env = makeEnv({ profile: { ownerIds: ['u-1'] } });
+    env.adapter.buildAgentTools = () => null;
+
+    await env.runner.run({
+      message: { ...makeMessage(), chatKind: 'group' },
       config: makeConfig(),
       adapter: env.adapter,
     });

@@ -194,6 +194,14 @@ export type BotIntegrationConfig = {
 	defaultMode?: BotComposerMode;
 	defaultWorkspaceRoot?: string;
 	workspaceRoots?: string[];
+	/** 是否允许私聊工作区编排（群聊始终不可用） */
+	orchestrationEnabled?: boolean;
+	/** 渠道控制室工作区根；为空时使用 userData 沙箱 */
+	supervisorWorkspaceRoot?: string;
+	/** 派发默认等待秒数（0 表示立即返回） */
+	orchestrationWaitSeconds?: number;
+	/** 编排任务最长执行毫秒数 */
+	orchestrationTaskTimeoutMs?: number;
 	allowedReplyChatIds?: string[];
 	allowedReplyUserIds?: string[];
 	systemPrompt?: string;
@@ -217,6 +225,10 @@ export function createEmptyBotIntegration(): BotIntegrationConfig {
 		enabled: false,
 		defaultMode: 'agent',
 		workspaceRoots: [],
+		orchestrationEnabled: true,
+		supervisorWorkspaceRoot: '',
+		orchestrationWaitSeconds: 30,
+		orchestrationTaskTimeoutMs: 30 * 60 * 1000,
 		allowedReplyChatIds: [],
 		allowedReplyUserIds: [],
 		skills: [],
