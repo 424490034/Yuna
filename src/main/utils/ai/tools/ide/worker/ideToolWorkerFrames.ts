@@ -18,6 +18,7 @@ import {
   type IdeToolCallFrame,
   type IdeToolMainToWorkerFrame,
   type IdeToolName,
+  type IdeToolResolvePendingFrame,
   type IdeToolRpcErrorCode,
   type IdeToolWorkerToMainFrame,
 } from '../protocol';
@@ -235,6 +236,18 @@ export function createFrameHandlers(context: WorkerFrameContext): {
     context.send({ type: 'lsp-manage-result', id: frame.id, ok: true, result: { saved } });
   };
 
+  /** 处理暂存预览决议：调用 ast_edit 等工具注册的待应用动作 */
+  const handleResolvePending = async (frame: IdeToolResolvePendingFrame): Promise<void> => {
+    const entry = context.touchSession(frame.sessionKey, frame.cwd);
+    const invoker = entry.pendingQueue.peekPendingInvoker();
+    if (!invoker) {
+      sendError(frame.id, 'TOOL_ERROR', '没有待应用的预览（可能已应用或已丢弃）', false);
+      return;
+    }
+    const result = await invoker({ action: frame.action, reason: frame.reason });
+    context.send({ type: 'ok', id: frame.id, result });
+  };
+
   /** 帧分发（异步处理器 fire-and-forget，异常兜底回 PROTOCOL 帧） */
   const dispatch = (frame: IdeToolMainToWorkerFrame): void => {
     switch (frame.op) {
@@ -272,6 +285,11 @@ export function createFrameHandlers(context: WorkerFrameContext): {
         break;
       case 'ping':
         context.send({ type: 'ok', id: frame.id, result: { pong: true, bunVersion: Bun.version } });
+        break;
+      case 'resolve-pending':
+        void handleResolvePending(frame).catch((error: unknown) => {
+          sendError(frame.id, 'PROTOCOL', `resolve-pending 处理异常: ${String(error)}`, false);
+        });
         break;
       default:
         break;

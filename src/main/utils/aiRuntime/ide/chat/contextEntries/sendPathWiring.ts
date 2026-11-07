@@ -15,7 +15,11 @@ import type { ModelMessage } from 'ai';
 import { buildContext, deriveContextView } from './buildContext';
 import { createBudgetTrimEntry } from './applyBudgetTrim';
 import { applyCompaction } from './applyCompaction';
-import { blocksFromModelMessage } from './messageBlocks';
+import {
+  blocksFromModelMessage,
+  comparableMessageContent,
+  comparableTextOfBlocks,
+} from './messageBlocks';
 import {
   CONTEXT_ENTRY_VERSION,
   isMessageEntry,
@@ -197,11 +201,15 @@ export function mergeLegacyTail(
   entryMessages: readonly ModelMessage[],
   legacyMessages: readonly ModelMessage[],
 ): ModelMessage[] {
-  const known = new Set(entryMessages.map((message) => JSON.stringify(message)));
+  // info 语义指纹只比角色 + 文本投影，忽略 providerOptions/cache 等 SDK 私有字段差异
+  const known = new Set(
+    entryMessages.map((message) => `${message.role}\u0000${comparableMessageContent(message)}`),
+  );
   const tail: ModelMessage[] = [];
   for (let index = legacyMessages.length - 1; index >= 0; index -= 1) {
     const message = legacyMessages[index];
-    if (known.has(JSON.stringify(message))) {
+    const fingerprint = `${message.role}\u0000${comparableMessageContent(message)}`;
+    if (known.has(fingerprint)) {
       break;
     }
     tail.push(message);
@@ -381,13 +389,17 @@ export function syncLegacyTailIntoLedger(
   const remaining = new Map<string, number>();
   entries.forEach((entry) => {
     if (isMessageEntry(entry)) {
-      remaining.set(entry.content, (remaining.get(entry.content) ?? 0) + 1);
+      // info 自定义消息条目没有结构化块，按存量正文参与去重
+      const content = entry.kind === 'message' && entry.blocks !== undefined
+        ? comparableTextOfBlocks(entry.blocks)
+        : entry.content;
+      remaining.set(content, (remaining.get(content) ?? 0) + 1);
     }
   });
   /** 待追加的 legacy 消息（账本未覆盖的部分） */
   const pending: ModelMessage[] = [];
   legacyMessages.forEach((message) => {
-    const content = projectMessageContent(message);
+    const content = comparableMessageContent(message);
     const left = remaining.get(content) ?? 0;
     if (left > 0) {
       remaining.set(content, left - 1);

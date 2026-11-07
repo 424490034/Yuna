@@ -25,6 +25,7 @@ import {
   type IdeLspManageOp,
   type IdeToolMainToWorkerFrame,
   type IdeToolName,
+  type IdeToolResolveAction,
   type IdeToolWorkerToMainFrame,
 } from './protocol';
 import { resolveIdeToolWorkerEntry } from './workerPaths';
@@ -166,6 +167,28 @@ export class IdeToolWorkerClient {
       this.options.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
     );
     return result as { pong: boolean; bunVersion: string };
+  }
+
+  /** 应用/丢弃暂存预览（ast_edit 等工具的 xd://resolve / xd://reject 决议） */
+  async resolvePending(input: {
+    sessionKey: string;
+    cwd: string;
+    action: IdeToolResolveAction;
+    reason: string;
+  }): Promise<unknown> {
+    await this.ensureReady();
+    this.touchSession(input.sessionKey);
+    return this.sendRequest(
+      (id) => ({
+        op: 'resolve-pending',
+        id,
+        sessionKey: input.sessionKey,
+        cwd: input.cwd,
+        action: input.action,
+        reason: input.reason,
+      }),
+      this.options.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
+    );
   }
 
   /** 内核 LSP 管理操作（warmup/status/reload/shutdown）；worker 未就绪时按 NOT_READY 降级语义上抛 */

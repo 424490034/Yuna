@@ -9,6 +9,58 @@ import type {
   CapabilityToolSession,
 } from './capabilityToolTypes';
 
+/** 待应用预览调用项 */
+interface PendingPreviewInvoker {
+  /** 唯一 id */
+  id: string;
+  /** 产生预览的工具名 */
+  sourceToolName: string;
+  /** 应用/丢弃回调 */
+  onInvoked: (input: unknown) => Promise<unknown> | unknown;
+}
+
+/**
+ * 暂存预览队列：只保存待应用动作，不做 tool_choice 强制。
+ * ast_edit 等工具注册预览，xd://resolve / xd://reject 帧消费。
+ */
+export class PendingPreviewQueue {
+  /** 待应用调用列表（后注册优先） */
+  private items: PendingPreviewInvoker[] = [];
+
+  /**
+   * 注册待应用动作（同 id 覆盖）
+   * @param id 唯一 id
+   * @param sourceToolName 产生预览的工具名
+   * @param onInvoked 应用/丢弃回调
+   */
+  registerPendingInvoker(
+    id: string,
+    sourceToolName: string,
+    onInvoked: (input: unknown) => Promise<unknown> | unknown,
+  ): void {
+    this.removePendingInvoker(id);
+    this.items.push({ id, sourceToolName, onInvoked });
+  }
+
+  /**
+   * 移除指定待应用动作
+   * @param id 唯一 id
+   */
+  removePendingInvoker(id: string): void {
+    this.items = this.items.filter((item) => item.id !== id);
+  }
+
+  /** 清空全部待应用动作 */
+  clearPendingInvokers(): void {
+    this.items = [];
+  }
+
+  /** 取最近注册的待应用动作 */
+  peekPendingInvoker(): ((input: unknown) => Promise<unknown> | unknown) | undefined {
+    return this.items.at(-1)?.onInvoked;
+  }
+}
+
 /** worker 会话条目 */
 export interface WorkerSession {
   /** 常驻文件套件会话 */
@@ -19,6 +71,8 @@ export interface WorkerSession {
   tools: Map<IdeToolName, IdeToolVendorTool>;
   /** 能力工具实例缓存（桌面会话控制器随会话复用） */
   capabilityTools: Map<IdeCapabilityToolName, CapabilityToolHandler>;
+  /** 暂存预览队列（ast_edit 等工具注册待应用动作，resolve/reject 消费） */
+  pendingQueue: PendingPreviewQueue;
   /** 活跃模型名（分档挂点） */
   activeModel?: string;
 }

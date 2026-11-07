@@ -48,9 +48,18 @@ export async function collectStreamResult(
 
   const text = await streamResult.text;
 
+  // info provider 原始结束原因（pause_turn 等统一原因无法区分的场景）
+  let rawFinishReason: string | undefined;
+  try {
+    rawFinishReason = await streamResult.rawFinishReason;
+  } catch {
+    rawFinishReason = undefined;
+  }
+
   return {
     text,
     toolCalls: toolCallRecords,
     finishReason: (await streamResult.finishReason) as AiRuntimeStreamResult['finishReason'],
+    ...(rawFinishReason ? { rawFinishReason } : {}),
   };
 }

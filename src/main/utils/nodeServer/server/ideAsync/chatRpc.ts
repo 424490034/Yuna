@@ -62,6 +62,7 @@ import {
   resolveIdeAuxiliaryModelConfig,
   resolveIdeModelRuntimeConfig,
   readAutoContinuationSettings,
+  readIdeRetryFallbackSettings,
   resetThreadLoopGuard,
   type IdeChatAsyncJobMeta,
   type IdePlanExecutePayload,
@@ -368,6 +369,33 @@ import {
   type TurnCompletionSignal,
 } from '../../../aiRuntime/ide/chat/continuationCore';
 import { runUnexpectedStopJudge } from '../../../aiRuntime/ide/chat/continuationJudgeRunner';
+import {
+  createLongTaskProgressState,
+  observeLongTaskRound,
+  resetLongTaskProgressState,
+  resolveAdaptiveContinuationMaxRounds,
+  type LongTaskProgressState,
+} from '../../../aiRuntime/ide/chat/longTaskGovernorCore';
+// info provider 特殊停止恢复（pause_turn / DSML 标记泄漏）与一次意外停 nudge 门控
+import {
+  createProviderStopRecoveryState,
+  observeProviderStop,
+  resetProviderStopRecoveryState,
+  type ProviderStopRecoveryState,
+} from '../../../aiRuntime/ide/chat/providerStopRecoveryCore';
+import {
+  createUnexpectedStopNudgeState,
+  markUnexpectedStopNudgeDispatched,
+  resetUnexpectedStopNudgeState,
+  shouldJudgeUnexpectedStop,
+  type UnexpectedStopNudgeState,
+} from '../../../aiRuntime/ide/chat/unexpectedStopNudgeCore';
+import {
+  orderFallbackCandidates,
+  pickFallbackModel,
+  resolveFallbackChain,
+  retryFallbackAdmits,
+} from '../../../aiRuntime/ide/chat/fallbackChainCore';
 // info 末轮「向用户提问」判定（等待用户答复时不自动续跑，避免自问自答空转）
 import { isAwaitingUserAnswer } from '../../../aiRuntime/ide/chat/awaitingUserAnswerCore';
 // info 运行期产物 TTL 清理（工具产物/临时目录按保留期淘汰，记忆目录豁免）
@@ -2903,6 +2931,7 @@ function asStringList(value: unknown): string[] | undefined {
 /** 将未知值收窄为续跑原因（白名单校验；非法返回 undefined） */
 function asContinuationReason(value: unknown): ContinuationReason | undefined {
   return value === 'transport-truncated' ||
+    value === 'paused-turn' ||
     value === 'empty-stop' ||
     value === 'budget' ||
     value === 'inline-edit' ||
@@ -4151,11 +4180,141 @@ export const requestGoalContinuation = (threadId: string): void =>
  * 续跑轮不计入用户可见轮，仅用于「每用户轮最多自动续跑 N 次」限流。
  */
 const continuationRoundByThread = new Map<string, number>();
-/** 通用续跑待派发原因 + 待办清单（调度器 dispatch 时读取；避免二次异步 judge） */
+/** 通用续跑待派发原因 + 待办清单，供 dispatch 时读取（不阻塞异步 judge） */
 const pendingContinuationByThread = new Map<
   string,
-  { reason: ContinuationReason; todoItems: string[] }
+  {
+    reason: ContinuationReason;
+    todoItems: string[];
+    modelId?: string;
+    extraNudge?: string;
+    /** 本次续跑是否由意外停 judge 命中（仅该路径占用一次性 nudge 门控） */
+    fromUnexpectedStopJudge?: boolean;
+  }
 >();
+/** 长任务跨续跑轮进度状态（用户新消息/中止/线程清理时重置）。 */
+const longTaskProgressByThread = new Map<string, LongTaskProgressState>();
+/** 意外停 nudge 一次性门控（同一意外停序列只 judge 一次）。 */
+const unexpectedStopNudgeByThread = new Map<string, UnexpectedStopNudgeState>();
+/** provider 特殊停止（pause_turn / DSML 泄漏）续跑预算状态。 */
+const providerStopRecoveryByThread = new Map<string, ProviderStopRecoveryState>();
+
+/** 读取线程最近一次用户请求，供意外停 judge 对照任务目标。 */
+function readLatestUserRequest(threadId: string): string | undefined {
+  const messages = readSnapshot().messages[threadId] ?? [];
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role !== 'user') {
+      continue;
+    }
+    const text = message.content.trim();
+    if (text) {
+      return text;
+    }
+  }
+  return undefined;
+}
+
+/** 读取线程长任务进度状态，不存在时创建。 */
+function readLongTaskProgressState(threadId: string): LongTaskProgressState {
+  let state = longTaskProgressByThread.get(threadId);
+  if (!state) {
+    state = createLongTaskProgressState();
+    longTaskProgressByThread.set(threadId, state);
+  }
+  return state;
+}
+
+/** 重置线程长任务进度状态。 */
+function resetLongTaskProgress(threadId: string): void {
+  const state = longTaskProgressByThread.get(threadId);
+  if (state) {
+    resetLongTaskProgressState(state);
+  }
+  longTaskProgressByThread.delete(threadId);
+}
+
+/** 读取线程意外停 nudge 门控状态，不存在时创建。 */
+function readUnexpectedStopNudge(threadId: string): UnexpectedStopNudgeState {
+  let state = unexpectedStopNudgeByThread.get(threadId);
+  if (!state) {
+    state = createUnexpectedStopNudgeState();
+    unexpectedStopNudgeByThread.set(threadId, state);
+  }
+  return state;
+}
+
+/** 重置线程意外停 nudge 门控状态。 */
+function resetUnexpectedStopNudge(threadId: string): void {
+  const state = unexpectedStopNudgeByThread.get(threadId);
+  if (state) {
+    resetUnexpectedStopNudgeState(state);
+  }
+  unexpectedStopNudgeByThread.delete(threadId);
+}
+
+/** 读取线程 provider 停止恢复状态，不存在时创建。 */
+function readProviderStopRecovery(threadId: string): ProviderStopRecoveryState {
+  let state = providerStopRecoveryByThread.get(threadId);
+  if (!state) {
+    state = createProviderStopRecoveryState();
+    providerStopRecoveryByThread.set(threadId, state);
+  }
+  return state;
+}
+
+/** 重置线程 provider 停止恢复状态。 */
+function resetProviderStopRecovery(threadId: string): void {
+  const state = providerStopRecoveryByThread.get(threadId);
+  if (state) {
+    resetProviderStopRecoveryState(state);
+  }
+  providerStopRecoveryByThread.delete(threadId);
+}
+
+/** 重置当前续跑 saga（计数 / 长任务 / 意外停 nudge / provider 恢复），保留待派发与定时器。 */
+function resetContinuationSagaState(threadId: string): void {
+  continuationRoundByThread.delete(threadId);
+  resetLongTaskProgress(threadId);
+  resetUnexpectedStopNudge(threadId);
+  resetProviderStopRecovery(threadId);
+}
+
+/** 读取线程已累计的有进展轮数（不存在时视为 0，不创建状态）。 */
+function peekContinuationProgressRounds(threadId: string): number {
+  return longTaskProgressByThread.get(threadId)?.progressRounds ?? 0;
+}
+
+/** 解析线程当前的自适应续跑上限（基础额度 + 有进展奖励，受硬上限约束）。 */
+function resolveThreadContinuationMaxRounds(threadId: string): number {
+  return resolveAdaptiveContinuationMaxRounds({
+    baseMaxRounds: readAutoContinuationSettings().maxRounds,
+    progressRounds: peekContinuationProgressRounds(threadId),
+  });
+}
+
+/**
+ * 解析长任务熔断时可用的备用模型。
+ * 仅当配置了全局回退链且 fallbackOn 允许非 usage-limit 失败时返回候选。
+ */
+function resolveLongTaskFallbackModelId(threadId: string, state: LongTaskProgressState): string | undefined {
+  const fallbackSettings = readIdeRetryFallbackSettings();
+  if (!retryFallbackAdmits(fallbackSettings.fallbackOn, false)) {
+    return undefined;
+  }
+  const chain = resolveFallbackChain({
+    chains: {},
+    globalChain: fallbackSettings.globalChain,
+  });
+  if (chain.length === 0) {
+    return undefined;
+  }
+  const currentModelId = readIdeThreadModelOverride(threadId) || undefined;
+  return pickFallbackModel(
+    orderFallbackCandidates(chain, currentModelId),
+    state.attemptedModelIds,
+  );
+}
 
 /** 读取线程当前未完成 todo 内容（pending/in_progress；无则空数组） */
 function readUnfinishedTodoItems(threadId: string): string[] {
@@ -4171,7 +4330,10 @@ function isGoalContinuationActive(threadId: string): boolean {
 }
 
 /** 收集线程齐活标志（通用续跑守卫输入；与 isThreadFullyIdle 同口径，逐项透出便于纯核判定） */
-function readContinuationChannelFlags(threadId: string): {
+function readContinuationChannelFlags(
+  threadId: string,
+  options: { ignoreTrailingUserMessage?: boolean } = {},
+): {
   isRunning: boolean;
   hasPendingUserInput: boolean;
   hasRunningAsyncJobs: boolean;
@@ -4184,13 +4346,17 @@ function readContinuationChannelFlags(threadId: string): {
   const last = msgs.at(-1);
   // info pending 用户输入：快照末条为 user 消息，或用户队列尚有未派发条目（0ms 续跑下防抢在队列出队前）
   const hasQueuedUserInput = (snap.pendingQueues[threadId]?.length ?? 0) > 0;
+  // info 已定案续跑派发时，末条 user 是刚刚被回答的请求（空停轮已丢弃），不视为新 pending 输入；
+  // info 新用户消息会经非续跑 dispatch 重置 pending，队列条目仍由 hasQueuedUserInput 阻断
+  const hasTrailingUserMessage =
+    options.ignoreTrailingUserMessage !== true && !!last && last.role === 'user';
   const gates = mergePendingInteractionSources(
     listPendingInteractionsForThread(threadId),
     snap.pendingInteractions[threadId] ?? [],
   );
   return {
     isRunning: isThreadBusyIncludingAcp(threadId),
-    hasPendingUserInput: hasQueuedUserInput || (!!last && last.role === 'user'),
+    hasPendingUserInput: hasQueuedUserInput || hasTrailingUserMessage,
     hasRunningAsyncJobs: hasRunningAsyncJobsForThread(threadId),
     hasPendingFollowUps: hasPendingFollowUps(threadId),
     hasActiveSubagent: hasActiveSubAgentTaskForThread(threadId),
@@ -4208,21 +4374,24 @@ function buildContinuationContext(
     hasInlineEditPayload: boolean;
     unexpectedStop: boolean | undefined;
     transportTruncated?: boolean;
+    rawFinishReason?: string;
   },
+  options: { ignoreTrailingUserMessage?: boolean } = {},
 ): ContinuationGuardContext {
   const settings = readAutoContinuationSettings();
   return {
     enabled: settings.enabled,
     goalActive: isGoalContinuationActive(threadId),
-    ...readContinuationChannelFlags(threadId),
+    ...readContinuationChannelFlags(threadId, options),
     round: continuationRoundByThread.get(threadId) ?? 0,
-    maxRounds: settings.maxRounds,
+    maxRounds: resolveThreadContinuationMaxRounds(threadId),
     completion: completion.completion,
     stepExhausted: completion.stepExhausted,
     hasUnfinishedTodo: completion.hasUnfinishedTodo,
     hasInlineEditPayload: completion.hasInlineEditPayload,
     unexpectedStop: completion.unexpectedStop,
     transportTruncated: completion.transportTruncated,
+    rawFinishReason: completion.rawFinishReason,
   };
 }
 
@@ -4239,16 +4408,20 @@ function dispatchGenericContinuation(threadId: string): void {
   if (!pending) {
     return;
   }
-  const settings = readAutoContinuationSettings();
+  const maxRounds = resolveThreadContinuationMaxRounds(threadId);
   const round = (continuationRoundByThread.get(threadId) ?? 0) + 1;
   continuationRoundByThread.set(threadId, round);
+  // info 仅 judge 命中的意外停续跑占用一次性门控；DSML 纠正等其他路径不占用
+  if (pending.fromUnexpectedStopJudge === true) {
+    markUnexpectedStopNudgeDispatched(readUnexpectedStopNudge(threadId));
+  }
   const winId = readThreadWin(threadId);
   // info 渲染层提示：续跑轮次/原因可见（供流内系统提示 + 可停止）
   pushIdeChatEvent(winId, {
     type: 'continuation_scheduled',
     threadId,
     round,
-    maxRounds: settings.maxRounds,
+    maxRounds,
     reason: pending.reason,
   });
   // info 续跑轮派发：不追加用户消息，注入段经 continuation 标记生效
@@ -4256,8 +4429,10 @@ function dispatchGenericContinuation(threadId: string): void {
     continuation: true,
     continuationReason: pending.reason,
     continuationRound: round,
-    continuationMaxRounds: settings.maxRounds,
+    continuationMaxRounds: maxRounds,
+    ...(pending.extraNudge ? { continuationExtraNudge: pending.extraNudge } : {}),
     ...(pending.todoItems.length > 0 ? { continuationTodoItems: pending.todoItems } : {}),
+    ...(pending.modelId ? { modelId: pending.modelId } : {}),
   });
 }
 
@@ -4272,13 +4447,18 @@ function scheduleContinuationDispatch(threadId: string, attempt = 0): void {
     return;
   }
   // info 派发前复核：通道开放（开关/互斥/齐活/上限）；原因已在调度时定案
-  const ctx = buildContinuationContext(threadId, {
-    completion: 'text-stop',
-    stepExhausted: false,
-    hasUnfinishedTodo: false,
-    hasInlineEditPayload: false,
-    unexpectedStop: pending.reason === 'unexpected-stop' ? true : undefined,
-  });
+  const ctx = buildContinuationContext(
+    threadId,
+    {
+      completion: 'text-stop',
+      stepExhausted: false,
+      hasUnfinishedTodo: false,
+      hasInlineEditPayload: false,
+      unexpectedStop: pending.reason === 'unexpected-stop' ? true : undefined,
+    },
+    // info 已定案续跑：刚被回答的末条 user 不阻断派发（新用户消息会重置 pending / 队列仍阻断）
+    { ignoreTrailingUserMessage: true },
+  );
   if (isContinuationChannelOpen(ctx)) {
     dispatchGenericContinuation(threadId);
     return;
@@ -4314,24 +4494,36 @@ async function scheduleGenericContinuationTurn(
 ): Promise<void> {
   const settings = readAutoContinuationSettings();
   const round = continuationRoundByThread.get(threadId) ?? 0;
-  if (!settings.enabled || isGoalContinuationActive(threadId) || round >= settings.maxRounds) {
+  // info 自适应预算：基础额度 + 有进展轮次奖励，连续无进展仍由长任务熔断负责
+  const maxRounds = resolveAdaptiveContinuationMaxRounds({
+    baseMaxRounds: settings.maxRounds,
+    progressRounds: peekContinuationProgressRounds(threadId),
+  });
+  if (!settings.enabled || isGoalContinuationActive(threadId) || round >= maxRounds) {
     return;
   }
   // info 轮内压缩死路停驻：本轮已无法腾出空间，继续续跑只会重发超限上下文——直接阻断
   if (signal.midTurnDeadEnd) {
-    continuationRoundByThread.delete(threadId);
+    resetContinuationSagaState(threadId);
     aiLogger.warn(
       `[ide-agent] 通用续跑阻断（轮内压缩死路）: threadId=${threadId}，本轮已沿用裁剪内容推进，不再自动续跑`,
     );
     return;
   }
-  // info 轮末循环护栏：流多次假死（原地空转）时阻断自动续跑——继续续跑只增 token 不增进展
+  // info 轮末循环护栏：思考重复直接阻断；流 stall 交给长任务治理，以便先尝试切模型
   const loopGuard = evaluateLoopGuard({
-    stallCount: signal.stallCount ?? 0,
+    stallCount: 0,
     thinkingLoopDetected: signal.thinkingLoopDetected ?? false,
   });
   if (loopGuard.terminateContinuation) {
-    continuationRoundByThread.delete(threadId);
+    resetContinuationSagaState(threadId);
+    pushIdeChatEvent(readThreadWin(threadId), {
+      type: 'error',
+      threadId,
+      message: '本轮检测到思考内容重复，已停止自动续跑，避免原地空转。',
+      errorCode: 'LONG_TASK_STOPPED',
+      attribution: 'long-task',
+    });
     aiLogger.warn(
       `[ide-agent] 通用续跑阻断（循环护栏）: threadId=${threadId}, notice=${loopGuard.noticeKey ?? 'unknown'}, stalls=${signal.stallCount ?? 0}`,
     );
@@ -4344,9 +4536,34 @@ async function scheduleGenericContinuationTurn(
   // info 等待用户答复判定：末轮正文在向用户提问/等确认时不得自动续跑
   // info （否则模型自问自答形成空转：上轮问「需要我继续吗」、下轮自答「好的」再问下一句）
   if (isAwaitingUserAnswer(signal.assistantText)) {
-    continuationRoundByThread.delete(threadId);
+    resetContinuationSagaState(threadId);
     aiLogger.info(
       `[ide-agent] 通用续跑跳过（等待用户答复）: threadId=${threadId}, completion=${completion}`,
+    );
+    return;
+  }
+  // info 意外停一次性门控：已派发 nudge 后的可见文本视为模型最终答复，不再重复 judge
+  const shouldJudge = shouldJudgeUnexpectedStop(readUnexpectedStopNudge(threadId), {
+    completion,
+    hadToolCalls: signal.hadToolCalls,
+  });
+  // info provider 特殊停止恢复：pause_turn 独立上限，DSML 泄漏最多纠正两次
+  const providerDecision = observeProviderStop(readProviderStopRecovery(threadId), {
+    rawFinishReason: signal.rawFinishReason,
+    hadToolCalls: signal.hadToolCalls,
+    assistantText: signal.assistantText,
+  });
+  if (providerDecision.action === 'stop') {
+    resetContinuationSagaState(threadId);
+    pushIdeChatEvent(readThreadWin(threadId), {
+      type: 'error',
+      threadId,
+      message: providerDecision.message,
+      errorCode: 'LONG_TASK_STOPPED',
+      attribution: 'long-task',
+    });
+    aiLogger.warn(
+      `[ide-agent] provider 停止恢复熔断: threadId=${threadId}, reason=${providerDecision.reason}, round=${round}`,
     );
     return;
   }
@@ -4363,45 +4580,123 @@ async function scheduleGenericContinuationTurn(
     hasInlineEditPayload,
     unexpectedStop: undefined,
     transportTruncated: signal.transportTruncated === true,
+    rawFinishReason: signal.rawFinishReason,
   });
   let reason = resolveContinuationReason(baseCtx);
+  let extraNudge: string | undefined;
+  let fromUnexpectedStopJudge = false;
+  // info DSML 标记泄漏：不降级更高优先级的机器信号，仅在无原因或已有意外停时接管
+  if (
+    providerDecision.action === 'continue' &&
+    providerDecision.reason === 'dsml-leak' &&
+    (!reason || reason === 'unexpected-stop')
+  ) {
+    reason = 'unexpected-stop';
+    extraNudge = providerDecision.nudge;
+  }
   // info text-stop 且无其他机器信号：以 judge 判定「声称要做却停住」，命中才续跑
   if (
     !reason &&
+    shouldJudge &&
     completion === 'text-stop' &&
     !stepExhausted &&
     !hasUnfinishedTodo &&
     signal.assistantText.trim()
   ) {
     const judgeConfig = resolveIdeAuxiliaryModelConfig('judge', threadId);
+    const userRequest = readLatestUserRequest(threadId);
     const verdict = judgeConfig
       ? await runUnexpectedStopJudge({
           modelConfig: judgeConfig,
           message: signal.assistantText,
+          ...(userRequest ? { request: userRequest } : {}),
         })
       : undefined;
     if (verdict === true) {
       reason = 'unexpected-stop';
+      fromUnexpectedStopJudge = true;
     }
   }
   if (!reason) {
     // info 连续语义：本轮非「疑似未完」正常收尾即清零续跑计数（仅计连续的空停/意外停/预算/待办）
-    continuationRoundByThread.delete(threadId);
+    resetContinuationSagaState(threadId);
     aiLogger.info(
       `[ide-agent] 通用续跑未命中: threadId=${threadId}, completion=${completion}, stepExhausted=${stepExhausted}, hasUnfinishedTodo=${hasUnfinishedTodo}`,
     );
     return;
   }
+  // info 长任务治理：连续无进展/空停/流 stall 时先切备用模型，仍失败则停止自动续跑
+  const progressState = readLongTaskProgressState(threadId);
+  const currentModelId = readIdeThreadModelOverride(threadId) || undefined;
+  const fallbackModelId = resolveLongTaskFallbackModelId(threadId, progressState);
+  const longTaskDecision = observeLongTaskRound(
+    progressState,
+    {
+      completion,
+      hadToolCalls: signal.hadToolCalls,
+      toolCallCount: signal.toolCallCount ?? 0,
+      ...(signal.toolCallSignature ? { toolCallSignature: signal.toolCallSignature } : {}),
+      assistantText: signal.assistantText,
+      ...(signal.finishReason ? { finishReason: signal.finishReason } : {}),
+      stallCount: signal.stallCount ?? 0,
+      isPausedTurn: reason === 'paused-turn',
+    },
+    {
+      ...(currentModelId ? { currentModelId } : {}),
+      ...(fallbackModelId ? { fallbackModelId } : {}),
+    },
+  );
+  if (longTaskDecision.action === 'stop') {
+    resetContinuationSagaState(threadId);
+    pushIdeChatEvent(readThreadWin(threadId), {
+      type: 'error',
+      threadId,
+      message: longTaskDecision.message,
+      errorCode: 'LONG_TASK_STOPPED',
+      attribution: 'long-task',
+    });
+    aiLogger.warn(
+      `[ide-agent] 长任务熔断: threadId=${threadId}, reason=${longTaskDecision.reason}, round=${round}`,
+    );
+    return;
+  }
+  if (longTaskDecision.action === 'fallback') {
+    aiLogger.warn(
+      `[ide-agent] 长任务切换备用模型: threadId=${threadId}, reason=${longTaskDecision.reason}, to=${longTaskDecision.modelId}, round=${round}`,
+    );
+    pushIdeChatEvent(readThreadWin(threadId), {
+      type: 'model_fallback',
+      threadId,
+      ...(currentModelId ? { fromModelId: currentModelId } : {}),
+      toModelId: longTaskDecision.modelId,
+      attempt: progressState.attemptedModelIds.length,
+      reason: longTaskDecision.reason,
+    });
+    pendingContinuationByThread.set(threadId, {
+      reason,
+      todoItems,
+      modelId: longTaskDecision.modelId,
+      ...(extraNudge ? { extraNudge } : {}),
+      ...(fromUnexpectedStopJudge ? { fromUnexpectedStopJudge: true } : {}),
+    });
+    scheduleContinuationDispatch(threadId);
+    return;
+  }
   aiLogger.info(
     `[ide-agent] 通用续跑命中: threadId=${threadId}, reason=${reason}, round=${round}`,
   );
-  pendingContinuationByThread.set(threadId, { reason, todoItems });
+  pendingContinuationByThread.set(threadId, {
+    reason,
+    todoItems,
+    ...(extraNudge ? { extraNudge } : {}),
+    ...(fromUnexpectedStopJudge ? { fromUnexpectedStopJudge: true } : {}),
+  });
   scheduleContinuationDispatch(threadId);
 }
 
 /** 重置线程通用续跑状态（用户发新消息 / 中止时调用：清计数 + 取消待派发定时） */
 function resetGenericContinuation(threadId: string): void {
-  continuationRoundByThread.delete(threadId);
+  resetContinuationSagaState(threadId);
   pendingContinuationByThread.delete(threadId);
   const timer = continuationRetryTimers.get(threadId);
   if (timer !== undefined) {
@@ -4430,9 +4725,57 @@ function dropTrailingEmptyAssistantTurn(threadId: string): void {
   if (hasTool || hasText) {
     return;
   }
+  const removedId = last.id;
   msgs.pop();
   next.messages[threadId] = msgs;
   writeSnapshot(next);
+  // info 空轮已落盘时追加空摘要 branch 折叠，锚定空轮之前 entry，重载后不再恢复该空轮
+  if (removedId) {
+    persistTrailingEmptyTurnDiscard(threadId, removedId);
+  }
+}
+
+/**
+ * 持久化丢弃末尾空 assistant 轮：
+ * JSONL 追加空摘要 branch 折叠，parentId 指向空轮之前 entry；派生视图据此截断空轮。
+ * 仅当目标 entry 仍是 JSONL 最后一条记录时执行：其后若已有 model_mention 等元数据，
+ * 折叠会把元数据挂到非活动分支，此时宁可跳过持久化丢弃（快照已移除空轮）。
+ */
+function persistTrailingEmptyTurnDiscard(threadId: string, messageId: string): void {
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return;
+  }
+  const file = sessionFilePath({
+    root: ctx.root,
+    workspaceKey: ctx.meta.workspaceKey,
+    threadId,
+  });
+  void enqueueJsonlWrite(threadId, async () => {
+    const entries = await readSessionEntries(file);
+    let targetIndex = -1;
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index];
+      if (
+        (entry.kind === 'message' || entry.kind === 'custom_message') &&
+        entry.id === messageId
+      ) {
+        targetIndex = index;
+      }
+    }
+    // info 目标已不是末条记录（并发追加了新消息或元数据），放弃折叠避免误伤
+    if (targetIndex < 0 || targetIndex !== entries.length - 1) {
+      return;
+    }
+    const target = entries[targetIndex];
+    await appendBranchEntry({
+      root: ctx.root,
+      meta: ctx.meta,
+      threadId,
+      fromEntryId: target.parentId ?? null,
+      summary: '',
+    });
+  });
 }
 
 /**
@@ -4636,6 +4979,7 @@ function dispatchTurn(
       typeof payload.continuationMaxRounds === 'number'
         ? payload.continuationMaxRounds
         : undefined,
+    continuationExtraNudge: asString(payload.continuationExtraNudge) || undefined,
     continuationTodoItems: asStringList(payload.continuationTodoItems),
     streamNonce:
       typeof payload.streamNonce === 'number' ? payload.streamNonce : undefined,
@@ -4655,6 +4999,8 @@ function dispatchTurn(
     knowledgeBaseIds: parseKnowledgeBaseIds(payload.knowledgeBaseIds),
     // info 按轮联网开关（缺失维持既有工具面；显式 false 本轮移除 web 工具）
     webSearch: parseWebSearch(payload.webSearch),
+    // info 线程存在性透传：删除竞态下续跑入口据此跳过空历史请求
+    threadExists: !!threadRecord,
     history: historyItems,
     // info 跨轮摘要缓存读取透传（复用命中时服务层跳过 LLM 摘要；旧数据无 lastSummary 自动走生成分支）
     compactState: snapshot.compactState[threadId],

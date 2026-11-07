@@ -57,12 +57,23 @@ function resolveActiveModel(): string | undefined {
 }
 
 /** IDE 结果转模型可见内容：content 块 text 拼接（isError 由 execute 层返回保持 IDE 语义） */
-function ideToolResultToModelOutput(output: unknown): ToolModelOutput {
-  const result = output as { content?: IdeToolContentBlock[] } | null;
+function ideToolResultToModelOutput(tool: IdeToolName, output: unknown): ToolModelOutput {
+  const result = output as
+    | {
+        content?: IdeToolContentBlock[];
+        details?: { fileCount?: unknown; truncated?: unknown };
+      }
+    | null;
   const text = (result?.content ?? [])
     .map((block) => block.text ?? '')
     .filter((part) => part !== '')
     .join('\n');
+  // info glob 结果补文件总数/截断状态，避免模型无法判断目录列举是否完整
+  const fileCount = result?.details?.fileCount;
+  if (tool === 'glob' && typeof fileCount === 'number' && Number.isFinite(fileCount)) {
+    const suffix = `[glob: ${fileCount} files${result?.details?.truncated === true ? ', truncated' : ''}]`;
+    return { type: 'text', value: text ? `${text}\n${suffix}` : suffix };
+  }
   return { type: 'text', value: text };
 }
 
@@ -134,7 +145,8 @@ function pushDebugResultView(params: unknown, output: unknown): void {
 function buildIdeToolProxy(client: IdeToolWorkerClient, tool: IdeToolName): AnyAgentTool {
   const entry = getIdeToolCatalogEntry(tool);
   // info 写类与命令执行类工具统一走危险 + 强审批（bash 可产生任意副作用，须用户审批兜底）
-  const isMutating = tool === 'write' || tool === 'edit' || tool === 'bash';
+  const isMutating =
+    tool === 'write' || tool === 'edit' || tool === 'ast_edit' || tool === 'bash';
   // info debug（DAP）按 action 分级审批：只读观察免审批、执行类强审批（其余工具保持 tool 级逻辑不变）
   if (tool === 'debug') {
     return {
@@ -147,7 +159,7 @@ function buildIdeToolProxy(client: IdeToolWorkerClient, tool: IdeToolName): AnyA
       needsApprovalInput: (params) =>
         !isDebugReadonlyAction((params as { action?: unknown }).action),
       timeout: IDE_TOOL_PROXY_RPC_TIMEOUT_MS + 10_000,
-      toModelOutput: ({ output }) => ideToolResultToModelOutput(output),
+      toModelOutput: ({ output }) => ideToolResultToModelOutput(tool, output),
       execute: (params) => executeIdeToolProxy(client, tool, params),
       executeWithContext: (params, context) => executeIdeToolProxy(client, tool, params, context),
     };
@@ -162,7 +174,7 @@ function buildIdeToolProxy(client: IdeToolWorkerClient, tool: IdeToolName): AnyA
     readOnly: !isMutating,
     // info IDE 工具自带 abort 透传与超时，框架级超时与 RPC 上限保持一致并留收口余量
     timeout: IDE_TOOL_PROXY_RPC_TIMEOUT_MS + 10_000,
-    toModelOutput: ({ output }) => ideToolResultToModelOutput(output),
+    toModelOutput: ({ output }) => ideToolResultToModelOutput(tool, output),
     execute: (params) => executeIdeToolProxy(client, tool, params),
     executeWithContext: (params, context) => executeIdeToolProxy(client, tool, params, context),
   };

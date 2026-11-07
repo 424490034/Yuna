@@ -19,6 +19,10 @@ export interface IdeTurnToolCall {
   name: string;
   /** 调用参数 */
   args: unknown;
+  /** 工具调用稳定标识（用于回查本次调用结果） */
+  toolCallId?: string;
+  /** 工具返回结果 */
+  result?: unknown;
 }
 
 /** 重复工具调用检测结果（供调用方渲染重定向提示） */
@@ -29,10 +33,15 @@ export interface IdeToolCallLoopDetection {
   count: number;
   /** 参数摘要（规范化 JSON，截断） */
   argumentsSummary: string;
+  /** 本次重复调用的结果摘要（截断；无文本结果为空字符串） */
+  resultSummary: string;
 }
 
 /** 参数摘要字符上限 */
 const ARGUMENTS_SUMMARY_LIMIT = 400;
+
+/** 结果摘要字符上限 */
+const RESULT_SUMMARY_LIMIT = 200;
 
 /** 递归规范化工具参数：key 排序（跨轮集合比对用，顺序差异不误判） */
 function canonicalizeValue(value: unknown): unknown {
@@ -54,6 +63,61 @@ function canonicalizeValue(value: unknown): unknown {
 function summarizeArguments(args: unknown): string {
   const text = JSON.stringify(canonicalizeValue(args)) ?? '';
   return text.length > ARGUMENTS_SUMMARY_LIMIT ? `${text.slice(0, ARGUMENTS_SUMMARY_LIMIT)}…` : text;
+}
+
+/** JSON 序列化结果（循环引用等异常返回空字符串） */
+function stringifyResult(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/** 提取结果原始文本（无法提取时返回空字符串） */
+function extractToolResultText(result: unknown): string {
+  if (typeof result === 'string') {
+    return result;
+  }
+  if (Array.isArray(result)) {
+    return stringifyResult(result);
+  }
+  if (result && typeof result === 'object') {
+    const record = result as Record<string, unknown>;
+    if (typeof record.output === 'string') {
+      return record.output;
+    }
+    if (record.output && typeof record.output === 'object') {
+      return stringifyResult(record.output);
+    }
+    return stringifyResult(record);
+  }
+  return '';
+}
+
+/**
+ * 工具结果摘要：优先取字符串 / output 文本，其余 JSON 化；
+ * 压缩空白后截断到 200 字符并追加省略号，无法提取返回空字符串。
+ */
+export function summarizeToolResult(result: unknown): string {
+  const text = extractToolResultText(result).replace(/\s+/g, ' ').trim();
+  if (text.length === 0) {
+    return '';
+  }
+  return text.length > RESULT_SUMMARY_LIMIT
+    ? `${text.slice(0, RESULT_SUMMARY_LIMIT)}…`
+    : text;
+}
+
+/** 按 toolCallId 定位重复调用自身的工具结果（找不到返回 undefined） */
+function resolveReportResult(
+  toolCalls: readonly IdeTurnToolCall[],
+  reportCall: IdeTurnToolCall,
+): unknown {
+  if (reportCall.toolCallId === undefined) {
+    return undefined;
+  }
+  return toolCalls.find((call) => call.toolCallId === reportCall.toolCallId)?.result;
 }
 
 /**
@@ -103,6 +167,7 @@ export class IdeToolCallLoopGuard {
       toolName: reportCall.name,
       count: this.count,
       argumentsSummary: summarizeArguments(reportCall.args),
+      resultSummary: summarizeToolResult(resolveReportResult(toolCalls, reportCall)),
     };
   }
 
@@ -119,6 +184,7 @@ export function renderLoopRedirect(detection: IdeToolCallLoopDetection): string 
     '<system-interrupt reason="tool_call_loop_detected">',
     `You called \`${detection.toolName}\` ${detection.count} consecutive turns with identical arguments:`,
     `\`${detection.argumentsSummary}\``,
+    `Last result (truncated): \`${detection.resultSummary || '(no text result)'}\``,
     '',
     `NEVER call \`${detection.toolName}\` with those arguments again. Use different arguments, choose another tool, or summarize findings and yield if complete.`,
     '</system-interrupt>',

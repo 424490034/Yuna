@@ -102,6 +102,29 @@ describe('resolveContinuationReason', () => {
     ).toBe('transport-truncated');
   });
 
+  it('pause_turn 优先于 empty-stop / 预算 / judge / todo', () => {
+    expect(
+      resolveContinuationReason(
+        baseContext({
+          rawFinishReason: 'pause_turn',
+          completion: 'empty-stop',
+          stepExhausted: true,
+          hasInlineEditPayload: true,
+          unexpectedStop: true,
+          hasUnfinishedTodo: true,
+        }),
+      ),
+    ).toBe('paused-turn');
+  });
+
+  it('pause_turn 仍让位于传输截断', () => {
+    expect(
+      resolveContinuationReason(
+        baseContext({ transportTruncated: true, rawFinishReason: 'pause_turn' }),
+      ),
+    ).toBe('transport-truncated');
+  });
+
   it('无任何信号 → 无原因', () => {
     expect(resolveContinuationReason(baseContext())).toBeUndefined();
   });

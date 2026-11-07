@@ -21,7 +21,7 @@ import { createComputerCapabilityTool } from './computerCapabilityTool';
 import type { CapabilityToolHandler } from './capabilityToolTypes';
 import { createFrameHandlers } from './ideToolWorkerFrames';
 import { createLspCapability, type LspCapability, type YunaLspOverrides } from './lspCapability';
-import type { DescribeBucket, WorkerSession } from './ideToolWorkerSession';
+import { PendingPreviewQueue, type DescribeBucket, type WorkerSession } from './ideToolWorkerSession';
 
 /** 会话 LRU 上限（主进程 dispose 显式清理，此为兜底防泄漏） */
 const MAX_SESSIONS = 32;
@@ -121,9 +121,14 @@ export function createWorkerRuntime(
       activeModel: model,
       tools: new Map(),
       capabilityTools: new Map(),
+      pendingQueue: new PendingPreviewQueue(),
       session: {
         cwd,
         hasUI: false,
+        // info 暂存预览队列：ast_edit 等工具注册待应用动作，xd://resolve/reject 经帧消费
+        getToolChoiceQueue: () => created.pendingQueue,
+        peekPendingInvoker: () => created.pendingQueue.peekPendingInvoker(),
+        clearPendingInvokers: () => created.pendingQueue.clearPendingInvokers(),
         getSessionFile: () => null,
         getSessionSpawns: () => null,
         // info 内核 LSP：overrides 注入 lsp.* 设置键（enabled/lazy/formatOnWrite 等 8 项）
@@ -135,6 +140,10 @@ export function createWorkerRuntime(
           lspCapability.emitDeferredDiagnostics({ sessionKey, entry });
         },
         getActiveModelString: () => created.activeModel,
+      } as IdeToolVendorToolSession & {
+        getToolChoiceQueue: () => PendingPreviewQueue;
+        peekPendingInvoker: () => ((input: unknown) => Promise<unknown> | unknown) | undefined;
+        clearPendingInvokers: () => void;
       },
       // info 能力会话与常驻会话共享同一份可变模型状态（会话中途切换模型后实时生效）
       capabilitySession: createCapabilitySession({

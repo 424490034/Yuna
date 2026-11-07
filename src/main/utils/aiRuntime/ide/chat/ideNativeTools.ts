@@ -12,7 +12,10 @@ import {
   refreshIdeToolProxyDescriptions,
 } from '../../../ai/tools/ide/proxy/ideToolProxies';
 import type { IdeToolDescribeRefreshOptions } from '../../../ai/tools/ide/proxy/ideToolProxies';
-import type { IdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
+import {
+  getIdeToolWorkerClient,
+  type IdeToolWorkerClient,
+} from '../../../ai/tools/ide/IdeToolWorkerClient';
 import type { AnyAgentTool, ToolExecutionContext } from '../../../ai/tools/_shared/toolTypes';
 import { resolveToolInputSchema } from '../../../ai/tools/_shared/schemaResolver';
 import { catalogPromptOverride } from '../../core/tools/builtins/catalogToolDesc';
@@ -285,6 +288,7 @@ const IDE_TOOL_PROMPT_KEY: Record<string, string> = Object.fromEntries(
 const IDE_TOOL_GATE_KEY: Record<string, string> = {
   write: 'write_file',
   edit: 'edit_file',
+  ast_edit: 'edit_file',
   bash: 'run_command',
 };
 
@@ -355,7 +359,11 @@ function buildIdeNativeTool(
   options: IdeNativeToolOptions,
 ): IdeNativeToolEntry {
   // info 写类 + 命令执行类（bash）：走审批门；其余只读工具走只读白名单
-  const isMutating = proxyTool.name === 'write' || proxyTool.name === 'edit' || proxyTool.name === 'bash';
+  const isMutating =
+    proxyTool.name === 'write' ||
+    proxyTool.name === 'edit' ||
+    proxyTool.name === 'ast_edit' ||
+    proxyTool.name === 'bash';
   const workspaceHint = ` Workspace root: ${options.workspaceRoot.replace(/\\/g, '/')}. Relative paths resolve inside it.`;
   // info 设置面板 tool.ide* 覆盖优先：命中用户覆盖时以覆盖文本替换描述，
   // info 未覆盖时保留 describe 分档动态值（getter 每次求值），避免静态默认覆盖模型适配变体
@@ -512,6 +520,24 @@ function buildIdeNativeTool(
             // info （审批门/防过期编辑门/快照/触碰链路全保留）
             params = rewriteEditPathCandidate(params, resolution.path);
             rawPath = resolution.path;
+          }
+        }
+        // info 暂存预览决议：xd://resolve / xd://reject 直达 worker 队列，应用 ast_edit 等预览
+        if (proxyTool.name === 'write') {
+          const resolveDevice = /^xd:\/\/(resolve|reject)\/?$/i.exec(rawPath.trim());
+          if (resolveDevice) {
+            try {
+              const result = await (options.client ?? getIdeToolWorkerClient()).resolvePending({
+                sessionKey: session.threadId ?? options.threadId ?? 'IDE-shared',
+                cwd: session.workspaceRoot ?? options.workspaceRoot,
+                action: resolveDevice[1].toLowerCase() === 'resolve' ? 'apply' : 'discard',
+                reason: typeof params.content === 'string' ? params.content : '',
+              });
+              const text = ideToolResultToText(result);
+              return text || `ok: ${resolveDevice[1].toLowerCase() === 'resolve' ? 'applied' : 'discarded'} pending preview`;
+            } catch (error) {
+              return `error: ${error instanceof Error ? error.message : String(error)}`;
+            }
           }
         }
         // info 会话身份字段穿线（signal/线程/技能/规则/附件/local 根映射）

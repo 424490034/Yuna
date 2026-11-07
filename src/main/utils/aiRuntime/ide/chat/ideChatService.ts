@@ -1129,6 +1129,7 @@ import {
 // info 畸形工具调用纠正续跑：识别 + 纠正指令（畸形调用纠正语义）
 import {
   buildContinuationMessages,
+  canStartIdeTurnWithHistory,
   resolveContinuationDelta,
   buildMalformedFunctionCallInstruction,
   buildStreamDropContinueInstruction,
@@ -4285,7 +4286,7 @@ function readIdeMentionableModels(): ModelMentionCandidate[] {
 }
 
 /** 读取模型回退链设置（agent 域单链配置；归一化清洗，坏数据不进入判定链） */
-function readIdeRetryFallbackSettings(): {
+export function readIdeRetryFallbackSettings(): {
   globalChain: string[];
   fallbackOn: ReturnType<typeof normalizeRetryFallbackOn>;
 } {
@@ -6140,7 +6141,10 @@ export async function buildIdeToolSet(
         const notice = windowApplied
           ? `\n\n${globWindowNotice(GLOB_STAT_WINDOW, totalMatches)}`
           : '';
-        return header + hits.join('\n') + notice;
+        // info 末尾固定附总数/截断标记，模型无需从列表长度推断是否完整
+        const truncated = windowApplied || hits.length < totalMatches;
+        const countLine = `[glob: ${totalMatches} files${truncated ? ', truncated' : ''}]`;
+        return `${header}${hits.join('\n')}${notice}\n\n${countLine}`;
       },
     });
     // info 工作区内容搜索工具：ripgrep 引擎（共享 searchRgCore）
@@ -8011,6 +8015,7 @@ export async function buildIdeToolSet(
               'uploadFile',
               'getConfig',
               'getState',
+              'tabs',
               'setConfig',
               'resetConfig',
               'closeSidebar',
@@ -8168,6 +8173,7 @@ export async function buildIdeToolSet(
           | 'uploadFile'
           | 'getConfig'
           | 'getState'
+          | 'tabs'
           | 'setConfig'
           | 'resetConfig';
         url?: string;
@@ -8298,6 +8304,7 @@ export async function buildIdeToolSet(
           // info 取代此前「报错要求用户手动开窗」的语义；配置类与关闭类不触发开窗
           const windowActions = [
             'getState',
+            'tabs',
             'navigate',
             'reload',
             'stop',
@@ -8317,14 +8324,22 @@ export async function buildIdeToolSet(
           if (windowReady && !windowReady.ok) {
             return `error: ${windowReady.error ?? 'browser-window-not-ready'}. Tried to open the built-in browser window automatically; please retry shortly.`;
           }
+          // info 窗口存活但页面未挂载：只读状态返回空清单，页面动作给出先导航的明确指引
+          if (windowReady?.ok && !windowReady.hasWebview && input.action !== 'navigate') {
+            if (input.action === 'getState' || input.action === 'tabs') {
+              return JSON.stringify({ activeTab: null, tabs: [] }, null, 2);
+            }
+            return 'error: browser window is open but no page is loaded yet; call browser_control with action "navigate" first.';
+          }
           switch (input.action) {
             // info 读取当前浏览器配置（分区/UA/代理/指纹等全量视图）
             case 'getConfig': {
               const payload = await readYunaBrowserConfigPayload(hostKey);
               return JSON.stringify(payload, null, 2);
             }
-            // info 读取浏览器运行态（活动标签页 + 标签页列表摘要；渲染层经回执通道返回）
-            case 'getState': {
+            // info 读取浏览器运行态（活动标签页 + 标签页列表摘要；tabs 为同义动作）
+            case 'getState':
+            case 'tabs': {
               const state = await awaitBrowserCommandResult(
                 hostKey,
                 { type: 'getActiveTab' },
@@ -12853,7 +12868,7 @@ function createSteeringToolWrap(
 
 /**
  * 工具循环防护配置解析：env 阈值覆盖（YUAN_TOOL_LOOP_GUARD_THRESHOLD），
- * '0'/'off' 显式关闭返回 null（不检测）；默认阈值 3（连续 3 轮相同调用集合触发重定向）。
+ * '0'/'off' 显式关闭返回 null（不检测）；默认阈值 5（连续 5 轮相同调用集合触发重定向）。
  */
 function resolveToolLoopGuardOptions(): IdeToolCallLoopGuardOptions | null {
   const raw = process.env.YUAN_TOOL_LOOP_GUARD_THRESHOLD;
@@ -12862,7 +12877,7 @@ function resolveToolLoopGuardOptions(): IdeToolCallLoopGuardOptions | null {
   }
   const parsed = raw ? Number(raw) : NaN;
   const threshold =
-    Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 3;
+    Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 5;
   return { threshold };
 }
 
@@ -13179,6 +13194,7 @@ function buildContinuationNudgeSection(options: {
   continuationReason?: ContinuationReason;
   continuationRound?: number;
   continuationMaxRounds?: number;
+  continuationExtraNudge?: string;
   continuationTodoItems?: string[];
 }): string {
   if (!options.continuation) {
@@ -13188,6 +13204,10 @@ function buildContinuationNudgeSection(options: {
     transportTruncated: catalogPromptText(
       'runtime.continuation.transportTruncated',
       '你上一条回复因网络中断被截断，已有内容已保留。请从中断处继续输出，与已有内容自然衔接；不要重复已有内容，不要重述任务背景。',
+    ),
+    pausedTurn: catalogPromptText(
+      'runtime.continuation.pausedTurn',
+      '上一步被 provider 的非终止停止（pause_turn）中断，任务尚未结束。请从断点继续推进：直接调用下一步工具，或给出最终结论。',
     ),
     emptyStop: catalogPromptText(
       'runtime.continuation.emptyStop',
@@ -13215,6 +13235,9 @@ function buildContinuationNudgeSection(options: {
     round: options.continuationRound ?? 1,
     maxRounds: options.continuationMaxRounds ?? 3,
     texts,
+    ...(options.continuationExtraNudge
+      ? { extraText: options.continuationExtraNudge }
+      : {}),
     ...(options.continuationTodoItems ? { unfinishedTodos: options.continuationTodoItems } : {}),
   });
 }
@@ -14485,6 +14508,8 @@ export interface IdeChatTurnOptions {
    * 缺省维持既有工具面；显式 false 时本轮移除 web__search / web__fetch
    */
   webSearch?: boolean;
+  /** 发起轮次时线程是否仍存在（chatRpc 快照判定；缺省按存在处理） */
+  threadExists?: boolean;
   /** 历史消息（含本轮用户消息与可选结构化 parts，由存储层提供） */
   history: IdeChatHistoryItem[];
   /** 跨轮摘要缓存（存储层从 compactState 快照读取传入；复用命中时跳过 LLM 摘要） */
@@ -14616,6 +14641,8 @@ export interface IdeChatTurnOptions {
   continuationRound?: number;
   /** 通用续跑上限（nudge 阶梯标注） */
   continuationMaxRounds?: number;
+  /** 通用续跑附加纠正文本（如 provider 标记泄漏的具体说明） */
+  continuationExtraNudge?: string;
   /** 未完成 todo 内容（unfinished-todo 原因附带清单） */
   continuationTodoItems?: string[];
 }
@@ -15777,6 +15804,21 @@ export async function runIdeChatTurn(
     onPersistPartial,
     onSettled,
   } = options;
+  // info 续跑守卫：线程已删除或历史为空时不得以空 messages 调 provider
+  const continuationTurn = options.continuation === true || options.goalContinuation === true;
+  if (
+    continuationTurn &&
+    !canStartIdeTurnWithHistory({
+      threadExists: options.threadExists !== false,
+      historyLength: history.length,
+    })
+  ) {
+    aiLogger.warn(
+      `[ide-agent] 跳过空历史续跑: threadId=${threadId} threadExists=${options.threadExists !== false} history=${history.length}`,
+    );
+    onSettled?.('aborted', '');
+    return;
+  }
   // info 轮次耗时采集器（chatRpc 创建并透传；缺省不打点）
   const latency = options.latencyCollector;
   // info 安装四类缓存计数读取器（幂等）
@@ -17513,7 +17555,19 @@ export async function runIdeChatTurn(
             aiLogger.warn(
               `[ide-agent] 条目/发送视图核验告警: ${consistency.issues
                 .slice(0, 5)
-                .map((issue) => issue.code)
+                .map((issue) => {
+                  const expectedText = issue.expected ?? '';
+                  const actualText = issue.actual ?? '';
+                  let diffIndex = -1;
+                  const max = Math.min(expectedText.length, actualText.length);
+                  for (let index = 0; index < max; index += 1) {
+                    if (expectedText[index] !== actualText[index]) {
+                      diffIndex = index;
+                      break;
+                    }
+                  }
+                  return `${issue.code}:${issue.entryId ?? '-'}:${expectedText.length}/${actualText.length}:d${diffIndex}`;
+                })
                 .join(',')}`,
             );
             if (fatalIssue) {
@@ -17591,7 +17645,10 @@ export async function runIdeChatTurn(
               const failed = isToolResultFailure(toolResult.output);
               const toolName = toolResult.toolName ?? '';
               midRunNudgeTracker.onToolResult(toolName, failed);
-              explorationTracker.onToolResult(toolName, failed);
+              // info 执行开始后清除已消费的收敛提醒，避免旧提醒逐 step 重注入
+              if (explorationTracker.onToolResult(toolName, failed) === 'execution-started') {
+                consumedExplorationNoticeTexts.length = 0;
+              }
             }
           }
           midRunNudgeProcessedSteps = stepList.length;
@@ -19762,6 +19819,7 @@ export async function runIdeChatTurn(
     const summary = {
       text: allSummaries[allSummaries.length - 1].text,
       finishReason: allSummaries[allSummaries.length - 1].finishReason,
+      rawFinishReason: allSummaries[allSummaries.length - 1].rawFinishReason,
       toolCalls: allSummaries.flatMap((s) => s.toolCalls),
     };
     aiLogger.info(
@@ -19792,7 +19850,12 @@ export async function runIdeChatTurn(
     // info 跨轮循环防护：记录本轮工具调用集合，达阈值缓存重定向供下一轮注入（只重定向、不中止）
     recordTurnToolLoop(
       threadId,
-      summary.toolCalls.map((call) => ({ name: call.toolName, args: call.args })),
+      summary.toolCalls.map((call) => ({
+        name: call.toolName,
+        args: call.args,
+        toolCallId: call.toolCallId,
+        result: call.result,
+      })),
     );
     // info 网关健康：正常完成（含有产出的中止轮）清零该网关连续零字节计数，自动解除冷却
     recordGatewayHealthy(resolution.config.baseUrl);
@@ -20112,9 +20175,14 @@ export async function runIdeChatTurn(
     const completionSignal: TurnCompletionSignal = {
       outcome: 'completed',
       ...(summary.finishReason ? { finishReason: summary.finishReason } : {}),
-      hadToolCalls: summary.finishReason === 'tool-calls',
+      ...(summary.rawFinishReason ? { rawFinishReason: summary.rawFinishReason } : {}),
+      hadToolCalls: summary.toolCalls.length > 0,
+      toolCallCount: summary.toolCalls.length,
+      toolCallSignature: summary.toolCalls
+        .map((call) => JSON.stringify([call.toolName, call.args]))
+        .join('|'),
       assistantText: turnBuilder.flattenText(),
-      // info 轮末循环护栏输入：流 stall 次数（多次假死视为原地空转，不应继续自动续跑）
+      // info 轮末循环护栏输入：流 stall 次数、思考重复检测；空白轮由调用方丢弃
       stallCount: streamStats.stallCount,
       // info 轮内死路停驻标记：死路状态下不再自动续跑（由调用方阻断）
       midTurnDeadEnd,
