@@ -8,6 +8,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 
 import { aiLogger } from '../../../logger';
+import { extractJsonSchemaContent, resolveToolInputSchema } from '../../../ai/tools/_shared/schemaResolver';
 
 import { IdeUrlRouter } from './ideUrlRouterCore';
 import { IdeXdevProtocolHandler } from './ideXdevProtocol';
@@ -204,13 +205,24 @@ export function ensureRouterRegistered(): void {
 
 /**
  * 从工具条目提取线 wire JSON Schema。
- * aiTool 条目的 inputSchema 字段（zod 形态经 resolveToolInputSchema 归一后为 JSON Schema 对象）。
+ * inputSchema 可能是 Zod schema / AI SDK Schema 包装 / 纯 JSON Schema，统一经 schemaResolver
+ * 归一后再解包出裸 JSON Schema；不归一会导致 Zod 定义的内建设备文档退化为 `{}`。
  * @param entry 工具条目
  * @returns JSON Schema；不可提取时 undefined（设备 docs 退化为无 schema 形态）
  */
 function extractJsonSchema(entry: IdeToolEntryLike): unknown {
 	const candidate = entry as { inputSchema?: unknown; parameters?: unknown };
-	return candidate.inputSchema ?? candidate.parameters;
+	const raw = candidate.inputSchema ?? candidate.parameters;
+	if (raw === undefined || raw === null) {
+		return undefined;
+	}
+	try {
+		const resolved = extractJsonSchemaContent(resolveToolInputSchema(raw));
+		return resolved ?? raw;
+	} catch {
+		// info 归一失败时保留原值，docs 渲染按既有退化路径处理
+		return raw;
+	}
 }
 
 /** 合法档位集合（非法自声明 fail-closed 到 exec） */

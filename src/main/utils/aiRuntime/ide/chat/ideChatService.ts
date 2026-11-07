@@ -228,6 +228,7 @@ import {
   isReadOnlyCapabilityCall,
   resolveCapabilityToolPlan,
   toModelToolContent,
+  type ModelToolContent,
 } from './capabilityToolsCore';
 // info 审批载荷可读化摘要（MCP 工具 / 设备写审批卡展示，替代原始 JSON dump）
 import {
@@ -8197,7 +8198,7 @@ export async function buildIdeToolSet(
         target_selector?: string;
         to_x?: number;
         to_y?: number;
-      }): Promise<string> => {
+      }): Promise<string | ModelToolContent> => {
         // info 宿主窗口即浏览器窗口的宿主（yunaWinId 经 hostId 解析；无交互上下文时无事件通道，诚实失败）
         if (!interaction) {
           return 'error: browser control requires an interactive session';
@@ -8541,27 +8542,36 @@ export async function buildIdeToolSet(
                       recursive: true,
                     });
                     await fs.writeFile(targetAbs, buf);
-                    return JSON.stringify(
-                      {
-                        path: targetAbs,
-                        ...(relPath ? { relPath } : {}),
-                        sizeBytes: buf.byteLength,
-                        ...(typeof shot.url === 'string'
-                          ? { url: shot.url }
-                          : {}),
-                        ...(typeof shot.title === 'string'
-                          ? { title: shot.title }
-                          : {}),
-                        ...(typeof shot.width === 'number'
-                          ? { width: shot.width }
-                          : {}),
-                        ...(typeof shot.height === 'number'
-                          ? { height: shot.height }
-                          : {}),
-                      },
-                      null,
-                      2,
-                    );
+                    // info 截图内联：图片直接回传模型可见内容，文本仅保留路径/尺寸元数据
+                    return toModelToolContent({
+                      content: [
+                        { type: 'image', data: base64, mimeType: 'image/png' },
+                        {
+                          type: 'text',
+                          text: JSON.stringify(
+                            {
+                              path: targetAbs,
+                              ...(relPath ? { relPath } : {}),
+                              sizeBytes: buf.byteLength,
+                              ...(typeof shot.url === 'string'
+                                ? { url: shot.url }
+                                : {}),
+                              ...(typeof shot.title === 'string'
+                                ? { title: shot.title }
+                                : {}),
+                              ...(typeof shot.width === 'number'
+                                ? { width: shot.width }
+                                : {}),
+                              ...(typeof shot.height === 'number'
+                                ? { height: shot.height }
+                                : {}),
+                            },
+                            null,
+                            2,
+                          ),
+                        },
+                      ],
+                    });
                   } catch (err) {
                     return `error: screenshot save failed: ${err instanceof Error ? err.message : String(err)}`;
                   }
@@ -11694,8 +11704,8 @@ export async function buildIdeToolSet(
     delete set['browser_control'];
     delete set['browserCapture'];
     delete set['playwright'];
-    set['browser'] = aiTool({
-      // info 工具描述取提示词目录条目（可由用户在提示词面板覆盖），回落内置描述
+    set['browser'] = declareToolTiers(aiTool({
+      // info 描述取提示词目录条目（用户可在提示词面板覆盖；缺失走内置回落）
       description: catalogPromptText('tool.browser', BROWSER_CAPABILITY_DESCRIPTION),
       inputSchema: browserCapabilityInputSchema,
       execute: async (input: unknown) => {
@@ -11764,10 +11774,14 @@ export async function buildIdeToolSet(
           throw error;
         }
       },
+    }), {
+      // info xd:// 设备写按动作分档：只读动作免审批，执行类走审批卡
+      loadMode: 'discoverable',
+      approvalTier: (args) => (isReadOnlyCapabilityCall('browser', args) ? 'read' : 'exec'),
     });
   }
   if (capabilityPlan.computerTool) {
-    set['computer'] = aiTool({
+    set['computer'] = declareToolTiers(aiTool({
       // info 工具描述取提示词目录条目（可由用户在提示词面板覆盖），回落内置描述
       description: catalogPromptText('tool.computer', COMPUTER_CAPABILITY_DESCRIPTION),
       inputSchema: computerCapabilityInputSchema,
@@ -11837,6 +11851,10 @@ export async function buildIdeToolSet(
           throw error;
         }
       },
+    }), {
+      // info xd:// 设备写按动作分档：capabilities/只读链/read_only run 免审批，执行类走审批卡
+      loadMode: 'discoverable',
+      approvalTier: (args) => (isReadOnlyCapabilityCall('computer', args) ? 'read' : 'exec'),
     });
   }
   // info MCP 资源工具组：复用宿主 McpClientRuntime 资源能力（此前从未暴露给 agent）
@@ -15111,19 +15129,20 @@ function extractToolResultPayload(raw: unknown): {
   }
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     const rec = raw as Record<string, unknown>;
-    // info AI SDK content 形状：{type:'content', value:[{type:'text',text}|{type:'media',mediaType,data}]}
+    // info AI SDK content 形状：{type:'content', value:[{type:'text',text}|{type:'media',mediaType,data}|{type:'file-data',mediaType,data}]}
     if (rec.type === 'content' && Array.isArray(rec.value)) {
       const blocks: AgentToolResultContentBlock[] = rec.value.map((item) => {
         const b = (item ?? {}) as Record<string, unknown>;
         if (b.type === 'text' && typeof b.text === 'string') {
           return { type: 'text', text: b.text };
         }
-        if (b.type === 'media') {
+        // info file-data 与 media 都是 AI SDK 的图片载体形态，统一转 image 块
+        if ((b.type === 'media' || b.type === 'file-data') && typeof b.data === 'string') {
           return {
             type: 'image',
             source: {
               type: 'base64',
-              media_type: b.mediaType,
+              media_type: typeof b.mediaType === 'string' ? b.mediaType : 'image/png',
               data: b.data,
             },
           };

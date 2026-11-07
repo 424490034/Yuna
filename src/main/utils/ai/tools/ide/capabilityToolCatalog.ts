@@ -101,14 +101,14 @@ export const BROWSER_CAPABILITY_PARAMETERS: Record<string, unknown> = {
     },
     chain: {
       type: 'array',
-      description: 'Method call chain (action=call). Each item is { method, args? }.',
+      description: 'Method call chain (action=call). Each item is { method, args }. args is required; pass [] for zero-argument methods.',
       items: {
         type: 'object',
         properties: {
           method: { type: 'string' },
           args: { type: 'array', items: {} },
         },
-        required: ['method'],
+        required: ['method', 'args'],
       },
     },
     level: {
@@ -170,14 +170,14 @@ export const COMPUTER_CAPABILITY_PARAMETERS: Record<string, unknown> = {
     },
     chain: {
       type: 'array',
-      description: 'Method chain (action=call). Each item is { method, args? }. At most two steps (one handle hop).',
+      description: 'Method chain (action=call). Each item is { method, args }. At most two steps (one handle hop).',
       items: {
         type: 'object',
         properties: {
           method: { type: 'string' },
           args: { type: 'array', items: {} },
         },
-        required: ['method'],
+        required: ['method', 'args'],
       },
     },
     code: { type: 'string', description: 'Desktop script source (action=run).' },

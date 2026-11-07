@@ -257,11 +257,18 @@ export class IdeXdevProtocolHandler implements ProtocolHandler {
 			// info toolCall.id 经上下文透传给内层执行（dispatch 无独立 id 入参，经 context 通道携带）
 			context: { ...(toolCall.context ?? {}), toolCallId: toolCall.id } as Record<string, unknown>,
 		});
+		// info 结果内容：文本块 + 设备透传的图片块（截图类设备经 xd:// 也能直达模型）
+		const resultContent: Array<{ type: 'text'; text: string } | { type: 'image'; mimeType?: string; data: string }> = [
+			{ type: 'text', text: result.text },
+		];
+		for (const image of result.images ?? []) {
+			resultContent.push({ type: 'image', data: image.data, mimeType: image.mimeType });
+		}
 		return {
-			content: [{ type: 'text', text: result.text }],
+			content: resultContent,
 			details: { xdev: { ...xdev, inner: result.details ?? xdev.inner } },
 			isError: result.isError,
-			// info useless 标志结构透传：内层设备结果携带 useless=true 时同步给写结果（模型侧不重复尝试）
+			// info useless 日志结构透传：内部设备结果携带 useless=true 时同步到写结果（模型侧不重复尝试）
 			...(readUselessFlag(result) ? { useless: true } : {}),
 		};
 	}

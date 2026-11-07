@@ -39,7 +39,7 @@ import { isSpeculativeReadScopeActive } from './speculativeReadScope';
 // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等协议路由；读分流装配 urlSession 后恒可用，写/edit 随开关激活）
 import {
 	executeInternalUrlRead,
-	executeInternalUrlWrite,
+	executeInternalUrlWriteContent,
 	isIdeUrlTarget,
 	parseIdeUrlFileWriteTarget,
 	resolveInternalUrlEditTarget,
@@ -488,7 +488,7 @@ function buildIdeNativeTool(
         }
         // info 会话身份字段穿线（signal/线程/技能/规则/附件/local 根映射）
         if (proxyTool.name === 'write') {
-          const urlResult = await executeInternalUrlWrite(
+          const urlResult = await executeInternalUrlWriteContent(
             rawPath,
             typeof params.content === 'string' ? params.content : '',
             {
@@ -518,16 +518,38 @@ function buildIdeNativeTool(
               requestApproval: options.requestUrlApproval,
             },
           );
-          // info via=file 写标记：拿落盘路径走文件写管道（保持写前快照/触碰/seen 链路）
-          const fileWriteTarget = urlResult !== null ? parseIdeUrlFileWriteTarget(urlResult) : null;
-          if (fileWriteTarget) {
-            await fs.writeFile(fileWriteTarget, typeof params.content === 'string' ? params.content : '', 'utf8');
-            return withConflictPrefixNote(
-              `Successfully wrote ${Buffer.byteLength(String(params.content ?? ''), 'utf-8')} bytes to ${fileWriteTarget}`,
-            );
-          }
           if (urlResult !== null) {
-            return withConflictPrefixNote(urlResult);
+            // info 文本块用于写入标记解析与纯文本输出
+            const urlText = urlResult.content
+              .map((block) => (block.type === 'text' ? block.text : ''))
+              .filter(Boolean)
+              .join('\n');
+            // info via=file 写标记：拿落盘路径走文件写管道（保持写前快照/触碰/seen 链路）
+            const fileWriteTarget = parseIdeUrlFileWriteTarget(urlText);
+            if (fileWriteTarget) {
+              await fs.writeFile(fileWriteTarget, typeof params.content === 'string' ? params.content : '', 'utf8');
+              return withConflictPrefixNote(
+                `Successfully wrote ${Buffer.byteLength(String(params.content ?? ''), 'utf-8')} bytes to ${fileWriteTarget}`,
+              );
+            }
+            // info 图片块透传：截图类设备经 xd:// 写入也能把图片内容块直接交给模型
+            const images = urlResult.content.filter(
+              (block): block is { type: 'image'; data: string; mimeType?: string } => block.type === 'image',
+            );
+            if (images.length > 0) {
+              return {
+                type: 'content',
+                value: [
+                  ...(urlText.length > 0 ? [{ type: 'text', text: urlText }] : []),
+                  ...images.map((image) => ({
+                    type: 'file-data',
+                    data: image.data,
+                    mediaType: image.mimeType ?? 'image/png',
+                  })),
+                ],
+              };
+            }
+            return withConflictPrefixNote(urlResult.isError ? `error: ${urlText}` : urlText);
           }
         } else {
           // info 读分流不设开关门（skill:// 等读协议始终可路由；技能数据源走进程级注册兜底）

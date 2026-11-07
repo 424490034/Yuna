@@ -6,7 +6,7 @@
  * 顶层键序 = 原集键序过滤（不重排），保证工具数组逐字节稳定（前缀缓存）。
  */
 import { isMountableUnderXdev, type ToolLoadMode } from './ideToolLoadModeCore';
-import type { XdevToolInstance } from './ideXdevCore';
+import type { XdevImageBlock, XdevToolInstance } from './ideXdevCore';
 
 /** aiTool 工具条目最小面（description + execute；与 IdeNativeToolEntry 形状一致） */
 export type IdeToolEntryLike = {
@@ -102,6 +102,58 @@ export function computeXdevMountPlan(input: IdeXdevMountPlanInput): IdeXdevMount
 }
 
 /**
+ * 归一设备执行结果：字符串原样、AI SDK content 形状拆出文本与图片，
+ * 其余对象序列化文本。图片块经 xd:// 写结果透传，避免 base64 混入文本上下文。
+ * @param result 条目执行原始返回值
+ * @returns 文本、图片块、详情与错误标记
+ */
+function splitXdevExecuteResult(result: unknown): {
+	text: string;
+	details?: unknown;
+	isError?: boolean;
+	images?: XdevImageBlock[];
+} {
+	if (typeof result === 'string') {
+		return { text: result, details: result };
+	}
+	if (result && typeof result === 'object' && !Array.isArray(result)) {
+		const shaped = result as { type?: unknown; value?: unknown };
+		if (shaped.type === 'content' && Array.isArray(shaped.value)) {
+			const textParts: string[] = [];
+			const images: XdevImageBlock[] = [];
+			for (const item of shaped.value) {
+				const block = (item ?? {}) as Record<string, unknown>;
+				if (block.type === 'text' && typeof block.text === 'string') {
+					textParts.push(block.text);
+					continue;
+				}
+				// info file-data（AI SDK）与 image 均为图片载体，统一转为图片块
+				if (
+					(block.type === 'file-data' || block.type === 'image') &&
+					typeof block.data === 'string'
+				) {
+					images.push({
+						data: block.data,
+						mimeType:
+							typeof block.mediaType === 'string'
+								? block.mediaType
+								: typeof block.mimeType === 'string'
+									? block.mimeType
+									: 'image/png',
+					});
+				}
+			}
+			return {
+				text: textParts.join('\n'),
+				details: result,
+				...(images.length > 0 ? { images } : {}),
+			};
+		}
+	}
+	return { text: JSON.stringify(result), details: result };
+}
+
+/**
  * 把挂载设备编译为 XdevToolInstance 形状（xd handler 派发消费）。
  * aiTool 条目的 inputSchema 经 description 形态无法直接取用，故由装配侧
  * 显式传入 schema；执行器复用条目 execute（入参即校验后 args）。
@@ -122,12 +174,11 @@ export function toXdevToolInstance(
 		jsonSchema,
 		approvalTier,
 		execute: async (args, opts) => {
-			// info 设备执行即条目 execute（中止透传；结果按模型可见文本形态归一）
+			// info 设备执行即条目 execute（中止透传；结果按模型可见文本/图片形态归一）
 			try {
 				const result = await entry.tool.execute(args);
 				opts?.onUpdate?.({ details: result });
-				const text = typeof result === 'string' ? result : JSON.stringify(result);
-				return { text, details: result };
+				return splitXdevExecuteResult(result);
 			} catch (error) {
 				return {
 					text: error instanceof Error ? error.message : String(error),
