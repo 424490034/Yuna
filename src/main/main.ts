@@ -323,6 +323,20 @@ app.on('will-quit', () => {
   })();
 });
 
+// info Filee 子进程收割：退出前终止 watch 常驻与运行中转换进程，防孤儿进程
+app.on('will-quit', () => {
+  void (async () => {
+    try {
+      const { killAllFileeProcesses } = await import('./utils/filee/FileeTaskManager');
+      killAllFileeProcesses();
+      const { killAllFileeEngineProcesses } = await import('./utils/filee/EngineManager');
+      killAllFileeEngineProcesses();
+    } catch {
+      /* Filee 未初始化时忽略 */
+    }
+  })();
+});
+
 // 请求单实例锁
 const gotTheLock = app.requestSingleInstanceLock();
 

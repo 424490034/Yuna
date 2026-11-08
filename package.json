@@ -68,9 +68,11 @@
     "binaries:download": "node scripts/download-binaries.js",
     "tokenizer:tables": "node scripts/build-tokenizer-tables.mjs",
     "download:binaries": "node scripts/download-binaries.js && pnpm run install:exe",
+    "prepare:filee": "node scripts/prepare-filee.mjs",
     "prepackage": "node scripts/patch-electron-builder.cjs && node scripts/patch-nsis-win.mjs",
     "package": "node scripts/package-timer.mjs",
     "package:win": "node scripts/package-timer.mjs --win",
+    "package:win:all": "node scripts/prepare-filee.mjs && node scripts/package-timer.mjs --win",
     "package:mac": "node scripts/package-timer.mjs --mac",
     "package:linux": "node scripts/package-timer.mjs --linux",
     "package:test": "node scripts/package-timer.mjs --test",
@@ -747,6 +749,14 @@
         {
           "from": "resources/bin/win32-${arch}/",
           "to": "bin/"
+        },
+        {
+          "from": "resources/filee/win32/",
+          "to": "filee/win32/",
+          "filter": [
+            "!**/*.pdb",
+            "!**/*.xml"
+          ]
         },
         {
           "from": "resources/binaries/win32-${arch}/",

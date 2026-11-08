@@ -1,10 +1,12 @@
-import React, { ReactNode, useCallback, useState } from 'react';
+import React, { ReactNode, useCallback, useRef, useState } from 'react';
 import { FileDragger } from '../../../../../../components/FileDragger';
 import styled from 'styled-components';
 import { IconPack } from '../../../../../../components/Icon';
 import { DocDetail } from '@icon-park/react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useFileDropOpen } from '../../hooks/useFileDropOpen';
+import { useFileDropConvert } from '../../hooks/useFileDropConvert';
+import { FileDropConvertMenu } from '../FileDropConvertMenu';
 import { useDockMetrics } from '../../providers';
 
 type FileDropCardProps = {
@@ -15,8 +17,11 @@ type FileDropCardProps = {
 export const FileDropCard = ({ bottom, children }: FileDropCardProps) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const { safeArea } = useDockMetrics();
+  // info 拖放松手坐标（供格式网格跟随光标定位）
+  const dropPositionRef = useRef({ x: 0, y: 0 });
 
   const [, { onFileDropOpen }] = useFileDropOpen();
+  const convert = useFileDropConvert(onFileDropOpen);
 
   const handleDragEnter = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -33,9 +38,19 @@ export const FileDropCard = ({ bottom, children }: FileDropCardProps) => {
     setIsDragOver(false);
   }, []);
 
-  const handleDrop = useCallback(() => {
+  // info 记录落点坐标并关闭拖拽高亮
+  const handleDrop = useCallback((e: React.DragEvent) => {
     setIsDragOver(false);
+    dropPositionRef.current = { x: e.clientX, y: e.clientY };
   }, []);
+
+  // info 拖入完成：打开转换格式网格
+  const handleResolve = useCallback(
+    (entries: Array<{ file: File; path: string; name: string }>) => {
+      convert.openForDrop(entries, dropPositionRef.current);
+    },
+    [convert],
+  );
 
   return (
     <div
@@ -52,7 +67,7 @@ export const FileDropCard = ({ bottom, children }: FileDropCardProps) => {
         style={{
           background: 'rgba(0,0,0,0)',
         }}
-        onResolve={onFileDropOpen}
+        onResolve={handleResolve}
         onDragEnter={handleDragEnter}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
@@ -77,12 +92,18 @@ export const FileDropCard = ({ bottom, children }: FileDropCardProps) => {
                 >
                   <IconPack Comp={DocDetail} size={48} color="#fff" />
                 </IconWrapper>
-                <Text>松开即可打开该文件</Text>
+                <Text>松开选择转换格式</Text>
               </Content>
             )}
           </AnimatePresence>
         </Wrapper>
       </FileDragger>
+      <FileDropConvertMenu
+        menu={convert.menu}
+        onSelectFormat={(formatId) => void convert.selectFormat(formatId)}
+        onOpen={convert.handleOpen}
+        onClose={convert.close}
+      />
     </div>
   );
 };

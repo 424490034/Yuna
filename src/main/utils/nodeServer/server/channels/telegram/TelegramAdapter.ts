@@ -1,6 +1,9 @@
 import { Telegraf, Context } from 'telegraf';
+import { Input } from 'telegraf';
 import { ChannelAdapter, type ChannelConfig, type ChannelHealth, type ChannelSendResult, type InboundMessage, type OutboundContent, type OutboundMessage } from '../types';
 import { TELEGRAM_CAPABILITY } from '../types';
+import { readFilePayload } from '../ChannelFileReplyCore';
+import { buildChannelFileReplyTools } from '../channelFileReplyTools';
 import { ingestAdapterMessage } from '../ChannelIngressBridge';
 import { resolveLocalFakeEndpoint } from '../testChannelEndpoints';
 
@@ -144,6 +147,24 @@ export class TelegramAdapter extends ChannelAdapter {
     if (!this.bot) throw new Error('Telegram bot not started');
 
     const chatId = Number(message.externalChatId);
+
+    // info 文件消息：sendDocument 上传本地文件（≤50MB，telegraf multipart）
+    const filePayload = readFilePayload(message.content);
+    if (filePayload) {
+      const sent = await this.bot.telegram.sendDocument(
+        chatId,
+        Input.fromLocalFile(filePayload.absPath, filePayload.filename),
+        message.replyToMessageId
+          ? { reply_parameters: { message_id: Number(message.replyToMessageId) } }
+          : undefined,
+      );
+      return {
+        externalMessageId: String(sent.message_id),
+        internalMessageId: String(sent.message_id),
+        sentAt: Date.now(),
+      };
+    }
+
     const text = ('text' in message.content ? message.content.text : '').slice(0, this.capabilities.maxMessageLength);
     const sent = await this.bot.telegram.sendMessage(chatId, text, {
       parse_mode: 'HTML',
@@ -173,6 +194,15 @@ export class TelegramAdapter extends ChannelAdapter {
     } catch {
       // info 编辑失败忽略
     }
+  }
+
+  // info 构建当前会话 agent 工具集：文件回发工具（转换产物回发场景）
+  buildAgentTools(_config: ChannelConfig, message: InboundMessage) {
+    return buildChannelFileReplyTools({
+      adapter: this,
+      externalChatId: message.externalChatId,
+      replyToMessageId: message.externalMessageId,
+    });
   }
 
   // info 健康检查

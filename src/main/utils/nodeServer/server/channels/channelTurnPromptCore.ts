@@ -21,6 +21,17 @@ import {
 const DEFAULT_CHANNEL_SYSTEM_PROMPT =
   '你是一个通过消息渠道接入的 AI 助手。请简洁地回答用户问题。';
 
+/** 文件转换回发指引（用户发文件时注入，配合 filee 工具族与 send_file_to_channel） */
+const CHANNEL_FILE_CONVERT_PROMPT = [
+  '[文件处理指引]',
+  '- 用户消息中出现 `[文件附件: .yuna/ide-attachments/<文件名>]` 时，该相对路径基于附件目录，',
+  '  绝对路径 = 附件目录 +去掉`.yuna/ide-attachments/`前缀的余段；先用工具查看或转换前请拼出绝对路径。',
+  '- 用户要求转换文件格式时，优先使用 filee 工具族（mcp__filee_convert 提交、mcp__filee_convert_status 轮询），',
+  '  目标格式直接给扩展名（如 pdf/webp）。',
+  '- 转换完成后，务必调用 send_file_to_channel 工具把产物文件回发给用户（传产物绝对路径），',
+  '  然后用一句话告知用户转换完成。',
+].join('\n');
+
 /** 上游安全包装固定提示前缀 */
 const EXTERNAL_NOTICE_PREFIX = '[SECURITY NOTICE: 以下是来自外部';
 
@@ -73,6 +84,7 @@ export function wrapExternalContentIfNeeded(
 export function buildChannelTurnSystemPrompt(
   profile: BotRuntimeProfile,
   agentSystemPrompt: string,
+  options?: { hasFileAttachment?: boolean },
 ): string {
   let systemPrompt =
     profile.systemPrompt || agentSystemPrompt || DEFAULT_CHANNEL_SYSTEM_PROMPT;
@@ -83,6 +95,10 @@ export function buildChannelTurnSystemPrompt(
   const workspaceFragment = buildBotWorkspacePromptFragment(profile);
   if (workspaceFragment) {
     systemPrompt = `${systemPrompt}\n\n${workspaceFragment}`;
+  }
+  // info 文件转换回发指引：仅当本轮携带文件附件时注入（控制提示词体积）
+  if (options?.hasFileAttachment) {
+    systemPrompt = `${systemPrompt}\n\n${CHANNEL_FILE_CONVERT_PROMPT}`;
   }
   return `${systemPrompt}\n\n${CHANNEL_SECURITY_PROMPT}`;
 }

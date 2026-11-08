@@ -16,7 +16,8 @@ export type BuiltinId =
   | 'builtin.cli-tools'
   | 'builtin.github'
   | 'builtin.video-vision'
-  | 'builtin.feed-scroll';
+  | 'builtin.feed-scroll'
+  | 'builtin.filee';
 
 // info 内置 server 工厂契约:从全局设置读取参数并构造 McpServer 实例
 export interface BuiltinServerDef {

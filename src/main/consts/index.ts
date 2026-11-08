@@ -369,6 +369,8 @@ export enum StoreStorageKey {
   FeatureSettingsStore = 'FEATURE_SETTINGS_STORE',
   // info 本地模型设置（下载源等）
   LocalModelsSettingsStore = 'LOCAL_MODELS_SETTINGS_STORE',
+  // info Filee 文件转换设置（运行时安装目录等）
+  FileeSettingsStore = 'FILEE_SETTINGS_STORE',
 
   // info 业务项目数据库
   ProjectManageStore = 'PROJECTMANAGESTORE',

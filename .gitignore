@@ -124,3 +124,7 @@ build/omp-poc/
 generated/
 omp-*.txt
 output-debug*.txt
+
+# Filee 打包内置产物（由 scripts/prepare-filee.mjs 生成，不入仓库）
+resources/filee/
+

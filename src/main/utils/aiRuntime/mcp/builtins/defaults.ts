@@ -216,6 +216,19 @@ export const BUILTIN_SERVER_DEFS: BuiltinServerDef[] = [
     defaultAutoApproveTools: ['feed_history'],
     factory: async () => (await import('./feedScroll/index')).createFeedScrollServer(),
   },
+  {
+    builtinId: 'builtin.filee',
+    name: 'filee',
+    displayName: '文件转换',
+    description:
+      '文件格式转换工具族（依托 filee-cli，MIT）：263+ 格式离线转换（图片/PDF/Office文档/电子书/音视频/压缩包/字体/3D/地理数据），' +
+      '含 PDF 合并/拆分/压缩、压缩包解压/打包、文件夹监听自动转换；CLI 引擎需经设置面板或 filee_install 下载',
+    transport: 'inMemory',
+    // info 本地文件转换能力按需开启：status/list_formats 纯读自动批准，转换类写入文件需审批
+    autoStart: false,
+    defaultAutoApproveTools: ['filee_status', 'filee_list_formats', 'filee_task_list'],
+    factory: async () => (await import('./filee/index')).createFileeServer(),
+  },
 ];
 
 export { defaultFilesystemRoots, MEMORY_AUTO_APPROVE_TOOLS };

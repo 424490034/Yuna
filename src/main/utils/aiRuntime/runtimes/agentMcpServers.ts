@@ -38,6 +38,9 @@ const BUILTIN_NAME_TO_ID: Record<string, string> = {
   'autonomy-tools': 'builtin.autonomy-tools',
   'cli-tools': 'builtin.cli-tools',
   github: 'builtin.github',
+  'video-vision': 'builtin.video-vision',
+  'feed-scroll': 'builtin.feed-scroll',
+  filee: 'builtin.filee',
 };
 
 // info 按内置名称解析 builtinId（大小写不敏感，供会话挂载与测试复用）

@@ -14,6 +14,7 @@ import {
   isUserAllowedByBotProfile,
 } from '../../../aiRuntime/ide/chat/botRuntimeCore';
 import { resolveInboundChatKind } from './channelChatKindCore';
+import { readChannelAttachmentRefs } from './ChannelAttachmentTurnBridge';
 import { buildChannelOrchestrationTools } from './orchestration/channelOrchestrationTools';
 import {
   buildChannelTurnSystemPrompt,
@@ -158,6 +159,12 @@ export class ChannelTurnRunner {
       const baseSystemPrompt = buildChannelTurnSystemPrompt(
         runtimeProfile,
         agentPrompt,
+        // info 本轮携带文件附件时注入转换回发指引（配合 send_file_to_channel 工具）
+        {
+          hasFileAttachment: readChannelAttachmentRefs(message.rawMetadata).some(
+            (ref) => ref.kind === 'file_ref',
+          ),
+        },
       );
       const systemPrompt = orchestrationAllowed
         ? `${baseSystemPrompt}\n\n${buildBotOrchestrationPromptFragment()}`
