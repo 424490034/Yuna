@@ -49,6 +49,8 @@ export interface SubAgentTask {
     inputTokens: number;
     outputTokens: number;
     totalTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
   };
   /** 运行期输入队列（send_input 注入的待续跑消息；进程内存态，快照剥离不持久化） */
   queuedInputs?: string[];
@@ -569,6 +571,8 @@ export type SubAgentTaskView = {
     inputTokens: number;
     outputTokens: number;
     totalTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
   };
   /** 结果摘要（终态时前 200 字符；TaskList 行渲染用） */
   resultSummary?: string;

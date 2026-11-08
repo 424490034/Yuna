@@ -3,6 +3,7 @@ import type { Dirent } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { SUBAGENT_TRANSCRIPT_SUFFIX } from '../chat/subAgentTranscriptCore';
 import { AgentRegistryCore } from './agentRegistryCore';
 
 // info 临时注册的工件目录（调用方根以外的补充扫描点）
@@ -75,7 +76,7 @@ async function readDirEntries(dir: string): Promise<Dirent[] | null> {
  */
 export async function sessionFilesFromDisk(
   preferredDir?: string,
-  options?: { onlyPreferred?: boolean },
+  options?: { onlyPreferred?: boolean; includeTranscripts?: boolean },
 ): Promise<Map<string, string>> {
   const dirs = options?.onlyPreferred
     ? preferredDir
@@ -103,7 +104,12 @@ export async function sessionFilesFromDisk(
       const ext = TRANSCRIPT_EXTS.find((candidate) => name.endsWith(candidate));
       if (!ext) continue;
       if (name.startsWith('__advisor')) continue;
-      const id = name.slice(0, -ext.length);
+      // transcript 作为轨迹单独存放；默认不作为 agent:// 输出候选，仅可恢复性探测纳入
+      const isTranscript = name.endsWith(SUBAGENT_TRANSCRIPT_SUFFIX);
+      if (isTranscript && options?.includeTranscripts !== true) continue;
+      const id = isTranscript
+        ? name.slice(0, -SUBAGENT_TRANSCRIPT_SUFFIX.length)
+        : name.slice(0, -ext.length);
       if (!found.has(id)) found.set(id, path.join(dir, name));
     }
   };
@@ -132,7 +138,7 @@ export async function hasResolvableTranscript(agentId: string): Promise<boolean>
       .list()
       .find((candidate) => candidate.kind !== 'advisor' && candidate.id.toLowerCase() === lower);
     if (ref?.sessionFile && (await isReadableFile(ref.sessionFile))) return true;
-    const files = await sessionFilesFromDisk();
+    const files = await sessionFilesFromDisk(undefined, { includeTranscripts: true });
     for (const id of files.keys()) {
       if (id.toLowerCase() === lower) return true;
     }

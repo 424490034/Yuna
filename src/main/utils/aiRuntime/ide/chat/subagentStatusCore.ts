@@ -9,6 +9,18 @@
 /** 子代理完成状态（轻量三态） */
 export type SubagentResultStatus = 'done' | 'partial' | 'blocked';
 
+/** 回传主线程的字符硬上限（与子任务输出上限同量级；无 artifact 指针时的兜底） */
+export const SUBAGENT_RESULT_MAX_CHARS = 500_000;
+
+/** 回传主线程的行数硬上限（与子任务输出上限同量级；无 artifact 指针时的兜底） */
+export const SUBAGENT_RESULT_MAX_LINES = 5_000;
+
+/** 有 artifact 指针时的内联字符上限（约 12K，预留状态行与指针空间） */
+export const SUBAGENT_RESULT_INLINE_MAX_CHARS = 11_500;
+
+/** 有 artifact 指针时的预览字符上限 */
+export const SUBAGENT_RESULT_PREVIEW_CHARS = 5_000;
+
 /** 子代理系统提示追加的完成契约指令（中英并列，模型可依语言遵循） */
 export const SUBAGENT_STATUS_INSTRUCTION =
   '收尾约定：在最终回复的最后一行输出完成状态标记，格式严格为 ' +
@@ -34,15 +46,89 @@ export function parseSubagentStatus(text: string): SubagentResultStatus | undefi
   return (inner?.[1]?.toLowerCase() as SubagentResultStatus | undefined) ?? undefined;
 }
 
+/** 进度点/省略号行：模型或流式进度产生的纯噪声行 */
+const PROGRESS_NOISE_LINE = /^\s*[.…·]{3,}\s*$/;
+
+/**
+ * 清理子代理结果中的纯进度噪声：
+ * - 删除整行只有点/省略号的行；
+ * - 去掉结果开头的点/省略号；
+ * - 保留正文中的正常标点。
+ */
+export function stripSubagentProgressNoise(text: string): string {
+  return text
+    .split('\n')
+    .filter((line) => !PROGRESS_NOISE_LINE.test(line))
+    .join('\n')
+    .replace(/^[.…·\s]+/, '')
+    // 标题前的点串通常是进度噪声，不删除正文中的正常省略号
+    .replace(/\.{3,}(?=#{1,6}\s)/g, '')
+    .trim();
+}
+
+/** 超过字符/行数上限时保留尾部，避免主线程上下文被单个结果撑爆 */
+export function truncateSubagentResultForModel(
+  text: string,
+  options?: { maxChars?: number; maxLines?: number },
+): string {
+  const maxChars = options?.maxChars ?? SUBAGENT_RESULT_MAX_CHARS;
+  const maxLines = options?.maxLines ?? SUBAGENT_RESULT_MAX_LINES;
+  const lineCount = text.split('\n').length;
+  if (text.length <= maxChars && lineCount <= maxLines) {
+    return text;
+  }
+  let tail = text.length > maxChars ? text.slice(-maxChars) : text;
+  const tailLines = tail.split('\n');
+  if (tailLines.length > maxLines) {
+    tail = tailLines.slice(-maxLines).join('\n');
+  }
+  return `[...truncated; showing last ${tail.length} chars]\n${tail}`;
+}
+
+/** 子代理结果回灌选项 */
+export interface SubagentResultFormatOptions {
+  /** 子代理 id；提供时超限结果输出 agent:// 指针而非整段内联 */
+  agentId?: string;
+  /** 内联字符上限（缺省约 12K） */
+  inlineMaxChars?: number;
+  /** 预览字符上限（缺省 5K） */
+  previewChars?: number;
+}
+
+/** 按换行边界截取预览，避免把 Markdown 行截断成半行 */
+function previewHead(text: string, maxChars: number): string {
+  const slice = text.slice(0, maxChars);
+  const lastNewline = slice.lastIndexOf('\n');
+  return lastNewline >= maxChars / 2 ? slice.slice(0, lastNewline) : slice;
+}
+
 /**
  * 把子代理结果整理为回灌主模型的文本：
  * - 解析到状态标记 → 前置一行 `[subagent status: X]`（机器可读），原文保留；
- * - 未解析到 → 原样返回（不伪造状态）。
+ * - 未解析到 → 原样返回（不伪造状态）；
+ * - 提供 agentId 且超限 → 只回传预览 + `agent://<id>` 指针，完整结果留在 sidecar；
+ * - 未提供 agentId 且超限 → 保留尾部并标记截断（兼容旧调用）。
  */
-export function formatSubagentResultForModel(text: string): string {
+export function formatSubagentResultForModel(
+  text: string,
+  options?: SubagentResultFormatOptions,
+): string {
   const status = parseSubagentStatus(text);
-  if (!status) {
-    return text;
+  const withStatus = (body: string): string =>
+    status ? `[subagent status: ${status}]\n${body}` : body;
+  const agentId = options?.agentId?.trim();
+  if (!agentId) {
+    return withStatus(truncateSubagentResultForModel(text));
   }
-  return `[subagent status: ${status}]\n${text}`;
+  const inlineMax = options?.inlineMaxChars ?? SUBAGENT_RESULT_INLINE_MAX_CHARS;
+  const previewChars = options?.previewChars ?? SUBAGENT_RESULT_PREVIEW_CHARS;
+  const lineCount = text.split('\n').length;
+  if (text.length <= inlineMax && lineCount <= SUBAGENT_RESULT_MAX_LINES) {
+    return withStatus(text);
+  }
+  const preview = previewHead(text, previewChars);
+  const pointer =
+    `\n\n[...truncated; full result: agent://${agentId}` +
+    ` (${text.length} chars, ${lineCount} lines)]`;
+  return withStatus(`${preview}${pointer}`);
 }

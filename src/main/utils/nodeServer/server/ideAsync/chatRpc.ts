@@ -176,9 +176,14 @@ import { writeRuntimeDebugBundle } from '../../../aiRuntime/ide/chat/runtimeObse
 import { saveApprovedPlanToWorkspace } from '../../../aiRuntime/ide/chat/planFileStore';
 // info 历史 token 估算（/compact 释放量回显与轮末压缩阈值判定）+ usage 锚定口径
 import {
+  buildSnapcompactPersistPayload,
   computeCompactTokenLimit,
   estimateHistoryTokens,
   estimateHistoryTokensAnchored,
+  normalizeCompactStatePersistEntry,
+  toSummaryCache,
+  type CompactStatePersistEntry,
+  type SnapcompactPersistPayload,
   type TokenEstimateContext,
   MIN_GAIN_COMPACTION_RATIO,
 } from '../../../aiRuntime/ide/chat/chatContextCore';
@@ -715,7 +720,7 @@ interface IdeChatSnapshot {
   /** 每线程子 agent 会话快照（threadId → 条目；单 agent 场景 id=threadId） */
   agentSessions: Record<string, IdeAgentSessionEntry>;
   /** 每线程上下文压缩基线（summary 级别触发时记录；lastSummary 供跨轮复用摘要跳过 LLM） */
-  compactState: Record<string, { summarizedUpTo: number; lastSummary?: string; lastSummaryAt?: number }>;
+  compactState: Record<string, CompactStatePersistEntry>;
   /** 每线程压缩复用快照（preserve 落库 + 中止续压缩锚点；与 compactState 同链路持久化） */
   compactionReuse: Record<string, ThreadCompactionReuseState>;
   /**
@@ -829,6 +834,24 @@ function buildCompactionReuseRuntime(threadId: string): CompactionReuseRuntime {
   };
 }
 
+/** 规范化 compactState 快照映射（逐线程条目校验；超限载荷丢弃留痕，空态键不保留） */
+function normalizeCompactStateMap(raw: unknown): IdeChatSnapshot['compactState'] {
+  const result: IdeChatSnapshot['compactState'] = {};
+  if (typeof raw !== 'object' || raw === null) {
+    return result;
+  }
+  for (const [threadId, entry] of Object.entries(raw as Record<string, unknown>)) {
+    const normalized = normalizeCompactStatePersistEntry(entry);
+    if (normalized.snapcompactDropped) {
+      aiLogger.warn(`[ideChat] snapcompact 归档快照超限丢弃: thread=${threadId}`);
+    }
+    if (normalized.entry) {
+      result[threadId] = normalized.entry;
+    }
+  }
+  return result;
+}
+
 /** 从磁盘加载快照（缺省字段兜底，防历史脏数据缺键） */
 function loadSnapshotFromStore(): IdeChatSnapshot {
   const raw = chatStore.get(StoreStorageKey.IdeYunaChatStore) as
@@ -843,7 +866,7 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
     executedPlanKeys: raw?.executedPlanKeys ?? EMPTY_SNAPSHOT().executedPlanKeys,
     memoryState: raw?.memoryState ?? EMPTY_SNAPSHOT().memoryState,
     agentSessions: raw?.agentSessions ?? EMPTY_SNAPSHOT().agentSessions,
-    compactState: raw?.compactState ?? EMPTY_SNAPSHOT().compactState,
+    compactState: normalizeCompactStateMap(raw?.compactState),
     compactionReuse: normalizeCompactionReuseStateMap(raw?.compactionReuse),
     discoveredTools: raw?.discoveredTools ?? EMPTY_SNAPSHOT().discoveredTools,
     skillToolState:
@@ -5005,8 +5028,9 @@ function dispatchTurn(
     // info 线程存在性透传：删除竞态下续跑入口据此跳过空历史请求
     threadExists: !!threadRecord,
     history: historyItems,
-    // info 跨轮摘要缓存读取透传（复用命中时服务层跳过 LLM 摘要；旧数据无 lastSummary 自动走生成分支）
-    compactState: snapshot.compactState[threadId],
+    // info 跨轮摘要缓存读取透传（复用命中时服务层跳过 LLM 摘要；旧数据无 lastSummary 自动走生成分支）；
+    // info toSummaryCache 投影：条目基线字段可选，仅基线/摘要齐备才满足摘要缓存契约，并携带 snapcompact 归档载荷
+    compactState: toSummaryCache(snapshot.compactState[threadId]),
     // info 压缩复用快照透传（重启后 preserve 复用与中止续接数据源）
     compactionReuse: snapshot.compactionReuse[threadId],
     // info 压缩复用快照回写（preserve 落库/中止快照/失效清理；合并进线程快照随防抖落盘）
@@ -5196,11 +5220,29 @@ function dispatchTurn(
     },
     onCompactState: (state) => {
       // info 压缩基线与生效摘要文本持久化（跨轮复用缓存；仅更新压缩状态，不触发快照推送）
+      // info snapcompact 载荷透传落快照（跨重启恢复数据源）；写入有 try/catch 兜底，不写坏快照
+      let snapPayload: SnapcompactPersistPayload | undefined;
+      try {
+        const built = buildSnapcompactPersistPayload(
+          state.snapcompactPreserveData,
+          state.snapcompactSummary,
+          state.snapcompactEstimatedImageTokens,
+          state.lastSummary,
+        );
+        snapPayload = built.payload;
+        if (built.dropped) {
+          aiLogger.warn(`[ideChat] snapcompact 归档快照超限丢弃: thread=${threadId}`);
+        }
+      } catch (err) {
+        // info 载荷构造失败仅留痕：本次落盘退化为仅基线字段，进程内行为不变
+        aiLogger.warn(`[ideChat] snapcompact 归档快照构造失败: ${err instanceof Error ? err.message : String(err)}`);
+      }
       const next = readSnapshot();
       next.compactState[threadId] = {
         summarizedUpTo: state.summarizedUpTo,
         ...(state.lastSummary ? { lastSummary: state.lastSummary } : {}),
         ...(state.lastSummary ? { lastSummaryAt: Date.now() } : {}),
+        ...(snapPayload ? { snapcompact: snapPayload } : {}),
       };
       writeSnapshot(next);
     },
@@ -5315,10 +5357,20 @@ function dispatchTurn(
       // info 压缩基线随重写同步：summary 级别落摘要基线（下轮可复用）；
       // info fallback / budget 级别清除（下轮重新生成真摘要——budget 无 LLM 摘要可复用）
       if (payload.level === 'summary') {
+        const snapcompact = buildSnapcompactPersistPayload(
+          payload.snapcompactPreserveData,
+          payload.summaryText,
+          payload.snapcompactEstimatedImageTokens,
+          payload.summaryText,
+        );
+        if (snapcompact.dropped) {
+          aiLogger.warn(`[ideChat] snapcompact 归档快照超限丢弃: thread=${threadId}`);
+        }
         next.compactState[threadId] = {
           summarizedUpTo: 1,
           lastSummary: payload.summaryText,
           lastSummaryAt: Date.now(),
+          ...(snapcompact.payload ? { snapcompact: snapcompact.payload } : {}),
         };
       } else {
         delete next.compactState[threadId];
@@ -6186,7 +6238,8 @@ async function runCompactionForThread(
       historyItems,
       runtime.runtime.summaryConfig,
       runtime.runtime.contextWindowTokens,
-      snapshot.compactState[threadId],
+      // info toSummaryCache 投影满足摘要缓存契约（snapcompact 载荷透传供服务层归档回填）
+      toSummaryCache(snapshot.compactState[threadId]),
       undefined,
       runtime.runtime.maxOutputTokens,
       // info 强制压缩（跳过未超限早退）；opts.notice=true 标记 /compact 手动命令，
@@ -6260,10 +6313,20 @@ async function runCompactionForThread(
     next.messages[threadId] = rewritten;
     // 压缩基线随重写同步（与轮内 onCompactedHistory 同语义：summary 落基线，fallback 清除）
     if (compacted.level === 'summary') {
+      const snapcompact = buildSnapcompactPersistPayload(
+        compacted.snapcompactPreserveData,
+        summaryText,
+        compacted.snapcompactEstimatedImageTokens,
+        summaryText,
+      );
+      if (snapcompact.dropped) {
+        aiLogger.warn(`[ideChat] snapcompact 归档快照超限丢弃: thread=${threadId}`);
+      }
       next.compactState[threadId] = {
         summarizedUpTo: 1,
         lastSummary: summaryText,
         lastSummaryAt: Date.now(),
+        ...(snapcompact.payload ? { snapcompact: snapcompact.payload } : {}),
       };
     } else {
       delete next.compactState[threadId];

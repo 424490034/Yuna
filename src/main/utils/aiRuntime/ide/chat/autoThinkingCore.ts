@@ -62,8 +62,8 @@ export class AutoThinkingRefusalError extends Error {
   }
 }
 
-/** 分类器超时（分类是请求前的额外一跳；15s 与辅助 judge 判定同量级，慢网关实测往返可达 7s） */
-export const AUTO_THINKING_CLASSIFIER_TIMEOUT_MS = 15_000;
+/** 分类器超时（分类是请求前的额外一跳；4s 上限避免慢网关阻塞主轮） */
+export const AUTO_THINKING_CLASSIFIER_TIMEOUT_MS = 4_000;
 
 /** 分类器输出预算（回答限定一个单词，200 token 富余） */
 export const AUTO_THINKING_CLASSIFIER_MAX_OUTPUT_TOKENS = 200;
@@ -73,6 +73,17 @@ export const AUTO_THINKING_INPUT_MAX_CHARS = 4000;
 
 /** 分类失败时的回退档位（与全局思考档位缺省一致，保持既有行为） */
 export const AUTO_THINKING_FALLBACK_LEVEL: 'low' | 'medium' | 'high' | 'max' = 'high';
+
+/**
+ * 分类失败时的回退档位：优先沿用该线程上次成功分类值，缺失时才用固定 high
+ * @param lastSuccessful 线程上次成功分类档位
+ * @returns 回退档位
+ */
+export function resolveAutoThinkingFallback(
+  lastSuccessful: AutoThinkingDifficulty | undefined,
+): AutoThinkingDifficulty {
+  return lastSuccessful ?? (AUTO_THINKING_FALLBACK_LEVEL === 'max' ? 'high' : AUTO_THINKING_FALLBACK_LEVEL);
+}
 
 /** 分类器 system 提示词（输出限定单词；档位判据三档成文） */
 export const AUTO_THINKING_CLASSIFIER_SYSTEM_PROMPT = [
