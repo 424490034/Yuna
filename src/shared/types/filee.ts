@@ -59,6 +59,8 @@ export interface FileeFormatEntry {
   writable: boolean
   /** 可转换目标（单格式查询） */
   targets?: string[]
+  /** 安装可选引擎后可转换的目标（单格式查询） */
+  withEngines?: string[]
 }
 
 // info 格式查询响应
@@ -69,6 +71,8 @@ export interface FileeFormatsResponse {
   formats: FileeFormatEntry[]
   /** 源文件可转换目标交集 */
   targets?: string[]
+  /** 安装可选引擎后可转换的目标交集 */
+  withEngines?: string[]
 }
 
 // info 转换请求体

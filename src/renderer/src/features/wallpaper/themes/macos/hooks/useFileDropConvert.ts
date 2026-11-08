@@ -31,6 +31,8 @@ export interface FileDropMenuState {
   formats: FileeFormatEntry[]
   /** 是否回退全量格式 */
   fallbackAll: boolean
+  /** 需要安装可选引擎后才能使用的格式 id */
+  engineRequired: string[]
   /** 格式是否加载中 */
   loading: boolean
   /** CLI 是否就绪 */
@@ -61,6 +63,7 @@ const INITIAL_MENU: FileDropMenuState = {
   entries: [],
   formats: [],
   fallbackAll: false,
+  engineRequired: [],
   loading: false,
   cliReady: true,
   converting: null,
@@ -104,13 +107,18 @@ export function useFileDropConvert(
           const formatsResult = await formatsRequest({ data: { sources } })
           if (requestSeqRef.current !== seq) return
           const payload = formatsResult?.data
-          const picked = pickMenuFormats(payload?.formats ?? [], payload?.targets)
+          const picked = pickMenuFormats(
+            payload?.formats ?? [],
+            payload?.targets,
+            payload?.withEngines,
+          )
           setMenu((prev) => ({
             ...prev,
             loading: false,
             cliReady: true,
             formats: picked.items,
             fallbackAll: picked.fallbackAll,
+            engineRequired: picked.engineRequired,
           }))
         } catch {
           if (requestSeqRef.current !== seq) return
@@ -128,20 +136,32 @@ export function useFileDropConvert(
     async (formatId: string): Promise<void> => {
       const entries = menu.entries
       if (entries.length === 0) return
+      // info 转换进行中禁止重复提交
+      if (menu.converting) return
+      // info 需要可选引擎的格式禁止提交
+      if (menu.engineRequired.includes(formatId)) {
+        message.warning('需要安装对应的转换引擎后可用')
+        return
+      }
+      // info 记录请求序号：关闭或重新拖入后旧请求不再改动新菜单
+      const seq = requestSeqRef.current
       setMenu((prev) => ({ ...prev, converting: formatId }))
       try {
         await convertRequest({
           data: { sources: entries.map((entry) => entry.path), target: formatId },
         })
         message.success(`已提交转换：${formatId.toUpperCase()}`)
+        if (requestSeqRef.current !== seq) return
         setMenu(INITIAL_MENU)
       } catch {
         message.error('提交转换失败')
       } finally {
-        setMenu((prev) => ({ ...prev, converting: null }))
+        if (requestSeqRef.current === seq) {
+          setMenu((prev) => ({ ...prev, converting: null }))
+        }
       }
     },
-    [convertRequest, menu.entries],
+    [convertRequest, menu.converting, menu.engineRequired, menu.entries],
   )
 
   // info 关闭菜单

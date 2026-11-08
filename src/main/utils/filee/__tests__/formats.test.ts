@@ -63,7 +63,7 @@ describe('parseFormatsListJson', () => {
 })
 
 describe('parseFormatDetailJson', () => {
-  it('解析单格式并保留 targets', () => {
+  it('解析单格式并保留 targets 与 withEngines', () => {
     const detail = parseFormatDetailJson(
       JSON.stringify({
         id: 'png',
@@ -72,9 +72,11 @@ describe('parseFormatDetailJson', () => {
         extensions: ['png'],
         writable: true,
         targets: ['jpg', 'webp'],
+        withEngines: ['doc', 'odt'],
       }),
     )
     expect(detail?.targets).toEqual(['jpg', 'webp'])
+    expect(detail?.withEngines).toEqual(['doc', 'odt'])
   })
 
   it('缺少 extensions 返回 null', () => {
@@ -137,6 +139,47 @@ describe('listFileeFormats', () => {
     const result = await listFileeFormats({ sources: ['a.png', 'b.bmp'] })
     expect(result.source).toBe('cli')
     expect(result.targets).toEqual(['webp'])
+  })
+
+  it('传入多个源文件时求 withEngines 交集并排除已可用目标', async () => {
+    mockedResolveCli.mockReturnValue('/fake/filee-cli')
+    mockedRunCli
+      .mockResolvedValueOnce(
+        cliResult(
+          JSON.stringify({
+            formats: [
+              { id: 'png', name: 'PNG', category: 'image', extensions: ['png'], writable: true },
+              { id: 'jpg', name: 'JPG', category: 'image', extensions: ['jpg'], writable: true },
+              { id: 'doc', name: 'DOC', category: 'document', extensions: ['doc'], writable: true },
+              { id: 'odt', name: 'ODT', category: 'document', extensions: ['odt'], writable: true },
+            ],
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        cliResult(
+          JSON.stringify({
+            id: 'png',
+            extensions: ['png'],
+            targets: ['jpg'],
+            withEngines: ['doc', 'odt'],
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        cliResult(
+          JSON.stringify({
+            id: 'bmp',
+            extensions: ['bmp'],
+            targets: ['jpg'],
+            withEngines: ['doc'],
+          }),
+        ),
+      )
+
+    const result = await listFileeFormats({ sources: ['a.png', 'b.bmp'] })
+    expect(result.targets).toEqual(['jpg'])
+    expect(result.withEngines).toEqual(['doc'])
   })
 
   it('CLI 抛错时降级静态矩阵', async () => {
