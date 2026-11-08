@@ -544,6 +544,8 @@ export function createStreamTimeoutManager(
     /** 本地工作结束恢复 idle watchdog（重建计时，不计 stall）并解除工具看门狗 */
     resume(): void {
       clearTool();
+      // 工具/暂停期间没有模型 chunk，恢复时重置基线，避免把工具耗时计入 stall
+      lastChunkAt = Date.now();
       resetIdle();
     },
     /**

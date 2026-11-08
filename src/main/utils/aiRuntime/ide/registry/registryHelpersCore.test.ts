@@ -59,6 +59,7 @@ describe('sessionFilesFromDisk', () => {
 
   it('递归 first-hit；排除 __advisor*；仅 .md/.jsonl', async () => {
     fs.writeFileSync(path.join(dir, 'a.md'), 'x');
+    fs.writeFileSync(path.join(dir, 'a.transcript.md'), 'trace');
     fs.writeFileSync(path.join(dir, '__advisor-x.md'), 'x');
     fs.writeFileSync(path.join(dir, 'note.txt'), 'x');
     fs.mkdirSync(path.join(dir, 'sub'));
@@ -112,6 +113,12 @@ describe('hasResolvableTranscript', () => {
     fs.writeFileSync(path.join(dir, 'sub1.jsonl'), '{}');
     registerArtifactsDir(dir);
     expect(await hasResolvableTranscript('SUB1')).toBe(true);
+  });
+
+  it('运行轨迹 transcript 也可作为可恢复依据', async () => {
+    fs.writeFileSync(path.join(dir, 'sub2.transcript.md'), '[tool] read');
+    registerArtifactsDir(dir);
+    expect(await hasResolvableTranscript('SUB2')).toBe(true);
   });
 
   it('不可读路径返回 false 且不抛', async () => {

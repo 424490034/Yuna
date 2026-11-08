@@ -745,6 +745,8 @@ import {
   buildCacheControl,
   isAnthropicPromptCachingEnabled,
   isCacheControlRejected,
+  isCacheControlRejectionError,
+  markCacheControlRejected,
   markLastToolCacheBreakpoint,
   renderCacheSystemText,
   type PromptCacheTtlMode,
@@ -1090,8 +1092,14 @@ import {
 // info 子代理轻量完成契约（末行 [status: done|partial|blocked]）：指令注入 + 回灌主模型格式化
 import {
   formatSubagentResultForModel,
+  stripSubagentProgressNoise,
   SUBAGENT_STATUS_INSTRUCTION,
 } from './subagentStatusCore';
+import {
+  resolveWaitAgentTimeoutMs,
+  WAIT_AGENT_DEFAULT_TIMEOUT_MS,
+  WAIT_AGENT_MAX_TIMEOUT_MS,
+} from './subagentWaitCore';
 // info 子代理失败终态展示：失败归因（维度 + 原因 + 建议）与用户中止区分
 import { formatSubagentFailureDetail } from './failureAttributionCore';
 // info 子代理完成度探测（周期侧轮自评 0–100%）：启用判据 + 调度器
@@ -1470,6 +1478,8 @@ export type SubAgentSnapshotView = {
     inputTokens: number;
     outputTokens: number;
     totalTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
   };
   messages: Array<{ role: 'user' | 'assistant'; content: string }>;
   liveThinking: string;
@@ -10808,32 +10818,83 @@ export async function buildIdeToolSet(
                     toolNames: new Set(Object.keys(subToolSet)),
                   })
                 : createLanguageModel(resolution.config);
+              // 子代理与主对话共用 Anthropic 缓存口径：system/tools/历史分别挂断点
+              const subPromptCacheTtl: PromptCacheTtlMode =
+                readAgentSettingsSnapshot().promptCacheTtl === 'long'
+                  ? 'long'
+                  : 'short';
+              const subAnthropicCacheEnabled =
+                resolution.config.apiProtocol === 'anthropic-messages' &&
+                isAnthropicPromptCachingEnabled() &&
+                !isCacheControlRejected(resolution.config.modelId);
+              const subCacheSystem = subAnthropicCacheEnabled
+                ? [
+                    {
+                      role: 'system' as const,
+                      content: subSystem,
+                      providerOptions: {
+                        anthropic: {
+                          cacheControl: buildCacheControl(subPromptCacheTtl),
+                        },
+                      },
+                    },
+                  ]
+                : subSystem;
+              const subCacheTools = markLastToolCacheBreakpoint(
+                subToolSet,
+                subAnthropicCacheEnabled,
+                subPromptCacheTtl,
+              );
               const subStream = streamText({
                 model: subModel,
-                system: subSystem,
+                system: subCacheSystem,
                 ...(isContinuation
                   ? {
-                      messages: capSubAgentHistory(
-                        [
-                          ...subTurnMessages,
-                          // info 上一轮产出（含 interrupt 截断的部分文本）作为 assistant 回灌，衔接上下文
-                          {
-                            role: 'assistant' as const,
-                            content: (task.liveOutput ?? '').trim(),
-                          },
-                          // info 排队输入逐条入 user 消息（触发续跑）
-                          ...subAgentRegistry
-                            .drainQueuedInputs(task.id)
-                            .map((text) => ({
-                              role: 'user' as const,
-                              content: text,
-                            })),
-                        ].filter((m) => m.content),
-                      ),
+                      messages: subAnthropicCacheEnabled
+                        ? applyAnthropicCacheBreakpoints(
+                            capSubAgentHistory(
+                              [
+                                ...subTurnMessages,
+                                // 上一轮被 interrupt 截断的产出文本作为 assistant 回灌，衔接下一轮
+                                {
+                                  role: 'assistant' as const,
+                                  content: (task.liveOutput ?? '').trim(),
+                                },
+                                // 排队输入以 user 消息按序追加，保持单轮暂存
+                                ...subAgentRegistry
+                                  .drainQueuedInputs(task.id)
+                                  .map((text) => ({
+                                    role: 'user' as const,
+                                    content: text,
+                                  })),
+                              ].filter((m) => m.content),
+                            ),
+                            {
+                              messageBudget: 2,
+                              ttlMode: subPromptCacheTtl,
+                            },
+                          )
+                        : capSubAgentHistory(
+                            [
+                              ...subTurnMessages,
+                              // 上一轮被 interrupt 截断的产出文本作为 assistant 回灌，衔接下一轮
+                              {
+                                role: 'assistant' as const,
+                                content: (task.liveOutput ?? '').trim(),
+                              },
+                              // 排队输入以 user 消息按序追加，保持单轮暂存
+                              ...subAgentRegistry
+                                .drainQueuedInputs(task.id)
+                                .map((text) => ({
+                                  role: 'user' as const,
+                                  content: text,
+                                })),
+                            ].filter((m) => m.content),
+                          ),
                     }
                   : { prompt: task.prompt }),
-                // info 进程级暂停门：子代理工具启动前同样驻留（独立 controller，abort 只解锁自身驻留）
-                tools: wrapToolSetWithPauseBoundary(subToolSet, {
+                // 暂停边界包裹工具；缓存断点已在 subCacheTools 上完成
+                tools: wrapToolSetWithPauseBoundary(subCacheTools, {
                   threadId,
                   signal: controller.signal,
                 }) as ToolSet,
@@ -10860,7 +10921,22 @@ export async function buildIdeToolSet(
         if (controller.signal.aborted) {
           controller.signal.throwIfAborted();
         }
-                      return budgetPrepareStep(params);
+                      const next = await budgetPrepareStep(params);
+                      if (!subAnthropicCacheEnabled) {
+                        return next;
+                      }
+                      // 每个 step 重新挂滚动缓存断点，避免工具结果追加后尾部失缓
+                      const messages = next?.messages ?? params.messages;
+                      return {
+                        ...(next ?? {}),
+                        messages: applyAnthropicCacheBreakpoints(
+                          [...messages],
+                          {
+                            messageBudget: 2,
+                            ttlMode: subPromptCacheTtl,
+                          },
+                        ),
+                      };
                     },
                   };
                 })()),
@@ -11124,8 +11200,10 @@ export async function buildIdeToolSet(
               const finalText = await subResult.text;
               // info 多步任务全文用 liveOutput（text-delta 跨步累积，onTextDelta 跨轮累积）：
               // info subStream.text 仅最后一步文本，中间步会从 messages 骨架丢失
+              const rawResultText =
+                (task.liveOutput ?? '').trim() || finalText.trim();
               const resultText =
-                (task.liveOutput ?? '').trim() ||
+                stripSubagentProgressNoise(rawResultText) ||
                 finalText.trim() ||
                 '（子 agent 无输出）';
               // info 本轮流文本快照入续跑历史（liveOutput 跨轮累积，续跑轮 assistant 回灌用）
@@ -11177,6 +11255,17 @@ export async function buildIdeToolSet(
                   cacheWriteTokens: subCacheLegs.cacheWriteTokens,
                 });
                 if (subGateUsage) {
+                  // 子代理 usage 同时保留缓存读/写，供 UI 与后续 A/B 观测
+                  task.usage = {
+                    ...(task.usage ?? {
+                      inputTokens: subGateUsage.inputTokens,
+                      outputTokens: subGateUsage.outputTokens,
+                    }),
+                    inputTokens: subGateUsage.inputTokens,
+                    outputTokens: subGateUsage.outputTokens,
+                    cacheReadTokens: subGateUsage.cacheReadTokens ?? 0,
+                    cacheWriteTokens: subGateUsage.cacheWriteTokens ?? 0,
+                  };
                   // info 遥测：子代理轮用量入账（purpose=subagent，按父线程归集；与主轮同点）
                   recordUsageEvent({
                     at: Date.now(),
@@ -11377,6 +11466,13 @@ export async function buildIdeToolSet(
               subTimeoutManager.stop();
               // info 子代理失败/中止轮补账：以步级实时累计用量并入父线程成本闸（防已消耗 token 被静默吞掉）；
               // info try 成功收口已入账（subRoundAccounted）或本轮从未进入运行（无门上下文）时跳过，不双计
+              // 缓存端点拒绝时标记该模型，后续轮次自动关闭子代理缓存
+              if (subGateModelIdRound && isCacheControlRejectionError(err)) {
+                markCacheControlRejected(subGateModelIdRound);
+                aiLogger.warn(
+                  `[ide-agent:sub] cache_control 被端点拒绝，后续关闭子代理缓存: model=${subGateModelIdRound}`,
+                );
+              }
               if (subGateArmedRound && !subRoundAccounted && subGateModelIdRound) {
                 const subErrGateUsage = sumStepGateUsage(subRoundStepUsageSources);
                 if (subErrGateUsage) {
@@ -11694,7 +11790,9 @@ export async function buildIdeToolSet(
             timeoutMs: z
               .number()
               .optional()
-              .describe('Max wait in ms (default 120000, max 300000)'),
+              .describe(
+                `Max wait in ms (default ${WAIT_AGENT_DEFAULT_TIMEOUT_MS}, max ${WAIT_AGENT_MAX_TIMEOUT_MS})`,
+              ),
           }),
         })),
         execute: async (
@@ -11705,10 +11803,7 @@ export async function buildIdeToolSet(
           // info abort 联动：轮次中止时立即退出轮询，防 Promise 泄漏
           options?: { abortSignal?: AbortSignal },
         ): Promise<string> => {
-          const maxWait = Math.min(
-            Math.max(1, Math.floor(input.timeoutMs ?? 120_000)),
-            300_000,
-          );
+          const maxWait = resolveWaitAgentTimeoutMs(input.timeoutMs);
           const deadline = Date.now() + maxWait;
           for (;;) {
             if (options?.abortSignal?.aborted) {

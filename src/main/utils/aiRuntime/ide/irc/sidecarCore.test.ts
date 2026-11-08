@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { getAgentTranscriptPath } from '../chat/subAgentTranscriptCore';
 import { cleanStaleSidecar, sidecarPaths, writeSidecar } from './sidecarCore';
 
 describe('sidecarCore', () => {
@@ -37,6 +38,15 @@ describe('sidecarCore', () => {
     expect(result.wroteJson).toBe(false);
     expect(fs.existsSync(paths.json)).toBe(false);
     expect(fs.readFileSync(paths.md, 'utf-8')).toBe('b');
+  });
+
+  it('结果 sidecar 与 transcript 路径不冲突', () => {
+    const storeDir = 'D:/store';
+    const transcript = getAgentTranscriptPath(storeDir, 't1', 'agent-1');
+    const result = sidecarPaths(path.join(storeDir, 'subagent_transcripts', 't1'), 'agent-1');
+    expect(result.md).not.toBe(transcript);
+    expect(result.md.endsWith('agent-1.md')).toBe(true);
+    expect(transcript?.endsWith('agent-1.transcript.md')).toBe(true);
   });
 
   it('cleanStaleSidecar：缺失静默', async () => {

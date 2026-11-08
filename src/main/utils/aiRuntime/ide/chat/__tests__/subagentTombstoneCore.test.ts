@@ -11,7 +11,7 @@ describe('subagentTombstoneCore', () => {
   describe('getAgentTombstonePath', () => {
     it('墓碑路径为 transcript 路径 + 后缀', () => {
       expect(getAgentTombstonePath('D:/store', 't1', 'ta-2')).toBe(
-        `D:/store/subagent_transcripts/t1/ta-2.md${SUBAGENT_TOMBSTONE_SUFFIX}`,
+        `D:/store/subagent_transcripts/t1/ta-2.transcript.md${SUBAGENT_TOMBSTONE_SUFFIX}`,
       );
     });
 
