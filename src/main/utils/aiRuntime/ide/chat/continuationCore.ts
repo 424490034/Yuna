@@ -34,6 +34,8 @@ export interface TurnCompletionSignal {
   toolCallCount?: number;
   /** 本轮工具调用签名（名称 + 参数，长任务重复调用观测） */
   toolCallSignature?: string;
+  /** 本轮阻塞型协调等待次数（wait/wait_agent；长任务有进展，不计无进展） */
+  blockingWaitCount?: number;
   /** 末轮 assistant 扁平正文（unexpected-stop judge 输入） */
   assistantText: string;
   /** 本轮流 stall 次数（chunk 间隔超阈值的次数；轮末循环护栏输入） */

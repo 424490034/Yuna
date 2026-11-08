@@ -7,6 +7,12 @@
 
 import type { ModelMessage } from 'ai';
 
+/** 子代理单次任务墙钟硬上限（毫秒；30 分钟） */
+export const SUBAGENT_WALL_CLOCK_LIMIT_MS = 30 * 60 * 1000;
+
+/** 子代理单次任务总工具步硬上限（跨轮累计；防失控探索） */
+export const SUBAGENT_TOTAL_STEP_LIMIT = 120;
+
 /** 步数软预算（通知起点 + 硬上限） */
 export interface SubagentStepBudget {
   /** 首个注入收尾通知的已完成 step 数（steps.length 达到该值即开始注入） */

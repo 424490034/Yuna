@@ -91,6 +91,9 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	TaskOutput: true,
 	TaskStop: true,
 	wait_agent: true,
+	// info 后台作业核心：等待与状态查询常驻顶层，避免长任务经设备面发现失败
+	wait: true,
+	job_status: true,
 	// info 交互与流程面
 	TodoWrite: true,
 	begin_outcome: true,
@@ -124,11 +127,9 @@ export const DISCOVERABLE_TOOL_NAMES: Record<string, true> = {
 	resume_agent: true,
 	close_agent: true,
 	cancel: true,
-	wait: true,
-	// info 后台服务/终端/任务状态：低频控制面
+	// info 后台服务/终端：低频控制面（wait/job_status 已回归 essential 顶层）
 	service: true,
 	terminal: true,
-	job_status: true,
 	workpool: true,
 	// info 浏览器/电脑操作：能力域工具，按需发现
 	browser: true,

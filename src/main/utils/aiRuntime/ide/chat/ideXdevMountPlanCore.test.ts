@@ -110,6 +110,29 @@ describe('挂载计划核心', () => {
 		expect(failResult.text).toBe('boom');
 	});
 
+	it('toXdevToolInstance：中止信号与更新回调透传到内层 execute', async () => {
+		const controller = new AbortController();
+		const updates: unknown[] = [];
+		const entry: Parameters<typeof toXdevToolInstance>[0] = {
+			name: 'dev-opts',
+			tool: {
+				execute: async (_input, options) => {
+					const opts = options as { signal?: AbortSignal };
+					return opts.signal === controller.signal ? 'signal-ok' : 'signal-missing';
+				},
+			},
+			summary: '选项透传',
+			dynamic: false,
+		};
+		const instance = toXdevToolInstance(entry);
+		const result = await instance.execute(
+			{},
+			{ signal: controller.signal, onUpdate: (partial) => updates.push(partial) },
+		);
+		expect(result.text).toBe('signal-ok');
+		expect(updates).toHaveLength(1);
+	});
+
 	it('toXdevToolInstance：AI SDK content 结果拆出文本与图片块', async () => {
 		// 构造返回 content 形状（文本 + file-data 图片）的工具条目
 		const entry: Parameters<typeof toXdevToolInstance>[0] = {

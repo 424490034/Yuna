@@ -4659,6 +4659,9 @@ async function scheduleGenericContinuationTurn(
       hadToolCalls: signal.hadToolCalls,
       toolCallCount: signal.toolCallCount ?? 0,
       ...(signal.toolCallSignature ? { toolCallSignature: signal.toolCallSignature } : {}),
+      ...(signal.blockingWaitCount !== undefined
+        ? { blockingWaitCount: signal.blockingWaitCount }
+        : {}),
       assistantText: signal.assistantText,
       ...(signal.finishReason ? { finishReason: signal.finishReason } : {}),
       stallCount: signal.stallCount ?? 0,

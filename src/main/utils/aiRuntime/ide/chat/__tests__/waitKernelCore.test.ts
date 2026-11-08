@@ -7,8 +7,11 @@
 
 import {
 	formatWaitOutcome,
+	hasSettledWaitTarget,
 	resolveWaitLimit,
+	resolveWaitTargets,
 	runWaitKernel,
+	selectConsumableWaitJobIds,
 	WAIT_DEFAULT_LIMIT_MS,
 	WAIT_MAX_LIMIT_MS,
 } from '../waitKernelCore';
@@ -67,6 +70,32 @@ describe('runWaitKernel', () => {
 			pollIntervalMs: 5,
 		});
 		expect(result.outcome).toBe('aborted');
+	});
+});
+
+describe('wait 目标选择', () => {
+	const jobs = [
+		{ id: 'j1', status: 'running' as const, label: 'a' },
+		{ id: 'j2', status: 'completed' as const, label: 'b', delivered: false },
+		{ id: 'j3', status: 'failed' as const, label: 'c', delivered: true },
+	];
+
+	it('未指定 jobId：运行中 + 已结算未消费', () => {
+		expect(resolveWaitTargets(jobs).map((job) => job.id)).toEqual(['j1', 'j2']);
+	});
+
+	it('指定 jobId：即使已消费也返回状态', () => {
+		expect(resolveWaitTargets(jobs, 'j3').map((job) => job.id)).toEqual(['j3']);
+	});
+
+	it('可消费结果只包含已结算且未投递任务', () => {
+		expect(selectConsumableWaitJobIds(jobs)).toEqual(['j2']);
+	});
+
+	it('已结算目标判定', () => {
+		expect(hasSettledWaitTarget([])).toBe(false);
+		expect(hasSettledWaitTarget([jobs[0]])).toBe(false);
+		expect(hasSettledWaitTarget([jobs[0], jobs[1]])).toBe(true);
 	});
 });
 

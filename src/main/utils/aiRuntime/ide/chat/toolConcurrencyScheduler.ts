@@ -31,6 +31,7 @@ const IDE_SHARED_CONCURRENCY_TOOLS = new Set([
   'read',
   // info 后台作业观察与后台子任务派发（TaskCreate 立即返回 taskId，子代理后台运行）
   'job_status',
+  'wait',
   'TaskList',
   'TaskGet',
   'TaskOutput',

@@ -43,6 +43,8 @@ export interface LongTaskRoundObservation {
   toolCallCount: number;
   /** 本轮工具调用签名（名称 + 参数），用于识别重复调用。 */
   toolCallSignature?: string;
+  /** 本轮阻塞型协调等待次数（wait/wait_agent）：等待真实后台工作不算无进展。 */
+  blockingWaitCount?: number;
   /** 本轮 assistant 扁平正文。 */
   assistantText: string;
   /** 本轮末步 finishReason。 */
@@ -200,7 +202,13 @@ export function observeLongTaskRound(
   const textGrowth = Math.max(0, textLength - state.lastTextLength);
   const hasNewToolSignature = observation.toolCallCount > 0 && signature !== '' && signature !== state.lastToolSignature;
   const hasUnsignedToolProgress = observation.toolCallCount > 0 && signature === '';
-  const hasProgress = hasNewToolSignature || hasUnsignedToolProgress || textGrowth >= LONG_TASK_TEXT_GROWTH_MIN_CHARS;
+  // info 阻塞等待真实后台工作（job/service/subagent）属于有效推进，不受重复签名影响
+  const hasBlockingWaitProgress = (observation.blockingWaitCount ?? 0) > 0;
+  const hasProgress =
+    hasNewToolSignature ||
+    hasUnsignedToolProgress ||
+    hasBlockingWaitProgress ||
+    textGrowth >= LONG_TASK_TEXT_GROWTH_MIN_CHARS;
   const isEmptyStop = observation.completion === 'empty-stop';
   if (observation.isPausedTurn === true) {
     // info pause_turn 是 provider 非终止停止，不是空转；计数由 provider 级上限负责

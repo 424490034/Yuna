@@ -135,6 +135,45 @@ describe('subAgentCore — waiting_input 状态机', () => {
   });
 });
 
+describe('subAgentCore — settlement 等待', () => {
+  it('waitForSettlement 在 finish 时事件驱动唤醒', async () => {
+    const registry = createSubAgentRegistry();
+    const task = registry.create('t1', '等待完成');
+    const waiting = registry.waitForSettlement(task.id);
+    registry.finish(task.id, 'completed', '完成');
+    await expect(waiting).resolves.toBe('completed');
+  });
+
+  it('waitForSettlement 在 waiting_input 时唤醒', async () => {
+    const registry = createSubAgentRegistry();
+    const task = registry.create('t1', '等待输入');
+    const waiting = registry.waitForSettlement(task.id);
+    registry.markWaiting(task.id, true);
+    await expect(waiting).resolves.toBe('waiting_input');
+  });
+
+  it('已终态立即返回；中止返回 undefined', async () => {
+    const registry = createSubAgentRegistry();
+    const task = registry.create('t1', '已完成');
+    registry.finish(task.id, 'failed', '失败');
+    await expect(registry.waitForSettlement(task.id)).resolves.toBe('failed');
+
+    const running = registry.create('t1', '运行中');
+    const controller = new AbortController();
+    const waiting = registry.waitForSettlement(running.id, controller.signal);
+    controller.abort();
+    await expect(waiting).resolves.toBeUndefined();
+  });
+
+  it('stopThread 唤醒全部等待者', async () => {
+    const registry = createSubAgentRegistry();
+    const task = registry.create('t1', '被停止');
+    const waiting = registry.waitForSettlement(task.id);
+    registry.stopThread('t1', '主轮中止');
+    await expect(waiting).resolves.toBe('stopped');
+  });
+});
+
 /** 辅助：向指定 registry 任务累积轨迹（缩短用例篇幅） */
 function registry_appendLive(
   registry: ReturnType<typeof createSubAgentRegistry>,

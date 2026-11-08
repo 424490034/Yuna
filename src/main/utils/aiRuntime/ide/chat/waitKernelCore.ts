@@ -34,6 +34,56 @@ export type WaitRequest = {
 	subject?: string;
 };
 
+/** 后台作业等待视图（服务层映射 IdeAsyncJob 后传入，避免核心依赖运行时类型） */
+export interface WaitJobView {
+	/** 任务 id */
+	id: string;
+	/** 任务状态 */
+	status: 'running' | 'completed' | 'failed' | 'cancelled';
+	/** 任务标签 */
+	label: string;
+	/** 完成结果文本 */
+	resultText?: string;
+	/** 失败原因文本 */
+	errorText?: string;
+	/** 结果是否已投递/消费 */
+	delivered?: boolean;
+}
+
+/**
+ * 选择本次 wait 的目标：
+ * - 指定 jobId：命中即返回（含已结算/已消费，供调用方直接回报状态）；
+ * - 未指定：返回全部运行中 + 已结算未消费任务（已投递结果不再重复等待）。
+ * @param jobs 当前线程作业视图
+ * @param jobId 可选指定任务 id
+ * @returns 目标列表（保持输入顺序）
+ */
+export function resolveWaitTargets(jobs: readonly WaitJobView[], jobId?: string): WaitJobView[] {
+	const id = jobId?.trim();
+	if (id) {
+		return jobs.filter((job) => job.id === id);
+	}
+	return jobs.filter(
+		(job) => job.status === 'running' || (job.status !== 'cancelled' && job.delivered !== true),
+	);
+}
+
+/** 目标中可立即消费的已结算结果 id（completed/failed 且未投递） */
+export function selectConsumableWaitJobIds(targets: readonly WaitJobView[]): string[] {
+	return targets
+		.filter(
+			(job) =>
+				(job.status === 'completed' || job.status === 'failed') &&
+				job.delivered !== true,
+		)
+		.map((job) => job.id);
+}
+
+/** 目标中是否已有结算结果（running 之外均算结算） */
+export function hasSettledWaitTarget(targets: readonly WaitJobView[]): boolean {
+	return targets.some((job) => job.status !== 'running');
+}
+
 /**
  * 归一化等待上限：缺省 30 分钟，模型只能传更短的上限。
  * @param requested 模型请求的上限（毫秒）

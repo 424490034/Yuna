@@ -99,6 +99,38 @@ function teeWritesFile(inspected: string): boolean {
   return false;
 }
 
+/** 子代理命令禁读目录特征（其他 agent 会话、用户数据与凭据目录） */
+const SUBAGENT_RESTRICTED_PATH_PATTERNS: ReadonlyArray<RegExp> = [
+  /(?:^|[\\/\s"'=])\.kimi(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.omp(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.claude(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.codex(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.gemini(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.cursor(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.continue(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.aider(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.ssh(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.aws(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.gnupg(?:[\\/]|$)/i,
+  /appdata[\\/]+(?:local[\\/]+temp[\\/]+opencode|roaming[\\/]+opencode)/i,
+  /node_modules[\\/]+\.cache[\\/]+yuna-/i,
+];
+
+/**
+ * 子代理命令边界守卫：禁止读取其他 agent 会话、用户数据与凭据目录。
+ * 仅对子代理生效；主会话保持原有工作区/参考根语义。
+ * @param command 原始命令文本
+ * @returns 命中返回拒绝原因；未命中返回 null
+ */
+export function checkSubagentCommandBoundary(command: string): string | null {
+  for (const pattern of SUBAGENT_RESTRICTED_PATH_PATTERNS) {
+    if (pattern.test(command)) {
+      return '子代理命令不得访问其他 agent 会话、用户数据或凭据目录；请在当前工作区内完成操作。';
+    }
+  }
+  return null;
+}
+
 /**
  * 引号内内容掩码为空白：
  * 引号字符本身保留、引号内内容替换为空格、反斜杠转义按 shell 规则处理——
