@@ -9,11 +9,17 @@
 /** 子代理完成状态（轻量三态） */
 export type SubagentResultStatus = 'done' | 'partial' | 'blocked';
 
-/** 回传主线程的字符上限（与子任务输出上限同量级） */
+/** 回传主线程的字符硬上限（与子任务输出上限同量级；无 artifact 指针时的兜底） */
 export const SUBAGENT_RESULT_MAX_CHARS = 500_000;
 
-/** 回传主线程的行数上限（与子任务输出上限同量级） */
+/** 回传主线程的行数硬上限（与子任务输出上限同量级；无 artifact 指针时的兜底） */
 export const SUBAGENT_RESULT_MAX_LINES = 5_000;
+
+/** 有 artifact 指针时的内联字符上限（约 12K，预留状态行与指针空间） */
+export const SUBAGENT_RESULT_INLINE_MAX_CHARS = 11_500;
+
+/** 有 artifact 指针时的预览字符上限 */
+export const SUBAGENT_RESULT_PREVIEW_CHARS = 5_000;
 
 /** 子代理系统提示追加的完成契约指令（中英并列，模型可依语言遵循） */
 export const SUBAGENT_STATUS_INSTRUCTION =
@@ -79,17 +85,50 @@ export function truncateSubagentResultForModel(
   return `[...truncated; showing last ${tail.length} chars]\n${tail}`;
 }
 
+/** 子代理结果回灌选项 */
+export interface SubagentResultFormatOptions {
+  /** 子代理 id；提供时超限结果输出 agent:// 指针而非整段内联 */
+  agentId?: string;
+  /** 内联字符上限（缺省约 12K） */
+  inlineMaxChars?: number;
+  /** 预览字符上限（缺省 5K） */
+  previewChars?: number;
+}
+
+/** 按换行边界截取预览，避免把 Markdown 行截断成半行 */
+function previewHead(text: string, maxChars: number): string {
+  const slice = text.slice(0, maxChars);
+  const lastNewline = slice.lastIndexOf('\n');
+  return lastNewline >= maxChars / 2 ? slice.slice(0, lastNewline) : slice;
+}
+
 /**
  * 把子代理结果整理为回灌主模型的文本：
  * - 解析到状态标记 → 前置一行 `[subagent status: X]`（机器可读），原文保留；
  * - 未解析到 → 原样返回（不伪造状态）；
- * - 超限结果只保留尾部，并在截断处加标记。
+ * - 提供 agentId 且超限 → 只回传预览 + `agent://<id>` 指针，完整结果留在 sidecar；
+ * - 未提供 agentId 且超限 → 保留尾部并标记截断（兼容旧调用）。
  */
-export function formatSubagentResultForModel(text: string): string {
-  const bounded = truncateSubagentResultForModel(text);
+export function formatSubagentResultForModel(
+  text: string,
+  options?: SubagentResultFormatOptions,
+): string {
   const status = parseSubagentStatus(text);
-  if (!status) {
-    return bounded;
+  const withStatus = (body: string): string =>
+    status ? `[subagent status: ${status}]\n${body}` : body;
+  const agentId = options?.agentId?.trim();
+  if (!agentId) {
+    return withStatus(truncateSubagentResultForModel(text));
   }
-  return `[subagent status: ${status}]\n${bounded}`;
+  const inlineMax = options?.inlineMaxChars ?? SUBAGENT_RESULT_INLINE_MAX_CHARS;
+  const previewChars = options?.previewChars ?? SUBAGENT_RESULT_PREVIEW_CHARS;
+  const lineCount = text.split('\n').length;
+  if (text.length <= inlineMax && lineCount <= SUBAGENT_RESULT_MAX_LINES) {
+    return withStatus(text);
+  }
+  const preview = previewHead(text, previewChars);
+  const pointer =
+    `\n\n[...truncated; full result: agent://${agentId}` +
+    ` (${text.length} chars, ${lineCount} lines)]`;
+  return withStatus(`${preview}${pointer}`);
 }

@@ -11719,7 +11719,14 @@ export async function buildIdeToolSet(
           // info 完成读取与完成通知同一口径：全部 assistant 轮产出（统一出口函数提取）
           const assistantOutputs = listSubagentAssistantOutputs(task.messages);
           if (assistantOutputs.length === 0) {
-            return readonlyTag + quarantineSubagentReturn(formatSubagentResultForModel(task.result ?? '（无输出）'));
+            return (
+              readonlyTag +
+              quarantineSubagentReturn(
+                formatSubagentResultForModel(task.result ?? '（无输出）', {
+                  agentId: input.taskId,
+                }),
+              )
+            );
           }
           // info last 按消息条数截取（messages.slice(-tail)）
           const tailN =
@@ -11729,7 +11736,9 @@ export async function buildIdeToolSet(
           return (
             readonlyTag +
             quarantineSubagentReturn(
-              formatSubagentResultForModel(assistantOutputs.slice(-tailN).join('\n\n')),
+              formatSubagentResultForModel(assistantOutputs.slice(-tailN).join('\n\n'), {
+                agentId: input.taskId,
+              }),
             )
           );
         },
@@ -11822,7 +11831,9 @@ export async function buildIdeToolSet(
               // info 只读聚焦会话标记：等待结果同步声明只读契约（数据面）
               return `ok: task completed${
                 task.readOnly === true ? '（只读聚焦会话）' : ''
-              }\n${quarantineSubagentReturn(formatSubagentResultForModel(report))}`;
+              }\n${quarantineSubagentReturn(
+                formatSubagentResultForModel(report, { agentId: input.taskId }),
+              )}`;
             }
             if (task.status === 'failed' || task.status === 'stopped') {
               return `error: task ${task.status}: ${task.result ?? '(no detail)'}`;

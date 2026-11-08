@@ -363,6 +363,8 @@ export function createStreamTimeoutManager(
   let stallCount = 0;
   let stallTotalMs = 0;
   let firstChunkSeen = false;
+  // info 暂停深度：shared 工具可并发，单布尔会被先完成者提前解锁；0 表示全部本地工作结束
+  let pauseDepth = 0;
 
   const STALL_THRESHOLD_MS = 30_000;
 
@@ -506,6 +508,7 @@ export function createStreamTimeoutManager(
       aborted = false;
       lastChunkAt = Date.now();
       firstChunkSeen = false;
+      pauseDepth = 0;
       resetIdle();
       // info 首包看门狗装载（firstChunkMs<=0 关闭；首 chunk 到达时在 onChunk 解除）
       armFirstChunk();
@@ -517,6 +520,15 @@ export function createStreamTimeoutManager(
     /** 每个 chunk 到达时调用（重置空闲计时 + stall 统计；首 chunk 只建基线不计停顿） */
     onChunk(): void {
       const now = Date.now();
+      // info 暂停期间（如 wait_agent）不统计 stall；事件可能在 resume 之前到达，
+      // info 因此必须在这里吞掉间隔并推进基线，不能只依赖 resume 重置
+      if (pauseDepth > 0) {
+        firstChunkSeen = true;
+        lastChunkAt = now;
+        clearFirstChunk();
+        clearFirstChunkWarn();
+        return;
+      }
       if (firstChunkSeen && lastChunkAt > 0) {
         const gap = now - lastChunkAt;
         if (gap > STALL_THRESHOLD_MS) {
@@ -526,7 +538,7 @@ export function createStreamTimeoutManager(
       }
       firstChunkSeen = true;
       lastChunkAt = now;
-      // info 首包已到：解除首包预警与终止看门狗，超时语义交回 idle watchdog
+      // info 首包已到达：卸载首包预测与终止看门狗，超时监控交回 idle watchdog
       clearFirstChunk();
       clearFirstChunkWarn();
       resetIdle();
@@ -537,12 +549,20 @@ export function createStreamTimeoutManager(
      * 工具看门狗在 pause 时装载（工具执行窗口的挂钟兜底）
      */
     pause(): void {
+      pauseDepth += 1;
       clearIdle();
       clearWarn();
       armTool();
     },
     /** 本地工作结束恢复 idle watchdog（重建计时，不计 stall）并解除工具看门狗 */
     resume(): void {
+      if (pauseDepth > 0) {
+        pauseDepth -= 1;
+      }
+      // info 仍有并发工具在跑时保持暂停态，不能由先完成者提前解锁
+      if (pauseDepth > 0) {
+        return;
+      }
       clearTool();
       // 工具/暂停期间没有模型 chunk，恢复时重置基线，避免把工具耗时计入 stall
       lastChunkAt = Date.now();
@@ -565,6 +585,7 @@ export function createStreamTimeoutManager(
       clearFirstChunk();
       clearFirstChunkWarn();
       clearTool();
+      pauseDepth = 0;
       if (hardTimer !== null) {
         clearTimeout(hardTimer);
         hardTimer = null;

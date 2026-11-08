@@ -36,6 +36,40 @@ describe('createStreamTimeoutManager stall 统计', () => {
     expect(manager.stop().stallCount).toBe(0);
   });
 
+  it('tool-result 先 onChunk 再 resume 不把暂停时长计入 stall', () => {
+    const manager = createStreamTimeoutManager(config, jest.fn());
+    manager.start();
+    jest.advanceTimersByTime(10_000);
+    manager.onChunk();
+
+    manager.pause();
+    jest.advanceTimersByTime(300_000);
+    // info 事件循环顶部会在 resume 之前先调用 onChunk，模拟该顺序
+    manager.onChunk();
+    manager.resume();
+    manager.onChunk();
+
+    expect(manager.stop().stallCount).toBe(0);
+  });
+
+  it('并发工具未全部恢复前不计 stall', () => {
+    const manager = createStreamTimeoutManager(config, jest.fn());
+    manager.start();
+    jest.advanceTimersByTime(10_000);
+    manager.onChunk();
+
+    manager.pause();
+    manager.pause();
+    jest.advanceTimersByTime(300_000);
+    manager.onChunk();
+    manager.resume();
+    manager.onChunk();
+    manager.resume();
+    manager.onChunk();
+
+    expect(manager.stop().stallCount).toBe(0);
+  });
+
   it('模型真实 chunk 间隔超过阈值仍计入 stall', () => {
     const manager = createStreamTimeoutManager(config, jest.fn());
     manager.start();

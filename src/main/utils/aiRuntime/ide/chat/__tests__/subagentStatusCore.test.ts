@@ -2,8 +2,10 @@
 import {
   formatSubagentResultForModel,
   parseSubagentStatus,
+  SUBAGENT_RESULT_INLINE_MAX_CHARS,
   SUBAGENT_RESULT_MAX_CHARS,
   SUBAGENT_RESULT_MAX_LINES,
+  SUBAGENT_RESULT_PREVIEW_CHARS,
   SUBAGENT_STATUS_INSTRUCTION,
   stripSubagentProgressNoise,
   truncateSubagentResultForModel,
@@ -41,6 +43,19 @@ describe('formatSubagentResultForModel', () => {
 
   it('未解析到状态时原样返回（不伪造）', () => {
     expect(formatSubagentResultForModel('无标记')).toBe('无标记');
+  });
+
+  it('提供 agentId 且超限时只回传预览与 agent:// 指针', () => {
+    const text = `${'甲'.repeat(SUBAGENT_RESULT_INLINE_MAX_CHARS + 100)}\n[status: done]`;
+    const out = formatSubagentResultForModel(text, { agentId: 'ta-9' });
+    expect(out.startsWith('[subagent status: done]')).toBe(true);
+    expect(out).toContain('agent://ta-9');
+    expect(out).toContain('truncated');
+    expect(out.length).toBeLessThan(SUBAGENT_RESULT_PREVIEW_CHARS + 300);
+  });
+
+  it('提供 agentId 且未超限时原样返回', () => {
+    expect(formatSubagentResultForModel('短结果', { agentId: 'ta-9' })).toBe('短结果');
   });
 });
 
@@ -80,6 +95,8 @@ describe('truncateSubagentResultForModel', () => {
   it('默认上限与子任务输出上限同量级', () => {
     expect(SUBAGENT_RESULT_MAX_CHARS).toBe(500_000);
     expect(SUBAGENT_RESULT_MAX_LINES).toBe(5_000);
+    expect(SUBAGENT_RESULT_INLINE_MAX_CHARS).toBe(11_500);
+    expect(SUBAGENT_RESULT_PREVIEW_CHARS).toBe(5_000);
   });
 });
 
