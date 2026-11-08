@@ -150,6 +150,8 @@ export interface FileeFormatEntry {
   writable: boolean
   /** 可转换目标格式 id（单格式查询时返回） */
   targets?: string[]
+  /** 安装可选引擎后可转换的目标格式 id（单格式查询时返回） */
+  withEngines?: string[]
 }
 
 // info 引擎状态（CLI engines --json 口径）

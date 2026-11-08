@@ -18,6 +18,8 @@ export interface FileeFormatsResult {
   formats: FileeFormatEntry[]
   /** 按源文件扩展名求得的可转换目标交集（无源文件时缺省） */
   targets?: string[]
+  /** 安装可选引擎后可转换的目标交集（无源文件时缺省） */
+  withEngines?: string[]
 }
 
 // info 单次格式查询超时
@@ -52,6 +54,9 @@ export function parseFormatDetailJson(stdout: string): FileeFormatEntry | null {
   const entry = mapFormatEntry(record)
   if (Array.isArray(record.targets)) {
     entry.targets = record.targets.filter((item): item is string => typeof item === 'string')
+  }
+  if (Array.isArray(record.withEngines)) {
+    entry.withEngines = record.withEngines.filter((item): item is string => typeof item === 'string')
   }
   return entry
 }
@@ -90,15 +95,25 @@ export async function listFileeFormats(options: { sources?: string[] } = {}): Pr
       return { source: 'cli', formats }
     }
     const targetSets: Set<string>[] = []
+    const reachableSets: Set<string>[] = []
     for (const ext of extensions) {
       const detailResult = await runCliProcess(cliPath, buildFormatsArgs(ext), { timeoutMs: FORMATS_TIMEOUT_MS })
       const detail = parseFormatDetailJson(detailResult.stdout)
-      if (detail?.targets && detail.targets.length > 0) {
-        targetSets.push(new Set(detail.targets))
-      }
+      if (!detail) continue
+      const now = new Set(detail.targets ?? [])
+      targetSets.push(now)
+      reachableSets.push(new Set([...now, ...(detail.withEngines ?? [])]))
     }
     const targets = targetSets.length > 0 ? intersectSets(targetSets) : undefined
-    return { source: 'cli', formats, targets }
+    const reachable = reachableSets.length > 0 ? intersectSets(reachableSets) : undefined
+    const withEngines =
+      targets && reachable ? reachable.filter((item) => !targets.includes(item)) : undefined
+    return {
+      source: 'cli',
+      formats,
+      targets,
+      withEngines: withEngines && withEngines.length > 0 ? withEngines : undefined,
+    }
   } catch {
     return { source: 'builtin', formats: buildStaticFormats() }
   }
