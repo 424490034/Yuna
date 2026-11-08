@@ -10944,11 +10944,10 @@ export async function buildIdeToolSet(
                       assistant: delta,
                     });
                     appendTranscript(threadId, task.id, delta);
-                    // info 轨迹接收器：live 累积 + transcript 落盘 + 快照防抖推送
+                    // info 轨迹接收器：live 累积 + 快照防抖推送（transcript 由上方直接落盘，避免重复写）
                     subAgentLiveTextSink?.(nestedWinId, threadId, task.id, {
                       output: delta,
                       assistant: delta,
-                      transcript: delta,
                     });
                     // info 嵌套 delta 事件：不带 streamNonce（后台流不属于主轮序号，迟到由渲染层 inFlight 门控兜底）
                     pushIdeChatEvent(nestedWinId, {
@@ -10973,7 +10972,6 @@ export async function buildIdeToolSet(
                     appendTranscript(threadId, task.id, think);
                     subAgentLiveTextSink?.(nestedWinId, threadId, task.id, {
                       thinking: think,
-                      transcript: think,
                     });
                     pushIdeChatEvent(nestedWinId, {
                       type: 'thinking_delta',
@@ -11038,7 +11036,6 @@ export async function buildIdeToolSet(
                         name,
                         args as Record<string, unknown>,
                       ),
-                      transcript: `\n[tool] ${name} ${argsJson.slice(0, 200)}\n`,
                     });
                     // info 嵌套 tool_call 事件透传（；渲染层凭 parentToolCallId 分流）
                     pushIdeChatEvent(nestedWinId, {
@@ -11094,7 +11091,6 @@ export async function buildIdeToolSet(
                         resultText,
                         success,
                       ),
-                      transcript: `\n[result] ${name} success=${success}\n`,
                     });
                     // info 嵌套 tool_result 事件透传（；渲染层凭 parentToolCallId 分流）
                     pushIdeChatEvent(nestedWinId, {
