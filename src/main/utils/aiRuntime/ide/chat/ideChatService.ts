@@ -654,6 +654,7 @@ import {
   wrapPreviousSummaryForSummary,
   shouldPersistBudgetTrim,
   shouldRegenerateSummary,
+  restoreSnapcompactPersisted,
   type BudgetTrimPersistPlan,
   type CompactHistoryItem,
   type CompactionProgressGuard,
@@ -2958,6 +2959,30 @@ export async function compactHistoryForModelSend(
     modelId: config.modelId,
     ...(config.vendorId ? { vendorId: config.vendorId } : {}),
   };
+  // info 进程内归档与当前摘要不一致时先失效（摘要重建/回退/budget 裁剪后不得复用旧归档）
+  if (threadId) {
+    const existingSnapcompact = snapcompactStateByThread.get(threadId);
+    if (existingSnapcompact && existingSnapcompact.summary !== cachedSummary?.lastSummary) {
+      snapcompactStateByThread.delete(threadId);
+    }
+  }
+  // info snapcompact 跨重启恢复：摘要一致时把 compactState 归档载荷回填线程状态，
+  // info 下一次压缩可继续累积；帧块不随快照持久化，本轮不重挂，避免摘要不匹配挂错帧
+  const restoredSnapcompact = restoreSnapcompactPersisted(
+    cachedSummary?.snapcompact,
+    cachedSummary?.lastSummary,
+  );
+  if (threadId && restoredSnapcompact && !snapcompactStateByThread.has(threadId)) {
+    snapcompactStateByThread.set(threadId, {
+      summary: restoredSnapcompact.summary,
+      blocks: [],
+      estimatedImageTokens: restoredSnapcompact.estimatedImageTokens,
+      preserveData: restoredSnapcompact.preserveData,
+    });
+    aiLogger.info(
+      `[ide-agent] snapcompact 归档跨重启恢复: threadId=${threadId}, imageTokens=${restoredSnapcompact.estimatedImageTokens}`,
+    );
+  }
   // info 跨轮工具结果总预算（token）= 有效窗口 × 15%：随窗口伸缩，替代原固定 80k 字符
   const toolResultBudgetTokens = computeHistoryToolResultBudgetTokens(
     contextWindowTokens,
@@ -14836,6 +14861,12 @@ export interface IdeChatTurnOptions {
     summarizedUpTo: number;
     lastSummary?: string;
     lastSummaryAt?: number;
+    /** snapcompact 归档保留载荷（跨重启恢复数据源） */
+    snapcompactPreserveData?: Record<string, unknown>;
+    /** snapcompact 归档摘要（须与 lastSummary 一致才可恢复） */
+    snapcompactSummary?: string;
+    /** snapcompact 图片 token 估算 */
+    snapcompactEstimatedImageTokens?: number;
   }) => void;
   /**
    * 持久化压缩回调（发生且可落地时触发）。
@@ -14864,8 +14895,12 @@ export interface IdeChatTurnOptions {
     modelId?: string;
     /** 工具集修订号（工具变更后原生回放失效判定） */
     toolsRevision?: string;
-    /** provider 报告用量 */
+    /** provider 用量 */
     usage?: { inputTokens?: number; outputTokens?: number };
+    /** snapcompact 归档保留载荷（持久化到 compactState，跨重启继续累积） */
+    snapcompactPreserveData?: Record<string, unknown>;
+    /** snapcompact 图片 token 估算 */
+    snapcompactEstimatedImageTokens?: number;
   }) => void;
   /** 跨轮已发现的 MCP 工具全名名单（由存储层从快照读取传入，延迟装配保留集与 tool_search 去重源） */
   discoveredTools?: string[];
@@ -17322,6 +17357,15 @@ export async function runIdeChatTurn(
           modelId: resolution.config.modelId,
           ...(compacted.signature ? { signature: compacted.signature } : {}),
           ...(compacted.usage ? { usage: compacted.usage } : {}),
+          ...(compacted.snapcompactPreserveData
+            ? { snapcompactPreserveData: compacted.snapcompactPreserveData }
+            : {}),
+          ...(compacted.snapcompactEstimatedImageTokens !== undefined
+            ? {
+                snapcompactEstimatedImageTokens:
+                  compacted.snapcompactEstimatedImageTokens,
+              }
+            : {}),
         });
       }
     } else if (compacted.summarizedUpTo !== undefined && options.onCompactState) {
@@ -17329,6 +17373,19 @@ export async function runIdeChatTurn(
         summarizedUpTo: compacted.summarizedUpTo,
         ...(compacted.lastSummary
           ? { lastSummary: compacted.lastSummary }
+          : {}),
+        ...(compacted.snapcompactPreserveData
+          ? { snapcompactPreserveData: compacted.snapcompactPreserveData }
+          : {}),
+        ...(compacted.snapcompactPreserveData && compacted.lastSummary
+          ? { snapcompactSummary: compacted.lastSummary }
+          : {}),
+        ...(compacted.snapcompactPreserveData &&
+        compacted.snapcompactEstimatedImageTokens !== undefined
+          ? {
+              snapcompactEstimatedImageTokens:
+                compacted.snapcompactEstimatedImageTokens,
+            }
           : {}),
       });
     }

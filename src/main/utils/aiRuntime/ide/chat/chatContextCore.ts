@@ -2479,6 +2479,196 @@ export interface SummaryCache {
   lastSummary?: string;
   /** 摘要生成时间戳 */
   lastSummaryAt?: number;
+  /** snapcompact 归档持久化载荷（重启恢复数据源；缺省按无归档处理） */
+  snapcompact?: SnapcompactPersistPayload;
+}
+
+/** snapcompact 归档持久化载荷（compactState 快照内的可选字段；全字段必填，整体通过校验才保留） */
+export interface SnapcompactPersistPayload {
+  /** 归档摘要文本（恢复时须与 compactState.lastSummary 全等，不一致即失效） */
+  summary: string;
+  /** 归档保留载荷（下次压缩继续累积） */
+  preserveData: Record<string, unknown>;
+  /** 图片 token 估算 */
+  estimatedImageTokens: number;
+}
+
+/** snapcompact 归档持久化载荷体积上限（字节）；超限不入快照，保持进程内行为 */
+export const SNAPCOMPACT_PERSIST_MAX_BYTES = 2 * 1024 * 1024;
+
+/** compactState 快照条目（基线字段全可选 + 可选 snapcompact 归档载荷；旧形状零漂移） */
+export interface CompactStatePersistEntry {
+  /** 摘要覆盖的消息数基线（可选；快照可能仅存归档载荷） */
+  summarizedUpTo?: number;
+  /** 缓存的摘要文本 */
+  lastSummary?: string;
+  /** 摘要生成时间戳 */
+  lastSummaryAt?: number;
+  /** snapcompact 归档持久化载荷（可选；缺失按无归档处理） */
+  snapcompact?: SnapcompactPersistPayload;
+}
+
+/**
+ * 构造 snapcompact 归档持久化载荷（写入侧纯函数；无载荷或摘要缺失返回空结果，超限返回丢弃标记）。
+ * @param preserveData 归档保留载荷
+ * @param summary 归档摘要文本（缺省回退到生效摘要文本）
+ * @param estimatedImageTokens 图片 token 估算
+ * @param lastSummary 当前生效摘要文本（summary 回退源）
+ * @returns payload 为可落盘载荷；dropped 标记体积超限
+ */
+export function buildSnapcompactPersistPayload(
+  preserveData: Record<string, unknown> | undefined,
+  summary: string | undefined,
+  estimatedImageTokens: number | undefined,
+  lastSummary: string | undefined,
+): { payload?: SnapcompactPersistPayload; dropped?: boolean } {
+  // info 无保留载荷即无归档语义：直接返回空结果
+  if (!preserveData || typeof preserveData !== 'object' || Object.keys(preserveData).length === 0) {
+    return {};
+  }
+  // info 摘要文本取归档摘要，缺省回退当前生效摘要（两者均缺失时无法校验一致性，放弃持久化）
+  const effectiveSummary = summary ?? lastSummary;
+  if (!effectiveSummary) {
+    return {};
+  }
+  const payload: SnapcompactPersistPayload = {
+    summary: effectiveSummary,
+    preserveData,
+    estimatedImageTokens:
+      typeof estimatedImageTokens === 'number' && estimatedImageTokens >= 0 ? estimatedImageTokens : 0,
+  };
+  // info 体积门禁：序列化字节超上限整体丢弃并标记（调用方留痕）
+  if (estimateJsonByteLength(payload) > SNAPCOMPACT_PERSIST_MAX_BYTES) {
+    return { dropped: true };
+  }
+  return { payload };
+}
+
+/**
+ * 快照条目 → 跨轮摘要缓存投影（基线或摘要缺失时返回 undefined，按无缓存语义处理）。
+ * @param entry 快照条目
+ * @returns SummaryCache 形状（含 snapcompact 载荷透传）；不可投影时 undefined
+ */
+export function toSummaryCache(
+  entry: CompactStatePersistEntry | undefined,
+): SummaryCache | undefined {
+  if (!entry || entry.summarizedUpTo === undefined || !entry.lastSummary) {
+    return undefined;
+  }
+  return {
+    summarizedUpTo: entry.summarizedUpTo,
+    lastSummary: entry.lastSummary,
+    ...(entry.lastSummaryAt !== undefined ? { lastSummaryAt: entry.lastSummaryAt } : {}),
+    ...(entry.snapcompact ? { snapcompact: entry.snapcompact } : {}),
+  };
+}
+
+/**
+ * snapcompact 归档恢复一致性校验（安全失效门）：仅当持久化载荷存在且其摘要
+ * 与当前生效摘要全等时才可回填进程内归档；不一致或缺失一律丢弃，防旧帧挂新摘要。
+ * @param persisted 快照中的归档载荷
+ * @param lastSummary 当前生效摘要文本
+ * @returns 可回填的载荷；不可信时 undefined
+ */
+export function restoreSnapcompactPersisted(
+  persisted: SnapcompactPersistPayload | undefined,
+  lastSummary: string | undefined,
+): SnapcompactPersistPayload | undefined {
+  if (!persisted || !lastSummary || persisted.summary !== lastSummary) {
+    return undefined;
+  }
+  return persisted;
+}
+
+/** compactState 条目规范化结果（entry 为规范化条目；snapcompactDropped 标记载荷因超限被丢弃） */
+export interface NormalizeCompactStateResult {
+  /** 规范化后的条目；无有效字段时缺省 */
+  entry?: CompactStatePersistEntry;
+  /** snapcompact 载荷因体积超限被丢弃（调用方据此记录日志） */
+  snapcompactDropped?: boolean;
+}
+
+/**
+ * 估算值的 JSON 序列化字节长度（UTF-8）。
+ * @param value 任意可序列化值
+ * @returns 序列化失败时返回 Infinity（视为超限）
+ */
+function estimateJsonByteLength(value: unknown): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(value) ?? '', 'utf8');
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
+/**
+ * 规范化 compactState 持久化条目（磁盘装载防脏数据；基线字段可选、旧形状零漂移）。
+ * snapcompact 载荷按字段逐一校验，字段缺失整体丢弃，体积超限丢弃并标记。
+ * @param raw 磁盘读取的原始条目
+ * @returns 规范化结果（entry + 超限丢弃标记）
+ */
+export function normalizeCompactStatePersistEntry(raw: unknown): NormalizeCompactStateResult {
+  if (typeof raw !== 'object' || raw === null) {
+    return {};
+  }
+  const record = raw as Record<string, unknown>;
+  // info 基线字段校验：非负整数保留
+  const summarizedUpTo =
+    typeof record.summarizedUpTo === 'number' &&
+    Number.isInteger(record.summarizedUpTo) &&
+    record.summarizedUpTo >= 0
+      ? record.summarizedUpTo
+      : undefined;
+  // info 摘要文本校验：非空字符串保留
+  const lastSummary =
+    typeof record.lastSummary === 'string' && record.lastSummary.length > 0
+      ? record.lastSummary
+      : undefined;
+  // info 摘要时间校验：非负数保留
+  const lastSummaryAt =
+    typeof record.lastSummaryAt === 'number' && record.lastSummaryAt >= 0
+      ? record.lastSummaryAt
+      : undefined;
+  // info snapcompact 载荷校验：字段齐全才候选
+  let snapcompact: SnapcompactPersistPayload | undefined;
+  let snapcompactDropped = false;
+  if (typeof record.snapcompact === 'object' && record.snapcompact !== null) {
+    const snapRaw = record.snapcompact as Record<string, unknown>;
+    const summary =
+      typeof snapRaw.summary === 'string' && snapRaw.summary.length > 0 ? snapRaw.summary : undefined;
+    const preserveValid =
+      typeof snapRaw.preserveData === 'object' &&
+      snapRaw.preserveData !== null &&
+      Object.keys(snapRaw.preserveData).length > 0;
+    const estimatedImageTokens =
+      typeof snapRaw.estimatedImageTokens === 'number' && snapRaw.estimatedImageTokens >= 0
+        ? snapRaw.estimatedImageTokens
+        : undefined;
+    if (summary && preserveValid && estimatedImageTokens !== undefined) {
+      // info 体积门禁：序列化字节超上限整体丢弃并标记（不写坏快照）
+      if (estimateJsonByteLength(record.snapcompact) <= SNAPCOMPACT_PERSIST_MAX_BYTES) {
+        snapcompact = {
+          summary,
+          preserveData: snapRaw.preserveData as Record<string, unknown>,
+          estimatedImageTokens,
+        };
+      } else {
+        snapcompactDropped = true;
+      }
+    }
+  }
+  if (summarizedUpTo === undefined && lastSummary === undefined && !snapcompact) {
+    return snapcompactDropped ? { snapcompactDropped } : {};
+  }
+  return {
+    entry: {
+      ...(summarizedUpTo !== undefined ? { summarizedUpTo } : {}),
+      ...(lastSummary !== undefined ? { lastSummary } : {}),
+      ...(lastSummaryAt !== undefined ? { lastSummaryAt } : {}),
+      ...(snapcompact ? { snapcompact } : {}),
+    },
+    ...(snapcompactDropped ? { snapcompactDropped } : {}),
+  };
 }
 
 /**
