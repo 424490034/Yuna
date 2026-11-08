@@ -57,7 +57,13 @@ export interface InboundMessage {
 export type OutboundContent =
   | { type: 'text'; text: string }
   | { type: 'markdown'; text: string }
-  | { type: 'card'; payload: unknown };
+  | { type: 'card'; payload: unknown }
+  | { type: 'file'; absPath: string; filename?: string };
+
+// info 判断出站内容是否为文件消息
+export function isFileOutboundContent(content: OutboundContent): content is Extract<OutboundContent, { type: 'file' }> {
+  return content.type === 'file' && typeof content.absPath === 'string' && content.absPath.length > 0;
+}
 
 // info 统一出站消息模型
 export interface OutboundMessage {

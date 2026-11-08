@@ -1,0 +1,106 @@
+// info 转换内核设置面板
+// info 仅做组装：读取各 Hook 状态并渲染六个区块
+
+import { useI18n } from '../../../../i18n'
+import { FileeCliCard } from './components/FileeCliCard'
+import { FileeEngineList } from './components/FileeEngineList'
+import { FileeConvertForm } from './components/FileeConvertForm'
+import { FileeWatchForm } from './components/FileeWatchForm'
+import { FileeTaskList } from './components/FileeTaskList'
+import { FileeMcpCard } from './components/FileeMcpCard'
+import { useFileeSettings } from './hooks/useFileeSettings'
+import { useFileeCli } from './hooks/useFileeCli'
+import { useFileeEngines } from './hooks/useFileeEngines'
+import { useFileeTasks } from './hooks/useFileeTasks'
+import { useFileeMcpEnable } from './hooks/useFileeMcpEnable'
+import { useFileePanelActions } from './hooks/useFileePanelActions'
+
+// info 面板属性
+export interface FileeSettingsPanelProps {
+  /** 面板是否可见（驱动轮询启停） */
+  active: boolean
+}
+
+// info 转换内核设置面板
+export function FileeSettingsPanel(props: FileeSettingsPanelProps) {
+  const { active } = props
+  const { t } = useI18n()
+  const settingsController = useFileeSettings()
+  const cliController = useFileeCli(active)
+  const enginesController = useFileeEngines(active)
+  const tasksController = useFileeTasks(active)
+  const mcpController = useFileeMcpEnable(active)
+  const actions = useFileePanelActions({
+    t,
+    cliReady: cliController.snapshot?.status === 'ready',
+    settings: settingsController,
+    cli: cliController,
+    engines: enginesController,
+    tasks: tasksController,
+    mcp: mcpController,
+  })
+
+  return (
+    <div className="ref-settings-panel ref-filee-panel" ref={actions.attachRoot}>
+      <p className="ref-settings-lead">{t('settings.filee.lead')}</p>
+
+      <FileeCliCard
+        snapshot={cliController.snapshot}
+        loading={cliController.loading}
+        pending={cliController.pending}
+        settings={settingsController.settings}
+        settingsSaving={settingsController.saving || actions.dirPending}
+        t={t}
+        onChangeInstallDir={() => void actions.changeInstallDir()}
+        onResetInstallDir={() => void actions.resetInstallDir()}
+        onDownload={() => void cliController.download()}
+        onCancel={() => void cliController.cancel()}
+        onRemove={actions.removeCli}
+      />
+
+      <FileeEngineList
+        snapshot={enginesController.snapshot}
+        loading={enginesController.loading}
+        pendingEngineId={enginesController.pendingEngineId}
+        t={t}
+        onInstall={(engineId) => void actions.installEngine(engineId)}
+        onRemove={actions.removeEngine}
+        onCancel={(engineId) => void enginesController.cancel(engineId)}
+      />
+
+      <FileeConvertForm
+        cliReady={cliController.snapshot?.status === 'ready'}
+        submitting={actions.submittingConvert}
+        t={t}
+        onSubmit={actions.submitConvert}
+      />
+
+      <FileeWatchForm
+        cliReady={cliController.snapshot?.status === 'ready'}
+        submitting={actions.submittingWatch}
+        t={t}
+        onSubmit={actions.submitWatch}
+      />
+
+      <FileeTaskList
+        tasks={tasksController.tasks}
+        loading={tasksController.loading}
+        pendingTaskId={tasksController.pendingTaskId}
+        t={t}
+        onRefresh={() => tasksController.refresh()}
+        onCancel={(taskId) => void actions.cancelTask(taskId)}
+        onReveal={(filePath) => actions.reveal(filePath)}
+      />
+
+      <FileeMcpCard
+        enabled={mcpController.enabled}
+        toolCount={mcpController.toolCount}
+        toggling={mcpController.toggling}
+        t={t}
+        onToggle={(next) => void actions.toggleMcp(next)}
+      />
+    </div>
+  )
+}
+
+export default FileeSettingsPanel

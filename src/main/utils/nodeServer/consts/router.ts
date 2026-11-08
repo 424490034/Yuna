@@ -938,6 +938,25 @@ export enum NodeIPCServerUrl {
   LocalModelSettingsSave = '/ai/local-model/settings/save',
   LocalModelReset = '/ai/local-model/reset',
 
+  // info Filee 文件转换管理
+  FileeCliStatus = '/filee/cli/status',
+  FileeCliDownload = '/filee/cli/download',
+  FileeCliCancelDownload = '/filee/cli/cancel-download',
+  FileeCliRemove = '/filee/cli/remove',
+  FileeConvert = '/filee/convert',
+  FileeTaskStatus = '/filee/task/status',
+  FileeTaskList = '/filee/task/list',
+  FileeTaskCancel = '/filee/task/cancel',
+  FileeWatch = '/filee/watch',
+  FileeSettingsGet = '/filee/settings/get',
+  FileeSettingsSave = '/filee/settings/save',
+  FileeFormats = '/filee/formats',
+  FileeEngines = '/filee/engines',
+  FileeEngineInstall = '/filee/engine/install',
+  FileeEngineRemove = '/filee/engine/remove',
+  FileeEngineCancel = '/filee/engine/cancel',
+  FileeReveal = '/filee/reveal',
+
   // info 文件处理器配置
   FileProcessorList = '/ai/file-processor/list',
   FileProcessorConfig = '/ai/file-processor/config',

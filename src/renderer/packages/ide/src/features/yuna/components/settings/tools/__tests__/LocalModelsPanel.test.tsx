@@ -321,7 +321,9 @@ describe('本地模型面板主题守卫', () => {
     );
     const start = css.indexOf('/* info 本地模型管理');
     expect(start).toBeGreaterThanOrEqual(0);
-    const partition = css.slice(start);
+    // info 仅校验本地模型分区：截断到下一个顶层注释段，避免命中后续无关分区的注释文本
+    const nextSection = css.indexOf('\n/* ', start + 1);
+    const partition = nextSection > start ? css.slice(start, nextSection) : css.slice(start);
     expect(partition).not.toMatch(RAW_COLOR_PATTERN);
   });
 });

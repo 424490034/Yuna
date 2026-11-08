@@ -9,7 +9,9 @@ import {
   type OutboundContent,
   type OutboundMessage,
   QQ_CAPABILITY,
-} from '../types';
+ } from '../types';
+import { readFilePayload } from '../ChannelFileReplyCore';
+import { buildChannelFileReplyTools } from '../channelFileReplyTools';
 import { aiLogger } from '../../../../logger';
 import { assertLatin1Headers } from '../../../../httpHeaderSafety';
 import { ingestAdapterMessage } from '../ChannelIngressBridge';
@@ -278,6 +280,14 @@ export class QqAdapter extends ChannelAdapter {
 
   // info 发送消息到 QQ chat
   async send(message: OutboundMessage): Promise<ChannelSendResult> {
+    // info 文件消息：QQ 官方 bot 富媒体接口需审核白名单，降级为文件路径提示文本
+    const filePayload = readFilePayload(message.content);
+    if (filePayload) {
+      const filename = filePayload.filename ?? filePayload.absPath.slice(filePayload.absPath.lastIndexOf('\\') + 1).slice(filePayload.absPath.lastIndexOf('/') + 1);
+      const notice = `[文件回发降级] QQ 官方 Bot 富媒体接口暂不可用，文件已保存：${filePayload.absPath}（${filename}）`;
+      aiLogger.warn(`${LOG_PREFIX} 文件消息降级为文本提示（chatId=${message.externalChatId}）`);
+      return this.send({ ...message, content: { type: 'text', text: notice } });
+    }
     const text = 'text' in message.content ? message.content.text : '';
     // info 结构感知切分：代码块整块不切断，表格按行切，硬切兜底
     const chunks = splitQqMessage(text, this.capabilities.maxMessageLength);
@@ -305,6 +315,15 @@ export class QqAdapter extends ChannelAdapter {
   // info 编辑已发送的消息（QQ 不支持编辑消息）
   async update(_internalMessageId: string, _content: OutboundContent): Promise<void> {
     aiLogger.warn(`${LOG_PREFIX} QQ Bot does not support message editing`);
+  }
+
+  // info 构建当前会话 agent 工具集：文件回发工具（发送时经 send 降级为路径提示）
+  buildAgentTools(_config: ChannelConfig, message: InboundMessage) {
+    return buildChannelFileReplyTools({
+      adapter: this,
+      externalChatId: message.externalChatId,
+      replyToMessageId: message.externalMessageId,
+    });
   }
 
   // info 健康检查

@@ -61,6 +61,7 @@ import PetDesktopVoiceStatusFunc from '../../server/ai/petDesktop/voiceStatus';
 import PetSettingsUpdateFunc from '../../server/ai/petDesktop/settings';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
+import * as FileeFunc from '../../server/filee';
 import * as FileProcessingFunc from '../../server/ai/fileProcessing';
 import * as WebSearchFunc from '../../server/ai/webSearch';
 import * as CodeCliFunc from '../../server/ai/codeCli';
@@ -141,6 +142,25 @@ export default {
   [NodeIPCServerUrl.LocalModelSettingsGet]: LocalModelFunc.settingsGet,
   [NodeIPCServerUrl.LocalModelSettingsSave]: LocalModelFunc.settingsSave,
   [NodeIPCServerUrl.LocalModelReset]: LocalModelFunc.reset,
+
+  // Filee 文件转换管理
+  [NodeIPCServerUrl.FileeCliStatus]: FileeFunc.cliStatus,
+  [NodeIPCServerUrl.FileeCliDownload]: FileeFunc.cliDownload,
+  [NodeIPCServerUrl.FileeCliCancelDownload]: FileeFunc.cliCancelDownload,
+  [NodeIPCServerUrl.FileeCliRemove]: FileeFunc.cliRemove,
+  [NodeIPCServerUrl.FileeConvert]: FileeFunc.convert,
+  [NodeIPCServerUrl.FileeTaskStatus]: FileeFunc.taskStatus,
+  [NodeIPCServerUrl.FileeTaskList]: FileeFunc.taskList,
+  [NodeIPCServerUrl.FileeTaskCancel]: FileeFunc.taskCancel,
+  [NodeIPCServerUrl.FileeWatch]: FileeFunc.watch,
+  [NodeIPCServerUrl.FileeSettingsGet]: FileeFunc.settingsGet,
+  [NodeIPCServerUrl.FileeSettingsSave]: FileeFunc.settingsSave,
+  [NodeIPCServerUrl.FileeFormats]: FileeFunc.formats,
+  [NodeIPCServerUrl.FileeEngines]: FileeFunc.engines,
+  [NodeIPCServerUrl.FileeEngineInstall]: FileeFunc.engineInstall,
+  [NodeIPCServerUrl.FileeEngineRemove]: FileeFunc.engineRemove,
+  [NodeIPCServerUrl.FileeEngineCancel]: FileeFunc.engineCancel,
+  [NodeIPCServerUrl.FileeReveal]: FileeFunc.reveal,
 
   // 文件处理器配置
   [NodeIPCServerUrl.FileProcessorSetDefault]: FileProcessingFunc.setDefault,

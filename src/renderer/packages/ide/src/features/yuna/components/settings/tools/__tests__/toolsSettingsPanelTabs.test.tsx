@@ -21,6 +21,11 @@ jest.mock('../../SettingsLanguageServersPanel', () => ({
   SettingsLanguageServersPanel: () => <div>lsp-panel</div>,
 }));
 jest.mock('../LocalModelsPanel', () => ({ LocalModelsPanel: () => <div>localmodels-panel</div> }));
+jest.mock('../filee/FileeSettingsPanel', () => ({
+  FileeSettingsPanel: ({ active }: { active: boolean }) => (
+    <div>{active ? 'filee-panel-active' : 'filee-panel-hidden'}</div>
+  ),
+}));
 
 // info 渲染工具设置面板
 function renderPanel() {
@@ -55,5 +60,28 @@ describe('ToolsSettingsPanel 默认 tab 与按需挂载', () => {
     renderPanel();
     const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent);
     expect(tabs[0]).toContain('内置工具');
+  });
+
+  it('本地模型 tab 更名为本地模块', () => {
+    renderPanel();
+    expect(screen.getByRole('tab', { name: /本地模块/ })).toBeInTheDocument();
+  });
+
+  it('首次点击转换内核后才挂载，且传入 active', async () => {
+    renderPanel();
+    expect(screen.queryByText('filee-panel-active')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /转换内核/ }));
+    expect(await screen.findByText('filee-panel-active')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /本地模块/ }));
+    // info 切走后仍挂载但 active 为 false
+    expect(screen.getByText('filee-panel-hidden')).toBeInTheDocument();
+  });
+
+  it('转换内核排在本地模块之后', () => {
+    renderPanel();
+    const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+    const localIndex = tabs.findIndex((text) => text.includes('本地模块'));
+    const fileeIndex = tabs.findIndex((text) => text.includes('转换内核'));
+    expect(fileeIndex).toBe(localIndex + 1);
   });
 });
