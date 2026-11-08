@@ -11,6 +11,7 @@ import {
   AUTO_THINKING_INPUT_MAX_CHARS,
   AUTO_THINKING_FALLBACK_LEVEL,
   classifyAutoThinkingViaJudge,
+  resolveAutoThinkingFallback,
   type AutoThinkingDifficulty,
   type AutoThinkingJudgeDeps,
 } from '../autoThinkingCore';
@@ -101,6 +102,12 @@ describe('resolveAutoThinkingLevel', () => {
 
   it('失败回退档位为 high（保持既有缺省行为）', () => {
     expect(AUTO_THINKING_FALLBACK_LEVEL).toBe('high');
+  });
+
+  it('分类失败优先沿用上次成功档位', () => {
+    expect(resolveAutoThinkingFallback('low')).toBe('low');
+    expect(resolveAutoThinkingFallback('medium')).toBe('medium');
+    expect(resolveAutoThinkingFallback(undefined)).toBe(AUTO_THINKING_FALLBACK_LEVEL);
   });
 });
 

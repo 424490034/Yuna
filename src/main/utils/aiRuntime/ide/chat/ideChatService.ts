@@ -801,6 +801,8 @@ import {
   AUTO_THINKING_CLASSIFIER_SYSTEM_PROMPT,
   AUTO_THINKING_CLASSIFIER_TIMEOUT_MS,
   classifyAutoThinkingViaJudge,
+  resolveAutoThinkingFallback,
+  type AutoThinkingDifficulty,
 } from './autoThinkingCore';
 // info 策略钩子总线：观测发射与决策派发（Phase1/2 挂点，off-热路径）
 import { dispatchDecision, emitObserve } from '../../core/strategy-events/strategyEventBus';
@@ -2085,6 +2087,37 @@ function buildSummaryQualitySource(history: CompactHistoryItem[]): string {
 /** 每线程提示词缓存预热器注册表（双相位：轮内 streaming 续期 + 轮末 settle 转 idle；新轮次开始即替换） */
 const promptCacheWarmers = new Map<string, PromptCacheWarmer>();
 
+/** 每线程上次成功 auto-thinking 档位（分类失败时优先沿用，避免恒回退 high） */
+const lastAutoThinkingLevelByThread = new Map<string, AutoThinkingDifficulty>();
+
+/** 上次成功档位表容量上限（FIFO 淘汰，防线程数增长导致泄漏） */
+const LAST_AUTO_THINKING_LEVEL_MAX = 256;
+
+/**
+ * 记录线程成功分类档位（FIFO 保序，超容量淘汰最早线程）
+ * @param threadId 线程 id
+ * @param level 成功分类档位
+ */
+function rememberAutoThinkingLevel(threadId: string, level: AutoThinkingDifficulty): void {
+  lastAutoThinkingLevelByThread.delete(threadId);
+  lastAutoThinkingLevelByThread.set(threadId, level);
+  if (lastAutoThinkingLevelByThread.size > LAST_AUTO_THINKING_LEVEL_MAX) {
+    const oldest = lastAutoThinkingLevelByThread.keys().next();
+    if (!oldest.done) {
+      lastAutoThinkingLevelByThread.delete(oldest.value);
+    }
+  }
+}
+
+/**
+ * 读取线程上次成功分类档位
+ * @param threadId 线程 id
+ * @returns 上次档位；无记录时 undefined
+ */
+function readLastAutoThinkingLevel(threadId: string): AutoThinkingDifficulty | undefined {
+  return lastAutoThinkingLevelByThread.get(threadId);
+}
+
 /**
  * 每线程最近一次真实请求的前缀体积（inputTokens 已含 cacheRead/cacheWrite）。
  * streaming 相位在轮开始排程时读取（当前轮用量尚未聚合，取上一轮值近似同前缀规模，
@@ -2214,15 +2247,16 @@ async function classifyAutoThinkingLevelViaLlm(
       },
     })),
   });
-  // info 全部候选未判定：走既有病态回退路径（high 档兜底 + fallbackUsed 观测）
+  // info 全部候选未判定：优先沿用线程上次成功档位，缺失时才回退固定 high
   if (outcome.level === undefined) {
+    const fallbackLevel = resolveAutoThinkingFallback(readLastAutoThinkingLevel(threadId));
     // info 观测：病态回退路径（无分类器可用输出），fallbackUsed 标记可观测
     emitObserve(
       STRATEGY_OBSERVE_DIFFICULTY_CLASSIFIED,
-      { raw: '', level: 'high', latencyMs: 0, fallbackUsed: true },
+      { raw: '', level: fallbackLevel, latencyMs: 0, fallbackUsed: true },
       { threadId },
     );
-    return 'high';
+    return fallbackLevel;
   }
   // info 策略钩子 A2（difficulty_classified_decision）：统一判官档位作为默认决策派发，
   // info 订阅者可覆盖档位（派发不改变统一判官语义，仅影响本请求生效档位）
@@ -2236,6 +2270,8 @@ async function classifyAutoThinkingLevelViaLlm(
     { threadId },
   );
   const level = difficultyDecision.level;
+  // info 成功档位按线程记忆，后续分类失败优先沿用而不是恒回退 high
+  rememberAutoThinkingLevel(threadId, level);
   // info 观测：auto-thinking 分类结果流（含分类耗时）
   emitObserve(
     STRATEGY_OBSERVE_DIFFICULTY_CLASSIFIED,
