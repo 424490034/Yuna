@@ -54,6 +54,8 @@ export interface CapabilityToolSession {
   getSessionId(): string;
   /** 活跃模型名（分档挂点） */
   getActiveModelString?(): string | undefined;
+  /** 浏览器截图产物目录（设置后上游保存全分辨率原图到该目录；缺省落系统临时目录） */
+  browserScreenshotDir?: string;
   /** 输出产物分配（长输出溢出的全文落盘位置；可经 artifact:// 引用回读） */
   allocateOutputArtifact?(kind: string): Promise<{ id?: string; path?: string } | undefined>;
 }

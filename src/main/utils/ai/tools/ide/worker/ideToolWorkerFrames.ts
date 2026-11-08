@@ -15,9 +15,12 @@ import {
   isIdeToolName,
   type IdeCapabilityToolName,
   type IdeLspManageFrame,
+  type IdeSnapcompactFrame,
+  type IdeSnapcompactResult,
   type IdeToolCallFrame,
   type IdeToolMainToWorkerFrame,
   type IdeToolName,
+  type IdeToolResolvePendingFrame,
   type IdeToolRpcErrorCode,
   type IdeToolWorkerToMainFrame,
 } from '../protocol';
@@ -235,7 +238,67 @@ export function createFrameHandlers(context: WorkerFrameContext): {
     context.send({ type: 'lsp-manage-result', id: frame.id, ok: true, result: { saved } });
   };
 
+  /** 处理暂存预览决议：调用 ast_edit 等工具注册的待应用动作 */
+  const handleResolvePending = async (frame: IdeToolResolvePendingFrame): Promise<void> => {
+    const entry = context.touchSession(frame.sessionKey, frame.cwd);
+    const invoker = entry.pendingQueue.peekPendingInvoker();
+    if (!invoker) {
+      sendError(frame.id, 'TOOL_ERROR', '没有待应用的预览（可能已应用或已丢弃）', false);
+      return;
+    }
+    const result = await invoker({ action: frame.action, reason: frame.reason });
+    context.send({ type: 'ok', id: frame.id, result });
+  };
+
   /** 帧分发（异步处理器 fire-and-forget，异常兜底回 PROTOCOL 帧） */
+  /** 执行一次本地位图帧归档压缩（无 LLM、无网络，仅原生渲染） */
+  const handleSnapcompact = async (frame: IdeSnapcompactFrame): Promise<void> => {
+    try {
+      const snapcompact = await import('@oh-my-pi/snapcompact');
+      const result = await snapcompact.compact(
+        {
+          firstKeptEntryId: frame.firstKeptEntryId,
+          messagesToSummarize: frame.messages,
+          turnPrefixMessages: [],
+          tokensBefore: frame.tokensBefore,
+          ...(frame.previousSummary ? { previousSummary: frame.previousSummary } : {}),
+          ...(frame.previousPreserveData
+            ? { previousPreserveData: frame.previousPreserveData }
+            : {}),
+          fileOps: {
+            read: new Set(frame.fileOps.read),
+            written: new Set(frame.fileOps.written),
+            edited: new Set(frame.fileOps.edited),
+          },
+        },
+        {
+          ...(frame.model ? { model: frame.model } : {}),
+          ...(frame.maxFrames ? { maxFrames: frame.maxFrames } : {}),
+        },
+      );
+      const archive = result.preserveData
+        ? snapcompact.getPreservedArchive(result.preserveData)
+        : undefined;
+      const blocks = archive ? snapcompact.historyBlocks(archive) : [];
+      const payload: IdeSnapcompactResult = {
+        summary: result.summary,
+        preserveData: result.preserveData ?? {},
+        blocks,
+        estimatedImageTokens: archive
+          ? archive.frames.length * snapcompact.FRAME_TOKEN_ESTIMATE
+          : 0,
+      };
+      context.send({ type: 'ok', id: frame.id, result: payload });
+    } catch (error) {
+      sendError(
+        frame.id,
+        'TOOL_ERROR',
+        error instanceof Error ? error.message : String(error),
+        false,
+      );
+    }
+  };
+
   const dispatch = (frame: IdeToolMainToWorkerFrame): void => {
     switch (frame.op) {
       case 'call':
@@ -257,6 +320,9 @@ export function createFrameHandlers(context: WorkerFrameContext): {
       case 'lsp-save':
         void handleLspSave(frame);
         break;
+      case 'snapcompact':
+        void handleSnapcompact(frame);
+        break;
       case 'dispose':
         context.disposeSession(frame.sessionKey);
         context.send({ type: 'ok', id: frame.id, result: { disposed: frame.sessionKey } });
@@ -272,6 +338,11 @@ export function createFrameHandlers(context: WorkerFrameContext): {
         break;
       case 'ping':
         context.send({ type: 'ok', id: frame.id, result: { pong: true, bunVersion: Bun.version } });
+        break;
+      case 'resolve-pending':
+        void handleResolvePending(frame).catch((error: unknown) => {
+          sendError(frame.id, 'PROTOCOL', `resolve-pending 处理异常: ${String(error)}`, false);
+        });
         break;
       default:
         break;

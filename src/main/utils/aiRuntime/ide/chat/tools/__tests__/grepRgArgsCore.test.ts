@@ -284,3 +284,21 @@ describe('buildGrepRgSearchParams 用户搜索设置', () => {
     expect(rg.smartCase).toBe(false);
   });
 });
+describe('buildGrepRgSearchParams 隐藏文件开关', () => {
+  it('继承设置时 includeHidden 随 scope（IDE 继承开启 → false）', () => {
+    const { rg } = buildGrepRgSearchParams({
+      root: '/w',
+      pattern: 'x',
+      searchSettings: {
+        ...DEFAULT_SEARCH_SETTINGS,
+        aiUseIdeSearchSettings: true,
+      },
+    });
+    expect(rg.includeHidden).toBe(false);
+  });
+
+  it('无搜索设置时保持默认包含隐藏文件（includeHidden=true）', () => {
+    const { rg } = buildGrepRgSearchParams({ root: '/w', pattern: 'x' });
+    expect(rg.includeHidden).toBe(true);
+  });
+});

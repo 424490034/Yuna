@@ -2,9 +2,11 @@
 
 import {
   buildExplorationConvergenceNotice,
+  EXPLORATION_CONVERGENCE_EXECUTION_TOOLS,
   EXPLORATION_CONVERGENCE_MAX_PER_CYCLE,
   EXPLORATION_CONVERGENCE_READONLY_THRESHOLD,
   ExplorationConvergenceTracker,
+  isExplorationExecutionTool,
 } from '../explorationConvergenceCore';
 
 describe('ExplorationConvergenceTracker', () => {
@@ -55,6 +57,32 @@ describe('ExplorationConvergenceTracker', () => {
       tracker.onToolResult('find', false);
     }
     expect(tracker.takeNotice()).toBeNull();
+  });
+  it('执行工具产生“清除/执行开始”信号并清空只读计数', () => {
+    const tracker = new ExplorationConvergenceTracker();
+    for (let i = 0; i < EXPLORATION_CONVERGENCE_READONLY_THRESHOLD; i += 1) {
+      tracker.onToolResult('grep', false);
+    }
+    // info 提醒已产生（模拟 step 边界消费并进入已消费列表）
+    expect(tracker.takeNotice()).toContain('探索收敛提醒');
+    // info 出现执行类工具结果：应返回执行开始信号，供调用方清除已消费提醒
+    expect(tracker.onToolResult('write', false)).toBe('execution-started');
+    // info 后续只读重新累计前不会再提醒
+    expect(tracker.takeNotice()).toBeNull();
+  });
+
+  it('只读工具结果不产生执行信号', () => {
+    const tracker = new ExplorationConvergenceTracker();
+    expect(tracker.onToolResult('grep', false)).toBeNull();
+    expect(tracker.onToolResult('read', true)).toBeNull();
+  });
+
+  it('执行工具表覆盖判定函数', () => {
+    for (const toolName of EXPLORATION_CONVERGENCE_EXECUTION_TOOLS) {
+      expect(isExplorationExecutionTool(toolName)).toBe(true);
+    }
+    expect(isExplorationExecutionTool('grep')).toBe(false);
+    expect(isExplorationExecutionTool('')).toBe(false);
   });
 });
 

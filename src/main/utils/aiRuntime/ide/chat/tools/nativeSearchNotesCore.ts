@@ -7,18 +7,35 @@
  * - 不改变入参文本的其他内容。
  */
 
-/** 原生 grep 分页行中的总量下限标记 */
-const NATIVE_GREP_TOTAL_MARK_RE = /Showing files \d+-\d+ of \d+\+/;
+/** 原生 grep 分页行：files X-Y of Z[+]，+ 表示匹配总量达到上限、Z 仅为下限 */
+const NATIVE_GREP_PAGING_RE = /Showing files (\d+)-(\d+) of (\d+)(\+)?\./;
 
 /** 原生 grep 命中上限提示文案（用于防重复判断） */
 const NATIVE_GREP_NOTE_MARK = '(match limit reached';
 
-/** 原生 grep 命中上限提示内容 */
+/** 原生 grep 命中上限提示内容（分页建议已由上游分页行给出，此处只补覆盖度语义） */
 const NATIVE_GREP_NOTE =
-  '\n\n(match limit reached — results are INCOMPLETE, not proof of absence; narrow the pattern or paths, or page with skip)';
+  '\n\n(match limit reached — results are INCOMPLETE, not proof of absence)';
 
 /** 原生 glob 结果上限提示文案（用于防重复判断） */
 const NATIVE_GLOB_NOTE_MARK = '(result limit reached';
+
+/**
+ * 判定分页行是否表示结果不完整：
+ * 已展示末页（Y < Z）或总量带 + 下限标记（匹配量触顶）时均为截断。
+ * @param text 原生 grep 工具返回文本
+ * @returns 需要追加覆盖度提示时 true
+ */
+function isGrepResultIncomplete(text: string): boolean {
+  const match = NATIVE_GREP_PAGING_RE.exec(text);
+  if (!match) {
+    return false;
+  }
+  const shownEnd = Number(match[2]);
+  const totalShown = Number(match[3]);
+  const cappedTotal = match[4] === '+';
+  return cappedTotal || shownEnd < totalShown;
+}
 
 /**
  * 原生 grep 结果补充总量上限提示；未命中总量上限时原样返回。
@@ -30,8 +47,8 @@ export function appendNativeGrepTruncationNote(text: string): string {
     return text;
   }
 
-  // 未命中总量下限标记时原样返回
-  if (!NATIVE_GREP_TOTAL_MARK_RE.test(text)) {
+  // 分页行未表示截断（单页覆盖全部文件且未触顶）时原样返回
+  if (!isGrepResultIncomplete(text)) {
     return text;
   }
 

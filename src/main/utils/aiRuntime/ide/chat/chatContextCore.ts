@@ -1758,6 +1758,313 @@ export function computeRetainStart(
   return Math.max(0, Math.min(start, history.length - 1));
 }
 
+/** 自动 shake：保护最近上下文的 token 窗口（与机械丢弃配套，避免丢掉正在工作的结果） */
+export const SHAKE_PROTECT_RECENT_TOKENS = 16_000;
+
+/** 自动 shake 的最小收益门槛（低于该值不值得改写前缀缓存） */
+export const SHAKE_MIN_SAVINGS_TOKENS = 4_000;
+
+/** 救援 shake 不保护任何最近内容：死路时允许丢弃最新超大结果 */
+export const RESCUE_SHAKE_PROTECT_TOKENS = 0;
+
+/** shake 占位文本前缀（结构化/兼容 XML 两条路径共用，便于再次识别跳过） */
+export const SHAKE_PLACEHOLDER_PREFIX = '[Stale result elided - ';
+
+/** 构造 shake 占位文本（保留原结果 token 规模，便于模型理解被丢弃的体量） */
+export function buildShakePlaceholder(tokens: number): string {
+  return `${SHAKE_PLACEHOLDER_PREFIX}~${tokens} tokens]`;
+}
+
+/** 文本块级 shake 占位前缀（仅替换代码块/XML 块，保留块外正文） */
+export const SHAKE_BLOCK_PLACEHOLDER_PREFIX = '[Stale block elided - ';
+
+/** 构造块级 shake 占位文本 */
+export function buildShakeBlockPlaceholder(tokens: number): string {
+  return `${SHAKE_BLOCK_PLACEHOLDER_PREFIX}~${tokens} tokens]`;
+}
+
+/** 块级 shake 的最小块 token 门槛：小块保留，避免碎片化改写前缀 */
+export const SHAKE_FENCE_MIN_TOKENS = 400;
+
+/** 可丢弃文本块的字符区间（含围栏/标签本身，不含行尾换行） */
+export interface ShakableTextBlockRange {
+  start: number;
+  end: number;
+}
+
+/** 顶层 XML 开标签（仅小写标签名，行首无缩进时生效） */
+const SHAKE_BLOCK_OPENING_TAG_RE = /^<([a-z_-]+)(?:\s+[^>]*)?>$/;
+
+/** 顶层 XML 闭标签（仅小写标签名，行首无缩进时生效） */
+const SHAKE_BLOCK_CLOSING_TAG_RE = /^<\/([a-z_-]+)>$/;
+
+/** 合并重叠区间：保留起点更早的外层区间，避免重复替换 */
+function mergeShakableRanges(ranges: ShakableTextBlockRange[]): ShakableTextBlockRange[] {
+  if (ranges.length <= 1) {
+    return ranges;
+  }
+  const sorted = [...ranges].sort((a, b) => a.start - b.start);
+  const kept: ShakableTextBlockRange[] = [];
+  let lastEnd = -1;
+  for (const range of sorted) {
+    if (range.start < lastEnd) {
+      continue;
+    }
+    kept.push(range);
+    lastEnd = range.end;
+  }
+  return kept;
+}
+
+/**
+ * 定位文本中的可丢弃块：完整围栏代码块与顶层 XML 元素。
+ * - 未闭合的围栏/标签不产生区间；
+ * - 围栏内的 XML 不识别，避免嵌套误判；
+ * - 返回区间按起点升序，调用方应从后往前替换以保持偏移有效。
+ */
+export function scanShakableTextBlocks(
+  text: string,
+  minTokens: number = SHAKE_FENCE_MIN_TOKENS,
+): ShakableTextBlockRange[] {
+  const ranges: ShakableTextBlockRange[] = [];
+  let inFence = false;
+  let fenceStart = -1;
+  const tagStack: string[] = [];
+  let xmlStart = -1;
+  let lineStart = 0;
+  for (let i = 0; i <= text.length; i += 1) {
+    if (i !== text.length && text[i] !== '\n') {
+      continue;
+    }
+    const line = text.slice(lineStart, i);
+    const lineEnd = i;
+    const trimmedStart = line.trimStart();
+    const isFenceLine = trimmedStart.startsWith('```') || trimmedStart.startsWith('~~~');
+    if (isFenceLine) {
+      if (!inFence) {
+        inFence = true;
+        fenceStart = lineStart;
+      } else {
+        inFence = false;
+        ranges.push({ start: fenceStart, end: lineEnd });
+        fenceStart = -1;
+      }
+      lineStart = i + 1;
+      continue;
+    }
+    if (!inFence) {
+      const isTopLevelLine = line.length === trimmedStart.length;
+      if (isTopLevelLine) {
+        const opening = SHAKE_BLOCK_OPENING_TAG_RE.exec(trimmedStart);
+        if (opening) {
+          if (tagStack.length === 0) {
+            xmlStart = lineStart;
+          }
+          tagStack.push(opening[1]);
+        } else {
+          const closing = SHAKE_BLOCK_CLOSING_TAG_RE.exec(trimmedStart);
+          if (closing && tagStack.length > 0 && tagStack[tagStack.length - 1] === closing[1]) {
+            tagStack.pop();
+            if (tagStack.length === 0 && xmlStart >= 0) {
+              ranges.push({ start: xmlStart, end: lineEnd });
+              xmlStart = -1;
+            }
+          }
+        }
+      }
+    }
+    lineStart = i + 1;
+  }
+  return mergeShakableRanges(ranges).filter((range) => {
+    return estimateTextTokens(text.slice(range.start, range.end)) >= minTokens;
+  });
+}
+
+/** 块级丢弃结果：替换后的文本、释放 token 数与替换块数 */
+interface ShakeTextBlocksResult {
+  text: string;
+  freedTokens: number;
+  elidedBlocks: number;
+}
+
+/** 替换文本中的可丢弃块：从后往前写入，保留块外正文 */
+function shakeTextBlocks(text: string, minTokens: number): ShakeTextBlocksResult {
+  const ranges = scanShakableTextBlocks(text, minTokens);
+  if (ranges.length === 0) {
+    return { text, freedTokens: 0, elidedBlocks: 0 };
+  }
+  let output = text;
+  let freedTokens = 0;
+  for (let i = ranges.length - 1; i >= 0; i -= 1) {
+    const range = ranges[i];
+    const tokens = estimateTextTokens(text.slice(range.start, range.end));
+    const placeholder = buildShakeBlockPlaceholder(tokens);
+    output = output.slice(0, range.start) + placeholder + output.slice(range.end);
+    freedTokens += tokens - estimateTextTokens(placeholder);
+  }
+  return { text: output, freedTokens, elidedBlocks: ranges.length };
+}
+
+/** shake 结果（changed=false 时 items 保持原引用） */
+export interface ShakeHistoryResult {
+  items: CompactHistoryItem[];
+  changed: boolean;
+  trimmedResultCount: number;
+  /** 被块级丢弃的代码块/XML 块数量 */
+  elidedBlockCount: number;
+  freedTokens: number;
+}
+
+/** shake 候选工具结果是否受保护（skill/artifact 读取、计划产物不可丢弃） */
+function isShakeProtectedTool(tool: string, args?: Record<string, unknown>): boolean {
+  if (tool === 'plan_submit_draft' || tool === 'ask_plan_question') {
+    return true;
+  }
+  if (tool === 'read') {
+    const rawPath = typeof args?.path === 'string' ? args.path : '';
+    if (rawPath.startsWith('skill://') || rawPath.startsWith('artifact://')) {
+      return true;
+    }
+    if (rawPath.includes('.yuna/plans') || rawPath.includes('.yuna\\plans')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 机械丢弃工具结果文本（shake）：
+ * - 只替换正文为短占位，保留消息、工具调用 id/参数与结构化图片块；
+ * - 按 protectTokens 保护最近窗口；救援模式传 0 可丢弃最新超大结果；
+ * - 收益低于 minSavingsTokens 时原样返回，避免小收益改写前缀缓存。
+ */
+export function shakeHistoryForModelSend(
+  history: CompactHistoryItem[],
+  options: {
+    /** 保护最近 token 窗口；0 表示不保护（救援模式） */
+    protectTokens?: number;
+    /** 最小收益（token）；0 表示只要有正收益即执行 */
+    minSavingsTokens?: number;
+  } = {},
+): ShakeHistoryResult {
+  const protectTokens = Math.max(0, options.protectTokens ?? SHAKE_PROTECT_RECENT_TOKENS);
+  const minSavingsTokens = Math.max(0, options.minSavingsTokens ?? SHAKE_MIN_SAVINGS_TOKENS);
+  // info 从尾部累计保护窗口，起点之前的消息才允许丢弃；保护 0 时全部消息均可裁剪
+  let protectStart = history.length;
+  if (protectTokens > 0) {
+    let acc = 0;
+    protectStart = history.length;
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      acc += estimateHistoryTokens([history[i]]);
+      protectStart = i;
+      if (acc >= protectTokens) {
+        break;
+      }
+    }
+  }
+  let freedTokens = 0;
+  let trimmedResultCount = 0;
+  let elidedBlockCount = 0;
+  let next: CompactHistoryItem[] | null = null;
+  for (let i = 0; i < protectStart; i += 1) {
+    const item = history[i];
+    // info 用户消息只做块级丢弃：保留需求正文，丢弃旧的大代码块/XML 块
+    if (item.role === 'user') {
+      const shaken = shakeTextBlocks(item.content, SHAKE_FENCE_MIN_TOKENS);
+      if (shaken.elidedBlocks > 0) {
+        freedTokens += shaken.freedTokens;
+        elidedBlockCount += shaken.elidedBlocks;
+        if (!next) {
+          next = [...history];
+        }
+        next[i] = { ...item, content: shaken.text };
+      }
+      continue;
+    }
+    if (item.role !== 'assistant') {
+      continue;
+    }
+    const structured = parseAgentAssistantPayload(item.content);
+    let replacedContent: string | null = null;
+    if (structured) {
+      let changed = false;
+      const parts = structured.parts.map((part) => {
+        // info assistant 正文按块丢弃：只丢旧的大代码块/XML 块，保留叙述正文
+        if (part.type === 'text') {
+          const shaken = shakeTextBlocks(part.text, SHAKE_FENCE_MIN_TOKENS);
+          if (shaken.elidedBlocks === 0) {
+            return part;
+          }
+          changed = true;
+          freedTokens += shaken.freedTokens;
+          elidedBlockCount += shaken.elidedBlocks;
+          return { ...part, text: shaken.text };
+        }
+        if (part.type !== 'tool' || part.resultStructured !== undefined) {
+          return part;
+        }
+        if (typeof part.result !== 'string' || part.result.length === 0) {
+          return part;
+        }
+        if (isShakeProtectedTool(part.name, part.args)) {
+          return part;
+        }
+        const tokens = estimateTextTokens(part.result);
+        const placeholder = buildShakePlaceholder(tokens);
+        const saved = tokens - estimateTextTokens(placeholder);
+        if (saved <= 0) {
+          return part;
+        }
+        changed = true;
+        freedTokens += saved;
+        trimmedResultCount += 1;
+        return { ...part, result: placeholder };
+      });
+      if (changed) {
+        replacedContent = stringifyAgentAssistantPayload({ ...structured, parts });
+      }
+    } else {
+      // info 兼容旧版 XML 工具结果：整段保留标签，只替换正文
+      const replaced = item.content.replace(
+        /<tool_result tool="([^"]*)" success="([^"]*)">([\s\S]*?)<\/tool_result>\n?/g,
+        (full, tool: string, success: string, body: string) => {
+          if (isShakeProtectedTool(tool)) {
+            return full;
+          }
+          const tokens = estimateTextTokens(body);
+          const placeholder = buildShakePlaceholder(tokens);
+          const saved = tokens - estimateTextTokens(placeholder);
+          if (saved <= 0) {
+            return full;
+          }
+          freedTokens += saved;
+          trimmedResultCount += 1;
+          return `<tool_result tool="${tool}" success="${success}">${placeholder}</tool_result>\n`;
+        },
+      );
+      if (replaced !== item.content) {
+        replacedContent = replaced;
+      }
+    }
+    if (replacedContent !== null) {
+      if (!next) {
+        next = [...history];
+      }
+      next[i] = { ...item, content: replacedContent };
+    }
+  }
+  if (freedTokens < minSavingsTokens || !next) {
+    return {
+      items: history,
+      changed: false,
+      trimmedResultCount: 0,
+      elidedBlockCount: 0,
+      freedTokens: 0,
+    };
+  }
+  return { items: next, changed: true, trimmedResultCount, elidedBlockCount, freedTokens };
+}
+
 /**
  * 三级上下文压缩（纯函数；不修改输入数组，落库原文由调用方保证不变）：
  * 0. 常规单轮工具结果预算（P1 行为保留：未压缩也裁剪超长结果正文，无变化时保持原引用）
@@ -1927,6 +2234,42 @@ export function compactHistoryForSend(
   }
   // info L2 summary：摘要文本非空时压缩区间替换为单条 user 摘要消息（保留区间原文不动）
   const summary = typeof summaryText === 'string' ? summaryText.trim() : '';
+  // info 摘要缺失（生成失败/未生成）时先做机械丢弃：普通 shake 保护最近窗口，
+  // info 仍不足则救援 shake（不保护最近窗口），避免直接走丢条 fallback 或重复调用摘要模型
+  if (!summary) {
+    const autoShake = shakeHistoryForModelSend(tightened, {
+      protectTokens: SHAKE_PROTECT_RECENT_TOKENS,
+      minSavingsTokens: SHAKE_MIN_SAVINGS_TOKENS,
+    });
+    if (autoShake.changed) {
+      tightened = autoShake.items;
+      if (!force && estimateHistoryTokensAnchored(tightened, prefixTokens) <= tokenLimit) {
+        return {
+          items: tightened,
+          level: 'budget',
+          nonMessagePrefixTokens: prefixTokens,
+          ...(keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
+          progress: evaluateCompactionProgress(tightened, tokenLimit, prefixTokens),
+        };
+      }
+    }
+    const rescueShake = shakeHistoryForModelSend(tightened, {
+      protectTokens: RESCUE_SHAKE_PROTECT_TOKENS,
+      minSavingsTokens: 0,
+    });
+    if (rescueShake.changed) {
+      tightened = rescueShake.items;
+      if (!force && estimateHistoryTokensAnchored(tightened, prefixTokens) <= tokenLimit) {
+        return {
+          items: tightened,
+          level: 'budget',
+          nonMessagePrefixTokens: prefixTokens,
+          ...(keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
+          progress: evaluateCompactionProgress(tightened, tokenLimit, prefixTokens),
+        };
+      }
+    }
+  }
   if (summary) {
     // info 回注模板附带「必须基于已有工作继续、禁止重复已有工作」两条硬约束，
     // info 否则压缩后的 agent 容易把摘要当参考资料，把已完成的工作重做一遍

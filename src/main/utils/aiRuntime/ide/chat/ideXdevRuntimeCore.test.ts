@@ -12,10 +12,11 @@ import {
 	clearThreadXdevRuntime,
 	type IdeXdevRuntime,
 } from './ideXdevRuntimeCore';
-import { dispatchXdevTool, resolveXdevTool } from './ideXdevCore';
+import { dispatchXdevTool, resolveXdevTool, xdevDocs } from './ideXdevCore';
 import { makeXdevTool } from './ideXdevCore.testHelpers';
 import { writeIdeXdevEnabled, readIdeXdevSettings } from './ideXdevSettingsCore';
 import type { IdeToolEntryLike } from './ideXdevMountPlanCore';
+import { z } from 'zod';
 
 /** 构建装配工具集（essential + mcp + 扩展） */
 function makeTools(): Record<string, unknown> {
@@ -46,6 +47,26 @@ describe('xd 装配运行时与 docs 段', () => {
 		expect(Object.keys(runtime?.plan.topTools ?? {})).toEqual(['read', 'write', 'grep']);
 		expect(runtime?.state.mountedNames.size).toBe(3);
 		expect(runtime?.settings.enabled).toBe(true);
+	});
+
+	it('Zod inputSchema 归一后 docs 渲染出参数 schema（不再为空对象）', () => {
+		// 构造含 Zod inputSchema 的可挂载设备（模拟内置 browser_control 形态）
+		const tools = makeTools();
+		tools['send_input'] = {
+			description: '发送输入',
+			inputSchema: z.object({
+				action: z.enum(['navigate', 'reload']).describe('动作'),
+				timeoutMs: z.number().optional(),
+			}),
+			execute: async () => 'ok',
+		};
+		const runtime = buildIdeXdevRuntime(tools, { threadId: 't-docs' });
+		if (!runtime) throw new Error('runtime 缺失');
+		// 文档必须渲染出 action 枚举，而不是退化的空对象
+		const docs = xdevDocs(runtime.state, 'send_input');
+		expect(docs).toContain('navigate');
+		expect(docs).toContain('reload');
+		expect(docs).not.toContain('type Args = {};');
 	});
 
 	it('灰度：xdev 关闭返回 null（顶层原集保持）', () => {

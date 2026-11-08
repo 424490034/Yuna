@@ -7,7 +7,7 @@ import type { GrepSelection } from '../grepRgSelectCore';
 
 /** 构造选样结果 */
 function sel(partial: Partial<GrepSelection>): GrepSelection {
-  return { files: [], totalFiles: 0, truncated: false, nextSkip: 0, interleavedMatches: [], ...partial };
+  return { files: [], totalFiles: 0, truncated: false, nextSkip: 0, interleavedMatches: [], skipOverflow: false, ...partial };
 }
 
 describe('renderGrepSelection', () => {
@@ -122,5 +122,20 @@ describe('renderGrepSelection', () => {
 
   it('无命中且无部分覆盖 → 维持既有固定文案', () => {
     expect(renderGrepSelection(sel({}), { isMultiScope: false })).toBe(GREP_RG_NO_MATCHES);
+  });
+  it('skip 越界（无更多文件）→ 输出越界提示而非无命中', () => {
+    const text = renderGrepSelection(sel({ files: [], totalFiles: 23, nextSkip: 23, skipOverflow: true }), {
+      isMultiScope: true,
+    });
+    expect(text).toContain('23');
+    expect(text).toContain('skip');
+    expect(text).not.toBe(GREP_RG_NO_MATCHES);
+  });
+
+  it('真无命中（totalFiles=0）→ 维持固定无命中文案，与越界提示可区分', () => {
+    const text = renderGrepSelection(sel({ files: [], totalFiles: 0, nextSkip: 0 }), {
+      isMultiScope: true,
+    });
+    expect(text).toBe(GREP_RG_NO_MATCHES);
   });
 });

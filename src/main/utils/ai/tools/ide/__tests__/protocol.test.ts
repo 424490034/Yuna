@@ -176,6 +176,47 @@ describe('类型守卫', () => {
     expect(isMainToWorkerFrame({ op: 'dispose', id: 3, sessionKey: 's' })).toBe(true);
     expect(isMainToWorkerFrame({ op: 'cancel', targetId: 4 })).toBe(true);
     expect(isMainToWorkerFrame({ op: 'ping', id: 5 })).toBe(true);
+    expect(
+      isMainToWorkerFrame({
+        op: 'resolve-pending',
+        id: 6,
+        sessionKey: 's',
+        cwd: 'D:\\w',
+        action: 'apply',
+        reason: 'ok',
+      }),
+    ).toBe(true);
+    expect(
+      isMainToWorkerFrame({
+        op: 'resolve-pending',
+        id: 7,
+        sessionKey: 's',
+        cwd: 'D:\\w',
+        action: 'bad',
+        reason: '',
+      }),
+    ).toBe(false);
+    // info snapcompact 帧：必需字段齐全才接受
+    expect(
+      isMainToWorkerFrame({
+        op: 'snapcompact',
+        id: 8,
+        messages: [{ role: 'user', content: 'hi' }],
+        firstKeptEntryId: 'x',
+        tokensBefore: 1000,
+        fileOps: { read: [], written: [], edited: [] },
+      }),
+    ).toBe(true);
+    expect(
+      isMainToWorkerFrame({
+        op: 'snapcompact',
+        id: 9,
+        messages: [],
+        firstKeptEntryId: 'x',
+        tokensBefore: 1000,
+        fileOps: null,
+      }),
+    ).toBe(false);
     // info call 缺 cwd / 非法工具名 → 拒绝
     expect(isMainToWorkerFrame({ op: 'call', id: 1, sessionKey: 's', tool: 'read', params: {} })).toBe(false);
     expect(isMainToWorkerFrame({ op: 'call', id: 1, sessionKey: 's', cwd: 'D:\\w', tool: 'nope_tool', params: {} })).toBe(

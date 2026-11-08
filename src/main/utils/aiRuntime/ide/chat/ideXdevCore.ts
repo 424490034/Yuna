@@ -62,15 +62,15 @@ export interface XdevToolInstance {
 	/** 线 wire JSON Schema（参数校验与 docs 渲染源） */
 	jsonSchema?: unknown;
 	/**
-	 * 执行设备：校验后 args → 模型可见结果。
+	 * 执行设备，校验后 args → 模型可见结果
 	 * @param args 校验后参数
 	 * @param opts 执行选项（中止信号 / 流式更新回调）
-	 * @returns 文本结果（isError 标记失败）
+	 * @returns 文本结果、可选图片块与 isError 标记（失败）
 	 */
 	execute(
 		args: Record<string, unknown>,
 		opts?: { signal?: AbortSignal; onUpdate?: (partial: { content?: unknown; details?: unknown; isError?: boolean }) => void },
-	): Promise<{ text: string; details?: unknown; isError?: boolean }>;
+	): Promise<{ text: string; details?: unknown; isError?: boolean; images?: XdevImageBlock[] }>;
 	/**
 	 * 参数化审批档位（设备写门按此审批）。
 	 * @param args 校验后参数
@@ -81,6 +81,16 @@ export interface XdevToolInstance {
 	 * 具名文档主题映射（xd://<tool>/<topic> 读路径）。
 	 */
 	docTopics?: Record<string, string>;
+}
+
+/**
+ * 设备执行结果图片块（xd:// 写结果透传给模型的图片内容）。
+ */
+export interface XdevImageBlock {
+	/** 图片 MIME 类型 */
+	mimeType: string;
+	/** base64 编码的图片数据 */
+	data: string;
 }
 
 /**
@@ -855,7 +865,7 @@ export async function dispatchXdevTool(
 		onUpdate?: (partial: { content?: unknown; details?: unknown; isError?: boolean }) => void;
 		context?: Record<string, unknown>;
 	},
-): Promise<{ result: { text: string; details?: unknown; isError?: boolean }; xdev: XdevDispatch }> {
+): Promise<{ result: { text: string; details?: unknown; isError?: boolean; images?: XdevImageBlock[] }; xdev: XdevDispatch }> {
 	// info xdev 累积构建：错误返回时携带已解析的元数据供渲染层使用
 	let xdev: XdevDispatch = { tool: name, mode: 'execute' };
 	try {

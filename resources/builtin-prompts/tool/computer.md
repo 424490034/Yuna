@@ -12,8 +12,9 @@ and drive mouse and keyboard input.
 
 Actions (action):
 - capabilities: report what the desktop backend supports. The result carries backend, displayServer,
-  capture, input, ax, backgroundWindowInput, takeover, capturePermission, inputPermission, axPermission and
-  displayCount. A permission value other than "granted" means that class of action will be refused.
+  capture, input, ax, backgroundWindowInput, takeover, applications, menus, heldInput, spaces,
+  globalEscape, capturePermission, inputPermission, axPermission and displayCount. A permission value
+  other than "granted" means that class of action will be refused.
 - call: invoke a method chain on the desktop (chain). At most two steps (one handle hop).
 - run: execute a desktop script (code or fn, optional args, read_only). The script scope provides the
   desktop handle, plus wait and assert helpers.
@@ -22,7 +23,7 @@ Actions (action):
 Result shapes:
 - displays returns id, name, x, y, width, height, scale, pixelX, pixelY, pixelWidth and pixelHeight for
   every display.
-- windows returns id, title, app, pid, x, y, width, height and focused for every window.
+- windows returns id, title, app, pid, x, y, width, height and focused for every window, at most 48 matches.
 - A window id is an opaque backend handle: use it as-is, never parse it.
 
 Top level parameters:
@@ -33,21 +34,31 @@ Top level parameters:
 
 Desktop root methods available in a chain (method with its args array). A chain is at most two steps: a
 desktop method, or a handle root followed by one handle method.
-- Observation: capabilities, displays, windows (optional filter {id?, app?, title?}), window (selector: id,
-  window number, or a filter {id?, app?, title?}), focusedWindow, screenshot (optional {silent?}), elementAt
-  (x, y), focusedElement, ref (accessibility ref), clipboard.read.
+- Observation: capabilities, displays, display (id, "active" or "all"), windows (optional filter
+  {app?, title?}), window (selector: id, window number, or a filter {id?, app?, title?, wait?}; wait is
+  up to 10000 ms for a matching window to appear), focusedWindow, screenshot (optional {silent?}), zoom
+  (rectangle {x, y, width, height}, optional {silent?}), elementAt (x, y), focusedElement, ref
+  (accessibility ref), clipboard.read, apps.list (optional {query?, runningOnly?}), control.state.
 - Input: click (x, y, optional {button?, count?, modifiers?, takeover?}), doubleClick (x, y), move (x, y),
   drag (from, to), scroll (dx, dy), type (text, optional {takeover?}), press (key or key list, optional
-  {takeover?}), clipboard.write (text).
+  {takeover?}), clipboard.write (text), holdKeys (keys, optional {duration?, takeover?}), holdMouse (x, y,
+  optional {button?, duration?, keys?, takeover?}), apps.open (app id, unique name or native app path,
+  optional {activate?, reveal?, app?}), control.acquire (optional {reason}), control.release.
+- Input helpers typed by the model into a field: prefer the accessibility value path (window -> ax, ref ->
+  setValue) over keyboard simulation. apps.open and control.acquire run outside read_only sessions.
 
 Window handle methods (the window step resolves a handle first):
-- Observation: screenshot (optional {silent?}), ax (optional {all?, maxDepth?}), find (query), ref (ref).
+- Observation: observe (optional {silent?, all?, maxDepth?}; full screenshot and AX tree together),
+  screenshot (optional {silent?}), zoom (rectangle, optional {silent?}), ax (optional {all?, maxDepth?}),
+  find (query), ref (ref), menu.items (optional path).
 - Input: click (x, y), doubleClick (x, y), move (x, y), drag (from, to), scroll (dx, dy), type (text),
-  press (key or key list), raise.
+  press (key or key list), raise, menu.select (path), bringToCurrentSpace, holdKeys (keys, optional
+  {duration?, takeover?}), holdMouse (x, y, optional {button?, duration?, keys?, takeover?}).
 
 Element handle methods (the ref step resolves a handle first):
 - Observation: value, bounds, attributes, actions, parent, children.
-- Input: setValue (text), perform (action name), press (key or key list), click, focus.
+- Input: setValue (text), selectText (text, optional {prefix?, suffix?, select?}), perform (action name),
+  press (key or key list), type (text), click, doubleClick, focus.
 
 The desktop scope also exposes the clipboard as two separate methods (clipboard.read and clipboard.write);
 the element scope exposes the accessible element behind a ref.

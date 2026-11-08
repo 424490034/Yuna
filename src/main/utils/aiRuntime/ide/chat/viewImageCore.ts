@@ -29,9 +29,13 @@ export function isViewableImageExtension(relPath: string): boolean {
 
 /**
  * 产出 ai-sdk 工具结果 content（file-data 多模态回注模型上下文）
+ * @param relPath 图片展示路径（决定 media type 与标注文案）
  * @param base64 图片 base64（不含 data: 前缀）
  * @param overrides.displayMediaType 压缩重编码后的实际 media type（缺省与源扩展名一致）
  */
+/** 超限回退文本携带的机器可识别标记（文本管道透传侧据此识别「未内联」结果，避免误附问法指引） */
+export const IMAGE_OVERSIZE_TEXT_MARKER = 'IMAGE_NOT_INLINED_OVERSIZE';
+
 export function buildImageToolResultContent(
   relPath: string,
   base64: string,
@@ -59,4 +63,16 @@ export function buildImageToolResultContent(
       { type: 'file-data', data: base64, mediaType: displayMediaType },
     ],
   };
+}
+
+/** 图片读取超限回退文本（不内联时说明原因与出路；与 file-data 形状互斥的兜底形状） */
+export function buildImageOversizeTextFallback(
+  displayPath: string,
+  actualBytes: number,
+): string {
+  return (
+    `${IMAGE_OVERSIZE_TEXT_MARKER}: ` +
+    `图片 ${displayPath} 过大（${actualBytes} 字节 > 上限 ${VIEW_IMAGE_MAX_BYTES} 字节），未内联到上下文。` +
+    `请压缩图片后重试，或改用 ${displayPath}?q=<question> 让视觉模型回答具体问题。`
+  );
 }

@@ -228,6 +228,7 @@ import {
   isReadOnlyCapabilityCall,
   resolveCapabilityToolPlan,
   toModelToolContent,
+  type ModelToolContent,
 } from './capabilityToolsCore';
 // info 审批载荷可读化摘要（MCP 工具 / 设备写审批卡展示，替代原始 JSON dump）
 import {
@@ -644,6 +645,9 @@ import {
   escapeSummaryBoundaryTags,
   planBudgetTrimPersist,
   resolveModelContextWindow,
+  SHAKE_MIN_SAVINGS_TOKENS,
+  SHAKE_PROTECT_RECENT_TOKENS,
+  shakeHistoryForModelSend,
   SUMMARY_HANDOFF_FORMAT_GUIDE,
   SUMMARY_HANDOFF_UPDATE_GUIDE,
   wrapConversationForSummary,
@@ -721,6 +725,10 @@ import {
   GREP_TYPE_EXTENSIONS,
   GLOB_MAX_RESULTS,
   GLOB_STAT_WINDOW,
+  GlobEnumerationTimeoutError,
+  GLOB_TIMEOUT_MS,
+  globTimeoutNotice,
+  raceGlobEnumeration,
 } from './workspaceToolsCore';
 import {
   readTextFileSyncWithMetadata,
@@ -1128,6 +1136,7 @@ import {
 // info 畸形工具调用纠正续跑：识别 + 纠正指令（畸形调用纠正语义）
 import {
   buildContinuationMessages,
+  canStartIdeTurnWithHistory,
   resolveContinuationDelta,
   buildMalformedFunctionCallInstruction,
   buildStreamDropContinueInstruction,
@@ -1188,9 +1197,18 @@ import {
   buildFailedTurnStructuredContent,
   createStructuredTurnBuilder,
   flattenStructuredAssistantText,
+  parseAgentAssistantPayload,
   type AgentToolResultContent,
   type AgentToolResultContentBlock,
 } from './structuredAssistantCore';
+import {
+  planIdeCompactionMethods,
+  resolveIdeCompactionMethodOrder,
+} from './compactionMethodOrderCore';
+import type {
+  IdeSnapcompactBlock,
+  IdeSnapcompactFileOps,
+} from '../../../ai/tools/ide/protocol';
 // info 会话记忆抽取源置核（结构化 assistant 消息展开 + 抽取源预算裁剪 + 结局判定）
 import {
   collectBaselineMemoryMessages,
@@ -2727,6 +2745,131 @@ async function tryNativeCompaction(input: {
   );
 }
 
+/** 线程级 snapcompact 归档状态：摘要 + 可注入帧 + 累积载荷 */
+interface SnapcompactThreadState {
+  /** 摘要文本（与 compactState.lastSummary 一致后才注入） */
+  summary: string;
+  /** 有序内容块（旧文本 + 图片中段 + 新文本） */
+  blocks: IdeSnapcompactBlock[];
+  /** 图片 token 估算 */
+  estimatedImageTokens: number;
+  /** 归档保留载荷（下次压缩继续累积） */
+  preserveData: Record<string, unknown>;
+}
+
+/** 线程级 snapcompact 状态（进程内缓存；重启后由下一次压缩重建） */
+const snapcompactStateByThread = new Map<string, SnapcompactThreadState>();
+
+/** 从历史工具调用中收集读取/写入/编辑文件清单（用于摘要 FILES 段） */
+function collectSnapcompactFileOps(history: IdeChatHistoryItem[]): IdeSnapcompactFileOps {
+  const read = new Set<string>();
+  const written = new Set<string>();
+  const edited = new Set<string>();
+  for (const item of history) {
+    if (item.role !== 'assistant') {
+      continue;
+    }
+    const payload = parseAgentAssistantPayload(item.content);
+    if (!payload) {
+      continue;
+    }
+    for (const part of payload.parts) {
+      if (part.type !== 'tool') {
+        continue;
+      }
+      const rawPath = part.args?.path ?? part.args?.file_path;
+      if (typeof rawPath !== 'string' || rawPath.length === 0) {
+        continue;
+      }
+      if (part.name === 'read' || part.name === 'read_file') {
+        read.add(rawPath);
+      } else if (part.name === 'write' || part.name === 'write_file') {
+        written.add(rawPath);
+      } else if (part.name === 'edit' || part.name === 'edit_file') {
+        edited.add(rawPath);
+      }
+    }
+  }
+  return {
+    read: [...read],
+    written: [...written],
+    edited: [...edited],
+  };
+}
+
+/** 把待归档历史扁平化为 snapcompact 输入消息 */
+function buildSnapcompactMessages(history: IdeChatHistoryItem[]): Array<{
+  role: 'user' | 'assistant';
+  content: string;
+}> {
+  return history.map((item) => ({
+    role: item.role === 'assistant' ? 'assistant' : 'user',
+    content: formatMessageForSummary(item.role, item.content, {
+      maxChars: HISTORY_SUMMARY_MESSAGE_MAX_CHARS,
+    }),
+  }));
+}
+
+/**
+ * 把 snapcompact 归档帧落盘并挂到摘要消息：
+ * 文本边缘并入摘要正文，图片写成 .yuna/ide-attachments 下的 image-ref，
+ * 复用现有附件解析链路进入多模态请求。
+ */
+async function attachSnapcompactArchiveToHistory(input: {
+  /** 已压缩历史（摘要消息位于首条） */
+  history: IdeChatHistoryItem[];
+  /** 归档内容块（文本边缘 + 图片中段） */
+  blocks: IdeSnapcompactBlock[];
+  /** 线程 id（用于文件命名与清理） */
+  threadId: string;
+  /** 工作区根（缺省时不落盘图片） */
+  workspaceRoot?: string;
+}): Promise<void> {
+  const summaryItem = input.history[0];
+  if (!summaryItem || summaryItem.role !== 'user') {
+    return;
+  }
+  const textBlocks = input.blocks
+    .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
+    .map((block) => block.text);
+  const imageBlocks = input.blocks.filter(
+    (block): block is { type: 'image'; data: string; mimeType: string } =>
+      block.type === 'image',
+  );
+  const mergedText = [summaryItem.content, ...textBlocks]
+    .filter((text) => text.trim().length > 0)
+    .join('\n\n');
+  const refs: MessageContentBlock[] = [];
+  if (imageBlocks.length > 0 && input.workspaceRoot) {
+    const dir = path.join(input.workspaceRoot, '.yuna', 'ide-attachments');
+    await fs.mkdir(dir, { recursive: true });
+    const safeThread = input.threadId.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const prefix = `snapcompact-${safeThread}-`;
+    const keep = new Set<string>();
+    for (const block of imageBlocks) {
+      const hash = createHash('sha1').update(block.data).digest('hex').slice(0, 16);
+      const name = `${prefix}${hash}.png`;
+      keep.add(name);
+      await fs.writeFile(path.join(dir, name), Buffer.from(block.data, 'base64'));
+      refs.push({ type: 'image-ref', relPath: `.yuna/ide-attachments/${name}` });
+    }
+    try {
+      for (const name of await fs.readdir(dir)) {
+        if (name.startsWith(prefix) && !keep.has(name)) {
+          await fs.rm(path.join(dir, name), { force: true });
+        }
+      }
+    } catch {
+      // info 清理失败不影响本次注入
+    }
+  }
+  input.history[0] = {
+    ...summaryItem,
+    content: mergedText,
+    ...(refs.length > 0 ? { blocks: refs } : {}),
+  };
+}
+
 export async function compactHistoryForModelSend(
   history: IdeChatHistoryItem[],
   config: AIAssistantRuntimeConfig,
@@ -2753,18 +2896,34 @@ export async function compactHistoryForModelSend(
     system?: string;
     tools?: readonly unknown[];
     reuse?: CompactionReuseRuntime;
+    /** 主模型是否支持图片输入（snapcompact 帧读取方） */
+    supportsVision?: boolean;
+    /** 主模型 id（snapcompact 形状选择） */
+    readerModelId?: string;
+    /** 主模型协议（snapcompact 形状选择） */
+    readerApiProtocol?: string;
   },
   /**
    * 发送前压缩触发阈值覆盖（仅设置域 agent.compactionModelThresholds 命中时由调用方传入）：
    * 缺省 undefined 时沿用既有窗口公式，保证未配置场景行为零漂移。
    */
   thresholdTokensOverride?: number,
+  /** 线程 id（用于 snapcompact 归档状态累积；缺省时跳过该路径） */
+  threadId?: string,
+  /** 主模型 id（snapcompact 能力与形状选择；缺省取 summaryConfig） */
+  readerModelId?: string,
 ): Promise<{
   items: IdeChatHistoryItem[];
   level: 'none' | 'budget' | 'summary' | 'fallback';
   summarizedUpTo?: number;
-  /** 压缩线路（原生 / 本地摘要） */
-  line?: 'native' | 'local-summary';
+  /** 压缩线路：原生 / 本地摘要 / 位图帧归档 */
+  line?: 'native' | 'local-summary' | 'snapcompact';
+  /** snapcompact 归档内容块（发送前注入） */
+  snapcompactBlocks?: IdeSnapcompactBlock[];
+  /** snapcompact 图片 token 估算 */
+  snapcompactEstimatedImageTokens?: number;
+  /** snapcompact 归档保留载荷（下次压缩继续累积） */
+  snapcompactPreserveData?: Record<string, unknown>;
   /** 原生压缩签名块 */
   signature?: string;
   /** provider 报告用量 */
@@ -2805,6 +2964,21 @@ export async function compactHistoryForModelSend(
     maxOutputTokens,
   );
   const recentKeep = COMPACT_RECENT_KEEP;
+  // info 压缩方法顺序：remote → snapcompact → handoff → shake → soft（按能力过滤）
+  const methodOrder = resolveIdeCompactionMethodOrder(
+    readAgentSettingsSnapshot().compactionMethodOrder,
+  );
+  // info snapcompact 仅在读取模型支持图片输入时启用（优先取主模型能力）
+  const snapReaderModelId =
+    prefixContext?.readerModelId ?? readerModelId ?? config.modelId;
+  const snapcompactAvailable =
+    prefixContext?.supportsVision ??
+    (config.capabilities?.supportsVision === true ||
+      /glm-5\.3(?:$|[-_/])/i.test(snapReaderModelId));
+  const plannedMethods = planIdeCompactionMethods(methodOrder, {
+    remote: true,
+    snapcompact: snapcompactAvailable,
+  });
   // info 非消息前缀（system prompt + 工具定义）估算：从历史内锚一次推导，
   // 与 compactHistoryForSend 内部推导同源（同为锚定差值），供门禁与残余守卫共用
   const nonMessagePrefixTokens = deriveNonMessagePrefixTokens(history);
@@ -2924,8 +3098,10 @@ export async function compactHistoryForModelSend(
       budgetTrimPlan,
     };
   }
-  // info 原生压缩优先：能力门控通过且具备凭据时先试原生；失败记录后回退本地摘要
-  const nativeOutcome = await tryNativeCompaction({
+  // info 本地优先：预算裁剪仍超限时先做机械丢弃（可恢复工具结果文本 -> 占位），
+  // info 达标则跳过原生/本地摘要 LLM；避免每次压缩都等待摘要模型，且保留消息结构
+  const nativeOutcome = plannedMethods.includes('remote')
+    ? await tryNativeCompaction({
     config,
     history,
     signal,
@@ -2939,7 +3115,8 @@ export async function compactHistoryForModelSend(
     ...(config.oauthAuth?.provider === 'claude' && config.oauthAuth.accessToken
       ? { oauthToken: config.oauthAuth.accessToken }
       : {}),
-  });
+  })
+    : null;
   if (nativeOutcome?.ok) {
     const nativeSend = compactHistoryForSend(history, {
       tokenLimit,
@@ -2969,15 +3146,87 @@ export async function compactHistoryForModelSend(
     };
   }
   if (nativeOutcome && !nativeOutcome.ok) {
-    aiLogger.warn(`[ide-agent] 原生压缩失败，回退本地摘要: reason=${nativeOutcome.reason}`);
+    aiLogger.warn(`[ide-agent] 原生压缩失败，走本地摘要: reason=${nativeOutcome.reason}`);
+  }
+  // info snapcompact：本地帧归档（严格顺序中位于原生之后、handoff 之前）
+  if (plannedMethods.includes('snapcompact') && threadId) {
+    const snapPrev = snapcompactStateByThread.get(threadId);
+    const snapHistory = history.slice(0, Math.max(0, history.length - recentKeep));
+    if (snapHistory.length > 0) {
+      try {
+        const snap = await getIdeToolWorkerClient().snapcompact({
+          messages: buildSnapcompactMessages(snapHistory),
+          firstKeptEntryId: 'snapcompact',
+          tokensBefore: estimateBefore,
+          ...(cachedSummary?.lastSummary
+            ? { previousSummary: cachedSummary.lastSummary }
+            : {}),
+          ...(snapPrev?.preserveData
+            ? { previousPreserveData: snapPrev.preserveData }
+            : {}),
+          fileOps: collectSnapcompactFileOps(snapHistory),
+          model: {
+            ...(snapReaderModelId ? { id: snapReaderModelId } : {}),
+            ...(prefixContext?.readerApiProtocol ?? config.apiProtocol
+              ? { api: prefixContext?.readerApiProtocol ?? config.apiProtocol }
+              : {}),
+          },
+        });
+        const snapSend = compactHistoryForSend(history, {
+          tokenLimit,
+          recentKeep,
+          toolResultBudgetTokens,
+          summaryText: snap.summary,
+          force,
+        });
+        const fits =
+          estimateHistoryTokensAnchored(
+            snapSend.items,
+            nonMessagePrefixTokens,
+            tokenContext,
+          ) +
+            snap.estimatedImageTokens <=
+          tokenLimit;
+        if (snapSend.level === 'summary' && fits) {
+          snapcompactStateByThread.set(threadId, {
+            summary: snap.summary,
+            blocks: snap.blocks,
+            estimatedImageTokens: snap.estimatedImageTokens,
+            preserveData: snap.preserveData,
+          });
+          aiLogger.info(
+            `[ide-agent] snapcompact 压缩完成: frames=${snap.blocks.filter((block) => block.type === 'image').length}, imageTokens=${snap.estimatedImageTokens}, summaryLen=${snap.summary.length}`,
+          );
+          return {
+            ...snapSend,
+            level: 'summary',
+            line: 'snapcompact',
+            lastSummary: snap.summary,
+            snapcompactBlocks: snap.blocks,
+            snapcompactEstimatedImageTokens: snap.estimatedImageTokens,
+            snapcompactPreserveData: snap.preserveData,
+            ...(snapSend.summarizedUpTo !== undefined
+              ? { summarizedUpTo: snapSend.summarizedUpTo }
+              : {}),
+          };
+        }
+      } catch (err) {
+        aiLogger.warn(
+          `[ide-agent] snapcompact 压缩失败，继续后续方法: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
   }
   // info 复用判定：缓存存在且"缓存摘要 + 新增内容"未超限时跳过 LLM 调用（旧数据无 lastSummary 走 regenerate 分支）
-  const needRegen = shouldRegenerateSummary(cachedSummary, history, tokenLimit);
+  const summaryEnabled =
+    plannedMethods.includes('handoff') || plannedMethods.includes('soft');
+  const needRegen =
+    summaryEnabled && shouldRegenerateSummary(cachedSummary, history, tokenLimit);
   // info L2：缓存复用（含 delta 增量合并）或当前会话模型生成摘要
   // info isFallback：extractive 兜底文本仅本次发送生效，不持久化为跨轮摘要（失败不产出正式摘要）
   let summaryText: string | null = null;
   let summaryIsFallback = false;
-  if (!needRegen && cachedSummary?.lastSummary) {
+  if (summaryEnabled && !needRegen && cachedSummary?.lastSummary) {
     // info 复用路径：对缓存未覆盖的增量区间做 delta 摘要合并（任何情况不丢未摘要区间）；
     // info 无增量或增量过小时直接复用缓存摘要——增量过小就合并会使摘要全文每轮重写
     // （LLM 非确定性输出），摘要区字节漂移导致其后 provider 前缀缓存每轮失效
@@ -3016,8 +3265,8 @@ export async function compactHistoryForModelSend(
     } else {
       summaryText = cachedSummary.lastSummary;
     }
-  } else {
-    // info 记忆后端压缩前上下文（拼入摘要 prompt；失败静默不阻断压缩）
+  } else if (summaryEnabled) {
+    // info 压缩前记忆注入：拼接摘要 prompt；失败静默走后续压缩
     const compactionHistory = history.slice(0, history.length - recentKeep);
     const compactionExtraContext = await buildPreCompactionMemoryContext(
       compactionHistory.map((item) => `${item.role}: ${item.content}`),
@@ -3040,7 +3289,30 @@ export async function compactHistoryForModelSend(
         ).verdict === 'rejected';
     }
   }
-  // info 最终压缩：summaryText 非空走摘要替换，null 降级丢最旧
+  if (plannedMethods.includes('shake') && summaryText === null) {
+    const shaken = shakeHistoryForModelSend(history, {
+      protectTokens: SHAKE_PROTECT_RECENT_TOKENS,
+      minSavingsTokens: SHAKE_MIN_SAVINGS_TOKENS,
+    });
+    if (
+      !force &&
+      shaken.changed &&
+      estimateHistoryTokensAnchored(
+        shaken.items,
+        nonMessagePrefixTokens,
+        tokenContext,
+      ) <= tokenLimit
+    ) {
+      aiLogger.info(
+        `[ide-agent] 本地机械压缩完成: trimmed=${shaken.trimmedResultCount}, blocks=${shaken.elidedBlockCount}, freed=${shaken.freedTokens} tokens`,
+      );
+      return {
+        items: shaken.items,
+        level: 'budget',
+        nonMessagePrefixTokens,
+      };
+    }
+  }
   const result = compactHistoryForSend(history, {
     tokenLimit,
     recentKeep,
@@ -4284,7 +4556,7 @@ function readIdeMentionableModels(): ModelMentionCandidate[] {
 }
 
 /** 读取模型回退链设置（agent 域单链配置；归一化清洗，坏数据不进入判定链） */
-function readIdeRetryFallbackSettings(): {
+export function readIdeRetryFallbackSettings(): {
   globalChain: string[];
   fallbackOn: ReturnType<typeof normalizeRetryFallbackOn>;
 } {
@@ -6064,7 +6336,24 @@ export async function buildIdeToolSet(
         // info 无上限全量枚举：候选不截断，命中数按全量统计——
         // info 枚举阶段截断会让大仓库后字母序目录（含根级 package.json）整树漏出候选集误报不存在
         // info 多根工作区：参考项目根以「根绝对路径 + / + 相对」形态并入候选集，按根分组
-        const candidateGroups = await collectMultiRootCandidateGroups(workspaceRoot, referenceRoots);
+        // info 枚举墙钟预算起点（超时提示展示实际耗时）
+        const globStartMs = Date.now();
+        // info 枚举带 5s 墙钟超时：超时降级为 INCOMPLETE 提示，绝不输出确定性"不存在"
+        let globEnumerationTimedOut = false;
+        let candidateGroups: Awaited<ReturnType<typeof collectMultiRootCandidateGroups>>;
+        try {
+          candidateGroups = await raceGlobEnumeration(
+            () => collectMultiRootCandidateGroups(workspaceRoot, referenceRoots),
+            { timeoutMs: GLOB_TIMEOUT_MS },
+          );
+        } catch (error) {
+          if (!(error instanceof GlobEnumerationTimeoutError)) {
+            throw error;
+          }
+          // info 非超时错误原样抛出；超时记录标记，无命中分支改给 INCOMPLETE 提示
+          globEnumerationTimedOut = true;
+          candidateGroups = [];
+        }
         // info 可选子目录限定：模式拼接子目录前缀（与 语义一致，相对搜索根匹配）
         // info 规范化：去 './' 前缀；绝对路径且位于工作区内时转为相对（越界拒绝）
         let scopeDir = (input.path ?? '').trim().replace(/\\/g, '/');
@@ -6120,6 +6409,10 @@ export async function buildIdeToolSet(
         const sortedHits = sortPathsByMtimeDesc(hitsWithMtime);
         const hits = sortedHits.slice(0, GLOB_MAX_RESULTS);
         if (hits.length === 0) {
+          // info 枚举超时：无命中可能只是没枚举完，输出 INCOMPLETE 提示而非确定性结论
+          if (globEnumerationTimedOut) {
+            return globTimeoutNotice(GLOB_TIMEOUT_MS, Date.now() - globStartMs);
+          }
           // info 字面路径无命中：按模糊路径打分给出最接近的候选（通配模式不产建议）
           const suggestions = suggestPathsForLiteralPattern(
             candidateGroups.flat(),
@@ -6139,7 +6432,10 @@ export async function buildIdeToolSet(
         const notice = windowApplied
           ? `\n\n${globWindowNotice(GLOB_STAT_WINDOW, totalMatches)}`
           : '';
-        return header + hits.join('\n') + notice;
+        // info 末尾固定附总数/截断标记，模型无需从列表长度推断是否完整
+        const truncated = windowApplied || hits.length < totalMatches;
+        const countLine = `[glob: ${totalMatches} files${truncated ? ', truncated' : ''}]`;
+        return `${header}${hits.join('\n')}${notice}\n\n${countLine}`;
       },
     });
     // info 工作区内容搜索工具：ripgrep 引擎（共享 searchRgCore）
@@ -8010,6 +8306,7 @@ export async function buildIdeToolSet(
               'uploadFile',
               'getConfig',
               'getState',
+              'tabs',
               'setConfig',
               'resetConfig',
               'closeSidebar',
@@ -8167,6 +8464,7 @@ export async function buildIdeToolSet(
           | 'uploadFile'
           | 'getConfig'
           | 'getState'
+          | 'tabs'
           | 'setConfig'
           | 'resetConfig';
         url?: string;
@@ -8197,7 +8495,7 @@ export async function buildIdeToolSet(
         target_selector?: string;
         to_x?: number;
         to_y?: number;
-      }): Promise<string> => {
+      }): Promise<string | ModelToolContent> => {
         // info 宿主窗口即浏览器窗口的宿主（yunaWinId 经 hostId 解析；无交互上下文时无事件通道，诚实失败）
         if (!interaction) {
           return 'error: browser control requires an interactive session';
@@ -8297,6 +8595,7 @@ export async function buildIdeToolSet(
           // info 取代此前「报错要求用户手动开窗」的语义；配置类与关闭类不触发开窗
           const windowActions = [
             'getState',
+            'tabs',
             'navigate',
             'reload',
             'stop',
@@ -8316,14 +8615,22 @@ export async function buildIdeToolSet(
           if (windowReady && !windowReady.ok) {
             return `error: ${windowReady.error ?? 'browser-window-not-ready'}. Tried to open the built-in browser window automatically; please retry shortly.`;
           }
+          // info 窗口存活但页面未挂载：只读状态返回空清单，页面动作给出先导航的明确指引
+          if (windowReady?.ok && !windowReady.hasWebview && input.action !== 'navigate') {
+            if (input.action === 'getState' || input.action === 'tabs') {
+              return JSON.stringify({ activeTab: null, tabs: [] }, null, 2);
+            }
+            return 'error: browser window is open but no page is loaded yet; call browser_control with action "navigate" first.';
+          }
           switch (input.action) {
             // info 读取当前浏览器配置（分区/UA/代理/指纹等全量视图）
             case 'getConfig': {
               const payload = await readYunaBrowserConfigPayload(hostKey);
               return JSON.stringify(payload, null, 2);
             }
-            // info 读取浏览器运行态（活动标签页 + 标签页列表摘要；渲染层经回执通道返回）
-            case 'getState': {
+            // info 读取浏览器运行态（活动标签页 + 标签页列表摘要；tabs 为同义动作）
+            case 'getState':
+            case 'tabs': {
               const state = await awaitBrowserCommandResult(
                 hostKey,
                 { type: 'getActiveTab' },
@@ -8541,27 +8848,36 @@ export async function buildIdeToolSet(
                       recursive: true,
                     });
                     await fs.writeFile(targetAbs, buf);
-                    return JSON.stringify(
-                      {
-                        path: targetAbs,
-                        ...(relPath ? { relPath } : {}),
-                        sizeBytes: buf.byteLength,
-                        ...(typeof shot.url === 'string'
-                          ? { url: shot.url }
-                          : {}),
-                        ...(typeof shot.title === 'string'
-                          ? { title: shot.title }
-                          : {}),
-                        ...(typeof shot.width === 'number'
-                          ? { width: shot.width }
-                          : {}),
-                        ...(typeof shot.height === 'number'
-                          ? { height: shot.height }
-                          : {}),
-                      },
-                      null,
-                      2,
-                    );
+                    // info 截图内联：图片直接回传模型可见内容，文本仅保留路径/尺寸元数据
+                    return toModelToolContent({
+                      content: [
+                        { type: 'image', data: base64, mimeType: 'image/png' },
+                        {
+                          type: 'text',
+                          text: JSON.stringify(
+                            {
+                              path: targetAbs,
+                              ...(relPath ? { relPath } : {}),
+                              sizeBytes: buf.byteLength,
+                              ...(typeof shot.url === 'string'
+                                ? { url: shot.url }
+                                : {}),
+                              ...(typeof shot.title === 'string'
+                                ? { title: shot.title }
+                                : {}),
+                              ...(typeof shot.width === 'number'
+                                ? { width: shot.width }
+                                : {}),
+                              ...(typeof shot.height === 'number'
+                                ? { height: shot.height }
+                                : {}),
+                            },
+                            null,
+                            2,
+                          ),
+                        },
+                      ],
+                    });
                   } catch (err) {
                     return `error: screenshot save failed: ${err instanceof Error ? err.message : String(err)}`;
                   }
@@ -11694,8 +12010,8 @@ export async function buildIdeToolSet(
     delete set['browser_control'];
     delete set['browserCapture'];
     delete set['playwright'];
-    set['browser'] = aiTool({
-      // info 工具描述取提示词目录条目（可由用户在提示词面板覆盖），回落内置描述
+    set['browser'] = declareToolTiers(aiTool({
+      // info 描述取提示词目录条目（用户可在提示词面板覆盖；缺失走内置回落）
       description: catalogPromptText('tool.browser', BROWSER_CAPABILITY_DESCRIPTION),
       inputSchema: browserCapabilityInputSchema,
       execute: async (input: unknown) => {
@@ -11764,10 +12080,14 @@ export async function buildIdeToolSet(
           throw error;
         }
       },
+    }), {
+      // info xd:// 设备写按动作分档：只读动作免审批，执行类走审批卡
+      loadMode: 'discoverable',
+      approvalTier: (args) => (isReadOnlyCapabilityCall('browser', args) ? 'read' : 'exec'),
     });
   }
   if (capabilityPlan.computerTool) {
-    set['computer'] = aiTool({
+    set['computer'] = declareToolTiers(aiTool({
       // info 工具描述取提示词目录条目（可由用户在提示词面板覆盖），回落内置描述
       description: catalogPromptText('tool.computer', COMPUTER_CAPABILITY_DESCRIPTION),
       inputSchema: computerCapabilityInputSchema,
@@ -11837,6 +12157,10 @@ export async function buildIdeToolSet(
           throw error;
         }
       },
+    }), {
+      // info xd:// 设备写按动作分档：capabilities/只读链/read_only run 免审批，执行类走审批卡
+      loadMode: 'discoverable',
+      approvalTier: (args) => (isReadOnlyCapabilityCall('computer', args) ? 'read' : 'exec'),
     });
   }
   // info MCP 资源工具组：复用宿主 McpClientRuntime 资源能力（此前从未暴露给 agent）
@@ -12314,9 +12638,10 @@ export async function buildIdeToolSet(
   // info nativeOptions 提升到块外：xd 挂载计划在五件套注入后计算，届时回填 urlSession（execute 闭包按引用晚绑定）
   let nativeOptions: IdeNativeToolOptions | null = null;
   if (workspaceRoot) {
-    // info 搜索设置：关闭时以原生 grep/glob 为准；开启时保留项目实现以继承 IDE 搜索设置
+    // info 搜索方案设置：未启用 IDE 检索时回退内置 grep/glob；执行能力开关与 run_command 同源
     const useIdeSearchSettings =
       readSearchSettingsFromPreferences().aiUseIdeSearchSettings === true;
+    const nativeExecCapabilities = readExecChannelCapabilities();
     nativeOptions = {
       workspaceRoot: path.resolve(workspaceRoot),
       threadId,
@@ -12341,6 +12666,10 @@ export async function buildIdeToolSet(
       // info 本轮活跃模型：IDE describe 据此产出 edit 分档描述/参数 schema（DeepSeek 等族自动回落 replace）
       // info 渲染层 modelId 为条目 id，须换裸请求模型名（IDE classifyModel 仅识别裸名）
       model: resolveOmpTierModelName(threadModelId, resolveIdeModelRuntimeConfig),
+      // info native bash 与 run_command 同源执行能力开关（后台/PTY/持久服务）
+      ptyEnabled: nativeExecCapabilities.ptyEnabled,
+      backgroundEnabled: nativeExecCapabilities.backgroundEnabled,
+      serviceEnabled: nativeExecCapabilities.serviceEnabled,
       // info URL 写审批回调：设备写门按 policyKey（xd://<device>）走既有审批卡链
       // info （与 run_command 命令通道 URL 文件系统共用同一 fail-closed 工厂）
       requestUrlApproval: createUrlWriteApprovalFn(interaction),
@@ -12830,7 +13159,7 @@ function createSteeringToolWrap(
 
 /**
  * 工具循环防护配置解析：env 阈值覆盖（YUAN_TOOL_LOOP_GUARD_THRESHOLD），
- * '0'/'off' 显式关闭返回 null（不检测）；默认阈值 3（连续 3 轮相同调用集合触发重定向）。
+ * '0'/'off' 显式关闭返回 null（不检测）；默认阈值 5（连续 5 轮相同调用集合触发重定向）。
  */
 function resolveToolLoopGuardOptions(): IdeToolCallLoopGuardOptions | null {
   const raw = process.env.YUAN_TOOL_LOOP_GUARD_THRESHOLD;
@@ -12839,7 +13168,7 @@ function resolveToolLoopGuardOptions(): IdeToolCallLoopGuardOptions | null {
   }
   const parsed = raw ? Number(raw) : NaN;
   const threshold =
-    Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 3;
+    Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 5;
   return { threshold };
 }
 
@@ -13156,6 +13485,7 @@ function buildContinuationNudgeSection(options: {
   continuationReason?: ContinuationReason;
   continuationRound?: number;
   continuationMaxRounds?: number;
+  continuationExtraNudge?: string;
   continuationTodoItems?: string[];
 }): string {
   if (!options.continuation) {
@@ -13165,6 +13495,10 @@ function buildContinuationNudgeSection(options: {
     transportTruncated: catalogPromptText(
       'runtime.continuation.transportTruncated',
       '你上一条回复因网络中断被截断，已有内容已保留。请从中断处继续输出，与已有内容自然衔接；不要重复已有内容，不要重述任务背景。',
+    ),
+    pausedTurn: catalogPromptText(
+      'runtime.continuation.pausedTurn',
+      '上一步被 provider 的非终止停止（pause_turn）中断，任务尚未结束。请从断点继续推进：直接调用下一步工具，或给出最终结论。',
     ),
     emptyStop: catalogPromptText(
       'runtime.continuation.emptyStop',
@@ -13192,6 +13526,9 @@ function buildContinuationNudgeSection(options: {
     round: options.continuationRound ?? 1,
     maxRounds: options.continuationMaxRounds ?? 3,
     texts,
+    ...(options.continuationExtraNudge
+      ? { extraText: options.continuationExtraNudge }
+      : {}),
     ...(options.continuationTodoItems ? { unfinishedTodos: options.continuationTodoItems } : {}),
   });
 }
@@ -14462,6 +14799,8 @@ export interface IdeChatTurnOptions {
    * 缺省维持既有工具面；显式 false 时本轮移除 web__search / web__fetch
    */
   webSearch?: boolean;
+  /** 发起轮次时线程是否仍存在（chatRpc 快照判定；缺省按存在处理） */
+  threadExists?: boolean;
   /** 历史消息（含本轮用户消息与可选结构化 parts，由存储层提供） */
   history: IdeChatHistoryItem[];
   /** 跨轮摘要缓存（存储层从 compactState 快照读取传入；复用命中时跳过 LLM 摘要） */
@@ -14593,6 +14932,8 @@ export interface IdeChatTurnOptions {
   continuationRound?: number;
   /** 通用续跑上限（nudge 阶梯标注） */
   continuationMaxRounds?: number;
+  /** 通用续跑附加纠正文本（如 provider 标记泄漏的具体说明） */
+  continuationExtraNudge?: string;
   /** 未完成 todo 内容（unfinished-todo 原因附带清单） */
   continuationTodoItems?: string[];
 }
@@ -15111,19 +15452,20 @@ function extractToolResultPayload(raw: unknown): {
   }
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     const rec = raw as Record<string, unknown>;
-    // info AI SDK content 形状：{type:'content', value:[{type:'text',text}|{type:'media',mediaType,data}]}
+    // info AI SDK content 形状：{type:'content', value:[{type:'text',text}|{type:'media',mediaType,data}|{type:'file-data',mediaType,data}]}
     if (rec.type === 'content' && Array.isArray(rec.value)) {
       const blocks: AgentToolResultContentBlock[] = rec.value.map((item) => {
         const b = (item ?? {}) as Record<string, unknown>;
         if (b.type === 'text' && typeof b.text === 'string') {
           return { type: 'text', text: b.text };
         }
-        if (b.type === 'media') {
+        // info file-data 与 media 都是 AI SDK 的图片载体形态，统一转 image 块
+        if ((b.type === 'media' || b.type === 'file-data') && typeof b.data === 'string') {
           return {
             type: 'image',
             source: {
               type: 'base64',
-              media_type: b.mediaType,
+              media_type: typeof b.mediaType === 'string' ? b.mediaType : 'image/png',
               data: b.data,
             },
           };
@@ -15753,6 +16095,21 @@ export async function runIdeChatTurn(
     onPersistPartial,
     onSettled,
   } = options;
+  // info 续跑守卫：线程已删除或历史为空时不得以空 messages 调 provider
+  const continuationTurn = options.continuation === true || options.goalContinuation === true;
+  if (
+    continuationTurn &&
+    !canStartIdeTurnWithHistory({
+      threadExists: options.threadExists !== false,
+      historyLength: history.length,
+    })
+  ) {
+    aiLogger.warn(
+      `[ide-agent] 跳过空历史续跑: threadId=${threadId} threadExists=${options.threadExists !== false} history=${history.length}`,
+    );
+    onSettled?.('aborted', '');
+    return;
+  }
   // info 轮次耗时采集器（chatRpc 创建并透传；缺省不打点）
   const latency = options.latencyCollector;
   // info 安装四类缓存计数读取器（幂等）
@@ -16835,6 +17192,11 @@ export async function runIdeChatTurn(
       {
         ...(compactionSystem ? { system: compactionSystem } : {}),
         tools: compactionTools,
+        supportsVision: resolution.config.capabilities?.supportsVision === true,
+        readerModelId: resolution.config.modelId,
+        ...(resolution.config.apiProtocol
+          ? { readerApiProtocol: resolution.config.apiProtocol }
+          : {}),
         // info 压缩复用快照接线：重启恢复数据 + preserve 落库/中止快照/失效清理回写通道
         ...(options.compactionReuse || options.onCompactionReuse
           ? {
@@ -16847,8 +17209,29 @@ export async function runIdeChatTurn(
       },
       // info 仅设置域命中（source=config）时覆盖发送前阈值；其余来源保持既有公式
       preSendThreshold.source === 'config' ? preSendThreshold.thresholdTokens : undefined,
+      threadId,
+      resolution.config.modelId,
     );
     const compactedHistory = compacted.items;
+    // info snapcompact：把归档帧落盘并挂到摘要消息，后续由附件链路注入多模态内容
+    const activeSnapcompact = compacted.snapcompactBlocks
+      ? { summary: compacted.lastSummary ?? '', blocks: compacted.snapcompactBlocks }
+      : threadId
+        ? snapcompactStateByThread.get(threadId)
+        : undefined;
+    if (
+      activeSnapcompact &&
+      activeSnapcompact.blocks.length > 0 &&
+      (compacted.lastSummary ?? options.compactState?.lastSummary) ===
+        activeSnapcompact.summary
+    ) {
+      await attachSnapcompactArchiveToHistory({
+        history: compactedHistory,
+        blocks: activeSnapcompact.blocks,
+        threadId,
+        ...(workspaceRoot ? { workspaceRoot } : {}),
+      });
+    }
     // info 计量口径前缀（与 compactHistoryForModelSend 内部门禁推导同源；锚定差值一次求值复用）
     const tokenizeHistoryStage = latency?.stage('turn.tokenize', { where: 'history' });
     const nonMessagePrefixTokensForMeter = deriveNonMessagePrefixTokens(history, tokenContext);
@@ -16935,7 +17318,7 @@ export async function runIdeChatTurn(
           summaryText: durableSummary,
           level: compactLevel,
           deadEndWarning: buildCompactionDeadEndWarning(compacted.progress),
-          line: compacted.line ?? 'local-summary',
+          line: compacted.line === 'snapcompact' ? 'local-summary' : (compacted.line ?? 'local-summary'),
           modelId: resolution.config.modelId,
           ...(compacted.signature ? { signature: compacted.signature } : {}),
           ...(compacted.usage ? { usage: compacted.usage } : {}),
@@ -17283,6 +17666,8 @@ export async function runIdeChatTurn(
     let midTurnDeadEnd = false;
     // info 轮内真压缩是否已执行（每轮只摘要一次，避免反复摘要同一段）
     let midTurnSummarized = false;
+    // info 轮内压缩无进展熔断：压缩收益不足时阻止本轮后续 step 重复调用摘要模型
+    let midTurnSummaryNoProgress = false;
     // info 本步请求 token 估算（prepareStep 写入，onStepFinish 读取做 usage 校准）
     let lastStepPromptEstimate = 0;
     // info 最近完成的 usage 回执（onStepFinish 写入、下一 prepareStep 读；step 1 前无锚回退纯估算）
@@ -17489,7 +17874,19 @@ export async function runIdeChatTurn(
             aiLogger.warn(
               `[ide-agent] 条目/发送视图核验告警: ${consistency.issues
                 .slice(0, 5)
-                .map((issue) => issue.code)
+                .map((issue) => {
+                  const expectedText = issue.expected ?? '';
+                  const actualText = issue.actual ?? '';
+                  let diffIndex = -1;
+                  const max = Math.min(expectedText.length, actualText.length);
+                  for (let index = 0; index < max; index += 1) {
+                    if (expectedText[index] !== actualText[index]) {
+                      diffIndex = index;
+                      break;
+                    }
+                  }
+                  return `${issue.code}:${issue.entryId ?? '-'}:${expectedText.length}/${actualText.length}:d${diffIndex}`;
+                })
                 .join(',')}`,
             );
             if (fatalIssue) {
@@ -17567,7 +17964,10 @@ export async function runIdeChatTurn(
               const failed = isToolResultFailure(toolResult.output);
               const toolName = toolResult.toolName ?? '';
               midRunNudgeTracker.onToolResult(toolName, failed);
-              explorationTracker.onToolResult(toolName, failed);
+              // info 执行开始后清除已消费的收敛提醒，避免旧提醒逐 step 重注入
+              if (explorationTracker.onToolResult(toolName, failed) === 'execution-started') {
+                consumedExplorationNoticeTexts.length = 0;
+              }
             }
           }
           midRunNudgeProcessedSteps = stepList.length;
@@ -17650,6 +18050,7 @@ export async function runIdeChatTurn(
         // info 分档判定带锚（最近请求回执优先于本地估算；无锚传 undefined 保持既有纯估算路径 bit-identical）
         if (
           !midTurnSummarized &&
+          !midTurnSummaryNoProgress &&
           resolveCompactBand(stepUsedTokens, stepTokenLimit, lastStepUsageReceipt?.inputTokens) ===
             'summary'
         ) {
@@ -17730,7 +18131,6 @@ export async function runIdeChatTurn(
               compactedSegment.lastSummary ||
               compactedSegment.items.map((item) => item.content).join('\n\n');
             if (segmentSummary) {
-              midTurnSummarized = true;
               // info 记录轮内压缩完成时刻：供触发链小窗冷却护栏判定
               lastCompactionAtMs = Date.now();
               aiLogger.info(
@@ -17740,6 +18140,7 @@ export async function runIdeChatTurn(
               const removedSegment = withSteer
                 .slice(selection.startIndex, selection.endIndex + 1)
                 .map(projectStepEstimateItem);
+              const tokensBeforeCompaction = stepUsedTokens;
               withSteer.splice(
                 selection.startIndex,
                 selection.endIndex - selection.startIndex + 1,
@@ -17769,6 +18170,21 @@ export async function runIdeChatTurn(
                 context: tokenContext,
               });
               lastStepPromptEstimate = stepUsedTokens;
+              // info 收益门槛：压缩后至少释放 5%（且不少于 1 token）才算有效，
+              // info 否则本轮不再重复摘要，避免同一份历史反复触发 LLM 压缩
+              const gainedTokens = tokensBeforeCompaction - stepUsedTokens;
+              const minGainTokens = Math.max(1, Math.floor(tokensBeforeCompaction * 0.05));
+              if (gainedTokens >= minGainTokens) {
+                midTurnSummarized = true;
+              } else {
+                midTurnSummaryNoProgress = true;
+                aiLogger.warn(
+                  `[ide-agent] 轮内压缩收益不足，跳过本轮后续压缩: threadId=${threadId}, before=${tokensBeforeCompaction}, after=${stepUsedTokens}`,
+                );
+              }
+            } else {
+              // info 无摘要产物时同样熔断，避免每步重复请求注定失败的摘要
+              midTurnSummaryNoProgress = true;
             }
           }
         }
@@ -19738,6 +20154,7 @@ export async function runIdeChatTurn(
     const summary = {
       text: allSummaries[allSummaries.length - 1].text,
       finishReason: allSummaries[allSummaries.length - 1].finishReason,
+      rawFinishReason: allSummaries[allSummaries.length - 1].rawFinishReason,
       toolCalls: allSummaries.flatMap((s) => s.toolCalls),
     };
     aiLogger.info(
@@ -19768,7 +20185,12 @@ export async function runIdeChatTurn(
     // info 跨轮循环防护：记录本轮工具调用集合，达阈值缓存重定向供下一轮注入（只重定向、不中止）
     recordTurnToolLoop(
       threadId,
-      summary.toolCalls.map((call) => ({ name: call.toolName, args: call.args })),
+      summary.toolCalls.map((call) => ({
+        name: call.toolName,
+        args: call.args,
+        toolCallId: call.toolCallId,
+        result: call.result,
+      })),
     );
     // info 网关健康：正常完成（含有产出的中止轮）清零该网关连续零字节计数，自动解除冷却
     recordGatewayHealthy(resolution.config.baseUrl);
@@ -20088,9 +20510,14 @@ export async function runIdeChatTurn(
     const completionSignal: TurnCompletionSignal = {
       outcome: 'completed',
       ...(summary.finishReason ? { finishReason: summary.finishReason } : {}),
-      hadToolCalls: summary.finishReason === 'tool-calls',
+      ...(summary.rawFinishReason ? { rawFinishReason: summary.rawFinishReason } : {}),
+      hadToolCalls: summary.toolCalls.length > 0,
+      toolCallCount: summary.toolCalls.length,
+      toolCallSignature: summary.toolCalls
+        .map((call) => JSON.stringify([call.toolName, call.args]))
+        .join('|'),
       assistantText: turnBuilder.flattenText(),
-      // info 轮末循环护栏输入：流 stall 次数（多次假死视为原地空转，不应继续自动续跑）
+      // info 轮末循环护栏输入：流 stall 次数、思考重复检测；空白轮由调用方丢弃
       stallCount: streamStats.stallCount,
       // info 轮内死路停驻标记：死路状态下不再自动续跑（由调用方阻断）
       midTurnDeadEnd,

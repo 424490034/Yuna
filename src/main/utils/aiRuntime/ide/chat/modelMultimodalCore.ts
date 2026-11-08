@@ -26,7 +26,12 @@ export function isIdeModelMultimodalEnabled(
   if (!entryId) {
     return false;
   }
-  return snapshot?.models?.multimodalByModelId?.[entryId] === true;
+  const explicit = snapshot?.models?.multimodalByModelId?.[entryId];
+  if (typeof explicit === 'boolean') {
+    return explicit;
+  }
+  // info GLM 5.3 系列默认按多模态处理；用户显式关闭时以上面的分支为准
+  return /glm-5\.3(?:$|[-_/])/i.test(entryId);
 }
 
 /**

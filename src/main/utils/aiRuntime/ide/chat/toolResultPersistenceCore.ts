@@ -8,11 +8,17 @@
 import { promises as fsp } from 'node:fs';
 import * as path from 'node:path';
 
-import { buildTruncateMeta, formatTruncateNotice } from './toolOutputMetaCore';
+import { buildMiddleTruncateMeta, countLines, formatTruncateNotice } from './toolOutputMetaCore';
 import { LOCAL_SCRATCH_REL_DIR, buildLocalRef, formatLocalRefNotice } from './localScratchCore';
 
-/** 替换消息中 preview 的最大字符数 */
-export const PERSIST_PREVIEW_CHARS = 4_000;
+/** 落盘预览头段字符预算（20K 字符） */
+export const PERSIST_HEAD_CHARS = 20_000;
+
+/** 落盘预览尾段字符预算（20K 字符，保证尾部告警可见） */
+export const PERSIST_TAIL_CHARS = 20_000;
+
+/** 头/尾单侧最大行数（超长单行不挤占对侧预算） */
+export const PERSIST_SIDE_LINES = 500;
 
 /** MCP/LSP 类默认阈值 */
 const DEFAULT_THRESHOLD_CHARS = 100_000;
@@ -93,6 +99,47 @@ export function persistPathFor(
   return { fullPath, displayPath: fullPath, localRef: null };
 }
 
+/** 取头部预览：先按字符预算切，再按行数上限收口，避免超长单行吃满头部预算 */
+function takeHeadPreview(content: string): string {
+  const clipped = content.slice(0, PERSIST_HEAD_CHARS);
+  const lines = clipped.split('\n');
+  if (lines.length <= PERSIST_SIDE_LINES) {
+    return clipped;
+  }
+  return lines.slice(0, PERSIST_SIDE_LINES).join('\n');
+}
+
+/** 取尾部预览：先按字符预算切，再保留最后 N 行，确保尾部 limit/parse 告警可见 */
+function takeTailPreview(content: string): string {
+  const clipped = content.slice(-PERSIST_TAIL_CHARS);
+  const lines = clipped.split('\n');
+  if (lines.length <= PERSIST_SIDE_LINES) {
+    return clipped;
+  }
+  return lines.slice(-PERSIST_SIDE_LINES).join('\n');
+}
+
+/**
+ * 构建头+尾预览（中段省略）：大结果落盘后的内联视图。
+ * 检索类工具（grep/ast_grep）的截断与解析告警位于结果尾部，只保留头部会让模型丢失关键信号。
+ * @param content 完整工具结果文本
+ * @returns preview 预览正文（含中段标记与截断提示）；无需省略时返回原文且 notice 为空
+ */
+function buildMiddlePreview(content: string): { preview: string; notice: string } {
+  const head = takeHeadPreview(content);
+  const tail = takeTailPreview(content);
+  // info 原始内容可完整放进头尾预算时无需省略标记
+  if (head.length + tail.length >= content.length) {
+    return { preview: content, notice: '' };
+  }
+  // info 中段省略标记给出省略行数与字符数，便于模型判断信息量
+  const omittedChars = Math.max(0, content.length - head.length - tail.length);
+  const omittedLines = Math.max(0, countLines(content) - countLines(head) - countLines(tail));
+  const marker = `\n\n[... ${omittedLines} lines (${omittedChars} chars) omitted ...]\n\n`;
+  const notice = formatTruncateNotice(buildMiddleTruncateMeta({ original: content, head, tail }));
+  return { preview: `${head}${marker}${tail}\n${notice}`, notice };
+}
+
 /** 构建 preview 替换消息 */
 export function buildPersistedPreviewMessage(
   toolName: string,
@@ -101,18 +148,7 @@ export function buildPersistedPreviewMessage(
   content: string,
   localRef?: string | null,
 ): string {
-  // info preview 超限时统一截断元数据提示（B2）：结构化行号区间替代自由文案
-  const previewBody = content.slice(0, PERSIST_PREVIEW_CHARS);
-  const preview =
-    content.length > PERSIST_PREVIEW_CHARS
-      ? `${previewBody}\n${formatTruncateNotice(
-          buildTruncateMeta({
-            original: content,
-            kept: previewBody,
-            direction: 'head',
-          }),
-        )}`
-      : content;
+  const { preview } = buildMiddlePreview(content);
   return [
     '[Large tool result persisted]',
     `Tool: ${toolName}`,
@@ -127,17 +163,9 @@ export function buildPersistedPreviewMessage(
   ].join('\n');
 }
 
-/** 持久化失败降级的内存截断 preview（错误不吞也不致命） */
+/** 持久化失败降级的内存截断 preview（错误不吞也不致命，尾部告警同样保留） */
 function truncatedFallback(resultText: string): string {
-  // info 统一截断元数据提示（B2）：与 preview 主路径同格式
-  const kept = resultText.slice(0, PERSIST_PREVIEW_CHARS);
-  return `${kept}\n${formatTruncateNotice(
-    buildTruncateMeta({
-      original: resultText,
-      kept,
-      direction: 'head',
-    }),
-  )}`;
+  return buildMiddlePreview(resultText).preview;
 }
 
 /**
@@ -154,7 +182,9 @@ export async function persistLargeToolResultIfNeeded(args: {
 }): Promise<{ resultText: string; persisted: boolean }> {
   const { toolName, toolCallId, resultText, workspaceRoot, threadId } = args;
   const threshold = thresholdCharsForTool(toolName);
-  if (threshold === null || resultText.length <= threshold || !toolCallId) {
+  // info 预览本身可完整容纳时不落盘：否则写盘后内联体积不降反增（有效阈值取工具阈值与头尾预算的较大者）
+  const effectiveThreshold = Math.max(threshold ?? 0, PERSIST_HEAD_CHARS + PERSIST_TAIL_CHARS);
+  if (threshold === null || resultText.length <= effectiveThreshold || !toolCallId) {
     return { resultText, persisted: false };
   }
   const { fullPath, displayPath, localRef } = persistPathFor(

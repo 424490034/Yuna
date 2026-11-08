@@ -17,6 +17,14 @@ const CAPTURE_SAFE_MAX_HEIGHT = 896;
 /** 会话产物目录（工作区相对；与主进程溢出落盘同源，产物可经 artifact:// 引用回读） */
 const ARTIFACT_REL_DIR = '.yuna/shell-output';
 
+/** 浏览器截图产物目录（工作区相对；全分辨率原图可回溯，目录由上游按需创建） */
+const BROWSER_SCREENSHOT_REL_DIR = '.yuna/browser-screenshots';
+
+/** 浏览器截图产物目录绝对路径（仅计算不创建，保持不预建空目录的约定） */
+export function capabilityBrowserScreenshotDir(cwd: string): string {
+  return path.resolve(cwd, BROWSER_SCREENSHOT_REL_DIR);
+}
+
 /** 产物编号扫描结果（目录不可读时视为 -1） */
 async function scanMaxArtifactId(dir: string): Promise<number> {
   try {
@@ -103,6 +111,8 @@ export function createCapabilitySession(params: CapabilitySessionParams): Capabi
     getSessionFile: () => null,
     getSessionSpawns: () => null,
     getSessionId: () => params.sessionKey,
+    // info 浏览器截图产物目录（保存全分辨率原图；目录由上游按需创建，不预建空目录）
+    browserScreenshotDir: capabilityBrowserScreenshotDir(params.cwd),
     // info 活跃模型实时读取（与常驻会话共享同一份可变模型状态，不取创建时快照）
     getActiveModelString: () => params.getActiveModel?.(),
     allocateOutputArtifact: (toolType: string) =>

@@ -1,5 +1,5 @@
 // info 电脑操作动作分档策略测试：只读放行 / 执行需审批的分档边界
-// info 覆盖：审批分档（模型自述 read_only 不豁免）、入参事实判定、调用超时与错误转译
+// info 覆盖：审批分档（capabilities/只读链/read_only run）、入参事实判定、调用超时与错误转译
 
 import { IdeToolRpcError } from '../clientTypes';
 import {
@@ -155,9 +155,79 @@ describe('isReadOnlyComputerAction', () => {
     ).toBe(false);
   });
 
-  it('run 一律按执行类处理（模型自述 read_only 不构成豁免）', () => {
-    expect(isReadOnlyComputerAction({ action: 'run', read_only: true })).toBe(false);
+  it('应用枚举与控制态读取放行，启动/接管输入需审批', () => {
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'apps.list', args: [] }],
+      }),
+    ).toBe(true);
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'control.state', args: [] }],
+      }),
+    ).toBe(true);
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'apps.open', args: ['com.apple.Safari'] }],
+      }),
+    ).toBe(false);
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'control.acquire', args: [{ reason: 'test' }] }],
+      }),
+    ).toBe(false);
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'holdKeys', args: [['shift'], { duration: 10 }] }],
+      }),
+    ).toBe(false);
+  });
+
+  it('window 句柄菜单与按键保持需审批', () => {
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'window', args: [3] }, { method: 'menu.items', args: [] }],
+      }),
+    ).toBe(false);
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'window', args: [3] }, { method: 'holdMouse', args: [1, 2, { duration: 10 }] }],
+      }),
+    ).toBe(false);
+  });
+
+  it('元素句柄输入与文本选择需审批', () => {
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'ref', args: ['e5'] }, { method: 'selectText', args: ['hello'] }],
+      }),
+    ).toBe(false);
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'ref', args: ['e5'] }, { method: 'doubleClick', args: [] }],
+      }),
+    ).toBe(false);
+    expect(
+      isReadOnlyComputerAction({
+        action: 'call',
+        chain: [{ method: 'ref', args: ['e5'] }, { method: 'type', args: ['hi'] }],
+      }),
+    ).toBe(false);
+  });
+
+  it('run 携带 read_only:true 时按只读档处理（控制器只读快照约束）', () => {
+    expect(isReadOnlyComputerAction({ action: 'run', read_only: true })).toBe(true);
     expect(isReadOnlyComputerAction({ action: 'run' })).toBe(false);
+    expect(isReadOnlyComputerAction({ action: 'run', read_only: false })).toBe(false);
   });
 });
 

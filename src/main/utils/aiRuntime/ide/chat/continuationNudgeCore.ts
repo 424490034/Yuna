@@ -12,6 +12,8 @@ import type { ContinuationReason } from './continuationCore';
 export interface ContinuationNudgeTexts {
   /** 传输截断自愈续跑（上条回复因网络中断被截断，从中断处继续） */
   transportTruncated: string;
+  /** provider pause_turn 非终止停止后的接续续跑 */
+  pausedTurn: string;
   /** 无工具调用且无正文的 idle 续跑 */
   emptyStop: string;
   /** judge 判定「声称要做却停住」的续跑 */
@@ -34,6 +36,8 @@ export interface BuildContinuationNudgeParams {
   maxRounds: number;
   /** 各原因提示词文本 */
   texts: ContinuationNudgeTexts;
+  /** 附加纠正文本（如 provider 标记泄漏的具体说明） */
+  extraText?: string;
   /** 未完成 todo 内容（仅 unfinished-todo 原因附带） */
   unfinishedTodos?: readonly string[];
 }
@@ -46,6 +50,8 @@ export function pickContinuationNudgeText(
   switch (reason) {
     case 'transport-truncated':
       return texts.transportTruncated;
+    case 'paused-turn':
+      return texts.pausedTurn;
     case 'empty-stop':
       return texts.emptyStop;
     case 'unexpected-stop':
@@ -68,6 +74,11 @@ export function pickContinuationNudgeText(
 export function buildContinuationNudge(params: BuildContinuationNudgeParams): string {
   const base = pickContinuationNudgeText(params.reason, params.texts).trim();
   const lines: string[] = ['<system-injection>', base];
+  // info 附加纠正文本（如 DSML 标记泄漏的具体失败说明）
+  const extraText = params.extraText?.trim();
+  if (extraText) {
+    lines.push(extraText);
+  }
   if (params.reason === 'unfinished-todo' && params.unfinishedTodos && params.unfinishedTodos.length > 0) {
     const list = params.unfinishedTodos.slice(0, 20).map((item) => `- ${item}`).join('\n');
     lines.push(`Unfinished tasks:\n${list}`);

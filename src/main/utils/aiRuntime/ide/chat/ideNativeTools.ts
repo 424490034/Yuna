@@ -12,7 +12,10 @@ import {
   refreshIdeToolProxyDescriptions,
 } from '../../../ai/tools/ide/proxy/ideToolProxies';
 import type { IdeToolDescribeRefreshOptions } from '../../../ai/tools/ide/proxy/ideToolProxies';
-import type { IdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
+import {
+  getIdeToolWorkerClient,
+  type IdeToolWorkerClient,
+} from '../../../ai/tools/ide/IdeToolWorkerClient';
 import type { AnyAgentTool, ToolExecutionContext } from '../../../ai/tools/_shared/toolTypes';
 import { resolveToolInputSchema } from '../../../ai/tools/_shared/schemaResolver';
 import { catalogPromptOverride } from '../../core/tools/builtins/catalogToolDesc';
@@ -36,10 +39,11 @@ import {
 import { evaluateWriteGuard, formatFileToolError } from './fileLifecycleCore';
 import { ReadLoopTracker } from './readLoopGuardCore';
 import { isSpeculativeReadScopeActive } from './speculativeReadScope';
+import { detectCriticalShellCommand } from './commandCriticalGuard';
 // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等协议路由；读分流装配 urlSession 后恒可用，写/edit 随开关激活）
 import {
 	executeInternalUrlRead,
-	executeInternalUrlWrite,
+	executeInternalUrlWriteContent,
 	isIdeUrlTarget,
 	parseIdeUrlFileWriteTarget,
 	resolveInternalUrlEditTarget,
@@ -66,8 +70,14 @@ import {
 	renderJsonQueryRead,
 	resolveJsonReadRequest,
 } from './tools/jsonReadIntegration';
-// info 可内联图片扩展名判定（read 图片目标识别）
-import { isViewableImageExtension } from './viewImageCore';
+// info 可内联图片扩展名判定 + 共享图片结果整形（read 图片目标识别与 file-data 产出复用）
+import {
+	buildImageOversizeTextFallback,
+	buildImageToolResultContent,
+	IMAGE_OVERSIZE_TEXT_MARKER,
+	isViewableImageExtension,
+	VIEW_IMAGE_MAX_BYTES,
+} from './viewImageCore';
 // info bash 写操作 forge 缓存失效（gh 写命令执行前 + git push 执行后按 argv 精确解析）
 import {
 	invalidateForgeCacheForBashCommand,
@@ -159,6 +169,12 @@ export interface IdeNativeToolOptions {
   client?: IdeToolWorkerClient;
   /** 本轮活跃模型名（IDE describe 分档：edit hashline/replace 变体按模型产出） */
   model?: string;
+  /** PTY 通道开关（native bash pty；显式 false 时拒绝） */
+  ptyEnabled?: boolean;
+  /** 后台命令开关（native bash async；显式 false 时拒绝） */
+  backgroundEnabled?: boolean;
+  /** 持久服务开关（native bash name/ready；未显式开启时拒绝） */
+  serviceEnabled?: boolean;
   /** 可写额外根（多根工作区参考项目根，referencesEditable 放行语义） */
   writableExtraRoots?: string[];
   /** 只读额外根（skill/command 资源根） */
@@ -236,6 +252,12 @@ function ideToolResultToText(result: unknown): string {
     .join('\n');
 }
 
+/** 图片文件入参剥查询串（`a.png?q=x` → `a.png`；read 图片目标统一按真实路径判定） */
+function stripImagePathQuery(value: string): string {
+  const cut = value.search(/[?#]/);
+  return cut >= 0 ? value.slice(0, cut) : value;
+}
+
 /** hashline 快照头（read 输出首行 `[path#hash]`；path 被模型带成该形态时剥内层） */
 const HASHLINE_PATH_PREFIX_PATTERN = /^\s*\[([^\][\n#]+)#[^\][\n]+\]/;
 
@@ -278,6 +300,7 @@ const IDE_TOOL_PROMPT_KEY: Record<string, string> = Object.fromEntries(
 const IDE_TOOL_GATE_KEY: Record<string, string> = {
   write: 'write_file',
   edit: 'edit_file',
+  ast_edit: 'edit_file',
   bash: 'run_command',
 };
 
@@ -348,7 +371,11 @@ function buildIdeNativeTool(
   options: IdeNativeToolOptions,
 ): IdeNativeToolEntry {
   // info 写类 + 命令执行类（bash）：走审批门；其余只读工具走只读白名单
-  const isMutating = proxyTool.name === 'write' || proxyTool.name === 'edit' || proxyTool.name === 'bash';
+  const isMutating =
+    proxyTool.name === 'write' ||
+    proxyTool.name === 'edit' ||
+    proxyTool.name === 'ast_edit' ||
+    proxyTool.name === 'bash';
   const workspaceHint = ` Workspace root: ${options.workspaceRoot.replace(/\\/g, '/')}. Relative paths resolve inside it.`;
   // info 设置面板 tool.ide* 覆盖优先：命中用户覆盖时以覆盖文本替换描述，
   // info 未覆盖时保留 describe 分档动态值（getter 每次求值），避免静态默认覆盖模型适配变体
@@ -366,6 +393,27 @@ function buildIdeNativeTool(
       // info params/rawPath 可重绑定：edit 的 file-backed URL 目标解析为真实路径后重写走原管道
       let params = rawParams;
       let rawPath = extractPathCandidate(params);
+      // info native bash 能力开关：与 run_command 同源设置，关闭时显式拒绝（不静默忽略）
+      if (proxyTool.name === 'bash') {
+        const bashParams = params as {
+          pty?: unknown;
+          async?: unknown;
+          name?: unknown;
+          ready?: unknown;
+        };
+        if (bashParams.pty === true && options.ptyEnabled === false) {
+          return 'error: pty 通道能力未启用（设置项 agent.ptyChannelEnabled 已关闭）。';
+        }
+        if (bashParams.async === true && options.backgroundEnabled === false) {
+          return 'error: 后台化命令能力未启用（设置项 agent.backgroundCommandEnabled 已关闭）。';
+        }
+        if (
+          (bashParams.name !== undefined || bashParams.ready !== undefined) &&
+          options.serviceEnabled !== true
+        ) {
+          return 'error: 持久服务通道能力未启用（设置项 agent.serviceChannelEnabled 已关闭）。';
+        }
+      }
       // info read 的 JSON 查询形态：必须在剥离视觉问法参数前本地求值，
       // info 否则 `?q=` 会被当成图片问法剥掉后读回整份文件
       if (
@@ -486,9 +534,27 @@ function buildIdeNativeTool(
             rawPath = resolution.path;
           }
         }
+        // info 暂存预览决议：xd://resolve / xd://reject 直达 worker 队列，应用 ast_edit 等预览
+        if (proxyTool.name === 'write') {
+          const resolveDevice = /^xd:\/\/(resolve|reject)\/?$/i.exec(rawPath.trim());
+          if (resolveDevice) {
+            try {
+              const result = await (options.client ?? getIdeToolWorkerClient()).resolvePending({
+                sessionKey: session.threadId ?? options.threadId ?? 'IDE-shared',
+                cwd: session.workspaceRoot ?? options.workspaceRoot,
+                action: resolveDevice[1].toLowerCase() === 'resolve' ? 'apply' : 'discard',
+                reason: typeof params.content === 'string' ? params.content : '',
+              });
+              const text = ideToolResultToText(result);
+              return text || `ok: ${resolveDevice[1].toLowerCase() === 'resolve' ? 'applied' : 'discarded'} pending preview`;
+            } catch (error) {
+              return `error: ${error instanceof Error ? error.message : String(error)}`;
+            }
+          }
+        }
         // info 会话身份字段穿线（signal/线程/技能/规则/附件/local 根映射）
         if (proxyTool.name === 'write') {
-          const urlResult = await executeInternalUrlWrite(
+          const urlResult = await executeInternalUrlWriteContent(
             rawPath,
             typeof params.content === 'string' ? params.content : '',
             {
@@ -518,16 +584,38 @@ function buildIdeNativeTool(
               requestApproval: options.requestUrlApproval,
             },
           );
-          // info via=file 写标记：拿落盘路径走文件写管道（保持写前快照/触碰/seen 链路）
-          const fileWriteTarget = urlResult !== null ? parseIdeUrlFileWriteTarget(urlResult) : null;
-          if (fileWriteTarget) {
-            await fs.writeFile(fileWriteTarget, typeof params.content === 'string' ? params.content : '', 'utf8');
-            return withConflictPrefixNote(
-              `Successfully wrote ${Buffer.byteLength(String(params.content ?? ''), 'utf-8')} bytes to ${fileWriteTarget}`,
-            );
-          }
           if (urlResult !== null) {
-            return withConflictPrefixNote(urlResult);
+            // info 文本块用于写入标记解析与纯文本输出
+            const urlText = urlResult.content
+              .map((block) => (block.type === 'text' ? block.text : ''))
+              .filter(Boolean)
+              .join('\n');
+            // info via=file 写标记：拿落盘路径走文件写管道（保持写前快照/触碰/seen 链路）
+            const fileWriteTarget = parseIdeUrlFileWriteTarget(urlText);
+            if (fileWriteTarget) {
+              await fs.writeFile(fileWriteTarget, typeof params.content === 'string' ? params.content : '', 'utf8');
+              return withConflictPrefixNote(
+                `Successfully wrote ${Buffer.byteLength(String(params.content ?? ''), 'utf-8')} bytes to ${fileWriteTarget}`,
+              );
+            }
+            // info 图片块透传：截图类设备经 xd:// 写入也能把图片内容块直接交给模型
+            const images = urlResult.content.filter(
+              (block): block is { type: 'image'; data: string; mimeType?: string } => block.type === 'image',
+            );
+            if (images.length > 0) {
+              return {
+                type: 'content',
+                value: [
+                  ...(urlText.length > 0 ? [{ type: 'text', text: urlText }] : []),
+                  ...images.map((image) => ({
+                    type: 'file-data',
+                    data: image.data,
+                    mediaType: image.mimeType ?? 'image/png',
+                  })),
+                ],
+              };
+            }
+            return withConflictPrefixNote(urlResult.isError ? `error: ${urlText}` : urlText);
           }
         } else {
           // info 读分流不设开关门（skill:// 等读协议始终可路由；技能数据源走进程级注册兜底）
@@ -556,8 +644,11 @@ function buildIdeNativeTool(
             },
           });
           if (urlResult !== null) {
-            // info URL 读命中图片目标（文本管道不可内联）：附视觉问法指引（?q= 通道说明）
+            // info URL 图片目标：超限回退文本原样透出；上限内回注 ?q= 问法指引（内容经文本管道，不内联原图）
             if (proxyTool.name === 'read' && isViewableImageExtension(rawPath)) {
+              if (urlResult.includes(IMAGE_OVERSIZE_TEXT_MARKER)) {
+                return withConflictPrefixNote(urlResult);
+              }
               return withConflictPrefixNote(`${urlResult}\n${formatImageQuestionGuidance(rawPath)}`);
             }
             return withConflictPrefixNote(urlResult);
@@ -590,6 +681,37 @@ function buildIdeNativeTool(
           return `error: path is outside the workspace (${toRelativePath(guardPath, options.workspaceRoot)})`;
         }
       }
+      // info 本地图片目标（read 命中白名单后）：探大小后走共享图片整形（file-data 回注），超限回退文本说明
+      if (proxyTool.name === 'read' && guardPath) {
+        // info 剥查询串（?q= 视觉问法形态）得到真实目标；仅本地文件路径内联（attachment/local 等文本管道走兜底指引）
+        const imageTarget = stripImagePathQuery(guardPath);
+        if (isViewableImageExtension(imageTarget) && !isNonLocalPath(imageTarget)) {
+          const imageAbs = path.isAbsolute(imageTarget)
+            ? imageTarget
+            : path.resolve(options.workspaceRoot, imageTarget);
+          try {
+            const imageStat = await fs.stat(imageAbs);
+            // info 超限回退文本（沿用图片查看工具的大小约定）：不内联、不抛错
+            if (imageStat.isFile() && imageStat.size > VIEW_IMAGE_MAX_BYTES) {
+              return withConflictPrefixNote(
+                buildImageOversizeTextFallback(
+                  toRelativePath(imageTarget, options.workspaceRoot),
+                  imageStat.size,
+                ),
+              );
+            }
+            // info 上限内读文件并共用图片查看工具的结果整形（text + file-data 单一形状）
+            const buf = await fs.readFile(imageAbs);
+            // info 结构化图片结果原样返回（文本前缀管道仅收 string，不适用于多模态 content）
+            return buildImageToolResultContent(
+              toRelativePath(imageTarget, options.workspaceRoot),
+              buf.toString('base64'),
+            );
+          } catch {
+            // info stat/read 失败走原 worker 管道（错误语义由原管道统一给出）
+          }
+        }
+      }
       const relPath = guardPath ? toRelativePath(guardPath, options.workspaceRoot) : '';
       // info 写类工具审批门：gate key 沿用 write_file/edit_file（权限规则存量兼容）
       if (isMutating && options.interaction && options.resolveGate) {
@@ -601,14 +723,20 @@ function buildIdeNativeTool(
           path: relPath,
           ...(command !== undefined ? { command } : {}),
         });
+        // info CRITICAL 危险命令命中强制提权审批：权限规则放行也降级 ask，由用户在审批卡兜底
+        const criticalReason = command !== undefined ? detectCriticalShellCommand(command) : null;
+        const effectiveGate =
+          criticalReason && gate.action === 'pass'
+            ? { action: 'ask' as const, reason: `危险命令（${criticalReason}）需要用户确认` }
+            : gate;
         // info 文件目标审批详情分流：目录目标附一层清单（目录授权将放行什么），文件目标不附（路径展示已足够）
         const approvalFolderDetail =
           command === undefined && abs !== undefined
             ? await describeApprovalFolderTargetDetail(abs)
             : undefined;
         const approved =
-          gate.action !== 'ask'
-            ? gate.action === 'pass'
+          effectiveGate.action !== 'ask'
+            ? effectiveGate.action === 'pass'
             : (options.consumeResume?.(options.interaction as IdeInteractionContext) ??
               (await options.waitApproval({
                 threadId: options.interaction.threadId ?? options.threadId ?? '',
@@ -625,7 +753,7 @@ function buildIdeNativeTool(
                   : {}),
               })));
         if (!approved) {
-          return `error: ${gate.reason ?? '用户未批准此次文件写入。'}`;
+          return `error: ${effectiveGate.reason ?? '用户未批准此次文件写入。'}`;
         }
       }
       // info debug（DAP）按 action 分级审批门（与写类门同款两级判定）：
@@ -820,12 +948,12 @@ function buildIdeNativeTool(
           text += `\n${footer}`;
         }
       }
-      // info read 图片目标（本地路径；文本管道不可内联）：附视觉问法指引（?q= 通道说明）
+      // info 兜底：非本地图片目标（attachment://、local:// 等文本管道）仍附视觉问法指引；本地目标已在白名单后内联短路
       if (
         !resultShaped?.isError &&
         proxyTool.name === 'read' &&
         guardPath &&
-        isViewableImageExtension(guardPath)
+        isNonLocalPath(stripImagePathQuery(guardPath))
       ) {
         text += `\n${formatImageQuestionGuidance(guardPath)}`;
       }

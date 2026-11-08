@@ -110,6 +110,29 @@ describe('挂载计划核心', () => {
 		expect(failResult.text).toBe('boom');
 	});
 
+	it('toXdevToolInstance：AI SDK content 结果拆出文本与图片块', async () => {
+		// 构造返回 content 形状（文本 + file-data 图片）的工具条目
+		const entry: Parameters<typeof toXdevToolInstance>[0] = {
+			name: 'dev-img',
+			tool: {
+				execute: async () => ({
+					type: 'content',
+					value: [
+						{ type: 'text', text: 'shot' },
+						{ type: 'file-data', data: 'AAAA', mediaType: 'image/png' },
+					],
+				}),
+			},
+			summary: '截图设备',
+			dynamic: false,
+		};
+		const instance = toXdevToolInstance(entry);
+		const result = await instance.execute({});
+		// 文本与图片分离：图片经 images 透传，不混入文本 JSON
+		expect(result.text).toBe('shot');
+		expect(result.images).toEqual([{ data: 'AAAA', mimeType: 'image/png' }]);
+	});
+
 });
 
 /** 构建分层灰度工具集（传输/豁免/essential/档表 discoverable 混合） */

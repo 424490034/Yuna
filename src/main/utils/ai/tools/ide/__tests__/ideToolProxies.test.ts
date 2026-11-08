@@ -35,10 +35,16 @@ describe('IDE 代理工具', () => {
     }
   });
 
-  it('审批/只读标记：write/edit/bash 强审批，read/grep/glob/ast_grep 只读', () => {
+  it('工具集包含 ast_edit 且代理可创建', () => {
+    const tools = createIdeToolProxies({ client: makeMockClient().client });
+    expect(IDE_TOOL_NAMES).toContain('ast_edit');
+    expect(tools.some((tool) => tool.name === 'ast_edit')).toBe(true);
+  });
+
+  it('审批/只读标记：write/edit/ast_edit/bash 强审批，read/grep/glob/ast_grep 只读', () => {
     const tools = createIdeToolProxies({ client: makeMockClient().client });
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
-    for (const mutating of ['write', 'edit', 'bash']) {
+    for (const mutating of ['write', 'edit', 'ast_edit', 'bash']) {
       const tool = byName.get(mutating);
       expect(tool?.dangerous).toBe(true);
       expect(tool?.forceApproval).toBe(true);
@@ -128,6 +134,20 @@ describe('IDE 代理工具', () => {
     };
     const output = await tools[0].toModelOutput?.({ toolCallId: 'tc-3', input: {}, output: ideToolResult });
     expect(output).toEqual({ type: 'text', value: '第一段\n第二段' });
+  });
+
+  it('glob 结果追加文件总数与截断状态', async () => {
+    const { client } = makeMockClient();
+    const globTool = createIdeToolProxies({ client }).find((tool) => tool.name === 'glob');
+    const output = await globTool?.toModelOutput?.({
+      toolCallId: 'tc-4',
+      input: {},
+      output: {
+        content: [{ type: 'text', text: 'a.ts\nb.ts' }],
+        details: { fileCount: 2, truncated: true },
+      },
+    });
+    expect(output).toEqual({ type: 'text', value: 'a.ts\nb.ts\n[glob: 2 files, truncated]' });
   });
 });
 

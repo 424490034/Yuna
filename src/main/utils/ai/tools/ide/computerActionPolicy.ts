@@ -29,6 +29,7 @@ const DESKTOP_METHOD_TIERS: Record<string, ComputerActionTier> = {
   capabilities: 'read',
   displays: 'read',
   display: 'read',
+  'apps.list': 'read',
   windows: 'read',
   window: 'read',
   focusedWindow: 'read',
@@ -38,6 +39,12 @@ const DESKTOP_METHOD_TIERS: Record<string, ComputerActionTier> = {
   focusedElement: 'read',
   ref: 'read',
   'clipboard.read': 'read',
+  'control.state': 'read',
+  'apps.open': 'exec',
+  'control.acquire': 'exec',
+  'control.release': 'exec',
+  holdKeys: 'exec',
+  holdMouse: 'exec',
   click: 'exec',
   doubleClick: 'exec',
   move: 'exec',
@@ -79,6 +86,11 @@ const WINDOW_METHOD_TIERS: Record<string, ComputerActionTier> = {
   type: 'exec',
   press: 'exec',
   raise: 'exec',
+  'menu.items': 'exec',
+  'menu.select': 'exec',
+  bringToCurrentSpace: 'exec',
+  holdKeys: 'exec',
+  holdMouse: 'exec',
 };
 
 /** 元素句柄方法分档 */
@@ -93,6 +105,9 @@ const ELEMENT_METHOD_TIERS: Record<string, ComputerActionTier> = {
   perform: 'exec',
   press: 'exec',
   click: 'exec',
+  doubleClick: 'exec',
+  type: 'exec',
+  selectText: 'exec',
   focus: 'exec',
 };
 
@@ -158,13 +173,17 @@ export function isReadOnlyComputerAction(params: unknown): boolean {
   if (obj.action === 'call') {
     return isReadOnlyComputerChain(obj.chain);
   }
+  // info run 携带 read_only:true：控制器按只读快照阻断桌面输入与变更，按只读档免审
+  if (obj.action === 'run') {
+    return isReadOnlyComputerRunRequest(params);
+  }
   return false;
 }
 
 /**
  * 判定桌面脚本入参是否声明只读（入参事实判定）
- * - 只陈述模型入参里 read_only 字段的事实，供上游执行约束与审批卡文案使用
- * - 不可用于审批分档：read_only 由模型自述，声明为真不等于脚本无写能力
+ * - 只陈述模型入参里 read_only 字段的事实，供上游执行约束与审批分档使用
+ * - 桌面控制器按该标记进入只读快照（阻断输入与变更），故可作为免审依据
  */
 export function isReadOnlyComputerRunRequest(params: unknown): boolean {
   if (!params || typeof params !== 'object' || Array.isArray(params)) {

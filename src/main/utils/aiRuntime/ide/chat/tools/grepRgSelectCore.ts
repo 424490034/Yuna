@@ -41,6 +41,8 @@ export interface GrepSelection {
   nextSkip: number;
   /** round-robin 交错后的扁平命中序列（跨文件多样性） */
   interleavedMatches: RgSearchMatch[];
+  /** 请求的 skip 已越过全部命中文件（越界翻页，非真无命中） */
+  skipOverflow: boolean;
 }
 
 /** 选样入参 */
@@ -108,5 +110,8 @@ export function selectGrepMatches(input: GrepSelectInput): GrepSelection {
     truncated: totalFiles > windowEnd || perFileLimitReached,
     nextSkip: skip + windowKeys.length,
     interleavedMatches,
+    // info 越界翻页：请求 skip ≥ 命中文件总数 → 窗口为空且非真无命中
+    skipOverflow: skip > 0 && skip >= totalFiles,
   };
 }
+

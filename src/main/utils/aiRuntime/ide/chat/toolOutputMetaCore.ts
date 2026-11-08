@@ -16,6 +16,14 @@ export interface ToolOutputTruncateMeta {
   omittedChars: number;
   originalLines: number;
   keptLines: number;
+  /** middle 方向头段保留字符数（缺省时按 keptChars 汇总展示） */
+  headChars?: number;
+  /** middle 方向头段保留行数 */
+  headLines?: number;
+  /** middle 方向尾段保留字符数 */
+  tailChars?: number;
+  /** middle 方向尾段保留行数 */
+  tailLines?: number;
 }
 
 /** 统计文本行数（按换行切分；空串计 0 行） */
@@ -43,6 +51,32 @@ export function buildTruncateMeta(args: {
   };
 }
 
+/**
+ * 构建 middle 方向的截断元数据（头段、尾段分别记录字符与行数）。
+ * 与 buildTruncateMeta 的汇总口径不同：头尾分离后提示才能给出准确的行号区间，
+ * 让模型知道尾部告警（limit/parse error）已被保留。
+ */
+export function buildMiddleTruncateMeta(args: {
+  original: string;
+  head: string;
+  tail: string;
+}): ToolOutputTruncateMeta {
+  const { original, head, tail } = args;
+  const keptChars = head.length + tail.length;
+  return {
+    direction: 'middle',
+    keptChars,
+    originalChars: original.length,
+    omittedChars: Math.max(0, original.length - keptChars),
+    originalLines: countLines(original),
+    keptLines: countLines(head) + countLines(tail),
+    headChars: head.length,
+    headLines: countLines(head),
+    tailChars: tail.length,
+    tailLines: countLines(tail),
+  };
+}
+
 /** 统一格式的截断提示（含方向、字符/行区间与重读指引） */
 export function formatTruncateNotice(meta: ToolOutputTruncateMeta): string {
   if (meta.direction === 'head') {
@@ -52,6 +86,16 @@ export function formatTruncateNotice(meta: ToolOutputTruncateMeta): string {
     // info 尾方向起始行 = 总行数 - 保留行数 + 1（1-based 区间）
     const firstKeptLine = meta.originalLines - meta.keptLines + 1;
     return `[output truncated: tail kept — last ${meta.keptChars}/${meta.originalChars} chars (lines ${firstKeptLine}-${meta.originalLines} of ${meta.originalLines}); head omitted]`;
+  }
+  // info 头尾分离时给出两端行号区间；旧调用方未提供分离字段时回退汇总口径
+  if (
+    meta.headChars !== undefined &&
+    meta.headLines !== undefined &&
+    meta.tailChars !== undefined &&
+    meta.tailLines !== undefined
+  ) {
+    const tailStart = Math.max(meta.headLines + 1, meta.originalLines - meta.tailLines + 1);
+    return `[output truncated: middle omitted (${meta.omittedChars} chars); kept lines 1-${meta.headLines} and ${tailStart}-${meta.originalLines} of ${meta.originalLines}; full output saved to the path listed above]`;
   }
   return `[output truncated: middle omitted (${meta.omittedChars} chars); kept head+tail ${meta.keptChars}/${meta.originalChars} chars (lines 1-${meta.keptLines} of ${meta.originalLines})]`;
 }
