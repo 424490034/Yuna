@@ -1064,7 +1064,6 @@ import {
   filterToolsForProfile,
 } from '../subagents/delegationCore';
 import { loadDiskSubagents } from '../subagents/diskScan';
-import { IDE_BUILTIN_SUBAGENTS } from '../subagents/builtinAgents';
 // info 只读聚焦会话策略：别名判定/工具面收敛/派发契约校验（策略层独立模块，装配处钩子接入）
 import {
   SEANCE_SYSTEM_PROMPT,
