@@ -474,8 +474,34 @@ export function useStreamingChat() {
 		[computeThoughtSeconds]
 	);
 
-	const resetStreamingSession = useCallback((options?: { clearThread?: boolean }) => {
+	/**
+	 * 切走前把当前可见流式缓冲快照到离屏草稿（正文/思考/live blocks/计时）。
+	 * 供切回进行中会话时无损恢复，避免清空后只剩空「分析中」。
+	 */
+	const snapshotVisibleStreamToDraft = useCallback((threadId: string | null) => {
+		if (!threadId || !ipcInFlightChatThreadIdRef.current.has(threadId)) {
+			return;
+		}
+		streamingStore.flush();
+		const existing = offThreadStreamDraftsRef.current[threadId];
+		offThreadStreamDraftsRef.current[threadId] = {
+			streaming: streamingStore.getStreaming(),
+			streamingThinking: streamingStore.getStreamingThinking(),
+			liveAssistantBlocks: structuredClone(streamingStore.getLiveAssistantBlocks()),
+			startedAt: streamStartedAtRef.current ?? existing?.startedAt ?? null,
+			firstTokenAt: firstTokenAtRef.current ?? existing?.firstTokenAt ?? null,
+		};
+	}, []);
+
+	const resetStreamingSession = useCallback((options?: {
+		clearThread?: boolean;
+		/** 离开工作区/线程 id：切走前先快照可见缓冲，切回可无损恢复 */
+		snapshotThreadId?: string | null;
+	}) => {
 		if (options?.clearThread !== false) {
+			if (options?.snapshotThreadId) {
+				snapshotVisibleStreamToDraft(options.snapshotThreadId);
+			}
 			streamThreadRef.current = null;
 			// 刻意不清 ipcInFlightChatThreadIdRef：工作区切换时后台流可能仍在进行
 		}
@@ -485,8 +511,13 @@ export function useStreamingChat() {
 		setStreamingThreadId(null);
 		streamingStore.flush();
 		streamingStore.setStreaming('');
+		streamingStore.setStreamingThinking('');
 		streamingStore.resetThinkingTick();
-	}, []);
+		if (options?.clearThread !== false) {
+			// 切走工作区后清空可见工具块：目标工作区若无草稿可恢复则不应残留上一工作区块
+			streamingStore.resetLiveBlocks();
+		}
+	}, [snapshotVisibleStreamToDraft]);
 
 	const clearInFlightIpcRouting = useCallback((threadId?: string | null) => {
 		if (threadId) {

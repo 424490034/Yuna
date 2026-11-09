@@ -1281,7 +1281,17 @@ function AppMainWorkspaceInner() {
           structuredClone(normalized.liveAssistantBlocks),
         );
         delete offThreadStreamDraftsRef.current[threadId];
+      } else {
+        // 无草稿可恢复：清空可见缓冲，避免残留其他线程的正文/思考/工具块
+        streamingStore.flush();
+        setStreaming('');
+        setStreamingThinking('');
+        resetLiveAgentBlocks();
       }
+      // 恢复本轮流计时：缺失时以当前时刻兜底，保证「正在思考」实时卡片与耗时可见
+      streamStartedAtRef.current = draft?.startedAt ?? Date.now();
+      firstTokenAtRef.current = draft?.firstTokenAt ?? null;
+      streamThreadRef.current = threadId;
       setAwaitingReply(true);
       setStreamingThreadId(threadId);
     },
@@ -1289,8 +1299,12 @@ function AppMainWorkspaceInner() {
       setStreaming,
       setStreamingThinking,
       setLiveAssistantBlocks,
+      resetLiveAgentBlocks,
       setAwaitingReply,
       setStreamingThreadId,
+      streamStartedAtRef,
+      firstTokenAtRef,
+      streamThreadRef,
       ipcInFlightChatThreadIdRef,
       offThreadStreamDraftsRef,
     ],
@@ -2683,9 +2697,9 @@ function AppMainWorkspaceInner() {
     [agentSidebarWorkspaces, workspaceMenuPath],
   );
 
-  /** 切换工作区时重置会话与流式等临时状态 */
+  /** 切换工作区时重置会话与流式等临时状态（离开线程先快照，切回可无损恢复） */
   const resetWorkspaceEphemeralState = useCallback(() => {
-    resetStreamingSession({ clearThread: true });
+    resetStreamingSession({ clearThread: true, snapshotThreadId: currentIdRef.current });
     planBuildPendingMarkerRef.current = null;
     resetAgentReviewState();
     resetComposerState();
@@ -2700,6 +2714,7 @@ function AppMainWorkspaceInner() {
     resetPlanState,
     cancelWorkspaceAliasEdit,
     planBuildPendingMarkerRef,
+    currentIdRef,
   ]);
 
   /** 清空工作区会话状态（临时状态 + 线程状态） */
