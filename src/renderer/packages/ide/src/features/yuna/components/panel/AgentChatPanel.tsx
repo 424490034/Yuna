@@ -2074,13 +2074,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								allowAgentFileActions={
 									composerMode === 'agent' && !awaitingReply && i === lastAssistantMessageIndex
 								}
+								hideFileEditCards={!reviewChangesVisible}
 								skipPlanTodo
 								renderMode={chatRenderMode}
 								typewriter={isLast && awaitingReply}
 								turnFocusFillPx={assistantTurnFocusFillPx}
 						/>
 						)}
-						{canSpeak || barAnchorByAssistantIndex.has(i) ? (
+						{canSpeak || barAnchorByAssistantIndex.has(i) || i === reviewBarAnchorIndex ? (
 							<div className="ref-msg-actions-row">
 								{canSpeak ? (
 									<AssistantSpeakButton
@@ -2089,7 +2090,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 										onToggle={() => void speechPlayback.toggle(speakKey, m.content)}
 									/>
 								) : null}
-								{barAnchorByAssistantIndex.has(i) ? (
+								{barAnchorByAssistantIndex.has(i) || i === reviewBarAnchorIndex ? (
 									<ReviewChangesButton
 										visible={reviewChangesVisible}
 										onToggle={handleToggleReviewChanges}
@@ -2133,7 +2134,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							<div className="ref-msg-system-event-tag">{t('agent.asyncJob.systemNotice')}</div>
 						) : null}
 						{/* info 待审补丁折叠条：跟随最近一轮 assistant 回复底部，与按轮改动折叠条同一视觉语言 */}
-						{i === reviewBarAnchorIndex ? (
+						{/* info 受会话级「审阅改动」开关统一控制；同一轮已有按轮改动折叠条时不再重复渲染旧版待审条 */}
+						{i === reviewBarAnchorIndex &&
+						reviewChangesVisible &&
+						!barAnchorByAssistantIndex.has(i) ? (
 							<ChangeReviewBar
 								patches={pendingAgentPatches}
 								expanded={reviewBarExpanded}
@@ -2427,6 +2431,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							liveThoughtMeta={liveThoughtMeta}
 							revertedPaths={revertedFiles}
 							revertedChangeKeys={revertedChangeKeys}
+							hideFileEditCards={!reviewChangesVisible}
 							skipPlanTodo
 							typewriter={isWorking}
 						/>
@@ -2463,6 +2468,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							hidePendingActivityTextCluster
 							revertedPaths={revertedFiles}
 							revertedChangeKeys={revertedChangeKeys}
+							hideFileEditCards={!reviewChangesVisible}
 							skipPlanTodo
 						/>
 					</div>

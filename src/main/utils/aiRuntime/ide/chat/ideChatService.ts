@@ -1058,6 +1058,7 @@ import {
   type RuntimeSubagentDefinition,
 } from '../subagents/subagentProfileCore';
 import { IDE_BUILTIN_SUBAGENTS } from '../subagents/builtinAgents';
+import { parseSubagentStructuredOutput } from '../subagents/subagentOutputCore';
 import {
   buildSubagentSystemPrompt,
   filterToolsForProfile,
@@ -1074,6 +1075,7 @@ import {
 // info 子任务派生闸：深度/并发/预算三闸，超限回压并带解释
 import {
   createSpawnPolicyCore,
+  resolveSpawnPolicy,
   resolveSubagentMaxConcurrency,
 } from '../subagents/spawnPolicyCore';
 // info 失败归因：工具/模型/环境三维（主轮失败事件附带建议）
@@ -10308,13 +10310,17 @@ export async function buildIdeToolSet(
             'Dispatch contract: each prompt must be self-contained and SCOPED — name the exact paths/modules, ' +
             'acceptance criteria and stop conditions; never dispatch an O(n) "verify every X" task without a ' +
             'sample plan (state coverage and what stays unverified); file discovery must use glob/grep with a ' +
-            'scoped path, and sub-agents are budget-capped (they hand back partial findings when the budget runs out).' +
+            'scoped path, and sub-agents are budget-capped (they hand back partial findings when the budget runs out). ' +
+            'For multiple independent sub-tasks (e.g. sharded code review), pass tasks[] to dispatch them in parallel.' +
             (subagentsCatalog ? `\n\n${subagentsCatalog}` : ''),
           inputSchema: z.object({
             prompt: z
               .string()
               .min(1)
-              .describe('Self-contained task instruction for the sub-agent'),
+              .optional()
+              .describe(
+                'Self-contained task instruction for the sub-agent (required unless tasks[] is used)',
+              ),
             context: z
               .string()
               .optional()
@@ -10338,19 +10344,57 @@ export async function buildIdeToolSet(
               .boolean()
               .optional()
               .describe('Internal: keep the sub-agent alive to await more work (workpool)'),
+            // info 批量派发：一次调用并行派发多个独立子任务（reviewer 分片审查首选）
+            tasks: z
+              .array(
+                z.object({
+                  prompt: z.string().min(1),
+                  context: z.string().optional(),
+                  subagentType: z.string().optional(),
+                }),
+              )
+              .optional()
+              .describe(
+                'Batch dispatch: one sub-agent per item; runs in parallel. Prefer this over multiple separate calls for independent reviewer tasks.',
+              ),
           }),
         })),
         execute: async (
           input: {
-            prompt: string;
+            prompt?: string;
             context?: string;
             subagentType?: string;
             fork_context?: boolean;
             keepAlive?: boolean;
+            tasks?: Array<{ prompt: string; context?: string; subagentType?: string }>;
           },
           // info AI SDK 工具执行第二参：携带本次调用的 toolCallId（嵌套事件 parentToolCallId 数据源）
           options: { toolCallId: string },
         ): Promise<string> => {
+          // info 批量 tasks[]：逐项复用单任务派发路径并行执行，返回各自 taskId/错误
+          if (Array.isArray(input.tasks) && input.tasks.length > 0) {
+            const self = set['TaskCreate'] as
+              | {
+                  execute?: (
+                    item: { prompt: string; context?: string; subagentType?: string },
+                    itemOptions: { toolCallId: string },
+                  ) => Promise<string>;
+                }
+              | undefined;
+            const batchExecute = self?.execute;
+            if (typeof batchExecute !== 'function') {
+              return 'error: TaskCreate batch unavailable';
+            }
+            const results = await Promise.all(
+              input.tasks.map((item, index) =>
+                batchExecute(item, { toolCallId: `${options.toolCallId}#${index}` }),
+              ),
+            );
+            return results.join('\n');
+          }
+          if (!input.prompt?.trim()) {
+            return 'error: prompt is required (or pass tasks[])';
+          }
           // info subagentType 委派：匹配定义池（设置双轨 + 磁盘）；命中时注入定义提示/profile/记忆
           const matched = input.subagentType
             ? await matchConfiguredSubagent(workspaceRoot, input.subagentType)
@@ -10392,7 +10436,7 @@ export async function buildIdeToolSet(
           const task: SubAgentTask = subAgentRegistry.create(
             threadId,
             [
-              input.prompt,
+              input.prompt ?? '',
               input.context ? `【共享上下文】\n${input.context}` : '',
               forkBlock,
               planHandoffBlock,
@@ -10582,7 +10626,17 @@ export async function buildIdeToolSet(
               // info 模型继承（options 透传）：子代理回退本轮主对话模型，
               // info 无参解析会静默落到全局默认模型，造成能力/成本语义漂移
               // info 定义 model 字段非空时按该模型条目 id 解析（小模型路由；解析失败回落主对话模型）
-              const subModelId = matchedDef?.model?.trim() || threadModelId;
+              // info @slow/@smol 角色引用：读取设置 roleModels.slow/smol，未配置回落主对话模型
+              const rawSubModel = matchedDef?.model?.trim() ?? '';
+              const roleRef = rawSubModel.startsWith('@') ? rawSubModel.slice(1).trim().toLowerCase() : '';
+              const roleModelId = roleRef
+                ? resolveIdeRoleModelId(
+                    { roleModels: readIdeRoleModelsSnapshot() },
+                    roleRef as IdeAuxiliaryRole,
+                  )
+                : undefined;
+              const subModelId =
+                roleModelId || (rawSubModel && !rawSubModel.startsWith('@') ? rawSubModel : '') || threadModelId;
               let resolution = resolveIdeModelRuntimeConfig(subModelId, threadId);
               if (!resolution.ok && subModelId !== threadModelId) {
                 // info 指定模型解析失败：warn 后回落主对话模型重解析（指定错模型不让任务失败）
@@ -10696,7 +10750,9 @@ export async function buildIdeToolSet(
                 undefined,
                 discoveredTools,
                 onDiscoverTools,
-                undefined,
+                // info 子代理模型继承：嵌套派生（reviewer → scout）回退到父代理已解析模型，
+                // info 避免无 threadModelId 时静默落到全局默认模型（可能限流/能力漂移）
+                subModelId,
                 undefined,
                 undefined,
                 // info 多根参考根透传（修复漏传）：子代理 read_file/list_dir/view_image 只读白名单
@@ -10714,6 +10770,19 @@ export async function buildIdeToolSet(
               // info tool_search 亦剥离：子 agent 单轮任务 prompt 自足，工具发现为多轮主循环设计（搜到不能调、发现不持久化）
               // info run_command/terminal 不剥离（子 agent 与主会话共用三档策略）：子 agent 与主会话共用三档策略与
               // info 同一审批流——ask 档经 agentId 审批事件透传，always 档直行（与主会话一致）
+              // info 派生策略：仅声明 spawns 的子代理保留任务族工具（reviewer → scout）；
+              // info 未声明（缺省）按禁止嵌套派生处理，保持既有安全边界
+              const spawnPolicy = resolveSpawnPolicy(matchedDef?.spawns ?? false);
+              const spawnNestedTools = spawnPolicy.enabled
+                ? new Set([
+                    'TaskCreate',
+                    'TaskList',
+                    'TaskGet',
+                    'TaskOutput',
+                    'TaskStop',
+                    'wait_agent',
+                  ])
+                : new Set<string>();
               for (const nested of [
                 'TaskCreate',
                 'TaskList',
@@ -10730,7 +10799,75 @@ export async function buildIdeToolSet(
                 'plan_submit_draft',
                 'tool_search',
               ]) {
-                delete subToolSet[nested];
+                if (!spawnNestedTools.has(nested)) {
+                  delete subToolSet[nested];
+                }
+              }
+              // info 嵌套派生白名单：允许名单外 subagentType 直接拒绝；缺省类型回落首个允许代理
+              if (spawnPolicy.enabled) {
+                const nestedTaskCreate = subToolSet['TaskCreate'] as
+                  | Record<string, unknown>
+                  | undefined;
+                const rawExecute = nestedTaskCreate?.execute;
+                if (nestedTaskCreate && typeof rawExecute === 'function') {
+                  const runOriginal = rawExecute as (
+                    input: Record<string, unknown>,
+                    options: { toolCallId: string },
+                  ) => Promise<string>;
+                  const allowedNames = spawnPolicy.allowedAgents;
+                  const allowedText = allowedNames
+                    ? allowedNames.join(', ')
+                    : 'any configured subagent';
+                  const normalizeAgent = (value: string): string =>
+                    value.trim().toLowerCase().replace(/\s+/g, '_');
+                  const allowedSet = allowedNames
+                    ? new Set(allowedNames.map(normalizeAgent))
+                    : null;
+                  const isAllowedType = (value: string): boolean =>
+                    allowedSet === null || allowedSet.has(normalizeAgent(value));
+                  const baseDescription =
+                    typeof nestedTaskCreate.description === 'string'
+                      ? nestedTaskCreate.description
+                      : '';
+                  subToolSet['TaskCreate'] = {
+                    ...nestedTaskCreate,
+                    description: `${baseDescription}\n\n本子代理派生策略：仅允许 ${allowedText}。`,
+                    execute: async (
+                      input: Record<string, unknown>,
+                      options: { toolCallId: string },
+                    ): Promise<string> => {
+                      // info 批量 tasks[]：逐项校验类型并按允许名单补默认值
+                      if (Array.isArray(input.tasks)) {
+                        const tasks = input.tasks as Array<Record<string, unknown>>;
+                        const nextTasks = tasks.map((item) => {
+                          const rawType =
+                            typeof item.subagentType === 'string' ? item.subagentType.trim() : '';
+                          if (rawType && !isAllowedType(rawType)) {
+                            throw new Error(
+                              `subagentType ${rawType} is not allowed for this agent (allowed: ${allowedText})`,
+                            );
+                          }
+                          return rawType || allowedSet === null
+                            ? item
+                            : { ...item, subagentType: spawnPolicy.defaultAgent };
+                        });
+                        return runOriginal({ ...input, tasks: nextTasks }, options);
+                      }
+                      const rawType =
+                        typeof input.subagentType === 'string'
+                          ? input.subagentType.trim()
+                          : '';
+                      if (rawType && !isAllowedType(rawType)) {
+                        return `error: subagentType ${rawType} is not allowed for this agent (allowed: ${allowedText})`;
+                      }
+                      const nextInput =
+                        rawType || allowedSet === null
+                          ? input
+                          : { ...input, subagentType: spawnPolicy.defaultAgent };
+                      return runOriginal(nextInput, options);
+                    },
+                  };
+                }
               }
               // info 只读聚焦会话：工具面收窄为只读检索白名单（交集语义，先于 explore/定义白名单收敛）
               if (seanceActive) {
@@ -10778,6 +10915,10 @@ export async function buildIdeToolSet(
               if (matchedDef && matchedDef.tools.length > 0) {
                 const whitelist = new Set(matchedDef.tools);
                 for (const key of Object.keys(subToolSet)) {
+                  // info 派生任务族由 spawns 独立控制，不受 tools 白名单收窄
+                  if (spawnNestedTools.has(key)) {
+                    continue;
+                  }
                   if (!whitelist.has(key.toLowerCase())) {
                     delete subToolSet[key];
                   }
@@ -11538,6 +11679,13 @@ export async function buildIdeToolSet(
               }
               // info 子 agent 自身对话骨架回填（快照 messages 渲染 + TaskOutput 读取数据源）
               subAgentRegistry.appendAssistantMessage(task.id, resultText);
+              // info 结构化输出：定义声明 output 时解析最终 JSON（解析失败保留纯文本，不阻断任务）
+              if (matchedDef?.output && resultText) {
+                const parsed = parseSubagentStructuredOutput(resultText);
+                if (parsed !== null) {
+                  task.structuredResult = parsed;
+                }
+              }
               // info running 守卫：stopThread/TaskStop 已落终态时不再覆盖（终态收敛只此一次）
               if (task.status === 'running') {
                 subAgentRegistry.finish(task.id, 'completed', resultText);

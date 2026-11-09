@@ -30,6 +30,8 @@ export interface SubAgentTask {
   status: SubAgentTaskStatus;
   /** 结果文本（终态回填） */
   result?: string;
+  /** 结构化输出（定义声明 output 且最终文本可解析时回填；纯文本输出为 undefined） */
+  structuredResult?: unknown;
   /** 创建时间 */
   createdAt: number;
   /** 最近活动时间（live 增量/终态回填时刷新） */
@@ -563,6 +565,8 @@ export type SubAgentTaskView = {
   /** 只读会话标记（只读聚焦会话任务为 true） */
   readOnly?: boolean;
   result?: string;
+  /** 结构化输出（定义声明 output 且解析成功时存在） */
+  structuredResult?: unknown;
   createdAt: number;
   updatedAt?: number;
   finishedAt?: number;
@@ -587,6 +591,9 @@ export function toSubAgentTaskView(task: SubAgentTask): SubAgentTaskView {
     ...(task.subagentType ? { subagentType: task.subagentType } : {}),
     ...(task.readOnly === true ? { readOnly: true } : {}),
     ...(task.result !== undefined ? { result: task.result } : {}),
+    ...(task.structuredResult !== undefined
+      ? { structuredResult: task.structuredResult }
+      : {}),
     createdAt: task.createdAt,
     ...(task.updatedAt !== undefined ? { updatedAt: task.updatedAt } : {}),
     ...(task.finishedAt !== undefined ? { finishedAt: task.finishedAt } : {}),

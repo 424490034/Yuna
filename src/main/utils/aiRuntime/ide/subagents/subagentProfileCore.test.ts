@@ -71,6 +71,38 @@ describe('normalizeSubagent', () => {
     expect(def?.thinkingLevel).toBe('low');
   });
 
+  it('spawns/output 归一：布尔/名单/JSON 字符串', () => {
+    const def = normalizeSubagent(
+      {
+        id: 'a',
+        name: 'spawner',
+        spawns: 'scout, explorer',
+        output: '{"type":"object","required":["summary"]}',
+      },
+      'disk',
+    );
+    expect(def?.spawns).toBe('scout, explorer');
+    expect(def?.output).toEqual({ type: 'object', required: ['summary'] });
+
+    const falseDef = normalizeSubagent({ id: 'b', name: 'b', spawns: 'false' }, 'disk');
+    expect(falseDef?.spawns).toBe(false);
+
+    const objectDef = normalizeSubagent(
+      { id: 'c', name: 'c', output: { type: 'object' } },
+      'user',
+    );
+    expect(objectDef?.output).toEqual({ type: 'object' });
+  });
+
+  it('spawns/output 非法或缺失不写入定义', () => {
+    const def = normalizeSubagent(
+      { id: 'a', name: 'a', spawns: '   ', output: '[1,2]' },
+      'disk',
+    );
+    expect(def).not.toHaveProperty('spawns');
+    expect(def).not.toHaveProperty('output');
+  });
+
   it('model/tools/thinkingLevel 非法或缺省回落空态', () => {
     const def = normalizeSubagent(
       {

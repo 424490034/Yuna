@@ -21,16 +21,30 @@ function getReviewer(): RuntimeSubagentDefinition {
 }
 
 describe('IDE 内置子代理', () => {
-  it('内置 reviewer 默认启用且不含写入/命令工具', () => {
+  it('内置 reviewer 默认启用、只读命令且可派生 scout', () => {
     const reviewer = getReviewer();
     expect(reviewer.enabled).toBe(true);
     expect(reviewer.origin).toBe('builtin');
     expect(reviewer.tools).toContain('grep');
     expect(reviewer.tools).toContain('read');
+    expect(reviewer.tools).toContain('ast_grep');
+    expect(reviewer.tools).toContain('run_command');
     expect(reviewer.tools).not.toContain('edit');
     expect(reviewer.tools).not.toContain('write');
-    expect(reviewer.tools).not.toContain('run_command');
-    expect(reviewer.instructions).toContain('### Verdict');
+    expect(reviewer.spawns).toBe('scout');
+    expect(reviewer.model).toBe('@slow');
+    expect(reviewer.output).toBeTruthy();
+    expect(reviewer.instructions).toContain('overall_correctness');
+  });
+
+  it('内置安全审查与探索代理存在且不派生', () => {
+    const security = IDE_BUILTIN_SUBAGENTS.find((def) => def.name === 'security-reviewer');
+    const scout = IDE_BUILTIN_SUBAGENTS.find((def) => def.name === 'scout');
+    expect(security?.tools).not.toContain('run_command');
+    expect(security?.spawns).toBe(false);
+    expect(scout?.tools).toContain('grep');
+    expect(scout?.spawns).toBe(false);
+    expect(scout?.model).toBe('@smol');
   });
 
   it('同名用户/磁盘定义优先于内置', () => {

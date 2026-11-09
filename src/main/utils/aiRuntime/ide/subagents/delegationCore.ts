@@ -62,7 +62,10 @@ export function buildSubagentSystemPrompt(
     def.description ? `职责：${def.description}` : '',
     `工作指令：\n${def.instructions || '按任务目标自主执行。'}`,
     memoryBlock.trim() ? `【长期记忆】\n${memoryBlock.trim()}` : '',
-    '完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
+    // info 结构化输出：schema 随系统提示注入，模型按 JSON 契约收尾（解析见 subagentOutputCore）
+    def.output
+      ? `【结构化输出要求】完成后只输出一个 JSON 对象，符合以下 JSON Schema：\n${JSON.stringify(def.output)}\n不要输出 JSON 以外的解释文本。`
+      : '完成后输出简洁的结果摘要（结论 + 关键变更/发现列表）。',
   ].filter((s) => s.length > 0);
   return sections.join('\n\n');
 }

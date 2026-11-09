@@ -24,6 +24,10 @@ export interface IdeAuxiliaryRoleModels {
   translate?: string;
   /** 文档格式清洗（转换前/后仅规范格式，不改写正文） */
   formatClean?: string;
+  /** 慢速高质量角色（子代理 @slow：reviewer/security-reviewer） */
+  slow?: string;
+  /** 快速轻量角色（子代理 @smol：scout/探索） */
+  smol?: string;
 }
 
 /** 辅助角色枚举（keyof 收敛，防拼写漂移） */
@@ -40,6 +44,8 @@ const AUXILIARY_ROLES: readonly IdeAuxiliaryRole[] = [
   'vision',
   'translate',
   'formatClean',
+  'slow',
+  'smol',
 ];
 
 /**

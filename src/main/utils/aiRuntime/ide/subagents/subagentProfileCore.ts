@@ -20,6 +20,9 @@ export type {
 /** 子代理记忆作用域 */
 export type AgentMemoryScope = 'none' | 'user' | 'project' | 'local';
 
+/** 子代理结构化输出 schema（JSON Schema 形状；null 表示纯文本输出） */
+export type SubagentOutputSchema = Record<string, unknown>;
+
 /** 运行时子代理定义（设置项与磁盘项统一形状） */
 export type RuntimeSubagentDefinition = {
   id: string;
@@ -35,6 +38,10 @@ export type RuntimeSubagentDefinition = {
   tools: string[];
   /** 思考档位（空串 = 继承主对话档位；合法值 off/low/medium/high/max） */
   thinkingLevel: string;
+  /** 派生允许名单：false 禁止；true/缺省不限制；字符串为逗号分隔允许名单 */
+  spawns?: string | boolean | null;
+  /** 结构化输出 schema（缺省/ null = 纯文本输出） */
+  output?: SubagentOutputSchema | null;
   /** AgentManager 扩展运行时配置（缺省 = 旧定义，无扩展字段） */
   runtime?: RuntimeSubagentRuntimeConfig;
 };
@@ -51,6 +58,53 @@ const THINKING_LEVELS: readonly string[] = ['off', 'low', 'medium', 'high', 'max
 /** 字符串字段宽松归一 */
 function readString(v: unknown): string {
   return typeof v === 'string' ? v.trim() : '';
+}
+
+/**
+ * 归一派生允许名单：boolean 原样；字符串 true/false 转布尔，其余按逗号名单保留；
+ * 缺失/空串返回 undefined（= 未声明，运行时按禁止嵌套派生处理）。
+ */
+function normalizeSpawns(v: unknown): string | boolean | null | undefined {
+  if (typeof v === 'boolean') {
+    return v;
+  }
+  if (typeof v !== 'string') {
+    return undefined;
+  }
+  const text = v.trim();
+  if (!text) {
+    return undefined;
+  }
+  if (text === 'true') {
+    return true;
+  }
+  if (text === 'false') {
+    return false;
+  }
+  return text;
+}
+
+/**
+ * 归一结构化输出 schema：对象直用；JSON 字符串尝试解析；
+ * 非法/数组/空值返回 null（= 纯文本输出）。
+ */
+function normalizeOutput(v: unknown): SubagentOutputSchema | null {
+  const pick = (candidate: unknown): SubagentOutputSchema | null =>
+    candidate && typeof candidate === 'object' && !Array.isArray(candidate)
+      ? (candidate as SubagentOutputSchema)
+      : null;
+  const direct = pick(v);
+  if (direct) {
+    return direct;
+  }
+  if (typeof v === 'string' && v.trim()) {
+    try {
+      return pick(JSON.parse(v));
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 /**
@@ -93,6 +147,8 @@ export function normalizeSubagent(
     return [...seen];
   })();
   const thinkingRaw = readString(rec.thinkingLevel).toLowerCase();
+  const spawns = normalizeSpawns(rec.spawns);
+  const output = normalizeOutput(rec.output);
   return {
     id,
     name,
@@ -105,6 +161,9 @@ export function normalizeSubagent(
     model: typeof rec.model === 'string' ? rec.model.trim() : '',
     tools,
     thinkingLevel: THINKING_LEVELS.includes(thinkingRaw) ? thinkingRaw : '',
+    // info 仅声明时携带（旧定义保持原形状，向后兼容）
+    ...(spawns !== undefined ? { spawns } : {}),
+    ...(output ? { output } : {}),
     // info 仅当携带扩展字段时生成 runtime（旧定义保持原形状，向后兼容）
     ...(hasSubagentRuntimeInput(rec)
       ? { runtime: normalizeSubagentRuntime(rec.runtime, rec) }
