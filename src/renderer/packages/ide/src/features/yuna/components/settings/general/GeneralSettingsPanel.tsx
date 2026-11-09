@@ -89,11 +89,22 @@ export interface GeneralSettingsPanelProps {
  */
 export function GeneralSettingsPanel(props: GeneralSettingsPanelProps) {
 	const { t } = useI18n();
-	const [tab, setTab] = useState<GeneralSettingsTabId>(props.initialTab ?? 'preferences');
+	const initialTab = props.initialTab ?? 'preferences';
+	const [tab, setTab] = useState<GeneralSettingsTabId>(initialTab);
+	// info 已访问 tab 集合：首次访问才挂载，避免打开通用设置即执行全部子面板的挂载副作用
+	const [visited, setVisited] = useState<ReadonlySet<GeneralSettingsTabId>>(() => new Set([initialTab]));
 
-	/** 切换 tab */
+	/** 切换 tab（登记首次访问） */
 	const handleTabChange = useCallback((next: GeneralSettingsTabId) => {
 		setTab(next);
+		setVisited((prev) => {
+			if (prev.has(next)) {
+				return prev;
+			}
+			const nextVisited = new Set(prev);
+			nextVisited.add(next);
+			return nextVisited;
+		});
 	}, []);
 
 	/** Tab 文案定义 */
@@ -108,7 +119,7 @@ export function GeneralSettingsPanel(props: GeneralSettingsPanelProps) {
 		<SettingsTabPanel>
 			<SettingsTabGroup tabs={tabs} active={tab} onChange={handleTabChange} ariaLabel={t('settings.tabsAria')} />
 			<SettingsTabBody hidden={tab !== 'preferences'}>
-				<GeneralPreferencesContent
+				{visited.has('preferences') ? <GeneralPreferencesContent
 					shell={props.shell}
 					locale={props.locale}
 					setLocale={props.setLocale}
@@ -125,28 +136,30 @@ export function GeneralSettingsPanel(props: GeneralSettingsPanelProps) {
 					onChangeRoleModelSettings={props.onChangeRoleModelSettings}
 					modelEntries={props.modelEntries}
 					modelProviders={props.modelProviders}
-				/>
+				/> : null}
 			</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'appearance'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
-					<SettingsAppearancePanel
+					{visited.has('appearance') ? <SettingsAppearancePanel
 						value={props.colorMode}
 						onChange={props.onChangeColorMode}
 						effectiveColorScheme={props.effectiveColorScheme}
 						appearance={props.appearanceSettings}
 						onChangeAppearance={props.onChangeAppearanceSettings}
 						shell={props.shell}
-					/>
+					/> : null}
 				</Suspense>
 			</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'editor'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
-					<EditorSettingsPanel value={props.editorSettings} onChange={props.onChangeEditorSettings} />
+					{visited.has('editor') ? (
+						<EditorSettingsPanel value={props.editorSettings} onChange={props.onChangeEditorSettings} />
+					) : null}
 				</Suspense>
 			</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'autoUpdate'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
-					<SettingsAutoUpdatePanel shell={props.shell} />
+					{visited.has('autoUpdate') ? <SettingsAutoUpdatePanel shell={props.shell} /> : null}
 				</Suspense>
 			</SettingsTabBody>
 		</SettingsTabPanel>

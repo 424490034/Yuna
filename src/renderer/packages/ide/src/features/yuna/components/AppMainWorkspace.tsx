@@ -9722,6 +9722,23 @@ function AppMainWorkspaceInner() {
     return [...ideOwned, ...inherited];
   }, [mcpServers, mcpStatuses, mcpOverrides, ideMcpServers, ideMcpStatuses, liveMcpStatuses]);
 
+  /** 稳定回调：内联函数会击穿 AppShellOverlays 的 memo，导致设置面板随流式渲染反复重绘 */
+  const handleComposerPickImages = useCallback(() => {
+    void onPickComposerImages();
+  }, [onPickComposerImages]);
+  /** 稳定回调：知识库勾选（同步 @ 提及 chip） */
+  const handleToggleKnowledgeBase = useCallback(
+    (id: number) => {
+      const base = composerKnowledgeBases.bases.find((b) => b.id === id);
+      const willSelect = !composerKnowledgeBases.selectedIds.includes(id);
+      composerKnowledgeBases.toggle(id);
+      if (base) {
+        atMention.syncKnowledgeBaseChip(id, base.name, willSelect);
+      }
+    },
+    [atMention, composerKnowledgeBases],
+  );
+
   return (
     <AppProvider shell={shell} workspace={workspace} t={t}>
       <ComposerActionsProvider value={composerActions}>
@@ -9970,7 +9987,7 @@ function AppMainWorkspaceInner() {
             composerMode={composerMode}
             // info 模式行点击经包装回调：新线程阶段解绑 ACP，恢复内置模式选中态
             setComposerModePersist={handleSelectComposerMode}
-            onComposerPickImages={() => void onPickComposerImages()}
+            onComposerPickImages={handleComposerPickImages}
             composerPlusSkills={composerPlusSkills}
             onComposerInsertSkill={insertComposerSkillInvocation}
             handleOpenSettingsRules={handleOpenSettingsRules}
@@ -9980,14 +9997,7 @@ function AppMainWorkspaceInner() {
             handleOpenSettingsTools={handleOpenSettingsTools}
             composerKnowledgeBases={composerKnowledgeBases.bases}
             selectedKnowledgeBaseIds={composerKnowledgeBases.selectedIds}
-            onToggleKnowledgeBase={(id) => {
-              const base = composerKnowledgeBases.bases.find((b) => b.id === id);
-              const willSelect = !composerKnowledgeBases.selectedIds.includes(id);
-              composerKnowledgeBases.toggle(id);
-              if (base) {
-                atMention.syncKnowledgeBaseChip(id, base.name, willSelect);
-              }
-            }}
+            onToggleKnowledgeBase={handleToggleKnowledgeBase}
             // info 编码 CLI ACP 选择器（T20：仅新会话渲染入口，hasConversation 锁定；菜单项引用稳定随依赖重算）
             codeCliItems={codeCliMenuItems}
             onSelectCodeCli={handleSelectCodeCli}

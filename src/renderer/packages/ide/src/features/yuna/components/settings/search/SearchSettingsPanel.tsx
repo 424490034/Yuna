@@ -35,11 +35,22 @@ export interface SearchSettingsPanelProps {
  */
 export function SearchSettingsPanel(props: SearchSettingsPanelProps) {
 	const { t } = useI18n();
-	const [tab, setTab] = useState<SearchSettingsTabId>(props.initialTab ?? 'search');
+	const initialTab = props.initialTab ?? 'search';
+	const [tab, setTab] = useState<SearchSettingsTabId>(initialTab);
+	// info 已访问 tab 集合：首次访问才挂载，避免打开搜索设置即执行全部子面板的挂载副作用
+	const [visited, setVisited] = useState<ReadonlySet<SearchSettingsTabId>>(() => new Set([initialTab]));
 
-	/** 切换 tab */
+	/** 切换 tab（登记首次访问） */
 	const handleTabChange = useCallback((next: SearchSettingsTabId) => {
 		setTab(next);
+		setVisited((prev) => {
+			if (prev.has(next)) {
+				return prev;
+			}
+			const nextVisited = new Set(prev);
+			nextVisited.add(next);
+			return nextVisited;
+		});
 	}, []);
 
 	/** Tab 文案定义 */
@@ -54,22 +65,24 @@ export function SearchSettingsPanel(props: SearchSettingsPanelProps) {
 			<SettingsTabGroup tabs={tabs} active={tab} onChange={handleTabChange} ariaLabel={t('settings.tabsAria')} />
 			<SettingsTabBody hidden={tab !== 'search'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
-					<SettingsSearchPanel />
+					{visited.has('search') ? <SettingsSearchPanel /> : null}
 				</Suspense>
 			</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'browser'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
-					<SettingsBrowserPanel shell={props.shell} />
+					{visited.has('browser') ? <SettingsBrowserPanel shell={props.shell} /> : null}
 				</Suspense>
 			</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'indexing'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
-					<SettingsIndexingPanel
-						shell={props.shell}
-						workspaceOpen={props.workspaceOpen}
-						agentCustomization={props.agentCustomization}
-						onChangeAgentCustomization={props.onChangeAgentCustomization}
-					/>
+					{visited.has('indexing') ? (
+						<SettingsIndexingPanel
+							shell={props.shell}
+							workspaceOpen={props.workspaceOpen}
+							agentCustomization={props.agentCustomization}
+							onChangeAgentCustomization={props.onChangeAgentCustomization}
+						/>
+					) : null}
 				</Suspense>
 			</SettingsTabBody>
 		</SettingsTabPanel>

@@ -117,13 +117,14 @@ export function useLocalModels(
       ...(shell ? [] : [{ kind: 'tts' as const, modelId: DEFAULT_LOCAL_TTS_MODEL }]),
     ];
     const loadAll = async (): Promise<void> => {
-      for (const query of queries) {
-        try {
-          await refreshRef.current(query);
-        } catch {
-          // info 初始化失败等待后续操作重新获取
-        }
-      }
+      // info 并行查询四个模型状态：串行会显著拉长首次打开面板的等待
+      await Promise.all(
+        queries.map((query) =>
+          refreshRef.current(query).catch(() => {
+            // info 初始化失败等待后续操作重新获取
+          }),
+        ),
+      );
     };
     void loadAll();
   }, [shell]);
