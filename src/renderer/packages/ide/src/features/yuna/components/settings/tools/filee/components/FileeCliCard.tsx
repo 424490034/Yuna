@@ -1,7 +1,7 @@
 // info 转换内核（CLI 运行时）卡片
 // info 展示安装状态、下载进度、运行时/引擎/配置目录与下载/取消/移除操作
 
-import { Button, Progress } from 'antd'
+import { Button, Progress, Spin } from 'antd'
 import {
   CloseCircleOutlined,
   DeleteOutlined,
@@ -74,7 +74,11 @@ export function FileeCliCard(props: FileeCliCardProps) {
       </div>
       <p className="ref-filee-card-desc">{t('settings.filee.cli.desc')}</p>
 
-      {loading ? <p className="ref-filee-hint">{t('settings.filee.cli.loading')}</p> : null}
+      {loading ? (
+        <p className="ref-filee-hint">
+          <Spin size="small" /> {t('settings.filee.cli.loading')}
+        </p>
+      ) : null}
 
       {downloading ? (
         <div className="ref-filee-progress">

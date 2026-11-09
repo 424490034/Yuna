@@ -1,6 +1,7 @@
 // info 转换内核设置面板
 // info 仅做组装：读取各 Hook 状态并渲染六个区块
 
+import { useEffect, useRef } from 'react'
 import { useI18n } from '../../../../i18n'
 import { FileeCliCard } from './components/FileeCliCard'
 import { FileeEngineList } from './components/FileeEngineList'
@@ -13,6 +14,7 @@ import { useFileeCli } from './hooks/useFileeCli'
 import { useFileeEngines } from './hooks/useFileeEngines'
 import { useFileeTasks } from './hooks/useFileeTasks'
 import { useFileeMcpEnable } from './hooks/useFileeMcpEnable'
+import { useFileeFormats } from './hooks/useFileeFormats'
 import { useFileePanelActions } from './hooks/useFileePanelActions'
 
 // info 面板属性
@@ -30,6 +32,13 @@ export function FileeSettingsPanel(props: FileeSettingsPanelProps) {
   const enginesController = useFileeEngines(active)
   const tasksController = useFileeTasks(active)
   const mcpController = useFileeMcpEnable(active)
+  // info 格式清单提升到面板级：转换/监听两个表单共用一次请求，避免重复拉取
+  const formatsController = useFileeFormats()
+  const loadFormatsRef = useRef(formatsController.load)
+  loadFormatsRef.current = formatsController.load
+  useEffect(() => {
+    void loadFormatsRef.current().catch(() => undefined)
+  }, [])
   const actions = useFileePanelActions({
     t,
     cliReady: cliController.snapshot?.status === 'ready',
@@ -46,7 +55,7 @@ export function FileeSettingsPanel(props: FileeSettingsPanelProps) {
 
       <FileeCliCard
         snapshot={cliController.snapshot}
-        loading={cliController.loading}
+        loading={cliController.loading || settingsController.loading}
         pending={cliController.pending}
         settings={settingsController.settings}
         settingsSaving={settingsController.saving || actions.dirPending}
@@ -71,6 +80,7 @@ export function FileeSettingsPanel(props: FileeSettingsPanelProps) {
       <FileeConvertForm
         cliReady={cliController.snapshot?.status === 'ready'}
         submitting={actions.submittingConvert}
+        formats={formatsController}
         t={t}
         onSubmit={actions.submitConvert}
       />
@@ -78,6 +88,7 @@ export function FileeSettingsPanel(props: FileeSettingsPanelProps) {
       <FileeWatchForm
         cliReady={cliController.snapshot?.status === 'ready'}
         submitting={actions.submittingWatch}
+        formats={formatsController}
         t={t}
         onSubmit={actions.submitWatch}
       />
@@ -95,6 +106,7 @@ export function FileeSettingsPanel(props: FileeSettingsPanelProps) {
       <FileeMcpCard
         enabled={mcpController.enabled}
         toolCount={mcpController.toolCount}
+        loading={mcpController.loading}
         toggling={mcpController.toggling}
         t={t}
         onToggle={(next) => void actions.toggleMcp(next)}

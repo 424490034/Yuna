@@ -1,7 +1,7 @@
 // info 文件转换表单
 // info 支持格式转换与预设操作两种模式，选择源文件/目标/输出目录/质量并提交
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Button, InputNumber, Segmented, Select } from 'antd'
 import { FileAddOutlined, FolderOpenOutlined } from '@ant-design/icons'
 import type { TFunction } from '../../../../../i18n/types'
@@ -11,7 +11,7 @@ import {
   presetAcceptsSource,
   supportsQuality,
 } from '../fileeFormat'
-import { useFileeFormats } from '../hooks/useFileeFormats'
+import type { FileeFormatsController } from '../hooks/useFileeFormats'
 import { useFileePick } from '../hooks/useFileePick'
 import type { FileeConvertBody } from '../filee.types'
 
@@ -24,6 +24,8 @@ interface FileeConvertFormProps {
   cliReady: boolean
   /** 是否提交中 */
   submitting: boolean
+  /** 面板级共享格式控制器 */
+  formats: FileeFormatsController
   /** 翻译函数 */
   t: TFunction
   /** 提交转换（返回是否成功） */
@@ -32,23 +34,14 @@ interface FileeConvertFormProps {
 
 // info 文件转换表单
 export function FileeConvertForm(props: FileeConvertFormProps) {
-  const { cliReady, submitting, t, onSubmit } = props
+  const { cliReady, submitting, formats, t, onSubmit } = props
   const [mode, setMode] = useState<ConvertMode>('format')
   const [sources, setSources] = useState<string[]>([])
   const [target, setTarget] = useState<string>('')
   const [presetId, setPresetId] = useState<string>('')
   const [outputDir, setOutputDir] = useState<string>('')
   const [quality, setQuality] = useState<number | null>(null)
-  const formatsController = useFileeFormats()
   const { pickFiles, pickDirectory, picking } = useFileePick()
-  // info 最新格式加载函数引用，供挂载 effect 持有
-  const loadFormatsRef = useRef(formatsController.load)
-  loadFormatsRef.current = formatsController.load
-
-  // info 挂载时加载全量格式清单
-  useEffect(() => {
-    void loadFormatsRef.current().catch(() => undefined)
-  }, [])
 
   // info 当前预设定义
   const preset = useMemo(
@@ -57,8 +50,8 @@ export function FileeConvertForm(props: FileeConvertFormProps) {
   )
   // info 目标格式分组选项
   const targetOptions = useMemo(
-    () => buildTargetOptions(formatsController.writableFormats, formatsController.targets),
-    [formatsController.writableFormats, formatsController.targets],
+    () => buildTargetOptions(formats.writableFormats, formats.targets),
+    [formats.writableFormats, formats.targets],
   )
   // info 预设选项
   const presetOptions = useMemo(
@@ -82,8 +75,8 @@ export function FileeConvertForm(props: FileeConvertFormProps) {
     if (picked.length === 0) return
     const next = mode === 'preset' && !preset?.multiple ? picked.slice(0, 1) : picked
     setSources(next)
-    void formatsController.load(next).catch(() => undefined)
-  }, [formatsController, mode, pickFiles, preset, sourceFilters, t])
+    void formats.load(next).catch(() => undefined)
+  }, [formats, mode, pickFiles, preset, sourceFilters, t])
 
   // info 选择输出目录
   const handlePickOutputDir = useCallback(async (): Promise<void> => {
@@ -190,12 +183,12 @@ export function FileeConvertForm(props: FileeConvertFormProps) {
             optionFilterProp="label"
             placeholder={t('settings.filee.convert.targetPlaceholder')}
             value={target || undefined}
-            disabled={!cliReady || formatsController.loading}
-            loading={formatsController.loading}
+            disabled={!cliReady || formats.loading}
+            loading={formats.loading}
             options={targetOptions}
             onChange={(value) => setTarget(value)}
           />
-          {formatsController.loading ? (
+          {formats.loading ? (
             <span className="ref-filee-hint">{t('settings.filee.convert.loadingFormats')}</span>
           ) : null}
         </div>

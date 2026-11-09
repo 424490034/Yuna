@@ -1,12 +1,12 @@
 // info 文件夹监听表单
 // info 选择监听文件夹与目标格式，可选转换后移走原文件并启动监听
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Button, Select, Switch } from 'antd'
 import { FolderOpenOutlined, PlayCircleOutlined } from '@ant-design/icons'
 import type { TFunction } from '../../../../../i18n/types'
 import { buildTargetOptions } from '../fileeFormat'
-import { useFileeFormats } from '../hooks/useFileeFormats'
+import type { FileeFormatsController } from '../hooks/useFileeFormats'
 import { useFileePick } from '../hooks/useFileePick'
 import type { FileeWatchBody } from '../filee.types'
 
@@ -16,6 +16,8 @@ interface FileeWatchFormProps {
   cliReady: boolean
   /** 是否提交中 */
   submitting: boolean
+  /** 面板级共享格式控制器 */
+  formats: FileeFormatsController
   /** 翻译函数 */
   t: TFunction
   /** 提交监听 */
@@ -24,26 +26,16 @@ interface FileeWatchFormProps {
 
 // info 文件夹监听表单
 export function FileeWatchForm(props: FileeWatchFormProps) {
-  const { cliReady, submitting, t, onSubmit } = props
+  const { cliReady, submitting, formats, t, onSubmit } = props
   const [folder, setFolder] = useState('')
   const [target, setTarget] = useState('')
   const [moveOriginals, setMoveOriginals] = useState(false)
-  const formatsController = useFileeFormats()
   const { pickDirectory, picking } = useFileePick()
-
-  // info 最新格式加载函数引用，供挂载 effect 持有
-  const loadFormatsRef = useRef(formatsController.load)
-  loadFormatsRef.current = formatsController.load
-
-  // info 挂载时加载格式清单
-  useEffect(() => {
-    void loadFormatsRef.current().catch(() => undefined)
-  }, [])
 
   // info 目标格式分组选项
   const targetOptions = useMemo(
-    () => buildTargetOptions(formatsController.writableFormats, []),
-    [formatsController.writableFormats],
+    () => buildTargetOptions(formats.writableFormats, []),
+    [formats.writableFormats],
   )
 
   // info 选择监听文件夹
@@ -88,8 +80,8 @@ export function FileeWatchForm(props: FileeWatchFormProps) {
           optionFilterProp="label"
           placeholder={t('settings.filee.convert.targetPlaceholder')}
           value={target || undefined}
-          disabled={!cliReady || formatsController.loading}
-          loading={formatsController.loading}
+          disabled={!cliReady || formats.loading}
+          loading={formats.loading}
           options={targetOptions}
           onChange={(value) => setTarget(value)}
         />

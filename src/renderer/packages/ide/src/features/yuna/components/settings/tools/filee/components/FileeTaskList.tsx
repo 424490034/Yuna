@@ -2,7 +2,7 @@
 // info 卡片容器：标题、刷新按钮与逐任务行
 
 import { useCallback, useState } from 'react'
-import { Button } from 'antd'
+import { Button, Spin } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import type { TFunction } from '../../../../../i18n/types'
 import { FileeTaskRow } from './FileeTaskRow'
@@ -51,7 +51,9 @@ export function FileeTaskList(props: FileeTaskListProps) {
       </div>
 
       {tasks.length === 0 ? (
-        <p className="ref-filee-hint">{loading ? t('settings.filee.tasks.loading') : t('settings.filee.tasks.empty')}</p>
+        <p className="ref-filee-hint">
+          {loading ? <Spin size="small" /> : null} {loading ? t('settings.filee.tasks.loading') : t('settings.filee.tasks.empty')}
+        </p>
       ) : (
         <div className="ref-filee-task-list">
           {tasks.map((task) => (

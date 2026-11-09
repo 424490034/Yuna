@@ -1,6 +1,7 @@
 // info 转换引擎列表
 // info 卡片容器：标题、说明、磁盘提示与逐引擎行
 
+import { Spin } from 'antd'
 import type { TFunction } from '../../../../../i18n/types'
 import { FileeEngineRow } from './FileeEngineRow'
 import { engineLabel } from '../fileeFormat'
@@ -33,7 +34,10 @@ export function FileeEngineList(props: FileeEngineListProps) {
   return (
     <div className="ref-settings-agent-card ref-filee-card" data-filee-block="engines">
       <div className="ref-filee-card-head">
-        <div className="ref-filee-card-title">{t('settings.filee.engines.title')}</div>
+        <div className="ref-filee-card-title">
+          {t('settings.filee.engines.title')}
+          {engines.length > 0 ? <span className="ref-filee-tag ref-filee-count-tag">{engines.length}</span> : null}
+        </div>
       </div>
       <p className="ref-filee-card-desc">{t('settings.filee.engines.desc')}</p>
       <p className="ref-filee-hint">{t('settings.filee.engines.diskHint')}</p>
@@ -41,7 +45,9 @@ export function FileeEngineList(props: FileeEngineListProps) {
       {snapshot?.error ? <p className="ref-filee-error">{snapshot.error}</p> : null}
 
       {loading && engines.length === 0 ? (
-        <p className="ref-filee-hint">{t('settings.filee.engines.loading')}</p>
+        <p className="ref-filee-hint">
+          <Spin size="small" /> {t('settings.filee.engines.loading')}
+        </p>
       ) : engines.length === 0 ? (
         <p className="ref-filee-hint">{t('settings.filee.engines.empty')}</p>
       ) : (

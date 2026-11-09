@@ -13,6 +13,8 @@ export interface FileeMcpController {
   enabled: boolean
   /** 已挂载工具数 */
   toolCount?: number
+  /** 首次列表加载中 */
+  loading: boolean
   /** 是否切换中 */
   toggling: boolean
   /** 切换启用状态 */
@@ -62,5 +64,5 @@ export function useFileeMcpEnable(active: boolean): FileeMcpController {
     [setEnabled],
   )
 
-  return { enabled, toolCount, toggling, toggle }
+  return { enabled, toolCount, loading: listRes.loading, toggling, toggle }
 }

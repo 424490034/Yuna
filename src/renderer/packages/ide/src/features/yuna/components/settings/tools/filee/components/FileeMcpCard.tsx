@@ -10,6 +10,8 @@ interface FileeMcpCardProps {
   enabled: boolean
   /** 已挂载工具数 */
   toolCount?: number
+  /** 首次列表加载中 */
+  loading: boolean
   /** 是否切换中 */
   toggling: boolean
   /** 翻译函数 */
@@ -20,14 +22,14 @@ interface FileeMcpCardProps {
 
 // info Agent 工具开关卡片
 export function FileeMcpCard(props: FileeMcpCardProps) {
-  const { enabled, toolCount, toggling, t } = props
+  const { enabled, toolCount, loading, toggling, t } = props
   const statusClass = enabled ? 'ref-mcp-status ref-mcp-status--connected' : 'ref-mcp-status ref-mcp-status--not-started'
 
   return (
     <div className="ref-settings-agent-card ref-filee-card" data-filee-block="mcp">
       <div className="ref-filee-card-head">
         <div className="ref-filee-card-title">{t('settings.filee.mcp.title')}</div>
-        <Switch size="small" checked={enabled} loading={toggling} onChange={props.onToggle} />
+        <Switch size="small" checked={enabled} loading={toggling || loading} onChange={props.onToggle} />
       </div>
       <p className="ref-filee-card-desc">{t('settings.filee.mcp.desc')}</p>
       <div className="ref-filee-meta-row">
