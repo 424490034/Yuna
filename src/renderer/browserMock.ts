@@ -196,6 +196,9 @@ export function injectBrowserMock(): void {
         warn('pet.onEvent');
         return () => {};
       },
+      syncWorkState: () => {
+        warn('pet.syncWorkState');
+      },
       moveWindow: (_delta: { dx: number; dy: number }) => {
         warn('pet.moveWindow');
       },

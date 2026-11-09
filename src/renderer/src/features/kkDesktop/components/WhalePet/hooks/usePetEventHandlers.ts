@@ -140,6 +140,10 @@ export const usePetEventHandlers = ({
   /** ide 开工事件（播报任务标题） */
   const handleWorkStart = useCallback(
     (title: string) => {
+      // info 已在工作态时忽略重复 work-start（握手补发与 ready-to-show 兜底可能各推一次，避免重启工作轮播）
+      if (animation.isWorkingRef.current === true) {
+        return;
+      }
       animation.isWorkingRef.current = true;
       animation.phaseRef.current = 'work-start';
       workOutput.stop();

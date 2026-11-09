@@ -175,6 +175,26 @@ it('canplay 5s 未就绪触发兜底淡入', () => {
   expect(onEnded).not.toHaveBeenCalled();
 });
 
+it('已就绪但仍暂停时重试 play 并在停滞阈值后兜底续播', () => {
+  const onEnded = jest.fn();
+  const { controller } = renderStage();
+  const incoming = getVideoB();
+  // info 模拟起播被拒：首帧已就绪（readyState=4）但 paused 恒为 true
+  Object.defineProperty(incoming, 'readyState', { configurable: true, get: () => 4 });
+  Object.defineProperty(incoming, 'paused', { configurable: true, get: () => true });
+  Object.defineProperty(incoming, 'currentTime', { configurable: true, get: () => 0 });
+  act(() => {
+    controller.play('idle', { onEnded });
+  });
+  act(() => {
+    jest.advanceTimersByTime(3500);
+  });
+  // info 初始 play + 看门狗周期重试至少各一次
+  expect(playStub.mock.calls.length).toBeGreaterThanOrEqual(2);
+  // info 重试仍失败后转交 onended 续播，避免无限卡住
+  expect(onEnded).toHaveBeenCalledTimes(1);
+});
+
 it('stop 后看门狗不再触发 onEnded', () => {
   const onEnded = jest.fn();
   const { controller } = renderStage();

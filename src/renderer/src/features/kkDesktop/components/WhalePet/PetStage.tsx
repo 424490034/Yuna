@@ -51,6 +51,8 @@ const STALL_TIMEOUT_MS = 3000;
 const CANPLAY_TIMEOUT_MS = 5000;
 /** 看门狗轮询间隔（ms） */
 const WATCHDOG_TICK_MS = 500;
+/** 起播失败后的重试间隔（ms） */
+const PLAY_RETRY_INTERVAL_MS = 1000;
 
 /** 缓冲状态（按宿主元素持有，兼容 StrictMode 双挂载） */
 type BufferState = {
@@ -127,7 +129,10 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         const videoB = document.createElement('video');
         for (const video of [videoA, videoB]) {
           video.muted = true;
+          // info 显式开启自动播放：窗口隐藏启动时 play() 可能被拒绝，配合 canplay 重播保证首帧后继续动
+          video.autoplay = true;
           video.playsInline = true;
+          video.setAttribute('playsinline', '');
           video.preload = 'auto';
           shadow.appendChild(video);
         }
@@ -186,6 +191,8 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
           incoming.style.opacity = '1';
           outgoing.style.opacity = '0';
           outgoing.onended = null;
+          // info 首帧就绪后再发起播放：窗口隐藏启动时早于就绪的 play() 会被丢弃
+          void incoming.play().catch(() => undefined);
           window.setTimeout(() => {
             outgoing.pause();
           }, 400);
@@ -198,23 +205,44 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
             reveal();
           }
         }, CANPLAY_TIMEOUT_MS);
-        // info 停滞看门狗：每 500ms 对比 currentTime，连续无进度且在播即视为卡死
+        // info 停滞看门狗：每 500ms 对比 currentTime，连续无进度且在播即视为卡死；
+        // info 已就绪但仍 paused（起播被拒）时按间隔重试 play()，避免必须点击一次才动
         let lastTime = incoming.currentTime;
         let stalledMs = 0;
+        let pausedMs = 0;
+        let lastPlayRetryAt = 0;
         state.watchdog = setInterval(() => {
           const now = incoming.currentTime;
-          if (now > lastTime) {
-            // info 进度前进则复位停滞计数
-            lastTime = now;
-            stalledMs = 0;
-            return;
-          }
           if (incoming.ended) {
             // info 正常结束走原生 onended 链路，看门狗退出
             clearBufferWatchdogs(state);
             return;
           }
+          if (now > lastTime) {
+            // info 进度前进则复位停滞/起播计数
+            lastTime = now;
+            stalledMs = 0;
+            pausedMs = 0;
+            return;
+          }
           if (incoming.paused) {
+            // info 首帧未就绪：交给 canplay 兜底，不重试也不判死
+            if (incoming.readyState < 2) {
+              return;
+            }
+            const stamp = Date.now();
+            if (stamp - lastPlayRetryAt >= PLAY_RETRY_INTERVAL_MS) {
+              lastPlayRetryAt = stamp;
+              void incoming.play().catch(() => undefined);
+            }
+            pausedMs += WATCHDOG_TICK_MS;
+            if (pausedMs >= STALL_TIMEOUT_MS) {
+              // info 起播长期失败：转交 onended 让上层续播下一段动画
+              clearBufferWatchdogs(state);
+              const handleEnded = incoming.onended;
+              incoming.onended = null;
+              handleEnded?.call(incoming, new Event('ended'));
+            }
             return;
           }
           stalledMs += WATCHDOG_TICK_MS;
@@ -226,9 +254,8 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
             handleEnded?.call(incoming, new Event('ended'));
           }
         }, WATCHDOG_TICK_MS);
-        void incoming.play().catch(() => {
-          options?.onEnded?.();
-        });
+        // info 起播失败不立即判死：交给看门狗在就绪后重试，避免隐藏窗口启动即卡首帧
+        void incoming.play().catch(() => undefined);
         state.active = next;
       },
       stop: () => {

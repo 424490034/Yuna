@@ -174,6 +174,12 @@ function registerPetWindowIpc(): void {
     pushPetSettingsSnapshot();
   });
 
+  // 桌宠工作态补拉（渲染层工作事件订阅就绪后请求；消除启动晚于 IDE 任务时漏收 work-start）
+  ipcMain.removeAllListeners(IpcMainKey.PetWorkStateSync);
+  ipcMain.on(IpcMainKey.PetWorkStateSync, () => {
+    pushCurrentWorkState();
+  });
+
   // 窗口尺寸同步：宠物尺寸变化 / 看板或任务面板切换（同状态重复请求直接跳过，防渲染层 effect 抖动引发振荡）
   ipcMain.handle(
     IpcMainKey.PetSetWindowSize,
@@ -326,6 +332,8 @@ function createKKDesktopWin(): BrowserWindow {
       contextIsolation: true,
       sandbox: false,
       webviewTag: false,
+      // info 桌宠窗口长期置顶且可能被遮挡：禁用后台节流，避免视频动画在失焦/遮挡时暂停
+      backgroundThrottling: false,
       preload: PreloadPath,
     },
   });

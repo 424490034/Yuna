@@ -18,6 +18,8 @@ export enum IpcMainKey {
   PetHitArea = 'pet:hit-area',
   // info 桌宠设置补拉（渲染层订阅就绪后请求主进程补推快照，消除 ready-to-show 竞态丢推）
   PetSettingsSync = 'pet:settings-sync',
+  // info 桌宠工作态补发（渲染层工作事件订阅就绪后请求主进程补推进行中任务，消除启动竞态）
+  PetWorkStateSync = 'pet:work-state-sync',
   // info 后端服务就绪信号（主进程 -> 渲染进程推送）
   BackendReady = 'backend:ready',
   // info 查询后端服务是否就绪（渲染进程 invoke -> 主进程应答）

@@ -87,15 +87,6 @@ export const PetTile: React.FC<PetTileProps> = ({ pet }) => {
     [pet],
   );
 
-  /* 前台显示按钮点击 */
-  const onShow = useCallback(
-    (event: React.MouseEvent<HTMLElement>) => {
-      event.stopPropagation();
-      void pet.onShow();
-    },
-    [pet],
-  );
-
   return (
     <TileShell>
       <TitleWrap>
@@ -120,20 +111,6 @@ export const PetTile: React.FC<PetTileProps> = ({ pet }) => {
             color={pet.enabled ? 'white' : 'var(--theme-text-primary)'}
           />
         </div>
-        {pet.enabled && (
-          <div
-            onClick={onShow}
-            className={`p-2 rounded-full transition-colors cursor-pointer bg-white/10 hover:bg-white/20${pet.loading ? ' pointer-events-none opacity-50' : ''}`}
-            title="前台显示"
-            aria-label="前台显示"
-          >
-            <IconPack
-              Comp={MonitorOne}
-              size={16}
-              color="var(--theme-text-primary)"
-            />
-          </div>
-        )}
       </ActionRow>
     </TileShell>
   );
