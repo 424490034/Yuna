@@ -1,6 +1,7 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, useEffect } from 'react';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { buildFileEditPreviewDiff, type FileEditSegment } from '../../utils/agentChatSegments';
+import { classifyUnifiedDiffLines } from '../../utils/unifiedDiffLines';
 import { useI18n } from '../../i18n';
 import { sliceAgentEditPreviewLines } from '../../utils/pretextLayout';
 import { useTypewriter } from '../../hooks/useTypewriter';
@@ -33,6 +34,22 @@ const STREAMING_PREVIEW_MAX_LINES = 22;
 
 function buildPreviewLines(edit: FileEditSegment): PreviewLine[] {
 	const lines: PreviewLine[] = [];
+	// info 真实 diff 优先：edit 回执携带 unified diff 时按配额感知分类渲染（hunk 内 ---/+++ 内容行不误判）
+	if (edit.diff?.trim()) {
+		const diffLines = edit.diff.split('\n');
+		const kinds = classifyUnifiedDiffLines(diffLines);
+		diffLines.forEach((line, idx) => {
+			const kind = kinds[idx];
+			if (kind === 'add') {
+				lines.push({ kind: 'add', text: line.slice(1) });
+			} else if (kind === 'del') {
+				lines.push({ kind: 'del', text: line.slice(1) });
+			}
+		});
+		if (lines.length > 0) {
+			return lines;
+		}
+	}
 	if (edit.oldStr) {
 		for (const line of edit.oldStr.split('\n')) {
 			lines.push({ kind: 'del', text: line });
@@ -138,7 +155,8 @@ export const AgentEditCard = memo(function AgentEditCard({ edit, isReverted = fa
 	const showStreamingEmptyHint = edit.isStreaming && visibleLines.length === 0 && rawPreviewLines.length === 0;
 	const canOpenFile = displayPath.length > 0 && !isReverted;
 	const expandRemainingLines = Math.max(0, previewLines.length - collapsedHead.length);
-	const previewDiff = useMemo(() => buildFileEditPreviewDiff(edit), [edit]);
+	// info 真实 diff 优先（edit 回执携带）；缺失时按 old/new 片段合成预览 diff
+	const previewDiff = useMemo(() => edit.diff?.trim() || buildFileEditPreviewDiff(edit), [edit]);
 
 	return (
 		<div className={`ref-edit-card ${edit.isStreaming ? 'ref-edit-card--streaming' : ''} ${isReverted ? 'ref-edit-card--reverted' : ''}`}>

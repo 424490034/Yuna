@@ -252,6 +252,54 @@ function ideToolResultToText(result: unknown): string {
     .join('\n');
 }
 
+/** edit 结果附真实 unified diff 的围栏语言（渲染层按此标记提取 diff 展示修改卡） */
+const EDIT_RESULT_DIFF_FENCE_LANG = 'yuna-edit-diff';
+
+/** edit 附 diff 的单文件长度上限（超大 diff 截断，防上下文膨胀；渲染预览无需完整原文） */
+const EDIT_RESULT_DIFF_MAX_CHARS = 16_000;
+
+/**
+ * 从 edit 工具 worker 结果提取真实 unified diff（details.diff，单文件时聚合值）。
+ * worker 的 EditToolDetails 含 diff/perFileResults[].diff；缺失或非字符串返回 null。
+ */
+function extractEditResultDiffFromOutput(result: unknown): string | null {
+  const shaped = result as
+    | {
+        details?: {
+          diff?: unknown;
+          perFileResults?: Array<{ diff?: unknown }>;
+        };
+      }
+    | null;
+  const details = shaped?.details;
+  if (typeof details?.diff === 'string' && details.diff.trim()) {
+    return details.diff;
+  }
+  const perFile = details?.perFileResults ?? [];
+  const joined = perFile
+    .map((file) => (typeof file.diff === 'string' ? file.diff : ''))
+    .filter((diff) => diff.trim())
+    .join('\n');
+  return joined.trim() ? joined : null;
+}
+
+/**
+ * edit 成功回执附加真实 diff 围栏（```yuna-edit-diff）：
+ * 模型可读的正文保持原样，diff 仅附在尾部供渲染层提取展示修改卡；
+ * 超长 diff 截断（尾部标注截断）；无 diff（异常/聚合为空）时返回原文本。
+ */
+function appendEditResultDiff(text: string, result: unknown): string {
+  const rawDiff = extractEditResultDiffFromOutput(result);
+  if (!rawDiff) {
+    return text;
+  }
+  const diff =
+    rawDiff.length > EDIT_RESULT_DIFF_MAX_CHARS
+      ? `${rawDiff.slice(0, EDIT_RESULT_DIFF_MAX_CHARS)}\n... (diff truncated)`
+      : rawDiff;
+  return `${text}\n\`\`\`${EDIT_RESULT_DIFF_FENCE_LANG}\n${diff}\n\`\`\``;
+}
+
 /** 图片文件入参剥查询串（`a.png?q=x` → `a.png`；read 图片目标统一按真实路径判定） */
 function stripImagePathQuery(value: string): string {
   const cut = value.search(/[?#]/);
@@ -929,6 +977,10 @@ function buildIdeNativeTool(
       // info 错误标志在代理层被转成纯文本：补 error: 前缀，供失败判定与 supersede 保护识别
       if (resultShaped?.isError && !/^\s*error[:：]/i.test(text)) {
         text = `error: ${text}`;
+      }
+      // info edit 成功：回执尾部附真实 unified diff 围栏（渲染层提取展示修改卡；模型正文不受影响）
+      if (!resultShaped?.isError && proxyTool.name === 'edit') {
+        text = appendEditResultDiff(text, result);
       }
       // info 原生检索截断说明：grep 总量上限与 glob 结果数上限在原生文本中可能无提示
       if (!resultShaped?.isError && proxyTool.name === 'grep') {

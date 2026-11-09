@@ -44,6 +44,23 @@ function contentBlockFromStructured(block: AgentToolResultContentBlock): AiSdkCo
   return { type: 'text', text: `[工具引用: ${block.tool_name}]` };
 }
 
+/** edit 回执尾部真实 diff 围栏标记（渲染展示用；回放发 LLM 前剥离防上下文膨胀） */
+const EDIT_RESULT_DIFF_FENCE_LANG = 'yuna-edit-diff';
+
+/**
+ * 剥离 edit 回执尾部附加的真实 diff 围栏（```yuna-edit-diff ... ```）。
+ * 围栏仅供渲染层展示修改卡，模型上下文无收益（与模型刚提交的 input 高度冗余），
+ * 回放发 LLM 前剥除；无围栏或剥离后为空时按原文处理。
+ */
+function stripEditResultDiffFence(text: string): string {
+  const openMarker = `\n\`\`\`${EDIT_RESULT_DIFF_FENCE_LANG}\n`;
+  const openIdx = text.indexOf(openMarker);
+  if (openIdx < 0) {
+    return text;
+  }
+  return text.slice(0, openIdx).trimEnd();
+}
+
 /** 工具块 → 标准ToolResultOutput（中断/失败合成 error-text；结构化多模态走 content；其余回放文本值） */
 function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
   if (part.result === '') {
@@ -60,7 +77,8 @@ function toolResultOutput(part: AgentAssistantToolPart): ToolResultOutput {
       value: part.resultStructured.map(contentBlockFromStructured),
     };
   }
-  return { type: 'text', value: part.result };
+  // info edit 回执剥离展示用 diff 围栏（渲染层从落库全文提取，LLM 回放不携带）
+  return { type: 'text', value: stripEditResultDiffFence(part.result) };
 }
 
 /** 结构化（或纯文本）助手内容 → ModelMessage 数组 */export function buildAssistantModelMessages(

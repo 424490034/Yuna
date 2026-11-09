@@ -208,6 +208,47 @@ describe('ideNativeTools', () => {
     expect(mock.calls[0].params).toEqual({ input: '[f.txt#A1B2]\nPUT 1.=1:\n+新内容' });
   });
 
+  it('edit 成功回执附真实 unified diff 围栏（渲染层展示修改卡数据源）', async () => {
+    const realDiff = 'diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -1 +1 @@\n-old\n+new';
+    const mock = createMockClient({
+      content: [{ type: 'text', text: 'Updated f.txt (1 line, 3 chars)' }],
+      details: { diff: realDiff },
+    });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = String(
+      await entries.edit.execute({ input: '[f.txt#A1B2]\nPUT 1.=1:\n+new' }),
+    );
+    expect(output).toContain('Updated f.txt');
+    expect(output).toContain('```yuna-edit-diff');
+    expect(output).toContain(realDiff);
+  });
+
+  it('edit 回执无 details.diff 时原样返回（不附空围栏）', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'Updated f.txt' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = String(
+      await entries.edit.execute({ input: '[f.txt#A1B2]\nPUT 1.=1:\n+new' }),
+    );
+    expect(output).toBe('Updated f.txt');
+  });
+
+  it('edit 失败回执不附 diff 围栏', async () => {
+    const mock = createMockClient({
+      isError: true,
+      content: [{ type: 'text', text: 'error: stale tag' }],
+      details: { diff: 'diff --git a/f.txt b/f.txt\n+x' },
+    });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = String(
+      await entries.edit.execute({ input: '[f.txt#STALE]\nPUT 1.=1:\n+new' }),
+    );
+    expect(output).toContain('error: stale tag');
+    expect(output).not.toContain('yuna-edit-diff');
+  });
+
   it('构建时经 describe 刷新 edit 分档描述（IDE 原生机制）', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] }) as unknown as IdeToolWorkerClient & {
       describe: jest.Mock;
