@@ -22606,19 +22606,15 @@ button.ref-scm-section-head--toggle:hover {
   max-width: 720px;
 }
 
-/* 内置浏览器设置：各区块纵向留白（沿用 ref-browser-* 控件，仅补外层节奏） */
+/* 内置浏览器设置：卡片纵向堆叠节奏（与搜索/智能体设置卡片一致） */
 .ref-settings-panel--browser {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 16px;
 }
 
-.ref-settings-panel--browser > .ref-settings-lead {
+.ref-settings-panel--browser > .ref-settings-agent-card {
   margin-bottom: 0;
-}
-
-.ref-settings-panel--browser .ref-browser-settings-field {
-  gap: 10px;
 }
 
 .ref-settings-panel--browser .ref-settings-browser-autosave-status {
@@ -34318,6 +34314,11 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+
+/* 三档分段（如浏览器代理模式）：沿用两档分段的卡片视觉，仅调整列数 */
+.ref-settings-segmented--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .ref-settings-segment {

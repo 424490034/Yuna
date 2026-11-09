@@ -1,5 +1,5 @@
 import { readLocal, writeLocal } from '../../utils/localStore';
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import type { SettingsNavId, SettingsPageProps } from '../../types/settingsNav';
 import { ALL_SETTINGS_NAV_IDS, resolveSettingsNavRequest } from '../../types/settingsNav';
 import { useI18n } from '../../i18n';
@@ -11,6 +11,7 @@ import { ToolsSettingsPanel } from './tools/ToolsSettingsPanel';
 import { PetSettingsPanel } from './pet/PetSettingsPanel';
 import { PersonaSettingsPanel } from './persona/PersonaSettingsPanel';
 import { SettingsPanelSkeleton } from './SettingsPanelSkeleton';
+import { useSettingsOverlayEscape } from './settingsOverlayStack';
 
 // info 兼容导出：历史调用方从本文件导入 SettingsNavId / ALL_SETTINGS_NAV_IDS / SettingsPageProps
 export type { SettingsNavId, SettingsNavRequest, SettingsPageProps } from '../../types/settingsNav';
@@ -244,7 +245,7 @@ function navIcon(id: SettingsNavId) {
 	}
 }
 
-export function SettingsPage({
+export const SettingsPage = memo(function SettingsPage({
 	onClose,
 	initialNav,
 	defaultModel,
@@ -373,15 +374,8 @@ export function SettingsPage({
 		});
 	}, [resolvedInitial]);
 
-	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') {
-				onClose();
-			}
-		};
-		window.addEventListener('keydown', onKey);
-		return () => window.removeEventListener('keydown', onKey);
-	}, [onClose]);
+	// info 设置页作为弹层栈底层：无弹层时 Esc 关闭设置页，有弹层时先关弹层
+	useSettingsOverlayEscape(true, onClose);
 
 	useEffect(() => {
 		const onResize = () => setSidebarWidth((w) => clampSettingsSidebarWidth(w));
@@ -647,4 +641,4 @@ export function SettingsPage({
 			</div>
 		</div>
 	);
-}
+});
