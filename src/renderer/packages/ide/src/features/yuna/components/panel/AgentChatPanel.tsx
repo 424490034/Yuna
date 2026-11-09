@@ -104,6 +104,7 @@ import { debugLog } from '../../utils/debugLog';
 import { isDevEnv } from './devEnv';
 import { IconArrowDown, IconChevron, IconDoc, IconRefresh } from '../common/icons';
 import { AssistantSpeakButton } from './AssistantSpeakButton';
+import { ReviewChangesButton } from './ReviewChangesButton';
 import { useSpeechPlayback } from '../../hooks/useSpeechPlayback';
 import { consumeVoiceTurnPending, onVoicePlaybackStopRequested } from '../../utils/voiceTurnSignal';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
@@ -779,6 +780,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	});
 
 	const isEditorRail = layout === 'editor-rail';
+	// info 审阅改动会话级显隐：默认隐藏；切换会话重置为隐藏（新会话不展示）
+	const [reviewChangesVisible, setReviewChangesVisible] = useState(false);
 	// 展开的折叠条轮 id 集合（受控展开；↗ 入口与 ⌄ 切换复用同一状态）
 	const [expandedTurnIds, setExpandedTurnIds] = useState<Set<string>>(new Set());
 	// 待审补丁折叠条展开态（默认展开，便于逐项审阅/应用）
@@ -897,6 +900,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const conversationRenderKey = buildConversationRenderKey(messagesThreadId, composerMode);
 	// info 消息朗读播放态：切换会话或卸载面板时自动停止，避免串音
 	const speechPlayback = useSpeechPlayback(messagesThreadId);
+	// info 切换会话/线程时重置审阅改动显隐（新会话默认不展示，符合会话级开关语义）
+	useEffect(() => {
+		setReviewChangesVisible(false);
+	}, [messagesThreadId]);
+	/** 切换当前会话的审阅改动显隐（再次点击即关闭） */
+	const handleToggleReviewChanges = useCallback(() => {
+		setReviewChangesVisible((prev) => !prev);
+	}, []);
 	/** 上一轮等待态：用于识别「语音发起轮」的回复完成时刻 */
 	const prevAwaitingReplyRef = useRef(awaitingReply);
 	// info 语音发起的轮次结束：消费标记并自动朗读最新助手回复（单次只读一遍）
@@ -2060,12 +2071,22 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								turnFocusFillPx={assistantTurnFocusFillPx}
 						/>
 						)}
-						{canSpeak ? (
-							<AssistantSpeakButton
-								state={speechPlayback.stateFor(speakKey)}
-								failed={speechPlayback.failedKey === speakKey}
-								onToggle={() => void speechPlayback.toggle(speakKey, m.content)}
-							/>
+						{canSpeak || barAnchorByAssistantIndex.has(i) ? (
+							<div className="ref-msg-actions-row">
+								{canSpeak ? (
+									<AssistantSpeakButton
+										state={speechPlayback.stateFor(speakKey)}
+										failed={speechPlayback.failedKey === speakKey}
+										onToggle={() => void speechPlayback.toggle(speakKey, m.content)}
+									/>
+								) : null}
+								{barAnchorByAssistantIndex.has(i) ? (
+									<ReviewChangesButton
+										visible={reviewChangesVisible}
+										onToggle={handleToggleReviewChanges}
+									/>
+								) : null}
+							</div>
 						) : null}
 						{isFailedPartial && onRetryFailedAssistant ? (
 							// info 失败轮重试入口：定位本轮用户消息原样重发（复用 chat:editResend 覆盖语义）
@@ -2302,9 +2323,13 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					rows.push(buildSubAgentTaskCardsRow(turnOwnerUserIndex, subAgentTaskCardsByAnchor.latest, 'latest'));
 				}
 				rows.push(buildMessageRow(i, turnOwnerUserIndex));
-				// info 按轮审阅改动折叠条：挂在每轮最后一条 assistant 行之后（流式进行中的末条除外）
+				// info 按轮审阅改动折叠条：仅在会话级开关开启时挂载，并排除流式进行中末条
 				const barTurn = barAnchorByAssistantIndex.get(i);
-				if (barTurn && !(awaitingReply && i === displayMessages.length - 1)) {
+				if (
+					barTurn &&
+					reviewChangesVisible &&
+					!(awaitingReply && i === displayMessages.length - 1)
+				) {
 					rows.push(buildFileChangesBarRow(barTurn, turnOwnerUserIndex));
 				}
 				continue;

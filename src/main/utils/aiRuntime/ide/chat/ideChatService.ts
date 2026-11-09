@@ -1043,6 +1043,7 @@ import {
   normalizeSubagent,
   type RuntimeSubagentDefinition,
 } from '../subagents/subagentProfileCore';
+import { IDE_BUILTIN_SUBAGENTS } from '../subagents/builtinAgents';
 import {
   buildSubagentSystemPrompt,
   filterToolsForProfile,
@@ -4433,7 +4434,7 @@ async function matchConfiguredSubagent(
 ): Promise<{ def: RuntimeSubagentDefinition; memoryBlock: string } | null> {
   const pool = mergeDefinitionSources(
     await loadConfiguredSubagents(workspaceRoot),
-    await loadDiskSubagents(workspaceRoot),
+    [...(await loadDiskSubagents(workspaceRoot)), ...IDE_BUILTIN_SUBAGENTS],
   );
   const def = matchSubagentByType(pool, subagentType);
   if (!def) {
@@ -4778,10 +4779,12 @@ async function buildTurnSystemAppend(
       loadConfiguredSubagents(workspaceRoot)
         .then((configured) =>
           loadDiskSubagents(workspaceRoot).then((disk) =>
-            mergeDefinitionSources(configured, disk),
+            // info 内置 reviewer 作为最低优先级补位：用户/项目/磁盘同名定义优先，
+            // info 让 AGENTS.md 驱动的子代理审查始终有可用代理
+            mergeDefinitionSources(configured, [...disk, ...IDE_BUILTIN_SUBAGENTS]),
           ),
         )
-        .catch(() => [] as RuntimeSubagentDefinition[]),
+        .catch(() => [...IDE_BUILTIN_SUBAGENTS]),
     ]);
     // info 插件贡献结构化合并（skills 同 slug 用户优先、commands 追加在用户命令之后）；失败降级为仅用户贡献
     // info 磁盘命令并入（设置域优先，disk 补位；读取失败降级空数组）

@@ -3850,6 +3850,8 @@ export const messagesEn: Record<string, string> = {
 
   'agent.review.regionAria': 'Agent changes review',
   'agent.review.title': 'Review changes',
+  'agent.review.toggleShow': 'Show review changes',
+  'agent.review.toggleHide': 'Hide review changes',
   'agent.review.meta': '{{patches}} patches · {{paths}} paths',
   'agent.review.discardAll': 'Discard all',
   'agent.review.applyAll': 'Apply all',

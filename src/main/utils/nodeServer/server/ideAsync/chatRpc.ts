@@ -6566,6 +6566,21 @@ function startChatSendCore(
     });
     return { ok: true };
   }
+  // info /review：把手动命令展开为审查请求（由模型派发内置 reviewer 子代理；无改动时不强制）
+  if (builtinCommand?.name === 'review') {
+    const focus = builtinCommand.args.join(' ').trim();
+    const reviewPrompt = [
+      '请对当前工作区的改动做一次代码审查。',
+      '要求：',
+      '1. 使用 TaskCreate 派发子代理执行审查，subagentType 设为 `reviewer`（只读审查代理，禁止改动文件）。',
+      '2. 在任务描述中给出改动范围、验收标准与 `git diff` / `git diff --stat` 摘要；必要时让 reviewer 自行只读查看。',
+      '3. 汇总 reviewer 的 P0-P3 问题，优先修复阻断项（P0/P1）后给出结论；未发现阻断性问题时明确说明。',
+      focus ? `补充审查重点：${focus}` : '',
+    ]
+      .filter((line) => line.length > 0)
+      .join('\n');
+    return startChatSendCore(yunaWinId, { ...payload, text: reviewPrompt }, latency);
+  }
   // info /pause /resume：进程级暂停门命令入口（不进 LLM 流，结果回写会话流）
   if (builtinCommand?.name === 'pause' || builtinCommand?.name === 'resume') {
     const result = handlePauseRpcAction(builtinCommand.name, { holder: yunaWinId });

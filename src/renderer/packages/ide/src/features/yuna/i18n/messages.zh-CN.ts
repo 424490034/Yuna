@@ -3744,6 +3744,8 @@ export const messagesZhCN: Record<string, string> = {
   // agent review
   'agent.review.regionAria': '智能体改动审阅',
   'agent.review.title': '审阅改动',
+  'agent.review.toggleShow': '显示审阅改动',
+  'agent.review.toggleHide': '隐藏审阅改动',
   'agent.review.meta': '{{patches}} 块补丁 · {{paths}} 个路径',
   'agent.review.discardAll': '放弃全部',
   'agent.review.applyAll': '全部应用',

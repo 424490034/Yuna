@@ -15,7 +15,8 @@ export type YunaBuiltinSlashCommandName =
   | 'pause'
   | 'resume'
   | 'rewind'
-  | 'btw';
+  | 'btw'
+  | 'review';
 
 /** 平台内置命令定义（渲染层菜单与主进程解析共用） */
 export interface YunaBuiltinSlashCommandDefinition {
@@ -40,6 +41,7 @@ export const YUNA_BUILTIN_SLASH_COMMANDS: readonly YunaBuiltinSlashCommandDefini
   { name: 'resume', aliases: ['恢复'], description: '恢复被暂停的模型与工具调用' },
   { name: 'rewind', aliases: ['回退'], description: '回退会话到指定消息（序号或消息 id）' },
   { name: 'btw', aliases: ['侧问'], description: '侧路提问（不写入主会话历史，仅保留侧路问答）' },
+  { name: 'review', aliases: ['审查'], description: '派发 reviewer 子代理审查当前改动（可用参数补充审查重点）' },
 ];
 
 // info Claude Code 内置命令列表

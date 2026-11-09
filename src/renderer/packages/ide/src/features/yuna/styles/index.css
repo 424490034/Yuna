@@ -34802,6 +34802,23 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	opacity: 1;
 }
 
+/* 消息操作行：朗读按钮与审阅改动按钮同一行（悬停显现，激活态常显） */
+.ref-msg-actions-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-top: 4px;
+}
+
+.ref-msg-actions-row .ref-speak-bar {
+	margin-top: 0;
+}
+
+/* 审阅改动开关：与朗读按钮同尺寸图标态 */
+.ref-speak-bar--review .ref-speak-btn.is-playing {
+	color: var(--void-accent);
+}
+
 .ref-speak-btn {
 	display: inline-flex;
 	align-items: center;
