@@ -12,6 +12,8 @@ import {
   readFileSync,
 } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
 import {
@@ -60,6 +62,7 @@ import {
   snapshotSubAgentRegistry,
   restoreSubAgentRegistry,
   resolveIdeAuxiliaryModelConfig,
+  resolveAdvisorModelConfig,
   resolveIdeModelRuntimeConfig,
   readAutoContinuationSettings,
   readIdeRetryFallbackSettings,
@@ -103,6 +106,10 @@ import {
 } from '../../../aiRuntime/ide/chat/compactCommandCore';
 // info 内置斜杠命令注册表解析（compact / context / export）
 import { resolveBuiltinSlashCommand } from '../../../aiRuntime/ide/chat/builtinSlashCommands';
+import { resolveTurnRoute, type TeamUpgradeThresholds } from '../../../aiRuntime/ide/chat/turnRouteCore';
+import { loadAdvisorRoster } from '../../../aiRuntime/ide/advisors/advisorRosterLoader';
+import { runWorkspaceCodeReview } from '../../../aiRuntime/ide/review/codeReviewService';
+import { formatReviewReport } from '../../../aiRuntime/ide/review/reviewResultCore';
 // info /loop 循环命令桥（命令拦截 + 轮末驱动）
 import { handleLoopCommand, settleLoopTurn } from '../../../aiRuntime/ide/chat/loopChatBridge';
 // info cleanse 修复循环服务（触发入口 + 进度事件挂接）
@@ -667,11 +674,18 @@ interface IdeChatMessage {
   parts?: unknown[];
   /** 结构化内容块（落库引用块回读；附件消息经 JSONL 权威恢复时携带，发送路径优先消费） */
   blocks?: MessageContentBlock[];
-  /** 旁注标记（后台任务结果投递 / 上下文压缩提示；渲染层据此渲染系统卡片而非普通用户气泡） */
+  /** 旁注标记（后台任务结果投递 / 上下文压缩提示 / 审查建议；渲染层据此渲染系统卡片而非普通用户气泡） */
   meta?: {
     asyncJob?: IdeChatAsyncJobMeta;
     compaction?: CompactionNoticeMeta;
     codecliAcp?: { cliId: string };
+    /** 审查建议（分级旁注；渲染层渲染为审查卡片） */
+    advisor?: {
+      /** 分级旁注集合 */
+      notes: Array<{ severity: string; text: string }>;
+      /** 产出时间戳（毫秒） */
+      at: number;
+    };
     /** 助手回复由系统通知触发（后台任务投递轮的收尾确认）；渲染层据此标注来源 */
     systemEvent?: boolean;
   };
@@ -2261,6 +2275,36 @@ export function appendIdeAcpUserMessage(threadId: string, text: string, cliId: s
   appendSessionEntry(threadId);
   // info 侧栏刷新推送（用户消息落库后预览/排序联动）
   pushIdeChatEvent('', { type: 'threads' });
+  return id;
+}
+
+/** 审查建议旁注落库（role=user + meta.advisor；渲染层渲染系统卡，不参与用户轮次语义） */
+export function appendAdvisorNotesAside(
+  threadId: string,
+  notes: ReadonlyArray<{ severity: string; text: string }>,
+): string | null {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread || notes.length === 0) {
+    return null;
+  }
+  const id = createIdeChatMessageId('user');
+  const history = snapshot.messages[threadId] ?? [];
+  history.push({
+    id,
+    role: 'user',
+    content: notes.map((note) => `${note.severity}: ${note.text}`).join('\n'),
+    meta: {
+      advisor: {
+        notes: notes.map((note) => ({ severity: note.severity, text: note.text })),
+        at: Date.now(),
+      },
+    },
+  });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  writeSnapshot(snapshot);
+  appendSessionEntry(threadId);
   return id;
 }
 
@@ -4075,7 +4119,7 @@ function attemptDrain(threadId: string): void {
   writeSnapshot(snapshot);
   const winId = readThreadWin(threadId);
   pushQueueUpdate(winId, threadId);
-  const result = startChatSend(winId, {
+  const drainPayload: Record<string, unknown> = {
     threadId,
     text: head.text,
     ...(head.parts ? { parts: head.parts } : {}),
@@ -4088,7 +4132,14 @@ function attemptDrain(threadId: string): void {
     ...(head.webSearch !== undefined ? { webSearch: head.webSearch } : {}),
     // info 队列项信封字段随出队重建透传（startChatSend 统一复核，非法即派发失败回填）
     ...readFeatureEnvelopeFields(head),
-  });
+  };
+  // info 队列出队保留团队路由：mode=team 的排队消息不能被降级为普通单代理轮；
+  // info /review 例外：审查命令在各模式统一走主进程审查
+  const queuedReview = resolveBuiltinSlashCommand(head.text);
+  const result =
+    head.mode === 'team' && queuedReview?.name !== 'review'
+      ? startChatSendForTeam(winId, drainPayload)
+      : startChatSend(winId, drainPayload);
   // info 自动派发由主进程直接开启新轮，未经渲染层发送路径：需显式通知渲染层重挂
   // info in-flight 路由，否则该轮全部流式事件会被渲染层门控丢弃（消息落库但界面不可见）
   if (result.ok) {
@@ -5068,6 +5119,10 @@ function dispatchTurn(
       }
       next.modelContentByMessage = pruned;
       writeSnapshot(next);
+    },
+    // info 审查建议落库：旁注卡片持久化（role=user + meta.advisor，渲染层渲染为系统卡）
+    onAdvisorNotes: (notes) => {
+      appendAdvisorNotesAside(threadId, notes);
     },
     onFinish: (structuredContent, flattenedText) => {
       // info 助手消息结构化落库；线程摘要与自动命名同步收尾
@@ -6447,6 +6502,176 @@ function schedulePostTurnCompaction(
  * 派发一轮对话：追加用户消息 → 异步运行 agent
  * 立即返回 ok，流式事件经 ide-chat:event 推送
  */
+/** 审查命令用户消息落库（保留会话痕迹，不进入模型轮） */
+function appendReviewCommandUserMessage(threadId: string, text: string): void {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return;
+  }
+  const history = snapshot.messages[threadId] ?? [];
+  history.push({ id: createIdeChatMessageId('user'), role: 'user', content: text });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+  appendSessionEntry(threadId);
+}
+
+const execFileAsync = promisify(execFile);
+
+/** 工作区 diff 统计缓存（3 秒内复用，避免每次发送都执行 git） */
+const gitDiffStatsCache = new Map<string, { at: number; lines: number; files: number }>();
+
+/** diff 统计缓存有效期（毫秒） */
+const GIT_DIFF_STATS_TTL_MS = 3_000;
+
+/**
+ * 读取自动升级设置：设置 review.autoUpgrade 显式值优先，
+ * 其次项目名册 policy.autoUpgrade，最后默认关闭。
+ */
+async function readAutoUpgradeSettings(
+  workspaceRoot: string,
+): Promise<{ enabled: boolean; thresholds: Partial<TeamUpgradeThresholds> }> {
+  const snapshot = readIdeSettingsFromDisk() as Record<string, unknown> | undefined;
+  const review = snapshot?.review as Record<string, unknown> | undefined;
+  const auto = review?.autoUpgrade as Record<string, unknown> | undefined;
+  const roster = await loadAdvisorRoster(workspaceRoot);
+  const rosterAuto = roster.policy.autoUpgrade;
+  const pick = (settingValue: unknown, rosterValue: number | null): number | undefined => {
+    if (typeof settingValue === 'number' && Number.isFinite(settingValue)) {
+      return settingValue;
+    }
+    return rosterValue !== null ? rosterValue : undefined;
+  };
+  const thresholds: Partial<TeamUpgradeThresholds> = {
+    minChangedLines: pick(auto?.minChangedLines, rosterAuto.minChangedLines),
+    minChangedFiles: pick(auto?.minChangedFiles, rosterAuto.minChangedFiles),
+    minRequestChars: pick(auto?.minRequestChars, rosterAuto.minRequestChars),
+  };
+  const enabled =
+    typeof auto?.enabled === 'boolean' ? auto.enabled : (rosterAuto.enabled ?? false);
+  return { enabled, thresholds };
+}
+
+/** 采集工作区相对 HEAD 的 diff 统计（失败返回零值） */
+async function collectGitDiffStats(workspaceRoot: string): Promise<{ lines: number; files: number }> {
+  const cached = gitDiffStatsCache.get(workspaceRoot);
+  if (cached && Date.now() - cached.at < GIT_DIFF_STATS_TTL_MS) {
+    return { lines: cached.lines, files: cached.files };
+  }
+  try {
+    const { stdout } = await execFileAsync('git', ['-C', workspaceRoot, 'diff', '--numstat', 'HEAD'], {
+      timeout: 5_000,
+      maxBuffer: 4 * 1024 * 1024,
+      windowsHide: true,
+    });
+    let lines = 0;
+    let files = 0;
+    for (const row of stdout.split(/\r?\n/)) {
+      if (!row.trim()) {
+        continue;
+      }
+      const parts = row.split('\t');
+      const added = Number(parts[0]);
+      const removed = Number(parts[1]);
+      files += 1;
+      lines += (Number.isFinite(added) ? added : 0) + (Number.isFinite(removed) ? removed : 0);
+    }
+    gitDiffStatsCache.set(workspaceRoot, { at: Date.now(), lines, files });
+    return { lines, files };
+  } catch {
+    return { lines: 0, files: 0 };
+  }
+}
+
+/** 判定本轮是否应自动升级到团队编排（设置关闭时零开销） */
+async function shouldAutoUpgradeToTeam(
+  yunaWinId: string,
+  payload: Record<string, unknown>,
+): Promise<boolean> {
+  const threadId = asString(payload.threadId);
+  const workspaceRoot = resolveThreadWorkspaceRoot(readSnapshot(), threadId, yunaWinId);
+  if (!workspaceRoot) {
+    return false;
+  }
+  const auto = await readAutoUpgradeSettings(workspaceRoot);
+  if (!auto.enabled) {
+    return false;
+  }
+  const stats = await collectGitDiffStats(workspaceRoot);
+  const decision = resolveTurnRoute({
+    requestedMode: payload.mode,
+    autoUpgradeEnabled: true,
+    changedLines: stats.lines,
+    changedFiles: stats.files,
+    requestText: asString(payload.text),
+    thresholds: auto.thresholds,
+  });
+  return decision.route === 'team';
+}
+
+/**
+ * /review 命令：主进程采集 diff 并并行审查，结果作为助手消息返回；
+ * 修复由用户确认后通过普通轮次执行。
+ */
+function interceptReviewCommand(yunaWinId: string, threadId: string, focus: string): IdeChatRpcResp {
+  // info 审查耗时较长且会推送 done：忙碌中拒绝，避免打断进行中的轮次
+  if (isThreadBusyIncludingAcp(threadId)) {
+    return { ok: false, error: 'chat-in-flight' };
+  }
+  const workspaceRoot = resolveThreadWorkspaceRoot(readSnapshot(), threadId, yunaWinId) ?? '';
+  appendReviewCommandUserMessage(threadId, focus ? `/review ${focus}` : '/review');
+  if (!workspaceRoot) {
+    appendCompactCommandResult(yunaWinId, threadId, '当前会话没有工作区，无法审查。');
+    return { ok: true };
+  }
+  const fallbackModelId = readIdeThreadModelOverride(threadId) || '';
+  void runWorkspaceCodeReview({
+    workspaceRoot,
+    threadId,
+    focus,
+    resolveModelConfig: (rosterModel) => resolveAdvisorModelConfig(threadId, rosterModel, fallbackModelId),
+  })
+    .then((outcome) => {
+      if (!outcome.ok) {
+        const message =
+          outcome.error === 'review-shards-failed'
+            ? '审查模型调用失败，未得到可靠结论。'
+            : outcome.error === 'review-model-missing'
+              ? '未配置可用的审查模型（请在角色模型或 .yuna/advisor.yml 中配置）。'
+              : outcome.error === 'review-diff-failed'
+                ? '无法读取工作区改动（git 执行失败）。'
+                : `审查未执行：${outcome.error ?? 'unknown'}`;
+        appendCompactCommandResult(yunaWinId, threadId, message);
+        return;
+      }
+      if (outcome.snapshot.files.length === 0) {
+        appendCompactCommandResult(yunaWinId, threadId, '当前工作区没有可审查的改动。');
+        return;
+      }
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        formatReviewReport(outcome.result, {
+          fileCount: outcome.snapshot.files.length,
+          totalAdded: outcome.snapshot.totalAdded,
+          totalRemoved: outcome.snapshot.totalRemoved,
+          excludedCount: outcome.snapshot.excluded.length,
+          failedGroups: outcome.failedGroups,
+        }),
+      );
+    })
+    .catch((error) => {
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        `审查失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+  return { ok: true };
+}
+
 function startChatSend(
   yunaWinId: string,
   payload: Record<string, unknown>,
@@ -6489,6 +6714,10 @@ function startChatSendCore(
   }
   // info 内置斜杠命令统一走注册表解析：compact / context 不接受参数，export 允许格式参数
   const builtinCommand = resolveBuiltinSlashCommand(text);
+  // info /review：主进程采集 diff 并并行审查（各模式统一，不进团队编排）
+  if (builtinCommand?.name === 'review') {
+    return interceptReviewCommand(yunaWinId, threadId, builtinCommand.args.join(' ').trim());
+  }
   if (builtinCommand?.name === 'compact' && builtinCommand.args.length === 0) {
     return interceptCompactCommand(yunaWinId, threadId, text);
   }
@@ -6565,21 +6794,6 @@ function startChatSendCore(
       });
     });
     return { ok: true };
-  }
-  // info /review：把手动命令展开为审查请求（由模型派发内置 reviewer 子代理；无改动时不强制）
-  if (builtinCommand?.name === 'review') {
-    const focus = builtinCommand.args.join(' ').trim();
-    const reviewPrompt = [
-      '请对当前工作区的改动做一次代码审查。',
-      '要求：',
-      '1. 使用 TaskCreate 派发子代理执行审查，subagentType 设为 `reviewer`（只读审查代理，禁止改动文件）。',
-      '2. 在任务描述中给出改动范围、验收标准与 `git diff` / `git diff --stat` 摘要；必要时让 reviewer 自行只读查看。',
-      '3. 汇总 reviewer 的 P0-P3 问题，优先修复阻断项（P0/P1）后给出结论；未发现阻断性问题时明确说明。',
-      focus ? `补充审查重点：${focus}` : '',
-    ]
-      .filter((line) => line.length > 0)
-      .join('\n');
-    return startChatSendCore(yunaWinId, { ...payload, text: reviewPrompt }, latency);
   }
   // info /pause /resume：进程级暂停门命令入口（不进 LLM 流，结果回写会话流）
   if (builtinCommand?.name === 'pause' || builtinCommand?.name === 'resume') {
@@ -7720,9 +7934,18 @@ async function dispatchChatRpcAction(
     // info 发送消息（异步流式，事件经 ide-chat:event 推送）
     case 'chat:send': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      // info /review 在各模式下统一走主进程审查（含 team 模式），不进入团队编排
+      const reviewCommand = resolveBuiltinSlashCommand(asString(payload.text));
+      if (reviewCommand?.name === 'review') {
+        return startChatSend(yunaWinId, payload);
+      }
       // info mode:'team' 分流到团队编排器（用户消息落库逻辑共用）
       if (asString(payload.mode) === 'team') {
         return startChatSendForTeam(yunaWinId, payload);
+      }
+      // info 自动升级：复杂请求或改动规模达标时走团队编排（设置可关）
+      if (await shouldAutoUpgradeToTeam(yunaWinId, payload)) {
+        return startChatSendForTeam(yunaWinId, { ...payload, mode: 'team' });
       }
       return startChatSend(yunaWinId, payload);
     }

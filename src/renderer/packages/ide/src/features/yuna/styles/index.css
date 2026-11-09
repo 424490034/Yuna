@@ -4649,6 +4649,55 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   background: color-mix(in srgb, var(--void-warning, #f59e0b) 12%, transparent);
 }
 
+/* ── 审查建议卡（分级旁注）── */
+.ref-advisor-card {
+  border-style: solid;
+}
+
+.ref-advisor-badge {
+  color: var(--void-fg-1);
+  background: var(--void-bg-3);
+}
+
+.ref-advisor-badge--nit {
+  color: var(--void-fg-2);
+  background: color-mix(in srgb, var(--void-fg-2) 10%, transparent);
+}
+
+.ref-advisor-badge--concern {
+  color: var(--void-warning, #f59e0b);
+  background: color-mix(in srgb, var(--void-warning, #f59e0b) 12%, transparent);
+}
+
+.ref-advisor-badge--blocker {
+  color: var(--void-danger, #ef4444);
+  background: color-mix(in srgb, var(--void-danger, #ef4444) 12%, transparent);
+}
+
+.ref-advisor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ref-advisor-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ref-advisor-text {
+  min-width: 0;
+  color: var(--void-fg-1);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
 /* ── 上下文压缩分隔线（折叠式锚线）：历史原文内联可见，压缩点仅渲染轻量锚线 ── */
 .ref-msg-compaction {
   display: block;

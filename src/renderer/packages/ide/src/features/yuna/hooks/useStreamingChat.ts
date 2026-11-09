@@ -1220,6 +1220,8 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						!hasBlocker,
 						`${rt.t('agent.advisorNote', { count: payload.notes.length })} — ${summary}`,
 					);
+					// info 审查建议已作为旁注消息落库：重拉消息，渲染为审查卡片
+					void rt.loadMessages(payload.threadId);
 				}
 				return;
 			}

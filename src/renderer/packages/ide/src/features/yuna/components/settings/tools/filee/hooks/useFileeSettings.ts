@@ -15,12 +15,12 @@ export interface FileeSettingsController {
   saving: boolean
   /** 重新读取设置 */
   refresh: () => Promise<void>
-  /** 保存安装目录 */
-  save: (installDir: string) => Promise<FileeSettingsResponse>
+  /** 保存设置（安装目录或清洗开关） */
+  save: (patch: string | { installDir?: string; cleanEnabled?: boolean }) => Promise<FileeSettingsResponse>
 }
 
 // info Filee 设置 Hook
-export function useFileeSettings(): FileeSettingsController {
+export function useFileeSettings(active = true): FileeSettingsController {
   const [settings, setSettings] = useState<FileeSettingsResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -37,8 +37,9 @@ export function useFileeSettings(): FileeSettingsController {
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
 
-  // info 挂载时读取设置
+  // info 首次挂载/面板重新激活时读取设置（辅助模型配置可能在通用设置中变更）
   useEffect(() => {
+    if (!active) return
     let mounted = true
     void refreshRef
       .current()
@@ -49,14 +50,15 @@ export function useFileeSettings(): FileeSettingsController {
     return () => {
       mounted = false
     }
-  }, [])
+  }, [active])
 
-  // info 保存安装目录
+  // info 保存设置（字符串视为安装目录，对象按字段保存）
   const save = useCallback(
-    async (installDir: string): Promise<FileeSettingsResponse> => {
+    async (patch: string | { installDir?: string; cleanEnabled?: boolean }): Promise<FileeSettingsResponse> => {
       setSaving(true)
       try {
-        const result = await settingsSave({ data: { installDir } })
+        const body = typeof patch === 'string' ? { installDir: patch } : patch
+        const result = await settingsSave({ data: body })
         const next = result.data
         setSettings(next)
         return next

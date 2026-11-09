@@ -90,6 +90,12 @@ export type ChatMessageErrorInfo = {
 	detail?: string;
 };
 
+/** 审查建议旁注元数据（分级建议 + 产出时间） */
+export type ChatAdvisorMeta = {
+	notes: Array<{ severity: string; text: string }>;
+	at: number;
+};
+
 export type ChatMessage = {
 	role: 'user' | 'assistant';
 	content: string;
@@ -130,6 +136,8 @@ export type ChatMessage = {
 			at: number;
 		};
 		codecliAcp?: { cliId: string };
+		/** 审查建议（分级旁注；渲染层渲染为审查卡片） */
+		advisor?: ChatAdvisorMeta;
 		/** 助手回复由系统通知触发（后台任务投递轮的收尾确认）；渲染层据此标注来源 */
 		systemEvent?: boolean;
 	};
@@ -153,7 +161,8 @@ export function isAsideChatMessage(message: Pick<ChatMessage, 'role' | 'meta'>):
 		message.role === 'user' &&
 		(message.meta?.asyncJob != null ||
 			message.meta?.compaction != null ||
-			message.meta?.compactionDivider != null)
+			message.meta?.compactionDivider != null ||
+			message.meta?.advisor != null)
 	);
 }
 

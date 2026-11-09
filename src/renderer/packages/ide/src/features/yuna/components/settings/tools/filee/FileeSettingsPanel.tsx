@@ -3,9 +3,12 @@
 
 import { useEffect, useRef } from 'react'
 import { useI18n } from '../../../../i18n'
+import { message } from 'antd'
+import { useCallback } from 'react'
 import { FileeCliCard } from './components/FileeCliCard'
 import { FileeEngineList } from './components/FileeEngineList'
 import { FileeConvertForm } from './components/FileeConvertForm'
+import { FileeCleanCard } from './components/FileeCleanCard'
 import { FileeWatchForm } from './components/FileeWatchForm'
 import { FileeTaskList } from './components/FileeTaskList'
 import { FileeMcpCard } from './components/FileeMcpCard'
@@ -27,7 +30,7 @@ export interface FileeSettingsPanelProps {
 export function FileeSettingsPanel(props: FileeSettingsPanelProps) {
   const { active } = props
   const { t } = useI18n()
-  const settingsController = useFileeSettings()
+  const settingsController = useFileeSettings(active)
   const cliController = useFileeCli(active)
   const enginesController = useFileeEngines(active)
   const tasksController = useFileeTasks(active)
@@ -48,6 +51,16 @@ export function FileeSettingsPanel(props: FileeSettingsPanelProps) {
     tasks: tasksController,
     mcp: mcpController,
   })
+
+  // info 切换格式清洗开关（保存失败提示）
+  const handleToggleClean = useCallback(
+    (next: boolean) => {
+      void settingsController
+        .save({ cleanEnabled: next })
+        .catch(() => message.error(t('settings.filee.clean.saveFailed')))
+    },
+    [settingsController, t],
+  )
 
   return (
     <div className="ref-settings-panel ref-filee-panel" ref={actions.attachRoot}>
@@ -83,6 +96,15 @@ export function FileeSettingsPanel(props: FileeSettingsPanelProps) {
         formats={formatsController}
         t={t}
         onSubmit={actions.submitConvert}
+      />
+
+      <FileeCleanCard
+        enabled={settingsController.settings?.cleanEnabled === true}
+        configured={settingsController.settings?.formatCleanConfigured === true}
+        modelId={settingsController.settings?.formatCleanModelId ?? ''}
+        saving={settingsController.saving}
+        t={t}
+        onToggle={handleToggleClean}
       />
 
       <FileeWatchForm

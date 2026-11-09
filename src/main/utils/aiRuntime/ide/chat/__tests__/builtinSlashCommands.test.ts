@@ -18,7 +18,7 @@ describe('resolveBuiltinSlashCommand', () => {
     expect(resolveBuiltinSlashCommand('/transcribe a.mp3')?.name).toBe('transcribe');
     expect(resolveBuiltinSlashCommand('/转写 a.wav')?.name).toBe('transcribe');
     expect(resolveBuiltinSlashCommand('/review')?.name).toBe('review');
-    expect(resolveBuiltinSlashCommand('/审查 安全性')?.name).toBe('review');
+    expect(resolveBuiltinSlashCommand('/审查 认证模块')?.name).toBe('review');
   });
 
   it('保留参数并过滤空词元', () => {

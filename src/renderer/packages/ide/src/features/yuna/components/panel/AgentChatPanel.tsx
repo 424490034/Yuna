@@ -19,6 +19,7 @@ import {
 import { ChatMarkdown } from './ChatMarkdown';
 import { AsyncJobAsideCard } from './AsyncJobAsideCard';
 import { CompactionNoticeCard } from './CompactionNoticeCard';
+import { AdvisorNoteCard } from './AdvisorNoteCard';
 import { CompactionDividerCard } from './CompactionDividerCard';
 import { ChangeReviewBar } from './ChangeReviewBar';
 import { ChangeSummaryBar } from './ChangeSummaryBar';
@@ -1954,6 +1955,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					return (
 						<div className="ref-msg-slot ref-msg-slot--user">
 							<AsyncJobAsideCard meta={m.meta.asyncJob} content={m.content} />
+						</div>
+					);
+				}
+				// info aside 消息（审查建议）：渲染审查卡片，不提供 inline-resend 编辑入口
+				if (m.meta?.advisor) {
+					return (
+						<div className="ref-msg-slot ref-msg-slot--user">
+							<AdvisorNoteCard meta={m.meta.advisor} />
 						</div>
 					);
 				}

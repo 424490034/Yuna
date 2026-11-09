@@ -253,14 +253,26 @@ import {
   toCapabilityToolErrorPayload,
 } from '../../../ai/tools/ide/computerActionPolicy';
 import { buildAdvisorTranscript } from './advisorCore';
+import type { AdvisorNote } from './advisorCore';
 import {
   advisorSeenFingerprints,
   clearAdvisorNotes,
   formatAdvisorNotesMessage,
+  markAdvisorNotesSeen,
   pushAdvisorNotes,
   takeAdvisorNotes,
 } from './advisorNotes';
 import { runAdvisorReview } from './advisorRunner';
+import {
+  hasWriteToolCalls,
+  normalizeReviewPolicy,
+  shouldScheduleReview,
+  type ReviewPolicy,
+} from './reviewPolicyCore';
+import { buildAdvisorProjectContextBlock, composeAdvisorSystemPrompt } from '../advisors/advisorContextCore';
+import { loadAdvisorContextFiles } from '../advisors/advisorContextLoader';
+import { matchAdvisorRosterEntry } from '../advisors/advisorRosterCore';
+import { loadAdvisorRoster } from '../advisors/advisorRosterLoader';
 import type {
   AIAssistantRuntimeConfig,
   HeadlessToolGate,
@@ -1052,6 +1064,7 @@ import {
   filterToolsForProfile,
 } from '../subagents/delegationCore';
 import { loadDiskSubagents } from '../subagents/diskScan';
+import { IDE_BUILTIN_SUBAGENTS } from '../subagents/builtinAgents';
 // info 只读聚焦会话策略：别名判定/工具面收敛/派发契约校验（策略层独立模块，装配处钩子接入）
 import {
   SEANCE_SYSTEM_PROMPT,
@@ -14686,6 +14699,44 @@ export function resolveIdeAuxiliaryModelConfig(
   return resolution.ok && 'config' in resolution ? resolution.config : null;
 }
 
+/** 线程级可审更新计数（审查节奏取模数据源） */
+const reviewEligibleUpdatesByThread = new Map<string, number>();
+
+/**
+ * 读取审查策略：设置 review 域显式配置优先；
+ * 未显式配置时优先采用项目名册声明，其次按审查角色是否可用决定（保持既有 advisor 行为）。
+ */
+function readReviewPolicySnapshot(projectEnabled: boolean | null = null): ReviewPolicy {
+  const snapshot = ideSettingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
+    | Record<string, unknown>
+    | undefined;
+  const raw = snapshot?.review;
+  const explicit = raw && typeof raw === 'object' && 'enabled' in (raw as Record<string, unknown>);
+  const policy = normalizeReviewPolicy(raw);
+  if (explicit) {
+    return policy;
+  }
+  if (projectEnabled !== null) {
+    return { ...policy, enabled: projectEnabled };
+  }
+  return { ...policy, enabled: Boolean(readIdeRoleModelsSnapshot().advisor) };
+}
+
+/**
+ * 解析审查员模型配置：名册条目模型优先，其次设置页审查角色，最后回退指定模型；
+ * 不复用智能体小模型覆盖（审查需独立模型）。
+ */
+export function resolveAdvisorModelConfig(
+  threadId: string,
+  rosterModel: string,
+  fallbackModelId = '',
+): AIAssistantRuntimeConfig | null {
+  const modelId = rosterModel.trim() || readIdeRoleModelsSnapshot().advisor || fallbackModelId.trim();
+  // info 空 id 交给解析链回落默认模型（显式 → 默认 → 配置表顺序）
+  const resolution = resolveIdeModelRuntimeConfig(modelId || undefined, threadId);
+  return resolution.ok && 'config' in resolution ? resolution.config : null;
+}
+
 /**
  * 将身份预设请求头并入解析配置（身份头在底层，账户/OAuth 自定义头覆盖同键）
  * @param streamIncludeUsage 流式用量上报开关（仅 opencode 预设可关闭，透传至请求体构造）
@@ -15173,6 +15224,8 @@ export interface IdeChatTurnOptions {
     /** 结束边界富信号（仅 completed 携带；chatRpc 通用续跑判定输入） */
     signal?: TurnCompletionSignal,
   ) => void;
+  /** 审查建议落库回调（用于持久化旁注卡片；缺省仅推事件） */
+  onAdvisorNotes?: (notes: AdvisorNote[]) => void;
   /** 压缩状态基线回调（summary 级别触发时携带生效摘要文本，供调用方持久化跨轮复用缓存）；
    * lastSummaryAt 为摘要生成时间（投机压缩写入，供 TTL 判定复用） */
   onCompactState?: (state: {
@@ -15975,6 +16028,8 @@ export function removeSubAgentTasksForThread(threadId: string): void {
   subAgentRegistry.removeThread(threadId);
   // info 线程删除联动：清理 advisor 旁注缓冲与跨轮已见指纹，防残留
   clearAdvisorNotes(threadId);
+  // info 线程删除联动：清理审查节奏计数器
+  reviewEligibleUpdatesByThread.delete(threadId);
   // info 线程删除联动：中止进行中的记忆抽取（含重试退避与在途请求），防后台残留重试
   cancelMemoryExtractionForThread(threadId);
 }
@@ -20869,9 +20924,99 @@ export async function runIdeChatTurn(
     // info 渲染层据此保持等待态，避免「已结束又插入新轮」的割裂等待
     const awaitingAsyncWork =
       hasRunningAsyncJobsForThread(threadId) || hasPendingFollowUps(threadId);
+    // info 审查策略与轮次调度（写入门控 + 节奏 + 名册覆盖）
+    const reviewRoster = workspaceRoot ? await loadAdvisorRoster(workspaceRoot) : null;
+    const baseReviewPolicy = readReviewPolicySnapshot(reviewRoster?.policy.enabled ?? null);
+    const reviewEntry = reviewRoster
+      ? (matchAdvisorRosterEntry(reviewRoster, 'reviewer') ?? reviewRoster.advisors[0] ?? null)
+      : null;
+    const reviewPolicy: ReviewPolicy = {
+      ...baseReviewPolicy,
+      reviewMode:
+        reviewEntry?.reviewMode || reviewRoster?.policy.reviewMode || baseReviewPolicy.reviewMode,
+      reviewInterval: reviewEntry?.reviewInterval ?? baseReviewPolicy.reviewInterval,
+    };
+    const reviewSchedule = shouldScheduleReview({
+      policy: reviewPolicy,
+      eligibleUpdates: reviewEligibleUpdatesByThread.get(threadId) ?? 0,
+      willContinue: awaitingAsyncWork,
+      hadWrites: hasWriteToolCalls(summary.toolCalls),
+    });
+    reviewEligibleUpdatesByThread.set(threadId, reviewSchedule.eligibleUpdates);
+
+    /** 执行一次审查并投递建议（失败静默，不污染已完成轮次） */
+    const runAdvisorReviewAndDeliver = async (): Promise<void> => {
+      try {
+        if (!workspaceRoot) {
+          return;
+        }
+        const advisorConfig = resolveAdvisorModelConfig(threadId, reviewEntry?.model ?? '');
+        const basePrompt = advisorConfig ? catalogPromptText('agent.advisor.system', '') : '';
+        if (!advisorConfig || !basePrompt) {
+          return;
+        }
+        const contextBlock = buildAdvisorProjectContextBlock(await loadAdvisorContextFiles(workspaceRoot));
+        const systemPrompt = composeAdvisorSystemPrompt({
+          base: basePrompt,
+          globalInstructions: reviewRoster?.instructions ?? '',
+          entryInstructions: reviewEntry?.instructions ?? '',
+          contextBlock,
+        });
+        const advisorToolNames = reviewEntry?.tools.length
+          ? reviewEntry.tools
+          : ['read', 'read_file', 'grep', 'glob', 'ast_grep', 'list_dir'];
+        const advisorTools = Object.fromEntries(
+          Object.entries(tools).filter(([name]) => advisorToolNames.includes(name)),
+        ) as ToolSet;
+        const hasAdvisorTools = Object.keys(advisorTools).length > 0;
+        const advisorAgentId = `advisor:${threadId}:${Date.now().toString(36)}`;
+        AgentRegistryCore.global().register({
+          id: advisorAgentId,
+          displayName: advisorAgentId,
+          kind: 'advisor',
+          parentId: threadId,
+          status: 'running',
+          artifactsDir: resolveThreadArtifactsDir(threadId),
+        });
+        try {
+          const notes = await runAdvisorReview({
+            modelConfig: advisorConfig,
+            systemPrompt,
+            transcript: buildAdvisorTranscript(turnMessages, turnBuilder.flattenText()),
+            threadId,
+            signal: controller.signal,
+            ...(hasAdvisorTools ? { tools: advisorTools } : {}),
+            previouslySeen: advisorSeenFingerprints(threadId),
+          });
+          if (notes.length === 0) {
+            return;
+          }
+          // info 有落库回调时以旁注消息进入历史（避免与下轮注入重复）；否则入待投递缓冲
+          if (options.onAdvisorNotes) {
+            markAdvisorNotesSeen(threadId, notes);
+            options.onAdvisorNotes(notes);
+          } else {
+            pushAdvisorNotes(threadId, notes);
+          }
+          pushIdeChatEvent(yunaWinId, { type: 'advisor_note', threadId, notes });
+          aiLogger.info(`[ide-agent] advisor 审阅完成: threadId=${threadId}, notes=${notes.length}`);
+        } finally {
+          AgentRegistryCore.global().unregister(advisorAgentId);
+        }
+      } catch (err) {
+        aiLogger.warn(
+          `[ide-agent] advisor 审阅失败（静默）: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    };
+
     // info 先落库再推 done：渲染层收到 done 后会立即回读 threads:messages，
     // info 顺序倒挂会让回读命中落库前的旧转录，把刚追加的终答覆盖为空白（切出切回才恢复）
     onFinish?.(turnBuilder.serialize(), turnBuilder.flattenText());
+    // info 严格等待策略：strict 先完成审查再收尾；其余（含数字阈值）异步执行，避免长时间阻塞
+    if (reviewSchedule.scheduled && reviewPolicy.syncBacklog === 'strict') {
+      await runAdvisorReviewAndDeliver();
+    }
     pushIdeChatEvent(yunaWinId, {
       type: 'done',
       threadId,
@@ -20899,60 +21044,9 @@ export async function runIdeChatTurn(
     };
     onSettled?.('completed', turnBuilder.flattenText(), completionSignal);
 
-    // info advisor 旁路审阅（fire-and-forget；角色未配置零开销，失败静默）：
-    // info 主轮结束后用第二模型审阅本轮 transcript，产出分级旁注入缓冲，下一轮 step 边界注入供主模型纠偏
-    // info 整段 try 包裹：同步序段（配置/目录/装配）异常不得污染已完成的轮次结果（否则产生二次 error/onSettled）
-    try {
-      const advisorConfig = resolveIdeAuxiliaryModelConfig('advisor', threadId);
-      const advisorSystemPrompt = advisorConfig ? catalogPromptText('agent.advisor.system', '') : '';
-      if (advisorConfig && advisorSystemPrompt) {
-        // info 只读工具子集（advisor 可核验，不授予写/命令）
-        const advisorToolNames = ['read', 'read_file', 'grep', 'glob', 'ast_grep', 'list_dir'];
-        const advisorTools = Object.fromEntries(
-          Object.entries(tools).filter(([name]) => advisorToolNames.includes(name)),
-        ) as ToolSet;
-        const hasAdvisorTools = Object.keys(advisorTools).length > 0;
-        // info advisor 登记（跨会话枚举可见；生命周期限本次旁路审阅，终态注销）
-        const advisorAgentId = `advisor:${threadId}:${Date.now().toString(36)}`;
-        AgentRegistryCore.global().register({
-          id: advisorAgentId,
-          displayName: advisorAgentId,
-          kind: 'advisor',
-          parentId: threadId,
-          status: 'running',
-          artifactsDir: resolveThreadArtifactsDir(threadId),
-        });
-        void runAdvisorReview({
-          modelConfig: advisorConfig,
-          systemPrompt: advisorSystemPrompt,
-          transcript: buildAdvisorTranscript(turnMessages, turnBuilder.flattenText()),
-          threadId,
-          signal: controller.signal,
-          ...(hasAdvisorTools ? { tools: advisorTools } : {}),
-          // info 跨轮去重：已产出的旁注指纹命中即不再重复产出/注入
-          previouslySeen: advisorSeenFingerprints(threadId),
-        })
-          .then((notes) => {
-            if (notes.length > 0) {
-              // info 入缓冲供下一轮注入（主模型纠偏）+ 推事件供渲染层轻量提示（C：可观测）
-              pushAdvisorNotes(threadId, notes);
-              pushIdeChatEvent(yunaWinId, { type: 'advisor_note', threadId, notes });
-              aiLogger.info(`[ide-agent] advisor 审阅完成: threadId=${threadId}, notes=${notes.length}`);
-            }
-          })
-          .catch(() => {
-            /* info 审阅失败静默（runAdvisorReview 内已兜底，此处防未处理拒绝） */
-          })
-          .finally(() => {
-            // info advisor 终态注销（旁路审阅结束，避免注册表悬挂）
-            AgentRegistryCore.global().unregister(advisorAgentId);
-          });
-      }
-    } catch (err) {
-      // info 同步序段兜底：配置/目录/装配异常静默留痕，不影响已完成的轮次
-      aiLogger.warn(
-        `[ide-agent] advisor 审阅启动失败（静默）: ${err instanceof Error ? err.message : String(err)}`,
-      );
+    // info 异步审查策略：done 之后再执行，不阻塞收尾
+    if (reviewSchedule.scheduled && reviewPolicy.syncBacklog !== 'strict') {
+      void runAdvisorReviewAndDeliver();
     }
 
     // info 投机压缩预生成（fire-and-forget；不阻塞事件收尾）：

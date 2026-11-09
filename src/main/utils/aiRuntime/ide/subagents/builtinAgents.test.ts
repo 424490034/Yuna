@@ -6,6 +6,7 @@
 import { IDE_BUILTIN_SUBAGENTS } from './builtinAgents';
 import {
   buildSubagentsToolCatalog,
+  matchSubagentByType,
   mergeDefinitionSources,
   type RuntimeSubagentDefinition,
 } from './subagentProfileCore';
@@ -20,7 +21,7 @@ function getReviewer(): RuntimeSubagentDefinition {
 }
 
 describe('IDE 内置子代理', () => {
-  it('内置 reviewer 默认启用且不含写入工具', () => {
+  it('内置 reviewer 默认启用且不含写入/命令工具', () => {
     const reviewer = getReviewer();
     expect(reviewer.enabled).toBe(true);
     expect(reviewer.origin).toBe('builtin');
@@ -28,6 +29,8 @@ describe('IDE 内置子代理', () => {
     expect(reviewer.tools).toContain('read');
     expect(reviewer.tools).not.toContain('edit');
     expect(reviewer.tools).not.toContain('write');
+    expect(reviewer.tools).not.toContain('run_command');
+    expect(reviewer.instructions).toContain('### Verdict');
   });
 
   it('同名用户/磁盘定义优先于内置', () => {
@@ -43,10 +46,7 @@ describe('IDE 内置子代理', () => {
       name: 'explore-disk',
       origin: 'disk',
     };
-    const merged = mergeDefinitionSources(
-      [userOverride],
-      [otherDisk, ...IDE_BUILTIN_SUBAGENTS],
-    );
+    const merged = mergeDefinitionSources([userOverride], [otherDisk, ...IDE_BUILTIN_SUBAGENTS]);
     const reviewers = merged.filter((def) => def.name === 'reviewer');
     expect(reviewers).toHaveLength(1);
     expect(reviewers[0]!.description).toBe('用户自定义审查');
@@ -54,5 +54,9 @@ describe('IDE 内置子代理', () => {
 
   it('TaskCreate 工具目录包含 reviewer', () => {
     expect(buildSubagentsToolCatalog(IDE_BUILTIN_SUBAGENTS)).toContain('reviewer');
+  });
+
+  it('按名称匹配且大小写不敏感', () => {
+    expect(matchSubagentByType(IDE_BUILTIN_SUBAGENTS, 'REVIEWER')?.name).toBe('reviewer');
   });
 });

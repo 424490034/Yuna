@@ -149,6 +149,8 @@ export type RoleModelSettings = {
 	vision?: string;
 	/** 市场技能内容翻译 */
 	translate?: string;
+	/** 文档格式清洗（转换前/后仅规范格式，不改写正文） */
+	formatClean?: string;
 };
 
 /** 辅助角色模型键白名单（settings:get 回显逐键归一的数据源；新增角色必须同步此处） */
@@ -161,6 +163,7 @@ export const ROLE_MODEL_SETTING_KEYS: readonly (keyof RoleModelSettings)[] = [
 	'judge',
 	'vision',
 	'translate',
+	'formatClean',
 ];
 
 /**
