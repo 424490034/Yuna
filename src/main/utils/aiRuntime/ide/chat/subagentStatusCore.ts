@@ -31,6 +31,25 @@ export const SUBAGENT_STATUS_INSTRUCTION =
 const STATUS_LINE_RE = /\[\s*status\s*:\s*(done|partial|blocked)\s*\]/i;
 
 /**
+ * 确保子代理结果带完成状态标记：
+ * - 已有合法标记时原样返回（不覆盖模型自评）；
+ * - 缺失时追加指定状态，供预算强制收尾等系统路径兜底。
+ * @param text 子代理结果文本
+ * @param status 缺失时补写的状态
+ * @returns 带状态标记的结果文本
+ */
+export function ensureSubagentStatus(
+  text: string,
+  status: SubagentResultStatus,
+): string {
+  if (parseSubagentStatus(text)) {
+    return text;
+  }
+  const body = text.trim();
+  return `${body}\n\n[status: ${status}]`;
+}
+
+/**
  * 解析子代理输出中的完成状态标记（取最后一次出现；无则 undefined）。
  */
 export function parseSubagentStatus(text: string): SubagentResultStatus | undefined {

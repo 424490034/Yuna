@@ -1,5 +1,6 @@
 // info subagentStatusCore 单测：状态标记解析（三态/大小写/末次取值）+ 回灌格式化
 import {
+  ensureSubagentStatus,
   formatSubagentResultForModel,
   parseSubagentStatus,
   SUBAGENT_RESULT_INLINE_MAX_CHARS,
@@ -31,6 +32,17 @@ describe('parseSubagentStatus', () => {
     expect(parseSubagentStatus('')).toBeUndefined();
     expect(parseSubagentStatus('已完成，无需继续')).toBeUndefined();
     expect(parseSubagentStatus('[status: unknown]')).toBeUndefined();
+  });
+});
+
+describe('ensureSubagentStatus', () => {
+  it('已有状态标记时原样返回（不覆盖模型自评）', () => {
+    expect(ensureSubagentStatus('结果\n[status: done]', 'partial')).toBe('结果\n[status: done]');
+  });
+
+  it('缺失状态时追加指定状态', () => {
+    expect(ensureSubagentStatus('预算耗尽', 'partial')).toBe('预算耗尽\n\n[status: partial]');
+    expect(ensureSubagentStatus('', 'blocked')).toBe('\n\n[status: blocked]');
   });
 });
 

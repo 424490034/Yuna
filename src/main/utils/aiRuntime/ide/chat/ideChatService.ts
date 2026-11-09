@@ -880,8 +880,11 @@ import {
   clampCommandTimeout,
   truncateCommandOutput,
   detectWindowsPosixShell,
+  COMMAND_MAX_TOTAL_OUTPUT_BYTES,
   TailBuffer,
 } from './shellCommandCore';
+// info 失控递归扫描预检（盘根/工作区外 dir /s、find、findstr /s、grep -r 等）
+import { detectRunawayScanCommand } from './commandRunawayGuard';
 // info 命令执行通道：通道判定与超时契约
 import {
 	describeChannelConflict,
@@ -1058,7 +1061,10 @@ import {
   validateSeanceDispatchInput,
 } from '../subagents/seancePolicyCore';
 // info 子任务派生闸：深度/并发/预算三闸，超限回压并带解释
-import { createSpawnPolicyCore } from '../subagents/spawnPolicyCore';
+import {
+  createSpawnPolicyCore,
+  resolveSubagentMaxConcurrency,
+} from '../subagents/spawnPolicyCore';
 // info 失败归因：工具/模型/环境三维（主轮失败事件附带建议）
 import { attributeFailure } from './failureAttributionCore';
 // info 轮检查点：每 step 落盘 partial，异常退出后恢复
@@ -1076,6 +1082,13 @@ import {
   buildSubagentBudgetPrepareStep,
   createSubagentCrossRoundBudget,
 } from '../subagents/subagentBudgetCore';
+// info 子代理请求预算阶梯（软提醒 → 强制无工具收尾 → 宽限后硬停，防请求空转）
+import {
+  buildSubagentRequestBudgetPrepareStep,
+  createSubagentRequestBudgetState,
+  resolveSubagentRequestBudget,
+  shouldHardStopSubagentRequestBudget,
+} from '../subagents/subagentRequestBudgetCore';
 // info 子代理 wake salvage 门控：失败重试仅在已见过 assistant 消息产出时启用
 import { shouldSalvageRetrySubagent } from './subAgentWakeSalvageCore';
 // info 主对话步数软预算（80%/95% 两档收尾引导，防主轮硬截断丢产出）
@@ -1092,6 +1105,7 @@ import {
 } from './continuationSettingsCore';
 // info 子代理轻量完成契约（末行 [status: done|partial|blocked]）：指令注入 + 回灌主模型格式化
 import {
+  ensureSubagentStatus,
   formatSubagentResultForModel,
   stripSubagentProgressNoise,
   SUBAGENT_STATUS_INSTRUCTION,
@@ -4290,15 +4304,22 @@ export function readSubagentCompletionProbeEnabled(): boolean {
 
 /**
  * 读取 workpool 并发上限（agent.workpoolMaxConcurrency）。
- * 语义：非有限正数时回退默认 4；用于 workpool worker 的并发封顶。
+ * 语义：非有限正数时回退默认 4；结果再预留 1 槽并钳制到派发闸上限，
+ * 保证池内 worker 不会占满全部槽位导致主代理紧急派发被拒。
  */
 export function readWorkpoolMaxConcurrency(): number {
   const raw = readAgentSettingsSnapshot().workpoolMaxConcurrency;
   const value = typeof raw === 'number' ? raw : Number(raw);
-  if (!Number.isFinite(value) || value <= 0) {
-    return DEFAULT_WORKPOOL_MAX_CONCURRENCY;
-  }
-  return Math.floor(value);
+  const configured =
+    !Number.isFinite(value) || value <= 0
+      ? DEFAULT_WORKPOOL_MAX_CONCURRENCY
+      : Math.floor(value);
+  // info 与派发闸同源：env 上限更低时以 env 为准，避免池 worker 超过闸上限
+  const envRaw = Number(process.env.YUAN_SUBAGENT_MAX_CONCURRENCY);
+  const envMax =
+    Number.isFinite(envRaw) && envRaw > 0 ? Math.floor(envRaw) : undefined;
+  const base = envMax === undefined ? configured : Math.min(configured, envMax);
+  return resolveSubagentMaxConcurrency(base);
 }
 
 // info 「身份预设」域设置读取已下沉至 ideProviderIdentityStore（本模块重导出保持向后兼容；
@@ -4406,6 +4427,13 @@ const SUBAGENT_BASE_SYSTEM_PROMPT = [
   '- 工具调用失败时：读错误信息、调整参数后重试，不要原样重复。',
   '- 无法确定的信息明确说明，禁止编造。',
   '- 完成后输出简洁的结果摘要（结论 + 关键变更/发现列表），不复述任务描述。',
+  '## 任务收敛（强制）',
+  '- 开工前先明确范围：允许读取/改动的路径或模块、验收标准、停止条件；prompt 未给定时按最小范围执行，并在结果中写明你的假设。',
+  '- 文件发现一律用 glob/grep 并限定目录与文件名模式；禁止 `dir /s`、`find /`、无路径递归 grep、扫描 node_modules/.git/盘根。',
+  '- 不要执行「核对每一个 X」这类 O(n) 全量任务：先抽样并声明覆盖率；无法全覆盖时列出已核实项与未核实项，不要无限检索。',
+  '- 连续 6 次只读工具调用仍没有写入或明确结论时，立即停止扩大范围：给出结论、报告阻塞，或交回 partial。',
+  '- 收到软预算提醒时开始收尾：已全部完成输出 `[status: done]`，仍有未做项输出 `[status: partial]`；收到强制收尾/步数耗尽指令时才必须输出 `[status: partial]`。',
+  '- 结果只写结论、关键路径/证据与未完成项；不复述任务描述，不粘贴大段工具输出。',
   '## 同伴通信',
   '本轮工具集中存在 `write` 工具时适用以下同伴通信；否则忽略本段。',
   '- 对等通信：可用 `write agent://<id>` 向主会话或同伴子代理投递消息；`write agent://all` 向全部可见同伴广播。消息只用于快速协调，勿发送长篇内容。',
@@ -5875,7 +5903,10 @@ async function waitForSpawnSlot(
   const configured = Number(process.env.YUAN_SUBAGENT_MAX_CONCURRENCY);
   const policy = createSpawnPolicyCore({
     maxDepth: 3,
-    maxConcurrency: Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 4,
+    // info 闸上限保持原始配置；workpool 自行预留 1 槽（readWorkpoolMaxConcurrency），
+    // info 保证池最多用 N-1 槽，第 N 槽留给主代理的紧急/非池派发
+    maxConcurrency:
+      Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 4,
   });
   /** 当前活跃子任务数 */
   const activeCount = (): number =>
@@ -6967,7 +6998,8 @@ export async function buildIdeToolSet(
           'Run ONE fact command per call (pipelines are fine); complex scripts, heredocs and command substitution belong to a dedicated tool. ' +
           'File redirection (except >/dev/null), tee, sed -i, and filesystem write commands (rm/mv/cp/touch/mkdir) are blocked: ' +
           'use write_file/edit_file for file changes; NEVER emulate search/reading with shell grep/cat. ' +
-          'Long output is truncated keeping the LAST 5MB — write build logs to a file (via redirection excluded above) or use grep to inspect them. ' +
+          'Long output is capped: the head (20%) and tail (80%) of the first 100k chars are kept and the full text is saved to an artifact path you can read/grep. ' +
+          'Recursive scans outside the workspace or at a drive root (dir /s, find /, findstr /s without a scoped path) are rejected — use glob/grep with a scoped path instead. ' +
           'Use the cwd parameter to work inside the main project; a reference project lives outside the workspace, so reach it with an absolute `cd` inside the command. ' +
           (execCapabilities.backgroundEnabled
             ? 'Commands running longer than the foreground threshold are automatically backgrounded (returns id=job_...); ' +
@@ -7036,6 +7068,14 @@ export async function buildIdeToolSet(
           effectiveCommand = plan.command;
         } catch (err) {
           return `error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+        // info 失控扫描预检：按解析后的真实 cwd 判定（盘根/工作区外递归枚举直接拒绝）
+        const runaway = detectRunawayScanCommand(effectiveCommand, {
+          workspaceRoot,
+          baseCwd: effectiveCwd ?? input.cwd,
+        });
+        if (runaway) {
+          return `error: ${runaway.reason}。${runaway.suggestion}`;
         }
         // info 审批卡展示真实执行形态（含生效工作目录），避免用户在不知目录的情况下批准
         const approvalCommand =
@@ -7271,6 +7311,8 @@ export async function buildIdeToolSet(
           let cancelTimer = (): void => undefined;
           // info 退出码记录（close 事件写入；后台 run 闭包据此映射 failed 结算）
           let exitCode: number | null = null;
+          // info 超时/输出封顶等强制终止标记：close 不得把失败退出码覆盖回成功
+          let forcedFailure = false;
           const promise = new Promise<string>((resolve) => {
             // info windowsHide ：GUI 主进程下 spawn 不闪控制台黑框
             const child = spawn(shellCommand, shellArgs, {
@@ -7340,16 +7382,19 @@ export async function buildIdeToolSet(
               // info 快照对账 + 溢出落盘判定完成后才返回命令结果（await 语义），保证轮次收尾补丁含命令变更
               void snapshotShellChanges().finally(() => {
                 const spillResult = spillWriter?.finalize();
-                const spillNotice =
-                  spillResult?.spilled === true
-                    ? `\n[full output written to ${spillResult.logRelPath} (${spillResult.totalBytes} bytes); use read/grep on it for earlier output]`
-                    : '';
-                resolve(truncateCommandOutput(result) + spillNotice);
+                const artifactPath =
+                  spillResult?.spilled === true ? spillResult.logRelPath : undefined;
+                const spillNotice = artifactPath
+                  ? `\n[full output written to ${artifactPath} (${spillResult?.totalBytes ?? 0} bytes); use read/grep on it for earlier output]`
+                  : '';
+                resolve(truncateCommandOutput(result, { artifactPath }) + spillNotice);
               });
             };
             // info 超时截止：deadlineMs 为 null 时不装计时器（不设命令截止时间）
             if (deadlineMs !== null) {
               const timer = setTimeout(() => {
+                forcedFailure = true;
+                exitCode = -1;
                 onAbortKill();
                 // info 超时输出同走编码嗅探解码（GBK 输出不乱码）
                 finish(
@@ -7358,24 +7403,48 @@ export async function buildIdeToolSet(
               }, deadlineMs);
               cancelTimer = () => clearTimeout(timer);
             }
+            // info 运行期输出封顶：总字节超限即杀进程树（防失控扫描拖垮磁盘/内存），完整前缀已落盘 artifact
+            let outputLimitHit = false;
+            const finishOnOutputLimit = (): void => {
+              if (outputLimitHit) {
+                return;
+              }
+              const totalSeen = stdoutBuf.totalBytesSeen + stderrBuf.totalBytesSeen;
+              if (totalSeen <= COMMAND_MAX_TOTAL_OUTPUT_BYTES) {
+                return;
+              }
+              outputLimitHit = true;
+              forcedFailure = true;
+              exitCode = -1;
+              onAbortKill();
+              finish(
+                `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}\n` +
+                  `error: 输出超过 ${COMMAND_MAX_TOTAL_OUTPUT_BYTES} 字节，已终止命令（疑似失控递归扫描；请改用 glob/grep 并限定路径）`.trim(),
+              );
+            };
             child.stdout.on('data', (chunk: Buffer) => {
               stdoutBuf.append(chunk);
               spillWriter?.append(chunk);
               jobStreams.append(jobStdoutStreamId, chunk);
+              finishOnOutputLimit();
             });
             child.stderr.on('data', (chunk: Buffer) => {
               stderrBuf.append(chunk);
               spillWriter?.append(chunk);
               jobStreams.append(jobStderrStreamId, chunk);
+              finishOnOutputLimit();
             });
             child.on('error', (err) => {
               finish(`error: ${err.message}`);
             });
             child.on('close', (code) => {
-              exitCode = code;
+              // info 强制终止（超时/输出封顶）保留失败退出码，防后台结算误判 completed
+              if (!forcedFailure) {
+                exitCode = code;
+              }
               // info 命令成功（exit 0）才按 bash 结果精确失效 forge PR 缓存（git push 目标仓）；
               // info 失败/中止/超时路径不失效（一次陈旧优于误清）
-              if (code === 0) {
+              if (!forcedFailure && code === 0) {
                 void invalidateForgeCacheForBashResult(
                   preparedCommand,
                   effectiveCwd ?? workspaceRoot,
@@ -8087,6 +8156,14 @@ export async function buildIdeToolSet(
               if (!data) {
                 return 'error: data is required (include \\r or \\n to submit)';
               }
+              // info 失控扫描预检：向已 cd 到工作区外的会话投递递归扫描命令同样拒绝
+              const writeRunaway = detectRunawayScanCommand(data, {
+                workspaceRoot,
+                baseCwd: svc.getTerminalSession(id)?.cwd,
+              });
+              if (writeRunaway) {
+                return `error: ${writeRunaway.reason}。${writeRunaway.suggestion}`;
+              }
               // info 写入即向 pty 提交按键（可能执行任意命令，多行按键流无法可靠过安全白名单），恒确认
               const writeGateError = await gateTerminal(
                 'write',
@@ -8154,6 +8231,7 @@ export async function buildIdeToolSet(
                   'or use list_profiles + open + write/read for a persistent interactive session.'
                 );
               }
+              // info 失控扫描预检：盘根/工作区外递归枚举在执行前直接拒绝（附可操作建议）
               const runGateError = await gateTerminal(
                 'run',
                 command,
@@ -8164,6 +8242,17 @@ export async function buildIdeToolSet(
               }
               // info 会话内执行：在既有会话中运行并等待完成（工作目录与环境延续）
               const existingSessionId = (input.session_id ?? '').trim();
+              // info 预检基准 cwd：既有会话用 session.cwd（可能已 cd 到工作区外），否则用入参 cwd/工作区根
+              const runBaseCwd = existingSessionId
+                ? svc.getTerminalSession(existingSessionId)?.cwd
+                : input.cwd;
+              const runRunaway = detectRunawayScanCommand(command, {
+                workspaceRoot,
+                baseCwd: runBaseCwd,
+              });
+              if (runRunaway) {
+                return `error: ${runRunaway.reason}。${runRunaway.suggestion}`;
+              }
               if (existingSessionId) {
                 const session = svc.getTerminalSession(existingSessionId);
                 if (!session) {
@@ -8251,6 +8340,14 @@ export async function buildIdeToolSet(
               const command = (input.command ?? '').trim();
               if (!command) {
                 return 'error: command is required for exec';
+              }
+              // info 失控扫描预检：盘根/工作区外递归枚举在执行前直接拒绝（附可操作建议）
+              const execRunaway = detectRunawayScanCommand(command, {
+                workspaceRoot,
+                baseCwd: input.cwd,
+              });
+              if (execRunaway) {
+                return `error: ${execRunaway.reason}。${execRunaway.suggestion}`;
               }
               const resolved = await store.resolveTerminalToolExecCreateOpts(
                 profileNeedle,
@@ -10243,7 +10340,11 @@ export async function buildIdeToolSet(
             'Dispatch a sub-agent to complete an independent sub-task in the background and return its taskId ' +
             'immediately. The sub-agent runs with workspace tools (no nested dispatch) and its result ' +
             'can be read later via TaskOutput/TaskGet. Use it for parallelizable independent work. ' +
-            'When a configured subagent matches (see Available Agents), pass subagentType with its name.' +
+            'When a configured subagent matches (see Available Agents), pass subagentType with its name. ' +
+            'Dispatch contract: each prompt must be self-contained and SCOPED — name the exact paths/modules, ' +
+            'acceptance criteria and stop conditions; never dispatch an O(n) "verify every X" task without a ' +
+            'sample plan (state coverage and what stays unverified); file discovery must use glob/grep with a ' +
+            'scoped path, and sub-agents are budget-capped (they hand back partial findings when the budget runs out).' +
             (subagentsCatalog ? `\n\n${subagentsCatalog}` : ''),
           inputSchema: z.object({
             prompt: z
@@ -10426,6 +10527,18 @@ export async function buildIdeToolSet(
             const roundBudget = createSubagentCrossRoundBudget(
               SUB_AGENT_YIELD_RESUME_MAX,
             );
+            // info 请求预算阶梯：普通子代理 60/90/95，只读聚焦 30/45/50；
+            // info keep-alive worker 由 workpool 自行限流，不叠加请求预算
+            const requestBudgetState = createSubagentRequestBudgetState();
+            const requestBudget =
+              task.keepAlive === true
+                ? null
+                : resolveSubagentRequestBudget({
+                    focused:
+                      seanceActive ||
+                      matchedDef?.name === 'explore' ||
+                      input.subagentType?.trim().toLowerCase() === 'explore',
+                  });
             // info wake salvage 门控状态：本次运行是否已见过 assistant 消息产出
             // info （首响应即失败的请求无产出可打捞，不做无意义 salvage 重试）
             let sawAssistantOutput = false;
@@ -10901,48 +11014,96 @@ export async function buildIdeToolSet(
                   threadId,
                   signal: controller.signal,
                 }) as ToolSet,
-                // info 轮次与主对话共用设置域 maxToolRounds（同源设置，未设置默认 50）
-                stopWhen: stepCountIs(resolveIdeAgentMaxSteps()),
-                // info 步数软预算收尾引导：接近硬上限时每步请求尾部注入提醒，
-                // info 模型提前输出最终报告防硬截断丢产出（硬上限语义不变；不限制时不装配）
-                ...((() => {
-                  const budgetPrepareStep = buildSubagentBudgetPrepareStep(
-                    resolveIdeAgentMaxSteps(),
-                    // info 通知判定按跨轮累计消耗步数（yield 等待轮不计步，恢复后预算延续）
-                    { priorSteps: () => roundBudget.consumedSteps() },
-                  );
-                  if (!budgetPrepareStep) {
-                    return {};
-                  }
-                  // info 进程级暂停门：子代理模型调用前同样驻留（子代理与主会话共用同一门）
+                // info 轮次与主对话共用设置域 maxToolRounds（同源设置，未设置默认 50）；
+                // info 跨轮累计剩余额度：每轮 stopWhen 不再重置，防 yield/续跑轮突破总步数
+                ...(() => {
+                  const subMaxSteps = resolveIdeAgentMaxSteps();
+                  // info keepAlive worker 按批计算预算（长期驻留，不跨批累计）；
+                  // info 普通子代理跨轮累计剩余额度，防 yield/续跑轮突破总步数
+                  const priorStepsForBudget =
+                    task.keepAlive === true
+                      ? (): number => 0
+                      : (): number => roundBudget.consumedSteps();
+                  const subRemainingSteps =
+                    task.keepAlive === true || !Number.isFinite(subMaxSteps)
+                      ? subMaxSteps
+                      : Math.max(1, Math.floor(subMaxSteps) - roundBudget.consumedSteps());
+                  // info 请求预算 prepareStep：软提醒 → 强制无工具收尾 → 硬停（keepAlive 关闭）
+                  const requestBudgetPrepareStep = buildSubagentRequestBudgetPrepareStep({
+                    budget: requestBudget,
+                    state: requestBudgetState,
+                    priorSteps: priorStepsForBudget,
+                  });
+                  // info 硬停条件：宽限耗尽后终止，兜底 provider 忽略 activeTools 的情况
+                  const requestBudgetStopWhen = requestBudget
+                    ? ({ steps }: { steps: readonly unknown[] }): boolean =>
+                        shouldHardStopSubagentRequestBudget(
+                          priorStepsForBudget() + steps.length,
+                          requestBudget,
+                        )
+                    : undefined;
+                  // info 步数软预算 prepareStep：接近硬上限时每步请求尾部注入提醒
+                  const budgetPrepareStep = buildSubagentBudgetPrepareStep(subMaxSteps, {
+                    priorSteps: priorStepsForBudget,
+                  });
                   return {
-                    prepareStep: async (
-                      params: Parameters<typeof budgetPrepareStep>[0],
-                    ): Promise<ReturnType<typeof budgetPrepareStep>> => {
-        await waitBeforeModelCall({ threadId, signal: controller.signal });
-        // info 中止后不得继续出队 steer/后台结果（否则消息被消费却不发送）
-        if (controller.signal.aborted) {
-          controller.signal.throwIfAborted();
-        }
-                      const next = await budgetPrepareStep(params);
-                      if (!subAnthropicCacheEnabled) {
-                        return next;
+                    stopWhen: requestBudgetStopWhen
+                      ? [stepCountIs(subRemainingSteps), requestBudgetStopWhen]
+                      : stepCountIs(subRemainingSteps),
+                    ...((() => {
+                      if (!budgetPrepareStep && !requestBudgetPrepareStep) {
+                        return {};
                       }
-                      // 每个 step 重新挂滚动缓存断点，避免工具结果追加后尾部失缓
-                      const messages = next?.messages ?? params.messages;
+                      // info 进程级暂停门：子代理模型调用前同样驻留（子代理与主会话共用同一门）
                       return {
-                        ...(next ?? {}),
-                        messages: applyAnthropicCacheBreakpoints(
-                          [...messages],
-                          {
-                            messageBudget: 2,
-                            ttlMode: subPromptCacheTtl,
-                          },
-                        ),
+                        prepareStep: async (params: {
+                          messages: ModelMessage[];
+                          steps?: readonly unknown[];
+                        }): Promise<{
+                          messages?: ModelMessage[];
+                          activeTools?: never[];
+                          toolChoice?: 'none';
+                        } | undefined> => {
+                          await waitBeforeModelCall({ threadId, signal: controller.signal });
+                          // info 中止后不得继续出队 steer/后台结果（否则消息被消费却不发送）
+                          if (controller.signal.aborted) {
+                            controller.signal.throwIfAborted();
+                          }
+                          // info 步数提醒先追加，再交给请求预算判断是否强制收尾
+                          const stepNext = budgetPrepareStep
+                            ? await budgetPrepareStep(params)
+                            : undefined;
+                          const messagesAfterStep = stepNext?.messages ?? params.messages;
+                          const requestNext = requestBudgetPrepareStep
+                            ? requestBudgetPrepareStep({
+                                messages: messagesAfterStep,
+                                steps: params.steps,
+                              })
+                            : undefined;
+                          const messages = requestNext?.messages ?? messagesAfterStep;
+                          const merged = {
+                            ...(stepNext ?? {}),
+                            ...(requestNext ?? {}),
+                          };
+                          if (!subAnthropicCacheEnabled) {
+                            if (!stepNext && !requestNext) {
+                              return undefined;
+                            }
+                            return { ...merged, messages };
+                          }
+                          // 每个 step 重新挂滚动缓存断点，避免工具结果追加后尾部失缓
+                          return {
+                            ...merged,
+                            messages: applyAnthropicCacheBreakpoints([...messages], {
+                              messageBudget: 2,
+                              ttlMode: subPromptCacheTtl,
+                            }),
+                          };
+                        },
                       };
-                    },
+                    })()),
                   };
-                })()),
+                })(),
                 abortSignal: controller.signal,
                 // info 子代理继承采样温度/thinking 档位/输出上限（managedSubagents 继承语义；
                 // info Anthropic thinking 联动与主对话同款：开启思考时温度强制 1、输出上限抬到 budget 之上）
@@ -11205,10 +11366,26 @@ export async function buildIdeToolSet(
               // info subStream.text 仅最后一步文本，中间步会从 messages 骨架丢失
               const rawResultText =
                 (task.liveOutput ?? '').trim() || finalText.trim();
-              const resultText =
+              let resultText =
                 stripSubagentProgressNoise(rawResultText) ||
                 finalText.trim() ||
                 '（子 agent 无输出）';
+              // info 预算强制收尾：请求预算或跨轮步预算耗尽时补 partial，避免主模型误判为完成
+              const cumulativeStepLimit = resolveIdeAgentMaxSteps();
+              const stepBudgetExhausted =
+                task.keepAlive !== true &&
+                Number.isFinite(cumulativeStepLimit) &&
+                roundBudget.consumedSteps() >= Math.floor(cumulativeStepLimit);
+              if (
+                requestBudgetState.wrapUpSent ||
+                requestBudgetState.hardStopSent ||
+                stepBudgetExhausted
+              ) {
+                if (resultText === '（子 agent 无输出）') {
+                  resultText = '步数/请求预算耗尽，子代理未产出最终报告。';
+                }
+                resultText = ensureSubagentStatus(resultText, 'partial');
+              }
               // info 本轮流文本快照入续跑历史（liveOutput 跨轮累积，续跑轮 assistant 回灌用）
               if (resultText && resultText !== '（子 agent 无输出）') {
                 subTurnMessages.push({

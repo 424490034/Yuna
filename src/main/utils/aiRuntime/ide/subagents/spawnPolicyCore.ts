@@ -62,6 +62,22 @@ const DEFAULT_MAX_DEPTH = 3;
 /** 缺省最大并发 */
 const DEFAULT_MAX_CONCURRENCY = 4;
 
+/** 预留并发槽数：并发池默认不满载，给前台/紧急派发留 1 个槽位 */
+export const SUBAGENT_RESERVED_SLOTS = 1;
+
+/**
+ * 解析子代理有效并发上限：配置值（env 等）减去预留槽，至少保留 1。
+ * @param configured 原始配置值（未配置回退缺省 4）
+ * @returns 有效子代理并发上限
+ */
+export function resolveSubagentMaxConcurrency(configured?: number): number {
+  const base =
+    typeof configured === 'number' && Number.isFinite(configured) && configured > 0
+      ? Math.floor(configured)
+      : DEFAULT_MAX_CONCURRENCY;
+  return Math.max(1, base - SUBAGENT_RESERVED_SLOTS);
+}
+
 /** 各原因码的说明文案与回压标记 */
 const REASON_TEXT: Record<SpawnDecisionReason, { suffix: string; backpressure: boolean }> = {
   'within-limit': { suffix: '派生在上限内，可立即开始。', backpressure: false },

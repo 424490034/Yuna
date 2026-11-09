@@ -1,6 +1,8 @@
 import {
   checkCommandSideEffects,
   clampCommandTimeout,
+  COMMAND_MAX_BUFFER_BYTES,
+  TailBuffer,
   truncateCommandOutput,
 } from '../chat/shellCommandCore';
 import { buildSpecialistToolNames } from '../team/teamToolPoolCore';
@@ -35,14 +37,25 @@ describe('shellCommandCore 命令执行纯核心', () => {
     expect(clampCommandTimeout(999_999)).toBe(600_000);
   });
 
-  it('truncateCommandOutput 保尾部并附省略提示', () => {
+  it('truncateCommandOutput 头尾保留并附省略提示', () => {
     expect(truncateCommandOutput('short')).toBe('short');
-    const long = `${'x'.repeat(99_999)}tail`;
+    const long = `HEAD${'x'.repeat(99_999)}TAIL`;
     const truncated = truncateCommandOutput(long);
-    // info 保尾部语义（环形缓冲）：尾部原文保留 + 头部省略提示（英文，采用工具输出语言约定）
-    expect(truncated).toContain('head');
+    // info 头尾保留语义（middle 省略）：早期报错（头）与结尾汇总（尾）都不丢
+    expect(truncated).toContain('middle');
     expect(truncated).toContain('omitted');
-    expect(truncated).toContain('tail');
+    expect(truncated.startsWith('HEAD')).toBe(true);
+    expect(truncated).toContain('TAIL');
+  });
+
+  it('TailBuffer keeps both the real head and the rolling tail', () => {
+    const buffer = new TailBuffer();
+    buffer.append(Buffer.from('HEAD-MARK'));
+    buffer.append(Buffer.alloc(COMMAND_MAX_BUFFER_BYTES, 0x41));
+    buffer.append(Buffer.from('TAIL-MARK'));
+    const text = buffer.toBuffer().toString('utf8');
+    expect(text.startsWith('HEAD-MARK')).toBe(true);
+    expect(text.endsWith('TAIL-MARK')).toBe(true);
   });
 });
 

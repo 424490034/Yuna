@@ -7,6 +7,7 @@
 import {
   createSpawnPolicyCore,
   resolveSpawnDecision,
+  resolveSubagentMaxConcurrency,
   type SpawnPolicyInput,
 } from '../spawnPolicyCore';
 
@@ -160,5 +161,23 @@ describe('createSpawnPolicyCore · 缺省上限', () => {
   it('调用方可覆盖核心缺省上限', () => {
     const core = createSpawnPolicyCore({ maxDepth: 1 });
     expect(core.decide({ requested: 1, depth: 0, maxDepth: 5 }).reason).toBe('within-limit');
+  });
+});
+
+describe('resolveSubagentMaxConcurrency', () => {
+  it('默认 4 减预留 1 槽，有效并发为 3', () => {
+    expect(resolveSubagentMaxConcurrency()).toBe(3);
+    expect(resolveSubagentMaxConcurrency(undefined)).toBe(3);
+  });
+
+  it('显式配置生效并减预留槽；配置 1 时至少保留 1', () => {
+    expect(resolveSubagentMaxConcurrency(8)).toBe(7);
+    expect(resolveSubagentMaxConcurrency(1)).toBe(1);
+  });
+
+  it('非法配置回退默认档', () => {
+    expect(resolveSubagentMaxConcurrency(Number.NaN)).toBe(3);
+    expect(resolveSubagentMaxConcurrency(0)).toBe(3);
+    expect(resolveSubagentMaxConcurrency(-2)).toBe(3);
   });
 });
