@@ -87,6 +87,21 @@ describe('petSettingsRpc', () => {
     expect(mockPushSnapshot).toHaveBeenCalledTimes(1);
   });
 
+  // info update：语音播报开关与音量在白名单内（此前缺失导致点击无反应）
+  it('update 动作接受语音播报开关与音量', async () => {
+    await idePetSettingsRpc(
+      buildRequest({
+        action: 'update',
+        patch: { voiceAnnounceEnabled: false, voiceAnnounceVolume: 45 },
+      }),
+    );
+    expect(mockUpdateSettings).toHaveBeenCalledWith({
+      voiceAnnounceEnabled: false,
+      voiceAnnounceVolume: 45,
+    });
+    expect(mockPushSnapshot).toHaveBeenCalledTimes(1);
+  });
+
   // info update：越界数值被剔除（交由存储层默认值兜底语义由白名单保证）
   it('update 动作剔除越界数值字段', async () => {
     await idePetSettingsRpc(

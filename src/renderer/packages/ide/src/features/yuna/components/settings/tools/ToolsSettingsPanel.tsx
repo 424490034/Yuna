@@ -106,7 +106,7 @@ export function ToolsSettingsPanel(props: ToolsSettingsPanelProps) {
 			</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'localModels'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
-					{visited.has('localModels') ? <LocalModelsPanel /> : null}
+					{visited.has('localModels') ? <LocalModelsPanel shell={props.shell} /> : null}
 				</Suspense>
 			</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'fileeEngine'}>

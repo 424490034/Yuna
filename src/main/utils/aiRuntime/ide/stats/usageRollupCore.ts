@@ -108,6 +108,9 @@ export function eventToUsageFacts(event: UsageEventFacts): UsageFacts {
   const output = event.output ?? 0;
   const cacheRead = event.cacheRead ?? 0;
   const cacheWrite = event.cacheWrite ?? 0;
+  // info AI SDK input 含缓存 token；只有非包含口径时才把缓存量补进总量，避免重复累计
+  const cachedTokens = Math.max(0, cacheRead) + Math.max(0, cacheWrite);
+  const totalTokens = event.total ?? input + output + (input >= cachedTokens ? 0 : cachedTokens);
   const ttft = event.ttftMs;
   const duration = event.durationMs;
   return {
@@ -118,7 +121,7 @@ export function eventToUsageFacts(event: UsageEventFacts): UsageFacts {
     outputTokens: output,
     cacheReadTokens: cacheRead,
     cacheWriteTokens: cacheWrite,
-    totalTokens: event.total ?? input + output + cacheRead + cacheWrite,
+    totalTokens,
     costTotal: event.costTotal ?? 0,
     noCacheInputCost: event.noCacheInputCost ?? 0,
     cachedPromptCost: event.cachedPromptCost ?? 0,

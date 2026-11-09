@@ -25,6 +25,10 @@ class LocalSttDownloadService extends LocalVoiceDownloadService {
   // info 切换档位，非法档位直接拒绝
   selectTier(value: unknown): LocalSttTier {
     if (typeof value === 'string' && Object.prototype.hasOwnProperty.call(LOCAL_STT_MODELS, value)) {
+      // info 切换档位时清除上一档位的失败态
+      if (this.selectedTier !== value) {
+        this.clearError()
+      }
       this.selectedTier = value as LocalSttTier
       return this.selectedTier
     }

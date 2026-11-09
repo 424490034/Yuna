@@ -1,6 +1,7 @@
 /** 桌宠设置接口（nodeServer POST 通道）：读取/更新设置快照 */
 
 import type { PetSettings, PetSettingsSnapshot } from '../../../../../../../main/utils/petDesktop/petSettings';
+import type { PetVoiceStatus } from '../../../../../../../main/utils/routerWin/kkDesktop/types';
 import { useRequest } from '../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../consts/request';
 
@@ -35,6 +36,16 @@ export const useUpdatePetSettings = () =>
   useRequest<PetSettingsRpcResponse, PetSettingsRpcBody>(
     {
       url: NodeIPCServerUrl.IdePetSettingsRpc,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 桌宠语音能力自检（TTS 引擎与本地模型就绪态；手动触发） */
+export const usePetVoiceStatus = () =>
+  useRequest<PetVoiceStatus, Record<string, never>>(
+    {
+      url: NodeIPCServerUrl.PetDesktopVoiceStatus,
       method: 'post',
     },
     { manual: true },

@@ -23,6 +23,7 @@ import {
 /** 桌宠设置数值字段边界（与 petSettingsStore clamp 边界一致） */
 const PET_SETTING_NUMBER_BOUNDS = {
   soundVolume: { min: 0, max: 100 },
+  voiceAnnounceVolume: { min: 0, max: 100 },
   pomodoroMinutes: { min: 1, max: 120 },
   nightCareMinutes: { min: 5, max: 60 },
   size: { min: 40, max: 400 },
@@ -32,6 +33,7 @@ const PET_SETTING_NUMBER_BOUNDS = {
 const PET_SETTING_BOOL_KEYS = [
   'enabled',
   'soundEnabled',
+  'voiceAnnounceEnabled',
   'workOutputBubble',
   'subagentBubble',
   'bubbleNotice',
@@ -46,6 +48,7 @@ const PET_SETTING_BOOL_KEYS = [
 /** 桌宠设置数值字段名集合（update 补丁白名单） */
 const PET_SETTING_NUMBER_KEYS = [
   'soundVolume',
+  'voiceAnnounceVolume',
   'pomodoroMinutes',
   'nightCareMinutes',
   'size',

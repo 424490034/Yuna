@@ -22,6 +22,8 @@ export interface VoiceDownloadTarget {
 export interface VoiceReadyMarker {
   /** 模型标识 */
   modelId: string
+  /** 下载仓库（用于识别同 id 仓库升级；旧标记可缺省） */
+  repo?: string
   /** 完成时间 */
   downloadedAt: string
   /** 目录字节数 */
@@ -90,6 +92,7 @@ export async function readVoiceMarker(markerPath: string): Promise<VoiceReadyMar
     if (typeof parsed.modelId !== 'string') return null
     return {
       modelId: parsed.modelId,
+      ...(typeof parsed.repo === 'string' ? { repo: parsed.repo } : {}),
       downloadedAt: typeof parsed.downloadedAt === 'string' ? parsed.downloadedAt : '',
       bytes: typeof parsed.bytes === 'number' ? parsed.bytes : 0,
     }
@@ -135,10 +138,14 @@ export abstract class LocalVoiceDownloadService extends LocalModelDownloadServic
     return false
   }
 
-  // info 指定目标是否就绪：标记模型匹配且该目标权重目录非空
-  protected isTargetReady(target: VoiceDownloadTarget): boolean {
+  // info 指定目标是否就绪：标记模型匹配且（可选）该目标权重目录非空
+  protected isTargetReady(target: VoiceDownloadTarget, requireWeights = true): boolean {
     const marker = readMarkerSync(this.markerPath())
     if (!marker || marker.modelId !== target.modelId) return false
+    // info 仓库升级（同 modelId 不同 repo）时旧标记失效
+    if (marker.repo && marker.repo !== target.repo) return false
+    // info 新标记含 repo 且匹配时，kokoro 等自管缓存后端可只认标记
+    if (!requireWeights && marker.repo === target.repo) return true
     const repos = [target.repo, target.companionRepo].filter(
       (repo): repo is string => Boolean(repo),
     )
@@ -163,6 +170,7 @@ export abstract class LocalVoiceDownloadService extends LocalModelDownloadServic
     )
     const marker: VoiceReadyMarker = {
       modelId: target.modelId,
+      repo: target.repo,
       downloadedAt: new Date().toISOString(),
       bytes: await directorySize(this.modelsDir),
     }
@@ -219,6 +227,7 @@ function readMarkerSync(markerPath: string): VoiceReadyMarker | null {
     if (typeof parsed.modelId !== 'string') return null
     return {
       modelId: parsed.modelId,
+      ...(typeof parsed.repo === 'string' ? { repo: parsed.repo } : {}),
       downloadedAt: typeof parsed.downloadedAt === 'string' ? parsed.downloadedAt : '',
       bytes: typeof parsed.bytes === 'number' ? parsed.bytes : 0,
     }

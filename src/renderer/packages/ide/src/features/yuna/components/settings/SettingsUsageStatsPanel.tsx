@@ -19,6 +19,7 @@ import type {
 import type { UserLlmProvider, UserModelEntry } from '../../utils/modelCatalog';
 import { providerDisplayLabel } from '../../utils/modelCatalog';
 import { useThreadCacheMetrics } from '../../hooks/useThreadCacheMetrics';
+import { uncachedInputTokens } from '../../../../../../../../shared/ide/tokenUsage';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -74,7 +75,13 @@ function totalLines(bucket?: UsageStatsAgentDay): number {
 }
 
 function eventTotalTokens(e: UsageStatsTokenEvent): number {
-	return (e.input ?? 0) + (e.output ?? 0) + (e.cacheRead ?? 0) + (e.cacheWrite ?? 0);
+	// info input 含缓存 token，总量按未缓存输入 + 缓存读写 + 输出计算，避免重复累计
+	return (
+		uncachedInputTokens(e.input, e.cacheRead, e.cacheWrite) +
+		(e.output ?? 0) +
+		(e.cacheRead ?? 0) +
+		(e.cacheWrite ?? 0)
+	);
 }
 
 /** 英文 K / M / B 缩写（用于图表轴、表格展示） */

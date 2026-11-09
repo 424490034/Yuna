@@ -100,7 +100,12 @@ export async function isLocalTtsModelReady(model: LocalTtsModelId): Promise<bool
   if (markerModelId !== model) {
     return false;
   }
-  return hasRepoWeights(LOCAL_TTS_MODELS[model].repo);
+  const spec = LOCAL_TTS_MODELS[model];
+  // info kokoro-js 使用自身嵌套 transformers 缓存，就绪标记即视为下载完成
+  if (spec.backend === 'kokoro') {
+    return true;
+  }
+  return hasRepoWeights(spec.repo);
 }
 
 /** 从 pipeline 结果提取音频样本与采样率 */
@@ -213,8 +218,8 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
         try {
           const pipeline = await loadPipeline(model);
           const options: Record<string, unknown> = {};
-          // info 仅 kokoro 支持 voice 选择；留空时使用模型默认
-          if (model === 'kokoro' && context.settings.localTtsVoice) {
+          // info 仅声明支持 voice 的模型传入音色；留空时使用模型默认
+          if (LOCAL_TTS_MODELS[model].supportsVoice && context.settings.localTtsVoice) {
             options.voice = context.settings.localTtsVoice;
           }
           result = await pipeline(text, options);

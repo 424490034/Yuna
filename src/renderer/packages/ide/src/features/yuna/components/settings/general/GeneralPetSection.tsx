@@ -22,7 +22,7 @@ interface GeneralPetSectionProps {
 /**
  * 通用面板「桌宠」区块
  */
-export function GeneralPetSection(_props: GeneralPetSectionProps) {
+export function GeneralPetSection(props: GeneralPetSectionProps) {
 	const { t } = useI18n();
 	const [settings, setSettings] = useState<PetSettings | null>(null);
 	const [loadFailed, setLoadFailed] = useState(false);
@@ -102,7 +102,7 @@ export function GeneralPetSection(_props: GeneralPetSectionProps) {
 	}
 
 	/** 提示音字段组共享入参 */
-	const soundProps = { settings, saving, savingKey, persistField };
+	const soundProps = { settings, saving, savingKey, persistField, shell: props.shell };
 
 	/** 行为字段组共享入参 */
 	const behaviorProps = { settings, saving, makeToggleHandler, persistField };

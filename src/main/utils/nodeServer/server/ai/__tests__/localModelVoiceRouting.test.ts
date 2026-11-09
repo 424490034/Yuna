@@ -61,7 +61,7 @@ describe('localModel 端点 kind 分发', () => {
     await expect(localModel.reset(request({ kind: 'stt', tier: 'tiny' }))).resolves.toEqual(
       expect.objectContaining({ status: 'not_downloaded' }),
     );
-    await expect(localModel.reset(request({ kind: 'tts', modelId: 'speecht5' }))).resolves.toEqual(
+    await expect(localModel.reset(request({ kind: 'tts', modelId: 'mms-en' }))).resolves.toEqual(
       expect.objectContaining({ status: 'not_downloaded' }),
     );
     await expect(localModel.reset(request({ kind: 'llm' }))).rejects.toThrow('Unknown model kind: llm');

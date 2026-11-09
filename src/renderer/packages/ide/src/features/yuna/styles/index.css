@@ -35125,6 +35125,18 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	font-size: 12px;
 }
 
+.ref-local-model-online {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-top: 6px;
+	padding: 8px 10px;
+	border-radius: 6px;
+	background: var(--void-accent-soft);
+	color: var(--void-accent);
+	font-size: 12px;
+}
+
 .ref-local-model-actions {
 	display: flex;
 	align-items: center;

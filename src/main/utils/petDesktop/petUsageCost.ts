@@ -11,6 +11,7 @@ import {
   normalizeModelKey,
   normalizeProviderKey,
 } from '../../../shared/ide/petPricing';
+import { uncachedInputTokens } from '../../../shared/ide/tokenUsage';
 
 /** 峰谷判定上下文（从 PetSettings 提取的峰谷配置切片） */
 export interface PeakPricingContext {
@@ -259,7 +260,9 @@ export function computeEventCostCny(
   };
   // info 单价口径：元/百万 token
   const M = 1_000_000;
-  const input = (sum(event.input) / M) * unit.input;
+  // info input 为含缓存的总 prompt，费用桶只按真实未缓存输入计价，避免缓存命中被重复计费
+  const uncachedInput = uncachedInputTokens(event.input, event.cacheRead, event.cacheWrite);
+  const input = (uncachedInput / M) * unit.input;
   const output = (sum(event.output) / M) * unit.output;
   const cacheRead = (sum(event.cacheRead) / M) * unit.cacheRead;
   const cacheWrite = (sum(event.cacheWrite) / M) * unit.cacheWrite;
@@ -304,7 +307,8 @@ export function aggregateThreadUsage(
       continue;
     }
     const cost = computeEventCostCny(e, pricing, ctx);
-    empty.inputTokens += sum(e.input);
+    // info 输入桶按未缓存输入统计（与费用三桶同口径）
+    empty.inputTokens += uncachedInputTokens(e.input, e.cacheRead, e.cacheWrite);
     empty.outputTokens += sum(e.output);
     empty.cacheReadTokens += sum(e.cacheRead);
     empty.cacheWriteTokens += sum(e.cacheWrite);
@@ -354,7 +358,8 @@ export function aggregateUsageByHour(
         bucket.peak = 1;
       }
     }
-    bucket.inputTokens += sum(e.input);
+    // info 输入桶按未缓存输入统计（与费用三桶同口径）
+    bucket.inputTokens += uncachedInputTokens(e.input, e.cacheRead, e.cacheWrite);
     bucket.outputTokens += sum(e.output);
     bucket.cacheReadTokens += sum(e.cacheRead);
     bucket.cacheWriteTokens += sum(e.cacheWrite);
@@ -396,7 +401,8 @@ export function aggregateUsageByDay(
       };
       map.set(key, bucket);
     }
-    bucket.inputTokens += sum(e.input);
+    // info 输入桶按未缓存输入统计（与费用三桶同口径）
+    bucket.inputTokens += uncachedInputTokens(e.input, e.cacheRead, e.cacheWrite);
     bucket.outputTokens += sum(e.output);
     bucket.cacheReadTokens += sum(e.cacheRead);
     bucket.cacheWriteTokens += sum(e.cacheWrite);

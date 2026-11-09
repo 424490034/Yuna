@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { Button, Progress } from 'antd';
 import {
   CloseCircleOutlined,
+  CloudDownloadOutlined,
   DeleteOutlined,
   DownloadOutlined,
   ReloadOutlined,
@@ -26,6 +27,7 @@ const STATUS_CLASS: Record<LocalModelStatus, string> = {
   ready: 'ref-mcp-status ref-mcp-status--connected',
   error: 'ref-mcp-status ref-mcp-status--error',
   unsupported: 'ref-mcp-status ref-mcp-status--stopped',
+  online: 'ref-mcp-status ref-mcp-status--connected',
 };
 
 /** 组装状态徽标展示 */
@@ -44,6 +46,8 @@ function resolveStatusDisplay(
       };
     case 'ready':
       return { label: t('settings.localModels.status.ready'), className: STATUS_CLASS.ready };
+    case 'online':
+      return { label: t('settings.localModels.status.online'), className: STATUS_CLASS.online };
     case 'error':
       return { label: t('settings.localModels.status.error'), className: STATUS_CLASS.error };
     case 'unsupported':
@@ -79,6 +83,8 @@ interface LocalModelCardProps {
   progressInfo: LocalModelStatusPayload | null;
   /** 是否下载中 */
   downloading: boolean;
+  /** 是否在线模型（Edge，无需下载/删除） */
+  online?: boolean;
   /** 内嵌选择控件 */
   extra?: ReactNode;
   /** 翻译函数 */
@@ -105,6 +111,7 @@ export function LocalModelCard(props: LocalModelCardProps) {
     progress,
     progressInfo,
     downloading,
+    online = false,
     extra,
     t,
     onDownload,
@@ -153,28 +160,35 @@ export function LocalModelCard(props: LocalModelCardProps) {
         </div>
       ) : null}
 
+      {online ? (
+        <div className="ref-local-model-online">
+          <CloudDownloadOutlined />
+          <span>{t('settings.localModels.onlineNotice')}</span>
+        </div>
+      ) : null}
+
       <div className="ref-local-model-actions">
-        {status === 'not_downloaded' && !isUnsupported ? (
+        {!online && status === 'not_downloaded' && !isUnsupported ? (
           <Button type="primary" size="small" icon={<DownloadOutlined />} onClick={onDownload}>
             {t('settings.localModels.action.download')}
           </Button>
         ) : null}
-        {isDownloading ? (
+        {!online && isDownloading ? (
           <Button danger size="small" icon={<CloseCircleOutlined />} onClick={onCancel}>
             {t('settings.localModels.action.cancel')}
           </Button>
         ) : null}
-        {status === 'ready' ? (
+        {!online && status === 'ready' ? (
           <Button danger size="small" icon={<DeleteOutlined />} onClick={onRemove}>
             {t('settings.localModels.action.remove')}
           </Button>
         ) : null}
-        {status === 'error' ? (
+        {!online && status === 'error' ? (
           <Button size="small" icon={<DownloadOutlined />} onClick={onDownload}>
             {t('settings.localModels.action.retry')}
           </Button>
         ) : null}
-        {!isUnsupported ? (
+        {!online && !isUnsupported ? (
           <Button size="small" icon={<ReloadOutlined />} onClick={onReset}>
             {t('settings.localModels.action.reset')}
           </Button>

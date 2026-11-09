@@ -1,5 +1,5 @@
 // info 本地语音合成下载服务
-// info 按模型标识选择 TTS 模型，speecht5 同时拉取声码器伴随仓库
+// info 按模型标识选择 TTS 模型，按后端分发 transformers / kokoro-js 下载加载
 
 import {
   DEFAULT_LOCAL_TTS_MODEL,
@@ -25,6 +25,10 @@ class LocalTtsDownloadService extends LocalVoiceDownloadService {
   // info 切换模型，非法标识直接拒绝
   selectModel(value: unknown): LocalTtsModelId {
     if (typeof value === 'string' && Object.prototype.hasOwnProperty.call(LOCAL_TTS_MODELS, value)) {
+      // info 切换模型时清除上一模型的失败态
+      if (this.selectedModel !== value) {
+        this.clearError()
+      }
       this.selectedModel = value as LocalTtsModelId
       return this.selectedModel
     }
@@ -34,6 +38,17 @@ class LocalTtsDownloadService extends LocalVoiceDownloadService {
   // info 读取当前模型标识
   currentModel(): LocalTtsModelId {
     return this.selectedModel
+  }
+
+  // info 就绪判定：kokoro-js 使用自身缓存，标记即视为完成；原生后端仍需权重目录
+  protected override isReady(): boolean {
+    const spec = LOCAL_TTS_MODELS[this.selectedModel]
+    return this.isTargetReady(this.resolveTarget(), spec.backend !== 'kokoro')
+  }
+
+  // info TTS 下载失败保留分片与续传边车，避免每次重试从头开始；彻底清理走显式重置/删除
+  protected override async cleanupAfterError(): Promise<void> {
+    // info 故意不清理，等待用户重试或显式重置
   }
 
   protected resolveTarget(): VoiceDownloadTarget {

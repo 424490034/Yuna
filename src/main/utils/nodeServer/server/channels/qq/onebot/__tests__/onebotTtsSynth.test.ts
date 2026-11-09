@@ -98,7 +98,7 @@ describe('synthesizeToWavFile 降级路径', () => {
 
     const result = await synthesizeToWavFile({
       text: '未就绪',
-      model: 'speecht5',
+      model: 'mms-en',
       outDir,
       deps: { isReady: async () => false, loadPipeline },
     })

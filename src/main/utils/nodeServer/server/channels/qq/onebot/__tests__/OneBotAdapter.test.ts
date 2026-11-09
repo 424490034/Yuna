@@ -187,13 +187,13 @@ describe('parseOneBotConfig', () => {
     const config = parseOneBotConfig(makeConfig({
       onebot_config: JSON.stringify({
         voiceOutputEnabled: true,
-        voiceModel: 'speecht5',
+        voiceModel: 'mms-en',
         voiceName: ' zf_xiaobei ',
         voiceMaxChars: 80.9,
       }),
     }));
     expect(config.voiceOutputEnabled).toBe(true);
-    expect(config.voiceModel).toBe('speecht5');
+    expect(config.voiceModel).toBe('mms-en');
     expect(config.voiceName).toBe('zf_xiaobei');
     expect(config.voiceMaxChars).toBe(80);
     const invalid = parseOneBotConfig(makeConfig({

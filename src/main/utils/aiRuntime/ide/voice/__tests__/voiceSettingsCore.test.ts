@@ -85,7 +85,7 @@ describe('voiceSettingsCore 语音合成设置', () => {
           voice: {
             ttsEngine: 'local',
             edgeVoice: 'en-US-AriaNeural',
-            localTtsModel: 'speecht5',
+            localTtsModel: 'mms-en',
             localTtsVoice: '  am_female  ',
           },
         },
@@ -93,7 +93,7 @@ describe('voiceSettingsCore 语音合成设置', () => {
     ).toEqual({
       ttsEngine: 'local',
       edgeVoice: 'en-US-AriaNeural',
-      localTtsModel: 'speecht5',
+      localTtsModel: 'mms-en',
       localTtsVoice: 'am_female',
     });
   });

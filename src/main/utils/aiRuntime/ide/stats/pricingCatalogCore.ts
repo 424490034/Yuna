@@ -7,6 +7,7 @@
  * - 目录口径成本对输入去重：输入 token 总量先扣除缓存读/写，再分腿计价，避免双计。
  */
 
+import { uncachedInputTokens } from '../../../../../shared/ide/tokenUsage';
 import type { CostUsageSample } from './costAttributionCore';
 
 /** 单价卡（每百万 token 金额） */
@@ -204,8 +205,8 @@ export function resolveEffectivePricingCard(
 export function computeCatalogCost(sample: CostUsageSample, card: PricingCard): number {
   const cacheRead = Math.max(0, sample.cacheReadTokens ?? 0);
   const cacheWrite = Math.max(0, sample.cacheWriteTokens ?? 0);
-  // info 输入 token 为 provider 回报总量（含缓存读/写），先扣除再按输入率计价
-  const input = Math.max(0, (sample.inputTokens ?? 0) - cacheRead - cacheWrite);
+  // info 输入 token 为 provider 回报总量（含缓存读/写），按统一助手扣除未缓存部分
+  const input = uncachedInputTokens(sample.inputTokens, cacheRead, cacheWrite);
   const output = Math.max(0, sample.outputTokens ?? 0);
   const cacheReadRate = card.cacheReadPerMillion ?? card.inputPerMillion;
   const cacheWriteRate = card.cacheWritePerMillion ?? card.inputPerMillion;
