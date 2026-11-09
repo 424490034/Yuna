@@ -50,6 +50,8 @@ export type AgentLeftSidebarProps = {
 	commitWorkspaceAliasEdit: () => void;
 	cancelWorkspaceAliasEdit: () => void;
 	handleWorkspacePrimaryAction: (path: string) => void;
+	/** 项目分组展开/收起：仅切换展开态，不切换工作区 */
+	onWorkspaceDisclosureToggle: (path: string) => void;
 	workspaceMenuPath: string | null;
 	closeWorkspaceMenu: () => void;
 	openWorkspaceMenu: (path: string, anchor: HTMLButtonElement) => void;
@@ -82,6 +84,7 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 	commitWorkspaceAliasEdit,
 	cancelWorkspaceAliasEdit,
 	handleWorkspacePrimaryAction,
+	onWorkspaceDisclosureToggle,
 	workspaceMenuPath,
 	closeWorkspaceMenu,
 	openWorkspaceMenu,
@@ -262,20 +265,41 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 														) : null}
 													</div>
 												) : (
-													<button
-														type="button"
+													<div
 														className={`ref-agent-workspace-row ${ws.isCurrent ? 'is-active' : ''}`}
+														role="button"
+														tabIndex={0}
 														onClick={() => handleWorkspacePrimaryAction(ws.path)}
+														onKeyDown={(event) => {
+															// 键盘事件可能从内部箭头按钮冒泡上来：仅处理行自身焦点
+															if (event.target !== event.currentTarget) {
+																return;
+															}
+															if (event.key === 'Enter' || event.key === ' ') {
+																event.preventDefault();
+																handleWorkspacePrimaryAction(ws.path);
+															}
+														}}
 														aria-expanded={!ws.isCollapsed}
 													>
-														<span
+														<button
+															type="button"
 															className={`ref-agent-workspace-disclosure ${
 																showThreads ? 'is-open' : ''
 															} is-visible`}
-															aria-hidden
+															aria-label={
+																showThreads
+																	? t('app.collapseProjectGroup')
+																	: t('app.expandProjectGroup')
+															}
+															aria-expanded={showThreads}
+															onClick={(event) => {
+																event.stopPropagation();
+																onWorkspaceDisclosureToggle(ws.path);
+															}}
 														>
 															<IconChevron className="ref-agent-workspace-disclosure-icon" />
-														</span>
+														</button>
 														<span className="ref-agent-workspace-row-icon" aria-hidden>
 															<IconExplorer />
 														</span>
@@ -290,7 +314,7 @@ export const AgentLeftSidebar = memo(function AgentLeftSidebar({
 													{ws.threadCount > 0 ? (
 															<span className="ref-agent-workspace-row-badge">{ws.threadCount}</span>
 														) : null}
-													</button>
+													</div>
 												)}
 
 												<div className="ref-agent-workspace-actions">

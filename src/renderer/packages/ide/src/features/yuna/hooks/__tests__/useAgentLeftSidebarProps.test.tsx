@@ -19,6 +19,7 @@ function makeParams(openSettingsPage: (nav: SettingsNavRequest) => void): UseAge
 		commitWorkspaceAliasEdit: noop,
 		cancelWorkspaceAliasEdit: noop,
 		handleWorkspacePrimaryAction: noop,
+		onWorkspaceDisclosureToggle: noop,
 		workspaceMenuPath: null,
 		closeWorkspaceMenu: noop,
 		openWorkspaceMenu: noop,

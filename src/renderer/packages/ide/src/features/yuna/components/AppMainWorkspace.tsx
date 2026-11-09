@@ -2661,6 +2661,7 @@ function AppMainWorkspaceInner() {
     cancelWorkspaceAliasEdit,
     commitWorkspaceAliasEdit,
     handleWorkspacePrimaryAction: handleWorkspacePrimaryActionBase,
+    toggleWorkspaceCollapsed,
   } = useWorkspaceActions({
     shell,
     t,
@@ -3612,6 +3613,15 @@ function AppMainWorkspaceInner() {
       return false;
     },
     [isEditorLayout, shell, openWorkspacePathForSurface],
+  );
+
+  /** 侧栏项目箭头：仅切换分组展开/收起，不切换工作区 */
+  const handleWorkspaceDisclosureToggle = useCallback(
+    (path: string) => {
+      closeWorkspaceMenu();
+      toggleWorkspaceCollapsed(path);
+    },
+    [closeWorkspaceMenu, toggleWorkspaceCollapsed],
   );
 
   /** 侧栏项目主操作：非当前项目=切换工作区并展开分组，当前项目=折叠/展开 */
@@ -7620,6 +7630,7 @@ function AppMainWorkspaceInner() {
     commitWorkspaceAliasEdit,
     cancelWorkspaceAliasEdit,
     handleWorkspacePrimaryAction,
+    onWorkspaceDisclosureToggle: handleWorkspaceDisclosureToggle,
     workspaceMenuPath,
     closeWorkspaceMenu,
     openWorkspaceMenu,

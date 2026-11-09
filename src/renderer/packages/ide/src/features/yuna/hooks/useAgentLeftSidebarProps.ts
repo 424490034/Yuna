@@ -16,6 +16,8 @@ export type UseAgentLeftSidebarPropsParams = {
 	commitWorkspaceAliasEdit: () => void;
 	cancelWorkspaceAliasEdit: () => void;
 	handleWorkspacePrimaryAction: (path: string) => void;
+	/** 项目分组展开/收起：仅切换展开态，不切换工作区 */
+	onWorkspaceDisclosureToggle: (path: string) => void;
 	workspaceMenuPath: string | null;
 	closeWorkspaceMenu: () => void;
 	openWorkspaceMenu: (path: string, anchor: HTMLButtonElement) => void;
@@ -111,6 +113,7 @@ export function useAgentLeftSidebarProps(p: UseAgentLeftSidebarPropsParams): Age
 			commitWorkspaceAliasEdit: p.commitWorkspaceAliasEdit,
 			cancelWorkspaceAliasEdit: p.cancelWorkspaceAliasEdit,
 			handleWorkspacePrimaryAction: p.handleWorkspacePrimaryAction,
+			onWorkspaceDisclosureToggle: p.onWorkspaceDisclosureToggle,
 			workspaceMenuPath: p.workspaceMenuPath,
 			closeWorkspaceMenu: p.closeWorkspaceMenu,
 			openWorkspaceMenu: p.openWorkspaceMenu,
@@ -138,6 +141,7 @@ export function useAgentLeftSidebarProps(p: UseAgentLeftSidebarPropsParams): Age
 			p.commitWorkspaceAliasEdit,
 			p.cancelWorkspaceAliasEdit,
 			p.handleWorkspacePrimaryAction,
+			p.onWorkspaceDisclosureToggle,
 			p.workspaceMenuPath,
 			p.closeWorkspaceMenu,
 			p.openWorkspaceMenu,

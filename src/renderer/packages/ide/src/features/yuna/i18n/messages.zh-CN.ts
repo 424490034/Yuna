@@ -562,6 +562,8 @@ export const messagesZhCN: Record<string, string> = {
   'app.searchAgentsAria': '\u641c\u7d22\u5bf9\u8bdd',
   'app.sidebarThreads': '\u5bf9\u8bdd',
   'app.sidebarProjects': '\u9879\u76ee',
+  'app.expandProjectGroup': '\u5c55\u5f00\u9879\u76ee',
+  'app.collapseProjectGroup': '\u6536\u8d77\u9879\u76ee',
   'app.noThreads': '\u6682\u65e0\u5bf9\u8bdd',
   'app.skills': '\u6280\u80fd',
   'app.automation': '\u81ea\u52a8\u5316',

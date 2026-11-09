@@ -575,6 +575,8 @@ export const messagesEn: Record<string, string> = {
   'app.searchAgentsAria': 'Search chats',
   'app.sidebarThreads': 'Threads',
   'app.sidebarProjects': 'Projects',
+  'app.expandProjectGroup': 'Expand project',
+  'app.collapseProjectGroup': 'Collapse project',
   'app.noThreads': 'No threads',
   'app.skills': 'Skills',
   'app.automation': 'Automation',

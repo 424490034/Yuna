@@ -2033,7 +2033,12 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   width: 14px;
   height: 14px;
   margin-right: -2px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
   color: var(--void-fg-3);
+  cursor: pointer;
   opacity: 0;
   transform: translateX(-2px);
   transition:
