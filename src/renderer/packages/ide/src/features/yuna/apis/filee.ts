@@ -81,7 +81,7 @@ export const useFileeSettingsGet = () =>
 
 // info 保存安装目录
 export const useFileeSettingsSave = () =>
-  useRequest<FileeSettingsResponse, { installDir: string }>(
+  useRequest<FileeSettingsResponse, { installDir?: string; cleanEnabled?: boolean }>(
     { url: NodeIPCServerUrl.FileeSettingsSave, method: 'post' },
     { manual: true },
   )

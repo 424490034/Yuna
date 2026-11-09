@@ -102,6 +102,12 @@ export interface FileeFileResult {
   output?: string
   /** 失败原因（失败时） */
   error?: string
+  /** 格式清洗结果（前置/后置、是否应用、失败原因） */
+  clean?: {
+    stage: 'pre' | 'post'
+    applied: boolean
+    error?: string
+  }
 }
 
 // info 转换任务记录

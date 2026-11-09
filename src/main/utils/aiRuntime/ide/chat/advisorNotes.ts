@@ -61,8 +61,7 @@ export function advisorSeenFingerprints(threadId: string): ReadonlySet<string> {
 }
 
 /** 入缓冲（同线程按正文指纹去重；超限截断）+ 登记跨轮已见指纹 */
-export function pushAdvisorNotes(threadId: string, notes: AdvisorNote[]): void {
-  if (!threadId || notes.length === 0) {
+export function pushAdvisorNotes(threadId: string, notes: AdvisorNote[]): void {  if (!threadId || notes.length === 0) {
     return;
   }
   const existing = pendingByThread.get(threadId) ?? [];
@@ -78,6 +77,14 @@ export function pushAdvisorNotes(threadId: string, notes: AdvisorNote[]): void {
     existing.push(note);
   }
   pendingByThread.set(threadId, trimPending(existing));
+  markSeen(threadId, notes);
+}
+
+/** 仅登记已产出旁注指纹（旁注已直接落库、不进入待投递缓冲时使用） */
+export function markAdvisorNotesSeen(threadId: string, notes: AdvisorNote[]): void {
+  if (!threadId || notes.length === 0) {
+    return;
+  }
   markSeen(threadId, notes);
 }
 

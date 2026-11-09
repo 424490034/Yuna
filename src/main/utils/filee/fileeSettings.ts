@@ -11,11 +11,14 @@ import { store } from '../nodeServer/store/basicsModel'
 export interface FileeSettings {
   /** 自定义运行时安装目录；空串表示使用默认 {userData}/filee */
   installDir: string
+  /** 转换前/后是否启用模型格式清洗（需先配置 formatClean 辅助模型） */
+  cleanEnabled: boolean
 }
 
 // info 默认 Filee 设置
 export const DEFAULT_FILEE_SETTINGS: FileeSettings = {
   installDir: '',
+  cleanEnabled: false,
 }
 
 // info 规范化安装目录：空串表示恢复默认；非空必须是合法绝对路径
@@ -72,7 +75,7 @@ export function getFileeSettings(): FileeSettings {
     } catch {
       installDir = ''
     }
-    return { installDir }
+    return { installDir, cleanEnabled: (saved as Record<string, unknown>).cleanEnabled === true }
   } catch {
     return { ...DEFAULT_FILEE_SETTINGS }
   }
@@ -84,6 +87,9 @@ export function updateFileeSettings(patch: Partial<FileeSettings>): FileeSetting
   const next: FileeSettings = { ...current }
   if (Object.prototype.hasOwnProperty.call(patch, 'installDir')) {
     next.installDir = normalizeInstallDir(patch.installDir)
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'cleanEnabled')) {
+    next.cleanEnabled = patch.cleanEnabled === true
   }
   store.set(StoreStorageKey.FileeSettingsStore, next)
   return next

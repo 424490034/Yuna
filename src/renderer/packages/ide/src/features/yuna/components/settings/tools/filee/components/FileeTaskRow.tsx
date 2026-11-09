@@ -114,6 +114,15 @@ export function FileeTaskRow(props: FileeTaskRowProps) {
                   ) : null}
                 </span>
               )}
+              {result.clean ? (
+                <span className="ref-filee-hint">
+                  {result.clean.applied
+                    ? t('settings.filee.tasks.cleanApplied', {
+                        stage: t(`settings.filee.tasks.cleanStage.${result.clean.stage}`),
+                      })
+                    : t('settings.filee.tasks.cleanSkipped', { reason: result.clean.error ?? '' })}
+                </span>
+              ) : null}
             </li>
           ))}
         </ul>

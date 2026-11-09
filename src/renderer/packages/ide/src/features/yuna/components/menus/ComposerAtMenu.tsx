@@ -16,6 +16,9 @@ const ROLE_LABEL_KEYS: Record<string, string> = {
 	commit: 'settings.roleModels.commit.label',
 	advisor: 'settings.roleModels.advisor.label',
 	judge: 'settings.roleModels.judge.label',
+	vision: 'settings.roleModels.vision.label',
+	translate: 'settings.roleModels.translate.label',
+	formatClean: 'settings.roleModels.formatClean.label',
 };
 
 /** 分组标题行高度估算补偿（与 slash 菜单分组标题行高同量级） */

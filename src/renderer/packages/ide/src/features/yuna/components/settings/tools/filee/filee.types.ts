@@ -53,6 +53,12 @@ export interface FileeFileResult {
   output?: string
   /** 失败原因 */
   error?: string
+  /** 格式清洗结果（前置/后置、是否应用、失败原因） */
+  clean?: {
+    stage: 'pre' | 'post'
+    applied: boolean
+    error?: string
+  }
 }
 
 // info 转换任务状态
@@ -122,6 +128,12 @@ export interface FileeSettingsResponse {
   engineDir: string
   /** 配置目录（系统固定） */
   configDir: string
+  /** 是否启用模型格式清洗 */
+  cleanEnabled: boolean
+  /** 格式清洗辅助模型条目 id（未配置为空串） */
+  formatCleanModelId: string
+  /** 是否已配置格式清洗辅助模型（未配置时开关不可开启） */
+  formatCleanConfigured: boolean
 }
 
 // info 引擎状态

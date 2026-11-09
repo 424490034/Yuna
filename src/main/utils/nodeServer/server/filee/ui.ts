@@ -24,6 +24,7 @@ import {
   removeFileeEngine,
   startFileeEngineInstall,
 } from '../../../filee/EngineManager'
+import { readIdeSettingsFromDisk } from '../ideAsync/settingsRpc'
 
 // info 设置快照响应
 export interface FileeSettingsResponse {
@@ -37,11 +38,18 @@ export interface FileeSettingsResponse {
   engineDir: string
   /** 配置文件目录（系统固定） */
   configDir: string
+  /** 是否启用模型格式清洗 */
+  cleanEnabled: boolean
+  /** 格式清洗辅助模型条目 id（未配置为空串） */
+  formatCleanModelId: string
+  /** 是否已配置格式清洗辅助模型（未配置时开关不可开启） */
+  formatCleanConfigured: boolean
 }
 
 // info 请求体：安装目录保存
 interface FileeSettingsSaveBody {
   installDir?: unknown
+  cleanEnabled?: unknown
 }
 
 // info 请求体：格式查询
@@ -67,14 +75,34 @@ function parseString(value: unknown, field: string): string {
   return value.trim()
 }
 
+// info 读取格式清洗辅助模型条目 id（设置-通用-辅助任务模型分配）
+function readFormatCleanModelId(): string {
+  const snapshot = readIdeSettingsFromDisk() as
+    | { roleModels?: { formatClean?: unknown } }
+    | undefined
+  const raw = snapshot?.roleModels?.formatClean
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
 // info 组装设置快照
 function buildSettingsResponse(): FileeSettingsResponse {
+  const settings = getFileeSettings()
+  const formatCleanModelId = readFormatCleanModelId()
+  // info 辅助模型被移除后自动关闭清洗，避免“开关开着但不生效”
+  let cleanEnabled = settings.cleanEnabled
+  if (cleanEnabled && formatCleanModelId.length === 0) {
+    updateFileeSettings({ cleanEnabled: false })
+    cleanEnabled = false
+  }
   return {
     installDir: getFileeRootDir(),
-    installDirCustom: getFileeSettings().installDir,
+    installDirCustom: settings.installDir,
     defaultInstallDir: getFileeDefaultRootDir(),
     engineDir: getFileeEngineDir(),
     configDir: getFileeConfigDir(),
+    cleanEnabled,
+    formatCleanModelId,
+    formatCleanConfigured: formatCleanModelId.length > 0,
   }
 }
 
@@ -92,10 +120,24 @@ export async function settingsSave(
   if (raw !== undefined && raw !== null && typeof raw !== 'string') {
     throw new Error('installDir must be a string')
   }
-  // info 先规范化并校验可写性，全部通过后才落库
-  const normalized = normalizeInstallDir(typeof raw === 'string' ? raw : '')
-  assertInstallDirUsable(normalized)
-  updateFileeSettings({ installDir: normalized })
+  // info 仅当显式携带 installDir 时才校验并写入，避免切换清洗开关时重置安装目录
+  const hasInstallDir = raw !== undefined && raw !== null
+  const normalized = hasInstallDir ? normalizeInstallDir(typeof raw === 'string' ? raw : '') : ''
+  if (hasInstallDir) {
+    assertInstallDirUsable(normalized)
+  }
+  // info 清洗开关：显式开启前必须先配置 formatClean 辅助模型
+  const cleanRaw = body.cleanEnabled
+  if (cleanRaw !== undefined && typeof cleanRaw !== 'boolean') {
+    throw new Error('cleanEnabled must be a boolean')
+  }
+  if (cleanRaw === true && readFormatCleanModelId().length === 0) {
+    throw new Error('format-clean-model-not-configured')
+  }
+  updateFileeSettings({
+    ...(hasInstallDir ? { installDir: normalized } : {}),
+    ...(typeof cleanRaw === 'boolean' ? { cleanEnabled: cleanRaw } : {}),
+  })
   return buildSettingsResponse()
 }
 

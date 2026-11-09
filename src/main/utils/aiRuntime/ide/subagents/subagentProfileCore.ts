@@ -28,7 +28,7 @@ export type RuntimeSubagentDefinition = {
   instructions: string;
   memoryScope: AgentMemoryScope;
   enabled: boolean;
-  origin: 'user' | 'project' | 'disk';
+  origin: 'user' | 'project' | 'disk' | 'builtin';
   /** 指定模型条目 id（空串 = 继承主对话模型；磁盘 frontmatter model / 设置域 model） */
   model: string;
   /** 工具白名单（空数组 = 不限制，继承默认子代理工具面；磁盘 frontmatter 逗号串 / 设置域数组） */

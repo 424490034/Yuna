@@ -22,6 +22,8 @@ export interface IdeAuxiliaryRoleModels {
   vision?: string;
   /** 市场技能内容翻译 */
   translate?: string;
+  /** 文档格式清洗（转换前/后仅规范格式，不改写正文） */
+  formatClean?: string;
 }
 
 /** 辅助角色枚举（keyof 收敛，防拼写漂移） */
@@ -37,6 +39,7 @@ const AUXILIARY_ROLES: readonly IdeAuxiliaryRole[] = [
   'judge',
   'vision',
   'translate',
+  'formatClean',
 ];
 
 /**
