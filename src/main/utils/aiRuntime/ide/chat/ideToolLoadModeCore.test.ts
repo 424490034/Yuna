@@ -17,6 +17,8 @@ describe('工具分层核心', () => {
 		expect(defaultLoadModeForToolName('read')).toBe('essential');
 		expect(defaultLoadModeForToolName('grep')).toBe('essential');
 		expect(defaultLoadModeForToolName('TaskCreate')).toBe('essential');
+		expect(defaultLoadModeForToolName('wait')).toBe('essential');
+		expect(defaultLoadModeForToolName('job_status')).toBe('essential');
 		expect(defaultLoadModeForToolName('send_input')).toBe('discoverable');
 		expect(defaultLoadModeForToolName('mcp__fs__read_file')).toBe('discoverable');
 		expect(defaultLoadModeForToolName('some_extension_tool')).toBe('discoverable');
@@ -112,6 +114,16 @@ describe('工具档位表（分层灰度·检索面回迁顶层）', () => {
 			expect(name in ESSENTIAL_TOOL_NAMES).toBe(false);
 			expect(defaultLoadModeForToolName(name)).toBe('discoverable');
 			expect(isMountableUnderXdev({ name })).toBe(true);
+		}
+	});
+
+	/** 长任务协调核心常驻：wait/job_status 不得被外移为设备 */
+	it('wait/job_status 锁定为 essential 顶层', () => {
+		for (const name of ['wait', 'job_status']) {
+			expect(name in ESSENTIAL_TOOL_NAMES).toBe(true);
+			expect(name in DISCOVERABLE_TOOL_NAMES).toBe(false);
+			expect(defaultLoadModeForToolName(name)).toBe('essential');
+			expect(isMountableUnderXdev({ name })).toBe(false);
 		}
 	});
 

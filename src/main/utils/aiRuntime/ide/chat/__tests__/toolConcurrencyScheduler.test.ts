@@ -26,6 +26,8 @@ describe('classifyIdeToolConcurrency', () => {
     expect(classifyIdeToolConcurrency('glob')).toBe('shared');
     expect(classifyIdeToolConcurrency('grep')).toBe('shared');
     expect(classifyIdeToolConcurrency('web__search')).toBe('shared');
+    expect(classifyIdeToolConcurrency('job_status')).toBe('shared');
+    expect(classifyIdeToolConcurrency('wait')).toBe('shared');
     expect(classifyIdeToolConcurrency('begin_outcome')).toBe('shared');
   });
 

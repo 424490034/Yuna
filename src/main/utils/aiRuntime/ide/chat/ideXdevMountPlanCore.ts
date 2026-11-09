@@ -12,8 +12,8 @@ import type { XdevImageBlock, XdevToolInstance } from './ideXdevCore';
 export type IdeToolEntryLike = {
 	/** 工具描述 */
 	description?: unknown;
-	/** 执行器 */
-	execute: (input: unknown) => Promise<unknown>;
+	/** 执行器（第二参透传中止信号/流式更新，供设备执行与顶层直调同语义） */
+	execute: (input: unknown, options?: unknown) => Promise<unknown>;
 };
 
 /** 挂载设备条目（呈现层消费） */
@@ -174,9 +174,9 @@ export function toXdevToolInstance(
 		jsonSchema,
 		approvalTier,
 		execute: async (args, opts) => {
-			// info 设备执行即条目 execute（中止透传；结果按模型可见文本/图片形态归一）
+			// info 设备执行即条目 execute（中止信号/更新回调透传；结果按模型可见文本/图片形态归一）
 			try {
-				const result = await entry.tool.execute(args);
+				const result = await entry.tool.execute(args, opts);
 				opts?.onUpdate?.({ details: result });
 				return splitXdevExecuteResult(result);
 			} catch (error) {

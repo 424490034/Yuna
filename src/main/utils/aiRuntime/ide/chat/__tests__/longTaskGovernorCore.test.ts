@@ -56,6 +56,19 @@ describe('observeLongTaskRound 进展判定', () => {
     expect(second.action).toBe('continue');
   });
 
+  it('阻塞型 wait 视为有效进展，不触发无进展熔断', () => {
+    const state = createLongTaskProgressState();
+    const sameWait = observation({
+      toolCallSignature: 'wait_agent:{"taskId":"ta-1"}',
+      assistantText: '',
+      blockingWaitCount: 1,
+    });
+    for (let index = 0; index < LONG_TASK_NO_PROGRESS_LIMIT + 1; index += 1) {
+      expect(observeLongTaskRound(state, sameWait).action).toBe('continue');
+    }
+    expect(state.noProgressRounds).toBe(0);
+  });
+
   it('连续相同工具与空白正文达到上限后停止', () => {
     const state = createLongTaskProgressState();
     const same = observation({ toolCallSignature: 'read:{"path":"a.ts"}', assistantText: '' });

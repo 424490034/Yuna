@@ -4,8 +4,11 @@
  */
 import { agentPauseGate } from '../../../core/pause/agentPauseGate';
 import {
+  acquireSteerSignal,
   enqueueFollowUpAndWaitIdle,
+  fireSteer,
   initIdeAsyncJobs,
+  releaseSteerSignal,
   takeSteerFollowUp,
   type IdeAsyncJobsWiring,
   type IdeFollowUpEntry,
@@ -117,6 +120,17 @@ describe('ideAsyncJobs live steering 去重', () => {
     expect(takeSteerFollowUp('t7')).toBeNull();
     agentPauseGate.resume();
     expect(takeSteerFollowUp('t7')?.text).toBe('queued');
+  });
+
+  it('releaseSteerSignal 只注销自身 waiter，不影响同线程其他等待', () => {
+    const first = acquireSteerSignal('t8');
+    const second = acquireSteerSignal('t8');
+    releaseSteerSignal(first);
+    expect(first.aborted).toBe(true);
+    expect(second.aborted).toBe(false);
+    expect(fireSteer('t8')).toBe(true);
+    expect(second.aborted).toBe(true);
+    expect(fireSteer('t8')).toBe(false);
   });
 
   it('空闲时 steer 延后到下一轮派发（deferred 语义）', async () => {

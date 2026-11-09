@@ -21,6 +21,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
 import {
   generateText,
+  hasToolCall,
   jsonSchema,
   streamText,
   stepCountIs,
@@ -380,6 +381,7 @@ import { getProcessRules } from './ideRuleUrlCore';
 import { getProcessSkills } from './ideSkillUrlCore';
 // info type-only 引用（编译期擦除）：rule:// 元数据 + history:// 快照访问器
 import type { UrlRuleMeta, UrlToolTier } from './ideUrlRouterTypes';
+import { scopeHistoryProviderToThread } from './ideHistoryUrlCore';
 import type { IdeHistorySnapshotAccessor } from './ideXdevProvidersCore';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import {
@@ -416,6 +418,7 @@ import {
   hasRunningAsyncJobsForThread,
   persistAsyncResultConsumedEntry,
   persistSteerConsumedEntry,
+  releaseSteerSignal,
   resetAsyncDeliveryForThread,
   takeAsyncResultFollowUps,
   takeSteerFollowUp,
@@ -888,6 +891,7 @@ import {
 } from './planDraftCore';
 import {
   checkCommandSideEffects,
+  checkSubagentCommandBoundary,
   clampCommandTimeout,
   truncateCommandOutput,
   detectWindowsPosixShell,
@@ -920,7 +924,13 @@ import { handleServiceCompletion } from '../services/daemon/serviceNotification'
 import { completionKeyOf, completionKeyText } from '../services/daemon/completionCore';
 import type { DaemonCompletionNotification } from '../services/daemon/protocolTypes';
 // info 等待内核（后台任务等待与常驻服务等待共用）
-import { resolveWaitLimit, runWaitKernel } from './waitKernelCore';
+import {
+  hasSettledWaitTarget,
+  resolveWaitLimit,
+  resolveWaitTargets,
+  runWaitKernel,
+  selectConsumableWaitJobIds,
+} from './waitKernelCore';
 // info 终端通道输出净化管线（ANSI 剥离 → 压缩 → 裁剪）
 import { sanitizeTerminalOutputForModel } from './terminalOutputSanitizeCore';
 // info 终端特性域：提示词/上下文解析与域工具注册（仅 terminal 特性轮次生效）
@@ -1094,6 +1104,8 @@ import { resolveWorktreeBaseDir, sweepOrphanWorktrees } from '../worktree/worktr
 import {
   buildSubagentBudgetPrepareStep,
   createSubagentCrossRoundBudget,
+  SUBAGENT_TOTAL_STEP_LIMIT,
+  SUBAGENT_WALL_CLOCK_LIMIT_MS,
 } from '../subagents/subagentBudgetCore';
 // info 子代理请求预算阶梯（软提醒 → 强制无工具收尾 → 宽限后硬停，防请求空转）
 import {
@@ -7090,6 +7102,13 @@ export async function buildIdeToolSet(
         if (runaway) {
           return `error: ${runaway.reason}。${runaway.suggestion}`;
         }
+        // info 子代理安全边界：禁止读取其他 agent 会话、用户数据与凭据目录
+        if (interaction?.subagent === true) {
+          const boundary = checkSubagentCommandBoundary(effectiveCommand);
+          if (boundary) {
+            return `error: ${boundary}`;
+          }
+        }
         // info 审批卡展示真实执行形态（含生效工作目录），避免用户在不知目录的情况下批准
         const approvalCommand =
           !effectiveCwd || effectiveCwd === workspaceRoot
@@ -7526,6 +7545,8 @@ export async function buildIdeToolSet(
           interaction?.signal,
           steerSignal,
         );
+        // info 前台竞速已结束：注销本次 steer waiter（后台任务不再需要该信号）
+        releaseSteerSignal(steerSignal);
         if (typeof settlement === 'string') {
           // info 前台先完成：直接返回结果（正常路径，行为与改造前一致）+ URL 文件系统收尾
           return withUrlShellFinalize(settlement, false);
@@ -7763,7 +7784,8 @@ export async function buildIdeToolSet(
         description:
           'Wait until work you started finishes. Use it when you have nothing else to do and a background command or ' +
           'persistent service you started is still running. ' +
-          'It returns as soon as the work finishes, a new message arrives, or the wait limit is reached. ' +
+          'It returns as soon as any target finishes, a new message arrives, or the wait limit is reached. ' +
+          'Already-settled results are returned immediately and consumed, so they are not delivered twice. ' +
           'It only waits for work started in this conversation — never wait for another agent\'s work. ' +
           'Results of background commands are delivered automatically, so do not poll; use this tool only when you are ' +
           'blocked and would otherwise sit idle.',
@@ -7803,30 +7825,93 @@ export async function buildIdeToolSet(
         if (!mgr) {
           return 'error: nothing to wait for: no background job is running';
         }
-        const ownJobs = mgr
-          .list(threadId ?? undefined)
-          .filter((job) => job.status === 'running');
-        if (ownJobs.length === 0) {
-          return 'error: nothing to wait for: no background job you started is running';
+        // info 目标选择：指定 id 含已结算/已消费；未指定取运行中 + 已结算未消费
+        const ownJobs = mgr.list(threadId ?? undefined).map((job) => ({
+          id: job.id,
+          status: job.status,
+          label: job.label,
+          ...(job.resultText !== undefined ? { resultText: job.resultText } : {}),
+          ...(job.errorText !== undefined ? { errorText: job.errorText } : {}),
+          delivered: job.delivered,
+        }));
+        const targets = resolveWaitTargets(ownJobs, jobId);
+        if (targets.length === 0) {
+          return jobId
+            ? `error: background job not found: ${jobId}`
+            : 'error: nothing to wait for: no background job you started is running or awaiting delivery';
         }
-        const target = jobId
-          ? ownJobs.find((job) => job.id === jobId)
-          : ownJobs[ownJobs.length - 1];
-        if (!target) {
-          return `error: background job not found or not running: ${jobId}`;
+        // info 已结算结果立即返回并消费，避免与自动投递重复
+        if (hasSettledWaitTarget(targets)) {
+          const consumed = selectConsumableWaitJobIds(targets);
+          if (consumed.length > 0) {
+            mgr.consumeJobResults(consumed);
+          }
+          return targets
+            .map((target) =>
+              mgr.get(target.id)
+                ? formatIdeJobRow(mgr.get(target.id)!, 20_000)
+                : `[${target.id}] ${target.status} — ${target.label}（任务记录已回收）`,
+            )
+            .join('\n\n');
         }
-        const result = await runWaitKernel({
-          limitMs,
-          subject: target.id,
-          isReady: () => {
-            const job = mgr.get(target.id);
-            return !job || job.status !== 'running';
-          },
-          ...(interaction?.signal ? { signal: interaction.signal } : {}),
-        });
-        const job = mgr.get(target.id);
-        const finalText = job ? formatIdeJobRow(job) : '(the job is no longer tracked)';
-        return `${result.text}\n${finalText}`;
+        const runningIds = targets
+          .filter((target) => target.status === 'running')
+          .map((target) => target.id);
+        // info 盯住运行中任务：等待期间抑制自动投递，避免与前台读取重复
+        if (runningIds.length > 0) {
+          mgr.watchJobs(runningIds);
+        }
+        const steerSignal = threadId ? acquireSteerSignal(threadId) : undefined;
+        try {
+          const result = await runWaitKernel({
+            limitMs,
+            subject: jobId || targets.map((target) => target.id).join(','),
+            isReady: () =>
+              targets.some((target) => {
+                const job = mgr.get(target.id);
+                return !job || job.status !== 'running';
+              }),
+            hasMessage: () => steerSignal?.aborted === true,
+            ...(interaction?.signal ? { signal: interaction.signal } : {}),
+          });
+          // info 正常完成才消费结算结果；超时/消息打断保留自动投递
+          if (result.outcome === 'completed') {
+            const settledIds = targets
+              .filter((target) => {
+                const job = mgr.get(target.id);
+                return !job || job.status !== 'running';
+              })
+              .map((target) => target.id);
+            const consumed = selectConsumableWaitJobIds(
+              settledIds.map((id) => {
+                const job = mgr.get(id);
+                return {
+                  id,
+                  status: job?.status ?? 'cancelled',
+                  label: job?.label ?? id,
+                  delivered: job?.delivered,
+                };
+              }),
+            );
+            if (consumed.length > 0) {
+              mgr.consumeJobResults(consumed);
+            }
+          }
+          const rows = targets
+            .map((target) => {
+              const job = mgr.get(target.id);
+              return job
+                ? formatIdeJobRow(job, 20_000)
+                : `[${target.id}] ${target.status} — ${target.label}（任务记录已回收）`;
+            })
+            .join('\n\n');
+          return `${result.text}\n${rows}`;
+        } finally {
+          if (runningIds.length > 0) {
+            mgr.unwatchJobs(runningIds);
+          }
+          releaseSteerSignal(steerSignal);
+        }
       },
     });
     // info 模型侧取消工具：取消本会话启动的后台任务
@@ -10300,7 +10385,7 @@ export async function buildIdeToolSet(
     // info 子代理 yield 恢复续跑轮数硬上限（keepAlive worker 轮末驻留-恢复循环的总轮数封顶，防无限 yield 循环）
     const SUB_AGENT_YIELD_RESUME_MAX = 20;
     if (threadId && workspaceRoot) {
-      set['TaskCreate'] = aiTool({
+      const taskCreateSingle = aiTool({
         ...toolDefs.get('TaskCreate', () => ({
           description:
             'Dispatch a sub-agent to complete an independent sub-task in the background and return its taskId ' +
@@ -10519,11 +10604,22 @@ export async function buildIdeToolSet(
               { warn: (msg) => aiLogger.warn(`[ide-agent:sub] ${msg}`) },
             );
             subTimeoutManager.start();
+            // info 子代理墙钟硬上限：超时后仅中止本子代理，不影响主轮
+            const subWallClockTimer = setTimeout(() => {
+              if (task.status === 'running') {
+                controller.abort(
+                  new Error(`子代理超过最大运行时长 ${Math.round(SUBAGENT_WALL_CLOCK_LIMIT_MS / 60_000)} 分钟`),
+                );
+              }
+            }, SUBAGENT_WALL_CLOCK_LIMIT_MS);
+            subWallClockTimer.unref?.();
             // info 轮循环（managedSubagents queuedInputs 续跑）：首轮 prompt，后续轮以
             // info 「历史消息 + 排队输入」续跑；interrupt 中断（队列非空）不落终态，自动进入下一轮
             // info 首轮流消息（续跑轮在其后追加 assistant 产出与排队 user 消息；跨轮持续追加不重置）
             const subTurnMessages: ModelMessage[] = [];
             let subRound = 0;
+            // info 结构化产出：子代理调用 yield 提交的最终结果（优先于流式正文）
+            let subYieldedResult: string | undefined;
             // info 本轮是否在生产（流进行中）：完成度探测仅在轮进行中触发（keepAlive 空闲等待期不探测）
             let subRoundActive = false;
             // info 子代理强制收尾阶梯计数（步数耗尽无产出时注入收尾提醒，逼出最终报告）
@@ -10763,6 +10859,36 @@ export async function buildIdeToolSet(
                 referenceRoots,
               );
               const subToolSet = subTools as Record<string, unknown>;
+              // info 结构化产出工具：子代理可一次性提交最终结果，避免硬截断丢失正文
+              subToolSet['yield'] = declareToolTiers(
+                aiTool({
+                  description:
+                    'Submit the final result of this sub-agent task and finish it. Call this exactly once when the work is done. ' +
+                    'Include the complete report in `result`; status is optional and defaults to done.',
+                  inputSchema: z.object({
+                    result: z.string().min(1).describe('Complete final report for the parent agent'),
+                    status: z
+                      .enum(['done', 'partial', 'blocked'])
+                      .optional()
+                      .describe('Completion status marker appended to the report'),
+                  }),
+                  execute: async (input: {
+                    result: string;
+                    status?: 'done' | 'partial' | 'blocked';
+                  }): Promise<string> => {
+                    const status = input.status ?? 'done';
+                    const text = /\[\s*status\s*:/i.test(input.result)
+                      ? input.result
+                      : `${input.result.trimEnd()}\n[status: ${status}]`;
+                    subYieldedResult = text;
+                    const finished = subAgentRegistry.finish(task.id, 'completed', text);
+                    return finished
+                      ? 'ok: result submitted; sub-agent task is finishing'
+                      : `error: task is no longer running (${task.status})`;
+                  },
+                }),
+                { loadMode: 'essential' },
+              );
               // info 子代理工具面补齐终端 CLI 域门控（防派发恢复完整工作区工具面）
               applyThreadTerminalCliModeGating(subToolSet, threadId);
               // info 嵌套剥离：任务族/计划门/工具发现工具（审批经 interaction 透传保留、用户输入门保留
@@ -11152,9 +11278,15 @@ export async function buildIdeToolSet(
                     priorSteps: priorStepsForBudget,
                   });
                   return {
-                    stopWhen: requestBudgetStopWhen
-                      ? [stepCountIs(subRemainingSteps), requestBudgetStopWhen]
-                      : stepCountIs(subRemainingSteps),
+                    stopWhen: [
+                      stepCountIs(subRemainingSteps),
+                      // info yield 为终止提交；跨轮累计超过硬上限时强制停轮，防失控探索
+                      hasToolCall('yield'),
+                      ({ steps }) =>
+                        roundBudget.consumedSteps() + steps.length >=
+                        SUBAGENT_TOTAL_STEP_LIMIT,
+                      ...(requestBudgetStopWhen ? [requestBudgetStopWhen] : []),
+                    ],
                     ...((() => {
                       if (!budgetPrepareStep && !requestBudgetPrepareStep) {
                         return {};
@@ -11470,7 +11602,8 @@ export async function buildIdeToolSet(
               // info 多步任务全文用 liveOutput（text-delta 跨步累积，onTextDelta 跨轮累积）：
               // info subStream.text 仅最后一步文本，中间步会从 messages 骨架丢失
               const rawResultText =
-                (task.liveOutput ?? '').trim() || finalText.trim();
+                subYieldedResult ??
+                ((task.liveOutput ?? '').trim() || finalText.trim());
               let resultText =
                 stripSubagentProgressNoise(rawResultText) ||
                 finalText.trim() ||
@@ -11913,6 +12046,99 @@ export async function buildIdeToolSet(
           }，完成后可用 TaskOutput 读取结果`;
         },
       });
+      // info 批量派发：单次调用创建多个子任务，共享顶层 context；仍返回逐任务 taskId
+      const batchCreateItemSchema = z.object({
+        prompt: z.string().min(1).describe('Self-contained task instruction for this sub-agent'),
+        context: z.string().optional().describe('Extra context for this sub-agent'),
+        subagentType: z.string().optional().describe('Configured subagent name'),
+        fork_context: z.boolean().optional().describe('Copy recent parent history into this sub-agent'),
+        keepAlive: z.boolean().optional().describe('Internal: keep the sub-agent alive for more work'),
+      });
+      set['TaskCreate'] = {
+        ...taskCreateSingle,
+        description:
+          `${taskCreateSingle.description}\n\n` +
+          'Batch mode: pass tasks[] to dispatch multiple independent sub-agents in one call. ' +
+          'The top-level context is prepended to every item; each item keeps its own prompt/subagentType. ' +
+          'Each task still returns its own taskId and runs in the background (max 8 per call).',
+        inputSchema: z.object({
+          prompt: z.string().optional().describe('Single task instruction (single mode)'),
+          context: z.string().optional().describe('Shared context for single/batch mode'),
+          subagentType: z.string().optional().describe('Configured subagent name (single mode)'),
+          fork_context: z.boolean().optional().describe('Copy recent parent history (single mode)'),
+          keepAlive: z.boolean().optional().describe('Internal: keep-alive worker (single mode)'),
+          tasks: z
+            .array(batchCreateItemSchema)
+            .max(8)
+            .optional()
+            .describe('Batch mode: independent sub-agent tasks (max 8)'),
+        }),
+        execute: async (
+          input: {
+            prompt?: string;
+            context?: string;
+            subagentType?: string;
+            fork_context?: boolean;
+            keepAlive?: boolean;
+            tasks?: Array<{
+              prompt: string;
+              context?: string;
+              subagentType?: string;
+              fork_context?: boolean;
+              keepAlive?: boolean;
+            }>;
+          },
+          options: { toolCallId: string },
+        ): Promise<string> => {
+          const singleExecute = taskCreateSingle.execute as (
+            input: Record<string, unknown>,
+            options: { toolCallId: string },
+          ) => Promise<string>;
+          const batch = input.tasks ?? [];
+          if (batch.length > 0) {
+            if (input.prompt?.trim()) {
+              return 'error: provide prompt for single mode or tasks[] for batch mode, not both';
+            }
+            const results: Array<{ index: number; taskId?: string; result: string }> = [];
+            for (let index = 0; index < batch.length; index += 1) {
+              const item = batch[index];
+              const mergedContext = [input.context, item.context]
+                .filter((part): part is string => Boolean(part?.trim()))
+                .join('\n');
+              const text = await singleExecute(
+                {
+                  prompt: item.prompt,
+                  ...(mergedContext ? { context: mergedContext } : {}),
+                  ...(item.subagentType ? { subagentType: item.subagentType } : {}),
+                  ...(item.fork_context !== undefined ? { fork_context: item.fork_context } : {}),
+                  ...(item.keepAlive !== undefined ? { keepAlive: item.keepAlive } : {}),
+                },
+                options,
+              );
+              const taskId = /taskId=(ta-\d+)/.exec(text)?.[1];
+              results.push({
+                index: index + 1,
+                ...(taskId ? { taskId } : {}),
+                result: text,
+              });
+            }
+            return JSON.stringify({ ok: true, dispatched: results }, null, 2);
+          }
+          if (!input.prompt?.trim()) {
+            return 'error: prompt is required in single mode; pass tasks[] for batch mode';
+          }
+          return singleExecute(
+            {
+              prompt: input.prompt,
+              ...(input.context ? { context: input.context } : {}),
+              ...(input.subagentType ? { subagentType: input.subagentType } : {}),
+              ...(input.fork_context !== undefined ? { fork_context: input.fork_context } : {}),
+              ...(input.keepAlive !== undefined ? { keepAlive: input.keepAlive } : {}),
+            },
+            options,
+          );
+        },
+      } as unknown as typeof taskCreateSingle;
       set['TaskList'] = aiTool({
         ...toolDefs.get('TaskList', () => ({
           description:
@@ -12084,10 +12310,15 @@ export async function buildIdeToolSet(
       set['wait_agent'] = aiTool({
         ...toolDefs.get('wait_agent', () => ({
           description:
-            'Block until a sub-agent task finishes and return its final output. ' +
-            'Use it when a later step depends on this sub-task result. Returns a timeout note if it does not settle in time.',
+            'Block until one or more sub-agent tasks settle (completed/failed/stopped) or need user input, then return ' +
+            'their current outputs/statuses. Omit taskId/taskIds to wait for any active task in this conversation. ' +
+            'Use it when a later step depends on the sub-task result. Returns a timeout note if nothing settles in time.',
           inputSchema: z.object({
-            taskId: z.string().min(1).describe('Sub-agent task id'),
+            taskId: z.string().optional().describe('Single sub-agent task id (legacy form)'),
+            taskIds: z
+              .array(z.string())
+              .optional()
+              .describe('Sub-agent task ids to wait for; omit both fields to wait for any active task'),
             timeoutMs: z
               .number()
               .optional()
@@ -12098,43 +12329,124 @@ export async function buildIdeToolSet(
         })),
         execute: async (
           input: {
-            taskId: string;
+            taskId?: string;
+            taskIds?: string[];
             timeoutMs?: number;
           },
-          // info abort 联动：轮次中止时立即退出轮询，防 Promise 泄漏
+          // info abort 联动：轮次中止时立即退出等待，防 Promise 泄漏
           options?: { abortSignal?: AbortSignal },
         ): Promise<string> => {
           const maxWait = resolveWaitAgentTimeoutMs(input.timeoutMs);
-          const deadline = Date.now() + maxWait;
-          for (;;) {
-            if (options?.abortSignal?.aborted) {
-              return 'error: wait aborted (round interrupted)';
-            }
-            const task = subAgentRegistry.get(input.taskId);
-            if (!task) {
-              return `error: task not found (${input.taskId})`;
-            }
-            if (task.status === 'completed') {
-              // info 完成读取与完成通知同一口径：全部 assistant 轮产出 join（跨轮产出不丢）
-              const report = buildSubagentFinalReport(
-                task.messages,
-                task.result || '（无输出）',
-              );
-              // info 只读聚焦会话标记：等待结果同步声明只读契约（数据面）
-              return `ok: task completed${
-                task.readOnly === true ? '（只读聚焦会话）' : ''
-              }\n${quarantineSubagentReturn(
-                formatSubagentResultForModel(report, { agentId: input.taskId }),
-              )}`;
-            }
-            if (task.status === 'failed' || task.status === 'stopped') {
-              return `error: task ${task.status}: ${task.result ?? '(no detail)'}`;
-            }
-            if (Date.now() >= deadline) {
-              return `error: wait timeout after ${maxWait}ms (task status: ${task.status}); use TaskOutput later to read the result`;
-            }
-            await new Promise<void>((r) => setTimeout(r, 1000));
+          const requestedIds = [
+            ...(input.taskId?.trim() ? [input.taskId.trim()] : []),
+            ...((input.taskIds ?? []).map((id) => id.trim()).filter(Boolean)),
+          ];
+          const uniqueIds = [...new Set(requestedIds)];
+          const tasks =
+            uniqueIds.length > 0
+              ? uniqueIds.map((id) => subAgentRegistry.get(id))
+              : subAgentRegistry
+                  .list(threadId ?? '')
+                  .filter((task) => task.status === 'running' || task.status === 'waiting_input');
+          const missing = uniqueIds.filter((id, index) => !tasks[index]);
+          if (missing.length > 0) {
+            return `error: task not found (${missing.join(', ')})`;
           }
+          const targets = tasks.filter(
+            (task): task is NonNullable<typeof task> => task !== undefined,
+          );
+          if (targets.length === 0) {
+            return 'error: nothing to wait for: no active sub-agent task in this conversation';
+          }
+          // info 报告口径：已完成给结果（含 agent:// 指针），失败/停止给原因，运行中给状态
+          const buildReport = (): string =>
+            targets
+              .map((task) => {
+                const current = subAgentRegistry.get(task.id) ?? task;
+                if (current.status === 'completed') {
+                  const report = buildSubagentFinalReport(
+                    current.messages,
+                    current.result || '（无输出）',
+                  );
+                  const readonlyTag = current.readOnly === true ? '（只读聚焦会话）' : '';
+                  return `ok: task completed${readonlyTag} (${current.id})\n${quarantineSubagentReturn(
+                    formatSubagentResultForModel(report, { agentId: current.id }),
+                  )}`;
+                }
+                if (current.status === 'failed' || current.status === 'stopped') {
+                  return `task ${current.status}: ${current.id} — ${current.result ?? '(no detail)'}`;
+                }
+                if (current.status === 'waiting_input') {
+                  return `task waiting_input: ${current.id} — 等待用户输入；回答后任务会继续运行`;
+                }
+                return `task running: ${current.id} — 可用 TaskOutput 读取中间产出，或 TaskStop 停止`;
+              })
+              .join('\n\n---\n\n');
+          // info 已有可唤醒目标：立即报告，不再空等
+          if (
+            targets.some((task) => {
+              const current = subAgentRegistry.get(task.id);
+              return !current || current.status !== 'running';
+            })
+          ) {
+            return buildReport();
+          }
+          const waitAbort = new AbortController();
+          const steerSignal = threadId ? acquireSteerSignal(threadId) : undefined;
+          const wakeState: { value: 'settled' | 'timeout' | 'message' | 'aborted' } = {
+            value: 'timeout',
+          };
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const onExternalAbort = () => {
+            wakeState.value = 'aborted';
+            waitAbort.abort();
+          };
+          const onSteer = () => {
+            wakeState.value = 'message';
+            waitAbort.abort();
+          };
+          if (options?.abortSignal?.aborted) {
+            return 'error: wait aborted (round interrupted)';
+          }
+          options?.abortSignal?.addEventListener('abort', onExternalAbort, { once: true });
+          steerSignal?.addEventListener('abort', onSteer, { once: true });
+          try {
+            const timeoutPromise = new Promise<'timeout'>((resolve) => {
+              timer = setTimeout(() => resolve('timeout'), maxWait);
+            });
+            const settlePromise = Promise.race(
+              targets.map((task) =>
+                subAgentRegistry
+                  .waitForSettlement(task.id, waitAbort.signal)
+                  .then(() => 'settled' as const),
+              ),
+            ).then((value) => {
+              if (!waitAbort.signal.aborted) {
+                wakeState.value = value;
+              }
+              return value;
+            });
+            await Promise.race([settlePromise, timeoutPromise]);
+          } finally {
+            if (timer) {
+              clearTimeout(timer);
+            }
+            options?.abortSignal?.removeEventListener('abort', onExternalAbort);
+            steerSignal?.removeEventListener('abort', onSteer);
+            releaseSteerSignal(steerSignal);
+            // info 统一中止剩余 waiter：超时/外部中止后不再悬挂
+            waitAbort.abort();
+          }
+          if (wakeState.value === 'aborted') {
+            return 'error: wait aborted (round interrupted)';
+          }
+          if (wakeState.value === 'message') {
+            return `wait interrupted by a new message\n${buildReport()}`;
+          }
+          if (wakeState.value === 'timeout') {
+            return `error: wait timeout after ${maxWait}ms\n${buildReport()}`;
+          }
+          return buildReport();
         },
       });
       set['close_agent'] = aiTool({
@@ -13141,6 +13453,11 @@ export async function buildIdeToolSet(
       }
       // info 原生 IDE 代理注册成功时替换项目侧 grep/glob 与旧文件工具
       Object.assign(set, filterNativeToolEntries(nativeEntries, useIdeSearchSettings));
+      // info bash 统一收敛到 run_command 实现：原生 bash 的 async 无主进程任务管理器，
+      // info 保留名字但复用同一执行器，避免两套命令通道语义分叉
+      if (set['run_command']) {
+        set['bash'] = set['run_command'];
+      }
     } catch (err) {
       // info 原生注册失败（worker 初始化失败等）：不删除现有工具，记录告警后继续
       nativeOptions = null;
@@ -13421,6 +13738,11 @@ export async function buildIdeToolSet(
   // info 会话资源提供方透传：agent://（子代理注册表）/ proc://（异步任务管理器）/ history://（会话快照访问器）
   // info historyAccessor 与 getSessionBranch 同源评估（chatRpc 只读快照）；不可用时不传（chatRpc 既有接线保留）
   const historyAccessor = await buildHistorySnapshotAccessor();
+  // info 子代理历史边界：只能读取所属线程，不能枚举/读取其他会话
+  const scopedHistoryAccessor =
+    historyAccessor && interaction?.subagent === true && threadId
+      ? scopeHistoryProviderToThread(historyAccessor, threadId)
+      : historyAccessor;
   // info 激活工具名解析缝（每轮 build 前注册）：按线程返回当前会话顶层工具名，
   // info 装配后回填的会话工具经此实时并入 xd:// 派发并集（mounted ∪ active）
   setActiveToolNameResolver(resolveSessionTopToolNames);
@@ -13429,7 +13751,7 @@ export async function buildIdeToolSet(
     threadId,
     subAgentRegistry,
     jobManager: getIdeAsyncJobManager() ?? undefined,
-    ...(historyAccessor ? { historyAccessor } : {}),
+    ...(scopedHistoryAccessor ? { historyAccessor: scopedHistoryAccessor } : {}),
     sessionFacts,
     ...(Object.keys(declaredModes).length > 0 ? { declaredModes } : {}),
   });
@@ -13604,9 +13926,11 @@ function createSteeringToolWrap(
           executePromise,
           steerSignal,
         });
-        return outcome.then((result) =>
-          result.kind === 'steered' ? STEERING_TOOL_NOTICE : result.value,
-        );
+        return outcome
+          .then((result) =>
+            result.kind === 'steered' ? STEERING_TOOL_NOTICE : result.value,
+          )
+          .finally(() => releaseSteerSignal(steerSignal));
       },
     };
   };
@@ -21135,6 +21459,9 @@ export async function runIdeChatTurn(
       toolCallSignature: summary.toolCalls
         .map((call) => JSON.stringify([call.toolName, call.args]))
         .join('|'),
+      blockingWaitCount: summary.toolCalls.filter(
+        (call) => call.toolName === 'wait' || call.toolName === 'wait_agent',
+      ).length,
       assistantText: turnBuilder.flattenText(),
       // info 轮末循环护栏输入：流 stall 次数、思考重复检测；空白轮由调用方丢弃
       stallCount: streamStats.stallCount,
