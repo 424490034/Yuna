@@ -544,6 +544,8 @@ export default defineConfig({
     port: 3000,
     strictPort: false,
     host: '0.0.0.0',
+    // info 自举调试：YUNA_DEV_NO_HMR=1 时关闭渲染层热更新，避免编辑源码触发页面热更/重载打断当前会话
+    ...(process.env.YUNA_DEV_NO_HMR === '1' ? { hmr: false as const } : {}),
   },
 
   build: {
