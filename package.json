@@ -802,7 +802,9 @@
         "from": "./assets/",
         "to": "assets",
         "filter": [
-          "!boot-clips/**"
+          "!boot-clips/**",
+          "!video.exe",
+          "!ffprobe.exe"
         ]
       },
       {

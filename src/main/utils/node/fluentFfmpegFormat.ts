@@ -1,5 +1,6 @@
 /* eslint-disable no-console */
 import ffmpeg from 'fluent-ffmpeg';
+import { applyFfmpegRuntimePaths } from './ffmpegRuntimeApply';
 import path from 'path';
 import { v4 as uuidV4 } from 'uuid';
 import {
@@ -28,6 +29,8 @@ type FluentFfmpegFormatProps = {
 };
 
 export function fluentFfmpegFormat(props: FluentFfmpegFormatProps) {
+  // info 转码前刷新全局路径：兼容应用启动后才通过转换内核安装 ffmpeg 的场景
+  applyFfmpegRuntimePaths();
   const { exportType } = props;
 
   const logicFunc = {
@@ -467,6 +470,7 @@ export function musicGetCover(
   const coverImage = `${name}.jpg`;
 
   return new Promise((resolve) => {
+    applyFfmpegRuntimePaths();
     ffmpeg.ffprobe(filePath, (err, metadata) => {
       if (err) {
         ffmpegLogger.error('Error with ffprobe:', err.message);
@@ -547,6 +551,7 @@ export function videoGetCover(
 
   return new Promise((resolve, reject) => {
     // 获取视频时长并在一半时长处抽帧
+    applyFfmpegRuntimePaths();
     ffmpeg.ffprobe(videoPath, (err, metadata) => {
       if (err) {
         reject(`Error getting video metadata: ${err}`);

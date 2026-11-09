@@ -235,14 +235,15 @@ if (!run('pnpm', ['run', 'binaries:download'])) {
   process.exit(1);
 }
 
-/* Windows 运行时二进制（ffmpeg/ffprobe/ncmdump-go → assets/），产物齐全时跳过 */
+/* Windows 运行时二进制（ncmdump-go → assets/），产物齐全时跳过
+ * info ffmpeg/ffprobe 不再随包分发：运行时复用 Filee 转换内核引擎或系统 ffmpeg */
 if (process.platform === 'win32') {
-  const assetBinaries = ['video.exe', 'ffprobe.exe', 'ncmdump-go.exe'];
+  const assetBinaries = ['ncmdump-go.exe'];
   const assetsReady = assetBinaries.every((name) => existsSync(join(PROJECT_ROOT, 'assets', name)));
   if (assetsReady) {
-    console.log('\x1b[33m⏭️  assets 下 ffmpeg/ffprobe/ncmdump-go 已存在，跳过下载\x1b[0m');
+    console.log('\x1b[33m⏭️  assets 下 ncmdump-go 已存在，跳过下载\x1b[0m');
   } else if (!run('pnpm', ['run', 'install:exe'])) {
-    console.error('\x1b[31m❌ ffmpeg/ffprobe/ncmdump-go 下载失败\x1b[0m');
+    console.error('\x1b[31m❌ ncmdump-go 下载失败\x1b[0m');
     process.exit(1);
   }
 }

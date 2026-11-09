@@ -12,6 +12,7 @@ import VideoTaskEditFunc from '../../server/video/task/edit';
 import VideoFormatStartFunc from '../../server/video/format/start';
 import VideoFormatQueryFunc from '../../server/video/format/query';
 import VideoFormatProgressFunc from '../../server/video/format/progress';
+import VideoFfmpegStatusFunc from '../../server/video/format/ffmpegStatus';
 import { NodeIPCServerUrl } from '../../consts/router';
 
 export default {
@@ -29,4 +30,5 @@ export default {
   [NodeIPCServerUrl.VideoFormatStart]: VideoFormatStartFunc,
   [NodeIPCServerUrl.VideoFormatQuery]: VideoFormatQueryFunc,
   [NodeIPCServerUrl.VideoFormatProgress]: VideoFormatProgressFunc,
+  [NodeIPCServerUrl.VideoFfmpegStatus]: VideoFfmpegStatusFunc,
 };

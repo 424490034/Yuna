@@ -9,30 +9,15 @@
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import path from 'node:path';
-import { existsSync } from 'node:fs';
 import { aiLogger } from '../../../../logger';
+import { resolveFfmpegRuntime } from '../../../../node/ffmpegResolver';
 
 // info vendor 核心入口（原生 ESM JS；动态 import 保持 builtins 惰性加载约定）
 const importVendor = (): Promise<typeof import('./vendor/index.js')> =>
   import('./vendor/index.js') as Promise<typeof import('./vendor/index.js')>;
 
-// info yuna 打包的 ffmpeg/ffprobe（assets/video.exe 沿用历史命名；开发模式相对仓库根）
-// info 仅在 vendor 自身发现链（PATH 等）落空时作为兜底注入
-function resolveBundledBinary(name: 'video.exe' | 'ffprobe.exe'): string | null {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { app } = require('electron') as typeof import('electron');
-    // info 打包后二进制位于 resources 旁的 assets 目录（process.resourcesPath/resources）
-    const base = app.isPackaged
-      ? path.join(process.resourcesPath ?? '', 'assets')
-      : path.join(app.getAppPath(), 'assets');
-    const candidate = path.join(base, name);
-    return existsSync(candidate) ? candidate : null;
-  } catch {
-    return null;
-  }
-}
+// info ffmpeg/ffprobe 统一由 ffmpegResolver 解析（环境变量 -> Filee 转换内核 -> 历史内置 -> 系统 PATH）
+// info 仅在 vendor 自身发现链落空时作为兜底注入
 
 // info vendor 层图片附件最小形状（{ data: Buffer, name: string }）
 interface VendorImage {
@@ -74,14 +59,13 @@ export function createVideoVisionServer(): McpServer {
     args: Record<string, unknown>,
   ): Promise<ReturnType<typeof toMcpResult>> => {
     const vendor = await importVendor();
-    // info 二进制兜底：vendor 发现链（env → PATH → 系统目录）优先，落空时注入 yuna 打包路径
-    if (!process.env.FFMPEG_PATH) {
-      const bundled = resolveBundledBinary('video.exe');
-      if (bundled) process.env.FFMPEG_PATH = bundled;
+    // info 二进制兜底：vendor 发现链（env → PATH → 系统目录）优先，落空时注入解析器结果
+    const runtime = resolveFfmpegRuntime();
+    if (!process.env.FFMPEG_PATH && runtime.ffmpegPath) {
+      process.env.FFMPEG_PATH = runtime.ffmpegPath;
     }
-    if (!process.env.FFPROBE_PATH) {
-      const bundled = resolveBundledBinary('ffprobe.exe');
-      if (bundled) process.env.FFPROBE_PATH = bundled;
+    if (!process.env.FFPROBE_PATH && runtime.ffprobePath) {
+      process.env.FFPROBE_PATH = runtime.ffprobePath;
     }
     const images: VendorImage[] = [];
     const vendorCtx = {

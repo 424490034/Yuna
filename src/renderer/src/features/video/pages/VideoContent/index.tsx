@@ -18,6 +18,7 @@ import { useMessage } from '../../../../hooks/useMessage';
 import { useVideoGlobalConfigContext } from './providers/videoGlobalConfig';
 import { WinContentWrapper } from '../../../../components/winContentWrapper';
 import { IpcMainKey } from '../../../../consts/ipcRenderer';
+import { useVideoFfmpegStatus } from '../../apis/ffmpegStatus';
 
 const WrapperID = 'video-format-wrapper';
 
@@ -28,9 +29,33 @@ type VideoContentProps = {
 export const VideoContent = ({ action }: VideoContentProps) => {
   const { onRefreshTaskList } = useVideoGlobalConfigContext();
 
-  const { success } = useMessage();
+  const { success, confirm } = useMessage();
 
   const [{ loading }, createTask] = useCreateVideoTask();
+  const [{ loading: statusLoading }, queryFfmpegStatus] = useVideoFfmpegStatus();
+
+  /** 转码前预检 FFmpeg：缺失时引导用户前往 IDE 设置 → 工具 → 转换内核安装 */
+  const ensureFfmpeg = useCallback(async (): Promise<boolean> => {
+    try {
+      const response = await queryFfmpegStatus();
+      if (response?.data?.available) {
+        return true;
+      }
+    } catch {
+      // info 探测失败按不可用处理，继续走引导
+    }
+    confirm({
+      title: '未检测到 FFmpeg',
+      content:
+        '视频转码需要 FFmpeg。请前往 IDE 设置 → 工具 → 转换内核 安装 FFmpeg 引擎，或安装系统 FFmpeg 后重试。',
+      okText: '打开 IDE',
+      cancelText: '取消',
+      onOk: () => {
+        void window.electron?.ide.openWindow?.();
+      },
+    });
+    return false;
+  }, [confirm, queryFfmpegStatus]);
 
   const [open, setOpen] = useState(false);
 
@@ -43,6 +68,10 @@ export const VideoContent = ({ action }: VideoContentProps) => {
 
   const handleCreateModalConfirm = useCallback(
     async (values: CreateFormatFormValues) => {
+      // info 先确认 FFmpeg 可用，避免任务入队后才因缺少二进制失败
+      if (!(await ensureFfmpeg())) {
+        return;
+      }
       const list = values[CreateFormatFormName.VideoList] as FormatFormList[];
 
       const exportPath = values[CreateFormatFormName.ExportPath];
@@ -65,7 +94,7 @@ export const VideoContent = ({ action }: VideoContentProps) => {
       onRefreshTaskList();
       handleCreateModalCancel();
     },
-    [createTask, handleCreateModalCancel, onRefreshTaskList, success],
+    [createTask, ensureFfmpeg, handleCreateModalCancel, onRefreshTaskList, success],
   );
 
   const handleOpenModel = useCallback((list?: FormatFormList[]) => {
@@ -99,7 +128,7 @@ export const VideoContent = ({ action }: VideoContentProps) => {
           open={open}
           onCancel={handleCreateModalCancel}
           onConfirm={handleCreateModalConfirm}
-          loading={loading}
+          loading={loading || statusLoading}
         />
       </WindowWrapperConfigProvider>
     </Wrapper>

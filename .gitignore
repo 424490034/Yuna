@@ -30,9 +30,7 @@ npm-debug.log.*
 .yarn
 .cache/*
 # 第三方二进制与个人资源
-assets/ffprobe.exe
 assets/tts/*
-assets/video.exe
 assets/ncmdump-go.exe
 src/main/utils/aiHelper/v2/utils/messageDedupulation.ts
 build/openclaw

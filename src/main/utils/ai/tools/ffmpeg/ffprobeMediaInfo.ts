@@ -1,6 +1,6 @@
 import * as z from 'zod';
 import ffmpeg, { FfprobeData } from 'fluent-ffmpeg';
-import { MERGE_CONFIG_TOOL_FFPROBE_PATH } from '../../../../config/config';
+import { getFfprobePath } from '../../../node/ffmpeg';
 import { getFfmpegPath } from '../../../node/ffmpeg';
 import { endToolExec, startToolExec } from './utils';
 import type { AnyAgentTool } from '../_shared/toolTypes';
@@ -43,7 +43,7 @@ export const ffprobeMediaInfo: AnyAgentTool<FfprobeMediaInfoParams> = {
       startToolExec('ffprobeMediaInfo', '读取媒体信息');
       const { ffmpegPath } = getFfmpegPath();
       ffmpeg.setFfmpegPath(ffmpegPath);
-      ffmpeg.setFfprobePath(MERGE_CONFIG_TOOL_FFPROBE_PATH);
+      ffmpeg.setFfprobePath(getFfprobePath());
 
       /** 获取媒体元数据 */
       const data = await new Promise<FfprobeData>((resolve, reject) => {

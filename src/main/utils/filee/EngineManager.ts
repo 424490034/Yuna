@@ -5,6 +5,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 
 import { aiLogger } from '../logger'
+import { applyFfmpegRuntimePaths } from '../node/ffmpegRuntimeApply'
 import { resolveFileeCliPath } from './CliManager'
 import { buildEngineInstallArgs, buildEngineRemoveArgs, buildEnginesArgs } from './cliArgs'
 import { runCliProcess } from './cliProcess'
@@ -125,6 +126,10 @@ export async function removeFileeEngine(engineId: string): Promise<void> {
     throw new Error(`引擎移除失败（退出码 ${result.code}）：${result.stderr.slice(-300)}`)
   }
   installErrors.delete(engineId)
+  // info ffmpeg 引擎移除后刷新全局路径（回落到系统 ffmpeg 或裸命令名）
+  if (engineId === 'ffmpeg') {
+    applyFfmpegRuntimePaths()
+  }
 }
 
 // info 应用退出前收割全部引擎安装子进程
@@ -184,6 +189,11 @@ function handleEngineLine(line: string, engineId: string, isStderr: boolean): vo
   if (event.type === 'installed') {
     installProgress.delete(engineId)
     installErrors.delete(engineId)
+    // info ffmpeg 引擎安装完成：立即刷新 fluent-ffmpeg 全局路径，避免仍用启动时的兜底命令名
+    if (engineId === 'ffmpeg') {
+      const applied = applyFfmpegRuntimePaths()
+      aiLogger.info(`[filee] ffmpeg runtime refreshed: ${applied.ffmpegPath}`)
+    }
     aiLogger.info(`[filee] engine ${engineId} installed${event.version ? ` v${event.version}` : ''}`)
   }
 }

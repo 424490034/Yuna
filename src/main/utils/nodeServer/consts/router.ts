@@ -224,6 +224,7 @@ export enum NodeIPCServerUrl {
   VideoFormatStart = '/video/format/start',
   VideoFormatQuery = '/video/format/query',
   VideoFormatProgress = '/socket/video/format/progress',
+  VideoFfmpegStatus = '/video/ffmpeg/status',
 
   // info 视频拼装模块（视频+音频+字幕）
   VideoComposeConfigQuery = '/video/compose/config/query',

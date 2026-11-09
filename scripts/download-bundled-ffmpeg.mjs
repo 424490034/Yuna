@@ -3,16 +3,14 @@
 /**
  * download-bundled-ffmpeg.mjs
  *
- * 统一下载 Windows 运行时依赖二进制：
- *   1. ffmpeg（输出为 assets/video.exe，沿用历史命名）
- *   2. ffprobe（输出为 assets/ffprobe.exe）
- *   3. ncmdump-go（输出为 assets/ncmdump-go.exe，网易云 NCM 解密工具）
+ * 历史脚本：原统一下载 ffmpeg/ffprobe（assets/video.exe、assets/ffprobe.exe）。
+ * 现已不再随应用分发 ffmpeg/ffprobe —— 运行时统一复用 Filee 转换内核引擎
+ * （IDE 设置 → 工具 → 转换内核 中安装），或使用系统已安装的 ffmpeg。
  *
- * 数据源：
- *   - ffmpeg/ffprobe：BtbN/FFmpeg-Builds GitHub Releases（CI 访问 GitHub 快）
- *   - ncmdump-go：taurusxin 官方 Gitea Releases
+ * 本脚本仅保留仍需要随包分发的 Windows 依赖：
+ *   ncmdump-go（输出为 assets/ncmdump-go.exe，网易云 NCM 解密工具）
  *
- * 修复了原 install:exe 的 bug：第三个 curl 把 ncmdump-go.exe 覆盖到了 video.exe。
+ * 数据源：ncmdump-go：taurusxin 官方 Gitea Releases
  */
 
 import 'zx/globals';
@@ -27,11 +25,6 @@ const projectRoot = path.resolve(__dirname, '..');
 // 项目根目录与输出目录
 const ROOT_DIR = projectRoot;
 const OUTPUT_DIR = path.join(ROOT_DIR, 'assets');
-
-// ffmpeg 源：BtbN GitHub Releases 的 latest 稳定链接
-// master-latest 永远指向最新 master 构建，保留 14 天，CI 每日重建
-const FFMPEG_BASE_URL = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest';
-const FFMPEG_ARCHIVE = 'ffmpeg-master-latest-win64-gpl.zip';
 
 // ncmdump-go 源：taurusxin 官方 Gitea Releases
 const NCMDUMP_VERSION = '1.7.5';
@@ -119,50 +112,6 @@ async function findFile(dir, filename) {
 }
 
 /**
- * 下载并安装 ffmpeg 与 ffprobe
- * 从 BtbN GitHub Releases 下载 win64 gpl 构建包，提取 ffmpeg.exe → video.exe，ffprobe.exe → ffprobe.exe
- */
-async function setupFfmpeg() {
-  echo(chalk.blue`📦 Setting up ffmpeg/ffprobe from BtbN...`);
-
-  const archivePath = path.join(ROOT_DIR, FFMPEG_ARCHIVE);
-  const tempDir = path.join(ROOT_DIR, 'temp_ffmpeg_extract');
-
-  // 清理与准备
-  await fs.remove(tempDir);
-  await fs.ensureDir(tempDir);
-
-  try {
-    // 下载与解压
-    downloadArchive(`${FFMPEG_BASE_URL}/${FFMPEG_ARCHIVE}`, archivePath);
-    extractZip(archivePath, tempDir);
-
-    // 查找 ffmpeg.exe 与 ffprobe.exe（位于 bin/ 子目录）
-    const ffmpegSrc = await findFile(tempDir, 'ffmpeg.exe');
-    const ffprobeSrc = await findFile(tempDir, 'ffprobe.exe');
-
-    if (!ffmpegSrc) {
-      throw new Error('ffmpeg.exe not found in extracted archive');
-    }
-    if (!ffprobeSrc) {
-      throw new Error('ffprobe.exe not found in extracted archive');
-    }
-
-    // 复制到输出目录（ffmpeg 重命名为 video.exe，保持向后兼容）
-    await fs.ensureDir(OUTPUT_DIR);
-    await fs.move(ffmpegSrc, path.join(OUTPUT_DIR, 'video.exe'), { overwrite: true });
-    echo(chalk.green`✅ ffmpeg → ${path.join(OUTPUT_DIR, 'video.exe')}`);
-
-    await fs.move(ffprobeSrc, path.join(OUTPUT_DIR, 'ffprobe.exe'), { overwrite: true });
-    echo(chalk.green`✅ ffprobe → ${path.join(OUTPUT_DIR, 'ffprobe.exe')}`);
-  } finally {
-    // 清理临时文件
-    await fs.remove(archivePath);
-    await fs.remove(tempDir);
-  }
-}
-
-/**
  * 下载并安装 ncmdump-go（网易云 NCM 解密工具）
  * 从 taurusxin 官方 Gitea Releases 下载 Windows amd64 构建包
  */
@@ -201,9 +150,7 @@ async function setupNcmdump() {
   }
 }
 
-// 执行下载
-echo(chalk.cyan`🚀 Downloading bundled ffmpeg / ffprobe / ncmdump-go...`);
-await setupFfmpeg();
+// 执行下载（ffmpeg/ffprobe 不再随包分发，运行时复用 Filee 转换内核或系统 ffmpeg）
+echo(chalk.cyan`🚀 Downloading bundled ncmdump-go...`);
 await setupNcmdump();
 echo(chalk.green`✅ All binaries downloaded to ${OUTPUT_DIR}`);
-

@@ -1,5 +1,6 @@
 import ffmpeg from 'fluent-ffmpeg';
 import fs from 'fs';
+import { applyFfmpegRuntimePaths } from './ffmpegRuntimeApply';
 import { VideoInfoCacheModel } from '../nodeServer/store/video/info/videoInfoCache';
 import path from 'path';
 import {
@@ -81,6 +82,8 @@ export const getVideoFileInfo = async (
   }
 
   return new Promise((resolve, reject) => {
+    // info 调用前刷新全局路径：兼容应用启动后才通过转换内核安装 ffmpeg 的场景
+    applyFfmpegRuntimePaths();
     ffmpeg.ffprobe(filePath, (err, metadata) => {
       if (err) return reject(err);
       const stream = metadata.streams[0]; // 通常使用第一个视频流

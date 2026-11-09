@@ -37,18 +37,13 @@ import { attachLspDiagnosticsPush } from './utils/aiRuntime/ide/lsp/lspDiagnosti
 // info 否则渲染进程在 AI 工具执行前 invoke('edge:register-session') 会因 handler 未注册而失败
 import { getEdgeIpcBridge } from './utils/aiRuntime/agents/edge/edgeIpcBridge';
 import { getEdgeViewRegistry } from './utils/aiRuntime/agents/edge/edgePlaywright/edgeViewRegistry';
-import ffmpeg from 'fluent-ffmpeg';
+
 import Store from 'electron-store';
 import log from 'electron-log';
 import MenuBuilder from './menu';
 import { createAppUpdater } from './utils/openclaw/updater';
 import { resolveHtmlPath } from './util';
-import {
-  appPath,
-  isDevelopment,
-  main,
-  MERGE_CONFIG_TOOL_FFPROBE_PATH,
-} from './config/config';
+import { appPath, isDevelopment, main } from './config/config';
 import { openServe } from './utils/nodeServer';
 import { migrateLegacyThreadsOnBoot } from './utils/nodeServer/server/ideAsync/legacyThreadMigration';
 import {
@@ -105,7 +100,7 @@ import { registerScanProgressIpc } from './utils/nodeServer/utils/desktopLnkScan
 import { StoreCacheManager } from './utils/nodeServer/utils/cacheStore';
 import { ncmDecode } from './utils/ncmDecode';
 import { VideoInfoCacheModel } from './utils/nodeServer/store/video/info/videoInfoCache';
-import { getFfmpegPath } from './utils/node/ffmpeg';
+import { applyFfmpegRuntimePaths } from './utils/node/ffmpegRuntimeApply';
 import { processErrorListen } from './utils/logger';
 import { isByteStringHeaderError } from './utils/httpHeaderSafety';
 import { Aria2Application } from './utils/aria2/Aria2Application';
@@ -217,10 +212,8 @@ app.on(
   },
 );
 
-const { ffmpegPath } = getFfmpegPath();
-
-ffmpeg.setFfmpegPath(ffmpegPath);
-ffmpeg.setFfprobePath(MERGE_CONFIG_TOOL_FFPROBE_PATH);
+// info 应用启动时的 FFmpeg 运行时路径；引擎后续安装完成时由 EngineManager 再次刷新
+applyFfmpegRuntimePaths();
 
 // info preload文件路径
 // info preload 为注入通信函数 保证双向通信
