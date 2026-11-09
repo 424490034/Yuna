@@ -1,7 +1,8 @@
 // info 微信扫码登录弹窗：纯 UI 渲染层，会话逻辑在 useWechatScanSession
 // info 挂载约定：createPortal 到窗口根容器 #root（禁挂 document.body，避免跨窗口遮挡问题）
-import { type CSSProperties, useCallback, useEffect } from 'react';
+import { type CSSProperties, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { useSettingsOverlayEscape } from '../settingsOverlayStack';
 import type { BotIntegrationConfig } from '../../../types/botSettingsTypes';
 import type { TFunction } from '../../../i18n';
 import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
@@ -72,17 +73,8 @@ export function WechatScanModal({ t, draft, shell, onClose, onScanned }: WechatS
 		onClose();
 	}, [session.sessionKey, shell, onClose]);
 
-	// info Escape 键关闭（与面板其他弹窗一致）
-	useEffect(() => {
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === 'Escape') {
-				event.preventDefault();
-				handleClose();
-			}
-		};
-		window.addEventListener('keydown', onKeyDown);
-		return () => window.removeEventListener('keydown', onKeyDown);
-	}, [handleClose]);
+	// info Esc 经设置页弹层栈统一关闭（只关最上层）
+	useSettingsOverlayEscape(true, handleClose);
 
 	// info 当前阶段文案
 	const stageText = t(`settings.bots.wechat.${stageKeySuffix(session.stage)}`);

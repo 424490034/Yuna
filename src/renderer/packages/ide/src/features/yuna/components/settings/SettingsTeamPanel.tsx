@@ -6,6 +6,7 @@ import { providerDisplayLabel } from '../../utils/modelCatalog';
 import { useI18n } from '../../i18n';
 import { buildDefaultCustomTeamExperts, getTeamSourceDefaults, inferTeamSource } from '../../utils/teamPresetCatalog';
 import { VoidSelect } from '../common/VoidSelect';
+import { useSettingsOverlayEscape } from './settingsOverlayStack';
 
 type Props = {
 	value: TeamSettings;
@@ -106,6 +107,9 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 	const customRoleList = experts;
 	const [editingRole, setEditingRole] = useState<TeamExpertConfig | null>(null);
 	const [builtinCatalog, setBuiltinCatalog] = useState<BuiltinTeamCatalogPayload | null>(null);
+
+	// info Esc 经设置页弹层栈统一关闭（只关最上层）
+	useSettingsOverlayEscape(editingRole !== null, () => setEditingRole(null));
 
 	useEffect(() => {
 		let cancelled = false;

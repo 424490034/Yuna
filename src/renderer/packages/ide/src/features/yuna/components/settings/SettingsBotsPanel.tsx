@@ -25,6 +25,7 @@ import { BotChannelLogDialog } from './bots/BotChannelLogDialog';
 import { WechatScanModal } from './bots/WechatScanModal';
 import { OneBotConfigSection } from './bots/OneBotConfigSection';
 import { OneBotRiskGateModal } from './bots/OneBotRiskGateModal';
+import { useSettingsOverlayEscape } from './settingsOverlayStack';
 import { useRequest } from '../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../consts/request';
 import { checkApprovalRelayRoles } from '../../../../../../../../shared/ide/onebotApprovalRoles';
@@ -683,18 +684,8 @@ function BotEditorModal(props: BotEditorModalProps) {
 		};
 	}, []);
 
-	useEffect(() => {
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === 'Escape') {
-				event.preventDefault();
-				onClose();
-			}
-		};
-		window.addEventListener('keydown', onKeyDown);
-		return () => {
-			window.removeEventListener('keydown', onKeyDown);
-		};
-	}, [onClose]);
+	// info Esc 经设置页弹层栈统一关闭（只关最上层）
+	useSettingsOverlayEscape(true, onClose);
 
 	const patchDraft = (patch: Partial<BotIntegrationConfig>) => onChangeDraft({ ...draft, ...patch });
 	const patchSkill = (id: string, patch: Partial<AgentSkill>) =>
