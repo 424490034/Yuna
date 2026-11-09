@@ -201,17 +201,17 @@ export function OneBotConfigFields({ t, onebot, onPatch }: OneBotConfigFieldsPro
 							<div className="ref-settings-bot-segment">
 								<button
 									type="button"
-									className={`ref-settings-bot-segment-btn ${onebot.voiceModel !== 'speecht5' ? 'is-active' : ''}`}
+									className={`ref-settings-bot-segment-btn ${onebot.voiceModel === 'kokoro' || !onebot.voiceModel ? 'is-active' : ''}`}
 									onClick={() => onPatch({ voiceModel: 'kokoro' })}
 								>
 									<span>{t('settings.bots.onebot.field.voiceModelKokoro')}</span>
 								</button>
 								<button
 									type="button"
-									className={`ref-settings-bot-segment-btn ${onebot.voiceModel === 'speecht5' ? 'is-active' : ''}`}
-									onClick={() => onPatch({ voiceModel: 'speecht5' })}
+									className={`ref-settings-bot-segment-btn ${onebot.voiceModel === 'mms-en' ? 'is-active' : ''}`}
+									onClick={() => onPatch({ voiceModel: 'mms-en' })}
 								>
-									<span>{t('settings.bots.onebot.field.voiceModelSpeecht5')}</span>
+									<span>{t('settings.bots.onebot.field.voiceModelMmsEn')}</span>
 								</button>
 							</div>
 						</label>

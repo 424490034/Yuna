@@ -7,8 +7,12 @@ import {
   DEFAULT_LOCAL_STT_TIER,
   DEFAULT_LOCAL_TTS_MODEL,
   type LocalSttTier,
-  type LocalTtsModelId,
 } from '../../../../../../../../../shared/ide/localVoiceModels';
+import {
+  persistTtsModelChoice,
+  readTtsModelChoice,
+  type TtsModelChoice,
+} from '../../../utils/ttsEngineSettings';
 import { useLocalModelSettingsGet, useLocalModelStatus } from './localModelsApi';
 import {
   INITIAL_PROGRESS,
@@ -26,7 +30,10 @@ import type {
 } from './localModels.types';
 
 /** 本地模型管理状态与操作 Hook */
-export function useLocalModels(t: TFunction): LocalModelsController {
+export function useLocalModels(
+  t: TFunction,
+  shell: NonNullable<Window['yunaShell']> | null = null,
+): LocalModelsController {
   const [statuses, setStatuses] = useState(INITIAL_STATUSES);
   const [progress, setProgress] = useState(INITIAL_PROGRESS);
   const [progressInfo, setProgressInfo] = useState<Record<LocalModelKind, LocalModelStatusPayload | null>>(
@@ -34,9 +41,10 @@ export function useLocalModels(t: TFunction): LocalModelsController {
   );
   const [downloadingKinds, setDownloadingKinds] = useState<Set<LocalModelKind>>(new Set());
   const [sttTier, setSttTier] = useState<LocalSttTier>(DEFAULT_LOCAL_STT_TIER);
-  const [ttsModel, setTtsModel] = useState<LocalTtsModelId>(DEFAULT_LOCAL_TTS_MODEL);
+  const [ttsModel, setTtsModel] = useState<TtsModelChoice>(DEFAULT_LOCAL_TTS_MODEL);
   const [mirrorInput, setMirrorInput] = useState('');
   const [mirrorSaving, setMirrorSaving] = useState(false);
+  const [ttsEngineSaving, setTtsEngineSaving] = useState(false);
 
   const [, queryStatus] = useLocalModelStatus();
   const [, settingsGet] = useLocalModelSettingsGet();
@@ -71,6 +79,22 @@ export function useLocalModels(t: TFunction): LocalModelsController {
     [applySnapshot, queryStatus],
   );
 
+  /** 持久化 TTS 引擎选择（Edge/本地模型切换） */
+  const persistTtsChoice = useCallback(
+    async (choice: TtsModelChoice): Promise<void> => {
+      if (!shell) {
+        return;
+      }
+      setTtsEngineSaving(true);
+      try {
+        await persistTtsModelChoice(shell, choice);
+      } finally {
+        setTtsEngineSaving(false);
+      }
+    },
+    [shell],
+  );
+
   /** 最新刷新函数引用，供 effect 持有而不依赖 useCallback */
   const refreshRef = useRef(refreshStatus);
   refreshRef.current = refreshStatus;
@@ -89,7 +113,8 @@ export function useLocalModels(t: TFunction): LocalModelsController {
       { kind: 'embedding' },
       { kind: 'ocr' },
       { kind: 'stt', tier: DEFAULT_LOCAL_STT_TIER },
-      { kind: 'tts', modelId: DEFAULT_LOCAL_TTS_MODEL },
+      // info 有 shell 时 TTS 状态由语音引擎选择 effect 查询，避免默认模型覆盖 Edge 在线态
+      ...(shell ? [] : [{ kind: 'tts' as const, modelId: DEFAULT_LOCAL_TTS_MODEL }]),
     ];
     const loadAll = async (): Promise<void> => {
       for (const query of queries) {
@@ -101,7 +126,31 @@ export function useLocalModels(t: TFunction): LocalModelsController {
       }
     };
     void loadAll();
-  }, []);
+  }, [shell]);
+
+  /** 挂载时读取语音引擎选择（Edge/本地模型） */
+  useEffect(() => {
+    if (!shell) {
+      return undefined;
+    }
+    let cancelled = false;
+    readTtsModelChoice(shell)
+      .then((choice) => {
+        if (cancelled) {
+          return;
+        }
+        setTtsModel(choice);
+        if (choice === 'edge') {
+          applySnapshot('tts', { status: 'online', progress: 100 });
+        } else {
+          refreshRef.current({ kind: 'tts', modelId: choice }).catch(() => undefined);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [applySnapshot, shell]);
 
   /** 挂载时读取下载源设置 */
   useEffect(() => {
@@ -121,8 +170,10 @@ export function useLocalModels(t: TFunction): LocalModelsController {
     if (downloadingKinds.size === 0) return;
     const timer = window.setInterval(() => {
       const { sttTier: tier, ttsModel: model } = voiceRef.current;
+      /** Edge 在线模型不参与本地状态查询 */
+      const localModel = model === 'edge' ? DEFAULT_LOCAL_TTS_MODEL : model;
       for (const kind of downloadingKinds) {
-        refreshRef.current(buildQuery(kind, tier, model)).catch(() => undefined);
+        refreshRef.current(buildQuery(kind, tier, localModel)).catch(() => undefined);
       }
     }, STATUS_POLL_INTERVAL);
     return () => window.clearInterval(timer);
@@ -133,6 +184,7 @@ export function useLocalModels(t: TFunction): LocalModelsController {
     t,
     sttTier,
     ttsModel,
+    persistTtsChoice,
     mirrorInput,
     setSttTier,
     setTtsModel,
@@ -151,6 +203,7 @@ export function useLocalModels(t: TFunction): LocalModelsController {
     ttsModel,
     mirrorInput,
     mirrorSaving,
+    ttsEngineSaving,
     setMirrorInput,
     ...actions,
   };

@@ -146,10 +146,10 @@ describe('LocalModelsPanel 本地模型管理面板', () => {
     mockStatus.mockClear();
 
     fireEvent.mouseDown(screen.getAllByRole('combobox')[1]);
-    fireEvent.click(await screen.findByTitle(/SpeechT5/));
+    fireEvent.click(await screen.findByTitle(/MMS English/));
 
     await waitFor(() =>
-      expect(mockStatus).toHaveBeenCalledWith({ data: { kind: 'tts', modelId: 'speecht5' } }),
+      expect(mockStatus).toHaveBeenCalledWith({ data: { kind: 'tts', modelId: 'mms-en' } }),
     );
   });
 

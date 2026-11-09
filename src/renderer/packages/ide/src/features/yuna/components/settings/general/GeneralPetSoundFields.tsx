@@ -4,7 +4,9 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
+import { message } from 'antd';
 import type { PetSettings } from '../../../../../../../../../main/utils/petDesktop/petSettings';
+import { usePetVoiceStatus } from '../../../apis/petSettings';
 import { useI18n } from '../../../i18n';
 import {
 	GroupTitle,
@@ -33,15 +35,29 @@ export interface GeneralPetSoundFieldsProps {
 	savingKey: string;
 	/** 字段补丁持久化（容器下发） */
 	persistField: (patch: Partial<PetSettings>, fieldKey: string) => void;
+	/** 渲染进程 shell（用于语音能力自检；null 时跳过校验） */
+	shell: NonNullable<Window['yunaShell']> | null;
 }
 
 /**
  * 「桌宠」提示音字段组
  */
-export function GeneralPetSoundFields({ settings, saving, savingKey, persistField }: GeneralPetSoundFieldsProps) {
+export function GeneralPetSoundFields({
+	settings,
+	saving,
+	savingKey,
+	persistField,
+	shell,
+}: GeneralPetSoundFieldsProps) {
 	const { t } = useI18n();
 	const [soundError, setSoundError] = useState('');
+	/** 语音能力自检在途标记（阻止重复点击） */
+	const [checkingVoice, setCheckingVoice] = useState(false);
 	const fileInputRef = useRef<HTMLInputElement | null>(null);
+	const [, queryVoiceStatus] = usePetVoiceStatus();
+	/** 最新自检函数引用（避免 effect/回调依赖不稳定引用） */
+	const queryVoiceStatusRef = useRef(queryVoiceStatus);
+	queryVoiceStatusRef.current = queryVoiceStatus;
 
 	/** 提示音开关切换 */
 	const handleSoundToggle = useCallback(() => {
@@ -57,13 +73,32 @@ export function GeneralPetSoundFields({ settings, saving, savingKey, persistFiel
 		[persistField],
 	);
 
-	/** 语音播报开关切换 */
-	const handleVoiceAnnounceToggle = useCallback(() => {
-		persistField(
-			{ voiceAnnounceEnabled: !settings.voiceAnnounceEnabled },
-			'voiceAnnounceEnabled',
-		);
-	}, [settings.voiceAnnounceEnabled, persistField]);
+	/** 语音播报开关切换（开启前校验本地引擎就绪，未就绪阻止并提示） */
+	const handleVoiceAnnounceToggle = useCallback(async () => {
+		if (settings.voiceAnnounceEnabled) {
+			persistField({ voiceAnnounceEnabled: false }, 'voiceAnnounceEnabled');
+			return;
+		}
+		if (!shell) {
+			persistField({ voiceAnnounceEnabled: true }, 'voiceAnnounceEnabled');
+			return;
+		}
+		setCheckingVoice(true);
+		try {
+			const result = await queryVoiceStatusRef.current({ data: {} });
+			const status = result?.data;
+			// info 本地引擎但模型未下载：阻止开启并引导用户先下载
+			if (status && status.tts.engine === 'local' && !status.tts.ok) {
+				message.warning(t('settings.general.petVoiceAnnounceLocalMissing'));
+				return;
+			}
+			persistField({ voiceAnnounceEnabled: true }, 'voiceAnnounceEnabled');
+		} catch {
+			message.warning(t('settings.general.petVoiceAnnounceCheckFailed'));
+		} finally {
+			setCheckingVoice(false);
+		}
+	}, [settings.voiceAnnounceEnabled, persistField, shell, t]);
 
 	/** 语音播报音量变更（独立于提示音） */
 	const handleVoiceAnnounceVolumeChange = useCallback(
@@ -196,8 +231,9 @@ export function GeneralPetSoundFields({ settings, saving, savingKey, persistFiel
 					role="switch"
 					aria-checked={settings.voiceAnnounceEnabled}
 					aria-label={t('settings.general.petVoiceAnnounceToggle')}
-					disabled={saving}
-					onClick={handleVoiceAnnounceToggle}
+					aria-busy={checkingVoice}
+					disabled={saving || checkingVoice}
+					onClick={() => void handleVoiceAnnounceToggle()}
 				>
 					<span className="ref-settings-toggle-knob" />
 				</button>

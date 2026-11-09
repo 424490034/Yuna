@@ -69,6 +69,9 @@ export abstract class LocalModelDownloadService {
   // 最近一次进度负载（含速度/剩余时间等），供状态快照返回
   private lastProgressPayload: LocalModelDownloadProgress | null = null
 
+  // 最近一次下载失败原因（非空时状态查询返回 error，便于用户重试/重置）
+  private lastError: string | null = null
+
   // 标记进度广播和错误日志；选择对应的渲染端下载卡片
   protected abstract readonly kind: LocalModelKind
 
@@ -86,6 +89,11 @@ export abstract class LocalModelDownloadService {
     return Promise.resolve()
   }
 
+  // 清除失败态（切换模型/档位时调用，避免错误态串到其他模型）
+  protected clearError(): void {
+    this.lastError = null
+  }
+
   // 安全的失败清理包装
   private async safeCleanupAfterError(): Promise<void> {
     try {
@@ -101,7 +109,9 @@ export abstract class LocalModelDownloadService {
     if (this.downloading) return 'downloading'
     const ready = this.isReady()
     // 诊断日志：每次状态查询
-    aiLogger.info(`[LocalModelDownloadService:DIAG] ${this.kind} getStatus: downloading=${this.downloading}, isReady=${ready}`)
+    aiLogger.info(`[LocalModelDownloadService:DIAG] ${this.kind} getStatus: downloading=${this.downloading}, isReady=${ready}, error=${this.lastError ?? ''}`)
+    // info 失败后保留 error 态，避免轮询把错误覆盖成「未下载」导致用户无法感知
+    if (!ready && this.lastError) return 'error'
     return ready ? 'ready' : 'not_downloaded'
   }
 
@@ -124,11 +134,15 @@ export abstract class LocalModelDownloadService {
     this.downloading = true
     this.currentProgress = 0
     this.lastProgressPayload = null
+    // info 新一次下载清除上次错误态
+    this.lastError = null
     this.abortController = new AbortController()
     const { signal } = this.abortController
     this.inFlight = (async () => {
       try {
         await this.performDownload(signal)
+        // info 成功即清除历史错误态
+        this.lastError = null
         // 诊断日志：下载完成后检查文件状态
         aiLogger.info(`[LocalModelDownloadService:DIAG] ${this.kind} performDownload succeeded, isReady=${this.isReady()}`)
         // 下载成功后广播 ready 状态（此时 downloading 仍为 true，但 IPC 事件携带权威状态）
@@ -139,6 +153,8 @@ export abstract class LocalModelDownloadService {
           throw error
         }
         aiLogger.error(`local ${this.kind} model download failed`, error)
+        // info 记录失败原因，供状态查询返回 error（不再静默回退未下载）
+        this.lastError = error instanceof Error ? error.message : String(error)
         await this.safeCleanupAfterError()
         this.onProgress({ status: 'error', percent: 0 })
         throw error
@@ -176,6 +192,8 @@ export abstract class LocalModelDownloadService {
     this.downloading = false
     this.currentProgress = 0
     this.lastProgressPayload = null
+    // info 重置即清除错误态
+    this.lastError = null
     this.abortController = null
     this.inFlight = null
     this.onProgress({ status: 'not_downloaded', percent: 0 })

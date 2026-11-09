@@ -117,7 +117,7 @@ describe('本地语音模型下载服务', () => {
     );
   });
 
-  it('speecht5 同时拉取声码器伴随仓库', async () => {
+  it('MMS 英文 TTS 下载后写入标记并判定就绪', async () => {
     transformers.pipeline.mockImplementation(
       async (_task: unknown, repo: unknown, options: unknown) => {
         const opts = options as MockPipelineOptions;
@@ -125,27 +125,39 @@ describe('本地语音模型下载服务', () => {
         return { dispose: jest.fn() };
       },
     );
-    transformers.AutoModel.from_pretrained.mockImplementation(
-      async (repo: unknown, options: unknown) => {
-        const opts = options as MockPipelineOptions;
-        await writeFakeWeight(opts.cache_dir, String(repo));
-        return { kind: 'vocoder' };
-      },
-    );
 
-    localTtsDownloadService.selectModel('speecht5');
+    localTtsDownloadService.selectModel('mms-en');
     await localTtsDownloadService.download();
 
     expect(transformers.pipeline).toHaveBeenCalledWith(
       'text-to-audio',
-      'Xenova/speecht5_tts',
+      'Xenova/mms-tts-eng',
       expect.objectContaining({ cache_dir: TTS_MODELS_DIR }),
     );
-    expect(transformers.AutoModel.from_pretrained).toHaveBeenCalledWith(
-      'Xenova/speecht5_hifigan',
-      expect.objectContaining({ dtype: 'fp32', cache_dir: TTS_MODELS_DIR }),
-    );
     expect(localTtsDownloadService.getStatus()).toBe('ready');
+  });
+
+  it('下载失败保留 error 态与已下载分片，避免重试从头开始', async () => {
+    await localTtsDownloadService.reset();
+    transformers.pipeline.mockImplementation(
+      async (_task: unknown, repo: unknown, options: unknown) => {
+        const opts = options as MockPipelineOptions;
+        await writeFakeWeight(opts.cache_dir, String(repo));
+        throw new Error('boom');
+      },
+    );
+
+    localTtsDownloadService.selectModel('mms-en');
+    await expect(localTtsDownloadService.download()).rejects.toThrow('boom');
+
+    expect(localTtsDownloadService.getStatus()).toBe('error');
+    expect(
+      fs.existsSync(path.join(TTS_MODELS_DIR, 'Xenova', 'mms-tts-eng', 'model.onnx')),
+    ).toBe(true);
+
+    // info 显式重置后回到未下载态
+    await localTtsDownloadService.reset();
+    expect(localTtsDownloadService.getStatus()).toBe('not_downloaded');
   });
 
   it('下载前应用镜像设置', async () => {

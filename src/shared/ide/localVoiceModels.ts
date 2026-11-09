@@ -22,13 +22,18 @@ export interface LocalSttModelSpec {
   description: string
 }
 
-/** 本地 TTS 模型标识（当前仅 kokoro） */
-export type LocalTtsModelId = 'kokoro' | 'speecht5'
+/** 本地 TTS 推理后端（transformers=原生 pipeline；kokoro=kokoro-js 独立后端） */
+export type LocalTtsBackend = 'transformers' | 'kokoro'
+
+/** 本地 TTS 模型标识 */
+export type LocalTtsModelId = 'kokoro' | 'mms-en'
 
 /** 本地 TTS 模型规格 */
 export interface LocalTtsModelSpec {
   /** 模型标识 */
   id: LocalTtsModelId
+  /** 推理后端 */
+  backend: LocalTtsBackend
   /** 主仓库 */
   repo: string
   /** 伴随仓库（如声码器） */
@@ -39,6 +44,8 @@ export interface LocalTtsModelSpec {
   label: string
   /** 展示描述 */
   description: string
+  /** 是否支持 voice 音色参数 */
+  supportsVoice: boolean
 }
 
 /** 本地 STT 模型目录 */
@@ -76,18 +83,21 @@ export const LOCAL_STT_MODELS: Record<LocalSttTier, LocalSttModelSpec> = {
 export const LOCAL_TTS_MODELS: Record<LocalTtsModelId, LocalTtsModelSpec> = {
   kokoro: {
     id: 'kokoro',
-    repo: 'onnx-community/Kokoro-82M-v1.0-ONNX',
+    backend: 'kokoro',
+    repo: 'onnx-community/Kokoro-82M-v1.1-zh-ONNX',
     approxSizeMb: 330,
-    label: 'Kokoro 82M',
-    description: '多语种自然语音合成，默认模型',
+    label: 'Kokoro 82M 中文',
+    description: '中文自然语音合成，音质优先',
+    supportsVoice: true,
   },
-  speecht5: {
-    id: 'speecht5',
-    repo: 'Xenova/speecht5_tts',
-    companionRepo: 'Xenova/speecht5_hifigan',
-    approxSizeMb: 200,
-    label: 'SpeechT5',
-    description: '轻量语音合成，需搭配声码器权重',
+  'mms-en': {
+    id: 'mms-en',
+    backend: 'transformers',
+    repo: 'Xenova/mms-tts-eng',
+    approxSizeMb: 120,
+    label: 'MMS English',
+    description: '轻量英文语音合成，下载体积小',
+    supportsVoice: false,
   },
 }
 

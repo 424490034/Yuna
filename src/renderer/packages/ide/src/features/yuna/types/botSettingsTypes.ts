@@ -1,4 +1,5 @@
 import type { AgentSkill } from '../types/agentSettingsTypes';
+import type { LocalTtsModelId } from '../../../../../../../shared/ide/localVoiceModels';
 
 export type BotComposerMode = 'agent' | 'ask' | 'plan' | 'team';
 
@@ -72,7 +73,7 @@ export type OneBotBridgeConfig = {
 	/** 是否开启语音回复（本地 TTS，缺省 false） */
 	voiceOutputEnabled?: boolean;
 	/** 本地 TTS 模型（缺省 kokoro） */
-	voiceModel?: 'kokoro' | 'speecht5';
+	voiceModel?: LocalTtsModelId;
 	/** TTS 音色名称（仅 kokoro 生效） */
 	voiceName?: string;
 	/** 参与语音合成的文本长度上限（缺省 200） */

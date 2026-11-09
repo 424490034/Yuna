@@ -116,7 +116,7 @@ describe('localTtsEngine', () => {
     expect(play).not.toHaveBeenCalled();
   });
 
-  it('speecht5 不传 voice，失败包装为 LOCAL_TTS_FAILED', async () => {
+  it('不支持 voice 的模型不传 voice，失败包装为 LOCAL_TTS_FAILED', async () => {
     const pipeline = jest.fn().mockRejectedValue(new Error('no speaker'));
     const engine = createLocalTtsEngine({
       isReady: () => true,
@@ -127,7 +127,7 @@ describe('localTtsEngine', () => {
     await expect(
       engine.speak({
         text: '你好',
-        settings: makeSettings({ localTtsModel: 'speecht5', localTtsVoice: 'ignored' }),
+        settings: makeSettings({ localTtsModel: 'mms-en', localTtsVoice: 'ignored' }),
       }),
     ).rejects.toMatchObject({ code: 'LOCAL_TTS_FAILED' });
     expect(pipeline).toHaveBeenCalledWith('你好', {});

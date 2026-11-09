@@ -113,6 +113,27 @@ describe('petUsageCost', () => {
     expect(cost.total).toBeCloseTo(2.25, 6);
   });
 
+  it('含缓存总 prompt 的输入桶只计未缓存部分', () => {
+    const cost = computeEventCostCny(
+      ev({ input: 3_000_000, output: 0, cacheRead: 2_000_000, cacheWrite: 100_000 }),
+      PRICING,
+    );
+    // info 未缓存输入 = 3M - 2M - 0.1M = 0.9M
+    expect(cost.input).toBeCloseTo(0.9, 6);
+    expect(cost.cacheRead).toBeCloseTo(0.2, 6);
+    expect(cost.cacheWrite).toBeCloseTo(0.05, 6);
+    expect(cost.total).toBeCloseTo(1.15, 6);
+    const summary = aggregateThreadUsage(
+      [ev({ at: 1000, input: 3_000_000, output: 0, cacheRead: 2_000_000, cacheWrite: 100_000 })],
+      't1',
+      0,
+      2000,
+      PRICING,
+    );
+    expect(summary.inputTokens).toBe(900_000);
+    expect(summary.cacheReadTokens).toBe(2_000_000);
+  });
+
   it('无价目模型费用为 0', () => {
     const cost = computeEventCostCny(ev({ modelId: 'unknown' }), PRICING);
     expect(cost.total).toBe(0);

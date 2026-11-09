@@ -8,6 +8,8 @@
  * - 归因总和必须等于总量（一致性可校验），不一致时如实报告差额。
  */
 
+import { uncachedInputTokens } from '../../../../../shared/ide/tokenUsage';
+
 /** 用量样本 */
 export interface CostUsageSample {
   /** 模型 id */
@@ -82,7 +84,12 @@ function costOf(sample: CostUsageSample, price: ModelPrice | undefined): number 
   if (!price) {
     return 0;
   }
-  const input = Math.max(0, sample.inputTokens ?? 0);
+  // info inputTokens 为含缓存的总 prompt，输入腿只按真实未缓存输入计价，避免缓存命中重复计费
+  const input = uncachedInputTokens(
+    sample.inputTokens,
+    sample.cacheReadTokens,
+    sample.cacheWriteTokens,
+  );
   const output = Math.max(0, sample.outputTokens ?? 0);
   const cacheRead = Math.max(0, sample.cacheReadTokens ?? 0);
   const cacheWrite = Math.max(0, sample.cacheWriteTokens ?? 0);

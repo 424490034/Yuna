@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 
-import type { LocalTtsModelId } from '../../../../../../../shared/ide/localVoiceModels'
+import { LOCAL_TTS_MODELS, type LocalTtsModelId } from '../../../../../../../shared/ide/localVoiceModels'
 import { TTS_MODELS_DIR } from '../../../../../aiRuntime/inference/localModelPaths'
 import { loadTtsPipeline } from '../../../../../aiRuntime/inference/localVoicePipeline'
 import {
@@ -52,10 +52,10 @@ async function loadLocalPipeline(model: LocalTtsModelId): Promise<LocalTtsPipeli
   return pipe as unknown as LocalTtsPipelineCallable
 }
 
-// info 组装 pipeline 调用选项：仅 kokoro 支持音色选择
+// info 组装 pipeline 调用选项：仅声明支持音色的模型传入 voice
 function buildOptions(model: LocalTtsModelId, voice?: string): Record<string, unknown> {
   const options: Record<string, unknown> = {}
-  if (model === 'kokoro' && voice) {
+  if (LOCAL_TTS_MODELS[model].supportsVoice && voice) {
     options.voice = voice
   }
   return options

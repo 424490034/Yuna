@@ -436,7 +436,7 @@ describe('批次2 配置映射', () => {
         enabled: true,
         voiceInputEnabled: true,
         voiceOutputEnabled: true,
-        voiceModel: 'speecht5',
+        voiceModel: 'mms-en',
         voiceName: 'af_heart',
         voiceMaxChars: 120,
         historyArchiveEnabled: false,
@@ -457,7 +457,7 @@ describe('批次2 配置映射', () => {
     const onebot = JSON.parse(custom.onebot_config) as Record<string, unknown>;
     expect(onebot.voiceInputEnabled).toBe(true);
     expect(onebot.voiceOutputEnabled).toBe(true);
-    expect(onebot.voiceModel).toBe('speecht5');
+    expect(onebot.voiceModel).toBe('mms-en');
     expect(onebot.voiceName).toBe('af_heart');
     expect(onebot.voiceMaxChars).toBe(120);
     expect(onebot.historyArchiveEnabled).toBe(false);
