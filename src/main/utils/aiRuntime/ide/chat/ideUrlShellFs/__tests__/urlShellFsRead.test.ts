@@ -160,13 +160,26 @@ describe('命令通道 URL 文件系统：读路径', () => {
 		await session.dispose();
 	});
 
-	it('排除表：file/http 与未注册 scheme 一律无 handler（ENOENT）', async () => {
+	it('不可路由 scheme：file/http/未注册与传输类 ssh 原样交给真实命令', async () => {
 		const session = fixture.makeSession();
-		await expect(session.prepareCommand('cat file:///tmp/x')).rejects.toThrow(/No handler for file:\/\//);
-		await expect(session.prepareCommand('fetch https://example.com')).rejects.toThrow(
-			/No handler for https:\/\//,
-		);
-		await expect(session.prepareCommand('cat nosuchscheme://x')).rejects.toThrow(/No handler for nosuchscheme/);
+		// info 不可路由：不改写、不报 No handler，真实 shell 自行处理
+		const fileUri = await session.prepareCommand('cat file:///tmp/x');
+		expect(fileUri.rewritten).toBe(false);
+		expect(fileUri.command).toBe('cat file:///tmp/x');
+		const https = await session.prepareCommand('git clone https://github.com/a/b.git');
+		expect(https.rewritten).toBe(false);
+		expect(https.command).toBe('git clone https://github.com/a/b.git');
+		const unknown = await session.prepareCommand('cat nosuchscheme://x');
+		expect(unknown.rewritten).toBe(false);
+		expect(unknown.command).toBe('cat nosuchscheme://x');
+		await session.dispose();
+	});
+
+	it('传输类 ssh://：外部命令参数保持字面量（shellRewrite:false）', async () => {
+		const session = fixture.makeSession();
+		const prepared = await session.prepareCommand('git clone ssh://git@github.com/a/b.git');
+		expect(prepared.rewritten).toBe(false);
+		expect(prepared.command).toBe('git clone ssh://git@github.com/a/b.git');
 		await session.dispose();
 	});
 

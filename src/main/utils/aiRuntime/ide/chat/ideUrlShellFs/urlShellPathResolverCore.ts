@@ -87,6 +87,21 @@ export class UrlShellPathResolver {
 	}
 
 	/**
+	 * 该词是否为命令改写应接管的内部 URL。
+	 * 需同时满足：scheme:// 形态、路由器可解析、scheme 未声明 shellRewrite:false。
+	 * 不可路由的 https/file 及传输类 ssh 原样交给真实命令，避免误报 ENOENT。
+	 * @param input 词的去引号值
+	 * @returns 可改写 true
+	 */
+	isShellRewritableUrl(input: string): boolean {
+		if (!isUrlShellPath(input)) return false;
+		if (!this.#router.canResolve(input)) return false;
+		const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(input)?.[1]?.toLowerCase();
+		if (!scheme) return false;
+		return this.#router.spec(scheme)?.shellRewrite !== false;
+	}
+
+	/**
 	 * 定位 URL 的宿主路径（含 URL 字面量 symlink 跟跳）。
 	 * 非 create 时的 ENOENT 归一为 null（调用方回落资源渲染）。
 	 * @param url 层级 URL
