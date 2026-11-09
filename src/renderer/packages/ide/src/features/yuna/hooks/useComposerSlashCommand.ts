@@ -5,8 +5,7 @@ import type { TFunction } from '../i18n';
 import {
 	buildComposerCommandMenuRows,
 	filterSlashMenuEntries,
-	getLeadingSlashCommandQuery,
-	matchMenuPrefix,
+	getSlashCommandTriggerAtCaret,
 	mergeSlashMenuEntriesWithTemplates,
 	renderPromptTemplateBody,
 	resolveSlashMenuRow,
@@ -17,7 +16,15 @@ import {
 import { filterSkillInvokeMenuItems, type SkillInvokeMenuItem } from '../utils/composerSkillInvocations';
 import { newSegmentId, type ComposerSegment } from '../utils/composerSegments';
 import { snapshotDomRect, type CaretRectSnapshot } from '../utils/caretRectSnapshot';
-import { getCaretRectFromRichRoot, readSegmentsFromRoot, textBeforeCaretForAt } from '../utils/composerRichDom';
+import {
+	applySlashTokenInsert,
+	createSkillInvokeChipElement,
+	createSlashCommandChipElement,
+	domPlainPrefixForAt,
+	getCaretRectFromRichRoot,
+	readSegmentsFromRoot,
+	textBeforeCaretForAt,
+} from '../utils/composerRichDom';
 import type { AtComposerSlot } from '../hooks/useComposerAtMention';
 
 type RichRefs = {
@@ -115,24 +122,19 @@ export function useComposerSlashCommand(
 	const syncSlashFromRich = useCallback(
 		(root: HTMLElement, slot: AtComposerSlot) => {
 			slashSlotRef.current = slot;
-			const segs = readSegmentsFromRoot(root);
-			const firstText = segs[0]?.kind === 'text' ? segs[0].text : '';
-			// info 合并菜单触发前缀：`/`／`./` 及全角变体（matchMenuPrefix 统一判定）
-			const prefixMatch = matchMenuPrefix(firstText);
-			if (segs.length !== 1 || segs[0]?.kind !== 'text' || !prefixMatch) {
+			// info 光标相对触发：`/`／`./` 及全角变体可在任意 token 边界弹出
+			const fullText = domPlainPrefixForAt(root);
+			const beforeCaret = textBeforeCaretForAt(root);
+			const trigger = getSlashCommandTriggerAtCaret(fullText, beforeCaret.length);
+			if (!trigger) {
 				closeSlashMenu();
 				return;
 			}
-			const plainPrefix = textBeforeCaretForAt(root);
-			const q = getLeadingSlashCommandQuery(firstText, plainPrefix);
-			if (q === null) {
-				closeSlashMenu();
-				return;
-			}
+			const q = trigger.query;
 			const prevQ = lastSlashQueryRef.current;
 			lastSlashQueryRef.current = q;
 			setSlashQuery(q);
-			setPreferSkills(prefixMatch.dotSlash);
+			setPreferSkills(trigger.dotSlash);
 			setSlashCaretRect(snapshotDomRect(getCaretRectFromRichRoot(root)));
 			setSlashOpen(true);
 			if (prevQ !== q) {
@@ -158,14 +160,9 @@ export function useComposerSlashCommand(
 			if (!r) {
 				return;
 			}
-			const segs = readSegmentsFromRoot(r);
-			const firstText = segs[0]?.kind === 'text' ? segs[0].text : '';
-			if (segs.length !== 1 || segs[0]?.kind !== 'text' || !matchMenuPrefix(firstText)) {
-				closeSlashMenu();
-				return;
-			}
-			const plainPrefix = textBeforeCaretForAt(r);
-			if (getLeadingSlashCommandQuery(firstText, plainPrefix) === null) {
+			const fullText = domPlainPrefixForAt(r);
+			const beforeCaret = textBeforeCaretForAt(r);
+			if (!getSlashCommandTriggerAtCaret(fullText, beforeCaret.length)) {
 				closeSlashMenu();
 				return;
 			}
@@ -225,40 +222,36 @@ export function useComposerSlashCommand(
 				closeSlashMenu();
 				return;
 			}
-			const segs = readSegmentsFromRoot(root);
-			const firstText = segs[0]?.kind === 'text' ? segs[0].text : '';
-			const prefixMatch = matchMenuPrefix(firstText);
-			if (segs.length !== 1 || segs[0]?.kind !== 'text' || !prefixMatch) {
-				closeSlashMenu();
-				return;
-			}
-			// info 剥离前缀 token（含全角变体），余文作为参数区保留
-			const nonSpaceAfter = firstText.slice(prefixMatch.len).match(/^\S*/);
-			const cmdLen = prefixMatch.len + (nonSpaceAfter ? nonSpaceAfter[0]!.length : 0);
-			const tail = firstText.slice(cmdLen);
 			const setSeg = getSegmentsSetter(slashSlotRef.current);
+			// info DOM 先改、再回读同步 segments：只替换令牌本身，前后正文与 chip 均保留
+			const handlers = {
+				onPreview: () => undefined,
+				onStructureChange: () => setSeg(readSegmentsFromRoot(root)),
+			};
 			if (picked.kind === 'skill') {
 				// info 技能行：转为 skill segment（wire 前缀 `./slug`），与 Plus 菜单插入产物一致
-				setSeg([
-					{ id: newSegmentId(), kind: 'skill', slug: picked.row.slug, name: picked.row.name },
-					{ id: newSegmentId(), kind: 'text', text: tail.replace(/^\s+/, '') },
-				]);
+				applySlashTokenInsert(
+					root,
+					() => createSkillInvokeChipElement(newSegmentId(), picked.row.slug, picked.row.name),
+					handlers
+				);
 				closeSlashMenu();
 				return;
 			}
-			if (picked.row.insert.type === 'chip') {
-				setSeg([
-					{ id: newSegmentId(), kind: 'command', command: picked.row.insert.chip },
-					{ id: newSegmentId(), kind: 'text', text: tail.replace(/^\s+/, '') },
-				]);
-			} else if (picked.row.insert.type === 'text') {
-				const rest = tail.replace(/^\s+/, '');
-				// info 提示词模板：含 {{args}} 占位符时占位符注入余文，无占位符沿用「正文+余文」拼接
+			const insert = picked.row.insert;
+			if (insert.type === 'chip') {
+				applySlashTokenInsert(
+					root,
+					() => createSlashCommandChipElement(newSegmentId(), insert.chip),
+					handlers
+				);
+			} else if (insert.type === 'text') {
+				// info 提示词模板：仅替换令牌为模板正文，前后正文保持不动
 				const text =
 					picked.row.source === 'prompt'
-						? renderPromptTemplateBody(picked.row.insert.text, rest)
-						: picked.row.insert.text + rest;
-				setSeg([{ id: newSegmentId(), kind: 'text', text }]);
+						? renderPromptTemplateBody(insert.text, '')
+						: insert.text;
+				applySlashTokenInsert(root, () => document.createTextNode(text), handlers);
 			}
 			closeSlashMenu();
 		},

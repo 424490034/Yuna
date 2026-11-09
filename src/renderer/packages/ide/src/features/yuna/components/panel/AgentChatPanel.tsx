@@ -186,7 +186,7 @@ export type AgentChatPanelProps = {
 	/** 面板内 Composer 浮层能力；不传时沿用 IDE 既有全局浮层（AppShellOverlays） */
 	composerOverlays?: ComposerOverlaysCapability;
 	sharedComposerProps: SharedComposerProps;
-	onStartInlineResend: (userMessageIndex: number, content: string, parts?: UserMessagePart[]) => void;
+	onStartInlineResend: (userMessageIndex: number, content: string, parts?: UserMessagePart[], messageId?: string) => void;
 	/** 重试失败轮：定位失败 assistant 消息前最近的用户消息并原样重发 */
 	onRetryFailedAssistant?: (assistantMessageIndex: number) => void;
 	onOpenWorkspaceFile: (rel: string, lineRange?: ComposerLineRange) => void;
@@ -1896,9 +1896,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				pendingEmptyAssistant &&
 				agentOrPlanStreaming &&
 				(liveAssistantBlocks.blocks.length > 0 || liveThoughtMeta != null);
-			// info aside 投递消息不算可编辑的用户消息（不提供内联重发入口）
+			// info aside 投递消息不算可编辑的用户消息；无落库 id 的乐观消息暂不提供编辑（避免锚点漂移）
 			const userMessageIndex =
-				i < persistedMessageCount && m.role === 'user' && !isAsideChatMessage(m) ? i : -1;
+				i < persistedMessageCount && m.role === 'user' && !isAsideChatMessage(m) && !!m.id ? i : -1;
 			const isEditingThisUser = userMessageIndex >= 0 && resendFromUserIndex === userMessageIndex;
 
 			if (m.role === 'user' && isEditingThisUser) {
@@ -1979,7 +1979,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								if (awaitingReply) {
 									return;
 								}
-								onStartInlineResend(userMessageIndex, m.content, m.parts);
+								onStartInlineResend(userMessageIndex, m.content, m.parts, m.id);
 							}}
 						>
 							<UserMessageRich segments={userSegs} onFileClick={onOpenWorkspaceFile} />

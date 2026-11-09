@@ -697,7 +697,6 @@ import {
   editStoreFor,
   registerEditSnapshot,
   resetEditNoop,
-  resolveEditAnchor,
 } from './tools/editIntegration';
 import {
   applyFuzzyReplaceRegions,
@@ -9538,53 +9537,11 @@ export async function buildIdeToolSet(
             return `error: ${msg}`;
           }
           const current = meta.text;
-          // info hashline 编辑会话存储（线程 + 工作区分桶）：read 登记的展示行与内容标签在此溯源
+          // info hashline 编辑会话存储（线程 + 工作区分桶）：写后版本登记供 conflict:// 复用
           const editStore = editStoreFor(editStoreBucket(threadId, workspaceRoot));
-          // info hashline 段头/行锚校验：有段头时比对全文内容标签并做 seen-lines 溯源；
-          // info 无段头时原样透传，保留既有精确/容差匹配路径（普通 old_string 兼容）
-          const anchorResult = resolveEditAnchor({
-            oldString: input.old_string,
-            fileText: current,
-            path: normalized,
-            store: editStore,
-          });
-          if (!anchorResult.ok) {
-            return anchorResult.message;
-          }
-          // info 范围编辑（`PUT N.=M:`）：按行偏移替换闭区间，跳过文本匹配链路
-          const rangeEdit = 'rangeEdit' in anchorResult ? anchorResult.rangeEdit : null;
-          const effectiveOld =
-            'rangeEdit' in anchorResult ? anchorResult.rangeEdit.regionText : anchorResult.oldString;
-          const newPayload = rangeEdit ? rangeEdit.bodyLines.join('\n') : input.new_string;
-          let plan: {
-            matchedOld: string;
-            matchedNew: string;
-            strategy: string;
-            regions: readonly FuzzyReplaceRegion[] | null;
-          } | null = null;
-          let occurrences = 1;
-          let nextContent: string | undefined;
-          if (rangeEdit) {
-            const eol = current.includes('\r\n') ? '\r\n' : '\n';
-            const lines = current.split('\n');
-            const startOffset = lines
-              .slice(0, rangeEdit.start - 1)
-              .reduce((sum, line) => sum + line.length + 1, 0);
-            const regionLength = lines
-              .slice(rangeEdit.start - 1, rangeEdit.end)
-              .join('\n').length;
-            nextContent =
-              current.slice(0, startOffset) +
-              rangeEdit.bodyLines.join(eol) +
-              current.slice(startOffset + regionLength);
-            plan = {
-              matchedOld: rangeEdit.regionText,
-              matchedNew: newPayload,
-              strategy: 'range',
-              regions: null,
-            };
-          }
-          if (!rangeEdit) {
+          // info 本地 fallback 不再解析 hashline：hashline 统一由 native edit 承担，这里只做纯文本替换
+          const effectiveOld = input.old_string;
+          const newPayload = input.new_string;
           // info old==new 校验（无意义编辑显式报错；replace_all 时放行——
           // 统一行尾风格等场景 old/new 相同但有替换价值）
           if (effectiveOld === input.new_string && !input.replace_all) {
@@ -9636,7 +9593,7 @@ export async function buildIdeToolSet(
                   }
                 : { matchedOld: '', matchedNew: '', strategy: fuzzy.strategy, regions: fuzzy.regions };
           }
-          occurrences =
+          const occurrences =
             plan.regions !== null
               ? plan.regions.length
               : current.split(plan.matchedOld).length - 1;
@@ -9652,16 +9609,12 @@ export async function buildIdeToolSet(
               occurrences,
             });
           }
-          nextContent =
+          const nextContent =
             plan.regions !== null
               ? applyFuzzyReplaceRegions(current, plan.regions)
               : input.replace_all
                 ? current.split(plan.matchedOld).join(plan.matchedNew)
                 : current.replace(plan.matchedOld, plan.matchedNew);
-          }
-          if (nextContent === undefined) {
-            return `error: range edit produced no content for ${normalized}`;
-          }
           // info 无变更 no-op 守卫：替换结果与当前全文一致时不落盘；
           // info 同 payload 连续第 3 次升级为错误，阻断无效编辑循环
           if (nextContent === current) {
@@ -9777,9 +9730,8 @@ export async function buildIdeToolSet(
           // info 模糊区间全替时取首区间起始偏移（字符串路径取子串首个出现位置）
           const firstHitIndex =
             plan.regions !== null ? plan.regions[0].start : current.indexOf(plan.matchedOld);
-          const firstLine = rangeEdit
-            ? rangeEdit.start
-            : firstHitIndex >= 0
+          const firstLine =
+            firstHitIndex >= 0
               ? current.slice(0, firstHitIndex).split('\n').length
               : 0;
           // info 线程文件触碰登记（侧栏文件数徽标数据源）

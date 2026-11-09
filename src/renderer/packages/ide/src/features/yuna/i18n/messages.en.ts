@@ -4288,6 +4288,7 @@ export const messagesEn: Record<string, string> = {
   'errors.chatInFlight':
   	'A conversation is already running in this thread. Wait for it to finish or stop it first.',
   'errors.threadNotFound': 'Thread not found or deleted. Refresh the list.',
+  'errors.resendAnchorInvalid': 'Message anchor is no longer valid (possibly after stopping or compaction). Refresh and retry.',
 
   // settings nav
   'settings.nav.editor': 'Editor',

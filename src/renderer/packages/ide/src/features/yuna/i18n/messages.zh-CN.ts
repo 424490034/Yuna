@@ -4182,6 +4182,7 @@ export const messagesZhCN: Record<string, string> = {
   'errors.noMessages': '没有可发送的对话消息。',
   'errors.chatInFlight': '当前会话已有进行中的对话，请先等待完成或中止。',
   'errors.threadNotFound': '会话不存在或已被删除，请刷新列表。',
+  'errors.resendAnchorInvalid': '消息定位已失效（可能因停止生成或上下文压缩），请刷新后重试。',
 
   // settings nav
   'settings.nav.editor': '编辑器',

@@ -140,6 +140,8 @@ function buildControlsRuntime(options: { invokeResult: { ok?: boolean; error?: s
     modelEntries: [],
     resendFromUserIndex: 2,
     setResendFromUserIndex: jest.fn(),
+    resendMessageId: 'msg-2-user',
+    setResendMessageId: jest.fn(),
     setInlineResendSegments: jest.fn(),
     setComposerSegments: jest.fn(),
     setMessages: jest.fn(),

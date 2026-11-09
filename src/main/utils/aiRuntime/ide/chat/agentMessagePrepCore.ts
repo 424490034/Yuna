@@ -378,38 +378,77 @@ export type AgentMessagePrepResult = {
   addedModelMentions: ModelMention[];
 };
 
-/** 匹配消息开头的斜杠命令（最长 slash 优先，防 plan 吃掉 planx） */
+/** 任意 token 边界的用户斜杠命令扫描（内置会话命令仍只认开头） */
+const SLASH_COMMAND_ANY_RE = /(^|[\s\n])\/([\w-]+)(?=\s|$)/g;
+
+/** 任意 token 边界的技能 ./slug 扫描 */
+const SKILL_TOKEN_ANY_RE = /(^|[\s\n])\.\/([\w-]+)(?=\s|$)/g;
+
+/** 剥离命中 token 并合并前后正文（空白折叠） */
+function joinAroundToken(text: string, start: number, end: number): string {
+  return `${text.slice(0, start)} ${text.slice(end)}`.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * 匹配用户斜杠命令：优先消息开头，其次任意 token 边界。
+ * 命中后剥离命令 token，前后正文合并为参数区（内置会话命令不走本函数）。
+ */
 export function matchSlashCommand(
   text: string,
   commands: AgentPrepCommand[],
 ): { command: AgentPrepCommand; rest: string } | null {
-  const m = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
-  if (!m) {
-    return null;
-  }
-  const slash = m[1];
-  const rest = (m[2] ?? '').trim();
   // info 最长匹配（slash 名长度降序）
   const sorted = [...commands].sort((a, b) => b.slash.length - a.slash.length);
-  const hit = sorted.find((c) => c.slash === slash);
-  return hit ? { command: hit, rest } : null;
+  const leading = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (leading) {
+    const hit = sorted.find((c) => c.slash === leading[1]);
+    if (hit) {
+      return { command: hit, rest: (leading[2] ?? '').trim() };
+    }
+  }
+  // info 任意位置：按 token 边界扫描，命中后剥离该 token
+  SLASH_COMMAND_ANY_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SLASH_COMMAND_ANY_RE.exec(text)) !== null) {
+    const hit = sorted.find((c) => c.slash === match![2]);
+    if (!hit) {
+      continue;
+    }
+    const start = match.index + match[1]!.length;
+    const end = start + 1 + match[2]!.length;
+    return { command: hit, rest: joinAroundToken(text, start, end) };
+  }
+  return null;
 }
 
-/** 匹配消息开头的技能 ./slug 前缀 */
+/**
+ * 匹配技能 ./slug：优先消息开头，其次任意 token 边界。
+ * 命中后剥离技能 token，前后正文合并为参数区。
+ */
 export function matchSkillPrefix(
   text: string,
   skills: AgentPrepSkill[],
 ): { skill: AgentPrepSkill; rest: string } | null {
-  const m = /^\.\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
-  if (!m) {
-    return null;
+  const leading = /^\.\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (leading) {
+    const skill = skills.find((s) => s.slug === leading[1]);
+    if (skill) {
+      return { skill, rest: (leading[2] ?? '').trim() };
+    }
   }
-  const slug = m[1];
-  const skill = skills.find((s) => s.slug === slug);
-  if (!skill) {
-    return null;
+  // info 任意位置：按 token 边界扫描，命中后剥离该 token
+  SKILL_TOKEN_ANY_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SKILL_TOKEN_ANY_RE.exec(text)) !== null) {
+    const skill = skills.find((s) => s.slug === match![2]);
+    if (!skill) {
+      continue;
+    }
+    const start = match.index + match[1]!.length;
+    const end = start + 2 + match[2]!.length;
+    return { skill, rest: joinAroundToken(text, start, end) };
   }
-  return { skill, rest: (m[2] ?? '').trim() };
+  return null;
 }
 
 /**

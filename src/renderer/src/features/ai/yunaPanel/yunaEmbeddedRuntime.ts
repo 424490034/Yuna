@@ -52,6 +52,8 @@ export type YunaEmbeddedRuntimeInput = Pick<
 > & {
   // info 编辑重发锚点 ref（发送前写入，运行时读取；与面板展示状态解耦）
   resendFromUserIndexRef?: MutableRefObject<number | null>;
+  // info 编辑重发稳定消息 id ref（与索引同步写入；后端优先按 id 定位）
+  resendMessageIdRef?: MutableRefObject<string | null>;
   // info 当前线程模型覆盖（空=回落全局默认）
   currentThreadModelId?: string;
   // info 交互门降级 setter（无 UI 安全终止）
@@ -73,6 +75,8 @@ const NOOP_SET = (): void => undefined;
 export function buildYunaEmbeddedRuntime(input: YunaEmbeddedRuntimeInput): YunaEmbeddedRuntime {
   // info 编辑重发锚点（run 时读取 ref，保证发送前写入立即生效）
   const resendRef = input.resendFromUserIndexRef;
+  // info 编辑重发稳定消息 id（与索引同步读取）
+  const resendMessageIdRef = input.resendMessageIdRef;
   return {
     ...input,
     // info 发送前置守卫的纯提示通道：避免无用户消息时追加出无法重试的孤儿失败气泡
@@ -107,6 +111,18 @@ export function buildYunaEmbeddedRuntime(input: YunaEmbeddedRuntimeInput): YunaE
       }
       const prev = resendRef.current;
       resendRef.current =
+        typeof action === 'function' ? action(prev) : action;
+    },
+    // info 编辑重发稳定消息 id：与索引同源 ref，发送失败时 hook 可回写
+    get resendMessageId(): string | null {
+      return resendMessageIdRef?.current ?? null;
+    },
+    setResendMessageId: (action) => {
+      if (!resendMessageIdRef) {
+        return;
+      }
+      const prev = resendMessageIdRef.current;
+      resendMessageIdRef.current =
         typeof action === 'function' ? action(prev) : action;
     },
     // info 内联片段由面板持有，运行时无需额外状态

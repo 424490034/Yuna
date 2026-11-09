@@ -278,6 +278,53 @@ export function getLeadingSlashCommandQuery(
 	return afterPrefix;
 }
 
+/** 光标前斜杠令牌（任意位置触发） */
+export interface SlashCommandTrigger {
+	/** 令牌在纯文本中的起始偏移 */
+	start: number;
+	/** 令牌在纯文本中的结束偏移（含光标后余部） */
+	end: number;
+	/** 前缀之后的查询词（仅光标前） */
+	query: string;
+	/** 是否技能组前缀（`./` 及全角变体） */
+	dotSlash: boolean;
+}
+
+/**
+ * 解析光标前的斜杠令牌，支持任意位置触发。
+ * 左边界须为行首/空白/常见分隔标点；ASCII 冒号不算边界，避免 `https://` 误触发。
+ * @param fullText 富文本纯文本
+ * @param caret 光标偏移
+ * @returns 令牌信息；非触发位置返回 null
+ */
+export function getSlashCommandTriggerAtCaret(
+	fullText: string,
+	caret: number
+): SlashCommandTrigger | null {
+	if (caret <= 0) {
+		return null;
+	}
+	const before = fullText.slice(0, caret);
+	const match = /(?:^|[\s"'`(<[{，。；：！？、])((?:\.?[/／]|[．。][/／])[^\s]*)$/u.exec(before);
+	if (!match) {
+		return null;
+	}
+	const tokenBefore = match[1] ?? '';
+	const prefix = matchMenuPrefix(tokenBefore);
+	if (!prefix) {
+		return null;
+	}
+	const start = match.index + (match[0].length - tokenBefore.length);
+	// info 光标后的令牌余部也计入替换范围（避免 /sk|ill 只替换 "/sk"）
+	const rest = /^[^\s]*/u.exec(fullText.slice(start))?.[0] ?? tokenBefore;
+	return {
+		start,
+		end: start + rest.length,
+		query: tokenBefore.slice(prefix.len),
+		dotSlash: prefix.dotSlash,
+	};
+}
+
 /** 合并菜单行：分组标题 / 命令行 / 技能行 */
 export type ComposerCommandMenuRow =
 	| { kind: 'header'; id: string; label: string }

@@ -63,6 +63,7 @@ import {
 import { formatImageQuestionGuidance, splitImageQuestionTarget } from './ideLocalUrlCore';
 // info 原生检索截断说明：grep 总量上限 / glob 结果数上限的文本补注核心
 import { appendNativeGlobLimitNote, appendNativeGrepTruncationNote } from './tools/nativeSearchNotesCore';
+import { buildHashlineEditWarnings } from './tools/hashlineEditWarningsCore';
 // info read 的 JSON 查询形态在本地求值（原生 read 代理会剥掉 ?q= 查询串）
 import { isJsonLikeName, opensLikeJson } from './tools/jsonQueryCore';
 import {
@@ -298,6 +299,36 @@ function appendEditResultDiff(text: string, result: unknown): string {
       ? `${rawDiff.slice(0, EDIT_RESULT_DIFF_MAX_CHARS)}\n... (diff truncated)`
       : rawDiff;
   return `${text}\n\`\`\`${EDIT_RESULT_DIFF_FENCE_LANG}\n${diff}\n\`\`\``;
+}
+
+/**
+ * 从 edit 结果提取结构化 errorKind（缺失返回 undefined）。
+ * @param result worker 结果
+ * @returns 错误类型标识
+ */
+function extractEditErrorKind(result: unknown): string | undefined {
+  const shaped = result as { details?: { errorKind?: unknown } } | null;
+  const kind = shaped?.details?.errorKind;
+  return typeof kind === 'string' && kind.trim() ? kind.trim() : undefined;
+}
+
+/**
+ * edit 失败回执补充结构化错误码与恢复提示（成功路径不调用）。
+ * @param text 原始错误文本
+ * @param result worker 结果
+ * @returns 补充后的错误文本
+ */
+function appendEditErrorHints(text: string, result: unknown): string {
+  const kind = extractEditErrorKind(result);
+  let next = text;
+  if (kind && !next.includes(`[errorKind: ${kind}]`)) {
+    next += `\n[errorKind: ${kind}]`;
+  }
+  if (/never displayed|anchors to lines/i.test(next) && !/Hint: read the target/i.test(next)) {
+    next +=
+      '\nHint: read the target lines (or read with :raw) before editing. Gap paste (PUT <N @name / PUT >N @name) only requires the anchor line; range/block paste requires every target line to have been displayed.';
+  }
+  return next;
 }
 
 /** 图片文件入参剥查询串（`a.png?q=x` → `a.png`；read 图片目标统一按真实路径判定） */
@@ -932,6 +963,15 @@ function buildIdeNativeTool(
           }),
         );
       }
+      // info edit 前读取原文：用于 hashline 范围告警（省略保留行 / Markdown 结构边界）
+      let editPreText: string | undefined;
+      if (proxyTool.name === 'edit' && abs && !isNonLocalPath(abs)) {
+        try {
+          editPreText = await fs.readFile(abs, 'utf8');
+        } catch {
+          // info 读取失败静默：告警缺失不影响编辑主流程
+        }
+      }
       // info 经 IDE 代理执行（会话键=threadId，cwd=工作区根，超时/中止由代理工具统一处理）
       const context: ToolExecutionContext = {
         toolCallId: `ide-IDE-${proxyTool.name}`,
@@ -978,9 +1018,22 @@ function buildIdeNativeTool(
       if (resultShaped?.isError && !/^\s*error[:：]/i.test(text)) {
         text = `error: ${text}`;
       }
+      // info edit 失败：补结构化 errorKind 与 unseen-lines 恢复提示（成功+警告口径，不改变失败语义）
+      if (resultShaped?.isError && proxyTool.name === 'edit') {
+        text = appendEditErrorHints(text, result);
+      }
       // info edit 成功：回执尾部附真实 unified diff 围栏（渲染层提取展示修改卡；模型正文不受影响）
+      // info 并追加 hashline 范围告警（body 漏写保留行 / Markdown 跨结构边界），不阻断写入
       if (!resultShaped?.isError && proxyTool.name === 'edit') {
         text = appendEditResultDiff(text, result);
+        const editWarnings = buildHashlineEditWarnings({
+          input: typeof params.input === 'string' ? params.input : '',
+          filePath: relPath ?? abs ?? '',
+          preText: editPreText,
+        });
+        if (editWarnings.length > 0) {
+          text += `\n\n${editWarnings.join('\n')}`;
+        }
       }
       // info 原生检索截断说明：grep 总量上限与 glob 结果数上限在原生文本中可能无提示
       if (!resultShaped?.isError && proxyTool.name === 'grep') {

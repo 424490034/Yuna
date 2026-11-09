@@ -38,6 +38,8 @@ function buildRuntime(options: {
     modelEntries: [],
     resendFromUserIndex: null,
     setResendFromUserIndex: jest.fn(),
+    resendMessageId: null,
+    setResendMessageId: jest.fn(),
     setInlineResendSegments: jest.fn(),
     setComposerSegments: jest.fn(),
     setMessages,

@@ -826,6 +826,8 @@ function AppMainWorkspaceInner() {
     resendFromUserIndex,
     setResendFromUserIndex,
     resendIdxRef,
+    resendMessageId,
+    setResendMessageId,
     threadNavigation,
     setThreadNavigation,
     skipThreadNavigationRecordRef,
@@ -1559,6 +1561,8 @@ function AppMainWorkspaceInner() {
     modelEntries,
     resendFromUserIndex,
     setResendFromUserIndex,
+    resendMessageId,
+    setResendMessageId,
     setInlineResendSegments,
     setComposerSegments,
     setMessages,
@@ -7434,7 +7438,7 @@ function AppMainWorkspaceInner() {
 
   /** 内联编辑历史用户消息：v2 消息直接还原 parts；旧消息启发式解析 @ 引用（不拉全量路径列表） */
   const onStartInlineResend = useCallback(
-    (userMessageIndex: number, content: string, parts?: UserMessagePart[]) => {
+    (userMessageIndex: number, content: string, parts?: UserMessagePart[], messageId?: string) => {
       setPlanQuestion(null);
       setPlanQuestionRequestId(null);
       if (currentId) {
@@ -7444,6 +7448,8 @@ function AppMainWorkspaceInner() {
         setAgentRightSidebarOpen(false);
       }
       setResendFromUserIndex(userMessageIndex);
+      // info 稳定锚点：后端优先按消息 id 定位，避免停止/压缩后索引漂移误报会话不存在
+      setResendMessageId(messageId ?? null);
       if (parts && parts.length > 0) {
         setInlineResendSegments(partsToSegments(parts));
         return;
@@ -7464,6 +7470,7 @@ function AppMainWorkspaceInner() {
       setPlanQuestion,
       setPlanQuestionRequestId,
       setResendFromUserIndex,
+      setResendMessageId,
       setInlineResendSegments,
     ],
   );
@@ -7501,7 +7508,7 @@ function AppMainWorkspaceInner() {
         return;
       }
       const userMsg = messages[userIdx]!;
-      onStartInlineResend(userIdx, userMsg.content, userMsg.parts);
+      onStartInlineResend(userIdx, userMsg.content, userMsg.parts, userMsg.id);
       // info 内联重发态提交后自动发送（下一宏任务 onSendRef 已刷新为携带 resendIdx 的闭包）
       window.setTimeout(() => {
         void onSendRef.current();

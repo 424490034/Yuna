@@ -183,6 +183,10 @@ export function useThreads(
 	const [resendFromUserIndex, setResendFromUserIndex] = useState<number | null>(null);
 	const resendIdxRef = useRef<number | null>(null);
 	resendIdxRef.current = resendFromUserIndex;
+	/** 编辑重发的稳定消息 id（与索引同时设置；后端优先按 id 定位） */
+	const [resendMessageId, setResendMessageId] = useState<string | null>(null);
+	const resendMessageIdRef = useRef<string | null>(null);
+	resendMessageIdRef.current = resendMessageId;
 
 	const [threadNavigation, setThreadNavigation] = useState<{ history: string[]; index: number }>({
 		history: [],
@@ -480,6 +484,7 @@ export function useThreads(
 			threadId: snapshot.messagesThreadId,
 		});
 		setResendFromUserIndex(null);
+		setResendMessageId(null);
 		setConfirmDeleteId(null);
 		setEditingThreadId(null);
 		setEditingThreadTitleDraft('');
@@ -503,6 +508,7 @@ export function useThreads(
 		setCurrentId(null);
 		setMsgState({ messages: [], threadId: null });
 		setResendFromUserIndex(null);
+		setResendMessageId(null);
 		setConfirmDeleteId(null);
 		setEditingThreadId(null);
 		setEditingThreadTitleDraft('');
@@ -550,6 +556,9 @@ export function useThreads(
 		resendFromUserIndex,
 		setResendFromUserIndex,
 		resendIdxRef,
+		resendMessageId,
+		setResendMessageId,
+		resendMessageIdRef,
 		threadNavigation,
 		setThreadNavigation,
 		skipThreadNavigationRecordRef,

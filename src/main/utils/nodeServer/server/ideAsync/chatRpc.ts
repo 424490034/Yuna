@@ -8627,8 +8627,10 @@ async function dispatchChatRpcAction(
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const threadId = asString(payload.threadId);
       const visibleIndex = Number(payload.visibleIndex);
+      // info 稳定锚点：优先按落库消息 id 定位，索引仅作兼容回退
+      const messageId = asString(payload.messageId);
       const text = asString(payload.text);
-      if (!threadId || !Number.isInteger(visibleIndex) || visibleIndex < 0) {
+      if (!threadId || (!messageId && (!Number.isInteger(visibleIndex) || visibleIndex < 0))) {
         return { ok: false, error: 'invalid-resend-payload' };
       }
       // info 与 chat:send 同款运行中守卫：进行中重发会截断历史造成孤儿消息/乱序（含团队/终端 ACP）
@@ -8637,11 +8639,25 @@ async function dispatchChatRpcAction(
       }
       const snapshot = readSnapshot();
       const history = snapshot.messages[threadId];
-      if (!history || visibleIndex >= history.length) {
-        return { ok: false, error: 'thread-not-found' };
+      // info 区分「会话不存在」与「消息锚点失效」：停止/压缩后列表索引漂移不应误报会话删除
+      const threadExists = snapshot.threads.some((t) => t.id === threadId);
+      if (!history || history.length === 0) {
+        return { ok: false, error: threadExists ? 'resend-anchor-invalid' : 'thread-not-found' };
+      }
+      let resolvedIndex = -1;
+      if (messageId) {
+        resolvedIndex = history.findIndex((m) => m.id === messageId && m.role === 'user');
+        if (resolvedIndex < 0) {
+          return { ok: false, error: 'resend-anchor-invalid' };
+        }
+      } else if (Number.isInteger(visibleIndex) && visibleIndex >= 0 && visibleIndex < history.length) {
+        resolvedIndex = visibleIndex;
+      }
+      if (resolvedIndex < 0 || history[resolvedIndex]?.role !== 'user') {
+        return { ok: false, error: 'resend-anchor-invalid' };
       }
       // info aside 投递消息不可作为重发起点：防止任何渲染层路径从后台任务卡片处截断存储、销毁投递与 meta
-      if (history[visibleIndex]?.meta?.asyncJob) {
+      if (history[resolvedIndex]?.meta?.asyncJob) {
         return { ok: false, error: 'resend-target-is-aside' };
       }
       // info 特性信封解析：非法信封返回可区分错误（先于截断，不破坏历史、不静默降级为 app）
@@ -8650,7 +8666,7 @@ async function dispatchChatRpcAction(
         return { ok: false, error: `invalid-feature-envelope:${featureEnvelope.error}` };
       }
       // info 截断到重发用户消息之前，再写入新的用户消息（dispatchTurn 不重复追加）
-      const nextHistory = history.slice(0, visibleIndex);
+      const nextHistory = history.slice(0, resolvedIndex);
       const resentMessage: IdeChatMessage = {
         id: createIdeChatMessageId('user'),
         role: 'user',
@@ -8685,7 +8701,7 @@ async function dispatchChatRpcAction(
       }
       writeSnapshot(snapshot);
       // info 非破坏分叉落盘：JSONL 追加分叉 entry + 新用户消息（历史全量保留；messages[threadId] 为派生投影）
-      persistBranchEntry(threadId, history, visibleIndex, resentMessage);
+      persistBranchEntry(threadId, history, resolvedIndex, resentMessage);
       // info 与 chat:send 同款 mode 分流：团队会话重发走团队编排器
       if (asString(payload.mode) === 'team') {
         return dispatchTeamTurn(yunaWinId, threadId, text, payload, featureEnvelope.value);

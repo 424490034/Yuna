@@ -121,6 +121,9 @@ type StreamingSendRuntime = {
 	modelEntries: UserModelEntry[];
 	resendFromUserIndex: number | null;
 	setResendFromUserIndex: Dispatch<SetStateAction<number | null>>;
+	/** 编辑重发的稳定消息 id（后端优先按 id 定位；缺省回退索引） */
+	resendMessageId: string | null;
+	setResendMessageId: Dispatch<SetStateAction<string | null>>;
 	setInlineResendSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
 	setComposerSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
 	setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
@@ -315,6 +318,9 @@ function chatSendErrorMessage(result: ChatSendResultLike | undefined, t: TFuncti
 	}
 	if (code === 'thread-not-found') {
 		return t('errors.threadNotFound');
+	}
+	if (code === 'resend-anchor-invalid') {
+		return t('errors.resendAnchorInvalid');
 	}
 	if (code === 'no-model') {
 		return t('app.noModelSelected');
@@ -751,13 +757,17 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 
 		if (rt.resendFromUserIndex !== null) {
 			const resendIdx = rt.resendFromUserIndex;
+			// info 稳定锚点：优先按落库消息 id 定位，避免停止/压缩后索引漂移
+			const resendMsgId = rt.resendMessageId;
 			// info 编辑重发按「消息列表归属线程」定位（currentId 与 messagesThreadId 可能错位，如停止新会话后立即切历史编辑）
 			const editThreadId = rt.messagesThreadIdRef?.current ?? targetThreadId;
 			rt.setResendFromUserIndex(null);
+			rt.setResendMessageId(null);
 			try {
 				const result = (await rt.shell.invoke('chat:editResend', {
 					threadId: editThreadId,
 					visibleIndex: resendIdx,
+					messageId: resendMsgId ?? undefined,
 					text,
 					parts: partsPayload,
 					mode: effectiveMode,
@@ -772,6 +782,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 					rt.resetStreamingSession({ clearThread: false });
 					rt.streamStartedAtRef.current = null;
 					rt.setResendFromUserIndex(resendIdx);
+					rt.setResendMessageId(resendMsgId);
 					rt.setInlineResendSegments(userMessageToSegments(text));
 					if (result?.error !== 'aborted') {
 						rt.flashComposerAttachErr(chatSendErrorMessage(result, rt.t));
@@ -785,6 +796,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				rt.resetStreamingSession({ clearThread: false });
 				rt.streamStartedAtRef.current = null;
 				rt.setResendFromUserIndex(resendIdx);
+				rt.setResendMessageId(resendMsgId);
 				rt.setInlineResendSegments(userMessageToSegments(text));
 				const msg = e instanceof Error ? e.message : String(e);
 				if (!/abort/i.test(msg)) {
