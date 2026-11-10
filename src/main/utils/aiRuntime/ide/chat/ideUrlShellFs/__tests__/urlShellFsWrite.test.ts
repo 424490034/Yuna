@@ -13,10 +13,22 @@ import { createUrlShellFixture, type UrlShellFixture } from './helpers/urlShellF
 import { IdeUrlShellFsSession } from '../urlShellFsCore';
 import { UrlFsError, type UrlShellApprovalRequest } from '../types';
 
+/** 去除 shell 路径外层引号（改写器按平台对含反斜杠/空格的路径加引号） */
+function unquoteShellOperand(value: string): string {
+	const trimmed = value.trim();
+	if (
+		(trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+		(trimmed.startsWith("'") && trimmed.endsWith("'"))
+	) {
+		return trimmed.slice(1, -1);
+	}
+	return trimmed;
+}
+
 /** 从改写后命令中取出重定向目标操作数（断言用） */
 function redirectTargetOf(command: string): string {
 	const parts = command.trim().split(/\s+/);
-	return parts[parts.length - 1];
+	return unquoteShellOperand(parts[parts.length - 1] ?? '');
 }
 
 describe('命令通道 URL 文件系统：写路径', () => {
@@ -190,7 +202,12 @@ describe('命令通道 URL 文件系统：写路径', () => {
 		const router = new IdeUrlRouter();
 		router.register(new IdeLocalUrlHandler());
 		const context: ResolveContext = { localProtocolOptions: { sessionId: 'sbx', overrideRoot: sandboxRoot } };
-		const session = new IdeUrlShellFsSession({ context, tier: 'write', router });
+		const session = new IdeUrlShellFsSession({
+			context,
+			tier: 'write',
+			router,
+			shellFamily: process.platform === 'win32' ? 'cmd' : 'posix',
+		});
 		try {
 			await expect(fs.stat(sandboxRoot)).rejects.toThrow();
 			const prepared = await session.prepareCommand('echo seed > local://new.txt');

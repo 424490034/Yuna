@@ -175,7 +175,7 @@ describe('X1 计价（缓存读/写独立计入）', () => {
     expect(resolution.costUsd).toBeCloseTo(0.68, 9);
   });
 
-  it('设置单价表回落：输入不去重，缓存读/写按各自单价计入', () => {
+  it('设置单价表回落：输入去重，缓存读/写按各自单价计入', () => {
     const resolution = computeTurnCostUsd({
       modelId: 'test-model',
       usage: {
@@ -193,9 +193,9 @@ describe('X1 计价（缓存读/写独立计入）', () => {
         },
       },
     });
-    // info (1M×2 + 1M×4 + 500k×1 + 100k×2)/1e6 = 6.7
+    // info 输入去重：(1M-500k-100k)×2 + 1M×4 + 500k×1 + 100k×2 = 5.5
     expect(resolution.priceSource).toBe('settings');
-    expect(resolution.costUsd).toBeCloseTo(6.7, 9);
+    expect(resolution.costUsd).toBeCloseTo(5.5, 9);
   });
 
   it('未知模型记 0（只统计 token，不放行也不放大耗用）', () => {

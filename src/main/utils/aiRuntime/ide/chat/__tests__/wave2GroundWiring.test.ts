@@ -75,7 +75,7 @@ describe('D：run_command 成功后 forge 缓存失效', () => {
 		const invalidateIdx = chatServiceSource.indexOf('invalidateForgeCacheForBashResult(', closeIdx);
 		expect(invalidateIdx).toBeGreaterThan(closeIdx);
 		// info 仅成功（exit 0）分支触发失效；超时/中止/非零退出不进该分支
-		expect(chatServiceSource.slice(closeIdx, invalidateIdx)).toContain('if (code === 0) {');
+		expect(chatServiceSource.slice(closeIdx, invalidateIdx)).toContain('if (!forcedFailure && code === 0) {');
 		// info 非零退出仍按失败语义渲染（失效分支之外）
 		const handlerEnd = chatServiceSource.indexOf('});', invalidateIdx);
 		expect(chatServiceSource.slice(invalidateIdx, handlerEnd)).toContain('isFailed');

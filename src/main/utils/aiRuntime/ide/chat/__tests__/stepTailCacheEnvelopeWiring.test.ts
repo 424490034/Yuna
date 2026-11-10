@@ -94,15 +94,15 @@ function countUserMessagesStartingWith(
   ).length;
 }
 
-describe('机制复现：断点信封使条目派生误判尾部重复', () => {
-  it('带断点信封的 step 消息按 JSON 比对失配，当前轮 user 被重复追加为尾部', () => {
+describe('回归：断点信封不再导致尾部重复', () => {
+  it('带断点信封的 step 消息经信封剥离后，当前轮 user 仅保留一份', () => {
     const baseline = buildBaselineMessages();
     const entries = initEntryLedger(baseline, 1000);
     // info 尾部断点挂在当前轮 user 消息上（selectCacheBreakpointIndexes 尾部候选语义）
     const legacy = withCacheBreakpointEnvelope(baseline, [baseline.length - 1]);
     const derived = buildStepRequestMessages({ mode: 'entry', entries, legacyMessages: legacy });
-    // info 复现断言：当前轮 user 正文出现两次（provider 合并即 dump 的一条消息两个相同 text part）
-    expect(countUserMessagesStartingWith(derived, 'T2：')).toBe(2);
+    // info 修复后断言：当前轮 user 正文只出现一次（不再被重复追加为尾部）
+    expect(countUserMessagesStartingWith(derived, 'T2：')).toBe(1);
   });
 });
 

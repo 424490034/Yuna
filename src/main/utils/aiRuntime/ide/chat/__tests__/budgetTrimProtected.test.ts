@@ -39,8 +39,8 @@ function toolMsg(
   };
 }
 
-const CONTEXT_WINDOW = 200_000;
-const MAX_OUTPUT = 8_000;
+const CONTEXT_WINDOW = 32_000;
+const MAX_OUTPUT = 4_000;
 /** 单条工具结果字符数（低于单条硬上限 30000，避免 L0 单条裁剪先改写内容，只让跨轮预算裁） */
 const BIG_BODY_CHARS = 20_000;
 /** 压缩区内工具结果条数（12 × 5000 token ≈ 60k token > 跨轮预算 30k，足以触发裁剪） */

@@ -57,6 +57,7 @@ jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
 
 import { buildIdeToolSet } from '../ideChatService';
 import { getIdeYunaSettingsStore } from '../ideYunaSettingsStore';
+import { writeIdeXdevEnabled } from '../ideXdevSettingsCore';
 import { StoreStorageKey } from '../../../../../consts';
 
 /** 写入 agent 域设置（与设置面板持久化同构） */
@@ -90,6 +91,11 @@ describe('run_command 常驻服务能力门控', () => {
 		rmSync(workspaceRoot, { recursive: true, force: true });
 	});
 
+	beforeEach(() => {
+		// info 关闭 xdev 挂载，保持工具注册在顶层（本用例只验证能力门控）
+		writeIdeXdevEnabled(false);
+	});
+
 	afterEach(() => {
 		writeAgentSettings({
 			ptyChannelEnabled: true,
@@ -107,7 +113,7 @@ describe('run_command 常驻服务能力门控', () => {
 	});
 
 	it('能力开启时 schema 含常驻服务参数', async () => {
-		writeAgentSettings({ serviceChannelEnabled: true });
+		writeAgentSettings({ serviceChannelEnabled: true, xdevTools: false });
 		const set = (await buildIdeToolSet(workspaceRoot, 'thread-svc-on')) as Record<string, unknown>;
 		const shape = getTool(set, 'run_command').inputSchema?.shape ?? {};
 		expect(Object.keys(shape)).toContain('name');
@@ -124,7 +130,7 @@ describe('run_command 常驻服务能力门控', () => {
 	});
 
 	it('能力开启时提供 service 控制工具', async () => {
-		writeAgentSettings({ serviceChannelEnabled: true });
+		writeAgentSettings({ serviceChannelEnabled: true, xdevTools: false });
 		const set = (await buildIdeToolSet(workspaceRoot, 'thread-svc-tools')) as Record<string, unknown>;
 		expect(set['service']).toBeDefined();
 		expect(set['wait']).toBeDefined();
@@ -132,7 +138,7 @@ describe('run_command 常驻服务能力门控', () => {
 	});
 
 	it('工具描述包含常驻服务起法与生命周期模式', async () => {
-		writeAgentSettings({ serviceChannelEnabled: true });
+		writeAgentSettings({ serviceChannelEnabled: true, xdevTools: false });
 		const set = (await buildIdeToolSet(workspaceRoot, 'thread-svc-desc')) as Record<string, unknown>;
 		const description = getTool(set, 'run_command').description ?? '';
 		expect(description).toContain('persistent service');

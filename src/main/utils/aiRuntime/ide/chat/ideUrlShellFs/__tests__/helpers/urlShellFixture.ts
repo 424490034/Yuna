@@ -98,6 +98,8 @@ export async function createUrlShellFixture(): Promise<UrlShellFixture> {
 				context: baseContext,
 				tier: 'write',
 				router,
+				// info 引号策略跟随真实平台：Windows 用 cmd，其余用 posix
+				shellFamily: process.platform === 'win32' ? 'cmd' : 'posix',
 				onReply: replies.onReply,
 				...options,
 			});

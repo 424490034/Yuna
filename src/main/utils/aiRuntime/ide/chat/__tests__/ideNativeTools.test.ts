@@ -696,13 +696,14 @@ describe('ideNativeTools bash forge 缓存失效接线', () => {
 });
 
 describe('ideNativeTools read 图片 ?q= 分流接线', () => {
-  it('read 普通图片路径剥 ?q= 后进 worker，结果附视觉问法指引', async () => {
+  it('read 普通图片路径剥 ?q= 后进 worker，本地图片不再附文本指引', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: '[image resource]' }] });
     const { options } = buildOptions({ client: mock });
     const entries = await buildIdeNativeToolEntries(options);
     const output = await entries.read.execute({ path: 'shot.png?q=图里有几个按钮' });
     expect(mock.calls[0].params).toEqual({ path: 'shot.png' });
-    expect(String(output)).toContain('shot.png?q=<question>');
+    // info 本地图片目标优先内联；测试文件不存在时回落 worker，输出不再追加 ?q= 文本指引
+    expect(String(output)).toBe('[image resource]');
   });
 
   it('read 非图片路径剥 ?q= 但不附指引', async () => {

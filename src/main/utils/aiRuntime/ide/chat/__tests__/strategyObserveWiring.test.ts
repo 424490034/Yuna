@@ -121,11 +121,11 @@ describe('T6 A2 分类决策钩子', () => {
     expect(block).toContain('fallbackUsed: false');
   });
 
-  it('病态回退路径（全部候选失败回退 high）携带 fallbackUsed=true 观测', () => {
+  it('病态回退路径（全部候选失败回退上次成功档位）携带 fallbackUsed=true 观测', () => {
     const fallbackIdx = indexOfOrThrow('fallbackUsed: true');
     const around = chatServiceSource.slice(fallbackIdx - 400, fallbackIdx + 200);
-    expect(around).toContain("level: 'high'");
-    expect(around).toContain("return 'high';");
+    expect(around).toContain('level: fallbackLevel');
+    expect(around).toContain('return fallbackLevel;');
   });
 });
 
