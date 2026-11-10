@@ -8,17 +8,34 @@ import path from 'node:path';
 
 import { generateText } from 'ai';
 
+import { resolveIdeAuxiliaryModelSelection } from '../../aiRuntime/ide/chat/ideChatService';
 import type { AIAssistantRuntimeConfig } from '../../aiRuntime/core/types';
-import { cleanText, preCleanSource } from '../formatCleanService';
+import { getFileeSettings } from '../fileeSettings';
+import {
+  cleanText,
+  preCleanSource,
+  resolveCleanOutputTokenBudget,
+  resolveFormatCleanModelConfig,
+} from '../formatCleanService';
 
 jest.mock('ai', () => ({ generateText: jest.fn() }));
 jest.mock('../../aiRuntime/core/modelFactory', () => ({ createLanguageModel: jest.fn(() => ({})) }));
+jest.mock('../fileeSettings', () => ({ getFileeSettings: jest.fn(() => ({ cleanEnabled: true })) }));
+jest.mock('../../aiRuntime/ide/chat/ideChatService', () => ({
+  resolveIdeAuxiliaryModelSelection: jest.fn(() => ({ config: { modelId: 'aux-fake' } })),
+}));
 
 /** 模拟模型输出 */
 const mockedGenerate = generateText as unknown as jest.Mock;
 
 /** 假模型配置 */
 const MODEL = { modelId: 'fake' } as unknown as AIAssistantRuntimeConfig;
+
+/** Anthropic 假模型配置 */
+const ANTHROPIC_MODEL = {
+  modelId: 'fake',
+  apiProtocol: 'anthropic-messages',
+} as unknown as AIAssistantRuntimeConfig;
 
 describe('cleanText', () => {
   beforeEach(() => {
@@ -134,5 +151,62 @@ describe('preCleanSource', () => {
       await rm(root, { recursive: true, force: true });
       await rm(tempDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('resolveCleanOutputTokenBudget', () => {
+  it('short text keeps reasoning budget', () => {
+    expect(resolveCleanOutputTokenBudget(10)).toBe(2_048);
+  });
+
+  it('caps long text at max output tokens', () => {
+    expect(resolveCleanOutputTokenBudget(20_000)).toBe(8_000);
+  });
+});
+
+describe('cleanText output token budget', () => {
+  beforeEach(() => {
+    mockedGenerate.mockReset();
+  });
+
+  it('passes reasoning-safe budget to generateText', async () => {
+    mockedGenerate.mockResolvedValue({ text: 'x' });
+    await cleanText({
+      text: 'abc',
+      mode: 'same-format',
+      ext: 'txt',
+      modelConfig: MODEL,
+    });
+    const call = mockedGenerate.mock.calls.at(-1)?.[0] as { maxOutputTokens: number };
+    expect(call.maxOutputTokens).toBeGreaterThanOrEqual(2_048);
+  });
+
+  it('disables anthropic thinking for cleaning', async () => {
+    mockedGenerate.mockResolvedValue({ text: 'x' });
+    await cleanText({
+      text: 'abc',
+      mode: 'same-format',
+      ext: 'txt',
+      modelConfig: ANTHROPIC_MODEL,
+    });
+    const call = mockedGenerate.mock.calls.at(-1)?.[0] as {
+      providerOptions?: { anthropic?: { thinking?: { type?: string } } };
+    };
+    expect(call.providerOptions?.anthropic?.thinking?.type).toBe('disabled');
+  });
+});
+
+describe('resolveFormatCleanModelConfig', () => {
+  it('passes task session key to auxiliary model resolver', async () => {
+    (getFileeSettings as jest.Mock).mockReturnValue({ cleanEnabled: true });
+    const config = await resolveFormatCleanModelConfig('task-123');
+    expect(resolveIdeAuxiliaryModelSelection).toHaveBeenCalledWith('formatClean', 'task-123');
+    expect(config).toEqual({ modelId: 'aux-fake' });
+  });
+
+  it('returns null when cleaning is disabled', async () => {
+    (getFileeSettings as jest.Mock).mockReturnValue({ cleanEnabled: false });
+    const config = await resolveFormatCleanModelConfig('task-123');
+    expect(config).toBeNull();
   });
 });

@@ -15122,6 +15122,46 @@ export function resolveIdeAuxiliaryModelConfig(
   return resolution.ok && 'config' in resolution ? resolution.config : null;
 }
 
+/** 辅助角色模型解析结果（含实际命中的条目 id 与展示名，供需要展示继承结果的消费方使用） */
+export interface IdeAuxiliaryModelSelection {
+  /** 实际命中的模型条目 id（显式配置或回退默认/全局模型） */
+  entryId: string;
+  /** 条目展示名（缺失时回退条目 id） */
+  displayName: string;
+  /** 是否为显式配置（false 表示继承会话/全局默认模型） */
+  explicit: boolean;
+  /** 运行时配置 */
+  config: AIAssistantRuntimeConfig;
+}
+
+/**
+ * 解析辅助角色模型并返回实际命中的条目信息：
+ * 显式配置优先，未配置时走「默认模型 → 配置表顺序」回退链；
+ * 全部不可用（未配置任何模型或凭据缺失）返回 null。
+ */
+export function resolveIdeAuxiliaryModelSelection(
+  role: IdeAuxiliaryRole,
+  threadId?: string,
+): IdeAuxiliaryModelSelection | null {
+  const explicitModelId = resolveIdeAuxiliaryModelId(role, threadId);
+  const resolution = resolveIdeModelRuntimeConfig(explicitModelId, threadId);
+  if (!resolution.ok || !('config' in resolution)) {
+    return null;
+  }
+  const snapshot = ideSettingsStore.get(
+    StoreStorageKey.IdeYunaSettingsStore,
+  ) as IdeModelSettingsSnapshot | undefined;
+  const entry = (snapshot?.models?.entries ?? []).find(
+    (item) => item.id === resolution.entryId,
+  );
+  return {
+    entryId: resolution.entryId,
+    displayName: entry?.displayName?.trim() || resolution.entryId,
+    explicit: Boolean(explicitModelId),
+    config: resolution.config,
+  };
+}
+
 /** 线程级可审更新计数（审查节奏取模数据源） */
 const reviewEligibleUpdatesByThread = new Map<string, number>();
 

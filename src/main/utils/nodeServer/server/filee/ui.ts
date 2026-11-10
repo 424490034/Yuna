@@ -24,8 +24,6 @@ import {
   removeFileeEngine,
   startFileeEngineInstall,
 } from '../../../filee/EngineManager'
-import { readIdeSettingsFromDisk } from '../ideAsync/settingsRpc'
-
 // info 设置快照响应
 export interface FileeSettingsResponse {
   /** 当前生效的运行时根目录 */
@@ -40,9 +38,13 @@ export interface FileeSettingsResponse {
   configDir: string
   /** 是否启用模型格式清洗 */
   cleanEnabled: boolean
-  /** 格式清洗辅助模型条目 id（未配置为空串） */
+  /** 格式清洗实际生效的模型条目 id（显式配置或回退默认模型；不可用为空串） */
   formatCleanModelId: string
-  /** 是否已配置格式清洗辅助模型（未配置时开关不可开启） */
+  /** 格式清洗实际生效的模型展示名（不可用为空串） */
+  formatCleanModelLabel: string
+  /** 是否继承会话/全局默认模型（未显式配置 formatClean 角色） */
+  formatCleanInherited: boolean
+  /** 是否存在可用的格式清洗模型（不可用时开关不可开启） */
   formatCleanConfigured: boolean
 }
 
@@ -75,22 +77,40 @@ function parseString(value: unknown, field: string): string {
   return value.trim()
 }
 
-// info 读取格式清洗辅助模型条目 id（设置-通用-辅助任务模型分配）
-function readFormatCleanModelId(): string {
-  const snapshot = readIdeSettingsFromDisk() as
-    | { roleModels?: { formatClean?: unknown } }
-    | undefined
-  const raw = snapshot?.roleModels?.formatClean
-  return typeof raw === 'string' ? raw.trim() : ''
+// info 格式清洗模型解析结果
+interface FormatCleanModelInfo {
+  /** 实际命中的模型条目 id */
+  entryId: string
+  /** 条目展示名 */
+  displayName: string
+  /** 是否继承会话/全局默认模型 */
+  inherited: boolean
+}
+
+/**
+ * 解析格式清洗实际生效的模型：显式配置优先，未配置时回退会话/全局默认模型；
+ * 全部不可用（未配置任何模型或凭据缺失）返回 null。
+ */
+async function resolveFormatCleanModelInfo(): Promise<FormatCleanModelInfo | null> {
+  const { resolveIdeAuxiliaryModelSelection } = await import(
+    '../../../aiRuntime/ide/chat/ideChatService'
+  )
+  const selection = resolveIdeAuxiliaryModelSelection('formatClean')
+  if (!selection) return null
+  return {
+    entryId: selection.entryId,
+    displayName: selection.displayName,
+    inherited: !selection.explicit,
+  }
 }
 
 // info 组装设置快照
-function buildSettingsResponse(): FileeSettingsResponse {
+async function buildSettingsResponse(): Promise<FileeSettingsResponse> {
   const settings = getFileeSettings()
-  const formatCleanModelId = readFormatCleanModelId()
-  // info 辅助模型被移除后自动关闭清洗，避免“开关开着但不生效”
+  const formatCleanModel = await resolveFormatCleanModelInfo()
+  // info 无任何可用模型时自动关闭清洗，避免“开关开着但不生效”
   let cleanEnabled = settings.cleanEnabled
-  if (cleanEnabled && formatCleanModelId.length === 0) {
+  if (cleanEnabled && !formatCleanModel) {
     updateFileeSettings({ cleanEnabled: false })
     cleanEnabled = false
   }
@@ -101,8 +121,10 @@ function buildSettingsResponse(): FileeSettingsResponse {
     engineDir: getFileeEngineDir(),
     configDir: getFileeConfigDir(),
     cleanEnabled,
-    formatCleanModelId,
-    formatCleanConfigured: formatCleanModelId.length > 0,
+    formatCleanModelId: formatCleanModel?.entryId ?? '',
+    formatCleanModelLabel: formatCleanModel?.displayName ?? '',
+    formatCleanInherited: formatCleanModel?.inherited ?? false,
+    formatCleanConfigured: formatCleanModel != null,
   }
 }
 
@@ -126,12 +148,12 @@ export async function settingsSave(
   if (hasInstallDir) {
     assertInstallDirUsable(normalized)
   }
-  // info 清洗开关：显式开启前必须先配置 formatClean 辅助模型
+  // info 清洗开关：显式开启前必须存在可用的格式清洗模型（显式配置或回退全局模型）
   const cleanRaw = body.cleanEnabled
   if (cleanRaw !== undefined && typeof cleanRaw !== 'boolean') {
     throw new Error('cleanEnabled must be a boolean')
   }
-  if (cleanRaw === true && readFormatCleanModelId().length === 0) {
+  if (cleanRaw === true && !(await resolveFormatCleanModelInfo())) {
     throw new Error('format-clean-model-not-configured')
   }
   updateFileeSettings({

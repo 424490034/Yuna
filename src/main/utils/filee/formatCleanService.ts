@@ -36,6 +36,17 @@ const CLEAN_MODEL_TIMEOUT_MS = 90_000;
 /** 单次模型输出 token 上限 */
 const CLEAN_MAX_OUTPUT_TOKENS = 8_000;
 
+/** 单次模型输出 token 下限（为推理模型预留 reasoning 预算，避免正文被截空） */
+const CLEAN_MIN_OUTPUT_TOKENS = 2_048;
+
+/** 按文本长度计算输出 token 预算（短文本也保留推理空间） */
+export function resolveCleanOutputTokenBudget(textLength: number): number {
+  return Math.min(
+    CLEAN_MAX_OUTPUT_TOKENS,
+    Math.max(CLEAN_MIN_OUTPUT_TOKENS, Math.ceil(textLength * 1.2)),
+  );
+}
+
 /** 文本读取上限（字节，防超大文件进内存） */
 const TEXT_READ_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -60,13 +71,16 @@ export interface CleanTextResult {
   error?: string;
 }
 
-/** 解析格式清洗模型：总开关关闭或角色未配置时返回 null */
-export async function resolveFormatCleanModelConfig(): Promise<AIAssistantRuntimeConfig | null> {
+/** 解析格式清洗模型：总开关关闭或无可用模型时返回 null（显式配置优先，未配置回退默认模型） */
+export async function resolveFormatCleanModelConfig(
+  sessionKey: string,
+): Promise<AIAssistantRuntimeConfig | null> {
   if (!getFileeSettings().cleanEnabled) {
     return null;
   }
-  const { resolveIdeAuxiliaryModelConfig } = await import('../aiRuntime/ide/chat/ideChatService');
-  return resolveIdeAuxiliaryModelConfig('formatClean');
+  const { resolveIdeAuxiliaryModelSelection } = await import('../aiRuntime/ide/chat/ideChatService');
+  // info 显式配置优先；未配置时回退会话/全局默认模型，任务级会话键保证身份头稳定
+  return resolveIdeAuxiliaryModelSelection('formatClean', sessionKey)?.config ?? null;
 }
 
 /** 读取 UTF-8 文本（超大/二进制/非 UTF-8/失败返回 null） */
@@ -135,8 +149,12 @@ async function cleanChunk(input: {
     model: createLanguageModel(input.modelConfig),
     system: buildFormatCleanSystemPrompt(input.mode),
     prompt: buildFormatCleanUserPrompt({ mode: input.mode, ext: input.ext, text: input.chunk }),
-    maxOutputTokens: Math.min(CLEAN_MAX_OUTPUT_TOKENS, Math.max(512, Math.ceil(input.chunk.length * 1.2))),
+    maxOutputTokens: resolveCleanOutputTokenBudget(input.chunk.length),
     temperature: 0,
+    // info 清洗任务关闭 Anthropic thinking：避免网关返回缺少 signature 的 thinking 块导致解析失败
+    ...(input.modelConfig.apiProtocol === 'anthropic-messages'
+      ? { providerOptions: { anthropic: { thinking: { type: 'disabled' as const } } } }
+      : {}),
     abortSignal: input.signal ?? createTimeoutSignal(CLEAN_MODEL_TIMEOUT_MS),
   });
   return result.text;

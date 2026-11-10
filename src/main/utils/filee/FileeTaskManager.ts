@@ -218,7 +218,7 @@ async function runConvertTask(task: FileeTask, input: { quality?: number; extraA
   task.status = 'running'
   let cleanModelConfig: Awaited<ReturnType<typeof resolveFormatCleanModelConfig>> = null
   try {
-    cleanModelConfig = await resolveFormatCleanModelConfig()
+    cleanModelConfig = await resolveFormatCleanModelConfig(task.taskId)
   } catch (error: unknown) {
     aiLogger.warn('[filee] resolve format-clean model failed:', error)
     cleanModelConfig = null

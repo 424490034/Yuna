@@ -36766,6 +36766,20 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	vertical-align: middle;
 }
 
+/* 格式清洗开关行：标签与开关同一行，避免开关独占一行 */
+.ref-filee-clean-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin-top: 12px;
+}
+
+.ref-filee-clean-label {
+	font-size: 12px;
+	color: var(--void-fg-2);
+}
+
 .ref-filee-field {
 	display: flex;
 	align-items: center;

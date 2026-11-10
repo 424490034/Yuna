@@ -130,9 +130,13 @@ export interface FileeSettingsResponse {
   configDir: string
   /** 是否启用模型格式清洗 */
   cleanEnabled: boolean
-  /** 格式清洗辅助模型条目 id（未配置为空串） */
+  /** 格式清洗实际生效的模型条目 id（显式配置或回退默认模型；不可用为空串） */
   formatCleanModelId: string
-  /** 是否已配置格式清洗辅助模型（未配置时开关不可开启） */
+  /** 格式清洗实际生效的模型展示名（不可用为空串） */
+  formatCleanModelLabel: string
+  /** 是否继承会话/全局默认模型（未显式配置 formatClean 角色） */
+  formatCleanInherited: boolean
+  /** 是否存在可用的格式清洗模型（不可用时开关不可开启） */
   formatCleanConfigured: boolean
 }
 
