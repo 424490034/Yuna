@@ -24,6 +24,12 @@ export default function App() {
     readAntdThemeConfig,
   );
 
+  // info 同步 antd 全局配置：静态 message/Modal/notification 在 React 树外渲染，
+  // info 必须通过 ConfigProvider.config 注入主题，否则会回落到 antd 默认深色
+  useEffect(() => {
+    ConfigProvider.config({ theme: antdThemeConfig });
+  }, [antdThemeConfig]);
+
   // 监听主题属性与根节点样式变化，重建 antd 主题配置
   useEffect(() => {
     // info 挂载后先同步一次：窗口挂载早于主题应用时，初始快照可能读到旧值

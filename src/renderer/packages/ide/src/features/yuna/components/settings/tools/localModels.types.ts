@@ -46,6 +46,8 @@ export interface LocalModelStatusPayload {
   mirror?: string;
   /** 当前镜像内的重试次数 */
   attempt?: number;
+  /** 最近一次下载失败原因 */
+  error?: string;
 }
 
 /** 删除本地模型响应 */

@@ -9,6 +9,16 @@ import { downloadToFile } from './resilientDownload'
 import { aiLogger } from '../../logger'
 import { parse } from 'yaml'
 
+// info 目标文件是否已完整存在（存在且不小于最小字节数）
+async function isFileReady(filePath: string, minBytes: number): Promise<boolean> {
+  try {
+    const stat = await fs.promises.stat(filePath)
+    return stat.isFile() && stat.size >= minBytes
+  } catch {
+    return false
+  }
+}
+
 // 解析 inference.yml 提取字符字典
 function dictTextFromInferenceYml(yml: string): string {
   const config = parse(yml) as { PostProcess?: { character_dict?: unknown } } | null
@@ -26,8 +36,18 @@ function dictTextFromInferenceYml(yml: string): string {
 class LocalOcrDownloadService extends LocalModelDownloadService {
   protected readonly kind = 'ocr' as const
 
+  // info 权重与字典是否已在磁盘（不含 onnxruntime 依赖）
+  override hasWeights(): boolean {
+    return isLocalPaddleocrModelDownloaded()
+  }
+
+  // info 运行时依赖：共享 onnxruntime 二进制
+  override runtimeReady(): boolean {
+    return onnxRuntimeBinaryService.isReady()
+  }
+
   protected isReady(): boolean {
-    return onnxRuntimeBinaryService.isReady() && isLocalPaddleocrModelDownloaded()
+    return this.runtimeReady() && this.hasWeights()
   }
 
   protected async performDownload(signal: AbortSignal): Promise<void> {
@@ -49,9 +69,14 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
     // 创建模型目录
     await fs.promises.mkdir(ocrModelDir(), { recursive: true })
 
-    // 第二阶段：下载权重文件
+    // 第二阶段：下载权重文件（已完整存在的文件跳过，升级后仅补缺失部分）
     for (const key of Object.keys(weights) as (keyof typeof weights)[]) {
       const file = weights[key]
+      // eslint-disable-next-line no-await-in-loop
+      if (await isFileReady(paths[key], file.minBytes)) {
+        doneWeight += file.weight
+        continue
+      }
       // eslint-disable-next-line no-await-in-loop
       await this.downloadFile(file, paths[key], signal, (fraction) => {
         const percent = Math.round((100 * (doneWeight + file.weight * fraction)) / totalWeight)
@@ -60,18 +85,20 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
       doneWeight += file.weight
     }
 
-    // 第三阶段：下载并解析字典文件
-    await this.downloadDictionary(paths.charactersDictionary, signal)
+    // 第三阶段：下载并解析字典文件（已存在时跳过）
+    if (
+      !(await isFileReady(paths.charactersDictionary, LOCAL_MODELS.ocr.dictionary.minBytes))
+    ) {
+      await this.downloadDictionary(paths.charactersDictionary, signal)
+    }
     // 下载完成后提升为默认处理器
     await this.promoteToDefault()
   }
 
+  // info 下载失败保留已完成的权重与 .part 续传边车，避免每次重试从头开始；
+  // info 彻底清理走显式重置/删除，同时保留共享 onnxruntime 供下次重试直接复用
   protected override async cleanupAfterError(): Promise<void> {
-    await this.cleanup()
-    // 检查 embedding 模型是否仍在就绪状态
-    // 如果 embedding 未就绪，则 onnxruntime 二进制无人使用，可以安全删除
-    const { localEmbeddingDownloadService } = await import('./LocalEmbeddingDownloadService')
-    await onnxRuntimeBinaryService.removeIfUnused(localEmbeddingDownloadService.getStatus() === 'ready')
+    // info 故意不清理，等待用户重试或显式重置
   }
 
   async remove(): Promise<{ removed: boolean }> {

@@ -47,6 +47,8 @@ interface LocalModelSnapshot {
   etaSeconds?: number
   mirror?: string
   attempt?: number
+  /** 最近一次下载失败原因 */
+  error?: string
 }
 
 // info 校验并解析 kind，未知 kind 依旧拒绝
@@ -91,6 +93,7 @@ function snapshot(service: LocalModelDownloadService): LocalModelSnapshot {
     etaSeconds: info?.etaSeconds,
     mirror: info?.mirror,
     attempt: info?.attempt,
+    error: service.getLastError() ?? undefined,
   }
 }
 
@@ -124,7 +127,14 @@ function startBackgroundDownload(service: LocalModelDownloadService, kind: Local
 
 // info 获取本地模型状态（含进度）
 export async function status(requestData: LocalModelRequest): Promise<LocalModelSnapshot> {
-  return snapshot(resolveService(requestData.requestBody.body))
+  const body = requestData.requestBody.body
+  const kind = parseKind(body.kind)
+  const service = resolveService(body)
+  // info 权重仍在但运行时（如 onnxruntime）缺失：自动后台补齐，避免升级/重装后被误判为未下载
+  if (service.getStatus() === 'not_downloaded' && service.hasWeights() && !service.runtimeReady()) {
+    startBackgroundDownload(service, kind)
+  }
+  return snapshot(service)
 }
 
 // info 下载本地模型（非阻塞，后台下载）

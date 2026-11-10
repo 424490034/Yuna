@@ -35197,6 +35197,16 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	font-size: 12px;
 }
 
+/* 下载失败原因：单行省略，完整内容经 title 悬停查看 */
+.ref-local-model-error {
+	margin: 6px 0 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 11px;
+	color: var(--void-status-error);
+}
+
 .ref-local-model-online {
 	display: flex;
 	align-items: center;
@@ -35301,6 +35311,84 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 #root .ant-dropdown-arrow {
 	background: var(--void-bg-1);
 	border-color: var(--void-border-soft);
+}
+
+/* ===== antd 深色弹层全局主题兜底 ===== */
+/* info 覆盖 antd 默认深色弹层（下拉/级联/树选/提及/气泡/日期/通知/消息），统一 --void-* 令牌 */
+:root[data-ui-style='mac-codex'] .ant-select-dropdown,
+:root[data-ui-style='mac-codex'] .ant-cascader-dropdown,
+:root[data-ui-style='mac-codex'] .ant-tree-select-dropdown,
+:root[data-ui-style='mac-codex'] .ant-mentions-dropdown,
+:root[data-ui-style='mac-codex'] .ant-popover-inner,
+:root[data-ui-style='mac-codex'] .ant-picker-panel-container,
+:root[data-ui-style='mac-codex'] .ant-notification-notice,
+:root[data-ui-style='mac-codex'] .ant-message-notice {
+	background: var(--void-bg-2);
+	color: var(--void-fg-0);
+	border: 1px solid var(--void-border-soft);
+	box-shadow: var(--void-shadow-card);
+}
+
+:root[data-ui-style='mac-codex'] .ant-select-item {
+	color: var(--void-fg-1);
+}
+
+:root[data-ui-style='mac-codex'] .ant-select-item-group {
+	color: var(--void-fg-3);
+}
+
+:root[data-ui-style='mac-codex'] .ant-select-item-option-active:not(.ant-select-item-option-disabled) {
+	background: var(--void-bg-3);
+	color: var(--void-fg-0);
+}
+
+:root[data-ui-style='mac-codex'] .ant-select-item-option-selected:not(.ant-select-item-option-disabled) {
+	background: var(--void-accent-soft);
+	color: var(--void-fg-0);
+}
+
+:root[data-ui-style='mac-codex'] .ant-select-item-option-selected .ant-select-item-option-state {
+	color: var(--void-accent);
+}
+
+:root[data-ui-style='mac-codex'] .ant-popover-title {
+	color: var(--void-fg-0);
+	border-bottom-color: var(--void-border-soft);
+}
+
+:root[data-ui-style='mac-codex'] .ant-popover-inner-content {
+	color: var(--void-fg-1);
+}
+
+:root[data-ui-style='mac-codex'] .ant-picker-panel {
+	background: transparent;
+	border-top-color: var(--void-border-soft);
+}
+
+:root[data-ui-style='mac-codex'] .ant-picker-header,
+:root[data-ui-style='mac-codex'] .ant-picker-footer {
+	border-color: var(--void-border-soft);
+}
+
+:root[data-ui-style='mac-codex'] .ant-picker-cell:hover:not(.ant-picker-cell-selected):not(.ant-picker-cell-range-start):not(.ant-picker-cell-range-end) .ant-picker-cell-inner {
+	background: var(--void-bg-3);
+}
+
+:root[data-ui-style='mac-codex'] .ant-picker-cell-in-view.ant-picker-cell-selected .ant-picker-cell-inner {
+	background: var(--void-accent);
+	color: var(--void-on-accent);
+}
+
+:root[data-ui-style='mac-codex'] .ant-picker-cell-in-view.ant-picker-cell-today .ant-picker-cell-inner::before {
+	border-color: var(--void-accent);
+}
+
+:root[data-ui-style='mac-codex'] .ant-notification-notice-title {
+	color: var(--void-fg-0);
+}
+
+:root[data-ui-style='mac-codex'] .ant-notification-notice-description {
+	color: var(--void-fg-1);
 }
 
 /* ===== 问题面板（按文件分组折叠） ===== */
@@ -36833,7 +36921,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	padding: 10px 12px;
 	border: 1px solid var(--void-border-soft);
 	border-radius: var(--void-radius-md, 8px);
-	background: var(--void-bg-0);
+	background: var(--void-bg-1);
 	transition:
 		background 0.15s ease,
 		border-color 0.15s ease;
@@ -36843,6 +36931,40 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-filee-engine-row:hover {
 	background: var(--void-bg-2);
 	border-color: var(--void-border);
+}
+
+/* 可选插件进度条：轨道与进度均取主题令牌，避免 antd 默认蓝/灰 */
+.ref-filee-progress .ant-progress-inner {
+	background: var(--void-bg-3);
+}
+
+.ref-filee-progress .ant-progress-bg {
+	background: var(--void-accent);
+}
+
+/* 可选插件操作按钮：主/危险按钮统一跟随主题强调色与错误色 */
+.ref-filee-engine-actions .ant-btn-primary:not(:disabled) {
+	border-color: var(--void-accent);
+	background: var(--void-accent);
+	color: var(--void-on-accent);
+}
+
+.ref-filee-engine-actions .ant-btn-primary:not(:disabled):hover {
+	border-color: var(--void-accent);
+	background: var(--void-accent);
+	color: var(--void-on-accent);
+	opacity: 0.88;
+}
+
+.ref-filee-engine-actions .ant-btn-dangerous:not(:disabled) {
+	border-color: var(--void-status-error);
+	color: var(--void-status-error);
+}
+
+.ref-filee-engine-actions .ant-btn-dangerous:not(:disabled):hover {
+	border-color: var(--void-status-error);
+	background: var(--void-status-error-soft);
+	color: var(--void-status-error);
 }
 
 .ref-filee-engine-main {

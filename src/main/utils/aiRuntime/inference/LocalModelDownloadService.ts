@@ -115,6 +115,24 @@ export abstract class LocalModelDownloadService {
     return ready ? 'ready' : 'not_downloaded'
   }
 
+  /**
+   * 模型权重是否已在磁盘（不含运行时依赖）。
+   * 用于升级/重装后权重仍在、仅运行时缺失时自动修复，避免要求用户整包重下。
+   */
+  hasWeights(): boolean {
+    return this.isReady()
+  }
+
+  /** 运行时依赖（如 onnxruntime 二进制）是否就绪；无外部依赖时恒为 true */
+  runtimeReady(): boolean {
+    return true
+  }
+
+  /** 最近一次下载失败原因（无失败返回 null） */
+  getLastError(): string | null {
+    return this.lastError
+  }
+
   /** 获取当前下载进度百分比（0-100） */
   getProgress(): number {
     return this.currentProgress
