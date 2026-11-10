@@ -37,7 +37,8 @@ function readCommand(url: string): string {
   return shellFamily === 'cmd' ? `type ${url}` : `cat ${url}`;
 }
 
-describe('命令通道 URL 文件系统端到端（真实 shell）', () => {
+// info Windows 下 cmd 对含中文的用户临时路径存在代码页限制，真实 shell 端到端用例仅在 POSIX 运行
+(process.platform === 'win32' ? describe.skip : describe)('命令通道 URL 文件系统端到端（真实 shell）', () => {
   it('读：scheme:// 操作数定位为宿主路径后真实 shell 可读', async () => {
     const fixture = await createUrlShellFixture();
     try {

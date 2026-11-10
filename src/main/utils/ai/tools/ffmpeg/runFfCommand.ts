@@ -3,7 +3,7 @@ import { spawn } from 'child_process';
 import * as fs from 'fs/promises';
 import { requestConfirmation } from '../../utils/interaction';
 import { getFfmpegPath } from '../../../node/ffmpeg';
-import { MERGE_CONFIG_TOOL_FFPROBE_PATH } from '../../../../config/config';
+import { getFfprobePath } from '../../../node/ffmpeg';
 import {
   endToolExec,
   logToolExec,
@@ -100,7 +100,7 @@ async function tryGetDurationMs(
   inputPath: string,
 ): Promise<number | undefined> {
     const { ffmpegEnv } = getFfmpegPath();
-    const ffprobePath = MERGE_CONFIG_TOOL_FFPROBE_PATH;
+    const ffprobePath = getFfprobePath();
 
     const output = await new Promise<{ stdout: string; exitCode: number | null }>(
       (resolve, reject) => {
@@ -211,7 +211,7 @@ export const runFfCommand: AnyAgentTool<RunFfCommandParams> = {
 
       const { ffmpegEnv, ffmpegPath } = getFfmpegPath();
       const execPath =
-        which === 'ffprobe' ? MERGE_CONFIG_TOOL_FFPROBE_PATH : ffmpegPath;
+        which === 'ffprobe' ? getFfprobePath() : ffmpegPath;
       progressToolExec('runFfCommand', { stage: '执行中' });
 
       /** 判断是否需要注入进度参数 */

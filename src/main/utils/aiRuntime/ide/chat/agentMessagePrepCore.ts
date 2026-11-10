@@ -48,8 +48,8 @@ export type AgentPrepRule = {
   /** 正文（frontmatter 剥离） */
   content: string;
   /**
-   * frontmatter alwaysApply：true=恒注入；false=非恒注入；
-   * 缺省=未标注 frontmatter（纯 md 规则兼容，视作恒注入）
+   * frontmatter alwaysApply：仅显式 true 恒注入；
+   * false/缺省均按需读取（缺省不再视作恒注入）
    */
   alwaysApply?: boolean;
   /** frontmatter globs（非恒注入时按 @ 引用路径匹配，命中任一模式即注入） */
@@ -378,38 +378,77 @@ export type AgentMessagePrepResult = {
   addedModelMentions: ModelMention[];
 };
 
-/** 匹配消息开头的斜杠命令（最长 slash 优先，防 plan 吃掉 planx） */
+/** 任意 token 边界的用户斜杠命令扫描（内置会话命令仍只认开头） */
+const SLASH_COMMAND_ANY_RE = /(^|[\s\n])\/([\w-]+)(?=\s|$)/g;
+
+/** 任意 token 边界的技能 ./slug 扫描 */
+const SKILL_TOKEN_ANY_RE = /(^|[\s\n])\.\/([\w-]+)(?=\s|$)/g;
+
+/** 剥离命中 token 并合并前后正文（空白折叠） */
+function joinAroundToken(text: string, start: number, end: number): string {
+  return `${text.slice(0, start)} ${text.slice(end)}`.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * 匹配用户斜杠命令：优先消息开头，其次任意 token 边界。
+ * 命中后剥离命令 token，前后正文合并为参数区（内置会话命令不走本函数）。
+ */
 export function matchSlashCommand(
   text: string,
   commands: AgentPrepCommand[],
 ): { command: AgentPrepCommand; rest: string } | null {
-  const m = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
-  if (!m) {
-    return null;
-  }
-  const slash = m[1];
-  const rest = (m[2] ?? '').trim();
   // info 最长匹配（slash 名长度降序）
   const sorted = [...commands].sort((a, b) => b.slash.length - a.slash.length);
-  const hit = sorted.find((c) => c.slash === slash);
-  return hit ? { command: hit, rest } : null;
+  const leading = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (leading) {
+    const hit = sorted.find((c) => c.slash === leading[1]);
+    if (hit) {
+      return { command: hit, rest: (leading[2] ?? '').trim() };
+    }
+  }
+  // info 任意位置：按 token 边界扫描，命中后剥离该 token
+  SLASH_COMMAND_ANY_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SLASH_COMMAND_ANY_RE.exec(text)) !== null) {
+    const hit = sorted.find((c) => c.slash === match![2]);
+    if (!hit) {
+      continue;
+    }
+    const start = match.index + match[1]!.length;
+    const end = start + 1 + match[2]!.length;
+    return { command: hit, rest: joinAroundToken(text, start, end) };
+  }
+  return null;
 }
 
-/** 匹配消息开头的技能 ./slug 前缀 */
+/**
+ * 匹配技能 ./slug：优先消息开头，其次任意 token 边界。
+ * 命中后剥离技能 token，前后正文合并为参数区。
+ */
 export function matchSkillPrefix(
   text: string,
   skills: AgentPrepSkill[],
 ): { skill: AgentPrepSkill; rest: string } | null {
-  const m = /^\.\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
-  if (!m) {
-    return null;
+  const leading = /^\.\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (leading) {
+    const skill = skills.find((s) => s.slug === leading[1]);
+    if (skill) {
+      return { skill, rest: (leading[2] ?? '').trim() };
+    }
   }
-  const slug = m[1];
-  const skill = skills.find((s) => s.slug === slug);
-  if (!skill) {
-    return null;
+  // info 任意位置：按 token 边界扫描，命中后剥离该 token
+  SKILL_TOKEN_ANY_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SKILL_TOKEN_ANY_RE.exec(text)) !== null) {
+    const skill = skills.find((s) => s.slug === match![2]);
+    if (!skill) {
+      continue;
+    }
+    const start = match.index + match[1]!.length;
+    const end = start + 2 + match[2]!.length;
+    return { skill, rest: joinAroundToken(text, start, end) };
   }
-  return { skill, rest: (m[2] ?? '').trim() };
+  return null;
 }
 
 /**
@@ -545,10 +584,31 @@ export function renderRulesSystemBlock(rules: AgentPrepRule[]): string | null {
     : null;
 }
 
+/** 根级上下文文件：始终全文注入（与工具目录内规则区分） */
+const ROOT_FULL_CONTEXT_FILES = new Set([
+  'AGENTS.md',
+  'CLAUDE.md',
+  '.claude/CLAUDE.md',
+  '.cursorrules',
+  '.clinerules',
+  '.github/copilot-instructions.md',
+  '.gemini/GEMINI.md',
+  '.codex/AGENTS.md',
+  '.yuna/APPEND_SYSTEM.md',
+]);
+
+/**
+ * 判定是否根级上下文文件（始终全文注入）
+ * @param relPath 规则相对路径
+ */
+function isRootFullContextRule(relPath: string): boolean {
+  return ROOT_FULL_CONTEXT_FILES.has(relPath.replace(/\\/g, '/'));
+}
+
 /**
  * 磁盘规则分桶：按 frontmatter 元数据拆为恒注入 / glob 匹配 / 清单可见三桶。
- * 未标注 frontmatter（纯 md，如 AGENTS.md、.yuna/rules/*.md）与 alwaysApply: true 恒注入；
- * 显式 alwaysApply: false 时有 globs 走路径匹配，无 globs 仅进清单（按需读取）。
+ * 仅 alwaysApply: true 或根级上下文文件恒注入；未声明或 false 时有 globs 走路径匹配，
+ * 无 globs 仅进清单（按需读取），避免规则目录内未声明文件静默占满系统前缀。
  */
 export function bucketDiskRules(rules: AgentPrepRule[]): {
   alwaysRules: AgentPrepRule[];
@@ -559,7 +619,7 @@ export function bucketDiskRules(rules: AgentPrepRule[]): {
   const globRules: AgentPrepRule[] = [];
   const rulebookRules: AgentPrepRule[] = [];
   for (const rule of rules) {
-    if (rule.alwaysApply !== false) {
+    if (rule.alwaysApply === true || isRootFullContextRule(rule.relPath)) {
       alwaysRules.push(rule);
     } else if (rule.globPatterns && rule.globPatterns.length > 0) {
       globRules.push(rule);
@@ -892,7 +952,13 @@ export function prepareAgentUserTurn(args: {
     skillSystemBlock,
     slashSystemBlock,
     // info 技能索引：未显式触发轮渲染索引块（显式触发轮互斥不注入）
-    skillsIndexBlock: skillHit ? null : renderSkillsIndexBlock(skills),
+    skillsIndexBlock: skillHit
+      ? null
+      : renderSkillsIndexBlock(skills, {
+          descriptionCap: 80,
+          budgetBytes: 3 * 1024,
+          maxItems: 80,
+        }),
     // info 技能索引根：非显式触发轮收集全部技能目录（供模型按需读取 SKILL.md 全文）
     skillIndexRoots: skillHit ? [] : collectPrepReadableRoots(skills.map((s) => s.skillDir)),
     rulesSystemBlock,

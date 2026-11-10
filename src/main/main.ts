@@ -37,18 +37,13 @@ import { attachLspDiagnosticsPush } from './utils/aiRuntime/ide/lsp/lspDiagnosti
 // info 否则渲染进程在 AI 工具执行前 invoke('edge:register-session') 会因 handler 未注册而失败
 import { getEdgeIpcBridge } from './utils/aiRuntime/agents/edge/edgeIpcBridge';
 import { getEdgeViewRegistry } from './utils/aiRuntime/agents/edge/edgePlaywright/edgeViewRegistry';
-import ffmpeg from 'fluent-ffmpeg';
+
 import Store from 'electron-store';
 import log from 'electron-log';
 import MenuBuilder from './menu';
 import { createAppUpdater } from './utils/openclaw/updater';
 import { resolveHtmlPath } from './util';
-import {
-  appPath,
-  isDevelopment,
-  main,
-  MERGE_CONFIG_TOOL_FFPROBE_PATH,
-} from './config/config';
+import { appPath, isDevelopment, main } from './config/config';
 import { openServe } from './utils/nodeServer';
 import { migrateLegacyThreadsOnBoot } from './utils/nodeServer/server/ideAsync/legacyThreadMigration';
 import {
@@ -105,11 +100,13 @@ import { registerScanProgressIpc } from './utils/nodeServer/utils/desktopLnkScan
 import { StoreCacheManager } from './utils/nodeServer/utils/cacheStore';
 import { ncmDecode } from './utils/ncmDecode';
 import { VideoInfoCacheModel } from './utils/nodeServer/store/video/info/videoInfoCache';
-import { getFfmpegPath } from './utils/node/ffmpeg';
+import { applyFfmpegRuntimePaths } from './utils/node/ffmpegRuntimeApply';
 import { processErrorListen } from './utils/logger';
 import { isByteStringHeaderError } from './utils/httpHeaderSafety';
 import { Aria2Application } from './utils/aria2/Aria2Application';
 import { initShotScreen } from './utils/routerWin/screenshot/win';
+import { openKKDesktopWin } from './utils/routerWin/kkDesktop/win';
+import { getPetSettingsStore } from './utils/petDesktop/petSettingsStore';
 import {
   openIdeWin,
   openIdeWinForWorkspaceFileArgv,
@@ -215,10 +212,8 @@ app.on(
   },
 );
 
-const { ffmpegPath } = getFfmpegPath();
-
-ffmpeg.setFfmpegPath(ffmpegPath);
-ffmpeg.setFfprobePath(MERGE_CONFIG_TOOL_FFPROBE_PATH);
+// info 应用启动时的 FFmpeg 运行时路径；引擎后续安装完成时由 EngineManager 再次刷新
+applyFfmpegRuntimePaths();
 
 // info preload文件路径
 // info preload 为注入通信函数 保证双向通信
@@ -317,6 +312,20 @@ app.on('will-quit', () => {
       }
     } catch {
       /* 退出清理失败忽略 */
+    }
+  })();
+});
+
+// info Filee 子进程收割：退出前终止 watch 常驻与运行中转换进程，防孤儿进程
+app.on('will-quit', () => {
+  void (async () => {
+    try {
+      const { killAllFileeProcesses } = await import('./utils/filee/FileeTaskManager');
+      killAllFileeProcesses();
+      const { killAllFileeEngineProcesses } = await import('./utils/filee/EngineManager');
+      killAllFileeEngineProcesses();
+    } catch {
+      /* Filee 未初始化时忽略 */
     }
   })();
 });
@@ -720,6 +729,16 @@ const createWindow = async () => {
   // info 进行注册快捷键
   mainGlobalShortcut(mainWindow);
 
+  // info 桌宠联动启动：后端就绪后按配置自动拉起桌宠窗口（配置默认关闭，不改变既有行为）
+  try {
+    const petSettings = getPetSettingsStore().getSettings();
+    if (petSettings.launchWithIde) {
+      openKKDesktopWin();
+    }
+  } catch (err) {
+    log.warn('[PetLaunch] 联动启动失败:', err instanceof Error ? err.message : String(err));
+  }
+
   if (!isDevelopment) Aria2Application.init();
   ClipboardManager.getInstance();
 
@@ -838,6 +857,16 @@ const createIdeDebugSession = async () => {
   isBackendReady = true;
   if (!ideWin.isDestroyed()) {
     ideWin.webContents.send(IpcMainKey.BackendReady);
+  }
+
+  // info 桌宠联动启动：IDE 调试会话后端就绪后按配置自动拉起桌宠窗口（配置默认关闭）
+  try {
+    const petSettings = getPetSettingsStore().getSettings();
+    if (petSettings.launchWithIde) {
+      openKKDesktopWin();
+    }
+  } catch (err) {
+    log.warn('[PetLaunch] 联动启动失败:', err instanceof Error ? err.message : String(err));
   }
 
   Store.initRenderer();

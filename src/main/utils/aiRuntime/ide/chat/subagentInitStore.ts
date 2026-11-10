@@ -7,7 +7,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { app } from 'electron';
-import { sanitizeTranscriptFilePart } from './subAgentTranscriptCore';
+import {
+  sanitizeTranscriptFilePart,
+  SUBAGENT_TRANSCRIPT_SUFFIX,
+} from './subAgentTranscriptCore';
 import { SUBAGENT_TOMBSTONE_SUFFIX } from './subagentTombstoneCore';
 import {
   parseSubagentInit,
@@ -17,8 +20,6 @@ import {
 
 /** init sidecar 后缀 */
 export const SUBAGENT_INIT_SUFFIX = '.init.json';
-/** 转录文件后缀 */
-export const SUBAGENT_TRANSCRIPT_SUFFIX = '.md';
 
 /**
  * 默认转录根目录（`<userData>/subagent_transcripts`；app 未就绪返回 null）
@@ -176,8 +177,11 @@ export async function listSubagentTombstoneKeys(root: string): Promise<Set<strin
       if (!file.endsWith(SUBAGENT_TOMBSTONE_SUFFIX)) {
         continue;
       }
-      const stem = file.slice(0, -SUBAGENT_TOMBSTONE_SUFFIX.length).replace(/\.md$/, '');
-      keys.add(subagentPersistKey(path.basename(dir), stem));
+      const stem = file.slice(0, -SUBAGENT_TOMBSTONE_SUFFIX.length);
+      const agentId = stem.endsWith(SUBAGENT_TRANSCRIPT_SUFFIX)
+        ? stem.slice(0, -SUBAGENT_TRANSCRIPT_SUFFIX.length)
+        : stem.replace(/\.md$/, '');
+      keys.add(subagentPersistKey(path.basename(dir), agentId));
     }
   }
   return keys;

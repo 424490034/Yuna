@@ -2,6 +2,7 @@
 // info OneBot 桥接配置类型与默认值常量
 
 import type { LocalSttTier } from '../../../../../../shared/ide/voiceSttSettings';
+import type { LocalTtsModelId } from '../../../../../../shared/ide/localVoiceModels';
 
 // info 安静时段区间（HH:mm，支持跨天）
 export interface OneBotQuietHoursRange {
@@ -102,8 +103,8 @@ export interface OneBotConfig {
   // info 是否开启语音回复（默认关闭）
   voiceOutputEnabled?: boolean;
   // info 本地 TTS 模型（默认 kokoro）
-  voiceModel?: 'kokoro' | 'speecht5';
-  // info 音色（仅 kokoro 生效）
+  voiceModel?: LocalTtsModelId;
+  // info 音色（仅支持音色的模型生效）
   voiceName?: string;
   // info 参与语音合成的文本长度上限（默认 200，超长只发文本）
   voiceMaxChars?: number;

@@ -144,6 +144,15 @@ describe('成本归因', () => {
     expect(result.total.cost).toBeCloseTo(0.3);
   });
 
+  it('含缓存总 prompt 的输入腿只计未缓存部分', () => {
+    const result = attributeCosts(
+      [{ modelId: 'claude-x', inputTokens: 2_000_000, cacheReadTokens: 1_000_000 }],
+      prices,
+    );
+    // info 未缓存输入 1M × 3 + 缓存读 1M × 0.3 = 3.3
+    expect(result.total.cost).toBeCloseTo(3.3);
+  });
+
   it('未登记单价的模型成本为 0 但用量仍计入', () => {
     const result = attributeCosts([{ modelId: 'unknown', inputTokens: 100 }], prices);
     expect(result.total.cost).toBe(0);

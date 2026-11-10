@@ -101,7 +101,7 @@ export const BROWSER_CAPABILITY_PARAMETERS: Record<string, unknown> = {
     },
     chain: {
       type: 'array',
-      description: 'Method call chain (action=call). Each item is { method, args? }.',
+      description: 'Method call chain (action=call). Each item is { method, args }. args is optional and defaults to []; pass [] for zero-argument methods.',
       items: {
         type: 'object',
         properties: {
@@ -170,7 +170,7 @@ export const COMPUTER_CAPABILITY_PARAMETERS: Record<string, unknown> = {
     },
     chain: {
       type: 'array',
-      description: 'Method chain (action=call). Each item is { method, args? }. At most two steps (one handle hop).',
+      description: 'Method chain (action=call). Each item is { method, args }. args is optional and defaults to []. At most two steps (one handle hop).',
       items: {
         type: 'object',
         properties: {

@@ -14,6 +14,8 @@ import {
   budgetToolResults,
   stringifyAgentAssistantPayload,
 } from './structuredAssistantCore';
+// info 手动压缩无操作原因（供 /compact 精确回显，不再把任何 no-op 归因为阈值）
+import type { CompactionNoOpReason } from './compactCommandCore';
 // info 预算裁剪工具保护（内部引用读取 / 不可重现结果不裁剪；匹配器为整工具名或谓词两种形态）
 import {
   DEFAULT_PROTECTED_TRIM_MATCHERS,
@@ -39,8 +41,17 @@ export {
   RESERVE_WINDOW_RATIO,
 } from '../../../../../shared/ai/ideContextWindow';
 
-/** 单轮工具结果预算（字符；0/负数 = 不限制） */
-const DEFAULT_TURN_TOOL_RESULT_BUDGET_CHARS = 40_000;
+/**
+ * 单轮工具结果预算（字符；0/负数 = 不限制）
+ * info 160k 字符 ≈ 40k token：与工具输出保护窗口同口径，避免把正常 read 结果过早截断
+ */
+const DEFAULT_TURN_TOOL_RESULT_BUDGET_CHARS = 160_000;
+
+/** 最近工具输出保护窗口（token）：与工具输出保护窗口同口径，窗口内不裁 */
+export const PROTECT_RECENT_TOOL_TOKENS = 40_000;
+
+/** 单次裁剪的最小净收益（token）：收益不足时保持原样，避免无意义改写前缀 */
+export const MIN_PRUNE_SAVINGS_TOKENS = 20_000;
 
 /**
  * 最新工具结果单条硬上限（字符）：定义在 structuredAssistantCore（底层），此处 re-export
@@ -96,7 +107,12 @@ export function applyTurnToolResultBudget(
   if (ranges.length === 0) {
     return assistantContent;
   }
-  // info 单条硬上限前置：最新结果超限时先尾部截断（旧路径整体替换逻辑按预算继续）
+  // info 未超预算时原样返回（单条最新结果的硬上限只在整体超预算时触发，
+  // info 与「先看总量再决定是否截断」语义一致）
+  if (totalResultChars <= budgetChars) {
+    return assistantContent;
+  }
+  // info 单条硬上限：整体超预算时先截断最新结果（尾部截断保留首尾）
   let base = assistantContent;
   const lastRange = ranges[ranges.length - 1];
   if (lastRange.body.length > LAST_TOOL_RESULT_MAX_CHARS) {
@@ -168,6 +184,8 @@ export interface CompactResult {
    * 避免压缩清锚后计量条低估至接近零（与触发判定同源）
    */
   nonMessagePrefixTokens?: number;
+  /** 手动压缩无操作原因（仅 /compact 手动路径消费） */
+  skipReason?: CompactionNoOpReason;
 }
 
 /**
@@ -439,6 +457,7 @@ function applyHistoryToolResultBudget(
   keepStart: number,
   totalBudgetTokens: number,
   trimAll?: boolean,
+  minSavingsTokens: number = MIN_PRUNE_SAVINGS_TOKENS,
 ): { items: CompactHistoryItem[]; changed: boolean; trimmedResultCount: number; freedTokens: number } {
   // info 按时间序收集压缩区内全部工具结果引用（消息序 → 消息内序）
   const refs: ToolResultRef[] = [];
@@ -479,6 +498,28 @@ function applyHistoryToolResultBudget(
     }
   }
   const total = refs.reduce((acc, r) => acc + r.tokens, 0);
+  // info 最小收益门禁：与 最小裁剪收益同口径，收益不足时保持原样，
+  // info 避免为了少量 token 改写历史前缀（会连带打掉 provider prompt cache）
+  if (trimAll !== true && minSavingsTokens > 0) {
+    const potentialSavings = refs.reduce((acc, ref) => {
+      if (
+        isProtectedTrimResult(DEFAULT_PROTECTED_TRIM_MATCHERS, {
+          tool: ref.tool,
+          ...(ref.args ? { args: ref.args } : {}),
+        })
+      ) {
+        return acc;
+      }
+      const notice = OUTPUT_TRUNCATED_PREFIX + ref.tokens + ' tokens]';
+      if (ref.tokens < MIN_PRUNE_TOKENS) {
+        return acc;
+      }
+      return acc + estimatePrunedSavings(ref.tokens, notice);
+    }, 0);
+    if (potentialSavings < minSavingsTokens) {
+      return { items: history, changed: false, trimmedResultCount: 0, freedTokens: 0 };
+    }
+  }
   // info trimAll：超额量取 Infinity，循环遍历全部候选（收益地板仍逐条把关）
   let excess = trimAll === true ? Number.POSITIVE_INFINITY : total - totalBudgetTokens;
   if (excess <= 0) {
@@ -663,6 +704,34 @@ interface SupersededReadRef {
   chars: number;
 }
 
+/** 失败结果文本前缀判定（错误标志在代理层转文本后仍可识别） */
+function isFailedReadResultText(text: string): boolean {
+  return /^\s*error[:：]/i.test(text);
+}
+
+/**
+ * 判定 read 结果文本是否为完整读取（完整读取判定的文本近似）：
+ * 摘要/截断/分页提示存在时不视为完整，避免用不完整的新读覆盖旧的全量读。
+ */
+function isCompleteReadResultText(text: string): boolean {
+  if (isFailedReadResultText(text)) {
+    return false;
+  }
+  if (
+    text.includes('[Summary]') ||
+    text.includes('[Output truncated') ||
+    text.includes('use offset=') ||
+    text.includes('use offset ') ||
+    text.includes('use :') ||
+    text.includes('... N more') ||
+    /\[\d+ lines omitted\]/.test(text) ||
+    text.includes('showing lines')
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * superseded read 裁剪（纯函数；不修改输入数组，仅影响发往模型副本）：
  * 历史中同一文件被多次 read_file/read 读取时，除最新一次外旧结果文本替换为短占位符。
@@ -672,10 +741,19 @@ interface SupersededReadRef {
  * 已占位（预算裁剪/superseded）结果跳过，保证幂等收敛与前缀字节稳定。
  * @returns 裁剪后的历史（无替换时返回原引用）
  */
-export function applySupersededReadPruning(history: CompactHistoryItem[]): CompactHistoryItem[] {
-  // info 倒序扫描：已见键集合用于判定「是否被更新的读取代」
+export interface SupersededReadPruneOptions {
+  /** 仅允许裁剪满足条件的消息下标（缓存感知：只改尾部可承受重写窗口） */
+  eligibleMessageIndex?: (index: number) => boolean;
+}
+
+export function applySupersededReadPruning(
+  history: CompactHistoryItem[],
+  options?: SupersededReadPruneOptions,
+): CompactHistoryItem[] {
+  // info 倒序扫描：已见完整读键集合用于判定「是否被更新的完整读取代」
   // info 取代判定含父子规则：裸路径读可取代带选择器的旧读，不同区间的读互不取代
-  const seenKeys = new Set<string>();
+  // info 只有完整读才进入集合：摘要/截断/失败读不覆盖旧的全量读（完整读取代语义）
+  const seenCompleteKeys = new Set<string>();
   const refs: SupersededReadRef[] = [];
   for (let i = history.length - 1; i >= 0; i -= 1) {
     const h = history[i];
@@ -689,7 +767,12 @@ export function applySupersededReadPruning(history: CompactHistoryItem[]): Compa
     }
     for (let pi = payload.parts.length - 1; pi >= 0; pi -= 1) {
       const part = payload.parts[pi];
-      if (part.type !== 'tool' || !part.success || part.resultStructured !== undefined) {
+      if (
+        part.type !== 'tool' ||
+        !part.success ||
+        part.resultStructured !== undefined ||
+        isFailedReadResultText(part.result)
+      ) {
         continue;
       }
       if (isTrimmedResultBody(part.result) || part.result === SUPERSEDED_READ_PLACEHOLDER) {
@@ -699,11 +782,16 @@ export function applySupersededReadPruning(history: CompactHistoryItem[]): Compa
       if (key === undefined) {
         continue;
       }
-      // info 倒序下更早出现即更旧：此刻若已被见键取代，则为裁剪候选
-      if (isSupersededKey(key, seenKeys)) {
+      // info 倒序下更早出现即更旧：此刻若已被更新的完整读取代，则为裁剪候选
+      if (
+        isSupersededKey(key, seenCompleteKeys) &&
+        (options?.eligibleMessageIndex ? options.eligibleMessageIndex(i) : true)
+      ) {
         refs.push({ msgIdx: i, partIdx: pi, key, chars: part.result.length });
       }
-      seenKeys.add(key);
+      if (isCompleteReadResultText(part.result)) {
+        seenCompleteKeys.add(key);
+      }
     }
   }
   // info 收集替换目标：结果足够长才替换（短结果替换无收益，反而撑大上下文）
@@ -740,6 +828,32 @@ export function applySupersededReadPruning(history: CompactHistoryItem[]): Compa
       return { ...part, result: placeholder };
     });
     return { ...h, content: stringifyAgentAssistantPayload({ ...payload, parts }) };
+  });
+}
+
+/** superseded read 每轮缓存感知裁剪的默认尾部 token 窗口 */
+export const SUPERSEDED_READ_CACHE_WARM_SUFFIX_TOKENS = 8_000;
+
+/**
+ * 缓存感知的 superseded read 裁剪：
+ * 只改写后缀足够小的旧读取，避免每轮重写已进入 provider 热缓存的大前缀；
+ * 深层旧读取仍交给压缩路径统一回收。
+ */
+export function applySupersededReadPruningCacheAware(
+  history: CompactHistoryItem[],
+  options?: { suffixTokenLimit?: number },
+): CompactHistoryItem[] {
+  const limit = options?.suffixTokenLimit ?? SUPERSEDED_READ_CACHE_WARM_SUFFIX_TOKENS;
+  if (!Number.isFinite(limit) || limit <= 0) {
+    return applySupersededReadPruning(history);
+  }
+  const suffixTokens = new Array<number>(history.length + 1).fill(0);
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    suffixTokens[i] =
+      suffixTokens[i + 1] + Math.ceil(Math.max(0, history[i].content.length) / 4);
+  }
+  return applySupersededReadPruning(history, {
+    eligibleMessageIndex: (index) => suffixTokens[index + 1] <= limit,
   });
 }
 
@@ -838,6 +952,57 @@ export function escapeSummaryBoundaryTags(text: string): string {
  */
 export function wrapConversationForSummary(rendered: string): string {
   return '<' + CONVERSATION_BOUNDARY_TAG + '>\n' + rendered + '\n</' + CONVERSATION_BOUNDARY_TAG + '>';
+}
+
+/**
+ * 构造历史摘要指令：记忆上下文在前，对话正文居中，手动 focus 指令在后。
+ * 无对应片段时自动省略，避免空段落影响摘要模型判断。
+ */
+export function buildHistorySummaryInstruction(input: {
+  /** 已包裹边界的对话正文 */
+  conversation: string;
+  /** 压缩前记忆上下文 */
+  memoryContext?: string;
+  /** 手动 /compact focus 指令 */
+  focus?: string;
+}): string {
+  const memoryContext = input.memoryContext?.trim() ?? '';
+  const focus = input.focus?.trim() ?? '';
+  return [
+    memoryContext ? `[记忆上下文]\n${memoryContext}` : '',
+    input.conversation,
+    focus ? `[压缩重点]\n${focus}` : '',
+  ]
+    .filter((part) => part.length > 0)
+    .join('\n\n');
+}
+
+/**
+ * 构造原生压缩 instructions：基础摘要指令不可缺省，focus 与记忆上下文只能追加。
+ * Anthropic 的 compaction.instructions 会替换 API 默认摘要指令，只传 focus 会丢失摘要格式与抗注入约束。
+ */
+export function buildNativeCompactionInstructions(input: {
+  /** 基础摘要指令 */
+  basePrompt: string;
+  /** 压缩前记忆上下文 */
+  memoryContext?: string;
+  /** 手动 /compact focus 指令 */
+  focus?: string;
+}): string | undefined {
+  const basePrompt = input.basePrompt.trim();
+  const memoryContext = input.memoryContext?.trim() ?? '';
+  const focus = input.focus?.trim() ?? '';
+  // info 无额外指令时保持原生压缩的 API 默认行为
+  if (!memoryContext && !focus) {
+    return undefined;
+  }
+  return [
+    memoryContext ? `[记忆上下文]\n${memoryContext}` : '',
+    basePrompt,
+    focus ? `Additional focus: ${focus}` : '',
+  ]
+    .filter((part) => part.length > 0)
+    .join('\n\n');
 }
 
 /** 包裹既有摘要的边界（供增量合并使用；摘要正文已转义） */
@@ -1108,6 +1273,10 @@ export interface MidTurnTrimOptions {
   tokenLimit: number;
   /** 跨轮工具结果 token 总预算（有效窗口 × 15%） */
   toolResultBudgetTokens: number;
+  /** 最近工具输出保护窗口（token；缺省统一保护窗口，测试可显式调小） */
+  protectTokens?: number;
+  /** 单次裁剪最小净收益（token；缺省统一最小收益，测试可显式调小） */
+  minSavingsTokens?: number;
   /**
    * 热前缀后缀阈值：某工具结果其后全部消息 token 合计超此值，
    * 即属已被 provider 缓存的已发前缀，改写会迫使整段后缀重写（cacheWrite 溢价）。
@@ -1151,6 +1320,38 @@ export interface MidTurnTrimResult {
   deadEnd: boolean;
 }
 
+/** 硬上限逐档收缩下限（字符）：再小就只剩截断标注，模型无法据此继续工作 */
+const LATEST_HARD_CAP_FLOOR_CHARS = 2_000;
+
+/**
+ * 最新超大工具结果的硬上限截断（纯函数；仅在整体估算硬超 token 上限时使用）：
+ * 先按 LAST_TOOL_RESULT_MAX_CHARS 保留首尾（该长度本身即幂等形态），
+ * 若整体估算仍超上限（requiredSavingsTokens > 0），逐档减半继续收缩，
+ * 直至估算回到上限内或触及下限 LATEST_HARD_CAP_FLOOR_CHARS。
+ * 结果恒为「首尾保留 + 中间省略标注」，长度不超过首个档位，重复调用不再变化。
+ * @param value 结果正文
+ * @param originalTokens 裁剪前的正文 token 估算
+ * @param requiredSavingsTokens 仍需释放的 token 数（估算 - 上限；<= 0 表示按首个档位截断即可）
+ */
+function hardCapLatestToolResult(
+  value: string,
+  originalTokens: number,
+  requiredSavingsTokens: number,
+): string {
+  let cap = LAST_TOOL_RESULT_MAX_CHARS;
+  let capped = middleTruncateToolResult(value, cap);
+  // info 首个档位仍不够时逐档减半：单条超大结果必须收敛，否则整步请求必然超窗
+  while (
+    requiredSavingsTokens > 0 &&
+    originalTokens - estimateTextTokens(capped) < requiredSavingsTokens &&
+    cap > LATEST_HARD_CAP_FLOOR_CHARS
+  ) {
+    cap = Math.max(LATEST_HARD_CAP_FLOOR_CHARS, Math.floor(cap / 2));
+    capped = middleTruncateToolResult(value, cap);
+  }
+  return capped;
+}
+
 /**
  * 轮内 step 边界轻量裁剪（纯函数；每步 provider 请求前的轻量治理位）：
  * 整体估算超 token 上限、或工具结果总量超跨轮预算时，
@@ -1179,6 +1380,15 @@ export function compactModelMessagesForStep(
     toolCallId: string;
     tokens: number;
     chars: number;
+    /** 结果正文（硬上限截断需原文；字符串为引用，不复制） */
+    value: string;
+    /**
+     * 是否为最新轮结果（最后一条 tool 消息内的结果）：
+     * 常规路径恒保留；仅「整体估算硬超窗 + 单条超硬上限」时纳入硬上限截断。
+     */
+    isLatest: boolean;
+    /** 是否落在最近工具输出保护窗口内（统一保护窗口口径） */
+    isProtected: boolean;
     /** 配对 tool-call 的调用参数（计划读保护按参数判定；缺省形态无参数） */
     args?: Record<string, unknown>;
   }
@@ -1215,20 +1425,62 @@ export function compactModelMessagesForStep(
         toolCallId: part.toolCallId,
         tokens: estimateTextTokens(part.output.value),
         chars: part.output.value.length,
+        value: part.output.value,
+        // info 最新轮/保护窗口标记在收集后统一赋值（扫描期 lastToolMessageIdx 仍在推进）
+        isLatest: false,
+        isProtected: false,
         ...(rawInput !== undefined && typeof rawInput === 'object' && rawInput !== null
           ? { args: rawInput as Record<string, unknown> }
           : {}),
       });
     });
   }
-  // info 排除最新轮结果（最后一条 tool 消息的全部文本结果）
-  const trimmable = candidates.filter((c) => c.msgIdx !== lastToolMessageIdx);
-  // info 快路径：双条件均达标无需裁剪；无候选（仅剩最新结果）时保持原样
-  if (
-    (toolResultTokens <= options.toolResultBudgetTokens && estimateBefore <= options.tokenLimit) ||
-    trimmable.length === 0
-  ) {
+  // info 硬超窗判定：整体估算超 token 上限（必须裁剪以免 provider 400）
+  const hardOver = estimateBefore > options.tokenLimit;
+  // info 标记最新轮结果（最后一条 tool 消息内的全部结果）：
+  // info 常规路径恒保留，仅在硬超窗 + 单条超硬上限时开硬上限口子
+  for (const c of candidates) {
+    c.isLatest = c.msgIdx === lastToolMessageIdx;
+  }
+  // info 最近工具输出保护窗口：与工具输出保护窗口同口径，从最新结果向前累计，
+  // info 窗口内结果常规路径不裁；硬超窗时仍放开以保住请求不 400
+  const protectTokens = Math.max(0, options.protectTokens ?? PROTECT_RECENT_TOOL_TOKENS);
+  const minSavingsTokens = Math.max(0, options.minSavingsTokens ?? MIN_PRUNE_SAVINGS_TOKENS);
+  let protectedTokens = 0;
+  for (let i = candidates.length - 1; i >= 0; i -= 1) {
+    const candidate = candidates[i];
+    if (!candidate) {
+      continue;
+    }
+    if (candidate.isLatest || protectedTokens < protectTokens) {
+      candidate.isProtected = true;
+      protectedTokens += candidate.tokens;
+    }
+  }
+  const effectiveToolBudget = Math.max(
+    options.toolResultBudgetTokens,
+    protectTokens,
+  );
+  // info 常规路径只裁保护窗口之外的旧结果；硬超窗时全部非最新结果都可裁
+  // info （单条超大最新结果仍走下方硬上限分支，避免无候选可裁误判死路）
+  const trimmable = hardOver
+    ? candidates.filter(
+        (c) => !c.isLatest || c.chars > LAST_TOOL_RESULT_MAX_CHARS,
+      )
+    : candidates.filter((c) => !c.isProtected);
+  // info 快路径：未硬超窗且工具结果未超保护窗口时无需裁剪
+  if (!hardOver && toolResultTokens <= effectiveToolBudget) {
     return null;
+  }
+  if (trimmable.length === 0) {
+    return null;
+  }
+  // info 最小收益门禁：常规路径下收益不足 20k 不裁（与 最小裁剪收益同口径）
+  if (!hardOver) {
+    const potentialSavings = trimmable.reduce((acc, c) => acc + c.tokens, 0);
+    if (potentialSavings < minSavingsTokens) {
+      return null;
+    }
   }
   // info 裁剪循环：从最旧开始替换直至「工具结果总量回到预算内 且 整体估算回到上限内」
   let freed = 0;
@@ -1242,8 +1494,6 @@ export function compactModelMessagesForStep(
   // info 超阈值即属已被 provider 缓存的已发前缀，改写会迫使其后整段后缀重写（cacheWrite 溢价）；
   // info 此类候选仅「整体估算硬超 tokenLimit」时才允许改写，软预算超出不触碰，保住前缀缓存
   const warmThreshold = options.cacheWarmSuffixTokens;
-  // info 硬超窗判定：整体估算超 token 上限（必须裁剪以免 provider 400），此时允许改写热前缀
-  const hardOver = estimateBefore > options.tokenLimit;
   // info 允许改写热前缀：硬超窗（必须腾空间）或缓存已冷（空闲超 TTL，改写免费）
   const allowWarm = hardOver || options.cacheCold === true;
   // info lookback 下限：仅允许改写最近 cacheLookbackPositions 条之内的候选（保下一请求缓存查找可达）
@@ -1265,57 +1515,74 @@ export function compactModelMessagesForStep(
         })();
   for (const cand of trimmable) {
     if (
-      toolResultTokens - freed <= options.toolResultBudgetTokens &&
+      toolResultTokens - freed <= effectiveToolBudget &&
       estimateBefore - freed <= options.tokenLimit
     ) {
       break;
     }
-    // info 无用结果置空判定（纯函数，elide 决策点）：
-    // info 计划读保护（protectedResult）+ 热前缀守卫 + lookback 约束统一收敛；
-    // info 守卫口径经 warmSuffixTokens/lookbackMargin 显式透传，非计划内容决策与既有实现逐字节一致
-    const elide = shouldElideUselessResult({
-      // 候选之后剩余位置数（provider 位置计数口径的消息数近似）
-      suffixPositions: messages.length - 1 - cand.msgIdx,
-      ...(options.cacheLookbackPositions !== undefined
-        ? { lookback: options.cacheLookbackPositions }
-        : {}),
-      idledPastCacheLifetime: options.cacheCold === true,
-      ...(suffixTokens !== null ? { suffixTokens: suffixTokens[cand.msgIdx] } : {}),
-      // 计划保护：计划族工具/计划路径读取/计划路径命令产物永不置空（缺省无保护上下文即 false）
-      protectedResult: isPlanProtectedToolResult({
-        tool: cand.toolName,
-        ...(cand.args ? { args: cand.args } : {}),
-        ...(options.planProtection?.workspaceRoot !== undefined
-          ? { workspaceRoot: options.planProtection.workspaceRoot }
+    // info 最新轮超大结果（仅硬超窗纳入）不做无用结果判定：
+    // info 它不是 useless，只是单条体量顶爆请求，直接走首尾硬上限截断（下方替换分支）
+    if (!cand.isLatest) {
+      // info 无用结果置空判定（纯函数，elide 决策点）：
+      // info 计划读保护（protectedResult）+ 热前缀守卫 + lookback 约束统一收敛；
+      // info 守卫口径经 warmSuffixTokens/lookbackMargin 显式透传，非计划内容决策与既有实现逐字节一致
+      const elide = shouldElideUselessResult({
+        // 候选之后剩余位置数（provider 位置计数口径的消息数近似）
+        suffixPositions: messages.length - 1 - cand.msgIdx,
+        ...(options.cacheLookbackPositions !== undefined
+          ? { lookback: options.cacheLookbackPositions }
           : {}),
-        ...(options.planProtection ? { planRoots: options.planProtection.planRoots } : {}),
-      }),
-      // 轮内守卫口径：阈值显式透传（null=无守卫），余量 1 与既有 lookbackMinIdx 判定同源
-      warmSuffixTokens: warmThreshold === undefined ? null : warmThreshold,
-      ...(allowWarm ? { allowWarmRewrite: true } : {}),
-      lookbackMargin: MID_TURN_TRIM_LOOKBACK_MARGIN,
-    });
-    if (!elide) {
-      // info 受保护结果 / 热前缀候选 / lookback 之外：跳过（仅裁冷尾部，避免改写已发缓存前缀）
+        idledPastCacheLifetime: options.cacheCold === true,
+        ...(suffixTokens !== null ? { suffixTokens: suffixTokens[cand.msgIdx] } : {}),
+        // 计划保护：计划族工具/计划路径读取/计划路径命令产物永不置空（缺省无保护上下文即 false）
+        protectedResult: isPlanProtectedToolResult({
+          tool: cand.toolName,
+          ...(cand.args ? { args: cand.args } : {}),
+          ...(options.planProtection?.workspaceRoot !== undefined
+            ? { workspaceRoot: options.planProtection.workspaceRoot }
+            : {}),
+          ...(options.planProtection ? { planRoots: options.planProtection.planRoots } : {}),
+        }),
+        // 轮内守卫口径：阈值显式透传（null=无守卫），余量 1 与既有 lookbackMinIdx 判定同源
+        warmSuffixTokens: warmThreshold === undefined ? null : warmThreshold,
+        ...(allowWarm ? { allowWarmRewrite: true } : {}),
+        lookbackMargin: MID_TURN_TRIM_LOOKBACK_MARGIN,
+      });
+      if (!elide) {
+        // info 受保护结果 / 热前缀候选 / lookback 之外：跳过（仅裁冷尾部，避免改写已发缓存前缀）
+        continue;
+      }
+    }
+    // info 当前结果正文（同一条消息的多个结果可已被克隆改写，一律取最新引用）
+    const source = nextMessages[cand.msgIdx] as Extract<ModelMessage, { role: 'tool' }>;
+    const sourcePart = source.content[cand.partIdx];
+    if (sourcePart.type !== 'tool-result' || sourcePart.output.type !== 'text') {
       continue;
     }
-    const placeholder = buildMidTurnTrimPlaceholder(cand.toolName, cand.chars);
-    const placeholderTokens = estimateTextTokens(placeholder);
+    const originalValue = sourcePart.output.value;
+    // info 替换文本：最新超大结果按硬上限首尾截断（30k 起步，仍超则逐档收缩）；其余走占位摘要
+    const replacement = cand.isLatest
+      ? hardCapLatestToolResult(
+          originalValue,
+          cand.tokens,
+          estimateBefore - freed - options.tokenLimit,
+        )
+      : buildMidTurnTrimPlaceholder(cand.toolName, cand.chars);
+    // info 幂等：最新结果已是硬上限形态（长度未超档位）或无净缩减时跳过，不记账也不克隆
+    if (cand.isLatest && replacement === originalValue) {
+      continue;
+    }
     let target = clonedByIndex.get(cand.msgIdx);
     if (!target) {
-      const source = nextMessages[cand.msgIdx] as Extract<ModelMessage, { role: 'tool' }>;
       target = { role: 'tool', content: [...source.content] };
       clonedByIndex.set(cand.msgIdx, target);
       nextMessages[cand.msgIdx] = target;
     }
-    const part = target.content[cand.partIdx];
-    if (part.type === 'tool-result' && part.output.type === 'text') {
-      target.content[cand.partIdx] = {
-        ...part,
-        output: { type: 'text', value: placeholder },
-      };
-    }
-    freed += cand.tokens - placeholderTokens;
+    target.content[cand.partIdx] = {
+      ...sourcePart,
+      output: { type: 'text', value: replacement },
+    };
+    freed += cand.tokens - estimateTextTokens(replacement);
     trimmedCount += 1;
     trimmedToolCallIds.push(cand.toolCallId);
   }
@@ -1497,14 +1764,14 @@ export function resolveModelContextWindow(
 }
 
 /**
- * 保留区 token 预算（omp keepRecentTokens 同值）：
+ * 保留区 token 预算（统一保留尾部预算）：
  * 压缩后保留尾部最多该数量的 token——保留区足够大时，
  * 「新增内容 < 触发超限量」的下一轮未超限早退，不再重复压缩（保护前缀缓存）
  */
 export const COMPACT_RECENT_KEEP_TOKENS = 20_000;
 
 /**
- * 计算保留尾部的起始索引（token 预算制，omp keepRecentTokens 语义）：
+ * 计算保留尾部的起始索引（token 预算制，统一保留尾部语义）：
  * 从尾部往前累计消息 token，贴近保留预算即停；条数上限 recentKeep 仅作次级约束
  * （防单条巨消息占满预算）。保留预算取 min(COMPACT_RECENT_KEEP_TOKENS, tokenLimit × 40%)，
  * 小窗口随阈值收缩；至少保留 1 条。随后前移到 user 消息边界（保留尾部以用户消息开头，
@@ -1546,6 +1813,313 @@ export function computeRetainStart(
   return Math.max(0, Math.min(start, history.length - 1));
 }
 
+/** 自动 shake：保护最近上下文的 token 窗口（与机械丢弃配套，避免丢掉正在工作的结果） */
+export const SHAKE_PROTECT_RECENT_TOKENS = 16_000;
+
+/** 自动 shake 的最小收益门槛（低于该值不值得改写前缀缓存） */
+export const SHAKE_MIN_SAVINGS_TOKENS = 4_000;
+
+/** 救援 shake 不保护任何最近内容：死路时允许丢弃最新超大结果 */
+export const RESCUE_SHAKE_PROTECT_TOKENS = 0;
+
+/** shake 占位文本前缀（结构化/兼容 XML 两条路径共用，便于再次识别跳过） */
+export const SHAKE_PLACEHOLDER_PREFIX = '[Stale result elided - ';
+
+/** 构造 shake 占位文本（保留原结果 token 规模，便于模型理解被丢弃的体量） */
+export function buildShakePlaceholder(tokens: number): string {
+  return `${SHAKE_PLACEHOLDER_PREFIX}~${tokens} tokens]`;
+}
+
+/** 文本块级 shake 占位前缀（仅替换代码块/XML 块，保留块外正文） */
+export const SHAKE_BLOCK_PLACEHOLDER_PREFIX = '[Stale block elided - ';
+
+/** 构造块级 shake 占位文本 */
+export function buildShakeBlockPlaceholder(tokens: number): string {
+  return `${SHAKE_BLOCK_PLACEHOLDER_PREFIX}~${tokens} tokens]`;
+}
+
+/** 块级 shake 的最小块 token 门槛：小块保留，避免碎片化改写前缀 */
+export const SHAKE_FENCE_MIN_TOKENS = 400;
+
+/** 可丢弃文本块的字符区间（含围栏/标签本身，不含行尾换行） */
+export interface ShakableTextBlockRange {
+  start: number;
+  end: number;
+}
+
+/** 顶层 XML 开标签（仅小写标签名，行首无缩进时生效） */
+const SHAKE_BLOCK_OPENING_TAG_RE = /^<([a-z_-]+)(?:\s+[^>]*)?>$/;
+
+/** 顶层 XML 闭标签（仅小写标签名，行首无缩进时生效） */
+const SHAKE_BLOCK_CLOSING_TAG_RE = /^<\/([a-z_-]+)>$/;
+
+/** 合并重叠区间：保留起点更早的外层区间，避免重复替换 */
+function mergeShakableRanges(ranges: ShakableTextBlockRange[]): ShakableTextBlockRange[] {
+  if (ranges.length <= 1) {
+    return ranges;
+  }
+  const sorted = [...ranges].sort((a, b) => a.start - b.start);
+  const kept: ShakableTextBlockRange[] = [];
+  let lastEnd = -1;
+  for (const range of sorted) {
+    if (range.start < lastEnd) {
+      continue;
+    }
+    kept.push(range);
+    lastEnd = range.end;
+  }
+  return kept;
+}
+
+/**
+ * 定位文本中的可丢弃块：完整围栏代码块与顶层 XML 元素。
+ * - 未闭合的围栏/标签不产生区间；
+ * - 围栏内的 XML 不识别，避免嵌套误判；
+ * - 返回区间按起点升序，调用方应从后往前替换以保持偏移有效。
+ */
+export function scanShakableTextBlocks(
+  text: string,
+  minTokens: number = SHAKE_FENCE_MIN_TOKENS,
+): ShakableTextBlockRange[] {
+  const ranges: ShakableTextBlockRange[] = [];
+  let inFence = false;
+  let fenceStart = -1;
+  const tagStack: string[] = [];
+  let xmlStart = -1;
+  let lineStart = 0;
+  for (let i = 0; i <= text.length; i += 1) {
+    if (i !== text.length && text[i] !== '\n') {
+      continue;
+    }
+    const line = text.slice(lineStart, i);
+    const lineEnd = i;
+    const trimmedStart = line.trimStart();
+    const isFenceLine = trimmedStart.startsWith('```') || trimmedStart.startsWith('~~~');
+    if (isFenceLine) {
+      if (!inFence) {
+        inFence = true;
+        fenceStart = lineStart;
+      } else {
+        inFence = false;
+        ranges.push({ start: fenceStart, end: lineEnd });
+        fenceStart = -1;
+      }
+      lineStart = i + 1;
+      continue;
+    }
+    if (!inFence) {
+      const isTopLevelLine = line.length === trimmedStart.length;
+      if (isTopLevelLine) {
+        const opening = SHAKE_BLOCK_OPENING_TAG_RE.exec(trimmedStart);
+        if (opening) {
+          if (tagStack.length === 0) {
+            xmlStart = lineStart;
+          }
+          tagStack.push(opening[1]);
+        } else {
+          const closing = SHAKE_BLOCK_CLOSING_TAG_RE.exec(trimmedStart);
+          if (closing && tagStack.length > 0 && tagStack[tagStack.length - 1] === closing[1]) {
+            tagStack.pop();
+            if (tagStack.length === 0 && xmlStart >= 0) {
+              ranges.push({ start: xmlStart, end: lineEnd });
+              xmlStart = -1;
+            }
+          }
+        }
+      }
+    }
+    lineStart = i + 1;
+  }
+  return mergeShakableRanges(ranges).filter((range) => {
+    return estimateTextTokens(text.slice(range.start, range.end)) >= minTokens;
+  });
+}
+
+/** 块级丢弃结果：替换后的文本、释放 token 数与替换块数 */
+interface ShakeTextBlocksResult {
+  text: string;
+  freedTokens: number;
+  elidedBlocks: number;
+}
+
+/** 替换文本中的可丢弃块：从后往前写入，保留块外正文 */
+function shakeTextBlocks(text: string, minTokens: number): ShakeTextBlocksResult {
+  const ranges = scanShakableTextBlocks(text, minTokens);
+  if (ranges.length === 0) {
+    return { text, freedTokens: 0, elidedBlocks: 0 };
+  }
+  let output = text;
+  let freedTokens = 0;
+  for (let i = ranges.length - 1; i >= 0; i -= 1) {
+    const range = ranges[i];
+    const tokens = estimateTextTokens(text.slice(range.start, range.end));
+    const placeholder = buildShakeBlockPlaceholder(tokens);
+    output = output.slice(0, range.start) + placeholder + output.slice(range.end);
+    freedTokens += tokens - estimateTextTokens(placeholder);
+  }
+  return { text: output, freedTokens, elidedBlocks: ranges.length };
+}
+
+/** shake 结果（changed=false 时 items 保持原引用） */
+export interface ShakeHistoryResult {
+  items: CompactHistoryItem[];
+  changed: boolean;
+  trimmedResultCount: number;
+  /** 被块级丢弃的代码块/XML 块数量 */
+  elidedBlockCount: number;
+  freedTokens: number;
+}
+
+/** shake 候选工具结果是否受保护（skill/artifact 读取、计划产物不可丢弃） */
+function isShakeProtectedTool(tool: string, args?: Record<string, unknown>): boolean {
+  if (tool === 'plan_submit_draft' || tool === 'ask_plan_question') {
+    return true;
+  }
+  if (tool === 'read') {
+    const rawPath = typeof args?.path === 'string' ? args.path : '';
+    if (rawPath.startsWith('skill://') || rawPath.startsWith('artifact://')) {
+      return true;
+    }
+    if (rawPath.includes('.yuna/plans') || rawPath.includes('.yuna\\plans')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 机械丢弃工具结果文本（shake）：
+ * - 只替换正文为短占位，保留消息、工具调用 id/参数与结构化图片块；
+ * - 按 protectTokens 保护最近窗口；救援模式传 0 可丢弃最新超大结果；
+ * - 收益低于 minSavingsTokens 时原样返回，避免小收益改写前缀缓存。
+ */
+export function shakeHistoryForModelSend(
+  history: CompactHistoryItem[],
+  options: {
+    /** 保护最近 token 窗口；0 表示不保护（救援模式） */
+    protectTokens?: number;
+    /** 最小收益（token）；0 表示只要有正收益即执行 */
+    minSavingsTokens?: number;
+  } = {},
+): ShakeHistoryResult {
+  const protectTokens = Math.max(0, options.protectTokens ?? SHAKE_PROTECT_RECENT_TOKENS);
+  const minSavingsTokens = Math.max(0, options.minSavingsTokens ?? SHAKE_MIN_SAVINGS_TOKENS);
+  // info 从尾部累计保护窗口，起点之前的消息才允许丢弃；保护 0 时全部消息均可裁剪
+  let protectStart = history.length;
+  if (protectTokens > 0) {
+    let acc = 0;
+    protectStart = history.length;
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      acc += estimateHistoryTokens([history[i]]);
+      protectStart = i;
+      if (acc >= protectTokens) {
+        break;
+      }
+    }
+  }
+  let freedTokens = 0;
+  let trimmedResultCount = 0;
+  let elidedBlockCount = 0;
+  let next: CompactHistoryItem[] | null = null;
+  for (let i = 0; i < protectStart; i += 1) {
+    const item = history[i];
+    // info 用户消息只做块级丢弃：保留需求正文，丢弃旧的大代码块/XML 块
+    if (item.role === 'user') {
+      const shaken = shakeTextBlocks(item.content, SHAKE_FENCE_MIN_TOKENS);
+      if (shaken.elidedBlocks > 0) {
+        freedTokens += shaken.freedTokens;
+        elidedBlockCount += shaken.elidedBlocks;
+        if (!next) {
+          next = [...history];
+        }
+        next[i] = { ...item, content: shaken.text };
+      }
+      continue;
+    }
+    if (item.role !== 'assistant') {
+      continue;
+    }
+    const structured = parseAgentAssistantPayload(item.content);
+    let replacedContent: string | null = null;
+    if (structured) {
+      let changed = false;
+      const parts = structured.parts.map((part) => {
+        // info assistant 正文按块丢弃：只丢旧的大代码块/XML 块，保留叙述正文
+        if (part.type === 'text') {
+          const shaken = shakeTextBlocks(part.text, SHAKE_FENCE_MIN_TOKENS);
+          if (shaken.elidedBlocks === 0) {
+            return part;
+          }
+          changed = true;
+          freedTokens += shaken.freedTokens;
+          elidedBlockCount += shaken.elidedBlocks;
+          return { ...part, text: shaken.text };
+        }
+        if (part.type !== 'tool' || part.resultStructured !== undefined) {
+          return part;
+        }
+        if (typeof part.result !== 'string' || part.result.length === 0) {
+          return part;
+        }
+        if (isShakeProtectedTool(part.name, part.args)) {
+          return part;
+        }
+        const tokens = estimateTextTokens(part.result);
+        const placeholder = buildShakePlaceholder(tokens);
+        const saved = tokens - estimateTextTokens(placeholder);
+        if (saved <= 0) {
+          return part;
+        }
+        changed = true;
+        freedTokens += saved;
+        trimmedResultCount += 1;
+        return { ...part, result: placeholder };
+      });
+      if (changed) {
+        replacedContent = stringifyAgentAssistantPayload({ ...structured, parts });
+      }
+    } else {
+      // info 兼容旧版 XML 工具结果：整段保留标签，只替换正文
+      const replaced = item.content.replace(
+        /<tool_result tool="([^"]*)" success="([^"]*)">([\s\S]*?)<\/tool_result>\n?/g,
+        (full, tool: string, success: string, body: string) => {
+          if (isShakeProtectedTool(tool)) {
+            return full;
+          }
+          const tokens = estimateTextTokens(body);
+          const placeholder = buildShakePlaceholder(tokens);
+          const saved = tokens - estimateTextTokens(placeholder);
+          if (saved <= 0) {
+            return full;
+          }
+          freedTokens += saved;
+          trimmedResultCount += 1;
+          return `<tool_result tool="${tool}" success="${success}">${placeholder}</tool_result>\n`;
+        },
+      );
+      if (replaced !== item.content) {
+        replacedContent = replaced;
+      }
+    }
+    if (replacedContent !== null) {
+      if (!next) {
+        next = [...history];
+      }
+      next[i] = { ...item, content: replacedContent };
+    }
+  }
+  if (freedTokens < minSavingsTokens || !next) {
+    return {
+      items: history,
+      changed: false,
+      trimmedResultCount: 0,
+      elidedBlockCount: 0,
+      freedTokens: 0,
+    };
+  }
+  return { items: next, changed: true, trimmedResultCount, elidedBlockCount, freedTokens };
+}
+
 /**
  * 三级上下文压缩（纯函数；不修改输入数组，落库原文由调用方保证不变）：
  * 0. 常规单轮工具结果预算（P1 行为保留：未压缩也裁剪超长结果正文，无变化时保持原引用）
@@ -1576,7 +2150,7 @@ export function compactHistoryForSend(
     options.toolResultBudgetTokens ?? HISTORY_TOOL_RESULT_BUDGET_TOKENS_DEFAULT;
   // info 空历史不压缩原样返回
   if (history.length === 0) {
-    return { items: history, level: 'none' };
+    return { items: history, level: 'none', skipReason: 'no-messages' };
   }
   // info 非消息前缀（system prompt + 工具定义）估算：从历史内锚一次推导，
   // 供全部锚定判定与压缩后残余守卫共用——「system 主导」会话缺失该值时，
@@ -1599,20 +2173,39 @@ export function compactHistoryForSend(
       base[i] = { ...h, content: trimmed };
     }
   }
-  // info 跨轮工具结果总预算：压缩区内从最旧结果整条替换为占位（体量控制，先于 tokenLimit 判定执行）
-  const globalBudget = applyHistoryToolResultBudget(base, keepStart, toolResultBudgetTokens);
+  // info 每轮缓存感知 superseded read 裁剪：只改写尾部小后缀，及时回收重复读取，
+  // info 同时避免重写已进入 provider 热缓存的深层前缀（深层旧读取交由压缩统一回收）
+  const beforeSupersededPrune = base;
+  base = applySupersededReadPruningCacheAware(base);
+  const supersededPruned = base !== beforeSupersededPrune;
+  // info 跨轮工具结果总预算：仅在本轮确实超限（或强制压缩）时执行；
+  // info 与轮末/超限剪枝语义一致，避免未超限时为少量 body 改写前缀缓存
+  const anchoredBeforeBudget = estimateHistoryTokensAnchored(history, prefixTokens);
+  const overLimit = anchoredBeforeBudget > tokenLimit;
+  const globalBudget =
+    overLimit || force
+      ? applyHistoryToolResultBudget(
+          base,
+          keepStart,
+          toolResultBudgetTokens,
+          false,
+          force ? 0 : MIN_PRUNE_SAVINGS_TOKENS,
+        )
+      : { items: base, changed: false, trimmedResultCount: 0, freedTokens: 0 };
   base = globalBudget.items;
-  // info 未超限（非 force）：常规预算 + 跨轮预算处理即为终点（发生过跨轮裁剪时标记 budget 级别）
+  // info 未超限（非 force）：常规预算 + 跨轮预算 + 尾部 superseded 裁剪即为终点
+  // info 发生过任一体量裁剪时标记 budget 级别，供外层观测与持久化判断
   // info 判定口径与计量条/外层门禁同源（usage 锚定 + 非消息前缀）：本地估算不含 system prompt
   // 与工具定义，锚定超限而本地未超限时若在此早退，压缩将永远不执行（每轮全量重发滚雪球）
+  const budgetLevelChanged = globalBudget.changed || supersededPruned;
   if (!force && estimateHistoryTokensAnchored(base, prefixTokens) <= tokenLimit) {
     return {
       items: base,
-      level: globalBudget.changed ? 'budget' : 'none',
+      level: budgetLevelChanged ? 'budget' : 'none',
       nonMessagePrefixTokens: prefixTokens,
-      // info budgetTrimStart 随级别一并回传：调用方据此判断压缩区间是否可落库（keepStart>0 才有区间）
+      // info budgetTrimStart 只 degrade 一次到调用方，供其判断压缩锁定是否解除（keepStart>0 才有意义）
       ...(globalBudget.changed && keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
-      ...(globalBudget.changed
+      ...(budgetLevelChanged
         ? { progress: evaluateCompactionProgress(base, tokenLimit, prefixTokens) }
         : {}),
     };
@@ -1668,6 +2261,7 @@ export function compactHistoryForSend(
       items: tightened,
       level: globalBudget.changed ? 'budget' : 'none',
       nonMessagePrefixTokens: prefixTokens,
+      skipReason: 'no-compactable-range',
     };
   }
   // info 深度工具结果折叠（丢条前的最后一道防线）：
@@ -1696,6 +2290,42 @@ export function compactHistoryForSend(
   }
   // info L2 summary：摘要文本非空时压缩区间替换为单条 user 摘要消息（保留区间原文不动）
   const summary = typeof summaryText === 'string' ? summaryText.trim() : '';
+  // info 摘要缺失（生成失败/未生成）时先做机械丢弃：普通 shake 保护最近窗口，
+  // info 仍不足则救援 shake（不保护最近窗口），避免直接走丢条 fallback 或重复调用摘要模型
+  if (!summary) {
+    const autoShake = shakeHistoryForModelSend(tightened, {
+      protectTokens: SHAKE_PROTECT_RECENT_TOKENS,
+      minSavingsTokens: SHAKE_MIN_SAVINGS_TOKENS,
+    });
+    if (autoShake.changed) {
+      tightened = autoShake.items;
+      if (!force && estimateHistoryTokensAnchored(tightened, prefixTokens) <= tokenLimit) {
+        return {
+          items: tightened,
+          level: 'budget',
+          nonMessagePrefixTokens: prefixTokens,
+          ...(keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
+          progress: evaluateCompactionProgress(tightened, tokenLimit, prefixTokens),
+        };
+      }
+    }
+    const rescueShake = shakeHistoryForModelSend(tightened, {
+      protectTokens: RESCUE_SHAKE_PROTECT_TOKENS,
+      minSavingsTokens: 0,
+    });
+    if (rescueShake.changed) {
+      tightened = rescueShake.items;
+      if (!force && estimateHistoryTokensAnchored(tightened, prefixTokens) <= tokenLimit) {
+        return {
+          items: tightened,
+          level: 'budget',
+          nonMessagePrefixTokens: prefixTokens,
+          ...(keepStart > 0 ? { budgetTrimStart: keepStart } : {}),
+          progress: evaluateCompactionProgress(tightened, tokenLimit, prefixTokens),
+        };
+      }
+    }
+  }
   if (summary) {
     // info 回注模板附带「必须基于已有工作继续、禁止重复已有工作」两条硬约束，
     // info 否则压缩后的 agent 容易把摘要当参考资料，把已完成的工作重做一遍
@@ -1905,6 +2535,196 @@ export interface SummaryCache {
   lastSummary?: string;
   /** 摘要生成时间戳 */
   lastSummaryAt?: number;
+  /** snapcompact 归档持久化载荷（重启恢复数据源；缺省按无归档处理） */
+  snapcompact?: SnapcompactPersistPayload;
+}
+
+/** snapcompact 归档持久化载荷（compactState 快照内的可选字段；全字段必填，整体通过校验才保留） */
+export interface SnapcompactPersistPayload {
+  /** 归档摘要文本（恢复时须与 compactState.lastSummary 全等，不一致即失效） */
+  summary: string;
+  /** 归档保留载荷（下次压缩继续累积） */
+  preserveData: Record<string, unknown>;
+  /** 图片 token 估算 */
+  estimatedImageTokens: number;
+}
+
+/** snapcompact 归档持久化载荷体积上限（字节）；超限不入快照，保持进程内行为 */
+export const SNAPCOMPACT_PERSIST_MAX_BYTES = 2 * 1024 * 1024;
+
+/** compactState 快照条目（基线字段全可选 + 可选 snapcompact 归档载荷；旧形状零漂移） */
+export interface CompactStatePersistEntry {
+  /** 摘要覆盖的消息数基线（可选；快照可能仅存归档载荷） */
+  summarizedUpTo?: number;
+  /** 缓存的摘要文本 */
+  lastSummary?: string;
+  /** 摘要生成时间戳 */
+  lastSummaryAt?: number;
+  /** snapcompact 归档持久化载荷（可选；缺失按无归档处理） */
+  snapcompact?: SnapcompactPersistPayload;
+}
+
+/**
+ * 构造 snapcompact 归档持久化载荷（写入侧纯函数；无载荷或摘要缺失返回空结果，超限返回丢弃标记）。
+ * @param preserveData 归档保留载荷
+ * @param summary 归档摘要文本（缺省回退到生效摘要文本）
+ * @param estimatedImageTokens 图片 token 估算
+ * @param lastSummary 当前生效摘要文本（summary 回退源）
+ * @returns payload 为可落盘载荷；dropped 标记体积超限
+ */
+export function buildSnapcompactPersistPayload(
+  preserveData: Record<string, unknown> | undefined,
+  summary: string | undefined,
+  estimatedImageTokens: number | undefined,
+  lastSummary: string | undefined,
+): { payload?: SnapcompactPersistPayload; dropped?: boolean } {
+  // info 无保留载荷即无归档语义：直接返回空结果
+  if (!preserveData || typeof preserveData !== 'object' || Object.keys(preserveData).length === 0) {
+    return {};
+  }
+  // info 摘要文本取归档摘要，缺省回退当前生效摘要（两者均缺失时无法校验一致性，放弃持久化）
+  const effectiveSummary = summary ?? lastSummary;
+  if (!effectiveSummary) {
+    return {};
+  }
+  const payload: SnapcompactPersistPayload = {
+    summary: effectiveSummary,
+    preserveData,
+    estimatedImageTokens:
+      typeof estimatedImageTokens === 'number' && estimatedImageTokens >= 0 ? estimatedImageTokens : 0,
+  };
+  // info 体积门禁：序列化字节超上限整体丢弃并标记（调用方留痕）
+  if (estimateJsonByteLength(payload) > SNAPCOMPACT_PERSIST_MAX_BYTES) {
+    return { dropped: true };
+  }
+  return { payload };
+}
+
+/**
+ * 快照条目 → 跨轮摘要缓存投影（基线或摘要缺失时返回 undefined，按无缓存语义处理）。
+ * @param entry 快照条目
+ * @returns SummaryCache 形状（含 snapcompact 载荷透传）；不可投影时 undefined
+ */
+export function toSummaryCache(
+  entry: CompactStatePersistEntry | undefined,
+): SummaryCache | undefined {
+  if (!entry || entry.summarizedUpTo === undefined || !entry.lastSummary) {
+    return undefined;
+  }
+  return {
+    summarizedUpTo: entry.summarizedUpTo,
+    lastSummary: entry.lastSummary,
+    ...(entry.lastSummaryAt !== undefined ? { lastSummaryAt: entry.lastSummaryAt } : {}),
+    ...(entry.snapcompact ? { snapcompact: entry.snapcompact } : {}),
+  };
+}
+
+/**
+ * snapcompact 归档恢复一致性校验（安全失效门）：仅当持久化载荷存在且其摘要
+ * 与当前生效摘要全等时才可回填进程内归档；不一致或缺失一律丢弃，防旧帧挂新摘要。
+ * @param persisted 快照中的归档载荷
+ * @param lastSummary 当前生效摘要文本
+ * @returns 可回填的载荷；不可信时 undefined
+ */
+export function restoreSnapcompactPersisted(
+  persisted: SnapcompactPersistPayload | undefined,
+  lastSummary: string | undefined,
+): SnapcompactPersistPayload | undefined {
+  if (!persisted || !lastSummary || persisted.summary !== lastSummary) {
+    return undefined;
+  }
+  return persisted;
+}
+
+/** compactState 条目规范化结果（entry 为规范化条目；snapcompactDropped 标记载荷因超限被丢弃） */
+export interface NormalizeCompactStateResult {
+  /** 规范化后的条目；无有效字段时缺省 */
+  entry?: CompactStatePersistEntry;
+  /** snapcompact 载荷因体积超限被丢弃（调用方据此记录日志） */
+  snapcompactDropped?: boolean;
+}
+
+/**
+ * 估算值的 JSON 序列化字节长度（UTF-8）。
+ * @param value 任意可序列化值
+ * @returns 序列化失败时返回 Infinity（视为超限）
+ */
+function estimateJsonByteLength(value: unknown): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(value) ?? '', 'utf8');
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
+/**
+ * 规范化 compactState 持久化条目（磁盘装载防脏数据；基线字段可选、旧形状零漂移）。
+ * snapcompact 载荷按字段逐一校验，字段缺失整体丢弃，体积超限丢弃并标记。
+ * @param raw 磁盘读取的原始条目
+ * @returns 规范化结果（entry + 超限丢弃标记）
+ */
+export function normalizeCompactStatePersistEntry(raw: unknown): NormalizeCompactStateResult {
+  if (typeof raw !== 'object' || raw === null) {
+    return {};
+  }
+  const record = raw as Record<string, unknown>;
+  // info 基线字段校验：非负整数保留
+  const summarizedUpTo =
+    typeof record.summarizedUpTo === 'number' &&
+    Number.isInteger(record.summarizedUpTo) &&
+    record.summarizedUpTo >= 0
+      ? record.summarizedUpTo
+      : undefined;
+  // info 摘要文本校验：非空字符串保留
+  const lastSummary =
+    typeof record.lastSummary === 'string' && record.lastSummary.length > 0
+      ? record.lastSummary
+      : undefined;
+  // info 摘要时间校验：非负数保留
+  const lastSummaryAt =
+    typeof record.lastSummaryAt === 'number' && record.lastSummaryAt >= 0
+      ? record.lastSummaryAt
+      : undefined;
+  // info snapcompact 载荷校验：字段齐全才候选
+  let snapcompact: SnapcompactPersistPayload | undefined;
+  let snapcompactDropped = false;
+  if (typeof record.snapcompact === 'object' && record.snapcompact !== null) {
+    const snapRaw = record.snapcompact as Record<string, unknown>;
+    const summary =
+      typeof snapRaw.summary === 'string' && snapRaw.summary.length > 0 ? snapRaw.summary : undefined;
+    const preserveValid =
+      typeof snapRaw.preserveData === 'object' &&
+      snapRaw.preserveData !== null &&
+      Object.keys(snapRaw.preserveData).length > 0;
+    const estimatedImageTokens =
+      typeof snapRaw.estimatedImageTokens === 'number' && snapRaw.estimatedImageTokens >= 0
+        ? snapRaw.estimatedImageTokens
+        : undefined;
+    if (summary && preserveValid && estimatedImageTokens !== undefined) {
+      // info 体积门禁：序列化字节超上限整体丢弃并标记（不写坏快照）
+      if (estimateJsonByteLength(record.snapcompact) <= SNAPCOMPACT_PERSIST_MAX_BYTES) {
+        snapcompact = {
+          summary,
+          preserveData: snapRaw.preserveData as Record<string, unknown>,
+          estimatedImageTokens,
+        };
+      } else {
+        snapcompactDropped = true;
+      }
+    }
+  }
+  if (summarizedUpTo === undefined && lastSummary === undefined && !snapcompact) {
+    return snapcompactDropped ? { snapcompactDropped } : {};
+  }
+  return {
+    entry: {
+      ...(summarizedUpTo !== undefined ? { summarizedUpTo } : {}),
+      ...(lastSummary !== undefined ? { lastSummary } : {}),
+      ...(lastSummaryAt !== undefined ? { lastSummaryAt } : {}),
+      ...(snapcompact ? { snapcompact } : {}),
+    },
+    ...(snapcompactDropped ? { snapcompactDropped } : {}),
+  };
 }
 
 /**
@@ -1936,3 +2756,4 @@ export function shouldRegenerateSummary(
   const newTokens = estimateHistoryTokens(history.slice(cache.summarizedUpTo));
   return summaryTokens + newTokens > tokenLimit;
 }
+

@@ -273,6 +273,8 @@ export const useIdeWorkEvents = (callbacks: IdeWorkEventCallbacks): void => {
   /** 挂载订阅，卸载退订 */
   useEffect(() => {
     const unsubscribe = window.electron?.pet?.onEvent(dispatch);
+    // info 订阅建立后请求主进程补推进行中任务：桌宠启动晚于 IDE 会话时轮询基线已吞掉首个 work-start
+    window.electron?.pet?.syncWorkState?.();
     return () => {
       unsubscribe?.();
     };

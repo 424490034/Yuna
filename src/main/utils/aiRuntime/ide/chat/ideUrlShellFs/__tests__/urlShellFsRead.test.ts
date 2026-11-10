@@ -9,10 +9,22 @@ import * as path from 'node:path';
 import { createUrlShellFixture, type UrlShellFixture } from './helpers/urlShellFixture';
 import { UrlFsError } from '../types';
 
+/** 去除 shell 路径外层引号（改写器按平台对含反斜杠/空格的路径加引号） */
+function unquoteShellOperand(value: string): string {
+	const trimmed = value.trim();
+	if (
+		(trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+		(trimmed.startsWith("'") && trimmed.endsWith("'"))
+	) {
+		return trimmed.slice(1, -1);
+	}
+	return trimmed;
+}
+
 /** 从改写后命令中取出重定向目标之后的操作数（断言用） */
 function operandOf(command: string): string {
 	const parts = command.trim().split(/\s+/);
-	return parts[parts.length - 1];
+	return unquoteShellOperand(parts[parts.length - 1] ?? '');
 }
 
 describe('命令通道 URL 文件系统：读路径', () => {
@@ -65,7 +77,7 @@ describe('命令通道 URL 文件系统：读路径', () => {
 	it('cd local://docs：目标改写为宿主目录且可解析为工作目录', async () => {
 		const session = fixture.makeSession();
 		const prepared = await session.prepareCommand('cd local://docs && ls -la');
-		expect(prepared.command).toContain(`cd ${path.join(fixture.localRoot, 'docs')}`);
+		expect(prepared.command).toContain(`cd "${path.join(fixture.localRoot, 'docs')}"`);
 		const cwd = await session.resolveCwd('local://docs');
 		expect(cwd).toBe(path.join(fixture.localRoot, 'docs'));
 		expect((await fs.stat(cwd)).isDirectory()).toBe(true);
@@ -120,7 +132,7 @@ describe('命令通道 URL 文件系统：读路径', () => {
 	it('glob：虚拟容器经 enumerate 展开并物化为真实文件', async () => {
 		const session = fixture.makeSession();
 		const prepared = await session.prepareCommand('cat vmd://guide/*.md');
-		const paths = prepared.command.replace(/^cat\s+/, '').split(' ');
+		const paths = prepared.command.replace(/^cat\s+/, '').split(' ').map(operandOf);
 		expect(paths).toHaveLength(2);
 		expect(Buffer.from(await session.readPrefix(paths[0], 1024)).toString('utf8')).toBe(
 			'content:guide/step1.md',
@@ -160,13 +172,26 @@ describe('命令通道 URL 文件系统：读路径', () => {
 		await session.dispose();
 	});
 
-	it('排除表：file/http 与未注册 scheme 一律无 handler（ENOENT）', async () => {
+	it('不可路由 scheme：file/http/未注册与传输类 ssh 原样交给真实命令', async () => {
 		const session = fixture.makeSession();
-		await expect(session.prepareCommand('cat file:///tmp/x')).rejects.toThrow(/No handler for file:\/\//);
-		await expect(session.prepareCommand('fetch https://example.com')).rejects.toThrow(
-			/No handler for https:\/\//,
-		);
-		await expect(session.prepareCommand('cat nosuchscheme://x')).rejects.toThrow(/No handler for nosuchscheme/);
+		// info 不可路由：不改写、不报 No handler，真实 shell 自行处理
+		const fileUri = await session.prepareCommand('cat file:///tmp/x');
+		expect(fileUri.rewritten).toBe(false);
+		expect(fileUri.command).toBe('cat file:///tmp/x');
+		const https = await session.prepareCommand('git clone https://github.com/a/b.git');
+		expect(https.rewritten).toBe(false);
+		expect(https.command).toBe('git clone https://github.com/a/b.git');
+		const unknown = await session.prepareCommand('cat nosuchscheme://x');
+		expect(unknown.rewritten).toBe(false);
+		expect(unknown.command).toBe('cat nosuchscheme://x');
+		await session.dispose();
+	});
+
+	it('传输类 ssh://：外部命令参数保持字面量（shellRewrite:false）', async () => {
+		const session = fixture.makeSession();
+		const prepared = await session.prepareCommand('git clone ssh://git@github.com/a/b.git');
+		expect(prepared.rewritten).toBe(false);
+		expect(prepared.command).toBe('git clone ssh://git@github.com/a/b.git');
 		await session.dispose();
 	});
 

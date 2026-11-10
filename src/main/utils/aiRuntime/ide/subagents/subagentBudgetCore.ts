@@ -7,6 +7,12 @@
 
 import type { ModelMessage } from 'ai';
 
+/** 子代理单次任务墙钟硬上限（毫秒；30 分钟） */
+export const SUBAGENT_WALL_CLOCK_LIMIT_MS = 30 * 60 * 1000;
+
+/** 子代理单次任务总工具步硬上限（跨轮累计；防失控探索） */
+export const SUBAGENT_TOTAL_STEP_LIMIT = 120;
+
 /** 步数软预算（通知起点 + 硬上限） */
 export interface SubagentStepBudget {
   /** 首个注入收尾通知的已完成 step 数（steps.length 达到该值即开始注入） */
@@ -69,15 +75,52 @@ export function buildSubagentBudgetNotice(
   );
 }
 
+/**
+ * 构造最后一步强制收尾指令：禁用工具，要求输出 partial 报告
+ * @param completedSteps 已完成 step 数
+ * @param budget 软预算
+ * @returns 强制收尾文本
+ */
+export function buildSubagentFinalStepInstruction(
+  completedSteps: number,
+  budget: SubagentStepBudget,
+): string {
+  return (
+    `[步数耗尽] 本任务已执行 ${completedSteps} 个工具步（上限 ${budget.hardStopAt}），工具已禁用。` +
+    '不能再发起任何工具调用；请仅基于已完成的工作输出最终报告：结论、已核实的关键路径/证据、未核实项与建议下一步。' +
+    '最后一行必须输出 `[status: partial]`。'
+  );
+}
+
+/**
+ * 判定当前请求是否应强制收尾（最后一步禁用工具逼出文本）
+ * @param completedSteps 已完成 step 数（跨轮累计）
+ * @param budget 软预算
+ * @returns 到达最后一步返回 true
+ */
+export function shouldForceSubagentFinalStep(
+  completedSteps: number,
+  budget: SubagentStepBudget | null,
+): boolean {
+  if (!budget) {
+    return false;
+  }
+  return completedSteps >= budget.hardStopAt - 1;
+}
+
 /** prepareStep 入参（AI SDK prepareStep 签名的最小子集） */
 interface BudgetPrepareStepParams {
   messages: ModelMessage[];
   steps?: readonly unknown[];
 }
 
-/** prepareStep 返回（仅覆盖 messages；其余参数透传缺省） */
+/** prepareStep 返回（messages 覆盖 + 最后一步禁用工具） */
 interface BudgetPrepareStepResult {
-  messages: ModelMessage[];
+  messages?: ModelMessage[];
+  /** 空数组表示本步禁用全部工具（逼出纯文本报告） */
+  activeTools?: never[];
+  /** 强制模型直接输出文本 */
+  toolChoice?: 'none';
 }
 
 /**
@@ -85,6 +128,7 @@ interface BudgetPrepareStepResult {
  * - 预算禁用时返回 undefined（调用方条件展开，不挂 prepareStep）
  * - 达到通知起点后每步请求尾部追加收尾通知（每步重复注入保证存在，
  *   因 prepareStep 修改不落对话历史，仅注入当步请求）
+ * - 到达最后一步时禁用工具并注入强制收尾指令，保证硬上限前产出报告
  * - 可选 priorSteps 供给跨轮已消耗步数（yield 恢复续跑后预算延续累计，
  *   纯等待轮不计入，由调用方账本保证）
  * @param maxSteps 解析后的工具步数上限
@@ -103,6 +147,20 @@ export function buildSubagentBudgetPrepareStep(
     const priorSteps = options?.priorSteps?.() ?? 0;
     const completedSteps =
       priorSteps + (Array.isArray(steps) ? steps.length : 0);
+    // info 最后一步：禁用工具并强制输出报告（优先于普通收尾提醒）
+    if (shouldForceSubagentFinalStep(completedSteps, budget)) {
+      return {
+        messages: [
+          ...messages,
+          {
+            role: 'user',
+            content: buildSubagentFinalStepInstruction(completedSteps, budget),
+          },
+        ],
+        activeTools: [],
+        toolChoice: 'none',
+      };
+    }
     if (!shouldInjectSubagentBudgetNotice(completedSteps, budget)) {
       return undefined;
     }

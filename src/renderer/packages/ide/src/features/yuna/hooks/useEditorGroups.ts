@@ -503,6 +503,16 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 		[grid, setGroups]
 	);
 
+	/** 重置为初始单空组（工作区切换/关闭时使用；同步清组 MRU 与新组序号，避免旧工作区状态残留） */
+	const resetGroups = useCallback(() => {
+		commitGroups([{ id: INITIAL_GROUP_ID, tabIds: [], activeTabId: null, mru: [] }]);
+		groupIdRef.current = INITIAL_GROUP_ID;
+		setActiveGroupId(INITIAL_GROUP_ID);
+		groupMruRef.current = [INITIAL_GROUP_ID];
+		setNextGroupSeq(2);
+		gridRef.current.replaceRoot(null);
+	}, [commitGroups]);
+
 	/** 恢复持久化组状态（布局恢复路径：整体替换组列表与活动组）。
 	 *  info 新组 id 序号下限同步为「恢复组 id 数字最大值+1」，防刷新恢复后拆分新建组 id 与既有叶冲突（叶重复导致 grid 错位） */
 	const restoreGroups = useCallback(
@@ -661,6 +671,7 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 		setActiveEditor,
 		reorderTabInGroup,
 		applyGridLayout,
+		resetGroups,
 		restoreGroups,
 		moveGroup,
 		copyGroup,

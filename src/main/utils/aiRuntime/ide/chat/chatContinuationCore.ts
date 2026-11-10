@@ -14,6 +14,24 @@ import type { ModelMessage } from 'ai';
 /** 续写轮数上限（单轮最多追加 3 次续写，防 Provider 异常时无限循环） */
 export const IDE_CHAT_CONTINUATION_MAX = 3;
 
+/** 续跑启动守卫输入 */
+export interface IdeTurnHistoryGuardInput {
+  /** 发起轮次时线程是否仍存在 */
+  threadExists: boolean;
+  /** 线程历史消息条数 */
+  historyLength: number;
+}
+
+/**
+ * 判断本轮是否具备可发送的历史消息。
+ * 线程被删除或历史为空时不得调用 provider（否则会以空 messages 触发无效请求）。
+ * @param input 守卫输入
+ * @returns 线程存在且历史非空时为 true
+ */
+export function canStartIdeTurnWithHistory(input: IdeTurnHistoryGuardInput): boolean {
+  return input.threadExists && input.historyLength > 0;
+}
+
 /** 续写继续指令（要求从截断处接着写、不重复已有内容；导出供 Service 层作目录 fallback） */
 export const CONTINUATION_INSTRUCTION =
   '你上一次的输出因长度限制被截断。请从中断处直接继续输出剩余内容，不要重复任何已输出内容，不要重新开始，也不要附加解释。';

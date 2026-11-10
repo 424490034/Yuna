@@ -13,7 +13,8 @@
  *   8. pnpm run agent-browser:download（当前平台 agent-browser，已存在时跳过）
  *   9. pnpm run skills:update（预热预装技能缓存，打包步骤只读该缓存）
  *   10. pnpm run tokenizer:tables（国产四族 tokenizer 词表下载 + SHA-256 校验，已就位时自动跳过）
- *   11. node scripts/bundle-ide-tool.mjs（OMP staging 依赖经捆绑 Bun 安装 + natives 缺失自修复 + 产物握手自检）
+ *   11. node scripts/prepare-filee.mjs（Filee 内置 CLI 下载解压到 resources/filee/，已就位自动跳过）
+ *   12. node scripts/bundle-ide-tool.mjs（OMP staging 依赖经捆绑 Bun 安装 + natives 缺失自修复 + 产物握手自检）
  *
  * 用法：
  *   pnpm run install:all               # 默认代理端口 10808
@@ -234,14 +235,15 @@ if (!run('pnpm', ['run', 'binaries:download'])) {
   process.exit(1);
 }
 
-/* Windows 运行时二进制（ffmpeg/ffprobe/ncmdump-go → assets/），产物齐全时跳过 */
+/* Windows 运行时二进制（ncmdump-go → assets/），产物齐全时跳过
+ * info ffmpeg/ffprobe 不再随包分发：运行时复用 Filee 转换内核引擎或系统 ffmpeg */
 if (process.platform === 'win32') {
-  const assetBinaries = ['video.exe', 'ffprobe.exe', 'ncmdump-go.exe'];
+  const assetBinaries = ['ncmdump-go.exe'];
   const assetsReady = assetBinaries.every((name) => existsSync(join(PROJECT_ROOT, 'assets', name)));
   if (assetsReady) {
-    console.log('\x1b[33m⏭️  assets 下 ffmpeg/ffprobe/ncmdump-go 已存在，跳过下载\x1b[0m');
+    console.log('\x1b[33m⏭️  assets 下 ncmdump-go 已存在，跳过下载\x1b[0m');
   } else if (!run('pnpm', ['run', 'install:exe'])) {
-    console.error('\x1b[31m❌ ffmpeg/ffprobe/ncmdump-go 下载失败\x1b[0m');
+    console.error('\x1b[31m❌ ncmdump-go 下载失败\x1b[0m');
     process.exit(1);
   }
 }
@@ -278,6 +280,12 @@ if (!run('pnpm', ['run', 'skills:update'])) {
 if (!run('pnpm', ['run', 'tokenizer:tables'])) {
   console.warn('\x1b[33m⚠️ tokenizer 词表下载失败（部分网络环境源站不可达属预期）\x1b[0m');
   console.warn('\x1b[33m   缺表时国产四族 token 计数将降级为近似计数；可联网后执行 pnpm run tokenizer:tables 补装。\x1b[0m');
+}
+
+/* Filee 内置 CLI（下载 Filee Portable + SHA256 校验 + 解压到 resources/filee/，已就位自动跳过）
+ * 供 package:win:all 打进安装包 extraResources；失败不中断安装（可后续单独执行 pnpm run prepare:filee 补装）。 */
+if (!run('node', ['scripts/prepare-filee.mjs'])) {
+  console.warn('\x1b[33m⚠️ Filee 内置 CLI 准备失败（网络源不可达属预期），可后续执行 pnpm run prepare:filee 补装\x1b[0m');
 }
 
 /* OMP Worker staging 依赖（捆绑 Bun 安装，natives 缺失自动修复并完成产物握手自检） */

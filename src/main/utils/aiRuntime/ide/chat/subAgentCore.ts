@@ -30,6 +30,8 @@ export interface SubAgentTask {
   status: SubAgentTaskStatus;
   /** 结果文本（终态回填） */
   result?: string;
+  /** 结构化输出（定义声明 output 且最终文本可解析时回填；纯文本输出为 undefined） */
+  structuredResult?: unknown;
   /** 创建时间 */
   createdAt: number;
   /** 最近活动时间（live 增量/终态回填时刷新） */
@@ -49,6 +51,8 @@ export interface SubAgentTask {
     inputTokens: number;
     outputTokens: number;
     totalTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
   };
   /** 运行期输入队列（send_input 注入的待续跑消息；进程内存态，快照剥离不持久化） */
   queuedInputs?: string[];
@@ -142,6 +146,14 @@ export type SubAgentRegistry = {
   ): Promise<{ text: string; aborted?: boolean; error?: string }>;
   /** 等待下一批输入（无则阻塞；任务非活跃/signal 中止时返回空数组） */
   waitForInput(taskId: string, signal: AbortSignal): Promise<string[]>;
+  /**
+   * 等待任务进入可唤醒状态（终态或 waiting_input）。
+   * 已处于可唤醒状态时立即返回；signal 中止/任务不存在时返回 undefined。
+   */
+  waitForSettlement(
+    taskId: string,
+    signal?: AbortSignal,
+  ): Promise<SubAgentTaskStatus | undefined>;
   /** 移除某线程全部任务条目（线程删除联动；持久化随快照重写自然清理） */
   removeThread(threadId: string): void;
   /** 导出全部任务（持久化用；剥离 runtime 执行上下文） */
@@ -160,6 +172,15 @@ export function createSubAgentRegistry(): SubAgentRegistry {
   const roundWaiters = new Map<string, Array<(result: RoundResult) => void>>();
   // info workpool：等待下一批输入的唤醒者（keepAlive 空闲 worker）
   const inputWaiters = new Map<string, Array<(texts: string[]) => void>>();
+  // info wait_agent：任务结算/等待输入的悬挂唤醒者（事件驱动，替代 1s 轮询）
+  const settlementWaiters = new Map<
+    string,
+    Array<{
+      resolve: (status: SubAgentTaskStatus | undefined) => void;
+      signal?: AbortSignal;
+      onAbort?: () => void;
+    }>
+  >();
 
   /** 唤醒等待输入者（投递已入队的输入；无等待者时无操作） */
   const wakeInputWaiters = (taskId: string): void => {
@@ -200,6 +221,24 @@ export function createSubAgentRegistry(): SubAgentRegistry {
     roundWaiters.delete(taskId);
     for (const resolve of waiters.splice(0)) {
       resolve({ text: '', aborted: true });
+    }
+  };
+
+  /** 释放某任务的全部结算等待者（终态/等待输入/移除时统一唤醒） */
+  const resolveSettlementWaiters = (
+    taskId: string,
+    status: SubAgentTaskStatus | undefined,
+  ): void => {
+    const waiters = settlementWaiters.get(taskId);
+    if (!waiters) {
+      return;
+    }
+    settlementWaiters.delete(taskId);
+    for (const waiter of waiters) {
+      if (waiter.signal && waiter.onAbort) {
+        waiter.signal.removeEventListener('abort', waiter.onAbort);
+      }
+      waiter.resolve(status);
     }
   };
 
@@ -248,6 +287,7 @@ export function createSubAgentRegistry(): SubAgentRegistry {
       // info 终态：解除 keepAlive worker 的输入/轮结果等待（池不再挂起）
       releaseInputWaiters(taskId);
       releaseRoundWaiters(taskId);
+      resolveSettlementWaiters(taskId, status);
       return true;
     },
     appendLive(taskId, patch) {
@@ -295,6 +335,7 @@ export function createSubAgentRegistry(): SubAgentRegistry {
           task.updatedAt = task.finishedAt;
           releaseInputWaiters(task.id);
           releaseRoundWaiters(task.id);
+          resolveSettlementWaiters(task.id, 'stopped');
           stopped.push(task);
         }
       }
@@ -309,6 +350,7 @@ export function createSubAgentRegistry(): SubAgentRegistry {
       if (waiting && task.status === 'running') {
         task.status = 'waiting_input';
         task.updatedAt = Date.now();
+        resolveSettlementWaiters(task.id, 'waiting_input');
       } else if (!waiting && task.status === 'waiting_input') {
         task.status = 'running';
         task.updatedAt = Date.now();
@@ -318,6 +360,7 @@ export function createSubAgentRegistry(): SubAgentRegistry {
       for (const task of byThread.get(threadId) ?? []) {
         releaseInputWaiters(task.id);
         releaseRoundWaiters(task.id);
+        resolveSettlementWaiters(task.id, undefined);
         roundResults.delete(task.id);
       }
       byThread.delete(threadId);
@@ -466,6 +509,63 @@ export function createSubAgentRegistry(): SubAgentRegistry {
         }
       });
     },
+    async waitForSettlement(
+      taskId: string,
+      signal?: AbortSignal,
+    ): Promise<SubAgentTaskStatus | undefined> {
+      const task = registry.get(taskId);
+      if (!task) {
+        return undefined;
+      }
+      if (task.status !== 'running') {
+        return task.status;
+      }
+      if (signal?.aborted) {
+        return undefined;
+      }
+      return await new Promise<SubAgentTaskStatus | undefined>((resolve) => {
+        const waiter = {
+          resolve,
+          signal,
+          onAbort: undefined as (() => void) | undefined,
+        };
+        if (signal) {
+          waiter.onAbort = () => {
+            const waiters = settlementWaiters.get(taskId);
+            if (!waiters) {
+              return;
+            }
+            const index = waiters.indexOf(waiter);
+            if (index !== -1) {
+              waiters.splice(index, 1);
+            }
+            if (waiters.length === 0) {
+              settlementWaiters.delete(taskId);
+            }
+            resolve(undefined);
+          };
+          signal.addEventListener('abort', waiter.onAbort, { once: true });
+        }
+        const waiters = settlementWaiters.get(taskId) ?? [];
+        waiters.push(waiter);
+        settlementWaiters.set(taskId, waiters);
+        // info 竞态兜底：注册后复查状态（注册前已完成/进入等待输入不丢）
+        const current = registry.get(taskId);
+        if (!current || current.status !== 'running') {
+          const index = waiters.indexOf(waiter);
+          if (index !== -1) {
+            waiters.splice(index, 1);
+          }
+          if (waiters.length === 0) {
+            settlementWaiters.delete(taskId);
+          }
+          if (signal && waiter.onAbort) {
+            signal.removeEventListener('abort', waiter.onAbort);
+          }
+          resolve(current?.status);
+        }
+      });
+    },
     snapshot() {
       const out: Record<string, SubAgentTask[]> = {};
       for (const [threadId, list] of byThread) {
@@ -561,6 +661,8 @@ export type SubAgentTaskView = {
   /** 只读会话标记（只读聚焦会话任务为 true） */
   readOnly?: boolean;
   result?: string;
+  /** 结构化输出（定义声明 output 且解析成功时存在） */
+  structuredResult?: unknown;
   createdAt: number;
   updatedAt?: number;
   finishedAt?: number;
@@ -569,6 +671,8 @@ export type SubAgentTaskView = {
     inputTokens: number;
     outputTokens: number;
     totalTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
   };
   /** 结果摘要（终态时前 200 字符；TaskList 行渲染用） */
   resultSummary?: string;
@@ -583,6 +687,9 @@ export function toSubAgentTaskView(task: SubAgentTask): SubAgentTaskView {
     ...(task.subagentType ? { subagentType: task.subagentType } : {}),
     ...(task.readOnly === true ? { readOnly: true } : {}),
     ...(task.result !== undefined ? { result: task.result } : {}),
+    ...(task.structuredResult !== undefined
+      ? { structuredResult: task.structuredResult }
+      : {}),
     createdAt: task.createdAt,
     ...(task.updatedAt !== undefined ? { updatedAt: task.updatedAt } : {}),
     ...(task.finishedAt !== undefined ? { finishedAt: task.finishedAt } : {}),

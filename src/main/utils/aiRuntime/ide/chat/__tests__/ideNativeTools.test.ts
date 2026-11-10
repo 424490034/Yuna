@@ -20,7 +20,6 @@ import { IdeHistoryUrlHandler } from '../ideHistoryUrlCore';
 import {
   buildIdeNativeToolEntries,
   clearIdeNativeDescribeCache,
-  isIdeNativeToolMode,
   resolveOmpTierModelName,
   unwrapHashlineDisplayPath,
 } from '../ideNativeTools';
@@ -60,7 +59,7 @@ describe('ideNativeTools', () => {
   it('构建五件套工具（IDE 原名）且描述含工作区提示', async () => {
     const { options } = buildOptions();
     const entries = await buildIdeNativeToolEntries(options);
-    expect(Object.keys(entries).sort()).toEqual(['ast_grep', 'bash', 'debug', 'edit', 'glob', 'grep', 'read', 'think', 'write']);
+    expect(Object.keys(entries).sort()).toEqual(['ast_edit', 'ast_grep', 'bash', 'debug', 'edit', 'glob', 'grep', 'read', 'think', 'write']);
     expect(String(entries.read.description)).toContain('Workspace root:');
   });
 
@@ -73,10 +72,6 @@ describe('ideNativeTools', () => {
     expect(entries.ast_grep.loadMode).toBeUndefined();
     expect(entries.read.loadMode).toBeUndefined();
     expect(entries.bash.loadMode).toBeUndefined();
-  });
-
-  it('isIdeNativeToolMode 依据模式开关返回布尔值', () => {
-    expect(typeof isIdeNativeToolMode()).toBe('boolean');
   });
 
   it('unwrapHashlineDisplayPath：剥 read 展示前缀还原内层 URL（防绕过分流）', () => {
@@ -147,7 +142,7 @@ describe('ideNativeTools', () => {
     const entries = await buildIdeNativeToolEntries(options);
     try {
       const output = await entries.write.execute({ path: target, content: 'new' });
-      expect(String(output)).toContain('was never read');
+      expect(String(output)).toContain('read_required');
       expect(mock.calls).toHaveLength(0);
     } finally {
       await fs.rm(target, { force: true });
@@ -213,6 +208,47 @@ describe('ideNativeTools', () => {
     expect(mock.calls[0].params).toEqual({ input: '[f.txt#A1B2]\nPUT 1.=1:\n+新内容' });
   });
 
+  it('edit 成功回执附真实 unified diff 围栏（渲染层展示修改卡数据源）', async () => {
+    const realDiff = 'diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -1 +1 @@\n-old\n+new';
+    const mock = createMockClient({
+      content: [{ type: 'text', text: 'Updated f.txt (1 line, 3 chars)' }],
+      details: { diff: realDiff },
+    });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = String(
+      await entries.edit.execute({ input: '[f.txt#A1B2]\nPUT 1.=1:\n+new' }),
+    );
+    expect(output).toContain('Updated f.txt');
+    expect(output).toContain('```yuna-edit-diff');
+    expect(output).toContain(realDiff);
+  });
+
+  it('edit 回执无 details.diff 时原样返回（不附空围栏）', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'Updated f.txt' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = String(
+      await entries.edit.execute({ input: '[f.txt#A1B2]\nPUT 1.=1:\n+new' }),
+    );
+    expect(output).toBe('Updated f.txt');
+  });
+
+  it('edit 失败回执不附 diff 围栏', async () => {
+    const mock = createMockClient({
+      isError: true,
+      content: [{ type: 'text', text: 'error: stale tag' }],
+      details: { diff: 'diff --git a/f.txt b/f.txt\n+x' },
+    });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = String(
+      await entries.edit.execute({ input: '[f.txt#STALE]\nPUT 1.=1:\n+new' }),
+    );
+    expect(output).toContain('error: stale tag');
+    expect(output).not.toContain('yuna-edit-diff');
+  });
+
   it('构建时经 describe 刷新 edit 分档描述（IDE 原生机制）', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] }) as unknown as IdeToolWorkerClient & {
       describe: jest.Mock;
@@ -233,7 +269,7 @@ describe('ideNativeTools', () => {
     const mock = createMockClient({ content: [{ type: 'text', text: 'edited' }] });
     const { options } = buildOptions({ client: mock });
     const entries = await buildIdeNativeToolEntries(options);
-    expect(Object.keys(entries).sort()).toEqual(['ast_grep', 'bash', 'debug', 'edit', 'glob', 'grep', 'read', 'think', 'write']);
+    expect(Object.keys(entries).sort()).toEqual(['ast_edit', 'ast_grep', 'bash', 'debug', 'edit', 'glob', 'grep', 'read', 'think', 'write']);
     expect(String(entries.edit.description)).toContain('Workspace root:');
   });
 
@@ -320,6 +356,59 @@ describe('ideNativeTools', () => {
     expect(mock.calls[0].tool).toBe('bash');
     expect(mock.calls[0].params).toEqual({ command: 'echo hi' });
     expect(mock.calls[0].cwd).toBe(options.workspaceRoot);
+  });
+
+  it('bash 能力开关：pty/后台/服务关闭时显式拒绝且不进入 worker', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'out' }] });
+    const { options } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      ptyEnabled: false,
+      backgroundEnabled: false,
+      // info serviceEnabled 缺省视为关闭（与设置默认 false 一致）
+    });
+    const entries = await buildIdeNativeToolEntries(options);
+    // PTY 关闭
+    const ptyOut = await entries.bash.execute({ command: 'ls', pty: true });
+    expect(String(ptyOut)).toContain('agent.ptyChannelEnabled');
+    // 后台命令关闭
+    const asyncOut = await entries.bash.execute({ command: 'ls', async: true });
+    expect(String(asyncOut)).toContain('agent.backgroundCommandEnabled');
+    // 持久服务关闭
+    const serviceOut = await entries.bash.execute({ command: 'serve', name: 'api' });
+    expect(String(serviceOut)).toContain('agent.serviceChannelEnabled');
+    expect(mock.calls).toHaveLength(0);
+  });
+
+  it('bash 服务开关开启时 service 参数透传', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'out' }] });
+    const { options } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      serviceEnabled: true,
+    });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.bash.execute({ command: 'serve', name: 'api' });
+    expect(output).toBe('out');
+    expect(mock.calls[0].params).toEqual({ command: 'serve', name: 'api' });
+  });
+
+  it('bash CRITICAL 危险命令：规则放行也降级审批，拒绝时不进入 worker', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: 'out' }] });
+    const resolveGate = jest.fn(() => ({ action: 'pass' as const }));
+    const waitApproval = jest.fn(async () => false);
+    const { options } = buildOptions({
+      client: mock,
+      interaction: { threadId: 'thread-1' },
+      resolveGate,
+      waitApproval,
+    });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.bash.execute({ command: 'rm -rf /' });
+    // info 规则 pass 被降级为 ask，进入审批等待
+    expect(waitApproval).toHaveBeenCalledTimes(1);
+    expect(String(output)).toContain('危险命令');
+    expect(mock.calls).toHaveLength(0);
   });
 
   /** debug 执行类 action：两级判定（规则 ask → 等待审批；拒绝不进 worker），载荷含调试摘要 */
@@ -607,13 +696,14 @@ describe('ideNativeTools bash forge 缓存失效接线', () => {
 });
 
 describe('ideNativeTools read 图片 ?q= 分流接线', () => {
-  it('read 普通图片路径剥 ?q= 后进 worker，结果附视觉问法指引', async () => {
+  it('read 普通图片路径剥 ?q= 后进 worker，本地图片不再附文本指引', async () => {
     const mock = createMockClient({ content: [{ type: 'text', text: '[image resource]' }] });
     const { options } = buildOptions({ client: mock });
     const entries = await buildIdeNativeToolEntries(options);
     const output = await entries.read.execute({ path: 'shot.png?q=图里有几个按钮' });
     expect(mock.calls[0].params).toEqual({ path: 'shot.png' });
-    expect(String(output)).toContain('shot.png?q=<question>');
+    // info 本地图片目标优先内联；测试文件不存在时回落 worker，输出不再追加 ?q= 文本指引
+    expect(String(output)).toBe('[image resource]');
   });
 
   it('read 非图片路径剥 ?q= 但不附指引', async () => {
@@ -942,5 +1032,43 @@ describe('ideNativeTools read JSON 查询', () => {
     const output = await entries.read.execute({ path: 'notes.txt?q=whatever' });
     expect(output).toBe('原文');
     expect(mock.calls[0]?.params).toEqual({ path: 'notes.txt' });
+  });
+});
+
+describe('ideNativeTools 原生检索截断提示接线', () => {
+  it('grep 总量上限（N+）追加 INCOMPLETE 提示', async () => {
+    const mock = createMockClient({
+      content: [
+        {
+          type: 'text',
+          text: 'Showing files 1-20 of 482+. Use skip=20 for the next page, or narrow paths/pattern.',
+        },
+      ],
+    });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.grep.execute({ pattern: 'import', path: 'src' });
+    expect(String(output)).toContain('match limit reached');
+    expect(String(output)).toContain('results are INCOMPLETE');
+  });
+
+  it('glob 结果数上限追加结果数提示', async () => {
+    const mock = createMockClient({
+      content: [{ type: 'text', text: '# src/\na.ts' }],
+      details: { fileCount: 200, resultLimitReached: 200, truncated: true },
+    });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.glob.execute({ pattern: '**/*.ts' });
+    expect(String(output)).toContain('result limit reached');
+    expect(String(output)).toContain('only the first 200 paths');
+  });
+
+  it('无截断标记时不追加提示', async () => {
+    const mock = createMockClient({ content: [{ type: 'text', text: '# src/\na.ts' }] });
+    const { options } = buildOptions({ client: mock });
+    const entries = await buildIdeNativeToolEntries(options);
+    const output = await entries.grep.execute({ pattern: 'import', path: 'src' });
+    expect(String(output)).not.toContain('match limit reached');
   });
 });

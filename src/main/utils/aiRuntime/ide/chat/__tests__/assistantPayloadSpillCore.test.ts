@@ -31,7 +31,7 @@ describe('assistantPayloadSpillCore 载荷内工具结果截断', () => {
 
   it('超阈值工具结果被截断', () => {
     const raw = JSON.stringify({
-      parts: [{ type: 'tool', name: 'read_file', result: 'x'.repeat(60_000) }],
+      parts: [{ type: 'tool', name: 'grep', result: 'x'.repeat(30_000) }],
     });
     const result = truncateAssistantPayloadToolResults(raw);
     expect(result.truncated).toBe(1);
@@ -40,7 +40,7 @@ describe('assistantPayloadSpillCore 载荷内工具结果截断', () => {
 
   it('截断后保留结果头部', () => {
     const raw = JSON.stringify({
-      parts: [{ type: 'tool', name: 'read_file', result: `HEAD${'y'.repeat(60_000)}` }],
+      parts: [{ type: 'tool', name: 'grep', result: `HEAD${'y'.repeat(30_000)}` }],
     });
     const result = truncateAssistantPayloadToolResults(raw);
     expect(result.payload).toContain('HEAD');
@@ -49,9 +49,9 @@ describe('assistantPayloadSpillCore 载荷内工具结果截断', () => {
   it('多个超阈值工具结果全部截断并计数', () => {
     const raw = JSON.stringify({
       parts: [
-        { type: 'tool', name: 'read_file', result: 'a'.repeat(60_000) },
+        { type: 'tool', name: 'grep', result: 'a'.repeat(30_000) },
         { type: 'text', text: 'plain' },
-        { type: 'tool', name: 'grep', result: 'b'.repeat(30_000) },
+        { type: 'tool', name: 'run_command', result: 'b'.repeat(40_000) },
       ],
     });
     const result = truncateAssistantPayloadToolResults(raw);

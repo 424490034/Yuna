@@ -19,6 +19,7 @@ import {
 } from '../../utils/appearanceSettings';
 import { useI18n } from '../../i18n';
 import { VoidSelect } from '../common/VoidSelect';
+import { useSettingsOverlayEscape } from './settingsOverlayStack';
 import {
 	readBootAnimPreference,
 	writeBootAnimPreference,
@@ -396,6 +397,9 @@ function ThemePresetPicker({
 	const popoverRef = useRef<HTMLDivElement | null>(null);
 	const [pos, setPos] = useState<{ left: number; top: number; width: number } | null>(null);
 
+	// info Esc 经设置页弹层栈统一关闭（只关最上层）
+	useSettingsOverlayEscape(open, () => setOpen(false));
+
 	/** 当前选中预设（custom 兜底显示第一个，浮框内无高亮项） */
 	const selected = useMemo(
 		() => themePresets.find((p) => p.id === selectedId) ?? null,
@@ -438,19 +442,11 @@ function ThemePresetPicker({
 			}
 			setOpen(false);
 		};
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') {
-				e.stopPropagation();
-				setOpen(false);
-			}
-		};
 		document.addEventListener('mousedown', onDocMouseDown);
-		document.addEventListener('keydown', onKey);
 		window.addEventListener('resize', updatePos);
 		window.addEventListener('scroll', updatePos, true);
 		return () => {
 			document.removeEventListener('mousedown', onDocMouseDown);
-			document.removeEventListener('keydown', onKey);
 			window.removeEventListener('resize', updatePos);
 			window.removeEventListener('scroll', updatePos, true);
 		};

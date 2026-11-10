@@ -17,6 +17,10 @@ export const GREP_RG_NO_MATCHES =
 /** 无命中且存在大文件部分覆盖的固定前缀（明示检索窗口，防误判"无命中=不存在"） */
 export const GREP_RG_NO_MATCHES_PARTIAL_PREFIX = 'No matches in searched content';
 
+/** skip 越界固定提示（越界翻页 ≠ 无命中；附总数与 skip 供模型修正翻页） */
+export const GREP_RG_SKIP_OVERFLOW = (totalFiles: number, skip: number): string =>
+  `skip=${skip} is beyond the last page (only ${totalFiles} matching file(s) in total). No more results — retry with a smaller skip or a fresh search.`;
+
 /** 渲染选项 */
 export interface GrepRenderOptions {
   /** 是否多文件 scope（决定是否渲染路径树分组头） */
@@ -27,6 +31,8 @@ export interface GrepRenderOptions {
    * 无命中 headline 从"不存在"降格为"检索过的内容中没有"，防止模型误判。
    */
   partialCoverageNote?: string;
+  /** 是否省略正文末尾的分页提示（由调用方统一放入尾注，避免被截断切断） */
+  omitPagination?: boolean;
 }
 
 /** 路径树节点（目录子表 + 叶子分组） */
@@ -111,12 +117,17 @@ function renderTree(node: RenderNode, depth: number, out: string[], state: { emi
  */
 export function renderGrepSelection(selection: GrepSelection, opts: GrepRenderOptions): string {
   if (selection.files.length === 0) {
+    // info 越界翻页：skip 越过全部命中文件，明确提示无更多结果而非误报无命中
+    if (selection.skipOverflow) {
+      return GREP_RG_SKIP_OVERFLOW(selection.totalFiles, selection.nextSkip);
+    }
     // info 大文件部分覆盖：无命中 headline 声明检索窗口（说明"没搜全"而非"不存在"）
     if (opts.partialCoverageNote) {
       return `${GREP_RG_NO_MATCHES_PARTIAL_PREFIX} (large files limited to first 4MB: ${opts.partialCoverageNote}). Check spelling or broaden the pattern / path-glob / type filters.`;
     }
     return GREP_RG_NO_MATCHES;
   }
+
   const out: string[] = [];
   if (opts.isMultiScope) {
     renderTree(buildRenderTree(selection.files), 0, out, { emitted: false });
@@ -125,7 +136,7 @@ export function renderGrepSelection(selection: GrepSelection, opts: GrepRenderOp
       renderGroupMatches(group, out);
     }
   }
-  if (selection.truncated) {
+  if (selection.nextSkip < selection.totalFiles && opts.omitPagination !== true) {
     out.push(
       '',
       `Showing files 1-${selection.files.length} of ${selection.totalFiles}. Use skip=${selection.nextSkip} for the next page, or narrow paths/pattern.`,

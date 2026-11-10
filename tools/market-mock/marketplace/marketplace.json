@@ -1,0 +1,17 @@
+{
+  "name": "local-fixtures",
+  "metadata": {
+    "description": "本地市场验证夹具",
+    "version": "1.0.0",
+    "pluginRoot": "plugins"
+  },
+  "plugins": [
+    {
+      "name": "local-hello",
+      "description": "本地市场安装验证插件",
+      "version": "1.0.0",
+      "source": "local-hello",
+      "tags": ["local", "fixture"]
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 // info toolOutputMetaCore 单测：统一截断元数据的方向/字符行数统计与提示格式
 import {
+  buildMiddleTruncateMeta,
   buildTruncateMeta,
   countLines,
   formatTruncateNotice,
@@ -63,6 +64,21 @@ describe('formatTruncateNotice', () => {
     );
     expect(notice).toContain('middle omitted');
     expect(notice).toContain('kept head+tail 3/5 chars');
+  });
+
+  it('头尾分离的 middle 提示包含两端行号区间', () => {
+    // 构造 5 行原文，头 2 行、尾 2 行，中段 1 行省略
+    const original = 'l1\nl2\nl3\nl4\nl5';
+    const meta = buildMiddleTruncateMeta({ original, head: 'l1\nl2', tail: 'l4\nl5' });
+    expect(meta.headChars).toBe(5);
+    expect(meta.headLines).toBe(2);
+    expect(meta.tailChars).toBe(5);
+    expect(meta.tailLines).toBe(2);
+    expect(meta.omittedChars).toBe(original.length - 10);
+    // 提示给出头段 1-2 与尾段 4-5 的准确区间
+    const notice = formatTruncateNotice(meta);
+    expect(notice).toContain('kept lines 1-2 and 4-5 of 5');
+    expect(notice).toContain('full output saved to the path listed above');
   });
 });
 

@@ -9,6 +9,14 @@ export interface LocalModelDownloadProgress {
   loaded?: number
   total?: number
   file?: string
+  /** 实时速率（字节/秒） */
+  bytesPerSecond?: number
+  /** 预计剩余秒数 */
+  etaSeconds?: number
+  /** 当前镜像 URL */
+  mirror?: string
+  /** 当前镜像内的重试次数 */
+  attempt?: number
 }
 
 // 广播到所有 BrowserWindow 的 IPC 事件负载
@@ -19,6 +27,14 @@ export interface LocalModelDownloadIpcPayload {
   loaded?: number
   total?: number
   file?: string
+  /** 实时速率（字节/秒） */
+  bytesPerSecond?: number
+  /** 预计剩余秒数 */
+  etaSeconds?: number
+  /** 当前镜像 URL */
+  mirror?: string
+  /** 当前镜像内的重试次数 */
+  attempt?: number
 }
 
 // 本地模型下载/可用性状态
@@ -50,6 +66,12 @@ export abstract class LocalModelDownloadService {
   // 当前下载进度百分比（0-100），用于前端轮询
   private currentProgress = 0
 
+  // 最近一次进度负载（含速度/剩余时间等），供状态快照返回
+  private lastProgressPayload: LocalModelDownloadProgress | null = null
+
+  // 最近一次下载失败原因（非空时状态查询返回 error，便于用户重试/重置）
+  private lastError: string | null = null
+
   // 标记进度广播和错误日志；选择对应的渲染端下载卡片
   protected abstract readonly kind: LocalModelKind
 
@@ -67,6 +89,11 @@ export abstract class LocalModelDownloadService {
     return Promise.resolve()
   }
 
+  // 清除失败态（切换模型/档位时调用，避免错误态串到其他模型）
+  protected clearError(): void {
+    this.lastError = null
+  }
+
   // 安全的失败清理包装
   private async safeCleanupAfterError(): Promise<void> {
     try {
@@ -82,13 +109,38 @@ export abstract class LocalModelDownloadService {
     if (this.downloading) return 'downloading'
     const ready = this.isReady()
     // 诊断日志：每次状态查询
-    aiLogger.info(`[LocalModelDownloadService:DIAG] ${this.kind} getStatus: downloading=${this.downloading}, isReady=${ready}`)
+    aiLogger.info(`[LocalModelDownloadService:DIAG] ${this.kind} getStatus: downloading=${this.downloading}, isReady=${ready}, error=${this.lastError ?? ''}`)
+    // info 失败后保留 error 态，避免轮询把错误覆盖成「未下载」导致用户无法感知
+    if (!ready && this.lastError) return 'error'
     return ready ? 'ready' : 'not_downloaded'
+  }
+
+  /**
+   * 模型权重是否已在磁盘（不含运行时依赖）。
+   * 用于升级/重装后权重仍在、仅运行时缺失时自动修复，避免要求用户整包重下。
+   */
+  hasWeights(): boolean {
+    return this.isReady()
+  }
+
+  /** 运行时依赖（如 onnxruntime 二进制）是否就绪；无外部依赖时恒为 true */
+  runtimeReady(): boolean {
+    return true
+  }
+
+  /** 最近一次下载失败原因（无失败返回 null） */
+  getLastError(): string | null {
+    return this.lastError
   }
 
   /** 获取当前下载进度百分比（0-100） */
   getProgress(): number {
     return this.currentProgress
+  }
+
+  /** 获取最近一次进度负载（含速度/剩余时间/镜像/重试次数） */
+  getProgressInfo(): LocalModelDownloadProgress | null {
+    return this.lastProgressPayload
   }
 
   async download(): Promise<void> {
@@ -99,11 +151,16 @@ export abstract class LocalModelDownloadService {
     if (this.inFlight) return this.inFlight
     this.downloading = true
     this.currentProgress = 0
+    this.lastProgressPayload = null
+    // info 新一次下载清除上次错误态
+    this.lastError = null
     this.abortController = new AbortController()
     const { signal } = this.abortController
     this.inFlight = (async () => {
       try {
         await this.performDownload(signal)
+        // info 成功即清除历史错误态
+        this.lastError = null
         // 诊断日志：下载完成后检查文件状态
         aiLogger.info(`[LocalModelDownloadService:DIAG] ${this.kind} performDownload succeeded, isReady=${this.isReady()}`)
         // 下载成功后广播 ready 状态（此时 downloading 仍为 true，但 IPC 事件携带权威状态）
@@ -114,6 +171,8 @@ export abstract class LocalModelDownloadService {
           throw error
         }
         aiLogger.error(`local ${this.kind} model download failed`, error)
+        // info 记录失败原因，供状态查询返回 error（不再静默回退未下载）
+        this.lastError = error instanceof Error ? error.message : String(error)
         await this.safeCleanupAfterError()
         this.onProgress({ status: 'error', percent: 0 })
         throw error
@@ -150,6 +209,9 @@ export abstract class LocalModelDownloadService {
     // info 复位内部状态与进度，广播未下载态供前端刷新
     this.downloading = false
     this.currentProgress = 0
+    this.lastProgressPayload = null
+    // info 重置即清除错误态
+    this.lastError = null
     this.abortController = null
     this.inFlight = null
     this.onProgress({ status: 'not_downloaded', percent: 0 })
@@ -159,6 +221,7 @@ export abstract class LocalModelDownloadService {
   // 进度回调，存储当前进度并广播到所有窗口
   protected onProgress(payload: LocalModelDownloadProgress): void {
     this.currentProgress = payload.percent
+    this.lastProgressPayload = payload
     // 通过 IPC 广播实时进度到所有窗口
     const ipcPayload: LocalModelDownloadIpcPayload = {
       model: this.kind,
@@ -167,6 +230,10 @@ export abstract class LocalModelDownloadService {
       loaded: payload.loaded,
       total: payload.total,
       file: payload.file,
+      bytesPerSecond: payload.bytesPerSecond,
+      etaSeconds: payload.etaSeconds,
+      mirror: payload.mirror,
+      attempt: payload.attempt,
     }
     for (const win of BrowserWindow.getAllWindows()) {
       win.webContents.send(IpcMainKey.LocalModelDownloadProgress, ipcPayload)

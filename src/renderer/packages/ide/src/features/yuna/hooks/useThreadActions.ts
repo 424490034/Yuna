@@ -323,9 +323,10 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 			}
 			snapshotInflightStoreIntoDraft({
 				leavingThreadId: currentIdRef.current,
-				selectedThreadId: id,
 				ipcInflightThreadIds: ipcInFlightChatThreadIdRef.current,
 				draftsRef: offThreadStreamDraftsRef,
+				startedAt: streamStartedAtRef.current,
+				firstTokenAt: firstTokenAtRef.current,
 			});
 			const alreadyCurrentThread = currentIdRef.current === id;
 			if (!alreadyCurrentThread) {

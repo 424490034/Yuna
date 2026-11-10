@@ -19,6 +19,7 @@ import {
 import { ChatMarkdown } from './ChatMarkdown';
 import { AsyncJobAsideCard } from './AsyncJobAsideCard';
 import { CompactionNoticeCard } from './CompactionNoticeCard';
+import { AdvisorNoteCard } from './AdvisorNoteCard';
 import { CompactionDividerCard } from './CompactionDividerCard';
 import { ChangeReviewBar } from './ChangeReviewBar';
 import { ChangeSummaryBar } from './ChangeSummaryBar';
@@ -104,6 +105,7 @@ import { debugLog } from '../../utils/debugLog';
 import { isDevEnv } from './devEnv';
 import { IconArrowDown, IconChevron, IconDoc, IconRefresh } from '../common/icons';
 import { AssistantSpeakButton } from './AssistantSpeakButton';
+import { ReviewChangesButton } from './ReviewChangesButton';
 import { useSpeechPlayback } from '../../hooks/useSpeechPlayback';
 import { consumeVoiceTurnPending, onVoicePlaybackStopRequested } from '../../utils/voiceTurnSignal';
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
@@ -184,7 +186,7 @@ export type AgentChatPanelProps = {
 	/** 面板内 Composer 浮层能力；不传时沿用 IDE 既有全局浮层（AppShellOverlays） */
 	composerOverlays?: ComposerOverlaysCapability;
 	sharedComposerProps: SharedComposerProps;
-	onStartInlineResend: (userMessageIndex: number, content: string, parts?: UserMessagePart[]) => void;
+	onStartInlineResend: (userMessageIndex: number, content: string, parts?: UserMessagePart[], messageId?: string) => void;
 	/** 重试失败轮：定位失败 assistant 消息前最近的用户消息并原样重发 */
 	onRetryFailedAssistant?: (assistantMessageIndex: number) => void;
 	onOpenWorkspaceFile: (rel: string, lineRange?: ComposerLineRange) => void;
@@ -779,6 +781,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	});
 
 	const isEditorRail = layout === 'editor-rail';
+	// info 审阅改动会话级显隐：默认隐藏；切换会话重置为隐藏（新会话不展示）
+	const [reviewChangesVisible, setReviewChangesVisible] = useState(false);
 	// 展开的折叠条轮 id 集合（受控展开；↗ 入口与 ⌄ 切换复用同一状态）
 	const [expandedTurnIds, setExpandedTurnIds] = useState<Set<string>>(new Set());
 	// 待审补丁折叠条展开态（默认展开，便于逐项审阅/应用）
@@ -897,6 +901,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	const conversationRenderKey = buildConversationRenderKey(messagesThreadId, composerMode);
 	// info 消息朗读播放态：切换会话或卸载面板时自动停止，避免串音
 	const speechPlayback = useSpeechPlayback(messagesThreadId);
+	// info 切换会话/线程时重置审阅改动显隐（新会话默认不展示，符合会话级开关语义）
+	useEffect(() => {
+		setReviewChangesVisible(false);
+	}, [messagesThreadId]);
+	/** 切换当前会话的审阅改动显隐（再次点击即关闭） */
+	const handleToggleReviewChanges = useCallback(() => {
+		setReviewChangesVisible((prev) => !prev);
+	}, []);
 	/** 上一轮等待态：用于识别「语音发起轮」的回复完成时刻 */
 	const prevAwaitingReplyRef = useRef(awaitingReply);
 	// info 语音发起的轮次结束：消费标记并自动朗读最新助手回复（单次只读一遍）
@@ -1884,9 +1896,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				pendingEmptyAssistant &&
 				agentOrPlanStreaming &&
 				(liveAssistantBlocks.blocks.length > 0 || liveThoughtMeta != null);
-			// info aside 投递消息不算可编辑的用户消息（不提供内联重发入口）
+			// info aside 投递消息不算可编辑的用户消息；无落库 id 的乐观消息暂不提供编辑（避免锚点漂移）
 			const userMessageIndex =
-				i < persistedMessageCount && m.role === 'user' && !isAsideChatMessage(m) ? i : -1;
+				i < persistedMessageCount && m.role === 'user' && !isAsideChatMessage(m) && !!m.id ? i : -1;
 			const isEditingThisUser = userMessageIndex >= 0 && resendFromUserIndex === userMessageIndex;
 
 			if (m.role === 'user' && isEditingThisUser) {
@@ -1946,6 +1958,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						</div>
 					);
 				}
+				// info aside 消息（审查建议）：渲染审查卡片，不提供 inline-resend 编辑入口
+				if (m.meta?.advisor) {
+					return (
+						<div className="ref-msg-slot ref-msg-slot--user">
+							<AdvisorNoteCard meta={m.meta.advisor} />
+						</div>
+					);
+				}
 				const userSegs = cachedUserMessageToSegments(m.content, m.parts);
 
 				return (
@@ -1959,7 +1979,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								if (awaitingReply) {
 									return;
 								}
-								onStartInlineResend(userMessageIndex, m.content, m.parts);
+								onStartInlineResend(userMessageIndex, m.content, m.parts, m.id);
 							}}
 						>
 							<UserMessageRich segments={userSegs} onFileClick={onOpenWorkspaceFile} />
@@ -2054,18 +2074,29 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								allowAgentFileActions={
 									composerMode === 'agent' && !awaitingReply && i === lastAssistantMessageIndex
 								}
+								hideFileEditCards={!reviewChangesVisible}
 								skipPlanTodo
 								renderMode={chatRenderMode}
 								typewriter={isLast && awaitingReply}
 								turnFocusFillPx={assistantTurnFocusFillPx}
 						/>
 						)}
-						{canSpeak ? (
-							<AssistantSpeakButton
-								state={speechPlayback.stateFor(speakKey)}
-								failed={speechPlayback.failedKey === speakKey}
-								onToggle={() => void speechPlayback.toggle(speakKey, m.content)}
-							/>
+						{canSpeak || barAnchorByAssistantIndex.has(i) || i === reviewBarAnchorIndex ? (
+							<div className="ref-msg-actions-row">
+								{canSpeak ? (
+									<AssistantSpeakButton
+										state={speechPlayback.stateFor(speakKey)}
+										failed={speechPlayback.failedKey === speakKey}
+										onToggle={() => void speechPlayback.toggle(speakKey, m.content)}
+									/>
+								) : null}
+								{barAnchorByAssistantIndex.has(i) || i === reviewBarAnchorIndex ? (
+									<ReviewChangesButton
+										visible={reviewChangesVisible}
+										onToggle={handleToggleReviewChanges}
+									/>
+								) : null}
+							</div>
 						) : null}
 						{isFailedPartial && onRetryFailedAssistant ? (
 							// info 失败轮重试入口：定位本轮用户消息原样重发（复用 chat:editResend 覆盖语义）
@@ -2103,7 +2134,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							<div className="ref-msg-system-event-tag">{t('agent.asyncJob.systemNotice')}</div>
 						) : null}
 						{/* info 待审补丁折叠条：跟随最近一轮 assistant 回复底部，与按轮改动折叠条同一视觉语言 */}
-						{i === reviewBarAnchorIndex ? (
+						{/* info 受会话级「审阅改动」开关统一控制；同一轮已有按轮改动折叠条时不再重复渲染旧版待审条 */}
+						{i === reviewBarAnchorIndex &&
+						reviewChangesVisible &&
+						!barAnchorByAssistantIndex.has(i) ? (
 							<ChangeReviewBar
 								patches={pendingAgentPatches}
 								expanded={reviewBarExpanded}
@@ -2302,9 +2336,13 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					rows.push(buildSubAgentTaskCardsRow(turnOwnerUserIndex, subAgentTaskCardsByAnchor.latest, 'latest'));
 				}
 				rows.push(buildMessageRow(i, turnOwnerUserIndex));
-				// info 按轮审阅改动折叠条：挂在每轮最后一条 assistant 行之后（流式进行中的末条除外）
+				// info 按轮审阅改动折叠条：仅在会话级开关开启时挂载，并排除流式进行中末条
 				const barTurn = barAnchorByAssistantIndex.get(i);
-				if (barTurn && !(awaitingReply && i === displayMessages.length - 1)) {
+				if (
+					barTurn &&
+					reviewChangesVisible &&
+					!(awaitingReply && i === displayMessages.length - 1)
+				) {
 					rows.push(buildFileChangesBarRow(barTurn, turnOwnerUserIndex));
 				}
 				continue;
@@ -2393,6 +2431,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							liveThoughtMeta={liveThoughtMeta}
 							revertedPaths={revertedFiles}
 							revertedChangeKeys={revertedChangeKeys}
+							hideFileEditCards={!reviewChangesVisible}
 							skipPlanTodo
 							typewriter={isWorking}
 						/>
@@ -2429,6 +2468,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							hidePendingActivityTextCluster
 							revertedPaths={revertedFiles}
 							revertedChangeKeys={revertedChangeKeys}
+							hideFileEditCards={!reviewChangesVisible}
 							skipPlanTodo
 						/>
 					</div>

@@ -58,7 +58,7 @@ pnpm run setup
 
 1. 检查 Node.js（>= v24.13.0）与 pnpm（>= 10.28.2）版本
 2. 执行 `pnpm run install:all` 安装依赖（含 native 模块编译）
-3. 执行 `pnpm run download:binaries` 下载运行时二进制（uv / node / ffmpeg / ffprobe / ncmdump-go）
+3. 执行 `pnpm run download:binaries` 下载运行时二进制（uv / node / ncmdump-go；ffmpeg/ffprobe 不再随包分发，由 Filee 转换内核按需安装）
 4. 交互式配置 `gitee` / `github` / `all` 三个远程（提供默认值，回车即可）
 5. 启用 Husky git hooks（提交前自动校验）
 6. 安装 git push 智能拦截（可选）

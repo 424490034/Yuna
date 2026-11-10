@@ -224,6 +224,7 @@ export enum NodeIPCServerUrl {
   VideoFormatStart = '/video/format/start',
   VideoFormatQuery = '/video/format/query',
   VideoFormatProgress = '/socket/video/format/progress',
+  VideoFfmpegStatus = '/video/ffmpeg/status',
 
   // info 视频拼装模块（视频+音频+字幕）
   VideoComposeConfigQuery = '/video/compose/config/query',
@@ -855,6 +856,7 @@ export enum NodeIPCServerUrl {
   SkillManagerToggle = '/skill-manager/toggle',
   SkillManagerRefreshHash = '/skill-manager/refresh-hash',
   SkillManagerSearch = '/skill-manager/search',
+  SkillManagerDetail = '/skill-manager/detail',
   // info 系统技能发现与导入
   SkillManagerDiscoverSystem = '/skill-manager/discover-system',
   SkillManagerImportSystem = '/skill-manager/import-system',
@@ -936,6 +938,25 @@ export enum NodeIPCServerUrl {
   LocalModelSettingsGet = '/ai/local-model/settings/get',
   LocalModelSettingsSave = '/ai/local-model/settings/save',
   LocalModelReset = '/ai/local-model/reset',
+
+  // info Filee 文件转换管理
+  FileeCliStatus = '/filee/cli/status',
+  FileeCliDownload = '/filee/cli/download',
+  FileeCliCancelDownload = '/filee/cli/cancel-download',
+  FileeCliRemove = '/filee/cli/remove',
+  FileeConvert = '/filee/convert',
+  FileeTaskStatus = '/filee/task/status',
+  FileeTaskList = '/filee/task/list',
+  FileeTaskCancel = '/filee/task/cancel',
+  FileeWatch = '/filee/watch',
+  FileeSettingsGet = '/filee/settings/get',
+  FileeSettingsSave = '/filee/settings/save',
+  FileeFormats = '/filee/formats',
+  FileeEngines = '/filee/engines',
+  FileeEngineInstall = '/filee/engine/install',
+  FileeEngineRemove = '/filee/engine/remove',
+  FileeEngineCancel = '/filee/engine/cancel',
+  FileeReveal = '/filee/reveal',
 
   // info 文件处理器配置
   FileProcessorList = '/ai/file-processor/list',
@@ -1246,6 +1267,7 @@ export enum NodeIPCServerUrl {
   IdeWorkspaceRpc = '/ide/workspace/rpc',
   /** 工作区文件原始字节 / 元信息（GET，file:// 方案按需读取） */
   IdeWorkspaceFile = '/ide/workspace/file',
+  IdeMediaFile = '/ide/media/file',
   // info IDE Git RPC（状态/diff/分支/提交/推送）
   IdeGitRpc = '/ide/git/rpc',
   // info IDE 常驻服务 RPC（列举/状态/日志/停止/重启）
@@ -1270,6 +1292,8 @@ export enum NodeIPCServerUrl {
   IdeEcosystemRpc = '/ide/ecosystem/rpc',
   // info IDE 桌宠设置 RPC（读取/更新桌宠设置快照，更新后推送桌宠窗口）
   IdePetSettingsRpc = '/ide/pet-settings/rpc',
+  // info IDE 辅助模型批量翻译（键值文本 → 目标语言译文映射）
+  IdeTranslate = '/ide/translate',
   // info IDE 语音朗读（文本入队）
   IdeVoiceSpeak = '/ide/voice/speak',
   // info IDE 语音朗读（停止并清空队列）

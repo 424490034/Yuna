@@ -188,6 +188,8 @@ export type PetBoardLayoutPayload = {
 /** 桌宠事件与窗口控制 API（主进程 petIdeEventBridge 推送 + 窗口控制 IPC） */
 export type PetSafeEventApi = {
   onEvent: (func: (payload: unknown) => void) => () => void;
+  /** 工作事件订阅就绪后请求主进程补推当前工作态（消除启动竞态） */
+  syncWorkState: () => void;
   /** 拖动位移：按拖动会话累计位移移动窗口 */
   moveWindow: (delta: { dx: number; dy: number }) => void;
   /** 拖动落定：贴边判定并返回宠物屏幕坐标（null=贴边态） */

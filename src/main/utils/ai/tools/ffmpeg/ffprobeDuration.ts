@@ -1,6 +1,6 @@
 import * as z from 'zod';
 import ffmpeg from 'fluent-ffmpeg';
-import { MERGE_CONFIG_TOOL_FFPROBE_PATH } from '../../../../config/config';
+import { getFfprobePath } from '../../../node/ffmpeg';
 import { getFfmpegPath } from '../../../node/ffmpeg';
 import { endToolExec, startToolExec } from './utils';
 import type { AnyAgentTool } from '../_shared/toolTypes';
@@ -39,7 +39,7 @@ export const ffprobeDuration: AnyAgentTool<FfprobeDurationParams> = {
       startToolExec('ffprobeDuration', '读取时长');
       const { ffmpegPath } = getFfmpegPath();
       ffmpeg.setFfmpegPath(ffmpegPath);
-      ffmpeg.setFfprobePath(MERGE_CONFIG_TOOL_FFPROBE_PATH);
+      ffmpeg.setFfprobePath(getFfprobePath());
 
       /** 获取媒体时长 */
       const durationSeconds = await new Promise<number>((resolve, reject) => {

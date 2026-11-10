@@ -182,6 +182,18 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 	/** 全局默认工作区兜底是否已尝试（挂载期仅执行一次） */
 	const ensureGlobalRootTriedRef = useRef(false);
 
+	// info 参考项目增删广播：任一窗口操作成功后，其它窗口同步刷新根清单与参考记忆
+	useEffect(() => {
+		const subscribe = shell?.subscribeWorkspaceRefsChanged;
+		if (!subscribe) {
+			return;
+		}
+		return subscribe(() => {
+			void refreshFolders();
+			void refreshWorkspaceRecents();
+		});
+	}, [shell, refreshFolders, refreshWorkspaceRecents]);
+
 	// info 挂载时兜底全局默认工作区：主进程在窗口未登记且全局无根时写入用户主目录并登记本窗口；
 	// info 已显式关闭工作区的窗口由主进程保持空根，不会被强制回填
 	useEffect(() => {

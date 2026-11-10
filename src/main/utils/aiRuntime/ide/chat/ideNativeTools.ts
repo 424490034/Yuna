@@ -6,15 +6,16 @@ import { tool as aiTool } from 'ai';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { getAiToolsMode } from '../../../ai/tools/ide/ideToolsConfig';
-import { readIdeXdevSettings } from './ideXdevSettingsCore';
 import {
   createIdeToolProxies,
   isDebugReadonlyAction,
   refreshIdeToolProxyDescriptions,
 } from '../../../ai/tools/ide/proxy/ideToolProxies';
 import type { IdeToolDescribeRefreshOptions } from '../../../ai/tools/ide/proxy/ideToolProxies';
-import type { IdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
+import {
+  getIdeToolWorkerClient,
+  type IdeToolWorkerClient,
+} from '../../../ai/tools/ide/IdeToolWorkerClient';
 import type { AnyAgentTool, ToolExecutionContext } from '../../../ai/tools/_shared/toolTypes';
 import { resolveToolInputSchema } from '../../../ai/tools/_shared/schemaResolver';
 import { catalogPromptOverride } from '../../core/tools/builtins/catalogToolDesc';
@@ -24,12 +25,25 @@ import { IDE_PROMPT_SYNC_TOOLS } from '../prompts/idePromptSyncCore';
 import type { IdeInteractionContext } from './ideChatService';
 import { isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
 // info 防过期编辑门 seen 登记（read 读取 / write/edit 写成功后登记，edit 前校验）
-import { hasSeenCurrentVersion, hasSeenFile, markFileSeen } from './ideReadFileCache';
+import {
+	clearThreadNativeReadResults,
+	getCachedNativeReadResult,
+	hasSeenCurrentVersion,
+	invalidateCachedFileText,
+	markFileSeen,
+	nativeReadResultKey,
+	recordNativeReadInFlightHit,
+	setCachedNativeReadResult,
+} from './ideReadFileCache';
+// info 文件生命周期纯核心：原生 write 的读前置判定与结构化错误文本
+import { evaluateWriteGuard, formatFileToolError } from './fileLifecycleCore';
+import { ReadLoopTracker } from './readLoopGuardCore';
 import { isSpeculativeReadScopeActive } from './speculativeReadScope';
+import { detectCriticalShellCommand } from './commandCriticalGuard';
 // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等协议路由；读分流装配 urlSession 后恒可用，写/edit 随开关激活）
 import {
 	executeInternalUrlRead,
-	executeInternalUrlWrite,
+	executeInternalUrlWriteContent,
 	isIdeUrlTarget,
 	parseIdeUrlFileWriteTarget,
 	resolveInternalUrlEditTarget,
@@ -47,6 +61,9 @@ import {
 } from './ideConflictUriCore';
 // info 图片路径 ?q= 视觉问答剥离 + 不可内联时的视觉问法指引
 import { formatImageQuestionGuidance, splitImageQuestionTarget } from './ideLocalUrlCore';
+// info 原生检索截断说明：grep 总量上限 / glob 结果数上限的文本补注核心
+import { appendNativeGlobLimitNote, appendNativeGrepTruncationNote } from './tools/nativeSearchNotesCore';
+import { buildHashlineEditWarnings } from './tools/hashlineEditWarningsCore';
 // info read 的 JSON 查询形态在本地求值（原生 read 代理会剥掉 ?q= 查询串）
 import { isJsonLikeName, opensLikeJson } from './tools/jsonQueryCore';
 import {
@@ -54,8 +71,14 @@ import {
 	renderJsonQueryRead,
 	resolveJsonReadRequest,
 } from './tools/jsonReadIntegration';
-// info 可内联图片扩展名判定（read 图片目标识别）
-import { isViewableImageExtension } from './viewImageCore';
+// info 可内联图片扩展名判定 + 共享图片结果整形（read 图片目标识别与 file-data 产出复用）
+import {
+	buildImageOversizeTextFallback,
+	buildImageToolResultContent,
+	IMAGE_OVERSIZE_TEXT_MARKER,
+	isViewableImageExtension,
+	VIEW_IMAGE_MAX_BYTES,
+} from './viewImageCore';
 // info bash 写操作 forge 缓存失效（gh 写命令执行前 + git push 执行后按 argv 精确解析）
 import {
 	invalidateForgeCacheForBashCommand,
@@ -72,6 +95,22 @@ import type { ToolLoadMode } from './ideToolLoadModeCore';
 
 /** 分层灰度：显式声明 discoverable 档位的 IDE 原生工具（经 xd:// 设备承载） */
 const IDE_DISCOVERABLE_TOOLS: ReadonlySet<string> = new Set(['debug']);
+
+/** 线程级 read 重读环路 tracker（跨轮存活，防同文件连环重读） */
+const readLoopTrackersByThread = new Map<string, ReadLoopTracker>();
+
+/** 原生 read 在途去重表（同键并发读取共享同一次 worker 执行，缓存语义） */
+const nativeReadInFlight = new Map<string, Promise<string>>();
+
+/** 取线程的 read 环路 tracker（懒创建） */
+function getReadLoopTracker(threadId: string): ReadLoopTracker {
+	let tracker = readLoopTrackersByThread.get(threadId);
+	if (!tracker) {
+		tracker = new ReadLoopTracker();
+		readLoopTrackersByThread.set(threadId, tracker);
+	}
+	return tracker;
+}
 
 /** IDE 侧 IDE 工具交互面（从 IdeInteractionContext 提取的最小结构） */
 export interface IdeNativeToolInteraction {
@@ -131,6 +170,12 @@ export interface IdeNativeToolOptions {
   client?: IdeToolWorkerClient;
   /** 本轮活跃模型名（IDE describe 分档：edit hashline/replace 变体按模型产出） */
   model?: string;
+  /** PTY 通道开关（native bash pty；显式 false 时拒绝） */
+  ptyEnabled?: boolean;
+  /** 后台命令开关（native bash async；显式 false 时拒绝） */
+  backgroundEnabled?: boolean;
+  /** 持久服务开关（native bash name/ready；未显式开启时拒绝） */
+  serviceEnabled?: boolean;
   /** 可写额外根（多根工作区参考项目根，referencesEditable 放行语义） */
   writableExtraRoots?: string[];
   /** 只读额外根（skill/command 资源根） */
@@ -208,6 +253,90 @@ function ideToolResultToText(result: unknown): string {
     .join('\n');
 }
 
+/** edit 结果附真实 unified diff 的围栏语言（渲染层按此标记提取 diff 展示修改卡） */
+const EDIT_RESULT_DIFF_FENCE_LANG = 'yuna-edit-diff';
+
+/** edit 附 diff 的单文件长度上限（超大 diff 截断，防上下文膨胀；渲染预览无需完整原文） */
+const EDIT_RESULT_DIFF_MAX_CHARS = 16_000;
+
+/**
+ * 从 edit 工具 worker 结果提取真实 unified diff（details.diff，单文件时聚合值）。
+ * worker 的 EditToolDetails 含 diff/perFileResults[].diff；缺失或非字符串返回 null。
+ */
+function extractEditResultDiffFromOutput(result: unknown): string | null {
+  const shaped = result as
+    | {
+        details?: {
+          diff?: unknown;
+          perFileResults?: Array<{ diff?: unknown }>;
+        };
+      }
+    | null;
+  const details = shaped?.details;
+  if (typeof details?.diff === 'string' && details.diff.trim()) {
+    return details.diff;
+  }
+  const perFile = details?.perFileResults ?? [];
+  const joined = perFile
+    .map((file) => (typeof file.diff === 'string' ? file.diff : ''))
+    .filter((diff) => diff.trim())
+    .join('\n');
+  return joined.trim() ? joined : null;
+}
+
+/**
+ * edit 成功回执附加真实 diff 围栏（```yuna-edit-diff）：
+ * 模型可读的正文保持原样，diff 仅附在尾部供渲染层提取展示修改卡；
+ * 超长 diff 截断（尾部标注截断）；无 diff（异常/聚合为空）时返回原文本。
+ */
+function appendEditResultDiff(text: string, result: unknown): string {
+  const rawDiff = extractEditResultDiffFromOutput(result);
+  if (!rawDiff) {
+    return text;
+  }
+  const diff =
+    rawDiff.length > EDIT_RESULT_DIFF_MAX_CHARS
+      ? `${rawDiff.slice(0, EDIT_RESULT_DIFF_MAX_CHARS)}\n... (diff truncated)`
+      : rawDiff;
+  return `${text}\n\`\`\`${EDIT_RESULT_DIFF_FENCE_LANG}\n${diff}\n\`\`\``;
+}
+
+/**
+ * 从 edit 结果提取结构化 errorKind（缺失返回 undefined）。
+ * @param result worker 结果
+ * @returns 错误类型标识
+ */
+function extractEditErrorKind(result: unknown): string | undefined {
+  const shaped = result as { details?: { errorKind?: unknown } } | null;
+  const kind = shaped?.details?.errorKind;
+  return typeof kind === 'string' && kind.trim() ? kind.trim() : undefined;
+}
+
+/**
+ * edit 失败回执补充结构化错误码与恢复提示（成功路径不调用）。
+ * @param text 原始错误文本
+ * @param result worker 结果
+ * @returns 补充后的错误文本
+ */
+function appendEditErrorHints(text: string, result: unknown): string {
+  const kind = extractEditErrorKind(result);
+  let next = text;
+  if (kind && !next.includes(`[errorKind: ${kind}]`)) {
+    next += `\n[errorKind: ${kind}]`;
+  }
+  if (/never displayed|anchors to lines/i.test(next) && !/Hint: read the target/i.test(next)) {
+    next +=
+      '\nHint: read the target lines (or read with :raw) before editing. Gap paste (PUT <N @name / PUT >N @name) only requires the anchor line; range/block paste requires every target line to have been displayed.';
+  }
+  return next;
+}
+
+/** 图片文件入参剥查询串（`a.png?q=x` → `a.png`；read 图片目标统一按真实路径判定） */
+function stripImagePathQuery(value: string): string {
+  const cut = value.search(/[?#]/);
+  return cut >= 0 ? value.slice(0, cut) : value;
+}
+
 /** hashline 快照头（read 输出首行 `[path#hash]`；path 被模型带成该形态时剥内层） */
 const HASHLINE_PATH_PREFIX_PATTERN = /^\s*\[([^\][\n#]+)#[^\][\n]+\]/;
 
@@ -250,6 +379,7 @@ const IDE_TOOL_PROMPT_KEY: Record<string, string> = Object.fromEntries(
 const IDE_TOOL_GATE_KEY: Record<string, string> = {
   write: 'write_file',
   edit: 'edit_file',
+  ast_edit: 'edit_file',
   bash: 'run_command',
 };
 
@@ -320,7 +450,11 @@ function buildIdeNativeTool(
   options: IdeNativeToolOptions,
 ): IdeNativeToolEntry {
   // info 写类 + 命令执行类（bash）：走审批门；其余只读工具走只读白名单
-  const isMutating = proxyTool.name === 'write' || proxyTool.name === 'edit' || proxyTool.name === 'bash';
+  const isMutating =
+    proxyTool.name === 'write' ||
+    proxyTool.name === 'edit' ||
+    proxyTool.name === 'ast_edit' ||
+    proxyTool.name === 'bash';
   const workspaceHint = ` Workspace root: ${options.workspaceRoot.replace(/\\/g, '/')}. Relative paths resolve inside it.`;
   // info 设置面板 tool.ide* 覆盖优先：命中用户覆盖时以覆盖文本替换描述，
   // info 未覆盖时保留 describe 分档动态值（getter 每次求值），避免静态默认覆盖模型适配变体
@@ -338,6 +472,27 @@ function buildIdeNativeTool(
       // info params/rawPath 可重绑定：edit 的 file-backed URL 目标解析为真实路径后重写走原管道
       let params = rawParams;
       let rawPath = extractPathCandidate(params);
+      // info native bash 能力开关：与 run_command 同源设置，关闭时显式拒绝（不静默忽略）
+      if (proxyTool.name === 'bash') {
+        const bashParams = params as {
+          pty?: unknown;
+          async?: unknown;
+          name?: unknown;
+          ready?: unknown;
+        };
+        if (bashParams.pty === true && options.ptyEnabled === false) {
+          return 'error: pty 通道能力未启用（设置项 agent.ptyChannelEnabled 已关闭）。';
+        }
+        if (bashParams.async === true && options.backgroundEnabled === false) {
+          return 'error: 后台化命令能力未启用（设置项 agent.backgroundCommandEnabled 已关闭）。';
+        }
+        if (
+          (bashParams.name !== undefined || bashParams.ready !== undefined) &&
+          options.serviceEnabled !== true
+        ) {
+          return 'error: 持久服务通道能力未启用（设置项 agent.serviceChannelEnabled 已关闭）。';
+        }
+      }
       // info read 的 JSON 查询形态：必须在剥离视觉问法参数前本地求值，
       // info 否则 `?q=` 会被当成图片问法剥掉后读回整份文件
       if (
@@ -458,9 +613,27 @@ function buildIdeNativeTool(
             rawPath = resolution.path;
           }
         }
+        // info 暂存预览决议：xd://resolve / xd://reject 直达 worker 队列，应用 ast_edit 等预览
+        if (proxyTool.name === 'write') {
+          const resolveDevice = /^xd:\/\/(resolve|reject)\/?$/i.exec(rawPath.trim());
+          if (resolveDevice) {
+            try {
+              const result = await (options.client ?? getIdeToolWorkerClient()).resolvePending({
+                sessionKey: session.threadId ?? options.threadId ?? 'IDE-shared',
+                cwd: session.workspaceRoot ?? options.workspaceRoot,
+                action: resolveDevice[1].toLowerCase() === 'resolve' ? 'apply' : 'discard',
+                reason: typeof params.content === 'string' ? params.content : '',
+              });
+              const text = ideToolResultToText(result);
+              return text || `ok: ${resolveDevice[1].toLowerCase() === 'resolve' ? 'applied' : 'discarded'} pending preview`;
+            } catch (error) {
+              return `error: ${error instanceof Error ? error.message : String(error)}`;
+            }
+          }
+        }
         // info 会话身份字段穿线（signal/线程/技能/规则/附件/local 根映射）
         if (proxyTool.name === 'write') {
-          const urlResult = await executeInternalUrlWrite(
+          const urlResult = await executeInternalUrlWriteContent(
             rawPath,
             typeof params.content === 'string' ? params.content : '',
             {
@@ -490,16 +663,38 @@ function buildIdeNativeTool(
               requestApproval: options.requestUrlApproval,
             },
           );
-          // info via=file 写标记：拿落盘路径走文件写管道（保持写前快照/触碰/seen 链路）
-          const fileWriteTarget = urlResult !== null ? parseIdeUrlFileWriteTarget(urlResult) : null;
-          if (fileWriteTarget) {
-            await fs.writeFile(fileWriteTarget, typeof params.content === 'string' ? params.content : '', 'utf8');
-            return withConflictPrefixNote(
-              `Successfully wrote ${Buffer.byteLength(String(params.content ?? ''), 'utf-8')} bytes to ${fileWriteTarget}`,
-            );
-          }
           if (urlResult !== null) {
-            return withConflictPrefixNote(urlResult);
+            // info 文本块用于写入标记解析与纯文本输出
+            const urlText = urlResult.content
+              .map((block) => (block.type === 'text' ? block.text : ''))
+              .filter(Boolean)
+              .join('\n');
+            // info via=file 写标记：拿落盘路径走文件写管道（保持写前快照/触碰/seen 链路）
+            const fileWriteTarget = parseIdeUrlFileWriteTarget(urlText);
+            if (fileWriteTarget) {
+              await fs.writeFile(fileWriteTarget, typeof params.content === 'string' ? params.content : '', 'utf8');
+              return withConflictPrefixNote(
+                `Successfully wrote ${Buffer.byteLength(String(params.content ?? ''), 'utf-8')} bytes to ${fileWriteTarget}`,
+              );
+            }
+            // info 图片块透传：截图类设备经 xd:// 写入也能把图片内容块直接交给模型
+            const images = urlResult.content.filter(
+              (block): block is { type: 'image'; data: string; mimeType?: string } => block.type === 'image',
+            );
+            if (images.length > 0) {
+              return {
+                type: 'content',
+                value: [
+                  ...(urlText.length > 0 ? [{ type: 'text', text: urlText }] : []),
+                  ...images.map((image) => ({
+                    type: 'file-data',
+                    data: image.data,
+                    mediaType: image.mimeType ?? 'image/png',
+                  })),
+                ],
+              };
+            }
+            return withConflictPrefixNote(urlResult.isError ? `error: ${urlText}` : urlText);
           }
         } else {
           // info 读分流不设开关门（skill:// 等读协议始终可路由；技能数据源走进程级注册兜底）
@@ -528,8 +723,11 @@ function buildIdeNativeTool(
             },
           });
           if (urlResult !== null) {
-            // info URL 读命中图片目标（文本管道不可内联）：附视觉问法指引（?q= 通道说明）
+            // info URL 图片目标：超限回退文本原样透出；上限内回注 ?q= 问法指引（内容经文本管道，不内联原图）
             if (proxyTool.name === 'read' && isViewableImageExtension(rawPath)) {
+              if (urlResult.includes(IMAGE_OVERSIZE_TEXT_MARKER)) {
+                return withConflictPrefixNote(urlResult);
+              }
               return withConflictPrefixNote(`${urlResult}\n${formatImageQuestionGuidance(rawPath)}`);
             }
             return withConflictPrefixNote(urlResult);
@@ -562,6 +760,37 @@ function buildIdeNativeTool(
           return `error: path is outside the workspace (${toRelativePath(guardPath, options.workspaceRoot)})`;
         }
       }
+      // info 本地图片目标（read 命中白名单后）：探大小后走共享图片整形（file-data 回注），超限回退文本说明
+      if (proxyTool.name === 'read' && guardPath) {
+        // info 剥查询串（?q= 视觉问法形态）得到真实目标；仅本地文件路径内联（attachment/local 等文本管道走兜底指引）
+        const imageTarget = stripImagePathQuery(guardPath);
+        if (isViewableImageExtension(imageTarget) && !isNonLocalPath(imageTarget)) {
+          const imageAbs = path.isAbsolute(imageTarget)
+            ? imageTarget
+            : path.resolve(options.workspaceRoot, imageTarget);
+          try {
+            const imageStat = await fs.stat(imageAbs);
+            // info 超限回退文本（沿用图片查看工具的大小约定）：不内联、不抛错
+            if (imageStat.isFile() && imageStat.size > VIEW_IMAGE_MAX_BYTES) {
+              return withConflictPrefixNote(
+                buildImageOversizeTextFallback(
+                  toRelativePath(imageTarget, options.workspaceRoot),
+                  imageStat.size,
+                ),
+              );
+            }
+            // info 上限内读文件并共用图片查看工具的结果整形（text + file-data 单一形状）
+            const buf = await fs.readFile(imageAbs);
+            // info 结构化图片结果原样返回（文本前缀管道仅收 string，不适用于多模态 content）
+            return buildImageToolResultContent(
+              toRelativePath(imageTarget, options.workspaceRoot),
+              buf.toString('base64'),
+            );
+          } catch {
+            // info stat/read 失败走原 worker 管道（错误语义由原管道统一给出）
+          }
+        }
+      }
       const relPath = guardPath ? toRelativePath(guardPath, options.workspaceRoot) : '';
       // info 写类工具审批门：gate key 沿用 write_file/edit_file（权限规则存量兼容）
       if (isMutating && options.interaction && options.resolveGate) {
@@ -573,14 +802,20 @@ function buildIdeNativeTool(
           path: relPath,
           ...(command !== undefined ? { command } : {}),
         });
+        // info CRITICAL 危险命令命中强制提权审批：权限规则放行也降级 ask，由用户在审批卡兜底
+        const criticalReason = command !== undefined ? detectCriticalShellCommand(command) : null;
+        const effectiveGate =
+          criticalReason && gate.action === 'pass'
+            ? { action: 'ask' as const, reason: `危险命令（${criticalReason}）需要用户确认` }
+            : gate;
         // info 文件目标审批详情分流：目录目标附一层清单（目录授权将放行什么），文件目标不附（路径展示已足够）
         const approvalFolderDetail =
           command === undefined && abs !== undefined
             ? await describeApprovalFolderTargetDetail(abs)
             : undefined;
         const approved =
-          gate.action !== 'ask'
-            ? gate.action === 'pass'
+          effectiveGate.action !== 'ask'
+            ? effectiveGate.action === 'pass'
             : (options.consumeResume?.(options.interaction as IdeInteractionContext) ??
               (await options.waitApproval({
                 threadId: options.interaction.threadId ?? options.threadId ?? '',
@@ -597,7 +832,7 @@ function buildIdeNativeTool(
                   : {}),
               })));
         if (!approved) {
-          return `error: ${gate.reason ?? '用户未批准此次文件写入。'}`;
+          return `error: ${effectiveGate.reason ?? '用户未批准此次文件写入。'}`;
         }
       }
       // info debug（DAP）按 action 分级审批门（与写类门同款两级判定）：
@@ -626,21 +861,22 @@ function buildIdeNativeTool(
           return `error: 调试操作（${debugApprovalSummary(params)}）未获用户批准。`;
         }
       }
-      // info 防过期编辑门：write 校验读过当前版本；edit 只校验读过该文件——
-      // info edit 的 hashline 快照头由 IDE 侧校验内容新鲜度，外层再比 mtime 会把
-      // info 「IDE 打开/格式化只改 mtime、内容未变」误判为过期并反复要求重读
-      if ((proxyTool.name === 'edit' || proxyTool.name === 'write') && abs) {
+      // info 防过期整文件写门：write 校验读过当前版本；
+      // info edit 由 IDE hashline 快照头在 worker 内校验内容新鲜度，外层不再用 seen 拦截，
+      // info 避免推测读/外部格式化导致的外层误判引发“读→edit 失败→再读”循环
+      if (proxyTool.name === 'write' && abs) {
         try {
           const currentStat = await fs.stat(abs);
-          const seen =
-            proxyTool.name === 'edit'
-              ? hasSeenFile(abs)
-              : hasSeenCurrentVersion(abs, currentStat);
-          if (currentStat.isFile() && !seen) {
-            return (
-              `error: ${relPath} has changed since your last read (or was never read). ` +
-              `Read it first, then retry the ${proxyTool.name} matching the current content.`
-            );
+          // info 既有文件未读当前版本时返回结构化 read_required（与 write_file 同口径）
+          const writeGuard = evaluateWriteGuard({
+            targetExists: currentStat.isFile(),
+            seenCurrentVersion: currentStat.isFile()
+              ? hasSeenCurrentVersion(abs, currentStat)
+              : false,
+            isNewFile: !currentStat.isFile(),
+          });
+          if (!writeGuard.ok) {
+            return formatFileToolError(writeGuard);
           }
         } catch {
           // info stat 失败（新文件/归档成员/SQLite 目标等）交由 worker 原路径处理
@@ -655,6 +891,87 @@ function buildIdeNativeTool(
       if (proxyTool.name === 'bash') {
         invalidateForgeCacheForBashCommand(String(params.command ?? ''));
       }
+      // info 原生 read 结果缓存（按线程 + 路径 + 选择器 + 版本）：同轮重复读取直接复用，
+      // info 避免再次进入 worker 与二次冲突扫描；写/编辑成功后主动失效。
+      // info 仅缓存普通本地文件读取（URL/JSON 查询/conflicts 已在前面分流），图片读取保持原管道。
+      let readStat: { mtimeMs: number; size: number } | undefined;
+      let readCacheKey: string | undefined;
+      if (
+        proxyTool.name === 'read' &&
+        abs &&
+        !isNonLocalPath(abs) &&
+        guardPath &&
+        !isViewableImageExtension(guardPath)
+      ) {
+        try {
+          const stat = await fs.stat(abs);
+          if (stat.isFile()) {
+            readStat = { mtimeMs: stat.mtimeMs, size: stat.size };
+            readCacheKey = nativeReadResultKey(
+              options.threadId ?? '',
+              abs,
+              guardPath,
+              readStat,
+            );
+            // info 在途去重：同键并发读取（模型一步内重复发 read）共享同一次 worker 执行
+            const inFlight = nativeReadInFlight.get(readCacheKey);
+            if (inFlight !== undefined) {
+              const text = await inFlight;
+              recordNativeReadInFlightHit();
+              if (!isSpeculativeReadScopeActive()) {
+                markFileSeen(abs, readStat);
+              }
+              const loopNotice = getReadLoopTracker(options.threadId ?? '').record(
+                options.threadId ?? '',
+                relPath,
+                text,
+              );
+              return withConflictPrefixNote(
+                loopNotice ? `${text}\n\n${loopNotice}` : text,
+              );
+            }
+            const cached = getCachedNativeReadResult(readCacheKey);
+            if (cached !== undefined) {
+              if (!isSpeculativeReadScopeActive()) {
+                markFileSeen(abs, readStat);
+              }
+              const loopNotice = getReadLoopTracker(options.threadId ?? '').record(
+                options.threadId ?? '',
+                relPath,
+                cached,
+              );
+              return withConflictPrefixNote(
+                loopNotice ? `${cached}\n\n${loopNotice}` : cached,
+              );
+            }
+          }
+        } catch {
+          // info stat/缓存失败：走原 worker 管道（缓存为纯加速，正确性不依赖它）
+        }
+      }
+      // info 在途去重登记：必须在 worker 执行前建 Promise，后到的同键读取直接 await 本 Promise
+      const readInFlightHandle: {
+        resolve?: (text: string) => void;
+        reject?: (error: unknown) => void;
+      } = {};
+      if (readCacheKey) {
+        nativeReadInFlight.set(
+          readCacheKey,
+          new Promise<string>((resolve, reject) => {
+            readInFlightHandle.resolve = resolve;
+            readInFlightHandle.reject = reject;
+          }),
+        );
+      }
+      // info edit 前读取原文：用于 hashline 范围告警（省略保留行 / Markdown 结构边界）
+      let editPreText: string | undefined;
+      if (proxyTool.name === 'edit' && abs && !isNonLocalPath(abs)) {
+        try {
+          editPreText = await fs.readFile(abs, 'utf8');
+        } catch {
+          // info 读取失败静默：告警缺失不影响编辑主流程
+        }
+      }
       // info 经 IDE 代理执行（会话键=threadId，cwd=工作区根，超时/中止由代理工具统一处理）
       const context: ToolExecutionContext = {
         toolCallId: `ide-IDE-${proxyTool.name}`,
@@ -665,10 +982,19 @@ function buildIdeNativeTool(
         timestamp: Date.now(),
       };
       // info 执行态分档挂点：IDE call 帧经 requestContext.modelId 读活跃模型（IDE 无全局轮次上下文，就地注入）
-      const result = await runWithRequestContext<unknown>(
-        { modelId: options.model, conversationId: options.threadId },
-        async () => await proxyTool.executeWithContext?.(params, context),
-      );
+      let result: unknown;
+      try {
+        result = await runWithRequestContext<unknown>(
+          { modelId: options.model, conversationId: options.threadId },
+          async () => await proxyTool.executeWithContext?.(params, context),
+        );
+      } catch (error) {
+        if (readCacheKey && readInFlightHandle.reject) {
+          readInFlightHandle.reject(error);
+          nativeReadInFlight.delete(readCacheKey);
+        }
+        throw error;
+      }
       // info 写类成功后触碰登记（侧栏文件数徽标；采用 IDE 自建 write_file/edit_file）
       if (isMutating && relPath) {
         options.onFileTouch?.(relPath);
@@ -687,45 +1013,111 @@ function buildIdeNativeTool(
         }
       }
       let text = ideToolResultToText(result);
-      // info read 结果尾部冲突 footer：扫描本地文件冲突并登记（模型据此经 conflict:// 解析）
       const resultShaped = result as { isError?: boolean } | null;
+      // info 错误标志在代理层被转成纯文本：补 error: 前缀，供失败判定与 supersede 保护识别
+      if (resultShaped?.isError && !/^\s*error[:：]/i.test(text)) {
+        text = `error: ${text}`;
+      }
+      // info edit 失败：补结构化 errorKind 与 unseen-lines 恢复提示（成功+警告口径，不改变失败语义）
+      if (resultShaped?.isError && proxyTool.name === 'edit') {
+        text = appendEditErrorHints(text, result);
+      }
+      // info edit 成功：回执尾部附真实 unified diff 围栏（渲染层提取展示修改卡；模型正文不受影响）
+      // info 并追加 hashline 范围告警（body 漏写保留行 / Markdown 跨结构边界），不阻断写入
+      if (!resultShaped?.isError && proxyTool.name === 'edit') {
+        text = appendEditResultDiff(text, result);
+        const editWarnings = buildHashlineEditWarnings({
+          input: typeof params.input === 'string' ? params.input : '',
+          filePath: relPath ?? abs ?? '',
+          preText: editPreText,
+        });
+        if (editWarnings.length > 0) {
+          text += `\n\n${editWarnings.join('\n')}`;
+        }
+      }
+      // info 原生检索截断说明：grep 总量上限与 glob 结果数上限在原生文本中可能无提示
+      if (!resultShaped?.isError && proxyTool.name === 'grep') {
+        text = appendNativeGrepTruncationNote(text);
+      }
+      if (!resultShaped?.isError && proxyTool.name === 'glob') {
+        text = appendNativeGlobLimitNote(
+          text,
+          (result as { details?: { resultLimitReached?: unknown; fileCount?: unknown } } | null)
+            ?.details,
+        );
+      }
+      // info read 结果尾部冲突 footer：扫描本地文件冲突并登记（模型据此经 conflict:// 解析）
       if (!resultShaped?.isError && proxyTool.name === 'read' && abs && !isNonLocalPath(abs)) {
-        const footer = await buildConflictReadFooter(options.threadId ?? '', abs);
+        const footer = await buildConflictReadFooter(options.threadId ?? '', abs, readStat);
         if (footer) {
           text += `\n${footer}`;
         }
       }
-      // info read 图片目标（本地路径；文本管道不可内联）：附视觉问法指引（?q= 通道说明）
+      // info 兜底：非本地图片目标（attachment://、local:// 等文本管道）仍附视觉问法指引；本地目标已在白名单后内联短路
       if (
         !resultShaped?.isError &&
         proxyTool.name === 'read' &&
         guardPath &&
-        isViewableImageExtension(guardPath)
+        isNonLocalPath(stripImagePathQuery(guardPath))
       ) {
         text += `\n${formatImageQuestionGuidance(guardPath)}`;
       }
+      // info 写/编辑成功：正文缓存与原生 read 结果缓存同步失效（双保险）
+      if (!resultShaped?.isError && isMutating && abs) {
+        invalidateCachedFileText(abs);
+      }
       // info bash 成功后精确失效 forge 缓存：按 argv 逐段解析 git push 目标仓库
       // info （含 -C/远端名/pushurl 解析），命中即失效其 PR 行——写后的 pr:// 读取
-      // info 立即反映新基线；解析失败按不过度失效处理（一次陈旧优于误清他仓），
+      // info 立即反映新基线；解析失败按不过度失效处理（一次陈旧优于误清他仓）
       // info 与执行前失效链路（invalidateForgeCacheForBashCommand）互不替代
       if (!resultShaped?.isError && proxyTool.name === 'bash') {
+        // info bash 可能修改任意文件：清空本线程原生 read 结果缓存
+        clearThreadNativeReadResults(options.threadId ?? '');
         void invalidateForgeCacheForBashResult(
           String(params.command ?? ''),
           options.workspaceRoot,
           { exitCode: 0 },
         ).catch(() => undefined);
       }
+      // info read 成功：写入原生 read 结果缓存，并按输出指纹注入重读环路提示
+      if (
+        !resultShaped?.isError &&
+        proxyTool.name === 'read' &&
+        readCacheKey &&
+        readStat &&
+        abs &&
+        guardPath
+      ) {
+        setCachedNativeReadResult(
+          readCacheKey,
+          options.threadId ?? '',
+          abs,
+          guardPath,
+          readStat,
+          text,
+        );
+        // info 先以基础文本结算在途 Promise（并发等待者各自追加环路提示，避免提示重复叠加）
+        if (readInFlightHandle.resolve) {
+          readInFlightHandle.resolve(text);
+          nativeReadInFlight.delete(readCacheKey);
+        }
+        const loopNotice = getReadLoopTracker(options.threadId ?? '').record(
+          options.threadId ?? '',
+          relPath,
+          text,
+        );
+        if (loopNotice) {
+          text += `\n\n${loopNotice}`;
+        }
+      } else if (readCacheKey && readInFlightHandle.resolve) {
+        // info 失败读同样结算在途等待者（共享同一错误文本），避免 Promise 悬挂
+        readInFlightHandle.resolve(text);
+        nativeReadInFlight.delete(readCacheKey);
+      }
       return withConflictPrefixNote(text);
     },
     // info aiTool 产物类型面过宽（execute 双参签名），使用面收敛为 IdeNativeToolEntry
   }) as unknown as IdeNativeToolEntry;
-}
-
-/** 判定 IDE 是否处于 IDE 文件工具模式（未启用时 IDE 自建五件保持原样） */
-export function isIdeNativeToolMode(): boolean {
-  // info xd:// 设备派发依赖原生 read/write 的 URL 分流：xdev 开启时必须走原生套件，
-  // info 否则 legacy 工具会把 xd:// 当普通路径，MCP/插件技能全部不可达
-  return getAiToolsMode() === 'ide' || readIdeXdevSettings().enabled;
 }
 
 /** describe 分档结果缓存（键=模型裸名 + 工具名；同模型跨轮直用免 worker IPC） */
@@ -820,3 +1212,5 @@ export async function buildIdeNativeToolEntries(
   }
   return entries;
 }
+
+

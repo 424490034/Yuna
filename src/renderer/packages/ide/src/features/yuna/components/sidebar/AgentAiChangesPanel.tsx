@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { IconCloseSmall } from '../common/icons';
 import { useAppShellChromeCore, useAppShellGitActions, useAppShellGitFiles } from '../shell/appShellContexts';
 import { normalizeWorkspaceRelPathForMatch } from '../../utils/agentFileChangesFromGit';
 import type { AgentTurnFileChanges } from '../../utils/agentTurnFileChanges';
-import { AgentAiChangesDiffSection, type AgentAiChangesDiffSettings } from './AgentAiChangesDiffSection';
+import type { AgentAiChangesDiffSettings } from './AgentAiChangesDiffSection';
 import { AgentAiChangesFileTree } from './AgentAiChangesFileTree';
+import { startExtHostBootstrap } from '../../extensions/extHostBoot';
+
+// info 变更 diff 预览含 Monaco DiffEditor：懒加载，且先等扩展服务编排完成再求值 Monaco
+const AgentAiChangesDiffSection = lazy(async () => {
+	await startExtHostBootstrap();
+	const m = await import('./AgentAiChangesDiffSection');
+	return { default: m.AgentAiChangesDiffSection };
+});
 import { readLocal, writeLocal } from '../../utils/localStore';
 
 /** diff 视图设置持久化键 */
@@ -370,13 +378,15 @@ export function AgentAiChangesPanel({
 										{change.deletions > 0 ? <span className="ref-tcb-del">-{change.deletions}</span> : null}
 									</span>
 								</button>
-								<AgentAiChangesDiffSection
-									change={change}
-									diffText={previewDiffFor(change.path)}
-									collapsed={collapsed}
-									diffSettings={diffSettings}
-									emptyLabel={t('agent.changes.noDiff')}
-								/>
+								<Suspense fallback={null}>
+									<AgentAiChangesDiffSection
+										change={change}
+										diffText={previewDiffFor(change.path)}
+										collapsed={collapsed}
+										diffSettings={diffSettings}
+										emptyLabel={t('agent.changes.noDiff')}
+									/>
+								</Suspense>
 							</div>
 						);
 					})}

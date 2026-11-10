@@ -15,6 +15,7 @@ import type { StartupWindowPreference } from '../utils/preferencesSettings';
 /** 设置页导航 id（多 tab 整合后的一级导航） */
 export type SettingsNavId =
   | 'general'
+  | 'knowledge'
   | 'models'
   | 'agents'
   | 'scheduler'
@@ -29,6 +30,7 @@ export type SettingsNavId =
 /** 与 `app:requestOpenSettings` 白名单及侧栏顺序保持一致，供运行时校验导航 id */
 export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'general',
+  'knowledge',
   'models',
   'agents',
   'scheduler',
@@ -121,6 +123,8 @@ export type SettingsPageProps = {
   onClose: () => void;
   /** 打开设置页时的导航请求（新/旧 id 均可，内部经重定向映射解析） */
   initialNav: SettingsNavRequest;
+  /** 当前会话 id（用量面板展示会话级缓存指标；缺省不展示） */
+  threadId?: string | null;
   defaultModel: string;
   modelProviders: UserLlmProvider[];
   modelEntries: UserModelEntry[];

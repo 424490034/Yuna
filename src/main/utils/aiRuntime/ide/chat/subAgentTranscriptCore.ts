@@ -1,10 +1,13 @@
 /**
  * subAgentTranscriptCore — 子 agent 运行轨迹 transcript 落盘纯核心（洋葱圈 Core 层）
  * threadStore.appendAgentTranscript 语义：
- *  - 路径：<store 目录>/subagent_transcripts/<sanitize(threadId)>/<sanitize(agentId)>.md
+ *  - 路径：<store 目录>/subagent_transcripts/<sanitize(threadId)>/<sanitize(agentId)>.transcript.md
  *  - 内容：正文/thinking 全文、[tool] 名 + 截断 args、[result] 名 + success 标志
  * 纯逻辑无 IO：写盘执行器由 Service 层注入，便于单测。
  */
+
+/** transcript 文件名后缀；与最终结果 sidecar 的 .md 分离，避免完成态覆盖轨迹 */
+export const SUBAGENT_TRANSCRIPT_SUFFIX = '.transcript.md';
 
 /** transcript 单段 chunk 类型（与子 agent 流事件一一对应） */
 export type SubAgentTranscriptChunk =
@@ -36,7 +39,7 @@ export function getAgentTranscriptPath(
   if (!root) {
     return null;
   }
-  return `${root}/${sanitizeTranscriptFilePart(threadId)}/${sanitizeTranscriptFilePart(agentId)}.md`;
+  return `${root}/${sanitizeTranscriptFilePart(threadId)}/${sanitizeTranscriptFilePart(agentId)}${SUBAGENT_TRANSCRIPT_SUFFIX}`;
 }
 
 /** 工具调用 args 序列化截断（200 字符上限） */

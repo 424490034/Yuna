@@ -12,6 +12,9 @@ import path from 'node:path';
 
 import { runRgSearchStreaming } from '../../../../nodeServer/server/ideAsync/searchRgCore';
 import { DEFAULT_SEARCH_SETTINGS, toMaxFileSizeBytes, type SearchSettings } from '../../../../../../shared/ide/searchSettings';
+import type { FindCascadeResult } from '../find/findCascadeCore';
+import { runFindCascade } from '../find/findCascadeCore';
+import type { FindJudge } from '../find/findJudgeRunner';
 import { resolveAiRetrievalScope } from './aiRetrievalScopeCore';
 import { GREP_RG_MAX_FILES_SCANNED } from './grepRgArgsCore';
 import {
@@ -56,14 +59,14 @@ export const FIND_WEAK_SCORE = 0.4;
 /** 展示的命中文件数上限（收敛输出，避免退化成内容倾倒） */
 export const FIND_HITS_SHOWN = 12;
 
-/** 默认返回命中文件数（工具入参未指定时，保持既有展示上限） */
-export const FIND_MAX_RESULTS_DEFAULT = FIND_HITS_SHOWN;
+/** 默认返回命中文件数（与工具描述一致：default 20，最大 50） */
+export const FIND_MAX_RESULTS_DEFAULT = 20;
 
 /** 返回命中文件数硬上限 */
 export const FIND_MAX_RESULTS_CAP = 50;
 
 /** 归一返回命中数：非有限/非正数回退默认值，超过硬上限截断 */
-function normalizeFindMaxResults(value: number | undefined): number {
+export function normalizeFindMaxResults(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
     return FIND_MAX_RESULTS_DEFAULT;
   }
@@ -91,6 +94,8 @@ export interface FindSearchInput {
   timeoutMs?: number;
   /** 取消信号 */
   signal?: AbortSignal;
+  /** 判官（存在时走四阶段级联；缺省保持纯词法） */
+  judge?: FindJudge;
 }
 
 /** 单个命中行区间 */
@@ -129,7 +134,7 @@ export interface FindStats {
   filesRead: number;
   /** 读取的字节总数 */
   bytesRead: number;
-  /** 是否因行数上限截断 */
+  /** 是否发生截断（行数上限、覆盖度不完整或结果数上限） */
   truncated: boolean;
   /** 是否命中墙钟预算 */
   timedOut: boolean;
@@ -318,7 +323,81 @@ function normalizeByMax(values: readonly number[]): number {
  * 语义检索主流程：关键词词法先验 → 候选排序 → 分窗打分 → 行区间报告。
  * 全程实时扫描，不读也不写任何索引。
  */
+/** 把级联结果映射回既有 find 工具结果形状（文本/统计/命中） */
+function cascadeToOutcome(input: FindSearchInput, cascade: FindCascadeResult): FindOutcome {
+  const hits: FindHit[] = cascade.hits.map((hit) => ({
+    rel: hit.rel,
+    score: hit.contentScore,
+    lines: hit.linesSeen,
+    keywordHits: 0,
+    keywordTotal: cascade.keywords.length,
+    ranges: hit.ranges.map((range) => ({
+      start: range.start,
+      end: range.end,
+      score: range.p,
+      snippet: range.snippet,
+    })),
+  }));
+  const stats: FindStats = {
+    filesScanned: cascade.stats.listed,
+    filesRead: cascade.stats.filesRead,
+    bytesRead: cascade.stats.fileBytes,
+    // 级联覆盖度不完整或结果数被 max_results 截断时标记截断
+    truncated: cascade.coverage === 'partial' || cascade.totalHits > cascade.hits.length,
+    timedOut: false,
+    elapsedMs: cascade.stats.elapsedMs,
+    ...(cascade.stats.failures.length > 0 ? { error: cascade.stats.failures[0] } : {}),
+  };
+  return {
+    query: input.query,
+    keywords: cascade.keywords,
+    threshold: cascade.threshold,
+    hits,
+    stats,
+    text: cascade.text,
+  };
+}
+
+/**
+ * find 入口：带 judge 时走四阶段级联；judge 不可用/失败/超时回退纯词法结果。
+ * @param input 检索入参
+ * @returns 既有 find 工具结果形状
+ */
 export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
+  if (!input.judge) {
+    return runLexicalFind(input);
+  }
+  try {
+    const cascade = await runFindCascade({
+      root: input.root,
+      query: input.query,
+      extraKeywords: input.extraKeywords ?? [],
+      searchSettings: input.searchSettings ?? DEFAULT_SEARCH_SETTINGS,
+      maxResults: normalizeFindMaxResults(input.maxResults),
+      ...(input.scopePath ? { scopePath: input.scopePath } : {}),
+      ...(input.signal ? { signal: input.signal } : {}),
+      judge: input.judge,
+    });
+    if (cascade.coverage !== 'unavailable') {
+      return cascadeToOutcome(input, cascade);
+    }
+    const lexical = await runLexicalFind(input);
+    return {
+      ...lexical,
+      text: `judge unavailable — lexical fallback\n\n${lexical.text}`,
+    };
+  } catch (error) {
+    const lexical = await runLexicalFind(input);
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      ...lexical,
+      text: `judge failed (${reason}) — lexical fallback\n\n${lexical.text}`,
+    };
+  }
+}
+
+/** 纯词法 find 实现（judge 不可用或未配置时的回退路径） */
+export async function runLexicalFind(input: FindSearchInput): Promise<FindOutcome> {
   const startedAt = Date.now();
   const settings = input.searchSettings ?? DEFAULT_SEARCH_SETTINGS;
   const keywords = findKeywords(input.query, input.extraKeywords ?? []);
@@ -390,29 +469,35 @@ export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
     });
 
     // info 只读前 N 个候选：find 的收益来自收敛，读全仓会退化成更慢的 grep
+    // info 读取改为并行（与级联并行读取同口径），避免 20 个大文件串行拖慢单次 find
     const toRead = candidates.slice(0, FIND_FILES_READ);
-    const pending: Array<{ rel: string; lines: number; windows: FindWindow[] }> = [];
-    let bytesRead = 0;
-    for (const candidate of toRead) {
-      const absPath = path.resolve(input.root, candidate.rel);
-      const read = await readTextPrefix({ absPath, maxBytes: FIND_FILE_MAX_BYTES });
-      if (!read) {
-        continue;
-      }
-      bytesRead += read.bytes;
-      const windows = findWindows({
-        text: read.text,
-        windowBytes: FIND_WINDOW_BYTES,
-        keywords,
-        weights,
-      });
-      const selected = selectFindWindows({ windows, limit: FIND_WINDOWS_PER_FILE });
-      pending.push({
-        rel: candidate.rel,
-        lines: splitFindLines(read.text).length,
-        windows: selected,
-      });
-    }
+    const readOutcomes = await Promise.all(
+      toRead.map(async (candidate) => {
+        const absPath = path.resolve(input.root, candidate.rel);
+        const read = await readTextPrefix({ absPath, maxBytes: FIND_FILE_MAX_BYTES });
+        if (!read) {
+          return null;
+        }
+        const windows = findWindows({
+          text: read.text,
+          windowBytes: FIND_WINDOW_BYTES,
+          keywords,
+          weights,
+        });
+        const selected = selectFindWindows({ windows, limit: FIND_WINDOWS_PER_FILE });
+        return {
+          rel: candidate.rel,
+          lines: splitFindLines(read.text).length,
+          windows: selected,
+          bytes: read.bytes,
+        };
+      }),
+    );
+    const pending = readOutcomes.filter(
+      (entry): entry is { rel: string; lines: number; windows: FindWindow[]; bytes: number } =>
+        entry !== null,
+    );
+    const bytesRead = pending.reduce((acc, entry) => acc + entry.bytes, 0);
 
     // info 文件得分按「本次最强候选」归一：分数是相对词法相关度，不是概率。
     // info 分母取全部候选而非仅已读取的，否则榜首文件本身不完整时会把所有分数虚高到 1.00
@@ -477,11 +562,17 @@ export async function runFind(input: FindSearchInput): Promise<FindOutcome> {
       stats,
       text: (() => {
         const report = formatFindReport({ query: input.query, keywords, hits: shown, stats });
-        if (hits.length <= maxResults) {
-          return report;
-        }
         // info 命中数被显式上限截断：附提示，避免模型误判已看全部
-        return `${report}\n(showing first ${maxResults} hits of ${hits.length}; narrow the query or raise max_results)`;
+        const truncatedNote =
+          hits.length <= maxResults
+            ? ''
+            : `\n(showing first ${maxResults} hits of ${hits.length}; narrow the query or raise max_results)`;
+        // info 只读取前 N 个词法候选：显式声明阅读覆盖面，避免误判全仓已看全
+        const coverageNote =
+          candidates.length > toRead.length
+            ? `\n(read top ${toRead.length} of ${candidates.length} keyword candidates; other files may still match)`
+            : '';
+        return `${report}${truncatedNote}${coverageNote}`;
       })(),
     };
   } finally {
@@ -559,3 +650,4 @@ export function formatFindBytes(bytes: number): string {
   }
   return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
 }
+

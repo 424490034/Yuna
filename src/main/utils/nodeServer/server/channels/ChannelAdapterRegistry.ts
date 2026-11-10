@@ -294,6 +294,12 @@ class ChannelAdapterRegistry {
     });
 
     await this.restorePersistedChannels();
+    // info 启动后台任务泵并收敛上次进程遗留的活跃编排任务
+    void import('./orchestration/ChannelTaskPump')
+      .then(({ channelTaskPump }) => channelTaskPump.ensureStarted())
+      .catch((err) => {
+        aiLogger.warn(`[ChannelRegistry] 编排任务泵启动失败: ${String(err)}`);
+      });
   }
 
   /**

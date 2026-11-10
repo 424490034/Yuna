@@ -20,6 +20,9 @@ export type {
 /** 子代理记忆作用域 */
 export type AgentMemoryScope = 'none' | 'user' | 'project' | 'local';
 
+/** 子代理结构化输出 schema（JSON Schema 形状；null 表示纯文本输出） */
+export type SubagentOutputSchema = Record<string, unknown>;
+
 /** 运行时子代理定义（设置项与磁盘项统一形状） */
 export type RuntimeSubagentDefinition = {
   id: string;
@@ -28,13 +31,17 @@ export type RuntimeSubagentDefinition = {
   instructions: string;
   memoryScope: AgentMemoryScope;
   enabled: boolean;
-  origin: 'user' | 'project' | 'disk';
+  origin: 'user' | 'project' | 'disk' | 'builtin';
   /** 指定模型条目 id（空串 = 继承主对话模型；磁盘 frontmatter model / 设置域 model） */
   model: string;
   /** 工具白名单（空数组 = 不限制，继承默认子代理工具面；磁盘 frontmatter 逗号串 / 设置域数组） */
   tools: string[];
   /** 思考档位（空串 = 继承主对话档位；合法值 off/low/medium/high/max） */
   thinkingLevel: string;
+  /** 派生允许名单：false 禁止；true/缺省不限制；字符串为逗号分隔允许名单 */
+  spawns?: string | boolean | null;
+  /** 结构化输出 schema（缺省/ null = 纯文本输出） */
+  output?: SubagentOutputSchema | null;
   /** AgentManager 扩展运行时配置（缺省 = 旧定义，无扩展字段） */
   runtime?: RuntimeSubagentRuntimeConfig;
 };
@@ -51,6 +58,53 @@ const THINKING_LEVELS: readonly string[] = ['off', 'low', 'medium', 'high', 'max
 /** 字符串字段宽松归一 */
 function readString(v: unknown): string {
   return typeof v === 'string' ? v.trim() : '';
+}
+
+/**
+ * 归一派生允许名单：boolean 原样；字符串 true/false 转布尔，其余按逗号名单保留；
+ * 缺失/空串返回 undefined（= 未声明，运行时按禁止嵌套派生处理）。
+ */
+function normalizeSpawns(v: unknown): string | boolean | null | undefined {
+  if (typeof v === 'boolean') {
+    return v;
+  }
+  if (typeof v !== 'string') {
+    return undefined;
+  }
+  const text = v.trim();
+  if (!text) {
+    return undefined;
+  }
+  if (text === 'true') {
+    return true;
+  }
+  if (text === 'false') {
+    return false;
+  }
+  return text;
+}
+
+/**
+ * 归一结构化输出 schema：对象直用；JSON 字符串尝试解析；
+ * 非法/数组/空值返回 null（= 纯文本输出）。
+ */
+function normalizeOutput(v: unknown): SubagentOutputSchema | null {
+  const pick = (candidate: unknown): SubagentOutputSchema | null =>
+    candidate && typeof candidate === 'object' && !Array.isArray(candidate)
+      ? (candidate as SubagentOutputSchema)
+      : null;
+  const direct = pick(v);
+  if (direct) {
+    return direct;
+  }
+  if (typeof v === 'string' && v.trim()) {
+    try {
+      return pick(JSON.parse(v));
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 /**
@@ -93,6 +147,8 @@ export function normalizeSubagent(
     return [...seen];
   })();
   const thinkingRaw = readString(rec.thinkingLevel).toLowerCase();
+  const spawns = normalizeSpawns(rec.spawns);
+  const output = normalizeOutput(rec.output);
   return {
     id,
     name,
@@ -105,6 +161,9 @@ export function normalizeSubagent(
     model: typeof rec.model === 'string' ? rec.model.trim() : '',
     tools,
     thinkingLevel: THINKING_LEVELS.includes(thinkingRaw) ? thinkingRaw : '',
+    // info 仅声明时携带（旧定义保持原形状，向后兼容）
+    ...(spawns !== undefined ? { spawns } : {}),
+    ...(output ? { output } : {}),
     // info 仅当携带扩展字段时生成 runtime（旧定义保持原形状，向后兼容）
     ...(hasSubagentRuntimeInput(rec)
       ? { runtime: normalizeSubagentRuntime(rec.runtime, rec) }
@@ -140,56 +199,54 @@ export function filterEnabledDefinitions(
   return pool.filter((d) => d.enabled);
 }
 
-/** 注入块内单个子代理 instructions 字符上限（超限截断 + read_file 引导；防大规模子代理池注入撑爆首问） */
-const SUBAGENT_INSTRUCTIONS_MAX_CHARS = 2_000;
+/** Subagents 注入块总字节预算（超预算后不再追加条目，防大规模子代理池撑爆首问前缀） */
+const SUBAGENTS_BLOCK_MAX_BYTES = 8_000;
 
-/** Subagents 注入块总字节预算（超出后剩余条目仅渲染条目头不渲染正文） */
-const SUBAGENTS_BLOCK_MAX_BYTES = 24_000;
+/** Subagents 注入条目上限（目录级护栏，超出按名称截断） */
+const SUBAGENTS_INDEX_MAX_ITEMS = 80;
 
-/** 截断单个子代理 instructions 并附按需读取引导 */
-function truncateInstructions(instructions: string): string {
-  if (instructions.length <= SUBAGENT_INSTRUCTIONS_MAX_CHARS) {
-    return instructions;
-  }
-  return (
-    instructions.slice(0, SUBAGENT_INSTRUCTIONS_MAX_CHARS) +
-    '\n… (instructions truncated; read the agent definition file for the full text if needed)'
-  );
+/** 工具描述中的子代理描述上限（与 omp Available Agents 同口径：名称 + 单行描述） */
+const SUBAGENTS_TOOL_DESCRIPTION_CAP = 120;
+
+/** 单行折叠文本（frontmatter description 可能含换行/制表符） */
+function singleLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 /**
- * 渲染 `#### Subagents` 系统提示区块（仅 enabled 项；空池返回空串不注入）
- * 每项条目头（name/description/memoryScope）+ 截断后的工作指令正文；
- * 块总字节预算兜底：超预算后剩余条目仅渲染条目头（防大规模子代理池撑爆首问前缀）
+ * 渲染 TaskCreate 工具描述中的 Available Agents 段（omp 同款：清单随工具 schema，不占 system 静态主体）。
+ * 仅保留 name + 单行描述；origin/memoryScope 不进入选择面，避免固定前缀膨胀。
+ * @param pool 子代理定义池
+ * @returns 工具描述追加段；空池返回空串
  */
-export function buildSubagentsSystemAppend(pool: RuntimeSubagentDefinition[]): string {
+export function buildSubagentsToolCatalog(pool: RuntimeSubagentDefinition[]): string {
   const enabled = filterEnabledDefinitions(pool);
   if (enabled.length === 0) {
     return '';
   }
-  const header =
-    '#### Subagents\n\n' +
-    '以下为已配置的子代理。需要委派独立任务时，调用 TaskCreate 并传入 subagentType=<name> 与 prompt（任务目标与必要上下文）；\n' +
-    '子代理在后台执行，完成后结果会自动回填，可用 TaskList / TaskOutput 查询。';
-  let used = Buffer.byteLength(header, 'utf8');
-  const items: string[] = [];
+  let used = 0;
+  const lines: string[] = [];
+  let omitted = 0;
   for (const d of enabled) {
-    // info 条目头：来源 + 描述 + 记忆作用域
-    const head =
-      `- **${d.name}**（${d.origin === 'disk' ? '磁盘' : d.origin === 'user' ? '用户级' : '项目级'}）：${d.description || '（无描述）'}｜记忆作用域: ${d.memoryScope}`;
-    // info 工作指令截断渲染（超限附 read_file 引导）；块超预算后仅条目头
-    const body = d.instructions.trim() ? `\n工作指令：\n${truncateInstructions(d.instructions)}` : '';
-    const cost = Buffer.byteLength(head + body, 'utf8');
-    if (used + cost > SUBAGENTS_BLOCK_MAX_BYTES && items.length > 0 && body) {
-      items.push(head);
-      used += Buffer.byteLength(head, 'utf8');
+    if (lines.length >= SUBAGENTS_INDEX_MAX_ITEMS) {
+      omitted += 1;
       continue;
     }
-    items.push(`${head}${body}`);
+    const description = singleLine(d.description ?? '').slice(0, SUBAGENTS_TOOL_DESCRIPTION_CAP);
+    const line = `- \`${d.name}\`${description ? `: ${description}` : ''}`;
+    const cost = Buffer.byteLength(line, 'utf8') + 1;
+    if (used + cost > SUBAGENTS_BLOCK_MAX_BYTES) {
+      omitted += 1;
+      continue;
+    }
+    lines.push(line);
     used += cost;
   }
-  // info 条目独立成段（空行分隔），防多行指令与相邻条目粘连
-  return [header, ...items].join('\n\n');
+  if (lines.length === 0) {
+    return '';
+  }
+  const tail = omitted > 0 ? `\n…（其余 ${omitted} 个子代理省略，可按名称直接传入 subagentType）` : '';
+  return `# Available Agents\n\n${lines.join('\n')}${tail}`;
 }
 
 /**

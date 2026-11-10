@@ -25,6 +25,7 @@ import { BotChannelLogDialog } from './bots/BotChannelLogDialog';
 import { WechatScanModal } from './bots/WechatScanModal';
 import { OneBotConfigSection } from './bots/OneBotConfigSection';
 import { OneBotRiskGateModal } from './bots/OneBotRiskGateModal';
+import { useSettingsOverlayEscape } from './settingsOverlayStack';
 import { useRequest } from '../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../consts/request';
 import { checkApprovalRelayRoles } from '../../../../../../../../shared/ide/onebotApprovalRoles';
@@ -251,8 +252,8 @@ function patchQqAccess(
 		qq: {
 			...(item.qq ?? {}),
 			access: {
-				c2c: kind === 'c2c' ? mode : (item.qq?.access?.c2c ?? 'allowlist'),
-				group: kind === 'group' ? mode : (item.qq?.access?.group ?? 'allowlist'),
+				c2c: kind === 'c2c' ? mode : (item.qq?.access?.c2c ?? 'open'),
+				group: kind === 'group' ? mode : (item.qq?.access?.group ?? 'open'),
 			},
 		},
 	};
@@ -280,11 +281,11 @@ function ensurePlatformShape(item: BotIntegrationConfig, platform: BotPlatform):
 					ownerIds: item.qq.ownerIds ?? [],
 					adminIds: item.qq.adminIds ?? [],
 					access: {
-						c2c: item.qq.access?.c2c ?? 'allowlist',
-						group: item.qq.access?.group ?? 'allowlist',
+						c2c: item.qq.access?.c2c ?? 'open',
+						group: item.qq.access?.group ?? 'open',
 					},
 			  }
-			: { allowedChatIds: [], access: { c2c: 'allowlist', group: 'allowlist' } },
+			: { allowedChatIds: [], access: { c2c: 'open', group: 'open' } },
 		wechat: item.wechat
 			? { ...item.wechat, allowedChatIds: item.wechat.allowedChatIds ?? [] }
 			: { allowedChatIds: [] },
@@ -683,18 +684,8 @@ function BotEditorModal(props: BotEditorModalProps) {
 		};
 	}, []);
 
-	useEffect(() => {
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === 'Escape') {
-				event.preventDefault();
-				onClose();
-			}
-		};
-		window.addEventListener('keydown', onKeyDown);
-		return () => {
-			window.removeEventListener('keydown', onKeyDown);
-		};
-	}, [onClose]);
+	// info Esc 经设置页弹层栈统一关闭（只关最上层）
+	useSettingsOverlayEscape(true, onClose);
 
 	const patchDraft = (patch: Partial<BotIntegrationConfig>) => onChangeDraft({ ...draft, ...patch });
 	const patchSkill = (id: string, patch: Partial<AgentSkill>) =>
@@ -871,6 +862,65 @@ function BotEditorModal(props: BotEditorModalProps) {
 					<section className="ref-settings-bot-section">
 						<div className="ref-settings-bots-section-head">
 							<div>
+								<div className="ref-settings-bots-section-kicker">{t('settings.bots.section.orchestration.kicker')}</div>
+								<h5 className="ref-settings-bots-section-title">{t('settings.bots.section.orchestration.title')}</h5>
+							</div>
+							<p className="ref-settings-bots-section-copy">{t('settings.bots.section.orchestration.copy')}</p>
+						</div>
+						<div className="ref-settings-bot-grid">
+							<label className="ref-settings-field">
+								<span>{t('settings.bots.field.orchestrationEnabled')}</span>
+								<div className="ref-settings-bot-segment">
+									<button
+										type="button"
+										className={`ref-settings-bot-segment-btn ${draft.orchestrationEnabled !== false ? 'is-active' : ''}`}
+										onClick={() => patchDraft({ orchestrationEnabled: true })}
+									>
+										{t('settings.bots.switch.on')}
+									</button>
+									<button
+										type="button"
+										className={`ref-settings-bot-segment-btn ${draft.orchestrationEnabled === false ? 'is-active' : ''}`}
+										onClick={() => patchDraft({ orchestrationEnabled: false })}
+									>
+										{t('settings.bots.switch.off')}
+									</button>
+								</div>
+								<p className="ref-settings-field-hint">{t('settings.bots.hint.orchestrationEnabled')}</p>
+							</label>
+							<label className="ref-settings-field">
+								<span>{t('settings.bots.field.supervisorWorkspace')}</span>
+								<input
+									value={draft.supervisorWorkspaceRoot ?? ''}
+									onChange={(event) => patchDraft({ supervisorWorkspaceRoot: event.target.value })}
+									placeholder={t('settings.bots.placeholder.supervisorWorkspace')}
+								/>
+								<p className="ref-settings-field-hint">{t('settings.bots.hint.supervisorWorkspace')}</p>
+							</label>
+							<label className="ref-settings-field">
+								<span>{t('settings.bots.field.orchestrationWait')}</span>
+								<input
+									type="number"
+									min={0}
+									max={300}
+									value={draft.orchestrationWaitSeconds ?? 30}
+									onChange={(event) =>
+										patchDraft({
+											orchestrationWaitSeconds: Math.max(
+												0,
+												Math.min(300, Number(event.target.value) || 0),
+											),
+										})
+									}
+								/>
+								<p className="ref-settings-field-hint">{t('settings.bots.hint.orchestrationWait')}</p>
+							</label>
+						</div>
+					</section>
+
+					<section className="ref-settings-bot-section">
+						<div className="ref-settings-bots-section-head">
+							<div>
 								<div className="ref-settings-bots-section-kicker">{platformLabel(draft.platform, t)}</div>
 								<h5 className="ref-settings-bots-section-title">{t('settings.bots.section.connection.title')}</h5>
 							</div>
@@ -1030,7 +1080,7 @@ function BotEditorModal(props: BotEditorModalProps) {
 									<label className="ref-settings-field">
 										<span>{t('settings.bots.qq.access.c2c.label')}</span>
 										<VoidSelect
-											value={draft.qq?.access?.c2c ?? 'allowlist'}
+											value={draft.qq?.access?.c2c ?? 'open'}
 											onChange={(next) =>
 												onChangeDraft(patchQqAccess(draft, 'c2c', next as QqAccessMode))
 											}
@@ -1044,7 +1094,7 @@ function BotEditorModal(props: BotEditorModalProps) {
 									<label className="ref-settings-field">
 										<span>{t('settings.bots.qq.access.group.label')}</span>
 										<VoidSelect
-											value={draft.qq?.access?.group ?? 'allowlist'}
+											value={draft.qq?.access?.group ?? 'open'}
 											onChange={(next) =>
 												onChangeDraft(patchQqAccess(draft, 'group', next as QqAccessMode))
 											}

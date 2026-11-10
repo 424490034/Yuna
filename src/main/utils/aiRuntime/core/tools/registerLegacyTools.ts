@@ -7,8 +7,6 @@ import type { ToolEntry } from './types';
 
 // info basics - 系统与文件操作
 import { executeCommand } from '../../../ai/tools/basics/executeCommand';
-import { readFile } from '../../../ai/tools/basics/readFile';
-import { writeFile } from '../../../ai/tools/basics/writeFile';
 import { appendFile } from '../../../ai/tools/basics/appendFile';
 import { createDirectories } from '../../../ai/tools/basics/createDirectories';
 import { listDirectory } from '../../../ai/tools/basics/listDirectory';
@@ -28,7 +26,6 @@ import { checkPathExists } from '../../../ai/tools/basics/checkPathExists';
 import { openPath } from '../../../ai/tools/basics/openPath';
 import { httpRequest } from '../../../ai/tools/basics/httpRequest';
 import { searchInFiles } from '../../../ai/tools/basics/searchInFiles';
-import { searchInFilesRg } from '../../../ai/tools/basics/searchInFilesRg';
 import { hostStaticResource } from '../../../ai/tools/basics/hostStaticResource';
 import { analyzeWebPage } from '../../../ai/tools/basics/analyzeWebPage';
 
@@ -104,12 +101,8 @@ import { browserDownloadCaptured } from '../../../ai/tools/basics/browserAutomat
 
 // info openclaw 兼容工具
 import { openclawApplyPatchTool } from '../../../ai/tools/openclaw/applyPatch/tool';
-import { openclawEditTool } from '../../../ai/tools/openclaw/edit/tool';
-import { openclawGlobTool } from '../../../ai/tools/openclaw/glob/tool';
-import { openclawGrepTool } from '../../../ai/tools/openclaw/grep/tool';
 
-// info IDE 灰度开关：IDE 模式下旧文件工具被 IDE 代理五件套（read/write/edit/grep/glob）替代
-import { getAiToolsMode } from '../../../ai/tools/ide/ideToolsConfig';
+// info IDE 原生代理工具：文件工具统一由 IDE 代理五件套（read/write/edit/grep/glob）替代
 import {
   createIdeToolProxies,
   refreshIdeToolProxyDescriptions,
@@ -142,27 +135,7 @@ function legacyToEntry(toolDef: AnyAgentTool<any>, namespace: string): ToolEntry
   };
 }
 
-// info 旧文件工具注册（IDE 模式跳过：read/write/searchInFilesRg 由 IDE 代理五件套接管）
-function legacyFileToolEntries(): ToolEntry[] {
-  if (getAiToolsMode() === 'ide') return [];
-  return [
-    legacyToEntry(readFile, 'legacy.basics'),
-    legacyToEntry(writeFile, 'legacy.basics'),
-    legacyToEntry(searchInFilesRg, 'legacy.basics'),
-  ];
-}
-
-// info openclaw 文件编辑类工具注册（IDE 模式跳过：edit/glob/grep 由 IDE 代理接管）
-function legacyOpenclawFileToolEntries(): ToolEntry[] {
-  if (getAiToolsMode() === 'ide') return [];
-  return [
-    legacyToEntry(openclawEditTool, 'legacy.openclaw'),
-    legacyToEntry(openclawGlobTool, 'legacy.openclaw'),
-    legacyToEntry(openclawGrepTool, 'legacy.openclaw'),
-  ];
-}
-
-// info IDE 代理工具注册（仅 IDE 模式；IdeToolWorkerClient 懒启动，注册期不会拉起 worker 进程）
+// info IDE 代理工具注册（IdeToolWorkerClient 懒启动，注册期不会拉起 worker 进程）
 // info IDE 专用包装把 description/inputSchema 定义为 getter 透传 proxy 对象：
 // info describe 分档刷新（edit hashline→replace 变体）写回 proxy 后，每轮序列化无需重建包装即生效
 /** 已注册 IDE 代理工具实例组（供 refreshRegisteredOmpProxyDescriptions 按模型刷新） */
@@ -192,7 +165,6 @@ function ideProxyToEntry(toolDef: AnyAgentTool, namespace: string): ToolEntry {
 }
 
 function ideProxyToolEntries(): ToolEntry[] {
-  if (getAiToolsMode() !== 'ide') return [];
   registeredOmpProxyTools = createIdeToolProxies();
   return registeredOmpProxyTools.map((proxyTool) =>
     ideProxyToEntry(proxyTool, 'legacy.ide'),
@@ -212,7 +184,6 @@ export function registerLegacyTools(registry: ToolRegistry): void {
   const entries: ToolEntry[] = [
     // info basics 分组 — 系统与文件操作
     legacyToEntry(executeCommand, 'legacy.basics'),
-    ...legacyFileToolEntries(),
     legacyToEntry(appendFile, 'legacy.basics'),
     legacyToEntry(createDirectories, 'legacy.basics'),
     legacyToEntry(listDirectory, 'legacy.basics'),
@@ -279,7 +250,6 @@ export function registerLegacyTools(registry: ToolRegistry): void {
     legacyToEntry(webFetchTool, 'legacy.openclaw'),
     legacyToEntry(webSearchTool, 'legacy.openclaw'),
     legacyToEntry(openclawApplyPatchTool, 'legacy.openclaw'),
-    ...legacyOpenclawFileToolEntries(),
 
     // info wallpaper 分组
     legacyToEntry(queryWallpaperList, 'legacy.wallpaper'),

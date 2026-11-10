@@ -7,7 +7,7 @@ import { IdeLocalUrlHandler } from './ideLocalUrlCore';
 import { IdeXdevProtocolHandler } from './ideXdevProtocol';
 import { makeXdevTool } from './ideXdevCore.testHelpers';
 import type { XdevState } from './ideXdevCore';
-import { executeInternalUrlRead, executeInternalUrlWrite, isIdeUrlTarget, parseIdeUrlFileWriteTarget, resolveUrlWriteGateAction } from './ideUrlDispatch';
+import { executeInternalUrlRead, executeInternalUrlWrite, executeInternalUrlWriteContent, isIdeUrlTarget, parseIdeUrlFileWriteTarget, resolveUrlWriteGateAction } from './ideUrlDispatch';
 import type { InternalUrl, ProtocolHandler, ResolveContext, UrlToolSession } from './ideUrlRouterTypes';
 import { parseInternalUrl } from './ideUrlParseCore';
 import type { InteractionSafetySettings } from './toolPermissionRuleEngine';
@@ -111,6 +111,36 @@ describe('read/write 协议路由分流', () => {
 				writeContext: { session: env.session, toolCall: { id: 'c1' } },
 			});
 			expect(readonly).toContain('read memory: a.md');
+		} finally {
+			await fs.rm(env.root, { recursive: true, force: true });
+		}
+	});
+
+	it('writeContent：设备图片块保留在结构化结果中（文本视图仍只回文本）', async () => {
+		const env = await makeEnv();
+		try {
+			// 覆盖设备执行结果：文本 + 图片块
+			const tool = env.state.tools.get('memory_search');
+			if (tool) {
+				tool.execute = async () => ({
+					text: 'shot',
+					images: [{ data: 'AAAA', mimeType: 'image/png' }],
+				});
+			}
+			const options = {
+				enabled: true,
+				context: env.context,
+				writeContext: { session: env.session, toolCall: { id: 'c7' } },
+			};
+			// 结构化结果保留图片块
+			const structured = await executeInternalUrlWriteContent('xd://memory_search', '{"filename":"a.md"}', options);
+			expect(structured?.content).toEqual([
+				{ type: 'text', text: 'shot' },
+				{ type: 'image', data: 'AAAA', mimeType: 'image/png' },
+			]);
+			// 文本视图包装器保持既有契约（仅文本）
+			const text = await executeInternalUrlWrite('xd://memory_search', '{"filename":"a.md"}', options);
+			expect(text).toBe('shot');
 		} finally {
 			await fs.rm(env.root, { recursive: true, force: true });
 		}

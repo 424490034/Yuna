@@ -127,6 +127,7 @@ const terminalMock = {
 jest.mock('../../terminal/terminalSessionService', () => terminalMock);
 
 import { buildIdeToolSet } from '../ideChatService';
+import { writeIdeXdevEnabled } from '../ideXdevSettingsCore';
 
 /** 构造放行 shell 命令的交互上下文（always 档：命令不弹审批） */
 function makeInteraction(threadId: string) {
@@ -156,8 +157,13 @@ function getExecute(set: Record<string, unknown>, name: string) {
 	return tool as { execute: (input: unknown) => Promise<string> };
 }
 
+/** 写入 agent 域设置（与设置面板持久化同构） */
+
+
 describe('terminal run 会话内执行', () => {
 	beforeEach(() => {
+		// info 关闭 xdev 挂载，terminal 保持在顶层工具面（本用例验证会话内执行）
+		writeIdeXdevEnabled(false);
 		terminalMock.observeSession.mockClear();
 		terminalMock.writeTerminalSession.mockClear();
 		terminalMock.setTerminalSessionCwd.mockClear();

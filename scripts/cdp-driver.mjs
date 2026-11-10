@@ -429,7 +429,10 @@ for (let i = 0; i < raw.length; i += 1) {
   } finally {
     client.ws.close();
   }
-})().catch((err) => {
+})().then(() => {
+  // info 强制退出：WebSocket close 握手可能悬挂，短暂延迟仅用于刷出 stdout
+  setTimeout(() => process.exit(0), 50);
+}).catch((err) => {
   emit({ error: err.message });
   process.exit(1);
 });

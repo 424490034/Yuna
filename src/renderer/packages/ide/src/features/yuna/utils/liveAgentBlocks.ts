@@ -4,6 +4,7 @@
 import type { TFunction } from '../i18n';
 import {
 	buildStreamingToolSegments,
+	classifyToolRenderClass,
 	finalizeAssistantSegmentsForRender,
 	segmentsFromClosedToolRound,
 	segmentsFromPendingToolCall,
@@ -423,6 +424,19 @@ export function extractTodosFromLiveBlocks(
 	return lastTodos;
 }
 
+/** 解析工具参数 JSON（流式部分参数可能不合法，回落空对象） */
+function parseToolArgsObject(raw: string): Record<string, unknown> {
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+			return parsed as Record<string, unknown>;
+		}
+	} catch {
+		// 流式参数未闭合：回落空对象
+	}
+	return {};
+}
+
 /** 块列表 → 与 ChatMarkdown 一致的 AssistantSegment[]（不经由整段 content 解析） */
 export function liveBlocksToAssistantSegments(blocks: LiveAgentBlock[], t: TFunction): AssistantSegment[] {
 	const out: AssistantSegment[] = [];
@@ -437,18 +451,6 @@ export function liveBlocksToAssistantSegments(blocks: LiveAgentBlock[], t: TFunc
 				text: b.text,
 				startedAt: b.startedAt,
 				endedAt: b.endedAt,
-			});
-		} else if (b.type === 'tool_progress') {
-			const text =
-				b.detail != null && b.detail !== ''
-					? t('agent.toolProgress.detail', { name: b.toolName, detail: b.detail })
-					: b.phase === 'executing'
-						? t('agent.toolProgress.executing', { name: b.toolName })
-						: `${b.toolName} (${b.phase})`;
-			out.push({
-				type: 'activity',
-				text,
-				status: 'info',
 			});
 		} else if (b.type === 'tool') {
 			if (b.name === 'TodoWrite') {
@@ -487,6 +489,34 @@ export function liveBlocksToAssistantSegments(blocks: LiveAgentBlock[], t: TFunc
 						status: b.phase === 'running' ? 'pending' : 'success',
 					});
 				}
+				continue;
+			}
+			const rawArgsJson =
+				b.phase === 'streaming_args' ? b.partialJson : b.argsJson || b.partialJson || '{}';
+			const parsedArgs = parseToolArgsObject(rawArgsJson);
+			const renderClass = classifyToolRenderClass(
+				b.name,
+				parsedArgs,
+				b.phase === 'done' ? (b.resultText ?? '') : undefined
+			);
+			if (renderClass === 'outcome_marker') {
+				// info 显式分段标记：参数流阶段不入段，落定后产出不可见切分点
+				if (b.phase !== 'streaming_args') {
+					out.push({ type: 'outcome_marker' });
+				}
+				continue;
+			}
+			if (renderClass === 'hidden') {
+				continue;
+			}
+			if (renderClass === 'tool_call') {
+				out.push({
+					type: 'tool_call',
+					name: b.name,
+					args: parsedArgs,
+					result: b.phase === 'done' ? b.resultText : undefined,
+					success: b.phase === 'done' ? b.success !== false : undefined,
+				});
 				continue;
 			}
 			if (b.phase === 'streaming_args') {

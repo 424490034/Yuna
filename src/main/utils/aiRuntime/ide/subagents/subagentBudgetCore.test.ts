@@ -2,8 +2,10 @@
 import {
   buildSubagentBudgetNotice,
   buildSubagentBudgetPrepareStep,
+  buildSubagentFinalStepInstruction,
   createSubagentCrossRoundBudget,
   resolveSubagentStepBudget,
+  shouldForceSubagentFinalStep,
   shouldInjectSubagentBudgetNotice,
 } from './subagentBudgetCore';
 
@@ -62,6 +64,30 @@ describe('buildSubagentBudgetNotice', () => {
   });
 });
 
+describe('shouldForceSubagentFinalStep', () => {
+  const budget = resolveSubagentStepBudget(10)!;
+
+  it('最后一步（hardStopAt-1）起强制收尾', () => {
+    expect(shouldForceSubagentFinalStep(8, budget)).toBe(false);
+    expect(shouldForceSubagentFinalStep(9, budget)).toBe(true);
+    expect(shouldForceSubagentFinalStep(10, budget)).toBe(true);
+  });
+
+  it('预算禁用时恒不强制', () => {
+    expect(shouldForceSubagentFinalStep(99, null)).toBe(false);
+  });
+});
+
+describe('buildSubagentFinalStepInstruction', () => {
+  it('文案要求 partial 并说明工具已禁用', () => {
+    const budget = resolveSubagentStepBudget(10)!;
+    const text = buildSubagentFinalStepInstruction(9, budget);
+    expect(text).toContain('工具已禁用');
+    expect(text).toContain('[status: partial]');
+    expect(text).toContain('9');
+  });
+});
+
 describe('buildSubagentBudgetPrepareStep', () => {
   it('预算禁用返回 undefined（不装配 prepareStep）', () => {
     expect(buildSubagentBudgetPrepareStep(Number.POSITIVE_INFINITY)).toBeUndefined();
@@ -79,9 +105,22 @@ describe('buildSubagentBudgetPrepareStep', () => {
     expect(result).toBeDefined();
     expect(result!.messages).toHaveLength(2);
     expect(original).toHaveLength(1);
-    const notice = result!.messages[1] as { role: string; content: string };
+    const notice = result!.messages![1] as { role: string; content: string };
     expect(notice.role).toBe('user');
     expect(notice.content).toContain('收尾');
+  });
+
+  it('最后一步：禁用工具并追加强制收尾指令', () => {
+    const prepare = buildSubagentBudgetPrepareStep(10)!;
+    const result = prepare({
+      messages: [{ role: 'user' as const, content: 'a' }],
+      steps: [{}, {}, {}, {}, {}, {}, {}, {}, {}],
+    });
+    expect(result).toBeDefined();
+    expect(result!.activeTools).toEqual([]);
+    expect(result!.toolChoice).toBe('none');
+    const last = result!.messages?.[1] as { content: string } | undefined;
+    expect(last?.content).toContain('[status: partial]');
   });
 
   it('steps 缺失时按 0 步处理（不注入，fail-safe）', () => {
@@ -94,7 +133,7 @@ describe('buildSubagentBudgetPrepareStep', () => {
     // info 本轮 0 步，但累计 8 步已达通知起点（floor(10*0.8)=8）
     const result = prepare({ messages: [{ role: 'user', content: 'a' }], steps: [] });
     expect(result).toBeDefined();
-    const notice = result!.messages[1] as { role: string; content: string };
+    const notice = result!.messages![1] as { role: string; content: string };
     expect(notice.content).toContain('8');
   });
 

@@ -383,6 +383,9 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'workspaceFileIndex:status',
   'workspace:pickComposerImages',
   'workspace:listDiskSkills',
+  // info 媒体预览：token 签发 + 文件元信息（外部变更对账）
+  'workspace:mediaToken',
+  'fs:stat',
   'workspace:listPromptTemplates',
   'workspace:deleteSkillFromDisk',
   'workspace:openInExternalTool',
@@ -611,6 +614,13 @@ const IDE_SETTINGS_ACTIONS_RPC_CHANNELS = new Set<string>([
   'settings:syncBotChannels',
   'settings:botChannelStatus',
   'settings:listBotAgents',
+  // info 微信扫码登录四通道与账号态：平台环境必须转发主进程，禁止落到 mock 空实现
+  'settings:wechatBotStartScan',
+  'settings:wechatBotPollStatus',
+  'settings:wechatBotSubmitVerifyCode',
+  'settings:wechatBotCancelScan',
+  'settings:wechatBotDisconnect',
+  'settings:wechatBotListAccounts',
   'workspaceAgent:get',
   'workspaceAgent:set',
   'workspaceAgent:resetYunaDir',
@@ -2665,6 +2675,9 @@ export const createYunaShellMock = () => ({
     subscribePlatformChannel('yuna-shell:workspaceFsChanged', (payload) =>
       callback((payload ?? {}) as { rootKey?: string }),
     ),
+  // info 主进程参考项目增删广播（跨窗口同步资源管理器根清单）
+  subscribeWorkspaceRefsChanged: (callback: () => void) =>
+    subscribePlatformChannel('yuna-shell:workspaceRefsChanged', () => callback()),
   // info 主进程大文件导入进度广播（分片复制/校验阶段）
   subscribeWorkspaceTransferProgress: (callback: (payload: unknown) => void) =>
     subscribePlatformChannel('yuna-shell:workspaceTransferProgress', (payload) =>

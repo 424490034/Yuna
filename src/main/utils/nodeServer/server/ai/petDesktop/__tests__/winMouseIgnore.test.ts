@@ -3,7 +3,12 @@
 jest.mock('electron', () => ({
   BrowserWindow: jest.fn(),
   screen: { getPrimaryDisplay: jest.fn(), getCursorScreenPoint: jest.fn(() => ({ x: 0, y: 0 })) },
-  ipcMain: { on: jest.fn() },
+  ipcMain: {
+    on: jest.fn(),
+    handle: jest.fn(),
+    removeHandler: jest.fn(),
+    removeAllListeners: jest.fn(),
+  },
 }));
 
 // info 避开主进程入口真实初始化
@@ -17,6 +22,7 @@ jest.mock('../../../../../../utils/petDesktop/petIdeEventBridge', () => ({
   registerPetWindow: jest.fn(),
   initPetIdeEventBridge: jest.fn(),
   pushPetSettingsSnapshot: jest.fn(),
+  pushCurrentWorkState: jest.fn(),
 }));
 
 /** 工作区桩（1920×1040，任务栏预留 40px） */
@@ -42,6 +48,14 @@ type FakeWindow = {
   getBounds: jest.Mock<{ x: number; y: number; width: number; height: number }, []>;
   /** 置顶设置 */
   setAlwaysOnTop: jest.Mock<void, [boolean, string]>;
+  /** 任务栏隐藏设置 */
+  setSkipTaskbar: jest.Mock<void, [boolean]>;
+  /** 窗口边界设置 */
+  setBounds: jest.Mock<void, [unknown]>;
+  /** 关闭窗口 */
+  close: jest.Mock<void, []>;
+  /** 渲染进程通道（推送看板布局等） */
+  webContents: { send: jest.Mock<void, [string, unknown]> };
   /** 鼠标穿透设置 */
   setIgnoreMouseEvents: jest.Mock<void, [boolean, { forward: boolean }]>;
   /** 存活状态 */
@@ -59,6 +73,10 @@ const createFakeWindow = (): FakeWindow => ({
   isVisible: jest.fn(() => true),
   getBounds: jest.fn(() => ({ ...WORK_AREA })),
   setAlwaysOnTop: jest.fn(),
+  setSkipTaskbar: jest.fn(),
+  setBounds: jest.fn(),
+  close: jest.fn(),
+  webContents: { send: jest.fn() },
   setIgnoreMouseEvents: jest.fn(),
   isDestroyed: jest.fn(() => false),
 });
@@ -90,14 +108,18 @@ beforeEach(async () => {
 });
 
 describe('createKKDesktopWin（经 openKKDesktopWin 触发）', () => {
-  it('窗口尺寸覆盖主屏工作区并对齐工作区原点', () => {
+  it('窗口为工作区内的实体小窗（尺寸受限且坐标有限）', () => {
     winModule.openKKDesktopWin();
     /** BrowserWindow 构造入参 */
     const options = electronMock.BrowserWindow.mock.calls[0][0];
-    expect(options.x).toBe(WORK_AREA.x);
-    expect(options.y).toBe(WORK_AREA.y);
-    expect(options.width).toBe(WORK_AREA.width);
-    expect(options.height).toBe(WORK_AREA.height);
+    // info 桌宠已改为实体小窗：不铺满工作区，但尺寸必须为正且不超过工作区
+    expect(options.width).toBeGreaterThan(0);
+    expect(options.height).toBeGreaterThan(0);
+    expect(options.width).toBeLessThanOrEqual(WORK_AREA.width);
+    expect(options.height).toBeLessThanOrEqual(WORK_AREA.height);
+    // info 初始坐标按角落铺放，必须是有限数值
+    expect(Number.isFinite(options.x)).toBe(true);
+    expect(Number.isFinite(options.y)).toBe(true);
   });
 
   it('保留透明/置顶/不进任务栏/无阴影且不可调整尺寸', () => {
@@ -109,7 +131,8 @@ describe('createKKDesktopWin（经 openKKDesktopWin 触发）', () => {
     expect(options.hasShadow).toBe(false);
     expect(options.frame).toBe(false);
     expect(options.resizable).toBe(false);
-    expect(options.movable).toBe(false);
+    // info 实体小窗支持拖动
+    expect(options.movable).toBe(true);
   });
 
   it('就绪后开启全屏鼠标穿透（forward 模式保留页面命中检测）', () => {
@@ -121,6 +144,24 @@ describe('createKKDesktopWin（经 openKKDesktopWin 触发）', () => {
     expect(readyCall).toBeDefined();
     (readyCall as unknown as [string, () => void])[1]();
     expect(fakeWin.setIgnoreMouseEvents).toHaveBeenCalledWith(true);
+  });
+
+  it('显示后重申任务栏隐藏（覆盖 hide→show 后任务栏条目复现）', () => {
+    winModule.openKKDesktopWin();
+    const readyCall = fakeWin.once.mock.calls.find(
+      ([event]) => event === 'ready-to-show',
+    );
+    expect(readyCall).toBeDefined();
+    (readyCall as unknown as [string, () => void])[1]();
+    // info 就绪显示即重申一次
+    expect(fakeWin.setSkipTaskbar).toHaveBeenCalledWith(true);
+
+    fakeWin.setSkipTaskbar.mockClear();
+    // info 触发 show 事件（再次显示场景），应再次重申
+    const showCall = fakeWin.on.mock.calls.find(([event]) => event === 'show');
+    expect(showCall).toBeDefined();
+    (showCall as unknown as [string, () => void])[1]();
+    expect(fakeWin.setSkipTaskbar).toHaveBeenCalledWith(true);
   });
 });
 

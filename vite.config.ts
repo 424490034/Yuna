@@ -103,6 +103,8 @@ let mainRestartInProgress = false;
 // 此时 rollup 产物已完整落盘，彻底规避构建中途重启加载半成品 chunk 的竞态；
 // 若应用此前已崩溃退出，restart 内部的 init 也会重新拉起进程，兼具自愈能力
 function restartElectronMon() {
+  // info 自举开发调试：显式禁用主进程自重启，避免外部编辑主进程代码时杀死当前会话
+  if (process.env.YUNA_DEV_NO_MAIN_RESTART === '1') return;
   if (!electronMon || mainRestartInProgress) return;
   mainRestartInProgress = true;
   electronMon
@@ -542,6 +544,8 @@ export default defineConfig({
     port: 3000,
     strictPort: false,
     host: '0.0.0.0',
+    // info 自举调试：YUNA_DEV_NO_HMR=1 时关闭渲染层热更新，避免编辑源码触发页面热更/重载打断当前会话
+    ...(process.env.YUNA_DEV_NO_HMR === '1' ? { hmr: false as const } : {}),
   },
 
   build: {

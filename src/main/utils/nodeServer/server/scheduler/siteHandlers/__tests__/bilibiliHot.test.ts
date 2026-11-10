@@ -45,7 +45,25 @@ describe('fetchBilibiliHot', () => {
     });
   });
 
-  it('两次尝试均失败返回失败结果', async () => {
+  it('风控持续时第三次携带 buvid3 兜底成功', async () => {
+    let attempts = 0;
+    const cookies: string[] = [];
+    const fetchImpl: FetchLike = async (_input, init) => {
+      attempts += 1;
+      const headers = init?.headers as Record<string, string> | undefined;
+      cookies.push(headers?.cookie ?? '');
+      if (attempts < 3) {
+        return jsonResponse({ code: -352, message: '风控' });
+      }
+      return jsonResponse({ code: 0, data: { list: [RANK_ROW] } });
+    };
+    const result = await fetchBilibiliHot({ limit: 1, fetchImpl });
+    expect(attempts).toBe(3);
+    expect(cookies[2]).toContain('buvid3=');
+    expect(result.ok).toBe(true);
+  });
+
+  it('三次尝试均失败返回失败结果', async () => {
     const fetchImpl: FetchLike = async () => jsonResponse({ code: -352 });
     const result = await fetchBilibiliHot({ fetchImpl });
     expect(result.ok).toBe(false);

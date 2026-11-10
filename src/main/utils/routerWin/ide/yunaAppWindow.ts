@@ -100,7 +100,7 @@ const isAppWebContents = (webContents: WebContents): boolean => {
   return false;
 };
 
-/** 为本应用窗口会话安装媒体权限策略（同一会话幂等，仅放行本应用页面的媒体请求） */
+/** 为本应用窗口会话安装应用权限策略（同一会话幂等，仅放行本应用页面的媒体/剪贴板请求） */
 const ensureMediaPermissionPolicy = (win: BrowserWindow): void => {
   // info 会话缺失（测试桩窗口等）时跳过，不影响窗口其余初始化
   const targetSession = win.webContents?.session;
@@ -329,7 +329,7 @@ export const registerYunaHostWindow = (win: BrowserWindow): string => {
     surface: null,
     hostYunaWinId: yunaWinId,
   });
-  // info 宿主窗口放行本应用页面的麦克风/摄像头权限（会话级幂等安装）
+  // info 宿主窗口放行本应用页面的麦克风/摄像头与屏幕捕获权限（会话级幂等安装）
   ensureMediaPermissionPolicy(win);
   // info 宿主窗口同样登记窗口根（种子=全局「上次工作区」，含 untitled 载体以保身份一致）：
   // info 工作区 RPC 一律按窗口解析，运行期不再回落全局快照，
@@ -385,7 +385,7 @@ export const registerYunaPlatformWindow = (
     hostYunaWinId: yunaWinId,
   });
   platformWindowIds.set(win, yunaWinId);
-  // info 平台窗口（主窗口/终端集成窗口）放行本应用页面的麦克风/摄像头权限
+  // info 平台窗口（主窗口/终端集成窗口）放行本应用页面的麦克风/摄像头与屏幕捕获权限
   ensureMediaPermissionPolicy(win);
   // info 标记为平台窗口：仅参与身份解析与事件投递，不作为工作区业主参与打开/聚焦判定
   markPlatformWindow(yunaWinId);
@@ -506,7 +506,7 @@ const createYunaWindow = (opts: {
     hostYunaWinId: opts.hostYunaWinId,
   };
   entriesByYunaId.set(yunaWinId, entry);
-  // info async 独立窗口放行本应用页面的麦克风/摄像头权限
+  // info async 独立窗口放行本应用页面的麦克风/摄像头与屏幕捕获权限
   ensureMediaPermissionPolicy(win);
   win.once('closed', () => cleanupEntry(entry));
   // info 布局窗口（agent/editor）一律登记窗口根：工作区/会话/git RPC 按窗口自身条目解析，不回落全局快照，

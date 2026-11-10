@@ -104,6 +104,7 @@ export class IdeUrlShellFsSession {
 		};
 		const deps: UrlShellRewriteDeps = {
 			shellFamily: this.#shellFamily,
+			isUrlTarget: (value) => this.#resolver.isShellRewritableUrl(value),
 			createTempDir: () => provideTempDir(),
 			resolveOperands: (url, quoted) => resolveUrlOperands(this.#operands, url, quoted, provideTempDir),
 			resolveInputTarget: (url) => resolveUrlInputTarget(this.#operands, url, provideTempDir),

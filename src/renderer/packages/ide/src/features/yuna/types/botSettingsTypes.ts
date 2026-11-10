@@ -1,4 +1,5 @@
 import type { AgentSkill } from '../types/agentSettingsTypes';
+import type { LocalTtsModelId } from '../../../../../../../shared/ide/localVoiceModels';
 
 export type BotComposerMode = 'agent' | 'ask' | 'plan' | 'team';
 
@@ -72,7 +73,7 @@ export type OneBotBridgeConfig = {
 	/** 是否开启语音回复（本地 TTS，缺省 false） */
 	voiceOutputEnabled?: boolean;
 	/** 本地 TTS 模型（缺省 kokoro） */
-	voiceModel?: 'kokoro' | 'speecht5';
+	voiceModel?: LocalTtsModelId;
 	/** TTS 音色名称（仅 kokoro 生效） */
 	voiceName?: string;
 	/** 参与语音合成的文本长度上限（缺省 200） */
@@ -161,7 +162,7 @@ export type QqBotConfig = {
 	clientSecret?: string;
 	proxyUrl?: string;
 	allowedChatIds?: string[];
-	/** 私聊/群聊三档访问策略（缺省 allowlist，空白名单=全拒） */
+	/** 私聊/群聊三档访问策略（缺省 open，开箱即可对话；可切换白名单收紧） */
 	access?: QqAccessConfig;
 	/** 超管 ID 列表（模式 A 生效，写入 bot_meta.ownerIds） */
 	ownerIds?: string[];
@@ -194,6 +195,14 @@ export type BotIntegrationConfig = {
 	defaultMode?: BotComposerMode;
 	defaultWorkspaceRoot?: string;
 	workspaceRoots?: string[];
+	/** 是否允许私聊工作区编排（群聊始终不可用） */
+	orchestrationEnabled?: boolean;
+	/** 渠道控制室工作区根；为空时使用 userData 沙箱 */
+	supervisorWorkspaceRoot?: string;
+	/** 派发默认等待秒数（0 表示立即返回） */
+	orchestrationWaitSeconds?: number;
+	/** 编排任务最长执行毫秒数 */
+	orchestrationTaskTimeoutMs?: number;
 	allowedReplyChatIds?: string[];
 	allowedReplyUserIds?: string[];
 	systemPrompt?: string;
@@ -217,6 +226,10 @@ export function createEmptyBotIntegration(): BotIntegrationConfig {
 		enabled: false,
 		defaultMode: 'agent',
 		workspaceRoots: [],
+		orchestrationEnabled: true,
+		supervisorWorkspaceRoot: '',
+		orchestrationWaitSeconds: 30,
+		orchestrationTaskTimeoutMs: 30 * 60 * 1000,
 		allowedReplyChatIds: [],
 		allowedReplyUserIds: [],
 		skills: [],
@@ -230,7 +243,7 @@ export function createEmptyBotIntegration(): BotIntegrationConfig {
 		},
 		qq: {
 			allowedChatIds: [],
-			access: { c2c: 'allowlist', group: 'allowlist' },
+			access: { c2c: 'open', group: 'open' },
 		},
 		wechat: {
 			allowedChatIds: [],

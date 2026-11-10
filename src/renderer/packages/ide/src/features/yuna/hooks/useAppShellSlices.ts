@@ -16,7 +16,7 @@ import {
 	readStoredColorMode,
 	resolveEffectiveScheme,
 } from '../utils/colorMode';
-import { ensureEditorThemeForAppearance } from '../utils/monacoSetup';
+import { resolveEditorThemeForAppearance } from '../utils/editorThemeData';
 import {
 	INITIAL_WINDOW_THEME_STORAGE_KEY,
 	persistInitialWindowThemeSnapshot,
@@ -104,8 +104,10 @@ export function useAppShellSlices(params: UseAppShellSlicesParams): UseAppShellS
 		() => resolveAppearanceForScheme(appearanceSettings, effectiveScheme),
 		[appearanceSettings, effectiveScheme]
 	);
-	// info 编辑器主题跟随重算后的外观预设（背景/前景/accent 派生）；内置默认外观即出厂 void 主题
-	const monacoChromeTheme = ensureEditorThemeForAppearance(schemeAlignedAppearance, effectiveScheme);
+	// info 只计算主题名；派生主题的 defineTheme 由 monacoSetup 在 Monaco 加载后统一执行
+	const monacoChromeTheme =
+		resolveEditorThemeForAppearance(schemeAlignedAppearance, effectiveScheme)?.name ??
+		(effectiveScheme === 'light' ? 'void-light' : 'void-dark');
 
 	const shellRef = useRef(shell);
 	shellRef.current = shell;

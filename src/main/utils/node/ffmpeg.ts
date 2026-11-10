@@ -1,21 +1,29 @@
-import { MERGE_CONFIG_TOOL_PATH } from '../../config/config';
-import child_process, { spawn } from 'child_process';
-import os from 'os';
+import { spawn } from 'child_process';
+import { resolveFfmpegRuntime, getFfprobeBinaryPath } from './ffmpegResolver';
 
+/**
+ * 取 ffmpeg/ffprobe 运行路径与环境。
+ * info 统一交给 ffmpegResolver：环境变量 → Filee 转换内核 → 历史内置 → 系统 PATH → 常见目录；
+ * info 修复旧实现 Windows 下 execSync('echo $PATH') 产出字面量 `$PATH` 的坏 PATH 问题。
+ */
 export function getFfmpegPath() {
-  let cmd = 'ffmpeg';
-  const env = {
-    ...(process as unknown as NodeJS.Process).env,
-    PATH: '/usr/local/bin:' + child_process.execSync('echo $PATH').toString(),
-  };
-  if (os.platform() == 'win32') {
-    cmd = MERGE_CONFIG_TOOL_PATH;
+  const runtime = resolveFfmpegRuntime();
+  const env = { ...process.env };
+  if (process.platform !== 'win32') {
+    // info 非 Windows 保留 /usr/local/bin 优先（与历史行为一致），Windows 直接使用系统 PATH
+    env.PATH = `/usr/local/bin:${env.PATH ?? ''}`;
   }
-
   return {
-    ffmpegPath: cmd,
+    ffmpegPath: runtime.ffmpegPath ?? 'ffmpeg',
+    ffprobePath: runtime.ffprobePath ?? 'ffprobe',
     ffmpegEnv: env,
+    available: runtime.available,
   };
+}
+
+/** 取 ffprobe 可执行路径（未安装时回落裸命令名，交由系统 PATH 解析） */
+export function getFfprobePath(): string {
+  return getFfprobeBinaryPath();
 }
 
 // info 调用demo

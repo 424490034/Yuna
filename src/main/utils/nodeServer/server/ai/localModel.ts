@@ -13,6 +13,7 @@ import {
 import {
   isLocalModelKind,
   type LocalModelDownloadService,
+  type LocalModelDownloadProgress,
   type LocalModelKind,
   type LocalModelStatus as LocalModelState,
 } from '../../../aiRuntime/inference/LocalModelDownloadService'
@@ -36,10 +37,18 @@ interface LocalModelSettingsRequest {
   requestBody: { body: { hfMirror?: unknown } }
 }
 
-// info 状态响应
+// info 状态响应（含最近一次进度详情）
 interface LocalModelSnapshot {
   status: LocalModelState
   progress: number
+  loaded?: number
+  total?: number
+  bytesPerSecond?: number
+  etaSeconds?: number
+  mirror?: string
+  attempt?: number
+  /** 最近一次下载失败原因 */
+  error?: string
 }
 
 // info 校验并解析 kind，未知 kind 依旧拒绝
@@ -72,9 +81,20 @@ function resolveService(body: LocalModelBody): LocalModelDownloadService {
   }
 }
 
-// info 生成当前服务快照
+// info 生成当前服务快照（进度详情取最近一次负载）
 function snapshot(service: LocalModelDownloadService): LocalModelSnapshot {
-  return { status: service.getStatus(), progress: service.getProgress() }
+  const info: LocalModelDownloadProgress | null = service.getProgressInfo()
+  return {
+    status: service.getStatus(),
+    progress: service.getProgress(),
+    loaded: info?.loaded,
+    total: info?.total,
+    bytesPerSecond: info?.bytesPerSecond,
+    etaSeconds: info?.etaSeconds,
+    mirror: info?.mirror,
+    attempt: info?.attempt,
+    error: service.getLastError() ?? undefined,
+  }
 }
 
 // info 仅 embedding / ocr 依赖共享 onnxruntime
@@ -107,7 +127,14 @@ function startBackgroundDownload(service: LocalModelDownloadService, kind: Local
 
 // info 获取本地模型状态（含进度）
 export async function status(requestData: LocalModelRequest): Promise<LocalModelSnapshot> {
-  return snapshot(resolveService(requestData.requestBody.body))
+  const body = requestData.requestBody.body
+  const kind = parseKind(body.kind)
+  const service = resolveService(body)
+  // info 权重仍在但运行时（如 onnxruntime）缺失：自动后台补齐，避免升级/重装后被误判为未下载
+  if (service.getStatus() === 'not_downloaded' && service.hasWeights() && !service.runtimeReady()) {
+    startBackgroundDownload(service, kind)
+  }
+  return snapshot(service)
 }
 
 // info 下载本地模型（非阻塞，后台下载）

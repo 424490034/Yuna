@@ -13,44 +13,43 @@ import { Menus, MenusPath } from './consts/menu';
 import { getMenuRoutes } from './utils/menu';
 import { UserThemeProvider } from './providers/userThemeConfig';
 import React, { useEffect, useState } from 'react';
-import { App as AntdApp, ConfigProvider, theme } from 'antd';
+import { App as AntdApp, ConfigProvider, type ThemeConfig } from 'antd';
 import { IdeLayout } from './features/ide';
-import { readDomColorScheme } from './features/yuna/utils/colorMode';
-
-/** 读取当前主题强调色实际值（antd token 需具体色值派生 hover/active，不能传 CSS var 字符串） */
-function readDomAccentColor(): string {
-  // info 从根节点读取 --void-ring 的计算值（--color-accent 即引用该变量）
-  const value = getComputedStyle(document.documentElement).getPropertyValue('--void-ring').trim();
-  return value || '#139cff';
-}
+import { readAntdThemeConfig } from './features/yuna/utils/antdTheme';
 
 /** IDE 根组件 */
 export default function App() {
-  // antd 主题算法跟随 DOM data-color-scheme（Yuna 主题切换只改该属性，初始渲染后同步一次）
-  const [antdScheme, setAntdScheme] = useState<'light' | 'dark'>(() =>
-    readDomColorScheme(),
-  );
-  // antd 主色跟随 Yuna 主题强调色（与设置页/导航选中态同色）
-  const [accentColor, setAccentColor] = useState<string>(() =>
-    readDomAccentColor(),
+  // antd 主题跟随 Yuna --void-* 令牌（明暗、强调色、字体统一由 CSS 变量驱动）
+  const [antdThemeConfig, setAntdThemeConfig] = useState<ThemeConfig>(
+    readAntdThemeConfig,
   );
 
-  // 监听 data-color-scheme 属性变化，驱动 antd 算法切换
+  // info 同步 antd 全局配置：静态 message/Modal/notification 在 React 树外渲染，
+  // info 必须通过 ConfigProvider.config 注入主题，否则会回落到 antd 默认深色
   useEffect(() => {
-    // info 挂载后先同步一次：窗口挂载早于主题应用时，初始快照可能读到过期值
-    setAntdScheme(readDomColorScheme());
-    // info 同步一次强调色实际值（主题系统异步注入 CSS 变量）
-    setAccentColor(readDomAccentColor());
+    ConfigProvider.config({ theme: antdThemeConfig });
+  }, [antdThemeConfig]);
+
+  // 监听主题属性与根节点样式变化，重建 antd 主题配置
+  useEffect(() => {
+    // info 挂载后先同步一次：窗口挂载早于主题应用时，初始快照可能读到旧值
+    setAntdThemeConfig(readAntdThemeConfig());
+    // info CSS 变量写入晚于属性变更，统一延迟一帧读取
+    let frame = 0;
     const observer = new MutationObserver(() => {
-      setAntdScheme(readDomColorScheme());
-      // info 强调色随主题切换刷新（CSS 变量写入晚于属性变更，延迟一帧读取）
-      requestAnimationFrame(() => setAccentColor(readDomAccentColor()));
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        setAntdThemeConfig(readAntdThemeConfig());
+      });
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-color-scheme', 'style'],
+      attributeFilter: ['data-color-scheme', 'data-ui-style', 'style'],
     });
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
   }, []);
 
   return (
@@ -59,16 +58,7 @@ export default function App() {
         <Route
           path="/"
           element={
-            <ConfigProvider
-              theme={{
-                algorithm:
-                  antdScheme === 'dark'
-                    ? theme.darkAlgorithm
-                    : theme.defaultAlgorithm,
-                // 主色采用 Yuna 主题强调色（按钮/输入框聚焦/开关等全量跟随）
-                token: { colorPrimary: accentColor },
-              }}
-            >
+            <ConfigProvider theme={antdThemeConfig}>
               <AntdApp style={{ height: '100%', width: '100%' }}>
                 <UserThemeProvider>
                   <Main />

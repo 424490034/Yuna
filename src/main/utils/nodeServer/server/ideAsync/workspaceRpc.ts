@@ -23,6 +23,7 @@ import {
   focusYunaWindowById,
   createAsyncEditorWindow,
   resolveYunaWindowHostId,
+  broadcastToYunaWindows,
 } from '../../../routerWin/ide/yunaAppWindow';
 import { getSoftwareInfo } from '../../utils/getAppToolPath';
 import {
@@ -44,6 +45,7 @@ import { getLspStatus, removeLspServer, setLanguageSupportEnabled, setLspServerE
 import { LSP_SERVER_REGISTRY } from '../../../aiRuntime/ide/lsp/lspServerRegistry';
 import type { LspServerId } from '../../../aiRuntime/ide/lsp/lspServerTypes';
 import { EXTERNAL_ROOT_KEY, resolveExternalAbsPath, resolveInRoot } from './workspacePath';
+import { issueMediaToken, mediaMimeForPath } from './mediaAccessCore';
 import { readIdeSettingsFromDisk, readWorkspaceSettingsFromDisk } from './settingsRpc';
 import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
 import {
@@ -1355,6 +1357,8 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         });
       }
       writeSnapshot(snapshot);
+      // info 参考项目新增后广播：其它窗口（如 editor 窗口）据此刷新资源管理器根清单
+      broadcastToYunaWindows('yuna-shell:workspaceRefsChanged');
       return { ok: true, folder: buildFolder('reference', abs) };
     }
 
@@ -1404,6 +1408,8 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
           refPaths: next,
         });
       }
+      // info 参考项目移除后广播：其它窗口（如 editor 窗口）据此刷新资源管理器根清单
+      broadcastToYunaWindows('yuna-shell:workspaceRefsChanged');
       return { ok: true };
     }
 
@@ -1994,6 +2000,78 @@ export default async function (props: Props): Promise<IdeWorkspaceRpcResp> {
         return { ok: true, entries: cut.items, truncated: cut.truncated, total: cut.total };
       } catch {
         return { ok: false, error: 'readdir-failed' };
+      }
+    }
+
+    // info 文件元信息（媒体外部变更对账：size + mtimeMs；支持参考项目/外部文件）
+    case 'fs:stat': {
+      const rel = asString(argAt(args, 0));
+      const statRootKey = rootKeyFromOptions(argAt(args, 1));
+      const isExternalRead = statRootKey === EXTERNAL_ROOT_KEY;
+      let abs = resolveExternalAbsPath(statRootKey, rel);
+      if (!abs) {
+        if (isExternalRead) {
+          return { ok: false, error: 'path-outside-workspace' };
+        }
+        if (!root) {
+          return { ok: false, error: 'no-workspace' };
+        }
+        abs = resolveChannelTarget(folders, statRootKey, rel)?.abs ?? null;
+      }
+      if (!abs) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      try {
+        const stat = await fs.stat(abs);
+        return { ok: true, isFile: stat.isFile(), size: stat.size, mtimeMs: stat.mtimeMs };
+      } catch {
+        return { ok: false, error: 'not-found' };
+      }
+    }
+
+    // info 媒体预览读取授权：校验媒体类型后签发短期 token（GET 端点凭 token 流式读取，支持外部文件）
+    case 'workspace:mediaToken': {
+      const payload = asRecord(argAt(args, 0));
+      const rel = asString(payload.rel);
+      const mediaRootKey = rootKeyFromOptions(payload);
+      const isExternalRead = mediaRootKey === EXTERNAL_ROOT_KEY;
+      let abs = resolveExternalAbsPath(mediaRootKey, rel);
+      if (!abs) {
+        if (isExternalRead) {
+          return { ok: false, error: 'path-outside-workspace' };
+        }
+        if (!root) {
+          return { ok: false, error: 'no-workspace' };
+        }
+        abs = resolveChannelTarget(folders, mediaRootKey, rel)?.abs ?? null;
+      }
+      if (!abs) {
+        return { ok: false, error: 'path-outside-workspace' };
+      }
+      const mime = mediaMimeForPath(abs);
+      if (!mime) {
+        return { ok: false, error: 'unsupported-media' };
+      }
+      try {
+        const stat = await fs.stat(abs);
+        if (!stat.isFile()) {
+          return { ok: false, error: 'not-a-file' };
+        }
+        const record = issueMediaToken({
+          absPath: abs,
+          mime,
+          size: stat.size,
+          winId: yunaWinId,
+        });
+        return {
+          ok: true,
+          token: record.token,
+          mime: record.mime,
+          size: record.size,
+          expiresAt: record.expiresAt,
+        };
+      } catch {
+        return { ok: false, error: 'not-found' };
       }
     }
 

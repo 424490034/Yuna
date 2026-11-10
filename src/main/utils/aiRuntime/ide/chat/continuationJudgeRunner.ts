@@ -24,6 +24,8 @@ export interface UnexpectedStopJudgeOptions {
   modelConfig: AIAssistantRuntimeConfig;
   /** 末轮 assistant 扁平正文 */
   message: string;
+  /** 用户最近一次原始请求（用于区分正常收尾和答应继续却停住） */
+  request?: string;
   /** 输出上限（默认 8：仅需一个 YES/NO token） */
   maxOutputTokens?: number;
   /** 单次判定超时（默认 15s，与模型服务调用同量级） */
@@ -59,14 +61,18 @@ const unifiedJudgeRunner = new JudgmentRunner<boolean>({
 export async function runUnexpectedStopJudge(
   options: UnexpectedStopJudgeOptions,
 ): Promise<boolean | undefined> {
+  const request = options.request?.trim();
   const outcome = await unifiedJudgeRunner.run({
-    // info 缓存键沿用消息指纹口径（不含模型维度，与既有续跑判定缓存键一致）
-    cacheKey: judgmentFingerprint(options.message),
+    // info 缓存键同时包含用户请求与末轮正文，避免同一句进度更新在不同任务下复用旧结论
+    cacheKey: judgmentFingerprint(request ? `${request}\u0000${options.message}` : options.message),
     candidateId: options.modelConfig.modelId,
     run: async () => {
       const result = await generateText({
         model: createLanguageModel(options.modelConfig),
-        prompt: buildUnexpectedStopJudgePrompt({ message: options.message }),
+        prompt: buildUnexpectedStopJudgePrompt({
+          message: options.message,
+          ...(request ? { request } : {}),
+        }),
         maxOutputTokens: options.maxOutputTokens ?? JUDGE_DEFAULT_MAX_OUTPUT_TOKENS,
         temperature: 0,
         abortSignal: AbortSignal.timeout(options.timeoutMs ?? JUDGE_DEFAULT_TIMEOUT_MS),

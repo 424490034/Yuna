@@ -13,11 +13,6 @@ jest.mock('../../../logger', () => ({
   },
 }));
 
-// info 固定工具模式为 legacy，避免走 IDE 代理描述刷新分支
-jest.mock('../../../ai/tools/ide/ideToolsConfig', () => ({
-  getAiToolsMode: () => 'legacy',
-}));
-
 // info 跳过 MCP 同步与 Skills 加载 I/O
 jest.mock('../prepareRuntime', () => ({
   prepareRuntime: async () => ({ skillsFragment: '', allSkills: [] }),
@@ -47,7 +42,7 @@ jest.mock('../tools', () => ({
   }),
 }));
 
-// info IDE 代理工具描述刷新 mock（legacy 模式不会调用）
+// info IDE 代理工具描述刷新 mock（测试不启动 worker）
 jest.mock('../tools/registerLegacyTools', () => ({
   refreshRegisteredOmpProxyDescriptions: jest.fn(),
 }));

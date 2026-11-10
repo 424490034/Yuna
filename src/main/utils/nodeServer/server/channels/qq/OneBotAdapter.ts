@@ -16,6 +16,8 @@ import {
   type OutboundContent,
   type OutboundMessage,
 } from '../types';
+import { readFilePayload } from '../ChannelFileReplyCore';
+import { buildChannelFileReplyTools } from '../channelFileReplyTools';
 import { ingestAdapterMessage } from '../ChannelIngressBridge';
 import { channelLogBuffer } from '../ChannelLogBuffer';
 import { aiLogger } from '../../../../logger';
@@ -220,7 +222,13 @@ export class OneBotAdapter extends ChannelAdapter {
       },
       role,
     );
-    return Object.keys(tools).length > 0 ? tools : null;
+    // info 通用文件回发工具并入（转换产物回发场景）
+    const fileTools = buildChannelFileReplyTools({
+      adapter: this,
+      externalChatId: message.externalChatId,
+      replyToMessageId: message.externalMessageId,
+    });
+    return Object.keys({ ...tools, ...fileTools }).length > 0 ? { ...tools, ...fileTools } : null;
   }
 
   // info 出站：按 externalChatId 前缀路由群/私聊，超长分段串发
@@ -234,6 +242,22 @@ export class OneBotAdapter extends ChannelAdapter {
     if (quiet.active && !quiet.text) {
       this.logToBuffer('info', `安静时段已静默出站（chatId=${message.externalChatId}）`);
       return { externalMessageId: '', internalMessageId: '', sentAt: Date.now() };
+    }
+    // info 文件消息：upload_private/group_file 上传本地文件（绝对路径，OneBot 端自行读取）
+    const filePayload = readFilePayload(message.content);
+    if (filePayload) {
+      const chatId = message.externalChatId;
+      const isGroup = chatId.startsWith('group:');
+      const filename = filePayload.filename ?? filePayload.absPath.slice(filePayload.absPath.lastIndexOf('\\') + 1).slice(filePayload.absPath.lastIndexOf('/') + 1);
+      const data = (await server.sendAction(isGroup ? 'upload_group_file' : 'upload_private_file', isGroup
+        ? { group_id: Number(chatId.slice('group:'.length)), file: filePayload.absPath, name: filename }
+        : { user_id: Number(chatId.slice('private:'.length)), file: filePayload.absPath, name: filename })) as { message_id?: number } | null;
+      this.logToBuffer('info', `文件已发送（chatId=${chatId}, file=${filename}）`);
+      return {
+        externalMessageId: String(data?.message_id ?? ''),
+        internalMessageId: String(data?.message_id ?? ''),
+        sentAt: Date.now(),
+      };
     }
     const originalText = 'text' in message.content ? message.content.text : '';
     const text = quiet.active ? quiet.text : originalText;

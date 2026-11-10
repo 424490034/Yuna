@@ -104,20 +104,16 @@ describe('ensureYunaBrowserWindowReady', () => {
     const result = await ensureYunaBrowserWindowReady('host-1', {
       initialUrl: 'example.com',
     });
-    expect(result).toEqual({ ok: true, opened: true });
+    expect(result).toEqual({ ok: true, opened: true, hasWebview: true });
     expect(replayConfigMock).toHaveBeenCalledWith('host-1');
     expect(openBrowserWindowMock).toHaveBeenCalledWith('host-1', 'https://example.com');
   });
 
-  it('渲染层始终未就绪时返回失败并保留开窗动作', async () => {
+  it('窗口已存在但 webview 未就绪时返回窗口就绪且 hasWebview=false', async () => {
     getChildWindowMock.mockReturnValue(makeBrowserWin());
     (webContents.getAllWebContents as jest.Mock).mockImplementation(() => []);
     const result = await ensureYunaBrowserWindowReady('host-1', { timeoutMs: 150 });
-    expect(result).toEqual({
-      ok: false,
-      opened: false,
-      error: 'browser-window-not-ready',
-    });
+    expect(result).toEqual({ ok: true, opened: false, hasWebview: false });
     expect(openBrowserWindowMock).not.toHaveBeenCalled();
   });
 
@@ -129,7 +125,7 @@ describe('ensureYunaBrowserWindowReady', () => {
     const result = await ensureYunaBrowserWindowReady('host-1', {
       initialUrl: 'https://example.com/',
     });
-    expect(result).toEqual({ ok: true, opened: false });
+    expect(result).toEqual({ ok: true, opened: false, hasWebview: true });
     expect(openBrowserWindowMock).not.toHaveBeenCalled();
     expect(dispatchControlMock).not.toHaveBeenCalled();
   });
@@ -142,19 +138,19 @@ describe('ensureYunaBrowserWindowReady', () => {
     const result = await ensureYunaBrowserWindowReady('host-1', {
       initialUrl: 'example.com',
     });
-    expect(result).toEqual({ ok: true, opened: false });
+    expect(result).toEqual({ ok: true, opened: false, hasWebview: true });
     expect(dispatchControlMock).toHaveBeenCalledWith('host-1', {
       type: 'navigate',
       target: 'example.com',
     });
   });
 
-  it('非本宿主的 webview 不计入就绪判定', async () => {
+  it('非本宿主的 webview 不计入就绪判定但窗口仍视为就绪', async () => {
     getChildWindowMock.mockReturnValue(makeBrowserWin());
     (webContents.getAllWebContents as jest.Mock).mockImplementation(() => [
       makeWc(1, 'webview', 'https://other.example.com/', 901),
     ]);
     const result = await ensureYunaBrowserWindowReady('host-1', { timeoutMs: 150 });
-    expect(result.ok).toBe(false);
+    expect(result).toEqual({ ok: true, opened: false, hasWebview: false });
   });
 });

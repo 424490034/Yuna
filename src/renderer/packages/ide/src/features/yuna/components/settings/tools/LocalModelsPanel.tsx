@@ -42,10 +42,16 @@ function resolveModalContainer(containerEl: HTMLElement | null): HTMLElement | f
   return containerEl ?? document.getElementById('root') ?? false;
 }
 
+/** 本地模型管理面板属性 */
+export interface LocalModelsPanelProps {
+  /** 渲染进程 shell（用于同步 TTS 引擎设置；null 时仅本地状态） */
+  shell?: NonNullable<Window['yunaShell']> | null;
+}
+
 /** 本地模型管理面板 */
-export function LocalModelsPanel() {
+export function LocalModelsPanel({ shell = null }: LocalModelsPanelProps) {
   const { t } = useI18n();
-  const controller = useLocalModels(t);
+  const controller = useLocalModels(t, shell);
   const [containerEl, setContainerEl] = useState<HTMLElement | null>(null);
 
   /** 根容器回调：定位设置浮层根作为弹窗挂载点 */
@@ -56,9 +62,12 @@ export function LocalModelsPanel() {
     );
   }, []);
 
-  /** 语音模型体积文案 */
+  /** 语音模型体积文案（Edge 在线模型无本地体积） */
   const sttSize = LOCAL_STT_MODELS[controller.sttTier].approxSizeMb;
-  const ttsSize = LOCAL_TTS_MODELS[controller.ttsModel].approxSizeMb;
+  const ttsSize =
+    controller.ttsModel === 'edge'
+      ? null
+      : LOCAL_TTS_MODELS[controller.ttsModel].approxSizeMb;
 
   /** 四张模型卡片配置 */
   const cards = useMemo<LocalModelCardMeta[]>(
@@ -88,7 +97,10 @@ export function LocalModelsPanel() {
         kind: 'tts',
         title: t('settings.localModels.tts.name'),
         description: t('settings.localModels.tts.desc'),
-        size: t('settings.localModels.sizeMb', { size: ttsSize }),
+        size:
+          ttsSize === null
+            ? t('settings.localModels.tts.edgeSize')
+            : t('settings.localModels.sizeMb', { size: ttsSize }),
         icon: <SoundOutlined />,
       },
     ],
@@ -153,7 +165,7 @@ export function LocalModelsPanel() {
             ) : card.kind === 'tts' ? (
               <LocalModelTtsSelector
                 value={controller.ttsModel}
-                disabled={downloading}
+                disabled={downloading || controller.ttsEngineSaving}
                 t={t}
                 onChange={(model) => void controller.changeTtsModel(model)}
               />
@@ -169,7 +181,9 @@ export function LocalModelsPanel() {
               icon={card.icon}
               status={status}
               progress={controller.progress[card.kind]}
+              progressInfo={controller.progressInfo[card.kind]}
               downloading={downloading}
+              online={card.kind === 'tts' && controller.ttsModel === 'edge'}
               extra={extra}
               t={t}
               onDownload={() => void controller.download(card.kind)}

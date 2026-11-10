@@ -6,7 +6,9 @@ import { EditorBottomPanel } from './debugPanel/EditorBottomPanel';
 import type { TFunction } from '../../i18n';
 import type { EditorPtySession } from '../../hooks/useEditorTabs';
 import type { TeamSessionState } from '../../hooks/useTeamSession';
-import { BrandLogo } from '../common/BrandLogo';
+import { EditorEmptyStateOverlay } from './EditorEmptyStateOverlay';
+
+export { EditorEmptyStateOverlay };
 
 /**
  * 编辑器主面板：编辑器 zone（分组网格）+ 底部 Panel zone（终端 / Debug）。
@@ -87,21 +89,3 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 		</main>
 	);
 });
-
-/** 空态引导（打开工作区）覆盖层（由上层按需渲染） */
-export function EditorEmptyStateOverlay({ t, openWorkspacePicker }: { t: TFunction; openWorkspacePicker: () => void }) {
-	return (
-		<div className="ref-editor-empty-state">
-			<div className="ref-editor-empty-card">
-				<BrandLogo className="ref-editor-empty-logo" size={28} />
-				<div className="ref-editor-empty-copy">
-					<strong className="ref-editor-empty-title">{t('app.editorEmptyTitle')}</strong>
-					<p className="ref-editor-empty-description">{t('app.editorEmptyDescription')}</p>
-				</div>
-				<button type="button" className="ref-open-workspace ref-open-workspace--inline" onClick={openWorkspacePicker}>
-					{t('app.openWorkspace')}
-				</button>
-			</div>
-		</div>
-	);
-}

@@ -1,5 +1,5 @@
 import { readLocal, writeLocal } from '../../utils/localStore';
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState, useTransition } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import type { SettingsNavId, SettingsPageProps } from '../../types/settingsNav';
 import { ALL_SETTINGS_NAV_IDS, resolveSettingsNavRequest } from '../../types/settingsNav';
 import { useI18n } from '../../i18n';
@@ -11,11 +11,15 @@ import { ToolsSettingsPanel } from './tools/ToolsSettingsPanel';
 import { PetSettingsPanel } from './pet/PetSettingsPanel';
 import { PersonaSettingsPanel } from './persona/PersonaSettingsPanel';
 import { SettingsPanelSkeleton } from './SettingsPanelSkeleton';
+import { useSettingsOverlayEscape } from './settingsOverlayStack';
 
 // info 兼容导出：历史调用方从本文件导入 SettingsNavId / ALL_SETTINGS_NAV_IDS / SettingsPageProps
 export type { SettingsNavId, SettingsNavRequest, SettingsPageProps } from '../../types/settingsNav';
 export { ALL_SETTINGS_NAV_IDS } from '../../types/settingsNav';
 
+const KnowledgeSettingsPanel = lazy(() =>
+	import('./knowledge/KnowledgeSettingsPanel').then((m) => ({ default: m.KnowledgeSettingsPanel })),
+);
 const EcosystemPanel = lazy(() => import('./ecosystem/EcosystemPanel').then((m) => ({ default: m.EcosystemPanel })));
 const EcosystemSkillsTab = lazy(() =>
 	import('./ecosystem/EcosystemSkillsTab').then((m) => ({ default: m.EcosystemSkillsTab })),
@@ -38,6 +42,7 @@ type NavItem = { id: SettingsNavId; label: string };
 /** 各导航的标题 i18n key */
 const NAV_TITLE_KEY: Record<SettingsNavId, string> = {
 	general: 'settings.title.general',
+	knowledge: 'settings.title.knowledge',
 	models: 'settings.title.models',
 	agents: 'settings.title.agents',
 	scheduler: 'settings.title.scheduler',
@@ -129,6 +134,16 @@ function IconChip({ className }: { className?: string }) {
 	);
 }
 
+/** 知识库图标（书本） */
+function IconBookNav({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5V5.5Z" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
 /** 编码 CLI 图标（终端） */
 function IconTerminalNav({ className }: { className?: string }) {
 	return (
@@ -205,6 +220,8 @@ function navIcon(id: SettingsNavId) {
 	switch (id) {
 		case 'general':
 			return <IconSlidersNav />;
+		case 'knowledge':
+			return <IconBookNav />;
 		case 'models':
 			return <IconChip />;
 		case 'agents':
@@ -228,7 +245,7 @@ function navIcon(id: SettingsNavId) {
 	}
 }
 
-export function SettingsPage({
+export const SettingsPage = memo(function SettingsPage({
 	onClose,
 	initialNav,
 	defaultModel,
@@ -286,6 +303,7 @@ export function SettingsPage({
 	appearanceSettings,
 	onChangeAppearanceSettings,
 	showTransientToast,
+	threadId,
 }: SettingsPageProps) {
 	const { t, locale, setLocale } = useI18n();
 	const navItems = useMemo(() => navItemsForT(t), [t]);
@@ -297,6 +315,11 @@ export function SettingsPage({
 	const [ecosystemTab, setEcosystemTab] = useState<'skills' | 'plugins' | 'mcp' | null>(null);
 	const [sidebarWidth, setSidebarWidth] = useState(() => readSettingsSidebarWidth());
 	const [navPending, startNavTransition] = useTransition();
+
+	// info useTransition 返回的 start 每次渲染都会重建，不能作为 effect 依赖：
+	// info 否则 effect 每次渲染都会重放「外部导航请求」并把用户点击切回的页面覆盖回去（死循环 + 导航失效）
+	const startNavTransitionRef = useRef(startNavTransition);
+	startNavTransitionRef.current = startNavTransition;
 
 	/** 侧栏拖拽起始（记录起点并挂全局移动监听） */
 	const beginResizeSidebar = useCallback(
@@ -342,23 +365,17 @@ export function SettingsPage({
 		}
 	}, []);
 
-	// info 外部导航请求变更时（含旧 id 重定向）切换一级导航并重置初始 tab
+	// info 外部导航请求变更时（含旧 id 重定向）切换一级导航并重置初始 tab；
+	// info 切换函数经 ref 读取，避免因 start 引用每次渲染变化而让本 effect 反复重放
 	useEffect(() => {
-		startNavTransition(() => {
+		startNavTransitionRef.current(() => {
 			setNav(resolvedInitial.nav);
 			setInitialTab(resolvedInitial.tab);
 		});
-	}, [resolvedInitial, startNavTransition]);
+	}, [resolvedInitial]);
 
-	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') {
-				onClose();
-			}
-		};
-		window.addEventListener('keydown', onKey);
-		return () => window.removeEventListener('keydown', onKey);
-	}, [onClose]);
+	// info 设置页作为弹层栈底层：无弹层时 Esc 关闭设置页，有弹层时先关弹层
+	useSettingsOverlayEscape(true, onClose);
 
 	useEffect(() => {
 		const onResize = () => setSidebarWidth((w) => clampSettingsSidebarWidth(w));
@@ -461,6 +478,12 @@ export function SettingsPage({
 								/>
 							) : null}
 
+							{nav === 'knowledge' ? (
+								<Suspense fallback={<SettingsPanelSkeleton />}>
+									<KnowledgeSettingsPanel />
+								</Suspense>
+							) : null}
+
 							{nav === 'models' ? (
 								<ModelsSettingsPanel
 									initialTab={
@@ -469,6 +492,7 @@ export function SettingsPage({
 											: undefined
 									}
 									shell={shell}
+									threadId={threadId}
 									locale={locale}
 									defaultModel={defaultModel}
 									modelProviders={modelProviders}
@@ -617,4 +641,4 @@ export function SettingsPage({
 			</div>
 		</div>
 	);
-}
+});

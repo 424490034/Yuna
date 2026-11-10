@@ -42,6 +42,7 @@ jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
   focusYunaWindowById: jest.fn(async () => false),
   createAsyncEditorWindow: jest.fn(() => 'created'),
   resolveYunaWindowHostId: jest.fn(() => null),
+  broadcastToYunaWindows: jest.fn(),
 }));
 jest.mock('../../../utils/getAppToolPath', () => ({
   getSoftwareInfo: jest.fn(() => null),

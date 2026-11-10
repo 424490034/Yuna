@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   usePetDesktopHide,
   usePetDesktopOpen,
-  usePetDesktopShow,
   usePetDesktopStatus,
   type PetDesktopStatus,
 } from '../../../../../../../../../apis/ai/petDesktop';
@@ -15,8 +14,6 @@ export type PetControlTileModel = {
   loading: boolean;
   /** 开关操作 */
   onToggle: () => Promise<void>;
-  /** 前台显示操作 */
-  onShow: () => Promise<void>;
 };
 
 /** 桌宠开关磁贴控制（无后端依赖门禁） */
@@ -29,8 +26,6 @@ export const usePetControlTile = (isOpen: boolean): PetControlTileModel => {
   const [{ loading: openLoading }, openPet] = usePetDesktopOpen();
   /** 隐藏窗口 */
   const [{ loading: hideLoading }, hidePet] = usePetDesktopHide();
-  /** 前台显示 */
-  const [{ loading: showLoading }, showPet] = usePetDesktopShow();
 
   /** 弹层打开时刷新窗口状态 */
   useEffect(() => {
@@ -66,20 +61,9 @@ export const usePetControlTile = (isOpen: boolean): PetControlTileModel => {
     }
   }, [enabled, hidePet, openPet]);
 
-  /** 前台显示操作 */
-  const onShow = useCallback(async () => {
-    try {
-      const response = await showPet();
-      setStatus(response?.data ?? null);
-    } catch {
-      setStatus(null);
-    }
-  }, [showPet]);
-
   return {
     enabled,
-    loading: openLoading || hideLoading || showLoading,
+    loading: openLoading || hideLoading,
     onToggle,
-    onShow,
   };
 };

@@ -17,6 +17,8 @@ describe('resolveBuiltinSlashCommand', () => {
     expect(resolveBuiltinSlashCommand('/朗读')?.name).toBe('speak');
     expect(resolveBuiltinSlashCommand('/transcribe a.mp3')?.name).toBe('transcribe');
     expect(resolveBuiltinSlashCommand('/转写 a.wav')?.name).toBe('transcribe');
+    expect(resolveBuiltinSlashCommand('/review')?.name).toBe('review');
+    expect(resolveBuiltinSlashCommand('/审查 认证模块')?.name).toBe('review');
   });
 
   it('保留参数并过滤空词元', () => {
@@ -25,6 +27,10 @@ describe('resolveBuiltinSlashCommand', () => {
       args: ['json'],
     });
     expect(resolveBuiltinSlashCommand('/compact  ')).toEqual({ name: 'compact', args: [] });
+    expect(resolveBuiltinSlashCommand('/compact soft 保留接口')).toEqual({
+      name: 'compact',
+      args: ['soft', '保留接口'],
+    });
   });
 
   it('非内置命令返回 null', () => {
@@ -59,6 +65,7 @@ describe('listBuiltinSlashCommands', () => {
       'export',
       'pause',
       'resume',
+      'review',
       'rewind',
       'share',
       'speak',

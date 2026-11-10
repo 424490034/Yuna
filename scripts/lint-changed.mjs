@@ -37,17 +37,42 @@ if (files.length === 0) {
 
 // 复用 lint 脚本的内存配置执行 eslint（路径含空格时逐个传入，规避参数拼接问题）
 const eslintBin = path.join(root, 'node_modules', 'eslint', 'bin', 'eslint.js');
-const args = [
-  '--max-old-space-size=8192',
-  eslintBin,
-  ...files,
-  '--cache',
-  '--cache-location',
-  path.join('node_modules', '.cache', 'eslint'),
-];
-const result = spawnSync(process.execPath, args, {
-  cwd: root,
-  stdio: 'inherit',
-  env: { ...process.env, NODE_ENV: 'development' },
-});
-process.exit(result.status ?? 1);
+
+// info 单批文件数上限：大合并可产生数百个变更文件，一次性传参会超出 Windows 命令行长度上限
+const BATCH_SIZE = 120;
+
+/**
+ * 执行单批 ESLint 校验
+ * @param {string[]} batchFiles 本批文件路径
+ * @returns {number} 退出码（非 0 表示失败）
+ */
+function runBatch(batchFiles) {
+  const args = [
+    '--max-old-space-size=8192',
+    eslintBin,
+    ...batchFiles,
+    '--cache',
+    '--cache-location',
+    path.join('node_modules', '.cache', 'eslint'),
+  ];
+  const result = spawnSync(process.execPath, args, {
+    cwd: root,
+    stdio: 'inherit',
+    env: { ...process.env, NODE_ENV: 'development' },
+  });
+  // info 进程启动失败（如参数超长）没有任何输出，显式提示避免静默失败
+  if (result.error) {
+    console.error(`lint:changed - ESLint 启动失败: ${result.error.message}`);
+    return 1;
+  }
+  return result.status ?? 1;
+}
+
+let exitCode = 0;
+for (let index = 0; index < files.length; index += BATCH_SIZE) {
+  const batchExit = runBatch(files.slice(index, index + BATCH_SIZE));
+  if (batchExit !== 0) {
+    exitCode = batchExit;
+  }
+}
+process.exit(exitCode);

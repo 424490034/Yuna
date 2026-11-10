@@ -139,5 +139,14 @@ export const BUILTIN_SEED: BuiltinSeedRow[] = [
     autoStart: false,
     autoApproveTools: ['feed_history'],
   },
+  {
+    builtinId: 'builtin.filee',
+    serverId: buildServerId('filee'),
+    name: 'filee',
+    displayName: '文件转换',
+    // info 本地转换能力按需开启,默认不自动启动,由用户显式启用（CLI 引擎需另行下载）
+    autoStart: false,
+    autoApproveTools: ['filee_status', 'filee_list_formats', 'filee_task_list'],
+  },
 ];
 

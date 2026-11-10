@@ -7,6 +7,7 @@
 import {
 	buildComposerCommandMenuRows,
 	getLeadingSlashCommandQuery,
+	getSlashCommandTriggerAtCaret,
 	mergeSlashMenuEntries,
 	mergeSlashMenuEntriesWithTemplates,
 	promptTemplatesToSlashMenuEntries,
@@ -113,6 +114,54 @@ describe('getLeadingSlashCommandQuery 合并前缀', () => {
 	it('非触发字符（如句号单独出现）不返回查询词', () => {
 		expect(getLeadingSlashCommandQuery('。', '。')).toBeNull();
 		expect(getLeadingSlashCommandQuery('普通文本', '普通文本')).toBeNull();
+	});
+});
+
+describe('getSlashCommandTriggerAtCaret 任意位置触发', () => {
+	it('开头 / 仍可触发', () => {
+		expect(getSlashCommandTriggerAtCaret('/cre', 4)).toEqual({
+			start: 0,
+			end: 4,
+			query: 'cre',
+			dotSlash: false,
+		});
+	});
+
+	it('句中 / 可触发且只替换令牌本身', () => {
+		const text = 'please run /skill now';
+		const caret = text.indexOf('/skill') + '/skill'.length;
+		expect(getSlashCommandTriggerAtCaret(text, caret)).toEqual({
+			start: text.indexOf('/skill'),
+			end: text.indexOf('/skill') + '/skill'.length,
+			query: 'skill',
+			dotSlash: false,
+		});
+	});
+
+	it('句中 ./ 走技能组语义', () => {
+		const text = 'please run ./doc now';
+		const caret = text.indexOf('./doc') + './doc'.length;
+		const trigger = getSlashCommandTriggerAtCaret(text, caret);
+		expect(trigger?.dotSlash).toBe(true);
+		expect(trigger?.query).toBe('doc');
+	});
+
+	it('光标在令牌中间时 query 截止到光标、替换范围含余部', () => {
+		const text = 'please run /skill now';
+		const caret = text.indexOf('/skill') + 3;
+		const trigger = getSlashCommandTriggerAtCaret(text, caret);
+		expect(trigger?.query).toBe('sk');
+		expect(trigger?.start).toBe(text.indexOf('/skill'));
+		expect(trigger?.end).toBe(text.indexOf('/skill') + '/skill'.length);
+	});
+
+	it('URL 与非边界斜杠不触发', () => {
+		expect(getSlashCommandTriggerAtCaret('see https://example.com', 24)).toBeNull();
+		expect(getSlashCommandTriggerAtCaret('a/b', 3)).toBeNull();
+	});
+
+	it('// 转义不触发', () => {
+		expect(getSlashCommandTriggerAtCaret('//x', 3)).toBeNull();
 	});
 });
 

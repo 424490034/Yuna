@@ -13,6 +13,7 @@ import {
 	type SlashCommandToken,
 } from '../utils/composerSegments';
 import { STATIC_MENTION_DEFS } from './composerAtMention';
+import { getSlashCommandTriggerAtCaret } from './composerSlashCommands';
 import { URL_TOKEN_RE } from './composerUrlToken';
 
 const CHIP_CLASS = 'ref-inline-file-chip';
@@ -262,6 +263,48 @@ export function applyUrlCompletionInsert(
 	nr.collapse(true);
 	sel?.removeAllRanges();
 	sel?.addRange(nr);
+	h.onStructureChange();
+}
+
+/**
+ * 定位光标前斜杠令牌的 DOM Range（可替换整段 token，含光标后余部）。
+ * @param root 富文本根
+ * @returns 令牌 Range；非斜杠令牌返回 null
+ */
+export function findSlashTokenDomRange(root: HTMLElement): Range | null {
+	const before = textBeforeCaretForAt(root);
+	const full = domPlainPrefixForAt(root);
+	const trigger = getSlashCommandTriggerAtCaret(full, before.length);
+	if (!trigger) {
+		return null;
+	}
+	return findDomRangeForOffsets(root, trigger.start, trigger.end);
+}
+
+/**
+ * 用 chip/文本替换光标前斜杠令牌，保留前后正文。
+ * @param root 富文本根
+ * @param build 构造替换节点
+ * @param h DOM 结构变更回调
+ */
+export function applySlashTokenInsert(
+	root: HTMLElement,
+	build: () => Node,
+	h: FileChipDomHandlers
+): void {
+	const range = findSlashTokenDomRange(root);
+	if (!range) {
+		return;
+	}
+	range.deleteContents();
+	const node = build();
+	range.insertNode(node);
+	const sel = window.getSelection();
+	const next = document.createRange();
+	next.setStartAfter(node);
+	next.collapse(true);
+	sel?.removeAllRanges();
+	sel?.addRange(next);
 	h.onStructureChange();
 }
 

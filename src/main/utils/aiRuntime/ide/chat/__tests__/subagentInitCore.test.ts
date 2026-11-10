@@ -139,10 +139,21 @@ describe('subagentInitStore', () => {
     expect([...keys]).toEqual([subagentPersistKey('thread-1', 'ta-1')]);
   });
 
+  it('新 transcript 后缀墓碑仍归属 agent', async () => {
+    await fs.mkdir(path.join(root, 'thread-1'), { recursive: true });
+    await fs.writeFile(
+      path.join(root, 'thread-1', 'ta-2.transcript.md.tombstone'),
+      '{}',
+      'utf8',
+    );
+    const keys = await listSubagentTombstoneKeys(root);
+    expect(keys.has(subagentPersistKey('thread-1', 'ta-2'))).toBe(true);
+  });
+
   it('转录缺失返回 null', async () => {
     expect(await readSubagentTranscript(root, 'thread-1', 'ta-1')).toBeNull();
     await fs.mkdir(path.join(root, 'thread-1'), { recursive: true });
-    await fs.writeFile(path.join(root, 'thread-1', 'ta-1.md'), '# transcript', 'utf8');
+    await fs.writeFile(path.join(root, 'thread-1', 'ta-1.transcript.md'), '# transcript', 'utf8');
     expect(await readSubagentTranscript(root, 'thread-1', 'ta-1')).toBe('# transcript');
   });
 });

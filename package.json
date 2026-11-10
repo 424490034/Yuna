@@ -68,9 +68,11 @@
     "binaries:download": "node scripts/download-binaries.js",
     "tokenizer:tables": "node scripts/build-tokenizer-tables.mjs",
     "download:binaries": "node scripts/download-binaries.js && pnpm run install:exe",
+    "prepare:filee": "node scripts/prepare-filee.mjs",
     "prepackage": "node scripts/patch-electron-builder.cjs && node scripts/patch-nsis-win.mjs",
     "package": "node scripts/package-timer.mjs",
     "package:win": "node scripts/package-timer.mjs --win",
+    "package:win:all": "node scripts/prepare-filee.mjs && node scripts/package-timer.mjs --win",
     "package:mac": "node scripts/package-timer.mjs --mac",
     "package:linux": "node scripts/package-timer.mjs --linux",
     "package:test": "node scripts/package-timer.mjs --test",
@@ -143,6 +145,9 @@
       "ts",
       "tsx",
       "json"
+    ],
+    "modulePathIgnorePatterns": [
+      "<rootDir>/node_modules/.cache"
     ],
     "moduleNameMapper": {
       "\\.(jpg|jpeg|png|gif|eot|otf|webp|svg|ttf|woff|woff2|mp4|webm|wav|mp3|m4a|aac|oga)$": "<rootDir>/.erb/mocks/fileMock.js",
@@ -311,6 +316,7 @@
     "date-fns": "^3.6.0",
     "dayjs": "^1.11.10",
     "default-gateway": "^6.0.3",
+    "docx": "9.15.3",
     "electron-is": "^3.0.0",
     "electron-log": "^5.4.4",
     "electron-store": "^11.0.2",
@@ -330,6 +336,7 @@
     "ipaddr.js": "^2.3.0",
     "is-absolute": "^1.0.0",
     "knex": "^3.1.0",
+    "kokoro-js": "1.2.1",
     "linkedom": "^0.18.12",
     "lodash": "^4.17.23",
     "loudness": "^0.4.2",
@@ -749,6 +756,14 @@
           "to": "bin/"
         },
         {
+          "from": "resources/filee/win32/",
+          "to": "filee/win32/",
+          "filter": [
+            "!**/*.pdb",
+            "!**/*.xml"
+          ]
+        },
+        {
           "from": "resources/binaries/win32-${arch}/",
           "to": "binaries/"
         },
@@ -791,7 +806,9 @@
         "from": "./assets/",
         "to": "assets",
         "filter": [
-          "!boot-clips/**"
+          "!boot-clips/**",
+          "!video.exe",
+          "!ffprobe.exe"
         ]
       },
       {

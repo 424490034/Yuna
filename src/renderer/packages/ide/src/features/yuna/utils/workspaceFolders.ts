@@ -161,6 +161,22 @@ export function displayNameFor(folders: YunaFolder[], rootKey: string, rel: stri
   return folder ? `${folder.name} • ${normRel}` : normRel;
 }
 
+/**
+ * 主 folder 是否已就绪到指定工作区根：布局恢复前必须等文件夹列表换成新工作区，
+ * 否则参考项目 tab 会被旧 folder 列表误判为幽灵并剪除。
+ */
+export function workspaceMainFolderMatches(
+  folders: YunaFolder[],
+  workspaceRoot: string | null | undefined
+): boolean {
+  const rootKey = absPathCompareKey(workspaceRoot ?? '');
+  if (!rootKey) {
+    return false;
+  }
+  const main = folders.find((folder) => folder.rootKey === MAIN_ROOT_KEY);
+  return main != null && absPathCompareKey(main.absPath) === rootKey;
+}
+
 /** 打开目标归属：文件标识二元组（rootKey + 路径；ext 轨的 rel 为绝对路径） */
 export type WorkspaceFileTarget = { rootKey: string; rel: string };
 

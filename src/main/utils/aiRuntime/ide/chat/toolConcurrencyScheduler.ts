@@ -27,10 +27,11 @@ const IDE_SHARED_CONCURRENCY_TOOLS = new Set([
   'memory_read',
   'lsp',
   'lsp_diagnostics',
-  // info IDE 灰度模式原名主读工具（getAiToolsMode()==='ide' 时替换 IDE 自建 read_file 等）
+  // info IDE 原生主读工具
   'read',
   // info 后台作业观察与后台子任务派发（TaskCreate 立即返回 taskId，子代理后台运行）
   'job_status',
+  'wait',
   'TaskList',
   'TaskGet',
   'TaskOutput',

@@ -267,6 +267,8 @@ export class IdeSshUrlHandler implements ProtocolHandler {
 		// info 远端文件可变（写能力在下方 write）
 		immutable: false,
 		readTier: 'exec',
+		// info 传输类 scheme：外部命令参数（git clone ssh://…）按字面量交给真实命令
+		shellRewrite: false,
 		write: { via: 'handler', payload: 'text', scope: 'workspace', tier: () => 'exec' },
 	};
 

@@ -1,0 +1,170 @@
+/**
+ * 原生 read 图片内联测试：
+ * 本地可视图 read 应产出 file-data 内容块；超限回退文本；非图片保持文本。
+ */
+import { describe, expect, it } from '@jest/globals';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { z } from 'zod';
+
+import { buildIdeNativeToolEntries } from './ideNativeTools';
+import {
+	IMAGE_OVERSIZE_TEXT_MARKER,
+	VIEW_IMAGE_MAX_BYTES,
+} from './viewImageCore';
+import { IdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
+
+/** content 结果形状（断言辅助用的最小结构） */
+interface ContentShape {
+	type: 'content';
+	value: Array<{ type: string; text?: string; data?: string; mediaType?: string }>;
+}
+
+/** 复用真实 worker 客户端类型：仅覆写 call/describe 两个入口（测试注入桩） */
+class StubNativeWorkerClient extends IdeToolWorkerClient {
+	/** 预设 worker 结果 */
+	private readonly result: unknown;
+
+	/** 固定返回预设结果的桩客户端 */
+	constructor(result: unknown) {
+		super();
+		this.result = result;
+	}
+
+	/** 调用固定返回预设结果 */
+	override async call(): Promise<unknown> {
+		return this.result;
+	}
+
+	/** 描述固定返回静态 schema（read 的 path 参数） */
+	override async describe(): Promise<{ description: string; parameters: unknown }> {
+		return {
+			description: 'read workspace file',
+			parameters: z.object({ path: z.string() }),
+		};
+	}
+}
+
+/** 判定为 content 多模态结果并收窄形状 */
+function isContentResult(result: unknown): result is ContentShape {
+	return (
+		typeof result === 'object' &&
+		result !== null &&
+		'type' in result &&
+		result.type === 'content' &&
+		'value' in result &&
+		Array.isArray(result.value)
+	);
+}
+
+/** 构建注入桩 worker 的原生 read 工具（workspaceRoot 指向临时目录） */
+async function buildReadTool(
+	root: string,
+	workerResult: unknown,
+): Promise<Record<string, Awaited<ReturnType<typeof buildIdeNativeToolEntries>>[string]>> {
+	return buildIdeNativeToolEntries({
+		workspaceRoot: root,
+		threadId: 'native-read-image-test',
+		client: new StubNativeWorkerClient(workerResult),
+		waitApproval: async () => true,
+		emitApproval: () => undefined,
+	});
+}
+
+/** 最小 1x1 PNG 字节（真实图片头尾结构，供内联断言） */
+const MIN_PNG = Buffer.from(
+	'89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489' +
+		'0000000a49444154789c6360000000060005' +
+		'427f0d0a2db40000000049454e44ae426082',
+	'hex',
+);
+
+describe('native read 图片内联', () => {
+	it('本地图片产出 file-data 内容块（不再仅文本指引）', async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), 'native-read-img-'));
+		await fs.writeFile(path.join(root, 'shot.png'), MIN_PNG);
+		const entries = await buildReadTool(root, {
+			content: [{ type: 'text', text: 'plain-text' }],
+		});
+		const readTool = entries['read'];
+		expect(readTool).toBeDefined();
+		const result = await readTool.execute({ path: 'shot.png' });
+		if (!isContentResult(result)) {
+			throw new Error('图片 read 应返回 content 多模态结果');
+		}
+		const fileData = result.value.filter((block) => block.type === 'file-data');
+		expect(fileData).toHaveLength(1);
+		expect(fileData[0]?.mediaType).toBe('image/png');
+		expect(typeof fileData[0]?.data).toBe('string');
+		expect((fileData[0]?.data ?? '').length).toBeGreaterThan(0);
+		// info 文本块为加载标注，不再附带 ?q= 问法指引
+		const textBlock = result.value.find((block) => block.type === 'text');
+		expect(textBlock?.text ?? '').not.toContain('?q=');
+		// info 不应再走 worker 文本管道（预设文本未出现）
+		expect(JSON.stringify(result)).not.toContain('plain-text');
+		await fs.rm(root, { recursive: true, force: true });
+	}, 15_000);
+
+	it('超过大小上限的图片回退为文本说明（不抛错不内联）', async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), 'native-read-img-'));
+		await fs.writeFile(path.join(root, 'big.png'), Buffer.alloc(VIEW_IMAGE_MAX_BYTES + 1, 0));
+		const entries = await buildReadTool(root, {
+			content: [{ type: 'text', text: 'plain-text' }],
+		});
+		const readTool = entries['read'];
+		expect(readTool).toBeDefined();
+		const result = await readTool.execute({ path: 'big.png' });
+		expect(typeof result).toBe('string');
+		const text = String(result);
+		expect(text).toContain(IMAGE_OVERSIZE_TEXT_MARKER);
+		expect(text).toContain('big.png');
+		expect(text).toContain('?q=');
+		await fs.rm(root, { recursive: true, force: true });
+	});
+
+	it('工作区外图片被白名单拒绝且不内联', async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), 'native-read-img-root-'));
+		const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'native-read-img-outside-'));
+		const outsideFile = path.join(outside, 'secret.png');
+		await fs.writeFile(outsideFile, MIN_PNG);
+		const entries = await buildReadTool(root, {
+			content: [{ type: 'text', text: 'plain-text' }],
+		});
+		const readTool = entries['read'];
+		expect(readTool).toBeDefined();
+		const result = await readTool.execute({ path: outsideFile });
+		expect(typeof result).toBe('string');
+		expect(String(result)).toContain('outside the workspace');
+		expect(isContentResult(result)).toBe(false);
+		await fs.rm(root, { recursive: true, force: true });
+		await fs.rm(outside, { recursive: true, force: true });
+	});
+
+	it('带 ?q= 查询串的本地图片仍按真实文件内联', async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), 'native-read-img-'));
+		await fs.writeFile(path.join(root, 'shot.png'), MIN_PNG);
+		const entries = await buildReadTool(root, {
+			content: [{ type: 'text', text: 'plain-text' }],
+		});
+		const readTool = entries['read'];
+		expect(readTool).toBeDefined();
+		const result = await readTool.execute({ path: 'shot.png?q=what is this' });
+		expect(isContentResult(result)).toBe(true);
+		await fs.rm(root, { recursive: true, force: true });
+	});
+
+	it('非图片文件保持原生文本结果', async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), 'native-read-img-'));
+		await fs.writeFile(path.join(root, 'notes.txt'), 'hello', 'utf8');
+		const entries = await buildReadTool(root, {
+			content: [{ type: 'text', text: 'plain-text' }],
+		});
+		const readTool = entries['read'];
+		expect(readTool).toBeDefined();
+		const result = await readTool.execute({ path: 'notes.txt' });
+		expect(typeof result).toBe('string');
+		expect(String(result)).toContain('plain-text');
+		await fs.rm(root, { recursive: true, force: true });
+	});
+});

@@ -15,7 +15,8 @@ export type YunaBuiltinSlashCommandName =
   | 'pause'
   | 'resume'
   | 'rewind'
-  | 'btw';
+  | 'btw'
+  | 'review';
 
 /** 平台内置命令定义（渲染层菜单与主进程解析共用） */
 export interface YunaBuiltinSlashCommandDefinition {
@@ -29,7 +30,7 @@ export interface YunaBuiltinSlashCommandDefinition {
 
 /** 平台内置命令清单 */
 export const YUNA_BUILTIN_SLASH_COMMANDS: readonly YunaBuiltinSlashCommandDefinition[] = [
-  { name: 'compact', description: '压缩当前对话上下文' },
+  { name: 'compact', description: '压缩当前对话上下文（可指定 soft/remote/snapcompact 与 focus）' },
   { name: 'context', aliases: ['上下文'], description: '查看上下文来源占用' },
   { name: 'export', aliases: ['导出'], description: '导出当前会话（md/json/docx/xlsx/pptx）' },
   { name: 'share', aliases: ['分享'], description: '生成脱敏会话片段并复制路径' },
@@ -40,6 +41,7 @@ export const YUNA_BUILTIN_SLASH_COMMANDS: readonly YunaBuiltinSlashCommandDefini
   { name: 'resume', aliases: ['恢复'], description: '恢复被暂停的模型与工具调用' },
   { name: 'rewind', aliases: ['回退'], description: '回退会话到指定消息（序号或消息 id）' },
   { name: 'btw', aliases: ['侧问'], description: '侧路提问（不写入主会话历史，仅保留侧路问答）' },
+  { name: 'review', aliases: ['审查'], description: '审查当前工作区改动（按规模并行审查，输出 P0-P3 结论）' },
 ];
 
 // info Claude Code 内置命令列表

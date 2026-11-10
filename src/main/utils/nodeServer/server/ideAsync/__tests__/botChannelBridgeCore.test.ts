@@ -113,6 +113,25 @@ describe('botToChannelConfig 字段映射', () => {
     expect(meta.allowed_user_ids).toEqual(['u-1', 'u-2']);
   });
 
+  it('工作区编排配置写入 bot_meta', () => {
+    const cfg = botToChannelConfig({
+      id: 'bot-orch',
+      platform: 'qq',
+      qq: { appId: 'a', clientSecret: 's' },
+      orchestrationEnabled: false,
+      supervisorWorkspaceRoot: 'D:/control',
+      orchestrationWaitSeconds: 15,
+      orchestrationTaskTimeoutMs: 60000,
+    });
+    const meta = JSON.parse(
+      String((cfg?.custom as Record<string, string>)?.bot_meta ?? '{}'),
+    );
+    expect(meta.orchestrationEnabled).toBe(false);
+    expect(meta.supervisorWorkspaceRoot).toBe('D:/control');
+    expect(meta.orchestrationWaitSeconds).toBe(15);
+    expect(meta.orchestrationTaskTimeoutMs).toBe(60000);
+  });
+
   it('非法 platform 返回 null', () => {
     expect(botToChannelConfig({ id: 'b', platform: 'dingtalk' })).toBeNull();
     expect(botToChannelConfig({ id: 'b' })).toBeNull();
@@ -417,7 +436,7 @@ describe('批次2 配置映射', () => {
         enabled: true,
         voiceInputEnabled: true,
         voiceOutputEnabled: true,
-        voiceModel: 'speecht5',
+        voiceModel: 'mms-en',
         voiceName: 'af_heart',
         voiceMaxChars: 120,
         historyArchiveEnabled: false,
@@ -438,7 +457,7 @@ describe('批次2 配置映射', () => {
     const onebot = JSON.parse(custom.onebot_config) as Record<string, unknown>;
     expect(onebot.voiceInputEnabled).toBe(true);
     expect(onebot.voiceOutputEnabled).toBe(true);
-    expect(onebot.voiceModel).toBe('speecht5');
+    expect(onebot.voiceModel).toBe('mms-en');
     expect(onebot.voiceName).toBe('af_heart');
     expect(onebot.voiceMaxChars).toBe(120);
     expect(onebot.historyArchiveEnabled).toBe(false);

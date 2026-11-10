@@ -5,8 +5,12 @@
  * 相对路径与 rootKey（越界文件不进入列表）。纯整形逻辑在 utils/problemsCore。
  */
 import { useEffect, useMemo, useState } from 'react';
-import { editor as MonacoEditorNs } from 'monaco-editor';
 import { buildProblemItems, countProblems, type ProblemCounts, type RawProblemMarker } from '../utils/problemsCore';
+import {
+  onDidChangeMonacoMarkers,
+  readMonacoMarkers,
+  subscribeMonacoRuntime,
+} from '../utils/monacoRuntime';
 import { resolveModelTarget } from '../components/editor/lspBridge';
 import type { YunaFolder } from '../utils/workspaceFolders';
 
@@ -38,22 +42,26 @@ export interface WorkspaceProblemsState {
 	counts: ProblemCounts;
 }
 
-/** 读取当前全部模型 markers（Monaco 无类型化入口时按最小面读取） */
+/** 读取当前全部模型 markers（Monaco 未加载时为空数组） */
 function readMarkers(): RawProblemMarker[] {
-	return MonacoEditorNs.getModelMarkers({}) as unknown as RawProblemMarker[];
+	return readMonacoMarkers();
 }
 
 /** 工作区问题数据流（markers → 归属过滤 → 计数） */
 export function useWorkspaceProblems(folders: YunaFolder[], workspaceRoot: string | null): WorkspaceProblemsState {
 	const [markers, setMarkers] = useState<RawProblemMarker[]>(() => readMarkers());
+	/** Monaco 运行时加载版本（加载后重新订阅 markers，避免首屏未加载时永久空列表） */
+	const [runtimeVersion, setRuntimeVersion] = useState(0);
+
+	useEffect(() => subscribeMonacoRuntime(() => setRuntimeVersion((value) => value + 1)), []);
 
 	useEffect(() => {
 		setMarkers(readMarkers());
-		const subscription = MonacoEditorNs.onDidChangeMarkers(() => {
+		const subscription = onDidChangeMonacoMarkers(() => {
 			setMarkers(readMarkers());
 		});
 		return () => subscription.dispose();
-	}, []);
+	}, [runtimeVersion]);
 
 	return useMemo(() => {
 		const problems: WorkspaceProblem[] = [];

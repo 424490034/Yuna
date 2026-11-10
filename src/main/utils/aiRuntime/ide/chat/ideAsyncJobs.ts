@@ -97,6 +97,8 @@ let manager: IdeAsyncJobManagerCore | null = null;
 
 /** 每线程 steer 控制器表（同一轮多个前台等待共享一次 fire） */
 const steerControllersByThread = new Map<string, Set<AbortController>>();
+/** steer 信号 → 控制器（等待正常结束后主动注销，防长会话累积） */
+const steerControllerBySignal = new WeakMap<AbortSignal, AbortController>();
 /** 每线程后续轮队列 */
 const followUpQueue = new Map<string, IdeFollowUpEntry[]>();
 /** 后续轮入队序号自增器（恢复后 FIFO 排序依据） */
@@ -159,14 +161,17 @@ export function formatIdeBackgroundNotice(
 }
 
 /** 任务行单条渲染（job_status 工具输出格式；状态行 + 结果尾部裁剪） */
-export function formatIdeJobRow(job: {
-  id: string;
-  status: IdeAsyncJob['status'];
-  startTime: number;
-  label: string;
-  resultText?: string;
-  errorText?: string;
-}): string {
+export function formatIdeJobRow(
+  job: {
+    id: string;
+    status: IdeAsyncJob['status'];
+    startTime: number;
+    label: string;
+    resultText?: string;
+    errorText?: string;
+  },
+  maxResultChars = 2000,
+): string {
   const head = `[${job.id}] ${job.status} — ${job.label}`;
   const tail =
     job.status === 'completed'
@@ -174,7 +179,11 @@ export function formatIdeJobRow(job: {
       : job.status === 'failed'
         ? (job.errorText ?? '')
         : '';
-  const trimmed = tail.length > 2000 ? `${tail.slice(0, 2000)}\n…(truncated)` : tail;
+  const limit = Math.max(0, Math.floor(maxResultChars));
+  const trimmed =
+    limit > 0 && tail.length > limit
+      ? `${tail.slice(0, limit)}\n…(truncated; ${tail.length} chars total)`
+      : tail;
   return trimmed ? `${head}\n${trimmed}` : head;
 }
 
@@ -397,11 +406,13 @@ export function acquireSteerSignal(threadId: string): AbortSignal {
     steerControllersByThread.set(threadId, set);
   }
   set.add(controller);
-  // info 信号终止时自动注销（防长会话表泄漏；fireSteer 与 dispose 均触发 abort）
+  steerControllerBySignal.set(controller.signal, controller);
+  // info 信号终止时自动注销（防长会话表泄漏；fireSteer/release/dispose 均触发 abort）
   controller.signal.addEventListener(
     'abort',
     () => {
       set?.delete(controller);
+      steerControllerBySignal.delete(controller.signal);
       if (set && set.size === 0) {
         steerControllersByThread.delete(threadId);
       }
@@ -409,6 +420,22 @@ export function acquireSteerSignal(threadId: string): AbortSignal {
     { once: true },
   );
   return controller.signal;
+}
+
+/**
+ * 主动释放一次前台等待的 steer 信号（等待正常结束/超时后调用）。
+ * 只终止该等待自己的控制器，不影响同一线程其他 waiter。
+ * @param signal acquireSteerSignal 返回的信号（缺省 no-op）
+ */
+export function releaseSteerSignal(signal: AbortSignal | undefined): void {
+  if (!signal || signal.aborted) {
+    return;
+  }
+  const controller = steerControllerBySignal.get(signal);
+  if (controller) {
+    controller.abort();
+  }
+  steerControllerBySignal.delete(signal);
 }
 
 /** 触发线程 steer：中止全部在等前台等待并返回是否确有等待者 */

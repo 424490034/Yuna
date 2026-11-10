@@ -8,6 +8,11 @@ import { loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
 import { buildVoidThemeData, resolveEditorThemeForAppearance } from './editorThemeData';
 import type { AppAppearanceSettings } from './appearanceSettings';
+import { setMonacoRuntime } from './monacoRuntime';
+import {
+	readInitialWindowThemeSnapshot,
+	readWindowThemeSearchString,
+} from './initialWindowTheme';
 
 /** Monaco loader 幂等守卫挂载的全局键 */
 type MonacoLoaderGlobal = typeof globalThis & {
@@ -113,6 +118,20 @@ export function ensureTsLanguageDefaults(): void {
 // info 主题数据单一来源在 editorThemeData.ts；此处仅负责向 Monaco 注册
 monaco.editor.defineTheme('void-dark', buildVoidThemeData('dark'));
 monaco.editor.defineTheme('void-light', buildVoidThemeData('light'));
+
+// info 登记延迟访问器：壳体模块在 Monaco 加载后才能读取 markers/模型
+setMonacoRuntime(monaco);
+
+// info 外观派生主题定义：壳体只计算主题名，真实 defineTheme 必须在此（Monaco 已加载）执行
+{
+	const snapshot = readInitialWindowThemeSnapshot(readWindowThemeSearchString());
+	const scheme = document.documentElement.getAttribute('data-color-scheme') === 'light' ? 'light' : 'dark';
+	if (snapshot) {
+		ensureEditorThemeForAppearance(snapshot.appearanceSettings, snapshot.effectiveScheme);
+	} else {
+		monaco.editor.setTheme(scheme === 'light' ? 'void-light' : 'void-dark');
+	}
+}
 
 /**
  * 重放出厂主题：按 DOM 当前亮暗态重注册并切换出厂 void 主题（扩展宿主引导期调用）。

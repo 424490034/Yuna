@@ -38,6 +38,12 @@ describe('ideRoleModels', () => {
     it('vision 角色可解析', () => {
       expect(resolveIdeRoleModelId({ roleModels: { vision: 'm-vision' } }, 'vision')).toBe('m-vision');
     });
+
+    it('translate 角色可解析', () => {
+      expect(resolveIdeRoleModelId({ roleModels: { translate: 'm-translate' } }, 'translate')).toBe(
+        'm-translate',
+      );
+    });
   });
 
   describe('normalizeRoleModels', () => {
@@ -68,6 +74,22 @@ describe('ideRoleModels', () => {
 
     it('保留 vision 合法键（剥空白）', () => {
       expect(normalizeRoleModels({ vision: '  m-vision  ' })).toEqual({ vision: 'm-vision' });
+    });
+
+    it('保留 translate 合法键（剥空白）', () => {
+      expect(normalizeRoleModels({ translate: '  m-translate  ' })).toEqual({
+        translate: 'm-translate',
+      });
+    });
+
+    it('translate 配置可经归一化后解析', () => {
+      const normalized = normalizeRoleModels({ translate: ' m1 ' });
+      expect(normalized.translate).toBe('m1');
+      expect(resolveIdeRoleModelId({ roleModels: normalized }, 'translate')).toBe('m1');
+    });
+
+    it('非法角色键仍被丢弃（translate 回归）', () => {
+      expect(normalizeRoleModels({ translate: 'm1', unknown: 'x' })).toEqual({ translate: 'm1' });
     });
   });
 });

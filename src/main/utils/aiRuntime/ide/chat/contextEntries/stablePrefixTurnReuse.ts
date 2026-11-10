@@ -19,6 +19,7 @@ import {
   type StablePrefixFreezer,
   type StablePrefixIdentityInput,
 } from './stablePrefixFreezer';
+import { recordStablePrefixHit, recordStablePrefixMiss } from './stablePrefixStats';
 
 /** 压缩前缀线上产物（system 文本可选；tools 为线上定义数组） */
 export interface FrozenCompactionPrefix {
@@ -138,6 +139,7 @@ export function createStablePrefixTurnReuser(
         stored.orderSignature === orderSignature
       ) {
         slots.set(request.scope, stored);
+        recordStablePrefixHit();
         return {
           prefix: frozen.prefix,
           reused: frozen.reused,
@@ -153,6 +155,7 @@ export function createStablePrefixTurnReuser(
         : stored.fingerprint !== frozen.prefix.fingerprint
           ? 'prefix-miss'
           : 'order-drift';
+      recordStablePrefixMiss(compactionReason);
       // 现算并替换驻留
       const artifacts = callbacks.buildCompaction();
       slots.set(request.scope, {

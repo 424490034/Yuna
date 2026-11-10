@@ -90,6 +90,8 @@ async function scanAgentDir(
             model: frontmatter.model ?? '',
             tools: frontmatter.tools ?? [],
             thinkingLevel: frontmatter.thinkingLevel ?? '',
+            spawns: frontmatter.spawns,
+            output: frontmatter.output,
           },
           'disk',
         );

@@ -10,6 +10,7 @@ import {
   isAbsoluteFilePathLike,
   parseFileId,
   resolveFileTarget,
+  workspaceMainFolderMatches,
   type YunaFolder,
 } from '../workspaceFolders';
 
@@ -228,5 +229,14 @@ describe('渲染层 resolveFileTarget 归属解析', () => {
     expect(isAbsoluteFilePathLike('/home/a.ts')).toBe(true);
     expect(isAbsoluteFilePathLike('src/a.ts')).toBe(false);
     expect(isAbsoluteFilePathLike('./src/a.ts')).toBe(false);
+  });
+
+  it('workspaceMainFolderMatches 仅在主 folder 已切到目标工作区时为 true', () => {
+    const folders = sampleFolders();
+    expect(workspaceMainFolderMatches(folders, 'd:/WORK/main/')).toBe(true);
+    expect(workspaceMainFolderMatches(folders, 'D:\\work\\main')).toBe(true);
+    expect(workspaceMainFolderMatches(folders, 'd:/work/other')).toBe(false);
+    expect(workspaceMainFolderMatches(folders, null)).toBe(false);
+    expect(workspaceMainFolderMatches([], 'd:/work/main')).toBe(false);
   });
 });

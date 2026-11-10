@@ -284,6 +284,12 @@ export interface SchemeSpec {
 	imageQuestion?: true;
 	/** 误拼别名：单斜杠 `scheme:/x` 与路径前缀 `/cwd/scheme://x`（local://） */
 	singleSlashAlias?: true;
+	/**
+	 * 命令改写是否接管该 scheme（默认 true）。
+	 * 传输类 scheme（如 ssh://）在外部命令参数中应按字面量交给真实命令，
+	 * 声明 false 后 `git clone ssh://…` 不再被改写为宿主路径。
+	 */
+	shellRewrite?: boolean;
 	/** 写策略（只读 scheme 缺省） */
 	write?: SchemeWritePolicy;
 }

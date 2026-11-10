@@ -31,6 +31,39 @@ interface VersionedMessage {
 /** 外部失效器集合 */
 const externalInvalidators = new Set<(message: object) => void>();
 
+/** 消息估算缓存计数快照 */
+export interface MessageEstimateCacheStats {
+  /** 命中次数 */
+  hit: number;
+  /** 未命中次数（缺失或版本不符） */
+  miss: number;
+  /** 淘汰次数（WeakMap 无淘汰，恒 0） */
+  evict: number;
+  /** 失效次数 */
+  invalidate: number;
+  /** 不可缓存跳过次数（流式中 assistant） */
+  skip: number;
+}
+
+/** 模块级计数（跨 memo 实例累计，零额外 IO） */
+let messageEstimateCacheStats: MessageEstimateCacheStats = {
+  hit: 0,
+  miss: 0,
+  evict: 0,
+  invalidate: 0,
+  skip: 0,
+};
+
+/** 读取计数快照（副本） */
+export function readMessageEstimateCacheStats(): MessageEstimateCacheStats {
+  return { ...messageEstimateCacheStats };
+}
+
+/** 重置计数（仅测试使用） */
+export function resetMessageEstimateCacheStats(): void {
+  messageEstimateCacheStats = { hit: 0, miss: 0, evict: 0, invalidate: 0, skip: 0 };
+}
+
 /**
  * 读取消息的估算版本号
  *
@@ -67,6 +100,7 @@ export function isEstimateCacheable(message: CacheableMessageLike): boolean {
 export function invalidateMessageCache(message: object): void {
   const versioned = message as VersionedMessage;
   versioned[ESTIMATE_VERSION_KEY] = ((versioned[ESTIMATE_VERSION_KEY] ?? 0) + 1) | 0;
+  messageEstimateCacheStats.invalidate += 1;
   for (const invalidate of externalInvalidators) {
     invalidate(message);
   }
@@ -114,17 +148,21 @@ export function createMessageEstimateMemo(): MessageEstimateMemo {
     /** 读取（版本不符视为未命中） */
     get(message: CacheableMessageLike & object): number | undefined {
       if (!isEstimateCacheable(message)) {
+        messageEstimateCacheStats.skip += 1;
         return undefined;
       }
       const entry = memo.get(message);
       if (!entry || entry.version !== messageEstimateVersion(message)) {
+        messageEstimateCacheStats.miss += 1;
         return undefined;
       }
+      messageEstimateCacheStats.hit += 1;
       return entry.tokens;
     },
     /** 写入（不可缓存的消息直接忽略） */
     set(message: CacheableMessageLike & object, tokens: number): void {
       if (!isEstimateCacheable(message)) {
+        messageEstimateCacheStats.skip += 1;
         return;
       }
       memo.set(message, { version: messageEstimateVersion(message), tokens });

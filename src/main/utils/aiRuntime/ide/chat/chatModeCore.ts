@@ -28,6 +28,11 @@ export const IDE_READONLY_MODE_STRIP_TOOLS = [
   // info 旧版工具名（兼容历史工具池残留）
   'write_file',
   'edit_file',
+  // info 文件生命周期工具：删除/移动/复制/建目录（写类，只读模式一并剥离）
+  'delete_path',
+  'move_path',
+  'copy_path',
+  'create_directory',
   'TodoWrite',
   'run_command',
   'terminal',

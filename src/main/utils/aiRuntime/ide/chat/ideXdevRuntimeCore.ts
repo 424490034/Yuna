@@ -8,6 +8,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 
 import { aiLogger } from '../../../logger';
+import { extractJsonSchemaContent, resolveToolInputSchema } from '../../../ai/tools/_shared/schemaResolver';
 
 import { IdeUrlRouter } from './ideUrlRouterCore';
 import { IdeXdevProtocolHandler } from './ideXdevProtocol';
@@ -47,14 +48,13 @@ import type { ToolLoadMode } from './ideToolLoadModeCore';
 import {
 	computeXdevMountPlan,
 	toXdevToolInstance,
-	projectMcpXdevGuidance,
 	type IdeXdevMountedEntry,
 } from './ideXdevMountPlanCore';
 import {
 	planXdevPromptDocs,
 	renderXdevPromptDocs,
 	xdevDocsFor,
-	xdevListing,
+	xdevPromptListing,
 	type XdevState,
 	type XdevToolInstance,
 } from './ideXdevCore';
@@ -65,7 +65,7 @@ import {
 	seedAnnouncedFromHistory,
 	type XdevMountDelta,
 } from './ideXdevMountNoticeCore';
-import { buildSchemeHost } from './ideUrlPromptDocs';
+import { buildSchemeHost, compactPromptDocs } from './ideUrlPromptDocs';
 import { setLspSettingsChangeListener } from '../settings/sessionOverridesCore';
 import { resolveYunaLspSettings } from '../settings/lspSettings';
 import { writeKernelLspConfigFile } from './kernelLspConfigBridge';
@@ -99,8 +99,6 @@ export interface IdeXdevRuntime {
 	plan: ReturnType<typeof computeXdevMountPlan>;
 	/** 设备状态（xd handler 派发消费；session.xdevState 注入源） */
 	state: XdevState;
-	/** MCP 路由投影文本（空串 = 无 MCP 设备） */
-	mcpGuidance: string;
 	/** 挂载设置快照 */
 	settings: ReturnType<typeof readIdeXdevSettings>;
 	/** 会话交互事实（docs 段 buildSchemeHost 门禁数据源） */
@@ -207,13 +205,24 @@ export function ensureRouterRegistered(): void {
 
 /**
  * 从工具条目提取线 wire JSON Schema。
- * aiTool 条目的 inputSchema 字段（zod 形态经 resolveToolInputSchema 归一后为 JSON Schema 对象）。
+ * inputSchema 可能是 Zod schema / AI SDK Schema 包装 / 纯 JSON Schema，统一经 schemaResolver
+ * 归一后再解包出裸 JSON Schema；不归一会导致 Zod 定义的内建设备文档退化为 `{}`。
  * @param entry 工具条目
  * @returns JSON Schema；不可提取时 undefined（设备 docs 退化为无 schema 形态）
  */
 function extractJsonSchema(entry: IdeToolEntryLike): unknown {
 	const candidate = entry as { inputSchema?: unknown; parameters?: unknown };
-	return candidate.inputSchema ?? candidate.parameters;
+	const raw = candidate.inputSchema ?? candidate.parameters;
+	if (raw === undefined || raw === null) {
+		return undefined;
+	}
+	try {
+		const resolved = extractJsonSchemaContent(resolveToolInputSchema(raw));
+		return resolved ?? raw;
+	} catch {
+		// info 归一失败时保留原值，docs 渲染按既有退化路径处理
+		return raw;
+	}
 }
 
 /** 合法档位集合（非法自声明 fail-closed 到 exec） */
@@ -370,16 +379,13 @@ export function buildIdeXdevRuntime(
 		isActive: (name: string) => activeNames.has(name) || isInjectedActive(name, input.threadId),
 	};
 
-	// info MCP 路由投影（挂载的 mcp__ 名单 → xd:// 指引；进 prompt 签名）
-	const mcpGuidance = projectMcpXdevGuidance(plan.mounted.map((entry) => entry.name));
-
 	// info 挂载变化追踪（notice 数据源；docs 段列出的设备视为 base 目录已认领）
 	const docsPlanForClaim = planXdevPromptDocs(state, settings.docsMode, settings.inlineDevices);
 	trackXdevMountDelta(input.threadId, state.mountedNames, new Set(docsPlanForClaim.catalog.keys()));
 
 	// info 会话交互事实随运行时持有（docs 段与 URL 分流共用同一真源）
 	const sessionFacts: SchemeHostFacts = input.sessionFacts ?? {};
-	const runtime: IdeXdevRuntime = { plan, state, mcpGuidance, settings, sessionFacts };
+	const runtime: IdeXdevRuntime = { plan, state, settings, sessionFacts };
 	// info 进程级最近运行时（补全等非轮次场景兜底数据源）
 	lastXdevRuntime = runtime;
 	return runtime;
@@ -815,7 +821,7 @@ export function ensureDeviceOnlyWriteTransport(
  * @returns system 段文本；空挂载且无文档面时空串
  */
 export function buildXdevDocsSection(runtime: IdeXdevRuntime): string {
-	const { state, settings, mcpGuidance } = runtime;
+	const { state, settings } = runtime;
 	// info promptDoc 文档面：经路由器 describe 汇总（handler.promptDoc；门禁按真实会话事实过滤）。
 	// info 会话事实取进程级注册（技能/规则装配侧同步），修「传 undefined 致 skill/rule 恒不广告」缺陷。
 	// info 独立于设备挂载先算：空挂载时文档面仍可产段（skill:// 不依赖设备）
@@ -827,23 +833,29 @@ export function buildXdevDocsSection(runtime: IdeXdevRuntime): string {
 	// info 空挂载：设备清单/目录/MCP 投影不产段；有 scheme 文档面时仅出文档面
 	if (state.mountedNames.size === 0) {
 		if (schemeDocs.length === 0) return '';
-		return ['### 内部 URL 资源', '', ...schemeDocs].join('\n');
+		return ['### 内部 URL 资源', '', ...compactPromptDocs(schemeDocs)].join('\n');
 	}
 	// info 设备清单（发现主入口）
-	const listing = xdevListing(state);
+	const listing = xdevPromptListing(state);
 	// info 文档策略：catalog 默认单行目录；inline/builtins 按预算内联（外部描述 200 字节截断）
 	const docsPlan = planXdevPromptDocs(state, settings.docsMode, settings.inlineDevices);
 	// info MCP 路由清单已成段列出的设备去重：目录行不再重复列同一设备
 	const routedCatalogNames = new Set([...state.mountedNames].filter((name) => name.startsWith('mcp__')));
-	const docsRendered = renderXdevPromptDocs(docsPlan, routedCatalogNames);
+	// info 设备清单已逐项列出挂载设备：目录条目不再重复；仅保留按策略内联的文档段
+	const docsRendered = renderXdevPromptDocs(
+		docsPlan,
+		routedCatalogNames,
+		new Set(state.mountedNames),
+	);
 	const sections = [
 		'## xd:// 工具设备（同轮发现即调用）',
 		'',
 		listing,
 		'',
 		docsRendered,
-		schemeDocs.length > 0 ? ['### 内部 URL 资源', '', ...schemeDocs].join('\n') : '',
-		mcpGuidance ? ['### MCP 路由', '', mcpGuidance].join('\n') : '',
+		schemeDocs.length > 0
+			? ['### 内部 URL 资源', '', ...compactPromptDocs(schemeDocs)].join('\n')
+			: '',
 	].filter((section) => section !== '');
 	return sections.join('\n\n');
 }

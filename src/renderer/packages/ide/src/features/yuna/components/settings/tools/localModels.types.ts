@@ -4,17 +4,19 @@ import type {
   LocalSttTier,
   LocalTtsModelId,
 } from '../../../../../../../../../shared/ide/localVoiceModels';
+import type { TtsModelChoice } from '../../../utils/ttsEngineSettings';
 
 /** 本地模型种类 */
 export type LocalModelKind = 'embedding' | 'ocr' | 'stt' | 'tts';
 
-/** 本地模型状态标识 */
+/** 本地模型状态标识（online=Edge 在线模型，无需下载） */
 export type LocalModelStatus =
   | 'not_downloaded'
   | 'downloading'
   | 'ready'
   | 'error'
-  | 'unsupported';
+  | 'unsupported'
+  | 'online';
 
 /** 本地模型状态查询入参 */
 export interface LocalModelQuery {
@@ -32,6 +34,20 @@ export interface LocalModelStatusPayload {
   status: LocalModelStatus;
   /** 下载进度百分比 */
   progress?: number;
+  /** 已下载字节 */
+  loaded?: number;
+  /** 文件总字节 */
+  total?: number;
+  /** 实时速率（字节/秒） */
+  bytesPerSecond?: number;
+  /** 预计剩余秒数 */
+  etaSeconds?: number;
+  /** 当前镜像 URL */
+  mirror?: string;
+  /** 当前镜像内的重试次数 */
+  attempt?: number;
+  /** 最近一次下载失败原因 */
+  error?: string;
 }
 
 /** 删除本地模型响应 */
@@ -60,24 +76,28 @@ export interface LocalModelsController {
   statuses: Record<LocalModelKind, LocalModelStatus>;
   /** 各模型进度 */
   progress: Record<LocalModelKind, number>;
+  /** 各模型进度详情（速度/总量/剩余时间） */
+  progressInfo: Record<LocalModelKind, LocalModelStatusPayload | null>;
   /** 下载中的模型集合 */
   downloadingKinds: Set<LocalModelKind>;
   /** STT 档位 */
   sttTier: LocalSttTier;
-  /** TTS 模型 */
-  ttsModel: LocalTtsModelId;
+  /** TTS 模型（本地模型或 Edge 在线） */
+  ttsModel: TtsModelChoice;
   /** 下载源输入值 */
   mirrorInput: string;
   /** 下载源保存中 */
   mirrorSaving: boolean;
+  /** TTS 引擎设置保存中 */
+  ttsEngineSaving: boolean;
   /** 更新下载源输入 */
   setMirrorInput: (value: string) => void;
   /** 保存下载源 */
   saveMirror: () => Promise<void>;
   /** 切换 STT 档位 */
   changeSttTier: (tier: LocalSttTier) => Promise<void>;
-  /** 切换 TTS 模型 */
-  changeTtsModel: (model: LocalTtsModelId) => Promise<void>;
+  /** 切换 TTS 模型（本地模型或 Edge 在线） */
+  changeTtsModel: (model: TtsModelChoice) => Promise<void>;
   /** 下载模型 */
   download: (kind: LocalModelKind) => Promise<void>;
   /** 取消下载 */

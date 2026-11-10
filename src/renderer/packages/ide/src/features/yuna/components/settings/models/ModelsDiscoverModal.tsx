@@ -3,6 +3,7 @@
  */
 
 import { useI18n } from '../../../i18n';
+import { useSettingsOverlayEscape } from '../settingsOverlayStack';
 import type { ProviderDiscoverModalState } from './useProviderDiscover';
 
 interface ModelsDiscoverModalProps {
@@ -20,6 +21,9 @@ interface ModelsDiscoverModalProps {
 export function ModelsDiscoverModal(props: ModelsDiscoverModalProps) {
 	const { modal, onClose, onImport } = props;
 	const { t } = useI18n();
+
+	// info Esc 经设置页弹层栈统一关闭（只关最上层）
+	useSettingsOverlayEscape(true, onClose);
 
 	return (
 		<div className="modal-backdrop" role="presentation" onClick={onClose}>

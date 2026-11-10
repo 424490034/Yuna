@@ -3,6 +3,7 @@ import { IpcMainKey } from '../../../consts';
 import { PreloadPath, KKDesktopPath } from '../../../main';
 import {
   initPetIdeEventBridge,
+  pushCurrentWorkState,
   registerPetWindow,
   pushPetSettingsSnapshot,
 } from '../../petDesktop/petIdeEventBridge';
@@ -173,6 +174,12 @@ function registerPetWindowIpc(): void {
     pushPetSettingsSnapshot();
   });
 
+  // 桌宠工作态补拉（渲染层工作事件订阅就绪后请求；消除启动晚于 IDE 任务时漏收 work-start）
+  ipcMain.removeAllListeners(IpcMainKey.PetWorkStateSync);
+  ipcMain.on(IpcMainKey.PetWorkStateSync, () => {
+    pushCurrentWorkState();
+  });
+
   // 窗口尺寸同步：宠物尺寸变化 / 看板或任务面板切换（同状态重复请求直接跳过，防渲染层 effect 抖动引发振荡）
   ipcMain.handle(
     IpcMainKey.PetSetWindowSize,
@@ -325,6 +332,8 @@ function createKKDesktopWin(): BrowserWindow {
       contextIsolation: true,
       sandbox: false,
       webviewTag: false,
+      // info 桌宠窗口长期置顶且可能被遮挡：禁用后台节流，避免视频动画在失焦/遮挡时暂停
+      backgroundThrottling: false,
       preload: PreloadPath,
     },
   });
@@ -341,10 +350,18 @@ function createKKDesktopWin(): BrowserWindow {
     kkDesktopWin?.setOpacity(1);
     kkDesktopWin?.show();
     kkDesktopWin?.setAlwaysOnTop(true, 'screen-saver');
+    // info Windows 下窗口显示后可能重新登记任务栏按钮，显示后再次强制隐藏（与壁纸窗口一致）
+    kkDesktopWin?.setSkipTaskbar(true);
     // info 实体窗口原生响应鼠标，不设置穿透
     // info 首帧推送设置快照与宠物铺放坐标（渲染层按坐标摆放宠物）
     pushPetSettingsSnapshot();
     pushBoardLayout(null);
+    // info 延迟补发当前工作态：ready-to-show 时渲染层事件订阅可能尚未建立，
+    // 立即推送会丢首事件；延迟 1s 等订阅挂载后再补发。回调内窗口可能已销毁，
+    // pushCurrentWorkState 内部对空窗口静默，天然安全且幂等。
+    setTimeout(() => {
+      pushCurrentWorkState();
+    }, 1000);
   });
   kkDesktopWin.on('blur', () => {
     if (kkDesktopWin && !kkDesktopWin.isDestroyed()) {
@@ -354,6 +371,12 @@ function createKKDesktopWin(): BrowserWindow {
   kkDesktopWin.on('focus', () => {
     if (kkDesktopWin && !kkDesktopWin.isDestroyed()) {
       kkDesktopWin.setAlwaysOnTop(true, 'screen-saver');
+    }
+  });
+  // info 任务栏隐藏兜底：每次显示后重申 skipTaskbar，避免 hide→show 后重新出现任务栏条目
+  kkDesktopWin.on('show', () => {
+    if (kkDesktopWin && !kkDesktopWin.isDestroyed()) {
+      kkDesktopWin.setSkipTaskbar(true);
     }
   });
   kkDesktopWin.on('closed', () => {

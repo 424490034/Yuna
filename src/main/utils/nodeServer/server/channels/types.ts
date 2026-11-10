@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ToolSet } from 'ai';
 import { isLatin1HeaderValue } from '../../../httpHeaderSafety';
+import type { ChannelChatKind } from './threads/channelThreadCore';
 
 // info 渠道能力声明（每个适配器静态声明）
 export interface ChannelCapability {
@@ -48,13 +49,21 @@ export interface InboundMessage {
   receivedAt: number;
   // info 渠道原始元数据
   rawMetadata?: Record<string, unknown>;
+  // info 会话类型（适配器优先提供；缺失时由分类纯核心兼容推断）
+  chatKind?: ChannelChatKind;
 }
 
 // info 出站消息内容
 export type OutboundContent =
   | { type: 'text'; text: string }
   | { type: 'markdown'; text: string }
-  | { type: 'card'; payload: unknown };
+  | { type: 'card'; payload: unknown }
+  | { type: 'file'; absPath: string; filename?: string };
+
+// info 判断出站内容是否为文件消息
+export function isFileOutboundContent(content: OutboundContent): content is Extract<OutboundContent, { type: 'file' }> {
+  return content.type === 'file' && typeof content.absPath === 'string' && content.absPath.length > 0;
+}
 
 // info 统一出站消息模型
 export interface OutboundMessage {

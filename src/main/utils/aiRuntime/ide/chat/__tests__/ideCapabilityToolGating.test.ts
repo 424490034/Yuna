@@ -69,6 +69,12 @@ jest.mock('../../settings/capabilitySettingsCore', () => ({
   readCapabilitySettings: () => ({ ...mockCapabilitySettings }),
 }));
 
+// info 本套用例只验证能力工具注册面：关闭 xd 挂载，保持完整工具集在顶层可断言
+jest.mock('../ideXdevSettingsCore', () => ({
+  readIdeXdevSettings: () => ({ enabled: false, docsMode: 'catalog', inlineDevices: [] }),
+  writeIdeXdevEnabled: jest.fn(),
+}));
+
 // info worker 客户端替身（能力工具实际执行在 worker 内完成，主进程只转发）
 const mockWorkerCalls: unknown[] = [];
 /** worker 调用替身行为（默认成功返回 worker-ok；用例可替换为抛错） */
@@ -106,12 +112,10 @@ describe('buildIdeToolSet — 能力工具门控', () => {
   let workspaceRoot: string;
 
   beforeAll(() => {
-    process.env.YUAN_AI_TOOLS_MODE = 'legacy';
     workspaceRoot = makeWorkspace();
   }, 30_000);
 
   afterAll(() => {
-    delete process.env.YUAN_AI_TOOLS_MODE;
     rmSync(workspaceRoot, { recursive: true, force: true });
   });
 
@@ -226,14 +230,12 @@ describe('buildIdeToolSet — 能力调用超时与错误转译', () => {
   let workspaceRoot: string;
 
   beforeAll(() => {
-    process.env.YUAN_AI_TOOLS_MODE = 'legacy';
     workspaceRoot = makeWorkspace();
     mockCapabilitySettings.browserEngine = 'external';
     mockCapabilitySettings.computerEnabled = true;
   }, 30_000);
 
   afterAll(() => {
-    delete process.env.YUAN_AI_TOOLS_MODE;
     rmSync(workspaceRoot, { recursive: true, force: true });
   });
 
@@ -328,14 +330,12 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
   }
 
   beforeAll(() => {
-    process.env.YUAN_AI_TOOLS_MODE = 'legacy';
     workspaceRoot = makeWorkspace();
     mockCapabilitySettings.browserEngine = 'builtin';
     mockCapabilitySettings.computerEnabled = true;
   }, 30_000);
 
   afterAll(() => {
-    delete process.env.YUAN_AI_TOOLS_MODE;
     rmSync(workspaceRoot, { recursive: true, force: true });
   });
 
@@ -503,9 +503,9 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
     expect(mockWorkerCalls).toHaveLength(1);
   });
 
-  it('模型自述 read_only 的 run 仍走审批门（不豁免）', async () => {
-    // info read_only 由模型自述，声明为真不等于脚本无写能力：run 一律按执行类挂审批门
-    // info 用「轮次已中止」模拟用户未答复：审批门立即按未批准结算
+  it('read_only 的 run 按只读档执行（桌面控制器只读快照）', async () => {
+    // info read_only:true 使桌面控制器进入只读快照（阻断输入与变更），因此按只读档免审批
+    // info 与 omp 的 computerApproval 口径一致；执行仍走 worker 正常链路
     const controller = new AbortController();
     controller.abort();
     const set = (await buildIdeToolSet(
@@ -514,11 +514,11 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
       makeInteraction('none', controller.signal, 'computer', 'rules'),
     )) as Record<string, unknown>;
     const tool = set['computer'] as {
-      execute: (input: unknown) => Promise<string>;
+      execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
     };
-    const result = await tool.execute({ action: 'run', code: 'return 1;', read_only: true });
-    expect(result).toContain('error:');
-    expect(mockWorkerCalls).toHaveLength(0);
+    const output = await tool.execute({ action: 'run', code: 'return 1;', read_only: true });
+    expect(output.value).toEqual([{ type: 'text', text: 'worker-ok' }]);
+    expect(mockWorkerCalls).toHaveLength(1);
   });
 
   it('规则预授权放行执行动作（不挂审批门）', async () => {

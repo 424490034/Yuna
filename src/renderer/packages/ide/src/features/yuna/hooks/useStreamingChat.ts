@@ -121,6 +121,9 @@ type StreamingSendRuntime = {
 	modelEntries: UserModelEntry[];
 	resendFromUserIndex: number | null;
 	setResendFromUserIndex: Dispatch<SetStateAction<number | null>>;
+	/** 编辑重发的稳定消息 id（后端优先按 id 定位；缺省回退索引） */
+	resendMessageId: string | null;
+	setResendMessageId: Dispatch<SetStateAction<string | null>>;
 	setInlineResendSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
 	setComposerSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
 	setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
@@ -316,6 +319,9 @@ function chatSendErrorMessage(result: ChatSendResultLike | undefined, t: TFuncti
 	if (code === 'thread-not-found') {
 		return t('errors.threadNotFound');
 	}
+	if (code === 'resend-anchor-invalid') {
+		return t('errors.resendAnchorInvalid');
+	}
 	if (code === 'no-model') {
 		return t('app.noModelSelected');
 	}
@@ -474,8 +480,34 @@ export function useStreamingChat() {
 		[computeThoughtSeconds]
 	);
 
-	const resetStreamingSession = useCallback((options?: { clearThread?: boolean }) => {
+	/**
+	 * 切走前把当前可见流式缓冲快照到离屏草稿（正文/思考/live blocks/计时）。
+	 * 供切回进行中会话时无损恢复，避免清空后只剩空「分析中」。
+	 */
+	const snapshotVisibleStreamToDraft = useCallback((threadId: string | null) => {
+		if (!threadId || !ipcInFlightChatThreadIdRef.current.has(threadId)) {
+			return;
+		}
+		streamingStore.flush();
+		const existing = offThreadStreamDraftsRef.current[threadId];
+		offThreadStreamDraftsRef.current[threadId] = {
+			streaming: streamingStore.getStreaming(),
+			streamingThinking: streamingStore.getStreamingThinking(),
+			liveAssistantBlocks: structuredClone(streamingStore.getLiveAssistantBlocks()),
+			startedAt: streamStartedAtRef.current ?? existing?.startedAt ?? null,
+			firstTokenAt: firstTokenAtRef.current ?? existing?.firstTokenAt ?? null,
+		};
+	}, []);
+
+	const resetStreamingSession = useCallback((options?: {
+		clearThread?: boolean;
+		/** 离开工作区/线程 id：切走前先快照可见缓冲，切回可无损恢复 */
+		snapshotThreadId?: string | null;
+	}) => {
 		if (options?.clearThread !== false) {
+			if (options?.snapshotThreadId) {
+				snapshotVisibleStreamToDraft(options.snapshotThreadId);
+			}
 			streamThreadRef.current = null;
 			// 刻意不清 ipcInFlightChatThreadIdRef：工作区切换时后台流可能仍在进行
 		}
@@ -485,8 +517,13 @@ export function useStreamingChat() {
 		setStreamingThreadId(null);
 		streamingStore.flush();
 		streamingStore.setStreaming('');
+		streamingStore.setStreamingThinking('');
 		streamingStore.resetThinkingTick();
-	}, []);
+		if (options?.clearThread !== false) {
+			// 切走工作区后清空可见工具块：目标工作区若无草稿可恢复则不应残留上一工作区块
+			streamingStore.resetLiveBlocks();
+		}
+	}, [snapshotVisibleStreamToDraft]);
 
 	const clearInFlightIpcRouting = useCallback((threadId?: string | null) => {
 		if (threadId) {
@@ -720,13 +757,17 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 
 		if (rt.resendFromUserIndex !== null) {
 			const resendIdx = rt.resendFromUserIndex;
+			// info 稳定锚点：优先按落库消息 id 定位，避免停止/压缩后索引漂移
+			const resendMsgId = rt.resendMessageId;
 			// info 编辑重发按「消息列表归属线程」定位（currentId 与 messagesThreadId 可能错位，如停止新会话后立即切历史编辑）
 			const editThreadId = rt.messagesThreadIdRef?.current ?? targetThreadId;
 			rt.setResendFromUserIndex(null);
+			rt.setResendMessageId(null);
 			try {
 				const result = (await rt.shell.invoke('chat:editResend', {
 					threadId: editThreadId,
 					visibleIndex: resendIdx,
+					messageId: resendMsgId ?? undefined,
 					text,
 					parts: partsPayload,
 					mode: effectiveMode,
@@ -741,6 +782,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 					rt.resetStreamingSession({ clearThread: false });
 					rt.streamStartedAtRef.current = null;
 					rt.setResendFromUserIndex(resendIdx);
+					rt.setResendMessageId(resendMsgId);
 					rt.setInlineResendSegments(userMessageToSegments(text));
 					if (result?.error !== 'aborted') {
 						rt.flashComposerAttachErr(chatSendErrorMessage(result, rt.t));
@@ -754,6 +796,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				rt.resetStreamingSession({ clearThread: false });
 				rt.streamStartedAtRef.current = null;
 				rt.setResendFromUserIndex(resendIdx);
+				rt.setResendMessageId(resendMsgId);
 				rt.setInlineResendSegments(userMessageToSegments(text));
 				const msg = e instanceof Error ? e.message : String(e);
 				if (!/abort/i.test(msg)) {
@@ -1189,6 +1232,8 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						!hasBlocker,
 						`${rt.t('agent.advisorNote', { count: payload.notes.length })} — ${summary}`,
 					);
+					// info 审查建议已作为旁注消息落库：重拉消息，渲染为审查卡片
+					void rt.loadMessages(payload.threadId);
 				}
 				return;
 			}

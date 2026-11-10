@@ -1,11 +1,21 @@
-import React, { ReactNode, useCallback, useState } from 'react';
+import React, { ReactNode, useCallback, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { FileDragger } from '../../../../../../components/FileDragger';
-import styled from 'styled-components';
 import { IconPack } from '../../../../../../components/Icon';
 import { DocDetail } from '@icon-park/react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { useFileDropOpen } from '../../hooks/useFileDropOpen';
+import { useFileDropConvert } from '../../hooks/useFileDropConvert';
+import { FileDropConvertMenu } from '../FileDropConvertMenu';
 import { useDockMetrics } from '../../providers';
+import {
+  CaptureLayer,
+  DropHintCard,
+  DropHintIcon,
+  DropHintOverlay,
+  DropHintText,
+  DropHintTitle,
+} from './styles';
 
 type FileDropCardProps = {
   bottom: number;
@@ -15,14 +25,22 @@ type FileDropCardProps = {
 export const FileDropCard = ({ bottom, children }: FileDropCardProps) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const { safeArea } = useDockMetrics();
+  // info 拖放松手坐标（供格式圆盘跟随光标定位）
+  const dropPositionRef = useRef({ x: 0, y: 0 });
 
   const [, { onFileDropOpen }] = useFileDropOpen();
+  const convert = useFileDropConvert(onFileDropOpen);
+  const { openForDrop, close: closeMenu } = convert;
 
-  const handleDragEnter = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(true);
-  }, []);
+  const handleDragEnter = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenu();
+      setIsDragOver(true);
+    },
+    [closeMenu],
+  );
 
   const handleDragLeave = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -33,12 +51,22 @@ export const FileDropCard = ({ bottom, children }: FileDropCardProps) => {
     setIsDragOver(false);
   }, []);
 
-  const handleDrop = useCallback(() => {
+  // info 记录落点坐标并关闭拖拽高亮
+  const handleDrop = useCallback((e: React.DragEvent) => {
     setIsDragOver(false);
+    dropPositionRef.current = { x: e.clientX, y: e.clientY };
   }, []);
 
+  // info 拖入完成：打开转换格式圆盘
+  const handleResolve = useCallback(
+    (entries: Array<{ file: File; path: string; name: string }>) => {
+      openForDrop(entries, dropPositionRef.current);
+    },
+    [openForDrop],
+  );
+
   return (
-    <div
+    <CaptureLayer
       style={{
         position: 'absolute',
         top: safeArea.top,
@@ -50,78 +78,40 @@ export const FileDropCard = ({ bottom, children }: FileDropCardProps) => {
     >
       <FileDragger
         style={{
-          background: 'rgba(0,0,0,0)',
+          background: 'transparent',
         }}
-        onResolve={onFileDropOpen}
+        onResolve={handleResolve}
         onDragEnter={handleDragEnter}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
       >
-        <Wrapper $isDragOver={isDragOver}>
-          {children}
-          <AnimatePresence>
-            {isDragOver && (
-              <Content
-                initial={{ opacity: 0, scale: 0.8, y: 20 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.8, y: 20 }}
-                transition={{ type: 'spring' as const, stiffness: 300, damping: 20 }}
-              >
-                <IconWrapper
-                  animate={{ y: [0, -10, 0] }}
-                  transition={{
-                    repeat: Infinity,
-                    duration: 1.5,
-                    ease: 'easeInOut',
-                  }}
-                >
-                  <IconPack Comp={DocDetail} size={48} color="#fff" />
-                </IconWrapper>
-                <Text>松开即可打开该文件</Text>
-              </Content>
-            )}
-          </AnimatePresence>
-        </Wrapper>
+        {children}
       </FileDragger>
-    </div>
+      {createPortal(
+        isDragOver ? (
+          <DropHintOverlay>
+            <DropHintCard>
+              <DropHintIcon>
+                <motion.div
+                  animate={{ y: [0, -6, 0] }}
+                  transition={{ repeat: Infinity, duration: 1.6, ease: 'easeInOut' }}
+                >
+                  <IconPack Comp={DocDetail} size={32} color="var(--theme-accent)" />
+                </motion.div>
+              </DropHintIcon>
+              <DropHintTitle>松开以转换文件</DropHintTitle>
+              <DropHintText>支持图片、文档、音视频等格式，转换结果保存在原文件目录</DropHintText>
+            </DropHintCard>
+          </DropHintOverlay>
+        ) : null,
+        document.body,
+      )}
+      <FileDropConvertMenu
+        menu={convert.menu}
+        onSelectFormat={(formatId) => void convert.selectFormat(formatId)}
+        onOpen={convert.handleOpen}
+        onClose={convert.close}
+      />
+    </CaptureLayer>
   );
 };
-
-const Wrapper = styled.div<{ $isDragOver: boolean }>`
-  width: 100%;
-  height: 100%;
-  background: ${(props) =>
-    props.$isDragOver ? 'rgba(0, 0, 0, 0.4)' : 'rgba(0,0,0,0)'};
-  transition: all 0.3s;
-  border-radius: 8px;
-  border: ${(props) =>
-    props.$isDragOver ? '2px dashed rgba(255, 255, 255, 0.6)' : 'none'};
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  backdrop-filter: ${(props) => (props.$isDragOver ? 'blur(4px)' : 'none')};
-`;
-
-const Content = styled(motion.div)`
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  pointer-events: none;
-`;
-
-const IconWrapper = styled(motion.div)`
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.2));
-`;
-
-const Text = styled.span`
-  font-size: 18px;
-  font-weight: 600;
-  color: white;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
-  letter-spacing: 1px;
-`;

@@ -1,9 +1,12 @@
 import {
   buildCompactionSummaryMessage,
   collectCompactedTaskCallIds,
+  countCompactableConversationMessages,
   hasCompactableRealMessages,
+  hasNoMessagesSinceCompaction,
   isCompactCommandText,
   isRetainedFromValid,
+  resolveCompactionNoOpMessage,
   rewriteCompactedHistory,
   stripKeptTailUsageAnchors,
   withCompactionTaskAnchors,
@@ -18,6 +21,11 @@ describe('isCompactCommandText /compact 命令识别', () => {
     expect(isCompactCommandText('/compact ')).toBe(true);
     expect(isCompactCommandText('/compact  ')).toBe(true);
     expect(isCompactCommandText('  /compact')).toBe(true);
+  });
+
+  it('匹配带 mode/focus 参数的 /compact', () => {
+    expect(isCompactCommandText('/compact soft')).toBe(true);
+    expect(isCompactCommandText('/compact remote 保留接口')).toBe(true);
   });
 
   it('不匹配 /compaction /compact-x 等派生词', () => {
@@ -344,5 +352,96 @@ describe('hasCompactableRealMessages 压缩幂等门禁', () => {
       { id: 'u2', role: 'user' as const, content: 'Q2' },
     ];
     expect(hasCompactableRealMessages(prev, 3)).toBe(true);
+  });
+});
+
+describe('countCompactableConversationMessages 手动压缩前置计数', () => {
+  it('排除压缩卡与 /compact 命令原文', () => {
+    const messages = [
+      { role: 'user' as const, content: '/compact' },
+      { role: 'user' as const, content: '[旧摘要]', meta: { compaction: { level: 'summary' as const, compressedCount: 1, keptCount: 1, at: 1 } } },
+      { role: 'user' as const, content: 'Q1' },
+      { role: 'assistant' as const, content: 'A1' },
+    ];
+    expect(countCompactableConversationMessages(messages)).toBe(2);
+  });
+
+  it('只有命令与压缩卡时计为 0', () => {
+    const messages = [
+      { role: 'user' as const, content: '/compact soft' },
+      { role: 'user' as const, content: '[旧摘要]', meta: { compaction: { level: 'summary' as const, compressedCount: 1, keptCount: 1, at: 1 } } },
+    ];
+    expect(countCompactableConversationMessages(messages)).toBe(0);
+  });
+});
+
+describe('hasNoMessagesSinceCompaction 已压缩判定', () => {
+  it('压缩卡在首位且长度等于 keptCount+1 时判定已压缩', () => {
+    const messages = [
+      {
+        role: 'user' as const,
+        content: '[摘要]',
+        meta: { compaction: { level: 'summary' as const, compressedCount: 3, keptCount: 2, at: 1 } },
+      },
+      { role: 'user' as const, content: '保留问题' },
+      { role: 'assistant' as const, content: '保留回答' },
+    ];
+    expect(hasNoMessagesSinceCompaction(messages)).toBe(true);
+  });
+
+  it('压缩后有新增消息时不再判定已压缩', () => {
+    const messages = [
+      {
+        role: 'user' as const,
+        content: '[摘要]',
+        meta: { compaction: { level: 'summary' as const, compressedCount: 3, keptCount: 1, at: 1 } },
+      },
+      { role: 'assistant' as const, content: '保留回答' },
+      { role: 'user' as const, content: '新增问题' },
+    ];
+    expect(hasNoMessagesSinceCompaction(messages)).toBe(false);
+  });
+
+  it('无压缩卡或 keptCount 缺失时返回 false', () => {
+    expect(hasNoMessagesSinceCompaction([{ role: 'user' as const, content: 'Q' }])).toBe(false);
+    expect(
+      hasNoMessagesSinceCompaction([
+        {
+          role: 'user' as const,
+          content: '[摘要]',
+          meta: { compaction: { level: 'summary' as const, compressedCount: 1, at: 1 } },
+        },
+      ]),
+    ).toBe(false);
+  });
+});
+
+describe('resolveCompactionNoOpMessage 手动压缩无操作文案', () => {
+  it('区分消息太少、保留窗口、已压缩与摘要失败', () => {
+    expect(resolveCompactionNoOpMessage('no-messages')).toContain('消息太少');
+    expect(resolveCompactionNoOpMessage('no-compactable-range')).toContain('保留窗口');
+    expect(resolveCompactionNoOpMessage('already-compacted')).toContain('已压缩');
+    expect(resolveCompactionNoOpMessage('summary-unavailable')).toContain('摘要生成失败');
+    expect(resolveCompactionNoOpMessage('method-failed')).toContain('执行失败');
+    expect(resolveCompactionNoOpMessage('no-manual-method')).toContain('手动执行');
+  });
+
+  it('不再把手动命令的无操作归因为阈值', () => {
+    const messages = [
+      resolveCompactionNoOpMessage('no-messages'),
+      resolveCompactionNoOpMessage('no-compactable-range'),
+      resolveCompactionNoOpMessage('already-compacted'),
+      resolveCompactionNoOpMessage('summary-unavailable'),
+      resolveCompactionNoOpMessage('invalid-range'),
+      resolveCompactionNoOpMessage('rewrite-failed'),
+      resolveCompactionNoOpMessage('mode-unavailable'),
+      resolveCompactionNoOpMessage('no-manual-method'),
+      resolveCompactionNoOpMessage('method-failed'),
+      resolveCompactionNoOpMessage('compaction-in-progress'),
+      resolveCompactionNoOpMessage('running'),
+    ];
+    for (const message of messages) {
+      expect(message).not.toContain('未超过压缩阈值');
+    }
   });
 });

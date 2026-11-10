@@ -327,6 +327,10 @@ contextBridge.exposeInMainWorld('electron', {
         ipcRenderer.removeListener(PET_DESKTOP_EVENT_CHANNEL, subscription);
       };
     },
+    // info 工作事件订阅就绪即请求主进程补推当前工作态（消除 ready-to-show 早于订阅的竞态丢推）
+    syncWorkState: () => {
+      ipcRenderer.send(IpcMainKey.PetWorkStateSync);
+    },
     // info 拖动位移：按拖动会话累计位移移动窗口（主进程以首个 move 为基点）
     moveWindow: (delta: { dx: number; dy: number }) => {
       ipcRenderer.send(IpcMainKey.PetMoveWindow, delta);

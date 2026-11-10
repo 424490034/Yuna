@@ -7,14 +7,7 @@ import React, {
 import styled from 'styled-components';
 import { IconPack } from '../../../components/Icon';
 import { AiKeys, AiTabOptions } from '../consts/tabs';
-import {
-  Api,
-  ApiApp,
-  AppStore,
-  BookOpen,
-  LaptopComputer,
-  Terminal,
-} from '@icon-park/react';
+import { Api, ApiApp, AppStore } from '@icon-park/react';
 import { IIconProps } from '@icon-park/react/lib/runtime';
 
 const MenuList = styled.div`
@@ -47,11 +40,8 @@ const IconMap: Record<
   AiKeys,
   React.ComponentType<{ size?: string | number }>
 > = {
-  [AiKeys.CodeCli]: Terminal,
-  [AiKeys.KnowledgeBase]: BookOpen,
   [AiKeys.SkillManager]: ApiApp,
   [AiKeys.McpManager]: Api,
-  [AiKeys.LocalModel]: LaptopComputer,
 };
 
 interface SidebarMenuProps {

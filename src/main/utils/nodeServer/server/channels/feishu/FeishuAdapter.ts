@@ -1,6 +1,28 @@
 import * as lark from '@larksuiteoapi/node-sdk';
+import fs from 'node:fs';
 import { ChannelAdapter, type ChannelConfig, type ChannelHealth, type ChannelSendResult, type InboundMessage, type OutboundContent, type OutboundMessage } from '../types';
 import { FEISHU_CAPABILITY } from '../types';
+import { readFilePayload } from '../ChannelFileReplyCore';
+import { buildChannelFileReplyTools } from '../channelFileReplyTools';
+
+// info 飞书 file_type 映射（按扩展名；其余兜底 stream）
+const FEISHU_FILE_TYPE_MAP: Record<string, 'opus' | 'mp4' | 'pdf' | 'doc' | 'xls' | 'ppt' | 'stream'> = {
+  '.opus': 'opus',
+  '.mp4': 'mp4',
+  '.pdf': 'pdf',
+  '.doc': 'doc',
+  '.docx': 'doc',
+  '.xls': 'xls',
+  '.xlsx': 'xls',
+  '.ppt': 'ppt',
+  '.pptx': 'ppt',
+};
+
+// info 按扩展名解析飞书 file_type
+function feishuFileTypeOf(filename: string): 'opus' | 'mp4' | 'pdf' | 'doc' | 'xls' | 'ppt' | 'stream' {
+  const ext = filename.slice(filename.lastIndexOf('.')).toLowerCase();
+  return FEISHU_FILE_TYPE_MAP[ext] ?? 'stream';
+}
 
 // info 飞书 Bot 适配器，继承 ChannelAdapter 抽象基类
 export class FeishuAdapter extends ChannelAdapter {
@@ -60,6 +82,13 @@ export class FeishuAdapter extends ChannelAdapter {
 
     if (parts.length === 0) return null;
 
+    const chatKind =
+      message.chat_type === 'p2p'
+        ? 'direct'
+        : message.chat_type === 'group' || message.chat_type === 'topic'
+          ? 'group'
+          : 'unknown';
+
     return {
       channelType: 'feishu',
       externalChatId: (message.chat_id as string) || '',
@@ -69,12 +98,38 @@ export class FeishuAdapter extends ChannelAdapter {
       parts,
       receivedAt: Date.now(),
       rawMetadata: event,
+      chatKind,
     };
   }
 
   // info 发送消息到飞书 chat
   async send(message: OutboundMessage): Promise<ChannelSendResult> {
     if (!this.client) throw new Error('Feishu client not started');
+
+    // info 文件消息：先上传文件得 file_key，再发 file 消息（两步）
+    const filePayload = readFilePayload(message.content);
+    if (filePayload) {
+      const filename = filePayload.filename ?? filePayload.absPath.slice(filePayload.absPath.lastIndexOf('\\') + 1).slice(filePayload.absPath.lastIndexOf('/') + 1);
+      const upload = await this.client.im.file.create({
+        data: {
+          file_type: feishuFileTypeOf(filename),
+          file_name: filename,
+          file: fs.createReadStream(filePayload.absPath),
+        },
+      });
+      const fileKey = upload?.file_key;
+      if (!fileKey) throw new Error('飞书文件上传失败：未返回 file_key');
+      const result = await this.client.im.message.create({
+        params: { receive_id_type: 'chat_id' },
+        data: {
+          receive_id: message.externalChatId,
+          msg_type: 'file',
+          content: JSON.stringify({ file_key: fileKey }),
+        },
+      });
+      const messageId = result?.data?.message_id || `${Date.now()}`;
+      return { externalMessageId: messageId, internalMessageId: messageId, sentAt: Date.now() };
+    }
 
     const text = ('text' in message.content ? message.content.text : '').slice(0, this.capabilities.maxMessageLength);
     const result = await this.client.im.message.create({
@@ -100,6 +155,15 @@ export class FeishuAdapter extends ChannelAdapter {
   // info 飞书不支持流式更新
   async update(_internalMessageId: string, _content: OutboundContent): Promise<void> {
     // info 飞书不支持流式消息更新
+  }
+
+  // info 构建当前会话 agent 工具集：文件回发工具（转换产物回发场景）
+  buildAgentTools(_config: ChannelConfig, message: InboundMessage) {
+    return buildChannelFileReplyTools({
+      adapter: this,
+      externalChatId: message.externalChatId,
+      replyToMessageId: message.externalMessageId,
+    });
   }
 
   // info 健康检查

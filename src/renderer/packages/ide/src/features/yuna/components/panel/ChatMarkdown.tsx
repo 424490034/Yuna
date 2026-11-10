@@ -311,6 +311,8 @@ type Props = {
 	revertedPaths?: ReadonlySet<string>;
 	revertedChangeKeys?: ReadonlySet<string>;
 	allowAgentFileActions?: boolean;
+	/** 隐藏旧版内联编辑卡片（file_edit 段）：随会话级「审阅改动」开关一起收起 */
+	hideFileEditCards?: boolean;
 	skipPlanTodo?: boolean;
 	/** 启用打字机效果：流式输出时对 markdown 文本做平滑逐字揭示 */
 	typewriter?: boolean;
@@ -536,6 +538,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	revertedPaths,
 	revertedChangeKeys,
 	allowAgentFileActions = false,
+	hideFileEditCards = false,
 	skipPlanTodo = false,
 	renderMode = 'all',
 	awaitingAsyncWork = false,
@@ -646,8 +649,9 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 				status: 'pending',
 			});
 		}
-		return segs;
-	}, [agentMarkdown, parsedSegments, t, streamingToolPreview, showAgentWorking, useLiveBlockRender, liveThoughtMeta, historyThinking]);
+		// info 会话级「审阅改动」关闭时一并收起旧版内联编辑卡片，避免新旧两套审阅 UI 同时残留
+		return hideFileEditCards ? segs.filter((seg) => seg.type !== 'file_edit') : segs;
+	}, [agentMarkdown, parsedSegments, t, streamingToolPreview, showAgentWorking, useLiveBlockRender, liveThoughtMeta, historyThinking, hideFileEditCards]);
 
 	const renderUnits = useMemo(() => {
 		const out: RenderUnit[] = [];

@@ -91,7 +91,7 @@ const PeekHit = styled.div<{ $side: PeekSide; $y: number; $size: number }>`
   -webkit-app-region: no-drag;
 `;
 
-/** 🎤 语音输入按钮（宠物左上角小徽标；STT 不可用时不渲染） */
+/** 🎤 语音输入按钮（宠物左上角小徽标；STT 不可用或空闲时隐藏） */
 const MicToggle = styled.button`
   position: absolute;
   top: -6px;
@@ -464,7 +464,12 @@ export const WhalePet: React.FC = () => {
       }
       if (id === 'voice') {
         if (voiceInput.sttAvailable) {
-          voiceInput.toggleRecording();
+          // info 菜单直达：未录音则开始录音，录音中则结束并转写
+          if (voiceInput.recording) {
+            voiceInput.stopAndTranscribe();
+          } else {
+            void voiceInput.startRecording();
+          }
         }
         return;
       }
@@ -600,7 +605,7 @@ export const WhalePet: React.FC = () => {
                 onClick={handleBubbleCopy}
               />
             )}
-            {!peekSide && voiceInput.sttAvailable && (
+            {!peekSide && voiceInput.sttAvailable && voiceInput.micVisible && (
               <MicToggle
                 key="pet-mic"
                 onClick={(e) => {

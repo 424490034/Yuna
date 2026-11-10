@@ -1,6 +1,6 @@
 import * as z from 'zod';
 import ffmpeg from 'fluent-ffmpeg';
-import { MERGE_CONFIG_TOOL_FFPROBE_PATH } from '../../../../config/config';
+import { getFfprobePath } from '../../../node/ffmpeg';
 import { getFfmpegPath } from '../../../node/ffmpeg';
 import {
   bindFluentFfmpegEvents,
@@ -60,7 +60,7 @@ export const videoToGif: AnyAgentTool<VideoToGifParams> = {
       startToolExec('videoToGif', '导出 GIF');
       const { ffmpegPath } = getFfmpegPath();
       ffmpeg.setFfmpegPath(ffmpegPath);
-      ffmpeg.setFfprobePath(MERGE_CONFIG_TOOL_FFPROBE_PATH);
+      ffmpeg.setFfprobePath(getFfprobePath());
 
       /** 解析输出路径 */
       const finalOutputPath = resolveOutputPath({

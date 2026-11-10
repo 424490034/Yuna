@@ -104,9 +104,8 @@ async function main() {
   const path = await import('node:path');
   const { spawnSync } = await import('node:child_process');
   const { fileURLToPath } = await import('node:url');
-  // 应用内置 ffmpeg 路径（开发模式 assets/video.exe）
-  const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-  const ffmpegBin = path.resolve(scriptDir, '../../assets/video.exe');
+  // ffmpeg 不再随包分发：优先环境变量，其次系统 PATH 上的 ffmpeg
+  const ffmpegBin = process.env.YUNA_FFMPEG_PATH || process.env.FFMPEG_PATH || 'ffmpeg';
 
   const ctx = {
     aria2InitiallyRunning: null,
@@ -702,7 +701,7 @@ async function main() {
     const r = await postJson(port, '/file/tool/fileScan', { folderPath: `Z:\\nonexist\\${stamp}`, fileType: 'mp4' });
     record('iv-5 目录扫描（不存在容错）', r.status >= 400 || (r.data?.error ?? '').includes('不存在'), `status=${r.status}`);
   }
-  // 用应用内置 ffmpeg 生成 1 秒真实测试视频，使 videoInfoTake 返回真实元数据
+  // 用系统 ffmpeg 生成 1 秒真实测试视频，使 videoInfoTake 返回真实元数据（未安装时该项会失败）
   const realVideoPath = path.join(ctx.tmpScanDir, `real-${stamp}.mp4`);
   {
     const gen = spawnSync(ffmpegBin, ['-y', '-f', 'lavfi', '-i', 'color=c=red:s=64x64:d=1', '-pix_fmt', 'yuv420p', realVideoPath], { stdio: 'ignore', timeout: 25000 });

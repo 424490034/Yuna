@@ -233,6 +233,21 @@ describe('settings:botChannelStatus', () => {
     expect(statuses.find((s) => s.id === 'bot-nb')?.state).toBe('stopped');
   });
 
+  it('适配器条目在线即 running（不依赖旧账号快照）', async () => {
+    registryEntries['wechat:bot-wx'] = {
+      adapter: {
+        healthCheck: async () => ({ healthy: true, lastHeartbeatAt: 1 }),
+      },
+    };
+    const resp = await settingsActionsRpc(
+      makeProps('settings:botChannelStatus', {
+        items: [{ id: 'bot-wx', platform: 'wechat' }],
+      }),
+    );
+    const statuses = resp.statuses as Array<{ id: string; state: string }>;
+    expect(statuses[0]?.state).toBe('running');
+  });
+
   it('缺省兜底 stopped（无配置无记录）', async () => {
     const resp = await settingsActionsRpc(
       makeProps('settings:botChannelStatus', { items: [{ id: 'ghost', platform: 'slack' }] }),

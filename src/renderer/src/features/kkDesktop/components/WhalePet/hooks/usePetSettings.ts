@@ -30,6 +30,8 @@ const FALLBACK_SETTINGS: PetSettings = {
   posX: null,
   posY: null,
   clickToIde: true,
+  /** 联动启动（IDE 后端就绪后自动拉起桌宠窗口；默认关闭） */
+  launchWithIde: false,
   costEnabled: true,
   pricing: [],
   peakMode: 'multiplier',

@@ -64,6 +64,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { buildIdeToolSet } from '../ideChatService';
+import { writeIdeXdevEnabled } from '../ideXdevSettingsCore';
 import { EXPLORE_TOOL_NAMES } from '../../subagents/delegationCore';
 
 /** 构造临时工作区（含子目录/文件/空目录，用后清理） */
@@ -95,6 +96,8 @@ describe('buildIdeToolSet — list_dir / send_input 运行时行为', () => {
   // info 该 hook 走真实 fs I/O 并装配完整工具集（含知识库只读工具集初始化），
   // info 全量并行跑时耗时逼近 jest 默认 5s hook 上限，故显式放宽
   beforeAll(async () => {
+    // info 关闭 xdev 挂载，list_dir/send_input 保持在顶层工具面
+    writeIdeXdevEnabled(false);
     workspaceRoot = makeFixtureWorkspace();
     set = (await buildIdeToolSet(workspaceRoot, 'thread-test')) as Record<string, unknown>;
   }, 30_000);
@@ -111,10 +114,12 @@ describe('buildIdeToolSet — list_dir / send_input 运行时行为', () => {
   it('list_dir 默认列根：目录优先排序，[dir]/[file] 标记', async () => {
     const out = await getExecute(set, 'list_dir').execute({});
     const lines = out.split('\n');
+    // info 首行为分页摘要（total/returned/offset），内容行从第二行开始
+    const contentLines = lines.slice(1);
     // info 目录在前且按 localeCompare 排序：docs < empty-dir < src，目录带尾斜杠
-    expect(lines[0]).toBe('[dir]  docs/');
-    expect(lines[1]).toBe('[dir]  empty-dir/');
-    expect(lines[2]).toBe('[dir]  src/');
+    expect(contentLines[0]).toBe('[dir]  docs/');
+    expect(contentLines[1]).toBe('[dir]  empty-dir/');
+    expect(contentLines[2]).toBe('[dir]  src/');
     // info 文件行按 localeCompare 排序（大小写不敏感：package.json < README.md）
     const fileLines = lines.filter((l) => l.startsWith('[file]'));
     expect(fileLines).toEqual(['[file] package.json', '[file] README.md']);
@@ -122,7 +127,7 @@ describe('buildIdeToolSet — list_dir / send_input 运行时行为', () => {
 
   it('list_dir 相对子路径：仅单层条目', async () => {
     const out = await getExecute(set, 'list_dir').execute({ relPath: 'src' });
-    expect(out).toBe('[file] index.ts');
+    expect(out).toContain('[file] index.ts');
   });
 
   it('list_dir 空目录返回占位文案', async () => {

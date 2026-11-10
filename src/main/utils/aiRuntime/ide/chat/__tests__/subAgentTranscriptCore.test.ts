@@ -31,9 +31,9 @@ describe('subAgentTranscriptCore', () => {
   });
 
   describe('getAgentTranscriptPath', () => {
-    it('按 threadId/agentId 分层，扩展名 .md', () => {
+    it('按 threadId/agentId 分层，扩展名 .transcript.md', () => {
       expect(getAgentTranscriptPath('D:/store', 't1', 'ta-2')).toBe(
-        'D:/store/subagent_transcripts/t1/ta-2.md',
+        'D:/store/subagent_transcripts/t1/ta-2.transcript.md',
       );
     });
     it('storeDir 缺失返回 null', () => {

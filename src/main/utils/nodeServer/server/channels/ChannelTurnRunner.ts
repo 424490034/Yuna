@@ -5,12 +5,17 @@
  * 订阅线程事件并调用 chat:send 发起当前轮次。
  */
 
+import type { ToolSet } from 'ai';
 import type { InboundMessage } from './types';
 import type { BotRuntimeProfile } from '../../../aiRuntime/ide/chat/botRuntimeCore';
 import {
+  buildBotOrchestrationPromptFragment,
+  isOrchestrationUserAllowed,
   isUserAllowedByBotProfile,
-  resolveBotWorkspaceRoots,
 } from '../../../aiRuntime/ide/chat/botRuntimeCore';
+import { resolveInboundChatKind } from './channelChatKindCore';
+import { readChannelAttachmentRefs } from './ChannelAttachmentTurnBridge';
+import { buildChannelOrchestrationTools } from './orchestration/channelOrchestrationTools';
 import {
   buildChannelTurnSystemPrompt,
   extractInboundText,
@@ -120,12 +125,23 @@ export class ChannelTurnRunner {
         return { ok: false, reason: 'rejected' };
       }
 
+      const chatKind = resolveInboundChatKind(message);
+      const orchestrationAllowed =
+        chatKind === 'direct' &&
+        isOrchestrationUserAllowed(profile, message.externalUserId);
+      const controlRoomRoot =
+        chatKind === 'direct'
+          ? profile.supervisorWorkspaceRoot || profile.defaultWorkspaceRoot
+          : '';
+
       const binding = await this.deps.resolveThread({
         channelType: message.channelType,
         accountId: config.accountId,
         externalChatId: message.externalChatId,
-        defaultWorkspaceRoot: profile.defaultWorkspaceRoot,
-        workspaceRoots: resolveBotWorkspaceRoots(profile),
+        chatKind,
+        defaultWorkspaceRoot: controlRoomRoot,
+        // info 编排目标工作区由会话 API 选择，不再作为渠道线程的文件工具候选根
+        workspaceRoots: [],
       });
       threadId = binding.threadId;
 
@@ -133,15 +149,51 @@ export class ChannelTurnRunner {
         !profile.systemPrompt && profile.agentId
           ? await this.deps.loadAgentSystemPrompt(profile.agentId)
           : '';
-      const systemPrompt = buildChannelTurnSystemPrompt(profile, agentPrompt);
+      // info 渠道 agent 只在自己的控制室/群沙箱读写文件；目标工作区只通过会话推进
+      const runtimeRoots = binding.workspaceRoot ? [binding.workspaceRoot] : [];
+      const runtimeProfile = {
+        ...profile,
+        defaultWorkspaceRoot: binding.workspaceRoot,
+        workspaceRoots: runtimeRoots,
+      };
+      const baseSystemPrompt = buildChannelTurnSystemPrompt(
+        runtimeProfile,
+        agentPrompt,
+        // info 本轮携带文件附件时注入转换回发指引（配合 send_file_to_channel 工具）
+        {
+          hasFileAttachment: readChannelAttachmentRefs(message.rawMetadata).some(
+            (ref) => ref.kind === 'file_ref',
+          ),
+        },
+      );
+      const systemPrompt = orchestrationAllowed
+        ? `${baseSystemPrompt}\n\n${buildBotOrchestrationPromptFragment()}`
+        : baseSystemPrompt;
       const gate = await this.deps.createHeadlessGate(
         profile.policy,
-        resolveBotWorkspaceRoots(profile),
+        runtimeRoots,
       );
       // info 渠道专属工具集按当前配置与用户角色即时构建
       const builtTools = adapter.buildAgentTools?.(config, message);
+      // info 私聊编排工具在服务端二次校验会话类型与用户白名单
+      const orchestrationTools = orchestrationAllowed
+        ? buildChannelOrchestrationTools({
+            accountId: config.accountId,
+            message,
+            profile,
+            chatKind,
+            supervisorThreadId: binding.threadId,
+          })
+        : null;
+      const mergedTools: Record<string, unknown> = orchestrationTools
+        ? { ...(builtTools ?? {}), ...orchestrationTools }
+        : { ...(builtTools ?? {}) };
       const channelTools =
-        builtTools && Object.keys(builtTools).length > 0 ? builtTools : undefined;
+        Object.keys(mergedTools).length > 0
+          ? orchestrationTools
+            ? (mergedTools as unknown as ToolSet)
+            : builtTools ?? undefined
+          : undefined;
       await this.deps.setHeadlessTurnPolicy(threadId, {
         headlessToolGate: gate,
         systemPromptOverride: systemPrompt,

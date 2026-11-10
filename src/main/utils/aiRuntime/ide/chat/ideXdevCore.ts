@@ -62,15 +62,15 @@ export interface XdevToolInstance {
 	/** 线 wire JSON Schema（参数校验与 docs 渲染源） */
 	jsonSchema?: unknown;
 	/**
-	 * 执行设备：校验后 args → 模型可见结果。
+	 * 执行设备，校验后 args → 模型可见结果
 	 * @param args 校验后参数
 	 * @param opts 执行选项（中止信号 / 流式更新回调）
-	 * @returns 文本结果（isError 标记失败）
+	 * @returns 文本结果、可选图片块与 isError 标记（失败）
 	 */
 	execute(
 		args: Record<string, unknown>,
 		opts?: { signal?: AbortSignal; onUpdate?: (partial: { content?: unknown; details?: unknown; isError?: boolean }) => void },
-	): Promise<{ text: string; details?: unknown; isError?: boolean }>;
+	): Promise<{ text: string; details?: unknown; isError?: boolean; images?: XdevImageBlock[] }>;
 	/**
 	 * 参数化审批档位（设备写门按此审批）。
 	 * @param args 校验后参数
@@ -81,6 +81,16 @@ export interface XdevToolInstance {
 	 * 具名文档主题映射（xd://<tool>/<topic> 读路径）。
 	 */
 	docTopics?: Record<string, string>;
+}
+
+/**
+ * 设备执行结果图片块（xd:// 写结果透传给模型的图片内容）。
+ */
+export interface XdevImageBlock {
+	/** 图片 MIME 类型 */
+	mimeType: string;
+	/** base64 编码的图片数据 */
+	data: string;
 }
 
 /**
@@ -611,6 +621,47 @@ export function xdevListing(state: XdevState): string {
 	].join('\n');
 }
 
+/** system 段设备摘要上限（第三方摘要可能很长，只保留识别所需前缀） */
+const XDEV_PROMPT_SUMMARY_CAP = 80;
+
+/** 单行折叠文本（摘要可能含换行/制表符） */
+function singleLine(text: string): string {
+	return text.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * system 段紧凑设备清单（omp catalog 同款：只广告发现入口，完整清单走 read xd://）。
+ * 非 MCP 设备逐条保留短摘要；MCP 设备按 server 分组只给数量，避免固定前缀被逐工具摘要撑大。
+ * @param state 设备状态
+ * @returns 紧凑清单文本
+ */
+export function xdevPromptListing(state: XdevState): string {
+	const entries = xdevEntries(state);
+	const plainRows: string[] = [];
+	const mcpGroups = new Map<string, number>();
+	for (const entry of entries) {
+		if (entry.name.startsWith('mcp__')) {
+			const server = entry.name.split('__')[1] || 'mcp';
+			const key = `mcp__${server}`;
+			mcpGroups.set(key, (mcpGroups.get(key) ?? 0) + 1);
+			continue;
+		}
+		const summary = singleLine(entry.summary).slice(0, XDEV_PROMPT_SUMMARY_CAP);
+		plainRows.push(`- ${XD_URL_PREFIX}${entry.name}${summary ? ` — ${summary}` : ''}`);
+	}
+	const mcpRows = [...mcpGroups.entries()]
+		.sort(([a], [b]) => a.localeCompare(b))
+		.map(([server, count]) => `- ${server}__* — ${count} tools`);
+	return [
+		`${XD_URL_PREFIX} ${state.mountedNames.size} mounted tool devices. Read ${XD_URL_PREFIX} for the full catalog with per-device summaries.`,
+		...plainRows,
+		...mcpRows,
+		'',
+		`Read ${XD_URL_PREFIX}<tool> for docs + JSON schema; write the JSON args object to ${XD_URL_PREFIX}<tool> to execute.`,
+		`If a familiar tool is absent from this turn's top-level tools, it is likely mounted here: read ${XD_URL_PREFIX} to rediscover it.`,
+	].join('\n');
+}
+
 /**
  * 任意激活工具的文档 + schema。设备未激活时抛错（附挂载清单）。
  * @param state 设备状态
@@ -814,7 +865,7 @@ export async function dispatchXdevTool(
 		onUpdate?: (partial: { content?: unknown; details?: unknown; isError?: boolean }) => void;
 		context?: Record<string, unknown>;
 	},
-): Promise<{ result: { text: string; details?: unknown; isError?: boolean }; xdev: XdevDispatch }> {
+): Promise<{ result: { text: string; details?: unknown; isError?: boolean; images?: XdevImageBlock[] }; xdev: XdevDispatch }> {
 	// info xdev 累积构建：错误返回时携带已解析的元数据供渲染层使用
 	let xdev: XdevDispatch = { tool: name, mode: 'execute' };
 	try {

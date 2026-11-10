@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
 
-import { buildTruncateMeta, formatTruncateNotice } from './toolOutputMetaCore';
+import { buildMiddleTruncateMeta, formatTruncateNotice } from './toolOutputMetaCore';
 
 /** 默认超时（毫秒） */
 export const COMMAND_DEFAULT_TIMEOUT_MS = 120_000;
@@ -20,8 +20,11 @@ export const COMMAND_MAX_TIMEOUT_MS = 600_000;
 /** 输出封顶（字符；stdout/stderr 合计） */
 export const COMMAND_MAX_OUTPUT_CHARS = 100_000;
 
-/** 输出累积缓冲上限（字节；超出丢头部，保尾部） */
+/** 输出累积缓冲上限（字节；超出丢中段，保头尾） */
 export const COMMAND_MAX_BUFFER_BYTES = 5 * 1024 * 1024;
+
+/** 单命令输出总字节封顶（运行期超限即杀进程树；防止失控扫描拖垮磁盘与内存） */
+export const COMMAND_MAX_TOTAL_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 /**
  * 命令副作用守卫（禁文件写入类命令，写入必须走 write_file/edit_file 审阅路径）
@@ -99,6 +102,38 @@ function teeWritesFile(inspected: string): boolean {
   return false;
 }
 
+/** 子代理命令禁读目录特征（其他 agent 会话、用户数据与凭据目录） */
+const SUBAGENT_RESTRICTED_PATH_PATTERNS: ReadonlyArray<RegExp> = [
+  /(?:^|[\\/\s"'=])\.kimi(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.omp(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.claude(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.codex(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.gemini(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.cursor(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.continue(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.aider(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.ssh(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.aws(?:[\\/]|$)/i,
+  /(?:^|[\\/\s"'=])\.gnupg(?:[\\/]|$)/i,
+  /appdata[\\/]+(?:local[\\/]+temp[\\/]+opencode|roaming[\\/]+opencode)/i,
+  /node_modules[\\/]+\.cache[\\/]+yuna-/i,
+];
+
+/**
+ * 子代理命令边界守卫：禁止读取其他 agent 会话、用户数据与凭据目录。
+ * 仅对子代理生效；主会话保持原有工作区/参考根语义。
+ * @param command 原始命令文本
+ * @returns 命中返回拒绝原因；未命中返回 null
+ */
+export function checkSubagentCommandBoundary(command: string): string | null {
+  for (const pattern of SUBAGENT_RESTRICTED_PATH_PATTERNS) {
+    if (pattern.test(command)) {
+      return '子代理命令不得访问其他 agent 会话、用户数据或凭据目录；请在当前工作区内完成操作。';
+    }
+  }
+  return null;
+}
+
 /**
  * 引号内内容掩码为空白：
  * 引号字符本身保留、引号内内容替换为空格、反斜杠转义按 shell 规则处理——
@@ -147,42 +182,86 @@ export function clampCommandTimeout(timeoutMs?: number): number {
 }
 
 /**
- * 截断命令输出（保留尾部 + 截断提示；环形缓冲语义——
- * 构建/测试的报错信息通常位于输出尾部）
+ * 截断命令输出（头尾保留 + 截断提示）：
+ * 保留前 20% 与后 80%，构建早期报错（头）与结尾错误汇总（尾）都不丢；
+ * 传入 artifactPath 时提示完整输出落盘位置，否则明确说明未持久化。
  */
-export function truncateCommandOutput(output: string): string {
+export function truncateCommandOutput(
+  output: string,
+  options?: { artifactPath?: string },
+): string {
   if (output.length <= COMMAND_MAX_OUTPUT_CHARS) {
     return output;
   }
-  const omitted = output.length - COMMAND_MAX_OUTPUT_CHARS;
-  const kept = output.slice(-COMMAND_MAX_OUTPUT_CHARS);
-  // info 统一截断元数据提示（B2）：尾注含方向/行号区间/字符占比的结构化格式
-  const notice = formatTruncateNotice(
-    buildTruncateMeta({ original: output, kept, direction: 'tail' }),
+  const headChars = Math.floor(COMMAND_MAX_OUTPUT_CHARS * 0.2);
+  const tailChars = COMMAND_MAX_OUTPUT_CHARS - headChars;
+  const head = output.slice(0, headChars);
+  const tail = output.slice(-tailChars);
+  // info 统一截断元数据提示（B2）：middle 方向给出两端行号区间与重读指引
+  const meta = buildMiddleTruncateMeta({ original: output, head, tail });
+  const tailStart = Math.max(
+    (meta.headLines ?? 0) + 1,
+    meta.originalLines - (meta.tailLines ?? 0) + 1,
   );
-  return `...(head ${omitted} characters omitted)\n${kept}\n${notice}`;
+  const notice = options?.artifactPath
+    ? formatTruncateNotice(meta)
+    : `[output truncated: middle omitted (${meta.omittedChars} chars); kept lines 1-${meta.headLines} and ${tailStart}-${meta.originalLines} of ${meta.originalLines}; full output not persisted — narrow the query or use a file/glob]`;
+  return `${head}\n\n...(middle ${meta.omittedChars} characters omitted)...\n\n${tail}\n${notice}`;
 }
 
 /**
- * 环形缓冲式追加（Buffer 分片数组；总长超上限时丢头部，保尾部）
+ * 头尾环形缓冲：总长超上限时丢中段，保头尾（早期报错与结尾汇总都不丢）。
  */
 export class TailBuffer {
-  private chunks: Buffer[] = [];
-  private total = 0;
+  /** 头段分片（保留命令前 20% 字节） */
+  private headChunks: Buffer[] = [];
+  /** 头段已保留字节 */
+  private headBytes = 0;
+  /** 尾段分片（保留命令后 80% 字节） */
+  private tailChunks: Buffer[] = [];
+  /** 尾段已保留字节 */
+  private tailBytes = 0;
+  /** 历史累计接收字节（含已被丢弃的中段；运行期封顶判定数据源） */
+  private seenBytes = 0;
 
-  /** 追加字节块（超出上限丢头部） */
+  /** 头段容量（总上限的 20%） */
+  private readonly headCap = Math.floor(COMMAND_MAX_BUFFER_BYTES * 0.2);
+
+  /** 尾段容量（总上限的 80%） */
+  private readonly tailCap = COMMAND_MAX_BUFFER_BYTES - this.headCap;
+
+  /** 追加字节块（超出上限丢中段，保头尾） */
   append(chunk: Buffer): void {
-    this.chunks.push(chunk);
-    this.total += chunk.length;
-    while (this.total > COMMAND_MAX_BUFFER_BYTES && this.chunks.length > 1) {
-      const dropped = this.chunks.shift();
-      this.total -= dropped?.length ?? 0;
+    this.seenBytes += chunk.length;
+    let offset = 0;
+    // info 先填头段，头段满后剩余字节进入尾段
+    if (this.headBytes < this.headCap) {
+      const remaining = this.headCap - this.headBytes;
+      const take = Math.min(remaining, chunk.length);
+      const headPart = chunk.subarray(0, take);
+      this.headChunks.push(headPart);
+      this.headBytes += headPart.length;
+      offset = take;
+    }
+    if (offset < chunk.length) {
+      const tailPart = chunk.subarray(offset);
+      this.tailChunks.push(tailPart);
+      this.tailBytes += tailPart.length;
+      while (this.tailBytes > this.tailCap && this.tailChunks.length > 1) {
+        const dropped = this.tailChunks.shift();
+        this.tailBytes -= dropped?.length ?? 0;
+      }
     }
   }
 
-  /** 合并全部字节（用于最终解码） */
+  /** 历史累计接收字节（stdout 与 stderr 分实例时由调用方合计） */
+  get totalBytesSeen(): number {
+    return this.seenBytes;
+  }
+
+  /** 合并头尾字节（中段已丢弃；用于最终解码与截断） */
   toBuffer(): Buffer {
-    return Buffer.concat(this.chunks);
+    return Buffer.concat([...this.headChunks, ...this.tailChunks]);
   }
 }
 

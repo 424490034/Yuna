@@ -259,7 +259,7 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
     isRegex: true,
     matchCase: input.case ?? true,
     respectGitIgnore,
-    includeHidden: true,
+    includeHidden: scope ? scope.includeHidden : true,
     maxFileSize,
     maxResults,
     maxFilesScanned: GREP_RG_MAX_FILES_SCANNED,

@@ -71,6 +71,7 @@ export async function createUrlShellFixture(): Promise<UrlShellFixture> {
 	router.register(new ReadDirectoryOnlyHandler());
 	router.register(new HandlerWriteHandler());
 	router.register(new McpMissHandler());
+	router.register(new TransportUrlHandler());
 	// info containment 校验用：根内条目正常定位，out/* 故意逃出根
 	const escRoot = path.join(localRoot, 'esc-root');
 	const escOutside = await fs.mkdtemp(path.join(os.tmpdir(), 'urlshell-esc-outside-'));
@@ -97,6 +98,8 @@ export async function createUrlShellFixture(): Promise<UrlShellFixture> {
 				context: baseContext,
 				tier: 'write',
 				router,
+				// info 引号策略跟随真实平台：Windows 用 cmd，其余用 posix
+				shellFamily: process.platform === 'win32' ? 'cmd' : 'posix',
 				onReply: replies.onReply,
 				...options,
 			});
@@ -296,6 +299,27 @@ class McpMissHandler implements ProtocolHandler {
 	 */
 	async resolve(url: InternalUrl): Promise<InternalResource> {
 		throw new Error(`No MCP server has resource "${url.href}".\n\nAvailable resources:\n- mcp://demo/a`);
+	}
+}
+
+/** 传输类 scheme 测试 handler（shellRewrite:false：外部命令参数不接管） */
+class TransportUrlHandler implements ProtocolHandler {
+	readonly scheme = 'ssh';
+	/** 传输类虚拟资源：声明 shellRewrite:false */
+	readonly spec: SchemeSpec = {
+		backing: 'remote',
+		selectors: 'none',
+		immutable: true,
+		shellRewrite: false,
+	};
+
+	/**
+	 * 渲染固定文本（正常不会进入：命令改写应放行）。
+	 * @param url 已解析 URL
+	 * @returns 渲染资源
+	 */
+	async resolve(url: InternalUrl): Promise<InternalResource> {
+		return { url: url.href, content: `ssh:${url.hostname}`, contentType: 'text/plain' };
 	}
 }
 

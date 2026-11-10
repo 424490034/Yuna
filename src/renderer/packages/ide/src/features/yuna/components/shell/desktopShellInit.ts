@@ -28,7 +28,10 @@ import {
 	writeStoredShellLayoutMode,
 	type ShellLayoutMode,
 } from './shellLayoutStorage';
-import { normalizeStartupWindowPreference } from '../../utils/preferencesSettings';
+import {
+	normalizeStartupWindowPreference,
+	readStartupWindowPreference,
+} from '../../utils/preferencesSettings';
 
 type SettingsGetPayload = LoadedSettingsSnapshot & {
 	language?: string;
@@ -168,10 +171,14 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 		syncDesktopSidebarLayout(shell, clampSidebarLayout(s0.left, s0.right));
 	}
 	if (!layoutPinnedBySurface) {
-		// info 默认启动窗口偏好：agent/editor 固定启动布局；system 跟随上次关闭（读本地布局记录，无记录回落 agent）
-		const startupPref = normalizeStartupWindowPreference(st.preferences?.startupWindow);
+		// info 默认启动窗口偏好：首帧同源（localStore）显式偏好优先；
+		// info 首帧未定（system/缓存缺失）且设置存储有显式偏好时采用服务端值，避免缓存缺失丢偏好；
+		// info 均未定则跟随上次布局（读本地布局记录，无记录回落 agent）
+		const lsPref = normalizeStartupWindowPreference(readStartupWindowPreference());
+		const serverPref = normalizeStartupWindowPreference(st.preferences?.startupWindow);
+		const effectivePref = lsPref !== 'system' ? lsPref : serverPref;
 		const nextMode: ShellLayoutMode =
-			startupPref === 'system' ? readStoredShellLayoutModeFromKey(shellLayoutStorageKey) : startupPref;
+			effectivePref === 'system' ? readStoredShellLayoutModeFromKey(shellLayoutStorageKey) : effectivePref;
 		setLayoutMode(nextMode);
 		writeStoredShellLayoutMode(nextMode, shellLayoutStorageKey);
 		syncDesktopShellLayoutMode(shell, nextMode);

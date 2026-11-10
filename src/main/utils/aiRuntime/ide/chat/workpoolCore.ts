@@ -389,10 +389,16 @@ export class WorkPool {
   #queueDispatch(item: WorkPoolItem): void {
     this.#dispatchChain = this.#dispatchChain
       .then(() => this.#dispatch(item))
-      .catch(() => {
-        if (item.status === 'queued') {
+      .catch((error: unknown) => {
+        // info 派发失败时，queued 与已置 running 的项都要落 failed；
+        // info 否则 running 项会永久占用配额，导致 waitForDrain 永不返回
+        if (item.status === 'queued' || item.status === 'running') {
           item.status = 'failed';
         }
+        this.#host.onEvent?.({
+          type: 'batch',
+          detail: `[${item.id}] 派发失败: ${error instanceof Error ? error.message : String(error)}`,
+        });
         this.#notifyDrained();
       });
   }

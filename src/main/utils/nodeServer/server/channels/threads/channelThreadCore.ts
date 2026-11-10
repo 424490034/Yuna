@@ -112,7 +112,13 @@ export function resolveChannelThreadChatKind(
       }
       return chatId.startsWith('oc_') ? 'group' : 'channel';
     case 'qq':
-      return 'channel';
+      if (chatId.startsWith('c2c:') || chatId.startsWith('dm:')) {
+        return 'direct';
+      }
+      if (chatId.startsWith('group:')) {
+        return 'group';
+      }
+      return chatId.startsWith('channel:') ? 'channel' : 'unknown';
     case 'onebot':
       // info OneBot 桥接：group: 前缀为群聊，其余为私聊
       return chatId.startsWith('group:') ? 'group' : 'direct';
@@ -145,6 +151,12 @@ export interface ResolveChannelWorkspaceRootInput {
   userDataDir: string;
   /** 绑定 key（用于派生沙箱目录） */
   bindingKey: string;
+  /** 渠道类型（用于派生账号级控制室） */
+  channelType?: string;
+  /** 渠道账号（用于派生账号级控制室） */
+  accountId?: string;
+  /** 会话类型（direct=私聊控制室，group=独立群沙箱） */
+  chatKind?: ChannelChatKind;
 }
 
 /**
@@ -155,6 +167,20 @@ export interface ResolveChannelWorkspaceRootInput {
 export function resolveChannelWorkspaceRoot(
   input: ResolveChannelWorkspaceRootInput,
 ): string {
+  // info 群聊使用独立群沙箱，禁止继承私聊控制室或用户默认工作区
+  if (input.chatKind === 'group') {
+    const accountKey = buildChannelSandboxDirName(
+      `${input.channelType ?? ''}:${input.accountId ?? ''}`,
+    );
+    return path.join(
+      input.userDataDir,
+      CHANNEL_WORKSPACE_SANDBOX_DIR,
+      accountKey,
+      'group',
+      buildChannelSandboxDirName(input.bindingKey),
+    );
+  }
+
   const candidates = [
     input.defaultWorkspaceRoot ?? '',
     ...(input.workspaceRoots ?? []),
@@ -164,6 +190,18 @@ export function resolveChannelWorkspaceRoot(
     if (root) {
       return path.resolve(root);
     }
+  }
+  // info 私聊使用渠道账号级控制室，多个 peer 共享目录但各自持有线程
+  if (input.chatKind === 'direct') {
+    const accountKey = buildChannelSandboxDirName(
+      `${input.channelType ?? ''}:${input.accountId ?? ''}`,
+    );
+    return path.join(
+      input.userDataDir,
+      CHANNEL_WORKSPACE_SANDBOX_DIR,
+      accountKey,
+      'supervisor',
+    );
   }
   return path.join(
     input.userDataDir,

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 import { ONEBOT_DEFAULT_VOICE_MAX_CHARS, type OneBotConfig } from '../onebot.types';
+import { DEFAULT_LOCAL_TTS_MODEL } from '../../../../../../../shared/ide/localVoiceModels';
 import { synthesizeToWavFile, type SynthesizeToWavResult } from './onebotTtsSynth';
 
 // info 语音回复配置切片（由 OneBotConfig 提供，测试可只传相关字段）
@@ -99,7 +100,7 @@ export async function sendVoiceReply(
   try {
     result = await synthesize({
       text: input.text.trim(),
-      model: config.voiceModel ?? 'kokoro',
+      model: config.voiceModel ?? DEFAULT_LOCAL_TTS_MODEL,
       ...(config.voiceName ? { voice: config.voiceName } : {}),
       outDir: deps.outDir,
     });

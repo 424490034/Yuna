@@ -12,20 +12,22 @@ import {
 	type UrlShellRedirectMode,
 	type UrlShellTokenReplacement,
 } from './urlShellTokenizer';
-import { isUrlShellPath } from './urlShellPathCore';
-
 /** `--opt=URL` / `-o=URL` 词形态（`=` 之后整段是值；值可为 URL） */
 const OPTION_URL_VALUE_RE = /^(-{1,2}[A-Za-z0-9][\w-]*)=([\s\S]+)$/;
 
 /**
- * 解析 `--opt=URL` 词：值部分为 URL 时返回选项前缀与值 URL。
+ * 解析 `--opt=URL` 词：值部分为可改写的内部 URL 时返回选项前缀与值 URL。
  * 与整词 URL 改写并列的第二形态：`--name=` 的值部分按普通操作数解析。
  * @param value word 的去引号值
+ * @param isUrlTarget 内部 URL 可改写判定
  * @returns 命中返回前缀与值 URL；否则 null
  */
-function matchUrlShellOptionValue(value: string): { prefix: string; url: string } | null {
+function matchUrlShellOptionValue(
+	value: string,
+	isUrlTarget: (value: string) => boolean,
+): { prefix: string; url: string } | null {
 	const match = OPTION_URL_VALUE_RE.exec(value);
-	if (!match || !isUrlShellPath(match[2])) return null;
+	if (!match || !isUrlTarget(match[2])) return null;
 	return { prefix: match[1], url: match[2] };
 }
 
@@ -33,6 +35,8 @@ function matchUrlShellOptionValue(value: string): { prefix: string; url: string 
 export interface UrlShellRewriteDeps {
 	/** shell 字符串族（引号策略） */
 	readonly shellFamily: 'posix' | 'cmd';
+	/** 内部 URL 可改写判定：不可路由或传输类 scheme 原样留给真实命令 */
+	isUrlTarget(value: string): boolean;
 	/** 创建本次改写专用的临时根目录（惰性，无物化零成本） */
 	createTempDir(): Promise<string>;
 	/**
@@ -134,9 +138,10 @@ export async function rewriteUrlShellCommand(
 			cdTarget = true;
 			continue;
 		}
-		// info 整词非 URL：尝试 --opt=URL 值形态（仅普通操作数位，重定向/cd 位不识别）
-		if (!isUrlShellPath(token.value)) {
-			const option = redirect === null && !asCdTarget ? matchUrlShellOptionValue(token.value) : null;
+		// info 整词非内部 URL：尝试 --opt=URL 值形态（仅普通操作数位，重定向/cd 位不识别）
+		if (!deps.isUrlTarget(token.value)) {
+			const option =
+				redirect === null && !asCdTarget ? matchUrlShellOptionValue(token.value, deps.isUrlTarget) : null;
 			if (!option) continue;
 			const optionPaths = await deps.resolveOperands(option.url, token.quoted);
 			const optionText = optionPaths.map((item) => quoteUrlShellWord(item, deps.shellFamily)).join(' ');

@@ -83,7 +83,7 @@ export function GeneralVoiceTtsEngineFields({
   const localModelOptions = useMemo(
     () => [
       { value: 'kokoro', label: t('settings.general.voiceLocalModelKokoro') },
-      { value: 'speecht5', label: t('settings.general.voiceLocalModelSpeecht5') },
+      { value: 'mms-en', label: t('settings.general.voiceLocalModelMmsEn') },
     ],
     [t],
   );

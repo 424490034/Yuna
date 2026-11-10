@@ -2,7 +2,7 @@
  * 模型聚合设置面板：模型与供应商 / 计划与用量 双 tab。
  */
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
 import type { ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
 import type { ProviderProxyOverride } from '../../../../../../../../../shared/ide/proxySettings';
@@ -29,6 +29,8 @@ export interface ModelsSettingsPanelProps {
 	initialTab?: ModelsSettingsTabId;
 	/** 渲染进程 shell */
 	shell: NonNullable<Window['yunaShell']> | null;
+	/** 当前会话 id（用量面板会话级缓存指标） */
+	threadId?: string | null;
 	/** 当前语言 */
 	locale: 'en' | 'zh-CN';
 	/** 当前默认模型 id */
@@ -62,7 +64,23 @@ export interface ModelsSettingsPanelProps {
  */
 export function ModelsSettingsPanel(props: ModelsSettingsPanelProps) {
 	const { t } = useI18n();
-	const [tab, setTab] = useState<ModelsSettingsTabId>(props.initialTab ?? 'models');
+	const initialTab = props.initialTab ?? 'models';
+	const [tab, setTab] = useState<ModelsSettingsTabId>(initialTab);
+	// info 已访问 tab 集合：首次访问才挂载，避免打开模型设置即执行全部子面板的挂载副作用
+	const [visited, setVisited] = useState<ReadonlySet<ModelsSettingsTabId>>(() => new Set([initialTab]));
+
+	/** 切换 tab（登记首次访问） */
+	const handleTabChange = useCallback((next: ModelsSettingsTabId) => {
+		setTab(next);
+		setVisited((prev) => {
+			if (prev.has(next)) {
+				return prev;
+			}
+			const nextVisited = new Set(prev);
+			nextVisited.add(next);
+			return nextVisited;
+		});
+	}, []);
 
 	/** Tab 文案定义 */
 	const tabs: SettingsTabDefinition<ModelsSettingsTabId>[] = [
@@ -73,9 +91,9 @@ export function ModelsSettingsPanel(props: ModelsSettingsPanelProps) {
 
 	return (
 		<SettingsTabPanel>
-			<SettingsTabGroup tabs={tabs} active={tab} onChange={setTab} ariaLabel={t('settings.tabsAria')} />
+			<SettingsTabGroup tabs={tabs} active={tab} onChange={handleTabChange} ariaLabel={t('settings.tabsAria')} />
 			<SettingsTabBody hidden={tab !== 'models'}>
-				<ModelsPanelContent
+				{visited.has('models') ? <ModelsPanelContent
 					shell={props.shell}
 					locale={props.locale}
 					defaultModel={props.defaultModel}
@@ -90,23 +108,28 @@ export function ModelsSettingsPanel(props: ModelsSettingsPanelProps) {
 					onChangeProviderIdentityOverride={props.onChangeProviderIdentityOverride}
 					onChangeProviderProxyOverride={props.onChangeProviderProxyOverride}
 					showTransientToast={props.showTransientToast}
-				/>
+				/> : null}
 			</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'modelPricing'}>
 			<Suspense fallback={<SettingsPanelSkeleton />}>
-				<ModelPricingContent
-					modelProviders={props.modelProviders}
-					modelEntries={props.modelEntries}
-				/>
+				{visited.has('modelPricing') ? (
+					<ModelPricingContent
+						modelProviders={props.modelProviders}
+						modelEntries={props.modelEntries}
+					/>
+				) : null}
 			</Suspense>
 		</SettingsTabBody>
 		<SettingsTabBody hidden={tab !== 'plan'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
-					<SettingsUsageStatsPanel
-						shell={props.shell}
-						modelEntries={props.modelEntries}
-						modelProviders={props.modelProviders}
-					/>
+					{visited.has('plan') ? (
+						<SettingsUsageStatsPanel
+							shell={props.shell}
+							threadId={props.threadId}
+							modelEntries={props.modelEntries}
+							modelProviders={props.modelProviders}
+						/>
+					) : null}
 				</Suspense>
 			</SettingsTabBody>
 		</SettingsTabPanel>

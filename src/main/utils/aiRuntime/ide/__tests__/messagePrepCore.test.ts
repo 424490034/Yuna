@@ -106,6 +106,21 @@ describe('agentMessagePrepCore 轮次消息预处理', () => {
     expect(matchSkillPrefix('./missing', skills)).toBeNull();
   });
 
+  it('matchSkillPrefix 支持句中任意位置并保留前后正文', () => {
+    const hit = matchSkillPrefix('请用 ./code-review 重点看登录', skills);
+    expect(hit?.skill.slug).toBe('code-review');
+    expect(hit?.rest).toBe('请用 重点看登录');
+  });
+
+  it('matchSlashCommand 支持句中任意位置并保留前后正文', () => {
+    const hit = matchSlashCommand('请先 /deploy 生产 再继续', commands);
+    expect(hit?.command.slash).toBe('deploy');
+    expect(hit?.rest).toBe('请先 生产 再继续');
+    // info URL 路径与非边界斜杠不误命中
+    expect(matchSlashCommand('see https://example.com/deploy', commands)).toBeNull();
+    expect(matchSlashCommand('path/to/deploy', commands)).toBeNull();
+  });
+
   it('renderCommandBody 统一宏填充', () => {
     expect(renderCommandBody('部署到 $ARGUMENTS', 'prod')).toBe('部署到 prod');
     expect(renderCommandBody('a {{args}} b {{input}}', 'x')).toBe('a x b x');

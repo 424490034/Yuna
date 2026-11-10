@@ -1,7 +1,11 @@
 import { Telegraf, Context } from 'telegraf';
+import { Input } from 'telegraf';
 import { ChannelAdapter, type ChannelConfig, type ChannelHealth, type ChannelSendResult, type InboundMessage, type OutboundContent, type OutboundMessage } from '../types';
 import { TELEGRAM_CAPABILITY } from '../types';
+import { readFilePayload } from '../ChannelFileReplyCore';
+import { buildChannelFileReplyTools } from '../channelFileReplyTools';
 import { ingestAdapterMessage } from '../ChannelIngressBridge';
+import { resolveLocalFakeEndpoint } from '../testChannelEndpoints';
 
 // info Telegram Bot 适配器，继承 ChannelAdapter 抽象基类
 export class TelegramAdapter extends ChannelAdapter {
@@ -23,7 +27,12 @@ export class TelegramAdapter extends ChannelAdapter {
     if (!config.bot_token) {
       throw new Error('Telegram Bot Token is required');
     }
-    this.bot = new Telegraf(config.bot_token);
+    // info 本地模拟：仅本机 http 端点可覆盖 Bot API Root，生产默认仍为官方地址
+    const testApiRoot = resolveLocalFakeEndpoint('YUNA_TEST_TELEGRAM_API_ROOT');
+    this.bot = new Telegraf(
+      config.bot_token,
+      testApiRoot ? { telegram: { apiRoot: testApiRoot } } : undefined,
+    );
     this.pollingStopped = false;
 
     // info 注册文本消息处理器，解析后通过 emitInbound 触发基类处理器
@@ -112,6 +121,14 @@ export class TelegramAdapter extends ChannelAdapter {
 
     if (parts.length === 0) return null;
 
+    const chatType = String(chat.type);
+    const chatKind =
+      chatType === 'private'
+        ? 'direct'
+        : chatType === 'channel'
+          ? 'channel'
+          : 'group';
+
     return {
       channelType: 'telegram',
       externalChatId: String(chat.id),
@@ -120,6 +137,8 @@ export class TelegramAdapter extends ChannelAdapter {
       senderName: 'from' in message ? message.from.first_name : undefined,
       parts,
       receivedAt: Date.now(),
+      chatKind,
+      rawMetadata: { chat },
     };
   }
 
@@ -128,6 +147,24 @@ export class TelegramAdapter extends ChannelAdapter {
     if (!this.bot) throw new Error('Telegram bot not started');
 
     const chatId = Number(message.externalChatId);
+
+    // info 文件消息：sendDocument 上传本地文件（≤50MB，telegraf multipart）
+    const filePayload = readFilePayload(message.content);
+    if (filePayload) {
+      const sent = await this.bot.telegram.sendDocument(
+        chatId,
+        Input.fromLocalFile(filePayload.absPath, filePayload.filename),
+        message.replyToMessageId
+          ? { reply_parameters: { message_id: Number(message.replyToMessageId) } }
+          : undefined,
+      );
+      return {
+        externalMessageId: String(sent.message_id),
+        internalMessageId: String(sent.message_id),
+        sentAt: Date.now(),
+      };
+    }
+
     const text = ('text' in message.content ? message.content.text : '').slice(0, this.capabilities.maxMessageLength);
     const sent = await this.bot.telegram.sendMessage(chatId, text, {
       parse_mode: 'HTML',
@@ -157,6 +194,15 @@ export class TelegramAdapter extends ChannelAdapter {
     } catch {
       // info 编辑失败忽略
     }
+  }
+
+  // info 构建当前会话 agent 工具集：文件回发工具（转换产物回发场景）
+  buildAgentTools(_config: ChannelConfig, message: InboundMessage) {
+    return buildChannelFileReplyTools({
+      adapter: this,
+      externalChatId: message.externalChatId,
+      replyToMessageId: message.externalMessageId,
+    });
   }
 
   // info 健康检查

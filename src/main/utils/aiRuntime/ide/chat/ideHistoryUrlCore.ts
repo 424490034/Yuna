@@ -485,6 +485,50 @@ export interface HistoryRecordProvider {
 	getTranscriptEntries?(
 		threadId: string,
 	): Promise<readonly SessionEntry[] | undefined> | readonly SessionEntry[] | undefined;
+	/**
+	 * 是否允许从磁盘转录扫描/读取该线程（子代理收窄边界用）。
+	 * 缺省允许；返回 false 时索引与磁盘兜底都不得暴露该 id。
+	 */
+	allowsDiskThread?(threadId: string): boolean;
+}
+
+/**
+ * 将历史提供方收窄到单一会话（子代理边界）：
+ * 索引只暴露目标线程，单线程读取/磁盘定位仅对目标线程生效，其他 id 一律视为不存在。
+ * @param provider 原始历史提供方
+ * @param threadId 允许访问的线程 id（通常是子代理所属父线程）
+ * @returns 收窄后的提供方
+ */
+export function scopeHistoryProviderToThread(
+	provider: HistoryRecordProvider,
+	threadId: string,
+): HistoryRecordProvider & { getCurrentThreadId: () => string | undefined } {
+	const allowedId = threadId.trim();
+	if (!allowedId) {
+		return {
+			listThreads: () => [],
+			getMessages: () => undefined,
+			getCurrentThreadId: () => undefined,
+			allowsDiskThread: () => false,
+			...(provider.getSessionFile ? { getSessionFile: () => undefined } : {}),
+			...(provider.getTranscriptEntries ? { getTranscriptEntries: () => undefined } : {}),
+		};
+	}
+	return {
+		listThreads: () => provider.listThreads().filter((thread) => thread.id === allowedId),
+		getMessages: (id) => (id === allowedId ? provider.getMessages(id) : undefined),
+		getCurrentThreadId: () => allowedId,
+		allowsDiskThread: (id) => id === allowedId,
+		...(provider.getSessionFile
+			? { getSessionFile: (id) => (id === allowedId ? provider.getSessionFile?.(id) : undefined) }
+			: {}),
+		...(provider.getTranscriptEntries
+			? {
+					getTranscriptEntries: (id) =>
+						id === allowedId ? provider.getTranscriptEntries?.(id) : undefined,
+				}
+			: {}),
+	};
 }
 
 /** 进程级提供方（装配侧注入） */
@@ -755,7 +799,12 @@ export class IdeHistoryUrlHandler implements ProtocolHandler {
 			const currentId = historyProvider.getCurrentThreadId?.();
 			let diskIds: string[] = [];
 			try {
-				diskIds = [...(await sessionFilesFromDisk(preferredDir, diskScanRestricted(context) ? { onlyPreferred: true } : undefined)).keys()];
+				diskIds = [
+					...(await sessionFilesFromDisk(
+						preferredDir,
+						diskScanRestricted(context) ? { onlyPreferred: true } : undefined,
+					)).keys(),
+				].filter((id) => historyProvider?.allowsDiskThread?.(id) ?? true);
 			} catch {
 				// info 磁盘不可读：仅内存索引
 				diskIds = [];
@@ -766,6 +815,10 @@ export class IdeHistoryUrlHandler implements ProtocolHandler {
 		const threads = historyProvider.listThreads();
 		const thread = threads.find((candidate) => candidate.id.toLowerCase() === threadId.toLowerCase());
 		const resolvedId = thread?.id ?? threadId;
+		// info 子代理收窄：非所属线程不得经磁盘兜底读取
+		if (historyProvider.allowsDiskThread && !historyProvider.allowsDiskThread(resolvedId)) {
+			throw new Error(`History thread ${resolvedId} is outside this sub-agent scope.`);
+		}
 		// info 富转录数据源①：provider 会话分支 entry（结构化块与压缩边界）
 		const providerEntries = await historyProvider.getTranscriptEntries?.(resolvedId);
 		const contextEntries = context?.getSessionBranch?.(resolvedId);
@@ -871,6 +924,9 @@ export class IdeHistoryUrlHandler implements ProtocolHandler {
 		if (thread && provider?.getMessages?.(thread.id)) {
 			return null;
 		}
+		if (provider?.allowsDiskThread && !provider.allowsDiskThread(threadId)) {
+			return null;
+		}
 		const disk = await findDiskTranscript(preferredArtifactsDir(context), threadId, diskScanRestricted(context));
 		return disk?.path ?? null;
 	}
@@ -889,7 +945,10 @@ export class IdeHistoryUrlHandler implements ProtocolHandler {
 		}));
 		const known = new Set(options.map((option) => option.value.toLowerCase()));
 		try {
-			for (const id of await diskIdsForCompletion(preferredArtifactsDir(context), diskScanRestricted(context))) {
+			for (const id of (await diskIdsForCompletion(
+				preferredArtifactsDir(context),
+				diskScanRestricted(context),
+			)).filter((candidate) => historyProvider?.allowsDiskThread?.(candidate) ?? true)) {
 				if (!known.has(id.toLowerCase())) {
 					known.add(id.toLowerCase());
 					options.push({ value: id, description: '磁盘转录' });

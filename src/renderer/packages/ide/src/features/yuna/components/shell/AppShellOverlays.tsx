@@ -31,6 +31,7 @@ import type { QuickOpenSearchFn } from '../../hooks/useWorkspaceManager';
 import { SlashCommandsHelpPop } from '../panel/SlashCommandsHelpPop';
 import { SettingsErrorBoundary } from './SettingsErrorBoundary';
 import type { SettingsPageProps } from '../settings/SettingsPage';
+import { SettingsOverlayStackProvider } from '../settings/settingsOverlayStack';
 import type { CaretRectSnapshot } from '../../utils/caretRectSnapshot';
 import type { AtMenuItem } from '../../utils/composerAtMention';
 import type { SlashCommandListRow } from '../../utils/composerSlashCommands';
@@ -511,7 +512,9 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 									</div>
 								}
 							>
-								<SettingsPage {...settingsPageProps} />
+								<SettingsOverlayStackProvider>
+									<SettingsPage {...settingsPageProps} />
+								</SettingsOverlayStackProvider>
 							</Suspense>
 						</SettingsErrorBoundary>
 					</div>

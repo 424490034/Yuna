@@ -17,6 +17,7 @@ import { BUILTIN_TOOL_CARDS, WEB_SEARCH_CARD_ID, pickSettingsValue } from '../..
 import type { BuiltinConfigField, DrawerEditTarget } from './builtinTools.types';
 import { BuiltinToolEditDrawer } from './BuiltinToolEditDrawer';
 import { BuiltinToolsCardList } from './BuiltinToolsCardList';
+import { FindSettingsCard } from './FindSettingsCard';
 import { WebSearchProviderDrawer } from './WebSearchProviderDrawer';
 import { useWebSearchPanelConfig } from './useWebSearchPanelConfig';
 import { useBuiltinToolEnable } from './useBuiltinToolEnable';
@@ -181,6 +182,7 @@ export function BuiltinToolsPanel() {
   return (
     <div className="ref-settings-panel" ref={attachRoot}>
       <p className="ref-settings-lead">{t('settings.builtinTools.lead')}</p>
+      <FindSettingsCard />
       {loading ? (
         <p className="ref-builtin-tool-empty">{t('settings.builtinTools.loading')}</p>
       ) : (

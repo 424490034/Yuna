@@ -147,7 +147,43 @@ export type RoleModelSettings = {
 	judge?: string;
 	/** 视觉兜底 vision（主模型不支持图片时，含图轮临时切换到该多模态模型，下轮自动回归） */
 	vision?: string;
+	/** 市场技能内容翻译 */
+	translate?: string;
+	/** 文档格式清洗（转换前/后仅规范格式，不改写正文） */
+	formatClean?: string;
 };
+
+/** 辅助角色模型键白名单（settings:get 回显逐键归一的数据源；新增角色必须同步此处） */
+export const ROLE_MODEL_SETTING_KEYS: readonly (keyof RoleModelSettings)[] = [
+	'title',
+	'memory',
+	'summary',
+	'commit',
+	'advisor',
+	'judge',
+	'vision',
+	'translate',
+	'formatClean',
+];
+
+/**
+ * 归一化 settings:get 回显的 roleModels 域：只保留合法角色键，
+ * 字符串剥空白，空值与非字符串丢弃（=继承会话模型）。
+ */
+export function normalizeRoleModelSettings(raw: unknown): RoleModelSettings {
+	if (!raw || typeof raw !== 'object') {
+		return {};
+	}
+	const input = raw as Record<string, unknown>;
+	const out: RoleModelSettings = {};
+	for (const key of ROLE_MODEL_SETTING_KEYS) {
+		const value = input[key];
+		if (typeof value === 'string' && value.trim()) {
+			out[key] = value.trim();
+		}
+	}
+	return out;
+}
 
 /** Bash 执行权限三档（与 Composer 下拉、设置页一致） */
 export type ShellPermissionMode = 'always' | 'rules' | 'ask_every_time';

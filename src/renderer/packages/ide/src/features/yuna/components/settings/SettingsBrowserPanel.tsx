@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../i18n';
 import { BrowserFingerprintEditorFields } from './SettingsBrowserFingerprintEditor';
+import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
+import { useSettingsOverlayEscape } from './settingsOverlayStack';
 import {
 	applyBrowserFingerprintPatch,
 	BROWSER_SIDEBAR_CONFIG_SYNC_EVENT,
@@ -73,21 +75,8 @@ export function SettingsBrowserPanel({ shell }: Props) {
 		setModalFingerprint({});
 	}, []);
 
-	useEffect(() => {
-		if (!fingerprintModalMounted) {
-			return;
-		}
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === 'Escape') {
-				event.preventDefault();
-				beginCloseFingerprintModal();
-			}
-		};
-		window.addEventListener('keydown', onKeyDown);
-		return () => {
-			window.removeEventListener('keydown', onKeyDown);
-		};
-	}, [fingerprintModalMounted, beginCloseFingerprintModal]);
+	// info Esc 经设置页弹层栈统一关闭（只关最上层）
+	useSettingsOverlayEscape(fingerprintModalMounted, beginCloseFingerprintModal);
 
 	useEffect(() => {
 		if (!fingerprintModalMounted) {
@@ -218,166 +207,185 @@ export function SettingsBrowserPanel({ shell }: Props) {
 
 	return (
 		<div className="ref-settings-panel ref-settings-panel--browser">
-			<p className="ref-settings-lead">{t('settings.browser.lead')}</p>
+			<div className="ref-settings-agent-card">
+				<div className="ref-settings-agent-card-title">{t('settings.tab.browser')}</div>
+				<p className="ref-settings-agent-card-desc">{t('settings.browser.lead')}</p>
 
-			<label className="ref-browser-settings-toggle" aria-label={t('app.browserBlockTrackers')}>
-				<input
-					type="checkbox"
-					checked={draft.blockTrackers}
-					onChange={(event) =>
-						setDraft((prev) => ({
-							...prev,
-							blockTrackers: event.target.checked,
-						}))
-					}
-				/>
-				<span className="ref-browser-settings-toggle-slider" aria-hidden="true" />
-				<span className="ref-browser-settings-toggle-copy">
-					<strong>{t('app.browserBlockTrackers')}</strong>
-					<small>{t('app.browserBlockTrackersHint')}</small>
-				</span>
-			</label>
-
-			<label className="ref-browser-settings-field">
-				<span className="ref-browser-settings-label">{t('app.browserUserAgent')}</span>
-				<input
-					type="text"
-					className="ref-browser-settings-input"
-					value={draft.userAgent}
-					placeholder={t('app.browserUserAgentPlaceholder')}
-					spellCheck={false}
-					onChange={(event) =>
-						setDraft((prev) => ({
-							...prev,
-							userAgent: event.target.value,
-						}))
-					}
-				/>
-			</label>
-
-			<label className="ref-browser-settings-field">
-				<span className="ref-browser-settings-label">{t('app.browserAcceptLanguage')}</span>
-				<input
-					type="text"
-					className="ref-browser-settings-input"
-					value={draft.acceptLanguage}
-					placeholder={t('app.browserAcceptLanguagePlaceholder')}
-					spellCheck={false}
-					onChange={(event) =>
-						setDraft((prev) => ({
-							...prev,
-							acceptLanguage: event.target.value,
-						}))
-					}
-				/>
-			</label>
-
-			<div className="ref-browser-settings-field">
-				<span className="ref-browser-settings-label">{t('app.browserProxyMode')}</span>
-				<div className="ref-browser-settings-segmented" role="radiogroup" aria-label={t('app.browserProxyMode')}>
-					{(
-						[
-							['system', 'app.browserProxyModeSystem', 'app.browserProxyModeSystemDesc'],
-							['direct', 'app.browserProxyModeDirect', 'app.browserProxyModeDirectDesc'],
-							['custom', 'app.browserProxyModeCustom', 'app.browserProxyModeCustomDesc'],
-						] as const
-					).map(([mode, titleKey, descKey]) => {
-						const active = draft.proxyMode === mode;
-						return (
-							<button
-								key={mode}
-								type="button"
-								role="radio"
-								aria-checked={active}
-								className={`ref-browser-settings-segment ${active ? 'is-selected' : ''}`}
-								onClick={() =>
-									setDraft((prev) => ({
-										...prev,
-										proxyMode: mode,
-									}))
-								}
-							>
-								<span className="ref-browser-settings-segment-title">{t(titleKey)}</span>
-								<span className="ref-browser-settings-segment-desc">{t(descKey)}</span>
-							</button>
-						);
-					})}
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
+					<div>
+						<div className="ref-settings-agent-card-title">{t('app.browserBlockTrackers')}</div>
+						<p className="ref-settings-agent-card-desc">{t('app.browserBlockTrackersHint')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${draft.blockTrackers ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={draft.blockTrackers}
+						aria-label={t('app.browserBlockTrackers')}
+						onClick={() =>
+							setDraft((prev) => ({
+								...prev,
+								blockTrackers: !prev.blockTrackers,
+							}))
+						}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
 				</div>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span className="ref-settings-git-label">{t('app.browserUserAgent')}</span>
+					<input
+						type="text"
+						className="ref-settings-a-input-full"
+						value={draft.userAgent}
+						placeholder={t('app.browserUserAgentPlaceholder')}
+						spellCheck={false}
+						onChange={(event) =>
+							setDraft((prev) => ({
+								...prev,
+								userAgent: event.target.value,
+							}))
+						}
+					/>
+				</label>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span className="ref-settings-git-label">{t('app.browserAcceptLanguage')}</span>
+					<input
+						type="text"
+						className="ref-settings-a-input-full"
+						value={draft.acceptLanguage}
+						placeholder={t('app.browserAcceptLanguagePlaceholder')}
+						spellCheck={false}
+						onChange={(event) =>
+							setDraft((prev) => ({
+								...prev,
+								acceptLanguage: event.target.value,
+							}))
+						}
+					/>
+				</label>
 			</div>
 
-			{draft.proxyMode === 'custom' ? (
-				<>
-					<label className="ref-browser-settings-field">
-						<span className="ref-browser-settings-label">{t('app.browserProxyRules')}</span>
-						<input
-							type="text"
-							className="ref-browser-settings-input"
-							value={draft.proxyRules}
-							placeholder={t('app.browserProxyRulesPlaceholder')}
-							spellCheck={false}
-							onChange={(event) =>
-								setDraft((prev) => ({
-									...prev,
-									proxyRules: event.target.value,
-								}))
-							}
-						/>
-						<span className="ref-browser-settings-help">{t('app.browserProxyRulesHint')}</span>
-					</label>
+			<div className="ref-settings-agent-card">
+				<div className="ref-settings-agent-card-title">{t('app.browserProxyMode')}</div>
 
-					<label className="ref-browser-settings-field">
-						<span className="ref-browser-settings-label">{t('app.browserProxyBypassRules')}</span>
-						<input
-							type="text"
-							className="ref-browser-settings-input"
-							value={draft.proxyBypassRules}
-							placeholder={t('app.browserProxyBypassRulesPlaceholder')}
-							spellCheck={false}
-							onChange={(event) =>
-								setDraft((prev) => ({
-									...prev,
-									proxyBypassRules: event.target.value,
-								}))
-							}
-						/>
-						<span className="ref-browser-settings-help">{t('app.browserProxyBypassRulesHint')}</span>
-					</label>
-				</>
-			) : null}
+				<div className="ref-settings-field ref-settings-field--card-lead ref-settings-field--compact">
+					<div
+						className="ref-settings-segmented ref-settings-segmented--3"
+						role="radiogroup"
+						aria-label={t('app.browserProxyMode')}
+					>
+						{(
+							[
+								['system', 'app.browserProxyModeSystem', 'app.browserProxyModeSystemDesc'],
+								['direct', 'app.browserProxyModeDirect', 'app.browserProxyModeDirectDesc'],
+								['custom', 'app.browserProxyModeCustom', 'app.browserProxyModeCustomDesc'],
+							] as const
+						).map(([mode, titleKey, descKey]) => {
+							const active = draft.proxyMode === mode;
+							return (
+								<button
+									key={mode}
+									type="button"
+									role="radio"
+									aria-checked={active}
+									className={`ref-settings-segment ${active ? 'is-selected' : ''}`}
+									onClick={() =>
+										setDraft((prev) => ({
+											...prev,
+											proxyMode: mode,
+										}))
+									}
+								>
+									<span className="ref-settings-segment-title">{t(titleKey)}</span>
+									<span className="ref-settings-segment-desc">{t(descKey)}</span>
+								</button>
+							);
+						})}
+					</div>
+				</div>
 
-			<label className="ref-browser-settings-field">
-				<span className="ref-browser-settings-label">{t('app.browserExtraHeaders')}</span>
-				<textarea
-					className="ref-browser-settings-textarea"
-					value={draft.extraHeadersText}
-					placeholder={t('app.browserExtraHeadersPlaceholder')}
-					spellCheck={false}
-					onChange={(event) =>
-						setDraft((prev) => ({
-							...prev,
-							extraHeadersText: event.target.value,
-						}))
-					}
-				/>
-				<span className="ref-browser-settings-help">{t('app.browserExtraHeadersHint')}</span>
-			</label>
+				{draft.proxyMode === 'custom' ? (
+					<>
+						<label className="ref-settings-field ref-settings-field--compact">
+							<span className="ref-settings-git-label">{t('app.browserProxyRules')}</span>
+							<input
+								type="text"
+								className="ref-settings-a-input-full"
+								value={draft.proxyRules}
+								placeholder={t('app.browserProxyRulesPlaceholder')}
+								spellCheck={false}
+								onChange={(event) =>
+									setDraft((prev) => ({
+										...prev,
+										proxyRules: event.target.value,
+									}))
+								}
+							/>
+							<span className="ref-settings-field-hint">{t('app.browserProxyRulesHint')}</span>
+						</label>
 
-			<div className="ref-browser-fp ref-browser-fp--summary" aria-labelledby="ref-browser-fp-inline-title">
-				<div className="ref-browser-fp-summary-row">
-					<div className="ref-browser-fp-summary-main">
-						<div className="ref-browser-fp-title-row">
-							<h3 id="ref-browser-fp-inline-title" className="ref-browser-fp-title">
-								{t('settings.browser.fingerprintCardTitle')}
-							</h3>
+						<label className="ref-settings-field ref-settings-field--compact">
+							<span className="ref-settings-git-label">{t('app.browserProxyBypassRules')}</span>
+							<input
+								type="text"
+								className="ref-settings-a-input-full"
+								value={draft.proxyBypassRules}
+								placeholder={t('app.browserProxyBypassRulesPlaceholder')}
+								spellCheck={false}
+								onChange={(event) =>
+									setDraft((prev) => ({
+										...prev,
+										proxyBypassRules: event.target.value,
+									}))
+								}
+							/>
+							<span className="ref-settings-field-hint">{t('app.browserProxyBypassRulesHint')}</span>
+						</label>
+					</>
+				) : null}
+			</div>
+
+			<div className="ref-settings-agent-card">
+				<div className="ref-settings-agent-card-title">{t('app.browserExtraHeaders')}</div>
+
+				<label className="ref-settings-field ref-settings-field--card-lead ref-settings-field--compact">
+					<textarea
+						className="ref-settings-search-textarea"
+						value={draft.extraHeadersText}
+						placeholder={t('app.browserExtraHeadersPlaceholder')}
+						spellCheck={false}
+						rows={5}
+						onChange={(event) =>
+							setDraft((prev) => ({
+								...prev,
+								extraHeadersText: event.target.value,
+							}))
+						}
+					/>
+					<span className="ref-settings-field-hint">{t('app.browserExtraHeadersHint')}</span>
+				</label>
+			</div>
+
+			<div className="ref-settings-agent-card" aria-labelledby="ref-browser-fp-inline-title">
+				<div className="ref-settings-agent-card-row">
+					<div>
+						<div
+							id="ref-browser-fp-inline-title"
+							className="ref-settings-agent-card-title ref-browser-fp-title-row"
+						>
+							<span>{t('settings.browser.fingerprintCardTitle')}</span>
 							{fingerprintOverrideCount > 0 ? (
 								<span className="ref-browser-fp-badge" title={t('settings.browser.fingerprintBadgeTitle')}>
 									{t('settings.browser.fingerprintBadge', { count: String(fingerprintOverrideCount) })}
 								</span>
 							) : null}
 						</div>
-						<p className="ref-browser-fp-sub">{t('settings.browser.fingerprintCardSubtitle')}</p>
+						<p className="ref-settings-agent-card-desc">{t('settings.browser.fingerprintCardSubtitle')}</p>
 					</div>
-					<button type="button" className="ref-browser-fp-edit-btn" onClick={openFingerprintModal}>
+					<button type="button" className="ref-settings-agent-new-btn" onClick={openFingerprintModal}>
 						{t('settings.browser.fingerprintEdit')}
 					</button>
 				</div>
@@ -424,22 +432,30 @@ export function SettingsBrowserPanel({ shell }: Props) {
 								<div className="ref-browser-fp-modal-footer">
 									<button
 										type="button"
-										className="ref-browser-settings-btn ref-browser-settings-btn--secondary"
+										className="ref-settings-agent-new-btn"
 										onClick={resetFingerprintModalDefaults}
 									>
 										{t('settings.browser.fingerprintModalResetDefault')}
 									</button>
-									<button type="button" className="ref-browser-settings-btn" onClick={saveFingerprintModal}>
+									<button
+										type="button"
+										className="ref-settings-agent-new-btn ref-settings-agent-new-btn--emph"
+										onClick={saveFingerprintModal}
+									>
 										{t('settings.browser.fingerprintModalSave')}
 									</button>
 								</div>
 							</div>
 						</div>,
-						document.body
+						getYunaRootPopupContainer()
 					)
 				: null}
 
-			{error ? <div className="ref-browser-settings-error">{error}</div> : null}
+			{error ? (
+				<div className="ref-settings-plugins-inline-error" role="alert">
+					{error}
+				</div>
+			) : null}
 
 			{saving ? (
 				<p className="ref-settings-proxy-hint ref-settings-browser-autosave-status" role="status" aria-live="polite">

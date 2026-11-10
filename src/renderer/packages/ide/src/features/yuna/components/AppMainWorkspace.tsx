@@ -12,11 +12,12 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   useTransition,
   type ReactNode,
   type RefObject,
 } from 'react';
-import { editor as MonacoEditorNs, Uri as MonacoUri, type editor as MonacoEditorNS } from 'monaco-editor';
+import type { editor as MonacoEditorNS } from 'monaco-editor';
 // info 编码 CLI ACP 会话启动直连 nodeServer（T20；发送分流在 useStreamingChat）
 import { axiosInstance } from '../../../config/setupAxios';
 import { NodeIPCServerUrl } from '../../../consts/request';
@@ -89,11 +90,24 @@ import {
 import { DevProfiler } from './common/devProfiler';
 import { MessagesScrollSync, UpdateReadyToast } from './AppMainWorkspace.parts';
 
-const EditorMainPanel = lazy(() =>
-  import('./editor/EditorMainPanel').then((m) => ({
-    default: m.EditorMainPanel,
-  })),
-);
+const EditorMainPanel = lazy(async () => {
+  // info Monaco 初始化必须晚于扩展服务编排：加载编辑器分包前先等引导完成（失败也会放行降级）
+  await startExtHostBootstrap();
+  const m = await import('./editor/EditorMainPanel');
+  return { default: m.EditorMainPanel };
+});
+
+// info 编辑器面板/合并编辑器含 Monaco：懒加载，让壳体在 Monaco 分包下载前先渲染
+const EditorPane = lazy(async () => {
+  await startExtHostBootstrap();
+  const m = await import('./editor/EditorPane');
+  return { default: m.EditorPane };
+});
+const ScmMergeEditor = lazy(async () => {
+  await startExtHostBootstrap();
+  const m = await import('./editor/ScmMergeEditor');
+  return { default: m.ScmMergeEditor };
+});
 
 // chrome 级类型与工具
 import {
@@ -219,7 +233,6 @@ import {
 import { expandGitLogPanel } from '../hooks/useGitCommandLog';
 import { useGitAutofetch } from '../hooks/useGitAutofetch';
 import { ScmErrorToastHost } from './sidebar/ScmErrorToastHost';
-import { ScmMergeEditor } from './editor/ScmMergeEditor';
 import { ScmMultiDiffView } from './editor/ScmMultiDiffView';
 import {
   useFileOperations,
@@ -234,6 +247,7 @@ import {
   fileIdFor,
   parseFileId,
   resolveFileTarget,
+  workspaceMainFolderMatches,
   type YunaFolder,
 } from '../utils/workspaceFolders';
 import type { BreadcrumbSymbol } from '../utils/breadcrumbSymbols';
@@ -270,8 +284,10 @@ import { shouldRetryTabContent, TAB_CONTENT_RETRY_DELAY_MS } from './editor/tabC
 import { EditorPartGrid } from './editor/EditorPartGrid';
 import { externalFileUrlString, workspaceRelativeFileUrl } from '../utils/workspaceUri';
 import { resolveExternalDropPaths } from '../utils/editorExternalDrop';
-import { EditorPane } from './editor/EditorPane';
-import { EditorEmptyStateOverlay } from './editor/EditorMainPanel';
+import { isMediaPreviewActive, isMediaPreviewPath, isSvgPreviewPath } from '../utils/mediaPreview';
+import { disposeMonacoLiveModel, getMonacoLiveModel } from '../utils/monacoLiveModelRegistry';
+import { getMonacoRuntime } from '../utils/monacoRuntime';
+import { EditorEmptyStateOverlay } from './editor/EditorEmptyStateOverlay';
 import { getDiffEditorInstance } from './editor/diffEditorRegistry';
 import { EditorTitleActions } from './editor/groups/EditorTitleActions';
 import type { EditorTitleMenuEntry } from './editor/groups/EditorTitleMenu';
@@ -283,6 +299,12 @@ import { useUiZoom } from '../hooks/useUiZoom';
 import { useEditCommands } from '../hooks/useEditCommands';
 import { useBlameGutter } from '../hooks/useBlameGutter';
 import { useLayoutWindows } from '../hooks/useLayoutWindows';
+import {
+  getExtHostBootStatus,
+  startExtHostBootstrap,
+  subscribeExtHostBootStatus,
+} from '../extensions/extHostBoot';
+import { dockExtWorkbench, undockExtWorkbench } from '../extensions/extWorkbenchDockRuntime';
 import { useWizardSends } from '../hooks/useWizardSends';
 import { useMessagesScroll } from '../hooks/useMessagesScroll';
 import { useAgentPatchActions } from '../hooks/useAgentPatchActions';
@@ -322,6 +344,7 @@ import {
   isSameAppearanceSettings,
   normalizeAppearanceSettings,
 } from '../utils/appearanceSettings';
+import { resolveAppearanceForScheme } from '../utils/appearanceScheme';
 import type { AgentUserInputRequest } from '../types/agentSessionTypes';
 import { buildTeamWorkflowItems } from '../utils/teamWorkflowItems';
 import {
@@ -804,6 +827,8 @@ function AppMainWorkspaceInner() {
     resendFromUserIndex,
     setResendFromUserIndex,
     resendIdxRef,
+    resendMessageId,
+    setResendMessageId,
     threadNavigation,
     setThreadNavigation,
     skipThreadNavigationRecordRef,
@@ -1261,7 +1286,17 @@ function AppMainWorkspaceInner() {
           structuredClone(normalized.liveAssistantBlocks),
         );
         delete offThreadStreamDraftsRef.current[threadId];
+      } else {
+        // 无草稿可恢复：清空可见缓冲，避免残留其他线程的正文/思考/工具块
+        streamingStore.flush();
+        setStreaming('');
+        setStreamingThinking('');
+        resetLiveAgentBlocks();
       }
+      // 恢复本轮流计时：缺失时以当前时刻兜底，保证「正在思考」实时卡片与耗时可见
+      streamStartedAtRef.current = draft?.startedAt ?? Date.now();
+      firstTokenAtRef.current = draft?.firstTokenAt ?? null;
+      streamThreadRef.current = threadId;
       setAwaitingReply(true);
       setStreamingThreadId(threadId);
     },
@@ -1269,8 +1304,12 @@ function AppMainWorkspaceInner() {
       setStreaming,
       setStreamingThinking,
       setLiveAssistantBlocks,
+      resetLiveAgentBlocks,
       setAwaitingReply,
       setStreamingThreadId,
+      streamStartedAtRef,
+      firstTokenAtRef,
+      streamThreadRef,
       ipcInFlightChatThreadIdRef,
       offThreadStreamDraftsRef,
     ],
@@ -1525,6 +1564,8 @@ function AppMainWorkspaceInner() {
     modelEntries,
     resendFromUserIndex,
     setResendFromUserIndex,
+    resendMessageId,
+    setResendMessageId,
     setInlineResendSegments,
     setComposerSegments,
     setMessages,
@@ -1643,6 +1684,50 @@ function AppMainWorkspaceInner() {
   const layoutMode: LayoutMode = layoutPinnedBySurface && appSurface ? appSurface : layoutModeState;
   /** editor 布局分流：打开文件夹/最近文件夹新开独立 editor 窗口（按当前生效布局判定，替代原 surface 判定） */
   const isEditorLayout = isEditorOpenEntryLayout(layoutMode);
+  /** 扩展宿主服务编排状态（编辑器区在 initialize 完成前不挂 Monaco 面板） */
+  const extHostBootStatus = useSyncExternalStore(
+    subscribeExtHostBootStatus,
+    getExtHostBootStatus,
+    getExtHostBootStatus,
+  );
+  // 进入编辑器布局时触发扩展服务编排（入口已触发的场景幂等短路）
+  useEffect(() => {
+    if (isEditorLayout) {
+      void startExtHostBootstrap();
+    }
+  }, [isEditorLayout]);
+  // 设置页打开或过渡中隐藏扩展底部状态栏，避免遮挡设置内容
+  useEffect(() => {
+    if (!isEditorLayout) {
+      return;
+    }
+    if (settingsPageOpen || settingsOpenPending) {
+      undockExtWorkbench();
+      return;
+    }
+    dockExtWorkbench();
+  }, [isEditorLayout, settingsPageOpen, settingsOpenPending]);
+  // 服务就绪或失败降级后允许挂载编辑器；加载中显示占位，避免 Monaco 抢先初始化服务
+  const editorInfrastructureReady =
+    !isEditorLayout || extHostBootStatus === 'ready' || extHostBootStatus === 'failed';
+
+  // 外观变化时在 Monaco 已加载后注册派生主题（壳体只算主题名，defineTheme 必须留给 Monaco 模块）
+  // info 未加载时不主动 import，保持首屏不拉 Monaco；加载时 monacoSetup 会按当前快照注册主题
+  useEffect(() => {
+    if (!getMonacoRuntime()) {
+      return undefined;
+    }
+    let cancelled = false;
+    const aligned = resolveAppearanceForScheme(appearanceSettings, effectiveScheme);
+    void import('../utils/monacoSetup').then((setup) => {
+      if (!cancelled) {
+        setup.ensureEditorThemeForAppearance(aligned, effectiveScheme);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [appearanceSettings, effectiveScheme]);
   /** 双窗口布局可用性（agent/editor 布局窗口是否存在） */
   const [layoutWindowAvailability, setLayoutWindowAvailability] = useState<
     Record<LayoutMode, boolean>
@@ -1712,46 +1797,73 @@ function AppMainWorkspaceInner() {
     closeEmptyGroups: editorSettings?.closeEmptyGroups,
   });
 
-  // ---- 布局持久化：工作区就绪时恢复一次；布局/组变化防抖保存 ----
+  // ---- 布局持久化：按工作区恢复/保存；切换工作区先落盘旧布局再清理 ----
   // info 恢复快照暂存 ref：tab 实体补建依赖 openFileInTab（声明于下方 useFileOperations），
   // info 由其后的独立 effect 消费，避免本 effect 直接引用造成使用先于声明
   const layoutRestoreRef = useRef(false);
+  const layoutTabsRestoredRef = useRef(false);
   const pendingLayoutRestoreRef = useRef<SavedEditorLayout | null>(null);
   /** 恢复快照的待预载内容清单（tabId/rel/rootKey）：由 loadTabContent 消费，确定性落地面板内容 */
   const pendingRestorePreloadRef = useRef<Array<{ tabId: string; rel: string; rootKey: string | undefined }>>([]);
-  useEffect(() => {
-    if (layoutRestoreRef.current || !workspace) {
-      return;
-    }
-    // info 布局键按工作区根隔离：无工作区不恢复，且不烧一次性恢复（保留后续就绪时恢复机会）
-    const storageKey = editorLayoutStorageKeyFor(workspace);
-    if (!storageKey) {
-      return;
-    }
-    layoutRestoreRef.current = true;
-    const saved = loadEditorLayout(storageKey);
-    if (!saved) {
-      return;
-    }
-    // 网格重建 + 组状态灌入；tab 实体补建由其后的 effect 处理
-    // info（组状态只存 tabId 引用，实体缺失时 tab 栏与内容区渲染为空壳）
-    const root = deserializeGrid(saved.grid);
+  /** 当前编辑器布局已归属的工作区键（null=欢迎页；切换时用于一次性恢复与旧布局落盘判定） */
+  const layoutWorkspaceKeyRef = useRef<string | null>(null);
+  /** 当前布局快照：工作区切换/卸载时在状态清理前落盘旧工作区标签布局 */
+  const layoutGroupsSnapshotRef = useRef(editorGroupsApi.groups);
+  const layoutGridSnapshotRef = useRef(editorGridLayout.root);
+  const layoutActiveGroupSnapshotRef = useRef(editorGroupsApi.activeGroupId);
+  layoutGroupsSnapshotRef.current = editorGroupsApi.groups;
+  layoutGridSnapshotRef.current = editorGridLayout.root;
+  layoutActiveGroupSnapshotRef.current = editorGroupsApi.activeGroupId;
+  /** 旧工作区上下文（切换清理时按旧根/旧 folders 释放模型，避免按新根算出错误 URI） */
+  const previousWorkspaceContextRef = useRef<{ root: string | null; folders: YunaFolder[] } | null>(null);
+  useLayoutEffect(
+    () => () => {
+      previousWorkspaceContextRef.current = { root: workspace, folders };
+    },
+    [workspace, folders]
+  );
+
+  /** 将当前布局快照写到指定工作区根（切换/卸载时也复用清理前快照） */
+  const persistEditorLayoutForRoot = useCallback((root: string | null | undefined) => {
     if (!root) {
       return;
     }
-    // info 幽灵 tabId 剪除：git 虚拟文档与不可解析 id 在实体补建时会被跳过，
-    // info 残留引用令组永久判非空、空白组无法自动回收；灌入前剪除并丢弃因此变空的组
-    const pruned = pruneSnapshotGhostTabs(saved.groups, (tid) =>
-      openTabs.some((t2) => t2.id === tid) || (!isGitErrorDocId(tid) && parseFileId(tid, folders) != null)
-    );
-    if (pruned.length === 0) {
-      // info 全部组成员皆幽灵：放弃本次恢复，回落全新单组（防 0 组态与幽灵空壳组）
+    const storageKey = editorLayoutStorageKeyFor(root);
+    if (!storageKey) {
       return;
     }
-    editorGridLayout.replaceRoot(root);
-    editorGroupsApi.restoreGroups(pruned, saved.activeGroupId);
-    pendingLayoutRestoreRef.current = { ...saved, groups: pruned };
-  }, [workspace, folders, openTabs, editorGridLayout, editorGroupsApi]);
+    // info Git 错误虚拟文档不参与布局持久化（内容仅在内存，重启即失效）
+    const groups = layoutGroupsSnapshotRef.current
+      .map((g) => ({
+        ...g,
+        tabIds: g.tabIds.filter((tid) => !isGitErrorDocId(tid)),
+      }))
+      .filter((g) => g.tabIds.length > 0);
+    const grid = serializeGrid(layoutGridSnapshotRef.current);
+    // info 保存侧收敛：复用 load 端同款净化剪除无组孤儿叶并回退悬空活动组，写侧不再产出脏布局
+    // info（组数据全空时净化返回 null，落原始快照交由 load 端兜底回落全新单组）
+    const cleaned = sanitizeSavedLayout(grid, groups, layoutActiveGroupSnapshotRef.current);
+    saveEditorLayout(storageKey, {
+      version: 1,
+      grid: cleaned?.grid ?? grid,
+      activeGroupId: cleaned?.activeGroupId ?? layoutActiveGroupSnapshotRef.current,
+      groups: cleaned?.groups ?? groups,
+    });
+  }, []);
+
+  // 工作区切换/窗口卸载：先把旧工作区布局落盘，再由下方切换 effect 清理编辑器状态
+  useEffect(() => {
+    const rootAtMount = workspace;
+    return () => {
+      if (!rootAtMount) {
+        return;
+      }
+      if (layoutWorkspaceKeyRef.current !== normWorkspaceRootKey(rootAtMount)) {
+        return;
+      }
+      persistEditorLayoutForRoot(rootAtMount);
+    };
+  }, [workspace, persistEditorLayoutForRoot]);
 
   // 布局变化防抖 800ms 保存（多根序列化到窗口本地态）
   useEffect(() => {
@@ -1759,33 +1871,13 @@ function AppMainWorkspaceInner() {
       return;
     }
     // info 保存键与恢复键同源（按工作区根派生），保证「关窗后重开」命中同一份布局
-    const storageKey = editorLayoutStorageKeyFor(workspace);
-    if (!storageKey) {
-      return;
-    }
     const timer = window.setTimeout(() => {
-      // info Git 错误虚拟文档不参与布局持久化（内容仅在内存，重启即失效）
-      const groups = editorGroupsApi.groups
-        .map((g) => ({
-          ...g,
-          tabIds: g.tabIds.filter((tid) => !isGitErrorDocId(tid)),
-        }))
-        .filter((g) => g.tabIds.length > 0);
-      const grid = serializeGrid(editorGridLayout.root);
-      // info 保存侧收敛：复用 load 端同款净化剪除无组孤儿叶并回退悬空活动组，写侧不再产出脏布局
-      // info（组数据全空时净化返回 null，落原始快照交由 load 端兜底回落全新单组）
-      const cleaned = sanitizeSavedLayout(grid, groups, editorGroupsApi.activeGroupId);
-      saveEditorLayout(storageKey, {
-        version: 1,
-        grid: cleaned?.grid ?? grid,
-        activeGroupId: cleaned?.activeGroupId ?? editorGroupsApi.activeGroupId,
-        groups: cleaned?.groups ?? groups,
-      });
+      persistEditorLayoutForRoot(workspace);
     }, 800);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [workspace, editorGridLayout.root, editorGroupsApi.activeGroupId, editorGroupsApi.groups]);
+  }, [workspace, editorGridLayout.root, editorGroupsApi.activeGroupId, editorGroupsApi.groups, persistEditorLayoutForRoot]);
   /** 活动组的活动 tab（替代旧全局 activeTabId） */
   const activeTabId = editorGroupsApi.bridgeActiveTabId;
   /** 组感知的 tab 激活：写活动组 activeTabId + mru（替代旧全局 setActiveTabId） */
@@ -2590,6 +2682,7 @@ function AppMainWorkspaceInner() {
     cancelWorkspaceAliasEdit,
     commitWorkspaceAliasEdit,
     handleWorkspacePrimaryAction: handleWorkspacePrimaryActionBase,
+    toggleWorkspaceCollapsed,
   } = useWorkspaceActions({
     shell,
     t,
@@ -2611,9 +2704,9 @@ function AppMainWorkspaceInner() {
     [agentSidebarWorkspaces, workspaceMenuPath],
   );
 
-  /** 切换工作区时重置会话与流式等临时状态 */
+  /** 切换工作区时重置会话与流式等临时状态（离开线程先快照，切回可无损恢复） */
   const resetWorkspaceEphemeralState = useCallback(() => {
-    resetStreamingSession({ clearThread: true });
+    resetStreamingSession({ clearThread: true, snapshotThreadId: currentIdRef.current });
     planBuildPendingMarkerRef.current = null;
     resetAgentReviewState();
     resetComposerState();
@@ -2628,6 +2721,7 @@ function AppMainWorkspaceInner() {
     resetPlanState,
     cancelWorkspaceAliasEdit,
     planBuildPendingMarkerRef,
+    currentIdRef,
   ]);
 
   /** 清空工作区会话状态（临时状态 + 线程状态） */
@@ -3543,6 +3637,15 @@ function AppMainWorkspaceInner() {
     [isEditorLayout, shell, openWorkspacePathForSurface],
   );
 
+  /** 侧栏项目箭头：仅切换分组展开/收起，不切换工作区 */
+  const handleWorkspaceDisclosureToggle = useCallback(
+    (path: string) => {
+      closeWorkspaceMenu();
+      toggleWorkspaceCollapsed(path);
+    },
+    [closeWorkspaceMenu, toggleWorkspaceCollapsed],
+  );
+
   /** 侧栏项目主操作：非当前项目=切换工作区并展开分组，当前项目=折叠/展开 */
   const handleWorkspacePrimaryAction = useCallback(
     (path: string) => {
@@ -4333,6 +4436,7 @@ function AppMainWorkspaceInner() {
     appearanceSettings,
     layoutMode,
     layoutPinnedBySurface,
+    startupWindowPreference,
   });
 
   const {
@@ -4399,6 +4503,12 @@ function AppMainWorkspaceInner() {
 
   /** 各组面板的文件内容缓存（tabId → 磁盘读取快照；仅作共享模型的创建初值，编辑缓冲以模型本体为准） */
   const [tabFileContents, setTabFileContents] = useState<Map<string, string>>(() => new Map());
+  /** 外部磁盘变更提示（tabId → 磁盘内容；工作区切换时清空，防旧工作区提示串台） */
+  const [externalChangeTabs, setExternalChangeTabs] = useState<Record<string, { rel: string; rootKey: string; content: string }>>({});
+  /** 媒体 tab 外部变更版本（tabId → 递增版本；驱动重新签发 token 并刷新预览） */
+  const [mediaReloadVersions, setMediaReloadVersions] = useState<Record<string, number>>({});
+  /** 媒体 tab 最近一次 size/mtime 快照（tabId → `${size}:${mtimeMs}`；避免无关文件变更触发媒体重载） */
+  const mediaStatRef = useRef<Map<string, string>>(new Map());
   const tabContentLoadingRef = useRef<Set<string>>(new Set());
   /** 面板内容读取失败冷却（tabId → 失败时间戳；冷却期内不重试，防失败渲染风暴） */
   const tabContentFailAtRef = useRef<Map<string, number>>(new Map());
@@ -4414,21 +4524,26 @@ function AppMainWorkspaceInner() {
   );
   /** tab → 共享模型 uri 串（按归属根拼接，与面板 modelUri 同源） */
   const modelUriForTab = useCallback(
-    (tab: { filePath: string; rootKey?: string } | undefined): string | null => {
+    (
+      tab: { filePath: string; rootKey?: string } | undefined,
+      context?: { folders?: YunaFolder[]; root?: string | null }
+    ): string | null => {
       if (!tab?.filePath?.trim()) {
         return null;
       }
+      const contextFolders = context?.folders ?? folders;
+      const contextRoot =
+        context && 'root' in context ? (context.root ?? null) : mainRootAbs();
       // info 外部文件（工作区外拖入）：filePath 即绝对路径，直接转 file URL（无归属根可拼）
       if (tab.rootKey === EXTERNAL_ROOT_KEY) {
-        return MonacoUri.parse(externalFileUrlString(tab.filePath.trim())).toString();
+        return externalFileUrlString(tab.filePath.trim());
       }
       // info Git 错误虚拟文档：走独立 scheme，绝不回落工作区路径（否则会建出指向不存在文件的模型）
       if (tab.rootKey === GIT_ERROR_ROOT_KEY) {
-        return MonacoUri.parse(`git-error:///${tab.filePath.trim()}`).toString();
+        return `git-error:///${tab.filePath.trim()}`;
       }
-      const folder = tab.rootKey ? folders.find((f) => f.rootKey === tab.rootKey) : null;
-      const url = workspaceRelativeFileUrl(folder?.absPath ?? mainRootAbs(), tab.filePath);
-      return url ? MonacoUri.parse(url).toString() : null;
+      const folder = tab.rootKey ? contextFolders.find((f) => f.rootKey === tab.rootKey) : null;
+      return workspaceRelativeFileUrl(folder?.absPath ?? contextRoot, tab.filePath);
     },
     [folders, mainRootAbs],
   );
@@ -4440,7 +4555,7 @@ function AppMainWorkspaceInner() {
       if (!uri) {
         return null;
       }
-      return MonacoEditorNs.getModel(MonacoUri.parse(uri));
+      return getMonacoLiveModel(uri);
     },
     [openTabs, modelUriForTab],
   );
@@ -4483,7 +4598,7 @@ function AppMainWorkspaceInner() {
       if (!url) {
         return;
       }
-      const model = MonacoEditorNs.getModel(MonacoUri.parse(url));
+      const model = getMonacoLiveModel(url);
       if (!model || model.getValue() === content) {
         return;
       }
@@ -4508,7 +4623,7 @@ function AppMainWorkspaceInner() {
   );
   /** tab 终关资源释放：清内容缓存与保存基线，延迟销毁共享模型（等编辑器实例卸载后再释放） */
   const releaseClosedTabResources = useCallback(
-    (tabId: string) => {
+    (tabId: string, context?: { folders?: YunaFolder[]; root?: string | null }) => {
       const tab = openTabs.find((tb) => tb.id === tabId);
       setTabFileContents((m) => {
         if (!m.has(tabId)) {
@@ -4521,14 +4636,15 @@ function AppMainWorkspaceInner() {
       tabSavedVersionRef.current.delete(tabId);
       tabContentFailAtRef.current.delete(tabId);
       tabContentRetryCountRef.current.delete(tabId);
+      mediaStatRef.current.delete(tabId);
       // info Git 错误虚拟文档随 tab 终关从内存移除（内容用完即弃，不留残片）
       if (isGitErrorDocId(tabId)) {
         releaseGitErrorDoc(gitErrorDocKeyOf(tabId));
       }
-      const uri = modelUriForTab(tab);
+      const uri = modelUriForTab(tab, context);
       if (uri) {
         window.setTimeout(() => {
-          MonacoEditorNs.getModel(MonacoUri.parse(uri))?.dispose();
+          disposeMonacoLiveModel(uri);
         }, 0);
       }
     },
@@ -4543,6 +4659,7 @@ function AppMainWorkspaceInner() {
     activeTabReadonly,
     onCloseTab,
     reopenClosedEditor,
+    clearRecentlyClosedEditors,
     onSelectTab,
     closeDirtyConfirmOpen,
     closeDirtyFileName,
@@ -4607,8 +4724,98 @@ function AppMainWorkspaceInner() {
     openGroupLeafOrder: () => editorGridLayout.getAllLeafIds(),
   });
 
+  /** 工作区切换/关闭时清理旧工作区编辑器状态（旧布局已由落盘 effect 在清理前保存） */
+  const resetEditorWorkspaceState = useCallback(() => {
+    // info 先按旧工作区上下文释放缓存/保存基线/共享模型，再清空池
+    const previousContext = previousWorkspaceContextRef.current ?? undefined;
+    for (const tab of openTabs) {
+      releaseClosedTabResources(tab.id, previousContext);
+    }
+    setOpenTabs([]);
+    setActiveTabId(null);
+    setFilePath('');
+    setEditorValue('');
+    setEditorInlineDiffByPath({});
+    setSaveToastVisible(false);
+    setExternalChangeTabs({});
+    setMediaReloadVersions({});
+    mediaStatRef.current.clear();
+    clearRecentlyClosedEditors();
+    pendingEditorHighlightRangeRef.current = null;
+    editorGridLayout.replaceRoot(null);
+    editorGroupsApi.resetGroups();
+  }, [
+    openTabs,
+    releaseClosedTabResources,
+    setOpenTabs,
+    setActiveTabId,
+    setFilePath,
+    setEditorValue,
+    setEditorInlineDiffByPath,
+    setSaveToastVisible,
+    setExternalChangeTabs,
+    setMediaReloadVersions,
+    clearRecentlyClosedEditors,
+    pendingEditorHighlightRangeRef,
+    editorGridLayout,
+    editorGroupsApi,
+  ]);
+
+  /** 当前工作区规范化键（空串=欢迎页/未挂载） */
+  const editorWorkspaceKey = normWorkspaceRootKey(workspace ?? '');
+
+  // 工作区变化：重置一次性恢复标记并清空旧工作区标签/模型/分组，随后由下方恢复 effect 灌入新工作区布局
+  useEffect(() => {
+    if (layoutWorkspaceKeyRef.current === editorWorkspaceKey) {
+      return;
+    }
+    layoutWorkspaceKeyRef.current = editorWorkspaceKey;
+    layoutRestoreRef.current = false;
+    layoutTabsRestoredRef.current = false;
+    pendingLayoutRestoreRef.current = null;
+    pendingRestorePreloadRef.current = [];
+    resetEditorWorkspaceState();
+  }, [editorWorkspaceKey, resetEditorWorkspaceState]);
+
+  // 工作区布局恢复：等新工作区 folder 就绪后按工作区键恢复一次（旧工作区布局已在切换前落盘）
+  useEffect(() => {
+    if (layoutRestoreRef.current || !workspace) {
+      return;
+    }
+    // info 布局键按工作区根隔离：folder 列表尚未切到新工作区时等待，避免参考项目 tab 被旧 folder 误剪
+    if (!workspaceMainFolderMatches(folders, workspace)) {
+      return;
+    }
+    const storageKey = editorLayoutStorageKeyFor(workspace);
+    if (!storageKey) {
+      return;
+    }
+    layoutRestoreRef.current = true;
+    const saved = loadEditorLayout(storageKey);
+    if (!saved) {
+      return;
+    }
+    // 网格重建 + 组状态灌入；tab 实体补建由其后的 effect 处理
+    // info（组状态只存 tabId 引用，实体缺失时 tab 栏与内容区渲染为空壳）
+    const root = deserializeGrid(saved.grid);
+    if (!root) {
+      return;
+    }
+    // info 幽灵 tabId 剪除：git 虚拟文档与不可解析 id 在实体补建时会被跳过，
+    // info 残留引用令组永久判非空、空白组无法自动回收；灌入前剪除并丢弃因此变空的组
+    const pruned = pruneSnapshotGhostTabs(saved.groups, (tid) =>
+      openTabs.some((t2) => t2.id === tid) || (!isGitErrorDocId(tid) && parseFileId(tid, folders) != null)
+    );
+    if (pruned.length === 0) {
+      // info 全部组成员皆幽灵：放弃本次恢复，回落全新单组（防 0 组态与幽灵空壳组）
+      return;
+    }
+    editorGridLayout.replaceRoot(root);
+    editorGroupsApi.restoreGroups(pruned, saved.activeGroupId);
+    pendingLayoutRestoreRef.current = { ...saved, groups: pruned };
+  }, [workspace, folders, openTabs, editorGridLayout, editorGroupsApi]);
+
   // ---- 布局恢复的 tab 实体补建（消费上方暂存的恢复快照） ----
-  const layoutTabsRestoredRef = useRef(false);
   useEffect(() => {
     const saved = pendingLayoutRestoreRef.current;
     if (!saved || layoutTabsRestoredRef.current || !workspace) {
@@ -4654,7 +4861,8 @@ function AppMainWorkspaceInner() {
       const parsed = parseFileId(restoreActive, folders);
       if (parsed) {
         // info 显式落恢复活动组：restoreGroups 后同批读到的 activeGroupId 仍是旧值（stale closure）
-        void openFileInTab(parsed.rel, 0, undefined, { rootKey: parsed.rootKey, targetGroupId: saved.activeGroupId });
+        // info 启动恢复激活活动 tab：不翻转布局（agent 偏好下保持 agent 布局，tab 仅后台补建）
+        void openFileInTab(parsed.rel, 0, undefined, { rootKey: parsed.rootKey, targetGroupId: saved.activeGroupId, skipLayoutFlip: true });
       }
     }
     pendingLayoutRestoreRef.current = null;
@@ -5666,9 +5874,6 @@ function AppMainWorkspaceInner() {
     ],
   );
 
-  // info 外部磁盘变更提示表：tabId → 磁盘内容快照（仅脏缓冲且与磁盘不同才入表；干净缓冲静默重载不入表）
-  const [externalChangeTabs, setExternalChangeTabs] = useState<Record<string, { rel: string; rootKey: string; content: string }>>({});
-
   /**
    * 打开 tab 磁盘对账（VS Code 同款外部变更处理）：
    * - 缓冲与磁盘一致 → 清提示（无变化）；
@@ -5694,6 +5899,31 @@ function AppMainWorkspaceInner() {
       for (const tab of targets) {
         const rel = tab.filePath.trim();
         const rootKey = tab.rootKey ?? MAIN_ROOT_KEY;
+        // info 媒体预览不参与文本对账：仅 size/mtime 变化时递增版本触发重新加载
+        if (isMediaPreviewActive(tab)) {
+          try {
+            const stat = (await shell.invoke('fs:stat', rel, { rootKey })) as {
+              ok?: boolean;
+              size?: number;
+              mtimeMs?: number;
+            };
+            if (stat?.ok) {
+              const nextKey = `${stat.size ?? 0}:${stat.mtimeMs ?? 0}`;
+              const prevKey = mediaStatRef.current.get(tab.id);
+              mediaStatRef.current.set(tab.id, nextKey);
+              // info 首次 watcher 事件没有基线：按变更处理（文件在打开后可能已被修改）
+              if (prevKey !== nextKey) {
+                setMediaReloadVersions((prev) => ({
+                  ...prev,
+                  [tab.id]: (prev[tab.id] ?? 0) + 1,
+                }));
+              }
+            }
+          } catch {
+            /* 单 tab 元信息读取失败不影响其余对账 */
+          }
+          continue;
+        }
         try {
           const r = (await shell.invoke('fs:readFile', rel, { rootKey })) as { ok?: boolean; content?: string };
           if (!r?.ok || r.content === undefined) {
@@ -5702,7 +5932,7 @@ function AppMainWorkspaceInner() {
           }
           const diskContent = r.content;
           const modelUrlStr = modelUriForTab(tab) ?? rel.replace(/\\/g, '/');
-          const model = MonacoEditorNs.getModel(MonacoUri.parse(modelUrlStr));
+          const model = getMonacoLiveModel(modelUrlStr);
           if (model && model.getValue() === diskContent) {
             // info 内容一致：清既有提示，无需动作
             setExternalChangeTabs((prev) => {
@@ -7216,7 +7446,7 @@ function AppMainWorkspaceInner() {
 
   /** 内联编辑历史用户消息：v2 消息直接还原 parts；旧消息启发式解析 @ 引用（不拉全量路径列表） */
   const onStartInlineResend = useCallback(
-    (userMessageIndex: number, content: string, parts?: UserMessagePart[]) => {
+    (userMessageIndex: number, content: string, parts?: UserMessagePart[], messageId?: string) => {
       setPlanQuestion(null);
       setPlanQuestionRequestId(null);
       if (currentId) {
@@ -7226,6 +7456,8 @@ function AppMainWorkspaceInner() {
         setAgentRightSidebarOpen(false);
       }
       setResendFromUserIndex(userMessageIndex);
+      // info 稳定锚点：后端优先按消息 id 定位，避免停止/压缩后索引漂移误报会话不存在
+      setResendMessageId(messageId ?? null);
       if (parts && parts.length > 0) {
         setInlineResendSegments(partsToSegments(parts));
         return;
@@ -7246,6 +7478,7 @@ function AppMainWorkspaceInner() {
       setPlanQuestion,
       setPlanQuestionRequestId,
       setResendFromUserIndex,
+      setResendMessageId,
       setInlineResendSegments,
     ],
   );
@@ -7283,7 +7516,7 @@ function AppMainWorkspaceInner() {
         return;
       }
       const userMsg = messages[userIdx]!;
-      onStartInlineResend(userIdx, userMsg.content, userMsg.parts);
+      onStartInlineResend(userIdx, userMsg.content, userMsg.parts, userMsg.id);
       // info 内联重发态提交后自动发送（下一宏任务 onSendRef 已刷新为携带 resendIdx 的闭包）
       window.setTimeout(() => {
         void onSendRef.current();
@@ -7427,6 +7660,7 @@ function AppMainWorkspaceInner() {
     commitWorkspaceAliasEdit,
     cancelWorkspaceAliasEdit,
     handleWorkspacePrimaryAction,
+    onWorkspaceDisclosureToggle: handleWorkspaceDisclosureToggle,
     workspaceMenuPath,
     closeWorkspaceMenu,
     openWorkspaceMenu,
@@ -7918,7 +8152,11 @@ function AppMainWorkspaceInner() {
 
   /** 组面板内容异步读取（按 tab 只读一次；非焦点组面板显示该组自己活动 tab 的文件内容） */
   const loadTabContent = useCallback(
-    (tabId: string, relPath: string, rootKey?: string) => {
+    (tabId: string, relPath: string, rootKey?: string, opts?: { asText?: boolean }) => {
+      // info 媒体预览 tab 不读文本内容；SVG 切到文本时才按普通文件加载
+      if (!opts?.asText && isMediaPreviewPath(relPath)) {
+        return;
+      }
       if (!shell || tabContentLoadingRef.current.has(tabId)) {
         return;
       }
@@ -7999,6 +8237,20 @@ function AppMainWorkspaceInner() {
     [setOpenTabs],
   );
 
+  /** SVG 图片/文本互切：切换 tab 呈现方式（文本模式由面板按普通文件加载） */
+  const toggleTabMediaAsText = useCallback(
+    (tabId: string) => {
+      setOpenTabs((prev) =>
+        prev.map((tab) =>
+          tab.id === tabId
+            ? { ...tab, mediaAsText: tab.mediaAsText === true ? undefined : true }
+            : tab
+        )
+      );
+    },
+    [setOpenTabs],
+  );
+
   /**
    * 组感知激活（组焦点语义）：各组常驻面板，激活仅切焦点 + 同步全局缓冲
    * （保存/Agent 链路消费 filePath/editorValue 单值，需跟随焦点组的活动 tab）。
@@ -8019,6 +8271,11 @@ function AppMainWorkspaceInner() {
       // info 全局桥接 tab 跟随焦点组：保存/Agent 链路消费全局单值，切组后必须同步
       setActiveTabId(tabId);
       setFilePath(tab.filePath);
+      // info 媒体预览无文本缓冲：清空旧活动文件文本，内容由预览面板按 token 加载
+      if (isMediaPreviewActive(tab)) {
+        setEditorValue('');
+        return;
+      }
       // info 内容真相源：共享模型缓冲优先（模型本体即未保存内容），无模型回落草稿/缓存/读盘
       const bufferedModel = resolveGroupModel(tabId);
       if (bufferedModel) {
@@ -8028,7 +8285,7 @@ function AppMainWorkspaceInner() {
         if (typeof buffered === 'string') {
           setEditorValue(buffered);
         } else {
-          loadTabContent(tabId, tab.filePath, tab.rootKey);
+          loadTabContent(tabId, tab.filePath, tab.rootKey, { asText: tab.mediaAsText === true });
         }
       }
     },
@@ -8712,15 +8969,24 @@ function AppMainWorkspaceInner() {
             return null;
           }
           const isFocused = groupId === editorGroupsApi.activeGroupId;
+          const mediaPreviewActive = isMediaPreviewActive(tab);
+          // info 扩展服务 initialize 完成前不挂 Monaco 面板；媒体预览不依赖扩展，可直接显示
+          if (!mediaPreviewActive && !editorInfrastructureReady) {
+            return (
+              <div className="ref-editor-pane-boot" aria-busy="true">
+                <span className="ref-media-preview-spinner" aria-hidden="true" />
+              </div>
+            );
+          }
           // info 面板模型标识与共享模型登记键同源（modelUriForTab）：主项目按工作区拼接、
           // info 参考项目按其归属根、外部文件按其绝对路径，避免拼出指向不存在路径的 uri
           // info（那样会破坏内置 TS worker 跨文件解析与 LSP 桥的相对路径换算）
           const modelUrlStr = modelUriForTab(tab) ?? fp.replace(/\\/g, '/');
-          const existingModel = MonacoEditorNs.getModel(MonacoUri.parse(modelUrlStr));
+          const existingModel = getMonacoLiveModel(modelUrlStr);
           // info 内容未就绪不挂面板：无模型且无缓存时先读盘，防止空串作创建初值生成毒模型
-          // info（模型建立后本链即按模型自持，缓存到达也无法再写入内容）
-          if (!existingModel && !tabFileContents.has(tabId)) {
-            loadTabContent(tabId, fp, tab.rootKey);
+          // info（模型建立后本链即按模型自持，缓存到达也无法再写入内容）；媒体预览不读文本
+          if (!mediaPreviewActive && !existingModel && !tabFileContents.has(tabId)) {
+            loadTabContent(tabId, fp, tab.rootKey, { asText: tab.mediaAsText === true });
             return null;
           }
           // info 内容真相源（共享模型语义）：模型已存在时 value 传 undefined，
@@ -8734,6 +9000,7 @@ function AppMainWorkspaceInner() {
               : undefined
             : tabFileContents.get(tabId) ?? '';
           return (
+            <Suspense fallback={<div className="ref-editor-pane-boot" aria-busy="true" />}>
             <EditorPane
               key={groupId}
               t={t}
@@ -8784,7 +9051,11 @@ function AppMainWorkspaceInner() {
               onDiffHasChanges={onGroupDiffHasChanges}
               pendingReveal={tab.pendingReveal}
               onConsumeReveal={onConsumeTabReveal}
+              mediaAsText={tab.mediaAsText === true}
+              mediaReloadVersion={mediaReloadVersions[tabId] ?? 0}
+              onToggleMediaAsText={isSvgPreviewPath(fp) ? () => toggleTabMediaAsText(tabId) : undefined}
             />
+            </Suspense>
           );
         }}
         singletonOverlay={editorSingletonOverlay}
@@ -8842,6 +9113,9 @@ function AppMainWorkspaceInner() {
       activateGroupInWorkspace,
       tabFileContents,
       loadTabContent,
+      mediaReloadVersions,
+      toggleTabMediaAsText,
+      editorInfrastructureReady,
       onGroupEditorValueChange,
       onGroupMonacoMount,
       monacoEditorRef,
@@ -9327,6 +9601,7 @@ function AppMainWorkspaceInner() {
   const shellSettingsPageProps = useMemo(
     (): SettingsPageProps => ({
       initialNav: settingsInitialNav,
+      threadId: currentId,
       onClose: () => void closeSettingsPage(),
       defaultModel,
       modelProviders,
@@ -9387,6 +9662,7 @@ function AppMainWorkspaceInner() {
     }),
     [
       settingsInitialNav,
+      currentId,
       closeSettingsPage,
       defaultModel,
       modelProviders,
@@ -9486,6 +9762,23 @@ function AppMainWorkspaceInner() {
     });
     return [...ideOwned, ...inherited];
   }, [mcpServers, mcpStatuses, mcpOverrides, ideMcpServers, ideMcpStatuses, liveMcpStatuses]);
+
+  /** 稳定回调：内联函数会击穿 AppShellOverlays 的 memo，导致设置面板随流式渲染反复重绘 */
+  const handleComposerPickImages = useCallback(() => {
+    void onPickComposerImages();
+  }, [onPickComposerImages]);
+  /** 稳定回调：知识库勾选（同步 @ 提及 chip） */
+  const handleToggleKnowledgeBase = useCallback(
+    (id: number) => {
+      const base = composerKnowledgeBases.bases.find((b) => b.id === id);
+      const willSelect = !composerKnowledgeBases.selectedIds.includes(id);
+      composerKnowledgeBases.toggle(id);
+      if (base) {
+        atMention.syncKnowledgeBaseChip(id, base.name, willSelect);
+      }
+    },
+    [atMention, composerKnowledgeBases],
+  );
 
   return (
     <AppProvider shell={shell} workspace={workspace} t={t}>
@@ -9622,14 +9915,16 @@ function AppMainWorkspaceInner() {
 
           {/* 合并编辑器：冲突文件三栏隔离模型解决（保存落盘 + 标记已解决暂存） */}
           {mergeTarget ? (
-            <ScmMergeEditor
-              shell={shell}
-              rootKey={mergeTarget.rootKey}
-              relPath={mergeTarget.relPath}
-              t={t}
-              onClose={() => setMergeTarget(null)}
-              onResolved={() => void refreshGit()}
-            />
+            <Suspense fallback={null}>
+              <ScmMergeEditor
+                shell={shell}
+                rootKey={mergeTarget.rootKey}
+                relPath={mergeTarget.relPath}
+                t={t}
+                onClose={() => setMergeTarget(null)}
+                onResolved={() => void refreshGit()}
+              />
+            </Suspense>
           ) : null}
 
           {/* 聚合多文件差异视图：只读对比多选/单文件的变更内容 */}
@@ -9733,7 +10028,7 @@ function AppMainWorkspaceInner() {
             composerMode={composerMode}
             // info 模式行点击经包装回调：新线程阶段解绑 ACP，恢复内置模式选中态
             setComposerModePersist={handleSelectComposerMode}
-            onComposerPickImages={() => void onPickComposerImages()}
+            onComposerPickImages={handleComposerPickImages}
             composerPlusSkills={composerPlusSkills}
             onComposerInsertSkill={insertComposerSkillInvocation}
             handleOpenSettingsRules={handleOpenSettingsRules}
@@ -9743,14 +10038,7 @@ function AppMainWorkspaceInner() {
             handleOpenSettingsTools={handleOpenSettingsTools}
             composerKnowledgeBases={composerKnowledgeBases.bases}
             selectedKnowledgeBaseIds={composerKnowledgeBases.selectedIds}
-            onToggleKnowledgeBase={(id) => {
-              const base = composerKnowledgeBases.bases.find((b) => b.id === id);
-              const willSelect = !composerKnowledgeBases.selectedIds.includes(id);
-              composerKnowledgeBases.toggle(id);
-              if (base) {
-                atMention.syncKnowledgeBaseChip(id, base.name, willSelect);
-              }
-            }}
+            onToggleKnowledgeBase={handleToggleKnowledgeBase}
             // info 编码 CLI ACP 选择器（T20：仅新会话渲染入口，hasConversation 锁定；菜单项引用稳定随依赖重算）
             codeCliItems={codeCliMenuItems}
             onSelectCodeCli={handleSelectCodeCli}

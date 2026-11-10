@@ -18,6 +18,8 @@ export enum IpcMainKey {
   PetHitArea = 'pet:hit-area',
   // info 桌宠设置补拉（渲染层订阅就绪后请求主进程补推快照，消除 ready-to-show 竞态丢推）
   PetSettingsSync = 'pet:settings-sync',
+  // info 桌宠工作态补发（渲染层工作事件订阅就绪后请求主进程补推进行中任务，消除启动竞态）
+  PetWorkStateSync = 'pet:work-state-sync',
   // info 后端服务就绪信号（主进程 -> 渲染进程推送）
   BackendReady = 'backend:ready',
   // info 查询后端服务是否就绪（渲染进程 invoke -> 主进程应答）
@@ -369,6 +371,8 @@ export enum StoreStorageKey {
   FeatureSettingsStore = 'FEATURE_SETTINGS_STORE',
   // info 本地模型设置（下载源等）
   LocalModelsSettingsStore = 'LOCAL_MODELS_SETTINGS_STORE',
+  // info Filee 文件转换设置（运行时安装目录等）
+  FileeSettingsStore = 'FILEE_SETTINGS_STORE',
 
   // info 业务项目数据库
   ProjectManageStore = 'PROJECTMANAGESTORE',
@@ -493,6 +497,8 @@ export enum StoreStorageKey {
   ChannelConfigsStore = 'CHANNEL_CONFIGS_STORE',
   // info 渠道线程绑定存储
   ChannelThreadBindingStore = 'CHANNEL_THREAD_BINDING_STORE',
+  // info 渠道工作区编排任务存储
+  ChannelOrchestrationTaskStore = 'CHANNEL_ORCHESTRATION_TASK_STORE',
   // info API 网关 Key 存储
   GatewayApiKeysStore = 'GATEWAY_API_KEYS_STORE',
   // info 网关自动生成 API Key 存储（明文，供中间件与 CLI env 同源校验）

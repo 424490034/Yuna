@@ -18,8 +18,10 @@ import ideProviderOauthRpc from '../../server/ideAsync/providerOauthRpc'
 import ideExtensionsRpc from '../../server/ideAsync/extensionsRpc'
 import ideExtensionFile from '../../server/ideAsync/extensionsFile'
 import ideWorkspaceFile from '../../server/ideAsync/workspaceFile'
+import ideMediaFile from '../../server/ideAsync/mediaFile'
 import ideEcosystemRpc from '../../server/ideAsync/ecosystemRpc'
 import idePetSettingsRpc from '../../server/ideAsync/petSettingsRpc'
+import { ideTranslateHandler } from '../../server/ideAsync/ideTranslate'
 import ideVoiceSpeak, { ideVoiceStop } from '../../server/ideAsync/voiceRpc'
 import {
   handleDapSessionList,
@@ -51,8 +53,10 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeExtensionsRpc]: ideExtensionsRpc,
   [NodeIPCServerUrl.IdeExtensionFile]: ideExtensionFile,
   [NodeIPCServerUrl.IdeWorkspaceFile]: ideWorkspaceFile,
+  [NodeIPCServerUrl.IdeMediaFile]: ideMediaFile,
   [NodeIPCServerUrl.IdeEcosystemRpc]: ideEcosystemRpc,
   [NodeIPCServerUrl.IdePetSettingsRpc]: idePetSettingsRpc,
+  [NodeIPCServerUrl.IdeTranslate]: ideTranslateHandler,
   [NodeIPCServerUrl.IdeVoiceSpeak]: ideVoiceSpeak,
   [NodeIPCServerUrl.IdeVoiceStop]: ideVoiceStop,
   // info 调试只读查询（会话列表/栈/作用域/变量/适配器清单；执行类路由不在本期范围）

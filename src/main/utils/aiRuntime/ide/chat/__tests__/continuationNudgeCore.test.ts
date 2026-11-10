@@ -2,6 +2,7 @@
 import { buildContinuationNudge, pickContinuationNudgeText } from '../continuationNudgeCore';
 
 const texts = {
+  pausedTurn: 'PAUSED',
   emptyStop: 'EMPTY',
   unexpectedStop: 'UNEXPECTED',
   budget: 'BUDGET',
@@ -18,6 +19,7 @@ describe('pickContinuationNudgeText', () => {
     expect(pickContinuationNudgeText('inline-edit', texts)).toBe('INLINE');
     expect(pickContinuationNudgeText('unfinished-todo', texts)).toBe('TODO');
     expect(pickContinuationNudgeText('transport-truncated', texts)).toBe('TRUNCATED');
+    expect(pickContinuationNudgeText('paused-turn', texts)).toBe('PAUSED');
   });
 });
 
@@ -53,5 +55,18 @@ describe('buildContinuationNudge', () => {
       unfinishedTodos: ['x'],
     });
     expect(nudge).not.toContain('Unfinished tasks:');
+  });
+
+  it('附加纠正文本插入基础文本之后', () => {
+    const nudge = buildContinuationNudge({
+      reason: 'paused-turn',
+      round: 1,
+      maxRounds: 3,
+      texts,
+      extraText: 'EXTRA',
+    });
+    expect(nudge).toContain('PAUSED');
+    expect(nudge).toContain('EXTRA');
+    expect(nudge.indexOf('PAUSED')).toBeLessThan(nudge.indexOf('EXTRA'));
   });
 });

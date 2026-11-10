@@ -18,6 +18,7 @@ import * as path from 'node:path';
 import { aiLogger } from '../../../logger';
 import { IdeUrlRouter } from './ideUrlRouterCore';
 import type {
+	InternalWriteResult,
 	ResolveContext,
 	SchemeWriteScope,
 	UrlRuleMeta,
@@ -405,16 +406,17 @@ export async function executeInternalUrlRead(rawPath: string, options: IdeUrlRea
 
 /**
  * write 分流执行：URL → 审批门 → handler/file 写；非 URL 或未激活返回 null。
+ * 保留完整内容块（文本 + 图片），供调用方按需透传给模型。
  * @param rawPath 模型传入路径
  * @param content 写入内容
  * @param options 分流选项
- * @returns 结果文本；非 URL/未激活 null
+ * @returns 结果内容块；非 URL/未激活 null
  */
-export async function executeInternalUrlWrite(
+export async function executeInternalUrlWriteContent(
 	rawPath: string,
 	content: string,
 	options: IdeUrlWriteDispatchOptions,
-): Promise<string | null> {
+): Promise<InternalWriteResult | null> {
 	if (!options.enabled || !isIdeUrlTarget(rawPath)) return null;
 	const router = IdeUrlRouter.instance();
 	const normalized = router.normalize(rawPath);
@@ -422,7 +424,7 @@ export async function executeInternalUrlWrite(
 	if (!writeTarget) {
 		// info URI 形近纠错（误拼 scheme / 缺分隔符）
 		const hint = typoSchemeHint(normalized, [...router.specs().keys()]);
-		return hint ? `error: 无法写入 ${normalized}。${hint}` : null;
+		return hint ? writeErrorResult(`无法写入 ${normalized}。${hint}`) : null;
 	}
 	try {
 		// info 写工具面向整文件：剥整文件选择器，其余选择器报错
@@ -437,7 +439,7 @@ export async function executeInternalUrlWrite(
 				: null;
 		const projectionIssue = detectShorterReadProjection(content, existing);
 		if (projectionIssue) {
-			return `error: ${projectionIssue}`;
+			return writeErrorResult(projectionIssue);
 		}
 		// info 写门：按 spec.write.tier 决策审批（policyKey 指向具体设备）
 		const decision = router.writeTier(bare, content, options.writeContext?.session);
@@ -448,7 +450,7 @@ export async function executeInternalUrlWrite(
 		// info 只读拒绝（无 spec.write 的 scheme 在门禁即拒，不弹审批）
 		if (reason && typeof decision !== 'string' && decision.policy === 'deny') {
 			logUrlDispatchFailure({ rawPath: bare, operation: 'write', error: reason });
-			return `error: ${reason}`;
+			return writeErrorResult(reason);
 		}
 		// info 设备目标判定（只读收窄与审批归属共用）：xd:// 名称 + 是否挂载
 		const xdTarget = writeTarget.spec.write?.scope === 'device' ? parseXdUrl(bare) : null;
@@ -468,10 +470,14 @@ export async function executeInternalUrlWrite(
 				// info 只读会话 device 档一律要求 xd:// 且已挂载：未知设备承载 scheme 无档位治理，
 				// info 按失败关闭拒绝（防未来新增 handler 在只读模式静默开口）
 				if (xdTarget === null || !deviceMounted) {
-					return `error: 当前会话为只读模式：仅挂载设备可经设备面派发（${bare} 已拒绝）。local:// scratch 仍可用；工作区写入被拒绝。`;
+					return writeErrorResult(
+						`当前会话为只读模式：仅挂载设备可经设备面派发（${bare} 已拒绝）。local:// scratch 仍可用；工作区写入被拒绝。`,
+					);
 				}
 			} else if (scope && !PLAN_ALLOWED_SCOPES.has(scope) && !cancelsWrite) {
-				return `error: 当前会话为只读模式（${bare} 属 workspace 变更）。local:// scratch 仍可用；工作区写入被拒绝。`;
+				return writeErrorResult(
+					`当前会话为只读模式（${bare} 属 workspace 变更）。local:// scratch 仍可用；工作区写入被拒绝。`,
+				);
 			}
 		}
 		// info 审批归属：挂载设备与非 xd scheme 由外层 URL 门审批；
@@ -488,7 +494,7 @@ export async function executeInternalUrlWrite(
 					? '用户未批准此次写入'
 					: '当前会话未注入审批通道，执行/写入类目标按失败关闭拒绝';
 				logUrlDispatchFailure({ rawPath: bare, operation: 'write', error: reason ?? denial });
-				return `error: ${denial}（${bare}）。`;
+				return writeErrorResult(`${denial}（${bare}）。`);
 			}
 		}
 		// info 审批通过打标 xdevApproved（内层工具据此短路二次审批）
@@ -500,8 +506,8 @@ export async function executeInternalUrlWrite(
 		// 不进 router.write；返回结构化标记把落盘路径交给调用方
 		if (writeTarget.spec.write?.via === 'file') {
 			const located = await router.locate(bare, options.context, { create: true });
-			if (!located) return `error: 无法定位写入目标（${bare}）。`;
-			return `${IDE_URL_FILE_WRITE_PREFIX}${located}`;
+			if (!located) return writeErrorResult(`无法定位写入目标（${bare}）。`);
+			return { content: [{ type: 'text', text: `${IDE_URL_FILE_WRITE_PREFIX}${located}` }] };
 		}
 		// info handler 写：`payload: 'verbatim'`（消息/stdin/per-id 指令）原样传递；
 		// info 其余剥离 read 展示前缀（hashline 快照头）后派发
@@ -510,10 +516,6 @@ export async function executeInternalUrlWrite(
 		const result = await router.write(bare, cleaned, options.writeContext);
 		// info handler 无产物：执行通道未产出模型可见结果
 		if (!result) return null;
-		const text = result.content
-			.map((block) => (block.type === 'text' ? block.text : ''))
-			.filter(Boolean)
-			.join('\n');
 		// info handler 无价值标记回填详情（工具卡不展示；渲染抑制由渲染层消费）
 		if (options.details && result.useless === true) options.details.useless = true;
 		// info reply 档写（out:// 等）：回复正文不走工具卡，回填详情并经线程注入缝转为 assistant 文本
@@ -521,12 +523,41 @@ export async function executeInternalUrlWrite(
 			if (options.details) options.details.reply = content;
 			deliverOutReply(options.writeContext?.session?.threadId ?? options.context?.sessionId, content);
 		}
-		return result.isError ? `error: ${text}` : text;
+		return result;
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		logUrlDispatchFailure({ rawPath, operation: 'write', error: message });
-		return `error: ${message}`;
+		return writeErrorResult(message);
 	}
+}
+
+/**
+ * write 分流执行（文本视图）：仅返回文本结果，保持既有调用方契约。
+ * @param rawPath 模型传入路径
+ * @param content 写入内容
+ * @param options 分流选项
+ * @returns 结果文本；非 URL/未激活 null
+ */
+export async function executeInternalUrlWrite(
+	rawPath: string,
+	content: string,
+	options: IdeUrlWriteDispatchOptions,
+): Promise<string | null> {
+	const result = await executeInternalUrlWriteContent(rawPath, content, options);
+	if (!result) return null;
+	const text = result.content
+		.map((block) => (block.type === 'text' ? block.text : ''))
+		.filter(Boolean)
+		.join('\n');
+	return result.isError ? `error: ${text}` : text;
+}
+
+/**
+ * 构造错误结果内容块（错误前缀由文本视图包装器统一补）。
+ * @param message 不含 error: 前缀的错误说明
+ */
+function writeErrorResult(message: string): InternalWriteResult {
+	return { content: [{ type: 'text', text: message }], isError: true };
 }
 
 /** edit URL 目标解析结果：拒绝文案 / 落盘路径 / 非 URL 目标（都为 null → 走原管道） */

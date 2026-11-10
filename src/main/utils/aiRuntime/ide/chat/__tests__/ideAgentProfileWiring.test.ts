@@ -75,12 +75,10 @@ describe('buildIdeToolSet — 智能体配置接线', () => {
   let workspaceRoot: string;
 
   beforeAll(() => {
-    process.env.YUAN_AI_TOOLS_MODE = 'legacy';
     workspaceRoot = makeWorkspace();
   });
 
   afterAll(() => {
-    delete process.env.YUAN_AI_TOOLS_MODE;
     rmSync(workspaceRoot, { recursive: true, force: true });
   });
 
@@ -89,9 +87,10 @@ describe('buildIdeToolSet — 智能体配置接线', () => {
       workspaceRoot,
       'thread-agent-baseline',
     )) as Record<string, unknown>;
-    expect(set.read_file).toBeDefined();
+    expect(set.read).toBeDefined();
     expect(set.run_command).toBeDefined();
-    expect(set.write_file).toBeDefined();
+    expect(set.write).toBeDefined();
+    expect(set.edit).toBeDefined();
   }, 30_000);
 
   it('plan 权限模式收敛为只读：写类/命令/MCP 工具移除', async () => {
@@ -112,10 +111,10 @@ describe('buildIdeToolSet — 智能体配置接线', () => {
       undefined,
       { disabledTools: [], mcps: ['git'], permissionMode: 'plan', envVars: {} },
     )) as Record<string, unknown>;
-    expect(set.read_file).toBeDefined();
+    expect(set.read).toBeDefined();
     expect(set.run_command).toBeUndefined();
-    expect(set.write_file).toBeUndefined();
-    expect(set.edit_file).toBeUndefined();
+    expect(set.write).toBeUndefined();
+    expect(set.edit).toBeUndefined();
     expect(set.tool_search).toBeUndefined();
     expect(set['mcp__git__status']).toBeUndefined();
   }, 30_000);

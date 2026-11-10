@@ -23,6 +23,8 @@ export interface MarketGridCardProps {
 	action?: ReactNode;
 	/** 附加类名（如安装中态） */
 	className?: string;
+	/** 整卡点击回调（命中后卡片显示可点击态） */
+	onClick?: () => void;
 }
 
 /** 卡片图标：优先渲染 URL 图片，缺失或加载失败回退首字符徽章 */
@@ -56,9 +58,13 @@ export function MarketGridCard({
 	badgeWarn = false,
 	action,
 	className,
+	onClick,
 }: MarketGridCardProps) {
 	return (
-		<div className={`ref-market-card ${className ?? ''}`}>
+		<div
+			className={`ref-market-card ${onClick ? 'ref-market-card--clickable' : ''} ${className ?? ''}`}
+			onClick={onClick}
+		>
 			<div className="ref-market-card-head">
 				<MarketCardAvatar iconUrl={iconUrl} label={avatarText || name} />
 				<span className="ref-market-card-name" title={name}>

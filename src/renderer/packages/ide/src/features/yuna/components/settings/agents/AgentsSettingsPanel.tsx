@@ -54,11 +54,22 @@ export interface AgentsSettingsPanelProps {
  */
 export function AgentsSettingsPanel(props: AgentsSettingsPanelProps) {
 	const { t } = useI18n();
-	const [tab, setTab] = useState<AgentsSettingsTabId>(props.initialTab ?? 'agents');
+	const initialTab = props.initialTab ?? 'agents';
+	const [tab, setTab] = useState<AgentsSettingsTabId>(initialTab);
+	// info 已访问 tab 集合：首次访问才挂载，避免打开智能体设置即执行全部子面板的挂载副作用
+	const [visited, setVisited] = useState<ReadonlySet<AgentsSettingsTabId>>(() => new Set([initialTab]));
 
-	/** 切换 tab */
+	/** 切换 tab（登记首次访问） */
 	const handleTabChange = useCallback((next: AgentsSettingsTabId) => {
 		setTab(next);
+		setVisited((prev) => {
+			if (prev.has(next)) {
+				return prev;
+			}
+			const nextVisited = new Set(prev);
+			nextVisited.add(next);
+			return nextVisited;
+		});
 	}, []);
 
 	/** Tab 文案定义 */
@@ -74,38 +85,44 @@ export function AgentsSettingsPanel(props: AgentsSettingsPanelProps) {
 			<SettingsTabGroup tabs={tabs} active={tab} onChange={handleTabChange} ariaLabel={t('settings.tabsAria')} />
 			<SettingsTabBody hidden={tab !== 'agents'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
-					<SettingsAgentBehaviorPanel
-						value={props.agentCustomization}
-						onChange={props.onChangeAgentCustomization}
-						workspaceOpen={props.workspaceOpen}
-						modelEntries={props.modelEntries}
-						modelProviders={props.modelProviders}
-					/>
+					{visited.has('agents') ? (
+						<SettingsAgentBehaviorPanel
+							value={props.agentCustomization}
+							onChange={props.onChangeAgentCustomization}
+							workspaceOpen={props.workspaceOpen}
+							modelEntries={props.modelEntries}
+							modelProviders={props.modelProviders}
+						/>
+					) : null}
 				</Suspense>
 			</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'prompts'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
-					<SettingsPromptPanelContainer shell={props.shell} />
+					{visited.has('prompts') ? <SettingsPromptPanelContainer shell={props.shell} /> : null}
 				</Suspense>
 			</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'team'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
-					<SettingsTeamPanel
-						value={props.teamSettings}
-						onChange={props.onChangeTeamSettings}
-						modelEntries={props.modelEntries}
-						modelProviders={props.modelProviders}
-					/>
+					{visited.has('team') ? (
+						<SettingsTeamPanel
+							value={props.teamSettings}
+							onChange={props.onChangeTeamSettings}
+							modelEntries={props.modelEntries}
+							modelProviders={props.modelProviders}
+						/>
+					) : null}
 				</Suspense>
 			</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'bots'}>
 				<Suspense fallback={<SettingsPanelSkeleton />}>
-					<SettingsBotsPanel
-						value={props.botIntegrations}
-						onChange={props.onChangeBotIntegrations}
-						modelEntries={props.modelEntries}
-						shell={props.shell}
-					/>
+					{visited.has('bots') ? (
+						<SettingsBotsPanel
+							value={props.botIntegrations}
+							onChange={props.onChangeBotIntegrations}
+							modelEntries={props.modelEntries}
+							shell={props.shell}
+						/>
+					) : null}
 				</Suspense>
 			</SettingsTabBody>
 		</SettingsTabPanel>

@@ -165,6 +165,29 @@ describe('WorkPool 派发', () => {
     await drained;
     expect(pool.status().items.completed).toBe(2);
   });
+
+  it('worker 创建失败时 running 项落 failed，waitForDrain 不挂起', async () => {
+    let workerSeq = 0;
+    const host: WorkPoolHost = {
+      limit: () => 2,
+      freshAgents: () => false,
+      createWorker: async () => {
+        workerSeq += 1;
+        if (workerSeq === 1) {
+          throw new Error('gate rejected');
+        }
+        return `w${workerSeq}`;
+      },
+      dispatchBatch: async () => ({ ok: true, output: 'x', results: {} }),
+      cancelWorker: () => undefined,
+    };
+    const pool = new WorkPool(host, { name: 'p', ownerId: 't1' });
+    pool.push(['a', 'b']);
+    await flush();
+    await pool.waitForDrain();
+    expect(pool.status().items.failed).toBe(1);
+    expect(pool.status().items.completed).toBe(1);
+  });
 });
 
 describe('WorkPoolRegistry', () => {

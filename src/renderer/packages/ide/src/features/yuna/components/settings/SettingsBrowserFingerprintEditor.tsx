@@ -89,10 +89,10 @@ export function BrowserFingerprintEditorFields({
 								type="button"
 								role="radio"
 								aria-checked={active}
-								className={`ref-browser-settings-segment${active ? ' is-selected' : ''}`}
+								className={`ref-settings-segment${active ? ' is-selected' : ''}`}
 								onClick={() => onPatch({ platform: value || undefined })}
 							>
-								<span className="ref-browser-settings-segment-title">{t(labelKey)}</span>
+								<span className="ref-settings-segment-title">{t(labelKey)}</span>
 							</button>
 						);
 					})}
@@ -338,35 +338,38 @@ export function BrowserFingerprintEditorFields({
 								type="button"
 								role="radio"
 								aria-checked={active}
-								className={`ref-browser-settings-segment${active ? ' is-selected' : ''}`}
+								className={`ref-settings-segment${active ? ' is-selected' : ''}`}
 								onClick={() => onPatch({ webrtcPolicy: value === 'block' ? 'block' : undefined })}
 							>
-								<span className="ref-browser-settings-segment-title">{t(labelKey)}</span>
+								<span className="ref-settings-segment-title">{t(labelKey)}</span>
 							</button>
 						);
 					})}
 				</div>
-				<label
-					className="ref-browser-settings-toggle ref-browser-fp-toggle"
-					aria-label={t('settings.browser.fingerprintMaskWebdriverTitle')}
-				>
-					<input
-						type="checkbox"
-						checked={fp.maskWebdriver !== false}
-						onChange={(event) => {
-							if (event.target.checked) {
-								onPatch({ maskWebdriver: undefined });
-							} else {
-								onPatch({ maskWebdriver: false });
-							}
-						}}
-					/>
-					<span className="ref-browser-settings-toggle-slider" aria-hidden="true" />
-					<span className="ref-browser-settings-toggle-copy">
-						<strong>{t('settings.browser.fingerprintMaskWebdriverTitle')}</strong>
-						<small>{t('settings.browser.fingerprintMaskWebdriverBody')}</small>
-					</span>
-				</label>
+				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
+					<div>
+						<div className="ref-settings-agent-card-title">
+							{t('settings.browser.fingerprintMaskWebdriverTitle')}
+						</div>
+						<p className="ref-settings-agent-card-desc">
+							{t('settings.browser.fingerprintMaskWebdriverBody')}
+						</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${fp.maskWebdriver !== false ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={fp.maskWebdriver !== false}
+						aria-label={t('settings.browser.fingerprintMaskWebdriverTitle')}
+						onClick={() =>
+							onPatch({
+								maskWebdriver: fp.maskWebdriver !== false ? false : undefined,
+							})
+						}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
 			</div>
 		</div>
 	);

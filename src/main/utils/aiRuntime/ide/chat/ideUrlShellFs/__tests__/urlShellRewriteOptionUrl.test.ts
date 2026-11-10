@@ -21,7 +21,7 @@ describe('命令通道 URL 文件系统：--opt=URL 值改写', () => {
 		const session = fixture.makeSession();
 		const prepared = await session.prepareCommand('cat --include=local://docs/a.md');
 		expect(prepared.rewritten).toBe(true);
-		expect(prepared.command).toBe(`cat --include=${path.join(fixture.localRoot, 'docs', 'a.md')}`);
+		expect(prepared.command).toBe(`cat --include="${path.join(fixture.localRoot, 'docs', 'a.md')}"`);
 		await session.dispose();
 	});
 
@@ -29,7 +29,7 @@ describe('命令通道 URL 文件系统：--opt=URL 值改写', () => {
 		const session = fixture.makeSession();
 		const prepared = await session.prepareCommand('cat --include=local://docs/nested/*.md');
 		expect(prepared.rewritten).toBe(true);
-		expect(prepared.command).toBe(`cat --include=${path.join(fixture.localRoot, 'docs', 'nested', 'deep.md')}`);
+		expect(prepared.command).toBe(`cat --include="${path.join(fixture.localRoot, 'docs', 'nested', 'deep.md')}"`);
 		await session.dispose();
 	});
 
@@ -40,7 +40,7 @@ describe('命令通道 URL 文件系统：--opt=URL 值改写', () => {
 		);
 		expect(prepared.rewritten).toBe(true);
 		expect(prepared.command).toBe(
-			`cat --a=${path.join(fixture.localRoot, 'hello.txt')} --b=${path.join(fixture.localRoot, 'docs', 'a.md')}`,
+			`cat --a="${path.join(fixture.localRoot, 'hello.txt')}" --b="${path.join(fixture.localRoot, 'docs', 'a.md')}"`,
 		);
 		await session.dispose();
 	});
@@ -49,7 +49,7 @@ describe('命令通道 URL 文件系统：--opt=URL 值改写', () => {
 		const session = fixture.makeSession();
 		const prepared = await session.prepareCommand('cat "--include=local://hello.txt"');
 		expect(prepared.rewritten).toBe(true);
-		expect(prepared.command).toContain(`--include=${path.join(fixture.localRoot, 'hello.txt')}`);
+		expect(prepared.command).toContain(`--include="${path.join(fixture.localRoot, 'hello.txt')}"`);
 		await session.dispose();
 	});
 

@@ -41,6 +41,8 @@ export type FileEditSegment = {
 	startLine?: number;
 	oldStr?: string;
 	newStr?: string;
+	/** 主进程注入的真实 unified diff（edit 回执提取；缺失时卡片按 old/new 片段合成预览） */
+	diff?: string;
 	isNew?: boolean;
 	isStreaming?: boolean;
 };
@@ -451,6 +453,106 @@ function filePathFromToolArgs(args: Record<string, unknown>, rawJson?: string): 
 	// 无独立 path 字段时（input patch 文本形态）：从 input 首行快照头提取路径
 	const input = firstStringArg(args, ['input']) || tailAfterAnyKey(rawJson, ['input']) || '';
 	return EDIT_INPUT_PATH_PATTERN.exec(input)?.[1]?.trim() ?? '';
+}
+
+/**
+ * IDE 原生 edit（hashline 补丁形态）的修改内容预览提取。
+ * 载荷格式：`[path#TAG]` 段头 + `PUT N.=M:` / `CUT N*` 等操作头 + `+TEXT` 补丁体行。
+ * 渲染层不感知文件原文，无法还原被删文本：提取补丁体为 newStr（增行），
+ * CUT/PUT 区间原文缺失时 oldStr 为空（卡片仅展示新增行，与 write 新建卡一致）。
+ * 已知近似（真实 diff 存在时被优先覆盖，不影响最终展示）：
+ * - `CUT N*` / `PUT N*` 块操作按删 1 行计（块行数不可知，系统性低估）；
+ * - 寄存器粘贴（`PUT <N @name` / `PUT N.=M @name`）的粘贴体不在 input 中，新增数缺失；
+ * - 跨文件多段 input 的增删汇总进一张卡，路径取首段段头。
+ */
+function extractHashlineEditPreview(input: string): { newStr: string; additions: number; deletions: number } {
+	const lines = input.split('\n');
+	const addedLines: string[] = [];
+	let deletions = 0;
+	for (const line of lines) {
+		const trimmed = line.trim();
+		// 段头 [path#tag] 与跨文件段分隔：跳过
+		if (!trimmed || EDIT_INPUT_PATH_PATTERN.test(line)) {
+			continue;
+		}
+		// REM：删除文件（非内容编辑，跳过后续补丁体收集）
+		if (trimmed.startsWith('REM')) {
+			break;
+		}
+		// MV：重命名（无内容变化）
+		if (trimmed.startsWith('MV ')) {
+			continue;
+		}
+		// CUT：删除区间/块（记删除行数；@name 寄存器捕获无补丁体）
+		if (trimmed.startsWith('CUT')) {
+			const rangeMatch = /^CUT\s+(\d+)\.=\s*(\d+)/.exec(trimmed);
+			if (rangeMatch) {
+				const start = parseInt(rangeMatch[1]!, 10);
+				const end = parseInt(rangeMatch[2]!, 10);
+				if (Number.isFinite(start) && Number.isFinite(end) && end >= start) {
+					deletions += end - start + 1;
+				}
+			} else {
+				deletions += 1;
+			}
+			continue;
+		}
+		// PUT 操作头：新操作开始（PUT N.=M: 记闭区间删除行数）
+		if (/^PUT\b/.test(trimmed)) {
+			const rangeMatch = /^PUT\s+(\d+)\.=\s*(\d+)/.exec(trimmed);
+			if (rangeMatch) {
+				const start = parseInt(rangeMatch[1]!, 10);
+				const end = parseInt(rangeMatch[2]!, 10);
+				if (Number.isFinite(start) && Number.isFinite(end) && end >= start) {
+					deletions += end - start + 1;
+				}
+			}
+			continue;
+		}
+		// 补丁体行：`+TEXT`（`+-`/`++` 为字面 `-`/`+` 开头的正文，剥一层前缀）
+		if (trimmed.startsWith('+-') || trimmed.startsWith('++')) {
+			addedLines.push(trimmed.slice(1));
+			continue;
+		}
+		if (trimmed.startsWith('+')) {
+			addedLines.push(trimmed.slice(1));
+			continue;
+		}
+		// 非 `+` 前缀的内容行（行锚 `N:` 形态等）：非本卡片预览范畴，忽略
+	}
+	const additions = addedLines.length;
+	return { newStr: addedLines.join('\n'), additions, deletions };
+}
+
+/** edit 工具结果回执中的真实 unified diff 围栏标记（主进程注入，渲染层优先消费） */
+export const EDIT_RESULT_DIFF_FENCE_OPEN = '```yuna-edit-diff';
+
+/**
+ * 从 edit 工具结果回执提取主进程注入的真实 unified diff。
+ * 回执格式：` ```yuna-edit-diff\n<diff>\n``` `；无标记或 diff 为空返回 null。
+ * 闭合围栏缺失视为截断（历史回放 3000 字符截断），返回 null 回退 hashline 补丁体预览，
+ * 防止半截 hunk 污染增删统计与 changeKey（与实时路径对同一次编辑产出不同键值）。
+ */
+function extractEditResultDiff(result: string): string | null {
+	if (!result) {
+		return null;
+	}
+	const openIdx = result.indexOf(EDIT_RESULT_DIFF_FENCE_OPEN);
+	if (openIdx < 0) {
+		return null;
+	}
+	const bodyStart = result.indexOf('\n', openIdx);
+	if (bodyStart < 0) {
+		return null;
+	}
+	const closeIdx = result.indexOf('\n```', bodyStart);
+	if (closeIdx < 0) {
+		// info 围栏未闭合：diff 被截断，弃用（回退 hashline 补丁体预览）
+		return null;
+	}
+	const raw = result.slice(bodyStart + 1, closeIdx);
+	const trimmed = raw.trim();
+	return trimmed ? trimmed : null;
 }
 
 type ParsedMarker = {
@@ -1439,16 +1541,42 @@ function buildStreamingFileEditSegment(mk: ParsedMarker): FileEditSegment | null
 	if (couldBecomeXdUrl(pathGuess)) {
 		return null;
 	}
-	if (mk.name === 'str_replace' || mk.name === 'Edit') {
+	// info 显示归类用规范化名：小写工具名（edit/write_file 等）与既有 case 保持一致；
+	// info str_replace 无规范化映射（保持原名），Edit 分支条件需显式含它（历史行为）
+	const canonicalStreamingName = canonicalToolName(mk.name);
+	if (canonicalStreamingName === 'Edit' || mk.name === 'str_replace') {
 		const oldStr = stringArgOrStreamingTail(mk.args, mk.rawJson, OLD_STRING_ARG_KEYS);
 		const newStr = stringArgOrStreamingTail(mk.args, mk.rawJson, NEW_STRING_ARG_KEYS);
+		if (oldStr || newStr) {
+			return {
+				type: 'file_edit',
+				path: pathGuess,
+				additions: countLines(newStr),
+				deletions: countLines(oldStr),
+				oldStr: clipPreviewText(oldStr),
+				newStr: clipPreviewText(newStr),
+				isStreaming: true,
+			};
+		}
+		// info IDE 原生 edit（hashline 补丁形态）：old/new 字段缺失，从 input 载荷提取补丁体预览
+		const input =
+			firstStringArg(mk.args, ['input']) || tailAfterAnyKey(mk.rawJson, ['input']) || '';
+		if (input) {
+			const preview = extractHashlineEditPreview(input);
+			return {
+				type: 'file_edit',
+				path: pathGuess,
+				additions: preview.additions,
+				deletions: preview.deletions,
+				newStr: clipPreviewText(preview.newStr),
+				isStreaming: true,
+			};
+		}
 		return {
 			type: 'file_edit',
 			path: pathGuess,
-			additions: countLines(newStr),
-			deletions: countLines(oldStr),
-			oldStr: clipPreviewText(oldStr),
-			newStr: clipPreviewText(newStr),
+			additions: 0,
+			deletions: 0,
 			isStreaming: true,
 		};
 	}
@@ -1646,15 +1774,47 @@ function extractToolSegments(content: string, t: TFunction): { segments: Assista
 					const newStr = firstStringArg(mk.args, NEW_STRING_ARG_KEYS);
 					const lineMatch =
 						mk.result?.match(/at line (\d+)/) ?? mk.result?.match(/first at line (\d+)/);
-					segments.push({
-						type: 'file_edit',
-						path: filePath,
-						additions: countLines(newStr),
-						deletions: countLines(oldStr),
-						startLine: lineMatch ? parseInt(lineMatch[1]!, 10) : undefined,
-						oldStr: clipPreviewText(oldStr),
-						newStr: clipPreviewText(newStr),
-					});
+					if (oldStr || newStr) {
+						segments.push({
+							type: 'file_edit',
+							path: filePath,
+							additions: countLines(newStr),
+							deletions: countLines(oldStr),
+							startLine: lineMatch ? parseInt(lineMatch[1]!, 10) : undefined,
+							oldStr: clipPreviewText(oldStr),
+							newStr: clipPreviewText(newStr),
+						});
+					} else {
+						// info IDE 原生 edit（hashline 补丁形态）：优先回执内真实 diff，缺失时从 input 载荷提取补丁体
+						const resultDiff = extractEditResultDiff(mk.result ?? '');
+						if (resultDiff) {
+							const stats = countDiffAddDel(resultDiff);
+							segments.push({
+								type: 'file_edit',
+								path: filePath,
+								additions: stats.additions,
+								deletions: stats.deletions,
+								startLine: lineMatch ? parseInt(lineMatch[1]!, 10) : firstHunkNewStartLine(resultDiff) ?? undefined,
+								diff: resultDiff,
+							});
+						} else {
+							const input =
+								firstStringArg(mk.args, ['input']) ||
+								tailAfterAnyKey(mk.rawJson, ['input']) ||
+								'';
+							const preview = extractHashlineEditPreview(input);
+							if (preview.additions > 0 || preview.deletions > 0) {
+								segments.push({
+									type: 'file_edit',
+									path: filePath,
+									additions: preview.additions,
+									deletions: preview.deletions,
+									startLine: lineMatch ? parseInt(lineMatch[1]!, 10) : undefined,
+									newStr: clipPreviewText(preview.newStr),
+								});
+							}
+						}
+					}
 				} else {
 					const c = String(mk.args.content ?? '');
 					segments.push({
@@ -1865,9 +2025,10 @@ export function collectFileChanges(segments: AssistantSegment[]): FileChangeSumm
 			existing.deletions += seg.deletions;
 			if (seg.startLine && !existing.startLine) existing.startLine = seg.startLine;
 			if (!existing.diff) {
-				const syntheticDiff = buildFileEditPreviewDiff(seg);
-				if (syntheticDiff) {
-					existing.diff = syntheticDiff;
+				// info 真实 diff 优先（edit 回执携带）；缺失时按 old/new 片段合成预览 diff
+				const diff = seg.diff?.trim() ? seg.diff : buildFileEditPreviewDiff(seg);
+				if (diff) {
+					existing.diff = diff;
 				}
 			}
 			map.set(seg.path, existing);
@@ -1876,8 +2037,10 @@ export function collectFileChanges(segments: AssistantSegment[]): FileChangeSumm
 	return Array.from(map.values());
 }
 
-export function fileEditChangeKey(edit: Pick<FileEditSegment, 'path' | 'startLine' | 'oldStr' | 'newStr' | 'isNew'>): string | null {
-	return agentChangeKeyFromDiff(buildFileEditPreviewDiff(edit));
+export function fileEditChangeKey(edit: Pick<FileEditSegment, 'path' | 'startLine' | 'oldStr' | 'newStr' | 'isNew' | 'diff'>): string | null {
+	// info 真实 diff 优先（与回执展示一致；同一编辑在撤销判定/高亮链路上键值稳定）
+	const diff = edit.diff?.trim() ? edit.diff : buildFileEditPreviewDiff(edit);
+	return agentChangeKeyFromDiff(diff);
 }
 
 // ─── Main entry ─────────────────────────────────────────────────────────
@@ -2001,6 +2164,46 @@ const EXPLORE_ACTIVITY_TOOL_NAMES = new Set([
 	'read_mcp_resource',
 	'view_image',
 ]);
+/**
+ * 工具在对话区的呈现归类（持久化结构化路径与实时块路径共用同一套判定）：
+ * - hidden：无价值 URL 写（out:// 回复档），回复正文已注入文本，不展示工具；
+ * - outcome_marker：begin_outcome 不可见切分标记，供 preflight/outcome 分段消费；
+ * - tool_call：内部 URL 设备调用与其余结果型工具（命令/子代理/MCP 等）→ 工具卡；
+ * - activity：探索类只读工具（读/搜/列目录/网页只读）→ 折叠活动行；
+ * - file_edit：写类工具 → 活动行 + 文件修改卡。
+ */
+export type ToolRenderClass = 'hidden' | 'outcome_marker' | 'tool_call' | 'activity' | 'file_edit';
+
+/**
+ * 按工具名与参数判定渲染归类。
+ * @param name 工具名（模型原始下发名）
+ * @param args 工具参数
+ * @param result 工具结果（实时未落定传 undefined；仅 hidden 判定消费）
+ * @returns 渲染归类
+ */
+export function classifyToolRenderClass(
+	name: string,
+	args: Record<string, unknown>,
+	result?: string
+): ToolRenderClass {
+	if (name === 'begin_outcome') {
+		return 'outcome_marker';
+	}
+	if (isUselessUrlWriteToolCall(name, args, result)) {
+		return 'hidden';
+	}
+	if (isInternalUrlToolCall(name, args)) {
+		return 'tool_call';
+	}
+	if (EXPLORE_ACTIVITY_TOOL_NAMES.has(name)) {
+		return 'activity';
+	}
+	if (WRITE_TOOLS.has(canonicalToolName(name))) {
+		return 'file_edit';
+	}
+	return 'tool_call';
+}
+
 export function segmentAssistantContentUnified(content: string, options?: SegmentAssistantOptions): AssistantSegment[] {
 	const t = options?.t ?? defaultT;
 	const dbg = agentSegmentDebugEnabled();
@@ -2014,22 +2217,39 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 		for (const part of p.parts) {
 			if (part.type === 'text') {
 				if (part.text) merged.push(...segmentAssistantContentCore(part.text, t, options?.planUi));
-			} else if (isUselessUrlWriteToolCall(part.name, part.args, part.result)) {
+				continue;
+			}
+			const renderClass = classifyToolRenderClass(part.name, part.args, part.result);
+			if (renderClass === 'hidden') {
 				// info reply 档写（out:// 等）回执：回复正文已在 text part 注入，抑制工具卡防重复
-			} else if (EXPLORE_ACTIVITY_TOOL_NAMES.has(part.name) && !isInternalUrlToolCall(part.name, part.args)) {
+				continue;
+			}
+			if (renderClass === 'outcome_marker') {
+				// info 显式分段标记：不可见，供 preflight/outcome 切分
+				merged.push({ type: 'outcome_marker' });
+				continue;
+			}
+			if (renderClass === 'activity') {
 				// info 探索类工具保留 legacy activity 行（groupActivities 折叠为「探索组」，与上游一致观感）
 				const mini = structuredToLegacyAgentXml({ _asyncAssistant: 1, v: 1, parts: [part] });
 				merged.push(...extractToolSegments(mini, t).segments);
-			} else {
-				// info 结果型工具直接产出 tool_call 卡片段（AgentToolCard 渲染：参数摘要+状态徽标，可展开详情）
-				merged.push({
-					type: 'tool_call',
-					name: part.name,
-					args: part.args,
-					result: part.result,
-					success: part.success,
-				});
+				continue;
 			}
+			if (renderClass === 'file_edit') {
+				// info 文件写/编辑工具走 legacy 分段：产出独立文件修改卡片（含 hashline 补丁预览与真实 diff 消费），
+				// info 不落入通用 tool_call 卡（通用卡只展示参数摘要，无修改内容预览）
+				const mini = structuredToLegacyAgentXml({ _asyncAssistant: 1, v: 1, parts: [part] });
+				merged.push(...extractToolSegments(mini, t).segments);
+				continue;
+			}
+			// info 结果型工具直接产出 tool_call 卡片段（AgentToolCard 渲染：参数摘要+状态徽标，可展开详情）
+			merged.push({
+				type: 'tool_call',
+				name: part.name,
+				args: part.args,
+				result: part.result,
+				success: part.success,
+			});
 		}
 		/** `parts: []` 或仅有空 text 时落盘 JSON 无可见内容，避免把原始协议串显示给用户 */
 		if (merged.length === 0) {

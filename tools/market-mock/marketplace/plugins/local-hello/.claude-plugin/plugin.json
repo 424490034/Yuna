@@ -1,0 +1,9 @@
+{
+  "name": "local-hello",
+  "version": "1.0.0",
+  "description": "本地市场安装验证插件",
+  "author": {
+    "name": "Local Fixture"
+  },
+  "skills": "./skills"
+}

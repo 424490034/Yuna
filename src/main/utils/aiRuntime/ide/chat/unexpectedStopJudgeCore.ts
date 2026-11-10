@@ -12,10 +12,15 @@ import { resolveJudgeAnswer, type JudgeAnswerSchema } from '../../core/judgment/
 /** 判定阈值（yes 概率 / 明确 yes 记 1，≥ 阈值即视为意外停） */
 export const UNEXPECTED_STOP_THRESHOLD = 0.5;
 
-/** judge 判定输入（末轮 assistant 正文） */
+/** 用户请求展示上限，避免挤占小 judge 模型上下文。 */
+export const UNEXPECTED_STOP_REQUEST_MAX_CHARS = 2_000;
+
+/** judge 判定输入（末轮 assistant 正文 + 用户原始请求） */
 export interface UnexpectedStopJudgeInput {
   /** assistant 末轮扁平正文（已 trim 非空由调用方保证） */
   message: string;
+  /** 用户最近一次原始请求；用于区分任务完成和答应继续却停住 */
+  request?: string;
 }
 
 /** YES/NO 二分答回答 schema（等价写法 + 概率阈值，与既有解析口径一致） */
@@ -30,9 +35,11 @@ const UNEXPECTED_STOP_ANSWER_SCHEMA: JudgeAnswerSchema = {
  * 正负例为通用表达，避免解析不稳定。
  */
 export function buildUnexpectedStopJudgePrompt(input: UnexpectedStopJudgeInput): string {
+  const request = input.request?.trim().slice(0, UNEXPECTED_STOP_REQUEST_MAX_CHARS);
   return [
     'You are a strict single-question classifier. Decide whether the assistant message below is an',
-    'UNEXPECTED STOP: it SAYS it will act, continue working, or call a tool, then ends WITHOUT doing so.',
+    'UNEXPECTED STOP: it SAYS it will act, continue working, or call a tool, then ends WITHOUT doing so,',
+    'or the user request still clearly requires work that the message did not finish.',
     '',
     'Answer YES for messages that promise action but stop, e.g.:',
     '- "I should do the same for the JS eval worker. Doing that now."',
@@ -45,6 +52,17 @@ export function buildUnexpectedStopJudgePrompt(input: UnexpectedStopJudgeInput):
     '- "Is there anything else I can help with?"',
     '- "The fix is done and tests pass."',
     '',
+    ...(request
+      ? [
+          'Compare the assistant message against the user request below. A short progress update that',
+          'stops before the requested work is an UNEXPECTED STOP even if it sounds complete.',
+          '',
+          '<user_request>',
+          request,
+          '</user_request>',
+          '',
+        ]
+      : []),
     'Reply with EXACTLY one token: YES or NO. Do not add any other text.',
     '',
     '<assistant_message>',

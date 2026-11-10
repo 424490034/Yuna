@@ -26,9 +26,9 @@
 - ⚠️ 风险提示: 该二进制由原作者源码编译，原仓库未附带 License。严格意义上，无 License 的代码默认保留全部版权。使用与再分发前，建议联系原作者 (Hami-Lemon) 确认许可，或改为从其 GitHub Releases 按需下载。
 - 本地文档: `src/main/utils/ltc/readme.md`（原项目 README 副本）
 
-### ffmpeg / ffprobe (video.exe / ffprobe.exe)
-- 来源: BtbN/FFmpeg-Builds GitHub Releases（win64 gpl 构建，由 scripts/download-bundled-ffmpeg.mjs 下载）
-- 用途: 音视频转码/探针（内置「视频理解」MCP server 的核心依赖）
+### ffmpeg / ffprobe
+- 来源: 不再随本应用分发；运行时复用用户在 IDE 设置「工具 → 转换内核」安装的 Filee FFmpeg 引擎，或系统已安装的 ffmpeg/ffprobe
+- 用途: 音视频转码/探针（视频转码、壁纸截图、语音处理、内置「视频理解」MCP server 等）
 - 协议: GPL（ffmpeg 本体）——以独立进程调用，不经本应用分发其代码
 
 ---
