@@ -182,6 +182,104 @@ describe('useExplorerModel 数据编排', () => {
 		expect(shell.invoke.mock.calls.length).toBe(callsBefore);
 	});
 
+	it('roots 新增：自动拉取新根并渲染根行', async () => {
+		/** 根目录数据表（按 rootKey 区分） */
+		const dirs: Record<string, { name: string; isDirectory: boolean; rel: string }[]> = {
+			rk: [{ name: 'src', isDirectory: true, rel: 'src' }],
+			rk2: [{ name: 'lib', isDirectory: true, rel: 'lib' }],
+		};
+		/** invoke 桩：按 opts.rootKey 返回对应根目录 */
+		const invoke = jest.fn((channel: string, rel: string, opts?: { rootKey?: string }) => {
+			if (channel !== 'fs:listDir') {
+				return Promise.resolve(undefined);
+			}
+			const data = dirs[opts?.rootKey ?? ''];
+			if (!data) {
+				return Promise.reject(new Error(`no mock root: ${String(opts?.rootKey)}`));
+			}
+			return Promise.resolve({ entries: data, truncated: false, total: data.length });
+		});
+		const shell = { invoke } as { invoke: jest.Mock } & NonNullable<Window['yunaShell']>;
+		const { result, rerender } = renderHook(
+			({ roots }: { roots: { rootKey: string; label: string; exists: boolean }[] }) =>
+				useExplorerModel({ shell, roots, fsEpoch: 0, revealTarget: null }),
+			{ initialProps: { roots: [{ rootKey: 'rk', label: 'proj', exists: true }] } },
+		);
+		await waitFor(() => {
+			expect(result.current.rows.map((r) => r.key)).toContain('rk:src');
+		});
+		rerender({
+			roots: [
+				{ rootKey: 'rk', label: 'proj', exists: true },
+				{ rootKey: 'rk2', label: 'ref', exists: true },
+			],
+		});
+		await waitFor(() => {
+			const keys = result.current.rows.map((r) => r.key);
+			expect(keys).toContain('rk2:');
+			expect(keys).toContain('rk2:lib');
+		});
+	});
+
+	it('roots 新增：目录拉取未返回时也先渲染根行', async () => {
+		/** invoke 桩：永不返回（模拟慢盘/远端目录） */
+		const invoke = jest.fn(() => new Promise<never>(() => undefined));
+		const shell = { invoke } as { invoke: jest.Mock } & NonNullable<Window['yunaShell']>;
+		const { result, rerender } = renderHook(
+			({ roots }: { roots: { rootKey: string; label: string; exists: boolean }[] }) =>
+				useExplorerModel({ shell, roots, fsEpoch: 0, revealTarget: null }),
+			{ initialProps: { roots: [{ rootKey: 'rk', label: 'proj', exists: true }] } },
+		);
+		rerender({
+			roots: [
+				{ rootKey: 'rk', label: 'proj', exists: true },
+				{ rootKey: 'rk2', label: 'ref', exists: true },
+			],
+		});
+		await waitFor(() => {
+			expect(result.current.rows.map((r) => r.key)).toContain('rk2:');
+		});
+	});
+
+	it('roots 移除：根节点立即从行清单清理', async () => {
+		/** 根目录数据表 */
+		const dirs: Record<string, { name: string; isDirectory: boolean; rel: string }[]> = {
+			rk: [{ name: 'src', isDirectory: true, rel: 'src' }],
+			rk2: [{ name: 'lib', isDirectory: true, rel: 'lib' }],
+		};
+		/** invoke 桩 */
+		const invoke = jest.fn((channel: string, rel: string, opts?: { rootKey?: string }) => {
+			if (channel !== 'fs:listDir') {
+				return Promise.resolve(undefined);
+			}
+			const data = dirs[opts?.rootKey ?? ''];
+			if (!data) {
+				return Promise.reject(new Error(`no mock root: ${String(opts?.rootKey)}`));
+			}
+			return Promise.resolve({ entries: data, truncated: false, total: data.length });
+		});
+		const shell = { invoke } as { invoke: jest.Mock } & NonNullable<Window['yunaShell']>;
+		const { result, rerender } = renderHook(
+			({ roots }: { roots: { rootKey: string; label: string; exists: boolean }[] }) =>
+				useExplorerModel({ shell, roots, fsEpoch: 0, revealTarget: null }),
+			{
+				initialProps: {
+					roots: [
+						{ rootKey: 'rk', label: 'proj', exists: true },
+						{ rootKey: 'rk2', label: 'ref', exists: true },
+					],
+				},
+			},
+		);
+		await waitFor(() => {
+			expect(result.current.rows.map((r) => r.key)).toContain('rk2:lib');
+		});
+		rerender({ roots: [{ rootKey: 'rk', label: 'proj', exists: true }] });
+		await waitFor(() => {
+			expect(result.current.rows.map((r) => r.key)).not.toContain('rk2:');
+		});
+	});
+
 	it('toggleDir：展开未加载目录触发懒加载；collapseAll 清空展开', async () => {
 		const shell = createMockShell({
 			'': [{ name: 'src', isDirectory: true, rel: 'src' }],
