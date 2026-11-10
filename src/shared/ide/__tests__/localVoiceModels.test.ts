@@ -29,8 +29,9 @@ describe('localVoiceModels 目录契约', () => {
     expect(LOCAL_STT_MODELS.small.approxSizeMb).toBe(500);
   });
 
-  it('包含 Kokoro 中文与 MMS 英文两个 TTS 模型', () => {
-    expect(Object.keys(LOCAL_TTS_MODELS).sort()).toEqual(['kokoro', 'mms-en']);
+  it('包含 Kokoro、MMS 与 GPT-SoVITS 三个 TTS 模型', () => {
+    expect(Object.keys(LOCAL_TTS_MODELS).sort()).toEqual(['gptsovits', 'kokoro', 'mms-en']);
+    expect(LOCAL_TTS_MODELS.gptsovits.backend).toBe('gptsovits');
     expect(LOCAL_TTS_MODELS.kokoro.backend).toBe('kokoro');
     expect(LOCAL_TTS_MODELS.kokoro.repo).toBe('onnx-community/Kokoro-82M-v1.1-zh-ONNX');
     expect(LOCAL_TTS_MODELS.kokoro.approxSizeMb).toBe(330);

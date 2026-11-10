@@ -22,6 +22,7 @@ import {
   buildQuery,
 } from './localModelsModel';
 import { useLocalModelActions } from './useLocalModelActions';
+import { useLocalModelExternal } from './useLocalModelExternal';
 import type {
   LocalModelKind,
   LocalModelsController,
@@ -40,6 +41,12 @@ export function useLocalModels(
     INITIAL_PROGRESS_INFO,
   );
   const [downloadingKinds, setDownloadingKinds] = useState<Set<LocalModelKind>>(new Set());
+  const [externalKinds, setExternalKinds] = useState<Record<LocalModelKind, boolean>>({
+    embedding: false,
+    ocr: false,
+    stt: false,
+    tts: false,
+  });
   const [sttTier, setSttTier] = useState<LocalSttTier>(DEFAULT_LOCAL_STT_TIER);
   const [ttsModel, setTtsModel] = useState<TtsModelChoice>(DEFAULT_LOCAL_TTS_MODEL);
   const [mirrorInput, setMirrorInput] = useState('');
@@ -58,6 +65,9 @@ export function useLocalModels(
         setProgress((prev) => ({ ...prev, [kind]: payload.progress ?? 0 }));
       }
       setProgressInfo((prev) => ({ ...prev, [kind]: payload }));
+      if (typeof payload.external === 'boolean') {
+        setExternalKinds((prev) => ({ ...prev, [kind]: payload.external === true }));
+      }
       setDownloadingKinds((prev) => {
         const shouldDownload = nextStatus === 'downloading';
         if (prev.has(kind) === shouldDownload) return prev;
@@ -195,11 +205,21 @@ export function useLocalModels(
     refreshStatus,
   });
 
+  /** 外部目录登记操作 */
+  const externalActions = useLocalModelExternal({
+    t,
+    sttTier,
+    ttsModel,
+    applySnapshot,
+    refreshStatus,
+  });
+
   return {
     statuses,
     progress,
     progressInfo,
     downloadingKinds,
+    externalKinds,
     sttTier,
     ttsModel,
     mirrorInput,
@@ -207,5 +227,6 @@ export function useLocalModels(
     ttsEngineSaving,
     setMirrorInput,
     ...actions,
+    ...externalActions,
   };
 }

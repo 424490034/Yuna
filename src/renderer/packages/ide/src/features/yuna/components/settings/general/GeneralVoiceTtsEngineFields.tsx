@@ -4,6 +4,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, message } from 'antd';
 import {
   EDGE_TTS_VOICES,
   normalizeEdgeVoice,
@@ -12,8 +13,12 @@ import {
   type VoiceTtsEngine,
   type VoiceTtsSettings,
 } from '../../../../../../../../../shared/ide/voiceTtsSettings';
+import { LOCAL_TTS_MODELS } from '../../../../../../../../../shared/ide/localVoiceModels';
 import { useI18n } from '../../../i18n';
 import { useLocalTtsStatus } from '../../../apis/voice';
+import { useYunaWindowPick } from '../../../apis/filee';
+import { useLocalModelImport } from '../tools/localModelsApi';
+import { huggingFaceRepoUrl } from '../tools/localModelsDownloadUrls';
 import { VoidSelect } from '../../common/VoidSelect';
 import { FieldRow, FieldLabel, FieldHint } from './generalVoiceSection.styles';
 
@@ -38,6 +43,15 @@ export function GeneralVoiceTtsEngineFields({
   queryStatusRef.current = queryStatus;
   // info 本地模型是否就绪（null 表示尚未查询或查询失败）
   const [localReady, setLocalReady] = useState<boolean | null>(null);
+  const [, pickDirectory] = useYunaWindowPick();
+  const [, importModel] = useLocalModelImport();
+  /** 查询本地模型状态（导入后刷新就绪标记） */
+  const refreshLocalReady = useCallback(() => {
+    queryStatusRef
+      .current({ data: { kind: 'tts', modelId: settings.localTtsModel } })
+      .then((result) => setLocalReady(result.data?.status === 'ready'))
+      .catch(() => setLocalReady(null));
+  }, [settings.localTtsModel]);
 
   // info 本地引擎时查询所选模型状态
   useEffect(() => {
@@ -84,6 +98,7 @@ export function GeneralVoiceTtsEngineFields({
     () => [
       { value: 'kokoro', label: t('settings.general.voiceLocalModelKokoro') },
       { value: 'mms-en', label: t('settings.general.voiceLocalModelMmsEn') },
+      { value: 'gptsovits', label: t('settings.general.voiceLocalModelGptSovits') },
     ],
     [t],
   );
@@ -112,6 +127,54 @@ export function GeneralVoiceTtsEngineFields({
     },
     [onPatch],
   );
+
+  /** 跳转到本地模块 GPT-SoVITS 配置区 */
+  const openLocalModels = useCallback(() => {
+    window.dispatchEvent(
+      new CustomEvent('yuna-shell:openSettings', { detail: { nav: 'localModels' } }),
+    );
+  }, []);
+
+  /** 打开当前本地模型官方下载页 */
+  const handleOpenDownload = useCallback(() => {
+    if (settings.localTtsModel === 'gptsovits') {
+      openLocalModels();
+      return;
+    }
+    const url = huggingFaceRepoUrl(LOCAL_TTS_MODELS[settings.localTtsModel].repo);
+    void window.yunaShell?.invoke('shell:openExternalUrl', url).catch(() => undefined);
+  }, [openLocalModels, settings.localTtsModel]);
+
+  /** 选择文件夹并登记外部本地模型 */
+  const handlePickFolder = useCallback(async () => {
+    if (settings.localTtsModel === 'gptsovits') {
+      openLocalModels();
+      return;
+    }
+    const picked = await pickDirectory({
+      data: { mode: 'open', kind: 'directory', title: t('settings.localModels.externalPickTitle') },
+    });
+    const dir = picked.data?.path;
+    if (!picked.data?.ok || !dir) {
+      return;
+    }
+    try {
+      const result = await importModel({
+        data: { kind: 'tts', modelId: settings.localTtsModel, dir },
+      });
+      if (!result.data?.ok) {
+        const missing = result.data?.missing?.length
+          ? t('settings.localModels.externalMissing', { files: result.data.missing.join('、') })
+          : result.data?.error ?? t('settings.localModels.externalImportFailed');
+        message.error(missing);
+        return;
+      }
+      message.success(t('settings.localModels.externalImportSuccess'));
+      refreshLocalReady();
+    } catch {
+      message.error(t('settings.localModels.externalImportFailed'));
+    }
+  }, [importModel, openLocalModels, pickDirectory, refreshLocalReady, settings.localTtsModel, t]);
 
   return (
     <>
@@ -146,23 +209,37 @@ export function GeneralVoiceTtsEngineFields({
       ) : null}
 
       {settings.ttsEngine === 'local' ? (
-        <FieldRow>
-          <FieldLabel htmlFor="ref-settings-tts-local-model">
-            {t('settings.general.voiceLocalModel')}
-          </FieldLabel>
-          <VoidSelect
-            id="ref-settings-tts-local-model"
-            ariaLabel={t('settings.general.voiceLocalModel')}
-            value={settings.localTtsModel}
-            onChange={handleLocalModelChange}
-            options={localModelOptions}
-          />
-          <FieldHint>
-            {localReady === false
-              ? t('settings.general.voiceLocalModelNotReady')
-              : t('settings.general.voiceLocalModelHint')}
-          </FieldHint>
-        </FieldRow>
+        <>
+          <FieldRow>
+            <FieldLabel htmlFor="ref-settings-tts-local-model">
+              {t('settings.general.voiceLocalModel')}
+            </FieldLabel>
+            <VoidSelect
+              id="ref-settings-tts-local-model"
+              ariaLabel={t('settings.general.voiceLocalModel')}
+              value={settings.localTtsModel}
+              onChange={handleLocalModelChange}
+              options={localModelOptions}
+            />
+            <FieldHint>
+              {localReady === false
+                ? t('settings.general.voiceLocalModelNotReady')
+                : t('settings.general.voiceLocalModelHint')}
+            </FieldHint>
+          </FieldRow>
+          <FieldRow>
+            <FieldLabel>{t('settings.general.voiceLocalModelActions')}</FieldLabel>
+            <div className="ref-settings-inline-actions">
+              <Button size="small" className="ref-settings-inline-btn" onClick={handleOpenDownload}>
+                {t('settings.general.petVoiceModelDownload')}
+              </Button>
+              <Button size="small" className="ref-settings-inline-btn" onClick={() => void handlePickFolder()}>
+                {t('settings.general.petVoiceModelPickFolder')}
+              </Button>
+            </div>
+            <FieldHint>{t('settings.general.voiceLocalModelActionsHint')}</FieldHint>
+          </FieldRow>
+        </>
       ) : null}
     </>
   );

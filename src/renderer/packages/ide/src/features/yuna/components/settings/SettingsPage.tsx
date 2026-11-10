@@ -621,7 +621,13 @@ export const SettingsPage = memo(function SettingsPage({
 
 							{nav === 'tools' ? (
 								<ToolsSettingsPanel
-									initialTab={initialTab === 'codeCli' || initialTab === 'languageServers' ? initialTab : undefined}
+									initialTab={
+										initialTab === 'codeCli' ||
+										initialTab === 'languageServers' ||
+										initialTab === 'localModels'
+											? initialTab
+											: undefined
+									}
 									shell={shell}
 								/>
 							) : null}

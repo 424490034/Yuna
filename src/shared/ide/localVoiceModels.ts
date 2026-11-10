@@ -22,11 +22,11 @@ export interface LocalSttModelSpec {
   description: string
 }
 
-/** 本地 TTS 推理后端（transformers=原生 pipeline；kokoro=kokoro-js 独立后端） */
-export type LocalTtsBackend = 'transformers' | 'kokoro'
+/** 本地 TTS 推理后端（transformers=原生 pipeline；kokoro=kokoro-js 独立后端；gptsovits=本地服务） */
+export type LocalTtsBackend = 'transformers' | 'kokoro' | 'gptsovits'
 
 /** 本地 TTS 模型标识 */
-export type LocalTtsModelId = 'kokoro' | 'mms-en'
+export type LocalTtsModelId = 'kokoro' | 'mms-en' | 'gptsovits'
 
 /** 本地 TTS 模型规格 */
 export interface LocalTtsModelSpec {
@@ -98,6 +98,15 @@ export const LOCAL_TTS_MODELS: Record<LocalTtsModelId, LocalTtsModelSpec> = {
     label: 'MMS English',
     description: '轻量英文语音合成，下载体积小',
     supportsVoice: false,
+  },
+  gptsovits: {
+    id: 'gptsovits',
+    backend: 'gptsovits',
+    repo: 'GPT-SoVITS',
+    approxSizeMb: 11_400,
+    label: 'GPT-SoVITS 本地音色',
+    description: '本地 GPU 语音合成，支持自定义音色与训练',
+    supportsVoice: true,
   },
 }
 

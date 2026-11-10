@@ -16,7 +16,11 @@ import { ANIMATION_GROUPS } from '../consts/animations';
 import { PET_PHRASES, pickPhrase } from '../consts/phrases';
 import { pickRandomAvoidRepeat } from '../utils/schedule';
 import { playSuccess, playFail } from '../utils/sound';
-import { playVoiceCue, shouldAnnounce, type PetVoiceCue } from '../utils/voiceCue';
+import { playVoiceCue, type PetVoiceCue } from '../utils/voiceCue';
+import {
+	shouldAnnounceCategory,
+	type VoiceAnnounceCategory,
+} from '../utils/voiceAnnounce';
 import { formatTokens, formatCost } from '../utils/usageFormat';
 
 /** ide 事件与本地提醒回调集合（依赖动画控制器与设置） */
@@ -97,6 +101,8 @@ const resolveSoundOptions = (settings: PetSettings | null): SoundOptions => {
 /** 失败摘要气泡截断长度（字符） */
 const FAIL_SUMMARY_MAX_CHARS = 40;
 
+
+
 /** ide 事件与本地提醒处理器（标题播报 + 打字机 + 子任务气泡 + 提示音） */
 export const usePetEventHandlers = ({
   animation,
@@ -119,15 +125,26 @@ export const usePetEventHandlers = ({
   /** 提示音设置引用转发 */
   const { settingsRef } = settings;
 
-  /** 内置语音播报（忙时丢弃；音频不可用时回退 ide 动态 TTS） */
+  /** 分类动态播报（无内置音频时使用） */
+  const speakCategory = useCallback(
+    (category: VoiceAnnounceCategory, text: string) => {
+      if (!shouldAnnounceCategory(settingsRef.current, category)) {
+        return;
+      }
+      speak(text);
+    },
+    [settingsRef, speak],
+  );
+
+  /** 内置语音播报（分类开关过滤；忙时丢弃；音频不可用时回退 ide 动态 TTS） */
   const announce = useCallback(
-    (cue: PetVoiceCue, fallbackText: string) => {
+    (cue: PetVoiceCue, fallbackText: string, category: VoiceAnnounceCategory) => {
       const current = settingsRef.current;
-      if (!shouldAnnounce(current)) {
+      if (!shouldAnnounceCategory(current, category)) {
         return;
       }
       playVoiceCue(cue, {
-        volume: current.voiceAnnounceVolume,
+        volume: current?.voiceAnnounceVolume ?? 0,
         onUnavailable: () => speak(fallbackText),
       });
     },
@@ -137,9 +154,9 @@ export const usePetEventHandlers = ({
   /** 工作输出气泡是否展示中（打字中或残留文本未清空） */
   const workOutputActive = workOutput.displayText.length > 0;
 
-  /** ide 开工事件（播报任务标题） */
+  /** ide 开工事件（播报简短口令，不朗读任务详情） */
   const handleWorkStart = useCallback(
-    (title: string) => {
+    (_title: string) => {
       // info 已在工作态时忽略重复 work-start（握手补发与 ready-to-show 兜底可能各推一次，避免重启工作轮播）
       if (animation.isWorkingRef.current === true) {
         return;
@@ -148,14 +165,11 @@ export const usePetEventHandlers = ({
       animation.phaseRef.current = 'work-start';
       workOutput.stop();
       animation.showMessage('开工啦～我在旁边陪你！');
-      // info 开工无内置音频：仍走动态 TTS，但受语音播报开关控制
-      if (shouldAnnounce(settingsRef.current)) {
-        speak(`开工啦，${title}，加油`);
-      }
+      speakCategory('workStart', '开工啦');
       animation.stopWorkLoop();
       animation.startWorkLoop();
     },
-    [animation, settingsRef, speak, workOutput],
+    [animation, speakCategory, workOutput],
   );
 
   /** ide 收工事件（多行标题气泡 + 标题 TTS + token/花费；气泡可点击跳转会话） */
@@ -185,21 +199,14 @@ export const usePetEventHandlers = ({
           }`,
           result.threadId,
         );
-        announce(
-          'complete',
-          `任务完成：${result.title}，用时${durationText}${
-            result.usage && result.usage.turnCount > 0
-              ? `，花费${formatCost(result.usage.total)}`
-              : ''
-          }`,
-        );
+        announce('complete', '完成啦', 'workEnd');
         playSuccess(soundOptions);
       } else {
         animation.showMessage(
           `任务出错了…\n${result.title}\n${result.summary || '看看日志吧'}`,
           result.threadId,
         );
-        announce('failed', `任务失败：${result.title}`);
+        announce('failed', '出错了', 'workEnd');
         playFail(soundOptions);
       }
       animation.playSpecial(
@@ -219,7 +226,7 @@ export const usePetEventHandlers = ({
         `${payload.title}\n已经工作 ${formatDuration(payload.durationMs)} 了，注意休息～`,
         payload.threadId,
       );
-      announce('longWork', '已经工作很久了，注意休息哦');
+      announce('longWork', '注意休息', 'longWork');
       animation.playWorkSpecial(ANIMATION_GROUPS.workTimeout);
     },
     [animation, announce],
@@ -232,7 +239,7 @@ export const usePetEventHandlers = ({
         return;
       }
       animation.showMessage(`${payload.title} 在等你输入呢～`, payload.threadId);
-      announce('input', '我在等你输入呢');
+      announce('input', '等你输入', 'approval');
     },
     [animation, announce],
   );
@@ -264,7 +271,7 @@ export const usePetEventHandlers = ({
           payload.threadId,
         );
         playSuccess(soundOptions);
-        announce('subtask', '子任务完成啦');
+        announce('subtask', '子任务完成', 'subtask');
         if (animation.isWorkingRef.current) {
           animation.playWorkSpecial(ANIMATION_GROUPS.workEnd);
         } else {
@@ -278,6 +285,7 @@ export const usePetEventHandlers = ({
           payload.threadId,
         );
         playFail(soundOptions);
+        speakCategory('subtask', '子任务出错');
         if (animation.isWorkingRef.current) {
           animation.playWorkSpecial(ANIMATION_GROUPS.workDisturbed);
         } else {
@@ -285,7 +293,7 @@ export const usePetEventHandlers = ({
         }
       }
     },
-    [animation, settingsRef, announce],
+    [animation, settingsRef, announce, speakCategory],
   );
 
   /** ide 工作输出事件（打字机气泡喂入；workOutputBubble 开关内聚在控制器） */
@@ -349,7 +357,8 @@ export const usePetEventHandlers = ({
       animation.showMessage(`${head}${payload.text}`, threadId);
       announce(
         payload.kind === 'git-commit' ? 'commit' : 'tests',
-        payload.kind === 'git-commit' ? '提交完成，干得漂亮' : '测试全部通过',
+        payload.kind === 'git-commit' ? '提交完成' : '测试通过',
+        'milestone',
       );
       if (animation.isWorkingRef.current) {
         animation.playWorkSpecial(ANIMATION_GROUPS.workEnd);
@@ -374,7 +383,8 @@ export const usePetEventHandlers = ({
       animation.showMessage(text, payload.threadId);
       announce(
         payload.kind === 'approval' ? 'approval' : 'input',
-        payload.kind === 'approval' ? '需要你确认工具执行' : '在等你输入呢',
+        payload.kind === 'approval' ? '需要确认' : '等你输入',
+        'approval',
       );
     },
     [animation, announce],
@@ -388,7 +398,7 @@ export const usePetEventHandlers = ({
       playFail(soundOptions);
       const head = payload.error ? `：${payload.error.slice(0, 40)}` : '';
       animation.showMessage(`出错了…别灰心\n${payload.title}${head}`, payload.threadId);
-      announce('failed', '出错了，别灰心，我们一起看看');
+      announce('failed', '出错了', 'workEnd');
       if (animation.isWorkingRef.current) {
         animation.playWorkSpecial(ANIMATION_GROUPS.workDisturbed);
       } else {
@@ -410,11 +420,13 @@ export const usePetEventHandlers = ({
       if (animation.isWorkingRef.current || workOutputActive) {
         return;
       }
-      // info kind 仅作来源区分（文案由调用方生成）
-      void kind;
+      /** 互动短句（按来源区分，均不朗读详细内容） */
+      const noticeSpeech =
+        kind === 'pomodoro' ? '休息一下' : kind === 'night-care' ? '早点休息' : '陪你聊会儿';
+      speakCategory('interaction', noticeSpeech);
       animation.playSpecial(pickRandomAvoidRepeat(ANIMATION_GROUPS.idlePool, null), text);
     },
-    [animation, settingsRef, workOutputActive],
+    [animation, settingsRef, speakCategory, workOutputActive],
   );
 
   /** 番茄钟到点（本地调度入口，复用统一提醒通道） */

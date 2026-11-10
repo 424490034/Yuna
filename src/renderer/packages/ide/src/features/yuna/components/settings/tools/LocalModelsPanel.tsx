@@ -9,6 +9,7 @@ import {
   InboxOutlined,
   SoundOutlined,
 } from '@ant-design/icons';
+import { LOCAL_MODEL_DOWNLOAD_URLS, huggingFaceRepoUrl } from './localModelsDownloadUrls';
 import { useI18n } from '../../../i18n';
 import {
   LOCAL_STT_MODELS,
@@ -21,6 +22,7 @@ import {
   LocalModelTtsSelector,
 } from './LocalModelVoiceSelectors';
 import { useLocalModels } from './useLocalModels';
+import { GptSovitsConfigSection } from './gptsovits/GptSovitsConfigSection';
 import type { LocalModelKind } from './localModels.types';
 
 /** 卡片基础配置 */
@@ -35,6 +37,8 @@ interface LocalModelCardMeta {
   size: string;
   /** 图标 */
   icon: ReactNode;
+  /** 官方下载页 */
+  downloadUrl: string;
 }
 
 /** 解析弹窗挂载容器，避免挂载到 body */
@@ -68,6 +72,14 @@ export function LocalModelsPanel({ shell = null }: LocalModelsPanelProps) {
     controller.ttsModel === 'edge'
       ? null
       : LOCAL_TTS_MODELS[controller.ttsModel].approxSizeMb;
+  /** 语音模型官方下载页 */
+  const sttDownloadUrl = huggingFaceRepoUrl(LOCAL_STT_MODELS[controller.sttTier].repo);
+  const ttsDownloadUrl =
+    controller.ttsModel === 'edge'
+      ? ''
+      : controller.ttsModel === 'gptsovits'
+        ? 'https://github.com/RVC-Boss/GPT-SoVITS/releases'
+        : huggingFaceRepoUrl(LOCAL_TTS_MODELS[controller.ttsModel].repo);
 
   /** 四张模型卡片配置 */
   const cards = useMemo<LocalModelCardMeta[]>(
@@ -78,6 +90,7 @@ export function LocalModelsPanel({ shell = null }: LocalModelsPanelProps) {
         description: t('settings.localModels.embedding.desc'),
         size: t('settings.localModels.embedding.size'),
         icon: <CloudDownloadOutlined />,
+        downloadUrl: LOCAL_MODEL_DOWNLOAD_URLS.embedding,
       },
       {
         kind: 'ocr',
@@ -85,6 +98,7 @@ export function LocalModelsPanel({ shell = null }: LocalModelsPanelProps) {
         description: t('settings.localModels.ocr.desc'),
         size: t('settings.localModels.ocr.size'),
         icon: <InboxOutlined />,
+        downloadUrl: LOCAL_MODEL_DOWNLOAD_URLS.ocr,
       },
       {
         kind: 'stt',
@@ -92,6 +106,7 @@ export function LocalModelsPanel({ shell = null }: LocalModelsPanelProps) {
         description: t('settings.localModels.stt.desc'),
         size: t('settings.localModels.sizeMb', { size: sttSize }),
         icon: <AudioOutlined />,
+        downloadUrl: sttDownloadUrl,
       },
       {
         kind: 'tts',
@@ -102,10 +117,17 @@ export function LocalModelsPanel({ shell = null }: LocalModelsPanelProps) {
             ? t('settings.localModels.tts.edgeSize')
             : t('settings.localModels.sizeMb', { size: ttsSize }),
         icon: <SoundOutlined />,
+        downloadUrl: ttsDownloadUrl,
       },
     ],
-    [sttSize, t, ttsSize],
+    [sttDownloadUrl, sttSize, t, ttsDownloadUrl, ttsSize],
   );
+
+  /** 使用系统浏览器打开官方下载页 */
+  const openExternal = useCallback((url: string) => {
+    if (!url) return;
+    void window.yunaShell?.invoke('shell:openExternalUrl', url).catch(() => undefined);
+  }, []);
 
   /** 请求删除确认，确认后调用删除接口 */
   const requestRemove = useCallback(
@@ -184,8 +206,13 @@ export function LocalModelsPanel({ shell = null }: LocalModelsPanelProps) {
               progressInfo={controller.progressInfo[card.kind]}
               downloading={downloading}
               online={card.kind === 'tts' && controller.ttsModel === 'edge'}
+              externalActive={controller.externalKinds[card.kind]}
+              externalImportable={!(card.kind === 'tts' && controller.ttsModel === 'gptsovits')}
               extra={extra}
               t={t}
+              onOpenDownload={() => openExternal(card.downloadUrl)}
+              onImportExternal={() => void controller.importExternal(card.kind)}
+              onClearExternal={() => void controller.clearExternal(card.kind)}
               onDownload={() => void controller.download(card.kind)}
               onCancel={() => void controller.cancel(card.kind)}
               onRemove={() => requestRemove(card.kind, card.title)}
@@ -194,6 +221,7 @@ export function LocalModelsPanel({ shell = null }: LocalModelsPanelProps) {
           );
         })}
       </div>
+      {controller.ttsModel === 'gptsovits' ? <GptSovitsConfigSection /> : null}
     </div>
   );
 }

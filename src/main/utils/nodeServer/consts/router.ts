@@ -938,6 +938,9 @@ export enum NodeIPCServerUrl {
   LocalModelSettingsGet = '/ai/local-model/settings/get',
   LocalModelSettingsSave = '/ai/local-model/settings/save',
   LocalModelReset = '/ai/local-model/reset',
+  LocalModelImport = '/ai/local-model/import',
+  LocalModelClearExternal = '/ai/local-model/clear-external',
+  GptSovitsAction = '/ai/gptsovits/action',
 
   // info Filee 文件转换管理
   FileeCliStatus = '/filee/cli/status',

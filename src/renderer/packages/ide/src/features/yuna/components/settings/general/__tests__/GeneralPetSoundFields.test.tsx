@@ -1,22 +1,14 @@
 /**
  * GeneralPetSoundFields.test — 桌宠语音播报开关契约测试
- * 覆盖：本地引擎未就绪阻止开启并提示 / 系统引擎正常开启
+ * 覆盖：本地模型未就绪仍允许开启 / 子开关持久化
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { message } from 'antd';
 import { I18nProvider } from '../../../../i18n';
 import {
   GeneralPetSoundFields,
   type GeneralPetSoundFieldsProps,
 } from '../GeneralPetSoundFields';
-
-/** 语音能力自检替身 */
-const mockQueryVoiceStatus = jest.fn();
-
-jest.mock('../../../../apis/petSettings', () => ({
-  usePetVoiceStatus: () => [{}, mockQueryVoiceStatus],
-}));
 
 /** 设置快照工厂 */
 const makeSettings = (
@@ -29,6 +21,13 @@ const makeSettings = (
   soundDataUrl: '',
   voiceAnnounceEnabled: false,
   voiceAnnounceVolume: 60,
+  voiceAnnounceApproval: true,
+  voiceAnnounceWorkStart: true,
+  voiceAnnounceWorkEnd: true,
+  voiceAnnounceSubtask: true,
+  voiceAnnounceLongWork: true,
+  voiceAnnounceMilestone: true,
+  voiceAnnounceInteraction: true,
   workOutputBubble: true,
   subagentBubble: true,
   bubbleNotice: true,
@@ -69,27 +68,7 @@ function renderFields(settings: GeneralPetSoundFieldsProps['settings'], persistF
 }
 
 describe('GeneralPetSoundFields 语音播报开关', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    jest.spyOn(message, 'warning').mockImplementation(() => ({} as never));
-  });
-
-  it('本地引擎未就绪时阻止开启并提示', async () => {
-    mockQueryVoiceStatus.mockResolvedValue({
-      data: { tts: { engine: 'local', ok: false, modelReady: false } },
-    });
-    const persistField = renderFields(makeSettings());
-
-    fireEvent.click(screen.getByRole('switch', { name: /语音播报|Voice announcements/ }));
-
-    await waitFor(() => expect(message.warning).toHaveBeenCalled());
-    expect(persistField).not.toHaveBeenCalled();
-  });
-
-  it('系统引擎可用时正常开启', async () => {
-    mockQueryVoiceStatus.mockResolvedValue({
-      data: { tts: { engine: 'system', ok: true, modelReady: true } },
-    });
+  it('本地模型未就绪时仍允许开启（播放时自动回退）', async () => {
     const persistField = renderFields(makeSettings());
 
     fireEvent.click(screen.getByRole('switch', { name: /语音播报|Voice announcements/ }));
@@ -99,6 +78,17 @@ describe('GeneralPetSoundFields 语音播报开关', () => {
         { voiceAnnounceEnabled: true },
         'voiceAnnounceEnabled',
       ),
+    );
+  });
+
+  it('开启后展示子开关并可单独关闭', async () => {
+    const persistField = renderFields(makeSettings({ voiceAnnounceEnabled: true }));
+
+    fireEvent.click(screen.getByRole('switch', { name: /任务开工|Task start/ }));
+
+    expect(persistField).toHaveBeenCalledWith(
+      { voiceAnnounceWorkStart: false },
+      'voiceAnnounceWorkStart',
     );
   });
 });

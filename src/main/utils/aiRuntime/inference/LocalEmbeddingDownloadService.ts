@@ -8,6 +8,7 @@ import { EMBEDDING_MODELS_DIR } from './localModelPaths'
 import { aiLogger } from '../../logger'
 import { clearResumeParts } from './resilientDownload'
 import { modelSourceCandidates } from './modelSource'
+import { clearExternalModel } from './localModelExternalImport'
 
 // 日志上下文
 const log = (msg: string, ...args: unknown[]) => aiLogger.info(`[LocalEmbeddingDownloadService] ${msg}`, ...args)
@@ -164,6 +165,10 @@ class LocalEmbeddingDownloadService extends LocalModelDownloadService {
     const { removed } = await unregisterLocalEmbeddingModelIfUnused()
     if (!removed) {
       return { removed: false }
+    }
+    // info 外部登记模型只注销链接，保留用户目录
+    if (await clearExternalModel('embedding', MODEL_REPO)) {
+      return { removed: true }
     }
     try {
       const { embeddingInferenceService } = await import('./EmbeddingInferenceService')

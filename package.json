@@ -869,6 +869,10 @@
         "to": "openclaw-plugins/"
       },
       {
+        "from": "./resources/gptsovits/server/",
+        "to": "gptsovits/server/"
+      },
+      {
         "from": "./dist-electron/daemon/",
         "to": "daemon/"
       }

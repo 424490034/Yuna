@@ -6,6 +6,7 @@ import { isLocalPaddleocrModelDownloaded, ocrModelDir, ocrModelPaths } from './o
 import { LocalModelDownloadService } from './LocalModelDownloadService'
 import { onnxRuntimeBinaryService } from './OnnxRuntimeBinaryService'
 import { downloadToFile } from './resilientDownload'
+import { clearExternalModel } from './localModelExternalImport'
 import { aiLogger } from '../../logger'
 import { parse } from 'yaml'
 
@@ -76,6 +77,10 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
 
   async remove(): Promise<{ removed: boolean }> {
     await this.demoteFromDefault()
+    // info 外部登记模型只注销路径，保留用户目录
+    if (await clearExternalModel('ocr', 'ocr')) {
+      return { removed: true }
+    }
     const { ocrInferenceService } = await import('./OcrInferenceService')
     await ocrInferenceService.terminateThen(() => this.cleanup())
     return { removed: true }

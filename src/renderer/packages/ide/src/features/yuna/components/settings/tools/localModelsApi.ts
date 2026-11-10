@@ -4,6 +4,9 @@
 import { useRequest } from '../../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../../consts/request';
 import type {
+  LocalModelClearExternalPayload,
+  LocalModelExternalImportResult,
+  LocalModelImportPayload,
   LocalModelQuery,
   LocalModelRemovePayload,
   LocalModelSettingsPayload,
@@ -42,6 +45,20 @@ export const useLocalModelRemove = () =>
 export const useLocalModelReset = () =>
   useRequest<LocalModelStatusPayload, LocalModelQuery>(
     { url: NodeIPCServerUrl.LocalModelReset, method: 'post' },
+    { manual: true },
+  );
+
+/** 登记外部模型目录（手动触发） */
+export const useLocalModelImport = () =>
+  useRequest<LocalModelExternalImportResult, LocalModelImportPayload>(
+    { url: NodeIPCServerUrl.LocalModelImport, method: 'post' },
+    { manual: true },
+  );
+
+/** 清除外部模型目录登记（手动触发） */
+export const useLocalModelClearExternal = () =>
+  useRequest<LocalModelClearExternalPayload, LocalModelQuery>(
+    { url: NodeIPCServerUrl.LocalModelClearExternal, method: 'post' },
     { manual: true },
   );
 

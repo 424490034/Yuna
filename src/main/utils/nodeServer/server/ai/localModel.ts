@@ -18,7 +18,15 @@ import {
   type LocalModelStatus as LocalModelState,
 } from '../../../aiRuntime/inference/LocalModelDownloadService'
 import { onnxRuntimeBinaryService } from '../../../aiRuntime/inference/OnnxRuntimeBinaryService'
+import { gptSovitsService, isGptSovitsTtsReady } from '../../../aiRuntime/inference/gptsovits/gptsovitsService'
 import { aiLogger } from '../../../logger'
+import {
+  clearExternalModelByInput,
+  hasExternalModel,
+  importExternalModel,
+  resolveExternalModelKey,
+  type ExternalModelImportResult,
+} from '../../../aiRuntime/inference/localModelExternalImport'
 
 // info 请求体
 interface LocalModelBody {
@@ -39,7 +47,7 @@ interface LocalModelSettingsRequest {
 
 // info 状态响应（含最近一次进度详情）
 interface LocalModelSnapshot {
-  status: LocalModelState
+  status: LocalModelState | 'needs_config'
   progress: number
   loaded?: number
   total?: number
@@ -57,7 +65,11 @@ function parseKind(kind: string): LocalModelKind {
 
 // info 按 kind 解析服务单例；语音模型同时应用当前选择
 /** 查询本地模型就绪态（桌宠语音自检等外部消费；kind+tier/modelId 定位服务） */
-export function queryLocalModelReady(body: LocalModelBody): boolean {
+export async function queryLocalModelReady(body: LocalModelBody): Promise<boolean> {
+  // info GPT-SoVITS 还需默认音色权重与参考音频齐全
+  if (body.kind === 'tts' && body.modelId === 'gptsovits') {
+    return isGptSovitsTtsReady()
+  }
   const service = resolveService(body)
   const snap = snapshot(service)
   return snap.status === 'ready'
@@ -74,14 +86,20 @@ function resolveService(body: LocalModelBody): LocalModelDownloadService {
       if (body.tier !== undefined) localSttDownloadService.selectTier(body.tier)
       return localSttDownloadService
     case 'tts':
+      // info GPT-SoVITS 走独立引擎服务
+      if (body.modelId === 'gptsovits') return gptSovitsService
       if (body.modelId !== undefined) localTtsDownloadService.selectModel(body.modelId)
       return localTtsDownloadService
   }
 }
 
 // info 生成当前服务快照（进度详情取最近一次负载）
-function snapshot(service: LocalModelDownloadService): LocalModelSnapshot {
+function snapshot(service: LocalModelDownloadService, body?: LocalModelBody): LocalModelSnapshot {
   const info: LocalModelDownloadProgress | null = service.getProgressInfo()
+  const kind = body && isLocalModelKind(body.kind) ? body.kind : null
+  const modelKey = kind
+    ? resolveExternalModelKey({ kind, tier: body?.tier, modelId: body?.modelId, dir: '' })
+    : null
   return {
     status: service.getStatus(),
     progress: service.getProgress(),
@@ -91,6 +109,7 @@ function snapshot(service: LocalModelDownloadService): LocalModelSnapshot {
     etaSeconds: info?.etaSeconds,
     mirror: info?.mirror,
     attempt: info?.attempt,
+    ...(kind && modelKey ? { external: hasExternalModel(kind, modelKey) } : {}),
   }
 }
 
@@ -122,9 +141,40 @@ function startBackgroundDownload(service: LocalModelDownloadService, kind: Local
   })
 }
 
+// info 登记外部模型目录（校验后以目录链接接入，不复制文件）
+export async function importModel(requestData: LocalModelRequest): Promise<ExternalModelImportResult> {
+  const body = requestData.requestBody.body
+  const kind = parseKind(body.kind)
+  const rawDir = (body as unknown as Record<string, unknown>).dir
+  const dir = typeof rawDir === 'string' ? rawDir : ''
+  return importExternalModel({ kind, tier: body.tier, modelId: body.modelId, dir })
+}
+
+// info 清除外部模型登记（只注销链接与标记，不删除用户目录）
+export async function clearExternalModelStatus(
+  requestData: LocalModelRequest,
+): Promise<{ ok: boolean; removed: boolean }> {
+  const body = requestData.requestBody.body
+  const kind = parseKind(body.kind)
+  const removed = await clearExternalModelByInput({
+    kind,
+    tier: body.tier,
+    modelId: body.modelId,
+    dir: '',
+  })
+  return { ok: true, removed }
+}
+
 // info 获取本地模型状态（含进度）
 export async function status(requestData: LocalModelRequest): Promise<LocalModelSnapshot> {
-  return snapshot(resolveService(requestData.requestBody.body))
+  const body = requestData.requestBody.body
+  const snap = snapshot(resolveService(body), body)
+  // info GPT-SoVITS 引擎就绪但缺少可用音色时提示待配置
+  if (body.kind === 'tts' && body.modelId === 'gptsovits' && snap.status === 'ready') {
+    const ready = await isGptSovitsTtsReady()
+    return { ...snap, status: ready ? 'ready' : 'needs_config' }
+  }
+  return snap
 }
 
 // info 下载本地模型（非阻塞，后台下载）
@@ -133,7 +183,7 @@ export async function download(requestData: LocalModelRequest): Promise<LocalMod
   const kind = parseKind(body.kind)
   const service = resolveService(body)
   startBackgroundDownload(service, kind)
-  return snapshot(service)
+  return snapshot(service, body)
 }
 
 // info 取消下载
@@ -163,7 +213,7 @@ export async function reset(requestData: LocalModelRequest): Promise<LocalModelS
   const service = resolveService(body)
   await service.reset()
   await cleanupOnnxRuntime(kind)
-  return snapshot(service)
+  return snapshot(service, body)
 }
 
 // info 读取本地模型设置

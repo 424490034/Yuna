@@ -48,6 +48,13 @@ jest.mock('../localModelsApi', () => ({
   useLocalModelReset: () => [{}, mockReset],
   useLocalModelSettingsGet: () => [{}, mockSettingsGet],
   useLocalModelSettingsSave: () => [{}, mockSettingsSave],
+  useLocalModelImport: () => [{}, jest.fn()],
+  useLocalModelClearExternal: () => [{}, jest.fn()],
+}));
+
+// info 目录选择替身（外部登记入口不触发原生对话框）
+jest.mock('../../../../apis/filee', () => ({
+  useYunaWindowPick: () => [{}, jest.fn()],
 }));
 
 /** 状态查询请求体 */
@@ -168,7 +175,9 @@ describe('LocalModelsPanel 本地模型管理面板', () => {
     const view = renderPanel();
     await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(4));
 
-    fireEvent.click(within(cardFor('本地 OCR 模型')).getByRole('button', { name: /下载/ }));
+    const ocrDownload = within(cardFor('本地 OCR 模型')).getByText('下载').closest('button');
+    if (!ocrDownload) throw new Error('未找到下载按钮');
+    fireEvent.click(ocrDownload);
     await waitFor(() => expect(mockDownload).toHaveBeenCalledWith({ data: { kind: 'ocr' } }));
 
     fireEvent.click(within(cardFor('语音识别（本地 Whisper）')).getByRole('button', { name: /取消/ }));

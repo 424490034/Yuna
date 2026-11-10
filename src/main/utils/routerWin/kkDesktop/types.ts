@@ -26,6 +26,8 @@ export interface PetVoiceStatus {
     ok: boolean;
     /** 本地模型是否就绪（非本地引擎恒 true） */
     modelReady: boolean;
+    /** 本地合成模型标识（非本地引擎缺省） */
+    model?: string;
   };
   /** STT（转写）能力 */
   stt: {

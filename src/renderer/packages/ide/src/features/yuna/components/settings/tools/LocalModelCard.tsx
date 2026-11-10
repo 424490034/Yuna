@@ -7,7 +7,9 @@ import {
   CloseCircleOutlined,
   CloudDownloadOutlined,
   DeleteOutlined,
+  DisconnectOutlined,
   DownloadOutlined,
+  FolderOpenOutlined,
   ReloadOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
@@ -28,6 +30,7 @@ const STATUS_CLASS: Record<LocalModelStatus, string> = {
   error: 'ref-mcp-status ref-mcp-status--error',
   unsupported: 'ref-mcp-status ref-mcp-status--stopped',
   online: 'ref-mcp-status ref-mcp-status--connected',
+  needs_config: 'ref-mcp-status ref-mcp-status--stopped',
 };
 
 /** 组装状态徽标展示 */
@@ -54,6 +57,11 @@ function resolveStatusDisplay(
       return {
         label: t('settings.localModels.status.unsupported'),
         className: STATUS_CLASS.unsupported,
+      };
+    case 'needs_config':
+      return {
+        label: t('settings.localModels.status.needsConfig'),
+        className: STATUS_CLASS.needs_config,
       };
     default:
       return {
@@ -85,8 +93,18 @@ interface LocalModelCardProps {
   downloading: boolean;
   /** 是否在线模型（Edge，无需下载/删除） */
   online?: boolean;
+  /** 是否登记了外部目录 */
+  externalActive?: boolean;
+  /** 是否允许文件夹登记 */
+  externalImportable?: boolean;
   /** 内嵌选择控件 */
   extra?: ReactNode;
+  /** 打开官方下载页 */
+  onOpenDownload: () => void;
+  /** 选择外部目录 */
+  onImportExternal: () => void;
+  /** 取消外部目录登记 */
+  onClearExternal: () => void;
   /** 翻译函数 */
   t: TFunction;
   /** 下载 */
@@ -112,8 +130,13 @@ export function LocalModelCard(props: LocalModelCardProps) {
     progressInfo,
     downloading,
     online = false,
+    externalActive = false,
+    externalImportable = true,
     extra,
     t,
+    onOpenDownload,
+    onImportExternal,
+    onClearExternal,
     onDownload,
     onCancel,
     onRemove,
@@ -148,7 +171,13 @@ export function LocalModelCard(props: LocalModelCardProps) {
 
       {isDownloading ? (
         <div className="ref-local-model-progress">
-          <Progress percent={Math.round(progress)} status="active" size="small" />
+          <Progress
+            percent={Math.round(progress)}
+            status="active"
+            size="small"
+            strokeColor="var(--void-accent)"
+            railColor="var(--void-bg-2)"
+          />
           {metrics}
         </div>
       ) : null}
@@ -191,6 +220,21 @@ export function LocalModelCard(props: LocalModelCardProps) {
         {!online && !isUnsupported ? (
           <Button size="small" icon={<ReloadOutlined />} onClick={onReset}>
             {t('settings.localModels.action.reset')}
+          </Button>
+        ) : null}
+        {!online && !isUnsupported ? (
+          <Button size="small" icon={<CloudDownloadOutlined />} onClick={onOpenDownload}>
+            {t('settings.localModels.action.manualDownload')}
+          </Button>
+        ) : null}
+        {!online && !isUnsupported && externalImportable ? (
+          <Button size="small" icon={<FolderOpenOutlined />} onClick={onImportExternal}>
+            {t('settings.localModels.action.pickFolder')}
+          </Button>
+        ) : null}
+        {!online && !isUnsupported && externalActive ? (
+          <Button size="small" icon={<DisconnectOutlined />} onClick={onClearExternal}>
+            {t('settings.localModels.action.clearExternal')}
           </Button>
         ) : null}
       </div>

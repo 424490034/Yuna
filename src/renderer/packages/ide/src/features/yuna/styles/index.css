@@ -30344,6 +30344,14 @@ select.ref-settings-native-select:focus {
   margin-top: 2px;
 }
 
+/* 行内按钮组：横向排列并保持统一间距 */
+.ref-settings-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 /* 行内次级操作按钮：以令牌覆盖 antd 默认外观，与卡片底色保持一致 */
 button.ref-settings-inline-btn:not(:disabled) {
   height: 24px;
@@ -36934,4 +36942,235 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+/* GPT-SoVITS 专属配置区：仅使用 --void-* 令牌 */
+.ref-gptsovits-section {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	margin-top: 12px;
+}
+
+.ref-gptsovits-section-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 8px 12px;
+}
+
+.ref-gptsovits-card {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.ref-gptsovits-card-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.ref-gptsovits-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.ref-gptsovits-field {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+	font-size: 12px;
+	color: var(--void-fg-2);
+}
+
+.ref-gptsovits-field--stack {
+	flex-direction: column;
+	align-items: stretch;
+}
+
+.ref-gptsovits-drop {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 56px;
+	padding: 10px 12px;
+	border: 1px dashed var(--void-border-soft);
+	border-radius: var(--void-radius-md);
+	background: var(--void-bg-1);
+	font-size: 12px;
+	color: var(--void-fg-3);
+	text-align: center;
+}
+
+.ref-gptsovits-drop.is-dragging {
+	border-color: var(--void-accent);
+	color: var(--void-fg-1);
+	background: var(--void-accent-soft);
+}
+
+.ref-gptsovits-train-progress {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px 12px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md);
+	background: var(--void-bg-1);
+}
+
+.ref-gptsovits-train-progress-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.ref-gptsovits-train-progress-title {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--void-fg-1);
+}
+
+.ref-gptsovits-train-progress-tags {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.ref-gptsovits-train-progress .ant-progress {
+	margin: 0;
+}
+
+.ref-gptsovits-train-steps {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.ref-gptsovits-train-step {
+	padding: 2px 6px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+	font-size: 11px;
+	line-height: 1.6;
+	color: var(--void-fg-3);
+	background: var(--void-bg-0);
+}
+
+.ref-gptsovits-train-step.is-done {
+	border-color: color-mix(in srgb, var(--void-status-success) 45%, transparent);
+	color: var(--void-status-success);
+}
+
+.ref-gptsovits-train-step.is-now {
+	border-color: var(--void-accent);
+	color: var(--void-accent);
+	font-weight: 600;
+	background: var(--void-accent-soft);
+}
+
+.ref-gptsovits-train-step.is-todo {
+	color: var(--void-fg-3);
+}
+
+.ref-gptsovits-field > .ant-input,
+.ref-gptsovits-field > .ant-input-number,
+.ref-gptsovits-field > .ant-select {
+	min-width: 180px;
+	flex: 1 1 180px;
+}
+
+.ref-gptsovits-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 8px 12px;
+}
+
+.ref-gptsovits-path {
+	flex: 1 1 220px;
+	min-width: 0;
+	font-size: 12px;
+	color: var(--void-fg-3);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-gptsovits-muted {
+	font-size: 12px;
+	color: var(--void-fg-3);
+	line-height: 1.6;
+}
+
+.ref-gptsovits-error {
+	margin: 0;
+	font-size: 12px;
+	color: var(--void-status-error);
+	word-break: break-all;
+}
+
+.ref-gptsovits-progress {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.ref-gptsovits-voice-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.ref-gptsovits-voice-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 12px;
+	padding: 8px 10px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md);
+	background: var(--void-bg-1);
+}
+
+.ref-gptsovits-voice-main {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 10px;
+	min-width: 0;
+}
+
+.ref-gptsovits-voice-name {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--void-fg-0);
+}
+
+.ref-gptsovits-log {
+	max-height: 220px;
+	overflow: auto;
+	margin: 0;
+	padding: 8px 10px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md);
+	background: var(--void-bg-0);
+	color: var(--void-fg-2);
+	font-size: 12px;
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+@media (max-width: 720px) {
+	.ref-gptsovits-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
 }

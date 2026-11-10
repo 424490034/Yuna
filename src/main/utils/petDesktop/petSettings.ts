@@ -122,6 +122,20 @@ export interface PetSettings {
   voiceAnnounceEnabled: boolean;
   /** 语音播报音量（0-100，独立于提示音） */
   voiceAnnounceVolume: number;
+  /** 播报审批与等待输入 */
+  voiceAnnounceApproval: boolean;
+  /** 播报任务开工 */
+  voiceAnnounceWorkStart: boolean;
+  /** 播报任务完成与失败 */
+  voiceAnnounceWorkEnd: boolean;
+  /** 播报子任务终态 */
+  voiceAnnounceSubtask: boolean;
+  /** 播报长任务与休息提醒 */
+  voiceAnnounceLongWork: boolean;
+  /** 播报里程碑（提交/测试） */
+  voiceAnnounceMilestone: boolean;
+  /** 播报桌宠交互与小剧场 */
+  voiceAnnounceInteraction: boolean;
   /** 工作输出气泡（打字机逐字打出当前动作） */
   workOutputBubble: boolean;
   /** 子代理/后台任务气泡 */

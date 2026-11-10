@@ -4,9 +4,16 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import {
+  LOCAL_STT_MODELS,
+  LOCAL_TTS_MODELS,
+  type LocalSttTier,
+  type LocalTtsModelId,
+} from '../../../../shared/ide/localVoiceModels'
 import { LocalModelDownloadService } from './LocalModelDownloadService'
 import { clearResumeParts } from './resilientDownload'
 import { disposeVoicePipelines, type VoiceProgressHandler } from './localVoicePipeline'
+import { clearExternalModel } from './localModelExternalImport'
 
 // info 下载目标
 export interface VoiceDownloadTarget {
@@ -184,6 +191,14 @@ export abstract class LocalVoiceDownloadService extends LocalModelDownloadServic
   async remove(): Promise<{ removed: boolean }> {
     const target = this.resolveTarget()
     await disposeVoicePipelines(this.kind as 'stt' | 'tts')
+    // info 外部登记以仓库为键，这里按当前档位/模型解析；只注销链接与标记，保留用户目录
+    const externalKey =
+      this.kind === 'stt'
+        ? LOCAL_STT_MODELS[target.modelId as LocalSttTier]?.repo
+        : LOCAL_TTS_MODELS[target.modelId as LocalTtsModelId]?.repo
+    if (externalKey && (await clearExternalModel(this.kind, externalKey))) {
+      return { removed: true }
+    }
     const marker = await readVoiceMarker(this.markerPath())
     const removed = await this.removeTargetFiles(target)
     if (marker && marker.modelId === target.modelId) {

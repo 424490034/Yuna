@@ -60,7 +60,8 @@ export type SettingsNavTabId =
   | 'browser'
   | 'indexing'
   | 'codeCli'
-  | 'languageServers';
+  | 'languageServers'
+  | 'localModels';
 
 /** 仅存在于旧导航结构中的 id（重定向期保留，跳转时映射到新导航 + tab） */
 export type LegacySettingsNavId =
@@ -74,7 +75,8 @@ export type LegacySettingsNavId =
   | 'browser'
   | 'indexing'
   | 'codeCli'
-  | 'languageServers';
+  | 'languageServers'
+  | 'localModels';
 
 /** 打开设置页的导航请求：新导航 id 或旧导航 id（内部统一经重定向解析） */
 export type SettingsNavRequest = SettingsNavId | LegacySettingsNavId;
@@ -100,6 +102,7 @@ export const LEGACY_SETTINGS_NAV_REDIRECT: Record<LegacySettingsNavId, SettingsN
   indexing: { nav: 'search', tab: 'indexing' },
   codeCli: { nav: 'tools', tab: 'codeCli' },
   languageServers: { nav: 'tools', tab: 'languageServers' },
+  localModels: { nav: 'tools', tab: 'localModels' },
 };
 
 /** 判断字符串是否为合法的导航请求 id（新导航或旧导航均可） */

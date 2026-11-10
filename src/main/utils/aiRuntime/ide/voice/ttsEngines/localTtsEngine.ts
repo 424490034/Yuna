@@ -17,6 +17,14 @@ import {
 } from '../../../../../../shared/ide/localVoiceModels';
 import { TTS_MODELS_DIR } from '../../../inference/localModelPaths';
 import { loadTtsPipeline, peekTtsPipeline } from '../../../inference/localVoicePipeline';
+import {
+  callGptSovitsServer,
+  ensureGptSovitsServer,
+  stopGptSovitsPlayback,
+} from '../../../inference/gptsovits/gptsovitsServer';
+import { getDefaultGptSovitsVoice } from '../../../inference/gptsovits/gptsovitsVoices';
+import { getGptSovitsSettings } from '../../../inference/gptsovits/gptsovitsSettings';
+import { isGptSovitsTtsReady } from '../../../inference/gptsovits/gptsovitsService';
 import { playWavFile, stopWavPlayback } from './playAudio';
 import {
   TtsEngineError,
@@ -93,6 +101,10 @@ async function hasRepoWeights(repo: string): Promise<boolean> {
  * @returns 是否可推理
  */
 export async function isLocalTtsModelReady(model: LocalTtsModelId): Promise<boolean> {
+  // info GPT-SoVITS 需引擎与默认音色同时就绪
+  if (model === 'gptsovits') {
+    return isGptSovitsTtsReady();
+  }
   if (peekTtsPipeline(model)) {
     return true;
   }
@@ -183,6 +195,30 @@ async function loadLocalPipeline(model: LocalTtsModelId): Promise<LocalTtsPipeli
 }
 
 /**
+ * 调用 GPT-SoVITS 本地服务合成并播放
+ * @param text 待合成文本
+ */
+async function speakGptSovits(text: string): Promise<void> {
+  const voice = await getDefaultGptSovitsVoice();
+  if (!voice) {
+    throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 尚未配置可用音色');
+  }
+  if (!(await ensureGptSovitsServer())) {
+    throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 服务未就绪');
+  }
+  const settings = getGptSovitsSettings();
+  await callGptSovitsServer('/speak', {
+    body: {
+      text,
+      voice: '',
+      speed: settings.speed,
+      text_lang: voice.textLang || 'zh',
+    },
+    timeoutMs: 20_000,
+  });
+}
+
+/**
  * 创建本地模型语音引擎
  * @param deps 可注入依赖
  * @returns 引擎实例
@@ -206,6 +242,13 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
       const model = context.settings.localTtsModel;
       const current = generation + 1;
       generation = current;
+      if (model === 'gptsovits') {
+        if (!(await isReady(model))) {
+          throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 尚未配置可用音色');
+        }
+        await speakGptSovits(text);
+        return;
+      }
       if (!(await isReady(model))) {
         throw new TtsEngineError(
           'LOCAL_TTS_NOT_READY',
@@ -251,6 +294,7 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
     stop(): void {
       generation += 1;
       stopPlayback();
+      void stopGptSovitsPlayback();
     },
   };
 }
