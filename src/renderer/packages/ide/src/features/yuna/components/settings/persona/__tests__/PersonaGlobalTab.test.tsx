@@ -1,6 +1,15 @@
 /** 全局人设库：列表渲染、启停与全局生效操作 */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+
+/** antd 静态确认弹窗桩：断言走非阻塞 Modal.confirm 而非 window.confirm */
+const confirmMock = jest.fn();
+jest.mock('antd', () => ({
+	Modal: {
+		confirm: (options: unknown) => confirmMock(options),
+	},
+}));
+
 import { I18nProvider } from '../../../../i18n';
 import { PersonaGlobalTab } from '../PersonaGlobalTab';
 
@@ -54,10 +63,16 @@ function makeShell() {
 }
 
 /** 渲染全局 Tab */
-function renderTab(shell: NonNullable<Window['yunaShell']>) {
+function renderTab(shell: NonNullable<Window['yunaShell']>, onChanged?: () => void) {
 	return render(
 		<I18nProvider>
-			<PersonaGlobalTab shell={shell} selectedId="" onSelect={jest.fn()} onEdit={jest.fn()} />
+			<PersonaGlobalTab
+				shell={shell}
+				selectedId=""
+				onSelect={jest.fn()}
+				onEdit={jest.fn()}
+				onChanged={onChanged}
+			/>
 		</I18nProvider>,
 	);
 }
@@ -83,4 +98,35 @@ it('启用停用人设时调用 RPC', async () => {
 			enabled: true,
 		});
 	});
+});
+
+it('启停成功后通知外层同步切换器', async () => {
+	const shell = makeShell();
+	const onChanged = jest.fn();
+	renderTab(shell, onChanged);
+	await screen.findByText('工作助手');
+	fireEvent.click(screen.getAllByRole('button', { name: '启用' })[0]);
+	await waitFor(() => {
+		expect(onChanged).toHaveBeenCalled();
+	});
+});
+
+it('删除走非阻塞确认弹窗并挂窗口容器', async () => {
+	confirmMock.mockClear();
+	const confirmSpy = jest.spyOn(window, 'confirm');
+	const shell = makeShell();
+	renderTab(shell);
+	await screen.findByText('工作助手');
+	const row = screen.getByText('工作助手').closest('.ref-mcp-server-row') as HTMLElement;
+	const deleteButton = Array.from(row.querySelectorAll('button')).find(
+		(button) => button.textContent?.trim() === '删除',
+	);
+	expect(deleteButton).toBeTruthy();
+	fireEvent.click(deleteButton as HTMLButtonElement);
+	expect(confirmSpy).not.toHaveBeenCalled();
+	expect(confirmMock).toHaveBeenCalledTimes(1);
+	const options = confirmMock.mock.calls[0][0] as { getContainer?: unknown; onOk?: unknown };
+	expect(typeof options.getContainer).toBe('function');
+	expect(typeof options.onOk).toBe('function');
+	confirmSpy.mockRestore();
 });

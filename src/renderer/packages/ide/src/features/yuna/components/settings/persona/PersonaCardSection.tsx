@@ -1,9 +1,11 @@
 /**
  * 人设配置：角色卡预览、导出与转手动模式。
  */
+import { Modal } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import type { PersonaCardSummary } from '../../../../../../../../../shared/ide/personaSettings';
 import { useI18n } from '../../../i18n';
+import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
 
 interface Props {
 	/** yunaShell */
@@ -86,28 +88,33 @@ export function PersonaCardSection({ shell, personaId, onChanged }: Props) {
 		[shell, busy, personaId],
 	);
 
-	/** 转为手动模式 */
+	/** 转为手动模式（确认弹窗挂当前窗口容器，避免阻塞渲染进程） */
 	const handleConvert = useCallback(async () => {
 		if (!shell || busy) {
 			return;
 		}
-		if (!window.confirm(t('persona.cardConvertConfirm'))) {
-			return;
-		}
-		setBusy('convert');
-		try {
-			const result = (await shell.invoke('settings:agentPersonaConvertToManual', {
-				id: personaId,
-			})) as { ok?: boolean } | undefined;
-			if (result?.ok) {
-				onChanged();
-				await load();
-			}
-		} catch {
-			/* 切换失败保持卡模式 */
-		} finally {
-			setBusy('');
-		}
+		Modal.confirm({
+			title: t('persona.cardConvertConfirm'),
+			okText: t('persona.cardConvertManual'),
+			cancelText: t('common.cancel'),
+			getContainer: getYunaRootPopupContainer,
+			onOk: async () => {
+				setBusy('convert');
+				try {
+					const result = (await shell.invoke('settings:agentPersonaConvertToManual', {
+						id: personaId,
+					})) as { ok?: boolean } | undefined;
+					if (result?.ok) {
+						onChanged();
+						await load();
+					}
+				} catch {
+					/* 切换失败保持卡模式 */
+				} finally {
+					setBusy('');
+				}
+			},
+		});
 	}, [shell, busy, personaId, onChanged, load, t]);
 
 	if (loading) {

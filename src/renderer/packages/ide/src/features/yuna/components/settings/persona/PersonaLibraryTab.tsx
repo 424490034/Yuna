@@ -1,10 +1,12 @@
 /**
  * 开源库 Tab：库内人设卡片网格、库内操作与显式应用。
  */
+import { Modal } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PersonaLibraryId } from '../../../../../../../../../shared/ide/personaSettings';
 import { useI18n } from '../../../i18n';
 import { useAgentPersonas } from '../../../hooks/useAgentPersonas';
+import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
 import { PersonaLibraryEditor } from './PersonaLibraryEditor';
 import { PersonaTargetsCard } from './PersonaTargetsCard';
 import { PersonaThreadOverridePanel } from './PersonaThreadOverridePanel';
@@ -135,10 +137,10 @@ export function PersonaLibraryTab({
 		[busy, personas, onChanged, t],
 	);
 
-	/** 删除库人设 */
+	/** 删除库人设（确认弹窗挂当前窗口容器，避免阻塞渲染进程） */
 	const handleDelete = useCallback(
 		async (id: string) => {
-			if (busy || !window.confirm(t('persona.deleteConfirm'))) {
+			if (busy) {
 				return;
 			}
 			setBusy(`delete:${id}`);
@@ -150,7 +152,25 @@ export function PersonaLibraryTab({
 				setBusy('');
 			}
 		},
-		[busy, personas, onChanged, t],
+		[busy, personas, onChanged],
+	);
+
+	/** 删除前确认 */
+	const confirmDelete = useCallback(
+		(id: string): void => {
+			if (busy) {
+				return;
+			}
+			Modal.confirm({
+				title: t('persona.deleteConfirm'),
+				okText: t('persona.delete'),
+				cancelText: t('common.cancel'),
+				okButtonProps: { danger: true },
+				getContainer: getYunaRootPopupContainer,
+				onOk: () => handleDelete(id),
+			});
+		},
+		[busy, handleDelete, t],
 	);
 
 	return (
@@ -254,7 +274,7 @@ export function PersonaLibraryTab({
 										type="button"
 										className="ref-settings-agent-new-btn"
 										disabled={busy !== ''}
-										onClick={() => void handleDelete(selected.id)}
+										onClick={() => confirmDelete(selected.id)}
 									>
 										{busy === `delete:${selected.id}` ? t('persona.loading') : t('persona.delete')}
 									</button>

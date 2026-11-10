@@ -62,13 +62,14 @@ export function OriginalPersonaTab({ shell, refreshToken, onChanged }: Props) {
 					onSelect={handleSelect}
 					onEdit={handleEdit}
 					refreshToken={refreshToken}
+					onChanged={onChanged}
 				/>
 			</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'preset'}>
 				<div className="ref-settings-panel ref-settings-panel--agent">
 					{selectedId ? (
 						<>
-							<PersonaPresetCard shell={shell} personaId={selectedId} />
+							<PersonaPresetCard shell={shell} personaId={selectedId} onChanged={onChanged} />
 							<PersonaTargetsCard shell={shell} personaId={selectedId} />
 						</>
 					) : (

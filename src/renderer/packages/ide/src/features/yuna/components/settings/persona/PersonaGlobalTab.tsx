@@ -1,10 +1,12 @@
 /**
  * 人设页「全局」Tab：人设库、启停、全局生效、工作区命中与总开关。
  */
+import { Modal } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PersonaSummary } from '../../../../../../../../../shared/ide/personaSettings';
 import { useI18n } from '../../../i18n';
 import { useAgentPersonas } from '../../../hooks/useAgentPersonas';
+import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
 
 /** 默认人设标识（与主进程一致） */
 const DEFAULT_PERSONA_ID = 'default';
@@ -20,6 +22,8 @@ interface Props {
 	onEdit: (id: string) => void;
 	/** 外部变更令牌（配置页导入/转换后刷新列表） */
 	refreshToken?: number;
+	/** 变更后通知外层（刷新全局切换器与其它 Tab） */
+	onChanged?: () => void;
 }
 
 /** 人设来源文案 */
@@ -30,7 +34,7 @@ function sourceKey(source: PersonaSummary['source']): string {
 /**
  * 全局人设库面板
  */
-export function PersonaGlobalTab({ shell, selectedId, onSelect, onEdit, refreshToken }: Props) {
+export function PersonaGlobalTab({ shell, selectedId, onSelect, onEdit, refreshToken, onChanged }: Props) {
 	const { t } = useI18n();
 	const personas = useAgentPersonas(shell);
 	const [busyId, setBusyId] = useState('');
@@ -79,7 +83,7 @@ export function PersonaGlobalTab({ shell, selectedId, onSelect, onEdit, refreshT
 		}
 	}, [creating, onEdit, onSelect, personas]);
 
-	/** 执行单行人设操作（带 loading 串行） */
+	/** 执行单行人设操作（带 loading 串行；成功后通知外层同步切换器） */
 	const runRowAction = useCallback(
 		async (id: string, action: () => Promise<boolean>): Promise<void> => {
 			if (busyId) {
@@ -87,12 +91,15 @@ export function PersonaGlobalTab({ shell, selectedId, onSelect, onEdit, refreshT
 			}
 			setBusyId(id);
 			try {
-				await action();
+				const ok = await action();
+				if (ok) {
+					onChanged?.();
+				}
 			} finally {
 				setBusyId('');
 			}
 		},
-		[busyId],
+		[busyId, onChanged],
 	);
 
 	/** 切换总开关 */
@@ -108,11 +115,12 @@ export function PersonaGlobalTab({ shell, selectedId, onSelect, onEdit, refreshT
 				} else {
 					await personas.setStCompat(next);
 				}
+				onChanged?.();
 			} finally {
 				setSwitching('');
 			}
 		},
-		[personas, registry, switching],
+		[personas, registry, switching, onChanged],
 	);
 
 	return (
@@ -204,9 +212,18 @@ export function PersonaGlobalTab({ shell, selectedId, onSelect, onEdit, refreshT
 												className="ref-settings-agent-new-btn"
 												disabled={rowBusy || isDefault}
 												onClick={() => {
-													if (window.confirm(t('persona.deleteConfirm'))) {
-														void runRowAction(persona.id, () => personas.deletePersona(persona.id));
-													}
+													// info 删除确认走 antd 弹窗并挂当前窗口容器，避免阻塞式 window.confirm 冻结渲染进程
+													Modal.confirm({
+														title: t('persona.deleteConfirm'),
+														okText: t('persona.delete'),
+														cancelText: t('common.cancel'),
+														okButtonProps: { danger: true },
+														getContainer: getYunaRootPopupContainer,
+														onOk: () =>
+															runRowAction(persona.id, () =>
+																personas.deletePersona(persona.id),
+															),
+													});
 												}}
 											>
 												{t('persona.delete')}

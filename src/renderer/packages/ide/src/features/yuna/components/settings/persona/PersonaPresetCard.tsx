@@ -24,12 +24,14 @@ type Props = {
 	shell: NonNullable<Window['yunaShell']> | null;
 	/** 人设标识 */
 	personaId: string;
+	/** 名称保存成功后通知外层刷新列表与切换器 */
+	onChanged?: () => void;
 };
 
 /**
  * 人设配置卡：主进程磁盘快照为唯一数据源，字段失焦即保存
  */
-export function PersonaPresetCard({ shell, personaId }: Props) {
+export function PersonaPresetCard({ shell, personaId, onChanged }: Props) {
 	const { t } = useI18n();
 	const [behavior, setBehavior] = useState<PersonaConfigShape | null>(null);
 	const [name, setName] = useState('');
@@ -48,6 +50,7 @@ export function PersonaPresetCard({ shell, personaId }: Props) {
 			agentName: String(record.agentName ?? ''),
 			userNickname: String(record.userNickname ?? ''),
 			personalityNote: String(record.personalityNote ?? ''),
+			injectionMode: record.injectionMode === 'replace' ? 'replace' : 'append',
 		};
 	}, []);
 
@@ -135,12 +138,14 @@ export function PersonaPresetCard({ shell, personaId }: Props) {
 		setSaving(true);
 		try {
 			await shell.invoke('settings:agentPersonaUpdate', { id: personaId, name: next });
+			// info 改名后通知外层刷新列表与全局切换器，避免名称显示滞后
+			onChanged?.();
 		} catch {
 			/* 名称保存失败保留本地输入 */
 		} finally {
 			setSaving(false);
 		}
-	}, [shell, personaId, saving, name]);
+	}, [shell, personaId, saving, name, onChanged]);
 
 	/** 语气档位选项（default=零注入；非默认档位注入结构化人设卡） */
 	const personaOptions = useMemo(
@@ -162,6 +167,15 @@ export function PersonaPresetCard({ shell, personaId }: Props) {
 			{ value: 'gated', label: t('agentBehavior.delegationGated') },
 			{ value: 'eager', label: t('agentBehavior.delegationEager') },
 			{ value: 'restrained', label: t('agentBehavior.delegationRestrained') },
+		],
+		[t],
+	);
+
+	/** 注入方式选项（append=追加系统段；replace=仅保留本体人格段） */
+	const injectionOptions = useMemo(
+		() => [
+			{ value: 'append', label: t('persona.injectionMode.append') },
+			{ value: 'replace', label: t('persona.injectionMode.replace') },
 		],
 		[t],
 	);
@@ -272,6 +286,18 @@ export function PersonaPresetCard({ shell, personaId }: Props) {
 					disabled={saving}
 					onChange={(next) => void patchBehavior({ delegationBias: next })}
 					options={delegationOptions}
+				/>
+			</label>
+			<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-tight">
+				<span>{t('persona.injectionMode')}</span>
+				<VoidSelect
+					ariaLabel={t('persona.injectionMode')}
+					value={behavior.injectionMode ?? 'append'}
+					disabled={saving}
+					onChange={(next) =>
+						void patchBehavior({ injectionMode: next === 'replace' ? 'replace' : 'append' })
+					}
+					options={injectionOptions}
 				/>
 			</label>
 		</div>
