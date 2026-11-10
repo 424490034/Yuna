@@ -2164,6 +2164,46 @@ const EXPLORE_ACTIVITY_TOOL_NAMES = new Set([
 	'read_mcp_resource',
 	'view_image',
 ]);
+/**
+ * 工具在对话区的呈现归类（持久化结构化路径与实时块路径共用同一套判定）：
+ * - hidden：无价值 URL 写（out:// 回复档），回复正文已注入文本，不展示工具；
+ * - outcome_marker：begin_outcome 不可见切分标记，供 preflight/outcome 分段消费；
+ * - tool_call：内部 URL 设备调用与其余结果型工具（命令/子代理/MCP 等）→ 工具卡；
+ * - activity：探索类只读工具（读/搜/列目录/网页只读）→ 折叠活动行；
+ * - file_edit：写类工具 → 活动行 + 文件修改卡。
+ */
+export type ToolRenderClass = 'hidden' | 'outcome_marker' | 'tool_call' | 'activity' | 'file_edit';
+
+/**
+ * 按工具名与参数判定渲染归类。
+ * @param name 工具名（模型原始下发名）
+ * @param args 工具参数
+ * @param result 工具结果（实时未落定传 undefined；仅 hidden 判定消费）
+ * @returns 渲染归类
+ */
+export function classifyToolRenderClass(
+	name: string,
+	args: Record<string, unknown>,
+	result?: string
+): ToolRenderClass {
+	if (name === 'begin_outcome') {
+		return 'outcome_marker';
+	}
+	if (isUselessUrlWriteToolCall(name, args, result)) {
+		return 'hidden';
+	}
+	if (isInternalUrlToolCall(name, args)) {
+		return 'tool_call';
+	}
+	if (EXPLORE_ACTIVITY_TOOL_NAMES.has(name)) {
+		return 'activity';
+	}
+	if (WRITE_TOOLS.has(canonicalToolName(name))) {
+		return 'file_edit';
+	}
+	return 'tool_call';
+}
+
 export function segmentAssistantContentUnified(content: string, options?: SegmentAssistantOptions): AssistantSegment[] {
 	const t = options?.t ?? defaultT;
 	const dbg = agentSegmentDebugEnabled();
@@ -2177,30 +2217,39 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 		for (const part of p.parts) {
 			if (part.type === 'text') {
 				if (part.text) merged.push(...segmentAssistantContentCore(part.text, t, options?.planUi));
-			} else if (isUselessUrlWriteToolCall(part.name, part.args, part.result)) {
+				continue;
+			}
+			const renderClass = classifyToolRenderClass(part.name, part.args, part.result);
+			if (renderClass === 'hidden') {
 				// info reply 档写（out:// 等）回执：回复正文已在 text part 注入，抑制工具卡防重复
-			} else if (EXPLORE_ACTIVITY_TOOL_NAMES.has(part.name) && !isInternalUrlToolCall(part.name, part.args)) {
+				continue;
+			}
+			if (renderClass === 'outcome_marker') {
+				// info 显式分段标记：不可见，供 preflight/outcome 切分
+				merged.push({ type: 'outcome_marker' });
+				continue;
+			}
+			if (renderClass === 'activity') {
 				// info 探索类工具保留 legacy activity 行（groupActivities 折叠为「探索组」，与上游一致观感）
 				const mini = structuredToLegacyAgentXml({ _asyncAssistant: 1, v: 1, parts: [part] });
 				merged.push(...extractToolSegments(mini, t).segments);
-			} else if (
-				WRITE_TOOLS.has(canonicalToolName(part.name)) &&
-				!isInternalUrlToolCall(part.name, part.args)
-			) {
+				continue;
+			}
+			if (renderClass === 'file_edit') {
 				// info 文件写/编辑工具走 legacy 分段：产出独立文件修改卡片（含 hashline 补丁预览与真实 diff 消费），
 				// info 不落入通用 tool_call 卡（通用卡只展示参数摘要，无修改内容预览）
 				const mini = structuredToLegacyAgentXml({ _asyncAssistant: 1, v: 1, parts: [part] });
 				merged.push(...extractToolSegments(mini, t).segments);
-			} else {
-				// info 结果型工具直接产出 tool_call 卡片段（AgentToolCard 渲染：参数摘要+状态徽标，可展开详情）
-				merged.push({
-					type: 'tool_call',
-					name: part.name,
-					args: part.args,
-					result: part.result,
-					success: part.success,
-				});
+				continue;
 			}
+			// info 结果型工具直接产出 tool_call 卡片段（AgentToolCard 渲染：参数摘要+状态徽标，可展开详情）
+			merged.push({
+				type: 'tool_call',
+				name: part.name,
+				args: part.args,
+				result: part.result,
+				success: part.success,
+			});
 		}
 		/** `parts: []` 或仅有空 text 时落盘 JSON 无可见内容，避免把原始协议串显示给用户 */
 		if (merged.length === 0) {

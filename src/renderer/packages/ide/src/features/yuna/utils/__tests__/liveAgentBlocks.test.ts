@@ -198,15 +198,104 @@ describe('liveAgentBlocks', () => {
 		let st = createEmptyLiveAgentBlocks();
 		st = applyLiveAgentChatPayload(st, { type: 'thinking_delta', text: 'Planning edits' });
 		st = applyLiveAgentChatPayload(st, {
-			type: 'tool_progress',
-			name: 'Grep',
-			phase: 'executing',
+			type: 'tool_input_delta',
+			name: 'grep',
+			partialJson: '{"pattern":"x"}',
+			index: 0,
 		});
 		st = applyLiveAgentChatPayload(st, { type: 'delta', text: 'Done.' });
 		const segs = liveBlocksToAssistantSegments(st.blocks, defaultT);
 		expect(segs[0]?.type).toBe('thinking');
 		expect(segs[1]?.type).toBe('activity');
 		expect(segs[2]?.type).toBe('markdown');
+	});
+
+	it('命令类工具执行中渲染 tool_call 工具卡（不再被待定活动抑制）', () => {
+		let st = createEmptyLiveAgentBlocks();
+		st = applyLiveAgentChatPayload(st, {
+			type: 'tool_call',
+			name: 'run_command',
+			args: '{"command":"pnpm test"}',
+			toolCallId: 'call-run-1',
+		});
+		const segs = liveBlocksToAssistantSegments(st.blocks, defaultT);
+		const tools = segs.filter((s) => s.type === 'tool_call');
+		expect(tools).toHaveLength(1);
+		expect(tools[0]).toMatchObject({
+			type: 'tool_call',
+			name: 'run_command',
+			args: { command: 'pnpm test' },
+			result: undefined,
+		});
+		expect(segs.some((s) => s.type === 'activity')).toBe(false);
+	});
+
+	it('命令类工具完成后 tool_call 携带结果与成功态', () => {
+		let st = createEmptyLiveAgentBlocks();
+		st = applyLiveAgentChatPayload(st, {
+			type: 'tool_call',
+			name: 'run_command',
+			args: '{"command":"pnpm test"}',
+			toolCallId: 'call-run-2',
+		});
+		st = applyLiveAgentChatPayload(st, {
+			type: 'tool_result',
+			name: 'run_command',
+			result: 'all passed',
+			success: true,
+			toolCallId: 'call-run-2',
+		});
+		const tools = liveBlocksToAssistantSegments(st.blocks, defaultT).filter((s) => s.type === 'tool_call');
+		expect(tools).toHaveLength(1);
+		expect(tools[0]).toMatchObject({
+			type: 'tool_call',
+			name: 'run_command',
+			result: 'all passed',
+			success: true,
+		});
+	});
+
+	it('tool_progress 不再产出重复活动行', () => {
+		let st = createEmptyLiveAgentBlocks();
+		st = applyLiveAgentChatPayload(st, { type: 'tool_progress', name: 'run_command', phase: 'executing' });
+		const segs = liveBlocksToAssistantSegments(st.blocks, defaultT);
+		expect(segs).toHaveLength(0);
+	});
+
+	it('begin_outcome 落定后产出不可见 outcome_marker 而非工具卡', () => {
+		let st = createEmptyLiveAgentBlocks();
+		st = applyLiveAgentChatPayload(st, {
+			type: 'tool_call',
+			name: 'begin_outcome',
+			args: '{}',
+			toolCallId: 'call-out-1',
+		});
+		let segs = liveBlocksToAssistantSegments(st.blocks, defaultT);
+		expect(segs.filter((s) => s.type === 'outcome_marker')).toHaveLength(1);
+		expect(segs.some((s) => s.type === 'tool_call')).toBe(false);
+
+		st = applyLiveAgentChatPayload(st, {
+			type: 'tool_result',
+			name: 'begin_outcome',
+			result: 'ok',
+			success: true,
+			toolCallId: 'call-out-1',
+		});
+		segs = liveBlocksToAssistantSegments(st.blocks, defaultT);
+		expect(segs.filter((s) => s.type === 'outcome_marker')).toHaveLength(1);
+		expect(segs.some((s) => s.type === 'tool_call')).toBe(false);
+	});
+
+	it('begin_outcome 参数流阶段不产出分段标记', () => {
+		let st = createEmptyLiveAgentBlocks();
+		st = applyLiveAgentChatPayload(st, {
+			type: 'tool_input_delta',
+			name: 'begin_outcome',
+			partialJson: '{}',
+			index: 0,
+		});
+		const segs = liveBlocksToAssistantSegments(st.blocks, defaultT);
+		expect(segs).toHaveLength(0);
 	});
 
 	it('nested 子 agent 的 thinking 与输出不进入主聊天块', () => {
