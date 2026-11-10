@@ -14,6 +14,8 @@ import {
   budgetToolResults,
   stringifyAgentAssistantPayload,
 } from './structuredAssistantCore';
+// info 手动压缩无操作原因（供 /compact 精确回显，不再把任何 no-op 归因为阈值）
+import type { CompactionNoOpReason } from './compactCommandCore';
 // info 预算裁剪工具保护（内部引用读取 / 不可重现结果不裁剪；匹配器为整工具名或谓词两种形态）
 import {
   DEFAULT_PROTECTED_TRIM_MATCHERS,
@@ -182,6 +184,8 @@ export interface CompactResult {
    * 避免压缩清锚后计量条低估至接近零（与触发判定同源）
    */
   nonMessagePrefixTokens?: number;
+  /** 手动压缩无操作原因（仅 /compact 手动路径消费） */
+  skipReason?: CompactionNoOpReason;
 }
 
 /**
@@ -948,6 +952,57 @@ export function escapeSummaryBoundaryTags(text: string): string {
  */
 export function wrapConversationForSummary(rendered: string): string {
   return '<' + CONVERSATION_BOUNDARY_TAG + '>\n' + rendered + '\n</' + CONVERSATION_BOUNDARY_TAG + '>';
+}
+
+/**
+ * 构造历史摘要指令：记忆上下文在前，对话正文居中，手动 focus 指令在后。
+ * 无对应片段时自动省略，避免空段落影响摘要模型判断。
+ */
+export function buildHistorySummaryInstruction(input: {
+  /** 已包裹边界的对话正文 */
+  conversation: string;
+  /** 压缩前记忆上下文 */
+  memoryContext?: string;
+  /** 手动 /compact focus 指令 */
+  focus?: string;
+}): string {
+  const memoryContext = input.memoryContext?.trim() ?? '';
+  const focus = input.focus?.trim() ?? '';
+  return [
+    memoryContext ? `[记忆上下文]\n${memoryContext}` : '',
+    input.conversation,
+    focus ? `[压缩重点]\n${focus}` : '',
+  ]
+    .filter((part) => part.length > 0)
+    .join('\n\n');
+}
+
+/**
+ * 构造原生压缩 instructions：基础摘要指令不可缺省，focus 与记忆上下文只能追加。
+ * Anthropic 的 compaction.instructions 会替换 API 默认摘要指令，只传 focus 会丢失摘要格式与抗注入约束。
+ */
+export function buildNativeCompactionInstructions(input: {
+  /** 基础摘要指令 */
+  basePrompt: string;
+  /** 压缩前记忆上下文 */
+  memoryContext?: string;
+  /** 手动 /compact focus 指令 */
+  focus?: string;
+}): string | undefined {
+  const basePrompt = input.basePrompt.trim();
+  const memoryContext = input.memoryContext?.trim() ?? '';
+  const focus = input.focus?.trim() ?? '';
+  // info 无额外指令时保持原生压缩的 API 默认行为
+  if (!memoryContext && !focus) {
+    return undefined;
+  }
+  return [
+    memoryContext ? `[记忆上下文]\n${memoryContext}` : '',
+    basePrompt,
+    focus ? `Additional focus: ${focus}` : '',
+  ]
+    .filter((part) => part.length > 0)
+    .join('\n\n');
 }
 
 /** 包裹既有摘要的边界（供增量合并使用；摘要正文已转义） */
@@ -2095,7 +2150,7 @@ export function compactHistoryForSend(
     options.toolResultBudgetTokens ?? HISTORY_TOOL_RESULT_BUDGET_TOKENS_DEFAULT;
   // info 空历史不压缩原样返回
   if (history.length === 0) {
-    return { items: history, level: 'none' };
+    return { items: history, level: 'none', skipReason: 'no-messages' };
   }
   // info 非消息前缀（system prompt + 工具定义）估算：从历史内锚一次推导，
   // 供全部锚定判定与压缩后残余守卫共用——「system 主导」会话缺失该值时，
@@ -2206,6 +2261,7 @@ export function compactHistoryForSend(
       items: tightened,
       level: globalBudget.changed ? 'budget' : 'none',
       nonMessagePrefixTokens: prefixTokens,
+      skipReason: 'no-compactable-range',
     };
   }
   // info 深度工具结果折叠（丢条前的最后一道防线）：

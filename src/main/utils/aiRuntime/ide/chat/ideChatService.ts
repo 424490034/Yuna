@@ -665,6 +665,8 @@ import {
   shakeHistoryForModelSend,
   SUMMARY_HANDOFF_FORMAT_GUIDE,
   SUMMARY_HANDOFF_UPDATE_GUIDE,
+  buildHistorySummaryInstruction,
+  buildNativeCompactionInstructions,
   wrapConversationForSummary,
   wrapPreviousSummaryForSummary,
   shouldPersistBudgetTrim,
@@ -1253,9 +1255,13 @@ import {
   type AgentToolResultContentBlock,
 } from './structuredAssistantCore';
 import {
+  isManualIdeCompactionMethod,
   planIdeCompactionMethods,
   resolveIdeCompactionMethodOrder,
+  type IdeCompactionMethod,
 } from './compactionMethodOrderCore';
+// info 手动压缩无操作原因（/compact 回显精确归因）
+import type { CompactionNoOpReason } from './compactCommandCore';
 import type {
   IdeSnapcompactBlock,
   IdeSnapcompactFileOps,
@@ -2355,6 +2361,8 @@ async function generateHistorySummary(
   signal?: AbortSignal,
   /** 记忆后端压缩前上下文（拼入摘要 prompt；无则不注入） */
   extraContext?: string,
+  /** 手动 /compact focus 指令（拼入摘要 prompt；无则不注入） */
+  customInstructions?: string,
 ): Promise<{ text: string; isFallback: boolean } | null> {
   // info 空历史短路：摘要区间为空（保留窗口覆盖全部消息/历史被截断）时无内容可摘要，
   // info 禁止对空区间发起 LLM 调用生成"无任务记录"式空摘要并污染跨轮缓存
@@ -2390,11 +2398,12 @@ async function generateHistorySummary(
       ? `${rendered.slice(0, HISTORY_SUMMARY_INPUT_MAX_CHARS)}\n\n…（超长部分已省略）`
       : rendered,
   );
-  // info 记忆后端压缩前上下文拼接（拼接进摘要指令；无则原样）
-  const instructionText =
-    extraContext && extraContext.trim()
-      ? `[记忆上下文]\n${extraContext.trim()}\n\n${budgeted}`
-      : budgeted;
+  // info 记忆上下文与手动 focus 指令拼接进摘要指令（无则不注入）
+  const instructionText = buildHistorySummaryInstruction({
+    conversation: budgeted,
+    ...(extraContext ? { memoryContext: extraContext } : {}),
+    ...(customInstructions ? { focus: customInstructions } : {}),
+  });
   // info 交接侧请求（原地交接）：系统提示与 prompt 缓存键沿用主链路口径，对话正文作为尾部 user
   // info 消息（唯一分歧点，缓存前缀与上一轮一致）；摘要侧请求不携带工具，工具选择语义为 none
   const sideRequest = buildHandoffSideRequest({
@@ -2658,6 +2667,10 @@ async function tryNativeCompaction(input: {
   oauthToken?: string;
   /** 压缩复用快照接线（持久化恢复 + 回写通道；缺省不恢复不落库） */
   reuse?: CompactionReuseRuntime;
+  /** 手动 /compact focus 指令（原生压缩请求透传） */
+  instructions?: string;
+  /** 压缩前记忆上下文（与本地摘要同源，追加到原生压缩 instructions） */
+  extraContext?: string;
 }): Promise<NativeCompactionOutcome> {
   if (!isNativeCompactionEnabled() || !input.config.apiKey?.trim()) {
     return null;
@@ -2690,6 +2703,12 @@ async function tryNativeCompaction(input: {
     tools: prefixSource.tools,
     messages: input.history.map((item) => ({ role: item.role, content: item.content })),
   });
+  // info Anthropic instructions 会替换 API 默认摘要指令：focus/记忆只能追加，不能单独替换基础指令
+  const nativeInstructions = buildNativeCompactionInstructions({
+    basePrompt: HISTORY_SUMMARY_SYSTEM_PROMPT,
+    ...(input.instructions ? { focus: input.instructions } : {}),
+    ...(input.extraContext ? { memoryContext: input.extraContext } : {}),
+  });
   const cacheKey = createHash('sha256')
     .update(
       JSON.stringify({
@@ -2697,6 +2716,7 @@ async function tryNativeCompaction(input: {
         tools: prefix.tools,
         history: prefix.history,
         thinking: prefix.thinking,
+        instructions: nativeInstructions ?? '',
       }),
     )
     .digest('hex');
@@ -2772,7 +2792,13 @@ async function tryNativeCompaction(input: {
         apiKey: input.config.apiKey,
         model: input.config.modelId,
         input: responsesInput,
-        ...(prefix.system ? { instructions: prefix.system } : {}),
+        ...(prefix.system || nativeInstructions
+          ? {
+              instructions: [prefix.system, nativeInstructions]
+                .filter((part): part is string => Boolean(part && part.trim()))
+                .join('\n\n'),
+            }
+          : {}),
         ...(prefix.tools.length > 0 ? { tools: prefix.tools } : {}),
         ...(input.headers ? { headers: input.headers } : {}),
       },
@@ -2801,6 +2827,7 @@ async function tryNativeCompaction(input: {
     ...(input.oauthToken ? { oauthToken: input.oauthToken } : {}),
     // info 接口版本覆盖（provider 配置 anthropicApiVersion 时生效；缺省 2023-06-01 零变化）
     ...(input.config.anthropicApiVersion ? { apiVersion: input.config.anthropicApiVersion } : {}),
+    ...(nativeInstructions ? { instructions: nativeInstructions } : {}),
     system: prefix.system,
     tools: prefix.tools,
     messages: prefix.history,
@@ -2999,6 +3026,10 @@ export async function compactHistoryForModelSend(
   threadId?: string,
   /** 主模型 id（snapcompact 能力与形状选择；缺省取 summaryConfig） */
   readerModelId?: string,
+  /** 手动 /compact 模式覆盖的方法顺序（缺省沿用设置域顺序） */
+  methodOrderOverride?: readonly IdeCompactionMethod[],
+  /** 手动 /compact focus 指令（注入摘要 prompt，并跳过缓存摘要复用） */
+  summaryInstructions?: string,
 ): Promise<{
   items: IdeChatHistoryItem[];
   level: 'none' | 'budget' | 'summary' | 'fallback';
@@ -3034,12 +3065,18 @@ export async function compactHistoryForModelSend(
   incompressible?: boolean;
   /** 非消息前缀（system prompt + 工具定义）token 估算（含 incompressible 早退时） */
   nonMessagePrefixTokens?: number;
+  /** 手动压缩无操作原因（/compact 精确回显） */
+  skipReason?: CompactionNoOpReason;
 }> {
   // info token 上限 = 设置域命中覆盖值；缺省沿用有效上下文窗口公式（窗口 − 摘要输出预留 − 预留 buffer；约 85% 窗口触发）
   const tokenLimit =
     typeof thresholdTokensOverride === 'number' && thresholdTokensOverride > 0
       ? Math.floor(thresholdTokensOverride)
       : computeCompactTokenLimit(contextWindowTokens, maxOutputTokens);
+  // info 空历史直接回传无操作原因（手动命令据此回显，不空跑摘要模型）
+  if (history.length === 0) {
+    return { items: history, level: 'none', skipReason: 'no-messages' };
+  }
   // info 压缩门与计量条共用会话模型计数上下文，避免字符启发式与 tokenizer 口径分叉
   const tokenContext: TokenEstimateContext = {
     modelId: config.modelId,
@@ -3075,10 +3112,24 @@ export async function compactHistoryForModelSend(
     maxOutputTokens,
   );
   const recentKeep = COMPACT_RECENT_KEEP;
-  // info 压缩方法顺序：remote → snapcompact → handoff → shake → soft（按能力过滤）
-  const methodOrder = resolveIdeCompactionMethodOrder(
-    readAgentSettingsSnapshot().compactionMethodOrder,
-  );
+  // info 压缩方法顺序：手动模式覆盖优先，缺省走设置域顺序（remote → snapcompact → handoff → shake → soft）
+  const methodOrder =
+    methodOrderOverride && methodOrderOverride.length > 0
+      ? [...methodOrderOverride]
+      : resolveIdeCompactionMethodOrder(
+          readAgentSettingsSnapshot().compactionMethodOrder,
+        );
+  // info 手动 /compact 跳过 handoff/shake：二者不是手动摘要方法，不能把交接文档或机械裁剪当成压缩
+  const manualMethodOrder = manualCommand
+    ? methodOrder.filter(isManualIdeCompactionMethod)
+    : methodOrder;
+  if (manualCommand && manualMethodOrder.length === 0) {
+    return {
+      items: history,
+      level: 'none',
+      skipReason: 'no-manual-method',
+    };
+  }
   // info snapcompact 仅在读取模型支持图片输入时启用（优先取主模型能力）
   const snapReaderModelId =
     prefixContext?.readerModelId ?? readerModelId ?? config.modelId;
@@ -3086,10 +3137,23 @@ export async function compactHistoryForModelSend(
     prefixContext?.supportsVision ??
     (config.capabilities?.supportsVision === true ||
       /glm-5\.3(?:$|[-_/])/i.test(snapReaderModelId));
-  const plannedMethods = planIdeCompactionMethods(methodOrder, {
+  const plannedMethods = planIdeCompactionMethods(manualMethodOrder, {
     remote: true,
     snapcompact: snapcompactAvailable,
   });
+  // info 显式模式无可用方法（如 snapcompact 但模型无视觉）：直接回传原因，不回退到未授权模式
+  if (plannedMethods.length === 0) {
+    return {
+      items: history,
+      level: 'none',
+      skipReason: 'mode-unavailable',
+    };
+  }
+  // info 手动 focus 指令：原生压缩与本地摘要共用；存在时禁止复用旧摘要
+  const focusInstructions = summaryInstructions?.trim() ?? '';
+  // info 可生成本地摘要的方法：无这些方法时，原生/snapcompact 失败必须报错，不能退化为丢条 fallback
+  const summaryCapable =
+    plannedMethods.includes('handoff') || plannedMethods.includes('soft');
   // info 非消息前缀（system prompt + 工具定义）估算：从历史内锚一次推导，
   // 与 compactHistoryForSend 内部推导同源（同为锚定差值），供门禁与残余守卫共用
   const nonMessagePrefixTokens = deriveNonMessagePrefixTokens(history);
@@ -3180,6 +3244,10 @@ export async function compactHistoryForModelSend(
     summaryText: null,
     force,
   });
+  // info 保留窗口覆盖全部历史：没有可压缩区间，直接回传原因（手动命令不再误报阈值）
+  if (afterBudget.skipReason) {
+    return afterBudget;
+  }
   // info 裁剪后复估：仅当预算裁剪已降到阈值内才按 budget 收尾；
   // info 仍超限时继续走摘要压缩，避免「裁剪看似成功、发送仍溢出」
   const afterBudgetStillOver = estimateHistoryTokens(afterBudget.items) > tokenLimit;
@@ -3209,8 +3277,17 @@ export async function compactHistoryForModelSend(
       budgetTrimPlan,
     };
   }
+  // info 压缩前记忆上下文：原生压缩与本地摘要共用同一份，避免两条线路语义分叉
+  const compactionHistory = history.slice(0, Math.max(0, history.length - recentKeep));
+  const compactionExtraContext =
+    plannedMethods.includes('remote') || summaryCapable
+      ? await buildPreCompactionMemoryContext(
+          compactionHistory.map((item) => `${item.role}: ${item.content}`),
+        ).catch(() => undefined)
+      : undefined;
   // info 本地优先：预算裁剪仍超限时先做机械丢弃（可恢复工具结果文本 -> 占位），
   // info 达标则跳过原生/本地摘要 LLM；避免每次压缩都等待摘要模型，且保留消息结构
+  let methodFailure = false;
   const nativeOutcome = plannedMethods.includes('remote')
     ? await tryNativeCompaction({
     config,
@@ -3259,80 +3336,102 @@ export async function compactHistoryForModelSend(
   if (nativeOutcome && !nativeOutcome.ok) {
     aiLogger.warn(`[ide-agent] 原生压缩失败，走本地摘要: reason=${nativeOutcome.reason}`);
   }
+  // info 原生方法已计划但未成功（含不可用返回 null）：标记方法失败，供无本地摘要兜底时阻断丢条 fallback
+  if (plannedMethods.includes('remote')) {
+    methodFailure = true;
+  }
   // info snapcompact：本地帧归档（严格顺序中位于原生之后、handoff 之前）
-  if (plannedMethods.includes('snapcompact') && threadId) {
-    const snapPrev = snapcompactStateByThread.get(threadId);
-    const snapHistory = history.slice(0, Math.max(0, history.length - recentKeep));
-    if (snapHistory.length > 0) {
-      try {
-        const snap = await getIdeToolWorkerClient().snapcompact({
-          messages: buildSnapcompactMessages(snapHistory),
-          firstKeptEntryId: 'snapcompact',
-          tokensBefore: estimateBefore,
-          ...(cachedSummary?.lastSummary
-            ? { previousSummary: cachedSummary.lastSummary }
-            : {}),
-          ...(snapPrev?.preserveData
-            ? { previousPreserveData: snapPrev.preserveData }
-            : {}),
-          fileOps: collectSnapcompactFileOps(snapHistory),
-          model: {
-            ...(snapReaderModelId ? { id: snapReaderModelId } : {}),
-            ...(prefixContext?.readerApiProtocol ?? config.apiProtocol
-              ? { api: prefixContext?.readerApiProtocol ?? config.apiProtocol }
+  if (plannedMethods.includes('snapcompact')) {
+    if (!threadId) {
+      methodFailure = true;
+    } else {
+      const snapPrev = snapcompactStateByThread.get(threadId);
+      const snapHistory = compactionHistory;
+      if (snapHistory.length > 0) {
+        try {
+          const snap = await getIdeToolWorkerClient().snapcompact({
+            messages: buildSnapcompactMessages(snapHistory),
+            firstKeptEntryId: 'snapcompact',
+            tokensBefore: estimateBefore,
+            ...(cachedSummary?.lastSummary
+              ? { previousSummary: cachedSummary.lastSummary }
               : {}),
-          },
-        });
-        const snapSend = compactHistoryForSend(history, {
-          tokenLimit,
-          recentKeep,
-          toolResultBudgetTokens,
-          summaryText: snap.summary,
-          force,
-        });
-        const fits =
-          estimateHistoryTokensAnchored(
-            snapSend.items,
-            nonMessagePrefixTokens,
-            tokenContext,
-          ) +
-            snap.estimatedImageTokens <=
-          tokenLimit;
-        if (snapSend.level === 'summary' && fits) {
-          snapcompactStateByThread.set(threadId, {
-            summary: snap.summary,
-            blocks: snap.blocks,
-            estimatedImageTokens: snap.estimatedImageTokens,
-            preserveData: snap.preserveData,
+            ...(snapPrev?.preserveData
+              ? { previousPreserveData: snapPrev.preserveData }
+              : {}),
+            fileOps: collectSnapcompactFileOps(snapHistory),
+            model: {
+              ...(snapReaderModelId ? { id: snapReaderModelId } : {}),
+              ...(prefixContext?.readerApiProtocol ?? config.apiProtocol
+                ? { api: prefixContext?.readerApiProtocol ?? config.apiProtocol }
+                : {}),
+            },
           });
-          aiLogger.info(
-            `[ide-agent] snapcompact 压缩完成: frames=${snap.blocks.filter((block) => block.type === 'image').length}, imageTokens=${snap.estimatedImageTokens}, summaryLen=${snap.summary.length}`,
+          const snapSend = compactHistoryForSend(history, {
+            tokenLimit,
+            recentKeep,
+            toolResultBudgetTokens,
+            summaryText: snap.summary,
+            force,
+          });
+          const fits =
+            estimateHistoryTokensAnchored(
+              snapSend.items,
+              nonMessagePrefixTokens,
+              tokenContext,
+            ) +
+              snap.estimatedImageTokens <=
+            tokenLimit;
+          if (snapSend.level === 'summary' && fits) {
+            snapcompactStateByThread.set(threadId, {
+              summary: snap.summary,
+              blocks: snap.blocks,
+              estimatedImageTokens: snap.estimatedImageTokens,
+              preserveData: snap.preserveData,
+            });
+            aiLogger.info(
+              `[ide-agent] snapcompact 压缩完成: frames=${snap.blocks.filter((block) => block.type === 'image').length}, imageTokens=${snap.estimatedImageTokens}, summaryLen=${snap.summary.length}`,
+            );
+            return {
+              ...snapSend,
+              level: 'summary',
+              line: 'snapcompact',
+              lastSummary: snap.summary,
+              snapcompactBlocks: snap.blocks,
+              snapcompactEstimatedImageTokens: snap.estimatedImageTokens,
+              snapcompactPreserveData: snap.preserveData,
+              ...(snapSend.summarizedUpTo !== undefined
+                ? { summarizedUpTo: snapSend.summarizedUpTo }
+                : {}),
+            };
+          }
+          methodFailure = true;
+        } catch (err) {
+          methodFailure = true;
+          aiLogger.warn(
+            `[ide-agent] snapcompact 压缩失败，继续后续方法: ${err instanceof Error ? err.message : String(err)}`,
           );
-          return {
-            ...snapSend,
-            level: 'summary',
-            line: 'snapcompact',
-            lastSummary: snap.summary,
-            snapcompactBlocks: snap.blocks,
-            snapcompactEstimatedImageTokens: snap.estimatedImageTokens,
-            snapcompactPreserveData: snap.preserveData,
-            ...(snapSend.summarizedUpTo !== undefined
-              ? { summarizedUpTo: snapSend.summarizedUpTo }
-              : {}),
-          };
         }
-      } catch (err) {
-        aiLogger.warn(
-          `[ide-agent] snapcompact 压缩失败，继续后续方法: ${err instanceof Error ? err.message : String(err)}`,
-        );
+      } else {
+        methodFailure = true;
       }
     }
   }
+  // info 无本地摘要兜底时，已计划的方法全部失败必须报错，禁止退化为丢最旧消息的 fallback
+  if (!summaryCapable && methodFailure) {
+    return {
+      items: history,
+      level: 'none',
+      skipReason: 'method-failed',
+    };
+  }
   // info 复用判定：缓存存在且"缓存摘要 + 新增内容"未超限时跳过 LLM 调用（旧数据无 lastSummary 走 regenerate 分支）
-  const summaryEnabled =
-    plannedMethods.includes('handoff') || plannedMethods.includes('soft');
+  const summaryEnabled = summaryCapable;
+  // info 手动 focus 指令要求重新生成摘要，禁止复用旧摘要（否则用户指令被静默忽略）
   const needRegen =
-    summaryEnabled && shouldRegenerateSummary(cachedSummary, history, tokenLimit);
+    summaryEnabled &&
+    (focusInstructions.length > 0 ||
+      shouldRegenerateSummary(cachedSummary, history, tokenLimit));
   // info L2：缓存复用（含 delta 增量合并）或当前会话模型生成摘要
   // info isFallback：extractive 兜底文本仅本次发送生效，不持久化为跨轮摘要（失败不产出正式摘要）
   let summaryText: string | null = null;
@@ -3377,16 +3476,13 @@ export async function compactHistoryForModelSend(
       summaryText = cachedSummary.lastSummary;
     }
   } else if (summaryEnabled) {
-    // info 压缩前记忆注入：拼接摘要 prompt；失败静默走后续压缩
-    const compactionHistory = history.slice(0, history.length - recentKeep);
-    const compactionExtraContext = await buildPreCompactionMemoryContext(
-      compactionHistory.map((item) => `${item.role}: ${item.content}`),
-    ).catch(() => undefined);
+    // info 压缩前记忆注入：与原生压缩共用同一份上下文；失败静默走后续压缩
     const generated = await generateHistorySummary(
       config,
       compactionHistory,
       signal,
       compactionExtraContext,
+      focusInstructions,
     );
     if (generated) {
       summaryText = generated.text;

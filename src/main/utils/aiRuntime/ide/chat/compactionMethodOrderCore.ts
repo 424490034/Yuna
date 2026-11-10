@@ -37,6 +37,14 @@ export function isIdeCompactionMethod(value: unknown): value is IdeCompactionMet
 }
 
 /**
+ * 判断方法是否可在手动 /compact 中执行：
+ * handoff/shake 属于自动维护方法，手动命令必须跳过，避免把交接文档或机械裁剪误当成摘要压缩。
+ */
+export function isManualIdeCompactionMethod(method: IdeCompactionMethod): boolean {
+  return method === 'remote' || method === 'snapcompact' || method === 'soft';
+}
+
+/**
  * 解析压缩方法顺序：过滤非法项、去重、保持首次出现顺序。
  * 缺失或为空时回退默认顺序，避免关闭压缩能力。
  */

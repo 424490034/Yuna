@@ -114,6 +114,8 @@ export type ChatMessage = {
 	meta?: {
 		asyncJob?: ChatAsyncJobMeta;
 		compaction?: ChatCompactionMeta;
+		/** 手动 /compact 命令原文（仅展示，不进入模型上下文） */
+		compactCommand?: boolean;
 		/** 压缩救援分隔线（细线+徽标；与主进程 CompactionDivider 结构一致） */
 		compactionDivider?: {
 			/** 类型标记（分隔线识别键，与压缩卡互斥） */

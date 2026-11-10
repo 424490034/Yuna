@@ -5,6 +5,7 @@ import { describe, expect, it } from '@jest/globals';
 
 import {
   DEFAULT_IDE_COMPACTION_METHOD_ORDER,
+  isManualIdeCompactionMethod,
   planIdeCompactionMethods,
   resolveIdeCompactionMethodOrder,
 } from '../compactionMethodOrderCore';
@@ -46,5 +47,15 @@ describe('planIdeCompactionMethods', () => {
         snapcompact: true,
       }),
     ).toEqual([...DEFAULT_IDE_COMPACTION_METHOD_ORDER]);
+  });
+});
+
+describe('isManualIdeCompactionMethod', () => {
+  it('仅 remote / snapcompact / soft 可在手动 /compact 中执行', () => {
+    expect(isManualIdeCompactionMethod('remote')).toBe(true);
+    expect(isManualIdeCompactionMethod('snapcompact')).toBe(true);
+    expect(isManualIdeCompactionMethod('soft')).toBe(true);
+    expect(isManualIdeCompactionMethod('handoff')).toBe(false);
+    expect(isManualIdeCompactionMethod('shake')).toBe(false);
   });
 });

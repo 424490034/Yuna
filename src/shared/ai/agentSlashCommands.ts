@@ -30,7 +30,7 @@ export interface YunaBuiltinSlashCommandDefinition {
 
 /** 平台内置命令清单 */
 export const YUNA_BUILTIN_SLASH_COMMANDS: readonly YunaBuiltinSlashCommandDefinition[] = [
-  { name: 'compact', description: '压缩当前对话上下文' },
+  { name: 'compact', description: '压缩当前对话上下文（可指定 soft/remote/snapcompact 与 focus）' },
   { name: 'context', aliases: ['上下文'], description: '查看上下文来源占用' },
   { name: 'export', aliases: ['导出'], description: '导出当前会话（md/json/docx/xlsx/pptx）' },
   { name: 'share', aliases: ['分享'], description: '生成脱敏会话片段并复制路径' },
