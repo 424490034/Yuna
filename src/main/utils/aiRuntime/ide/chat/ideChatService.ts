@@ -55,6 +55,13 @@ import {
 } from '../prompts/builtinPromptCatalog';
 // 行为档位（persona / delegationBias）读取，设置切片归一守卫
 import { readAgentBehavior } from '../prompts/agentBehaviorCore';
+import {
+  getEffectivePersonaFingerprint,
+  resolveEffectivePersonaState,
+} from '../persona/personaService';
+import { buildPersonaPromptSection } from '../persona/personaPrompt';
+import { insertLorebookDepthEntries } from '../persona/personaLorebookCore';
+import { buildEffectivePersonaLorebookTurn } from '../persona/personaLorebookService';
 import { collectStreamResult } from '../../core/streamCollector';
 // info 步级 usage 提取 + 轮级累计（失败/中止轮落账源）
 import { extractStepUsage, mergeUsage, type AccumulatedUsage } from '../../core/usageObserver';
@@ -13179,48 +13186,25 @@ function buildContinuationNudgeSection(options: {
 }
 
 /**
- * 构建行为档位注入段（名字体系 + 身份介绍 + persona 人设卡 + 性格微调 + delegationBias 委派策略）
+ * 构建行为档位注入段（文件型人格 + 名字体系 + 身份介绍 + persona 人设卡 + 性格微调 + 委派策略）
+ * @param workspaceRoot 当前工作区根（用于解析生效人设）
  * @returns 段文本；默认档且全部自定义为空时返回空串（零注入零漂移）
  */
-function buildAgentBehaviorSection(): string {
-  const behavior = readAgentBehavior();
-  const parts: string[] = [];
-  // info 名字体系段（openclaw IDENTITY theme 式：agent 名 + 用户称呼）
-  const nameParts: string[] = [];
-  if (behavior.agentName) {
-    nameParts.push(`你的名字是「${behavior.agentName}」。`);
+async function buildAgentBehaviorSection(
+  workspaceRoot?: string,
+  threadId?: string,
+): Promise<string> {
+  try {
+    // info 多人设生效配置与文件型人格（不可用时回落旧行为档位）
+    const persona = await resolveEffectivePersonaState(workspaceRoot, threadId);
+    return buildPersonaPromptSection({ config: persona.config, files: persona.files });
+  } catch {
+    // info 人设结构不可用时不阻断对话，继续使用旧行为档位
+    return buildPersonaPromptSection({
+      config: readAgentBehavior(),
+      files: { IDENTITY: '', SOUL: '', AGENTS: '', USER: '' },
+    });
   }
-  if (behavior.userNickname) {
-    nameParts.push(`称呼用户为「${behavior.userNickname}」。`);
-  }
-  if (nameParts.length > 0) {
-    parts.push(nameParts.join(''));
-  }
-  // info 身份介绍前置（openclaw IDENTITY theme 式一句话）
-  if (behavior.customIdentity) {
-    parts.push(behavior.customIdentity);
-  }
-  // info persona 段：自定义人设整体覆盖预设卡；仅非默认档且无自定义时取预设卡
-  if (behavior.customPersona) {
-    parts.push(behavior.customPersona);
-  } else if (behavior.personality !== 'default') {
-    const personaText = catalogPromptText(`persona.${behavior.personality}`, '');
-    if (personaText) {
-      parts.push(personaText);
-    }
-  }
-  // info 性格微调段（与预设卡/自定义人设拼接追加，优先级最低不覆盖前述段落）
-  if (behavior.personalityNote) {
-    parts.push(`性格补充：${behavior.personalityNote}`);
-  }
-  // info 委派段（二期行为不变）
-  if (behavior.delegationBias !== 'gated') {
-    const delegationText = catalogPromptText(`delegation.${behavior.delegationBias}`, '');
-    if (delegationText) {
-      parts.push(delegationText);
-    }
-  }
-  return parts.join('\n\n');
 }
 
 /**
@@ -13479,7 +13463,7 @@ async function buildIdeSystemPrompt(
   }
   // info 行为档位注入（persona 语气 / delegationBias 委派策略）：仅非默认档注入段，
   // info default/gated = 零注入零漂移；设置变更经 notifyPromptCatalogChanged 失效本缓存后新轮生效
-  const behaviorSection = buildAgentBehaviorSection();
+  const behaviorSection = await buildAgentBehaviorSection(workspaceRoot, threadId);
   if (behaviorSection) {
     sections.push(behaviorSection);
   }
@@ -16130,9 +16114,17 @@ export async function runIdeChatTurn(
     const maxOutputTokens = threadRuntime.ok
       ? threadRuntime.runtime.maxOutputTokens
       : resolution.maxOutputTokens;
+    // info 生效人设参与缓存指纹：切换人设或编辑人设文件后新轮重建 system
+    let personaFingerprint = 'unavailable';
+    try {
+      personaFingerprint = await getEffectivePersonaFingerprint(workspaceRoot, threadId);
+    } catch {
+      // info 人设结构不可用时按不可用标记参与指纹
+    }
     const baseSystemFingerprint = [
       threadId,
       workspaceRoot ?? '',
+      personaFingerprint,
       options.mode ?? '',
       options.builtinRole ?? '',
       options.planExecute?.fromAbsPath ?? '',
@@ -16693,6 +16685,27 @@ export async function runIdeChatTurn(
       preSendThreshold.source === 'config' ? preSendThreshold.thresholdTokens : undefined,
     );
     const compactedHistory = compacted.items;
+    // info 人设世界书：按 ST 语义扫描最近消息，命中内容并入轮次上下文；atDepth 条目插入历史
+    let personaLorebook: Awaited<ReturnType<typeof buildEffectivePersonaLorebookTurn>> = null;
+    if (workspaceRoot) {
+      try {
+        personaLorebook = await buildEffectivePersonaLorebookTurn({
+          workspaceKey: workspaceRoot,
+          threadId,
+          messages: [...compactedHistory]
+            .reverse()
+            .map((item) => item.content)
+            .filter((content) => content.trim().length > 0),
+          // info 轮次按完整历史长度计（压缩后仍连续，避免 sticky/cooldown 因压缩重置）
+          turn: history.length,
+          maxContextTokens: contextWindowTokens,
+        });
+      } catch (error) {
+        aiLogger.warn(
+          `[ide-agent] 人设世界书扫描失败: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
     // info 计量口径前缀（与 compactHistoryForModelSend 内部门禁推导同源；锚定差值一次求值复用）
     const nonMessagePrefixTokensForMeter = deriveNonMessagePrefixTokens(history, tokenContext);
     // info 计量条 usedTokens：压缩清锚后用「本地历史 + 非消息前缀」真实残余口径，归因快照同源复用
@@ -16808,12 +16821,21 @@ export async function runIdeChatTurn(
       goalContinuation: options.goalContinuation === true,
       resumeTranscript: options.resumeTranscript !== undefined,
     });
-    // info 轮次上下文注入（git 快照/记忆召回）：追加到最后一条 user 消息而非 system，
+    // info 人设世界书块并入轮次上下文（位置 before/after/AN/EM 与 system 深度条目）
+    if (personaLorebook?.blockText) {
+      prep.turnContextBlocks.push(personaLorebook.blockText);
+    }
+    // info 轮次上下文注入（git 快照/记忆召回/世界书）：追加到最后一条 user 消息而非 system，
     // info provider 前缀缓存可命中 [system][上一轮 user 消息之前] 的全部前缀，每轮重算收敛为单轮
     const turnContextSection = buildTurnContextSection(prep.turnContextBlocks);
+    // info 世界书 atDepth（user/assistant 角色）插入历史深度；system 角色已并入轮次块
+    const depthInjectedHistory =
+      personaLorebook && personaLorebook.depthEntries.length > 0
+        ? insertLorebookDepthEntries(screenshotHistory, personaLorebook.depthEntries)
+        : screenshotHistory;
     const contextInjectedHistory = turnContextSection
-      ? appendTurnContextToLastUser(screenshotHistory, turnContextSection)
-      : screenshotHistory;
+      ? appendTurnContextToLastUser(depthInjectedHistory, turnContextSection)
+      : depthInjectedHistory;
     // info goal 模式注入（PAR-47 已确认差异：追加 last user 尾部保 deepseek 前缀缓存）：
     // info 线程挂 enabled goal 时拼 <goal-mode-context>（active/budget-limit）；续跑轮追加 <goal-continuation>
     const goalRuntimeRef = getGoalModeRuntimeForThread(threadId);

@@ -9,9 +9,12 @@ const documentsDir =
       (process as unknown as NodeJS.Process).env.SystemDrive
     : '/') || '/';
 
+// info 调试实例可显式指定 ProgramData 目录后缀，避免与并行开发实例共用数据（仅开发态生效）
+const debugProgramDataName = (process as unknown as NodeJS.Process).env.YUNA_DEBUG_PROGRAM_DATA_NAME;
+
 // info 实时静态资源文件名称
 export const PROGRAM_DATA_NAME = isDevelopment
-  ? 'YuanPlatform-Dev'
+  ? debugProgramDataName || 'YuanPlatform-Dev'
   : 'YuanPlatform';
 
 // info 视频合并存放名称
@@ -61,6 +64,9 @@ export const MEMORY_FOLDER = 'memory';
 
 // info 性格文件夹名称（存放 agent 性格规则文件：SOUL.md / AGENTS.md / USER.md）
 export const PERSONALITY_FOLDER = 'personality';
+
+// info 多人设根文件夹名称（每套人设一个独立子目录）
+export const PERSONAS_FOLDER = 'personas';
 
 // info aiRuntime Skills 文件夹名称（存放 AI 运行时独立技能）
 export const AI_RUNTIME_SKILLS_FOLDER = 'skills';
@@ -137,6 +143,12 @@ export const PERSONALITY_FOLDER_PATH = path.join(
   PERSONALITY_FOLDER,
 );
 
+// info 多人设根路径（personas/registry.json + personas/<id>/）
+export const PERSONAS_FOLDER_PATH = path.join(
+  AI_RUNTIME_FOLDER_PATH,
+  PERSONAS_FOLDER,
+);
+
 // info aiRuntime Skills 文件夹路径（存放 AI 运行时独立技能）
 export const AI_RUNTIME_SKILLS_PATH = path.join(
   AI_RUNTIME_FOLDER_PATH,
@@ -161,5 +173,6 @@ export const PROGRAM_DATA_CHILD_FOLDER_LIST = [
   AI_RUNTIME_FOLDER_PATH,
   MEMORY_FOLDER_PATH,
   PERSONALITY_FOLDER_PATH,
+  PERSONAS_FOLDER_PATH,
   AI_RUNTIME_SKILLS_PATH,
 ];

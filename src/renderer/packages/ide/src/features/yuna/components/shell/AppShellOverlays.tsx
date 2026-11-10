@@ -171,6 +171,10 @@ export type AppShellOverlaysProps = {
 	onOpenCodeCliSettings?: () => void;
 	/** 当前线程 ACP 绑定的 CLI id（非空 = 智能体+ 行承载选中态） */
 	acpActiveCliId?: string | null;
+	/** 当前生效人设名称（+ 菜单悬浮展示） */
+	activePersonaName?: string;
+	/** 打开人设设置页 */
+	onOpenPersonaSettings?: () => void;
 	composerGitBranchAnchorRef: RefObject<HTMLElement | null>;
 	showTransientToast: (ok: boolean, text: string, durationMs?: number) => void;
 	modelPickerOpen: boolean;
@@ -299,6 +303,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	onSelectCodeCli,
 	onOpenCodeCliSettings,
 	acpActiveCliId,
+	activePersonaName,
+	onOpenPersonaSettings,
 	composerGitBranchAnchorRef,
 	showTransientToast,
 	modelPickerOpen,
@@ -549,6 +555,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				onSelectCodeCli={onSelectCodeCli}
 				onOpenCodeCliSettings={onOpenCodeCliSettings}
 				acpActiveCliId={acpActiveCliId}
+				activePersonaName={activePersonaName}
+				onOpenPersonaSettings={onOpenPersonaSettings}
 			/>
 
 			<GitBranchPickerOverlaySection
