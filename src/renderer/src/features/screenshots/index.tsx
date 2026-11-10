@@ -77,7 +77,7 @@ export const ScreenshotsPage = () => {
     [],
   );
 
-  // info 复制走主进程原生剪贴板：截图窗口会话被媒体权限策略拒绝 navigator.clipboard.write
+  // info 复制走主进程原生剪贴板：截图窗口默认不可聚焦，避免渲染层 clipboard API 的焦点/权限限制
   const copyImg = useCallback(
     async (blob: Blob) => {
       const fileData = await blobToBase64(blob);
