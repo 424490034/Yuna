@@ -7,10 +7,12 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import type { Readable } from 'node:stream';
-import { Transform } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
+import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { pipeline } from 'node:stream/promises';
 import axios from 'axios';
+import { resolveDownloadProxy } from '../../core/downloadProxyStore';
+import { resolveDownloadProxyFetch } from '../../core/downloadProxyFetch';
 
 /** 传输层空闲超时（毫秒；大文件下载整体耗时不受限，仅防连接挂死） */
 const TRANSFER_IDLE_TIMEOUT_MS = 120_000;
@@ -33,7 +35,13 @@ export async function downloadFile(
 	onProgress?: (progress: DownloadProgress) => void
 ): Promise<void> {
 	await fsp.mkdir(path.dirname(destPath), { recursive: true });
-	// info 必须走 Node http(s) 栈（axios）：Node 内置 fetch（undici）对部分下载源
+	// info 本地下载代理启用时统一走代理 fetch（Electron session 支持 http/https/socks 与绕过规则）
+	const proxy = resolveDownloadProxy();
+	if (proxy.enabled && proxy.url) {
+		await downloadViaProxyFetch(url, destPath, onProgress);
+		return;
+	}
+	// info 未启用代理时保留 Node http(s) 栈（axios）：Node 内置 fetch（undici）对部分下载源
 	// info （实测 download.eclipse.org）会拿到响应头后读取 body 永久挂起，0 字节且不报错
 	const response = await axios.get(url, {
 		responseType: 'stream',
@@ -58,6 +66,50 @@ export async function downloadFile(
 	await pipeline(response.data as Readable, counter, fs.createWriteStream(destPath));
 }
 
+/** 经本地下载代理 fetch 流式落盘（空闲超时中止，进度实时上报） */
+async function downloadViaProxyFetch(
+	url: string,
+	destPath: string,
+	onProgress?: (progress: DownloadProgress) => void
+): Promise<void> {
+	const fetchImpl = await resolveDownloadProxyFetch(globalThis.fetch);
+	const controller = new AbortController();
+	let idleTimer: ReturnType<typeof setTimeout> | null = null;
+	// info 无数据超时复位（大文件整体耗时不受限，仅防连接挂死）
+	const touch = (): void => {
+		if (idleTimer) clearTimeout(idleTimer);
+		idleTimer = setTimeout(
+			() => controller.abort(new Error('download idle timeout')),
+			TRANSFER_IDLE_TIMEOUT_MS
+		);
+	};
+	touch();
+	try {
+		const response = await fetchImpl(url, { signal: controller.signal });
+		if (response.status < 200 || response.status >= 300 || !response.body) {
+			throw new Error(`下载失败（HTTP ${response.status}）：${url}`);
+		}
+		const contentLengthRaw = response.headers.get('content-length');
+		const total = Number(contentLengthRaw) || 0;
+		let received = 0;
+		const counter = new Transform({
+			/** 统计字节、复位空闲超时并透传 */
+			transform(chunk: Buffer, _encoding, callback) {
+				received += chunk.length;
+				onProgress?.({ received, total });
+				touch();
+				callback(null, chunk);
+			},
+		});
+		const body = Readable.fromWeb(
+			response.body as unknown as NodeWebReadableStream<Uint8Array>
+		);
+		await pipeline(body, counter, fs.createWriteStream(destPath));
+	} finally {
+		if (idleTimer) clearTimeout(idleTimer);
+	}
+}
+
 /** 计算文件 SHA-256（小写十六进制） */
 export async function sha256OfFile(filePath: string): Promise<string> {
 	const hash = crypto.createHash('sha256');
@@ -73,6 +125,24 @@ export function parseChecksumText(text: string): string | null {
 
 /** 拉取并解析校验值（失败返回 null，由调用方决定是否强制校验） */
 export async function fetchChecksum(url: string): Promise<string | null> {
+	// info 代理启用时用代理 fetch 拉取校验值（与下载同链路，避免一半通一半不通）
+	const proxy = resolveDownloadProxy();
+	if (proxy.enabled && proxy.url) {
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), METADATA_TIMEOUT_MS);
+		try {
+			const fetchImpl = await resolveDownloadProxyFetch(globalThis.fetch);
+			const response = await fetchImpl(url, { signal: controller.signal });
+			if (response.status < 200 || response.status >= 300) {
+				return null;
+			}
+			return parseChecksumText(await response.text());
+		} catch {
+			return null;
+		} finally {
+			clearTimeout(timer);
+		}
+	}
 	try {
 		// info 同 downloadFile：改用 axios，避免 Node fetch 在部分下载源上读取 body 挂起
 		const response = await axios.get(url, {

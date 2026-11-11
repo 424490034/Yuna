@@ -2435,8 +2435,8 @@ export const messagesEn: Record<string, string> = {
   	'OpenCode Go / coding-plan endpoints require usage reporting in streaming; can be disabled for Zen PAYG endpoints.',
   'settings.general.proxyTitle': 'Network proxy',
   'settings.general.proxyLead':
-  	'Configure a global proxy for all model provider requests. Each provider can override it in model settings (follow global / direct / custom). When settings do not apply, the environment variable chain is used as fallback: YUNA_PROXY_<provider> → YUNA_PROXY → HTTPS_PROXY → ALL_PROXY (per-provider "direct" takes precedence over environment variables).',
-  'settings.general.proxyEnable': 'Enable global proxy',
+  	'Configure a global model proxy for all model provider requests. Each provider can override it in model settings (follow global / direct / custom). When settings do not apply, the environment variable chain is used as fallback: YUNA_PROXY_<provider> → YUNA_PROXY → HTTPS_PROXY → ALL_PROXY (per-provider "direct" takes precedence over environment variables).',
+  'settings.general.proxyEnable': 'Enable global model proxy',
   'settings.general.proxyEnableHint':
   	'When enabled, all requests from model providers (streaming chat, OAuth sign-in and token refresh, model discovery) go through this proxy by default.',
   'settings.general.proxyUrl': 'Proxy URL',
@@ -2445,6 +2445,18 @@ export const messagesEn: Record<string, string> = {
   'settings.general.proxyUrlInvalid': 'Invalid proxy URL format',
   'settings.general.proxyNoProxy': 'Bypass list',
   'settings.general.proxyNoProxyHint':
+  	'Comma- or space-separated hosts/domains that connect directly without the proxy; system NO_PROXY env is honored too. Localhost and private-network addresses always bypass.',
+  'settings.general.downloadProxyTitle': 'Local download proxy',
+  'settings.general.downloadProxyLead':
+  	'Configure a separate proxy for all IDE-internal downloads: local models, the conversion kernel, language servers, extensions, coding CLIs, and more. It is independent of the global model proxy; when disabled it falls back to the environment variable chain YUNA_PROXY → HTTPS_PROXY → ALL_PROXY, and connects directly when none is available.',
+  'settings.general.downloadProxyEnable': 'Enable local download proxy',
+  'settings.general.downloadProxyEnableHint':
+  	'When enabled, all IDE-internal downloads and download-related metadata requests (dependency manifests, checksums, update checks) go through this proxy by default.',
+  'settings.general.downloadProxyUrl': 'Proxy URL',
+  'settings.general.downloadProxyUrlHint':
+  	'Supports http:// https:// socks4:// socks5:// schemes, with optional credentials (http://user:pass@host:port).',
+  'settings.general.downloadProxyNoProxy': 'Bypass list',
+  'settings.general.downloadProxyNoProxyHint':
   	'Comma- or space-separated hosts/domains that connect directly without the proxy; system NO_PROXY env is honored too. Localhost and private-network addresses always bypass.',
   'settings.general.identityEnabled': 'Enable provider identity signals',
   'settings.general.identityEnabledDesc':

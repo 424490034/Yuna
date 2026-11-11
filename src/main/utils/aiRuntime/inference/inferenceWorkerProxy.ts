@@ -79,19 +79,52 @@ export function configureInferenceWorkerProxy(
 }
 
 // info Worker eval 源码片段：在 Worker 内配置 undici 代理（Worker 不继承主进程 dispatcher）
+// info HTTP/HTTPS 走 undici EnvHttpProxyAgent；SOCKS 走注入的 createSocksProxyDispatcher
 export const inferenceWorkerProxySource = `
-function configureInferenceWorkerProxy() {
-  const httpProxy = process.env.http_proxy ?? process.env.HTTP_PROXY
-  const httpsProxy = process.env.https_proxy ?? process.env.HTTPS_PROXY
-  if (!httpProxy && !httpsProxy) return
+let workerFetchImpl = null
+
+function configureInferenceWorkerProxy(proxy) {
+  // info 每次初始化重置，避免设置变更后残留旧代理通道
+  workerFetchImpl = null
   try {
     const { createRequire } = require('node:module')
     const projectRequire = createRequire((appPath || process.cwd()) + '/')
-    const { EnvHttpProxyAgent, setGlobalDispatcher } = projectRequire('undici')
-    setGlobalDispatcher(new EnvHttpProxyAgent())
+    if (proxy && proxy.url) {
+      const rawUrl = String(proxy.url)
+      const schemeMatch = /^([a-z][a-z0-9+.-]*):\\/\\//i.exec(rawUrl)
+      const scheme = schemeMatch ? schemeMatch[1].toLowerCase() : 'http'
+      const rules = Array.isArray(proxy.noProxyRules) ? proxy.noProxyRules : []
+      if (scheme.indexOf('socks') === 0) {
+        const { Agent, setGlobalDispatcher, fetch: undiciFetch } = projectRequire('undici')
+        const dispatcher = createSocksProxyDispatcher({
+          Agent,
+          net: require('node:net'),
+          tls: require('node:tls'),
+        }, rawUrl, rules)
+        setGlobalDispatcher(dispatcher)
+        workerFetchImpl = (input, init) => undiciFetch(input, Object.assign({}, init, { dispatcher }))
+        return
+      }
+      const url = schemeMatch ? rawUrl : 'http://' + rawUrl
+      process.env.http_proxy = url
+      process.env.https_proxy = url
+      process.env.HTTP_PROXY = url
+      process.env.HTTPS_PROXY = url
+      const noProxy = rules.join(',')
+      if (noProxy) {
+        process.env.no_proxy = noProxy
+        process.env.NO_PROXY = noProxy
+      }
+    }
+    const httpProxy = process.env.http_proxy ?? process.env.HTTP_PROXY
+    const httpsProxy = process.env.https_proxy ?? process.env.HTTPS_PROXY
+    if (!httpProxy && !httpsProxy) return
+    const { EnvHttpProxyAgent, setGlobalDispatcher, fetch: undiciFetch } = projectRequire('undici')
+    const dispatcher = new EnvHttpProxyAgent()
+    setGlobalDispatcher(dispatcher)
+    workerFetchImpl = (input, init) => undiciFetch(input, Object.assign({}, init, { dispatcher }))
   } catch (error) {
     console.warn('[inference-worker] 代理配置失败，回退直连', error)
   }
 }
-configureInferenceWorkerProxy()
 `;

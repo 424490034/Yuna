@@ -263,7 +263,7 @@ async function loadKokoroTts(params: {
         report(info)
       },
     })
-  // info kokoro-js 内置 transformers v3 使用全局 fetch，需临时替换为 Electron net.fetch 链路（支持系统代理）
+  // info kokoro-js 内置 transformers v3 使用全局 fetch，需临时替换为可续传下载链路（走本地下载代理）
   const originalFetch = globalThis.fetch
   const resumableFetch = createResumableFetch({
     partDir: resumePartDir(params.cacheDir),

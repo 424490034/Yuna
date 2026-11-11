@@ -4,7 +4,7 @@
 
 import { useCallback } from 'react';
 import type { CapabilitySettings } from '../../../../../../../../../shared/ide/capabilitySettings';
-import type { GlobalProxySettings } from '../../../../../../../../../shared/ide/proxySettings';
+import type { DownloadProxySettings, GlobalProxySettings } from '../../../../../../../../../shared/ide/proxySettings';
 import type { AppLocale } from '../../../i18n';
 import { useI18n } from '../../../i18n';
 import type { RoleModelSettings } from '../../../types/agentSettingsTypes';
@@ -15,6 +15,7 @@ import { VoidSelect } from '../../common/VoidSelect';
 import { SettingsCapabilityPanel } from '../SettingsCapabilityPanel';
 import { SettingsPreferencesSection } from '../SettingsPreferencesSection';
 import { SettingsRoleModelsPanel } from '../SettingsRoleModelsPanel';
+import { GeneralDownloadProxySection } from './GeneralDownloadProxySection';
 import { GeneralIdentitySection } from './GeneralIdentitySection';
 import { GeneralProxySection } from './GeneralProxySection';
 import { GeneralVoiceSection } from './GeneralVoiceSection';
@@ -41,6 +42,10 @@ export interface GeneralPreferencesContentProps {
 	globalProxy: GlobalProxySettings;
 	/** 代理设置变更 */
 	onChangeGlobalProxy: (next: GlobalProxySettings) => void;
+	/** 本地下载代理设置 */
+	downloadProxy: DownloadProxySettings;
+	/** 本地下载代理设置变更 */
+	onChangeDownloadProxy: (next: DownloadProxySettings) => void;
 	/** 工具能力设置 */
 	capabilitySettings: CapabilitySettings;
 	/** 能力设置变更 */
@@ -101,6 +106,8 @@ export function GeneralPreferencesContent(props: GeneralPreferencesContentProps)
 			<GeneralIdentitySection providerIdentity={props.providerIdentity} onChange={props.onChangeProviderIdentity} />
 
 			<GeneralProxySection value={props.globalProxy} onChange={props.onChangeGlobalProxy} />
+
+			<GeneralDownloadProxySection value={props.downloadProxy} onChange={props.onChangeDownloadProxy} />
 
 			<SettingsCapabilityPanel value={props.capabilitySettings} onChange={props.onChangeCapabilitySettings} />
 

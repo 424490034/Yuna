@@ -4,8 +4,38 @@
  * 参考 YuanX 项目 electron/main/updater.ts 实现
  */
 import { autoUpdater } from 'electron-updater';
-import { BrowserWindow, app } from 'electron';
+import { BrowserWindow, app, session } from 'electron';
 import log from 'electron-log';
+import { resolveDownloadProxy } from '../../aiRuntime/core/downloadProxyStore';
+
+/** electron-updater 独立 session 分区名 */
+const UPDATER_SESSION_PARTITION = 'electron-updater';
+
+/** 转换为 Chromium 代理绕过规则（.suffix 语义转成 *.suffix） */
+function toChromiumBypassRules(rules: string[]): string {
+  return rules
+    .map((rule) => (rule.startsWith('.') ? `*${rule}` : rule))
+    .join(',');
+}
+
+/** 把当前本地下载代理应用到自动更新 session；未解析到代理时恢复系统代理 */
+async function applyDownloadProxyToUpdaterSession(): Promise<void> {
+  try {
+    const ses = session.fromPartition(UPDATER_SESSION_PARTITION, { cache: false });
+    const proxy = resolveDownloadProxy();
+    if (!proxy.enabled || !proxy.url) {
+      await ses.setProxy({ mode: 'system' });
+      return;
+    }
+    await ses.setProxy({
+      mode: 'fixed_servers',
+      proxyRules: proxy.url,
+      proxyBypassRules: toChromiumBypassRules(proxy.noProxyRules),
+    });
+  } catch (error) {
+    log.warn('[AppUpdater] 应用本地下载代理失败，保持系统代理', error);
+  }
+}
 
 /** 更新状态类型 */
 type UpdaterStatus = 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';
@@ -137,6 +167,7 @@ export class AppUpdater {
 
   /** 检查更新 */
   async checkForUpdates(): Promise<unknown> {
+    await applyDownloadProxyToUpdaterSession();
     try {
       const result = await autoUpdater.checkForUpdates();
 
@@ -163,6 +194,7 @@ export class AppUpdater {
 
   /** 下载更新 */
   async downloadUpdate(): Promise<void> {
+    await applyDownloadProxyToUpdaterSession();
     try {
       await autoUpdater.downloadUpdate();
     } catch (error) {
