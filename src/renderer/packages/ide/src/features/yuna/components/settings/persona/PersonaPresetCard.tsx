@@ -165,6 +165,7 @@ export function PersonaPresetCard({ shell, personaId, onChanged }: Props) {
 	const delegationOptions = useMemo(
 		() => [
 			{ value: 'gated', label: t('agentBehavior.delegationGated') },
+			{ value: 'balanced', label: t('agentBehavior.delegationBalanced') },
 			{ value: 'eager', label: t('agentBehavior.delegationEager') },
 			{ value: 'restrained', label: t('agentBehavior.delegationRestrained') },
 		],

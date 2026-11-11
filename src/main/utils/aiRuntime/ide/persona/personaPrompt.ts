@@ -5,7 +5,7 @@
  */
 import { StoreStorageKey } from '../../../../consts';
 import { getIdeYunaSettingsStore } from '../chat/ideYunaSettingsStore';
-import type { AgentBehavior } from '../prompts/agentBehaviorCore';
+import { resolveDelegationPromptKey, type AgentBehavior } from '../prompts/agentBehaviorCore';
 import {
   resolvePromptText,
   type PromptOverrideEntry,
@@ -98,8 +98,9 @@ export function buildPersonaPromptSection(
     parts.push(`性格补充：${config.personalityNote}`);
   }
   // info 委派策略（替换模式只保留库人设正文，不叠加预设委派文案）
-  if (mode === 'append' && config.delegationBias !== 'gated') {
-    const delegationText = catalogText(`delegation.${config.delegationBias}`, '');
+  const delegationKey = resolveDelegationPromptKey(config.delegationBias);
+  if (mode === 'append' && delegationKey) {
+    const delegationText = catalogText(delegationKey, '');
     if (delegationText) {
       parts.push(delegationText);
     }
