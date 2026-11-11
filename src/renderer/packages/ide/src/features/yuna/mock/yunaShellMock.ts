@@ -129,6 +129,10 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'usageStats:range',
   // info 从摘要续聊（AC3「查看压缩前」跳回入口；压缩分隔线卡片挂载点触发）
   'thread:resumeFromSummary',
+  // info 消息轮次动作：回退、撤销回退、从消息分叉，平台环境统一转发 chatRpc
+  'thread:rewind',
+  'thread:restoreLeaf',
+  'thread:forkFrom',
 ]);
 
 /** 平台 Electron preload 最小接口（clipboard/openExternal/store） */

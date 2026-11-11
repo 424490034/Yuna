@@ -7485,6 +7485,27 @@ function AppMainWorkspaceInner() {
     ],
   );
 
+  /** 打开分叉出的新会话：先刷新侧栏线程，再切到新 id */
+  const onOpenForkedThread = useCallback(
+    async (threadId: string) => {
+      await refreshThreads();
+      await onSelectThread(threadId);
+    },
+    [refreshThreads, onSelectThread]
+  );
+
+  /** 重试本轮：以用户消息为起点原样重发（轮次动作菜单复用内联重发覆盖语义） */
+  const onRetryTurn = useCallback(
+    (userMessageIndex: number, content: string, parts?: UserMessagePart[], messageId?: string) => {
+      onStartInlineResend(userMessageIndex, content, parts, messageId);
+      // info 内联重发态提交后自动发送（下一宏任务 onSendRef 已刷新为携带 resendIdx 的闭包）
+      window.setTimeout(() => {
+        void onSendRef.current();
+      }, 0);
+    },
+    [onStartInlineResend]
+  );
+
   /** 重试失败轮：定位失败 assistant 消息前最近的用户消息并原样重发（复用内联重发覆盖语义） */
   const onRetryFailedAssistant = useCallback(
     (assistantMessageIndex: number) => {
@@ -7810,6 +7831,9 @@ function AppMainWorkspaceInner() {
     onChatPanelDropFiles,
     onStartInlineResend,
     onRetryFailedAssistant,
+    onRetryTurn,
+    onReloadThreadMessages: loadMessages,
+    onOpenThread: onOpenForkedThread,
     shell,
     // info 按 useAgentChatPanelProps 的 (rel, lineRange?) 契约传入：复用现有适配器转换到 4 参 onExplorerOpenFile
     onExplorerOpenFile: composerExplorerOpenRel,

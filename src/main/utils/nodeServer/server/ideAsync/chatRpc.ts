@@ -1802,6 +1802,8 @@ async function rewindThreadToMessage(
   const current = (snapshot.messages[threadId] ?? []) as readonly SessionStoreMessage[];
   // info 先镜像当前快照，保证 JSONL 含完整历史后再追加分支
   await syncSnapshotToJsonl({ root: ctx.root, meta: ctx.meta, threadId, messages: current });
+  // info 回退前 leaf：镜像后的完整历史末条（撤销回退时以它为分支父节点恢复全量视图）
+  const leafEntryId = inferLeaf(await readSessionEntries(file));
   const branch = await appendBranchEntry({
     root: ctx.root,
     meta: ctx.meta,
@@ -1828,7 +1830,112 @@ async function rewindThreadToMessage(
   writeSnapshot(next);
   // info 任一回退成功后清理活动检查点，避免后续 rewind 命中过期锚点
   clearCheckpoint(threadId);
-  return { ok: true, ...(plan.report ? { report: plan.report } : {}) };
+  return {
+    ok: true,
+    ...(plan.report ? { report: plan.report } : {}),
+    ...(leafEntryId ? { leafEntryId } : {}),
+    ...(plan.droppedCount !== undefined ? { droppedCount: plan.droppedCount } : {}),
+  };
+}
+
+/**
+ * 恢复回退前的 leaf：以原 leaf entry 为父节点追加分支，撤销一次回退。
+ *
+ * @param threadId 线程 id
+ * @param leafEntryId 回退前分支 leaf entry id
+ * @returns 恢复结果
+ */
+async function restoreThreadLeaf(threadId: string, leafEntryId: string): Promise<RewindResult> {
+  if (isThreadBusyIncludingAcp(threadId)) {
+    return { ok: false, error: 'chat-in-flight' };
+  }
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  const file = sessionFilePath({
+    root: ctx.root,
+    workspaceKey: ctx.meta.workspaceKey,
+    threadId,
+  });
+  const entries = await readSessionEntries(file);
+  if (!entries.some((entry) => entry.id === leafEntryId)) {
+    return { ok: false, error: 'leaf-not-found' };
+  }
+  const snapshot = readSnapshot();
+  const current = (snapshot.messages[threadId] ?? []) as readonly SessionStoreMessage[];
+  await syncSnapshotToJsonl({ root: ctx.root, meta: ctx.meta, threadId, messages: current });
+  const branch = await appendBranchEntry({
+    root: ctx.root,
+    meta: ctx.meta,
+    threadId,
+    fromEntryId: leafEntryId,
+    // info 摘要留空：撤销只恢复视图，不在会话流中追加分支卡片
+    summary: '',
+  });
+  if (!branch.ok) {
+    return { ok: false, error: 'branch-failed' };
+  }
+  const reloaded = await readSessionEntries(file);
+  const view = deriveCurrentView(reloaded);
+  const next = readSnapshot();
+  next.messages[threadId] = view.messages as unknown as IdeChatMessage[];
+  writeSnapshot(next);
+  return { ok: true };
+}
+
+/**
+ * 从指定消息分叉为新会话：复制该消息（含）之前的可见消息，沿用同一会话存储格式。
+ *
+ * @param threadId 源线程 id
+ * @param targetMessageId 分叉点消息 entry id
+ * @returns 新线程 id 与标题
+ */
+async function forkThreadFromMessage(
+  threadId: string,
+  targetMessageId: string,
+): Promise<{ ok: boolean; error?: string; id?: string; title?: string }> {
+  if (isThreadBusyIncludingAcp(threadId)) {
+    return { ok: false, error: 'chat-in-flight' };
+  }
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  const snapshot = readSnapshot();
+  const source = snapshot.threads.find((thread) => thread.id === threadId);
+  if (!source) {
+    return { ok: false, error: 'thread-not-found' };
+  }
+  const file = sessionFilePath({
+    root: ctx.root,
+    workspaceKey: ctx.meta.workspaceKey,
+    threadId,
+  });
+  const entries = await readSessionEntries(file);
+  const view = deriveCurrentView(entries);
+  const index = view.messages.findIndex((message) => message.id === targetMessageId);
+  if (index < 0) {
+    return { ok: false, error: 'message-not-found' };
+  }
+  const copied = view.messages.slice(0, index + 1) as unknown as IdeChatMessage[];
+  const now = Date.now();
+  const newId = `thread-${now}-${randomUUID().slice(0, 6)}`;
+  const newThread: IdeChatThread = {
+    id: newId,
+    title: source.title,
+    createdAt: now,
+    updatedAt: now,
+    previewCount: copied.length,
+    hasUserMessages: copied.some((message) => message.role === 'user'),
+    workspaceRoot: source.workspaceRoot,
+    ...(source.originKind ? { originKind: source.originKind } : {}),
+  };
+  snapshot.threads.unshift(newThread);
+  snapshot.messages[newId] = copied;
+  // info 写入快照即触发统一 JSONL 镜像（沿用既有会话存储格式，幂等追加）
+  writeSnapshot(snapshot);
+  return { ok: true, id: newId, title: newThread.title };
 }
 
 /**
@@ -9238,6 +9345,47 @@ async function dispatchChatRpcAction(
         last: readLastTurnLatency(threadId),
         recent: readRecentTurnLatency(threadId, limit),
       };
+    }
+    // info 回退到指定消息：截断该消息之后的轮次，返回原 leaf 供撤销（POST 入参 {threadId, targetMessageId}）
+    case 'thread:rewind': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const targetMessageId = asString(payload.targetMessageId);
+      if (!threadId || !targetMessageId) {
+        return { ok: false, error: 'invalid-rewind-payload' };
+      }
+      const result = await rewindThreadToMessage(threadId, targetMessageId);
+      return {
+        ok: result.ok,
+        ...(result.error ? { error: result.error } : {}),
+        ...(result.report ? { report: result.report } : {}),
+        ...(result.leafEntryId ? { leafEntryId: result.leafEntryId } : {}),
+        ...(result.droppedCount !== undefined ? { droppedCount: result.droppedCount } : {}),
+      };
+    }
+    // info 撤销回退：以记录的原 leaf 为父节点追加分支，恢复被截断视图（POST 入参 {threadId, leafEntryId}）
+    case 'thread:restoreLeaf': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const leafEntryId = asString(payload.leafEntryId);
+      if (!threadId || !leafEntryId) {
+        return { ok: false, error: 'invalid-restore-leaf-payload' };
+      }
+      const result = await restoreThreadLeaf(threadId, leafEntryId);
+      return {
+        ok: result.ok,
+        ...(result.error ? { error: result.error } : {}),
+      };
+    }
+    // info 从指定消息分叉为新会话：复制该消息（含）之前的可见消息，沿用既有会话存储格式（POST 入参 {threadId, targetMessageId}）
+    case 'thread:forkFrom': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const targetMessageId = asString(payload.targetMessageId);
+      if (!threadId || !targetMessageId) {
+        return { ok: false, error: 'invalid-fork-payload' };
+      }
+      return forkThreadFromMessage(threadId, targetMessageId);
     }
     // info 从摘要续聊（WS-AC4）：定位压缩分隔线重锚压缩边界前，恢复被压缩上下文（POST 入参 {threadId, dividerEntryId?}）
     case 'thread:resumeFromSummary': {
