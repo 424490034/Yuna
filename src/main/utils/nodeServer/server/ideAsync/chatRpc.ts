@@ -178,6 +178,7 @@ import {
   buildSessionDocx,
   buildSessionPptx,
   buildSessionXlsx,
+  toHtmlSessionMessages,
 } from '../../../aiRuntime/ide/docs/sessionDocExportCore';
 // info 会话 HTML / EPUB 导出（单文件 HTML 与 EPUB 3 包）
 import { buildSessionHtml } from '../../../aiRuntime/ide/docs/htmlBuildCore';
@@ -6122,7 +6123,8 @@ function interceptExportCommand(
     const safeTitle = anonymizeText(thread.title);
     const safeExportable = anonymizeDocMessages(exportable, anonymizeText);
     if (parsed.format === 'html') {
-      await fs.writeFile(file, buildSessionHtml(safeExportable, safeTitle), 'utf8');
+      const htmlMessages = toHtmlSessionMessages(safeExportable);
+      await fs.writeFile(file, buildSessionHtml(htmlMessages, safeTitle), 'utf8');
       appendCompactCommandResult(
         yunaWinId,
         threadId,

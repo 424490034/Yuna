@@ -10,6 +10,11 @@
 import { buildDocx, type DocxBlock } from './docxBuildCore';
 import { buildXlsx } from './xlsxBuildCore';
 import { buildPptx, type PptxSlide } from './pptxBuildCore';
+import {
+  parseAgentAssistantPayload,
+  type AgentAssistantToolPart,
+} from '../chat/structuredAssistantCore';
+import type { HtmlSessionMessage, HtmlSessionToolCall } from './htmlBuildCore';
 
 /** 导出消息最小形态 */
 export interface SessionDocMessage {
@@ -27,6 +32,92 @@ export function anonymizeDocMessages(
   anonymize: (text: string) => string,
 ): SessionDocMessage[] {
   return messages.map((message) => ({ ...message, content: anonymize(message.content) }));
+}
+
+/**
+ * 工具参数转展示文本
+ *
+ * @param args 参数对象
+ * @returns 缩进 JSON 文本
+ */
+function toToolInputText(args: Record<string, unknown>): string {
+  try {
+    return JSON.stringify(args, null, 2) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 工具结果转展示文本
+ *
+ * @param part 工具块
+ * @returns 文本与结构化结果合并后的展示文本
+ */
+function toToolResultText(part: AgentAssistantToolPart): string {
+  const chunks: string[] = [];
+  if (part.result.length > 0) {
+    chunks.push(part.result);
+  }
+  const structured = part.resultStructured;
+  if (typeof structured === 'string') {
+    if (structured.length > 0 && structured !== part.result) {
+      chunks.push(structured);
+    }
+  } else if (Array.isArray(structured)) {
+    for (const block of structured) {
+      if (block.type === 'text') {
+        chunks.push(block.text);
+      } else if (block.type === 'image') {
+        chunks.push('[图片输出]');
+      } else {
+        chunks.push(`[工具引用] ${block.tool_name}`);
+      }
+    }
+  }
+  return chunks.join('\n');
+}
+
+/**
+ * 导出消息转 HTML 渲染消息
+ *
+ * 结构化助手载荷拆分为正文与工具调用；非结构化消息保持原正文。
+ *
+ * @param messages 导出消息
+ * @returns HTML 渲染消息
+ */
+export function toHtmlSessionMessages(
+  messages: readonly SessionDocMessage[],
+): HtmlSessionMessage[] {
+  return messages.map((message) => {
+    if (message.role !== 'assistant') {
+      return { ...message };
+    }
+    const parsed = parseAgentAssistantPayload(message.content);
+    if (!parsed) {
+      return { ...message };
+    }
+    const texts: string[] = [];
+    const toolCalls: HtmlSessionToolCall[] = [];
+    for (const part of parsed.parts) {
+      if (part.type === 'text') {
+        texts.push(part.text);
+      } else {
+        toolCalls.push({
+          name: part.name,
+          input: toToolInputText(part.args),
+          output: toToolResultText(part),
+          success: part.success,
+        });
+      }
+    }
+    return {
+      role: message.role,
+      content: texts.join('\n\n'),
+      ...(message.at ? { at: message.at } : {}),
+      ...(toolCalls.length > 0 ? { toolCalls } : {}),
+    };
+  });
 }
 
 /** 角色显示名 */
