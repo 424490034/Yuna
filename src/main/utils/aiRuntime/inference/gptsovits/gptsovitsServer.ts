@@ -97,6 +97,36 @@ export async function probeGptSovitsServer(timeoutMs = 1500): Promise<boolean> {
   }
 }
 
+/** 解析服务错误详情（兼容字符串、校验数组与对象） */
+function formatErrorDetail(parsed: unknown, text: string): string {
+  if (parsed && typeof parsed === 'object' && 'detail' in parsed) {
+    const detail = (parsed as { detail: unknown }).detail
+    if (typeof detail === 'string') return detail
+    if (Array.isArray(detail)) {
+      const messages = detail
+        .map((item) => {
+          if (item && typeof item === 'object' && 'msg' in item) {
+            const msg = (item as { msg: unknown }).msg
+            if (typeof msg === 'string') return msg
+          }
+          try {
+            return JSON.stringify(item)
+          } catch {
+            return String(item)
+          }
+        })
+        .filter((item): item is string => Boolean(item))
+      if (messages.length > 0) return messages.join('；')
+    }
+    try {
+      return JSON.stringify(detail)
+    } catch {
+      return String(detail)
+    }
+  }
+  return text.slice(0, 400)
+}
+
 /** 调用服务 JSON 接口 */
 export async function callGptSovitsServer<T>(
   route: string,
@@ -117,10 +147,7 @@ export async function callGptSovitsServer<T>(
     parsed = null
   }
   if (!res.ok) {
-    const detail =
-      parsed && typeof parsed === 'object' && 'detail' in parsed
-        ? String((parsed as { detail: unknown }).detail)
-        : text.slice(0, 400)
+    const detail = formatErrorDetail(parsed, text)
     throw new Error(detail || `服务返回 ${res.status}`)
   }
   return parsed as T

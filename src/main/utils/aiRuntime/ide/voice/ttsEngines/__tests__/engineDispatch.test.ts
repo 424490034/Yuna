@@ -12,7 +12,7 @@ function makeSettings(ttsEngine: VoiceTtsSettings['ttsEngine']): VoiceTtsSetting
   return {
     ttsEngine,
     edgeVoice: 'zh-CN-XiaoxiaoNeural',
-    localTtsModel: 'kokoro',
+    localTtsModel: 'mms-en',
     localTtsVoice: '',
   };
 }

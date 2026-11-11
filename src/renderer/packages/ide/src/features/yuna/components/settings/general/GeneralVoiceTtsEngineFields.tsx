@@ -19,6 +19,7 @@ import { useLocalTtsStatus } from '../../../apis/voice';
 import { useYunaWindowPick } from '../../../apis/filee';
 import { useLocalModelImport } from '../tools/localModelsApi';
 import { huggingFaceRepoUrl } from '../tools/localModelsDownloadUrls';
+import { useGptSovitsInstalled } from '../tools/gptsovits/useGptSovitsInstalled';
 import { VoidSelect } from '../../common/VoidSelect';
 import { FieldRow, FieldLabel, FieldHint } from './generalVoiceSection.styles';
 
@@ -37,6 +38,9 @@ export function GeneralVoiceTtsEngineFields({
   onPatch,
 }: GeneralVoiceTtsEngineFieldsProps) {
   const { t } = useI18n();
+  const { installed: gptSovitsInstalled } = useGptSovitsInstalled(
+    settings.ttsEngine === 'local',
+  );
   const [, queryStatus] = useLocalTtsStatus();
   // info useRequest 返回函数引用不稳定，经 ref 持有避免 effect 重跑
   const queryStatusRef = useRef(queryStatus);
@@ -96,11 +100,18 @@ export function GeneralVoiceTtsEngineFields({
   /** 本地模型下拉选项 */
   const localModelOptions = useMemo(
     () => [
-      { value: 'kokoro', label: t('settings.general.voiceLocalModelKokoro') },
       { value: 'mms-en', label: t('settings.general.voiceLocalModelMmsEn') },
-      { value: 'gptsovits', label: t('settings.general.voiceLocalModelGptSovits') },
+      {
+        value: 'gptsovits',
+        label: `${t('settings.general.voiceLocalModelGptSovits')}${
+          gptSovitsInstalled === false
+            ? t('settings.localModels.gptNotInstalledSuffix')
+            : ''
+        }`,
+        disabled: gptSovitsInstalled !== true,
+      },
     ],
-    [t],
+    [gptSovitsInstalled, t],
   );
 
   /** 切换合成引擎 */
@@ -123,9 +134,12 @@ export function GeneralVoiceTtsEngineFields({
   /** 切换本地模型 */
   const handleLocalModelChange = useCallback(
     (value: string) => {
+      if (value === 'gptsovits' && gptSovitsInstalled !== true) {
+        return;
+      }
       onPatch({ localTtsModel: normalizeLocalTtsModel(value) });
     },
-    [onPatch],
+    [gptSovitsInstalled, onPatch],
   );
 
   /** 跳转到本地模块 GPT-SoVITS 配置区 */

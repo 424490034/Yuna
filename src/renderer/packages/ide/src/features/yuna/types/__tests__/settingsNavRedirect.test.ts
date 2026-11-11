@@ -1,8 +1,8 @@
 /**
- * settingsNavRedirect.test — 设置页导航重定向映射回归。
+ * settingsNavRedirect.test 设置页导航重定向映射回归测试
  *
- * 口径：17 项旧导航（6 项沿用 + 11 项迁移）必须全部可解析为新导航 + tab；
- * 未知 id 回退通用页；重定向期不丢深链 tab。
+ * 口径：旧导航必须全部可解析为新导航 + 可选 tab；
+ * 未知 id 回退通用页；重定向期不丢深链 tab；
  */
 import {
 	ALL_SETTINGS_NAV_IDS,
@@ -12,7 +12,7 @@ import {
 } from '../settingsNav';
 
 describe('resolveSettingsNavRequest 旧导航重定向', () => {
-	it('11 项旧导航 id 全部映射到新导航 + 对应 tab', () => {
+	it('旧导航 id 全部映射到新导航 + 对应 tab', () => {
 		const expected: Array<[string, string, string]> = [
 			// [旧 id, 新导航, 新 tab]
 			['appearance', 'general', 'appearance'],
@@ -34,6 +34,10 @@ describe('resolveSettingsNavRequest 旧导航重定向', () => {
 		}
 	});
 
+	it('本地模型旧 id 落到一级导航', () => {
+		expect(resolveSettingsNavRequest('localModels')).toEqual({ nav: 'localModels' });
+	});
+
 	it('一级导航 id 原样透传（不带 tab）', () => {
 		for (const id of [
 			'general',
@@ -46,6 +50,7 @@ describe('resolveSettingsNavRequest 旧导航重定向', () => {
 			'ecosystem',
 			'externalCalls',
 			'tools',
+			'localModels',
 			'pet',
 			'persona',
 			'diagnostics',
@@ -64,7 +69,7 @@ describe('resolveSettingsNavRequest 旧导航重定向', () => {
 
 describe('isKnownSettingsNavRequest 白名单校验', () => {
 	it('接受全部新导航 id', () => {
-		expect(ALL_SETTINGS_NAV_IDS).toHaveLength(13);
+		expect(ALL_SETTINGS_NAV_IDS).toHaveLength(14);
 		for (const id of ALL_SETTINGS_NAV_IDS) {
 			expect(isKnownSettingsNavRequest(id)).toBe(true);
 		}

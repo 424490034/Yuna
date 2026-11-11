@@ -1,5 +1,5 @@
 // info 本地语音合成下载服务
-// info 按模型标识选择 TTS 模型，按后端分发 transformers / kokoro-js 下载加载
+// info 按模型标识选择 TTS 模型，按后端分发 transformers / GPT-SoVITS 下载加载
 
 import {
   DEFAULT_LOCAL_TTS_MODEL,
@@ -19,7 +19,7 @@ class LocalTtsDownloadService extends LocalVoiceDownloadService {
 
   protected readonly modelsDir = TTS_MODELS_DIR
 
-  // info 当前选择模型，默认 kokoro
+  // info 当前选择模型，默认 MMS English
   private selectedModel: LocalTtsModelId = DEFAULT_LOCAL_TTS_MODEL
 
   // info 切换模型，非法标识直接拒绝
@@ -40,10 +40,9 @@ class LocalTtsDownloadService extends LocalVoiceDownloadService {
     return this.selectedModel
   }
 
-  // info 就绪判定：kokoro-js 使用自身缓存，标记即视为完成；原生后端仍需权重目录
+  // info 就绪判定：原生后端需权重目录非空
   protected override isReady(): boolean {
-    const spec = LOCAL_TTS_MODELS[this.selectedModel]
-    return this.isTargetReady(this.resolveTarget(), spec.backend !== 'kokoro')
+    return this.isTargetReady(this.resolveTarget())
   }
 
   // info TTS 下载失败保留分片与续传边车，避免每次重试从头开始；彻底清理走显式重置/删除

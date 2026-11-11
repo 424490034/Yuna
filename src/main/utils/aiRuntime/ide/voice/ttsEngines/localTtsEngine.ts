@@ -114,10 +114,6 @@ export async function isLocalTtsModelReady(model: LocalTtsModelId): Promise<bool
     return false;
   }
   const spec = LOCAL_TTS_MODELS[model];
-  // info kokoro-js 使用自身嵌套 transformers 缓存，就绪标记即视为下载完成
-  if (spec.backend === 'kokoro') {
-    return true;
-  }
   return hasRepoWeights(spec.repo);
 }
 

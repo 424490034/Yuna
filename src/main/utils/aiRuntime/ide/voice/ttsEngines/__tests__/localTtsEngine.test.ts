@@ -14,7 +14,7 @@ function makeSettings(overrides: Partial<VoiceTtsSettings> = {}): VoiceTtsSettin
   return {
     ttsEngine: 'local',
     edgeVoice: 'zh-CN-XiaoxiaoNeural',
-    localTtsModel: 'kokoro',
+    localTtsModel: 'mms-en',
     localTtsVoice: '',
     ...overrides,
   };
@@ -70,7 +70,7 @@ describe('localTtsEngine', () => {
     expect(play).not.toHaveBeenCalled();
   });
 
-  it('就绪后生成 WAV 并播放，kokoro 透传 voice', async () => {
+  it('就绪后生成 WAV 并播放，MMS 不透传 voice', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'local-tts-'));
     const pipeline = jest.fn().mockResolvedValue({
       audio: new Float32Array([0, 0.25, -0.25]),
@@ -93,7 +93,7 @@ describe('localTtsEngine', () => {
       settings: makeSettings({ localTtsVoice: 'zf_xiaobei' }),
     });
 
-    expect(pipeline).toHaveBeenCalledWith('本地朗读', { voice: 'zf_xiaobei' });
+    expect(pipeline).toHaveBeenCalledWith('本地朗读', {});
     expect(played.subarray(0, 4).toString('ascii')).toBe('RIFF');
   });
 

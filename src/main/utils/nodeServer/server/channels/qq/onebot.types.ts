@@ -102,7 +102,7 @@ export interface OneBotConfig {
   voiceSttTierExplicit: boolean;
   // info 是否开启语音回复（默认关闭）
   voiceOutputEnabled?: boolean;
-  // info 本地 TTS 模型（默认 kokoro）
+  // info 本地 TTS 模型（默认 MMS English）
   voiceModel?: LocalTtsModelId;
   // info 音色（仅支持音色的模型生效）
   voiceName?: string;

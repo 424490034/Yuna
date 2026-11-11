@@ -104,7 +104,7 @@ describe('Edge 引擎播放', () => {
       settings: {
         ttsEngine: 'edge',
         edgeVoice: 'zh-CN-XiaoxiaoNeural',
-        localTtsModel: 'kokoro',
+        localTtsModel: 'mms-en',
         localTtsVoice: '',
       },
     });
@@ -132,7 +132,7 @@ describe('Edge 引擎播放', () => {
       settings: {
         ttsEngine: 'edge',
         edgeVoice: 'zh-CN-XiaoxiaoNeural',
-        localTtsModel: 'kokoro',
+        localTtsModel: 'mms-en',
         localTtsVoice: '',
       },
       options: { volume: 60 },
@@ -166,7 +166,7 @@ describe('Edge 引擎播放', () => {
       settings: {
         ttsEngine: 'edge',
         edgeVoice: 'zh-CN-XiaoxiaoNeural',
-        localTtsModel: 'kokoro',
+        localTtsModel: 'mms-en',
         localTtsVoice: '',
       },
     });

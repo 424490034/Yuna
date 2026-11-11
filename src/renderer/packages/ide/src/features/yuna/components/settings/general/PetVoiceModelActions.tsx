@@ -14,6 +14,7 @@ import { useYunaWindowPick } from '../../../apis/filee';
 import { useI18n } from '../../../i18n';
 import { useLocalModelImport } from '../tools/localModelsApi';
 import { huggingFaceRepoUrl } from '../tools/localModelsDownloadUrls';
+import { useGptSovitsInstalled } from '../tools/gptsovits/useGptSovitsInstalled';
 import { persistTtsModelChoice, type TtsModelChoice } from '../../../utils/ttsEngineSettings';
 import { VoidSelect } from '../../common/VoidSelect';
 import {
@@ -42,6 +43,10 @@ export function PetVoiceModelActions({ enabled }: PetVoiceModelActionsProps) {
   const [, importModel] = useLocalModelImport();
   /** 当前朗读能力状态 */
   const tts = statusRes?.data?.tts;
+  /** GPT-SoVITS 引擎是否已安装 */
+  const { installed: gptSovitsInstalled } = useGptSovitsInstalled(
+    enabled && tts?.engine === 'local',
+  );
   /** 当前本地合成模型 */
   const modelId = normalizeLocalTtsModel(tts?.model ?? DEFAULT_LOCAL_TTS_MODEL);
   /** 模型切换中 */
@@ -49,17 +54,27 @@ export function PetVoiceModelActions({ enabled }: PetVoiceModelActionsProps) {
   /** 可选的朗读模型 */
   const modelOptions = useMemo(
     () => [
-      { value: 'kokoro', label: t('settings.general.voiceLocalModelKokoro') },
       { value: 'mms-en', label: t('settings.general.voiceLocalModelMmsEn') },
-      { value: 'gptsovits', label: t('settings.general.voiceLocalModelGptSovits') },
+      {
+        value: 'gptsovits',
+        label: `${t('settings.general.voiceLocalModelGptSovits')}${
+          gptSovitsInstalled === false
+            ? t('settings.localModels.gptNotInstalledSuffix')
+            : ''
+        }`,
+        disabled: gptSovitsInstalled !== true,
+      },
       { value: 'edge', label: t('settings.general.voiceEngineEdge') },
     ],
-    [t],
+    [gptSovitsInstalled, t],
   );
 
   /** 切换朗读模型并刷新状态 */
   const handleModelChange = useCallback(
     async (value: string) => {
+      if (value === 'gptsovits' && gptSovitsInstalled !== true) {
+        return;
+      }
       const shell = window.yunaShell;
       if (!shell) return;
       setSwitching(true);
@@ -70,7 +85,7 @@ export function PetVoiceModelActions({ enabled }: PetVoiceModelActionsProps) {
         setSwitching(false);
       }
     },
-    [refetchStatus],
+    [gptSovitsInstalled, refetchStatus],
   );
 
   /** 官方下载页（按模型区分） */

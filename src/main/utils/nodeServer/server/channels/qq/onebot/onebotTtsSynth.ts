@@ -22,7 +22,7 @@ export interface SynthesizeToWavParams {
   text: string
   // info 本地合成模型
   model: LocalTtsModelId
-  // info 音色（仅 kokoro 生效）
+  // info 音色（模型支持时生效）
   voice?: string
   // info wav 输出目录（不存在时自动创建）
   outDir: string

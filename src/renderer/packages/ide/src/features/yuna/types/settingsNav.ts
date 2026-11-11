@@ -24,6 +24,7 @@ export type SettingsNavId =
   | 'ecosystem'
   | 'externalCalls'
   | 'tools'
+  | 'localModels'
   | 'pet'
   | 'persona'
   | 'diagnostics';
@@ -40,6 +41,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'ecosystem',
   'externalCalls',
   'tools',
+  'localModels',
   'pet',
   'persona',
   'diagnostics',
@@ -62,8 +64,7 @@ export type SettingsNavTabId =
   | 'browser'
   | 'indexing'
   | 'codeCli'
-  | 'languageServers'
-  | 'localModels';
+  | 'languageServers';
 
 /** 仅存在于旧导航结构中的 id（重定向期保留，跳转时映射到新导航 + tab） */
 export type LegacySettingsNavId =
@@ -104,7 +105,7 @@ export const LEGACY_SETTINGS_NAV_REDIRECT: Record<LegacySettingsNavId, SettingsN
   indexing: { nav: 'search', tab: 'indexing' },
   codeCli: { nav: 'tools', tab: 'codeCli' },
   languageServers: { nav: 'tools', tab: 'languageServers' },
-  localModels: { nav: 'tools', tab: 'localModels' },
+  localModels: { nav: 'localModels' },
 };
 
 /** 判断字符串是否为合法的导航请求 id（新导航或旧导航均可） */

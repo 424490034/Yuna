@@ -151,7 +151,7 @@ export abstract class LocalVoiceDownloadService extends LocalModelDownloadServic
     if (!marker || marker.modelId !== target.modelId) return false
     // info 仓库升级（同 modelId 不同 repo）时旧标记失效
     if (marker.repo && marker.repo !== target.repo) return false
-    // info 新标记含 repo 且匹配时，kokoro 等自管缓存后端可只认标记
+    // info 新标记含 repo 且匹配时，允许自管缓存后端只认标记
     if (!requireWeights && marker.repo === target.repo) return true
     const repos = [target.repo, target.companionRepo].filter(
       (repo): repo is string => Boolean(repo),
