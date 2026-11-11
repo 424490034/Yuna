@@ -57,6 +57,7 @@ jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
 }));
 
 import { StoreStorageKey } from '../../../../../consts';
+import { createTempGitRepo } from '../../../testing/tempGitRepo';
 import { buildIdeToolSet } from '../ideChatService';
 import { getIdeYunaSettingsStore } from '../ideYunaSettingsStore';
 import type { SubAgentRegistry } from '../subAgentCore';
@@ -101,9 +102,9 @@ function writeSettings(options: { perCallModel: boolean }): void {
 }
 
 /** 构建 TaskCreate 工具集 */
-async function buildTaskSet(threadId: string): Promise<Record<string, unknown>> {
+async function buildTaskSet(threadId: string, workspaceRoot = '/ws'): Promise<Record<string, unknown>> {
   return (await buildIdeToolSet(
-    '/ws',
+    workspaceRoot,
     threadId,
     makeInteraction(threadId),
   )) as Record<string, unknown>;
@@ -128,6 +129,11 @@ async function executeTask(tool: unknown, input: Record<string, unknown>): Promi
 describe('TaskCreate 按调用模型接线', () => {
   beforeEach(() => {
     getIdeYunaSettingsStore().delete(StoreStorageKey.IdeYunaSettingsStore);
+    delete process.env.YUAN_SUBAGENT_WORKTREE;
+  });
+
+  afterEach(() => {
+    delete process.env.YUAN_SUBAGENT_WORKTREE;
   });
 
   it('能力关闭：schema 不声明 model，擅自传入在派发前拒绝且不产生任务', async () => {
@@ -155,5 +161,44 @@ describe('TaskCreate 按调用模型接线', () => {
     expect(result).toContain('error:');
     expect(result).toContain('未在 IDE 模型设置中配置');
     expect(mockSharedRegistry.list('thread-model-unknown')).toHaveLength(0);
+  }, 30_000);
+
+  it('隔离能力关闭：schema 不声明 isolated，擅自传入 true 在派发前拒绝且不产生任务', async () => {
+    writeSettings({ perCallModel: false });
+    const set = await buildTaskSet('thread-isolation-off');
+    const tool = set['TaskCreate'];
+    expect(readAdvertisedProperties(tool).isolated).toBeUndefined();
+
+    const result = await executeTask(tool, { prompt: '子任务', isolated: true });
+    expect(result).toContain('error:');
+    expect(result).toContain('未启用子任务隔离能力');
+    expect(mockSharedRegistry.list('thread-isolation-off')).toHaveLength(0);
+  }, 30_000);
+
+  it('隔离能力开启但工作区非 git：不声明 isolated，显式 true 给出可读错误且不产生任务', async () => {
+    writeSettings({ perCallModel: false });
+    process.env.YUAN_SUBAGENT_WORKTREE = 'on';
+    const set = await buildTaskSet('thread-isolation-non-git');
+    const tool = set['TaskCreate'];
+    expect(readAdvertisedProperties(tool).isolated).toBeUndefined();
+
+    const result = await executeTask(tool, { prompt: '子任务', isolated: true });
+    expect(result).toContain('error:');
+    expect(result).toContain('不是 git 仓库');
+    expect(mockSharedRegistry.list('thread-isolation-non-git')).toHaveLength(0);
+  }, 30_000);
+
+  it('隔离能力开启且仓库可用：schema 声明 isolated 字段', async () => {
+    writeSettings({ perCallModel: false });
+    const repo = createTempGitRepo({ prefix: 'yuna-iso-' });
+    try {
+      repo.write('a.txt', 'base\n');
+      repo.commit('初始');
+      process.env.YUAN_SUBAGENT_WORKTREE = 'on';
+      const set = await buildTaskSet('thread-isolation-git', repo.dir);
+      expect(readAdvertisedProperties(set['TaskCreate']).isolated).toBeDefined();
+    } finally {
+      repo.cleanup();
+    }
   }, 30_000);
 });

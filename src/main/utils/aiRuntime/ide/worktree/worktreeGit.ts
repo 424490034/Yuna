@@ -26,6 +26,21 @@ export async function runGit(cwd: string, args: readonly string[]): Promise<stri
 }
 
 /**
+ * 判断目录是否位于可用的 git 仓库内
+ *
+ * @param dir 待判定目录
+ * @returns 是 git 仓库时为 true
+ */
+export async function isGitRepository(dir: string): Promise<boolean> {
+  try {
+    await runGit(dir, ['rev-parse', '--git-dir']);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 解析目录所属仓库的公共 git 目录（绝对路径并规范化分隔符）
  *
  * @param dir 仓库内目录

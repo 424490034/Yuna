@@ -22,6 +22,17 @@ export const TASK_CREATE_MODEL_DESCRIPTION_SUFFIX =
   'on that model. Omit it to keep the agent normal model routing; an unknown or unavailable model is rejected ' +
   'before dispatch.';
 
+/** 隔离能力可用时 `isolated` 字段描述（仅在能力可用时对外声明） */
+export const TASK_CREATE_ISOLATED_FIELD_DESCRIPTION =
+  'Optional per-task isolation: true runs this sub-agent in an isolated git worktree; false opts out even when ' +
+  'global isolation is enabled; omit to follow the global isolation setting.';
+
+/** 隔离能力可用时追加到 TaskCreate 描述末尾的按任务隔离说明 */
+export const TASK_CREATE_ISOLATED_DESCRIPTION_SUFFIX =
+  '\n\nPer-task isolation: pass `isolated` (or `tasks[].isolated`) to choose whether this sub-agent runs in an ' +
+  'isolated git worktree. Omit it to follow the global isolation setting; isolation unavailable in a non-git ' +
+  'workspace is rejected before dispatch.';
+
 /** 能力关闭时收到 `model` 的拒绝文案 */
 const MODEL_CAPABILITY_DISABLED_MESSAGE =
   '当前未启用按调用模型能力（设置项 agent.subagentPerCallModel），请省略 model 字段。';
@@ -165,18 +176,23 @@ export function judgeSubagentModelSelection(params: {
 /**
  * 按能力开关拼装 TaskCreate 工具描述。
  *
- * 能力关闭时原样返回基础描述，模型看不到按调用模型提示；
- * 能力开启时追加字段说明。
+ * 能力关闭时原样返回基础描述，模型看不到对应提示；
+ * 能力开启时分别追加按调用模型与按任务隔离说明。
  *
  * @param baseDescription 基础描述（含子代理目录）
  * @param advertiseModel 是否对外声明按调用模型
+ * @param advertiseIsolated 是否对外声明按任务隔离
  * @returns 工具描述
  */
 export function buildTaskCreateToolDescription(
   baseDescription: string,
   advertiseModel: boolean,
+  advertiseIsolated = false,
 ): string {
-  return advertiseModel ? `${baseDescription}${TASK_CREATE_MODEL_DESCRIPTION_SUFFIX}` : baseDescription;
+  // info 描述后缀按能力拼接，能力关闭时保持基础描述原样
+  const modelSuffix = advertiseModel ? TASK_CREATE_MODEL_DESCRIPTION_SUFFIX : '';
+  const isolatedSuffix = advertiseIsolated ? TASK_CREATE_ISOLATED_DESCRIPTION_SUFFIX : '';
+  return `${baseDescription}${modelSuffix}${isolatedSuffix}`;
 }
 
 /** TaskCreate 批量子任务入参 */
@@ -193,6 +209,8 @@ export interface TaskCreateBatchItemInput {
   keepAlive?: boolean;
   /** 按调用模型（原始值，由派发前归一与校验处理） */
   model?: unknown;
+  /** 按任务隔离（原始值，由派发前归一与校验处理） */
+  isolated?: unknown;
 }
 
 /** TaskCreate 工具入参 */
@@ -209,6 +227,8 @@ export interface TaskCreateToolInput {
   keepAlive?: boolean;
   /** 按调用模型（原始值，由派发前归一与校验处理） */
   model?: unknown;
+  /** 按任务隔离（原始值，由派发前归一与校验处理） */
+  isolated?: unknown;
   /** 批量并行派发 */
   tasks?: TaskCreateBatchItemInput[];
 }
@@ -219,6 +239,7 @@ export type TaskCreateSchemaVariant = 'single' | 'batch';
 /** 批量子任务 schema 字段 */
 function buildBatchItemShape(
   advertiseModel: boolean,
+  advertiseIsolated: boolean,
   variant: TaskCreateSchemaVariant,
 ): Record<string, z.ZodType> {
   const batch = variant === 'batch';
@@ -235,12 +256,16 @@ function buildBatchItemShape(
     ...(advertiseModel
       ? { model: z.string().optional().describe(TASK_CREATE_MODEL_FIELD_DESCRIPTION) }
       : {}),
+    ...(advertiseIsolated
+      ? { isolated: z.boolean().optional().describe(TASK_CREATE_ISOLATED_FIELD_DESCRIPTION) }
+      : {}),
   };
 }
 
 /** 工具顶层 schema 字段 */
 function buildTaskCreateShape(
   advertiseModel: boolean,
+  advertiseIsolated: boolean,
   variant: TaskCreateSchemaVariant,
 ): Record<string, z.ZodType> {
   const batch = variant === 'batch';
@@ -281,8 +306,11 @@ function buildTaskCreateShape(
     ...(advertiseModel
       ? { model: z.string().optional().describe(TASK_CREATE_MODEL_FIELD_DESCRIPTION) }
       : {}),
+    ...(advertiseIsolated
+      ? { isolated: z.boolean().optional().describe(TASK_CREATE_ISOLATED_FIELD_DESCRIPTION) }
+      : {}),
     tasks: z
-      .array(z.object(buildBatchItemShape(advertiseModel, variant)))
+      .array(z.object(buildBatchItemShape(advertiseModel, advertiseIsolated, variant)))
       .max(8)
       .optional()
       .describe(
@@ -302,30 +330,36 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * 构建 TaskCreate 工具入参 schema。
  *
  * 广告面与校验面分离：
- *  - 能力开启：广告面声明字符串 `model`；校验面放宽类型，空数组交给归一，非字符串交给派发前拒绝；
- *  - 能力关闭：广告面不含 `model`（顶层与 tasks[] 项均不出现），
- *    校验仍保留擅自传入的 `model` 键并剔除其他未知键，交由派发前拒绝。
+ *  - 能力开启：广告面声明字符串 `model` 与布尔 `isolated`；校验面放宽类型，
+ *    非法值交给派发前拒绝；
+ *  - 能力关闭：广告面不含对应字段（顶层与 tasks[] 项均不出现），
+ *    校验仍保留擅自传入的键并剔除其他未知键，交由派发前拒绝。
  *
- * @param options 是否对外声明按调用模型
+ * @param options 是否对外声明按调用模型与按任务隔离
  * @returns AI SDK 工具入参 schema
  */
 export function buildTaskCreateInputSchema(options: {
   advertiseModel: boolean;
+  /** 是否对外声明按任务隔离（仅在隔离能力可用时为 true） */
+  advertiseIsolated?: boolean;
   /** schema 变体：单任务定义（默认）或批量外壳定义（字段描述与原批次工具一致） */
   variant?: TaskCreateSchemaVariant;
 }): Schema<TaskCreateToolInput> {
   const variant: TaskCreateSchemaVariant = options.variant ?? 'single';
-  const advertisedShape = buildTaskCreateShape(options.advertiseModel, variant);
+  const advertiseIsolated = options.advertiseIsolated === true;
+  const advertisedShape = buildTaskCreateShape(options.advertiseModel, advertiseIsolated, variant);
   const advertisedSchema = z.object(advertisedShape);
-  // info 校验面放宽 model 类型：空数组等占位值交给派发前归一，非字符串由派发前给出可读拒绝
+  // info 校验面放宽 model/isolated 类型：占位值与非法类型交给派发前归一与可读拒绝
   const validatorShape: Record<string, z.ZodType> = {
     ...advertisedShape,
     ...(options.advertiseModel ? { model: z.unknown().optional() } : {}),
+    isolated: z.unknown().optional(),
     tasks: z
       .array(
         z.object({
-          ...buildBatchItemShape(options.advertiseModel, variant),
+          ...buildBatchItemShape(options.advertiseModel, advertiseIsolated, variant),
           ...(options.advertiseModel ? { model: z.unknown().optional() } : {}),
+          isolated: z.unknown().optional(),
         }),
       )
       .max(8)

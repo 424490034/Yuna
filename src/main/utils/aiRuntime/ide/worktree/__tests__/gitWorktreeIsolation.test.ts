@@ -55,13 +55,17 @@ describe('createGitWorktreeRunner', () => {
     expect(existsSync(path.join(repo.dir, 'b.txt'))).toBe(true);
   });
 
-  it('失败时保留工作树', async () => {
+  it('失败时清理工作树且重复收尾幂等', async () => {
     const runner = createGitWorktreeRunner({ mainRoot: repo.dir, mode: 'patch', baseDir });
     const prepared = await runner.prepare('task-3');
     const dir = prepared.dir as string;
     const result = await runner.finalize({ dir, taskId: 'task-3', success: false });
-    expect(result.retained).toBe(true);
-    expect(existsSync(dir)).toBe(true);
+    expect(result.retained).toBe(false);
+    expect(existsSync(dir)).toBe(false);
+    // info 重复收尾：目录已不存在时按幂等成功返回
+    const again = await runner.finalize({ dir, taskId: 'task-3', success: false });
+    expect(again.ok).toBe(true);
+    expect(again.retained).toBe(false);
   });
 
   it('非 git 仓库返回明确原因', async () => {
@@ -111,6 +115,44 @@ describe('createGitWorktreeRunner', () => {
     expect(result.branch).toBeUndefined();
     expect(result.message).toContain('无变更');
     expect(existsSync(dir)).toBe(false);
+  });
+
+  it('patch 模式：成功收尾保留 patch 文件', async () => {
+    const runner = createGitWorktreeRunner({ mainRoot: repo.dir, mode: 'patch', baseDir });
+    const prepared = await runner.prepare('task-patch');
+    expect(prepared.ok).toBe(true);
+    const dir = prepared.dir as string;
+    writeFileSync(path.join(dir, 'patch-me.txt'), 'patch\n', 'utf8');
+    const result = await runner.finalize({ dir, taskId: 'task-patch', success: true });
+    expect(result.ok).toBe(true);
+    expect(result.patchPath).toBeTruthy();
+    expect(existsSync(result.patchPath as string)).toBe(true);
+    expect(readFileSync(result.patchPath as string, 'utf8')).toContain('patch-me.txt');
+  });
+
+  it('含空格路径：工作树与文件路径均可正常隔离与合入', async () => {
+    const spacedRepo = createTempGitRepo({ prefix: 'yuna repo ' });
+    const spacedBase = mkdtempSync(path.join(tmpdir(), 'yuna worktrees-'));
+    try {
+      spacedRepo.write('base file.txt', 'base\n');
+      spacedRepo.commit('初始');
+      const runner = createGitWorktreeRunner({
+        mainRoot: spacedRepo.dir,
+        mode: 'patch',
+        baseDir: spacedBase,
+      });
+      const prepared = await runner.prepare('task space');
+      expect(prepared.ok).toBe(true);
+      const dir = prepared.dir as string;
+      expect(dir).toContain(' ');
+      writeFileSync(path.join(dir, 'my file.txt'), 'with space\n', 'utf8');
+      const result = await runner.finalize({ dir, taskId: 'task space', success: true });
+      expect(result.ok).toBe(true);
+      expect(readFileSync(path.join(spacedRepo.dir, 'my file.txt'), 'utf8')).toBe('with space\n');
+    } finally {
+      spacedRepo.cleanup();
+      rmSync(spacedBase, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    }
   });
 
   // info 全量套件并行时真实 git 嵌套仓采集易超 5s 默认预算，放宽到 30s

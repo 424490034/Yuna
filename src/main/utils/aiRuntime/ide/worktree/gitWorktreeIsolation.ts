@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { resolveGitCommonDir, runGit } from './worktreeGit';
+import { isGitRepository, resolveGitCommonDir, runGit } from './worktreeGit';
 import { captureRepoDeltaPatch, captureWorktreeBaseline, discoverNestedRepos, type WorktreeBaseline } from './worktreeBaseline';
 import { applyNestedPatchesToRoot, collectNestedPatches, type NestedRepoPatch } from './worktreeNestedRepo';
 import { resolveWorktreeBaseDir } from './worktreeCleanup';
@@ -95,12 +95,31 @@ export function createGitWorktreeRunner(options: GitWorktreeRunnerOptions): GitW
     return new Set(dirs.filter((dir): dir is string => Boolean(dir)));
   };
 
+  /**
+   * 移除隔离工作树（幂等：目录已不存在时视为已完成）
+   *
+   * @param dir 工作树目录
+   */
+  const removeWorktree = async (dir: string): Promise<void> => {
+    const exists = await fs
+      .access(dir)
+      .then(() => true)
+      .catch(() => false);
+    if (!exists) {
+      // info 目录已移除：仅修剪可能残留的登记
+      await runGit(mainRoot, ['worktree', 'prune']).catch(() => undefined);
+      return;
+    }
+    await runGit(mainRoot, ['worktree', 'remove', '--force', dir]).catch(async () => {
+      await fs.rm(dir, { recursive: true, force: true });
+    });
+    await runGit(mainRoot, ['worktree', 'prune']).catch(() => undefined);
+  };
+
   return {
     async prepare(taskId) {
-      try {
-        // info 非 git 仓库不做伪隔离
-        await runGit(mainRoot, ['rev-parse', '--git-dir']);
-      } catch {
+      // info 非 git 仓库不做伪隔离
+      if (!(await isGitRepository(mainRoot))) {
         return { ok: false, reason: 'not-git-repo' };
       }
       const dir = path.join(baseDir, `${sanitize(taskId)}-${shortHash(taskId)}`);
@@ -120,13 +139,26 @@ export function createGitWorktreeRunner(options: GitWorktreeRunnerOptions): GitW
 
     async finalize(input) {
       const branch = `yuna/${sanitize(input.taskId)}-${shortHash(input.taskId)}`;
+      const dirExists = await fs
+        .access(input.dir)
+        .then(() => true)
+        .catch(() => false);
+      if (!dirExists) {
+        // info 已收尾或目录已不存在：幂等返回，不重复采集与合入
+        return {
+          ok: true,
+          message: `隔离工作树已不存在，无需收尾：${input.dir}`,
+          retained: false,
+        };
+      }
       try {
         if (!input.success) {
-          // info 失败保留工作树：不自动清理，交由用户/后续排查
+          // info 失败/中断：清理隔离工作树，不残留供后续清扫
+          await removeWorktree(input.dir);
           return {
             ok: true,
-            message: `子任务失败，保留隔离工作树：${input.dir}`,
-            retained: true,
+            message: `子任务失败，已清理隔离工作树：${input.dir}`,
+            retained: false,
           };
         }
         const ownCommonDirs = await collectOwnCommonDirs(input.dir);
@@ -161,9 +193,7 @@ export function createGitWorktreeRunner(options: GitWorktreeRunnerOptions): GitW
           taskId: input.taskId,
         });
         if (cleanupOnSuccess) {
-          await runGit(mainRoot, ['worktree', 'remove', '--force', input.dir]).catch(async () => {
-            await fs.rm(input.dir, { recursive: true, force: true });
-          });
+          await removeWorktree(input.dir);
         }
         return {
           ok: true,
