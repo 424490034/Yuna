@@ -257,7 +257,7 @@ export function buildHookDefinitions(params: {
 export async function loadHookDefinitionsForTool(params: {
   workspaceRoot: string;
   sessionId: string;
-  kind: 'pre-tool' | 'post-tool' | 'session-end';
+  kind: 'pre-tool' | 'post-tool' | 'session-end' | 'pre-shutdown';
   toolName?: string;
   executor?: HookExecutor;
   signal?: AbortSignal;
@@ -303,4 +303,50 @@ export async function runSessionEndHooks(params: {
     .map((entry) => entry.result?.note)
     .filter((note): note is string => typeof note === 'string' && note.length > 0);
   return { errors: result.errors, notes };
+}
+
+/** 退出前钩子执行结论 */
+export interface PreShutdownHookResult {
+  /** 是否允许退出（任一钩子显式拒绝即为 false） */
+  allowed: boolean;
+  /** 拒绝退出的钩子名 */
+  blockedBy?: string;
+  /** 拒绝说明 */
+  reason?: string;
+  /** 钩子异常（不阻断退出） */
+  errors: Array<{ name: string; message: string }>;
+}
+
+/**
+ * 执行退出前钩子：任一钩子返回 allow=false 即否决本次退出
+ *
+ * @param params 工作区、会话、配置与执行器
+ * @returns 退出前钩子结论（异常已隔离）
+ */
+export async function runPreShutdownHooks(params: {
+  workspaceRoot: string;
+  sessionId: string;
+  config?: HooksConfig;
+  executor?: HookExecutor;
+  signal?: AbortSignal;
+}): Promise<PreShutdownHookResult> {
+  const config = params.config ?? (await readWorkspaceHooksConfig(params.workspaceRoot)).config;
+  const entries = selectHooksForTool(config, 'pre-shutdown', '');
+  if (entries.length === 0) {
+    return { allowed: true, errors: [] };
+  }
+  const hooks = buildHookDefinitions({
+    entries,
+    workspaceRoot: params.workspaceRoot,
+    sessionId: params.sessionId,
+    ...(params.executor ? { executor: params.executor } : {}),
+    ...(params.signal ? { signal: params.signal } : {}),
+  });
+  const result = await runHooks('pre-shutdown', hooks, { sessionId: params.sessionId });
+  return {
+    allowed: result.allowed,
+    ...(result.blockedBy ? { blockedBy: result.blockedBy } : {}),
+    ...(result.reason ? { reason: result.reason } : {}),
+    errors: result.errors,
+  };
 }

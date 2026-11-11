@@ -5051,6 +5051,7 @@ export const messagesZhCN: Record<string, string> = {
   'ecosystem.hookKind.pre-tool': '工具执行前',
   'ecosystem.hookKind.post-tool': '工具执行后',
   'ecosystem.hookKind.session-end': '会话结束',
+  'ecosystem.hookKind.pre-shutdown': '应用退出前',
 
   // 消息朗读
   'agent.message.speak': '朗读这条回复',

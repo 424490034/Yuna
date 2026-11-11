@@ -1487,6 +1487,9 @@ function formatIdeStreamErrorMessage(evt: {
 /** 子 agent 任务注册表（模块级单例；按线程隔离，进程置生命周期） */
 const subAgentRegistry = createSubAgentRegistry();
 
+/** 运行中的子代理执行（退出排水需等待中止后真正收敛） */
+const runningSubAgentExecutions = new Set<Promise<void>>();
+
 // info 设备执行权限持久决策（进程级；cacheKey → allow_always/reject_always）
 const devicePermissionDecisions = new Map<string, 'allow_always' | 'reject_always'>();
 
@@ -6042,27 +6045,54 @@ function isWorktreeIsolationEnabled(): boolean {
   return raw === '1' || raw === 'true' || raw === 'on';
 }
 
+/** 在途工作树收尾任务（退出排水需等待其完成） */
+const pendingWorktreeFinalizes = new Set<Promise<void>>();
+
 /**
  * 子任务工作树收尾：成功按模式合入并清理，失败保留目录
  *
  * @param taskId 任务 id
  * @param success 是否成功
  */
-async function finalizeTaskWorktree(taskId: string, success: boolean): Promise<void> {
+function finalizeTaskWorktree(taskId: string, success: boolean): Promise<void> {
   const entry = activeWorktrees.get(taskId);
   if (!entry) {
-    return;
+    return Promise.resolve();
   }
   activeWorktrees.delete(taskId);
-  try {
-    const result = await entry.runner.finalize({ dir: entry.dir, taskId, success });
-    const log = result.ok && !result.retained ? aiLogger.info : aiLogger.warn;
-    log(`[ide-agent] 子任务工作树收尾: ${result.message}`);
-  } catch (error) {
-    aiLogger.warn(
-      `[ide-agent] 子任务工作树收尾失败: ${error instanceof Error ? error.message : String(error)}`,
-    );
+  const task = (async (): Promise<void> => {
+    try {
+      const result = await entry.runner.finalize({ dir: entry.dir, taskId, success });
+      const log = result.ok && !result.retained ? aiLogger.info : aiLogger.warn;
+      log(`[ide-agent] 子任务工作树收尾: ${result.message}`);
+    } catch (error) {
+      aiLogger.warn(
+        `[ide-agent] 子任务工作树收尾失败: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  })();
+  pendingWorktreeFinalizes.add(task);
+  void task.then(
+    () => pendingWorktreeFinalizes.delete(task),
+    () => pendingWorktreeFinalizes.delete(task),
+  );
+  return task;
+}
+
+/**
+ * 退出排水：收尾全部活跃隔离工作树并等待在途收尾完成
+ *
+ * 退出时任务结果已不可信，按失败语义保留工作树目录，避免半成品合入主分支。
+ */
+export async function finalizeActiveWorktreesOnShutdown(): Promise<void> {
+  // info 有界重试：兼容排水期间仍有子代理收尾路径并发登记新工作树的窗口
+  let rounds = 0;
+  while (activeWorktrees.size > 0 && rounds < 3) {
+    rounds += 1;
+    const taskIds = [...activeWorktrees.keys()];
+    await Promise.all(taskIds.map((taskId) => finalizeTaskWorktree(taskId, false)));
   }
+  await Promise.all([...pendingWorktreeFinalizes]);
 }
 
 /**
@@ -10838,7 +10868,7 @@ export async function buildIdeToolSet(
           // info 记忆调用者绑定：子代理轮以自身 id 作为记忆归属（三态 bound；主代理轮 legacy）
           setMemoryTurnCaller({ agentId: task.id });
           // info 后台执行：streamText 流式循环 + 工作区工具；嵌套禁止（子 agent 工具集剥离 Task 族与命令执行）
-          void (async () => {
+          const subAgentExecution = (async () => {
             // info 子代理流超时管理器：idle 沿用子代理空闲档 + 可选单轮硬超时（与主循环同源，默认不限制），
             // info 首包超时与主循环同源（网关零响应快速判定）；超时仅中止本子代理流（onAbort → 独立 controller.abort），不影响主轮
             const subTimeoutManager = createStreamTimeoutManager(
@@ -12305,6 +12335,12 @@ export async function buildIdeToolSet(
           // info 完成任务终态：停止完成度探测定时器（探测侧轮回调已按 running 过滤）
           probeAbort.abort();
           })();
+          // info 登记执行 Promise：退出排水等待中止后真正收敛
+          runningSubAgentExecutions.add(subAgentExecution);
+          void subAgentExecution.then(
+            () => runningSubAgentExecutions.delete(subAgentExecution),
+            () => runningSubAgentExecutions.delete(subAgentExecution),
+          );
           return `ok: 子任务已派发（taskId=${task.id}）${
             seanceActive ? '（只读聚焦会话：工具面已收窄为只读）' : ''
           }，完成后可用 TaskOutput 读取结果`;
@@ -16760,11 +16796,72 @@ export function abortIdeChat(threadId: string): void {
   scheduleAbortReconcile(threadId, entry ?? null);
 }
 
+/**
+ * 中止全部运行中的对话轮（应用退出排水使用；不联动子代理与异步投递）
+ *
+ * @param reason 中止原因
+ * @returns 被中止的对话轮数量
+ */
+export function abortAllIdeChatTurns(reason: string): number {
+  const entries = [...runningTurns.entries()];
+  for (const [threadId, entry] of entries) {
+    entry.controller.abort();
+    abortInteractionWaitersForThread(threadId);
+    resetAsyncDeliveryForThread(threadId, reason);
+    scheduleAbortReconcile(threadId, entry);
+  }
+  if (entries.length > 0) {
+    aiLogger.info(`[ide-agent] 退出排水中止对话轮: count=${entries.length}`);
+  }
+  return entries.length;
+}
+
+/**
+ * 等待全部对话轮退出运行注册表（signal 中止时提前返回）
+ *
+ * @param signal 中止信号
+ * @param pollMs 轮询间隔（毫秒）
+ */
+export async function waitForIdeChatTurnsIdle(
+  signal: AbortSignal,
+  pollMs = 50,
+): Promise<void> {
+  while (runningTurns.size > 0) {
+    if (signal.aborted) {
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, pollMs);
+      const onAbort = (): void => {
+        clearTimeout(timer);
+        resolve();
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+}
+
+/** 是否存在活跃子代理任务（含执行尚未收敛的中止任务） */
+function hasActiveSubAgentTasks(): boolean {
+  if (runningSubAgentExecutions.size > 0) {
+    return true;
+  }
+  for (const tasks of Object.values(subAgentRegistry.snapshot())) {
+    if (tasks.some((task) => task.status === 'running' || task.status === 'waiting_input')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** 终止某线程全部 running 子代理任务并对其 runtime abort（主对话中止/线程删除联动） */
 export function stopSubAgentTasksForThread(
   threadId: string,
   reason: string,
-): void {
+): number {
   const stopped = subAgentRegistry.stopThread(threadId, reason);
   for (const task of stopped) {
     try {
@@ -16779,6 +16876,50 @@ export function stopSubAgentTasksForThread(
     aiLogger.info(
       `[ide-agent] 联动中止后台子任务: threadId=${threadId}, count=${stopped.length}`,
     );
+  }
+  return stopped.length;
+}
+
+/**
+ * 终止全部线程的活跃子代理任务（应用退出排水使用）
+ *
+ * @param reason 中止原因
+ * @returns 被终止的子代理任务数量
+ */
+export function stopAllSubAgentTasks(reason: string): number {
+  const threadIds = Object.keys(subAgentRegistry.snapshot());
+  let stoppedCount = 0;
+  for (const threadId of threadIds) {
+    stoppedCount += stopSubAgentTasksForThread(threadId, reason);
+  }
+  return stoppedCount;
+}
+
+/**
+ * 等待全部子代理任务离开活跃状态（signal 中止时提前返回）
+ *
+ * @param signal 中止信号
+ * @param pollMs 轮询间隔（毫秒）
+ */
+export async function waitForSubAgentTasksIdle(
+  signal: AbortSignal,
+  pollMs = 50,
+): Promise<void> {
+  while (hasActiveSubAgentTasks()) {
+    if (signal.aborted) {
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, pollMs);
+      const onAbort = (): void => {
+        clearTimeout(timer);
+        resolve();
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
   }
 }
 

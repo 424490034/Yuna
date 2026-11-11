@@ -103,6 +103,7 @@ import { ncmDecode } from './utils/ncmDecode';
 import { VideoInfoCacheModel } from './utils/nodeServer/store/video/info/videoInfoCache';
 import { applyFfmpegRuntimePaths } from './utils/node/ffmpegRuntimeApply';
 import { processErrorListen } from './utils/logger';
+import { createShutdownGate } from './utils/shutdownGateWiring';
 import { isByteStringHeaderError } from './utils/httpHeaderSafety';
 import { Aria2Application } from './utils/aria2/Aria2Application';
 import { initShotScreen } from './utils/routerWin/screenshot/win';
@@ -880,11 +881,17 @@ const createIdeDebugSession = async () => {
   });
 };
 
-// 监听应用退出前
-app.on('before-quit', async (event) => {
-  event.preventDefault();
+// info 退出闸门：并发多次退出只执行一次排水；询问期间再次退出会跳过退出前钩子
+const shutdownGate = createShutdownGate();
 
-  try {
+// info 既有退出清理（并发退出共用同一清理结果）
+let shutdownCleanupPromise: Promise<void> | null = null;
+
+// 执行既有退出清理（仅首次调用真正执行）
+function runShutdownCleanupOnce(): Promise<void> {
+  if (!shutdownCleanupPromise) {
+    shutdownCleanupPromise = (async () => {
+      try {
     // info IDE 会话快照防抖落盘兜底（退出前强制刷盘，防挂起窗口丢失最近变更）
     try {
       const { flushIdeChatStore } = await import(
@@ -1036,12 +1043,54 @@ app.on('before-quit', async (event) => {
       globalShortcut.unregisterAll();
       log.info('[shutdown] 快捷键已注销');
     }
-  } catch (err) {
-    log.error(`[shutdown] 关闭过程中出错: ${err}`);
+      } catch (err) {
+        log.error(`[shutdown] 关闭过程中出错: ${err}`);
+      }
+    })();
   }
+  return shutdownCleanupPromise;
+}
 
+// 真正退出：移除本监听后调用 app.quit，避免再次进入退出闸门
+function quitApplication(): void {
   app.removeAllListeners('before-quit');
   app.quit();
+}
+
+// 退出编排：退出前闸门 → 有序排水 → 既有清理 → 真正退出
+async function handleBeforeQuit(): Promise<void> {
+  const result = await shutdownGate.request();
+  if (result.outcome === 'cancelled') {
+    // info 已无任何窗口时不允许取消：否则应用会无界面驻留且无法再次触发退出
+    if (BrowserWindow.getAllWindows().length === 0) {
+      log.info('[shutdown] 无剩余窗口，忽略退出前钩子的取消请求');
+    } else {
+      log.info('[shutdown] 退出前钩子已取消本次退出');
+      return;
+    }
+  }
+  if (result.outcome === 'timeout') {
+    // info 超时强制退出：跳过既有清理，避免继续阻塞窗口关闭
+    log.error(`[shutdown] ${result.reason ?? '退出排水超时，强制退出'}`);
+    app.removeAllListeners('before-quit');
+    app.exit(1);
+    return;
+  }
+  await runShutdownCleanupOnce();
+  quitApplication();
+}
+
+// 监听应用退出前
+app.on('before-quit', (event) => {
+  event.preventDefault();
+  void handleBeforeQuit().catch((error) => {
+    // info 编排异常时兜底退出，避免事件被 preventDefault 后永久阻塞
+    log.error(
+      `[shutdown] 退出编排异常: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    app.removeAllListeners('before-quit');
+    app.quit();
+  });
 });
 
 app.on('window-all-closed', () => {

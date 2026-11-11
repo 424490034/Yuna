@@ -10,6 +10,7 @@ import {
   ensureHooksApproved,
   readWorkspaceHooksConfig,
   readWorkspaceHooksStatus,
+  runPreShutdownHooks,
   runSessionEndHooks,
 } from '../hooksService';
 import type { HookExecOutcome, HookExecutor } from '../hooksRunCore';
@@ -121,5 +122,33 @@ describe('runSessionEndHooks', () => {
     const executor: HookExecutor = async () => outcome({ stdout: '{"note":"done"}' });
     const result = await runSessionEndHooks({ workspaceRoot: root, sessionId: 't1', executor });
     expect(result.notes).toEqual(['done']);
+  });
+});
+
+describe('runPreShutdownHooks', () => {
+  it('退出前钩子显式拒绝时否决退出', async () => {
+    await writeHooksConfig(
+      JSON.stringify({
+        hooks: [{ kind: 'pre-shutdown', name: 'guard-exit', command: 'guard' }],
+      }),
+    );
+    const executor: HookExecutor = async () =>
+      outcome({ stdout: '{"allow":false,"reason":"仍有未保存修改"}' });
+    const result = await runPreShutdownHooks({ workspaceRoot: root, sessionId: 't1', executor });
+    expect(result.allowed).toBe(false);
+    expect(result.blockedBy).toBe('guard-exit');
+    expect(result.reason).toBe('仍有未保存修改');
+  });
+
+  it('无退出前钩子时默认放行且不执行子进程', async () => {
+    await writeHooksConfig(JSON.stringify({ hooks: [{ kind: 'pre-tool', command: 'echo' }] }));
+    let calls = 0;
+    const executor: HookExecutor = async () => {
+      calls += 1;
+      return outcome({});
+    };
+    const result = await runPreShutdownHooks({ workspaceRoot: root, sessionId: 't1', executor });
+    expect(result.allowed).toBe(true);
+    expect(calls).toBe(0);
   });
 });
