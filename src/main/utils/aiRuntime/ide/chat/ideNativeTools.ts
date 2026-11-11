@@ -64,6 +64,7 @@ import { formatImageQuestionGuidance, splitImageQuestionTarget } from './ideLoca
 // info 原生检索截断说明：grep 总量上限 / glob 结果数上限的文本补注核心
 import { appendNativeGlobLimitNote, appendNativeGrepTruncationNote } from './tools/nativeSearchNotesCore';
 import { buildHashlineEditWarnings } from './tools/hashlineEditWarningsCore';
+import { splitGrepTargetList } from './tools/grepTargetListCore';
 // info read 的 JSON 查询形态在本地求值（原生 read 代理会剥掉 ?q= 查询串）
 import { isJsonLikeName, opensLikeJson } from './tools/jsonQueryCore';
 import {
@@ -472,6 +473,11 @@ function buildIdeNativeTool(
       // info params/rawPath 可重绑定：edit 的 file-backed URL 目标解析为真实路径后重写走原管道
       let params = rawParams;
       let rawPath = extractPathCandidate(params);
+      // info 混合目标列表的 URL 检索段（grep 本地结果前置合并）
+      let urlSectionPrefix = '';
+      // info URL 检索段与本地结果的合并
+      const withUrlSection = (value: string): string =>
+        urlSectionPrefix ? `${urlSectionPrefix}\n\n${value}` : value;
       // info native bash 能力开关：与 run_command 同源设置，关闭时显式拒绝（不静默忽略）
       if (proxyTool.name === 'bash') {
         const bashParams = params as {
@@ -582,11 +588,40 @@ function buildIdeNativeTool(
         const matcher = buildInternalUrlScopeMatcher(proxyTool.name, params);
         if (matcher !== null) {
           const session = options.urlSession;
-          const urlScope = await searchInternalUrlScope(rawPath, matcher, {
-            cwd: session.workspaceRoot,
-            ...(session.threadId !== undefined ? { sessionId: session.threadId } : {}),
-          });
-          if (urlScope !== null) return urlScope;
+          // info grep 目标列表可能混合内部 URL 与本地路径：逐个 URL 检索后把本地目标交回 worker
+          const grepTargets = proxyTool.name === 'grep' ? splitGrepTargetList(rawPath) : null;
+          const urlTargets = grepTargets
+            ? grepTargets
+                .filter((target) => target.kind === 'internal-url')
+                .map((target) => target.value)
+            : [rawPath];
+          const localTargets = grepTargets
+            ? grepTargets
+                .filter((target) => target.kind === 'local-path')
+                .map((target) => target.value)
+            : [];
+          const urlSections: string[] = [];
+          const unresolvedUrlTargets: string[] = [];
+          for (const target of urlTargets) {
+            const urlScope = await searchInternalUrlScope(target, matcher, {
+              cwd: session.workspaceRoot,
+              ...(session.threadId !== undefined ? { sessionId: session.threadId } : {}),
+            });
+            if (urlScope === null) {
+              unresolvedUrlTargets.push(target);
+            } else {
+              urlSections.push(urlScope);
+            }
+          }
+          // info 全部目标均为可枚举内部 URL：直接返回 URL 检索结果
+          if (localTargets.length === 0 && unresolvedUrlTargets.length === 0) {
+            return urlSections.join('\n\n');
+          }
+          // info 混合目标：URL 段前置，本地目标（含不可枚举回退）交回 worker 原管道
+          urlSectionPrefix = urlSections.join('\n\n');
+          const localPathInput = [...localTargets, ...unresolvedUrlTargets].join(';');
+          params = { ...params, path: localPathInput };
+          rawPath = localPathInput;
         }
       }
       // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等）：仅 URL 形态目标，
@@ -752,12 +787,16 @@ function buildIdeNativeTool(
             (root) => root && isPathInsideRoot(path.resolve(root), abs),
           );
           if (!inMainRoot && !inExtraRoot) {
-            return `error: path is outside the workspace (${toRelativePath(guardPath, options.workspaceRoot)})`;
+            return withUrlSection(
+              `error: path is outside the workspace (${toRelativePath(guardPath, options.workspaceRoot)})`,
+            );
           }
         } else if (
           !isPathAllowedRead(abs, options.workspaceRoot, options.extraReadableRoots)
         ) {
-          return `error: path is outside the workspace (${toRelativePath(guardPath, options.workspaceRoot)})`;
+          return withUrlSection(
+            `error: path is outside the workspace (${toRelativePath(guardPath, options.workspaceRoot)})`,
+          );
         }
       }
       // info 本地图片目标（read 命中白名单后）：探大小后走共享图片整形（file-data 回注），超限回退文本说明
@@ -1114,7 +1153,7 @@ function buildIdeNativeTool(
         readInFlightHandle.resolve(text);
         nativeReadInFlight.delete(readCacheKey);
       }
-      return withConflictPrefixNote(text);
+      return withUrlSection(withConflictPrefixNote(text));
     },
     // info aiTool 产物类型面过宽（execute 双参签名），使用面收敛为 IdeNativeToolEntry
   }) as unknown as IdeNativeToolEntry;
