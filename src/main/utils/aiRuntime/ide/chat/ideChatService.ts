@@ -723,6 +723,7 @@ import { readSearchSettingsFromPreferences } from '../../../nodeServer/server/id
 import { buildFeatureTurnContextBlock } from '../../../nodeServer/server/ideAsync/featureRouting';
 import type { FeatureContext, FeatureType } from '../../../nodeServer/server/ideAsync/featureEnvelope';
 import { buildGrepRgSearchParams, collectExplicitFileTargets, GREP_RG_MAX_FILE_BYTES, GREP_RG_MAX_FILES_SCANNED, resolveGrepPathForRoot, splitGrepPathList } from './tools/grepRgArgsCore';
+import { splitGrepTargetList } from './tools/grepTargetListCore';
 // info 语义检索（find）：描述行为 → 候选文件 + 行区间，实时扫描不建索引
 import { runFind } from './tools/findToolCore';
 import { createTextFindJudge } from './find/findJudgeRunner';
@@ -6794,18 +6795,48 @@ export async function buildIdeToolSet(
         before?: number;
         after?: number;
       }): Promise<string> => {
-        // info URL 作用域先行：path 为内部 URL（ide:// 等）时经 enumerate 展开内容正则检索
-        if (input.path && isIdeUrlTarget(input.path.trim())) {
+        // info 目标列表拆分：`;` 列表中内部 URL 与本地路径分别检索（引号内 `;` 不拆）
+        const grepTargets = splitGrepTargetList(input.path);
+        const urlTargets = grepTargets
+          .filter((target) => target.kind === 'internal-url')
+          .map((target) => target.value);
+        const localTargets = grepTargets
+          .filter((target) => target.kind === 'local-path')
+          .map((target) => target.value);
+        // info 内部 URL 逐个经 enumerate 展开内容正则检索
+        const urlSections: string[] = [];
+        const unresolvedUrlTargets: string[] = [];
+        if (urlTargets.length > 0) {
           const re = new RegExp(input.pattern, input.case === false ? 'i' : '');
-          const urlScope = await searchInternalUrlScope(
-            input.path,
-            (url, content) => re.test(content),
-            {
-              cwd: workspaceRoot,
-              sessionId: threadId,
-            },
-          );
-          if (urlScope !== null) return urlScope;
+          for (const target of urlTargets) {
+            const urlScope = await searchInternalUrlScope(
+              target,
+              (url, content) => re.test(content),
+              {
+                cwd: workspaceRoot,
+                sessionId: threadId,
+              },
+            );
+            if (urlScope === null) {
+              // info scheme 不可枚举：交回本地路径管道（保持既有单 URL 回退行为）
+              unresolvedUrlTargets.push(target);
+            } else {
+              urlSections.push(urlScope);
+            }
+          }
+        }
+        // info 本地路径管道入参（无法枚举的 URL 回退为本地条目）
+        const localPathInput =
+          localTargets.length + unresolvedUrlTargets.length > 0
+            ? [...localTargets, ...unresolvedUrlTargets].join(';')
+            : undefined;
+        // info URL 检索结果段（与本地结果合并呈现）
+        const urlSection = urlSections.join('\n\n');
+        const withUrlSection = (localText: string): string =>
+          urlSection ? `${urlSection}\n\n${localText}` : localText;
+        // info 全部目标均为可枚举内部 URL：直接返回，无需本地 rg
+        if (localPathInput === undefined) {
+          return urlSection;
         }
         // info 30s 墙钟超时与结果输出预算（与既有 grep 语义一致）
         const GREP_RG_TIMEOUT_MS = 30_000;
@@ -6833,13 +6864,15 @@ export async function buildIdeToolSet(
         const hitPushes: Array<Promise<void>> = [];
         // info path 归一化 + 存在性分区（非理性输入归一；全缺失报错 / 部分缺失提示）
         const pathCtx = defaultPathInputContext();
-        const resolvedInput = await resolveGrepPathInput(input.path, roots, pathCtx, defaultGrepPathProbe);
+        const resolvedInput = await resolveGrepPathInput(localPathInput, roots, pathCtx, defaultGrepPathProbe);
         // info 位置条目全部不存在：显式报错而非静默「无命中」（防误判不存在）
         if (
           resolvedInput.locationEntries.length > 0 &&
           resolvedInput.missing.length === resolvedInput.locationEntries.length
         ) {
-          return `error: path not found (${resolvedInput.missing.join(', ')}); list each target in the ';'-delimited path`;
+          return withUrlSection(
+            `error: path not found (${resolvedInput.missing.join(', ')}); list each target in the ';'-delimited path`,
+          );
         }
         const selectorMap = new Map<string, LineRange[]>();
         // info 多根逐根 OR 收敛：任一根为多目标 scope 则整体按多文件口径（原实现被最后一根覆盖）
@@ -6949,11 +6982,11 @@ export async function buildIdeToolSet(
         }
         // info 存在搜索根但 path 条目全部越界：显式报错而非静默「无命中」（防误判不存在）
         if (roots.length > 0 && !anyRootSearched) {
-          return `error: path is outside the workspace (${input.path ?? ''})`;
+          return withUrlSection(`error: path is outside the workspace (${localPathInput ?? ''})`);
         }
         // info rg 缺失/进程异常且无任何命中：显式报错（功能不可用优先暴露）
         if (collected.length === 0 && firstError) {
-          return `grep failed: ${firstError}`;
+          return withUrlSection(`grep failed: ${firstError}`);
         }
         // info 行范围选择器过滤：命中行须落在范围内；命中文件过滤时同步丢弃其上下文行（防越界泄漏）
         const matches =
@@ -6969,7 +7002,7 @@ export async function buildIdeToolSet(
         // info 显式文件目标超 4MiB：仅前 4MiB 参与检索（防误判「无命中=不存在」）；
         // info 先收集再选样渲染：无命中时该语义进 headline，有命中时附尾注
         const oversizedTargets: string[] = [];
-        for (const rel of collectExplicitFileTargets(input.path)) {
+        for (const rel of collectExplicitFileTargets(localPathInput)) {
           // info 与检索同口径：绝对目标仅对「包含它的根」生效（越界跳过），显示路径同投影
           const targetAbs = path.isAbsolute(rel) ? rel : null;
           const candidateRoots = targetAbs
@@ -7015,7 +7048,9 @@ export async function buildIdeToolSet(
         // info 正文按尾注长度预留预算，尾注本身始终保留（不被截断吞掉）
         const bodyBudget = Math.max(0, GREP_RG_OUTPUT_MAX_CHARS - notes.length);
         const clipped = truncateToolOutput(rendered, bodyBudget, 'head');
-        return clipped ? `${clipped.body}\n${clipped.notice}${notes}` : `${rendered}${notes}`;
+        return withUrlSection(
+          clipped ? `${clipped.body}\n${clipped.notice}${notes}` : `${rendered}${notes}`,
+        );
       },
     });
     // info 语义检索工具：描述「行为/概念」→ 候选文件 + 可直接 read 的行区间。
