@@ -8597,7 +8597,11 @@ async function dispatchChatRpcAction(
       if (!requestId) {
         return { ok: false, error: 'invalid-request-id' };
       }
-      const resolved = resolveUserInput(requestId, payload.answers);
+      const resolved = resolveUserInput(
+        requestId,
+        payload.answers,
+        payload.optionNotes,
+      );
       if (resolved) {
         return { ok: true };
       }

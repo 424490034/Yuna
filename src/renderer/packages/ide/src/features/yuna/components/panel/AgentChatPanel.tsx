@@ -111,7 +111,11 @@ import { consumeVoiceTurnPending, onVoicePlaybackStopRequested } from '../../uti
 import { type ParsedPlan, type PlanQuestion } from '../../utils/planParser';
 import { isAsideChatMessage, type ChatMessage } from '../../types/threadTypes';
 import type { TeamSessionState } from '../../hooks/useTeamSession';
-import type { AgentLifecycleStatus, AgentUserInputRequest } from '../../types/agentSessionTypes';
+import type {
+	AgentLifecycleStatus,
+	AgentUserInputRequest,
+	AgentUserInputSubmission,
+} from '../../types/agentSessionTypes';
 import type { AgentSessionState } from '../../hooks/useAgentSession';
 import { buildTeamConversationTimeline } from '../../utils/teamChatTimeline';
 import {
@@ -206,7 +210,7 @@ export type AgentChatPanelProps = {
 	onPlanQuestionSubmit: (answer: string) => void;
 	onPlanQuestionSkip: () => void;
 	userInputRequest: AgentUserInputRequest | null;
-	onUserInputSubmit: (answers: Record<string, string>) => Promise<void>;
+	onUserInputSubmit: (submission: AgentUserInputSubmission) => Promise<void>;
 	wizardPending: WizardPending | null;
 	setWizardPending: Dispatch<SetStateAction<WizardPending | null>>;
 	executeSkillCreatorSend: (scope: 'user' | 'project', pending: WizardPending) => void;

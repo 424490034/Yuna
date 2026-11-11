@@ -20,6 +20,7 @@ import { TeamRoleWorkflowPanel } from '../panel/TeamRoleWorkflowPanel';
 import { buildTeamWorkflowItems } from '../../utils/teamWorkflowItems';
 import { AgentSessionPanel } from '../panel/AgentSessionPanel';
 import type { AgentSessionState } from '../../hooks/useAgentSession';
+import type { AgentUserInputSubmission } from '../../types/agentSessionTypes';
 import { EditorLeftSidebarGitPane, type EditorGitPaneProps } from './EditorLeftSidebar';
 import { AgentAiChangesPanel } from './AgentAiChangesPanel';
 import type { AgentTurnFileChanges } from '../../utils/agentTurnFileChanges';
@@ -81,7 +82,7 @@ export type AgentRightSidebarProps = {
 	/** 面板内切换子任务（顶部导航 chips；不改右栏开合状态） */
 	onSelectAgent: (agentId: string) => void;
 	onSendAgentInput: (agentId: string, message: string, interrupt: boolean) => Promise<boolean>;
-	onSubmitAgentUserInput: (requestId: string, answers: Record<string, string>) => Promise<void>;
+	onSubmitAgentUserInput: (requestId: string, submission: AgentUserInputSubmission) => Promise<void>;
 	onWaitAgent: (agentId: string) => Promise<boolean>;
 	onResumeAgent: (agentId: string) => Promise<boolean>;
 	onCloseAgent: (agentId: string) => Promise<boolean>;
