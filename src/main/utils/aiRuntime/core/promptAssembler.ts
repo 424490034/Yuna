@@ -37,6 +37,26 @@ export interface AssemblePromptParams {
 }
 
 /**
+ * 构建运行时人设段：跟随开关开启时读取多人设生效配置，否则回退旧人格目录
+ * @returns 人设提示词段
+ */
+async function buildRuntimePersonaSection(): Promise<string> {
+  try {
+    const { isFollowOtherRuntimesEnabled, resolveEffectivePersonaState } = await import(
+      '../ide/persona/personaService'
+    );
+    if (!(await isFollowOtherRuntimesEnabled())) {
+      return await buildPersonalitySection();
+    }
+    const state = await resolveEffectivePersonaState();
+    const { buildPersonaPromptSection } = await import('../ide/persona/personaPrompt');
+    return buildPersonaPromptSection({ config: state.config, files: state.files });
+  } catch {
+    return await buildPersonalitySection();
+  }
+}
+
+/**
  * 组装完整的系统提示词（所有 Agent 共用）
  *
  * 注入顺序（优先级从高到低）：
@@ -63,9 +83,9 @@ export async function assembleSystemPrompt(
   const parts: string[] = [];
 
   // info 1. 性格人设（最高优先级，置于最前）
-  // info SOUL.md 定义了"你是谁"，应优先于 basePrompt 的默认身份声明
+  // info 跟随开关开启时读取多人设生效配置；否则沿用旧人格目录
   try {
-    const personalitySection = await buildPersonalitySection();
+    const personalitySection = await buildRuntimePersonaSection();
     if (personalitySection) {
       parts.push(personalitySection);
     }
