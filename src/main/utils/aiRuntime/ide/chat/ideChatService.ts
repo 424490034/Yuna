@@ -88,6 +88,8 @@ import {
 import { describeStreamError } from '../../core/streamErrorHandler';
 import { resolveIdeContextWindowTokens } from './modelContextWindowCore';
 import { resolveIdeMultimodalVisionOverride } from './modelMultimodalCore';
+import { readIdeDiscoveredModelMetadata } from './ideDiscoveredModelMetadata';
+import type { DiscoveredModelMetadata } from '../../../aiHelper/ai/provider/discoveredModelMetadataCore';
 import { stripInlineImageRefTokens } from './attachmentRefTextCore';
 import { resolveIdeSendMaxOutputTokens } from './ideOutputBudgetCore';
 import {
@@ -15068,6 +15070,36 @@ function buildIdeMultimodalCapabilities(
 }
 
 /**
+ * 组装发现元数据能力对象：仅在发现到能力位时注入（避免无字段时新增键）。
+ * 上下文/输出上限沿用条目显式配置与「更大上下文」解析结果，发现值仅补缺。
+ */
+function buildIdeDiscoveredCapabilities(
+  metadata: DiscoveredModelMetadata | undefined,
+  contextWindowTokens: number | undefined,
+): ModelCapabilities | undefined {
+  if (!metadata) {
+    return undefined;
+  }
+  const hasCapability =
+    metadata.supportsVision !== undefined ||
+    metadata.supportsReasoning !== undefined ||
+    metadata.supportsTools !== undefined;
+  if (!hasCapability) {
+    return undefined;
+  }
+  return {
+    contextWindow:
+      contextWindowTokens ?? metadata.contextWindow ?? DEFAULT_IDE_CONTEXT_WINDOW_TOKENS,
+    supportsTools: metadata.supportsTools ?? true,
+    supportsReasoning: metadata.supportsReasoning ?? false,
+    supportsVision: metadata.supportsVision ?? false,
+    ...(metadata.maxOutputTokens !== undefined
+      ? { maxOutputTokens: metadata.maxOutputTokens }
+      : {}),
+  };
+}
+
+/**
  * 有效代理归并解析已下沉至 ideProviderProxyStore（叶模块，供聊天/刷新/发现等
  * 多链共享，避免反向依赖本文件造成循环引用）。此处保留重导出兼容既有消费方。
  */
@@ -15082,12 +15114,23 @@ function buildIdePlatformResolution(
   proxy?: ResolvedProviderProxy | null,
 ): IdeModelResolution {
   const rawThinkingLevel = snapshot?.models?.thinkingByModelId?.[entry.id];
+  // info 发现元数据：用户未显式配置时补上下文窗口/输出上限/能力位
+  const discoveredMetadata = readIdeDiscoveredModelMetadata(
+    entry.providerId,
+    entry.requestName,
+  );
+  const contextWindowTokens =
+    resolveIdeContextWindowTokens(entry, snapshot) ?? discoveredMetadata?.contextWindow;
   // info 多模态开关（渲染层写入 models.multimodalByModelId）：开启时图片走多模态通道
   const multimodalCapabilities = buildIdeMultimodalCapabilities(
     entry,
     snapshot,
-    resolveIdeContextWindowTokens(entry, snapshot),
+    contextWindowTokens,
   );
+  // info 多模态开关优先；未开启时按发现到的能力位注入（两者皆无则不注入）
+  const capabilities =
+    multimodalCapabilities ??
+    buildIdeDiscoveredCapabilities(discoveredMetadata, contextWindowTokens);
   return {
     ok: true,
     // info 解析命中条目 id（平台路径与本地路径一致透传；消费点读取设置档开关用）
@@ -15110,16 +15153,14 @@ function buildIdePlatformResolution(
       ...(proxy?.enabled && proxy.url
         ? { proxyUrl: proxy.url, proxyNoProxy: proxy.noProxyRules }
         : {}),
-      // info 多模态开关开启时注入视觉能力（关闭时不注入，图片走纯文本通道）
-      ...(multimodalCapabilities
-        ? { capabilities: multimodalCapabilities }
-        : {}),
+      // info 能力注入：多模态开关或发现到的能力位（两者皆无时不注入，维持原有缺省）
+      ...(capabilities ? { capabilities } : {}),
     },
     maxOutputTokens:
       // info 输出上限钳制（缺省 16384、上限 128000 取整；4096 SDK 缺省对 agent 场景过小）
-      clampIdeMaxOutputTokens(entry.maxOutputTokens),
+      clampIdeMaxOutputTokens(entry.maxOutputTokens ?? discoveredMetadata?.maxOutputTokens),
     // info 上下文窗口透传（三级压缩预算折算数据源；开启"更大上下文"时扩展至不低于 1M）
-    contextWindowTokens: resolveIdeContextWindowTokens(entry, snapshot),
+    contextWindowTokens,
     // info 档位收窄（非法/未配置回退缺省 high，与渲染层 UI 展示语义一致）
     thinkingLevel: coerceIdeThinkingLevel(rawThinkingLevel),
     ...(providerIdentity ? { providerIdentity } : {}),
@@ -15554,12 +15595,23 @@ function resolveIdeEntryRuntimeConfig(
 
   // info thinking 档位：读 models.thinkingByModelId[entry.id]（渲染层模型选择器写入；缺省 high 默认开启思考）
   const rawThinkingLevel = snapshot?.models?.thinkingByModelId?.[entry.id];
+  // info 发现元数据：用户未显式配置时补上下文窗口/输出上限/能力位
+  const discoveredMetadata = readIdeDiscoveredModelMetadata(
+    provider.id,
+    entry.requestName,
+  );
+  const contextWindowTokens =
+    resolveIdeContextWindowTokens(entry, snapshot) ?? discoveredMetadata?.contextWindow;
   // info 多模态开关（渲染层写入 models.multimodalByModelId）：开启时图片走多模态通道
   const multimodalCapabilities = buildIdeMultimodalCapabilities(
     entry,
     snapshot,
-    resolveIdeContextWindowTokens(entry, snapshot),
+    contextWindowTokens,
   );
+  // info 多模态开关优先；未开启时按发现到的能力位注入（两者皆无则不注入）
+  const capabilities =
+    multimodalCapabilities ??
+    buildIdeDiscoveredCapabilities(discoveredMetadata, contextWindowTokens);
 
   // info 本地提供商有效代理归并（每提供商覆盖优先，其次全局设置，再次 env 链；未启用时不注入）
   const effectiveProxy = resolveIdeProviderProxy(
@@ -15594,17 +15646,15 @@ function resolveIdeEntryRuntimeConfig(
               proxyNoProxy: effectiveProxy.noProxyRules,
             }
           : {}),
-        // info 多模态开关开启时注入视觉能力（关闭时不注入，图片走纯文本通道）
-        ...(multimodalCapabilities
-          ? { capabilities: multimodalCapabilities }
-          : {}),
+        // info 能力注入：多模态开关或发现到的能力位（两者皆无时不注入，维持原有缺省）
+        ...(capabilities ? { capabilities } : {}),
       },
       maxOutputTokens:
         // info 输出上限钳制（clampMaxOutputTokens 与平台分支同语义：
         // info 缺省 16384、上限 128000 取整；未配置时 @ai-sdk 缺省 4096 对 agent 场景过小）
-        clampIdeMaxOutputTokens(entry.maxOutputTokens),
+        clampIdeMaxOutputTokens(entry.maxOutputTokens ?? discoveredMetadata?.maxOutputTokens),
       // info 上下文窗口透传（三级压缩预算折算数据源；开启"更大上下文"时扩展至不低于 1M）
-      contextWindowTokens: resolveIdeContextWindowTokens(entry, snapshot),
+      contextWindowTokens,
       // info 档位收窄（非法/未配置回退缺省 high：默认开启思考且强度为高）
       thinkingLevel: coerceIdeThinkingLevel(rawThinkingLevel),
       // info 身份原始设置透传（覆盖归并后；消费点构造身份头与系统提示前缀）

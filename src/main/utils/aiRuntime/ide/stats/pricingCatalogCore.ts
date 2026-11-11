@@ -8,6 +8,7 @@
  */
 
 import { uncachedInputTokens } from '../../../../../shared/ide/tokenUsage';
+import type { DiscoveredModelPricing } from '../../../aiHelper/ai/provider/discoveredModelMetadataCore';
 import type { CostUsageSample } from './costAttributionCore';
 
 /** 单价卡（每百万 token 金额） */
@@ -172,6 +173,52 @@ export function buildPricingCatalog(input: {
     catalog.set(entry.modelId, entry);
   }
   return catalog;
+}
+
+/**
+ * 按优先级解析生效单价卡（显式覆盖 → 发现值 → 内置目录；逐腿回退）
+ *
+ * 口径：
+ * - 显式覆盖存在则整体使用（用户设置价目）；
+ * - 发现值按腿覆盖，缺失的输入/输出腿回退内置卡同名腿；
+ * - 发现值缺输入或输出腿且内置卡也无该腿时整体回退内置卡；
+ * - 全部缺失返回 null（由调用方继续回落设置单价表或记未知）。
+ *
+ * @param input 优先级入参：显式覆盖卡 / 发现单价 / 内置回落卡
+ * @returns 生效单价卡或 null
+ */
+export function resolvePricingCardPriority(input: {
+  /** 用户显式覆盖卡（最高优先） */
+  override?: PricingCard | null;
+  /** 发现到的单价（每百万 token，可部分缺腿） */
+  discovered?: DiscoveredModelPricing;
+  /** 内置目录回落卡（最低优先） */
+  fallback?: PricingCard | null;
+}): PricingCard | null {
+  if (input.override) {
+    return input.override;
+  }
+  const fallback = input.fallback ?? null;
+  const discovered = input.discovered;
+  if (!discovered) {
+    return fallback;
+  }
+  const inputPerMillion = discovered.inputPerMillion ?? fallback?.inputPerMillion;
+  const outputPerMillion = discovered.outputPerMillion ?? fallback?.outputPerMillion;
+  // info 输入/输出是计价必需腿；发现值与内置卡都缺时整体回退内置卡（可能为 null）
+  if (inputPerMillion === undefined || outputPerMillion === undefined) {
+    return fallback;
+  }
+  const cacheReadPerMillion =
+    discovered.cacheReadPerMillion ?? fallback?.cacheReadPerMillion;
+  const cacheWritePerMillion =
+    discovered.cacheWritePerMillion ?? fallback?.cacheWritePerMillion;
+  return {
+    inputPerMillion,
+    outputPerMillion,
+    ...(cacheReadPerMillion !== undefined ? { cacheReadPerMillion } : {}),
+    ...(cacheWritePerMillion !== undefined ? { cacheWritePerMillion } : {}),
+  };
 }
 
 /**

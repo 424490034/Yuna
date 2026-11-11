@@ -156,7 +156,13 @@ export function useProviderDiscover(props: UseProviderDiscoverProps): UseProvide
 				const result = (await shell.invoke('settings:discoverProviderModels', provider)) as
 					| {
 							ok?: boolean;
-							models?: { id?: string; displayName?: string; contextWindowTokens?: number; maxOutputTokens?: number }[];
+							models?: {
+								id?: string;
+								displayName?: string;
+								contextWindowTokens?: number;
+								maxOutputTokens?: number;
+								supportsVision?: boolean;
+							}[];
 							oauthAuth?: UserLlmProvider['oauthAuth'];
 							message?: string;
 					  }
@@ -180,6 +186,7 @@ export function useProviderDiscover(props: UseProviderDiscoverProps): UseProvide
 						displayName: typeof model.displayName === 'string' ? model.displayName.trim() : undefined,
 						contextWindowTokens: model.contextWindowTokens,
 						maxOutputTokens: model.maxOutputTokens,
+						supportsVision: model.supportsVision,
 					}));
 				if (result.oauthAuth) {
 					patchProvider(provider.id, {
