@@ -1396,6 +1396,10 @@ export const messagesEn: Record<string, string> = {
   'editor.externalChanged': '"{{name}}" was modified on disk and has unsaved local changes',
   'editor.externalChangedReload': 'Discard local changes and reload',
   'editor.externalChangedIgnore': 'Ignore',
+  'editor.staleOnDiskTitle': 'File changed on disk',
+  'editor.staleOnDiskDesc': '"{{name}}" was modified externally while you were editing. Force saving overwrites the latest disk content.',
+  'editor.staleOnDiskOverwrite': 'Force Save',
+  'editor.staleOnDiskCancel': 'Cancel',
   'editor.fileUnavailable': 'File does not exist or cannot be read (it may have been moved or deleted)',
 
   // token usage

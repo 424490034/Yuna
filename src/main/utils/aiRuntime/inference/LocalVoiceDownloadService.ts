@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { LocalModelDownloadService } from './LocalModelDownloadService'
+import { ensureDirectoryPath } from './ensureDirectoryPath'
 import { clearResumeParts } from './resilientDownload'
 import { disposeVoicePipelines, type VoiceProgressHandler } from './localVoicePipeline'
 
@@ -161,7 +162,19 @@ export abstract class LocalVoiceDownloadService extends LocalModelDownloadServic
 
   protected async performDownload(signal: AbortSignal): Promise<void> {
     const target = this.resolveTarget()
-    await fs.promises.mkdir(this.modelsDir, { recursive: true })
+    // info 缓存目录历史损坏（同名文件占用目录位置）会让 mkdir 抛 ENOTDIR：下载前逐级自愈
+    await ensureDirectoryPath(this.modelsDir)
+    const repos = [target.repo, target.companionRepo].filter(
+      (repo): repo is string => Boolean(repo),
+    )
+    for (const repo of repos) {
+      for (const dir of repoDirCandidates(this.modelsDir, repo)) {
+        // eslint-disable-next-line no-await-in-loop
+        await ensureDirectoryPath(dir)
+      }
+    }
+    // info 断点续传边车目录同样需要是目录，否则续传 fetch 初始化失败
+    await ensureDirectoryPath(path.join(this.modelsDir, '.resume'))
     await this.loadPipeline(
       target,
       this.modelsDir,

@@ -286,6 +286,11 @@ import { externalFileUrlString, workspaceRelativeFileUrl } from '../utils/worksp
 import { resolveExternalDropPaths } from '../utils/editorExternalDrop';
 import { isMediaPreviewActive, isMediaPreviewPath, isSvgPreviewPath } from '../utils/mediaPreview';
 import { disposeMonacoLiveModel, getMonacoLiveModel } from '../utils/monacoLiveModelRegistry';
+import {
+	clearAllEditorDiskBaselines,
+	clearEditorDiskBaseline,
+	setEditorDiskBaseline,
+} from '../utils/editorDiskBaseline';
 import { getMonacoRuntime } from '../utils/monacoRuntime';
 import { EditorEmptyStateOverlay } from './editor/EditorEmptyStateOverlay';
 import { getDiffEditorInstance } from './editor/diffEditorRegistry';
@@ -4620,6 +4625,8 @@ function AppMainWorkspaceInner() {
       }
       model.setValue(content);
       tabSavedVersionRef.current.set(tabId, model.getAlternativeVersionId());
+      // info 外部内容成为新的磁盘基线：后续保存不会把本次自动刷新误判为过期
+      setEditorDiskBaseline(tabId, content);
       // info 外部内容即干净态：同步清 dirty 与 draft（还原/刷新语义）
       setOpenTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, dirty: false, draft: undefined } : t)));
     },
@@ -4641,6 +4648,7 @@ function AppMainWorkspaceInner() {
       tabContentFailAtRef.current.delete(tabId);
       tabContentRetryCountRef.current.delete(tabId);
       mediaStatRef.current.delete(tabId);
+      clearEditorDiskBaseline(tabId);
       // info Git 错误虚拟文档随 tab 终关从内存移除（内容用完即弃，不留残片）
       if (isGitErrorDocId(tabId)) {
         releaseGitErrorDoc(gitErrorDocKeyOf(tabId));
@@ -4744,6 +4752,7 @@ function AppMainWorkspaceInner() {
     setExternalChangeTabs({});
     setMediaReloadVersions({});
     mediaStatRef.current.clear();
+    clearAllEditorDiskBaselines();
     clearRecentlyClosedEditors();
     pendingEditorHighlightRangeRef.current = null;
     editorGridLayout.replaceRoot(null);
@@ -6045,6 +6054,48 @@ function AppMainWorkspaceInner() {
     folders,
     onFsChanged: onWorkspaceFsChanged,
   });
+
+  /** 写入类工具名（模型落盘后主动对账，避免 watcher 丢事件导致 tab 不刷新） */
+  const agentWriteToolNames = useMemo(
+    () =>
+      new Set([
+        'write',
+        'write_file',
+        'edit',
+        'edit_file',
+        'str_replace',
+        'create_file',
+        'write_to_file',
+        'apply_patch',
+      ]),
+    []
+  );
+
+  // info 模型写文件工具完成后主动对账打开 tab：watcher 偶发丢事件时仍能刷新磁盘改动
+  useEffect(() => {
+    if (!shell?.subscribeChat) {
+      return undefined;
+    }
+    return shell.subscribeChat((raw: unknown) => {
+      const payload = raw as { type?: string; name?: string; success?: boolean } | null;
+      if (payload?.type !== 'tool_result' || payload.success === false) {
+        return;
+      }
+      if (!payload.name || !agentWriteToolNames.has(payload.name)) {
+        return;
+      }
+      void reconcileOpenTabsFromDisk();
+    });
+  }, [shell, agentWriteToolNames, reconcileOpenTabsFromDisk]);
+
+  // info 窗口重新获得焦点时全量对账：覆盖 IDE 后台期间被外部进程改写的情况
+  useEffect(() => {
+    const onFocus = (): void => {
+      void reconcileOpenTabsFromDisk();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [reconcileOpenTabsFromDisk]);
 
   /** SCM「打开变更」：HEAD 版本经 git:showFile 取原文后以 Monaco DiffEditor 内联 diff 呈现 */
   const onOpenScmDiff = useCallback(

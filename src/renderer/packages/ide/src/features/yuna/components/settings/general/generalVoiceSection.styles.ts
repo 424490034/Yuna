@@ -57,15 +57,16 @@ export const TextInput = styled.input`
 	min-height: 40px;
 	padding: 9px 12px;
 	border: 1px solid var(--void-border);
-	border-radius: 6px;
-	background: var(--void-bg-0);
+	border-radius: 10px;
+	background: var(--void-bg-1);
 	color: var(--void-fg-0);
 	font-size: 13px;
 	line-height: 1.35;
 
 	&:focus {
 		outline: none;
-		border-color: var(--void-accent);
+		border-color: var(--void-input-focus-border, var(--void-fg-3));
+		box-shadow: var(--void-input-focus-shadow, none);
 	}
 `;
 

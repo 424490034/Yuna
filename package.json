@@ -407,6 +407,7 @@
     "@codingame/monaco-vscode-html-default-extension": "37.3.3",
     "@codingame/monaco-vscode-javascript-default-extension": "37.3.3",
     "@codingame/monaco-vscode-json-default-extension": "37.3.3",
+    "@codingame/monaco-vscode-language-pack-zh-hans": "37.3.3",
     "@codingame/monaco-vscode-languages-service-override": "37.3.3",
     "@codingame/monaco-vscode-layout-service-override": "37.3.3",
     "@codingame/monaco-vscode-model-service-override": "37.3.3",

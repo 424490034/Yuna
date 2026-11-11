@@ -1370,6 +1370,10 @@ export const messagesZhCN: Record<string, string> = {
   'editor.externalChanged': '「{{name}}」已在磁盘上被修改，本地存在未保存的更改',
   'editor.externalChangedReload': '放弃本地更改并重新加载',
   'editor.externalChangedIgnore': '忽略',
+  'editor.staleOnDiskTitle': '文件已在磁盘上修改',
+  'editor.staleOnDiskDesc': '「{{name}}」在本次编辑期间被外部或模型修改。强制保存会覆盖磁盘上的最新内容。',
+  'editor.staleOnDiskOverwrite': '强制保存',
+  'editor.staleOnDiskCancel': '取消',
   'editor.fileUnavailable': '文件不存在或无法读取（可能已被移动或删除）',
 
   // token usage

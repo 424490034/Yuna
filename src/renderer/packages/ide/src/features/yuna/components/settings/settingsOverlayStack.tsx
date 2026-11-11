@@ -24,14 +24,21 @@ interface SettingsOverlayLayer {
 	onClose: () => void;
 }
 
+/** 弹层注册选项 */
+interface SettingsOverlayRegisterOptions {
+	/** 基底弹层：始终位于栈底（设置页自身），后打开的弹层优先关闭 */
+	base?: boolean;
+}
+
 /** 弹层栈上下文值 */
 interface SettingsOverlayStackValue {
 	/**
 	 * 注册一个弹层。
 	 * @param onClose 关闭回调
+	 * @param options 注册选项（基底弹层固定排在最底层）
 	 * @returns 注销函数
 	 */
-	register(onClose: () => void): () => void;
+	register(onClose: () => void, options?: SettingsOverlayRegisterOptions): () => void;
 }
 
 /** 弹层栈上下文 */
@@ -49,14 +56,20 @@ export function SettingsOverlayStackProvider({ children }: { children: ReactNode
 	const nextIdRef = useRef(0);
 
 	/** 注册弹层并返回注销函数 */
-	const register = useCallback((onClose: () => void): (() => void) => {
-		const id = nextIdRef.current;
-		nextIdRef.current += 1;
-		layersRef.current = [...layersRef.current, { id, onClose }];
-		return () => {
-			layersRef.current = layersRef.current.filter((layer) => layer.id !== id);
-		};
-	}, []);
+	const register = useCallback(
+		(onClose: () => void, options?: SettingsOverlayRegisterOptions): (() => void) => {
+			const id = nextIdRef.current;
+			nextIdRef.current += 1;
+			// info 基底弹层（设置页）插入栈底：子弹层 effect 先注册也不会抢占栈顶
+			layersRef.current = options?.base === true
+				? [{ id, onClose }, ...layersRef.current]
+				: [...layersRef.current, { id, onClose }];
+			return () => {
+				layersRef.current = layersRef.current.filter((layer) => layer.id !== id);
+			};
+		},
+		[],
+	);
 
 	useEffect(() => {
 		/** 延迟判定句柄（等待同轮其他监听器消费 Esc） */
@@ -91,14 +104,21 @@ export function SettingsOverlayStackProvider({ children }: { children: ReactNode
  * 把弹层接入设置页 Esc 栈。
  * @param open 弹层是否打开
  * @param onClose 关闭回调
+ * @param options 注册选项（设置页自身传 base: true）
  */
-export function useSettingsOverlayEscape(open: boolean, onClose: () => void): void {
+export function useSettingsOverlayEscape(
+	open: boolean,
+	onClose: () => void,
+	options?: SettingsOverlayRegisterOptions,
+): void {
 	const stack = useContext(SettingsOverlayStackContext);
 	/** 关闭回调最新值（避免因回调变化反复注册） */
 	const onCloseRef = useRef(onClose);
 	onCloseRef.current = onClose;
+	/** 基底标记（布尔值依赖，避免 options 对象每次渲染触发重注册） */
+	const base = options?.base === true;
 	useEffect(() => {
 		if (!open || !stack) return;
-		return stack.register(() => onCloseRef.current());
-	}, [open, stack]);
+		return stack.register(() => onCloseRef.current(), { base });
+	}, [open, stack, base]);
 }
