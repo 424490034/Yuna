@@ -1,9 +1,9 @@
 /**
- * 通用页「偏好设置」tab 内容：语言 / 偏好 / 语音朗读 / 身份 / 代理 / 能力 / 辅助角色模型。
+ * 通用页「偏好设置」tab 内容：语言 / 偏好 / 语音朗读 / 身份 / 代理 / 辅助角色模型。
  */
 
 import { useCallback } from 'react';
-import type { GlobalProxySettings } from '../../../../../../../../../shared/ide/proxySettings';
+import type { DownloadProxySettings, GlobalProxySettings } from '../../../../../../../../../shared/ide/proxySettings';
 import type { AppLocale } from '../../../i18n';
 import { useI18n } from '../../../i18n';
 import type { RoleModelSettings } from '../../../types/agentSettingsTypes';
@@ -13,6 +13,7 @@ import type { StartupWindowPreference } from '../../../utils/preferencesSettings
 import { VoidSelect } from '../../common/VoidSelect';
 import { SettingsPreferencesSection } from '../SettingsPreferencesSection';
 import { SettingsRoleModelsPanel } from '../SettingsRoleModelsPanel';
+import { GeneralDownloadProxySection } from './GeneralDownloadProxySection';
 import { GeneralIdentitySection } from './GeneralIdentitySection';
 import { GeneralProxySection } from './GeneralProxySection';
 import { GeneralVoiceSection } from './GeneralVoiceSection';
@@ -39,6 +40,10 @@ export interface GeneralPreferencesContentProps {
 	globalProxy: GlobalProxySettings;
 	/** 代理设置变更 */
 	onChangeGlobalProxy: (next: GlobalProxySettings) => void;
+	/** 本地下载代理设置 */
+	downloadProxy: DownloadProxySettings;
+	/** 本地下载代理设置变更 */
+	onChangeDownloadProxy: (next: DownloadProxySettings) => void;
 	/** 辅助角色模型设置 */
 	roleModelSettings: RoleModelSettings;
 	/** 角色模型设置变更 */
@@ -95,6 +100,9 @@ export function GeneralPreferencesContent(props: GeneralPreferencesContentProps)
 			<GeneralIdentitySection providerIdentity={props.providerIdentity} onChange={props.onChangeProviderIdentity} />
 
 			<GeneralProxySection value={props.globalProxy} onChange={props.onChangeGlobalProxy} />
+
+			<GeneralDownloadProxySection value={props.downloadProxy} onChange={props.onChangeDownloadProxy} />
+
 
 			<SettingsRoleModelsPanel
 				value={props.roleModelSettings}

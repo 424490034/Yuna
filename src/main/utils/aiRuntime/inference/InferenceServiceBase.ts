@@ -5,6 +5,7 @@ import PQueue from 'p-queue'
 import { onnxRuntimeBinaryService } from './OnnxRuntimeBinaryService'
 import type { InferenceRequest, InferenceResponse, InferenceProgressMessage } from './inferenceProtocol'
 import { inferenceWorkerSource } from './inferenceWorkerSource'
+import { resolveDownloadProxy } from '../core/downloadProxyStore'
 import { aiLogger } from '../../logger'
 
 // Worker 空闲 60 秒后自动释放
@@ -86,13 +87,24 @@ export abstract class InferenceServiceBase {
     })
 
     // 发送初始化消息
-    const init: { type: 'init'; appPath: string; onnxRuntimeBindingPath: string; cacheDir?: string } = {
+    const init: {
+      type: 'init'
+      appPath: string
+      onnxRuntimeBindingPath: string
+      cacheDir?: string
+      proxy?: { url: string; noProxyRules: string[] }
+    } = {
       type: 'init',
       appPath: app.getAppPath(),
       onnxRuntimeBindingPath: onnxRuntimeBinaryService.bindingPath(),
     }
     const cacheDir = this.workerCacheDir()
     if (cacheDir !== undefined) init.cacheDir = cacheDir
+    // info 本地下载代理：随 Worker 初始化下发（Worker 不继承主进程 dispatcher，需显式配置）
+    const proxy = resolveDownloadProxy()
+    if (proxy.enabled && proxy.url) {
+      init.proxy = { url: proxy.url, noProxyRules: proxy.noProxyRules }
+    }
     worker.postMessage(init)
     this.worker = worker
     return worker

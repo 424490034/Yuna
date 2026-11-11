@@ -2550,8 +2550,8 @@ export const messagesZhCN: Record<string, string> = {
   	'OpenCode Go / coding-plan 端点流式必须携带用量上报；Zen PAYG 端点可关闭。',
   'settings.general.proxyTitle': '网络代理',
   'settings.general.proxyLead':
-  	'为所有模型提供商请求配置全局代理。模型设置中可对单个提供商覆盖（跟随全局 / 直连 / 自定义）。设置未生效时回退环境变量链：YUNA_PROXY_<提供商> → YUNA_PROXY → HTTPS_PROXY → ALL_PROXY（提供商级「直连」优先于环境变量）。',
-  'settings.general.proxyEnable': '启用全局代理',
+  	'为所有模型提供商请求配置全局模型代理。模型设置中可对单个提供商覆盖（跟随全局 / 直连 / 自定义）。设置未生效时回退环境变量链：YUNA_PROXY_<提供商> → YUNA_PROXY → HTTPS_PROXY → ALL_PROXY（提供商级「直连」优先于环境变量）。',
+  'settings.general.proxyEnable': '启用全局模型代理',
   'settings.general.proxyEnableHint':
   	'开启后，模型提供商的全部请求（流式对话、OAuth 登录与令牌刷新、模型发现）默认走此代理。',
   'settings.general.proxyUrl': '代理地址',
@@ -2560,6 +2560,18 @@ export const messagesZhCN: Record<string, string> = {
   'settings.general.proxyUrlInvalid': '代理地址格式无效',
   'settings.general.proxyNoProxy': '绕过列表',
   'settings.general.proxyNoProxyHint':
+  	'逗号或空格分隔的主机/域名，命中时不走代理直连；同时兼容系统环境变量 NO_PROXY。localhost 与内网地址默认始终直连。',
+  'settings.general.downloadProxyTitle': '本地下载代理',
+  'settings.general.downloadProxyLead':
+  	'为 IDE 内部所有下载配置独立代理：本地模型、转换内核、语言服务、扩展与编码 CLI 等。与全局模型代理互不影响；关闭时回退环境变量链 YUNA_PROXY → HTTPS_PROXY → ALL_PROXY，无可用代理则直连。',
+  'settings.general.downloadProxyEnable': '启用本地下载代理',
+  'settings.general.downloadProxyEnableHint':
+  	'开启后，IDE 内部全部下载与下载链路的元数据请求（依赖清单、校验值、更新检查）默认走此代理。',
+  'settings.general.downloadProxyUrl': '代理地址',
+  'settings.general.downloadProxyUrlHint':
+  	'支持 http:// https:// socks4:// socks5:// 协议，可携带账号密码（http://user:pass@host:port）。',
+  'settings.general.downloadProxyNoProxy': '绕过列表',
+  'settings.general.downloadProxyNoProxyHint':
   	'逗号或空格分隔的主机/域名，命中时不走代理直连；同时兼容系统环境变量 NO_PROXY。localhost 与内网地址默认始终直连。',
   'settings.general.identityEnabled': '启用提供商身份信号',
   'settings.general.identityEnabledDesc':

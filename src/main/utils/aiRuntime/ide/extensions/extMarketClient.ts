@@ -5,6 +5,8 @@
  * 网络访问通过依赖注入（默认 axios），单测可替换为固定 fixture，不发真实网络。
  */
 import axios from 'axios';
+import { resolveDownloadProxy } from '../../core/downloadProxyStore';
+import { resolveDownloadProxyFetch } from '../../core/downloadProxyFetch';
 
 /** 默认市场源（Open VSX 官方） */
 export const DEFAULT_MARKETPLACE_URL = 'https://open-vsx.org';
@@ -111,8 +113,28 @@ export function normalizeMarketplaceUrl(raw?: string): string {
 /** 默认依赖实现（axios） */
 function createDefaultDeps(): ExtMarketDeps {
 	return {
-		/** 用 axios 发起 JSON GET，非 2xx 也返回状态码由调用方判定 */
+		/** 发起 JSON GET，非 2xx 也返回状态码由调用方判定 */
 		getJson: async (url: string) => {
+			// info 本地下载代理启用时走代理 fetch，未启用时保留 axios 原链路
+			const proxy = resolveDownloadProxy();
+			if (proxy.enabled && proxy.url) {
+				const controller = new AbortController();
+				const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+				try {
+					const fetchImpl = await resolveDownloadProxyFetch(globalThis.fetch);
+					const response = await fetchImpl(url, { signal: controller.signal });
+					const text = await response.text();
+					let data: unknown = text;
+					try {
+						data = text ? JSON.parse(text) : null;
+					} catch {
+						data = text;
+					}
+					return { status: response.status, data };
+				} finally {
+					clearTimeout(timer);
+				}
+			}
 			const response = await axios.get(url, {
 				timeout: REQUEST_TIMEOUT_MS,
 				validateStatus: () => true,

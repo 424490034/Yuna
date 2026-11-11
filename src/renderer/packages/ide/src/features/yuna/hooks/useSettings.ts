@@ -22,8 +22,11 @@ import {
 	type ProviderIdentitySettings,
 } from '../utils/providerIdentitySettings';
 import {
+	DEFAULT_DOWNLOAD_PROXY_SETTINGS,
 	DEFAULT_GLOBAL_PROXY_SETTINGS,
+	sanitizeDownloadProxySettings,
 	sanitizeGlobalProxySettings,
+	type DownloadProxySettings,
 	type GlobalProxySettings,
 	type ProviderProxyOverride,
 } from '../../../../../../../shared/ide/proxySettings';
@@ -180,6 +183,8 @@ export type LoadedSettingsSnapshot = {
 	providerIdentity?: ProviderIdentitySettings;
 	/** 全局网络代理设置（快照顶层 proxySettings 键） */
 	proxySettings?: GlobalProxySettings;
+	/** 本地下载代理设置（快照顶层 downloadProxySettings 键） */
+	downloadProxySettings?: DownloadProxySettings;
 	defaultModel?: string;
 	models?: {
 		providers?: UserLlmProvider[];
@@ -243,6 +248,8 @@ export function useSettings(
 	const [providerProxyOverrides, setProviderProxyOverrides] = useState<Record<string, ProviderProxyOverride>>({});
 	// info 全局网络代理设置（通用面板持久化域：proxySettings）
 	const [globalProxy, setGlobalProxy] = useState<GlobalProxySettings>(() => ({ ...DEFAULT_GLOBAL_PROXY_SETTINGS }));
+	// info 本地下载代理设置（通用面板持久化域：downloadProxySettings）
+	const [downloadProxy, setDownloadProxy] = useState<DownloadProxySettings>(() => ({ ...DEFAULT_DOWNLOAD_PROXY_SETTINGS }));
 
 	// ── Agent customization ──
 	const [agentCustomization, setAgentCustomization] = useState<AgentCustomization>(() => defaultAgentCustomization());
@@ -629,6 +636,15 @@ export function useSettings(
 		[persistDomainDebounced]
 	);
 
+	// info 本地下载代理设置变更即时落盘
+	const onChangeDownloadProxy = useCallback(
+		(next: DownloadProxySettings) => {
+			setDownloadProxy(next);
+			persistDomainDebounced('downloadProxySettings', { downloadProxySettings: next });
+		},
+		[persistDomainDebounced]
+	);
+
 	// info teamSettings 变更即时落盘
 	const onChangeTeamSettings = useCallback(
 		(next: TeamSettings) => {
@@ -841,6 +857,8 @@ export function useSettings(
 
 		// info 全局代理设置回填（缺失或非法时回落默认：关闭代理）
 		setGlobalProxy(sanitizeGlobalProxySettings(st?.proxySettings));
+		// info 本地下载代理设置回填（缺失或非法时回落默认：关闭代理）
+		setDownloadProxy(sanitizeDownloadProxySettings(st?.downloadProxySettings));
 
 		const defs = defaultAgentCustomization();
 		const ag = st?.agent;
@@ -1102,6 +1120,7 @@ export function useSettings(
 		providerIdentityOverrides, setProviderIdentityOverrides,
 		providerProxyOverrides, setProviderProxyOverrides,
 		globalProxy,
+		downloadProxy,
 		hasSelectedModel,
 		modelPickerItems,
 		modelPillLabel,
@@ -1146,6 +1165,7 @@ export function useSettings(
 		onChangeProviderIdentityOverride,
 		onChangeProviderProxyOverride,
 		onChangeGlobalProxy,
+		onChangeDownloadProxy,
 		onChangeEditorSettings,
 		onChangeTeamSettings,
 		onChangeRoleModelSettings,

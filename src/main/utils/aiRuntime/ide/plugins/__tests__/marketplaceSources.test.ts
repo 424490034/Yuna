@@ -10,7 +10,11 @@ import { cloneRepo, downloadFile, parseMarketplaceInput } from '../marketplaceSo
 // info mock simple-git（clone 副作用不真实执行）
 const cloneMock = jest.fn().mockResolvedValue(undefined);
 jest.mock('simple-git', () => ({
-  simpleGit: jest.fn(() => ({ clone: cloneMock })),
+  simpleGit: jest.fn(() => {
+    const git = { env: jest.fn(), clone: cloneMock };
+    git.env.mockReturnValue(git);
+    return git;
+  }),
 }));
 
 // info 临时目录（本地 directory/file 源解析用）

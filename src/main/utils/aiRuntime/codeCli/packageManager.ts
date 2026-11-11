@@ -15,12 +15,17 @@ import {
   statSync,
 } from 'node:fs';
 import { get as httpsGet } from 'node:https';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { join } from 'node:path';
 import type { CodeCliToolPreset } from '../../../../shared/types/codeCli';
 import type { BinaryInstallSettings } from '../../../../shared/types/binary';
 import { BINARY_INSTALL_PREFERENCE_KEY } from '../../../../shared/data/presets/binaryTools';
 import { AIControlModel } from '../../nodeServer/store/ai/control';
 import { isInChina } from '../inference/regionUtils';
+import { resolveDownloadProxy, resolveDownloadProxyEnvOverrides } from '../core/downloadProxyStore';
+import { resolveDownloadProxyFetch } from '../core/downloadProxyFetch';
 import { findRuntimeDependents } from '../../binary/depsModel';
 import {
   getMiseExecutablePath,
@@ -248,6 +253,8 @@ function buildMiseEnv(): Record<string, string | undefined> {
       .filter(Boolean)
       .join(process.platform === 'win32' ? ';' : ':'),
   };
+  // info 本地下载代理：设置页开启或环境变量链解析出的代理覆盖 ambient 代理值
+  Object.assign(env, resolveDownloadProxyEnvOverrides());
   // info 用户显式配置的 npm registry（最高优先级，覆盖 ambient）
   if (settings.npmRegistry) {
     env.NPM_CONFIG_REGISTRY = settings.npmRegistry;
@@ -460,7 +467,21 @@ function getNativeBinaryPlatformKey(): string {
 }
 
 // info 下载文件到本地（跟随重定向，非 200 抛错）
-function downloadToFile(url: string, destPath: string): Promise<void> {
+async function downloadToFile(url: string, destPath: string): Promise<void> {
+  // info 本地下载代理启用时走代理 fetch（支持 http/https/socks 与绕过规则）
+  const proxy = resolveDownloadProxy();
+  if (proxy.enabled && proxy.url) {
+    const fetchImpl = await resolveDownloadProxyFetch(globalThis.fetch);
+    const response = await fetchImpl(url);
+    if (!response.ok || !response.body) {
+      throw new Error(`平台二进制下载失败（HTTP ${response.status}）`);
+    }
+    const body = Readable.fromWeb(
+      response.body as unknown as NodeWebReadableStream<Uint8Array>,
+    );
+    await pipeline(body, createWriteStream(destPath));
+    return;
+  }
   return new Promise((resolve, reject) => {
     const request = (currentUrl: string, redirects: number): void => {
       const req = httpsGet(currentUrl, (res) => {
@@ -515,7 +536,17 @@ function extractTarGz(tgzPath: string, destDir: string): void {
 }
 
 // info 从 npm registry 拉取包元数据 JSON（跟随重定向，用于解析平台二进制版本）
-function getRegistryJson(url: string): Promise<unknown> {
+async function getRegistryJson(url: string): Promise<unknown> {
+  // info 本地下载代理启用时走代理 fetch（与平台二进制下载同链路）
+  const proxy = resolveDownloadProxy();
+  if (proxy.enabled && proxy.url) {
+    const fetchImpl = await resolveDownloadProxyFetch(globalThis.fetch);
+    const response = await fetchImpl(url);
+    if (!response.ok) {
+      throw new Error(`registry 元数据请求失败（HTTP ${response.status}）`);
+    }
+    return response.json();
+  }
   return new Promise((resolve, reject) => {
     const request = (currentUrl: string, redirects: number): void => {
       const req = httpsGet(currentUrl, (res) => {

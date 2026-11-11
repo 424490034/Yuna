@@ -11,6 +11,9 @@ export type GlobalProxySettings = {
 	noProxy: string;
 };
 
+/** 本地下载代理设置（IDE 设置快照顶层 downloadProxySettings 键） */
+export type DownloadProxySettings = GlobalProxySettings;
+
 /** 每提供商代理覆盖模式：继承全局 / 直连不代理 / 自定义代理 */
 export type ProviderProxyOverrideMode = 'inherit' | 'none' | 'custom';
 
@@ -37,6 +40,11 @@ export const DEFAULT_GLOBAL_PROXY_SETTINGS: GlobalProxySettings = {
 	enabled: false,
 	url: '',
 	noProxy: '',
+};
+
+/** 本地下载代理默认值（关闭代理） */
+export const DEFAULT_DOWNLOAD_PROXY_SETTINGS: DownloadProxySettings = {
+	...DEFAULT_GLOBAL_PROXY_SETTINGS,
 };
 
 /** 代理覆盖模式白名单 */
@@ -99,6 +107,11 @@ export function sanitizeGlobalProxySettings(raw: unknown): GlobalProxySettings {
 	};
 }
 
+/** 归一化本地下载代理设置：非对象回落默认值，字段逐项净化 */
+export function sanitizeDownloadProxySettings(raw: unknown): DownloadProxySettings {
+	return sanitizeGlobalProxySettings(raw);
+}
+
 /** 净化每提供商代理覆盖：非对象或净化后为空（等价 inherit）时回 undefined */
 export function sanitizeProviderProxyOverride(
 	raw: unknown
@@ -123,7 +136,7 @@ export function sanitizeProviderProxyOverride(
 }
 
 /** 合并去重绕过规则（保序）：设置页规则在前，环境变量补充在后 */
-function mergeNoProxyRules(
+export function mergeNoProxyRules(
 	settingRules: string[],
 	envRules: string[]
 ): string[] {
