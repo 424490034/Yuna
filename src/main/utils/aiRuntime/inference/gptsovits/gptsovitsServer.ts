@@ -91,6 +91,36 @@ export async function callGptSovitsServer<T>(
   return parsed as T
 }
 
+/**
+ * 等待指定朗读序号播放结束
+ * @param seq 服务端返回的播放序号
+ * @param timeoutMs 超时毫秒
+ * @returns 播放结束（成功）
+ */
+export async function waitGptSovitsPlayback(
+  seq: number,
+  timeoutMs = 60_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const status = await callGptSovitsServer<{
+      seq?: number
+      state?: string
+      error?: string
+    }>('/status', { method: 'GET', timeoutMs: 3000 })
+    if (status.seq === seq && status.error) {
+      throw new Error(status.error)
+    }
+    if (status.seq === seq && status.state === 'idle') {
+      return
+    }
+    if (Date.now() >= deadline) {
+      throw new Error('GPT-SoVITS 播放超时')
+    }
+    await new Promise((resolve) => setTimeout(resolve, 80))
+  }
+}
+
 /** 解析运行所需路径 */
 export interface GptSovitsRuntimePaths {
   /** 引擎信息 */

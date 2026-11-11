@@ -16,10 +16,11 @@ import { ANIMATION_GROUPS } from '../consts/animations';
 import { PET_PHRASES, pickPhrase } from '../consts/phrases';
 import { pickRandomAvoidRepeat } from '../utils/schedule';
 import { playSuccess, playFail } from '../utils/sound';
-import { playVoiceCue, type PetVoiceCue } from '../utils/voiceCue';
+import { playVoiceCue } from '../utils/voiceCue';
 import {
-	shouldAnnounceCategory,
-	type VoiceAnnounceCategory,
+	announcePetVoice,
+	type PetVoiceAnnounceInput,
+	type PetVoiceSpeakOptions,
 } from '../utils/voiceAnnounce';
 import { formatTokens, formatCost } from '../utils/usageFormat';
 
@@ -115,40 +116,37 @@ export const usePetEventHandlers = ({
   /** 播报引用（回调内读最新函数，避免依赖抖动） */
   const speakRef = useRef(ideVoiceSpeak);
   speakRef.current = ideVoiceSpeak;
-  /** 语音播报封装（fire-and-forget） */
-  const speak = useCallback(
-    (text: string) => {
-      void speakRef.current({ data: { text } }).catch(() => undefined);
+  /** 桌宠 TTS 调用（失败返回 false，不抛错） */
+  const speakPetVoice = useCallback(
+    async (text: string, options: PetVoiceSpeakOptions): Promise<boolean> => {
+      try {
+        const response = await speakRef.current({
+          data: {
+            text,
+            volume: options.volume,
+            allowSystemFallback: options.allowSystemFallback,
+            awaitCompletion: options.awaitCompletion,
+          },
+        });
+        return response?.data?.ok === true;
+      } catch {
+        return false;
+      }
     },
     [],
   );
   /** 提示音设置引用转发 */
   const { settingsRef } = settings;
 
-  /** 分类动态播报（无内置音频时使用） */
-  const speakCategory = useCallback(
-    (category: VoiceAnnounceCategory, text: string) => {
-      if (!shouldAnnounceCategory(settingsRef.current, category)) {
-        return;
-      }
-      speak(text);
-    },
-    [settingsRef, speak],
-  );
-
-  /** 内置语音播报（分类开关过滤；忙时丢弃；音频不可用时回退 ide 动态 TTS） */
+  /** 统一播报入口（按音源优先级选择预录或 TTS） */
   const announce = useCallback(
-    (cue: PetVoiceCue, fallbackText: string, category: VoiceAnnounceCategory) => {
-      const current = settingsRef.current;
-      if (!shouldAnnounceCategory(current, category)) {
-        return;
-      }
-      playVoiceCue(cue, {
-        volume: current?.voiceAnnounceVolume ?? 0,
-        onUnavailable: () => speak(fallbackText),
+    (input: PetVoiceAnnounceInput) => {
+      announcePetVoice(input, settingsRef.current, {
+        speak: speakPetVoice,
+        playCue: playVoiceCue,
       });
     },
-    [settingsRef, speak],
+    [settingsRef, speakPetVoice],
   );
 
   /** 工作输出气泡是否展示中（打字中或残留文本未清空） */
@@ -165,11 +163,11 @@ export const usePetEventHandlers = ({
       animation.phaseRef.current = 'work-start';
       workOutput.stop();
       animation.showMessage('开工啦～我在旁边陪你！');
-      speakCategory('workStart', '开工啦');
+      announce({ category: 'workStart', fallbackText: '开工啦' });
       animation.stopWorkLoop();
       animation.startWorkLoop();
     },
-    [animation, speakCategory, workOutput],
+    [animation, announce, workOutput],
   );
 
   /** ide 收工事件（多行标题气泡 + 标题 TTS + token/花费；气泡可点击跳转会话） */
@@ -199,14 +197,14 @@ export const usePetEventHandlers = ({
           }`,
           result.threadId,
         );
-        announce('complete', '完成啦', 'workEnd');
+        announce({ category: 'workEnd', cue: 'complete', fallbackText: '完成啦' });
         playSuccess(soundOptions);
       } else {
         animation.showMessage(
           `任务出错了…\n${result.title}\n${result.summary || '看看日志吧'}`,
           result.threadId,
         );
-        announce('failed', '出错了', 'workEnd');
+        announce({ category: 'workEnd', cue: 'failed', fallbackText: '出错了' });
         playFail(soundOptions);
       }
       animation.playSpecial(
@@ -226,7 +224,7 @@ export const usePetEventHandlers = ({
         `${payload.title}\n已经工作 ${formatDuration(payload.durationMs)} 了，注意休息～`,
         payload.threadId,
       );
-      announce('longWork', '注意休息', 'longWork');
+      announce({ category: 'longWork', cue: 'longWork', fallbackText: '注意休息' });
       animation.playWorkSpecial(ANIMATION_GROUPS.workTimeout);
     },
     [animation, announce],
@@ -239,7 +237,7 @@ export const usePetEventHandlers = ({
         return;
       }
       animation.showMessage(`${payload.title} 在等你输入呢～`, payload.threadId);
-      announce('input', '等你输入', 'approval');
+      announce({ category: 'approval', cue: 'input', fallbackText: '等你输入' });
     },
     [animation, announce],
   );
@@ -271,7 +269,7 @@ export const usePetEventHandlers = ({
           payload.threadId,
         );
         playSuccess(soundOptions);
-        announce('subtask', '子任务完成', 'subtask');
+        announce({ category: 'subtask', cue: 'subtask', fallbackText: '子任务完成' });
         if (animation.isWorkingRef.current) {
           animation.playWorkSpecial(ANIMATION_GROUPS.workEnd);
         } else {
@@ -285,7 +283,7 @@ export const usePetEventHandlers = ({
           payload.threadId,
         );
         playFail(soundOptions);
-        speakCategory('subtask', '子任务出错');
+        announce({ category: 'subtask', cue: 'failed', fallbackText: '子任务出错' });
         if (animation.isWorkingRef.current) {
           animation.playWorkSpecial(ANIMATION_GROUPS.workDisturbed);
         } else {
@@ -293,7 +291,7 @@ export const usePetEventHandlers = ({
         }
       }
     },
-    [animation, settingsRef, announce, speakCategory],
+    [animation, settingsRef, announce],
   );
 
   /** ide 工作输出事件（打字机气泡喂入；workOutputBubble 开关内聚在控制器） */
@@ -355,11 +353,11 @@ export const usePetEventHandlers = ({
       const head = payload.kind === 'git-commit' ? '提交完成！🎉\n' : '测试全过！🎉\n';
       const threadId = payload.threadId ?? undefined;
       animation.showMessage(`${head}${payload.text}`, threadId);
-      announce(
-        payload.kind === 'git-commit' ? 'commit' : 'tests',
-        payload.kind === 'git-commit' ? '提交完成' : '测试通过',
-        'milestone',
-      );
+      announce({
+        category: 'milestone',
+        cue: payload.kind === 'git-commit' ? 'commit' : 'tests',
+        fallbackText: payload.kind === 'git-commit' ? '提交完成' : '测试通过',
+      });
       if (animation.isWorkingRef.current) {
         animation.playWorkSpecial(ANIMATION_GROUPS.workEnd);
       } else {
@@ -381,11 +379,11 @@ export const usePetEventHandlers = ({
           ? `${payload.title} 需要你确认工具执行～`
           : `${payload.title} 在等你输入呢～`;
       animation.showMessage(text, payload.threadId);
-      announce(
-        payload.kind === 'approval' ? 'approval' : 'input',
-        payload.kind === 'approval' ? '需要确认' : '等你输入',
-        'approval',
-      );
+      announce({
+        category: 'approval',
+        cue: payload.kind === 'approval' ? 'approval' : 'input',
+        fallbackText: payload.kind === 'approval' ? '需要确认' : '等你输入',
+      });
     },
     [animation, announce],
   );
@@ -398,7 +396,7 @@ export const usePetEventHandlers = ({
       playFail(soundOptions);
       const head = payload.error ? `：${payload.error.slice(0, 40)}` : '';
       animation.showMessage(`出错了…别灰心\n${payload.title}${head}`, payload.threadId);
-      announce('failed', '出错了', 'workEnd');
+      announce({ category: 'workEnd', cue: 'failed', fallbackText: '出错了' });
       if (animation.isWorkingRef.current) {
         animation.playWorkSpecial(ANIMATION_GROUPS.workDisturbed);
       } else {
@@ -423,10 +421,10 @@ export const usePetEventHandlers = ({
       /** 互动短句（按来源区分，均不朗读详细内容） */
       const noticeSpeech =
         kind === 'pomodoro' ? '休息一下' : kind === 'night-care' ? '早点休息' : '陪你聊会儿';
-      speakCategory('interaction', noticeSpeech);
+      announce({ category: 'interaction', fallbackText: noticeSpeech });
       animation.playSpecial(pickRandomAvoidRepeat(ANIMATION_GROUPS.idlePool, null), text);
     },
-    [animation, settingsRef, speakCategory, workOutputActive],
+    [animation, settingsRef, announce, workOutputActive],
   );
 
   /** 番茄钟到点（本地调度入口，复用统一提醒通道） */

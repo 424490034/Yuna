@@ -27,6 +27,7 @@ const DEFAULT_SETTINGS: PetSettings = {
   soundDataUrl: '',
   voiceAnnounceEnabled: true,
   voiceAnnounceVolume: 80,
+  voiceAnnounceSourcePriority: 'cue',
   voiceAnnounceApproval: true,
   voiceAnnounceWorkStart: true,
   voiceAnnounceWorkEnd: true,
@@ -113,6 +114,13 @@ const normalizePeakMode = (raw: unknown): PeakMode => {
 /** 归一化宠物形态 */
 const normalizeSkin = (raw: unknown): PetSettings['skin'] => {
   return raw === 'orb' ? 'orb' : 'whale';
+};
+
+/** 归一化播报音源优先级（非法回退预录优先） */
+const normalizeVoiceAnnounceSourcePriority = (
+  raw: unknown,
+): PetSettings['voiceAnnounceSourcePriority'] => {
+  return raw === 'tts' ? 'tts' : 'cue';
 };
 
 /** 归一化价目条目（非法字段剔除；非法条目跳过） */
@@ -217,6 +225,9 @@ class PetSettingsStore {
       soundDataUrl: typeof raw?.soundDataUrl === 'string' ? raw.soundDataUrl : '',
       voiceAnnounceEnabled: raw?.voiceAnnounceEnabled !== false,
       voiceAnnounceVolume: clampInt(raw?.voiceAnnounceVolume, 0, 100, d.voiceAnnounceVolume),
+      voiceAnnounceSourcePriority: normalizeVoiceAnnounceSourcePriority(
+        raw?.voiceAnnounceSourcePriority,
+      ),
       voiceAnnounceApproval: raw?.voiceAnnounceApproval !== false,
       voiceAnnounceWorkStart: raw?.voiceAnnounceWorkStart !== false,
       voiceAnnounceWorkEnd: raw?.voiceAnnounceWorkEnd !== false,
@@ -268,6 +279,10 @@ class PetSettingsStore {
         100,
         current.voiceAnnounceVolume,
       ),
+      voiceAnnounceSourcePriority:
+        patch.voiceAnnounceSourcePriority === 'cue' || patch.voiceAnnounceSourcePriority === 'tts'
+          ? patch.voiceAnnounceSourcePriority
+          : current.voiceAnnounceSourcePriority,
       voiceAnnounceApproval: patch.voiceAnnounceApproval ?? current.voiceAnnounceApproval,
       voiceAnnounceWorkStart: patch.voiceAnnounceWorkStart ?? current.voiceAnnounceWorkStart,
       voiceAnnounceWorkEnd: patch.voiceAnnounceWorkEnd ?? current.voiceAnnounceWorkEnd,

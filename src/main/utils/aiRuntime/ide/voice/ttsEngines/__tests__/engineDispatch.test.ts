@@ -72,6 +72,34 @@ describe('TTS 引擎调度', () => {
     expect(systemSpeak).toHaveBeenCalledTimes(1);
   });
 
+  it('系统引擎不受禁止回退开关影响，仍正常朗读', async () => {
+    const systemSpeak = jest.fn().mockResolvedValue(undefined);
+    const dispatcher = createTtsDispatcher({
+      resolveSettings: () => makeSettings('system'),
+      system: makeEngine(systemSpeak),
+      loadEngine: jest.fn(),
+    });
+
+    await dispatcher.run('系统朗读', { allowSystemFallback: false });
+
+    expect(systemSpeak).toHaveBeenCalledTimes(1);
+  });
+
+  it('禁止系统回退时远端失败直接抛原始错误', async () => {
+    const error = new TtsEngineError('EDGE_TTS_FAILED', '网络不可达');
+    const systemSpeak = jest.fn().mockResolvedValue(undefined);
+    const dispatcher = createTtsDispatcher({
+      resolveSettings: () => makeSettings('edge'),
+      system: makeEngine(systemSpeak),
+      loadEngine: jest.fn().mockResolvedValue(makeEngine(jest.fn().mockRejectedValue(error))),
+    });
+
+    await expect(
+      dispatcher.run('在线朗读', { allowSystemFallback: false }),
+    ).rejects.toBe(error);
+    expect(systemSpeak).not.toHaveBeenCalled();
+  });
+
   it('主动中断不回退系统语音', async () => {
     const abort = new TtsEngineError('TTS_ABORTED', '已中断');
     const systemSpeak = jest.fn().mockResolvedValue(undefined);

@@ -510,7 +510,7 @@ def load_voice(vid):
 
 
 # --------------------------------------------------------------------------- 合成
-def synth_pcm(text, cache, speed=1.0, top_k=20, top_p=0.6, temperature=0.6, text_lang=None):
+def synth_pcm(text, cache, speed=1.0, top_k=20, top_p=0.6, temperature=0.6, text_lang=None, volume=100.0):
     text = (text or "").strip()
     cfg = voice_cfg(cache["vid"])
     lang = LANGS.get(text_lang, cache["text_lang"]) if text_lang else cache["text_lang"]
@@ -547,6 +547,8 @@ def synth_pcm(text, cache, speed=1.0, top_k=20, top_p=0.6, temperature=0.6, text
     peak = float(np.abs(pcm).max()) if pcm.size else 0.0
     if peak > 1.0:
         pcm = pcm / peak
+    # 播报音量：0-100，缩放后再转 PCM16，超出范围由截断兜底
+    pcm = pcm * (max(0.0, min(100.0, float(volume))) / 100.0)
     pcm16 = (pcm * 32767).astype(np.int16)
     sr = 32000 if iw.model_version in ("v1", "v2", "v2Pro", "v2ProPlus") else 24000
     timings = {
@@ -575,9 +577,27 @@ PLAY_LOCK = threading.Lock()
 SEQ = {"id": 0}
 # 播报状态：idle / playing / paused。暂停用 winsound 的 SND_PURGE 打断当前句，
 # 恢复时重播被打断的那一句（音频只有句级粒度，不做毫秒级 seek）。
-PLAYBACK = {"seq": 0, "state": "idle", "index": 0, "chunks": 0, "voice": "", "text": "", "audio_ms": 0.0}
+PLAYBACK = {
+    "seq": 0,
+    "state": "idle",
+    "index": 0,
+    "chunks": 0,
+    "voice": "",
+    "text": "",
+    "audio_ms": 0.0,
+    "error": None,
+    "error_seq": None,
+}
 PAUSE_EVENT = threading.Event()
 PAUSE_EVENT.set()
+
+
+def _set_playback_error(seq, exc):
+    """记录本次朗读失败，供 wait 模式读取真实终态。"""
+    message = "%s: %s" % (type(exc).__name__, exc)
+    PLAYBACK["error"] = message
+    PLAYBACK["error_seq"] = seq
+    STATE["error"] = message
 
 
 def _pb_start(seq, vid, text, chunks):
@@ -590,8 +610,11 @@ def _pb_start(seq, vid, text, chunks):
             "voice": vid,
             "text": text,
             "audio_ms": 0.0,
+            "error": None,
+            "error_seq": None,
         }
     )
+    STATE["error"] = None
     PAUSE_EVENT.set()
 
 
@@ -690,7 +713,7 @@ def clean_uploads(max_age_days=7):
     return removed
 
 
-def speak_async(text, vid, speed=1.0, text_lang="zh", restore=False):
+def speak_async(text, vid, speed=1.0, text_lang="zh", restore=False, volume=100.0):
     _touch()
     """后台线程：逐句合成、逐句播放（合成与播放重叠，句间不等待）。"""
     with PLAY_LOCK:
@@ -707,7 +730,11 @@ def speak_async(text, vid, speed=1.0, text_lang="zh", restore=False):
             pass
 
     def worker():
-        cache = load_voice(vid)
+        try:
+            cache = load_voice(vid)
+        except BaseException as exc:  # noqa: BLE001
+            _set_playback_error(seq, exc)
+            raise
         if SEQ["id"] != seq:
             return
         pieces = [p.strip() for p in SPLIT_RE.findall(text) if p.strip()]
@@ -731,7 +758,9 @@ def speak_async(text, vid, speed=1.0, text_lang="zh", restore=False):
                     if _canceled(seq):
                         return
                     with LOCK:
-                        pcm16, sr, timings, _ = synth_pcm(pieces[j], cache, speed=speed, text_lang=text_lang)
+                        pcm16, sr, timings, _ = synth_pcm(
+                            pieces[j], cache, speed=speed, text_lang=text_lang, volume=volume
+                        )
                     if _canceled(seq):
                         return
                     path = os.path.join(PLAY_DIR, "chunk_%d_%d.wav" % (seq, j))
@@ -740,6 +769,7 @@ def speak_async(text, vid, speed=1.0, text_lang="zh", restore=False):
                         ready[j] = (path, timings)
                         cond.notify_all()
             except BaseException as exc:  # noqa: BLE001
+                _set_playback_error(seq, exc)
                 with cond:
                     failure["error"] = exc
                     cond.notify_all()
@@ -1002,6 +1032,8 @@ class SpeakReq(BaseModel):
     voice: str = ""
     speed: float = 1.0
     text_lang: str = "zh"
+    volume: float = 100.0
+    wait: bool = False
 
 
 def _voice(req_voice):
@@ -1114,7 +1146,20 @@ def speak(req: SpeakReq):
     if STATE.get("training"):
         raise HTTPException(status_code=409, detail="正在训练音色，合成暂时停用")
     vid = _voice(req.voice)
-    seq = speak_async(text, vid, speed=req.speed, text_lang=req.text_lang)
+    seq = speak_async(
+        text, vid, speed=req.speed, text_lang=req.text_lang, volume=req.volume
+    )
+    if req.wait:
+        # 同步等待本次朗读结束：失败抛 500，超时抛 504，成功返回终态
+        deadline = time.time() + 90
+        while time.time() < deadline:
+            if PLAYBACK.get("error_seq") == seq and PLAYBACK.get("error"):
+                raise HTTPException(status_code=500, detail=PLAYBACK["error"])
+            if PLAYBACK.get("seq") == seq and PLAYBACK.get("state") == "idle":
+                break
+            time.sleep(0.05)
+        else:
+            raise HTTPException(status_code=504, detail="播放超时")
     return {"ok": True, "seq": seq, "voice": vid, "chars": len(text)}
 
 

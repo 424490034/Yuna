@@ -40,8 +40,8 @@ const FALLBACK_VOICE = 'zh-CN-XiaoxiaoNeural';
 export interface EdgeTtsEngineDeps {
   /** 合成器 */
   synthesize?: (text: string, voice: string) => Promise<Buffer>;
-  /** 音频转码 */
-  convert?: (inputPath: string, outputPath: string) => Promise<void>;
+  /** 音频转码（可带音量 0-100） */
+  convert?: (inputPath: string, outputPath: string, volume?: number) => Promise<void>;
   /** 播放 */
   play?: (filePath: string) => Promise<void>;
   /** 终止播放 */
@@ -52,14 +52,22 @@ export interface EdgeTtsEngineDeps {
   timeoutMs?: number;
 }
 
-/** ffmpeg 转 16kHz 单声道 wav */
-function convertToWav(inputPath: string, outputPath: string): Promise<void> {
+/** ffmpeg 转 16kHz 单声道 wav（音量小于 100 时应用 volume 滤镜） */
+function convertToWav(
+  inputPath: string,
+  outputPath: string,
+  volume?: number,
+): Promise<void> {
+  const command = ffmpeg(inputPath)
+    .audioFrequency(16000)
+    .audioChannels(1)
+    .audioCodec('pcm_s16le')
+    .format('wav');
+  if (volume !== undefined && volume < 100) {
+    command.audioFilters(`volume=${Math.max(0, volume) / 100}`);
+  }
   return new Promise((resolve, reject) => {
-    ffmpeg(inputPath)
-      .audioFrequency(16000)
-      .audioChannels(1)
-      .audioCodec('pcm_s16le')
-      .format('wav')
+    command
       .on('end', () => resolve())
       .on('error', (error) => reject(error))
       .save(outputPath);
@@ -140,7 +148,7 @@ export function createEdgeTtsEngine(deps: EdgeTtsEngineDeps = {}): TtsEngine {
         }
         await fs.promises.writeFile(mp3Path, audio);
         try {
-          await convert(mp3Path, wavPath);
+          await convert(mp3Path, wavPath, context.options?.volume);
         } catch (error) {
           throw new TtsEngineError(
             'EDGE_TTS_FAILED',

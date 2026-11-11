@@ -21,6 +21,7 @@ const makeSettings = (
   soundDataUrl: '',
   voiceAnnounceEnabled: false,
   voiceAnnounceVolume: 60,
+  voiceAnnounceSourcePriority: 'cue',
   voiceAnnounceApproval: true,
   voiceAnnounceWorkStart: true,
   voiceAnnounceWorkEnd: true,
@@ -89,6 +90,25 @@ describe('GeneralPetSoundFields 语音播报开关', () => {
     expect(persistField).toHaveBeenCalledWith(
       { voiceAnnounceWorkStart: false },
       'voiceAnnounceWorkStart',
+    );
+  });
+
+  it('默认选中预录短句优先，点击 TTS 后持久化', () => {
+    const persistField = renderFields(makeSettings({ voiceAnnounceEnabled: true }));
+
+    const cue = screen.getByRole('button', {
+      name: /预录短句优先|Pre-recorded cues first/,
+    });
+    const tts = screen.getByRole('button', {
+      name: /TTS 音色优先|TTS voice first/,
+    });
+    expect(cue).toHaveAttribute('aria-pressed', 'true');
+    expect(tts).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(tts);
+    expect(persistField).toHaveBeenCalledWith(
+      { voiceAnnounceSourcePriority: 'tts' },
+      'voiceAnnounceSourcePriority',
     );
   });
 });

@@ -31,6 +31,12 @@ describe('encodeWav', () => {
     expect(wav.length).toBe(50);
   });
 
+  it('按音量缩放 PCM 样本', () => {
+    const full = encodeWav(new Float32Array([0.5]), 16_000);
+    const half = encodeWav(new Float32Array([0.5]), 16_000, 50);
+    expect(half.readInt16LE(44)).toBe(Math.round(full.readInt16LE(44) / 2));
+  });
+
   it('解析 pipeline 结果中的音频与采样率', () => {
     const samples = new Float32Array([0.1, 0.2]);
     expect(extractRawAudio({ audio: samples, sampling_rate: 24_000 })).toEqual({

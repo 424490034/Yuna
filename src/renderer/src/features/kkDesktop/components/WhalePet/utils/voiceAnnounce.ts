@@ -1,5 +1,9 @@
 import type { PetSettings } from '../../../../../../../main/utils/petDesktop/petSettings';
-import { shouldAnnounce } from './voiceCue';
+import {
+	shouldAnnounce,
+	type PetVoiceCue,
+	type PlayVoiceCueOptions,
+} from './voiceCue';
 
 /** 语音播报内容分类 */
 export type VoiceAnnounceCategory =
@@ -37,3 +41,97 @@ export const shouldAnnounceCategory = (
 			shouldAnnounce(settings) &&
 			settings[VOICE_ANNOUNCE_FIELD[category]] !== false,
 	);
+
+/** 桌宠 TTS 调用参数 */
+export interface PetVoiceSpeakOptions {
+	/** 播报音量（0-100） */
+	volume: number;
+	/** 失败时是否允许系统语音回退 */
+	allowSystemFallback: boolean;
+	/** 是否等待播放完成并返回失败 */
+	awaitCompletion: boolean;
+}
+
+/** 桌宠 TTS 调用器（返回是否成功） */
+export type PetVoiceSpeak = (
+	text: string,
+	options: PetVoiceSpeakOptions,
+) => Promise<boolean>;
+
+/** 统一播报入参 */
+export interface PetVoiceAnnounceInput {
+	/** 播报分类 */
+	category: VoiceAnnounceCategory;
+	/** 预录短句（无则直接走 TTS） */
+	cue?: PetVoiceCue;
+	/** TTS 兜底文案 */
+	fallbackText: string;
+}
+
+/** 统一播报依赖（测试可注入） */
+export interface PetVoiceAnnounceDeps {
+	/** TTS 调用 */
+	speak: PetVoiceSpeak;
+	/** 预录播放 */
+	playCue: (cue: PetVoiceCue, options: PlayVoiceCueOptions) => boolean;
+}
+
+/**
+ * 统一桌宠播报：按音源优先级选择预录或 TTS，并执行失败回退
+ * @param input 播报内容
+ * @param settings 桌宠设置
+ * @param deps 播报依赖
+ */
+export const announcePetVoice = (
+	input: PetVoiceAnnounceInput,
+	settings: PetSettings | null | undefined,
+	deps: PetVoiceAnnounceDeps,
+): void => {
+	if (!settings || !shouldAnnounceCategory(settings, input.category)) {
+		return;
+	}
+	/** 是否优先使用 TTS 音色 */
+	const ttsFirst = settings.voiceAnnounceSourcePriority === 'tts';
+	/** 播报音量 */
+	const volume = settings.voiceAnnounceVolume;
+	/** 调用当前 TTS（TTS 优先时禁止系统回退并等待完成） */
+	const speak = (): Promise<boolean> =>
+		deps.speak(input.fallbackText, {
+			volume,
+			allowSystemFallback: !ttsFirst,
+			awaitCompletion: ttsFirst,
+		});
+	/** 播放预录；预录优先时失败回退 TTS */
+	const playCue = (): void => {
+		if (!input.cue) {
+			return;
+		}
+		deps.playCue(input.cue, {
+			volume,
+			onUnavailable: () => {
+				if (!ttsFirst) {
+					void speak();
+				}
+			},
+		});
+	};
+	if (ttsFirst) {
+		// info TTS 优先：成功则结束；失败有预录则回退预录，无预录静默
+		void speak()
+			.then((ok) => {
+				if (!ok) {
+					playCue();
+				}
+			})
+			.catch(() => {
+				playCue();
+			});
+		return;
+	}
+	if (input.cue) {
+		playCue();
+		return;
+	}
+	// info 预录优先但该分类无预录：直接使用 TTS
+	void speak();
+};

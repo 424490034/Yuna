@@ -118,6 +118,33 @@ describe('Edge 引擎播放', () => {
     expect(fs.existsSync(wavPath)).toBe(false);
   });
 
+  it('播放音量透传转码', async () => {
+    const convert = jest.fn().mockResolvedValue(undefined);
+    const engine = createEdgeTtsEngine({
+      synthesize: jest.fn().mockResolvedValue(Buffer.from('mp3')),
+      convert,
+      play: jest.fn().mockResolvedValue(undefined),
+      tempDir: () => os.tmpdir(),
+    });
+
+    await engine.speak({
+      text: '你好',
+      settings: {
+        ttsEngine: 'edge',
+        edgeVoice: 'zh-CN-XiaoxiaoNeural',
+        localTtsModel: 'kokoro',
+        localTtsVoice: '',
+      },
+      options: { volume: 60 },
+    });
+
+    expect(convert).toHaveBeenCalledWith(
+      expect.stringMatching(/\.mp3$/),
+      expect.stringMatching(/\.wav$/),
+      60,
+    );
+  });
+
   it('stop 关闭播放并让在途合成以 TTS_ABORTED 结束', async () => {
     const stopPlayback = jest.fn();
     let resolveAudio: ((buffer: Buffer) => void) | undefined;

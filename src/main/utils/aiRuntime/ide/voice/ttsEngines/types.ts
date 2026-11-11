@@ -9,12 +9,18 @@
 
 import type { VoiceTtsSettings } from '../../../../../../shared/ide/voiceTtsSettings';
 
-/** 单段朗读参数（音色 / 语速） */
+/** 单段朗读参数（音色 / 语速 / 音量 / 回退 / 等待完成） */
 export interface TtsSpeakOptions {
   /** 音色名（平台或引擎相关；空值用默认） */
   voice?: string;
   /** 语速（-10 ~ 10，0 为默认） */
   rate?: number;
+  /** 播放音量（0-100；缺省按引擎默认） */
+  volume?: number;
+  /** 远端引擎失败时是否回退系统语音（默认 true） */
+  allowSystemFallback?: boolean;
+  /** 等待本段播放完成，并把失败抛给调用方 */
+  awaitCompletion?: boolean;
 }
 
 /** 单段朗读上下文 */

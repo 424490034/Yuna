@@ -22,6 +22,7 @@ const peakSettings = (overrides?: Partial<PetSettings>): PetSettings => ({
   soundDataUrl: '',
   voiceAnnounceEnabled: false,
   voiceAnnounceVolume: 60,
+  voiceAnnounceSourcePriority: 'cue',
   voiceAnnounceApproval: true,
   voiceAnnounceWorkStart: true,
   voiceAnnounceWorkEnd: true,

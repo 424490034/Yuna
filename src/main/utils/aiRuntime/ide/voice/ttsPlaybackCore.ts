@@ -15,8 +15,14 @@ export interface SpeechSegment {
   text: string;
   /** 优先级（数值越大越先播，缺省 0） */
   priority?: number;
-  /** 音色 / 语速（可选） */
-  options?: { voice?: string; rate?: number };
+  /** 音色 / 语速 / 音量 / 回退 / 等待完成（可选） */
+  options?: {
+    voice?: string;
+    rate?: number;
+    volume?: number;
+    allowSystemFallback?: boolean;
+    awaitCompletion?: boolean;
+  };
 }
 
 /** 播放队列 */

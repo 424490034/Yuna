@@ -14,12 +14,15 @@ import {
 	ToggleTextCol,
 	ToggleLabel,
 	FieldHint,
+	FieldRow,
 	SliderRow,
 	VolumeSlider,
 	SliderValue,
 	ActionsRow,
 	SecondaryButton,
 	HiddenFileInput,
+	PriorityRow,
+	PriorityOption,
 } from './generalPetSection.styles';
 
 /** 自定义音频文件大小上限（1MB） */
@@ -227,6 +230,44 @@ export function GeneralPetSoundFields({
 						/>
 						<SliderValue>{settings.voiceAnnounceVolume}</SliderValue>
 					</SliderRow>
+					<FieldRow>
+						<ToggleLabel>{t('settings.general.petVoicePriority')}</ToggleLabel>
+						<PriorityRow>
+							<PriorityOption
+								type="button"
+								$active={settings.voiceAnnounceSourcePriority !== 'tts'}
+								aria-pressed={settings.voiceAnnounceSourcePriority !== 'tts'}
+								disabled={saving}
+								onClick={() =>
+									persistField(
+										{ voiceAnnounceSourcePriority: 'cue' },
+										'voiceAnnounceSourcePriority',
+									)
+								}
+							>
+								{t('settings.general.petVoicePriorityCue')}
+							</PriorityOption>
+							<PriorityOption
+								type="button"
+								$active={settings.voiceAnnounceSourcePriority === 'tts'}
+								aria-pressed={settings.voiceAnnounceSourcePriority === 'tts'}
+								disabled={saving}
+								onClick={() =>
+									persistField(
+										{ voiceAnnounceSourcePriority: 'tts' },
+										'voiceAnnounceSourcePriority',
+									)
+								}
+							>
+								{t('settings.general.petVoicePriorityTts')}
+							</PriorityOption>
+						</PriorityRow>
+						<FieldHint>
+							{settings.voiceAnnounceSourcePriority === 'tts'
+								? t('settings.general.petVoicePriorityTtsHint')
+								: t('settings.general.petVoicePriorityCueHint')}
+						</FieldHint>
+					</FieldRow>
 					<PetVoiceAnnounceSwitches
 						settings={settings}
 						saving={saving}

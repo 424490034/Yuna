@@ -18,6 +18,7 @@ const FALLBACK_SETTINGS: PetSettings = {
   soundDataUrl: '',
   voiceAnnounceEnabled: true,
   voiceAnnounceVolume: 80,
+  voiceAnnounceSourcePriority: 'cue',
   voiceAnnounceApproval: true,
   voiceAnnounceWorkStart: true,
   voiceAnnounceWorkEnd: true,
