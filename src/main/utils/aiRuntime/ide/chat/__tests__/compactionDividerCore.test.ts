@@ -3,10 +3,13 @@
  */
 import {
   COMPACTION_DIVIDER_KIND,
+  COMPACTION_DIVIDER_METHODS,
   buildCompactionDivider,
   buildCompactionDividerMessage,
   isCompactionDividerMessage,
+  isCompactionDividerMethod,
   isSameCompactionBoundary,
+  normalizeCompactionDividerMethod,
   suppressDuplicateDividers,
 } from '../compactionDividerCore';
 
@@ -60,6 +63,43 @@ describe('buildCompactionDivider', () => {
   it('节省展示缺省开启：结构含 freedTokens', () => {
     expect(buildCompactionDivider(dividerInput()).freedTokens).toBe(600);
     expect(buildCompactionDivider(dividerInput(), {}).freedTokens).toBe(600);
+  });
+});
+
+describe('压缩方法归一', () => {
+  it('值域覆盖软压缩/交接/快照/抖动/远程/已压缩', () => {
+    expect([...COMPACTION_DIVIDER_METHODS]).toEqual([
+      'soft',
+      'handoff',
+      'snapcompact',
+      'shake',
+      'remote',
+      'compacted',
+    ]);
+  });
+
+  it('已知方法原样保留', () => {
+    for (const method of COMPACTION_DIVIDER_METHODS) {
+      expect(isCompactionDividerMethod(method)).toBe(true);
+      expect(normalizeCompactionDividerMethod(method)).toBe(method);
+    }
+  });
+
+  it('未知方法与非法值回落 compacted', () => {
+    expect(normalizeCompactionDividerMethod('unknown')).toBe('compacted');
+    expect(normalizeCompactionDividerMethod(undefined)).toBe('compacted');
+    expect(normalizeCompactionDividerMethod(null)).toBe('compacted');
+    expect(normalizeCompactionDividerMethod(42)).toBe('compacted');
+    expect(isCompactionDividerMethod('unknown')).toBe(false);
+  });
+
+  it('构建时写入归一后的方法', () => {
+    expect(buildCompactionDivider(dividerInput({ method: 'soft' })).method).toBe('soft');
+    expect(buildCompactionDivider(dividerInput({ method: 'remote' })).method).toBe('remote');
+  });
+
+  it('旧入参无 method 时回落 compacted', () => {
+    expect(buildCompactionDivider(dividerInput()).method).toBe('compacted');
   });
 });
 
