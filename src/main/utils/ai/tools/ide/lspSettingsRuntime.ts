@@ -60,6 +60,11 @@ export function isYunaLspOverrides(value: unknown): value is YunaLspOverrides | 
   return true;
 }
 
+/** 判定 yuna lsp overrides 是否启用（唯一判定口径：仅显式 false 视为关闭，未配置保持内核默认开启） */
+export function isYunaLspEnabled(overrides: YunaLspOverrides | undefined): boolean {
+  return overrides?.enabled !== false;
+}
+
 /** 映射 yuna 扁平 overrides 为 omp 点分设置键；仅映射出现项（undefined 不进结果，保持 omp 默认值生效） */
 export function mapYunaLspOverridesToOmp(
   overrides: YunaLspOverrides | undefined,
