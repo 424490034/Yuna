@@ -2,6 +2,7 @@ import {
 	isValidElement,
 	memo,
 	useCallback,
+	useContext,
 	useDeferredValue,
 	useEffect,
 	useLayoutEffect,
@@ -47,6 +48,8 @@ import type { AtComposerSlot } from '../../hooks/useComposerAtMention';
 import { ModelPickerPopover, type ModelPickerOptionsCapability } from './ModelPickerPopover';
 import { PlanQuestionDialog } from './PlanQuestionDialog';
 import { UserInputRequestDialog } from './UserInputRequestDialog';
+// info 宿主注入的输入区动作（发送文本等）：IDE 布局经 Context 注入，未经 sharedComposerProps
+import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { SkillScopeDialog } from './SkillScopeDialog';
 import { RuleWizardDialog } from './RuleWizardDialog';
 import { SubagentScopeDialog } from './SubagentScopeDialog';
@@ -525,7 +528,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		[dividerAgentCustomization.toolApprovalIdleTimeoutMs]
 	);
 	// info 拒绝说明回传：先拒绝审批，再经既有用户消息通道发送说明
-	const sendTextToModel = sharedComposerProps.onSendText;
+	// info IDE 布局把发送动作放在 ComposerActionsContext（ChatComposer 同源取值），此处按同一优先级回退
+	const composerActions = useContext(ComposerActionsContext);
+	const sendTextToModel = sharedComposerProps.onSendText ?? composerActions?.onSendText;
 	const handleToolApprovalDenyWithMessage = useCallback(
 		async (message: string) => {
 			await respondToolApproval(false);
