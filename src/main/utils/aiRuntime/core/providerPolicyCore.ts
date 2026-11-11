@@ -36,10 +36,12 @@ export class ProviderDisabledError extends AiRuntimeError {
   /** 停用原因 */
   readonly reason: string;
 
-  constructor(providerId: string, reason: string) {
-    super(PROVIDER_DISABLED_CODE, `Provider「${providerId}」已停用：${reason}`);
+  constructor(providerId: string | undefined, reason: string) {
+    // info 运行期可能缺省 provider 标识，统一以稳定占位展示
+    const resolvedProviderId = providerId?.trim() || 'unknown';
+    super(PROVIDER_DISABLED_CODE, `Provider「${resolvedProviderId}」已停用：${reason}`);
     this.name = 'ProviderDisabledError';
-    this.providerId = providerId;
+    this.providerId = resolvedProviderId;
     this.reason = reason;
   }
 }
