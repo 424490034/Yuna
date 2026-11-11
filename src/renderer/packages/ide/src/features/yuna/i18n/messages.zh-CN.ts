@@ -4110,6 +4110,7 @@ export const messagesZhCN: Record<string, string> = {
   'agentBehavior.customPersonaHintTooShort': '不足 10 个字符，暂不生效；继续书写或清空。',
   'agentBehavior.delegationLabel': '委派策略',
   'agentBehavior.delegationGated': '默认（按需委派）',
+  'agentBehavior.delegationBalanced': '均衡（建议并行探索）',
   'agentBehavior.delegationEager': '主动（积极拆分派发）',
   'agentBehavior.delegationRestrained': '克制（尽量亲自完成）',
   'agentBehavior.executionTitle': '执行策略',

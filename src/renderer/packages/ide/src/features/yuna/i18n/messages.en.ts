@@ -4212,6 +4212,7 @@ export const messagesEn: Record<string, string> = {
   'agentBehavior.customPersonaHintTooShort': 'Under 10 characters — not active yet; keep writing or clear it.',
   'agentBehavior.delegationLabel': 'Delegation',
   'agentBehavior.delegationGated': 'Default (delegate as needed)',
+  'agentBehavior.delegationBalanced': 'Balanced (suggest parallel exploration)',
   'agentBehavior.delegationEager': 'Eager (split & dispatch proactively)',
   'agentBehavior.delegationRestrained': 'Restrained (prefer doing it yourself)',
   'agentBehavior.executionTitle': 'Execution policy',
